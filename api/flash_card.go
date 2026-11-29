@@ -30,15 +30,16 @@ type flashCardActionValue struct {
 	Version int    `json:"version"`
 }
 
-func buildFlashCard(job flashJob, now time.Time) map[string]any {
-	return composeFlashCard(job, false)
+// site 是发到哪（FoodTalks 测试站 / FoodTalks），卡上的标题、确认框、状态都照它说。
+func buildFlashCard(job flashJob, now time.Time, site string) map[string]any {
+	return composeFlashCard(job, false, site)
 }
 
-func buildFlashEditCard(job flashJob) map[string]any {
-	return composeFlashCard(job, true)
+func buildFlashEditCard(job flashJob, site string) map[string]any {
+	return composeFlashCard(job, true, site)
 }
 
-func composeFlashCard(job flashJob, editing bool) map[string]any {
+func composeFlashCard(job flashJob, editing bool, site string) map[string]any {
 	var elements []any
 	md := func(content string) {
 		elements = append(elements, map[string]any{"tag": "div", "text": map[string]any{"tag": "lark_md", "content": content}})
@@ -95,11 +96,11 @@ func composeFlashCard(job flashJob, editing bool) map[string]any {
 	if job.SpecNote != "" {
 		grey(reviewCardSafeText(job.SpecNote, 160))
 	}
-	if status := flashCardStatus(job); status != "" {
+	if status := flashCardStatus(job, site); status != "" {
 		md(status)
 	}
 	if !editing {
-		if row := flashCardButtons(job); row != nil {
+		if row := flashCardButtons(job, site); row != nil {
 			elements = append(elements, row)
 		}
 	}
@@ -112,7 +113,7 @@ func composeFlashCard(job flashJob, editing bool) map[string]any {
 		"config": map[string]any{"update_multi": true},
 		"header": map[string]any{
 			"template": "wathet",
-			"title":    feishuPlainText("FoodTalks 快讯"),
+			"title":    feishuPlainText(site + " 快讯"),
 			"subtitle": feishuPlainText(subtitle),
 		},
 		"body": map[string]any{"elements": elements},
@@ -150,7 +151,7 @@ func flashCardRisk(r publishRiskAssessment) string {
 	return head + "\n" + strings.Join(lines, "\n")
 }
 
-func flashCardStatus(job flashJob) string {
+func flashCardStatus(job flashJob, site string) string {
 	who := ""
 	if feishuOpenIDSafe(job.ReviewedBy) {
 		who = "<at id=" + job.ReviewedBy + "></at> "
@@ -161,11 +162,11 @@ func flashCardStatus(job flashJob) string {
 	case flashStageChecking:
 		return "<font color='grey'>改过了，正在重新检查</font>"
 	case flashStagePublishing:
-		return "<font color='grey'>" + who + "通过了，正在发到 FoodTalks</font>"
+		return "<font color='grey'>" + who + "通过了，正在发到 " + site + "</font>"
 	case flashStagePublished:
 		line := who + "通过，已发布"
 		if link := reviewCardSafeURL(job.FlashURL); link != "" {
-			line += " [在 FoodTalks 查看](" + link + ")"
+			line += " [在 " + site + " 查看](" + link + ")"
 		}
 		return line
 	case flashStageRejected:
@@ -187,7 +188,7 @@ func flashCardButton(label, kind, action string, job flashJob) map[string]any {
 	}
 }
 
-func flashCardButtons(job flashJob) map[string]any {
+func flashCardButtons(job flashJob, site string) map[string]any {
 	if job.Draft == nil {
 		return nil
 	}
@@ -198,7 +199,7 @@ func flashCardButtons(job flashJob) map[string]any {
 			approve := flashCardButton("通过并发布", "primary_filled", flashCardActionApprove, job)
 			approve["confirm"] = map[string]any{
 				"title": feishuPlainText("发布这条快讯？"),
-				"text":  feishuPlainText("会立刻公开在 FoodTalks 网站上。"),
+				"text":  feishuPlainText("会立刻公开在 " + site + " 上。"),
 			}
 			buttons = append(buttons, approve)
 		}
@@ -280,17 +281,17 @@ func (p *flashPipeline) cardAction(operatorOpenID, chatID string, rawValue json.
 	switch value.Action {
 	case flashCardActionApprove:
 		job, err = p.approve(id, value.Version, operatorOpenID)
-		ok = "通过了，正在发到 FoodTalks"
+		ok = "通过了，正在发到 " + p.siteName
 	case flashCardActionReject:
 		job, err = p.reject(id, value.Version, operatorOpenID)
 		ok = "驳回了"
 	case flashCardActionEdit:
 		job, err = p.store.byID(id)
 		if err == nil && (job.Stage != flashStageAwaitingReview || job.Version != value.Version || job.Draft == nil) {
-			return reviewCardOutcome{toastType: "info", toastContent: "卡片不是最新的", card: buildFlashCard(job, p.now())}, true
+			return reviewCardOutcome{toastType: "info", toastContent: "卡片不是最新的", card: p.card(job)}, true
 		}
 		if err == nil {
-			return reviewCardOutcome{toastType: "info", toastContent: "改好点「改好了」", card: buildFlashEditCard(job)}, true
+			return reviewCardOutcome{toastType: "info", toastContent: "改好点「改好了」", card: buildFlashEditCard(job, p.siteName)}, true
 		}
 	case flashCardActionCancel:
 		job, err = p.store.byID(id)
@@ -306,11 +307,11 @@ func (p *flashPipeline) cardAction(operatorOpenID, chatID string, rawValue json.
 	if err != nil {
 		out := reviewCardOutcome{toastType: "error", toastContent: err.Error()}
 		if job.ID != 0 {
-			out.card = buildFlashCard(job, p.now())
+			out.card = p.card(job)
 		}
 		return out, true
 	}
-	return reviewCardOutcome{toastType: "success", toastContent: ok, card: buildFlashCard(job, p.now())}, true
+	return reviewCardOutcome{toastType: "success", toastContent: ok, card: p.card(job)}, true
 }
 
 // actionAllowed 审核人名单里的人，或开了群成员模式时快讯审核群里的人。

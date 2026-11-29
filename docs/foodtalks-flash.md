@@ -6,6 +6,16 @@
 
 代码在 `api/flash_*.go`、`api/foodtalks_flash.go` 和 `api/editorial/flash_*.md`，测试 `api/flash_test.go`。测试环境真跑一遍用 `api/flash_live_test.go`，平时跳过。和资讯订阅的约定：交活见 [发布接入契约](publish-intake-contract.md) §10，状态推送见 [任务状态推送约定](publish-status-callback.md) §8。
 
+## 现在发测试站（2026-11-29 用户定）
+
+用户原话：“真发的话，也是发测试站，因为需要我们的伙伴来审核。看看效果。”“测试站这边没问题了之后，我这边说上正式站，你再上。”
+
+- 快讯真发也只发 FoodTalks 测试站（test.foodtalks.cn），审核卡进“FoodTalks 网站自动运营”群，伙伴在群里点通过、改字、驳回。
+- 卡片标题写“FoodTalks 测试站 快讯”，确认框写“会立刻公开在 FoodTalks 测试站 上”，推给资讯订阅的快讯网址也是测试站的。
+- 网站已有的内容也按测试站查：给模型看的最近快讯、资讯，发布前按标题找同题，都查测试站。
+- 用户说上正式站：中台 `FLASH_FOODTALKS_TARGET` 改成 `production`，排版工具重读配置后就发正式站；测试站凭证那把停用。测试站阶段建过的任务不迁，正式站从切过去那一刻算起。
+- 文章那条线、首页轮播图不受影响，照旧发正式站。
+
 ## 资讯订阅那边怎么交（2026-11-29 资讯订阅告知）
 
 - 资讯订阅每重算完一轮热点，就照约定往 `flash-sync` 交，只带编号、链接和回调地址（`https://feed.foodtalks.cn/api/internal/flash-status`），每天最多 10 篇。
@@ -64,6 +74,8 @@
 | `FLASH_ENABLED` | `1` 才装这条线；不是 `1` 时入口回 503，什么都不跑 |
 | `FLASH_REVIEW_CHAT_ID` | 快讯审核卡发到哪个群；没配就不发卡 |
 | `FLASH_SPEC_DOC` | 规范文档在知识库的节点编号（或云文档编号） |
+| `FLASH_FOODTALKS_TARGET` | 发到哪个 FoodTalks。不填或写别的都是测试站；用户说上正式站，才改成 `production` |
+| `FOODTALKS_TEST_TOKEN` | FoodTalks 测试站凭证（中台密钥，只给排版工具）。发测试站时用；缺了到发布那步报错，不会改用正式站的凭证 |
 | `FLASH_JOBS_PATH` | 可选，快讯任务库放哪；默认和文章任务库同一个目录的 `flash-jobs.json` |
 
 规范缓存在任务库同目录的 `flash-spec-cache.json`。

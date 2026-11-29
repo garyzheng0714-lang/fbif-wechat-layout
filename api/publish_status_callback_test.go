@@ -556,4 +556,19 @@ func TestStatusCallbackSenderWakesOnStoreWrite(t *testing.T) {
 	if pushedJob(t, verifyStatusCallbackHit(t, hits[len(hits)-1])).Stage != publishStageRejected {
 		t.Fatalf("最后一次应是驳回：%s", hits[len(hits)-1].body)
 	}
+	// 对方收到后发送器还要记一笔「已送达」写盘；等它写完再收尾，不然和临时目录清理撞上。
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		got, err := env.store.byID(job.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cb := got.StatusCallback; cb.Seq > 0 && cb.DeliveredSeq == cb.Seq {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("推送送达后没记账：%+v", got.StatusCallback)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }

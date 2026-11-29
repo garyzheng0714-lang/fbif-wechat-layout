@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -393,7 +394,7 @@ func TestFlashApproveBlockedByRiskAndEditRechecks(t *testing.T) {
 	if _, err := env.p.approve(job.ID, 1, "ou_test"); err == nil {
 		t.Fatal("风险判了不能发，不该能通过")
 	}
-	card, _ := json.Marshal(buildFlashCard(job, time.Now()))
+	card, _ := json.Marshal(env.p.card(job))
 	if strings.Contains(string(card), flashCardActionApprove) {
 		t.Fatal("风险判了不能发，卡上不该有通过按钮")
 	}
@@ -483,7 +484,20 @@ func TestFlashStatusCallbackCarriesFlashEvent(t *testing.T) {
 				if !strings.HasPrefix(h.Get("webhook-id"), "layout-flash-") || h.Get("webhook-signature") == "" {
 					t.Fatalf("签名头不对：%v", h)
 				}
-				return
+				// 对方收到后发送器还要记一笔「已送达」写盘；等它写完再收尾，不然和临时目录清理撞上。
+				for {
+					got, err := env.p.store.byID(job.ID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if cb := got.StatusCallback; cb.Seq > 0 && cb.DeliveredSeq == cb.Seq {
+						return
+					}
+					if time.Now().After(deadline) {
+						t.Fatalf("推送送达后没记账：%+v", got.StatusCallback)
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
 			}
 		}
 		if time.Now().After(deadline) {
@@ -552,13 +566,16 @@ func TestFlashCardShapeAndActions(t *testing.T) {
 	env.src["k1"] = flashTestSource("k1")
 	job, _, _ := env.p.submit("k1", "", "")
 	job = waitFlashStage(t, env.p, job.ID, flashStageAwaitingReview)
-	card := buildFlashCard(job, time.Now())
+	env.p.siteName = "FoodTalks 测试站"
+	card := env.p.card(job)
 	raw, _ := json.Marshal(card)
 	text := string(raw)
 	if n := feishuCardElementCount(card); n > feishuCardElementLimit {
 		t.Fatalf("组件 %d 个，超上限", n)
 	}
-	for _, want := range []string{`"schema":"2.0"`, `"update_multi":true`, "通过并发布", "改字", "驳回", `"confirm"`, "界面新闻"} {
+	// 测试站阶段卡上写明发到测试站（标题和确认框），伙伴不会以为上了正式站。
+	for _, want := range []string{`"schema":"2.0"`, `"update_multi":true`, "通过并发布", "改字", "驳回", `"confirm"`, "界面新闻",
+		"FoodTalks 测试站 快讯", "会立刻公开在 FoodTalks 测试站 上。"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("卡上缺 %s：%s", want, text)
 		}
@@ -841,5 +858,40 @@ func TestFlashSiteRecentOnlyCountsLiveItems(t *testing.T) {
 	}
 	if got, _ := store.byID(job.ID); got.Stage != flashStagePublished || len(env.site.created) != 1 {
 		t.Fatalf("同题的下架了要照发：%+v", got)
+	}
+}
+
+// 2026-11-29 用户定：新流程先发 FoodTalks 测试站，用户说上正式站才切。只有明写 production 才发正式站；
+// 测试站凭证缺了报错，不拿正式站凭证顶上。
+func TestFlashSiteTargetDefaultsToTestSite(t *testing.T) {
+	t.Setenv(foodTalksBaseURLEnv, "https://api-we.foodtalks.cn")
+	t.Setenv(foodTalksTokenEnv, "prod-token")
+	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
+	for _, v := range []string{"", "test", "prod", "Production"} {
+		t.Setenv(flashFoodTalksTargetEnv, v)
+		t.Setenv(foodTalksTestTokenEnv, "")
+		target := flashSiteTargetFromEnv()
+		if target.front != "https://test.foodtalks.cn" || target.label != "FoodTalks 测试站" {
+			t.Fatalf("%q 应发测试站：%+v", v, target)
+		}
+		if _, err := target.site(); err == nil || !strings.Contains(err.Error(), foodTalksTestTokenEnv) {
+			t.Fatalf("%q 测试站凭证缺了要报错，不能拿正式站的：%v", v, err)
+		}
+		t.Setenv(foodTalksTestTokenEnv, "Bearer test-token")
+		api, err := target.site()
+		c, _ := api.(*foodTalksClient)
+		if err != nil || c == nil || c.baseURL != "https://api-we-test.foodtalks.cn" || c.token != "test-token" || c.origin != "https://test.foodtalks.cn" {
+			t.Fatalf("%q 测试站客户端不对：%+v %v", v, c, err)
+		}
+	}
+	t.Setenv(flashFoodTalksTargetEnv, "production")
+	target := flashSiteTargetFromEnv()
+	api, err := target.site()
+	c, _ := api.(*foodTalksClient)
+	if err != nil || c == nil || c.baseURL != "https://api-we.foodtalks.cn" || c.token != "prod-token" || target.front != "https://www.foodtalks.cn" || target.label != "FoodTalks" {
+		t.Fatalf("production 应发正式站：%+v %+v %v", target, c, err)
+	}
+	if p := newFlashPipeline(newFlashJobStore(filepath.Join(t.TempDir(), "f.json"))); p.siteName != "FoodTalks" || p.frontURL != "https://www.foodtalks.cn" {
+		t.Fatalf("任务线要用同一个目标：%q %q", p.siteName, p.frontURL)
 	}
 }

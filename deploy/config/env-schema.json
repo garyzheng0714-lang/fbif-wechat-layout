@@ -53,6 +53,8 @@
         "FLASH_REVIEW_CHAT_ID": { "required": false, "secret": false },
         "FLASH_SPEC_DOC": { "required": false, "secret": false },
         "FLASH_JOBS_PATH": { "required": false, "secret": false },
+        "FLASH_FOODTALKS_TARGET": { "required": false, "secret": false },
+        "FOODTALKS_TEST_TOKEN": { "required": false, "secret": true },
         "WECHAT_UPLOAD_ENDPOINT": { "required": false, "secret": true },
         "EXPENSIVE_API_TOKEN": { "required": false, "secret": true },
         "FOODTALKS_BASE_URL": { "required": true, "secret": false },

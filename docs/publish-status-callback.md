@@ -224,7 +224,7 @@ ok := hmac.Equal([]byte(sig), []byte(want))
 | `stage` | 一直 | 见 §8.4 |
 | `title` | 稿子写出来以后 | 快讯标题；编辑在卡上改了字，这里跟着变（也会推一版） |
 | `foodtalks_flash_id` | **`published` 时一定有** | FoodTalks 快讯编号 |
-| `flash_url` | **`published` 时一定有** | FoodTalks 前台网址 `https://www.foodtalks.cn/flash/<编号>` |
+| `flash_url` | **`published` 时一定有** | FoodTalks 前台网址 `<前台>/flash/<编号>`。2026-11-29 起快讯先发测试站（用户定，伙伴审核看效果），这段时间是 `https://test.foodtalks.cn/flash/<编号>`、`foodtalks_flash_id` 也是测试站的编号；用户说上正式站后才是 `https://www.foodtalks.cn/flash/<编号>`。看网址的域名就知道是哪个站 |
 | `published_at` | `published` 时有 | 发上去的时刻（UTC） |
 | `reviewed_by` | `published`、`rejected` 时有 | 点按钮的人的飞书 open_id |
 | `skip_reason` | `skipped` 时有 | 为什么不写 |

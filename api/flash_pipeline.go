@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -34,6 +35,44 @@ const (
 )
 
 var flashRetryDelays = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, 30 * time.Minute}
+
+// 快讯发到哪个 FoodTalks。2026-11-29 用户定：新流程先发测试站，伙伴在群里审、看效果；
+// 用户说上正式站，才把中台 FLASH_FOODTALKS_TARGET 改成 production。文章那条线不受影响，照旧发正式站。
+const (
+	flashFoodTalksTargetEnv = "FLASH_FOODTALKS_TARGET" // test（不填也是）或 production
+	foodTalksTestTokenEnv   = "FOODTALKS_TEST_TOKEN"   // 测试站凭证，中台下发
+	flashTestBaseURL        = "https://api-we-test.foodtalks.cn"
+	flashTestFrontURL       = "https://test.foodtalks.cn"
+)
+
+type flashSiteTarget struct {
+	label string // 卡片上说发到哪：FoodTalks 测试站 / FoodTalks
+	front string // 快讯网址的前缀
+	site  func() (foodTalksFlashAPI, error)
+}
+
+// flashSiteTargetFromEnv 只有明写 production 才发正式站，别的（没填、写错）一律测试站；
+// 测试站凭证缺了就报错，绝不回落到正式站的凭证。
+func flashSiteTargetFromEnv() flashSiteTarget {
+	if strings.TrimSpace(os.Getenv(flashFoodTalksTargetEnv)) == "production" {
+		return flashSiteTarget{label: "FoodTalks", front: siteFrontURL(), site: func() (foodTalksFlashAPI, error) {
+			c, err := newFoodTalksClientFromEnv()
+			if err != nil {
+				return nil, err
+			}
+			return c, nil
+		}}
+	}
+	return flashSiteTarget{label: "FoodTalks 测试站", front: flashTestFrontURL, site: func() (foodTalksFlashAPI, error) {
+		token := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(os.Getenv(foodTalksTestTokenEnv)), "Bearer "))
+		if token == "" {
+			return nil, fmt.Errorf("FoodTalks 测试站凭证没配（中台 %s）", foodTalksTestTokenEnv)
+		}
+		// 测试站网关要带浏览器的三个头（origin 不空就带），见 docs/foodtalks-api-contract.md。
+		return &foodTalksClient{httpClient: &http.Client{Timeout: 30 * time.Second}, baseURL: flashTestBaseURL,
+			token: token, origin: flashTestFrontURL}, nil
+	}}
+}
 
 func flashEnabled() bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv(flashEnabledEnv))) {
@@ -59,6 +98,7 @@ type flashPipeline struct {
 	site     func() (foodTalksFlashAPI, error)
 	cards    flashCards
 	frontURL string
+	siteName string // 卡片上说发到哪（flashSiteTarget.label）
 	now      func() time.Time
 
 	mu      sync.Mutex
@@ -70,25 +110,26 @@ type flashPipeline struct {
 }
 
 func newFlashPipeline(store *flashJobStore) *flashPipeline {
+	target := flashSiteTargetFromEnv()
 	return &flashPipeline{
-		store:   store,
-		source:  fetchFlashSource,
-		writer:  flashWriter{ai: mimoFlashAI, now: time.Now},
-		risk:    aiAssessRiskText,
-		now:     time.Now,
-		running: map[int64]bool{},
-		again:   map[int64]bool{},
-		timers:  map[int64]*time.Timer{},
-		slots:   make(chan struct{}, flashConcurrent),
-		site: func() (foodTalksFlashAPI, error) {
-			c, err := newFoodTalksClientFromEnv()
-			if err != nil {
-				return nil, err
-			}
-			return c, nil
-		},
-		frontURL: siteFrontURL(),
+		store:    store,
+		source:   fetchFlashSource,
+		writer:   flashWriter{ai: mimoFlashAI, now: time.Now},
+		risk:     aiAssessRiskText,
+		now:      time.Now,
+		running:  map[int64]bool{},
+		again:    map[int64]bool{},
+		timers:   map[int64]*time.Timer{},
+		slots:    make(chan struct{}, flashConcurrent),
+		site:     target.site,
+		frontURL: target.front,
+		siteName: target.label,
 	}
+}
+
+// card 这条快讯现在的审核卡。
+func (p *flashPipeline) card(job flashJob) map[string]any {
+	return buildFlashCard(job, p.now(), p.siteName)
 }
 
 // submit 收下一篇；同一篇（article_id）只建一条。
@@ -497,7 +538,7 @@ func (p *flashPipeline) stepCard(job flashJob) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	card := buildFlashCard(job, p.now())
+	card := p.card(job)
 	if job.CardMessageID != "" {
 		if err := p.cards.update(ctx, job.CardMessageID, card); err != nil {
 			log.Printf("flash: WARN #%d 更新卡片没成：%v", job.ID, err)
@@ -520,7 +561,7 @@ func (p *flashPipeline) refreshCard(job flashJob) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := p.cards.update(ctx, job.CardMessageID, buildFlashCard(job, p.now())); err != nil {
+	if err := p.cards.update(ctx, job.CardMessageID, p.card(job)); err != nil {
 		log.Printf("flash: WARN #%d 更新卡片没成：%v", job.ID, err)
 	}
 }

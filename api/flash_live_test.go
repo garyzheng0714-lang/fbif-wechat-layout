@@ -94,6 +94,7 @@ func TestFlashLiveTrialOnFoodTalksTest(t *testing.T) {
 	p.spec = spec.load
 	p.cards = flashLiveCardFiles{dir: cardDir}
 	p.frontURL = siteFrontURL()
+	p.site = func() (foodTalksFlashAPI, error) { return newFoodTalksClientFromEnv() } // 上面已核过是测试环境的地址
 
 	results := make([]flashLiveResult, 0, len(candidates.Candidates))
 	for _, c := range candidates.Candidates {
@@ -177,7 +178,7 @@ func TestFlashLiveTrialOnFoodTalksTest(t *testing.T) {
 	for i := range results {
 		job, _ := store.byID(results[i].JobID)
 		results[i].Job = job
-		results[i].Card = buildFlashCard(job, time.Now())
+		results[i].Card = p.card(job)
 		results[i].Usage = job.Usage
 	}
 	b, _ := json.MarshalIndent(results, "", " ")

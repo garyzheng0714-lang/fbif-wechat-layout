@@ -39,7 +39,10 @@ func newFlashPipelineFromEnv(p *publishPipeline, auth *authService, publishPath 
 	} else {
 		log.Printf("flash: 没配 %s，快讯不发审核卡，稿子停在待审核", flashReviewChatEnv)
 	}
-	log.Printf("flash: 快讯这条线已开，任务库 %s", store.path)
+	if _, err := fp.site(); err != nil {
+		log.Printf("flash: %v；稿子照写，到发布那步会失败告警", err)
+	}
+	log.Printf("flash: 快讯这条线已开，发到 %s（%s），任务库 %s", fp.siteName, fp.frontURL, store.path)
 	return fp
 }
 
