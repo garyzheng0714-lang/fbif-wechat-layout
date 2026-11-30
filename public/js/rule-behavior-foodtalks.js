@@ -401,15 +401,21 @@ function openingAuthorLine(elems, source, behavior = {}) {
   for (const e of elems) {
     if (!e || e.k !== 'p') continue;
     const text = cleanLineText(e);
-    // 作者整行（含其后「编审/编辑/主编/美编：…」），原样保留
-    if (/^作者[：:]/.test(text)) {
-      authorSeg = text.replace(/[。\s]*$/, '');
+    // 作者整行（含其后「编审/编辑/主编/美编：…」），原样保留；「作者｜X」「作者 | X」写成「作者：X」（#418/#427）
+    if (HEAD_AUTHOR_RE.test(text)) {
+      authorSeg = normalizeCredit(text);
       break;
     }
   }
   if (source) return repostAuthorLine(source, authorSeg, behavior);
   if (!authorSeg) return '';
   return /[。.]$/.test(authorSeg) ? authorSeg : authorSeg + '。';
+}
+
+// 署名行的分隔符：冒号、竖线都认（红线 17），写进开头署名一律用中文冒号。
+const HEAD_AUTHOR_RE = /^作者\s*[：:｜|]/;
+function normalizeCredit(text) {
+  return String(text || '').replace(/^([^\s：:｜|]{1,6})\s*[：:｜|]\s*/, '$1：').replace(/[，,。.\s]*$/, '');
 }
 
 function cleanLineText(e) {
@@ -427,7 +433,7 @@ function repostAuthorLine(source, authorSeg, behavior = {}) {
 
 // 署名后紧跟的「编辑/翻译/编译/采访：…」并进署名（编辑手改的 #126/#127/#257/#277 口径）。
 // 已是「…，转载请联系出处。」的转载署名插在尾句前，否则接在末尾并以句号收。
-const CREDIT_LINE_RE = /^(编辑|编审|责编|主编|美编|翻译|编译|采访|统筹|审校)[：:]/;
+const CREDIT_LINE_RE = /^(编辑|编审|责编|主编|美编|翻译|编译|采访|统筹|审校)\s*[：:｜|]/;
 // 开头「来源：联商网」已写进「本文为联商网原创」，夹在署名和「编译：李言」之间时跳过
 // （#162/#187，编辑手改成「本文为联商网原创，编译：李言，转载请联系出处。」）。
 // 该行本身由阶段 4.5 删掉。
@@ -455,7 +461,7 @@ function absorbCreditLines(out, idx, behavior = {}) {
   for (let n = 0; n < 3; n++) {
     const next = out[at];
     if (!next || next.k !== 'p') break;
-    const credit = runsToText(next.runs).trim().replace(/[，,。.\s]*$/, '');
+    const credit = normalizeCredit(runsToText(next.runs).trim());
     if (!CREDIT_LINE_RE.test(credit)) break;
     text = appendCreditToAuthorLine(text, credit, behavior);
     out.splice(at, 1); // 移除被并入的段（out 是新数组，不改输入）
@@ -674,10 +680,16 @@ export function applyFoodTalksBehavior(elems, config = {}, opts = {}) {
   // 删掉——2026-10-15 对照编辑手改：#126/#127 把译者挪进开头，#97/#99/#139/#142/#143 直接删。
   const tailCreditRe = behaviorRegex(behavior, 'tail_credit_regex', TAIL_CREDIT_REGEX_DEFAULT);
   const authorIdx = out.findIndex(e => e && e.k === 'author');
+  // 头部按文字段数算，头图和图注不占名额：题图来源挪到头图下面后（#418/#427），后面的署名行仍算头部。
+  const headRank = [];
+  for (let i = 0, n = 0; i < out.length; i++) {
+    headRank[i] = n;
+    if (out[i] && out[i].k !== 'img' && out[i].k !== 'cap') n++;
+  }
   for (let i = out.length - 1; i >= 0; i--) {
     const e = out[i];
     if (!e || e.k !== 'p' || e.tocEntry) continue;
-    if (i > 4 && !isNearTail(out, i)) continue;
+    if (headRank[i] > 4 && !isNearTail(out, i)) continue;
     const text = runsToText(e.runs).trim();
     if (!text || text.length > 60) continue;
     tailCreditRe.lastIndex = 0;
@@ -687,7 +699,7 @@ export function applyFoodTalksBehavior(elems, config = {}, opts = {}) {
       continue;
     }
     if (i > authorIdx && TRANSLATOR_CREDIT_RE.test(text)) {
-      const credit = text.replace(/[，,。.\s]*$/, '');
+      const credit = normalizeCredit(text);
       out[authorIdx] = { ...out[authorIdx], text: appendCreditToAuthorLine(out[authorIdx].text, credit, behavior) };
     }
     out.splice(i, 1);

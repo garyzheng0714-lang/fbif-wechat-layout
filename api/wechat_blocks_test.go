@@ -2062,3 +2062,61 @@ func TestWechatSectionNumberLineMarksNextLineAsTitle(t *testing.T) {
 		t.Fatalf("章节号与标题认法不对：\n%s", strings.Join(got, "\n"))
 	}
 }
+
+// #418/#427（2026-11-30）：「题图｜美宜佳」和作者、编辑排在开头署名那组里，不挨着头图，
+// 以前落成正文，FoodTalks 上头图下面多一行大字。认成头图的图片来源，挪到头图下面。
+func TestHeadImageCreditBindsToFirstImage(t *testing.T) {
+	grey := func(text string) string {
+		return `<p style="font-size: 12px; color: rgb(136, 136, 136);">` + text + `</p>`
+	}
+	cases := []struct {
+		name, html, credit, after string
+	}{
+		{"#418 图、出品、作者、编辑、题图", jsContentWrap(
+			`<p><img data-src="https://mmbiz.qpic.cn/head.jpg" /></p>` +
+				grey("出品｜虎嗅商业消费组") + grey("作者｜李佳琪") + grey("编辑｜苗正卿") + grey("题图｜美宜佳") +
+				`<p>上海浦东康安路，一个办公园区临街的位置，新开了一家不太像便利店的便利店。</p>`),
+			"题图｜美宜佳", "出品｜虎嗅商业消费组"},
+		{"#427 图、导语、作者、编辑、题图", jsContentWrap(
+			`<p><img data-src="https://mmbiz.qpic.cn/head.jpg" /></p>` +
+				`<p><strong>百亿平台推出行业内早已司空见惯的冷冻蛋糕，当然无可厚非，更不必为街角烘焙店的凋敝负责。</strong></p>` +
+				grey("作者 | koko") + grey("编辑 | 陆一鸣") + grey("题图 | 视觉中国") +
+				`<p>因为一份“保质期超长”的蛋糕，带货界顶流董宇辉引发了互联网上长达半个多月的讨论。</p>`),
+			"题图 | 视觉中国", "百亿平台推出"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, blocks, _ := extractArticleBlocks(tc.html)
+			if len(blocks) < 3 || blocks[0].K != "img" {
+				t.Fatalf("开头应是头图，got kinds=%v", findKinds(blocks))
+			}
+			if blocks[1].K != "cap" || !strings.Contains(blocks[1].Text+textFromRuns(blocks[1].Runs), tc.credit) {
+				t.Fatalf("题图来源应紧跟头图、是图注，got %+v; kinds=%v", blocks[1], findKinds(blocks))
+			}
+			if !strings.Contains(blocks[2].Text+textFromRuns(blocks[2].Runs), tc.after) {
+				t.Fatalf("题图挪走后原来的顺序不变，第三块应是 %q，got %+v", tc.after, blocks[2])
+			}
+			if n := strings.Count(strings.Join(findKinds(blocks), " "), "cap"); n != 1 {
+				t.Fatalf("只有题图一行是图注，got kinds=%v", findKinds(blocks))
+			}
+		})
+	}
+}
+
+// 题图说的是只当封面那张、正文前面没图时不动；正文里别的「题图」字样不当图注。
+func TestHeadImageCreditNeedsImageBefore(t *testing.T) {
+	_, blocks, _ := extractArticleBlocks(jsContentWrap(
+		`<p style="font-size: 12px; color: rgb(136, 136, 136);">作者｜李佳琪</p>` +
+			`<p style="font-size: 12px; color: rgb(136, 136, 136);">题图｜美宜佳</p>` +
+			`<p>上海浦东康安路，一个办公园区临街的位置，新开了一家不太像便利店的便利店。</p>` +
+			`<p><img data-src="https://mmbiz.qpic.cn/body.jpg" /></p>` +
+			`<p>题图这件事大家讨论了很久，编辑部最后决定还是用实拍图，不用效果图。</p>`))
+	credit := findBlockByText(blocks, "题图｜美宜佳")
+	if credit == nil || credit.K == "cap" {
+		t.Fatalf("前面没图的题图行不能挂到后面的图上，got %+v; kinds=%v", credit, findKinds(blocks))
+	}
+	body := findBlockByText(blocks, "题图这件事")
+	if body == nil || body.K != "txt" {
+		t.Fatalf("正文里的「题图」字样仍是正文，got %+v", body)
+	}
+}

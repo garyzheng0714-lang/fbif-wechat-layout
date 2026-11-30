@@ -924,3 +924,28 @@ test('ft-series：相关阅读组打标为紧凑段，非系列默认不触发',
   assert.equal(normal[0].relatedReading, undefined);
   assert.equal(normal[1].relatedReading, undefined);
 });
+
+// #418/#427（2026-11-30）：开头署名用竖线（「作者｜李佳琪」「作者 | koko」），以前认不出，开头只剩
+// 「本文为X原创，转载请联系出处。」，作者丢了；题图来源挪到头图下面后，后面的署名行仍算头部、照删。
+test('转载署名：竖线署名也进开头，题图图注后的头部署名行照删', () => {
+  const cases = [
+    [[img('https://mmbiz.qpic.cn/head.jpg'), cap('题图｜美宜佳'),
+      p('出品｜虎嗅商业消费组'), p('作者｜李佳琪'), p('编辑｜苗正卿'),
+      p('上海浦东康安路，一个办公园区临街的位置，新开了一家不太像便利店的便利店。'), p('进去先看到咖啡。')],
+    '商业弧光', '本文为商业弧光原创，作者：李佳琪，转载请联系出处。'],
+    [[img('https://mmbiz.qpic.cn/head.jpg'), cap('题图 | 视觉中国'),
+      p('百亿平台推出行业内早已司空见惯的冷冻蛋糕，当然无可厚非。'),
+      p('作者 | koko'), p('编辑 | 陆一鸣'),
+      p('因为一份“保质期超长”的蛋糕，带货界顶流董宇辉引发了互联网上长达半个多月的讨论。'), p('更多正文。')],
+    '新周刊', '本文为新周刊原创，作者：koko，转载请联系出处。'],
+  ];
+  for (const [elems, sourceName, want] of cases) {
+    const out = applyFoodTalksBehavior(elems, DEFAULT_CONFIG, { isRepost: true, sourceName });
+    assert.equal(out[0].k, 'author');
+    assert.equal(out[0].text, want);
+    assert.equal(out[1].k, 'img');
+    assert.equal(out[2].k, 'cap', '题图来源仍挂在头图下面');
+    const rest = out.slice(1).map(textOf).join('\n');
+    assert.doesNotMatch(rest, /^(?:出品|作者|编辑)\s*[｜|]/m, '头部署名行已并进开头或删掉');
+  }
+});
