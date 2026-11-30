@@ -26,10 +26,10 @@ import (
 )
 
 const (
-	flashEnabledEnv    = "FLASH_ENABLED"
-	flashGiveUpAfter   = 24 * time.Hour
-	flashConcurrent    = 2
-	flashSiteRecent    = 50 // 写稿时给模型看的网站最近快讯、资讯各几条
+	flashEnabledEnv  = "FLASH_ENABLED"
+	flashGiveUpAfter = 24 * time.Hour
+	flashConcurrent  = 2
+	flashSiteRecent  = 50 // 写稿时给模型看的网站最近快讯、资讯各几条
 )
 
 var flashRetryDelays = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, 30 * time.Minute}

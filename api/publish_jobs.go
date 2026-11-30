@@ -132,7 +132,7 @@ type publishJob struct {
 	// 建单时定下、永不改；读写 FoodTalks 一律经 p.siteAPI(job)（foodtalks_site.go）。
 	FoodTalksSite string `json:"foodtalks_site,omitempty"`
 	// Flow 机器入口带来的流程：空=普通稿，auto_reprint=资讯订阅的自动转载（publish_reprint.go）。建单时定下。
-	Flow string `json:"flow,omitempty"`
+	Flow          string `json:"flow,omitempty"`
 	ArticleURL    string `json:"article_url,omitempty"`
 	PublishedAt   string `json:"published_at,omitempty"`
 	UnpublishedAt string `json:"unpublished_at,omitempty"`
@@ -212,13 +212,13 @@ type publishJob struct {
 	NotificationAttempts int    `json:"notification_attempts,omitempty"`
 	NotificationError    string `json:"notification_error,omitempty"`
 	NotificationSentAt   string `json:"notification_sent_at,omitempty"`
-	ReviewedBy           string `json:"reviewed_by,omitempty"`           // 审核人 open_id（飞书卡片回调 operator；HTTP 审核为空）
+	ReviewedBy           string `json:"reviewed_by,omitempty"` // 审核人 open_id（飞书卡片回调 operator；HTTP 审核为空）
 	// ReviewedByName 自动转载稿公开前读到的审核人真名，正文「责任编辑：」用它（publish_reprint.go）。
-	ReviewedByName string `json:"reviewed_by_name,omitempty"`
-	ReviewedAt           string `json:"reviewed_at,omitempty"`           // 审核时刻（RFC3339 UTC）
-	ReviewAction         string `json:"review_action,omitempty"`         // approve / reject；publicizing 恢复的授权凭据
-	ReviewForced         bool   `json:"review_forced,omitempty"`         // 阻断级风险下的强制发布（2026-08-07 用户裁定），终态卡与留痕据此标注
-	ApprovedRiskVersion  string `json:"approved_risk_version,omitempty"` // approve 当刻与风险快照绑定的摘要
+	ReviewedByName      string `json:"reviewed_by_name,omitempty"`
+	ReviewedAt          string `json:"reviewed_at,omitempty"`           // 审核时刻（RFC3339 UTC）
+	ReviewAction        string `json:"review_action,omitempty"`         // approve / reject；publicizing 恢复的授权凭据
+	ReviewForced        bool   `json:"review_forced,omitempty"`         // 阻断级风险下的强制发布（2026-08-07 用户裁定），终态卡与留痕据此标注
+	ApprovedRiskVersion string `json:"approved_risk_version,omitempty"` // approve 当刻与风险快照绑定的摘要
 	// SiteDuplicateNewsID 同题防重标记：CMS 上与本任务同题且已发布的另一篇资讯 id
 	//（多为运营手工发布），发卡/刷卡时 best effort 更新，卡片据此标红提醒。
 	SiteDuplicateNewsID int64 `json:"site_duplicate_news_id,omitempty"`
