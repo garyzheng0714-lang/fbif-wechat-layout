@@ -25,6 +25,8 @@ docs/*
 !docs/foodtalks-home-banner.md
 # FoodTalks 快讯：怎么走、接口、试跑、费用和等用户定的事（CLAUDE.md 红线 53 引用）
 !docs/foodtalks-flash.md
+# FoodTalks 客户投稿：排版工具这一侧怎么走、查过的、没做的（CLAUDE.md 红线 55 引用）
+!docs/foodtalks-contrib.md
 # 块格式说明书与外发通用版正文块说明由测试从代码生成、测试也拿它们比对，必须入库（平台说明书只在分发服务）
 !docs/article-blocks.md
 !docs/article-blocks.schema.json

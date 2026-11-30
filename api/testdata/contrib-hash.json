@@ -1,0 +1,68 @@
+{
+  "_note": "投稿系统 internal/blocks（FoodTalks-客户投稿）算出来的：content 是交稿时的样子，canonical、hash 是它的规范 JSON 和内容哈希。两边算法一致靠这份考。",
+  "canonical": "{\"author\":\"张三\",\"blocks\":[{\"k\":\"txt\",\"runs\":[{\"text\":\"第一段，\",\"type\":\"txt\"},{\"bold\":true,\"text\":\"加粗\",\"type\":\"txt\"},{\"href\":\"https://example.com/a?x=1\u0026y=2\",\"text\":\"官网\",\"type\":\"link\"}]},{\"k\":\"h\",\"level\":2,\"text\":\"一、市场\"},{\"k\":\"h\",\"level\":3,\"text\":\"1. 细分\"},{\"dataH\":\"720\",\"dataRatio\":\"0.6667\",\"dataW\":\"1080\",\"k\":\"img\",\"src\":\"contrib-image:img_body01\"},{\"k\":\"cap\",\"text\":\"图注 \u003c说明\u003e\"},{\"k\":\"cap\",\"text\":\"图片来源：示例\"},{\"k\":\"txt\",\"runs\":[{\"text\":\"结尾 \\\\ 反斜杠 \\u2028 行分隔\",\"type\":\"txt\"}]}],\"coverImageId\":\"img_cover01\",\"sourceName\":\"示例食品有限公司\",\"subtype\":\"industry_trend\",\"summary\":\"一句话摘要：\\\"零添加\\\"\",\"title\":\"「新品」A\u0026B 公司发布 \u003c低糖\u003e 酸奶\"}",
+  "content": {
+    "title": "「新品」A\u0026B 公司发布 \u003c低糖\u003e 酸奶",
+    "subtype": "industry_trend",
+    "summary": "一句话摘要：\"零添加\"",
+    "sourceName": "示例食品有限公司",
+    "author": "张三",
+    "coverImageId": "img_cover01",
+    "blocks": [
+      {
+        "k": "txt",
+        "runs": [
+          {
+            "type": "txt",
+            "text": "第一段，"
+          },
+          {
+            "type": "txt",
+            "text": "加粗",
+            "bold": true
+          },
+          {
+            "type": "link",
+            "text": "官网",
+            "href": "https://example.com/a?x=1\u0026y=2"
+          }
+        ]
+      },
+      {
+        "k": "h",
+        "text": "一、市场",
+        "level": 2
+      },
+      {
+        "k": "h",
+        "text": "1. 细分",
+        "level": 3
+      },
+      {
+        "k": "img",
+        "src": "contrib-image:img_body01",
+        "dataW": "1080",
+        "dataH": "720",
+        "dataRatio": "0.6667"
+      },
+      {
+        "k": "cap",
+        "text": "图注 \u003c说明\u003e"
+      },
+      {
+        "k": "cap",
+        "text": "图片来源：示例"
+      },
+      {
+        "k": "txt",
+        "runs": [
+          {
+            "type": "txt",
+            "text": "结尾 \\ 反斜杠 \u2028 行分隔"
+          }
+        ]
+      }
+    ]
+  },
+  "hash": "sha256:bd706b0550f3d10ee5463ce22f79b4653a2d976f43fb1f1350806aa47b3ef3ba"
+}

@@ -183,7 +183,11 @@ func publishStatusCallbackMessageID(prefix string, jobID, seq int64) string {
 
 // signPublishStatusCallback Standard Webhooks 的对称签名：v1,base64(HMAC-SHA256(密钥, "id.时间戳.请求体"))。
 func signPublishStatusCallback(secret, msgID string, timestamp int64, body []byte) string {
-	mac := hmac.New(sha256.New, []byte(secret))
+	return signStatusCallbackKey([]byte(secret), msgID, timestamp, body)
+}
+
+func signStatusCallbackKey(key []byte, msgID string, timestamp int64, body []byte) string {
+	mac := hmac.New(sha256.New, key)
 	fmt.Fprintf(mac, "%s.%d.", msgID, timestamp)
 	mac.Write(body)
 	return "v1," + base64.StdEncoding.EncodeToString(mac.Sum(nil))
@@ -232,6 +236,11 @@ type publishStatusCallbacks struct {
 	client    *http.Client
 	now       func() time.Time
 	jitter    func(time.Duration) time.Duration
+	// encode、key 不设就是推给资讯订阅那套：{type,timestamp,data} 信封、同步令牌签名。
+	// 客户投稿推给投稿站时请求体就是快照本身、签名用投稿站那把回调钥匙（contrib_jobs.go）。
+	encode func(e publishStatusCallbackEntry) ([]byte, error)
+	key    func() ([]byte, error)
+	peer   string // 报错时说推给谁
 
 	mu    sync.Mutex
 	due   map[int64]*publishStatusCallbackEntry
@@ -357,11 +366,25 @@ func (c *publishStatusCallbacks) nextDue() (*publishStatusCallbackEntry, time.Ti
 }
 
 func (c *publishStatusCallbacks) deliver(ctx context.Context, e publishStatusCallbackEntry) (publishStatusCallbackResult, time.Duration, string) {
-	secret := publishSyncServiceToken()
-	if secret == "" {
+	var key []byte
+	if c.key != nil {
+		k, err := c.key()
+		if err != nil {
+			return publishStatusCallbackFailed, 0, err.Error()
+		}
+		key = k
+	} else if secret := publishSyncServiceToken(); secret != "" {
+		key = []byte(secret)
+	} else {
 		return publishStatusCallbackFailed, 0, "PUBLISH_SYNC_SERVICE_TOKEN 未配置，没法签名"
 	}
-	body, err := publishStatusCallbackBody(c.eventType, e.jobID, e.seq, e.queuedAt, e.snapshot)
+	var body []byte
+	var err error
+	if c.encode != nil {
+		body, err = c.encode(e)
+	} else {
+		body, err = publishStatusCallbackBody(c.eventType, e.jobID, e.seq, e.queuedAt, e.snapshot)
+	}
 	if err != nil {
 		return publishStatusCallbackFailed, 0, "请求体生成失败：" + err.Error()
 	}
@@ -375,10 +398,14 @@ func (c *publishStatusCallbacks) deliver(ctx context.Context, e publishStatusCal
 	req.Header.Set("User-Agent", "FBIF-layout-status-callback/1")
 	req.Header.Set("webhook-id", msgID)
 	req.Header.Set("webhook-timestamp", strconv.FormatInt(timestamp, 10))
-	req.Header.Set("webhook-signature", signPublishStatusCallback(secret, msgID, timestamp, body))
+	req.Header.Set("webhook-signature", signStatusCallbackKey(key, msgID, timestamp, body))
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return publishStatusCallbackFailed, 0, "资讯订阅不可达：" + err.Error()
+		peer := c.peer
+		if peer == "" {
+			peer = "资讯订阅"
+		}
+		return publishStatusCallbackFailed, 0, peer + "不可达：" + err.Error()
 	}
 	defer resp.Body.Close()
 	snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 300))

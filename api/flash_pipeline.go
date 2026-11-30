@@ -21,7 +21,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -97,31 +96,24 @@ type flashPipeline struct {
 	aiNote   string // 正文最后加的 AI 说明（flashSiteTarget.aiNote）
 	now      func() time.Time
 
-	mu      sync.Mutex
-	running map[int64]bool
-	again   map[int64]bool
-	timers  map[int64]*time.Timer
-	slots   chan struct{}
-	stopped bool
+	*jobRunner // 排队、到点重试（job_runner.go）
 }
 
 func newFlashPipeline(store *flashJobStore) *flashPipeline {
 	target := flashSiteTargetFromEnv()
-	return &flashPipeline{
+	p := &flashPipeline{
 		store:    store,
 		source:   fetchFlashSource,
 		writer:   flashWriter{ai: mimoFlashAI, now: time.Now},
 		risk:     aiAssessRiskText,
 		now:      time.Now,
-		running:  map[int64]bool{},
-		again:    map[int64]bool{},
-		timers:   map[int64]*time.Timer{},
-		slots:    make(chan struct{}, flashConcurrent),
 		site:     target.site,
 		frontURL: target.front,
 		siteName: target.label,
 		aiNote:   target.aiNote,
 	}
+	p.jobRunner = newJobRunner(flashConcurrent, p.advance)
+	return p
 }
 
 // card 这条快讯现在的审核卡。
@@ -166,65 +158,6 @@ func (p *flashPipeline) recover() {
 		}
 		p.kick(j.ID)
 	}
-}
-
-func (p *flashPipeline) stop() {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.stopped = true
-	for id, t := range p.timers {
-		t.Stop()
-		delete(p.timers, id)
-	}
-}
-
-// kick 让这一篇往前走；正在走就等它这一步走完再看一眼。
-func (p *flashPipeline) kick(id int64) {
-	p.mu.Lock()
-	if p.stopped {
-		p.mu.Unlock()
-		return
-	}
-	if p.running[id] {
-		p.again[id] = true
-		p.mu.Unlock()
-		return
-	}
-	p.running[id] = true
-	p.mu.Unlock()
-	go func() {
-		for {
-			p.slots <- struct{}{}
-			p.advance(id)
-			<-p.slots
-			p.mu.Lock()
-			if p.again[id] && !p.stopped {
-				delete(p.again, id)
-				p.mu.Unlock()
-				continue
-			}
-			delete(p.running, id)
-			p.mu.Unlock()
-			return
-		}
-	}()
-}
-
-func (p *flashPipeline) scheduleAt(id int64, at time.Time) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.stopped {
-		return
-	}
-	if t := p.timers[id]; t != nil {
-		t.Stop()
-	}
-	p.timers[id] = time.AfterFunc(time.Until(at), func() {
-		p.mu.Lock()
-		delete(p.timers, id)
-		p.mu.Unlock()
-		p.kick(id)
-	})
 }
 
 // advance 一步一步走，直到要等人、到头、或排了重试。

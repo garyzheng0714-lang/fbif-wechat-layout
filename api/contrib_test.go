@@ -1,0 +1,619 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// 投稿系统 internal/blocks 算出来的样例（testdata/contrib-hash.json），两边规范 JSON 和哈希必须一字不差。
+func TestContribHashMatchesSubmissionSystem(t *testing.T) {
+	vec := loadContribVector(t)
+	c, err := parseContribContent(vec.Content, contribRefStored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(c.canonical()); got != vec.Canonical {
+		t.Fatalf("规范 JSON 和投稿系统的不一样：\n排版工具 %s\n投稿系统 %s", got, vec.Canonical)
+	}
+	if got := c.hash(); got != vec.Hash {
+		t.Fatalf("内容哈希 %s，投稿系统算的是 %s", got, vec.Hash)
+	}
+	if ids := strings.Join(c.imageIDs(), ","); ids != "img_cover01,img_body01" {
+		t.Fatalf("用到的图 %s", ids)
+	}
+}
+
+type contribVector struct {
+	Content   json.RawMessage `json:"content"`
+	Canonical string          `json:"canonical"`
+	Hash      string          `json:"hash"`
+}
+
+func loadContribVector(t *testing.T) contribVector {
+	t.Helper()
+	b, err := os.ReadFile("testdata/contrib-hash.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v contribVector
+	if err := json.Unmarshal(b, &v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func TestContribParseRejectsOutsideWhitelist(t *testing.T) {
+	base := `{"title":"t","subtype":"other","summary":"","sourceName":"","author":"","coverImageId":"c1","blocks":%s}`
+	cases := map[string]string{
+		"多一种块":       `[{"k":"table","rows":[]}]`,
+		"多一个字段":      `[{"k":"txt","runs":[{"type":"txt","text":"a"}],"color":"red"}]`,
+		"片段带字色":      `[{"k":"txt","runs":[{"type":"txt","text":"a","color":"ff0000"}]}]`,
+		"脚本链接":       `[{"k":"txt","runs":[{"type":"link","text":"a","href":"javascript:alert(1)"}]}]`,
+		"图注不跟图片":     `[{"k":"cap","text":"a"}]`,
+		"四级标题":       `[{"k":"h","text":"a","level":4}]`,
+		"图片引用外站":     `[{"k":"img","src":"https://evil.example/a.png"}]`,
+		"图片用占位地址交稿":  `[{"k":"img","src":"https://contrib.invalid/img/a1"}]`,
+		"段落里塞 html":  `[{"k":"txt","runs":[{"type":"txt","text":"a"}],"text":"<b>x</b>"}]`,
+		"普通文字带链接":    `[{"k":"txt","runs":[{"type":"txt","text":"a","href":"https://example.com"}]}]`,
+		"内容后面还有一个对象": `[]}{"x":1`,
+	}
+	for name, blocks := range cases {
+		if _, err := parseContribContent(json.RawMessage(fmt.Sprintf(base, blocks)), contribRefStored); !errors.Is(err, errContribContent) {
+			t.Errorf("%s：应该拒收，结果 %v", name, err)
+		}
+	}
+	if _, err := parseContribContent(json.RawMessage(fmt.Sprintf(base, `[{"k":"img","src":"https://contrib.invalid/img/a1"},{"k":"cap","text":"图"}]`)), contribRefPlaceholder); err != nil {
+		t.Fatalf("排版预览用占位地址应该收：%v", err)
+	}
+}
+
+func TestContribReviewImageURLAllowed(t *testing.T) {
+	for raw, want := range map[string]bool{
+		"https://mp.foodtalks.cn/test/files/review/d1/1/img_a?sig=ab": true,
+		"https://mp.foodtalks.cn/files/review/d1/1/img_a?sig=ab":      false, // 正式站上线时再加
+		"http://mp.foodtalks.cn/test/files/review/d1/1/img_a":         false,
+		"https://evil.example/test/files/review/d1/1/img_a":           false,
+		"https://mp.foodtalks.cn/test/files/review/../../etc":         false,
+		"https://user@mp.foodtalks.cn/test/files/review/d1/1/img_a":   false,
+		"https://mp.foodtalks.cn/test/files/review/":                  false,
+	} {
+		if got := contribReviewImageURLAllowed(raw); got != want {
+			t.Errorf("%s：%v，应为 %v", raw, got, want)
+		}
+	}
+}
+
+// ---------- 流水线 ----------
+
+type fakeContribSite struct {
+	mu     sync.Mutex
+	news   map[int64]foodTalksNewsDetail
+	writes []foodTalksNews
+	nextID int64
+}
+
+func (s *fakeContribSite) CreateNews(_ context.Context, n foodTalksNews) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n.ID != 0 {
+		return 0, errors.New("新建不能带编号")
+	}
+	s.nextID++
+	n.ID = s.nextID
+	s.save(n)
+	return n.ID, nil
+}
+
+func (s *fakeContribSite) UpdateNews(_ context.Context, n foodTalksNews) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.news[n.ID]; !ok {
+		return fmt.Errorf("没有 %d", n.ID)
+	}
+	s.save(n)
+	return nil
+}
+
+func (s *fakeContribSite) save(n foodTalksNews) {
+	if s.news == nil {
+		s.news = map[int64]foodTalksNewsDetail{}
+	}
+	s.writes = append(s.writes, n)
+	s.news[n.ID] = foodTalksNewsDetail{ID: n.ID, Title: n.Title, Content: n.Content, PublishStatus: n.PublishStatus, CoverImg: n.CoverImg}
+}
+
+func (s *fakeContribSite) GetNews(_ context.Context, id int64) (foodTalksNewsDetail, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, ok := s.news[id]
+	if !ok {
+		return d, fmt.Errorf("没有 %d", id)
+	}
+	return d, nil
+}
+
+func (s *fakeContribSite) PreviewToken(context.Context, int64) (string, error) { return "tok", nil }
+
+func (s *fakeContribSite) snapshot() []foodTalksNews {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]foodTalksNews(nil), s.writes...)
+}
+
+type contribTestEnv struct {
+	p     *contribPipeline
+	site  *fakeContribSite
+	cards *fakeFlashCards
+	files map[string][]byte
+	mu    sync.Mutex
+}
+
+func newContribTestEnv(t *testing.T) *contribTestEnv {
+	t.Helper()
+	contribCallbackURL = "http://127.0.0.1:1/internal/contrib/status" // 测试里不真推
+	t.Cleanup(func() { contribCallbackURL = "http://127.0.0.1:18230/internal/contrib/status" })
+	env := &contribTestEnv{site: &fakeContribSite{}, cards: &fakeFlashCards{chat: "oc_contrib_test"}, files: map[string][]byte{}}
+	p := newContribPipeline(newContribJobStore(filepath.Join(t.TempDir(), "contrib-jobs.json")))
+	p.site = func() (contribSiteAPI, error) { return env.site, nil }
+	p.cards = env.cards
+	p.render = func(_ context.Context, c contribContent, _ contribMember, ref contribImageRef) (publishRenderResult, error) {
+		var b strings.Builder
+		for _, blk := range c.layoutBlocks(ref) {
+			switch blk.K {
+			case "img":
+				b.WriteString(`<p><img src="` + blk.Src + `"></p>`)
+			case "txt":
+				b.WriteString("<p>" + inlinePlainText(blk.Text, blk.Runs) + "</p>")
+			default:
+				b.WriteString("<p>" + blk.Text + "</p>")
+			}
+		}
+		return publishRenderResult{HTML: b.String(), OutputHash: publishRenderOutputHash(b.String())}, nil
+	}
+	p.risk = func(context.Context, string, string, string) (publishRiskAssessment, error) {
+		return publishRiskAssessment{Level: publishRiskPass}, nil
+	}
+	p.fetchImage = func(_ context.Context, u string) ([]byte, error) {
+		env.mu.Lock()
+		defer env.mu.Unlock()
+		if b, ok := env.files[u]; ok {
+			return b, nil
+		}
+		return nil, errors.New("HTTP 404")
+	}
+	p.storeImage = func(_ context.Context, name, _ string, data []byte) (string, error) {
+		env.mu.Lock()
+		defer env.mu.Unlock()
+		u := "https://oss.example.com/" + name
+		env.files[u] = append([]byte(nil), data...)
+		return u, nil
+	}
+	env.p = p
+	t.Cleanup(p.stop)
+	return env
+}
+
+var contribPNG = []byte("\x89PNG\r\n\x1a\n0000IHDR-cover")
+var contribJPG = []byte("\xff\xd8\xff\xe0-body-image")
+
+// sub 一版投稿：图在投稿系统的审稿图地址上，sha256 记着。
+func (env *contribTestEnv) sub(t *testing.T, version int, title string) contribSubmission {
+	t.Helper()
+	vec := loadContribVector(t)
+	c, err := parseContribContent(vec.Content, contribRefStored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if title != "" {
+		c.Title = title
+	}
+	images := map[string]contribImage{}
+	for id, data := range map[string][]byte{"img_cover01": contribPNG, "img_body01": contribJPG} {
+		u := fmt.Sprintf("https://mp.foodtalks.cn/test/files/review/d_test/%d/%s?sig=ab&x=1", version, id)
+		env.mu.Lock()
+		env.files[u] = data
+		env.mu.Unlock()
+		images[id] = contribImage{URL: u, SHA256: sha256Hex(data), Width: 10, Height: 10}
+	}
+	return contribSubmission{DraftID: "d_test", Version: version, Hash: c.hash(),
+		Member: contribMember{Issuer: "fbif", ID: "m1", Name: "李四", Company: "示例食品有限公司"}, Content: c, Images: images}
+}
+
+func waitContribStage(t *testing.T, p *contribPipeline, id int64, stage string) contribJob {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		job, err := p.store.byID(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if job.Stage == stage && !p.busy(id) {
+			return job
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("投稿 #%d 等不到 %s，现在是 %s（%s）", id, stage, job.Stage, job.Error)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func contribSnapshotStatus(t *testing.T, j contribJob) contribState {
+	t.Helper()
+	var s contribState
+	if err := json.Unmarshal(j.StatusCallback.Snapshot, &s); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestContribSubmitToPublishOnTestSite(t *testing.T) {
+	env := newContribTestEnv(t)
+	job, changed, err := env.p.submit(env.sub(t, 1, ""))
+	if err != nil || !changed {
+		t.Fatalf("收稿 %v %v", changed, err)
+	}
+	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
+	writes := env.site.snapshot()
+	if len(writes) != 1 || writes[0].PublishStatus != foodTalksPublishStatusDraft || writes[0].ID != 1 {
+		t.Fatalf("应该在测试站建一篇隐藏草稿：%+v", writes)
+	}
+	draft := writes[0]
+	if !strings.Contains(draft.Content, "https://mp.foodtalks.cn/test/files/review/d_test/1/img_body01?sig=ab&amp;x=1") ||
+		strings.Contains(draft.Content, contribImagePlaceholder) || !strings.HasPrefix(draft.CoverImg, "https://mp.foodtalks.cn/test/files/review/") {
+		t.Fatalf("草稿里的图应该是投稿系统的审稿图地址：%s / %s", draft.Content, draft.CoverImg)
+	}
+	if draft.SourceType != contribCategorySourceType || draft.SourceName != "示例食品有限公司" || draft.Author != "张三" {
+		t.Fatalf("来源、作者不对：%+v", draft)
+	}
+	if env.cards.sentCount() != 1 || job.CardBatch != 1 || job.CardChatID != "oc_contrib_test" {
+		t.Fatalf("应该发一张卡：%d 张，批次 %d", env.cards.sentCount(), job.CardBatch)
+	}
+	if job.FinalHash == "" || job.FinalHash != contribFinalHash(job) {
+		t.Fatal("整套待发内容的指纹没记上")
+	}
+	if s := contribSnapshotStatus(t, job); s.Status != "pending" || s.Version != 1 || s.Hash != job.Hash {
+		t.Fatalf("客户看到的应是待审核：%+v", s)
+	}
+
+	if _, err := env.p.approve(job.ID, 1, 0, "ou_reviewer"); err == nil {
+		t.Fatal("旧批次的卡不该认")
+	}
+	if _, err := env.p.approve(job.ID, 1, 1, "ou_reviewer"); err != nil {
+		t.Fatal(err)
+	}
+	job = waitContribStage(t, env.p, job.ID, contribStagePublished)
+	writes = env.site.snapshot()
+	last := writes[len(writes)-1]
+	if last.PublishStatus != foodTalksPublishStatusPublished || last.ID != 1 {
+		t.Fatalf("应该公开同一篇：%+v", last)
+	}
+	if strings.Contains(last.Content, "mp.foodtalks.cn") || strings.Contains(last.Content, contribImagePlaceholder) ||
+		!strings.Contains(last.Content, "https://oss.example.com/contrib-d_test-img_body01.jpg") ||
+		last.CoverImg != "https://oss.example.com/contrib-d_test-img_cover01.png" {
+		t.Fatalf("公开的图应该全换成图床地址：%s / %s", last.Content, last.CoverImg)
+	}
+	if job.ArticleURL != foodTalksTestFrontURL+"/news/1" || len(job.Mirrored) != 2 {
+		t.Fatalf("文章链接 %s，转存 %v", job.ArticleURL, job.Mirrored)
+	}
+	if s := contribSnapshotStatus(t, job); s.Status != "published" || s.URL != job.ArticleURL || s.Reason != "" {
+		t.Fatalf("客户看到的应是已发布：%+v", s)
+	}
+	if job.StatusCallback.Seq != 3 {
+		t.Fatalf("待审核、发布中、已发布三次，序号 %d", job.StatusCallback.Seq)
+	}
+}
+
+func TestContribReturnThenNewVersionUpdatesSameDraft(t *testing.T) {
+	env := newContribTestEnv(t)
+	job, _, _ := env.p.submit(env.sub(t, 1, ""))
+	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
+	if _, _, err := env.p.store.submit(env.sub(t, 2, "改过的标题")); !errors.Is(err, errContribNotReturned) {
+		t.Fatalf("待审核时不收新版本：%v", err)
+	}
+	if _, err := env.p.decide(job.ID, 1, 1, contribStageReturned, " ", "ou_reviewer"); err == nil {
+		t.Fatal("退回不写原因不该认")
+	}
+	job, err := env.p.decide(job.ID, 1, 1, contribStageReturned, "补一张产品图", "ou_reviewer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := contribSnapshotStatus(t, job); s.Status != "returned" || s.Reason != "补一张产品图" {
+		t.Fatalf("客户应看到退回和原因：%+v", s)
+	}
+	if _, _, err := env.p.store.submit(env.sub(t, 1, "又一个标题")); !errors.Is(err, errContribVersionConflict) {
+		t.Fatalf("同一版不同内容应拒：%v", err)
+	}
+	same, changed, err := env.p.store.submit(env.sub(t, 1, ""))
+	if err != nil || changed || same.Stage != contribStageReturned {
+		t.Fatalf("同版同哈希回原样：%v %v %s", changed, err, same.Stage)
+	}
+	job, changed, err = env.p.submit(env.sub(t, 2, "改过的标题"))
+	if err != nil || !changed {
+		t.Fatal(changed, err)
+	}
+	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
+	writes := env.site.snapshot()
+	if len(writes) != 2 || writes[1].ID != 1 || writes[1].Title != "改过的标题" || writes[1].PublishStatus != foodTalksPublishStatusDraft {
+		t.Fatalf("第二版应该更新同一篇草稿：%+v", writes)
+	}
+	if job.CardBatch != 2 || env.cards.sentCount() != 2 {
+		t.Fatalf("换版要发新卡：批次 %d，%d 张", job.CardBatch, env.cards.sentCount())
+	}
+	if _, err := env.p.approve(job.ID, 1, 1, "ou_reviewer"); err == nil {
+		t.Fatal("旧版本的卡不该认")
+	}
+	if _, _, err := env.p.store.submit(env.sub(t, 1, "")); !errors.Is(err, errContribStaleVersion) {
+		t.Fatalf("旧版本应拒：%v", err)
+	}
+}
+
+func TestContribStopsWhenDraftTouchedInAdmin(t *testing.T) {
+	env := newContribTestEnv(t)
+	job, _, _ := env.p.submit(env.sub(t, 1, ""))
+	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
+	env.site.mu.Lock()
+	d := env.site.news[job.NewsID]
+	d.Content += "<p>编辑在后台加的一段</p>"
+	env.site.news[job.NewsID] = d
+	env.site.mu.Unlock()
+	if _, err := env.p.approve(job.ID, 1, 1, "ou_reviewer"); err != nil {
+		t.Fatal(err)
+	}
+	job = waitContribStage(t, env.p, job.ID, contribStageFailed)
+	if !strings.Contains(job.Error, "有人改过") {
+		t.Fatalf("应该停下等人核对：%s", job.Error)
+	}
+	for _, w := range env.site.snapshot() {
+		if w.PublishStatus == foodTalksPublishStatusPublished {
+			t.Fatal("后台改过的不该覆盖公开")
+		}
+	}
+	if s := contribSnapshotStatus(t, job); s.Status != "publishing" {
+		t.Fatalf("发布那步出错客户仍看到发布中：%+v", s)
+	}
+}
+
+func TestContribImageMustMatchSHA256(t *testing.T) {
+	env := newContribTestEnv(t)
+	sub := env.sub(t, 1, "")
+	job, _, _ := env.p.submit(sub)
+	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
+	env.mu.Lock()
+	env.files[sub.Images["img_body01"].URL] = []byte("\xff\xd8\xff\xe0-换掉了")
+	env.mu.Unlock()
+	if _, err := env.p.approve(job.ID, 1, 1, "ou_reviewer"); err != nil {
+		t.Fatal(err)
+	}
+	job = waitContribStage(t, env.p, job.ID, contribStageFailed)
+	if !strings.Contains(job.Error, "不一样") {
+		t.Fatalf("图换了应该停下：%s", job.Error)
+	}
+	for _, w := range env.site.snapshot() {
+		if w.PublishStatus == foodTalksPublishStatusPublished {
+			t.Fatal("图对不上不该公开")
+		}
+	}
+}
+
+func TestContribRiskBlockCannotApprove(t *testing.T) {
+	env := newContribTestEnv(t)
+	env.p.risk = func(context.Context, string, string, string) (publishRiskAssessment, error) {
+		return publishRiskAssessment{Level: publishRiskBlock}, nil
+	}
+	job, _, _ := env.p.submit(env.sub(t, 1, ""))
+	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
+	if _, err := env.p.approve(job.ID, 1, 1, "ou_reviewer"); err == nil {
+		t.Fatal("风险判了不能发的不该通过")
+	}
+	card, _ := json.Marshal(env.p.card(job))
+	if bytes.Contains(card, []byte(contribCardActionApprove)) {
+		t.Fatal("卡上不该有通过按钮")
+	}
+}
+
+// 卡片按钮只认发卡的那个群（或审核人名单），旧批次的卡点不动。
+func TestContribCardActionChecksChatAndBatch(t *testing.T) {
+	t.Setenv("FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS", "1")
+	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "")
+	env := newContribTestEnv(t)
+	job, _, _ := env.p.submit(env.sub(t, 1, ""))
+	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
+	raw := func(action string, batch int) json.RawMessage {
+		b, _ := json.Marshal(map[string]any{"action": action, "contrib_id": job.ID, "version": 1, "batch": batch})
+		return b
+	}
+	if out, handled := env.p.cardAction("ou_abcdefghijklmnop", "oc_other", raw(contribCardActionApprove, 1), nil); !handled || out.toastType != "error" {
+		t.Fatalf("别的群点不该认：%+v", out)
+	}
+	if out, _ := env.p.cardAction("ou_abcdefghijklmnop", "oc_contrib_test", raw(contribCardActionReturn, 1), map[string]any{contribReasonField: ""}); out.toastType != "error" {
+		t.Fatalf("退回不写原因不该认：%+v", out)
+	}
+	if out, _ := env.p.cardAction("ou_abcdefghijklmnop", "oc_contrib_test", raw(contribCardActionReject, 1), map[string]any{contribReasonField: "不符合投稿要求"}); out.toastType != "success" {
+		t.Fatalf("不采用应该成：%+v", out)
+	}
+	job, _ = env.p.store.byID(job.ID)
+	if s := contribSnapshotStatus(t, job); job.Stage != contribStageRejected || s.Status != "rejected" || s.Reason != "不符合投稿要求" {
+		t.Fatalf("%s %+v", job.Stage, s)
+	}
+	if _, handled := env.p.cardAction("ou_abcdefghijklmnop", "oc_contrib_test", json.RawMessage(`{"action":"approve","job_id":1}`), nil); handled {
+		t.Fatal("文章卡的按钮不该被投稿接走")
+	}
+}
+
+// ---------- 接口 ----------
+
+func TestContribHTTPEntry(t *testing.T) {
+	t.Setenv(contribTokenEnv, "contrib-test-token-0123456789")
+	env := newContribTestEnv(t)
+	h := contribHandler(env.p)
+	call := func(method, path, token string, body any) (int, map[string]any) {
+		var r io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			r = bytes.NewReader(b)
+		}
+		req := httptest.NewRequest(method, path, r)
+		if token != "" {
+			req.Header.Set(contribTokenHeader, token)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		var out map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return rec.Code, out
+	}
+	sub := env.sub(t, 1, "")
+	body := func(mut func(m map[string]any)) map[string]any {
+		m := map[string]any{"draftId": sub.DraftID, "version": 1, "hash": sub.Hash, "member": sub.Member,
+			"content": sub.Content, "images": sub.Images}
+		if mut != nil {
+			mut(m)
+		}
+		return m
+	}
+	const tok = "contrib-test-token-0123456789"
+	if code, _ := call("POST", "/api/contrib/v1/submissions", "", body(nil)); code != 401 {
+		t.Fatalf("不带钥匙 %d", code)
+	}
+	if code, _ := call("POST", "/api/contrib/v1/submissions", "wrong-token-wrong-token-xxxx", body(nil)); code != 401 {
+		t.Fatalf("钥匙错 %d", code)
+	}
+	if code, out := call("POST", "/api/contrib/v1/submissions", tok, body(func(m map[string]any) { m["hash"] = "sha256:00" })); code != 400 || out["error"] != "hash_mismatch" {
+		t.Fatalf("哈希不对 %d %v", code, out)
+	}
+	if code, out := call("POST", "/api/contrib/v1/submissions", tok, body(func(m map[string]any) {
+		imgs := map[string]contribImage{"img_cover01": sub.Images["img_cover01"]}
+		m["images"] = imgs
+	})); code != 400 || out["error"] != "images_mismatch" {
+		t.Fatalf("少一张图 %d %v", code, out)
+	}
+	if code, out := call("POST", "/api/contrib/v1/submissions", tok, body(func(m map[string]any) { m["html"] = "<p>x</p>" })); code != 400 || out["error"] != "bad_request" {
+		t.Fatalf("多带字段 %d %v", code, out)
+	}
+	if code, out := call("GET", "/api/contrib/v1/submissions/d_test", tok, nil); code != 404 || out["error"] != "not_found" {
+		t.Fatalf("还没交 %d %v", code, out)
+	}
+	if code, out := call("POST", "/api/contrib/v1/submissions", tok, body(nil)); code != 200 || out["status"] != "pending" {
+		t.Fatalf("收稿 %d %v", code, out)
+	}
+	if code, out := call("POST", "/api/contrib/v1/submissions", tok, body(nil)); code != 200 || out["status"] != "pending" {
+		t.Fatalf("同版同哈希再交回原样 %d %v", code, out)
+	}
+	job, _ := env.p.store.byDraft("d_test")
+	waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
+	if code, out := call("GET", "/api/contrib/v1/submissions/d_test", tok, nil); code != 200 || out["status"] != "pending" || out["seq"] != float64(1) || out["draftId"] != "d_test" {
+		t.Fatalf("对账 %d %v", code, out)
+	}
+	if code, out := call("GET", "/api/contrib/v1/submissions/d_test/final", tok, nil); code != 200 || out["hash"] == "" ||
+		!strings.Contains(out["html"].(string), contribImagePlaceholder+"img_body01") {
+		t.Fatalf("最终稿 %d %v", code, out)
+	}
+	// 排版预览：占位地址进、占位地址出，不建单
+	preview := map[string]any{"content": json.RawMessage(strings.ReplaceAll(string(mustJSON(sub.Content)), contribImagePrefix, contribImagePlaceholder)), "member": sub.Member}
+	if code, out := call("POST", "/api/contrib/v1/render", tok, preview); code != 200 || !strings.HasPrefix(out["hash"].(string), "sha256:") {
+		t.Fatalf("排版预览 %d %v", code, out)
+	}
+	if jobs, _ := env.p.store.list(); len(jobs) != 1 {
+		t.Fatalf("排版预览不该建单：%d 条", len(jobs))
+	}
+	if code, _ := call("POST", "/api/publish/site-sync", tok, map[string]any{"url": "https://example.com"}); code != 404 {
+		t.Fatalf("投稿入口上不该有别的接口：%d", code)
+	}
+}
+
+func mustJSON(v any) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+// 状态推回投稿系统：请求体就是那一份状态、序号填上，用 whsec_ 钥匙按 Standard Webhooks 签。
+func TestContribStatusCallbackSignedWithWebhookKey(t *testing.T) {
+	key := bytes.Repeat([]byte{7}, 32)
+	t.Setenv(contribWebhookSecretEnv, "whsec_"+base64.StdEncoding.EncodeToString(key))
+	type got struct {
+		body []byte
+		h    http.Header
+	}
+	ch := make(chan got, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		ch <- got{b, r.Header.Clone()}
+		_, _ = w.Write([]byte(`{"accepted":true}`))
+	}))
+	defer srv.Close()
+	contribCallbackURL = srv.URL + "/internal/contrib/status"
+	defer func() { contribCallbackURL = "http://127.0.0.1:18230/internal/contrib/status" }()
+	store := newContribJobStore(filepath.Join(t.TempDir(), "contrib-jobs.json"))
+	env := &contribTestEnv{files: map[string][]byte{}}
+	if _, _, err := store.submit(env.sub(t, 1, "")); err != nil {
+		t.Fatal(err)
+	}
+	store.callbacks.drain(context.Background())
+	var g got
+	select {
+	case g = <-ch:
+	default:
+		t.Fatal("没推")
+	}
+	var s contribState
+	dec := json.NewDecoder(bytes.NewReader(g.body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&s); err != nil || s.DraftID != "d_test" || s.Seq != 1 || s.Status != "pending" || s.Version != 1 {
+		t.Fatalf("请求体 %s（%v）", g.body, err)
+	}
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(g.h.Get("webhook-id") + "." + g.h.Get("webhook-timestamp") + "."))
+	mac.Write(g.body)
+	if want := "v1," + base64.StdEncoding.EncodeToString(mac.Sum(nil)); g.h.Get("webhook-signature") != want {
+		t.Fatalf("签名 %s，应为 %s", g.h.Get("webhook-signature"), want)
+	}
+	job, _ := store.byDraft("d_test")
+	if job.StatusCallback.DeliveredSeq != 1 {
+		t.Fatalf("送达没记账：%+v", job.StatusCallback)
+	}
+}
+
+func TestContribWebhookKeyFormat(t *testing.T) {
+	for v, ok := range map[string]bool{
+		"":               false,
+		"plain-secret":   false,
+		"whsec_c2hvcnQ=": false, // 不到 24 字节
+		"whsec_" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 24)): true,
+	} {
+		t.Setenv(contribWebhookSecretEnv, v)
+		if _, err := contribWebhookKey(); (err == nil) != ok {
+			t.Errorf("%q：%v", v, err)
+		}
+	}
+}
+
+// 投稿任务不进文章任务库：文章那边的外发、自动公开、首页轮播图、每周手改清单从结构上碰不到。
+func TestContribNeverTouchesArticleJobStore(t *testing.T) {
+	src, err := os.ReadFile("contrib_pipeline.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, banned := range []string{"publishJobStore", "p.store.create", "foodTalksSiteMain", "mainSiteAPI", "externalDistribution"} {
+		if bytes.Contains(src, []byte(banned)) {
+			t.Errorf("contrib_pipeline.go 不该用到 %s", banned)
+		}
+	}
+}

@@ -309,3 +309,42 @@ func TestSiteAPIRoutesByJobSite(t *testing.T) {
 		t.Fatal("测试站的单记着正式站草稿，必须拦")
 	}
 }
+
+// TestAutoReprintReviewCardIsOnePerArticle 自动转载一篇一张卡：2026-11-30 测试站十篇并进一张卡，
+// 超过飞书 200 个组件，十篇的卡都没发出去。普通稿照旧同一天同一群合成一张。
+func TestAutoReprintReviewCardIsOnePerArticle(t *testing.T) {
+	env := newReprintTestEnv(t)
+	now := time.Now().UTC().Format(time.RFC3339)
+	seed := func(i int, flow string) publishJob {
+		job, _, err := env.store.createSeeded(fmt.Sprintf("k-%s-%d", flow, i), fmt.Sprintf("https://mp.weixin.qq.com/s/%s%d", flow, i), func(j *publishJob) {
+			j.Stage = publishStageAwaitingReview
+			j.CreatedAt = now
+			j.Flow = flow
+			j.Title = fmt.Sprintf("第 %d 篇", i)
+			j.ReviewDeliveryAppID = "default"
+			j.ReviewDeliveryChatIDs = []string{"oc_same_chat"}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return job
+	}
+	var reprints []publishJob
+	for i := 0; i < 10; i++ {
+		reprints = append(reprints, seed(i, publishFlowAutoReprint))
+	}
+	plainA, plainB := seed(1, ""), seed(2, "")
+	for _, r := range reprints {
+		batch, err := env.pipeline.reviewCardBatch(r)
+		if err != nil || len(batch) != 1 || batch[0].ID != r.ID {
+			t.Fatalf("自动转载 #%d 应自己一张卡：%d 篇 %v", r.ID, len(batch), err)
+		}
+		if n := feishuCardElementCount(buildReviewBatchCard(batch)); n > feishuCardElementLimit {
+			t.Fatalf("一篇的卡也超了：%d", n)
+		}
+	}
+	batch, err := env.pipeline.reviewCardBatch(plainA)
+	if err != nil || len(batch) != 2 || batch[0].ID != plainA.ID || batch[1].ID != plainB.ID {
+		t.Fatalf("普通稿照旧合卡、且不带上自动转载：%d 篇 %v", len(batch), err)
+	}
+}

@@ -130,6 +130,7 @@ func applyPublishContentSeed(job *publishJob, seed publishContentSeed) {
 	job.Stage = publishStageRendering
 	job.FailedStage = ""
 	job.Error = ""
+	job.StageRetries = 0
 	job.ReviewedBy = ""
 	job.ReviewedAt = ""
 	job.ReviewAction = ""

@@ -642,7 +642,12 @@ func (p *publishPipeline) markReviewThumbFailed(jobID int64) {
 	p.reviewThumbFailedAt[jobID] = time.Now()
 }
 
+// 自动转载一篇一张卡、不并进当天的合并卡：资讯订阅一天交十来篇，合在一张卡里超过飞书 200 个组件，
+// 整张发不出去（2026-11-30 测试站十篇卡在 230099）；和同群的快讯一样一条一张，话题也各归各的。
 func (p *publishPipeline) reviewCardBatch(anchor publishJob) ([]publishJob, error) {
+	if publishJobIsAutoReprint(anchor) {
+		return []publishJob{anchor}, nil
+	}
 	jobs, err := p.store.all()
 	if err != nil {
 		return nil, err
@@ -650,7 +655,7 @@ func (p *publishPipeline) reviewCardBatch(anchor publishJob) ([]publishJob, erro
 	day := reviewCardBatchDay(anchor.CreatedAt)
 	out := make([]publishJob, 0, len(jobs))
 	for _, job := range jobs {
-		if reviewCardBatchDay(job.CreatedAt) != day || !sameReviewDelivery(anchor, job) || !reviewCardBatchStage(job) {
+		if publishJobIsAutoReprint(job) || reviewCardBatchDay(job.CreatedAt) != day || !sameReviewDelivery(anchor, job) || !reviewCardBatchStage(job) {
 			continue
 		}
 		out = append(out, job)

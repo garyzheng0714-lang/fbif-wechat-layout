@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -37,8 +39,8 @@ func TestPublishMirrorFailureRetriesLaterThenSucceeds(t *testing.T) {
 		t.Fatalf("submit: %v", err)
 	}
 	got, _ := env.store.byID(job.ID)
-	if got.Stage != publishStageMirroring || got.MirrorAttempts != 1 {
-		t.Fatalf("搬图失败应留在 mirroring 等自动重试，实际 stage=%q attempts=%d error=%q", got.Stage, got.MirrorAttempts, got.Error)
+	if got.Stage != publishStageMirroring || got.StageRetries != 1 {
+		t.Fatalf("搬图失败应留在 mirroring 等自动重试，实际 stage=%q attempts=%d error=%q", got.Stage, got.StageRetries, got.Error)
 	}
 	if !strings.Contains(got.Error, "1 分钟后自动再试（第 1/5 次）") || !strings.Contains(got.Error, "b.jpg") {
 		t.Fatalf("等重试时应写明多久后再试与哪张图没搬成：%q", got.Error)
@@ -46,8 +48,8 @@ func TestPublishMirrorFailureRetriesLaterThenSucceeds(t *testing.T) {
 	if got.FailedBefore {
 		t.Fatalf("自动重试中不算落过 failed")
 	}
-	if len(*scheduled) != 1 || (*scheduled)[0].delay != publishMirrorRetryDelays[0] {
-		t.Fatalf("应排一次 %s 后的重试，实际 %+v", publishMirrorRetryDelays[0], *scheduled)
+	if len(*scheduled) != 1 || (*scheduled)[0].delay != publishStageRetryDelays[0] {
+		t.Fatalf("应排一次 %s 后的重试，实际 %+v", publishStageRetryDelays[0], *scheduled)
 	}
 
 	(*scheduled)[0].run()
@@ -55,8 +57,8 @@ func TestPublishMirrorFailureRetriesLaterThenSucceeds(t *testing.T) {
 	if got.Stage != publishStageAwaitingReview {
 		t.Fatalf("重试搬图成功后应照常进待审核，实际 %q error=%q", got.Stage, got.Error)
 	}
-	if got.MirrorAttempts != 0 || got.Error != "" {
-		t.Fatalf("搬图成功后应清掉重试计数与原因，实际 attempts=%d error=%q", got.MirrorAttempts, got.Error)
+	if got.StageRetries != 0 || got.Error != "" {
+		t.Fatalf("搬图成功后应清掉重试计数与原因，实际 attempts=%d error=%q", got.StageRetries, got.Error)
 	}
 	if !got.AutoPublishEligible {
 		t.Fatalf("自动重试搬图成功的新稿仍是新稿，可以自动发布")
@@ -74,12 +76,12 @@ func TestPublishMirrorFailureGivesUpAfterRetries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	for i := 0; i < len(publishMirrorRetryDelays); i++ {
+	for i := 0; i < len(publishStageRetryDelays); i++ {
 		if len(*scheduled) != i+1 {
 			t.Fatalf("第 %d 次失败后应排第 %d 次重试，实际排了 %d 次", i+1, i+1, len(*scheduled))
 		}
-		if (*scheduled)[i].delay != publishMirrorRetryDelays[i] {
-			t.Fatalf("第 %d 次重试间隔 %s，应为 %s", i+1, (*scheduled)[i].delay, publishMirrorRetryDelays[i])
+		if (*scheduled)[i].delay != publishStageRetryDelays[i] {
+			t.Fatalf("第 %d 次重试间隔 %s，应为 %s", i+1, (*scheduled)[i].delay, publishStageRetryDelays[i])
 		}
 		(*scheduled)[i].run()
 	}
@@ -93,7 +95,7 @@ func TestPublishMirrorFailureGivesUpAfterRetries(t *testing.T) {
 	if !got.FailedBefore {
 		t.Fatalf("落 failed 应记 failed_before")
 	}
-	if len(*scheduled) != len(publishMirrorRetryDelays) {
+	if len(*scheduled) != len(publishStageRetryDelays) {
 		t.Fatalf("用完后不应再排重试，实际 %d", len(*scheduled))
 	}
 
@@ -102,8 +104,8 @@ func TestPublishMirrorFailureGivesUpAfterRetries(t *testing.T) {
 		t.Fatalf("retry: %v", err)
 	}
 	got, _ = env.store.byID(job.ID)
-	if got.Stage != publishStageMirroring || got.MirrorAttempts != 1 {
-		t.Fatalf("人工重试后应重新开始自动重试计数，实际 stage=%q attempts=%d", got.Stage, got.MirrorAttempts)
+	if got.Stage != publishStageMirroring || got.StageRetries != 1 {
+		t.Fatalf("人工重试后应重新开始自动重试计数，实际 stage=%q attempts=%d", got.Stage, got.StageRetries)
 	}
 }
 
@@ -265,5 +267,69 @@ func TestPublishFailedJobsEndpointListsRetryAndAbandon(t *testing.T) {
 	rec = doPublishReq(mux, http.MethodPost, fmt.Sprintf("/api/publish/jobs/%d/abandon", offline.ID), "", true)
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("下线失败的稿结案应被拒，实际 %d", rec.Code)
+	}
+}
+
+// TestPublishRenderUnavailableRetriesLater 2026-11-30 #419 #420：中台改配置重启那半分钟，排版服务读不到规则回 503，
+// 稿子当场落 failed 等人重试。排版服务连不上或回 5xx 时留在 rendering、隔一会儿自己再试；4xx 照旧当场落 failed。
+func TestPublishRenderUnavailableRetriesLater(t *testing.T) {
+	env := newPublishTestEnv(t)
+	scheduled := captureStageRetries(env)
+	calls := 0
+	env.pipeline.render = func(ctx context.Context, title, source, blocksJSON string, isRepost bool) (publishRenderResult, error) {
+		calls++
+		if calls == 1 {
+			return publishRenderResult{}, publishRenderUnavailable("渲染服务错误（HTTP 503）: 无法读取最新激活规则 ft-default")
+		}
+		return successfulPublishRenderResult(testPublishRenderedHTML, testPublishResolvedRule()), nil
+	}
+	job, _, err := env.pipeline.submit(testPublishSourceURL)
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	got, _ := env.store.byID(job.ID)
+	if got.Stage != publishStageRendering || got.StageRetries != 1 || !strings.Contains(got.Error, "排版没成功，1 分钟后自动再试（第 1/5 次）") {
+		t.Fatalf("排版服务 503 应留在 rendering 等自动重试：stage=%q retries=%d error=%q", got.Stage, got.StageRetries, got.Error)
+	}
+	if len(*scheduled) != 1 {
+		t.Fatalf("应排一次重试，实际 %d", len(*scheduled))
+	}
+	(*scheduled)[0].run()
+	got, _ = env.store.byID(job.ID)
+	if got.Stage != publishStageAwaitingReview || got.StageRetries != 0 || got.Error != "" {
+		t.Fatalf("重试排好后应照常进待审核并清零：stage=%q retries=%d error=%q", got.Stage, got.StageRetries, got.Error)
+	}
+
+	// 4xx 是请求本身不对，重试没用，照旧当场落 failed。
+	env2 := newPublishTestEnv(t)
+	scheduled2 := captureStageRetries(env2)
+	env2.pipeline.render = func(ctx context.Context, title, source, blocksJSON string, isRepost bool) (publishRenderResult, error) {
+		return publishRenderResult{}, errors.New("渲染服务错误（HTTP 400）: blocks 不合法")
+	}
+	job2, _, _ := env2.pipeline.submit(testPublishSourceURL)
+	got2, _ := env2.store.byID(job2.ID)
+	if got2.Stage != publishStageFailed || len(*scheduled2) != 0 {
+		t.Fatalf("4xx 应当场落 failed、不排重试：stage=%q scheduled=%d", got2.Stage, len(*scheduled2))
+	}
+}
+
+// TestCallRenderServiceMarksOnlyUnavailableAsRetryable 连不上、5xx 打「过一会儿再试」记号，4xx 不打。
+func TestCallRenderServiceMarksOnlyUnavailableAsRetryable(t *testing.T) {
+	t.Setenv("RENDER_TOKEN", "render-test-token")
+	for code, retry := range map[int]bool{503: true, 502: true, 500: true, 400: false, 422: false} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(code)
+			_, _ = w.Write([]byte(`{"error":"x"}`))
+		}))
+		t.Setenv("RENDER_SERVICE_URL", srv.URL)
+		_, err := callRenderService(context.Background(), map[string]any{"title": "t"})
+		srv.Close()
+		if err == nil || errors.Is(err, errPublishRenderUnavailable) != retry {
+			t.Errorf("HTTP %d：%v，应%s重试", code, err, map[bool]string{true: "", false: "不"}[retry])
+		}
+	}
+	t.Setenv("RENDER_SERVICE_URL", "http://127.0.0.1:1")
+	if _, err := callRenderService(context.Background(), map[string]any{"title": "t"}); !errors.Is(err, errPublishRenderUnavailable) {
+		t.Errorf("连不上应可重试：%v", err)
 	}
 }

@@ -200,6 +200,8 @@ type publishPipeline struct {
 	proofreadReminderMu sync.Mutex
 	// 快讯这条线（flash_pipeline.go）：没开（FLASH_ENABLED）时 nil，入口回 503。
 	flash *flashPipeline
+	// 客户投稿这条线（contrib_pipeline.go）：中台没下发 CONTRIB_L_TOKEN 时 nil，本机投稿入口不开。
+	contrib *contribPipeline
 	// 官网首页轮播图（publish_home_banner.go）：nil 时不建；同一时间只跑一轮，homeBannerWakeAt 是约好的下一轮。
 	homeBanners      func() (foodTalksBannerAPI, error)
 	homeBannerMu     sync.Mutex
@@ -514,10 +516,6 @@ func renderSiteHTMLForPack(ctx context.Context, rulePackID, title, source, block
 	if err != nil {
 		return publishRenderResult{}, err
 	}
-	token := renderToken()
-	if token == "" {
-		return publishRenderResult{}, errors.New("RENDER_TOKEN 未配置：无法调用渲染服务")
-	}
 	request := map[string]any{
 		"title":    title,
 		"source":   source,
@@ -532,6 +530,15 @@ func renderSiteHTMLForPack(ctx context.Context, rulePackID, title, source, block
 	if provenance, ok := ctx.Value(publishRenderProvenanceContextKey{}).(articleProvenance); ok {
 		request["provenance"] = provenance
 	}
+	return callRenderService(ctx, request)
+}
+
+// callRenderService 进程内调渲染服务（render-service/server.mjs → render.mjs renderArticle），请求字段照 renderArticle。
+func callRenderService(ctx context.Context, request map[string]any) (publishRenderResult, error) {
+	token := renderToken()
+	if token == "" {
+		return publishRenderResult{}, errors.New("RENDER_TOKEN 未配置：无法调用渲染服务")
+	}
 	payload, err := json.Marshal(request)
 	if err != nil {
 		return publishRenderResult{}, fmt.Errorf("序列化渲染请求失败: %w", err)
@@ -542,7 +549,7 @@ func renderSiteHTMLForPack(ctx context.Context, rulePackID, title, source, block
 	}
 	resp, err := renderServiceHTTPClient().Do(req)
 	if err != nil {
-		return publishRenderResult{}, fmt.Errorf("渲染服务未就绪（render-service 未启动或不可达）: %w", err)
+		return publishRenderResult{}, publishRenderUnavailable("渲染服务未就绪（render-service 未启动或不可达）: %w", err)
 	}
 	defer resp.Body.Close()
 	body, err := readBoundedBody(resp.Body, 16<<20)
@@ -550,8 +557,16 @@ func renderSiteHTMLForPack(ctx context.Context, rulePackID, title, source, block
 		return publishRenderResult{}, fmt.Errorf("读渲染服务响应失败: %w", err)
 	}
 	var out publishRenderResult
-	if err := json.Unmarshal(body, &out); err != nil {
-		return publishRenderResult{}, fmt.Errorf("渲染服务响应异常（HTTP %d）: %w", resp.StatusCode, err)
+	jsonErr := json.Unmarshal(body, &out)
+	if resp.StatusCode >= 500 {
+		detail := out.Error
+		if jsonErr != nil || detail == "" {
+			detail = truncateRunes(strings.TrimSpace(string(body)), 200)
+		}
+		return publishRenderResult{}, publishRenderUnavailable("渲染服务错误（HTTP %d）: %s", resp.StatusCode, detail)
+	}
+	if jsonErr != nil {
+		return publishRenderResult{}, fmt.Errorf("渲染服务响应异常（HTTP %d）: %w", resp.StatusCode, jsonErr)
 	}
 	if resp.StatusCode != http.StatusOK {
 		if out.Error != "" {
@@ -754,12 +769,12 @@ func (p *publishPipeline) runJob(jobID int64) {
 				return
 			}
 			failMsg := stageErr.Error()
-			if job.Stage == publishStageMirroring && errors.Is(stageErr, errPublishMirrorTransient) {
-				if p.scheduleMirrorRetry(job, stageErr) {
+			if publishStageRetryLabel(job.Stage, stageErr) != "" {
+				if p.scheduleStageRetry(job, stageErr) {
 					return
 				}
-				if job.MirrorAttempts >= len(publishMirrorRetryDelays) {
-					failMsg = fmt.Sprintf("已自动重试 %d 次仍没成功：%s", len(publishMirrorRetryDelays), failMsg)
+				if job.StageRetries >= len(publishStageRetryDelays) {
+					failMsg = fmt.Sprintf("已自动重试 %d 次仍没成功：%s", len(publishStageRetryDelays), failMsg)
 				}
 			}
 			failed, err := p.store.setFailed(jobID, job.Stage, failMsg)
@@ -926,7 +941,7 @@ func (p *publishPipeline) stageRender(ctx context.Context, job publishJob) error
 		j.RendererBuildSHA = result.RendererBuildSHA
 		j.RenderOutputHash = result.OutputHash
 		j.Stage = publishStageMirroring
-		j.MirrorAttempts = 0
+		j.StageRetries = 0
 		j.FailedStage = ""
 		j.Error = ""
 	})
@@ -1018,7 +1033,7 @@ func (p *publishPipeline) stageMirror(ctx context.Context, job publishJob) error
 	}, func(j *publishJob) {
 		j.ContentHTML = finalHTML
 		j.CoverURL = ossCover
-		j.MirrorAttempts = 0
+		j.StageRetries = 0
 		j.Stage = publishStageEnriching
 		j.FailedStage = ""
 		j.Error = ""
@@ -1586,7 +1601,7 @@ func (p *publishPipeline) retry(jobID int64) (publishJob, error) {
 		j.Stage = target
 		j.FailedStage = ""
 		j.Error = ""
-		j.MirrorAttempts = 0
+		j.StageRetries = 0
 	})
 	if err != nil {
 		return publishJob{}, err

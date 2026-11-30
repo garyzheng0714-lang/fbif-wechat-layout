@@ -1,0 +1,92 @@
+package main
+
+// job_runner.go — 快讯、客户投稿这类「一条任务一步步往前走」的线共用的排队器：同一条任务同时只跑一份，
+// 正在跑时又被叫就等这一步走完再看一眼；最多同时跑 n 条；到点重试用定时器，不轮询。
+
+import (
+	"sync"
+	"time"
+)
+
+type jobRunner struct {
+	step func(id int64) // 让这一条往前走，直到要等人、到头、或排了重试
+
+	mu      sync.Mutex
+	running map[int64]bool
+	again   map[int64]bool
+	timers  map[int64]*time.Timer
+	slots   chan struct{}
+	stopped bool
+}
+
+func newJobRunner(concurrent int, step func(id int64)) *jobRunner {
+	return &jobRunner{step: step, running: map[int64]bool{}, again: map[int64]bool{},
+		timers: map[int64]*time.Timer{}, slots: make(chan struct{}, concurrent)}
+}
+
+// kick 让这一条往前走；正在走就等它这一步走完再看一眼。
+func (r *jobRunner) kick(id int64) {
+	r.mu.Lock()
+	if r.stopped {
+		r.mu.Unlock()
+		return
+	}
+	if r.running[id] {
+		r.again[id] = true
+		r.mu.Unlock()
+		return
+	}
+	r.running[id] = true
+	r.mu.Unlock()
+	go func() {
+		for {
+			r.slots <- struct{}{}
+			r.step(id)
+			<-r.slots
+			r.mu.Lock()
+			if r.again[id] && !r.stopped {
+				delete(r.again, id)
+				r.mu.Unlock()
+				continue
+			}
+			delete(r.running, id)
+			r.mu.Unlock()
+			return
+		}
+	}()
+}
+
+// scheduleAt 到点再叫一次；同一条只留最新的一个定时。
+func (r *jobRunner) scheduleAt(id int64, at time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stopped {
+		return
+	}
+	if t := r.timers[id]; t != nil {
+		t.Stop()
+	}
+	r.timers[id] = time.AfterFunc(time.Until(at), func() {
+		r.mu.Lock()
+		delete(r.timers, id)
+		r.mu.Unlock()
+		r.kick(id)
+	})
+}
+
+func (r *jobRunner) stop() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.stopped = true
+	for id, t := range r.timers {
+		t.Stop()
+		delete(r.timers, id)
+	}
+}
+
+// busy 这一条正在跑（测试等它停下用）。
+func (r *jobRunner) busy(id int64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.running[id]
+}

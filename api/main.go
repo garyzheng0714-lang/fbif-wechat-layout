@@ -172,6 +172,8 @@ func main() {
 	publishPipe.publicDir = publicDir
 	// 快讯（flash_pipeline.go）：中台 FLASH_ENABLED 开了才装，没开时入口回 503。
 	publishPipe.flash = newFlashPipelineFromEnv(publishPipe, authService, publishPath)
+	// 客户投稿（contrib_pipeline.go）：中台下发了 CONTRIB_L_TOKEN 才装，投稿系统专用入口只听本机 9011。
+	publishPipe.contrib = newContribPipelineFromEnv(publishPipe, publishPath)
 	publishPipe.enableBoundedWorkers(4, 128)
 	if !feishuReviewerAllowlistConfigured() {
 		log.Printf("publish: FEISHU_REVIEWER_OPEN_IDS 未配置；卡片审核仅在群成员模式与审核群均已配置时可用，否则 fail closed")
@@ -187,6 +189,7 @@ func main() {
 	} else {
 		publishPipe.startPublishMonitorWake()
 		publishPipe.flash.recover()
+		publishPipe.contrib.recover()
 		publishPipe.recoverJobs()
 		publishStore.statusCallbacks.startSending()
 		publishPipe.startCMSPublicationSync()
@@ -195,6 +198,8 @@ func main() {
 	}
 	registerPublishRoutes(mux, publishPipe, authService)
 	registerFlashRoutes(mux, publishPipe, authService)
+	registerContribRoutes(mux, publishPipe, authService)
+	contribSrv := serveContribListener(publishPipe.contrib)
 	// 飞书回调传输层必须显式互斥；缺失/非法配置安全回落 websocket 行为，公网
 	// Webhook 精确返回 404，但 readiness=false，防止部署在含糊配置下假绿。
 	feishuMode, feishuModeExplicit := registerConfiguredFeishuCallbackRoute(mux, publishPipe)
@@ -247,6 +252,9 @@ func main() {
 	shutdownSignal, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 	shutdownHook := func(ctx context.Context) error {
+		if contribSrv != nil {
+			_ = contribSrv.Shutdown(ctx)
+		}
 		return publishPipe.shutdownWorkers(ctx)
 	}
 	if err := serveUntilShutdown(shutdownSignal, srv, shutdownHook); err != nil {

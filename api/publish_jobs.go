@@ -98,9 +98,9 @@ type publishJob struct {
 	RenderOutputHash   string `json:"render_output_hash,omitempty"`
 	CoverURL           string `json:"cover_url,omitempty"`
 	ImageMap           string `json:"image_map,omitempty"` // {原图url: OSS url}，转存幂等锚点
-	// MirrorAttempts 本轮搬图已自动重试几次：微信图偶尔打不开，搬图失败先隔一会儿自己再试
-	//（publishMirrorRetryDelays），用完才落 failed。进入搬图、搬图成功、人工重试都清零。
-	MirrorAttempts int `json:"mirror_attempts,omitempty"`
+	// StageRetries 当前这一步（搬图或排版）已自动重试几次：微信图偶尔打不开、排版服务重启那半分钟回 503，
+	// 先隔一会儿自己再试（publishStageRetryDelays），用完才落 failed。每步做成、人工重试都清零。
+	StageRetries int `json:"stage_retries,omitempty"`
 	// FailedBefore 这篇落过 failed（由 updateIf 统一记，进出 failed 都会补上）。失败过的稿
 	// 重试成功后不自动公开，停在待审核等人确认（publishAutoPublishEligible）。
 	FailedBefore bool `json:"failed_before,omitempty"`
