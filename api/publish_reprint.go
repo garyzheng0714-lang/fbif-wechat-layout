@@ -8,7 +8,8 @@ package main
 //     测试站凭证缺了就报错、不拿正式站的顶（foodtalks_site.go）；
 //   - 一律算转载（publishArticleProvenance），不外发、不自动公开，审核卡发网站自动运营群；
 //   - 照《互联网新闻信息服务管理规定》第十五条注明来源、原作者、原标题（渲染器已有：开头署名、文末「本文为X原创《原标题》」），
-//     编辑真实姓名用点通过的那个人在审核群里的名字，公开那一刻写进正文「责任编辑：X」。
+//     编辑真实姓名用点通过的那个人在审核群里的名字，公开那一刻写进正文「责任编辑：X」；
+//   - 待审核的卡和快讯卡一样简单（用户 2026-11-30：「也改成一样简单的」）：发布、不发，旁边一个原文。
 
 import (
 	"context"
@@ -109,6 +110,28 @@ func (p *publishPipeline) lookupReviewMemberName(ctx context.Context, job publis
 		}
 	}
 	return "", nil
+}
+
+// reprintAwaitingButtonRow 自动转载待审核的按钮：发布（风险判了不能发时是强制发布、检查没跑完时置灰）、不发，
+// 旁边一个原文；不是自动转载或不在待审核回 nil，照文章卡的按钮走。不发就是驳回：任务终止，测试站草稿不公开。
+func reprintAwaitingButtonRow(job publishJob) map[string]any {
+	if !publishJobIsAutoReprint(job) || job.Stage != publishStageAwaitingReview {
+		return nil
+	}
+	buttons := []map[string]any{}
+	if publish, _ := reviewBatchAwaitingActionButton(job); publish != nil {
+		buttons = append(buttons, publish)
+	}
+	skip := reviewBatchButton("不发", "default", "")
+	skip["behaviors"] = []any{map[string]any{"type": "callback", "value": map[string]any{
+		"action": feishuCardActionReject, "job_id": job.ID, "review_version": publishReviewCardVersion(job),
+	}}}
+	buttons = append(buttons, skip)
+	if source := reviewBatchSourceButton(job); source != nil {
+		source["type"] = "text"
+		buttons = append(buttons, source)
+	}
+	return reviewBatchInlineButtons(buttons...)
 }
 
 // reprintTipParagraphRe 网站模板文末「提示：」那一段（public/js/templates/foodtalks-site.js 的 tip）。

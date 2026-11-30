@@ -13,7 +13,8 @@
 
 1. 收下（received）：排版（和文章同一个排版服务，`ft-default` 最新规则，不带页脚）、风险检查（`aiAssessRiskText`）。
 2. 建隐藏草稿（staging）：先记尝试再建；草稿里的图先用投稿系统给的审稿图地址（只认 `https://mp.foodtalks.cn/test/files/review/…`，正式站的 `/files/review/` 上正式站时再加）。建的结果不确定就停下等人，不盲目重建。
-3. 发审核卡（awaiting_review）：发网站自动运营群（`FOODTALKS_AUTO_OPS_CHAT_ID`），一篇一张；按钮带版本号和批次，换版发新卡、旧卡改成作废。预览链接签名绑编号和版本。
+3. 发审核卡（awaiting_review）：发网站自动运营群（`FOODTALKS_AUTO_OPS_CHAT_ID`），一篇一张；按钮带版本号和批次，换版发新卡、旧卡改成作废。预览链接签名绑编号和版本，挂在卡上的标题上。
+   - 卡和快讯卡一样简单（2026-11-30 用户：「也改成一样简单的」）：发布（要再确认）、不发，旁边一个退回修改；不发、退回修改先换成写原因的框，退回必须写，不发可以不写，客户都看得到；风险检查没通过才上卡。
 4. 人点通过（publishing）：每张图从投稿系统取下来，核对 sha256，转存图床后再取一次核对；写之前读回 FoodTalks 那篇，和建草稿时记下的指纹比，有人在后台改过就停下等人；替换成图床地址、公开、读回确认。
 5. 结局：已发布（published）、退回修改（returned，要写原因，客户可交新一版，更新同一篇草稿）、不采用（rejected，要写原因）、失败（failed，自动退避 1、5、15、30 分钟，24 小时还不成或要人看的停下）。
 6. 状态推回投稿系统：本机 `http://127.0.0.1:18230/internal/contrib/status`，请求体就是对账接口那份状态（带 `seq`），用 `CONTRIB_WEBHOOK_SECRET`（取自密钥 `contrib.webhook`，`whsec_` 开头）按 Standard Webhooks 签名；发送器和文章、快讯共用 `api/publish_status_callback.go`。

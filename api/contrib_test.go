@@ -426,6 +426,39 @@ func TestContribRiskBlockCannotApprove(t *testing.T) {
 	}
 }
 
+// 投稿卡和快讯卡一样简单（用户 2026-11-30：「也改成一样简单的」）：发布、不发，旁边一个退回修改；
+// 点标题看预览，不另放预览按钮；风险检查没问题不上卡。
+func TestContribCardIsPublishSkipReturn(t *testing.T) {
+	t.Setenv("AUTH_SESSION_SECRET", "contrib-card-test-secret")
+	t.Setenv("FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS", "1")
+	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "")
+	env := newContribTestEnv(t)
+	job, _, _ := env.p.submit(env.sub(t, 1, ""))
+	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
+	if job.Risk == nil || job.Risk.Level != publishRiskPass {
+		t.Fatalf("测试环境风险检查应是通过：%+v", job.Risk)
+	}
+	raw, _ := json.Marshal(env.p.card(job))
+	text := string(raw)
+	link, _ := json.Marshal("](" + reviewCardSafeURL(contribPreviewURL(job.ID, job.Version)) + ")")
+	for _, want := range []string{`"发布"`, `"不发"`, `"退回修改"`, `"type":"text"`, strings.Trim(string(link), `"`)} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("投稿卡上缺 %s：%s", want, text)
+		}
+	}
+	for _, gone := range []string{`"预览"`, "通过发布", "不采用", "风险检查"} {
+		if strings.Contains(text, gone) {
+			t.Fatalf("投稿卡上不该再有 %s：%s", gone, text)
+		}
+	}
+	b, _ := json.Marshal(map[string]any{"action": contribCardActionRejectForm, "contrib_id": job.ID, "version": 1, "batch": job.CardBatch})
+	out, _ := env.p.cardAction("ou_abcdefghijklmnop", "oc_contrib_test", b, nil)
+	form, _ := json.Marshal(out.card)
+	if !strings.Contains(string(form), "确定不发") || !strings.Contains(string(form), "可以不写") {
+		t.Fatalf("点不发要换成可以不写原因的框：%s", form)
+	}
+}
+
 // 卡片按钮只认发卡的那个群（或审核人名单），旧批次的卡点不动。
 func TestContribCardActionChecksChatAndBatch(t *testing.T) {
 	t.Setenv("FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS", "1")

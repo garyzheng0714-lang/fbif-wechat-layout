@@ -348,3 +348,49 @@ func TestAutoReprintReviewCardIsOnePerArticle(t *testing.T) {
 		t.Fatalf("普通稿照旧合卡、且不带上自动转载：%d 篇 %v", len(batch), err)
 	}
 }
+
+// 自动转载待审核卡和快讯卡一样简单（用户 2026-11-30：「也改成一样简单的」）：发布、不发，旁边一个原文；
+// 点不发就是驳回，卡上写不发。普通文章卡照旧，不多出不发。
+func TestAutoReprintCardIsPublishSkipSource(t *testing.T) {
+	env := newReprintTestEnv(t)
+	seed := func(key, flow string) publishJob {
+		job, _, err := env.store.createSeeded(key, "https://mp.weixin.qq.com/s/"+key, func(j *publishJob) {
+			j.Stage = publishStageAwaitingReview
+			j.Flow = flow
+			j.Title = "转载稿"
+			j.RiskLevel = publishRiskPass
+			j.ReviewDeliveryAppID = "default"
+			j.ReviewDeliveryChatIDs = []string{"oc_same_chat"}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return job
+	}
+	reprint := seed("simple-reprint", publishFlowAutoReprint)
+	raw, _ := json.Marshal(buildReviewBatchCard([]publishJob{reprint}))
+	text := string(raw)
+	for _, want := range []string{`"发布"`, `"不发"`, `"原文"`, `"type":"text"`, `"action":"` + feishuCardActionReject + `"`} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("自动转载卡上缺 %s：%s", want, text)
+		}
+	}
+	plain := seed("simple-plain", "")
+	raw, _ = json.Marshal(buildReviewBatchCard([]publishJob{plain}))
+	if strings.Contains(string(raw), `"不发"`) || strings.Contains(string(raw), `"action":"`+feishuCardActionReject+`"`) {
+		t.Fatalf("普通文章卡不该多出不发：%s", raw)
+	}
+
+	out := env.pipeline.handleReviewDecisionCardAction(context.Background(), reprint, "ou_reviewer",
+		reviewCardActionValue{Action: feishuCardActionReject, ReviewVersion: publishReviewCardVersion(reprint)})
+	if out.toastType != "success" || out.toastContent != "不发了" {
+		t.Fatalf("点不发：%+v", out)
+	}
+	got, _ := env.store.byID(reprint.ID)
+	if got.Stage != publishStageRejected {
+		t.Fatalf("不发要落 rejected：%s", got.Stage)
+	}
+	if label, _ := reviewBatchStatus(got); label != "不发" {
+		t.Fatalf("卡上状态要写不发：%s", label)
+	}
+}

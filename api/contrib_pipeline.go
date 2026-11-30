@@ -696,7 +696,7 @@ func contribStageLabel(stage string) string {
 	case contribStageReturned:
 		return "已退回修改"
 	case contribStageRejected:
-		return "不采用"
+		return "不发"
 	case contribStagePublishing:
 		return "发布中"
 	case contribStagePublished:

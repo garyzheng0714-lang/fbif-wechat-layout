@@ -2,7 +2,8 @@ package main
 
 // contrib_card.go — 客户投稿审核卡（飞书卡片 JSON 2.0，规矩同快讯卡：不用 emoji、通过要二次确认、update_multi）。
 // 一篇投稿一张卡，发网站自动运营群（foodTalksAutoOpsChatID），不进文章那张聚合卡。
-// 待审核时四个按钮：预览、通过发布、退回修改、不采用；退回、不采用先换成写原因的框（退回必须写，客户会看到）。
+// 待审核时和快讯卡一样简单（用户 2026-11-30：「也改成一样简单的」）：发布、不发，旁边一个退回修改；点标题看预览。
+// 退回修改、不发先换成写原因的框（退回必须写，客户会看到；不发可以不写）。
 // 按钮带 contrib_id、version、batch：版本或批次不是最新的一律不认（换版、重发卡都会让旧卡失效）。
 
 import (
@@ -46,7 +47,11 @@ func composeContribCard(j contribJob, site, previewURL, form string) map[string]
 	plain := func(content string) {
 		elements = append(elements, map[string]any{"tag": "div", "text": map[string]any{"tag": "plain_text", "content": content}})
 	}
-	md("**" + reviewCardSafeText(j.Content.Title, 100) + "**")
+	title := reviewCardSafeText(j.Content.Title, 100)
+	if link := reviewCardSafeURL(previewURL); link != "" && j.Stage == contribStageAwaitingReview {
+		title = "[" + title + "](" + link + ")"
+	}
+	md("**" + title + "**")
 	line := "来源：" + reviewCardSafeOrDash(contribSourceName(j), 40)
 	if a := strings.TrimSpace(j.Content.Author); a != "" {
 		line += "，作者：" + reviewCardSafeText(a, 40)
@@ -56,7 +61,7 @@ func composeContribCard(j contribJob, site, previewURL, form string) map[string]
 	if s := strings.TrimSpace(j.Content.Summary); s != "" {
 		plain(reviewCardSafeText(s, 300))
 	}
-	if j.Risk != nil && j.Risk.Level != "" {
+	if j.Risk != nil && j.Risk.Level != "" && j.Risk.Level != publishRiskPass {
 		md(flashCardRisk(*j.Risk))
 	}
 	if status := contribCardStatus(j, site); status != "" {
@@ -111,9 +116,9 @@ func contribCardStatus(j contribJob, site string) string {
 	case contribStageReceived, contribStageStaging:
 		return "<font color='grey'>排版、查风险中</font>"
 	case contribStagePublishing:
-		return "<font color='grey'>" + who + "通过了，正在发到 " + site + "</font>"
+		return "<font color='grey'>" + who + "发布了，正在发到 " + site + "</font>"
 	case contribStagePublished:
-		line := who + "通过，已发布"
+		line := who + "发布了"
 		if link := reviewCardSafeURL(j.ArticleURL); link != "" {
 			line += " [在 " + site + " 查看](" + link + ")"
 		}
@@ -121,7 +126,7 @@ func contribCardStatus(j contribJob, site string) string {
 	case contribStageReturned:
 		return "<font color='grey'>" + who + "退回修改" + reason + "</font>"
 	case contribStageRejected:
-		return "<font color='grey'>" + who + "不采用" + reason + "</font>"
+		return "<font color='grey'>" + who + "选了不发" + reason + "</font>"
 	case contribStageFailed:
 		return "<font color='red'>没成：" + reviewCardSafeText(j.Error, 200) + "</font>"
 	}
@@ -142,23 +147,17 @@ func contribCardButtons(j contribJob, site, previewURL string) map[string]any {
 		return nil
 	}
 	var buttons []map[string]any
-	if previewURL != "" {
-		buttons = append(buttons, map[string]any{
-			"tag": "button", "text": feishuPlainText("预览"), "type": "default", "size": "small", "width": "default",
-			"behaviors": []any{map[string]any{"type": "open_url", "default_url": previewURL}},
-		})
-	}
 	if j.Risk != nil && j.Risk.Level != publishRiskBlock {
-		approve := contribCardButton("通过发布", "primary_filled", contribCardActionApprove, j)
+		approve := contribCardButton("发布", "primary_filled", contribCardActionApprove, j)
 		approve["confirm"] = map[string]any{
 			"title": feishuPlainText("发布这篇投稿？"),
-			"text":  feishuPlainText("会立刻公开在 " + site + " 上。"),
+			"text":  feishuPlainText("会公开在 " + site + " 上。"),
 		}
 		buttons = append(buttons, approve)
 	}
 	buttons = append(buttons,
-		contribCardButton("退回修改", "default", contribCardActionReturnForm, j),
-		contribCardButton("不采用", "danger", contribCardActionRejectForm, j))
+		contribCardButton("不发", "default", contribCardActionRejectForm, j),
+		contribCardButton("退回修改", "text", contribCardActionReturnForm, j))
 	return reviewBatchInlineButtons(buttons...)
 }
 
@@ -166,7 +165,7 @@ func contribCardButtons(j contribJob, site, previewURL string) map[string]any {
 func contribReasonForm(j contribJob, action string) map[string]any {
 	label, submit := "退回原因（客户会看到）", "确定退回"
 	if action == contribCardActionReject {
-		label, submit = "不采用的原因（客户会看到，可以不写）", "确定不采用"
+		label, submit = "不发的原因（客户会看到，可以不写）", "确定不发"
 	}
 	input := map[string]any{
 		"tag": "input", "name": contribReasonField, "width": "fill", "required": action == contribCardActionReturn,
@@ -218,7 +217,7 @@ func (p *contribPipeline) cardAction(operatorOpenID, chatID string, rawValue jso
 		return reviewCardOutcome{toastType: "info", toastContent: "没动", card: p.card(job)}, true
 	case contribCardActionApprove:
 		job, err = p.approve(id, value.Version, value.Batch, operatorOpenID)
-		ok = "通过了，正在发到 " + p.siteName
+		ok = "正在发到 " + p.siteName
 	case contribCardActionReturn:
 		reason, _ := formValue[contribReasonField].(string)
 		job, err = p.decide(id, value.Version, value.Batch, contribStageReturned, reason, operatorOpenID)
@@ -226,7 +225,7 @@ func (p *contribPipeline) cardAction(operatorOpenID, chatID string, rawValue jso
 	case contribCardActionReject:
 		reason, _ := formValue[contribReasonField].(string)
 		job, err = p.decide(id, value.Version, value.Batch, contribStageRejected, reason, operatorOpenID)
-		ok = "不采用"
+		ok = "不发了"
 	default:
 		return reviewCardOutcome{toastType: "error", toastContent: "不认识的按钮"}, true
 	}

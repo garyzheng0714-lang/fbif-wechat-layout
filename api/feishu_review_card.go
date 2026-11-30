@@ -398,6 +398,9 @@ func reviewBatchStatus(job publishJob) (string, string) {
 	case publishStageRepublishing, publishStageRepublishingUpdating:
 		return "重新发布中", "blue"
 	case publishStageRejected:
+		if publishJobIsAutoReprint(job) {
+			return "不发", "neutral"
+		}
 		return "已驳回", "red"
 	case publishStageReconciliationRequired, publishStagePublicizeReconciliationRequired,
 		publishStageUnpublishReconciliationRequired, publishStageRepublishReconciliationRequired,
@@ -459,6 +462,9 @@ func reviewBatchRiskSection(jobs []publishJob) map[string]any {
 // 更新到最新的结果不在这一行，在文章块底部单独一块（见 reviewBatchArticleBlock）。
 // 只表示状态、点不了的按钮（不可下线、发布中、已驳回等）不出，状态标签已经说明。
 func reviewBatchButtonRow(job publishJob) map[string]any {
+	if row := reprintAwaitingButtonRow(job); row != nil {
+		return row
+	}
 	action, leading := reviewBatchActionButton(job)
 	buttons := make([]map[string]any, 0, 5)
 	if action != nil && leading {
