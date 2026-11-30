@@ -38,7 +38,7 @@
 - [FoodTalks 发布 API 实测契约](foodtalks-api-contract.md)
 - [FoodTalks 官网首页轮播图自动换](foodtalks-home-banner.md)：当天 FBIF 头条发到 FoodTalks 就换一张、保持 6 张；接口实测、手动补跑、上线记录。
 - [FoodTalks 快讯自动写](foodtalks-flash.md)：资讯订阅交编号，照飞书规范最新版写稿、对原文、查风险、出审核卡，人点通过发 FoodTalks 快讯；接口实测、配置、试跑样稿和成本、等用户定的事。
-- [FoodTalks 客户投稿](foodtalks-contrib.md)：投稿站交结构化正文块到本机入口，排版、查风险、出审核卡，人点通过发 FoodTalks 测试站；查过的、没查的、还没做的。
+- [FoodTalks 客户投稿](foodtalks-contrib.md)：投稿站交结构化正文块到本机入口，排版、查风险、出审核卡，人点通过发 FoodTalks 测试站；查过的、没查的、还没做的。方案正本：[框架方案](adr/2026-11-29-客户投稿-框架方案.md)（附给群硕的确认单和两轮复审）。
 - 发布审核、CMS 手工稿优先、同题防重、第三方平台分发、切尾、公司库与 Mote 系列链的当前红线统一见 [CLAUDE #26–#42](../CLAUDE.md)；历史 WORKLOG 不能覆盖这些规则。
 
 ### 公众号数据与监控
