@@ -2120,3 +2120,38 @@ func TestHeadImageCreditNeedsImageBefore(t *testing.T) {
 		t.Fatalf("正文里的「题图」字样仍是正文，got %+v", body)
 	}
 }
+
+// Codex 复审 a631277：题图只认开头署名组里那行，别的地方不动。
+func TestHeadImageCreditOnlyInHeadCreditGroup(t *testing.T) {
+	grey := func(text string) string {
+		return `<p style="font-size: 12px; color: rgb(136, 136, 136);">` + text + `</p>`
+	}
+	// 正文中段的「封面图：…」小标题，前后都是正文，不挪到头图下面。
+	_, blocks, _ := extractArticleBlocks(jsContentWrap(
+		`<p><img data-src="https://mmbiz.qpic.cn/head.jpg" /></p>` +
+			`<p>第一段正文，讲为什么包装设计越来越重要，品牌都在找新的视觉语言。</p>` +
+			`<p>第二段正文，讲这次调研覆盖了哪些品类，以及我们怎么挑选样本。</p>` +
+			`<p><strong>封面图：如何选择照片</strong></p>` +
+			`<p>第三段正文，讲封面图要选有人物的实拍，不要用库存图，点击率差很多。</p>`))
+	if blocks[1].K == "cap" {
+		t.Fatalf("正文中段的「封面图：」小标题不能挪到头图下面，got kinds=%v", findKinds(blocks))
+	}
+	// 「题图：…」说明后面跟真正的图片来源，两行都是图注（题图行不提前结束图注组）。
+	_, blocks, _ = extractArticleBlocks(jsContentWrap(
+		`<p><img data-src="https://mmbiz.qpic.cn/a.jpg" /></p>` +
+			grey("题图：两代包装对比") + grey("图片来源：品牌档案馆") +
+			`<p>正文开始，讲这两代包装分别是哪一年推出的，消费者的反应怎么样。</p>`))
+	for _, text := range []string{"题图：两代包装对比", "图片来源：品牌档案馆"} {
+		if b := findBlockByText(blocks, text); b == nil || b.K != "cap" {
+			t.Fatalf("%q 应是图注，got kinds=%v", text, findKinds(blocks))
+		}
+	}
+	// 第一个媒体是视频：题图说的不是它，不挂。
+	_, blocks, _ = extractArticleBlocks(jsContentWrap(
+		`<p><video src="https://example.com/a.mp4" poster="https://example.com/a.jpg"></video></p>` +
+			grey("作者｜李佳琪") + grey("题图｜美宜佳") +
+			`<p>上海浦东康安路，一个办公园区临街的位置，新开了一家不太像便利店的便利店。</p>`))
+	if b := findBlockByText(blocks, "题图｜美宜佳"); b == nil || b.K == "cap" {
+		t.Fatalf("开头是视频时题图行不挂到视频上，got %+v; kinds=%v", b, findKinds(blocks))
+	}
+}

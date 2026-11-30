@@ -239,8 +239,7 @@ func extractArticleRoleDecisionsWithOptions(rawHTML string, opts articleBlockOpt
 	profile := buildArticleProfile(observed)
 	explicitBindings := proveCaptionBindings(projectCaptionStructure(observed))
 	bindings := inferCompatibleCaptionBindings(observed, profile, explicitBindings, opts)
-	bindings = applyCaptionLengthLimits(observed, bindings, opts)
-	bindings = bindHeadImageCredit(observed, bindings)
+	bindings = applyCaptionLengthLimits(observed, bindHeadImageCredit(observed, bindings), opts)
 	decisions = placeHeadImageCredit(resolveRoleDecisions(observed, profile, bindings), observed)
 	return title, decisions, ""
 }
@@ -1358,22 +1357,28 @@ const headImageCreditReason = "head-image-credit"
 
 // 「题图｜视觉中国」说的是文章第一张图（题图、头图），原文常把它和作者、编辑排在开头那组署名里，
 // 不挨着图（#418 图、出品、作者、编辑、题图；#427 图、导语、作者、编辑、题图）。认成第一张图的图片来源
-// （红线 16），排的时候挪到那张图下面（placeHeadImageCredit）。第一张图要在它前面、中间没有第二张图；
-// 前面没图的（说的是只当封面那张）照旧不动。
+// （红线 16），排的时候挪到那张图下面（placeHeadImageCredit）。只认：第一个媒体是图片且在它前面、
+// 中间没有第二个媒体、它紧跟那张图或挨着一行开头署名（作者、编辑、出品…）；正文里的「封面图：…」
+// 小标题不算。前面没图的（说的是只当封面那张）照旧不动。字数照普通图注的上限算（先绑再限）。
 func bindHeadImageCredit(observed []ObservedBlock, bindings map[int]CaptionBinding) map[int]CaptionBinding {
 	first := -1
 	for i, obs := range observed {
 		switch obs.RawKind {
 		case "media":
-			if first >= 0 || obs.MediaID <= 0 {
+			if first >= 0 || obs.MediaID <= 0 || obs.BaseBlock.K != "img" {
 				return bindings
 			}
 			first = i
 		case "text":
-			if first < 0 || !isHeadImageCreditLine(obs.Text) {
+			if first < 0 || !isHeadImageCreditLine(obs.Text) || !inHeadCreditGroup(observed, i, first) {
 				continue
 			}
-			if _, bound := bindings[i]; bound {
+			if bound, ok := bindings[i]; ok {
+				// 原文已经写明它是头图的说明：照样挪到图下面；挂在别的图上的不动。
+				if bound.MediaID == observed[first].MediaID {
+					bound.Reason = headImageCreditReason
+					bindings[i] = bound
+				}
 				return bindings
 			}
 			if bindings == nil {
@@ -1433,11 +1438,27 @@ func placeHeadImageCredit(decisions []RoleDecision, observed []ObservedBlock) []
 	return append(out, decisions[from+1:]...)
 }
 
-var headImageCreditRE = regexp.MustCompile(`^(?:题图|头图|封面图)\s*[：:｜|/]\s*\S`)
+// headImageCreditLabel 题图来源的开头；外发缩写图注时也靠它认出来源、原样保留（publish_external_captions.go）。
+const headImageCreditLabel = `(?:题图|头图|封面图)\s*[：:｜|/]`
+
+var headImageCreditRE = regexp.MustCompile(`^` + headImageCreditLabel + `\s*\S`)
 
 func isHeadImageCreditLine(text string) bool {
-	t := strings.TrimLeft(strings.TrimSpace(text), "（([【 ")
-	return utf8.RuneCountInString(t) <= 40 && headImageCreditRE.MatchString(t)
+	return headImageCreditRE.MatchString(strings.TrimLeft(strings.TrimSpace(text), "（([【 "))
+}
+
+// inHeadCreditGroup 题图行在开头署名那组里：紧跟第一张图，或前后挨着一行开头署名。
+func inHeadCreditGroup(observed []ObservedBlock, i, first int) bool {
+	prev := previousMeaningfulIndex(observed, i)
+	if prev == first {
+		return true
+	}
+	for _, j := range []int{prev, nextMeaningfulIndex(observed, i)} {
+		if j >= 0 && observed[j].RawKind == "text" && isPrefaceMetadataLine(observed[j].Text) {
+			return true
+		}
+	}
+	return false
 }
 
 func blocksCaptionAssociationAsArticleCredit(text string) bool {
@@ -2125,8 +2146,7 @@ func hasMutedOrSmallStyle(cx *blockCtx) bool {
 func isImageSourceLine(text string) bool {
 	t := strings.ToLower(strings.TrimSpace(text))
 	t = strings.TrimLeft(t, "（([【 ")
-	return isHeadImageCreditLine(t) ||
-		strings.HasPrefix(t, "图片来源") ||
+	return strings.HasPrefix(t, "图片来源") ||
 		strings.HasPrefix(t, "图源") ||
 		strings.HasPrefix(t, "图为") ||
 		strings.HasPrefix(t, "图片源") ||

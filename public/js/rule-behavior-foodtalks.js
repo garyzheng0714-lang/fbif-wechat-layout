@@ -398,12 +398,31 @@ export function buildAuthorLineFromSource(elems, behavior = {}, fallbackSource =
 // 开头署名：有来源写「本文为{来源}原创，{作者：Y，编审：Z}，转载请联系出处。」，没有来源只写作者整行。
 function openingAuthorLine(elems, source, behavior = {}) {
   let authorSeg = '';
-  for (const e of elems) {
+  let seen = 0;
+  for (let i = 0; i < elems.length; i++) {
+    const e = elems[i];
     if (!e || e.k !== 'p') continue;
     const text = cleanLineText(e);
-    // 作者整行（含其后「编审/编辑/主编/美编：…」），原样保留；「作者｜X」「作者 | X」写成「作者：X」（#418/#427）
-    if (HEAD_AUTHOR_RE.test(text)) {
-      authorSeg = normalizeCredit(text);
+    if (!text) continue;
+    const inHead = ++seen <= HEAD_CREDIT_SCAN;
+    // 作者整行（含其后「编审/编辑/主编/美编：…」），原样保留
+    if (/^作者[：:]/.test(text)) {
+      authorSeg = text.replace(/[。\s]*$/, '');
+      break;
+    }
+    // 开头署名组的竖线写法（#418/#427）：写成「作者：X」，紧跟的编辑/翻译…行照细则 §40 一起并进来。
+    // 只认开头这几段，正文中段的「作者 | 张三」（书评）不当署名。
+    if (inHead && HEAD_AUTHOR_BAR_RE.test(text)) {
+      authorSeg = barToColon(text).replace(/[。\s]*$/, '');
+      for (let j = i + 1, n = 0; j < elems.length && n < 3; j++) {
+        const next = elems[j];
+        if (isEmptyP(next)) continue;
+        if (!next || next.k !== 'p') break;
+        const credit = barToColon(cleanLineText(next)).replace(/[，,。.\s]*$/, '');
+        if (!CREDIT_LINE_RE.test(credit)) break;
+        if (!authorSeg.includes(credit)) authorSeg += '，' + credit;
+        n++;
+      }
       break;
     }
   }
@@ -412,10 +431,12 @@ function openingAuthorLine(elems, source, behavior = {}) {
   return /[。.]$/.test(authorSeg) ? authorSeg : authorSeg + '。';
 }
 
-// 署名行的分隔符：冒号、竖线都认（红线 17），写进开头署名一律用中文冒号。
-const HEAD_AUTHOR_RE = /^作者\s*[：:｜|]/;
-function normalizeCredit(text) {
-  return String(text || '').replace(/^([^\s：:｜|]{1,6})\s*[：:｜|]\s*/, '$1：').replace(/[，,。.\s]*$/, '');
+// 开头署名组：前几段文字里的「作者｜X」「作者 | X」（红线 17 冒号竖线都认；冒号写法见 openingAuthorLine）。
+const HEAD_CREDIT_SCAN = 5;
+const HEAD_AUTHOR_BAR_RE = /^作者\s*[｜|]/;
+// 竖线分隔写成中文冒号（「编辑 | 陆一鸣」→「编辑：陆一鸣」）；冒号原样不动，免得和原文已有的写法对不上、重复并入。
+function barToColon(text) {
+  return String(text || '').replace(/^([^\s：:｜|]{1,6})\s*[｜|]\s*/, '$1：');
 }
 
 function cleanLineText(e) {
@@ -461,7 +482,7 @@ function absorbCreditLines(out, idx, behavior = {}) {
   for (let n = 0; n < 3; n++) {
     const next = out[at];
     if (!next || next.k !== 'p') break;
-    const credit = normalizeCredit(runsToText(next.runs).trim());
+    const credit = barToColon(runsToText(next.runs).trim()).replace(/[，,。.\s]*$/, '');
     if (!CREDIT_LINE_RE.test(credit)) break;
     text = appendCreditToAuthorLine(text, credit, behavior);
     out.splice(at, 1); // 移除被并入的段（out 是新数组，不改输入）
@@ -680,16 +701,27 @@ export function applyFoodTalksBehavior(elems, config = {}, opts = {}) {
   // 删掉——2026-10-15 对照编辑手改：#126/#127 把译者挪进开头，#97/#99/#139/#142/#143 直接删。
   const tailCreditRe = behaviorRegex(behavior, 'tail_credit_regex', TAIL_CREDIT_REGEX_DEFAULT);
   const authorIdx = out.findIndex(e => e && e.k === 'author');
-  // 头部按文字段数算，头图和图注不占名额：题图来源挪到头图下面后（#418/#427），后面的署名行仍算头部。
-  const headRank = [];
-  for (let i = 0, n = 0; i < out.length; i++) {
-    headRank[i] = n;
-    if (out[i] && out[i].k !== 'img' && out[i].k !== 'cap') n++;
+  // 头部：前 5 个元素，加上从那里起连着的署名行（题图来源挪到头图下面后，#418/#427 的编辑行挤到第 6 个）。
+  // 只顺着连续的署名行往后延，图和图注后面隔开的「来源：某报告」数据出处不算头部。
+  const isCreditLine = e => {
+    if (!e || e.k !== 'p' || e.tocEntry) return false;
+    const text = runsToText(e.runs).trim();
+    if (!text || text.length > 60) return false;
+    tailCreditRe.lastIndex = 0;
+    return tailCreditRe.test(text);
+  };
+  const headCredit = new Set();
+  for (let i = 0, prevCredit = false; i < out.length; i++) {
+    if (isEmptyP(out[i])) continue;
+    const credit = isCreditLine(out[i]);
+    if (credit && (i <= 4 || prevCredit)) headCredit.add(i);
+    else if (i > 4) break;
+    prevCredit = credit;
   }
   for (let i = out.length - 1; i >= 0; i--) {
     const e = out[i];
     if (!e || e.k !== 'p' || e.tocEntry) continue;
-    if (headRank[i] > 4 && !isNearTail(out, i)) continue;
+    if (i > 4 && !headCredit.has(i) && !isNearTail(out, i)) continue;
     const text = runsToText(e.runs).trim();
     if (!text || text.length > 60) continue;
     tailCreditRe.lastIndex = 0;
@@ -699,7 +731,7 @@ export function applyFoodTalksBehavior(elems, config = {}, opts = {}) {
       continue;
     }
     if (i > authorIdx && TRANSLATOR_CREDIT_RE.test(text)) {
-      const credit = normalizeCredit(text);
+      const credit = barToColon(text).replace(/[，,。.\s]*$/, '');
       out[authorIdx] = { ...out[authorIdx], text: appendCreditToAuthorLine(out[authorIdx].text, credit, behavior) };
     }
     out.splice(i, 1);

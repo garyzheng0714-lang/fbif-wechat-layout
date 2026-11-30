@@ -926,18 +926,19 @@ test('ft-series：相关阅读组打标为紧凑段，非系列默认不触发',
 });
 
 // #418/#427（2026-11-30）：开头署名用竖线（「作者｜李佳琪」「作者 | koko」），以前认不出，开头只剩
-// 「本文为X原创，转载请联系出处。」，作者丢了；题图来源挪到头图下面后，后面的署名行仍算头部、照删。
+// 「本文为X原创，转载请联系出处。」，作者丢了；紧跟的编辑行照细则 §40 并进来；题图来源挪到头图下面后，
+// 后面的署名行仍算头部、照删。
 test('转载署名：竖线署名也进开头，题图图注后的头部署名行照删', () => {
   const cases = [
     [[img('https://mmbiz.qpic.cn/head.jpg'), cap('题图｜美宜佳'),
       p('出品｜虎嗅商业消费组'), p('作者｜李佳琪'), p('编辑｜苗正卿'),
       p('上海浦东康安路，一个办公园区临街的位置，新开了一家不太像便利店的便利店。'), p('进去先看到咖啡。')],
-    '商业弧光', '本文为商业弧光原创，作者：李佳琪，转载请联系出处。'],
+    '商业弧光', '本文为商业弧光原创，作者：李佳琪，编辑：苗正卿，转载请联系出处。'],
     [[img('https://mmbiz.qpic.cn/head.jpg'), cap('题图 | 视觉中国'),
       p('百亿平台推出行业内早已司空见惯的冷冻蛋糕，当然无可厚非。'),
       p('作者 | koko'), p('编辑 | 陆一鸣'),
       p('因为一份“保质期超长”的蛋糕，带货界顶流董宇辉引发了互联网上长达半个多月的讨论。'), p('更多正文。')],
-    '新周刊', '本文为新周刊原创，作者：koko，转载请联系出处。'],
+    '新周刊', '本文为新周刊原创，作者：koko，编辑：陆一鸣，转载请联系出处。'],
   ];
   for (const [elems, sourceName, want] of cases) {
     const out = applyFoodTalksBehavior(elems, DEFAULT_CONFIG, { isRepost: true, sourceName });
@@ -948,4 +949,35 @@ test('转载署名：竖线署名也进开头，题图图注后的头部署名�
     const rest = out.slice(1).map(textOf).join('\n');
     assert.doesNotMatch(rest, /^(?:出品|作者|编辑)\s*[｜|]/m, '头部署名行已并进开头或删掉');
   }
+});
+
+// Codex 复审 a631277 的三个反例。
+test('转载署名：正文中段的竖线「作者 | X」（书评）不当文章作者，文末冒号署名照旧', () => {
+  const elems = [
+    p('第一段正文，讲这本书为什么值得读。'), p('第二段正文。'), p('第三段正文。'), p('第四段正文。'), p('第五段正文。'),
+    p('书名 | 《食物的历史》'), p('作者 | 张三'),
+    p('第六段正文。'),
+    p('来源：某书评号'), p('作者：李四'),
+  ];
+  const out = applyFoodTalksBehavior(elems, DEFAULT_CONFIG, { isRepost: true });
+  assert.equal(out[0].k, 'author');
+  assert.equal(out[0].text, '本文为某书评号原创，作者：李四，转载请联系出处。');
+});
+
+test('转载署名：开头两张图带图注后面的「来源：某报告」数据出处不当头部署名删掉', () => {
+  const elems = [
+    p('作者：甲'),
+    img('https://mmbiz.qpic.cn/a.png'), cap('图1 销量走势'),
+    img('https://mmbiz.qpic.cn/b.png'), cap('图2 渠道占比'),
+    p('来源：行业年度统计报告'),
+    ...Array.from({ length: 8 }, (_, n) => p(`正文第 ${n + 1} 段。`)),
+  ];
+  const out = applyFoodTalksBehavior(elems, DEFAULT_CONFIG, { isRepost: true, sourceName: '某刊' });
+  assert.ok(out.map(textOf).includes('来源：行业年度统计报告'), '数据出处要留着');
+});
+
+test('转载署名：半角冒号的编辑行已写在作者行里，不再重复并入', () => {
+  const elems = [p('作者：甲，编辑:乙'), p('编辑:乙'), p('正文。')];
+  const out = applyFoodTalksBehavior(elems, DEFAULT_CONFIG, { isRepost: true, sourceName: '某刊' });
+  assert.equal(out[0].text, '本文为某刊原创，作者：甲，编辑:乙，转载请联系出处。');
 });

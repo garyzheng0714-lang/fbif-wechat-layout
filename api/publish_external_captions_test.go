@@ -245,3 +245,11 @@ func TestCardRetryRebuildsDraftWhoseCaptionsPlatformBlocks(t *testing.T) {
 		})
 	}
 }
+
+// 并进头图图注的「题图｜视觉中国」也是来源：缩写和截短时原样保留。
+func TestExternalCaptionKeepsHeadImageCredit(t *testing.T) {
+	desc, source := splitCaptionSource("美宜佳在上海浦东新开的小咖餐饮门店；题图｜视觉中国")
+	if desc != "美宜佳在上海浦东新开的小咖餐饮门店" || source != "题图｜视觉中国" {
+		t.Fatalf("题图来源要拆出来原样保留，got desc=%q source=%q", desc, source)
+	}
+}

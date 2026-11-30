@@ -26,7 +26,8 @@ const (
 	externalCaptionAttempts = 2
 )
 
-var captionSourcePattern = regexp.MustCompile(`(图片来源|图源)\s*[:：]`)
+// 图片来源和题图来源（「题图｜视觉中国」，解析时并进头图图注）都算来源，缩写时原样保留。
+var captionSourcePattern = regexp.MustCompile(`(?:图片来源|图源)\s*[:：]|` + headImageCreditLabel)
 
 const externalCaptionPrompt = `你是中文新媒体编辑。把用户给的图片说明缩写到不超过 %d 个字（%s）%s。
 要求：保留品牌名、产品名、地名和关键信息；不编造原文没有的内容；不加引号或解释。只输出改好的图片说明本身。`
