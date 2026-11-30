@@ -396,34 +396,51 @@ func TestFlashWriterRevisesFormatAndKeepsUnresolvedUnsupported(t *testing.T) {
 	}
 }
 
-func TestFlashApproveBlockedByRiskAndEditRechecks(t *testing.T) {
+// 改好并发布（用户 2026-11-30 选「两个按钮，改完直接发」）：改好的那版重新查，能发就直接发、不用再点；
+// 查出不能发的留在待审核，不发。
+func TestFlashEditPublishesAfterCheckUnlessBlocked(t *testing.T) {
 	env := newFlashTestEnv(t)
 	env.src["r1"] = flashTestSource("r1")
+	var mu sync.Mutex
 	level := publishRiskBlock
 	env.p.risk = func(context.Context, string, string, string) (publishRiskAssessment, error) {
+		mu.Lock()
+		defer mu.Unlock()
 		return publishRiskAssessment{Level: level, Headline: "有疾病功效宣称"}, nil
 	}
 	job, _, _ := env.p.submit("r1", "", "")
 	job = waitFlashStage(t, env.p, job.ID, flashStageAwaitingReview)
 	if _, err := env.p.approve(job.ID, 1, "ou_test"); err == nil {
-		t.Fatal("风险判了不能发，不该能通过")
+		t.Fatal("风险判了不能发，不该能发布")
 	}
 	card, _ := json.Marshal(env.p.card(job))
-	if strings.Contains(string(card), flashCardActionApprove) {
-		t.Fatal("风险判了不能发，卡上不该有通过按钮")
+	if strings.Contains(string(card), flashCardActionApprove) || !strings.Contains(string(card), "有疾病功效宣称") {
+		t.Fatalf("风险判了不能发：卡上不该有发布按钮、要写出风险：%s", card)
 	}
-	level = publishRiskPass
+
+	// 改了还是不能发：留在待审核，不发，也不留着改好并发布的人。
 	if _, err := env.p.edit(job.ID, 1, "乐乐茶全线降价", "第一段\n\n第二段", "ou_editor"); err != nil {
 		t.Fatal(err)
 	}
 	job = waitFlashStage(t, env.p, job.ID, flashStageAwaitingReview)
 	if job.Version != 2 || job.Checks == nil || job.Checks.Version != 2 || len(job.Draft.Body) != 2 || job.EditedBy != "ou_editor" {
-		t.Fatalf("改字后要第 2 版、重新查：%+v %+v", job, job.Checks)
+		t.Fatalf("改好后要第 2 版、重新查：%+v %+v", job, job.Checks)
 	}
-	if _, err := env.p.approve(job.ID, 2, "ou_test"); err != nil {
+	if job.PublishAfterCheck != "" || job.ReviewedBy != "" || job.PublishIntentAt != "" {
+		t.Fatalf("查出不能发，不该发：%+v", job)
+	}
+
+	// 改到能发：查完直接发，不用再点发布，记在改的人名下。
+	mu.Lock()
+	level = publishRiskPass
+	mu.Unlock()
+	if _, err := env.p.edit(job.ID, 2, "乐乐茶全线降价", "第一段\n\n第二段改过", "ou_editor2"); err != nil {
 		t.Fatal(err)
 	}
-	waitFlashStage(t, env.p, job.ID, flashStagePublished)
+	job = waitFlashStage(t, env.p, job.ID, flashStagePublished)
+	if job.Version != 3 || job.ReviewedBy != "ou_editor2" || job.PublishAfterCheck != "" || job.Draft.Body[1] != "第二段改过" {
+		t.Fatalf("改好并发布要直接发第 3 版：%+v", job)
+	}
 }
 
 func TestFlashSourceErrorsRetryOrGiveUp(t *testing.T) {
@@ -640,10 +657,16 @@ func TestFlashCardShapeAndActions(t *testing.T) {
 		t.Fatalf("组件 %d 个，超上限", n)
 	}
 	// 测试站阶段卡上写明发到测试站（标题和确认框），伙伴不会以为上了正式站。
-	for _, want := range []string{`"schema":"2.0"`, `"update_multi":true`, "通过并发布", "改字", "驳回", `"confirm"`, "界面新闻",
-		"FoodTalks 测试站 快讯", "会立刻公开在 FoodTalks 测试站 上。"} {
+	// 用户 2026-11-30 嫌太复杂：按钮只留发布、不发、修改；风险检查没问题不显示。
+	for _, want := range []string{`"schema":"2.0"`, `"update_multi":true`, `"发布"`, `"不发"`, `"修改"`, `"confirm"`, "界面新闻",
+		"FoodTalks 测试站 快讯", "会公开在 FoodTalks 测试站 上。"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("卡上缺 %s：%s", want, text)
+		}
+	}
+	for _, gone := range []string{"通过并发布", "改字", "驳回", "风险检查", "编辑核实提示"} {
+		if strings.Contains(text, gone) {
+			t.Fatalf("卡上不该再有 %s：%s", gone, text)
 		}
 	}
 	for _, r := range text {
@@ -664,26 +687,32 @@ func TestFlashCardShapeAndActions(t *testing.T) {
 	}
 	out, _ := env.p.cardAction("ou_reviewer", "", value(flashCardActionEdit, 1), nil)
 	editRaw, _ := json.Marshal(out.card)
-	if !strings.Contains(string(editRaw), `"form_action_type":"submit"`) || !strings.Contains(string(editRaw), "flash_body") {
-		t.Fatalf("点改字要换成编辑框：%s", editRaw)
+	if !strings.Contains(string(editRaw), `"form_action_type":"submit"`) || !strings.Contains(string(editRaw), "flash_body") ||
+		!strings.Contains(string(editRaw), "改好并发布") || !strings.Contains(string(editRaw), `"confirm"`) {
+		t.Fatalf("点修改要换成编辑框，提交按钮是改好并发布、要再确认：%s", editRaw)
 	}
 	out, _ = env.p.cardAction("ou_reviewer", "", value(flashCardActionSave, 1), map[string]any{"flash_title": "新标题", "flash_body": "一段\n二段"})
 	if out.toastType != "success" {
-		t.Fatalf("保存：%+v", out)
+		t.Fatalf("改好并发布：%+v", out)
 	}
-	job = waitFlashStage(t, env.p, job.ID, flashStageAwaitingReview)
-	if job.Draft.Title != "新标题" || job.Version != 2 {
-		t.Fatalf("改字没生效：%+v", job.Draft)
+	job = waitFlashStage(t, env.p, job.ID, flashStagePublished)
+	if job.Draft.Title != "新标题" || job.Version != 2 || job.ReviewedBy != "ou_reviewer" {
+		t.Fatalf("改好并发布要发改过的第 2 版：%+v", job)
 	}
 	if out, _ := env.p.cardAction("ou_reviewer", "", value(flashCardActionApprove, 1), nil); out.toastType != "error" {
-		t.Fatal("旧卡不能通过")
+		t.Fatal("旧卡不能发布")
 	}
-	if out, _ := env.p.cardAction("ou_reviewer", "", value(flashCardActionReject, 2), nil); out.toastType != "success" {
-		t.Fatalf("驳回：%+v", out)
+
+	env.src["k2"] = flashTestSource("k2")
+	other, _, _ := env.p.submit("k2", "", "")
+	other = waitFlashStage(t, env.p, other.ID, flashStageAwaitingReview)
+	rejectValue, _ := json.Marshal(map[string]any{"action": flashCardActionReject, "flash_id": other.ID, "version": 1})
+	if out, _ := env.p.cardAction("ou_reviewer", "", rejectValue, nil); out.toastType != "success" {
+		t.Fatalf("不发：%+v", out)
 	}
-	got, _ := env.p.store.byID(job.ID)
+	got, _ := env.p.store.byID(other.ID)
 	if got.Stage != flashStageRejected || got.ReviewedBy != "ou_reviewer" {
-		t.Fatalf("驳回没记上：%+v", got)
+		t.Fatalf("不发没记上：%+v", got)
 	}
 }
 

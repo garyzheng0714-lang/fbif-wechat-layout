@@ -76,11 +76,13 @@ type flashJob struct {
 	SpecRevision int64           `json:"spec_revision,omitempty"` // 照第几版规范写的
 	SpecNote     string          `json:"spec_note,omitempty"`     // 没用上最新版规范的原因
 
-	Version  int          `json:"version,omitempty"` // 稿子第几版：AI 写的是 1，人每改一次加一
-	Draft    *flashDraft  `json:"draft,omitempty"`
-	EditedBy string       `json:"edited_by,omitempty"`
-	Checks   *flashChecks `json:"checks,omitempty"`
-	Usage    aiTokenUsage `json:"usage"` // 这一篇一共用掉的 token
+	Version  int         `json:"version,omitempty"` // 稿子第几版：AI 写的是 1，人每改一次加一
+	Draft    *flashDraft `json:"draft,omitempty"`
+	EditedBy string      `json:"edited_by,omitempty"`
+	// PublishAfterCheck 点了改好并发布的人：这一版查完没有挡发布的风险就直接发，有就回到待审核。
+	PublishAfterCheck string       `json:"publish_after_check,omitempty"`
+	Checks            *flashChecks `json:"checks,omitempty"`
+	Usage             aiTokenUsage `json:"usage"` // 这一篇一共用掉的 token
 
 	CardMessageID string `json:"card_message_id,omitempty"`
 	CardChatID    string `json:"card_chat_id,omitempty"` // 卡发在哪个群；中台换了审核群，没审完的就往新群重发一张

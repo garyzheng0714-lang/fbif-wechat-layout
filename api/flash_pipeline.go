@@ -3,7 +3,7 @@ package main
 // flash_pipeline.go — 快讯这条线（2026-11-29，用户在资讯订阅会话里定：FoodTalks 每天自动发 10 条 AI 快讯）：
 //
 //	资讯订阅交来文章编号 → 取原文事实 → 照飞书上最新的规范写 → 对原文、查风险、查不推荐说法
-//	→ 审核群出卡片（通过并发布、驳回、改字）→ 人点通过才调 FoodTalks 快讯后台建一条公开的 → 状态推回资讯订阅
+//	→ 审核群出卡片（发布、不发、修改）→ 人点发布（或改好并发布、查完能发）才调 FoodTalks 快讯后台建一条公开的 → 状态推回资讯订阅
 //
 // 怎么跑：收下、人点按钮、重启时叫一下（kick），一篇一个 goroutine 往前走到要等人或到头为止；没成的按
 // 1、5、15、30 分钟退避，之后每 30 分钟，24 小时还没成就落 failed 等人看。没有定时轮询。
@@ -444,7 +444,8 @@ func (p *flashPipeline) stepCheck(job flashJob) error {
 		risk = fallbackPublishRisk(risk.Raw, err)
 	}
 	checks.Risk = risk
-	checks.CheckedAt = p.now().UTC().Format(time.RFC3339)
+	now := p.now().UTC().Format(time.RFC3339)
+	checks.CheckedAt = now
 	spent := usage.snapshot()
 	version := job.Version
 	_, swapped, err := p.store.updateIf(job.ID, func(j flashJob) bool {
@@ -454,6 +455,16 @@ func (p *flashPipeline) stepCheck(job flashJob) error {
 		j.Usage = addTokenUsage(j.Usage, spent)
 		j.Stage = flashStageAwaitingReview
 		j.Failures, j.Error, j.FailedStage, j.RetryAt = 0, "", "", ""
+		// 改好并发布：这一版查完能发就直接发（和点发布同一道关），不能发就留在待审核，卡上照常显示风险。
+		if operator := j.PublishAfterCheck; operator != "" {
+			j.PublishAfterCheck = ""
+			if flashApproveBlocked(*j, j.Version) == "" {
+				j.Stage = flashStagePublishing
+				j.ReviewedBy = operator
+				j.ReviewedAt = now
+				j.PublishIntentAt = now
+			}
+		}
 	})
 	if err == nil && !swapped {
 		p.addUsage(job.ID, spent) // 查的时候人又改了一版：这一轮作废，下一轮查新的
@@ -540,7 +551,7 @@ func flashApproveBlocked(j flashJob, version int) string {
 	case j.Checks == nil || j.Checks.Version != j.Version:
 		return "这一版还没查完"
 	case j.Checks.Risk.Level == publishRiskBlock:
-		return "风险检查判了不能发，先改字"
+		return "风险检查判了不能发，先修改"
 	}
 	return ""
 }
@@ -559,12 +570,12 @@ func (p *flashPipeline) reject(id int64, version int, operator string) (flashJob
 		return flashJob{}, err
 	}
 	if !swapped {
-		return updated, errors.New("这条现在不能驳回（" + flashStageLabel(updated.Stage) + "）")
+		return updated, errors.New("这条已经处理过了（" + flashStageLabel(updated.Stage) + "）")
 	}
 	return updated, nil
 }
 
-// edit 人改了标题、正文：版本加一，重新查。
+// edit 人在卡上改好标题、正文点了改好并发布：版本加一、重新查，查完能发就直接发（stepCheck），不用再点一次。
 func (p *flashPipeline) edit(id int64, version int, title, body, operator string) (flashJob, error) {
 	title = strings.TrimSpace(title)
 	paragraphs := splitFlashParagraphs(body)
@@ -580,6 +591,7 @@ func (p *flashPipeline) edit(id int64, version int, title, body, operator string
 		j.Draft = &draft
 		j.Version++
 		j.EditedBy = operator
+		j.PublishAfterCheck = operator
 		j.Checks = nil
 		j.Stage = flashStageChecking
 	})
@@ -774,7 +786,7 @@ func flashStageLabel(stage string) string {
 	case flashStagePublished:
 		return "已发布"
 	case flashStageRejected:
-		return "已驳回"
+		return "不发"
 	case flashStageSkipped:
 		return "不写"
 	case flashStageFailed:

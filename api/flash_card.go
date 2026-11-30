@@ -3,8 +3,10 @@ package main
 // flash_card.go — 快讯审核卡（飞书卡片 JSON 2.0，和文章审核卡同一套规矩：不用 emoji、通过按钮要二次确认、
 // update_multi 让群里所有人看到同一张）。只发网站自动运营群（foodTalksAutoOpsChatID）。
 //
-// 卡上照规范的交付格式摆：标题、正文、来源、编辑核实提示；再往下是机器查出的三类问题（对原文、不推荐说法、风险）。
-// 待审核时三个按钮：通过并发布、改字、驳回。点改字整张卡换成编辑框（同一张卡原位换），改好提交后版本加一、重新查。
+// 卡上照规范的交付格式摆：标题、正文、来源、要核实的；再往下是机器查出的问题（对原文、不推荐说法），
+// 风险检查只在没通过时显示（用户 2026-11-30 嫌卡片太复杂，选了「两个按钮，改完直接发」）。
+// 待审核时按钮：发布、不发，旁边一个修改。点修改整张卡换成编辑框（同一张卡原位换），点改好并发布后版本加一、
+// 重新查，查完能发就直接发，不用再点一次；查出不能发的回到待审核。
 // 按钮里带 flash_id 和 version，卡片不是最新一版就不认。
 
 import (
@@ -20,7 +22,7 @@ const (
 	flashCardActionApprove = "flash_approve"
 	flashCardActionReject  = "flash_reject"
 	flashCardActionEdit    = "flash_edit"   // 换成编辑框
-	flashCardActionSave    = "flash_save"   // 编辑框提交
+	flashCardActionSave    = "flash_save"   // 编辑框提交：改好并发布
 	flashCardActionCancel  = "flash_cancel" // 不改了
 )
 
@@ -58,7 +60,7 @@ func composeFlashCard(job flashJob, editing bool, site string) map[string]any {
 		}
 		md("**" + title + "**")
 	case editing:
-		elements = append(elements, flashEditForm(job))
+		elements = append(elements, flashEditForm(job, site))
 	default:
 		md("**" + reviewCardSafeText(draft.Title, 100) + "**")
 		for _, p := range draft.Body {
@@ -81,7 +83,7 @@ func composeFlashCard(job flashJob, editing bool, site string) map[string]any {
 
 	if draft != nil && !editing {
 		if len(draft.Hints) > 0 {
-			md("**编辑核实提示**\n" + flashCardList(draft.Hints))
+			md("**要核实**\n" + flashCardList(draft.Hints))
 		}
 		if c := job.Checks; c != nil && c.Version == job.Version {
 			if len(c.Unsupported) > 0 {
@@ -90,7 +92,9 @@ func composeFlashCard(job flashJob, editing bool, site string) map[string]any {
 			if len(c.Avoid) > 0 {
 				md("**规范里不推荐的说法**\n" + flashCardList(c.Avoid))
 			}
-			md(flashCardRisk(c.Risk))
+			if c.Risk.Level != publishRiskPass {
+				md(flashCardRisk(c.Risk))
+			}
 		}
 	}
 	if job.SpecNote != "" {
@@ -160,17 +164,20 @@ func flashCardStatus(job flashJob, site string) string {
 	case flashStageWriting, flashStageQueued:
 		return "<font color='grey'>写稿中</font>"
 	case flashStageChecking:
+		if feishuOpenIDSafe(job.PublishAfterCheck) {
+			return "<font color='grey'><at id=" + job.PublishAfterCheck + "></at> 改好了，检查完就发</font>"
+		}
 		return "<font color='grey'>改过了，正在重新检查</font>"
 	case flashStagePublishing:
-		return "<font color='grey'>" + who + "通过了，正在发到 " + site + "</font>"
+		return "<font color='grey'>" + who + "发布了，正在发到 " + site + "</font>"
 	case flashStagePublished:
-		line := who + "通过，已发布"
+		line := who + "发布了"
 		if link := reviewCardSafeURL(job.FlashURL); link != "" {
 			line += " [在 " + site + " 查看](" + link + ")"
 		}
 		return line
 	case flashStageRejected:
-		return "<font color='grey'>" + who + "驳回了，不发</font>"
+		return "<font color='grey'>" + who + "选了不发</font>"
 	case flashStageSkipped:
 		return "<font color='grey'>不写：" + reviewCardSafeText(job.SkipReason, 120) + "</font>"
 	case flashStageFailed:
@@ -196,24 +203,29 @@ func flashCardButtons(job flashJob, site string) map[string]any {
 	case flashStageAwaitingReview:
 		var buttons []map[string]any
 		if flashApproveBlocked(job, job.Version) == "" {
-			approve := flashCardButton("通过并发布", "primary_filled", flashCardActionApprove, job)
-			approve["confirm"] = map[string]any{
-				"title": feishuPlainText("发布这条快讯？"),
-				"text":  feishuPlainText("会立刻公开在 " + site + " 上。"),
-			}
-			buttons = append(buttons, approve)
+			buttons = append(buttons, flashCardPublishButton("发布", flashCardActionApprove, job, site))
 		}
-		buttons = append(buttons, flashCardButton("改字", "default", flashCardActionEdit, job),
-			flashCardButton("驳回", "danger", flashCardActionReject, job))
+		buttons = append(buttons, flashCardButton("不发", "default", flashCardActionReject, job),
+			flashCardButton("修改", "text", flashCardActionEdit, job))
 		return reviewBatchInlineButtons(buttons...)
 	case flashStageFailed:
-		return reviewBatchInlineButtons(flashCardButton("驳回", "danger", flashCardActionReject, job))
+		return reviewBatchInlineButtons(flashCardButton("不发", "default", flashCardActionReject, job))
 	}
 	return nil
 }
 
-// flashEditForm 编辑框：标题一行、正文一段一行，提交后版本加一、重新查。
-func flashEditForm(job flashJob) map[string]any {
+// flashCardPublishButton 会立刻公开的按钮（发布、改好并发布）都要再确认一次。
+func flashCardPublishButton(label, action string, job flashJob, site string) map[string]any {
+	b := flashCardButton(label, "primary_filled", action, job)
+	b["confirm"] = map[string]any{
+		"title": feishuPlainText("发布这条快讯？"),
+		"text":  feishuPlainText("会公开在 " + site + " 上。"),
+	}
+	return b
+}
+
+// flashEditForm 编辑框：标题一行、正文一段一行，点改好并发布后版本加一、重新查，查完能发就直接发。
+func flashEditForm(job flashJob, site string) map[string]any {
 	title := map[string]any{
 		"tag": "input", "name": "flash_title", "width": "fill", "required": true,
 		"label": feishuPlainText("标题"), "label_position": "top",
@@ -225,7 +237,7 @@ func flashEditForm(job flashJob) map[string]any {
 		"default_value": strings.Join(job.Draft.Body, "\n"), "max_length": 1000,
 		"rows": 8, "auto_resize": true, "max_rows": 16,
 	}
-	save := flashCardButton("改好了", "primary_filled", flashCardActionSave, job)
+	save := flashCardPublishButton("改好并发布", flashCardActionSave, job, site)
 	save["name"] = fmt.Sprintf("flash_save_%d", job.ID)
 	save["form_action_type"] = "submit"
 	cancel := flashCardButton("不改了", "default", flashCardActionCancel, job)
@@ -281,17 +293,17 @@ func (p *flashPipeline) cardAction(operatorOpenID, chatID string, rawValue json.
 	switch value.Action {
 	case flashCardActionApprove:
 		job, err = p.approve(id, value.Version, operatorOpenID)
-		ok = "通过了，正在发到 " + p.siteName
+		ok = "正在发到 " + p.siteName
 	case flashCardActionReject:
 		job, err = p.reject(id, value.Version, operatorOpenID)
-		ok = "驳回了"
+		ok = "不发了"
 	case flashCardActionEdit:
 		job, err = p.store.byID(id)
 		if err == nil && (job.Stage != flashStageAwaitingReview || job.Version != value.Version || job.Draft == nil) {
 			return reviewCardOutcome{toastType: "info", toastContent: "卡片不是最新的", card: p.card(job)}, true
 		}
 		if err == nil {
-			return reviewCardOutcome{toastType: "info", toastContent: "改好点「改好了」", card: buildFlashEditCard(job, p.siteName)}, true
+			return reviewCardOutcome{toastType: "info", toastContent: "改好后点改好并发布", card: buildFlashEditCard(job, p.siteName)}, true
 		}
 	case flashCardActionCancel:
 		job, err = p.store.byID(id)
@@ -300,7 +312,7 @@ func (p *flashPipeline) cardAction(operatorOpenID, chatID string, rawValue json.
 		title, _ := formValue["flash_title"].(string)
 		body, _ := formValue["flash_body"].(string)
 		job, err = p.edit(id, value.Version, title, body, operatorOpenID)
-		ok = "改好了，正在重新检查"
+		ok = "改好了，检查完就发"
 	default:
 		return reviewCardOutcome{toastType: "error", toastContent: "不认识的按钮"}, true
 	}

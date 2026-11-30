@@ -240,11 +240,11 @@ ok := hmac.Equal([]byte(sig), []byte(want))
 | --- | --- | --- |
 | `queued` | 收下了 | → `writing` |
 | `writing` | 正在取原文、读规范、写稿 | → `checking`，或 `skipped` |
-| `checking` | 正在对原文、查风险（编辑在卡上改了字也回到这里重查） | → `awaiting_review` |
-| `awaiting_review` | 审核卡已发，等人点 | → `publishing`、`rejected`，或改字后回 `checking` |
-| `publishing` | 人点了通过，正在发到 FoodTalks | → `published`，或发布前查到同题的一条 → `skipped` |
+| `checking` | 正在对原文、查风险（编辑在卡上改了字也回到这里重查） | → `awaiting_review`；编辑点的是改好并发布、查完能发的直接 → `publishing` |
+| `awaiting_review` | 审核卡已发，等人点 | → `publishing`、`rejected`，或改好并发布后回 `checking` |
+| `publishing` | 人点了发布（或改好并发布、查完能发），正在发到 FoodTalks | → `published`，或发布前查到同题的一条 → `skipped` |
 | `published` | **已发到 FoodTalks 快讯，前台看得到**（发完读回核对过才算） | 终态 |
-| `rejected` | 人在卡上点了驳回 | 终态。**不带理由**：卡上现在没有填理由的地方，只给 `reviewed_by`；要理由再加 |
+| `rejected` | 人在卡上点了不发 | 终态。**不带理由**：卡上现在没有填理由的地方，只给 `reviewed_by`；要理由再加 |
 | `skipped` | 不写或不发，原因在 `skip_reason`（§8.3、接入契约 §10.4） | 终态 |
 | `failed` | 某一步出错放弃了，`failed_stage` 是哪一步 | 管理员重试后回到那一步 |
 
