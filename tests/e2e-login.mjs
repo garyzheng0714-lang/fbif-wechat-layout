@@ -1,4 +1,4 @@
-// 端到端测试的「登录」：生产里入口（Caddy 问 FBIF 登录中心）把这是谁写进 X-FBIF-User 交给 Go；
+// 端到端测试的「登录」：生产里入口（nginx 问 FBIF 登录中心）把这是谁写进 X-FBIF-User 交给 Go；
 // 测试直接起 Go、不经入口，所以给浏览器上下文的每个请求都带上这个头，当成 account:<username> 的账号密码登录。
 // 角色照旧住在用户库（第一次带头的请求建记录）。
 const BASE = `http://127.0.0.1:${Number(process.env.E2E_PORT || 19090)}`;

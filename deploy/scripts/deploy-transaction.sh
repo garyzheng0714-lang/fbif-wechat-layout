@@ -3,7 +3,7 @@ set -Eeuo pipefail
 
 # 远端部署事务：所有候选文件必须先放进 RELEASE_DIR。本脚本只在显式 activate 时
 # 改写 live 路径，并把旧版本保留到公网验收完成；任一步失败都会恢复旧静态、API、
-# render、env 和 Caddy 配置，再重启旧服务。
+# render、env 和老域名的 nginx 站点文件，再重启旧服务。
 
 ACTION=${1:-}
 RELEASE_DIR=${2:-}
@@ -38,8 +38,12 @@ HUB_LAYOUT_ENV=/etc/fbif-hub/env/layout.env
 HUB_RENDER_ENV=/etc/fbif-hub/env/render.env
 API_READINESS_URL=http://127.0.0.1:9001/api/publish/readiness
 API_UPLOAD_URL=http://127.0.0.1:9001/api/oss-upload
-CADDY_TARGET=/etc/caddy/sites/fbifmp-layout.caddy
-GATEWAY_SNIPPET=/etc/caddy/snippets/fbif-login.caddy
+# 老域名 fbifmp-layout.foodtalks.cn 的 nginx 站点：只留别的程序调的路径和公开的静态文件，其余 308 到人用的界面。
+NGINX_SITE_TARGET=/etc/nginx/sites-available/fbifmp-layout.foodtalks.cn
+NGINX_SITE_LINK=/etc/nginx/sites-enabled/fbifmp-layout.foodtalks.cn
+# 人用的界面 https://work.fbif.com/layout/：那段 nginx 归 FBIF-工作台（deploy/work.fbif.com.nginx，用它的 deploy/site.sh 装），
+# 去掉 /layout 转给本机 Go 9001、带 X-Forwarded-Prefix: /layout。本项目只查它在不在，不改它。
+WORKBENCH_SITE=/etc/nginx/sites-available/work.fbif.com
 API_SERVICE_TARGET=/etc/systemd/system/fbif-api.service
 RENDER_SERVICE_TARGET=/etc/systemd/system/fbif-render.service
 # 排版接口（/api/layout/v1）的排版程序：同一份 render-service 代码的另一个进程（layout-server.mjs，19098），
@@ -143,6 +147,19 @@ upload_probe() {
       --header 'Content-Type: application/json' --data '{"urls":["not-a-url"]}' "$API_UPLOAD_URL"
 }
 
+# require_workbench_layout 确认人用的界面那段 nginx 已经装好：work.fbif.com 的站点里有 location /layout/，
+# 转给 http://127.0.0.1:9001/（结尾的 / 去掉 /layout）、带 X-Forwarded-Prefix /layout。没装好这版上去人打不开界面，直接停。
+require_workbench_layout() {
+  local block
+  [[ -f "$WORKBENCH_SITE" ]] ||
+    die "缺 ${WORKBENCH_SITE}：人用的界面 https://work.fbif.com/layout/ 还没装。先在 FBIF-工作台 跑 deploy/site.sh，再部署"
+  block=$(awk '/^[[:space:]]*location \/layout\/[[:space:]]/ { inside = 1 } inside { print } inside && /^[[:space:]]*}[[:space:]]*$/ { exit }' "$WORKBENCH_SITE")
+  if ! grep -Eq '^[[:space:]]*proxy_pass http://127\.0\.0\.1:9001/;' <<<"$block" ||
+    ! grep -Eq '^[[:space:]]*proxy_set_header X-Forwarded-Prefix /layout;' <<<"$block"; then
+    die "$WORKBENCH_SITE 里没有把 location /layout/ 转给 http://127.0.0.1:9001/（带 X-Forwarded-Prefix /layout）的那段，人用的界面会打不开。先在 FBIF-工作台 跑 deploy/site.sh，再部署"
+  fi
+}
+
 validate_release() {
   local required
   for required in \
@@ -153,7 +170,7 @@ validate_release() {
     "$RELEASE_DIR/render/server.mjs" \
     "$RELEASE_DIR/render/layout-server.mjs" \
     "$RELEASE_DIR/render/node_modules" \
-    "$RELEASE_DIR/caddy/fbifmp-layout.caddy" \
+    "$RELEASE_DIR/nginx/fbifmp-layout.foodtalks.cn.nginx" \
     "$RELEASE_DIR/systemd/fbif-api.service" \
     "$RELEASE_DIR/systemd/fbif-render.service" \
     "$RELEASE_DIR/systemd/fbif-render-layout.service" \
@@ -167,24 +184,23 @@ validate_release() {
   [[ -x "$RELEASE_DIR/api/fbif-api" ]] || die "staged API binary is not executable"
 
   local command_name
-  for command_name in caddy curl install mv cp rm sed systemctl systemd-analyze python3 realpath \
+  for command_name in nginx curl install mv cp rm ln sed awk systemctl systemd-analyze python3 realpath \
     chown chmod date find sort grep stat tail; do
     command -v "$command_name" >/dev/null || die "missing remote command: $command_name"
   done
 
   systemctl is-active --quiet fbif-api || die "fbif-api is not active before deploy"
   systemctl is-active --quiet fbif-render || die "fbif-render is not active before deploy"
-  systemctl is-active --quiet caddy || die "caddy is not active before deploy"
+  systemctl is-active --quiet nginx || die "nginx is not active before deploy"
   systemctl is-enabled --quiet fbif-api || die "fbif-api is not enabled before deploy"
   systemctl is-enabled --quiet fbif-render || die "fbif-render is not enabled before deploy"
   [[ -x /usr/bin/node ]] || die "missing /usr/bin/node required by fbif-render.service"
-  caddy validate --config /etc/caddy/Caddyfile >/dev/null
-  # 站点文件最后一行 import fbif_login（登录中心的入口片段，主 Caddyfile 开头 import 它）：单独校验找不到片段，
-  # 和片段叠在一起校验；片段不在说明入口还没装好，这版上去谁都登不进，直接停。
-  [[ -f "$GATEWAY_SNIPPET" ]] || die "missing login gateway snippet $GATEWAY_SNIPPET"
-  printf 'import %s\nimport %s\n' "$GATEWAY_SNIPPET" "$RELEASE_DIR/caddy/fbifmp-layout.caddy" \
-    >"$RELEASE_DIR/caddy/validate.caddyfile"
-  caddy validate --adapter caddyfile --config "$RELEASE_DIR/caddy/validate.caddyfile" >/dev/null
+  # 线上的 nginx 配置先得是好的，不然最后 reload 不生效；候选站点文件再单独校验一遍（这时还没碰线上）。
+  nginx -t -q
+  printf 'events {}\nhttp {\n    include /etc/nginx/mime.types;\n    include %s;\n}\n' \
+    "$RELEASE_DIR/nginx/fbifmp-layout.foodtalks.cn.nginx" >"$RELEASE_DIR/nginx/validate.conf"
+  nginx -t -q -c "$RELEASE_DIR/nginx/validate.conf"
+  require_workbench_layout
   systemd-analyze verify \
     "$RELEASE_DIR/systemd/fbif-api.service" \
     "$RELEASE_DIR/systemd/fbif-render.service" \
@@ -306,18 +322,19 @@ rollback_impl() {
   restore_path render "$RENDER_TARGET" || failed=1
   restore_path api "$API_TARGET" || failed=1
   restore_path env "$ENV_TARGET" || failed=1
-  restore_path caddy "$CADDY_TARGET" || failed=1
+  restore_path nginx_site "$NGINX_SITE_TARGET" || failed=1
+  restore_path nginx_link "$NGINX_SITE_LINK" || failed=1
 
   systemctl daemon-reload || failed=1
 
-  # 首次部署原本没有 vhost 时，restore_path 会删掉失败候选而不恢复任何文件。
-  caddy validate --config /etc/caddy/Caddyfile >/dev/null || failed=1
+  # 首次部署原本没有站点文件、软链接时，restore_path 会删掉失败候选而不恢复任何文件。
+  nginx -t -q || failed=1
   systemctl restart fbif-render || failed=1
   if [[ -e "$RENDER_LAYOUT_SERVICE_TARGET" ]]; then
     systemctl restart fbif-render-layout || failed=1
   fi
   systemctl restart fbif-api || failed=1
-  systemctl reload caddy || failed=1
+  systemctl reload nginx || failed=1
   wait_http_ok http://127.0.0.1:19096/healthz 20 || failed=1
   if [[ -e "$RENDER_LAYOUT_SERVICE_TARGET" ]]; then
     wait_http_ok http://127.0.0.1:19098/healthz 20 || failed=1
@@ -352,6 +369,16 @@ install_file() {
   mv -f -- "$target.new.$DEPLOY_ID" "$target"
 }
 
+# install_nginx_site 装老域名的候选站点文件、确保 sites-enabled 里有指向它的软链接，再拿整份配置 nginx -t。
+# 软链接和站点文件一样先备份，回滚照原样恢复（原来没有就删掉）。不在这里 reload，等服务和静态文件都就绪。
+install_nginx_site() {
+  install_file nginx_site "$RELEASE_DIR/nginx/fbifmp-layout.foodtalks.cn.nginx" "$NGINX_SITE_TARGET" 0644
+  backup_file nginx_link "$NGINX_SITE_LINK"
+  touch "$(marker nginx_link.activated)"
+  ln -sfn -- "$NGINX_SITE_TARGET" "$NGINX_SITE_LINK"
+  nginx -t -q
+}
+
 swap_directory() {
   local name=$1
   local staged=$2
@@ -384,9 +411,8 @@ activate_release() {
   trap 'on_activate_error 143' TERM
   activated=1
 
-  # Caddy 候选先进入事务并做全局 validate，但在服务和静态资源全部就绪前不 reload。
-  install_file caddy "$RELEASE_DIR/caddy/fbifmp-layout.caddy" "$CADDY_TARGET" 0644
-  caddy validate --config /etc/caddy/Caddyfile >/dev/null
+  # 老域名的站点文件先进入事务并 nginx -t，但在服务和静态资源全部就绪前不 reload。
+  install_nginx_site
 
   install_file api_service "$RELEASE_DIR/systemd/fbif-api.service" "$API_SERVICE_TARGET" 0644
   install_file render_service "$RELEASE_DIR/systemd/fbif-render.service" "$RENDER_SERVICE_TARGET" 0644
@@ -414,7 +440,7 @@ activate_release() {
   wait_runtime_config_ok http://127.0.0.1:19098/healthz config_schema_version
   systemctl restart fbif-api
   wait_runtime_config_ok http://127.0.0.1:9001/api/health config_schema_version
-  systemctl reload caddy
+  systemctl reload nginx
 
   trap - ERR HUP INT TERM
 }
@@ -459,7 +485,7 @@ finalize_release() {
     rm -rf -- "$history_pending"
     install -d -m 0700 \
       "$history_pending/api" \
-      "$history_pending/caddy" \
+      "$history_pending/nginx" \
       "$history_pending/config" \
       "$history_pending/systemd"
 
@@ -468,7 +494,7 @@ finalize_release() {
     cp -a --reflink=auto -- "$PUBLIC_TARGET" "$history_pending/public"
     cp -a --reflink=auto -- "$RENDER_TARGET" "$history_pending/render"
     cp -a --reflink=auto -- "$API_TARGET" "$history_pending/api/fbif-api"
-    cp -a --reflink=auto -- "$CADDY_TARGET" "$history_pending/caddy/fbifmp-layout.caddy"
+    cp -a --reflink=auto -- "$NGINX_SITE_TARGET" "$history_pending/nginx/fbifmp-layout.foodtalks.cn.nginx"
     cp -a --reflink=auto -- "$CONFIG_SCHEMA_TARGET" "$history_pending/config/env-schema.json"
     cp -a --reflink=auto -- "$API_SERVICE_TARGET" "$history_pending/systemd/fbif-api.service"
     cp -a --reflink=auto -- "$RENDER_SERVICE_TARGET" "$history_pending/systemd/fbif-render.service"

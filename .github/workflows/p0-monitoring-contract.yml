@@ -85,7 +85,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint:js
+      # 老域名的 nginx 站点要真跑一遍（tests/nginx-site.test.mjs）：ubuntu 机器自带 nginx，找不到就失败，不许跳过。
       - run: npm run test:coverage
+        env:
+          FBIF_REQUIRE_NGINX: '1'
       - run: npm run audit:deps
 
   browser-contracts:

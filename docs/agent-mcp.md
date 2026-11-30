@@ -58,7 +58,7 @@ Markdown 的写法：开头一行 `# 标题` 是文章标题，`##` 起是小标
 - 交接：
   - 每篇记下交来的输入（链接、Markdown、文字、Word 原件），存 `agent-results/`，留 7 天、总量有上限，存新记录时顺手清。
   - 编辑器打开 `/<渠道>/<账号>?agent=<编号>` 时，由 `public/js/agent-handoff.js` 取回同一份输入重新导入：链接、文字走粘贴，Markdown、Word 走上传。
-- Caddy：`/mcp`、`/oauth/*`、`/.well-known/oauth-*` 转给 Go（`deploy/caddy/fbifmp-layout.caddy`）。
+- 老域名的 nginx：`/mcp`、`/oauth/token|register|revoke`、`/.well-known/oauth-*` 不过登录转给 Go；人点的授权页 `/oauth/authorize` 308 到 `work.fbif.com/layout/oauth/authorize` 登录后再交给 Go（`deploy/nginx/fbifmp-layout.foodtalks.cn.nginx`）。
 
 **停掉某个人**：在登录中心停用这个人即可，智能体下一次调用、下一次续期都会被拒。
 

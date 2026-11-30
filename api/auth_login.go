@@ -1,9 +1,9 @@
 package main
 
 // auth_login.go — 「请求上是谁」只读入口给的请求头 X-FBIF-User（internal/login，模板原样复制）；本人飞书授权
-// （internal/feishugrant，模板原样复制）和登录分开做。本项目没有登录代码：入口（Caddy）每个请求先问 FBIF 登录中心，
+// （internal/feishugrant，模板原样复制）和登录分开做。本项目没有登录代码：入口（nginx）每个请求先问 FBIF 登录中心，
 // 没登录的页面由中心跳去登录、接口由中心回 401；/auth/*、/api/me 入口直接转给登录中心（本项目自己的两条授权路由例外，
-// 见 deploy/caddy/fbifmp-layout.caddy）。这里只写本项目的那几项：请求头上的人对上用户库（老用户编号、角色不变）、
+// 见 deploy/nginx/fbifmp-layout.foodtalks.cn.nginx）。这里只写本项目的那几项：请求头上的人对上用户库（老用户编号、角色不变）、
 // 谁能授权飞书、「我是谁」回什么、智能体放谁。
 
 import (
@@ -163,7 +163,7 @@ func (s *authService) Register(mux *http.ServeMux) {
 // programPathPrefixes 是不过登录的路径：别的程序调的（健康检查、监控端交稿和告警、飞书卡片回调、排版接口、程序化排版、
 // 智能体的 MCP 和换令牌、传 Word），各用自己的钥匙或签名；集成平台的停用名单提醒（只叫这里去问中台，不要钥匙）；带签名的审核预览页；按内容哈希取的图片缓存（上传服务、
 // 微信后台不带登录也要取得到，和以前一样公开）。入口不拦，这里也不认请求头上的人（浏览器自己带的 X-FBIF-User 删掉）。
-// 和 deploy/caddy/fbifmp-layout.caddy 的 @program 是同一张单子（tests/deploy-transaction.test.mjs 核对）。
+// 和 deploy/nginx/fbifmp-layout.foodtalks.cn.nginx 的程序路径是同一张单子（tests/nginx-site.test.mjs 核对）。
 // 授权页 /oauth/authorize 是人在浏览器里点的，要登录，不在这里。
 var programPathPrefixes = []string{
 	"/api/health",

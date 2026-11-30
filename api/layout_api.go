@@ -171,8 +171,6 @@ var layoutAPIRoutes = []layoutRoute{
 const layoutAPIPublicBase = "https://fbifmp-layout.foodtalks.cn"
 
 func registerLayoutAPIRoutes(mux *http.ServeMux, api *layoutAPI) {
-	// 路由写成字面量：tests/deploy-transaction.test.mjs 用正则从 mux.HandleFunc("…") 扫路由核对 Caddy 覆盖，
-	// 表驱动注册它看不见。
 	mux.HandleFunc("POST /api/layout/v1/render", api.handleRender)
 	mux.HandleFunc("GET /api/layout/v1/operations/{id}", api.handleOperation)
 	mux.HandleFunc("GET /api/layout/v1/docs", handleLayoutAPIDocs)

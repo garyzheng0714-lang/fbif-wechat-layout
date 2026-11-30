@@ -32,7 +32,7 @@ import (
 )
 
 func main() {
-	host := flag.String("host", "127.0.0.1", "API server listen address; production stays on loopback behind Caddy")
+	host := flag.String("host", "127.0.0.1", "API server listen address; production stays on loopback behind nginx")
 	port := flag.Int("port", 9000, "API server port")
 	_ = flag.String("db", "", "legacy ignored SQLite database path")
 	rulesPath := flag.String("rules", os.Getenv("RULES_STORE_PATH"), "rule preset JSON store path")
@@ -231,7 +231,7 @@ func main() {
 			"doc_cache_evictions":   cacheStats.Evictions,
 		})
 	})
-	// Caddy 将未命中的 /api/* 也交给 Go；必须在静态 FileServer
+	// 入口把 /api/* 交给 Go；必须在静态 FileServer
 	// 前统一返回 JSON 404，避免新 API 漏登记时落到 SPA HTML 假 200。
 	mux.HandleFunc("/api", handleUnknownAPI)
 	mux.HandleFunc("/api/", handleUnknownAPI)
@@ -1857,7 +1857,7 @@ func handleDocToDocx(w http.ResponseWriter, r *http.Request) {
 }
 
 // convertViaLibreOffice POSTs the .doc to the self-hosted unoserver HTTP API
-// (reached via Caddy reverse proxy with Bearer auth) and returns .docx bytes.
+// (reached via the nginx reverse proxy with Bearer auth) and returns .docx bytes.
 func convertViaLibreOffice(ctx context.Context, baseURL, token string, docBytes []byte, filename string) ([]byte, error) {
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
@@ -1915,7 +1915,7 @@ func convertViaLibreOffice(ctx context.Context, baseURL, token string, docBytes 
 //	/app, /app.html 兼容 serve app.html；/site.html serve site.html；/distribute.html 外发改稿页
 //	/ 跳公众号编辑器（挂在 /layout/ 下跳 /layout/mp/fbif）
 //
-// 没登录打开由入口（Caddy 问登录中心）当场跳去登录，不先把页面发下来；这里不再判。
+// 没登录打开由入口（nginx 问登录中心）当场跳去登录，不先把页面发下来；这里不再判。
 // 路径下的 channel/packId 解析由前端 JS 完成（rule-packs/url.js）。
 func registerChannelRoutes(mux *http.ServeMux, publicDir string) {
 	serveApp := serveHTMLPage(publicDir, "app.html")

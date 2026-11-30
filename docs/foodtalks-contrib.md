@@ -4,7 +4,7 @@
 
 ## 入口
 
-- 只在本机 `127.0.0.1:9011` 听（`api/contrib_http.go` `serveContribListener`），投稿系统的服务器账号只能连这个端口；公网入口不挂这几个接口。
+- 只在本机 `127.0.0.1:9011` 听（`api/contrib_http.go` `serveContribListener`），公网入口不挂这几个接口。2026-11-30 起排版在上海内部工具服务器、投稿还在杭州：杭州的 `fbif-contrib-tunnel` 把杭州 9011 接到上海 9011、上海 18230 接回杭州 18230，上海那头的专用账号只许转这两个端口（`deploy/contrib-tunnel-up.sh`，可重复跑）。
 - 钥匙：请求头 `X-Contrib-Token`，值是中台 `CONTRIB_L_TOKEN`（取自密钥 `contrib.l-token`）。没配钥匙这条线整条不开，启动日志没有「客户投稿这条线已开」。
 - 四个接口：`POST /api/contrib/v1/render`（只排版预览，不建单）、`POST /api/contrib/v1/submissions`（交一版）、`GET /api/contrib/v1/submissions/{draftId}`（对账）、`GET /api/contrib/v1/submissions/{draftId}/final`（发出去的那版正文）。别的路径一律 404。
 - 只收结构化正文块（正文段、小标题、图、图注、表格五种，字段白名单，`api/contrib_content.go`；表格 1 至 100 行、每行 1 至 20 格、各行格数一样，格子只有片段和表头标记，2026-11-30 投稿编辑器换 TinyMCE 后用户要能插表格），不收 HTML；内容哈希与投稿系统一字不差，`api/testdata/contrib-hash.json` 是投稿系统 `internal/blocks` 算出来的样例，两边算法一变测试就失败。

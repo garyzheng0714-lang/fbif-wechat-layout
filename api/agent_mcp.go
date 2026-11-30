@@ -240,7 +240,7 @@ func (h *agentHub) mcpHandler() http.Handler {
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
 		Stateless:    true,
 		JSONResponse: true,
-		// 本服务在 Caddy 后面听 127.0.0.1，Host 是公网域名：SDK 防 DNS 重绑定那一道会把每个请求都挡掉。
+		// 本服务在 nginx 后面听 127.0.0.1，Host 是公网域名：SDK 防 DNS 重绑定那一道会把每个请求都挡掉。
 		DisableLocalhostProtection: true,
 	})
 }

@@ -2,7 +2,7 @@ package main
 
 // hub_bundle.go — 从 FBIF 中台读排版工具的配置包（GET /api/config/bundle/layout，One-Api 仓库 src/hub.ts）。
 //
-// 中台在内部工具服务器上，主力服务器经 SSH 通道在本机 127.0.0.1:13199 访问它（One-Api docs/hub/tools/tunnel-up.sh）。
+// 中台和本服务同在内部工具服务器，本机 127.0.0.1:3199 访问它（One-Api docs/hub/）。
 // 包里有「平台账号」的几列（登录账号、密码不在包里）和「接口调用方」（排版接口的钥匙指纹，layout_callers.go）。
 // 一条长等待循环（hub_feed.go）挂在中台上，换了版本才回 200：平台账号交给 distribution_accounts.go 校验、
 // 写进 distribution-accounts.json，调用方名单留在这里由 layout_callers.go 现读。中台连不上就用最后一份。

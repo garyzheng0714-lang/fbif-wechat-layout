@@ -124,7 +124,7 @@ FBIF 内容排版与发布工具，用于把 DOCX、Markdown、剪贴板正文�
 - **手工发布优先且同题防重**：运营在 CMS 手工发布/编辑的稿件不用流水线库存覆盖。待审卡会 best effort 标红同题已发布稿；首次审核公开的 `stagePublicize` 在写入公开意图前再硬检，命中或 CMS 查询失败都 fail closed。
 - **环境状态不写死在文档**：代码同时支持 `test|production`，当前生产实例实际指向必须现场核验 `/api/publish/readiness` 与对应 URL，不从 README 或旧日志推断。
 - **已知未闭环（不可发布）**：至少包括图宽 preset 迁移与离线 fallback 仍是旧口径、同题硬闸未覆盖 `stageRepublish`、网站页脚交互未复用 `mountBlockPanel` + Sortable、ADR 中立层仍保留 FBIF 专用兼容字面量、legacy 审核卡切群可能更新旧群、群成员审核的运行时与 env schema 要求未收敛，以及导入框快捷键会同时复制旧预览并提交新内容。完整验收阻断见 [FoodTalks URL 导入验收基准](docs/agents/foodtalks-url-import-acceptance.md)；这些问题要另做功能修复与真实验收，不能靠文档宣称完成。
-- **部署门禁**：`main` 部署串行排队；全量检查通过后，API、静态资源、render service、env schema、systemd 单元与 Caddy 先进入隔离 staging，再事务切换。写暂停窗口只清理已退役的本仓库 watchdog 与审核群监控播报；外检由 `FoodTalks_Feed` 负责。
+- **部署门禁**：`main` 部署串行排队；全量检查通过后，API、静态资源、render service、env schema、systemd 单元与老域名的 nginx 站点文件先进入隔离 staging，再事务切换。写暂停窗口只清理已退役的本仓库 watchdog 与审核群监控播报；外检由 `FoodTalks_Feed` 负责。
 
 ## 功能
 
@@ -213,7 +213,7 @@ FBIF 内容排版与发布工具，用于把 DOCX、Markdown、剪贴板正文�
 │   └── feishu_*.go                 # 飞书登录、审核通知、卡片回调与长连接
 ├── render-service/                 # Node headless 渲染服务
 ├── deploy/
-│   ├── caddy/                       # 声明式 Caddy vhost
+│   ├── nginx/                       # 老域名的 nginx 站点文件（人用的界面那段在 FBIF-工作台）
 │   ├── systemd/                     # API / renderer 可版本化服务单元
 │   ├── config/                      # env-schema.json 与无密钥示例
 │   └── scripts/                     # 事务部署与 env schema 验证器
@@ -255,7 +255,7 @@ go run . -port 9000
 curl http://127.0.0.1:9000/api/health
 ```
 
-默认只监听本机 `127.0.0.1`（生产由 Caddy 对外转发，不直接暴露端口）。要让局域网里的手机等设备访问，启动时加 `-host 0.0.0.0`。
+默认只监听本机 `127.0.0.1`（生产由 nginx 对外转发，不直接暴露端口）。要让局域网里的手机等设备访问，启动时加 `-host 0.0.0.0`。
 
 ## 使用流程
 
@@ -355,7 +355,7 @@ curl http://127.0.0.1:9000/api/health
 | --- | --- |
 | `ENV` | 运行环境；生产必须显式为 `production`，此时账号/区块生成注册表缺失或不可读会拒绝启动 |
 | `FBIF_CONFIG_SCHEMA_VERSION` | 运行配置结构版本；当前必须为 `1`，API 生产启动、renderer 健康检查和 publish readiness 都会 fail closed |
-| `WECHAT_UPLOAD_ENDPOINT` | 图片上传代理上游；生产由部署托管为本机 `127.0.0.1:9000` 上传服务（A 机 `wechat-api.service`，`/opt/wechat-api/server.py`，只监听本机、不对公网；2026-11-09 起 Caddy 不再把任何路径转给它）。未设置时仅保留 base64 预览降级，网站 URL 图片转存会明确失败 |
+| `WECHAT_UPLOAD_ENDPOINT` | 图片上传代理上游；生产由部署托管为本机 `127.0.0.1:9000` 上传服务（上海内部工具服务器 `wechat-api.service`，`/opt/wechat-api/server.py`，要 `python3-pil` 和 pip 装的 `oss2`；只监听本机、不对公网，入口不把任何路径转给它）。未设置时仅保留 base64 预览降级，网站 URL 图片转存会明确失败 |
 | `LIBREOFFICE_URL` | `.doc` 转 `.docx` 的 LibreOffice 转换服务地址 |
 | `LIBREOFFICE_TOKEN` | LibreOffice 转换服务鉴权 token |
 | `CLOUDCONVERT_API_KEY` | LibreOffice 不可用时的 CloudConvert fallback |
@@ -364,7 +364,7 @@ curl http://127.0.0.1:9000/api/health
 | `AUTH_SESSION_SECRET` | 未上架预览页、外发改稿页签名用的密钥（派生独立子密钥）；不再用于登录 |
 | `AUTH_USERS_PATH` | 本项目用户库（角色、停用）JSON；默认与规则存储同目录，飞书授权（`feishu-grants.json`）放在同一目录；本项目不存登录会话 |
 | `SSO_TOKEN_KEY` | 飞书授权（`api/internal/feishugrant`）封存令牌的钥匙，中台下发；沿用原来登录模板那把，换了已授权的人都要重新授权 |
-| `SSO_HUB_URL` / `SSO_HUB_KEY` / `SSO_RECONCILE_SECONDS` | 智能体每次调用查的停用名单（`api/agent_blocklist.go`）：问中台 `SSO_HUB_URL/sso/blocklist`（部署写 `http://127.0.0.1:13199/hub-auth/layout`），钥匙 `SSO_HUB_KEY` 中台下发；每 `SSO_RECONCILE_SECONDS` 拉一轮（默认 6 小时，10 分钟到 24 小时），集成平台发来名单提醒 `POST /internal/auth/blocklist-changed` 就马上拉，从没拉到过智能体一律不放。浏览器那边只看入口给的 `X-FBIF-User` |
+| `SSO_HUB_URL` / `SSO_HUB_KEY` / `SSO_RECONCILE_SECONDS` | 智能体每次调用查的停用名单（`api/agent_blocklist.go`）：问中台 `SSO_HUB_URL/sso/blocklist`（部署写 `http://127.0.0.1:3199/hub-auth/layout`），钥匙 `SSO_HUB_KEY` 中台下发；每 `SSO_RECONCILE_SECONDS` 拉一轮（默认 6 小时，10 分钟到 24 小时），集成平台发来名单提醒 `POST /internal/auth/blocklist-changed` 就马上拉，从没拉到过智能体一律不放。浏览器那边只看入口给的 `X-FBIF-User` |
 | `FEISHU_LOGIN_APP_ID` / `FEISHU_LOGIN_APP_SECRET` / `FEISHU_LOGIN_REDIRECT_URI` | 本项目的飞书应用：本人授权飞书（读云文档、列群）与回调 `/auth/feishu/fbif/qr-callback`；生产必须完整配置，飞书应用「安全设置 → 重定向 URL」里要有 `https://fbifmp-layout.foodtalks.cn/auth/feishu/fbif/qr-callback`（2026-11-10 统一登录上线时补上，缺了授权回不来） |
 | `SITE_URL` | 人用界面的完整地址，默认 `https://fbifmp-layout.foodtalks.cn`，界面搬好后是 `https://work.fbif.com/layout`；只给人点的链接用（智能体给的编辑器链接、外发改稿页链接、授权确认页认的来源），排版接口、MCP、签名预览页不看它 |
 | `FEISHU_LOGIN_SCOPES` | 可选，覆盖授权飞书时要的权限（`offline_access` 会自动加上） |
@@ -397,7 +397,7 @@ curl http://127.0.0.1:9000/api/health
 | `ARK_*` | 旧豆包/DeepSeek 配置，已不读取，仅为旧 `publish.env` 兼容保留 |
 | `SITE_OWN_ACCOUNTS` | 自有账号清单，用于代码侧确定原创 / 转载；留空使用内置清单 |
 | `DISTRIBUTION_API_URL` / `DISTRIBUTION_API_TOKEN` | 自己的分发服务（内部工具服务器，经 SSH 通道在主力服务器本机访问）：平台限制从它读，头条号、百家号经它存草稿、发布 |
-| `HUB_BUNDLE_URL` / `HUB_KEY` | FBIF 中台（内部工具服务器上的 One-Api 第二实例，经 SSH 通道在主力服务器本机 `127.0.0.1:13199` 访问，One-Api `docs/hub/`）：外发账号从它的配置包读，MiMo 密钥从它的密钥端点取；钥匙授 `config.bundle.layout`、`config.secrets.layout` |
+| `HUB_BUNDLE_URL` / `HUB_KEY` | FBIF 中台（和本服务同在内部工具服务器的 One-Api 第二实例，本机 `127.0.0.1:3199`，One-Api `docs/hub/`）：外发账号从它的配置包读，MiMo 密钥从它的密钥端点取；钥匙授 `config.bundle.layout`、`config.secrets.layout` |
 | `LAYOUT_MONITOR_URL` / `FEED_MONITOR_URL` / `OFFICIAL_MONITOR_URL` | 旧 watchdog 迁移后的兼容键；本服务不读取、不使用它们发探针，只为旧 `publish.env` 过渡保留 |
 
 FBIF 中台下发（2026-10-26 起）：`CLOUDCONVERT_API_KEY`、`FEISHU_LOGIN_APP_SECRET`、`PUBLISH_ADMIN_SERVICE_TOKEN`、`RENDER_TOKEN`、`DISTRIBUTION_API_TOKEN`、`FEISHU_APP_SECRET`、`FOODTALKS_TOKEN`、`HUB_KEY`、`PUBLISH_SYNC_SERVICE_TOKEN`、`TIKHUB_API_KEY` 这 10 个由中台本机代理写进 `/etc/fbif-hub/env/layout.env`，渲染服务的 `RENDER_TOKEN` 写进 `/etc/fbif-hub/env/render.env`（都是 root 0600）；systemd drop-in `zz-fbif-hub.conf` 让服务最后读它、同名为准。它们不写在 CI 和 `publish.env` 里；换值在内部工具服务器上 `hubctl put <编号>`，详见 FBIF-One-Api 的 `docs/hub/公共变量和密钥.md`。
@@ -450,12 +450,12 @@ go test ./...
 合并进 `main` 前，PR 必须过 `.github/workflows/p0-monitoring-contract.yml`（无路径过滤）。推送到 `main` 只触发 `.github/workflows/deploy.yml` 发版，不再重跑考试、不装浏览器：
 
 1. 使用已修复已知标准库漏洞的 Go 1.26.11 构建 `api/fbif-api`，并写入 `public/version.json`。
-2. 把 `public/`、API、render service、Caddy、systemd 单元、env schema 与候选 env 同步进隔离 release；候选 API env 强制 `DEPLOYMENT_WRITES_PAUSED=1`，不会消费任务或接收写操作。
-3. 在任何 live 切换前验证三类 env、Caddy、systemd 单元和当前服务；然后事务式切换 API、renderer、静态资源、单元、Caddy 与配置 schema。
+2. 把 `public/`、API、render service、nginx 站点文件、systemd 单元、env schema 与候选 env 同步进隔离 release；候选 API env 强制 `DEPLOYMENT_WRITES_PAUSED=1`，不会消费任务或接收写操作。
+3. 在任何 live 切换前验证三类 env、nginx、systemd 单元和当前服务；然后事务式切换 API、renderer、静态资源、单元、nginx 站点文件与配置 schema。
 4. 验证公网 commit SHA、健康、鉴权和 `/api/publish/readiness`（readiness 经 SSH 由事务脚本在服务器本机取，管理员令牌从中台文件读，CI 不持有）；readiness 同时锁定配置版本、两个生成注册表哈希、JSON store、独立服务令牌、HTTP 审核关闭、可用审核权限来源、FoodTalks 目标、分类、渲染、飞书与 MiMo 配置（`enrich_mode=mimo`）。
 5. 写暂停窗口内执行 `prepare-monitoring`：幂等摘除历史 `fbif-monitor-watchdog` 与审核群 08:30 监控播报单元，不安装、启用或验收外检 timer。任何可回滚验收失败都恢复上一 release，但回滚也不恢复这两类已退役单元。
 6. 验收后先关闭自动回滚，再解除 worker 暂停。此时外部副作用可能恢复，失败只允许向前修复；跨系统外检由 `FoodTalks_Feed` 的 `fbif-link-watchdog` 负责。
-7. `finalize` 将已验收产物保留到 `/var/www/.fbif-layout-history/<deploy-id>/`，最多 5 份；快照包含 API、renderer、public、Caddy、systemd 和 env schema，明确不含 `.env`、`publish.env` 或 `render-service.env`。快照成功后才删除短期事务备份。
+7. `finalize` 将已验收产物保留到 `/var/www/.fbif-layout-history/<deploy-id>/`，最多 5 份；快照包含 API、renderer、public、nginx 站点文件、systemd 和 env schema，明确不含 `.env`、`publish.env` 或 `render-service.env`。快照成功后才删除短期事务备份。
 
 `FOODTALKS_EXPECTED_TARGET` 必须与 API、前台、后台 URL 指向同一环境；实例当前目标只能从实时 readiness 核验，README 不固化生产值。`PUBLISH_SYNC_SERVICE_TOKEN`、`PUBLISH_MONITOR_FEISHU_USER_ID` 或可用审核权限来源缺失、HTTP 审核意外开启时，readiness 均失败。运行时审核权限来源可以是非空 `FEISHU_REVIEWER_OPEN_IDS`，也可以是群成员模式配合当前审核群；但部署 env schema 目前仍要求 `FEISHU_REVIEWER_OPEN_IDS` 非空，候选环境不能只配群成员模式。这项 schema/运行时差异尚未收敛。发布任务 JSON store 带进程锁，只允许一个 API 实例持有；横向扩容前必须迁移到支持事务与锁的存储。
 

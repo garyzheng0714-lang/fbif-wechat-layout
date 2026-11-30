@@ -1,0 +1,96 @@
+# fbifmp-layout.foodtalks.cn：排版工具的老地址，在上海内部工具服务器（101.133.154.40）的 nginx。
+# 人用的页面 2026-11-30 起在 https://work.fbif.com/layout/（那一段在 FBIF-工作台 deploy/work.fbif.com.nginx）；
+# 这里只留别的程序调的路径（各用自己的钥匙或签名，不过登录）和公开的静态文件，其余一律 308 到新地址。
+# 程序路径和 api/auth_login.go 的 programPathPrefixes 是同一张单子，改一边要改另一边（tests/nginx-site.test.mjs 会比）。
+# 这里不过登录，浏览器带来的 X-FBIF-User、X-Forwarded-Prefix 一律删掉（proxy_set_header 给空值就不转）。
+
+map $http_x_publish_sync_token$http_x_publish_admin_token $layout_publish_key { "" ""; default 1; }
+map $http_authorization$http_x_expensive_api_token $layout_expensive_key { "" ""; default 1; }
+
+# 静态文件的缓存：带 ?v= 的 js/css 和 vendor 一年不变，图片一天，其余 js/css/json/html 每次问一下
+map $request_uri $layout_static_cache {
+    ~^/(js|css)/[^?]*\?(.*&)?v=             "public, max-age=31536000, immutable";
+    ~^/vendor/                              "public, max-age=31536000, immutable";
+    ~\.(png|jpe?g|webp|gif|svg|ico)(\?|$)   "public, max-age=86400";
+    ~\.(js|css|json|html)(\?|$)             "no-cache";
+    default                                 "";
+}
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name fbifmp-layout.foodtalks.cn;
+    location ^~ /.well-known/acme-challenge/ { root /var/www/html; }
+    location / { return 301 https://fbifmp-layout.foodtalks.cn$request_uri; }
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name fbifmp-layout.foodtalks.cn;
+    ssl_certificate /etc/letsencrypt/live/fbifmp-layout.foodtalks.cn/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/fbifmp-layout.foodtalks.cn/privkey.pem;
+    include /etc/letsencrypt/options-ssl-nginx.conf;
+    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
+
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+
+    gzip on;
+    gzip_types text/css application/javascript application/json image/svg+xml text/plain;
+
+    client_max_body_size 60m;                # Go 那边上传最大 50MB
+    proxy_http_version 1.1;
+    proxy_read_timeout 180s;
+    proxy_send_timeout 180s;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-FBIF-User "";
+    proxy_set_header X-Forwarded-Prefix "";
+
+    # ── 别的程序调的路径 ──
+    # 健康检查；监控端交稿、补登、告警（X-Publish-Sync-Token）；飞书卡片回调（websocket 模式下 Go 回 404）；
+    # 排版接口 v1（flk_ 钥匙）；程序化排版（Bearer RENDER_TOKEN）；智能体的 MCP、换令牌、注册、撤销、授权元数据、传 Word；
+    # 带签名的审核预览页；按内容哈希取的图片缓存。智能体授权页 /oauth/authorize 是人点的，跳到新地址登录。
+    location ~ ^/(api/(health|publish/(site-sync|official-sync|monitor-alert)|feishu/card-callback|render|html-to-blocks)$|api/(layout/v1|render|agent/uploads|doc-cache)/|mcp$|oauth/(token|register|revoke)$|\.well-known/oauth-|preview/) {
+        proxy_buffering off;                 # MCP 会边算边回
+        proxy_pass http://127.0.0.1:9001;
+    }
+
+    # 集成平台的停用名单提醒（只说变了、不要钥匙）：智能体的名单马上去中台拉（api/agent_blocklist.go）
+    location = /internal/auth/blocklist-changed {
+        limit_except POST { deny all; }
+        proxy_pass http://127.0.0.1:9001;
+    }
+
+    # 人和程序都调的接口：带了程序钥匙的交给 Go 核钥匙，没带的是人，去新地址
+    location /api/publish/ {
+        if ($layout_publish_key = "") { return 308 https://work.fbif.com/layout$request_uri; }
+        proxy_pass http://127.0.0.1:9001;
+    }
+    location ~ ^/api/(oss-upload|doc-to-docx)$ {
+        if ($layout_expensive_key = "") { return 308 https://work.fbif.com/layout$request_uri; }
+        proxy_pass http://127.0.0.1:9001;
+    }
+
+    # 人用的页面去新地址
+    location = / { return 308 https://work.fbif.com/layout/; }
+    location ~ ^/(index|app|site|distribute)\.html$ { return 308 https://work.fbif.com/layout$request_uri; }
+
+    # 公开的静态文件（审核预览页要取 js/css/图片），没有这个文件的都是人用的路径，去新地址
+    location / {
+        root /var/www/wechat-layout;
+        add_header Cache-Control $layout_static_cache;
+        add_header Strict-Transport-Security "max-age=31536000" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+        try_files $uri @layout_moved;
+    }
+    location @layout_moved { return 308 https://work.fbif.com/layout$request_uri; }
+}

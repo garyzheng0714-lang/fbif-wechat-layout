@@ -2,7 +2,7 @@ package main
 
 // auth_service.go — 排版工具里「谁在用、是什么角色、能不能替他调飞书」的全部判断。
 //
-//   - 谁在用：入口（Caddy 问 FBIF 登录中心）写在请求头 X-FBIF-User 里的人（internal/login），接线在 auth_login.go；
+//   - 谁在用：入口（nginx 问 FBIF 登录中心）写在请求头 X-FBIF-User 里的人（internal/login），接线在 auth_login.go；
 //     本项目没有登录代码、不收密码、不发会话。业务代码只调 currentUser / requireFeishuUser / requireRuleAdmin / requireSuperAdmin。
 //   - 角色：记在 auth-users.json（auth_users.go）；超级管理员只认部署配置 RULE_SUPER_ADMIN_OPEN_IDS 里的 open_id。
 //   - 调飞书开放平台（搜文档、导出、列群）：本人授权一次的 user_access_token（internal/feishugrant，模板原样复制），

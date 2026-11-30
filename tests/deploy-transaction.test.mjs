@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, readlink, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,7 +40,7 @@ test('deploy transaction shell is syntactically valid and restores every live su
   const script = await readFile(scriptURL, 'utf8');
 
   for (const surface of [
-    'public', 'render', 'api', 'env', 'caddy',
+    'public', 'render', 'api', 'env', 'nginx_site', 'nginx_link',
     'api_service', 'render_service', 'render_env', 'config_schema',
   ]) {
     assert.match(script, new RegExp(`restore_path ${surface}\\b`), `${surface} 必须进入 rollback`);
@@ -48,12 +48,13 @@ test('deploy transaction shell is syntactically valid and restores every live su
   assert.match(script, /trap 'on_activate_error \$\?' ERR/);
   assert.match(script, /trap 'on_activate_error 143' TERM/,
     '远端收到 Actions 取消 TERM 时也必须回滚');
-  // 站点文件 import 登录中心的入口片段，和片段叠在一起校验（单独校验找不到片段）。
-  assert.match(script, /GATEWAY_SNIPPET=\/etc\/caddy\/snippets\/fbif-login\.caddy/);
-  assert.match(script, /\[\[ -f "\$GATEWAY_SNIPPET" \]\] \|\| die/);
-  assert.match(script, /caddy validate --adapter caddyfile --config "\$RELEASE_DIR\/caddy\/validate\.caddyfile"/);
-  assert.match(script, /restore_path caddy "\$CADDY_TARGET"/,
-    '首次部署没有旧 vhost 时也必须删除失败候选');
+  // 老域名的站点在上海服务器的 nginx（2026-11-30 起），不再有 Caddy。
+  assert.doesNotMatch(script, /caddy/i, '部署不得再碰 Caddy');
+  assert.match(script, /^NGINX_SITE_TARGET=\/etc\/nginx\/sites-available\/fbifmp-layout\.foodtalks\.cn$/m);
+  assert.match(script, /^NGINX_SITE_LINK=\/etc\/nginx\/sites-enabled\/fbifmp-layout\.foodtalks\.cn$/m);
+  assert.match(script, /restore_path nginx_site "\$NGINX_SITE_TARGET"/,
+    '首次部署没有旧站点文件时也必须删除失败候选');
+  assert.match(script, /restore_path nginx_link "\$NGINX_SITE_LINK"/);
   assert.match(script, /cp -a -- "\$BACKUP_ROOT\/\$name" "\$target"/,
     'rollback 重试前必须保留 backup，不能第一次 mv 后失去恢复源');
   assert.match(script, /wait_http_ok http:\/\/127\.0\.0\.1:9001\/api\/health/);
@@ -202,6 +203,16 @@ test('workflow preflights before staging, never rsyncs directly into live, and k
     '上传服务整链路探针不得写入 OSS');
   assert.match(workflow, /\[ "\$upload_status" = "401" \]/,
     '图片转存公网不登录、只带同源头必须 401（2026-11-09 安全审计）');
+  assert.doesNotMatch(workflow, /caddy/i, '部署不得再碰 Caddy');
+  assert.match(workflow, /deploy\/nginx\/fbifmp-layout\.foodtalks\.cn\.nginx \\\n\s+"\$\{USER\}@\$\{HOST\}:\$\{RELEASE_DIR\}\/nginx\/"/,
+    '老域名的 nginx 站点文件随 release 上传，由事务脚本装');
+  // 人用界面的地址只写一处：Go 的 SITE_URL 和公网验收都用它。
+  assert.equal(workflow.match(/https:\/\/work\.fbif\.com/g)?.length, 1, '人用界面的地址只写一处');
+  assert.match(runScript, /^SITE_URL="https:\/\/work\.fbif\.com\/layout"$/m);
+  // 验收窗口里不符就要回滚：exit 不触发 ERR trap，会跳过回滚、把写暂停的候选留在线上。
+  const acceptanceWindow = runScript.slice(runScript.indexOf('remote_transaction activate'), runScript.indexOf('release_accepted=1'))
+    .split('\n').filter(line => !line.trim().startsWith('#')).join('\n');
+  assert.doesNotMatch(acceptanceWindow, /\bexit\b/, '验收不符要用 false 收尾，让 ERR trap 回滚');
   assert.match(workflow, /image_upload_json=\$\(remote_transaction upload-probe\)/,
     '「Go → 本机上传服务」整链路改在服务器本机带服务钥匙验');
   assert.match(workflow, /deploy\/systemd\//,
@@ -222,13 +233,20 @@ test('workflow preflights before staging, never rsyncs directly into live, and k
   assert.match(workflow, /Release already accepted; refusing automatic rollback/,
     'worker 恢复后不得再自动回滚旧二进制');
   for (const contract of [
-    '/api/health',
-    '/version.json?deploy=${GITHUB_SHA}',
-    '/api/rules/admin/presets',
-    '/api/publish/jobs',
-    '/api/feishu/card-callback',
-    '/api/oss-upload',
-    '"302 ${SITE_ORIGIN}/auth/login?next="',
+    '"${PROGRAM_ORIGIN}/api/health"',
+    '"${PROGRAM_ORIGIN}/version.json?deploy=${GITHUB_SHA}"',
+    '"${PROGRAM_ORIGIN}/api/feishu/card-callback"',
+    '"${PROGRAM_ORIGIN}/api/layout/v1/openapi.json"',
+    // 老域名上人用的页面 308 到人用的界面
+    '"${PROGRAM_ORIGIN}/app.html"',
+    '"308 ${SITE_URL}/app.html"',
+    // 人用的界面由入口拦截：没登录打开去登录，接口 401，冒充的 X-FBIF-User 不算
+    "--header 'Sec-Fetch-Mode: navigate' --header 'Accept: text/html' \"${SITE_URL}/\")",
+    '"302 ${SITE_URL}/auth/login?next="',
+    '"${SITE_URL}/api/rules/admin/presets"',
+    '"${SITE_URL}/api/publish/jobs"',
+    '"${SITE_URL}/api/oss-upload"',
+    '"${SITE_URL}/api/auth/me"',
     '[ "$forged_status" = "401" ]',
     'readiness_json=$(remote_transaction readiness)',
     'unpaused_readiness=$(remote_transaction readiness)',
@@ -266,12 +284,16 @@ test('deploy workflow neither holds nor writes hub-managed variables; readiness 
   assert.doesNotMatch(workflow, /AUTH_PASSWORD_USERS_B64/);
   // 登录由入口统一拦截（2026-11-20），部署不再写登录变量；智能体停用名单问中台的地址、飞书授权的回调地址照写。
   assert.doesNotMatch(workflow, /SSO_(?:REDIRECT_URL|OUTBOX_FILE|ISSUER|CLIENT_ID|CENTER_)/);
+  // 上海服务器上中台就在本机 3199（杭州时经通道 13199）；飞书登记的授权回调还在老域名，老域名 308 到人用的界面。
   for (const line of [
-    'SSO_HUB_URL=http://127.0.0.1:13199/hub-auth/layout',
+    'SSO_HUB_URL=http://127.0.0.1:3199/hub-auth/layout',
     'FEISHU_LOGIN_REDIRECT_URI=https://fbifmp-layout.foodtalks.cn/auth/feishu/fbif/qr-callback',
+    'SITE_URL=%s',
   ]) {
     assert.ok(workflow.includes(`${line}\\n`), `api.env 要写 ${line}`);
   }
+  assert.doesNotMatch(workflow, /13199/, '杭州的中台通道不再用');
+  assert.match(workflow, /"\$FEISHU_LOGIN_APP_ID" "\$SITE_URL" "\$\{DEPLOY_PATH\}"/, 'SITE_URL 填的是人用界面的地址');
   assert.match(workflow, /LIBREOFFICE_TOKEN: \$\{\{ secrets\.LIBREOFFICE_TOKEN \}\}/);
   assert.doesNotMatch(workflow, /X-Publish-Admin-Token/,
     '管理员服务令牌只在服务器的中台文件里，CI 不得再从公网带令牌调 readiness');
@@ -349,57 +371,6 @@ test('render service has its own lockfile for staging npm ci', async () => {
   assert.equal(lock.lockfileVersion, 3);
   assert.equal(lock.packages[''].dependencies.linkedom, '^0.18.12');
   assert.ok(lock.packages['node_modules/linkedom']?.version);
-});
-
-// 登录由入口统一拦截（FBIF 统一登录 v5，2026-11-20）：站点最后一行 import 登录中心的片段，其余都要登录后交给 Go；
-// 写在它前面的 handle 不过登录，必须删掉浏览器带来的 X-FBIF-User，且和 Go 认的「别的程序调的路径」是同一张单子。
-test('Caddy puts the login gateway last, program paths before it strip X-FBIF-User and match Go', async () => {
-  const vhost = await projectFile('deploy/caddy/fbifmp-layout.caddy');
-  const directives = vhost.split('\n').filter(line => !line.trim().startsWith('#')).join('\n');
-  const body = directives.slice(directives.indexOf('{') + 1, directives.lastIndexOf('}')).trim();
-  assert.ok(body.endsWith('import fbif_login 127.0.0.1:9001'), '入口拦截必须是站点最后一条，交给 Go 9001');
-  assert.doesNotMatch(directives, /^\s*handle\s*\{/m, '不得再有不过登录的兜底 handle，否则页面和接口绕过登录');
-  assert.doesNotMatch(directives, /:9000\b/, '公网不得再直通 9000 的旧程序');
-  assert.doesNotMatch(directives, /wechat-draft|oss-presign/);
-  assert.doesNotMatch(directives, /fresh/, '本项目没有要「刚核对过」的接口');
-
-  // 每个写在 import 前的 handle 都先删掉浏览器带来的 X-FBIF-User（静态文件不进 Go，不用删）。
-  const handles = [...directives.matchAll(/^\thandle @(\w+) \{\n([\s\S]*?)\n\t\}/gm)];
-  assert.deepEqual(handles.map(h => h[1]), ['fbifProgram', 'fbifBlocklistChanged', 'fbifProgramKey', 'fbifFeishuGrant', 'fbifStatic']);
-  for (const [, name, inner] of handles) {
-    if (name === 'fbifStatic') {
-      assert.doesNotMatch(inner, /reverse_proxy/);
-      continue;
-    }
-    assert.match(inner, /^\t\t(?:\t)?request_header -X-FBIF-User$/m, `${name} 必须删掉浏览器带来的 X-FBIF-User`);
-    assert.match(inner, /reverse_proxy 127\.0\.0\.1:9001/);
-  }
-
-  // 飞书授权在 /auth/* 下，但由本项目处理：照样先问登录中心认人（只用 caddy 开关，不是 fresh）。
-  const grant = handles.find(h => h[1] === 'fbifFeishuGrant')[2];
-  assert.match(directives, /@fbifFeishuGrant path \/auth\/feishu-grant \/auth\/feishu\/fbif\/qr-callback\n/);
-  // 必须包在 route 里按写的顺序跑：handle 里 forward_auth 排在 request_header 前，先删头会把中心给的人也删掉（2026-11-20 本机实测）。
-  assert.match(grant, /^\t\troute \{\n\t\t\trequest_header -X-FBIF-User\n\t\t\tforward_auth 127\.0\.0\.1:19160 \{\n\t\t\t\turi \/_fbif\/verify\n\t\t\t\theader_up X-FBIF-Verify caddy\n\t\t\t\tcopy_headers X-FBIF-User/);
-
-  // 停用名单提醒只把 POST 这一条交给 Go，别的 /internal/auth/* 照旧给登录中心。
-  assert.match(directives, /@fbifBlocklistChanged \{\n\t\tmethod POST\n\t\tpath \/internal\/auth\/blocklist-changed\n\t\}\n/);
-
-  // 编辑器页面不能当静态文件不过登录发出去。
-  assert.match(directives, /not path \/ \/index\.html \/app\.html \/site\.html\n/);
-
-  // 不过登录的路径和 Go 的 programPathPrefixes 是同一张单子。
-  const caddyProgram = directives.match(/@fbifProgram path (.+)\n/)[1].trim().split(/\s+/)
-    .map(p => p.endsWith('/*') ? p.slice(0, -1) : p.endsWith('*') ? p.slice(0, -1) : p)
-    .concat('/internal/auth/blocklist-changed');
-  const goSource = await projectFile('api/auth_login.go');
-  const goList = goSource.match(/var programPathPrefixes = \[\]string\{([\s\S]*?)\n\}/)[1];
-  const goProgram = [...goList.matchAll(/"([^"]+)"/g)].map(m => m[1]);
-  const normalize = list => [...new Set(list.map(p => p.replace(/\/\*?$/, '')))].sort();
-  assert.deepEqual(normalize(caddyProgram).filter(p => p !== '/api/render'), normalize(goProgram).filter(p => p !== '/api/render'));
-  assert.ok(caddyProgram.includes('/api/render') && goProgram.includes('/api/render'));
-  for (const human of ['/oauth/authorize', '/api/me', '/api/auth/me', '/mp/']) {
-    assert.ok(!caddyProgram.some(p => human.startsWith(p)), `${human} 要登录，不能写在入口拦截前`);
-  }
 });
 
 // 审核群只发卡片（2026-08-09 用户裁定，取代 2026-08-06 的早间播报）：
@@ -647,5 +618,150 @@ test('layout renderer unit is installed, health-checked, rolled back and snapsho
   assert.deepEqual(envFiles, ['/var/www/render-service.env', '/etc/fbif-hub/env/render.env'], '中台文件最后读、同名为准');
   for (const line of ['DynamicUser=yes', 'MemoryMax=512M', 'ProtectSystem=strict', 'NoNewPrivileges=yes', 'Environment=FBIF_CONFIG_SCHEMA_VERSION=1']) {
     assert.ok(unit.includes(line + '\n') && render.includes(line + '\n'), `${line} 与 fbif-render 一致`);
+  }
+});
+
+// 老域名的 nginx 站点（2026-11-30 搬到上海服务器）：事务脚本把站点文件和 sites-enabled 软链接都当成要回滚的东西。
+// 要 root 才跑，这里把相关函数切出来单独跑；nginx 用假的（按 FAKE_NGINX_OK 回成败），install 换成同义的小函数（macOS 的没有 -D）。
+async function nginxSiteHarness() {
+  const script = await projectFile('deploy/scripts/deploy-transaction.sh');
+  const directory = await mkdtemp(join(tmpdir(), 'fbif-nginx-site-'));
+  const bin = join(directory, 'bin');
+  await mkdir(bin);
+  await writeFile(join(bin, 'nginx'), '#!/bin/sh\necho "nginx $*" >> "$NGINX_LOG"\n[ "${FAKE_NGINX_OK:-1}" = 1 ]\n', 'utf8');
+  await chmod(join(bin, 'nginx'), 0o755);
+  const release = join(directory, 'release');
+  await mkdir(join(release, 'nginx'), { recursive: true });
+  await writeFile(join(release, 'nginx', 'fbifmp-layout.foodtalks.cn.nginx'), 'NEW\n', 'utf8');
+  const available = join(directory, 'sites-available');
+  const enabled = join(directory, 'sites-enabled');
+  await mkdir(available);
+  await mkdir(enabled);
+  const target = join(available, 'fbifmp-layout.foodtalks.cn');
+  const link = join(enabled, 'fbifmp-layout.foodtalks.cn');
+  const backup = join(directory, 'backup');
+  const nginxLog = join(directory, 'nginx.log');
+  const rollback = shellFunction(script, 'rollback_impl').split('\n')
+    .filter(line => /^\s+restore_path nginx_/.test(line)).map(line => line.trim()).join('\n');
+  const run = (body, env = {}) => execFileAsync('bash', ['-c', [
+    'set -Eeuo pipefail',
+    'install() { mkdir -p "$(dirname "$6")"; cp -- "$5" "$6"; chmod "$3" "$6"; }',
+    ...['die', 'marker', 'backup_file', 'install_file', 'restore_path', 'install_nginx_site'].map(name => shellFunction(script, name)),
+    `RELEASE_DIR='${release}'`,
+    'DEPLOY_ID=test-deploy',
+    `BACKUP_ROOT='${backup}'`,
+    `NGINX_SITE_TARGET='${target}'`,
+    `NGINX_SITE_LINK='${link}'`,
+    'mkdir -p "$BACKUP_ROOT"',
+    body,
+  ].join('\n')], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, NGINX_LOG: nginxLog, ...env } });
+  return { script, directory, target, link, nginxLog, rollback, run };
+}
+
+test('nginx site file and its sites-enabled link are installed, nginx -t checked, and restored exactly by rollback', async () => {
+  const { script, directory, target, link, nginxLog, rollback, run } = await nginxSiteHarness();
+  try {
+    assert.equal(rollback, 'restore_path nginx_site "$NGINX_SITE_TARGET" || failed=1\nrestore_path nginx_link "$NGINX_SITE_LINK" || failed=1',
+      '回滚要恢复站点文件和软链接');
+    const activate = shellFunction(script, 'activate_release');
+    const installAt = activate.indexOf('install_nginx_site');
+    const firstServiceAt = activate.indexOf('install_file api_service');
+    const reloadAt = activate.indexOf('systemctl reload nginx');
+    assert.ok(installAt > 0 && installAt < firstServiceAt && reloadAt > activate.indexOf('systemctl restart fbif-api'),
+      '站点文件先装、先 nginx -t，服务都起好了才 reload');
+    const rollbackImpl = shellFunction(script, 'rollback_impl');
+    assert.match(rollbackImpl, /nginx -t -q \|\| failed=1/);
+    assert.match(rollbackImpl, /systemctl reload nginx \|\| failed=1/);
+    assert.match(shellFunction(script, 'finalize_release'),
+      /cp -a --reflink=auto -- "\$NGINX_SITE_TARGET" "\$history_pending\/nginx\/fbifmp-layout\.foodtalks\.cn\.nginx"/,
+      '历史快照必须保留站点文件');
+
+    // 线上已有站点文件和软链接（上海服务器上手装过）：装上新的，回滚回到旧的。
+    await writeFile(target, 'OLD\n', 'utf8');
+    await symlink(target, link);
+    await run('install_nginx_site');
+    assert.equal(await readFile(target, 'utf8'), 'NEW\n');
+    assert.equal(await readlink(link), target);
+    assert.match(await readFile(nginxLog, 'utf8'), /^nginx -t -q$/m, '装完拿整份配置 nginx -t');
+    await run(rollback.replaceAll(' || failed=1', ''));
+    assert.equal(await readFile(target, 'utf8'), 'OLD\n');
+    assert.ok((await lstat(link)).isSymbolicLink());
+    assert.equal(await readlink(link), target);
+
+    // nginx -t 不过：装的这一步失败，回滚照样回到旧的。
+    await rm(join(directory, 'backup'), { recursive: true });
+    await assert.rejects(run('install_nginx_site', { FAKE_NGINX_OK: '0' }));
+    assert.equal(await readFile(target, 'utf8'), 'NEW\n');
+    await run(rollback.replaceAll(' || failed=1', ''));
+    assert.equal(await readFile(target, 'utf8'), 'OLD\n');
+    assert.equal(await readlink(link), target);
+
+    // 第一次部署：原来没有站点文件、没有软链接，回滚把两样都删掉。
+    await rm(join(directory, 'backup'), { recursive: true });
+    await rm(target);
+    await rm(link);
+    await run('install_nginx_site');
+    assert.equal(await readlink(link), target);
+    await run(rollback.replaceAll(' || failed=1', ''));
+    await assert.rejects(lstat(target));
+    await assert.rejects(lstat(link));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+// 人用的界面那段 nginx 归 FBIF-工作台：没装好就部署，人打不开界面。preflight 要大声停下、说清先跑哪个脚本。
+test('preflight stops loudly until FBIF-工作台 routes /layout/ to Go 9001 with the /layout prefix', async () => {
+  const script = await projectFile('deploy/scripts/deploy-transaction.sh');
+  assert.match(script, /^WORKBENCH_SITE=\/etc\/nginx\/sites-available\/work\.fbif\.com$/m);
+  const validate = shellFunction(script, 'validate_release');
+  assert.match(validate, /systemctl is-active --quiet nginx \|\| die/);
+  assert.match(validate, /^  nginx -t -q$/m, '线上的 nginx 配置先得是好的');
+  assert.match(validate, /nginx -t -q -c "\$RELEASE_DIR\/nginx\/validate\.conf"/, '候选站点文件在碰线上前单独校验');
+  assert.match(validate, /^  require_workbench_layout$/m);
+
+  const directory = await mkdtemp(join(tmpdir(), 'fbif-workbench-'));
+  const site = join(directory, 'work.fbif.com');
+  const check = () => execFileAsync('bash', ['-c', [
+    'set -Eeuo pipefail',
+    shellFunction(script, 'die'),
+    shellFunction(script, 'require_workbench_layout'),
+    `WORKBENCH_SITE='${site}'`,
+    'require_workbench_layout',
+  ].join('\n')]);
+  const fails = async source => {
+    if (source !== null) await writeFile(site, source, 'utf8');
+    await assert.rejects(check(), error => {
+      assert.match(error.stderr, /先在 FBIF-工作台 跑 deploy\/site\.sh，再部署/);
+      return true;
+    });
+  };
+  // 和 FBIF-工作台 deploy/work.fbif.com.nginx 里那段一个样子
+  const block = body => [
+    'server {',
+    '    location = /layout { return 308 /layout/; }',
+    '    location /layout/ {',
+    '        include snippets/fbif-login-gate.conf;',
+    ...body,
+    '        client_max_body_size 60m;            # 传 Word、图片最大 50MB',
+    '    }',
+    '    location / {',
+    '        include snippets/fbif-login-gate.conf;',
+    '        proxy_pass http://127.0.0.1:19140;',
+    '    }',
+    '}',
+    '',
+  ].join('\n');
+  try {
+    await fails(null);
+    await fails('server {\n    location /feed/ {\n        proxy_pass http://127.0.0.1:8080/;\n    }\n}\n');
+    await fails(block(['        proxy_set_header X-Forwarded-Prefix /layout;', '        proxy_pass http://127.0.0.1:8080/;']));
+    await fails(block(['        proxy_set_header X-Forwarded-Prefix /layout;', '        proxy_pass http://127.0.0.1:9001;']));
+    await fails(block(['        proxy_pass http://127.0.0.1:9001/;']));
+    await fails(block(['        # proxy_set_header X-Forwarded-Prefix /layout;', '        # proxy_pass http://127.0.0.1:9001/;']));
+    await writeFile(site, block(['        proxy_set_header X-Forwarded-Prefix /layout;', '        proxy_pass http://127.0.0.1:9001/;']), 'utf8');
+    await check();
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
 });
