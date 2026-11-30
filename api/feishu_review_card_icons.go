@@ -29,7 +29,7 @@ const reviewCardIconField = "_review_icon"
 const (
 	reviewIconWechat     = "wechat-favicon" // 原文（mp.weixin.qq.com 网站图标）
 	reviewIconSource     = "external-link"  // 原网页
-	reviewIconResync     = "refresh-cw"     // 重新同步至FoodTalks
+	reviewIconUpdate     = "refresh-cw"     // 更新到最新
 	reviewIconUnpublish  = "eye-off"        // 下线
 	reviewIconPublish    = "send"           // 发布 / 强制发布 / 重新发布
 	reviewIconDistribute = "share-2"        // 同步分发至其他平台

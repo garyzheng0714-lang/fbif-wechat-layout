@@ -294,7 +294,7 @@ type reviewCardActionValue struct {
 	ReviewVersion       string `json:"review_version"`
 	LifecycleVersion    string `json:"lifecycle_version"`
 	DistributionVersion string `json:"distribution_version"`
-	SourceResyncVersion string `json:"source_resync_version"`
+	UpdateLatestVersion string `json:"update_latest_version"`
 }
 
 // reviewCardAction 卡片按钮动作的业务核心（两模式共用唯一入口）：解析 value
@@ -334,8 +334,8 @@ func (p *publishPipeline) reviewCardActionWithForm(ctx context.Context, operator
 		return reviewCardOutcome{toastType: "error", toastContent: err.Error()}
 	}
 	switch value.Action {
-	case feishuCardActionResyncSource:
-		return p.handleSourceResyncCardAction(job, operatorOpenID, value.SourceResyncVersion)
+	case feishuCardActionUpdateLatest:
+		return p.handleUpdateLatestCardAction(job, operatorOpenID, value.UpdateLatestVersion)
 	case feishuCardActionDistributeExternal:
 		return p.handleExternalDistributionCardAction(job, operatorOpenID, value)
 	case feishuCardActionDistributeFix:
@@ -355,8 +355,12 @@ func parseReviewCardActionValue(rawValue json.RawMessage) (reviewCardActionValue
 		}
 	}
 	jobID := coerceFeishuJobID(value.JobID)
-	if jobID <= 0 || !reviewCardActionSupported(value.Action) {
+	if jobID <= 0 {
 		return value, 0, errors.New("按钮数据不完整，无法定位发布任务")
+	}
+	// 认得是哪篇、按钮却已经换掉了（2026-11-30 换成「更新到最新」之前的旧按钮）：旧卡。
+	if !reviewCardActionSupported(value.Action) {
+		return value, 0, errors.New("卡片已过期，请使用最新卡片")
 	}
 	return value, jobID, nil
 }
@@ -365,7 +369,7 @@ func reviewCardActionSupported(action string) bool {
 	switch action {
 	case feishuCardActionApprove, feishuCardActionForceApprove, feishuCardActionReject,
 		feishuCardActionUnpublish, feishuCardActionRepublish,
-		feishuCardActionDistributeExternal, feishuCardActionDistributeFix, feishuCardActionResyncSource:
+		feishuCardActionDistributeExternal, feishuCardActionDistributeFix, feishuCardActionUpdateLatest:
 		return true
 	default:
 		return false

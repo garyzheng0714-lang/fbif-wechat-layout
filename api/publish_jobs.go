@@ -165,7 +165,7 @@ type publishJob struct {
 	ExternalDistributionCardAttempts  int    `json:"external_distribution_card_attempts,omitempty"`
 	ExternalDistributionCardError     string `json:"external_distribution_card_error,omitempty"`
 	ExternalDistributionCardUpdatedAt string `json:"external_distribution_card_updated_at,omitempty"`
-	// 已发布稿的「重新同步至网站」是不改主 Stage 的正交子流程。
+	// 已发布稿「更新到最新」的 FoodTalks 那一步（publish_source_resync.go）是不改主 Stage 的正交子流程。
 	// updating 表示已可能发出 FoodTalks PUT，之后的断线只能对账。
 	SourceResyncState           string `json:"source_resync_state,omitempty"`
 	SourceResyncRequestedBy     string `json:"source_resync_requested_by,omitempty"`

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -264,6 +265,90 @@ func TestDistributionRobotClientPublish(t *testing.T) {
 	server.Close()
 	if _, err := client.Publish(context.Background(), "baijiahao", key, "ou_reviewer_1"); !errors.As(err, &uncertain) || strings.Contains(err.Error(), testRobotToken) {
 		t.Fatalf("连不上应是 uncertain：%v", err)
+	}
+}
+
+// TestDistributionRobotClientUpdate 在原文上更新（POST …/drafts/{key}/update）：真做回记录（这次更新在 actions 里），试运行回
+// 比出来的差别、记录在 record 里、不带 actor；错误照契约里这条路由的 outcome 归类，和发布同一套。
+func TestDistributionRobotClientUpdate(t *testing.T) {
+	type reply struct {
+		status int
+		body   string
+	}
+	var current reply
+	var paths, bodies []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		paths = append(paths, r.Method+" "+r.URL.Path)
+		bodies = append(bodies, string(raw))
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(current.status)
+		_, _ = io.WriteString(w, current.body)
+	}))
+	defer server.Close()
+	client := newDistributionRobotClient(distributionRobotConfig{BaseURL: server.URL, Token: testRobotToken})
+	const key = "job-413.recTestBaijia001.abc"
+	blocks := []Block{{K: "p", Text: "改好错字的正文"}}
+
+	current = reply{http.StatusOK, `{"status":"saved","article_id":"1","state":{"value":"published","raw":"已发布"},` +
+		`"action":{"id":"upd-1","kind":"update","status":"done","outcome":"by_us","changes":["正文第 3 段改了"]},` +
+		`"actions":[{"id":"act-1","kind":"publish","status":"done","outcome":"by_us"},{"id":"upd-1","kind":"update","status":"done","outcome":"by_us","changes":["正文第 3 段改了"]}]}`}
+	got, err := client.Update(context.Background(), "baijiahao", key, robotUpdateRequest{Actor: "ou_reviewer_1", Title: "标题", Blocks: blocks})
+	if err != nil || len(got.Record.Actions) != 2 || got.Record.Actions[1].ID != "upd-1" || got.Record.Actions[1].Kind != robotActionUpdate ||
+		fmt.Sprint(got.Record.Actions[1].Changes) != "[正文第 3 段改了]" || got.Record.Action == nil || got.Record.Action.Outcome != "by_us" {
+		t.Fatalf("真做解出记录和这次更新：%+v %v", got, err)
+	}
+	if paths[0] != "POST /v1/platforms/baijiahao/drafts/"+key+"/update" ||
+		bodies[0] != `{"actor":"ou_reviewer_1","title":"标题","blocks":[{"k":"p","text":"改好错字的正文"}]}` {
+		t.Fatalf("更新请求不对：%s %s", paths[0], bodies[0])
+	}
+	current = reply{http.StatusAccepted, `{"status":"saved","article_id":"1","action":{"id":"upd-2","kind":"update","status":"doing"}}`}
+	if got, err := client.Update(context.Background(), "baijiahao", key, robotUpdateRequest{Actor: "ou_reviewer_1", Title: "标题", Blocks: blocks}); err != nil ||
+		got.Record.Action == nil || got.Record.Action.Status != robotActionDoing {
+		t.Fatalf("202 是还在改，照样解成记录：%+v %v", got, err)
+	}
+
+	current = reply{http.StatusOK, `{"dry_run":true,"found":["修改"],"blocked":[],"changes":["标题改了"],"remaining":2,"already":false,` +
+		`"record":{"status":"saved","article_id":"1","action":{"id":"act-1","kind":"publish","status":"done"}}}`}
+	got, err = client.Update(context.Background(), "baijiahao", key, robotUpdateRequest{Title: "标题", Blocks: blocks, DryRun: true})
+	if err != nil || fmt.Sprint(got.Changes) != "[标题改了]" || got.Remaining == nil || *got.Remaining != 2 || fmt.Sprint(got.Found) != "[修改]" ||
+		got.Already || got.Record.ArticleID != "1" {
+		t.Fatalf("试运行解出差别和记录：%+v %v", got, err)
+	}
+	if last := bodies[len(bodies)-1]; last != `{"title":"标题","blocks":[{"k":"p","text":"改好错字的正文"}],"dry_run":true}` {
+		t.Fatalf("试运行不带 actor：%s", last)
+	}
+
+	var rejected *robotRejectedError
+	var reconcile *robotReconcileError
+	var uncertain *robotUncertainError
+	contract := loadDistributionAPIContract(t)
+	codes := contract.routeErrors(http.MethodPost, "/v1/platforms/{platform}/drafts/{key}/update")
+	if !slices.Contains(codes, "not_supported") || !slices.Contains(codes, "wrong_state") || !slices.Contains(codes, "platform_rejected") {
+		t.Fatalf("接口契约里更新的错误码不对，testdata/%s 不对：%v", distributionAPIFile, codes)
+	}
+	for _, code := range codes {
+		spec := contract.Errors[code]
+		current = reply{spec.Status, `{"error":{"code":"` + code + `","message":"说明","outcome":"` + spec.Outcome + `"}}`}
+		_, err := client.Update(context.Background(), "baijiahao", key, robotUpdateRequest{Actor: "ou_reviewer_1", Title: "标题", Blocks: blocks})
+		var ok bool
+		switch spec.Outcome {
+		case robotOutcomeRejected:
+			ok = errors.As(err, &rejected) && rejected.Status == spec.Status && rejected.Code == code
+		case robotOutcomeHuman:
+			ok = errors.As(err, &reconcile) && reconcile.Code == code
+		case robotOutcomeUncertain:
+			ok = errors.As(err, &uncertain)
+		default:
+			t.Fatalf("契约里 %s 的 outcome %q 不认得：分发服务加了新的 outcome，这里要先接上", code, spec.Outcome)
+		}
+		if !ok {
+			t.Errorf("%d %s（%s）映射不对：%T %v", spec.Status, code, spec.Outcome, err, err)
+		}
+	}
+	current = reply{200, "<html>"}
+	if _, err := client.Update(context.Background(), "baijiahao", key, robotUpdateRequest{Title: "标题", Blocks: blocks, DryRun: true}); !errors.As(err, &uncertain) {
+		t.Fatalf("试运行回的不是 JSON 是说不准：%T %v", err, err)
 	}
 }
 

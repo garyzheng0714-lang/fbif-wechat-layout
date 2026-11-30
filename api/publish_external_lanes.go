@@ -65,6 +65,8 @@ type publishExternalLane struct {
 	// LoginRequired 这次没成是因为分发服务器上这个号没登录（分发服务回 login_required）：等号登好了系统自己接着推，
 	// monitoring 按号报一条（publish_external_retry.go）。
 	LoginRequired bool `json:"login_required,omitempty"`
+	// Update 已发出去的这篇最近一次在原文上更新到最新（publish_external_update.go）；没更新过是空。
+	Update publishExternalUpdate `json:"update,omitzero"`
 }
 
 func externalLaneIndex(job publishJob, accountID string) int {

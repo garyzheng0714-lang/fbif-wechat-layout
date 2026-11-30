@@ -806,8 +806,9 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 		writeJSON(w, http.StatusAccepted, map[string]any{"job_id": job.ID, "home_banner": job.HomeBanner})
 	})
 
-	// 已发布稿按公众号原文重排并覆盖同一篇 FoodTalks 稿，与卡片「重新同步至FoodTalks」同一条路径
-	// （FoodTalks 后台有人改过正文就停）；给卡片已过 14 天点不了的旧稿用。?dry_run=1 只报告能不能同步。
+	// 已发布稿按公众号原文重排并覆盖同一篇 FoodTalks 稿，与卡片「更新到最新」同一条路径（FoodTalks 后台有人改过正文就停）：
+	// FoodTalks 改好了（本来就一样也算）接着把已发出去的第三方平台在原文上更新（publish_external_update.go），这一步是对外动作；
+	// 给卡片已过 14 天点不了的旧稿用。?dry_run=1 只报告 FoodTalks 那一步能不能做，平台那一步先用 external/update 的 dry_run 看。
 	mux.HandleFunc("POST /api/publish/jobs/{id}/source-resync", func(w http.ResponseWriter, r *http.Request) {
 		if !requirePublishAdmin(w, r, auth) {
 			return
@@ -832,13 +833,64 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 		if !requireDeploymentWritesActive(w) {
 			return
 		}
-		job, err = p.requestSourceResync(id, publishAdminActor(r, auth), publishSourceResyncCardVersion(job))
+		job, err = p.requestSourceResync(id, publishAdminActor(r, auth), publishUpdateLatestCardVersion(job))
 		if err != nil {
 			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "job": newPublishSyncJobSummary(job)})
 			return
 		}
 		writeJSON(w, http.StatusAccepted, map[string]any{"job": newPublishSyncJobSummary(job),
 			"source_resync_state": job.SourceResyncState, "source_resync_error": job.SourceResyncError})
+	})
+
+	// 只做「更新到最新」的第二步（2026-11-30 用户：「我点按钮了之后，所有分发平台更新最新的」）：不动 FoodTalks，按网站现在的稿
+	// 把经分发服务已发出去的第三方平台在原文上更新，链接不变、不另发、封面不动。{"dry_run":true} 只请分发服务打开修改页比一比、
+	// 什么也不记，回每个平台要改的地方和还能改几次；真做和卡片同一段（记在每个平台上、刷卡片），回 202，结果看卡片或再 dry_run。
+	mux.HandleFunc("POST /api/publish/jobs/{id}/external/update", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePublishAdmin(w, r, auth) {
+			return
+		}
+		id, ok := publishJobIDFromPath(w, r)
+		if !ok {
+			return
+		}
+		var body struct {
+			DryRun bool `json:"dry_run"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+			writeError(w, http.StatusBadRequest, "请求体必须是 JSON：{\"dry_run\":true}，或不带请求体")
+			return
+		}
+		job, err := p.store.byID(id)
+		if err != nil {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		if body.DryRun {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Minute)
+			defer cancel()
+			lanes, err := p.previewExternalUpdates(ctx, id)
+			if err != nil {
+				writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "job": newPublishSyncJobSummary(job)})
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"job": newPublishSyncJobSummary(job), "dry_run": true, "lanes": lanes})
+			return
+		}
+		if !requireDeploymentWritesActive(w) {
+			return
+		}
+		job, err = p.requestExternalUpdates(id, publishAdminActor(r, auth))
+		if err != nil {
+			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "job": newPublishSyncJobSummary(job)})
+			return
+		}
+		lanes := []map[string]any{}
+		for _, lane := range job.ExternalDistributionLanes {
+			if lane.Update.State != "" {
+				lanes = append(lanes, map[string]any{"account_id": lane.AccountID, "name": lane.Name, "update_state": lane.Update.State, "update_error": lane.Update.Error})
+			}
+		}
+		writeJSON(w, http.StatusAccepted, map[string]any{"job": newPublishSyncJobSummary(job), "lanes": lanes})
 	})
 
 	// 网站稿（按资讯 id，流水线稿与编辑手工稿都行）补链接：系列声明段→同名标签页，Mote 的公众号文章链→站内稿；?dry_run=1 只报告。

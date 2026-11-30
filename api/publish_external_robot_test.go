@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -37,6 +38,52 @@ type fakeDistributionRobot struct {
 	publicAsks     []string // 平台/主页
 	publicArticles []externalArticleRef
 	publicErr      error
+
+	updates []robotUpdateCall
+	// updateFor 设了就由它回答（按平台给不同结果）；没设：真做当场改好（done、by_us），试运行回一条差别、还能改 2 次。
+	updateFor func(call robotUpdateCall) (robotUpdateReply, error)
+}
+
+type robotUpdateCall struct {
+	Platform, Key string
+	Req           robotUpdateRequest
+}
+
+// Update 默认当场在原文上改好，这次更新记进记录的 actions（GET 读得到）。
+func (f *fakeDistributionRobot) Update(_ context.Context, platform, key string, req robotUpdateRequest) (robotUpdateReply, error) {
+	call := robotUpdateCall{Platform: platform, Key: key, Req: req}
+	f.updates = append(f.updates, call)
+	if f.updateFor != nil {
+		reply, err := f.updateFor(call)
+		if err == nil && !req.DryRun {
+			f.remember(key, reply.Record)
+		}
+		return reply, err
+	}
+	record, ok := f.records[key]
+	if !ok {
+		return robotUpdateReply{}, &robotRejectedError{Status: 404, Code: "not_found", Message: "没有这个键"}
+	}
+	if req.DryRun {
+		remaining := 2
+		return robotUpdateReply{Record: record, Found: []string{"修改"}, Changes: []string{"正文第 3 段改了"}, Remaining: &remaining}, nil
+	}
+	f.remember(key, testRobotUpdateRecord(record, fmt.Sprintf("upd-%d", len(f.updates)), robotActionDone, "by_us"))
+	return robotUpdateReply{Record: f.records[key]}, nil
+}
+
+// testRobotUpdateRecord 记录里追加一次更新动作（最后一条就是 action）。
+func testRobotUpdateRecord(record robotDraftRecord, id, status, outcome string) robotDraftRecord {
+	action := robotDraftAction{ID: id, Kind: robotActionUpdate, Status: status, Actor: "ou_reviewer_1"}
+	if status == robotActionDone {
+		action.Outcome, action.Changes = outcome, []string{"正文第 3 段改了"}
+	}
+	if len(record.Actions) == 0 && record.Action != nil {
+		record.Actions = []robotDraftAction{*record.Action}
+	}
+	record.Actions = append(slices.Clone(record.Actions), action)
+	record.Action = &action
+	return record
 }
 
 // PublicArticles 回事先放好的公开文章（人工发的号查链接用）。

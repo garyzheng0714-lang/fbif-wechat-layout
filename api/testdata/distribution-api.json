@@ -327,6 +327,28 @@
     },
     {
       "method": "POST",
+      "path": "/v1/platforms/{platform}/drafts/{key}/update",
+      "errors": [
+        "unauthorized",
+        "not_found",
+        "invalid_request",
+        "too_large",
+        "internal_error",
+        "unknown_platform",
+        "not_saved",
+        "busy",
+        "wrong_state",
+        "not_supported",
+        "caption_too_long",
+        "image_too_large",
+        "button_not_found",
+        "platform_rejected",
+        "login_required",
+        "platform_error"
+      ]
+    },
+    {
+      "method": "POST",
       "path": "/v1/platforms/{platform}/drafts/{key}/delete",
       "errors": [
         "unauthorized",

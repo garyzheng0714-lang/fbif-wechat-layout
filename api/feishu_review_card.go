@@ -33,7 +33,7 @@ const (
 	feishuCardActionUnpublish          = "unpublish"
 	feishuCardActionRepublish          = "republish"
 	feishuCardActionDistributeExternal = "distribute_external"
-	feishuCardActionResyncSource       = "resync_source"
+	feishuCardActionUpdateLatest       = "update_latest"
 	// 阻断级风险卡上的强制发布（2026-08-07 用户裁定：阻断只当警示不当锁）。
 	feishuCardActionForceApprove = "force_approve"
 )
@@ -194,9 +194,9 @@ func reviewBatchDateLabel(jobs []publishJob) string {
 //	标题行    ［状态］ + 链到网站的粗体标题（1 行）
 //	摘要行    灰色摘要（1 行）
 //	信息行    转载 · #任务号 + 蓝色标签（1 行，标签最多 3 个）
-//	按钮行    发布 · 原文 · 重新同步至FoodTalks · 下线（1 行）
+//	按钮行    发布 · 原文 · 更新到最新 · 下线（1 行）
 //
-// 重新同步的结果在两栏下面单独一行，横跨整个文章块（2026-10-13 用户：「单独一行，覆盖整个卡片
+// 更新到最新的结果在两栏下面单独一块，横跨整个文章块（2026-10-13 用户：「单独一行，覆盖整个卡片
 // 宽度的一行，不是图片下的一行、也不是按钮下的一行」）。无封面的旧稿只有右栏。
 func reviewBatchArticleBlock(job publishJob) map[string]any {
 	status, color := reviewBatchStatus(job)
@@ -245,9 +245,9 @@ func reviewBatchArticleBlock(job publishJob) map[string]any {
 		// 真机对比里选了按比例缩）。
 		"tag": "column_set", "flex_mode": "none", "horizontal_spacing": "12px", "columns": columns,
 	}}
-	if resync := reviewCardSourceResyncStatus(job); resync != nil {
-		resync["margin"] = reviewBatchResyncStatusMargin
-		elements = append(elements, resync)
+	if status := reviewCardUpdateLatestStatus(job); status != nil {
+		status["margin"] = reviewBatchUpdateStatusMargin
+		elements = append(elements, status)
 	}
 	return map[string]any{
 		// 每篇一个白底细外框块（2026-10-10 用户：「把这个灰色的背景，换成类似于这种的外框线」
@@ -296,8 +296,8 @@ const (
 	reviewBatchSummaryMargin = "4px 0px 0px 0px"
 	reviewBatchMetaMargin    = "6px 0px 0px 0px"
 	reviewBatchButtonMargin  = "10px 0px 0px 0px"
-	// 重新同步结果：两栏下面单独一行，与封面/按钮底边隔开。
-	reviewBatchResyncStatusMargin = "8px 0px 0px 0px"
+	// 更新到最新的结果：两栏下面单独一块，与封面/按钮底边隔开。
+	reviewBatchUpdateStatusMargin = "8px 0px 0px 0px"
 )
 
 // reviewBatchCover 方形封面，fit_horizontal 铺满封面栏宽度（电脑约 110px、手机约 55px）。优先用
@@ -454,9 +454,9 @@ func reviewBatchRiskSection(jobs []publishJob) map[string]any {
 }
 
 // reviewBatchButtonRow 一行最小号按钮（2026-10-10 用户定）：推进类主操作（发布 / 重新发布）
-// → 原文 → 重新同步至FoodTalks → 下线（最右，2026-10-13 用户：「把下线放在三个按钮的最右边」）。
+// → 原文 → 更新到最新 → 下线（最右，2026-10-13 用户：「把下线放在三个按钮的最右边」）。
 // 网站文章由标题链接打开，不另设按钮。
-// 重新同步结果不在这一行，在文章块底部单独一行（见 reviewBatchArticleBlock）。
+// 更新到最新的结果不在这一行，在文章块底部单独一块（见 reviewBatchArticleBlock）。
 // 只表示状态、点不了的按钮（不可下线、发布中、已驳回等）不出，状态标签已经说明。
 func reviewBatchButtonRow(job publishJob) map[string]any {
 	action, leading := reviewBatchActionButton(job)
@@ -467,8 +467,8 @@ func reviewBatchButtonRow(job publishJob) map[string]any {
 	if source := reviewBatchSourceButton(job); source != nil {
 		buttons = append(buttons, source)
 	}
-	if resync := reviewCardSourceResyncButton(job); resync != nil {
-		buttons = append(buttons, resync)
+	if update := reviewCardUpdateLatestButton(job); update != nil {
+		buttons = append(buttons, update)
 	}
 	if action != nil && !leading {
 		buttons = append(buttons, action)
@@ -565,49 +565,47 @@ func reviewBatchAwaitingActionButton(job publishJob) (map[string]any, bool) {
 	return button, true
 }
 
-// reviewCardSourceResyncButton 已发布的流水线稿可以重新同步到 FoodTalks（含已外部分发的，2026-10-10
-// 用户裁定）；后台人工发布稿、缺资讯 ID 或原文链接的不出按钮；同步进行中或待核对时也不出。
-func reviewCardSourceResyncButton(job publishJob) map[string]any {
+// reviewCardUpdateLatestButton 「更新到最新」（2026-11-30 用户：「这个有办法做到卡片里吗， 我点按钮了之后，所有分发平台更新最新的」）：
+// 按公众号最新正文覆盖 FoodTalks 那篇，再把已发出去的第三方平台在原文上改（publish_external_update.go）。已发布的流水线稿才有
+// （含已外部分发的，2026-10-10 用户裁定）；后台人工发布稿、缺资讯 ID 或原文链接的不出；FoodTalks 或平台还在更新、FoodTalks
+// 待核对时也不出，下面的结果块已说明。
+func reviewCardUpdateLatestButton(job publishJob) map[string]any {
 	if job.Stage != publishStagePublished || job.PublicationAction == publishPublicationActionManualCMS ||
-		job.FoodTalksNewsID <= 0 || strings.TrimSpace(job.SourceURL) == "" {
+		job.FoodTalksNewsID <= 0 || strings.TrimSpace(job.SourceURL) == "" ||
+		publishSourceResyncBlocksOtherActions(job) || externalUpdatesInFlight(job) {
 		return nil
 	}
-	// 按钮叫「重新同步至FoodTalks」（用户 2026-10-10 先改短为「重新同步」，又改回完整名「重新同步至网站」；
-	// 2026-10-13 改成「重新同步至FoodTalks」）。
-	button := reviewBatchButton("重新同步至FoodTalks", "default", reviewIconResync)
-	// 同步进行中或待核对时不出按钮，按钮行下方的同步状态行已说明。
-	if publishSourceResyncProcessing(job.SourceResyncState) || job.SourceResyncState == publishSourceResyncReconciliationRequired {
-		return nil
-	}
+	button := reviewBatchButton("更新到最新", "default", reviewIconUpdate)
 	button["confirm"] = map[string]any{
-		"title": feishuPlainText("重新同步至FoodTalks？"),
-		"text":  feishuPlainText("将重新抓取公众号最新正文，按当前 FoodTalks 规则排版，并覆盖原文章；不会新建文章。若检测到后台人工修改，系统会停止覆盖。"),
+		"title": feishuPlainText("更新到最新？"),
+		"text":  feishuPlainText("抓取公众号最新正文，更新 FoodTalks 和已发布的第三方平台上的这篇，链接不变，不新建文章。"),
 	}
 	button["behaviors"] = []any{map[string]any{"type": "callback", "value": map[string]any{
-		"action": feishuCardActionResyncSource, "job_id": job.ID,
-		"source_resync_version": publishSourceResyncCardVersion(job),
+		"action": feishuCardActionUpdateLatest, "job_id": job.ID,
+		"update_latest_version": publishUpdateLatestCardVersion(job),
 	}}}
 	return button
 }
 
-func reviewCardSourceResyncStatus(job publishJob) map[string]any {
-	content := ""
+// reviewCardUpdateLatestStatus 「更新到最新」的结果：FoodTalks 一行，再是这次更新的每个第三方平台一行（externalUpdateLines），
+// 合成一个元素（飞书一张卡最多 200 个元素）。
+func reviewCardUpdateLatestStatus(job publishJob) map[string]any {
+	var lines []string
 	switch job.SourceResyncState {
-	case publishSourceResyncQueued, publishSourceResyncPreparing:
-		content = "<font color='grey'>同步中：正在获取公众号最新内容并排版……</font>"
-	case publishSourceResyncUpdating:
-		content = "<font color='grey'>同步中：正在覆盖同一篇 FoodTalks 文章……</font>"
+	case publishSourceResyncQueued, publishSourceResyncPreparing, publishSourceResyncUpdating:
+		lines = append(lines, "<font color='grey'>FoodTalks 更新中</font>")
 	case publishSourceResyncSucceeded:
-		content = "<font color='green'>同步成功 · " + reviewCardSafeText(formatReviewCardTime(job.SourceResyncCompletedAt), 60) + "</font>"
+		lines = append(lines, "<font color='green'>FoodTalks 已更新 "+reviewCardSafeText(formatReviewCardTime(job.SourceResyncCompletedAt), 60)+"</font>")
 	case publishSourceResyncFailed:
-		content = "<font color='red'>同步失败，网站稿未覆盖：" + reviewCardSafeText(job.SourceResyncError, 180) + "</font>"
+		lines = append(lines, "<font color='red'>FoodTalks 没更新上："+reviewCardSafeText(job.SourceResyncError, 180)+"</font>")
 	case publishSourceResyncReconciliationRequired:
-		content = "<font color='orange'>更新结果待核对，系统不会自动重试。</font>"
+		lines = append(lines, "<font color='orange'>FoodTalks 更新结果待核对，系统不会自动重试</font>")
 	}
-	if content == "" {
+	lines = append(lines, externalUpdateLines(job)...)
+	if len(lines) == 0 {
 		return nil
 	}
-	return map[string]any{"tag": "markdown", "text_size": "notation", "content": content}
+	return map[string]any{"tag": "markdown", "text_size": "notation", "content": strings.Join(lines, "\n")}
 }
 
 // reviewCardTagsWithForced 在 header 标签末尾追加「强制发布」红标（仅 ReviewForced

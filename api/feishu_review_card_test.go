@@ -93,53 +93,107 @@ func TestReviewDoneCardKeepsPublishedArticleLink(t *testing.T) {
 	}
 }
 
-func TestPublishedReviewCardShowsSourceResyncButtonInActionRow(t *testing.T) {
+// TestPublishedReviewCardShowsUpdateLatestButtonInActionRow 2026-11-30 「更新到最新」整个换掉「重新同步至FoodTalks」：
+// 旧的字、旧的 action 一个不留。
+func TestPublishedReviewCardShowsUpdateLatestButtonInActionRow(t *testing.T) {
 	job := reviewCardTestJob(publishStagePublished)
 	job.FoodTalksNewsID = 7318
 	job.PublicationAction = publishPublicationActionPublish
 	body := cardJSON(t, buildReviewBatchCard([]publishJob{job}))
 	for _, want := range []string{
-		`"action":"resync_source"`, `"source_resync_version":`, "不会新建文章", "后台人工修改",
+		`"action":"update_latest"`, `"update_latest_version":"update-latest-v1:`, "更新到最新？", "第三方平台", "链接不变", "不新建文章",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("已发布卡片缺少 %q: %s", want, body)
 		}
 	}
-	// 下线窗口已过：不再出置灰的「不可下线」；按钮为原文 → 重新同步至FoodTalks（最右）。
+	for _, gone := range []string{"重新同步至FoodTalks", "resync_source", "source_resync_version", "source-resync-v1"} {
+		if strings.Contains(body, gone) {
+			t.Fatalf("旧按钮的 %q 要删干净: %s", gone, body)
+		}
+	}
+	// 下线窗口已过：不再出置灰的「不可下线」；按钮为原文 → 更新到最新（最右）。
 	sourceAt := strings.Index(body, `"content":"原文"`)
-	resyncAt := strings.Index(body, `"content":"重新同步至FoodTalks"`)
-	if sourceAt < 0 || resyncAt < sourceAt || strings.Contains(body, "不可下线") || strings.Contains(body, `"content":"网站"`) {
-		t.Fatalf("按钮应为原文、重新同步至FoodTalks，不出不可下线和网站: %s", body)
+	updateAt := strings.Index(body, `"content":"更新到最新"`)
+	if sourceAt < 0 || updateAt < sourceAt || strings.Contains(body, "不可下线") || strings.Contains(body, `"content":"网站"`) {
+		t.Fatalf("按钮应为原文、更新到最新，不出不可下线和网站: %s", body)
+	}
+
+	// 有平台还在更新：不出按钮，结果块已说明。
+	updating := job
+	updating.ExternalDistributionLanes = []publishExternalLane{testLane(testToutiaoAccountID, "头条号", publishExternalDistributionSucceeded)}
+	updating.ExternalDistributionLanes[0].Update = publishExternalUpdate{State: externalUpdateUpdating, RequestedAt: "2026-11-30T02:00:00Z"}
+	if body := cardJSON(t, buildReviewBatchCard([]publishJob{updating})); strings.Contains(body, "update_latest") || !strings.Contains(body, "头条号 更新中") {
+		t.Fatalf("平台还在更新时不出按钮、写更新中: %s", body)
 	}
 
 	job.PublicationAction = publishPublicationActionManualCMS
-	if manual := cardJSON(t, buildReviewBatchCard([]publishJob{job})); strings.Contains(manual, "resync_source") {
+	if manual := cardJSON(t, buildReviewBatchCard([]publishJob{job})); strings.Contains(manual, "update_latest") {
 		t.Fatalf("后台人工发布稿不得显示覆盖按钮: %s", manual)
 	}
 }
 
-func TestPublishedReviewCardShowsSourceResyncResultBelowButton(t *testing.T) {
+func TestPublishedReviewCardShowsUpdateLatestResultBelowButton(t *testing.T) {
 	job := reviewCardTestJob(publishStagePublished)
 	job.FoodTalksNewsID = 7318
 	job.PublicationAction = publishPublicationActionPublish
 	job.SourceResyncState = publishSourceResyncSucceeded
 	job.SourceResyncCompletedAt = "2026-09-01T06:30:00Z"
-	// 同步结果在文章块底部单独一行（在按钮之后），见 TestReviewBatchRightColumnHasFixedHeight。
+	// 更新结果在文章块底部单独一块（在按钮之后），见 TestReviewBatchRightColumnHasFixedHeight。
 	body := cardJSON(t, buildReviewBatchCard([]publishJob{job}))
-	buttonAt := strings.Index(body, `"content":"重新同步至FoodTalks"`)
-	successAt := strings.Index(body, "同步成功")
+	buttonAt := strings.Index(body, `"content":"更新到最新"`)
+	successAt := strings.Index(body, "FoodTalks 已更新 2026-09-01 14:30")
 	if buttonAt < 0 || successAt < buttonAt || !strings.Contains(body, "color='green'") {
-		t.Fatalf("同步成功提示应以绿色排在按钮之后: %s", body)
+		t.Fatalf("FoodTalks 已更新应以绿色排在按钮之后: %s", body)
 	}
 
 	job.SourceResyncState = publishSourceResyncFailed
 	job.SourceResyncError = "公众号正文抓取失败"
 	body = cardJSON(t, buildReviewBatchCard([]publishJob{job}))
-	buttonAt = strings.Index(body, `"content":"重新同步至FoodTalks"`)
-	failureAt := strings.Index(body, "同步失败")
-	if buttonAt < 0 || failureAt < buttonAt || !strings.Contains(body, "color='red'") ||
-		!strings.Contains(body, job.SourceResyncError) {
-		t.Fatalf("同步失败提示应以红色跟在按钮后面并给出原因: %s", body)
+	buttonAt = strings.Index(body, `"content":"更新到最新"`)
+	failureAt := strings.Index(body, "FoodTalks 没更新上：公众号正文抓取失败")
+	if buttonAt < 0 || failureAt < buttonAt || !strings.Contains(body, "color='red'") {
+		t.Fatalf("FoodTalks 没更新上应以红色跟在按钮后面并给出原因: %s", body)
+	}
+}
+
+// TestReviewCardUpdateLatestStatusListsPlatforms FoodTalks 那行后面每个更新了的平台一行：更新中、已更新、已是最新、没更新上
+// 加原因；FoodTalks 那一步之前请求的上一轮不列，没更新过的平台不列。
+func TestReviewCardUpdateLatestStatusListsPlatforms(t *testing.T) {
+	setTestDistributionAccounts(t)
+	job := reviewCardTestJob(publishStagePublished)
+	job.SourceResyncState = publishSourceResyncSucceeded
+	job.SourceResyncRequestedAt = "2026-11-30T02:00:00.123456Z"
+	job.SourceResyncCompletedAt = "2026-11-30T02:01:00.5Z"
+	lane := func(id, name, state, errText, requestedAt string) publishExternalLane {
+		l := testLane(id, name, publishExternalDistributionSucceeded)
+		l.Update = publishExternalUpdate{State: state, Error: errText, RequestedAt: requestedAt}
+		return l
+	}
+	job.ExternalDistributionLanes = []publishExternalLane{
+		lane(testToutiaoAccountID, "FBIF头条", externalUpdateUpdated, "", "2026-11-30T02:01:00Z"),
+		lane(testBaijiaAccountID, "FBIF百家", externalUpdateFailed, "平台不让再改了", "2026-11-30T02:01:00Z"),
+		lane("recOld", "旧号", externalUpdateAlready, "", "2026-11-29T02:01:00Z"),
+		testLane("recNever", "没更新过", publishExternalDistributionSucceeded),
+	}
+	content := fmt.Sprint(reviewCardUpdateLatestStatus(job)["content"])
+	want := "<font color='green'>FoodTalks 已更新 2026-11-30 10:01</font>\n" +
+		"<font color='green'>头条号 已更新</font>\n" +
+		"<font color='red'>百家号 没更新上：平台不让再改了</font>"
+	if content != want {
+		t.Fatalf("更新结果块:\n%s\nwant:\n%s", content, want)
+	}
+	job.ExternalDistributionLanes[0].Update.State = externalUpdateQueued
+	job.ExternalDistributionLanes[1].Update = publishExternalUpdate{State: externalUpdateAlready, RequestedAt: "2026-11-30T02:01:00Z"}
+	content = fmt.Sprint(reviewCardUpdateLatestStatus(job)["content"])
+	if !strings.Contains(content, "<font color='grey'>头条号 更新中</font>") || !strings.Contains(content, "<font color='green'>百家号 已是最新</font>") {
+		t.Fatalf("更新中、已是最新: %s", content)
+	}
+	// 又点了一次：FoodTalks 在更新，上一轮各平台的结果不列。
+	job.SourceResyncState = publishSourceResyncPreparing
+	job.SourceResyncRequestedAt = "2026-11-30T03:00:00.1Z"
+	if content := fmt.Sprint(reviewCardUpdateLatestStatus(job)["content"]); content != "<font color='grey'>FoodTalks 更新中</font>" {
+		t.Fatalf("FoodTalks 在更新时只写这一行: %s", content)
 	}
 }
 
@@ -301,8 +355,8 @@ func TestReviewBatchCoverRadiusIsConcentric(t *testing.T) {
 	}
 }
 
-// TestReviewBatchRightColumnHasFixedHeight 右栏高度固定才能上下都对齐封面：右栏只有四行。重新同步
-// 结果在两栏下面单独一行、横跨整个文章块（2026-10-13 用户：「单独一行，覆盖整个卡片宽度的一行，
+// TestReviewBatchRightColumnHasFixedHeight 右栏高度固定才能上下都对齐封面：右栏只有四行。更新到最新的
+// 结果在两栏下面单独一块、横跨整个文章块（2026-10-13 用户：「单独一行，覆盖整个卡片宽度的一行，
 // 不是图片下的一行、也不是按钮下的一行」）。
 func TestReviewBatchRightColumnHasFixedHeight(t *testing.T) {
 	job := reviewCardTestJob(publishStagePublished)
@@ -317,7 +371,7 @@ func TestReviewBatchRightColumnHasFixedHeight(t *testing.T) {
 	if len(rows) != 4 {
 		t.Fatalf("有同步结果、可外部分发时右栏仍只有四行: %s", cardJSON(t, inner))
 	}
-	if strings.Contains(cardJSON(t, inner), "同步成功") {
+	if strings.Contains(cardJSON(t, inner), "已更新") {
 		t.Fatalf("同步结果不在两栏里（不在图片下、也不在按钮下）: %s", cardJSON(t, inner))
 	}
 	children := block["elements"].([]any)
@@ -325,7 +379,7 @@ func TestReviewBatchRightColumnHasFixedHeight(t *testing.T) {
 		t.Fatalf("文章块应为两栏 + 同步结果一行: %s", cardJSON(t, block))
 	}
 	status := children[1].(map[string]any)
-	if status["tag"] != "markdown" || !strings.Contains(fmt.Sprint(status["content"]), "同步成功") || status["margin"] != reviewBatchResyncStatusMargin {
+	if status["tag"] != "markdown" || !strings.Contains(fmt.Sprint(status["content"]), "FoodTalks 已更新") || status["margin"] != reviewBatchUpdateStatusMargin {
 		t.Fatalf("同步结果应是文章块里横跨整宽的单独一行: %#v", status)
 	}
 	job.SourceResyncState = ""
@@ -589,9 +643,9 @@ func TestReviewCardDistributionFixForm(t *testing.T) {
 	}
 }
 
-// TestReviewBatchCardAllowsResyncAfterDistribution 已外部分发的稿子照样能重新同步到网站：重新
-// 同步只影响 FoodTalks 网站稿，外部平台对不上就对不上（2026-10-10 用户裁定，取消原先的限制）。
-func TestReviewBatchCardAllowsResyncAfterDistribution(t *testing.T) {
+// TestReviewBatchCardAllowsUpdateAfterDistribution 已外部分发的稿子照样能更新到最新（2026-10-10 用户裁定取消原先的限制；
+// 2026-11-30 起已发出去的平台跟着在原文上更新）。
+func TestReviewBatchCardAllowsUpdateAfterDistribution(t *testing.T) {
 	job := reviewCardTestJob(publishStagePublished)
 	job.FoodTalksNewsID = 7318
 	job.PublicationAction = publishPublicationActionPublish
@@ -599,18 +653,18 @@ func TestReviewBatchCardAllowsResyncAfterDistribution(t *testing.T) {
 	var buttons []map[string]any
 	reviewCardButtons(buildReviewBatchCard([]publishJob{job}), &buttons)
 	for _, button := range buttons {
-		if button["text"].(map[string]any)["content"] != "重新同步至FoodTalks" {
+		if button["text"].(map[string]any)["content"] != "更新到最新" {
 			continue
 		}
-		if button["disabled"] == true || !strings.Contains(fmt.Sprint(button["behaviors"]), feishuCardActionResyncSource) {
-			t.Fatalf("已分发稿的重新同步按钮应可点: %#v", button)
+		if button["disabled"] == true || !strings.Contains(fmt.Sprint(button["behaviors"]), feishuCardActionUpdateLatest) {
+			t.Fatalf("已分发稿的更新到最新按钮应可点: %#v", button)
 		}
 		if err := sourceResyncEligibility(job); err != nil && strings.Contains(err.Error(), "外部平台") {
-			t.Fatalf("服务端不得再以外部分发为由拒绝重新同步: %v", err)
+			t.Fatalf("服务端不得以外部分发为由拒绝更新: %v", err)
 		}
 		return
 	}
-	t.Fatalf("已分发稿也要有重新同步按钮: %#v", buttons)
+	t.Fatalf("已分发稿也要有更新到最新按钮: %#v", buttons)
 }
 
 // reviewCardActionButtons 只取状态操作按钮，不含图片下方打开链接的查看按钮。
@@ -626,7 +680,7 @@ func reviewCardActionButtons(card map[string]any) []map[string]any {
 }
 
 // TestReviewBatchCardButtonOrderAndSubtitle 待审核：发布 → 原文；已发布：原文 →
-// 重新同步至FoodTalks → 下线（最右）。全批同一状态时副标题只说一次数；无封面旧稿只剩文字栏。
+// 更新到最新 → 下线（最右）。全批同一状态时副标题只说一次数；无封面旧稿只剩文字栏。
 func TestReviewBatchCardButtonOrderAndSubtitle(t *testing.T) {
 	t.Setenv("AUTH_SESSION_SECRET", "test-session-preview-secret")
 	now := time.Now().UTC()
@@ -667,8 +721,8 @@ func TestReviewBatchCardButtonOrderAndSubtitle(t *testing.T) {
 	for _, button := range publishedButtons {
 		publishedOrder = append(publishedOrder, fmt.Sprint(button["text"].(map[string]any)["content"]))
 	}
-	if strings.Join(publishedOrder, " ") != "原文 重新同步至FoodTalks 下线" {
-		t.Fatalf("已发布稿按钮应为原文、重新同步至FoodTalks、下线（最右），实际 %v", publishedOrder)
+	if strings.Join(publishedOrder, " ") != "原文 更新到最新 下线" {
+		t.Fatalf("已发布稿按钮应为原文、更新到最新、下线（最右），实际 %v", publishedOrder)
 	}
 	if !strings.Contains(body, "8月20日 · 已发布1篇") {
 		t.Fatalf("全批已发布时副标题应为「已发布N篇」: %s", body)

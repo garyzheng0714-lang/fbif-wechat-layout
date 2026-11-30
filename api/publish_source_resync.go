@@ -3,7 +3,8 @@ package main
 // publish_source_resync.go — 已发布稿从原公众号重新抓取、排版并覆盖
 // 同一个 FoodTalks 资讯 ID。它不改主 Stage；外调前先核对 CMS 正文，
 // 发现人工改正文就停，其余全量 PUT 字段沿用 CMS 现值；已进入 PUT
-// 窗口后则只能人工对账。
+// 窗口后则只能人工对账。这是卡片「更新到最新」的第一步，FoodTalks 改好了
+// 再把已发出去的第三方平台在原文上更新（publish_external_update.go）。
 
 import (
 	"context"
@@ -41,7 +42,8 @@ func publishSourceResyncBlocksOtherActions(job publishJob) bool {
 		job.SourceResyncState == publishSourceResyncReconciliationRequired
 }
 
-func publishSourceResyncCardVersion(job publishJob) string {
+// publishUpdateLatestCardVersion 卡片「更新到最新」按钮的版本：网站稿、FoodTalks 那一步的状态一变，旧卡按钮就失效。
+func publishUpdateLatestCardVersion(job publishJob) string {
 	payload, _ := json.Marshal(struct {
 		ID              int64  `json:"id"`
 		Stage           string `json:"stage"`
@@ -58,12 +60,12 @@ func publishSourceResyncCardVersion(job publishJob) string {
 		CompletedAt: job.SourceResyncCompletedAt,
 	})
 	digest := sha256.Sum256(payload)
-	return fmt.Sprintf("source-resync-v1:%d:%x", job.ID, digest[:8])
+	return fmt.Sprintf("update-latest-v1:%d:%x", job.ID, digest[:8])
 }
 
-func publishSourceResyncVersionMatches(expected string, job publishJob) bool {
+func publishUpdateLatestVersionMatches(expected string, job publishJob) bool {
 	expected = strings.TrimSpace(expected)
-	want := publishSourceResyncCardVersion(job)
+	want := publishUpdateLatestCardVersion(job)
 	return expected != "" && len(expected) == len(want) &&
 		subtle.ConstantTimeCompare([]byte(expected), []byte(want)) == 1
 }
@@ -97,18 +99,21 @@ func sourceResyncEligibility(job publishJob) error {
 	if publishSourceResyncBlocksOtherActions(job) {
 		return errors.New("这篇文章正在重新同步，或上次结果待人工核对")
 	}
-	// 已外部分发的稿子照样可以重新同步：重新同步只影响 FoodTalks 网站稿，与头条号、百家号等
-	// 外部平台各自独立，对不上就对不上（2026-10-10 用户裁定，取消原先「已分发不许覆盖」的限制）。
+	if externalUpdatesInFlight(job) {
+		return errors.New("有第三方平台还在更新，等它更新完")
+	}
+	// 已外部分发的稿子照样可以更新（2026-10-10 用户裁定，取消原先「已分发不许覆盖」的限制）；2026-11-30 起
+	// FoodTalks 改好了接着在原文上更新已发出去的第三方平台（publish_external_update.go）。
 	if !validPersistedPublishApproval(job) {
 		return errors.New("文章缺少与当前内容版本匹配的审核通过记录")
 	}
 	return nil
 }
 
-func sourceResyncCardStateOutcome(job publishJob) (reviewCardOutcome, bool) {
-	if publishSourceResyncProcessing(job.SourceResyncState) {
+func updateLatestCardStateOutcome(job publishJob) (reviewCardOutcome, bool) {
+	if publishSourceResyncProcessing(job.SourceResyncState) || externalUpdatesInFlight(job) {
 		return reviewCardOutcome{
-			toastType: "info", toastContent: "文章正在重新同步，请稍候",
+			toastType: "info", toastContent: "文章正在更新，请稍候",
 			card: buildReviewDoneCard(job),
 		}, true
 	}
@@ -121,19 +126,20 @@ func sourceResyncCardStateOutcome(job publishJob) (reviewCardOutcome, bool) {
 	return reviewCardOutcome{}, false
 }
 
-func (p *publishPipeline) handleSourceResyncCardAction(job publishJob, actor, version string) reviewCardOutcome {
-	if outcome, handled := sourceResyncCardStateOutcome(job); handled {
+// handleUpdateLatestCardAction 卡片「更新到最新」：先更新 FoodTalks（requestSourceResync），改好了 finishSourceResync 再排上第三方平台。
+func (p *publishPipeline) handleUpdateLatestCardAction(job publishJob, actor, version string) reviewCardOutcome {
+	if outcome, handled := updateLatestCardStateOutcome(job); handled {
 		return outcome
 	}
-	if !publishSourceResyncVersionMatches(version, job) {
-		return reviewCardOutcome{toastType: "error", toastContent: "同步卡片已过期，请使用最新卡片"}
+	if !publishUpdateLatestVersionMatches(version, job) {
+		return reviewCardOutcome{toastType: "error", toastContent: "卡片已过期，请使用最新卡片"}
 	}
 	next, err := p.requestSourceResync(job.ID, actor, version)
 	if err != nil {
 		return reviewCardOutcome{toastType: "error", toastContent: err.Error()}
 	}
 	return reviewCardOutcome{
-		toastType: "success", toastContent: "已受理，正在重新抓取并覆盖同一篇网站文章",
+		toastType: "success", toastContent: "已受理，正在更新到最新",
 		card: buildReviewDoneCard(next),
 	}
 }
@@ -153,12 +159,12 @@ func (p *publishPipeline) requestSourceResync(jobID int64, actor, expectedVersio
 	if err := sourceResyncEligibility(job); err != nil {
 		return job, err
 	}
-	if !publishSourceResyncVersionMatches(expectedVersion, job) {
-		return job, errors.New("同步卡片已过期，请使用最新卡片")
+	if !publishUpdateLatestVersionMatches(expectedVersion, job) {
+		return job, errors.New("卡片已过期，请使用最新卡片")
 	}
 	requestedAt := pipelineNow(p).Format(time.RFC3339Nano)
 	updated, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
-		return publishSourceResyncVersionMatches(expectedVersion, current) && sourceResyncEligibility(current) == nil
+		return publishUpdateLatestVersionMatches(expectedVersion, current) && sourceResyncEligibility(current) == nil
 	}, func(current *publishJob) {
 		current.SourceResyncState = publishSourceResyncQueued
 		current.SourceResyncRequestedBy = strings.TrimSpace(actor)
@@ -412,7 +418,9 @@ func (p *publishPipeline) updateSourceResync(ctx context.Context, ft foodTalksAP
 }
 
 func (p *publishPipeline) finishSourceResync(job, candidate publishJob, news foodTalksNews, expectedState, intentKey string) {
-	completedAt := pipelineNow(p).Format(time.RFC3339Nano)
+	now := pipelineNow(p)
+	completedAt := now.Format(time.RFC3339Nano)
+	queued := 0
 	updated, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
 		return current.Stage == publishStagePublished && current.SourceResyncState == expectedState &&
 			current.SourceResyncRequestedAt == job.SourceResyncRequestedAt && current.SourceResyncIntentKey == intentKey
@@ -445,9 +453,14 @@ func (p *publishPipeline) finishSourceResync(job, candidate publishJob, news foo
 		current.SourceResyncApprovedAt = completedAt
 		current.SourceResyncApprovedVersion = publishReviewCardVersion(*current)
 		enqueuePublishNotification(current, publishNotificationSourceResyncSucceeded)
+		// 「更新到最新」第二步：FoodTalks 改好了（本来就一样也算），已发出去的第三方平台同一次写入排上（publish_external_update.go）。
+		queued = queueExternalUpdates(current, current.SourceResyncRequestedBy, now.Format(time.RFC3339))
 	})
 	if err == nil && swapped {
 		p.schedulePublishNotification(updated.ID)
+		if queued > 0 {
+			p.spawnExternalWork(func() { p.runExternalUpdates(updated.ID) })
+		}
 		return
 	}
 	if latest, loadErr := p.store.byID(job.ID); loadErr == nil && validPublishedSourceResyncApproval(latest) {

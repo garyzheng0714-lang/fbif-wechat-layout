@@ -36,7 +36,7 @@ func TestPublishedSourceResyncUpdatesSameFoodTalksArticle(t *testing.T) {
 	}
 
 	_, beforeUpdate := env.ft.counts()
-	version := publishSourceResyncCardVersion(published)
+	version := publishUpdateLatestCardVersion(published)
 	updated, err := env.pipeline.requestSourceResync(published.ID, "ou_resync_editor", version)
 	if err != nil {
 		t.Fatalf("request source resync: %v", err)
@@ -46,7 +46,7 @@ func TestPublishedSourceResyncUpdatesSameFoodTalksArticle(t *testing.T) {
 	// 下一次尝试若在 PUT 前安全失败，当前线上版本上一次已完成的
 	// 人工授权仍然有效；否则会连重试、下线与外发都一起锁死。
 	failedRetry, err := env.pipeline.requestSourceResync(
-		updated.ID, "ou_resync_editor", publishSourceResyncCardVersion(updated),
+		updated.ID, "ou_resync_editor", publishUpdateLatestCardVersion(updated),
 	)
 	if err != nil || failedRetry.SourceResyncState != publishSourceResyncFailed || !validPersistedPublishApproval(failedRetry) {
 		t.Fatalf("后续安全失败不得作废当前线上版本授权：%+v err=%v", failedRetry, err)
@@ -96,7 +96,7 @@ func TestPublishedSourceResyncStopsBeforePUTWhenCMSWasEdited(t *testing.T) {
 
 	_, beforeUpdate := env.ft.counts()
 	updated, err := env.pipeline.requestSourceResync(
-		published.ID, "ou_resync_editor", publishSourceResyncCardVersion(published),
+		published.ID, "ou_resync_editor", publishUpdateLatestCardVersion(published),
 	)
 	if err != nil {
 		t.Fatalf("异步受理本身不应失败: %v", err)
@@ -114,7 +114,7 @@ func TestPublishedSourceResyncStopsBeforePUTWhenCMSWasEdited(t *testing.T) {
 	}
 }
 
-func TestSourceResyncCardActionUsesVersionedButton(t *testing.T) {
+func TestUpdateLatestCardActionUsesVersionedButton(t *testing.T) {
 	env, published := publishedSourceResyncTestJob(t)
 	seedSourceResyncLiveNews(t, env, published, "")
 	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "ou_resync_editor")
@@ -122,16 +122,26 @@ func TestSourceResyncCardActionUsesVersionedButton(t *testing.T) {
 		return publishFetchedArticle{Title: published.Title, SourceName: published.SourceName, Byline: published.Author, CanonicalURL: published.SourceURL, BlocksJSON: published.BlocksJSON}, nil
 	}
 
+	// 2026-11-30 前的旧卡（「重新同步至FoodTalks」）：认得是哪篇，回卡片已过期，什么也不做。
+	stale, err := json.Marshal(map[string]any{"action": "resync_source", "job_id": published.ID, "source_resync_version": "source-resync-v1:x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := env.pipeline.reviewCardAction(context.Background(), "ou_resync_editor", "", stale); out.toastType != "error" ||
+		out.toastContent != "卡片已过期，请使用最新卡片" || mustJob(t, env, published.ID).SourceResyncState != "" {
+		t.Fatalf("旧卡的重新同步按钮应回卡片已过期、不受理：%+v", out)
+	}
+
 	raw, err := json.Marshal(map[string]any{
-		"action": feishuCardActionResyncSource, "job_id": published.ID,
-		"source_resync_version": publishSourceResyncCardVersion(published),
+		"action": feishuCardActionUpdateLatest, "job_id": published.ID,
+		"update_latest_version": publishUpdateLatestCardVersion(published),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	out := env.pipeline.reviewCardAction(context.Background(), "ou_resync_editor", "", raw)
-	if out.toastType != "success" || !strings.Contains(out.toastContent, "已受理") {
-		t.Fatalf("卡片动作未走重新同步入口：%+v", out)
+	if out.toastType != "success" || out.toastContent != "已受理，正在更新到最新" {
+		t.Fatalf("卡片动作未走更新到最新入口：%+v", out)
 	}
 }
 
@@ -405,7 +415,7 @@ func TestSourceResyncFollowsRepostCardSource(t *testing.T) {
 			renderedSource = provenance.Source + "|" + source
 			return successfulPublishRenderResult(`<section><p>本文为轻食online原创</p></section>`, testPublishResolvedRule()), nil
 		}
-		updated, err := env.pipeline.requestSourceResync(published.ID, "ou_resync_editor", publishSourceResyncCardVersion(published))
+		updated, err := env.pipeline.requestSourceResync(published.ID, "ou_resync_editor", publishUpdateLatestCardVersion(published))
 		if err != nil || updated.SourceResyncState != publishSourceResyncSucceeded {
 			t.Fatalf("重新同步应完成：%+v err=%v", updated, err)
 		}

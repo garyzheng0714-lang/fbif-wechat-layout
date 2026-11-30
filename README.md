@@ -339,6 +339,7 @@ curl http://127.0.0.1:9000/api/health
 | `POST` | `/api/publish/external-distribution/auto-backfill` | 把 `since`（RFC3339）之后公开、还有 auto 账号没有记录的原创记为补发待办，按各平台补发配额逐日推送；`dry_run:true` 只列名单 |
 | `POST` | `/api/publish/jobs/{id}/external-distribution/unpublish` | 把发到某个号上的这篇下线（`account_id`、`reason` 必填，先 `dry_run`）：经分发服务下线，做成了卡片那一行改「已下线」、写原因，不再自动发、不给重新同步；分发服务还在做回 202，过一会儿再调 |
 | `POST` | `/api/publish/jobs/{id}/external-distribution/sync` | 管理员替人点卡片上某个号的「同步至X」「重新同步至X」（`account_id` 是「平台账号」的 record_id）：和卡片按钮同一段受理，只推这一个号，已在平台上、正在同步的不重复同步 |
+| `POST` | `/api/publish/jobs/{id}/external/update` | 只做卡片「更新到最新」的第二步（2026-11-30 用户：「我点按钮了之后，所有分发平台更新最新的」）：不动 FoodTalks，按网站现在的稿把经分发服务发出去的平台在原文上更新，链接不变、不另发；`{"dry_run":true}` 只请分发服务比一比、什么也不记，回每个平台的 `changes`、`remaining`、`found`；真做回 202，结果写在卡片上。卡片按钮和 `source-resync` 是先更新 FoodTalks、改好了再做这一步 |
 | `POST` | `/api/publish/jobs/{id}/external-distribution/manual` | 管理员登记某平台人工已发（`account_id` + 平台域名 `url`，或 `lookup:true` 自动找头条号），或给已发布的平台补链接；登记后自动外发不再推这个平台；`dry_run:true` 只报告 |
 | `GET` / `PUT` | `/api/publish/jobs/{id}/external-distribution/draft?t=` | 外发改稿页（`/distribute.html`，审核卡链接在飞书侧边栏打开）：GET 返回每个平台的状态、字数上限、建议与可选封面；PUT `{account, title?, summary?, cover_url?}`（`account` 是「平台账号」的 record_id） 只改这个平台推出去的版本，服务端重查，通过即推。需飞书登录 + 这篇的签名 `t`，或规则管理员 |
 | `POST` | `/api/publish/jobs/{id}/external-distribution/cover?t=` | 改稿页上传封面（multipart `account` + `file`，可带页面里已改好的 `title`/`summary`；JPG/PNG ≤10MB，须达到平台封面下限）：转存后即换成这个平台的封面，问题都清了就推 |

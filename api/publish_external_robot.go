@@ -48,18 +48,19 @@ type robotDraftPayload struct {
 	CoverURL string  `json:"cover_url"`
 }
 
-// buildRobotDraftPayload 通用正文规则与导流尾拦截；标题原样（人给这个平台改过的优先），封面单独上传、不进正文。
+// buildRobotOutgoing 交给分发服务的标题和正文：通用正文规则与导流尾拦截，标题原样（人给这个平台改过的优先），标题字数、
+// 图注字数按平台限制查。存草稿（buildRobotDraftPayload）和在原文上更新（publish_external_update.go）都按它，送的是同一份。
 // 平台限制还没从分发服务拿到的不推：没检查过不算通过。
-func buildRobotDraftPayload(job publishJob, profile distributionPlatform, draft publishExternalDraft) (robotDraftPayload, error) {
+func buildRobotOutgoing(job publishJob, profile distributionPlatform, draft publishExternalDraft) (string, distributionContent, error) {
 	if !profile.Known {
-		return robotDraftPayload{}, errors.New(profile.unknownNote())
+		return "", distributionContent{}, errors.New(profile.unknownNote())
 	}
 	content, err := buildDistributionContent(job, profile, draft)
 	if err != nil {
-		return robotDraftPayload{}, err
+		return "", distributionContent{}, err
 	}
 	if leak := publishHTMLWechatTrailerLeak(distributionBlocksText(content.Blocks)); leak != "" {
-		return robotDraftPayload{}, fmt.Errorf("%s草稿正文仍含公众号导流尾（%s），禁止外发", profile.Name, leak)
+		return "", distributionContent{}, fmt.Errorf("%s草稿正文仍含公众号导流尾（%s），禁止外发", profile.Name, leak)
 	}
 	title := externalEffectiveTitle(job, draft)
 	if min, max := profile.titleLimits(); profile.titleLength(title) < min || profile.titleLength(title) > max {
@@ -67,11 +68,20 @@ func buildRobotDraftPayload(job publishJob, profile distributionPlatform, draft 
 		if note != "" {
 			note = "（" + note + "）"
 		}
-		return robotDraftPayload{}, fmt.Errorf("%s标题要 %d–%d 字%s，现在 %d 字", profile.Name, min, max, note, profile.titleLength(title))
+		return "", distributionContent{}, fmt.Errorf("%s标题要 %d–%d 字%s，现在 %d 字", profile.Name, min, max, note, profile.titleLength(title))
 	}
 	if over := captionsOverLimit(profile, content.Blocks); len(over) > 0 {
-		return robotDraftPayload{}, fmt.Errorf("%s图注最多 %d 字，有 %d 条超了（第一条 %d 字：%s）", profile.Name, profile.CaptionMax, len(over),
+		return "", distributionContent{}, fmt.Errorf("%s图注最多 %d 字，有 %d 条超了（第一条 %d 字：%s）", profile.Name, profile.CaptionMax, len(over),
 			profile.captionLength(over[0]), truncateRunes(over[0], 30))
+	}
+	return title, content, nil
+}
+
+// buildRobotDraftPayload 存草稿的内容：标题和正文见 buildRobotOutgoing，封面单独上传、不进正文。
+func buildRobotDraftPayload(job publishJob, profile distributionPlatform, draft publishExternalDraft) (robotDraftPayload, error) {
+	title, content, err := buildRobotOutgoing(job, profile, draft)
+	if err != nil {
+		return robotDraftPayload{}, err
 	}
 	if content.Cover == "" {
 		return robotDraftPayload{}, fmt.Errorf("%s草稿缺少公开可访问的封面", profile.Name)
@@ -640,14 +650,14 @@ func robotPublishFlight(jobID int64, accountID string) string {
 	return fmt.Sprintf("%d/%s", jobID, strings.TrimSpace(accountID))
 }
 
-// robotPublishActorOpenID 飞书 open_id（侧边栏记的是「名字（open_id）」）。
-var robotPublishActorOpenID = regexp.MustCompile(`ou_[A-Za-z0-9_-]+`)
+// robotActorOpenID 飞书 open_id（侧边栏记的是「名字（open_id）」）。
+var robotActorOpenID = regexp.MustCompile(`ou_[A-Za-z0-9_-]+`)
 
-// robotPublishActor 记进分发服务这次发布动作的人：人点的（卡片、侧边栏）是他的 open_id，系统开始的
+// robotActor 记进分发服务这次动作（发布、在原文上更新）的人：人点的（卡片、侧边栏）是他的 open_id，系统开始的
 // （自动外发、补发、管理员重发）记成自动外发。
-func robotPublishActor(lane publishExternalLane) string {
-	requestedBy := strings.TrimSpace(lane.RequestedBy)
-	if id := robotPublishActorOpenID.FindString(requestedBy); id != "" {
+func robotActor(requestedBy string) string {
+	requestedBy = strings.TrimSpace(requestedBy)
+	if id := robotActorOpenID.FindString(requestedBy); id != "" {
 		return id
 	}
 	if requestedBy == "" || strings.HasPrefix(requestedBy, "system:") {
@@ -677,7 +687,7 @@ func (p *publishPipeline) publishRobotLane(jobID int64, accountID string, client
 		log.Printf("publish: 任务 #%d %s 的草稿内容无法解析，不能发布", jobID, lane.Name)
 		return
 	}
-	record, publishErr := client.Publish(context.Background(), payload.Platform, lane.IntentKey, robotPublishActor(lane))
+	record, publishErr := client.Publish(context.Background(), payload.Platform, lane.IntentKey, robotActor(lane.RequestedBy))
 	result := robotLaneResultOf(lane, record, publishErr, profile)
 	if result.State == "" || result.Publish {
 		log.Printf("publish: 任务 #%d %s 发布的结果还没定，跟进时再查：%s", jobID, lane.Name, firstNonEmpty(result.Reason, "分发工具那边还没有这次发布"))
@@ -719,7 +729,8 @@ func (p *publishPipeline) recheckRobotPublishedLane(jobID int64, lane publishExt
 	}
 }
 
-// followRobotLanes 发布中、平台审核中的 lane，和发布做成了却待核对的 lane，各 GET 一次（只读分发服务的记录，不碰平台）。
+// followRobotLanes 发布中、平台审核中的 lane，发布做成了却待核对的 lane，和在原文上更新还没定的 lane（publish_external_update.go），
+// 各 GET 一次（只读分发服务的记录，不碰平台）。
 func (p *publishPipeline) followRobotLanes() {
 	if p == nil || p.store == nil || publishWorkersPaused() {
 		return
@@ -733,8 +744,8 @@ func (p *publishPipeline) followRobotLanes() {
 	var client distributionRobotAPI
 	for _, job := range jobs {
 		for _, lane := range job.ExternalDistributionLanes {
-			followed, unsettled := robotLaneFollowed(lane), robotLanePublishedUnsettled(lane, now)
-			if !followed && !unsettled {
+			followed, unsettled, updating := robotLaneFollowed(lane), robotLanePublishedUnsettled(lane, now), robotLaneUpdating(lane)
+			if !followed && !unsettled && !updating {
 				continue
 			}
 			if client == nil {
@@ -743,10 +754,13 @@ func (p *publishPipeline) followRobotLanes() {
 					return
 				}
 			}
-			if followed {
+			switch {
+			case followed:
 				p.followRobotLane(job.ID, lane, client)
-			} else {
+			case unsettled:
 				p.recheckRobotPublishedLane(job.ID, lane, client)
+			default:
+				p.followRobotLaneUpdate(job.ID, lane, client)
 			}
 		}
 	}

@@ -84,10 +84,11 @@ type robotDraftRecord struct {
 	Attempts      int                 `json:"attempts"`
 
 	// 存成草稿以后才有：平台上现在的样子、已发布的文章链接、最近一次按的按钮（GET 与发布的响应带
-	// action，写草稿的响应不带）、存进去时的草稿指纹。
+	// action，写草稿的响应不带）、按过的每一次按钮（最后一条就是 action）、存进去时的草稿指纹。
 	State      *robotDraftState    `json:"state"`
 	ArticleURL string              `json:"article_url"`
 	Action     *robotDraftAction   `json:"action"`
+	Actions    []robotDraftAction  `json:"actions"`
 	Revision   *robotDraftRevision `json:"revision"`
 }
 
@@ -100,7 +101,7 @@ type robotDraftState struct {
 	URL    string `json:"url"`
 }
 
-// robotDraftAction 分发服务记下的一次按按钮（发布、下线、删草稿）。
+// robotDraftAction 分发服务记下的一次按按钮（发布、下线、删草稿、在原文上更新）。
 type robotDraftAction struct {
 	ID   string `json:"id"`
 	Kind string `json:"kind"`
@@ -111,6 +112,8 @@ type robotDraftAction struct {
 	Actor    string `json:"actor"`
 	Evidence string `json:"evidence"`
 	Error    string `json:"error"`
+	// Changes 在原文上更新时：点之前平台上的和要改成的差在哪，一条一句。
+	Changes []string `json:"changes"`
 }
 
 type robotDraftRevision struct {
@@ -139,6 +142,7 @@ const (
 // 发布动作（action）的几种状态，和草稿记录的 status 是两回事。
 const (
 	robotActionPublish = "publish"
+	robotActionUpdate  = "update"
 
 	robotActionPending = "pending"
 	robotActionDoing   = "doing"
@@ -177,8 +181,30 @@ type distributionRobotAPI interface {
 	Publish(ctx context.Context, platform, key, actor string) (robotDraftRecord, error)
 	// Unpublish 把这个键已发布的那篇下线（publish_external_unpublish.go）。
 	Unpublish(ctx context.Context, platform, key, actor string) (robotDraftRecord, error)
+	// Update 把这个键已发布的那篇在原文上改成送来的标题和正文，链接不变、不另发、封面不动（publish_external_update.go）。
+	Update(ctx context.Context, platform, key string, req robotUpdateRequest) (robotUpdateReply, error)
 	// PublicArticles 按号的公开主页读它最近公开的文章，新的在前（不登录、不开浏览器；人工发的号用，publish_external_manual.go）。
 	PublicArticles(ctx context.Context, platform, homepage string) ([]externalArticleRef, error)
+}
+
+// robotUpdateRequest 在原文上更新的请求体（POST …/drafts/{key}/update）：标题和正文就是现在存草稿会送的那份
+// （buildRobotOutgoing），封面不送。试运行不记动作，不带 actor。
+type robotUpdateRequest struct {
+	Actor  string  `json:"actor,omitempty"`
+	Title  string  `json:"title"`
+	Blocks []Block `json:"blocks"`
+	DryRun bool    `json:"dry_run,omitempty"`
+}
+
+// robotUpdateReply 在原文上更新的回答。真做：Record 是这篇的记录，这次更新在 actions 里（做完回 200，还在做回 202）。
+// 试运行只打开修改页比一比，不改、不点：Changes 平台上的和要改成的差在哪，Remaining 平台还让改几次（不知道是 nil），
+// Already 平台上已经是这一版，Found 找到的要点的按钮。
+type robotUpdateReply struct {
+	Record    robotDraftRecord `json:"record"`
+	Found     []string         `json:"found"`
+	Changes   []string         `json:"changes"`
+	Remaining *int             `json:"remaining"`
+	Already   bool             `json:"already"`
 }
 
 // 分发服务错误响应里的 outcome：这次有没有动手。
@@ -277,33 +303,63 @@ func (c *distributionRobotClient) SaveDraft(ctx context.Context, platform string
 // Publish 发布要点会生效的按钮：分发服务最多等 60 秒，做完回 200，还没做完回 202（action.status
 // 是 doing），之后 GET 看结果。点下去以后它绝不自动再点，所以说不准时再调也安全。
 func (c *distributionRobotClient) Publish(ctx context.Context, platform, key, actor string) (robotDraftRecord, error) {
-	return c.act(ctx, platform, key, "publish", actor)
+	return c.actRecord(ctx, platform, key, "publish", struct {
+		Actor string `json:"actor"`
+	}{actor})
 }
 
 // Unpublish 下线和发布一样：最多等 60 秒，做完回 200，还没做完回 202，再调同一个键只等正在做的那次。
 func (c *distributionRobotClient) Unpublish(ctx context.Context, platform, key, actor string) (robotDraftRecord, error) {
-	return c.act(ctx, platform, key, "unpublish", actor)
-}
-
-func (c *distributionRobotClient) act(ctx context.Context, platform, key, action, actor string) (robotDraftRecord, error) {
-	body, err := json.Marshal(struct {
+	return c.actRecord(ctx, platform, key, "unpublish", struct {
 		Actor string `json:"actor"`
 	}{actor})
-	if err != nil {
-		return robotDraftRecord{}, &robotRejectedError{Message: "请求参数无法序列化"}
+}
+
+// Update 在原文上更新和发布一样：最多等 60 秒，做完回 200，还没做完回 202，点下去以后绝不自动再点。试运行回的不是记录，
+// 是比出来的差别，记录在 record 里。
+func (c *distributionRobotClient) Update(ctx context.Context, platform, key string, req robotUpdateRequest) (robotUpdateReply, error) {
+	if !req.DryRun {
+		record, err := c.actRecord(ctx, platform, key, robotActionUpdate, req)
+		return robotUpdateReply{Record: record}, err
 	}
-	status, raw, err := c.do(ctx, http.MethodPost, "/v1/platforms/"+url.PathEscape(platform)+"/drafts/"+url.PathEscape(key)+"/"+action, body)
+	raw, err := c.act(ctx, platform, key, robotActionUpdate, req)
+	if err != nil {
+		return robotUpdateReply{}, err
+	}
+	var reply robotUpdateReply
+	if json.Unmarshal(raw, &reply) != nil {
+		return robotUpdateReply{}, &robotUncertainError{Cause: "试运行的回答无法解析"}
+	}
+	reply.Record = normalizeRobotDraftRecord(reply.Record)
+	return reply, nil
+}
+
+func (c *distributionRobotClient) actRecord(ctx context.Context, platform, key, action string, body any) (robotDraftRecord, error) {
+	raw, err := c.act(ctx, platform, key, action, body)
+	if err != nil {
+		return robotDraftRecord{}, err
+	}
+	record, err := parseRobotDraftRecord(raw)
 	if err != nil {
 		return robotDraftRecord{}, &robotUncertainError{Cause: err.Error()}
 	}
-	if status == http.StatusOK || status == http.StatusAccepted {
-		record, err := parseRobotDraftRecord(raw)
-		if err != nil {
-			return robotDraftRecord{}, &robotUncertainError{Cause: err.Error()}
-		}
-		return record, nil
+	return record, nil
+}
+
+// act 向这个键按一次按钮：200、202 回响应体，别的按分发服务说的 outcome 归类成错。
+func (c *distributionRobotClient) act(ctx context.Context, platform, key, action string, body any) ([]byte, error) {
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		return nil, &robotRejectedError{Message: "请求参数无法序列化"}
 	}
-	return robotDraftRecord{}, c.replyError(status, raw)
+	status, raw, err := c.do(ctx, http.MethodPost, "/v1/platforms/"+url.PathEscape(platform)+"/drafts/"+url.PathEscape(key)+"/"+action, encoded)
+	if err != nil {
+		return nil, &robotUncertainError{Cause: err.Error()}
+	}
+	if status != http.StatusOK && status != http.StatusAccepted {
+		return nil, c.replyError(status, raw)
+	}
+	return raw, nil
 }
 
 // replyError 分发服务的错误回答按它说的 outcome 归类，不按 HTTP 状态猜。
@@ -461,11 +517,19 @@ func normalizeRobotDraftRecord(record robotDraftRecord) robotDraftRecord {
 		record.State = &state
 	}
 	if record.Action != nil {
-		action := *record.Action
-		action.ID, action.Kind, action.Status = strings.TrimSpace(action.ID), strings.TrimSpace(action.Kind), strings.TrimSpace(action.Status)
+		action := normalizeRobotDraftAction(*record.Action)
 		record.Action = &action
 	}
+	for i := range record.Actions {
+		record.Actions[i] = normalizeRobotDraftAction(record.Actions[i])
+	}
 	return record
+}
+
+func normalizeRobotDraftAction(action robotDraftAction) robotDraftAction {
+	action.ID, action.Kind, action.Status = strings.TrimSpace(action.ID), strings.TrimSpace(action.Kind), strings.TrimSpace(action.Status)
+	action.Outcome = strings.TrimSpace(action.Outcome)
+	return action
 }
 
 // safeDistributionMessage 分发服务给的原因压成一行、最多 240 字，写进卡片与日志。

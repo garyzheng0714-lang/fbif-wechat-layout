@@ -549,12 +549,10 @@ func (p *publishPipeline) queueExternalDistribution(jobID int64, actor, expected
 		}
 		result := preflightResult{target: target, issues: issues, candidates: candidates, autoCover: autoCover}
 		if len(issues) == 0 {
-			result.captions = p.externalCaptionsFor(snapshot, platformForAccount(target), draft)
-			result.captionsChanged = !maps.Equal(result.captions, draft.Captions)
-			draft.Captions = result.captions
-			result.images = p.externalImagesFor(snapshot, platformForAccount(target), draft)
-			result.imagesChanged = !maps.Equal(result.images, draft.Images)
-			draft.Images = result.images
+			fitted := p.fitExternalDraft(snapshot, platformForAccount(target), draft)
+			result.captions, result.captionsChanged = fitted.Captions, !maps.Equal(fitted.Captions, draft.Captions)
+			result.images, result.imagesChanged = fitted.Images, !maps.Equal(fitted.Images, draft.Images)
+			draft = fitted
 		}
 		checked = append(checked, result)
 		if len(issues) > 0 {
@@ -674,6 +672,14 @@ func (p *publishPipeline) queueExternalDistribution(jobID int64, actor, expected
 		return updated, fmt.Errorf("%w：%s", errExternalLanesNotQueued, strings.Join(append(failures, fixNames...), "；"))
 	}
 	return updated, nil
+}
+
+// fitExternalDraft 交给分发服务之前按平台上限把这个号的改稿配好：超长图注缩好（publish_external_captions.go）、超限动图
+// 压小（publish_external_images.go），以前缩过、压过的照用。存草稿和在原文上更新（publish_external_update.go）都先过它。
+func (p *publishPipeline) fitExternalDraft(snapshot publishJob, profile distributionPlatform, draft publishExternalDraft) publishExternalDraft {
+	draft.Captions = p.externalCaptionsFor(snapshot, profile, draft)
+	draft.Images = p.externalImagesFor(snapshot, profile, draft)
+	return draft
 }
 
 func (p *publishPipeline) runExternalLane(jobID int64, accountID string) {
@@ -856,6 +862,13 @@ func (p *publishPipeline) recoverExternalDistribution(job publishJob) {
 		p.scheduleExternalDistributionCardUpdate(job.ID)
 	}
 
+	// 在原文上更新：排上了还没调分发服务的接着调；调过还没定的由 followRobotLanes 启动时第一轮就查。
+	for _, lane := range job.ExternalDistributionLanes {
+		if lane.Driver == externalDriverRobot && lane.Update.State == externalUpdateQueued {
+			p.spawnExternalWork(func() { p.runExternalUpdates(job.ID) })
+			break
+		}
+	}
 	for _, lane := range job.ExternalDistributionLanes {
 		lane := lane
 		if lane.Driver != externalDriverRobot {
