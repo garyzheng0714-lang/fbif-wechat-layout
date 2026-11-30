@@ -46,7 +46,7 @@ CLAUDE.md 每条只写一句现行边界；这里是完整做法，小节名与 
 
 19. **渠道物理隔离**：FoodTalks 渲染器、behavior、页脚、署名与公众号分离，双方渲染器禁互相 import；网站署名 `#888`、14px、斜体；改网站时 `templates/fbif.js` 字节不动。原文的字色不进 FoodTalks（2026-11-05 用户：「不需要保留颜色，可以保留加粗」）：公众号里彩色加粗的强调句只留加粗，斜体、跟正文不一样的字号照留（`foodtalks-site.js` `runEmphasisStyle`）。公众号排版也不带原文字色（2026-11-06 用户：「公众号排版这里的原文字体颜色也希望去掉，保留加粗」）：正文片段一律吃规则正文色，飞书灰色注释同样不带，列表符号的颜色照留（`fbif.js` `renderRuns`）。外发头条号、百家号也不带（同日用户：「头条号、百家号外发也去掉原文字色」）：外发正文块的片段只有文字和加粗（`distribution_blocks.go` `cleanDistributionRuns`）。
 
-公众号的每段字都套公众号编辑器认的两层（`<span leaf>` 里 `<span textstyle>`），写法只在 `templates/shared/wechat-text.js`，`fbif.js`、`foodtalks-series.js`、`mp-blocks.js`（底部区块）都从它拼：不套的字粘进后台先显示正常，编辑器过一阵重整就整篇变回 17 号黑字、加粗没了。2026-04 只修了 FBIF 模板，2026-11-30 FoodTalks食品资讯用的系列模板没跟上又出一次，所以改成一份写法、按注册表考所有公众号账号（`tests/wechat-text.test.mjs`），新加的号自动在内；网站渲染器不用这两层。
+公众号的每段字都套公众号编辑器认的两层（`<span leaf>` 里 `<span textstyle>`，样式和加粗只写在 textstyle 上、leaf 不带样式，和已发文章里编辑器自己存的一样），写法只在 `templates/shared/wechat-text.js`，`fbif.js`、`foodtalks-series.js`、`mp-blocks.js`（底部区块）、表格格子（`table-renderer.js` 把格子的字号颜色传给渲染器）都从它拼：不套的字粘进后台先显示正常，编辑器过一阵重整就整篇变回 17 号黑字、加粗没了。2026-04 只修了 FBIF 模板，2026-11-30 FoodTalks食品资讯用的系列模板没跟上又出一次，所以改成一份写法、按注册表考所有公众号账号（`tests/wechat-text.test.mjs`），新加的号自动在内；网站渲染器不用这两层。
 
 ## §26 发布安全与恢复
 

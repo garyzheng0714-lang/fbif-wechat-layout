@@ -96,14 +96,16 @@ export function mpBlockRenderers(assetLibrary, scope = 'global', opts = {}) {
     if (s['background-color']) parts.push(`background-color:${colorToRgb(s['background-color'])}`);
     return parts.join(';') + ';';
   };
-  // 每段字套公众号编辑器认的 leaf + textstyle（wechatText）；没样式的字只套 leaf，与原来裸字同样显示。
+  // 每段字套公众号编辑器认的 leaf + textstyle（wechatText）：原先被 span 包着的字照旧吃 mpSpan
+  // 默认字号颜色，原先的裸字只套 leaf。链接本身不写字号（textstyle 已写，em、% 写两层会叠乘）。
   const mpCh = {
-    text: (s, t, href) => {
+    text: (s, t, href, styled) => {
       if (href) {
         const style = mpSpan(s);
-        return wechatText(t, style, inner => `<a href="${esc(href)}" style="${style}">${inner}</a>`);
+        const linkStyle = style.replace(/font-size:[^;]*;/, '');
+        return wechatText(t, style, inner => `<a href="${esc(href)}" style="${linkStyle}">${inner}</a>`);
       }
-      return Object.keys(s).length ? wechatText(t, mpSpan(s)) : wechatLeaf(t);
+      return styled ? wechatText(t, mpSpan(s)) : wechatLeaf(t);
     },
     span: (s, inner) => `<span style="${mpSpan(s)}">${inner}</span>`,
     link: (href, s, inner) => `<a href="${esc(href)}" style="${mpSpan(s)}">${inner}</a>`,
@@ -143,7 +145,7 @@ export function mpBlockRenderers(assetLibrary, scope = 'global', opts = {}) {
       const title = String(f.title == null ? '' : f.title).trim();
       const parts = ['<section data-role="paragraph">'];
       if (title) {
-        parts.push(`<section style="margin:20px 8px 20px;padding:0;${centerCss(f.center)}">${wechatText(`<strong>${esc(title)}</strong>`, titleSpanStyle(f.title_color || '#544545', intOr(f.title_size, 17)))}</section>`);
+        parts.push(`<section style="margin:20px 8px 20px;padding:0;${centerCss(f.center)}">${wechatText(esc(title), titleSpanStyle(f.title_color || '#544545', intOr(f.title_size, 17)).replace('font-weight:normal;', 'font-weight:bold;'))}</section>`);
       }
       parts.push(CARDS_WRAPPER_OPEN + '</section>');
       parts.push('</section>');

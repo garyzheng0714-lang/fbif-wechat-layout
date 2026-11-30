@@ -26,7 +26,7 @@ const { groupImageSwipes, renderImageSwipe } = imageSwipeModule;
 const { renderTable: renderSharedTable } = tableModule;
 // 公众号编辑器认的字写法（leaf + textstyle 两层）：与 fbif 共用的中性模块，不套就会被编辑器事后清成默认 17 号。
 const wechatTextModule = await import('./shared/wechat-text.js' + assetQuery);
-const { wechatText } = wechatTextModule;
+const { wechatText, wechatCellText } = wechatTextModule;
 // 底部统一区块模型：中性编排器 + 系列专属渲染器（红线#19：系列(公众号)渲染器独立，
 // 不 import mp-blocks/site-blocks；只 import 中性的 block-render 编排层与 asset-library 解析）。
 const blockRenderModule = await import('../blocks/block-render.js' + assetQuery);
@@ -139,8 +139,8 @@ function moreArticlesTitle(f, sp) {
   if (!title) return '';
   const size = cfgNum(f, 'title_size', 17);
   const color = /^#[0-9a-fA-F]{6}$/.test(String(f.title_color || '')) ? f.title_color : sp.text;
-  const style = `color:${color};font-size:${size}px;font-family:${sp.font};line-height:${sp.lh};font-style:normal;font-weight:normal;`;
-  return `<section style="margin:20px 8px 20px;padding:0;${centerCss(f.center)}">${wechatText(`<strong>${esc(title)}</strong>`, style)}</section>`;
+  const style = `color:${color};font-size:${size}px;font-family:${sp.font};line-height:${sp.lh};font-style:normal;font-weight:bold;`;
+  return `<section style="margin:20px 8px 20px;padding:0;${centerCss(f.center)}">${wechatText(esc(title), style)}</section>`;
 }
 
 // 系列底部区块渲染器（type → HTML）。复用本模板的 imageSection，保持与正文同一字节口径
@@ -236,16 +236,17 @@ function runsToPlain(runs) {
 }
 
 // ── 表格（统一表格样式，内联；表头底色读 table_header_bg，系列默认 #02396b）──
+// 格子里的字套公众号编辑器认的写法，字号颜色加粗跟格子走（shared/wechat-text.js）。
 function tableRunRenderers() {
   return {
-    text(r) {
-      if (r.type === 'txt') { const t = esc(r.text); return r.bold ? '<strong>' + t + '</strong>' : t; }
+    text(r, cell) {
+      if (r.type === 'txt') return wechatCellText(esc(r.text), cell, { bold: r.bold });
       return '';
     },
-    link(r) {
+    link(r, cell) {
       if (r.type === 'link') {
         const h = r.href || '';
-        return HTTP_RE.test(h) ? `<a href="${escAttr(h)}">${esc(r.text)}</a>` : esc(r.text);
+        return HTTP_RE.test(h) ? wechatCellText(esc(r.text), cell, { hrefAttr: escAttr(h) }) : wechatCellText(esc(r.text), cell);
       }
       return '';
     },

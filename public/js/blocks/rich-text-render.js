@@ -35,6 +35,8 @@ function collectStyle(el) {
 
 // 渠道给了 ch.text 就按「每段字自己带齐样式」出（公众号要每段字套 leaf + textstyle，不能
 // span 套 span）：样式一路合并到字上，元素本身不再包一层；链接把 href 传给 ch.text 由它包进去。
+// styled 告诉渠道这段字原先有没有被 span 包着（在行内元素里、或段落自己带样式）：包着的照旧
+// 吃渠道默认字号颜色，裸字照旧裸着，显示和 span 套 span 时一样。
 // 没给 ch.text（网站）照旧 span 套 span，输出逐字不变。
 function linkHref(node) {
   const href = (node.getAttribute && node.getAttribute('href')) || '';
@@ -43,18 +45,19 @@ function linkHref(node) {
 }
 
 // renderInlineNode 递归把 inline 节点转渠道 HTML（合并嵌套样式：子继承父）。
-function renderInlineNode(node, ch, inherited, href = '') {
+function renderInlineNode(node, ch, inherited, href = '', styled = false) {
   if (node.nodeType === 3) { // 文本节点
-    if (ch.text) return node.textContent ? ch.text(inherited, esc(node.textContent), href) : '';
+    if (ch.text) return node.textContent ? ch.text(inherited, esc(node.textContent), href, styled) : '';
     return esc(node.textContent);
   }
   if (node.nodeType !== 1) return '';
   const tag = (node.tagName || '').toLowerCase();
-  if (tag === 'br') return '<br>';
+  // 带样式的空行（一行只有换行、设了字号）照旧撑出那么高。
+  if (tag === 'br') return ch.text && styled ? ch.text(inherited, '<br>', '', true) : '<br>';
   const merged = Object.assign({}, inherited, collectStyle(node));
   const childHref = ch.text && tag === 'a' ? linkHref(node) : href;
   let inner = '';
-  node.childNodes.forEach((c) => { inner += renderInlineNode(c, ch, merged, childHref); });
+  node.childNodes.forEach((c) => { inner += renderInlineNode(c, ch, merged, childHref, true); });
   if (ch.text) return inner;
   if (tag === 'a') return ch.link(linkHref(node), merged, inner);
   return ch.span(merged, inner);
@@ -63,7 +66,7 @@ function renderInlineNode(node, ch, inherited, href = '') {
 // richTextToInline 把中性富文本 html 转成渠道 inline-style HTML。
 //   parseDoc(html) → document（querySelectorAll/childNodes）
 //   ch: { span(styleObj, inner), link(href, styleObj, inner), pWrap(align, inner) }
-//       可选 text(styleObj, textHtml, href)：给了就每段字自己出（见 renderInlineNode 上的说明）
+//       可选 text(styleObj, textHtml, href, styled)：给了就每段字自己出（见 renderInlineNode 上的说明）
 export function richTextToInline(html, parseDoc, ch) {
   if (!html || !String(html).trim()) return '';
   // parseDoc 返回「内容容器」：生产 = DOMParser 的 body（浏览器自动补 html/body）；测试 = linkedom
@@ -82,7 +85,7 @@ export function richTextToInline(html, parseDoc, ch) {
   Array.from(root.childNodes).forEach((node) => {
     if (node.nodeType === 3) { // 顶层文本（非空白才成段）
       const t = node.textContent;
-      if (t && t.trim()) inlineBuf.push(ch.text ? ch.text({}, esc(t), '') : esc(t));
+      if (t && t.trim()) inlineBuf.push(ch.text ? ch.text({}, esc(t), '', false) : esc(t));
       return;
     }
     if (node.nodeType !== 1) return;
@@ -97,7 +100,8 @@ export function richTextToInline(html, parseDoc, ch) {
       let inner = '';
       if (ch.text) {
         // p 自身样式直接合并到每段字上（内层同名属性照样覆盖）。
-        node.childNodes.forEach((c) => { inner += renderInlineNode(c, ch, blockStyle); });
+        const styled = Object.keys(blockStyle).length > 0;
+        node.childNodes.forEach((c) => { inner += renderInlineNode(c, ch, blockStyle, '', styled); });
       } else {
         node.childNodes.forEach((c) => { inner += renderInlineNode(c, ch, {}); });
         // p 自身样式包裹整段（让纯文本也带上 color/font-size；内层 span 的同名属性自然覆盖）
@@ -117,7 +121,7 @@ export function richTextToInline(html, parseDoc, ch) {
         let inner = '';
         li.childNodes.forEach((c) => { inner += renderInlineNode(c, ch, {}); });
         const marker = ordered ? `${idx}. ` : '• ';
-        out.push(ch.pWrap('left', (ch.text ? ch.text({}, marker, '') : marker) + inner)); // ol 递增序号、ul 圆点
+        out.push(ch.pWrap('left', (ch.text ? ch.text({}, marker, '', false) : marker) + inner)); // ol 递增序号、ul 圆点
       });
       return;
     }

@@ -1,7 +1,9 @@
 // table-renderer.js — neutral inline table renderer shared by isolated templates.
 // It imports no account/channel renderer, so FBIF / FoodTalks / Series stay physically separated.
 
-export function renderTableCellRuns(runs, renderers = {}) {
+// cell 是这个格子的字该长什么样（{ fontSize, color, bold }，表头是表头色加粗），给公众号渲染器
+// 把格子里的字套成编辑器认的写法；网站渲染器不看它。
+export function renderTableCellRuns(runs, renderers = {}, cell = null) {
   const segs = [[]];
   for (const r of (runs || [])) {
     if (r.type === 'br') segs.push([]);
@@ -9,8 +11,8 @@ export function renderTableCellRuns(runs, renderers = {}) {
   }
   return segs.map(seg => seg.map(r => {
     if (r.type === 'img') return renderers.image ? renderers.image(r) : '';
-    if (r.type === 'txt') return renderers.text ? renderers.text(r) : '';
-    if (r.type === 'link') return renderers.link ? renderers.link(r) : '';
+    if (r.type === 'txt') return renderers.text ? renderers.text(r, cell) : '';
+    if (r.type === 'link') return renderers.link ? renderers.link(r, cell) : '';
     return '';
   }).join('')).join('<br>');
 }
@@ -43,7 +45,9 @@ export function renderTable(elem, opts = {}) {
   const bodyColor = opts.bodyColor || 'rgba(0, 0, 0, 0.9)';
   const vertical = opts.verticalAlignMiddle ? ' vertical-align: middle;' : '';
   const cellBase = `border: 1px solid ${borderColor}; padding: ${pad}px; font-size: ${fs}px; text-align: center; word-break: break-word;${vertical}`;
-  const cellHtml = cell => renderTableCellRuns(cell && cell.runs, opts.renderers);
+  const headText = { fontSize: fs, color: headerColor, bold: headerBold };
+  const bodyText = { fontSize: fs, color: bodyColor, bold: false };
+  const cellHtml = (cell, text = bodyText) => renderTableCellRuns(cell && cell.runs, opts.renderers, text);
   const isBanner = row => Array.isArray(row) && row.length >= 1 && (cellHtml(row[0]) || '').trim() &&
     row.slice(1).every(c => !(cellHtml(c) || '').trim());
   const headStyle = extraBorder => `padding: ${pad}px; font-size: ${fs}px; text-align: center; background-color: ${headerBg}; color: ${headerColor};` +
@@ -62,14 +66,14 @@ export function renderTable(elem, opts = {}) {
   const body = rows.map((row, ri) => {
     if (opts.bannerHeader && ri === 0 && colCount > 1 && isBanner(row)) {
       const bannerAttrs = survive ? ` align="center"${vAttr} bgcolor="${headerBg}"` : '';
-      return `<tr><td colspan="${colCount}"${bannerAttrs} style="${headStyle(headerBg)}">${headContent(cellHtml(row[0])) || '<br>'}</td></tr>`;
+      return `<tr><td colspan="${colCount}"${bannerAttrs} style="${headStyle(headerBg)}">${headContent(cellHtml(row[0], headText)) || '<br>'}</td></tr>`;
     }
     return '<tr>' + (row || []).map((cell, ci) => {
       const isHeader = !!(cell && cell.header);
       const style = isHeader
         ? cellBase + ` background-color: ${headerBg}; color: ${headerColor};${headerBold ? ' font-weight: bold;' : ''}`
         : cellBase + ` color: ${bodyColor};`;
-      const inner = isHeader ? headContent(cellHtml(cell)) : cellHtml(cell);
+      const inner = isHeader ? headContent(cellHtml(cell, headText)) : cellHtml(cell);
       return `<td${tdAttrs(ci, isHeader)} style="${style}">${inner || '<br>'}</td>`;
     }).join('') + '</tr>';
   }).join('');

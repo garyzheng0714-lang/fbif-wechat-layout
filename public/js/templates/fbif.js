@@ -35,7 +35,7 @@ const {
 
 // 公众号编辑器认的字写法（leaf + textstyle 两层），三个公众号渲染器共用一份（为什么见该模块）。
 const wechatTextModule = await import('./shared/wechat-text.js' + assetQuery);
-const { wechatLeaf } = wechatTextModule;
+const { wechatLeaf, wechatCellText } = wechatTextModule;
 // 本模板的样式走 class，复制时由 css-inline 内联，所以 leaf 挂 class 而不直接写 style。
 function leafWrap(inner) {
   return wechatLeaf(inner, ' class="wx-leaf"');
@@ -171,7 +171,7 @@ function renderRuns(runs, opts) {
     }
     if (r.type === 'link') {
       const h = (r.href || '');
-      if (!/^https?:\/\//i.test(h)) return leafWrap(esc(r.text));
+      if (!/^https?:\/\//i.test(h)) return leafWrap('<span textstyle="" class="' + textCls + '">' + esc(r.text) + '</span>');
       return leafWrap('<a class="wx-a" href="' + escAttr(h) + '">' + esc(r.text) + '</a>');
     }
     return '';
@@ -188,16 +188,19 @@ function ruleColor(key, fallback) {
   const v = getActiveRuleConfig()[key];
   return (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v.trim())) ? v.trim() : fallback;
 }
+// 格子里的字套公众号编辑器认的写法，字号颜色加粗跟格子走（shared/wechat-text.js）。
 function tableRunRenderers() {
   return {
-    text(r) {
-      if (r.type === 'txt') { const t = esc(r.text); return r.bold ? '<strong>' + t + '</strong>' : t; }
+    text(r, cell) {
+      if (r.type === 'txt') return wechatCellText(esc(r.text), cell, { bold: r.bold });
       return '';
     },
-    link(r) {
+    link(r, cell) {
       if (r.type === 'link') {
         const h = r.href || '';
-        return /^https?:\/\//i.test(h) ? '<a href="' + escAttr(h) + '">' + esc(r.text) + '</a>' : esc(r.text);
+        return /^https?:\/\//i.test(h)
+          ? wechatCellText(esc(r.text), cell, { hrefAttr: escAttr(h) })
+          : wechatCellText(esc(r.text), cell);
       }
       return '';
     },

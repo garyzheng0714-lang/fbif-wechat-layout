@@ -122,7 +122,7 @@ test('footer section titles keep symmetric image rhythm with block images', asyn
     { href: 'https://mp.weixin.qq.com/s/a', final_url: 'https://example.com/a.png' },
   ]);
 
-  assert.match(html, /margin:20px 8px 20px;padding:0;text-align:center;"><span[^>]*><strong>\/ 更多文章 \/<\/strong>/);
+  assert.match(html, /margin:20px 8px 20px;padding:0;text-align:center;"><span leaf=""><span textstyle="" style="[^"]*font-weight:bold;">\/ 更多文章 \/<\/span>/);
   assert.doesNotMatch(html, /1000个食品创新案例/, '旧 1000 案例标题不应进入最终页脚');
   assert.doesNotMatch(html, /promo-1000|免费领/, '旧 1000 案例图不应进入最终页脚');
   assert.doesNotMatch(html, /(?:<span\b[^>]*>\s*)?<br\s*\/?>\s*(?:<\/span>\s*)?<\/section>\s*$/i);

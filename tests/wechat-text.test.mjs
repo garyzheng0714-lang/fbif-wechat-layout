@@ -34,24 +34,47 @@ const INPUTS = {
     kind: 'blocks', title: fetched.title, source: ARTICLE_URL, source_name: fetched.source_name || '', byline: fetched.byline || '',
     blocks: fetched.blocks, fetch_meta: { title: fetched.title, source: ARTICLE_URL, source_name: fetched.source_name || '' },
   }),
+  // 表格：表头、普通字、加粗、链接、不是网址的链接、空格子
+  table: async () => ({
+    kind: 'blocks', title: '表格', source: '', source_name: '', byline: '', blocks: [
+      { k: 'txt', runs: [{ type: 'txt', text: '表前一段。' }] },
+      { k: 'table', rows: [
+        [{ header: true, runs: [{ type: 'txt', text: '品牌' }] }, { header: true, runs: [{ type: 'txt', text: '说明' }] }],
+        [{ runs: [{ type: 'txt', text: '雀巢' }] }, { runs: [{ type: 'txt', text: '加粗', bold: true }, { type: 'link', text: '官网', href: 'https://example.com/' }, { type: 'link', text: '内部', href: '#x' }] }],
+        [{ runs: [] }, { runs: [{ type: 'txt', text: '表尾' }] }],
+      ] },
+      { k: 'txt', runs: [{ type: 'txt', text: '表后一段。' }] },
+    ],
+  }),
 };
 
-// 成品里没套 leaf + textstyle 的字（表格单元格除外：表格由共享表格渲染器出，另有存活契约）。
-function textsOutsideLeaf(html) {
+const styleOf = el => (el && el.getAttribute('style') || '').trim();
+
+// 逐段字核对写法，只放过公众号编辑器自己存得下来的三种（已发文章里都见过）：
+//   1. leaf → [a] → textstyle(带样式) → 字：常规写法，字号颜色加粗都在 textstyle 上
+//   2. leaf → a(带样式) → 字：公众号已发文章里的链接也有这种，样式留得住
+//   3. leaf(不带样式) → 字：没有自己样式的字，跟着段落走
+// 其余（字没进 leaf、样式只挂在 leaf 上、一个标签兼当两层、textstyle 里再套带样式的标签）都算漏。
+function checkWechatText(html) {
   const { document } = parseHTML('<!doctype html><html><body>' + html + '</body></html>');
   const walker = document.createTreeWalker(document.body, 4);
   const bad = [];
+  let count = 0;
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
     const text = n.textContent.replace(/[\s ]/g, '');
     if (!text) continue;
+    count++;
     const el = n.parentElement;
-    if (el.closest('table')) continue;
     const leaf = el.closest('[leaf]');
-    const styled = el.closest('[textstyle]');
-    // 带样式的字必须落在 textstyle 里、textstyle 又在 leaf 里；只套 leaf 的是没样式的裸字（与编辑器自己一样）。
-    if (!leaf || (styled && !leaf.contains(styled)) || (!styled && el !== leaf && !el.closest('a'))) bad.push(text.slice(0, 24));
+    const ts = el.closest('[textstyle]');
+    const ok = !!leaf && (
+      (ts && ts !== leaf && leaf.contains(ts) && el === ts && !!styleOf(ts)) ||
+      (!ts && el.tagName === 'A' && el.parentElement === leaf && !!styleOf(el)) ||
+      (!ts && el === leaf && !styleOf(leaf))
+    );
+    if (!ok) bad.push(text.slice(0, 24));
   }
-  return bad;
+  return { bad, count };
 }
 
 const mpAccounts = getRulePacksByChannel('mp').map(pack => pack.id);
@@ -64,22 +87,44 @@ for (const account of mpAccounts) {
   for (const [id, carrier] of Object.entries(INPUTS)) {
     test(`公众号每段字都套 leaf + textstyle：${account} × ${id}`, async () => {
       const out = await engine.layout({ account, title: '', repost: null, input: await carrier() });
-      const bad = textsOutsideLeaf(out.html);
+      const { bad, count } = checkWechatText(out.html);
+      assert.ok(count > 0, `${account} × ${id} 成品里没有字`);
       assert.deepEqual(bad, [], `${account} × ${id} 有 ${bad.length} 段字没套公众号编辑器认的两层，粘进后台会被清成默认 17 号`);
+      if (id === 'table') {
+        assert.match(out.html, /<td[^>]*>(<strong>)?<span leaf=""><span textstyle="" style="font-size: \d+px; color: [^;]+; font-weight: bold;">品牌</, '表头白字加粗写在字上');
+        assert.match(out.html, /<span leaf=""><a href="https:\/\/example\.com\/"><span textstyle="" style="font-size: \d+px;">官网</, '表格里的链接在 leaf 里、保持链接色');
+      }
     });
   }
 }
 
 test('底部富文本、多行文字、更多文章标题也套 leaf + textstyle，链接在 leaf 里', () => {
-  const { document } = parseHTML('<!doctype html><html><body></body></html>');
   const renderers = mpBlockRenderers({}, 'global', {
     parseDoc: html => parseHTML('<!doctype html><html><body>' + html + '</body></html>').document.body,
   });
-  const rich = renderers.text({ html: '<p style="color: #888888;">提示：<strong>加粗</strong> <a href="https://www.foodtalks.cn/">链接</a></p>裸字<ul><li>一条</li></ul>' });
+  const rich = renderers.text({ html: '<p style="color: #888888;">提示：<strong>加粗</strong> <a href="https://www.foodtalks.cn/">链接</a></p>裸字<ul><li>一条</li></ul><p><span>默认</span></p><p><span style="font-size: 150%;">放大</span></p><p style="font-size: 32px;"><br></p>' });
   const plain = renderers.text({ content: '第一行\n第二行', bold: true });
   const more = renderers.more_articles({ title: '更多文章' });
-  for (const html of [rich, plain, more]) assert.deepEqual(textsOutsideLeaf(html), [], html);
-  assert.match(rich, /<span leaf="" style="[^"]*"><a href="https:\/\/www\.foodtalks\.cn\/"[^>]*><span textstyle=""[^>]*>链接<\/span><\/a><\/span>/);
+  for (const html of [rich, plain, more]) {
+    const { bad, count } = checkWechatText(html);
+    assert.ok(count > 0, html);
+    assert.deepEqual(bad, [], html);
+  }
+  assert.match(rich, /<span leaf=""><a href="https:\/\/www\.foodtalks\.cn\/" style="(?![^"]*font-size)[^"]*"><span textstyle=""[^>]*>链接<\/span><\/a><\/span>/, '链接在 leaf 里，链接本身不写字号');
   assert.match(rich, /<span textstyle="" style="[^"]*color:rgb\(136, 136, 136\)[^"]*font-weight:bold;[^"]*">加粗<\/span>/, '段落颜色合并到每段字上');
-  void document;
+  assert.match(rich, /<span textstyle="" style="[^"]*font-size:15px;[^"]*">默认<\/span>/, '原先被 span 包着的字照旧吃默认 15 号');
+  assert.equal((rich.match(/150%/g) || []).length, 1, '相对字号只写一层，不叠乘');
+  assert.match(rich, /<span textstyle="" style="[^"]*font-size:32px;[^"]*"><br><\/span>/, '带字号的空行照旧撑高');
+  assert.match(more, /<span leaf=""><span textstyle="" style="[^"]*font-weight:bold;">更多文章<\/span><\/span>/, '栏目标题加粗写在字上');
+});
+
+test('判定不放过漏网的写法', () => {
+  for (const html of [
+    '<p>裸字</p>',
+    '<p><span leaf="" style="font-size: 28px;">只有外层带样式</span></p>',
+    '<p><span leaf="" textstyle="" style="font-size: 15px;">一个标签兼当两层</span></p>',
+    '<p><span leaf=""><span textstyle="" style="font-size: 15px;"><strong>里面再套</strong></span></span></p>',
+    '<table><tr><td style="font-size: 15px;">格子裸字</td></tr></table>',
+  ]) assert.equal(checkWechatText(html).bad.length, 1, html);
+  assert.equal(checkWechatText('').count, 0);
 });
