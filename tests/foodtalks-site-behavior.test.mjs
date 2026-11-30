@@ -1023,4 +1023,40 @@ test('转载署名：切掉的「更多文章」里下期的竖线作者不署�
   const elems = [p('只有一段正文。'), p('/ 更多文章 /'), p('下期预告'), p('作者｜下期作者')];
   const out = applyFoodTalksBehavior(elems, DEFAULT_CONFIG, { isRepost: true, sourceName: '某刊' });
   assert.equal(out[0].text, '本文为某刊原创，转载请联系出处。');
+  for (const line of ['作者：下期作者', '作者 ：下期作者']) {
+    const colon = applyFoodTalksBehavior([p('只有一段正文。'), p('/ 更多文章 /'), p('下期预告'), p(line)], DEFAULT_CONFIG, { isRepost: true, sourceName: '某刊' });
+    assert.equal(colon[0].text, '本文为某刊原创，转载请联系出处。', line);
+  }
+});
+
+// Codex 复审 755048d 的反例。
+test('转载署名：「文｜范婷婷」「作者/甲」也是作者，紧跟的编辑一起并进开头', () => {
+  const body = Array.from({ length: 8 }, (_, n) => p(`正文第 ${n + 1} 段。`));
+  let out = applyFoodTalksBehavior([p('文｜范婷婷'), p('编辑｜王宁'), ...body], DEFAULT_CONFIG, { isRepost: true, sourceName: '天下网商' });
+  assert.equal(out[0].text, '本文为天下网商原创，作者：范婷婷，编辑：王宁，转载请联系出处。');
+  assert.doesNotMatch(out.slice(1).map(textOf).join('\n'), /范婷婷|王宁/);
+  out = applyFoodTalksBehavior([p('作者/甲'), ...body], DEFAULT_CONFIG, { isRepost: true, sourceName: '某刊' });
+  assert.equal(out[0].text, '本文为某刊原创，作者：甲，转载请联系出处。');
+});
+
+test('转载署名：署名串被图隔开就不算连着，书的竖线作者不署成文章作者', () => {
+  const elems = [
+    p('第一段正文。'), p('第二段正文。'), p('第三段正文。'), p('第四段正文。'), p('来源：某读书报告'),
+    img('https://mmbiz.qpic.cn/book.jpg'), cap('书封'), p('作者｜张三'),
+    ...Array.from({ length: 8 }, (_, n) => p(`书评正文第 ${n + 1} 段。`)),
+    p('作者：李四'),
+  ];
+  const out = applyFoodTalksBehavior(elems, DEFAULT_CONFIG, { isRepost: true, sourceName: '某书评号' });
+  assert.equal(out[0].text, '本文为某书评号原创，作者：李四，转载请联系出处。');
+});
+
+test('转载署名：同一角色两个人名字开头一样也都留着；作者后面四行工作人员都并进来', () => {
+  let out = applyFoodTalksBehavior([p('作者｜甲，编辑:张晓明'), p('编辑｜张晓'), p('正文第一段。'), p('正文第二段。')], DEFAULT_CONFIG, { isRepost: true, sourceName: '某刊' });
+  assert.equal(out[0].text, '本文为某刊原创，作者：甲，编辑:张晓明，编辑：张晓，转载请联系出处。');
+  out = applyFoodTalksBehavior([
+    img('https://mmbiz.qpic.cn/a.jpg'), cap('图1'), img('https://mmbiz.qpic.cn/b.jpg'), cap('图2'),
+    p('作者｜甲'), p('编辑｜乙'), p('编译｜丙'), p('审校｜丁'), p('采访｜戊'),
+    ...Array.from({ length: 8 }, (_, n) => p(`正文第 ${n + 1} 段。`)),
+  ], DEFAULT_CONFIG, { isRepost: true, sourceName: '某刊' });
+  assert.equal(out[0].text, '本文为某刊原创，作者：甲，编辑：乙，编译：丙，审校：丁，采访：戊，转载请联系出处。');
 });

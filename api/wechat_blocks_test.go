@@ -2205,6 +2205,24 @@ func TestHeadImageCreditGroupMovesTogether(t *testing.T) {
 		t.Fatalf("题图和头图原有图注一起算字数，合起来超了上限就不挂，got %+v; kinds=%v", b, findKinds(blocks))
 	}
 
+	// 开头署名多：导语、出品、策划、作者、编辑之后第六行才写题图，照样挂回头图（署名行不算正文段数）。
+	_, blocks, _ = extractArticleBlocks(jsContentWrap(head + lead + grey("出品｜某商业组") + grey("策划｜丙") +
+		grey("作者｜甲") + grey("编辑｜乙") + grey("题图｜摄影甲") + body))
+	capsAfterHead(t, blocks, "题图｜摄影甲")
+
+	// 原文写明两行都是头图的说明，说明在前、摄影署名在后，隔着导语：两行照原来的先后一起挪。
+	_, blocks, _ = extractArticleBlocks(jsContentWrap(explicit + lead +
+		`<section id="head-cap">` + grey("产品新旧包装对比") + grey("题图｜摄影甲") + `</section>` + body))
+	capsAfterHead(t, blocks, "产品新旧包装对比", "题图｜摄影甲")
+
+	// 题图后面以「图片来源」开头的正文句（没有冒号竖线）不跟着挪。
+	_, blocks, _ = extractArticleBlocks(jsContentWrap(head + lead + grey("作者：甲") + grey("题图｜摄影甲") +
+		`<p>图片来源是否合法，直接影响品牌能否使用这些素材，这也是今天要聊的话题。</p>` + body))
+	capsAfterHead(t, blocks, "题图｜摄影甲")
+	if b := findBlockByText(blocks, "图片来源是否合法"); b == nil || b.K != "txt" {
+		t.Fatalf("以「图片来源」开头的正文句不是图注，got %+v; kinds=%v", b, findKinds(blocks))
+	}
+
 	paras := ""
 	for _, n := range []string{"一", "二", "三", "四", "五"} {
 		paras += `<p>第` + n + `段正文，讲包装改版前后的销量和渠道反馈，以及消费者调研的结论。</p>`

@@ -1357,7 +1357,8 @@ const headImageCreditReason = "head-image-credit"
 
 // 「题图｜视觉中国」说的是文章第一张图（题图、头图），原文常把它和作者、编辑排在开头那组署名里，
 // 不挨着图（#418 图、出品、作者、编辑、题图；#427 图、导语、作者、编辑、题图）。认成第一张图的图片来源
-// （红线 16），排的时候挪到那张图下面（placeHeadImageCredit），紧跟着的「图片来源：X」一起挪。
+// （红线 16），排的时候挪到那张图下面（placeHeadImageCredit），原文写明同属这张图的前后几行、紧跟着的
+// 「图片来源：X」一起挪。
 // 只认：第一个媒体是图片且在它前面、中间没有第二个媒体；原文写明它是这张图的说明，或它在开头署名组里
 // （inHeadCreditGroup）。正文里的「封面图：…」小标题不算，前面没图的（说的是只当封面那张）照旧不动。
 // 和这张图原有的图注算一组，字数照普通图注的上限（先绑再限）。
@@ -1390,13 +1391,21 @@ func bindHeadImageCredit(observed []ObservedBlock, bindings map[int]CaptionBindi
 			}
 			bound.Reason = headImageCreditReason
 			bindings[i] = bound
+			for j := previousMeaningfulIndex(observed, i); j > first && observed[j].RawKind == "text"; j = previousMeaningfulIndex(observed, j) {
+				prev, ok := bindings[j]
+				if !ok || prev.MediaID != media.MediaID {
+					break
+				}
+				prev.Reason = headImageCreditReason
+				bindings[j] = prev
+			}
 			for j := nextMeaningfulIndex(observed, i); j >= 0 && observed[j].RawKind == "text"; j = nextMeaningfulIndex(observed, j) {
 				next, ok := bindings[j]
 				if ok && next.MediaID != media.MediaID {
 					break
 				}
 				if !ok {
-					if !observed[j].ImageSourceLine {
+					if !imageSourceCreditRE.MatchString(strings.TrimLeft(strings.TrimSpace(observed[j].Text), "（([【 ")) {
 						break
 					}
 					next = CaptionBinding{TextIndex: j, MediaID: media.MediaID, ScopeID: bound.ScopeID, Proof: CaptionProofLegacyAssociation}
@@ -1474,14 +1483,23 @@ func isHeadImageCreditLine(text string) bool {
 // （public/js/rule-behavior-foodtalks.js HEAD_CREDIT_SCAN）。
 const headCreditScanBlocks = 5
 
-var headCreditLineRE = regexp.MustCompile(tailCreditRegexDefault)
+var (
+	headCreditLineRE = regexp.MustCompile(tailCreditRegexDefault)
+	// 题图行后面一起挪的图片来源要带冒号竖线（「图片来源：品牌档案馆」），「图片来源是否合法…」这类正文不算。
+	imageSourceCreditRE = regexp.MustCompile(`^(?:图片来源|图源)\s*[：:｜|/]`)
+)
 
-// inHeadCreditGroup 题图行在开头署名那组里：在前 5 段文字以内，紧跟第一张图（或它的图注），
+func isHeadCreditLine(text string) bool {
+	return headCreditLineRE.MatchString(strings.TrimLeft(strings.TrimSpace(text), "（([【 "))
+}
+
+// inHeadCreditGroup 题图行在开头署名那组里：前面的正文（署名行、图注不算）不到 5 段，紧跟第一张图（或它的图注），
 // 或前后挨着一行署名（作者、编辑、责编、出品…，冒号竖线都认）。
 func inHeadCreditGroup(observed []ObservedBlock, bindings map[int]CaptionBinding, i, first int) bool {
 	texts := 0
 	for j := 0; j < i; j++ {
-		if _, isCap := bindings[j]; !isCap && observed[j].RawKind == "text" && strings.TrimSpace(observed[j].Text) != "" {
+		if _, isCap := bindings[j]; !isCap && observed[j].RawKind == "text" && strings.TrimSpace(observed[j].Text) != "" &&
+			!isHeadCreditLine(observed[j].Text) {
 			texts++
 		}
 	}
@@ -1493,7 +1511,7 @@ func inHeadCreditGroup(observed []ObservedBlock, bindings map[int]CaptionBinding
 		return true
 	}
 	for _, j := range []int{prev, nextMeaningfulIndex(observed, i)} {
-		if j >= 0 && observed[j].RawKind == "text" && headCreditLineRE.MatchString(strings.TrimLeft(strings.TrimSpace(observed[j].Text), "（([【 ")) {
+		if j >= 0 && observed[j].RawKind == "text" && isHeadCreditLine(observed[j].Text) {
 			return true
 		}
 	}

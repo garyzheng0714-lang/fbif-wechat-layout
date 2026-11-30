@@ -308,7 +308,7 @@ export function extractRepostSource(elems, behavior = {}) {
   for (const e of elems) {
     if (!e || e.k !== 'p') continue;
     const text = runsToText(e.runs).trim();
-    const m = text.match(sourceRe);
+    const m = text.match(sourceRe) || barToColon(text).match(sourceRe); // 「来源｜X」同「来源：X」（红线 17）
     if (!m) continue;
     const name = m[1].replace(/[（(]\s*ID[：:].*$/i, '').trim();
     // 「来源：英敏特报告《跨界饮料 – 中国》」是数据出处，不是转载来源机构。
@@ -386,7 +386,7 @@ export function buildAuthorLineFromSource(elems, behavior = {}, fallbackSource =
   let source = '';
   for (const e of elems) {
     if (!e || e.k !== 'p') continue;
-    const m = cleanLineText(e).match(sourceRe);
+    const m = cleanLineText(e).match(sourceRe) || barToColon(cleanLineText(e)).match(sourceRe);
     if (m) {
       source = m[1].replace(/[（(]\s*ID[：:].*$/i, '').trim();
       break;
@@ -397,7 +397,8 @@ export function buildAuthorLineFromSource(elems, behavior = {}, fallbackSource =
 }
 
 // 开头署名：有来源写「本文为{来源}原创，{作者：Y，编审：Z}，转载请联系出处。」，没有来源只写作者整行。
-// bar 是 headBarAuthor 认出的开头竖线署名；没有就照旧找全文第一行冒号「作者：X」（原样保留其后「编审/编辑：…」）。
+// bar 是 headBarAuthor 认出的开头竖线署名；没有就照旧找第一行冒号「作者：X」（原样保留其后「编审/编辑：…」）。
+// elems 用切过尾的正文（「更多文章」里下期的作者不算）。
 function openingAuthorLine(elems, source, behavior = {}, bar = null) {
   let authorSeg = bar ? bar.seg : '';
   for (let i = 0; !bar && i < elems.length; i++) {
@@ -417,10 +418,11 @@ function openingAuthorLine(elems, source, behavior = {}, bar = null) {
 const COLON_AUTHOR_RE = /^作者\s*([：:])\s*/;
 // 开头署名组：前 5 段文字（图、图注不算），加上从那里起连着的署名行（#418 出品、作者、编辑排在头图后面）。
 const HEAD_CREDIT_SCAN = 5;
-const HEAD_AUTHOR_BAR_RE = /^作者\s*[｜|]/;
+// 竖线、斜线写的作者（红线 17：作者、撰文、撰稿、文都算作者，「文｜范婷婷」「作者/甲」）。
+const HEAD_AUTHOR_BAR_RE = /^(?:作者|撰文|撰稿|文)\s*[｜|/／]\s*/;
 
-// 开头署名组里竖线写的作者（「作者｜李佳琪」「作者 | koko」，#418/#427），写成「作者：X」，紧跟的编辑、翻译…行
-// 照细则 §40 一起并进来，夹在中间的「来源：X」跳过。返回 { seg, used }，used 是并进去的那几行，阶段 4.5 连同它们
+// 开头署名组里竖线写的作者（「作者｜李佳琪」「作者 | koko」「文｜范婷婷」，#418/#427），写成「作者：X」，紧跟的
+// 编辑、翻译…行照细则 §40 一起并进来，夹在中间的「来源：X」跳过；连着的署名行被图隔开就不算连着。返回 { seg, used }，used 是并进去的那几行，阶段 4.5 连同它们
 // 所在的那串署名行一起删。只看开头署名组（正文中段书评的「作者 | 张三」不算）；开头先出现冒号作者时让给冒号那条路。
 // arr 用切过尾的正文（「更多文章」里下期的作者不算）。
 function headBarAuthor(arr, isCredit) {
@@ -428,7 +430,11 @@ function headBarAuthor(arr, isCredit) {
   let prevCredit = false;
   for (let i = 0; i < arr.length; i++) {
     const e = arr[i];
-    if (!e || (e.k !== 'p' && e.k !== 'h') || isEmptyP(e)) continue;
+    if (!e || isEmptyP(e)) continue;
+    if (e.k !== 'p' && e.k !== 'h') {
+      prevCredit = false;
+      continue;
+    }
     const credit = e.k === 'p' && isCredit(e);
     if (++seen > HEAD_CREDIT_SCAN && !(credit && prevCredit)) return null;
     prevCredit = credit;
@@ -436,9 +442,9 @@ function headBarAuthor(arr, isCredit) {
     const text = cleanLineText(e);
     if (COLON_AUTHOR_RE.test(text)) return null;
     if (!HEAD_AUTHOR_BAR_RE.test(text)) continue;
-    let seg = barToColon(text).replace(/[。\s]*$/, '');
+    let seg = '作者：' + text.replace(HEAD_AUTHOR_BAR_RE, '').replace(/[。\s]*$/, '');
     const used = [e];
-    for (let j = i + 1, n = 0; j < arr.length && n < 3; j++) {
+    for (let j = i + 1; j < arr.length; j++) {
       const next = arr[j];
       if (isEmptyP(next)) continue;
       if (!next || next.k !== 'p') break;
@@ -448,7 +454,6 @@ function headBarAuthor(arr, isCredit) {
       if (!CREDIT_LINE_RE.test(item)) break;
       if (!hasCredit(seg, item)) seg += '，' + item;
       used.push(next);
-      n++;
     }
     return { seg, used };
   }
@@ -460,10 +465,12 @@ function barToColon(text) {
   return String(text || '').replace(/^([^\s：:｜|]{1,6})\s*[｜|]\s*/, '$1：');
 }
 
-// 署名里已经有这一项：冒号、竖线、空格不算（「编辑:乙」和「编辑｜乙」是同一项，不并两遍）。
+// 署名里已经有这一项：逐项比，冒号、竖线、空格、句末标点不算（「编辑:乙」和「编辑｜乙」是同一项，不并两遍；
+// 「编辑：张晓」和「编辑：张晓明」是两项）。
 function hasCredit(text, credit) {
-  const key = v => String(v || '').replace(/[\s：:｜|]/g, '');
-  return key(text).includes(key(credit));
+  const key = v => String(v || '').replace(/[\s：:｜|。.]/g, '');
+  const want = key(credit);
+  return String(text || '').split(/[，,]/).some(item => key(item) === want);
 }
 
 function cleanLineText(e) {
@@ -623,7 +630,7 @@ export function applyFoodTalksBehavior(elems, config = {}, opts = {}) {
       }
     } else {
       const bar = headBarAuthor(out, isCreditLine);
-      const synthesized = openingAuthorLine(elems, headSource, behavior, bar);
+      const synthesized = openingAuthorLine(out, headSource, behavior, bar);
       if (synthesized) {
         if (bar) bar.used.forEach(e => consumed.add(e));
         out.unshift({ k: 'author', text: synthesized });

@@ -248,7 +248,7 @@ func TestCardRetryRebuildsDraftWhoseCaptionsPlatformBlocks(t *testing.T) {
 
 // 并进头图图注的「题图｜视觉中国」也是来源：缩写和截短时原样保留。
 func TestExternalCaptionKeepsHeadImageCredit(t *testing.T) {
-	desc, source := splitCaptionSource("美宜佳在上海浦东新开的小咖餐饮门店；题图｜视觉中国")
+	desc, source := splitCaptionSource("美宜佳在上海浦东新开的小咖餐饮门店；题图｜视觉中国", testPlatform(t, "toutiao").captionFits)
 	if desc != "美宜佳在上海浦东新开的小咖餐饮门店" || source != "题图｜视觉中国" {
 		t.Fatalf("题图来源要拆出来原样保留，got desc=%q source=%q", desc, source)
 	}
@@ -256,11 +256,17 @@ func TestExternalCaptionKeepsHeadImageCredit(t *testing.T) {
 
 // Codex 复审 d4b814f：几条来源都留着；光来源就放得下时整条来源留着，不从说明开头硬截。
 func TestExternalCaptionKeepsEverySource(t *testing.T) {
-	desc, source := splitCaptionSource("长说明，讲两代包装的变化；图片来源：品牌档案馆；题图｜摄影甲")
+	toutiao := testPlatform(t, "toutiao")
+	desc, source := splitCaptionSource("长说明，讲两代包装的变化；图片来源：品牌档案馆；题图｜摄影甲", toutiao.captionFits)
 	if desc != "长说明，讲两代包装的变化" || source != "图片来源：品牌档案馆；题图｜摄影甲" {
 		t.Fatalf("图片来源和题图来源都算来源，got desc=%q source=%q", desc, source)
 	}
-	toutiao := testPlatform(t, "toutiao")
+	// 「题图：」开头的其实是一大段说明，从它起算放不下：改从最后一处来源起，真正的出处留着。
+	longDesc := "题图：" + strings.Repeat("新旧两代包装并排摆在货架上，", 4)
+	desc, source = splitCaptionSource(longDesc+"；图片来源：品牌档案馆", toutiao.captionFits)
+	if desc != strings.TrimRight(longDesc, "；") || source != "图片来源：品牌档案馆" {
+		t.Fatalf("说明太长时从最后一处来源拆，got desc=%q source=%q", desc, source)
+	}
 	src := "图片来源：" + strings.Repeat("摄", toutiao.CaptionMax-len([]rune("图片来源：")))
 	if !toutiao.captionFits(src) {
 		t.Fatalf("样例来源应正好放得下：%d 字", toutiao.captionLength(src))

@@ -1125,7 +1125,8 @@ test('重复出现的账号名装饰行不升 h2（2026-08-17 天下网商案例
   assert.match(html, /<h2[^>]*>一、带序号的重复标题<\/h2>/, '带序号标题即使重复也不删（不误删真标题）');
 });
 
-test('转载稿头部声明行（来源｜竖线分隔）降级为灰色小字（真实文章「文｜范婷婷」形态）', () => {
+// 2026-11-30 起竖线写的来源、作者也认（红线 17），归一成开头一行署名（细则 §40），不再各留一行灰字。
+test('转载稿头部声明行（来源｜、文｜竖线分隔）归一成开头署名（真实文章「文｜范婷婷」形态）', () => {
   const txt = (text, bold = false) => ({ k: 'txt', runs: [{ type: 'txt', text, bold }] });
   const result = template.processBlocks({
     title: '头部声明样例',
@@ -1141,9 +1142,8 @@ test('转载稿头部声明行（来源｜竖线分隔）降级为灰色小字�
     ],
   }, { config: { muted_color: '#888888' }, isRepost: true });
   const html = result.lines.join('\n');
-  assert.match(html, /<em><span style="font-size: 14px; color: #888888;">来源｜天下网商（ID：txws2013）/, '头部来源行应为灰色小字');
-  assert.match(html, /<em><span style="font-size: 14px; color: #888888;">文｜范婷婷/, '头部作者行（竖线分隔）应为灰色小字');
-  assert.doesNotMatch(html, /<strong>来源｜天下网商/, '头部来源行不得保留黑色加粗');
+  assert.match(html, /^<p[^>]*><em><span style="font-size: 14px; color: #888888;">本文为天下网商原创，作者：范婷婷，转载请联系出处。/, '开头一行灰字署名');
+  assert.doesNotMatch(html, /来源｜天下网商|文｜范婷婷/, '原来的两行并进开头署名，不再单独留着');
 });
 
 test('行首阿拉伯序号保留半角点，句中/年份仍转换（2026-09-29 小罐茶网站稿 `1。 金骏眉` 回归）', () => {

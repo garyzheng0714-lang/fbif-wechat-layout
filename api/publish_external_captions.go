@@ -68,7 +68,7 @@ func (p *publishPipeline) externalCaptionsFor(job publishJob, profile distributi
 
 // shortenExternalCaption 把一条超长图注缩到平台上限以内；by 是「AI 缩写」或「在标点处截」。
 func (p *publishPipeline) shortenExternalCaption(ctx context.Context, jobID int64, profile distributionPlatform, caption string) (string, string) {
-	desc, source := splitCaptionSource(caption)
+	desc, source := splitCaptionSource(caption, profile.captionFits)
 	// 「；」也算字：说明能占的字数按连上之后整条数，这里先按留一个字给它算。
 	budget := profile.CaptionMax - profile.captionLength(source) - 1
 	var err error
@@ -123,14 +123,17 @@ func (p *publishPipeline) askCaptionAI(ctx context.Context, desc string, max int
 	return text, nil
 }
 
-// splitCaptionSource 把并好的图注拆成说明和来源（第一处「图片来源：」「题图｜」起到结尾，几条来源都留着）；
-// 没写来源的 source 是空的。
-func splitCaptionSource(caption string) (desc, source string) {
-	loc := captionSourcePattern.FindStringIndex(caption)
-	if loc == nil {
+// splitCaptionSource 把并好的图注拆成说明和来源：第一处「图片来源：」「题图｜」起到结尾，几条来源都留着；
+// 这样拆出的来源本身就放不下（「题图：」开头的其实是一大段说明），改从最后一处起算。没写来源的 source 是空的。
+func splitCaptionSource(caption string, fits func(string) bool) (desc, source string) {
+	locs := captionSourcePattern.FindAllStringIndex(caption, -1)
+	if len(locs) == 0 {
 		return strings.TrimSpace(caption), ""
 	}
-	at := loc[0]
+	at := locs[0][0]
+	if !fits(strings.TrimSpace(caption[at:])) {
+		at = locs[len(locs)-1][0]
+	}
 	return strings.TrimRight(strings.TrimSpace(caption[:at]), "；; "), strings.TrimSpace(caption[at:])
 }
 
