@@ -467,7 +467,7 @@ func defaultFoodTalksSiteRuleBehavior() map[string]any {
 			"footer_note_regex":  map[string]any{"type": "string", "default": `^(?:本文(?:未标注来源|作者\s*[：:]|图片来源)|图片均来自|[*＊]\s*注[：:])`},
 			// 尾部裸署名行（「来源：xxx」「作者：xxx，编辑：yyy」）：开头已有署名则删除，否则 14px 灰斜体
 			//（2026-08-17 运营反馈：此前掉进正文段呈黑色粗体）。仅文章尾部区域触发。
-			"tail_credit_regex":   map[string]any{"type": "string", "default": `^(?:来源|出处|作者|编辑|编审|责编|主编|总编辑|新媒体编辑|中文编辑|英文来源|美编|视觉|新视觉|创意|出品|策划|监制|撰文|撰稿|排版|设计|校对|审校|审核|选题|翻译|编译|采访|文)(?:\s*[/／、]\s*(?:来源|出处|作者|编辑|编审|责编|主编|总编辑|新媒体编辑|中文编辑|英文来源|美编|视觉|新视觉|创意|出品|策划|监制|撰文|撰稿|排版|设计|校对|审校|审核|选题|翻译|编译|采访|文))?\s*[：:｜|]\s*\S`},
+			"tail_credit_regex":   map[string]any{"type": "string", "default": tailCreditRegexDefault},
 			"repost_source_regex": map[string]any{"type": "string", "default": `^来源[：:]\s*(.+)$`},
 			// 商务合作导联行（62139/62303 成品：14px 斜体、文本 #7f7f7f、链接保留）——2026-06-11 反馈问题九。
 			"biz_coop_line_regex": map[string]any{"type": "string", "default": `^\s*(?:商务合作对接请点击|如有合作意向)`},
@@ -699,3 +699,7 @@ func defaultRuleStoreDocumentV2() ruleStoreDocumentV2 {
 		UpdatedAt:     now,
 	}
 }
+
+// tailCreditRegexDefault 裸署名行（来源、作者、编辑、出品…，冒号竖线都认）。网站那份在
+// public/js/rule-behavior-foodtalks.js TAIL_CREDIT_REGEX_DEFAULT；解析认开头署名组也用它（wechat_blocks.go）。
+const tailCreditRegexDefault = `^(?:来源|出处|作者|编辑|编审|责编|主编|总编辑|新媒体编辑|中文编辑|英文来源|美编|视觉|新视觉|创意|出品|策划|监制|撰文|撰稿|排版|设计|校对|审校|审核|选题|翻译|编译|采访|文)(?:\s*[/／、]\s*(?:来源|出处|作者|编辑|编审|责编|主编|总编辑|新媒体编辑|中文编辑|英文来源|美编|视觉|新视觉|创意|出品|策划|监制|撰文|撰稿|排版|设计|校对|审校|审核|选题|翻译|编译|采访|文))?\s*[：:｜|]\s*\S`

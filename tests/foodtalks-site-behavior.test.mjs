@@ -981,3 +981,46 @@ test('转载署名：半角冒号的编辑行已写在作者行里，不再重�
   const out = applyFoodTalksBehavior(elems, DEFAULT_CONFIG, { isRepost: true, sourceName: '某刊' });
   assert.equal(out[0].text, '本文为某刊原创，作者：甲，编辑:乙，转载请联系出处。');
 });
+
+// Codex 复审 d4b814f 的反例：开头署名取哪几行、删哪几行用同一套判定。
+test('转载署名：开头五行出品监制之后第六行才写作者，作者照样进开头、不被删掉', () => {
+  const elems = [
+    img('https://mmbiz.qpic.cn/head.jpg'),
+    p('出品｜某商业组'), p('监制｜丙'), p('策划｜丁'), p('设计｜戊'), p('视觉｜己'), p('作者｜甲'),
+    ...Array.from({ length: 8 }, (_, n) => p(`正文第 ${n + 1} 段。`)),
+  ];
+  const out = applyFoodTalksBehavior(elems, DEFAULT_CONFIG, { isRepost: true, sourceName: '某刊' });
+  assert.equal(out[0].text, '本文为某刊原创，作者：甲，转载请联系出处。');
+  assert.doesNotMatch(out.slice(1).map(textOf).join('\n'), /[｜|]/, '开头那串署名行都删掉');
+});
+
+test('转载署名：两张图带图注后才写的竖线作者和编辑，并进开头后不在正文里再出现一次', () => {
+  const elems = [
+    img('https://mmbiz.qpic.cn/a.jpg'), cap('图1'), img('https://mmbiz.qpic.cn/b.jpg'), cap('图2'),
+    p('作者｜甲'), p('编辑｜乙'),
+    ...Array.from({ length: 8 }, (_, n) => p(`正文第 ${n + 1} 段。`)),
+  ];
+  const out = applyFoodTalksBehavior(elems, DEFAULT_CONFIG, { isRepost: true, sourceName: '某刊' });
+  assert.equal(out[0].text, '本文为某刊原创，作者：甲，编辑：乙，转载请联系出处。');
+  assert.doesNotMatch(out.slice(1).map(textOf).join('\n'), /作者|编辑/);
+});
+
+test('转载署名：竖线作者和编辑中间夹着「来源：某刊」，编辑照样并进来（细则 §40）', () => {
+  const elems = [p('作者｜甲'), p('来源：某刊'), p('编辑｜乙'), p('正文第一段。'), p('正文第二段。')];
+  const out = applyFoodTalksBehavior(elems, DEFAULT_CONFIG, { isRepost: true, sourceName: '某刊' });
+  assert.equal(out[0].text, '本文为某刊原创，作者：甲，编辑：乙，转载请联系出处。');
+  assert.doesNotMatch(out.slice(1).map(textOf).join('\n'), /作者|编辑|来源/);
+});
+
+test('转载署名：「作者 ：甲」冒号前有空格也认；「编辑:乙」和「编辑｜乙」是同一项、只写一次', () => {
+  let out = applyFoodTalksBehavior([p('导语。'), p('作者 ：甲'), p('正文。')], DEFAULT_CONFIG, { isRepost: true, sourceName: '某刊' });
+  assert.equal(out[0].text, '本文为某刊原创，作者：甲，转载请联系出处。');
+  out = applyFoodTalksBehavior([p('作者｜甲，编辑:乙'), p('编辑｜乙'), p('正文第一段。'), p('正文第二段。')], DEFAULT_CONFIG, { isRepost: true, sourceName: '某刊' });
+  assert.equal(out[0].text, '本文为某刊原创，作者：甲，编辑:乙，转载请联系出处。');
+});
+
+test('转载署名：切掉的「更多文章」里下期的竖线作者不署到本篇', () => {
+  const elems = [p('只有一段正文。'), p('/ 更多文章 /'), p('下期预告'), p('作者｜下期作者')];
+  const out = applyFoodTalksBehavior(elems, DEFAULT_CONFIG, { isRepost: true, sourceName: '某刊' });
+  assert.equal(out[0].text, '本文为某刊原创，转载请联系出处。');
+});

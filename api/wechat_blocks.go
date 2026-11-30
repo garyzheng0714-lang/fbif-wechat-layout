@@ -1357,9 +1357,10 @@ const headImageCreditReason = "head-image-credit"
 
 // 「题图｜视觉中国」说的是文章第一张图（题图、头图），原文常把它和作者、编辑排在开头那组署名里，
 // 不挨着图（#418 图、出品、作者、编辑、题图；#427 图、导语、作者、编辑、题图）。认成第一张图的图片来源
-// （红线 16），排的时候挪到那张图下面（placeHeadImageCredit）。只认：第一个媒体是图片且在它前面、
-// 中间没有第二个媒体、它紧跟那张图或挨着一行开头署名（作者、编辑、出品…）；正文里的「封面图：…」
-// 小标题不算。前面没图的（说的是只当封面那张）照旧不动。字数照普通图注的上限算（先绑再限）。
+// （红线 16），排的时候挪到那张图下面（placeHeadImageCredit），紧跟着的「图片来源：X」一起挪。
+// 只认：第一个媒体是图片且在它前面、中间没有第二个媒体；原文写明它是这张图的说明，或它在开头署名组里
+// （inHeadCreditGroup）。正文里的「封面图：…」小标题不算，前面没图的（说的是只当封面那张）照旧不动。
+// 和这张图原有的图注算一组，字数照普通图注的上限（先绑再限）。
 func bindHeadImageCredit(observed []ObservedBlock, bindings map[int]CaptionBinding) map[int]CaptionBinding {
 	first := -1
 	for i, obs := range observed {
@@ -1370,31 +1371,38 @@ func bindHeadImageCredit(observed []ObservedBlock, bindings map[int]CaptionBindi
 			}
 			first = i
 		case "text":
-			if first < 0 || !isHeadImageCreditLine(obs.Text) || !inHeadCreditGroup(observed, i, first) {
+			if first < 0 || !isHeadImageCreditLine(obs.Text) {
 				continue
 			}
-			if bound, ok := bindings[i]; ok {
-				// 原文已经写明它是头图的说明：照样挪到图下面；挂在别的图上的不动。
-				if bound.MediaID == observed[first].MediaID {
-					bound.Reason = headImageCreditReason
-					bindings[i] = bound
-				}
-				return bindings
+			media := observed[first]
+			bound, ok := bindings[i]
+			switch {
+			case ok && bound.MediaID != media.MediaID:
+				return bindings // 原文挂在别的图上的不动
+			case !ok && !inHeadCreditGroup(observed, bindings, i, first):
+				continue
+			case !ok:
+				bound = CaptionBinding{TextIndex: i, MediaID: media.MediaID, ScopeID: captionScopeFor(media, bindings),
+					Proof: CaptionProofLegacyAssociation}
 			}
 			if bindings == nil {
 				bindings = map[int]CaptionBinding{}
 			}
-			media := observed[first]
-			scopeID := media.NodeID
-			if scopeID <= 0 {
-				scopeID = media.Index + 1
-			}
-			bindings[i] = CaptionBinding{
-				TextIndex: i,
-				MediaID:   media.MediaID,
-				ScopeID:   scopeID,
-				Proof:     CaptionProofLegacyAssociation,
-				Reason:    headImageCreditReason,
+			bound.Reason = headImageCreditReason
+			bindings[i] = bound
+			for j := nextMeaningfulIndex(observed, i); j >= 0 && observed[j].RawKind == "text"; j = nextMeaningfulIndex(observed, j) {
+				next, ok := bindings[j]
+				if ok && next.MediaID != media.MediaID {
+					break
+				}
+				if !ok {
+					if !observed[j].ImageSourceLine {
+						break
+					}
+					next = CaptionBinding{TextIndex: j, MediaID: media.MediaID, ScopeID: bound.ScopeID, Proof: CaptionProofLegacyAssociation}
+				}
+				next.Reason = headImageCreditReason
+				bindings[j] = next
 			}
 			return bindings
 		}
@@ -1402,22 +1410,41 @@ func bindHeadImageCredit(observed []ObservedBlock, bindings map[int]CaptionBindi
 	return bindings
 }
 
-// placeHeadImageCredit 把认成题图来源的那行挪到第一张图和它原有图注的后面。
-func placeHeadImageCredit(decisions []RoleDecision, observed []ObservedBlock) []RoleDecision {
-	from := -1
-	for i, d := range decisions {
-		if d.Role == "cap" && d.Reason == headImageCreditReason {
-			from = i
-			break
+// captionScopeFor 这张图的图注组：已有图注就跟它们算一组（字数一起算），没有就按图自己的节点。
+func captionScopeFor(media ObservedBlock, bindings map[int]CaptionBinding) int {
+	at := -1
+	for i, b := range bindings {
+		if b.MediaID == media.MediaID && (at < 0 || i < at) {
+			at = i
 		}
 	}
-	if from < 0 {
+	if at >= 0 {
+		return bindings[at].ScopeID
+	}
+	if media.NodeID > 0 {
+		return media.NodeID
+	}
+	return media.Index + 1
+}
+
+// placeHeadImageCredit 把认成题图来源的那几行（照原来的先后）挪到第一张图和它原有图注的后面。
+func placeHeadImageCredit(decisions []RoleDecision, observed []ObservedBlock) []RoleDecision {
+	var credits []RoleDecision
+	rest := make([]RoleDecision, 0, len(decisions))
+	for _, d := range decisions {
+		if d.Role == "cap" && d.Reason == headImageCreditReason {
+			credits = append(credits, d)
+			continue
+		}
+		rest = append(rest, d)
+	}
+	if len(credits) == 0 {
 		return decisions
 	}
-	credit := decisions[from]
+	mediaID := credits[0].MediaID
 	to := -1
-	for i, d := range decisions[:from] {
-		if d.Index < len(observed) && observed[d.Index].RawKind == "media" && observed[d.Index].MediaID == credit.MediaID {
+	for i, d := range rest {
+		if d.Index < len(observed) && observed[d.Index].RawKind == "media" && observed[d.Index].MediaID == mediaID {
 			to = i + 1
 			break
 		}
@@ -1425,17 +1452,13 @@ func placeHeadImageCredit(decisions []RoleDecision, observed []ObservedBlock) []
 	if to < 0 {
 		return decisions
 	}
-	for to < from && decisions[to].Role == "cap" && decisions[to].MediaID == credit.MediaID {
+	for to < len(rest) && rest[to].Role == "cap" && rest[to].MediaID == mediaID && rest[to].Index < credits[0].Index {
 		to++
 	}
-	if to == from {
-		return decisions
-	}
 	out := make([]RoleDecision, 0, len(decisions))
-	out = append(out, decisions[:to]...)
-	out = append(out, credit)
-	out = append(out, decisions[to:from]...)
-	return append(out, decisions[from+1:]...)
+	out = append(out, rest[:to]...)
+	out = append(out, credits...)
+	return append(out, rest[to:]...)
 }
 
 // headImageCreditLabel 题图来源的开头；外发缩写图注时也靠它认出来源、原样保留（publish_external_captions.go）。
@@ -1447,14 +1470,30 @@ func isHeadImageCreditLine(text string) bool {
 	return headImageCreditRE.MatchString(strings.TrimLeft(strings.TrimSpace(text), "（([【 "))
 }
 
-// inHeadCreditGroup 题图行在开头署名那组里：紧跟第一张图，或前后挨着一行开头署名。
-func inHeadCreditGroup(observed []ObservedBlock, i, first int) bool {
+// headCreditScanBlocks 开头署名组只看前 5 段文字（图注不算），和网站认开头署名一样
+// （public/js/rule-behavior-foodtalks.js HEAD_CREDIT_SCAN）。
+const headCreditScanBlocks = 5
+
+var headCreditLineRE = regexp.MustCompile(tailCreditRegexDefault)
+
+// inHeadCreditGroup 题图行在开头署名那组里：在前 5 段文字以内，紧跟第一张图（或它的图注），
+// 或前后挨着一行署名（作者、编辑、责编、出品…，冒号竖线都认）。
+func inHeadCreditGroup(observed []ObservedBlock, bindings map[int]CaptionBinding, i, first int) bool {
+	texts := 0
+	for j := 0; j < i; j++ {
+		if _, isCap := bindings[j]; !isCap && observed[j].RawKind == "text" && strings.TrimSpace(observed[j].Text) != "" {
+			texts++
+		}
+	}
+	if texts >= headCreditScanBlocks {
+		return false
+	}
 	prev := previousMeaningfulIndex(observed, i)
-	if prev == first {
+	if b, ok := bindings[prev]; prev == first || (ok && b.MediaID == observed[first].MediaID) {
 		return true
 	}
 	for _, j := range []int{prev, nextMeaningfulIndex(observed, i)} {
-		if j >= 0 && observed[j].RawKind == "text" && isPrefaceMetadataLine(observed[j].Text) {
+		if j >= 0 && observed[j].RawKind == "text" && headCreditLineRE.MatchString(strings.TrimLeft(strings.TrimSpace(observed[j].Text), "（([【 ")) {
 			return true
 		}
 	}

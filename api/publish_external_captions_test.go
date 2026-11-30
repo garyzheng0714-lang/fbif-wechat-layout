@@ -253,3 +253,19 @@ func TestExternalCaptionKeepsHeadImageCredit(t *testing.T) {
 		t.Fatalf("题图来源要拆出来原样保留，got desc=%q source=%q", desc, source)
 	}
 }
+
+// Codex 复审 d4b814f：几条来源都留着；光来源就放得下时整条来源留着，不从说明开头硬截。
+func TestExternalCaptionKeepsEverySource(t *testing.T) {
+	desc, source := splitCaptionSource("长说明，讲两代包装的变化；图片来源：品牌档案馆；题图｜摄影甲")
+	if desc != "长说明，讲两代包装的变化" || source != "图片来源：品牌档案馆；题图｜摄影甲" {
+		t.Fatalf("图片来源和题图来源都算来源，got desc=%q source=%q", desc, source)
+	}
+	toutiao := testPlatform(t, "toutiao")
+	src := "图片来源：" + strings.Repeat("摄", toutiao.CaptionMax-len([]rune("图片来源：")))
+	if !toutiao.captionFits(src) {
+		t.Fatalf("样例来源应正好放得下：%d 字", toutiao.captionLength(src))
+	}
+	if got := cutCaption("说明很长，放不下了。", src, toutiao.captionFits); got != src {
+		t.Fatalf("光来源放得下就整条留来源：%q", got)
+	}
+}

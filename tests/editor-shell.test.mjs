@@ -1137,7 +1137,7 @@ test('输入框粘贴带链接的正文：链接随正文交给排版；追加�
 
 test('extractSiteSummary：开头竖线署名（「出品｜X」「作者 | koko」）同冒号署名，不当摘要、不从正文删掉（#418/#427）', async () => {
   const { extractSiteSummary } = await import('../public/js/editor-shell.js');
-  for (const line of ['出品｜虎嗅商业消费组', '作者 | koko']) {
+  for (const line of ['出品｜虎嗅商业消费组', '作者 | koko', '文｜甲', '作者/甲']) {
     const blocks = [
       { k: 'img', src: 'https://mmbiz.qpic.cn/head.png' },
       { k: 'cap', text: '题图｜美宜佳' },

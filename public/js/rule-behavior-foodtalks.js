@@ -392,37 +392,20 @@ export function buildAuthorLineFromSource(elems, behavior = {}, fallbackSource =
       break;
     }
   }
-  return openingAuthorLine(elems, source || String(fallbackSource || '').trim(), behavior);
+  const bar = headBarAuthor(elems, creditLineTester(behavior));
+  return openingAuthorLine(elems, source || String(fallbackSource || '').trim(), behavior, bar);
 }
 
 // 开头署名：有来源写「本文为{来源}原创，{作者：Y，编审：Z}，转载请联系出处。」，没有来源只写作者整行。
-function openingAuthorLine(elems, source, behavior = {}) {
-  let authorSeg = '';
-  let seen = 0;
-  for (let i = 0; i < elems.length; i++) {
+// bar 是 headBarAuthor 认出的开头竖线署名；没有就照旧找全文第一行冒号「作者：X」（原样保留其后「编审/编辑：…」）。
+function openingAuthorLine(elems, source, behavior = {}, bar = null) {
+  let authorSeg = bar ? bar.seg : '';
+  for (let i = 0; !bar && i < elems.length; i++) {
     const e = elems[i];
     if (!e || e.k !== 'p') continue;
     const text = cleanLineText(e);
-    if (!text) continue;
-    const inHead = ++seen <= HEAD_CREDIT_SCAN;
-    // 作者整行（含其后「编审/编辑/主编/美编：…」），原样保留
-    if (/^作者[：:]/.test(text)) {
-      authorSeg = text.replace(/[。\s]*$/, '');
-      break;
-    }
-    // 开头署名组的竖线写法（#418/#427）：写成「作者：X」，紧跟的编辑/翻译…行照细则 §40 一起并进来。
-    // 只认开头这几段，正文中段的「作者 | 张三」（书评）不当署名。
-    if (inHead && HEAD_AUTHOR_BAR_RE.test(text)) {
-      authorSeg = barToColon(text).replace(/[。\s]*$/, '');
-      for (let j = i + 1, n = 0; j < elems.length && n < 3; j++) {
-        const next = elems[j];
-        if (isEmptyP(next)) continue;
-        if (!next || next.k !== 'p') break;
-        const credit = barToColon(cleanLineText(next)).replace(/[，,。.\s]*$/, '');
-        if (!CREDIT_LINE_RE.test(credit)) break;
-        if (!authorSeg.includes(credit)) authorSeg += '，' + credit;
-        n++;
-      }
+    if (COLON_AUTHOR_RE.test(text)) {
+      authorSeg = text.replace(COLON_AUTHOR_RE, '作者$1').replace(/[。\s]*$/, '');
       break;
     }
   }
@@ -431,12 +414,56 @@ function openingAuthorLine(elems, source, behavior = {}) {
   return /[。.]$/.test(authorSeg) ? authorSeg : authorSeg + '。';
 }
 
-// 开头署名组：前几段文字里的「作者｜X」「作者 | X」（红线 17 冒号竖线都认；冒号写法见 openingAuthorLine）。
+const COLON_AUTHOR_RE = /^作者\s*([：:])\s*/;
+// 开头署名组：前 5 段文字（图、图注不算），加上从那里起连着的署名行（#418 出品、作者、编辑排在头图后面）。
 const HEAD_CREDIT_SCAN = 5;
 const HEAD_AUTHOR_BAR_RE = /^作者\s*[｜|]/;
-// 竖线分隔写成中文冒号（「编辑 | 陆一鸣」→「编辑：陆一鸣」）；冒号原样不动，免得和原文已有的写法对不上、重复并入。
+
+// 开头署名组里竖线写的作者（「作者｜李佳琪」「作者 | koko」，#418/#427），写成「作者：X」，紧跟的编辑、翻译…行
+// 照细则 §40 一起并进来，夹在中间的「来源：X」跳过。返回 { seg, used }，used 是并进去的那几行，阶段 4.5 连同它们
+// 所在的那串署名行一起删。只看开头署名组（正文中段书评的「作者 | 张三」不算）；开头先出现冒号作者时让给冒号那条路。
+// arr 用切过尾的正文（「更多文章」里下期的作者不算）。
+function headBarAuthor(arr, isCredit) {
+  let seen = 0;
+  let prevCredit = false;
+  for (let i = 0; i < arr.length; i++) {
+    const e = arr[i];
+    if (!e || (e.k !== 'p' && e.k !== 'h') || isEmptyP(e)) continue;
+    const credit = e.k === 'p' && isCredit(e);
+    if (++seen > HEAD_CREDIT_SCAN && !(credit && prevCredit)) return null;
+    prevCredit = credit;
+    if (e.k !== 'p') continue;
+    const text = cleanLineText(e);
+    if (COLON_AUTHOR_RE.test(text)) return null;
+    if (!HEAD_AUTHOR_BAR_RE.test(text)) continue;
+    let seg = barToColon(text).replace(/[。\s]*$/, '');
+    const used = [e];
+    for (let j = i + 1, n = 0; j < arr.length && n < 3; j++) {
+      const next = arr[j];
+      if (isEmptyP(next)) continue;
+      if (!next || next.k !== 'p') break;
+      const line = cleanLineText(next);
+      if (line.length <= 40 && HEAD_SOURCE_LINE_RE.test(line)) continue;
+      const item = barToColon(line).replace(/[，,。.\s]*$/, '');
+      if (!CREDIT_LINE_RE.test(item)) break;
+      if (!hasCredit(seg, item)) seg += '，' + item;
+      used.push(next);
+      n++;
+    }
+    return { seg, used };
+  }
+  return null;
+}
+
+// 竖线分隔写成中文冒号（「编辑 | 陆一鸣」→「编辑：陆一鸣」）；冒号原样不动。
 function barToColon(text) {
   return String(text || '').replace(/^([^\s：:｜|]{1,6})\s*[｜|]\s*/, '$1：');
+}
+
+// 署名里已经有这一项：冒号、竖线、空格不算（「编辑:乙」和「编辑｜乙」是同一项，不并两遍）。
+function hasCredit(text, credit) {
+  const key = v => String(v || '').replace(/[\s：:｜|]/g, '');
+  return key(text).includes(key(credit));
 }
 
 function cleanLineText(e) {
@@ -469,7 +496,7 @@ const TRANSLATOR_CREDIT_RE = /^(?:翻译|编译)\s*[：:｜|]\s*\S/;
 
 function appendCreditToAuthorLine(text, credit, behavior = {}) {
   const suffix = behaviorTemplate(behavior, 'author_line_repost_suffix', '，转载请联系出处。');
-  if (text.includes(credit)) return text;
+  if (hasCredit(text, credit)) return text;
   if (text.endsWith(suffix)) return text.slice(0, -suffix.length) + '，' + credit + suffix;
   return text.replace(/[，,。\s]*$/, '') + '，' + credit + '。';
 }
@@ -503,6 +530,18 @@ function dropSourceCreditLine(out, authorIdx, source) {
     out.splice(i, 1);
     return;
   }
+}
+
+// 一行是不是裸署名（「来源：X」「编辑｜Y」「文｜Z」，规则 tail_credit_regex），60 字以内。
+function creditLineTester(behavior = {}) {
+  const re = behaviorRegex(behavior, 'tail_credit_regex', TAIL_CREDIT_REGEX_DEFAULT);
+  return e => {
+    if (!e || e.k !== 'p' || e.tocEntry) return false;
+    const text = runsToText(e.runs).trim();
+    if (!text || text.length > 60) return false;
+    re.lastIndex = 0;
+    return re.test(text);
+  };
 }
 
 function isEmptyP(e) {
@@ -570,6 +609,8 @@ export function applyFoodTalksBehavior(elems, config = {}, opts = {}) {
   //     转载稿 32 篇开头只有作者行，24 篇被编辑在 FoodTalks 后台手改成这样，2026-10-14 核对）
   //   - 开头没有作者行 → 用正文里的「来源：X」「作者：Y」合成
   //   - 开头已写「本文转载自X」之类 → 不补来源
+  const isCreditLine = creditLineTester(behavior);
+  const consumed = new Set(); // 并进开头署名的那几行（headBarAuthor），阶段 4.5 删
   const provenance = siteProvenance(elems, opts, behavior);
   const headSource = openingDeclaresSource(out) ? '' : provenance.source;
   if (opts.isRepost) {
@@ -581,8 +622,10 @@ export function applyFoodTalksBehavior(elems, config = {}, opts = {}) {
         dropSourceCreditLine(out, firstIdx, headSource);
       }
     } else {
-      const synthesized = openingAuthorLine(elems, headSource, behavior);
+      const bar = headBarAuthor(out, isCreditLine);
+      const synthesized = openingAuthorLine(elems, headSource, behavior, bar);
       if (synthesized) {
+        if (bar) bar.used.forEach(e => consumed.add(e));
         out.unshift({ k: 'author', text: synthesized });
         absorbCreditLines(out, 0, behavior);
         if (headSource) dropSourceCreditLine(out, 0, headSource);
@@ -701,25 +744,27 @@ export function applyFoodTalksBehavior(elems, config = {}, opts = {}) {
   // 删掉——2026-10-15 对照编辑手改：#126/#127 把译者挪进开头，#97/#99/#139/#142/#143 直接删。
   const tailCreditRe = behaviorRegex(behavior, 'tail_credit_regex', TAIL_CREDIT_REGEX_DEFAULT);
   const authorIdx = out.findIndex(e => e && e.k === 'author');
-  // 头部：前 5 个元素，加上从那里起连着的署名行（题图来源挪到头图下面后，#418/#427 的编辑行挤到第 6 个）。
-  // 只顺着连续的署名行往后延，图和图注后面隔开的「来源：某报告」数据出处不算头部。
-  const isCreditLine = e => {
-    if (!e || e.k !== 'p' || e.tocEntry) return false;
-    const text = runsToText(e.runs).trim();
-    if (!text || text.length > 60) return false;
-    tailCreditRe.lastIndex = 0;
-    return tailCreditRe.test(text);
-  };
+  // 头部：前 5 个元素里的署名行、并进开头署名的那几行（consumed），各连同它们所在的那一串连着的署名行
+  // （#418/#427 题图来源挪到头图下面后，出品、作者、编辑挤到第 6 个以后）。
+  // 图和图注后面单独一行的「来源：某报告」是数据出处，不在这样的串里，不删。
   const headCredit = new Set();
-  for (let i = 0, prevCredit = false; i < out.length; i++) {
-    if (isEmptyP(out[i])) continue;
-    const credit = isCreditLine(out[i]);
-    if (credit && (i <= 4 || prevCredit)) headCredit.add(i);
-    else if (i > 4) break;
-    prevCredit = credit;
+  for (let i = 0, run = [], head = false; i <= out.length; i++) {
+    if (i < out.length && isEmptyP(out[i])) continue;
+    if (i < out.length && (isCreditLine(out[i]) || consumed.has(out[i]))) {
+      run.push(i);
+      head = head || i <= 4 || consumed.has(out[i]);
+      continue;
+    }
+    if (head) run.forEach(j => headCredit.add(j));
+    run = [];
+    head = false;
   }
   for (let i = out.length - 1; i >= 0; i--) {
     const e = out[i];
+    if (consumed.has(e)) {
+      out.splice(i, 1);
+      continue;
+    }
     if (!e || e.k !== 'p' || e.tocEntry) continue;
     if (i > 4 && !headCredit.has(i) && !isNearTail(out, i)) continue;
     const text = runsToText(e.runs).trim();

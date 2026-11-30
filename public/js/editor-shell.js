@@ -70,7 +70,7 @@ function isSingleHttpUrl(text) {
 // 开头是网站会升成小标题的整行加粗短句（#146「项目背景」）时，同开头直接是标题，不填摘要。
 export function extractSiteSummary(blocks, opts = {}) {
   const maxLen = Number(opts.maxLen) > 0 ? Number(opts.maxLen) : 50;
-  const metadataLineRe = /^(?:作者|编辑|编审|责编|主编|美编|撰文|撰稿|来源|出处|出品|Author)\s*[：:｜|]|^本文(?:系|为).{0,60}(?:原创|首发|授权)/i;
+  const metadataLineRe = /^(?:作者|编辑|编审|责编|主编|美编|撰文|撰稿|文|来源|出处|出品|Author)\s*[：:｜|/／]|^本文(?:系|为).{0,60}(?:原创|首发|授权)/i;
   for (let i = 0; i < (blocks || []).length; i++) {
     const b = blocks[i];
     if (!b || !b.k) continue;

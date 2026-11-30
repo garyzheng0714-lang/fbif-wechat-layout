@@ -2155,3 +2155,63 @@ func TestHeadImageCreditOnlyInHeadCreditGroup(t *testing.T) {
 		t.Fatalf("开头是视频时题图行不挂到视频上，got %+v; kinds=%v", b, findKinds(blocks))
 	}
 }
+
+// Codex 复审 d4b814f 的反例：题图只认开头署名组；原文写明是头图说明的隔着导语也挪；紧跟的图片来源一起挪；
+// 和头图原有图注一起算字数；挨着的署名行认「责编」和不带空格的「作者|甲」。
+func TestHeadImageCreditGroupMovesTogether(t *testing.T) {
+	grey := func(text string) string {
+		return `<p style="font-size: 12px; color: rgb(136, 136, 136);">` + text + `</p>`
+	}
+	head := `<p><img data-src="https://mmbiz.qpic.cn/head.jpg" /></p>`
+	lead := `<p><strong>两代包装放在一起看，变化比想象中大得多，品牌这次把配色和字体都换了。</strong></p>`
+	body := `<p>正文开始，讲这两代包装分别是哪一年推出的，消费者的反应怎么样。</p>`
+	capsAfterHead := func(t *testing.T, blocks []Block, want ...string) {
+		t.Helper()
+		if len(blocks) < len(want)+1 || blocks[0].K != "img" {
+			t.Fatalf("开头应是头图，got kinds=%v", findKinds(blocks))
+		}
+		for n, text := range want {
+			b := blocks[n+1]
+			if b.K != "cap" || !strings.Contains(b.Text+textFromRuns(b.Runs), text) {
+				t.Fatalf("头图下第 %d 条图注应是 %q，got %+v; kinds=%v", n+1, text, b, findKinds(blocks))
+			}
+		}
+	}
+
+	for _, credit := range []string{"责编：乙", "作者|甲"} {
+		_, blocks, _ := extractArticleBlocks(jsContentWrap(head + lead + grey(credit) + grey("题图｜摄影甲") + body))
+		capsAfterHead(t, blocks, "题图｜摄影甲")
+	}
+
+	explicit := `<p><img data-src="https://mmbiz.qpic.cn/head.jpg" aria-describedby="head-cap" /></p>`
+	_, blocks, _ := extractArticleBlocks(jsContentWrap(explicit + lead +
+		`<section id="head-cap">` + grey("题图：两代包装对比") + `</section>` + body))
+	capsAfterHead(t, blocks, "题图：两代包装对比")
+
+	_, blocks, _ = extractArticleBlocks(jsContentWrap(head + lead + grey("作者：甲") +
+		grey("题图：两代包装对比") + grey("图片来源：品牌档案馆") + body))
+	capsAfterHead(t, blocks, "题图：两代包装对比", "图片来源：品牌档案馆")
+	if b := blocks[3]; !strings.Contains(textFromRuns(b.Runs)+b.Text, "两代包装放在一起看") {
+		t.Fatalf("两行图注挪走后导语接在后面，got %+v; kinds=%v", b, findKinds(blocks))
+	}
+
+	long := strings.Repeat("新包装的配色换成了更亮的橙色，", 5) + "字体改" // 78 字的普通图注（上限 80）
+	_, blocks, _ = extractArticleBlocks(jsContentWrap(explicit + `<p id="head-cap">` + long + `</p>` +
+		grey("作者：甲") + grey("题图｜视觉中国") + body))
+	if b := findBlockByText(blocks, long); b == nil || b.K != "cap" {
+		t.Fatalf("原文写明的图注照旧是图注，got %+v; kinds=%v", b, findKinds(blocks))
+	}
+	if b := findBlockByText(blocks, "题图｜视觉中国"); b == nil || b.K == "cap" {
+		t.Fatalf("题图和头图原有图注一起算字数，合起来超了上限就不挂，got %+v; kinds=%v", b, findKinds(blocks))
+	}
+
+	paras := ""
+	for _, n := range []string{"一", "二", "三", "四", "五"} {
+		paras += `<p>第` + n + `段正文，讲包装改版前后的销量和渠道反馈，以及消费者调研的结论。</p>`
+	}
+	_, blocks, _ = extractArticleBlocks(jsContentWrap(head + paras + grey("来源：某报告") +
+		`<p><strong>封面图：如何选择照片</strong></p>` + body))
+	if blocks[1].K == "cap" {
+		t.Fatalf("正文中段挨着数据出处的「封面图：」小标题不是题图来源，got kinds=%v", findKinds(blocks))
+	}
+}

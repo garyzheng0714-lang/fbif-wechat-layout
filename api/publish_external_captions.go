@@ -123,13 +123,14 @@ func (p *publishPipeline) askCaptionAI(ctx context.Context, desc string, max int
 	return text, nil
 }
 
-// splitCaptionSource 把并好的图注拆成说明和「图片来源：X」（最后一处起到结尾）；没写来源的 source 是空的。
+// splitCaptionSource 把并好的图注拆成说明和来源（第一处「图片来源：」「题图｜」起到结尾，几条来源都留着）；
+// 没写来源的 source 是空的。
 func splitCaptionSource(caption string) (desc, source string) {
-	loc := captionSourcePattern.FindAllStringIndex(caption, -1)
-	if len(loc) == 0 {
+	loc := captionSourcePattern.FindStringIndex(caption)
+	if loc == nil {
 		return strings.TrimSpace(caption), ""
 	}
-	at := loc[len(loc)-1][0]
+	at := loc[0]
 	return strings.TrimRight(strings.TrimSpace(caption[:at]), "；; "), strings.TrimSpace(caption[at:])
 }
 
@@ -164,6 +165,9 @@ func cutCaption(desc, source string, fits func(string) bool) string {
 		if short := joinCaption(string(runes[:cut])+"…", source); fits(short) {
 			return short
 		}
+	}
+	if source != "" && fits(source) {
+		return source
 	}
 	whole := []rune(joinCaption(desc, source))
 	for cut := len(whole) - 1; cut > 0; cut-- {
