@@ -5,7 +5,8 @@ package main
 //
 // 格式是投稿系统（FoodTalks-客户投稿 仓库 internal/blocks）定的 L 正文块子集，约定在它的 docs/接口.md：
 // 只有 txt（片段只许 txt、link，只许 text、bold、href）、h（level 2、3）、img（src 只许 contrib-image:<编号>）、
-// cap（紧跟图片或图注）。这里照样严格查一遍：多一个字段、多一种块整次拒收。
+// cap（紧跟图片或图注）、table（1 至 100 行、每行 1 至 20 格、各行格数一样，格子只有 runs、header，
+// runs 和段落一样、空格子可以没有）。这里照样严格查一遍：多一个字段、多一种块整次拒收。
 // 内容哈希 = 规范 JSON（键按字节序排、无多余空白、不转义 HTML 字符）的 sha256，两边对同一份算；
 // 两边算法一致由 testdata/contrib-hash.json 里投稿系统算出来的样例守着。
 
@@ -27,6 +28,8 @@ const (
 	contribImagePrefix      = "contrib-image:"               // 正文块和封面引用投稿图的写法
 	contribImagePlaceholder = "https://contrib.invalid/img/" // 排出来的 HTML 里图先写成这个，用到时再换成真地址
 	contribTitleMaxRunes    = 64
+	contribTableMaxRows     = 100
+	contribTableMaxCols     = 20
 )
 
 var contribSubtypes = map[string]bool{"industry_trend": true, "exclusive": true, "hot_take": true, "deep_dive": true, "other": true}
@@ -45,14 +48,21 @@ type contribContent struct {
 }
 
 type contribBlock struct {
-	K         string       `json:"k"`
-	Runs      []contribRun `json:"runs,omitempty"`
-	Text      string       `json:"text,omitempty"`
-	Level     int          `json:"level,omitempty"`
-	Src       string       `json:"src,omitempty"`
-	DataW     string       `json:"dataW,omitempty"`
-	DataH     string       `json:"dataH,omitempty"`
-	DataRatio string       `json:"dataRatio,omitempty"`
+	K         string          `json:"k"`
+	Rows      [][]contribCell `json:"rows,omitempty"`
+	Runs      []contribRun    `json:"runs,omitempty"`
+	Text      string          `json:"text,omitempty"`
+	Level     int             `json:"level,omitempty"`
+	Src       string          `json:"src,omitempty"`
+	DataW     string          `json:"dataW,omitempty"`
+	DataH     string          `json:"dataH,omitempty"`
+	DataRatio string          `json:"dataRatio,omitempty"`
+}
+
+// contribCell 表格的一格；header 为假和 bold 一样省掉。
+type contribCell struct {
+	Runs   []contribRun `json:"runs,omitempty"`
+	Header bool         `json:"header,omitempty"`
 }
 
 type contribRun struct {
@@ -119,22 +129,33 @@ func parseContribContent(raw json.RawMessage, ref contribImageRef) (contribConte
 	for i, b := range c.Blocks {
 		path := "blocks[" + strconv.Itoa(i) + "]"
 		hasData := b.DataW != "" || b.DataH != "" || b.DataRatio != ""
+		if b.K != "table" && len(b.Rows) > 0 {
+			return bad(path, "只有表格有 rows")
+		}
 		switch b.K {
 		case "txt":
 			if len(b.Runs) == 0 || b.Text != "" || b.Level != 0 || b.Src != "" || hasData {
 				return bad(path, "段落只有 runs")
 			}
-			for j, r := range b.Runs {
-				rp := path + ".runs[" + strconv.Itoa(j) + "]"
-				switch {
-				case r.Type != "txt" && r.Type != "link":
-					return bad(rp, "片段只有 txt、link 两种")
-				case r.Type == "link" && !contribHTTPURL(r.Href):
-					return bad(rp, "链接只许 http、https")
-				case r.Type == "txt" && r.Href != "":
-					return bad(rp, "普通文字不带链接")
-				case !utf8.ValidString(r.Text) || strings.ContainsRune(r.Text, 0):
-					return bad(rp, "有不能用的字符")
+			if rp, msg := contribBadRun(path, b.Runs); msg != "" {
+				return bad(rp, msg)
+			}
+		case "table":
+			if len(b.Runs) > 0 || b.Text != "" || b.Level != 0 || b.Src != "" || hasData {
+				return bad(path, "表格只有 rows")
+			}
+			if len(b.Rows) == 0 || len(b.Rows) > contribTableMaxRows {
+				return bad(path+".rows", "表格 1 至 100 行")
+			}
+			for ri, row := range b.Rows {
+				rowPath := path + ".rows[" + strconv.Itoa(ri) + "]"
+				if len(row) == 0 || len(row) > contribTableMaxCols || len(row) != len(b.Rows[0]) {
+					return bad(rowPath, "每行 1 至 20 格，各行格数一样")
+				}
+				for ci, cell := range row {
+					if rp, msg := contribBadRun(rowPath+"["+strconv.Itoa(ci)+"]", cell.Runs); msg != "" {
+						return bad(rp, msg)
+					}
 				}
 			}
 		case "h":
@@ -163,6 +184,24 @@ func parseContribContent(raw json.RawMessage, ref contribImageRef) (contribConte
 		}
 	}
 	return c, nil
+}
+
+// contribBadRun 段落和格子共用的片段规矩；有不对的返回哪一片、哪里不对。
+func contribBadRun(path string, runs []contribRun) (string, string) {
+	for j, r := range runs {
+		rp := path + ".runs[" + strconv.Itoa(j) + "]"
+		switch {
+		case r.Type != "txt" && r.Type != "link":
+			return rp, "片段只有 txt、link 两种"
+		case r.Type == "link" && !contribHTTPURL(r.Href):
+			return rp, "链接只许 http、https"
+		case r.Type == "txt" && r.Href != "":
+			return rp, "普通文字不带链接"
+		case !utf8.ValidString(r.Text) || strings.ContainsRune(r.Text, 0):
+			return rp, "有不能用的字符"
+		}
+	}
+	return "", ""
 }
 
 func contribImageID(src string, ref contribImageRef) (string, bool) {
@@ -249,13 +288,17 @@ func (c contribContent) missing() string {
 	return ""
 }
 
-// layoutBlocks 交给渲染器的正文块：图一律写成占位地址，尺寸照内容里写的。
+// layoutBlocks 交给渲染器的正文块：图一律写成占位地址，尺寸照内容里写的；表格逐格带上片段和表头标记。
 func (c contribContent) layoutBlocks(ref contribImageRef) []Block {
 	out := make([]Block, 0, len(c.Blocks))
 	for _, b := range c.Blocks {
-		lb := Block{K: b.K, Text: b.Text, Level: b.Level, DataW: b.DataW, DataH: b.DataH, DataRatio: b.DataRatio}
-		for _, r := range b.Runs {
-			lb.Runs = append(lb.Runs, Run{Type: r.Type, Text: r.Text, Bold: r.Bold, Href: r.Href})
+		lb := Block{K: b.K, Text: b.Text, Level: b.Level, DataW: b.DataW, DataH: b.DataH, DataRatio: b.DataRatio, Runs: contribLayoutRuns(b.Runs)}
+		for _, row := range b.Rows {
+			cells := make([]TableCell, len(row))
+			for i, cell := range row {
+				cells[i] = TableCell{Runs: contribLayoutRuns(cell.Runs), Header: cell.Header}
+			}
+			lb.Rows = append(lb.Rows, cells)
 		}
 		if b.K == "img" {
 			id, _ := contribImageID(b.Src, ref)
@@ -266,19 +309,38 @@ func (c contribContent) layoutBlocks(ref contribImageRef) []Block {
 	return out
 }
 
-// plainText 送风险检查的全文（红线 35：正文全文送模型）。
+func contribLayoutRuns(runs []contribRun) []Run {
+	var out []Run
+	for _, r := range runs {
+		out = append(out, Run{Type: r.Type, Text: r.Text, Bold: r.Bold, Href: r.Href})
+	}
+	return out
+}
+
+// plainText 送风险检查的全文（红线 35：正文全文送模型）；表格一行一行，格子之间用竖线隔开。
 func (c contribContent) plainText() string {
+	runsText := func(runs []contribRun) string {
+		var sb strings.Builder
+		for _, r := range runs {
+			sb.WriteString(r.Text)
+		}
+		return sb.String()
+	}
 	var lines []string
 	for _, b := range c.Blocks {
 		switch b.K {
 		case "txt":
-			var sb strings.Builder
-			for _, r := range b.Runs {
-				sb.WriteString(r.Text)
-			}
-			lines = append(lines, sb.String())
+			lines = append(lines, runsText(b.Runs))
 		case "h", "cap":
 			lines = append(lines, b.Text)
+		case "table":
+			for _, row := range b.Rows {
+				cells := make([]string, len(row))
+				for i, cell := range row {
+					cells[i] = strings.Join(strings.Fields(runsText(cell.Runs)), " ")
+				}
+				lines = append(lines, strings.Join(cells, " | "))
+			}
 		}
 	}
 	return strings.Join(lines, "\n")

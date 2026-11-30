@@ -439,6 +439,16 @@ test('ft-default：表格 CMS 存活开关沿 headless 路径传到 shared/table
   assert.match(washed, /<td align="center">植物基饮料<\/td>/, '清洗后正文格仍居中');
 });
 
+// 客户投稿交给渲染服务的整份请求，由 Go 测试 TestContribRenderRequestSample 照 contribRenderRequest 写出（红线 55）。
+test('客户投稿：带表格的稿排出网站表格，表头、加粗、段内换行、链接、空格子都在', async () => {
+  const req = JSON.parse(await readFile(new URL('../api/testdata/contrib-render-request.json', import.meta.url), 'utf8'));
+  const { html } = await renderArticle(req);
+  const td = '<td align="center" bgcolor="#01396a" style="[^"]*">';
+  assert.match(html, new RegExp(`<table border="1" cellpadding="8" [^>]*><tbody><tr>${td}<strong>排名</strong></td>${td}<strong>公司 &lt;名称&gt;</strong></td>`));
+  assert.match(html, /<td align="center" style="[^"]*"><strong>雀巢<\/strong><br><a href="https:\/\/example\.com\/n\?a=1&amp;b=2" target="_blank" rel="noopener">官网<\/a><\/td><td align="center" style="[^"]*"><br><\/td><\/tr><\/tbody><\/table>/);
+  assert.ok(html.indexOf('</table>') < html.indexOf('表后一段'), '表格在表后那段前面');
+});
+
 test('fbif：网站渠道接入不影响当前公众号 golden（红线 #19）', async () => {
   // golden 由当前 render.mjs + 同一 fixture + 同一样例生成（生成方式见文件头）。
   // 任何 fbif 字节漂移（哪怕空格）都意味着渠道参数化渗漏进了公众号路径——直接打回。

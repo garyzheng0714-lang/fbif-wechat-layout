@@ -87,7 +87,12 @@ func newContribPipeline(store *contribJobStore) *contribPipeline {
 // renderContribHTML 投稿正文排成 FoodTalks 网站的样子：默认规则包、不出页脚（投稿的开头署名、文末声明还没定，
 // 框架方案待确认第 9 条）、不算自家原创、出处写投稿公司。和投稿系统的假排版工具传的一样。
 func renderContribHTML(ctx context.Context, c contribContent, member contribMember, ref contribImageRef) (publishRenderResult, error) {
-	return callRenderService(ctx, map[string]any{
+	return callRenderService(ctx, contribRenderRequest(c, member, ref))
+}
+
+// contribRenderRequest 交给渲染服务的整份请求；testdata/contrib-render-request.json 存一份样例，Node 测试拿它真排一遍网站。
+func contribRenderRequest(c contribContent, member contribMember, ref contribImageRef) map[string]any {
+	return map[string]any{
 		"title":      c.Title,
 		"source":     "",
 		"blocks":     c.layoutBlocks(ref),
@@ -96,7 +101,7 @@ func renderContribHTML(ctx context.Context, c contribContent, member contribMemb
 		"packId":     "ft-default",
 		"ruleMode":   "latest",
 		"provenance": articleProvenance{Original: false, Source: member.Company},
-	})
+	}
 }
 
 func (p *contribPipeline) submit(sub contribSubmission) (contribJob, bool, error) {

@@ -60,7 +60,7 @@ func loadContribVector(t *testing.T) contribVector {
 func TestContribParseRejectsOutsideWhitelist(t *testing.T) {
 	base := `{"title":"t","subtype":"other","summary":"","sourceName":"","author":"","coverImageId":"c1","blocks":%s}`
 	cases := map[string]string{
-		"多一种块":       `[{"k":"table","rows":[]}]`,
+		"多一种块":       `[{"k":"video","src":"https://example.com/a.mp4"}]`,
 		"多一个字段":      `[{"k":"txt","runs":[{"type":"txt","text":"a"}],"color":"red"}]`,
 		"片段带字色":      `[{"k":"txt","runs":[{"type":"txt","text":"a","color":"ff0000"}]}]`,
 		"脚本链接":       `[{"k":"txt","runs":[{"type":"link","text":"a","href":"javascript:alert(1)"}]}]`,
@@ -72,6 +72,23 @@ func TestContribParseRejectsOutsideWhitelist(t *testing.T) {
 		"普通文字带链接":    `[{"k":"txt","runs":[{"type":"txt","text":"a","href":"https://example.com"}]}]`,
 		"内容后面还有一个对象": `[]}{"x":1`,
 	}
+	row := func(n int) string { return "[" + strings.TrimSuffix(strings.Repeat(`{},`, n), ",") + "]" }
+	for name, blocks := range map[string]string{
+		"表格没有行":      `[{"k":"table","rows":[]}]`,
+		"表格有空行":      `[{"k":"table","rows":[[]]}]`,
+		"表格行不齐":      `[{"k":"table","rows":[[{},{}],[{}]]}]`,
+		"表格超 100 行":  `[{"k":"table","rows":[` + strings.TrimSuffix(strings.Repeat(row(1)+",", 101), ",") + `]}]`,
+		"表格超 20 列":   `[{"k":"table","rows":[` + row(21) + `]}]`,
+		"表格多一个字段":    `[{"k":"table","rows":[[{}]],"text":"x"}]`,
+		"表格带 runs":   `[{"k":"table","rows":[[{}]],"runs":[{"type":"txt","text":"a"}]}]`,
+		"格子多一个字段":    `[{"k":"table","rows":[[{"runs":[{"type":"txt","text":"a"}],"colspan":2}]]}]`,
+		"格子里坏链接":     `[{"k":"table","rows":[[{"runs":[{"type":"link","text":"a","href":"javascript:alert(1)"}]}]]}]`,
+		"格子里片段带字色":   `[{"k":"table","rows":[[{"runs":[{"type":"txt","text":"a","color":"ff0000"}]}]]}]`,
+		"格子里普通文字带链接": `[{"k":"table","rows":[[{"runs":[{"type":"txt","text":"a","href":"https://example.com"}]}]]}]`,
+		"段落带 rows":   `[{"k":"txt","runs":[{"type":"txt","text":"a"}],"rows":[[{}]]}]`,
+	} {
+		cases[name] = blocks
+	}
 	for name, blocks := range cases {
 		if _, err := parseContribContent(json.RawMessage(fmt.Sprintf(base, blocks)), contribRefStored); !errors.Is(err, errContribContent) {
 			t.Errorf("%s：应该拒收，结果 %v", name, err)
@@ -79,6 +96,75 @@ func TestContribParseRejectsOutsideWhitelist(t *testing.T) {
 	}
 	if _, err := parseContribContent(json.RawMessage(fmt.Sprintf(base, `[{"k":"img","src":"https://contrib.invalid/img/a1"},{"k":"cap","text":"图"}]`)), contribRefPlaceholder); err != nil {
 		t.Fatalf("排版预览用占位地址应该收：%v", err)
+	}
+}
+
+// 表格收得下：100 行、20 列、空格子；header:false 和空 runs 规范掉，格子里的字进全文审核，只有表格也算有正文。
+func TestContribParseTable(t *testing.T) {
+	cells := strings.TrimSuffix(strings.Repeat(`{"runs":[],"header":false},`, contribTableMaxCols), ",")
+	rows := strings.TrimSuffix(strings.Repeat("["+cells+"],", contribTableMaxRows), ",")
+	big := `{"title":"t","subtype":"other","summary":"","sourceName":"","author":"","coverImageId":"c1","blocks":[{"k":"table","rows":[` + rows + `]}]}`
+	c, err := parseContribContent(json.RawMessage(big), contribRefStored)
+	if err != nil {
+		t.Fatalf("100 行 20 列应该收：%v", err)
+	}
+	if got := string(c.canonical()); strings.Contains(got, "header") || strings.Contains(got, `"runs"`) || !strings.Contains(got, `"rows":[[{},{}`) {
+		t.Fatalf("header:false 和空 runs 应该规范掉，留空格子 {}：%.200s", got)
+	}
+
+	one := `{"title":"t","subtype":"other","summary":"","sourceName":"","author":"","coverImageId":"c1","blocks":[{"k":"table","rows":[` +
+		`[{"runs":[{"type":"txt","text":"品牌"}],"header":true},{"runs":[{"type":"txt","text":"说明"}],"header":true}],` +
+		`[{"runs":[{"type":"txt","text":"雀巢","bold":true}]},{"runs":[{"type":"txt","text":"甲"},{"type":"txt","text":"\n"},{"type":"link","text":"官网","href":"https://example.com"}]}],` +
+		`[{},{"runs":[{"type":"txt","text":"只有右边"}]}]]}]}`
+	c, err = parseContribContent(json.RawMessage(one), contribRefStored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := c.plainText(), "品牌 | 说明\n雀巢 | 甲 官网\n | 只有右边"; got != want {
+		t.Fatalf("送审全文 %q，应为 %q", got, want)
+	}
+	if m := c.missing(); m != "" {
+		t.Fatalf("只有表格也算有正文：%s", m)
+	}
+}
+
+// 交给渲染服务的整份请求存成样例（testdata/contrib-render-request.json），tests/render-service-site.test.mjs 拿它真排一遍网站表格。
+// 请求一变就失败，看过确认后 GOLDEN_UPDATE=1 go test -run TestContribRenderRequestSample 重写。
+func TestContribRenderRequestSample(t *testing.T) {
+	c, err := parseContribContent(loadContribVector(t).Content, contribRefStored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := contribRenderRequest(c, contribMember{Company: c.SourceName}, contribRefStored)
+	got, err := json.MarshalIndent(req, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = append(got, '\n')
+	var table *Block
+	for i, b := range req["blocks"].([]Block) {
+		if b.K == "table" {
+			table = &req["blocks"].([]Block)[i]
+		}
+	}
+	if table == nil || len(table.Rows) != 2 || !table.Rows[0][0].Header || table.Rows[1][0].Header ||
+		!table.Rows[1][1].Runs[0].Bold || table.Rows[1][1].Runs[1].Text != "\n" || table.Rows[1][1].Runs[2].Href != "https://example.com/n?a=1&b=2" ||
+		len(table.Rows[1][2].Runs) != 0 {
+		t.Fatalf("表格交给排版时表头、加粗、换行、链接、空格子要原样带上：%+v", table)
+	}
+	const path = "testdata/contrib-render-request.json"
+	if os.Getenv("GOLDEN_UPDATE") != "" {
+		if err := os.WriteFile(path, got, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("没有 %s：GOLDEN_UPDATE=1 go test -run TestContribRenderRequestSample 生成后看过再提交", path)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("交给渲染服务的请求变了，看过确认后 GOLDEN_UPDATE=1 重写：\n%s", got)
 	}
 }
 
