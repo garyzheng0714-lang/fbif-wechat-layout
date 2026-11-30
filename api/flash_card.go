@@ -11,6 +11,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -33,6 +35,16 @@ type flashCardActionValue struct {
 }
 
 // site 是发到哪（FoodTalks 测试站 / FoodTalks），卡上的标题、确认框、状态都照它说。
+// flashCardHash 卡片的指纹：同一篇、同一个样子算出来一样，改了卡片样子就不一样。
+func flashCardHash(card map[string]any) string {
+	raw, err := json.Marshal(card)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:8])
+}
+
 func buildFlashCard(job flashJob, now time.Time, site string) map[string]any {
 	return composeFlashCard(job, false, site)
 }

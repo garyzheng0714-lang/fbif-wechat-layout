@@ -86,6 +86,7 @@ type flashJob struct {
 
 	CardMessageID string `json:"card_message_id,omitempty"`
 	CardChatID    string `json:"card_chat_id,omitempty"` // 卡发在哪个群；中台换了审核群，没审完的就往新群重发一张
+	CardHash      string `json:"card_hash,omitempty"`    // 群里那张卡现在长什么样；上线后卡片样子变了，没审完的原位换新
 	ReviewedBy    string `json:"reviewed_by,omitempty"`
 	ReviewedAt    string `json:"reviewed_at,omitempty"`
 

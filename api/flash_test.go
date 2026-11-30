@@ -590,6 +590,64 @@ func TestFlashResendsPendingCardWhenReviewChatChanges(t *testing.T) {
 	waitCard("oc_flash_new", 3)
 }
 
+// 上线换了卡片样子（2026-11-30 按钮改成发布、不发、修改）：群里没审完的卡原位换新，不另发一张；样子没变的不动。
+func TestFlashRefreshesPendingCardWhenCardChanges(t *testing.T) {
+	env := newFlashTestEnv(t)
+	env.src["h1"] = flashTestSource("h1")
+	job, _, _ := env.p.submit("h1", "", "")
+	job = waitFlashStage(t, env.p, job.ID, flashStageAwaitingReview)
+	updates := func() int {
+		env.cards.mu.Lock()
+		defer env.cards.mu.Unlock()
+		return len(env.cards.updated)
+	}
+	waitIdle := func() flashJob {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for env.p.busy(job.ID) {
+			if time.Now().After(deadline) {
+				t.Fatal("等不到这一条停下")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		got, err := env.p.store.byID(job.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	got := waitIdle()
+	if got.CardHash == "" || got.CardHash != flashCardHash(env.p.card(got)) {
+		t.Fatalf("发卡后要记下卡的样子：%q", got.CardHash)
+	}
+	before := updates()
+
+	env.p.recover()
+	waitIdle()
+	if n := updates(); n != before {
+		t.Fatalf("样子没变不该动卡，改了 %d 次", n-before)
+	}
+
+	if _, err := env.p.store.update(job.ID, func(j *flashJob) { j.CardHash = "旧样子" }); err != nil {
+		t.Fatal(err)
+	}
+	env.p.recover()
+	deadline := time.Now().Add(5 * time.Second)
+	for updates() == before {
+		if time.Now().After(deadline) {
+			t.Fatal("卡片样子变了，没审完的卡要原位换新")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	got = waitIdle()
+	if env.cards.sentCount() != 1 || got.CardMessageID != "om_flash_card_1" {
+		t.Fatalf("换新是原位改，不另发：发了 %d 张，卡 %q", env.cards.sentCount(), got.CardMessageID)
+	}
+	if got.CardHash != flashCardHash(env.p.card(got)) {
+		t.Fatalf("换新后要记下新样子：%q", got.CardHash)
+	}
+}
+
 // ---- 入口 ----
 
 func TestFlashSyncIntake(t *testing.T) {

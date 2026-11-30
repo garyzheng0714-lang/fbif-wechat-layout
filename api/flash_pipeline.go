@@ -149,7 +149,8 @@ func (p *flashPipeline) recover() {
 		if j.terminal() || j.Stage == flashStageFailed {
 			continue
 		}
-		if j.Stage == flashStageAwaitingReview && (p.cards == nil || p.cardInReviewChat(j)) {
+		// 待审核的卡在现在的群里、样子也没变就不动；上线换了卡片样子的，原位换新（stepCard）。
+		if j.Stage == flashStageAwaitingReview && (p.cards == nil || (p.cardInReviewChat(j) && j.CardHash == flashCardHash(p.card(j)))) {
 			continue
 		}
 		if at, err := time.Parse(time.RFC3339, j.RetryAt); err == nil && at.After(p.now()) {
@@ -488,7 +489,9 @@ func (p *flashPipeline) stepCard(job flashJob) {
 	if p.cardInReviewChat(job) {
 		if err := p.cards.update(ctx, job.CardMessageID, card); err != nil {
 			log.Printf("flash: WARN #%d 更新卡片没成：%v", job.ID, err)
+			return
 		}
+		p.noteCardHash(job.ID, card)
 		return
 	}
 	msgID, err := p.cards.send(ctx, card)
@@ -497,8 +500,14 @@ func (p *flashPipeline) stepCard(job flashJob) {
 		p.scheduleAt(job.ID, p.now().Add(5*time.Minute))
 		return
 	}
-	chat := p.cards.chatID()
-	_, _ = p.store.update(job.ID, func(j *flashJob) { j.CardMessageID, j.CardChatID = msgID, chat })
+	chat, hash := p.cards.chatID(), flashCardHash(card)
+	_, _ = p.store.update(job.ID, func(j *flashJob) { j.CardMessageID, j.CardChatID, j.CardHash = msgID, chat, hash })
+}
+
+// noteCardHash 记下群里那张卡现在的样子，下次上线比对。
+func (p *flashPipeline) noteCardHash(id int64, card map[string]any) {
+	hash := flashCardHash(card)
+	_, _ = p.store.update(id, func(j *flashJob) { j.CardHash = hash })
 }
 
 // refreshCard 状态变了把卡片原位改掉（发过卡才改）。
@@ -508,9 +517,12 @@ func (p *flashPipeline) refreshCard(job flashJob) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := p.cards.update(ctx, job.CardMessageID, p.card(job)); err != nil {
+	card := p.card(job)
+	if err := p.cards.update(ctx, job.CardMessageID, card); err != nil {
 		log.Printf("flash: WARN #%d 更新卡片没成：%v", job.ID, err)
+		return
 	}
+	p.noteCardHash(job.ID, card)
 }
 
 // approve 人点了通过：这一版查过、没有挡发布的风险，才进发布。
