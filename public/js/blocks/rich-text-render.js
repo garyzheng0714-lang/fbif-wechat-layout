@@ -33,27 +33,37 @@ function collectStyle(el) {
   return out;
 }
 
+// 渠道给了 ch.text 就按「每段字自己带齐样式」出（公众号要每段字套 leaf + textstyle，不能
+// span 套 span）：样式一路合并到字上，元素本身不再包一层；链接把 href 传给 ch.text 由它包进去。
+// 没给 ch.text（网站）照旧 span 套 span，输出逐字不变。
+function linkHref(node) {
+  const href = (node.getAttribute && node.getAttribute('href')) || '';
+  // 协议白名单：防 javascript:/data: 经 localStorage 快照路径绕过后端 sanitize（codex P2 review）。
+  return /^(https?:|mailto:)/i.test(String(href).trim()) ? href : '#';
+}
+
 // renderInlineNode 递归把 inline 节点转渠道 HTML（合并嵌套样式：子继承父）。
-function renderInlineNode(node, ch, inherited) {
-  if (node.nodeType === 3) return esc(node.textContent); // 文本节点
+function renderInlineNode(node, ch, inherited, href = '') {
+  if (node.nodeType === 3) { // 文本节点
+    if (ch.text) return node.textContent ? ch.text(inherited, esc(node.textContent), href) : '';
+    return esc(node.textContent);
+  }
   if (node.nodeType !== 1) return '';
   const tag = (node.tagName || '').toLowerCase();
   if (tag === 'br') return '<br>';
   const merged = Object.assign({}, inherited, collectStyle(node));
+  const childHref = ch.text && tag === 'a' ? linkHref(node) : href;
   let inner = '';
-  node.childNodes.forEach((c) => { inner += renderInlineNode(c, ch, merged); });
-  if (tag === 'a') {
-    let href = (node.getAttribute && node.getAttribute('href')) || '';
-    // 协议白名单：防 javascript:/data: 经 localStorage 快照路径绕过后端 sanitize（codex P2 review）。
-    if (!/^(https?:|mailto:)/i.test(String(href).trim())) href = '#';
-    return ch.link(href, merged, inner);
-  }
+  node.childNodes.forEach((c) => { inner += renderInlineNode(c, ch, merged, childHref); });
+  if (ch.text) return inner;
+  if (tag === 'a') return ch.link(linkHref(node), merged, inner);
   return ch.span(merged, inner);
 }
 
 // richTextToInline 把中性富文本 html 转成渠道 inline-style HTML。
 //   parseDoc(html) → document（querySelectorAll/childNodes）
 //   ch: { span(styleObj, inner), link(href, styleObj, inner), pWrap(align, inner) }
+//       可选 text(styleObj, textHtml, href)：给了就每段字自己出（见 renderInlineNode 上的说明）
 export function richTextToInline(html, parseDoc, ch) {
   if (!html || !String(html).trim()) return '';
   // parseDoc 返回「内容容器」：生产 = DOMParser 的 body（浏览器自动补 html/body）；测试 = linkedom
@@ -72,7 +82,7 @@ export function richTextToInline(html, parseDoc, ch) {
   Array.from(root.childNodes).forEach((node) => {
     if (node.nodeType === 3) { // 顶层文本（非空白才成段）
       const t = node.textContent;
-      if (t && t.trim()) inlineBuf.push(esc(t));
+      if (t && t.trim()) inlineBuf.push(ch.text ? ch.text({}, esc(t), '') : esc(t));
       return;
     }
     if (node.nodeType !== 1) return;
@@ -85,9 +95,14 @@ export function richTextToInline(html, parseDoc, ch) {
       const blockStyle = collectStyle(node); // p 自身 color/font-size 等（codex P2 review #2）
       delete blockStyle['text-align'];       // 块级对齐由 pWrap 处理，不进 span
       let inner = '';
-      node.childNodes.forEach((c) => { inner += renderInlineNode(c, ch, {}); });
-      // p 自身样式包裹整段（让纯文本也带上 color/font-size；内层 span 的同名属性自然覆盖）
-      if (Object.keys(blockStyle).length) inner = ch.span(blockStyle, inner);
+      if (ch.text) {
+        // p 自身样式直接合并到每段字上（内层同名属性照样覆盖）。
+        node.childNodes.forEach((c) => { inner += renderInlineNode(c, ch, blockStyle); });
+      } else {
+        node.childNodes.forEach((c) => { inner += renderInlineNode(c, ch, {}); });
+        // p 自身样式包裹整段（让纯文本也带上 color/font-size；内层 span 的同名属性自然覆盖）
+        if (Object.keys(blockStyle).length) inner = ch.span(blockStyle, inner);
+      }
       out.push(ch.pWrap(align, inner));
       return;
     }
@@ -101,7 +116,8 @@ export function richTextToInline(html, parseDoc, ch) {
         idx += 1;
         let inner = '';
         li.childNodes.forEach((c) => { inner += renderInlineNode(c, ch, {}); });
-        out.push(ch.pWrap('left', (ordered ? `${idx}. ` : '• ') + inner)); // ol 递增序号、ul 圆点
+        const marker = ordered ? `${idx}. ` : '• ';
+        out.push(ch.pWrap('left', (ch.text ? ch.text({}, marker, '') : marker) + inner)); // ol 递增序号、ul 圆点
       });
       return;
     }

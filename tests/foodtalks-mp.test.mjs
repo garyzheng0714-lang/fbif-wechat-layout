@@ -44,8 +44,8 @@ test('网站开头署名挪到文末：来源、作者逐行深蓝斜体，再�
     '*投稿与商务合作请在后台回复“商务合作”。',
   ]);
   const html = out.lines.join('\n');
-  assert.match(html, /<section style="margin: 0 8px 0px;[^"]*"><span style="font-size: 15px; line-height: 1\.75; color: #02396b;[^"]*font-style: italic;">来源：懂经<\/span>/, '来源紧贴作者、深蓝斜体');
-  assert.match(html, /margin: 0 8px 20px;[^"]*"><span[^>]*>作者：叶宇</, '署名后空一行再接提示');
+  assert.match(html, /<section style="margin: 0 8px 0px;[^"]*"><span leaf=""[^>]*><span textstyle="" style="font-size: 15px; line-height: 1\.75; color: #02396b;[^"]*font-style: italic;">来源：懂经<\/span>/, '来源紧贴作者、深蓝斜体');
+  assert.match(html, /margin: 0 8px 20px;[^"]*"><span leaf=""[^>]*><span textstyle=""[^>]*>作者：叶宇</, '署名后空一行再接提示');
   assert.match(html, /font-weight: bold; font-style: italic;">提示：</, '「提示：」粗斜体');
 });
 
@@ -78,7 +78,7 @@ test('网站标题1 → 饼干序号图 + 18px 深蓝粗体居中；连着两个
   const third = text.indexOf('山姆2026 / 一边狂开，一边圈地');
   assert.equal(text[third - 1], '[图 03.png]', '第三个标题用 03');
   assert.ok(out.lines.join('\n').includes('/assets/foodtalks-mp/sections/01.png'), '饼干序号图（不是什么是系列那套）');
-  assert.match(out.lines.join('\n'), /font-size: 18px; line-height: 1\.75; color: #02396b;[^"]*font-weight: bold;">黑龙江首家山姆<\/span><br><span[^>]*>落子哈尔滨/);
+  assert.match(out.lines.join('\n'), /font-size: 18px; line-height: 1\.75; color: #02396b;[^"]*font-weight: bold;">黑龙江首家山姆<\/span><\/span><br><span leaf=""[^>]*><span textstyle=""[^>]*>落子哈尔滨/);
 });
 
 test('图注去句末句号，「来源：」写成「图片来源：」', () => {
@@ -117,7 +117,7 @@ test('英文稿正文 14px；列表项加小黑点', () => {
   }, { config });
   const html = out.lines.join('\n');
   assert.match(html, /font-size: 14px;[^"]*">Nestle is cutting/);
-  assert.match(html, />• <\/span><span[^>]*>Capsules down/);
+  assert.match(html, />• <\/span><\/span><span leaf=""[^>]*><span textstyle=""[^>]*>Capsules down/);
 });
 
 test('页脚：Bobo 名片 →「关注公众号」→ 名片卡提示 →「加入微信群」→ 食品资讯群码 → Lemon', () => {

@@ -92,8 +92,9 @@ function sectionAlignOf(html, text) {
   return m ? m[1] : null;
 }
 // 取含指定文字的 <span> 的内联 style。
+// 字的样式挂在公众号编辑器认的 textstyle 那层上（shared/wechat-text.js）。
 function spanStyleOf(html, text) {
-  const re = new RegExp(`<span style="([^"]*)">${text}`);
+  const re = new RegExp(`<span textstyle="" style="([^"]*)">${text}`);
   const m = html.match(re);
   return m ? m[1] : null;
 }

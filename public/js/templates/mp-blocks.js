@@ -11,6 +11,7 @@
 
 import { resolveAssetRefs } from '../asset-library.js';
 import { richTextToInline } from '../blocks/rich-text-render.js';
+import { wechatLeaf, wechatText } from './shared/wechat-text.js';
 import { filterSafeFooterHTMLLines } from '../footer-html-policy.js';
 
 // footer.html 标题/正文统一字体栈（mp-quote 优先 + 微信端字体回退）。&quot; 是 footer 原始转义形态，保留。
@@ -95,7 +96,15 @@ export function mpBlockRenderers(assetLibrary, scope = 'global', opts = {}) {
     if (s['background-color']) parts.push(`background-color:${colorToRgb(s['background-color'])}`);
     return parts.join(';') + ';';
   };
+  // 每段字套公众号编辑器认的 leaf + textstyle（wechatText）；没样式的字只套 leaf，与原来裸字同样显示。
   const mpCh = {
+    text: (s, t, href) => {
+      if (href) {
+        const style = mpSpan(s);
+        return wechatText(t, style, inner => `<a href="${esc(href)}" style="${style}">${inner}</a>`);
+      }
+      return Object.keys(s).length ? wechatText(t, mpSpan(s)) : wechatLeaf(t);
+    },
     span: (s, inner) => `<span style="${mpSpan(s)}">${inner}</span>`,
     link: (href, s, inner) => `<a href="${esc(href)}" style="${mpSpan(s)}">${inner}</a>`,
     pWrap: (align, inner) => `<p style="margin:0 8px;text-align:${align};padding:0;">${inner}</p>`,
@@ -122,7 +131,7 @@ export function mpBlockRenderers(assetLibrary, scope = 'global', opts = {}) {
       if (!lines.length) return '';
       const align = alignOr(f.align);
       const style = textBlockSpanStyle(f);
-      return lines.map(line => `<p style="margin:0 8px;padding:0;text-align:${align};"><span style="${style}">${esc(line)}</span></p>`).join('\n');
+      return lines.map(line => `<p style="margin:0 8px;padding:0;text-align:${align};">${wechatText(esc(line), style)}</p>`).join('\n');
     },
 
     // 自定义内容：html_lines 原样输出（历史段无损迁移 / 高级兜底）。
@@ -134,7 +143,7 @@ export function mpBlockRenderers(assetLibrary, scope = 'global', opts = {}) {
       const title = String(f.title == null ? '' : f.title).trim();
       const parts = ['<section data-role="paragraph">'];
       if (title) {
-        parts.push(`<section style="margin:20px 8px 20px;padding:0;${centerCss(f.center)}"><span style="${titleSpanStyle(f.title_color || '#544545', intOr(f.title_size, 17))}"><strong>${esc(title)}</strong></span></section>`);
+        parts.push(`<section style="margin:20px 8px 20px;padding:0;${centerCss(f.center)}">${wechatText(`<strong>${esc(title)}</strong>`, titleSpanStyle(f.title_color || '#544545', intOr(f.title_size, 17)))}</section>`);
       }
       parts.push(CARDS_WRAPPER_OPEN + '</section>');
       parts.push('</section>');

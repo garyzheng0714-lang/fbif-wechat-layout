@@ -33,12 +33,15 @@ const {
   resolveArticleFooterSelection,
 } = articleFooterModule;
 
-// ---- Gold-standard WeChat ProseMirror wrapping (now class-based) ----
+// 公众号编辑器认的字写法（leaf + textstyle 两层），三个公众号渲染器共用一份（为什么见该模块）。
+const wechatTextModule = await import('./shared/wechat-text.js' + assetQuery);
+const { wechatLeaf } = wechatTextModule;
+// 本模板的样式走 class，复制时由 css-inline 内联，所以 leaf 挂 class 而不直接写 style。
 function leafWrap(inner) {
-  return '<span leaf="" class="wx-leaf">' + inner + '</span>';
+  return wechatLeaf(inner, ' class="wx-leaf"');
 }
 function leafWrapAuthor(inner) {
-  return '<span leaf="" class="wx-la">' + inner + '</span>';
+  return wechatLeaf(inner, ' class="wx-la"');
 }
 
 function ruleNumber(key) {

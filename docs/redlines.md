@@ -46,6 +46,8 @@ CLAUDE.md 每条只写一句现行边界；这里是完整做法，小节名与 
 
 19. **渠道物理隔离**：FoodTalks 渲染器、behavior、页脚、署名与公众号分离，双方渲染器禁互相 import；网站署名 `#888`、14px、斜体；改网站时 `templates/fbif.js` 字节不动。原文的字色不进 FoodTalks（2026-11-05 用户：「不需要保留颜色，可以保留加粗」）：公众号里彩色加粗的强调句只留加粗，斜体、跟正文不一样的字号照留（`foodtalks-site.js` `runEmphasisStyle`）。公众号排版也不带原文字色（2026-11-06 用户：「公众号排版这里的原文字体颜色也希望去掉，保留加粗」）：正文片段一律吃规则正文色，飞书灰色注释同样不带，列表符号的颜色照留（`fbif.js` `renderRuns`）。外发头条号、百家号也不带（同日用户：「头条号、百家号外发也去掉原文字色」）：外发正文块的片段只有文字和加粗（`distribution_blocks.go` `cleanDistributionRuns`）。
 
+公众号的每段字都套公众号编辑器认的两层（`<span leaf>` 里 `<span textstyle>`），写法只在 `templates/shared/wechat-text.js`，`fbif.js`、`foodtalks-series.js`、`mp-blocks.js`（底部区块）都从它拼：不套的字粘进后台先显示正常，编辑器过一阵重整就整篇变回 17 号黑字、加粗没了。2026-04 只修了 FBIF 模板，2026-11-30 FoodTalks食品资讯用的系列模板没跟上又出一次，所以改成一份写法、按注册表考所有公众号账号（`tests/wechat-text.test.mjs`），新加的号自动在内；网站渲染器不用这两层。
+
 ## §26 发布安全与恢复
 
 26. **发布安全与恢复（2026-07-10 审计；2026-08-14 手工优先裁定；2026-08-24 自动发布开关）**：公开须持久 approve（人工，或管理后台「发布链路 → 自动发布」打开后的系统 `system:auto_publish`）+ 时间、风险 `pass|warning`、版本匹配；否则 fail closed。开关默认关；只作用于新同步稿第一次进审核（`auto_publish_eligible`：从未发卡、从未审核），已在待审核的、回源重排或重新暂存的老稿一律不自动公开（2026-10-08 #19 事故）；落过 failed 的（`failed_before`）、进 FoodTalks 时离建单超过 24 小时的（`publishAutoPublishMaxAge`）也停待审核等人确认（2026-11-01 #296：10-18 搬图失败挂了两周，重试成功会把旧闻直接发上站）。阻断级、同题已发布仍停待审核，不自动翻开。群卡保留，已发布卡可下线。外调前落 intent；不确定结果进 reconciliation，禁盲重试；搬图（mirroring）转存失败不一次判死，留在 mirroring 隔 1/5/10/15/15 分钟自动再试 5 次，还不行才 failed（`publish_mirror_retry.go`；原文没封面这类再试也没用的当场 failed）；失败任务在管理后台「失败任务」点重试/放弃（`GET /api/publish/failed-jobs`，调现成的 retry/abandon；下线、重新发布失败的已上过站，不给放弃）；`source_key` 永久去重。飞书验 token/审核人、清洗外部文本、持久 outbox；回调只落决策，发布异步可恢复。JSON store 仅单实例。CMS 手工稿为准，库存禁覆盖；卡片前标题查重标红、状态标签写「待审核·重复发布」（2026-10-26），`stagePublicize` 落 intent 前复查，命中/查询失败 fail closed；仅修流水线未人工改稿。**`stageRepublish` 尚无同题硬门，暂不可发布。**
@@ -158,7 +160,7 @@ CLAUDE.md 每条只写一句现行边界；这里是完整做法，小节名与 
 
 - 9/23/25：`copy-behavior/uploader/wechat-draft-survival/copy-session/active-rule-selector`。
 
-- 19–24：`site-footer-parity/series-blocks-fidelity/foodtalks-site-config-flow/table-renderer-shared/foodtalks-site-docx`；原文字色不带 `tests/render-service-site.test.mjs`、`tests/fbif-template.test.mjs`（`原文字色不带`）、`api/distribution_blocks_test.go`（`TestDistributionBlocksFollowContract`）。
+- 19–24：公众号每段字套 leaf + textstyle `tests/wechat-text.test.mjs`；`site-footer-parity/series-blocks-fidelity/foodtalks-site-config-flow/table-renderer-shared/foodtalks-site-docx`；原文字色不带 `tests/render-service-site.test.mjs`、`tests/fbif-template.test.mjs`（`原文字色不带`）、`api/distribution_blocks_test.go`（`TestDistributionBlocksFollowContract`）。
 
 - 26：`api/publish_duplicate_guard_test.go`、`api/publish_auto_publish_test.go`、`api/publish_stage_retry_test.go`（搬图、排版服务暂时不可用自动重试 `TestPublishRenderUnavailableRetriesLater`、失败过或超 24 小时不自动发布、失败任务列表）、`tests/admin-failed-jobs.test.mjs`；27/36：`tests/deploy-transaction.test.mjs`。
 

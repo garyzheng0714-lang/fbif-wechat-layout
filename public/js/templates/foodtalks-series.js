@@ -24,6 +24,9 @@ const tableModule = await import('./shared/table-renderer.js' + assetQuery);
 const imageSwipeModule = await import('./shared/image-swipe.js' + assetQuery);
 const { groupImageSwipes, renderImageSwipe } = imageSwipeModule;
 const { renderTable: renderSharedTable } = tableModule;
+// 公众号编辑器认的字写法（leaf + textstyle 两层）：与 fbif 共用的中性模块，不套就会被编辑器事后清成默认 17 号。
+const wechatTextModule = await import('./shared/wechat-text.js' + assetQuery);
+const { wechatText } = wechatTextModule;
 // 底部统一区块模型：中性编排器 + 系列专属渲染器（红线#19：系列(公众号)渲染器独立，
 // 不 import mp-blocks/site-blocks；只 import 中性的 block-render 编排层与 asset-library 解析）。
 const blockRenderModule = await import('../blocks/block-render.js' + assetQuery);
@@ -136,7 +139,8 @@ function moreArticlesTitle(f, sp) {
   if (!title) return '';
   const size = cfgNum(f, 'title_size', 17);
   const color = /^#[0-9a-fA-F]{6}$/.test(String(f.title_color || '')) ? f.title_color : sp.text;
-  return `<section style="margin:20px 8px 20px;padding:0;${centerCss(f.center)}"><span style="color:${color};font-size:${size}px;font-family:${sp.font};line-height:${sp.lh};font-style:normal;font-weight:normal;"><strong>${esc(title)}</strong></span></section>`;
+  const style = `color:${color};font-size:${size}px;font-family:${sp.font};line-height:${sp.lh};font-style:normal;font-weight:normal;`;
+  return `<section style="margin:20px 8px 20px;padding:0;${centerCss(f.center)}">${wechatText(`<strong>${esc(title)}</strong>`, style)}</section>`;
 }
 
 // 系列底部区块渲染器（type → HTML）。复用本模板的 imageSection，保持与正文同一字节口径
@@ -171,7 +175,7 @@ function seriesBlockRenderers(sp, assetLibrary, scope) {
         `font-style:${f.italic ? 'italic' : 'normal'};font-weight:${f.bold ? 'bold' : 'normal'};text-decoration:${f.underline ? 'underline' : 'none'};` +
         (bg ? `background-color:${bg};` : '');
       const align = alignOr(f.align);
-      return lines.map(line => `<p style="margin:0 8px;padding:0;text-align:${align};"><span style="${style}">${esc(line)}</span></p>`).join('\n');
+      return lines.map(line => `<p style="margin:0 8px;padding:0;text-align:${align};">${wechatText(esc(line), style)}</p>`).join('\n');
     },
     image: (f) => {
       const url = toUrl(f.image);
@@ -202,12 +206,13 @@ function seriesImageWidth(e, isHead, config) {
   return e.w || '100%';
 }
 
-// 文本 span（内联字号/颜色/字体）。
-function span(text, { size, color, bold, italic, sp }) {
-  const s =
-    `font-size: ${size}px; line-height: ${sp.lh}; color: ${color}; font-family: ${sp.font};` +
+// 一段字（内联字号/颜色/字体），套公众号编辑器认的 leaf + textstyle 两层。
+function spanStyle({ size, color, bold, italic, sp }) {
+  return `font-size: ${size}px; line-height: ${sp.lh}; color: ${color}; font-family: ${sp.font};` +
     (bold ? ' font-weight: bold;' : '') + (italic ? ' font-style: italic;' : '');
-  return `<span style="${s}">${esc(text)}</span>`;
+}
+function span(text, opts) {
+  return wechatText(esc(text), spanStyle(opts));
 }
 
 // runs → 内联 HTML（正文/参考/推荐条目）。link 渲成主色下划线。
@@ -218,9 +223,9 @@ function renderRuns(runs, { size, color, sp }) {
     }
     if (r.type === 'link') {
       const h = r.href || '';
-      const inner = span(r.text, { size, color: sp.link, sp });
-      if (!HTTP_RE.test(h)) return inner;
-      return `<a href="${escAttr(h)}" style="color: ${sp.link}; text-decoration: underline;">${inner}</a>`;
+      if (!HTTP_RE.test(h)) return span(r.text, { size, color: sp.link, sp });
+      return wechatText(esc(r.text), spanStyle({ size, color: sp.link, sp }),
+        inner => `<a href="${escAttr(h)}" style="color: ${sp.link}; text-decoration: underline;">${inner}</a>`);
     }
     return '';
   }).join('');
