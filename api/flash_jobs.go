@@ -83,6 +83,7 @@ type flashJob struct {
 	Usage    aiTokenUsage `json:"usage"` // 这一篇一共用掉的 token
 
 	CardMessageID string `json:"card_message_id,omitempty"`
+	CardChatID    string `json:"card_chat_id,omitempty"` // 卡发在哪个群；中台换了审核群，没审完的就往新群重发一张
 	ReviewedBy    string `json:"reviewed_by,omitempty"`
 	ReviewedAt    string `json:"reviewed_at,omitempty"`
 

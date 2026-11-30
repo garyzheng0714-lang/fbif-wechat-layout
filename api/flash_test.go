@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -75,16 +76,29 @@ func (s *fakeFlashSite) RecentNewsTitles(context.Context, int) ([]foodTalksNewsL
 
 type fakeFlashCards struct {
 	mu      sync.Mutex
+	chat    string // 空就是 oc_flash_test
 	sent    []map[string]any
 	updated []map[string]any
 }
 
-func (c *fakeFlashCards) chatID() string { return "oc_flash_test" }
+func (c *fakeFlashCards) chatID() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.chat == "" {
+		return "oc_flash_test"
+	}
+	return c.chat
+}
 func (c *fakeFlashCards) send(_ context.Context, card map[string]any) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.sent = append(c.sent, card)
-	return "om_flash_card_1", nil
+	return fmt.Sprintf("om_flash_card_%d", len(c.sent)), nil
+}
+func (c *fakeFlashCards) sentCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.sent)
 }
 func (c *fakeFlashCards) update(_ context.Context, _ string, card map[string]any) error {
 	c.mu.Lock()
@@ -505,6 +519,58 @@ func TestFlashStatusCallbackCarriesFlashEvent(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+// 中台换了审核群（2026-11-30 用户把内部群换成能拉关联组织伙伴的外部群）：没审完的卡往新群重发一张，
+// 没记群的老卡也算不在新群；群没换就不重发。
+func TestFlashResendsPendingCardWhenReviewChatChanges(t *testing.T) {
+	env := newFlashTestEnv(t)
+	env.src["c1"] = flashTestSource("c1")
+	job, _, _ := env.p.submit("c1", "", "")
+	job = waitFlashStage(t, env.p, job.ID, flashStageAwaitingReview)
+	if job.CardChatID != "oc_flash_test" || env.cards.sentCount() != 1 {
+		t.Fatalf("第一张卡该记在原群：群 %q，发了 %d 张", job.CardChatID, env.cards.sentCount())
+	}
+	waitCard := func(chat string, sent int) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			got, err := env.p.store.byID(job.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			env.p.mu.Lock()
+			running := env.p.running[job.ID]
+			env.p.mu.Unlock()
+			if got.CardChatID == chat && env.cards.sentCount() == sent && !running {
+				if got.CardMessageID != fmt.Sprintf("om_flash_card_%d", sent) {
+					t.Fatalf("卡片编号该换成新发的这张：%q", got.CardMessageID)
+				}
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("等不到卡发进 %s：现在记在 %q，发了 %d 张", chat, got.CardChatID, env.cards.sentCount())
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+
+	env.p.recover()
+	if n := env.cards.sentCount(); n != 1 {
+		t.Fatalf("群没换不该重发，发了 %d 张", n)
+	}
+
+	env.cards.mu.Lock()
+	env.cards.chat = "oc_flash_new"
+	env.cards.mu.Unlock()
+	env.p.recover()
+	waitCard("oc_flash_new", 2)
+
+	if _, err := env.p.store.update(job.ID, func(j *flashJob) { j.CardChatID = "" }); err != nil {
+		t.Fatal(err)
+	}
+	env.p.recover()
+	waitCard("oc_flash_new", 3)
 }
 
 // ---- 入口 ----

@@ -160,7 +160,7 @@ func (p *flashPipeline) recover() {
 		if j.terminal() || j.Stage == flashStageFailed {
 			continue
 		}
-		if j.Stage == flashStageAwaitingReview && (p.cards == nil || j.CardMessageID != "") {
+		if j.Stage == flashStageAwaitingReview && (p.cards == nil || p.cardInReviewChat(j)) {
 			continue
 		}
 		if at, err := time.Parse(time.RFC3339, j.RetryAt); err == nil && at.After(p.now()) {
@@ -531,7 +531,12 @@ func (p *flashPipeline) stepCheck(job flashJob) error {
 	return err
 }
 
-// stepCard 待审核：没发过卡就发，发过就原位更新。发卡失败不挡流程，过会儿再发。
+// cardInReviewChat 这一篇的卡就在现在的审核群里（没记群的老卡算不在）。
+func (p *flashPipeline) cardInReviewChat(job flashJob) bool {
+	return p.cards != nil && job.CardMessageID != "" && job.CardChatID == p.cards.chatID()
+}
+
+// stepCard 待审核：审核群里还没有这一篇的卡就发一张，有就原位更新。发卡失败不挡流程，过会儿再发。
 func (p *flashPipeline) stepCard(job flashJob) {
 	if p.cards == nil {
 		return
@@ -539,7 +544,7 @@ func (p *flashPipeline) stepCard(job flashJob) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	card := p.card(job)
-	if job.CardMessageID != "" {
+	if p.cardInReviewChat(job) {
 		if err := p.cards.update(ctx, job.CardMessageID, card); err != nil {
 			log.Printf("flash: WARN #%d 更新卡片没成：%v", job.ID, err)
 		}
@@ -551,7 +556,8 @@ func (p *flashPipeline) stepCard(job flashJob) {
 		p.scheduleAt(job.ID, p.now().Add(5*time.Minute))
 		return
 	}
-	_, _ = p.store.update(job.ID, func(j *flashJob) { j.CardMessageID = msgID })
+	chat := p.cards.chatID()
+	_, _ = p.store.update(job.ID, func(j *flashJob) { j.CardMessageID, j.CardChatID = msgID, chat })
 }
 
 // refreshCard 状态变了把卡片原位改掉（发过卡才改）。
