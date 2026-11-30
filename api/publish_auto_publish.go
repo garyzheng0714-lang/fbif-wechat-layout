@@ -23,8 +23,8 @@ func publishFirstReviewEntry(j *publishJob) bool {
 // 离建单不超过 publishAutoPublishMaxAge。2026-11-01 #296：10-18 搬图失败挂了两周，
 // 若重试成功仍按新稿算，会把两周前的旧闻直接发到 FoodTalks。
 func publishAutoPublishEligible(j *publishJob, now time.Time) bool {
-	if !publishFirstReviewEntry(j) || j.FailedBefore {
-		return false
+	if !publishFirstReviewEntry(j) || j.FailedBefore || !publishJobOnMainSite(*j) {
+		return false // 测试站的稿一律人点通过
 	}
 	created, err := time.Parse(time.RFC3339, j.CreatedAt)
 	if err != nil {

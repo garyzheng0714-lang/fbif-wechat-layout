@@ -211,7 +211,7 @@ func publishEditReportEligible(job publishJob, start, end time.Time) bool {
 	if job.Stage != publishStagePublished || job.FoodTalksNewsID <= 0 || strings.TrimSpace(job.ContentHTML) == "" {
 		return false
 	}
-	if publishStagingTargetMismatch(job) != nil {
+	if !publishJobOnMainSite(job) || publishStagingTargetMismatch(job) != nil {
 		return false
 	}
 	at, err := time.Parse(time.RFC3339, strings.TrimSpace(job.PublishedAt))
@@ -243,10 +243,7 @@ func (p *publishPipeline) buildPublishEditReport(ctx context.Context, start, end
 		summarizePublishEditReport(&report)
 		return report, nil
 	}
-	if p.foodTalks == nil {
-		return report, errors.New("FoodTalks 客户端未配置")
-	}
-	ft, err := p.foodTalks()
+	ft, err := p.mainSiteAPI()
 	if err != nil {
 		return report, err
 	}

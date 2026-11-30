@@ -1,0 +1,134 @@
+package main
+
+// publish_reprint.go — 自动转载（2026-11-30 用户定：资讯订阅从运营转载白名单里挑稿，每天最多 10 篇，先发 FoodTalks 测试站）。
+//
+// 资讯订阅照旧经 POST /api/publish/site-sync 只交链接，多带 "flow":"auto_reprint"（约定写在
+// docs/publish-intake-contract.md）。不带 flow 的请求和以前一字不差。带了的：
+//   - 建单时定站点：中台 REPRINT_FOODTALKS_TARGET 只有写 production 才发正式站，别的一律测试站，
+//     测试站凭证缺了就报错、不拿正式站的顶（foodtalks_site.go）；
+//   - 一律算转载（publishArticleProvenance），不外发、不自动公开，审核卡发网站自动运营群；
+//   - 照《互联网新闻信息服务管理规定》第十五条注明来源、原作者、原标题（渲染器已有：开头署名、文末「本文为X原创《原标题》」），
+//     编辑真实姓名用点通过的那个人在审核群里的名字，公开那一刻写进正文「责任编辑：X」。
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"html"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+)
+
+const (
+	publishFlowAutoReprint    = "auto_reprint"
+	reprintFoodTalksTargetEnv = "REPRINT_FOODTALKS_TARGET" // test（不填也是）或 production
+)
+
+// normalizePublishFlow 机器入口的 flow 只认空和 auto_reprint，别的 400：调用方写错了要马上知道，
+// 不能悄悄按普通稿发到正式站。
+func normalizePublishFlow(raw string) (string, error) {
+	switch strings.TrimSpace(raw) {
+	case "":
+		return "", nil
+	case publishFlowAutoReprint:
+		return publishFlowAutoReprint, nil
+	}
+	return "", fmt.Errorf("flow 只认 %q，收到 %q", publishFlowAutoReprint, raw)
+}
+
+// publishFlowSite 这条流程的稿发哪个站；建单时调一次，记在任务上，之后改中台也不影响已建的单。
+func publishFlowSite(flow string) string {
+	if flow != publishFlowAutoReprint {
+		return foodTalksSiteMain
+	}
+	if strings.TrimSpace(os.Getenv(reprintFoodTalksTargetEnv)) == "production" {
+		return foodTalksSiteMain
+	}
+	return foodTalksSiteTest
+}
+
+func publishJobIsAutoReprint(job publishJob) bool { return job.Flow == publishFlowAutoReprint }
+
+// reprintEditorName 自动转载稿的责任编辑：点通过的人在审核群里的名字。公开前调一次，读到就记在任务上，
+// 下线、重新发布、重同步都用同一个名字。读不到就报错、不公开：第十五条要写编辑真实姓名。
+func (p *publishPipeline) reprintEditorName(ctx context.Context, job publishJob) (string, error) {
+	if name := strings.TrimSpace(job.ReviewedByName); name != "" {
+		return name, nil
+	}
+	openID := strings.TrimSpace(job.ReviewedBy)
+	if !feishuOpenIDSafe(openID) {
+		return "", errors.New("自动转载稿要在审核卡上点通过，才署得上责任编辑的真实姓名")
+	}
+	if p == nil || p.reviewMemberName == nil {
+		return "", errors.New("读不到审核人的名字：审核应用没配好")
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	name, err := p.reviewMemberName(lookupCtx, job, openID)
+	if err != nil {
+		return "", fmt.Errorf("读审核人的真实姓名失败，先不公开：%w", err)
+	}
+	if name = strings.TrimSpace(name); name == "" {
+		return "", errors.New("审核群里找不到点通过的那个人，署不上责任编辑，先不公开")
+	}
+	updated, err := p.store.update(job.ID, func(current *publishJob) {
+		if current.ReviewedBy == openID {
+			current.ReviewedByName = name
+		}
+	})
+	if err != nil {
+		return "", err
+	}
+	if updated.ReviewedByName != name {
+		return "", errors.New("审核人刚刚变了，请重试")
+	}
+	return name, nil
+}
+
+// lookupReviewMemberName 审核应用读这篇卡所在群的成员，按 open_id 找名字（飞书群成员接口回的是真名）。
+func (p *publishPipeline) lookupReviewMemberName(ctx context.Context, job publishJob, openID string) (string, error) {
+	settings, apps, err := p.reviewDeliveryForJob(job)
+	if err != nil {
+		return "", err
+	}
+	for _, chatID := range settings.ChatIDs {
+		notifier, err := p.configuredReviewNotifier(settings, apps, chatID)
+		if err != nil {
+			return "", err
+		}
+		members, err := notifier.listChatMembers(ctx, chatID)
+		if err != nil {
+			return "", err
+		}
+		for _, m := range members {
+			if m.OpenID == openID {
+				return m.Name, nil
+			}
+		}
+	}
+	return "", nil
+}
+
+// reprintTipParagraphRe 网站模板文末「提示：」那一段（public/js/templates/foodtalks-site.js 的 tip）。
+var reprintTipParagraphRe = regexp.MustCompile(`<p style="text-align: justify;"><strong><span style="color: [^"]*;"><em><span style="font-size: \d+px;">提示：</span></em></span></strong></p>`)
+
+const reprintBlankLine = `<p style="text-align: justify;"><br></p>` // 网站模板的 BLANK_LINE
+
+// withReprintEditorLine 把「责任编辑：X」放在文末「提示：」前一段（正文最后），没有提示段就放最后。
+func withReprintEditorLine(content, editor string) string {
+	editor = strings.TrimSpace(editor)
+	if editor == "" {
+		return content
+	}
+	line := `<p style="text-align: justify;"><span style="color: #7f7f7f; font-size: 14px;">责任编辑：` + html.EscapeString(editor) + `</span></p>`
+	if loc := reprintTipParagraphRe.FindStringIndex(content); loc != nil {
+		at := loc[0]
+		if strings.HasSuffix(content[:at], reprintBlankLine) {
+			at -= len(reprintBlankLine) // 提示段前那个空行留在责任编辑和提示之间
+		}
+		return content[:at] + line + content[at:]
+	}
+	return content + line
+}

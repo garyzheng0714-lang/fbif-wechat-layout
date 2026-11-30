@@ -48,7 +48,7 @@ func (p *publishPipeline) rewriteMoteSeriesLinks(ctx context.Context, job publis
 		if job.FoodTalksNewsID > 0 && newsID == job.FoodTalksNewsID {
 			return "", false
 		}
-		return siteFrontURL() + "/news/" + strconv.FormatInt(newsID, 10), true
+		return publishJobFrontURL(job) + "/news/" + strconv.FormatInt(newsID, 10), true
 	})
 }
 
@@ -160,7 +160,7 @@ func (p *publishPipeline) moteSeriesPublishedIndex() map[string]int64 {
 		out[key] = newsID
 	}
 	for _, j := range jobs {
-		if j.Stage != publishStagePublished || j.FoodTalksNewsID <= 0 {
+		if j.Stage != publishStagePublished || j.FoodTalksNewsID <= 0 || !publishJobOnMainSite(j) {
 			continue
 		}
 		add(j.SourceKey, j.FoodTalksNewsID)
@@ -175,7 +175,7 @@ func (p *publishPipeline) moteSeriesPublishedIndex() map[string]int64 {
 }
 
 func (p *publishPipeline) lookupMoteSeriesNewsIDByTitle(ctx context.Context, job publishJob, href string, fetches *int) int64 {
-	if p == nil || p.foodTalks == nil {
+	if !p.hasSiteAPI(job) {
 		return 0
 	}
 	if fetches != nil && *fetches >= publishMoteSeriesMaxTitleFetches {
@@ -186,7 +186,7 @@ func (p *publishPipeline) lookupMoteSeriesNewsIDByTitle(ctx context.Context, job
 		return 0
 	default:
 	}
-	ft, err := p.foodTalks()
+	ft, err := p.siteAPI(job)
 	if err != nil {
 		log.Printf("publish: Mote 系列链接标题检索不可用（任务 #%d）：%v", job.ID, err)
 		return 0

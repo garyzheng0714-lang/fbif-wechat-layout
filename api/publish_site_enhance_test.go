@@ -655,7 +655,7 @@ func TestPublishSiteLinkSeriesTagsRealForms(t *testing.T) {
 		{`<p>这是我“男人味”系列的第2篇。第1篇写的男前豆腐。</p>`, `<p>这是我<a href="https://www.foodtalks.cn/news/tag/114013" target="_blank" rel="noopener">“男人味”系列</a>的第2篇。第1篇写的男前豆腐。</p>`},
 	}
 	for _, c := range linked {
-		if got := publishSiteLinkSeriesTags(c.in, resolve); got != c.want {
+		if got := publishSiteLinkSeriesTags(c.in, siteFrontURL(), resolve); got != c.want {
 			t.Errorf("应加链：\n in %s\ngot %s\nwant %s", c.in, got, c.want)
 		}
 	}
@@ -668,7 +668,7 @@ func TestPublishSiteLinkSeriesTagsRealForms(t *testing.T) {
 		`<p>这是我` + link("茶叶系列") + `第8篇。</p>`, // 已链到同一标签
 	}
 	for _, in := range unchanged {
-		if got := publishSiteLinkSeriesTags(in, resolve); got != in {
+		if got := publishSiteLinkSeriesTags(in, siteFrontURL(), resolve); got != in {
 			t.Errorf("不应改动：\n in %s\ngot %s", in, got)
 		}
 	}
@@ -682,7 +682,7 @@ func TestPublishSiteLinkSeriesAlbums(t *testing.T) {
 	album := `https://mp.weixin.qq.com/mp/appmsgalbum?__biz=MzA3ODEzMjg5Mg==&amp;action=getalbum&amp;album_id=4500314305401487362#wechat_redirect`
 	in := `<p>我写<a href="` + album + `" target="_blank" rel="noopener">茶叶系列</a>时，也写过<a href="` + album + `">伴手礼系列</a>和<a href="` + album + `">全球茶叶品牌</a>。</p>`
 	want := `<p>我写<a href="https://www.foodtalks.cn/news/tag/114000" target="_blank" rel="noopener">茶叶系列</a>时，也写过<a href="` + album + `">伴手礼系列</a>和<a href="` + album + `">全球茶叶品牌</a>。</p>`
-	if got := publishSiteLinkSeriesTags(in, resolve); got != want {
+	if got := publishSiteLinkSeriesTags(in, siteFrontURL(), resolve); got != want {
 		t.Fatalf("\n got %s\nwant %s", got, want)
 	}
 }

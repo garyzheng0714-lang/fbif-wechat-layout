@@ -523,6 +523,7 @@ func publishJobHasDuplicateSourceKey(job publishJob, index int, seen map[string]
 		if key == "" {
 			continue
 		}
+		key = job.FoodTalksSite + "|" + key // 去重按站点分开算（createSeeded）
 		if previous, ok := seen[key]; ok {
 			duplicate = duplicate || previous != identity
 			continue

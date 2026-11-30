@@ -67,6 +67,9 @@ func (b publishHomeBanner) open() bool {
 // homeBannerHeadlineDay 这篇是不是 FBIF食品饮料创新的头条；是的话交回头条那天。
 // 只看这篇自己的公众号链接（source_url 和抓取后认出的同文长链），不看 original_source_url：那是被转载的原文。
 func homeBannerHeadlineDay(job publishJob) (string, bool) {
+	if !publishJobOnMainSite(job) {
+		return "", false
+	}
 	links := append([]string{job.SourceURL}, job.SourceAliases...)
 	headline := false
 	for _, link := range links {

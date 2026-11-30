@@ -136,7 +136,7 @@ func composeReviewBatchCard(jobs []publishJob, icons reviewCardIcons, compact bo
 			"template": "wathet",
 			// 标题说清这张卡是什么：FBIF 公众号文章自动同步到网站、头条号等多个平台（用户 2026-10-10
 			// 先嫌「FoodTalks 内容审核」「要突出自动化」，又嫌「FoodTalks 自动发布」不够准确，自定此名）。
-			"title":    feishuPlainText(reviewBatchCardTitle),
+			"title":    feishuPlainText(reviewBatchCardTitleFor(jobs)),
 			"subtitle": feishuPlainText(reviewBatchSubtitle(jobs, pending, published)),
 		},
 		"body": map[string]any{
@@ -271,10 +271,18 @@ func reviewBatchBlockURL(job publishJob, siteURL string) string {
 	if _, source := reviewBatchSourceLink(job); source != "" {
 		return source
 	}
-	return reviewCardSafeURL(siteFrontURL())
+	return reviewCardSafeURL(publishJobFrontURL(job))
 }
 
 const reviewBatchCardTitle = "FBIF文章多平台自动同步"
+
+// reviewBatchCardTitleFor 测试站的稿另起一张卡、发网站自动运营群（同一批的稿投递一样，站点也一样）。
+func reviewBatchCardTitleFor(jobs []publishJob) string {
+	if len(jobs) > 0 && jobs[0].FoodTalksSite == foodTalksSiteTest {
+		return "FoodTalks 测试站自动转载"
+	}
+	return reviewBatchCardTitle
+}
 
 // 微调用的尺寸（2026-10-10 真机实测后定）。电脑上右栏四行高度之和 ≈ 封面边长（约 110px）。
 // 同心圆角：封面圆角 = 外框圆角 − 内边距，两条弧线共用圆心，间距处处均匀（用户 2026-10-10）。
@@ -699,7 +707,7 @@ func buildReviewPendingCard(job publishJob, coverImgKey string) map[string]any {
 			"template": headerTemplate,
 			"icon":     map[string]any{"tag": "standard_icon", "token": "readinfo_outlined"},
 			"title":    feishuPlainText(reviewCardHeaderTitle),
-			"subtitle": feishuPlainText(fmt.Sprintf("%s · 任务 #%d", reviewCardEnvironmentLabel(), job.ID)),
+			"subtitle": feishuPlainText(fmt.Sprintf("%s · 任务 #%d", reviewCardEnvironmentLabel(job), job.ID)),
 			"text_tag_list": []any{map[string]any{
 				"tag": "text_tag", "text": feishuPlainText(headerTagText), "color": headerTagColor,
 			}},
@@ -1085,14 +1093,17 @@ func reviewCardInfoBlock(job publishJob, compact bool) map[string]any {
 		formatReviewCardTime(job.UpdatedAt))
 	if !compact {
 		content += fmt.Sprintf("\n<font color='grey'>%s　·　任务 #%d</font>　%s",
-			reviewCardEnvironmentLabel(), job.ID, reviewCardRiskTag(job.RiskLevel))
+			reviewCardEnvironmentLabel(job), job.ID, reviewCardRiskTag(job.RiskLevel))
 	}
 	return map[string]any{
 		"tag": "markdown", "content": content, "text_size": "notation",
 	}
 }
 
-func reviewCardEnvironmentLabel() string {
+func reviewCardEnvironmentLabel(job publishJob) string {
+	if job.FoodTalksSite == foodTalksSiteTest {
+		return foodTalksSiteLabel(job.FoodTalksSite)
+	}
 	u, err := url.Parse(siteFrontURL())
 	if err != nil {
 		return "FoodTalks"
@@ -1151,7 +1162,7 @@ func reviewCardDuplicateBlock(job publishJob) map[string]any {
 	if job.SiteDuplicateNewsID <= 0 {
 		return nil
 	}
-	link := reviewCardSafeURL(siteFrontURL() + "/news/" + strconv.FormatInt(job.SiteDuplicateNewsID, 10))
+	link := reviewCardSafeURL(publishJobFrontURL(job) + "/news/" + strconv.FormatInt(job.SiteDuplicateNewsID, 10))
 	return map[string]any{
 		"tag": "markdown",
 		"content": fmt.Sprintf(

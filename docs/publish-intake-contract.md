@@ -47,6 +47,7 @@ X-Publish-Sync-Token: <本服务的 PUBLISH_SYNC_SERVICE_TOKEN>
 | `rerender_latest` | 可选 | 对已存在的任务用新规则包重排。 |
 | `refetch_latest` | 可选 | 对已存在的任务重新回源抓取再重排。 |
 | `status_callback_url` | 可选 | 任务状态每变一次就带签名 POST 到这里，只许指向资讯订阅自己的域名；不带就和以前一样，靠 `sync-status` 回查。字段、签名、重试见 [任务状态推送约定](publish-status-callback.md)。 |
+| `flow` | 可选 | 只认 `"auto_reprint"`：资讯订阅从运营转载白名单里挑的自动转载，规矩见 §11。写别的值 400；不带就和以前一字不差。只 `site-sync` 收，`official-sync` 不收。 |
 
 **"机器提交"的判定**：请求带了 `X-Publish-Sync-Token` 头即为机器提交，三项类型证据一个都不能少。
 
@@ -198,4 +199,38 @@ Content-Type: application/json
 | `flags` 有 `incomplete` | 交给模型判断，信息不够就不硬写（`skipped`） |
 
 取原文接口回 **404** 直接记 `failed`、不重试；401、503、超时这类按 1、5、15、30 分钟退避重试，从收下起 24 小时还不成记 `failed`。排版服务每篇调一次取原文接口，另外为找同一件事里最早的报道，最多再调一次。
+
+## 11. 自动转载：`site-sync` 带 `"flow":"auto_reprint"`（2026-11-30 起）
+
+资讯订阅从运营转载白名单里挑稿（选题规则、去广告和周报、同一件事只交一篇、网站已经发过的不交都在资讯订阅做完），每天最多 10 篇，照常 `POST /api/publish/site-sync` 只交链接，多带一个字段：
+
+```json
+{ "url": "https://mp.weixin.qq.com/s?__biz=…&mid=…&idx=…",
+  "content_kind": "article", "classification": "ordinary_confirmed", "classifier_version": "…",
+  "flow": "auto_reprint",
+  "status_callback_url": "https://feed.foodtalks.cn/api/internal/layout-status" }
+```
+
+### 11.1 响应
+
+和普通稿一样（§5），`job` 里多两项，**收到后核对这两项**，对不上就别当成转载已登记：
+
+| 字段 | 值 |
+| --- | --- |
+| `job.flow` | `"auto_reprint"` |
+| `job.foodtalks_site` | `"test"` 表示发 FoodTalks 测试站；以后上正式站时这一项不出现（空就是正式站） |
+
+不带 `flow` 的请求，回包里没有这两项，和以前一样。
+
+### 11.2 排版服务这边怎么做
+
+1. **发哪个站**：建单那一刻定下、记在任务上。中台 `REPRINT_FOODTALKS_TARGET` 只有写 `production` 才发正式站，没写、写错都发测试站；测试站凭证缺了就报错，不拿正式站的顶。现在是测试站，用户说上正式站才改。
+2. **去重按站点分开**：同一篇在测试站发过，不挡以后发正式站；同一个站里照旧永久去重（§6）。同一篇带 `flow` 和不带 `flow` 是两单，一个发测试站，一个发正式站。
+3. **一律算转载**，进转载分类（测试站也是第 53 号「食事新闻」）；不外发头条号、百家号，不自动公开，不建首页轮播图，不进每周手改清单。
+4. **审核卡**发「FoodTalks 网站自动化运营」群（中台 `FOODTALKS_AUTO_OPS_CHAT_ID`，和快讯同一个群），卡片标题「FoodTalks 测试站自动转载」，每篇写明发到 FoodTalks 测试站。没配这个群就不发卡，绝不退回文章审核群。
+5. **《互联网新闻信息服务管理规定》第十五条**要求的几项：
+   - 来源、原作者：正文开头署名「本文为{来源}原创，作者：…，编辑：…，转载请联系出处。」（原文写了作者、编辑才有）；FoodTalks 的「来源出处」字段也写来源。
+   - 原标题：标题用原文标题，不改；文末「本文为{来源}原创《原标题》」，原标题链回原文。
+   - 编辑真实姓名：点通过的那个人在审核群里的名字，公开那一刻写进正文最后一段「责任编辑：X」（在文末提示之前）。读不到名字就不公开，任务停在失败、写明原因。
+6. **状态推送**：带了 `status_callback_url` 的照 [任务状态推送约定](publish-status-callback.md) 推，`job` 里同样带 `flow`、`foodtalks_site`。
 

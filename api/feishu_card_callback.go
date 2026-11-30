@@ -200,15 +200,18 @@ func feishuReviewerChatModeEnabled() bool {
 	}
 }
 
-// reviewChatAllowed 判定卡片动作发生的群是否是配置过的审核群：FEISHU_REVIEW_CHAT_ID
-// 或规则后台投递设置里的任一群。只有这些群里才会出现审核卡；卡片被转发到其他
-// 会话后群 id 不同，一律拒绝。
+// reviewChatAllowed 判定卡片动作发生的群是否是配置过的审核群：FEISHU_REVIEW_CHAT_ID、
+// 规则后台投递设置里的任一群，或网站自动运营群（测试站的稿发那里）。只有这些群里才会出现审核卡；
+// 卡片被转发到其他会话后群 id 不同，一律拒绝。
 func (p *publishPipeline) reviewChatAllowed(chatID string) bool {
 	chatID = strings.TrimSpace(chatID)
 	if chatID == "" {
 		return false
 	}
 	if envChat := strings.TrimSpace(os.Getenv("FEISHU_REVIEW_CHAT_ID")); envChat != "" && envChat == chatID {
+		return true
+	}
+	if autoOps := foodTalksAutoOpsChatID(); autoOps != "" && autoOps == chatID {
 		return true
 	}
 	if p != nil && p.deliverySettings != nil {

@@ -128,6 +128,11 @@ type publishJob struct {
 	// 草稿建在哪个 FoodTalks 环境（test/production，口径同 foodTalksURLTarget）。
 	// 环境守卫据此拒绝拿着 A 环境的资讯 id 去 B 环境读写（见 publish_target_guard.go）。
 	StagingTarget string `json:"staging_target,omitempty"`
+	// FoodTalksSite 这篇发到哪个 FoodTalks：空=正式站（文章那条线），test=测试站（自动转载、客户投稿）。
+	// 建单时定下、永不改；读写 FoodTalks 一律经 p.siteAPI(job)（foodtalks_site.go）。
+	FoodTalksSite string `json:"foodtalks_site,omitempty"`
+	// Flow 机器入口带来的流程：空=普通稿，auto_reprint=资讯订阅的自动转载（publish_reprint.go）。建单时定下。
+	Flow string `json:"flow,omitempty"`
 	ArticleURL    string `json:"article_url,omitempty"`
 	PublishedAt   string `json:"published_at,omitempty"`
 	UnpublishedAt string `json:"unpublished_at,omitempty"`
@@ -208,6 +213,8 @@ type publishJob struct {
 	NotificationError    string `json:"notification_error,omitempty"`
 	NotificationSentAt   string `json:"notification_sent_at,omitempty"`
 	ReviewedBy           string `json:"reviewed_by,omitempty"`           // 审核人 open_id（飞书卡片回调 operator；HTTP 审核为空）
+	// ReviewedByName 自动转载稿公开前读到的审核人真名，正文「责任编辑：」用它（publish_reprint.go）。
+	ReviewedByName string `json:"reviewed_by_name,omitempty"`
 	ReviewedAt           string `json:"reviewed_at,omitempty"`           // 审核时刻（RFC3339 UTC）
 	ReviewAction         string `json:"review_action,omitempty"`         // approve / reject；publicizing 恢复的授权凭据
 	ReviewForced         bool   `json:"review_forced,omitempty"`         // 阻断级风险下的强制发布（2026-08-07 用户裁定），终态卡与留痕据此标注
@@ -375,17 +382,15 @@ func (s *publishJobStore) create(sourceKey, sourceURL string) (publishJob, bool,
 // createSeeded 与 create 共用永久幂等语义，并把调用方提供的初始内容与任务创建
 // 原子写入。官方 API 正文直入时不能先建空任务再补正文：进程若在两次写之间退出，
 // 恢复 worker 会误走网页 fetching，破坏“正文只来自官方 API”的契约。
+//
+// 去重按「站点 + 来源」：seed 定下 FoodTalksSite（不定就是正式站），同一篇在测试站发过不挡正式站，
+// 以后转到正式站不会被测试站的旧单拦住。seed 只改这份候选，查到重复就丢掉。
 func (s *publishJobStore) createSeeded(sourceKey, sourceURL string, seed func(*publishJob)) (publishJob, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	doc, err := s.readLocked()
 	if err != nil {
 		return publishJob{}, false, err
-	}
-	for _, j := range doc.Jobs {
-		if publishJobHasSourceKey(j, sourceKey) {
-			return j, false, nil
-		}
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	job := publishJob{
@@ -399,6 +404,11 @@ func (s *publishJobStore) createSeeded(sourceKey, sourceURL string, seed func(*p
 	if seed != nil {
 		seed(&job)
 	}
+	for _, j := range doc.Jobs {
+		if publishJobHasSourceKey(j, job.FoodTalksSite, sourceKey) {
+			return j, false, nil
+		}
+	}
 	doc.NextID++
 	doc.Jobs = append(doc.Jobs, job)
 	if err := s.writeLocked(doc); err != nil {
@@ -407,7 +417,10 @@ func (s *publishJobStore) createSeeded(sourceKey, sourceURL string, seed func(*p
 	return job, true, nil
 }
 
-func publishJobHasSourceKey(job publishJob, sourceKey string) bool {
+func publishJobHasSourceKey(job publishJob, site, sourceKey string) bool {
+	if job.FoodTalksSite != site {
+		return false
+	}
 	if publishSourceKeysEqual(job.SourceKey, sourceKey) {
 		return true
 	}
@@ -449,16 +462,19 @@ func (s *publishJobStore) claimSourceAlias(id int64, sourceKey string) (job publ
 	for i := range doc.Jobs {
 		if doc.Jobs[i].ID == id {
 			idx = i
-			continue
-		}
-		if publishJobHasSourceKey(doc.Jobs[i], sourceKey) {
-			return doc.Jobs[i], doc.Jobs[i].ID, nil
+			break
 		}
 	}
 	if idx < 0 {
 		return publishJob{}, 0, fmt.Errorf("发布任务 #%d 不存在", id)
 	}
-	if publishJobHasSourceKey(doc.Jobs[idx], sourceKey) {
+	site := doc.Jobs[idx].FoodTalksSite
+	for i := range doc.Jobs {
+		if i != idx && publishJobHasSourceKey(doc.Jobs[i], site, sourceKey) {
+			return doc.Jobs[i], doc.Jobs[i].ID, nil
+		}
+	}
+	if publishJobHasSourceKey(doc.Jobs[idx], site, sourceKey) {
 		return doc.Jobs[idx], 0, nil
 	}
 	doc.Jobs[idx].SourceAliases = append(doc.Jobs[idx].SourceAliases, sourceKey)

@@ -14,12 +14,11 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 )
 
-// newFlashPipelineFromEnv 中台 FLASH_ENABLED 没开就不装（入口回 503）。卡片只发 FLASH_REVIEW_CHAT_ID，没配就不发卡。
+// newFlashPipelineFromEnv 中台 FLASH_ENABLED 没开就不装（入口回 503）。卡片只发网站自动运营群（foodTalksAutoOpsChatID），没配就不发卡。
 func newFlashPipelineFromEnv(p *publishPipeline, auth *authService, publishPath string) *flashPipeline {
 	if !flashEnabled() {
 		log.Printf("flash: %s 没开，快讯这条线不装", flashEnabledEnv)
@@ -28,7 +27,7 @@ func newFlashPipelineFromEnv(p *publishPipeline, auth *authService, publishPath 
 	store := newFlashJobStore(flashJobsPath(publishPath))
 	fp := newFlashPipeline(store)
 	fp.spec = newFlashSpecSourceFromEnv(auth, flashSpecCachePath(store.path)).load
-	if chat := strings.TrimSpace(os.Getenv(flashReviewChatEnv)); chat != "" {
+	if chat := foodTalksAutoOpsChatID(); chat != "" {
 		fp.cards = flashCardSender{chat: chat, notifier: func() (*feishuNotifier, error) {
 			settings, apps, err := p.deliverySettings.resolve()
 			if err != nil {
@@ -37,7 +36,7 @@ func newFlashPipelineFromEnv(p *publishPipeline, auth *authService, publishPath 
 			return p.configuredReviewNotifier(settings, apps, chat)
 		}}
 	} else {
-		log.Printf("flash: 没配 %s，快讯不发审核卡，稿子停在待审核", flashReviewChatEnv)
+		log.Printf("flash: 没配 %s，快讯不发审核卡，稿子停在待审核", foodTalksAutoOpsChatEnv)
 	}
 	if _, err := fp.site(); err != nil {
 		log.Printf("flash: %v；稿子照写，到发布那步会失败告警", err)

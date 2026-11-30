@@ -140,7 +140,7 @@ func (p *publishPipeline) repairPublishedWechatTrailer(ctx context.Context, jobI
 		return updated, err
 	}
 	news.ID = updated.FoodTalksNewsID
-	ft, err := p.foodTalks()
+	ft, err := p.siteAPI(updated)
 	if err != nil {
 		return updated, err
 	}

@@ -252,7 +252,11 @@ type publishPipeline struct {
 	// 也绝不修改 ContentHTML。
 	assessRisk func(ctx context.Context, job publishJob) (publishRiskAssessment, error)
 	// foodTalks 每次任务执行现构造（凭证 env-only 运行期可变；缺配置的错误落到具体任务上）
-	foodTalks func() (foodTalksAPI, error)
+	foodTalks func() (foodTalksAPI, error) // 正式站；按任务取用 p.siteAPI(job)
+	// testFoodTalks FoodTalks 测试站（foodtalks_site.go）。
+	testFoodTalks func() (foodTalksAPI, error)
+	// reviewMemberName 按 open_id 读审核群里这个人的名字（自动转载署责任编辑用）；测试里换成假的。
+	reviewMemberName func(ctx context.Context, job publishJob, openID string) (string, error)
 	// foodTalksAuth 汇总所有现建客户端的鉴权结论；nil 时监控不报凭证信号（测试装配）。
 	foodTalksAuth *foodTalksAuthHealth
 	// distributionRobot 自己的分发服务客户端：原创文章存草稿到第三方平台（publish_external_robot.go），
@@ -360,6 +364,14 @@ func newPublishPipeline(store *publishJobStore, rules *rulePresetStore) *publish
 			return nil, err
 		}
 		c.authHealth = p.foodTalksAuth
+		return c, nil
+	}
+	p.reviewMemberName = p.lookupReviewMemberName
+	p.testFoodTalks = func() (foodTalksAPI, error) {
+		c, err := foodTalksClientForSite(foodTalksSiteTest)
+		if err != nil {
+			return nil, err
+		}
 		return c, nil
 	}
 	p.homeBanners = func() (foodTalksBannerAPI, error) {
@@ -1114,7 +1126,7 @@ func (p *publishPipeline) stageAssessRisk(ctx context.Context, job publishJob) e
 // staging_creating intent 再 POST。FoodTalks 没有服务端幂等键，因此 POST 返回错误、
 // 或成功后本地 id 落盘失败，都属于结果不确定态，只能人工核对，绝不自动 POST 第二次。
 func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error {
-	ft, err := p.foodTalks()
+	ft, err := p.siteAPI(job)
 	if err != nil {
 		return err
 	}
@@ -1163,7 +1175,7 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 			}
 			return err
 		}
-		stagedTarget := currentFoodTalksTarget()
+		stagedTarget := foodTalksSiteTarget(job.FoodTalksSite)
 		updated, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
 			return current.Stage == publishStageStaging && current.ContentVersion == job.ContentVersion &&
 				current.ContentFrozenVersion == job.ContentVersion
@@ -1238,7 +1250,7 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 		}
 		return fmt.Errorf("%w：%s", errStagingOutcomeUncertain, msg)
 	}
-	createdTarget := currentFoodTalksTarget()
+	createdTarget := foodTalksSiteTarget(job.FoodTalksSite)
 	updated, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
 		return current.Stage == publishStageStagingCreating && current.StagingIntentKey == intentKey && current.FoodTalksNewsID == 0
 	}, func(j *publishJob) {
@@ -1278,9 +1290,16 @@ func (p *publishPipeline) stagePublicize(ctx context.Context, job publishJob) er
 	if guardErr := publishStagingTargetMismatch(job); guardErr != nil {
 		return guardErr
 	}
-	ft, err := p.foodTalks()
+	ft, err := p.siteAPI(job)
 	if err != nil {
 		return err
+	}
+	if publishJobIsAutoReprint(job) {
+		name, nameErr := p.reprintEditorName(ctx, job)
+		if nameErr != nil {
+			return nameErr
+		}
+		job.ReviewedByName = name
 	}
 	news, err := p.buildSiteNews(ctx, job, foodTalksPublishStatusPublished)
 	if err != nil {
@@ -1342,7 +1361,7 @@ func (p *publishPipeline) stagePublicize(ctx context.Context, job publishJob) er
 		return fmt.Errorf("%w：%s", errPublicizeOutcomeUncertain, msg)
 	}
 	publishedAt := pipelineNow(p)
-	articleURL := siteFrontURL() + "/news/" + strconv.FormatInt(job.FoodTalksNewsID, 10)
+	articleURL := publishJobFrontURL(job) + "/news/" + strconv.FormatInt(job.FoodTalksNewsID, 10)
 	updated, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
 		return current.Stage == publishStagePublicizingUpdating && current.PublicizeIntentKey == intentKey
 	}, func(j *publishJob) {
@@ -1769,7 +1788,7 @@ func (p *publishPipeline) reconcilePublicize(jobID int64, confirmPublished, conf
 		j.Error = ""
 		j.FailedStage = ""
 		if confirmPublished {
-			j.ArticleURL = siteFrontURL() + "/news/" + strconv.FormatInt(j.FoodTalksNewsID, 10)
+			j.ArticleURL = publishJobFrontURL(*j) + "/news/" + strconv.FormatInt(j.FoodTalksNewsID, 10)
 			j.Stage = publishStagePublished
 			enqueuePublishNotification(j, publishNotificationPublished)
 			markPublishedFollowUps(j, pipelineNow(p))
@@ -1804,11 +1823,11 @@ func (p *publishPipeline) submit(sourceURL string) (publishJob, bool, error) {
 }
 
 func (p *publishPipeline) submitWithContext(ctx context.Context, sourceURL string) (publishJob, bool, error) {
-	return p.submitWithRulePackAndMetadataContext(ctx, sourceURL, sitePublishRulePackID, "", "", "")
+	return p.submitWithRulePackAndMetadataContext(ctx, sourceURL, sitePublishRulePackID, "", "", "", "")
 }
 
 func (p *publishPipeline) submitWithRulePackAndMetadataContext(
-	ctx context.Context, sourceURL, rulePackID, classification, classifier, submittedOriginalURL string,
+	ctx context.Context, sourceURL, rulePackID, classification, classifier, submittedOriginalURL, flow string,
 ) (publishJob, bool, error) {
 	if publishWorkersPaused() {
 		return publishJob{}, false, errPublishWorkersPaused
@@ -1846,6 +1865,7 @@ func (p *publishPipeline) submitWithRulePackAndMetadataContext(
 		}
 		seed := newPublishContentSeed(publishContentWebFetch, title, fetched.SourceName, fetched.Byline, blocksJSON, fetched.CoverURL)
 		job, created, createErr := p.store.createSeeded(canonicalKey, sourceURL, func(j *publishJob) {
+			j.Flow, j.FoodTalksSite = flow, publishFlowSite(flow)
 			j.SourceAliases = []string{sourceKey}
 			j.RulePackID = rulePackID
 			j.Classification = classification
@@ -1864,6 +1884,7 @@ func (p *publishPipeline) submitWithRulePackAndMetadataContext(
 	}
 	submittedOriginal := normalizeSubmittedOriginalSourceURL(submittedOriginalURL)
 	job, created, err := p.store.createSeeded(sourceKey, sourceURL, func(j *publishJob) {
+		j.Flow, j.FoodTalksSite = flow, publishFlowSite(flow)
 		j.RulePackID = rulePackID
 		j.Classification = classification
 		j.Classifier = classifier
@@ -2155,10 +2176,10 @@ func (p *publishPipeline) buildSiteNews(ctx context.Context, job publishJob, pub
 	// 系列标签链：段首「这是我 XX系列（的）第 N 篇」声明与链到公众号合集的「XX系列」都链到系列标签页，
 	// 找标签的顺序见 siteSeriesTags；Mote 文的新系列按声明名新建，用到的系列标签补进文章标签。
 	newsTags := p.siteNewsTagsFor(ctx, job)
-	if p.foodTalks != nil {
-		if ft, ftErr := p.foodTalks(); ftErr == nil {
+	if p.hasSiteAPI(job) {
+		if ft, ftErr := p.siteAPI(job); ftErr == nil {
 			series := newSiteSeriesTags(ctx, ft, newsTags, publishSiteIsMoteArticle(job))
-			enriched = publishSiteLinkSeriesTags(enriched, series.id)
+			enriched = publishSiteLinkSeriesTags(enriched, publishJobFrontURL(job), series.id)
 			newsTags = publishSiteMergeSeriesTags(newsTags, series.used)
 		}
 	}
@@ -2167,11 +2188,14 @@ func (p *publishPipeline) buildSiteNews(ctx context.Context, job publishJob, pub
 	// 字段；锚点由内容哈希派生，重复组装字节一致。阈值见 publishSiteTocForContent。
 	// 在公司链接注入之后计算，锚点基于最终正文。Mote 文章二级标题也进目录（2026-09-29）。
 	content, toc := publishSiteTocForContent(enriched, publishSiteIsMoteArticle(job))
+	if publishJobIsAutoReprint(job) {
+		content = withReprintEditorLine(content, job.ReviewedByName) // 第十五条：编辑真实姓名（公开前才有）
+	}
 	return foodTalksNews{
 		Title:         job.Title,
 		CoverImg:      job.CoverURL, // mirroring 后已是转存 OSS URL；enriching 可能换成 AI 选中图
 		SourceType:    sourceType,
-		SourceID:      p.articleSourceID(ctx, sourceName),
+		SourceID:      p.articleSourceID(ctx, job, sourceName),
 		SourceName:    sourceName,
 		PublishStatus: publishStatus,
 		IsPublic:      1, // ⚠️ 实测非可见性开关（契约 §4），恒 1；隐藏靠 publishStatus=0
@@ -2201,7 +2225,7 @@ func (p *publishPipeline) buildSiteNews(ctx context.Context, job publishJob, pub
 
 const foodTalksSourceTagCacheTTL = 10 * time.Minute
 
-func (p *publishPipeline) articleSourceID(ctx context.Context, sourceName string) int64 {
+func (p *publishPipeline) articleSourceID(ctx context.Context, job publishJob, sourceName string) int64 {
 	if strings.TrimSpace(sourceName) == "" {
 		return 0
 	}
@@ -2213,7 +2237,9 @@ func (p *publishPipeline) articleSourceID(ctx context.Context, sourceName string
 		now = p.now()
 	}
 	norm := normalizeFoodTalksSourceName(sourceName)
-	if p != nil {
+	// 缓存只记正式站的来源标签；测试站的稿少，每次现查，免得两站的编号混在一起。
+	cacheable := publishJobOnMainSite(job)
+	if p != nil && cacheable {
 		p.sourceTagsMu.Lock()
 		if !p.sourceTagsLoaded.IsZero() && now.Sub(p.sourceTagsLoaded) < foodTalksSourceTagCacheTTL {
 			tags := p.sourceTags
@@ -2228,10 +2254,10 @@ func (p *publishPipeline) articleSourceID(ctx context.Context, sourceName string
 		}
 		p.sourceTagsMu.Unlock()
 	}
-	if p == nil || p.foodTalks == nil {
+	if !p.hasSiteAPI(job) {
 		return 0
 	}
-	ft, err := p.foodTalks()
+	ft, err := p.siteAPI(job)
 	if err != nil {
 		log.Printf("publish: 拉取来源出处列表失败，CMS 下来源无法自动选中（%s）：%v", sourceName, err)
 		return 0
@@ -2251,7 +2277,7 @@ func (p *publishPipeline) articleSourceID(ctx context.Context, sourceName string
 			log.Printf("publish: 来源出处 %q 已写入 CMS 标签库（id=%d）", sourceName, id)
 		}
 	}
-	if id > 0 {
+	if id > 0 && cacheable {
 		p.sourceTagsMu.Lock()
 		if p.sourceIDByName == nil || p.sourceIDCacheAt.IsZero() || now.Sub(p.sourceIDCacheAt) >= foodTalksSourceTagCacheTTL {
 			p.sourceIDByName = map[string]int64{}
@@ -2392,6 +2418,8 @@ func publishArticleProvenance(job publishJob) (original bool, source, evidence s
 		}
 	}
 	switch {
+	case publishJobIsAutoReprint(job):
+		return false, repostSource, "资讯订阅的自动转载"
 	case !isOwn(name):
 		if name == "" {
 			return false, repostSource, "不知道是哪个公众号发的"

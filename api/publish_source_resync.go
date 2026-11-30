@@ -202,7 +202,7 @@ func (p *publishPipeline) runSourceResync(jobID int64) {
 		p.markSourceResyncFailed(job, err)
 		return
 	}
-	ft, err := p.foodTalks()
+	ft, err := p.siteAPI(job)
 	if err != nil {
 		p.markSourceResyncFailed(job, err)
 		return
@@ -316,7 +316,7 @@ func (p *publishPipeline) followSiteSourceJudgement(ctx context.Context, news *f
 		news.PrimaryCategoryID, news.CategoryIDs = primary, categories
 	}
 	news.SourceType = newType
-	news.SourceName, news.SourceID = newName, p.articleSourceID(ctx, newName)
+	news.SourceName, news.SourceID = newName, p.articleSourceID(ctx, after, newName)
 	return true, nil
 }
 

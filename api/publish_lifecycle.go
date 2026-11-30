@@ -286,7 +286,7 @@ func (p *publishPipeline) stageUnpublish(ctx context.Context, job publishJob) er
 	if !publishUnpublishWindowOpen(job, now) {
 		return fmt.Errorf("下线窗口已结束：%s", publishUnpublishWindowLabel(job, now))
 	}
-	ft, err := p.foodTalks()
+	ft, err := p.siteAPI(job)
 	if err != nil {
 		return err
 	}
@@ -355,7 +355,7 @@ func (p *publishPipeline) stageRepublish(ctx context.Context, job publishJob) er
 	if !validPersistedPublishApproval(job) {
 		return errors.New("原审核授权或风险版本已失效，不能重新发布")
 	}
-	ft, err := p.foodTalks()
+	ft, err := p.siteAPI(job)
 	if err != nil {
 		return err
 	}

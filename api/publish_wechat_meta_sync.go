@@ -66,7 +66,7 @@ func (p *publishPipeline) syncPublishedWechatMeta(ctx context.Context, jobID int
 	}
 	digest := strings.TrimSpace(fetched.Digest)
 
-	ft, err := p.foodTalks()
+	ft, err := p.siteAPI(job)
 	if err != nil {
 		return res, err
 	}

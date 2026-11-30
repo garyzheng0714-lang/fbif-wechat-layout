@@ -48,10 +48,10 @@ func publishJobCanAckManualCMS(job publishJob) bool {
 }
 
 func (p *publishPipeline) findOwnPublishedCMSNews(ctx context.Context, job publishJob) (foodTalksNewsListItem, bool, error) {
-	if job.FoodTalksNewsID <= 0 || p == nil || p.foodTalks == nil {
+	if job.FoodTalksNewsID <= 0 || !p.hasSiteAPI(job) {
 		return foodTalksNewsListItem{}, false, nil
 	}
-	ft, err := p.foodTalks()
+	ft, err := p.siteAPI(job)
 	if err != nil {
 		return foodTalksNewsListItem{}, false, err
 	}
@@ -111,7 +111,7 @@ func (p *publishPipeline) ackManualCMSPublication(ctx context.Context, jobID int
 		}
 	}
 	publishedAt := pipelineNow(p)
-	articleURL := siteFrontURL() + "/news/" + strconv.FormatInt(job.FoodTalksNewsID, 10)
+	articleURL := publishJobFrontURL(job) + "/news/" + strconv.FormatInt(job.FoodTalksNewsID, 10)
 	updated, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
 		return current.FoodTalksNewsID == job.FoodTalksNewsID &&
 			publishJobCanAckManualCMS(current) &&

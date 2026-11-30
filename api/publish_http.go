@@ -255,6 +255,8 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			OriginalSourceURL string `json:"original_source_url"`
 			// 可选：状态一变就 POST 到这里（docs/publish-status-callback.md）；不带就和以前一样。
 			StatusCallbackURL string `json:"status_callback_url"`
+			// 可选：auto_reprint=资讯订阅的自动转载（publish_reprint.go）；不带就和以前一样。
+			Flow string `json:"flow"`
 
 			// 以下字段只为「显式拒绝」而保留，绝不参与排版（红线，见函数头注释）。
 			// 静默忽略比拒绝更危险：调用方会以为自己传的正文生效了。
@@ -273,6 +275,11 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			req.ContentHTML, req.Title, req.SourceName, req.Author, req.CoverURL,
 		); len(rejected) > 0 {
 			writeError(w, http.StatusBadRequest, publishContentRejectionMessage(rejected))
+			return
+		}
+		flow, flowErr := normalizePublishFlow(req.Flow)
+		if flowErr != nil {
+			writeError(w, http.StatusBadRequest, flowErr.Error())
 			return
 		}
 		rulePackID, ruleErr := normalizeSitePublishRulePackID(firstNonEmpty(req.RulePackID, req.RuleID))
@@ -295,7 +302,7 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 		}
 		job, created, err := p.submitWithRulePackAndMetadataContext(
 			r.Context(), req.URL, rulePackID, req.Classification, req.ClassifierVersion,
-			firstNonEmpty(req.ContentSourceURL, req.OriginalSourceURL))
+			firstNonEmpty(req.ContentSourceURL, req.OriginalSourceURL), flow)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -415,7 +422,7 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 		}
 		job, created, err := p.submitWithRulePackAndMetadataContext(
 			r.Context(), req.URL, rulePackID, req.Classification, req.ClassifierVersion,
-			firstNonEmpty(req.ContentSourceURL, req.OriginalSourceURL))
+			firstNonEmpty(req.ContentSourceURL, req.OriginalSourceURL), "")
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -1233,6 +1240,8 @@ type publishSyncJobSummary struct {
 	ReviewAction         string   `json:"review_action,omitempty"`
 	ReviewedBy           string   `json:"reviewed_by,omitempty"`
 	ReviewedAt           string   `json:"reviewed_at,omitempty"`
+	Flow                 string   `json:"flow,omitempty"`           // 建单时定下的流程，调用方据此核对标记生效了
+	FoodTalksSite        string   `json:"foodtalks_site,omitempty"` // test=FoodTalks 测试站；空=正式站
 	CreatedAt            string   `json:"created_at"`
 	UpdatedAt            string   `json:"updated_at"`
 	Retryable            bool     `json:"retryable"`
@@ -1279,6 +1288,7 @@ func newPublishSyncJobSummary(job publishJob) publishSyncJobSummary {
 		PublicationActionAt: job.PublicationActionAt,
 		SupersededByJobID:   job.SupersededByJobID,
 		ReviewAction:        job.ReviewAction, ReviewedBy: job.ReviewedBy, ReviewedAt: job.ReviewedAt,
+		Flow: job.Flow, FoodTalksSite: job.FoodTalksSite,
 		CreatedAt: job.CreatedAt, UpdatedAt: job.UpdatedAt, Retryable: retryable,
 		RetryBlockReason: retryBlockReason, ReconcileRequired: reconcileRequired,
 		AvailableActions: actions,

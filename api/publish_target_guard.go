@@ -30,7 +30,7 @@ func publishStagingTargetMismatch(job publishJob) error {
 	if job.FoodTalksNewsID <= 0 {
 		return nil
 	}
-	current := currentFoodTalksTarget()
+	current := foodTalksSiteTarget(job.FoodTalksSite)
 	staged := strings.TrimSpace(job.StagingTarget)
 	if staged == current {
 		return nil

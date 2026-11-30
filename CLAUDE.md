@@ -116,6 +116,7 @@
 51. **智能体入口**：`/mcp` 只排版和校对、给编辑器链接；禁存草稿、发布、碰 FoodTalks 或第三方平台，禁另写排版或校对，日志和回包不出令牌；本项目自己当授权服务器，只放飞书登录的同事；提示词只写一份。细则 §51
 52. **FoodTalks 官网首页轮播图**（2026-11-28 用户拍板）：FBIF食品饮料创新当天的头条（这篇自己的公众号链接里 `idx=1`，不看 `original_source_url`）发到 FoodTalks 的那一刻建一张首页轮播图（封面、标题、`/news/<编号>`），首页上最旧的下架、保持 6 张；当天没上不换、之前的不补，同一篇只建一次、建前先按链接找；只在发布那一刻、开机、退避到点时跑，不轮询。细则 §52
 53. **FoodTalks 快讯**（2026-11-29 用户交代；现在发 FoodTalks 测试站，用户说上正式站才把中台 `FLASH_FOODTALKS_TARGET` 改成 `production`，只认这一个值，没写或写错都发测试站，测试站凭证缺了就报错、不拿正式站的顶）：资讯订阅经 `POST /api/publish/flash-sync` 只交资讯编号，事实回资讯订阅取；每次写稿前读飞书《FoodTalks网站快讯 AI编辑规范》最新版（中台 `FLASH_SPEC_DOC`），规范正文不进代码、不另写一份；MiMo Pro 写稿、对原文、风险检查（同 `aiAssessRiskText`）后发审核卡，人点通过才发 FoodTalks 快讯，建前按标题找、同一篇只建一次；不进第三方平台；状态以 `publish.flash.status` 推到资讯订阅的 `/api/internal/flash-status`，不推 `layout-status`。细则 §53
+54. **FoodTalks 自动转载**（2026-11-30 用户交代，先发测试站）：资讯订阅照旧经 `site-sync` 只交链接、多带 `"flow":"auto_reprint"`（约定在接入契约 §11），不带的和以前一字不差；带了的一律算转载、不外发、不自动公开，卡发网站自动运营群，点通过的人在群里的名字公开时写成「责任编辑：X」，读不到就不公开；发哪个站只看中台 `REPRINT_FOODTALKS_TARGET`，明写 `production` 才发正式站。细则 §54
 
 ## 守护索引
 每条红线由哪些测试守着，见细则 §守护索引；改哪条红线的行为，先跑那几条。
@@ -123,6 +124,7 @@
 ## 运行/规则卫生
 
 - 新流程先上 FoodTalks 测试站（2026-11-29 用户定：「真发的话，也是发测试站，因为需要我们的伙伴来审核」「测试站这边没问题了之后，我这边说上正式站，你再上」）：新做的流程真发也只发测试站，审核卡进「FoodTalks 网站自动化运营」外部群给关联组织的伙伴审；用户说上正式站才切。文章那条线、首页轮播图照旧发正式站。
+- 每篇稿发哪个 FoodTalks 建单时定下、记在任务上（`foodtalks_site`，空是正式站、`test` 是测试站），读写 FoodTalks 只经 `p.siteAPI(job)`、网址只用 `publishJobFrontURL(job)`（`api/foodtalks_site.go`，`TestPipelineReadsFoodTalksOnlyThroughSiteAPI` 守着）；测试站的稿不外发、不自动公开、不建首页轮播图、不进每周手改清单，卡只发中台 `FOODTALKS_AUTO_OPS_CHAT_ID` 那个群，没配就不发、绝不退回文章审核群；`source_key` 按站点分开去重。
 - 后台循环多久跑一次只在 FBIF 中台总账本「定时任务和回调」改（2026-11-03 用户定，One-Api `docs/hub/轮询和定时任务.md`）：中台下发进 `/etc/fbif-hub/env/layout.env`，启动时读（`api/job_intervals.go`，启动日志 `schedule:` 一行列出现在按多少跑）；代码里的值只是没下发时的默认，和表里一样；不许写死、不许在 `.env`、规则库、管理后台另设一处。本文件写的「每 2 分钟」「每分钟」这类都是默认值。新加循环先在表里登记一行，再照这个文件加一个变量。
 - 只有 `main` 一个分支（2026-10-08 用户裁定）：禁止建分支/PR 分支，改动本地跑完 Go/Node 全测后直接提交推 `main`（即触发 deploy）。未合并的旧工作已存为 tag `archive/codex-unify-punctuation`、`archive/su-design-migration`。
 - 仓库公开（2026-11-12 用户定，为了 Actions 免费）：代码、全部历史和 Actions 日志谁都能看；密钥只在中台和 GitHub Secrets、日志只打印变量名，测试数据只用已公开发表的内容，不放客户名单、内部表格数据和真实账号。

@@ -176,7 +176,7 @@ func pickUniqueCompanyHit(hits []foodTalksCompany) *foodTalksCompany {
 // siteCompanyMatchesFor 解析本篇应关联的公司：AI 标签逐词检索并精确匹配。
 // 任何一步失败只记 WARN 并继续下一个词。
 func (p *publishPipeline) siteCompanyMatchesFor(ctx context.Context, job publishJob) []siteCompanyMatch {
-	if p == nil || p.foodTalks == nil {
+	if !p.hasSiteAPI(job) {
 		return nil
 	}
 	var words []string
@@ -190,7 +190,7 @@ func (p *publishPipeline) siteCompanyMatchesFor(ctx context.Context, job publish
 	if len(words) == 0 {
 		return nil
 	}
-	ft, err := p.foodTalks()
+	ft, err := p.siteAPI(job)
 	if err != nil {
 		log.Printf("publish: 公司库检索不可用（任务 #%d）：%v", job.ID, err)
 		return nil

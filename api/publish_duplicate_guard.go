@@ -24,10 +24,10 @@ func normalizeSiteTitle(s string) string {
 // 资讯的文章。命中返回该条列表项。
 func (p *publishPipeline) findPublishedSiteDuplicate(ctx context.Context, job publishJob) (foodTalksNewsListItem, bool, error) {
 	title := strings.TrimSpace(job.Title)
-	if title == "" || p == nil || p.foodTalks == nil {
+	if title == "" || !p.hasSiteAPI(job) {
 		return foodTalksNewsListItem{}, false, nil
 	}
-	ft, err := p.foodTalks()
+	ft, err := p.siteAPI(job)
 	if err != nil {
 		return foodTalksNewsListItem{}, false, err
 	}

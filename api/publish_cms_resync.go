@@ -74,7 +74,7 @@ func (p *publishPipeline) resyncPublishedCMS(ctx context.Context, job publishJob
 	if strings.TrimSpace(job.ContentHTML) == "" {
 		return 0, fmt.Errorf("任务 #%d 缺少正文，拒绝用空内容覆盖 CMS", job.ID)
 	}
-	ft, err := p.foodTalks()
+	ft, err := p.siteAPI(job)
 	if err != nil {
 		return 0, err
 	}

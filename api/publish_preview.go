@@ -99,9 +99,9 @@ func registerPublishPreviewRoute(mux *http.ServeMux, store *publishJobStore) {
 		//（本地页仍展示 AI 参数全量，且不依赖 FoodTalks 可用性）。
 		if job.FoodTalksNewsID > 0 && r.URL.Query().Get("local") != "1" &&
 			publishStagingTargetMismatch(job) == nil {
-			if ft, ferr := newFoodTalksClientFromEnv(); ferr == nil {
+			if ft, ferr := foodTalksClientForSite(job.FoodTalksSite); ferr == nil {
 				if tok, terr := ft.PreviewToken(r.Context(), job.FoodTalksNewsID); terr == nil {
-					if target, targetErr := officialPublishPreviewURL(siteFrontURL(), job.FoodTalksNewsID, tok); targetErr == nil {
+					if target, targetErr := officialPublishPreviewURL(publishJobFrontURL(job), job.FoodTalksNewsID, tok); targetErr == nil {
 						// 302 也必须禁 Referer：否则浏览器会把当前带 HMAC 签名的本地预览 URL
 						// 泄漏到 FoodTalks 访问日志。重定向本身也禁止缓存/索引。
 						w.Header().Set("Referrer-Policy", "no-referrer")

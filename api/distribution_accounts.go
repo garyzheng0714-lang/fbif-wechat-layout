@@ -317,6 +317,9 @@ func (c externalTargets) manualForJob(job publishJob) []externalAccount {
 }
 
 func accountsForJob(accounts []externalAccount, job publishJob) []externalAccount {
+	if !publishJobOnMainSite(job) {
+		return nil // 测试站的稿不外发
+	}
 	source := strings.TrimSpace(job.SourceName)
 	var out []externalAccount
 	for _, target := range accounts {

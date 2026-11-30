@@ -239,13 +239,13 @@ func (p *publishPipeline) publishedNewsSnapshotForDistribution(ctx context.Conte
 	if job.FoodTalksNewsID <= 0 {
 		return job, externalDistributionIneligible(errors.New("任务还没有对应的网站文章，不能同步外部平台"))
 	}
-	if p == nil || p.foodTalks == nil {
+	if !p.hasSiteAPI(job) {
 		return job, errors.New("无法读取网站已发布文章，不能同步外部平台")
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ft, err := p.foodTalks()
+	ft, err := p.siteAPI(job)
 	if err != nil {
 		return job, fmt.Errorf("读取网站已发布文章失败，未分发: %w", err)
 	}

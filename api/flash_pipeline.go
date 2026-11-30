@@ -9,7 +9,7 @@ package main
 // 1、5、15、30 分钟退避，之后每 30 分钟，24 小时还没成就落 failed 等人看。没有定时轮询。
 // 发布没有幂等键：建之前先记 PublishAttempts，再按标题在快讯后台找；记过一次以后找到同题的就认是自己建的，
 // 不建第二条（红线 26 的同一个道理：外调前落记录、结果不确定先找再建）。
-// 开关 FLASH_ENABLED（中台）没开时这条线不装、入口回 503。卡片只发 FLASH_REVIEW_CHAT_ID 这个群，没配就不发卡、
+// 开关 FLASH_ENABLED（中台）没开时这条线不装、入口回 503。卡片只发网站自动运营群（中台 FOODTALKS_AUTO_OPS_CHAT_ID），没配就不发卡、
 // 稿子停在待审核。
 
 import (
@@ -18,7 +18,6 @@ import (
 	"fmt"
 	"log"
 	"net"
-	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -28,7 +27,6 @@ import (
 
 const (
 	flashEnabledEnv    = "FLASH_ENABLED"
-	flashReviewChatEnv = "FLASH_REVIEW_CHAT_ID"
 	flashGiveUpAfter   = 24 * time.Hour
 	flashConcurrent    = 2
 	flashSiteRecent    = 50 // 写稿时给模型看的网站最近快讯、资讯各几条
@@ -38,39 +36,36 @@ var flashRetryDelays = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.M
 
 // 快讯发到哪个 FoodTalks。2026-11-29 用户定：新流程先发测试站，伙伴在群里审、看效果；
 // 用户说上正式站，才把中台 FLASH_FOODTALKS_TARGET 改成 production。文章那条线不受影响，照旧发正式站。
-const (
-	flashFoodTalksTargetEnv = "FLASH_FOODTALKS_TARGET" // test（不填也是）或 production
-	foodTalksTestTokenEnv   = "FOODTALKS_TEST_TOKEN"   // 测试站凭证，中台下发
-	flashTestBaseURL        = "https://api-we-test.foodtalks.cn"
-	flashTestFrontURL       = "https://test.foodtalks.cn"
-)
+// 两个站的客户端、网址、站名只在 foodtalks_site.go。
+const flashFoodTalksTargetEnv = "FLASH_FOODTALKS_TARGET" // test（不填也是）或 production
+
+// flashAINote 测试站的快讯正文最后加这一行（2026-11-30 用户定先加上，措辞以后再定）；正式站还不加。
+const flashAINote = "本文由 AI 辅助生成，经编辑审核"
 
 type flashSiteTarget struct {
-	label string // 卡片上说发到哪：FoodTalks 测试站 / FoodTalks
-	front string // 快讯网址的前缀
-	site  func() (foodTalksFlashAPI, error)
+	label  string // 卡片上说发到哪：FoodTalks 测试站 / FoodTalks
+	front  string // 快讯网址的前缀
+	aiNote string // 正文最后加的 AI 说明；空就不加
+	site   func() (foodTalksFlashAPI, error)
 }
 
 // flashSiteTargetFromEnv 只有明写 production 才发正式站，别的（没填、写错）一律测试站；
 // 测试站凭证缺了就报错，绝不回落到正式站的凭证。
 func flashSiteTargetFromEnv() flashSiteTarget {
+	site := foodTalksSiteTest
 	if strings.TrimSpace(os.Getenv(flashFoodTalksTargetEnv)) == "production" {
-		return flashSiteTarget{label: "FoodTalks", front: siteFrontURL(), site: func() (foodTalksFlashAPI, error) {
-			c, err := newFoodTalksClientFromEnv()
-			if err != nil {
-				return nil, err
-			}
-			return c, nil
-		}}
+		site = foodTalksSiteMain
 	}
-	return flashSiteTarget{label: "FoodTalks 测试站", front: flashTestFrontURL, site: func() (foodTalksFlashAPI, error) {
-		token := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(os.Getenv(foodTalksTestTokenEnv)), "Bearer "))
-		if token == "" {
-			return nil, fmt.Errorf("FoodTalks 测试站凭证没配（中台 %s）", foodTalksTestTokenEnv)
+	aiNote := ""
+	if site == foodTalksSiteTest {
+		aiNote = flashAINote
+	}
+	return flashSiteTarget{label: foodTalksSiteLabel(site), front: foodTalksSiteFrontURL(site), aiNote: aiNote, site: func() (foodTalksFlashAPI, error) {
+		c, err := foodTalksClientForSite(site)
+		if err != nil {
+			return nil, err
 		}
-		// 测试站网关要带浏览器的三个头（origin 不空就带），见 docs/foodtalks-api-contract.md。
-		return &foodTalksClient{httpClient: &http.Client{Timeout: 30 * time.Second}, baseURL: flashTestBaseURL,
-			token: token, origin: flashTestFrontURL}, nil
+		return c, nil
 	}}
 }
 
@@ -99,6 +94,7 @@ type flashPipeline struct {
 	cards    flashCards
 	frontURL string
 	siteName string // 卡片上说发到哪（flashSiteTarget.label）
+	aiNote   string // 正文最后加的 AI 说明（flashSiteTarget.aiNote）
 	now      func() time.Time
 
 	mu      sync.Mutex
@@ -124,6 +120,7 @@ func newFlashPipeline(store *flashJobStore) *flashPipeline {
 		site:     target.site,
 		frontURL: target.front,
 		siteName: target.label,
+		aiNote:   target.aiNote,
 	}
 }
 
@@ -736,7 +733,7 @@ func (p *flashPipeline) stepPublish(job flashJob) error {
 		}
 		created, err := site.CreateFlash(ctx, foodTalksNewFlash{
 			Title:     job.Draft.Title,
-			Content:   foodTalksFlashHTML(job.Draft.Body),
+			Content:   foodTalksFlashHTML(p.publishedBody(job.Draft.Body)),
 			SourceURL: job.Draft.Source.URL,
 			Publish:   true,
 		})
@@ -771,6 +768,14 @@ func (p *flashPipeline) stepPublish(job flashJob) error {
 	log.Printf("flash: #%d 已发到 FoodTalks 快讯 %d", job.ID, id)
 	p.refreshCard(published)
 	return nil
+}
+
+// publishedBody 发到 FoodTalks 的段落：稿子正文，测试站再加一行 AI 说明。
+func (p *flashPipeline) publishedBody(body []string) []string {
+	if p.aiNote == "" {
+		return body
+	}
+	return append(append([]string(nil), body...), p.aiNote)
 }
 
 // flashCreateOutcome 建快讯失败时说清楚建没建上：网络断在中间的不知道，下次先找再建。

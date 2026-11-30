@@ -249,7 +249,7 @@ var publishSiteSeriesInlineTagRe = regexp.MustCompile(`</?(?:strong|b)>`)
 // publishSiteLinkSeriesTags 把每个系列声明段里的系列名、以及链到公众号合集的「XX系列」链到系列标签页。
 // tagIDFor(name, declared) 返回 0 时不加链；declared 表示名字来自段首声明（只有它允许新建标签）。
 // 已链到同一标签的保持原样。
-func publishSiteLinkSeriesTags(contentHTML string, tagIDFor func(name string, declared bool) int64) string {
+func publishSiteLinkSeriesTags(contentHTML, front string, tagIDFor func(name string, declared bool) int64) string {
 	var b strings.Builder
 	last := 0
 	for _, m := range publishSiteSeriesDeclarationRe.FindAllStringSubmatchIndex(contentHTML, -1) {
@@ -268,7 +268,7 @@ func publishSiteLinkSeriesTags(contentHTML string, tagIDFor func(name string, de
 		if tagID == 0 {
 			continue
 		}
-		href := fmt.Sprintf("%s/news/tag/%d", siteFrontURL(), tagID)
+		href := fmt.Sprintf("%s/news/tag/%d", front, tagID)
 		if m[2] >= 0 && strings.Contains(contentHTML[m[2]:m[4]], fmt.Sprintf("/news/tag/%d\"", tagID)) {
 			continue
 		}
@@ -280,14 +280,14 @@ func publishSiteLinkSeriesTags(contentHTML string, tagIDFor func(name string, de
 		b.WriteString(contentHTML[last:])
 		contentHTML = b.String()
 	}
-	return publishSiteLinkSeriesAlbums(contentHTML, tagIDFor)
+	return publishSiteLinkSeriesAlbums(contentHTML, front, tagIDFor)
 }
 
 // 正文里链到公众号合集的「XX系列」（如 63149 中途的「茶叶系列」「伴手礼系列」）：网站有同名标签就
 // 把 href 换成标签页，锚文字与其他属性不动；没有同名标签保留合集链（2026-10-08 用户裁定）。
 var publishSiteAlbumAnchorRe = regexp.MustCompile(`(?is)(<a\s(?:[^>]*?\s)?href\s*=\s*")([^"]*mp\.weixin\.qq\.com/mp/appmsgalbum[^"]*)("[^>]*>)(.*?)</a>`)
 
-func publishSiteLinkSeriesAlbums(contentHTML string, tagIDFor func(name string, declared bool) int64) string {
+func publishSiteLinkSeriesAlbums(contentHTML, front string, tagIDFor func(name string, declared bool) int64) string {
 	return publishSiteAlbumAnchorRe.ReplaceAllStringFunc(contentHTML, func(anchor string) string {
 		m := publishSiteAlbumAnchorRe.FindStringSubmatch(anchor)
 		name := strings.TrimSpace(publishSiteSeriesTagName(m[4]))
@@ -298,7 +298,7 @@ func publishSiteLinkSeriesAlbums(contentHTML string, tagIDFor func(name string, 
 		if tagID == 0 {
 			return anchor
 		}
-		href := fmt.Sprintf("%s/news/tag/%d", siteFrontURL(), tagID)
+		href := fmt.Sprintf("%s/news/tag/%d", front, tagID)
 		return m[1] + escapeHTMLAttr(href) + m[3] + m[4] + "</a>"
 	})
 }
@@ -462,7 +462,7 @@ const publishSiteMaxNewsTags = 3 // 7 月 256 篇实证：编辑习惯每篇 1-2
 // 只按规范化名称在新闻标签库（tag_type_id=6）等值解析，解析不到就跳过；不自动创建，
 // 避免把模型输出/正则抽取物写进全局标签库。总数上限 3。
 func (p *publishPipeline) siteNewsTagsFor(ctx context.Context, job publishJob) []foodTalksNewsTag {
-	if p == nil || p.foodTalks == nil {
+	if !p.hasSiteAPI(job) {
 		return nil
 	}
 	var wanted []string
@@ -484,7 +484,7 @@ func (p *publishPipeline) siteNewsTagsFor(ctx context.Context, job publishJob) [
 	if len(wanted) == 0 {
 		return nil
 	}
-	ft, err := p.foodTalks()
+	ft, err := p.siteAPI(job)
 	if err != nil {
 		log.Printf("publish: 新闻标签解析不可用（任务 #%d）：%v", job.ID, err)
 		return nil
