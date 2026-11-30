@@ -49,17 +49,6 @@ func foodTalksClientForSite(site string) (*foodTalksClient, error) {
 	return newFoodTalksClientFromEnv()
 }
 
-// normalizeFoodTalksSite 只认空（正式站）和 test。
-func normalizeFoodTalksSite(raw string) (string, error) {
-	switch strings.TrimSpace(raw) {
-	case foodTalksSiteMain:
-		return foodTalksSiteMain, nil
-	case foodTalksSiteTest:
-		return foodTalksSiteTest, nil
-	}
-	return "", fmt.Errorf("不认识的 FoodTalks 站点 %q", raw)
-}
-
 // foodTalksSiteLabel 卡片、提示里说发到哪。
 func foodTalksSiteLabel(site string) string {
 	if site == foodTalksSiteTest {
