@@ -19,6 +19,7 @@ import {
   shouldAutoFetchMoreArticleUrl,
 } from './more-articles-meta.js';
 import { createIcon } from './ui-icons.js';
+import { BASE } from './site-base.js';
 
 const SAVE_DEBOUNCE_MS = 400;
 
@@ -56,7 +57,7 @@ export function coverPickerImageSource(rawUrl) {
     return { src: absoluteUrl, crossOrigin: false };
   }
   return {
-    src: '/api/image-proxy?url=' + encodeURIComponent(absoluteUrl),
+    src: BASE + 'api/image-proxy?url=' + encodeURIComponent(absoluteUrl),
     crossOrigin: true,
   };
 }

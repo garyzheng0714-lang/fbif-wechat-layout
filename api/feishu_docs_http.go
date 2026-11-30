@@ -407,8 +407,9 @@ func (s *authService) handleFeishuDocumentExportJobCreate(w http.ResponseWriter,
 		writeAuthError(w, http.StatusServiceUnavailable, "feishu_export_busy", "当前导出任务较多，请稍后重试")
 		return
 	}
-	w.Header().Set("Location", "/api/feishu/docs/export/jobs/"+job.id)
 	status, _, _ := s.feishuExportJobs.status(user.ID, job.id)
+	status = status.forRequest(r)
+	w.Header().Set("Location", status.StatusURL)
 	writeJSON(w, http.StatusAccepted, status)
 }
 
@@ -460,7 +461,7 @@ func (s *authService) handleFeishuDocumentExportJobStatus(w http.ResponseWriter,
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, status)
+	writeJSON(w, http.StatusOK, status.forRequest(r))
 }
 
 func (s *authService) handleFeishuDocumentExportJobResult(w http.ResponseWriter, r *http.Request) {
@@ -507,7 +508,7 @@ func (s *authService) handleFeishuDocumentExportJobResult(w http.ResponseWriter,
 			status.Code = "feishu_export_not_ready"
 			status.Error = "Word 文档仍在生成"
 		}
-		writeJSON(w, http.StatusConflict, status)
+		writeJSON(w, http.StatusConflict, status.forRequest(r))
 		return
 	}
 	defer release()
@@ -532,5 +533,5 @@ func (s *authService) handleFeishuDocumentExportJobCancel(w http.ResponseWriter,
 		writeAuthError(w, http.StatusNotFound, "feishu_export_job_not_found", "导出任务不存在或已过期")
 		return
 	}
-	writeJSON(w, http.StatusOK, status)
+	writeJSON(w, http.StatusOK, status.forRequest(r))
 }

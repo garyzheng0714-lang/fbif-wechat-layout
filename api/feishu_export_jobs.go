@@ -134,6 +134,17 @@ type feishuExportJobStatus struct {
 	ResultURL string `json:"result_url,omitempty"`
 }
 
+// forRequest 把进度、结果地址换成这次请求里浏览器看到的（挂在 /layout/ 下就带上它），回给浏览器前都经它。
+func (s feishuExportJobStatus) forRequest(r *http.Request) feishuExportJobStatus {
+	if s.StatusURL != "" {
+		s.StatusURL = requestSitePath(r, s.StatusURL)
+	}
+	if s.ResultURL != "" {
+		s.ResultURL = requestSitePath(r, s.ResultURL)
+	}
+	return s
+}
+
 type feishuExportJob struct {
 	id             string
 	userID         string

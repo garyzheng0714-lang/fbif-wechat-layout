@@ -383,6 +383,29 @@ func TestConsentOnlyFromThisSiteAndSamePerson(t *testing.T) {
 	}
 }
 
+// 授权页也会从人用界面打开（老域名跳到 work.fbif.com/layout/oauth/authorize）：表单提交回自己（相对地址），
+// 从人用界面的源提交也认；别的源照样拒。
+func TestConsentFromSiteOriginUnderSubPath(t *testing.T) {
+	h := newHarness(t)
+	h.srv.opt.SiteOrigin = "https://work.test"
+	h.person = "u1"
+	open := func() string {
+		page := h.get("/oauth/authorize?" + authorizeQuery(codexID, "http://127.0.0.1:7000/callback").Encode()).Body.String()
+		if !strings.Contains(page, `<form method="post" action="authorize">`) {
+			t.Fatalf("确认表单要提交回自己（相对地址）：%s", page)
+		}
+		i := strings.Index(page, requestField)
+		id := page[i+len(requestField):]
+		return id[:strings.IndexByte(id, '"')]
+	}
+	if rec := h.postForm("/oauth/authorize", url.Values{"request": {open()}, "decision": {"allow"}}, "https://work.test.evil.example"); rec.Code != http.StatusForbidden {
+		t.Fatalf("别的源提交的确认应拒，实际 %d", rec.Code)
+	}
+	if rec := h.postForm("/oauth/authorize", url.Values{"request": {open()}, "decision": {"allow"}}, "https://work.test"); rec.Code != http.StatusFound {
+		t.Fatalf("人用界面的源提交的确认应认，实际 %d：%s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestDenyRedirectsAccessDenied(t *testing.T) {
 	h := newHarness(t)
 	h.person = "u1"

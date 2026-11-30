@@ -41,7 +41,7 @@ test('页脚面板：网站 beta 将排版策略合并进文章底部拖尾', ()
 });
 
 test('页脚面板：模块卡片列表保留拖拽、预览、开关和图片替换能力', () => {
-  assert.match(siteHtml, /import \{ createIcon \} from '\/js\/ui-icons\.js';/);
+  assert.match(siteHtml, /import \{ createIcon \} from '\.\/js\/ui-icons\.js';/);
   assert.match(siteHtml, /function\s+hydrateFooterDragHandles\(\)/);
   assert.match(siteHtml, /createIcon\('gripVertical'\)/);
   assert.match(siteHtml, /class="ft-footer-table"/);

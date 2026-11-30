@@ -3,6 +3,8 @@
 // 中性：只读 config.modules.asset_library 数据，不 import 任何渲染器（红线 #19）。
 // 点选写回 {{asset#id}}（按 id 引用，替换全局生效）；运营永远看不到内部语法。
 
+import { siteURL } from '../site-base.js';
+
 function isObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
 function assetsOf(lib) {
   if (Array.isArray(lib)) return lib;
@@ -66,7 +68,7 @@ export function openAssetPicker({ assetLibrary, scope = 'global', doc = document
     const grid = doc.createElement('div'); grid.className = 'ap-grid';
     for (const a of all) {
       const item = doc.createElement('div'); item.className = 'ap-item';
-      item.innerHTML = `<img src="${esc(a.url)}" alt="" loading="lazy"><div class="ap-label" title="${esc(a.label || a.id)}">${esc(a.label || a.id)}</div>`;
+      item.innerHTML = `<img src="${esc(siteURL(a.url))}" alt="" loading="lazy"><div class="ap-label" title="${esc(a.label || a.id)}">${esc(a.label || a.id)}</div>`;
       item.onclick = () => { if (onPick) onPick(a.id); mask.remove(); };
       grid.appendChild(item);
     }
@@ -117,13 +119,13 @@ export function resolveAssetThumb(value, assetLibrary, scope = 'global') {
   const v = String(value == null ? '' : value).trim();
   if (!v) return '';
   const m = /^\{\{asset(?::([a-z0-9_-]+)|#([a-z0-9_-]+))\}\}$/i.exec(v);
-  if (!m) return v; // 直接 url
+  if (!m) return siteURL(v); // 直接 url
   const byUsage = m[1];
   const byId = m[2];
   for (const a of assetsOf(assetLibrary)) {
     if (!inScope(a, scope)) continue;
-    if (byId && a.id === byId) return a.url || '';
-    if (byUsage && a.usage === byUsage) return a.url || '';
+    if (byId && a.id === byId) return siteURL(a.url);
+    if (byUsage && a.usage === byUsage) return siteURL(a.url);
   }
   return '';
 }

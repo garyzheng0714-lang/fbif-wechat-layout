@@ -72,6 +72,9 @@ func main() {
 			log.Fatalf("运行配置 schema 不匹配：%v", err)
 		}
 	}
+	if err := validateSiteURL(); err != nil {
+		log.Fatalf("运行配置不对：%v", err)
+	}
 	loaded, intervalsLine := loadJobIntervals(os.Getenv)
 	intervals = loaded
 	log.Printf("schedule: %s", intervalsLine)
@@ -151,6 +154,7 @@ func main() {
 		checker:  articleChecker,
 		stateDir: filepath.Dir(authUsersPath(*rulesPath)),
 		issuer:   publishPreviewBaseURL(),
+		site:     siteURL(),
 	}); err != nil {
 		log.Fatalf("智能体入口启动失败：%v", err)
 	}
@@ -233,11 +237,6 @@ func main() {
 	mux.HandleFunc("/api/", handleUnknownAPI)
 
 	registerChannelRoutes(mux, publicDir)
-
-	// Root → /mp/fbif (portal removed; landing goes straight to the WeChat editor)
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/mp/fbif", http.StatusFound)
-	})
 
 	// Serve static files from ../public
 	fs := http.FileServer(http.Dir(publicDir))
@@ -1909,28 +1908,24 @@ func convertViaLibreOffice(ctx context.Context, baseURL, token string, docBytes 
 	return body, nil
 }
 
-// registerChannelRoutes 注册渠道路由：
+// registerChannelRoutes 注册整页路由（都经 serveHTMLPage 写上 <base href>，见 site_base.go 的 htmlPages）：
 //
 //	/mp 系列 serve app.html（公众号工具）
 //	/ft 系列 serve site.html（网站工具）
-//	/app, /app.html 兼容 serve app.html；/site.html serve site.html
+//	/app, /app.html 兼容 serve app.html；/site.html serve site.html；/distribute.html 外发改稿页
+//	/ 跳公众号编辑器（挂在 /layout/ 下跳 /layout/mp/fbif）
 //
 // 没登录打开由入口（Caddy 问登录中心）当场跳去登录，不先把页面发下来；这里不再判。
 // 路径下的 channel/packId 解析由前端 JS 完成（rule-packs/url.js）。
 func registerChannelRoutes(mux *http.ServeMux, publicDir string) {
-	serveFile := func(filename string) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Cache-Control", "no-cache")
-			http.ServeFile(w, r, filepath.Join(publicDir, filename))
-		})
-	}
-	serveApp := serveFile("app.html")
-	serveSite := serveFile("site.html")
+	serveApp := serveHTMLPage(publicDir, "app.html")
+	serveSite := serveHTMLPage(publicDir, "site.html")
 
 	// 兼容旧 URL
 	mux.Handle("GET /app", serveApp)
 	mux.Handle("GET /app.html", serveApp)
 	mux.Handle("GET /site.html", serveSite)
+	mux.Handle("GET /distribute.html", serveHTMLPage(publicDir, "distribute.html"))
 
 	// 公众号渠道
 	mux.Handle("GET /mp", serveApp)
@@ -1939,6 +1934,10 @@ func registerChannelRoutes(mux *http.ServeMux, publicDir string) {
 	// 网站渠道
 	mux.Handle("GET /ft", serveSite)
 	mux.Handle("GET /ft/{packId}", serveSite)
+
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, requestSitePath(r, "/mp/fbif"), http.StatusFound)
+	})
 }
 
 // cloudConvertPollDelay 第 attempt 次问 CloudConvert 还没转完，隔多久再问：1、2、4、8 秒，之后每 8 秒。

@@ -3,6 +3,7 @@
 // 只调现成的 /api/publish/jobs/{id}/retry 与 /abandon；能不能重试、能不能放弃由服务端判定
 // （retryable / abandonable），这里只照着显示按钮。
 import { authFetch } from './auth-session.js';
+import { BASE } from './site-base.js';
 
 function esc(value) {
   return String(value == null ? '' : value)
@@ -116,7 +117,7 @@ export function createAdminFailedJobsController({
     loadError = '';
     rerender?.();
     try {
-      const response = await request('/api/publish/failed-jobs', { cache: 'no-store' });
+      const response = await request(BASE + 'api/publish/failed-jobs', { cache: 'no-store' });
       if (token !== generation) return;
       if (!response.ok) throw new Error(await responseError(response, '读取失败任务失败'));
       const payload = await response.json();
@@ -139,7 +140,7 @@ export function createAdminFailedJobsController({
     rerender?.();
     let message;
     try {
-      const response = await request(`/api/publish/jobs/${id}/${action}`, {
+      const response = await request(`${BASE}api/publish/jobs/${id}/${action}`, {
         method: 'POST',
         ...(action === 'abandon'
           ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: '在管理后台放弃' }) }

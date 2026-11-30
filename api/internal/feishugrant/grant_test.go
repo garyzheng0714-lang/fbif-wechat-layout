@@ -527,9 +527,45 @@ func TestSafeNextOnlyAllowsThisSite(t *testing.T) {
 		"task/1":                 "/",
 		"/ok\r\nSet-Cookie: x=1": "/",
 	} {
-		if got := safeNext(in); got != want {
+		if got := safeNext(in, "/"); got != want {
 			t.Errorf("safeNext(%q) = %q，应 %q", in, got, want)
 		}
+	}
+}
+
+// 挂在一段路径下（反代去掉 /layout 再转来）：状态 cookie 只发给这段路径，设和清是同一个 Path；
+// next 不对或对不上时回这段路径，不回域名根（那是同域名下别的工具）。
+func TestGrantUnderSubPathScopesCookieAndReturnsHome(t *testing.T) {
+	f := newFakeFeishu(t)
+	h := newHarness(t, f, "", nil)
+	h.g.o.Base = func(*http.Request) string { return "/layout/" }
+
+	loc, c := h.start(t, "u1", "fbif", "https://evil.com/")
+	if c.Path != "/layout/" {
+		t.Fatalf("状态 cookie 的 Path 应是 /layout/：%q", c.Path)
+	}
+	cb := h.req("GET", "/auth/feishu/fbif/qr-callback?code=code-alice&state="+loc.Query().Get("state"), "u1", "fbif")
+	cb.AddCookie(c)
+	rec := h.serve(cb)
+	if got := rec.Header().Get("Location"); got != "/layout/" {
+		t.Fatalf("next 不对时应回 /layout/：%q", got)
+	}
+	var cleared *http.Cookie
+	for _, k := range rec.Result().Cookies() {
+		if k.Name == stateCookie {
+			cleared = k
+		}
+	}
+	if cleared == nil || cleared.MaxAge >= 0 || cleared.Path != "/layout/" {
+		t.Fatalf("回调要在同一个 Path 上清掉状态 cookie：%+v", cleared)
+	}
+
+	if got := h.grant(t, "u1", "fbif", "alice", "/layout/mp/fbif?x=1"); got != "/layout/mp/fbif?x=1" {
+		t.Fatalf("授权完应回带前缀的 next：%q", got)
+	}
+	stale := h.serve(h.req("GET", "/auth/feishu/fbif/qr-callback?code=x&state=y", "u1", "fbif"))
+	if got := stale.Header().Get("Location"); got != "/layout/?feishu_grant=failed" {
+		t.Fatalf("没有状态 cookie 时应回 /layout/：%q", got)
 	}
 }
 

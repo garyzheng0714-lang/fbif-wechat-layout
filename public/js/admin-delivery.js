@@ -3,6 +3,7 @@
 // 这个视图只负责选择和保存。凭证、群权限与任务级投递快照都在服务端处理；
 // 浏览器只拿到应用名称和当前飞书登录用户可见的群目录。
 import { authFetch } from './auth-session.js';
+import { BASE } from './site-base.js';
 
 function esc(value) {
   return String(value == null ? '' : value)
@@ -87,7 +88,7 @@ const OWNER_ROLES = [
     index: 4,
     title: '分发负责人',
     note: '原创文章同步到头条号等平台前，标题、摘要或封面不合平台要求时，在审核卡下 @ 署名里的作者去改；没署名或作者不在群里时 @ 这些人。',
-    endpoint: '/api/publish/delivery-settings/distribution-owners',
+    endpoint: BASE + 'api/publish/delivery-settings/distribution-owners',
     read: payload => ({ owners: payload.owners, stale: payload.stale }),
     saved: payload => payload.distribution_owners?.owners,
     saveFailure: '保存分发负责人失败',
@@ -97,7 +98,7 @@ const OWNER_ROLES = [
     index: 5,
     title: '校对负责人',
     note: '风险检查发现确定无疑的错别字、名称或数字错误时，在审核卡下 @ 署名里的作者核对；转载稿、没署名或作者不在群里时 @ 这些人。不影响同步和发布。',
-    endpoint: '/api/publish/delivery-settings/proofread-owners',
+    endpoint: BASE + 'api/publish/delivery-settings/proofread-owners',
     read: payload => ({ owners: payload.proofread?.owners, stale: payload.proofread?.stale }),
     saved: payload => payload.proofread_owners?.owners,
     saveFailure: '保存校对负责人失败',
@@ -107,7 +108,7 @@ const OWNER_ROLES = [
     index: 6,
     title: '手改周报接收人',
     note: '每周一上午，把上周编辑在 FoodTalks 后台手改了 3 篇以上的同类问题私信发给这些人，不发审核群。',
-    endpoint: '/api/publish/delivery-settings/edit-report-owners',
+    endpoint: BASE + 'api/publish/delivery-settings/edit-report-owners',
     read: payload => ({ owners: payload.edit_report?.owners, stale: payload.edit_report?.stale }),
     saved: payload => payload.edit_report_owners?.owners,
     saveFailure: '保存手改周报接收人失败',
@@ -384,9 +385,9 @@ export function createAdminDeliveryController({ getOverlay, rerender, onMessage,
     rerender?.();
     ownersIssue = null;
     const [deliveryResult, chatsResult, ownersResult] = await Promise.allSettled([
-      readEndpoint('/api/publish/delivery-settings', '读取推送应用失败'),
-      readEndpoint('/api/feishu/chats', '读取飞书群列表失败'),
-      readEndpoint('/api/publish/delivery-settings/distribution-owners', '读取审核群成员失败'),
+      readEndpoint(BASE + 'api/publish/delivery-settings', '读取推送应用失败'),
+      readEndpoint(BASE + 'api/feishu/chats', '读取飞书群列表失败'),
+      readEndpoint(BASE + 'api/publish/delivery-settings/distribution-owners', '读取审核群成员失败'),
     ]);
     if (token !== generation) return;
     if (deliveryResult.status === 'fulfilled') {
@@ -432,7 +433,7 @@ export function createAdminDeliveryController({ getOverlay, rerender, onMessage,
     rerender?.();
     try {
       if (!sameSettings(settings, savedSettings)) {
-        const response = await request('/api/publish/delivery-settings', {
+        const response = await request(BASE + 'api/publish/delivery-settings', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(settings),

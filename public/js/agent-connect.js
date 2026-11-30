@@ -3,10 +3,12 @@
 // 提示词只在 agentConnectPrompt 写一份：README「在智能体里用」那段由 tests/agent-connect.test.mjs 照它核对，
 // 改了提示词跑 `README_UPDATE=1 node --test tests/agent-connect.test.mjs` 重写 README。
 
+import { BASE } from './site-base.js';
+
 export const AGENT_SERVER_NAME = 'fbif-layout';
 
 // MCP 地址以服务器说的为准（受保护资源元数据里的 resource，客户端也拿它核对），不按页面地址猜。
-const RESOURCE_METADATA_PATH = '/.well-known/oauth-protected-resource/mcp';
+const RESOURCE_METADATA_PATH = BASE + '.well-known/oauth-protected-resource/mcp';
 
 export function agentConnectPrompt(mcpURL) {
   const name = AGENT_SERVER_NAME;

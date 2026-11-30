@@ -239,9 +239,9 @@ test('rule admin card editor has dedicated layout styles', async () => {
   const appCSS = await readProjectFile('public/app.css');
   const ruleAdminCSS = await readProjectFile('public/css/rule-admin.css');
 
-  assert.match(appHTML, /<link rel="stylesheet" href="\/css\/rule-admin\.css">/);
-  assert.match(siteHTML, /<link rel="stylesheet" href="\/css\/rule-admin\.css">/);
-  assert.match(appHTML, /href="\/app\.css"[\s\S]*href="\/css\/rule-admin\.css"[\s\S]*href="\/css\/wx-theme\.css"/);
+  assert.match(appHTML, /<link rel="stylesheet" href="css\/rule-admin\.css">/);
+  assert.match(siteHTML, /<link rel="stylesheet" href="css\/rule-admin\.css">/);
+  assert.match(appHTML, /href="app\.css"[\s\S]*href="css\/rule-admin\.css"[\s\S]*href="css\/wx-theme\.css"/);
   assert.match(ruleAdminCSS, /\.ma-rule-field\s+input\[type="url"\]/);
   assert.match(ruleAdminCSS, /\.ma-rule-field\s+textarea:focus/);
   assert.match(ruleAdminCSS, /@media[\s\S]*\.ma-rule-field\s*\{[^}]*grid-template-columns:\s*1fr;/);

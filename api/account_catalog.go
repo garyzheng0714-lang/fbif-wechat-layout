@@ -30,7 +30,7 @@ type accountMeta struct {
 	AccountName         string // 左栏导入卡账号菜单显示名
 	PreviewAccountName  string // 预览作者行显示名
 	BehaviorAccountName string // 注入页脚 {{ account.name }}
-	AvatarURL           string
+	AvatarURL           string // 和 FooterURL 一样写相对页面的地址（不以 / 开头），根上和 /layout/ 下都能用
 	FooterURL           string // '' = 不追加公众号页脚
 	FooterPicker        string // '' | 'ft-series'
 	Location            string
@@ -48,8 +48,8 @@ func accountCatalog() []accountMeta {
 			AccountName:         "FBIF食品饮料创新",
 			PreviewAccountName:  "FBIF食品饮料创新",
 			BehaviorAccountName: "FBIF",
-			AvatarURL:           "/fbif-avatar.webp",
-			FooterURL:           "/footer.html",
+			AvatarURL:           "fbif-avatar.webp",
+			FooterURL:           "footer.html",
 			Location:            "上海",
 			DefaultPresetID:     defaultRulePresetID, // "default"
 		},
@@ -60,7 +60,7 @@ func accountCatalog() []accountMeta {
 			AccountName:         "FoodTalks什么是系列",
 			PreviewAccountName:  "FoodTalks什么是系列",
 			BehaviorAccountName: "FoodTalks什么是系列",
-			AvatarURL:           "/fbif-avatar.webp",
+			AvatarURL:           "fbif-avatar.webp",
 			FooterURL:           "",          // 空串 = 不追加 FBIF 公众号页脚；「什么是」系列尾部（名片/Eileen/群二维码）由模板自身在正文末渲染
 			FooterPicker:        "ft-series", // 声明侧栏用系列尾部选择器；app.html 据此显隐，取代硬编码 id 比较
 			Location:            "上海",
@@ -74,8 +74,8 @@ func accountCatalog() []accountMeta {
 			AccountName:         "WowFood爆品超市",
 			PreviewAccountName:  "WowFood爆品超市",
 			BehaviorAccountName: "WowFood爆品超市",
-			AvatarURL:           "/fbif-avatar.webp", // TODO: 待 WowFood 头像资源就位后替换
-			FooterURL:           "",                  // 空串 = 不追加 FBIF 公众号页脚；WowFood 自己的尾部规则走它独立 preset
+			AvatarURL:           "fbif-avatar.webp", // TODO: 待 WowFood 头像资源就位后替换
+			FooterURL:           "",                 // 空串 = 不追加 FBIF 公众号页脚；WowFood 自己的尾部规则走它独立 preset
 			Location:            "上海",
 			DefaultPresetID:     wowFoodDefaultRulePresetID, // "wowfood-default"
 			Note:                "复用公众号渲染器（templateId=fbif）；footerUrl 空串不追加 FBIF 页脚；avatar 待替换。",
@@ -87,7 +87,7 @@ func accountCatalog() []accountMeta {
 			AccountName:         "网站默认",
 			PreviewAccountName:  "FBIF食品饮料创新", // 基石 62285 作者行是 FBIF（公众号搬运到网站），非 FoodTalks 平台
 			BehaviorAccountName: "FoodTalks",
-			AvatarURL:           "/foodtalks-logo.svg", // 网站渠道按品牌用 FoodTalks 标（与公众号 FBIF 头像区分，用户 2026-06 裁定）
+			AvatarURL:           "foodtalks-logo.svg", // 网站渠道按品牌用 FoodTalks 标（与公众号 FBIF 头像区分，用户 2026-06 裁定）
 			FooterURL:           "",
 			Location:            "",
 			DefaultPresetID:     foodTalksSiteDefaultRulePresetID, // "ft-default-v1"
@@ -100,7 +100,7 @@ func accountCatalog() []accountMeta {
 			AccountName:         "网站·什么是系列",
 			PreviewAccountName:  "FoodTalks什么是系列",
 			BehaviorAccountName: "FoodTalks",
-			AvatarURL:           "/foodtalks-logo.svg",
+			AvatarURL:           "foodtalks-logo.svg",
 			FooterURL:           "",
 			Location:            "",
 			DefaultPresetID:     foodTalksSeriesSiteDefaultRulePresetID, // "ft-series-v1"
@@ -113,7 +113,7 @@ func accountCatalog() []accountMeta {
 			AccountName:         "FoodTalks食品资讯",
 			PreviewAccountName:  "FoodTalks食品资讯",
 			BehaviorAccountName: "FoodTalks食品资讯",
-			AvatarURL:           "/foodtalks-logo.svg",
+			AvatarURL:           "foodtalks-logo.svg",
 			FooterURL:           "",
 			Location:            "上海",
 			DefaultPresetID:     foodTalksMpDefaultRulePresetID, // "foodtalks-mp-default"

@@ -35,6 +35,7 @@ const assetLibModule = await import('../asset-library.js' + assetQuery);
 const { resolveAssetRefs } = assetLibModule;
 const engineConfigModule = await import('../engine-config.js' + assetQuery);
 const { ruleConfigOf, ruleModulesOf } = engineConfigModule;
+const { siteURL } = await import('../site-base.js' + assetQuery);
 
 function activeRuleModules() {
   return ruleModulesOf(typeof window !== 'undefined' ? window._activeConfig : null);
@@ -67,7 +68,7 @@ const HTTP_RE = /^https?:\/\//i;
 function absUrl(src) {
   const s = String(src || '');
   if (s.startsWith('/') && typeof window !== 'undefined' && window.location) {
-    return window.location.origin + s;
+    return window.location.origin + siteURL(s);
   }
   return s;
 }

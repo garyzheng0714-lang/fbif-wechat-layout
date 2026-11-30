@@ -33,6 +33,7 @@ import { RULE_PACKS } from './rule-packs/registry.js';
 import { createAdminDeliveryController } from './admin-delivery.js';
 import { createAdminFailedJobsController } from './admin-failed-jobs.js';
 import { createAdminAccessController, renderRuleAdminAccessDenied, renderRuleAdminAccessLoading } from './admin-access.js';
+import { BASE } from './site-base.js';
 export { uniqueClientRuleID } from './admin-rule-state.js';
 const ADMIN_ACCESS_HINT = '仅限已登录的超级管理员、管理员或已授权账号';
 const UNSAVED_HINT = '有未保存改动，请使用底部保存按钮';
@@ -629,7 +630,7 @@ export function initAdminPanel(options = {}) {
     }
     const persistedPreset = presetByID(doc, preset.id), baseRevision = Number(persistedPreset && persistedPreset.version);
     const body = { id: preset.id, name: preset.name, description: preset.description, baseline_id: preset.baseline_id || sourcePreset.baseline_id, migration_confirmed: preset.migration_confirmed === true, base_revision: Number.isInteger(baseRevision) && baseRevision >= 0 ? baseRevision : 0, config: serverRuleConfigDocument(configDoc), behavior: preset.behavior };
-    const resp = await authFetch('/api/rules/admin/presets', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const resp = await authFetch(BASE + 'api/rules/admin/presets', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
     return data;

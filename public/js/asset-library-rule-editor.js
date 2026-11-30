@@ -4,6 +4,7 @@
 import { ASSET_LIBRARY_DEFAULT } from './asset-library-defaults.js';
 import { uploadAssetFile } from './uploader.js';
 import { listRulePacks } from './rule-packs/registry.js';
+import { siteURL } from './site-base.js';
 
 const USAGES = ['qr_group', 'qr_account', 'logo', 'banner', 'avatar', 'decor', 'custom'];
 const USAGE_LABELS = { qr_group: '入群二维码', qr_account: '公众号二维码', logo: '品牌标志', banner: '横幅', avatar: '头像', decor: '装饰图', custom: '其他素材' };
@@ -187,7 +188,7 @@ export function createAssetLibraryEditor({ container, assetLibrary, onChange, re
     const open = expanded.has(asset.id);
     // 折叠行（始终可见）：小缩略图 + 名称 + 用途·范围·ID + 引用数 + 展开箭头；点行切换展开。
     const row = `<div class="asset-lib-row" data-action="toggle" data-asset-id="${esc(asset.id)}">
-      <div class="asset-lib-thumb">${ok ? `<img src="${esc(asset.url)}" alt="">` : '<span>无图</span>'}</div>
+      <div class="asset-lib-thumb">${ok ? `<img src="${esc(siteURL(asset.url))}" alt="">` : '<span>无图</span>'}</div>
       <div class="asset-lib-rowmeta">
         <div class="asset-lib-rowname">${esc(asset.label)}</div>
         <div class="asset-lib-rowsub">${esc(USAGE_LABELS[asset.usage] || asset.usage)} · ${esc(scopeLabel(asset.scope))}</div>

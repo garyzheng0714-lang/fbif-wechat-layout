@@ -19,6 +19,7 @@ import { fetchWithTimeout } from './fetch-timeout.js';
 import { authFetch } from './auth-session.js';
 import { isMmbizUrl } from './uploader.js';
 import { PLACEHOLDER_DATA_URL } from './more-articles-placeholder.js';
+import { BASE } from './site-base.js';
 
 const LS_KEY = 'more_articles_v1';
 
@@ -212,7 +213,7 @@ export function loadImage(src) {
       attempt(src, false).then(resolve, reject);
       return;
     }
-    const proxied = '/api/image-proxy?url=' + encodeURIComponent(src);
+    const proxied = BASE + 'api/image-proxy?url=' + encodeURIComponent(src);
     attempt(proxied, true).then(resolve, () => attempt(src, true).then(resolve, reject));
   });
 }
@@ -478,7 +479,7 @@ export async function computeCardHash(card) {
 
 // ---- Upload to OSS (reuses existing /api/oss-upload endpoint) ----
 export async function uploadDataUrl(dataUrl, key) {
-  const resp = await fetchWithTimeout('/api/oss-upload', {
+  const resp = await fetchWithTimeout(BASE + 'api/oss-upload', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ base64_images: { [key]: dataUrl } }),
@@ -592,7 +593,7 @@ export async function compositePreviewDataUrl(card) {
     const raw = card.imgurl || '';
     if (!raw) return '';
     if (raw.startsWith('data:') || raw.startsWith('/')) return raw;
-    return '/api/image-proxy?url=' + encodeURIComponent(raw);
+    return BASE + 'api/image-proxy?url=' + encodeURIComponent(raw);
   }
   try { return await compositeCard(card); }
   catch (err) { console.warn('[more-articles] preview composite failed', err); return card.imgurl || ''; }

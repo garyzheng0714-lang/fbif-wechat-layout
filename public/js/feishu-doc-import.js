@@ -4,6 +4,7 @@ import {
   createImportProgressTracker,
 } from './import-progress.js';
 import { stripBuildVersionSearch } from './version-refresh.js';
+import { BASE } from './site-base.js';
 
 const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const FEISHU_DOCUMENT_HOST_SUFFIXES = ['feishu.cn', 'larkoffice.com', 'larksuite.com'];
@@ -68,9 +69,11 @@ export function createFeishuImportProgressTracker({
   });
 }
 
+// 服务端回的进度、结果地址已按这次请求带上 BASE（api/feishu_export_jobs.go 的 forRequest）。
 function safeExportJobPath(value, fallback) {
   const path = String(value || '').trim();
-  if (/^\/api\/feishu\/docs\/export\/jobs\/[A-Za-z0-9_-]+(?:\/result)?$/.test(path)) {
+  const rest = path.startsWith(BASE) ? path.slice(BASE.length) : '';
+  if (/^api\/feishu\/docs\/export\/jobs\/[A-Za-z0-9_-]+(?:\/result)?$/.test(rest)) {
     return path;
   }
   return fallback;
@@ -377,7 +380,7 @@ export function mountFeishuDocumentImport({
   function currentReturnTo() {
     const location = windowRef?.location;
     const stripped = stripBuildVersionSearch(location?.search || '');
-    return `${location?.pathname || '/mp/fbif'}${stripped.search}`;
+    return `${location?.pathname || BASE + 'mp/fbif'}${stripped.search}`;
   }
 
   // 不是用 FBIF 飞书登录的（账号密码、别家企业）：改用飞书登录，登录中心认完回到这页。
@@ -386,7 +389,7 @@ export function mountFeishuDocumentImport({
       `${action}飞书文档需要用 FBIF 的飞书账号登录`,
       '仍可上传文件、粘贴正文和文章链接。',
       '改用飞书登录',
-      `/auth/feishu/fbif/login?next=${encodeURIComponent(currentReturnTo())}`,
+      `${BASE}auth/feishu/fbif/login?next=${encodeURIComponent(currentReturnTo())}`,
     );
   }
 
@@ -470,7 +473,7 @@ export function mountFeishuDocumentImport({
   // 异步导出作业：创建后用 long-poll(?after=version&wait_ms) 等服务端推进，
   // 有新进度立刻返回，不是定时轮询——所以进度实时且不额外等待。
   async function startExportJob(document, controller, tracker, ticket, accountID) {
-    const created = await doFetch('/api/feishu/docs/export/jobs', {
+    const created = await doFetch(BASE + 'api/feishu/docs/export/jobs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: controller?.signal,
@@ -486,7 +489,7 @@ export function mountFeishuDocumentImport({
     if (stale(ticket, accountID)) return null;
     const jobID = String(initial.job_id || '');
     if (!/^[A-Za-z0-9_-]+$/.test(jobID)) throw new Error('飞书导出任务信息无效，请重试');
-    const fallbackStatusURL = `/api/feishu/docs/export/jobs/${encodeURIComponent(jobID)}`;
+    const fallbackStatusURL = `${BASE}api/feishu/docs/export/jobs/${encodeURIComponent(jobID)}`;
     const statusURL = safeExportJobPath(initial.status_url, fallbackStatusURL);
     const resultURL = safeExportJobPath(initial.result_url, `${statusURL}/result`);
     activeExportJobURL = statusURL;
@@ -554,7 +557,7 @@ export function mountFeishuDocumentImport({
     try {
       const response = tracker
         ? await startExportJob(document, controller, tracker, ticket, accountID)
-        : await doFetch('/api/feishu/docs/export', {
+        : await doFetch(BASE + 'api/feishu/docs/export', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           signal: controller?.signal,
@@ -706,7 +709,7 @@ export function mountFeishuDocumentImport({
     const accountID = String(getAccountID() || '');
     renderMessage('正在搜索飞书文档…', query, 'loading');
     try {
-      const response = await doFetch(`/api/feishu/docs/search?q=${encodeURIComponent(query)}&limit=8`, {
+      const response = await doFetch(`${BASE}api/feishu/docs/search?q=${encodeURIComponent(query)}&limit=8`, {
         method: 'GET',
       });
       if (stale(ticket, accountID)) return;

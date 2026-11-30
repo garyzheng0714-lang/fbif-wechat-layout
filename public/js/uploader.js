@@ -2,6 +2,7 @@
 // Website-channel WeChat image CDN URLs are optionally re-hosted to our CDN.
 import { fetchWithTimeout } from './fetch-timeout.js';
 import { authFetch } from './auth-session.js';
+import { BASE, sitePath } from './site-base.js';
 
 const WECHAT_IMAGE_HOSTS = new Set([
   'mmbiz.qpic.cn',
@@ -45,31 +46,11 @@ async function imageRefToDataUrl(src) {
   return 'data:' + mime + ';base64,' + base64;
 }
 
-function currentOrigin() {
-  try {
-    return globalThis.location && globalThis.location.origin ? globalThis.location.origin : '';
-  } catch {
-    return '';
-  }
-}
-
+// 本站的图（Word 图片缓存、图片代理、素材）微信取不到，复制前转存；按站点根判断，挂在 /layout/ 下也一样（sitePath）。
 function isMaterializableImageRef(src) {
   const value = String(src || '').trim();
-  if (!value) return false;
   if (value.startsWith('blob:')) return true;
-  if (/^\/(?:api\/doc-cache\/|api\/image-proxy\?|assets\/)/.test(value)) return true;
-
-  const origin = currentOrigin();
-  if (!origin) return false;
-  try {
-    const u = new URL(value);
-    if (u.origin !== origin) return false;
-    return u.pathname.startsWith('/api/doc-cache/')
-      || u.pathname === '/api/image-proxy'
-      || u.pathname.startsWith('/assets/');
-  } catch {
-    return false;
-  }
+  return /^\/(?:api\/doc-cache\/|api\/image-proxy(?:\?|$)|assets\/)/.test(sitePath(value));
 }
 
 function isRemoteUploadUrl(url) {
@@ -80,7 +61,7 @@ function isRemoteUploadUrl(url) {
 async function uploadOne(task) {
   const body = JSON.stringify({ base64_images: { [task.key]: task.src } });
   try {
-    const resp = await fetchWithTimeout('/api/oss-upload', {
+    const resp = await fetchWithTimeout(BASE + 'api/oss-upload', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body,
@@ -190,7 +171,7 @@ export async function uploadNonCdnImages(articleCopy, footerCopy, { onProgress, 
       // →上传」快一个量级——后端服务器并发取 mmbiz 不触发微信反爬限流（浏览器并发才
       // 会），且服务器到 OSS 走内网。实测 19 张 ~1.3s（前端逐张串行 ~20s）。
       try {
-        const resp = await fetchWithTimeout('/api/oss-upload', {
+        const resp = await fetchWithTimeout(BASE + 'api/oss-upload', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ urls: urlList }),

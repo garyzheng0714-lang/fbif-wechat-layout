@@ -21,7 +21,7 @@ func newRoutingMux(t *testing.T, publicDir string) *http.ServeMux {
 func mustWriteAppHTML(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	content := []byte("<!doctype html><html><body><!--APP-HTML-MARKER--></body></html>")
+	content := []byte("<!doctype html><html><head></head><body><!--APP-HTML-MARKER--></body></html>")
 	if err := os.WriteFile(filepath.Join(dir, "app.html"), content, 0644); err != nil {
 		t.Fatalf("write app.html: %v", err)
 	}
@@ -169,8 +169,8 @@ func mustWriteStaticAsset(t *testing.T, name string, content []byte) string {
 func mustWriteBothHTML(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	appContent := []byte("<!doctype html><html><body><!--APP-HTML-MARKER--></body></html>")
-	siteContent := []byte("<!doctype html><html><body><!--SITE-HTML-MARKER--></body></html>")
+	appContent := []byte("<!doctype html><html><head></head><body><!--APP-HTML-MARKER--></body></html>")
+	siteContent := []byte("<!doctype html><html><head></head><body><!--SITE-HTML-MARKER--></body></html>")
 	if err := os.WriteFile(filepath.Join(dir, "app.html"), appContent, 0644); err != nil {
 		t.Fatalf("write app.html: %v", err)
 	}

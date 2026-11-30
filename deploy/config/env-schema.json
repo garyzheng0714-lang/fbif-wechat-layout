@@ -19,6 +19,7 @@
         "FEISHU_LOGIN_APP_SECRET": { "required": true, "secret": true },
         "FEISHU_LOGIN_REDIRECT_URI": { "required": true, "secret": false },
         "FEISHU_LOGIN_SCOPES": { "required": false, "secret": false },
+        "SITE_URL": { "required": false, "secret": false },
         "PUBLIC_DIR": { "required": true, "secret": false },
         "WECHAT_UPLOAD_ORIGIN": { "required": true, "secret": false },
         "WECHAT_UPLOAD_ENDPOINT": { "required": true, "secret": false },

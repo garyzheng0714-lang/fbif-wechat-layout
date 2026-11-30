@@ -4,6 +4,8 @@
 // channel/account/document and carry rule/build fingerprints, so a snapshot
 // from another account or an older renderer can never be restored silently.
 
+import { parsePath } from './rule-packs/url.js';
+
 const DRAFT_KEY_PREFIX = 'fbif_draft:';
 const INDEX_KEY_PREFIX = 'fbif_draft_index:';
 const LEGACY_KEY_PREFIX = 'fbif_session_snapshot_';
@@ -35,9 +37,7 @@ function draftKey(channel, accountID, documentID) {
 
 function currentChannel() {
   const p = globalThis.location?.pathname || globalThis.window?.location?.pathname || '';
-  if (p.startsWith('/mp')) return 'mp';
-  if (p.startsWith('/ft')) return 'ft';
-  return null;
+  return parsePath(p)?.channel || null;
 }
 
 function stableSerialize(value, seen = new WeakSet()) {

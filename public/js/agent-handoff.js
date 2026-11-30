@@ -3,6 +3,7 @@
 // 链接 = 粘贴链接，文字 = 粘贴文字，Markdown = 上传 .md，Word = 上传 Word。
 // 不存成品、不另排一套：交接只换输入从哪来，排版、校对、复制全走编辑器原来那条路。
 import { authFetch } from './auth-session.js';
+import { BASE } from './site-base.js';
 
 const ID_PATTERN = /^ag_[A-Za-z0-9_-]{22}$/;
 
@@ -54,7 +55,7 @@ export async function runAgentHandoff({
   };
   const id = takeAgentHandoffID(windowRef);
   if (!id) return 'none';
-  const base = '/api/agent/results/' + id;
+  const base = BASE + 'api/agent/results/' + id;
   try {
     const res = await fetchImpl(base, { credentials: 'same-origin', cache: 'no-store' });
     if (!res.ok) {

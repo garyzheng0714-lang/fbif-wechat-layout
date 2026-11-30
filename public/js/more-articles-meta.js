@@ -1,4 +1,5 @@
 import { fetchWithTimeout } from './fetch-timeout.js';
+import { BASE } from './site-base.js';
 
 export function isValidMoreArticleUrl(value) {
   const url = String(value || '').trim();
@@ -25,7 +26,7 @@ export async function fetchMoreArticleMetaCached(url) {
   const normalized = String(url || '').trim();
   if (metaCache.has(normalized)) return metaCache.get(normalized);
   const job = (async () => {
-    const resp = await fetchWithTimeout('/api/fetch-article-meta', {
+    const resp = await fetchWithTimeout(BASE + 'api/fetch-article-meta', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url: normalized }),

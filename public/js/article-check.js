@@ -9,8 +9,9 @@
 // DOM，所以不会进复制的内容：红波浪线是还没改的确定错误，橙波浪线是要核对的，灰虚线是待核的（展开那一栏才画）。
 
 import { articleText, fixHtmlLines, fixPlainText, locate, sameFix } from './text-fixes.js';
+import { BASE } from './site-base.js';
 
-const ENDPOINT = '/api/article-check';
+const ENDPOINT = BASE + 'api/article-check';
 // 几个等待（毫秒）。start：导入后紧跟着的规则重排、连着粘贴，只查最后一次；retries：断网、发版重启自己再试两次；
 // gap：服务端没等就回了也不连着问。
 const TIMING = { start: 1500, retries: [2000, 5000], gap: 1000 };

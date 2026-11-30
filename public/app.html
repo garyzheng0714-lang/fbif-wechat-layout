@@ -4,23 +4,23 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>FBIF 文章排版工具</title>
-<link rel="icon" type="image/png" href="/fbif-logo.png">
-<script src="/vendor/jszip.min.js"></script>
-<script src="/vendor/Sortable.min.js"></script>
-<script src="/vendor/gsap.min.js"></script>
-<script src="/vendor/Flip.min.js"></script>
-<script src="/vendor/wangeditor/index.js"></script>
-<link rel="stylesheet" href="/vendor/wangeditor/style.css">
-<link rel="stylesheet" href="/css/feishu-tokens.css">
-<link rel="stylesheet" href="/app.css">
-<link rel="stylesheet" href="/css/channel-bar.css">
-<link rel="stylesheet" href="/admin-panel.css">
-<link rel="stylesheet" href="/css/rule-admin.css">
-<link rel="stylesheet" href="/css/app-shell.css">
-<link rel="stylesheet" href="/css/article-check.css">
-<link rel="stylesheet" href="/css/auth-editor.css">
-<link rel="stylesheet" href="/css/agent-connect.css">
-<link rel="stylesheet" href="/css/wx-theme.css">
+<link rel="icon" type="image/png" href="fbif-logo.png">
+<script src="vendor/jszip.min.js"></script>
+<script src="vendor/Sortable.min.js"></script>
+<script src="vendor/gsap.min.js"></script>
+<script src="vendor/Flip.min.js"></script>
+<script src="vendor/wangeditor/index.js"></script>
+<link rel="stylesheet" href="vendor/wangeditor/style.css">
+<link rel="stylesheet" href="css/feishu-tokens.css">
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="css/channel-bar.css">
+<link rel="stylesheet" href="admin-panel.css">
+<link rel="stylesheet" href="css/rule-admin.css">
+<link rel="stylesheet" href="css/app-shell.css">
+<link rel="stylesheet" href="css/article-check.css">
+<link rel="stylesheet" href="css/auth-editor.css">
+<link rel="stylesheet" href="css/agent-connect.css">
+<link rel="stylesheet" href="css/wx-theme.css">
 </head>
 <body class="auth-pending boot-pending">
 
@@ -177,7 +177,7 @@
       <div class="wx-footer" id="wxFooter" style="display:none;">
         <div class="wx-footer-inner">
           <div class="wx-footer-left">
-            <img class="wx-avatar" src="/fbif-avatar.webp" alt="FBIF">
+            <img class="wx-avatar" src="fbif-avatar.webp" alt="FBIF">
             <span class="wx-footer-name">FBIF食品饮料创新</span>
             <svg class="wx-verified" viewBox="0 0 16 16" width="14" height="14"><circle cx="8" cy="8" r="7" fill="#576b95"/><path d="M5 8.2l2.2 2.2L11.5 6" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </div>
@@ -200,7 +200,7 @@
 <span id="zoomLabel" style="display:none;">200%</span>
 
 <script type="module">
-const authSession = await import('/js/auth-session.js');
+const authSession = await import('./js/auth-session.js');
 const authUser = await authSession.ensureAuthenticatedSession();
 if (!authUser) await new Promise(() => {});
 window.__AUTH_USER = authUser;
@@ -208,7 +208,7 @@ authSession.mountUserIdentity(document.getElementById('userIdentity'), authUser)
 
 // ---- Version ----
 async function loadVersionInfo() {
-  try { const r = await fetch('/version.json?ts=' + Date.now(), { cache: 'no-store' }); if (r.ok) return await r.json(); } catch {}
+  try { const r = await fetch('version.json?ts=' + Date.now(), { cache: 'no-store' }); if (r.ok) return await r.json(); } catch {}
   return { build: 'runtime-' + Date.now() };
 }
 const versionInfo = await loadVersionInfo();
@@ -217,10 +217,10 @@ const isDevBuild = rawBuildId === 'dev';
 const buildId = isDevBuild ? 'dev-' + Date.now() : rawBuildId;
 const assetVersion = encodeURIComponent(buildId);
 window.__APP_BUILD_INFO = { ...versionInfo, asset_version: buildId };
-const { installVersionRefresh, stripBuildVersionFromLocation } = await import('/js/version-refresh.js?v=' + assetVersion);
+const { installVersionRefresh, stripBuildVersionFromLocation } = await import('./js/version-refresh.js?v=' + assetVersion);
 stripBuildVersionFromLocation();
 installVersionRefresh({ currentBuildId: rawBuildId, isDevBuild, loadVersionInfo });
-const { setRuleReadinessState } = await import('/js/rule-readiness.js?v=' + assetVersion);
+const { setRuleReadinessState } = await import('./js/rule-readiness.js?v=' + assetVersion);
 window._setRuleReadinessState = setRuleReadinessState;
 setRuleReadinessState('unresolved');
 
@@ -230,13 +230,13 @@ window._pushLog = function(level, msg, detail) {
 };
 
 // ---- Rule preset config ----
-const rulePackModule = await import('/js/rule-packs/registry.js?v=' + assetVersion);
-const rulePackUrlModule = await import('/js/rule-packs/url.js?v=' + assetVersion);
-const { mountAccountMenu } = await import('/js/account-menu.js?v=' + assetVersion);
-const { createCarrier } = await import('/js/carrier.js?v=' + assetVersion);
-const editorShell = await import('/js/editor-shell.js?v=' + assetVersion);
-const { requestRulePreviewSync, rulePreviewCommitted } = await import('/js/rule-preview-sync.js?v=' + assetVersion);
-const { mountBlockPanel } = await import('/js/blocks/block-panel.js?v=' + assetVersion);
+const rulePackModule = await import('./js/rule-packs/registry.js?v=' + assetVersion);
+const rulePackUrlModule = await import('./js/rule-packs/url.js?v=' + assetVersion);
+const { mountAccountMenu } = await import('./js/account-menu.js?v=' + assetVersion);
+const { createCarrier } = await import('./js/carrier.js?v=' + assetVersion);
+const editorShell = await import('./js/editor-shell.js?v=' + assetVersion);
+const { requestRulePreviewSync, rulePreviewCommitted } = await import('./js/rule-preview-sync.js?v=' + assetVersion);
+const { mountBlockPanel } = await import('./js/blocks/block-panel.js?v=' + assetVersion);
 const {
   bindRailDivider,
   bindUrlImportShortcuts,
@@ -268,8 +268,8 @@ if (ownEditorPath) {
 }
 window._activeRulePack = activeRulePack;
 let currentTemplateId = activeRulePack.templateId;
-const ruleModule = await import('/js/rule-presets.js?v=' + assetVersion);
-const { mpEngineConfig } = await import('/js/engine-config.js?v=' + assetVersion);
+const ruleModule = await import('./js/rule-presets.js?v=' + assetVersion);
+const { mpEngineConfig } = await import('./js/engine-config.js?v=' + assetVersion);
 const {
   loadActiveRulePreset,
   loadLocalRuleConfig,
@@ -283,7 +283,7 @@ const {
 // 「当前规则」选择器：共享模块（架构体检 S1——此前这一族 ~17 个函数在 app/site 双份复制）。
 // 公众号口径：只读态纯展示；server 预设落本地缓存走 structuredFallbackConfig；
 // 水合后刷新账号能力 UI。
-const { createActiveRuleSelector, escText } = await import('/js/active-rule-selector.js?v=' + assetVersion);
+const { createActiveRuleSelector, escText } = await import('./js/active-rule-selector.js?v=' + assetVersion);
 const ruleSelector = createActiveRuleSelector({
   documentRef: document,
   windowRef: window,
@@ -666,15 +666,15 @@ function syncWorkflowControls() {
 }
 
 // ---- Load engine + template ----
-const { initApp } = await import('/js/engine.js?v=' + assetVersion);
+const { initApp } = await import('./js/engine.js?v=' + assetVersion);
 
 let moreArticlesEditorReady = null;
 async function ensureMoreArticlesEditor() {
   if (!moreArticlesEditorReady) {
     moreArticlesEditorReady = (async () => {
       const [{ initMoreArticlesEditor }, { openCropEditor }] = await Promise.all([
-        import('/js/more-articles-ui.js?v=' + assetVersion),
-        import('/js/crop-editor.js?v=' + assetVersion),
+        import('./js/more-articles-ui.js?v=' + assetVersion),
+        import('./js/crop-editor.js?v=' + assetVersion),
       ]);
       initMoreArticlesEditor({ openCropEditor });
       return true;
@@ -733,7 +733,7 @@ trackActiveRuleHydration(hydrateActiveRulePreset(initialHydrationAccountID), ini
 refreshActiveRuleCatalog(activeRulePack.id).catch(err => console.warn('[rules] catalog hydrate failed', err));
 
 function importTemplateModule(templateId) {
-  return import('/js/templates/' + templateId + '.js?v=' + assetVersion);
+  return import('./js/templates/' + templateId + '.js?v=' + assetVersion);
 }
 
 // templateId 是账号的模板；实际装哪个由载体定（贴图载体固定装 sticker）。
@@ -768,14 +768,14 @@ carrier.mount(document.getElementById('carrierSwitch'));
 
 // Cross-channel state restore — must come after initApp so engine.js has
 // wired up window._captureSessionSnapshot / _restoreSessionSnapshot.
-const { restoreCurrentChannel, bindChannelSwitcher, clearCurrentChannel } = await import('/js/session-restore.js?v=' + assetVersion);
+const { restoreCurrentChannel, bindChannelSwitcher, clearCurrentChannel } = await import('./js/session-restore.js?v=' + assetVersion);
 await restoreCurrentChannel();
 bindChannelSwitcher();
 
 syncWorkflowControls();
 renderActiveRuleCard();
 
-const { initAdminPanel } = await import('/js/admin-panel.js?v=' + assetVersion);
+const { initAdminPanel } = await import('./js/admin-panel.js?v=' + assetVersion);
 let adminApplyGeneration = 0;
 initAdminPanel({
   rulePacks: rulePackModule.listRulePacks(),
@@ -877,7 +877,7 @@ const urlImport = bindUrlImportShortcuts({
 });
 // 框里粘进来的链接画成蓝色下划线；只在公众号编辑器挂，FoodTalks 编辑器排版时不带粘贴的链接。
 // 只画当前模板会留下的链接（贴图只留公众号文章链接）。
-const { mountImportLinks } = await import('/js/import-links.js?v=' + assetVersion);
+const { mountImportLinks } = await import('./js/import-links.js?v=' + assetVersion);
 const importLinks = mountImportLinks(document.getElementById('urlInput'), {
   keepsLink: href => !activeTemplate.keepsLink || activeTemplate.keepsLink(href),
 });
@@ -885,7 +885,7 @@ const importLinks = mountImportLinks(document.getElementById('urlInput'), {
 const {
   mountFeishuDocumentImport,
   createFeishuImportProgressTracker,
-} = await import('/js/feishu-doc-import.js?v=' + assetVersion);
+} = await import('./js/feishu-doc-import.js?v=' + assetVersion);
 feishuDocImport = mountFeishuDocumentImport({
   user: authUser,
   getAccountID: () => activeRulePack.id,
@@ -894,7 +894,7 @@ feishuDocImport = mountFeishuDocumentImport({
 window._feishuDocImport = feishuDocImport;
 
 // 左栏「AI 校对」卡：文章排好自动查错别字和风险，点改正走引擎重排。
-const { mountArticleCheck } = await import('/js/article-check.js?v=' + assetVersion);
+const { mountArticleCheck } = await import('./js/article-check.js?v=' + assetVersion);
 mountArticleCheck({
   mount: document.getElementById('articleCheck'),
   titleEl: document.getElementById('articleTitle'),
@@ -904,7 +904,7 @@ mountArticleCheck({
 });
 
 // 智能体排的那一篇（?agent=<编号>）：按智能体交来的同一份输入导入，和人自己粘贴、上传一样（红线 51）。
-const { runAgentHandoff } = await import('/js/agent-handoff.js?v=' + assetVersion);
+const { runAgentHandoff } = await import('./js/agent-handoff.js?v=' + assetVersion);
 void runAgentHandoff({
   submit: value => urlImport.submit(value),
   importText: importClipboardText,
@@ -915,6 +915,6 @@ void runAgentHandoff({
 // 启动到这里，账号、载体、规则、上次的稿子、左栏都就位了才露出页面，不让人看到半成品再变样（卡住时 auth-editor.css 兜底）。
 document.body.classList.remove('boot-pending');
 </script>
-<script type="module" src="/js/app-shell-ui.js"></script>
+<script type="module" src="js/app-shell-ui.js"></script>
 </body>
 </html>

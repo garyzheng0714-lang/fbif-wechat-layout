@@ -1,4 +1,5 @@
 import { authFetch } from './auth-session.js';
+import { BASE } from './site-base.js';
 
 function esc(value) {
   return String(value == null ? '' : value)
@@ -78,7 +79,7 @@ export function createAdminAccessController({
     error = '';
     rerender?.();
     try {
-      const response = await authFetch('/api/rules/admin/access-users', { cache: 'no-store' });
+      const response = await authFetch(BASE + 'api/rules/admin/access-users', { cache: 'no-store' });
       const payload = await response.json().catch(() => ({}));
       if (token !== generation) return;
       if (!response.ok) throw new Error(payload.error || `读取账号失败（HTTP ${response.status}）`);
@@ -100,7 +101,7 @@ export function createAdminAccessController({
     error = '';
     rerender?.();
     try {
-      const response = await authFetch('/api/rules/admin/access-users/' + encodeURIComponent(userID), {
+      const response = await authFetch(BASE + 'api/rules/admin/access-users/' + encodeURIComponent(userID), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ role }),

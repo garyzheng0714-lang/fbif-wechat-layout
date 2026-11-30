@@ -1,6 +1,8 @@
 // asset-library.js — resolve structured asset references in rule modules.
 // Kept standalone so renderers can use asset ids without importing each other.
 
+import { siteURL } from './site-base.js';
+
 const TRANSPARENT_PLACEHOLDER =
   'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
 
@@ -63,7 +65,7 @@ function refFromToken(token) {
 
 function assetURL(asset, ref) {
   const url = String(asset && asset.url || '').trim();
-  if (isSafeAssetURL(url)) return url;
+  if (isSafeAssetURL(url)) return siteURL(url); // /assets/… 按页面挂的路径放进正文
   warnMissingAsset(ref);
   return TRANSPARENT_PLACEHOLDER;
 }

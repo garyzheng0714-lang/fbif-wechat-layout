@@ -102,8 +102,8 @@ test('editor shells both import the shared editor-shell helpers', async () => {
   const app = await readFile(new URL('../public/app.html', import.meta.url), 'utf8');
   const site = await readFile(new URL('../public/site.html', import.meta.url), 'utf8');
 
-  assert.match(app, /import\(['"]\/js\/editor-shell\.js/);
-  assert.match(site, /import\(['"]\/js\/editor-shell\.js/);
+  assert.match(app, /import\(['"]\.\/js\/editor-shell\.js/);
+  assert.match(site, /import\(['"]\.\/js\/editor-shell\.js/);
   assert.match(app, /createUrlImportHandler/);
   assert.match(site, /createUrlImportHandler/);
   assert.match(app, /switchAccount[\s\S]{0,500}fetchArticle\.invalidate\(\)/, '公众号切账号必须作废旧 URL 请求');
@@ -220,7 +220,7 @@ test('editor shells bind upload before remote rule hydration settles', async () 
 test('editor shells load JSZip from the same-origin vendor asset', async () => {
   for (const name of ['app.html', 'site.html']) {
     const source = await readFile(new URL('../public/' + name, import.meta.url), 'utf8');
-    assert.match(source, /<script src="\/vendor\/jszip\.min\.js"><\/script>/);
+    assert.match(source, /<script src="vendor\/jszip\.min\.js"><\/script>/);
     assert.doesNotMatch(source, /cdn\.jsdelivr\.net\/npm\/jszip/);
   }
 });

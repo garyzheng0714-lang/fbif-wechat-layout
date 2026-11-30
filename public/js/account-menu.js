@@ -12,10 +12,11 @@
 // 跨渠道快照由 session-restore 的 beforeunload 兜底保存（location.href 触发）。
 
 import { listRulePacks } from './rule-packs/registry.js';
+import { BASE } from './site-base.js';
 
 const CHANNEL_LABEL = { mp: '公众号', ft: '网站' };
 const CHANNEL_ORDER = ['mp', 'ft'];
-const FALLBACK_AVATAR = '/fbif-avatar.webp';
+const FALLBACK_AVATAR = BASE + 'fbif-avatar.webp';
 
 // 微信公众号 logo（绿色对话气泡）的 path。公众号渠道（mp）的账号头像统一用它，替代各账号
 // 的 FB!F 占位图；其余渠道（网站）仍用各自 avatarUrl。账号名已去掉「公众号」字样。

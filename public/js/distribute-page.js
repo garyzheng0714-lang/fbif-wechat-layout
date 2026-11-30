@@ -7,6 +7,7 @@
 // 一起提交，问题都清了就同步（同日用户：「传上去之后直接绑定、自动同步过去了」「我可以粘贴、
 // 上传文件或者拖动文件进去」）。
 import { authFetch, ensureAuthenticatedSession } from './auth-session.js';
+import { BASE } from './site-base.js';
 
 const TONES = new Set(['green', 'blue', 'orange', 'red', 'grey']);
 const UPLOAD_TYPES = new Set(['image/jpeg', 'image/png']);
@@ -168,7 +169,7 @@ function readQuery(search) {
 
 export function createDistributePage({ root, articleEl, search, request = authFetch, schedule = setTimeout } = {}) {
   const { job, token } = readQuery(search);
-  const base = `/api/publish/jobs/${encodeURIComponent(job)}/external-distribution/`;
+  const base = `${BASE}api/publish/jobs/${encodeURIComponent(job)}/external-distribution/`;
   const query = token ? `?t=${encodeURIComponent(token)}` : '';
   let view = null;
   let polls = 0;

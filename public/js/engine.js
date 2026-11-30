@@ -4,7 +4,7 @@ const assetQuery = new URL(import.meta.url).search;
 
 // Load parser.js through assetQuery so the browser cache can't serve a stale
 // copy across deploys. Static `import './parser.js'` would resolve to
-// `/js/parser.js` (no version) and, under some proxy/cache conditions, keep
+// js/parser.js with no version and, under some proxy/cache conditions, keep
 // returning an old revision even with `Cache-Control: no-cache`. Engine.js is
 // the only consumer of parser.js; everyone else reaches it through engine's
 // re-exports below, so one dynamic import here fixes the whole chain.
@@ -47,6 +47,7 @@ import {
   makeFreshUploadCards,
   copySafeMoreArticleCard,
 } from './more-articles.js';
+import { BASE, sitePath } from './site-base.js';
 
 const imageUtilsModule = await import('./image-utils.mjs' + assetQuery);
 const { inferWechatImageType, looksLikeGifSource } = imageUtilsModule;
@@ -148,7 +149,7 @@ function convertDocToDocxFile(file, onProgress) {
       }
     };
     xhr.onerror = () => reject(new Error('DOC 转换失败: 网络错误'));
-    xhr.open('POST', '/api/doc-to-docx');
+    xhr.open('POST', BASE + 'api/doc-to-docx');
     // 转换要登录：同源请求自动带上登录 cookie。
     const fd = new FormData();
     fd.append('file', file);
@@ -191,14 +192,14 @@ function hookPreviewImages(container) {
 }
 
 // ---- Footer ----
-// footerUrl 语义：字段未声明（undefined）→ 用默认公众号页脚 /footer.html；
+// footerUrl 语义：字段未声明（undefined）→ 用默认公众号页脚 footer.html（相对页面 <base>）；
 // 显式空串 '' → 该渠道无公众号页脚（网站渠道 ft-default 即如此，footer 内容
 // 由 FoodTalks 系统在发布时自动追加，工具侧不得再拼公众号那套）。此前用 `||`
-// 会把显式空串也 fallback 到 /footer.html，导致网站渠道误带公众号页脚。
+// 会把显式空串也 fallback 到 footer.html，导致网站渠道误带公众号页脚。
 const _stockFooterCache = new Map();
 function currentStockFooterUrl() {
   const activeRulePack = typeof window !== 'undefined' ? window._activeRulePack : null;
-  return activeRulePack && activeRulePack.footerUrl != null ? activeRulePack.footerUrl : '/footer.html';
+  return activeRulePack && activeRulePack.footerUrl != null ? activeRulePack.footerUrl : 'footer.html';
 }
 function stockFooterReady() {
   const url = currentStockFooterUrl();
@@ -1957,7 +1958,8 @@ export function initApp(initialTemplate) {
       return true;
     }
     if (/^blob:/i.test(src)) return true;
-    if (/^\/(?:assets\/|api\/doc-cache\/|api\/image-proxy(?:\?|$))/i.test(src)) return true;
+    // 本站的图：按站点根写的、挂在 /layout/ 下的都算（sitePath），没换成 BASE 的老数据也拦。
+    if (/^\/(?:assets\/|api\/doc-cache\/|api\/image-proxy(?:\?|$))/i.test(sitePath(src) || src)) return true;
     if (/^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::|\/|$)/i.test(src)) return true;
     return false;
   }

@@ -26,6 +26,7 @@ import {
   RULE_SCHEMA,
   SAFE_FONT_FAMILY_RE,
 } from './rule-document.js';
+import { BASE } from './site-base.js';
 
 const LOCAL_CONFIG_KEY = 'config_fbif';
 const LOCAL_PRESET_KEY_PREFIX = 'active_rule_fallback_v1::';
@@ -579,7 +580,7 @@ export async function loadActiveRulePreset(accountID = DEFAULT_RULE_ACCOUNT_ID) 
   const account = normalizeAccountID(accountID);
   const fallback = loadLocalRulePreset(account);
   try {
-    const resp = await fetchWithTimeout('/api/rules/active?account=' + encodeURIComponent(account), { cache: 'no-store' }, { timeoutMs: 10000, timeoutMessage: '规则加载超时' });
+    const resp = await fetchWithTimeout(BASE + 'api/rules/active?account=' + encodeURIComponent(account), { cache: 'no-store' }, { timeoutMs: 10000, timeoutMessage: '规则加载超时' });
     const data = await parseJSONResponse(resp);
     const preset = data.preset || fallback;
     return {
@@ -599,7 +600,7 @@ export async function loadActiveRulePreset(accountID = DEFAULT_RULE_ACCOUNT_ID) 
 }
 
 export async function listPublicRulePresets() {
-  const resp = await fetchWithTimeout('/api/rules/presets', { cache: 'no-store' }, { timeoutMs: 10000 });
+  const resp = await fetchWithTimeout(BASE + 'api/rules/presets', { cache: 'no-store' }, { timeoutMs: 10000 });
   return parseJSONResponse(resp);
 }
 
@@ -611,7 +612,7 @@ function adminRequest(url, options = {}) {
 }
 
 export async function listRulePresets() {
-  const resp = await adminRequest('/api/rules/admin/presets', {
+  const resp = await adminRequest(BASE + 'api/rules/admin/presets', {
     headers: { 'Content-Type': 'application/json' },
     cache: 'no-store',
   });
@@ -624,7 +625,7 @@ export async function saveRulePreset(preset) {
   const baseRevision = Number.isInteger(requestedRevision) && requestedRevision >= 0
     ? requestedRevision
     : (Number.isInteger(presetRevision) && presetRevision >= 0 ? presetRevision : 0);
-  const resp = await adminRequest('/api/rules/admin/presets', {
+  const resp = await adminRequest(BASE + 'api/rules/admin/presets', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -639,7 +640,7 @@ export async function saveRulePreset(preset) {
 
 export async function setActiveRulePreset(id, accountID = DEFAULT_RULE_ACCOUNT_ID, baseRevision = 0) {
   const revision = Number(baseRevision);
-  const resp = await adminRequest('/api/rules/admin/active', {
+  const resp = await adminRequest(BASE + 'api/rules/admin/active', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -652,7 +653,7 @@ export async function setActiveRulePreset(id, accountID = DEFAULT_RULE_ACCOUNT_I
 }
 
 export async function deleteRulePreset(id) {
-  const resp = await adminRequest('/api/rules/admin/presets/' + encodeURIComponent(id), {
+  const resp = await adminRequest(BASE + 'api/rules/admin/presets/' + encodeURIComponent(id), {
     method: 'DELETE',
     headers: { 'Content-Type': 'application/json' },
   });

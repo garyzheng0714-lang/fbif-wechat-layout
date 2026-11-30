@@ -49,13 +49,13 @@ func externalDistributionEditSigValid(jobID int64, token string) bool {
 	return want != "" && hmac.Equal([]byte(want), []byte(strings.TrimSpace(token)))
 }
 
-// externalDistributionEditURL 改稿页面地址（浏览器直接打开也能用）。
+// externalDistributionEditURL 改稿页面地址（浏览器直接打开也能用）。人点的页面，挂在人用界面的地址下（SITE_URL）。
 func externalDistributionEditURL(jobID int64) string {
 	sig := externalDistributionEditSig(jobID)
 	if sig == "" {
 		return ""
 	}
-	return publishPreviewBaseURL() + "/distribute.html?job=" + strconv.FormatInt(jobID, 10) + "&t=" + sig
+	return siteURL() + "/distribute.html?job=" + strconv.FormatInt(jobID, 10) + "&t=" + sig
 }
 
 // externalDistributionSidebarLink 在飞书里以侧边栏打开改稿页面。

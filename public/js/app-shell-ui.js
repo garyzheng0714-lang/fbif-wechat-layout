@@ -2,7 +2,7 @@
    文章渲染揭示动效 —— engine 把 #previewContent 从隐藏切到显示时，整块平滑渐入。
    容器级动画，绝不碰正文 wx 内部样式；reduced-motion / 无 GSAP 时跳过。
    （顶栏汉堡、预览·源码 seg、源码视图已按反馈移除，相应交互代码一并删除。） */
-import { gFrom, reduced } from '/js/anim.js';
+import { gFrom, reduced } from './anim.js';
 
 const pc = document.getElementById('previewContent');
 if (pc) {

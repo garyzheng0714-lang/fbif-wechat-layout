@@ -4,6 +4,7 @@
 import { fetchWithTimeout } from './fetch-timeout.js';
 import { isBoldHeading } from './heading-detect.js';
 import { extractClipboardLinks, extractClipboardListItems, readImportLinks, withListMarkers, writeImportLinks } from './clipboard-links.js';
+import { BASE } from './site-base.js';
 
 export const DEFAULT_ACCOUNT_STORAGE_KEY = 'active_rule_pack';
 
@@ -283,7 +284,7 @@ export function createUrlImportHandler({
     }
     try {
       onArticleIntent(url);
-      const resp = await fetchWithTimeout('/api/fetch-article', {
+      const resp = await fetchWithTimeout(BASE + 'api/fetch-article', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url, account: accountID || undefined }),

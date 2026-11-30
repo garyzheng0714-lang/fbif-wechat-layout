@@ -6,7 +6,7 @@
 //   - 飞书明确拒绝（过期、撤销、已被用过、不是这个应用的）才要他重新授权；飞书临时故障不算，留着旧令牌下次再试；
 //   - refresh_token 加密后存本机文件（0600），access_token 只在内存；都不下发前端、不写日志。
 //
-// 照抄、不改。项目只写 Options（哪几个飞书应用、要哪些权限、谁在登录），接口用 Token、WriteError、Status。
+// 照抄、不改（本项目先加了 Options.Base：挂在路径前缀下时用，看过再回推模板）。项目只写 Options（哪几个飞书应用、要哪些权限、谁在登录），接口用 Token、WriteError、Status。
 // 规矩、接法和前端约定见同目录 README.md；算法照 feishu-login-guide 的 references/session-and-token-renewal.md。
 package feishugrant
 
@@ -95,7 +95,10 @@ type Options struct {
 	// 没登录 user 为空；登录了但不能授权飞书（账号密码登录的人、没配应用的企业）app 为空。
 	Who func(r *http.Request) (user, app string)
 	// Check（可选）：授权的飞书账号要和登录的人是同一个，对不上返回 error（比如 FBIF 的人比 union_id）。
-	Check  func(r *http.Request, app string, u FeishuUser) error
+	Check func(r *http.Request, app string, u FeishuUser) error
+	// Base（可选）：这个请求的页面挂在哪段路径下（反代去掉前缀转来时，如 /layout/），默认 /。
+	// 授权中转的 cookie 只发给这段路径，回去的地址缺了或不对时回这里。
+	Base   func(r *http.Request) string
 	Logger *slog.Logger
 }
 
@@ -171,6 +174,9 @@ func New(ctx context.Context, o Options) (*Grants, error) {
 	}
 	if o.StartPath == "" {
 		o.StartPath = defaultStartPath
+	}
+	if o.Base == nil {
+		o.Base = func(*http.Request) string { return "/" }
 	}
 	if o.Logger == nil {
 		o.Logger = slog.Default()
@@ -276,7 +282,8 @@ type stateData struct {
 
 func (g *Grants) handleStart(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	next := safeNext(r.URL.Query().Get("next"))
+	base := g.o.Base(r)
+	next := safeNext(r.URL.Query().Get("next"), base)
 	user, app := g.o.Who(r)
 	a, ok := g.o.Apps[app]
 	if user == "" || !ok {
@@ -286,7 +293,7 @@ func (g *Grants) handleStart(w http.ResponseWriter, r *http.Request) {
 	state := randomString(24)
 	http.SetCookie(w, &http.Cookie{
 		Name: stateCookie, Value: g.signState(stateData{State: state, App: app, Next: next, User: digest(user), Exp: g.now().Add(stateTTL).Unix()}),
-		Path: "/", MaxAge: int(stateTTL / time.Second), HttpOnly: true, Secure: strings.HasPrefix(a.RedirectURL, "https://"), SameSite: http.SameSiteLaxMode,
+		Path: base, MaxAge: int(stateTTL / time.Second), HttpOnly: true, Secure: strings.HasPrefix(a.RedirectURL, "https://"), SameSite: http.SameSiteLaxMode,
 	})
 	q := url.Values{}
 	q.Set("client_id", a.AppID)
@@ -301,8 +308,9 @@ func (g *Grants) callback(app string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		st, ok := g.readState(r)
-		http.SetCookie(w, &http.Cookie{Name: stateCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: r.TLS != nil || strings.HasPrefix(g.o.Apps[app].RedirectURL, "https://"), SameSite: http.SameSiteLaxMode})
-		next := "/"
+		base := g.o.Base(r)
+		http.SetCookie(w, &http.Cookie{Name: stateCookie, Value: "", Path: base, MaxAge: -1, HttpOnly: true, Secure: r.TLS != nil || strings.HasPrefix(g.o.Apps[app].RedirectURL, "https://"), SameSite: http.SameSiteLaxMode})
+		next := base
 		if ok {
 			next = st.Next
 		}
@@ -726,7 +734,7 @@ func (g *Grants) readState(r *http.Request) (stateData, bool) {
 	if json.Unmarshal(raw, &d) != nil || g.now().Unix() > d.Exp {
 		return stateData{}, false
 	}
-	d.Next = safeNext(d.Next)
+	d.Next = safeNext(d.Next, g.o.Base(r))
 	return d, true
 }
 
@@ -780,16 +788,16 @@ func (g *Grants) saveLocked() error {
 
 // ---------- 小工具 ----------
 
-// safeNext 只认本站的路径，外站地址、协议相对地址一律回首页；去掉 #。
-func safeNext(raw string) string {
+// safeNext 只认本站的路径，外站地址、协议相对地址一律回 home（页面挂的那段路径）；去掉 #。
+func safeNext(raw, home string) string {
 	if i := strings.IndexByte(raw, '#'); i >= 0 {
 		raw = raw[:i]
 	}
 	if raw == "" || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") || strings.ContainsAny(raw, "\\\r\n\t") {
-		return "/"
+		return home
 	}
 	if u, err := url.Parse(raw); err != nil || u.Scheme != "" || u.Host != "" {
-		return "/"
+		return home
 	}
 	return raw
 }

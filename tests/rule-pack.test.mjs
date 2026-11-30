@@ -19,7 +19,7 @@ test('rule pack registry keeps FBIF as the default account pack', () => {
   assert.equal(pack.accountName, 'FBIF食品饮料创新');
   assert.equal(pack.previewAccountName, 'FBIF食品饮料创新');
   assert.equal(pack.behaviorAccountName, 'FBIF');
-  assert.equal(pack.footerUrl, '/footer.html');
+  assert.equal(pack.footerUrl, 'footer.html');
   assert.equal(pack.channel, 'mp');
   assert.equal(pack.location, '上海');
 });

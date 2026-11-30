@@ -140,6 +140,7 @@ func newRuntimeAuthService(ctx context.Context, rulesPath string) (*authService,
 		File:    filepath.Join(stateDir, "feishu-grants.json"),
 		Who:     grantWho,
 		Check:   service.checkGrant,
+		Base:    requestSiteBase,
 		Logger:  slog.Default(),
 	})
 	if err != nil {
@@ -256,7 +257,7 @@ func visitorFromHeader(u login.User) authUser {
 func (s *authService) requireLogin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if layoutUserID(r.Context()) == "" {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "login_required", "code": "authentication_required", "login_url": "/auth/login"})
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "login_required", "code": "authentication_required", "login_url": requestSitePath(r, "/auth/login")})
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -265,12 +266,13 @@ func (s *authService) requireLogin(next http.Handler) http.Handler {
 
 // Page 包住浏览器打开的页面（智能体授权页）：请求上没有人就去登录、登完回到这一页。入口没登录会先跳，
 // 这里只兜入口没拦住的情况；登录中心一时查不了（入口放行、不带人）不跳，由页面说清楚。
+// 挂在 /layout/ 下时登录和回来的地址都带上这段路径（requestSitePath）。
 func (s *authService) Page(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, unavailable := r.Context().Value(loginUnavailableKey{}).(bool)
 		if layoutUserID(r.Context()) == "" && !unavailable && r.Header.Get(login.Header) == "" {
 			w.Header().Set("Cache-Control", "no-store")
-			http.Redirect(w, r, "/auth/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
+			http.Redirect(w, r, requestSitePath(r, "/auth/login")+"?next="+url.QueryEscape(requestSitePath(r, r.URL.RequestURI())), http.StatusFound)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -284,7 +286,7 @@ func (s *authService) handleCurrentUser(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "login_service_unavailable", "code": "login_service_unavailable"})
 		return
 	case err != nil:
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "login_required", "code": "authentication_required", "login_url": "/auth/login"})
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "login_required", "code": "authentication_required", "login_url": requestSitePath(r, "/auth/login")})
 		return
 	}
 	public := s.publicAuthUser(user)

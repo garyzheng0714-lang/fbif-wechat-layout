@@ -4,8 +4,10 @@
 // - 调接口都走 authFetch：401（登录过期、在别处退出、离职被停）就去登录，登完回到这一页。
 // - 标签页切回来问一次登录中心的 /api/me（顺带续上登录），401 就去登录。
 // 飞书登录了还没授权云文档的，接着自动去授权（autoGrantFeishu）。
+// 挂在 work.fbif.com/layout/ 下时登录中心的路径也在这段路径下（/layout/auth/login、/layout/api/me）：都拿 BASE 拼（同模板）。
 
 import { openAgentConnect } from './agent-connect.js';
+import { BASE } from './site-base.js';
 
 // authFetch 调本项目接口都走它（模板的 api()）：401 时去登录，不往下走（返回的 Promise 不再落定）。
 export async function authFetch(input, init = {}, {
@@ -27,7 +29,7 @@ export async function authFetch(input, init = {}, {
 export async function loadCurrentUser({
   fetchImpl = globalThis.fetch,
 } = {}) {
-  const response = await fetchImpl('/api/auth/me', { method: 'GET', cache: 'no-store', credentials: 'same-origin' });
+  const response = await fetchImpl(BASE + 'api/auth/me', { method: 'GET', cache: 'no-store', credentials: 'same-origin' });
   if (response.status === 401) return null;
   if (!response.ok) {
     throw new Error('账号服务暂不可用');
@@ -38,12 +40,12 @@ export async function loadCurrentUser({
 
 function currentReturnTo(windowRef) {
   const location = windowRef?.location;
-  if (!location) return '/mp/fbif';
+  if (!location) return BASE + 'mp/fbif';
   const params = new URLSearchParams(location.search || '');
   params.delete('v');
   params.delete('feishu_grant');
   const search = params.toString();
-  return `${location.pathname || '/mp/fbif'}${search ? `?${search}` : ''}${location.hash || ''}`;
+  return `${location.pathname || BASE + 'mp/fbif'}${search ? `?${search}` : ''}${location.hash || ''}`;
 }
 
 function inFeishu(windowRef) {
@@ -52,13 +54,13 @@ function inFeishu(windowRef) {
 
 // loginURL 是没登录时去的地方（都由登录中心处理）：浏览器里去登录页（账号密码、飞书都在那页），飞书客户端里直接走飞书免登、不用点。
 export function loginURL(windowRef = globalThis.window) {
-  const start = inFeishu(windowRef) ? '/auth/feishu/fbif/login' : '/auth/login';
+  const start = BASE + (inFeishu(windowRef) ? 'auth/feishu/fbif/login' : 'auth/login');
   return `${start}?next=${encodeURIComponent(currentReturnTo(windowRef))}`;
 }
 
 // feishuGrantURL 是授权飞书的地址：授权一次，之后服务端替他续，回到当前页面。
 export function feishuGrantURL(windowRef = globalThis.window) {
-  return `/auth/feishu-grant?next=${encodeURIComponent(currentReturnTo(windowRef))}`;
+  return `${BASE}auth/feishu-grant?next=${encodeURIComponent(currentReturnTo(windowRef))}`;
 }
 
 const FEISHU_GRANT_RESULTS = {
@@ -124,7 +126,7 @@ export function watchLoginOnReturn({
     if (inflight) return;
     inflight = true;
     try {
-      const response = await fetchImpl('/api/me', { method: 'GET', cache: 'no-store', credentials: 'same-origin' });
+      const response = await fetchImpl(BASE + 'api/me', { method: 'GET', cache: 'no-store', credentials: 'same-origin' });
       if (response.status === 401) navigate(windowRef, loginURL(windowRef));
     } catch {
       // 断网、超时：不能当没登录
@@ -174,7 +176,7 @@ export async function ensureAuthenticatedSession({
 export async function logoutSession({
   fetchImpl = globalThis.fetch,
 } = {}) {
-  await fetchImpl('/auth/feishu/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => undefined);
+  await fetchImpl(BASE + 'auth/feishu/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => undefined);
 }
 
 function makeAvatar(documentRef, user, large = false) {
@@ -463,7 +465,7 @@ export function mountUserIdentity(container, user, {
     try {
       await logoutSession({ fetchImpl });
     } finally {
-      navigate(windowRef, `/auth/login?next=${encodeURIComponent(currentReturnTo(windowRef))}`);
+      navigate(windowRef, `${BASE}auth/login?next=${encodeURIComponent(currentReturnTo(windowRef))}`);
     }
   });
   menu.append(logoutButton);

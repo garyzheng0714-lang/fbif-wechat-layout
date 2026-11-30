@@ -4,6 +4,7 @@
 // Returns: Promise<{x, y, scale} | null>  (null = user cancelled)
 
 import { computeBannerTitleLayout, getBannerStyleSpec } from './more-articles.js';
+import { BASE } from './site-base.js';
 
 export function openCropEditor(card) {
   return new Promise((resolve) => {
@@ -51,7 +52,7 @@ export function openCropEditor(card) {
     // even when the CDN lacks CORS headers; the proxy sets ACAO: *).
     const src = card.cover_data_url
       ? card.cover_data_url
-      : ('/api/image-proxy?url=' + encodeURIComponent(card.imgurl || ''));
+      : (BASE + 'api/image-proxy?url=' + encodeURIComponent(card.imgurl || ''));
 
     let imgW = 1000, imgH = 400;
     let imgReady = false;

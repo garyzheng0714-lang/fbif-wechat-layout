@@ -5,6 +5,7 @@ import { convertRuns, convertText } from './punctuation.js';
 import { createListMarkers, NO_LIST_MARKER } from './docx-list-markers.js';
 import { linkRanges } from './clipboard-links.js';
 import { separatesWithBlankLines } from './paragraph-breaks.js';
+import { siteURL } from './site-base.js';
 
 const EXT_TO_MIME = {
   gif: 'image/gif',
@@ -545,7 +546,7 @@ export async function parseDocx(file) {
   }
   if (externalUrls) {
     for (const fn of Object.values(ridToFile)) {
-      if (externalUrls[fn]) imgCache[fn] = externalUrls[fn];
+      if (externalUrls[fn]) imgCache[fn] = siteURL(externalUrls[fn]); // 服务端给的 /api/doc-cache/… 按页面挂的路径取
     }
   } else {
     await Promise.all(Object.values(ridToFile).map(async (fn) => {

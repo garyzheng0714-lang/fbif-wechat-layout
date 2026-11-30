@@ -89,6 +89,7 @@ FBIF 内容排版与发布工具，用于把 DOCX、Markdown、剪贴板正文�
 - 网站渠道走 `/ft/<packId>`（由 `public/site.html` 服务）：FoodTalks 网站默认包 `ft-default`，进入路径 `/ft/ft-default`，独立页面、无胶囊、无"更多文章"、输出 inline-style HTML 给 FoodTalks 网站后台粘贴。
 - 账号切换统一走**左栏导入卡第一行的单层账号菜单**（`public/js/account-menu.js` 的 `mountAccountMenu`，挂载点 `#acctMenu`），渠道只是菜单内分组；同模板账号原地切换，跨模板 / 跨渠道账号整页 reload。顶栏只保留当前页面动作。
 - 老 URL（`/app.html`、`/mp`）仍可用，作为公众号工具的过渡 alias。
+- 人用界面挂在 `work.fbif.com/layout/`（nginx 去掉 `/layout`、带 `X-Forwarded-Prefix` 转来），老域名在根上：Go 发页面时按这次请求写 `<base href>`、跳转也带上这段路径（`api/site_base.go`），前端地址一律相对它或用 `BASE`（`public/js/site-base.js`），不写 `/` 开头的站内地址（`tests/site-base-paths.test.mjs` 守着）。
 
 **网站工具的排版规则**（参考 [VanilMsou/FoodtalksArticleLayout](https://github.com/VanilMsou/FoodtalksArticleLayout) 已移植）：
 
@@ -365,6 +366,7 @@ curl http://127.0.0.1:9000/api/health
 | `SSO_TOKEN_KEY` | 飞书授权（`api/internal/feishugrant`）封存令牌的钥匙，中台下发；沿用原来登录模板那把，换了已授权的人都要重新授权 |
 | `SSO_HUB_URL` / `SSO_HUB_KEY` / `SSO_RECONCILE_SECONDS` | 智能体每次调用查的停用名单（`api/agent_blocklist.go`）：问中台 `SSO_HUB_URL/sso/blocklist`（部署写 `http://127.0.0.1:13199/hub-auth/layout`），钥匙 `SSO_HUB_KEY` 中台下发；每 `SSO_RECONCILE_SECONDS` 拉一轮（默认 6 小时，10 分钟到 24 小时），集成平台发来名单提醒 `POST /internal/auth/blocklist-changed` 就马上拉，从没拉到过智能体一律不放。浏览器那边只看入口给的 `X-FBIF-User` |
 | `FEISHU_LOGIN_APP_ID` / `FEISHU_LOGIN_APP_SECRET` / `FEISHU_LOGIN_REDIRECT_URI` | 本项目的飞书应用：本人授权飞书（读云文档、列群）与回调 `/auth/feishu/fbif/qr-callback`；生产必须完整配置，飞书应用「安全设置 → 重定向 URL」里要有 `https://fbifmp-layout.foodtalks.cn/auth/feishu/fbif/qr-callback`（2026-11-10 统一登录上线时补上，缺了授权回不来） |
+| `SITE_URL` | 人用界面的完整地址，默认 `https://fbifmp-layout.foodtalks.cn`，界面搬好后是 `https://work.fbif.com/layout`；只给人点的链接用（智能体给的编辑器链接、外发改稿页链接、授权确认页认的来源），排版接口、MCP、签名预览页不看它 |
 | `FEISHU_LOGIN_SCOPES` | 可选，覆盖授权飞书时要的权限（`offline_access` 会自动加上） |
 | `RULES_STORE_PATH` | 规则预设 JSON 文件路径；未设置时使用 `data/rule-presets.json` |
 | `RENDER_TOKEN` / `RENDER_SERVICE_URL` | 程序化排版 API 鉴权与 Node 渲染服务地址 |

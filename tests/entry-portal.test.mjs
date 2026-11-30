@@ -2,14 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-test('index.html redirects to /mp/fbif (portal removed)', async () => {
+test('index.html redirects to mp/fbif (portal removed)', async () => {
   // Portal selection page was retired in favor of the top channel pill inside
-  // the editors. `/` now redirects to /mp/fbif at the server level, and
-  // index.html provides a meta-refresh + JS fallback for direct hits.
+  // the editors. `/` now redirects to mp/fbif at the server level (with the
+  // request's /layout prefix), and index.html provides a meta-refresh + JS
+  // fallback for direct hits, relative so it stays under the same prefix.
   const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
   // Must redirect to the public-account editor on both meta-refresh and JS paths.
-  assert.match(html, /<meta\s+http-equiv=['"]refresh['"][^>]*\/mp\/fbif/);
-  assert.match(html, /location\.replace\(['"]\/mp\/fbif['"]\)/);
+  assert.match(html, /<meta\s+http-equiv=['"]refresh['"][^>]*url=mp\/fbif/);
+  assert.match(html, /location\.replace\(['"]mp\/fbif['"]\)/);
   // Must not still render the old portal cards/labels.
   assert.doesNotMatch(html, /channel-card-disabled/);
   assert.doesNotMatch(html, /class=['"]channel-card['"]/);
@@ -23,7 +24,7 @@ test('site.css exists and defines .channel-portal layout', async () => {
 
 test('site.html exists and shares fonts/css with app.html', async () => {
   const html = await readFile(new URL('../public/site.html', import.meta.url), 'utf8');
-  assert.match(html, /href=['"]\/site\.css['"]/);
+  assert.match(html, /href=['"]site\.css['"]/);
   // 标题告诉用户这是网站工具，不是微信工具
   assert.match(html, /<title>[^<]*网站[^<]*<\/title>/);
 });
@@ -170,12 +171,12 @@ test('site.html updates DOCX summary without wiping URL summaries, and resets MD
   assert.doesNotMatch(html, /summary:\s*['"]这是一段摘要['"]/, '网站摘要不得使用演示占位文本冒充真实内容');
 });
 
-test('site.html uses absolute /js/ paths for dynamic imports', async () => {
+test('site.html imports modules relative to the Go-written <base>', async () => {
   const html = await readFile(new URL('../public/site.html', import.meta.url), 'utf8');
-  const relMatches = html.match(/import\(['"]\.\//g);
-  assert.equal(relMatches, null, 'site.html should not contain relative "./..." dynamic imports');
-  assert.match(html, /import\(['"]\/js\/engine\.js/);
-  assert.match(html, /import\(['"]\/js\/rule-packs\/url\.js/);
+  // 页面在 /ft/ft-default 这类嵌套路径上，相对地址靠 Go 按请求写的 <base href> 解析（api/site_base.go）。
+  assert.equal(html.match(/(?:import\(|from )['"]\//g), null, 'site.html should not contain absolute "/..." imports');
+  assert.match(html, /import\(['"]\.\/js\/engine\.js/);
+  assert.match(html, /import\(['"]\.\/js\/rule-packs\/url\.js/);
 });
 
 test('local dev build IDs do not reuse stale versioned JS cache', async () => {

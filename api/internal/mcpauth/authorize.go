@@ -164,13 +164,23 @@ func (s *Server) redirect(w http.ResponseWriter, r *http.Request, redirectURI st
 	http.Redirect(w, r, target.String(), http.StatusFound)
 }
 
-// sameOrigin 表单只认本站页面提交的：带 Origin 的要等于 Issuer；老浏览器不带 Origin 就看 Referer。
+// sameOrigin 表单只认本站页面提交的：带 Origin 的要等于 Issuer 或人用界面的源；老浏览器不带 Origin 就看 Referer。
 func (s *Server) sameOrigin(r *http.Request) bool {
-	if origin := r.Header.Get("Origin"); origin != "" {
-		return origin == s.opt.Issuer
+	for _, own := range []string{s.opt.Issuer, s.opt.SiteOrigin} {
+		if own == "" {
+			continue
+		}
+		if origin := r.Header.Get("Origin"); origin != "" {
+			if origin == own {
+				return true
+			}
+			continue
+		}
+		if ref := r.Header.Get("Referer"); ref == own || strings.HasPrefix(ref, own+"/") {
+			return true
+		}
 	}
-	ref := r.Header.Get("Referer")
-	return ref == s.opt.Issuer || strings.HasPrefix(ref, s.opt.Issuer+"/")
+	return false
 }
 
 func (s *Server) dropExpiredLocked() {
@@ -284,6 +294,7 @@ func (s *Server) page(w http.ResponseWriter, status int, data pageData) {
 }
 
 // 样子照项目 DESIGN.md：白卡、#E5E6EB 边、10px 圆角，主按钮品牌蓝 36px 高。
+// 表单 action 写相对的 authorize：页面在 /oauth/authorize 还是挂在 /layout/oauth/authorize 下，都提交回自己。
 var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -310,7 +321,7 @@ button:focus-visible{outline:2px solid #1456F0;outline-offset:2px}
 <body>
 <main>
 <h1>{{.Title}}</h1>
-{{if .Consent}}<form method="post" action="/oauth/authorize">
+{{if .Consent}}<form method="post" action="authorize">
 <input type="hidden" name="request" value="{{.Request}}">
 <button class="secondary" type="submit" name="decision" value="deny">取消</button>
 <button class="primary" type="submit" name="decision" value="allow" autofocus>允许</button>

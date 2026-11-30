@@ -1,11 +1,13 @@
 // css-inline.js — Lightweight CSS inliner for WeChat article copy
 // Resolves CSS variables and converts class attributes to inline styles.
 
+import { BASE } from './site-base.js';
+
 let _themeCSS = null;
 
 export async function loadThemeCSS() {
   if (_themeCSS) return _themeCSS;
-  const resp = await fetch('/css/wx-theme.css?v=' + (window.__APP_BUILD_INFO?.build || Date.now()));
+  const resp = await fetch(BASE + 'css/wx-theme.css?v=' + (window.__APP_BUILD_INFO?.build || Date.now()));
   _themeCSS = await resp.text();
   return _themeCSS;
 }

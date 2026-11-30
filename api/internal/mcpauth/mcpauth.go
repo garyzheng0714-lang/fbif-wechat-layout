@@ -69,6 +69,9 @@ type Client struct {
 type Options struct {
 	// Issuer 本项目对外的地址（https://…，不带路径）：授权服务器的 issuer，也是各端点的前缀。
 	Issuer string
+	// SiteOrigin 人用界面的源（https://…，不带路径）。授权页也可能从这里打开（老域名跳过来），确认表单从这里提交也认；
+	// 和 Issuer 一样或不填就只认 Issuer。
+	SiteOrigin string
 	// ResourcePath MCP 的路径（/mcp）；资源标识是 Issuer+ResourcePath。
 	ResourcePath string
 	// ResourceName 确认页和元数据里的项目名。
@@ -126,6 +129,7 @@ type code struct {
 
 func New(opt Options) (*Server, error) {
 	opt.Issuer = strings.TrimRight(strings.TrimSpace(opt.Issuer), "/")
+	opt.SiteOrigin = strings.TrimRight(strings.TrimSpace(opt.SiteOrigin), "/")
 	if opt.Issuer == "" || !strings.HasPrefix(opt.Issuer, "http") {
 		return nil, errors.New("mcpauth: Issuer 要写 https://…")
 	}

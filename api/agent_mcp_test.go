@@ -33,7 +33,8 @@ type agentTestEnv struct {
 	auth   *authService
 	check  *articleCheckFake
 	srv    *httptest.Server
-	issuer string
+	issuer string // 程序用的地址（授权、MCP、上传）
+	site   string // 人用界面的地址（编辑器链接），故意和 issuer 不同，挂在一段路径下
 }
 
 // newAgentTestEnv 起一个真的 HTTP 服务：授权、MCP、上传、编辑器取回都走真路由；排版程序、抓取、模型是假的。
@@ -60,12 +61,14 @@ func newAgentTestEnv(t *testing.T) *agentTestEnv {
 		mux.ServeHTTP(w, r)
 	}))
 	env.issuer = "http://" + env.srv.Listener.Addr().String()
+	env.site = "https://work.test/layout"
 	if err := registerAgentEntry(mux, agentDeps{
 		auth:     env.auth,
 		layout:   env.layout.api,
 		checker:  newArticleCheckFake(t, env.check),
 		stateDir: t.TempDir(),
 		issuer:   env.issuer,
+		site:     env.site,
 		wait:     3 * time.Second,
 	}); err != nil {
 		t.Fatalf("registerAgentEntry: %v", err)
@@ -219,7 +222,7 @@ func TestAgentLayoutsMarkdownAndHandsOffToEditor(t *testing.T) {
 	if errText != "" || out.Status != "done" {
 		t.Fatalf("没排成：%s %+v", errText, out)
 	}
-	if out.EditorURL != env.issuer+"/mp/fbif?agent="+out.ResultID || out.Title != "排版程序给的标题" || out.PasteInto != "微信公众号后台编辑器" {
+	if out.EditorURL != env.site+"/mp/fbif?agent="+out.ResultID || out.Title != "排版程序给的标题" || out.PasteInto != "微信公众号后台编辑器" {
 		t.Fatalf("结果不对：%+v", out)
 	}
 	if out.HTML != "" {
@@ -353,7 +356,7 @@ func TestAgentTextThatIsALinkFetchesIt(t *testing.T) {
 	env.layout.fetcher.article = layoutFetchedArticle{Title: "标题", Blocks: []Block{{K: "txt", Text: "正文"}}}
 	cs := env.session(agentTestPerson)
 	out, errText := call[agentLayoutOutput](t, cs, "layout_article", map[string]any{"account": "ft-default", "text": " https://mp.weixin.qq.com/s/abc \n"})
-	if errText != "" || out.Status != "done" || out.EditorURL != env.issuer+"/ft/ft-default?agent="+out.ResultID {
+	if errText != "" || out.Status != "done" || out.EditorURL != env.site+"/ft/ft-default?agent="+out.ResultID {
 		t.Fatalf("没按链接排：%s %+v", errText, out)
 	}
 	if req := env.layout.node.lastRequest(t); req.Input.Kind != layoutCarrierBlocks {

@@ -1,11 +1,13 @@
-// rule-packs/url.js — 纯 URL 解析工具，不依赖 DOM/location。
-// 渠道路径形如 /mp/<packId> 或 /ft/<packId>。
+// rule-packs/url.js — 渠道路径解析，地址栏路由只经这里。
+// 渠道路径形如 <BASE>mp/<packId> 或 <BASE>ft/<packId>（BASE 见 ../site-base.js：根上是 /，挂在 /layout/ 下就带上它）。
+
+import { BASE } from '../site-base.js';
 
 const KNOWN_CHANNELS = Object.freeze(new Set(['mp', 'ft']));
 
 export function parsePath(pathname) {
-  if (typeof pathname !== 'string' || pathname === '') return null;
-  const segments = pathname.split('/').filter(Boolean);
+  if (typeof pathname !== 'string' || !pathname.startsWith(BASE)) return null;
+  const segments = pathname.slice(BASE.length).split('/').filter(Boolean);
   if (segments.length === 0) return null;
   const channel = segments[0];
   if (!KNOWN_CHANNELS.has(channel)) return null;
@@ -20,7 +22,7 @@ export function buildPath(channel, packId) {
   if (!packId || typeof packId !== 'string') {
     throw new Error(`buildPath: packId is required, got ${JSON.stringify(packId)}`);
   }
-  return `/${channel}/${encodeURIComponent(packId)}`;
+  return `${BASE}${channel}/${encodeURIComponent(packId)}`;
 }
 
 export const CHANNELS = Object.freeze([...KNOWN_CHANNELS]);

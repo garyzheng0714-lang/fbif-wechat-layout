@@ -69,7 +69,8 @@ type agentDeps struct {
 	layout   *layoutAPI
 	checker  *articleChecker
 	stateDir string // 授权记录、交接记录放这里（和用户库同一个目录）
-	issuer   string // 本服务对外地址：授权服务器 issuer，也是编辑器链接、上传地址的前缀
+	issuer   string // 本服务给程序用的地址：授权服务器 issuer，也是上传地址的前缀
+	site     string // 人用界面的地址（siteURL）：编辑器链接的前缀，授权确认页也从这里提交
 	now      func() time.Time
 	wait     time.Duration // 一次工具调用最多等多久，不填是 agentToolWait（测试里调短）
 }
@@ -84,6 +85,7 @@ func registerAgentEntry(mux *http.ServeMux, deps agentDeps) error {
 	}
 	guard, err := mcpauth.New(mcpauth.Options{
 		Issuer:       deps.issuer,
+		SiteOrigin:   siteOriginOf(deps.site),
 		ResourcePath: "/mcp",
 		ResourceName: "排版工具",
 		Scope:        "layout",
@@ -112,6 +114,7 @@ func registerAgentEntry(mux *http.ServeMux, deps agentDeps) error {
 		auth:    deps.auth,
 		records: records,
 		base:    strings.TrimRight(deps.issuer, "/"),
+		site:    strings.TrimRight(deps.site, "/"),
 		now:     deps.now,
 		wait:    deps.wait,
 		jobs:    map[string]*agentJob{},
@@ -144,7 +147,8 @@ type agentHub struct {
 	checker *articleChecker
 	auth    *authService
 	records *agentRecordStore
-	base    string
+	base    string // 程序用的地址（上传 Word）
+	site    string // 人用界面的地址（编辑器链接）
 	now     func() time.Time
 	wait    time.Duration
 
@@ -177,7 +181,7 @@ type agentUpload struct {
 }
 
 func (h *agentHub) editorURL(account accountMeta, id string) string {
-	return h.base + "/" + account.Channel + "/" + account.ID + "?agent=" + id
+	return h.site + "/" + account.Channel + "/" + account.ID + "?agent=" + id
 }
 
 func (h *agentHub) dropExpiredLocked() {

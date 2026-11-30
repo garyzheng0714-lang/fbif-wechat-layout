@@ -29,6 +29,7 @@ const copyButtonFeedbackDeps = {
 };
 import { copyCompositeCacheKey, copySafeMoreArticleCard, mergeIntoFooter } from '../public/js/more-articles.js';
 import { normalizeWechatRichHtml } from '../public/js/wechat-normalize.js';
+import { sitePath } from '../public/js/site-base.js';
 
 function extractFunction(source, name) {
   const start = source.indexOf(`function ${name}`);
@@ -717,11 +718,11 @@ test('过期上传失败引用只保留当前复制产物中仍存在的图片',
 
 test('materialized DOCX image srcs are copy-safe but metadata image refs still warn', async () => {
   const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const findUnsafeCopyImageRefs = new Function(`
+  const findUnsafeCopyImageRefs = new Function('sitePath', `
     ${extractFunction(engine, 'isUnsafeCopyImageRef')}
     ${extractFunction(engine, 'findUnsafeCopyImageRefs')}
     return findUnsafeCopyImageRefs;
-  `)();
+  `)(sitePath);
 
   const refs = findUnsafeCopyImageRefs(`
     <p><img src="data:image/png;base64,docx-image"></p>

@@ -113,8 +113,8 @@ test('app shell renders one publishing-account menu inside the import card', asy
 test('app shell prefers pathname over query for initial rule pack selection', async () => {
   const app = await readFile(new URL('../public/app.html', import.meta.url), 'utf8');
   const editorShell = await readFile(new URL('../public/js/editor-shell.js', import.meta.url), 'utf8');
-  // 必须 import 新的 path 解析器（绝对路径）
-  assert.match(app, /import\(['"]\/js\/rule-packs\/url\.js/);
+  // 必须 import 新的 path 解析器（相对页面 <base>）
+  assert.match(app, /import\(['"]\.\/js\/rule-packs\/url\.js/);
   // 入口页只负责接线；路径优先和旧 ?account 兼容统一由 editor-shell 承担。
   assert.match(app, /resolveInitialRulePackID/);
   assert.match(editorShell, /parsePath\s*\(\s*loc\.pathname/);
@@ -131,14 +131,13 @@ test('app.html writes path-based URL when switching rule packs', async () => {
   assert.match(app, /rulePackUrlModule\.parsePath\(\s*location\.pathname\s*\)/);
 });
 
-test('app shell uses absolute /js/ paths for dynamic imports (path-safe under /mp/...)', async () => {
+test('app shell imports modules relative to the Go-written <base> (works at / and under /layout/)', async () => {
   const app = await readFile(new URL('../public/app.html', import.meta.url), 'utf8');
-  // 不允许任何相对路径的 dynamic import（会在 /mp/fbif 下被解析为 /mp/js/...）
-  const matches = app.match(/import\(['"]\.\//g);
-  assert.equal(matches, null, 'app.html should not contain relative "./..." dynamic imports');
-  // 至少要有几个绝对路径 /js/ import 在
-  assert.match(app, /import\(['"]\/js\/engine\.js/);
-  assert.match(app, /import\(['"]\/js\/rule-packs\/registry\.js/);
+  // 页面在 /mp/fbif 这类嵌套路径上，相对地址靠 Go 按请求写的 <base href> 解析（api/site_base.go）；
+  // 写死 /js/ 在 /layout/ 下会取错地方。
+  assert.equal(app.match(/import\(['"]\//g), null, 'app.html should not contain absolute "/..." dynamic imports');
+  assert.match(app, /import\(['"]\.\/js\/engine\.js/);
+  assert.match(app, /import\(['"]\.\/js\/rule-packs\/registry\.js/);
 });
 
 test('mp accounts hot-swap templates instead of reloading the page', async () => {
