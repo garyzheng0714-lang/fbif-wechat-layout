@@ -74,6 +74,7 @@ type contribJob struct {
 	CardChatID    string `json:"card_chat_id,omitempty"`
 	CardBatch     int    `json:"card_batch,omitempty"`   // 每发一张新卡加一，按钮带着它，旧卡点不动
 	CardVersion   int    `json:"card_version,omitempty"` // 现在这张卡是哪一版的；换版就发新卡
+	CardHash      string `json:"card_hash,omitempty"`    // 群里那张卡现在长什么样；上线后卡片样子变了，没审完的原位换新
 	ReviewedBy    string `json:"reviewed_by,omitempty"`
 	ReviewedAt    string `json:"reviewed_at,omitempty"`
 	Reason        string `json:"reason,omitempty"` // 退回、不采用的原因（给客户看）

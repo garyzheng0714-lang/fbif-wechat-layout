@@ -150,7 +150,7 @@ func (p *flashPipeline) recover() {
 			continue
 		}
 		// 待审核的卡在现在的群里、样子也没变就不动；上线换了卡片样子的，原位换新（stepCard）。
-		if j.Stage == flashStageAwaitingReview && (p.cards == nil || (p.cardInReviewChat(j) && j.CardHash == flashCardHash(p.card(j)))) {
+		if j.Stage == flashStageAwaitingReview && (p.cards == nil || (p.cardInReviewChat(j) && j.CardHash == reviewCardFingerprint(p.card(j)))) {
 			continue
 		}
 		if at, err := time.Parse(time.RFC3339, j.RetryAt); err == nil && at.After(p.now()) {
@@ -500,13 +500,13 @@ func (p *flashPipeline) stepCard(job flashJob) {
 		p.scheduleAt(job.ID, p.now().Add(5*time.Minute))
 		return
 	}
-	chat, hash := p.cards.chatID(), flashCardHash(card)
+	chat, hash := p.cards.chatID(), reviewCardFingerprint(card)
 	_, _ = p.store.update(job.ID, func(j *flashJob) { j.CardMessageID, j.CardChatID, j.CardHash = msgID, chat, hash })
 }
 
 // noteCardHash 记下群里那张卡现在的样子，下次上线比对。
 func (p *flashPipeline) noteCardHash(id int64, card map[string]any) {
-	hash := flashCardHash(card)
+	hash := reviewCardFingerprint(card)
 	_, _ = p.store.update(id, func(j *flashJob) { j.CardHash = hash })
 }
 

@@ -459,6 +459,60 @@ func TestContribCardIsPublishSkipReturn(t *testing.T) {
 	}
 }
 
+// 上线换了卡片样子（2026-11-30 按钮改成发布、不发、退回修改）：群里没审完的投稿卡原位换新，不另发、批次不变；
+// 样子没变的不动。
+func TestContribRefreshesPendingCardWhenCardChanges(t *testing.T) {
+	env := newContribTestEnv(t)
+	job, _, _ := env.p.submit(env.sub(t, 1, ""))
+	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
+	updates := func() int {
+		env.cards.mu.Lock()
+		defer env.cards.mu.Unlock()
+		return len(env.cards.updated)
+	}
+	idle := func() contribJob {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for env.p.busy(job.ID) {
+			if time.Now().After(deadline) {
+				t.Fatal("等不到这一条停下")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		got, err := env.p.store.byID(job.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	got := idle()
+	if got.CardHash == "" || got.CardHash != reviewCardFingerprint(env.p.card(got)) {
+		t.Fatalf("发卡后要记下卡的样子：%q", got.CardHash)
+	}
+	before := updates()
+	env.p.recover()
+	idle()
+	if n := updates(); n != before {
+		t.Fatalf("样子没变不该动卡，改了 %d 次", n-before)
+	}
+
+	if _, err := env.p.store.update(job.ID, func(j *contribJob) { j.CardHash = "旧样子" }); err != nil {
+		t.Fatal(err)
+	}
+	env.p.recover()
+	deadline := time.Now().Add(5 * time.Second)
+	for updates() == before {
+		if time.Now().After(deadline) {
+			t.Fatal("卡片样子变了，没审完的卡要原位换新")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	got = idle()
+	if env.cards.sentCount() != 1 || got.CardBatch != 1 || got.CardHash != reviewCardFingerprint(env.p.card(got)) {
+		t.Fatalf("换新是原位改、批次不变、记下新样子：发了 %d 张，批次 %d，%q", env.cards.sentCount(), got.CardBatch, got.CardHash)
+	}
+}
+
 // 卡片按钮只认发卡的那个群（或审核人名单），旧批次的卡点不动。
 func TestContribCardActionChecksChatAndBatch(t *testing.T) {
 	t.Setenv("FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS", "1")

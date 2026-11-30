@@ -123,7 +123,8 @@ func (p *contribPipeline) recover() {
 		switch {
 		case j.terminal(), j.Stage == contribStageFailed, j.Stage == contribStageReturned:
 			continue
-		case j.Stage == contribStageAwaitingReview && (p.cards == nil || p.cardInReviewChat(j)):
+		// 待审核的卡在现在的群里、样子也没变就不动；上线换了卡片样子的，原位换新（stepCard → refreshCard）。
+		case j.Stage == contribStageAwaitingReview && (p.cards == nil || (p.cardInReviewChat(j) && j.CardHash == reviewCardFingerprint(p.card(j)))):
 			continue
 		}
 		if at, err := time.Parse(time.RFC3339, j.RetryAt); err == nil && at.After(p.now()) {
@@ -403,15 +404,16 @@ func (p *contribPipeline) stepCard(job contribJob) {
 	old := job
 	next := job
 	next.CardBatch++
-	msgID, err := p.cards.send(ctx, p.card(next))
+	card := p.card(next)
+	msgID, err := p.cards.send(ctx, card)
 	if err != nil {
 		log.Printf("contrib: WARN #%d 发卡没成：%v", job.ID, err)
 		p.scheduleAt(job.ID, p.now().Add(5*time.Minute))
 		return
 	}
-	chat := p.cards.chatID()
+	chat, hash := p.cards.chatID(), reviewCardFingerprint(card)
 	if _, err := p.store.update(job.ID, func(j *contribJob) {
-		j.CardMessageID, j.CardChatID, j.CardBatch, j.CardVersion = msgID, chat, next.CardBatch, job.Version
+		j.CardMessageID, j.CardChatID, j.CardBatch, j.CardVersion, j.CardHash = msgID, chat, next.CardBatch, job.Version, hash
 	}); err != nil {
 		log.Printf("contrib: WARN #%d 卡发出去了但没记上：%v", job.ID, err)
 	}
@@ -432,9 +434,13 @@ func (p *contribPipeline) refreshCard(j contribJob) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := p.cards.update(ctx, j.CardMessageID, p.card(j)); err != nil {
+	card := p.card(j)
+	if err := p.cards.update(ctx, j.CardMessageID, card); err != nil {
 		log.Printf("contrib: WARN #%d 更新卡片没成：%v", j.ID, err)
+		return
 	}
+	hash := reviewCardFingerprint(card)
+	_, _ = p.store.update(j.ID, func(cur *contribJob) { cur.CardHash = hash })
 }
 
 // contribDecisionBlocked 卡片上的按钮还认不认：只认待审核、同一版、同一批卡。

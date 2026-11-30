@@ -617,7 +617,7 @@ func TestFlashRefreshesPendingCardWhenCardChanges(t *testing.T) {
 		return got
 	}
 	got := waitIdle()
-	if got.CardHash == "" || got.CardHash != flashCardHash(env.p.card(got)) {
+	if got.CardHash == "" || got.CardHash != reviewCardFingerprint(env.p.card(got)) {
 		t.Fatalf("发卡后要记下卡的样子：%q", got.CardHash)
 	}
 	before := updates()
@@ -643,7 +643,7 @@ func TestFlashRefreshesPendingCardWhenCardChanges(t *testing.T) {
 	if env.cards.sentCount() != 1 || got.CardMessageID != "om_flash_card_1" {
 		t.Fatalf("换新是原位改，不另发：发了 %d 张，卡 %q", env.cards.sentCount(), got.CardMessageID)
 	}
-	if got.CardHash != flashCardHash(env.p.card(got)) {
+	if got.CardHash != reviewCardFingerprint(env.p.card(got)) {
 		t.Fatalf("换新后要记下新样子：%q", got.CardHash)
 	}
 }
