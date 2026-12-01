@@ -1722,8 +1722,7 @@ func TestLinkRunBoldFromOwnStyle(t *testing.T) {
 		`<table><tr><td>表头</td><td>说明</td></tr><tr><td><a href="https://example.com/c" style="font-weight: 700;">格里粗链接</a></td><td>值</td></tr></table>`)
 	_, blocks, _ := extractArticleBlocks(html)
 	bold := map[string]bool{}
-	var walk func(runs []Run)
-	walk = func(runs []Run) {
+	walk := func(runs []Run) {
 		for _, r := range runs {
 			if r.Type == "link" {
 				bold[r.Text] = r.Bold
