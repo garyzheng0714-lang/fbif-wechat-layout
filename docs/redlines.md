@@ -160,7 +160,7 @@ FBIF、WowFood 的字形靠复制时读 `css/wx-theme.css` 内联进去：读不
 
 - 13：Mote 二级标题 16px `tests/fbif-template.test.mjs`（`Mote 二级标题…`）、`api/rule_presets_test.go`（`subheading_size`）。
 
-- 9/23/25：`copy-behavior/uploader/wechat-draft-survival/copy-session/active-rule-selector`。
+- 9/23/25：`copy-behavior/uploader/wechat-draft-survival/copy-session/active-rule-selector`；传图到上传服务 `api/main_upload_test.go`（同事从工作台登录后传图一路走到上传服务 `TestWorkbenchColleagueUploadReachesUploadService`，上传服务只认本站地址），入口转不转 Host 由上线检查 `require_workbench_layout` 核对；FoodTalks 标题检索写完马上搜得到（同题排队靠它）`TestFoodTalksTitleSearchSeesWritesAtOnce`（测试站真跑，平时跳过）。
 
 - 19–24：公众号每段字套 leaf + textstyle `tests/wechat-text.test.mjs`；`site-footer-parity/series-blocks-fidelity/foodtalks-site-config-flow/table-renderer-shared/foodtalks-site-docx`；原文字色不带 `tests/render-service-site.test.mjs`、`tests/fbif-template.test.mjs`（`原文字色不带`）、`api/distribution_blocks_test.go`（`TestDistributionBlocksFollowContract`）。
 

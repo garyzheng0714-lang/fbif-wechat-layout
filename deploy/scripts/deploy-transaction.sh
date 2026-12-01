@@ -44,6 +44,7 @@ NGINX_SITE_LINK=/etc/nginx/sites-enabled/fbifmp-layout.foodtalks.cn
 # 人用的界面 https://work.fbif.com/layout/：那段 nginx 归 FBIF-工作台（deploy/work.fbif.com.nginx，用它的 deploy/site.sh 装），
 # 去掉 /layout 转给本机 Go 9001、带 X-Forwarded-Prefix: /layout。本项目只查它在不在，不改它。
 WORKBENCH_SITE=/etc/nginx/sites-available/work.fbif.com
+WORKBENCH_LOGIN_GATE=/etc/nginx/snippets/fbif-login-gate.conf
 API_SERVICE_TARGET=/etc/systemd/system/fbif-api.service
 RENDER_SERVICE_TARGET=/etc/systemd/system/fbif-render.service
 # 排版接口（/api/layout/v1）的排版程序：同一份 render-service 代码的另一个进程（layout-server.mjs，19098），
@@ -153,14 +154,22 @@ upload_probe() {
 
 # require_workbench_layout 确认人用的界面那段 nginx 已经装好：work.fbif.com 的站点里有 location /layout/，
 # 转给 http://127.0.0.1:9001/（结尾的 / 去掉 /layout）、带 X-Forwarded-Prefix /layout。没装好这版上去人打不开界面，直接停。
+# 这段还得走登录入口片段，片段要把 Host 和 X-Forwarded-Proto 转过来：Go 拿它们对页面地址认同源，
+# 少了同事在工作台里传图、存规则都当跨站拒掉，而上线探针用服务钥匙、不查同源，测不出来（2026-12-01 Codex 复审）。
 require_workbench_layout() {
   local block
   [[ -f "$WORKBENCH_SITE" ]] ||
     die "缺 ${WORKBENCH_SITE}：人用的界面 https://work.fbif.com/layout/ 还没装。先在 FBIF-工作台 跑 deploy/site.sh，再部署"
   block=$(awk '/^[[:space:]]*location \/layout\/[[:space:]]/ { inside = 1 } inside { print } inside && /^[[:space:]]*}[[:space:]]*$/ { exit }' "$WORKBENCH_SITE")
   if ! grep -Eq '^[[:space:]]*proxy_pass http://127\.0\.0\.1:9001/;' <<<"$block" ||
-    ! grep -Eq '^[[:space:]]*proxy_set_header X-Forwarded-Prefix /layout;' <<<"$block"; then
-    die "$WORKBENCH_SITE 里没有把 location /layout/ 转给 http://127.0.0.1:9001/（带 X-Forwarded-Prefix /layout）的那段，人用的界面会打不开。先在 FBIF-工作台 跑 deploy/site.sh，再部署"
+    ! grep -Eq '^[[:space:]]*proxy_set_header X-Forwarded-Prefix /layout;' <<<"$block" ||
+    ! grep -Eq '^[[:space:]]*include snippets/fbif-login-gate\.conf;' <<<"$block"; then
+    die "$WORKBENCH_SITE 里没有把 location /layout/ 走登录入口、转给 http://127.0.0.1:9001/（带 X-Forwarded-Prefix /layout）的那段，人用的界面会打不开。先在 FBIF-工作台 跑 deploy/site.sh，再部署"
+  fi
+  if [[ ! -f "$WORKBENCH_LOGIN_GATE" ]] ||
+    ! grep -Eq '^[[:space:]]*proxy_set_header Host \$host;' "$WORKBENCH_LOGIN_GATE" ||
+    ! grep -Eq '^[[:space:]]*proxy_set_header X-Forwarded-Proto \$scheme;' "$WORKBENCH_LOGIN_GATE"; then
+    die "$WORKBENCH_LOGIN_GATE 没把 Host 和 X-Forwarded-Proto 转给排版工具，同事在工作台里传图会被当跨站拒掉。先在 FBIF-登录中心 装好登录入口片段，再部署"
   fi
 }
 

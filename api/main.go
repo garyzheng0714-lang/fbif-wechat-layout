@@ -115,9 +115,7 @@ func main() {
 	registerFeishuDocumentRoutes(mux, authService)
 	registerFeishuChatRoutes(mux, authService)
 
-	// Image upload to OSS (base64 from DOCX)：登录会话或服务钥匙才放行（expensiveRoute）
-	mux.HandleFunc("POST /api/oss-upload", expensiveRoute(authService, imageUploadCostGuard, handleImageUpload))
-	mux.HandleFunc("POST /api/wechat-upload", expensiveRoute(authService, imageUploadCostGuard, handleImageUpload)) // legacy alias
+	registerImageUploadRoutes(mux, authService)
 
 	// Article fetch (direct; non-WeChat pages without a body fall back to Jina Reader)
 	mux.HandleFunc("POST /api/fetch-article", handleFetchArticleWithStore(ruleStore))
@@ -495,6 +493,13 @@ func uploadProxyEndpointPath(current, endpoint string) string {
 		return endpoint
 	}
 	return current
+}
+
+// registerImageUploadRoutes 图片转存的两个入口：登录的同事（同源）或持服务钥匙的服务器才放行（expensiveRoute）。
+// /api/wechat-upload 是老别名。
+func registerImageUploadRoutes(mux *http.ServeMux, auth *authService) {
+	mux.HandleFunc("POST /api/oss-upload", expensiveRoute(auth, imageUploadCostGuard, handleImageUpload))
+	mux.HandleFunc("POST /api/wechat-upload", expensiveRoute(auth, imageUploadCostGuard, handleImageUpload))
 }
 
 // newUploadProxyRequest 上游图片上传代理的请求构造内核：/api/oss-upload（及 wechat 别名）

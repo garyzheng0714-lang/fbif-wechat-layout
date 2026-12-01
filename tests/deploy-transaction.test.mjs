@@ -726,28 +726,41 @@ test('preflight stops loudly until FBIF-工作台 routes /layout/ to Go 9001 wit
   assert.match(validate, /nginx -t -q -c "\$RELEASE_DIR\/nginx\/validate\.conf"/, '候选站点文件在碰线上前单独校验');
   assert.match(validate, /^  require_workbench_layout$/m);
 
+  assert.match(script, /^WORKBENCH_LOGIN_GATE=\/etc\/nginx\/snippets\/fbif-login-gate\.conf$/m);
+
   const directory = await mkdtemp(join(tmpdir(), 'fbif-workbench-'));
   const site = join(directory, 'work.fbif.com');
+  const gate = join(directory, 'fbif-login-gate.conf');
+  // 和 FBIF-登录中心 deploy/nginx/fbif-login-gate.conf 里转头的几行一个样子
+  const gateSource = [
+    'auth_request /_fbif/verify;',
+    'proxy_set_header X-FBIF-User $fbif_user;',
+    'proxy_set_header Host $host;',
+    'proxy_set_header X-Forwarded-Proto $scheme;',
+    '',
+  ].join('\n');
+  await writeFile(gate, gateSource, 'utf8');
   const check = () => execFileAsync('bash', ['-c', [
     'set -Eeuo pipefail',
     shellFunction(script, 'die'),
     shellFunction(script, 'require_workbench_layout'),
     `WORKBENCH_SITE='${site}'`,
+    `WORKBENCH_LOGIN_GATE='${gate}'`,
     'require_workbench_layout',
   ].join('\n')]);
-  const fails = async source => {
+  const fails = async (source, hint = /先在 FBIF-工作台 跑 deploy\/site\.sh，再部署/) => {
     if (source !== null) await writeFile(site, source, 'utf8');
     await assert.rejects(check(), error => {
-      assert.match(error.stderr, /先在 FBIF-工作台 跑 deploy\/site\.sh，再部署/);
+      assert.match(error.stderr, hint);
       return true;
     });
   };
   // 和 FBIF-工作台 deploy/work.fbif.com.nginx 里那段一个样子
-  const block = body => [
+  const block = (body, gateLine = '        include snippets/fbif-login-gate.conf;') => [
     'server {',
     '    location = /layout { return 308 /layout/; }',
     '    location /layout/ {',
-    '        include snippets/fbif-login-gate.conf;',
+    gateLine,
     ...body,
     '        client_max_body_size 60m;            # 传 Word、图片最大 50MB',
     '    }',
@@ -765,7 +778,19 @@ test('preflight stops loudly until FBIF-工作台 routes /layout/ to Go 9001 wit
     await fails(block(['        proxy_set_header X-Forwarded-Prefix /layout;', '        proxy_pass http://127.0.0.1:9001;']));
     await fails(block(['        proxy_pass http://127.0.0.1:9001/;']));
     await fails(block(['        # proxy_set_header X-Forwarded-Prefix /layout;', '        # proxy_pass http://127.0.0.1:9001/;']));
-    await writeFile(site, block(['        proxy_set_header X-Forwarded-Prefix /layout;', '        proxy_pass http://127.0.0.1:9001/;']), 'utf8');
+    const good = ['        proxy_set_header X-Forwarded-Prefix /layout;', '        proxy_pass http://127.0.0.1:9001/;'];
+    await fails(block(good, '        # include snippets/fbif-login-gate.conf;'));
+    await writeFile(site, block(good), 'utf8');
+    await check();
+    // 登录入口片段不转 Host 或 X-Forwarded-Proto：同事传图会被当跨站拒掉，要停下
+    const gateFix = /先在 FBIF-登录中心 装好登录入口片段，再部署/;
+    for (const drop of ['proxy_set_header Host $host;', 'proxy_set_header X-Forwarded-Proto $scheme;']) {
+      await writeFile(gate, gateSource.replace(drop, '# ' + drop), 'utf8');
+      await fails(null, gateFix);
+    }
+    await rm(gate);
+    await fails(null, gateFix);
+    await writeFile(gate, gateSource, 'utf8');
     await check();
   } finally {
     await rm(directory, { recursive: true, force: true });
