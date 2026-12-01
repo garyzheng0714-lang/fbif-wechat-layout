@@ -281,7 +281,7 @@ func (p *contribPipeline) buildNews(j contribJob, status int, urls map[string]st
 		return foodTalksNews{}, err
 	}
 	content, toc := publishSiteTocForContent(html, false)
-	primary, categories, err := contribCategoryIDsFor(j.Content.Subtype, foodTalksSiteTest)
+	primary, categories, err := contribCategoryIDsFor(j.Content.Subtype)
 	if err != nil {
 		return foodTalksNews{}, err
 	}

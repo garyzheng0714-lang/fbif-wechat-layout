@@ -1097,37 +1097,32 @@ func TestContribNeverTouchesArticleJobStore(t *testing.T) {
 	}
 }
 
-// 投稿栏目：五个子类型都有、两个站编号对、测试站 hot_take 不挂小栏、对不上报错。
+// 投稿栏目：五个子类型都有、编号对、两个站共用一张表、不放独家专栏、对不上报错。
 func TestContribCategoryIDs(t *testing.T) {
-	want := map[string]struct {
-		prod, test []int64
-	}{
-		"industry_trend": {[]int64{55, 93}, []int64{55, 93}},
-		"exclusive":      {[]int64{55, 92}, []int64{55, 92}},
-		"hot_take":       {[]int64{55, 9924}, []int64{55}},
-		"deep_dive":      {[]int64{54, 50}, []int64{54, 50}},
-		"other":          {[]int64{54, 91}, []int64{54, 91}},
+	want := map[string][]int64{
+		"industry_trend": {55, 93},
+		"exclusive":      {55, 92},
+		"hot_take":       {53, 74},
+		"deep_dive":      {53, 74},
+		"other":          {53, 74},
 	}
 	if len(contribCategories) != len(want) || len(contribSubtypes) != len(want) {
 		t.Fatalf("子类型数量对不上：栏目表 %d，校验 %d", len(contribCategories), len(contribSubtypes))
 	}
-	for sub, w := range want {
-		for site, ids := range map[string][]int64{foodTalksSiteMain: w.prod, foodTalksSiteTest: w.test} {
-			primary, got, err := contribCategoryIDsFor(sub, site)
-			if err != nil || primary != ids[0] || fmt.Sprint(got) != fmt.Sprint(ids) {
-				t.Fatalf("%s 站 %q：%d %v %v，应为 %v", site, sub, primary, got, err, ids)
-			}
-			for _, id := range got {
-				if id == 52 {
-					t.Fatalf("不能放独家专栏：%q", sub)
-				}
+	for sub, ids := range want {
+		primary, got, err := contribCategoryIDsFor(sub)
+		if err != nil || primary != ids[0] || fmt.Sprint(got) != fmt.Sprint(ids) {
+			t.Fatalf("%q：%d %v %v，应为 %v", sub, primary, got, err, ids)
+		}
+		for _, id := range got {
+			if id == 52 {
+				t.Fatalf("不能放独家专栏：%q", sub)
 			}
 		}
 	}
-	if _, _, err := contribCategoryIDsFor("", foodTalksSiteTest); err == nil {
-		t.Fatal("子类型为空必须报错，不能退回转载")
-	}
-	if _, _, err := contribCategoryIDsFor("nope", foodTalksSiteTest); err == nil {
-		t.Fatal("没有的子类型必须报错")
+	for _, sub := range []string{"", "nope"} {
+		if _, _, err := contribCategoryIDsFor(sub); err == nil {
+			t.Fatalf("子类型 %q 必须报错，不能退回转载", sub)
+		}
 	}
 }
