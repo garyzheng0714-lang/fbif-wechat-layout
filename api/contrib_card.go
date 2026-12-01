@@ -10,7 +10,8 @@ package main
 //	风险      带底色的一块：通过（绿）、要人核对（橙）、不能发（红），下面几条短句，其余待核折叠
 //	按钮      审核通过（主按钮）、拒绝
 //
-// 拒绝先换成写原因的框，必须写：原因推回投稿站，投稿人照着改完再交，新版发一张新卡（用户 2026-12-01）。
+// 拒绝原因框一开始就在卡上（表单容器：输入框加审核通过、拒绝两个提交按钮），先写原因再点拒绝，必须写：
+// 原因推回投稿站，投稿人照着改完再交，新版发一张新卡（用户 2026-12-01：「不是拒绝之后让我输入」）。
 // 按钮带 contrib_id、version、batch：版本或批次不是最新的一律不认（换版、重发卡都会让旧卡失效）。
 
 import (
@@ -25,11 +26,9 @@ import (
 )
 
 const (
-	contribCardActionApprove    = "contrib_approve"
-	contribCardActionReturnForm = "contrib_return_form" // 拒绝：换成写原因的框
-	contribCardActionReturn     = "contrib_return"      // 框里提交
-	contribCardActionCancel     = "contrib_cancel"
-	contribReasonField          = "contrib_reason"
+	contribCardActionApprove = "contrib_approve"
+	contribCardActionReturn  = "contrib_return"
+	contribReasonField       = "contrib_reason"
 )
 
 type contribCardActionValue struct {
@@ -40,22 +39,13 @@ type contribCardActionValue struct {
 }
 
 func buildContribCard(j contribJob, site, previewURL string) map[string]any {
-	return composeContribCard(j, site, previewURL, false)
-}
-
-// composeContribCard reasonForm 时按钮换成写拒绝原因的框。
-func composeContribCard(j contribJob, site, previewURL string, reasonForm bool) map[string]any {
 	elements := []any{contribCardHero(j, previewURL)}
 	if j.Stage == contribStageAwaitingReview {
 		if earlier := contribCardEarlierReturns(j); earlier != nil {
 			elements = append(elements, earlier)
 		}
 		elements = append(elements, contribCardRisk(j))
-		if reasonForm {
-			elements = append(elements, contribReasonForm(j))
-		} else {
-			elements = append(elements, contribCardButtons(j, site))
-		}
+		elements = append(elements, contribCardDecisionForm(j, site))
 	} else if status := contribCardStatus(j, site); status != "" {
 		elements = append(elements, map[string]any{"tag": "markdown", "content": status})
 	}
@@ -294,36 +284,32 @@ func contribCardButton(label, kind, action string, j contribJob) map[string]any 
 	}
 }
 
-// contribCardButtons 审核通过是主按钮（风险判了不能发就没有），拒绝是次要的。
-func contribCardButtons(j contribJob, site string) map[string]any {
+// contribCardDecisionForm 底部表单：拒绝原因框（投稿人会看到）加两个提交按钮。输入框不设必填（设了会连审核通过一起拦），
+// 点拒绝时原因是空的由 cardAction 回提示。审核通过是主按钮（风险判了不能发就没有），拒绝是次要的。
+func contribCardDecisionForm(j contribJob, site string) map[string]any {
+	input := map[string]any{
+		"tag": "input", "name": contribReasonField, "width": "fill",
+		"input_type": "multiline_text", "label": feishuPlainText("拒绝原因（投稿人会看到）"), "label_position": "top",
+		"max_length": 500, "rows": 3, "auto_resize": true, "max_rows": 8,
+	}
 	var buttons []map[string]any
 	if j.Risk != nil && j.Risk.Level != publishRiskBlock {
 		approve := contribCardButton("审核通过", "primary_filled", contribCardActionApprove, j)
+		approve["name"] = fmt.Sprintf("contrib_approve_%d", j.ID)
+		approve["form_action_type"] = "submit"
 		approve["confirm"] = map[string]any{
 			"title": feishuPlainText("审核通过这篇投稿？"),
 			"text":  feishuPlainText("通过后会公开在 " + site + " 上。"),
 		}
 		buttons = append(buttons, approve)
 	}
-	buttons = append(buttons, contribCardButton("拒绝", "default", contribCardActionReturnForm, j))
-	return reviewBatchInlineButtons(buttons...)
-}
-
-// contribReasonForm 写拒绝原因的框，必须写：投稿人在投稿站看到，照着改完再交。
-func contribReasonForm(j contribJob) map[string]any {
-	input := map[string]any{
-		"tag": "input", "name": contribReasonField, "width": "fill", "required": true,
-		"input_type": "multiline_text", "label": feishuPlainText("拒绝原因（投稿人会看到）"), "label_position": "top",
-		"max_length": 500, "rows": 3, "auto_resize": true, "max_rows": 8,
-	}
-	ok := contribCardButton("确定拒绝", "primary_filled", contribCardActionReturn, j)
-	ok["name"] = fmt.Sprintf("contrib_ok_%d", j.ID)
-	ok["form_action_type"] = "submit"
-	cancel := contribCardButton("取消", "default", contribCardActionCancel, j)
-	cancel["name"] = fmt.Sprintf("contrib_cancel_%d", j.ID)
+	reject := contribCardButton("拒绝", "default", contribCardActionReturn, j)
+	reject["name"] = fmt.Sprintf("contrib_reject_%d", j.ID)
+	reject["form_action_type"] = "submit"
+	buttons = append(buttons, reject)
 	return map[string]any{
 		"tag": "form", "name": fmt.Sprintf("contrib_form_%d", j.ID),
-		"elements": []any{input, reviewBatchInlineButtons(ok, cancel)},
+		"elements": []any{input, reviewBatchInlineButtons(buttons...)},
 	}
 }
 
@@ -348,26 +334,24 @@ func (p *contribPipeline) cardAction(operatorOpenID, chatID string, rawValue jso
 	if value.Version != job.Version || value.Batch != job.CardBatch {
 		return reviewCardOutcome{toastType: "error", toastContent: "卡片不是最新的，请用最新那张"}, true
 	}
-	stale := contribDecisionBlocked(job, value.Version, value.Batch)
 	var ok string
 	switch value.Action {
-	case contribCardActionReturnForm:
-		if stale != "" {
-			return reviewCardOutcome{toastType: "info", toastContent: stale, card: p.card(job)}, true
-		}
-		return reviewCardOutcome{toastType: "info", toastContent: "写好拒绝原因点确定",
-			card: composeContribCard(job, p.siteName, contribPreviewURL(job.ID, job.Version), true)}, true
-	case contribCardActionCancel:
-		return reviewCardOutcome{toastType: "info", toastContent: "没动", card: p.card(job)}, true
 	case contribCardActionApprove:
 		job, err = p.approve(id, value.Version, value.Batch, operatorOpenID)
 		ok = "正在发到 " + p.siteName
 	case contribCardActionReturn:
 		reason, _ := formValue[contribReasonField].(string)
+		if strings.TrimSpace(reason) == "" {
+			if stale := contribDecisionBlocked(job, value.Version, value.Batch); stale != "" {
+				return reviewCardOutcome{toastType: "info", toastContent: stale, card: p.card(job)}, true
+			}
+			return reviewCardOutcome{toastType: "error", toastContent: "先写拒绝原因"}, true
+		}
 		job, err = p.returnForRevision(id, value.Version, value.Batch, reason, operatorOpenID)
 		ok = "拒绝了，投稿人会看到原因"
 	default:
-		return reviewCardOutcome{toastType: "error", toastContent: "不认识的按钮"}, true
+		// 改版前发出去的旧卡（点拒绝再出框那一版）上的按钮：回一句提示，把这张卡换成现在的样子。
+		return reviewCardOutcome{toastType: "info", toastContent: "这张卡是旧样子，已换成新的，写好原因再点拒绝", card: p.card(job)}, true
 	}
 	if err != nil {
 		out := reviewCardOutcome{toastType: "error", toastContent: err.Error()}

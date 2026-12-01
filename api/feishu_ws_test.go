@@ -142,9 +142,9 @@ func TestFeishuWSCardActionApprove(t *testing.T) {
 	}
 }
 
-// 投稿卡一张卡一篇：长连接点拒绝，回话里要带换成写原因的框的新卡（2026-12-01 点了只弹提示不出框）；
+// 投稿卡一张卡一篇：长连接点旧样子的按钮，回话里要带换成新样子的卡（2026-12-01 改成原因框一开始就在卡上）；
 // 文章日批次卡照旧只回提示。
-func TestFeishuWSContribRejectRepliesWithReasonForm(t *testing.T) {
+func TestFeishuWSContribOldButtonRepliesWithNewCard(t *testing.T) {
 	t.Setenv("FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS", "1")
 	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "")
 	env := newContribTestEnv(t)
@@ -152,16 +152,16 @@ func TestFeishuWSContribRejectRepliesWithReasonForm(t *testing.T) {
 	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
 	pipeline := &publishPipeline{contrib: env.p}
 	event := wsCardEvent("ou_abcdefghijklmnop", map[string]interface{}{
-		"action": contribCardActionReturnForm, "contrib_id": float64(job.ID), "version": float64(job.Version), "batch": float64(job.CardBatch),
+		"action": "contrib_return_form", "contrib_id": float64(job.ID), "version": float64(job.Version), "batch": float64(job.CardBatch),
 	})
 	event.Event.Context = &callback.Context{OpenChatID: "oc_contrib_test"}
 	resp, err := feishuWSCardActionHandler(pipeline)(context.Background(), event)
 	if err != nil || resp.Card == nil || resp.Card.Type != "raw" {
-		t.Fatalf("点拒绝要连新卡一起回：%+v %v", resp, err)
+		t.Fatalf("点旧按钮要连新卡一起回：%+v %v", resp, err)
 	}
 	card, _ := resp.Card.Data.(map[string]any)
-	if form := contribCardText(t, card); !strings.Contains(form, "拒绝原因（投稿人会看到）") || !strings.Contains(form, "确定拒绝") {
-		t.Fatalf("回的卡要是写原因的框：%s", form)
+	if form := contribCardText(t, card); !strings.Contains(form, "拒绝原因（投稿人会看到）") || strings.Contains(form, "确定拒绝") {
+		t.Fatalf("回的卡要是带原因框的新卡：%s", form)
 	}
 
 	articleEnv := newPublishTestEnv(t)

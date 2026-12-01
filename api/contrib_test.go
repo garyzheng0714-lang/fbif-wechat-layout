@@ -514,11 +514,14 @@ func TestContribThreeRoundsShowEarlierReturns(t *testing.T) {
 	if strings.Contains(first, "次提交") || strings.Contains(first, "之前拒绝的原因") {
 		t.Fatalf("第一次提交不标次数、没有之前的原因：%s", first)
 	}
-	if form := contribCardText(t, click(job, contribCardActionReturnForm, nil).card); !strings.Contains(form, "拒绝原因（投稿人会看到）") || !strings.Contains(form, "确定拒绝") {
-		t.Fatalf("点拒绝换成写原因的框：%s", form)
+	if !strings.Contains(first, "拒绝原因（投稿人会看到）") {
+		t.Fatalf("原因框一开始就在卡上：%s", first)
 	}
-	if out := click(job, contribCardActionReturn, map[string]any{contribReasonField: "  "}); out.toastType != "error" {
-		t.Fatalf("拒绝不写原因不该认：%+v", out)
+	if out := click(job, contribCardActionReturn, map[string]any{contribReasonField: "  "}); out.toastType != "error" || !strings.Contains(out.toastContent, "先写拒绝原因") || out.card != nil {
+		t.Fatalf("拒绝不写原因回提示、卡不变：%+v", out)
+	}
+	if out := click(job, contribCardActionReturn, nil); out.toastType != "error" || out.card != nil {
+		t.Fatalf("框没带值也只回提示：%+v", out)
 	}
 	if out := click(job, contribCardActionReturn, map[string]any{contribReasonField: "补一张产品图"}); out.toastType != "success" || !strings.Contains(contribCardText(t, out.card), "拒绝了：补一张产品图") {
 		t.Fatalf("拒绝成了，卡上写谁拒绝、原因：%+v", out)
@@ -537,7 +540,7 @@ func TestContribThreeRoundsShowEarlierReturns(t *testing.T) {
 		}
 	}
 	env.cards.mu.Unlock()
-	if out := click(contribJob{ID: job.ID, Version: 1, CardBatch: 1}, contribCardActionReturnForm, nil); out.card != nil || out.toastType != "error" {
+	if out := click(contribJob{ID: job.ID, Version: 1, CardBatch: 1}, contribCardActionReturn, map[string]any{contribReasonField: "旧卡"}); out.card != nil || out.toastType != "error" {
 		t.Fatalf("点上一版那张卡只回提示，不把现在的卡画过去：%+v", out)
 	}
 	second := contribCardText(t, env.p.card(job))
@@ -741,11 +744,18 @@ func TestContribCardLayout(t *testing.T) {
 	if buttons[0]["confirm"] == nil {
 		t.Fatal("审核通过要二次确认")
 	}
-	b, _ := json.Marshal(map[string]any{"action": contribCardActionReturnForm, "contrib_id": job.ID, "version": 1, "batch": job.CardBatch})
-	out, _ := env.p.cardAction("ou_abcdefghijklmnop", "oc_contrib_test", b, nil)
-	input := contribCardFind(out.card["body"], func(m map[string]any) bool { return m["tag"] == "input" })
-	if input == nil || input["required"] != true {
-		t.Fatalf("点拒绝换成必填原因的框：%v", out.card)
+	form := contribCardFind(card["body"], func(m map[string]any) bool { return m["tag"] == "form" })
+	if form == nil {
+		t.Fatalf("按钮在表单里：%v", card)
+	}
+	input := contribCardFind(form, func(m map[string]any) bool { return m["tag"] == "input" })
+	if input == nil || input["required"] != nil || input["name"] != contribReasonField {
+		t.Fatalf("表单里有拒绝原因框、不设必填（设了会拦审核通过）：%v", input)
+	}
+	for _, btn := range buttons {
+		if btn["form_action_type"] != "submit" {
+			t.Fatalf("两个按钮都是表单提交：%v", btn)
+		}
 	}
 }
 
@@ -923,8 +933,8 @@ func TestContribCardActionChecksChatAndBatch(t *testing.T) {
 	if out, _ := env.p.cardAction("ou_abcdefghijklmnop", "oc_contrib_test", raw(contribCardActionReturn, 1), map[string]any{contribReasonField: ""}); out.toastType != "error" {
 		t.Fatalf("拒绝不写原因不该认：%+v", out)
 	}
-	if out, _ := env.p.cardAction("ou_abcdefghijklmnop", "oc_contrib_test", raw("contrib_reject", 1), map[string]any{contribReasonField: "不符合投稿要求"}); out.toastType != "error" {
-		t.Fatalf("不发这一档已经没有了：%+v", out)
+	if out, _ := env.p.cardAction("ou_abcdefghijklmnop", "oc_contrib_test", raw("contrib_return_form", 1), nil); out.toastType != "info" || out.card == nil {
+		t.Fatalf("旧样子的按钮只回提示并换成新卡：%+v", out)
 	}
 	if out, _ := env.p.cardAction("ou_abcdefghijklmnop", "oc_contrib_test", raw(contribCardActionReturn, 0), map[string]any{contribReasonField: "补图"}); out.toastType != "error" {
 		t.Fatalf("旧批次的卡点不动：%+v", out)
