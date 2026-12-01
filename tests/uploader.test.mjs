@@ -379,3 +379,39 @@ test('retryFailedImages: 微信图床图走 urls 模式、本站图先读再传�
   assert.doesNotMatch(result.articleCopy, /\/api\/doc-cache\//);
   assert.doesNotMatch(result.articleCopy, /data:image/);
 });
+
+// 按整个 src 属性值找、按整个属性值换，单双引号都认（2026-12-01 Codex 复审）：原先整篇按字符串替换，
+// 两张只差末尾参数的微信图，短的换完把长的也改坏；单引号写的本站图读成 base64 后没人传，还报零失败。
+test('uploadNonCdnImages: 只差末尾参数的两张微信图各换各的，失败的那张原样留着', async (t) => {
+  const short = 'https://mmbiz.qpic.cn/mmbiz_png/abc/640';
+  const long = short + '?wx_fmt=png&amp;from=appmsg';
+  mockOssUploadUrls(t, { mapper: u => (u === short ? 'https://oss.example/short.png' : null) });
+
+  const result = await uploadNonCdnImages(`<p><img src="${short}"></p><p><img src="${long}"></p>`, '', { transferMmbiz: true });
+
+  assert.deepEqual(result.failedSrcs, [long]);
+  assert.match(result.articleCopy, /src="https:\/\/oss\.example\/short\.png"/);
+  assert.ok(result.articleCopy.includes(`src="${long}"`), result.articleCopy);
+});
+
+test('retryFailedImages: 单引号写的本站图读成 base64 后照样上传、换成上传后的地址', async (t) => {
+  const originalFetch = globalThis.fetch;
+  const uploads = [];
+  globalThis.fetch = async (url, opts = {}) => {
+    if (String(url) === '/api/oss-upload') {
+      const body = JSON.parse(opts.body || '{}');
+      uploads.push(body);
+      const results = {};
+      for (const k of Object.keys(body.base64_images || {})) results[k] = 'https://oss.example/asset.png';
+      return new Response(JSON.stringify({ results }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response(new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' }));
+  };
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  const result = await retryFailedImages('', "<section><img src='/assets/fbif/qr.png'></section>", ['/assets/fbif/qr.png'], {});
+
+  assert.equal(result.failed, 0);
+  assert.equal(uploads.length, 1, '读出来的图要上传');
+  assert.equal(result.footerCopy, "<section><img src='https://oss.example/asset.png'></section>");
+});

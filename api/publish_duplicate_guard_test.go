@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -144,5 +145,62 @@ func TestSendReviewPendingNotificationPersistsDuplicateFlag(t *testing.T) {
 	}
 	if sentCards != 1 {
 		t.Fatalf("卡片应发出一次，实际 %d", sentCards)
+	}
+}
+
+// TestSameTitleJobsPublicizeOneAtATime 两个来源不同、标题相同的稿同时翻公开，只能公开一篇
+// （2026-12-01 Codex 复审）：各自查重时都看见对方还是草稿，就会都发出去。
+func TestSameTitleJobsPublicizeOneAtATime(t *testing.T) {
+	env := newPublishTestEnv(t)
+	first, _, err := env.pipeline.submit(testPublishSourceURL)
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	second, _, err := env.pipeline.submit(strings.Replace(testPublishSourceURL, "mid=123", "mid=456", 1))
+	if err != nil || second.ID == first.ID {
+		t.Fatalf("第二篇应另建一单：%v", err)
+	}
+	if _, err := env.store.update(second.ID, func(j *publishJob) { j.FoodTalksNewsID = 7241 }); err != nil {
+		t.Fatal(err)
+	}
+	env.ft.mu.Lock()
+	env.ft.forbidPublish = false
+	env.ft.putDelay = 300 * time.Millisecond
+	env.ft.searchSeesPublished = true
+	env.ft.mu.Unlock()
+
+	var mu sync.Mutex
+	var queued []func()
+	env.pipeline.spawn = func(f func()) {
+		mu.Lock()
+		defer mu.Unlock()
+		if queued != nil {
+			queued = append(queued, f)
+			return
+		}
+		go f()
+	}
+	queued = []func(){}
+	for _, id := range []int64{first.ID, second.ID} {
+		if _, err := env.pipeline.review(context.Background(), id, publishReviewApprove, "ou_reviewer"); err != nil {
+			t.Fatalf("review #%d: %v", id, err)
+		}
+	}
+	mu.Lock()
+	run := queued
+	queued = nil
+	mu.Unlock()
+	var wg sync.WaitGroup
+	for _, f := range run {
+		wg.Add(1)
+		go func(f func()) { defer wg.Done(); f() }(f)
+	}
+	wg.Wait()
+
+	env.ft.mu.Lock()
+	published := len(env.ft.published)
+	env.ft.mu.Unlock()
+	if published != 1 {
+		t.Fatalf("同题两篇只能公开一篇，实际公开 %d 篇", published)
 	}
 }

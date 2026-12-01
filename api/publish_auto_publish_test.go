@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func enableAutoPublish(t *testing.T, env *publishTestEnv) {
@@ -164,5 +166,77 @@ func TestAutoPublishSkipsRestagedLegacyReview(t *testing.T) {
 	got, _ := env.store.byID(job.ID)
 	if got.Stage != publishStageAwaitingReview || got.ReviewedBy != "" || got.AutoPublishEligible {
 		t.Fatalf("老待审稿重排后必须停在待审核：stage=%s reviewed_by=%q eligible=%v", got.Stage, got.ReviewedBy, got.AutoPublishEligible)
+	}
+}
+
+// TestAutoPublishSkipsRestageBeforeCardSent 进过一次待审核、审核卡还没发出去（发卡失败或还在排队）的稿，
+// 当天回源重排再次进审核，也不算第一次进审核（2026-12-01 Codex 复审）：只看卡片字段时会被当新稿自动公开。
+func TestAutoPublishSkipsRestageBeforeCardSent(t *testing.T) {
+	env := newPublishTestEnv(t)
+	env.notifyErr = errors.New("审核卡发送失败")
+	job, _, err := env.pipeline.submit(testPublishSourceURL)
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	got, _ := env.store.byID(job.ID)
+	if got.Stage != publishStageAwaitingReview || got.NotificationSentAt != "" || got.ReviewCardMsgID != "" || len(got.ReviewCardMsgIDs) != 0 {
+		t.Fatalf("前提：进了待审核、卡没发出去；stage=%s sent=%q", got.Stage, got.NotificationSentAt)
+	}
+	enableAutoPublish(t, env)
+	env.ft.mu.Lock()
+	env.ft.forbidPublish = true
+	env.ft.mu.Unlock()
+
+	if _, err := env.pipeline.refetchLatestWithRulePack(context.Background(), job.ID, ""); err != nil {
+		t.Fatalf("refetch: %v", err)
+	}
+	got, _ = env.store.byID(job.ID)
+	if got.Stage != publishStageAwaitingReview || got.ReviewedBy != "" || got.AutoPublishEligible {
+		t.Fatalf("进过待审核的稿重排后必须停在待审核：stage=%s reviewed_by=%q eligible=%v", got.Stage, got.ReviewedBy, got.AutoPublishEligible)
+	}
+}
+
+// TestAutoPublishEligibleRules 自动发布资格：自动转载稿一律等人点（红线 54，切到正式站也一样，2026-12-01 Codex 复审），
+// 建单时间在未来的不算当天新稿。
+func TestAutoPublishEligibleRules(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	fresh := publishJob{FoodTalksSite: foodTalksSiteMain, CreatedAt: now.Add(-3 * time.Hour).Format(time.RFC3339)}
+	if !publishAutoPublishEligible(&fresh, now) {
+		t.Fatalf("主站当天第一次进审核的普通稿应能自动发")
+	}
+	reprint := fresh
+	reprint.Flow = publishFlowAutoReprint
+	if publishAutoPublishEligible(&reprint, now) {
+		t.Fatalf("自动转载稿切到正式站也不得自动公开")
+	}
+	future := fresh
+	future.CreatedAt = now.Add(time.Hour).Format(time.RFC3339)
+	if publishAutoPublishEligible(&future, now) {
+		t.Fatalf("建单时间在未来的稿不算当天新稿")
+	}
+	reviewed := fresh
+	reviewed.ReviewEnteredAt = now.Add(-time.Hour).Format(time.RFC3339)
+	if publishAutoPublishEligible(&reviewed, now) {
+		t.Fatalf("进过待审核的稿不算第一次进审核")
+	}
+}
+
+// TestSystemApproveRequiresEligibility 系统身份的批准在落库那一刻再核对资格（2026-12-01 Codex 复审）：
+// 判断之后被重排、再进审核的稿不再有资格，系统不得批。
+func TestSystemApproveRequiresEligibility(t *testing.T) {
+	env := newPublishTestEnv(t)
+	job, _, err := env.pipeline.submit(testPublishSourceURL)
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if _, err := env.store.update(job.ID, func(j *publishJob) { j.AutoPublishEligible = false }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.pipeline.review(context.Background(), job.ID, publishReviewApprove, publishAutoPublishActor); err == nil {
+		t.Fatalf("没有自动发布资格的稿，系统身份批准必须被拒")
+	}
+	got, _ := env.store.byID(job.ID)
+	if got.Stage != publishStageAwaitingReview || got.ReviewedBy != "" {
+		t.Fatalf("应留在待审核：stage=%s reviewed_by=%q", got.Stage, got.ReviewedBy)
 	}
 }

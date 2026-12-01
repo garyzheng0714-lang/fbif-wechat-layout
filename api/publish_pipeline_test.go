@@ -151,7 +151,12 @@ type ftStub struct {
 	searchCalls    int
 	searchAuthFail bool // true 时标题检索按生产形态回 401 并回显 token
 	newsByID       map[int64]foodTalksNewsDetail
-	t              *testing.T
+	// putDelay 每次 PUT 先等这么久再应答；searchSeesPublished 时，翻公开成功的稿会出现在标题检索里
+	// （同题并发测试用，默认都关）。
+	putDelay            time.Duration
+	searchSeesPublished bool
+	published           []foodTalksNewsListItem
+	t                   *testing.T
 }
 
 func (s *ftStub) counts() (create, update int) {
@@ -186,9 +191,9 @@ func newFTStub(t *testing.T) *ftStub {
 				fmt.Fprint(w, `{"code":401,"msg":"error","data":"`+r.Header.Get("Authorization")+`"}`)
 				return
 			}
-			records := stub.searchRecords
-			if records == nil {
-				records = []foodTalksNewsListItem{}
+			records := append([]foodTalksNewsListItem{}, stub.searchRecords...)
+			if stub.searchSeesPublished {
+				records = append(records, stub.published...)
 			}
 			payload, err := json.Marshal(map[string]any{
 				"code": 0, "msg": "success",
@@ -268,6 +273,14 @@ func newFTStub(t *testing.T) *ftStub {
 			stub.lastSourceID = body.SourceID
 			stub.lastPut = body.foodTalksNews
 			respID = id
+			if delay := stub.putDelay; delay > 0 {
+				stub.mu.Unlock()
+				time.Sleep(delay)
+				stub.mu.Lock()
+			}
+			if body.PublishStatus == foodTalksPublishStatusPublished {
+				stub.published = append(stub.published, foodTalksNewsListItem{ID: id, Title: body.Title, PublishStatus: foodTalksPublishStatusPublished})
+			}
 		default:
 			stub.t.Errorf("FoodTalks 桩收到意外方法 %s", r.Method)
 		}

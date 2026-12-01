@@ -1317,6 +1317,9 @@ func (p *publishPipeline) stagePublicize(ctx context.Context, job publishJob) er
 	}
 	// 同题防重硬闸（2026-08-14 用户裁定）：手工发布优先，站上已有同名已发布稿时
 	// 绝不重复公开；查询失败同样 fail closed。此时尚未持久化公开意图，纯失败可重试。
+	// 同题稿排队到这篇翻公开有结果，后一篇查重才看得见这一篇。
+	unlockTitle := lockPublishTitle(job)
+	defer unlockTitle()
 	if err := p.sitePublishDuplicateGate(ctx, job); err != nil {
 		return err
 	}
@@ -1478,6 +1481,9 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 				subtle.ConstantTimeCompare([]byte(expectedRiskVersion), []byte(currentVersion)) != 1) {
 				versionMismatch = true
 				return false
+			}
+			if reviewedBy == publishAutoPublishActor && !current.AutoPublishEligible {
+				return false // 系统只批这一次进审核时就有资格的稿；之间重排过、再进审核的等人点
 			}
 			riskAllows := publishRiskAllowsManualApprove(current.RiskLevel) ||
 				(force && current.RiskLevel == publishRiskBlock)

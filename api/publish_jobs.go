@@ -229,6 +229,9 @@ type publishJob struct {
 	// AutoPublishEligible 本次进入待审核是否为该稿第一次进审核（从未发过审核卡、从未被审核）。
 	// 自动发布只作用于新同步稿（红线 26）；老稿回源重排/重新暂存再进审核一律 false。
 	AutoPublishEligible bool `json:"auto_publish_eligible,omitempty"`
+	// ReviewEnteredAt 第一次进待审核的时间，存储层写盘时盖章、之后不改（updateIfLocked），哪条路进的都算。
+	// 卡片发没发出去都算进过审核，之后重排、重新暂存再进审核都不是新稿，不自动公开。
+	ReviewEnteredAt string `json:"review_entered_at,omitempty"`
 	// ReviewCoverImgKey 待审核卡上传封面时拿到的飞书 img_key。终态卡复用它，
 	// 才能在审核通过后仍然展示封面——卡片回调必须同步返回新卡，不能在那里
 	// 现走一次图片上传。旧任务没有这个值时终态卡自动退化为无封面单列。
@@ -573,7 +576,11 @@ func (s *publishJobStore) updateIfLocked(id int64, predicate func(publishJob) bo
 			return doc.Jobs[i], false, false, nil
 		}
 		mutate(&doc.Jobs[i])
-		doc.Jobs[i].UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		now := time.Now().UTC().Format(time.RFC3339)
+		doc.Jobs[i].UpdatedAt = now
+		if doc.Jobs[i].Stage == publishStageAwaitingReview && doc.Jobs[i].ReviewEnteredAt == "" {
+			doc.Jobs[i].ReviewEnteredAt = now
+		}
 		queued := stampPublishStatusCallback(&doc.Jobs[i])
 		if err := s.writeLocked(doc); err != nil {
 			return publishJob{}, false, false, err

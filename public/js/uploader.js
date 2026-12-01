@@ -84,10 +84,32 @@ export async function uploadAssetFile(file) {
   return url;
 }
 
+// 图片地址只认 src="…" 或 src='…' 的整个属性值：按整值找、按整值换。整篇按字符串替换会把只差末尾参数的
+// 另一张图一起改坏；只认双引号会漏掉单引号写的图（2026-12-01 Codex 复审）。
+const SRC_ATTR_RE = /src=(?:"([^"]*)"|'([^']*)')/g;
+
+function collectSrcs(html, keep) {
+  const out = new Set();
+  for (const m of html.matchAll(SRC_ATTR_RE)) {
+    const src = m[1] ?? m[2];
+    if (keep(src)) out.add(src);
+  }
+  return [...out];
+}
+
+function replaceSrcs(html, map) {
+  if (!map.size) return html;
+  return html.replace(SRC_ATTR_RE, (whole, dq, sq) => {
+    const src = dq ?? sq;
+    if (!map.has(src)) return whole;
+    const q = dq !== undefined ? '"' : "'";
+    return `src=${q}${map.get(src)}${q}`;
+  });
+}
+
 // only 给了就只读这几张（重试时是上次失败的）。
 export async function materializeLazyImages(articleCopy, footerCopy, { onProgress, onLog, only = null } = {}) {
   const allHtml = articleCopy + '\n' + footerCopy;
-  let m;
 
   // Materialize in-browser and server-cached image refs to base64 at copy time.
   //  - blob: URLs  → in-memory Blobs created by parser.js for local .docx
@@ -95,12 +117,7 @@ export async function materializeLazyImages(articleCopy, footerCopy, { onProgres
   //    conversions (preserves original bytes, parallel download, fast text render)
   // In both cases a one-time fetch + FileReader roundtrip yields the data URL
   // that the OSS upload path can consume.
-  const lazyRe = /src=(["'])([^"']+)\1/g;
-  const lazyUrls = new Set();
-  while ((m = lazyRe.exec(allHtml)) !== null) {
-    if (isMaterializableImageRef(m[2]) && (!only || only.has(m[2]))) lazyUrls.add(m[2]);
-  }
-  const pending = [...lazyUrls];
+  const pending = collectSrcs(allHtml, src => isMaterializableImageRef(src) && (!only || only.has(src)));
   onProgress && onProgress(0, pending.length);
 
   let done = 0;
@@ -123,16 +140,9 @@ export async function materializeLazyImages(articleCopy, footerCopy, { onProgres
   }));
 
   // Keep the original document order so failure reporting and retries stay stable.
-  const failedSrcs = [];
-  for (const src of pending) {
-    const dataUrl = resolved.get(src);
-    if (dataUrl === undefined) {
-      if (failed.has(src)) failedSrcs.push(src);
-      continue;
-    }
-    articleCopy = articleCopy.split(src).join(dataUrl);
-    footerCopy = footerCopy.split(src).join(dataUrl);
-  }
+  const failedSrcs = pending.filter(src => failed.has(src));
+  articleCopy = replaceSrcs(articleCopy, resolved);
+  footerCopy = replaceSrcs(footerCopy, resolved);
 
   // replacements 让预览就绪门把回填结果写回 imgCache，重渲染不再退回占位。
   return { articleCopy, footerCopy, total: pending.length, failed: failedSrcs.length, failedSrcs, replacements: resolved };
@@ -177,15 +187,8 @@ async function uploadImages(articleCopy, footerCopy, { onProgress, onLog, onMate
   // as-is inside mp.weixin.qq.com and re-hosting would strip GIF animation.
   const mmbizFailedSrcs = [];
   if (transferMmbiz) {
-    const mmbizUrls = new Set();
-    let mm;
-    const mmRe = /src="(https?:\/\/[^"]+)"/g;
-    const combined = articleCopy + '\n' + footerCopy;
-    while ((mm = mmRe.exec(combined)) !== null) {
-      if (isMmbizUrl(mm[1]) && wanted(mm[1])) mmbizUrls.add(mm[1]);
-    }
-    if (mmbizUrls.size > 0) {
-      const urlList = [...mmbizUrls];
+    const urlList = collectSrcs(articleCopy + '\n' + footerCopy, src => isMmbizUrl(src) && wanted(src));
+    if (urlList.length > 0) {
       onLog && onLog('info', '网站渠道：转存微信图床到 CDN', { count: urlList.length });
       onProgress && onProgress(0, urlList.length);
       // 把 mmbiz URL 列表整体交给后端 /api/oss-upload 的 urls 模式：后端在服务器内部
@@ -201,11 +204,11 @@ async function uploadImages(articleCopy, footerCopy, { onProgress, onLog, onMate
         if (!resp.ok) throw new Error('HTTP ' + resp.status);
         const { results } = await resp.json();
         let done = 0;
+        const hosted = new Map();
         for (const url of urlList) {
           const ossUrl = results && results[url];
           if (ossUrl) {
-            articleCopy = articleCopy.split(url).join(ossUrl);
-            footerCopy = footerCopy.split(url).join(ossUrl);
+            hosted.set(url, ossUrl);
           } else {
             onLog && onLog('error', '微信图床转存失败（保留原链接）', { url: url.slice(0, 60) });
             mmbizFailedSrcs.push(url);
@@ -213,6 +216,8 @@ async function uploadImages(articleCopy, footerCopy, { onProgress, onLog, onMate
           done++;
           onProgress && onProgress(done, urlList.length);
         }
+        articleCopy = replaceSrcs(articleCopy, hosted);
+        footerCopy = replaceSrcs(footerCopy, hosted);
       } catch (err) {
         // 整体请求失败：全部保留原 mmbiz 链接，标记失败（可重试）。
         onLog && onLog('error', '微信图床批量转存请求失败', { err: String(err) });
@@ -230,25 +235,14 @@ async function uploadImages(articleCopy, footerCopy, { onProgress, onLog, onMate
     failedSrcs: preUploadFailed,
   });
 
-  const tasks = [];
-  let m, mmbizCount = 0;
-
   // Refresh combined HTML if any lazy / mmbiz → data: substitutions happened.
   const refreshedHtml = articleCopy + '\n' + footerCopy;
 
-  // base64 data URIs (from DOCX, materialized lazy refs, and any mmbiz we just
-  // converted above) — upload to OSS
-  const b64Re = /src="(data:image\/[^"]+)"/g;
-  while ((m = b64Re.exec(refreshedHtml)) !== null) {
-    if (wanted(m[1])) tasks.push({ type: 'base64', src: m[1], key: 'img_' + tasks.length });
-  }
-
-  // HTTP URLs — use directly, no upload needed
-  // (any remaining mmbiz URLs are kept as-is; other external URLs work as-is)
-  const urlRe = /src="(https?:\/\/[^"]+)"/g;
-  while ((m = urlRe.exec(refreshedHtml)) !== null) {
-    if (isMmbizUrl(m[1])) mmbizCount++;
-  }
+  // base64 data URIs (from DOCX, materialized lazy refs) — upload to OSS. Other HTTP URLs
+  // are used directly (remaining mmbiz URLs are kept as-is).
+  const tasks = collectSrcs(refreshedHtml, src => src.startsWith('data:image/') && wanted(src))
+    .map((src, i) => ({ type: 'base64', src, key: 'img_' + i }));
+  const mmbizCount = collectSrcs(refreshedHtml, isMmbizUrl).length;
 
   if (tasks.length === 0) {
     const earlyFailed = lazyFailedSrcs.concat(mmbizFailedSrcs);
@@ -286,8 +280,9 @@ async function uploadImages(articleCopy, footerCopy, { onProgress, onLog, onMate
       }
 
       if (cdnUrl) {
-        articleCopy = articleCopy.split(task.src).join(cdnUrl);
-        footerCopy = footerCopy.split(task.src).join(cdnUrl);
+        const hosted = new Map([[task.src, cdnUrl]]);
+        articleCopy = replaceSrcs(articleCopy, hosted);
+        footerCopy = replaceSrcs(footerCopy, hosted);
         onLog && onLog('info', '图片上传成功', { cdn: cdnUrl.substring(0, 60) + '...' });
       } else {
         failedTasks.push(task);

@@ -52,7 +52,7 @@ FBIF、WowFood 的字形靠复制时读 `css/wx-theme.css` 内联进去：读不
 
 ## §26 发布安全与恢复
 
-26. **发布安全与恢复（2026-07-10 审计；2026-08-14 手工优先裁定；2026-08-24 自动发布开关）**：公开须持久 approve（人工，或管理后台「发布链路 → 自动发布」打开后的系统 `system:auto_publish`）+ 时间、风险 `pass|warning`、版本匹配；否则 fail closed。开关默认关；只作用于新同步稿第一次进审核（`auto_publish_eligible`：从未发卡、从未审核），已在待审核的、回源重排或重新暂存的老稿一律不自动公开（2026-10-08 #19 事故）；进 FoodTalks 时离建单超过 24 小时的（`publishAutoPublishMaxAge`）也停待审核等人确认（2026-11-01 #296：10-18 搬图失败挂了两周，重试成功会把旧闻直接发上站）；中途失败过、一天内补好的照常自动发（2026-12-01 用户定：搬家传图坏了半天，两篇因「失败过」一下午没上站）。阻断级、同题已发布仍停待审核，不自动翻开。群卡保留，已发布卡可下线。外调前落 intent；不确定结果进 reconciliation，禁盲重试；搬图（mirroring）转存失败不一次判死，留在 mirroring 隔 1/5/10/15/15 分钟自动再试 5 次，还不行才 failed（`publish_mirror_retry.go`；原文没封面这类再试也没用的当场 failed）；失败任务在管理后台「失败任务」点重试/放弃（`GET /api/publish/failed-jobs`，调现成的 retry/abandon；下线、重新发布失败的已上过站，不给放弃）；`source_key` 永久去重。飞书验 token/审核人、清洗外部文本、持久 outbox；回调只落决策，发布异步可恢复。JSON store 仅单实例。CMS 手工稿为准，库存禁覆盖；卡片前标题查重标红、状态标签写「待审核·重复发布」（2026-10-26），`stagePublicize` 落 intent 前复查，命中/查询失败 fail closed；仅修流水线未人工改稿。**`stageRepublish` 尚无同题硬门，暂不可发布。**
+26. **发布安全与恢复（2026-07-10 审计；2026-08-14 手工优先裁定；2026-08-24 自动发布开关）**：公开须持久 approve（人工，或管理后台「发布链路 → 自动发布」打开后的系统 `system:auto_publish`）+ 时间、风险 `pass|warning`、版本匹配；否则 fail closed。开关默认关；只作用于主站普通稿第一次进审核（`auto_publish_eligible`：从未进过待审核、从未发卡、从未审核；进没进过以存储层盖的 `review_entered_at` 为准，卡没发出去也算进过；系统批准落库时按资格和判断时的版本再核一次），自动转载稿一律人点（红线 54），已在待审核的、回源重排或重新暂存的老稿一律不自动公开（2026-10-08 #19 事故）；进 FoodTalks 时离建单超过 24 小时的（`publishAutoPublishMaxAge`）也停待审核等人确认（2026-11-01 #296：10-18 搬图失败挂了两周，重试成功会把旧闻直接发上站）；中途失败过、一天内补好的照常自动发（2026-12-01 用户定：搬家传图坏了半天，两篇因「失败过」一下午没上站）。阻断级、同题已发布仍停待审核，不自动翻开。群卡保留，已发布卡可下线。外调前落 intent；不确定结果进 reconciliation，禁盲重试；搬图（mirroring）转存失败不一次判死，留在 mirroring 隔 1/5/10/15/15 分钟自动再试 5 次，还不行才 failed（`publish_mirror_retry.go`；原文没封面这类再试也没用的当场 failed）；失败任务在管理后台「失败任务」点重试/放弃（`GET /api/publish/failed-jobs`，调现成的 retry/abandon；下线、重新发布失败的已上过站，不给放弃）；`source_key` 永久去重。飞书验 token/审核人、清洗外部文本、持久 outbox；回调只落决策，发布异步可恢复。JSON store 仅单实例。CMS 手工稿为准，库存禁覆盖；卡片前标题查重标红、状态标签写「待审核·重复发布」（2026-10-26），`stagePublicize` 落 intent 前复查，命中/查询失败 fail closed，同站同题的稿从查重到翻公开排队一篇一篇来（`lockPublishTitle`，2026-12-01 Codex 复审：两篇同时查都看见对方还是草稿就会都公开）；仅修流水线未人工改稿。**`stageRepublish` 尚无同题硬门，暂不可发布。**
 
 ## §30 P0 监控
 
@@ -164,7 +164,7 @@ FBIF、WowFood 的字形靠复制时读 `css/wx-theme.css` 内联进去：读不
 
 - 19–24：公众号每段字套 leaf + textstyle `tests/wechat-text.test.mjs`；`site-footer-parity/series-blocks-fidelity/foodtalks-site-config-flow/table-renderer-shared/foodtalks-site-docx`；原文字色不带 `tests/render-service-site.test.mjs`、`tests/fbif-template.test.mjs`（`原文字色不带`）、`api/distribution_blocks_test.go`（`TestDistributionBlocksFollowContract`）。
 
-- 26：`api/publish_duplicate_guard_test.go`、`api/publish_auto_publish_test.go`、`api/publish_stage_retry_test.go`（搬图、排版服务暂时不可用自动重试 `TestPublishRenderUnavailableRetriesLater`、一天内补好的照常自动发、超 24 小时不自动发布、失败任务列表）、`tests/admin-failed-jobs.test.mjs`；27/36：`tests/deploy-transaction.test.mjs`。
+- 26：`api/publish_duplicate_guard_test.go`、`api/publish_auto_publish_test.go`、`api/publish_stage_retry_test.go`（搬图、排版服务暂时不可用自动重试 `TestPublishRenderUnavailableRetriesLater`、一天内补好的照常自动发、超 24 小时不自动发布、失败任务列表）、发卡失败后重排不自动发 `TestAutoPublishSkipsRestageBeforeCardSent`、同题两篇只公开一篇 `TestSameTitleJobsPublicizeOneAtATime`、`tests/admin-failed-jobs.test.mjs`；27/36：`tests/deploy-transaction.test.mjs`。
 
 - 30：`.github/workflows/p0-monitoring-contract.yml`。
 

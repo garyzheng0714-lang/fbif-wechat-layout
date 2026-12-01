@@ -162,11 +162,19 @@ func TestAutoPublishJobThatFailedBeforeWithinMaxAge(t *testing.T) {
 		t.Fatalf("retry: %v", err)
 	}
 	got, _ = env.store.byID(job.ID)
-	if !got.AutoPublishEligible {
-		t.Fatalf("一天内补好的稿仍算新稿，应自动发布；stage=%q error=%q", got.Stage, got.Error)
+	if !got.AutoPublishEligible || got.Stage != publishStagePublished || got.ReviewedBy != publishAutoPublishActor {
+		t.Fatalf("一天内补好的稿仍算新稿，应由系统自动公开；stage=%q reviewed_by=%q error=%q", got.Stage, got.ReviewedBy, got.Error)
 	}
-	if _, updateN := env.ft.counts(); updateN == 0 {
-		t.Fatalf("一天内补好的稿应自动翻公开")
+	env.ft.mu.Lock()
+	published := 0
+	for _, status := range env.ft.updateStatuses {
+		if status == foodTalksPublishStatusPublished {
+			published++
+		}
+	}
+	env.ft.mu.Unlock()
+	if published != 1 {
+		t.Fatalf("应恰好翻公开一次，实际 %d 次", published)
 	}
 }
 

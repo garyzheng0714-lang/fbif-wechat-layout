@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync"
 )
 
 func normalizeSiteTitle(s string) string {
@@ -77,7 +78,43 @@ func (p *publishPipeline) refreshSiteDuplicateFlag(ctx context.Context, job publ
 	return updated
 }
 
+// publishTitleLocks 同一个站、同一个标题的稿翻公开时排队（2026-12-01 Codex 复审）：两个来源不同的同题稿
+// 同时查重，都看见对方还是草稿，就会都公开。拿着锁查重、翻公开，后一篇查重时就能看到前一篇已公开。
+// 只管本进程；排版工具只有一个进程在跑发布。
+var publishTitleLocks = struct {
+	mu    sync.Mutex
+	locks map[string]*publishTitleLock
+}{locks: map[string]*publishTitleLock{}}
+
+type publishTitleLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+// lockPublishTitle 拿这篇稿所在站、标题的锁，返回放锁函数；没人等了就把锁从表里删掉。
+func lockPublishTitle(job publishJob) (unlock func()) {
+	key := job.FoodTalksSite + "\x00" + normalizeSiteTitle(job.Title)
+	publishTitleLocks.mu.Lock()
+	l := publishTitleLocks.locks[key]
+	if l == nil {
+		l = &publishTitleLock{}
+		publishTitleLocks.locks[key] = l
+	}
+	l.refs++
+	publishTitleLocks.mu.Unlock()
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		publishTitleLocks.mu.Lock()
+		if l.refs--; l.refs == 0 {
+			delete(publishTitleLocks.locks, key)
+		}
+		publishTitleLocks.mu.Unlock()
+	}
+}
+
 // sitePublishDuplicateGate 翻公开前的硬闸：命中同题已发布稿或查询失败均返回错误。
+// 调用方要拿着 lockPublishTitle 的锁一直到翻公开有结果。
 func (p *publishPipeline) sitePublishDuplicateGate(ctx context.Context, job publishJob) error {
 	dup, found, err := p.findPublishedSiteDuplicate(ctx, job)
 	if err != nil {

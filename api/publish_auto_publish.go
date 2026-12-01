@@ -12,25 +12,28 @@ const publishAutoPublishActor = "system:auto_publish"
 // 卡了一天以上（重试、补跑）才进站的稿停在待审核等人确认，免得旧闻直接上站。
 const publishAutoPublishMaxAge = 24 * time.Hour
 
-// publishFirstReviewEntry 在进入待审核前调用：从未发过审核卡、从未有审核记录，才算新同步稿
-// 第一次进审核。审核卡在进审核之后才异步发送，所以新稿此刻这些字段都为空。
+// publishFirstReviewEntry 在进入待审核前调用：从未进过待审核、从未发过审核卡、从未有审核记录，
+// 才算新同步稿第一次进审核。ReviewEnteredAt 由存储层在第一次进审核时盖章，卡没发出去也算进过
+// （2026-12-01 Codex 复审：只看卡片字段时，发卡失败的稿重排后会被当新稿自动公开）。
 func publishFirstReviewEntry(j *publishJob) bool {
-	return j.NotificationSentAt == "" && j.ReviewCardMsgID == "" && len(j.ReviewCardMsgIDs) == 0 &&
+	return j.ReviewEnteredAt == "" && j.NotificationSentAt == "" && j.ReviewCardMsgID == "" && len(j.ReviewCardMsgIDs) == 0 &&
 		j.ReviewedAt == "" && j.ReviewedBy == ""
 }
 
-// publishAutoPublishEligible 本次进待审核能否自动公开：第一次进审核、离建单不超过
+// publishAutoPublishEligible 本次进待审核能否自动公开：主站的普通稿第一次进审核、离建单不超过
 // publishAutoPublishMaxAge。2026-11-01 #296：10-18 搬图失败挂了两周，重试成功会把旧闻直接发到
 // FoodTalks，靠一天这条拦；中途失败过、一天内补好的照常自动发（2026-12-01 用户定）。
+// 测试站的稿、自动转载稿一律人点通过（红线 54，转载切到正式站也一样）。
 func publishAutoPublishEligible(j *publishJob, now time.Time) bool {
-	if !publishFirstReviewEntry(j) || !publishJobOnMainSite(*j) {
-		return false // 测试站的稿一律人点通过
+	if !publishFirstReviewEntry(j) || !publishJobOnMainSite(*j) || publishJobIsAutoReprint(*j) {
+		return false
 	}
 	created, err := time.Parse(time.RFC3339, j.CreatedAt)
 	if err != nil {
 		return false
 	}
-	return now.Sub(created) <= publishAutoPublishMaxAge
+	age := now.Sub(created)
+	return age >= 0 && age <= publishAutoPublishMaxAge
 }
 
 func (p *publishPipeline) autoPublishEnabled() bool {
@@ -74,7 +77,8 @@ func (p *publishPipeline) maybeAutoPublish(jobID int64) {
 		log.Printf("publish: 自动发布跳过（任务 #%d）：风险级别 %s 仍需人工确认", job.ID, job.RiskLevel)
 		return
 	}
-	if _, err := p.review(context.Background(), jobID, publishReviewApprove, publishAutoPublishActor); err != nil {
+	// 带上刚才判断时的版本：判断和落库之间正文或风险变了就不批，留给人。
+	if _, err := p.reviewWithRiskVersion(context.Background(), jobID, publishReviewApprove, publishAutoPublishActor, publishReviewCardVersion(job)); err != nil {
 		log.Printf("publish: 自动发布未执行（任务 #%d），留在待审核：%v", job.ID, err)
 	}
 }
