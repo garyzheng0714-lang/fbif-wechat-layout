@@ -514,7 +514,7 @@ func TestContribThreeRoundsShowEarlierReturns(t *testing.T) {
 	if strings.Contains(first, "次提交") || strings.Contains(first, "之前拒绝的原因") {
 		t.Fatalf("第一次提交不标次数、没有之前的原因：%s", first)
 	}
-	if !strings.Contains(first, "拒绝原因（投稿人会看到）") {
+	if !strings.Contains(first, "拒绝原因") {
 		t.Fatalf("原因框一开始就在卡上：%s", first)
 	}
 	if out := click(job, contribCardActionReturn, map[string]any{contribReasonField: "  "}); out.toastType != "error" || !strings.Contains(out.toastContent, "先写拒绝原因") || out.card != nil {

@@ -160,7 +160,7 @@ func TestFeishuWSContribOldButtonRepliesWithNewCard(t *testing.T) {
 		t.Fatalf("点旧按钮要连新卡一起回：%+v %v", resp, err)
 	}
 	card, _ := resp.Card.Data.(map[string]any)
-	if form := contribCardText(t, card); !strings.Contains(form, "拒绝原因（投稿人会看到）") || strings.Contains(form, "确定拒绝") {
+	if form := contribCardText(t, card); !strings.Contains(form, "拒绝原因") || strings.Contains(form, "确定拒绝") {
 		t.Fatalf("回的卡要是带原因框的新卡：%s", form)
 	}
 

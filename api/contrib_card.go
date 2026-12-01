@@ -289,7 +289,7 @@ func contribCardButton(label, kind, action string, j contribJob) map[string]any 
 func contribCardDecisionForm(j contribJob, site string) map[string]any {
 	input := map[string]any{
 		"tag": "input", "name": contribReasonField, "width": "fill",
-		"input_type": "multiline_text", "label": feishuPlainText("拒绝原因（投稿人会看到）"), "label_position": "top",
+		"input_type": "multiline_text", "label": feishuPlainText("拒绝原因"), "label_position": "top",
 		"max_length": 500, "rows": 3, "auto_resize": true, "max_rows": 8,
 	}
 	var buttons []map[string]any
