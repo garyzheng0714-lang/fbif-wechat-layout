@@ -402,7 +402,8 @@ func (p *contribPipeline) cardInReviewChat(j contribJob) bool {
 	return p.cards != nil && j.CardMessageID != "" && j.CardChatID == p.cards.chatID()
 }
 
-// stepCard 这一版的卡还没发就发一张新的（批次加一），旧卡原位改成作废。
+// stepCard 这一版的卡还没发就发一张新的（批次加一）。同一版的旧卡（换了群、重发）原位改成作废；
+// 上一版的卡已经是拒绝了、写着原因，不动它，群里留着每次拒绝的记录（2026-12-01 第二次提交时旧卡被改成作废）。
 func (p *contribPipeline) stepCard(job contribJob) {
 	if p.cards == nil {
 		return
@@ -430,7 +431,7 @@ func (p *contribPipeline) stepCard(job contribJob) {
 	}); err != nil {
 		log.Printf("contrib: WARN #%d 卡发出去了但没记上：%v", job.ID, err)
 	}
-	if old.CardMessageID != "" && old.CardMessageID != msgID {
+	if old.CardMessageID != "" && old.CardMessageID != msgID && old.CardVersion == job.Version {
 		if err := p.cards.update(ctx, old.CardMessageID, buildContribVoidCard(old, p.siteName)); err != nil {
 			log.Printf("contrib: WARN #%d 旧卡改成作废没成（旧卡按钮照样点不动）：%v", job.ID, err)
 		}

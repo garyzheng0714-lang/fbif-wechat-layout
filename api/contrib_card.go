@@ -344,6 +344,10 @@ func (p *contribPipeline) cardAction(operatorOpenID, chatID string, rawValue jso
 	if !p.actionAllowed(operatorOpenID, chatID, job) {
 		return reviewCardOutcome{toastType: "error", toastContent: "你没有投稿审核权限：请在发这张卡的群里操作，或联系管理员把你加进审核人名单"}, true
 	}
+	// 点的不是这一篇现在那张卡（上一版、换群前那张）：只回提示，不把现在的卡画到那条旧消息上。
+	if value.Version != job.Version || value.Batch != job.CardBatch {
+		return reviewCardOutcome{toastType: "error", toastContent: "卡片不是最新的，请用最新那张"}, true
+	}
 	stale := contribDecisionBlocked(job, value.Version, value.Batch)
 	var ok string
 	switch value.Action {

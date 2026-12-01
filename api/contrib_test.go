@@ -530,6 +530,16 @@ func TestContribThreeRoundsShowEarlierReturns(t *testing.T) {
 
 	job, _, _ = env.p.submit(env.sub(t, 2, "第二次的标题"))
 	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
+	env.cards.mu.Lock()
+	for _, card := range env.cards.updated {
+		if text := contribCardText(t, card); strings.Contains(text, "已作废") {
+			t.Fatalf("上一版的卡已经拒绝了，交新版不该把它改成作废：%s", text)
+		}
+	}
+	env.cards.mu.Unlock()
+	if out := click(contribJob{ID: job.ID, Version: 1, CardBatch: 1}, contribCardActionReturnForm, nil); out.card != nil || out.toastType != "error" {
+		t.Fatalf("点上一版那张卡只回提示，不把现在的卡画过去：%+v", out)
+	}
 	second := contribCardText(t, env.p.card(job))
 	for _, want := range []string{"第 2 次提交", "之前拒绝的原因", "第 1 次：补一张产品图"} {
 		if !strings.Contains(second, want) {
