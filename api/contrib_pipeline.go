@@ -3,7 +3,7 @@ package main
 // contrib_pipeline.go — 客户投稿这条线（2026-11-30 用户定：投稿先上 FoodTalks 测试站，审核卡发网站自动运营群）：
 //
 //	投稿系统交来冻结的一版 → 排版（和网页、文章同一个渲染器）、查风险（aiAssessRiskText，正文全文）
-//	→ 写进 FoodTalks 测试站隐藏草稿（图用投稿系统的审稿图地址）→ 网站自动运营群出卡片（通过发布、退回修改、不采用）
+//	→ 写进 FoodTalks 测试站隐藏草稿（图用投稿系统的审稿图地址）→ 网站自动运营群出卡片（审核通过就发布；拒绝写原因推回投稿站，改完交新版再出一张卡）
 //	→ 人点通过：从投稿系统取每张图、核对 sha256、传图床、读回再核对，换成图床地址后公开 → 状态推回投稿系统
 //
 // 和文章、快讯分开存（contrib_jobs.go），不进文章任务库，所以文章那边的外发、自动公开、首页轮播图、每周手改清单
@@ -47,12 +47,19 @@ type contribSiteAPI interface {
 	PreviewToken(ctx context.Context, newsID int64) (string, error)
 }
 
+// contribCards 往网站自动运营群发投稿卡；卡上的封面要先传到发卡的应用。
+type contribCards interface {
+	flashCards
+	appID() (string, error)
+	uploadImage(ctx context.Context, data []byte) (string, error)
+}
+
 type contribPipeline struct {
 	store      *contribJobStore
 	render     func(ctx context.Context, c contribContent, member contribMember, ref contribImageRef) (publishRenderResult, error)
 	risk       func(ctx context.Context, title, body, who string) (publishRiskAssessment, error)
 	site       func() (contribSiteAPI, error)
-	cards      flashCards
+	cards      contribCards
 	fetchImage func(ctx context.Context, rawURL string) ([]byte, error)
 	storeImage func(ctx context.Context, name, mime string, data []byte) (string, error)
 	frontURL   string
@@ -402,6 +409,7 @@ func (p *contribPipeline) stepCard(job contribJob) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	job = p.cardCover(ctx, job)
 	if p.cardInReviewChat(job) && job.CardBatch > 0 && job.CardVersion == job.Version {
 		p.refreshCard(job)
 		return
@@ -429,6 +437,57 @@ func (p *contribPipeline) stepCard(job contribJob) {
 	}
 }
 
+// 封面缩略图按投稿规范建议的封面尺寸裁（500×344），审核人看到的就是列表里那样。
+const contribCoverThumbWidth, contribCoverThumbHeight = 500, 344
+
+// cardCover 发卡前把封面缩略图传到发卡的应用；传过的（同一张封面、同一个应用）不再传。
+// 新版没有封面就去掉；取不到、对不上摘要、传不上都只是卡上不带封面，卡照发。
+func (p *contribPipeline) cardCover(ctx context.Context, job contribJob) contribJob {
+	app, err := p.cards.appID()
+	if err != nil {
+		return job
+	}
+	cover := contribCardCover{}
+	if img, ok := job.Images[job.Content.CoverImageID]; ok {
+		if job.CardCover.Key != "" && job.CardCover.App == app && job.CardCover.SHA256 == img.SHA256 {
+			return job
+		}
+		coverCtx, cancel := context.WithTimeout(ctx, 15*time.Second) // 留出发卡的时间
+		key, err := p.uploadCover(coverCtx, img)
+		cancel()
+		if err != nil {
+			log.Printf("contrib: WARN #%d 卡上的封面没传成，先不带封面：%v", job.ID, err)
+		} else {
+			cover = contribCardCover{Key: key, App: app, SHA256: img.SHA256}
+		}
+	}
+	if cover == job.CardCover {
+		return job
+	}
+	updated, err := p.store.update(job.ID, func(j *contribJob) { j.CardCover = cover })
+	if err != nil {
+		log.Printf("contrib: WARN #%d 封面记不上：%v", job.ID, err)
+		job.CardCover = cover
+		return job
+	}
+	return updated
+}
+
+func (p *contribPipeline) uploadCover(ctx context.Context, img contribImage) (string, error) {
+	data, err := p.fetchImage(ctx, img.URL)
+	if err != nil {
+		return "", err
+	}
+	if sha256Hex(data) != img.SHA256 {
+		return "", errors.New("取到的封面和交稿时的不是同一张")
+	}
+	thumb, err := cropFeishuCoverJPEG(data, contribCoverThumbWidth, contribCoverThumbHeight)
+	if err != nil {
+		return "", err
+	}
+	return p.cards.uploadImage(ctx, thumb)
+}
+
 func (p *contribPipeline) card(j contribJob) map[string]any {
 	return buildContribCard(j, p.siteName, contribPreviewURL(j.ID, j.Version))
 }
@@ -454,9 +513,7 @@ func contribDecisionBlocked(j contribJob, version, batch int) string {
 	case j.Stage == contribStagePublishing || j.Stage == contribStagePublished:
 		return "已经通过了"
 	case j.Stage == contribStageReturned:
-		return "已经退回修改了"
-	case j.Stage == contribStageRejected:
-		return "已经不采用了"
+		return "已经拒绝了"
 	case j.Stage != contribStageAwaitingReview:
 		return "这篇现在不能审（" + contribStageLabel(j.Stage) + "）"
 	case j.Version != version || j.CardBatch != batch:
@@ -482,23 +539,24 @@ func (p *contribPipeline) approve(id int64, version, batch int, operator string)
 		if reason := contribDecisionBlocked(updated, version, batch); reason != "" {
 			return updated, errors.New(reason)
 		}
-		return updated, errors.New("风险检查判了不能发，只能退回修改或不采用")
+		return updated, errors.New("风险检查判了不能发，只能拒绝")
 	}
 	p.kick(id)
 	return updated, nil
 }
 
-// decide 退回修改（必须写原因）、不采用（原因可空）。
-func (p *contribPipeline) decide(id int64, version, batch int, stage, reason, operator string) (contribJob, error) {
-	reason = strings.TrimSpace(reason)
-	if stage == contribStageReturned && reason == "" {
-		return contribJob{}, errors.New("退回修改要写原因，客户会看到")
+// returnForRevision 拒绝，必须写原因：推回投稿站给投稿人看，他改完交新版；原因记进 Returns，新卡上列出来。
+func (p *contribPipeline) returnForRevision(id int64, version, batch int, reason, operator string) (contribJob, error) {
+	reason = truncateRunes(strings.TrimSpace(reason), 500)
+	if reason == "" {
+		return contribJob{}, errors.New("拒绝要写原因，投稿人会照着改")
 	}
 	now := p.now().UTC().Format(time.RFC3339)
 	updated, swapped, err := p.store.updateIf(id, func(j contribJob) bool { return contribDecisionBlocked(j, version, batch) == "" },
 		func(j *contribJob) {
-			j.Stage = stage
-			j.Reason = truncateRunes(reason, 500)
+			j.Stage = contribStageReturned
+			j.Reason = reason
+			j.Returns = append(j.Returns, contribReturn{Version: j.Version, Reason: reason, By: operator, At: now})
 			j.ReviewedBy, j.ReviewedAt = operator, now
 		})
 	if err != nil {
@@ -705,9 +763,7 @@ func contribStageLabel(stage string) string {
 	case contribStageAwaitingReview:
 		return "待审核"
 	case contribStageReturned:
-		return "已退回修改"
-	case contribStageRejected:
-		return "不发"
+		return "已拒绝，等投稿人改"
 	case contribStagePublishing:
 		return "发布中"
 	case contribStagePublished:

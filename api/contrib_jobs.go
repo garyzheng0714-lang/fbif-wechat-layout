@@ -1,9 +1,9 @@
 package main
 
 // contrib_jobs.go — 客户投稿任务库：投稿系统的一篇稿（draftId）永久一条，和文章、快讯任务分开存（contrib-jobs.json，
-// 在文章任务库旁边），写法同快讯任务库。投稿系统交新版本只在「退回修改」时收（框架方案 8.1）。
+// 在文章任务库旁边），写法同快讯任务库。投稿系统交新版本只在拒绝（退回修改）以后收（框架方案 8.1）。
 //
-// 状态推回投稿系统：只推客户看得到的几项（contribState：状态、版本、哈希、退回原因、文章链接），每变一次序号加一；
+// 状态推回投稿系统：只推客户看得到的几项（contribState：状态、版本、哈希、拒绝原因、文章链接），每变一次序号加一；
 // 请求体就是这一份、用投稿系统那把回调钥匙签（Standard Webhooks，whsec_ 写法），收件地址写死本机投稿系统。
 // 投稿系统对账查 GET /api/contrib/v1/submissions/{draftId} 回同一份、同一个序号。
 
@@ -26,8 +26,7 @@ const (
 	contribStageReceived       = "received"        // 收下这一版，等排版、查风险
 	contribStageStaging        = "staging"         // 写进 FoodTalks 测试站隐藏草稿
 	contribStageAwaitingReview = "awaiting_review" // 等人在卡片上点
-	contribStageReturned       = "returned"        // 退回修改，等投稿系统交新版本
-	contribStageRejected       = "rejected"        // 不采用（结束）
+	contribStageReturned       = "returned"        // 拒绝了，等投稿人改完交新版本
 	contribStagePublishing     = "publishing"      // 人点了通过：转存图片、公开
 	contribStagePublished      = "published"
 	contribStageFailed         = "failed" // 自己重试到头还没成，或建草稿结果不确定，等人看
@@ -70,14 +69,16 @@ type contribJob struct {
 	// StagedFingerprint 上次写完读回来的后台样子（contribNewsFingerprint）；再写之前比一下，不一样就是有人动过
 	StagedFingerprint string `json:"staged_fingerprint,omitempty"`
 
-	CardMessageID string `json:"card_message_id,omitempty"`
-	CardChatID    string `json:"card_chat_id,omitempty"`
-	CardBatch     int    `json:"card_batch,omitempty"`   // 每发一张新卡加一，按钮带着它，旧卡点不动
-	CardVersion   int    `json:"card_version,omitempty"` // 现在这张卡是哪一版的；换版就发新卡
-	CardHash      string `json:"card_hash,omitempty"`    // 群里那张卡现在长什么样；上线后卡片样子变了，没审完的原位换新
-	ReviewedBy    string `json:"reviewed_by,omitempty"`
-	ReviewedAt    string `json:"reviewed_at,omitempty"`
-	Reason        string `json:"reason,omitempty"` // 退回、不采用的原因（给客户看）
+	CardMessageID string           `json:"card_message_id,omitempty"`
+	CardChatID    string           `json:"card_chat_id,omitempty"`
+	CardBatch     int              `json:"card_batch,omitempty"`   // 每发一张新卡加一，按钮带着它，旧卡点不动
+	CardVersion   int              `json:"card_version,omitempty"` // 现在这张卡是哪一版的；换版就发新卡
+	CardHash      string           `json:"card_hash,omitempty"`    // 群里那张卡现在长什么样；上线后卡片样子变了，没审完的原位换新
+	CardCover     contribCardCover `json:"card_cover,omitempty"`
+	ReviewedBy    string           `json:"reviewed_by,omitempty"`
+	ReviewedAt    string           `json:"reviewed_at,omitempty"`
+	Reason        string           `json:"reason,omitempty"`  // 这一版拒绝的原因（推给投稿站，投稿人看）
+	Returns       []contribReturn  `json:"returns,omitempty"` // 每次拒绝：第几次提交、原因；交新版也留着，新卡上列出来
 
 	Mirrored    map[string]string `json:"mirrored,omitempty"` // 图片编号 → 转存后的公开地址（通过以后才传，同一张只传一次）
 	ArticleURL  string            `json:"article_url,omitempty"`
@@ -86,12 +87,28 @@ type contribJob struct {
 	StatusCallback publishStatusCallback `json:"status_callback,omitempty"`
 }
 
+// contribCardCover 卡上的封面缩略图：发卡前传到发卡的飞书应用（卡片回调要当场回新卡，不能现传图）。
+// img_key 跟着应用走，封面换了或发卡应用换了都要重传。
+type contribCardCover struct {
+	Key    string `json:"key,omitempty"`
+	App    string `json:"app,omitempty"`
+	SHA256 string `json:"sha256,omitempty"`
+}
+
+// contribReturn 一次拒绝。
+type contribReturn struct {
+	Version int    `json:"version"`
+	Reason  string `json:"reason"`
+	By      string `json:"by,omitempty"`
+	At      string `json:"at,omitempty"`
+}
+
 func (j *contribJob) clearFailure() {
 	j.Failures, j.FailingSince, j.Error, j.FailedStage, j.RetryAt = 0, "", "", "", ""
 }
 
 func (j contribJob) terminal() bool {
-	return j.Stage == contribStagePublished || j.Stage == contribStageRejected
+	return j.Stage == contribStagePublished
 }
 
 // contribState 推给投稿系统、对账回的那一份（投稿系统 internal/layout.State）。
@@ -111,8 +128,6 @@ func contribStatus(j contribJob) string {
 	switch j.Stage {
 	case contribStageReturned:
 		return "returned"
-	case contribStageRejected:
-		return "rejected"
 	case contribStagePublishing:
 		return "publishing"
 	case contribStagePublished:
@@ -127,7 +142,7 @@ func contribStatus(j contribJob) string {
 
 func newContribState(j contribJob) contribState {
 	s := contribState{DraftID: j.DraftID, Version: j.Version, Hash: j.Hash, Seq: j.StatusCallback.Seq, Status: contribStatus(j)}
-	if s.Status == "returned" || s.Status == "rejected" {
+	if s.Status == "returned" {
 		s.Reason = j.Reason
 	}
 	if s.Status == "published" {
@@ -232,10 +247,10 @@ type contribSubmission struct {
 var (
 	errContribVersionConflict = errors.New("version_conflict") // 同一版本、内容不一样
 	errContribStaleVersion    = errors.New("stale_version")    // 比现在的旧
-	errContribNotReturned     = errors.New("not_returned")     // 新版本只在退回修改时收
+	errContribNotReturned     = errors.New("not_returned")     // 新版本只在拒绝以后收
 )
 
-// submit 收一版：没有就建；同版同哈希回原样（changed=false）；退回修改时收新版本、从排版重来。
+// submit 收一版：没有就建；同版同哈希回原样（changed=false）；拒绝以后收新版本、从排版重来。
 func (s *contribJobStore) submit(sub contribSubmission) (contribJob, bool, error) {
 	s.mu.Lock()
 	doc, err := s.readLocked()

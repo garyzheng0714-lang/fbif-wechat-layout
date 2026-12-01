@@ -285,6 +285,24 @@ func (s flashCardSender) update(ctx context.Context, messageID string, card map[
 	return n.updateCard(ctx, messageID, card)
 }
 
+// appID 现在往这个群发卡的飞书应用（img_key 跟着应用走）。
+func (s flashCardSender) appID() (string, error) {
+	n, err := s.notifier()
+	if err != nil {
+		return "", err
+	}
+	return n.appID, nil
+}
+
+// uploadImage 把一张图传到发卡的飞书应用，回卡片 img 用的 img_key。
+func (s flashCardSender) uploadImage(ctx context.Context, data []byte) (string, error) {
+	n, err := s.notifier()
+	if err != nil {
+		return "", err
+	}
+	return n.uploadImageBytes(ctx, "cover.jpg", data)
+}
+
 // cardAction 快讯卡上的按钮；不是快讯的按钮回 handled=false，交给文章审核卡。
 func (p *flashPipeline) cardAction(operatorOpenID, chatID string, rawValue json.RawMessage, formValue map[string]any) (reviewCardOutcome, bool) {
 	var value flashCardActionValue
