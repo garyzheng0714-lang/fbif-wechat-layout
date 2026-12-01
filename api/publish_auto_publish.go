@@ -19,11 +19,11 @@ func publishFirstReviewEntry(j *publishJob) bool {
 		j.ReviewedAt == "" && j.ReviewedBy == ""
 }
 
-// publishAutoPublishEligible 本次进待审核能否自动公开：第一次进审核、从没落过 failed、
-// 离建单不超过 publishAutoPublishMaxAge。2026-11-01 #296：10-18 搬图失败挂了两周，
-// 若重试成功仍按新稿算，会把两周前的旧闻直接发到 FoodTalks。
+// publishAutoPublishEligible 本次进待审核能否自动公开：第一次进审核、离建单不超过
+// publishAutoPublishMaxAge。2026-11-01 #296：10-18 搬图失败挂了两周，重试成功会把旧闻直接发到
+// FoodTalks，靠一天这条拦；中途失败过、一天内补好的照常自动发（2026-12-01 用户定）。
 func publishAutoPublishEligible(j *publishJob, now time.Time) bool {
-	if !publishFirstReviewEntry(j) || j.FailedBefore || !publishJobOnMainSite(*j) {
+	if !publishFirstReviewEntry(j) || !publishJobOnMainSite(*j) {
 		return false // 测试站的稿一律人点通过
 	}
 	created, err := time.Parse(time.RFC3339, j.CreatedAt)
@@ -62,7 +62,7 @@ func (p *publishPipeline) maybeAutoPublish(jobID int64) {
 	}
 	if !job.AutoPublishEligible {
 		// 2026-10-08 事故：7 月的待审稿 #19 被回源重排后再次暂存，被当成新稿自动公开。
-		log.Printf("publish: 自动发布跳过（任务 #%d）：不是新同步稿第一次进审核，或失败过、离建单超过 %s，须人工处理", job.ID, publishAutoPublishMaxAge)
+		log.Printf("publish: 自动发布跳过（任务 #%d）：不是新同步稿第一次进审核，或离建单超过 %s，须人工处理", job.ID, publishAutoPublishMaxAge)
 		return
 	}
 	job = p.refreshSiteDuplicateFlag(context.Background(), job)

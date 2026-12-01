@@ -45,9 +45,6 @@ func TestPublishMirrorFailureRetriesLaterThenSucceeds(t *testing.T) {
 	if !strings.Contains(got.Error, "1 分钟后自动再试（第 1/5 次）") || !strings.Contains(got.Error, "b.jpg") {
 		t.Fatalf("等重试时应写明多久后再试与哪张图没搬成：%q", got.Error)
 	}
-	if got.FailedBefore {
-		t.Fatalf("自动重试中不算落过 failed")
-	}
 	if len(*scheduled) != 1 || (*scheduled)[0].delay != publishStageRetryDelays[0] {
 		t.Fatalf("应排一次 %s 后的重试，实际 %+v", publishStageRetryDelays[0], *scheduled)
 	}
@@ -91,9 +88,6 @@ func TestPublishMirrorFailureGivesUpAfterRetries(t *testing.T) {
 	}
 	if !strings.Contains(got.Error, "已自动重试 5 次仍没成功") {
 		t.Fatalf("失败原因应写明已自动重试过：%q", got.Error)
-	}
-	if !got.FailedBefore {
-		t.Fatalf("落 failed 应记 failed_before")
 	}
 	if len(*scheduled) != len(publishStageRetryDelays) {
 		t.Fatalf("用完后不应再排重试，实际 %d", len(*scheduled))
@@ -146,8 +140,10 @@ func TestPublishMirrorMissingCoverFailsAtOnce(t *testing.T) {
 	}
 }
 
-// TestAutoPublishSkipsJobThatFailedBefore #296：失败过的稿重试成功后停在待审核等人确认。
-func TestAutoPublishSkipsJobThatFailedBefore(t *testing.T) {
+// TestAutoPublishJobThatFailedBeforeWithinMaxAge 中途失败过、一天内补好的稿照常自动公开（2026-12-01 用户定）：
+// 当天服务器搬家传图坏了，两篇 FBIF 早上九点到、中午才排好，因为「失败过」停在待审核，FoodTalks 一下午没上。
+// 旧闻只靠「离建单超过一天」拦（TestAutoPublishSkipsJobOlderThanMaxAge）。
+func TestAutoPublishJobThatFailedBeforeWithinMaxAge(t *testing.T) {
 	env := newPublishTestEnv(t)
 	enableAutoPublish(t, env)
 	env.ft.mu.Lock()
@@ -166,14 +162,11 @@ func TestAutoPublishSkipsJobThatFailedBefore(t *testing.T) {
 		t.Fatalf("retry: %v", err)
 	}
 	got, _ = env.store.byID(job.ID)
-	if got.Stage != publishStageAwaitingReview {
-		t.Fatalf("失败过的稿重试成功后应停在待审核，实际 %q error=%q", got.Stage, got.Error)
+	if !got.AutoPublishEligible {
+		t.Fatalf("一天内补好的稿仍算新稿，应自动发布；stage=%q error=%q", got.Stage, got.Error)
 	}
-	if got.AutoPublishEligible {
-		t.Fatalf("失败过的稿不得算自动发布新稿")
-	}
-	if _, updateN := env.ft.counts(); updateN != 0 {
-		t.Fatalf("失败过的稿不得自动翻公开，UpdateNews=%d", updateN)
+	if _, updateN := env.ft.counts(); updateN == 0 {
+		t.Fatalf("一天内补好的稿应自动翻公开")
 	}
 }
 
@@ -192,30 +185,6 @@ func TestAutoPublishSkipsJobOlderThanMaxAge(t *testing.T) {
 	got, _ := env.store.byID(job.ID)
 	if got.Stage != publishStageAwaitingReview || got.AutoPublishEligible {
 		t.Fatalf("离建单超过 %s 的稿应停在待审核，实际 stage=%q eligible=%v", publishAutoPublishMaxAge, got.Stage, got.AutoPublishEligible)
-	}
-}
-
-// TestFailedBeforeMarkedWhenLeavingLegacyFailedJob 上线前就停在 failed 的老单（没有 failed_before）
-// 一离开 failed 也要补记，重试后同样不自动公开。
-func TestFailedBeforeMarkedWhenLeavingLegacyFailedJob(t *testing.T) {
-	env := newPublishTestEnv(t)
-	job, _, err := env.store.create(testPublishSourceURL, testPublishSourceURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, _ := json.Marshal(publishJob{Stage: publishStageFailed})
-	if strings.Contains(string(raw), "failed_before") {
-		t.Fatalf("没失败过的任务不应写 failed_before")
-	}
-	if _, err := env.store.update(job.ID, func(j *publishJob) { j.Stage = publishStageFailed }); err != nil {
-		t.Fatal(err)
-	}
-	got, err := env.store.update(job.ID, func(j *publishJob) { j.Stage = publishStageMirroring })
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !got.FailedBefore {
-		t.Fatalf("离开 failed 时应补记 failed_before")
 	}
 }
 

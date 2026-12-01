@@ -101,9 +101,6 @@ type publishJob struct {
 	// StageRetries 当前这一步（搬图或排版）已自动重试几次：微信图偶尔打不开、排版服务重启那半分钟回 503，
 	// 先隔一会儿自己再试（publishStageRetryDelays），用完才落 failed。每步做成、人工重试都清零。
 	StageRetries int `json:"stage_retries,omitempty"`
-	// FailedBefore 这篇落过 failed（由 updateIf 统一记，进出 failed 都会补上）。失败过的稿
-	// 重试成功后不自动公开，停在待审核等人确认（publishAutoPublishEligible）。
-	FailedBefore bool `json:"failed_before,omitempty"`
 	// 内容版本契约：权威顺序 official_api > supplier > web_fetch。高权威
 	// 内容晚到时先持久化；可逆阶段重跑草稿，已进入不确定/公开窗口则只留冲突证据。
 	ContentSource        string `json:"content_source,omitempty"`
@@ -575,11 +572,7 @@ func (s *publishJobStore) updateIfLocked(id int64, predicate func(publishJob) bo
 		if !predicate(doc.Jobs[i]) {
 			return doc.Jobs[i], false, false, nil
 		}
-		wasFailed := doc.Jobs[i].Stage == publishStageFailed
 		mutate(&doc.Jobs[i])
-		if wasFailed || doc.Jobs[i].Stage == publishStageFailed {
-			doc.Jobs[i].FailedBefore = true
-		}
 		doc.Jobs[i].UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 		queued := stampPublishStatusCallback(&doc.Jobs[i])
 		if err := s.writeLocked(doc); err != nil {
