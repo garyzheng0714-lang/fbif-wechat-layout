@@ -32,8 +32,8 @@ const (
 	contribConcurrent    = 2
 	contribGiveUpAfter   = 24 * time.Hour
 	contribImageMaxBytes = 12 << 20 // 投稿系统正文图 10 兆、封面 2 兆以内
-	// contribCategorySourceType 测试站先按转载那组分类放（食品新闻）。正式站投稿算哪一类、放哪个栏目没定，
-	// 定之前正式站不开（框架方案 9.3）。
+	// contribCategorySourceType 来源类型仍按转载（SourceType 不动）；栏目不借转载那组，按投稿子类型放（contrib_category.go）。
+	// 进不进首页、正式站开不开仍待用户定（框架方案待确认第 2 条）。
 	contribCategorySourceType = 1
 )
 
@@ -281,7 +281,7 @@ func (p *contribPipeline) buildNews(j contribJob, status int, urls map[string]st
 		return foodTalksNews{}, err
 	}
 	content, toc := publishSiteTocForContent(html, false)
-	primary, categories, err := siteCategoryIDsFor(contribCategorySourceType)
+	primary, categories, err := contribCategoryIDsFor(j.Content.Subtype, foodTalksSiteTest)
 	if err != nil {
 		return foodTalksNews{}, err
 	}
