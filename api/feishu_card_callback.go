@@ -255,7 +255,7 @@ func feishuReviewerAuthConfigured() bool {
 // handleReviewCardAction Webhook 模式薄壳：事件字段 → 共用业务段 → 3 秒内只回 {toast}。
 func (p *publishPipeline) handleReviewCardAction(r *http.Request, payload feishuCardCallbackPayload) map[string]any {
 	out := p.reviewCardActionWithinSLA(r.Context(), payload.Event.Operator.OpenID, payload.Event.Context.OpenChatID, payload.Event.Action.Value, payload.Event.Action.FormValue)
-	return feishuCardToast(out.toastType, out.toastContent, nil)
+	return feishuCardToast(out.toastType, out.toastContent, out.replyCard())
 }
 
 // reviewCardActionWithinSLA 保证飞书 3 秒窗口内必有 toast。
@@ -282,6 +282,17 @@ type reviewCardOutcome struct {
 	toastType    string // success / info / error
 	toastContent string
 	card         map[string]any // 非 nil 时以 raw 形态刷新当前卡片（update_multi 群内同步）
+	// inPlace 快讯卡、投稿卡一张卡一篇：card 就是被点的这张卡的新样子，随回调回给飞书（拒绝换成写原因的框、
+	// 取消换回来都靠它，2026-12-01 投稿卡点拒绝只弹提示不出框）。文章日批次卡一张卡好几篇，不回，由后台原位更新。
+	inPlace bool
+}
+
+// replyCard 随回调回给飞书的卡；不是一张卡一篇的不回。
+func (o reviewCardOutcome) replyCard() map[string]any {
+	if !o.inPlace {
+		return nil
+	}
+	return o.card
 }
 
 type reviewCardActionValue struct {
@@ -309,11 +320,13 @@ func (p *publishPipeline) reviewCardActionWithForm(ctx context.Context, operator
 	// 快讯卡的按钮（flash_card.go）同一个飞书应用、同一条长连接进来，按 action 前缀分走。
 	if p.flash != nil {
 		if flashOut, handled := p.flash.cardAction(operatorOpenID, actionChatID, rawValue, formValue); handled {
+			flashOut.inPlace = true
 			return flashOut
 		}
 	}
 	if p.contrib != nil {
 		if contribOut, handled := p.contrib.cardAction(operatorOpenID, actionChatID, rawValue, formValue); handled {
+			contribOut.inPlace = true
 			return contribOut
 		}
 	}

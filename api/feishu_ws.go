@@ -81,8 +81,11 @@ func feishuWSCardActionHandler(p *publishPipeline) func(ctx context.Context, eve
 		resp := &callback.CardActionTriggerResponse{
 			Toast: &callback.Toast{Type: out.toastType, Content: out.toastContent},
 		}
-		// 3 秒窗口只回 toast。日批次卡由 scheduleReviewBatchCardRefresh 原位更新，
-		// 避免连点时在回调里重建整卡导致飞书 108002。
+		// 一张卡一篇的（快讯、投稿）连新卡一起回；日批次卡只回 toast，由 scheduleReviewBatchCardRefresh
+		// 原位更新，避免连点时在回调里重建整卡导致飞书 108002。
+		if card := out.replyCard(); card != nil {
+			resp.Card = &callback.Card{Type: "raw", Data: card}
+		}
 		return resp, nil
 	}
 }

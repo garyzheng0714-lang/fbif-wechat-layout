@@ -11,6 +11,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/larksuite/oapi-sdk-go/v3/event/dispatcher/callback"
@@ -138,5 +139,38 @@ func TestFeishuWSCardActionApprove(t *testing.T) {
 	}
 	if _, updateN := env.ft.counts(); updateN != 1 || env.ft.updateStatuses[0] != foodTalksPublishStatusPublished {
 		t.Fatalf("后台 UpdateNews 应恰一次 publishStatus=1，实际 statuses=%v", env.ft.updateStatuses)
+	}
+}
+
+// 投稿卡一张卡一篇：长连接点拒绝，回话里要带换成写原因的框的新卡（2026-12-01 点了只弹提示不出框）；
+// 文章日批次卡照旧只回提示。
+func TestFeishuWSContribRejectRepliesWithReasonForm(t *testing.T) {
+	t.Setenv("FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS", "1")
+	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "")
+	env := newContribTestEnv(t)
+	job, _, _ := env.p.submit(env.sub(t, 1, ""))
+	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
+	pipeline := &publishPipeline{contrib: env.p}
+	event := wsCardEvent("ou_abcdefghijklmnop", map[string]interface{}{
+		"action": contribCardActionReturnForm, "contrib_id": float64(job.ID), "version": float64(job.Version), "batch": float64(job.CardBatch),
+	})
+	event.Event.Context = &callback.Context{OpenChatID: "oc_contrib_test"}
+	resp, err := feishuWSCardActionHandler(pipeline)(context.Background(), event)
+	if err != nil || resp.Card == nil || resp.Card.Type != "raw" {
+		t.Fatalf("点拒绝要连新卡一起回：%+v %v", resp, err)
+	}
+	card, _ := resp.Card.Data.(map[string]any)
+	if form := contribCardText(t, card); !strings.Contains(form, "拒绝原因（投稿人会看到）") || !strings.Contains(form, "确定拒绝") {
+		t.Fatalf("回的卡要是写原因的框：%s", form)
+	}
+
+	articleEnv := newPublishTestEnv(t)
+	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "ou_ws_reviewer")
+	articleJob, _, _ := articleEnv.pipeline.submit(testPublishSourceURL)
+	resp, _ = feishuWSCardActionHandler(articleEnv.pipeline)(context.Background(), wsCardEvent("ou_ws_reviewer", map[string]interface{}{
+		"action": feishuCardActionApprove, "job_id": float64(articleJob.ID),
+	}))
+	if resp.Card != nil {
+		t.Fatalf("文章日批次卡只回提示：%+v", resp.Card)
 	}
 }
