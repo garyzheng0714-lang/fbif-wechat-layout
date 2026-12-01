@@ -1,8 +1,17 @@
 // table-renderer.js — neutral inline table renderer shared by isolated templates.
 // It imports no account/channel renderer, so FBIF / FoodTalks / Series stay physically separated.
 
-// cell 是这个格子的字该长什么样（{ fontSize, color, bold }，表头是表头色加粗），给公众号渲染器
+// cell 是这个格子的字该长什么样（{ fontSize, color, bold, header }，表头是表头色加粗），给公众号渲染器
 // 把格子里的字套成编辑器认的写法；网站渲染器不看它。
+// 格子里的图：两个公众号模板都这么出（不带 class，复制时没有东西要内联）。
+function cellImage(r) {
+  if (r.type !== 'img' || !r.src) return '';
+  const src = String(r.src).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const rpol = r.src.startsWith('http') ? ' referrerpolicy="no-referrer"' : '';
+  const gifAttr = r.gif ? ' data-type="gif"' : '';
+  return '<img src="' + src + '"' + gifAttr + rpol + ' style="max-width: 100%; height: auto; display: block; margin: 0 auto;" />';
+}
+
 export function renderTableCellRuns(runs, renderers = {}, cell = null) {
   const segs = [[]];
   for (const r of (runs || [])) {
@@ -10,7 +19,7 @@ export function renderTableCellRuns(runs, renderers = {}, cell = null) {
     else segs[segs.length - 1].push(r);
   }
   return segs.map(seg => seg.map(r => {
-    if (r.type === 'img') return renderers.image ? renderers.image(r) : '';
+    if (r.type === 'img') return (renderers.image || cellImage)(r);
     if (r.type === 'txt') return renderers.text ? renderers.text(r, cell) : '';
     if (r.type === 'link') return renderers.link ? renderers.link(r, cell) : '';
     return '';
@@ -45,11 +54,16 @@ export function renderTable(elem, opts = {}) {
   const bodyColor = opts.bodyColor || 'rgba(0, 0, 0, 0.9)';
   const vertical = opts.verticalAlignMiddle ? ' vertical-align: middle;' : '';
   const cellBase = `border: 1px solid ${borderColor}; padding: ${pad}px; font-size: ${fs}px; text-align: center; word-break: break-word;${vertical}`;
-  const headText = { fontSize: fs, color: headerColor, bold: headerBold };
+  const headText = { fontSize: fs, color: headerColor, bold: headerBold, header: true };
   const bodyText = { fontSize: fs, color: bodyColor, bold: false };
-  const cellHtml = (cell, text = bodyText) => renderTableCellRuns(cell && cell.runs, opts.renderers, text);
-  const isBanner = row => Array.isArray(row) && row.length >= 1 && (cellHtml(row[0]) || '').trim() &&
-    row.slice(1).every(c => !(cellHtml(c) || '').trim());
+  const renderers = opts.renderers || {};
+  const cellHtml = (cell, text = bodyText) => renderTableCellRuns(cell && cell.runs, renderers, text);
+  // 格子有没有内容按格子里的字和图算：只敲了空格的格子算空（字外面套了标签也不算内容），有图就不空。
+  const hasContent = cell => ((cell && cell.runs) || []).some(r => (r.type === 'txt' || r.type === 'link')
+    ? String(r.text || '').trim() !== ''
+    : r.type === 'img');
+  const isBanner = row => Array.isArray(row) && row.length >= 1 && hasContent(row[0]) &&
+    row.slice(1).every(c => !hasContent(c));
   const headStyle = extraBorder => `padding: ${pad}px; font-size: ${fs}px; text-align: center; background-color: ${headerBg}; color: ${headerColor};` +
     (headerBold ? ' font-weight: bold;' : '') + ` border: 1px solid ${extraBorder};`;
   // cmsSurvival(网站渠道):真值审计(foodtalks.cn/news/62475)证实 CMS 粘贴/编辑链路会剥掉

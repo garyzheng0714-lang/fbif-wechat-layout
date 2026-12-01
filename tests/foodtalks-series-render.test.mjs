@@ -73,6 +73,21 @@ test('render: 信息表首行=标题+空 → 跨列深蓝横幅 + colgroup 左�
   assert.match(html, /border: 1px solid #888888/, '正文格框线 = 灰 #888888（成品口径）');
 });
 
+test('render: 信息表首行横幅按格子里有没有字判，只敲了空格的格子算空', () => {
+  const head = (a, b) => [[{ runs: a === null ? [] : [{ type: 'txt', text: a }] }, { runs: b === null ? [] : [{ type: 'txt', text: b }] }],
+    [{ runs: [{ type: 'txt', text: '效率提升' }] }, { runs: [{ type: 'txt', text: '生产速度翻倍' }] }]];
+  const table = rows => render([imgP('h.png', '96%', 1.6), tableP(rows, [1935, 6345])], { 'h.png': 'blob:h' });
+  assert.match(table(head('参数表', ' ')), /colspan="2"/, '右格只有空格 → 仍是整行横幅');
+  assert.match(table(head('参数表', null)), /colspan="2"/, '右格全空 → 整行横幅');
+  assert.doesNotMatch(table(head(' ', null)), /colspan="2"/, '左格只有空格 → 不凭空出横幅');
+  const withImage = render([imgP('h.png', '96%', 1.6), tableP([
+    [{ runs: [{ type: 'txt', text: '参数表' }] }, { runs: [{ type: 'img', file: 'logo.png' }] }],
+    [{ runs: [{ type: 'txt', text: '效率提升' }] }, { runs: [{ type: 'txt', text: '生产速度翻倍' }] }],
+  ], [1935, 6345])], { 'h.png': 'blob:h', 'logo.png': 'https://mmbiz.qpic.cn/logo.png' });
+  assert.doesNotMatch(withImage, /colspan="2"/, '右格只有图 → 不是横幅');
+  assert.match(withImage, /<img src="https:\/\/mmbiz\.qpic\.cn\/logo\.png"[^>]*>/, '格子里的图照样出');
+});
+
 test('render: 头图满宽 100%、方形小图=二维码 → 140px', () => {
   const html = render([
     imgP('head.png', '96%', 1.62),  // 头图（横图）→ 100%

@@ -64,3 +64,17 @@ test('网站 HTML 内联时保留 FoodTalks CMS 原生 class', async () => {
   assert.match(out, /<figure class="image">/);
   assert.match(out, /<img class="mc-img"/);
 });
+
+test('复制用的样式表：读回来的不是它就退避重读，三次都不行报错，不拿坏的去复制', async () => {
+  const { readThemeCSS, isThemeCSS } = await import('../public/js/css-inline.js');
+  const css = await themeCSS();
+  assert.ok(isThemeCSS(css), '仓库里的样式表本身得认得出');
+  const waits = [];
+  const wait = ms => { waits.push(ms); return Promise.resolve(); };
+  const reply = (status, body) => ({ ok: status >= 200 && status < 300, status, text: async () => body });
+  const seq = [reply(502, 'Bad Gateway'), reply(200, '<!doctype html><title>登录</title>'), reply(200, css)];
+  assert.equal(await readThemeCSS(async () => seq.shift(), wait), css, '第三次读到了就用');
+  assert.deepEqual(waits, [500, 1000]);
+  const broken = [() => reply(404, ''), () => reply(200, '.wx-t { }'), () => { throw new Error('断网'); }];
+  await assert.rejects(readThemeCSS(async () => broken.shift()(), wait), /排版样式没读到（断网）/);
+});

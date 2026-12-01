@@ -26,11 +26,13 @@ const { groupImageSwipes, renderImageSwipe } = imageSwipeModule;
 const { renderTable: renderSharedTable } = tableModule;
 // 公众号编辑器认的字写法（leaf + textstyle 两层）：与 fbif 共用的中性模块，不套就会被编辑器事后清成默认 17 号。
 const wechatTextModule = await import('./shared/wechat-text.js' + assetQuery);
-const { wechatText, wechatCellText } = wechatTextModule;
+const { wechatText, wechatLink, wechatCellText, wechatRichChannel } = wechatTextModule;
 // 底部统一区块模型：中性编排器 + 系列专属渲染器（红线#19：系列(公众号)渲染器独立，
-// 不 import mp-blocks/site-blocks；只 import 中性的 block-render 编排层与 asset-library 解析）。
+// 不 import mp-blocks/site-blocks；只 import 中性的 block-render 编排层、rich-text-render 富文本层与 asset-library 解析）。
 const blockRenderModule = await import('../blocks/block-render.js' + assetQuery);
 const { renderBottomBlocksHtml } = blockRenderModule;
+const richTextModule = await import('../blocks/rich-text-render.js' + assetQuery);
+const { richTextToInline, richFontSize, browserParseDoc } = richTextModule;
 const assetLibModule = await import('../asset-library.js' + assetQuery);
 const { resolveAssetRefs } = assetLibModule;
 const engineConfigModule = await import('../engine-config.js' + assetQuery);
@@ -156,6 +158,16 @@ function seriesBlockRenderers(sp, assetLibrary, scope) {
     if (!url || url.startsWith('data:')) return ''; // 解析回退透明图 → 视为无图
     return url;
   };
+  const hex = v => (/^#[0-9a-fA-F]{6}$/.test(String(v || '').trim()) ? String(v).trim() : '');
+  const richCh = wechatRichChannel({
+    spanStyle: (st) =>
+      `color:${hex(st.color) || sp.text};font-size:${richFontSize(st['font-size']) || sp.bodySize + 'px'};font-family:${sp.font};line-height:${sp.lh};` +
+      `font-style:${st['font-style'] === 'italic' ? 'italic' : 'normal'};font-weight:${st['font-weight'] === 'bold' ? 'bold' : 'normal'};` +
+      `text-decoration:${st['text-decoration'] === 'underline' ? 'underline' : 'none'};` +
+      (hex(st['background-color']) ? `background-color:${hex(st['background-color'])};` : ''),
+    baseFontSize: sp.bodySize,
+    pWrap: (align, inner) => `<p style="margin:0 8px;padding:0;text-align:${align};">${inner}</p>`,
+  });
   return {
     // 间距模块（v2 原子）：定高留白段，精确控制块间距（与 mp-blocks / site-blocks 同口径，渠道无关）。
     // height<=0 不输出；上限 200 与 catalog schema 一致。此前系列缺此渲染器，间距块会被 block-render 静默跳过。
@@ -165,7 +177,13 @@ function seriesBlockRenderers(sp, assetLibrary, scope) {
       if (h > 200) h = 200;
       return `<section style="height:${h}px;line-height:0;font-size:0;">&nbsp;</section>`;
     },
+    // 文字模块：后台填了富文本就用富文本（每段字带齐本号默认字号颜色），没填才用纯文本那几项。
     text: (f) => {
+      const richHtml = String(f.html == null ? '' : f.html).trim();
+      if (richHtml) {
+        const out = richTextToInline(richHtml, browserParseDoc, richCh);
+        if (out) return out;
+      }
       const lines = String(f.content == null ? '' : f.content).split(/\r?\n/).map(s => s.trim()).filter(Boolean);
       if (!lines.length) return '';
       const bg = String(f.background_color == null ? '' : f.background_color).trim();
@@ -224,9 +242,8 @@ function renderRuns(runs, { size, color, sp }) {
     }
     if (r.type === 'link') {
       const h = r.href || '';
-      if (!HTTP_RE.test(h)) return span(r.text, { size, color: sp.link, sp });
-      return wechatText(esc(r.text), spanStyle({ size, color: sp.link, sp }),
-        inner => `<a href="${escAttr(h)}" style="color: ${sp.link}; text-decoration: underline;">${inner}</a>`);
+      if (!HTTP_RE.test(h)) return span(r.text, { size, color: sp.link, bold: r.bold, sp });
+      return wechatLink(esc(r.text), spanStyle({ size, color: sp.link, bold: r.bold, sp }) + ' text-decoration: underline;', escAttr(h));
     }
     return '';
   }).join('');
@@ -247,7 +264,7 @@ function tableRunRenderers() {
     link(r, cell) {
       if (r.type === 'link') {
         const h = r.href || '';
-        return HTTP_RE.test(h) ? wechatCellText(esc(r.text), cell, { hrefAttr: escAttr(h) }) : wechatCellText(esc(r.text), cell);
+        return HTTP_RE.test(h) ? wechatCellText(esc(r.text), cell, { bold: r.bold, hrefAttr: escAttr(h) }) : wechatCellText(esc(r.text), cell, { bold: r.bold });
       }
       return '';
     },

@@ -294,3 +294,12 @@ test('classifySeries：文中无「联系XX」小节时不替换（不造假引�
   const texts = out.map(e => (e.runs || []).map(r => r.text).join('') || e.text || '');
   assert.ok(texts.some(t => t.includes('商务合作对接请点击')), '无联系小节时保留原句');
 });
+
+test('classifySeries: 参考来源、推荐阅读去掉链接时原来加粗的照旧加粗', () => {
+  const elems = [
+    P('六、参考来源', { k: 'h', blankBefore: true }),
+    { k: 'txt', text: '[1] 报告A', runs: [{ type: 'txt', text: '[1] ' }, { type: 'link', text: '报告A', href: 'https://example.com/a', bold: true }] },
+  ];
+  const ref = classifySeries(elems, {}).find(e => e.k === 'ref-item');
+  assert.deepEqual(ref.runs[1], { type: 'txt', text: '报告A', bold: true });
+});

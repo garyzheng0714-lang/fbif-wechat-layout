@@ -17,8 +17,7 @@ import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { DOMParser as HTMLDOMParser } from 'linkedom';
-import { DOMParser as XMLDOMParser } from '@xmldom/xmldom';
+import { BrowserLikeDOMParser } from './dom-parser.mjs';
 import JSZip from 'jszip';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -43,18 +42,6 @@ function memoryStorage() {
     key: index => Array.from(items.keys())[index] ?? null,
     get length() { return items.size; },
   };
-}
-
-// 浏览器的 DOMParser：网页（text/html）用 linkedom，Word 里的 XML 用 xmldom（命名空间、localName 都对）。
-class LayoutDOMParser {
-  parseFromString(source, type) {
-    if (/xml/i.test(String(type || ''))) {
-      const doc = new XMLDOMParser().parseFromString(source, type);
-      doc.querySelectorAll = selector => Array.from(doc.getElementsByTagName(selector));
-      return doc;
-    }
-    return new HTMLDOMParser().parseFromString(source, type);
-  }
 }
 
 const MIME = {
@@ -136,7 +123,7 @@ export async function loadLayoutEngine({ publicDir, fetchRules, origin, build = 
   globalThis.location = location;
   globalThis.localStorage = storageProxy;
   globalThis.sessionStorage = storageProxy;
-  globalThis.DOMParser = LayoutDOMParser;
+  globalThis.DOMParser = BrowserLikeDOMParser;
   globalThis.JSZip = JSZip;
   globalThis.fetch = makeFetch({ publicDir, fetchRules, origin: pageOrigin });
 

@@ -171,8 +171,9 @@ function renderRuns(runs, opts) {
     }
     if (r.type === 'link') {
       const h = (r.href || '');
-      if (!/^https?:\/\//i.test(h)) return leafWrap('<span textstyle="" class="' + textCls + '">' + esc(r.text) + '</span>');
-      return leafWrap('<a class="wx-a" href="' + escAttr(h) + '">' + esc(r.text) + '</a>');
+      const bold = r.bold ? ' wx-bold' : '';
+      if (!/^https?:\/\//i.test(h)) return leafWrap('<span textstyle="" class="' + textCls + bold + '">' + esc(r.text) + '</span>');
+      return leafWrap('<a class="wx-a' + bold + '" href="' + escAttr(h) + '">' + esc(r.text) + '</a>');
     }
     return '';
   }).join('');
@@ -188,7 +189,7 @@ function ruleColor(key, fallback) {
   const v = getActiveRuleConfig()[key];
   return (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v.trim())) ? v.trim() : fallback;
 }
-// 格子里的字套公众号编辑器认的写法，字号颜色加粗跟格子走（shared/wechat-text.js）。
+// 格子里的字套公众号编辑器认的写法，字号颜色加粗跟格子走（shared/wechat-text.js）；格子里的图由 table-renderer 出。
 function tableRunRenderers() {
   return {
     text(r, cell) {
@@ -199,17 +200,8 @@ function tableRunRenderers() {
       if (r.type === 'link') {
         const h = r.href || '';
         return /^https?:\/\//i.test(h)
-          ? wechatCellText(esc(r.text), cell, { hrefAttr: escAttr(h) })
-          : wechatCellText(esc(r.text), cell);
-      }
-      return '';
-    },
-    image(r) {
-      if (r.type === 'img' && r.src) {
-        const rpol = r.src.startsWith('http') ? ' referrerpolicy="no-referrer"' : '';
-        const gifAttr = r.gif ? ' data-type="gif"' : '';
-        return '<img src="' + escAttr(r.src) + '"' + gifAttr + rpol +
-          ' style="max-width: 100%; height: auto; display: block; margin: 0 auto;" />';
+          ? wechatCellText(esc(r.text), cell, { bold: r.bold, hrefAttr: escAttr(h) })
+          : wechatCellText(esc(r.text), cell, { bold: r.bold });
       }
       return '';
     },

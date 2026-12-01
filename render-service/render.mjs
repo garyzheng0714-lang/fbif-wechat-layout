@@ -20,7 +20,7 @@ import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { DOMParser } from 'linkedom';
+import { BrowserLikeDOMParser } from './dom-parser.mjs';
 
 // —— globals 桩必须先于渲染模块 import（模块顶层会读 window/localStorage）——
 const realFetch = globalThis.fetch;
@@ -34,8 +34,8 @@ globalThis.window = {
   localStorage: storage,
 };
 globalThis.localStorage = storage;
-// mp-blocks / site-blocks 富文本块的 parseDoc 缺省路径依赖 DOMParser（浏览器原生）；Node 用 linkedom 补位。
-globalThis.DOMParser = DOMParser;
+// mp-blocks / site-blocks 富文本块的 parseDoc 缺省路径依赖 DOMParser（浏览器原生）；Node 用照浏览器的那个补位。
+globalThis.DOMParser = BrowserLikeDOMParser;
 // 渲染模块内部的 fetch 都是相对路径（浏览器语境），Node 里一律按失败降级处理。
 globalThis.fetch = async () => ({ ok: false, text: async () => '', json: async () => ({}) });
 
@@ -287,14 +287,19 @@ function siteEngineConfig(entry, { withFooter }) {
   return { ...flat, behavior: entry.behavior || {}, modules };
 }
 
-// 微信草稿只保留 mp.weixin.qq.com 链接，其余 <a> 会被过滤破坏版式——渲染期即降级：
-// 保留文字、套正文 leaf 样式（wx-t 随后被 processForCopy 内联），链接本体丢弃。
+// 微信草稿只保留 mp.weixin.qq.com 链接，其余 <a> 会被过滤破坏版式——渲染期即降级：保留文字、链接本体丢弃。
+// 正文链接（class="wx-a"）换成正文那层 textstyle（wx-t 随后被 processForCopy 内联），原来加粗的照旧加粗；
+// 自己带样式的链接（表格格子、底部富文本：字号颜色加粗都写在 <a> 上）原样搬到 textstyle 上，
+// 表头的白字、加粗不被正文样式盖掉。
 // 原文链接由调用方走草稿 content_source_url 字段承载。仅公众号渠道启用（CHANNELS 表）。
 export function stripExternalAnchors(html) {
   return html.replace(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi, (m, attrs, inner) => {
     const href = (attrs.match(/\bhref="([^"]*)"/i) || [])[1] || '';
     if (/^https?:\/\/mp\.weixin\.qq\.com\//i.test(href)) return m;
-    return '<span textstyle="" class="wx-t">' + inner + '</span>';
+    const style = (attrs.match(/\bstyle="([^"]*)"/i) || [])[1];
+    if (style !== undefined) return `<span textstyle="" style="${style}">${inner}</span>`;
+    const bold = /\bclass="[^"]*\bwx-bold\b/i.test(attrs) ? ' wx-bold' : '';
+    return `<span textstyle="" class="wx-t${bold}">${inner}</span>`;
   });
 }
 

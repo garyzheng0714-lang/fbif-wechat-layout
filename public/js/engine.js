@@ -89,8 +89,8 @@ const {
   prepareFeishuArticlePreview,
 } = feishuDocReadyModule;
 
-// Pre-load theme CSS
-const _themeCSSReady = loadThemeCSS();
+// 复制要用的样式表先读上；没读到的，用到时 loadThemeCSS() 再读，还读不到就报错、不复制（见 css-inline.js）。
+loadThemeCSS().catch(() => {});
 
 // 把疑似内部技术细节的错误消息兜底成中文白话（守「绝不向用户暴露内部错误」契约）。
 // 后端 doc-to-docx 等已尽量中文化，此处是最后一道防线：兜住后端漏网、解析器抛出的
@@ -659,7 +659,7 @@ export async function layoutArticleForCopy(template, input, {
   const footer = !bodyOnly && footerEnabledFor(visibility, footerChecked);
   const sourceArtifact = materialized.articleCopy + '\n' + (footer ? materialized.footerCopy : '');
   const config = (window._activeConfig && window._activeConfig.config) || {};
-  const html = withPasteTail(inlineCopyHtml(sourceArtifact, await _themeCSSReady, config));
+  const html = withPasteTail(inlineCopyHtml(sourceArtifact, await loadThemeCSS(), config));
   const title = result.title || input.title || '';
   return {
     html,
@@ -1655,7 +1655,7 @@ export function initApp(initialTemplate) {
       if (inputCommit.stale()) return superseded();
       if (needsAtomicPreview) {
         importProgress?.updatePhase?.('theme', 0, 1, { status: '正在准备立即复制所需样式…' });
-        await _themeCSSReady;
+        await loadThemeCSS();
         if (inputCommit.stale()) return superseded();
         importProgress?.completePhase?.('theme', { status: '复制样式已准备' });
         const ready = await prepareFeishuArticlePreview(session.articleHtml, {
@@ -1931,6 +1931,16 @@ export function initApp(initialTemplate) {
   const PLAIN_TEXT_RULE_LABEL = '中文标点规则';
   let _plainTextCopy = null;
   let _lastCopiedHtml = '';
+  // 复制要的样式表读不到时报错、这次不复制（见 css-inline.js），返回空。
+  async function themeCSSForCopy() {
+    try {
+      return await loadThemeCSS();
+    } catch (error) {
+      _lastCopiedHtml = '';
+      showError(error.message);
+      return '';
+    }
+  }
   let _copyArtifactUnavailableReason = '';
   let _preparedClipboardArtifact = null;
   window._copyInProgress = false;
@@ -2456,7 +2466,7 @@ export function initApp(initialTemplate) {
       throw new Error(`仍有 ${pendingWechatSrcs.length} 张微信图片未完成转存，已保留当前预览，请重试`);
     }
     const config = (window._activeConfig && window._activeConfig.config) || {};
-    const themeCSS = await _themeCSSReady;
+    const themeCSS = await loadThemeCSS();
     if (signal?.aborted) throw signal.reason || new DOMException('The operation was aborted', 'AbortError');
     let html = inlineCopyHtml(sourceArtifact, themeCSS, config);
     const unsafeCopyRefs = findUnsafeCopyImageRefs(html, requiresWechatTransfer);
@@ -2636,8 +2646,8 @@ export function initApp(initialTemplate) {
     if (!preparedArtifact) {
       // Inline CSS classes → style attributes for WeChat compatibility
       const config = (window._activeConfig && window._activeConfig.config) || {};
-      const themeCSS = await _themeCSSReady;
-      if (copyAction.stale()) return false;
+      const themeCSS = await themeCSSForCopy();
+      if (!themeCSS || copyAction.stale()) return false;
       const currentArtifact = _articleCopy + '\n' + (isFooterEnabledForCurrentArticle() ? _footerCopy : '');
       if (copyArtifactFingerprint(currentArtifact) !== artifactHash) {
         _lastCopiedHtml = '';
@@ -2759,8 +2769,8 @@ export function initApp(initialTemplate) {
     }
 
     const config = (window._activeConfig && window._activeConfig.config) || {};
-    const themeCSS = await _themeCSSReady;
-    if (copyAction.stale()) return false;
+    const themeCSS = await themeCSSForCopy();
+    if (!themeCSS || copyAction.stale()) return false;
     const currentArtifact = _articleCopy + '\n' + (isFooterEnabledForCurrentArticle() ? _footerCopy : '');
     if (copyArtifactFingerprint(currentArtifact) !== artifactHash) {
       _lastCopiedHtml = '';

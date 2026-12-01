@@ -631,7 +631,8 @@ test('goBack / 快照恢复 / 纯文字都会终止 pending input，复制与重
   assert.match(back, /copySession\.resetForNewArticle\(\)[\s\S]{0,100}_articleInputPending\s*=\s*false/);
   assert.match(restore, /copySession\.resetForNewArticle\(\)[\s\S]{0,100}_articleInputPending\s*=\s*false/);
   assert.match(copy, /copyActionGate\.invalidate\(\)[\s\S]{0,100}copyActionGate\.capture\(\)/);
-  assert.match(copy, /await _themeCSSReady;[\s\S]{0,100}copyAction\.stale\(\)/);
+  // 复制要的样式表读不到（themeCSSForCopy 回空）就不复制，见 css-inline.js
+  assert.match(copy, /const themeCSS = await themeCSSForCopy\(\);\s*if \(!themeCSS \|\| copyAction\.stale\(\)\) return false;/);
   assert.match(retry, /retryGate\.invalidate\(\)[\s\S]{0,100}retryGate\.capture\(\)/);
   assert.match(retry, /finally\s*\{/);
 });

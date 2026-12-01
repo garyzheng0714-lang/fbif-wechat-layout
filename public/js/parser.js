@@ -331,13 +331,14 @@ function visitRun(r, ctx, runs, ridToFile) {
   if (ctx.fieldState === 'instruction') return;
 
   const href = (ctx.fieldState === 'result' && ctx.fieldHref) ? ctx.fieldHref : ctx.linkHref;
-  const props = href ? null : extractRunProps(r);
+  const props = extractRunProps(r);
 
   for (const seg of segments) {
     if (seg.br) {
       runs.push({ type: 'br' });
     } else if (href) {
-      runs.push({ type: 'link', text: seg.text, href });
+      // 链接只留加粗（颜色、字号跟渲染器的链接样式走）；Word 里标粗的链接排出来也得是粗的。
+      runs.push({ type: 'link', text: seg.text, href, ...(props.bold ? { bold: true } : {}) });
     } else {
       runs.push({ type: 'txt', text: seg.text, bold: props.bold, hl: props.hl, sz: props.sz, color: props.color });
     }
@@ -691,7 +692,9 @@ export function parseMdRuns(text) {
   while ((m = re.exec(text)) !== null) {
     const before = text.slice(lastIdx, m.index);
     if (before) curBold = pushBoldSplit(runs, before, curBold);
-    runs.push({ type: 'link', text: m[1], href: m[2], bold: curBold });
+    // [**字**](url)：星号写在链接文字里也是加粗，星号不留在字上。
+    const inner = /^\*\*([\s\S]+)\*\*$/.exec(m[1]);
+    runs.push({ type: 'link', text: inner ? inner[1] : m[1], href: m[2], bold: curBold || !!inner });
     lastIdx = m.index + m[0].length;
   }
   const rest = text.slice(lastIdx);

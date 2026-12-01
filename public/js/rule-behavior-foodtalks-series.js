@@ -50,9 +50,9 @@ function normalizeParens(text) {
   return String(text || '').replace(/\(/g, '（').replace(/\)/g, '）');
 }
 
-// 去掉 runs 里的超链接（推荐阅读「无超链接」），link 降级为纯文本 txt。
+// 去掉 runs 里的超链接（推荐阅读「无超链接」），link 降级为纯文本 txt，原来加粗的照旧加粗。
 function stripLinks(runs) {
-  return (runs || []).map(r => (r && r.type === 'link') ? { type: 'txt', text: r.text || '' } : r);
+  return (runs || []).map(r => (r && r.type === 'link') ? { type: 'txt', text: r.text || '', ...(r.bold ? { bold: true } : {}) } : r);
 }
 
 // 图注判定：含来源/图注关键词，或紧跟图片的短中性段。

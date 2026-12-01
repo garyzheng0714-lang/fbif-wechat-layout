@@ -10,9 +10,8 @@
 //     more-articles.js 复制链路委托填充（红线 #9/#14，不在此重复造卡）。
 
 import { resolveAssetRefs } from '../asset-library.js';
-import { richTextToInline } from '../blocks/rich-text-render.js';
-import { wechatLeaf, wechatText } from './shared/wechat-text.js';
-import { filterSafeFooterHTMLLines } from '../footer-html-policy.js';
+import { richTextToInline, richFontSize, browserParseDoc } from '../blocks/rich-text-render.js';
+import { wechatText, wechatRichChannel } from './shared/wechat-text.js';
 
 // footer.html 标题/正文统一字体栈（mp-quote 优先 + 微信端字体回退）。&quot; 是 footer 原始转义形态，保留。
 const FONT_FAMILY = 'mp-quote, &quot;PingFang SC&quot;, system-ui, -apple-system, BlinkMacSystemFont, &quot;Helvetica Neue&quot;, &quot;Hiragino Sans GB&quot;, &quot;Microsoft YaHei UI&quot;, &quot;Microsoft YaHei&quot;, Arial, sans-serif';
@@ -20,11 +19,6 @@ const FONT_FAMILY = 'mp-quote, &quot;PingFang SC&quot;, system-ui, -apple-system
 // more-articles.js 合成卡片时把它落到卡片 section，避免外层/内层双缩进。
 const CARDS_WRAPPER_OPEN = '<section style="text-align: center;" data-card-inset="8">';
 
-function asLines(v) {
-  if (Array.isArray(v)) return v;
-  if (v == null || v === '') return [];
-  return [String(v)];
-}
 
 function esc(s) {
   return String(s == null ? '' : s)
@@ -72,21 +66,11 @@ function centerCss(center) {
 export function mpBlockRenderers(assetLibrary, scope = 'global', opts = {}) {
   const resolve = (lines) => resolveAssetRefs(lines, assetLibrary, scope).join('\n');
   // P2 富文本：parseDoc 注入（生产=浏览器 DOMParser；测试=linkedom）；mpCh 提供 mp 口径样式。
-  const parseDoc = opts.parseDoc || ((html) => {
-    if (typeof DOMParser === 'undefined') return null;
-    const d = new DOMParser().parseFromString(html, 'text/html');
-    return d.body || d; // 内容容器（childNodes 语义对齐测试侧 linkedom document）
-  });
-  const fsOk = (v) => {
-    const m = /^(\d+(?:\.\d+)?)(px|em|rem|%|pt)$/.exec(String(v || ''));
-    if (!m) return false;
-    if (m[2] === 'px') { const n = Number(m[1]); return n >= 6 && n <= 100; } // px 范围防滥用（codex P2 review #3）
-    return true;
-  };
+  const parseDoc = opts.parseDoc || browserParseDoc;
   const mpSpan = (s) => {
     const parts = [
       `color:${colorToRgb(s.color || '#544545')}`,
-      `font-size:${fsOk(s['font-size']) ? s['font-size'] : '15px'}`,
+      `font-size:${richFontSize(s['font-size']) || '15px'}`,
       `font-family:${FONT_FAMILY}`,
       'line-height:1.75', 'letter-spacing:0.034em',
       `font-style:${s['font-style'] === 'italic' ? 'italic' : 'normal'}`,
@@ -96,21 +80,12 @@ export function mpBlockRenderers(assetLibrary, scope = 'global', opts = {}) {
     if (s['background-color']) parts.push(`background-color:${colorToRgb(s['background-color'])}`);
     return parts.join(';') + ';';
   };
-  // 每段字套公众号编辑器认的 leaf + textstyle（wechatText）：原先被 span 包着的字照旧吃 mpSpan
-  // 默认字号颜色，原先的裸字只套 leaf。链接本身不写字号（textstyle 已写，em、% 写两层会叠乘）。
-  const mpCh = {
-    text: (s, t, href, styled) => {
-      if (href) {
-        const style = mpSpan(s);
-        const linkStyle = style.replace(/font-size:[^;]*;/, '');
-        return wechatText(t, style, inner => `<a href="${esc(href)}" style="${linkStyle}">${inner}</a>`);
-      }
-      return styled ? wechatText(t, mpSpan(s)) : wechatLeaf(t);
-    },
-    span: (s, inner) => `<span style="${mpSpan(s)}">${inner}</span>`,
-    link: (href, s, inner) => `<a href="${esc(href)}" style="${mpSpan(s)}">${inner}</a>`,
+  // 每段字都带齐 mpSpan（没设的吃默认 15 号、#544545），套公众号编辑器认的 leaf + textstyle。
+  const mpCh = wechatRichChannel({
+    spanStyle: mpSpan,
+    baseFontSize: 15,
     pWrap: (align, inner) => `<p style="margin:0 8px;text-align:${align};padding:0;">${inner}</p>`,
-  };
+  });
   return {
 
     // 间距模块（v2 原子）：定高留白段，精确控制块间距（取代 v1 的自动空行）。
@@ -136,8 +111,9 @@ export function mpBlockRenderers(assetLibrary, scope = 'global', opts = {}) {
       return lines.map(line => `<p style="margin:0 8px;padding:0;text-align:${align};">${wechatText(esc(line), style)}</p>`).join('\n');
     },
 
-    // 自定义内容：html_lines 原样输出（历史段无损迁移 / 高级兜底）。
-    rich_html: (f) => resolve(filterSafeFooterHTMLLines(asLines(f.html_lines))),
+    // 自定义内容（原样 HTML）只开给 FoodTalks 网站（block_type_catalog.go 的 Channels），公众号不出：原样的字不套
+    // leaf + textstyle，粘进后台过一阵就变回 17 号（shared/wechat-text.js）。公众号要富文本用文字块的富文本。
+    rich_html: () => '',
 
     // 更多文章：标题 + 空卡片容器（带 mergeIntoFooter 锚点）。卡片由现有 more-articles 复制链路委托填充。
     // paragraph 外层【无 style】——必须与 more-articles.js 的 PARAGRAPH_WRAPPER_OPEN 字节一致。

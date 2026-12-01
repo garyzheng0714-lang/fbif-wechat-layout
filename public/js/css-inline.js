@@ -3,12 +3,34 @@
 
 import { BASE } from './site-base.js';
 
-let _themeCSS = null;
+// 复制时把 class 换成行内样式全靠这份样式表。读回来的不是它（404、网关错误页、登录页）时，旧做法照样
+// 拿去复制：FBIF、WowFood 整篇字一个样式都没有，粘进公众号后台全变 17 号、加粗没了。所以读回来的
+// 必须真有正文那几条规则，不是就退避重读，三次都不行就报错、这次复制不做；读坏的不记住，下次复制再读。
+const THEME_RULES = ['wx-leaf', 'wx-t', 'wx-bold', 'wx-a'];
+export function isThemeCSS(css) {
+  return typeof css === 'string' && THEME_RULES.every(name => new RegExp(`\\.${name}\\s*\\{[^}]*\\S[^}]*\\}`).test(css));
+}
 
-export async function loadThemeCSS() {
-  if (_themeCSS) return _themeCSS;
-  const resp = await fetch(BASE + 'css/wx-theme.css?v=' + (window.__APP_BUILD_INFO?.build || Date.now()));
-  _themeCSS = await resp.text();
+export async function readThemeCSS(fetchImpl = globalThis.fetch, wait = ms => new Promise(r => setTimeout(r, ms))) {
+  const url = BASE + 'css/wx-theme.css?v=' + (globalThis.window?.__APP_BUILD_INFO?.build || Date.now());
+  let why = '';
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await wait(500 * 2 ** (attempt - 1));
+    try {
+      const resp = await fetchImpl(url);
+      const css = resp.ok ? await resp.text() : '';
+      if (isThemeCSS(css)) return css;
+      why = resp.ok ? '内容不对' : `状态 ${resp.status}`;
+    } catch (error) {
+      why = (error && error.message) || String(error);
+    }
+  }
+  throw new Error(`排版样式没读到（${why}），这次没有复制。请刷新页面后再复制。`);
+}
+
+let _themeCSS = null;
+export function loadThemeCSS() {
+  if (!_themeCSS) _themeCSS = readThemeCSS().catch(error => { _themeCSS = null; throw error; });
   return _themeCSS;
 }
 

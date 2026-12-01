@@ -554,10 +554,12 @@ func (w *blockWalker) walk(n *html.Node, cur *blockCtx, inherited computedStyle)
 			w.walkTable(n, inherited)
 			return
 		case "a":
+			// 链接自己 style 上的加粗也算（公众号编辑器把链接存成 leaf 里带样式的 <a>，粗体就写在它上面）。
+			linkStyle := mergeStyle(inherited, parseInlineStyle(getAttr(n, "style")))
 			href := getAttr(n, "href")
 			if cur != nil && href != "" && !strings.HasPrefix(href, "javascript:") {
 				cur.hrefStack = append(cur.hrefStack, href)
-				w.walkChildren(n, cur, inherited)
+				w.walkChildren(n, cur, linkStyle)
 				cur.hrefStack = cur.hrefStack[:len(cur.hrefStack)-1]
 				return
 			}
@@ -719,9 +721,10 @@ func (w *blockWalker) collectCellRuns(n *html.Node, cur *blockCtx, inherited com
 		case "a":
 			href := getAttr(n, "href")
 			if href != "" && !strings.HasPrefix(href, "javascript:") {
+				linkStyle := mergeStyle(inherited, parseInlineStyle(getAttr(n, "style")))
 				cur.hrefStack = append(cur.hrefStack, href)
 				for c := n.FirstChild; c != nil; c = c.NextSibling {
-					w.collectCellRuns(c, cur, inherited)
+					w.collectCellRuns(c, cur, linkStyle)
 				}
 				cur.hrefStack = cur.hrefStack[:len(cur.hrefStack)-1]
 				return

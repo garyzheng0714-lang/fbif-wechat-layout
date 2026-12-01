@@ -35,38 +35,85 @@ function collectStyle(el) {
 
 // 渠道给了 ch.text 就按「每段字自己带齐样式」出（公众号要每段字套 leaf + textstyle，不能
 // span 套 span）：样式一路合并到字上，元素本身不再包一层；链接把 href 传给 ch.text 由它包进去。
-// styled 告诉渠道这段字原先有没有被 span 包着（在行内元素里、或段落自己带样式）：包着的照旧
-// 吃渠道默认字号颜色，裸字照旧裸着，显示和 span 套 span 时一样。
-// 没给 ch.text（网站）照旧 span 套 span，输出逐字不变。
+// 段落外面、列表项上的样式也合并进去；em、% 按外层字号（没有就按 ch.baseFontSize）先换成 px，
+// 写到字上只有一层、不会叠乘。没给 ch.text（网站）照旧 span 套 span，输出逐字不变。
 function linkHref(node) {
   const href = (node.getAttribute && node.getAttribute('href')) || '';
   // 协议白名单：防 javascript:/data: 经 localStorage 快照路径绕过后端 sanitize（codex P2 review）。
   return /^(https?:|mailto:)/i.test(String(href).trim()) ? href : '#';
 }
 
+// mergeTextStyle 把元素自己的样式叠到外层上（ch.text 用）。合并前先把合法的几种写法归成一种，渠道只认这一种：
+// 字号一律换成 px（em、% 按外层 px 或 base 算，pt 乘 4/3，rem 按浏览器根字号 16）；加粗认 bold、bolder 和 600–900；
+// 颜色 #abc、rgb() 换成 #aabbcc。
+function hexColor(v) {
+  const c = String(v || '').trim().toLowerCase().replace(/\s+/g, '');
+  let m = /^#([0-9a-f]{3})$/.exec(c);
+  if (m) return '#' + [...m[1]].map(x => x + x).join('');
+  m = /^rgba?\((\d{1,3}),(\d{1,3}),(\d{1,3})(?:,(?:1|1\.0+))?\)$/.exec(c);
+  if (m && [m[1], m[2], m[3]].every(n => Number(n) <= 255)) return '#' + [m[1], m[2], m[3]].map(n => Number(n).toString(16).padStart(2, '0')).join('');
+  return String(v).trim();
+}
+function mergeTextStyle(inherited, own, base) {
+  const mine = Object.assign({}, own);
+  const size = /^(\d+(?:\.\d+)?)(em|%|pt|rem)$/.exec(String(mine['font-size'] || '').trim());
+  if (size) {
+    const n = Number(size[1]);
+    const parent = /^(\d+(?:\.\d+)?)px$/.exec(String(inherited['font-size'] || '').trim());
+    const from = parent ? Number(parent[1]) : base;
+    const px = size[2] === 'pt' ? n * 4 / 3 : size[2] === 'rem' ? n * 16 : from ? from * n / (size[2] === '%' ? 100 : 1) : NaN;
+    if (Number.isFinite(px)) mine['font-size'] = `${Math.round(px * 100) / 100}px`;
+  }
+  const weight = String(mine['font-weight'] || '').trim().toLowerCase();
+  if (weight) mine['font-weight'] = /^(bold|bolder|[6-9]00)$/.test(weight) ? 'bold' : 'normal';
+  for (const k of ['color', 'background-color']) if (mine[k]) mine[k] = hexColor(mine[k]);
+  return Object.assign({}, inherited, mine);
+}
+
+// richFontSize 渠道写字号前的校验：px 在 6–100 之间（防滥用，codex P2 review #3），em、rem、%、pt 原样；不合格返回 ''。
+export function richFontSize(v) {
+  const m = /^(\d+(?:\.\d+)?)(px|em|rem|%|pt)$/.exec(String(v || '').trim());
+  if (!m) return '';
+  if (m[2] === 'px') { const n = Number(m[1]); return n >= 6 && n <= 100 ? m[0] : ''; }
+  return m[0];
+}
+
+// browserParseDoc 浏览器（和照浏览器补好 DOMParser 的服务端）解析富文本的默认 parseDoc：返回内容容器。
+export function browserParseDoc(html) {
+  if (typeof DOMParser === 'undefined') return null;
+  const d = new DOMParser().parseFromString(html, 'text/html');
+  return d.body || d;
+}
+
 // renderInlineNode 递归把 inline 节点转渠道 HTML（合并嵌套样式：子继承父）。
-function renderInlineNode(node, ch, inherited, href = '', styled = false) {
+function renderInlineNode(node, ch, inherited, href = '') {
   if (node.nodeType === 3) { // 文本节点
-    if (ch.text) return node.textContent ? ch.text(inherited, esc(node.textContent), href, styled) : '';
+    if (ch.text) return node.textContent ? ch.text(inherited, esc(node.textContent), href) : '';
     return esc(node.textContent);
   }
   if (node.nodeType !== 1) return '';
   const tag = (node.tagName || '').toLowerCase();
-  // 带样式的空行（一行只有换行、设了字号）照旧撑出那么高。
-  if (tag === 'br') return ch.text && styled ? ch.text(inherited, '<br>', '', true) : '<br>';
-  const merged = Object.assign({}, inherited, collectStyle(node));
-  const childHref = ch.text && tag === 'a' ? linkHref(node) : href;
+  // 设了字号的空行照旧撑出那么高。
+  if (tag === 'br') return ch.text && inherited['font-size'] ? ch.text(inherited, '<br>', '') : '<br>';
+  if (!ch.text) {
+    // ch.ownStyle（后台保存成中性 html 用）：每层只写自己设的，不把外层抄进来——抄进来的 150% 再算一次就成了 225%。
+    const merged = ch.ownStyle ? collectStyle(node) : Object.assign({}, inherited, collectStyle(node));
+    let inner = '';
+    node.childNodes.forEach((c) => { inner += renderInlineNode(c, ch, merged); });
+    if (tag === 'a') return ch.link(linkHref(node), merged, inner);
+    return ch.span(merged, inner);
+  }
+  const merged = mergeTextStyle(inherited, collectStyle(node), ch.baseFontSize);
+  const childHref = tag === 'a' ? linkHref(node) : href;
   let inner = '';
-  node.childNodes.forEach((c) => { inner += renderInlineNode(c, ch, merged, childHref, true); });
-  if (ch.text) return inner;
-  if (tag === 'a') return ch.link(linkHref(node), merged, inner);
-  return ch.span(merged, inner);
+  node.childNodes.forEach((c) => { inner += renderInlineNode(c, ch, merged, childHref); });
+  return inner;
 }
 
 // richTextToInline 把中性富文本 html 转成渠道 inline-style HTML。
 //   parseDoc(html) → document（querySelectorAll/childNodes）
 //   ch: { span(styleObj, inner), link(href, styleObj, inner), pWrap(align, inner) }
-//       可选 text(styleObj, textHtml, href, styled)：给了就每段字自己出（见 renderInlineNode 上的说明）
+//       可选 text(styleObj, textHtml, href) + baseFontSize：给了就每段字自己出（见 renderInlineNode 上的说明）
 export function richTextToInline(html, parseDoc, ch) {
   if (!html || !String(html).trim()) return '';
   // parseDoc 返回「内容容器」：生产 = DOMParser 的 body（浏览器自动补 html/body）；测试 = linkedom
@@ -85,7 +132,7 @@ export function richTextToInline(html, parseDoc, ch) {
   Array.from(root.childNodes).forEach((node) => {
     if (node.nodeType === 3) { // 顶层文本（非空白才成段）
       const t = node.textContent;
-      if (t && t.trim()) inlineBuf.push(ch.text ? ch.text({}, esc(t), '', false) : esc(t));
+      if (t && t.trim()) inlineBuf.push(ch.text ? ch.text({}, esc(t), '') : esc(t));
       return;
     }
     if (node.nodeType !== 1) return;
@@ -100,8 +147,8 @@ export function richTextToInline(html, parseDoc, ch) {
       let inner = '';
       if (ch.text) {
         // p 自身样式直接合并到每段字上（内层同名属性照样覆盖）。
-        const styled = Object.keys(blockStyle).length > 0;
-        node.childNodes.forEach((c) => { inner += renderInlineNode(c, ch, blockStyle, '', styled); });
+        const pStyle = mergeTextStyle({}, blockStyle, ch.baseFontSize);
+        node.childNodes.forEach((c) => { inner += renderInlineNode(c, ch, pStyle); });
       } else {
         node.childNodes.forEach((c) => { inner += renderInlineNode(c, ch, {}); });
         // p 自身样式包裹整段（让纯文本也带上 color/font-size；内层 span 的同名属性自然覆盖）
@@ -118,10 +165,26 @@ export function richTextToInline(html, parseDoc, ch) {
         // 只遍历直接子 li，避免嵌套列表的后代 li 被扁平化/重复（codex review Block 4）。
         if (li.nodeType !== 1 || (li.tagName || '').toLowerCase() !== 'li') return;
         idx += 1;
+        const marker = ordered ? `${idx}. ` : '• ';
+        if (ch.text) {
+          // 列表、列表项上设的字号加粗也合并到序号和每段字上。
+          const own = Object.assign(collectStyle(node), collectStyle(li));
+          delete own['text-align'];
+          const liStyle = mergeTextStyle({}, own, ch.baseFontSize);
+          let inner = '';
+          li.childNodes.forEach((c) => { inner += renderInlineNode(c, ch, liStyle); });
+          out.push(ch.pWrap('left', ch.text(liStyle, marker, '') + inner));
+          return;
+        }
         let inner = '';
         li.childNodes.forEach((c) => { inner += renderInlineNode(c, ch, {}); });
-        const marker = ordered ? `${idx}. ` : '• ';
-        out.push(ch.pWrap('left', (ch.text ? ch.text({}, marker, '', false) : marker) + inner)); // ol 递增序号、ul 圆点
+        if (ch.ownStyle) {
+          // 存成段落时列表、列表项上设的样式包在外面，各写各的一层，排版时照样一层层算。
+          const wrap = (el, html) => { const st = collectStyle(el); delete st['text-align']; return Object.keys(st).length ? ch.span(st, html) : html; };
+          out.push(ch.pWrap('left', wrap(node, wrap(li, marker + inner))));
+          return;
+        }
+        out.push(ch.pWrap('left', marker + inner)); // ol 递增序号、ul 圆点
       });
       return;
     }
@@ -142,6 +205,7 @@ function styleObjToStr(s) {
 
 // NEUTRAL_CH 输出中性白名单 html（供 wangEditor 产出适配，下面 normalizeRichHtml 用）。
 const NEUTRAL_CH = {
+  ownStyle: true,
   span: (s, inner) => { const st = styleObjToStr(s); return st ? `<span style="${st};">${inner}</span>` : inner; },
   link: (href, s, inner) => { const st = styleObjToStr(s); return `<a href="${esc(href)}"${st ? ` style="${st};"` : ''}>${inner}</a>`; },
   pWrap: (align, inner) => `<p style="text-align: ${align};">${inner}</p>`,

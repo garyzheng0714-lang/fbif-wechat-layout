@@ -81,3 +81,23 @@ test('stripExternalAnchors：只动 <a>，不碰其他标签', () => {
   assert.match(out, /A/);
   assert.match(out, /<img src="https:\/\/mmbiz\.qpic\.cn\/i\.jpg">/);
 });
+
+test('stripExternalAnchors：去掉外站链接时字的样式不变——带样式的链接原样搬到文字层，正文链接加粗照旧加粗', () => {
+  const cell = '<td style="color: #ffffff;"><span leaf=""><a href="https://example.com/h" style="font-size: 15px; color: #ffffff; font-weight: bold;">表头链接</a></span></td>';
+  assert.equal(stripExternalAnchors(cell), '<td style="color: #ffffff;"><span leaf=""><span textstyle="" style="font-size: 15px; color: #ffffff; font-weight: bold;">表头链接</span></span></td>');
+  assert.equal(stripExternalAnchors('<span leaf=""><a class="wx-a" href="https://example.com/">正文链接</a></span>'), '<span leaf=""><span textstyle="" class="wx-t">正文链接</span></span>');
+  assert.equal(stripExternalAnchors('<span leaf=""><a class="wx-a wx-bold" href="https://example.com/">粗链接</a></span>'), '<span leaf=""><span textstyle="" class="wx-t wx-bold">粗链接</span></span>');
+  const mp = '<span leaf=""><a class="wx-a wx-bold" href="https://mp.weixin.qq.com/s/x">公众号链接</a></span>';
+  assert.equal(stripExternalAnchors(mp), mp, '公众号文章链接保留');
+});
+
+test('服务端解析网页片段和浏览器一样：只写了 body 的也放进 body，&amp;、&nbsp; 不把一段字拆开', async () => {
+  const { BrowserLikeDOMParser } = await import('../render-service/dom-parser.mjs');
+  const p = new BrowserLikeDOMParser();
+  const doc = p.parseFromString('<a href="https://x.com/">A&amp;B</a>甲&nbsp;乙', 'text/html');
+  assert.equal(doc.body.firstChild.childNodes.length, 1, '链接里是一段字');
+  assert.equal(doc.body.lastChild.textContent, '甲\u00a0乙');
+  assert.equal(p.parseFromString('<body><p>只有 body</p></body>', 'text/html').body.innerHTML, '<p>只有 body</p>');
+  assert.equal(p.parseFromString('<!doctype html><html><body><p>整篇</p></body></html>', 'text/html').body.innerHTML, '<p>整篇</p>');
+  assert.equal(p.parseFromString('<p>片段</p>', 'text/html').doctype, null, '片段不补 doctype（页脚安全检查会拒）');
+});

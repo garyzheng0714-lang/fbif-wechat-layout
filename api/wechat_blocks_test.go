@@ -1715,6 +1715,38 @@ func TestLinkRun(t *testing.T) {
 	}
 }
 
+// 公众号编辑器把加粗写在链接自己的 style 上（leaf 里带样式的 <a>），正文和表格里都得读成加粗的链接。
+func TestLinkRunBoldFromOwnStyle(t *testing.T) {
+	html := jsContentWrap(`<p>看 <span leaf=""><a href="https://example.com/a" style="color: #576b95; font-weight: bold;">粗链接</a></span>` +
+		`<span leaf=""><a href="https://example.com/b" style="color: #576b95;">细链接</a></span></p>` +
+		`<table><tr><td>表头</td><td>说明</td></tr><tr><td><a href="https://example.com/c" style="font-weight: 700;">格里粗链接</a></td><td>值</td></tr></table>`)
+	_, blocks, _ := extractArticleBlocks(html)
+	bold := map[string]bool{}
+	var walk func(runs []Run)
+	walk = func(runs []Run) {
+		for _, r := range runs {
+			if r.Type == "link" {
+				bold[r.Text] = r.Bold
+			}
+		}
+	}
+	for _, b := range blocks {
+		walk(b.Runs)
+		for _, row := range b.Rows {
+			for _, cell := range row {
+				walk(cell.Runs)
+			}
+		}
+	}
+	want := map[string]bool{"粗链接": true, "细链接": false, "格里粗链接": true}
+	for text, w := range want {
+		got, ok := bold[text]
+		if !ok || got != w {
+			t.Errorf("link %q bold=%v (found=%v), want %v; all=%v", text, got, ok, w, bold)
+		}
+	}
+}
+
 // ---- Image handling ----
 
 func TestImagePreservesDataW(t *testing.T) {
