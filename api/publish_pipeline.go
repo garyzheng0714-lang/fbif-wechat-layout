@@ -600,12 +600,7 @@ func ossUploadPayload(ctx context.Context, payload map[string]any) (map[string]s
 	if err != nil {
 		return nil, fmt.Errorf("序列化转存请求失败: %w", err)
 	}
-	origin := strings.TrimRight(strings.TrimSpace(os.Getenv("WECHAT_UPLOAD_ORIGIN")), "/")
-	referer := ""
-	if origin != "" {
-		referer = origin + "/"
-	}
-	req, err := newUploadProxyRequest(ctx, endpoint, "/api/oss-upload", "application/json", origin, referer, body)
+	req, err := newUploadProxyRequest(ctx, endpoint, "/api/oss-upload", "application/json", body)
 	if err != nil {
 		return nil, err
 	}

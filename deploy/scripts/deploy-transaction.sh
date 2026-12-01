@@ -138,7 +138,8 @@ publish_readiness() {
 # 文件、不攒图。原先只发非法 URL、不碰 OSS，2026-12-01 服务搬到上海后上传服务连不上杭州内网地址，
 # 部署照样通过、文章搬图卡了一上午（12 篇）。公网这条路要登录
 # （2026-11-09 安全审计），所以带中台下发的 RENDER_TOKEN 从本机调；令牌同 readiness 一样经标准输入
-# 交给 curl，不进命令行、不打印。
+# 交给 curl，不进命令行、不打印。带上同事打开页面的地址（work.fbif.com）：探针原先不带，Go 拿本站地址
+# 去调、过了，同事的浏览器带新地址、被上传服务全拒，网站排版复制传图失败（2026-11-30 搬家后）。
 upload_probe() {
   local token
   require_hub_env fbif-api "$HUB_LAYOUT_ENV"
@@ -146,6 +147,7 @@ upload_probe() {
   [[ -n "$token" ]] || die "中台文件 $HUB_LAYOUT_ENV 里没有 RENDER_TOKEN"
   printf 'Authorization: Bearer %s\n' "$token" |
     curl --silent --show-error --fail --max-time 30 --header @- \
+      --header 'Origin: https://work.fbif.com' --header 'Referer: https://work.fbif.com/layout/ft/ft-default' \
       --header 'Content-Type: application/json' --data '{"base64_images":{"deploy-probe.png":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="}}' "$API_UPLOAD_URL"
 }
 

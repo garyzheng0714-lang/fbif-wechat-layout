@@ -567,6 +567,8 @@ test('upload-probe calls the local upload chain with the hub RENDER_TOKEN and ne
     const probe = argv.find(arg => arg.startsWith('{"base64_images"'));
     assert.ok(probe, '探针要真传一张图，才验得到上传服务连得上 OSS');
     assert.match(JSON.parse(probe).base64_images['deploy-probe.png'], /^data:image\/png;base64,/);
+    assert.ok(argv.includes('Origin: https://work.fbif.com'),
+      '探针要带同事打开页面的地址：不带时 Go 用本站地址、过了，同事的浏览器全被上传服务拒（2026-11-30 搬家后网站排版传图全失败）');
     const headers = await readFile(join(directory, 'curl-stdin.log'), 'utf8');
     assert.equal(headers, `Authorization: Bearer ${token}\n`);
 

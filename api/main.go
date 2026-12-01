@@ -418,8 +418,7 @@ func handleImageUpload(w http.ResponseWriter, r *http.Request) {
 	// Proxy to upload endpoint if configured
 	legacyURL := os.Getenv("WECHAT_UPLOAD_ENDPOINT")
 	if legacyURL != "" {
-		origin, referer := uploadProxySourceHeaders(r)
-		proxyReq, err := newUploadProxyRequest(r.Context(), legacyURL, r.URL.Path, r.Header.Get("Content-Type"), origin, referer, body)
+		proxyReq, err := newUploadProxyRequest(r.Context(), legacyURL, r.URL.Path, r.Header.Get("Content-Type"), body)
 		if err != nil {
 			writeError(w, 500, "proxy error: "+err.Error())
 			return
@@ -499,64 +498,20 @@ func uploadProxyEndpointPath(current, endpoint string) string {
 }
 
 // newUploadProxyRequest 上游图片上传代理的请求构造内核：/api/oss-upload（及 wechat 别名）
-// handler 与发布流水线 mirroring 阶段共用这一份（ADR 四层模型 L1：能力代码只此一份），
-// 不许出现第二套上游请求实现。origin/referer 传空则不设该头（与历史条件语义一致）。
-func newUploadProxyRequest(ctx context.Context, endpoint, requestPath, contentType, origin, referer string, body []byte) (*http.Request, error) {
+// handler 与发布流水线共用这一份（ADR 四层模型 L1：能力代码只此一份），不许出现第二套上游请求实现。
+// 上传服务只在本机、只有本程序调，登录由本程序把过；它按来源地址放行，所以一律报本站地址
+// （publishPreviewBaseURL），不转浏览器的地址：2026-11-30 人用的界面搬到 work.fbif.com/layout 后
+// 转过去的是新地址，上传服务全回 403，网站排版复制时图片全部上传失败。
+func newUploadProxyRequest(ctx context.Context, endpoint, requestPath, contentType string, body []byte) (*http.Request, error) {
 	proxyReq, err := http.NewRequestWithContext(ctx, "POST", uploadProxyURL(endpoint, requestPath), bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
+	origin := publishPreviewBaseURL()
 	proxyReq.Header.Set("Content-Type", contentType)
-	if origin != "" {
-		proxyReq.Header.Set("Origin", origin)
-	}
-	if referer != "" {
-		proxyReq.Header.Set("Referer", referer)
-	}
+	proxyReq.Header.Set("Origin", origin)
+	proxyReq.Header.Set("Referer", origin+"/")
 	return proxyReq, nil
-}
-
-// uploadProxySourceHeaders 从原始浏览器请求推导转发用的 Origin/Referer 值。
-func uploadProxySourceHeaders(original *http.Request) (origin, referer string) {
-	origin = strings.TrimSpace(original.Header.Get("Origin"))
-	if origin == "" {
-		origin = uploadProxyOrigin(original)
-	}
-	referer = strings.TrimSpace(original.Header.Get("Referer"))
-	if referer == "" && origin != "" {
-		referer = strings.TrimRight(origin, "/") + "/"
-	}
-	return origin, referer
-}
-
-func uploadProxyOrigin(r *http.Request) string {
-	if configured := strings.TrimSpace(os.Getenv("WECHAT_UPLOAD_ORIGIN")); configured != "" {
-		return strings.TrimRight(configured, "/")
-	}
-
-	host := strings.TrimSpace(r.Header.Get("X-Forwarded-Host"))
-	if host == "" {
-		host = strings.TrimSpace(r.Host)
-	}
-	if host == "" {
-		return ""
-	}
-	if comma := strings.IndexByte(host, ','); comma >= 0 {
-		host = strings.TrimSpace(host[:comma])
-	}
-
-	proto := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto"))
-	if comma := strings.IndexByte(proto, ','); comma >= 0 {
-		proto = strings.TrimSpace(proto[:comma])
-	}
-	if proto != "http" && proto != "https" {
-		if r.TLS != nil {
-			proto = "https"
-		} else {
-			proto = "http"
-		}
-	}
-	return proto + "://" + host
 }
 
 // ---- Article Fetch (direct; non-WeChat fallback via Jina Reader) ----
