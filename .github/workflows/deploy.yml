@@ -246,8 +246,8 @@ jobs:
           echo "$version_json" | jq -e --arg sha "$GITHUB_SHA" '.commit == $sha and .build == $sha' >/dev/null
 
           # 图片转存要登录（2026-11-09 安全审计）：人用的界面不登录、只带同源头必须 401，证明入口挡住、
-          # Origin/Referer 冒充不了登录。「Go → 本机上传服务」整条链路由事务脚本在服务器本机带
-          # RENDER_TOKEN 调一次：非法 URL 上游记单图失败、返回空 results，不写 OSS；缺配置或上游不可达都阻止部署。
+          # Origin/Referer 冒充不了登录。「Go → 本机上传服务 → OSS」整条链路由事务脚本在服务器本机带
+          # RENDER_TOKEN 真传一张 1×1 的图，回不来图床地址就阻止部署（2026-12-01 上传服务连不上 OSS，旧探针照样过）。
           upload_status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
             --header 'Content-Type: application/json' \
             --header "Origin: ${SITE_URL%/*}" \
@@ -256,7 +256,7 @@ jobs:
             "${SITE_URL}/api/oss-upload")
           [ "$upload_status" = "401" ]
           image_upload_json=$(remote_transaction upload-probe)
-          echo "$image_upload_json" | jq -e '.results | type == "object"' >/dev/null
+          echo "$image_upload_json" | jq -e '.results["deploy-probe.png"] // "" | startswith("https://")' >/dev/null
 
           rules_status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
             "${SITE_URL}/api/rules/admin/presets")

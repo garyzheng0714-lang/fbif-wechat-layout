@@ -200,7 +200,9 @@ test('workflow preflights before staging, never rsyncs directly into live, and k
   assert.match(workflow, /WECHAT_UPLOAD_ENDPOINT=http:\/\/127\.0\.0\.1:9000\/api\/wechat-upload/);
   assert.match(workflow, /\.image_upload\.configured == true/);
   assert.match(workflow, /'\{"urls":\["not-a-url"\]\}'/,
-    '上传服务整链路探针不得写入 OSS');
+    '公网不登录的那次只发非法 URL');
+  assert.match(workflow, /jq -e '\.results\["deploy-probe\.png"\] \/\/ "" \| startswith\("https:\/\/"\)'/,
+    '整链路探针要回图床地址：只看 results 是对象，上传服务连不上 OSS 也会过（2026-12-01 搬图卡一上午）');
   assert.match(workflow, /\[ "\$upload_status" = "401" \]/,
     '图片转存公网不登录、只带同源头必须 401（2026-11-09 安全审计）');
   assert.doesNotMatch(workflow, /caddy/i, '部署不得再碰 Caddy');
@@ -550,7 +552,7 @@ test('readiness action prints only the response JSON and never exposes the hub t
 test('upload-probe calls the local upload chain with the hub RENDER_TOKEN and never exposes it', async () => {
   const { directory, layoutEnv, uploadURL, run } = await hubHarness();
   const token = 'render-token-must-stay-secret';
-  const reply = '{"results":{}}';
+  const reply = '{"results":{"deploy-probe.png":"https://bucket.example/wechat-layout/b357a19c8762.png"}}';
   try {
     assert.equal(uploadURL, 'http://127.0.0.1:9001/api/oss-upload', '整链路探针只在服务器本机调');
     await writeFile(layoutEnv, `PUBLISH_ADMIN_SERVICE_TOKEN=admin\nRENDER_TOKEN=${token}\n`, 'utf8');
@@ -562,7 +564,9 @@ test('upload-probe calls the local upload chain with the hub RENDER_TOKEN and ne
     assert.ok(!argv.some(arg => arg.includes(token)), '令牌不得出现在 curl 命令行');
     assert.ok(argv.includes(uploadURL));
     assert.ok(argv.includes('--fail'));
-    assert.ok(argv.includes('{"urls":["not-a-url"]}'), '探针只发非法 URL，不写 OSS');
+    const probe = argv.find(arg => arg.startsWith('{"base64_images"'));
+    assert.ok(probe, '探针要真传一张图，才验得到上传服务连得上 OSS');
+    assert.match(JSON.parse(probe).base64_images['deploy-probe.png'], /^data:image\/png;base64,/);
     const headers = await readFile(join(directory, 'curl-stdin.log'), 'utf8');
     assert.equal(headers, `Authorization: Bearer ${token}\n`);
 

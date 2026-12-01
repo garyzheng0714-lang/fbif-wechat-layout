@@ -133,8 +133,10 @@ publish_readiness() {
     curl --silent --show-error --fail --max-time 15 --header @- "$API_READINESS_URL"
 }
 
-# upload_probe 在服务器本机经 Go 的 /api/oss-upload 调一次上传服务，把响应 JSON 原样写到标准输出：
-# 非法 URL 上游记单图失败、不写 OSS，用它验收「Go → 本机上传服务」整条链路。公网这条路要登录
+# upload_probe 在服务器本机经 Go 的 /api/oss-upload 真传一张 1×1 的图，把响应 JSON 原样写到标准输出，
+# 部署工作流要它回图床地址：验收「Go → 本机上传服务 → OSS」整条链路。上传服务按内容起名，每次覆盖同一个
+# 文件、不攒图。原先只发非法 URL、不碰 OSS，2026-12-01 服务搬到上海后上传服务连不上杭州内网地址，
+# 部署照样通过、文章搬图卡了一上午（12 篇）。公网这条路要登录
 # （2026-11-09 安全审计），所以带中台下发的 RENDER_TOKEN 从本机调；令牌同 readiness 一样经标准输入
 # 交给 curl，不进命令行、不打印。
 upload_probe() {
@@ -144,7 +146,7 @@ upload_probe() {
   [[ -n "$token" ]] || die "中台文件 $HUB_LAYOUT_ENV 里没有 RENDER_TOKEN"
   printf 'Authorization: Bearer %s\n' "$token" |
     curl --silent --show-error --fail --max-time 30 --header @- \
-      --header 'Content-Type: application/json' --data '{"urls":["not-a-url"]}' "$API_UPLOAD_URL"
+      --header 'Content-Type: application/json' --data '{"base64_images":{"deploy-probe.png":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="}}' "$API_UPLOAD_URL"
 }
 
 # require_workbench_layout 确认人用的界面那段 nginx 已经装好：work.fbif.com 的站点里有 location /layout/，
