@@ -167,8 +167,8 @@ require_workbench_layout() {
     die "$WORKBENCH_SITE 里没有把 location /layout/ 走登录入口、转给 http://127.0.0.1:9001/（带 X-Forwarded-Prefix /layout）的那段，人用的界面会打不开。先在 FBIF-工作台 跑 deploy/site.sh，再部署"
   fi
   if [[ ! -f "$WORKBENCH_LOGIN_GATE" ]] ||
-    ! grep -Eq '^[[:space:]]*proxy_set_header Host \$host;' "$WORKBENCH_LOGIN_GATE" ||
-    ! grep -Eq '^[[:space:]]*proxy_set_header X-Forwarded-Proto \$scheme;' "$WORKBENCH_LOGIN_GATE"; then
+    ! grep -Eq '^[[:space:]]*proxy_set_header Host [$]host;' "$WORKBENCH_LOGIN_GATE" ||
+    ! grep -Eq '^[[:space:]]*proxy_set_header X-Forwarded-Proto [$]scheme;' "$WORKBENCH_LOGIN_GATE"; then
     die "$WORKBENCH_LOGIN_GATE 没把 Host 和 X-Forwarded-Proto 转给排版工具，同事在工作台里传图会被当跨站拒掉。先在 FBIF-登录中心 装好登录入口片段，再部署"
   fi
 }
