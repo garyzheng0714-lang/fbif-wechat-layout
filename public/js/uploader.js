@@ -84,7 +84,8 @@ export async function uploadAssetFile(file) {
   return url;
 }
 
-export async function materializeLazyImages(articleCopy, footerCopy, { onProgress, onLog } = {}) {
+// only 给了就只读这几张（重试时是上次失败的）。
+export async function materializeLazyImages(articleCopy, footerCopy, { onProgress, onLog, only = null } = {}) {
   const allHtml = articleCopy + '\n' + footerCopy;
   let m;
 
@@ -97,7 +98,7 @@ export async function materializeLazyImages(articleCopy, footerCopy, { onProgres
   const lazyRe = /src=(["'])([^"']+)\1/g;
   const lazyUrls = new Set();
   while ((m = lazyRe.exec(allHtml)) !== null) {
-    if (isMaterializableImageRef(m[2])) lazyUrls.add(m[2]);
+    if (isMaterializableImageRef(m[2]) && (!only || only.has(m[2]))) lazyUrls.add(m[2]);
   }
   const pending = [...lazyUrls];
   onProgress && onProgress(0, pending.length);
@@ -143,8 +144,29 @@ export async function materializeLazyImages(articleCopy, footerCopy, { onProgres
 //
 // Returns { articleCopy, footerCopy, total, failed, failedSrcs }.
 // failedSrcs contains original src strings of images that failed even after retry.
-export async function uploadNonCdnImages(articleCopy, footerCopy, { onProgress, onLog, onMaterialized, transferMmbiz = false } = {}) {
-  const materialized = await materializeLazyImages(articleCopy, footerCopy, { onLog });
+export async function uploadNonCdnImages(articleCopy, footerCopy, options = {}) {
+  return uploadImages(articleCopy, footerCopy, { ...options, only: null });
+}
+
+// 「重试上传」只重试上次失败的那几张，和首次上传同一条路：微信图床图走 urls 模式、本站图先读成 base64、
+// base64 逐张传。失败的微信图只会出现在网站渠道，所以这里照网站渠道转存。
+export async function retryFailedImages(articleCopy, footerCopy, failedSrcs, { onProgress, onLog } = {}) {
+  return uploadImages(articleCopy, footerCopy, {
+    onProgress,
+    onLog,
+    only: new Set(failedSrcs || []),
+    transferMmbiz: true,
+  });
+}
+
+// 上传内核：only 为 null 时处理整篇的图，给了 Set 就只处理这些（本站图读成 base64 后的新地址一并算进去）。
+async function uploadImages(articleCopy, footerCopy, { onProgress, onLog, onMaterialized, transferMmbiz = false, only = null } = {}) {
+  const materialized = await materializeLazyImages(articleCopy, footerCopy, { onLog, only });
+  const wantedSet = only ? new Set(only) : null;
+  if (wantedSet && materialized.replacements) {
+    for (const dataUrl of materialized.replacements.values()) wantedSet.add(dataUrl);
+  }
+  const wanted = src => !wantedSet || wantedSet.has(src);
   articleCopy = materialized.articleCopy;
   footerCopy = materialized.footerCopy;
   const lazyFailedSrcs = materialized.failedSrcs || [];
@@ -160,7 +182,7 @@ export async function uploadNonCdnImages(articleCopy, footerCopy, { onProgress, 
     const mmRe = /src="(https?:\/\/[^"]+)"/g;
     const combined = articleCopy + '\n' + footerCopy;
     while ((mm = mmRe.exec(combined)) !== null) {
-      if (isMmbizUrl(mm[1])) mmbizUrls.add(mm[1]);
+      if (isMmbizUrl(mm[1]) && wanted(mm[1])) mmbizUrls.add(mm[1]);
     }
     if (mmbizUrls.size > 0) {
       const urlList = [...mmbizUrls];
@@ -218,7 +240,7 @@ export async function uploadNonCdnImages(articleCopy, footerCopy, { onProgress, 
   // converted above) — upload to OSS
   const b64Re = /src="(data:image\/[^"]+)"/g;
   while ((m = b64Re.exec(refreshedHtml)) !== null) {
-    tasks.push({ type: 'base64', src: m[1], key: 'img_' + tasks.length });
+    if (wanted(m[1])) tasks.push({ type: 'base64', src: m[1], key: 'img_' + tasks.length });
   }
 
   // HTTP URLs — use directly, no upload needed
@@ -286,32 +308,4 @@ export async function uploadNonCdnImages(articleCopy, footerCopy, { onProgress, 
   }
 
   return { articleCopy, footerCopy, total: tasks.length, failed: failedSrcs.length, failedSrcs };
-}
-
-// Retry specific failed base64 images. Call with the failedSrcs from a previous upload.
-export async function retryFailedImages(articleCopy, footerCopy, failedSrcs, { onProgress, onLog }) {
-  const tasks = failedSrcs.map((src, i) => ({ type: 'base64', src, key: 'retry_' + i }));
-
-  let done = 0;
-  const stillFailed = [];
-
-  for (const task of tasks) {
-    let cdnUrl = null;
-    try { cdnUrl = await uploadOne(task); } catch {}
-    if (!cdnUrl) {
-      try { cdnUrl = await uploadOne(task); } catch {}
-    }
-    if (cdnUrl) {
-      articleCopy = articleCopy.split(task.src).join(cdnUrl);
-      footerCopy = footerCopy.split(task.src).join(cdnUrl);
-      onLog && onLog('info', '重试上传成功', { cdn: cdnUrl.substring(0, 60) + '...' });
-    } else {
-      stillFailed.push(task.src);
-      onLog && onLog('error', '重试仍然失败', { src: task.src.substring(0, 80) });
-    }
-    done++;
-    onProgress && onProgress(done, tasks.length);
-  }
-
-  return { articleCopy, footerCopy, failed: stillFailed.length, failedSrcs: stillFailed };
 }

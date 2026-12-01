@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isMmbizUrl, materializeLazyImages, uploadAssetFile, uploadNonCdnImages } from '../public/js/uploader.js';
+import { isMmbizUrl, materializeLazyImages, retryFailedImages, uploadAssetFile, uploadNonCdnImages } from '../public/js/uploader.js';
 
 // ---- isMmbizUrl ----
 
@@ -335,4 +335,47 @@ test('uploadNonCdnImages: website channel 后端转存失败的图保留原 mmbi
   assert.equal(result.failed, 1, '1 张失败');
   assert.match(result.articleCopy, /mmbiz\.qpic\.cn\/bad\.png/, '失败的图保留原 mmbiz 链接');
   assert.doesNotMatch(result.articleCopy, /mmbiz\.qpic\.cn\/good\.png/, '成功的图被替换');
+});
+
+// 「重试上传」和复制前的首次上传走同一条路，按图的来处分开传（2026-12-01）：原先重试把失败的图一律当 base64
+// 交上传服务，网站渠道没转存成的微信图床图、没读出来的本站图重试永远不成，Kiki 那篇 4 张图点重试也没用。
+test('retryFailedImages: 微信图床图走 urls 模式、本站图先读再传、base64 照常传，只重试失败的那几张', async (t) => {
+  const originalFetch = globalThis.fetch;
+  const bodies = [];
+  globalThis.fetch = async (url, opts = {}) => {
+    if (String(url) === '/api/oss-upload') {
+      const body = JSON.parse(opts.body || '{}');
+      bodies.push(body);
+      const results = {};
+      for (const u of body.urls || []) results[u] = 'https://oss.example/wx-' + u.match(/qpic\.cn\/(\w+)/)[1] + '.png';
+      for (const k of Object.keys(body.base64_images || {})) {
+        const data = body.base64_images[k];
+        if (!data.startsWith('data:image/')) return new Response(JSON.stringify({ results: { [k]: null } }), { status: 200 });
+        results[k] = 'https://oss.example/b64-' + data.slice(-4) + '.png';
+      }
+      return new Response(JSON.stringify({ results }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response(new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' }));
+  };
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  const failedData = 'data:image/png;base64,ZmFpbA==';
+  const article = [
+    '<p><img src="https://mmbiz.qpic.cn/bad"></p>',
+    '<p><img src="https://mmbiz.qpic.cn/keep"></p>',
+    '<p><img src="/api/doc-cache/h/a.png"></p>',
+    `<p><img src="${failedData}"></p>`,
+  ].join('');
+  const result = await retryFailedImages(article, '', ['https://mmbiz.qpic.cn/bad', '/api/doc-cache/h/a.png', failedData], {});
+
+  assert.equal(result.failed, 0, JSON.stringify(result.failedSrcs));
+  assert.deepEqual(result.failedSrcs, []);
+  const sentUrls = bodies.flatMap(b => b.urls || []);
+  assert.deepEqual(sentUrls, ['https://mmbiz.qpic.cn/bad'], '只重试失败的微信图，没失败的不碰');
+  assert.ok(!bodies.some(b => Object.values(b.base64_images || {}).some(v => !v.startsWith('data:image/'))),
+    '不得把网址当 base64 交上传服务');
+  assert.match(result.articleCopy, /https:\/\/oss\.example\/wx-bad\.png/);
+  assert.match(result.articleCopy, /mmbiz\.qpic\.cn\/keep/, '没失败的微信图原样留着');
+  assert.doesNotMatch(result.articleCopy, /\/api\/doc-cache\//);
+  assert.doesNotMatch(result.articleCopy, /data:image/);
 });
