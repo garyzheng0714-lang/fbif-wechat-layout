@@ -56,7 +56,21 @@ type flashSourceReport struct {
 	PublishedAt string `json:"published_at"`
 }
 
+// flashFact comes only from the authenticated feed's native article evidence.
+type flashFact struct {
+	Origin      string `json:"origin"`
+	LinkSource  string `json:"link_source"`
+	URL         string `json:"source_url"`
+	Title       string `json:"source_title"`
+	Date        string `json:"date"`
+	Stage       string `json:"stage_label"`
+	Quote       string `json:"quote"`
+	Attribution string `json:"attribution"`
+	ImpactQuote string `json:"impact_quote"`
+}
+
 type flashSourceEvent struct {
+	Fact        *flashFact          `json:"fact,omitempty"`
 	ID          string              `json:"id"`
 	Title       string              `json:"title"`
 	Tier        string              `json:"tier,omitempty"`

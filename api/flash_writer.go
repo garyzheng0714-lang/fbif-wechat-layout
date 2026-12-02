@@ -41,6 +41,7 @@ func mimoFlashAI(ctx context.Context, system, user string) (string, error) {
 }
 
 type flashWriteInput struct {
+	Fact          *flashFact              `json:"verified_disclosure,omitempty"`
 	Article       flashSourceArticle      `json:"article"`
 	Translation   *flashSourceTranslation `json:"translation,omitempty"`
 	Earliest      *flashWriteEarliest     `json:"earliest,omitempty"`
@@ -90,6 +91,7 @@ func (w flashWriter) input(src flashSourceDoc, earliest *flashSourceDoc, siteRec
 	}
 	if src.Event != nil {
 		in.OtherReports = src.Event.Reports
+		in.Fact = src.Event.Fact
 	}
 	if earliest != nil {
 		in.Earliest = &flashWriteEarliest{Article: earliest.Article, Translation: earliest.Translation}
@@ -164,9 +166,14 @@ func (w flashWriter) verify(ctx context.Context, spec flashSpec, draft flashDraf
 	if earliest != nil {
 		sources = append(sources, flashWriteEarliest{Article: earliest.Article, Translation: earliest.Translation})
 	}
+	var fact *flashFact
+	if src.Event != nil {
+		fact = src.Event.Fact
+	}
 	payload, _ := json.MarshalIndent(map[string]any{
-		"flash":   map[string]any{"title": draft.Title, "body": draft.Body, "source": draft.Source},
-		"sources": sources,
+		"verified_disclosure": fact,
+		"flash":               map[string]any{"title": draft.Title, "body": draft.Body, "source": draft.Source},
+		"sources":             sources,
 	}, "", " ")
 	raw, err := w.ai(ctx, strings.TrimSpace(flashVerifyTask), string(payload))
 	if err != nil {
@@ -325,17 +332,12 @@ func flashDraftFromOutput(out flashWriteOutput, src flashSourceDoc, earliest *fl
 		(out.Source.URL != src.Article.URL && strings.TrimSpace(out.Source.Name) == strings.TrimSpace(earliest.Article.SourceName))) {
 		pick = earliest.Article
 	}
-	return flashDraft{
-		Title: out.Title,
-		Body:  out.Body,
-		Source: flashDraftSource{
-			Name:        pick.SourceName,
-			Title:       pick.Title,
-			URL:         flashShareableURL(pick.URL),
-			PublishedAt: formatFlashSourceTime(pick.PublishedAt),
-		},
-		Hints: out.Hints,
+	source := flashDraftSource{Name: pick.SourceName, Title: pick.Title, URL: flashShareableURL(pick.URL), PublishedAt: formatFlashSourceTime(pick.PublishedAt)}
+	if src.Event != nil && src.Event.Fact != nil {
+		f := src.Event.Fact
+		source = flashDraftSource{Name: f.LinkSource, Title: f.Title, URL: flashShareableURL(f.URL), PublishedAt: f.Date}
 	}
+	return flashDraft{Title: out.Title, Body: out.Body, Source: source, Hints: out.Hints}
 }
 
 // formatFlashSourceTime 2026-11-28T10:03:00+08:00 → 2026-11-28 10:03（北京时间）；认不出原样留着。
