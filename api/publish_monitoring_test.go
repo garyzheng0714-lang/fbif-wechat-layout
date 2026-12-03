@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -646,5 +647,72 @@ func TestPublishMonitorAlertCardFitsFeishuMessageLimit(t *testing.T) {
 	short, _ := publishMonitorAlertCard(publishMonitorAlertRequest{Source: "watchdog", Status: "recovery", Summary: "恢复", Details: []string{"a", "b"}})
 	if raw, _ := json.Marshal(short); strings.Contains(string(raw), "没放下") {
 		t.Fatalf("正常长度的告警不该少放明细：%s", raw)
+	}
+}
+
+// 从监控转发入口一路发到飞书桩：桩按飞书的 30 KB 上限拒收，收到的必须是发给监控私聊的 2.0 卡片。
+func TestPublishMonitorAlertRelaySendsOversizedAlertAsAcceptedCard(t *testing.T) {
+	t.Setenv(publishSyncServiceTokenEnv, "monitor-secret")
+	var got struct {
+		ReceiveID string `json:"receive_id"`
+		MsgType   string `json:"msg_type"`
+		Content   string `json:"content"`
+	}
+	var gotQuery string
+	var gotBytes int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/open-apis/auth/v3/tenant_access_token/internal":
+			fmt.Fprint(w, `{"code":0,"msg":"ok","tenant_access_token":"tok","expire":7200}`)
+		case "/open-apis/im/v1/messages":
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gotBytes, gotQuery = len(body), r.URL.RawQuery
+			if gotBytes > 30<<10 {
+				fmt.Fprint(w, `{"code":230025,"msg":"message content too long"}`)
+				return
+			}
+			if err := json.Unmarshal(body, &got); err != nil {
+				t.Fatal(err)
+			}
+			fmt.Fprint(w, `{"code":0,"msg":"ok","data":{"message_id":"om_fixture"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	notifier := &feishuNotifier{baseURL: srv.URL, appID: "cli", appSecret: "secret", receiveID: "monitor-user",
+		receiveType: feishuReceiveIDTypeUser, httpClient: &http.Client{Timeout: 5 * time.Second}}
+	pipeline := &publishPipeline{store: newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json")), monitorNotify: notifier.sendCard}
+	mux := http.NewServeMux()
+	registerPublishRoutes(mux, pipeline)
+	details := make([]string, 20)
+	for i := range details {
+		details[i] = strings.Repeat(`<"&>`, 75) // 两次序列化后最占地方的几种字符
+	}
+	// 监控端发来的原文不转义尖括号，十几 KB 以内（入口上限 16 KB）；到飞书那一侧要转义两次才会撑大。
+	var payload strings.Builder
+	enc := json.NewEncoder(&payload)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(publishMonitorAlertRequest{Source: "wechat-official", Status: "critical", Summary: "接口连续失败", Details: details}); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/publish/monitor-alert", strings.NewReader(payload.String()))
+	req.Header.Set(publishSyncServiceHeader, "monitor-secret")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("超长告警要能送达，实际 %d %s（飞书收到 %d 字节）", rec.Code, rec.Body.String(), gotBytes)
+	}
+	var card map[string]any
+	if err := json.Unmarshal([]byte(got.Content), &card); err != nil {
+		t.Fatal(err)
+	}
+	if got.MsgType != "interactive" || got.ReceiveID != "monitor-user" || gotQuery != "receive_id_type=user_id" ||
+		card["schema"] != "2.0" || !strings.Contains(got.Content, "公众号监控异常") || !strings.Contains(got.Content, "接口连续失败") {
+		t.Fatalf("要以卡片发给监控私聊：%s %s %s %.200s", got.MsgType, got.ReceiveID, gotQuery, got.Content)
 	}
 }
