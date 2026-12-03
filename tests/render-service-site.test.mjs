@@ -449,6 +449,71 @@ test('客户投稿：带表格的稿排出网站表格，表头、加粗、段�
   assert.ok(html.indexOf('</table>') < html.indexOf('表后一段'), '表格在表后那段前面');
 });
 
+// 2026-12-03 投稿复刻 foodtalks.cn 真文章：列表、四级标题、视频、合并格子都要排出来（红线 55）。
+test('客户投稿：列表排成真列表、四级标题、视频带封面接说明、合并格子照 HTML 写', async () => {
+  const req = JSON.parse(await readFile(new URL('../api/testdata/contrib-render-request.json', import.meta.url), 'utf8'));
+  const { html } = await renderArticle(req);
+  assert.match(html, /<ul><li>无序一项<\/li><li>无序二项，<strong>加粗<\/strong><\/li><\/ul>/, '连着的无序项并成一个 ul，项与项之间不插空行');
+  assert.match(html, /<ol><li>有序一项<\/li><li><a href="https:\/\/example\.com\/li\?a=1&amp;b=2" target="_blank" rel="noopener">有序二项链接<\/a><\/li><\/ol>/);
+  assert.match(html, /<\/ol>\n<p style="text-align: justify;"><br><\/p>\n<ul><li>ordered 为假等于不写<\/li><\/ul>/, '有序换无序是另一个列表');
+  assert.match(html, /<h4 style="text-align: justify;">\(1\)三级 &lt;小标题&gt;<\/h4>/);
+  assert.match(html, /<h3 style="text-align: justify;">1\. 细分<\/h3>/, '作者标的级别照用');
+  assert.match(html, /<video src="https:\/\/contrib\.invalid\/video\/vid_clip01" poster="https:\/\/contrib\.invalid\/img\/img_poster01"[^>]*controls[^>]*><\/video><\/p>\n<p style="text-align: center;"><span style="font-size: 12px; color: #888888;">视频说明<\/span><\/p>/);
+  assert.match(html, /<td colspan="2" align="center" bgcolor="#01396a"[^>]*><strong>合并表头<\/strong><\/td>/);
+  assert.match(html, /<td rowspan="2" align="center"[^>]*>伸两行<\/td><td[^>]*>b<\/td><td[^>]*>c<\/td><\/tr><tr><td[^>]*>e<\/td><td[^>]*>f<\/td><\/tr>/, '被盖住的格子不列');
+  assert.match(html, /<td colspan="3" rowspan="2" align="center"[^>]*>整行伸两行<\/td><\/tr><tr><\/tr><\/tbody>/, '整行被盖住的行是空行');
+});
+
+// 2026-12-03 投稿复刻 news/7398、7399：文末「本文为中国企业家杂志…原创《…》」被改写成 FBIF 原创、链接丢了，
+// 后面的商务合作、加群、二维码、「点击获取更多」整段被当公众号导流尾切掉。投稿照作者写的排，一段不少（红线 55）。
+test('客户投稿：作者写的文末声明和后面的商务合作、加群、二维码原样留着，不改写成 FBIF 原创', async () => {
+  const blocks = [
+    { k: 'txt', runs: [{ type: 'txt', text: '本文为中国企业家杂志原创，作者：梁宵，编辑：米娜，转载请联系出处。' }] },
+    { k: 'txt', runs: [{ type: 'txt', text: '正文第一段。' }] },
+    { k: 'txt', runs: [{ type: 'txt', text: '来源：中国企业家杂志' }] },
+    { k: 'txt', runs: [{ type: 'txt', text: '提示：', bold: true }] },
+    { k: 'txt', runs: [
+      { type: 'txt', text: '*本文为中国企业家杂志（ID：iceo-com-cn）原创' },
+      { type: 'link', text: '《对话波士顿咨询章一博》', href: 'https://mp.weixin.qq.com/s/-pIfP1OqAX9RJsZ8D_ZNTw' },
+      { type: 'txt', text: '，不代表FoodTalks立场，转载请联系出处。' },
+    ] },
+    { k: 'txt', runs: [
+      { type: 'txt', text: '*资讯投稿与商务合作，请查看“' },
+      { type: 'link', text: 'FoodTalks商务合作方案', href: 'https://www.foodtalks.cn/news/30752' },
+      { type: 'txt', text: '”，并联系Bobo。' },
+    ] },
+    { k: 'txt', runs: [{ type: 'txt', text: '加入微信群', bold: true }] },
+    { k: 'img', src: 'https://contrib.invalid/img/img_qr', dataW: '1000', dataH: '445' },
+    { k: 'txt', runs: [{ type: 'txt', text: '关注公众号', bold: true }] },
+    { k: 'img', src: 'https://contrib.invalid/img/img_follow', dataW: '1001', dataH: '367' },
+    { k: 'txt', runs: [{ type: 'txt', text: '点击获取更多' }, { type: 'link', text: '全球食品资讯', href: 'https://www.foodtalks.cn/' }] },
+  ];
+  const base = { title: '对话波士顿咨询章一博', source: '', blocks, isRepost: false, withFooter: false, packId: 'ft-default',
+    ruleMode: 'latest', provenance: { original: false, source: '示例食品有限公司' } };
+  const { html } = await renderArticle({ ...base, asWritten: true });
+  assert.match(html, /\*本文为中国企业家杂志（ID：iceo-com-cn）原创<a href="https:\/\/mp\.weixin\.qq\.com\/s\/-pIfP1OqAX9RJsZ8D_ZNTw" target="_blank" rel="noopener">《对话波士顿咨询章一博》<\/a>，不代表FoodTalks立场/, '声明和链接原样');
+  assert.doesNotMatch(html, /FBIF食品饮料创新|FoodInnovation/, '不改写成 FBIF 原创');
+  assert.equal((html.match(/提示：/g) || []).length, 1, '「提示：」只排一次');
+  for (const kept of ['本文为中国企业家杂志原创，作者：梁宵，编辑：米娜', '来源：中国企业家杂志', 'FoodTalks商务合作方案', '加入微信群', 'img_qr', '关注公众号', 'img_follow', '全球食品资讯']) {
+    assert.ok(html.includes(kept), `${kept} 要留着`);
+  }
+  // 文章线（不带 asWritten）照旧切尾、按发布流程的判定写声明。
+  const article = await renderArticle(base);
+  assert.doesNotMatch(article.html, /img_qr|全球食品资讯/);
+});
+
+// 2026-12-03 投稿复刻 news/7401：「“必胜”(Kitto Katsu)谐音」只把右半边括号换成全角，成了「(Kitto Katsu）谐音」。
+test('ft-default：成对的半角括号一起换全角或都不换，跨加粗片段也配对', async () => {
+  const para = runs => renderArticle({ title: 't', source: '', packId: 'ft-default', isRepost: false, withFooter: false,
+    asWritten: true, blocks: [{ k: 'txt', runs }] });
+  const one = await para([{ type: 'txt', text: '借品牌名与“必胜”(Kitto Katsu)谐音，营收(百万美元)，雀巢 Nestle (NESN) Inc 上市。' }]);
+  assert.match(one.html, /“必胜”（Kitto Katsu）谐音/);
+  assert.match(one.html, /营收（百万美元）/);
+  assert.match(one.html, /Nestle \(NESN\) Inc/, '两边都不挨中文的一对留半角');
+  const split = await para([{ type: 'txt', text: '品牌(' }, { type: 'txt', text: 'Kitto Katsu', bold: true }, { type: 'txt', text: ')' }]);
+  assert.match(split.html, /品牌（<strong>Kitto Katsu<\/strong>）/);
+});
+
 test('fbif：网站渠道接入不影响当前公众号 golden（红线 #19）', async () => {
   // golden 由当前 render.mjs + 同一 fixture + 同一样例生成（生成方式见文件头）。
   // 任何 fbif 字节漂移（哪怕空格）都意味着渠道参数化渗漏进了公众号路径——直接打回。

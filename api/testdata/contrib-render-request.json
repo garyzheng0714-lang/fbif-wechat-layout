@@ -1,4 +1,5 @@
 {
+  "asWritten": true,
   "blocks": [
     {
       "k": "txt",
@@ -28,6 +29,11 @@
       "k": "h",
       "level": 3,
       "text": "1. 细分"
+    },
+    {
+      "k": "h",
+      "level": 4,
+      "text": "（1）三级 \u003c小标题\u003e"
     },
     {
       "k": "img",
@@ -123,6 +129,152 @@
           "type": "txt",
           "text": "表后一段"
         }
+      ]
+    },
+    {
+      "k": "li",
+      "runs": [
+        {
+          "type": "txt",
+          "text": "无序一项"
+        }
+      ]
+    },
+    {
+      "k": "li",
+      "runs": [
+        {
+          "type": "txt",
+          "text": "无序二项，"
+        },
+        {
+          "type": "txt",
+          "text": "加粗",
+          "bold": true
+        }
+      ]
+    },
+    {
+      "k": "li",
+      "runs": [
+        {
+          "type": "txt",
+          "text": "有序一项"
+        }
+      ],
+      "ordered": true
+    },
+    {
+      "k": "li",
+      "runs": [
+        {
+          "type": "link",
+          "text": "有序二项链接",
+          "href": "https://example.com/li?a=1\u0026b=2"
+        }
+      ],
+      "ordered": true
+    },
+    {
+      "k": "li",
+      "runs": [
+        {
+          "type": "txt",
+          "text": "ordered 为假等于不写"
+        }
+      ]
+    },
+    {
+      "k": "video",
+      "src": "https://contrib.invalid/video/vid_clip01",
+      "poster": "https://contrib.invalid/img/img_poster01"
+    },
+    {
+      "k": "cap",
+      "text": "视频说明"
+    },
+    {
+      "k": "table",
+      "rows": [
+        [
+          {
+            "runs": [
+              {
+                "type": "txt",
+                "text": "合并表头"
+              }
+            ],
+            "header": true,
+            "colspan": 2
+          },
+          {
+            "runs": [
+              {
+                "type": "txt",
+                "text": "第三列"
+              }
+            ],
+            "header": true
+          }
+        ],
+        [
+          {
+            "runs": [
+              {
+                "type": "txt",
+                "text": "伸两行"
+              }
+            ],
+            "rowspan": 2
+          },
+          {
+            "runs": [
+              {
+                "type": "txt",
+                "text": "b"
+              }
+            ]
+          },
+          {
+            "runs": [
+              {
+                "type": "txt",
+                "text": "c"
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "runs": [
+              {
+                "type": "txt",
+                "text": "e"
+              }
+            ]
+          },
+          {
+            "runs": [
+              {
+                "type": "txt",
+                "text": "f"
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "runs": [
+              {
+                "type": "txt",
+                "text": "整行伸两行"
+              }
+            ],
+            "colspan": 3,
+            "rowspan": 2
+          }
+        ],
+        []
       ]
     }
   ],

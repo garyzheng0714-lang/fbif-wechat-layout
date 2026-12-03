@@ -316,9 +316,11 @@ export function absolutizeAssetURLs(html, origin = ASSET_ORIGIN) {
 // 同一渲染器（公众号转载走 repost 预设：提示声明 + Bobo 名片等）。
 // originalTitle：服务端抓回原文核验过正文后的原文真标题，FoodTalks 转载声明《》里用它（没有则用 title）。
 // provenance：发布流程的原创/转载判定 {original, source}，FoodTalks 文末声明照它写（和 CMS 来源类型同一个判定）。
+// asWritten：客户投稿（api/contrib_pipeline.go）照作者写的排，不切公众号导流尾、不补不改写文末声明、不删署名、
+// 标题级别照作者选的（只对 FoodTalks 网站渲染器有意义，文章线不传）。
 export async function renderArticle({
   packId = 'fbif', title, source, blocks, isRepost = true, withFooter = true,
-  ruleMode = 'latest', ruleSnapshot, originalTitle, provenance,
+  ruleMode = 'latest', ruleSnapshot, originalTitle, provenance, asWritten = false,
 } = {}) {
   const channel = CHANNELS[packId];
   if (!channel) {
@@ -338,7 +340,7 @@ export async function renderArticle({
   const config = channel.configViaOpts
     ? siteEngineConfig(entry, { withFooter })
     : applyChannelRuleConfig(entry);
-  const processOpts = { isRepost: isRepost !== false };
+  const processOpts = { isRepost: isRepost !== false, asWritten: asWritten === true };
   if (channel.configViaOpts) processOpts.config = config;
   const result = template.processBlocks(
     { title: title || '', source: source || '', blocks, original_title: originalTitle || '', provenance },

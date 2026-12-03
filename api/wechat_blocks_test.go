@@ -1677,6 +1677,18 @@ func TestListItems(t *testing.T) {
 	}
 }
 
+// 列表项记上有序还是无序：最近的上级是 ol 才算有序（FoodTalks 照它排 ol、ul）。
+func TestListItemsKnowOrdered(t *testing.T) {
+	html := jsContentWrap(`<ol><li>甲</li></ol><ul><li>乙</li></ul><ol><li><ul><li>丙</li></ul></li></ol>`)
+	_, blocks, _ := extractArticleBlocks(html)
+	for text, want := range map[string]bool{"甲": true, "乙": false, "丙": false} {
+		b := findBlockByText(blocks, text)
+		if b == nil || b.K != "li" || b.Ordered != want {
+			t.Errorf("%s：要是 li、ordered=%v，得到 %+v", text, want, b)
+		}
+	}
+}
+
 // ---- Inline formatting preservation ----
 
 func TestInlineBoldInsideTxt(t *testing.T) {

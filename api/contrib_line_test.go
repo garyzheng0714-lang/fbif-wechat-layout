@@ -83,7 +83,7 @@ func TestContribSiteClientOnlyThroughLine(t *testing.T) {
 		}
 	}
 	src, _ := os.ReadFile("contrib_pipeline.go")
-	if n := bytes.Count(src, []byte("site:")); n != 1 || !bytes.Contains(src, []byte("site:       line.siteClient")) {
+	if n := bytes.Count(src, []byte("site:")); n != 1 || !regexp.MustCompile(`site:\s+line\.siteClient,`).Match(src) {
 		t.Fatal("流水线的站点客户端只能是这条线的 siteClient")
 	}
 }

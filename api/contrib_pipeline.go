@@ -5,7 +5,7 @@ package main
 //
 //	投稿系统交来冻结的一版 → 排版（和网页、文章同一个渲染器）、查风险（aiAssessRiskText，正文全文；查不成照样出卡）
 //	→ 写进这条线那个 FoodTalks 站的隐藏草稿（图用投稿系统的审稿图地址）→ 网站自动运营群出卡片（审核通过就发布；拒绝写原因推回投稿站，改完交新版再出一张卡）
-//	→ 人点通过：从投稿系统取每张图、核对 sha256、传图床、读回再核对，换成图床地址后公开 → 状态推回投稿系统
+//	→ 人点通过：从投稿系统取每张图、每段视频，核对 sha256、传图床、读回再核对，换成图床地址后公开 → 状态推回投稿系统
 //
 // 和文章、快讯分开存（contrib_jobs.go），不进文章任务库，所以文章那边的外发、自动公开、首页轮播图、每周手改清单
 // 从结构上碰不到投稿。FoodTalks 客户端只经 p.site 取，p.site 只是这条线的 siteClient。
@@ -64,21 +64,24 @@ type contribPipeline struct {
 	cards      contribCards
 	fetchImage func(ctx context.Context, rawURL string) ([]byte, error)
 	storeImage func(ctx context.Context, name, mime string, data []byte) (string, error)
-	now        func() time.Time
+	// mirrorVideo 把一段投稿视频转存到图床，返回读回核对过的公开地址（contrib_video.go）；name 不带扩展名。
+	mirrorVideo func(ctx context.Context, name string, v contribVideo) (string, error)
+	now         func() time.Time
 
 	*jobRunner
 }
 
 func newContribPipeline(line contribLine, store *contribJobStore) *contribPipeline {
 	p := &contribPipeline{
-		line:       line,
-		store:      store,
-		render:     renderContribHTML,
-		risk:       aiAssessRiskText,
-		fetchImage: fetchContribImage,
-		storeImage: storeContribImage,
-		now:        time.Now,
-		site:       line.siteClient,
+		line:        line,
+		store:       store,
+		render:      renderContribHTML,
+		risk:        aiAssessRiskText,
+		fetchImage:  fetchContribImage,
+		storeImage:  storeContribImage,
+		mirrorVideo: contribVideoMirror{client: contribVideoClient}.mirror,
+		now:         time.Now,
+		site:        line.siteClient,
 	}
 	p.jobRunner = newJobRunner(contribConcurrent, p.advance)
 	return p
@@ -89,7 +92,9 @@ func (p *contribPipeline) logf(format string, args ...any) {
 }
 
 // renderContribHTML 投稿正文排成 FoodTalks 网站的样子：默认规则包、不出页脚（开头、结尾都不加固定文字，不加署名、
-// 不加免责声明，2026-12-03 用户定，框架方案待确认第 9 条）、不算自家原创、出处写投稿公司。和投稿系统的假排版工具传的一样。
+// 不加免责声明，2026-12-03 用户定，框架方案待确认第 9 条）、不算自家原创、出处写投稿公司。作者写的照原样排（asWritten）：
+// 不按公众号的规矩切文末导流段、不补也不改写「本文为…原创」声明、不删署名行（2026-12-03 用户：测试站复刻稿文末声明被改成
+// FBIF 原创、后面的商务合作和二维码全没了，「这些毛病全部都要改」）。和投稿系统的假排版工具传的一样。
 func renderContribHTML(ctx context.Context, c contribContent, member contribMember, ref contribImageRef) (publishRenderResult, error) {
 	return callRenderService(ctx, contribRenderRequest(c, member, ref))
 }
@@ -102,6 +107,7 @@ func contribRenderRequest(c contribContent, member contribMember, ref contribIma
 		"blocks":     c.layoutBlocks(ref),
 		"isRepost":   false,
 		"withFooter": false,
+		"asWritten":  true,
 		"packId":     "ft-default",
 		"ruleMode":   "latest",
 		"provenance": articleProvenance{Original: false, Source: member.Company},
@@ -241,18 +247,26 @@ func (p *contribPipeline) stepPrepare(job contribJob) error {
 	return err
 }
 
-// contribFinalHash 整套待发内容的指纹（框架方案 9.1）：标题、子类型、摘要、来源、署名、封面、图片、正文一起算，
-// 图按内容的 sha256 记，批准后换成图床地址指纹不变。
+// contribFinalHash 整套待发内容的指纹（框架方案 9.1）：标题、子类型、摘要、来源、署名、封面、图片、视频、正文一起算，
+// 图和视频按内容的 sha256 记，批准后换成图床地址指纹不变。没有视频的稿不带 videos，和以前算的一样。
 func contribFinalHash(j contribJob) string {
 	images := make([]string, 0, len(j.Images))
 	for _, id := range j.Content.imageIDs() {
 		images = append(images, j.Images[id].SHA256)
 	}
-	raw, _ := json.Marshal(map[string]any{
+	fields := map[string]any{
 		"version": j.Version, "title": j.Content.Title, "subtype": j.Content.Subtype, "summary": contribSummary(j),
 		"sourceName": contribSourceName(j), "author": strings.TrimSpace(j.Content.Author),
 		"cover": j.Images[j.Content.CoverImageID].SHA256, "images": images, "html": j.HTML,
-	})
+	}
+	if ids := j.Content.videoIDs(); len(ids) > 0 {
+		videos := make([]string, 0, len(ids))
+		for _, id := range ids {
+			videos = append(videos, j.Videos[id].SHA256)
+		}
+		fields["videos"] = videos
+	}
+	raw, _ := json.Marshal(fields)
 	sum := sha256.Sum256(raw)
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
@@ -269,9 +283,9 @@ func contribSummary(j contribJob) string {
 	return truncateRunes(strings.Join(strings.Fields(j.Content.plainText()), " "), 100)
 }
 
-// buildNews 写进 FoodTalks 的一整份；urls 是每张图这次用的地址（草稿用审稿图地址，公开用图床地址）。
-func (p *contribPipeline) buildNews(j contribJob, status int, urls map[string]string) (foodTalksNews, error) {
-	html, err := withContribImageURLs(j.HTML, urls)
+// buildNews 写进 FoodTalks 的一整份；urls 是每张图、每段视频这次用的地址（草稿用审稿地址，公开用图床地址）。
+func (p *contribPipeline) buildNews(j contribJob, status int, urls contribMediaURLs) (foodTalksNews, error) {
+	html, err := withContribMediaURLs(j.HTML, urls)
 	if err != nil {
 		return foodTalksNews{}, err
 	}
@@ -284,7 +298,7 @@ func (p *contribPipeline) buildNews(j contribJob, status int, urls map[string]st
 	return foodTalksNews{
 		ID:                j.NewsID,
 		Title:             title,
-		CoverImg:          urls[j.Content.CoverImageID],
+		CoverImg:          urls.images[j.Content.CoverImageID],
 		SourceType:        contribCategorySourceType,
 		SourceName:        contribSourceName(j),
 		Author:            strings.TrimSpace(j.Content.Author),
@@ -304,10 +318,13 @@ func (p *contribPipeline) buildNews(j contribJob, status int, urls map[string]st
 	}, nil
 }
 
-func contribReviewURLs(j contribJob) map[string]string {
-	urls := make(map[string]string, len(j.Images))
+func contribReviewURLs(j contribJob) contribMediaURLs {
+	urls := contribMediaURLs{images: make(map[string]string, len(j.Images)), videos: make(map[string]string, len(j.Videos))}
 	for id, img := range j.Images {
-		urls[id] = img.URL
+		urls.images[id] = img.URL
+	}
+	for id, v := range j.Videos {
+		urls.videos[id] = v.URL
 	}
 	return urls
 }
@@ -564,9 +581,10 @@ func (p *contribPipeline) returnForRevision(id int64, version, batch int, reason
 	return updated, nil
 }
 
-// stepPublish 转存图片（核对 sha256，传完读回再核对）→ 读回确认后台没人动过 → 公开 → 读回确认公开了。
+// stepPublish 转存图片和视频（核对 sha256，传完读回再核对）→ 读回确认后台没人动过 → 公开 → 读回确认公开了。
+// 视频一段最大 200 兆，取、传、读回各走一遍，时限按视频数放宽。
 func (p *contribPipeline) stepPublish(job contribJob) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute+time.Duration(len(job.Content.videoIDs()))*contribVideoStepBudget)
 	defer cancel()
 	site, err := p.site()
 	if err != nil {
@@ -593,13 +611,34 @@ func (p *contribPipeline) stepPublish(job contribJob) error {
 			return err
 		}
 	}
+	for _, id := range job.Content.videoIDs() {
+		if job.MirroredVideos[id] != "" {
+			continue
+		}
+		v, ok := job.Videos[id]
+		if !ok {
+			return fmt.Errorf("%w：视频 %s 不在这一版的视频清单里", errContribNeedsPerson, id)
+		}
+		stored, err := p.mirrorVideo(ctx, "contrib-"+job.DraftID+"-"+id, v)
+		if err != nil {
+			return fmt.Errorf("转存视频 %s：%w", id, err)
+		}
+		if job, err = p.store.update(job.ID, func(j *contribJob) {
+			if j.MirroredVideos == nil {
+				j.MirroredVideos = map[string]string{}
+			}
+			j.MirroredVideos[id] = stored
+		}); err != nil {
+			return err
+		}
+	}
 	if job.StagedFingerprint == "" || job.NewsID == 0 {
 		return fmt.Errorf("%w：这一版还没写进%s草稿", errContribNeedsPerson, p.line.label)
 	}
 	if err := p.checkUntouched(ctx, site, job); err != nil {
 		return err
 	}
-	news, err := p.buildNews(job, foodTalksPublishStatusPublished, job.Mirrored)
+	news, err := p.buildNews(job, foodTalksPublishStatusPublished, contribMediaURLs{images: job.Mirrored, videos: job.MirroredVideos})
 	if err != nil {
 		return err
 	}

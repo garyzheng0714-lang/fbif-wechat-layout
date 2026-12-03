@@ -42,9 +42,34 @@ function colgroupHTML(elem, colCount) {
   return '<colgroup>' + cp.pcts.map((p, i) => `<col width="${cp.ints[i]}%" style="width: ${p.toFixed(2)}%;" />`).join('') + '</colgroup>';
 }
 
+// 合并格子（客户投稿的表格，HTML 表格的意思：colspan 往右、rowspan 往下，被盖住的格子在下面几行里不列）。
+// 没写或写 1 都是不合并；没有合并格子的表格输出和以前一字不差。
+function cellSpan(cell, key) {
+  const n = Math.floor(Number(cell && cell[key]));
+  return n >= 2 ? n : 1;
+}
+
+// 每个格子从第几列开始（算上上面行伸下来的格子），给按列宽写 width 用；没有合并格子时就是格子序号。
+function cellStartColumns(rows, colCount) {
+  const below = new Array(colCount).fill(0);
+  return rows.map(row => {
+    const taken = below.map(n => n > 0);
+    for (let c = 0; c < below.length; c++) if (below[c] > 0) below[c] -= 1;
+    return (row || []).map(cell => {
+      let start = 0;
+      while (start < taken.length && taken[start]) start += 1;
+      for (let c = start; c < Math.min(start + cellSpan(cell, 'colspan'), taken.length); c++) {
+        taken[c] = true;
+        below[c] = cellSpan(cell, 'rowspan') - 1;
+      }
+      return start;
+    });
+  });
+}
+
 export function renderTable(elem, opts = {}) {
   const rows = elem.rows || [];
-  const colCount = rows.reduce((m, r) => Math.max(m, (r || []).length), 0);
+  const colCount = rows.reduce((m, r) => Math.max(m, (r || []).reduce((n, c) => n + cellSpan(c, 'colspan'), 0)), 0);
   const headerBg = opts.headerBg;
   const headerColor = opts.headerColor;
   const borderColor = opts.borderColor;
@@ -73,9 +98,12 @@ export function renderTable(elem, opts = {}) {
   const survive = !!opts.cmsSurvival;
   const cp = survive ? colPercents(elem, colCount) : null;
   const vAttr = opts.verticalAlignMiddle ? ' valign="middle"' : '';
-  const tdAttrs = (ci, isHeader) => survive
-    ? ` align="center"${vAttr}${isHeader ? ` bgcolor="${headerBg}"` : ''}${cp ? ` width="${cp.ints[ci]}%"` : ''}`
+  const tdAttrs = (col, colspan, isHeader) => survive
+    ? ` align="center"${vAttr}${isHeader ? ` bgcolor="${headerBg}"` : ''}${cp ? ` width="${cp.ints.slice(col, col + colspan).reduce((a, b) => a + b, 0)}%"` : ''}`
     : '';
+  const spanAttrs = cell => (cellSpan(cell, 'colspan') > 1 ? ` colspan="${cellSpan(cell, 'colspan')}"` : '') +
+    (cellSpan(cell, 'rowspan') > 1 ? ` rowspan="${cellSpan(cell, 'rowspan')}"` : '');
+  const starts = cellStartColumns(rows, colCount);
   const headContent = html => (survive && headerBold && html) ? `<strong>${html}</strong>` : html;
   const body = rows.map((row, ri) => {
     if (opts.bannerHeader && ri === 0 && colCount > 1 && isBanner(row)) {
@@ -88,7 +116,7 @@ export function renderTable(elem, opts = {}) {
         ? cellBase + ` background-color: ${headerBg}; color: ${headerColor};${headerBold ? ' font-weight: bold;' : ''}`
         : cellBase + ` color: ${bodyColor};`;
       const inner = isHeader ? headContent(cellHtml(cell, headText)) : cellHtml(cell);
-      return `<td${tdAttrs(ci, isHeader)} style="${style}">${inner || '<br>'}</td>`;
+      return `<td${spanAttrs(cell)}${tdAttrs(starts[ri][ci], cellSpan(cell, 'colspan'), isHeader)} style="${style}">${inner || '<br>'}</td>`;
     }).join('') + '</tr>';
   }).join('');
   // outerBorder(网站渠道):CMS 富文本编辑器把无 border 属性的表格判为"无边框表格"并加虚线

@@ -133,18 +133,41 @@ function isDigit(ch) { return !!ch && /[0-9]/.test(ch); }
 // leading 是同段此前各 run 的文本，序号可能单独成 run（如加粗）。
 const LEADING_ORDINAL_TAIL_RE = /(?:^|\n)[ \t\u3000\u00a0]*\d{1,3}$/;
 
-function normalizeChinesePunctuation(text, leading = '') {
+// 第 i 个字左右（跳过空白）挨着的字有没有中文。
+function neighborChar(chars, i, step) {
+  let j = i + step;
+  while (j >= 0 && j < chars.length && /\s/.test(chars[j])) j += step;
+  return j >= 0 && j < chars.length ? chars[j] : '';
+}
+function touchesChineseAt(chars, i) {
+  return isCjk(neighborChar(chars, i, -1)) || isCjk(neighborChar(chars, i, +1));
+}
+
+// 成对的半角括号一起转或都不转：左右哪一半挨着中文，两半都换全角；都不挨就都留半角。
+// 以前一个字一个字判断，「“必胜”(Kitto Katsu)谐音」只把右半边换了，成了「(Kitto Katsu）谐音」
+// （2026-12-03 投稿复刻 news/7401）。按整段（跨加粗、链接片段）配对，返回 位置 → 该写的括号；没配上的不在里面。
+function pairedParens(text) {
   const chars = String(text || '').split('');
-  const findTextChar = (i, step) => {
-    let j = i + step;
-    while (j >= 0 && j < chars.length && /\s/.test(chars[j])) j += step;
-    return j >= 0 && j < chars.length ? chars[j] : '';
-  };
-  const touchesChinese = (i) => {
-    const prev = findTextChar(i, -1);
-    const next = findTextChar(i, +1);
-    return isCjk(prev) || isCjk(next);
-  };
+  const out = new Map();
+  const open = [];
+  chars.forEach((ch, i) => {
+    if (ch === '(') open.push(i);
+    else if (ch === ')' && open.length) {
+      const o = open.pop();
+      const full = touchesChineseAt(chars, o) || touchesChineseAt(chars, i);
+      out.set(o, full ? '（' : '(');
+      out.set(i, full ? '）' : ')');
+    }
+  });
+  return out;
+}
+
+// parens/offset：整段的括号配对（pairedParens）和这一片在整段里从第几个字开始；不给就只在这一片里配对。
+function normalizeChinesePunctuation(text, leading = '', parens = null, offset = 0) {
+  const chars = String(text || '').split('');
+  const pairs = parens || pairedParens(text);
+  const findTextChar = (i, step) => neighborChar(chars, i, step);
+  const touchesChinese = (i) => touchesChineseAt(chars, i);
   return chars.map((ch, i) => {
     const prev = findTextChar(i, -1);
     const next = findTextChar(i, +1);
@@ -153,6 +176,7 @@ function normalizeChinesePunctuation(text, leading = '') {
     if ((ch === '’' || ch === '‘') && /[A-Za-z0-9_]/.test(prev) && /[A-Za-z0-9_]/.test(next)) {
       return "'";
     }
+    if ((ch === '(' || ch === ')') && pairs.has(offset + i)) return pairs.get(offset + i);
     if (!touchesChinese(i)) return ch;
     if (ch === ',') return '，';
     if (ch === ':') return '：';
@@ -396,12 +420,14 @@ function wrapRunEmphasis(html, r) {
 
 function renderRuns(runs, config = {}) {
   let leading = '';
-  return (runs || []).filter(r => r.type !== 'img').map(r => {
+  const textRuns = (runs || []).filter(r => r.type !== 'img');
+  const parens = pairedParens(textRuns.map(r => r.text || '').join(''));
+  return textRuns.map(r => {
     const before = leading;
     leading += r.text || '';
     if (r.type === 'txt') {
       if (r.text === '\n') return '<br>';
-      let s = esc(normalizeChinesePunctuation(r.text, before));
+      let s = esc(normalizeChinesePunctuation(r.text, before, parens, before.length));
       if (r.bold || r.interviewSpeaker) s = '<strong>' + s + '</strong>';
       // 排版规范 (6)：提问方 FoodTalks 蓝并加粗，回答方默认颜色并加粗
       //（2026-08-17 由「书名号媒体名上蓝」改为「提问方上蓝」；'publication' 兼容旧值）。
@@ -699,7 +725,7 @@ function render(rawElems, config = {}) {
       const headingText = runsToPlain(e.runs);
       // 一级标题前 1 个空行；二级标题（标题2：1、2、3 / (一)…）紧贴上文
       // （规范：段前、段后均不空行；62303 后台源码 h3 前无空行）。
-      const lv = e.topLevel ? 2 : resolveSiteHeadingLevel(headingText, e.level);
+      const lv = e.exactLevel ? e.level : (e.topLevel ? 2 : resolveSiteHeadingLevel(headingText, e.level));
       const prev = elems[i - 1];
       const last = lines[lines.length - 1];
       if (isSeriesSiteConfig(config) && prev && (prev.k === 'img' || prev.k === 'video' || prev.k === 'cap') &&
@@ -873,6 +899,23 @@ function render(rawElems, config = {}) {
         inner +
         '</span></p>'
       );
+      prevWasHeading = false;
+      prevWasStandaloneLink = false;
+      continue;
+    }
+    if (e.k === 'li') {
+      // 连着的几项、有序无序一样的是同一个列表：项与项之间不插空行，列表后 1 个空行（同段落）。
+      // 圆点、序号、缩进由 FoodTalks 文章页自己的 ul/ol 样式给（.article-content ul/ol）。
+      const ordered = !!e.ordered;
+      const items = [];
+      while (elems[i] && elems[i].k === 'li' && !!elems[i].ordered === ordered) {
+        items.push(`<li>${renderRuns(elems[i].runs, config)}</li>`);
+        i += 1;
+      }
+      i -= 1;
+      const tag = ordered ? 'ol' : 'ul';
+      lines.push(`<${tag}>${items.join('')}</${tag}>`);
+      lines.push(BLANK_LINE);
       prevWasHeading = false;
       prevWasStandaloneLink = false;
       continue;
@@ -1088,7 +1131,8 @@ async function classifyMd(text) {
 // 类型在 `b.k`（img/h/cap/txt/bq/li），图片地址 `b.src`、宽度 `b.dataW`（字符串），
 // 文本在 `b.runs` 或 `b.text`。产出的 elem 结构与 classifyDocx 一致，下游 render
 // 直接消费（图片读 src/alt/width，标题/图注/正文读 runs）。
-function classifyBlocks(data) {
+function classifyBlocks(data, opts = {}) {
+  const asWritten = !!opts.asWritten;
   const elems = [];
   let imgN = 0;
   const meta = b => ({
@@ -1122,8 +1166,9 @@ function classifyBlocks(data) {
     if (b.k === 'h') {
       // 标题1 → h2；标题2（（一）/ 1、2、3）→ h3。公众号→网站规范。
       const hText = b.text || '';
-      const hLevel = resolveSiteHeadingLevel(hText, b.level);
-      elems.push({ k: 'h', level: hLevel, runs: [{ type: 'txt', text: hText }], ...meta(b) });
+      // 投稿（asWritten）的标题级别是作者自己选的（2/3/4），照用，不按序号猜。
+      const hLevel = asWritten ? Math.min(Math.max(Number(b.level) || 2, 2), 4) : resolveSiteHeadingLevel(hText, b.level);
+      elems.push({ k: 'h', level: hLevel, ...(asWritten ? { exactLevel: true } : {}), runs: [{ type: 'txt', text: hText }], ...meta(b) });
       continue;
     }
     if (b.k === 'cap') {
@@ -1136,6 +1181,8 @@ function classifyBlocks(data) {
         rows: (b.rows || []).map(row => (row || []).map(c => ({
           runs: Array.isArray(c.runs) ? c.runs : [],
           header: !!c.header,
+          ...(c.colspan > 1 ? { colspan: c.colspan } : {}),
+          ...(c.rowspan > 1 ? { rowspan: c.rowspan } : {}),
         }))),
         ...meta(b),
       });
@@ -1145,6 +1192,11 @@ function classifyBlocks(data) {
     const runs = Array.isArray(b.runs) && b.runs.length
       ? b.runs
       : [{ type: 'txt', text: b.text || '' }];
+    // 列表项排成真列表（render 把连着的、有序无序一样的几项并成一个 ul/ol）。
+    if (b.k === 'li') {
+      elems.push({ k: 'li', ordered: !!b.ordered, runs, ...meta(b) });
+      continue;
+    }
     elems.push({ k: 'p', runs, ...meta(b) });
   }
   return { elems, imgN, title: (data && data.title) || '' };
@@ -1194,7 +1246,8 @@ export default {
 
   processBlocks(data, opts) {
     const config = (opts && opts.config) || {};
-    const { elems, imgN, title } = classifyBlocks(data);
+    const asWritten = !!(opts && opts.asWritten);
+    const { elems, imgN, title } = classifyBlocks(data, { asWritten });
     // 转载声明《标题》链接：有阅读原文用阅读原文；自家号转发且没有原文时不链回
     // 提交的公众号转载页。自动发布路径会把已解析的原文 URL 放进 data.source。
     const normalized = applySeriesContactLayout(markTocEntries(normalizeWhatIsSeriesElems(elems, config)), config);
@@ -1206,9 +1259,11 @@ export default {
       sourceUrl: pickSiteTipSourceUrl(data, elems),
       sourceName: data.source_name,
       provenance: data.provenance,
+      asWritten,
     }));
     // URL Blocks 已由服务端完成媒体绑定、正文屏障和字数限制，cap/txt 是最终角色。
-    const promoted = decideSiteHeadings(behaved, headingOptsFromConfig(config));
+    // 投稿（asWritten）的标题是作者自己标的：不把加粗段猜成标题、不删「01」这类章节号标题。
+    const promoted = asWritten ? behaved : decideSiteHeadings(behaved, headingOptsFromConfig(config));
     const finalElems = markSeriesAboutLogoImages(promoted, config);
     return {
       lines: render(finalElems, config),

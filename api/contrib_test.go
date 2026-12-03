@@ -37,8 +37,11 @@ func TestContribHashMatchesSubmissionSystem(t *testing.T) {
 	if got := c.hash(); got != vec.Hash {
 		t.Fatalf("内容哈希 %s，投稿系统算的是 %s", got, vec.Hash)
 	}
-	if ids := strings.Join(c.imageIDs(), ","); ids != "img_cover01,img_body01" {
-		t.Fatalf("用到的图 %s", ids)
+	if ids := strings.Join(c.imageIDs(), ","); ids != "img_cover01,img_body01,img_poster01" {
+		t.Fatalf("用到的图 %s（视频封面也算图）", ids)
+	}
+	if ids := strings.Join(c.videoIDs(), ","); ids != "vid_clip01" {
+		t.Fatalf("用到的视频 %s", ids)
 	}
 }
 
@@ -64,12 +67,17 @@ func loadContribVector(t *testing.T) contribVector {
 func TestContribParseRejectsOutsideWhitelist(t *testing.T) {
 	base := `{"title":"t","subtype":"other","summary":"","sourceName":"","author":"","coverImageId":"c1","blocks":%s}`
 	cases := map[string]string{
-		"多一种块":       `[{"k":"video","src":"https://example.com/a.mp4"}]`,
+		"多一种块":       `[{"k":"audio","src":"contrib-video:v1"}]`,
+		"视频引用外站":     `[{"k":"video","src":"https://example.com/a.mp4"}]`,
+		"视频封面不是图":    `[{"k":"video","src":"contrib-video:v1","poster":"contrib-video:v2"}]`,
+		"图片带封面":      `[{"k":"img","src":"contrib-image:a1","poster":"contrib-image:a2"}]`,
+		"段落带有序":      `[{"k":"txt","runs":[{"type":"txt","text":"a"}],"ordered":true}]`,
+		"列表项带 text":  `[{"k":"li","text":"a"}]`,
+		"五级标题":       `[{"k":"h","text":"a","level":5}]`,
 		"多一个字段":      `[{"k":"txt","runs":[{"type":"txt","text":"a"}],"color":"red"}]`,
 		"片段带字色":      `[{"k":"txt","runs":[{"type":"txt","text":"a","color":"ff0000"}]}]`,
 		"脚本链接":       `[{"k":"txt","runs":[{"type":"link","text":"a","href":"javascript:alert(1)"}]}]`,
 		"图注不跟图片":     `[{"k":"cap","text":"a"}]`,
-		"四级标题":       `[{"k":"h","text":"a","level":4}]`,
 		"图片引用外站":     `[{"k":"img","src":"https://evil.example/a.png"}]`,
 		"图片用占位地址交稿":  `[{"k":"img","src":"https://contrib.invalid/img/a1"}]`,
 		"段落里塞 html":  `[{"k":"txt","runs":[{"type":"txt","text":"a"}],"text":"<b>x</b>"}]`,
@@ -81,11 +89,17 @@ func TestContribParseRejectsOutsideWhitelist(t *testing.T) {
 		"表格没有行":      `[{"k":"table","rows":[]}]`,
 		"表格有空行":      `[{"k":"table","rows":[[]]}]`,
 		"表格行不齐":      `[{"k":"table","rows":[[{},{}],[{}]]}]`,
-		"表格超 100 行":  `[{"k":"table","rows":[` + strings.TrimSuffix(strings.Repeat(row(1)+",", 101), ",") + `]}]`,
+		"表格超 1000 行": `[{"k":"table","rows":[` + strings.TrimSuffix(strings.Repeat(row(1)+",", contribTableMaxRows+1), ",") + `]}]`,
 		"表格超 20 列":   `[{"k":"table","rows":[` + row(21) + `]}]`,
 		"表格多一个字段":    `[{"k":"table","rows":[[{}]],"text":"x"}]`,
 		"表格带 runs":   `[{"k":"table","rows":[[{}]],"runs":[{"type":"txt","text":"a"}]}]`,
-		"格子多一个字段":    `[{"k":"table","rows":[[{"runs":[{"type":"txt","text":"a"}],"colspan":2}]]}]`,
+		"格子多一个字段":    `[{"k":"table","rows":[[{"runs":[{"type":"txt","text":"a"}],"align":"left"}]]}]`,
+		"合并格子写 0":    `[{"k":"table","rows":[[{"colspan":0},{}]]}]`,
+		"合并格子写小数":    `[{"k":"table","rows":[[{"colspan":1.5},{}]]}]`,
+		"合并格子盖到别人":   `[{"k":"table","rows":[[{"rowspan":2},{}],[{"colspan":2}]]}]`,
+		"合并格子伸出表外":   `[{"k":"table","rows":[[{"rowspan":3},{}],[{}]]}]`,
+		"整行被盖还写了格子":  `[{"k":"table","rows":[[{"colspan":2,"rowspan":2}],[{}]]}]`,
+		"开头就是空行":     `[{"k":"table","rows":[[],[{}]]}]`,
 		"格子里坏链接":     `[{"k":"table","rows":[[{"runs":[{"type":"link","text":"a","href":"javascript:alert(1)"}]}]]}]`,
 		"格子里片段带字色":   `[{"k":"table","rows":[[{"runs":[{"type":"txt","text":"a","color":"ff0000"}]}]]}]`,
 		"格子里普通文字带链接": `[{"k":"table","rows":[[{"runs":[{"type":"txt","text":"a","href":"https://example.com"}]}]]}]`,
@@ -103,14 +117,14 @@ func TestContribParseRejectsOutsideWhitelist(t *testing.T) {
 	}
 }
 
-// 表格收得下：100 行、20 列、空格子；header:false 和空 runs 规范掉，格子里的字进全文审核，只有表格也算有正文。
+// 表格收得下：1000 行、20 列、空格子；header:false 和空 runs 规范掉，格子里的字进全文审核，只有表格也算有正文。
 func TestContribParseTable(t *testing.T) {
 	cells := strings.TrimSuffix(strings.Repeat(`{"runs":[],"header":false},`, contribTableMaxCols), ",")
 	rows := strings.TrimSuffix(strings.Repeat("["+cells+"],", contribTableMaxRows), ",")
 	big := `{"title":"t","subtype":"other","summary":"","sourceName":"","author":"","coverImageId":"c1","blocks":[{"k":"table","rows":[` + rows + `]}]}`
 	c, err := parseContribContent(json.RawMessage(big), contribRefStored)
 	if err != nil {
-		t.Fatalf("100 行 20 列应该收：%v", err)
+		t.Fatalf("1000 行 20 列应该收：%v", err)
 	}
 	if got := string(c.canonical()); strings.Contains(got, "header") || strings.Contains(got, `"runs"`) || !strings.Contains(got, `"rows":[[{},{}`) {
 		t.Fatalf("header:false 和空 runs 应该规范掉，留空格子 {}：%.200s", got)
@@ -149,6 +163,7 @@ func TestContribRenderRequestSample(t *testing.T) {
 	for i, b := range req["blocks"].([]Block) {
 		if b.K == "table" {
 			table = &req["blocks"].([]Block)[i]
+			break
 		}
 	}
 	if table == nil || len(table.Rows) != 2 || !table.Rows[0][0].Header || table.Rows[1][0].Header ||
@@ -308,7 +323,9 @@ func newContribTestEnvOn(t *testing.T, line contribLine) *contribTestEnv {
 			switch blk.K {
 			case "img":
 				b.WriteString(`<p><img src="` + blk.Src + `"></p>`)
-			case "txt":
+			case "video":
+				b.WriteString(`<p><video src="` + blk.Src + `" poster="` + blk.Poster + `"></video></p>`)
+			case "txt", "li":
 				b.WriteString("<p>" + inlinePlainText(blk.Text, blk.Runs) + "</p>")
 			default:
 				b.WriteString("<p>" + blk.Text + "</p>")
@@ -334,6 +351,21 @@ func newContribTestEnvOn(t *testing.T, line contribLine) *contribTestEnv {
 		env.files[u] = append([]byte(nil), data...)
 		return u, nil
 	}
+	// 视频转存的真流程（取、对指纹、预签名直传、读回）由 TestContribVideoMirror 考，这里只按指纹搬一份。
+	p.mirrorVideo = func(_ context.Context, name string, v contribVideo) (string, error) {
+		env.mu.Lock()
+		defer env.mu.Unlock()
+		data, ok := env.files[v.URL]
+		if !ok {
+			return "", errors.New("HTTP 404")
+		}
+		if sha256Hex(data) != v.SHA256 {
+			return "", fmt.Errorf("%w：视频取回来的和交稿时记的不一样", errContribNeedsPerson)
+		}
+		u := "https://oss.example.com/" + name + ".mp4"
+		env.files[u] = append([]byte(nil), data...)
+		return u, nil
+	}
 	env.p = p
 	t.Cleanup(p.stop)
 	return env
@@ -354,6 +386,10 @@ var contribPNG = func() []byte {
 	return buf.Bytes()
 }()
 var contribJPG = []byte("\xff\xd8\xff\xe0-body-image")
+var contribPosterJPG = []byte("\xff\xd8\xff\xe0-video-poster")
+
+// contribMP4 开头是 mp4 的 ftyp 盒子，浏览器和 Go 都认成 video/mp4。
+var contribMP4 = append([]byte("\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom"), bytes.Repeat([]byte("frame"), 2000)...)
 
 // sub 一版投稿：图在投稿系统的审稿图地址上，sha256 记着。
 func (env *contribTestEnv) sub(t *testing.T, version int, title string) contribSubmission {
@@ -367,15 +403,20 @@ func (env *contribTestEnv) sub(t *testing.T, version int, title string) contribS
 		c.Title = title
 	}
 	images := map[string]contribImage{}
-	for id, data := range map[string][]byte{"img_cover01": contribPNG, "img_body01": contribJPG} {
+	review := func(id string, data []byte) string {
 		u := fmt.Sprintf("https://%s%sd_test/%d/%s?sig=ab&x=1", contribSiteHost, env.line.reviewImagePrefix, version, id)
 		env.mu.Lock()
 		env.files[u] = data
 		env.mu.Unlock()
-		images[id] = contribImage{URL: u, SHA256: sha256Hex(data), Width: 10, Height: 10}
+		return u
 	}
+	for id, data := range map[string][]byte{"img_cover01": contribPNG, "img_body01": contribJPG, "img_poster01": contribPosterJPG} {
+		images[id] = contribImage{URL: review(id, data), SHA256: sha256Hex(data), Width: 10, Height: 10}
+	}
+	videos := map[string]contribVideo{"vid_clip01": {URL: review("vid_clip01", contribMP4), SHA256: sha256Hex(contribMP4),
+		Size: int64(len(contribMP4)), Width: 1280, Height: 720}}
 	return contribSubmission{DraftID: "d_test", Version: version, Hash: c.hash(),
-		Member: contribMember{Issuer: "fbif", ID: "m1", Name: "李四", Company: "示例食品有限公司"}, Content: c, Images: images}
+		Member: contribMember{Issuer: "fbif", ID: "m1", Name: "李四", Company: "示例食品有限公司"}, Content: c, Images: images, Videos: videos}
 }
 
 func waitContribStage(t *testing.T, p *contribPipeline, id int64, stage string) contribJob {
@@ -421,6 +462,10 @@ func TestContribSubmitToPublishOnTestSite(t *testing.T) {
 		strings.Contains(draft.Content, contribImagePlaceholder) || !strings.HasPrefix(draft.CoverImg, "https://mp.foodtalks.cn/test/files/review/") {
 		t.Fatalf("草稿里的图应该是投稿系统的审稿图地址：%s / %s", draft.Content, draft.CoverImg)
 	}
+	if !strings.Contains(draft.Content, `<video src="https://mp.foodtalks.cn/test/files/review/d_test/1/vid_clip01?sig=ab&amp;x=1" poster="https://mp.foodtalks.cn/test/files/review/d_test/1/img_poster01?sig=ab&amp;x=1"`) ||
+		strings.Contains(draft.Content, contribVideoPlaceholder) {
+		t.Fatalf("草稿里的视频和视频封面也用审稿地址：%s", draft.Content)
+	}
 	if draft.SourceType != contribCategorySourceType || draft.SourceName != "示例食品有限公司" || draft.Author != "张三" {
 		t.Fatalf("来源、作者不对：%+v", draft)
 	}
@@ -451,8 +496,11 @@ func TestContribSubmitToPublishOnTestSite(t *testing.T) {
 		last.CoverImg != "https://oss.example.com/contrib-d_test-img_cover01.png" {
 		t.Fatalf("公开的图应该全换成图床地址：%s / %s", last.Content, last.CoverImg)
 	}
-	if job.ArticleURL != foodTalksTestFrontURL+"/news/1" || len(job.Mirrored) != 2 {
-		t.Fatalf("文章链接 %s，转存 %v", job.ArticleURL, job.Mirrored)
+	if !strings.Contains(last.Content, `<video src="https://oss.example.com/contrib-d_test-vid_clip01.mp4" poster="https://oss.example.com/contrib-d_test-img_poster01.jpg"`) {
+		t.Fatalf("公开的视频和视频封面也换成图床地址：%s", last.Content)
+	}
+	if job.ArticleURL != foodTalksTestFrontURL+"/news/1" || len(job.Mirrored) != 3 || len(job.MirroredVideos) != 1 {
+		t.Fatalf("文章链接 %s，转存 %v %v", job.ArticleURL, job.Mirrored, job.MirroredVideos)
 	}
 	if s := contribSnapshotStatus(t, job); s.Status != "published" || s.URL != job.ArticleURL || s.Reason != "" {
 		t.Fatalf("客户看到的应是已发布：%+v", s)
@@ -1049,7 +1097,7 @@ func TestContribHTTPEntry(t *testing.T) {
 	sub := env.sub(t, 1, "")
 	body := func(mut func(m map[string]any)) map[string]any {
 		m := map[string]any{"draftId": sub.DraftID, "version": 1, "hash": sub.Hash, "member": sub.Member,
-			"content": sub.Content, "images": sub.Images}
+			"content": sub.Content, "images": sub.Images, "videos": sub.Videos}
 		if mut != nil {
 			mut(m)
 		}
@@ -1070,6 +1118,26 @@ func TestContribHTTPEntry(t *testing.T) {
 		m["images"] = imgs
 	})); code != 400 || out["error"] != "images_mismatch" {
 		t.Fatalf("少一张图 %d %v", code, out)
+	}
+	for name, mut := range map[string]func(m map[string]any){
+		"不带视频清单": func(m map[string]any) { delete(m, "videos") },
+		"多一段视频": func(m map[string]any) {
+			m["videos"] = map[string]contribVideo{"vid_clip01": sub.Videos["vid_clip01"], "vid_extra": sub.Videos["vid_clip01"]}
+		},
+		"视频不在审稿地址": func(m map[string]any) {
+			v := sub.Videos["vid_clip01"]
+			v.URL = "https://example.com/a.mp4"
+			m["videos"] = map[string]contribVideo{"vid_clip01": v}
+		},
+		"视频超过 200 兆": func(m map[string]any) {
+			v := sub.Videos["vid_clip01"]
+			v.Size = contribVideoMaxBytes + 1
+			m["videos"] = map[string]contribVideo{"vid_clip01": v}
+		},
+	} {
+		if code, out := call("POST", "/api/contrib/v1/submissions", tok, body(mut)); code != 400 || out["error"] != "videos_mismatch" {
+			t.Fatalf("%s：%d %v", name, code, out)
+		}
 	}
 	if code, out := call("POST", "/api/contrib/v1/submissions", tok, body(func(m map[string]any) { m["html"] = "<p>x</p>" })); code != 400 || out["error"] != "bad_request" {
 		t.Fatalf("多带字段 %d %v", code, out)
@@ -1093,9 +1161,11 @@ func TestContribHTTPEntry(t *testing.T) {
 		t.Fatalf("最终稿 %d %v", code, out)
 	}
 	// 排版预览：占位地址进、占位地址出，不建单
-	preview := map[string]any{"content": json.RawMessage(strings.ReplaceAll(string(mustJSON(sub.Content)), contribImagePrefix, contribImagePlaceholder)), "member": sub.Member}
-	if code, out := call("POST", "/api/contrib/v1/render", tok, preview); code != 200 || !strings.HasPrefix(out["hash"].(string), "sha256:") {
-		t.Fatalf("排版预览 %d %v", code, out)
+	placeholders := strings.NewReplacer(contribImagePrefix, contribImagePlaceholder, contribVideoPrefix, contribVideoPlaceholder)
+	preview := map[string]any{"content": json.RawMessage(placeholders.Replace(string(mustJSON(sub.Content)))), "member": sub.Member}
+	if code, out := call("POST", "/api/contrib/v1/render", tok, preview); code != 200 || !strings.HasPrefix(out["hash"].(string), "sha256:") ||
+		!strings.Contains(out["html"].(string), contribVideoPlaceholder+"vid_clip01") {
+		t.Fatalf("排版预览（视频也用占位地址）%d %v", code, out)
 	}
 	if jobs, _ := env.p.store.list(); len(jobs) != 1 {
 		t.Fatalf("排版预览不该建单：%d 条", len(jobs))

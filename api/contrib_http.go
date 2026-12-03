@@ -113,6 +113,7 @@ func contribHandler(cp *contribPipeline) http.Handler {
 			Member  contribMember           `json:"member"`
 			Content json.RawMessage         `json:"content"`
 			Images  map[string]contribImage `json:"images"`
+			Videos  map[string]contribVideo `json:"videos"`
 		}
 		if !contribDecode(w, r, &req) {
 			return
@@ -135,12 +136,16 @@ func contribHandler(cp *contribPipeline) http.Handler {
 			contribError(w, http.StatusBadRequest, "images_mismatch", msg)
 			return
 		}
+		if msg := contribVideosMismatch(cp.line, c, req.Videos); msg != "" {
+			contribError(w, http.StatusBadRequest, "videos_mismatch", msg)
+			return
+		}
 		if reason := c.missing(); reason != "" {
 			contribError(w, http.StatusBadRequest, "incomplete", reason)
 			return
 		}
 		job, _, err := cp.submit(contribSubmission{DraftID: req.DraftID, Version: req.Version, Hash: req.Hash,
-			Member: req.Member, Content: c, Images: req.Images})
+			Member: req.Member, Content: c, Images: req.Images, Videos: req.Videos})
 		switch {
 		case errors.Is(err, errContribVersionConflict), errors.Is(err, errContribStaleVersion), errors.Is(err, errContribNotReturned):
 			contribError(w, http.StatusConflict, err.Error(), "")
@@ -226,6 +231,31 @@ func contribImagesMismatch(line contribLine, c contribContent, images map[string
 	return ""
 }
 
+// contribVideosMismatch videos 必须正好是正文里的那些视频，一个不多一个不少；地址取法同图（这条线投稿站的审稿地址），
+// 大小在投稿系统的上限以内。
+func contribVideosMismatch(line contribLine, c contribContent, videos map[string]contribVideo) string {
+	ids := c.videoIDs()
+	if len(ids) != len(videos) {
+		return "视频清单和正文用到的视频数量不一样"
+	}
+	for _, id := range ids {
+		v, ok := videos[id]
+		switch {
+		case !ok:
+			return "缺视频 " + id
+		case !line.reviewImageURLAllowed(v.URL):
+			return "视频 " + id + " 的地址不是投稿系统的审稿地址"
+		case !contribSHA256Re.MatchString(v.SHA256):
+			return "视频 " + id + " 的 sha256 不对"
+		case v.Size < 1 || v.Size > contribVideoMaxBytes:
+			return "视频 " + id + " 的大小不对（200 兆以内）"
+		case v.Width < 1 || v.Height < 1:
+			return "视频 " + id + " 没有尺寸"
+		}
+	}
+	return ""
+}
+
 var contribSHA256Re = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // serve 每条装上的线开它的本机端口：只给投稿系统。起不来只记日志，不拖主服务。
@@ -288,13 +318,13 @@ func registerContribRoutes(mux *http.ServeMux, p *publishPipeline, auth *authSer
 				}
 			}
 		}
-		body, err := withContribImageURLs(job.HTML, contribReviewURLs(job))
+		body, err := withContribMediaURLs(job.HTML, contribReviewURLs(job))
 		if err != nil {
 			http.NotFound(w, r)
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src https: data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src https: data:; media-src https:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		_, _ = io.WriteString(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>`+
 			html.EscapeString(job.Content.Title)+`</title></head><body style="margin:0;background:#fff"><main style="max-width:680px;margin:0 auto;padding:24px 16px"><h1 style="font-size:24px;line-height:1.4">`+

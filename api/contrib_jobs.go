@@ -48,6 +48,7 @@ type contribJob struct {
 	Member  contribMember           `json:"member"`
 	Content contribContent          `json:"content"`
 	Images  map[string]contribImage `json:"images"`
+	Videos  map[string]contribVideo `json:"videos,omitempty"`
 
 	// 这一版排出来、查过的
 	HTML       string                 `json:"html,omitempty"` // 图是占位地址
@@ -72,9 +73,10 @@ type contribJob struct {
 	Reason        string           `json:"reason,omitempty"`  // 这一版拒绝的原因（推给投稿站，投稿人看）
 	Returns       []contribReturn  `json:"returns,omitempty"` // 每次拒绝：第几次提交、原因；交新版也留着，新卡上列出来
 
-	Mirrored    map[string]string `json:"mirrored,omitempty"` // 图片编号 → 转存后的公开地址（通过以后才传，同一张只传一次）
-	ArticleURL  string            `json:"article_url,omitempty"`
-	PublishedAt string            `json:"published_at,omitempty"`
+	Mirrored       map[string]string `json:"mirrored,omitempty"`        // 图片编号 → 转存后的公开地址（通过以后才传，同一张只传一次）
+	MirroredVideos map[string]string `json:"mirrored_videos,omitempty"` // 视频编号 → 转存后的公开地址，同上
+	ArticleURL     string            `json:"article_url,omitempty"`
+	PublishedAt    string            `json:"published_at,omitempty"`
 
 	StatusCallback publishStatusCallback `json:"status_callback,omitempty"`
 }
@@ -216,6 +218,7 @@ type contribSubmission struct {
 	Member  contribMember
 	Content contribContent
 	Images  map[string]contribImage
+	Videos  map[string]contribVideo
 }
 
 var (
@@ -257,7 +260,7 @@ func (s *contribJobStore) submit(sub contribSubmission) (contribJob, bool, error
 			return cur, false, errContribNotReturned
 		}
 		j := &doc.Jobs[idx]
-		j.Version, j.Hash, j.Member, j.Content, j.Images = sub.Version, sub.Hash, sub.Member, sub.Content, sub.Images
+		j.Version, j.Hash, j.Member, j.Content, j.Images, j.Videos = sub.Version, sub.Hash, sub.Member, sub.Content, sub.Images, sub.Videos
 		j.Stage = contribStageReceived
 		j.clearFailure()
 		j.HTML, j.RenderHash, j.FinalHash, j.Risk, j.Reason = "", "", "", nil, ""
@@ -266,7 +269,7 @@ func (s *contribJobStore) submit(sub contribSubmission) (contribJob, bool, error
 	} else {
 		doc.Jobs = append(doc.Jobs, contribJob{ID: doc.NextID, DraftID: sub.DraftID, CreatedAt: now, UpdatedAt: now,
 			Stage: contribStageReceived, Version: sub.Version, Hash: sub.Hash, Member: sub.Member, Content: sub.Content,
-			Images: sub.Images, StatusCallback: publishStatusCallback{URL: s.callbackURL}})
+			Images: sub.Images, Videos: sub.Videos, StatusCallback: publishStatusCallback{URL: s.callbackURL}})
 		doc.NextID++
 		idx = len(doc.Jobs) - 1
 	}

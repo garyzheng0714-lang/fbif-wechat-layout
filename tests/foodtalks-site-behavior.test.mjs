@@ -786,8 +786,10 @@ test('尾部清理：正文里偶现"提示："（非公众号页脚）不被误
     p('[1] 来源 A'),
   ];
   const out = applyFoodTalksBehavior(elems, DEFAULT_CONFIG, { ...REPOST, title: 'X' });
-  const joined = out.map(e => (e.runs || []).map(r => r.text).join('')).join('\n');
+  const joined = out.map(e => (e.runs || e.rest_runs || []).map(r => r.text).join('')).join('\n');
   assert.match(joined, /记得喝茶/, '正文里的"提示："不应触发切除');
+  const tip = out.find(e => e.k === 'tip');
+  assert.equal(tip.rest_runs.map(r => r.text).join(''), '记得喝茶。', '「提示：」只做标题行，不再进正文（否则排两遍）');
   assert.ok(out.some(e => e.k === 'ref-item'), '其后参考来源仍保留');
 });
 

@@ -1,8 +1,8 @@
 {
   "_note": "投稿系统 internal/blocks（FoodTalks-客户投稿）算出来的：content 是交稿时的样子，canonical、hash 是它的规范 JSON 和内容哈希。两边算法一致靠这份考。",
-  "canonical": "{\"author\":\"张三\",\"blocks\":[{\"k\":\"txt\",\"runs\":[{\"text\":\"第一段，\",\"type\":\"txt\"},{\"bold\":true,\"text\":\"加粗\",\"type\":\"txt\"},{\"href\":\"https://example.com/a?x=1\u0026y=2\",\"text\":\"官网\",\"type\":\"link\"}]},{\"k\":\"h\",\"level\":2,\"text\":\"一、市场\"},{\"k\":\"h\",\"level\":3,\"text\":\"1. 细分\"},{\"dataH\":\"720\",\"dataRatio\":\"0.6667\",\"dataW\":\"1080\",\"k\":\"img\",\"src\":\"contrib-image:img_body01\"},{\"k\":\"cap\",\"text\":\"图注 \u003c说明\u003e\"},{\"k\":\"cap\",\"text\":\"图片来源：示例\"},{\"k\":\"txt\",\"runs\":[{\"text\":\"结尾 \\\\ 反斜杠 \\u2028 行分隔\",\"type\":\"txt\"}]},{\"k\":\"table\",\"rows\":[[{\"header\":true,\"runs\":[{\"text\":\"排名\",\"type\":\"txt\"}]},{\"header\":true,\"runs\":[{\"text\":\"公司 \u003c名称\u003e\",\"type\":\"txt\"}]},{\"header\":true,\"runs\":[{\"text\":\"营收(百万美元)\",\"type\":\"txt\"}]}],[{\"runs\":[{\"text\":\"97\",\"type\":\"txt\"}]},{\"runs\":[{\"bold\":true,\"text\":\"雀巢\",\"type\":\"txt\"},{\"text\":\"\\n\",\"type\":\"txt\"},{\"href\":\"https://example.com/n?a=1\u0026b=2\",\"text\":\"官网\",\"type\":\"link\"}]},{}]]},{\"k\":\"txt\",\"runs\":[{\"text\":\"表后一段\",\"type\":\"txt\"}]}],\"coverImageId\":\"img_cover01\",\"sourceName\":\"示例食品有限公司\",\"subtype\":\"industry_trend\",\"summary\":\"一句话摘要：\\\"零添加\\\"\",\"title\":\"「新品」A\u0026B 公司发布 \u003c低糖\u003e 酸奶\"}",
+  "canonical": "{\"author\":\"张三\",\"blocks\":[{\"k\":\"txt\",\"runs\":[{\"text\":\"第一段，\",\"type\":\"txt\"},{\"bold\":true,\"text\":\"加粗\",\"type\":\"txt\"},{\"href\":\"https://example.com/a?x=1&y=2\",\"text\":\"官网\",\"type\":\"link\"}]},{\"k\":\"h\",\"level\":2,\"text\":\"一、市场\"},{\"k\":\"h\",\"level\":3,\"text\":\"1. 细分\"},{\"k\":\"h\",\"level\":4,\"text\":\"（1）三级 <小标题>\"},{\"dataH\":\"720\",\"dataRatio\":\"0.6667\",\"dataW\":\"1080\",\"k\":\"img\",\"src\":\"contrib-image:img_body01\"},{\"k\":\"cap\",\"text\":\"图注 <说明>\"},{\"k\":\"cap\",\"text\":\"图片来源：示例\"},{\"k\":\"txt\",\"runs\":[{\"text\":\"结尾 \\\\ 反斜杠 \\u2028 行分隔\",\"type\":\"txt\"}]},{\"k\":\"table\",\"rows\":[[{\"header\":true,\"runs\":[{\"text\":\"排名\",\"type\":\"txt\"}]},{\"header\":true,\"runs\":[{\"text\":\"公司 <名称>\",\"type\":\"txt\"}]},{\"header\":true,\"runs\":[{\"text\":\"营收(百万美元)\",\"type\":\"txt\"}]}],[{\"runs\":[{\"text\":\"97\",\"type\":\"txt\"}]},{\"runs\":[{\"bold\":true,\"text\":\"雀巢\",\"type\":\"txt\"},{\"text\":\"\\n\",\"type\":\"txt\"},{\"href\":\"https://example.com/n?a=1&b=2\",\"text\":\"官网\",\"type\":\"link\"}]},{}]]},{\"k\":\"txt\",\"runs\":[{\"text\":\"表后一段\",\"type\":\"txt\"}]},{\"k\":\"li\",\"runs\":[{\"text\":\"无序一项\",\"type\":\"txt\"}]},{\"k\":\"li\",\"runs\":[{\"text\":\"无序二项，\",\"type\":\"txt\"},{\"bold\":true,\"text\":\"加粗\",\"type\":\"txt\"}]},{\"k\":\"li\",\"ordered\":true,\"runs\":[{\"text\":\"有序一项\",\"type\":\"txt\"}]},{\"k\":\"li\",\"ordered\":true,\"runs\":[{\"href\":\"https://example.com/li?a=1&b=2\",\"text\":\"有序二项链接\",\"type\":\"link\"}]},{\"k\":\"li\",\"runs\":[{\"text\":\"ordered 为假等于不写\",\"type\":\"txt\"}]},{\"k\":\"video\",\"poster\":\"contrib-image:img_poster01\",\"src\":\"contrib-video:vid_clip01\"},{\"k\":\"cap\",\"text\":\"视频说明\"},{\"k\":\"table\",\"rows\":[[{\"colspan\":2,\"header\":true,\"runs\":[{\"text\":\"合并表头\",\"type\":\"txt\"}]},{\"header\":true,\"runs\":[{\"text\":\"第三列\",\"type\":\"txt\"}]}],[{\"rowspan\":2,\"runs\":[{\"text\":\"伸两行\",\"type\":\"txt\"}]},{\"runs\":[{\"text\":\"b\",\"type\":\"txt\"}]},{\"runs\":[{\"text\":\"c\",\"type\":\"txt\"}]}],[{\"runs\":[{\"text\":\"e\",\"type\":\"txt\"}]},{\"runs\":[{\"text\":\"f\",\"type\":\"txt\"}]}],[{\"colspan\":3,\"rowspan\":2,\"runs\":[{\"text\":\"整行伸两行\",\"type\":\"txt\"}]}],[]]}],\"coverImageId\":\"img_cover01\",\"sourceName\":\"示例食品有限公司\",\"subtype\":\"industry_trend\",\"summary\":\"一句话摘要：\\\"零添加\\\"\",\"title\":\"「新品」A&B 公司发布 <低糖> 酸奶\"}",
   "content": {
-    "title": "「新品」A\u0026B 公司发布 \u003c低糖\u003e 酸奶",
+    "title": "「新品」A&B 公司发布 <低糖> 酸奶",
     "subtype": "industry_trend",
     "summary": "一句话摘要：\"零添加\"",
     "sourceName": "示例食品有限公司",
@@ -24,7 +24,7 @@
           {
             "type": "link",
             "text": "官网",
-            "href": "https://example.com/a?x=1\u0026y=2"
+            "href": "https://example.com/a?x=1&y=2"
           }
         ]
       },
@@ -39,6 +39,11 @@
         "level": 3
       },
       {
+        "k": "h",
+        "level": 4,
+        "text": "（1）三级 <小标题>"
+      },
+      {
         "k": "img",
         "src": "contrib-image:img_body01",
         "dataW": "1080",
@@ -47,7 +52,7 @@
       },
       {
         "k": "cap",
-        "text": "图注 \u003c说明\u003e"
+        "text": "图注 <说明>"
       },
       {
         "k": "cap",
@@ -58,7 +63,7 @@
         "runs": [
           {
             "type": "txt",
-            "text": "结尾 \\ 反斜杠 \u2028 行分隔"
+            "text": "结尾 \\ 反斜杠   行分隔"
           }
         ]
       },
@@ -79,7 +84,7 @@
               "runs": [
                 {
                   "type": "txt",
-                  "text": "公司 \u003c名称\u003e"
+                  "text": "公司 <名称>"
                 }
               ],
               "header": true
@@ -117,7 +122,7 @@
                 {
                   "type": "link",
                   "text": "官网",
-                  "href": "https://example.com/n?a=1\u0026b=2"
+                  "href": "https://example.com/n?a=1&b=2"
                 }
               ],
               "header": false
@@ -134,8 +139,156 @@
             "text": "表后一段"
           }
         ]
+      },
+      {
+        "k": "li",
+        "runs": [
+          {
+            "type": "txt",
+            "text": "无序一项"
+          }
+        ]
+      },
+      {
+        "k": "li",
+        "runs": [
+          {
+            "type": "txt",
+            "text": "无序二项，"
+          },
+          {
+            "type": "txt",
+            "text": "加粗",
+            "bold": true
+          }
+        ]
+      },
+      {
+        "k": "li",
+        "ordered": true,
+        "runs": [
+          {
+            "type": "txt",
+            "text": "有序一项"
+          }
+        ]
+      },
+      {
+        "k": "li",
+        "ordered": true,
+        "runs": [
+          {
+            "type": "link",
+            "text": "有序二项链接",
+            "href": "https://example.com/li?a=1&b=2"
+          }
+        ]
+      },
+      {
+        "k": "li",
+        "ordered": false,
+        "runs": [
+          {
+            "type": "txt",
+            "text": "ordered 为假等于不写"
+          }
+        ]
+      },
+      {
+        "k": "video",
+        "src": "contrib-video:vid_clip01",
+        "poster": "contrib-image:img_poster01"
+      },
+      {
+        "k": "cap",
+        "text": "视频说明"
+      },
+      {
+        "k": "table",
+        "rows": [
+          [
+            {
+              "header": true,
+              "colspan": 2,
+              "runs": [
+                {
+                  "type": "txt",
+                  "text": "合并表头"
+                }
+              ]
+            },
+            {
+              "header": true,
+              "runs": [
+                {
+                  "type": "txt",
+                  "text": "第三列"
+                }
+              ]
+            }
+          ],
+          [
+            {
+              "rowspan": 2,
+              "runs": [
+                {
+                  "type": "txt",
+                  "text": "伸两行"
+                }
+              ]
+            },
+            {
+              "runs": [
+                {
+                  "type": "txt",
+                  "text": "b"
+                }
+              ]
+            },
+            {
+              "colspan": 1,
+              "runs": [
+                {
+                  "type": "txt",
+                  "text": "c"
+                }
+              ]
+            }
+          ],
+          [
+            {
+              "runs": [
+                {
+                  "type": "txt",
+                  "text": "e"
+                }
+              ]
+            },
+            {
+              "runs": [
+                {
+                  "type": "txt",
+                  "text": "f"
+                }
+              ]
+            }
+          ],
+          [
+            {
+              "colspan": 3,
+              "rowspan": 2,
+              "runs": [
+                {
+                  "type": "txt",
+                  "text": "整行伸两行"
+                }
+              ]
+            }
+          ],
+          []
+        ]
       }
     ]
   },
-  "hash": "sha256:5fd9f5a4183199736ec7c48d028996b63381c13b38156de90ce20e2254369c41"
+  "hash": "sha256:216c5a8cef1a9799eefd9784bc0fbc14fd5d579dd0384f7974d18340fee5b217"
 }

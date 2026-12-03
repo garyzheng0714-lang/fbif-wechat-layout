@@ -161,7 +161,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "列表里的一项，连着的几项是同一个列表。原文是有序还是无序列表不区分",
+          "description": "列表里的一项。连着的几项、ordered 相同的是同一个列表；ordered 为 true 是有序列表，不写是无序。不嵌套",
           "properties": {
             "blankBefore": {
               "description": "原文在这块前面有一个空段。公众号据此留出段距，FoodTalks 写成空段，头条号、百家号不管",
@@ -170,6 +170,10 @@
             "k": {
               "const": "li",
               "description": "列表项"
+            },
+            "ordered": {
+              "description": "列表项在有序列表（1、2、3）里才写 true，每个列表从 1 数起；不写是无序列表（圆点）",
+              "type": "boolean"
             },
             "runs": {
               "description": "行内片段，按顺序拼起来就是这一段；加粗、斜体、字色、字号、链接和段内换行都在片段上",
@@ -191,7 +195,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "一张表格，保留行列和表头格",
+          "description": "一张表格，保留行列、表头格和合并格子（格子上的 colspan、rowspan）",
           "properties": {
             "blankBefore": {
               "description": "原文在这块前面有一个空段。公众号据此留出段距，FoodTalks 写成空段，头条号、百家号不管",
@@ -291,9 +295,17 @@
     "tableCell": {
       "additionalProperties": false,
       "properties": {
+        "colspan": {
+          "description": "往右合并几格（2 起），不合并不写",
+          "type": "integer"
+        },
         "header": {
           "description": "表头格（原文 th 或表头行）",
           "type": "boolean"
+        },
+        "rowspan": {
+          "description": "往下合并几行（2 起），不合并不写；被它盖住的格子在下面几行里不列",
+          "type": "integer"
         },
         "runs": {
           "description": "单元格里的文字片段",

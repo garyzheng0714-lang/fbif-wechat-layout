@@ -4,9 +4,11 @@ package main
 // 框架方案 docs/adr/2026-11-29-客户投稿-框架方案.md 9.2 节的甲）。
 //
 // 格式是投稿系统（FoodTalks-客户投稿 仓库 internal/blocks）定的 L 正文块子集，约定在它的 docs/接口.md：
-// 只有 txt（片段只许 txt、link，只许 text、bold、href）、h（level 2、3）、img（src 只许 contrib-image:<编号>）、
-// cap（紧跟图片或图注）、table（1 至 100 行、每行 1 至 20 格、各行格数一样，格子只有 runs、header，
-// runs 和段落一样、空格子可以没有）。这里照样严格查一遍：多一个字段、多一种块整次拒收。
+// 只有 txt（片段只许 txt、link，只许 text、bold、href）、li（片段同段落，ordered 为真是有序列表）、h（level 2、3、4）、
+// img（src 只许 contrib-image:<编号>）、video（src 只许 contrib-video:<编号>，poster 可省、只许 contrib-image:<编号>）、
+// cap（紧跟图片、视频或图注）、table（1 至 1000 行、表宽 1 至 20 格，格子只有 runs、header、colspan、rowspan，
+// 合并按 HTML 表格的意思，见 contribTableShape）。这里照样严格查一遍：多一个字段、多一种块整次拒收；
+// 投稿系统会把 ordered:false、colspan:1、rowspan:1 规范成不写，这里也一样。
 // 内容哈希 = 规范 JSON（键按字节序排、无多余空白、不转义 HTML 字符）的 sha256，两边对同一份算；
 // 两边算法一致由 testdata/contrib-hash.json 里投稿系统算出来的样例守着。
 
@@ -19,16 +21,19 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 )
 
 const (
-	contribImagePrefix      = "contrib-image:"               // 正文块和封面引用投稿图的写法
-	contribImagePlaceholder = "https://contrib.invalid/img/" // 排出来的 HTML 里图先写成这个，用到时再换成真地址
+	contribImagePrefix      = "contrib-image:"                 // 正文块和封面引用投稿图的写法
+	contribVideoPrefix      = "contrib-video:"                 // 正文块引用投稿视频的写法
+	contribImagePlaceholder = "https://contrib.invalid/img/"   // 排出来的 HTML 里图先写成这个，用到时再换成真地址
+	contribVideoPlaceholder = "https://contrib.invalid/video/" // 视频同理
 	contribTitleMaxRunes    = 64
-	contribTableMaxRows     = 100
+	contribTableMaxRows     = 1000
 	contribTableMaxCols     = 20
 )
 
@@ -51,18 +56,22 @@ type contribBlock struct {
 	K         string          `json:"k"`
 	Rows      [][]contribCell `json:"rows,omitempty"`
 	Runs      []contribRun    `json:"runs,omitempty"`
+	Ordered   bool            `json:"ordered,omitempty"`
 	Text      string          `json:"text,omitempty"`
 	Level     int             `json:"level,omitempty"`
 	Src       string          `json:"src,omitempty"`
+	Poster    string          `json:"poster,omitempty"`
 	DataW     string          `json:"dataW,omitempty"`
 	DataH     string          `json:"dataH,omitempty"`
 	DataRatio string          `json:"dataRatio,omitempty"`
 }
 
-// contribCell 表格的一格；header 为假和 bold 一样省掉。
+// contribCell 表格的一格；header 为假和 bold 一样省掉，合并格数 1 也省掉。
 type contribCell struct {
-	Runs   []contribRun `json:"runs,omitempty"`
-	Header bool         `json:"header,omitempty"`
+	Runs    []contribRun `json:"runs,omitempty"`
+	Header  bool         `json:"header,omitempty"`
+	Colspan contribSpan  `json:"colspan,omitempty"`
+	Rowspan contribSpan  `json:"rowspan,omitempty"`
 }
 
 type contribRun struct {
@@ -88,14 +97,23 @@ type contribImage struct {
 	Height int    `json:"height"`
 }
 
+// contribVideo 一段投稿视频（H.264 的 mp4，200 兆以内，投稿系统校验过）：审稿地址、文件字节的 sha256 和大小。
+type contribVideo struct {
+	URL    string `json:"url"`
+	SHA256 string `json:"sha256"`
+	Size   int64  `json:"size"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+}
+
 var errContribContent = errors.New("invalid_content")
 
-// contribImageRef 图怎么引用：交稿是 contrib-image:<编号>，排版预览是占位地址。
+// contribImageRef 图和视频怎么引用：交稿是 contrib-image:<编号>、contrib-video:<编号>，排版预览是占位地址。
 type contribImageRef int
 
 const (
-	contribRefStored      contribImageRef = iota // 交稿：contrib-image:<编号>
-	contribRefPlaceholder                        // 排版预览：https://contrib.invalid/img/<编号>
+	contribRefStored      contribImageRef = iota // 交稿：contrib-image:<编号>、contrib-video:<编号>
+	contribRefPlaceholder                        // 排版预览：https://contrib.invalid/img/<编号>、…/video/<编号>
 )
 
 // parseContribContent 严格读一份内容：多字段、多一种块、写法不对都拒。
@@ -132,10 +150,16 @@ func parseContribContent(raw json.RawMessage, ref contribImageRef) (contribConte
 		if b.K != "table" && len(b.Rows) > 0 {
 			return bad(path, "只有表格有 rows")
 		}
+		if b.K != "li" && b.Ordered {
+			return bad(path, "只有列表项有 ordered")
+		}
+		if b.K != "video" && b.Poster != "" {
+			return bad(path, "只有视频有 poster")
+		}
 		switch b.K {
-		case "txt":
-			if len(b.Runs) == 0 || b.Text != "" || b.Level != 0 || b.Src != "" || hasData {
-				return bad(path, "段落只有 runs")
+		case "txt", "li":
+			if b.Text != "" || b.Level != 0 || b.Src != "" || hasData {
+				return bad(path, "段落、列表项只有 runs")
 			}
 			if rp, msg := contribBadRun(path, b.Runs); msg != "" {
 				return bad(rp, msg)
@@ -144,30 +168,27 @@ func parseContribContent(raw json.RawMessage, ref contribImageRef) (contribConte
 			if len(b.Runs) > 0 || b.Text != "" || b.Level != 0 || b.Src != "" || hasData {
 				return bad(path, "表格只有 rows")
 			}
-			if len(b.Rows) == 0 || len(b.Rows) > contribTableMaxRows {
-				return bad(path+".rows", "表格 1 至 100 行")
+			if rp, msg := contribTableShape(path+".rows", b.Rows); msg != "" {
+				return bad(rp, msg)
 			}
 			for ri, row := range b.Rows {
-				rowPath := path + ".rows[" + strconv.Itoa(ri) + "]"
-				if len(row) == 0 || len(row) > contribTableMaxCols || len(row) != len(b.Rows[0]) {
-					return bad(rowPath, "每行 1 至 20 格，各行格数一样")
-				}
 				for ci, cell := range row {
-					if rp, msg := contribBadRun(rowPath+"["+strconv.Itoa(ci)+"]", cell.Runs); msg != "" {
+					if rp, msg := contribBadRun(path+".rows["+strconv.Itoa(ri)+"]["+strconv.Itoa(ci)+"]", cell.Runs); msg != "" {
 						return bad(rp, msg)
 					}
 				}
 			}
+			c.Blocks[i].Rows = contribNormalizeSpans(b.Rows)
 		case "h":
-			if b.Text == "" || (b.Level != 2 && b.Level != 3) || len(b.Runs) > 0 || b.Src != "" || hasData {
-				return bad(path, "小标题只有 text 和 2、3 两级")
+			if b.Text == "" || b.Level < 2 || b.Level > 4 || len(b.Runs) > 0 || b.Src != "" || hasData {
+				return bad(path, "小标题只有 text 和 2、3、4 三级")
 			}
 		case "cap":
 			if b.Text == "" || len(b.Runs) > 0 || b.Level != 0 || b.Src != "" || hasData {
 				return bad(path, "图注只有 text")
 			}
-			if i == 0 || (c.Blocks[i-1].K != "img" && c.Blocks[i-1].K != "cap") {
-				return bad(path, "图注前面要紧跟图片或图注")
+			if i == 0 || !contribCaptionFollows(c.Blocks[i-1].K) {
+				return bad(path, "图注前面要紧跟图片、视频或图注")
 			}
 		case "img":
 			if len(b.Runs) > 0 || b.Text != "" || b.Level != 0 {
@@ -175,6 +196,16 @@ func parseContribContent(raw json.RawMessage, ref contribImageRef) (contribConte
 			}
 			if _, ok := contribImageID(b.Src, ref); !ok {
 				return bad(path+".src", "图片只许引用投稿系统的图")
+			}
+		case "video":
+			if len(b.Runs) > 0 || b.Text != "" || b.Level != 0 || hasData {
+				return bad(path, "视频只有 src 和 poster")
+			}
+			if _, ok := contribVideoID(b.Src, ref); !ok {
+				return bad(path+".src", "视频只许引用投稿系统的视频")
+			}
+			if _, ok := contribImageID(b.Poster, ref); b.Poster != "" && !ok {
+				return bad(path+".poster", "视频封面只许引用投稿系统的图")
 			}
 		default:
 			return bad(path+".k", "不收这种块")
@@ -184,6 +215,94 @@ func parseContribContent(raw json.RawMessage, ref contribImageRef) (contribConte
 		}
 	}
 	return c, nil
+}
+
+func contribCaptionFollows(k string) bool { return k == "img" || k == "video" || k == "cap" }
+
+// contribTableShape 按 HTML 表格的意思核对形状（和投稿系统 internal/blocks parseRows 同一个算法）：每行只列从这一行开始的格子，
+// 每格放进这一行最左边的空位；算上上面伸下来的格子以后每行一样宽（第一行定宽）；合并不能重叠、不能伸出表外；
+// 被上面整行盖住的行是空数组。1 至 1000 行，表宽 1 至 20 格。
+func contribTableShape(path string, rows [][]contribCell) (string, string) {
+	if len(rows) == 0 || len(rows) > contribTableMaxRows {
+		return path, "表格 1 至 1000 行"
+	}
+	var below [contribTableMaxCols]int // 每一列还要往下盖住几行
+	width := 0
+	for ri, row := range rows {
+		rowPath := path + "[" + strconv.Itoa(ri) + "]"
+		var taken [contribTableMaxCols]bool
+		for col := range below {
+			if below[col] > 0 {
+				taken[col] = true
+				below[col]--
+			}
+		}
+		for ci, cell := range row {
+			cellPath := rowPath + "[" + strconv.Itoa(ci) + "]"
+			if cell.Colspan > contribTableMaxCols || cell.Rowspan > contribTableMaxRows {
+				return cellPath, "合并格数不对"
+			}
+			start := 0
+			for start < contribTableMaxCols && taken[start] {
+				start++
+			}
+			span := max(int(cell.Colspan), 1)
+			if start+span > contribTableMaxCols {
+				return cellPath, "表格最多 20 列"
+			}
+			for col := start; col < start+span; col++ {
+				if taken[col] {
+					return cellPath, "合并的格子和上面伸下来的格子重叠了"
+				}
+				taken[col] = true
+				below[col] = max(int(cell.Rowspan), 1) - 1
+			}
+		}
+		filled := 0
+		for filled < contribTableMaxCols && taken[filled] {
+			filled++
+		}
+		if ri == 0 {
+			if filled == 0 {
+				return rowPath, "第一行至少一格"
+			}
+			width = filled
+		}
+		if filled != width || slices.Contains(taken[filled:], true) {
+			return rowPath, "算上上面伸下来的格子，每行要和第一行一样宽"
+		}
+	}
+	if slices.ContainsFunc(below[:], func(n int) bool { return n > 0 }) {
+		return path, "合并的格子伸出了表格最后一行"
+	}
+	return "", ""
+}
+
+// contribSpan 合并格数：写了就得是 1 起的整数（0、小数、null 都拒，和投稿系统 optionalSpan 一样），上限在 contribTableShape 查。
+type contribSpan int
+
+func (s *contribSpan) UnmarshalJSON(b []byte) error {
+	n, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || n < 1 {
+		return errors.New("合并格数要是 1 起的整数")
+	}
+	*s = contribSpan(n)
+	return nil
+}
+
+// contribNormalizeSpans 合并格数 1 规范成不写（投稿系统同样规范，哈希才对得上）。
+func contribNormalizeSpans(rows [][]contribCell) [][]contribCell {
+	for _, row := range rows {
+		for i := range row {
+			if row[i].Colspan == 1 {
+				row[i].Colspan = 0
+			}
+			if row[i].Rowspan == 1 {
+				row[i].Rowspan = 0
+			}
+		}
+	}
+	return rows
 }
 
 // contribBadRun 段落和格子共用的片段规矩；有不对的返回哪一片、哪里不对。
@@ -208,6 +327,15 @@ func contribImageID(src string, ref contribImageRef) (string, bool) {
 	prefix := contribImagePrefix
 	if ref == contribRefPlaceholder {
 		prefix = contribImagePlaceholder
+	}
+	id, ok := strings.CutPrefix(src, prefix)
+	return id, ok && contribImageIDRe.MatchString(id)
+}
+
+func contribVideoID(src string, ref contribImageRef) (string, bool) {
+	prefix := contribVideoPrefix
+	if ref == contribRefPlaceholder {
+		prefix = contribVideoPlaceholder
 	}
 	id, ok := strings.CutPrefix(src, prefix)
 	return id, ok && contribImageIDRe.MatchString(id)
@@ -250,24 +378,40 @@ func (c contribContent) hash() string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-// imageIDs 用到的图：封面在前，按出现顺序，不重复（交稿时的 contrib-image: 写法）。
+// imageIDs 用到的图：封面在前，再按出现顺序排正文图和视频封面图，不重复（交稿时的写法；同投稿系统 ImageIDs）。
 func (c contribContent) imageIDs() []string {
+	images, _ := c.mediaIDs()
+	return images
+}
+
+// videoIDs 正文里的视频，按出现顺序、不重复（同投稿系统 VideoIDs）。
+func (c contribContent) videoIDs() []string {
+	_, videos := c.mediaIDs()
+	return videos
+}
+
+func (c contribContent) mediaIDs() (images, videos []string) {
 	seen := map[string]bool{}
-	var ids []string
-	add := func(id string) {
+	add := func(list *[]string, id string) {
 		if id != "" && !seen[id] {
 			seen[id] = true
-			ids = append(ids, id)
+			*list = append(*list, id)
 		}
 	}
-	add(c.CoverImageID)
+	add(&images, c.CoverImageID)
 	for _, b := range c.Blocks {
-		if b.K == "img" {
+		switch b.K {
+		case "img":
 			id, _ := contribImageID(b.Src, contribRefStored)
-			add(id)
+			add(&images, id)
+		case "video":
+			id, _ := contribVideoID(b.Src, contribRefStored)
+			add(&videos, id)
+			poster, _ := contribImageID(b.Poster, contribRefStored)
+			add(&images, poster)
 		}
 	}
-	return ids
+	return images, videos
 }
 
 // missing 交稿时还缺什么（投稿系统提交前已经查过，这里再挡一道）。
@@ -288,21 +432,28 @@ func (c contribContent) missing() string {
 	return ""
 }
 
-// layoutBlocks 交给渲染器的正文块：图一律写成占位地址，尺寸照内容里写的；表格逐格带上片段和表头标记。
+// layoutBlocks 交给渲染器的正文块：图、视频一律写成占位地址，尺寸照内容里写的；表格逐格带上片段、表头标记和合并格数。
 func (c contribContent) layoutBlocks(ref contribImageRef) []Block {
 	out := make([]Block, 0, len(c.Blocks))
 	for _, b := range c.Blocks {
-		lb := Block{K: b.K, Text: b.Text, Level: b.Level, DataW: b.DataW, DataH: b.DataH, DataRatio: b.DataRatio, Runs: contribLayoutRuns(b.Runs)}
+		lb := Block{K: b.K, Text: b.Text, Level: b.Level, Ordered: b.Ordered, DataW: b.DataW, DataH: b.DataH, DataRatio: b.DataRatio, Runs: contribLayoutRuns(b.Runs)}
 		for _, row := range b.Rows {
 			cells := make([]TableCell, len(row))
 			for i, cell := range row {
-				cells[i] = TableCell{Runs: contribLayoutRuns(cell.Runs), Header: cell.Header}
+				cells[i] = TableCell{Runs: contribLayoutRuns(cell.Runs), Header: cell.Header, Colspan: int(cell.Colspan), Rowspan: int(cell.Rowspan)}
 			}
 			lb.Rows = append(lb.Rows, cells)
 		}
-		if b.K == "img" {
+		switch b.K {
+		case "img":
 			id, _ := contribImageID(b.Src, ref)
 			lb.Src = contribImagePlaceholder + id
+		case "video":
+			id, _ := contribVideoID(b.Src, ref)
+			lb.Src = contribVideoPlaceholder + id
+			if poster, ok := contribImageID(b.Poster, ref); ok {
+				lb.Poster = contribImagePlaceholder + poster
+			}
 		}
 		out = append(out, lb)
 	}
@@ -329,7 +480,7 @@ func (c contribContent) plainText() string {
 	var lines []string
 	for _, b := range c.Blocks {
 		switch b.K {
-		case "txt":
+		case "txt", "li":
 			lines = append(lines, runsText(b.Runs))
 		case "h", "cap":
 			lines = append(lines, b.Text)
@@ -346,22 +497,32 @@ func (c contribContent) plainText() string {
 	return strings.Join(lines, "\n")
 }
 
-var contribPlaceholderRe = regexp.MustCompile(regexp.QuoteMeta(contribImagePlaceholder) + `([A-Za-z0-9_-]{1,64})`)
+var contribPlaceholderRe = regexp.MustCompile(`(` + regexp.QuoteMeta(contribImagePlaceholder) + `|` + regexp.QuoteMeta(contribVideoPlaceholder) + `)([A-Za-z0-9_-]{1,64})`)
 
-// withContribImageURLs 把 HTML 里的占位地址换成真地址；有一张换不了就报错，不留占位地址进 FoodTalks。
-func withContribImageURLs(html string, urls map[string]string) (string, error) {
+// contribMediaURLs 这一次图和视频各用什么地址（草稿用审稿地址，公开用转存后的地址）。
+type contribMediaURLs struct {
+	images map[string]string
+	videos map[string]string
+}
+
+// withContribMediaURLs 把 HTML 里图和视频的占位地址换成真地址；有一处换不了就报错，不留占位地址进 FoodTalks。
+func withContribMediaURLs(html string, urls contribMediaURLs) (string, error) {
 	var missing []string
 	out := contribPlaceholderRe.ReplaceAllStringFunc(html, func(m string) string {
-		id := strings.TrimPrefix(m, contribImagePlaceholder)
-		u, ok := urls[id]
-		if !ok || u == "" {
-			missing = append(missing, id)
+		sub := contribPlaceholderRe.FindStringSubmatch(m)
+		table, what := urls.images, "图"
+		if sub[1] == contribVideoPlaceholder {
+			table, what = urls.videos, "视频"
+		}
+		u := table[sub[2]]
+		if u == "" {
+			missing = append(missing, what+" "+sub[2])
 			return m
 		}
 		return strings.ReplaceAll(u, "&", "&amp;")
 	})
 	if len(missing) > 0 {
-		return "", fmt.Errorf("这几张图没有地址：%s", strings.Join(missing, "、"))
+		return "", fmt.Errorf("这几处没有地址：%s", strings.Join(missing, "、"))
 	}
 	return out, nil
 }

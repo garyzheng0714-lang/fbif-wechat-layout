@@ -551,6 +551,26 @@ function creditLineTester(behavior = {}) {
   };
 }
 
+// 去掉 runs 开头 n 个字（跨片段），其余片段原样保留（链接、加粗不丢）；去完没字的片段不留。
+function dropLeadingChars(runs, n) {
+  const out = [];
+  let left = n;
+  for (const r of runs || []) {
+    const t = String((r && r.text) || '');
+    if (left >= t.length && r && (r.type === 'txt' || r.type === 'link')) {
+      left -= t.length;
+      continue;
+    }
+    if (left > 0 && r && (r.type === 'txt' || r.type === 'link')) {
+      out.push({ ...r, text: t.slice(left) });
+      left = 0;
+      continue;
+    }
+    out.push(r);
+  }
+  return out;
+}
+
 function isEmptyP(e) {
   if (!e || e.k !== 'p') return false;
   return runsToText(e.runs).trim() === '';
@@ -563,8 +583,13 @@ function firstNonEmptyPIndex(elems) {
   return -1;
 }
 
+// opts.asWritten：客户投稿照作者写的排（2026-12-03 用户：测试站复刻稿文末「本文为中国企业家杂志…原创」被改成
+// FBIF 原创、链接丢了，后面的商务合作、加群、二维码全被切掉，「这些毛病全部都要改」）。只换样式，不动内容：
+// 不切公众号导流尾、不并署名行、不删文末署名行（只套小字样式）、不补也不改写文末声明；有链接或加粗的开头署名行
+// 照普通段落排，免得丢链接。
 export function applyFoodTalksBehavior(elems, config = {}, opts = {}) {
   if (!Array.isArray(elems)) return elems;
+  const asWritten = !!opts.asWritten;
 
   const behavior = (config && config.behavior) || {};
   const authorRe    = behaviorFieldRegex(behavior, 'author_regex', '^\\s*作者[：:]\\s*');
@@ -587,7 +612,9 @@ export function applyFoodTalksBehavior(elems, config = {}, opts = {}) {
   // 阶段 0：切掉公众号原文尾部导流段（更多文章 / 作者名片 / 案例库 / 加群 /
   // 公众号"提示："页脚 / 二维码）。进 FoodTalks 网站一律切除——原创/转载只决定
   // CMS 来源类型和提示文案，不决定是否切尾。DOCX 没有这些标记时切点找不到，原文不动。
-  const trimmed = stripWechatTrailer(elems, trailerMarkers, tipSignatures, externalMarkers, refHeaderRe);
+  const trimmed = asWritten
+    ? { elems, cutWechatTip: false }
+    : stripWechatTrailer(elems, trailerMarkers, tipSignatures, externalMarkers, refHeaderRe);
 
   // 浅拷贝每个元素（runs 数组本身也新建），保证不原地修改输入
   const out = trimmed.elems.map(e => ({
@@ -604,7 +631,9 @@ export function applyFoodTalksBehavior(elems, config = {}, opts = {}) {
     const text = runsToText(out[firstIdx].runs);
     const isAuthorLine = authorRe.test(text) ||
       /^\s*本文(系|为).{0,40}(原创|首发|授权)/.test(text);
-    if (isAuthorLine) {
+    if (isAuthorLine && asWritten) {
+      if (!(out[firstIdx].runs || []).some(r => r && (r.type === 'link' || r.bold || r.italic))) out[firstIdx] = { k: 'author', text };
+    } else if (isAuthorLine) {
       out[firstIdx] = { k: 'author', text };
       absorbCreditLines(out, firstIdx, behavior);
     }
@@ -640,14 +669,25 @@ export function applyFoodTalksBehavior(elems, config = {}, opts = {}) {
     }
   }
 
-  // 阶段 2：提示行识别（任意 k:'p'）
+  // 阶段 2：提示行识别（任意 k:'p'）。标题行照规则的 tip_title_default 写，原文开头的「提示：」不再进正文
+  // （以前整段原样当正文，「提示：」排出来两遍，2026-12-03 投稿复刻 news/7398）；「提示：」单独一段时，
+  // 紧跟的那段就是声明正文（FoodTalks 文章页的写法），链接保留。
   for (let i = 0; i < out.length; i++) {
     const e = out[i];
     if (e.k !== 'p') continue;
     const text = runsToText(e.runs);
-    if (tipRe.test(text)) {
-      out[i] = { k: 'tip', runs: e.runs };
+    const m = text.match(tipRe);
+    if (!m) continue;
+    if (m.index !== 0) {
+      out[i] = { k: 'tip', runs: e.runs }; // 规则里的提示正则没锚在行首：整段当声明正文
+      continue;
     }
+    let rest = dropLeadingChars(e.runs, m[0].length);
+    if (!runsToText(rest).trim() && out[i + 1] && out[i + 1].k === 'p' && runsToText(out[i + 1].runs).trim()) {
+      rest = out[i + 1].runs;
+      out.splice(i + 1, 1);
+    }
+    out[i] = { k: 'tip', rest_runs: rest };
   }
 
   // 阶段 2.5：商务合作导联行（「商务合作对接请点击：…」/「如有合作意向，请移至…」）。
@@ -778,7 +818,7 @@ export function applyFoodTalksBehavior(elems, config = {}, opts = {}) {
     if (!text || text.length > 60) continue;
     tailCreditRe.lastIndex = 0;
     if (!tailCreditRe.test(text)) continue;
-    if (authorIdx < 0) {
+    if (authorIdx < 0 || asWritten) {
       out[i] = { k: 'footer-note', lines: [text] };
       continue;
     }
@@ -795,7 +835,7 @@ export function applyFoodTalksBehavior(elems, config = {}, opts = {}) {
 
   // 阶段 5：补网站口径提示页脚。
   // 公众号转载文切掉原提示页脚时需要补；网站 beta 左栏开启「提示声明」时也应生成。
-  if ((trimmed.cutWechatTip || shouldGenerateSiteTip(config)) && !out.some(e => e && e.k === 'tip')) {
+  if (!asWritten && (trimmed.cutWechatTip || shouldGenerateSiteTip(config)) && !out.some(e => e && e.k === 'tip')) {
     // 来源从【原始 elems】提取（切尾前），因为「来源：XX」行常紧邻被切的导流段。
     out.push(buildSiteFooterTipElem(opts.tipTitle || opts.title, {
       ...provenance,

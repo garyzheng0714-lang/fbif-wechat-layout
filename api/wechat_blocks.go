@@ -793,7 +793,7 @@ func (w *blockWalker) emit(cx *blockCtx) {
 	case "blockquote":
 		w.appendTextBlock(cx, Block{K: "bq", Runs: runs})
 	case "li":
-		w.appendTextBlock(cx, Block{K: "li", Runs: runs})
+		w.appendTextBlock(cx, Block{K: "li", Runs: runs, Ordered: inOrderedList(cx.node)})
 	default:
 		w.appendTextBlock(cx, Block{K: "txt", Runs: runs})
 	}
@@ -967,6 +967,22 @@ type RoleDecision struct {
 
 func (w *blockWalker) appendBlock(b Block) {
 	w.appendObservedBlock(b, ObservedBlock{})
+}
+
+// inOrderedList 列表项挂在最近的 ol 下才是有序列表；最近的是 ul 或都没有就是无序。
+func inOrderedList(n *html.Node) bool {
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p.Type != html.ElementNode {
+			continue
+		}
+		switch strings.ToLower(p.Data) {
+		case "ol":
+			return true
+		case "ul":
+			return false
+		}
+	}
+	return false
 }
 
 func (w *blockWalker) appendTextBlock(cx *blockCtx, b Block) {

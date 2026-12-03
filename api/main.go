@@ -478,13 +478,15 @@ func uploadProxyURL(configured, requestPath string) string {
 		u.Path = uploadProxyEndpointPath(u.Path, "/api/oss-upload")
 	case strings.HasSuffix(requestPath, "/api/wechat-upload"):
 		u.Path = uploadProxyEndpointPath(u.Path, "/api/wechat-upload")
+	case strings.HasSuffix(requestPath, "/api/oss-presign"):
+		u.Path = uploadProxyEndpointPath(u.Path, "/api/oss-presign")
 	}
 	return u.String()
 }
 
 func uploadProxyEndpointPath(current, endpoint string) string {
 	trimmed := strings.TrimRight(current, "/")
-	for _, legacyEndpoint := range []string{"/api/oss-upload", "/api/wechat-upload"} {
+	for _, legacyEndpoint := range []string{"/api/oss-upload", "/api/wechat-upload", "/api/oss-presign"} {
 		if strings.HasSuffix(trimmed, legacyEndpoint) {
 			return strings.TrimSuffix(trimmed, legacyEndpoint) + endpoint
 		}
