@@ -468,7 +468,8 @@ func contribLayoutRuns(runs []contribRun) []Run {
 	return out
 }
 
-// plainText 送风险检查的全文（红线 35：正文全文送模型）；表格一行一行，格子之间用竖线隔开。
+// plainText 送风险检查的全文（红线 35：正文全文送模型）；表格一行一行，格子之间用竖线隔开，
+// 合并格子照读者看到的样子摊开（contribTableText）。
 func (c contribContent) plainText() string {
 	runsText := func(runs []contribRun) string {
 		var sb strings.Builder
@@ -485,16 +486,61 @@ func (c contribContent) plainText() string {
 		case "h", "cap":
 			lines = append(lines, b.Text)
 		case "table":
-			for _, row := range b.Rows {
-				cells := make([]string, len(row))
-				for i, cell := range row {
-					cells[i] = strings.Join(strings.Fields(runsText(cell.Runs)), " ")
-				}
-				lines = append(lines, strings.Join(cells, " | "))
-			}
+			lines = append(lines, contribTableText(b.Rows, func(cell contribCell) string {
+				return strings.Join(strings.Fields(runsText(cell.Runs)), " ")
+			})...)
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+// contribTableText 表格摊成一行一行的字，交给风险检查的模型照读者看到的样子读：
+//   - 往下合并的格子在下面几行照填那一格的字，模型不会把往下合并的地区名当成缺了
+//     （2026-12-03 测试线 19 号，第一列 rowspan 被报「缺少地区名」）；
+//   - 往右合并的只写一次、后面注「（跨 N 列）」，被它盖住的位置不写。同日实测两种别的写法都被模型误报：
+//     照填成「2024 年 | 2024 年」被报表头两列重名，右边写「（同左）」被当成排版占位。
+//
+// 表格形状已由 contribTableShape 查过，这里只摆格子。
+func contribTableText(rows [][]contribCell, text func(contribCell) string) []string {
+	const covered = "\x00" // 被往右合并盖住的位置，出字时跳过
+	grid := make([][]string, len(rows))
+	for ri, row := range rows {
+		col := 0
+		for _, cell := range row {
+			for col < len(grid[ri]) && grid[ri][col] != "" {
+				col++
+			}
+			span := max(int(cell.Colspan), 1)
+			s := text(cell)
+			if span > 1 && s != "" {
+				s += "（跨 " + strconv.Itoa(span) + " 列）"
+			}
+			for r := ri; r < min(ri+max(int(cell.Rowspan), 1), len(rows)); r++ {
+				for len(grid[r]) < col+span {
+					grid[r] = append(grid[r], "")
+				}
+				grid[r][col] = s
+				if s == "" {
+					grid[r][col] = " " // 空格子也占住位置，出字时再去掉
+				}
+				for c := col + 1; c < col+span; c++ {
+					grid[r][c] = covered
+				}
+			}
+			col += span
+		}
+	}
+	lines := make([]string, len(grid))
+	for i, cells := range grid {
+		var out []string
+		for _, c := range cells {
+			if c != covered {
+				out = append(out, strings.TrimSpace(c))
+			}
+		}
+		lines[i] = strings.Join(out, " | ")
+	}
+	return lines
 }
 
 var contribPlaceholderRe = regexp.MustCompile(`(` + regexp.QuoteMeta(contribImagePlaceholder) + `|` + regexp.QuoteMeta(contribVideoPlaceholder) + `)([A-Za-z0-9_-]{1,64})`)
