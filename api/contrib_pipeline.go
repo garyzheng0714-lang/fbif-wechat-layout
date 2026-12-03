@@ -229,7 +229,7 @@ func (p *contribPipeline) stepPrepare(job contribJob) error {
 		return fmt.Errorf("排版：%w", err)
 	}
 	content, _ := publishSiteTocForContent(rendered.HTML, false)
-	risk := riskOrFallback(p.risk(context.Background(), job.Content.Title, job.Content.plainText(), "contrib "+job.DraftID))
+	risk := riskOrFallback(p.risk(context.Background(), job.Content.Title, riskBodyText(rendered.HTML), "contrib "+job.DraftID))
 	version := job.Version
 	_, swapped, err := p.store.updateIf(job.ID, func(j contribJob) bool {
 		return j.Stage == contribStageReceived && j.Version == version

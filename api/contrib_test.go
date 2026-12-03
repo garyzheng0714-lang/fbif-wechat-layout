@@ -17,7 +17,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -145,69 +144,6 @@ func TestContribParseTable(t *testing.T) {
 	if m := c.missing(); m != "" {
 		t.Fatalf("只有表格也算有正文：%s", m)
 	}
-}
-
-// 送风险检查的表格文字要带上合并格子：往下合并的照填那一格的字（2026-12-03 测试线 19 号，第一列往下合并被报「缺少地区名」），
-// 往右合并的写一次、注跨几列（照填被报表头两列重名，写「（同左）」被当成排版占位）。
-func TestContribPlainTextSpreadsMergedCells(t *testing.T) {
-	cell := func(text string, extra string) string {
-		return `{"runs":[{"type":"txt","text":"` + text + `"}]` + extra + `}`
-	}
-	doc := `{"title":"t","subtype":"other","summary":"","sourceName":"","author":"","coverImageId":"c1","blocks":[{"k":"table","rows":[` +
-		`[` + cell("地区", `,"header":true,"rowspan":2`) + `,` + cell("2024 年", `,"header":true,"colspan":2`) + `],` +
-		`[` + cell("营收", `,"header":true`) + `,` + cell("利润", `,"header":true`) + `],` +
-		`[` + cell("华东", `,"rowspan":2`) + `,` + cell("100", "") + `,` + cell("10", "") + `],` +
-		`[` + cell("60", "") + `,` + cell("6", "") + `],` +
-		`[` + cell("合计", `,"colspan":2,"rowspan":2`) + `,` + cell("16", "") + `],` +
-		`[` + cell("17", "") + `],` +
-		`[{"colspan":2},` + cell("18", "") + `]]}]}`
-	c, err := parseContribContent(json.RawMessage(doc), contribRefStored)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, want := c.plainText(), "地区 | 2024 年（跨 2 列）\n地区 | 营收 | 利润\n华东 | 100 | 10\n华东 | 60 | 6\n合计（跨 2 列） | 16\n合计（跨 2 列） | 17\n | 18"; got != want {
-		t.Fatalf("送审全文 %q，应为 %q", got, want)
-	}
-	lines := contribTableText(loadContribVectorTable(t), func(contribCell) string { return "x" })
-	width := func(line string) (n int) {
-		for _, c := range strings.Split(line, " | ") {
-			if c == "" {
-				t.Fatalf("样例表格摊开后不该有空位：%q", lines)
-			}
-			n++
-			if _, rest, ok := strings.Cut(c, "（跨 "); ok {
-				k, _ := strconv.Atoi(strings.TrimSuffix(rest, " 列）"))
-				n += k - 1
-			}
-		}
-		return n
-	}
-	for _, line := range lines {
-		if width(line) != width(lines[0]) {
-			t.Fatalf("样例表格摊开后算上跨列每行都该一样宽：%q", lines)
-		}
-	}
-}
-
-func loadContribVectorTable(t *testing.T) [][]contribCell {
-	t.Helper()
-	c, err := parseContribContent(loadContribVector(t).Content, contribRefStored)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, b := range c.Blocks {
-		if b.K == "table" {
-			for _, row := range b.Rows {
-				for _, cell := range row {
-					if cell.Rowspan > 0 {
-						return b.Rows
-					}
-				}
-			}
-		}
-	}
-	t.Fatal("样例里没有往下合并的表格")
-	return nil
 }
 
 // 交给渲染服务的整份请求存成样例（testdata/contrib-render-request.json），tests/render-service-site.test.mjs 拿它真排一遍网站表格。

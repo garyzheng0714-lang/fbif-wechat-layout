@@ -140,7 +140,7 @@ func publishRiskSystemPrompt() string {
 //
 // 返回的第一个值是 evidence 溯源校验的比对基准——必须是模型真正看到的那份文本。
 func buildRiskUserInput(job publishJob, now time.Time) (bodyText, userText string) {
-	bodyText = htmlToPlainText(job.ContentHTML)
+	bodyText = riskBodyText(job.ContentHTML)
 	return bodyText, riskUserInput(job.Title, bodyText, now)
 }
 
@@ -167,7 +167,7 @@ func riskUserInput(title, bodyText string, now time.Time) string {
 // 高价值把关（2026-10-07 用户裁定 Pro 承担高价值任务）。返回的 Raw 仅在解析失败时供
 // fallback 留痕，成功结果不保存整段模型响应。
 func aiAssessPublishRisk(ctx context.Context, job publishJob) (publishRiskAssessment, error) {
-	return aiAssessRiskText(ctx, job.Title, htmlToPlainText(job.ContentHTML), fmt.Sprintf("job %d", job.ID))
+	return aiAssessRiskText(ctx, job.Title, riskBodyText(job.ContentHTML), fmt.Sprintf("job %d", job.ID))
 }
 
 // aiAssessRiskText 对一份标题和纯文字正文做风险检查；who 只用来在日志里说是哪篇。
