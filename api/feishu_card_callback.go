@@ -324,11 +324,9 @@ func (p *publishPipeline) reviewCardActionWithForm(ctx context.Context, operator
 			return flashOut
 		}
 	}
-	if p.contrib != nil {
-		if contribOut, handled := p.contrib.cardAction(operatorOpenID, actionChatID, rawValue, formValue); handled {
-			contribOut.inPlace = true
-			return contribOut
-		}
+	if contribOut, handled := p.contrib.cardAction(operatorOpenID, actionChatID, rawValue, formValue); handled {
+		contribOut.inPlace = true
+		return contribOut
 	}
 	value, jobID, parseErr := parseReviewCardActionValue(rawValue)
 	if parseErr != nil {

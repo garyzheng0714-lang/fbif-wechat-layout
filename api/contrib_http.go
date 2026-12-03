@@ -1,7 +1,8 @@
 package main
 
-// contrib_http.go — 客户投稿的接口。投稿系统专用入口只听本机 127.0.0.1:9011（框架方案 9.2：单独的钥匙、单独的回环端口），
-// 鉴权头 X-Contrib-Token（中台 CONTRIB_L_TOKEN，取自密钥 contrib.l-token）。约定以投稿系统仓库 docs/接口.md「S 和 L 之间」为准：
+// contrib_http.go — 客户投稿的接口。每条线一个投稿系统专用入口，只听本机（框架方案 9.2：单独的钥匙、单独的回环端口）：
+// 测试线 127.0.0.1:9011、口令 CONTRIB_L_TOKEN，正式线 127.0.0.1:9012、口令 CONTRIB_PROD_L_TOKEN（contrib_line.go），
+// 鉴权头 X-Contrib-Token。约定以投稿系统仓库 docs/接口.md「S 和 L 之间」为准：
 //
 //	POST /api/contrib/v1/render                       {content,member} → {html,hash}，只排版、不建单
 //	POST /api/contrib/v1/submissions                  交冻结的一版 → {status}
@@ -9,8 +10,8 @@ package main
 //	GET  /api/contrib/v1/submissions/{draftId}/final  最终稿 {html,version,hash}
 //
 // 这是红线 33 的第四个例外：只收结构化正文块（白名单，contrib_content.go），不收 HTML；原来两个机器入口一字不动。
-// 主服务上另有两条给人用的：GET /preview/contrib/{id}（卡片上的预览，签名绑版本）、
-// GET|POST /api/publish/contrib-jobs/{id}[/retry]（管理员看、重跑）。
+// 主服务上另有两条给人用的：GET /preview/contrib/{line}/{id}（卡片上的预览，签名绑线名和版本）、
+// GET|POST /api/publish/contrib-jobs/{line}/{id}[/retry]（管理员看、重跑）。
 
 import (
 	"context"
@@ -20,9 +21,7 @@ import (
 	"errors"
 	"html"
 	"io"
-	"log"
 	"net/http"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -30,26 +29,15 @@ import (
 )
 
 const (
-	contribTokenEnv    = "CONTRIB_L_TOKEN"
 	contribTokenHeader = "X-Contrib-Token"
-	contribListenAddr  = "127.0.0.1:9011"
 	contribMaxBody     = 4 << 20 // 投稿系统一篇稿内容 2 兆以内
 )
 
 var contribDraftIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
-func contribToken() string { return strings.TrimSpace(os.Getenv(contribTokenEnv)) }
-
-// newContribPipelineFromEnv 中台没下发 CONTRIB_L_TOKEN 就不装（投稿系统连不上，本机端口不开）。
-func newContribPipelineFromEnv(p *publishPipeline, publishPath string) *contribPipeline {
-	if contribToken() == "" {
-		log.Printf("contrib: 没配 %s，客户投稿这条线不装", contribTokenEnv)
-		return nil
-	}
-	if _, err := contribWebhookKey(); err != nil {
-		log.Printf("contrib: %v；状态推不回投稿系统，投稿系统靠对账接口查", err)
-	}
-	cp := newContribPipeline(newContribJobStore(contribJobsPath(publishPath)))
+// newContribPipelineFromEnv 装一条线（口令、回调钥匙由 installContribLines 先核过）。
+func newContribPipelineFromEnv(p *publishPipeline, line contribLine, publishPath string) *contribPipeline {
+	cp := newContribPipeline(line, newContribJobStore(line, line.jobsPath(publishPath)))
 	if chat := foodTalksAutoOpsChatID(); chat != "" {
 		cp.cards = flashCardSender{chat: chat, notifier: func() (*feishuNotifier, error) {
 			settings, apps, err := p.deliverySettings.resolve()
@@ -59,12 +47,12 @@ func newContribPipelineFromEnv(p *publishPipeline, publishPath string) *contribP
 			return p.configuredReviewNotifier(settings, apps, chat)
 		}}
 	} else {
-		log.Printf("contrib: 没配 %s，投稿不发审核卡，稿子停在待审核", foodTalksAutoOpsChatEnv)
+		cp.logf("没配 %s，投稿不发审核卡，稿子停在待审核", foodTalksAutoOpsChatEnv)
 	}
 	if _, err := cp.site(); err != nil {
-		log.Printf("contrib: %v；收稿、排版照做，到写草稿那步会失败", err)
+		cp.logf("%v；收稿、排版照做，到写草稿那步会失败", err)
 	}
-	log.Printf("contrib: 客户投稿这条线已开，发到 %s，任务库 %s，投稿系统入口 %s", cp.siteName, cp.store.path, contribListenAddr)
+	cp.logf("客户投稿这条线已开，发到 %s，任务库 %s，投稿系统入口 %s", line.label, cp.store.path, line.listenAddr)
 	return cp
 }
 
@@ -76,12 +64,12 @@ func contribError(w http.ResponseWriter, status int, code, message string) {
 	writeJSON(w, status, body)
 }
 
-// contribHandler 投稿系统专用入口（只挂在本机端口上）。
+// contribHandler 一条线的投稿系统专用入口（只挂在这条线的本机端口上），只认这条线的口令。
 func contribHandler(cp *contribPipeline) http.Handler {
 	mux := http.NewServeMux()
 	auth := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			want := contribToken()
+			want := cp.line.token()
 			got := strings.TrimSpace(r.Header.Get(contribTokenHeader))
 			if want == "" || len(got) != len(want) || subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
 				contribError(w, http.StatusUnauthorized, "unauthorized", "")
@@ -107,7 +95,7 @@ func contribHandler(cp *contribPipeline) http.Handler {
 		defer cancel()
 		out, err := cp.render(ctx, c, req.Member, contribRefPlaceholder)
 		if err != nil {
-			log.Printf("contrib: 排版预览失败：%v", err)
+			cp.logf("排版预览失败：%v", err)
 			contribError(w, http.StatusServiceUnavailable, "render_failed", "")
 			return
 		}
@@ -143,7 +131,7 @@ func contribHandler(cp *contribPipeline) http.Handler {
 			contribError(w, http.StatusBadRequest, "hash_mismatch", "")
 			return
 		}
-		if msg := contribImagesMismatch(c, req.Images); msg != "" {
+		if msg := contribImagesMismatch(cp.line, c, req.Images); msg != "" {
 			contribError(w, http.StatusBadRequest, "images_mismatch", msg)
 			return
 		}
@@ -158,7 +146,7 @@ func contribHandler(cp *contribPipeline) http.Handler {
 			contribError(w, http.StatusConflict, err.Error(), "")
 			return
 		case err != nil:
-			log.Printf("contrib: 收稿 %s 第 %d 版存不上：%v", req.DraftID, req.Version, err)
+			cp.logf("收稿 %s 第 %d 版存不上：%v", req.DraftID, req.Version, err)
 			contribError(w, http.StatusInternalServerError, "internal", "")
 			return
 		}
@@ -216,8 +204,8 @@ func contribLookup(w http.ResponseWriter, cp *contribPipeline, draftID string) (
 	return job, true
 }
 
-// contribImagesMismatch images 必须正好是封面和正文用到的那些图，一张不多一张不少，每张地址是投稿系统的审稿图、摘要是 64 位十六进制。
-func contribImagesMismatch(c contribContent, images map[string]contribImage) string {
+// contribImagesMismatch images 必须正好是封面和正文用到的那些图，一张不多一张不少，每张地址是这条线投稿站的审稿图、摘要是 64 位十六进制。
+func contribImagesMismatch(line contribLine, c contribContent, images map[string]contribImage) string {
 	ids := c.imageIDs()
 	if len(ids) != len(images) {
 		return "图片清单和正文、封面用到的图数量不一样"
@@ -227,7 +215,7 @@ func contribImagesMismatch(c contribContent, images map[string]contribImage) str
 		switch {
 		case !ok:
 			return "缺图 " + id
-		case !contribReviewImageURLAllowed(img.URL):
+		case !line.reviewImageURLAllowed(img.URL):
 			return "图 " + id + " 的地址不是投稿系统的审稿图"
 		case !contribSHA256Re.MatchString(img.SHA256):
 			return "图 " + id + " 的 sha256 不对"
@@ -240,12 +228,17 @@ func contribImagesMismatch(c contribContent, images map[string]contribImage) str
 
 var contribSHA256Re = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// serveContribListener 本机端口：只给投稿系统。起不来只记日志，不拖主服务。
-func serveContribListener(cp *contribPipeline) *http.Server {
-	if cp == nil {
-		return nil
+// serve 每条装上的线开它的本机端口：只给投稿系统。起不来只记日志，不拖主服务。
+func (ls contribLines) serve() []*http.Server {
+	var servers []*http.Server
+	for _, cp := range ls {
+		servers = append(servers, serveContribListener(cp))
 	}
-	srv := newHTTPServer(contribListenAddr, contribHandler(cp))
+	return servers
+}
+
+func serveContribListener(cp *contribPipeline) *http.Server {
+	srv := newHTTPServer(cp.line.listenAddr, contribHandler(cp))
 	go func() {
 		// 端口一时被占（上一个进程还没退干净）就退避再试，不让入口一直不开；关服务后 ErrServerClosed 退出。
 		for delay := time.Second; ; delay = min(delay*2, time.Minute) {
@@ -253,7 +246,7 @@ func serveContribListener(cp *contribPipeline) *http.Server {
 			if err == nil || errors.Is(err, http.ErrServerClosed) {
 				return
 			}
-			log.Printf("contrib: WARN 投稿系统入口 %s 起不来，%s 后再试：%v", contribListenAddr, delay, err)
+			cp.logf("WARN 投稿系统入口 %s 起不来，%s 后再试：%v", cp.line.listenAddr, delay, err)
 			time.Sleep(delay)
 		}
 	}()
@@ -261,15 +254,15 @@ func serveContribListener(cp *contribPipeline) *http.Server {
 }
 
 func registerContribRoutes(mux *http.ServeMux, p *publishPipeline, auth *authService) {
-	mux.HandleFunc("GET /preview/contrib/{id}", func(w http.ResponseWriter, r *http.Request) {
-		cp := p.contrib
+	mux.HandleFunc("GET /preview/contrib/{line}/{id}", func(w http.ResponseWriter, r *http.Request) {
+		cp := p.contrib.byName(r.PathValue("line"))
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		version, verr := strconv.Atoi(r.URL.Query().Get("v"))
 		if cp == nil || err != nil || verr != nil || id <= 0 {
 			http.NotFound(w, r)
 			return
 		}
-		want := contribPreviewSig(id, version)
+		want := contribPreviewSig(cp.line.name, id, version)
 		got := r.URL.Query().Get("t")
 		if want == "" || got == "" || !hmac.Equal([]byte(got), []byte(want)) {
 			http.NotFound(w, r)
@@ -286,12 +279,12 @@ func registerContribRoutes(mux *http.ServeMux, p *publishPipeline, auth *authSer
 		if job.NewsID > 0 && job.StagedVersion == job.Version {
 			if site, serr := cp.site(); serr == nil {
 				if tok, terr := site.PreviewToken(r.Context(), job.NewsID); terr == nil {
-					if target, uerr := officialPublishPreviewURL(cp.frontURL, job.NewsID, tok); uerr == nil {
+					if target, uerr := officialPublishPreviewURL(cp.frontURL(), job.NewsID, tok); uerr == nil {
 						http.Redirect(w, r, target, http.StatusFound)
 						return
 					}
 				} else {
-					log.Printf("contrib: WARN #%d 官方预览 token 铸造失败，回落本地预览页：%v", id, terr)
+					cp.logf("WARN #%d 官方预览 token 铸造失败，回落本地预览页：%v", id, terr)
 				}
 			}
 		}
@@ -307,7 +300,7 @@ func registerContribRoutes(mux *http.ServeMux, p *publishPipeline, auth *authSer
 			html.EscapeString(job.Content.Title)+`</title></head><body style="margin:0;background:#fff"><main style="max-width:680px;margin:0 auto;padding:24px 16px"><h1 style="font-size:24px;line-height:1.4">`+
 			html.EscapeString(job.Content.Title)+`</h1>`+body+`</main></body></html>`)
 	})
-	mux.HandleFunc("GET /api/publish/contrib-jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /api/publish/contrib-jobs/{line}/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if !requirePublishAdmin(w, r, auth) {
 			return
 		}
@@ -322,7 +315,7 @@ func registerContribRoutes(mux *http.ServeMux, p *publishPipeline, auth *authSer
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"job": job})
 	})
-	mux.HandleFunc("POST /api/publish/contrib-jobs/{id}/retry", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /api/publish/contrib-jobs/{line}/{id}/retry", func(w http.ResponseWriter, r *http.Request) {
 		if !requirePublishAdmin(w, r, auth) || !requireDeploymentWritesActive(w) {
 			return
 		}
@@ -340,8 +333,9 @@ func registerContribRoutes(mux *http.ServeMux, p *publishPipeline, auth *authSer
 }
 
 func contribAdminTarget(w http.ResponseWriter, r *http.Request, p *publishPipeline) (*contribPipeline, int64, bool) {
-	if p.contrib == nil {
-		writeError(w, http.StatusServiceUnavailable, "客户投稿这条线没开（中台 "+contribTokenEnv+"）")
+	cp := p.contrib.byName(r.PathValue("line"))
+	if cp == nil {
+		writeError(w, http.StatusNotFound, "没有这条投稿线，或它没开（中台没下发这条线的口令和回调钥匙）")
 		return nil, 0, false
 	}
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -349,5 +343,5 @@ func contribAdminTarget(w http.ResponseWriter, r *http.Request, p *publishPipeli
 		writeError(w, http.StatusBadRequest, "编号不对")
 		return nil, 0, false
 	}
-	return p.contrib, id, true
+	return cp, id, true
 }

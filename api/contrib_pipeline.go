@@ -1,13 +1,14 @@
 package main
 
-// contrib_pipeline.go — 客户投稿这条线（2026-11-30 用户定：投稿先上 FoodTalks 测试站，审核卡发网站自动运营群）：
+// contrib_pipeline.go — 客户投稿的一条线（2026-11-30 先上 FoodTalks 测试站；2026-12-03 用户定开正式站，
+// 两条线各装一个 contribPipeline，见 contrib_line.go），审核卡都发网站自动运营群：
 //
 //	投稿系统交来冻结的一版 → 排版（和网页、文章同一个渲染器）、查风险（aiAssessRiskText，正文全文）
-//	→ 写进 FoodTalks 测试站隐藏草稿（图用投稿系统的审稿图地址）→ 网站自动运营群出卡片（审核通过就发布；拒绝写原因推回投稿站，改完交新版再出一张卡）
+//	→ 写进这条线那个 FoodTalks 站的隐藏草稿（图用投稿系统的审稿图地址）→ 网站自动运营群出卡片（审核通过就发布；拒绝写原因推回投稿站，改完交新版再出一张卡）
 //	→ 人点通过：从投稿系统取每张图、核对 sha256、传图床、读回再核对，换成图床地址后公开 → 状态推回投稿系统
 //
 // 和文章、快讯分开存（contrib_jobs.go），不进文章任务库，所以文章那边的外发、自动公开、首页轮播图、每周手改清单
-// 从结构上碰不到投稿。只发测试站：代码里只取测试站的客户端，正式站等投稿栏目定了再开（框架方案待确认第 2 条）。
+// 从结构上碰不到投稿。FoodTalks 客户端只经 p.site 取，p.site 只是这条线的 siteClient。
 // FoodTalks 没有带条件的写入：每次写草稿、公开之前先读回来，和上次写完读回的那一份比，变了（有人在后台改过、
 // 发过）就停下等人看，不覆盖。
 
@@ -33,13 +34,13 @@ const (
 	contribGiveUpAfter   = 24 * time.Hour
 	contribImageMaxBytes = 12 << 20 // 投稿系统正文图 10 兆、封面 2 兆以内
 	// contribCategorySourceType 来源类型仍按转载（SourceType 不动）；栏目不借转载那组，按投稿子类型放（contrib_category.go）。
-	// 进不进首页、正式站开不开仍待用户定（框架方案待确认第 2 条）。
+	// 进首页最新资讯（IsLatest，2026-12-03 用户定，框架方案待确认第 2 条）。
 	contribCategorySourceType = 1
 )
 
 var contribRetryDelays = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, 30 * time.Minute}
 
-// contribSiteAPI 投稿用到的 FoodTalks 接口（测试站客户端）。
+// contribSiteAPI 投稿用到的 FoodTalks 接口（这条线那个站的客户端）。
 type contribSiteAPI interface {
 	CreateNews(ctx context.Context, n foodTalksNews) (int64, error)
 	UpdateNews(ctx context.Context, n foodTalksNews) error
@@ -55,6 +56,7 @@ type contribCards interface {
 }
 
 type contribPipeline struct {
+	line       contribLine
 	store      *contribJobStore
 	render     func(ctx context.Context, c contribContent, member contribMember, ref contribImageRef) (publishRenderResult, error)
 	risk       func(ctx context.Context, title, body, who string) (publishRiskAssessment, error)
@@ -62,37 +64,32 @@ type contribPipeline struct {
 	cards      contribCards
 	fetchImage func(ctx context.Context, rawURL string) ([]byte, error)
 	storeImage func(ctx context.Context, name, mime string, data []byte) (string, error)
-	frontURL   string
-	siteName   string
 	now        func() time.Time
 
 	*jobRunner
 }
 
-func newContribPipeline(store *contribJobStore) *contribPipeline {
+func newContribPipeline(line contribLine, store *contribJobStore) *contribPipeline {
 	p := &contribPipeline{
+		line:       line,
 		store:      store,
 		render:     renderContribHTML,
 		risk:       aiAssessRiskText,
 		fetchImage: fetchContribImage,
 		storeImage: storeContribImage,
-		frontURL:   foodTalksSiteFrontURL(foodTalksSiteTest),
-		siteName:   foodTalksSiteLabel(foodTalksSiteTest),
 		now:        time.Now,
-		site: func() (contribSiteAPI, error) {
-			c, err := foodTalksClientForSite(foodTalksSiteTest)
-			if err != nil {
-				return nil, err
-			}
-			return c, nil
-		},
+		site:       line.siteClient,
 	}
 	p.jobRunner = newJobRunner(contribConcurrent, p.advance)
 	return p
 }
 
-// renderContribHTML 投稿正文排成 FoodTalks 网站的样子：默认规则包、不出页脚（投稿的开头署名、文末声明还没定，
-// 框架方案待确认第 9 条）、不算自家原创、出处写投稿公司。和投稿系统的假排版工具传的一样。
+func (p *contribPipeline) logf(format string, args ...any) {
+	log.Printf("contrib "+p.line.name+": "+format, args...)
+}
+
+// renderContribHTML 投稿正文排成 FoodTalks 网站的样子：默认规则包、不出页脚（开头、结尾都不加固定文字，不加署名、
+// 不加免责声明，2026-12-03 用户定，框架方案待确认第 9 条）、不算自家原创、出处写投稿公司。和投稿系统的假排版工具传的一样。
 func renderContribHTML(ctx context.Context, c contribContent, member contribMember, ref contribImageRef) (publishRenderResult, error) {
 	return callRenderService(ctx, contribRenderRequest(c, member, ref))
 }
@@ -128,7 +125,7 @@ func (p *contribPipeline) recover() {
 	p.store.callbacks.startSending()
 	jobs, err := p.store.list()
 	if err != nil {
-		log.Printf("contrib: WARN 读投稿任务失败：%v", err)
+		p.logf("WARN 读投稿任务失败：%v", err)
 		return
 	}
 	for _, j := range jobs {
@@ -151,7 +148,7 @@ func (p *contribPipeline) advance(id int64) {
 	for i := 0; i < 6; i++ {
 		job, err := p.store.byID(id)
 		if err != nil {
-			log.Printf("contrib: WARN #%d %v", id, err)
+			p.logf("WARN #%d %v", id, err)
 			return
 		}
 		var stepErr error
@@ -202,10 +199,10 @@ func (p *contribPipeline) fail(job contribJob, cause error) {
 		}
 	})
 	if err != nil {
-		log.Printf("contrib: WARN #%d 记失败也没记上：%v（原因：%v）", job.ID, err, cause)
+		p.logf("WARN #%d 记失败也没记上：%v（原因：%v）", job.ID, err, cause)
 		return
 	}
-	log.Printf("contrib: #%d %s 没成（第 %d 次）：%v", job.ID, job.Stage, updated.Failures, cause)
+	p.logf("#%d %s 没成（第 %d 次）：%v", job.ID, job.Stage, updated.Failures, cause)
 	if giveUp {
 		p.refreshCard(updated)
 		return
@@ -241,7 +238,7 @@ func (p *contribPipeline) stepPrepare(job contribJob) error {
 		j.clearFailure()
 	})
 	if err == nil && !swapped {
-		log.Printf("contrib: #%d 排版时换了版本，丢掉这次结果", job.ID)
+		p.logf("#%d 排版时换了版本，丢掉这次结果", job.ID)
 	}
 	return err
 }
@@ -327,18 +324,18 @@ func contribNewsFingerprint(d foodTalksNewsDetail) string {
 func (p *contribPipeline) checkUntouched(ctx context.Context, site contribSiteAPI, j contribJob) error {
 	d, err := site.GetNews(ctx, j.NewsID)
 	if err != nil {
-		return fmt.Errorf("读回测试站 %d：%w", j.NewsID, err)
+		return fmt.Errorf("读回%s %d：%w", p.line.label, j.NewsID, err)
 	}
 	if j.StagedFingerprint != "" && contribNewsFingerprint(d) != j.StagedFingerprint {
-		return fmt.Errorf("%w：测试站后台这篇（%d）和上次写进去的不一样了，有人改过或发过，先去后台核对", errContribNeedsPerson, j.NewsID)
+		return fmt.Errorf("%w：%s后台这篇（%d）和上次写进去的不一样了，有人改过或发过，先去后台核对", errContribNeedsPerson, p.line.label, j.NewsID)
 	}
 	if d.PublishStatus == foodTalksPublishStatusPublished {
-		return fmt.Errorf("%w：测试站后台这篇（%d）已经公开了", errContribNeedsPerson, j.NewsID)
+		return fmt.Errorf("%w：%s后台这篇（%d）已经公开了", errContribNeedsPerson, p.line.label, j.NewsID)
 	}
 	return nil
 }
 
-// stepStage 写进测试站隐藏草稿：一篇投稿只建一次，以后的版本更新同一篇。
+// stepStage 写进隐藏草稿：一篇投稿只建一次，以后的版本更新同一篇。
 func (p *contribPipeline) stepStage(job contribJob) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -347,7 +344,7 @@ func (p *contribPipeline) stepStage(job contribJob) error {
 		return err
 	}
 	if job.NewsID == 0 && job.StagingIntentAt != "" {
-		return fmt.Errorf("%w：上次建测试站草稿没等到结果，不知道建没建成；去测试站后台按标题「%s」找，确认没有再重跑", errContribNeedsPerson, job.Content.Title)
+		return fmt.Errorf("%w：上次建草稿没等到结果，不知道建没建成；去%s后台按标题「%s」找，确认没有再重跑", errContribNeedsPerson, p.line.label, job.Content.Title)
 	}
 	news, err := p.buildNews(job, foodTalksPublishStatusDraft, contribReviewURLs(job))
 	if err != nil {
@@ -362,9 +359,9 @@ func (p *contribPipeline) stepStage(job contribJob) error {
 		if err != nil {
 			if foodTalksCreateDefinitelyFailed(err) {
 				_, _ = p.store.update(job.ID, func(j *contribJob) { j.StagingIntentAt = "" })
-				return fmt.Errorf("建测试站草稿：%w", err)
+				return fmt.Errorf("建%s草稿：%w", p.line.label, err)
 			}
-			return fmt.Errorf("%w：建测试站草稿结果不确定（%v）；去测试站后台按标题「%s」找", errContribNeedsPerson, err, job.Content.Title)
+			return fmt.Errorf("%w：建草稿结果不确定（%v）；去%s后台按标题「%s」找", errContribNeedsPerson, err, p.line.label, job.Content.Title)
 		}
 		if _, err := p.store.update(job.ID, func(j *contribJob) { j.NewsID = newsID }); err != nil {
 			return err
@@ -374,12 +371,12 @@ func (p *contribPipeline) stepStage(job contribJob) error {
 			return err
 		}
 		if err := site.UpdateNews(ctx, news); err != nil {
-			return fmt.Errorf("更新测试站草稿：%w", err)
+			return fmt.Errorf("更新%s草稿：%w", p.line.label, err)
 		}
 	}
 	d, err := site.GetNews(ctx, newsID)
 	if err != nil {
-		return fmt.Errorf("读回测试站草稿：%w", err)
+		return fmt.Errorf("读回%s草稿：%w", p.line.label, err)
 	}
 	version := job.Version
 	_, _, err = p.store.updateIf(job.ID, func(j contribJob) bool { return j.Stage == contribStageStaging && j.Version == version },
@@ -421,7 +418,7 @@ func (p *contribPipeline) stepCard(job contribJob) {
 	card := p.card(next)
 	msgID, err := p.cards.send(ctx, card)
 	if err != nil {
-		log.Printf("contrib: WARN #%d 发卡没成：%v", job.ID, err)
+		p.logf("WARN #%d 发卡没成：%v", job.ID, err)
 		p.scheduleAt(job.ID, p.now().Add(5*time.Minute))
 		return
 	}
@@ -429,11 +426,11 @@ func (p *contribPipeline) stepCard(job contribJob) {
 	if _, err := p.store.update(job.ID, func(j *contribJob) {
 		j.CardMessageID, j.CardChatID, j.CardBatch, j.CardVersion, j.CardHash = msgID, chat, next.CardBatch, job.Version, hash
 	}); err != nil {
-		log.Printf("contrib: WARN #%d 卡发出去了但没记上：%v", job.ID, err)
+		p.logf("WARN #%d 卡发出去了但没记上：%v", job.ID, err)
 	}
 	if old.CardMessageID != "" && old.CardMessageID != msgID && old.CardVersion == job.Version {
-		if err := p.cards.update(ctx, old.CardMessageID, buildContribVoidCard(old, p.siteName)); err != nil {
-			log.Printf("contrib: WARN #%d 旧卡改成作废没成（旧卡按钮照样点不动）：%v", job.ID, err)
+		if err := p.cards.update(ctx, old.CardMessageID, buildContribVoidCard(old, p.line)); err != nil {
+			p.logf("WARN #%d 旧卡改成作废没成（旧卡按钮照样点不动）：%v", job.ID, err)
 		}
 	}
 }
@@ -457,7 +454,7 @@ func (p *contribPipeline) cardCover(ctx context.Context, job contribJob) contrib
 		key, err := p.uploadCover(coverCtx, img)
 		cancel()
 		if err != nil {
-			log.Printf("contrib: WARN #%d 卡上的封面没传成，先不带封面：%v", job.ID, err)
+			p.logf("WARN #%d 卡上的封面没传成，先不带封面：%v", job.ID, err)
 		} else {
 			cover = contribCardCover{Key: key, App: app, SHA256: img.SHA256}
 		}
@@ -467,7 +464,7 @@ func (p *contribPipeline) cardCover(ctx context.Context, job contribJob) contrib
 	}
 	updated, err := p.store.update(job.ID, func(j *contribJob) { j.CardCover = cover })
 	if err != nil {
-		log.Printf("contrib: WARN #%d 封面记不上：%v", job.ID, err)
+		p.logf("WARN #%d 封面记不上：%v", job.ID, err)
 		job.CardCover = cover
 		return job
 	}
@@ -490,7 +487,7 @@ func (p *contribPipeline) uploadCover(ctx context.Context, img contribImage) (st
 }
 
 func (p *contribPipeline) card(j contribJob) map[string]any {
-	return buildContribCard(j, p.siteName, contribPreviewURL(j.ID, j.Version))
+	return buildContribCard(j, p.line, contribPreviewURL(p.line.name, j.ID, j.Version))
 }
 
 func (p *contribPipeline) refreshCard(j contribJob) {
@@ -501,7 +498,7 @@ func (p *contribPipeline) refreshCard(j contribJob) {
 	defer cancel()
 	card := p.card(j)
 	if err := p.cards.update(ctx, j.CardMessageID, card); err != nil {
-		log.Printf("contrib: WARN #%d 更新卡片没成：%v", j.ID, err)
+		p.logf("WARN #%d 更新卡片没成：%v", j.ID, err)
 		return
 	}
 	hash := reviewCardFingerprint(card)
@@ -599,7 +596,7 @@ func (p *contribPipeline) stepPublish(job contribJob) error {
 		}
 	}
 	if job.StagedFingerprint == "" || job.NewsID == 0 {
-		return fmt.Errorf("%w：这一版还没写进测试站草稿", errContribNeedsPerson)
+		return fmt.Errorf("%w：这一版还没写进%s草稿", errContribNeedsPerson, p.line.label)
 	}
 	if err := p.checkUntouched(ctx, site, job); err != nil {
 		return err
@@ -620,7 +617,7 @@ func (p *contribPipeline) stepPublish(job contribJob) error {
 	}
 	updated, err := p.store.update(job.ID, func(j *contribJob) {
 		j.Stage = contribStagePublished
-		j.ArticleURL = p.frontURL + "/news/" + strconv.FormatInt(j.NewsID, 10)
+		j.ArticleURL = p.frontURL() + "/news/" + strconv.FormatInt(j.NewsID, 10)
 		j.PublishedAt = p.now().UTC().Format(time.RFC3339)
 		j.StagedFingerprint = contribNewsFingerprint(d)
 		j.clearFailure()
@@ -628,7 +625,7 @@ func (p *contribPipeline) stepPublish(job contribJob) error {
 	if err != nil {
 		return err
 	}
-	log.Printf("contrib: #%d 已公开在 %s：%s", updated.ID, p.siteName, updated.ArticleURL)
+	p.logf("#%d 已公开在 %s：%s", updated.ID, p.line.label, updated.ArticleURL)
 	p.refreshCard(updated)
 	return nil
 }
@@ -669,26 +666,6 @@ func sha256Hex(b []byte) string {
 var contribImageClient = &http.Client{
 	Timeout:       60 * time.Second,
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-}
-
-// contribReviewImagePrefixes 投稿系统审稿图的地址前缀：测试站挂在 /test 下；正式站上线时在根上，到时再加 /files/review/。
-var contribReviewImagePrefixes = []string{"/test/files/review/"}
-
-const contribSiteHost = "mp.foodtalks.cn" // 投稿系统的网址
-
-// contribReviewImageURLAllowed 交稿时的图只许是投稿系统的审稿图。
-func contribReviewImageURLAllowed(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.User != nil || u.Host != contribSiteHost || u.Fragment != "" ||
-		strings.Contains(u.Path, "..") || u.RawPath != "" {
-		return false
-	}
-	for _, prefix := range contribReviewImagePrefixes {
-		if strings.HasPrefix(u.Path, prefix) && len(u.Path) > len(prefix) {
-			return true
-		}
-	}
-	return false
 }
 
 func fetchContribImage(ctx context.Context, rawURL string) ([]byte, error) {
@@ -737,7 +714,7 @@ func (p *contribPipeline) retry(id int64) (contribJob, error) {
 			stage = contribStageReceived
 		}
 		if stage == contribStageStaging && j.NewsID == 0 {
-			j.StagingIntentAt = "" // 管理员确认过测试站后台没有这篇
+			j.StagingIntentAt = "" // 管理员确认过后台没有这篇
 		}
 		if stage == contribStageStaging || stage == contribStagePublishing {
 			j.StagedFingerprint = "" // 管理员核对过后台，按现在的样子接着写
@@ -760,7 +737,7 @@ func contribStageLabel(stage string) string {
 	case contribStageReceived:
 		return "排版、查风险中"
 	case contribStageStaging:
-		return "写进测试站草稿中"
+		return "写进隐藏草稿中"
 	case contribStageAwaitingReview:
 		return "待审核"
 	case contribStageReturned:
@@ -774,3 +751,6 @@ func contribStageLabel(stage string) string {
 	}
 	return stage
 }
+
+// frontURL 这条线那个站前台网址的前缀（不带结尾斜杠）。
+func (p *contribPipeline) frontURL() string { return foodTalksSiteFrontURL(p.line.site) }

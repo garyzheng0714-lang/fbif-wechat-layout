@@ -4,7 +4,8 @@ package main
 // 一篇投稿一张卡，发网站自动运营群（foodTalksAutoOpsChatID），不进文章那张聚合卡。
 // 2026-12-01 用户嫌不好看，照审核人要干的事重排（看出谁投的什么、能不能发，点开看全文，再通过或拒绝）：
 //
-//	头部      站点 客户投稿，后面是状态标签、第二次起标第几次提交，副标题是投稿公司和投稿人
+//	头部      站点 客户投稿，后面是状态标签、第二次起标第几次提交，副标题是投稿公司和投稿人；
+//	          正式站、测试站一眼分开（2026-12-03）：标题写全站名，正式站卡头是橙色，点通过就真公开了
 //	稿件      左边封面（按列表的比例裁），右边标题（点开看预览）、摘要、类型
 //	之前拒绝  第二次起才有：之前每次拒绝的原因
 //	风险      带底色的一块：通过（绿）、要人核对（橙）、不能发（红），下面几条短句，其余待核折叠
@@ -12,7 +13,8 @@ package main
 //
 // 拒绝原因框一开始就在卡上（表单容器：输入框加审核通过、拒绝两个提交按钮），先写原因再点拒绝，必须写：
 // 原因推回投稿站，投稿人照着改完再交，新版发一张新卡（用户 2026-12-01：「不是拒绝之后让我输入」）。
-// 按钮带 contrib_id、version、batch：版本或批次不是最新的一律不认（换版、重发卡都会让旧卡失效）。
+// 按钮带 line、contrib_id、version、batch：line 分清是哪条线的卡（两条线编号各自从 1 起），
+// 版本或批次不是最新的一律不认（换版、重发卡都会让旧卡失效）。
 
 import (
 	"crypto/hmac"
@@ -33,30 +35,31 @@ const (
 
 type contribCardActionValue struct {
 	Action    string `json:"action"`
+	Line      string `json:"line"`
 	ContribID any    `json:"contrib_id"`
 	Version   int    `json:"version"`
 	Batch     int    `json:"batch"`
 }
 
-func buildContribCard(j contribJob, site, previewURL string) map[string]any {
+func buildContribCard(j contribJob, line contribLine, previewURL string) map[string]any {
 	elements := []any{contribCardHero(j, previewURL)}
 	if j.Stage == contribStageAwaitingReview {
 		if earlier := contribCardEarlierReturns(j); earlier != nil {
 			elements = append(elements, earlier)
 		}
 		elements = append(elements, contribCardRisk(j))
-		elements = append(elements, contribCardDecisionForm(j, site))
-	} else if status := contribCardStatus(j, site); status != "" {
+		elements = append(elements, contribCardDecisionForm(j, line))
+	} else if status := contribCardStatus(j, line.label); status != "" {
 		elements = append(elements, map[string]any{"tag": "markdown", "content": status})
 	}
 	tag, color := contribCardStageTag(j.Stage)
-	return contribCardShell(site, j, "wathet", tag, color, elements)
+	return contribCardShell(line, j, line.cardTemplate, tag, color, elements)
 }
 
-func contribCardShell(site string, j contribJob, template, tag, color string, elements []any) map[string]any {
+func contribCardShell(line contribLine, j contribJob, template, tag, color string, elements []any) map[string]any {
 	header := map[string]any{
 		"template": template,
-		"title":    feishuPlainText(site + " 客户投稿"),
+		"title":    feishuPlainText(line.label + " 客户投稿"),
 	}
 	who := strings.TrimSpace(reviewCardSafeText(j.Member.Company, 40) + " " + reviewCardSafeText(j.Member.Name, 20))
 	if who != "" {
@@ -98,8 +101,8 @@ func contribCardStageTag(stage string) (string, string) {
 }
 
 // buildContribVoidCard 换了版本或重发了卡，旧卡改成这样（改不动也不要紧：旧卡按钮过不了批次核对）。
-func buildContribVoidCard(j contribJob, site string) map[string]any {
-	return contribCardShell(site, j, "grey", "已作废", "neutral", []any{
+func buildContribVoidCard(j contribJob, line contribLine) map[string]any {
+	return contribCardShell(line, j, "grey", "已作废", "neutral", []any{
 		map[string]any{"tag": "markdown", "content": "**" + reviewCardSafeText(j.Content.Title, 100) + "**"},
 		map[string]any{"tag": "markdown", "content": "<font color='grey'>这张卡已作废，请用最新那张</font>"},
 	})
@@ -275,18 +278,18 @@ func contribCardStatus(j contribJob, site string) string {
 	return ""
 }
 
-func contribCardButton(label, kind, action string, j contribJob) map[string]any {
+func contribCardButton(label, kind, action string, line contribLine, j contribJob) map[string]any {
 	return map[string]any{
 		"tag": "button", "text": feishuPlainText(label), "type": kind, "size": "medium", "width": "default",
 		"behaviors": []any{map[string]any{"type": "callback", "value": map[string]any{
-			"action": action, "contrib_id": j.ID, "version": j.Version, "batch": j.CardBatch,
+			"action": action, "line": line.name, "contrib_id": j.ID, "version": j.Version, "batch": j.CardBatch,
 		}}},
 	}
 }
 
 // contribCardDecisionForm 底部表单：拒绝原因框（投稿人会看到）加两个提交按钮。输入框不设必填（设了会连审核通过一起拦），
 // 点拒绝时原因是空的由 cardAction 回提示。审核通过是主按钮（风险判了不能发就没有），拒绝是次要的。
-func contribCardDecisionForm(j contribJob, site string) map[string]any {
+func contribCardDecisionForm(j contribJob, line contribLine) map[string]any {
 	input := map[string]any{
 		"tag": "input", "name": contribReasonField, "width": "fill",
 		"input_type": "multiline_text", "label": feishuPlainText("拒绝原因"), "label_position": "top",
@@ -294,16 +297,16 @@ func contribCardDecisionForm(j contribJob, site string) map[string]any {
 	}
 	var buttons []map[string]any
 	if j.Risk != nil && j.Risk.Level != publishRiskBlock {
-		approve := contribCardButton("审核通过", "primary_filled", contribCardActionApprove, j)
+		approve := contribCardButton("审核通过", "primary_filled", contribCardActionApprove, line, j)
 		approve["name"] = fmt.Sprintf("contrib_approve_%d", j.ID)
 		approve["form_action_type"] = "submit"
 		approve["confirm"] = map[string]any{
 			"title": feishuPlainText("审核通过这篇投稿？"),
-			"text":  feishuPlainText("通过后会公开在 " + site + " 上。"),
+			"text":  feishuPlainText("通过后会公开在 " + line.label + " 上。"),
 		}
 		buttons = append(buttons, approve)
 	}
-	reject := contribCardButton("拒绝", "default", contribCardActionReturn, j)
+	reject := contribCardButton("拒绝", "default", contribCardActionReturn, line, j)
 	reject["name"] = fmt.Sprintf("contrib_reject_%d", j.ID)
 	reject["form_action_type"] = "submit"
 	buttons = append(buttons, reject)
@@ -313,54 +316,62 @@ func contribCardDecisionForm(j contribJob, site string) map[string]any {
 	}
 }
 
-// cardAction 投稿卡上的按钮；不是投稿的回 handled=false。
-func (p *contribPipeline) cardAction(operatorOpenID, chatID string, rawValue json.RawMessage, formValue map[string]any) (reviewCardOutcome, bool) {
+// cardAction 投稿卡上的按钮按 line 交给那条线；不是投稿的回 handled=false。
+// 卡上的 line 认不出（没装这条线、改版前的旧卡）只回提示，不猜是哪条线。
+func (ls contribLines) cardAction(operatorOpenID, chatID string, rawValue json.RawMessage, formValue map[string]any) (reviewCardOutcome, bool) {
 	var value contribCardActionValue
 	if len(rawValue) == 0 || json.Unmarshal(rawValue, &value) != nil || !strings.HasPrefix(value.Action, "contrib_") {
 		return reviewCardOutcome{}, false
 	}
+	p := ls.byName(value.Line)
+	if p == nil {
+		return reviewCardOutcome{toastType: "error", toastContent: "这张卡点不动了：卡片不是最新的，或这条投稿线没开"}, true
+	}
+	return p.cardAction(operatorOpenID, chatID, value, formValue), true
+}
+
+func (p *contribPipeline) cardAction(operatorOpenID, chatID string, value contribCardActionValue, formValue map[string]any) reviewCardOutcome {
 	id := coerceFeishuJobID(value.ContribID)
 	if id <= 0 {
-		return reviewCardOutcome{toastType: "error", toastContent: "按钮数据不完整，找不到是哪篇投稿"}, true
+		return reviewCardOutcome{toastType: "error", toastContent: "按钮数据不完整，找不到是哪篇投稿"}
 	}
 	job, err := p.store.byID(id)
 	if err != nil {
-		return reviewCardOutcome{toastType: "error", toastContent: err.Error()}, true
+		return reviewCardOutcome{toastType: "error", toastContent: err.Error()}
 	}
 	if !p.actionAllowed(operatorOpenID, chatID, job) {
-		return reviewCardOutcome{toastType: "error", toastContent: "你没有投稿审核权限：请在发这张卡的群里操作，或联系管理员把你加进审核人名单"}, true
+		return reviewCardOutcome{toastType: "error", toastContent: "你没有投稿审核权限：请在发这张卡的群里操作，或联系管理员把你加进审核人名单"}
 	}
 	// 点的不是这一篇现在那张卡（上一版、换群前那张）：只回提示，不把现在的卡画到那条旧消息上。
 	if value.Version != job.Version || value.Batch != job.CardBatch {
-		return reviewCardOutcome{toastType: "error", toastContent: "卡片不是最新的，请用最新那张"}, true
+		return reviewCardOutcome{toastType: "error", toastContent: "卡片不是最新的，请用最新那张"}
 	}
 	var ok string
 	switch value.Action {
 	case contribCardActionApprove:
 		job, err = p.approve(id, value.Version, value.Batch, operatorOpenID)
-		ok = "正在发到 " + p.siteName
+		ok = "正在发到 " + p.line.label
 	case contribCardActionReturn:
 		reason, _ := formValue[contribReasonField].(string)
 		if strings.TrimSpace(reason) == "" {
 			if stale := contribDecisionBlocked(job, value.Version, value.Batch); stale != "" {
-				return reviewCardOutcome{toastType: "info", toastContent: stale, card: p.card(job)}, true
+				return reviewCardOutcome{toastType: "info", toastContent: stale, card: p.card(job)}
 			}
-			return reviewCardOutcome{toastType: "error", toastContent: "先写拒绝原因"}, true
+			return reviewCardOutcome{toastType: "error", toastContent: "先写拒绝原因"}
 		}
 		job, err = p.returnForRevision(id, value.Version, value.Batch, reason, operatorOpenID)
 		ok = "拒绝了，投稿人会看到原因"
 	default:
-		// 改版前发出去的旧卡（点拒绝再出框那一版）上的按钮：回一句提示，把这张卡换成现在的样子。
-		return reviewCardOutcome{toastType: "info", toastContent: "这张卡是旧样子，已换成新的，写好原因再点拒绝", card: p.card(job)}, true
+		return reviewCardOutcome{toastType: "error", toastContent: "这个按钮不认识，请用最新那张卡"}
 	}
 	if err != nil {
 		out := reviewCardOutcome{toastType: "error", toastContent: err.Error()}
 		if job.ID != 0 {
 			out.card = p.card(job)
 		}
-		return out, true
+		return out
 	}
-	return reviewCardOutcome{toastType: "success", toastContent: ok, card: p.card(job)}, true
+	return reviewCardOutcome{toastType: "success", toastContent: ok, card: p.card(job)}
 }
 
 // actionAllowed 审核人名单里的人，或开了群成员模式时发这张卡的那个群里的人。
@@ -374,22 +385,23 @@ func (p *contribPipeline) actionAllowed(operatorOpenID, chatID string, j contrib
 	return chatID != "" && chatID == j.CardChatID
 }
 
-// contribPreviewSig 预览签名绑投稿编号和版本：换了版本，旧卡上的预览地址就打不开（框架方案 6.3）。
-func contribPreviewSig(id int64, version int) string {
+// contribPreviewSig 预览签名绑线名、投稿编号和版本：换了版本，旧卡上的预览地址就打不开（框架方案 6.3）；
+// 两条线编号各自从 1 起，测试线的签名打不开正式线的同号投稿。
+func contribPreviewSig(line string, id int64, version int) string {
 	secret := strings.TrimSpace(os.Getenv("AUTH_SESSION_SECRET"))
 	if secret == "" {
 		return ""
 	}
 	derived := sha256.Sum256(append([]byte("fbif-contrib-preview\x00"), []byte(secret)...))
 	mac := hmac.New(sha256.New, derived[:])
-	mac.Write([]byte("contrib-preview:" + strconv.FormatInt(id, 10) + ":" + strconv.Itoa(version)))
+	mac.Write([]byte("contrib-preview:" + line + ":" + strconv.FormatInt(id, 10) + ":" + strconv.Itoa(version)))
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-func contribPreviewURL(id int64, version int) string {
-	sig := contribPreviewSig(id, version)
+func contribPreviewURL(line string, id int64, version int) string {
+	sig := contribPreviewSig(line, id, version)
 	if sig == "" {
 		return ""
 	}
-	return publishPreviewBaseURL() + "/preview/contrib/" + strconv.FormatInt(id, 10) + "?v=" + strconv.Itoa(version) + "&t=" + sig
+	return publishPreviewBaseURL() + "/preview/contrib/" + line + "/" + strconv.FormatInt(id, 10) + "?v=" + strconv.Itoa(version) + "&t=" + sig
 }

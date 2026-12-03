@@ -200,8 +200,8 @@ type publishPipeline struct {
 	proofreadReminderMu sync.Mutex
 	// 快讯这条线（flash_pipeline.go）：没开（FLASH_ENABLED）时 nil，入口回 503。
 	flash *flashPipeline
-	// 客户投稿这条线（contrib_pipeline.go）：中台没下发 CONTRIB_L_TOKEN 时 nil，本机投稿入口不开。
-	contrib *contribPipeline
+	// 客户投稿装上的几条线（contrib_line.go）：中台没下发哪条线的口令和回调钥匙，哪条就不在里面、本机入口不开。
+	contrib contribLines
 	// 官网首页轮播图（publish_home_banner.go）：nil 时不建；同一时间只跑一轮，homeBannerWakeAt 是约好的下一轮。
 	homeBanners      func() (foodTalksBannerAPI, error)
 	homeBannerMu     sync.Mutex

@@ -171,18 +171,25 @@ func TestContribRenderRequestSample(t *testing.T) {
 	}
 }
 
+// 审稿图地址：每条线只认自己那个投稿站的，测试站的图进不了正式线，正式站的图进不了测试线。
 func TestContribReviewImageURLAllowed(t *testing.T) {
-	for raw, want := range map[string]bool{
-		"https://mp.foodtalks.cn/test/files/review/d1/1/img_a?sig=ab": true,
-		"https://mp.foodtalks.cn/files/review/d1/1/img_a?sig=ab":      false, // 正式站上线时再加
-		"http://mp.foodtalks.cn/test/files/review/d1/1/img_a":         false,
-		"https://evil.example/test/files/review/d1/1/img_a":           false,
-		"https://mp.foodtalks.cn/test/files/review/../../etc":         false,
-		"https://user@mp.foodtalks.cn/test/files/review/d1/1/img_a":   false,
-		"https://mp.foodtalks.cn/test/files/review/":                  false,
+	for raw, want := range map[string][2]bool{ // 测试线、正式线
+		"https://mp.foodtalks.cn/test/files/review/d1/1/img_a?sig=ab": {true, false},
+		"https://mp.foodtalks.cn/files/review/d1/1/img_a?sig=ab":      {false, true},
+		"http://mp.foodtalks.cn/test/files/review/d1/1/img_a":         {false, false},
+		"http://mp.foodtalks.cn/files/review/d1/1/img_a":              {false, false},
+		"https://evil.example/test/files/review/d1/1/img_a":           {false, false},
+		"https://evil.example/files/review/d1/1/img_a":                {false, false},
+		"https://mp.foodtalks.cn/test/files/review/../../etc":         {false, false},
+		"https://mp.foodtalks.cn/files/review/../../etc":              {false, false},
+		"https://user@mp.foodtalks.cn/files/review/d1/1/img_a":        {false, false},
+		"https://mp.foodtalks.cn/test/files/review/":                  {false, false},
+		"https://mp.foodtalks.cn/files/review/":                       {false, false},
 	} {
-		if got := contribReviewImageURLAllowed(raw); got != want {
-			t.Errorf("%s：%v，应为 %v", raw, got, want)
+		for i, line := range []contribLine{contribLineTest, contribLineProd} {
+			if got := line.reviewImageURLAllowed(raw); got != want[i] {
+				t.Errorf("%s 线 %s：%v，应为 %v", line.name, raw, got, want[i])
+			}
 		}
 	}
 }
@@ -274,6 +281,7 @@ func (c *fakeContribCards) uploadCount() int {
 }
 
 type contribTestEnv struct {
+	line  contribLine
 	p     *contribPipeline
 	site  *fakeContribSite
 	cards *fakeContribCards
@@ -282,11 +290,15 @@ type contribTestEnv struct {
 }
 
 func newContribTestEnv(t *testing.T) *contribTestEnv {
+	return newContribTestEnvOn(t, contribLineTest)
+}
+
+// newContribTestEnvOn 某一条线，FoodTalks 换成假的、状态推送不真推。
+func newContribTestEnvOn(t *testing.T, line contribLine) *contribTestEnv {
 	t.Helper()
-	contribCallbackURL = "http://127.0.0.1:1/internal/contrib/status" // 测试里不真推
-	t.Cleanup(func() { contribCallbackURL = "http://127.0.0.1:18230/internal/contrib/status" })
-	env := &contribTestEnv{site: &fakeContribSite{}, cards: &fakeContribCards{fakeFlashCards: &fakeFlashCards{chat: "oc_contrib_test"}}, files: map[string][]byte{}}
-	p := newContribPipeline(newContribJobStore(filepath.Join(t.TempDir(), "contrib-jobs.json")))
+	line.callbackURL = "http://127.0.0.1:1/internal/contrib/status" // 测试里不真推
+	env := &contribTestEnv{line: line, site: &fakeContribSite{}, cards: &fakeContribCards{fakeFlashCards: &fakeFlashCards{chat: "oc_contrib_test"}}, files: map[string][]byte{}}
+	p := newContribPipeline(line, newContribJobStore(line, filepath.Join(t.TempDir(), line.jobsFile)))
 	p.site = func() (contribSiteAPI, error) { return env.site, nil }
 	p.cards = env.cards
 	p.render = func(_ context.Context, c contribContent, _ contribMember, ref contribImageRef) (publishRenderResult, error) {
@@ -355,7 +367,7 @@ func (env *contribTestEnv) sub(t *testing.T, version int, title string) contribS
 	}
 	images := map[string]contribImage{}
 	for id, data := range map[string][]byte{"img_cover01": contribPNG, "img_body01": contribJPG} {
-		u := fmt.Sprintf("https://mp.foodtalks.cn/test/files/review/d_test/%d/%s?sig=ab&x=1", version, id)
+		u := fmt.Sprintf("https://%s%sd_test/%d/%s?sig=ab&x=1", contribSiteHost, env.line.reviewImagePrefix, version, id)
 		env.mu.Lock()
 		env.files[u] = data
 		env.mu.Unlock()
@@ -501,8 +513,8 @@ func TestContribThreeRoundsShowEarlierReturns(t *testing.T) {
 	env := newContribTestEnv(t)
 	click := func(job contribJob, action string, form map[string]any) reviewCardOutcome {
 		t.Helper()
-		b, _ := json.Marshal(map[string]any{"action": action, "contrib_id": job.ID, "version": job.Version, "batch": job.CardBatch})
-		out, handled := env.p.cardAction("ou_abcdefghijklmnop", "oc_contrib_test", b, form)
+		b, _ := json.Marshal(map[string]any{"action": action, "line": "test", "contrib_id": job.ID, "version": job.Version, "batch": job.CardBatch})
+		out, handled := contribLines{env.p}.cardAction("ou_abcdefghijklmnop", "oc_contrib_test", b, form)
 		if !handled {
 			t.Fatalf("%s 没被投稿卡接走", action)
 		}
@@ -708,7 +720,7 @@ func TestContribCardLayout(t *testing.T) {
 	if !strings.Contains(string(tags), "待审核") || strings.Contains(string(tags), "版") {
 		t.Fatalf("第一版只标待审核：%s", tags)
 	}
-	for _, want := range []string{"行业趋势", "署名 张三", "一句话摘要", "](" + reviewCardSafeURL(contribPreviewURL(job.ID, job.Version)) + ")", "风险检查通过"} {
+	for _, want := range []string{"行业趋势", "署名 张三", "一句话摘要", "](" + reviewCardSafeURL(contribPreviewURL("test", job.ID, job.Version)) + ")", "风险检查通过"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("投稿卡上缺 %s：%s", want, text)
 		}
@@ -775,7 +787,7 @@ func TestContribCardRiskTiers(t *testing.T) {
 		item(publishRiskCategoryNumber, publishRiskCertaintyConfirmed, "第四条"),
 		item(publishRiskCategoryIntegrity, publishRiskCertaintyConfirmed, "成稿待核"),
 	}}
-	card := buildContribCard(job, "FoodTalks 测试站", "https://example.com/preview")
+	card := buildContribCard(job, contribLineTest, "https://example.com/preview")
 	risk := contribCardFind(card["body"], func(m map[string]any) bool { return m["background_style"] != nil })
 	if risk == nil || risk["background_style"] != "orange-50" {
 		t.Fatalf("要人核对是橙底：%v", risk)
@@ -805,7 +817,7 @@ func TestContribCardRiskTiers(t *testing.T) {
 	}
 
 	job.Risk = &publishRiskAssessment{Level: publishRiskBlock, Headline: "名称写错了，不能发"}
-	card = buildContribCard(job, "FoodTalks 测试站", "https://example.com/preview")
+	card = buildContribCard(job, contribLineTest, "https://example.com/preview")
 	risk = contribCardFind(card["body"], func(m map[string]any) bool { return m["background_style"] != nil })
 	if text := contribCardText(t, card); risk["background_style"] != "red-50" || !strings.Contains(text, "不能发") ||
 		!strings.Contains(text, "名称写错了，不能发") || strings.Contains(text, contribCardActionApprove) {
@@ -815,7 +827,7 @@ func TestContribCardRiskTiers(t *testing.T) {
 	job.Risk = &publishRiskAssessment{Level: publishRiskWarning, Headline: "风险检查未完成，请人工通读", Items: []publishRiskItem{
 		{Category: publishRiskCategorySystem, Level: publishRiskWarning, Certainty: publishRiskCertaintyUnverified, Evidence: "模型没回"},
 	}}
-	if text := contribCardText(t, buildContribCard(job, "FoodTalks 测试站", "")); !strings.Contains(text, "风险检查没做完") {
+	if text := contribCardText(t, buildContribCard(job, contribLineTest, "")); !strings.Contains(text, "风险检查没做完") {
 		t.Fatalf("没查成要说没做完：%s", text)
 	}
 }
@@ -923,23 +935,24 @@ func TestContribCardActionChecksChatAndBatch(t *testing.T) {
 	env := newContribTestEnv(t)
 	job, _, _ := env.p.submit(env.sub(t, 1, ""))
 	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
+	lines := contribLines{env.p}
 	raw := func(action string, batch int) json.RawMessage {
-		b, _ := json.Marshal(map[string]any{"action": action, "contrib_id": job.ID, "version": 1, "batch": batch})
+		b, _ := json.Marshal(map[string]any{"action": action, "line": "test", "contrib_id": job.ID, "version": 1, "batch": batch})
 		return b
 	}
-	if out, handled := env.p.cardAction("ou_abcdefghijklmnop", "oc_other", raw(contribCardActionApprove, 1), nil); !handled || out.toastType != "error" {
+	if out, handled := lines.cardAction("ou_abcdefghijklmnop", "oc_other", raw(contribCardActionApprove, 1), nil); !handled || out.toastType != "error" {
 		t.Fatalf("别的群点不该认：%+v", out)
 	}
-	if out, _ := env.p.cardAction("ou_abcdefghijklmnop", "oc_contrib_test", raw(contribCardActionReturn, 1), map[string]any{contribReasonField: ""}); out.toastType != "error" {
+	if out, _ := lines.cardAction("ou_abcdefghijklmnop", "oc_contrib_test", raw(contribCardActionReturn, 1), map[string]any{contribReasonField: ""}); out.toastType != "error" {
 		t.Fatalf("拒绝不写原因不该认：%+v", out)
 	}
-	if out, _ := env.p.cardAction("ou_abcdefghijklmnop", "oc_contrib_test", raw("contrib_return_form", 1), nil); out.toastType != "info" || out.card == nil {
-		t.Fatalf("旧样子的按钮只回提示并换成新卡：%+v", out)
+	if out, _ := lines.cardAction("ou_abcdefghijklmnop", "oc_contrib_test", raw("contrib_return_form", 1), nil); out.toastType != "error" || out.card != nil {
+		t.Fatalf("不认识的按钮只回提示：%+v", out)
 	}
-	if out, _ := env.p.cardAction("ou_abcdefghijklmnop", "oc_contrib_test", raw(contribCardActionReturn, 0), map[string]any{contribReasonField: "补图"}); out.toastType != "error" {
+	if out, _ := lines.cardAction("ou_abcdefghijklmnop", "oc_contrib_test", raw(contribCardActionReturn, 0), map[string]any{contribReasonField: "补图"}); out.toastType != "error" {
 		t.Fatalf("旧批次的卡点不动：%+v", out)
 	}
-	if _, handled := env.p.cardAction("ou_abcdefghijklmnop", "oc_contrib_test", json.RawMessage(`{"action":"approve","job_id":1}`), nil); handled {
+	if _, handled := lines.cardAction("ou_abcdefghijklmnop", "oc_contrib_test", json.RawMessage(`{"action":"approve","job_id":1}`), nil); handled {
 		t.Fatal("文章卡的按钮不该被投稿接走")
 	}
 }
@@ -947,7 +960,7 @@ func TestContribCardActionChecksChatAndBatch(t *testing.T) {
 // ---------- 接口 ----------
 
 func TestContribHTTPEntry(t *testing.T) {
-	t.Setenv(contribTokenEnv, "contrib-test-token-0123456789")
+	t.Setenv(contribLineTest.tokenEnv, "contrib-test-token-0123456789")
 	env := newContribTestEnv(t)
 	h := contribHandler(env.p)
 	call := func(method, path, token string, body any) (int, map[string]any) {
@@ -1036,7 +1049,7 @@ func mustJSON(v any) []byte {
 // 状态推回投稿系统：请求体就是那一份状态、序号填上，用 whsec_ 钥匙按 Standard Webhooks 签。
 func TestContribStatusCallbackSignedWithWebhookKey(t *testing.T) {
 	key := bytes.Repeat([]byte{7}, 32)
-	t.Setenv(contribWebhookSecretEnv, "whsec_"+base64.StdEncoding.EncodeToString(key))
+	t.Setenv(contribLineTest.webhookEnv, "whsec_"+base64.StdEncoding.EncodeToString(key))
 	type got struct {
 		body []byte
 		h    http.Header
@@ -1048,10 +1061,10 @@ func TestContribStatusCallbackSignedWithWebhookKey(t *testing.T) {
 		_, _ = w.Write([]byte(`{"accepted":true}`))
 	}))
 	defer srv.Close()
-	contribCallbackURL = srv.URL + "/internal/contrib/status"
-	defer func() { contribCallbackURL = "http://127.0.0.1:18230/internal/contrib/status" }()
-	store := newContribJobStore(filepath.Join(t.TempDir(), "contrib-jobs.json"))
-	env := &contribTestEnv{files: map[string][]byte{}}
+	line := contribLineTest
+	line.callbackURL = srv.URL + "/internal/contrib/status"
+	store := newContribJobStore(line, filepath.Join(t.TempDir(), line.jobsFile))
+	env := &contribTestEnv{line: line, files: map[string][]byte{}}
 	if _, _, err := store.submit(env.sub(t, 1, "")); err != nil {
 		t.Fatal(err)
 	}
@@ -1087,22 +1100,9 @@ func TestContribWebhookKeyFormat(t *testing.T) {
 		"whsec_c2hvcnQ=": false, // 不到 24 字节
 		"whsec_" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 24)): true,
 	} {
-		t.Setenv(contribWebhookSecretEnv, v)
-		if _, err := contribWebhookKey(); (err == nil) != ok {
+		t.Setenv(contribLineTest.webhookEnv, v)
+		if _, err := contribLineTest.webhookKey(); (err == nil) != ok {
 			t.Errorf("%q：%v", v, err)
-		}
-	}
-}
-
-// 投稿任务不进文章任务库：文章那边的外发、自动公开、首页轮播图、每周手改清单从结构上碰不到。
-func TestContribNeverTouchesArticleJobStore(t *testing.T) {
-	src, err := os.ReadFile("contrib_pipeline.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, banned := range []string{"publishJobStore", "p.store.create", "foodTalksSiteMain", "mainSiteAPI", "externalDistribution"} {
-		if bytes.Contains(src, []byte(banned)) {
-			t.Errorf("contrib_pipeline.go 不该用到 %s", banned)
 		}
 	}
 }

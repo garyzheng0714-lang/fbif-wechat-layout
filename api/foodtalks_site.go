@@ -2,7 +2,7 @@ package main
 
 // foodtalks_site.go — 每篇稿发到哪个 FoodTalks（2026-11-30 用户定：新流程先发测试站）。
 //
-// 自动转载、客户投稿先发 FoodTalks 测试站，伙伴在「FoodTalks 网站自动运营」群里审；文章那条线、
+// 自动转载先发 FoodTalks 测试站，伙伴在「FoodTalks 网站自动运营」群里审（客户投稿测试、正式两条线，见 contrib_line.go）；文章那条线、
 // 首页轮播图照旧发正式站。站点在建单那一刻定下、记在任务上（publishJob.FoodTalksSite），
 // 之后读写 FoodTalks 一律经 p.siteAPI(job) 取客户端、经 publishJobFrontURL(job) 拼网址，
 // 测试站的稿子碰不到正式站，正式站的稿子也不会跑去测试站。快讯那条线也从这里取测试站客户端。
@@ -20,7 +20,7 @@ const (
 	foodTalksSiteMain = ""     // 服务配置的那个站（FOODTALKS_BASE_URL，现在是正式站）；存量任务都是它
 	foodTalksSiteTest = "test" // FoodTalks 测试站
 
-	// foodTalksAutoOpsChatEnv「FoodTalks 网站自动运营」群：测试站的稿（快讯、自动转载、客户投稿）审核卡都发这个群。
+	// foodTalksAutoOpsChatEnv「FoodTalks 网站自动运营」群：测试站的稿（快讯、自动转载）和两条线的客户投稿，审核卡都发这个群。
 	foodTalksAutoOpsChatEnv = "FOODTALKS_AUTO_OPS_CHAT_ID"
 
 	foodTalksTestTokenEnv = "FOODTALKS_TEST_TOKEN" // 测试站凭证，中台下发；缺了就报错，不拿正式站的顶

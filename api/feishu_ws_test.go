@@ -142,27 +142,45 @@ func TestFeishuWSCardActionApprove(t *testing.T) {
 	}
 }
 
-// 投稿卡一张卡一篇：长连接点旧样子的按钮，回话里要带换成新样子的卡（2026-12-01 改成原因框一开始就在卡上）；
-// 文章日批次卡照旧只回提示。
-func TestFeishuWSContribOldButtonRepliesWithNewCard(t *testing.T) {
+// 投稿卡一张卡一篇：长连接点按钮，回话里带原位换好的卡；卡上没写是哪条线的（改版前的旧卡）只回提示、
+// 不猜是哪条线，也不落到文章卡那边。文章日批次卡照旧只回提示。
+func TestFeishuWSContribButtonRepliesWithCard(t *testing.T) {
 	t.Setenv("FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS", "1")
 	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "")
 	env := newContribTestEnv(t)
 	job, _, _ := env.p.submit(env.sub(t, 1, ""))
 	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
-	pipeline := &publishPipeline{contrib: env.p}
-	event := wsCardEvent("ou_abcdefghijklmnop", map[string]interface{}{
-		"action": "contrib_return_form", "contrib_id": float64(job.ID), "version": float64(job.Version), "batch": float64(job.CardBatch),
+	pipeline := &publishPipeline{contrib: contribLines{env.p}}
+	click := func(value map[string]interface{}) *callback.CardActionTriggerResponse {
+		t.Helper()
+		event := wsCardEvent("ou_abcdefghijklmnop", value)
+		event.Event.Context = &callback.Context{OpenChatID: "oc_contrib_test"}
+		resp, err := feishuWSCardActionHandler(pipeline)(context.Background(), event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	resp := click(map[string]interface{}{
+		"action": contribCardActionReturn, "contrib_id": float64(job.ID), "version": float64(job.Version), "batch": float64(job.CardBatch),
 	})
-	event.Event.Context = &callback.Context{OpenChatID: "oc_contrib_test"}
-	resp, err := feishuWSCardActionHandler(pipeline)(context.Background(), event)
-	if err != nil || resp.Card == nil || resp.Card.Type != "raw" {
-		t.Fatalf("点旧按钮要连新卡一起回：%+v %v", resp, err)
+	if resp.Card != nil || resp.Toast == nil || !strings.Contains(resp.Toast.Content, "点不动") {
+		t.Fatalf("没写线名的旧卡只回提示：%+v", resp)
+	}
+	if got, _ := env.p.store.byID(job.ID); got.Stage != contribStageAwaitingReview {
+		t.Fatalf("旧卡点了不该动稿子：%s", got.Stage)
+	}
+	resp = click(map[string]interface{}{
+		"action": contribCardActionApprove, "line": "test", "contrib_id": float64(job.ID), "version": float64(job.Version), "batch": float64(job.CardBatch),
+	})
+	if resp.Card == nil || resp.Card.Type != "raw" {
+		t.Fatalf("点审核通过要连换好的卡一起回：%+v", resp)
 	}
 	card, _ := resp.Card.Data.(map[string]any)
-	if form := contribCardText(t, card); !strings.Contains(form, "拒绝原因") || strings.Contains(form, "确定拒绝") {
-		t.Fatalf("回的卡要是带原因框的新卡：%s", form)
+	if text := contribCardText(t, card); !strings.Contains(text, "发布") || strings.Contains(text, "拒绝原因") {
+		t.Fatalf("回的卡要是发布中的样子：%s", text)
 	}
+	waitContribStage(t, env.p, job.ID, contribStagePublished)
 
 	articleEnv := newPublishTestEnv(t)
 	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "ou_ws_reviewer")

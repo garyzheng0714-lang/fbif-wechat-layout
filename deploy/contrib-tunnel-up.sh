@@ -1,9 +1,11 @@
 #!/bin/sh
 # 客户投稿（FoodTalks-客户投稿，在杭州主力服务器）和排版工具（2026-11-30 起在上海内部工具服务器）之间的 SSH 加密通道。
 # 两边程序都照旧只认本机地址，通道把它们接起来：
-#   杭州 127.0.0.1:9011  → 上海 127.0.0.1:9011   投稿调排版工具的专用入口（api/contrib_http.go）
-#   上海 127.0.0.1:18230 → 杭州 127.0.0.1:18230  排版工具回报投稿状态（api/contrib_jobs.go）
-# 杭州建 systemd 服务 fbif-contrib-tunnel（专用用户、专用钥匙、上海的主机公钥写死）；上海的专用用户只许转这两个端口，
+#   杭州 127.0.0.1:9011  → 上海 127.0.0.1:9011   投稿测试站调排版工具测试线的专用入口（api/contrib_line.go）
+#   杭州 127.0.0.1:9012  → 上海 127.0.0.1:9012   投稿正式站调排版工具正式线的专用入口（2026-12-03 起）
+#   上海 127.0.0.1:18230 → 杭州 127.0.0.1:18230  排版工具测试线回报投稿状态
+#   上海 127.0.0.1:18232 → 杭州 127.0.0.1:18232  排版工具正式线回报投稿状态
+# 杭州建 systemd 服务 fbif-contrib-tunnel（专用用户、专用钥匙、上海的主机公钥写死）；上海的专用用户只许转这四个端口，
 # 不能登录、不能执行命令。从本机执行，可重复执行。
 set -eu
 A=aliyun-prod-real
@@ -22,7 +24,7 @@ command ssh "$B" "set -eu
   id $USER_NAME >/dev/null 2>&1 || useradd --system --create-home --home-dir /var/lib/$USER_NAME --shell /usr/sbin/nologin $USER_NAME
   usermod -p '*' $USER_NAME
   install -d -m 700 -o $USER_NAME -g $USER_NAME /var/lib/$USER_NAME/.ssh
-  echo 'restrict,port-forwarding,permitopen=\"127.0.0.1:9011\",permitlisten=\"127.0.0.1:18230\" $PUB' > /var/lib/$USER_NAME/.ssh/authorized_keys
+  echo 'restrict,port-forwarding,permitopen=\"127.0.0.1:9011\",permitopen=\"127.0.0.1:9012\",permitlisten=\"127.0.0.1:18230\",permitlisten=\"127.0.0.1:18232\" $PUB' > /var/lib/$USER_NAME/.ssh/authorized_keys
   chown $USER_NAME:$USER_NAME /var/lib/$USER_NAME/.ssh/authorized_keys
   chmod 600 /var/lib/$USER_NAME/.ssh/authorized_keys"
 # 上海的主机公钥经已核验的 SSH 连接取，不用 ssh-keyscan 临时信任。
@@ -38,7 +40,7 @@ Wants=network-online.target
 Type=simple
 User=$USER_NAME
 Group=$USER_NAME
-ExecStart=/usr/bin/ssh -NT -i $DIR/key -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$DIR/known_hosts -o ExitOnForwardFailure=yes -o ConnectTimeout=8 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -L 127.0.0.1:9011:127.0.0.1:9011 -R 127.0.0.1:18230:127.0.0.1:18230 $USER_NAME@$B_ADDR
+ExecStart=/usr/bin/ssh -NT -i $DIR/key -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$DIR/known_hosts -o ExitOnForwardFailure=yes -o ConnectTimeout=8 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -L 127.0.0.1:9011:127.0.0.1:9011 -L 127.0.0.1:9012:127.0.0.1:9012 -R 127.0.0.1:18230:127.0.0.1:18230 -R 127.0.0.1:18232:127.0.0.1:18232 $USER_NAME@$B_ADDR
 Restart=always
 RestartSec=5
 CPUQuota=10%
@@ -59,8 +61,8 @@ command ssh "$A" "set -eu
   systemctl enable fbif-contrib-tunnel.service >/dev/null 2>&1
   systemctl restart fbif-contrib-tunnel.service
   for _ in \$(seq 1 15); do
-    if ss -ltn | grep -q '127.0.0.1:9011 ' && [ \"\$(systemctl is-active fbif-contrib-tunnel)\" = active ]; then echo '通道已通：杭州 9011 → 上海排版工具，上海 18230 → 杭州投稿'; exit 0; fi
+    if ss -ltn | grep -q '127.0.0.1:9011 ' && ss -ltn | grep -q '127.0.0.1:9012 ' && [ \"\$(systemctl is-active fbif-contrib-tunnel)\" = active ]; then echo '通道已通：杭州 9011、9012 → 上海排版工具，上海 18230、18232 → 杭州投稿'; exit 0; fi
     sleep 1
   done
   systemctl status --no-pager fbif-contrib-tunnel.service | tail -5; exit 1"
-command ssh "$B" "ss -ltn | grep -q '127.0.0.1:18230 ' && echo '上海这头的回报口 18230 在听'"
+command ssh "$B" "ss -ltn | grep -q '127.0.0.1:18230 ' && ss -ltn | grep -q '127.0.0.1:18232 ' && echo '上海这头的回报口 18230、18232 在听'"

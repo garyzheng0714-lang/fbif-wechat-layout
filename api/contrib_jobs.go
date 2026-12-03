@@ -1,41 +1,33 @@
 package main
 
-// contrib_jobs.go — 客户投稿任务库：投稿系统的一篇稿（draftId）永久一条，和文章、快讯任务分开存（contrib-jobs.json，
-// 在文章任务库旁边），写法同快讯任务库。投稿系统交新版本只在拒绝（退回修改）以后收（框架方案 8.1）。
+// contrib_jobs.go — 客户投稿任务库：投稿系统的一篇稿（draftId）永久一条，和文章、快讯任务分开存，一条线一个文件
+// （在文章任务库旁边，contrib_line.go），写法同快讯任务库。投稿系统交新版本只在拒绝（退回修改）以后收（框架方案 8.1）。
 //
 // 状态推回投稿系统：只推客户看得到的几项（contribState：状态、版本、哈希、拒绝原因、文章链接），每变一次序号加一；
-// 请求体就是这一份、用投稿系统那把回调钥匙签（Standard Webhooks，whsec_ 写法），收件地址写死本机投稿系统。
+// 请求体就是这一份、用这条线投稿系统那把回调钥匙签（Standard Webhooks，whsec_ 写法），收件地址写死在这条线上（contrib_line.go）。
 // 投稿系统对账查 GET /api/contrib/v1/submissions/{draftId} 回同一份、同一个序号。
 
 import (
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 )
 
 const (
 	contribStageReceived       = "received"        // 收下这一版，等排版、查风险
-	contribStageStaging        = "staging"         // 写进 FoodTalks 测试站隐藏草稿
+	contribStageStaging        = "staging"         // 写进这条线那个 FoodTalks 站的隐藏草稿
 	contribStageAwaitingReview = "awaiting_review" // 等人在卡片上点
 	contribStageReturned       = "returned"        // 拒绝了，等投稿人改完交新版本
 	contribStagePublishing     = "publishing"      // 人点了通过：转存图片、公开
 	contribStagePublished      = "published"
 	contribStageFailed         = "failed" // 自己重试到头还没成，或建草稿结果不确定，等人看
-
-	contribWebhookSecretEnv = "CONTRIB_WEBHOOK_SECRET" // 中台 contrib.webhook
 )
-
-// contribCallbackURL 投稿系统收状态的地址：本机直连（框架方案 9.4：收件方写死在 L，不由请求带）。
-var contribCallbackURL = "http://127.0.0.1:18230/internal/contrib/status"
 
 type contribJob struct {
 	ID        int64  `json:"id"`
@@ -170,46 +162,27 @@ func contribStatusBody(e publishStatusCallbackEntry) ([]byte, error) {
 	return json.Marshal(s)
 }
 
-// contribWebhookKey 读 whsec_<base64> 写法的回调钥匙，至少 24 字节（和投稿系统 internal/webhook 同一个规矩）。
-func contribWebhookKey() ([]byte, error) {
-	raw, ok := strings.CutPrefix(strings.TrimSpace(os.Getenv(contribWebhookSecretEnv)), "whsec_")
-	if !ok {
-		return nil, errors.New("没配投稿回调钥匙（中台 " + contribWebhookSecretEnv + "，要写成 whsec_<base64>）")
-	}
-	key, err := base64.StdEncoding.DecodeString(raw)
-	if err != nil || len(key) < 24 {
-		return nil, errors.New("投稿回调钥匙不对（中台 " + contribWebhookSecretEnv + "，至少 24 字节的 base64）")
-	}
-	return key, nil
-}
-
 type contribJobDocument struct {
 	NextID int64        `json:"next_id"`
 	Jobs   []contribJob `json:"jobs"`
 }
 
 type contribJobStore struct {
-	path      string
-	mu        sync.Mutex
-	callbacks *publishStatusCallbacks
-	now       func() time.Time
+	path        string
+	callbackURL string // 这条线投稿系统收状态的地址，建单时记进任务
+	mu          sync.Mutex
+	callbacks   *publishStatusCallbacks
+	now         func() time.Time
 }
 
-func newContribJobStore(path string) *contribJobStore {
-	s := &contribJobStore{path: path, now: time.Now}
-	s.callbacks = newStatusCallbackSender("contrib.status", "layout-contrib")
+func newContribJobStore(line contribLine, path string) *contribJobStore {
+	s := &contribJobStore{path: path, callbackURL: line.callbackURL, now: time.Now}
+	s.callbacks = newStatusCallbackSender("contrib.status", line.callbackIDPrefix)
 	s.callbacks.ledger = s
 	s.callbacks.encode = contribStatusBody
-	s.callbacks.key = contribWebhookKey
-	s.callbacks.peer = "投稿系统"
+	s.callbacks.key = line.webhookKey
+	s.callbacks.peer = "投稿系统（" + line.label + "）"
 	return s
-}
-
-func contribJobsPath(publishJobsPath string) string {
-	if v := strings.TrimSpace(os.Getenv("CONTRIB_JOBS_PATH")); v != "" {
-		return v
-	}
-	return filepath.Join(filepath.Dir(publishJobsPath), "contrib-jobs.json")
 }
 
 func (s *contribJobStore) readLocked() (contribJobDocument, error) {
@@ -292,7 +265,7 @@ func (s *contribJobStore) submit(sub contribSubmission) (contribJob, bool, error
 	} else {
 		doc.Jobs = append(doc.Jobs, contribJob{ID: doc.NextID, DraftID: sub.DraftID, CreatedAt: now, UpdatedAt: now,
 			Stage: contribStageReceived, Version: sub.Version, Hash: sub.Hash, Member: sub.Member, Content: sub.Content,
-			Images: sub.Images, StatusCallback: publishStatusCallback{URL: contribCallbackURL}})
+			Images: sub.Images, StatusCallback: publishStatusCallback{URL: s.callbackURL}})
 		doc.NextID++
 		idx = len(doc.Jobs) - 1
 	}
