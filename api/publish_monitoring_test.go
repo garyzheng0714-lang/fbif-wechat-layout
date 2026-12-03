@@ -618,3 +618,33 @@ func TestPublishMonitorAlertCardColorFollowsStatus(t *testing.T) {
 		t.Fatal("空摘要必须拒收")
 	}
 }
+
+func TestPublishMonitorAlertCardFitsFeishuMessageLimit(t *testing.T) {
+	long := strings.Repeat("监控<明细>&", 60) // 尖括号和 & 序列化后会变长
+	details := make([]string, 20)
+	for i := range details {
+		details[i] = long
+	}
+	card, err := publishMonitorAlertCard(publishMonitorAlertRequest{
+		Source: "wechat-official", Status: "critical", Summary: strings.Repeat("摘要", 250), Details: details,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner, _ := json.Marshal(card)
+	body, _ := json.Marshal(map[string]string{"receive_id": "ou_fixture", "msg_type": "interactive", "content": string(inner)})
+	if len(body) > 30<<10 {
+		t.Fatalf("消息请求体 %d 字节，超过飞书 30 KB 上限", len(body))
+	}
+	text := string(inner)
+	if !strings.Contains(text, "公众号监控异常") || !strings.Contains(text, strings.Repeat("摘要", 250)) || !strings.Contains(text, "太长没放下") {
+		t.Fatalf("放不下时要保住标题和摘要、说明少放了几条：%.300s", text)
+	}
+	if card["schema"] != "2.0" {
+		t.Fatalf("卡片要用 2.0 结构，实际 %v", card["schema"])
+	}
+	short, _ := publishMonitorAlertCard(publishMonitorAlertRequest{Source: "watchdog", Status: "recovery", Summary: "恢复", Details: []string{"a", "b"}})
+	if raw, _ := json.Marshal(short); strings.Contains(string(raw), "没放下") {
+		t.Fatalf("正常长度的告警不该少放明细：%s", raw)
+	}
+}

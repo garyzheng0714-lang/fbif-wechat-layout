@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -45,22 +46,45 @@ func publishMonitorAlertCard(input publishMonitorAlertRequest) (map[string]any, 
 			details = append(details, cleaned)
 		}
 	}
+	card := publishMonitorAlertCardWith(statusInfo.label, statusInfo.color, sourceLabel, summary, details, 0)
+	// 飞书一条消息的请求体最多 30 KB；按真正发出去的大小算，放不下就从后往前少放明细，标题和摘要一定保住。
+	for omitted := 1; publishMonitorAlertWireBytes(card) > publishMonitorAlertMaxBytes && omitted <= len(details); omitted++ {
+		card = publishMonitorAlertCardWith(statusInfo.label, statusInfo.color, sourceLabel, summary, details[:len(details)-omitted], omitted)
+	}
+	return card, nil
+}
+
+// 留出收件人、消息类型等字段的余量，卡片本身按 25 KB 算。
+const publishMonitorAlertMaxBytes = 25 << 10
+
+// publishMonitorAlertWireBytes 卡片放进消息请求体后的大小：卡片先序列化成字符串，再作为 content 字段序列化一次。
+func publishMonitorAlertWireBytes(card map[string]any) int {
+	inner, _ := json.Marshal(card)
+	outer, _ := json.Marshal(string(inner))
+	return len(outer)
+}
+
+func publishMonitorAlertCardWith(label, color, sourceLabel, summary string, details []string, omitted int) map[string]any {
+	lines := append([]string{}, details...)
+	if omitted > 0 {
+		lines = append(lines, fmt.Sprintf("还有 %d 条明细太长没放下", omitted))
+	}
 	elements := []any{map[string]any{"tag": "div", "text": feishuPlainText(summary)}}
-	if len(details) > 0 {
+	if len(lines) > 0 {
 		elements = append(elements,
 			map[string]any{"tag": "hr"},
-			map[string]any{"tag": "div", "text": feishuPlainText(strings.Join(details, "\n"))},
+			map[string]any{"tag": "div", "text": feishuPlainText(strings.Join(lines, "\n"))},
 		)
 	}
 	return map[string]any{
 		"schema": "2.0",
 		"header": map[string]any{
-			"template": statusInfo.color,
-			"title":    feishuPlainText("公众号监控" + statusInfo.label),
+			"template": color,
+			"title":    feishuPlainText("公众号监控" + label),
 			"subtitle": feishuPlainText(sourceLabel),
 		},
 		"body": map[string]any{"elements": elements},
-	}, nil
+	}
 }
 
 func cleanPublishMonitorAlertField(value string, maxRunes int) string {
