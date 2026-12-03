@@ -485,11 +485,11 @@ func TestAbandonFailedJobClearsRecentFailureAlert(t *testing.T) {
 func TestPublishMonitorAlertRequiresMachineTokenAndDelivers(t *testing.T) {
 	t.Setenv(publishSyncServiceTokenEnv, "monitor-secret")
 	t.Setenv("PUBLISH_ADMIN_SERVICE_TOKEN", "admin-service-token")
-	var delivered string
+	var delivered map[string]any
 	pipeline := &publishPipeline{
 		store: newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json")),
-		monitorNotify: func(_ context.Context, message string) error {
-			delivered = message
+		monitorNotify: func(_ context.Context, card map[string]any) error {
+			delivered = card
 			return nil
 		},
 	}
@@ -515,9 +515,16 @@ func TestPublishMonitorAlertRequiresMachineTokenAndDelivers(t *testing.T) {
 	req.Header.Set(publishSyncServiceHeader, "monitor-secret")
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || !strings.Contains(delivered, "[FBIF 公众号监控 P0] 异常") ||
-		!strings.Contains(delivered, "failed_endpoints:2") || strings.Contains(delivered, "  ") {
-		t.Fatalf("relay status=%d body=%s delivered=%q", rec.Code, rec.Body.String(), delivered)
+	if rec.Code != http.StatusOK || delivered == nil {
+		t.Fatalf("relay status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	header, _ := delivered["header"].(map[string]any)
+	cardJSON, _ := json.Marshal(delivered)
+	text := string(cardJSON)
+	if header["template"] != "red" || !strings.Contains(text, "公众号监控异常") || !strings.Contains(text, "微信官方数据服务") ||
+		!strings.Contains(text, "freepublish 轮询停止") || !strings.Contains(text, `failed_endpoints:2\nnotification reporter`) ||
+		strings.Contains(text, "  ") || strings.Contains(text, "lark_md") {
+		t.Fatalf("告警要排成红色卡片、明细折掉多余空白、只当纯文字显示，实际 %s", text)
 	}
 }
 
@@ -591,5 +598,23 @@ func TestPublishMonitoringExternalPublishingAndReviewing(t *testing.T) {
 	rejected := status(t, publishExternalDistributionRejected, time.Hour)
 	if rejected.Failed != 1 || rejected.FailedRecent != 1 || rejected.Processing != 0 {
 		t.Fatalf("平台没通过和失败一样算：%+v", rejected)
+	}
+}
+
+func TestPublishMonitorAlertCardColorFollowsStatus(t *testing.T) {
+	for status, want := range map[string]string{"critical": "red", "recovery": "green", "heartbeat": "blue", "drill": "orange"} {
+		card, err := publishMonitorAlertCard(publishMonitorAlertRequest{Source: "watchdog", Status: status, Summary: "s"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := card["header"].(map[string]any)["template"]; got != want {
+			t.Fatalf("%s 卡片颜色应为 %s，实际 %v", status, want, got)
+		}
+		if body := card["body"].(map[string]any)["elements"].([]any); len(body) != 1 {
+			t.Fatalf("没有明细时只放摘要，实际 %d 块", len(body))
+		}
+	}
+	if _, err := publishMonitorAlertCard(publishMonitorAlertRequest{Source: "watchdog", Status: "critical", Summary: "   "}); err == nil {
+		t.Fatal("空摘要必须拒收")
 	}
 }

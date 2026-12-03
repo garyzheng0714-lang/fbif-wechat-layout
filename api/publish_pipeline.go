@@ -271,7 +271,7 @@ type publishPipeline struct {
 	notify func(ctx context.Context, text string) error
 	// monitorNotify P0 监控私聊；与审核群物理分开，缺配置时监控 relay 必须失败，
 	// 绝不能回退到 notify 把异常、恢复或心跳发进审核群。
-	monitorNotify func(ctx context.Context, text string) error
+	monitorNotify func(ctx context.Context, card map[string]any) error
 	// notifyCard 审核交互卡片发送（M4）；nil 或失败降级回 notify 文本，同样不阻断流水线
 	notifyCard func(ctx context.Context, card map[string]any) error
 	// notifyCardWithID 与 notifyCard 相同，但返回飞书 message_id，供同一张审核卡后续原位更新。
@@ -404,7 +404,7 @@ func newPublishPipeline(store *publishJobStore, rules *rulePresetStore) *publish
 		log.Printf("publish: 飞书通知未配置（需 FEISHU_APP_ID / FEISHU_APP_SECRET / FEISHU_REVIEW_CHAT_ID），审核群通知禁用")
 	}
 	if n := newFeishuMonitorNotifierFromEnv(); n != nil {
-		p.monitorNotify = n.send
+		p.monitorNotify = n.sendCard
 	} else {
 		log.Printf("publish: 监控私聊未配置（需 FEISHU_APP_ID / FEISHU_APP_SECRET / %s），监控 relay 禁用", publishMonitorFeishuUserIDEnv)
 	}

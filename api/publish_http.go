@@ -120,7 +120,7 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			writeError(w, http.StatusBadRequest, "invalid monitoring alert")
 			return
 		}
-		message, err := formatPublishMonitorAlert(req)
+		card, err := publishMonitorAlertCard(req)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -129,7 +129,7 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			writeError(w, http.StatusServiceUnavailable, "monitoring private reporter is not configured")
 			return
 		}
-		if err := p.monitorNotify(r.Context(), message); err != nil {
+		if err := p.monitorNotify(r.Context(), card); err != nil {
 			writeError(w, http.StatusBadGateway, "monitoring alert delivery failed")
 			return
 		}

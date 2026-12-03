@@ -312,7 +312,7 @@ curl http://127.0.0.1:9000/api/health
 | `POST` | `/api/publish/official-sync` | 同样只接收链接，红线与判定同 site-sync；机器调用需要服务令牌与 fail-closed 证据 |
 | `POST` | `/api/publish/sync-status` | 批量读取同步中心所需的紧凑任务状态；服务令牌或管理员鉴权，不返回正文、blocks 或模型原文。登记了 `status_callback_url` 的任务，同一份状态会主动推过去，这里只作兜底 |
 | `GET` | `/api/publish/monitoring` | 跨系统监控摘要；服务令牌或管理员鉴权。任一任务仍在 processing、审核通知仍 pending/sending、审核卡缺失或失败/对账积压时均 `ready=false`；最近一次 FoodTalks 调用被 401 拒绝时报 `foodtalks_credential_invalid`（进 `alert_issues`，换 token 后下一次成功调用即清除）；外发保真核对 7 天内对不上或取不到线上正文的只进 `warnings`（`external_fidelity_mismatch` / `external_fidelity_unavailable`，不影响 `ready`）；任务状态推送 7 天内连续 8 次推不出去、已放弃的也只进 `warnings`（`status_callback_dead_letters`）；进程存活不等于业务完成 |
-| `POST` | `/api/publish/monitor-alert` | 监控端用同步服务令牌提交结构化告警，本服务只负责转发到独立飞书私聊；不主动外检 |
+| `POST` | `/api/publish/monitor-alert` | 监控端用同步服务令牌提交结构化告警，本服务排成飞书卡片（按状态分颜色）转发到独立飞书私聊；不主动外检 |
 | `GET` | `/api/publish/jobs` | 查询发布任务摘要，需管理员/超级管理员登录，或部署专用 `PUBLISH_ADMIN_SERVICE_TOKEN` |
 | `GET` | `/api/publish/readiness` | 部署/运维只读验收：生成物存在/一致性、存储、目标环境、分类、渲染、飞书、AI 与 worker 暂停状态；需管理员角色或部署专用服务令牌，且只返回布尔/模式信息 |
 | `GET` / `PUT` | `/api/publish/delivery-settings` | 读取/更新审核卡的飞书应用与目标群；管理员权限，写入还需飞书登录与当前群可见性 |
