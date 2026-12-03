@@ -9,10 +9,11 @@ package main
 //	稿件      左边封面（按列表的比例裁），右边标题（点开看预览）、摘要、类型
 //	之前拒绝  第二次起才有：之前每次拒绝的原因
 //	风险      带底色的一块：通过（绿）、要人核对（橙）、不能发（红），下面几条短句，其余待核折叠
-//	按钮      审核通过（主按钮）、拒绝
+//	按钮      审核通过（主按钮）单独一行，拒绝原因框和拒绝按钮在它下面成一组，两个按钮不并排
 //
-// 拒绝原因框一开始就在卡上（表单容器：输入框加审核通过、拒绝两个提交按钮），先写原因再点拒绝，必须写：
+// 拒绝原因框一开始就在卡上（表单容器：审核通过、输入框、拒绝三个元素自上而下），先写原因再点拒绝，必须写：
 // 原因推回投稿站，投稿人照着改完再交，新版发一张新卡（用户 2026-12-01：「不是拒绝之后让我输入」）。
+// 防呆（2026-12-03 用户拍板）：框里写了字又点审核通过，不公开、卡不变，回提示要先删掉原因。
 // 按钮带 line、contrib_id、version、batch：line 分清是哪条线的卡（两条线编号各自从 1 起），
 // 版本或批次不是最新的一律不认（换版、重发卡都会让旧卡失效）。
 
@@ -287,15 +288,12 @@ func contribCardButton(label, kind, action string, line contribLine, j contribJo
 	}
 }
 
-// contribCardDecisionForm 底部表单：拒绝原因框（投稿人会看到）加两个提交按钮。输入框不设必填（设了会连审核通过一起拦），
-// 点拒绝时原因是空的由 cardAction 回提示。审核通过是主按钮（风险判了不能发就没有），拒绝是次要的。
+// contribCardDecisionForm 底部表单，三块自上而下：审核通过（风险判了不能发就没有）、拒绝原因框（投稿人会看到）、拒绝。
+// 审核通过和拒绝不并排：拒绝紧跟在原因框下面成一组，通过放在框上面，手滑不会把写了一半的原因点成公开
+// （2026-12-03 用户拍板）。整个还在同一个表单里，点通过时后台也拿得到框里的字，写了拒绝原因就不放行（cardAction）。
+// 输入框不设必填（设了会连审核通过一起拦），点拒绝时原因是空的由 cardAction 回提示。
 func contribCardDecisionForm(j contribJob, line contribLine) map[string]any {
-	input := map[string]any{
-		"tag": "input", "name": contribReasonField, "width": "fill",
-		"input_type": "multiline_text", "label": feishuPlainText("拒绝原因"), "label_position": "top",
-		"max_length": 500, "rows": 3, "auto_resize": true, "max_rows": 8,
-	}
-	var buttons []map[string]any
+	var elements []any
 	if j.Risk != nil && j.Risk.Level != publishRiskBlock {
 		approve := contribCardButton("审核通过", "primary_filled", contribCardActionApprove, line, j)
 		approve["name"] = fmt.Sprintf("contrib_approve_%d", j.ID)
@@ -304,15 +302,19 @@ func contribCardDecisionForm(j contribJob, line contribLine) map[string]any {
 			"title": feishuPlainText("审核通过这篇投稿？"),
 			"text":  feishuPlainText("通过后会公开在 " + line.label + " 上。"),
 		}
-		buttons = append(buttons, approve)
+		elements = append(elements, approve)
 	}
+	elements = append(elements, map[string]any{
+		"tag": "input", "name": contribReasonField, "width": "fill",
+		"input_type": "multiline_text", "label": feishuPlainText("拒绝原因"), "label_position": "top",
+		"max_length": 500, "rows": 3, "auto_resize": true, "max_rows": 8,
+	})
 	reject := contribCardButton("拒绝", "default", contribCardActionReturn, line, j)
 	reject["name"] = fmt.Sprintf("contrib_reject_%d", j.ID)
 	reject["form_action_type"] = "submit"
-	buttons = append(buttons, reject)
+	elements = append(elements, reject)
 	return map[string]any{
-		"tag": "form", "name": fmt.Sprintf("contrib_form_%d", j.ID),
-		"elements": []any{input, reviewBatchInlineButtons(buttons...)},
+		"tag": "form", "name": fmt.Sprintf("contrib_form_%d", j.ID), "elements": elements,
 	}
 }
 
@@ -349,6 +351,10 @@ func (p *contribPipeline) cardAction(operatorOpenID, chatID string, value contri
 	var ok string
 	switch value.Action {
 	case contribCardActionApprove:
+		// 写了拒绝原因又点审核通过：多半手滑，不公开、卡不变（2026-12-03 用户拍板）。过期的卡上面已经拦了。
+		if reason, _ := formValue[contribReasonField].(string); strings.TrimSpace(reason) != "" {
+			return reviewCardOutcome{toastType: "error", toastContent: "写了拒绝原因，要通过请先把原因删掉；要拒绝就点拒绝"}
+		}
 		job, err = p.approve(id, value.Version, value.Batch, operatorOpenID)
 		ok = "正在发到 " + p.line.label
 	case contribCardActionReturn:
