@@ -173,6 +173,7 @@ type contribJobStore struct {
 	mu          sync.Mutex
 	callbacks   *publishStatusCallbacks
 	now         func() time.Time
+	written     func() // 写完盘叫一下（监控告警重算），在启动时装好
 }
 
 func newContribJobStore(line contribLine, path string) *contribJobStore {
@@ -270,7 +271,7 @@ func (s *contribJobStore) submit(sub contribSubmission) (contribJob, bool, error
 		idx = len(doc.Jobs) - 1
 	}
 	queued := stampContribStatusCallback(&doc.Jobs[idx])
-	if err := writeDurableJSON(s.path, ".contrib-jobs-*.json", doc); err != nil {
+	if err := s.writeLocked(doc); err != nil {
 		s.mu.Unlock()
 		return contribJob{}, false, err
 	}
@@ -280,6 +281,16 @@ func (s *contribJobStore) submit(sub contribSubmission) (contribJob, bool, error
 		s.callbacks.enqueue(job.ID, job.StatusCallback)
 	}
 	return job, true, nil
+}
+
+func (s *contribJobStore) writeLocked(doc contribJobDocument) error {
+	if err := writeDurableJSON(s.path, ".contrib-jobs-*.json", doc); err != nil {
+		return err
+	}
+	if s.written != nil {
+		s.written()
+	}
+	return nil
 }
 
 func (s *contribJobStore) byID(id int64) (contribJob, error) {
@@ -339,7 +350,7 @@ func (s *contribJobStore) updateIf(id int64, cond func(contribJob) bool, mutate 
 		mutate(&doc.Jobs[i])
 		doc.Jobs[i].UpdatedAt = s.stamp()
 		queued := stampContribStatusCallback(&doc.Jobs[i])
-		if err := writeDurableJSON(s.path, ".contrib-jobs-*.json", doc); err != nil {
+		if err := s.writeLocked(doc); err != nil {
 			s.mu.Unlock()
 			return contribJob{}, false, err
 		}

@@ -38,7 +38,6 @@ const (
 
 	articleCheckMaxBody    = 1 << 20          // 线上最长稿 3.8 万字约 114KB；超了回 413，不截断
 	articleCheckWait       = 25 * time.Second // 见文件头：必须小于服务器读超时
-	articleCheckRunTimeout = 10 * time.Minute // 两次模型调用，各自最长 300 秒
 	articleCheckKeep       = 2 * time.Hour    // 查完的结果留多久
 	articleCheckKeepFailed = time.Minute      // 没查成的留多久：这段时间里再交同一份不会自己重查，要人点重试
 	articleCheckMaxJobs    = 300
@@ -168,7 +167,8 @@ func (c *articleChecker) check(ctx context.Context, userID, title, text, have st
 }
 
 func (c *articleChecker) run(job *articleCheckJob, key, title, text string) {
-	ctx, cancel := context.WithTimeout(context.Background(), articleCheckRunTimeout)
+	// 两次模型调用（查、核），每次等多久由模型调用自己管（aiCallMaxDuration），这里不另设一道更短的。
+	ctx, cancel := context.WithTimeout(context.Background(), 2*aiCallMaxDuration)
 	defer cancel()
 	started := c.now()
 	fail := func(step string, err error) {

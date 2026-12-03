@@ -195,11 +195,10 @@ func aiAssessRiskText(ctx context.Context, title, bodyText, who string) (publish
 	return result, nil
 }
 
-func assessPublishRiskWithFallback(ctx context.Context, job publishJob, assess func(context.Context, publishJob) (publishRiskAssessment, error)) publishRiskAssessment {
-	if assess == nil {
-		return fallbackPublishRisk("", errors.New("风险审核未装配"))
-	}
-	result, err := assess(ctx, job)
+// riskOrFallback 文章、快讯、投稿三条线查完风险都只过这一道，查不成怎么办只写在这里：模型超时、连不上、
+// 输出看不懂、级别不认识，一律落成「检查未完成，请人工通读」，流程照走、照样出审核卡，人看了再定。
+// 2026-12-03 投稿 #10（8600 字、100 行的表）就是因为投稿线自己写了「查不成整篇重试」，三次超时、一直没出卡。
+func riskOrFallback(result publishRiskAssessment, err error) publishRiskAssessment {
 	if err != nil {
 		return fallbackPublishRisk(result.Raw, err)
 	}

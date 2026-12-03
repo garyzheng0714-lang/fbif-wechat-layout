@@ -13,11 +13,13 @@ package main
 // 文件里写模型名字面量或另接一家供应商。
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -49,10 +51,21 @@ const (
 
 var errAIKeyMissing = errors.New(mimoAPIKeyEnv + " 未配置")
 
-// aiHTTPClient 多模态推理慢（要看图、要思考长文）：2026-07-10 评测实测 120s 会让
-// 40% 的长文超时，放宽到 300s——调用方都在异步阶段，慢无妨；测试桩即回不受影响。
-// 不跟跳转：密钥只发往它绑定的地址（hub_secrets.go）。
-var aiHTTPClient = &http.Client{Timeout: 300 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
+// aiHTTPClient 不设总时长。思考模型想多久看稿子，固定的总时长迟早被更长、更难的稿子撞上：2026-07-10 120 秒让
+// 40% 的长文超时、放宽到 300 秒，12-03 投稿 #10（8600 字、100 行的表）照样三次超时，十月以来文章线也有十来篇
+// 因此「风险检查未完成」。所以改成流式读（aiResponsesCall），卡没卡住看有没有动静（aiIdleTimeout），
+// 总时长只由 aiCallMaxDuration 和调用方的 ctx 管。不跟跳转：密钥只发往它绑定的地址（hub_secrets.go）。
+var aiHTTPClient = &http.Client{CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
+
+var (
+	// aiIdleTimeout 多久一个字节都没来算卡住（等响应头也算在内）。流式时模型边想边吐思考过程，正常不会停这么久。
+	aiIdleTimeout = 2 * time.Minute
+	// aiCallMaxDuration 一次调用（连 429/5xx 退避重试）最多等多久；调用方的 ctx 更短就按它的。
+	aiCallMaxDuration = 15 * time.Minute
+)
+
+// errAIStalled 连着 aiIdleTimeout 没收到一个字节。
+var errAIStalled = errors.New("MiMo 连着几分钟没动静")
 
 // aiRetryDelays 429（限流，账号级 100 RPM）与 500/503（服务端过载）按 MiMo 错误码
 // 文档做指数退避；其余错误（400/401/402/403/404/421）重试无意义，直接返回。
@@ -126,10 +139,11 @@ func aiRetryable(err error) bool {
 }
 
 // aiResponsesCall Responses API 调用内核：payload 组装、HTTP、输出文本提取。
-// userContent 允许含 input_image（多模态）。
+// userContent 允许含 input_image（多模态）。流式读（stream）：只为看得见模型还在想，结果照旧取收尾那一整份。
 func aiResponsesCall(ctx context.Context, model, systemPrompt string, userContent []map[string]any) (string, error) {
 	return aiCall(ctx, mimoResponsesPath, map[string]any{
-		"model": model,
+		"model":  model,
+		"stream": true,
 		"input": []any{
 			map[string]any{"role": "system", "content": []map[string]any{{"type": "input_text", "text": systemPrompt}}},
 			map[string]any{"role": "user", "content": userContent},
@@ -151,6 +165,8 @@ func aiRewriteCall(ctx context.Context, model, systemPrompt, text string) (strin
 
 // aiCall 发一次 MiMo 请求（429、500、503 按 aiRetryDelays 退避重试），extract 从响应里取出模型的回答。
 func aiCall(ctx context.Context, path string, body map[string]any, extract func([]byte, int) (string, error)) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, aiCallMaxDuration)
+	defer cancel()
 	apiKey, baseURL, err := aiCredential(ctx)
 	if err != nil {
 		return "", err
@@ -173,6 +189,16 @@ func aiCall(ctx context.Context, path string, body map[string]any, extract func(
 }
 
 func aiPostOnce(ctx context.Context, apiKey, url string, payload []byte, extract func([]byte, int) (string, error)) (string, error) {
+	ctx, stall := context.WithCancelCause(ctx)
+	defer stall(nil)
+	idle := time.AfterFunc(aiIdleTimeout, func() { stall(errAIStalled) })
+	defer idle.Stop()
+	fail := func(what string, err error) error {
+		if cause := context.Cause(ctx); errors.Is(cause, errAIStalled) || errors.Is(cause, context.DeadlineExceeded) {
+			err = cause
+		}
+		return fmt.Errorf("%s: %w", what, err)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
 	if err != nil {
 		return "", fmt.Errorf("构造 MiMo 请求失败: %w", err)
@@ -181,17 +207,104 @@ func aiPostOnce(ctx context.Context, apiKey, url string, payload []byte, extract
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	resp, err := aiHTTPClient.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("MiMo 接口不可达: %w", err)
+		return "", fail("MiMo 接口不可达", err)
 	}
 	defer resp.Body.Close()
-	respBody, err := readBoundedBody(resp.Body, 4<<20)
+	body := &aiActivityReader{r: resp.Body, idle: idle}
+	var respBody []byte
+	if resp.StatusCode == http.StatusOK && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		respBody, err = aiReadStream(body)
+	} else {
+		respBody, err = readBoundedBody(body, 4<<20)
+	}
 	if err != nil {
-		return "", fmt.Errorf("读 MiMo 响应失败: %w", err)
+		return "", fail("读 MiMo 响应失败", err)
 	}
 	if rec, ok := ctx.Value(aiUsageKey{}).(*aiUsage); ok && resp.StatusCode == http.StatusOK {
 		rec.add(respBody)
 	}
 	return extract(respBody, resp.StatusCode)
+}
+
+// aiActivityReader 每收到一点就把「没动静」的计时从头算。
+type aiActivityReader struct {
+	r    io.Reader
+	idle *time.Timer
+}
+
+func (a *aiActivityReader) Read(p []byte) (int, error) {
+	n, err := a.r.Read(p)
+	if n > 0 {
+		a.idle.Reset(aiIdleTimeout)
+	}
+	return n, err
+}
+
+// aiStreamMaxBytes 一次流式响应最多读多少（思考过程也算在内）。
+const aiStreamMaxBytes = 32 << 20
+
+// aiReadStream 读 Responses 的流（SSE），回收尾事件 response.completed 里那一整份响应，和不流式时的响应体一样，
+// 取回答、记 token 都照旧。中途报错（error、response.failed）、没收尾就断了，都算没成。
+func aiReadStream(r io.Reader) ([]byte, error) {
+	br := bufio.NewReaderSize(io.LimitReader(r, aiStreamMaxBytes), 64<<10)
+	for {
+		line, err := br.ReadBytes('\n')
+		if data, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte("data:")); ok {
+			var ev struct {
+				Type     string          `json:"type"`
+				Response json.RawMessage `json:"response"`
+				Message  string          `json:"message"`
+				Error    *struct {
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			if json.Unmarshal(bytes.TrimSpace(data), &ev) == nil {
+				switch ev.Type {
+				case "response.completed":
+					if len(ev.Response) == 0 {
+						return nil, errors.New("MiMo 流的收尾没带响应")
+					}
+					return ev.Response, nil
+				case "response.failed", "response.incomplete", "error":
+					msg := ev.Message
+					if ev.Error != nil && msg == "" {
+						msg = ev.Error.Message
+					}
+					if msg == "" {
+						msg = aiStreamResponseError(ev.Response)
+					}
+					return nil, fmt.Errorf("MiMo 流里报错（%s）: %s", ev.Type, msg)
+				}
+			}
+		}
+		if err == io.EOF {
+			return nil, errors.New("MiMo 流没收尾就断了")
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+}
+
+// aiStreamResponseError response.failed / incomplete 带的那份响应里写的原因。
+func aiStreamResponseError(raw json.RawMessage) string {
+	var r struct {
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+		IncompleteDetails *struct {
+			Reason string `json:"reason"`
+		} `json:"incomplete_details"`
+	}
+	if json.Unmarshal(raw, &r) == nil {
+		if r.Error != nil && r.Error.Message != "" {
+			return r.Error.Message
+		}
+		if r.IncompleteDetails != nil && r.IncompleteDetails.Reason != "" {
+			return r.IncompleteDetails.Reason
+		}
+	}
+	return "没写原因"
 }
 
 // aiTokenUsage 几次 MiMo 调用一共用掉的 token（按响应里的 usage 记，算钱用）。

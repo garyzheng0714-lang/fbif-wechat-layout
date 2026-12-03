@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -634,10 +635,76 @@ func TestContribImageMustMatchSHA256(t *testing.T) {
 	}
 }
 
+// TestContribRiskTimeoutStillSendsCard 风险检查查不成不挡出卡（2026-12-03 测试站 #10：8600 字、100 行的表，
+// MiMo 三次都没在时限内答完，投稿线自己另写的「查不成整篇重试」让它一直没出卡）。和文章、快讯同一道 riskOrFallback：
+// 卡照发、写明检查没做完，人照样能审。
+func TestContribRiskTimeoutStillSendsCard(t *testing.T) {
+	env := newContribTestEnv(t)
+	env.p.risk = func(context.Context, string, string, string) (publishRiskAssessment, error) {
+		return publishRiskAssessment{}, fmt.Errorf("读 MiMo 响应失败: %w", context.DeadlineExceeded)
+	}
+	job, _, _ := env.p.submit(env.sub(t, 1, ""))
+	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
+	if env.cards.sentCount() != 1 || job.Failures != 0 {
+		t.Fatalf("查不成也要出一张卡、不算失败：%d 张，失败 %d 次（%s）", env.cards.sentCount(), job.Failures, job.Error)
+	}
+	if job.Risk == nil || !publishRiskHasSystemFailure(job.Risk.Items) {
+		t.Fatalf("卡上要写明检查没做完：%+v", job.Risk)
+	}
+	if text := contribCardText(t, env.p.card(job)); !strings.Contains(text, "风险检查没做完") || !strings.Contains(text, "人工通读") {
+		t.Fatalf("卡上要说检查没做完、请人通读：%s", text)
+	}
+	if _, err := env.p.approve(job.ID, 1, 1, "ou_reviewer"); err != nil {
+		t.Fatalf("检查没做完的，人看过照样能通过：%v", err)
+	}
+	waitContribStage(t, env.p, job.ID, contribStagePublished)
+}
+
+// TestContribThreeFailuresAlert 投稿自己重试连着失败 3 次就进监控告警（contrib_failed），这一类一出现就叫醒看门狗发卡片
+// 找人，只在变坏那一刻叫一次；以前要等 24 小时放弃才算失败，#10 卡了半天没人知道。
+func TestContribThreeFailuresAlert(t *testing.T) {
+	env := newContribTestEnv(t)
+	env.p.render = func(context.Context, contribContent, contribMember, contribImageRef) (publishRenderResult, error) {
+		return publishRenderResult{}, errors.New("渲染服务连不上")
+	}
+	var writes atomic.Int32
+	env.p.store.written = func() { writes.Add(1) }
+	job, _, _ := env.p.submit(env.sub(t, 1, ""))
+	deadline := time.Now().Add(5 * time.Second)
+	for job.Failures < 1 {
+		if time.Now().After(deadline) {
+			t.Fatalf("等不到第一次失败：%+v", job)
+		}
+		time.Sleep(10 * time.Millisecond)
+		job, _ = env.p.store.byID(job.ID)
+	}
+	lines := contribLines{env.p}
+	for want := 2; want <= 3; want++ {
+		if n := lines.monitoringFailures(); n != 0 {
+			t.Fatalf("连着失败 %d 次还不该找人：%d", want-1, n)
+		}
+		env.p.fail(job, errors.New("渲染服务连不上"))
+		job, _ = env.p.store.byID(job.ID)
+	}
+	if job.Failures != 3 || job.Stage != contribStageReceived {
+		t.Fatalf("应该第 3 次失败、还在自己重试：%+v", job)
+	}
+	if n := lines.monitoringFailures(); n != 1 {
+		t.Fatalf("连着失败 3 次要找人：%d", n)
+	}
+	if writes.Load() == 0 {
+		t.Fatal("投稿任务库写盘要叫一下监控重算，看门狗才能在变坏那一刻被叫醒")
+	}
+	status := currentPublishMonitoring(newPublishJobStore(t.TempDir()+"/jobs.json"), false, publishLineFailures{Contrib: 1}, time.Now())
+	if !containsString(status.AlertIssues, "contrib_failed:1") || status.AlertHints["contrib_failed:1"].Action == "" {
+		t.Fatalf("要有 contrib_failed 告警和怎么办：%v %v", status.AlertIssues, status.AlertHints)
+	}
+}
+
 func TestContribRiskBlockCannotApprove(t *testing.T) {
 	env := newContribTestEnv(t)
 	env.p.risk = func(context.Context, string, string, string) (publishRiskAssessment, error) {
-		return publishRiskAssessment{Level: publishRiskBlock}, nil
+		return publishRiskAssessment{Level: publishRiskBlock, Items: []publishRiskItem{{Category: publishRiskCategoryCompliance, Level: publishRiskBlock, Evidence: "治愈糖尿病", Reason: "疾病功效宣称"}}}, nil
 	}
 	job, _, _ := env.p.submit(env.sub(t, 1, ""))
 	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)

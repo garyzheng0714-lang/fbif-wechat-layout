@@ -1092,10 +1092,18 @@ func (p *publishPipeline) stageEnrich(ctx context.Context, job publishJob) error
 	return uerr
 }
 
+// checkRisk 文章线查一篇的风险，查不成怎么办同快讯、投稿（riskOrFallback）。
+func (p *publishPipeline) checkRisk(ctx context.Context, job publishJob) publishRiskAssessment {
+	if p.assessRisk == nil {
+		return fallbackPublishRisk("", errors.New("风险审核未装配"))
+	}
+	return riskOrFallback(p.assessRisk(ctx, job))
+}
+
 // stageAssessRisk 产出发布风险提示并持久化。模型/解析失败统一 fallback warning，
 // 任务继续到 staging；正文只读，写库时只触碰 Risk* 与 stage 字段。
 func (p *publishPipeline) stageAssessRisk(ctx context.Context, job publishJob) error {
-	result := assessPublishRiskWithFallback(ctx, job, p.assessRisk)
+	result := p.checkRisk(ctx, job)
 	nextStage := publishStageStaging
 	if job.Stage == publishStageAssessingReview {
 		nextStage = publishStageAwaitingReview

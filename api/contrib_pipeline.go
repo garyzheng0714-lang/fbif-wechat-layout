@@ -3,7 +3,7 @@ package main
 // contrib_pipeline.go — 客户投稿的一条线（2026-11-30 先上 FoodTalks 测试站；2026-12-03 用户定开正式站，
 // 两条线各装一个 contribPipeline，见 contrib_line.go），审核卡都发网站自动运营群：
 //
-//	投稿系统交来冻结的一版 → 排版（和网页、文章同一个渲染器）、查风险（aiAssessRiskText，正文全文）
+//	投稿系统交来冻结的一版 → 排版（和网页、文章同一个渲染器）、查风险（aiAssessRiskText，正文全文；查不成照样出卡）
 //	→ 写进这条线那个 FoodTalks 站的隐藏草稿（图用投稿系统的审稿图地址）→ 网站自动运营群出卡片（审核通过就发布；拒绝写原因推回投稿站，改完交新版再出一张卡）
 //	→ 人点通过：从投稿系统取每张图、核对 sha256、传图床、读回再核对，换成图床地址后公开 → 状态推回投稿系统
 //
@@ -210,22 +210,20 @@ func (p *contribPipeline) fail(job contribJob, cause error) {
 	p.scheduleAt(job.ID, retryAt)
 }
 
-// stepPrepare 排版、查风险、组装整套待发内容并算指纹。
+// stepPrepare 排版、查风险、组装整套待发内容并算指纹。查风险查不成也往下走、照样出卡（riskOrFallback），
+// 它等多久由模型调用自己管（aiCallMaxDuration），不和排版共用一个时限。
 func (p *contribPipeline) stepPrepare(job contribJob) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	defer cancel()
 	if reason := job.Content.missing(); reason != "" {
 		return fmt.Errorf("%w：投稿缺东西（%s）", errContribNeedsPerson, reason)
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	rendered, err := p.render(ctx, job.Content, job.Member, contribRefStored)
+	cancel()
 	if err != nil {
 		return fmt.Errorf("排版：%w", err)
 	}
 	content, _ := publishSiteTocForContent(rendered.HTML, false)
-	risk, err := p.risk(ctx, job.Content.Title, job.Content.plainText(), "contrib "+job.DraftID)
-	if err != nil {
-		return fmt.Errorf("风险检查：%w", err)
-	}
+	risk := riskOrFallback(p.risk(context.Background(), job.Content.Title, job.Content.plainText(), "contrib "+job.DraftID))
 	version := job.Version
 	_, swapped, err := p.store.updateIf(job.ID, func(j contribJob) bool {
 		return j.Stage == contribStageReceived && j.Version == version

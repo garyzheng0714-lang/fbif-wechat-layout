@@ -52,10 +52,11 @@ type publishMonitoringStatus struct {
 	StatusCallbackDeadLetters int `json:"status_callback_dead_letters"`
 	// 官网首页轮播图连续 3 次没建成、或过了当天放弃的头条（publish_home_banner.go）。
 	HomeBannerFailed int `json:"home_banner_failed"`
-	// 快讯没发成：落了失败的（7 天内），加上连着失败 3 次还在重试的（flash_pipeline.go）。
-	FlashFailed int      `json:"flash_failed"`
-	Issues      []string `json:"issues,omitempty"`
-	Warnings    []string `json:"warnings,omitempty"`
+	// 快讯、投稿要找人的篇数，口径都是 lineNeedsPerson。
+	FlashFailed   int      `json:"flash_failed"`
+	ContribFailed int      `json:"contrib_failed"`
+	Issues        []string `json:"issues,omitempty"`
+	Warnings      []string `json:"warnings,omitempty"`
 	// alert_issues 必须始终出现在 JSON 里。省略空数组时，外部看门狗会退回
 	// 把 issues 当 P0，于是正常处理中的稿也会被喊成事故。
 	AlertIssues []string `json:"alert_issues"`
@@ -114,10 +115,33 @@ func (s *publishMonitoringStatus) changesWhenOlderThan(now time.Time, age int64,
 	}
 }
 
+// publishLineFailures 文章任务库以外几条线里要找人的篇数。
+type publishLineFailures struct {
+	Flash   int
+	Contrib int
+}
+
+const (
+	// lineAlertAfterFailures 自己重试连着失败几次就找人（2026-12-03 用户定 3 次，不等 24 小时放弃）。
+	lineAlertAfterFailures = 3
+	// lineFailedAlertWindow 落了失败、等人看的，挂在告警里多久。
+	lineFailedAlertWindow = 7 * 24 * time.Hour
+)
+
+// lineNeedsPerson 快讯、投稿「要找人」的同一个口径：落了失败等人看的（7 天内），加上还在自己重试、
+// 已经连着失败 3 次的。告警里多出这一类，叫醒看门狗发卡片，只在变坏那一刻叫一次（publish_monitor_wake.go）。
+func lineNeedsPerson(failed, done bool, failures int, updatedAt string, now time.Time) bool {
+	if failed {
+		updated, err := time.Parse(time.RFC3339, updatedAt)
+		return err == nil && updated.After(now.Add(-lineFailedAlertWindow))
+	}
+	return !done && failures >= lineAlertAfterFailures
+}
+
 // credentialInvalid 来自最近一次 FoodTalks 鉴权结论：它不依赖任务积压，
 // 没有稿件在跑时凭证失效也要立刻告警。
-// flashFailed 是快讯任务里要找人的条数（flashPipeline.flashMonitoringFailures），没开快讯给 0。
-func currentPublishMonitoring(store *publishJobStore, credentialInvalid bool, flashFailed int, now time.Time) publishMonitoringStatus {
+// lines 是快讯、投稿这几条线里要找人的篇数（各自任务库单独存，由 publishPipeline.monitoringStatus 数好传进来）。
+func currentPublishMonitoring(store *publishJobStore, credentialInvalid bool, lines publishLineFailures, now time.Time) publishMonitoringStatus {
 	if now.IsZero() {
 		now = time.Now()
 	}
@@ -130,7 +154,8 @@ func currentPublishMonitoring(store *publishJobStore, credentialInvalid bool, fl
 		AlertHints:    map[string]publishMonitoringHint{},
 
 		FoodTalksCredentialInvalid: credentialInvalid,
-		FlashFailed:                flashFailed,
+		FlashFailed:                lines.Flash,
+		ContribFailed:              lines.Contrib,
 	}
 	jobs, err := store.all()
 	if err != nil {
@@ -396,6 +421,9 @@ func finalizePublishMonitoring(status *publishMonitoringStatus) {
 		{status.FlashFailed > 0, fmt.Sprintf("flash_failed:%d", status.FlashFailed), publishMonitoringAlert,
 			publishMonitoringHint{"有快讯连着 3 次没做成（取原文、写稿、检查或发到 FoodTalks），或 24 小时还没成、已放弃",
 				"调 GET /api/publish/flash-jobs/{编号} 看 error 和 failed_stage；修好后调 POST /api/publish/flash-jobs/{编号}/retry 重跑，发过的不会发第二条"}},
+		{status.ContribFailed > 0, fmt.Sprintf("contrib_failed:%d", status.ContribFailed), publishMonitoringAlert,
+			publishMonitoringHint{"有客户投稿连着 3 次没做成（排版、写进 FoodTalks 隐藏草稿或公开），或卡在要人看的地方（建草稿结果不确定、后台有人改过）",
+				"调 GET /api/publish/contrib-jobs/{线}/{编号} 看 error 和 failed_stage（线是 test 或 production）；修好后调 POST /api/publish/contrib-jobs/{线}/{编号}/retry 接着做，建过的草稿不会建第二篇"}},
 	}
 	signals = append(signals, status.loginSignals()...)
 	appendPublishMonitoringSignals(status, signals)

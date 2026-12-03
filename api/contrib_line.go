@@ -113,6 +113,24 @@ func (ls contribLines) byName(name string) *contribPipeline {
 	return nil
 }
 
+// monitoringFailures 几条投稿线里要找人的篇数（口径 lineNeedsPerson）；哪条线的任务库读不了算一篇。
+func (ls contribLines) monitoringFailures() int {
+	n := 0
+	for _, cp := range ls {
+		jobs, err := cp.store.list()
+		if err != nil {
+			n++
+			continue
+		}
+		for _, j := range jobs {
+			if lineNeedsPerson(j.Stage == contribStageFailed, j.terminal(), j.Failures, j.UpdatedAt, cp.now()) {
+				n++
+			}
+		}
+	}
+	return n
+}
+
 func (ls contribLines) recover() {
 	for _, cp := range ls {
 		cp.recover()

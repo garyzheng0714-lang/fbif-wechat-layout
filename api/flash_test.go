@@ -406,7 +406,11 @@ func TestFlashEditPublishesAfterCheckUnlessBlocked(t *testing.T) {
 	env.p.risk = func(context.Context, string, string, string) (publishRiskAssessment, error) {
 		mu.Lock()
 		defer mu.Unlock()
-		return publishRiskAssessment{Level: level, Headline: "有疾病功效宣称"}, nil
+		r := publishRiskAssessment{Level: level, Headline: "有疾病功效宣称"}
+		if level == publishRiskBlock { // 判不能发的都带证据，否则 riskOrFallback 当它没查成
+			r.Items = []publishRiskItem{{Category: publishRiskCategoryCompliance, Level: publishRiskBlock, Evidence: "治愈糖尿病", Reason: "疾病功效宣称"}}
+		}
+		return r, nil
 	}
 	job, _, _ := env.p.submit("r1", "", "")
 	job = waitFlashStage(t, env.p, job.ID, flashStageAwaitingReview)
@@ -463,7 +467,7 @@ func TestFlashSourceErrorsRetryOrGiveUp(t *testing.T) {
 	if n := env.p.flashMonitoringFailures(); n != 1 {
 		t.Fatalf("监控要报 1 条：%d", n)
 	}
-	status := currentPublishMonitoring(newPublishJobStore(t.TempDir()+"/jobs.json"), false, 1, time.Now())
+	status := currentPublishMonitoring(newPublishJobStore(t.TempDir()+"/jobs.json"), false, publishLineFailures{Flash: 1}, time.Now())
 	if !containsString(status.AlertIssues, "flash_failed:1") {
 		t.Fatalf("要有 flash_failed 告警：%v", status.AlertIssues)
 	}

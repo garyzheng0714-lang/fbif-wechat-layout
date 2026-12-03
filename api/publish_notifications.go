@@ -877,7 +877,7 @@ func (p *publishPipeline) recheckPublishRisk(ctx context.Context, jobID int64) (
 	if job.Stage != publishStageAwaitingReview {
 		return job, fmt.Errorf("只有待审核任务可以重跑风险检查，当前阶段为 %s", job.Stage)
 	}
-	result := assessPublishRiskWithFallback(ctx, job, p.assessRisk)
+	result := p.checkRisk(ctx, job)
 	// 重跑失败**绝不能**覆盖已有结论。fallback 会产出一条 system「检查未完成」，
 	// 写进去等于用一次失败的重试，把这篇文章原本已经查出来的问题全部抹掉——
 	// 比不重跑糟得多。失败就保持原样并如实报错（2026-08-08 首次真机重跑踩到）。

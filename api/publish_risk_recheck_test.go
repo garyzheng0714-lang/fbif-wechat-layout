@@ -96,7 +96,7 @@ func TestRiskRecheckFailureKeepsExistingAssessment(t *testing.T) {
 		t.Fatalf("前置条件：应先有一条结论，实际 %d", len(before.RiskItems))
 	}
 
-	// 重跑时模型不可达 → assessPublishRiskWithFallback 产出 system 条目。
+	// 重跑时模型不可达 → riskOrFallback 产出 system 条目。
 	env.pipeline.assessRisk = func(context.Context, publishJob) (publishRiskAssessment, error) {
 		return publishRiskAssessment{}, errors.New("风险审核接口不可达: context canceled")
 	}

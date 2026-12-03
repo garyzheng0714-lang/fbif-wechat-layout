@@ -439,12 +439,7 @@ func (p *flashPipeline) stepCheck(job flashJob) error {
 		checks.Avoid = flashAvoidHits(*job.Draft, spec)
 	}
 	who := "快讯 #" + strconv.FormatInt(job.ID, 10)
-	risk, err := p.risk(ctx, job.Draft.Title, strings.Join(job.Draft.Body, "\n\n"), who)
-	if err != nil {
-		// 和发布线一样：检查没做成不当成没问题，卡片上写明「检查未完成」，人看了再定。
-		risk = fallbackPublishRisk(risk.Raw, err)
-	}
-	checks.Risk = risk
+	checks.Risk = riskOrFallback(p.risk(ctx, job.Draft.Title, strings.Join(job.Draft.Body, "\n\n"), who))
 	now := p.now().UTC().Format(time.RFC3339)
 	checks.CheckedAt = now
 	spent := usage.snapshot()
@@ -807,7 +802,7 @@ func flashStageLabel(stage string) string {
 	return stage
 }
 
-// flashMonitoringFailures 监控口径：落了 failed 的，加上连着失败 3 次还在重试的。
+// flashMonitoringFailures 要找人的快讯篇数（口径 lineNeedsPerson）；任务库读不了算一篇。
 func (p *flashPipeline) flashMonitoringFailures() int {
 	if p == nil {
 		return 0
@@ -816,13 +811,9 @@ func (p *flashPipeline) flashMonitoringFailures() int {
 	if err != nil {
 		return 1
 	}
-	cutoff := p.now().Add(-7 * 24 * time.Hour)
 	n := 0
 	for _, j := range jobs {
-		updated, _ := time.Parse(time.RFC3339, j.UpdatedAt)
-		if j.Stage == flashStageFailed && updated.After(cutoff) {
-			n++
-		} else if !j.terminal() && j.Stage != flashStageFailed && j.Failures >= 3 {
+		if lineNeedsPerson(j.Stage == flashStageFailed, j.terminal(), j.Failures, j.UpdatedAt, p.now()) {
 			n++
 		}
 	}

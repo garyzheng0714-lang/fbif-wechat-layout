@@ -70,16 +70,23 @@ func (p *publishPipeline) startPublishMonitorWake() {
 		log.Printf("monitor-wake: FoodTalks 目标是 %q，不叫醒资讯订阅的看门狗", target)
 		return
 	}
-	w := newPublishMonitorWake(foodTalksFeedBaseURL()+publishMonitorWakePath, func(now time.Time) publishMonitoringStatus {
-		return currentPublishMonitoring(p.store, p.foodTalksAuth.invalid(), p.flash.flashMonitoringFailures(), now)
-	})
+	w := newPublishMonitorWake(foodTalksFeedBaseURL()+publishMonitorWakePath, p.monitoringStatus)
 	w.begin(context.Background())
 	p.store.onWrite(w.notify)
 	if p.flash != nil {
 		p.flash.store.written = w.notify
 	}
+	for _, cp := range p.contrib {
+		cp.store.written = w.notify
+	}
 	p.foodTalksAuth.onFlip(w.notify)
 	log.Printf("monitor-wake: 要找人的告警多一类或少一类就 POST %s", w.url)
+}
+
+// monitoringStatus 监控接口和叫醒看门狗看的同一份：文章任务库，加上快讯、投稿各自任务库里要找人的。
+func (p *publishPipeline) monitoringStatus(now time.Time) publishMonitoringStatus {
+	lines := publishLineFailures{Flash: p.flash.flashMonitoringFailures(), Contrib: p.contrib.monitoringFailures()}
+	return currentPublishMonitoring(p.store, p.foodTalksAuth.invalid(), lines, now)
 }
 
 // begin 取基线、起后台 goroutine；只起一次。
