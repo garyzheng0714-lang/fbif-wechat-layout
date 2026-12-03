@@ -470,7 +470,13 @@ func contribLayoutRuns(runs []contribRun) []Run {
 
 // plainText 正文的纯文字，只给缺稿判断和摘要兜底用；表格一行一行，格子之间用竖线隔开。
 // 送风险检查的不是它，是排好的成品经 riskBodyText 摊开的字（合并格子、链接网址都在）。
-func (c contribContent) plainText() string {
+func (c contribContent) plainText() string { return c.text(true) }
+
+// summaryText 自动摘要取字的来源：和 plainText 一样，只是跳过图片、视频下面的说明（cap 块），
+// 免得 FoodTalks 文章页标题下面的摘要里夹着“图片来源：某某”。
+func (c contribContent) summaryText() string { return c.text(false) }
+
+func (c contribContent) text(withCaptions bool) string {
 	runsText := func(runs []contribRun) string {
 		var sb strings.Builder
 		for _, r := range runs {
@@ -483,8 +489,12 @@ func (c contribContent) plainText() string {
 		switch b.K {
 		case "txt", "li":
 			lines = append(lines, runsText(b.Runs))
-		case "h", "cap":
+		case "h":
 			lines = append(lines, b.Text)
+		case "cap":
+			if withCaptions {
+				lines = append(lines, b.Text)
+			}
 		case "table":
 			for _, row := range b.Rows {
 				cells := make([]string, len(row))

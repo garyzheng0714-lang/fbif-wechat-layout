@@ -275,12 +275,12 @@ func contribSourceName(j contribJob) string {
 	return strings.TrimSpace(firstNonEmpty(strings.TrimSpace(j.Content.SourceName), j.Member.Company))
 }
 
-// contribSummary 客户写的摘要；没写取正文前 100 字（同文章的兜底）。
+// contribSummary 客户写的摘要；没写取正文前 100 字（同文章的兜底），图片、视频的说明不算。
 func contribSummary(j contribJob) string {
 	if s := strings.TrimSpace(j.Content.Summary); s != "" {
 		return s
 	}
-	return truncateRunes(strings.Join(strings.Fields(j.Content.plainText()), " "), 100)
+	return truncateRunes(strings.Join(strings.Fields(j.Content.summaryText()), " "), 100)
 }
 
 // buildNews 写进 FoodTalks 的一整份；urls 是每张图、每段视频这次用的地址（草稿用审稿地址，公开用图床地址）。

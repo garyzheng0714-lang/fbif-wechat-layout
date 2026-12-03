@@ -1273,3 +1273,29 @@ func TestContribCategoryIDs(t *testing.T) {
 		}
 	}
 }
+
+// 没填摘要时自动摘要只取正文的字，图片、视频下面的说明不进去；客户自己填的摘要照旧；缺稿判断和送审全文仍含说明。
+func TestContribSummarySkipsCaptions(t *testing.T) {
+	raw := `{"title":"t","subtype":"other","summary":"%s","sourceName":"","author":"","coverImageId":"img_cover01","blocks":[` +
+		`{"k":"img","src":"contrib-image:img_body01"},{"k":"cap","text":"图片来源：某某摄影"},` +
+		`{"k":"txt","runs":[{"type":"txt","text":"正文第一段"}]},` +
+		`{"k":"video","src":"contrib-video:vid_clip01"},{"k":"cap","text":"视频来源：某某频道"},` +
+		`{"k":"txt","runs":[{"type":"txt","text":"正文第二段"}]}]}`
+	parse := func(summary string) contribContent {
+		c, err := parseContribContent(json.RawMessage(fmt.Sprintf(raw, summary)), contribRefStored)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	auto := contribSummary(contribJob{Content: parse("")})
+	if auto != "正文第一段 正文第二段" {
+		t.Fatalf("自动摘要 %q，应只有正文的字", auto)
+	}
+	if got := contribSummary(contribJob{Content: parse("客户写的摘要")}); got != "客户写的摘要" {
+		t.Fatalf("客户填了摘要应原样用，得到 %q", got)
+	}
+	if pt := parse("").plainText(); !strings.Contains(pt, "图片来源：某某摄影") {
+		t.Fatalf("送审全文不该丢说明：%q", pt)
+	}
+}

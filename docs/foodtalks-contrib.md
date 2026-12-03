@@ -27,6 +27,7 @@
 - 口令取自中台密钥（测试线 `contrib.l-token`），正式线的由投稿站那边在中台建。
 - 四个接口：`POST /api/contrib/v1/render`（只排版预览，不建单）、`POST /api/contrib/v1/submissions`（交一版）、`GET /api/contrib/v1/submissions/{draftId}`（对账）、`GET /api/contrib/v1/submissions/{draftId}/final`（发出去的那版正文）。别的路径一律 404。
 - 只收结构化正文块（正文段、三级小标题、列表项、图、视频、图注、表格七种，字段白名单，`api/contrib_content.go`；块的范围、表格合并格子和 1000 行上限、视频见框架方案 5.2、10.1.1 节），不收 HTML；内容哈希与投稿系统一字不差，`api/testdata/contrib-hash.json` 是投稿系统 `internal/blocks` 算出来的样例，两边算法一变测试就失败。
+- 客户没填摘要时，自动摘要取正文前 100 字，只算段落、小标题、列表、表格，图片和视频下面的说明（`cap`）不算（`api/contrib_content.go` `summaryText`，`TestContribSummarySkipsCaptions`）；缺稿判断和送审全文仍含说明。
 - 交稿的视频清单要和正文里的视频块一一对上，不然 400 `videos_mismatch`。
 
 ## 怎么走（`api/contrib_pipeline.go`）
@@ -59,6 +60,7 @@
 - 正式线还没真跑过：第一篇由投稿站安排，审核通过由用户点；排版工具不往正式站写东西来试。
 - FoodTalks 被停用、禁言的会员现在拦不住（群硕没有会员状态接口），用户 2026-12-03 接受先上，等接口再补。
 - 卡片超过飞书 14 天可更新期限不重发；监控接口还没有投稿这一项；审核人用群成员，没有投稿专门的名单。
+- 图片替代文字（`alt`）还没有：图片块没这个字段，客户粘贴来的替代说明存不下来；方案见框架方案 5.4 节，等负责人定字段名。
 - 发出去后编辑在后台改过、下架，状态不推回投稿系统（对账接口的 `editedByEditor` 恒为 false）。
 - 公司库关联、标签、投稿专用的风险提示词都没做，和普通稿一样的风险检查。
 - FoodTalks 没有带条件的写入，只能写前读回比对，比对和写之间有人改了还是会被覆盖。
