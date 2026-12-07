@@ -321,13 +321,14 @@ func updatePublishMonitoringFailures(status *publishMonitoringStatus, job publis
 	resyncFailed := job.SourceResyncState == publishSourceResyncFailed
 	status.Failed += boolInt(jobFailed) + boolInt(externalFailed) + boolInt(resyncFailed)
 	// 主发布仍停在 failed 就尚未闭环，不得因超过近期窗口而停止告警。
-	// 凭证失效时等凭证的那几篇只报一条凭证失效（换好会自己接着做）；凭证好了还停着才算没处理。
-	status.failedUnresolved += boolInt(jobFailed && !(job.WaitingFoodTalksCredential && status.FoodTalksCredentialInvalid))
+	// 凭证失效时等凭证的那几篇只报一条凭证失效（换好会自己接着做），不另算失败、近期失败；凭证好了还停着才算没处理。
+	waitingCredential := job.WaitingFoodTalksCredential && status.FoodTalksCredentialInvalid
+	status.failedUnresolved += boolInt(jobFailed && !waitingCredential)
 	for _, failure := range []struct {
 		failed bool
 		at     string
 	}{
-		{jobFailed, job.UpdatedAt},
+		{jobFailed && !waitingCredential, job.UpdatedAt},
 		{externalFailed, externalFailedWhen},
 		{resyncFailed, firstNonEmpty(job.SourceResyncCompletedAt, job.UpdatedAt)},
 	} {

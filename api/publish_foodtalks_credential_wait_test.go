@@ -57,11 +57,11 @@ func TestPublishCreateRejectedByCredentialStillDeadStaysWaiting(t *testing.T) {
 		t.Fatalf("凭证还不行应接着等，实际 stage=%q waiting=%v intent=%q", got.Stage, got.WaitingFoodTalksCredential, got.StagingIntentKey)
 	}
 	status := currentPublishMonitoring(env.store, true, publishLineFailures{}, pipelineNow(env.pipeline))
-	if status.failedUnresolved != 0 || status.ReconciliationRequired != 0 {
-		t.Fatalf("凭证失效时只报凭证这一条，不另报失败、待核对：failed=%d reconciliation=%d", status.failedUnresolved, status.ReconciliationRequired)
+	if status.failedUnresolved != 0 || status.FailedRecent != 0 || status.ReconciliationRequired != 0 {
+		t.Fatalf("凭证失效时只报凭证这一条，不另报失败、近期失败、待核对：failed=%d recent=%d reconciliation=%d", status.failedUnresolved, status.FailedRecent, status.ReconciliationRequired)
 	}
-	if status := currentPublishMonitoring(env.store, false, publishLineFailures{}, pipelineNow(env.pipeline)); status.failedUnresolved != 1 {
-		t.Fatalf("凭证好了还停着的要报没处理，实际 %d", status.failedUnresolved)
+	if status := currentPublishMonitoring(env.store, false, publishLineFailures{}, pipelineNow(env.pipeline)); status.failedUnresolved != 1 || status.FailedRecent != 1 {
+		t.Fatalf("凭证好了还停着的要报没处理，实际 unresolved=%d recent=%d", status.failedUnresolved, status.FailedRecent)
 	}
 }
 
