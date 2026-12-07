@@ -139,19 +139,20 @@ const testPublishRenderedHTML = `<p>正文</p><img src="https://mmbiz.qpic.cn/a.
 // ftStub FoodTalks API 的 httptest 桩：记录收到的 POST/PUT 与 publishStatus，
 // 按契约返回 {"code":0,"msg":"success","data":<id>}。
 type ftStub struct {
-	mu             sync.Mutex
-	createStatuses []int // 每次 POST 收到的 publishStatus
-	updateStatuses []int // 每次 PUT 收到的 publishStatus
-	updateIDs      []int64
-	lastIsLatest   int
-	lastSourceID   int64
-	lastPut        foodTalksNews // 最近一次 PUT 的完整业务字段
-	forbidPublish  bool          // true 时收到 publishStatus=1 直接判失败（红线守卫）
-	searchRecords  []foodTalksNewsListItem
-	searchCalls    int
-	searchAuthFail bool // true 时标题检索按生产形态回 401 并回显 token
-	writeAuthFail  bool // true 时建稿、改稿按生产形态回 401（凭证被 FoodTalks 作废），不记这次写
-	newsByID       map[int64]foodTalksNewsDetail
+	mu                 sync.Mutex
+	createStatuses     []int // 每次 POST 收到的 publishStatus
+	updateStatuses     []int // 每次 PUT 收到的 publishStatus
+	updateIDs          []int64
+	lastIsLatest       int
+	lastSourceID       int64
+	lastPut            foodTalksNews // 最近一次 PUT 的完整业务字段
+	forbidPublish      bool          // true 时收到 publishStatus=1 直接判失败（红线守卫）
+	searchRecords      []foodTalksNewsListItem
+	searchCalls        int
+	searchAuthFail     bool // true 时标题检索按生产形态回 401 并回显 token
+	writeAuthFail      bool // true 时建稿、改稿按生产形态回 401（凭证被 FoodTalks 作废），不记这次写
+	authRejectedWrites int  // writeAuthFail 时被 401 拒掉的建稿、改稿次数
+	newsByID           map[int64]foodTalksNewsDetail
 	// putDelay 每次 PUT 先等这么久再应答；searchSeesPublished 时，翻公开成功的稿会出现在标题检索里
 	// （同题并发测试用，默认都关）。
 	putDelay            time.Duration
@@ -253,6 +254,7 @@ func newFTStub(t *testing.T) *ftStub {
 		}
 		stub.mu.Lock()
 		if stub.writeAuthFail {
+			stub.authRejectedWrites++
 			stub.mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnauthorized)

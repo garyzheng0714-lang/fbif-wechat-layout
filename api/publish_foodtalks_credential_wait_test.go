@@ -43,7 +43,8 @@ func TestPublishCreateRejectedByCredentialResumesOnRestart(t *testing.T) {
 	}
 }
 
-// TestPublishCreateRejectedByCredentialStillDeadStaysWaiting 重启时凭证还不行：再落回等凭证，不转人工、不建稿。
+// TestPublishCreateRejectedByCredentialStillDeadStaysWaiting 重启时凭证还不行：先问一次就停，
+// 不把整段排版重跑一遍再去建稿，不转人工、不建稿。
 func TestPublishCreateRejectedByCredentialStillDeadStaysWaiting(t *testing.T) {
 	env := newPublishTestEnv(t)
 	env.ft.setWriteAuthFail(true)
@@ -51,10 +52,20 @@ func TestPublishCreateRejectedByCredentialStillDeadStaysWaiting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
+	env.ft.mu.Lock()
+	env.ft.searchAuthFail = true // 凭证作废，读也不认
+	rejected := env.ft.authRejectedWrites
+	env.ft.mu.Unlock()
 	env.pipeline.recoverJobs()
 	got, _ := env.store.byID(job.ID)
 	if got.Stage != publishStageFailed || !got.WaitingFoodTalksCredential || got.StagingIntentKey != "" {
 		t.Fatalf("凭证还不行应接着等，实际 stage=%q waiting=%v intent=%q", got.Stage, got.WaitingFoodTalksCredential, got.StagingIntentKey)
+	}
+	env.ft.mu.Lock()
+	again := env.ft.authRejectedWrites - rejected
+	env.ft.mu.Unlock()
+	if again != 0 {
+		t.Fatalf("凭证还不行时重启不该再去建稿，实际又试了 %d 次", again)
 	}
 	status := currentPublishMonitoring(env.store, true, publishLineFailures{}, pipelineNow(env.pipeline))
 	if status.failedUnresolved != 0 || status.FailedRecent != 0 || status.ReconciliationRequired != 0 {
@@ -138,5 +149,40 @@ func TestPublishPublicizeRejectedByCredentialResumes(t *testing.T) {
 	env.ft.mu.Unlock()
 	if published != 1 {
 		t.Fatalf("只公开一次，实际 %d", published)
+	}
+}
+
+// TestPublishCredentialWaitersResumeOffStartupPath 启动扫描不在开放 HTTP 之前逐篇重试等凭证的任务：
+// 任务库整份落盘，逐篇改状态会和在跑的任务抢写（2026-12-07 一次上线开机慢了 48 秒，健康检查判失败）。
+func TestPublishCredentialWaitersResumeOffStartupPath(t *testing.T) {
+	env := newPublishTestEnv(t)
+	env.ft.setWriteAuthFail(true)
+	job, _, err := env.pipeline.submit(testPublishSourceURL)
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	env.ft.setWriteAuthFail(false)
+	var later []func()
+	env.pipeline.externalSpawn = func(f func()) { later = append(later, f) }
+	env.ft.mu.Lock()
+	searches := env.ft.searchCalls
+	env.ft.mu.Unlock()
+	env.pipeline.recoverJobs()
+	got, _ := env.store.byID(job.ID)
+	env.ft.mu.Lock()
+	asked := env.ft.searchCalls - searches
+	env.ft.mu.Unlock()
+	if got.Stage != publishStageFailed || !got.WaitingFoodTalksCredential || asked != 0 {
+		t.Fatalf("启动扫描里不该问凭证、改状态，实际 stage=%q waiting=%v 问了 %d 次", got.Stage, got.WaitingFoodTalksCredential, asked)
+	}
+	if len(later) == 0 {
+		t.Fatal("等凭证的任务应交给后台接着做")
+	}
+	for _, f := range later {
+		f()
+	}
+	got, _ = env.store.byID(job.ID)
+	if got.Stage != publishStageAwaitingReview || got.FoodTalksNewsID <= 0 {
+		t.Fatalf("后台问过凭证认了应接着建稿，实际 stage=%q error=%q", got.Stage, got.Error)
 	}
 }

@@ -1721,8 +1721,8 @@ func (p *publishPipeline) recoverJobs() {
 	}
 	// 上次没做完的首页轮播图接着做（建过没记上的，先按链接找到再沿用）。
 	p.kickHomeBanners()
-	// 换凭证要重启：等凭证的任务启动时接着做，凭证还不行就再落回等凭证。
-	p.resumeCredentialWaiters()
+	// 换凭证要重启：等凭证的任务启动后在后台先问凭证，认了就接着做。
+	p.resumeCredentialWaitersOnStart()
 }
 
 func (p *publishPipeline) queueRiskBackfill(jobID int64, expectedStage string) {
