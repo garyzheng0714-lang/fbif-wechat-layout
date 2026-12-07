@@ -1162,6 +1162,9 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 	if err != nil {
 		return err
 	}
+	if err := p.closeRecentSiteDuplicate(ctx, job); err != nil {
+		return err
+	}
 	frozen, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
 		return current.Stage == publishStageStaging && current.ContentVersion == job.ContentVersion && current.PendingContentHash == ""
 	}, func(current *publishJob) {

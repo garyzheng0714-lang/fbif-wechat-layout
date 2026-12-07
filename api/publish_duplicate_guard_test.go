@@ -204,3 +204,61 @@ func TestSameTitleJobsPublicizeOneAtATime(t *testing.T) {
 		t.Fatalf("同题两篇只能公开一篇，实际公开 %d 篇", published)
 	}
 }
+
+// 2026-12-07 #503/#518：凭证断掉那几天运营手工发了同题稿，流水线的稿接着进审核，卡上只有发布按钮、
+// 没人关得掉。进站前查到站上 30 天内已发布同名稿，就记重复终止：不建草稿、不发审核卡。
+func TestStagingClosesRecentSiteDuplicate(t *testing.T) {
+	env := newPublishTestEnv(t)
+	env.ft.mu.Lock()
+	env.ft.searchRecords = []foodTalksNewsListItem{{
+		ID: 88002, Title: "测试标题", PublishStatus: foodTalksPublishStatusPublished, SourceName: "手工后台",
+		PublishTime: time.Now().In(publishSiteTimeZone).Add(-48 * time.Hour).Format("2006-01-02 15:04:05"),
+	}}
+	env.ft.mu.Unlock()
+
+	job, _, err := env.pipeline.submit(testPublishSourceURL)
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	got, _ := env.store.byID(job.ID)
+	if got.Stage != publishStageSupersededDuplicate || got.SiteDuplicateNewsID != 88002 {
+		t.Fatalf("近期同题已发布稿应自动关成重复终止，实际 stage=%s dup=%d error=%q", got.Stage, got.SiteDuplicateNewsID, got.Error)
+	}
+	if createN, updateN := env.ft.counts(); createN != 0 || updateN != 0 || got.FoodTalksNewsID != 0 {
+		t.Fatalf("重复稿不得建草稿或改稿，create=%d update=%d news=%d", createN, updateN, got.FoodTalksNewsID)
+	}
+	if got.NotificationKind != "" || len(got.ReviewDeliveryChatIDs) != 0 || len(env.notified) != 0 {
+		t.Fatalf("重复稿不得发审核卡，kind=%q chats=%v notified=%v", got.NotificationKind, got.ReviewDeliveryChatIDs, env.notified)
+	}
+	if !strings.Contains(got.Error, "88002") || !strings.Contains(got.Error, "手工发布优先") {
+		t.Fatalf("要写清关掉的原因：%q", got.Error)
+	}
+}
+
+// 同名稿发布超过 30 天、或发布时间读不出，可能是隔了很久的同题新文：照旧进审核，由人定。
+func TestStagingKeepsOlderSiteDuplicateForReview(t *testing.T) {
+	for name, publishTime := range map[string]string{
+		"40 天前": time.Now().In(publishSiteTimeZone).Add(-40 * 24 * time.Hour).Format("2006-01-02 15:04:05"),
+		"时间读不出": "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := newPublishTestEnv(t)
+			env.ft.mu.Lock()
+			env.ft.searchRecords = []foodTalksNewsListItem{{
+				ID: 88003, Title: "测试标题", PublishStatus: foodTalksPublishStatusPublished, PublishTime: publishTime,
+			}}
+			env.ft.mu.Unlock()
+			job, _, err := env.pipeline.submit(testPublishSourceURL)
+			if err != nil {
+				t.Fatalf("submit: %v", err)
+			}
+			got, _ := env.store.byID(job.ID)
+			if got.Stage != publishStageAwaitingReview {
+				t.Fatalf("应照旧进审核，实际 stage=%s error=%q", got.Stage, got.Error)
+			}
+			if createN, _ := env.ft.counts(); createN != 1 {
+				t.Fatalf("应照旧建草稿，create=%d", createN)
+			}
+		})
+	}
+}
