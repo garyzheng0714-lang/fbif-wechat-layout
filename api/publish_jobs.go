@@ -101,6 +101,9 @@ type publishJob struct {
 	// StageRetries 当前这一步（搬图或排版）已自动重试几次：微信图偶尔打不开、排版服务重启那半分钟回 503，
 	// 先隔一会儿自己再试（publishStageRetryDelays），用完才落 failed。每步做成、人工重试都清零。
 	StageRetries int `json:"stage_retries,omitempty"`
+	// WaitingFoodTalksCredential 这次落 failed 是 FoodTalks 不认凭证（请求没进到业务，站上没动）：
+	// 凭证好了（重启或鉴权结论翻回有效）自己接着做，不等人点重试（publish_foodtalks_credential_wait.go）。
+	WaitingFoodTalksCredential bool `json:"waiting_foodtalks_credential,omitempty"`
 	// 内容版本契约：权威顺序 official_api > supplier > web_fetch。高权威
 	// 内容晚到时先持久化；可逆阶段重跑草稿，已进入不确定/公开窗口则只留冲突证据。
 	ContentSource        string `json:"content_source,omitempty"`
@@ -605,5 +608,6 @@ func (s *publishJobStore) setFailed(id int64, failedStage, errMsg string) (publi
 		j.Stage = publishStageFailed
 		j.FailedStage = failedStage
 		j.Error = errMsg
+		j.WaitingFoodTalksCredential = false
 	})
 }

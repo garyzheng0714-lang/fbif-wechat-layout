@@ -368,6 +368,7 @@ func newPublishPipeline(store *publishJobStore, rules *rulePresetStore) *publish
 		c.authHealth = p.foodTalksAuth
 		return c, nil
 	}
+	p.watchFoodTalksCredential()
 	p.reviewMemberName = p.lookupReviewMemberName
 	p.testFoodTalks = func() (foodTalksAPI, error) {
 		c, err := foodTalksClientForSite(foodTalksSiteTest)
@@ -707,6 +708,9 @@ func (p *publishPipeline) runJob(jobID int64) {
 			if latest, loadErr := p.store.byID(jobID); loadErr == nil && latest.PendingContentHash != "" && publishContentPromotableStage(latest) {
 				continue
 			}
+			if errors.Is(stageErr, errPublishAwaitingCredential) {
+				return // 已撤回外调意图、落盘等凭证
+			}
 			if errors.Is(stageErr, errStagingOutcomeUncertain) || errors.Is(stageErr, errPublicizeOutcomeUncertain) ||
 				errors.Is(stageErr, errUnpublishOutcomeUncertain) || errors.Is(stageErr, errRepublishOutcomeUncertain) {
 				// 已经进入持久 intent 窗口；Create 盲重放会建重文，
@@ -722,6 +726,10 @@ func (p *publishPipeline) runJob(jobID int64) {
 					j.Stage = publishStageFailed
 					j.FailedStage = publishStagePublicizing
 					j.Error = stageErr.Error()
+					if foodTalksRejectedBeforeWrite(stageErr) {
+						j.Error = publishAwaitingCredentialMessage(stageErr)
+						j.WaitingFoodTalksCredential = true
+					}
 					enqueuePublishNotification(j, publishNotificationPublicizeFailed)
 				})
 				if persistErr != nil {
@@ -772,7 +780,13 @@ func (p *publishPipeline) runJob(jobID int64) {
 					failMsg = fmt.Sprintf("已自动重试 %d 次仍没成功：%s", len(publishStageRetryDelays), failMsg)
 				}
 			}
-			failed, err := p.store.setFailed(jobID, job.Stage, failMsg)
+			var failed publishJob
+			var err error
+			if foodTalksRejectedBeforeWrite(stageErr) {
+				failed, err = p.markWaitingCredential(jobID, job.Stage, stageErr)
+			} else {
+				failed, err = p.store.setFailed(jobID, job.Stage, failMsg)
+			}
 			if err != nil {
 				log.Printf("publish: record job %d failure failed: %v", jobID, err)
 			}
@@ -1242,6 +1256,9 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 	}
 
 	newsID, err = ft.CreateNews(ctx, news)
+	if err != nil && foodTalksRejectedBeforeWrite(err) {
+		return p.releaseStagingIntent(job.ID, intentKey, err)
+	}
 	if err != nil {
 		msg := fmt.Sprintf("CreateNews 请求结果不确定，禁止自动重试；请在 FoodTalks 后台按标题核对后人工对账（intent=%s）：%v", intentKey, err)
 		_, _, markErr := p.store.updateIf(job.ID, func(current publishJob) bool {
@@ -1376,7 +1393,9 @@ func (p *publishPipeline) stagePublicize(ctx context.Context, job publishJob) er
 			errPublicizeOutcomeUncertain, claimed.Stage, claimed.PublicizeIntentKey)
 	}
 
-	if err := ft.UpdateNews(ctx, news); err != nil {
+	if err := ft.UpdateNews(ctx, news); err != nil && foodTalksRejectedBeforeWrite(err) {
+		return p.releasePublicizeIntent(job, intentKey, err)
+	} else if err != nil {
 		msg := fmt.Sprintf("UpdateNews 请求结果不确定，不得盲目重试；请在 FoodTalks 前台/后台核对文章是否已公开后人工对账（intent=%s）：%v", intentKey, err)
 		p.markPublicizeReconciliation(job.ID, intentKey, msg)
 		return fmt.Errorf("%w：%s", errPublicizeOutcomeUncertain, msg)
@@ -1611,6 +1630,7 @@ func (p *publishPipeline) retry(jobID int64) (publishJob, error) {
 		j.FailedStage = ""
 		j.Error = ""
 		j.StageRetries = 0
+		j.WaitingFoodTalksCredential = false
 	})
 	if err != nil {
 		return publishJob{}, err
@@ -1701,6 +1721,8 @@ func (p *publishPipeline) recoverJobs() {
 	}
 	// 上次没做完的首页轮播图接着做（建过没记上的，先按链接找到再沿用）。
 	p.kickHomeBanners()
+	// 换凭证要重启：等凭证的任务启动时接着做，凭证还不行就再落回等凭证。
+	p.resumeCredentialWaiters()
 }
 
 func (p *publishPipeline) queueRiskBackfill(jobID int64, expectedStage string) {

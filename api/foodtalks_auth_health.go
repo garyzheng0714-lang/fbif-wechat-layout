@@ -12,17 +12,17 @@ type foodTalksAuthHealth struct {
 	seq      uint64
 	lastOK   uint64
 	lastFail uint64
-	// flipped 结论从有效翻成失效或反过来时调（叫醒看门狗，publish_monitor_wake.go）；放锁后调。
-	flipped func()
+	// flipped 结论从有效翻成失效或反过来时挨个调（叫醒看门狗、接着做等凭证的任务）；放锁后调。
+	flipped []func()
 }
 
 func (h *foodTalksAuthHealth) onFlip(fn func()) {
-	if h == nil {
+	if h == nil || fn == nil {
 		return
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.flipped = fn
+	h.flipped = append(h.flipped, fn)
 }
 
 func (h *foodTalksAuthHealth) record(ok bool) {
@@ -37,11 +37,13 @@ func (h *foodTalksAuthHealth) record(ok bool) {
 	} else {
 		h.lastFail = h.seq
 	}
-	flipped := h.flipped
-	changed := was != (h.lastFail > h.lastOK)
+	var listeners []func()
+	if was != (h.lastFail > h.lastOK) {
+		listeners = append(listeners, h.flipped...)
+	}
 	h.mu.Unlock()
-	if changed && flipped != nil {
-		flipped()
+	for _, fn := range listeners {
+		fn()
 	}
 }
 

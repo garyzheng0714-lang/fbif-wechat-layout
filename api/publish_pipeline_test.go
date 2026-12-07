@@ -150,6 +150,7 @@ type ftStub struct {
 	searchRecords  []foodTalksNewsListItem
 	searchCalls    int
 	searchAuthFail bool // true 时标题检索按生产形态回 401 并回显 token
+	writeAuthFail  bool // true 时建稿、改稿按生产形态回 401（凭证被 FoodTalks 作废），不记这次写
 	newsByID       map[int64]foodTalksNewsDetail
 	// putDelay 每次 PUT 先等这么久再应答；searchSeesPublished 时，翻公开成功的稿会出现在标题检索里
 	// （同题并发测试用，默认都关）。
@@ -251,6 +252,13 @@ func newFTStub(t *testing.T) *ftStub {
 			t.Errorf("FoodTalks 桩解析请求体失败: %v", err)
 		}
 		stub.mu.Lock()
+		if stub.writeAuthFail {
+			stub.mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			fmt.Fprint(w, `{"code":401,"msg":"error","data":"`+r.Header.Get("Authorization")+`"}`)
+			return
+		}
 		if stub.forbidPublish && body.PublishStatus == foodTalksPublishStatusPublished {
 			// 🚨 红线守卫：无 approve 的路径发出了翻公开请求。
 			stub.t.Errorf("红线违规：收到 publishStatus=1（%s），但本测试场景没有 review approve", r.Method)

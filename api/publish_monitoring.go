@@ -321,7 +321,8 @@ func updatePublishMonitoringFailures(status *publishMonitoringStatus, job publis
 	resyncFailed := job.SourceResyncState == publishSourceResyncFailed
 	status.Failed += boolInt(jobFailed) + boolInt(externalFailed) + boolInt(resyncFailed)
 	// 主发布仍停在 failed 就尚未闭环，不得因超过近期窗口而停止告警。
-	status.failedUnresolved += boolInt(jobFailed)
+	// 凭证失效时等凭证的那几篇只报一条凭证失效（换好会自己接着做）；凭证好了还停着才算没处理。
+	status.failedUnresolved += boolInt(jobFailed && !(job.WaitingFoodTalksCredential && status.FoodTalksCredentialInvalid))
 	for _, failure := range []struct {
 		failed bool
 		at     string
@@ -410,7 +411,8 @@ func finalizePublishMonitoring(status *publishMonitoringStatus) {
 		{status.ContentConflicts > 0, fmt.Sprintf("content_conflicts:%d", status.ContentConflicts), publishMonitoringIssue | publishMonitoringAlert,
 			publishMonitoringHint{"有文章审核或发布后又来了更新的原文，没有自动替换", "在管理后台看这篇的冲突说明，决定用不用新内容"}},
 		{status.FoodTalksCredentialInvalid, "foodtalks_credential_invalid", publishMonitoringIssue | publishMonitoringAlert,
-			publishMonitoringHint{"FoodTalks 凭证失效（最近一次鉴权回 401），文章发不到 FoodTalks", "在中台换 FoodTalks 的凭证"}},
+			publishMonitoringHint{"FoodTalks 不认程序账号的凭证（最近一次回 401），新文章发不到 FoodTalks；换好凭证后没发成的会自己接着发",
+				"找群硕要程序账号的新凭证，填进中台换密钥页 https://api.fbif.com/secrets 的 foodtalks.cms.layout，再重启排版工具让它用上"}},
 		// 草稿读回对不上（平台编辑器改了），或分发服务没读回：要有人看，但不是 P0、不挡 ready。
 		{status.ExternalFidelityMismatches > 0, fmt.Sprintf("external_fidelity_mismatch:%d", status.ExternalFidelityMismatches), publishMonitoringWarning, publishMonitoringHint{}},
 		{status.ExternalFidelityUnavailable > 0, fmt.Sprintf("external_fidelity_unavailable:%d", status.ExternalFidelityUnavailable), publishMonitoringWarning, publishMonitoringHint{}},
