@@ -225,17 +225,6 @@
     },
     {
       "method": "POST",
-      "path": "/v1/accounts/{account}/login",
-      "errors": [
-        "unauthorized",
-        "not_found",
-        "internal_error",
-        "unknown_account",
-        "accounts_unavailable"
-      ]
-    },
-    {
-      "method": "POST",
       "path": "/v1/platforms/{platform}/drafts",
       "errors": [
         "unauthorized",
