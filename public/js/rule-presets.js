@@ -134,13 +134,6 @@ export function normalizeRuleConfigForRule(config, identity = {}, rawSource = co
   return out;
 }
 
-// 排版引擎用的扁平参数。公众号只认通用参数表；FoodTalks 规则另有表外字段（tip_*、author_*、image），
-// 按规则身份整理才留得住，和发布排版（render-service/render.mjs 经 applyActiveRuleConfig）同口径。
-// 网页编辑器与排版接口（render-service/layout.mjs）都从这里取，两边逐字一样。
-export function engineFlatConfig(channel, config, identity = {}) {
-  return channel === 'ft' ? normalizeRuleConfigForRule(config, identity) : normalizeRuleConfig(config);
-}
-
 function websiteRuleConfigFallback(accountID) {
   const config = {
     tip_title_color: '#01396a',

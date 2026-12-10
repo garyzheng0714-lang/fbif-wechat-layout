@@ -514,7 +514,7 @@ test('ft-default active rule preserves raw website behavior through load and app
     assert.equal(loaded.preset.config.tip_title_color, '#112233', '网站专属顶层 config 不得被公众号 schema 裁掉');
     assert.equal(loaded.preset.rule_account_id, 'ft-default');
     applyActiveRuleConfig(loaded.preset.config, loaded.preset);
-    assert.deepEqual(window._activeConfig.behavior, websiteBehavior, 'FoodTalks 排版应收到完整的自定义行为规则');
+    assert.deepEqual(window._activeConfig.behavior, websiteBehavior, '网站 behavior 应原样灌入 site.html');
     assert.equal(window._activeConfig.config.author_font_size, '16');
     assert.equal(window._activeConfig.behavior.actions, undefined, '不得注入公众号 Mote actions');
   } finally {

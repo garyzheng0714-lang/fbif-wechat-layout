@@ -1,5 +1,0 @@
-/* layout 的第 2 段：飞书样式表里这几条夹在别的组件的规则中间，单独按它们在飞书里的位置引入。拆法由 pnpm styles 维护（scripts/style-order.mjs），改样式照第一段开头说的改。 */
-
-.lark-layout__header .lark-menu {
-  line-height: inherit;
-}

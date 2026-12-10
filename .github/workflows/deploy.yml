@@ -33,18 +33,6 @@ jobs:
           go-version: '1.26.11'
           cache-dependency-path: api/go.sum
 
-      - name: Set up Node
-        uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      # 页面是 frontend/ 打包进 public/ 的（app.html、distribute.html、ui-assets/），打包产物不入库。
-      - name: Build UI
-        working-directory: frontend
-        run: npm ci && npm run build
-
       - name: Build API server
         run: |
           cd api

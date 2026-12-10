@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { parseHTML } from 'linkedom';
 
-import { createImportProgressTracker } from '../public/js/import-progress.js';
+import {
+  bindImportProgressDom,
+  createImportProgressTracker,
+} from '../public/js/import-progress.js';
 
 function makeTracker({
   phases = [
@@ -52,11 +56,6 @@ test('unknown totals may update the status but never invent elapsed-time progres
   assert.equal(first.percent, 0);
   assert.equal(second.percent, 0);
   assert.equal(second.status, '已接收 128 KB');
-  // 一个分母都没有时界面不显示百分比（红线 2）；有一步报了真实分母就照常显示，完成后也算有数
-  assert.equal(second.determinate, false);
-  tracker.updatePhase('download', 0, 5, { status: '正在接收 0/5' });
-  assert.equal(tracker.snapshot().determinate, true);
-  assert.equal(makeTracker().tracker.completePhase('parse').determinate, true);
 });
 
 test('0-99 progress is monotonic, clamps invalid input, and cannot reach 100 before terminal commit', () => {
@@ -128,6 +127,46 @@ test('all phases are required by default while explicitly optional phases do not
   assert.equal(tracker.snapshot().percent, 100);
 });
 
+test('DOM binding exposes one honest total percent through width, text, and progressbar ARIA', () => {
+  const { document } = parseHTML(`
+    <div id="progress">
+      <div id="progressFill"></div>
+      <span id="progressText"></span>
+      <strong id="progressPercent"></strong>
+    </div>
+  `);
+  const root = document.getElementById('progress');
+  const fill = document.getElementById('progressFill');
+  const text = document.getElementById('progressText');
+  const percent = document.getElementById('progressPercent');
+  const render = bindImportProgressDom({ root, fill, text, percent });
+
+  render({
+    percent: 42,
+    status: '正在准备正文图片',
+    visible: true,
+    committed: false,
+  });
+
+  assert.equal(root.style.display, 'block');
+  assert.equal(root.getAttribute('role'), 'progressbar');
+  assert.equal(root.getAttribute('aria-valuemin'), '0');
+  assert.equal(root.getAttribute('aria-valuemax'), '100');
+  assert.equal(root.getAttribute('aria-valuenow'), '42');
+  assert.equal(fill.style.width, '42%');
+  assert.equal(text.textContent, '正在准备正文图片');
+  assert.equal(percent.textContent, '42%');
+  assert.equal(root.classList.contains('is-indeterminate'), false);
+});
+
+test('both editor channels include the same explicit percent and accessible progressbar contract', async () => {
+  for (const page of ['app.html', 'site.html']) {
+    const html = await readFile(new URL(`../public/${page}`, import.meta.url), 'utf8');
+    assert.match(html, /id="progress"[^>]*role="progressbar"/, `${page} must expose progressbar semantics`);
+    assert.match(html, /id="progressPercent"/, `${page} must show the total percentage`);
+  }
+});
+
 test('engine commits the visible preview and copy state before the tracker may emit 100', async () => {
   const source = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
   const prepareAt = source.indexOf('preparedPreview = prepareConnectedPreviewContent(');
@@ -149,7 +188,7 @@ test('engine commits the visible preview and copy state before the tracker may e
   );
 
   const renderAt = source.indexOf('const renderedImages = opts?.preparedPreview');
-  const summaryAt = source.indexOf('showImportSummary({', renderAt);
+  const summaryAt = source.indexOf('showImportSummary(importTitle, stats, {', renderAt);
   assert.ok(renderAt >= 0 && summaryAt > renderAt, 'the new DOM must be committed before progress can be hidden');
 });
 
@@ -171,30 +210,5 @@ test('optional CDN enhancement failure does not reject safe bitmap copy fallback
     between,
     /copyReady\.failed > 0[\s\S]{0,300}?throw new Error/,
     '公众号安全 bitmap data: 降级必须交给最终复制产物校验，不能因可选 OSS 增强失败而中止',
-  );
-});
-
-test('engine.js: 外壳进度只经 setShellProgress，只写一个取整的百分数', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-
-  // 进度现在只是编辑器状态里的一个百分数，条宽和读数都由界面从这一个数算出来，天然同步；
-  // 这里守的是「外壳只经 setShellProgress 写这个数，且写进去的是取整后的 0–100」。
-  const helperStart = engine.indexOf('function setShellProgress(');
-  assert.ok(helperStart >= 0, 'engine 必须提供统一的 setShellProgress');
-  const helper = engine.slice(helperStart, engine.indexOf('\n  }', helperStart));
-  assert.match(helper, /Math\.max\(0,\s*Math\.min\(100,/, 'setShellProgress 应把读数夹在 0–100');
-  assert.match(helper, /setProgress\(\{\s*percent:\s*Math\.round\(value\)/, 'setShellProgress 应只写一个取整后的百分数');
-
-  // 图片准备与解码是导入主要耗时，必须占进度条主段；解析阶段不得直接冲到 97%+。
-  assert.match(
-    engine,
-    /LOCAL_PHASE_RANGE\s*=\s*\{\s*materialize:\s*\[40,\s*75\],\s*decode:\s*\[75,\s*95\]\s*\}/,
-    '本地上传的图片准备/解码应占 40→95%，避免出现「1/13 图 → 98%」的矛盾读数',
-  );
-  const earlyJumps = [...engine.matchAll(/setShellProgress\((9[5-9])\)/g)].map(m => m[1]);
-  assert.deepEqual(
-    earlyJumps,
-    [],
-    `解析阶段不得直接跳到 ${earlyJumps.join('/')}%——主要等待还在后面`,
   );
 });

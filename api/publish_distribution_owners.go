@@ -14,7 +14,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"net/url"
 	"sort"
@@ -208,7 +207,7 @@ func registerPublishDistributionOwnerRoutes(mux *http.ServeMux, p *publishPipeli
 		view := publishDistributionOwnersView(settings)
 		view["proofread"] = publishOwnersView(settings, publishOwnerRoleProofread)
 		view["edit_report"] = publishOwnersView(settings, publishOwnerRoleEditReport)
-		view["candidates"] = p.publishOwnerCandidatesWithProfiles(ctx, settings, candidates)
+		view["candidates"] = candidates
 		if err != nil {
 			view["candidates"] = []publishDistributionOwner{}
 			view["candidates_error"] = err.Error()
@@ -280,146 +279,4 @@ func putPublishOwners(p *publishPipeline, auth *authService, role, label string)
 		written, _ := p.deliverySettings.read()
 		writeJSON(w, http.StatusOK, publishDeliverySettingsView(written, apps))
 	}
-}
-
-// publishOwnerCandidate 后台选人用的审核群成员：带飞书头像、部门、职务，后台选人框照飞书的样子显示真实头像。
-// 读不到资料（审核应用没开通讯录权限、飞书暂时不通）只少头像和部门职务，照样能选。
-type publishOwnerCandidate struct {
-	OpenID     string `json:"open_id"`
-	Name       string `json:"name"`
-	Avatar     string `json:"avatar,omitempty"`
-	Department string `json:"department,omitempty"`
-	JobTitle   string `json:"job_title,omitempty"`
-}
-
-type publishOwnerProfile struct {
-	Avatar     string
-	Department string
-	JobTitle   string
-}
-
-func (p *publishPipeline) publishOwnerCandidatesWithProfiles(ctx context.Context, settings publishDeliverySettings, candidates []publishDistributionOwner) []publishOwnerCandidate {
-	out := make([]publishOwnerCandidate, 0, len(candidates))
-	ids := make([]string, 0, len(candidates))
-	for _, c := range candidates {
-		out = append(out, publishOwnerCandidate{OpenID: c.OpenID, Name: c.Name})
-		ids = append(ids, c.OpenID)
-	}
-	if len(ids) == 0 {
-		return out
-	}
-	profiles, err := p.publishOwnerProfiles(ctx, settings, ids)
-	if err != nil {
-		log.Printf("后台选人：读不到审核群成员的飞书头像和部门，只显示名字：%v", err)
-	}
-	for i := range out {
-		profile := profiles[out[i].OpenID]
-		out[i].Avatar, out[i].Department, out[i].JobTitle = profile.Avatar, profile.Department, profile.JobTitle
-	}
-	return out
-}
-
-func (p *publishPipeline) publishOwnerProfiles(ctx context.Context, settings publishDeliverySettings, openIDs []string) (map[string]publishOwnerProfile, error) {
-	if p.distributionOwnerProfiler != nil {
-		return p.distributionOwnerProfiler(ctx, settings.AppProfileID, openIDs)
-	}
-	if p.deliverySettings == nil || len(settings.ChatIDs) == 0 {
-		return nil, errors.New("还没选审核应用和审核群")
-	}
-	_, apps, err := p.deliverySettings.snapshotWithApps()
-	if err != nil {
-		return nil, err
-	}
-	notifier, err := p.configuredReviewNotifier(settings, apps, settings.ChatIDs[0])
-	if err != nil {
-		return nil, err
-	}
-	return notifier.userProfiles(ctx, openIDs)
-}
-
-// userProfiles 按 open_id 一批 50 人读飞书通讯录（contact/v3/users/batch）：头像 avatar_72、职务、第一个部门的名字。
-// 后台打开发布链路页时读一次：成员数 ÷ 50 次读人，加上不重复的部门数次读部门名；部门名读不到只少部门。
-func (n *feishuNotifier) userProfiles(ctx context.Context, openIDs []string) (map[string]publishOwnerProfile, error) {
-	token, err := n.tenantAccessToken(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := map[string]publishOwnerProfile{}
-	firstDept := map[string]string{}
-	for start := 0; start < len(openIDs); start += 50 {
-		end := min(start+50, len(openIDs))
-		values := url.Values{"user_id_type": {"open_id"}, "department_id_type": {"open_department_id"}, "user_ids": openIDs[start:end]}
-		var data struct {
-			Items []struct {
-				OpenID   string `json:"open_id"`
-				JobTitle string `json:"job_title"`
-				Avatar   struct {
-					Avatar72 string `json:"avatar_72"`
-				} `json:"avatar"`
-				DepartmentIDs []string `json:"department_ids"`
-			} `json:"items"`
-		}
-		if err := n.contactGet(ctx, token, "/open-apis/contact/v3/users/batch", values, &data); err != nil {
-			return out, fmt.Errorf("读取飞书用户资料失败: %w", err)
-		}
-		for _, item := range data.Items {
-			out[item.OpenID] = publishOwnerProfile{Avatar: strings.TrimSpace(item.Avatar.Avatar72), JobTitle: truncateRunes(strings.TrimSpace(item.JobTitle), 64)}
-			if len(item.DepartmentIDs) > 0 {
-				firstDept[item.OpenID] = item.DepartmentIDs[0]
-			}
-		}
-	}
-	names := map[string]string{}
-	for openID, deptID := range firstDept {
-		name, seen := names[deptID]
-		if !seen {
-			var data struct {
-				Department struct {
-					Name string `json:"name"`
-				} `json:"department"`
-			}
-			if err := n.contactGet(ctx, token, "/open-apis/contact/v3/departments/"+url.PathEscape(deptID), url.Values{"department_id_type": {"open_department_id"}}, &data); err != nil {
-				log.Printf("后台选人：读不到部门 %s 的名字：%v", deptID, err)
-			}
-			name = truncateRunes(strings.TrimSpace(data.Department.Name), 64)
-			names[deptID] = name
-		}
-		profile := out[openID]
-		profile.Department = name
-		out[openID] = profile
-	}
-	return out, nil
-}
-
-// contactGet 用租户凭证读一个飞书通讯录 GET 接口，把 data 解进 into。
-func (n *feishuNotifier) contactGet(ctx context.Context, token, path string, values url.Values, into any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, n.baseURL+path+"?"+values.Encode(), nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := n.httpClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("飞书通讯录接口不可达: %w", err)
-	}
-	body, err := readBoundedBody(resp.Body, 2<<20)
-	resp.Body.Close()
-	if err != nil {
-		return err
-	}
-	var env struct {
-		Code int             `json:"code"`
-		Msg  string          `json:"msg"`
-		Data json.RawMessage `json:"data"`
-	}
-	if err := json.Unmarshal(body, &env); err != nil {
-		return fmt.Errorf("飞书通讯录响应异常（HTTP %d）: %w", resp.StatusCode, err)
-	}
-	if env.Code != 0 {
-		return fmt.Errorf("code=%d msg=%s", env.Code, env.Msg)
-	}
-	if len(env.Data) == 0 {
-		return nil
-	}
-	return json.Unmarshal(env.Data, into)
 }

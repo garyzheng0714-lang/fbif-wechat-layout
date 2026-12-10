@@ -1,0 +1,920 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>FBIF 文章排版工具</title>
+<link rel="icon" type="image/png" href="fbif-logo.png">
+<script src="vendor/jszip.min.js"></script>
+<script src="vendor/Sortable.min.js"></script>
+<script src="vendor/gsap.min.js"></script>
+<script src="vendor/Flip.min.js"></script>
+<script src="vendor/wangeditor/index.js"></script>
+<link rel="stylesheet" href="vendor/wangeditor/style.css">
+<link rel="stylesheet" href="css/feishu-tokens.css">
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="css/channel-bar.css">
+<link rel="stylesheet" href="admin-panel.css">
+<link rel="stylesheet" href="css/rule-admin.css">
+<link rel="stylesheet" href="css/app-shell.css">
+<link rel="stylesheet" href="css/article-check.css">
+<link rel="stylesheet" href="css/auth-editor.css">
+<link rel="stylesheet" href="css/agent-connect.css">
+<link rel="stylesheet" href="css/wx-theme.css">
+</head>
+<body class="auth-pending boot-pending">
+
+<header class="global-channel-bar">
+  <div class="topbar-spacer"></div>
+  <div class="tb-actions preview-toolbar" id="previewToolbar">
+    <button class="tb-retry" id="retryBtn" type="button" style="display:none;" onclick="window.retryUpload && window.retryUpload()">重试上传</button>
+    <button class="btn btn-primary tb-primary" id="copyBtn" type="button" aria-label="复制全文" onclick="copyContent()">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+      <span>复制全文</span>
+    </button>
+  </div>
+</header>
+
+<div class="app-layout">
+  <aside class="rail sidebar" id="rail" data-screen-label="左栏">
+    <div class="rail-body sidebar-body scroll-y">
+      <span id="pageTitle" style="display:none;"></span>
+      <span id="pageSubtitle" style="display:none;"></span>
+      <div class="import-zone" id="importZone">
+        <div class="import-card">
+          <div class="import-a11y-copy">
+            <div class="import-description" id="importHelp">粘贴正文或文章链接，也可以上传文件或搜索飞书文档，系统会自动排版</div>
+          </div>
+          <div class="import-composer-shell">
+            <div class="import-composer dropzone upload-zone" id="dropZone" role="group" aria-label="导入内容" aria-describedby="importHelp feishuDocCapability">
+              <div class="import-destination">
+                <span class="import-destination-label">排版到</span>
+                <div class="acct-menu import-account-target" id="acctMenu" aria-label="选择排版公众号"></div>
+                <div class="carrier-switch" id="carrierSwitch"></div>
+              </div>
+              <div class="import-composer-input" data-url-focus-target>
+                <textarea class="field url-input-inline import-textarea" id="urlInput" rows="5" spellcheck="false" aria-label="粘贴文章链接、正文或 Markdown，或搜索飞书文档" placeholder="粘贴公众号文章 / 飞书文档链接，或正文"></textarea>
+              </div>
+              <div class="feishu-doc-selection" id="feishuDocSelection" role="status" aria-live="polite" hidden>
+                <span class="feishu-doc-selection-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h8l4 4v16H6z"/><path d="M14 2v5h5M9 12h6M9 16h6"/></svg></span>
+                <span class="feishu-doc-selection-copy">
+                  <strong id="feishuDocSelectionTitle">飞书文档</strong>
+                  <span id="feishuDocSelectionStatus">正在准备导入…</span>
+                </span>
+                <button class="feishu-doc-selection-cancel" id="feishuDocSelectionCancel" type="button" aria-label="取消导入飞书文档">×</button>
+              </div>
+              <div class="feishu-doc-search" id="feishuDocSearch" hidden></div>
+              <div class="dropzone-file" data-uploaded-file hidden>
+                <span class="dropzone-file-icon" data-file-ext>T</span>
+                <span class="dropzone-file-name" data-uploaded-name></span>
+                <span class="dropzone-file-size" data-uploaded-size></span>
+                <button class="dropzone-file-remove" type="button" data-remove-upload aria-label="移除已选择文件">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                </button>
+              </div>
+              <div class="import-composer-addon">
+                <div class="import-composer-actions">
+                  <button class="import-action-button import-upload-trigger" id="uploadTrigger" type="button" data-upload-trigger aria-label="上传文件">
+                    <span class="import-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 11.5 12 20a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.6l-9 9a2 2 0 1 1-2.9-2.8l8.4-8.4"/></svg></span>
+                    <span class="import-action-label" data-add-file-text>上传文件</span>
+                  </button>
+                  <button class="import-action-button import-feishu-trigger" id="feishuDocTrigger" type="button" data-feishu-doc-trigger aria-label="搜索飞书云文档" aria-controls="feishuDocSearch" aria-expanded="false">
+                    <span class="import-action-icon import-at-icon" aria-hidden="true">@</span>
+                    <span class="import-action-label">飞书云文档</span>
+                  </button>
+                </div>
+                <span class="import-composer-spacer"></span>
+                <span class="feishu-doc-capability import-capability-status" id="feishuDocCapability">粘贴后自动排版</span>
+              </div>
+              <div class="progress import-progress" id="progress" role="progressbar" aria-label="导入总进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+                <div class="progress-status">
+                  <span class="progress-text" id="progressText">正在排版...</span>
+                  <strong class="progress-percent" id="progressPercent">0%</strong>
+                </div>
+              </div>
+              <div class="dropzone-drag-prompt" data-upload-label aria-live="polite">
+                <span class="dropzone-drag-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h8l4 4v16H6z"/><path d="M14 2v5h5M12 11v7m-3-3 3 3 3-3"/></svg></span>
+                <strong>松开导入</strong>
+                <span>支持 Word / Markdown 文件</span>
+              </div>
+              <input type="file" id="fileInput">
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="doc-zone" id="docZone" hidden>
+        <div class="doc-card">
+          <div class="doc-ico">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>
+          </div>
+          <div class="doc-meta">
+            <div class="doc-name" id="docName">未命名文档</div>
+            <div class="doc-stat" id="docStat">已完成提取</div>
+          </div>
+          <button class="doc-swap" id="docSwap" type="button" title="重新上传" aria-label="重新上传">重新上传</button>
+        </div>
+        <div class="sidebar-stats" id="statsBar"></div>
+      </div>
+
+      <div class="error" id="error"></div>
+      <div id="articleCheck" hidden></div>
+      <div class="ma-section" id="moreArticlesSection" style="display:none;">
+        <div id="moreArticlesEmbed">
+          <!-- 这段会被 block-panel 摘进「更多文章」区块里，那里已经有区块标题，所以这里不再重复标题。 -->
+          <div class="ma-embed-head">
+            <button class="ma-reset-btn" id="maResetBtn" type="button" title="清空所有卡片">清空更多文章</button>
+          </div>
+          <div class="more-articles-editor" id="moreArticlesEditor">
+            <!-- N card editors (dynamic, injected by more-articles-ui.js) -->
+          </div>
+          <div class="ma-hint" id="maHint">粘贴公众号链接自动抓取头图和标题。拖动卡片可重排顺序。</div>
+        </div>
+      </div>
+      <div class="ma-section" id="blockPanelSection" style="display:none;">
+        <div class="block-panel-mount" id="blockPanel"></div>
+      </div>
+    </div>
+
+    <div class="rail-foot">
+      <div class="user-identity rail-user-identity" id="userIdentity" aria-label="当前登录用户"></div>
+    </div>
+  </aside>
+
+  <div class="rail-divider" id="railDivider" role="separator" aria-orientation="vertical" aria-label="调整左栏宽度">
+    <button class="rail-divider-toggle" id="railToggleBtn" type="button" aria-label="收起左栏" aria-expanded="true" title="收起左栏">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+  </div>
+
+  <main class="preview-panel" data-screen-label="预览区">
+    <div class="preview-scroll scroll-y" id="previewScroll">
+
+      <div class="empty empty-state" id="emptyState">
+        <div class="empty-ico">
+          <svg viewBox="0 0 24 24" width="88" height="88" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>
+        </div>
+        <div class="empty-title">还没有内容</div>
+        <div class="empty-sub">上传 Word / Markdown 文件，或粘贴公众号链接 / 正文，预览会在这里实时呈现。</div>
+        <button class="empty-cta" type="button" onclick="document.getElementById('fileInput').click()">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/></svg>
+        选择文件</button>
+      </div>
+      <div class="preview-content" id="previewContent" style="display:none;">
+        <div class="wx-header">
+          <h2 class="wx-title" id="articleTitle"></h2>
+          <div class="wx-meta">
+            <span class="wx-meta-account">FBIF食品饮料创新</span>
+            <span class="wx-meta-gray" id="wxDate"></span>
+            <span class="wx-meta-gray">上海</span>
+          </div>
+        </div>
+        <div class="phone-frame" id="phoneFrame">
+          <div id="contentArea"></div>
+        </div>
+        <div class="copy-success" id="copySuccess" role="status" aria-live="polite" aria-atomic="true">已复制到剪贴板</div>
+      </div>
+      <div class="wx-footer" id="wxFooter" style="display:none;">
+        <div class="wx-footer-inner">
+          <div class="wx-footer-left">
+            <img class="wx-avatar" src="fbif-avatar.webp" alt="FBIF">
+            <span class="wx-footer-name">FBIF食品饮料创新</span>
+            <svg class="wx-verified" viewBox="0 0 16 16" width="14" height="14"><circle cx="8" cy="8" r="7" fill="#576b95"/><path d="M5 8.2l2.2 2.2L11.5 6" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </div>
+          <div class="wx-footer-actions">
+            <span class="wx-action"><svg viewBox="0 0 1024 1024" width="20" height="20"><path d="M832 364.8h-147.2s19.2-64 32-179.2c6.4-57.6-38.4-115.2-102.4-121.6h-12.8c-51.2 0-83.2 32-102.4 76.8l-38.4 96c-32 64-57.6 102.4-76.8 115.2-25.6 12.8-121.6 12.8-128 12.8H128c-38.4 0-64 25.6-64 57.6v480c0 32 25.6 57.6 64 57.6h646.4c96 0 121.6-64 134.4-153.6l51.2-307.2c6.4-70.4-6.4-134.4-128-134.4z m-576 537.6H128V422.4h128v480z m640-409.6l-51.2 307.2c-12.8 57.6-12.8 102.4-76.8 102.4H320V422.4c44.8 0 70.4-6.4 89.6-19.2 32-12.8 64-64 108.8-147.2 25.6-64 38.4-96 44.8-102.4 6.4-19.2 19.2-32 44.8-32h6.4c32 0 44.8 32 44.8 51.2-12.8 102.4-32 166.4-32 166.4l-25.6 83.2h243.2c19.2 0 32 0 44.8 12.8 12.8 12.8 6.4 38.4 6.4 57.6z" fill="#7F7F7F"/></svg><span class="wx-count">59</span></span>
+            <span class="wx-action"><svg viewBox="0 0 1024 1024" width="20" height="20"><path d="M922.026667 439.04l-267.221334-282.368v185.258667h-85.333333c-250.325333 0-455.253333 181.504-481.322667 413.44 115.157333-133.674667 291.925333-218.922667 480.682667-218.922667h85.077333l0.554667 185.173333 267.52-282.581333z m-438.528 189.44C268.8 662.570667 87.04 821.76 47.232 1024A529.664 529.664 0 0 1 0 805.461333C0 502.272 254.976 256.597333 569.472 256.597333V40.96a35.242667 35.242667 0 0 1 10.368-30.208 39.68 39.68 0 0 1 54.4 0l378.794667 400.298667a35.413333 35.413333 0 0 1 10.88 27.861333 35.498667 35.498667 0 0 1-10.88 27.904l-376.704 398.08a37.973333 37.973333 0 0 1-56.448 2.133333 35.114667 35.114667 0 0 1-10.410667-30.208l-0.64-215.082666c-26.88 0-53.546667 2.005333-79.701333 5.845333l-5.632 0.853333z" fill="#7F7F7F"/></svg><span class="wx-count">117</span></span>
+            <span class="wx-action"><svg viewBox="0 0 1024 1024" width="20" height="20"><path d="M692.524005 125.502365c-67.141166 0-131.468241 23.717168-180.524516 65.896826-49.056276-42.179658-113.437585-65.896826-180.524516-65.896826-145.924487 0-264.61368 107.859543-264.61368 240.411465 0 236.403175 415.087786 516.232394 432.794054 528.036231 4.547573 3.032056 9.854439 4.547573 15.052834 4.547573 5.360078 0 10.721179-1.569752 15.268752-4.656043 17.435091-11.859096 427.161776-292.662503 427.161776-527.927761C957.137685 233.361909 838.449515 125.502365 692.524005 125.502365zM514.598686 838.123592c-74.18049-52.252061-393.320017-287.896966-393.320017-472.210785 0-102.553701 94.269014-186.048323 210.196303-186.048323 61.619406 0 120.205733 24.691355 160.707169 67.73673 10.288321 10.937097 29.348422 10.937097 39.634696 0 40.501436-43.045375 99.088786-67.73673 160.707169-67.73673 115.927289 0 210.196303 83.494623 210.196303 186.048323C902.720308 549.306674 588.021929 785.547143 514.598686 838.123592z" fill="#7F7F7F"/></svg><span class="wx-count">17</span></span>
+            <span class="wx-action"><svg viewBox="0 0 1024 1024" width="20" height="20"><path d="M337.36192 914.688c-3.5584 0-7.13728-0.75776-10.496-2.304-8.89856-4.096-14.61248-12.99968-14.61248-22.8096L312.25344 782.5408c0-13.29152-10.81344-24.09984-24.12544-24.09984l-122.88 0c-41.00096 0-74.35264-33.3568-74.35264-74.33216L90.89536 235.6992c0-40.9856 33.35168-74.33728 74.35264-74.33728l708.80768 0c40.97536 0 74.32704 33.35168 74.32704 74.33728l0 448.41472c0 40.97536-33.35168 74.33216-74.32704 74.33216l-336.19968 0c-5.76 0-11.35104 2.048-15.73888 5.8368l-168.41728 144.3584C349.06112 912.62464 343.24992 914.688 337.36192 914.688zM179.7888 222.72c-12.86656 0-23.31648 10.1632-23.31648 22.67136l0 421.5552c0 12.48768 10.44992 22.656 23.31648 22.656l118.72256 0c39.61344 0 71.83872 31.36 71.83872 69.87264l0 49.29536 122.7008-102.33856c13.05088-10.8544 29.63968-16.82944 46.7456-16.82944l324.82816 0c12.84096 0 23.28576-10.1632 23.28576-22.656L887.9104 245.39136c0-12.50304-10.4448-22.67136-23.28576-22.67136L179.7888 222.72z" fill="#7F7F7F"/></svg><span class="wx-count">13</span></span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div class="toast-wrap" id="toastWrap"></div>
+<input type="hidden" id="titleInput" value="">
+<span id="previewTitleDisplay" style="display:none;"></span>
+<input type="checkbox" id="footerEnabled" checked style="display:none;">
+<span id="zoomLabel" style="display:none;">200%</span>
+
+<script type="module">
+const authSession = await import('./js/auth-session.js');
+const authUser = await authSession.ensureAuthenticatedSession();
+if (!authUser) await new Promise(() => {});
+window.__AUTH_USER = authUser;
+authSession.mountUserIdentity(document.getElementById('userIdentity'), authUser);
+
+// ---- Version ----
+async function loadVersionInfo() {
+  try { const r = await fetch('version.json?ts=' + Date.now(), { cache: 'no-store' }); if (r.ok) return await r.json(); } catch {}
+  return { build: 'runtime-' + Date.now() };
+}
+const versionInfo = await loadVersionInfo();
+const rawBuildId = String(versionInfo.build || versionInfo.commit || Date.now());
+const isDevBuild = rawBuildId === 'dev';
+const buildId = isDevBuild ? 'dev-' + Date.now() : rawBuildId;
+const assetVersion = encodeURIComponent(buildId);
+window.__APP_BUILD_INFO = { ...versionInfo, asset_version: buildId };
+const { installVersionRefresh, stripBuildVersionFromLocation } = await import('./js/version-refresh.js?v=' + assetVersion);
+stripBuildVersionFromLocation();
+installVersionRefresh({ currentBuildId: rawBuildId, isDevBuild, loadVersionInfo });
+const { setRuleReadinessState } = await import('./js/rule-readiness.js?v=' + assetVersion);
+window._setRuleReadinessState = setRuleReadinessState;
+setRuleReadinessState('unresolved');
+
+// ---- Log ----
+window._pushLog = function(level, msg, detail) {
+  console.log('[FBIF]', level === 'error' ? '!' : '+', msg, detail || '');
+};
+
+// ---- Rule preset config ----
+const rulePackModule = await import('./js/rule-packs/registry.js?v=' + assetVersion);
+const rulePackUrlModule = await import('./js/rule-packs/url.js?v=' + assetVersion);
+const { mountAccountMenu } = await import('./js/account-menu.js?v=' + assetVersion);
+const { createCarrier } = await import('./js/carrier.js?v=' + assetVersion);
+const editorShell = await import('./js/editor-shell.js?v=' + assetVersion);
+const { requestRulePreviewSync, rulePreviewCommitted } = await import('./js/rule-preview-sync.js?v=' + assetVersion);
+const { mountBlockPanel } = await import('./js/blocks/block-panel.js?v=' + assetVersion);
+const {
+  bindRailDivider,
+  bindUrlImportShortcuts,
+  createUrlImportHandler,
+  foreignChannelEditorPath,
+  pasteTargetsForChannel,
+  resolveInitialRulePackID,
+  wrapBackFeedback,
+  wrapCopyFeedback,
+} = editorShell;
+bindRailDivider();
+const ACCOUNT_STORAGE_KEY = 'active_rule_pack';
+
+function initialRulePackID() {
+  return resolveInitialRulePackID({
+    locationLike: location,
+    storage: window.localStorage,
+    storageKey: ACCOUNT_STORAGE_KEY,
+    rulePackModule,
+    rulePackUrlModule,
+  });
+}
+
+let activeRulePack = rulePackModule.getRulePack(initialRulePackID());
+const ownEditorPath = foreignChannelEditorPath(activeRulePack, 'mp', rulePackUrlModule);
+if (ownEditorPath) {
+  location.replace(ownEditorPath);
+  await new Promise(() => {});
+}
+window._activeRulePack = activeRulePack;
+let currentTemplateId = activeRulePack.templateId;
+const ruleModule = await import('./js/rule-presets.js?v=' + assetVersion);
+const { mpEngineConfig } = await import('./js/engine-config.js?v=' + assetVersion);
+const {
+  loadActiveRulePreset,
+  loadLocalRuleConfig,
+  saveLocalRuleConfig,
+  applyActiveRuleConfig,
+  listPublicRulePresets,
+  normalizeRuleConfig,
+  setActiveRulePreset,
+} = ruleModule;
+
+// 「当前规则」选择器：共享模块（架构体检 S1——此前这一族 ~17 个函数在 app/site 双份复制）。
+// 公众号口径：只读态纯展示；server 预设落本地缓存走 structuredFallbackConfig；
+// 水合后刷新账号能力 UI。
+const { createActiveRuleSelector, escText } = await import('./js/active-rule-selector.js?v=' + assetVersion);
+const ruleSelector = createActiveRuleSelector({
+  documentRef: document,
+  windowRef: window,
+  getPack: () => activeRulePack,
+  ruleModule,
+  refreshRuleConsumers: (opts) => refreshRuleConsumers(opts),
+  fallbackTransform: (config, preset) => structuredFallbackConfig(config, preset),
+  afterHydrate: (pack) => applyAccountCapabilityUI(pack),
+  readonlyLabel: '当前排版规则',
+  readonlyEditEntry: false,
+  initialSource: 'local',
+  initialPresetID: 'local',
+});
+const {
+  renderActiveRuleCard, hydrateActiveRulePreset, refreshActiveRuleCatalog,
+  beginActiveRuleEdit, cancelActiveRuleEdit,
+  cacheServerRuleFallback, localActiveRulePreset, loadRuleCatalog,
+} = ruleSelector;
+
+const initialRule = { source: 'local', preset: localActiveRulePreset(activeRulePack.id) };
+applyActiveRuleConfig(initialRule.preset.config, initialRule.preset);
+let activeRuleHydrationSeq = 0;
+let accountSwitchGeneration = 0;
+let committedAccountState = {
+  pack: activeRulePack,
+  templateId: currentTemplateId,
+  activeConfig: window._activeConfig,
+  skipUpload: window._skipUpload,
+  bottomBlocksOverride: window._bottomBlocksOverride,
+  ruleSource: ruleSelector.getSource(),
+};
+
+function trackActiveRuleHydration(promise, accountID = activeRulePack.id) {
+  const seq = ++activeRuleHydrationSeq;
+  window._activeRuleReady = false;
+  setRuleReadinessState('loading');
+  const tracked = Promise.resolve(promise).then(
+    value => {
+      if (seq === activeRuleHydrationSeq && accountID === activeRulePack.id) {
+        window._activeRuleReady = true;
+        const state = value && value.source === 'server' ? 'resolved' : 'stale-cache';
+        setRuleReadinessState(state, { error: value && value.error });
+        window.dispatchEvent(new CustomEvent('fbif:rules-ready', { detail: { accountId: accountID, state } }));
+      }
+      return value;
+    },
+    err => {
+      if (seq === activeRuleHydrationSeq && accountID === activeRulePack.id) {
+        window._activeRuleReady = true;
+        setRuleReadinessState('failed', { error: err && err.message });
+        window.dispatchEvent(new CustomEvent('fbif:rules-ready', { detail: { accountId: accountID, state: 'failed', failed: true } }));
+      }
+      throw err;
+    }
+  );
+  window._activeRuleReadyPromise = tracked.catch(() => null);
+  return tracked;
+}
+
+function syncEngineConfig(triggerRerender) {
+  if (!window._engineApi || !window._engineApi.setActiveConfig) return { status: 'unavailable' };
+  // 本篇底部区块覆盖（公众号 fbif.js 读 window._bottomBlocksOverride；面板写 bb.override::<acct>）。
+  try { window._bottomBlocksOverride = JSON.parse(localStorage.getItem('bb.override::' + activeRulePack.id) || 'null') || undefined; } catch { window._bottomBlocksOverride = undefined; }
+  window._engineApi.setActiveConfig(mpEngineConfig({
+    flat: loadConfig(),
+    behavior: (window._activeConfig && window._activeConfig.behavior) || {},
+  }));
+  return requestRulePreviewSync(window._engineApi, triggerRerender);
+}
+
+function refreshRuleConsumers(options = {}) {
+  syncWorkflowControls();
+  const previewSync = syncEngineConfig(options.rerender === true);
+  const finalize = result => {
+    renderActiveRuleCard();
+    if (window.updateThemePreview) window.updateThemePreview(loadConfig());
+    if (window._updateFooter) window._updateFooter(null);
+    if (window._refreshMoreArticlesSidebar) window._refreshMoreArticlesSidebar();
+    if (window._updateMoreArticles) window._updateMoreArticles().catch(() => {});
+    // 当前账号已是最后提交态时，规则保存/水合也要同步回滚快照。
+    // 切换中的目标账号与 committed pack 不同，不会误把暂存态提交。
+    if (committedAccountState && committedAccountState.pack.id === activeRulePack.id) {
+      committedAccountState = {
+        pack: activeRulePack,
+        templateId: currentTemplateId,
+        activeConfig: window._activeConfig,
+        skipUpload: window._skipUpload,
+        bottomBlocksOverride: window._bottomBlocksOverride,
+        ruleSource: typeof ruleSelector.getSource === 'function' ? ruleSelector.getSource() : null,
+      };
+    }
+    return result;
+  };
+  return previewSync && typeof previewSync.then === 'function'
+    ? previewSync.then(finalize)
+    : finalize(previewSync);
+}
+
+function applyRulePackChrome(pack) {
+  const displayName = pack.previewAccountName || pack.accountName;
+  document.querySelectorAll('.wx-meta-account').forEach(el => { el.textContent = displayName; });
+  document.querySelectorAll('.wx-footer-name').forEach(el => { el.textContent = displayName; });
+  document.querySelectorAll('.wx-avatar').forEach(el => {
+    el.src = pack.avatarUrl;
+    el.alt = displayName;
+  });
+  const locationEl = document.querySelector('.wx-meta .wx-meta-gray:last-child');
+  if (locationEl) locationEl.textContent = pack.location || '上海';
+}
+applyRulePackChrome(activeRulePack);
+renderActiveRuleCard();
+
+// 左栏导入卡账号菜单：列出全部账号（渠道做分组标签），点击走 switchAccount
+// （同模板原地切 / 跨模板整页 reload）。取代原侧栏方角分段控件。
+const accountMenu = mountAccountMenu({
+  container: document.getElementById('acctMenu'),
+  activeId: activeRulePack.id,
+  onSwitch: (id) => { switchAccount(id).catch(err => console.warn('[account] switch failed', err)); },
+});
+// 载体胶囊（文章 / 贴图）：决定 loadTemplate 实际装哪个模板；切换按缓存原文重排，框里的蓝字跟着换。
+const carrier = createCarrier({
+  storage: window.localStorage,
+  onChange: async ({ stale }) => {
+    const applied = await loadTemplate(activeRulePack.templateId, { rerender: true, stale });
+    importLinks.refresh();
+    return applied;
+  },
+});
+// 引擎里实际装着的模板（贴图载体时是 sticker）。
+let activeTemplate = null;
+
+// #moreArticlesEmbed 的稳定引用：缓存一次，之后即使被 block-panel 的 innerHTML='' 摘下 DOM，
+// 元素对象仍存活，可再 append 复位（不能用 getElementById——detached 时找不到）。
+let articleEditorActivated = document.body.classList.contains('has-preview');
+function moreArticlesEmbedEl() {
+  if (!window._maEmbedRef) window._maEmbedRef = document.getElementById('moreArticlesEmbed');
+  return window._maEmbedRef || null;
+}
+
+async function applyAccountCapabilityUI(pack) {
+  // 底部区块单篇面板：所有公众号账号（含 FoodTalks 系列）统一走 mountBlockPanel，差异只在服务端默认。
+  const bbSec = document.getElementById('blockPanelSection');
+  const bbMount = document.getElementById('blockPanel');
+  const bbMod = window._activeConfig && window._activeConfig.config && window._activeConfig.config.modules && window._activeConfig.config.modules.bottom_blocks;
+  if (bbSec && bbMount) {
+    if (!articleEditorActivated && !document.body.classList.contains('has-preview')) {
+      bbSec.style.display = 'none';
+      return;
+    }
+    if (bbMod) {
+      // 幂等挂载：同账号已挂载则只 refresh，避免初始时序竞态下被调用两次而挂出双实例
+      // （双实例各持一份内存 override，互相打架 → “改了又被打回”）。换账号则销毁旧实例再挂新。
+      if (window._blockPanelInst && window._blockPanelAcct === pack.id) {
+        window._blockPanelInst.refresh();
+      } else {
+        if (window._blockPanelInst) { try { window._blockPanelInst.destroy(); } catch {} }
+        window._blockPanelInst = mountBlockPanel({
+          mount: bbMount,
+          accountId: pack.id,
+          getModule: () => (window._activeConfig && window._activeConfig.config && window._activeConfig.config.modules && window._activeConfig.config.modules.bottom_blocks) || {},
+          getAssetLibrary: () => (window._activeConfig && window._activeConfig.config && window._activeConfig.config.modules && window._activeConfig.config.modules.asset_library) || null,
+          getArticleMeta: () => window._articleMeta || {},
+          getFooterDefaults: () => (window._activeConfig && window._activeConfig.config && window._activeConfig.config.modules && window._activeConfig.config.modules.article_footer_defaults) || null,
+          getFooterVisibilityOverride: () => window._footerVisibilityOverride || {},
+          onFooterVisibilityChange: (ov) => {
+            window._footerVisibilityOverride = ov;
+            if (window._engineApi && typeof window._engineApi.setFooterVisibilityOverride === 'function') {
+              const result = window._engineApi.setFooterVisibilityOverride(ov);
+              if (result && typeof result.catch === 'function') {
+                result.catch(err => console.warn('[footer] visibility update failed', err));
+              }
+            }
+            if (window._updateFooter) {
+              window._updateFooter(null);
+            }
+          },
+          getArticleArtifactOverride: () => window._articleArtifactOverride || {},
+          onArticleArtifactChange: (ov) => {
+            if (window._engineApi && typeof window._engineApi.setArticleArtifactOverride === 'function') {
+              window._engineApi.setArticleArtifactOverride(ov);
+            } else {
+              window._articleArtifactOverride = ov;
+            }
+          },
+          getArticleFooterProfileOverride: () => window._articleFooterProfileOverride,
+          onArticleFooterProfileChange: (v) => {
+            if (window._engineApi && typeof window._engineApi.setArticleFooterProfileOverride === 'function') {
+              window._engineApi.setArticleFooterProfileOverride(v);
+            } else {
+              window._articleFooterProfileOverride = v;
+            }
+          },
+          // more_articles 块把卡片编辑器（#moreArticlesEmbed）搬进内容编辑区；其余块由面板按 frontend_editable 决定换图入口。
+          getBlockExtra: (block) => (articleEditorActivated && block && block.type === 'more_articles') ? moreArticlesEmbedEl() : null,
+          onChange: (ov) => { window._bottomBlocksOverride = ov; if (window._engineApi && typeof window._engineApi.rerender === 'function') window._engineApi.rerender(); },
+        });
+        window._blockPanelAcct = pack.id;
+      }
+      if (window._blockPanelInst) window._bottomBlocksOverride = window._blockPanelInst.getOverride();
+      // 无可编辑内容位（后台全只读、无更多文章）→ 整段隐藏，底部只在正文预览渲染。
+      bbSec.style.display = (window._blockPanelInst && window._blockPanelInst.hasEditableContent()) ? '' : 'none';
+    } else {
+      if (window._blockPanelInst) { try { window._blockPanelInst.destroy(); } catch {} window._blockPanelInst = null; window._blockPanelAcct = null; }
+      bbSec.style.display = 'none';
+      window._bottomBlocksOverride = undefined;
+    }
+  }
+}
+
+function persistAccountSelection(id) {
+  try {
+    window.localStorage.setItem(ACCOUNT_STORAGE_KEY, id);
+  } catch {}
+  const next = new URL(location.href);
+  if (rulePackUrlModule.parsePath(location.pathname) !== null) {
+    const pack = rulePackModule.getRulePack(id);
+    next.pathname = rulePackUrlModule.buildPath(pack.channel, id);
+    next.searchParams.delete('account');
+  } else {
+    next.searchParams.set('account', id);
+  }
+  next.searchParams.delete('v');
+  history.replaceState(null, '', next);
+}
+
+async function switchAccount(accountID, options = {}) {
+  if (window._accountSwitchFatal) {
+    throw new Error('账号状态恢复失败，当前页面不可继续编辑，请刷新后重试');
+  }
+  const nextPack = rulePackModule.getRulePack(accountID);
+  if (nextPack.id === activeRulePack.id) return;
+  const generation = ++accountSwitchGeneration;
+  if (window.fetchArticle && typeof window.fetchArticle.invalidate === 'function') window.fetchArticle.invalidate();
+  if (window._feishuDocImport && typeof window._feishuDocImport.invalidate === 'function') window._feishuDocImport.invalidate();
+  if (window._engineApi && typeof window._engineApi.invalidatePendingWork === 'function') window._engineApi.invalidatePendingWork();
+  const rollbackState = committedAccountState;
+  if (nextPack.channel !== rollbackState.pack.channel) {
+    // 先暴露导航目标，让上一个同页切换的 selector 水合立即因账号不匹配失效。
+    activeRulePack = nextPack;
+    window._activeRulePack = nextPack;
+    const next = new URL(location.href);
+    if (rulePackUrlModule.parsePath(location.pathname) !== null) {
+      next.pathname = rulePackUrlModule.buildPath(nextPack.channel, nextPack.id);
+      next.searchParams.delete('account');
+    } else {
+      next.searchParams.set('account', nextPack.id);
+    }
+    next.searchParams.delete('v');
+    try {
+      location.href = next.toString();
+    } catch (err) {
+      activeRulePack = rollbackState.pack;
+      window._activeRulePack = rollbackState.pack;
+      throw err;
+    }
+    return;
+  }
+  const stale = () => generation !== accountSwitchGeneration || activeRulePack.id !== nextPack.id;
+  // 水合期先让共享模块读到目标账号，但 URL / chrome / 菜单只在全链路
+  // 成功后提交；任一步失败都回滚，同一账号可直接重试。
+  activeRulePack = nextPack;
+  window._activeRulePack = activeRulePack;
+  // 整个跨模板+规则水合过程共用现有 rules-ready 门；不能只包住
+  // adoptAccount，否则模板 import 期间上传文章会读到旧账号规则。
+  const switching = (async () => {
+    if (nextPack.templateId !== currentTemplateId) {
+      const applied = await loadTemplate(nextPack.templateId, { rerender: false, stale });
+      if (!applied || stale()) return { accountID: nextPack.id, stale: true };
+    }
+    if (stale()) return { accountID: nextPack.id, stale: true };
+    // 水合+拉目录+复位选择器（含 afterHydrate 的账号能力 UI 刷新）收编进共享模块。
+    const adopted = await ruleSelector.adoptAccount({ rerender: options.rerender !== false });
+    if (stale() || (adopted && adopted.stale)) return { accountID: nextPack.id, stale: true };
+    if (adopted && adopted.previewSync && !rulePreviewCommitted(adopted.previewSync)) {
+      throw new Error('目标账号规则已加载，但当前文章预览未能提交；账号切换已回滚，请重试');
+    }
+    persistAccountSelection(nextPack.id);
+    applyRulePackChrome(nextPack);
+    accountMenu.setActive(nextPack.id);
+    committedAccountState = {
+      pack: nextPack,
+      templateId: currentTemplateId,
+      activeConfig: window._activeConfig,
+      skipUpload: window._skipUpload,
+      bottomBlocksOverride: window._bottomBlocksOverride,
+      ruleSource: typeof ruleSelector.getSource === 'function' ? ruleSelector.getSource() : null,
+    };
+    return adopted;
+  })();
+  try {
+    return await trackActiveRuleHydration(switching, nextPack.id);
+  } catch (err) {
+    if (generation === accountSwitchGeneration) {
+      activeRulePack = rollbackState.pack;
+      window._activeRulePack = rollbackState.pack;
+      window._activeConfig = rollbackState.activeConfig;
+      window._skipUpload = rollbackState.skipUpload;
+      window._bottomBlocksOverride = rollbackState.bottomBlocksOverride;
+      if (window._engineApi && typeof window._engineApi.invalidatePendingWork === 'function') window._engineApi.invalidatePendingWork();
+      if (rollbackState.ruleSource != null && typeof ruleSelector.setSource === 'function') ruleSelector.setSource(rollbackState.ruleSource);
+      // 无条件重投已提交模板：上一个过期切换可能已改了引擎，
+      // 却还没来得及更新 currentTemplateId。
+      const rollbackStale = () => generation !== accountSwitchGeneration || activeRulePack.id !== rollbackState.pack.id;
+      let rollbackTemplateError = null;
+      try {
+        const restored = await loadTemplate(rollbackState.templateId, { rerender: false, stale: rollbackStale });
+        if (!restored && !rollbackStale()) rollbackTemplateError = new Error('原模板未能恢复');
+      } catch (rollbackErr) {
+        rollbackTemplateError = rollbackErr;
+      }
+      if (rollbackStale()) throw err;
+      if (rollbackTemplateError) {
+        // 引擎实际模板已无法被可靠判定，此时继续刷新 A 规则/chrome/菜单只会
+        // 制造“规则 A + 模板 B”混合态。立即锁页并回到已提交账号的 canonical URL。
+        window._accountSwitchFatal = true;
+        if (typeof document !== 'undefined' && document.body) document.body.inert = true;
+        const canonical = new URL(location.href);
+        if (rulePackUrlModule.parsePath(location.pathname) !== null) {
+          canonical.pathname = rulePackUrlModule.buildPath(rollbackState.pack.channel, rollbackState.pack.id);
+          canonical.searchParams.delete('account');
+        } else {
+          canonical.searchParams.set('account', rollbackState.pack.id);
+        }
+        canonical.searchParams.delete('v');
+        try { location.href = canonical.toString(); } catch {}
+        throw new Error(
+          (err && err.message || '账号切换失败') +
+          '；原账号模板回滚失败，已强制重新加载，当前页面不可继续编辑'
+        );
+      }
+      let rollbackPreview = { status: 'not-requested' };
+      let rollbackRestored = true;
+      if (typeof refreshRuleConsumers === 'function') {
+        try {
+          rollbackPreview = await Promise.resolve(refreshRuleConsumers({ rerender: true }));
+        } catch (rollbackErr) {
+          rollbackPreview = { status: 'failed', error: String(rollbackErr && rollbackErr.message || rollbackErr) };
+        }
+        rollbackRestored = rulePreviewCommitted(rollbackPreview);
+      } else {
+        syncEngineConfig(false);
+      }
+      applyRulePackChrome(rollbackState.pack);
+      accountMenu.setActive(rollbackState.pack.id);
+      try { await applyAccountCapabilityUI(rollbackState.pack); } catch {}
+      if (!rollbackRestored) {
+        throw new Error((err && err.message || '账号切换失败') + '；原账号已回滚，但当前预览恢复失败，请重新导入文章');
+      }
+      const readinessSetter = window._setRuleReadinessState ||
+        (typeof setRuleReadinessState === 'function' ? setRuleReadinessState : null);
+      if (readinessSetter) readinessSetter(rollbackState.ruleSource === 'server' ? 'resolved' : 'stale-cache');
+    }
+    throw err;
+  }
+}
+
+function loadConfig() {
+  return normalizeRuleConfig((window._activeConfig && window._activeConfig.config) || loadLocalRuleConfig(activeRulePack.id));
+}
+
+function structuredFallbackConfig(config, preset) {
+  return (preset && (preset.raw_config || preset.config)) || config;
+}
+
+function saveConfig(config, preset, options = {}) {
+  const normalized = normalizeRuleConfig(config);
+  if (options.persistLocal || ruleSelector.getSource() !== 'server') {
+    saveLocalRuleConfig(config, activeRulePack.id);
+  }
+  applyActiveRuleConfig(config, preset || (window._activeConfig && window._activeConfig.preset));
+  if (options.refresh !== false) refreshRuleConsumers();
+  return normalized;
+}
+
+function syncWorkflowControls() {
+  const c = loadConfig();
+  const footerEl = document.getElementById('footerEnabled');
+  if (footerEl) footerEl.checked = c.footer_enabled === true;
+  window._skipUpload = c.skip_upload === true;
+}
+
+// ---- Load engine + template ----
+const { initApp } = await import('./js/engine.js?v=' + assetVersion);
+
+let moreArticlesEditorReady = null;
+async function ensureMoreArticlesEditor() {
+  if (!moreArticlesEditorReady) {
+    moreArticlesEditorReady = (async () => {
+      const [{ initMoreArticlesEditor }, { openCropEditor }] = await Promise.all([
+        import('./js/more-articles-ui.js?v=' + assetVersion),
+        import('./js/crop-editor.js?v=' + assetVersion),
+      ]);
+      initMoreArticlesEditor({ openCropEditor });
+      return true;
+    })();
+  }
+  return moreArticlesEditorReady;
+}
+
+async function activateArticleSidebar() {
+  articleEditorActivated = true;
+  try {
+    await ensureMoreArticlesEditor();
+    await applyAccountCapabilityUI(activeRulePack);
+  } catch (err) {
+    console.warn('[more-articles] lazy init failed', err);
+  }
+}
+
+window.addEventListener('fbif:article-previewed', activateArticleSidebar);
+window.addEventListener('fbif:article-restored', activateArticleSidebar);
+window.addEventListener('fbif:article-cleared', () => {
+  articleEditorActivated = false;
+  const maSec = document.getElementById('moreArticlesSection');
+  if (maSec) maSec.style.display = 'none';
+  const bbSec = document.getElementById('blockPanelSection');
+  if (bbSec) bbSec.style.display = 'none';
+});
+window.addEventListener('fbif:plain-text-ready', () => {
+  articleEditorActivated = false;
+  const maSec = document.getElementById('moreArticlesSection');
+  if (maSec) maSec.style.display = 'none';
+  const bbSec = document.getElementById('blockPanelSection');
+  if (bbSec) bbSec.style.display = 'none';
+});
+window.addEventListener('fbif:article-text-ready', () => {
+  articleEditorActivated = false;
+  const maSec = document.getElementById('moreArticlesSection');
+  if (maSec) maSec.style.display = 'none';
+  const bbSec = document.getElementById('blockPanelSection');
+  if (bbSec) bbSec.style.display = 'none';
+});
+
+const initialHydrationAccountID = activeRulePack.id;
+const initialHydrationGeneration = accountSwitchGeneration;
+trackActiveRuleHydration(hydrateActiveRulePreset(initialHydrationAccountID), initialHydrationAccountID).then(() => {
+  if (initialHydrationGeneration !== accountSwitchGeneration || activeRulePack.id !== initialHydrationAccountID) return;
+  committedAccountState = {
+    pack: activeRulePack,
+    templateId: currentTemplateId,
+    activeConfig: window._activeConfig,
+    skipUpload: window._skipUpload,
+    bottomBlocksOverride: window._bottomBlocksOverride,
+    ruleSource: typeof ruleSelector.getSource === 'function' ? ruleSelector.getSource() : null,
+  };
+}).catch(err => console.warn('[rules] active hydrate failed', err));
+refreshActiveRuleCatalog(activeRulePack.id).catch(err => console.warn('[rules] catalog hydrate failed', err));
+
+function importTemplateModule(templateId) {
+  return import('./js/templates/' + templateId + '.js?v=' + assetVersion);
+}
+
+// templateId 是账号的模板；实际装哪个由载体定（贴图载体固定装 sticker）。
+async function loadTemplate(templateId, options = {}) {
+  const effectiveTemplateId = carrier.templateFor(templateId);
+  const mod = await importTemplateModule(effectiveTemplateId);
+  if (options.stale && options.stale()) return false;
+  // 加载期间载体又切了：按最新的载体重来，不把旧载体的模板写进引擎。
+  if (carrier.templateFor(templateId) !== effectiveTemplateId) return loadTemplate(templateId, options);
+  activeTemplate = mod.default;
+  syncEngineConfig(false);
+  if (window._engineApi && typeof window._engineApi.switchTemplate === 'function') {
+    const switching = window._engineApi.switchTemplate(mod.default, { rerender: options.rerender === true });
+    // switchTemplate 在首个 await 前已把模板写入引擎；同步记录实际态，
+    // 让后续切换能看见过期任务已经做过的模板变更。
+    currentTemplateId = templateId;
+    await switching;
+  } else {
+    initApp(mod.default);
+    wrapEngineFunctions();
+    currentTemplateId = templateId;
+  }
+  if (options.stale && options.stale()) return false;
+  return true;
+}
+
+await loadTemplate(currentTemplateId);
+carrier.mount(document.getElementById('carrierSwitch'));
+// 底部能力 UI（含 mountBlockPanel）只由 hydrateActiveRulePreset 在 /api/rules/active
+// 返回、window._activeConfig 就绪后单次触发（见 hydrate 内 applyAccountCapabilityUI）。
+// 此处不再抢跑——抢跑时 _activeConfig 未就绪会判空隐藏面板，并与 hydrate 重复挂载。
+
+// Cross-channel state restore — must come after initApp so engine.js has
+// wired up window._captureSessionSnapshot / _restoreSessionSnapshot.
+const { restoreCurrentChannel, bindChannelSwitcher, clearCurrentChannel } = await import('./js/session-restore.js?v=' + assetVersion);
+await restoreCurrentChannel();
+bindChannelSwitcher();
+
+syncWorkflowControls();
+renderActiveRuleCard();
+
+const { initAdminPanel } = await import('./js/admin-panel.js?v=' + assetVersion);
+let adminApplyGeneration = 0;
+initAdminPanel({
+  rulePacks: rulePackModule.listRulePacks(),
+  getConfig: loadConfig,
+  getPreset: () => (window._activeConfig && window._activeConfig.preset) || null,
+  authUser,
+  applyConfig(config, preset, meta = {}) {
+    const generation = ++adminApplyGeneration;
+    if (meta.source === 'server') {
+      ruleSelector.setSource('server');
+      cacheServerRuleFallback(config, preset);
+    }
+    const c = saveConfig(config, preset, { persistLocal: meta.persistLocal === true, refresh: false });
+    const previewSync = syncEngineConfig(true);
+    const finalize = result => {
+      if (generation !== adminApplyGeneration) return { config: c, previewSync: { status: 'superseded' } };
+      if (window.updateThemePreview) window.updateThemePreview(c);
+      if (window._updateFooter) window._updateFooter(null);
+      if (window._refreshMoreArticlesSidebar) window._refreshMoreArticlesSidebar();
+      if (window._updateMoreArticles) window._updateMoreArticles().catch(() => {});
+      return { config: c, previewSync: result };
+    };
+    return previewSync && typeof previewSync.then === 'function'
+      ? previewSync.then(finalize)
+      : finalize(previewSync);
+  },
+});
+
+// ---- Title display ----
+const titleInput = document.getElementById('titleInput');
+const articleTitle = document.getElementById('articleTitle');
+const _od = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+Object.defineProperty(titleInput, 'value', {
+  get() { return _od.get.call(this); },
+  set(v) { _od.set.call(this, v); articleTitle.textContent = v; },
+});
+
+// ---- Set date ----
+{
+  const now = new Date();
+  const y = now.getFullYear(), m = now.getMonth() + 1, d = now.getDate();
+  const h = String(now.getHours()).padStart(2, '0'), mi = String(now.getMinutes()).padStart(2, '0');
+  document.getElementById('wxDate').textContent = y + '年' + m + '月' + d + '日 ' + h + ':' + mi;
+}
+
+// ---- Wrap engine functions for split layout ----
+function wrapEngineFunctions() {
+  wrapCopyFeedback({ windowRef: window, documentRef: document, pasteTargets: pasteTargetsForChannel('mp') });
+  wrapBackFeedback({ windowRef: window, documentRef: document });
+}
+
+// ---- URL repost ----
+const importClipboardText = (text, { links = [] } = {}) => {
+  window._currentArticleUrl = '';
+  const run = () => {
+    if (!window._handleText) return false;
+    window._handleText(text, { source: 'clipboard', links });
+    return true;
+  };
+  if (run()) return;
+  const started = Date.now();
+  const timer = setInterval(() => {
+    if (run() || Date.now() - started > 8000) clearInterval(timer);
+  }, 50);
+};
+const clearRenderedImport = () => {
+  if (window.fetchArticle && typeof window.fetchArticle.invalidate === 'function') window.fetchArticle.invalidate();
+  clearCurrentChannel();
+  if (window.goBack) window.goBack();
+};
+let feishuDocImport = null;
+window.fetchArticle = createUrlImportHandler({
+  documentRef: document,
+  fetchImpl: authSession.authFetch,
+  getAccountID: () => activeRulePack.id,
+  importText: importClipboardText,
+  onArticleIntent() {
+    if (feishuDocImport) feishuDocImport.invalidate();
+    if (window._engineApi && typeof window._engineApi.invalidatePendingWork === 'function') window._engineApi.invalidatePendingWork();
+  },
+  onArticleUrl(url) {
+    window._currentArticleUrl = url;
+  },
+});
+window.addEventListener('fbif:article-input-started', event => {
+  if (event && event.detail && event.detail.origin === 'url-import') return;
+  if (window.fetchArticle && typeof window.fetchArticle.invalidate === 'function') window.fetchArticle.invalidate();
+});
+
+// 粘贴监听必须在飞书模块加载前就挂上，否则框里已经有字、右侧还是空的。
+const urlImport = bindUrlImportShortcuts({
+  documentRef: document,
+  fetchArticle: () => window.fetchArticle(),
+  importText: importClipboardText,
+  onInputCleared: clearRenderedImport,
+  shouldSubmitValue: value => !value.trimStart().startsWith('@'),
+  tryImportValue: value => feishuDocImport?.importValue?.(value) === true,
+  ignoreClassNames: ['ma-url'], focusTargetSelector: '[data-url-focus-target]',
+});
+// 框里粘进来的链接画成蓝色下划线；只在公众号编辑器挂，FoodTalks 编辑器排版时不带粘贴的链接。
+// 只画当前模板会留下的链接（贴图只留公众号文章链接）。
+const { mountImportLinks } = await import('./js/import-links.js?v=' + assetVersion);
+const importLinks = mountImportLinks(document.getElementById('urlInput'), {
+  keepsLink: href => !activeTemplate.keepsLink || activeTemplate.keepsLink(href),
+});
+
+const {
+  mountFeishuDocumentImport,
+  createFeishuImportProgressTracker,
+} = await import('./js/feishu-doc-import.js?v=' + assetVersion);
+feishuDocImport = mountFeishuDocumentImport({
+  user: authUser,
+  getAccountID: () => activeRulePack.id,
+  createProgressTracker: () => createFeishuImportProgressTracker({ documentRef: document }),
+});
+window._feishuDocImport = feishuDocImport;
+
+// 左栏「AI 校对」卡：文章排好自动查错别字和风险，点改正走引擎重排。
+const { mountArticleCheck } = await import('./js/article-check.js?v=' + assetVersion);
+mountArticleCheck({
+  mount: document.getElementById('articleCheck'),
+  titleEl: document.getElementById('articleTitle'),
+  contentEl: document.getElementById('contentArea'),
+  getSession: () => window._engineApi.getArticleSession(),
+  setTextFixes: fixes => window._engineApi.setTextFixes(fixes),
+});
+
+// 智能体排的那一篇（?agent=<编号>）：按智能体交来的同一份输入导入，和人自己粘贴、上传一样（红线 51）。
+const { runAgentHandoff } = await import('./js/agent-handoff.js?v=' + assetVersion);
+void runAgentHandoff({
+  submit: value => urlImport.submit(value),
+  importText: importClipboardText,
+  uploadFile: file => window._uploadFiles([file]),
+  ensureArticle: () => carrier.select('article'),
+});
+
+// 启动到这里，账号、载体、规则、上次的稿子、左栏都就位了才露出页面，不让人看到半成品再变样（卡住时 auth-editor.css 兜底）。
+document.body.classList.remove('boot-pending');
+</script>
+<script type="module" src="js/app-shell-ui.js"></script>
+</body>
+</html>

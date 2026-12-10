@@ -3,8 +3,10 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { parseHTML } from 'linkedom';
 import { runAgentHandoff, takeAgentHandoffID } from '../public/js/agent-handoff.js';
-import { submitImportValue } from '../public/js/editor-shell.js';
+import { bindUrlImportShortcuts } from '../public/js/editor-shell.js';
 
 const ID = 'ag_AbCdEfGhIjKlMnOpQrStUv';
 
@@ -27,11 +29,12 @@ function json(status, body) {
 }
 
 function page(href, replies) {
-  const calls = { fetched: [], submitted: [], texts: [], files: [], article: 0, errors: [] };
+  const { document } = parseHTML('<!doctype html><html><body><div id="error" style="display:none"></div></body></html>');
+  const calls = { fetched: [], submitted: [], texts: [], files: [], article: 0 };
   const windowRef = fakeWindow(href);
   const run = (extra = {}) => runAgentHandoff({
     windowRef,
-    showError: text => calls.errors.push(text),
+    documentRef: document,
     fetchImpl: async (url, opts) => {
       calls.fetched.push({ url, opts });
       const reply = replies[url];
@@ -44,7 +47,7 @@ function page(href, replies) {
     ensureArticle: async () => { calls.article++; },
     ...extra,
   });
-  return { windowRef, calls, run, error: () => calls.errors.at(-1) || '' };
+  return { document, windowRef, calls, run, error: () => document.getElementById('error').textContent };
 }
 
 test('地址里的编号取出来就从地址栏去掉，别的参数和锚点照留', () => {
@@ -116,35 +119,30 @@ test('取不到写在导入卡的错误条，不导入', async () => {
   assert.equal(none.calls.fetched.length, 0);
 });
 
-test('粘贴那条路的 submit：文字当正文排、不带上次粘贴记下的链接，网址去抓，@ 开头不收', () => {
-  // 编辑器的 submit 走 submitImportValue；它对 @ 开头回 false，交接才改走 importText（见上一条）。
+test('粘贴那条路的 submit：框里换成这段字、清掉上次粘贴记下的链接', () => {
+  const { document } = parseHTML('<!doctype html><html><body><textarea id="urlInput"></textarea></body></html>');
+  const input = document.getElementById('urlInput');
+  input.dataset.links = JSON.stringify([{ text: '旧', href: 'https://a.test' }]);
   const seen = [];
-  const deps = {
-    fetchArticle: url => seen.push(['fetch', url]),
+  const { submit } = bindUrlImportShortcuts({
+    documentRef: document,
+    fetchArticle: () => seen.push(['fetch', input.value]),
     importText: (text, { links }) => seen.push(['text', text, links]),
-  };
-  assert.equal(submitImportValue('第一段\n第二段', deps), true);
+  });
+  assert.equal(submit('第一段\n第二段'), true);
   assert.deepEqual(seen, [['text', '第一段\n第二段', []]]);
-  assert.equal(submitImportValue('https://mp.weixin.qq.com/s/abc', deps), true);
+  assert.equal(submit('https://mp.weixin.qq.com/s/abc'), true);
   assert.deepEqual(seen[1], ['fetch', 'https://mp.weixin.qq.com/s/abc']);
-  assert.equal(submitImportValue('@品牌 新品上市', deps), false);
-  assert.equal(seen.length, 2);
 });
 
-test('上传走引擎同一个入口：交来的 Markdown 经 uploadFiles 排进编辑器，和人自己上传一样', async () => {
-  const host = await import('./helpers/editor-host.mjs');
-  host.muteConsole();
-  host.resetWorld();
-  try {
-    const editor = host.openEditor(host.fakeTemplate());
-    const md = page(`https://x.test/mp/fbif?agent=${ID}`, {
-      [`/api/agent/results/${ID}`]: json(200, { kind: 'markdown', text: '茶的故事正文', file_name: '茶的故事.md' }),
-    });
-    assert.equal(await md.run({ uploadFile: file => editor.api.uploadFiles([file]) }), 'imported');
-    await host.waitFor(() => editor.events.some(event => event.name === 'fbif:article-session-activated'), { message: '交来的稿没上屏' });
-    assert.match(editor.previewText(), /茶的故事正文/);
-    assert.equal(editor.state().error, '');
-  } finally {
-    host.restoreConsole();
+test('两个编辑器都挂上交接，公众号编辑器先切回文章；上传走引擎同一个入口', () => {
+  const app = readFileSync(new URL('../public/app.html', import.meta.url), 'utf8');
+  const site = readFileSync(new URL('../public/site.html', import.meta.url), 'utf8');
+  const engine = readFileSync(new URL('../public/js/engine.js', import.meta.url), 'utf8');
+  for (const html of [app, site]) {
+    assert.match(html, /const urlImport = bindUrlImportShortcuts\(/);
+    assert.match(html, /runAgentHandoff\(\{[\s\S]*?submit: value => urlImport\.submit\(value\)[\s\S]*?uploadFile: file => window\._uploadFiles\(\[file\]\)/);
   }
+  assert.match(app, /ensureArticle: \(\) => carrier\.select\('article'\)/);
+  assert.match(engine, /window\._uploadFiles = files => handleUploadFiles\(files, \{ isRepost: false \}\)/);
 });

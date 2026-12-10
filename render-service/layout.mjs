@@ -129,7 +129,7 @@ export async function loadLayoutEngine({ publicDir, fetchRules, origin, build = 
 
   const mod = p => import(pathToFileURL(path.join(publicDir, 'js', p)).href);
   const engine = await mod('engine.js');
-  const { applyActiveRuleConfig, engineFlatConfig, loadActiveRulePreset } = await mod('rule-presets.js');
+  const { applyActiveRuleConfig, loadActiveRulePreset, normalizeRuleConfig } = await mod('rule-presets.js');
   const { getRulePack, RULE_PACKS } = await mod('rule-packs/registry.js');
   const { mpEngineConfig, siteEngineConfig, ruleModulesOf } = await mod('engine-config.js');
   const { readFooterPanelState } = await mod('site-footer-state.js');
@@ -151,7 +151,7 @@ export async function loadLayoutEngine({ publicDir, fetchRules, origin, build = 
       throw new LayoutError('rules_unavailable', '读不到这个账号的排版规则：' + (loaded.error || '规则服务没回'), 503);
     }
     applyActiveRuleConfig(loaded.preset.config, loaded.preset);
-    const flat = engineFlatConfig(pack.channel, window._activeConfig.config, window._activeConfig.preset || {});
+    const flat = normalizeRuleConfig(window._activeConfig.config);
     const behavior = window._activeConfig.behavior || {};
     if (pack.channel === 'ft') {
       const modules = ruleModulesOf(window._activeConfig);

@@ -55,6 +55,17 @@ func TestChannelRoute_MPWithHyphenatedPackID(t *testing.T) {
 	}
 }
 
+func TestChannelRoute_FT_ServesSiteHTML(t *testing.T) {
+	publicDir := mustWriteBothHTML(t)
+	mux := newRoutingMux(t, publicDir)
+	req := httptest.NewRequest(http.MethodGet, "/ft/default", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+}
+
 func TestChannelRoute_MPWithoutPackID_ServesAppHTML(t *testing.T) {
 	publicDir := mustWriteAppHTML(t)
 	mux := newRoutingMux(t, publicDir)
@@ -153,38 +164,60 @@ func mustWriteStaticAsset(t *testing.T, name string, content []byte) string {
 	return dir
 }
 
-// 编辑器（公众号、FoodTalks）和规则后台是同一个单页应用：这些地址都发 app.html；
-// 旧的 site.html 就算还在盘上也不再发，外发改稿页单独一页。
-func TestChannelRoutes_ServeSinglePageApp(t *testing.T) {
-	dir := mustWriteAppHTML(t)
-	for name, marker := range map[string]string{"site.html": "SITE", "distribute.html": "DISTRIBUTE"} {
-		page := "<!doctype html><html><head></head><body><!--" + marker + "-HTML-MARKER--></body></html>"
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(page), 0644); err != nil {
-			t.Fatal(err)
-		}
+// mustWriteBothHTML 写一份 app.html（带 APP marker）和 site.html（带 SITE marker），
+// 用于验证 /mp 系列 serve app.html、/ft 系列 serve site.html。
+func mustWriteBothHTML(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	appContent := []byte("<!doctype html><html><head></head><body><!--APP-HTML-MARKER--></body></html>")
+	siteContent := []byte("<!doctype html><html><head></head><body><!--SITE-HTML-MARKER--></body></html>")
+	if err := os.WriteFile(filepath.Join(dir, "app.html"), appContent, 0644); err != nil {
+		t.Fatalf("write app.html: %v", err)
 	}
-	mux := newRoutingMux(t, dir)
-	for _, path := range []string{"/mp", "/mp/fbif", "/ft", "/ft/ft-default", "/admin", "/admin/rules", "/app", "/app.html", "/site.html"} {
-		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "<!--APP-HTML-MARKER-->") {
-			t.Fatalf("%s 应发 app.html：%d %q", path, rec.Code, rec.Body.String())
-		}
+	if err := os.WriteFile(filepath.Join(dir, "site.html"), siteContent, 0644); err != nil {
+		t.Fatalf("write site.html: %v", err)
 	}
+	return dir
+}
+
+func TestChannelRoute_MP_StillServesAppHTML(t *testing.T) {
+	publicDir := mustWriteBothHTML(t)
+	mux := newRoutingMux(t, publicDir)
+
+	req := httptest.NewRequest(http.MethodGet, "/mp/fbif", nil)
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/distribute.html", nil))
-	if !strings.Contains(rec.Body.String(), "<!--DISTRIBUTE-HTML-MARKER-->") {
-		t.Fatalf("/distribute.html 应发外发改稿页：%q", rec.Body.String())
+	mux.ServeHTTP(rec, req)
+
+	if !strings.Contains(rec.Body.String(), "<!--APP-HTML-MARKER-->") {
+		t.Fatalf("/mp/fbif should serve app.html; got=%q", rec.Body.String())
 	}
 }
 
-// 界面打包文件名带内容指纹，可以一年不问。
-func TestStaticCache_UIAssetsAreImmutable(t *testing.T) {
-	publicDir := mustWriteStaticAsset(t, "ui-assets/app-1a2b3c.js", []byte("export {};"))
-	handler := cacheStatic(http.FileServer(http.Dir(publicDir)))
+func TestChannelRoute_FTWithPackID_ServesSiteHTML(t *testing.T) {
+	publicDir := mustWriteBothHTML(t)
+	mux := newRoutingMux(t, publicDir)
+
+	req := httptest.NewRequest(http.MethodGet, "/ft/default", nil)
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ui-assets/app-1a2b3c.js", nil))
-	if got := rec.Header().Get("Cache-Control"); got != versionedAssetCacheControl {
-		t.Fatalf("Cache-Control = %q, want %q", got, versionedAssetCacheControl)
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "<!--SITE-HTML-MARKER-->") {
+		t.Fatalf("/ft/default should serve site.html; got=%q", rec.Body.String())
+	}
+}
+
+func TestChannelRoute_FTWithoutPackID_ServesSiteHTML(t *testing.T) {
+	publicDir := mustWriteBothHTML(t)
+	mux := newRoutingMux(t, publicDir)
+
+	req := httptest.NewRequest(http.MethodGet, "/ft", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if !strings.Contains(rec.Body.String(), "<!--SITE-HTML-MARKER-->") {
+		t.Fatalf("/ft should serve site.html; got=%q", rec.Body.String())
 	}
 }

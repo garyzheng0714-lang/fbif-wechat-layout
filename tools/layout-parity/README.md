@@ -24,26 +24,22 @@
    python3 ~/.claude/skills/feishu-login-guide/templates/gateway/dev-gateway.py --app 19193 --port 19191 --name e2e --account
    ```
    空库启动会写入内置规则，样稿就是按内置规则排的；规则库里有手改过的规则就不是同一份答案。
-3. 用 Claude 内置浏览器（或 T3 Code 侧边栏浏览器）打开 `http://127.0.0.1:19191`，假入口已经当你登录了。**不要用 Playwright**。
-4. 一次抓全部 30 篇：harness 每篇在页面里嵌一个新的编辑器页（开之前清本地存储，上一篇的本篇状态不带过来），照人的操作导入、点复制，抓完拆掉：
+3. 用 Claude 内置浏览器打开 `http://127.0.0.1:19191`，假入口已经当你登录了。**不要用 Playwright**。
+4. 每一篇单独开一次页面（上一篇的本篇状态会留在本地存储里，必须清掉）。一篇三步：
    ```js
+   // ① 清本地存储（并让这一页别再写回去）
+   Storage.prototype.setItem = function () {}; sessionStorage.clear(); localStorage.clear();
+   // ② 打开账号页：公众号 /mp/<账号>，FoodTalks /ft/<账号>
+   // ③ 抓
    await import('http://127.0.0.1:19192/harness.js?v=1');
-   const inputs = [
-     { id: 'docx', kind: 'docx', file: 'tea-pyramid.docx' },
-     { id: 'docx-list', kind: 'docx', file: 'feishu-ordered-list.docx' },
-     { id: 'markdown', kind: 'markdown', file: 'layout-sample.md' },
-     { id: 'text', kind: 'text', value: '雀巢宣布收购某植物基品牌\n交易金额未披露，预计明年完成交割。\n双方表示将继续保留原品牌团队。' },
-     { id: 'url', kind: 'url', value: 'https://mp.weixin.qq.com/s/US1JYCoxRt-3WRgchINBDQ' },
-   ];
-   const accounts = [['fbif', 'mp'], ['foodtalks-series', 'mp'], ['wowfood', 'mp'], ['ft-default', 'ft'], ['ft-series', 'ft'], ['foodtalks-mp', 'mp']];
-   window.__layoutCaptureAll(accounts.flatMap(([account, channel]) => inputs.map(input => ({
-     account, path: `/${channel}/${account}`, input,
-     noMoreArticles: channel === 'mp' && input.kind !== 'text',
-   }))));
+   window.__layoutCaptureStart({ account: 'fbif', input: { id: 'docx', kind: 'docx', file: 'tea-pyramid.docx' },
+     footerVisibilityOverride: { blocks: { more_articles: false } } });
+   for (let i = 0; i < 84 && !window.__layoutCaptureResult; i++) await new Promise(r => setTimeout(r, 500));
+   window.__layoutCaptureResult
    ```
-   - Word、Markdown 点「上传文件」；文字、链接填进导入框按 Cmd+Enter。
-   - **公众号账号要关「更多文章」**（`noMoreArticles`，点左栏底部区域里它那一行的开关；有的账号叫「推荐文章」，本来关着就不动）：接口不出这一块，关掉再复制才逐字可比。纯文字只排正文、没有底部区域，不用关；FoodTalks 不关。
-   - 做完结果单存成 `capture-results.json`（和样稿同目录，每篇成没成、多大、几张图），页面上也在 `window.__layoutCaptureResults`。
-   - 页面在后台也行，harness 会把 `requestAnimationFrame`、`image.decode` 换成定时器。
-5. 抓完：`<账号>--url.fetch.json` 6 份应该一样，留一份改名 `url.fetch.json`，其余删掉；把 `.html` 和 `rules--*.json` 拷进 `tests/fixtures/layout-parity/`（结果单不拷）。
-6. 跑 `node --test tests/layout-parity.test.mjs tests/layout-server.test.mjs`，全绿再提交；关掉起的三个本地服务。
+   - `input`：Word/Markdown 用 `{ id, kind: 'docx' | 'markdown', file }`；文字、链接用 `{ id, kind: 'text' | 'url', value }`。
+   - **公众号三个账号必须带 `footerVisibilityOverride: { blocks: { more_articles: false } }`**：接口不出「更多文章」，网页上用本篇显隐开关关掉再复制才可比。FoodTalks 两个账号不带。
+   - `browser_batch` 一次最多 25 步，按账号分批（一个账号 5 篇 × 3 步 = 15 步）。
+   - 抓的时候浏览器在后台也行，harness 会把 `requestAnimationFrame`、`image.decode` 换成定时器。
+5. 抓完：`<账号>--url.fetch.json` 5 份应该一样，留一份改名 `url.fetch.json`，其余删掉；把 `.html` 和 `rules--*.json` 拷进 `tests/fixtures/layout-parity/`。
+6. 跑 `node --test tests/layout-parity.test.mjs tests/layout-server.test.mjs`，全绿再提交；关掉两个本地服务。

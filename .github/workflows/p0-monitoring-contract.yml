@@ -91,23 +91,6 @@ jobs:
           FBIF_REQUIRE_NGINX: '1'
       - run: npm run audit:deps
 
-  # 新界面（frontend/，React + 飞书组件库）：类型、单测、组件库规范检查、打包，任何一项失败都不上线。
-  ui:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: frontend
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - run: npm ci
-      - run: npm run check
-
   browser-contracts:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -117,13 +100,7 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            frontend/package-lock.json
       - run: npm ci
-      # 页面是 frontend/ 打包进 public/ 的，打包产物不入库，先打包再起服务。
-      - run: npm ci && npm run build
-        working-directory: frontend
       # 门禁里的 webServer 用 go run 起 API：先装好带缓存的 Go，免得每次现场下载工具链、从零编译。
       - uses: actions/setup-go@v6
         with:

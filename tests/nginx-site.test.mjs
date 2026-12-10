@@ -89,7 +89,7 @@ const goSource = await readFile(join(repo, 'api', 'auth_login.go'), 'utf8');
 const goProgram = [...goSource.match(/var programPathPrefixes = \[\]string\{([\s\S]*?)\n\}/)[1].matchAll(/"([^"]+)"/g)].map(m => m[1]);
 
 // 人用的路径：老域名上一律 308 到新地址，不能落进程序路径
-const HUMAN_PATHS = ['/', '/app.html', '/index.html', '/admin/rules', '/distribute.html', '/mp/fbif', '/ft/ft-default',
+const HUMAN_PATHS = ['/', '/app.html', '/index.html', '/site.html', '/distribute.html', '/mp/fbif', '/ft/ft-default',
   '/oauth/authorize', '/api/me', '/api/auth/me', '/api/rules/active', '/api/publish/jobs', '/api/oss-upload',
   '/auth/feishu-grant', '/auth/feishu/fbif/qr-callback', '/internal/auth/accounts-changed'];
 
@@ -140,7 +140,7 @@ test('老域名只转给 Go 9001，冒充的 X-FBIF-User、X-Forwarded-Prefix �
   assert.match(fallback, /try_files \$uri @layout_moved;/, '没有这个文件的都是人用的路径');
 });
 
-test('老域名的静态文件：带 ?v= 的 js/css 和界面打包文件一年不变，图片一天，其余 js/css/json/html 每次问一下', () => {
+test('老域名的静态文件：带 ?v= 的 js/css 和 vendor 一年不变，图片一天，其余 js/css/json/html 每次问一下', () => {
   const mapBody = blockBody(directives, directives.indexOf('{', directives.indexOf('map $request_uri $layout_static_cache')));
   const entries = [...mapBody.matchAll(/^\s*(\S+)\s+(?:"([^"]*)"|(\S+));$/gm)].map(m => ({ key: m[1], value: m[2] ?? m[3] }));
   const fallback = entries.find(e => e.key === 'default')?.value;
@@ -150,9 +150,9 @@ test('老域名的静态文件：带 ?v= 的 js/css 和界面打包文件一年�
   };
   const immutable = 'public, max-age=31536000, immutable';
   for (const [uri, expected] of [
-    ['/js/engine.js?v=abc', immutable], ['/css/wx-theme.css?x=1&v=abc', immutable], ['/ui-assets/app-1a2b3c.js', immutable],
+    ['/js/app.js?v=abc', immutable], ['/css/app.css?x=1&v=abc', immutable], ['/vendor/lib.js', immutable],
     ['/img/a.png', 'public, max-age=86400'], ['/assets/fbif/bobo-card.webp', 'public, max-age=86400'],
-    ['/js/engine.js', 'no-cache'], ['/css/wx-theme.css', 'no-cache'], ['/version.json?deploy=x', 'no-cache'],
+    ['/js/app.js', 'no-cache'], ['/css/app.css', 'no-cache'], ['/version.json?deploy=x', 'no-cache'],
     ['/fonts/a.woff2', ''],
   ]) {
     assert.equal(cacheOf(uri), expected, uri);
@@ -209,11 +209,11 @@ test('真跑 nginx：程序路径到 Go 且收不到冒充的头，人用的路�
   const dir = await mkdtemp(join(tmpdir(), 'fbif-layout-nginx-'));
   const www = join(dir, 'www');
   await mkdir(join(www, 'js'), { recursive: true });
-  await mkdir(join(www, 'ui-assets'), { recursive: true });
+  await mkdir(join(www, 'vendor'), { recursive: true });
   await mkdir(join(www, 'img'), { recursive: true });
   await mkdir(join(dir, 'tmp'), { recursive: true });
   await writeFile(join(www, 'js', 'a.js'), 'js');
-  await writeFile(join(www, 'ui-assets', 'v.js'), 'ui');
+  await writeFile(join(www, 'vendor', 'v.js'), 'vendor');
   await writeFile(join(www, 'img', 'a.png'), 'png');
   await writeFile(join(www, 'version.json'), '{"commit":"x"}');
   const port = await freePort();
@@ -310,7 +310,7 @@ test('真跑 nginx：程序路径到 Go 且收不到冒充的头，人用的路�
   assert.equal((await send('/internal/auth/blocklist-changed')).status, 403, 'GET 要被拒');
 
   // 人用的路径、没带钥匙的接口：308 到新地址，路径和参数照带
-  for (const path of ['/', '/app.html', '/index.html', '/admin/rules', '/distribute.html', '/mp/x', '/ft/ft-default',
+  for (const path of ['/', '/app.html', '/index.html', '/site.html', '/distribute.html', '/mp/x', '/ft/ft-default',
     '/oauth/authorize?client_id=a', '/api/publish/jobs', '/api/rules/active', '/api/auth/me',
     '/auth/feishu/fbif/qr-callback?code=1&state=2']) {
     moved(await send(path), path);
@@ -327,7 +327,7 @@ test('真跑 nginx：程序路径到 Go 且收不到冒充的头，人用的路�
   assert.equal(script.headers.get('x-content-type-options'), 'nosniff');
   assert.match(script.headers.get('strict-transport-security') ?? '', /max-age=31536000/);
   assert.equal((await send('/js/a.js?v=abc', { forged: false })).headers.get('cache-control'), 'public, max-age=31536000, immutable');
-  assert.equal((await send('/ui-assets/v.js', { forged: false })).headers.get('cache-control'), 'public, max-age=31536000, immutable');
+  assert.equal((await send('/vendor/v.js', { forged: false })).headers.get('cache-control'), 'public, max-age=31536000, immutable');
   assert.equal((await send('/img/a.png', { forged: false })).headers.get('cache-control'), 'public, max-age=86400');
   const version = await send('/version.json?deploy=x', { forged: false });
   assert.equal(version.status, 200, '部署验收从老域名取 version.json');

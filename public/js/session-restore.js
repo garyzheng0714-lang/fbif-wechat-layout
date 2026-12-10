@@ -18,18 +18,6 @@ const DEGRADED_COPY_MESSAGE = '文章内容过大，仅恢复了预览。请重�
 let activeDocumentID = '';
 let activeDocumentCreatedAt = '';
 let pendingRestore = null;
-// 编辑器接进来的引擎和提示：capture() 取快照、restore(snap) 放回、rerender() 按当前规则重排；
-// onNotice({ mismatches } | null) 旧草稿规则或版本对不上时让人选「恢复原稿」还是「按当前规则重排」。
-let editor = { capture: null, restore: null, rerender: null, onNotice: () => {} };
-
-export function connectSessionRestore({ capture, restore, rerender, onNotice } = {}) {
-  editor = {
-    capture: typeof capture === 'function' ? capture : null,
-    restore: typeof restore === 'function' ? restore : null,
-    rerender: typeof rerender === 'function' ? rerender : null,
-    onNotice: typeof onNotice === 'function' ? onNotice : () => {},
-  };
-}
 
 function storage() {
   return globalThis.sessionStorage;
@@ -111,9 +99,10 @@ function newDocumentID() {
 }
 
 function safeGetEditorSnapshot() {
-  if (!editor.capture) return null;
+  const capture = globalThis.window?._captureSessionSnapshot;
+  if (typeof capture !== 'function') return null;
   try {
-    return editor.capture();
+    return capture();
   } catch (error) {
     console.warn('[session-restore] capture failed:', error);
     return null;
@@ -145,7 +134,6 @@ function downgradeEditorSnapshot(snap) {
       upload_done: false,
     },
     dom: snap.dom,
-    host_state: snap.host_state,
     degraded: true,
     degraded_reason: DEGRADED_COPY_MESSAGE,
   };
@@ -273,9 +261,10 @@ function compatibilityMismatches(envelope, context) {
 }
 
 function restoreEnvelope(envelope) {
-  if (!editor.restore) return false;
+  const restore = globalThis.window?._restoreSessionSnapshot;
+  if (typeof restore !== 'function') return false;
   try {
-    const restored = editor.restore(envelope.editor_snapshot) === true;
+    const restored = restore(envelope.editor_snapshot) === true;
     if (restored) {
       activeDocumentID = envelope.document_id;
       activeDocumentCreatedAt = envelope.created_at;
@@ -288,7 +277,7 @@ function restoreEnvelope(envelope) {
 }
 
 function removeRestoreNotice() {
-  editor.onNotice(null);
+  globalThis.document?.getElementById('draftRestoreNotice')?.remove();
 }
 
 export async function restorePending(useCurrentRules = false) {
@@ -298,10 +287,41 @@ export async function restorePending(useCurrentRules = false) {
   if (!restored) return false;
   pendingRestore = null;
   removeRestoreNotice();
-  if (useCurrentRules && editor.rerender) {
-    await editor.rerender({ __detailedOutcome: true });
+  if (useCurrentRules && typeof globalThis.window?._engineApi?.rerender === 'function') {
+    await globalThis.window._engineApi.rerender({ __detailedOutcome: true });
   }
   return true;
+}
+
+function showRestoreNotice(mismatches) {
+  const doc = globalThis.document;
+  if (!doc || doc.getElementById('draftRestoreNotice')) return;
+  const banner = doc.createElement('div');
+  banner.id = 'draftRestoreNotice';
+  banner.className = 'version-update-banner';
+  banner.setAttribute('role', 'status');
+  banner.setAttribute('aria-live', 'polite');
+
+  const message = doc.createElement('span');
+  message.className = 'version-update-message';
+  message.textContent = '检测到旧草稿，但它使用了不同的' + mismatches.join('、') + '，未自动恢复。';
+
+  const restoreOriginal = doc.createElement('button');
+  restoreOriginal.type = 'button';
+  restoreOriginal.className = 'version-update-action secondary';
+  restoreOriginal.textContent = '恢复原稿';
+  restoreOriginal.addEventListener('click', () => { restorePending(false); }, { once: true });
+
+  const rerender = doc.createElement('button');
+  rerender.type = 'button';
+  rerender.className = 'version-update-action';
+  rerender.textContent = '按当前规则重排';
+  rerender.addEventListener('click', () => { restorePending(true); }, { once: true });
+
+  banner.append(message, restoreOriginal, rerender);
+  const spacer = doc.querySelector('.global-channel-bar .topbar-spacer');
+  if (spacer) spacer.before(banner);
+  else doc.body?.prepend(banner);
 }
 
 async function waitForActiveRules() {
@@ -313,7 +333,8 @@ async function waitForActiveRules() {
 export async function restoreChannel(channel) {
   await waitForActiveRules();
   const context = currentDraftContext(channel);
-  if (!context || !editor.restore) return false;
+  const restore = globalThis.window?._restoreSessionSnapshot;
+  if (!context || typeof restore !== 'function') return false;
   const store = storage();
   if (!store) return false;
   try { store.removeItem(LEGACY_KEY_PREFIX + channel); } catch {}
@@ -343,7 +364,7 @@ export async function restoreChannel(channel) {
       document_id: envelope.document_id,
       reasons: mismatches.slice(),
     };
-    editor.onNotice({ mismatches: mismatches.slice() });
+    showRestoreNotice(mismatches);
     return false;
   }
   return restoreEnvelope(envelope);
@@ -399,4 +420,17 @@ export async function restoreCurrentChannel() {
   const channel = currentChannel();
   if (!channel) return false;
   return restoreChannel(channel);
+}
+
+if (typeof globalThis.window !== 'undefined') {
+  globalThis.window._sessionRestore = {
+    capture: captureChannel,
+    restore: restoreChannel,
+    restorePending,
+    clear: clearChannel,
+    clearCurrent: clearCurrentChannel,
+    bindSwitcher: bindChannelSwitcher,
+    restoreCurrent: restoreCurrentChannel,
+    currentChannel,
+  };
 }

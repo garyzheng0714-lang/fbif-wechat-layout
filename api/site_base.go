@@ -42,9 +42,9 @@ func requestSitePath(r *http.Request, p string) string {
 	return requestSiteBase(r) + strings.TrimPrefix(p, "/")
 }
 
-// htmlPages 是 Go 发的整页（编辑器和规则后台的单页应用、外发改稿页，都由 frontend/ 构建进 public）；
-// public 下别的 .html 是片段（footer.html）或不会被打开的（index.html：/index.html 由静态文件服务跳回 ./，/ 由 Go 跳去编辑器）。
-var htmlPages = []string{"app.html", "distribute.html"}
+// htmlPages 是 Go 发的整页（编辑器两页、外发改稿页）；public 下别的 .html 是片段（footer.html）
+// 或不会被打开的（index.html：/index.html 由静态文件服务跳回 ./，/ 由 Go 跳去编辑器）。
+var htmlPages = []string{"app.html", "site.html", "distribute.html"}
 
 var headOpenTag = regexp.MustCompile(`(?i)<head(?:\s[^>]*)?>`)
 

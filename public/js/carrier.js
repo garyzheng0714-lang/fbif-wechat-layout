@@ -1,5 +1,5 @@
 // 载体（2026-10-27 用户裁定：「在旁边做一个胶囊，例如 文章 贴图，只有选择公众号的时候才可以切换」
-// 「文章是自己的排版规则，贴图是贴图的规则」）。只在公众号编辑器出现，排在账号旁边。
+// 「文章是自己的排版规则，贴图是贴图的规则」）。只在公众号编辑器（app.html）出现，排在账号旁边。
 //
 // 载体决定用哪个模板排：文章 = 当前账号自己的模板与规则；贴图 = 独立的 templates/sticker.js，与账号无关。
 // 它是界面偏好，不是排版规则（不走 /api/rules/*），存在 localStorage，切账号、刷新都保留。
@@ -26,16 +26,25 @@ function writeStoredCarrier(storage, carrier) {
 }
 
 // onChange({ stale }) → Promise<boolean>：换好模板并重排；stale() 为 true 时不得再提交。
-// onValue(carrier)：当前载体变了（先乐观切过去，失败再回原载体），界面照它画单选组。
-export function createCarrier({ storage, onChange, onValue } = {}) {
+export function createCarrier({ storage, onChange } = {}) {
   let current = readStoredCarrier(storage);
   let committed = current;
   let generation = 0;
+  let group = null;
+
+  function render() {
+    if (!group) return;
+    for (const button of group.querySelectorAll('[data-carrier]')) {
+      const checked = button.dataset.carrier === current;
+      button.setAttribute('aria-checked', checked ? 'true' : 'false');
+      button.tabIndex = checked ? 0 : -1;
+    }
+  }
 
   function setCurrent(carrier) {
     current = carrier;
     writeStoredCarrier(storage, carrier);
-    if (onValue) onValue(carrier);
+    render();
   }
 
   async function select(next) {
@@ -57,11 +66,44 @@ export function createCarrier({ storage, onChange, onValue } = {}) {
     }
   }
 
+  function onKeydown(event) {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+    let index = ORDER.indexOf(current);
+    if (step) index = (index + step + ORDER.length) % ORDER.length;
+    else if (event.key === 'Home') index = 0;
+    else if (event.key === 'End') index = ORDER.length - 1;
+    else return;
+    event.preventDefault();
+    const target = ORDER[index];
+    select(target);
+    const button = group.querySelector('[data-carrier="' + target + '"]');
+    if (button) button.focus();
+  }
+
+  function mount(container) {
+    if (!container) return;
+    const doc = container.ownerDocument;
+    group = container;
+    group.setAttribute('role', 'radiogroup');
+    group.setAttribute('aria-label', '排版载体');
+    group.replaceChildren(...ORDER.map(id => {
+      const button = doc.createElement('button');
+      button.type = 'button';
+      button.className = 'carrier-option';
+      button.setAttribute('role', 'radio');
+      button.dataset.carrier = id;
+      button.textContent = CARRIERS[id].label;
+      button.addEventListener('click', () => { select(id); });
+      return button;
+    }));
+    group.addEventListener('keydown', onKeydown);
+    render();
+  }
+
   return {
     get value() { return current; },
     templateFor(accountTemplateId) { return CARRIERS[current].templateId || accountTemplateId; },
     select,
+    mount,
   };
 }
-
-export const CARRIER_OPTIONS = ORDER.map(id => ({ value: id, label: CARRIERS[id].label }));

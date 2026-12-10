@@ -109,3 +109,16 @@ export function withListMarkers(text, items) {
   }
   return lines.join('\n');
 }
+
+export function readImportLinks(input) {
+  try {
+    const links = JSON.parse((input && input.dataset && input.dataset.links) || '[]');
+    return Array.isArray(links) ? links : [];
+  } catch {
+    return [];
+  }
+}
+
+export function writeImportLinks(input, links) {
+  if (input && input.dataset) input.dataset.links = JSON.stringify(links || []);
+}

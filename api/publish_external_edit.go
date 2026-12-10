@@ -3,7 +3,7 @@ package main
 // publish_external_edit.go — 外发平台改稿的侧边栏页面接口。
 //
 // 2026-10-12 用户裁定：卡片里改不了的（主要是上传封面），做一个页面，从卡片链接在飞书
-// 侧边栏打开（AppLink mode=sidebar-semi），改完状态同步回卡片。页面 frontend/src/distribute/；
+// 侧边栏打开（AppLink mode=sidebar-semi），改完状态同步回卡片。页面 public/distribute.html；
 // 写入与卡片表单共用 submitExternalDraftEdit，规则只有一份。
 //
 // 鉴权：必须飞书登录（记下是谁改的），且持有这篇文章的签名链接（从审核卡/提醒点进来）或是
@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"image"
 	"io"
-	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -146,12 +145,10 @@ type externalEditPlatform struct {
 	// Account 多维表格「平台账号」的 record_id：页面提交改稿、上传封面时带回来。
 	Account string `json:"account"`
 	Name    string `json:"name"`
-	// Icon 平台图标（与审核卡同一张），站内相对地址；没有这个平台的图标就空着，页面用名字首字。
-	Icon   string `json:"icon,omitempty"`
-	Status string `json:"status"`
-	Tone   string `json:"tone"`
-	Reason string `json:"reason,omitempty"`
-	URL    string `json:"url,omitempty"`
+	Status  string `json:"status"`
+	Tone    string `json:"tone"`
+	Reason  string `json:"reason,omitempty"`
+	URL     string `json:"url,omitempty"`
 	// ManageURL 已发布但还没有文章链接：去平台后台看发布情况。
 	ManageURL string `json:"manage_url,omitempty"`
 	// DraftURL 停在草稿的：平台上这篇草稿的编辑页。
@@ -202,7 +199,7 @@ func externalEditView(job publishJob, cfg externalTargets) map[string]any {
 		state := externalPlatformStatus(job, target)
 		min, max := profile.titleLimits()
 		view := externalEditPlatform{
-			Account: target.ID, Name: target.label(), Icon: externalPlatformIconPath(profile), Status: state.Status, Tone: state.Tone, Reason: firstNonEmpty(state.Reason, state.Fidelity),
+			Account: target.ID, Name: target.label(), Status: state.Status, Tone: state.Tone, Reason: firstNonEmpty(state.Reason, state.Fidelity),
 			URL: state.URL, ManageURL: state.ManageURL, DraftURL: state.DraftURL, Action: profile.syncAction(target.label()),
 			Editable: state.Editable, NeedsFix: state.NeedsFix, Auto: target.Auto,
 			Title: externalEffectiveTitle(job, draft), TitleMin: min, TitleMax: max,
@@ -269,14 +266,6 @@ func externalEditView(job publishJob, cfg externalTargets) map[string]any {
 	}
 }
 
-// externalPlatformIconPath 改稿页里平台的头像：用审核卡分发区那张平台图标（cardicons/platform-<平台>.png）。
-func externalPlatformIconPath(profile distributionPlatform) string {
-	if _, err := fs.Stat(reviewCardIconFS, "cardicons/"+profile.Icon()+".png"); err != nil {
-		return ""
-	}
-	return "api/publish/platform-icons/" + profile.Key + ".png"
-}
-
 func externalEditSiteURL(job publishJob) string {
 	_, siteURL := reviewBatchSiteLink(job)
 	return siteURL
@@ -338,22 +327,6 @@ func externalEditJobID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 }
 
 func registerExternalDistributionEditRoutes(mux *http.ServeMux, p *publishPipeline, auth *authService) {
-	mux.HandleFunc("GET /api/publish/platform-icons/{file}", func(w http.ResponseWriter, r *http.Request) {
-		key, ok := strings.CutSuffix(r.PathValue("file"), ".png")
-		if !ok || key == "" || strings.ContainsAny(key, "/\\.") {
-			http.NotFound(w, r)
-			return
-		}
-		data, err := reviewCardIconFS.ReadFile("cardicons/" + distributionPlatform{Key: key}.Icon() + ".png")
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "image/png")
-		w.Header().Set("Cache-Control", "public, max-age=86400")
-		_, _ = w.Write(data)
-	})
-
 	mux.HandleFunc("GET /api/publish/jobs/{id}/external-distribution/draft", func(w http.ResponseWriter, r *http.Request) {
 		jobID, ok := externalEditJobID(w, r)
 		if !ok {

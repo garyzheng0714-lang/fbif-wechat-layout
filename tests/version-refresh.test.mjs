@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 
 import {
   createVersionRefreshController,
@@ -49,7 +48,7 @@ test('dirty editor gets a user-controlled update prompt and persists before refr
     isDevBuild: false,
     loadVersionInfo: async () => ({ build: 'new' }),
     hasUnsavedWork: () => true,
-    onUpdate(action) { events.push('prompt'); refreshAction = action; },
+    showUpdate(action) { events.push('prompt'); refreshAction = action; },
     persistDraft() { events.push('persist'); },
     reload() { events.push('reload'); },
     win: {},
@@ -69,7 +68,7 @@ test('clean editor reloads automatically without showing a prompt', async () => 
     isDevBuild: false,
     loadVersionInfo: async () => ({ build: 'new' }),
     hasUnsavedWork: () => false,
-    onUpdate() { events.push('prompt'); },
+    showUpdate() { events.push('prompt'); },
     persistDraft() { events.push('persist'); },
     reload() { events.push('reload'); },
     win: {},
@@ -88,7 +87,7 @@ test('older overlapping version check cannot override the latest intent', async 
     isDevBuild: false,
     loadVersionInfo: () => new Promise(resolve => resolvers.push(resolve)),
     hasUnsavedWork: () => false,
-    onUpdate() { events.push('prompt'); },
+    showUpdate() { events.push('prompt'); },
     persistDraft() { events.push('persist'); },
     reload() { events.push('reload'); },
     win: {},
@@ -102,26 +101,4 @@ test('older overlapping version check cannot override the latest intent', async 
   resolvers[0]({ build: 'new' });
   assert.equal(await first, 'stale');
   assert.deepEqual(events, []);
-});
-
-test('只在切回标签页、拿到焦点、从往返缓存回来时问版本号，不定时轮询', () => {
-  const listeners = [];
-  const target = { addEventListener(name) { listeners.push(name); }, removeEventListener() {}, setInterval() { listeners.push('interval'); } };
-  createVersionRefreshController({
-    currentBuildId: 'a',
-    isDevBuild: false,
-    loadVersionInfo: async () => ({ build: 'a' }),
-    hasUnsavedWork: () => false,
-    onUpdate() {},
-    win: target,
-    doc: target,
-  }).start();
-  assert.deepEqual(listeners.sort(), ['focus', 'pageshow', 'visibilitychange']);
-});
-
-test('本地开发模式给新加载的排版内核使用新的构建号', async () => {
-  const source = await readFile(new URL('../frontend/src/lib/kernel.ts', import.meta.url), 'utf8');
-  assert.match(source, /rawBuildId === 'dev'/);
-  assert.match(source, /buildId: isDev \? `dev-\$\{Date\.now\(\)\}` : rawBuildId/);
-  assert.match(source, /new URL\(`js\/\$\{path\}\?v=\$\{encodeURIComponent\(buildId\)\}`, document\.baseURI\)/);
 });

@@ -4,7 +4,6 @@ import assert from 'node:assert/strict';
 import {
   captureChannel,
   clearChannel,
-  connectSessionRestore,
   restoreChannel,
   restorePending,
 } from '../public/js/session-restore.js';
@@ -48,8 +47,6 @@ function installBrowserState({ snapshot = editorSnapshot(), accountID = 'fbif', 
   };
   const store = memoryStorage();
   const restored = [];
-  const notices = [];
-  const rerenders = [];
   globalThis.location = { pathname: '/mp/' + accountID };
   globalThis.sessionStorage = store;
   globalThis.document = undefined;
@@ -62,21 +59,13 @@ function installBrowserState({ snapshot = editorSnapshot(), accountID = 'fbif', 
       config: { font_size: 16, modules: { supporting: { enabled: true } } },
       behavior: { schema_version: 1, rules: [] },
     },
+    _captureSessionSnapshot: () => snapshot,
+    _restoreSessionSnapshot(value) { restored.push(value); return true; },
   };
-  // 编辑器把引擎的取快照、放回、重排和提示条接进来（不再读 window 上的全局函数）。
-  connectSessionRestore({
-    capture: () => snapshot,
-    restore(value) { restored.push(value); return true; },
-    rerender(options) { rerenders.push(options); return Promise.resolve({ status: 'committed' }); },
-    onNotice(notice) { notices.push(notice); },
-  });
   clearChannel('mp');
-  notices.length = 0;
   return {
     store,
     restored,
-    notices,
-    rerenders,
     restore() {
       globalThis.window = previous.window;
       globalThis.location = previous.location;
@@ -147,27 +136,8 @@ test('rule or build mismatch requires an explicit restore choice', async () => {
     assert.equal(await restoreChannel('mp'), false);
     assert.equal(browser.restored.length, 0);
     assert.deepEqual(globalThis.window._sessionRestoreLastRejection.reasons.sort(), ['版本', '规则']);
-    assert.equal(browser.notices.length, 1, '对不上时只提示一次，让人选恢复原稿还是按当前规则重排');
-    assert.deepEqual(browser.notices[0].mismatches.slice().sort(), ['版本', '规则']);
     assert.equal(await restorePending(false), true);
     assert.equal(browser.restored.length, 1);
-    assert.equal(browser.notices.at(-1), null, '选了以后提示收起');
-    assert.deepEqual(browser.rerenders, [], '选恢复原稿不重排');
-  } finally {
-    browser.restore();
-  }
-});
-
-test('rule mismatch with "use current rules" restores then rerenders with the current rule', async () => {
-  const browser = installBrowserState();
-  try {
-    assert.equal(captureChannel('mp'), true);
-    globalThis.window._activeConfig.preset.version = 8;
-    assert.equal(await restoreChannel('mp'), false);
-    assert.equal(await restorePending(true), true);
-    assert.equal(browser.restored.length, 1);
-    assert.deepEqual(browser.rerenders, [{ __detailedOutcome: true }]);
-    assert.equal(await restorePending(true), false, '同一份草稿只恢复一次');
   } finally {
     browser.restore();
   }
@@ -188,18 +158,6 @@ test('expired or tampered drafts are discarded instead of restored', async () =>
     } finally {
       browser.restore();
     }
-  }
-});
-
-test('no editor connected: capture and restore report nothing instead of throwing', async () => {
-  const browser = installBrowserState();
-  try {
-    connectSessionRestore({});
-    assert.equal(captureChannel('mp'), false);
-    assert.equal(await restoreChannel('mp'), false);
-    assert.equal(browser.restored.length, 0);
-  } finally {
-    browser.restore();
   }
 });
 

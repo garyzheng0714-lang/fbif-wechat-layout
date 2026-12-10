@@ -7,7 +7,7 @@
 // 只换行；活动的时间、地点几行连着、不空行（EVENT_INFO_LINE）；开头结尾不出空行，也不连出两个空行。加粗、
 // 颜色只留字；链接只留链到公众号文章的（贴图编辑器只认这种，粘进去变成文章链接；别的网址它只留字），其余只留字；
 // 图片、视频丢掉。没有标题、署名、目录、页脚、更多文章、底部区块。标点照公众号口径转换。
-// 预览与复制是同一个 <p>…</p>；预览外观在 public/css/wx-preview.css 的 #contentArea[data-template="sticker"]，不进剪贴板。
+// 预览与复制是同一个 <p>…</p>；预览外观在 app.css 的 #contentArea[data-template="sticker"]，不进剪贴板。
 // 与其他渲染器物理隔离（红线 #19）：只 import engine 导出与中性的 docx-article-model。
 
 const assetQuery = new URL(import.meta.url).search;

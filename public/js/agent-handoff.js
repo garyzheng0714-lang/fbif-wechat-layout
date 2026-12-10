@@ -33,20 +33,26 @@ async function readError(res) {
 }
 
 // runAgentHandoff 导入智能体排的那一篇。返回 'none' | 'imported' | 'failed'。
-//   submit(value)    粘贴链接、文字的那条路（编辑器导入框的提交）
+//   submit(value)    粘贴链接、文字的那条路（editor-shell bindUrlImportShortcuts 的 submit）
 //   importText(text) 粘贴文字（submit 不收时用：框里 @ 开头会被当成飞书文档搜索）
-//   uploadFile(file) 上传文件的那条路（引擎的 handleFile）
+//   uploadFile(file) 上传文件的那条路（engine.js 的 _uploadFiles）
 //   ensureArticle()  公众号编辑器切回「文章」：智能体排的是文章，不是贴图
-//   showError(text)  没取到时写在导入卡的错误条（和链接抓不到同一处）
+// 没取到时写在导入卡下的错误条（#error，和链接抓不到同一处）。
 export async function runAgentHandoff({
   windowRef = globalThis.window,
+  documentRef = globalThis.document,
   fetchImpl = authFetch,
   submit,
   importText,
   uploadFile,
   ensureArticle = null,
-  showError = () => {},
 } = {}) {
+  const showError = message => {
+    const errorEl = documentRef && documentRef.getElementById('error');
+    if (!errorEl) return;
+    errorEl.textContent = message;
+    errorEl.style.display = 'block';
+  };
   const id = takeAgentHandoffID(windowRef);
   if (!id) return 'none';
   const base = BASE + 'api/agent/results/' + id;

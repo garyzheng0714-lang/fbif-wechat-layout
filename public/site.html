@@ -1,0 +1,1625 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>FoodTalks 网站排版工具</title>
+<link rel="icon" type="image/svg+xml" href="foodtalks-logo.svg">
+<script src="vendor/jszip.min.js"></script>
+<script src="vendor/gsap.min.js"></script>
+<script src="vendor/Flip.min.js"></script>
+<script src="vendor/wangeditor/index.js"></script>
+<link rel="stylesheet" href="vendor/wangeditor/style.css">
+<link rel="stylesheet" href="css/feishu-tokens.css">
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="css/channel-bar.css">
+<link rel="stylesheet" href="admin-panel.css">
+<link rel="stylesheet" href="css/rule-admin.css">
+<link rel="stylesheet" href="css/app-shell.css">
+<link rel="stylesheet" href="css/auth-editor.css">
+<link rel="stylesheet" href="css/agent-connect.css">
+<link rel="stylesheet" href="css/wx-theme.css">
+<link rel="stylesheet" href="site.css">
+</head>
+<body class="auth-pending boot-pending">
+
+<header class="global-channel-bar">
+  <div class="topbar-spacer"></div>
+
+  <div class="tb-actions preview-toolbar" id="previewToolbar">
+    <button class="tb-retry" id="retryBtn" type="button" style="display:none;" onclick="window.retryUpload && window.retryUpload()">重试上传</button>
+    <div class="copy-split" id="copySplit">
+      <button class="btn btn-primary tb-primary copy-split-primary" id="copyBtn" type="button" aria-label="复制全文" onclick="copyContent()">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        <span data-copy-label>复制全文</span>
+      </button>
+      <button class="copy-split-toggle" id="copyMenuBtn" type="button" aria-label="更多复制选项" aria-haspopup="menu" aria-expanded="false" aria-controls="copyMenu">
+        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 7.5 5 5 5-5"/></svg>
+      </button>
+      <div class="copy-split-menu" id="copyMenu" role="menu" aria-label="复制格式" hidden>
+        <button class="copy-split-menu-item" id="copyHtmlBtn" type="button" role="menuitem">
+          <span>复制 HTML</span>
+          <span class="copy-split-menu-meta" aria-hidden="true">&lt;/&gt;</span>
+        </button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<div class="app-layout">
+  <!-- ======== Sidebar ======== -->
+  <aside class="rail sidebar sidebar-site" id="rail" data-screen-label="左栏">
+    <div class="rail-body sidebar-body scroll-y">
+      <!-- Hidden compat for engine.js -->
+      <span id="pageTitle" style="display:none;"></span>
+      <span id="pageSubtitle" style="display:none;"></span>
+
+      <div class="import-zone" id="importZone">
+        <div class="import-card">
+          <div class="import-a11y-copy">
+            <div class="import-description" id="importHelp">粘贴正文或文章链接，也可以上传文件或搜索飞书文档，系统会自动排版</div>
+          </div>
+          <div class="site-import-summary" id="siteImportSummary" role="button" tabindex="0" aria-label="展开导入内容" hidden>
+            <span class="site-import-summary-label" id="siteImportSummaryLabel">已导入</span>
+            <span class="site-import-summary-text" id="siteImportSummaryText">等待内容</span>
+          </div>
+          <div class="import-composer-shell">
+            <div class="import-composer dropzone upload-zone" id="dropZone" role="group" aria-label="导入内容" aria-describedby="importHelp feishuDocCapability">
+              <div class="import-destination">
+                <span class="import-destination-label">排版到</span>
+                <div class="acct-menu import-account-target" id="acctMenu" aria-label="选择排版账号"></div>
+              </div>
+              <div class="import-composer-input" data-url-focus-target>
+                <textarea id="urlInput" class="field url-input-inline import-textarea" rows="5" spellcheck="false" aria-label="粘贴文章链接、正文或 Markdown，或搜索飞书文档" placeholder="粘贴公众号文章 / 飞书文档链接，或正文"></textarea>
+              </div>
+              <div class="feishu-doc-selection" id="feishuDocSelection" role="status" aria-live="polite" hidden>
+                <span class="feishu-doc-selection-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h8l4 4v16H6z"/><path d="M14 2v5h5M9 12h6M9 16h6"/></svg></span>
+                <span class="feishu-doc-selection-copy">
+                  <strong id="feishuDocSelectionTitle">飞书文档</strong>
+                  <span id="feishuDocSelectionStatus">正在准备导入…</span>
+                </span>
+                <button class="feishu-doc-selection-cancel" id="feishuDocSelectionCancel" type="button" aria-label="取消导入飞书文档">×</button>
+              </div>
+              <div class="feishu-doc-search" id="feishuDocSearch" hidden></div>
+              <div class="dropzone-file" data-uploaded-file hidden>
+                <span class="dropzone-file-icon" data-file-ext>T</span>
+                <span class="dropzone-file-name" data-uploaded-name></span>
+                <span class="dropzone-file-size" data-uploaded-size></span>
+                <button class="dropzone-file-remove" type="button" data-remove-upload aria-label="移除已选择文件">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                </button>
+              </div>
+              <div class="import-composer-addon">
+                <div class="import-composer-actions">
+                  <button class="import-action-button import-upload-trigger" id="uploadTrigger" type="button" data-upload-trigger aria-label="上传文件">
+                    <span class="import-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 11.5 12 20a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.6l-9 9a2 2 0 1 1-2.9-2.8l8.4-8.4"/></svg></span>
+                    <span class="import-action-label" data-add-file-text>上传文件</span>
+                  </button>
+                  <button class="import-action-button import-feishu-trigger" id="feishuDocTrigger" type="button" data-feishu-doc-trigger aria-label="搜索飞书云文档" aria-controls="feishuDocSearch" aria-expanded="false">
+                    <span class="import-action-icon import-at-icon" aria-hidden="true">@</span>
+                    <span class="import-action-label">飞书云文档</span>
+                  </button>
+                </div>
+                <span class="import-composer-spacer"></span>
+                <span class="feishu-doc-capability import-capability-status" id="feishuDocCapability">粘贴后自动排版</span>
+              </div>
+              <div class="progress import-progress" id="progress" role="progressbar" aria-label="导入总进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+                <div class="progress-status">
+                  <span class="progress-text" id="progressText">正在排版...</span>
+                  <strong class="progress-percent" id="progressPercent">0%</strong>
+                </div>
+              </div>
+              <div class="dropzone-drag-prompt" data-upload-label aria-live="polite">
+                <span class="dropzone-drag-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h8l4 4v16H6z"/><path d="M14 2v5h5M12 11v7m-3-3 3 3 3-3"/></svg></span>
+                <strong>松开导入</strong>
+                <span>支持 Word / Markdown 文件</span>
+              </div>
+              <input type="file" id="fileInput">
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="error" id="error"></div>
+      <div class="sidebar-stats" id="statsBar"></div>
+
+      <details class="site-editor-section site-section-card site-top-info-section" data-site-section="top-info" open>
+        <summary class="site-section-summary">
+          <span class="site-section-title">文章顶部信息</span>
+          <span class="site-section-chevron" aria-hidden="true"></span>
+        </summary>
+        <div class="site-section-body site-meta-form">
+          <label class="site-field-row" for="siteArticleTitleInput">
+            <span class="site-field-label">标题 <span aria-hidden="true">*</span></span>
+            <input class="site-field-control" id="siteArticleTitleInput" type="text" autocomplete="off">
+          </label>
+          <label class="site-field-row" for="siteArticleAuthorInput">
+            <span class="site-field-label">作者 <span aria-hidden="true">*</span></span>
+            <span class="site-input-wrap">
+              <input class="site-field-control" id="siteArticleAuthorInput" type="text" maxlength="20" autocomplete="off">
+              <span class="site-field-count" data-site-count-for="siteArticleAuthorInput">0/20</span>
+            </span>
+          </label>
+          <label class="site-field-row" for="siteArticleSummaryInput">
+            <span class="site-field-label">摘要 <span aria-hidden="true">*</span></span>
+            <span class="site-input-wrap">
+              <textarea class="site-field-control site-field-textarea" id="siteArticleSummaryInput" rows="4" maxlength="200" placeholder="请输入文章摘要"></textarea>
+              <span class="site-field-count" data-site-count-for="siteArticleSummaryInput">0/200</span>
+            </span>
+          </label>
+          <div class="site-field-row">
+            <span class="site-field-label">标签</span>
+            <div class="site-tag-editor" id="siteArticleTagsEditor" aria-label="文章标签"></div>
+          </div>
+        </div>
+      </details>
+
+      <details class="site-editor-section site-section-card ft-advanced-options ft-footer-area" data-site-section="footer-trailer" id="footerLib" open>
+        <summary class="site-section-summary ft-footer-summary">
+          <span class="site-section-title">文章底部拖尾</span>
+          <span class="site-section-chevron" aria-hidden="true"></span>
+        </summary>
+        <div class="site-section-body ft-adv-body">
+          <div class="site-footer-strategy-inline" aria-label="排版策略">
+            <div class="site-strategy-grid" role="group" aria-label="排版策略">
+              <button type="button" class="site-strategy-card is-active" data-site-strategy="original" aria-pressed="true">
+                <span class="site-strategy-name">原创</span>
+                <span class="site-strategy-desc">上传、正文默认</span>
+              </button>
+              <button type="button" class="site-strategy-card" data-site-strategy="repost" aria-pressed="false">
+                <span class="site-strategy-name">转载</span>
+                <span class="site-strategy-desc">URL 导入默认</span>
+              </button>
+            </div>
+          </div>
+          <div class="ft-footer-technical-controls" hidden aria-hidden="true">
+            <button type="button" class="ft-switch" id="footerEnableToggle" hidden role="switch" aria-checked="true" aria-label="显示底部区域" data-footer-area-switch="enabled">
+              <span class="ft-switch-knob"></span>
+            </button>
+            <div class="ft-footer-presets" id="footerPresets" hidden></div>
+            <div class="ft-footer-off-note" id="footerOffNote" hidden>本文不输出底部区域，预览和复制都不会包含这些模块。</div>
+          </div>
+          <div class="ft-footer-table">
+            <div class="ft-footer-segments" id="footerSegments" role="list" aria-label="文章底部拖尾模块"></div>
+          </div>
+        </div>
+      </details>
+    </div>
+
+    <div class="rail-foot">
+      <div class="user-identity rail-user-identity" id="userIdentity" aria-label="当前登录用户"></div>
+    </div>
+  </aside>
+
+  <div class="rail-divider" id="railDivider" role="separator" aria-orientation="vertical" aria-label="调整左栏宽度">
+    <button class="rail-divider-toggle" id="railToggleBtn" type="button" aria-label="收起左栏" aria-expanded="true" title="收起左栏">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+  </div>
+
+  <!-- ======== Preview Panel ======== -->
+  <main class="preview-panel preview-site" data-screen-label="预览区">
+    <div class="preview-scroll scroll-y" id="previewScroll">
+      <!-- Empty state -->
+      <div class="empty empty-state" id="emptyState">
+        <div class="empty-ico">
+          <svg viewBox="0 0 24 24" width="88" height="88" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>
+        </div>
+        <div class="empty-title">还没有内容</div>
+        <div class="empty-sub">上传 Word / Markdown 文件，或粘贴 FoodTalks 文章链接 / 正文，预览会在这里实时呈现。</div>
+      </div>
+
+      <!-- Preview content -->
+      <div class="preview-content" id="previewContent" style="display:none;">
+        <div class="wx-header ft-article-header">
+          <h2 class="wx-title" id="articleTitle"></h2>
+          <!-- 网站渠道文章头：仿 foodtalks.cn 文章页。纯预览装饰，不进复制层。 -->
+          <div class="ft-article-info">
+            <div class="wx-meta ft-byline ft-article-info-left">
+              <span class="ft-meta-item ft-meta-author">
+                <span class="ft-byline-icon" aria-hidden="true">
+                  <svg viewBox="0 0 16 16" width="15" height="14" fill="currentColor"><path d="M8 7.8a3.4 3.4 0 100-6.8 3.4 3.4 0 000 6.8zm0 1.35c-3.15 0-6.35 1.55-6.35 3.65V15h12.7v-2.2c0-2.1-3.2-3.65-6.35-3.65z"/></svg>
+                </span>
+                <span class="wx-meta-account">FBIF食品饮料创新</span>
+              </span>
+              <span class="ft-meta-item">
+                <span class="ft-byline-icon" aria-hidden="true">
+                  <svg class="ft-time-svg" viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
+                    <g stroke="none" stroke-width="1" fill="none" fill-rule="evenodd">
+                      <g transform="translate(-233.000000, -73.000000)">
+                        <g transform="translate(230.000000, 70.000000)">
+                          <rect fill="#EFEFEF" opacity="0" x="0" y="0" width="16" height="16"></rect>
+                          <circle fill="#C9C9C9" transform="translate(8.000000, 8.000000) rotate(90.000000) translate(-8.000000, -8.000000) " cx="8" cy="8" r="5"></circle>
+                          <rect fill="#FFFFFF" transform="translate(7.500000, 7.000000) rotate(90.000000) translate(-7.500000, -7.000000) " x="5.5" y="6.5" width="4" height="1" rx="0.5"></rect>
+                          <rect fill="#FFFFFF" transform="translate(9.000000, 8.500000) rotate(180.000000) translate(-9.000000, -8.500000) " x="7" y="8" width="4" height="1" rx="0.5"></rect>
+                        </g>
+                      </g>
+                    </g>
+                  </svg>
+                </span>
+                <span class="wx-meta-gray" id="wxDate"></span>
+              </span>
+              <span class="ft-meta-item">
+                <span class="ft-byline-icon" aria-hidden="true">
+                  <svg viewBox="0 0 20 16" width="20" height="16" fill="currentColor"><path d="M10 2.2c4.2 0 7.2 3.25 8.1 5.8-.9 2.55-3.9 5.8-8.1 5.8S2.8 10.55 1.9 8C2.8 5.45 5.8 2.2 10 2.2zm0 1.25C6.65 3.45 4.1 5.9 3.25 8c.85 2.1 3.4 4.55 6.75 4.55S16.9 10.1 17.75 8C16.9 5.9 13.35 3.45 10 3.45zm0 1.55a3 3 0 110 6 3 3 0 010-6z"/></svg>
+                </span>
+                <span class="wx-meta-gray" id="ftReadCount"></span>
+              </span>
+              <span class="wx-meta-gray wx-meta-loc">上海</span>
+            </div>
+            <div class="ft-article-info-right">
+              <button type="button" class="ft-share-button" id="ftShareButton" aria-label="分享" aria-expanded="false" aria-controls="ftSharePopover">
+                <svg class="ft-share-svg" width="59" height="24" viewBox="0 0 59 24" aria-hidden="true">
+                  <g stroke="none" stroke-width="1" fill="none" fill-rule="evenodd">
+                    <g>
+                      <rect fill="#000000" fill-rule="nonzero" opacity="0" x="34" y="0" width="24" height="24"></rect>
+                      <path d="M10,2 L49,2 L49,2 L41,5 L37,12 L41,19.5 L49,22 L10,22 C4.4771525,22 6.76353751e-16,17.5228475 0,12 C-6.76353751e-16,6.4771525 4.4771525,2 10,2 Z" fill="#F5F8FA"></path>
+                      <path d="M47,2 C41.4758564,2 37,6.47585642 37,12 C37,17.5241415 41.4758564,22 47,22 C52.5241415,22 57,17.5241415 57,12 C57.0024998,6.4783583 52.5241415,2 47,2 Z M53.0970711,12.1125834 L47.8031012,16.0555402 C47.7105318,16.1280946 47.5929436,16.1706265 47.4653479,16.1706265 C47.1701265,16.1706265 46.9299464,15.9429558 46.9099314,15.65524 L46.9099314,13.7112822 L45.4338245,13.7112822 C43.5999493,13.7112822 41.9412054,14.4218151 40.7077804,15.5826856 C40.6677504,15.6127081 40.6202148,15.6327231 40.5651735,15.6327231 C40.4375778,15.6327231 40.332499,15.5301462 40.332499,15.4025505 C40.332499,15.3900411 40.3350009,15.3775317 40.3350009,15.3650224 C40.9529643,12.3277447 43.6925187,10.0235168 46.9099314,9.89592111 L46.9099314,7.93445022 C46.9324483,7.64673446 47.1701265,7.41906373 47.4653479,7.41906373 C47.585438,7.41906373 47.7005243,7.45909375 47.7905918,7.5266444 L53.1020749,11.4821106 C53.1896405,11.5596688 53.247259,11.6722532 53.247259,11.7948451 C53.2496856,11.9224408 53.1896405,12.0350252 53.0970711,12.1125834 L53.0970711,12.1125834 Z" fill="#CACCCD" fill-rule="nonzero"></path>
+                    </g>
+                    <text font-family="NotoSansCJKsc-Medium, Noto Sans CJK SC" font-size="12" font-weight="400" fill="#CACCCD">
+                      <tspan x="9" y="17">分享</tspan>
+                    </text>
+                  </g>
+                </svg>
+              </button>
+              <div class="ft-share-popover" id="ftSharePopover" hidden role="dialog" aria-label="分享二维码">
+                <div class="ft-qr-frame" aria-hidden="true">
+                  <span class="ft-qr-corner ft-qr-corner-tl"></span>
+                  <span class="ft-qr-corner ft-qr-corner-tr"></span>
+                  <span class="ft-qr-corner ft-qr-corner-bl"></span>
+                  <span class="ft-qr-corner ft-qr-corner-br"></span>
+                  <svg class="ft-fake-qr" viewBox="0 0 116 116" width="116" height="116" aria-hidden="true">
+                    <rect width="116" height="116" fill="#fff"/>
+                    <path fill="#000" d="M8 8h28v28H8V8zm6 6v16h16V14H14zm66-6h28v28H80V8zm6 6v16h16V14H86zM8 80h28v28H8V80zm6 6v16h16V86H14zM44 8h8v8h-8V8zm16 0h8v8h-8V8zM44 20h8v8h-8v-8zm24 0h8v8h-8v-8zM44 32h16v8H44v-8zm24 8h8v8h-8v-8zM8 44h8v8H8v-8zm16 0h16v8H24v-8zm24 0h8v8h-8v-8zm16 0h16v8H64v-8zm32 0h12v8H96v-8zM16 56h8v8h-8v-8zm16 0h8v8h-8v-8zm24 0h16v8H56v-8zm24 0h8v8h-8v-8zm16 0h8v8h-8v-8zM8 68h24v8H8v-8zm40 0h8v8h-8v-8zm16 0h8v8h-8v-8zm24 0h20v8H88v-8zM44 80h8v8h-8v-8zm16 0h24v8H60v-8zm36 0h12v8H96v-8zM44 92h20v8H44v-8zm28 0h8v8h-8v-8zm16 0h8v8h-8v-8zM56 104h8v8h-8v-8zm16 0h20v8H72v-8zm28 0h8v8h-8v-8z"/>
+                  </svg>
+                </div>
+                <div class="ft-share-caption" id="ftShareQrCaption"></div>
+                <div class="ft-share-separator"></div>
+                <button type="button" class="ft-copy-link" id="ftShareCopyText"></button>
+              </div>
+            </div>
+          </div>
+          <div class="ft-preview-tags" id="ftPreviewTags" aria-label="文章标签"></div>
+          <blockquote class="ft-summary" id="ftSummary" hidden></blockquote>
+        </div>
+        <div class="phone-frame" id="phoneFrame">
+          <div id="contentArea"></div>
+        </div>
+        <div class="copy-success" id="copySuccess" role="status" aria-live="polite" aria-atomic="true">已复制到剪贴板</div>
+      </div>
+
+      <!-- WeChat footer -->
+      <div class="wx-footer" id="wxFooter" style="display:none;">
+        <div class="wx-footer-inner">
+          <div class="wx-footer-left">
+            <img class="wx-avatar" src="fbif-avatar.webp" alt="FBIF">
+            <span class="wx-footer-name">FBIF食品饮料创新</span>
+            <svg class="wx-verified" viewBox="0 0 16 16" width="14" height="14"><circle cx="8" cy="8" r="7" fill="#576b95"/><path d="M5 8.2l2.2 2.2L11.5 6" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </div>
+          <div class="wx-footer-actions">
+            <span class="wx-action"><svg viewBox="0 0 1024 1024" width="20" height="20"><path d="M832 364.8h-147.2s19.2-64 32-179.2c6.4-57.6-38.4-115.2-102.4-121.6h-12.8c-51.2 0-83.2 32-102.4 76.8l-38.4 96c-32 64-57.6 102.4-76.8 115.2-25.6 12.8-121.6 12.8-128 12.8H128c-38.4 0-64 25.6-64 57.6v480c0 32 25.6 57.6 64 57.6h646.4c96 0 121.6-64 134.4-153.6l51.2-307.2c6.4-70.4-6.4-134.4-128-134.4z m-576 537.6H128V422.4h128v480z m640-409.6l-51.2 307.2c-12.8 57.6-12.8 102.4-76.8 102.4H320V422.4c44.8 0 70.4-6.4 89.6-19.2 32-12.8 64-64 108.8-147.2 25.6-64 38.4-96 44.8-102.4 6.4-19.2 19.2-32 44.8-32h6.4c32 0 44.8 32 44.8 51.2-12.8 102.4-32 166.4-32 166.4l-25.6 83.2h243.2c19.2 0 32 0 44.8 12.8 12.8 12.8 6.4 38.4 6.4 57.6z" fill="#7F7F7F"/></svg><span class="wx-count">59</span></span>
+            <span class="wx-action"><svg viewBox="0 0 1024 1024" width="20" height="20"><path d="M922.026667 439.04l-267.221334-282.368v185.258667h-85.333333c-250.325333 0-455.253333 181.504-481.322667 413.44 115.157333-133.674667 291.925333-218.922667 480.682667-218.922667h85.077333l0.554667 185.173333 267.52-282.581333z m-438.528 189.44C268.8 662.570667 87.04 821.76 47.232 1024A529.664 529.664 0 0 1 0 805.461333C0 502.272 254.976 256.597333 569.472 256.597333V40.96a35.242667 35.242667 0 0 1 10.368-30.208 39.68 39.68 0 0 1 54.4 0l378.794667 400.298667a35.413333 35.413333 0 0 1 10.88 27.861333 35.498667 35.498667 0 0 1-10.88 27.904l-376.704 398.08a37.973333 37.973333 0 0 1-56.448 2.133333 35.114667 35.114667 0 0 1-10.410667-30.208l-0.64-215.082666c-26.88 0-53.546667 2.005333-79.701333 5.845333l-5.632 0.853333z" fill="#7F7F7F"/></svg><span class="wx-count">117</span></span>
+            <span class="wx-action"><svg viewBox="0 0 1024 1024" width="20" height="20"><path d="M692.524005 125.502365c-67.141166 0-131.468241 23.717168-180.524516 65.896826-49.056276-42.179658-113.437585-65.896826-180.524516-65.896826-145.924487 0-264.61368 107.859543-264.61368 240.411465 0 236.403175 415.087786 516.232394 432.794054 528.036231 4.547573 3.032056 9.854439 4.547573 15.052834 4.547573 5.360078 0 10.721179-1.569752 15.268752-4.656043 17.435091-11.859096 427.161776-292.662503 427.161776-527.927761C957.137685 233.361909 838.449515 125.502365 692.524005 125.502365zM514.598686 838.123592c-74.18049-52.252061-393.320017-287.896966-393.320017-472.210785 0-102.553701 94.269014-186.048323 210.196303-186.048323 61.619406 0 120.205733 24.691355 160.707169 67.73673 10.288321 10.937097 29.348422 10.937097 39.634696 0 40.501436-43.045375 99.088786-67.73673 160.707169-67.73673 115.927289 0 210.196303 83.494623 210.196303 186.048323C902.720308 549.306674 588.021929 785.547143 514.598686 838.123592z" fill="#7F7F7F"/></svg><span class="wx-count">17</span></span>
+            <span class="wx-action"><svg viewBox="0 0 1024 1024" width="20" height="20"><path d="M337.36192 914.688c-3.5584 0-7.13728-0.75776-10.496-2.304-8.89856-4.096-14.61248-12.99968-14.61248-22.8096L312.25344 782.5408c0-13.29152-10.81344-24.09984-24.12544-24.09984l-122.88 0c-41.00096 0-74.35264-33.3568-74.35264-74.33216L90.89536 235.6992c0-40.9856 33.35168-74.33728 74.35264-74.33728l708.80768 0c40.97536 0 74.32704 33.35168 74.32704 74.33728l0 448.41472c0 40.97536-33.35168 74.33216-74.32704 74.33216l-336.19968 0c-5.76 0-11.35104 2.048-15.73888 5.8368l-168.41728 144.3584C349.06112 912.62464 343.24992 914.688 337.36192 914.688zM179.7888 222.72c-12.86656 0-23.31648 10.1632-23.31648 22.67136l0 421.5552c0 12.48768 10.44992 22.656 23.31648 22.656l118.72256 0c39.61344 0 71.83872 31.36 71.83872 69.87264l0 49.29536 122.7008-102.33856c13.05088-10.8544 29.63968-16.82944 46.7456-16.82944l324.82816 0c12.84096 0 23.28576-10.1632 23.28576-22.656L887.9104 245.39136c0-12.50304-10.4448-22.67136-23.28576-22.67136L179.7888 222.72z" fill="#7F7F7F"/></svg><span class="wx-count">13</span></span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- ======================= Toasts ======================= -->
+<div class="toast-wrap" id="toastWrap"></div>
+
+<!-- Hidden compat elements for engine.js -->
+<input type="hidden" id="titleInput" value="">
+<span id="previewTitleDisplay" style="display:none;"></span>
+<input type="checkbox" id="footerEnabled" checked style="display:none;">
+<span id="zoomLabel" style="display:none;">200%</span>
+
+<script type="module">
+import { pickActivePreset } from './js/blocks/block-merge.js';
+import { openAssetPicker, resolveAssetThumb } from './js/blocks/asset-picker.js';
+import { siteURL } from './js/site-base.js';
+import { createIcon } from './js/ui-icons.js';
+import {
+  activeFooterPreset,
+  readFooterPanelState,
+  saveFooterPanelState,
+} from './js/site-footer-state.js';
+const authSession = await import('./js/auth-session.js');
+const authUser = await authSession.ensureAuthenticatedSession();
+if (!authUser) await new Promise(() => {});
+window.__AUTH_USER = authUser;
+authSession.mountUserIdentity(document.getElementById('userIdentity'), authUser);
+
+// ---- Version ----
+async function loadVersionInfo() {
+  try { const r = await fetch('version.json?ts=' + Date.now(), { cache: 'no-store' }); if (r.ok) return await r.json(); } catch {}
+  return { build: 'runtime-' + Date.now() };
+}
+const versionInfo = await loadVersionInfo();
+const rawBuildId = String(versionInfo.build || versionInfo.commit || Date.now());
+const isDevBuild = rawBuildId === 'dev';
+const buildId = isDevBuild ? 'dev-' + Date.now() : rawBuildId;
+const assetVersion = encodeURIComponent(buildId);
+window.__APP_BUILD_INFO = { ...versionInfo, asset_version: buildId };
+const { installVersionRefresh, stripBuildVersionFromLocation } = await import('./js/version-refresh.js?v=' + assetVersion);
+stripBuildVersionFromLocation();
+installVersionRefresh({ currentBuildId: rawBuildId, isDevBuild, loadVersionInfo });
+const { setRuleReadinessState } = await import('./js/rule-readiness.js?v=' + assetVersion);
+window._setRuleReadinessState = setRuleReadinessState;
+setRuleReadinessState('unresolved');
+
+// ---- Log ----
+window._pushLog = function(level, msg, detail) {
+  console.log('[FBIF]', level === 'error' ? '!' : '+', msg, detail || '');
+};
+
+// ---- Rule preset config ----
+const rulePackModule = await import('./js/rule-packs/registry.js?v=' + assetVersion);
+const rulePackUrlModule = await import('./js/rule-packs/url.js?v=' + assetVersion);
+const { mountAccountMenu } = await import('./js/account-menu.js?v=' + assetVersion);
+const { mountCopySplitButton } = await import('./js/copy-split.js?v=' + assetVersion);
+const editorShell = await import('./js/editor-shell.js?v=' + assetVersion);
+const { requestRulePreviewSync } = await import('./js/rule-preview-sync.js?v=' + assetVersion);
+const {
+  bindRailDivider,
+  bindUrlImportShortcuts,
+  createUrlImportHandler,
+  extractSiteSummary,
+  foodTalksFetchErrorMessage,
+  pasteTargetsForChannel,
+  resolveInitialRulePackID,
+  wrapBackFeedback,
+  wrapCopyFeedback,
+} = editorShell;
+bindRailDivider();
+const ACCOUNT_STORAGE_KEY = 'active_rule_pack';
+
+function initialRulePackID() {
+  return resolveInitialRulePackID({
+    locationLike: location,
+    storage: window.localStorage,
+    storageKey: ACCOUNT_STORAGE_KEY,
+    rulePackModule,
+    rulePackUrlModule,
+    useChannelDefaultPath: true,
+  });
+}
+
+let activeRulePack = rulePackModule.getRulePack(initialRulePackID());
+window._activeRulePack = activeRulePack;
+let currentTemplateId = activeRulePack.templateId;
+
+// 左栏导入卡账号菜单：网站侧无同模板同伴，任何账号切换都是跨模板，直接跳转到目标
+// 账号 URL（跨渠道编辑器快照由 session-restore 的 beforeunload 兜底保存）。
+mountAccountMenu({
+  container: document.getElementById('acctMenu'),
+  activeId: activeRulePack.id,
+  onSwitch: (id) => {
+    if (window.fetchArticle && typeof window.fetchArticle.invalidate === 'function') window.fetchArticle.invalidate();
+    if (window._feishuDocImport && typeof window._feishuDocImport.invalidate === 'function') window._feishuDocImport.invalidate();
+    const pack = rulePackModule.getRulePack(id);
+    location.href = rulePackUrlModule.buildPath(pack.channel, pack.id);
+  },
+});
+
+const ruleModule = await import('./js/rule-presets.js?v=' + assetVersion);
+const { siteEngineConfig, ruleModulesOf } = await import('./js/engine-config.js?v=' + assetVersion);
+const {
+  loadActiveRulePreset,
+  loadLocalRuleConfig,
+  saveLocalRuleConfig,
+  applyActiveRuleConfig,
+  listPublicRulePresets,
+  normalizeRuleConfig,
+  setActiveRulePreset,
+} = ruleModule;
+
+// 「当前规则」选择器：共享模块（架构体检 S1——此前这一族 ~17 个函数在 app/site 双份复制）。
+// 网站口径：只读态「已锁定」徽章 + 铅笔编辑入口；server 预设原样落本地缓存。
+const { createActiveRuleSelector, escText } = await import('./js/active-rule-selector.js?v=' + assetVersion);
+const ruleSelector = createActiveRuleSelector({
+  documentRef: document,
+  windowRef: window,
+  getPack: () => activeRulePack,
+  ruleModule,
+  refreshRuleConsumers: (opts) => refreshRuleConsumers(opts),
+  readonlyLabel: '规则',
+  readonlyEditEntry: true,
+  initialSource: 'local',
+  initialPresetID: 'local',
+});
+const {
+  renderActiveRuleCard, hydrateActiveRulePreset, refreshActiveRuleCatalog,
+  beginActiveRuleEdit, cancelActiveRuleEdit,
+  cacheServerRuleFallback, localActiveRulePreset, loadRuleCatalog,
+} = ruleSelector;
+
+const initialRule = { source: 'local', preset: localActiveRulePreset(activeRulePack.id) };
+applyActiveRuleConfig(initialRule.preset.config, initialRule.preset);
+
+function refreshRuleConsumers(options = {}) {
+  syncWorkflowControls();
+  const previewSync = syncEngineConfig(options.rerender === true);
+  const finalize = result => {
+    renderActiveRuleCard();
+    if (window.updateThemePreview) window.updateThemePreview(loadConfig());
+    if (window._updateFooter) window._updateFooter(null);
+    return result;
+  };
+  return previewSync && typeof previewSync.then === 'function'
+    ? previewSync.then(finalize)
+    : finalize(previewSync);
+}
+
+function applyRulePackChrome(pack) {
+  const displayName = pack.previewAccountName || pack.accountName;
+  document.querySelectorAll('.wx-meta-account').forEach(el => { el.textContent = displayName; });
+  document.querySelectorAll('.wx-footer-name').forEach(el => { el.textContent = displayName; });
+  document.querySelectorAll('.wx-avatar').forEach(el => {
+    el.src = pack.avatarUrl;
+    el.alt = displayName;
+  });
+  const locationEl = document.querySelector('.wx-meta .wx-meta-gray:last-child');
+  if (locationEl) locationEl.textContent = pack.location || '上海';
+}
+applyRulePackChrome(activeRulePack);
+renderActiveRuleCard();
+
+
+function loadConfig() {
+  return normalizeRuleConfig((window._activeConfig && window._activeConfig.config) || loadLocalRuleConfig(activeRulePack.id));
+}
+
+// 从服务端激活规则取页脚库【内容】（segments html_lines / presets / segment_order）。
+// 无服务端内容时返回空对象，由 buildFooterHtml 降级到 footer-segments-defaults。
+function serverRuleModules() {
+  return ruleModulesOf(window._activeConfig);
+}
+
+function serverFooterLibrary() {
+  const mods = serverRuleModules();
+  return (mods.fbif_footer && typeof mods.fbif_footer === 'object') ? mods.fbif_footer : {};
+}
+
+function serverAssetLibrary() {
+  const mods = serverRuleModules();
+  return (mods.asset_library && typeof mods.asset_library === 'object') ? mods.asset_library : {};
+}
+
+function activeBottomBlocks() {
+  const mod = serverRuleModules().bottom_blocks;
+  if (!mod || typeof mod !== 'object') return {};
+  const active = pickActivePreset(mod);
+  return active && typeof active.blocks === 'object' ? active.blocks : {};
+}
+
+const FT_FOOTER_LABELS_DEFAULT = Object.freeze({
+  tip: '提示声明',
+  biz_coop: '商务合作',
+  join_group: '加入微信群（二维码）',
+  follow_account: '关注公众号（二维码）',
+  logo: 'FoodTalks logo',
+  more_info: '点击获取更多',
+});
+const FT_FOOTER_LABELS_SERIES = Object.freeze({
+  ...FT_FOOTER_LABELS_DEFAULT,
+  biz_coop: '什么是系列商务合作',
+  bd_card: 'BD 名片',
+  coop_table: '相关合作表',
+  join_group: '加入FBIF饮料群（二维码）',
+});
+function footerSegmentLabel(key) {
+  const labels = activeRulePack && activeRulePack.id === 'ft-series'
+    ? FT_FOOTER_LABELS_SERIES
+    : FT_FOOTER_LABELS_DEFAULT;
+  return labels[key] || key;
+}
+const FT_FOOTER_BD_CARD_RE = /^ftss_bd_[a-z0-9_-]+$/i;
+const FOOTER_ASSET_TOKEN_RE = /\{\{asset(?:#|:)[a-z0-9_-]+\}\}/i;
+let footerBdCardAssetID = '';
+let footerLastArticlePayload = null;
+let footerSegmentFields = {};
+let refreshFooterControls = () => {};
+let saveFooterArticleOverrideState = () => {};
+
+function footerAssets(assetLibrary = serverAssetLibrary()) {
+  return assetLibrary && Array.isArray(assetLibrary.assets) ? assetLibrary.assets : [];
+}
+
+function isFooterBdCardAsset(asset) {
+  if (!asset || !asset.url) return false;
+  const id = String(asset.id || '').trim();
+  const tags = Array.isArray(asset.tags) ? asset.tags.map(tag => String(tag || '').trim()) : [];
+  return FT_FOOTER_BD_CARD_RE.test(id) || tags.some(tag => /^BD\s*名片$/i.test(tag));
+}
+
+function footerBdCardAssets() {
+  if (!activeRulePack || activeRulePack.id !== 'ft-series') return [];
+  return footerAssets().filter(isFooterBdCardAsset);
+}
+
+function footerAssetByID(id) {
+  if (!id) return null;
+  return footerAssets().find(asset => String(asset && asset.id || '') === String(id)) || null;
+}
+
+function footerAssetInScope(asset, scope = 'ft-default') {
+  const assetScope = String(asset && asset.scope || 'global').trim() || 'global';
+  return assetScope === 'global' || assetScope === scope;
+}
+
+function footerAssetForToken(token, scope = 'ft-default') {
+  const match = String(token || '').match(/^\{\{asset(?::([a-z0-9_-]+)|#([a-z0-9_-]+))\}\}$/i);
+  if (!match) return null;
+  const usage = match[1] || '';
+  const id = match[2] || '';
+  return footerAssets().find(asset => {
+    if (!footerAssetInScope(asset, scope)) return false;
+    if (id) return String(asset && asset.id || '') === id;
+    return String(asset && asset.usage || '') === usage;
+  }) || null;
+}
+
+function footerFieldsFromOverride(override) {
+  const out = {};
+  const overrides = override && override.overrides && typeof override.overrides === 'object' ? override.overrides : {};
+  for (const id of Object.keys(overrides)) {
+    const fields = overrides[id] && overrides[id].fields;
+    if (fields && typeof fields === 'object' && !Array.isArray(fields) && Object.keys(fields).length) {
+      out[id] = { ...fields };
+    }
+  }
+  return out;
+}
+
+function footerSegmentDefaultHtmlLines(key) {
+  const block = activeBottomBlocks()[key];
+  if (block && block.type === 'rich_html' && block.fields && Array.isArray(block.fields.html_lines)) {
+    return block.fields.html_lines.slice();
+  }
+  const segments = serverFooterLibrary().segments;
+  const entry = segments && typeof segments === 'object' ? segments[key] : null;
+  if (Array.isArray(entry)) return entry.slice();
+  if (entry && Array.isArray(entry.html_lines)) return entry.html_lines.slice();
+  return [];
+}
+
+function footerSegmentCurrentHtmlLines(key) {
+  const fields = footerSegmentFields[key];
+  if (fields && Array.isArray(fields.html_lines)) return fields.html_lines.slice();
+  return footerSegmentDefaultHtmlLines(key);
+}
+
+function footerSegmentAssetToken(key) {
+  const line = footerSegmentDefaultHtmlLines(key).map(v => String(v || '')).find(v => FOOTER_ASSET_TOKEN_RE.test(v)) || '';
+  const match = line.match(FOOTER_ASSET_TOKEN_RE);
+  return match ? match[0] : '';
+}
+
+function stripFooterPreviewText(lines) {
+  return String((lines || []).join(' '))
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&ldquo;|&rdquo;/g, '"')
+    .replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function footerSegmentPreviewHtml(key) {
+  const lines = footerSegmentCurrentHtmlLines(key);
+  const token = (lines.join('\n').match(FOOTER_ASSET_TOKEN_RE) || [footerSegmentAssetToken(key)])[0];
+  const thumb = token ? resolveAssetThumb(token, serverAssetLibrary(), 'ft-default') : '';
+  const text = stripFooterPreviewText(lines);
+  if (thumb) {
+    return `<span class="ft-footer-preview-thumb"><img src="${escText(thumb)}" alt="${escText(footerSegmentLabel(key))}" loading="lazy"></span><span class="ft-footer-preview-text">${escText(text || footerSegmentLabel(key))}</span>`;
+  }
+  return `<span class="ft-footer-preview-text">${escText(text || '按规则默认')}</span>`;
+}
+
+function footerSegmentDefaultAssetID(key) {
+  const asset = footerAssetForToken(footerSegmentAssetToken(key), 'ft-default');
+  return asset && asset.id ? String(asset.id) : '';
+}
+
+function replaceFooterSegmentAssetRef(lines, assetID) {
+  const nextRef = '{{asset#' + assetID + '}}';
+  let replaced = false;
+  return (lines || []).map(line => String(line || '').replace(FOOTER_ASSET_TOKEN_RE, token => {
+    if (replaced) return token;
+    replaced = true;
+    return nextRef;
+  }));
+}
+
+function sameFooterHtmlLines(a, b) {
+  const aa = Array.isArray(a) ? a : [];
+  const bb = Array.isArray(b) ? b : [];
+  if (aa.length !== bb.length) return false;
+  for (let i = 0; i < aa.length; i += 1) {
+    if (String(aa[i] || '') !== String(bb[i] || '')) return false;
+  }
+  return true;
+}
+
+function footerSegmentAssetControlHtml(key) {
+  if (key === 'bd_card' || !footerSegmentAssetToken(key)) return '';
+  const hasOverride = !!(footerSegmentFields[key] && footerSegmentFields[key].html_lines);
+  return `<div class="ft-footer-asset-control" data-footer-asset-control="${escText(key)}">
+    <div class="ft-footer-asset-actions">
+      <button type="button" class="ft-footer-asset-btn" data-footer-asset-pick="${escText(key)}">替换图片</button>
+      <button type="button" class="ft-footer-asset-reset" data-footer-asset-reset="${escText(key)}" ${hasOverride ? '' : 'hidden'}>恢复默认</button>
+    </div>
+  </div>`;
+}
+
+function replaceBdCardAssetRef(lines, assetID) {
+  if (!assetID) return lines;
+  const nextRef = '{{asset#' + assetID + '}}';
+  return (lines || []).map(line => String(line || '').replace(/\{\{asset#[a-z0-9_-]+\}\}/i, nextRef));
+}
+
+function footerDefaultBdCardAssetID(footerLib = serverFooterLibrary()) {
+  const segments = footerLib && footerLib.segments && typeof footerLib.segments === 'object' ? footerLib.segments : null;
+  const entry = segments && segments.bd_card;
+  const htmlLines = Array.isArray(entry) ? entry : (entry && Array.isArray(entry.html_lines) ? entry.html_lines : []);
+  const line = htmlLines.map(v => String(v || '')).find(v => /\{\{asset#[a-z0-9_-]+\}\}/i.test(v)) || '';
+  const match = line.match(/\{\{asset#([a-z0-9_-]+)\}\}/i);
+  return match ? match[1] : '';
+}
+
+function footerSelectedBdCardAsset() {
+  return footerAssetByID(footerBdCardAssetID) || footerAssetByID(footerDefaultBdCardAssetID());
+}
+
+function applyFooterArticleOverrides(footerLib) {
+  const hasFieldOverrides = footerSegmentFields && Object.keys(footerSegmentFields).length > 0;
+  if ((!footerBdCardAssetID && !hasFieldOverrides) || !footerLib || typeof footerLib !== 'object') return footerLib;
+  const segments = footerLib.segments && typeof footerLib.segments === 'object' ? footerLib.segments : null;
+  let nextSegments = segments;
+  function ensureNextSegments() {
+    if (nextSegments === segments) nextSegments = { ...(segments || {}) };
+    return nextSegments;
+  }
+
+  const entry = segments && segments.bd_card;
+  const htmlLines = Array.isArray(entry) ? entry : (entry && Array.isArray(entry.html_lines) ? entry.html_lines : null);
+  if (footerBdCardAssetID && htmlLines) {
+    const target = ensureNextSegments();
+    target.bd_card = Array.isArray(entry)
+      ? replaceBdCardAssetRef(entry, footerBdCardAssetID)
+      : { ...entry, html_lines: replaceBdCardAssetRef(htmlLines, footerBdCardAssetID) };
+  }
+
+  for (const key of Object.keys(footerSegmentFields || {})) {
+    const fields = footerSegmentFields[key];
+    if (!fields || !Array.isArray(fields.html_lines)) continue;
+    const entry = segments && segments[key];
+    const target = ensureNextSegments();
+    target[key] = Array.isArray(entry)
+      ? fields.html_lines.slice()
+      : { ...(entry || {}), html_lines: fields.html_lines.slice() };
+  }
+
+  if (nextSegments === segments) return footerLib;
+  return {
+    ...footerLib,
+    segments: nextSegments,
+  };
+}
+
+function clearFooterArticleOverrides(rerender = false, resetPayload = true) {
+  if (resetPayload) footerLastArticlePayload = null;
+  const hadBdCard = !!footerBdCardAssetID;
+  const hadSegmentFields = !!(footerSegmentFields && Object.keys(footerSegmentFields).length);
+  if (!hadBdCard && !hadSegmentFields) return false;
+  footerBdCardAssetID = '';
+  if (hadSegmentFields) {
+    footerSegmentFields = {};
+    saveFooterArticleOverrideState();
+  }
+  refreshFooterControls();
+  if (rerender) syncEngineConfig(true);
+  return true;
+}
+
+function resetFooterArticleOverridesFor(session) {
+  const input = session && session.input;
+  const payload = input && (input.payload || input.title || null);
+  if (!payload || payload === footerLastArticlePayload) return false;
+  footerLastArticlePayload = payload;
+  return clearFooterArticleOverrides(true, false);
+}
+
+function readFooterState() {
+  const state = readFooterPanelState({
+    storage: localStorage,
+    accountId: activeRulePack.id,
+    footerLib: serverFooterLibrary(),
+  });
+  footerSegmentFields = footerFieldsFromOverride(state.override);
+  return state;
+}
+
+// 把当前规则注入排版引擎的渲染配置；怎么拼在 engine-config.js（接口排版也用它）。
+function syncEngineConfig(triggerRerender) {
+  if (!window._engineApi || !window._engineApi.setActiveConfig) return { status: 'unavailable' };
+  const prev = (window._engineApi.getActiveConfig && window._engineApi.getActiveConfig()) || {};
+  // 页脚库【内容】以服务端 /api/rules 为准（readFooterState 里取 raw 模块）；服务端无内容时由 buildFooterHtml 降级默认。
+  const footerState = readFooterState();
+  const cfg = siteEngineConfig({
+    flat: loadConfig(),
+    prevModules: prev.modules || {},
+    behavior: (window._activeConfig && window._activeConfig.behavior) || {},
+    modules: serverRuleModules(),
+    footerState,
+    segmentFields: footerSegmentFields,
+    applyArticleOverrides: applyFooterArticleOverrides,
+  });
+  window._engineApi.setActiveConfig(cfg);
+  return requestRulePreviewSync(window._engineApi, triggerRerender);
+}
+
+function saveConfig(config, preset, options = {}) {
+  const normalized = normalizeRuleConfig(config);
+  if (options.persistLocal || ruleSelector.getSource() !== 'server') {
+    saveLocalRuleConfig(config, activeRulePack.id);
+  }
+  applyActiveRuleConfig(config, preset || (window._activeConfig && window._activeConfig.preset));
+  if (options.refresh !== false) refreshRuleConsumers();
+  return normalized;
+}
+
+function syncWorkflowControls() {
+  const c = loadConfig();
+  const footerEl = document.getElementById('footerEnabled');
+  if (footerEl) footerEl.checked = c.footer_enabled === true;
+  window._skipUpload = c.skip_upload === true;
+}
+
+// ---- Load engine + template ----
+const { initApp } = await import('./js/engine.js?v=' + assetVersion);
+window._activeRuleReady = false;
+setRuleReadinessState('loading');
+window._activeRuleReadyPromise = hydrateActiveRulePreset(activeRulePack.id).then(value => {
+  window._activeRuleReady = true;
+  setRuleReadinessState(value && value.source === 'server' ? 'resolved' : 'stale-cache', { error: value && value.error });
+  return value;
+}).catch(err => {
+  window._activeRuleReady = true;
+  setRuleReadinessState('failed', { error: err && err.message });
+  console.warn('[rules] active hydrate failed', err);
+  return null;
+});
+refreshActiveRuleCatalog(activeRulePack.id).catch(err => console.warn('[rules] catalog hydrate failed', err));
+
+async function loadTemplate(templateId) {
+  const cfg = loadConfig();
+  saveConfig(cfg, null, { persistLocal: ruleSelector.getSource() !== 'server' });
+  const mod = await import('./js/templates/' + templateId + '.js?v=' + assetVersion);
+  syncEngineConfig(false);
+  initApp(mod.default);
+  wrapEngineFunctions();
+}
+
+await loadTemplate(currentTemplateId);
+
+// Cross-channel state restore — must come after initApp so engine.js has
+// wired up window._captureSessionSnapshot / _restoreSessionSnapshot.
+const { restoreCurrentChannel, bindChannelSwitcher } = await import('./js/session-restore.js?v=' + assetVersion);
+bindChannelSwitcher();
+
+syncWorkflowControls();
+renderActiveRuleCard();
+
+const { initAdminPanel } = await import('./js/admin-panel.js?v=' + assetVersion);
+let adminApplyGeneration = 0;
+initAdminPanel({
+  rulePacks: rulePackModule.listRulePacks(),
+  getConfig: loadConfig,
+  getPreset: () => (window._activeConfig && window._activeConfig.preset) || null,
+  authUser,
+  applyConfig(config, preset, meta = {}) {
+    const generation = ++adminApplyGeneration;
+    if (meta.source === 'server') {
+      ruleSelector.setSource('server');
+      cacheServerRuleFallback(config, preset);
+    }
+    const c = saveConfig(config, preset, { persistLocal: meta.persistLocal === true, refresh: false });
+    const previewSync = syncEngineConfig(true);
+    const finalize = result => {
+      if (generation !== adminApplyGeneration) return { config: c, previewSync: { status: 'superseded' } };
+      if (window.updateThemePreview) window.updateThemePreview(c);
+      if (window._updateFooter) window._updateFooter(null);
+      return { config: c, previewSync: result };
+    };
+    return previewSync && typeof previewSync.then === 'function'
+      ? previewSync.then(finalize)
+      : finalize(previewSync);
+  },
+});
+
+// ---- Title display ----
+const titleInput = document.getElementById('titleInput');
+const articleTitle = document.getElementById('articleTitle');
+const siteArticleTitleInput = document.getElementById('siteArticleTitleInput');
+const siteArticleAuthorInput = document.getElementById('siteArticleAuthorInput');
+const siteAuthorPreviewSelector = '.ft-meta-author .wx-meta-account';
+const siteArticleSummaryInput = document.getElementById('siteArticleSummaryInput');
+const siteSummaryPreviewID = 'ftSummary';
+const siteArticleTagsEditor = document.getElementById('siteArticleTagsEditor');
+const siteTagsPreviewID = 'ftPreviewTags';
+const siteImportZone = document.getElementById('importZone');
+const siteImportSummary = document.getElementById('siteImportSummary');
+const siteImportSummaryLabel = document.getElementById('siteImportSummaryLabel');
+const siteImportSummaryText = document.getElementById('siteImportSummaryText');
+const _od = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+let siteArticleStrategy = 'original';
+let siteArticleMetaPayload = null;
+const siteArticleMetaDirty = { title: false, author: false, summary: false, tags: false };
+const siteArticleMeta = {
+  title: '',
+  author: (activeRulePack && (activeRulePack.previewAccountName || activeRulePack.accountName)) || 'FBIF食品饮料创新',
+  summary: '',
+  tags: [],
+};
+
+Object.defineProperty(titleInput, 'value', {
+  get() { return _od.get.call(this); },
+  set(v) {
+    const incoming = String(v == null ? '' : v);
+    if (siteArticleMetaDirty.title) {
+      _od.set.call(this, siteArticleMeta.title);
+      if (articleTitle) articleTitle.textContent = siteArticleMeta.title;
+      return;
+    }
+    _od.set.call(this, incoming);
+    siteArticleMeta.title = incoming;
+    if (articleTitle) articleTitle.textContent = incoming;
+    if (siteArticleTitleInput && siteArticleTitleInput.value !== incoming) siteArticleTitleInput.value = incoming;
+  },
+});
+siteArticleMeta.title = (titleInput && titleInput.value) || (articleTitle && articleTitle.textContent) || '';
+if (siteArticleTitleInput) siteArticleTitleInput.value = siteArticleMeta.title;
+
+// ---- FoodTalks article preview shell ----
+const FOODTALKS_PREVIEW_META = Object.freeze({
+  articleDate: '2026-05-26',
+  readCount: '8888',
+  summary: '',
+  shareQrCaption: '微信扫一扫',
+  shareCopyText: '复制链接',
+  tags: Object.freeze([
+    Object.freeze({ key: 'preview_tag_1', label: '标签1' }),
+    Object.freeze({ key: 'preview_tag_2', label: '标签2' }),
+    Object.freeze({ key: 'preview_tag_3', label: '标签3' }),
+  ]),
+});
+window._foodTalksPreviewMeta = FOODTALKS_PREVIEW_META;
+
+function setSiteImportCompact(label, text) {
+  if (!siteImportZone || !siteImportSummary) return;
+  const nextLabel = String(label || '已导入').trim() || '已导入';
+  const nextText = String(text || '已导入内容').trim() || '已导入内容';
+  siteImportZone.classList.add('is-compact');
+  siteImportSummary.hidden = false;
+  if (siteImportSummaryLabel) siteImportSummaryLabel.textContent = nextLabel;
+  if (siteImportSummaryText) siteImportSummaryText.textContent = nextText;
+}
+
+function clearSiteImportCompact() {
+  if (siteImportZone) siteImportZone.classList.remove('is-compact');
+  if (siteImportSummary) siteImportSummary.hidden = true;
+  if (siteImportSummaryLabel) siteImportSummaryLabel.textContent = '已导入';
+  if (siteImportSummaryText) siteImportSummaryText.textContent = '等待内容';
+}
+
+function expandSiteImportPanel() {
+  if (siteImportZone) siteImportZone.classList.remove('is-compact');
+}
+
+if (siteImportSummary) {
+  siteImportSummary.addEventListener('click', expandSiteImportPanel);
+  siteImportSummary.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    expandSiteImportPanel();
+  });
+}
+
+function siteDefaultTags() {
+  return FOODTALKS_PREVIEW_META.tags.map(tag => tag.label);
+}
+
+function parseSiteTags(value) {
+  return String(value == null ? '' : value)
+    .split(/[，,、\n]+/)
+    .map(tag => tag.trim())
+    .filter(Boolean)
+    .slice(0, 12);
+}
+
+function normalizeSiteTagList(tags) {
+  const list = Array.isArray(tags) ? tags : parseSiteTags(tags);
+  return list
+    .map(tag => String(tag || '').trim())
+    .filter(Boolean)
+    .slice(0, 12);
+}
+
+function renderSiteTagEditor() {
+  if (!siteArticleTagsEditor) return;
+  siteArticleTagsEditor.replaceChildren();
+  const tags = siteArticleMeta.tags.length ? siteArticleMeta.tags : siteDefaultTags();
+  tags.forEach((label, index) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'site-tag-chip';
+    button.dataset.siteTagIndex = String(index);
+    button.textContent = label;
+    button.addEventListener('click', () => editSiteTagAt(index));
+    siteArticleTagsEditor.appendChild(button);
+  });
+  const addButton = document.createElement('button');
+  addButton.type = 'button';
+  addButton.className = 'site-tag-add';
+  addButton.setAttribute('aria-label', '新增标签');
+  addButton.textContent = '+';
+  addButton.addEventListener('click', addSiteTag);
+  siteArticleTagsEditor.appendChild(addButton);
+}
+
+function editSiteTagAt(index) {
+  const tags = normalizeSiteTagList(siteArticleMeta.tags.length ? siteArticleMeta.tags : siteDefaultTags());
+  const current = tags[index] || '';
+  const chip = siteArticleTagsEditor && siteArticleTagsEditor.querySelector(`[data-site-tag-index="${index}"]`);
+  if (!chip) return;
+  const input = document.createElement('input');
+  input.className = 'site-tag-input';
+  input.type = 'text';
+  input.maxLength = 24;
+  input.value = current;
+  input.setAttribute('aria-label', '编辑标签');
+  let done = false;
+  const finish = commit => {
+    if (done) return;
+    done = true;
+    if (!commit) {
+      renderSiteTagEditor();
+      return;
+    }
+    const clean = input.value.trim();
+    siteArticleMetaDirty.tags = true;
+    if (clean) tags[index] = clean;
+    else tags.splice(index, 1);
+    setSiteArticleMeta({ tags }, { writeInputs: false });
+  };
+  input.addEventListener('keydown', event => {
+    if (event.key === 'Enter') finish(true);
+    if (event.key === 'Escape') finish(false);
+  });
+  input.addEventListener('blur', () => finish(true));
+  chip.replaceWith(input);
+  input.focus();
+  input.select();
+}
+
+function addSiteTag() {
+  const tags = normalizeSiteTagList(siteArticleMeta.tags.length ? siteArticleMeta.tags : siteDefaultTags());
+  if (tags.length >= 12) return;
+  if (!siteArticleTagsEditor) return;
+  const addButton = siteArticleTagsEditor.querySelector('.site-tag-add');
+  const input = document.createElement('input');
+  input.className = 'site-tag-input';
+  input.type = 'text';
+  input.maxLength = 24;
+  input.setAttribute('aria-label', '新增标签');
+  let done = false;
+  const finish = commit => {
+    if (done) return;
+    done = true;
+    const clean = input.value.trim();
+    if (!commit || !clean) {
+      renderSiteTagEditor();
+      return;
+    }
+    siteArticleMetaDirty.tags = true;
+    tags.push(clean);
+    setSiteArticleMeta({ tags }, { writeInputs: false });
+  };
+  input.addEventListener('keydown', event => {
+    if (event.key === 'Enter') finish(true);
+    if (event.key === 'Escape') finish(false);
+  });
+  input.addEventListener('blur', () => finish(true));
+  siteArticleTagsEditor.insertBefore(input, addButton || null);
+  input.focus();
+}
+
+function syncSiteFieldCount(input) {
+  if (!input) return;
+  const counter = document.querySelector(`[data-site-count-for="${input.id}"]`);
+  if (!counter) return;
+  const max = Number(input.getAttribute('maxlength') || 0);
+  counter.textContent = max ? `${input.value.length}/${max}` : String(input.value.length);
+}
+
+function writeSiteArticleMetaInputs() {
+  if (siteArticleTitleInput && siteArticleTitleInput.value !== siteArticleMeta.title) siteArticleTitleInput.value = siteArticleMeta.title;
+  if (siteArticleAuthorInput && siteArticleAuthorInput.value !== siteArticleMeta.author) siteArticleAuthorInput.value = siteArticleMeta.author;
+  if (siteArticleSummaryInput && siteArticleSummaryInput.value !== siteArticleMeta.summary) siteArticleSummaryInput.value = siteArticleMeta.summary;
+  renderSiteTagEditor();
+  [siteArticleAuthorInput, siteArticleSummaryInput].forEach(syncSiteFieldCount);
+}
+
+function setSiteArticleMeta(patch = {}, options = {}) {
+  if (Object.prototype.hasOwnProperty.call(patch, 'title')) siteArticleMeta.title = String(patch.title || '');
+  if (Object.prototype.hasOwnProperty.call(patch, 'author')) siteArticleMeta.author = String(patch.author || '');
+  if (Object.prototype.hasOwnProperty.call(patch, 'summary')) siteArticleMeta.summary = String(patch.summary || '');
+  if (Object.prototype.hasOwnProperty.call(patch, 'tags')) siteArticleMeta.tags = normalizeSiteTagList(patch.tags);
+  if (options.writeInputs !== false) writeSiteArticleMetaInputs();
+  else renderSiteTagEditor();
+  syncSiteArticleMetaPreview();
+}
+
+function syncSiteArticleMetaPreview() {
+  if (titleInput && titleInput.value !== siteArticleMeta.title) titleInput.value = siteArticleMeta.title;
+  if (articleTitle) articleTitle.textContent = siteArticleMeta.title;
+  document.querySelectorAll(siteAuthorPreviewSelector).forEach(el => { el.textContent = siteArticleMeta.author || ((activeRulePack && (activeRulePack.previewAccountName || activeRulePack.accountName)) || 'FBIF食品饮料创新'); });
+  const summaryEl = document.getElementById(siteSummaryPreviewID);
+  if (summaryEl) {
+    const summary = String(siteArticleMeta.summary || '').trim();
+    summaryEl.textContent = summary;
+    summaryEl.hidden = !summary;
+  }
+  const tagsEl = document.getElementById(siteTagsPreviewID);
+  if (tagsEl) {
+    tagsEl.replaceChildren();
+    const tags = siteArticleMeta.tags.length ? siteArticleMeta.tags : siteDefaultTags();
+    tags.forEach((label, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'ft-preview-tag';
+      button.dataset.previewTagKey = 'site_tag_' + index;
+      button.textContent = label;
+      tagsEl.appendChild(button);
+    });
+  }
+}
+
+function bindSiteArticleMetaInputs() {
+  if (siteArticleTitleInput) siteArticleTitleInput.addEventListener('input', () => {
+    siteArticleMetaDirty.title = true;
+    siteArticleMeta.title = siteArticleTitleInput.value;
+    if (titleInput) titleInput.value = siteArticleTitleInput.value;
+    syncSiteArticleMetaPreview();
+  });
+  if (siteArticleAuthorInput) siteArticleAuthorInput.addEventListener('input', () => {
+    siteArticleMetaDirty.author = true;
+    siteArticleMeta.author = siteArticleAuthorInput.value;
+    syncSiteFieldCount(siteArticleAuthorInput);
+    syncSiteArticleMetaPreview();
+  });
+  if (siteArticleSummaryInput) siteArticleSummaryInput.addEventListener('input', () => {
+    siteArticleMetaDirty.summary = true;
+    siteArticleMeta.summary = siteArticleSummaryInput.value;
+    syncSiteFieldCount(siteArticleSummaryInput);
+    syncSiteArticleMetaPreview();
+  });
+}
+
+function plainTextFromRuns(runs) {
+  return (runs || []).map(run => String((run && (run.text || run.value)) || '')).join('');
+}
+
+function extractAuthorFromText(text) {
+  const compact = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!compact) return '';
+  const match = compact.match(/(?:本文作者|作者|Author)\s*[：:]\s*([^,，。；;\n]+)/i);
+  return match ? match[1].trim() : '';
+}
+
+function collectInputTextSamples(input) {
+  const payload = input && input.payload;
+  if (!payload) return [];
+  if (typeof payload === 'string') return payload.split(/\r?\n/).slice(0, 30);
+  if (Array.isArray(payload.paragraphs)) {
+    return payload.paragraphs.map(p => {
+      if (!p) return '';
+      if (typeof p.text === 'string') return p.text;
+      return plainTextFromRuns(p.runs || []);
+    });
+  }
+  if (Array.isArray(payload.blocks)) {
+    return payload.blocks.map(block => {
+      if (!block) return '';
+      if (typeof block.text === 'string') return block.text;
+      return plainTextFromRuns(block.runs || []);
+    });
+  }
+  return [];
+}
+
+function extractSiteAuthorFromInput(input) {
+  for (const text of collectInputTextSamples(input)) {
+    const author = extractAuthorFromText(text);
+    if (author) return author;
+  }
+  return '';
+}
+
+function siteMetaFromSession(session) {
+  const articleMeta = session && session.articleMeta || {};
+  const result = session && session.result || {};
+  return {
+    title: String((session && (session.title || (session.input && session.input.title))) || result.title || '').trim(),
+    author: String(articleMeta.author || (result.articleMeta && result.articleMeta.author) || result.authorName || (session ? extractSiteAuthorFromInput(session.input) : '') || '').trim(),
+  };
+}
+
+function resetSiteArticleMetaForNewInput(strategy) {
+  siteArticleMetaPayload = null;
+  for (const key of Object.keys(siteArticleMetaDirty)) siteArticleMetaDirty[key] = false;
+  setSiteArticleMeta({
+    title: '',
+    author: (activeRulePack && (activeRulePack.previewAccountName || activeRulePack.accountName)) || 'FBIF食品饮料创新',
+    summary: FOODTALKS_PREVIEW_META.summary,
+    tags: siteDefaultTags(),
+  });
+  if (strategy) setSiteStrategy(strategy, { rerender: false });
+}
+
+function setSiteStrategy(strategy, options = {}) {
+  const next = strategy === 'repost' ? 'repost' : 'original';
+  siteArticleStrategy = next;
+  document.querySelectorAll('[data-site-strategy]').forEach(btn => {
+    const active = btn.dataset.siteStrategy === next;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+  if (options.rerender !== false && window._engineApi && typeof window._engineApi.setArticleStrategy === 'function') {
+    window._engineApi.setArticleStrategy(next === 'repost');
+  }
+}
+
+function setSiteStrategyFromInput(input, fallbackIsRepost = false) {
+  const isRepost = input && input.isRepost != null ? !!input.isRepost : !!fallbackIsRepost;
+  setSiteStrategy(isRepost ? 'repost' : 'original', { rerender: false });
+}
+
+document.querySelectorAll('[data-site-strategy]').forEach(btn => {
+  btn.addEventListener('click', () => setSiteStrategy(btn.dataset.siteStrategy));
+});
+bindSiteArticleMetaInputs();
+
+function renderFoodTalksPreviewMeta(meta) {
+  const dateEl = document.getElementById('wxDate');
+  const readEl = document.getElementById('ftReadCount');
+  const qrCaptionEl = document.getElementById('ftShareQrCaption');
+  const copyTextEl = document.getElementById('ftShareCopyText');
+  if (dateEl) dateEl.textContent = meta.articleDate;
+  if (readEl) readEl.textContent = meta.readCount;
+  if (qrCaptionEl) qrCaptionEl.textContent = meta.shareQrCaption;
+  if (copyTextEl) copyTextEl.textContent = meta.shareCopyText;
+  setSiteArticleMeta({ summary: meta.summary, tags: meta.tags.map(tag => tag.label) });
+}
+renderFoodTalksPreviewMeta(FOODTALKS_PREVIEW_META);
+
+let pendingUrlSummary = '';
+
+window.addEventListener('fbif:article-input-started', event => {
+  clearFooterArticleOverrides(false);
+  const detail = event && event.detail || {};
+  resetSiteArticleMetaForNewInput(detail.isRepost ? 'repost' : 'original');
+  const importName = detail.file || detail.title || (detail.isRepost ? window._currentArticleUrl : '') || '已导入正文';
+  setSiteImportCompact(detail.isRepost ? 'FoodTalks 链接' : (detail.source === 'file' ? '本地文件' : '正文内容'), importName);
+  if (detail.isRepost && pendingUrlSummary && !siteArticleMetaDirty.summary) {
+    setSiteArticleMeta({ summary: pendingUrlSummary });
+    pendingUrlSummary = '';
+  }
+});
+
+window.addEventListener('fbif:article-session-activated', event => {
+  const session = event && event.detail && event.detail.session;
+  if (!session || !session.input) return;
+  setSiteStrategyFromInput(session.input);
+  resetFooterArticleOverridesFor(session);
+  const payload = session.input.payload || session.input.title || null;
+  const isNewPayload = payload && payload !== siteArticleMetaPayload;
+  if (isNewPayload) siteArticleMetaPayload = payload;
+  const sourceText = session.input.displayName || session.input.title || window._currentArticleUrl || '已导入内容';
+  setSiteImportCompact(session.input.isRepost ? 'FoodTalks 链接' : (session.input.kind === 'docx' ? '本地文件' : '正文内容'), sourceText);
+  const meta = siteMetaFromSession(session);
+  if (!siteArticleMetaDirty.title && meta.title) setSiteArticleMeta({ title: meta.title });
+  if (!siteArticleMetaDirty.author && meta.author) setSiteArticleMeta({ author: meta.author });
+  if (session.input.kind !== 'docx' && session.input.kind !== 'md') return;
+  if (!siteArticleMetaDirty.summary && isNewPayload) {
+    const summary = session.input.kind === 'docx' && session.result && typeof session.result.summary === 'string'
+      ? session.result.summary.trim()
+      : '';
+    setSiteArticleMeta({ summary });
+    const summaryEl = document.getElementById(siteSummaryPreviewID);
+    if (summaryEl) {
+      summaryEl.textContent = summary;
+      summaryEl.hidden = !summary;
+    }
+  }
+});
+
+window.addEventListener('fbif:article-restored', event => {
+  const snap = event && event.detail && event.detail.snapshot || {};
+  const cs = snap.closure_state || {};
+  const restoredInput = (cs.article_session && cs.article_session.input) || cs.last_render_input || null;
+  setSiteStrategyFromInput(restoredInput, cs.is_repost);
+});
+
+await restoreCurrentChannel();
+
+{
+  const shareButton = document.getElementById('ftShareButton');
+  const sharePopover = document.getElementById('ftSharePopover');
+  const shareCopyButton = document.getElementById('ftShareCopyText');
+  function setShareOpen(open) {
+    if (!shareButton || !sharePopover) return;
+    shareButton.setAttribute('aria-expanded', open ? 'true' : 'false');
+    sharePopover.hidden = !open;
+  }
+  if (shareButton && sharePopover) {
+    shareButton.addEventListener('click', event => {
+      event.stopPropagation();
+      setShareOpen(sharePopover.hidden);
+    });
+    sharePopover.addEventListener('click', event => event.stopPropagation());
+    document.addEventListener('click', () => setShareOpen(false));
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape') setShareOpen(false);
+    });
+  }
+  if (shareCopyButton) {
+    shareCopyButton.addEventListener('click', async () => {
+      const text = window._currentArticleUrl || location.href;
+      try {
+        await navigator.clipboard.writeText(text);
+        shareCopyButton.textContent = '已复制';
+        window.setTimeout(() => { shareCopyButton.textContent = FOODTALKS_PREVIEW_META.shareCopyText; }, 1200);
+      } catch {
+        shareCopyButton.textContent = FOODTALKS_PREVIEW_META.shareCopyText;
+      }
+    });
+  }
+}
+
+// ---- Wrap engine functions for split layout ----
+function wrapEngineFunctions() {
+  wrapCopyFeedback({ windowRef: window, documentRef: document, pasteTargets: pasteTargetsForChannel('ft') });
+  wrapBackFeedback({ windowRef: window, documentRef: document });
+  mountCopySplitButton({ windowRef: window, documentRef: document });
+}
+
+// ---- URL repost ----
+const importClipboardText = (text) => {
+  window._currentArticleUrl = '';
+  const run = () => {
+    if (!window._handleText) return false;
+    resetSiteArticleMetaForNewInput('original');
+    window._handleText(text, { source: 'clipboard' });
+    return true;
+  };
+  if (run()) return;
+  const started = Date.now();
+  const timer = setInterval(() => {
+    if (run() || Date.now() - started > 8000) clearInterval(timer);
+  }, 50);
+};
+const clearRenderedImport = () => {
+  if (window.fetchArticle && typeof window.fetchArticle.invalidate === 'function') window.fetchArticle.invalidate();
+  clearSiteImportCompact();
+  if (window._sessionRestore && typeof window._sessionRestore.clearCurrent === 'function') {
+    window._sessionRestore.clearCurrent();
+  }
+  if (window.goBack) window.goBack();
+};
+let feishuDocImport = null;
+window.fetchArticle = createUrlImportHandler({
+  documentRef: document,
+  fetchImpl: authSession.authFetch,
+  getAccountID: () => activeRulePack.id,
+  errorMessage: foodTalksFetchErrorMessage,
+  importText: importClipboardText,
+  onArticleIntent() {
+    if (feishuDocImport) feishuDocImport.invalidate();
+    if (window._engineApi && typeof window._engineApi.invalidatePendingWork === 'function') window._engineApi.invalidatePendingWork();
+  },
+  // resolveIsRepost 不再覆盖：URL 导入的源头一定是微信公众号文章，FoodTalks 站点
+  // 转载它，对站点而言永远是转载，与公众号渠道的默认行为（editor-shell 的
+  // resolveIsRepost = () => true）一致。
+  //
+  // 旧实现拿 previewAccountName 当站点身份，与抓到的 source_name 比对，相同即判原创。
+  // 但 ft-default 的 previewAccountName 是 `FBIF食品饮料创新`——那是基石 62285 的预览
+  // 署名，不是站点身份。于是 FBIF 公众号自己的稿子被判成「原创」，连带丢掉转载页脚
+  // （bottom_blocks/fbif_footer 都不输出）且不剪微信尾部导流段，而侧栏开关仍显示开启，
+  // 肉眼不可见。来源换成别家公众号时才碰巧正确——这正是该缺陷长期未被发现的原因。
+  onArticleUrl(url, meta = {}) {
+    window._currentArticleUrl = url;
+    setSiteImportCompact('FoodTalks 链接', url);
+    setSiteStrategy(meta.isRepost === false ? 'original' : 'repost', { rerender: false });
+  },
+  // 摘要自动填充（飞书反馈问题七）：原文开头短导语 → 预览【摘要】框，并从正文流移除
+  // （62139 成品：摘要句不在正文重复）。提取不到合适导语时保持占位，由编辑自填。
+  onBlocks(blocks) {
+    const summary = extractSiteSummary(blocks, { consume: true });
+    pendingUrlSummary = summary;
+  },
+});
+window.addEventListener('fbif:article-input-started', event => {
+  if (event && event.detail && event.detail.origin === 'url-import') return;
+  if (window.fetchArticle && typeof window.fetchArticle.invalidate === 'function') window.fetchArticle.invalidate();
+});
+
+const urlImport = bindUrlImportShortcuts({
+  documentRef: document,
+  fetchArticle: () => window.fetchArticle(),
+  importText: importClipboardText,
+  onInputCleared: clearRenderedImport,
+  shouldSubmitValue: value => !value.trimStart().startsWith('@'),
+  tryImportValue: value => feishuDocImport?.importValue?.(value) === true,
+  ignoreClassNames: ['ma-url'], focusTargetSelector: '[data-url-focus-target]',
+});
+
+const {
+  mountFeishuDocumentImport,
+  createFeishuImportProgressTracker,
+} = await import('./js/feishu-doc-import.js?v=' + assetVersion);
+feishuDocImport = mountFeishuDocumentImport({
+  user: authUser,
+  getAccountID: () => activeRulePack.id,
+  createProgressTracker: () => createFeishuImportProgressTracker({ documentRef: document }),
+});
+window._feishuDocImport = feishuDocImport;
+
+document.addEventListener('click', event => {
+  if (event.target && event.target.closest && event.target.closest('[data-remove-upload]')) {
+    clearSiteImportCompact();
+  }
+}, true);
+
+(() => {
+  const toggle = document.getElementById('footerEnableToggle'), presetsEl = document.getElementById('footerPresets'), segsEl = document.getElementById('footerSegments'), offNote = document.getElementById('footerOffNote');
+  if (!toggle || !presetsEl || !segsEl) return;
+  const state = readFooterState();
+  const presetList = state.presets;
+  const PRESETS = Object.fromEntries(presetList.map(p => [p.id, p.segments || {}]));
+  let order = state.order;
+  let enabled = true;
+  let segments = state.segments;
+
+  function bdCardSelectHtml(key) {
+    if (key !== 'bd_card') return '';
+    const assets = footerBdCardAssets();
+    if (footerBdCardAssetID && !assets.some(asset => asset.id === footerBdCardAssetID)) footerBdCardAssetID = '';
+    if (!assets.length) return '';
+    return `<div class="ft-footer-bd-control">
+      <select class="ft-footer-bd-select" data-bd-card-select aria-label="选择 BD 名片">
+        <option value="" ${footerBdCardAssetID ? '' : 'selected'}>按规则默认</option>
+        ${assets.map(asset => `<option value="${escText(asset.id)}" ${asset.id === footerBdCardAssetID ? 'selected' : ''}>${escText(asset.label || asset.id)}</option>`).join('')}
+      </select>
+      <div class="ft-footer-bd-preview" data-bd-card-preview hidden></div>
+    </div>`;
+  }
+
+  function footerSegmentNeedsDetail(key) {
+    return key === 'bd_card' || !!footerSegmentAssetToken(key);
+  }
+
+  function segmentRowHtml(key) {
+    const assetControl = footerSegmentAssetControlHtml(key);
+    const bdControl = bdCardSelectHtml(key);
+    return `<div class="ft-footer-seg-row ${footerSegmentNeedsDetail(key) ? '' : 'ft-footer-seg-row--compact'}" role="listitem" data-seg-row="${escText(key)}" draggable="${key === 'tip' ? 'false' : 'true'}">
+      <div class="ft-footer-cell ft-footer-cell-module">
+        <span class="ft-footer-drag-slot" data-footer-drag-slot>${key === 'tip' ? '' : `<span class="ft-footer-drag-handle" data-footer-drag-handle aria-label="拖拽排序${escText(footerSegmentLabel(key))}" title="拖拽排序"></span>`}</span>
+        <span class="ft-footer-seg-title">${escText(footerSegmentLabel(key))}</span>
+      </div>
+      <div class="ft-footer-cell ft-footer-cell-preview">${footerSegmentPreviewHtml(key)}</div>
+      <div class="ft-footer-cell ft-footer-cell-status">
+        <button type="button" class="ft-switch" data-footer-seg="${escText(key)}" role="switch" aria-checked="false" aria-label="显示${escText(footerSegmentLabel(key))}">
+          <span class="ft-switch-knob"></span>
+        </button>
+      </div>
+      <div class="ft-footer-cell ft-footer-cell-actions">${assetControl || bdControl || ''}</div>
+    </div>`;
+  }
+
+  function hydrateFooterDragHandles() {
+    segsEl.querySelectorAll('[data-footer-drag-handle]').forEach(handle => {
+      if (handle.firstChild) return;
+      const icon = createIcon('gripVertical');
+      icon.className = 'ft-footer-drag-icon';
+      handle.appendChild(icon);
+    });
+  }
+
+  function renderControls() {
+    presetsEl.innerHTML = presetList.map(p => `<button type="button" class="ft-footer-preset" data-preset="${escText(p.id)}">${escText(p.name || p.id)}</button>`).join('');
+    segsEl.innerHTML = order.map(segmentRowHtml).join('');
+    hydrateFooterDragHandles();
+  }
+  renderControls();
+  refreshFooterControls = () => { renderControls(); paint(); };
+
+  const segmentSwitches = () => Array.from(segsEl.querySelectorAll('[data-footer-seg][role="switch"]'));
+  const segmentKeys = () => order.slice();
+  function isEmptyFooterPreset(segs) {
+    return segmentKeys().every(k => !segs || !segs[k]);
+  }
+  function matchPreset() {
+    if (!enabled && PRESETS.none && isEmptyFooterPreset(PRESETS.none)) return 'none';
+    for (const [id, segs] of Object.entries(PRESETS)) if (segmentKeys().every(k => !!segments[k] === !!segs[k])) return id;
+    return null;
+  }
+  function paint() {
+    toggle.setAttribute('aria-checked', enabled ? 'true' : 'false');
+    segsEl.classList.toggle('ft-footer-disabled', !enabled);
+    if (offNote) offNote.hidden = enabled;
+    const active = matchPreset();
+    presetsEl.querySelectorAll('.ft-footer-preset').forEach(b => b.classList.toggle('active', b.dataset.preset === active));
+    segmentSwitches().forEach(btn => {
+      const key = btn.dataset.footerSeg;
+      const checked = !!segments[key];
+      btn.setAttribute('aria-checked', checked ? 'true' : 'false');
+      btn.disabled = !enabled;
+      btn.setAttribute('aria-disabled', enabled ? 'false' : 'true');
+    });
+    const bdSelect = segsEl.querySelector('[data-bd-card-select]');
+    if (bdSelect) {
+      bdSelect.value = footerBdCardAssetID;
+      bdSelect.disabled = !enabled || !segments.bd_card;
+    }
+    const bdPreview = segsEl.querySelector('[data-bd-card-preview]');
+    const bdAsset = footerSelectedBdCardAsset();
+    if (bdPreview) {
+      if (bdAsset && bdAsset.url) {
+        bdPreview.innerHTML = `<img src="${escText(siteURL(bdAsset.url))}" alt="${escText(bdAsset.label || 'BD名片预览')}" loading="lazy">`;
+        bdPreview.hidden = false;
+        bdPreview.classList.toggle('disabled', !enabled || !segments.bd_card);
+      } else {
+        bdPreview.innerHTML = '';
+        bdPreview.hidden = true;
+      }
+    }
+    segsEl.querySelectorAll('[data-footer-asset-pick], [data-footer-asset-reset]').forEach(btn => {
+      const key = btn.dataset.footerAssetPick || btn.dataset.footerAssetReset;
+      btn.disabled = !enabled || !segments[key];
+    });
+    segsEl.querySelectorAll('[data-footer-asset-control]').forEach(control => {
+      const key = control.dataset.footerAssetControl;
+      control.classList.toggle('disabled', !enabled || !segments[key]);
+    });
+  }
+  function persist(rerender) {
+    saveFooterPanelState({
+      storage: localStorage,
+      accountId: activeRulePack.id,
+      footerLib: serverFooterLibrary(),
+      enabled,
+      segments,
+      order,
+      fields: footerSegmentFields,
+    });
+    syncEngineConfig(rerender);
+  }
+  saveFooterArticleOverrideState = () => {
+    saveFooterPanelState({
+      storage: localStorage,
+      accountId: activeRulePack.id,
+      footerLib: serverFooterLibrary(),
+      enabled,
+      segments,
+      order,
+      fields: footerSegmentFields,
+    });
+  };
+
+  paint();
+  syncEngineConfig(false);
+
+  toggle.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    enabled = toggle.getAttribute('aria-checked') !== 'true';
+    if (enabled && !segmentKeys().some(k => segments[k])) segments = { ...((activeFooterPreset(serverFooterLibrary()) || {}).segments || {}) };
+    paint(); persist(true);
+  });
+  presetsEl.addEventListener('click', e => {
+    const btn = e.target.closest('.ft-footer-preset');
+    if (!btn) return;
+    const nextSegments = { ...(PRESETS[btn.dataset.preset] || {}) };
+    enabled = !isEmptyFooterPreset(nextSegments);
+    segments = nextSegments;
+    paint(); persist(true);
+  });
+  segsEl.addEventListener('click', (e) => {
+    const pickBtn = e.target.closest('[data-footer-asset-pick]');
+    if (pickBtn && !pickBtn.disabled) {
+      const key = pickBtn.dataset.footerAssetPick;
+      openAssetPicker({
+        assetLibrary: serverAssetLibrary(),
+        scope: 'ft-default',
+        doc: document,
+        onPick(assetID) {
+          const defaultLines = footerSegmentDefaultHtmlLines(key);
+          if (!defaultLines.length) return;
+          const nextLines = replaceFooterSegmentAssetRef(defaultLines, assetID);
+          if (String(assetID || '') === footerSegmentDefaultAssetID(key) || sameFooterHtmlLines(nextLines, defaultLines)) {
+            delete footerSegmentFields[key];
+          } else {
+            footerSegmentFields[key] = {
+              ...(footerSegmentFields[key] || {}),
+              html_lines: nextLines,
+            };
+          }
+          enabled = true;
+          segments[key] = 1;
+          renderControls(); paint(); persist(true);
+        },
+      });
+      return;
+    }
+
+    const resetBtn = e.target.closest('[data-footer-asset-reset]');
+    if (resetBtn && !resetBtn.disabled) {
+      const key = resetBtn.dataset.footerAssetReset;
+      delete footerSegmentFields[key];
+      renderControls(); paint(); persist(true);
+      return;
+    }
+
+    const btn = e.target.closest('[data-footer-seg][role="switch"]');
+    if (!btn || btn.disabled) return;
+    const key = btn.dataset.footerSeg;
+    segments[key] = btn.getAttribute('aria-checked') === 'true' ? 0 : 1;
+    paint(); persist(true);
+  });
+  segsEl.addEventListener('change', (e) => {
+    const bdSelect = e.target.closest('[data-bd-card-select]');
+    if (bdSelect) {
+      footerBdCardAssetID = bdSelect.value || '';
+      if (footerBdCardAssetID) {
+        enabled = true;
+        segments.bd_card = 1;
+      }
+      paint(); persist(true);
+      return;
+    }
+  });
+  let dragging = '';
+  segsEl.addEventListener('dragstart', e => { const row = e.target.closest('[data-seg-row]'); dragging = row && row.dataset.segRow || ''; });
+  segsEl.addEventListener('dragover', e => { if (dragging && e.target.closest('[data-seg-row]')) e.preventDefault(); });
+  segsEl.addEventListener('drop', e => {
+    const row = e.target.closest('[data-seg-row]');
+    if (!row || !dragging || dragging === row.dataset.segRow) return;
+    e.preventDefault();
+    const from = order.indexOf(dragging), to = order.indexOf(row.dataset.segRow);
+    if (from >= 0 && to >= 0) order.splice(to, 0, order.splice(from, 1)[0]);
+    renderControls(); paint(); persist(true);
+  });
+})();
+
+// 智能体排的那一篇（?agent=<编号>）：按智能体交来的同一份输入导入，和人自己粘贴、上传一样（红线 51）。
+const { runAgentHandoff } = await import('./js/agent-handoff.js?v=' + assetVersion);
+void runAgentHandoff({
+  submit: value => urlImport.submit(value),
+  importText: importClipboardText,
+  uploadFile: file => window._uploadFiles([file]),
+});
+
+// 启动到这里，账号、规则、上次的稿子、左栏都就位了才露出页面，不让人看到半成品再变样（卡住时 auth-editor.css 兜底）。
+document.body.classList.remove('boot-pending');
+</script>
+<script type="module" src="js/app-shell-ui.js"></script>
+</body>
+</html>

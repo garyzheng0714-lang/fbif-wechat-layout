@@ -11,13 +11,6 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const publicDir = path.join(root, 'public');
 
-test('静态首页通过两种跳转方式和无脚本链接进入同一前缀下的公众号编辑器', () => {
-  const html = readFileSync(path.join(publicDir, 'index.html'), 'utf8');
-  assert.match(html, /<meta\s+http-equiv=['"]refresh['"][^>]*content=['"]0;\s*url=mp\/fbif['"]/i);
-  assert.match(html, /location\.replace\(['"]mp\/fbif['"]\)/);
-  assert.match(html, /<noscript>\s*<a href=['"]mp\/fbif['"]/);
-});
-
 // 有意留着的：规则素材的默认数据是 Go 默认规则的镜像，按站点根写（/assets/…），放进页面时经 siteURL 换成带 BASE 的。
 const ALLOWED = {
   'public/js/asset-library-defaults.js': ['assets'],
@@ -27,7 +20,7 @@ const ALLOWED = {
 function walk(dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) return walk(full);
+    if (entry.isDirectory()) return entry.name === 'vendor' ? [] : walk(full);
     return /\.(?:html|js|mjs|css)$/.test(entry.name) ? [full] : [];
   });
 }

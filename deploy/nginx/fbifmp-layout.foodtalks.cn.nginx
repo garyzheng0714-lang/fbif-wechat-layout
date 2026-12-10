@@ -7,10 +7,10 @@
 map $http_x_publish_sync_token$http_x_publish_admin_token $layout_publish_key { "" ""; default 1; }
 map $http_authorization$http_x_expensive_api_token $layout_expensive_key { "" ""; default 1; }
 
-# 静态文件的缓存：带 ?v= 的 js/css 和界面打包文件（ui-assets，文件名带指纹）一年不变，图片一天，其余 js/css/json/html 每次问一下
+# 静态文件的缓存：带 ?v= 的 js/css 和 vendor 一年不变，图片一天，其余 js/css/json/html 每次问一下
 map $request_uri $layout_static_cache {
     ~^/(js|css)/[^?]*\?(.*&)?v=             "public, max-age=31536000, immutable";
-    ~^/ui-assets/                           "public, max-age=31536000, immutable";
+    ~^/vendor/                              "public, max-age=31536000, immutable";
     ~\.(png|jpe?g|webp|gif|svg|ico)(\?|$)   "public, max-age=86400";
     ~\.(js|css|json|html)(\?|$)             "no-cache";
     default                                 "";

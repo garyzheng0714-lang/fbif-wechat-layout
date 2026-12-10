@@ -72,8 +72,3 @@ prototypes/
 /current-empty-state.png
 /real-article.json
 /demo/
-
-# 界面打包产物：frontend/ 打包进 public/，上线和考试时现打，不入库
-/public/app.html
-/public/distribute.html
-/public/ui-assets/

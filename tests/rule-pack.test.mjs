@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import {
   DEFAULT_RULE_PACK_ID,
   getRulePack,
@@ -62,6 +63,16 @@ test('listRulePacks returns all packs with a channel field set', () => {
     assert.ok(pack.channel, `pack ${pack.id} missing channel`);
     assert.ok(['mp', 'ft'].includes(pack.channel), `pack ${pack.id} channel must be mp|ft`);
   }
+});
+
+test('app and engine read account chrome and footer from the rule pack registry', async () => {
+  const app = await readFile(new URL('../public/app.html', import.meta.url), 'utf8');
+  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
+
+  assert.match(app, /rule-packs\/registry\.js/);
+  assert.match(app, /window\._activeRulePack = activeRulePack/);
+  assert.match(app, /applyRulePackChrome\(activeRulePack\)/);
+  assert.match(engine, /activeRulePack\.footerUrl/);
 });
 
 test('getRulePackByPath resolves /mp/fbif to fbif pack', () => {
