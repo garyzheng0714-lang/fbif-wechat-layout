@@ -173,12 +173,14 @@ func TestSameTitleJobsPublicizeOneAtATime(t *testing.T) {
 	var queued []func()
 	env.pipeline.spawn = func(f func()) {
 		mu.Lock()
-		defer mu.Unlock()
 		if queued != nil {
 			queued = append(queued, f)
+			mu.Unlock()
 			return
 		}
-		go f()
+		mu.Unlock()
+		// 放行后的后续步骤照默认同步跑完：丢到后台没人等，测试结束清理临时文件夹时它还在写（2026-12-10 CI 撞过）
+		f()
 	}
 	queued = []func(){}
 	for _, id := range []int64{first.ID, second.ID} {
