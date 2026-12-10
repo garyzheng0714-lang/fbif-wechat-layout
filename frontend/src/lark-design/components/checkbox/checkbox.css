@@ -1,0 +1,164 @@
+.lark-checkbox {
+  position: relative;
+}
+
+.lark-checkbox {
+  box-sizing: border-box;
+}
+
+.lark-checkbox::after {
+  content: "\a0";
+  display: inline-block;
+  visibility: hidden;
+  width: 16px;
+}
+
+.lark-checkbox-group {
+  box-sizing: border-box;
+  display: inline-block;
+}
+
+.lark-checkbox-group .lark-checkbox__wrapper {
+  margin: 0 8px 0 0;
+}
+
+.lark-checkbox-group .lark-checkbox__wrapper:last-child {
+  margin-right: 0;
+}
+
+.lark-checkbox__wrapper {
+  align-items: baseline;
+  box-sizing: border-box;
+  display: inline-flex;
+  margin: 0;
+  padding: 0;
+  position: relative;
+}
+
+.lark-checkbox__input {
+  cursor: pointer;
+  font-size: inherit;
+  height: 16px;
+  left: 0;
+  line-height: inherit;
+  margin: 0;
+  opacity: 0;
+  padding: 0;
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 100%;
+  z-index: 1;
+}
+
+.lark-checkbox__input-disabled {
+  pointer-events: none;
+}
+
+.lark-checkbox__wallpaper {
+  background-color: var(--lark-bg-body);
+  border: 1px solid var(--lark-N500);
+  border-radius: 4px;
+  box-sizing: border-box;
+  color: var(--lark-static-white);
+  display: block;
+  height: 16px;
+  left: 0;
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  transition: background 0.2s cubic-bezier(0.34, 0.69, 0.1, 1), border 0.2s cubic-bezier(0.34, 0.69, 0.1, 1);
+  width: 100%;
+}
+
+.lark-checkbox__input:focus-visible ~ .lark-checkbox__wallpaper {
+  background-color: var(--lark-bg-body);
+  border-color: var(--lark-primary-pri-500);
+}
+
+.lark-checkbox__input:hover ~ .lark-checkbox__wallpaper {
+  background-color: var(--lark-bg-body);
+  border-color: var(--lark-primary-pri-500);
+}
+
+.lark-checkbox__input:active ~ .lark-checkbox__wallpaper {
+  background-color: var(--lark-bg-body);
+  border-color: var(--lark-primary-pri-600);
+}
+
+.lark-checkbox__input:checked ~ .lark-checkbox__wallpaper,
+.lark-checkbox__input:indeterminate ~ .lark-checkbox__wallpaper {
+  background-color: var(--lark-primary-pri-500);
+  border: none;
+}
+
+.lark-checkbox__input:checked:focus-visible ~ .lark-checkbox__wallpaper,
+.lark-checkbox__input:indeterminate:focus-visible ~ .lark-checkbox__wallpaper {
+  background-color: var(--lark-primary-pri-400);
+}
+
+.lark-checkbox__input:checked:hover ~ .lark-checkbox__wallpaper,
+.lark-checkbox__input:indeterminate:hover ~ .lark-checkbox__wallpaper {
+  background-color: var(--lark-primary-pri-400);
+}
+
+.lark-checkbox__input:checked:active ~ .lark-checkbox__wallpaper,
+.lark-checkbox__input:indeterminate:active ~ .lark-checkbox__wallpaper {
+  background-color: var(--lark-primary-pri-600);
+}
+
+.lark-checkbox--error .lark-checkbox__input:active ~ .lark-checkbox__wallpaper,
+.lark-checkbox--error .lark-checkbox__input:hover ~ .lark-checkbox__wallpaper,
+.lark-checkbox--error .lark-checkbox__wallpaper {
+  border-color: var(--lark-function-danger-500);
+}
+
+.lark-checkbox--error .lark-checkbox__input:focus-visible ~ .lark-checkbox__wallpaper {
+  border-color: var(--lark-function-danger-500);
+}
+
+.lark-checkbox--disabled {
+  cursor: not-allowed;
+}
+
+.lark-checkbox--error .lark-checkbox__input:disabled ~ .lark-checkbox__wallpaper,
+.lark-checkbox__input:disabled ~ .lark-checkbox__wallpaper {
+  background-color: var(--lark-bg-filler);
+  border-color: var(--lark-N400);
+  color: var(--lark-N200);
+}
+
+.lark-checkbox__input:checked:disabled ~ .lark-checkbox__wallpaper,
+.lark-checkbox__input:indeterminate:disabled ~ .lark-checkbox__wallpaper {
+  background-color: var(--lark-fill-disabled);
+}
+
+.lark-checkbox__checked-svg,
+.lark-checkbox__indeterminate-svg {
+  box-sizing: border-box;
+  left: 50%;
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.lark-checkbox__label-content {
+  box-sizing: border-box;
+  color: var(--lark-text-title);
+  cursor: pointer;
+  margin-left: 8px;
+  margin-right: 8px;
+  overflow-wrap: break-word;
+  z-index: 1;
+}
+
+.lark-checkbox__label-content-disabled {
+  color: var(--lark-text-disabled);
+  cursor: not-allowed;
+}
+
+.lark-checkbox__wrapper {
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 400;
+}

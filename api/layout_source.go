@@ -474,6 +474,10 @@ func (a *layoutAPI) prepareURL(ctx context.Context, req layoutRequest, view layo
 		return layoutPrepared{Input: input, View: view}, nil
 	}
 	if req.Kind == layoutInputWechatURL {
+		// 公众号回的是提示页（参数错误、文章被删）：和验证页一样拿不到正文，不当成网络问题叫人等着重发
+		if stub := (*weChatMessagePageError)(nil); errors.As(err, &stub) {
+			return layoutPrepared{}, layoutErr(layoutErrWechatVerifyPage).withCause(err)
+		}
 		if err != nil {
 			return layoutPrepared{}, layoutErr(layoutErrFetchFailed).withCause(err)
 		}

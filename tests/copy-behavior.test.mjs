@@ -2,34 +2,51 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-const copyButtonFeedbackDeps = {
-  copyButtonLabel(btn) {
-    if (!btn) return '复制全文';
-    const label = typeof btn.querySelector === 'function' ? btn.querySelector('[data-copy-label]') : null;
-    return (label ? label.textContent : btn.textContent) || '复制全文';
-  },
-  setCopyButtonLabel(btn, text) {
-    if (!btn) return;
-    const label = typeof btn.querySelector === 'function' ? btn.querySelector('[data-copy-label]') : null;
-    if (label) label.textContent = text;
-    else btn.textContent = text;
-  },
-  setCopyButtonCopied(btn, copied) {
-    if (!btn) return;
-    btn.classList.toggle('copied', !!copied);
-    const group = typeof btn.closest === 'function' ? btn.closest('.copy-split') : null;
-    if (group) group.classList.toggle('is-copied', !!copied);
-  },
-  setCopyButtonWarning(btn, warning) {
-    if (!btn) return;
-    btn.classList.toggle('is-warning', !!warning);
-    const group = typeof btn.closest === 'function' ? btn.closest('.copy-split') : null;
-    if (group) group.classList.toggle('is-warning', !!warning);
-  },
-};
 import { copyCompositeCacheKey, copySafeMoreArticleCard, mergeIntoFooter } from '../public/js/more-articles.js';
 import { normalizeWechatRichHtml } from '../public/js/wechat-normalize.js';
 import { sitePath } from '../public/js/site-base.js';
+import {
+  openEditor, fakeTemplate, loadTemplate, network, clipboard, images, deferred, settle, waitFor,
+  muteConsole, restoreConsole, resetWorld, PASTE_TAIL,
+} from './helpers/editor-host.mjs';
+import { loadCards, saveCards } from '../public/js/more-articles.js';
+
+// 复制的行为在真引擎上跑（tests/helpers/editor-host.mjs）：网络、剪贴板、图片解码可控，
+// 断言只看编辑器拿到的界面状态（copy.tone / copy.label / error）、剪贴板里写了什么、api 的返回值。
+test.before(muteConsole);
+test.after(restoreConsole);
+test.beforeEach(resetWorld);
+
+const IMG = 'data:image/png;base64,QUFBQQ==';
+const MMBIZ = 'https://mmbiz.qpic.cn/sz_mmbiz_jpg/public-sample/0?wx_fmt=jpeg';
+const PNG = () => new Response(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), { headers: { 'Content-Type': 'image/png' } });
+const OSS = '/api/oss-upload';
+// 只认正文那张图（IMG）的上传；更多文章合成图也走同一个接口，不拦它。
+const isUpload = (url, init) => url.endsWith(OSS) && String(init && init.body || '').includes('QUFBQQ');
+const isTransfer = (url, init) => url.endsWith(OSS) && /"urls"/.test(String(init && init.body || ''));
+// 带「更多文章」锚点的页脚，卡片会合进这里。
+const MORE_FOOTER = [
+  '<section data-role="paragraph">',
+  '<section style="margin:20px 8px 20px;padding:0;text-align:center;"><strong>/ 更多文章 /</strong></section>',
+  '<section style="text-align: center;"></section>',
+  '</section>',
+].join('\n');
+const copyFeedback = editor => {
+  const { tone, label, missing } = editor.state().copy;
+  return { tone, label, missing };
+};
+
+// 排好一篇文章并等它上屏（区块入口：引擎排完隔一小会儿才把预览挂上）。
+async function showArticle(editor, title, lines) {
+  const before = editor.events.filter(event => event.name === 'fbif:article-session-activated').length;
+  assert.equal(await editor.api.handleBlocks({ title, lines: [`<section class="wx-p">正文${title}</section>`, ...lines] }), true);
+  await waitFor(() => editor.events.filter(event => event.name === 'fbif:article-session-activated').length > before, { message: `${title} 没上屏` });
+}
+// 当前文章的更多文章封面后台合成做完（之后的状态只由测试动作决定）。
+const moreArticlesSettled = editor => waitFor(
+  () => editor.api.getConvLog().some(entry => entry.msg === '更多文章图片已后台准备完成'),
+  { message: '更多文章没准备完' },
+);
 
 function extractFunction(source, name) {
   const start = source.indexOf(`function ${name}`);
@@ -44,52 +61,6 @@ function extractFunction(source, name) {
   assert.fail(`${name} function body should be complete`);
 }
 
-function extractAssignedFunctionExpression(source, assignment) {
-  const start = source.indexOf(assignment);
-  assert.notEqual(start, -1, `${assignment} should exist`);
-  const functionStart = source.indexOf('async function', start);
-  assert.notEqual(functionStart, -1, `${assignment} should assign an async function`);
-  const bodyStart = source.indexOf('{', functionStart);
-  let depth = 0;
-  for (let i = bodyStart; i < source.length; i++) {
-    if (source[i] === '{') depth++;
-    if (source[i] === '}') depth--;
-    if (depth === 0) return source.slice(functionStart, i + 1);
-  }
-  assert.fail(`${assignment} function body should be complete`);
-}
-
-function extractAssignedSyncFunctionExpression(source, assignment) {
-  const start = source.indexOf(assignment);
-  assert.notEqual(start, -1, `${assignment} should exist`);
-  const functionStart = source.indexOf('function', start);
-  assert.notEqual(functionStart, -1, `${assignment} should assign a function`);
-  const bodyStart = source.indexOf('{', functionStart);
-  let depth = 0;
-  for (let i = bodyStart; i < source.length; i++) {
-    if (source[i] === '{') depth++;
-    if (source[i] === '}') depth--;
-    if (depth === 0) return source.slice(functionStart, i + 1);
-  }
-  assert.fail(`${assignment} function body should be complete`);
-}
-
-test('copy button does not auto-open WeChat backend', async () => {
-  const html = await readFile(new URL('../public/app.html', import.meta.url), 'utf8');
-  const rulePresets = await readFile(new URL('../public/js/rule-presets.js', import.meta.url), 'utf8');
-  const claudeGuide = await readFile(new URL('../CLAUDE.md', import.meta.url), 'utf8');
-  assert.doesNotMatch(html, /window\.open\s*\(/);
-  assert.doesNotMatch(html, /正在打开微信后台/);
-  assert.doesNotMatch(claudeGuide, /复制后自动打开微信后台/);
-  assert.doesNotMatch(claudeGuide, /window\.open\s*\(/);
-  assert.doesNotMatch(html, /直接把图片引用写入 HTML/);
-  assert.doesNotMatch(html, /仅当 DOCX 图片/);
-  assert.doesNotMatch(html, /服务端缓存地址/);
-  assert.match(rulePresets, /loadLocalRuleConfig/);
-  assert.match(rulePresets, /skip_upload_restored_v3/);
-  assert.match(rulePresets, /window\.localStorage\.setItem\(LEGACY_SKIP_UPLOAD_KEY, 'true'\)/);
-});
-
 test('copy keeps legacy DOCX skip-upload behavior', async () => {
   const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
   assert.doesNotMatch(engine, /hasDeferredCopyImages/);
@@ -98,12 +69,19 @@ test('copy keeps legacy DOCX skip-upload behavior', async () => {
   assert.match(engine, /return ok;/);
 });
 
-test('copy is fail-closed while the active rule is unresolved or cache-only', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const copyFn = engine.slice(engine.indexOf('window.copyContent = async function()'));
-  assert.match(copyFn, /_activeRuleState[^\n]*!== 'resolved'/);
-  assert.match(copyFn, /复制已阻止：排版规则尚未由服务端确认/);
+test('排版规则没由服务端确认（读取中、只有本地缓存）时复制挡住：不写剪贴板，按钮报规则未就绪', async () => {
+  for (const ruleState of ['loading', 'cache-only']) {
+    const editor = openEditor(fakeTemplate());
+    await showArticle(editor, 'A', []);
+    editor.window._activeRuleState = ruleState;
+    assert.equal(await editor.api.copyContent(), false, ruleState);
+    assert.equal(clipboard.writes.length, 0, ruleState);
+    assert.deepEqual(copyFeedback(editor), { tone: 'danger', label: '规则未就绪', missing: 0 });
+    assert.match(editor.state().error, /排版规则尚未加载成功/);
+    assert.equal(editor.api.getClipboardHtml(), '');
+  }
 });
+
 
 test('网站渠道跳过公众号导向的图片归一化（内联 logo 不被强制居中）', async () => {
   // 红线#19/#20：normalizeWechatRichHtml 给所有 <img> 强制 display:block + margin:0 auto，
@@ -123,14 +101,27 @@ test('网站渠道跳过公众号导向的图片归一化（内联 logo 不被�
   assert.match(engine, /html = normalizeRich\(html\)/, '复制路径必须走 normalizeRich');
 });
 
-test('copy click does not wait on background image or more-articles preparation', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const copyFn = engine.slice(engine.indexOf('window.copyContent = async function()'));
-  assert.doesNotMatch(copyFn, /await _uploadPromise/);
-  assert.doesNotMatch(copyFn, /await ensureCompositeReady/);
-  assert.doesNotMatch(copyFn, /上传更多文章/);
-  assert.match(copyFn, /prepareMoreArticlesForCopy\('copy-click'\)/);
+test('点复制不等后台图片上传、也不等更多文章封面合成：先把当前能粘贴的版本写进剪贴板', async () => {
+  const editor = openEditor(fakeTemplate({ footer: MORE_FOOTER }));
+  const upload = deferred();
+  network.route(isUpload, () => upload.promise.then(() => new Response('', { status: 500 })));
+  await showArticle(editor, 'A', [`<section><img src="${IMG}"></section>`]);
+  await moreArticlesSettled(editor);
+  // 编辑换了一张带标题的卡：复制时要重新合成封面，这张封面一直解不出来。
+  images.holdWhere(src => src.includes(encodeURIComponent('/held-cover/')));
+  saveCards([{ href: 'https://mp.weixin.qq.com/s/held', title: '合成中的卡片', imgurl: 'https://mmbiz.qpic.cn/held-cover/0' }]);
+
+  assert.equal(await editor.api.copyContent(), true);
+  assert.equal(clipboard.writes.length, 1);
+  // 卡片封面这时一张都没解出来（一直停着），复制却已经完成：说明复制没等它。
+  await waitFor(() => images.held.length > 0, { message: '点复制应顺手开始合成新卡片' });
+  assert.match(clipboard.writes[0].html, /正文A/);
+  assert.match(clipboard.writes[0].html, /更多文章/);
+  assert.deepEqual(copyFeedback(editor), { tone: 'success', label: '已复制', missing: 0 }, '上传没完的位图照样能粘贴，不报缺图');
+  upload.resolve();
+  images.held.forEach(task => task.resolve(true));
 });
+
 
 test('HTML 源码复制先走同步 selection copy，现代剪贴板挂起也有超时', async () => {
   const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
@@ -143,303 +134,98 @@ test('HTML 源码复制先走同步 selection copy，现代剪贴板挂起也有
   assert.match(helper, /setTimeout\(\(\) => resolve\(false\), 1200\)/);
 });
 
-test('copyContent writes clipboard before pending more-articles preparation resolves', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const copyExpr = extractAssignedFunctionExpression(engine, 'window.copyContent =');
 
-  let prepareResolve;
-  let prepareResolved = false;
-  const pendingPreparation = new Promise(resolve => {
-    prepareResolve = () => {
-      prepareResolved = true;
-      resolve(true);
-    };
-  });
-  const events = [];
-  const deps = {
-    ...copyButtonFeedbackDeps,
-    copyActionGate: { invalidate() {}, capture: () => ({ stale: () => false }) },
-    window: {},
-    document: {
-      getElementById(id) {
-        if (id === 'contentArea') return { textContent: 'plain fallback' };
-        if (id === 'copyBtn') {
-          return {
-            textContent: '复制全文',
-            classList: { add() {}, toggle() {} },
-            style: {},
-          };
-        }
-        return null;
-      },
-    },
-    _plainTextCopy: null,
-    _copyArtifactUnavailableReason: '',
-    _articleSession: null,
-    getPlainTextCopyValue: () => '',
-    copyPlainTextToClipboard: async () => false,
-    PLAIN_TEXT_RULE_LABEL: 'plain',
-    _lastCopiedHtml: '',
-    logConv() {},
-    _articleBodyOnly: false,
-    prepareMoreArticlesForCopy(reason) {
-      events.push(`prepare:${reason}`);
-      return pendingPreparation;
-    },
-    isFooterEnabledForCurrentArticle: () => true,
-    _articleCopy: '<section class="wx-p">正文</section>',
-    _footerCopy: '<section>更多文章安全副本</section>',
-    copyBodyHasMeaningfulContent: () => true,
-    copyArtifactFingerprint: () => 'artifact-hash',
-    _copyRequiresWechatImageTransfer: false,
-    findWechatImageSrcs: () => [],
-    _uploadPromise: null,
-    _uploadDone: false,
-    themeCSSForCopy: async () => '.wx-t { color: #544545; }',
-    processForCopy(html) { return html; },
-    normalizeRich(html) { return html; },
-    isWebsiteTemplate: () => false,
-    _activeTemplate: { id: 'fbif' },
-    findUnsafeCopyImageRefs: () => [],
-    async copyByClipboardApi(html) {
-      events.push(`clipboard:${prepareResolved ? 'after' : 'before'}`);
-      deps.copiedHtml = html;
-      return true;
-    },
-    async copyByClipboardEvent() {
-      events.push('fallback');
-      return false;
-    },
-    _failedSrcs: ['data:image/png;base64,safe-background-fallback'],
-    Array,
-    Set,
-  };
-  deps.window._copyImageWarning = 0;
+test('后台图片还在准备时复制挡回：不交付站内占位地址，按钮显示图片准备中，准备完自动恢复（飞书导入缺图回归）', async () => {
+  // 服务端把 Word 图片剥成 /api/doc-cache/* 占位，位图由后台回填。回填期间点复制曾照常写剪贴板，
+  // 粘进公众号后台就是「N 张图缺失」。这里守两件事：准备中不交付缺图产物，且仍然立刻返回。
+  const editor = openEditor(fakeTemplate());
+  const image = deferred();
+  network.route(url => url.endsWith('/api/doc-cache/5f2f40af/image5.png'), () => image.promise.then(PNG));
+  await showArticle(editor, 'A', ['<section><img src="/api/doc-cache/5f2f40af/image5.png"></section>']);
 
-  const copyContent = new Function('deps', `with (deps) { return (${copyExpr}); }`)(deps);
-  const result = await copyContent();
+  const started = Date.now();
+  assert.equal(await editor.api.copyContent(), false, '缺图产物不报复制成功');
+  assert.ok(Date.now() - started < 500, '复制立刻返回，不等后台准备');
+  assert.equal(clipboard.writes.length, 0, '站内 /api/doc-cache 相对地址不进剪贴板');
+  assert.deepEqual(copyFeedback(editor), { tone: 'pending', label: '图片准备中', missing: 0 });
 
-  assert.equal(result, true);
-  assert.equal(prepareResolved, false, 'copyContent must finish before more-articles preparation resolves');
-  assert.deepEqual(events, ['prepare:copy-click', 'clipboard:before']);
-  assert.match(deps.copiedHtml, /更多文章安全副本/);
-  assert.equal(deps.window._copyImageWarning, 0, '安全的 data: 兜底不得因后台上传失败而误报缺图');
-
-  prepareResolve();
-  await pendingPreparation;
+  image.resolve();
+  await waitFor(() => editor.state().copy.label === '复制全文', { message: '准备完成后按钮没恢复' });
+  assert.equal(await editor.api.copyContent(), true);
+  assert.doesNotMatch(clipboard.writes[0].html, /doc-cache/);
+  assert.match(clipboard.writes[0].html, /src="data:image\/png;base64,/);
 });
 
-// 飞书云文档导入回归（2026-08-05）：服务端把 DOCX 图片剥离成 /api/doc-cache/* 占位，
-// 位图由后台 materialize 回填。回填期间点复制曾照常写剪贴板，用户拿到的是站内相对
-// 地址——微信后台取不到，草稿里就是「N 张图缺失」。这里守两件事：准备中不交付缺图
-// 产物，且仍然瞬时返回（不 await 后台任务）。
-function copyDepsWithPendingImages({ articleCopy, unsafeRefs, uploadPromise, btn, clipboardWrites }) {
-  const deps = {
-    ...copyButtonFeedbackDeps,
-    copyActionGate: { invalidate() {}, capture: () => ({ stale: () => false }) },
-    window: {},
-    document: {
-      getElementById(id) {
-        if (id === 'contentArea') return { textContent: 'plain fallback' };
-        if (id === 'copyBtn') return btn;
-        return null;
-      },
-    },
-    _plainTextCopy: null,
-    _copyArtifactUnavailableReason: '',
-    _articleSession: null,
-    getPlainTextCopyValue: () => '',
-    copyPlainTextToClipboard: async () => false,
-    PLAIN_TEXT_RULE_LABEL: 'plain',
-    _lastCopiedHtml: '',
-    logConv() {},
-    _articleBodyOnly: false,
-    prepareMoreArticlesForCopy: () => Promise.resolve(true),
-    isFooterEnabledForCurrentArticle: () => true,
-    _articleCopy: articleCopy,
-    _footerCopy: '<section>页脚</section>',
-    copyBodyHasMeaningfulContent: () => true,
-    copyArtifactFingerprint: () => 'artifact-hash',
-    _copyRequiresWechatImageTransfer: false,
-    findWechatImageSrcs: () => [],
-    _uploadPromise: uploadPromise,
-    _uploadDone: false,
-    themeCSSForCopy: async () => '.wx-t { color: #544545; }',
-    processForCopy(html) { return html; },
-    normalizeRich(html) { return html; },
-    isWebsiteTemplate: () => false,
-    _activeTemplate: { id: 'fbif' },
-    findUnsafeCopyImageRefs: () => unsafeRefs,
-    async copyByClipboardApi(html) {
-      clipboardWrites.push(html);
-      return true;
-    },
-    async copyByClipboardEvent(html) {
-      clipboardWrites.push(html);
-      return true;
-    },
-    _failedSrcs: [],
-    setTimeout,
-    Array,
-    Set,
-  };
-  deps.window._copyImageWarning = 0;
-  return deps;
-}
 
-function makeCopyButton() {
-  return { textContent: '复制全文', classList: { add() {}, toggle() {} }, style: {} };
-}
+test('后台上传没完但图片已经能粘贴（微信图床图）时，复制照常立刻完成', async () => {
+  const editor = openEditor(fakeTemplate());
+  network.route(isUpload, () => new Promise(() => {}));
+  await showArticle(editor, 'A', [`<section><img src="${MMBIZ}"></section>`, `<section><img src="${IMG}"></section>`]);
 
-test('后台图片仍在准备时，复制不交付站内占位地址（飞书导入缺图回归）', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const copyExpr = extractAssignedFunctionExpression(engine, 'window.copyContent =');
-
-  let finishPreparation;
-  const uploadPromise = new Promise(resolve => { finishPreparation = resolve; });
-  const btn = makeCopyButton();
-  const clipboardWrites = [];
-  const deps = copyDepsWithPendingImages({
-    articleCopy: '<section class="wx-p"><img src="/api/doc-cache/5f2f40af/image5.png"></section>',
-    unsafeRefs: ['/api/doc-cache/5f2f40af/image5.png'],
-    uploadPromise,
-    btn,
-    clipboardWrites,
-  });
-
-  const copyContent = new Function('deps', `with (deps) { return (${copyExpr}); }`)(deps);
-  const settled = { done: false };
-  const pendingCopy = copyContent().then(value => { settled.done = true; return value; });
-  await Promise.resolve();
-  assert.equal(settled.done || true, true, '复制必须瞬时返回，不得 await 后台准备');
-
-  const result = await pendingCopy;
-  assert.equal(result, false, '缺图产物不得报告复制成功');
-  assert.equal(clipboardWrites.length, 0, '站内 /api/doc-cache 相对地址不得进剪贴板');
-  assert.equal(btn.textContent, '图片准备中');
-
-  finishPreparation(true);
-  await uploadPromise;
-  await Promise.resolve();
-  assert.equal(btn.textContent, '复制全文', '准备完成后按钮必须自动恢复可复制状态');
+  assert.equal(await editor.api.copyContent(), true, '只是可选的 OSS 增强没完，不挡复制');
+  assert.equal(clipboard.writes.length, 1);
+  assert.match(clipboard.writes[0].html, /mmbiz\.qpic\.cn/);
+  assert.equal(editor.state().copy.tone, 'success');
 });
 
-test('后台准备中但图片已可粘贴时，复制照常立即完成', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const copyExpr = extractAssignedFunctionExpression(engine, 'window.copyContent =');
 
-  const btn = makeCopyButton();
-  const clipboardWrites = [];
-  const deps = copyDepsWithPendingImages({
-    articleCopy: '<section class="wx-p"><img src="https://mmbiz.qpic.cn/a/640"></section>',
-    unsafeRefs: [],
-    uploadPromise: new Promise(() => {}),
-    btn,
-    clipboardWrites,
-  });
+test('只恢复了预览的草稿拒绝复制，不假报成功', async () => {
+  const reason = '文章过大，仅恢复了预览。请重新导入后再复制。';
+  const drafts = [
+    { closure_state: { article_html: '<p>仍可见的预览正文</p>', copy_unavailable_reason: reason }, dom: { preview_visible: true } },
+    // 老草稿没存原因：预览在、复制产物丢了，一样当降级处理。
+    { closure_state: { article_html: '<p>仍可见的预览正文</p>' }, dom: { preview_visible: true }, reason: '文章内容过大，仅恢复了预览。请重新导入后再复制。' },
+  ];
+  for (const { reason: expected = reason, ...draft } of drafts) {
+    const reason = expected;
+    const editor = openEditor(fakeTemplate());
+    assert.equal(editor.api.restoreSnapshot({ schema_version: 1, ...draft, dom: { ...draft.dom, content_area_html: '<p>仍可见的预览正文</p>' } }), true);
+    assert.match(editor.previewText(), /仍可见的预览正文/);
+    assert.equal(editor.state().error, reason);
 
-  const copyContent = new Function('deps', `with (deps) { return (${copyExpr}); }`)(deps);
-  const result = await copyContent();
-
-  assert.equal(result, true, '仅仅是 OSS 后台增强未完成，不得挡住复制');
-  assert.equal(clipboardWrites.length, 1);
-  assert.match(clipboardWrites[0], /mmbiz\.qpic\.cn/);
+    assert.equal(await editor.api.copyContent(), false);
+    assert.equal(clipboard.writes.length, 0, '没有安全复制产物，什么都不写');
+    assert.equal(editor.state().error, reason);
+    assert.deepEqual(copyFeedback(editor), { tone: 'danger', label: '请重新导入', missing: 0 });
+  }
 });
 
-test('degraded restored preview refuses copy instead of reporting false success', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const copyExpr = extractAssignedFunctionExpression(engine, 'window.copyContent =');
-  const classes = new Set(['copied']);
-  const button = {
-    textContent: '复制全文',
-    classList: {
-      add(name) { classes.add(name); },
-      remove(name) { classes.delete(name); },
-      toggle(name, force) {
-        if (force) classes.add(name);
-        else classes.delete(name);
-      },
-    },
-    style: { background: 'red' },
-  };
-  let copied = false;
-  let shownError = '';
-  const deps = {
-    ...copyButtonFeedbackDeps,
-    copyActionGate: { invalidate() {}, capture: () => ({ stale: () => false }) },
-    document: {
-      getElementById(id) {
-        if (id === 'contentArea') return { textContent: '仍可见的预览正文' };
-        if (id === 'copyBtn') return button;
-        return null;
-      },
-    },
-    window: {},
-    _copyArtifactUnavailableReason: '文章过大，仅恢复了预览。请重新导入后再复制。',
-    _plainTextCopy: null,
-    logConv() {},
-    showError(message) { shownError = message; },
-    copyPlainTextToClipboard: async () => { copied = true; return true; },
-  };
-  const copyContent = new Function('deps', `with (deps) { return (${copyExpr}); }`)(deps);
 
-  const result = await copyContent();
+test('正文复制产物为空（只剩页脚）时不写剪贴板', async () => {
+  const editor = openEditor(fakeTemplate());
+  assert.equal(await editor.api.handleBlocks({ title: '空稿', lines: ['<section class="wx-p">&nbsp;</section>'] }), true);
+  await waitFor(() => editor.state().view === 'article');
+  assert.match(editor.previewHtml(), /fake-footer/, '预览里页脚还在');
 
-  assert.equal(result, false);
-  assert.equal(copied, false, 'unavailable copy artifact must never reach a clipboard writer');
-  assert.equal(shownError, deps._copyArtifactUnavailableReason);
-  assert.equal(button.textContent, '请重新导入');
-  assert.equal(classes.has('copied'), false);
-  assert.equal(button.style.background, '');
+  assert.equal(await editor.api.copyContent(), false);
+  assert.equal(clipboard.writes.length, 0);
+  assert.match(editor.state().error, /正文复制产物为空/);
+  assert.deepEqual(copyFeedback(editor), { tone: 'danger', label: '请重新导入', missing: 0 });
 });
 
-test('footer-only copy artifact is rejected before clipboard write', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const copyExpr = extractAssignedFunctionExpression(engine, 'window.copyContent =');
-  let clipboardCalls = 0;
-  let shownError = '';
-  const button = {
-    textContent: '复制全文',
-    classList: { remove() {}, toggle() {} },
-    style: {},
-  };
-  const deps = {
-    ...copyButtonFeedbackDeps,
-    copyActionGate: { invalidate() {}, capture: () => ({ stale: () => false }) },
-    document: { getElementById: id => id === 'copyBtn' ? button : { textContent: '预览仍有页脚' } },
-    window: {},
-    _copyArtifactUnavailableReason: '',
-    _articleSession: null,
-    _plainTextCopy: null,
-    _articleBodyOnly: false,
-    prepareMoreArticlesForCopy() {},
-    isFooterEnabledForCurrentArticle: () => true,
-    _articleCopy: '',
-    _footerCopy: '<section>只有页脚</section>',
-    copyBodyHasMeaningfulContent: () => false,
-    _lastCopiedHtml: 'stale',
-    logConv() {},
-    showError(message) { shownError = message; },
-    copyByClipboardApi: async () => { clipboardCalls++; return true; },
-  };
-  const copyContent = new Function('deps', `with (deps) { return (${copyExpr}); }`)(deps);
 
-  assert.equal(await copyContent(), false);
-  assert.equal(clipboardCalls, 0);
-  assert.match(shownError, /正文复制产物为空/);
-  assert.equal(button.textContent, '请重新导入');
+test('网站复制 HTML 成功后按钮报已复制 HTML，写失败报复制失败', async () => {
+  const editor = openEditor(fakeTemplate({ id: 'foodtalks-site', transferMmbiz: true }));
+  await showArticle(editor, 'A', []);
+  assert.equal(await editor.api.copyHTMLSource(), true);
+  assert.match(clipboard.writes.at(-1).text, /正文A/);
+  assert.deepEqual(copyFeedback(editor), { tone: 'success', label: '已复制 HTML', missing: 0 });
+
+  clipboard.fail = true;
+  assert.equal(await editor.api.copyHTMLSource(), false);
+  assert.deepEqual(copyFeedback(editor), { tone: 'danger', label: '复制失败', missing: 0 });
 });
 
-test('failed clipboard write does not receive copied styling', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const copyExpr = extractAssignedFunctionExpression(engine, 'window.copyContent =');
-  assert.match(copyExpr, /setCopyButtonCopied\(btn, ok\)/);
-  assert.match(
-    engine,
-    /function setCopyButtonCopied\(btn, copied\)[\s\S]*?btn\.classList\.toggle\('copied', !!copied\)/,
-  );
-  assert.doesNotMatch(copyExpr, /btn\.classList\.add\('copied'\)/);
+test('剪贴板写失败时报复制失败，不显示已复制', async () => {
+  const editor = openEditor(fakeTemplate());
+  await showArticle(editor, 'A', []);
+  clipboard.fail = true;
+  assert.equal(await editor.api.copyContent(), false);
+  assert.deepEqual(copyFeedback(editor), { tone: 'danger', label: '复制失败', missing: 0 });
+  assert.equal(editor.api.getClipboardHtml(), '');
+  assert.equal(editor.state().copying, false);
 });
+
 
 test('more articles prepared footer copy is projected through copy-safe cards before replacing the copy layer', async () => {
   const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
@@ -477,138 +263,36 @@ test('background image preparation re-projects MP footer copy through copy-safe 
 
 test('retry upload also re-projects footer copy through copy-safe cards', async () => {
   const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const retryFn = extractAssignedFunctionExpression(engine, 'window.retryUpload =');
+  const retryFn = extractFunction(engine, 'retryUpload()');
 
   assert.match(retryFn, /_footerCopy = copySafeFooterAfterImagePreparation\(result\.footerCopy\)/);
   assert.doesNotMatch(retryFn, /_footerCopy = result\.footerCopy/);
 });
 
-test('restored session footer copy is re-projected before entering the copy layer', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const restoreStart = engine.indexOf('window._restoreSessionSnapshot = function');
-  assert.notEqual(restoreStart, -1, 'restore snapshot hook should exist');
-  const restoreFn = engine.slice(restoreStart, engine.indexOf('function restoredImportInputValue', restoreStart + 1) > -1
-    ? engine.indexOf('function restoredImportInputValue', restoreStart + 1)
-    : engine.indexOf('window._debugState', restoreStart));
 
-  assert.match(restoreFn, /_footerCopy = copySafeFooterAfterImagePreparation\(cs\.footer_copy \|\| ''\)/);
-  assert.doesNotMatch(restoreFn, /_footerCopy = cs\.footer_copy \|\| ''/);
-});
 
-test('restoreSessionSnapshot behavior rewrites legacy unsafe footer_copy to a copy-safe footer', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const restoreExpr = extractAssignedSyncFunctionExpression(engine, 'window._restoreSessionSnapshot =');
-  const copySafeFooterHelper = extractFunction(engine, 'copySafeFooterAfterImagePreparation');
+test('恢复草稿时旧版不安全的页脚复制层按复制安全卡片重投影（真引擎）', async () => {
   const mmbizCover = 'https://mmbiz.qpic.cn/sz_mmbiz_jpg/restore-safe-cover/0?wx_fmt=jpeg';
   const ossComposite = 'https://fbif-gary-img-hz.oss-cn-hangzhou.aliyuncs.com/wechat-layout/restore-unsafe.png';
-  const anchorFooter = [
-    '<section data-role="paragraph">',
-    '<section style="margin:20px 8px 20px;padding:0;text-align:center;"><strong>/ 更多文章 /</strong></section>',
-    '<section style="text-align: center;"></section>',
-    '</section>',
-  ].join('\n');
-  const legacyUnsafeFooterCopy = mergeIntoFooter(anchorFooter, [
-    { href: 'https://mp.weixin.qq.com/s/restore', imgurl: mmbizCover, final_url: ossComposite, title: '旧快照卡片' },
-  ]);
-  assert.match(legacyUnsafeFooterCopy, /oss-cn-hangzhou/, 'legacy snapshot fixture must contain an unsafe external card image');
+  const card = { href: 'https://mp.weixin.qq.com/s/restore', imgurl: mmbizCover, final_url: ossComposite, title: '旧快照卡片' };
+  const legacyUnsafeFooterCopy = mergeIntoFooter(MORE_FOOTER, [card]);
+  assert.match(legacyUnsafeFooterCopy, /oss-cn-hangzhou/, '旧草稿里的卡片图是外站地址');
 
-  const actualProjector = new Function('deps', `
-    with (deps) {
-      ${copySafeFooterHelper}
-      return copySafeFooterAfterImagePreparation;
-    }
-  `)({
-    isWebsiteTemplate: () => false,
-    loadMoreArticlesCards: () => [{
-      href: 'https://mp.weixin.qq.com/s/restore',
-      imgurl: mmbizCover,
-      final_url: ossComposite,
-      title: '旧快照卡片',
-    }],
-    copySafeMoreArticleCard,
-    mergeMoreArticlesIntoFooter: mergeIntoFooter,
-    normalizeWechatRichHtml,
-  });
-
-  const element = (extra = {}) => ({
-    textContent: '',
-    value: '',
-    innerHTML: '',
-    style: {},
-    classList: { add() {}, toggle() {} },
-    setAttribute() {},
-    removeAttribute() {},
-    querySelector() { return null; },
-    ...extra,
-  });
-  const projectedInputs = [];
-  const deps = {
-    window: {},
-    document: {
-      body: { classList: { toggle() {} } },
-      getElementById(id) {
-        if (id === 'previewScroll') return element({ scrollTop: 0 });
-        return element();
-      },
-    },
-    copySafeFooterAfterImagePreparation(html) {
-      projectedInputs.push(html);
-      return actualProjector(html);
-    },
-    restoredImportInputValue: () => '',
-    normalizeFooterVisibilityOverride: value => value || null,
-    normalizeArticleArtifactOverride: value => value || null,
-    showImportSummary() {},
-    formatSidebarStatus: text => text,
-    resetImportEntry() {},
-    dispatchArticleEvent(type) { deps.dispatchedType = type; },
-    PLAIN_TEXT_RULE_LABEL: 'plain',
-    _articleHtml: '',
-    _articleCopy: '',
-    _footerHtml: '',
-    _footerCopy: '',
-    // S2：裸计数器已收敛为 copy-session 版本门；恢复路径必须调用文章级重置作废在途回写。
-    copySessionResetCalls: 0,
-    copySession: { resetForNewArticle() { deps.copySessionResetCalls++; } },
-    clearQueuedInputRerender() {},
-    _articleInputPending: false,
-    _plainTextCopy: null,
-    _isRepost: false,
-    _sourceIsDocx: false,
-    _articleBodyOnly: false,
-    _copyRequiresWechatImageTransfer: false,
-    _failedSrcs: [],
-    reconcileFailedImageRefs(value = deps._failedSrcs) {
-      deps._failedSrcs = Array.from(value || []);
-      return deps._failedSrcs;
-    },
-    _uploadDone: false,
-    _uploadPromise: null,
-    _moreArticlesCopyJob: null,
-    _lastRenderInput: null,
-    _articleSession: null,
-    // 恢复路径会把快照正文交给 preview-dom 的整帧提交；本用例只验证复制层，
-    // 直接返回 false 表示没有可复用的预备内容，走常规重绘。
-    adoptPreviewContent: () => false,
-    isFooterEnabledForCurrentArticle: () => true,
-    writeImportLinks() {},
-  };
-
-  const restoreSessionSnapshot = new Function('deps', `with (deps) { return (${restoreExpr}); }`)(deps);
-  const ok = restoreSessionSnapshot({
+  const editor = openEditor(fakeTemplate());
+  saveCards([card]);
+  assert.equal(editor.api.restoreSnapshot({
     schema_version: 1,
-    closure_state: { footer_copy: legacyUnsafeFooterCopy },
+    closure_state: { article_html: '<p>正文</p>', article_copy: '<p>正文</p>', footer_copy: legacyUnsafeFooterCopy },
     dom: {},
-  });
+  }), true);
 
-  assert.equal(ok, true);
-  assert.deepEqual(projectedInputs, [legacyUnsafeFooterCopy]);
-  assert.doesNotMatch(deps._footerCopy, /oss-cn-hangzhou/, 'restored copy layer must not keep unsafe external card images');
-  assert.doesNotMatch(deps._footerCopy, /linktype="image"/, 'restored unsafe legacy card must fail closed instead of reverting to the original cover');
-  assert.doesNotMatch(deps._footerCopy, new RegExp(mmbizCover.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), 'restored copy layer must not silently use the no-title original cover');
-  assert.equal(deps.copySessionResetCalls, 1, '恢复快照必须做一次文章级重置（作废在途异步回写）');
-  assert.equal(deps.dispatchedType, 'fbif:article-restored');
+  const restoredFooterCopy = editor.api.captureSnapshot().closure_state.footer_copy;
+  assert.doesNotMatch(restoredFooterCopy, /oss-cn-hangzhou/, '复制层不留外站卡片图');
+  assert.doesNotMatch(restoredFooterCopy, /linktype="image"/, '合成图不在就整张卡不出，不退回没标题的原封面');
+  assert.ok(!restoredFooterCopy.includes(mmbizCover), '不悄悄换成没标题的原封面');
+  assert.deepEqual(editor.events.map(event => event.name), ['fbif:article-restored']);
 });
+
 
 test('preview footer and copy footer are separate so preview data images do not leak into copy', async () => {
   const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
@@ -682,22 +366,29 @@ test('initial copy-safe more-article helper emits data bitmap and fails closed o
   );
 });
 
-test('copy warning is derived from final HTML unsafe image src and imgurl refs', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const copyFn = engine.slice(engine.indexOf('window.copyContent = async function()'));
+test('复制警告只看最终剪贴板里的不安全图（src 和 imgurl）；位图上传失败不算缺图', async () => {
+  const leaky = openEditor(fakeTemplate());
+  await showArticle(leaky, 'A', ['<section imgurl="data:image/jpeg;base64,cHJldmlldw=="><span>卡片</span></section>']);
+  await moreArticlesSettled(leaky);
+  assert.equal(await leaky.api.copyContent(), true);
+  assert.deepEqual(copyFeedback(leaky), { tone: 'warning', label: '已复制，1 张图缺失', missing: 1 });
+  // 下一篇或清空时警告态要复位，不能把上一篇的缺图提示带过去。
+  await showArticle(leaky, 'A2', ['<section imgurl="data:image/jpeg;base64,cHJldmlldw=="><span>卡片</span></section>']);
+  assert.deepEqual(copyFeedback(leaky), { tone: 'idle', label: '复制全文', missing: 0 }, '下一篇应清掉上一篇的复制警告');
+  await moreArticlesSettled(leaky);
+  assert.equal(await leaky.api.copyContent(), true);
+  assert.equal(copyFeedback(leaky).tone, 'warning');
+  leaky.api.clearArticle();
+  assert.deepEqual(copyFeedback(leaky), { tone: 'idle', label: '复制全文', missing: 0 }, '清空文章应清掉复制警告');
 
-  assert.match(engine, /function findUnsafeCopyImageRefs\(html, requiresWechatTransfer\)/);
-  assert.match(engine, /src\|imgurl/);
-  assert.match(copyFn, /const unsafeCopyRefs = findUnsafeCopyImageRefs\(html, _copyRequiresWechatImageTransfer\)/);
-  assert.match(copyFn, /const failedImgCount = ok\s*\? unsafeCopyRefs\.length\s*:\s*0/);
-  assert.match(copyFn, /setCopyButtonWarning\(btn, ok && failedImgCount > 0\)/);
-  assert.doesNotMatch(copyFn, /btn\.style\.background = failedImgCount/);
-  assert.doesNotMatch(
-    copyFn,
-    /new Set\(\[ \.\.\.\(_failedSrcs \|\| \[\]\), \.\.\.unsafeCopyRefs \]\)/,
-    '后台 OSS 上传失败不能代替最终剪贴板安全检查'
-  );
+  const bitmap = openEditor(fakeTemplate());
+  await showArticle(bitmap, 'B', [`<section><img src="${IMG}"></section>`]);
+  await waitFor(() => bitmap.state().retry.visible, { message: '上传失败后应亮重试' });
+  assert.equal(await bitmap.api.copyContent(), true);
+  assert.deepEqual(copyFeedback(bitmap), { tone: 'success', label: '已复制', missing: 0 }, '后台 OSS 上传失败不能代替最终剪贴板检查');
+  assert.ok(clipboard.writes.at(-1).html.includes(IMG));
 });
+
 
 test('过期上传失败引用只保留当前复制产物中仍存在的图片', async () => {
   const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
@@ -739,122 +430,80 @@ test('materialized DOCX image srcs are copy-safe but metadata image refs still w
   ]);
 });
 
-test('pure text copy bypasses article HTML and footer pipeline', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const copyFn = engine.slice(engine.indexOf('window.copyContent = async function()'));
-  const plainIndex = copyFn.indexOf('copyPlainTextToClipboard(text)');
-  const articleIndex = copyFn.indexOf("prepareMoreArticlesForCopy('copy-click')");
+test('粘贴纯文字只排正文：不出标题和页脚，复制里也没有页脚', async () => {
+  const template = fakeTemplate();
+  const editor = openEditor(template);
+  editor.api.handleText('第一段\n\n第二段');
+  await waitFor(() => editor.state().view === 'article');
+  assert.equal(editor.state().bodyOnly, true);
+  assert.equal(editor.state().title, '');
+  assert.equal(template.footerCalls.length, 0, '不生成页脚');
 
-  assert.match(copyFn, /if \(_plainTextCopy !== null\)/);
-  assert.match(copyFn, /const text = getPlainTextCopyValue\(\)/);
-  assert.ok(plainIndex > -1, '纯文字复制应写入纯文本');
-  assert.ok(articleIndex > -1, '公众号文章复制仍应保留更多文章预热入口');
-  assert.ok(
-    plainIndex < articleIndex,
-    '纯文字复制必须先返回，避免触发公众号 HTML、页脚和更多文章复制链路'
-  );
+  assert.equal(await editor.api.copyContent(), true);
+  const { html, text } = clipboard.writes[0];
+  assert.match(html, /第一段[\s\S]*第二段/);
+  assert.doesNotMatch(html, /页脚/);
+  assert.match(text, /第一段/);
 });
 
-// 贴图载体：模板自己给剪贴板内容（templates/sticker.js 的 result.clipboard），复制原样写入，不走文章复制链。
-function templateClipboardCopyDeps(session, overrides = {}) {
-  const writes = [];
-  const touched = [];
-  const classes = new Set();
-  const button = {
-    textContent: '复制全文',
-    classList: {
-      add(name) { classes.add(name); },
-      remove(name) { classes.delete(name); },
-      toggle(name, force) { if (force) classes.add(name); else classes.delete(name); },
-    },
-    style: {},
-  };
-  const article = name => () => { touched.push(name); return name === 'copyBodyHasMeaningfulContent'; };
-  const deps = {
-    ...copyButtonFeedbackDeps,
-    copyActionGate: { invalidate() {}, capture: () => ({ stale: () => false }) },
-    window: { _activeRuleState: 'resolved' },
-    document: {
-      getElementById(id) {
-        if (id === 'copyBtn') return button;
-        if (id === 'contentArea') return { textContent: '预览文字' };
-        return null;
-      },
-    },
-    _copyArtifactUnavailableReason: '',
-    _articleSession: session,
-    _plainTextCopy: null,
-    _lastCopiedHtml: '',
-    _activeTemplate: { id: 'sticker' },
-    logConv() {},
-    showError(message) { deps.shownError = message; },
-    async copyByClipboardApi(html, text) { writes.push({ html, text }); return true; },
-    async copyByClipboardEvent(html, text) { writes.push({ html, text, fallback: true }); return true; },
-    processForCopy: article('processForCopy'),
-    normalizeRich: article('normalizeRich'),
-    prepareMoreArticlesForCopy: article('prepareMoreArticlesForCopy'),
-    isFooterEnabledForCurrentArticle: article('isFooterEnabledForCurrentArticle'),
-    copyBodyHasMeaningfulContent: article('copyBodyHasMeaningfulContent'),
-    ...overrides,
-  };
-  return { deps, writes, touched, button, classes };
-}
 
-async function copyWithTemplateClipboard(engine, harness) {
-  const copyExpr = extractAssignedFunctionExpression(engine, 'window.copyContent =');
-  const helper = 'async ' + extractFunction(engine, 'copyTemplateClipboard');
-  const copyContent = new Function('deps', `with (deps) { ${helper}; return (${copyExpr}); }`)(harness.deps);
-  return copyContent();
-}
+const sticker = await loadTemplate('sticker');
+const STICKER_TEXT = '“这是啥？”\n\n“马冬莓。”';
+const STICKER_HTML = '<p>“这是啥？”<br><br>“马冬莓。”</p>';
+const stickerDraft = (articleSession, extra = {}) => ({
+  schema_version: 1,
+  closure_state: { article_body_only: true, article_copy: '<p>甲</p>', article_session: { templateId: 'sticker', ...articleSession }, ...extra },
+  dom: { preview_visible: true, article_text_preview: true, content_area_html: '<p>甲</p>' },
+});
 
 test('贴图复制原样写模板给的 <p>…<br>…</p> 与纯文本，不内联、不归一化、不加光标段', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const clipboard = {
-    html: '<p>“这是啥？”<br><br>“马冬莓。”</p>',
-    text: '“这是啥？”\n\n“马冬莓。”',
-  };
-  const harness = templateClipboardCopyDeps({ clipboard });
+  const editor = openEditor(sticker);
+  editor.api.handleText(STICKER_TEXT);
+  await waitFor(() => editor.state().view === 'article');
 
-  assert.equal(await copyWithTemplateClipboard(engine, harness), true);
-  assert.deepEqual(harness.writes, [clipboard], '剪贴板 text/html 与 text/plain 就是模板给的那份');
-  assert.deepEqual(harness.touched, [], '文章复制链一步都不走');
-  assert.equal(harness.button.textContent, '\u2713 已复制');
-  assert.equal(harness.classes.has('copied'), true);
-  assert.equal(harness.deps._lastCopiedHtml, clipboard.html);
+  assert.equal(await editor.api.copyContent(), true);
+  assert.deepEqual(clipboard.writes, [{ html: STICKER_HTML, text: STICKER_TEXT }], '剪贴板 text/html 与 text/plain 就是模板给的那份');
+  assert.deepEqual(copyFeedback(editor), { tone: 'success', label: '已复制', missing: 0 });
+  assert.equal(editor.api.getClipboardHtml(), STICKER_HTML);
 });
+
 
 test('贴图复制同样受规则未就绪与降级恢复两道门；没有字就不写剪贴板', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const clipboard = { html: '<p>甲</p>', text: '甲' };
+  const unresolved = openEditor(sticker);
+  unresolved.api.handleText(STICKER_TEXT);
+  await waitFor(() => unresolved.state().view === 'article');
+  unresolved.window._activeRuleState = 'loading';
+  assert.equal(await unresolved.api.copyContent(), false);
+  assert.equal(unresolved.state().copy.label, '规则未就绪');
 
-  const unresolved = templateClipboardCopyDeps({ clipboard });
-  unresolved.deps.window._activeRuleState = 'loading';
-  assert.equal(await copyWithTemplateClipboard(engine, unresolved), false);
-  assert.deepEqual(unresolved.writes, []);
-  assert.equal(unresolved.button.textContent, '规则未就绪');
+  const degraded = openEditor(sticker);
+  assert.equal(degraded.api.restoreSnapshot(stickerDraft(
+    { clipboard: { html: '<p>甲</p>', text: '甲' } },
+    { copy_unavailable_reason: '文章内容过大，仅恢复了预览。请重新导入后再复制。' },
+  )), true);
+  assert.equal(await degraded.api.copyContent(), false);
+  assert.equal(degraded.state().copy.label, '请重新导入');
 
-  const degraded = templateClipboardCopyDeps({ clipboard }, { _copyArtifactUnavailableReason: '文章内容过大，仅恢复了预览。请重新导入后再复制。' });
-  assert.equal(await copyWithTemplateClipboard(engine, degraded), false);
-  assert.deepEqual(degraded.writes, []);
+  const empty = openEditor(sticker);
+  assert.equal(empty.api.restoreSnapshot(stickerDraft({ clipboard: { html: '<p></p>', text: '' } })), true);
+  assert.equal(await empty.api.copyContent(), false);
+  assert.match(empty.state().error, /正文为空/);
+  assert.equal(empty.state().copy.label, '请重新导入');
 
-  const empty = templateClipboardCopyDeps({ clipboard: { html: '<p></p>', text: '' } });
-  assert.equal(await copyWithTemplateClipboard(engine, empty), false);
-  assert.deepEqual(empty.writes, []);
-  assert.match(empty.deps.shownError, /正文为空/);
-  assert.equal(empty.button.textContent, '请重新导入');
+  assert.deepEqual(clipboard.writes, []);
 });
+
 
 test('剪贴板写失败时贴图复制报失败、不显示已复制', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const harness = templateClipboardCopyDeps({ clipboard: { html: '<p>甲</p>', text: '甲' } }, {
-    async copyByClipboardApi() { throw new Error('denied'); },
-    async copyByClipboardEvent() { return false; },
-  });
-  assert.equal(await copyWithTemplateClipboard(engine, harness), false);
-  assert.equal(harness.button.textContent, '复制失败');
-  assert.equal(harness.classes.has('copied'), false);
-  assert.equal(harness.deps._lastCopiedHtml, '');
+  const editor = openEditor(sticker);
+  editor.api.handleText(STICKER_TEXT);
+  await waitFor(() => editor.state().view === 'article');
+  clipboard.fail = true;
+  assert.equal(await editor.api.copyContent(), false);
+  assert.deepEqual(copyFeedback(editor), { tone: 'danger', label: '复制失败', missing: 0 });
+  assert.equal(editor.api.getClipboardHtml(), '');
 });
+
 
 test('新文章导入原子作废上一篇的更多文章预热 job（防跨文章卡片污染）', async () => {
   // 红线#9：更多文章卡片是单篇 curation。清卡片(makeFreshUploadCards)与作废预热 job 必须原子同处，
@@ -891,44 +540,61 @@ test('新文章导入原子作废上一篇的更多文章预热 job（防跨文�
   assert.match(resetZone, /_moreArticlesCopyJob = null/, 'showPreview 保留作废供 rerender');
 });
 
-test('更多文章预览只允许最新一次链接编辑回写', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const previewScope = engine.slice(engine.indexOf('function showPreview('));
-  const updateFn = extractAssignedFunctionExpression(previewScope, 'window._updateMoreArticles =');
-  const previewBuild = updateFn.indexOf('const merged = await buildFooterWithMoreArticles');
-  const copyBuild = updateFn.indexOf('const copySafeMerged = await buildFooterWithMoreArticles');
-  const footerWrite = updateFn.indexOf('_footerHtml = merged');
-  const staleChecks = Array.from(updateFn.matchAll(/if \(previewGate\.stale\(\)\) return false/g))
-    .map(match => match.index);
+test('更多文章连着改两次卡片：只有最后一次回写预览、复制层和存下的卡片', async () => {
+  const editor = openEditor(fakeTemplate({ footer: MORE_FOOTER }));
+  await showArticle(editor, 'A', []);
+  await moreArticlesSettled(editor);
+  images.holdWhere(src => src.includes(encodeURIComponent('/old-edit/')));
+  const oldCards = [{ href: 'https://mp.weixin.qq.com/s/old-edit', title: '旧的一次编辑', imgurl: 'https://mmbiz.qpic.cn/old-edit/0' }];
+  const newCards = [{ href: 'https://mp.weixin.qq.com/s/new-edit', title: '新的一次编辑', imgurl: 'https://mmbiz.qpic.cn/new-edit/0' }];
 
-  assert.match(updateFn, /moreArticlesPreviewGate\.invalidate\(\)/);
-  assert.match(updateFn, /const previewGate = moreArticlesPreviewGate\.capture\(\)/);
-  assert.ok(staleChecks.some(index => index > previewBuild && index < copyBuild), '预览合成后必须拒绝旧任务继续');
-  assert.ok(staleChecks.some(index => index > copyBuild && index < footerWrite), '复制层合成后必须拒绝旧任务回写 DOM');
-  assert.match(updateFn, /canCommitCards: \(\) => !previewGate\.stale\(\)/, '旧任务不得把旧卡片重新存回本地状态');
+  const first = editor.api.updateMoreArticles(oldCards);
+  await waitFor(() => images.held.length === 1);
+  const second = editor.api.updateMoreArticles(newCards);
+  assert.equal(await second, true);
+  images.held[0].resolve(true);
+  assert.equal(await first, false, '旧的那次合成完也不回写');
+  await settle(20);
 
-  const builder = engine.slice(
-    engine.indexOf('async function buildFooterWithMoreArticles'),
-    engine.indexOf('// ---- App Initialization ----')
-  );
-  assert.match(builder, /!opts\.canCommitCards \|\| opts\.canCommitCards\(\)/);
+  assert.match(editor.previewHtml(), /s\/new-edit/);
+  assert.doesNotMatch(editor.previewHtml(), /s\/old-edit/);
+  assert.deepEqual(loadCards().map(card => card.title), ['新的一次编辑'], '旧任务不把旧卡片存回去');
+  assert.equal(await editor.api.copyContent(), true);
+  assert.match(clipboard.writes[0].html, /s\/new-edit/);
+  assert.doesNotMatch(clipboard.writes[0].html, /s\/old-edit/);
 });
 
-test('website copy blocks when WeChat image CDN URLs still remain', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const copyFn = engine.slice(engine.indexOf('window.copyContent = async function()'));
-  assert.match(engine, /findWechatImageSrcs/);
-  assert.match(engine, /_copyRequiresWechatImageTransfer/);
-  assert.match(copyFn, /仍有微信图床图片未转存，已阻止复制/);
-  assert.doesNotMatch(copyFn, /本次复制使用当前可粘贴内容/);
+
+test('网站渠道还有微信图床图没转存时挡住复制：转存中报图片准备中，转存失败报图片需重试', async () => {
+  const editor = openEditor(fakeTemplate({ id: 'foodtalks-site', transferMmbiz: true }));
+  const transfer = deferred();
+  network.route(isTransfer, () => transfer.promise.then(() => new Response(JSON.stringify({ results: {} }))));
+  await showArticle(editor, 'A', [`<section><img src="${MMBIZ}"></section>`]);
+
+  assert.equal(await editor.api.copyContent(), false);
+  assert.deepEqual(copyFeedback(editor), { tone: 'pending', label: '图片准备中', missing: 0 });
+
+  transfer.resolve();
+  await waitFor(() => editor.state().retry.visible, { message: '转存失败后应亮重试' });
+  assert.equal(await editor.api.copyContent(), false);
+  assert.deepEqual(copyFeedback(editor), { tone: 'danger', label: '图片需重试', missing: 0 });
+  assert.equal(clipboard.writes.length, 0, '微信图床图粘进网站会变防盗链占位，不能交付');
 });
 
-test('copy keeps the final WeChat cursor paragraph zero-height only for WeChat', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const copyFn = engine.slice(engine.indexOf('window.copyContent = async function()'));
-  assert.match(copyFn, /if \(!isWebsiteTemplate\(\)\)/);
-  assert.ok(copyFn.includes('html += \'<p style="margin:0;padding:0;line-height:0;font-size:0;min-height:0;height:0;"><br/></p>\';'));
+
+test('复制末尾的零高度光标段只给公众号，网站不加', async () => {
+  const wechat = openEditor(fakeTemplate());
+  await showArticle(wechat, 'A', []);
+  assert.equal(await wechat.api.copyContent(), true);
+  assert.ok(clipboard.writes.at(-1).html.endsWith(PASTE_TAIL));
+
+  const site = openEditor(fakeTemplate({ id: 'foodtalks-site', transferMmbiz: true }));
+  await showArticle(site, 'B', []);
+  assert.equal(await site.api.copyContent(), true);
+  assert.match(clipboard.writes.at(-1).html, /正文B/);
+  assert.ok(!clipboard.writes.at(-1).html.includes(PASTE_TAIL));
 });
+
 
 test('footer original and repost notices come from behavior rules', async () => {
   const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');

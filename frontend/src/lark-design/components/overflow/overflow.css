@@ -1,0 +1,12 @@
+.lark-overflow {
+  display: flex;
+  flex-wrap: wrap;
+  position: relative;
+}
+
+.lark-overflow,
+.lark-overflow__item,
+.lark-overflow__rest,
+.lark-overflow__suffix {
+  box-sizing: border-box;
+}

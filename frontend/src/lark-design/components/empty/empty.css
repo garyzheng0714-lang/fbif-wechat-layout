@@ -1,0 +1,60 @@
+.lark-empty {
+  align-items: center;
+  box-sizing: border-box;
+  color: var(--lark-text-title);
+  display: flex;
+  flex-direction: column;
+  font-size: 14px;
+  font-variant: tabular-nums;
+  line-height: 1.5715;
+  list-style: none;
+  margin: 0 auto;
+  max-width: 250px;
+  padding: 0;
+  position: relative;
+  text-align: center;
+}
+
+.lark-empty-image {
+  box-sizing: border-box;
+  line-height: 0;
+}
+
+.lark-empty-image img {
+  display: block;
+  height: 100%;
+  margin: 0 auto;
+}
+
+.lark-empty-image + .lark-empty-description,
+.lark-empty-image + .lark-empty-title {
+  margin-top: 16px;
+}
+
+.lark-empty-title {
+  box-sizing: border-box;
+  color: var(--lark-text-title);
+  margin-bottom: 4px;
+}
+
+.lark-empty-description {
+  box-sizing: border-box;
+  color: var(--lark-text-caption);
+}
+
+.lark-empty-footer {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: row-reverse;
+  flex-wrap: wrap;
+  justify-content: center;
+  margin-bottom: -8px;
+  margin-left: -8px;
+  margin-top: 16px;
+  overflow: hidden;
+}
+
+.lark-empty-footer .lark-button {
+  margin-bottom: 8px;
+  margin-left: 8px;
+}

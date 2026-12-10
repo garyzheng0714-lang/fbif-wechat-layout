@@ -1,0 +1,146 @@
+.lark-dialog__root {
+  box-sizing: border-box;
+  color: var(--lark-text-title);
+  font-size: 14px;
+  font-variant: tabular-nums;
+  line-height: 1.5715;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.lark-dialog__mask {
+  background-color: var(--lark-bg-mask);
+}
+
+.lark-dialog__mask,
+.lark-dialog__wrap {
+  bottom: 0;
+  left: 0;
+  position: fixed;
+  right: 0;
+  top: 0;
+  z-index: 1000;
+}
+
+.lark-dialog__wrap {
+  overflow: auto;
+}
+
+.lark-dialog__wrap:focus {
+  outline: none;
+}
+
+.lark-dialog__wrap:focus-visible {
+  outline: none;
+}
+
+.lark-dialog--centered {
+  text-align: center;
+  white-space: nowrap;
+}
+
+.lark-dialog--centered::before {
+  box-sizing: border-box;
+  content: "";
+  display: inline-block;
+  height: 100%;
+  vertical-align: middle;
+  width: 0;
+}
+
+.lark-dialog--centered .lark-dialog__content {
+  display: inline-flex;
+  text-align: left;
+  top: 0;
+  vertical-align: middle;
+}
+
+.lark-dialog__content {
+  box-sizing: border-box;
+  margin: 0 auto;
+  position: relative;
+  top: 100px;
+  white-space: normal;
+}
+
+.lark-dialog__content.lark-dialog__content-sm {
+  width: 420px;
+}
+
+.lark-dialog__content.lark-dialog__content-md {
+  min-height: 128px;
+  width: 600px;
+}
+
+.lark-dialog__content.lark-dialog__content-lg {
+  max-width: 840px;
+  min-width: 420px;
+  width: calc(100vw - 120px);
+}
+
+.lark-dialog__content.lark-dialog__content-xl {
+  max-width: 1080px;
+  min-width: 420px;
+  width: calc(100vw - 120px);
+}
+
+.lark-dialog__mask-animation-appear,
+.lark-dialog__mask-animation-enter {
+  opacity: 0;
+}
+
+.lark-dialog__mask-animation-appear-active,
+.lark-dialog__mask-animation-enter-active {
+  opacity: 1;
+  transition: opacity 0.4s cubic-bezier(0.34, 0.69, 0.1, 1);
+}
+
+.lark-dialog__mask-animation-appear-done,
+.lark-dialog__mask-animation-enter-done,
+.lark-dialog__mask-animation-exit {
+  opacity: 1;
+}
+
+.lark-dialog__mask-animation-exit-active {
+  opacity: 0;
+  transition: opacity 0.3s cubic-bezier(0.34, 0.69, 0.1, 1);
+}
+
+.lark-dialog__content-animation-appear,
+.lark-dialog__content-animation-enter {
+  opacity: 0;
+  transform: scale(0.7);
+}
+
+.lark-dialog__content-animation-appear-active,
+.lark-dialog__content-animation-enter-active {
+  opacity: 1;
+  transform: scale(1);
+  transition: opacity 0.4s cubic-bezier(0.34, 0.69, 0.1, 1), transform 0.4s cubic-bezier(0.34, 0.69, 0.1, 1);
+}
+
+.lark-dialog__content-animation-appear-done,
+.lark-dialog__content-animation-enter-done,
+.lark-dialog__content-animation-exit {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.lark-dialog__content-animation-exit-active {
+  opacity: 0;
+  transform: scale(0.7);
+  transition: opacity 0.3s cubic-bezier(0.34, 0.69, 0.1, 1), transform 0.3s cubic-bezier(0.34, 0.69, 0.1, 1);
+}
+
+@media (max-width: 631px) {
+  .lark-dialog__content.lark-dialog__content-sm,
+  .lark-dialog__content.lark-dialog__content-md {
+    max-width: calc(100vw - 32px);
+  }
+
+  .lark-dialog__content.lark-dialog__content-lg,
+  .lark-dialog__content.lark-dialog__content-xl {
+    min-width: min(420px, calc(100vw - 32px));
+  }
+}

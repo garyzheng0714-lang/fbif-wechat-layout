@@ -60,6 +60,8 @@ export function createImportProgressTracker({
   function snapshot() {
     return {
       percent: calculatePercent(),
+      // 有一步报过真实的分母（或已经完成）百分比才说得清；还一个都没有时界面只显示当前步骤
+      determinate: committed || Array.from(phaseStates.values()).some(phase => phase.total !== null),
       status,
       phase: activePhase,
       visible: true,
@@ -134,24 +136,5 @@ export function createImportProgressTracker({
     snapshot,
     cancel,
     commit,
-  };
-}
-
-export function bindImportProgressDom({ root, fill, text, percent } = {}) {
-  return function renderImportProgress(snapshot = {}) {
-    if (!root) return;
-    const value = Math.max(0, Math.min(100, Math.round(Number(snapshot.percent) || 0)));
-    const visible = snapshot.visible !== false;
-    root.style.display = visible ? 'block' : 'none';
-    root.dataset.totalProgress = visible ? 'true' : 'false';
-    root.setAttribute('role', 'progressbar');
-    root.setAttribute('aria-valuemin', '0');
-    root.setAttribute('aria-valuemax', '100');
-    root.setAttribute('aria-valuenow', String(value));
-    root.classList.remove('is-indeterminate');
-    root.classList.toggle('is-complete', value === 100 && snapshot.committed === true);
-    if (fill) fill.style.width = `${value}%`;
-    if (text && typeof snapshot.status === 'string') text.textContent = snapshot.status;
-    if (percent) percent.textContent = `${value}%`;
   };
 }

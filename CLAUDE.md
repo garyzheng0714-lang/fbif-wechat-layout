@@ -37,7 +37,7 @@
 - Feed 只找稿。排版工具只管内容（正文块、第三方通用规则、审核卡、FoodTalks、分发记录），不写任何第三方平台的写法和限制。分发服务只管平台，一个平台一个文件。多维表格放平台账号、分发记录、小配置，真相仍在服务器 JSON。
 - 排版工具与分发服务之间只传外发通用版正文块，账号一律用「平台账号」的 record_id；排版工具缓存分发服务给的平台限制和 FBIF 中台配置包里的账号，两边连不上都不影响看卡、改稿。
 - 排版工具的飞书应用只有排版工具连长连接（卡片回调）；贴图发布项目用自己的飞书应用「贴图发布」。各服务的配置从 FBIF 中台的配置包读（2026-10-25 统一配置中台，One-Api `docs/hub/`），排版工具不通知分发服务刷新。
-- 已迁各步（账号、删云梭、格式器、接口说明书、贴图线、存完就发）：外发账号只在「平台账号」表、经中台配置包长等待读（`api/hub_bundle.go`），不轮询；平台限制只经分发服务 `GET /v1/platforms` 取并缓存；外发代码不写平台名（`TestDistributionCodeNamesNoPlatform`）；与分发服务的接口以它生成的 `docs/api.md` 为准，本仓库存 `api/testdata/distribution-api.json` 并有测试核对。每步经过见细则 §分发框架。
+- 账号从中台配置包长等待读取，限制从分发服务读取并缓存，外发代码不写平台名，接口按分发服务生成的说明核对。细则 §分发框架。
 
 ## 三系统边界（2026-08-06 用户裁定）
 
@@ -58,8 +58,8 @@
 ## 工作入口
 
 - 匹配 skill 时先完整读取；禁伪造调用。
-- UI 前读 `DESIGN.md`，不得偏离；QA 报不一致。
-- 新功能遵守 [四层边界](docs/adr/2026-07-10-share-vs-isolate-boundary.md)：能力共用（差异参数化）、视觉按渠道隔离、规则按账号显式配置、交互统一。禁中立层写账号字面量、渲染器互相 import、默认继承 `bottom_blocks`、复制 helper、向 `app.html/site.html` 内联新逻辑。
+- 界面只在 `frontend/`（飞书组件库，约定见 `DESIGN.md`），`public/js` 只放排版内核；QA 报不一致。
+- 新功能遵守 [四层边界](docs/adr/2026-07-10-share-vs-isolate-boundary.md)：能力共用（差异参数化）、视觉按渠道隔离、规则按账号显式配置、交互统一。禁中立层写账号字面量、渲染器互相 import、默认继承 `bottom_blocks`、复制 helper。
 
 ## 红线
 
@@ -83,8 +83,8 @@
 18. **DOCX 空段语义**：用空行分段的稿连续正文按小段距紧凑、原文空段才留 `wx-gap`；靠段距分段的稿每段留 `wx-gap`；判定只在 `paragraph-breaks.js`；公众号原文紧贴的几段 FoodTalks 也排紧（`tightBefore`）。细则 §18
 19. **渠道物理隔离**：FoodTalks 与公众号的渲染器、behavior、页脚、署名分开，双方渲染器禁互相 import，改网站时 `templates/fbif.js` 字节不动；原文字色不进 FoodTalks、公众号排版和外发，只留加粗。细则 §19
 20. **网站页脚**：完整输出 `tip/biz_coop/join_group/follow_account/logo/more_info`；主路径 `bottom_blocks.rich_html`，`fbif_footer+buildFooterHtml` 仅等字节回退。单稿只用 `site-footer-state.js` override；规则未就绪禁本地写；换图写 `overrides[seg].fields` 并保留 `{{asset#id}}`。
-21. **网站默认包**：`site.html` 用 `getRulePackByPath(location.pathname)`；任意 `/ft/<id>` fallback 到 `ft-default`（`foodtalks-site`），禁裸用 `parsed.packId` 回落公众号。
-22. **全账号统一区块交互**：统一 `mountBlockPanel`、显式 `bottom_blocks`、`Sortable.min.js`；网站系列仅复用中性 `block-render/asset-library`，禁 `mp-blocks`。**当前 `site.html` 仍内联原生 DnD，违反本条，暂不可发布。**
+21. **网站默认包**：FoodTalks 编辑页按地址取账号包，任意 `/ft/<id>` 认不出时回落 `ft-default`（`foodtalks-site`），禁回落公众号（`frontend/src/editor/controller.ts`）。
+22. **全账号统一区块交互**：公众号底部区域与 FoodTalks 拖尾同一套开关、显式 `bottom_blocks`；公众号底部的结构和排序归规则后台，编辑页只做本篇例外（开关、后台标了可换的图换图），FoodTalks 拖尾在编辑页拖动排序（`frontend/src/editor/drag.tsx`）；网站系列只复用中性 `block-render/asset-library`。
 23. **微信草稿 T0 存活**：更多文章 `linktype=image` 的 `imgurl` 必须微信图床；卡片 `<img src>` 只能微信图床或 base64 位图，OSS/外站 HTTP 不得是唯一安全图，禁 SVG data，空占位用 PNG data。三渲染器 wrapper 锚点一致；`_footerCopy` 仅由 `footerCopyGate` 重建，旧快照/后台任务不得覆盖新会话。权威契约：[wechat-draft-survival-copy](openspec/specs/wechat-draft-survival-copy/spec.md)。
 24. **CMS 表格存活**：site/series 用共享 `table-renderer.js` 的 `outerBorder+cmsSurvival`，align/valign/bgcolor/width、cellpadding、表头 strong 与样式双写；图片按 `wpx` 双写 width；fbif 不启用且字节不动。见 [契约](docs/worklogs/WORKLOG-table-cms-survival.md)。
 25. **异步 latest-wins（2026-07-10 审计）**：各类导入、重渲染、更多文章元数据、复制准备、重试、规则保存、账号切换均先取版本门；每个 await 后及提交 DOM/全局/持久化前复核；新入口废止竞争旧入口。账号切换须规则/模板/配置/菜单同提交，失败保留原账号。
@@ -94,7 +94,7 @@
 29. **已发布监控独立（2026-07-16）**：08:30–18:30 `freepublish` 最新页轮询不得被 draft/素材失败阻断；“群发”另走持久幂等路径。启用统一服务器配置前审计回调、自动回复、菜单；小绿书/图集/未知类型 fail closed。
 30. **P0 监控**：任意改动须通过无 paths 过滤的 `.github/workflows/p0-monitoring-contract.yml`，禁删测/skip/降级；`GET /api/publish/monitoring` 如实报各类缺口；外检 watchdog 已迁 `FoodTalks_Feed`，本仓库禁重建。细则 §30
 31. **飞书文档异步导入**：交互导入只走 export jobs + long-poll，服务端一次镜像图片；禁退回同步入口、禁删相关文件；合并冲突逐文件裁决，禁整树取一侧。细则 §31
-32. **粘贴即排版（2026-08-06 用户裁定）**：粘贴后按输入框最终全文立即提交，URL/飞书链接/正文/Markdown 同等；粘贴的文字按 Markdown 认行首记号与行内链接、加粗（AI 答复点复制按钮得到的就是 Markdown；标题、引用记号去掉，无序列表换成「•」，网址不转全角），选中复制网页时浏览器纯文字里没有的列表圆点、序号从 text/html 的 `<li>` 补回框里，两种复制排出来一样（2026-10-29 用户：「感觉就很奇怪」）；追加粘贴整稿重排；仅 `@` 搜索不自动。禁恢复 `#importSubmitBtn/.import-submit-button`；动作行只留“粘贴后自动排版”；手输以 Cmd/Ctrl+Enter 提交。
+32. **粘贴即排版（2026-08-06 用户裁定）**：粘贴后按输入框最终全文立即提交，URL/飞书链接/正文/Markdown 同等；粘贴的文字按 Markdown 认行首记号与行内链接、加粗（AI 答复点复制按钮得到的就是 Markdown；标题、引用记号去掉，无序列表换成「•」，网址不转全角），选中复制网页时浏览器纯文字里没有的列表圆点、序号从 text/html 的 `<li>` 补回框里，两种复制排出来一样（2026-10-29 用户：「感觉就很奇怪」）；追加粘贴整稿重排；仅 `@` 搜索不自动。导入不设提交按钮，动作行只留“粘贴后自动排版”；手输以 Cmd/Ctrl+Enter 提交。
 33. **机器发布只收链接**：`site-sync/official-sync` 只收 `url`，五个正文旁路字段一律 400，禁恢复任何 HTTP 正文旁路；鉴权头 `X-Publish-Sync-Token`（`PUBLISH_SYNC_SERVICE_TOKEN`）；例外只有 `/api/html-to-blocks`、`/api/layout/v1/*`（46）、`/mcp`（51），都只转换或排版、不建任务；快讯入口 `flash-sync` 只收资讯编号，事实回资讯订阅取（53）；客户投稿只在本机端口收结构化正文块、不收 HTML（55）。细则 §33
 34. **审核卡可识别文章**：各状态都有 hero（封面、标题、标签、摘要、链接），回调同步返回新卡、禁现场传图；样式变了用 `card-refresh` 原位更新；一张卡最多 200 个元素，超了先去图标、再把分发区收成一行字，加平台前先跑卡片上限测试；过飞书 14 天期限记 `expired`、不重试。细则 §34
 35. **风险分层**：首屏最多 3 条 `confirmed` 实质项，其余折叠（已证实≤10、待核≤6）；正文全文送模型；口径只在 `publishRiskItemConfirmed/splitPublishRiskItems`，模型回答只按 `decodePublishRiskOutput` 解析。细则 §35

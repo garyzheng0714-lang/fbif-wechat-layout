@@ -1,0 +1,155 @@
+import { useMemo } from 'react'
+import { AtSign, FileText, Paperclip, X } from 'lucide-react'
+import { Avatar, Button, Loading, Notice, Progress, Radio, RadioGroup, Select, Upload, UploadFileList, type SelectOption } from 'lark-design'
+import { BottomPanel } from './BottomPanel'
+import { CheckCard } from './CheckCard'
+import { Composer } from './Composer'
+import { SiteImportSummary, SitePanels } from './SitePanel'
+import type { EditorController, EditorState } from './controller'
+
+type Props = { ctl: EditorController; state: EditorState; channel: 'mp' | 'ft' }
+
+// 左栏：账号和载体、导入框（FoodTalks 导入后收成一行）、导入进度和提示、底部区域、AI 校对（FoodTalks 换成文章顶部信息、底部拖尾）。
+export function ImportPanel({ ctl, state, channel }: Props) {
+  const chrome = state.chrome!
+  const progress = chrome.progress
+  const site = channel === 'ft' ? state.site : null
+  const collapsed = !!site?.collapsed && !!site.imported
+  // 图片没传上去：红色提示，重试键在顶栏（红线 4）。这时再报错（比如复制被挡）说的是同一件事，
+  // 合成一条：刚才的报错当标题，传图失败和重试去处写在下面（真用检查 2026-12-10：两个红框叠着）。
+  const uploadFailed = chrome.retry.visible && chrome.status ? chrome.status : ''
+  // 报错里多半已经叫人重试上传，第二行只补几张、按钮在哪，不再说一遍
+  const failure = chrome.error
+    ? { title: chrome.error, detail: uploadFailed && `${uploadFailed}，重试上传在右上角` }
+    : uploadFailed ? { title: uploadFailed, detail: '点右上角重试上传再传一次' } : null
+  return (
+    <div className="ed-aside">
+      {state.fatal && <Notice type="error" title={state.fatal} />}
+      {state.update && (
+        <Notice type="info" title="排版工具有新版本" action={<Button size="sm" variant="outlined" onClick={state.update}>刷新</Button>} />
+      )}
+      <AccountRow ctl={ctl} state={state} channel={channel} />
+      {collapsed ? (
+        <SiteImportSummary ctl={ctl} imported={site!.imported!} />
+      ) : (
+        <>
+          <Composer ctl={ctl} state={state} />
+          <ImportActions ctl={ctl} state={state} />
+        </>
+      )}
+      {state.feishu.selection && (
+        <UploadFileList
+          files={[{ uid: 'feishu', name: state.feishu.selection.title, subtitle: state.feishu.selection.status, icon: <FileText /> }]}
+          operations={[{ key: 'cancel', icon: <X />, label: '取消导入', onClick: () => ctl.feishuCancel() }]}
+        />
+      )}
+      {chrome.file && !collapsed && (
+        <UploadFileList
+          files={[{ uid: 'file', name: chrome.file.name, subtitle: fileSize(chrome.file.size) }]}
+          operations={[{ key: 'remove', icon: <X />, label: '移除', onClick: () => ctl.removeFile() }]}
+        />
+      )}
+      {/* 链接在抓原文时总量未知：只转圈说在做什么（红线 2：进度在导入卡里，不拿百分比充数） */}
+      {state.urlBusy && !progress.visible && <Loading size="sm" direction="horizontal" tip="正在提取原文" className="ed-url-busy" />}
+      {progress.visible && (
+        <div className="ed-progress">
+          <span className="ed-progress-text">{progress.text}</span>
+          {/* 还不知道总量时只说在做哪一步，不拿 0% 充数（红线 2） */}
+          {progress.known !== false && (
+            <Progress percent={progress.percent} status={progress.complete ? 'success' : 'normal'} label="导入进度" />
+          )}
+        </div>
+      )}
+      {failure && <Notice type="error" title={failure.title}>{failure.detail || null}</Notice>}
+      {state.rule.message && (
+        <Notice
+          type={state.rule.state === 'failed' ? 'error' : 'warning'}
+          title={state.rule.message}
+          action={<Button size="sm" variant="outlined" onClick={ctl.retryRules}>重试</Button>}
+        />
+      )}
+      {state.restore && (
+        <Notice
+          type="warning"
+          title={`检测到旧草稿，但它使用了不同的${state.restore.mismatches.join('、')}，未自动恢复。`}
+          closable
+          onClose={ctl.dismissRestore}
+          action={
+            <span className="ed-notice-actions">
+              <Button size="sm" variant="outlined" onClick={() => ctl.restorePending(false)}>恢复原稿</Button>
+              <Button size="sm" variant="outlined" onClick={() => ctl.restorePending(true)}>按当前规则重排</Button>
+            </span>
+          }
+        />
+      )}
+      {chrome.status && !uploadFailed && <div className="ed-status">{chrome.status}</div>}
+      {state.bottom && <BottomPanel ctl={ctl} view={state.bottom} />}
+      {state.check && <CheckCard ctl={ctl} check={state.check} />}
+      {site && <SitePanels ctl={ctl} view={site} />}
+    </div>
+  )
+}
+
+// 第一行：单层账号菜单（红线 2），公众号编辑器右边是「文章 | 贴图」载体开关（红线 48）。
+function AccountRow({ ctl, state, channel }: Props) {
+  const wechatIcon = useMemo(() => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="#08A128" d="${ctl.wechatIconPath()}"/></svg>`
+    return `data:image/svg+xml,${encodeURIComponent(svg)}`
+  }, [ctl])
+  const options: SelectOption[] = state.accounts.flatMap(group =>
+    group.items.map(item => ({
+      value: item.id,
+      text: item.name,
+      label: (
+        <span className="ed-account">
+          <Avatar size={20} src={group.channel === 'mp' ? wechatIcon : item.avatarUrl} alt="" />
+          <span className="ed-account-name">{item.name}</span>
+        </span>
+      ),
+    })),
+  )
+  return (
+    <div className="ed-account-row">
+      <Select
+        className="ed-account-select"
+        value={state.account?.id}
+        options={options}
+        disabled={state.switching}
+        onChange={id => ctl.switchAccount(id)}
+      />
+      {channel === 'mp' && state.carrier && (
+        <RadioGroup type="button" value={state.carrier} onChange={ctl.selectCarrier}>
+          {state.carrierOptions.map(option => (
+            <Radio key={option.value} value={option.value}>
+              {option.label}
+            </Radio>
+          ))}
+        </RadioGroup>
+      )}
+    </div>
+  )
+}
+
+// 导入框下面一行：上传文件、飞书云文档，右边一句「粘贴后自动排版」（红线 32：不设提交按钮）。
+function ImportActions({ ctl, state }: { ctl: EditorController; state: EditorState }) {
+  const chrome = state.chrome!
+  return (
+    <div className="ed-import-actions">
+      <Upload accept={chrome.formats.join(',')} onSelect={files => ctl.uploadFiles(files)}>
+        <Button variant="outlined" icon={<Paperclip />}>
+          上传文件
+        </Button>
+      </Upload>
+      <Button variant="outlined" icon={<AtSign />} onClick={ctl.openFeishu}>
+        飞书云文档
+      </Button>
+      <span className="ed-import-hint">{state.feishu.capable ? '粘贴后自动排版' : '飞书文档需飞书登录'}</span>
+    </div>
+  )
+}
+
+function fileSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+}

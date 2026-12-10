@@ -1,0 +1,126 @@
+.lark-modal {
+  display: flex;
+}
+
+.lark-modal__content {
+  background-color: var(--lark-bg-body);
+  border-radius: 8px;
+  color: var(--lark-text-title);
+  display: flex;
+  flex-direction: column;
+  font-size: 14px;
+  font-variant: tabular-nums;
+  line-height: 1.5715;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+}
+
+.lark-modal__content,
+.lark-modal__header {
+  box-sizing: border-box;
+  position: relative;
+}
+
+.lark-modal__header {
+  padding: 24px;
+}
+
+.lark-modal-closable > .lark-modal__header {
+  padding-right: 56px;
+}
+
+.lark-modal__titleContent {
+  flex: 1;
+  overflow-wrap: break-word;
+  overflow-x: hidden;
+}
+
+.lark-modal__close.lark-button {
+  color: var(--lark-text-caption);
+  font-size: 20px;
+  margin: -2px -4px;
+  position: absolute;
+  right: 24px;
+  top: 24px;
+}
+
+.lark-modal__des {
+  color: var(--lark-text-caption);
+  margin-top: 8px;
+}
+
+.lark-modal__body,
+.lark-modal__des {
+  box-sizing: border-box;
+  overflow-wrap: break-word;
+}
+
+.lark-modal__body {
+  color: var(--lark-text-title);
+  flex: 1;
+  font-size: 14px;
+  font-variant: tabular-nums;
+  line-height: 1.5715;
+  list-style: none;
+  margin: 0 0 24px;
+  padding: 0 24px;
+}
+
+.lark-modal__body--top-overflow {
+  box-shadow: inset 0 1px var(--lark-line-divider-default);
+}
+
+.lark-modal__body--bottom-overflow {
+  box-shadow: inset 0 -1px var(--lark-line-divider-default);
+}
+
+.lark-modal__body--top-overflow.lark-modal__body--bottom-overflow {
+  box-shadow: inset 0 1px var(--lark-line-divider-default), inset 0 -1px var(--lark-line-divider-default);
+}
+
+.lark-modal__footer {
+  box-sizing: border-box;
+  padding: 0 24px 24px;
+  text-align: right;
+}
+
+.lark-modal__footer::after {
+  clear: both;
+  content: "";
+  display: table;
+}
+
+.lark-modal__footer__extraAction {
+  float: left;
+}
+
+.lark-modal__footer__btns {
+  display: flex;
+  flex-direction: row-reverse;
+  flex-wrap: wrap;
+  margin-bottom: -12px;
+  overflow: hidden;
+}
+
+.lark-modal__footer__btns .lark-button {
+  margin-bottom: 12px;
+  margin-left: 12px;
+}
+
+.lark-modal__title {
+  box-sizing: border-box;
+  margin-right: 0;
+  margin-bottom: 0;
+  margin-left: 0;
+  padding-top: 0;
+  padding-right: 0;
+  padding-bottom: 0;
+  padding-left: 0;
+  display: flex;
+  align-items: baseline;
+  font-weight: 500;
+  font-size: 16px;
+  line-height: 24px;
+}

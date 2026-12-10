@@ -1,0 +1,209 @@
+.lark-menu-normal-item .lark-menu-normal-submenu-arrow,
+.lark-menu-normal-submenu-title .lark-menu-normal-submenu-arrow {
+  box-sizing: border-box;
+  color: var(--lark-text-placeholder);
+  display: inline-block;
+  font-size: 12px;
+  line-height: 0;
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.lark-menu-normal-item,
+.lark-menu-normal-submenu {
+  box-sizing: border-box;
+  color: var(--lark-text-title);
+}
+
+.lark-menu-normal-item-selected,
+.lark-menu-normal-item-selected > a,
+.lark-menu-normal-submenu-selected,
+.lark-menu-normal-submenu-selected > a {
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-menu-normal-item-suffix-icon {
+  box-sizing: border-box;
+  color: var(--lark-text-placeholder);
+  display: inline-block;
+  font-size: 12px;
+  line-height: 0;
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.lark-menu-normal-item-selected .lark-menu-normal-icon-wrap,
+.lark-menu-normal-item-selected > .lark-menu-normal-item-suffix-icon,
+.lark-menu-normal-submenu-selected .lark-menu-normal-icon-wrap {
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-menu-normal-item-group-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.lark-menu-normal-item-selected,
+.lark-menu-normal-submenu-title {
+  padding-right: 28px;
+}
+
+.lark-menu-normal-submenu-vertical {
+  position: relative;
+}
+
+.lark-menu-normal-submenu-vertical > .lark-menu-normal {
+  left: 100%;
+  margin-left: 4px;
+  min-width: 100%;
+  position: absolute;
+  top: 0;
+  transform-origin: 0 0;
+}
+
+.lark-menu-normal-submenu.lark-menu-normal-submenu-disabled .lark-menu-normal-submenu-title,
+.lark-menu-normal-submenu.lark-menu-normal-submenu-disabled .lark-menu-normal-submenu-title .lark-menu-normal-submenu-arrow-icon {
+  background-color: var(--lark-bg-body);
+  box-sizing: border-box;
+  color: var(--lark-text-disabled);
+  cursor: not-allowed;
+}
+
+.lark-menu-normal-item-disabled,
+.lark-menu-normal-submenu-disabled {
+  color: var(--lark-text-disabled);
+  cursor: not-allowed;
+}
+
+.lark-menu-normal-submenu-selected .lark-menu-normal-submenu-title {
+  background: var(--lark-fill-hover);
+}
+
+.lark-menu-submenu-inline .lark-menu-submenu-arrow-icon {
+  box-sizing: border-box;
+  transform: rotate(90deg);
+  transition: transform 0.4s cubic-bezier(0.34, 0.69, 0.1, 1);
+}
+
+.lark-menu-submenu-inline.lark-menu-submenu-open > .lark-menu-submenu-title .lark-menu-submenu-arrow-icon {
+  transform: rotate(270deg);
+}
+
+.lark-menu-inline-collapsed-noicon {
+  font-size: 16px;
+  text-align: center;
+  width: 20px;
+}
+
+.lark-menu-sub.lark-menu-inline {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
+}
+
+.lark-menu-sub.lark-menu-inline > .lark-menu-item,
+.lark-menu-sub.lark-menu-inline > .lark-menu-submenu > .lark-menu-submenu-title {
+  height: 48px;
+  line-height: 48px;
+  list-style-position: inside;
+  list-style-type: disc;
+}
+
+.lark-menu-sub.lark-menu-inline .lark-menu-item-group-title {
+  padding-left: 52px;
+}
+
+.lark-menu-inline {
+  width: 100%;
+}
+
+.lark-menu-inline .lark-menu-item-selected::after,
+.lark-menu-inline .lark-menu-selected::after {
+  opacity: 1;
+  transform: scaleY(1);
+  transition: transform 0.15s cubic-bezier(0.645, 0.045, 0.355, 1), opacity 0.15s cubic-bezier(0.645, 0.045, 0.355, 1);
+}
+
+.lark-menu-inline .lark-menu-submenu-title {
+  padding-right: 36px;
+}
+
+.lark-menu-inline-collapsed {
+  width: 64px;
+}
+
+.lark-menu-inline-collapsed > .lark-menu-item,
+.lark-menu-inline-collapsed > .lark-menu-item-group > .lark-menu-item-group-list > .lark-menu-item,
+.lark-menu-inline-collapsed > .lark-menu-item-group > .lark-menu-item-group-list > .lark-menu-submenu > .lark-menu-submenu-title,
+.lark-menu-inline-collapsed > .lark-menu-submenu > .lark-menu-submenu-title {
+  left: 0;
+  padding: 0 14px;
+  text-overflow: clip;
+}
+
+.lark-menu-inline-collapsed > .lark-menu-item .lark-menu-submenu-arrow,
+.lark-menu-inline-collapsed > .lark-menu-item-group > .lark-menu-item-group-list > .lark-menu-item .lark-menu-submenu-arrow,
+.lark-menu-inline-collapsed > .lark-menu-item-group > .lark-menu-item-group-list > .lark-menu-submenu > .lark-menu-submenu-title .lark-menu-submenu-arrow,
+.lark-menu-inline-collapsed > .lark-menu-submenu > .lark-menu-submenu-title .lark-menu-submenu-arrow {
+  display: none;
+}
+
+.lark-menu-inline-collapsed > .lark-menu-item svg,
+.lark-menu-inline-collapsed > .lark-menu-item-group > .lark-menu-item-group-list > .lark-menu-item svg,
+.lark-menu-inline-collapsed > .lark-menu-item-group > .lark-menu-item-group-list > .lark-menu-submenu > .lark-menu-submenu-title svg,
+.lark-menu-inline-collapsed > .lark-menu-submenu > .lark-menu-submenu-title svg {
+  font-size: 20px;
+  line-height: 48px;
+  margin: 0;
+}
+
+.lark-menu-inline-collapsed svg {
+  display: inline-block;
+}
+
+.lark-menu-inline-collapsed .lark-menu-item-group-title {
+  overflow: hidden;
+  padding-left: 4px;
+  padding-right: 4px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lark-menu-inline-collapsed .lark-menu-item-selected::after {
+  opacity: 1;
+  transform: scaleY(1);
+  transition: transform 0.15s cubic-bezier(0.645, 0.045, 0.355, 1), opacity 0.15s cubic-bezier(0.645, 0.045, 0.355, 1);
+}
+
+.lark-menu-horizontal,
+.lark-menu-normal-horizontal {
+  display: flex;
+  flex-wrap: nowrap;
+}
+
+.lark-menu-normal-submenu-hidden,
+.lark-menu-submenu-hidden {
+  display: none;
+}
+
+.lark-menu-normal-overflow-item,
+.lark-menu-overflow-item {
+  flex: none;
+}
+
+.lark-menu-hidden,
+.lark-menu-normal-hidden {
+  display: none;
+}
+
+.lark-menu-normal-item {
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 400;
+}

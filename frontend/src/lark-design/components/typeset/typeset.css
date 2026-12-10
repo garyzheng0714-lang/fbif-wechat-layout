@@ -1,0 +1,182 @@
+:where(.lark-typeset) {
+  max-width: 632px;
+  color: var(--lark-text-caption);
+  font-size: 14px;
+  line-height: 22px;
+  overflow-wrap: break-word;
+  white-space: normal;
+}
+:where(.lark-typeset p, .lark-typeset ul, .lark-typeset ol, .lark-typeset pre, .lark-typeset blockquote, .lark-typeset figure, .lark-typeset table, .lark-typeset img, .lark-typeset video, .lark-typeset h1, .lark-typeset h2, .lark-typeset h3, .lark-typeset h4, .lark-typeset h5, .lark-typeset h6, .lark-typeset li, .lark-typeset hr):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  margin: 0;
+}
+:where(.lark-typeset * + :is(p, ul, ol, pre, blockquote, figure, table, img, video, .lark-not-typeset)):not(:where(.lark-typeset .lark-not-typeset *)) {
+  margin-top: 12px;
+}
+:where(.lark-typeset * + :is(h1, h2)):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  margin-top: 24px;
+}
+:where(.lark-typeset * + :is(h3, h4, h5, h6)):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  margin-top: 20px;
+}
+:where(.lark-typeset :is(h1, h2, h3, h4, h5, h6) + :is(p, ul, ol, pre, blockquote, figure, table, img, video, .lark-not-typeset, h1, h2, h3, h4, h5, h6, hr, div, section, aside, dl, details, nav, header, footer, form)):not(:where(.lark-typeset .lark-not-typeset *)) {
+  margin-top: 8px;
+}
+:where(.lark-typeset hr):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  margin-top: 24px;
+  border: 0;
+  border-top: 1px solid var(--lark-line-divider-default);
+}
+
+:where(.lark-typeset hr + :is(p, ul, ol, pre, blockquote, figure, table, img, video, .lark-not-typeset, h1, h2, h3, h4, h5, h6, hr, div, section, aside, dl, details, nav, header, footer, form)):not(:where(.lark-typeset .lark-not-typeset *)) {
+  margin-top: 24px;
+}
+
+:where(.lark-typeset h1, .lark-typeset h2, .lark-typeset h3, .lark-typeset h4, .lark-typeset h5, .lark-typeset h6):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  color: var(--lark-text-title);
+  font-weight: 500;
+}
+:where(.lark-typeset h1):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 28px;
+}
+:where(.lark-typeset h2):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  font-size: 16px;
+  line-height: 24px;
+}
+:where(.lark-typeset h3, .lark-typeset h4, .lark-typeset h5, .lark-typeset h6):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  font-size: 14px;
+  line-height: 22px;
+}
+
+:where(.lark-typeset strong, .lark-typeset b):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  color: var(--lark-text-title);
+  font-weight: 500;
+}
+:where(.lark-typeset a):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  color: var(--lark-text-link-normal);
+  text-decoration: none;
+  transition: color 80ms;
+}
+
+:where(.lark-typeset a:hover):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  color: var(--lark-text-link-hover);
+}
+
+:where(.lark-typeset a:active):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  color: var(--lark-text-link-pressed);
+}
+
+:where(.lark-typeset ul, .lark-typeset ol):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  padding-left: 20px;
+}
+
+:where(.lark-typeset li ul, .lark-typeset li ol):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  padding-left: 16px;
+}
+
+:where(.lark-typeset li):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  padding-left: 4px;
+}
+
+:where(.lark-typeset ul):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  list-style-type: disc;
+}
+
+:where(.lark-typeset ul ul):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  list-style-type: circle;
+}
+
+:where(.lark-typeset ol):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  list-style-type: decimal;
+}
+
+:where(.lark-typeset ol ol):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  list-style-type: lower-alpha;
+}
+
+:where(.lark-typeset ol ol ol):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  list-style-type: lower-roman;
+}
+
+:where(.lark-typeset li):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *))::marker {
+  color: var(--lark-text-caption);
+}
+
+:where(.lark-typeset li + li, .lark-typeset li > ul, .lark-typeset li > ol, .lark-typeset li > p + p):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  margin-top: 4px;
+}
+
+:where(.lark-typeset blockquote):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  padding-left: 1em;
+  border-left: 2px solid var(--lark-line-divider-default);
+  color: var(--lark-text-caption);
+}
+
+:where(.lark-typeset code):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  color: var(--lark-text-title);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
+:where(.lark-typeset :not(pre) > code):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  padding: 0.1em 0.3em;
+  border-radius: 4px;
+  background-color: var(--lark-bg-filler);
+}
+:where(.lark-typeset :is(h1, h2, h3, h4, h5, h6) code):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  font-size: round(nearest, 0.875em, 1px);
+}
+
+:where(.lark-typeset pre):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  padding: 0.75em 1em;
+  overflow-x: auto;
+  border-radius: 8px;
+  background-color: var(--lark-bg-filler);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+:where(.lark-typeset pre code):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  padding: 0;
+  background: none;
+  font-size: 1em;
+}
+
+:where(.lark-typeset table):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+:where(.lark-typeset th, .lark-typeset td):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  padding: 0.5em 0.75em;
+  border-bottom: 1px solid var(--lark-line-divider-default);
+  text-align: left;
+  vertical-align: top;
+}
+
+:where(.lark-typeset th:first-child, .lark-typeset td:first-child):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  padding-left: 0;
+}
+
+:where(.lark-typeset th):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  color: var(--lark-text-title);
+  font-weight: 500;
+}
+
+:where(.lark-typeset img, .lark-typeset video):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+:where(.lark-typeset figure > img, .lark-typeset figure > video):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  display: block;
+}
+
+:where(.lark-typeset figcaption):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  margin-top: 8px;
+  color: var(--lark-text-caption);
+  font-size: 12px;
+  line-height: 20px;
+}

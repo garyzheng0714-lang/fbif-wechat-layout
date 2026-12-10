@@ -6,7 +6,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { parseHTML } from 'linkedom';
+import {
+  openEditor, fakeTemplate, network, clipboard, images, deferred, settle, flush, waitFor,
+  makeDocx, muteConsole, restoreConsole, resetWorld, loadModule,
+} from './helpers/editor-host.mjs';
 
 const { createVersionGate, createCopySession } = await import('../public/js/copy-session.js');
 
@@ -27,21 +30,6 @@ function extractFunction(source, name) {
   assert.fail(`${name} function body should be complete`);
 }
 
-function extractAssignedFunctionExpression(source, assignment) {
-  const start = source.indexOf(assignment);
-  assert.notEqual(start, -1, `${assignment} should exist`);
-  const functionStart = source.indexOf('async function', start);
-  assert.notEqual(functionStart, -1, `${assignment} should assign an async function`);
-  const bodyStart = source.indexOf('{', functionStart);
-  let depth = 0;
-  for (let i = bodyStart; i < source.length; i++) {
-    if (source[i] === '{') depth++;
-    if (source[i] === '}') depth--;
-    if (depth === 0) return source.slice(functionStart, i + 1);
-  }
-  assert.fail(`${assignment} function body should be complete`);
-}
-
 function extractExactAsyncFunction(source, signature) {
   const start = source.indexOf(signature);
   assert.notEqual(start, -1, `${signature} should exist`);
@@ -56,107 +44,30 @@ function extractExactAsyncFunction(source, signature) {
   assert.fail(`${signature} should be complete`);
 }
 
-function extractAssignedAsyncArrow(source, assignment) {
-  const assignmentStart = source.indexOf(assignment);
-  assert.notEqual(assignmentStart, -1, `${assignment} should exist`);
-  const start = source.indexOf('async (', assignmentStart);
-  const bodyStart = source.indexOf('{', start);
-  let depth = 0;
-  for (let i = bodyStart; i < source.length; i++) {
-    if (source[i] === '{') depth++;
-    if (source[i] === '}') depth--;
-    if (depth === 0) return source.slice(start, i + 1);
-  }
-  assert.fail(`${assignment} arrow should be complete`);
-}
+const { createImportProgressTracker } = await loadModule('import-progress.js');
 
-function deferred() {
-  let resolve;
-  const promise = new Promise(r => { resolve = r; });
-  return { promise, resolve };
+// 下面的竞态都在真引擎上跑（tests/helpers/editor-host.mjs）：让旧任务停在半路，先把新文章排完，
+// 再放旧任务回来，看新文章的预览、复制内容、界面状态和日志有没有被旧任务改掉。
+const mdFile = (name, text) => new File([text], name, { type: 'text/markdown' });
+const IMG_A = 'data:image/png;base64,QUFBQQ==';
+const IMG_B = 'data:image/png;base64,QkJCQg==';
+const OSS = '/api/oss-upload';
+const isUploadOf = marker => (url, init) => url.endsWith(OSS) && String(init && init.body || '').includes(marker);
+const fail = () => new Response('', { status: 500 });
+// 引擎在新文章激活时发 fbif:article-session-activated；按标题记下激活过哪几篇。
+const activatedTitles = editor => editor.events
+  .filter(event => event.name === 'fbif:article-session-activated')
+  .map(event => event.detail.session.title);
+// 当前文章自己的后台活（更多文章封面合成）做完以后的日志；之后再多出来的就是别人写进来的。
+async function settledLog(editor) {
+  await waitFor(() => editor.api.getConvLog().some(entry => entry.msg === '更多文章图片已后台准备完成'), { message: '当前文章的更多文章没准备完' });
+  return editor.api.getConvLog();
 }
+const article = (title, ...lines) => ({ title, lines: [`<section class="wx-p">article-${title}</section>`, ...lines] });
 
-function makePreviewRaceHarness(engine, { skipUpload = false } = {}) {
-  const { document, window } = parseHTML(`<!doctype html><html><body>
-    <div id="emptyState"></div><div id="previewContent"></div><div id="wxFooter"></div>
-    <input id="titleInput"><div id="previewTitleDisplay"></div><div id="contentArea"></div>
-    <div id="statsBar"></div><button id="retryBtn">retry</button>
-  </body></html>`);
-  const copySession = createCopySession();
-  const uploads = [];
-  const materializations = [];
-  const marked = [];
-  const logs = [];
-  const deps = {
-    window,
-    document,
-    template: { id: 'fbif', transferMmbiz: false },
-    copySession,
-    footerCopyGate: copySession.footerCopyGate,
-    moreArticlesGate: copySession.moreArticlesGate,
-    moreArticlesPreviewGate: copySession.moreArticlesPreviewGate,
-    articleResultGate: copySession.articleResultGate,
-    normalizeRich: value => String(value || ''),
-    normalizeWechatRichHtml: value => String(value || ''),
-    showImportSummary() {},
-    applyThemeVars() {},
-    hookPreviewImages() {},
-    renderPreviewContent(container, articleHtml, footerHtml) {
-      container.innerHTML = String(articleHtml || '') + String(footerHtml || '');
-      return [];
-    },
-    renderPreviewFooter(container, footerHtml) {
-      container.innerHTML = String(deps._articleHtml || '') + String(footerHtml || '');
-      return false;
-    },
-    settledSidebarStatus: value => `settled:${value}`,
-    uploadStatus: (stable, status) => `${stable}|${status}`,
-    dispatchArticleEvent() {},
-    isFooterEnabledForCurrentArticle: () => true,
-    markFailedImages(value) { marked.push(Array.from(value || [])); },
-    hasDocumentSummaryCard: () => false,
-    copySafeFooterAfterImagePreparation: value => `safe:${value}`,
-    prepareMoreArticlesForCopy: () => Promise.resolve(false),
-    saveMoreArticlesCards() {},
-    loadMoreArticlesCards: () => [],
-    loadBaseFooterHtml: async () => ({ html: '', isV2: false }),
-    buildFooterWithMoreArticles: async value => value,
-    logConv(...args) { logs.push(args); },
-    materializeLazyImages(articleCopy, footerCopy, options) {
-      const task = deferred();
-      materializations.push({ articleCopy, footerCopy, options, ...task });
-      return task.promise;
-    },
-    uploadNonCdnImages(articleCopy, footerCopy, options) {
-      const task = deferred();
-      uploads.push({ articleCopy, footerCopy, options, ...task });
-      return task.promise;
-    },
-    _articleHtml: '',
-    _articleCopy: '',
-    _footerHtml: '',
-    _footerCopy: '',
-    _failedSrcs: [],
-    _uploadPromise: null,
-    _uploadDone: false,
-    _sourceIsDocx: skipUpload,
-    _copyRequiresWechatImageTransfer: false,
-    _plainTextCopy: null,
-    _articleSession: null,
-    _lastRenderInput: null,
-    _isRepost: false,
-    _moreArticlesCopyJob: null,
-  };
-  deps.reconcileFailedImageRefs = function(value = deps._failedSrcs) {
-    deps._failedSrcs = Array.from(value || []);
-    return deps._failedSrcs;
-  };
-  window._skipUpload = skipUpload;
-  const resetRetryUploadUISource = extractFunction(engine, 'resetRetryUploadUI');
-  const showPreviewSource = extractFunction(engine, 'showPreview');
-  const showPreview = new Function('deps', `with (deps) { ${resetRetryUploadUISource}; ${showPreviewSource}; return showPreview; }`)(deps);
-  return { deps, document, showPreview, uploads, materializations, marked, logs };
-}
+test.before(muteConsole);
+test.after(restoreConsole);
+test.beforeEach(resetWorld);
 
 test('capture 后未失效 → 不 stale；invalidate 后 → 所有在途 capture 变 stale', () => {
   const gate = createVersionGate('t');
@@ -230,263 +141,129 @@ test('resetForPreviewCommit 作废旧复制任务，但保留当前输入与重�
   assert.equal(retry.stale(), true);
 });
 
-test('真实 showPreview 提交不会让当前 articleInputGate 失效', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const harness = makePreviewRaceHarness(engine, { skipUpload: true });
-  const input = harness.deps.copySession.articleInputGate.capture();
-  const render = harness.deps.copySession.renderCommitGate.capture();
-
-  harness.showPreview('新稿', '<p>正文</p>', '', '完成', '新稿', {
-    copyPrepared: true,
-    articleCopy: '<p>正文</p>',
-    preparedClipboardArtifact: {
-      html: '<p style="margin:0">正文</p>',
-      sourceHash: 'test',
-      preparationHash: 'test',
-    },
+test('飞书导入整帧提交预览后，本次导入仍然算数：进度走到 100、预览出来、马上能复制', async () => {
+  // 预览提交（showPreview）只作废旧的复制任务，不能把正在提交的这次导入判成过期，
+  // 否则飞书导入预览出来了却报失败、进度停在 99。
+  const template = fakeTemplate();
+  const editor = openEditor(template);
+  const phases = ['rules', 'parse', 'render', 'session', 'theme', 'materialize', 'decode', 'copy-transfer', 'refresh', 'preview-commit', 'copy-commit'];
+  const percents = [];
+  const tracker = createImportProgressTracker({
+    phases: phases.map(id => ({ id, weight: 1 })),
+    onChange: snapshot => percents.push(snapshot.percent),
   });
 
-  assert.equal(input.stale(), false);
-  assert.equal(render.stale(), false);
+  const ok = await editor.api.handleFile(mdFile('飞书文档.md', '飞书正文'), { source: 'feishu-doc-import', importProgress: tracker });
+
+  assert.equal(ok, true);
+  assert.equal(tracker.snapshot().committed, true);
+  assert.equal(percents.at(-1), 100);
+  assert.ok(percents.slice(0, -1).every(percent => percent < 100), '预览和复制都确认之前不到 100');
+  assert.deepEqual(percents, percents.slice().sort((x, y) => x - y), '进度只前进');
+  assert.equal(editor.state().view, 'article');
+  assert.match(editor.previewHtml(), /飞书正文/);
+  assert.equal(await editor.api.copyContent(), true, '导入一完成就能复制');
+  assert.match(clipboard.writes.at(-1).html, /飞书正文/);
 });
 
-test('file 输入 A→B 且 A 后完成时，只允许 B activateArticleSession', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const handleFileSource = extractExactAsyncFunction(engine, 'async function handleFile(');
-  const session = createCopySession();
-  const tasks = [];
-  const activated = [];
-  const deps = {
-    copySession: session,
-    articleInputGate: session.articleInputGate,
-    renderCommitGate: session.renderCommitGate,
-    _articleInputPending: false,
-    _articlePreparationController: null,
-    AbortController,
-    _rerenderAfterInput: true,
-    _rerenderAfterInputOptions: { articleArtifactOverride: { from: 'old-file' } },
-    clearQueuedInputRerender() {
-      deps._rerenderAfterInput = false;
-      deps._rerenderAfterInputOptions = null;
-    },
-    _isRepost: false,
-    _convLog: [],
-    dispatchArticleEvent() {}, logConv() {}, showImportEntry() {}, showError() {},
-    sanitizeErrMsg: value => value,
-    errorEl: { style: {} },
-    dropZone: { classList: { add() {}, remove() {} } },
-    progress: { style: {} }, progressFill: { style: {} }, progressText: {},
-    setShellProgress() {},
-    performance: { now: () => 0 },
-    normalizeToDocx: async file => file,
-    waitForActiveRuleConfigReady: async () => {},
-    parseFileToArticleInput: async file => ({ kind: 'md', id: file.name, title: file.name }),
-    renderArticleInput(input) {
-      const task = deferred();
-      tasks.push({ id: input.id, ...task });
-      return task.promise;
-    },
-    buildArticleSession: async (input, result) => ({ input, title: result.label }),
-    refreshLocalPreviewImages: async images => images,
-    discardPreparedPreviewContent() {},
-    formatRenderStats: result => result.label,
-    activateArticleSession: article => activated.push(article.title),
-    setTimeout: fn => fn(),
-  };
-  const handleFile = new Function('deps', `with (deps) { ${handleFileSource}; return handleFile; }`)(deps);
-  const a = handleFile({ name: 'A', size: 1 }, {});
-  for (let i = 0; i < 5; i++) await Promise.resolve();
-  const b = handleFile({ name: 'B', size: 1 }, {});
-  assert.equal(deps._rerenderAfterInput, false, '新文件意图必须清掉旧文章的排队重排');
-  assert.equal(deps._rerenderAfterInputOptions, null);
-  for (let i = 0; i < 5; i++) await Promise.resolve();
-  const result = label => ({ label, lines: [], imgN: 0, headingN: 0 });
-  tasks.find(task => task.id === 'B').resolve(result('B'));
-  await b;
-  tasks.find(task => task.id === 'A').resolve(result('A'));
-  await a;
-  assert.deepEqual(activated, ['B']);
+test('文件 A→B，A 后排完：只激活 B；B 一开始就清掉 A 那里排队的重排', async () => {
+  const template = fakeTemplate();
+  const editor = openEditor(template);
+  const renderA = template.hold('A');
+  const renderB = template.hold('B');
+
+  const a = editor.api.handleFile(mdFile('A.md', 'A'));
+  await waitFor(() => template.rendersOf('A') === 1);
+  editor.window.dispatchEvent(new editor.window.CustomEvent('fbif:rules-ready', { detail: {} }));
+  const b = editor.api.handleFile(mdFile('B.md', 'B'));
+  assert.ok(b instanceof Promise, 'handleFile 返回排版的 Promise，飞书导入要等真实结果');
+  await waitFor(() => template.rendersOf('B') === 1);
+
+  renderB.resolve();
+  assert.equal(await b, true);
+  renderA.resolve();
+  assert.equal(await a, false, '旧文件排完也不算数');
+  await settle(20);
+
+  assert.deepEqual(activatedTitles(editor), ['B']);
+  assert.match(editor.previewHtml(), /<section class="wx-p">B<\/section>/);
+  assert.doesNotMatch(editor.previewHtml(), />A</);
+  assert.equal(template.rendersOf('B'), 1, 'A 期间排队的规则重排随 B 的新输入作废，B 不被白排一遍');
 });
 
-test('DOCX A 图片预解码晚于 B 完成时，不得激活旧文章', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const handleFileSource = extractExactAsyncFunction(engine, 'async function handleFile(');
-  const session = createCopySession();
-  const decodes = [];
-  const activated = [];
-  const deps = {
-    copySession: session,
-    articleInputGate: session.articleInputGate,
-    _articleInputPending: false,
-    _articlePreparationController: null,
-    AbortController,
-    clearQueuedInputRerender() {},
-    _isRepost: false,
-    _convLog: [],
-    dispatchArticleEvent() {}, logConv() {}, showImportEntry() {}, showError() {},
-    sanitizeErrMsg: value => value,
-    errorEl: { style: {} },
-    dropZone: { classList: { add() {}, remove() {} } },
-    progress: { style: {}, classList: { remove() {} } },
-    progressFill: { style: {} },
-    setShellProgress() {},
-    progressText: {},
-    performance: { now: () => 0 },
-    normalizeToDocx: async file => file,
-    waitForActiveRuleConfigReady: async () => {},
-    parseFileToArticleInput: async file => ({
-      kind: 'docx',
-      id: file.name,
-      title: file.name,
-      payload: { imgCache: { cover: `blob:${file.name}` } },
-    }),
-    preloadLocalPreviewImages(imageCache) {
-      const task = deferred();
-      decodes.push({ src: imageCache.cover, ...task });
-      return task.promise;
-    },
-    renderArticleInput: async input => ({
-      label: input.id,
-      lines: [],
-      imgN: 1,
-      headingN: 0,
-    }),
-    buildArticleSession: async (input, result) => ({ input, title: result.label }),
-    refreshLocalPreviewImages: async images => images,
-    discardPreparedPreviewContent() {},
-    formatRenderStats: result => result.label,
-    activateArticleSession: article => activated.push(article.title),
-    setTimeout: fn => fn(),
-  };
-  const handleFile = new Function('deps', `with (deps) { ${handleFileSource}; return handleFile; }`)(deps);
-  const a = handleFile({ name: 'A.docx', size: 1 }, {});
-  for (let i = 0; i < 8; i++) await Promise.resolve();
-  const b = handleFile({ name: 'B.docx', size: 1 }, {});
-  for (let i = 0; i < 8; i++) await Promise.resolve();
+test('Word A 的图片预解码比 B 晚完成：不激活 A', async () => {
+  const template = fakeTemplate();
+  const editor = openEditor(template);
+  images.holdWhere(src => src.startsWith('blob:'));
 
-  decodes.find(task => task.src === 'blob:B.docx').resolve(new Map());
-  await b;
-  decodes.find(task => task.src === 'blob:A.docx').resolve(new Map());
-  await a;
+  const a = editor.api.handleFile(await makeDocx('A.docx', '甲文', { image: true }));
+  await waitFor(() => images.held.length === 1);
+  const b = editor.api.handleFile(await makeDocx('B.docx', '乙文', { image: true }));
+  await waitFor(() => images.held.length === 2);
 
-  assert.deepEqual(activated, ['B.docx']);
+  images.held[1].resolve(true);
+  assert.equal(await b, true);
+  images.held[0].resolve(true);
+  assert.equal(await a, false);
+  await settle(20);
+
+  assert.deepEqual(activatedTitles(editor), ['B']);
+  assert.match(editor.previewText(), /乙文/);
+  assert.doesNotMatch(editor.previewText(), /甲文/);
 });
 
-test('外层飞书意图在 renderer handoff 后取消时，引擎不得激活旧文章', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const handleFileSource = extractExactAsyncFunction(engine, 'async function handleFile(');
-  const session = createCopySession();
-  const render = deferred();
-  const activated = [];
-  const removedClasses = [];
-  let flushed = 0;
-  const external = new AbortController();
-  const deps = {
-    copySession: session,
-    articleInputGate: session.articleInputGate,
-    _articleInputPending: false,
-    _articlePreparationController: null,
-    AbortController,
-    clearQueuedInputRerender() {},
-    _isRepost: false,
-    _convLog: [],
-    dispatchArticleEvent() {}, logConv() {}, showImportEntry() {}, showError() {},
-    sanitizeErrMsg: value => value,
-    errorEl: { style: {} },
-    dropZone: { classList: { add() {}, remove(value) { removedClasses.push(value); } } },
-    progress: { style: {}, classList: { remove() {} } },
-    progressFill: { style: {} },
-    setShellProgress() {},
-    progressText: {},
-    performance: { now: () => 0 },
-    normalizeToDocx: async file => file,
-    waitForActiveRuleConfigReady: async () => {},
-    parseFileToArticleInput: async file => ({ kind: 'md', title: file.name }),
-    renderArticleInput: async () => render.promise,
-    buildArticleSession: async (input, result) => ({ input, title: result.label }),
-    refreshLocalPreviewImages: async images => images,
-    discardPreparedPreviewContent() {},
-    flushRerenderAfterInput() { flushed++; },
-    formatRenderStats: result => result.label,
-    activateArticleSession: article => activated.push(article.title),
-    setTimeout: fn => fn(),
-  };
-  const handleFile = new Function('deps', `with (deps) { ${handleFileSource}; return handleFile; }`)(deps);
-  const pending = handleFile({ name: '旧飞书文档.docx', size: 1 }, {
+test('飞书导入交给排版之后被取消：不激活这篇、放开导入卡，排队的规则重排照常跑在当前文章上', async () => {
+  const template = fakeTemplate();
+  const editor = openEditor(template);
+  assert.equal(await editor.api.handleFile(mdFile('当前.md', '当前')), true);
+  assert.equal(template.rendersOf('当前'), 1);
+
+  const render = template.hold('旧飞书文档');
+  const intent = new AbortController();
+  const pending = editor.api.handleFile(mdFile('旧飞书文档.md', '旧飞书文档'), {
     source: 'feishu-doc-import',
-    signal: external.signal,
+    signal: intent.signal,
   });
-  for (let index = 0; index < 6; index++) await Promise.resolve();
+  await waitFor(() => template.rendersOf('旧飞书文档') === 1);
+  assert.equal(editor.state().processing, true);
+  editor.window.dispatchEvent(new editor.window.CustomEvent('fbif:rules-ready', { detail: {} }));
 
-  external.abort();
-  render.resolve({ label: '旧飞书文档', lines: [], imgN: 0, headingN: 0 });
-  const result = await pending;
+  intent.abort();
+  render.resolve();
+  assert.equal(await pending, false);
+  await waitFor(() => activatedTitles(editor).length === 2, { message: '取消后排队的重排没有跑' });
 
-  assert.equal(result, false);
-  assert.deepEqual(activated, []);
-  assert.equal(deps._articleInputPending, false);
-  assert.ok(removedClasses.includes('processing'));
-  assert.equal(flushed, 1);
+  assert.equal(template.rendersOf('当前'), 2);
+  assert.deepEqual(activatedTitles(editor), ['当前', '当前']);
+  assert.equal(editor.state().processing, false);
+  assert.match(editor.previewText(), /当前/);
+  assert.doesNotMatch(editor.previewText(), /旧飞书文档/);
+  assert.equal(editor.api.hasUnsavedWork(), true, '当前文章还在');
 });
 
-test('公开的 _handleFile 必须返回排版 Promise，供飞书导入等待真实结果', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  assert.match(
-    engine,
-    /window\._handleFile\s*=\s*\(file,\s*opts\)\s*=>\s*\{[\s\S]*?return handleFile\(file,\s*opts\);[\s\S]*?\};/,
-  );
-});
+test('区块 A→B，A 后排完：只激活 B；B 一开始就清掉 A 那里排队的重排', async () => {
+  const template = fakeTemplate();
+  const editor = openEditor(template);
+  const renderA = template.hold('A');
+  const renderB = template.hold('B');
 
-test('blocks 输入 A→B 且 A 后完成时，只允许 B activateArticleSession', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const handleBlocksSource = extractAssignedAsyncArrow(engine, 'window._handleBlocks =');
-  const session = createCopySession();
-  const tasks = [];
-  const activated = [];
-  const deps = {
-    copySession: session,
-    articleInputGate: session.articleInputGate,
-    renderCommitGate: session.renderCommitGate,
-    _articleInputPending: false,
-    _rerenderAfterInput: true,
-    _rerenderAfterInputOptions: { articleArtifactOverride: { from: 'old-blocks' } },
-    clearQueuedInputRerender() {
-      deps._rerenderAfterInput = false;
-      deps._rerenderAfterInputOptions = null;
-    },
-    _isRepost: false, _convLog: [],
-    dispatchArticleEvent() {}, logConv() {}, clearUploadVisual() {}, showImportEntry() {}, showError() {},
-    sanitizeErrMsg: value => value,
-    errorEl: { style: {} },
-    dropZone: { classList: { add() {}, remove() {} } },
-    progress: { style: {} }, progressFill: { style: {} }, progressText: {},
-    setShellProgress() {},
-    performance: { now: () => 0 }, template: { processBlocks() {} },
-    waitForActiveRuleConfigReady: async () => {},
-    normalizeArticleArtifactOverride: value => value,
-    renderArticleInput(input) {
-      const task = deferred();
-      tasks.push({ id: input.title, ...task });
-      return task.promise;
-    },
-    buildArticleSession: async (input, result) => ({ input, title: result.label }),
-    formatRenderStats: result => result.label,
-    activateArticleSession: article => activated.push(article.title),
-    setTimeout: fn => fn(),
-  };
-  const handleBlocks = new Function('deps', `with (deps) { return (${handleBlocksSource}); }`)(deps);
-  const a = handleBlocks({ title: 'A', blocks: [] }, {});
-  for (let i = 0; i < 5; i++) await Promise.resolve();
-  const b = handleBlocks({ title: 'B', blocks: [] }, {});
-  assert.equal(deps._rerenderAfterInput, false, '新区块意图必须清掉旧文章的排队重排');
-  assert.equal(deps._rerenderAfterInputOptions, null);
-  for (let i = 0; i < 5; i++) await Promise.resolve();
-  const result = label => ({ label, lines: [], imgN: 0, headingN: 0 });
-  tasks.find(task => task.id === 'B').resolve(result('B'));
-  await b;
-  tasks.find(task => task.id === 'A').resolve(result('A'));
-  await a;
-  assert.deepEqual(activated, ['B']);
+  const a = editor.api.handleBlocks(article('A'), {});
+  await waitFor(() => template.rendersOf('A') === 1);
+  editor.window.dispatchEvent(new editor.window.CustomEvent('fbif:rules-ready', { detail: {} }));
+  const b = editor.api.handleBlocks(article('B'), {});
+  await waitFor(() => template.rendersOf('B') === 1);
+
+  renderB.resolve();
+  assert.equal(await b, true);
+  renderA.resolve();
+  assert.equal(await a, false);
+  await waitFor(() => activatedTitles(editor).length > 0);
+  await settle(250);
+
+  assert.deepEqual(activatedTitles(editor), ['B']);
+  assert.match(editor.previewText(), /article-B/);
+  assert.doesNotMatch(editor.previewText(), /article-A/);
+  assert.equal(template.rendersOf('B'), 1);
 });
 
 test('_engineRerender latest-wins：旧规则重排后返不得覆盖新规则', async () => {
@@ -527,114 +304,104 @@ test('_engineRerender latest-wins：旧规则重排后返不得覆盖新规则',
   assert.deepEqual(activated, ['B']);
 });
 
-test('规则在输入解析期变更：重排不丢失，输入结束后自动消费最新选项', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const queueSource = extractFunction(engine, 'queueRerenderAfterInput');
-  const clearSource = extractFunction(engine, 'clearQueuedInputRerender');
-  const flushSource = extractFunction(engine, 'flushRerenderAfterInput');
-  const rerenderSource = extractExactAsyncFunction(engine, 'async function _engineRerender(');
-  const calls = [];
-  const deps = {
-    _articleInputPending: true,
-    _rerenderAfterInput: false,
-    _rerenderAfterInputOptions: null,
-    console,
-  };
-  deps.queueRerenderAfterInput = new Function('deps', `with (deps) { ${queueSource}; return queueRerenderAfterInput; }`)(deps);
-  deps.clearQueuedInputRerender = new Function('deps', `with (deps) { ${clearSource}; return clearQueuedInputRerender; }`)(deps);
-  const rerender = new Function('deps', `with (deps) { ${rerenderSource}; return _engineRerender; }`)(deps);
+test('规则在输入解析期变更：重排不丢，几次变更合成一次，输入激活后自动跑', async () => {
+  const template = fakeTemplate();
+  const editor = openEditor(template);
+  const render = template.hold('A');
 
-  assert.equal(await rerender({ autofillAuthorCard: true }), false);
-  assert.equal(deps._rerenderAfterInput, true);
-  assert.deepEqual(deps._rerenderAfterInputOptions, { autofillAuthorCard: true });
+  const pending = editor.api.handleFile(mdFile('A.md', 'A'));
+  await waitFor(() => template.rendersOf('A') === 1);
+  // 首篇还没有 session 时规则就变了（fbif:rules-ready），也要排进待办，不能丢。
+  editor.window.dispatchEvent(new editor.window.CustomEvent('fbif:rules-ready', { detail: {} }));
+  assert.deepEqual(await editor.api.rerenderWithStatus(), { status: 'deferred' });
 
-  deps._articleInputPending = false;
-  deps._engineRerender = async options => { calls.push(options); return true; };
-  const flush = new Function('deps', `with (deps) { ${flushSource}; return flushRerenderAfterInput; }`)(deps);
-  assert.equal(flush(), true);
-  await Promise.resolve();
-  assert.deepEqual(calls, [{ autofillAuthorCard: true }]);
-  assert.equal(deps._rerenderAfterInput, false);
-
-  const activate = extractFunction(engine, 'activateArticleSession');
-  assert.match(activate, /flushRerenderAfterInput\(\)/, '新输入激活后必须自动消费待处理重排');
-  const rulesReady = engine.slice(engine.indexOf("window.addEventListener('fbif:rules-ready'"), engine.indexOf('function invalidatePendingArticleWork'));
-  assert.match(rulesReady, /_articleInputPending\s*\|\|/, '首篇文章尚无 session 时，规则变更也必须进入待处理重排');
+  render.resolve();
+  assert.equal(await pending, true);
+  await waitFor(() => activatedTitles(editor).length === 2, { message: '排队的重排没有跑' });
+  await settle(20);
+  assert.equal(template.rendersOf('A'), 2, '排队的几次重排合成一次');
+  assert.deepEqual(activatedTitles(editor), ['A', 'A']);
 });
 
-test('URL / 账号切换作废文件解析时，必须同步解锁上传区', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const invalidateSource = extractFunction(engine, 'invalidatePendingArticleWork');
-  const session = createCopySession();
-  const input = session.articleInputGate.capture();
-  const render = session.renderCommitGate.capture();
-  const article = session.articleResultGate.capture();
-  const footer = session.footerCopyGate.capture();
-  const more = session.moreArticlesGate.capture();
-  const preview = session.moreArticlesPreviewGate.capture();
-  const copy = session.copyActionGate.capture();
-  const retry = session.retryGate.capture();
-  const removed = [];
-  let retryReset = 0;
-  let preparationAborts = 0;
-  const deps = {
-    copySession: session,
-    articleInputGate: session.articleInputGate,
-    renderCommitGate: session.renderCommitGate,
-    _articleInputPending: true,
-    _articlePreparationController: {
-      abort() { preparationAborts++; },
-    },
-    _rerenderAfterInput: true,
-    _rerenderAfterInputOptions: { articleArtifactOverride: { from: 'old' } },
-    _moreArticlesCopyJob: { old: true },
-    clearQueuedInputRerender() {
-      deps._rerenderAfterInput = false;
-      deps._rerenderAfterInputOptions = null;
-    },
-    dropZone: { classList: { remove: name => removed.push(name) } },
-    progress: { style: { display: 'block' } },
-    progressFill: { style: { width: '70%' } },
-    setShellProgress(v) { deps.progressFill.style.width = v + '%'; },
-    resetRetryUploadUI() { retryReset++; },
-  };
-  const invalidate = new Function('deps', `with (deps) { ${invalidateSource}; return invalidatePendingArticleWork; }`)(deps);
-  invalidate();
-  assert.equal(input.stale(), true);
-  assert.equal(render.stale(), true);
-  assert.equal(article.stale(), true);
-  assert.equal(footer.stale(), true);
-  assert.equal(more.stale(), true);
-  assert.equal(preview.stale(), true);
-  assert.equal(copy.stale(), true);
-  assert.equal(retry.stale(), true);
-  assert.equal(deps._articleInputPending, false);
-  assert.equal(deps._articlePreparationController, null);
-  assert.equal(preparationAborts, 1);
-  assert.equal(deps._rerenderAfterInput, false);
-  assert.equal(deps._rerenderAfterInputOptions, null);
-  assert.equal(deps._moreArticlesCopyJob, null);
-  assert.equal(deps.progress.style.display, 'none');
-  assert.equal(deps.progressFill.style.width, '0%');
-  assert.equal(retryReset, 1);
-  assert.deepEqual(removed, ['processing']);
+test('换链接、换账号作废在途的文件解析：同步放开导入卡、清掉进度和重试，旧文件回来不激活', async () => {
+  for (const cancel of [
+    editor => editor.api.invalidatePendingWork(),
+    editor => editor.api.switchTemplate(fakeTemplate({ id: 'fbif-next' }), { rerender: false }),
+  ]) {
+    const template = fakeTemplate();
+    const editor = openEditor(template);
+    const render = template.hold('A');
+    const pending = editor.api.handleFile(mdFile('A.md', 'A'));
+    await waitFor(() => template.rendersOf('A') === 1);
+    editor.window.dispatchEvent(new editor.window.CustomEvent('fbif:rules-ready', { detail: {} }));
+    assert.equal(editor.state().processing, true);
+    assert.equal(editor.state().progress.visible, true);
+
+    cancel(editor);
+    assert.equal(editor.state().processing, false, '同步放开，不等旧任务');
+    assert.equal(editor.state().progress.visible, false);
+    assert.equal(editor.state().progress.percent, 0);
+    assert.deepEqual(editor.state().retry, { visible: false, busy: false });
+    assert.equal(editor.api.hasUnsavedWork(), false);
+
+    render.resolve();
+    assert.equal(await pending, false);
+    await settle(20);
+    assert.deepEqual(activatedTitles(editor), []);
+    assert.equal(editor.state().view, 'empty');
+    assert.equal(template.rendersOf('A'), 1, '排队的重排一起作废');
+  }
 });
 
-test('goBack / 快照恢复 / 纯文字都会终止 pending input，复制与重试有独立回写门', async () => {
+test('清空、恢复草稿、粘贴纯文字都会结束在途输入：旧文章回来不激活', async () => {
+  const snapshotEditor = openEditor(fakeTemplate());
+  assert.equal(await snapshotEditor.api.handleFile(mdFile('草稿.md', '草稿')), true);
+  const snapshot = JSON.parse(JSON.stringify(snapshotEditor.api.captureSnapshot()));
+
+  for (const [name, interrupt, expected] of [
+    ['清空', editor => editor.api.clearArticle(), { view: 'empty', text: '' }],
+    ['恢复草稿', editor => assert.equal(editor.api.restoreSnapshot(snapshot), true), { view: 'article', text: '草稿' }],
+    ['粘贴纯文字', editor => editor.api.handleText('纯文字'), { view: 'article', text: '纯文字' }],
+  ]) {
+    const template = fakeTemplate();
+    const editor = openEditor(template);
+    const render = template.hold('A');
+    const pending = editor.api.handleFile(mdFile('A.md', 'A'));
+    await waitFor(() => template.rendersOf('A') === 1);
+
+    interrupt(editor);
+    render.resolve();
+    assert.equal(await pending, false, name);
+    await settle(260);
+    assert.equal(editor.state().view, expected.view, name);
+    assert.equal(editor.previewText().includes('A'), false, `${name}：旧文章不上屏`);
+    if (expected.text) assert.match(editor.previewText(), new RegExp(expected.text), name);
+    if (name === '清空') assert.equal(editor.api.hasUnsavedWork(), false, '清空后没有在途输入');
+  }
+});
+
+test('两次复制同时在跑只认后一次：前一次返回 false、不改按钮', async () => {
+  const editor = openEditor(fakeTemplate());
+  assert.equal(await editor.api.handleFile(mdFile('A.md', 'A')), true);
+  const gate = deferred();
+  clipboard.pending = gate.promise;
+
+  const first = editor.api.copyContent();
+  await waitFor(() => editor.state().copying);
+  const second = editor.api.copyContent();
+  gate.resolve();
+
+  assert.deepEqual(await Promise.all([first, second]), [false, true]);
+  assert.equal(editor.state().copy.tone, 'success');
+  assert.equal(editor.state().copying, false);
+});
+
+test('复制要的样式表读不到就不复制（同一个复制门内复核）', async () => {
+  // 样式表读回来是否合格、三次退避在 css-inline.test.mjs 实测；这里守引擎在读样式表之后复核复制门、读不到不写剪贴板。
   const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const plain = extractFunction(engine, 'showPlainTextResult');
-  const back = engine.slice(engine.indexOf('window.goBack = function'), engine.indexOf('window.zoom = function'));
-  const restore = engine.slice(engine.indexOf('window._restoreSessionSnapshot = function'), engine.indexOf('window._restoreSessionSnapshot = function') + 900);
-  const copy = extractAssignedFunctionExpression(engine, 'window.copyContent =');
-  const retry = extractAssignedFunctionExpression(engine, 'window.retryUpload =');
-  assert.match(plain, /copySession\.resetForNewArticle\(\)[\s\S]{0,100}_articleInputPending\s*=\s*false/);
-  assert.match(back, /copySession\.resetForNewArticle\(\)[\s\S]{0,100}_articleInputPending\s*=\s*false/);
-  assert.match(restore, /copySession\.resetForNewArticle\(\)[\s\S]{0,100}_articleInputPending\s*=\s*false/);
+  const copy = extractExactAsyncFunction(engine, 'async function copyContentNow(');
   assert.match(copy, /copyActionGate\.invalidate\(\)[\s\S]{0,100}copyActionGate\.capture\(\)/);
-  // 复制要的样式表读不到（themeCSSForCopy 回空）就不复制，见 css-inline.js
   assert.match(copy, /const themeCSS = await themeCSSForCopy\(\);\s*if \(!themeCSS \|\| copyAction\.stale\(\)\) return false;/);
-  assert.match(retry, /retryGate\.invalidate\(\)[\s\S]{0,100}retryGate\.capture\(\)/);
-  assert.match(retry, /finally\s*\{/);
 });
 
 test('过期的更多文章任务失败不得记入当前文章日志', async () => {
@@ -645,148 +412,121 @@ test('过期的更多文章任务失败不得记入当前文章日志', async ()
   assert.match(prepare.slice(catchIndex), /if \(!gate\.stale\(\)\)\s*logConv/);
 });
 
-test('文章 A 上传任务晚于 B 导入完成时，不得回写 B 的复制状态或 UI', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const { deps, document, showPreview, uploads, marked, logs } = makePreviewRaceHarness(engine);
-
-  showPreview('A', '<p>article-A</p>', '<p>footer-A</p>', 'stats-A');
-  showPreview('B', '<p>article-B</p>', '<p>footer-B</p>', 'stats-B');
-  assert.equal(uploads.length, 2);
-
-  const staleA = uploads[0];
-  staleA.options.onProgress(1, 2);
-  staleA.options.onLog('info', 'A should be stale');
-  staleA.options.onMaterialized({
-    articleCopy: '<p>materialized-A</p>',
-    footerCopy: '<p>materialized-footer-A</p>',
-    failedSrcs: ['a-materialize-failed'],
+test('文章 A 的图片上传比 B 晚回来：不改 B 的复制内容、上传状态、重试按钮和日志', async () => {
+  const editor = openEditor(fakeTemplate());
+  const uploadA = deferred();
+  network.route(isUploadOf('QUFBQQ'), () => uploadA.promise.then(fail));
+  const docCacheB = deferred();
+  network.route(url => url.endsWith('/api/doc-cache/b/image1.png'), () => docCacheB.promise.then(() => new Response(new Uint8Array([137, 80, 78, 71]), { headers: { 'Content-Type': 'image/png' } })));
+  network.route(isUploadOf('base64_images'), (url, init) => {
+    const keys = Object.keys(JSON.parse(init.body).base64_images);
+    return new Response(JSON.stringify({ results: Object.fromEntries(keys.map(key => [key, `https://cdn.test/${key}.png`])) }));
   });
-  staleA.resolve({
-    articleCopy: '<p>uploaded-A</p>',
-    footerCopy: '<p>uploaded-footer-A</p>',
-    failedSrcs: ['a-upload-failed'],
-    failed: 1,
-  });
-  await staleA.promise;
-  await Promise.resolve();
 
-  assert.equal(deps._articleCopy, '<p>article-B</p>');
-  assert.equal(deps._footerCopy, '<p>footer-B</p>');
-  assert.deepEqual(deps._failedSrcs, []);
-  assert.equal(deps._uploadDone, false, 'B 仍在上传，A 不得把它标记为完成');
-  assert.equal(document.getElementById('statsBar').textContent, 'settled:stats-B');
-  assert.equal(document.getElementById('retryBtn').style.display, 'none');
-  assert.deepEqual(marked, []);
-  assert.deepEqual(logs, [], '过期任务的异步日志也不应污染当前 UI');
+  editor.api.handleBlocks(article('A', `<section><img src="${IMG_A}"></section>`));
+  await waitFor(() => network.requests.some(request => isUploadOf('QUFBQQ')(request.url, request.init)), { message: 'A 没开始上传' });
+  editor.api.handleBlocks(article('B', '<section><img src="/api/doc-cache/b/image1.png"></section>'));
+  await waitFor(() => activatedTitles(editor).includes('B'));
+  const logBefore = await settledLog(editor);
+  const statusBefore = editor.state().status;
 
-  const currentB = uploads[1];
-  currentB.resolve({
-    articleCopy: '<p>uploaded-B</p>',
-    footerCopy: '<p>uploaded-footer-B</p>',
-    failedSrcs: [],
-    failed: 0,
-  });
-  await currentB.promise;
-  await Promise.resolve();
-  assert.equal(deps._articleCopy, '<p>uploaded-B</p>', '当前任务仍必须能正常提交');
-  assert.equal(deps._uploadDone, true);
+  uploadA.resolve();
+  await settle(30);
+  assert.equal(editor.state().status, statusBefore, 'A 的上传结果不写 B 的状态');
+  assert.deepEqual(editor.state().retry, { visible: false, busy: false }, 'A 失败不给 B 亮重试');
+  assert.deepEqual(editor.api.getConvLog(), logBefore, '过期任务的日志不进当前文章');
+  assert.equal(await editor.api.copyContent(), false, 'B 的图还在准备，A 不能把它标成准备好了');
+  assert.equal(editor.state().copy.label, '图片准备中');
+  assert.equal(clipboard.writes.length, 0);
+
+  docCacheB.resolve();
+  await waitFor(() => editor.state().copy.label === '复制全文', { message: 'B 准备完复制按钮没恢复' });
+  assert.equal(await editor.api.copyContent(), true, 'B 自己的任务照常提交');
+  const copied = clipboard.writes.at(-1).html;
+  assert.match(copied, /article-B/);
+  assert.doesNotMatch(copied, /article-A|QUFBQQ/);
 });
 
-test('DOCX 跳过上传时，旧 A 的延迟图片准备结果不得回写 B', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const { deps, document, showPreview, materializations, marked, logs } = makePreviewRaceHarness(engine, { skipUpload: true });
-
-  showPreview('A', '<p>article-A</p>', '<p>footer-A</p>', 'stats-A');
-  showPreview('B', '<p>article-B</p>', '<p>footer-B</p>', 'stats-B');
-  assert.equal(materializations.length, 2);
-  const logsBeforeStaleCallbacks = logs.slice();
-
-  const staleA = materializations[0];
-  staleA.options.onProgress(1, 1);
-  staleA.options.onLog('info', 'stale materialize');
-  staleA.resolve({
-    articleCopy: '<p>materialized-A</p>',
-    footerCopy: '<p>materialized-footer-A</p>',
-    failedSrcs: ['a-failed'],
-    failed: 1,
+test('Word 跳过上传时，旧 A 的图片准备晚回来：不改 B 的复制内容和状态', async () => {
+  const editor = openEditor(fakeTemplate(), { windowProps: { _skipUpload: true } });
+  const holdA = deferred();
+  let blobA = null;
+  network.route(url => url.startsWith('blob:') && (blobA === null || blobA === url), url => {
+    blobA = url;
+    return holdA.promise.then(() => new Response('', { status: 404 }));
   });
-  await staleA.promise;
-  await Promise.resolve();
 
-  assert.equal(deps._articleCopy, '<p>article-B</p>');
-  assert.equal(deps._footerCopy, '<p>footer-B</p>');
-  assert.deepEqual(deps._failedSrcs, []);
-  assert.equal(deps._uploadDone, false);
-  assert.equal(document.getElementById('statsBar').textContent, 'settled:stats-B');
-  assert.deepEqual(marked, []);
-  assert.deepEqual(logs, logsBeforeStaleCallbacks, '过期图片准备回调不得追加日志');
+  assert.equal(await editor.api.handleFile(await makeDocx('A.docx', '甲文', { image: true })), true);
+  await waitFor(() => blobA !== null, { message: 'A 没开始准备图片' });
+  assert.equal(await editor.api.handleFile(await makeDocx('B.docx', '乙文', { image: true })), true);
+  const logBefore = await settledLog(editor);
+
+  holdA.resolve();
+  await settle(30);
+  assert.equal(editor.state().status, '', 'A 准备失败不写 B 的状态');
+  assert.deepEqual(editor.api.getConvLog(), logBefore);
+  assert.ok([...editor.contentArea.querySelectorAll('img')].every(img => !img.getAttribute('style')?.includes('outline')), 'B 的图不被标成失败');
+  assert.equal(await editor.api.copyContent(), true);
+  const copied = clipboard.writes.at(-1).html;
+  assert.match(copied, /乙文/);
+  assert.doesNotMatch(copied, /甲文|blob:/);
+  assert.equal(editor.state().copy.tone, 'success');
 });
 
-test('文章 A 重试上传期间导入 B，A 重试结果不得回写 B', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const retryExpression = extractAssignedFunctionExpression(engine, 'window.retryUpload =');
-  const { document, window } = parseHTML('<!doctype html><html><body><div id="statsBar">B status</div><button id="retryBtn">retry</button></body></html>');
-  const copySession = createCopySession();
-  const task = deferred();
-  let retryOptions;
-  const marked = [];
-  const logs = [];
-  const deps = {
-    window,
-    document,
-    articleResultGate: copySession.articleResultGate,
-    footerCopyGate: copySession.footerCopyGate,
-    retryGate: copySession.retryGate,
-    retryFailedImages(articleCopy, footerCopy, failedSrcs, options) {
-      retryOptions = options;
-      return task.promise;
-    },
-    copySafeFooterAfterImagePreparation: value => `safe:${value}`,
-    markFailedImages(value) { marked.push(Array.from(value || [])); },
-    hasDocumentSummaryCard: () => false,
-    logConv(...args) { logs.push(args); },
-    reconcileFailedImageRefs(value = deps._failedSrcs) {
-      deps._failedSrcs = Array.from(value || []);
-      return deps._failedSrcs;
-    },
-    resetRetryUploadUI() {},
-    _articleCopy: '<p>article-A</p>',
-    _footerCopy: '<p>footer-A</p>',
-    _failedSrcs: ['a-failed'],
-  };
-  const retryUpload = new Function('deps', `with (deps) { return (${retryExpression}); }`)(deps);
+test('文章 A 重试上传期间导入 B：A 的重试结果不回写 B', async () => {
+  const editor = openEditor(fakeTemplate());
+  let retryGate = null;
+  network.route(isUploadOf('QUFBQQ'), () => (retryGate ? retryGate.promise.then(fail) : fail()));
 
-  const pending = retryUpload();
-  copySession.resetForNewArticle();
-  deps._articleCopy = '<p>article-B</p>';
-  deps._footerCopy = '<p>footer-B</p>';
-  deps._failedSrcs = [];
-  document.getElementById('statsBar').textContent = 'B status';
-  const retryBtn = document.getElementById('retryBtn');
-  retryBtn.textContent = '重试上传';
-  retryBtn.disabled = false;
-  retryBtn.style.display = 'none';
+  editor.api.handleBlocks(article('A', `<section><img src="${IMG_A}"></section>`));
+  await waitFor(() => editor.state().retry.visible, { message: 'A 上传失败后应亮重试' });
+  assert.match(editor.state().status, /1张图片上传失败/);
 
-  retryOptions.onProgress(1, 1);
-  retryOptions.onLog('info', 'A retry stale');
-  task.resolve({
-    articleCopy: '<p>retried-A</p>',
-    footerCopy: '<p>retried-footer-A</p>',
-    failedSrcs: ['still-A'],
-    failed: 1,
+  retryGate = deferred();
+  const pending = editor.api.retryUpload();
+  assert.deepEqual(editor.state().retry, { visible: true, busy: true });
+  editor.api.handleBlocks(article('B'));
+  await waitFor(() => activatedTitles(editor).includes('B'));
+  const logBefore = await settledLog(editor);
+  const stateBefore = editor.state();
+
+  retryGate.resolve();
+  assert.equal(await pending, false, '过期重试显式返回没提交');
+  assert.deepEqual(editor.state().retry, stateBefore.retry);
+  assert.deepEqual(editor.state().retry, { visible: false, busy: false });
+  assert.equal(editor.state().status, stateBefore.status);
+  assert.deepEqual(editor.api.getConvLog(), logBefore);
+  assert.equal(await editor.api.copyContent(), true);
+  assert.doesNotMatch(clipboard.writes.at(-1).html, /article-A|QUFBQQ/);
+});
+
+test('两次重试同时在跑只认后一次，重试结束放开按钮', async () => {
+  const editor = openEditor(fakeTemplate());
+  const gates = [];
+  network.route(isUploadOf('QkJCQg'), () => {
+    if (!gates.length) return fail();
+    const gate = gates.at(-1);
+    return gate.promise.then(() => gate.ok
+      ? new Response(JSON.stringify({ results: { img_0: 'https://cdn.test/b.png' } }))
+      : fail());
   });
-  const result = await pending;
+  editor.api.handleBlocks(article('B', `<section><img src="${IMG_B}"></section>`));
+  await waitFor(() => editor.state().retry.visible);
 
-  assert.equal(result, false, '过期重试应显式返回未提交');
-  assert.equal(deps._articleCopy, '<p>article-B</p>');
-  assert.equal(deps._footerCopy, '<p>footer-B</p>');
-  assert.deepEqual(deps._failedSrcs, []);
-  assert.equal(document.getElementById('statsBar').textContent, 'B status');
-  assert.equal(retryBtn.textContent, '重试上传');
-  assert.equal(retryBtn.disabled, false);
-  assert.equal(retryBtn.style.display, 'none');
-  assert.deepEqual(marked, []);
-  assert.deepEqual(logs, []);
+  const firstGate = Object.assign(deferred(), { ok: false });
+  gates.push(firstGate);
+  const first = editor.api.retryUpload();
+  const secondGate = Object.assign(deferred(), { ok: true });
+  gates.push(secondGate);
+  const second = editor.api.retryUpload();
+  firstGate.resolve();
+  secondGate.resolve();
+
+  assert.deepEqual(await Promise.all([first, second]), [false, true]);
+  assert.deepEqual(editor.state().retry, { visible: false, busy: false });
+  assert.equal(editor.state().status, '');
+  assert.equal(await editor.api.copyContent(), true);
+  assert.match(clipboard.writes.at(-1).html, /https:\/\/cdn\.test\/b\.png/);
 });
 
 // 机制防回退：engine.js 不得再出现裸计数器守卫（有人绕过 gate 加回 _footerCopyGen

@@ -1,0 +1,21 @@
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+/* 滚到头不回弹、不带着整页晃 */
+html,
+body {
+  overscroll-behavior: none;
+}
+
+.app-boot-failed {
+  padding-top: 20vh;
+}
+
+/* 顶栏放页面动作的那一格只是挂按钮的地方，按钮照组件库的间距排 */
+.app-actions {
+  display: contents;
+}

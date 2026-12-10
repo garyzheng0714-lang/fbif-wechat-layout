@@ -1,0 +1,7 @@
+.lark-treeSelect__overlay .lark-tree .lark-tree__node.lark-tree__node-selected {
+  background: transparent;
+}
+
+.lark-treeSelect__overlay .lark-tree .lark-tree__node.lark-tree__node-selected:hover {
+  background: var(--lark-fill-hover);
+}

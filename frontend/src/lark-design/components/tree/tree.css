@@ -1,0 +1,82 @@
+.lark-tree {
+  box-sizing: border-box;
+}
+
+.lark-tree__list {
+  padding: 2px 0;
+}
+
+.lark-tree__empty {
+  color: var(--lark-text-placeholder);
+}
+
+.lark-tree .lark-tree__node {
+  align-items: center;
+  border-radius: 4px;
+  box-sizing: border-box;
+  color: var(--lark-text-title);
+  cursor: pointer;
+  display: flex;
+  font-size: 14px;
+  font-variant: tabular-nums;
+  line-height: 1.5715;
+  list-style: none;
+  margin: 1px 3px;
+  padding: 4px 8px;
+  transition: all 0.12s cubic-bezier(0.34, 0.69, 0.1, 1);
+}
+
+.lark-tree .lark-tree__node:hover {
+  background: var(--lark-fill-hover);
+}
+
+.lark-tree .lark-tree__node-highlight {
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-tree .lark-tree__node__indent {
+  box-sizing: border-box;
+  display: inline-block;
+  width: 16px;
+}
+
+.lark-tree .lark-tree__node__expandIcon {
+  margin-right: 3px;
+}
+
+.lark-tree .lark-tree__node__checkbox {
+  margin-right: 6px;
+}
+
+.lark-tree .lark-tree__node__label {
+  box-sizing: border-box;
+  display: inline-block;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  word-break: keep-all;
+}
+
+.lark-tree .lark-tree__node__checker {
+  box-sizing: border-box;
+  font-size: 12px;
+  line-height: 1;
+  margin-left: 8px;
+  width: 1em;
+}
+
+.lark-tree .lark-tree__node.lark-tree__node-selected {
+  background: var(--lark-primary-pri-100);
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-tree .lark-tree__node.lark-tree__node-disabled {
+  background: transparent;
+  color: var(--lark-text-disabled);
+}
+
+.lark-tree .lark-tree__node.lark-tree__node-disabled .lark-tree__node__checker,
+.lark-tree .lark-tree__node.lark-tree__node-disabled .lark-tree__node__label {
+  cursor: not-allowed;
+}

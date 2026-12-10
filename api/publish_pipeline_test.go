@@ -383,6 +383,8 @@ func newPublishTestEnv(t *testing.T) *publishTestEnv {
 		spawn:             func(f func()) { f() }, // 同步推进：测试断言无竞态
 		retryNotification: func(time.Duration, func()) {},
 		now:               time.Now,
+		// 后台选人读头像、部门不连真飞书。
+		distributionOwnerProfiler: func(context.Context, string, []string) (map[string]publishOwnerProfile, error) { return nil, nil },
 	}
 	return env
 }

@@ -1,0 +1,180 @@
+.lark-textarea {
+  box-sizing: border-box;
+  display: inline-block;
+  position: relative;
+  vertical-align: bottom;
+  width: 100%;
+}
+
+.lark-textarea textarea {
+  background-color: var(--lark-bg-body);
+  border: 1px solid var(--lark-line-border-component);
+  border-radius: 6px;
+  box-sizing: border-box;
+  color: var(--lark-text-title);
+  display: block;
+  margin: 0;
+  max-width: 100%;
+  min-height: 30px;
+  outline: none;
+  padding: 4px 11px;
+  resize: vertical;
+  width: 100%;
+}
+
+.lark-textarea textarea::-webkit-scrollbar-thumb {
+  background-clip: padding-box;
+  background-color: var(--lark-N900-30);
+  border: 2px solid transparent;
+  border-radius: 9999px;
+  transition: background 0.2s cubic-bezier(0.34, 0.69, 0.1, 1);
+}
+
+.lark-textarea textarea::-webkit-scrollbar {
+  background-color: transparent;
+  height: 11px;
+  width: 11px;
+}
+
+.lark-textarea textarea::-webkit-scrollbar-thumb:hover {
+  background-color: var(--lark-N900-60) !important;
+}
+
+.lark-textarea textarea::-webkit-scrollbar:hover {
+  height: 11px;
+  width: 11px;
+}
+
+.lark-textarea textarea::-webkit-scrollbar-button {
+  display: none;
+}
+
+.lark-textarea textarea::-webkit-scrollbar-track {
+  background-color: transparent;
+}
+
+.lark-textarea textarea::placeholder {
+  color: var(--lark-text-placeholder);
+}
+
+.lark-textarea textarea:placeholder-shown {
+  text-overflow: ellipsis;
+}
+
+.lark-textarea textarea--focused,
+.lark-textarea textarea:focus,
+.lark-textarea textarea:hover {
+  border-color: var(--lark-primary-pri-500);
+}
+
+.lark-textarea textarea::-webkit-scrollbar {
+  border-bottom-right-radius: 6px;
+  border-top-right-radius: 6px;
+  overflow: hidden;
+}
+
+.lark-textarea textarea::-webkit-resizer {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='14' viewBox='0 0 12 14'%3E%3Cpath d='M10 5 3 12M10 9l-3 3' stroke='%238f959e' stroke-linecap='round' fill='none'/%3E%3C/svg%3E");
+  background-position: 50%;
+  background-repeat: no-repeat;
+  background-size: 6px 7px;
+}
+
+.lark-textarea textarea::-webkit-scrollbar-corner {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='14' viewBox='0 0 12 14'%3E%3Cpath d='M10 5 3 12M10 9l-3 3' stroke='%238f959e' stroke-linecap='round' fill='none'/%3E%3C/svg%3E");
+  background-position: 50%;
+  background-repeat: no-repeat;
+  background-size: 6px 7px;
+}
+
+.lark-textarea textarea::-webkit-scrollbar-corner {
+  background-color: transparent;
+  border-bottom-right-radius: 6px;
+  overflow: hidden;
+}
+
+.lark-textarea--error textarea,
+.lark-textarea--error textarea--focused,
+.lark-textarea--error textarea:focus,
+.lark-textarea--error textarea:hover {
+  border-color: var(--lark-function-danger-500);
+}
+
+.lark-textarea__clear-icon {
+  align-items: center;
+  cursor: pointer;
+  display: flex;
+  height: 22px;
+  position: absolute;
+  right: 12px;
+  top: 6px;
+  z-index: 1;
+}
+
+.lark-textarea__clear-icon:hover svg {
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-textarea__clear-icon:active svg {
+  color: var(--lark-primary-pri-600);
+}
+
+.lark-textarea__clear-icon svg {
+  color: var(--lark-text-placeholder);
+  font-size: 16px;
+  vertical-align: -0.2em;
+}
+
+.lark-textarea-suffix {
+  bottom: 9px;
+  line-height: 0;
+  position: absolute;
+  right: 9px;
+  z-index: 0;
+}
+
+.lark-textarea-suffix-slot {
+  margin-right: 4px;
+}
+
+.lark-textarea--show-count textarea {
+  padding-bottom: 22px;
+}
+
+.lark-textarea--show-clear textarea {
+  padding-right: 36px;
+}
+
+.lark-textarea--disabled {
+  color: var(--lark-text-placeholder);
+  cursor: not-allowed;
+}
+
+.lark-textarea--disabled textarea {
+  background-color: var(--lark-bg-filler);
+  border-color: var(--lark-line-border-component);
+  color: var(--lark-text-placeholder);
+  cursor: not-allowed;
+}
+
+.lark-textarea--disabled textarea:hover {
+  border-color: var(--lark-line-border-component);
+}
+
+.lark-textarea--disabled textarea::-webkit-scrollbar {
+  background-color: var(--lark-bg-filler);
+}
+
+.lark-textarea--disabled textarea::-webkit-scrollbar-corner {
+  background-color: var(--lark-bg-filler);
+}
+
+.lark-textarea--disabled textarea::-webkit-scrollbar-track {
+  background-color: var(--lark-bg-filler);
+}
+
+.lark-textarea textarea {
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 400;
+}

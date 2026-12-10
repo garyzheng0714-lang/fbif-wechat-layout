@@ -1,0 +1,641 @@
+.lark-menu {
+  background: var(--lark-bg-body);
+  box-sizing: border-box;
+  color: var(--lark-text-title);
+  font-size: 14px;
+  font-variant: tabular-nums;
+  line-height: 1.5715;
+  list-style: none;
+  margin: 0;
+  outline: none;
+  padding: 0;
+  text-align: left;
+  transition: width 0.3s cubic-bezier(0.34, 0.69, 0.1, 1);
+}
+
+.lark-menu a:focus-visible,
+.lark-menu-item:focus-visible,
+.lark-menu-submenu-title:focus-visible {
+  outline: none;
+}
+
+.lark-menu a:focus,
+.lark-menu-item:focus,
+.lark-menu-submenu-title:focus {
+  outline: none;
+}
+
+.lark-menu-submenu-popup {
+  pointer-events: auto !important;
+}
+
+.lark-menu::after,
+.lark-menu::before {
+  content: "";
+  display: table;
+}
+
+.lark-menu ol,
+.lark-menu ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.lark-menu ul li,
+.lark-menu-icon-wrap {
+  box-sizing: border-box;
+}
+
+.lark-menu-icon-wrap {
+  color: var(--lark-icon-n1);
+  display: flex;
+}
+
+.lark-menu-icon-wrap-disabled {
+  color: var(--lark-text-disabled);
+}
+
+.lark-menu-item-group-title {
+  box-sizing: border-box;
+  color: var(--lark-text-placeholder);
+  font-size: 14px;
+  line-height: 1.5715;
+  padding: 8px 20px;
+}
+
+.lark-menu-submenu {
+  box-sizing: border-box;
+}
+
+.lark-menu-submenu.ud-slide-up-appear.ud-slide-up-appear-active.lark-menu-submenu-placement-bottomLeft,
+.lark-menu-submenu.ud-slide-up-enter.ud-slide-up-enter-active.lark-menu-submenu-placement-bottomLeft {
+  animation-name: udSlideUpIn;
+}
+
+.lark-menu-submenu.ud-slide-up-appear.ud-slide-up-appear-active.lark-menu-submenu-placement-topLeft,
+.lark-menu-submenu.ud-slide-up-enter.ud-slide-up-enter-active.lark-menu-submenu-placement-topLeft {
+  animation-name: udSlideDownIn;
+}
+
+.lark-menu-submenu.ud-slide-up-leave.ud-slide-up-leave-active.lark-menu-submenu-placement-bottomLeft {
+  animation-name: udSlideUpOut;
+}
+
+.lark-menu-submenu.ud-slide-up-leave.ud-slide-up-leave-active.lark-menu-submenu-placement-topLeft {
+  animation-name: udSlideDownOut;
+}
+
+.lark-menu-submenu-selected,
+.lark-menu-submenu-selected .lark-menu-icon-wrap {
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-menu-submenu-selected > .lark-menu-submenu-title {
+  font-weight: 500;
+}
+
+.lark-menu-item:active,
+.lark-menu-submenu-title:active {
+  background: var(--lark-fill-active);
+}
+
+.lark-menu-submenu .lark-menu-sub {
+  border: 1px solid var(--lark-line-border-card);
+  box-shadow: var(--lark-shadow-s4-down);
+  cursor: auto;
+}
+
+.lark-menu-item a {
+  color: var(--lark-text-title);
+}
+
+.lark-menu-item a:hover {
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-menu-item a::before {
+  background-color: transparent;
+  bottom: 0;
+  content: "";
+  left: 0;
+  position: absolute;
+  right: 0;
+  top: 0;
+}
+
+.lark-menu-item-divider {
+  background-color: var(--lark-line-divider-default);
+  height: 1px;
+  line-height: 0;
+  overflow: hidden;
+}
+
+.lark-menu-item-active,
+.lark-menu-submenu-title:hover {
+  background: var(--lark-fill-hover);
+}
+
+.lark-menu-item-selected {
+  color: var(--lark-primary-pri-500);
+  font-weight: 500;
+}
+
+.lark-menu-item-selected .lark-menu-icon-wrap,
+.lark-menu-item-selected a,
+.lark-menu-item-selected a:hover {
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-menu:not(.lark-menu-horizontal) .lark-menu-item-selected {
+  background-color: var(--lark-fill-active);
+}
+
+.lark-menu-vertical-right {
+  border-left: 1px solid var(--lark-line-border-card);
+}
+
+.lark-menu-vertical-left.lark-menu-sub,
+.lark-menu-vertical-right.lark-menu-sub,
+.lark-menu-vertical.lark-menu-sub {
+  max-height: calc(100vh - 100px);
+  min-width: 160px;
+  overflow: hidden;
+  padding: 8px 0;
+  transform-origin: 0 0;
+}
+
+.lark-menu-vertical-left.lark-menu-sub:not(.ud-zoom-big-enter-active):not(.ud-zoom-big-leave-active),
+.lark-menu-vertical-right.lark-menu-sub:not(.ud-zoom-big-enter-active):not(.ud-zoom-big-leave-active),
+.lark-menu-vertical.lark-menu-sub:not(.ud-zoom-big-enter-active):not(.ud-zoom-big-leave-active) {
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.lark-menu-vertical-left.lark-menu-sub .lark-menu-item,
+.lark-menu-vertical-right.lark-menu-sub .lark-menu-item,
+.lark-menu-vertical.lark-menu-sub .lark-menu-item {
+  border-right: 0;
+  left: 0;
+}
+
+.lark-menu-vertical-left.lark-menu-sub .lark-menu-item::after,
+.lark-menu-vertical-right.lark-menu-sub .lark-menu-item::after,
+.lark-menu-vertical.lark-menu-sub .lark-menu-item::after {
+  border-right: 0;
+}
+
+.lark-menu-vertical-left.lark-menu-sub > .lark-menu-item,
+.lark-menu-vertical-left.lark-menu-sub > .lark-menu-submenu,
+.lark-menu-vertical-right.lark-menu-sub > .lark-menu-item,
+.lark-menu-vertical-right.lark-menu-sub > .lark-menu-submenu,
+.lark-menu-vertical.lark-menu-sub > .lark-menu-item,
+.lark-menu-vertical.lark-menu-sub > .lark-menu-submenu {
+  transform-origin: 0 0;
+}
+
+.lark-menu-vertical.lark-menu-sub {
+  min-width: 140px;
+}
+
+.lark-menu-item-title-content-text-overflow {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lark-menu-item,
+.lark-menu-submenu-title {
+  align-items: center;
+  border-radius: 4px;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: flex;
+  margin: 1px 8px;
+  position: relative;
+  transition: color 0.1s linear, border-color 0.1s linear, background 0.1s linear, padding 0.1s linear;
+  white-space: nowrap;
+}
+
+.lark-menu-item .lark-menu-icon-wrap,
+.lark-menu-submenu-title .lark-menu-icon-wrap {
+  font-size: 20px;
+  margin-right: 8px;
+  transition: color 0.1s linear;
+}
+
+.lark-menu-item.lark-menu-item-only-child > svg,
+.lark-menu-submenu-title.lark-menu-item-only-child > svg {
+  margin-right: 0;
+}
+
+.lark-menu > .lark-menu-item-divider {
+  background-color: var(--lark-line-divider-default);
+  height: 1px;
+  line-height: 0;
+  margin: 1px 0;
+  overflow: hidden;
+  padding: 0;
+}
+
+.lark-menu-submenu-popup {
+  border-radius: 6px;
+  position: absolute;
+  z-index: 1050;
+}
+
+.lark-menu-submenu-popup::before {
+  bottom: 0;
+  content: " ";
+  height: 100%;
+  left: 0;
+  opacity: 0.0001;
+  position: absolute;
+  right: 0;
+  top: -7px;
+  width: 100%;
+  z-index: -1;
+}
+
+.lark-menu-submenu-placement-rightTop::before {
+  left: -7px;
+  top: 0;
+}
+
+.lark-menu-submenu > .lark-menu {
+  background-color: var(--lark-bg-body);
+  border-radius: 6px;
+}
+
+.lark-menu-submenu > .lark-menu-submenu-title::after {
+  transition: transform 0.3s cubic-bezier(0.645, 0.045, 0.355, 1);
+}
+
+.lark-menu-submenu-popup > .lark-menu {
+  background-color: var(--lark-bg-body);
+}
+
+.lark-menu-submenu-arrow,
+.lark-menu-submenu-expand-icon {
+  box-sizing: border-box;
+  color: var(--lark-text-placeholder);
+  display: inline-block;
+  font-size: 12px;
+  line-height: 0;
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.lark-menu-submenu:hover > .lark-menu-submenu-title > .lark-menu-submenu-expand-icon,
+.lark-menu-vertical .lark-menu-submenu-selected,
+.lark-menu-vertical-left .lark-menu-submenu-selected,
+.lark-menu-vertical-right .lark-menu-submenu-selected {
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-menu-inline,
+.lark-menu-vertical,
+.lark-menu-vertical-left,
+.lark-menu-vertical-right {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 0;
+}
+
+.lark-menu-inline .lark-menu-item,
+.lark-menu-vertical .lark-menu-item,
+.lark-menu-vertical-left .lark-menu-item,
+.lark-menu-vertical-right .lark-menu-item {
+  position: relative;
+}
+
+.lark-menu-inline .lark-menu-item,
+.lark-menu-inline .lark-menu-submenu-title,
+.lark-menu-vertical .lark-menu-item,
+.lark-menu-vertical .lark-menu-submenu-title,
+.lark-menu-vertical-left .lark-menu-item,
+.lark-menu-vertical-left .lark-menu-submenu-title,
+.lark-menu-vertical-right .lark-menu-item,
+.lark-menu-vertical-right .lark-menu-submenu-title {
+  height: 48px;
+  margin-bottom: 1px;
+  margin-top: 1px;
+  padding: 0 16px;
+}
+
+.lark-menu-inline > .lark-menu-item,
+.lark-menu-inline > .lark-menu-submenu > .lark-menu-submenu-title,
+.lark-menu-vertical-left > .lark-menu-item,
+.lark-menu-vertical-left > .lark-menu-submenu > .lark-menu-submenu-title,
+.lark-menu-vertical-right > .lark-menu-item,
+.lark-menu-vertical-right > .lark-menu-submenu > .lark-menu-submenu-title,
+.lark-menu-vertical > .lark-menu-item,
+.lark-menu-vertical > .lark-menu-submenu > .lark-menu-submenu-title {
+  height: 48px;
+}
+
+.lark-menu-vertical .lark-menu-submenu-title {
+  padding-right: 36px;
+}
+
+.lark-menu-vertical .lark-menu-submenu-title[aria-expanded=true] {
+  background: var(--lark-fill-hover);
+}
+
+.lark-menu-item-group-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+}
+
+.lark-menu-item-group-list .lark-menu-item,
+.lark-menu-item-group-list .lark-menu-submenu-title {
+  padding: 0 16px 0 20px;
+}
+
+.lark-menu-root.lark-menu-inline,
+.lark-menu-root.lark-menu-vertical,
+.lark-menu-root.lark-menu-vertical-left,
+.lark-menu-root.lark-menu-vertical-right {
+  box-shadow: none;
+}
+
+.lark-menu-item-disabled,
+.lark-menu-submenu-disabled {
+  background: none;
+  border-color: transparent !important;
+  color: var(--lark-text-disabled) !important;
+  cursor: not-allowed;
+}
+
+.lark-menu-item-disabled a,
+.lark-menu-submenu-disabled a {
+  color: var(--lark-text-disabled) !important;
+  pointer-events: none;
+}
+
+.lark-menu-item-disabled > .lark-menu-submenu-title,
+.lark-menu-submenu-disabled > .lark-menu-submenu-title {
+  color: var(--lark-text-disabled) !important;
+  cursor: not-allowed;
+}
+
+.lark-menu-item-disabled > .lark-menu-submenu-title > .lark-menu-submenu-arrow::after,
+.lark-menu-item-disabled > .lark-menu-submenu-title > .lark-menu-submenu-arrow::before,
+.lark-menu-submenu-disabled > .lark-menu-submenu-title > .lark-menu-submenu-arrow::after,
+.lark-menu-submenu-disabled > .lark-menu-submenu-title > .lark-menu-submenu-arrow::before {
+  background: var(--lark-fill-disabled) !important;
+}
+
+.lark-menu-horizontal > .lark-menu-item-active,
+.lark-menu-horizontal > .lark-menu-item:hover,
+.lark-menu-horizontal > .lark-menu-submenu .lark-menu-submenu-title:hover {
+  background-color: transparent;
+}
+
+.lark-menu-horizontal.lark-menu-sub {
+  min-width: 114px;
+}
+
+.lark-menu-horizontal {
+  border: 0;
+  line-height: 56px;
+  white-space: nowrap;
+}
+
+.lark-menu-horizontal > .lark-menu-menu-sub .lark-menu-item {
+  height: 40px;
+}
+
+.lark-menu-horizontal > .lark-menu-item,
+.lark-menu-horizontal > .lark-menu-submenu {
+  font-size: 16px;
+  margin: 0;
+  padding: 0 16px;
+}
+
+.lark-menu-horizontal > .lark-menu-item-selected,
+.lark-menu-horizontal > .lark-menu-submenu-selected {
+  color: var(--lark-primary-pri-500);
+  position: relative;
+}
+
+.lark-menu-horizontal > .lark-menu-item-selected .lark-menu-item__ink,
+.lark-menu-horizontal > .lark-menu-submenu-selected .lark-menu-item__ink {
+  bottom: 0;
+  height: 3px;
+  overflow: hidden;
+  position: absolute;
+  width: calc(100% - 32px);
+}
+
+.lark-menu-horizontal > .lark-menu-item-selected .lark-menu-item__ink::after,
+.lark-menu-horizontal > .lark-menu-submenu-selected .lark-menu-item__ink::after {
+  background-color: var(--lark-primary-pri-500);
+  border-radius: 3px;
+  content: "";
+  display: block;
+  height: 6px;
+  width: 100%;
+}
+
+.lark-menu-horizontal > .lark-menu-item-active,
+.lark-menu-horizontal > .lark-menu-item-active .lark-menu-icon-wrap,
+.lark-menu-horizontal > .lark-menu-item-open,
+.lark-menu-horizontal > .lark-menu-item-open .lark-menu-icon-wrap,
+.lark-menu-horizontal > .lark-menu-item:hover,
+.lark-menu-horizontal > .lark-menu-item:hover .lark-menu-icon-wrap,
+.lark-menu-horizontal > .lark-menu-submenu-active,
+.lark-menu-horizontal > .lark-menu-submenu-active .lark-menu-icon-wrap,
+.lark-menu-horizontal > .lark-menu-submenu-open,
+.lark-menu-horizontal > .lark-menu-submenu-open .lark-menu-icon-wrap,
+.lark-menu-horizontal > .lark-menu-submenu:hover,
+.lark-menu-horizontal > .lark-menu-submenu:hover .lark-menu-icon-wrap {
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-menu-horizontal > .lark-menu-item-disabled-active .lark-menu-icon-wrap,
+.lark-menu-horizontal > .lark-menu-item-disabled-open .lark-menu-icon-wrap,
+.lark-menu-horizontal > .lark-menu-item-disabled:hover .lark-menu-icon-wrap,
+.lark-menu-horizontal > .lark-menu-submenu-disabled-active .lark-menu-icon-wrap,
+.lark-menu-horizontal > .lark-menu-submenu-disabled-open .lark-menu-icon-wrap,
+.lark-menu-horizontal > .lark-menu-submenu-disabled:hover .lark-menu-icon-wrap {
+  color: var(--lark-text-disabled);
+}
+
+.lark-menu-horizontal > .lark-menu-item,
+.lark-menu-horizontal > .lark-menu-submenu {
+  max-width: 320px;
+  position: relative;
+  vertical-align: bottom;
+}
+
+.lark-menu-horizontal > .lark-menu-submenu > .lark-menu-submenu-title {
+  margin: 0;
+  padding: 0;
+  position: static;
+}
+
+.lark-menu-horizontal > .lark-menu-item a {
+  color: var(--lark-text-title);
+}
+
+.lark-menu-horizontal > .lark-menu-item a:hover {
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-menu-horizontal > .lark-menu-item a::before {
+  bottom: -2px;
+}
+
+.lark-menu-horizontal > .lark-menu-item-selected a {
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-menu-horizontal::after {
+  clear: both;
+  content: "\20";
+  display: block;
+  height: 0;
+}
+
+.lark-menu-horizontal .lark-menu-overflow-expandIcon {
+  font-size: 14px;
+  margin-left: 4px;
+  transition: transform 0.4s cubic-bezier(0.34, 0.69, 0.1, 1);
+}
+
+.lark-menu .lark-menu-overflow-item.lark-menu-submenu-open .lark-menu-overflow-expandIcon {
+  transform: rotate(180deg);
+}
+
+.lark-menu-sub .lark-menu-item.lark-menu-item--root-horizontal,
+.lark-menu-sub .lark-menu__submenu--root-horizontal .lark-menu-submenu-title,
+.lark-menu__submenu--root-horizontal .lark-menu-item {
+  height: 40px;
+}
+
+.lark-menu-normal {
+  background-clip: padding-box;
+  background-color: var(--lark-bg-body);
+  border: 1px solid var(--lark-line-border-card);
+  border-radius: 6px;
+  box-shadow: var(--lark-shadow-s4-down);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  list-style-type: none;
+  margin: 0;
+  outline: none;
+  padding: 2px 0;
+  position: relative;
+  text-align: left;
+}
+
+.lark-menu-normal a:focus-visible,
+.lark-menu-normal-item:focus-visible,
+.lark-menu-normal-submenu-title:focus-visible {
+  outline: none;
+}
+
+.lark-menu-normal a:focus,
+.lark-menu-normal-item:focus,
+.lark-menu-normal-submenu-title:focus {
+  outline: none;
+}
+
+.lark-menu-normal-item-group-title {
+  box-sizing: border-box;
+  color: var(--lark-text-placeholder);
+  padding: 4px 11px;
+}
+
+.lark-menu-normal-icon-wrap {
+  box-sizing: border-box;
+  color: var(--lark-text-caption);
+  display: inline-block;
+  font-size: 16px;
+  line-height: 0;
+  margin-right: 8px;
+}
+
+.lark-menu-normal-icon-wrap-disabled {
+  color: var(--lark-text-disabled);
+}
+
+.lark-menu-normal-submenu-popup {
+  background: transparent;
+  border-width: 0;
+  box-shadow: none;
+  box-sizing: border-box;
+  padding: 0;
+  position: absolute;
+  transform-origin: 0 0;
+  z-index: 1050;
+}
+
+.lark-menu-normal-submenu-popup li,
+.lark-menu-normal-submenu-popup ul {
+  list-style: none;
+}
+
+.lark-menu-normal-submenu-popup-include-subMenu > .lark-menu-normal > .lark-menu-normal-item {
+  padding-right: 28px;
+}
+
+.lark-menu-normal-item-title-content-text-overflow {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lark-menu-normal-submenu-active > .lark-menu-normal-submenu-title,
+.lark-menu-normal-submenu-title:focus,
+.lark-menu-normal-submenu-title:hover {
+  background-color: var(--lark-fill-hover);
+}
+
+.lark-menu-normal-item,
+.lark-menu-normal-submenu-title {
+  align-items: center;
+  border-radius: 4px;
+  box-sizing: border-box;
+  clear: both;
+  cursor: pointer;
+  display: flex;
+  margin: 1px 3px;
+  padding: 4px 8px;
+  position: relative;
+}
+
+.lark-menu-normal-item[aria-expanded=true],
+.lark-menu-normal-submenu-title[aria-expanded=true] {
+  background: var(--lark-fill-hover);
+}
+
+.lark-menu-normal-item a,
+.lark-menu-normal-submenu-title a {
+  color: var(--lark-text-title);
+  display: block;
+  margin: -4px -8px;
+  padding: 4px 8px;
+  text-decoration: none;
+}
+
+.lark-menu-normal-item a:hover,
+.lark-menu-normal-submenu-title a:hover {
+  color: var(--lark-text-title);
+}
+
+.lark-menu-normal-item-divider,
+.lark-menu-normal-submenu-title-divider {
+  box-shadow: inset 0 1px var(--lark-line-divider-default);
+  box-sizing: border-box;
+  height: 1px;
+  line-height: 0;
+  margin: 3px 0;
+  overflow: hidden;
+}

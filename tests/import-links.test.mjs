@@ -3,9 +3,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseHTML } from 'linkedom';
-import { writeImportLinks } from '../public/js/clipboard-links.js';
-import { linkSegments, mountImportLinks } from '../public/js/import-links.js';
+import { linkSegments } from '../public/js/import-links.js';
 import { buildClipboardArticleBlocks } from '../public/js/parser.js';
 
 const TEXT = '来f展，2027年4月21-23日在杭州。欢迎免费报名观展！\n\n看官网了解更多。';
@@ -14,23 +12,14 @@ const LINKS = [
   { text: '官网', href: 'https://www.foodtalks.cn/' },
 ];
 
-function page(options) {
-  const { document, window } = parseHTML('<!doctype html><html><body><div class="import-composer-input"><textarea id="urlInput"></textarea></div></body></html>');
-  window.getComputedStyle = () => ({ paddingRight: '14px', borderLeftWidth: '0px', borderRightWidth: '0px' });
-  window.ResizeObserver = class { observe() {} };
-  const input = document.getElementById('urlInput');
-  const overlay = mountImportLinks(input, options);
-  const box = input.parentElement;
+// 编辑器在框后面垫的那层字就是这些段：拼起来与框里的字一字不差，带 href 的段画成链接。
+function overlay(text, links, keepsLink) {
+  const segments = linkSegments(text, links, keepsLink);
   return {
-    input,
-    refresh: () => overlay.refresh(),
-    hasLinks: () => box.classList.contains('has-links'),
-    shownLinks: () => [...box.querySelectorAll('.import-textarea-link')].map(span => span.textContent),
-    shownText: () => box.querySelector('.import-textarea-links').textContent.replace(/​$/, ''),
+    text: segments.map(segment => segment.text).join(''),
+    links: segments.filter(segment => segment.href).map(segment => segment.text),
   };
 }
-
-const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 
 test('框里的字按锚文字切成段：链接那段带地址，换行原样留着', () => {
   assert.deepEqual(linkSegments(TEXT, LINKS), [
@@ -52,47 +41,35 @@ test('框里画成链接的字，就是排出来带链接的字', () => {
   assert.deepEqual(shown, laidOut);
 });
 
-test('粘进带链接的字：垫层与框里的字一字不差，链接那几个字单独标出来', async () => {
-  const view = page();
-  view.input.value = TEXT;
-  writeImportLinks(view.input, LINKS);
-  await tick();
-  assert.equal(view.hasLinks(), true);
-  assert.deepEqual(view.shownLinks(), ['免费报名观展', '官网']);
-  assert.equal(view.shownText(), TEXT);
+test('粘进带链接的字：垫层与框里的字一字不差，链接那几个字单独标出来', () => {
+  assert.deepEqual(overlay(TEXT, LINKS), { text: TEXT, links: ['免费报名观展', '官网'] });
 });
 
-test('改了锚文字的那条不再是链接；一个链接都不剩就不垫', async () => {
-  const view = page();
-  view.input.value = TEXT;
-  writeImportLinks(view.input, LINKS);
-  await tick();
-
-  view.input.value = TEXT.replace('免费报名观展', '免费报名');
-  assert.deepEqual(view.shownLinks(), ['官网']);
-  assert.equal(view.shownText(), TEXT.replace('免费报名观展', '免费报名'));
-
-  view.input.value = '整框被别处换掉了';
-  assert.equal(view.hasLinks(), false);
-  assert.equal(view.shownText(), '');
+test('改了锚文字的那条不再是链接；一个链接都不剩就不垫', () => {
+  const edited = TEXT.replace('免费报名观展', '免费报名');
+  assert.deepEqual(overlay(edited, LINKS), { text: edited, links: ['官网'] });
+  assert.deepEqual(overlay('整框被别处换掉了', LINKS).links, []);
 });
 
-test('排法只留一部分链接（贴图只留公众号文章链接）：框里只画留下的；换了排法刷新后跟着变', async () => {
-  let keepAll = false;
-  const view = page({ keepsLink: href => keepAll || href.startsWith('https://mp.weixin.qq.com/') });
-  view.input.value = TEXT;
-  writeImportLinks(view.input, LINKS);
-  await tick();
-  assert.deepEqual(view.shownLinks(), ['免费报名观展']);
-  assert.equal(view.shownText(), TEXT);
-  keepAll = true;
-  view.refresh();
-  assert.deepEqual(view.shownLinks(), ['免费报名观展', '官网']);
+test('排法只留一部分链接（贴图只留公众号文章链接）：框里只画留下的；换了排法跟着变', () => {
+  const stickerKeeps = href => href.startsWith('https://mp.weixin.qq.com/');
+  assert.deepEqual(overlay(TEXT, LINKS, stickerKeeps), { text: TEXT, links: ['免费报名观展'] });
+  assert.deepEqual(overlay(TEXT, LINKS, () => true).links, ['免费报名观展', '官网']);
+});
+
+test('筛掉的链接不让后面同字的链接提前认上', () => {
+  const text = '官网和官网';
+  const links = [
+    { text: '官网', href: 'https://www.foodtalks.cn/' },
+    { text: '官网', href: 'https://mp.weixin.qq.com/s/abc' },
+  ];
+  const segments = linkSegments(text, links, href => href.startsWith('https://mp.weixin.qq.com/'));
+  assert.deepEqual(segments, [
+    { text: '官网和' },
+    { text: '官网', href: 'https://mp.weixin.qq.com/s/abc' },
+  ]);
 });
 
 test('没有链接时框照常显示，不垫', () => {
-  const view = page();
-  view.input.value = TEXT;
-  assert.equal(view.hasLinks(), false);
-  assert.deepEqual(view.shownLinks(), []);
+  assert.deepEqual(overlay(TEXT, []), { text: TEXT, links: [] });
 });

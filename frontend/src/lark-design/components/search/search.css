@@ -1,0 +1,20 @@
+.lark-search--error {
+  border-color: var(--lark-function-danger-500);
+}
+
+.lark-search--shape-round.lark-search--size-sm {
+  border-radius: 26px;
+}
+
+.lark-search--shape-round.lark-search--size-md {
+  border-radius: 32px;
+}
+
+.lark-search--shape-round.lark-search--size-lg {
+  border-radius: 40px;
+}
+
+.lark-search .lark-input__prefix,
+.lark-search .lark-input__suffix {
+  color: var(--lark-text-caption);
+}

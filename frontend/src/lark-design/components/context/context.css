@@ -1,0 +1,24 @@
+.lark-context-menu__mask {
+  background-color: var(--lark-bg-mask);
+  z-index: 1060;
+}
+
+.lark-context-menu__mask,
+.lark-context-menu__wrap {
+  bottom: 0;
+  box-sizing: border-box;
+  left: 0;
+  position: fixed;
+  right: 0;
+  top: 0;
+}
+
+.lark-context-menu__wrap {
+  overflow: auto;
+  z-index: 1000;
+}
+
+.lark-context-menu__overlay {
+  box-sizing: border-box;
+  position: absolute;
+}

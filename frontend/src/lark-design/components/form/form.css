@@ -1,0 +1,290 @@
+.lark-form__item__control__explain.lark-form__item__control__explain-error {
+  color: var(--lark-function-danger-500);
+}
+
+.lark-form__item__control__explain.lark-form__item__control__explain-warning {
+  color: var(--lark-function-warning-500);
+}
+
+.lark-form-horizontal .lark-form__item__label {
+  flex-grow: 0;
+}
+
+.lark-form-horizontal .lark-form__item__control {
+  flex: 1 1 0;
+}
+
+.lark-form-inline {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.lark-form-inline .lark-form__item {
+  flex: none;
+  flex-wrap: nowrap;
+  margin-bottom: 0;
+  margin-right: 16px;
+}
+
+.lark-form-inline .lark-form__item-with-help {
+  margin-bottom: 28px;
+}
+
+.lark-form-inline .lark-form__item > .lark-form__item__control,
+.lark-form-inline .lark-form__item > .lark-form__item__label {
+  vertical-align: top;
+}
+
+.lark-form-inline .lark-form__item > .lark-form__item__label {
+  flex: none;
+}
+
+.lark-form-inline .lark-form__item .lark-form__item-has-feedback,
+.lark-form-inline .lark-form__item .lark-form__text {
+  display: inline-block;
+}
+
+.lark-form__item .lark-cascader,
+.lark-form__item .lark-select,
+.lark-form__item .lark-treeSelect {
+  width: 100%;
+}
+
+.lark-form__item .lark-input-group .lark-cascader,
+.lark-form__item .lark-input-group .lark-select,
+.lark-form__item .lark-input-group .lark-treeSelect {
+  width: auto;
+}
+
+.lark-form {
+  box-sizing: border-box;
+  color: var(--lark-text-title);
+  font-size: 14px;
+  font-variant: tabular-nums;
+  line-height: 1.5715;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.lark-form-sm .lark-form__item__label > label {
+  height: 28px;
+}
+
+.lark-form-sm .lark-form__item__control__input {
+  min-height: 28px;
+}
+
+.lark-form-md .lark-form__item__label > label {
+  height: 32px;
+}
+
+.lark-form-md .lark-form__item__control__input {
+  min-height: 32px;
+}
+
+.lark-form-lg .lark-form__item__label > label {
+  height: 40px;
+}
+
+.lark-form-lg .lark-form__item__control__input {
+  min-height: 40px;
+}
+
+.lark-form__item {
+  align-items: flex-start;
+  box-sizing: border-box;
+  margin-bottom: 28px;
+  vertical-align: top;
+}
+
+.lark-form__item-with-help {
+  margin-bottom: 4px;
+}
+
+.lark-form__item-hidden,
+.lark-form__item-hidden.lark-row {
+  display: none;
+}
+
+.lark-form__item .lark-form__item__label {
+  align-items: center;
+  box-sizing: border-box;
+  display: flex;
+  flex-grow: 0;
+  justify-content: flex-end;
+  white-space: nowrap;
+}
+
+.lark-form__item__label-left {
+  text-align: left;
+}
+
+.lark-form__item__label > label {
+  align-items: center;
+  box-sizing: border-box;
+  color: var(--lark-text-title);
+  display: inline-flex;
+  font-size: 14px;
+  height: 22px;
+  position: relative;
+}
+
+.lark-form__item__label > label .lark-form__item__required-mark {
+  display: none;
+}
+
+.lark-form__item__label > label.lark-form__item-required > .lark-form__item__required-mark {
+  -webkit-margin-start: 2px;
+  color: var(--lark-function-danger-500);
+  display: inline-block;
+  font-family: SimSun, sans-serif;
+  font-size: 14px;
+  margin-inline-start: 2px;
+  width: 8px;
+}
+
+.lark-form-hide-required-mark .lark-form__item__label > label.lark-form__item-required > .lark-form__item__required-mark {
+  display: none;
+}
+
+.lark-form__item__label > label.lark-form__item-no-colon::after {
+  content: " ";
+}
+
+.lark-form__item__label::after {
+  content: " ";
+  margin: 0 8px 0 2px;
+  position: relative;
+  top: -0.5px;
+}
+
+.lark-form__item__label .lark-form__item__tooltip {
+  color: var(--lark-text-caption);
+  cursor: default;
+  padding: 4px;
+  writing-mode: horizontal-tb;
+}
+
+.lark-form__item__label .lark-form__item__tooltip > .lark-icon {
+  display: block;
+  font-size: 16px;
+}
+
+.lark-form__item__control {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+}
+
+.lark-form__item__control__input {
+  align-items: center;
+  display: flex;
+  min-height: 32px;
+  position: relative;
+}
+
+.lark-form__item__control__input__content {
+  flex: auto;
+  max-width: 100%;
+}
+
+.lark-form__item__control__extra {
+  color: var(--lark-text-placeholder);
+  font-size: 14px;
+  line-height: 1.5715;
+  margin-top: 2px;
+}
+
+.lark-form__item__control__extra::after {
+  content: "\a0";
+  display: inline-block;
+  visibility: hidden;
+  width: 0;
+}
+
+.lark-form__item__control__explain {
+  color: var(--lark-text-placeholder);
+  font-size: 14px;
+  line-height: 1.5715;
+  margin: 2px 0 0;
+  transition: color 0.3s cubic-bezier(0.215, 0.61, 0.355, 1);
+}
+
+.lark-form__item__control__explain::after {
+  content: "\a0";
+  display: inline-block;
+  visibility: hidden;
+  width: 0;
+}
+
+.lark-form-vertical .lark-form__item {
+  align-items: stretch;
+  flex-direction: column;
+}
+
+.lark-form-vertical .lark-form__item-label > label {
+  height: auto;
+}
+
+.lark-form-vertical .lark-form__item__label {
+  justify-content: flex-start;
+  line-height: 1.5715;
+  padding: 0 0 8px;
+  white-space: normal;
+}
+
+.lark-form-vertical .lark-form__item__label .lark-form__item__tooltip {
+  margin: -1px 0;
+}
+
+.lark-form-vertical .lark-form__item__label > label {
+  height: auto;
+  margin: 0;
+}
+
+.lark-form-vertical .lark-form__item__label > label::after {
+  display: none;
+}
+
+@media (max-width:575px) {
+  .lark-form__item .lark-form__item__label {
+    justify-content: flex-start;
+    line-height: 1.5715;
+    padding: 0 0 8px;
+    white-space: normal;
+  }
+}
+
+@media (max-width:575px) {
+  .lark-form__item .lark-form__item__label .lark-form__item__tooltip {
+    margin: -1px 0;
+  }
+}
+
+@media (max-width:575px) {
+  .lark-form__item .lark-form__item__label > label {
+    height: auto;
+    margin: 0;
+  }
+}
+
+@media (max-width:575px) {
+  .lark-form__item .lark-form__item__label > label::after {
+    display: none;
+  }
+}
+
+@media (max-width:575px) {
+  .lark-form .lark-form__item {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width:575px) {
+  .lark-form .lark-form__item .lark-form__item__control,
+  .lark-form .lark-form__item .lark-form__item__label {
+    flex: 0 0 100%;
+    max-width: 100%;
+  }
+}

@@ -1,0 +1,559 @@
+/* 编辑页：顶栏下面整块，左栏导入，右边预览铺满（预览自己滚，底栏贴在预览底部）。微信文章外观在 public/css/wx-preview.css。 */
+
+.ed-page {
+  height: 100%;
+}
+
+.ed-page[hidden] {
+  display: none;
+}
+
+.ed-split {
+  height: 100%;
+}
+
+.ed-split > .lark-pl-split__main {
+  padding: 0;
+  overflow: hidden;
+}
+
+.ed-aside-loading {
+  margin-top: 48px;
+}
+
+.ed-aside {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* 第一行：账号菜单 + 载体开关 */
+.ed-account-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ed-account-select {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+.ed-account {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  vertical-align: middle;
+}
+
+.ed-account-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 导入框 */
+.ed-composer {
+  position: relative;
+}
+
+.ed-composer-input {
+  position: relative;
+  z-index: 0;
+  border-radius: 6px;
+  background-color: var(--lark-bg-body);
+}
+
+.ed-composer-input .lark-textarea {
+  vertical-align: top;
+}
+
+/* 框里有链接：框的字透明，看到的是框后面垫着的同排版的字，链接蓝色下划线。 */
+.ed-composer-links {
+  position: absolute;
+  z-index: -1;
+  overflow: hidden;
+  border-style: solid;
+  border-color: transparent;
+  color: var(--lark-text-title);
+  pointer-events: none;
+}
+
+.ed-composer-input.has-links .lark-textarea textarea {
+  color: transparent;
+  background-color: transparent;
+  caret-color: var(--lark-text-title);
+}
+
+.ed-composer-input.has-links .lark-textarea textarea::selection {
+  background-color: var(--lark-primary-pri-200);
+}
+
+.ed-composer-link {
+  color: var(--lark-text-link-normal);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* 文件拖进导入框：整块换成拖拽区 */
+.ed-composer-drop {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+}
+
+.ed-composer-drop .lark-upload-trigger,
+.ed-composer-drop .lark-upload-drag-area {
+  height: 100%;
+}
+
+/* `@` 搜飞书云文档：面板浮在导入框下面 */
+.ed-feishu-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  left: 0;
+  z-index: 3;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.ed-feishu-title {
+  color: var(--lark-text-title);
+}
+
+.ed-feishu-detail {
+  color: var(--lark-text-caption);
+  font-size: 12px;
+}
+
+.ed-import-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ed-import-hint {
+  margin-left: auto;
+  color: var(--lark-text-caption);
+  font-size: 12px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.ed-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ed-progress-text,
+.ed-status {
+  color: var(--lark-text-caption);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.ed-notice-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* AI 校对 */
+.ed-check {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* 左栏卡片的头：标题在左，右边放这张卡的开关、按钮 */
+.ed-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+
+.ed-card-title {
+  margin-right: auto;
+  color: var(--lark-text-title);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 22px;
+}
+
+.ed-check-error {
+  color: var(--lark-function-danger-500);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.ed-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ed-check-row > .lark-list__item {
+  flex: 1 1 0%;
+  min-width: 0;
+  border-radius: 6px;
+}
+
+.ed-check-row > .lark-button {
+  flex: none;
+}
+
+.ed-check-fix {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.ed-check-wrong {
+  color: var(--lark-function-danger-500);
+  text-decoration: line-through;
+}
+
+.ed-check-arrow {
+  width: 14px;
+  height: 14px;
+  color: var(--lark-text-caption);
+}
+
+.ed-check-row.is-done .ed-check-wrong {
+  color: var(--lark-text-caption);
+}
+
+.ed-check-mark {
+  border-radius: 2px;
+  background-color: var(--lark-function-danger-100);
+  color: inherit;
+}
+
+.ed-check-row.is-done .ed-check-mark {
+  background-color: transparent;
+}
+
+/* 预览：自己滚，白底（红线 1） */
+.ed-preview {
+  position: relative;
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: none;
+  background-color: var(--lark-static-white);
+  color-scheme: light;
+}
+
+.ed-preview-empty {
+  height: 100%;
+  justify-content: center;
+}
+
+/* 底部区域 */
+.ed-bottom {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ed-bottom-master {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--lark-text-caption);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.ed-bottom-note {
+  padding-top: 8px;
+  color: var(--lark-text-caption);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+/* 更多文章 */
+.ed-ma {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ed-ma-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ed-ma-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 拖动排序（drag.tsx）：拖到哪就在那一项上面（最后一项下面）画一条蓝线 */
+.ed-sortable-item {
+  position: relative;
+}
+
+.ed-sortable-item.is-dragging {
+  opacity: 0.5;
+}
+
+.ed-sortable-item.is-drop-before::before,
+.ed-sortable-item.is-drop-after::after {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--lark-primary-pri-500);
+  content: '';
+}
+
+.ed-sortable-item.is-drop-before::before {
+  top: -5px;
+}
+
+.ed-sortable-item.is-drop-after::after {
+  bottom: -5px;
+}
+
+.ed-ma-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.ed-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 24px;
+  color: var(--lark-icon-n3);
+  cursor: grab;
+  touch-action: none;
+}
+
+.ed-grip svg {
+  width: 16px;
+  height: 16px;
+}
+
+.ed-ma-num {
+  color: var(--lark-text-title);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 22px;
+}
+
+.ed-ma-status {
+  min-width: 0;
+}
+
+.ed-ma-remove {
+  display: inline-flex;
+  margin-left: auto;
+}
+
+.ed-ma-thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 10 / 3;
+  border-radius: 6px;
+  background: var(--lark-bg-filler);
+  overflow: hidden;
+}
+
+.ed-ma-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ed-ma-thumb.is-empty {
+  color: var(--lark-text-placeholder);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.ed-ma-thumb.is-empty svg {
+  width: 24px;
+  height: 24px;
+}
+
+.ed-ma-tools,
+.ed-ma-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 选封面：三列方图 */
+.ed-cover-grid .lark-choice-card__title {
+  width: 100%;
+}
+
+.ed-cover-grid img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 4px;
+  object-fit: cover;
+}
+
+.ed-cover-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+
+/* 调裁剪：框是合成封面的 10:3 */
+.ed-crop-stage {
+  position: relative;
+  aspect-ratio: 10 / 3;
+  border-radius: 6px;
+  background: var(--lark-bg-filler);
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.ed-crop-img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  pointer-events: none;
+}
+
+.ed-crop-tint {
+  position: absolute;
+  inset: 0;
+  background: var(--lark-static-black);
+  pointer-events: none;
+}
+
+.ed-crop-title {
+  position: absolute;
+  color: var(--lark-static-white);
+  pointer-events: none;
+}
+
+.ed-crop-title > span {
+  display: block;
+}
+
+.ed-crop-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.ed-crop-controls > .lark-slider {
+  flex: 1;
+}
+
+.ed-crop-label {
+  color: var(--lark-text-title);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+/* FoodTalks：文章顶部信息、文章底部拖尾（SitePanel.tsx） */
+.ed-ft-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ed-ft-count {
+  color: var(--lark-text-caption);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.ed-ft-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ed-ft-tag-input {
+  width: 96px;
+}
+
+/* 拖尾各段：每段包了一层（拖动要量），行间分隔线挪到包的这层上 */
+.ed-ft-segment + .ed-ft-segment {
+  border-top: 1px solid var(--lark-line-divider-default);
+}
+
+.ed-ft-segment.is-drop-before::before {
+  top: -1px;
+}
+
+.ed-ft-segment.is-drop-after::after {
+  bottom: -1px;
+}
+
+/* 顶对齐：不让行内盒按基线把名字那一格撑高，名字、把手和右边开关在同一条中线上 */
+.ed-ft-segment-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  vertical-align: top;
+}
+
+/* 提示声明钉在最前、不能拖：留出把手的位置，名字和下面几段对齐 */
+.ed-grip-space {
+  flex: none;
+  width: 16px;
+  height: 24px;
+}
+
+/* 预览头「分享」点开：二维码、一句扫码、复制链接 */
+.ed-ft-share {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.ed-ft-share-qr {
+  display: block;
+  padding: 4px;
+  border: 1px solid var(--lark-line-border-card);
+  border-radius: 6px;
+  background: var(--lark-static-white);
+}
+
+.ed-ft-share-qr svg {
+  display: block;
+}
+
+.ed-ft-share-caption {
+  color: var(--lark-text-caption);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+/* 顶栏「复制全文」旁的下拉：提示包的那层不占位 */
+.ed-copy-more {
+  display: inline-flex;
+}
+
+/* 卡片里的表单：最后一项不留表单项自带的下边距，卡片上下边距对称 */
+.ed-ft-form > .lark-form__item:last-child {
+  margin-bottom: 0;
+}

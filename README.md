@@ -2,7 +2,7 @@
 
 ![类型](https://img.shields.io/badge/%E7%B1%BB%E5%9E%8B-%E5%86%85%E5%AE%B9%E6%8E%92%E7%89%88%E4%B8%8E%E5%8F%91%E5%B8%83-2563eb)
 ![Go](https://img.shields.io/badge/Go-1.26.11-00ADD8?logo=go&logoColor=white)
-![前端](https://img.shields.io/badge/%E5%89%8D%E7%AB%AF-Vanilla%20JS-f7df1e?logo=javascript&logoColor=111827)
+![前端](https://img.shields.io/badge/%E5%89%8D%E7%AB%AF-React-087ea4?logo=react&logoColor=white)
 ![状态](https://img.shields.io/badge/%E7%8A%B6%E6%80%81-%E7%94%9F%E4%BA%A7%E4%BD%BF%E7%94%A8%E4%B8%AD-16a34a)
 ![README](https://img.shields.io/badge/README-%E4%B8%AD%E6%96%87-brightgreen)
 
@@ -85,9 +85,9 @@ FBIF 内容排版与发布工具，用于把 DOCX、Markdown、剪贴板正文�
 排版工具进入方式：
 
 - 打开 `/` 会**无条件重定向到 `/mp/fbif`**（FBIF 公众号编辑器），不再有渠道选择门户。
-- 公众号渠道走 `/mp/<packId>`（由 `public/app.html` 服务）：FBIF、WowFood爆品超市、FoodTalks什么是系列、FoodTalks食品资讯。
-- 网站渠道走 `/ft/<packId>`（由 `public/site.html` 服务）：FoodTalks 网站默认包 `ft-default`，进入路径 `/ft/ft-default`，独立页面、无胶囊、无"更多文章"、输出 inline-style HTML 给 FoodTalks 网站后台粘贴。
-- 账号切换统一走**左栏导入卡第一行的单层账号菜单**（`public/js/account-menu.js` 的 `mountAccountMenu`，挂载点 `#acctMenu`），渠道只是菜单内分组；同模板账号原地切换，跨模板 / 跨渠道账号整页 reload。顶栏只保留当前页面动作。
+- 公众号、FoodTalks 和管理后台共用 `frontend/` 构建的 `public/app.html`。公众号入口 `/mp/<packId>` 支持 FBIF、WowFood爆品超市、FoodTalks什么是系列、FoodTalks食品资讯。
+- FoodTalks 入口是 `/ft/<packId>`。打开 `/ft/ft-default` 使用默认排版，顶栏可复制全文或带内联样式的 HTML 源码，供编辑粘贴到 FoodTalks 后台。
+- 左栏导入卡第一行的账号菜单按渠道分组。同渠道切换时更新当前模板和规则，跨渠道时先保存本篇草稿，再打开目标编辑器。
 - 老 URL（`/app.html`、`/mp`）仍可用，作为公众号工具的过渡 alias。
 - 人用界面挂在 `work.fbif.com/layout/`（nginx 去掉 `/layout`、带 `X-Forwarded-Prefix` 转来），老域名在根上：Go 发页面时按这次请求写 `<base href>`、跳转也带上这段路径（`api/site_base.go`），前端地址一律相对它或用 `BASE`（`public/js/site-base.js`），不写 `/` 开头的站内地址（`tests/site-base-paths.test.mjs` 守着）。
 
@@ -109,7 +109,7 @@ FBIF 内容排版与发布工具，用于把 DOCX、Markdown、剪贴板正文�
 ## 当前状态（代码与长期契约核对至 2026-08-14）
 
 - **账号目录单一真相源**：账号先登记在 `api/account_catalog.go`，再运行 `npm run gen:registry` 生成 `public/js/rule-packs/registry.js`；生成文件不手改。账号与默认 preset 在启动时做成对校验。
-- **底部区块数据已统一，网站交互尚未收口**：各渠道共用 `modules.bottom_blocks`，视觉输出仍由三套渲染器物理隔离；但 `site.html` 仍是内联面板和原生拖拽，没有复用 `mountBlockPanel` + Sortable，违反红线 22，不能把“数据共用”写成“交互已经统一”。
+- **文章底部**由各渠道的排版模板输出。FoodTalks 编辑器在文章底部拖尾面板调整片段顺序、开关和图片。单稿改动由 `public/js/site-footer-state.js` 读取和保存。
 - **FoodTalks URL 导入与页脚默认值**：网站渠道的公众号 URL 导入一律按转载处理，先移除微信原文导流尾，再输出网站转载声明；`ft-default` 的完整页脚在全新浏览器中默认开启，不依赖历史 localStorage 状态。
 - **微信草稿存活保护**：公众号复制层对更多文章卡片、微信图床属性、位图占位和异步回写做 T0 安全约束，防止内容粘贴后在“保存草稿”阶段被微信清洗掉。
 - **FoodTalks CMS 存活保护**：网站表格同时输出 HTML 属性、内容层和 inline style，保证 TinyMCE 清洗样式后仍保留边框、对齐、表头和 Word 图片尺寸。
@@ -123,7 +123,7 @@ FBIF 内容排版与发布工具，用于把 DOCX、Markdown、剪贴板正文�
 - **外部分发是正交子状态机**：FoodTalks 继续接收原创与转载；只有已审核、已在 FoodTalks 公开且确认为自有原创的任务，才能分发：头条号、百家号都经自己的分发服务（FBIF-多平台分发工具，`DISTRIBUTION_API_URL`）存草稿、读回对得上就公开发布，发布中、平台审核中的每分钟查一次，发出去后文章链接回到审核卡「查看文章」（2026-10-30 起；之前只存草稿，那时存的草稿不补发）。发哪几个号看多维表格「平台账号」：本服务从 FBIF 中台的配置包读（`GET /api/config/bundle/layout`，带 ETag 长等待，换了版本中台才回话），缓存在任务库旁的 `distribution-accounts.json`，每篇只发「来源公众号」是它的在用文章号。每个平台账号单独推送、单独记状态（`external_distribution_lanes`），一个平台失败不挡其他平台；各平台一样的版式规则在这里落进外发通用版正文块（`docs/distribution-blocks.md`），每种块写成哪个平台的什么标签、平台的标题与封面限制只在分发服务，本服务经 `GET /v1/platforms` 取、缓存在 `distribution-platforms.json`（启动时、配置包换了版本时取，兜底 6 小时一次）。表里勾了「自动外发」的号在原创公开后自动同步（2026-10-14 暂停，2026-10-30 用户同意恢复），名额按平台各算（头条号每天最多 5 篇）；审核卡最底下常显「分发到其他平台」区，每篇原创一个细框块，块内每个平台一行，写状态与文章链接，按钮只推这一个平台（还没同步过或没发出去的）。推送前按平台查标题/摘要字数与封面尺寸，不过就记为「待修改」（不推、不占名额），在这个平台的行里直接改（预填建议、点选正文大图），或从链接在飞书侧边栏打开 `/distribute.html` 上传封面（点选、拖入或粘贴，传上去就换上，没有别的问题即同步）；原封面只差一点（放大 ≤1.5 倍即达标）时自动放大转存，不用人换；同时以普通消息在审核卡的话题里 @ 署名里的作者（没署名或作者不在群里时 @ 管理后台设置的分发负责人），写清要改什么、有哪几种改法。存量原创用 `auto-backfill` 补发，每个平台每天最多 3 篇、白天间隔 1 小时；已有记录的平台（含人工登记的已发稿）不再推。分发服务存完草稿当场读回核对标题、小标题、加粗、图片、图注与封面，对不上或没读回来就不发、停在草稿，卡片这个平台的行写「未发布」和对不上的地方，monitoring 给 warning；平台没通过写「未通过」。结果不明的按同一个幂等键向分发服务查，不另存草稿、不再点发布；发布中过 30 分钟告警，审核中过 24 小时提醒。没成的（失败、停在草稿）系统自己重推（2026-11-12 起，`api/publish_external_retry.go`）：停下后 10 分钟、1 小时、4 小时各一次，之后每天一次，到最初请求后 7 天，只在北京时间 9–21 点；停在草稿的按现在的内容另存一篇（幂等键加 `.r<n>`）再发，卡片那一行写「HH:MM 自动重试；原因」，前 3 次都没成才告警。过了 7 天还停在草稿的，由人发出去后用人工登记接口补文章链接。云梭 2026-10-24 下线：它留下的旧记录只显示，没发出去的可以从卡片重新同步。
 - **手工发布优先且同题防重**：运营在 CMS 手工发布/编辑的稿件不用流水线库存覆盖。待审卡会 best effort 标红同题已发布稿；首次审核公开的 `stagePublicize` 在写入公开意图前再硬检，命中或 CMS 查询失败都 fail closed。
 - **环境状态不写死在文档**：代码同时支持 `test|production`，当前生产实例实际指向必须现场核验 `/api/publish/readiness` 与对应 URL，不从 README 或旧日志推断。
-- **已知未闭环（不可发布）**：至少包括图宽 preset 迁移与离线 fallback 仍是旧口径、同题硬闸未覆盖 `stageRepublish`、网站页脚交互未复用 `mountBlockPanel` + Sortable、ADR 中立层仍保留 FBIF 专用兼容字面量、legacy 审核卡切群可能更新旧群、群成员审核的运行时与 env schema 要求未收敛，以及导入框快捷键会同时复制旧预览并提交新内容。完整验收阻断见 [FoodTalks URL 导入验收基准](docs/agents/foodtalks-url-import-acceptance.md)；这些问题要另做功能修复与真实验收，不能靠文档宣称完成。
+- **已知未闭环（不可发布）**：至少包括图宽 preset 迁移与离线 fallback 仍是旧口径、同题硬闸未覆盖 `stageRepublish`、ADR 中立层仍保留 FBIF 专用兼容字面量、legacy 审核卡切群可能更新旧群、群成员审核的运行时与 env schema 要求未收敛，以及导入框快捷键会同时复制旧预览并提交新内容。完整验收阻断见 [FoodTalks URL 导入验收基准](docs/agents/foodtalks-url-import-acceptance.md)；这些问题要另做功能修复与真实验收，不能靠文档宣称完成。
 - **部署门禁**：`main` 部署串行排队；全量检查通过后，API、静态资源、render service、env schema、systemd 单元与老域名的 nginx 站点文件先进入隔离 staging，再事务切换。写暂停窗口只清理已退役的本仓库 watchdog 与审核群监控播报；外检由 `FoodTalks_Feed` 负责。
 
 ## 功能
@@ -150,7 +150,7 @@ FBIF 内容排版与发布工具，用于把 DOCX、Markdown、剪贴板正文�
 
 ## 技术栈
 
-- 前端：原生 HTML / CSS / JavaScript ES modules
+- 前端界面使用 React、TypeScript 和飞书组件库，由 Vite 构建。排版内核为网页与排版服务共用的 JavaScript 模块。
 - 后端：Go 1.26，标准库 `net/http`
 - 测试：Node.js `node --test`、Playwright、Go test，并设 JavaScript/Go 覆盖率棘轮门槛
 - 质量门禁（PR 的 P0 工作流）：JS 语法与 import cycle、Go fmt/vet/staticcheck/race/govulncheck、npm audit、ShellCheck、Python 编译与 env schema；浏览器只考 Chrome，安装结果按 lockfile 缓存
@@ -160,34 +160,35 @@ FBIF 内容排版与发布工具，用于把 DOCX、Markdown、剪贴板正文�
 
 ```text
 .
+├── frontend/
+│   ├── src/editor/                 # 公众号和 FoodTalks 编辑器
+│   ├── src/admin/                  # 规则管理等后台页面
+│   └── src/lark-design/            # 飞书组件库
 ├── public/
 │   ├── index.html                  # 根重定向页（无条件跳转到 /mp/fbif）
-│   ├── app.html                    # 公众号排版工具页（路径 /mp/*）
-│   ├── site.html                   # 网站排版工具页（路径 /ft/*）
-│   ├── site.css                    # 门户 + 网站工具页特有样式
-│   ├── app.css                     # 页面样式
+│   ├── app.html                    # 构建生成的编辑器与管理后台页面（/mp/*、/ft/*、/admin/*）
+│   ├── distribute.html             # 构建生成的第三方平台改稿页
+│   ├── ui-assets/                  # 构建生成的界面脚本与样式
 │   ├── footer.html                 # 页脚模板
 │   ├── css/wx-theme.css            # 微信内容样式
 │   ├── js/
-│   │   ├── engine.js               # UI 协调、批处理、页脚、复制流程
-│   │   ├── editor-shell.js         # 编辑器外壳、初始账号解析、快捷键
-│   │   ├── account-menu.js         # 左栏导入卡的单层账号菜单（mountAccountMenu）
+│   │   ├── engine.js               # 单篇导入、预览、页脚与复制
+│   │   ├── editor-shell.js         # 导入内容与初始账号的解析
+│   │   ├── account-menu.js         # 导入卡账号菜单的分组数据
 │   │   ├── session-restore.js      # 跨渠道编辑器快照保存与恢复
 │   │   ├── parser.js               # DOCX / Markdown 解析
 │   │   ├── uploader.js             # 图片上传与重试
 │   │   ├── clipboard.js            # 剪贴板复制
 │   │   ├── css-inline.js           # 复制前 CSS 内联
-│   │   ├── crop-editor.js          # 图片裁剪编辑
 │   │   ├── article-check.js        # 左栏「AI 校对」卡：排好自动查、预览里标出错处、改正 / 撤销（红线 49）
 │   │   ├── text-fixes.js           # 校对用的文字工具：HTML → 纯文字、找到一处错、改掉它
 │   │   ├── more-articles*.js       # “更多文章”配置与合成
 │   │   ├── asset-library.js        # 总素材库 {{asset#id}} 引用解析
-│   │   ├── blocks/                 # 底部区块统一模型（block-render/-merge/-panel；block-registry.gen.js 由 npm run gen:blocks 生成）
+│   │   ├── blocks/                 # 底部区块数据、渲染与单篇设置
 │   │   ├── rule-presets.js         # 规则参数 schema、行为加载和 API 封装
 │   │   ├── rule-behavior.js        # 公众号受限行为规则 schema、校验和执行
 │   │   ├── rule-behavior-foodtalks*.js  # 网站 / 系列受限行为规则（与公众号物理隔离，红线#19）
 │   │   ├── rule-packs/registry.js  # 账号包注册表（go run . -emit-registry 生成，勿手改）
-│   │   ├── admin-panel.js          # 飞书会话与角色权限保护的规则后台 UI
 │   │   └── templates/              # 渲染器：fbif（公众号）/ foodtalks-site（网站）/ foodtalks-series（系列）+ mp-blocks / site-blocks 底部，三套互不 import
 │   ├── fonts/                      # Noto Sans Hans 字体文件和许可证
 │   └── version.json                # 部署版本信息
@@ -225,19 +226,13 @@ FBIF 内容排版与发布工具，用于把 DOCX、Markdown、剪贴板正文�
 
 ## 快速开始
 
-### 仅运行静态页面
+### 构建编辑页面
 
-适合查看界面和测试不依赖后端 API 的流程：
+在仓库根目录安装前端依赖并构建页面。构建结果写进 `public/`，由下面的 Go 服务提供编辑器、账号规则和排版接口。
 
 ```bash
-cd public
-python3 -m http.server 8080
-```
-
-访问：
-
-```text
-http://localhost:8080/app.html
+npm --prefix frontend ci
+npm --prefix frontend run build
 ```
 
 ### 运行 Go API 与静态文件服务
@@ -475,7 +470,7 @@ go test ./...
 - `behavior` 不是任意 JavaScript。第一阶段只允许 schema 校验过的参数、条件、动作和模板槽位，用于作者/来源行、Mote 署名图、原创/转载页脚提示等轻量业务规则；解析、上传、复制、重试和图片处理仍必须留在代码里并由测试保护。
 - 账号包入口集中在 `public/js/rule-packs/registry.js`（由 `go run . -emit-registry` 从 `api/account_catalog.go` 生成，勿手改）；新增账号必须先进入 `account_catalog.go` 并在 `api/rule_defaults.go` 成对登记账号 / preset（id 字节一致，红线#2）。`FoodTalks什么是系列` 走独立 `foodtalks-series` 渲染器与独立 `bottom_blocks` 默认（满宽，作者 / BD / 群二维码为 image 块），**不复用 FBIF 模板或页脚**；`api/rule_defaults.go` 必须显式覆盖其 `modules.bottom_blocks`，否则继承 FBIF 基线会错渲 FBIF 页脚（红线#22）。
 - 复制到微信前的兼容处理集中在 `engine.js`、`clipboard.js`、`css-inline.js`、`uploader.js` 和 `more-articles.js`。`copyContent()` 不应等待图片上传或“更多文章”合成；后台准备完成后刷新复制层，下一次复制自然使用新结果。
-- 默认“更多文章”列表由规则配置驱动：`public/js/rule-presets.js` 负责 JSON 读写，`public/js/more-articles-config.js` 负责卡片归一化，`public/js/more-articles-rule-editor.js` 负责规则后台卡片编辑器，`public/js/more-articles.js` 在新文章导入时按当前规则生成默认卡片。
+- 默认“更多文章”列表由规则配置驱动：`public/js/rule-presets.js` 负责 JSON 读写，`public/js/more-articles-config.js` 负责卡片归一化，`frontend/src/admin/RuleParams.tsx` 负责规则后台的推荐卡编辑，`public/js/more-articles.js` 在新文章导入时按当前规则生成默认卡片。
 - “更多文章”选图链路由 `api/main.go` 的 `/api/fetch-article-meta` 返回 `image_urls`，`public/js/more-articles.js` 持久化到卡片状态，`public/js/more-articles-ui.js` 合并为选图候选并处理 URL 输入自动抓取。候选顺序为自定义封面、抓取头图、当前卡片正文媒体图、主文章图片兜底；旧卡片缺少 `image_urls` 时，点击替换会按卡片链接补抓一次。
 - DOCX 作者规则集中在 `public/js/templates/fbif.js`：首个 `作者：` 行之前内容默认隐藏；`Mote莫特` / `Mote 莫特` 会触发参考来源上方的固定署名图片。
 - DOCX 段距规则（红线 18）：整篇靠空行还是靠段距分段只在 `public/js/paragraph-breaks.js` 判定，`templates/fbif.js` 与 `templates/foodtalks-series.js` 各自的 `isCompactDocxPair` 照它排。用空行分段的稿连续正文在 Word 段距较小时保持紧凑，中间出现空段则下一段前恢复标准 `wx-gap`；靠段距分段的稿每段都留 `wx-gap`。

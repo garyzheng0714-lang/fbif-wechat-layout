@@ -1,0 +1,152 @@
+.lark-dialog__content.lark-command-menu {
+  display: flex;
+  flex-direction: column;
+  top: max(12dvh, calc(50dvh - 220px));
+  max-height: min(440px, 76dvh);
+  overflow: hidden;
+  border-radius: 12px;
+  background-color: var(--lark-bg-body);
+  color: var(--lark-text-title);
+  font-size: 14px;
+  line-height: 22px;
+}
+.lark-command-menu__title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.lark-command-menu .lark-input.lark-command-menu__input {
+  flex: none;
+  height: 48px;
+  border-width: 0;
+  border-radius: 0;
+  background-color: transparent;
+}
+.lark-command-menu .lark-command-menu__input .lark-input-input-wrap {
+  align-items: center;
+  padding: 0 12px;
+}
+
+.lark-command-menu .lark-divider.lark-command-menu__divider {
+  flex: none;
+  margin: 0;
+}
+
+.lark-command-menu__body {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.lark-command-menu__list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+}
+
+.lark-command-menu__list[hidden] {
+  display: none;
+}
+.lark-command-menu__group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.lark-command-menu__group-label {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 28px;
+  padding: 0 8px;
+  overflow: hidden;
+  color: var(--lark-text-caption);
+  font-size: 12px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+.lark-command-menu__item {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: var(--lark-text-caption);
+  font-size: 14px;
+  line-height: 22px;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 80ms, color 80ms;
+}
+
+.lark-command-menu__item--active {
+  background-color: var(--lark-fill-hover);
+  color: var(--lark-text-title);
+}
+
+.lark-command-menu__item--disabled {
+  color: var(--lark-text-disabled);
+  cursor: not-allowed;
+}
+.lark-command-menu__item-icon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  font-size: 16px;
+}
+
+.lark-command-menu__item-icon svg {
+  stroke-width: 1.5;
+  transition: stroke-width 80ms;
+}
+
+.lark-command-menu__item--active .lark-command-menu__item-icon svg {
+  stroke-width: 2;
+}
+.lark-command-menu__label {
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lark-command-menu__keys {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.lark-tag.lark-command-menu__key {
+  justify-content: center;
+  min-width: 20px;
+  cursor: inherit;
+}
+
+.lark-command-menu__item--disabled .lark-tag.lark-command-menu__key {
+  color: var(--lark-text-disabled);
+}
+.lark-command-menu__empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 12px;
+  color: var(--lark-text-caption);
+  font-size: 14px;
+  line-height: 22px;
+  text-align: center;
+}
+
+.lark-command-menu__empty:empty {
+  padding: 0;
+}

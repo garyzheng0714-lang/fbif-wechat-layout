@@ -1,0 +1,169 @@
+/* ft-preview.css — FoodTalks 编辑器的预览：仿 foodtalks.cn 文章页（标题、作者日期阅读数、分享、标签、摘要、正文）。
+ * 照网站原样写死颜色（不跟界面主题、不随深色变）；预览全白、摘要也不铺灰底（红线 1），不套手机框（红线 11）。
+ * 只在 FoodTalks 编辑器挂（frontend/src/editor/controller.ts 的 kernelStyle）；分享弹层是界面组件，样子在编辑器那边。 */
+
+.ft-article {
+  width: min(865px, calc(100% - 40px));
+  margin: 0 auto;
+  box-sizing: border-box;
+  padding: 18px 20px 100px;
+  background: #ffffff;
+}
+
+.ft-head {
+  margin: 0 0 26px;
+}
+
+.ft-title {
+  margin: 0 0 10px;
+  color: #262626;
+  font-size: 30px;
+  font-weight: 400;
+  line-height: 42px;
+  letter-spacing: 0;
+}
+
+.ft-info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  min-height: 25px;
+  margin: 0 0 13px;
+}
+
+.ft-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 22px;
+  min-width: 0;
+  color: #ababab;
+  font-size: 15px;
+  line-height: 25px;
+}
+
+.ft-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.ft-meta-item svg {
+  flex: none;
+  color: #bdbdbd;
+}
+
+.ft-meta-author,
+.ft-meta-author svg {
+  color: #01396a;
+}
+
+.ft-share-trigger {
+  flex: none;
+}
+
+.ft-share-trigger svg {
+  display: block;
+}
+
+.ft-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 0 0 26px;
+}
+
+.ft-tag {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 4px;
+  background: #eef6ff;
+  color: #01396a;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.ft-summary {
+  margin: 0;
+  padding: 16px 20px 16px 28px;
+  border-left: 6px solid #e5e5e5;
+  color: #888888;
+  font-size: 18px;
+  font-weight: 400;
+  line-height: 30px;
+}
+
+/* 正文：照 foodtalks.cn 文章页 */
+.ft-article #contentArea {
+  background: #ffffff;
+  color: rgba(0, 0, 0, 0.9);
+  font-family: 'PingFang SC', system-ui, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', Arial, sans-serif;
+  font-size: 16px;
+  line-height: 1.75;
+}
+
+/* 段落紧凑：靠空 <p><br></p> 撑空行，不靠段距 */
+.ft-article #contentArea p {
+  margin: 0;
+}
+
+.ft-article #contentArea h2 {
+  margin: 16px 0 8px;
+  color: #01396a;
+  font-size: 20px;
+  font-weight: bold;
+}
+
+.ft-article #contentArea h3 {
+  margin: 12px 0 8px;
+  color: #01396a;
+  font-size: 18px;
+  font-weight: bold;
+}
+
+.ft-article #contentArea h4 {
+  margin: 10px 0 6px;
+  color: #01396a;
+  font-size: 16px;
+  font-weight: bold;
+}
+
+.ft-article #contentArea a {
+  color: #105b89;
+  text-decoration: underline;
+}
+
+/* 渲染器已经给图写了 display:block、居中和 mc-img，这里只兜底 */
+.ft-article #contentArea .mc-img {
+  display: block;
+  margin-right: auto;
+  margin-left: auto;
+}
+
+.ft-article #contentArea figure.image,
+.ft-article #contentArea figure.image figcaption {
+  margin: 0;
+  padding: 0;
+}
+
+@media (max-width: 720px) {
+  .ft-article {
+    width: min(100%, calc(100% - 24px));
+    padding: 16px 14px 100px;
+  }
+
+  .ft-title {
+    font-size: 25px;
+    line-height: 36px;
+  }
+
+  .ft-info {
+    align-items: flex-start;
+  }
+
+  .ft-meta {
+    gap: 10px 16px;
+  }
+}

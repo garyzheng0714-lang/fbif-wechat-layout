@@ -1,0 +1,275 @@
+.lark-settings-dialog {
+  display: flex;
+  overflow: hidden;
+  border-radius: 12px;
+  background-color: var(--lark-bg-body);
+  color: var(--lark-text-title);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.lark-settings-dialog__sidebar {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 208px;
+  min-height: 0;
+  border-right: 1px solid var(--lark-line-divider-default);
+  background-color: var(--lark-bg-body-overlay);
+}
+.lark-settings-dialog__header {
+  flex: none;
+  padding: 20px 16px 8px;
+}
+
+.lark-settings-dialog__title,
+.lark-settings-dialog__panel-title,
+.lark-settings-dialog__narrow-title {
+  margin: 0;
+  overflow: hidden;
+  color: var(--lark-text-title);
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 24px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lark-settings-dialog__nav {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.lark-settings-dialog__nav::-webkit-scrollbar {
+  display: none;
+}
+.lark-settings-dialog__group {
+  display: flex;
+  flex-direction: column;
+  padding: 8px;
+}
+
+.lark-settings-dialog__menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.lark-settings-dialog__group-label {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 8px;
+  overflow: hidden;
+  color: var(--lark-text-caption);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 20px;
+  white-space: nowrap;
+}
+.lark-settings-dialog__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background-color: transparent;
+  color: var(--lark-text-caption);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 22px;
+  text-align: left;
+  cursor: pointer;
+  outline: none;
+  transition: background-color 80ms, color 80ms;
+}
+
+.lark-settings-dialog__item:hover {
+  background-color: var(--lark-N900-5);
+  color: var(--lark-text-title);
+}
+
+.lark-settings-dialog__item--selected,
+.lark-settings-dialog__item--selected:hover {
+  background-color: var(--lark-fill-hover);
+  color: var(--lark-text-title);
+  font-weight: 500;
+}
+.lark-settings-dialog__item:focus-visible {
+  outline: 2px solid var(--lark-primary-pri-500);
+  outline-offset: -2px;
+}
+.lark-settings-dialog__item-icon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  font-size: 16px;
+}
+
+.lark-settings-dialog__item-icon svg {
+  stroke-width: 1.5;
+  transition: stroke-width 80ms;
+}
+
+.lark-settings-dialog__item:hover .lark-settings-dialog__item-icon svg,
+.lark-settings-dialog__item--selected .lark-settings-dialog__item-icon svg {
+  stroke-width: 2;
+}
+.lark-settings-dialog__label {
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lark-settings-dialog__badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+
+.lark-settings-dialog__panel {
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.lark-settings-dialog__panel-header {
+  flex: none;
+  padding: 20px 24px 16px;
+}
+.lark-settings-dialog__panel-title,
+.lark-settings-dialog__narrow-title {
+  margin-right: 30px;
+}
+.lark-settings-dialog__narrow {
+  display: none;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.lark-select.lark-settings-dialog__switcher {
+  display: block;
+  width: 100%;
+}
+
+.lark-settings-dialog__option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lark-settings-dialog__option-icon {
+  display: flex;
+  flex: none;
+  font-size: 16px;
+}
+.lark-settings-dialog__body {
+  flex: 1 1 0%;
+  min-height: 0;
+  padding: 0 13px 24px 24px;
+  outline: none;
+  scrollbar-gutter: stable;
+}
+
+.lark-settings-dialog__body:focus-visible {
+  outline: 2px solid var(--lark-primary-pri-500);
+  outline-offset: -2px;
+}
+.lark-settings-dialog__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--lark-line-divider-default);
+}
+
+.lark-settings-dialog__row:last-child {
+  border-bottom: 0;
+}
+
+.lark-settings-dialog__row-label {
+  min-width: 0;
+  color: var(--lark-text-title);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 22px;
+}
+
+.lark-settings-dialog__row-control {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-height: 32px;
+}
+.lark-settings-dialog__row--stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.lark-settings-dialog__row--stacked > .lark-settings-dialog__row-control {
+  flex: auto;
+  justify-content: flex-start;
+}
+
+.lark-settings-dialog__row-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.lark-settings-dialog__row-desc {
+  color: var(--lark-text-caption);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.lark-settings-dialog__row--with-detail {
+  flex-wrap: wrap;
+  row-gap: 12px;
+}
+
+.lark-settings-dialog__row-detail {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+.lark-settings-dialog__close.lark-button {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  color: var(--lark-text-caption);
+}
+
+.lark-settings-dialog__close.lark-button:hover {
+  color: var(--lark-text-title);
+}
+
+@media (max-width: 639.98px) {
+  .lark-settings-dialog__sidebar,
+  .lark-settings-dialog__panel-title {
+    display: none;
+  }
+
+  .lark-settings-dialog__narrow {
+    display: flex;
+  }
+}

@@ -1,0 +1,64 @@
+*,
+::before,
+::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  -webkit-font-smoothing: antialiased;
+  font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Tahoma, 'PingFang SC', 'Microsoft Yahei', Arial, 'Hiragino Sans GB', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
+  font-size: 14px;
+  overscroll-behavior: none;
+}
+
+body {
+  margin: 0;
+  background-color: var(--lark-bg-body);
+  color: var(--lark-text-title);
+}
+
+button,
+input,
+optgroup,
+select,
+textarea {
+  color: inherit;
+  font-family: inherit;
+}
+.lark-tabs__tab-bar-more-body:focus {
+  outline: none;
+}
+
+.lark-tabs__tab-bar-more:focus-within,
+.lark-tabs__tab-bar-more:focus-within svg {
+  color: var(--lark-primary-pri-500);
+}
+.lark-upload-item:focus-visible,
+.lark-upload-item-operation-icon:focus-visible,
+.lark-upload-drag-area:focus-visible {
+  outline: none;
+}
+
+.lark-upload-item--text:focus-visible,
+.lark-upload-item--simple-text:focus-visible,
+.lark-upload-item--card:focus-visible,
+.lark-upload-item--picture:focus-visible,
+.lark-upload-drag-area:focus-visible {
+  border-color: var(--lark-primary-pri-500);
+}
+
+.lark-upload-item--error:focus-visible {
+  border-color: var(--lark-function-danger-500);
+}
+
+.lark-upload-item-operation-icon:focus-visible {
+  color: var(--lark-primary-pri-500);
+}
+.lark-radio-group--mode-solid .lark-radio-button__wrapper:has(.lark-radio-button__input:focus-visible) {
+  background: var(--lark-fill-hover);
+}
+
+.lark-radio-group--mode-solid .lark-radio-button__wrapper--checked:has(.lark-radio-button__input:focus-visible) {
+  background: var(--lark-udtoken-btn-text-bg-pri-pressed);
+}

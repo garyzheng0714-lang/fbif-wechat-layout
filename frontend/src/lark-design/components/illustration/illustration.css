@@ -1,0 +1,77 @@
+.lark-illustration {
+  align-items: center;
+  box-sizing: border-box;
+  color: var(--lark-text-title);
+  display: flex;
+  flex-direction: column;
+  font-size: 14px;
+  font-variant: tabular-nums;
+  line-height: 1.5715;
+  list-style: none;
+  margin: 0 auto;
+  max-width: 250px;
+  padding: 0;
+  position: relative;
+  text-align: center;
+}
+
+.lark-illustration-image {
+  box-sizing: border-box;
+  line-height: 0;
+}
+
+.lark-illustration-image img {
+  display: block;
+  height: 100%;
+  margin: 0 auto;
+}
+
+.lark-illustration-image + .lark-illustration-description,
+.lark-illustration-image + .lark-illustration-title {
+  margin-top: 16px;
+}
+
+.lark-illustration-title {
+  box-sizing: border-box;
+  color: var(--lark-text-title);
+  margin-bottom: 4px;
+}
+
+.lark-illustration-description {
+  box-sizing: border-box;
+  color: var(--lark-text-caption);
+}
+
+.lark-illustration-footer {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: row-reverse;
+  flex-wrap: wrap;
+  justify-content: center;
+  margin-bottom: -8px;
+  margin-left: -8px;
+  margin-top: 16px;
+  overflow: hidden;
+}
+
+.lark-illustration-footer .lark-button {
+  margin-bottom: 8px;
+  margin-left: 8px;
+}
+
+.lark-illustration__loading-container {
+  animation-duration: 2s;
+  animation-iteration-count: infinite;
+  animation-name: IllustrationLoading;
+  animation-timing-function: steps(24);
+}
+
+@keyframes IllustrationLoading {
+  0% {
+    background-position-x: 0%;
+  }
+
+  100% {
+    background-position-x: 100%;
+  }
+}

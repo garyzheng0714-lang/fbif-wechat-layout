@@ -1,0 +1,109 @@
+.lark-loading {
+  align-items: center;
+  box-sizing: border-box;
+  color: var(--lark-primary-pri-500);
+  display: inline-flex;
+  flex-direction: column;
+}
+
+.lark-loading__spin-rotate {
+  animation: rotate 4s linear infinite;
+}
+
+.lark-loading__lottie {
+  box-sizing: border-box;
+  line-height: 0;
+}
+
+.lark-loading__lottie svg * {
+  stroke: currentColor;
+}
+
+.lark-loading__spinner {
+  animation: rotate 1s linear infinite;
+  box-sizing: border-box;
+  color: var(--lark-primary-pri-500);
+  display: flex;
+}
+
+.lark-loading__tip {
+  box-sizing: border-box;
+  color: var(--lark-text-caption);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.lark-loading-size-sm .lark-loading__spinner {
+  font-size: 14px;
+}
+
+.lark-loading-size-sm .lark-loading__lottie {
+  font-size: 14px;
+  width: 14px;
+}
+
+.lark-loading-size-md .lark-loading__spinner {
+  font-size: 24px;
+}
+
+.lark-loading-size-md .lark-loading__lottie {
+  font-size: 24px;
+  width: 24px;
+}
+
+.lark-loading-size-lg .lark-loading__spinner {
+  font-size: 40px;
+}
+
+.lark-loading-size-lg .lark-loading__lottie {
+  font-size: 40px;
+  width: 40px;
+}
+
+.lark-loading-direction-vertical.lark-loading-size-md .lark-loading__tip {
+  margin-top: 4px;
+}
+
+.lark-loading-direction-vertical.lark-loading-size-lg .lark-loading__tip {
+  margin-top: 12px;
+}
+
+.lark-loading-direction-horizontal {
+  flex-direction: row;
+}
+
+.lark-loading-direction-horizontal .lark-loading__tip {
+  margin-left: 8px;
+  margin-top: 0;
+}
+
+.lark-loading-nested-loading {
+  box-sizing: border-box;
+  position: relative;
+}
+
+.lark-loading-nested-loading > .lark-loading {
+  left: 50%;
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 4;
+}
+
+.lark-loading__container {
+  box-sizing: border-box;
+  position: relative;
+  transition: opacity 0.3s;
+}
+
+.lark-loading__container-blur {
+  opacity: 0.2;
+  pointer-events: none;
+  user-select: none;
+}
+
+@keyframes rotate {
+  to {
+    transform: rotate(1turn);
+  }
+}

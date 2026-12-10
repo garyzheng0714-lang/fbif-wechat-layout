@@ -1,0 +1,4 @@
+.lark-native-input[disabled] {
+  -webkit-text-fill-color: var(--lark-text-placeholder);
+  color: var(--lark-text-placeholder);
+}
