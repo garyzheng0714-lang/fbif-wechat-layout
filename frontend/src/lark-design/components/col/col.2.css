@@ -1,0 +1,165 @@
+/* col 的第 2 段：飞书样式表里这几条夹在别的组件的规则中间，单独按它们在飞书里的位置引入。拆法由 pnpm styles 维护（scripts/style-order.mjs），改样式照第一段开头说的改。 */
+
+.lark-col-span-24.lark-form__item__label,
+.lark-col-xl-span-24.lark-form__item__label {
+  justify-content: flex-start;
+  line-height: 1.5715;
+  padding: 0 0 8px;
+  white-space: normal;
+}
+
+.lark-col-span-24.lark-form__item__label .lark-form__item__tooltip,
+.lark-col-xl-span-24.lark-form__item__label .lark-form__item__tooltip {
+  margin: -1px 0;
+}
+
+.lark-col-span-24.lark-form__item__label > label,
+.lark-col-xl-span-24.lark-form__item__label > label {
+  height: auto;
+  margin: 0;
+}
+
+.lark-col-span-24.lark-form__item__label > label::after,
+.lark-col-xl-span-24.lark-form__item__label > label::after {
+  display: none;
+}
+
+@media (max-width:575px) {
+  .lark-col-xs-span-24.lark-form__item__label {
+    justify-content: flex-start;
+    line-height: 1.5715;
+    padding: 0 0 8px;
+    white-space: normal;
+  }
+}
+
+@media (max-width:575px) {
+  .lark-col-xs-span-24.lark-form__item__label .lark-form__item__tooltip {
+    margin: -1px 0;
+  }
+}
+
+@media (max-width:575px) {
+  .lark-col-xs-span-24.lark-form__item__label > label {
+    height: auto;
+    margin: 0;
+  }
+}
+
+@media (max-width:575px) {
+  .lark-col-xs-span-24.lark-form__item__label > label::after {
+    display: none;
+  }
+}
+
+@media (max-width:767px) {
+  .lark-col-sm-span-24.lark-form__item__label {
+    justify-content: flex-start;
+    line-height: 1.5715;
+    padding: 0 0 8px;
+    white-space: normal;
+  }
+}
+
+@media (max-width:767px) {
+  .lark-col-sm-span-24.lark-form__item__label .lark-form__item__tooltip {
+    margin: -1px 0;
+  }
+}
+
+@media (max-width:767px) {
+  .lark-col-sm-span-24.lark-form__item__label > label {
+    height: auto;
+    margin: 0;
+  }
+}
+
+@media (max-width:767px) {
+  .lark-col-sm-span-24.lark-form__item__label > label::after {
+    display: none;
+  }
+}
+
+@media (max-width:991px) {
+  .lark-col-md-span-24.lark-form__item__label {
+    justify-content: flex-start;
+    line-height: 1.5715;
+    padding: 0 0 8px;
+    white-space: normal;
+  }
+}
+
+@media (max-width:991px) {
+  .lark-col-md-span-24.lark-form__item__label .lark-form__item__tooltip {
+    margin: -1px 0;
+  }
+}
+
+@media (max-width:991px) {
+  .lark-col-md-span-24.lark-form__item__label > label {
+    height: auto;
+    margin: 0;
+  }
+}
+
+@media (max-width:991px) {
+  .lark-col-md-span-24.lark-form__item__label > label::after {
+    display: none;
+  }
+}
+
+@media (max-width:1199px) {
+  .lark-col-lg-span-24.lark-form__item__label {
+    justify-content: flex-start;
+    line-height: 1.5715;
+    padding: 0 0 8px;
+    white-space: normal;
+  }
+}
+
+@media (max-width:1199px) {
+  .lark-col-lg-span-24.lark-form__item__label .lark-form__item__tooltip {
+    margin: -1px 0;
+  }
+}
+
+@media (max-width:1199px) {
+  .lark-col-lg-span-24.lark-form__item__label > label {
+    height: auto;
+    margin: 0;
+  }
+}
+
+@media (max-width:1199px) {
+  .lark-col-lg-span-24.lark-form__item__label > label::after {
+    display: none;
+  }
+}
+
+@media (max-width:1599px) {
+  .lark-col-xl-span-24.lark-form__item__label {
+    justify-content: flex-start;
+    line-height: 1.5715;
+    padding: 0 0 8px;
+    white-space: normal;
+  }
+}
+
+@media (max-width:1599px) {
+  .lark-col-xl-span-24.lark-form__item__label .lark-form__item__tooltip {
+    margin: -1px 0;
+  }
+}
+
+@media (max-width:1599px) {
+  .lark-col-xl-span-24.lark-form__item__label > label {
+    height: auto;
+    margin: 0;
+  }
+}
+
+@media (max-width:1599px) {
+  .lark-col-xl-span-24.lark-form__item__label > label::after {
+    display: none;
+  }
+}

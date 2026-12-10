@@ -1,0 +1,134 @@
+/* 由 pnpm styles 照飞书样式表生成，别手改：要改去改 fidelity.mjs 或 scripts/draft.mjs。核对用 pnpm check drawer。 */
+
+.lark-drawer__root {
+  box-sizing: border-box;
+  pointer-events: none;
+  position: fixed;
+  z-index: 1000;
+}
+
+.lark-drawer-open,
+.lark-drawer__mask {
+  bottom: 0;
+  left: 0;
+  right: 0;
+  top: 0;
+}
+
+.lark-drawer__mask {
+  background-color: var(--lark-N900-40);
+}
+
+.lark-drawer__content__wrapper,
+.lark-drawer__mask {
+  box-sizing: border-box;
+  pointer-events: auto;
+  position: absolute;
+}
+
+.lark-drawer__content__wrapper {
+  background-clip: padding-box;
+  background-color: var(--lark-bg-body);
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  overflow: auto;
+}
+
+.lark-drawer__content__wrapper:focus {
+  outline: none;
+}
+
+.lark-drawer__content__wrapper:focus-visible {
+  outline: none;
+}
+
+.lark-drawer__content {
+  box-sizing: border-box;
+  flex: 1;
+  padding: 24px;
+}
+
+.lark-drawer__content__pd-sm {
+  padding: 20px;
+}
+
+.lark-drawer__content__nofooter {
+  padding-bottom: 0;
+}
+
+.lark-drawer__header {
+  background: var(--lark-bg-body);
+  background-color: var(--lark-bg-body);
+  border-bottom: 1px solid var(--lark-line-divider-default);
+  box-sizing: border-box;
+  padding: 16px 24px;
+}
+
+.lark-drawer__header__content {
+  align-items: center;
+  box-sizing: border-box;
+  display: flex;
+  justify-content: space-between;
+}
+
+.lark-drawer__header__title {
+  box-sizing: border-box;
+  color: var(--lark-text-title);
+  width: 100%;
+}
+
+.lark-drawer__header__subTitle {
+  box-sizing: border-box;
+  color: var(--lark-text-caption);
+  margin: 4px 0 0;
+}
+
+.lark-drawer__footer {
+  box-sizing: border-box;
+  padding: 24px;
+}
+
+.lark-drawer-left .lark-drawer__content__wrapper {
+  bottom: 0;
+  box-shadow: var(--lark-shadow-s5-right);
+  left: 0;
+  top: 0;
+}
+
+.lark-drawer-right .lark-drawer__content__wrapper {
+  bottom: 0;
+  box-shadow: var(--lark-shadow-s5-left);
+  right: 0;
+  top: 0;
+}
+
+.lark-drawer-top .lark-drawer__content__wrapper {
+  box-shadow: var(--lark-shadow-s5-down);
+  left: 0;
+  right: 0;
+  top: 0;
+}
+
+.lark-drawer-bottom .lark-drawer__content__wrapper {
+  bottom: 0;
+  box-shadow: var(--lark-shadow-s5-up);
+  left: 0;
+  right: 0;
+}
+
+.lark-drawer__close > .lark-button {
+  color: var(--lark-text-caption);
+  margin-bottom: -2px;
+  margin-right: -4px;
+  margin-top: -2px;
+}
+
+/* 下面几条：真实页面上这些元素身上带的小样式类，合到一起写 */
+
+.lark-drawer__header__title {
+  font-weight: 500;
+  font-size: 16px;
+  line-height: 24px;
+}

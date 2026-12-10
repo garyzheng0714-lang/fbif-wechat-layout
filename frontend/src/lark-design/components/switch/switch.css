@@ -1,0 +1,129 @@
+/* 由 pnpm styles 照飞书样式表生成，别手改：要改去改 fidelity.mjs 或 scripts/draft.mjs。核对用 pnpm check switch。 */
+
+.lark-switch {
+  background-color: var(--lark-line-border-component);
+  border: 0;
+  border-radius: 999999px;
+  box-sizing: border-box;
+  cursor: pointer;
+  position: relative;
+  transition: background 0.12s cubic-bezier(0.4, 0.8, 0.74, 1);
+  user-select: none;
+  vertical-align: middle;
+}
+
+.lark-switch:focus {
+  outline: none;
+}
+
+.lark-switch .lark-switch__handler {
+  align-items: center;
+  border-radius: 999999px;
+  box-sizing: border-box;
+  display: flex;
+  justify-content: center;
+  left: 2px;
+  position: absolute;
+  top: 2px;
+  transition: left 0.12s cubic-bezier(0.4, 0.8, 0.74, 1);
+}
+
+.lark-switch .lark-switch__handler .lark-switch__loading {
+  color: var(--lark-text-disabled);
+}
+
+.lark-switch .lark-switch__handler::before {
+  background-color: var(--lark-bg-body);
+  border-radius: 999999px;
+  bottom: 0;
+  box-sizing: border-box;
+  content: "";
+  left: 0;
+  position: absolute;
+  right: 0;
+  top: 0;
+  transition: all 0.12s cubic-bezier(0.4, 0.8, 0.74, 1);
+}
+
+.lark-switch.lark-switch-checked {
+  background-color: var(--lark-primary-pri-500);
+}
+
+.lark-switch.lark-switch-checked .lark-switch__handler .lark-switch__loading {
+  color: var(--lark-primary-pri-200);
+}
+
+.lark-switch.lark-switch-md {
+  height: 22px;
+  line-height: 22px;
+  min-width: 40px;
+}
+
+.lark-switch.lark-switch-md .lark-switch__handler {
+  height: 18px;
+  width: 18px;
+}
+
+.lark-switch.lark-switch-md .lark-switch__handler .lark-switch__loading {
+  font-size: 14px;
+}
+
+.lark-switch.lark-switch-md .lark-switch__handler::before {
+  box-shadow: var(--lark-shadow-sm-down);
+}
+
+.lark-switch.lark-switch-md.lark-switch-checked .lark-switch__handler {
+  left: calc(100% - 20px);
+}
+
+.lark-switch.lark-switch-sm {
+  height: 16px;
+  line-height: 16px;
+  min-width: 28px;
+}
+
+.lark-switch.lark-switch-sm .lark-switch__handler {
+  height: 12px;
+  width: 12px;
+}
+
+.lark-switch.lark-switch-sm .lark-switch__handler .lark-switch__loading {
+  font-size: 8px;
+}
+
+.lark-switch.lark-switch-sm .lark-switch__handler::before {
+  box-shadow: var(--lark-shadow-sm-down);
+}
+
+.lark-switch.lark-switch-sm.lark-switch-checked .lark-switch__handler {
+  left: calc(100% - 14px);
+}
+
+.lark-switch:active.lark-switch-checked .lark-switch__handler::before {
+  left: -30%;
+  right: 0;
+}
+
+.lark-switch:active .lark-switch__handler::before {
+  left: 0;
+  right: -30%;
+}
+
+.lark-switch.lark-switch-disabled {
+  background-color: var(--lark-N300);
+  cursor: not-allowed;
+}
+
+.lark-switch.lark-switch-disabled .lark-switch__handler::before {
+  background-color: var(--lark-bg-body);
+}
+
+.lark-switch.lark-switch-disabled.lark-switch-checked {
+  background-color: var(--lark-primary-pri-200);
+}
+
+.lark-switch.lark-switch-disabled:active .lark-switch__handler::before,
+.lark-switch.lark-switch-disabled:active.lark-switch-checked .lark-switch__handler::before {
+  left: 0;
+  right: 0;
+}

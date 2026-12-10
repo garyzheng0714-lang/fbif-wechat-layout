@@ -1,0 +1,36 @@
+/* 转圈的加载图标。动画照飞书管理后台实测。 */
+
+.lark-svg-spin-loading {
+  box-sizing: border-box;
+  animation: SpinSVGRotate 1.2s linear infinite;
+}
+
+.lark-svg-spin-loading > circle {
+  stroke-dasharray: 1, 220;
+  stroke-dashoffset: 0;
+  stroke-linecap: round;
+  animation: SpinSVGDash 2.5s ease-in-out infinite;
+}
+
+@keyframes SpinSVGRotate {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@keyframes SpinSVGDash {
+  0% {
+    stroke-dasharray: 1, 220;
+    stroke-dashoffset: 0;
+  }
+
+  50% {
+    stroke-dasharray: 150, 220;
+    stroke-dashoffset: -68px;
+  }
+
+  to {
+    stroke-dasharray: 150, 220;
+    stroke-dashoffset: -218px;
+  }
+}

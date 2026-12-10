@@ -1,0 +1,73 @@
+/* 由 pnpm styles 照飞书样式表生成，别手改：要改去改 fidelity.mjs 或 scripts/draft.mjs。核对用 pnpm check divider。 */
+
+.lark-divider {
+  border-top: 1px solid var(--lark-line-divider-default);
+}
+
+.lark-divider--horizontal {
+  clear: both;
+  display: flex;
+  margin: 24px 0;
+  min-width: 100%;
+  width: 100%;
+}
+
+.lark-divider--vertical {
+  border-left: 1px solid var(--lark-line-divider-default);
+  border-top: 0;
+  display: inline-block;
+  height: 0.9em;
+  margin: 0 8px;
+  position: relative;
+  top: -0.06em;
+  vertical-align: middle;
+}
+
+.lark-divider--with-text {
+  border-top-width: 0;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.lark-divider--with-text::after,
+.lark-divider--with-text::before {
+  border-top: 1px solid transparent;
+  border-top-color: inherit;
+  box-sizing: border-box;
+  content: "";
+  position: relative;
+  top: 50%;
+  transform: translateY(50%);
+  width: 50%;
+}
+
+.lark-divider--with-text-left::after {
+  top: 50%;
+  width: 95%;
+}
+
+.lark-divider--with-text-left::before,
+.lark-divider--with-text-right::after {
+  top: 50%;
+  width: 5%;
+}
+
+.lark-divider--with-text-right::before {
+  top: 50%;
+  width: 95%;
+}
+
+.lark-divider--dashed {
+  border-top-style: dashed;
+}
+
+.lark-divider__title {
+  box-sizing: border-box;
+  display: inline-block;
+  padding: 0 1em;
+}
+
+.lark-divider--with-text.lark-divider--dashed::after,
+.lark-divider--with-text.lark-divider--dashed::before {
+  border-style: dashed none none;
+}

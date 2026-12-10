@@ -1,0 +1,67 @@
+/* 外发改稿页：只排版面，颜色全走组件库变量。 */
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+/* 滚到头不回弹、不带着整页晃 */
+html,
+body,
+.lark-shell-focus__main {
+  overscroll-behavior: none;
+}
+
+/* 飞书侧边栏常是窄窗；大窗里也别把输入框拉得太宽 */
+.dist-page {
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  box-sizing: border-box;
+}
+
+.dist-state {
+  margin: 48px auto 0;
+}
+
+.dist-platform-title {
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--lark-text-title);
+  overflow-wrap: anywhere;
+}
+
+.dist-help {
+  font-variant-numeric: tabular-nums;
+}
+
+.dist-help--error {
+  color: var(--lark-function-danger-500);
+}
+
+.dist-cover {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dist-cover-thumb {
+  display: block;
+  width: 96px;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 4px;
+  background-color: var(--lark-bg-filler);
+}
+
+.dist-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* 出错提示占满一行，按钮照原宽 */
+.dist-actions > :last-child {
+  align-self: flex-start;
+}

@@ -67,17 +67,31 @@ func TestWithBaseHrefEscapesAndNeedsHead(t *testing.T) {
 	}
 }
 
-// 真 public 下的整页：每个路由都写上这次请求的 <base href>，在页面里第一个带地址的标签前面；两个地址发出去的
+// 界面整页的源文件在 frontend/，打包后才进 public/（打包产物不入库）。测试直接拿源文件当整页：
+// 打包只往 <head> 里加标签，不动 <head> 本身。
+func uiPagesDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, name := range htmlPages {
+		raw, err := os.ReadFile(filepath.Join("../frontend", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// 界面整页：每个路由都写上这次请求的 <base href>，在页面里第一个带地址的标签前面；两个地址发出去的
 // 内容不同，ETag 也不同，声明随 X-Forwarded-Prefix 变。
 func TestPagesCarryRequestBase(t *testing.T) {
-	publicDir, err := filepath.Abs("../public")
-	if err != nil {
-		t.Fatal(err)
-	}
+	publicDir := uiPagesDir(t)
 	mux := http.NewServeMux()
 	registerChannelRoutes(mux, publicDir)
 	firstRef := regexp.MustCompile(`(?i)<(?:link|script|img|a|form|meta http-equiv)[^>]*>`)
-	for _, route := range []string{"/mp/fbif", "/mp", "/ft/ft-default", "/ft", "/app", "/app.html", "/site.html", "/distribute.html"} {
+	for _, route := range []string{"/mp/fbif", "/mp", "/ft/ft-default", "/ft", "/admin/rules", "/app", "/app.html", "/site.html", "/distribute.html"} {
 		etags := map[string]string{}
 		for prefix, base := range map[string]string{"": "/", "/layout": "/layout/", "/a/b": "/"} {
 			rec := httptest.NewRecorder()
@@ -113,12 +127,17 @@ func TestPagesCarryRequestBase(t *testing.T) {
 	}
 }
 
-// public 下带 <head> 的整页要么经 Go 写 <base>（htmlPages），要么是不会被打开的 index.html；新加整页忘了登记会在这里报。
+// public 下和 frontend/ 下带 <head> 的整页要么经 Go 写 <base>（htmlPages），要么是不会被打开的 index.html；新加整页忘了登记会在这里报。
 func TestEveryPublicPageIsServedWithBase(t *testing.T) {
 	files, err := filepath.Glob("../public/*.html")
 	if err != nil {
 		t.Fatal(err)
 	}
+	sources, err := filepath.Glob("../frontend/*.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files = append(files, sources...)
 	for _, file := range files {
 		raw, err := os.ReadFile(file)
 		if err != nil {
@@ -133,12 +152,12 @@ func TestEveryPublicPageIsServedWithBase(t *testing.T) {
 		}
 	}
 	for _, name := range htmlPages {
-		raw, err := os.ReadFile(filepath.Join("../public", name))
+		raw, err := os.ReadFile(filepath.Join("../frontend", name))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if strings.Contains(strings.ToLower(string(raw)), "<base") {
-			t.Errorf("public/%s 自己不写 <base>，由 Go 按请求写", name)
+			t.Errorf("frontend/%s 自己不写 <base>，由 Go 按请求写", name)
 		}
 	}
 }

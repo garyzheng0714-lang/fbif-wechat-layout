@@ -1,0 +1,141 @@
+/* 飞书多维表格表单附件题样式（2026-12-09 实测 foodtalks.feishu.cn 多维表格表单 bitable-attach-editor 1 比 1 复刻）：
+   外层白底圆角框（点击聚焦变蓝框承接 Cmd+V / Ctrl+V 粘贴）+ 上区浅灰虚线粘贴拖拽区（有文件后排原生文件条）+ 底部「+ 上传本地文件」。 */
+
+.lark-attach-field__box {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--lark-line-border-component);
+  border-radius: 6px;
+  background-color: var(--lark-bg-body);
+  overflow: hidden;
+  transition:
+    border-color 0.15s cubic-bezier(0.34, 0.69, 0.1, 1),
+    background-color 0.15s cubic-bezier(0.34, 0.69, 0.1, 1);
+}
+
+.lark-attach-field__box:hover:not(.lark-attach-field__box--disabled) {
+  border-color: var(--lark-line-border-component);
+}
+
+.lark-attach-field__box--focused,
+.lark-attach-field__box--focused:hover,
+.lark-attach-field__box--over,
+.lark-attach-field__box--over:hover {
+  border-color: var(--lark-primary-pri-500);
+}
+
+.lark-attach-field__box--over {
+  background-color: var(--lark-B50);
+}
+
+.lark-attach-field__box--disabled {
+  background-color: var(--lark-bg-filler);
+  cursor: not-allowed;
+}
+
+.lark-attach-field__focus {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.lark-attach-field__drop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 76px;
+  margin: 10px 10px 0;
+  padding: 12px 14px;
+  border: 1px dashed var(--lark-line-border-card);
+  border-radius: 4px;
+  background-color: var(--lark-bg-filler);
+  color: var(--lark-text-caption);
+  font-size: 13px;
+  line-height: 20px;
+  text-align: center;
+  cursor: text;
+  user-select: none;
+  transition:
+    border-color 0.15s cubic-bezier(0.34, 0.69, 0.1, 1),
+    background-color 0.15s cubic-bezier(0.34, 0.69, 0.1, 1);
+}
+
+.lark-attach-field__box--over .lark-attach-field__drop {
+  border-color: var(--lark-primary-pri-500);
+  background-color: var(--lark-B50);
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-attach-field__box--disabled .lark-attach-field__drop {
+  color: var(--lark-text-disabled);
+  cursor: not-allowed;
+}
+
+.lark-attach-field__hint {
+  pointer-events: none;
+}
+
+.lark-attach-field__list {
+  padding: 10px 10px 2px;
+}
+
+.lark-attach-field__list + .lark-attach-field__btn {
+  margin-top: 8px;
+  border-top: 1px solid var(--lark-line-divider-default);
+}
+
+.lark-attach-field__list .lark-upload-item--simple-text:first-child,
+.lark-attach-field__list .lark-upload-item--text:first-child {
+  margin-top: 0;
+}
+
+.lark-attach-field__btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  height: 42px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--lark-text-title);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 22px;
+  cursor: pointer;
+  transition:
+    background-color 0.1s cubic-bezier(0.34, 0.69, 0.1, 1),
+    color 0.1s cubic-bezier(0.34, 0.69, 0.1, 1);
+}
+
+.lark-attach-field__btn:hover:not(:disabled) {
+  background-color: var(--lark-fill-hover);
+}
+
+.lark-attach-field__btn:active:not(:disabled) {
+  background-color: var(--lark-fill-pressed);
+}
+
+.lark-attach-field__btn:focus-visible {
+  outline: none;
+  background-color: var(--lark-fill-hover);
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-attach-field__btn:disabled {
+  color: var(--lark-text-disabled);
+  cursor: not-allowed;
+}
+
+.lark-attach-field__btn-icon {
+  font-size: 16px;
+}

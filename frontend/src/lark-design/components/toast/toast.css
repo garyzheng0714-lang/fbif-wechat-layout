@@ -1,0 +1,31 @@
+/* 由 pnpm styles 照飞书样式表生成，别手改：要改去改 fidelity.mjs 或 scripts/draft.mjs。核对用 pnpm check toast。 */
+
+.lark-toast.lark-notice {
+  box-shadow: var(--lark-shadow-s4-down);
+  display: inline-flex;
+  margin-bottom: 16px;
+  max-width: 600px;
+  transition: opacity 0.3s cubic-bezier(0.34, 0.69, 0.1, 1), transform 0.3s cubic-bezier(0.34, 0.69, 0.1, 1);
+}
+
+.toast--animation-enter .lark-toast,
+.lark-toast.lark-notice {
+  opacity: 0;
+  transform: translateY(-100%);
+}
+
+.toast--animation-enter-active .lark-toast,
+.toast--animation-enter-done .lark-toast,
+.toast--animation-exit .lark-toast {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.toast--animation-exit-active {
+  margin-bottom: 0;
+}
+
+.toast--animation-exit-active .lark-toast {
+  opacity: 0;
+  transform: translateY(0);
+}

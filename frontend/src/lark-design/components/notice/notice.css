@@ -1,0 +1,257 @@
+/* 由 pnpm styles 照飞书样式表生成，别手改：要改去改 fidelity.mjs 或 scripts/draft.mjs。核对用 pnpm check notice。 */
+
+.lark-notice.lark-notice-success .lark-notice__statusIcon {
+  color: var(--lark-function-success-500);
+}
+
+.lark-notice.lark-notice-info .lark-notice__statusIcon {
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-notice.lark-notice-warning .lark-notice__statusIcon {
+  color: var(--lark-function-warning-500);
+}
+
+.lark-notice.lark-notice-error .lark-notice__statusIcon {
+  color: var(--lark-function-danger-500);
+}
+
+.lark-notice.lark-notice--outlined {
+  border: 1px solid transparent;
+  padding: 15px 3px 15px 19px;
+}
+
+.lark-notice.lark-notice--outlined.lark-notice-info {
+  background-color: var(--lark-primary-pri-50);
+  border-color: var(--lark-primary-pri-500);
+}
+
+.lark-notice.lark-notice--outlined.lark-notice-info .lark-notice--ellipsis .lark-notice__description-content::after {
+  background-color: var(--lark-primary-pri-50);
+}
+
+.lark-notice.lark-notice--outlined.lark-notice-success {
+  background-color: var(--lark-function-success-50);
+  border-color: var(--lark-function-success-500);
+}
+
+.lark-notice.lark-notice--outlined.lark-notice-success .lark-notice--ellipsis .lark-notice__description-content::after {
+  background-color: var(--lark-function-success-50);
+}
+
+.lark-notice.lark-notice--outlined.lark-notice-warning {
+  background-color: var(--lark-function-warning-50);
+  border-color: var(--lark-function-warning-500);
+}
+
+.lark-notice.lark-notice--outlined.lark-notice-warning .lark-notice--ellipsis .lark-notice__description-content::after {
+  background-color: var(--lark-function-warning-50);
+}
+
+.lark-notice.lark-notice--outlined.lark-notice-error {
+  background-color: var(--lark-function-danger-50);
+  border-color: var(--lark-function-danger-500);
+}
+
+.lark-notice.lark-notice--outlined.lark-notice-error .lark-notice--ellipsis .lark-notice__description-content::after {
+  background-color: var(--lark-function-danger-50);
+}
+
+.lark-notice.lark-notice--plain {
+  background-color: var(--lark-bg-body);
+  border: 1px solid transparent;
+  box-shadow: var(--lark-shadow-md-down);
+  padding: 15px 3px 15px 19px;
+}
+
+.lark-notice.lark-notice--plain.lark-notice-error .lark-notice--ellipsis .lark-notice__description-content::after,
+.lark-notice.lark-notice--plain.lark-notice-info .lark-notice--ellipsis .lark-notice__description-content::after,
+.lark-notice.lark-notice--plain.lark-notice-success .lark-notice--ellipsis .lark-notice__description-content::after,
+.lark-notice.lark-notice--plain.lark-notice-warning .lark-notice--ellipsis .lark-notice__description-content::after {
+  background-color: var(--lark-bg-body);
+}
+
+.lark-notice.lark-notice--filled {
+  padding: 9px 0 9px 16px;
+}
+
+.lark-notice.lark-notice--filled.lark-notice-success {
+  background-color: var(--lark-function-success-100);
+}
+
+.lark-notice.lark-notice--filled.lark-notice-info,
+.lark-notice.lark-notice--filled.lark-notice-info .lark-notice--ellipsis .lark-notice__description-content::after,
+.lark-notice.lark-notice--filled.lark-notice-success .lark-notice--ellipsis .lark-notice__description-content::after {
+  background-color: var(--lark-primary-pri-100);
+}
+
+.lark-notice.lark-notice--filled.lark-notice-warning,
+.lark-notice.lark-notice--filled.lark-notice-warning .lark-notice--ellipsis .lark-notice__description-content::after {
+  background-color: var(--lark-function-warning-100);
+}
+
+.lark-notice.lark-notice--filled.lark-notice-error,
+.lark-notice.lark-notice--filled.lark-notice-error .lark-notice--ellipsis .lark-notice__description-content::after {
+  background-color: var(--lark-function-danger-100);
+}
+
+.lark-notice {
+  overflow: hidden;
+}
+
+.lark-notice .lark-notice__main {
+  margin-right: -16px;
+}
+
+.lark-notice {
+  align-items: center;
+  border-radius: 6px;
+  box-sizing: border-box;
+  color: var(--lark-text-title);
+  display: flex;
+  font-size: 14px;
+  font-variant: tabular-nums;
+  line-height: 1.5715;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  pointer-events: auto;
+  text-align: left;
+}
+
+.lark-notice .lark-notice--multiline .lark-notice__description-action {
+  margin-top: 4px;
+  width: 100%;
+}
+
+.lark-notice .lark-notice--ellipsis .lark-notice__description-content {
+  height: 100%;
+  overflow: hidden;
+  position: relative;
+}
+
+.lark-notice .lark-notice--ellipsis .lark-notice__description-content::after {
+  background-color: var(--lark-bg-body);
+  bottom: 0;
+  content: "...";
+  padding: 0 5px;
+  position: absolute;
+  right: 0;
+}
+
+.lark-notice .lark-notice__statusIcon {
+  align-self: baseline;
+  box-sizing: border-box;
+  display: inline-block;
+  flex-shrink: 0;
+  font-size: 16px;
+  line-height: 0;
+  margin-right: 8px;
+  margin-top: 3px;
+}
+
+.lark-notice .lark-notice__main {
+  box-sizing: border-box;
+  display: flex;
+  flex-flow: column;
+  flex-grow: 1;
+}
+
+.lark-notice .lark-notice__main.lark-notice__main--no-title {
+  align-items: flex-start;
+  flex-flow: row;
+}
+
+.lark-notice .lark-notice__main.lark-notice__main--no-title .lark-button--content {
+  margin-top: 0;
+}
+
+.lark-notice .lark-notice__title {
+  align-items: center;
+  box-sizing: border-box;
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 4px;
+  padding-right: 32px;
+  text-align: left;
+  white-space: normal;
+}
+
+.lark-notice.lark-notice-banner {
+  border: 0;
+  border-radius: 0;
+  margin-bottom: 0;
+}
+
+.lark-notice.lark-notice-align-center {
+  justify-content: center;
+  padding-left: 32px;
+  padding-right: 32px;
+  position: relative;
+}
+
+.lark-notice.lark-notice-align-center .lark-notice__main {
+  flex-grow: 0;
+}
+
+.lark-notice.lark-notice-align-center .lark-notice__description-content {
+  margin-right: 0;
+}
+
+.lark-notice.lark-notice-align-center .lark-notice__close {
+  position: absolute;
+  right: 16px;
+}
+
+.lark-notice .lark-notice__close {
+  color: var(--lark-text-caption);
+  flex: none;
+  margin: 0 32px 0 -20px;
+}
+
+.lark-notice .lark-notice__close.lark-button--icon {
+  margin: -1px 28px -1px -20px;
+}
+
+.lark-notice .lark-notice__description {
+  align-items: center;
+  box-sizing: border-box;
+  display: flex;
+  flex-grow: 1;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.lark-notice .lark-notice__description .lark-notice__description-content {
+  -webkit-box-orient: vertical;
+  box-sizing: border-box;
+  display: -webkit-box;
+  flex-grow: 1;
+  overflow: hidden;
+  padding-right: 32px;
+  word-break: break-word;
+}
+
+.lark-notice .lark-notice__description .lark-notice__description-action {
+  padding-right: 32px;
+}
+
+.lark-notice.lark-notice-align-center .lark-notice__close,
+.lark-notice.lark-notice-has-title .lark-notice__close {
+  margin: 0 0 0 16px;
+}
+
+.lark-notice.lark-notice-align-center .lark-notice__close.lark-button--icon,
+.lark-notice.lark-notice-has-title .lark-notice__close.lark-button--icon {
+  margin: -1px -4px -1px 12px;
+}
+
+.lark-notice.lark-notice-align-center .lark-notice__description-action,
+.lark-notice.lark-notice-align-center .lark-notice__description-content {
+  padding-right: 16px;
+}
+
+.lark-notice .lark-notice-align-center.lark-notice-closable .lark-notice__description-action,
+.lark-notice .lark-notice-align-center.lark-notice-has-action .lark-notice__description-content {
+  padding-right: 32px;
+}

@@ -1,0 +1,48 @@
+/* 由 pnpm styles 照飞书样式表生成，别手改：要改去改 fidelity.mjs 或 scripts/draft.mjs。核对用 pnpm check row。 */
+
+.lark-row {
+  box-sizing: border-box;
+  flex-flow: row wrap;
+}
+
+.lark-row,
+.lark-row::after,
+.lark-row::before {
+  display: flex;
+}
+
+.lark-row--no-wrap {
+  flex-wrap: nowrap;
+}
+
+.lark-row--align-top {
+  align-items: flex-start;
+}
+
+.lark-row--align-middle {
+  align-items: center;
+}
+
+.lark-row--align-bottom {
+  align-items: flex-end;
+}
+
+.lark-row--justify-start {
+  justify-content: flex-start;
+}
+
+.lark-row--justify-center {
+  justify-content: center;
+}
+
+.lark-row--justify-end {
+  justify-content: flex-end;
+}
+
+.lark-row--justify-space-between {
+  justify-content: space-between;
+}
+
+.lark-row--justify-space-around {
+  justify-content: space-around;
+}

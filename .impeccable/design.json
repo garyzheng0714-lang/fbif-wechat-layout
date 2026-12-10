@@ -229,14 +229,14 @@
       "编辑器外壳与微信 / FoodTalks 正文契约严格隔离"
     ],
     "rules": [
-      { "name": "The 双层契约 Rule", "body": "`--fs-*` 只服务编辑器外壳；`.wx-*`、`#contentArea` 与各渠道渲染器是发布内容契约，任何一侧都不得借用另一侧的视觉规则。", "section": "overview" },
+      { "name": "The 双层契约 Rule", "body": "编辑器外壳使用飞书组件库样式。`.wx-*`、`#contentArea` 与各渠道渲染器决定发布内容的样式。", "section": "overview" },
       { "name": "The One Voice Rule", "body": "行动蓝在单屏只表达动作与状态，不用于装饰；预览内容的品牌色只能由对应渠道渲染器输出。", "section": "colors" },
       { "name": "The Fixed Scale Rule", "body": "外壳字号固定在稳定的小步进上；响应式只改变结构与可用空间，不缩放标题制造假层级。", "section": "typography" },
       { "name": "The State-Only Motion Rule", "body": "动效只解释状态变化、空间关系或操作结果；不得延迟复制、发布决策或内容可见性。`prefers-reduced-motion` 下所有动效降为瞬时切换或极短淡入。", "section": "elevation" }
     ],
     "dos": [
       "**Do** 让纯白预览成为页面焦点，并用冷中性色阶组织周围工具。",
-      "**Do** 复用 `public/css/feishu-tokens.css` 的 `--fs-*` token；新增外壳样式先映射到现有色彩、圆角、阴影与动效词汇。",
+      "**Do** 新增编辑器外壳样式时，复用 `frontend/src/lark-design/tokens/tokens.css` 里的颜色、圆角、阴影和动效变量。",
       "**Do** 把所有主操作放在顶部工具栏，并让复制点击立即写入剪贴板和显示结果。",
       "**Do** 为 hover、focus-visible、active、disabled、loading、error 和 success 补齐一致状态。",
       "**Do** 让异步交互遵守 latest-wins，并在每个 `await` 后、提交 UI 前验证意图版本。",

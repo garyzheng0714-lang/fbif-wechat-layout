@@ -1,0 +1,4055 @@
+/* 页面外壳，手写，五种布局分五段，各段的类名各用各的前缀，互不覆盖：
+     .lark-shell          管理后台式  数字在 参考/管理后台实测/页面骨架/关键尺寸.json，tests/shell.test.mjs 核对
+     .lark-shell-project  飞书项目式  数字在 参考/飞书项目实测/关键尺寸.json
+     .lark-shell-site     站点式      数字在 参考/站点管理页实测/关键尺寸.json
+     .lark-shell-docs     云文档式    数字在 参考/云文档实测/关键尺寸.json
+     .lark-shell-fluid    老组件库式（三种外观 --inset / --plain / --floating）  数字在 参考/老组件库实测/关键尺寸.json（后四种由 tests/shell-layouts.test.mjs 核对）
+   飞书组件库里没有这个组件，是各产品页面自己写的；pnpm check 没有飞书的规则可比，不核对它；pnpm styles 把它排在所有组件后面引入。改了数字先改 关键尺寸.json。
+   颜色用设计变量；设计变量里没有的量到的颜色原样写在各段的根上（--shell-*）。标了“推测”的没量到。 */
+
+/* ========== 管理后台式：飞书管理后台的顶栏、左侧导航、内容区。结构和数字照在飞书后台真页面上读的骨架（参考/管理后台实测/页面骨架/ 里两份 骨架-*.txt）。
+   页面底色设计变量里没有，原样写在 .lark-shell 上；标了“推测”的骨架里读不到（悬停、聚焦这类状态）。 ========== */
+
+.lark-shell {
+  --shell-canvas: #f5f5f5;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+  isolation: isolate;
+  background-color: var(--shell-canvas);
+  color: var(--lark-text-title);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+/* ---------- 顶栏 ---------- */
+
+.lark-shell__header {
+  position: relative;
+  z-index: 100;
+  display: flex;
+  flex: 0 0 56px;
+  align-items: center;
+  justify-content: space-between;
+  height: 56px;
+  padding-left: 10px;
+  background-color: var(--lark-bg-body);
+}
+
+/* 标志区：展开 240 宽，收起导航时跟着缩到 55 */
+.lark-shell__brand {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  width: 240px;
+  height: 60px;
+  padding: 0 12px 0 6px;
+  overflow: hidden;
+  transition: all 0.3s ease-in-out;
+}
+
+.lark-shell__brand--collapsed {
+  width: 55px;
+}
+
+/* 标志和名字（给了 href 是回首页的链接）：展开 228 宽，收起时 49 宽，右边正好和标志区对齐 */
+.lark-shell__brand-inner {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  width: 228px;
+  height: 56px;
+  overflow: hidden;
+  color: inherit;
+  text-decoration: none;
+}
+
+.lark-shell__brand--collapsed .lark-shell__brand-inner {
+  width: 49px;
+}
+
+/* 推测 */
+.lark-shell__brand-inner:focus-visible {
+  outline: 2px solid var(--lark-primary-pri-500);
+  outline-offset: -2px;
+}
+
+.lark-shell__logo {
+  display: flex;
+  flex: none;
+  align-items: center;
+  line-height: 0;
+}
+
+/* 推测：飞书这里是一张字的图片，约 16 像素高 */
+.lark-shell__name {
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 24px;
+  white-space: nowrap;
+}
+
+.lark-shell__tabs {
+  display: flex;
+  flex: none;
+}
+
+.lark-shell__tab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 24px 0 0;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 8px;
+  background-color: transparent;
+  color: var(--lark-text-title);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 22px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* 推测 */
+.lark-shell__tab:hover {
+  background-color: var(--lark-fill-hover);
+}
+
+.lark-shell__tab--active,
+.lark-shell__tab--active:hover {
+  background-color: var(--lark-udtoken-btn-selected-bg-neutral-normal);
+  font-weight: 500;
+}
+
+.lark-icon.lark-shell__tab-icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-right: 6px;
+  font-size: 20px;
+}
+
+.lark-icon.lark-shell__tab-arrow {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-left: 6px;
+  font-size: 12px;
+  transition: all 0.4s cubic-bezier(0.25, 0.1, 0.05, 1);
+}
+
+/* 推测：菜单打开时箭头翻过来 */
+.lark-shell__tab.lark-dropdown-open .lark-shell__tab-arrow {
+  transform: rotate(-180deg);
+}
+
+/* 中间那块占满剩下的宽，搜索框贴着它的右边（伸出去 8），比 420 窄时跟着变窄 */
+.lark-shell__center {
+  position: relative;
+  display: flex;
+  flex: 1 1 0%;
+  height: 36px;
+}
+
+.lark-shell__search.lark-input {
+  position: absolute;
+  top: 0;
+  right: -8px;
+  width: 420px;
+  max-width: 100%;
+  height: 36px;
+  border-radius: 8px;
+  background-color: var(--lark-udtoken-btn-selected-bg-neutral-normal);
+}
+
+/* 平时边框和底色一样；悬停、聚焦照输入框自己的（推测） */
+.lark-shell__search.lark-input:not(.lark-input--focused):not(:hover) {
+  border-color: var(--lark-udtoken-btn-selected-bg-neutral-normal);
+}
+
+/* 飞书右边一定有那排按钮，搜索框伸进去 8；右边什么都不放时（中间那块是顶栏最后一个）不伸出去，右边和内容区的卡片对齐、留 12 */
+.lark-shell__center:last-child .lark-shell__search.lark-input {
+  right: 12px;
+  max-width: calc(100% - 12px);
+}
+
+.lark-shell__search .lark-input__prefix > .lark-icon {
+  width: 20px;
+  height: 20px;
+  font-size: 20px;
+}
+
+/* 窗口窄于 640（手机竖屏，admin.tsx 的 NARROW_SEARCH）：搜索框放不下，收成一个放大镜按钮靠右、挨着账号（推测：飞书后台不管手机，照它手机端的做法） */
+.lark-shell__center--narrow {
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.lark-shell__search-toggle .lark-icon {
+  color: var(--lark-text-caption);
+}
+
+/* 点开放大镜：整条顶栏换成搜索框加「取消」，框吃掉剩下的宽 */
+.lark-shell__search-bar {
+  display: flex;
+  flex: 1 1 0%;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding-right: 6px;
+}
+
+.lark-shell__search--bar.lark-input {
+  position: static;
+  flex: 1 1 0%;
+  width: auto;
+  min-width: 0;
+  max-width: none;
+}
+
+.lark-shell__search-cancel {
+  flex: none;
+}
+
+/* 第一个按钮离这一组左边 32：骨架里看不出是什么撑的，照位置补成左内边距 */
+.lark-shell__extra {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  margin-right: 8px;
+  padding-left: 32px;
+}
+
+.lark-shell__action {
+  position: relative;
+  display: flex;
+  flex: none;
+}
+
+.lark-shell__action + .lark-shell__action {
+  margin-left: 16px;
+}
+
+.lark-shell__action .lark-button .lark-icon {
+  color: var(--lark-text-caption);
+}
+
+/* 位置是推测 */
+.lark-shell__action-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--lark-function-danger-500);
+  pointer-events: none;
+}
+
+.lark-shell__divider {
+  flex: none;
+  width: 1px;
+  height: 24px;
+  margin: 0 16px;
+  background-color: var(--lark-line-divider-default);
+  opacity: 0.5;
+}
+
+.lark-shell__account {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  max-width: 216px;
+  height: 44px;
+  margin: 0 8px 0 12px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background-color: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.lark-shell__account:hover {
+  background-color: var(--lark-fill-hover);
+}
+
+.lark-shell__account:active {
+  background-color: var(--lark-fill-pressed);
+}
+
+/* 名字那块按内容自适应、最多 120 宽（短名字紧跟箭头不留大空白，长名字省略），下拉箭头跟在后面 */
+.lark-shell__account-text {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 120px;
+  margin-left: 12px;
+  text-align: left;
+}
+
+.lark-shell__account-name {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--lark-text-title);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lark-shell__account-tag {
+  display: flex;
+  align-items: center;
+}
+
+/* 飞书账号块自己的小标签（不是组件库的标签）：字 10 号再缩到 0.83，16 高 */
+.lark-shell__account-role {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background-color: var(--lark-udtoken-tag-bg-blue);
+  color: var(--lark-udtoken-tag-text-s-blue);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.lark-shell__account-role-text {
+  overflow: hidden;
+  line-height: 19.2px;
+  text-overflow: ellipsis;
+  zoom: 0.83333333;
+}
+
+.lark-icon.lark-shell__account-caret {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  margin-left: 11px;
+  color: var(--lark-icon-n3);
+  font-size: 12px;
+  transition: transform 0.2s linear;
+}
+
+.lark-shell__account.lark-dropdown-open .lark-shell__account-caret {
+  transform: rotate(-180deg);
+}
+
+/* ---------- 左侧导航 ---------- */
+
+.lark-shell__body {
+  display: flex;
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.lark-shell__nav {
+  display: flex;
+  flex: none;
+  width: 244px;
+  padding-left: 8px;
+  transition: width 0.3s cubic-bezier(0.25, 0.1, 0.05, 1);
+}
+
+.lark-shell__nav--collapsed {
+  width: 60px;
+}
+
+/* 底下留 70 给收起按钮 */
+.lark-shell__nav-inner {
+  position: relative;
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  min-width: 0;
+  padding-bottom: 70px;
+  overflow: hidden;
+}
+
+/* 滚动层往右多伸 32，把滚动条藏到导航外面，滚动条不会压住选中项 */
+.lark-shell__nav-scroll {
+  flex: 1 1 0%;
+  min-height: 0;
+  margin-right: -32px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.lark-shell__nav-tree {
+  width: calc(100% - 32px);
+  padding-top: 12px;
+}
+
+.lark-shell__nav-item {
+  display: flex;
+  height: 40px;
+  margin-bottom: 2px;
+  border-radius: 8px;
+  color: var(--lark-text-title);
+  font-size: 14px;
+  font-weight: 400;
+  cursor: pointer;
+  outline: none;
+}
+
+.lark-shell__nav-item--level-1 {
+  color: var(--lark-text-caption);
+}
+
+.lark-shell__nav-item--selected {
+  background-color: var(--lark-N900-5);
+  color: var(--lark-icon-n1);
+  font-weight: 500;
+}
+
+.lark-shell__nav-item:hover {
+  background-color: var(--lark-udtoken-btn-selected-bg-neutral-normal);
+}
+
+/* 推测 */
+.lark-shell__nav-item:focus-visible,
+.lark-shell__nav-footer:focus-visible {
+  outline: 2px solid var(--lark-primary-pri-500);
+  outline-offset: -2px;
+}
+
+.lark-shell__nav--collapsed .lark-shell__nav-item {
+  overflow: hidden;
+}
+
+.lark-shell__nav-icon-cell {
+  display: flex;
+  flex: 0 0 36px;
+  align-items: center;
+  justify-content: center;
+  margin-left: 8px;
+}
+
+.lark-icon.lark-shell__nav-icon {
+  width: 20px;
+  height: 20px;
+  font-size: 20px;
+}
+
+/* 文字颜色、字重切换不过渡，其余（收起时变透明）0.2 秒 */
+.lark-shell__nav-text {
+  position: relative;
+  display: flex;
+  flex: 1 1 0%;
+  align-items: center;
+  margin-right: 8px;
+  transition: all 0.2s ease-in-out, color 0s ease, font-weight 0s ease;
+}
+
+.lark-shell__nav-item--level-3 .lark-shell__nav-text {
+  padding-left: 28px;
+}
+
+.lark-shell__nav--collapsed .lark-shell__nav-text {
+  opacity: 0;
+}
+
+.lark-shell__nav-label {
+  max-width: 92%;
+  padding-right: 1px;
+  overflow: hidden;
+  line-height: 40px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lark-shell__nav-label--group {
+  max-width: 83%;
+}
+
+/* 颜色是推测（飞书是一张图） */
+.lark-icon.lark-shell__nav-arrow {
+  position: absolute;
+  top: 0;
+  right: 7px;
+  bottom: 0;
+  width: 14px;
+  height: 14px;
+  margin: 13px 0;
+  color: var(--lark-text-caption);
+  font-size: 14px;
+  transition: transform 0.2s ease-in-out;
+}
+
+.lark-icon.lark-shell__nav-arrow--open {
+  transform: rotate(180deg);
+}
+
+.lark-shell__nav-children {
+  overflow: hidden;
+  transition: max-height 0.2s ease-in-out;
+}
+
+.lark-shell__nav-children--closed {
+  max-height: 0;
+}
+
+/* 推测：搜不到时一行灰字 */
+.lark-shell__nav-empty {
+  width: calc(100% - 32px);
+  padding: 0 16px;
+  color: var(--lark-text-caption);
+  line-height: 40px;
+  white-space: nowrap;
+}
+
+/* 收起导航按钮，贴在导航底部 */
+.lark-shell__nav-footer {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  height: 44px;
+  margin: 8px 0;
+  padding: 0 8px;
+  border: 0;
+  border-top: 1px solid var(--lark-line-divider-default);
+  background-color: transparent;
+  color: var(--lark-text-caption);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: normal;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* 推测 */
+.lark-shell__nav-footer:hover {
+  color: var(--lark-text-title);
+}
+
+.lark-icon.lark-shell__nav-footer-icon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin: 0 12px 0 8px;
+  font-size: 20px;
+}
+
+.lark-shell__nav--collapsed .lark-shell__nav-footer-icon {
+  margin: 0 10px;
+}
+
+.lark-shell__nav--collapsed .lark-shell__nav-footer-text {
+  opacity: 0;
+}
+
+/* ---------- 内容区 ---------- */
+
+.lark-shell__main {
+  position: relative;
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background-color: var(--shell-canvas);
+}
+
+.lark-shell-page {
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.lark-shell-page__breadcrumb {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-start;
+  min-height: 46px;
+  max-height: 46px;
+  margin-left: 12px;
+}
+
+.lark-shell-page__breadcrumb > .lark-breadcrumb {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 卡片离导航 8、离右边 12，一直铺到窗口底 */
+.lark-shell-page__card {
+  position: relative;
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0 12px 0 8px;
+}
+
+.lark-shell-page__head {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--lark-line-divider-default);
+  background-color: var(--lark-bg-body);
+}
+
+.lark-shell-page__head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.lark-shell-page__head-main {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+.lark-shell-page__title {
+  margin: 0;
+  overflow: hidden;
+  color: var(--lark-text-title);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 24px;
+  text-overflow: ellipsis;
+}
+
+.lark-shell-page__description {
+  margin-top: 4px;
+  overflow: hidden;
+}
+
+.lark-shell-page__description-text {
+  display: inline-flex;
+  align-items: center;
+  color: var(--lark-text-caption);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 22px;
+}
+
+.lark-shell-page__extra {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: flex-end;
+  margin-left: 32px;
+}
+
+/* 正文卡照飞书后台的内容卡（auc__sa-content-card）：白底、四周留 20 */
+.lark-shell-page__body {
+  position: relative;
+  flex: 1 1 0%;
+  min-height: 0;
+  padding: 20px;
+  overflow: auto;
+  background-color: var(--lark-bg-body);
+}
+
+/* ========== 飞书项目式：左边从顶到底的白底侧边栏（标志、搜索、导航、底栏），右边白底内容区。
+   数字照 参考/飞书项目实测/关键尺寸.json；设计变量里没有的两个灰原样写在 .lark-shell-project 上。 ========== */
+
+.lark-shell-project {
+  --shell-line: rgba(0, 0, 0, 0.08);
+  --shell-fill: rgba(43, 47, 54, 0.06);
+  position: relative;
+  display: flex;
+  height: 100vh;
+  overflow: hidden;
+  background-color: var(--lark-bg-body);
+  color: var(--lark-text-title);
+  font-size: 14px;
+}
+
+/* 侧边栏：收起时宽 0、右边线变透明 */
+.lark-shell-project__sidebar {
+  display: flex;
+  flex: none;
+  width: 280px;
+  overflow: hidden;
+  background-color: var(--lark-bg-body);
+}
+
+.lark-shell-project--collapsed .lark-shell-project__sidebar {
+  width: 0;
+}
+
+.lark-shell-project__sidebar-inner {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 280px;
+  border-right: 1px solid var(--shell-line);
+  transition: border-right-color 0.3s ease-out;
+}
+
+.lark-shell-project--collapsed .lark-shell-project__sidebar-inner {
+  border-right-color: transparent;
+}
+
+/* 顶部一行：标志和名称（名称是我们加的），收起按钮浮在右上 */
+.lark-shell-project__top {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 40px;
+  padding: 8px 42px 0 12px;
+}
+
+.lark-shell-project__brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+.lark-shell-project__logo {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 2px;
+  font-size: 28px;
+  line-height: 0;
+}
+
+.lark-shell-project__name {
+  overflow: hidden;
+  color: var(--lark-text-title);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 收起按钮（右上）和展开按钮（收起后浮在内容区左上）：24 见方、圆角 4 */
+.lark-shell-project__toggle {
+  position: absolute;
+  top: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background-color: transparent;
+  color: var(--lark-N900-60);
+  cursor: pointer;
+}
+
+.lark-shell-project__collapse {
+  right: 12px;
+}
+
+.lark-shell-project__expand {
+  z-index: 1;
+  left: 16px;
+}
+
+.lark-icon.lark-shell-project__toggle-icon {
+  font-size: 14px;
+}
+
+/* 推测：悬停和导航项同一个底色 */
+.lark-shell-project__toggle:hover,
+.lark-shell-project__action:hover,
+.lark-shell-project__account:hover {
+  background-color: var(--shell-fill);
+}
+
+/* 推测 */
+.lark-shell-project__brand:focus-visible,
+.lark-shell-project__toggle:focus-visible,
+.lark-shell-project__item:focus-visible,
+.lark-shell-project__group-header:focus-visible,
+.lark-shell-project__action:focus-visible,
+.lark-shell-project__account:focus-visible {
+  outline: 2px solid var(--lark-primary-pri-500);
+  outline-offset: -2px;
+}
+
+/* 中间：搜索框和导航 */
+.lark-shell-project__center {
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  margin-top: 8px;
+  padding: 0 10px;
+}
+
+.lark-shell-project__search {
+  flex: none;
+  padding: 0 4px;
+}
+
+/* 库里的输入框改成飞书项目的胶囊框：30 高、平时浅灰边、放大镜 20、占位字灰；悬停、聚焦照输入框自己的 */
+.lark-shell-project__search-box.lark-input {
+  height: 30px;
+  border-radius: 999px;
+  line-height: 20px;
+}
+
+.lark-shell-project__search-box.lark-input:not(.lark-input--focused):not(:hover) {
+  border-color: var(--shell-line);
+}
+
+.lark-shell-project__search-box .lark-input-input-wrap {
+  padding: 4px 4px 4px 8px;
+}
+
+.lark-shell-project__search-box .lark-input__prefix > .lark-icon {
+  width: 20px;
+  height: 20px;
+  font-size: 20px;
+}
+
+.lark-shell-project__search-box .lark-input__prefix svg,
+.lark-shell-project__search-box .lark-input-input__placeholder {
+  color: var(--lark-N900-60);
+}
+
+/* 导航能滚，滚动条藏起来 */
+.lark-shell-project__nav {
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.lark-shell-project__nav::-webkit-scrollbar {
+  display: none;
+}
+
+.lark-shell-project__primary {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* 一级项和组里的项：32 高、圆角 6，悬停和选中同一个底色，没有过渡 */
+.lark-shell-project__item {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 32px;
+  border-radius: 6px;
+  color: var(--lark-text-title);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 22px;
+  cursor: pointer;
+  outline: none;
+}
+
+.lark-shell-project__item--primary {
+  gap: 8px;
+  padding: 5px 8px;
+}
+
+.lark-shell-project__item--grouped {
+  gap: 9px;
+  margin-bottom: 2px;
+  padding: 6px 8px 6px 20px;
+}
+
+/* 推测：第三级（飞书项目只有两级），字和上一级的字对齐 */
+.lark-shell-project__item--nested {
+  padding-left: 49px;
+}
+
+.lark-shell-project__item:hover,
+.lark-shell-project__item--selected {
+  background-color: var(--shell-fill);
+}
+
+.lark-shell-project__item--selected {
+  font-weight: 500;
+}
+
+.lark-icon.lark-shell-project__item-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
+}
+
+/* 组里的项：20 的图标槽里一个 18 见方、圆角 6 的彩色小方块（不给颜色是主色），中间 10 的白色图标 */
+.lark-shell-project__item-slot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+}
+
+.lark-shell-project__item-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  background-color: var(--lark-primary-pri-500);
+  color: var(--lark-static-white);
+}
+
+.lark-icon.lark-shell-project__item-badge-icon {
+  width: 10px;
+  height: 10px;
+  font-size: 10px;
+}
+
+/* 推测：组里有下级的项右边一个线条箭头，收起朝右、展开朝下 */
+.lark-icon.lark-shell-project__item-arrow {
+  flex: none;
+  color: var(--lark-N900-60);
+  font-size: 12px;
+}
+
+.lark-shell-project__item[aria-expanded='true'] .lark-shell-project__item-arrow {
+  transform: rotate(90deg);
+}
+
+/* 字占满剩下的宽，宽度不随字重变；放不下省略 */
+.lark-shell-project__label {
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lark-shell-project__divider {
+  flex: none;
+  height: 0.5px;
+  background-color: var(--lark-line-divider-default);
+}
+
+/* 分组：标题行（左边线条箭头，收起朝右、展开朝下）、组里的项、组尾留 8；分组之间 16 高的槽，中间一条线 */
+.lark-shell-project__groups {
+  flex: none;
+}
+
+.lark-shell-project__group {
+  padding-bottom: 8px;
+}
+
+.lark-shell-project__group-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 4px 0 8px;
+  color: var(--lark-N900-60);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  cursor: pointer;
+  outline: none;
+}
+
+/* 飞书项目这里是 8 见方的实心三角；我们改成线条箭头，仍按 8 那格排，箭头画到 12 */
+.lark-shell-project__group-arrow {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 8px;
+  height: 8px;
+}
+
+.lark-icon.lark-shell-project__group-arrow-icon {
+  flex: none;
+  color: var(--lark-N900-60);
+  font-size: 12px;
+}
+
+.lark-shell-project__group-header[aria-expanded='true'] .lark-shell-project__group-arrow-icon {
+  transform: rotate(90deg);
+}
+
+.lark-shell-project__group-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lark-shell-project__group-slot {
+  display: flex;
+  align-items: center;
+  height: 16px;
+}
+
+.lark-shell-project__group-slot::before {
+  flex: 1 1 0%;
+  height: 0.5px;
+  background-color: var(--lark-line-divider-default);
+  content: '';
+}
+
+/* 推测：和搜索框的占位字一样 */
+.lark-shell-project__empty {
+  padding: 5px 8px;
+  color: var(--lark-N900-60);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+/* 底栏：左边头像，右边一排图标按钮 */
+.lark-shell-project__footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  height: 49px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--shell-line);
+}
+
+.lark-shell-project__account,
+.lark-shell-project__action {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background-color: transparent;
+  cursor: pointer;
+}
+
+.lark-shell-project__account .lark-avatar {
+  border-radius: 8px;
+}
+
+.lark-shell-project__actions {
+  display: flex;
+  flex: 1 1 0%;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 0;
+}
+
+.lark-shell-project__action {
+  color: var(--lark-N900-60);
+}
+
+.lark-icon.lark-shell-project__action-icon {
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
+}
+
+/* 推测：和管理后台式的红点一样 */
+.lark-shell-project__action-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--lark-function-danger-500);
+  pointer-events: none;
+}
+
+/* 内容区：白底直接铺，侧边栏收起后占满 */
+.lark-shell-project__main {
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  background-color: var(--lark-bg-body);
+}
+
+.lark-shell-project__page {
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* 页头一行：面包屑接标题、右边的按钮；收起后左边给展开按钮让出地方（我们加的）。
+   飞书项目详情页的页头是 44 高，这里取 48：和侧边栏顶部那行（标志、收起按钮，中线在 24）对在同一条中线上，下沿也和搜索框上沿齐 */
+.lark-shell-project__page-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 16px;
+}
+
+.lark-shell-project--collapsed .lark-shell-project__page-header {
+  padding-left: 48px;
+}
+
+.lark-shell-project__page-heading {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+/* 行高 22：和前面的面包屑同一行高，字才在一条中线上 */
+.lark-shell-project__page-title {
+  margin: 0;
+  overflow: hidden;
+  color: var(--lark-text-title);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 22px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 面包屑组件照飞书后台：当前页那格左右各留 4，前面几层不留，箭头两边的空就一边 4 一边 8。这里接的是标题，左边不留，箭头两边一样宽 */
+.lark-shell-project__page-heading .lark-breadcrumb-item:has(> .lark-shell-project__page-title) {
+  padding-left: 0;
+}
+
+.lark-shell-project__page-extra {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.lark-shell-project__page-body {
+  position: relative;
+  flex: 1 1 0%;
+  min-height: 0;
+  padding: 0 16px 16px;
+  overflow: auto;
+}
+
+/* ========== 站点式（多维表格站点管理页）：白底通栏顶栏，下面左边白底侧边栏，内容居中。
+   数字照 参考/站点管理页实测/关键尺寸.json，颜色都有对应的设计变量。 ========== */
+
+.lark-shell-site {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+  background-color: var(--lark-bg-body);
+  color: var(--lark-text-title);
+  font-size: 14px;
+}
+
+/* 顶栏 64 高，没有下边线：左边标志和名字，右边一排按钮和头像 */
+.lark-shell-site__header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 64px;
+  padding: 16px 28px 16px 20px;
+}
+
+.lark-shell-site__brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+/* 推测：标志 24 */
+.lark-shell-site__logo {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  font-size: 24px;
+  line-height: 0;
+}
+
+.lark-shell-site__name {
+  overflow: hidden;
+  color: var(--lark-text-title);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 22px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lark-shell-site__extra {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 16px;
+}
+
+/* 右边的按钮 32 高、圆角 8（图标大小、颜色、悬停是推测）；头像 32（推测） */
+.lark-shell-site__action,
+.lark-shell-site__account {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background-color: transparent;
+  color: var(--lark-text-caption);
+  cursor: pointer;
+}
+
+.lark-shell-site__account {
+  border-radius: 50%;
+}
+
+.lark-shell-site__action:hover,
+.lark-shell-site__toggle:hover {
+  background-color: var(--lark-N900-5);
+}
+
+.lark-icon.lark-shell-site__action-icon {
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
+}
+
+/* 推测：和管理后台式的红点一样 */
+.lark-shell-site__action-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--lark-function-danger-500);
+  pointer-events: none;
+}
+
+/* 推测 */
+.lark-shell-site__brand:focus-visible,
+.lark-shell-site__action:focus-visible,
+.lark-shell-site__account:focus-visible,
+.lark-shell-site__toggle:focus-visible,
+.lark-shell-site__item:focus-visible {
+  outline: 2px solid var(--lark-primary-pri-500);
+  outline-offset: -2px;
+}
+
+.lark-shell-site__body {
+  position: relative;
+  display: flex;
+  flex: 1 1 0%;
+  min-height: 0;
+}
+
+/* 侧边栏 260 宽，右边 0.5 的线，从顶栏下面开始；收起时宽 0（推测） */
+.lark-shell-site__sidebar {
+  display: flex;
+  flex: none;
+  width: 260px;
+  overflow: hidden;
+}
+
+.lark-shell-site--collapsed .lark-shell-site__sidebar {
+  width: 0;
+}
+
+.lark-shell-site__sidebar-inner {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 260px;
+  border-right: 0.5px solid var(--lark-line-border-card);
+}
+
+/* 侧边栏顶上一行 60 高：真页面左边是返回按钮，我们放搜索框（库里的输入框，自己 32 高，竖着居中）；右边收起按钮 */
+.lark-shell-site__top {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  height: 60px;
+  padding: 0 16px 0 8px;
+}
+
+.lark-shell-site__search.lark-input {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+/* 推测：收起、展开按钮照云文档的 24 见方、圆角 6、图标 16 */
+.lark-shell-site__toggle {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background-color: transparent;
+  color: var(--lark-text-caption);
+  cursor: pointer;
+}
+
+.lark-icon.lark-shell-site__toggle-icon {
+  font-size: 16px;
+}
+
+/* 推测：收起后浮在内容区左上，和收起按钮同一个高度 */
+.lark-shell-site__expand {
+  position: absolute;
+  z-index: 1;
+  top: 18px;
+  left: 16px;
+}
+
+/* 导航左右留 8，项和项隔 2 */
+.lark-shell-site__nav,
+.lark-shell-site__group,
+.lark-shell-site__children {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.lark-shell-site__nav {
+  flex: 1 1 0%;
+  min-height: 0;
+  padding: 0 8px;
+  overflow-y: auto;
+}
+
+/* 每一级同样的一行：38 高、圆角 8，悬停和选中同一个底色；下级往里缩一格（推测），字和上一级的字对齐 */
+.lark-shell-site__item {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 6px 0 10px;
+  border-radius: 8px;
+  color: var(--lark-text-title);
+  font-size: 14px;
+  line-height: 22px;
+  cursor: pointer;
+  outline: none;
+}
+
+.lark-shell-site__item--level-2 {
+  padding-left: 36px;
+}
+
+.lark-shell-site__item--level-3 {
+  padding-left: 62px;
+}
+
+.lark-shell-site__item:hover,
+.lark-shell-site__item--selected {
+  background-color: var(--lark-N900-5);
+}
+
+.lark-shell-site__item--selected {
+  font-weight: 500;
+}
+
+/* 推测：图标 18 */
+.lark-icon.lark-shell-site__item-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
+}
+
+.lark-shell-site__label {
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 推测：有下级的项右边一个线条箭头，收起朝右、展开朝下 */
+.lark-icon.lark-shell-site__item-arrow {
+  flex: none;
+  color: var(--lark-text-caption);
+  font-size: 12px;
+}
+
+.lark-shell-site__item[aria-expanded='true'] .lark-shell-site__item-arrow {
+  transform: rotate(90deg);
+}
+
+/* 推测 */
+.lark-shell-site__empty {
+  padding: 8px 18px;
+  color: var(--lark-text-placeholder);
+  line-height: 22px;
+}
+
+/* 内容区白底，内容居中 800 宽；左右给收起后的展开按钮留地方（推测） */
+.lark-shell-site__main {
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow: auto;
+  background-color: var(--lark-bg-body);
+}
+
+.lark-shell-site__page {
+  max-width: 912px;
+  margin: 0 auto;
+  padding: 0 56px 24px;
+}
+
+/* 页头一行 60 高，和侧边栏顶上那行（搜索框、收起按钮）同高同起点，字在一条中线上；标题字照云文档知识库页（推测） */
+.lark-shell-site__page-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 60px;
+}
+
+.lark-shell-site__page-title {
+  flex: 1 1 0%;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--lark-text-title);
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 28px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lark-shell-site__page-extra {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ========== 云文档式：左边从顶到底的灰底侧边栏，选中是蓝色，右边白底内容区。
+   数字照 参考/云文档实测/关键尺寸.json；设计变量里没有的三个颜色（右边线、选中的蓝底和蓝字）原样写在 .lark-shell-docs 上。 ========== */
+
+.lark-shell-docs {
+  --shell-line: rgba(31, 35, 41, 0.04);
+  --shell-selected-bg: rgba(20, 86, 240, 0.15);
+  --shell-selected: rgb(20, 86, 240);
+  position: relative;
+  display: flex;
+  height: 100vh;
+  overflow: hidden;
+  background-color: var(--lark-bg-body);
+  color: var(--lark-text-title);
+  font-size: 14px;
+}
+
+/* 侧边栏 300 宽、灰底，几乎看不见的右边线；收起时宽 0，宽度变化 0.2 秒 */
+.lark-shell-docs__sidebar {
+  display: flex;
+  flex: none;
+  width: 300px;
+  overflow: hidden;
+  background-color: var(--lark-bg-body-overlay);
+  transition: width 0.2s;
+}
+
+.lark-shell-docs--collapsed .lark-shell-docs__sidebar {
+  width: 0;
+}
+
+.lark-shell-docs__sidebar-inner {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 300px;
+  border-right: 1px solid var(--shell-line);
+}
+
+/* 顶部区 64 高：收起按钮、标志和名字，最右边头像（位置是我们加的） */
+.lark-shell-docs__top {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 64px;
+  padding: 0 16px 0 20px;
+}
+
+.lark-shell-docs__toggle {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 4px;
+  border: 0;
+  border-radius: 6px;
+  background-color: transparent;
+  color: var(--lark-text-caption);
+  cursor: pointer;
+}
+
+.lark-shell-docs__collapse {
+  margin-right: 10px;
+}
+
+/* 收起后的展开按钮：圆角 4，浮在内容区左上（位置是推测），标题行给它让地方 */
+.lark-shell-docs__expand {
+  position: absolute;
+  z-index: 1;
+  top: 20px;
+  left: 20px;
+  border-radius: 4px;
+}
+
+.lark-icon.lark-shell-docs__toggle-icon {
+  font-size: 16px;
+}
+
+/* 展开按钮的悬停是量到的；收起按钮、头像、底栏按钮的是推测 */
+.lark-shell-docs__toggle:hover,
+.lark-shell-docs__account:hover {
+  background-color: var(--lark-N900-10);
+}
+
+.lark-shell-docs__action:hover {
+  background-color: var(--lark-fill-hover);
+}
+
+/* 推测 */
+.lark-shell-docs__brand:focus-visible,
+.lark-shell-docs__toggle:focus-visible,
+.lark-shell-docs__account:focus-visible,
+.lark-shell-docs__item:focus-visible,
+.lark-shell-docs__group-title:focus-visible,
+.lark-shell-docs__action:focus-visible {
+  outline: 2px solid var(--lark-primary-pri-500);
+  outline-offset: -2px;
+}
+
+.lark-shell-docs__brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+/* 推测：标志 24，名字 16 */
+.lark-shell-docs__logo {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  font-size: 24px;
+  line-height: 0;
+}
+
+.lark-shell-docs__name {
+  overflow: hidden;
+  color: var(--lark-text-title);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 24px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 推测：头像 24 */
+.lark-shell-docs__account {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background-color: transparent;
+  cursor: pointer;
+}
+
+/* 搜索框：外层 38 高、下面留 6；框 280 × 32、白底、圆角 6，平时不画线（推测），悬停、聚焦照输入框自己的 */
+.lark-shell-docs__search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 38px;
+  margin-bottom: 6px;
+  padding-left: 8px;
+}
+
+.lark-shell-docs__search-box.lark-input {
+  width: 280px;
+  height: 32px;
+  border-radius: 6px;
+  background-color: var(--lark-bg-body);
+}
+
+.lark-shell-docs__search-box.lark-input:not(.lark-input--focused):not(:hover) {
+  border-color: transparent;
+}
+
+.lark-shell-docs__search-box .lark-input-input-wrap {
+  padding: 0 2px 0 8px;
+}
+
+/* 列表区：左边留 8、底下留 4，项占 8 到 288 */
+.lark-shell-docs__nav {
+  flex: 1 1 0%;
+  min-height: 0;
+  padding: 0 0 4px 8px;
+  overflow-y: auto;
+}
+
+/* 普通项：280 × 36、圆角 6，上下各 1 的外边距（相邻两项隔 2），里面一行 266 × 28 */
+.lark-shell-docs__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 280px;
+  height: 36px;
+  margin: 1px 0;
+  padding: 4px 4px 4px 10px;
+  border-radius: 6px;
+  color: var(--lark-text-title);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: normal;
+  cursor: pointer;
+  outline: none;
+}
+
+.lark-shell-docs__item:hover {
+  background-color: var(--lark-fill-hover);
+}
+
+/* 选中：蓝底蓝字、字重 500，图标也变蓝（真页面换成实心图标，我们照旧用线条的）；悬停时仍是选中底色（推测） */
+.lark-shell-docs__item--selected,
+.lark-shell-docs__item--selected:hover {
+  background-color: var(--shell-selected-bg);
+}
+
+.lark-shell-docs__item--selected {
+  color: var(--shell-selected);
+  font-weight: 500;
+}
+
+.lark-icon.lark-shell-docs__item-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--lark-text-caption);
+  font-size: 18px;
+}
+
+.lark-shell-docs__item--selected .lark-shell-docs__item-icon {
+  color: var(--shell-selected);
+}
+
+.lark-shell-docs__label {
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 树形项：35 高、行高 35；左边 20 见方、圆角 4 的框里一个线条箭头（真页面是 10 的实心三角），收起朝右、展开朝下，转 0.3 秒 */
+.lark-shell-docs__item--tree {
+  height: 35px;
+  line-height: 35px;
+}
+
+/* 推测：下一级往里缩一个箭头框 */
+.lark-shell-docs__item--level-3 {
+  padding-left: 30px;
+}
+
+.lark-shell-docs__twisty {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  color: var(--lark-text-placeholder);
+}
+
+.lark-icon.lark-shell-docs__twisty-icon {
+  font-size: 12px;
+  transition: transform 0.3s;
+}
+
+.lark-shell-docs__item[aria-expanded='true'] .lark-shell-docs__twisty-icon {
+  transform: rotate(90deg);
+}
+
+/* 分组标题：36 高、吸顶，小字灰色；字离上一项 14、离下一项 9（上外边距 5 是按这两个数算的）。点了收起这一组，字后面的箭头是我们加的 */
+.lark-shell-docs__group-title {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 280px;
+  height: 36px;
+  margin-top: 5px;
+  padding: 8px 4px;
+  background-color: var(--lark-bg-body-overlay);
+  color: var(--lark-text-caption);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 20px;
+  cursor: pointer;
+  outline: none;
+}
+
+.lark-icon.lark-shell-docs__group-arrow {
+  flex: none;
+  font-size: 12px;
+  transition: transform 0.3s;
+}
+
+.lark-shell-docs__group-title[aria-expanded='true'] .lark-shell-docs__group-arrow {
+  transform: rotate(90deg);
+}
+
+/* 推测 */
+.lark-shell-docs__empty {
+  padding: 4px 4px 4px 10px;
+  color: var(--lark-text-placeholder);
+  line-height: 28px;
+}
+
+/* 底栏 40 高：一排图标按钮平分（每格 32 高、圆角 6、图标 16），中间短竖线隔开（竖线是推测） */
+.lark-shell-docs__footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 40px;
+  padding: 0 12px;
+}
+
+.lark-shell-docs__action {
+  position: relative;
+  display: flex;
+  flex: 1 1 0%;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background-color: transparent;
+  color: var(--lark-text-caption);
+  cursor: pointer;
+}
+
+.lark-icon.lark-shell-docs__action-icon {
+  font-size: 16px;
+}
+
+.lark-shell-docs__footer-divider {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  background-color: var(--lark-line-divider-default);
+}
+
+/* 推测：和管理后台式的红点一样，挨着图标 */
+.lark-shell-docs__action-dot {
+  position: absolute;
+  top: 4px;
+  left: calc(50% + 4px);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--lark-function-danger-500);
+  pointer-events: none;
+}
+
+/* 内容区：白底直接铺；标题行 64 高、标题 20 / 500 / 30，左右 20 和 24 */
+.lark-shell-docs__main {
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  background-color: var(--lark-bg-body);
+}
+
+.lark-shell-docs__page {
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.lark-shell-docs__page-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 64px;
+  padding: 0 24px 0 20px;
+}
+
+.lark-shell-docs--collapsed .lark-shell-docs__page-header {
+  padding-left: 52px;
+}
+
+.lark-shell-docs__page-title {
+  flex: 1 1 0%;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--lark-text-title);
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 30px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lark-shell-docs__page-extra {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 正文下边留 24 是推测 */
+.lark-shell-docs__page-body {
+  position: relative;
+  flex: 1 1 0%;
+  min-height: 0;
+  padding: 0 24px 24px 20px;
+  overflow: auto;
+}
+
+/* ========== 老组件库式：照用户的老组件库 Fluid Functionalism 的 App Sidebar 区块（sidebar-app）。
+   老组件库的侧边栏有三种外观，三种布局共用下面的结构和样式，只有“三种外观”那一小段按根上的类分开：
+     --inset     fluid           整页一层浅灰底，侧边栏直接铺在底上、没有边线；主区是四周留 8 的圆角白卡片
+     --plain     fluid-plain     整页白底，侧边栏贴边、右边一条边线；主区直接平铺
+     --floating  fluid-floating  整页白底，侧边栏自己是一张四周留 8 的圆角浮起卡片；主区直接平铺
+   收起、展开是主区左上角同一个按钮；窗口窄于 768（根上带 --narrow）侧边栏换成抽屉。
+   几何照老组件库的源码（每个数的出处在 参考/老组件库实测/关键尺寸.json），颜色、字号、字重换成本库的设计变量。 ========== */
+
+.lark-shell-fluid {
+  position: relative;
+  display: flex;
+  height: 100vh;
+  overflow: hidden;
+  background-color: var(--lark-bg-body);
+  color: var(--lark-text-title);
+  font-size: 14px;
+}
+
+/* 侧边栏：宽 256，收起宽 0；里面一层固定宽，收起时整块滑出去不挤字 */
+.lark-shell-fluid__sidebar {
+  display: flex;
+  flex: none;
+  width: 256px;
+  overflow: hidden;
+  transition: width 0.24s ease-out;
+}
+
+.lark-shell-fluid--collapsed .lark-shell-fluid__sidebar {
+  width: 0;
+  transition-duration: 0.16s;
+}
+
+.lark-shell-fluid__sidebar-inner {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 256px;
+}
+
+/* 顶上一块：品牌行、搜索框 */
+.lark-shell-fluid__header {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+}
+
+/* 品牌行：32 高，标志 20 见方浮在左 6，名字从 32 起 */
+.lark-shell-fluid__brand {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 8px 0 32px;
+  border-radius: 8px;
+  color: inherit;
+  text-decoration: none;
+  outline: none;
+}
+
+.lark-shell-fluid__logo {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  font-size: 20px;
+  line-height: 0;
+}
+
+/* 调用方给的标志不管画多大，都缩进 20 这一格 */
+.lark-shell-fluid__logo > * {
+  width: 20px;
+  height: 20px;
+}
+
+.lark-shell-fluid__name {
+  overflow: hidden;
+  color: var(--lark-text-title);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 22px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 搜索框（库里的输入框）：32 高、圆角 8；平时透明没边，指着或输入时白底，边框照输入框自己的 */
+.lark-shell-fluid__search-box.lark-input {
+  height: 32px;
+  border-radius: 8px;
+  background-color: transparent;
+  transition: background-color 80ms;
+}
+
+.lark-shell-fluid__search-box.lark-input:not(.lark-input--focused):not(:hover) {
+  border-color: transparent;
+}
+
+.lark-shell-fluid__search-box.lark-input:hover,
+.lark-shell-fluid__search-box.lark-input--focused {
+  background-color: var(--lark-bg-body);
+}
+
+.lark-shell-fluid__search-box .lark-input-input-wrap {
+  padding: 4px 7px;
+}
+
+/* 导航能滚，滚动条藏起来 */
+.lark-shell-fluid__nav {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.lark-shell-fluid__nav::-webkit-scrollbar {
+  display: none;
+}
+
+/* 一段（连着的一级项，或一个分组）：四周留 8，行和行之间 2 */
+.lark-shell-fluid__group {
+  display: flex;
+  flex-direction: column;
+  padding: 8px;
+}
+
+.lark-shell-fluid__menu {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 分组标题：32 高的小灰字，点了折叠这一组 */
+.lark-shell-fluid__group-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: var(--lark-text-caption);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 20px;
+  cursor: pointer;
+  outline: none;
+  user-select: none;
+}
+
+/* 展开收起的线条箭头：24 见方的格子靠右，收着朝右、展开朝下 */
+.lark-shell-fluid__arrow-box {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--lark-text-caption);
+  transition: opacity 80ms;
+}
+
+.lark-icon.lark-shell-fluid__arrow {
+  font-size: 16px;
+  transition: transform 0.16s ease-out;
+}
+
+[aria-expanded='true'] > .lark-shell-fluid__arrow-box .lark-shell-fluid__arrow {
+  transform: rotate(90deg);
+}
+
+/* 展开着的组，箭头平时藏起来，指着或键盘停在这一行才出来（老组件库的做法） */
+[aria-expanded='true']:not(:hover):not(:focus-visible) > .lark-shell-fluid__arrow-box {
+  opacity: 0;
+}
+
+/* 导航行、底部按钮行、账号行：32 高、左右 8、图标到字 8、圆角 8；平时灰字，指着变深、浅灰底（导航行、按钮行的底色是整列共用、会滑的那块，见 __glide） */
+.lark-shell-fluid__item,
+.lark-shell-fluid__action,
+.lark-shell-fluid__account {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background-color: transparent;
+  color: var(--lark-text-caption);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 22px;
+  text-align: left;
+  cursor: pointer;
+  outline: none;
+  transition: background-color 80ms, color 80ms;
+}
+
+.lark-shell-fluid__item--sub {
+  height: 28px;
+}
+
+.lark-shell-fluid__item[data-glide-hover],
+.lark-shell-fluid__action[data-glide-hover],
+.lark-shell-fluid__account:hover {
+  color: var(--lark-text-title);
+}
+
+.lark-shell-fluid__account:hover {
+  background-color: var(--lark-N900-5);
+}
+
+.lark-shell-fluid__item--selected {
+  color: var(--lark-text-title);
+  font-weight: 500;
+}
+
+/* 整列共用的两块底色（src/useGlide.tsx 摆位置、管滑动）：指着的那块鼠标到哪行滑到哪行，选中的那块换选中时滑过去。
+   选中的那块在上面，垫一层侧边栏底色变成不透明的：指着选中的那行时，下面滑过来的指着色透不上来，颜色不叠深 */
+.lark-shell-fluid__glide {
+  border-radius: 8px;
+}
+
+.lark-shell-fluid__glide--hover {
+  background-color: var(--lark-N900-5);
+}
+
+.lark-shell-fluid__glide--selected {
+  background-color: var(--lark-bg-body);
+  background-image: linear-gradient(var(--lark-fill-hover), var(--lark-fill-hover));
+}
+
+/* inset 的侧边栏铺在浅灰底上；窄屏的抽屉挂在页面最外面，不在这里面，还是白底 */
+.lark-shell-fluid--inset .lark-shell-fluid__glide--selected {
+  background-color: var(--lark-bg-body-overlay);
+}
+
+/* 行前面的单色线条图标 16，平时线宽 1.5，指着或选中加粗到 2；没给图标也留出这一格 */
+.lark-shell-fluid__item-icon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  font-size: 16px;
+}
+
+.lark-shell-fluid__item-icon svg {
+  stroke-width: 1.5;
+  transition: stroke-width 80ms;
+}
+
+.lark-shell-fluid__item[data-glide-hover] .lark-shell-fluid__item-icon svg,
+.lark-shell-fluid__action[data-glide-hover] .lark-shell-fluid__item-icon svg,
+.lark-shell-fluid__item--selected .lark-shell-fluid__item-icon svg {
+  stroke-width: 2;
+}
+
+/* 字占满剩下的宽，宽度不随字重变；放不下省略 */
+.lark-shell-fluid__label {
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 第三级：缩进 15、左边一条竖线、再留 8；行 28 高，不带图标 */
+.lark-shell-fluid__sub {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 0 15px;
+  padding: 0 0 0 8px;
+  border-left: 1px solid var(--lark-line-divider-default);
+  list-style: none;
+}
+
+.lark-shell-fluid__empty {
+  margin: 8px;
+  padding: 5px 8px;
+  color: var(--lark-text-placeholder);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+/* 底部：按钮行、账号行 */
+.lark-shell-fluid__footer {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+}
+
+.lark-shell-fluid__action {
+  position: relative;
+}
+
+.lark-shell-fluid__action-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-left: auto;
+  border-radius: 50%;
+  background-color: var(--lark-function-danger-500);
+}
+
+/* 账号行：头像 20 往两边各借 2，名字黑字，行尾上下箭头 */
+.lark-shell-fluid__account {
+  color: var(--lark-text-title);
+}
+
+.lark-shell-fluid__avatar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin: 0 -2px;
+}
+
+.lark-shell-fluid__account-name {
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lark-shell-fluid__account .lark-shell-fluid__arrow-box {
+  margin-right: -2px;
+}
+
+.lark-icon.lark-shell-fluid__account-arrow {
+  font-size: 16px;
+}
+
+/* 主区：白底，样子看下面“三种外观” */
+.lark-shell-fluid__main {
+  position: relative;
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  background-color: var(--lark-bg-body);
+}
+
+/* 收起、展开按钮：主区左上角 6 处一个 36 见方的按钮，收起前后同一个位置 */
+.lark-shell-fluid__toggle {
+  position: absolute;
+  z-index: 1;
+  top: 6px;
+  left: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background-color: transparent;
+  color: var(--lark-text-caption);
+  cursor: pointer;
+  transition: background-color 80ms, color 80ms;
+}
+
+.lark-shell-fluid__toggle:hover {
+  background-color: var(--lark-N900-5);
+  color: var(--lark-text-title);
+}
+
+.lark-icon.lark-shell-fluid__toggle-icon {
+  font-size: 16px;
+}
+
+.lark-shell-fluid__toggle-icon svg {
+  stroke-width: 1.5;
+  transition: stroke-width 80ms;
+}
+
+.lark-shell-fluid__toggle:hover .lark-shell-fluid__toggle-icon svg {
+  stroke-width: 2;
+}
+
+.lark-shell-fluid__brand:focus-visible,
+.lark-shell-fluid__toggle:focus-visible,
+.lark-shell-fluid__item:focus-visible,
+.lark-shell-fluid__group-label:focus-visible,
+.lark-shell-fluid__action:focus-visible,
+.lark-shell-fluid__account:focus-visible {
+  outline: 2px solid var(--lark-primary-pri-500);
+  outline-offset: -2px;
+}
+
+/* 页面：卡片顶上 48 高的一行（左边让出收起按钮，面包屑接标题、右边的按钮），下面是正文 */
+.lark-shell-fluid__page {
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.lark-shell-fluid__page-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 12px 0 50px;
+}
+
+.lark-shell-fluid__page-heading {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+/* 行高 22：和前面的面包屑同一行高，字才在一条中线上 */
+.lark-shell-fluid__page-title {
+  margin: 0;
+  overflow: hidden;
+  color: var(--lark-text-title);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 22px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 面包屑前面几层不留左右空、箭头两边各 4；接的标题那格左边不留，箭头两边一样宽 */
+.lark-shell-fluid__page-heading .lark-breadcrumb-item:has(> .lark-shell-fluid__page-title) {
+  padding-left: 0;
+}
+
+.lark-shell-fluid__page-extra {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.lark-shell-fluid__page-body {
+  position: relative;
+  flex: 1 1 0%;
+  min-height: 0;
+  padding: 0 16px 16px;
+  overflow: auto;
+}
+
+/* ---------- 三种外观 ---------- */
+
+/* inset（fluid）：整页浅灰底；侧边栏上下留 8、没有边线；主区是四周留 8 的圆角白卡片，一圈细线加一点点阴影，侧边栏收起或换成抽屉后左边也留 8 */
+.lark-shell-fluid--inset {
+  background-color: var(--lark-bg-body-overlay);
+}
+
+.lark-shell-fluid--inset .lark-shell-fluid__sidebar-inner {
+  padding: 8px 0;
+}
+
+.lark-shell-fluid--inset .lark-shell-fluid__main {
+  margin: 8px 8px 8px 0;
+  border-radius: 12px;
+  box-shadow: 0 0 0 1px var(--lark-N900-5), 0 1px 1px -0.5px var(--lark-N900-5);
+  transition: margin-left 80ms;
+}
+
+.lark-shell-fluid--inset.lark-shell-fluid--collapsed .lark-shell-fluid__main,
+.lark-shell-fluid--inset.lark-shell-fluid--narrow .lark-shell-fluid__main {
+  margin-left: 8px;
+}
+
+/* sidebar（fluid-plain）：侧边栏贴边，右边一条边线；主区直接平铺 */
+.lark-shell-fluid--plain .lark-shell-fluid__sidebar-inner {
+  border-right: 1px solid var(--lark-line-divider-default);
+}
+
+/* floating（fluid-floating）：侧边栏是一张四周留 8 的圆角白卡片，一圈细线加两层阴影；
+   主区直接平铺，上面留 8（老组件库官网这个演示给主区加的），顶上那一行才和卡片里的品牌行在一条中线上 */
+.lark-shell-fluid--floating .lark-shell-fluid__sidebar-inner {
+  width: 240px;
+  margin: 8px;
+  border-radius: 12px;
+  background-color: var(--lark-bg-body);
+  box-shadow: 0 0 0 1px var(--lark-N900-5), 0 1px 1px -0.5px var(--lark-N900-5), 0 3px 3px -1.5px var(--lark-N900-5);
+}
+
+.lark-shell-fluid--floating .lark-shell-fluid__main {
+  margin-top: 8px;
+}
+
+/* ---------- 窄屏抽屉（库里的 Drawer，从左边出来、带遮罩，宽 288） ----------
+   抽屉的头部放品牌行，内容区放搜索框和导航（导航自己滚，搜索框不跟着滚走），底栏放按钮行和账号行。
+   抽屉自己四周留 20，里面这几块不再留左右边：图标、头像都在 36、字都在 52 那条竖线上 */
+.lark-shell-fluid__drawer-body {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.lark-shell-fluid__drawer .lark-shell-fluid__group {
+  padding: 8px 0;
+}
+
+.lark-shell-fluid__drawer .lark-shell-fluid__empty {
+  margin: 8px 0;
+}
+
+.lark-shell-fluid__drawer .lark-shell-fluid__footer {
+  padding: 0;
+}
+
+
+/* ========== AdminPage 增强与窄屏抽屉 ========== */
+
+.lark-shell__menu-toggle {
+  flex: none;
+  margin-right: 4px;
+}
+
+.lark-shell--narrow .lark-shell__brand {
+  width: auto;
+  padding: 0 4px;
+}
+
+.lark-shell--narrow .lark-shell__brand-inner {
+  width: auto;
+}
+
+.lark-shell-page__title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lark-shell-page__back {
+  flex: none;
+}
+
+.lark-shell-page__head--tabs {
+  padding-bottom: 0;
+}
+
+.lark-shell-page__tabs {
+  margin-top: 8px;
+}
+
+.lark-shell-page__tabs .lark-tabs__header {
+  margin-bottom: 0;
+}
+
+.lark-shell-page--canvas .lark-shell-page__canvas {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-height: 0;
+  margin: 0 12px 0 8px;
+  overflow: auto;
+}
+
+.lark-shell-page--canvas .lark-shell-page__head {
+  margin-bottom: 16px;
+  border-radius: 8px;
+  border-bottom: none;
+}
+
+.lark-shell-page__canvas-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-bottom: 24px;
+}
+
+.lark-shell-site__menu-btn {
+  margin-right: 8px;
+}
+
+/* ========== 双层导航套件壳（suite）：顶栏一级模块 + 左侧平坦二级菜单 ========== */
+
+.lark-shell-suite {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+  background-color: var(--lark-bg-base);
+  color: var(--lark-text-title);
+}
+
+.lark-shell-suite__header {
+  position: relative;
+  z-index: 20;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 56px;
+  padding: 0 20px;
+  background-color: var(--lark-bg-body);
+  border-bottom: 1px solid var(--lark-line-divider-default);
+}
+
+.lark-shell-suite__header-left {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  min-width: 0;
+}
+
+.lark-shell-suite__brand {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  color: var(--lark-text-title);
+  text-decoration: none;
+}
+
+.lark-shell-suite__logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.lark-shell-suite__name {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+  white-space: nowrap;
+}
+
+.lark-shell-suite__tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  height: 56px;
+}
+
+.lark-shell-suite__tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  border: none;
+  background: transparent;
+  color: var(--lark-text-caption);
+  font: 400 14px/22px inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.15s;
+}
+
+.lark-shell-suite__tab:hover {
+  color: var(--lark-text-title);
+}
+
+.lark-shell-suite__tab--active {
+  color: var(--lark-primary-pri-500);
+  font-weight: 500;
+}
+
+.lark-shell-suite__tab--active::after {
+  content: '';
+  position: absolute;
+  right: 12px;
+  bottom: 0;
+  left: 12px;
+  height: 2px;
+  border-radius: 1px;
+  background-color: var(--lark-primary-pri-500);
+}
+
+.lark-shell-suite__tab-icon {
+  font-size: 16px;
+}
+
+.lark-shell-suite__tab-arrow {
+  font-size: 12px;
+  color: var(--lark-icon-n3);
+}
+
+.lark-shell-suite__header-right {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+}
+
+.lark-shell-suite__search {
+  width: 220px;
+}
+
+.lark-shell-suite__action,
+.lark-shell-suite__menu-btn,
+.lark-shell-suite__expand {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--lark-icon-n2);
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+
+.lark-shell-suite__action:hover,
+.lark-shell-suite__menu-btn:hover,
+.lark-shell-suite__expand:hover {
+  background-color: var(--lark-fill-hover);
+  color: var(--lark-icon-n1);
+}
+
+.lark-shell-suite__action-icon {
+  font-size: 18px;
+}
+
+.lark-shell-suite__action-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--lark-function-danger-500);
+}
+
+.lark-shell-suite__account {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+
+.lark-shell-suite__body {
+  position: relative;
+  display: flex;
+  flex: 1 1 0%;
+  min-height: 0;
+}
+
+.lark-shell-suite__sidebar {
+  flex: none;
+  width: 220px;
+  background-color: var(--lark-bg-body);
+  border-right: 1px solid var(--lark-line-divider-default);
+  overflow: hidden;
+  transition: width 0.2s ease;
+}
+
+.lark-shell-suite--collapsed .lark-shell-suite__sidebar {
+  width: 0;
+  border-right-color: transparent;
+}
+
+.lark-shell-suite__sidebar-inner {
+  display: flex;
+  flex-direction: column;
+  width: 220px;
+  height: 100%;
+  padding: 12px 8px 8px;
+}
+
+.lark-shell-suite__sidebar-head {
+  padding: 0 4px 10px;
+}
+
+.lark-shell-suite__nav {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow: auto;
+}
+
+.lark-shell-suite__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 38px;
+  margin-bottom: 2px;
+  padding: 0 12px;
+  border-radius: 6px;
+  color: var(--lark-text-title);
+  font-size: 14px;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.lark-shell-suite__item--level-2 {
+  padding-left: 34px;
+}
+
+.lark-shell-suite__item--level-3 {
+  padding-left: 50px;
+}
+
+.lark-shell-suite__item:hover {
+  background-color: var(--lark-fill-hover);
+}
+
+.lark-shell-suite__item--selected {
+  background-color: var(--lark-primary-pri-100);
+  color: var(--lark-primary-pri-500);
+  font-weight: 500;
+}
+
+.lark-shell-suite__item-icon {
+  flex: none;
+  font-size: 16px;
+  color: var(--lark-icon-n2);
+}
+
+.lark-shell-suite__item--selected .lark-shell-suite__item-icon {
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-shell-suite__label {
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lark-shell-suite__arrow {
+  flex: none;
+  font-size: 14px;
+  color: var(--lark-icon-n3);
+  transition: transform 0.18s;
+}
+
+.lark-shell-suite__arrow--open {
+  transform: rotate(90deg);
+}
+
+.lark-shell-suite__collapse {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  margin-top: 6px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--lark-text-caption);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.lark-shell-suite__collapse:hover {
+  background-color: var(--lark-fill-hover);
+  color: var(--lark-text-title);
+}
+
+.lark-shell-suite__expand {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 10;
+  background-color: var(--lark-bg-body);
+  border: 1px solid var(--lark-line-border-card);
+  box-shadow: 0 2px 8px var(--lark-shadow-default-md);
+}
+
+.lark-shell-suite__main {
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow: auto;
+  background-color: var(--lark-bg-body);
+}
+
+.lark-shell-suite__page {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  padding: 20px 24px 28px;
+}
+
+.lark-shell-suite__page--canvas {
+  background-color: var(--lark-bg-base);
+}
+
+.lark-shell-suite__breadcrumb {
+  margin-bottom: 10px;
+}
+
+.lark-shell-suite__page-head {
+  margin-bottom: 16px;
+}
+
+.lark-shell-suite__page-head-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.lark-shell-suite__page-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lark-shell-suite__page-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 28px;
+  color: var(--lark-text-title);
+}
+
+.lark-shell-suite__page-desc {
+  margin-top: 4px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--lark-text-caption);
+}
+
+.lark-shell-suite__page-extra {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.lark-shell-suite__page-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-height: 0;
+  gap: 16px;
+}
+
+.lark-shell-suite__drawer-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.lark-shell-suite__drawer-tab {
+  padding: 5px 10px;
+  border: 1px solid var(--lark-line-border-component);
+  border-radius: 6px;
+  background-color: var(--lark-bg-body);
+  color: var(--lark-text-caption);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.lark-shell-suite__drawer-tab--active {
+  border-color: var(--lark-primary-pri-500);
+  background-color: var(--lark-primary-pri-100);
+  color: var(--lark-primary-pri-500);
+  font-weight: 500;
+}
+
+.lark-shell-suite__drawer-search {
+  margin-bottom: 10px;
+}
+
+.lark-shell-suite__empty {
+  padding: 16px 12px;
+  font-size: 13px;
+  color: var(--lark-text-placeholder);
+}
+
+/* ========== 纯顶栏全宽壳（topnav）：取消左侧栏，全宽画布 ========== */
+
+.lark-shell-topnav {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+  background-color: var(--lark-bg-base);
+  color: var(--lark-text-title);
+}
+
+.lark-shell-topnav__header {
+  position: relative;
+  z-index: 20;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 56px;
+  padding: 0 24px;
+  background-color: var(--lark-bg-body);
+  border-bottom: 1px solid var(--lark-line-divider-default);
+}
+
+.lark-shell-topnav__header-left {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  min-width: 0;
+}
+
+.lark-shell-topnav__brand {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  color: var(--lark-text-title);
+  text-decoration: none;
+}
+
+.lark-shell-topnav__logo {
+  display: inline-flex;
+  align-items: center;
+}
+
+.lark-shell-topnav__name {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+  white-space: nowrap;
+}
+
+.lark-shell-topnav__nav {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  height: 56px;
+}
+
+.lark-shell-topnav__nav-item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 12px;
+  border: none;
+  background: transparent;
+  color: var(--lark-text-caption);
+  font: 400 14px/22px inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.15s;
+}
+
+.lark-shell-topnav__nav-item:hover {
+  color: var(--lark-text-title);
+}
+
+.lark-shell-topnav__nav-item--active {
+  color: var(--lark-primary-pri-500);
+  font-weight: 500;
+}
+
+.lark-shell-topnav__nav-item--active::after {
+  content: '';
+  position: absolute;
+  right: 12px;
+  bottom: 0;
+  left: 12px;
+  height: 2px;
+  border-radius: 1px;
+  background-color: var(--lark-primary-pri-500);
+}
+
+.lark-shell-topnav__nav-arrow {
+  font-size: 12px;
+  color: var(--lark-icon-n3);
+}
+
+.lark-shell-topnav__header-right {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+}
+
+.lark-shell-topnav__search {
+  width: 240px;
+}
+
+.lark-shell-topnav__action,
+.lark-shell-topnav__menu-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--lark-icon-n2);
+  cursor: pointer;
+}
+
+.lark-shell-topnav__action:hover,
+.lark-shell-topnav__menu-btn:hover {
+  background-color: var(--lark-fill-hover);
+  color: var(--lark-icon-n1);
+}
+
+.lark-shell-topnav__action-icon {
+  font-size: 18px;
+}
+
+.lark-shell-topnav__action-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--lark-function-danger-500);
+}
+
+.lark-shell-topnav__account {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+
+.lark-shell-topnav__main {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow: auto;
+}
+
+.lark-shell-topnav__page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 20px 24px 32px;
+}
+
+.lark-shell-topnav__page--card {
+  margin: 16px 24px 24px;
+  max-width: none;
+  border-radius: 8px;
+  background-color: var(--lark-bg-body);
+  border: 1px solid var(--lark-line-border-card);
+}
+
+.lark-shell-topnav__page-head-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.lark-shell-topnav__page-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lark-shell-topnav__page-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 28px;
+}
+
+.lark-shell-topnav__page-desc {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--lark-text-caption);
+}
+
+.lark-shell-topnav__page-extra {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.lark-shell-topnav__page-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.lark-shell-topnav__drawer-search {
+  margin-bottom: 12px;
+}
+
+.lark-shell-topnav__drawer-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lark-shell-topnav__drawer-group-title {
+  padding: 10px 10px 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--lark-text-caption);
+}
+
+.lark-shell-topnav__drawer-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 38px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--lark-text-title);
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.lark-shell-topnav__drawer-item--sub {
+  padding-left: 22px;
+}
+
+.lark-shell-topnav__drawer-item:hover {
+  background-color: var(--lark-fill-hover);
+}
+
+.lark-shell-topnav__drawer-item--active {
+  background-color: var(--lark-primary-pri-100);
+  color: var(--lark-primary-pri-500);
+  font-weight: 500;
+}
+
+/* ========== 双侧栏工作台壳（rail）：极窄主图标轨 + 可收起二级子导航 ========== */
+
+.lark-shell-rail {
+  display: flex;
+  height: 100vh;
+  overflow: hidden;
+  background-color: var(--lark-bg-base);
+  color: var(--lark-text-title);
+}
+
+.lark-shell-rail__rail {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  align-items: center;
+  width: 64px;
+  padding: 12px 6px;
+  gap: 8px;
+  z-index: 20;
+}
+
+.lark-shell-rail--dark .lark-shell-rail__rail {
+  background-color: var(--lark-N900);
+  color: var(--lark-static-white);
+}
+
+[data-lark-theme='dark'] .lark-shell-rail--dark .lark-shell-rail__rail {
+  background-color: var(--lark-bg-base);
+  border-right: 1px solid var(--lark-line-divider-default);
+  color: var(--lark-text-title);
+}
+
+.lark-shell-rail--light .lark-shell-rail__rail {
+  background-color: var(--lark-bg-filler);
+  border-right: 1px solid var(--lark-line-divider-default);
+  color: var(--lark-text-title);
+}
+
+.lark-shell-rail__rail-brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 4px;
+}
+
+.lark-shell-rail__rail-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.lark-shell-rail__rail-items {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  overflow-y: auto;
+}
+
+.lark-shell-rail__rail-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 52px;
+  min-height: 48px;
+  padding: 6px 2px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.lark-shell-rail--dark .lark-shell-rail__rail-item {
+  color: var(--lark-N400);
+}
+
+.lark-shell-rail--dark .lark-shell-rail__rail-item:hover {
+  background-color: var(--lark-N800);
+  color: var(--lark-static-white);
+}
+
+[data-lark-theme='dark'] .lark-shell-rail--dark .lark-shell-rail__rail-item {
+  color: var(--lark-text-caption);
+}
+
+[data-lark-theme='dark'] .lark-shell-rail--dark .lark-shell-rail__rail-item:hover {
+  background-color: var(--lark-fill-hover);
+  color: var(--lark-text-title);
+}
+
+.lark-shell-rail--dark .lark-shell-rail__rail-item--active,
+[data-lark-theme='dark'] .lark-shell-rail--dark .lark-shell-rail__rail-item--active {
+  background-color: var(--lark-primary-pri-500);
+  color: var(--lark-static-white);
+}
+
+.lark-shell-rail--light .lark-shell-rail__rail-item {
+  color: var(--lark-text-caption);
+}
+
+.lark-shell-rail--light .lark-shell-rail__rail-item:hover {
+  background-color: var(--lark-fill-hover);
+  color: var(--lark-text-title);
+}
+
+.lark-shell-rail--light .lark-shell-rail__rail-item--active {
+  background-color: var(--lark-primary-pri-100);
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-shell-rail__rail-icon {
+  display: inline-flex;
+  font-size: 18px;
+}
+
+.lark-shell-rail__rail-label {
+  font-size: 11px;
+  line-height: 14px;
+  white-space: nowrap;
+}
+
+.lark-shell-rail__rail-foot {
+  flex: none;
+  padding-top: 8px;
+}
+
+.lark-shell-rail__sub {
+  flex: none;
+  width: 216px;
+  background-color: var(--lark-bg-body);
+  border-right: 1px solid var(--lark-line-divider-default);
+  overflow: hidden;
+  transition: width 0.2s ease;
+}
+
+.lark-shell-rail--collapsed .lark-shell-rail__sub {
+  width: 0;
+  border-right-color: transparent;
+}
+
+.lark-shell-rail__sub-inner {
+  display: flex;
+  flex-direction: column;
+  width: 216px;
+  height: 100%;
+  padding: 12px 8px;
+}
+
+.lark-shell-rail__sub-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 32px;
+  padding: 0 8px;
+  margin-bottom: 8px;
+}
+
+.lark-shell-rail__sub-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--lark-text-title);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lark-shell-rail__sub-custom,
+.lark-shell-rail__sub-search {
+  padding: 0 4px 8px;
+}
+
+.lark-shell-rail__sub-nav {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow: auto;
+}
+
+.lark-shell-rail__sub-group {
+  margin-bottom: 6px;
+}
+
+.lark-shell-rail__sub-group-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: none;
+  background: transparent;
+  color: var(--lark-text-caption);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.lark-shell-rail__sub-arrow {
+  font-size: 12px;
+  transition: transform 0.16s;
+}
+
+.lark-shell-rail__sub-arrow--open {
+  transform: rotate(90deg);
+}
+
+.lark-shell-rail__sub-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 36px;
+  margin-bottom: 2px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--lark-text-title);
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.lark-shell-rail__sub-item--child {
+  padding-left: 24px;
+}
+
+.lark-shell-rail__sub-item:hover {
+  background-color: var(--lark-fill-hover);
+}
+
+.lark-shell-rail__sub-item--selected {
+  background-color: var(--lark-primary-pri-100);
+  color: var(--lark-primary-pri-500);
+  font-weight: 500;
+}
+
+.lark-shell-rail__sub-icon {
+  flex: none;
+  font-size: 16px;
+}
+
+.lark-shell-rail__sub-label {
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lark-shell-rail__workspace {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+.lark-shell-rail__topbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  height: 52px;
+  padding: 0 20px;
+  background-color: var(--lark-bg-body);
+  border-bottom: 1px solid var(--lark-line-divider-default);
+}
+
+.lark-shell-rail__topbar-left,
+.lark-shell-rail__topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.lark-shell-rail__topbar-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--lark-text-title);
+}
+
+.lark-shell-rail__collapse,
+.lark-shell-rail__expand,
+.lark-shell-rail__action,
+.lark-shell-rail__menu-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--lark-icon-n2);
+  cursor: pointer;
+}
+
+.lark-shell-rail__collapse:hover,
+.lark-shell-rail__expand:hover,
+.lark-shell-rail__action:hover,
+.lark-shell-rail__menu-btn:hover {
+  background-color: var(--lark-fill-hover);
+  color: var(--lark-icon-n1);
+}
+
+.lark-shell-rail__action-icon {
+  font-size: 18px;
+}
+
+.lark-shell-rail__action-dot {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--lark-function-danger-500);
+}
+
+.lark-shell-rail__account {
+  display: inline-flex;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+
+.lark-shell-rail__main {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow: auto;
+  background-color: var(--lark-bg-body);
+}
+
+.lark-shell-rail__page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 100%;
+  padding: 20px 24px 28px;
+}
+
+.lark-shell-rail__page--canvas {
+  background-color: var(--lark-bg-base);
+}
+
+.lark-shell-rail__page-head-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.lark-shell-rail__page-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lark-shell-rail__page-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 26px;
+}
+
+.lark-shell-rail__page-desc {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--lark-text-caption);
+}
+
+.lark-shell-rail__page-extra {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.lark-shell-rail__page-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  gap: 16px;
+}
+
+.lark-shell-rail__drawer-mods {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--lark-line-divider-default);
+}
+
+.lark-shell-rail__drawer-mod {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--lark-line-border-component);
+  border-radius: 6px;
+  background-color: var(--lark-bg-body);
+  color: var(--lark-text-title);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.lark-shell-rail__drawer-mod--active {
+  border-color: var(--lark-primary-pri-500);
+  background-color: var(--lark-primary-pri-100);
+  color: var(--lark-primary-pri-500);
+  font-weight: 500;
+}
+
+.lark-shell-rail__empty {
+  padding: 16px 10px;
+  font-size: 13px;
+  color: var(--lark-text-placeholder);
+}
+
+/* ========== 专注子页 / 独立任务壳（focus）：返回顶栏 + 可选页内设置目录 ========== */
+
+.lark-shell-focus {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+  background-color: var(--lark-bg-base);
+  color: var(--lark-text-title);
+}
+
+.lark-shell-focus__header {
+  position: relative;
+  z-index: 20;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 56px;
+  padding: 0 20px;
+  background-color: var(--lark-bg-body);
+  border-bottom: 1px solid var(--lark-line-divider-default);
+}
+
+.lark-shell-focus__header-left,
+.lark-shell-focus__header-right {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+}
+
+.lark-shell-focus__header-center {
+  display: flex;
+  flex: 1 1 0%;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+}
+
+.lark-shell-focus__back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--lark-text-title);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.lark-shell-focus__back:hover {
+  background-color: var(--lark-fill-hover);
+}
+
+.lark-shell-focus__back-icon {
+  font-size: 16px;
+}
+
+.lark-shell-focus__vsep {
+  width: 1px;
+  height: 16px;
+  background-color: var(--lark-line-divider-default);
+}
+
+.lark-shell-focus__title {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+  color: var(--lark-text-title);
+  white-space: nowrap;
+}
+
+.lark-shell-focus__action,
+.lark-shell-focus__menu-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--lark-icon-n2);
+  cursor: pointer;
+}
+
+.lark-shell-focus__action:hover,
+.lark-shell-focus__menu-btn:hover {
+  background-color: var(--lark-fill-hover);
+  color: var(--lark-icon-n1);
+}
+
+.lark-shell-focus__action-icon {
+  font-size: 18px;
+}
+
+.lark-shell-focus__action-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--lark-function-danger-500);
+}
+
+.lark-shell-focus__account {
+  display: inline-flex;
+  padding: 2px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+
+.lark-shell-focus__body {
+  display: flex;
+  flex: 1 1 0%;
+  min-height: 0;
+}
+
+.lark-shell-focus__sidebar {
+  flex: none;
+  width: 240px;
+  background-color: var(--lark-bg-body);
+  border-right: 1px solid var(--lark-line-divider-default);
+  overflow: auto;
+}
+
+.lark-shell-focus__sidebar-inner {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 12px 8px;
+}
+
+.lark-shell-focus__sidebar-head,
+.lark-shell-focus__sidebar-search {
+  flex: none;
+  padding: 0 4px 10px;
+}
+
+.lark-shell-focus__nav {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.lark-shell-focus__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  margin-bottom: 2px;
+  padding: 0 12px;
+  border-radius: 6px;
+  color: var(--lark-text-title);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.lark-shell-focus__item--level-2 {
+  padding-left: 28px;
+}
+
+.lark-shell-focus__item:hover {
+  background-color: var(--lark-fill-hover);
+}
+
+.lark-shell-focus__item--selected {
+  background-color: var(--lark-primary-pri-100);
+  color: var(--lark-primary-pri-500);
+  font-weight: 500;
+}
+
+.lark-shell-focus__item-icon {
+  flex: none;
+  font-size: 16px;
+}
+
+.lark-shell-focus__label {
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lark-shell-focus__arrow {
+  flex: none;
+  font-size: 14px;
+  transition: transform 0.16s;
+}
+
+.lark-shell-focus__arrow--open {
+  transform: rotate(90deg);
+}
+
+.lark-shell-focus__main {
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow: auto;
+}
+
+.lark-shell-focus__page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 100%;
+  padding: 20px 24px 32px;
+}
+
+.lark-shell-focus__page--card {
+  max-width: 960px;
+  margin: 20px auto;
+  min-height: auto;
+  border-radius: 8px;
+  background-color: var(--lark-bg-body);
+  border: 1px solid var(--lark-line-border-card);
+}
+
+.lark-shell-focus__page-head-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.lark-shell-focus__page-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lark-shell-focus__page-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 26px;
+}
+
+.lark-shell-focus__page-desc {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--lark-text-caption);
+}
+
+.lark-shell-focus__page-extra {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.lark-shell-focus__page-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  gap: 16px;
+}
+
+.lark-shell-focus__empty {
+  padding: 16px 10px;
+  font-size: 13px;
+  color: var(--lark-text-placeholder);
+}
+
+/* ---------- 手机端统一适配（<= 767.98px，规格见 参考/全产品布局实测/应用外壳-关键尺寸.json） ---------- */
+
+@media (max-width: 767.98px) {
+  .lark-shell__menu-btn,
+  .lark-shell-suite__menu-btn,
+  .lark-shell-topnav__menu-btn,
+  .lark-shell-rail__menu-btn,
+  .lark-shell-focus__menu-btn {
+    min-width: 36px;
+    min-height: 36px;
+  }
+
+  .lark-shell-page__breadcrumb {
+    height: 36px;
+    margin-left: 12px;
+  }
+
+  .lark-shell-page__card {
+    margin: 0 8px 8px;
+  }
+
+  .lark-shell-page__head {
+    min-height: auto;
+    padding: 12px 16px;
+  }
+
+  .lark-shell-page__body {
+    padding: 12px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .lark-shell-suite__header,
+  .lark-shell-topnav__header,
+  .lark-shell-rail__topbar,
+  .lark-shell-focus__header {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .lark-shell-suite__page,
+  .lark-shell-topnav__page,
+  .lark-shell-rail__page,
+  .lark-shell-focus__page {
+    padding: 12px 12px calc(20px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .lark-shell-suite__page-head,
+  .lark-shell-topnav__page-head,
+  .lark-shell-rail__page-head,
+  .lark-shell-focus__page-head {
+    padding: 12px 16px;
+  }
+
+  .lark-shell-suite__page-body,
+  .lark-shell-topnav__page-body,
+  .lark-shell-rail__page-body,
+  .lark-shell-focus__page-body {
+    padding: 12px 16px;
+  }
+
+  .lark-shell-focus__header {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 56px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+    row-gap: 8px;
+  }
+
+  .lark-shell-focus__header-left {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .lark-shell-focus__header-right {
+    flex-wrap: wrap;
+    max-width: 100%;
+    gap: 6px;
+  }
+
+  .lark-shell-focus__title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .lark-shell-focus__header-center {
+    order: 3;
+    flex: 1 0 100%;
+    justify-content: flex-start;
+    max-width: 100%;
+    overflow-x: auto;
+    padding-top: 8px;
+    border-top: 1px solid var(--lark-line-divider-default);
+  }
+
+  .lark-shell-project__page,
+  .lark-shell-site__page,
+  .lark-shell-docs__page {
+    padding: 12px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .lark-shell-fluid__page-body {
+    padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* ---------- 全部外壳交互态细腻过渡（悬停、按下与键盘焦点，不改任何已量尺寸） ---------- */
+
+.lark-shell-fluid__group-label,
+.lark-shell-suite__collapse,
+.lark-shell-suite__drawer-tab,
+.lark-shell-suite__account,
+.lark-shell-topnav__action,
+.lark-shell-topnav__menu-btn,
+.lark-shell-topnav__account,
+.lark-shell-topnav__drawer-item,
+.lark-shell-rail__collapse,
+.lark-shell-rail__expand,
+.lark-shell-rail__action,
+.lark-shell-rail__menu-btn,
+.lark-shell-rail__account,
+.lark-shell-rail__sub-group-title,
+.lark-shell-rail__sub-item,
+.lark-shell-rail__drawer-mod,
+.lark-shell-focus__back,
+.lark-shell-focus__action,
+.lark-shell-focus__menu-btn,
+.lark-shell-focus__account,
+.lark-shell-focus__item,
+.lark-shell-project__toggle,
+.lark-shell-project__item,
+.lark-shell-project__group-header,
+.lark-shell-project__account,
+.lark-shell-project__action,
+.lark-shell-site__action,
+.lark-shell-site__account,
+.lark-shell-site__toggle,
+.lark-shell-site__item,
+.lark-shell-docs__toggle,
+.lark-shell-docs__account,
+.lark-shell-docs__item,
+.lark-shell-docs__group-title,
+.lark-shell-docs__action {
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease, transform 0.08s ease;
+}
+
+.lark-shell-fluid__group-label:hover,
+.lark-shell-rail__sub-group-title:hover {
+  background-color: var(--lark-fill-hover);
+  color: var(--lark-text-title);
+}
+
+.lark-shell-suite__drawer-tab:hover,
+.lark-shell-rail__drawer-mod:hover {
+  border-color: var(--lark-primary-pri-400);
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-shell-suite__account:hover,
+.lark-shell-topnav__account:hover,
+.lark-shell-rail__account:hover,
+.lark-shell-focus__account:hover {
+  background-color: var(--lark-fill-hover);
+}
+
+.lark-shell-fluid__toggle:active,
+.lark-shell-suite__action:active,
+.lark-shell-suite__menu-btn:active,
+.lark-shell-suite__expand:active,
+.lark-shell-suite__collapse:active,
+.lark-shell-topnav__action:active,
+.lark-shell-topnav__menu-btn:active,
+.lark-shell-rail__collapse:active,
+.lark-shell-rail__expand:active,
+.lark-shell-rail__action:active,
+.lark-shell-rail__menu-btn:active,
+.lark-shell-rail__rail-item:active,
+.lark-shell-focus__back:active,
+.lark-shell-focus__action:active,
+.lark-shell-focus__menu-btn:active {
+  transform: scale(0.95);
+}
+
+.lark-shell-suite__item:focus-visible,
+.lark-shell-suite__tab:focus-visible,
+.lark-shell-suite__collapse:focus-visible,
+.lark-shell-suite__action:focus-visible,
+.lark-shell-suite__account:focus-visible,
+.lark-shell-suite__drawer-tab:focus-visible,
+.lark-shell-topnav__nav-item:focus-visible,
+.lark-shell-topnav__action:focus-visible,
+.lark-shell-topnav__account:focus-visible,
+.lark-shell-topnav__drawer-item:focus-visible,
+.lark-shell-rail__rail-item:focus-visible,
+.lark-shell-rail__sub-item:focus-visible,
+.lark-shell-rail__sub-group-title:focus-visible,
+.lark-shell-rail__collapse:focus-visible,
+.lark-shell-rail__expand:focus-visible,
+.lark-shell-rail__action:focus-visible,
+.lark-shell-rail__account:focus-visible,
+.lark-shell-rail__drawer-mod:focus-visible,
+.lark-shell-focus__back:focus-visible,
+.lark-shell-focus__action:focus-visible,
+.lark-shell-focus__account:focus-visible,
+.lark-shell-focus__item:focus-visible {
+  outline: 2px solid var(--lark-primary-pri-500);
+  outline-offset: -2px;
+}

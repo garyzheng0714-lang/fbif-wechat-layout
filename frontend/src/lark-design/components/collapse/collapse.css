@@ -1,0 +1,230 @@
+/* 由 pnpm styles 照飞书样式表生成，别手改：要改去改 fidelity.mjs 或 scripts/draft.mjs。核对用 pnpm check collapse。 */
+
+.lark-collapse {
+  background-color: var(--lark-bg-body);
+  border: 0;
+  box-sizing: border-box;
+  font-size: 14px;
+  line-height: 1.5715;
+}
+
+.lark-collapse-item:last-of-type {
+  border-bottom: 1px solid var(--lark-line-divider-default);
+}
+
+.lark-collapse-item {
+  border-top: 1px solid var(--lark-line-divider-default);
+}
+
+.lark-collapse-item:last-child .lark-collapse-content-box {
+  padding-bottom: 8px;
+}
+
+.lark-collapse-content-box {
+  box-sizing: border-box;
+}
+
+.lark-collapse-content-box .lark-collapse {
+  margin-right: -8px;
+  width: auto;
+}
+
+.lark-collapse-header .lark-collapse-expand-icon--noaction.lark-button {
+  box-sizing: border-box;
+  cursor: default;
+}
+
+.lark-collapse-header .lark-collapse-expand-icon--noaction.lark-button:focus-visible {
+  background-color: inherit !important;
+}
+
+.lark-collapse-header .lark-collapse-expand-icon--noaction.lark-button:active,
+.lark-collapse-header .lark-collapse-expand-icon--noaction.lark-button:hover {
+  background-color: inherit !important;
+}
+
+.lark-collapse-icon-position-left .lark-collapse-header .lark-collapse-expand-icon {
+  border-radius: 4px;
+  font-size: 10px;
+  margin-left: -4px;
+  margin-right: 4px;
+}
+
+.lark-collapse-icon-position-right .lark-collapse-header .lark-collapse-arrow {
+  left: 0;
+  position: absolute;
+}
+
+.lark-collapse-item {
+  box-sizing: border-box;
+}
+
+.lark-collapse-item-disabled > .lark-collapse-header,
+.lark-collapse-item-disabled > .lark-collapse-header .lark-collapse-expand-icon {
+  color: var(--lark-text-disabled);
+  cursor: not-allowed;
+}
+
+.lark-collapse-item-disabled > .lark-collapse-header .lark-collapse-expand-icon-unfold > svg {
+  color: var(--lark-text-disabled);
+}
+
+.lark-collapse-item-disabled > .lark-collapse-header .lark-collapse-expand-icon:hover {
+  background-color: transparent;
+}
+
+.lark-collapse-item-no-arrow > .lark-collapse-header {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+.lark-collapse-header {
+  align-items: center;
+  color: var(--lark-text-title);
+  cursor: pointer;
+  display: flex;
+  padding: 8px;
+  position: relative;
+}
+
+.lark-collapse-header,
+.lark-collapse-header-text {
+  box-sizing: border-box;
+}
+
+.lark-collapse-header .lark-collapse-expand-icon {
+  color: var(--lark-text-caption);
+}
+
+.lark-collapse-header .lark-collapse-expand-icon > svg {
+  transition: transform 0.2s cubic-bezier(0.34, 0.69, 0.1, 1);
+}
+
+.lark-collapse-arrow {
+  display: inline-block;
+}
+
+.lark-collapse-extra {
+  box-sizing: border-box;
+  margin: 0 0 0 auto;
+}
+
+.lark-collapse-icon-position-right > .lark-collapse-item > .lark-collapse-header {
+  padding: 8px 40px 8px 8px;
+}
+
+.lark-collapse-icon-position-right > .lark-collapse-item > .lark-collapse-header .lark-collapse-arrow {
+  left: auto;
+  right: 8px;
+}
+
+.lark-collapse-icon-position-right > .lark-collapse-item > .lark-collapse-header .lark-collapse-expand-icon {
+  margin-right: -4px;
+}
+
+.lark-collapse-content {
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.lark-collapse-content-box {
+  padding: 8px;
+}
+
+.lark-collapse-content-transition {
+  overflow: hidden;
+  transition: height 0.2s cubic-bezier(0.34, 0.69, 0.1, 1);
+  transition-property: height, opacity;
+}
+
+.lark-collapse-content-hidden {
+  display: none;
+}
+
+.lark-collapse-obvious-title .lark-collapse-item {
+  border-bottom: unset;
+  border-top: unset;
+}
+
+.lark-collapse-obvious-title .lark-collapse-header:hover {
+  background-color: var(--lark-fill-hover);
+}
+
+.lark-collapse-obvious-title .lark-collapse-item-disabled .lark-collapse-header:hover {
+  background-color: var(--lark-N50);
+}
+
+.lark-collapse-obvious-title .lark-collapse-header:active {
+  background-color: var(--lark-fill-selected);
+}
+
+.lark-collapse-obvious-title .lark-collapse-item-disabled .lark-collapse-header:active {
+  background-color: var(--lark-N50);
+}
+
+.lark-collapse-obvious-title .lark-collapse-header {
+  background-color: var(--lark-N50);
+  border-top: 1px solid var(--lark-line-divider-default);
+  padding: 8px 16px;
+}
+
+.lark-collapse-obvious-title .lark-collapse-item-active .lark-collapse-header,
+.lark-collapse-obvious-title .lark-collapse-item:last-of-type .lark-collapse-header {
+  border-bottom: 1px solid var(--lark-line-divider-default);
+}
+
+.lark-collapse-obvious-title .lark-collapse-content-box {
+  padding: 12px 16px;
+}
+
+.lark-collapse-header {
+  background-color: transparent;
+  border-radius: 6px;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.lark-collapse-header:hover:not(:disabled) {
+  background-color: var(--lark-fill-hover);
+}
+
+.lark-collapse-header:active:not(:disabled) {
+  background-color: var(--lark-fill-selected);
+}
+
+.lark-collapse-header:focus-visible {
+  outline: 2px solid var(--lark-primary-pri-500);
+  outline-offset: -2px;
+}
+
+.lark-collapse-obvious-title .lark-collapse-header {
+  border-radius: 0;
+}
+
+.lark-collapse-chevron {
+  transition: transform 0.2s cubic-bezier(0.34, 0.69, 0.1, 1);
+}
+
+.lark-collapse-content {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition: grid-template-rows 0.22s cubic-bezier(0.34, 0.69, 0.1, 1), opacity 0.18s ease;
+}
+
+.lark-collapse-content-hidden {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.lark-collapse-content > .lark-collapse-content-box {
+  min-height: 0;
+  overflow: hidden;
+  transition: padding-top 0.22s cubic-bezier(0.34, 0.69, 0.1, 1), padding-bottom 0.22s cubic-bezier(0.34, 0.69, 0.1, 1);
+}
+
+.lark-collapse-content-hidden > .lark-collapse-content-box {
+  padding-top: 0;
+  padding-bottom: 0;
+}

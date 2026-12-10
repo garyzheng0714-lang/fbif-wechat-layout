@@ -333,7 +333,8 @@ func cacheStatic(next http.Handler) http.Handler {
 			w.Header().Set("Cache-Control", appShellCacheControl)
 		case isVersionedStaticAsset(r):
 			w.Header().Set("Cache-Control", versionedAssetCacheControl)
-		case strings.HasPrefix(p, "/vendor/"):
+		case strings.HasPrefix(p, "/ui-assets/"):
+			// 界面打包的文件名带内容指纹，内容变了地址就变
 			w.Header().Set("Cache-Control", versionedAssetCacheControl)
 		case isImageAssetPath(p):
 			w.Header().Set("Cache-Control", shortLivedAssetCacheControl)
@@ -1872,30 +1873,24 @@ func convertViaLibreOffice(ctx context.Context, baseURL, token string, docBytes 
 
 // registerChannelRoutes 注册整页路由（都经 serveHTMLPage 写上 <base href>，见 site_base.go 的 htmlPages）：
 //
-//	/mp 系列 serve app.html（公众号工具）
-//	/ft 系列 serve site.html（网站工具）
-//	/app, /app.html 兼容 serve app.html；/site.html serve site.html；/distribute.html 外发改稿页
+//	编辑器和规则后台是同一个单页应用 app.html（frontend/ 构建出来），页面里按地址分：
+//	/mp/<账号> 公众号、/ft/<账号> FoodTalks、/admin/<页> 规则后台；/app、/app.html、/site.html 是老地址
+//	/distribute.html 外发改稿页
 //	/ 跳公众号编辑器（挂在 /layout/ 下跳 /layout/mp/fbif）
 //
 // 没登录打开由入口（nginx 问登录中心）当场跳去登录，不先把页面发下来；这里不再判。
-// 路径下的 channel/packId 解析由前端 JS 完成（rule-packs/url.js）。
+// 路径下的 channel/packId 解析由前端完成（frontend/src/lib/route.ts、rule-packs/url.js）。
 func registerChannelRoutes(mux *http.ServeMux, publicDir string) {
 	serveApp := serveHTMLPage(publicDir, "app.html")
-	serveSite := serveHTMLPage(publicDir, "site.html")
-
-	// 兼容旧 URL
-	mux.Handle("GET /app", serveApp)
-	mux.Handle("GET /app.html", serveApp)
-	mux.Handle("GET /site.html", serveSite)
+	for _, pattern := range []string{
+		"GET /app", "GET /app.html", "GET /site.html",
+		"GET /mp", "GET /mp/{packId}",
+		"GET /ft", "GET /ft/{packId}",
+		"GET /admin", "GET /admin/{section}",
+	} {
+		mux.Handle(pattern, serveApp)
+	}
 	mux.Handle("GET /distribute.html", serveHTMLPage(publicDir, "distribute.html"))
-
-	// 公众号渠道
-	mux.Handle("GET /mp", serveApp)
-	mux.Handle("GET /mp/{packId}", serveApp)
-
-	// 网站渠道
-	mux.Handle("GET /ft", serveSite)
-	mux.Handle("GET /ft/{packId}", serveSite)
 
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, requestSitePath(r, "/mp/fbif"), http.StatusFound)

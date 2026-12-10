@@ -1,0 +1,150 @@
+/* 由 pnpm styles 照飞书样式表生成，别手改：要改去改 fidelity.mjs 或 scripts/draft.mjs。核对用 pnpm check progress。 */
+
+.lark-progress {
+  box-sizing: border-box;
+  display: inline-block;
+  position: relative;
+}
+
+.lark-progress--line {
+  display: inline-block;
+  max-width: 100%;
+  width: 100%;
+}
+
+.lark-progress--line .lark-progress--steps {
+  flex-grow: 1;
+  flex-shrink: 0;
+}
+
+.lark-progress--line-wrapper {
+  align-items: center;
+  box-sizing: border-box;
+  display: flex;
+  font-size: 12px;
+  justify-content: flex-start;
+}
+
+.lark-progress--line-inner {
+  background-color: var(--lark-udtoken-progress-bg);
+  border-radius: 100px;
+  box-sizing: border-box;
+  display: inline-block;
+  height: 4px;
+  width: 100%;
+}
+
+.lark-progress--line-inner-with-right-info {
+  margin-right: 12px;
+}
+
+.lark-progress--line-inner-with-left-info {
+  margin-left: 12px;
+}
+
+.lark-progress--line-bg {
+  background-color: var(--lark-primary-pri-500);
+  border-radius: 100px;
+  box-sizing: border-box;
+  display: block;
+  height: 100%;
+  position: relative;
+  transition: width 0.3s ease, background-color 0.2s linear;
+}
+
+.lark-progress--line-bg-success {
+  background-color: var(--lark-function-success-500);
+}
+
+.lark-progress--line-bg-exception {
+  background-color: var(--lark-function-danger-500);
+}
+
+.lark-progress--line-bg-normal {
+  background-color: var(--lark-primary-pri-500);
+}
+
+.lark-progress--steps {
+  box-sizing: border-box;
+  color: var(--lark-text-placeholder);
+  font-size: 12px;
+  line-height: 0;
+  white-space: normal;
+}
+
+.lark-progress__icon {
+  font-size: 12px;
+}
+
+.lark-progress__icon--success {
+  color: var(--lark-function-success-500);
+}
+
+.lark-progress__icon--error {
+  color: var(--lark-function-danger-500);
+}
+
+.lark-progress--circle {
+  display: inline-block;
+  overflow: hidden;
+}
+
+.lark-progress--circle-wrapper {
+  align-items: center;
+  box-sizing: border-box;
+  display: flex;
+  justify-content: center;
+}
+
+.lark-progress--circle--path {
+  stroke: var(--lark-primary-pri-500);
+  box-sizing: border-box;
+  transition: stroke-dashoffset 0.3s ease 0s, stroke-dasharray 0.3s ease 0s, stroke 0.3s, stroke-width 0.06s ease 0.3s, opacity 0.3s ease 0s, stroke 0.2s ease 0s;
+}
+
+.lark-progress--circle--path--bg {
+  stroke: var(--lark-N300);
+}
+
+.lark-progress--circle--path--success {
+  stroke: var(--lark-function-success-500) !important;
+}
+
+.lark-progress--circle--path--exception {
+  stroke: var(--lark-function-danger-500) !important;
+}
+
+.lark-progress--circle--icon {
+  box-sizing: border-box;
+  left: 0;
+  line-height: 0;
+  position: absolute;
+  transition: opacity 0.2s ease 0s;
+  vertical-align: 0;
+}
+
+.lark-progress--circle--icon--success {
+  color: var(--lark-function-success-500);
+}
+
+.lark-progress--circle--icon--exception {
+  color: var(--lark-function-danger-500);
+}
+
+.lark-progress--circle--steps {
+  color: var(--lark-text-placeholder);
+  display: inline-block;
+  font-size: 12px;
+}
+
+.lark-progress--circle--steps.lark-progress--circle--steps--left {
+  margin-right: 8px;
+  text-align: right;
+  width: 32px;
+}
+
+.lark-progress--circle--steps.lark-progress--circle--steps--right {
+  margin-left: 8px;
+  text-align: left;
+  width: 32px;
+}

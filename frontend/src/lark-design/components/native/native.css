@@ -1,0 +1,6 @@
+/* 由 pnpm styles 照飞书样式表生成，别手改：要改去改 fidelity.mjs 或 scripts/draft.mjs。核对用 pnpm check native。 */
+
+.lark-native-input[disabled] {
+  -webkit-text-fill-color: var(--lark-text-placeholder);
+  color: var(--lark-text-placeholder);
+}

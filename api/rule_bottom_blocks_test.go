@@ -63,9 +63,7 @@ func TestBottomBlocksMigrationLossless(t *testing.T) {
 	}
 }
 
-// 网站页脚迁移后是 v2 单预设（default）：4 套快捷预设（fbif-original/repost-simple/
-// tip-only/none）是前端面板概念（site.html FALLBACK_PRESETS，走 ft.footer.segments 勾选），
-// 不进 bottom_blocks presets[]；段显隐由前端 override.overrides[id].enabled 控制。
+// 页脚库的快捷预设供编辑器决定各段的默认勾选状态，迁移后的区块模型只有 default 预设。
 func TestBottomBlocksMigrationPresets(t *testing.T) {
 	mod := bottomBlocksFromFooterModule(defaultFBIFFooterModule())
 	if mod["schema_version"] != 2 {

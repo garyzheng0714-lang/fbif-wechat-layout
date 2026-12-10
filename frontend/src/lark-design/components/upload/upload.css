@@ -1,0 +1,420 @@
+/* 由 pnpm styles 照飞书样式表生成，别手改：要改去改 fidelity.mjs 或 scripts/draft.mjs。核对用 pnpm check upload。 */
+
+.lark-upload-file-list {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.lark-upload-item {
+  background-color: var(--lark-bg-body);
+  overflow: hidden;
+}
+
+.lark-upload-item-progress {
+  line-height: 0;
+}
+
+.lark-upload-item-operation-icon {
+  flex-grow: 0;
+  flex-shrink: 0;
+  text-align: center;
+}
+
+.lark-upload-item-error-icon {
+  color: var(--lark-function-danger-500);
+}
+
+.lark-upload-item--card {
+  border: 1px solid var(--lark-line-border-card);
+  border-radius: 8px;
+  box-sizing: border-box;
+  height: 140px;
+  margin: 8px 40px 8px 0;
+  position: relative;
+  width: 200px;
+}
+
+.lark-upload-item--card:hover {
+  box-shadow: var(--lark-shadow-sm-down);
+}
+
+.lark-upload-item--card .lark-upload-item-preview-img {
+  line-height: 0;
+  padding: 8px 8px 0;
+}
+
+.lark-upload-item--card .lark-upload-item-preview-img img {
+  height: 92px;
+  object-fit: cover;
+  width: 184px;
+}
+
+.lark-upload-item--card .lark-upload-item-progress {
+  bottom: 40px;
+  left: 8px;
+  position: absolute;
+  right: 8px;
+}
+
+.lark-upload-item--card .lark-upload-card-item__info {
+  align-items: center;
+  display: flex;
+  line-height: 22px;
+  padding: 8px;
+}
+
+.lark-upload-item--card .lark-upload-card-item__info-icon {
+  font-size: 24px;
+}
+
+.lark-upload-item--card .lark-upload-card-item__info-name {
+  color: var(--lark-text-title);
+  display: inline-block;
+  flex: 1;
+  font-size: 14px;
+  line-height: 22px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  word-break: keep-all;
+}
+
+.lark-upload-item--card .lark-upload-card-item__info-operations .lark-upload-item-operation-icon {
+  color: var(--lark-text-caption);
+  margin-left: 4px;
+}
+
+.lark-upload-item--card .lark-upload-item-preview-icon {
+  font-size: 40px;
+  line-height: 100px;
+  text-align: center;
+}
+
+.lark-upload-item--simple-text.lark-upload-item--success,
+.lark-upload-item--text.lark-upload-item--success {
+  cursor: pointer;
+}
+
+.lark-upload-item--simple-text,
+.lark-upload-item--text {
+  background: var(--lark-bg-body);
+  border: 1px solid var(--lark-line-border-card);
+  border-radius: 8px;
+  box-sizing: border-box;
+  margin-top: 8px;
+  padding: 8px 0 8px 12px;
+  position: relative;
+  width: 100%;
+}
+
+.lark-upload-item--simple-text:hover,
+.lark-upload-item--text:hover {
+  border-color: var(--lark-primary-pri-500);
+}
+
+.lark-upload-item--simple-text .lark-upload-item-icon,
+.lark-upload-item--text .lark-upload-item-icon {
+  color: var(--lark-text-caption);
+  cursor: pointer;
+  font-size: 40px;
+  line-height: 1;
+  margin-right: 9px;
+  vertical-align: top;
+}
+
+.lark-upload-item--simple-text .lark-upload-item-container,
+.lark-upload-item--text .lark-upload-item-container {
+  align-items: center;
+  display: flex;
+}
+
+.lark-upload-item--simple-text .lark-upload-item-container .lark-upload-item-info,
+.lark-upload-item--text .lark-upload-item-container .lark-upload-item-info {
+  flex: 1;
+  margin-right: 16px;
+}
+
+.lark-upload-item--simple-text .lark-upload-item-container .lark-upload-item-info-name,
+.lark-upload-item--text .lark-upload-item-container .lark-upload-item-info-name {
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  color: var(--lark-text-title);
+  display: -webkit-box;
+  font-size: 14px;
+  line-height: 22px;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lark-upload-item--simple-text .lark-upload-item-container .lark-upload-item-info-subtitle,
+.lark-upload-item--text .lark-upload-item-container .lark-upload-item-info-subtitle {
+  color: var(--lark-text-placeholder);
+  font-size: 12px;
+  line-height: 20px;
+  margin: 0;
+}
+
+.lark-upload-item--simple-text .lark-upload-item-container .lark-upload-item-info-error,
+.lark-upload-item--text .lark-upload-item-container .lark-upload-item-info-error {
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  color: var(--lark-function-danger-500);
+  display: -webkit-box;
+  font-size: 12px;
+  line-height: 20px;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lark-upload-item--simple-text .lark-upload-item-container .lark-upload-item-operations,
+.lark-upload-item--text .lark-upload-item-container .lark-upload-item-operations {
+  font-size: 16px;
+}
+
+.lark-upload-item--simple-text .lark-upload-item-container .lark-upload-item-operations .lark-upload-item-operation-icon,
+.lark-upload-item--text .lark-upload-item-container .lark-upload-item-operations .lark-upload-item-operation-icon {
+  color: var(--lark-text-caption);
+  cursor: pointer;
+  margin-right: 8px;
+}
+
+.lark-upload-item--simple-text .lark-upload-item-progress,
+.lark-upload-item--text .lark-upload-item-progress {
+  bottom: 0;
+  left: 0;
+  position: absolute;
+  right: 0;
+  z-index: 4;
+}
+
+.lark-upload-item--simple-text .lark-upload-item-progress .lark-progress--line-inner,
+.lark-upload-item--text .lark-upload-item-progress .lark-progress--line-inner {
+  border-radius: 0;
+}
+
+.lark-upload-item--simple-text .lark-upload-item-progress .lark-progress--line-bg,
+.lark-upload-item--text .lark-upload-item-progress .lark-progress--line-bg {
+  border-top-left-radius: 0;
+}
+
+.lark-upload-item--simple-text .lark-upload-item-progress .lark-progress--line-bg-success,
+.lark-upload-item--text .lark-upload-item-progress .lark-progress--line-bg-success {
+  border-top-right-radius: 0;
+}
+
+.lark-upload-item--simple-text .lark-upload-item-icon {
+  font-size: 24px;
+}
+
+.lark-upload-item--simple-text .lark-upload-item-operation-icon {
+  padding: 3px;
+}
+
+.lark-upload-item--picture {
+  border: 1px solid var(--lark-line-border-card);
+  border-radius: 8px;
+  box-sizing: border-box;
+  height: 80px;
+  margin: 6px 12px 6px 0;
+  position: relative;
+  width: 80px;
+}
+
+.lark-upload-item--picture img {
+  height: 80px;
+  object-fit: cover;
+  width: 80px;
+}
+
+.lark-upload-item--picture-mask {
+  background-color: var(--lark-N900-40);
+  bottom: 0;
+  display: none;
+  left: 0;
+  position: absolute;
+  right: 0;
+  top: 0;
+  z-index: 1;
+}
+
+.lark-upload-item--picture-operations {
+  align-items: center;
+  bottom: 0;
+  cursor: pointer;
+  display: none;
+  font-size: 16px;
+  justify-content: center;
+  left: 0;
+  position: absolute;
+  right: 0;
+  top: 0;
+  z-index: 2;
+}
+
+.lark-upload-item--picture-operations .lark-upload-item-operation-icon {
+  color: var(--lark-static-white);
+  margin: 4px;
+}
+
+.lark-upload-item--picture-close {
+  cursor: pointer;
+  font-size: 15px;
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  z-index: 5;
+}
+
+.lark-upload-item--picture .lark-upload-item-progress {
+  box-sizing: border-box;
+  padding: 0 8px;
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 100%;
+  z-index: 4;
+}
+
+.lark-upload-item--picture__extra__list {
+  margin: -6px 0;
+  max-width: 356px;
+}
+
+.lark-upload-item--picture__extra__list .lark-upload-item--picture:last-child,
+.lark-upload-item--picture__extra__list .lark-upload-item--picture:nth-child(4n) {
+  margin-right: 0;
+}
+
+.lark-upload-item--picture__extra {
+  cursor: pointer;
+}
+
+.lark-upload-item--picture__extra .lark-upload-item--picture__extra-count {
+  color: var(--lark-static-white);
+  font-size: 16px;
+  left: 50%;
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 2;
+}
+
+.lark-upload-item--error.lark-upload-item--picture {
+  border: 1px solid var(--lark-function-danger-500);
+}
+
+.lark-upload-item--error.lark-upload-item--picture .lark-upload-item--picture-close {
+  color: var(--lark-function-danger-500);
+}
+
+.lark-upload-item--error.lark-upload-item--picture .lark-upload-item--picture-mask {
+  display: block;
+}
+
+.lark-upload-item--error .lark-upload-item--picture-operations,
+.lark-upload-item--picture:hover .lark-upload-item--picture-mask,
+.lark-upload-item--picture:hover .lark-upload-item--picture-operations,
+.lark-upload-item--picture__extra .lark-upload-item--picture-mask,
+.lark-upload-item--uploading .lark-upload-item--picture-mask,
+.lark-upload-item--waiting .lark-upload-item--picture-mask {
+  display: flex;
+}
+
+.lark-upload-picture-upload-trigger {
+  align-items: center;
+  border: 1px dashed var(--lark-line-border-card);
+  border-radius: 8px;
+  cursor: pointer;
+  display: flex;
+  font-size: 24px;
+  height: 80px;
+  justify-content: space-around;
+  margin: 6px 12px 6px 0;
+  width: 80px;
+}
+
+.lark-upload-picture-upload-trigger--active:hover {
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-upload-picture-upload-trigger--active:active {
+  color: var(--lark-primary-pri-600);
+}
+
+.lark-upload-picture-upload-trigger--disabled {
+  color: var(--lark-text-disabled);
+  cursor: not-allowed;
+}
+
+.ud-internal-upload:focus-visible .lark-upload-picture-upload-trigger {
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-upload-item--error,
+.lark-upload-item--error:hover {
+  border-color: var(--lark-function-danger-500);
+}
+
+.lark-upload-item--error .lark-upload-item__preview {
+  background-color: var(--lark-udtoken-upload-bg-error);
+}
+
+.lark-upload-trigger {
+  display: inline-block;
+}
+
+.lark-upload--disabled .lark-upload-drag-area {
+  cursor: not-allowed;
+}
+
+.lark-upload--disabled .lark-upload-drag-area:hover {
+  border-color: var(--lark-line-border-card);
+}
+
+.lark-upload-drag .lark-upload-trigger {
+  display: block;
+}
+
+.lark-upload-drag-area {
+  background-color: var(--lark-bg-body);
+  border: 1px dashed var(--lark-line-border-component);
+  border-radius: 8px;
+  cursor: pointer;
+  padding-bottom: 28px;
+  padding-top: 32px;
+  text-align: center;
+}
+
+.lark-upload-drag-area--active,
+.lark-upload-drag-area:hover {
+  border-color: var(--lark-primary-pri-500);
+}
+
+.lark-upload-drag-area-icon {
+  font-size: 40px;
+  line-height: 1;
+  padding-bottom: 8px;
+}
+
+.lark-upload-drag-area-description,
+.lark-upload-drag-area-title {
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.lark-upload-drag-area-title {
+  color: var(--lark-text-title);
+  margin: 0;
+}
+
+.lark-upload-drag-area-description {
+  color: var(--lark-text-placeholder);
+  margin: 0;
+}
+
+.lark-upload-drag-area--disabled .lark-upload-drag-area-description,
+.lark-upload-drag-area--disabled .lark-upload-drag-area-title {
+  color: var(--lark-text-disabled);
+}

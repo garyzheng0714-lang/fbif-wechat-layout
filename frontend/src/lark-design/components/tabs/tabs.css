@@ -1,0 +1,346 @@
+/* 由 pnpm styles 照飞书样式表生成，别手改：要改去改 fidelity.mjs 或 scripts/draft.mjs。核对用 pnpm check tabs。 */
+
+.lark-tabs {
+  flex-direction: column;
+}
+
+.lark-tabs,
+.lark-tabs__tab-bar-nav {
+  box-sizing: border-box;
+  display: flex;
+}
+
+.lark-tabs__tab-bar-nav {
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.lark-tabs__tab-extra-content {
+  box-sizing: border-box;
+  flex: none;
+}
+
+.lark-tabs__tab-bar-wrap {
+  box-sizing: border-box;
+  flex: auto;
+  position: relative;
+}
+
+.lark-tabs__tab-bar {
+  position: relative;
+}
+
+.lark-tabs__tab-bar-add {
+  box-sizing: border-box;
+  cursor: pointer;
+  display: inline-block;
+  height: 40px;
+  line-height: 40px;
+  padding: 0 15px;
+}
+
+.lark-tabs__tab-bar-add svg {
+  line-height: 1;
+}
+
+.lark-tabs__tab-bar__add-wrap {
+  display: inline-block;
+  visibility: hidden;
+}
+
+.lark-tabs__tab-bar__add-wrap--visible {
+  visibility: visible;
+}
+
+.lark-tabs__tab-bar__operation {
+  align-items: center;
+  box-sizing: border-box;
+  display: flex;
+  height: 100%;
+  visibility: hidden;
+}
+
+.lark-tabs__tab-bar__operation--enable {
+  visibility: visible;
+}
+
+.lark-tabs__tab-bar-more {
+  align-items: center;
+  box-sizing: border-box;
+  color: var(--lark-text-title);
+  display: flex;
+}
+
+.lark-tabs__tab-bar-more svg {
+  transition: transform 0.2s cubic-bezier(0.34, 0.69, 0.1, 1);
+}
+
+.lark-tabs__tab-bar-more-body {
+  align-items: center;
+  box-sizing: border-box;
+  display: flex;
+  font-weight: inherit;
+}
+
+.lark-tabs__tab-bar-more-body svg {
+  color: var(--lark-text-placeholder);
+  font-size: 12px;
+  line-height: 1;
+  margin-left: 4px;
+}
+
+.lark-tabs__tab-bar-more--selected,
+.lark-tabs__tab-bar-more--show,
+.lark-tabs__tab-bar-more:hover {
+  color: var(--lark-primary-pri-500);
+  cursor: pointer;
+}
+
+.lark-tabs__tab-bar-more--selected svg,
+.lark-tabs__tab-bar-more--show svg,
+.lark-tabs__tab-bar-more:hover svg {
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-tabs__tab-bar-more--show svg {
+  transform: rotate(180deg);
+}
+
+.lark-tabs__tab-bar-more--selected {
+  color: var(--lark-primary-pri-500);
+  height: 100%;
+}
+
+.lark-tabs__tab {
+  align-items: center;
+  border: 0;
+  box-sizing: border-box;
+  color: var(--lark-text-title);
+  cursor: pointer;
+  display: inline-flex;
+  outline: none;
+  position: relative;
+  transition: color 0.1s linear, background-color 0.1s linear, border-color 0.1s linear;
+}
+
+.lark-tabs__tab--active,
+.lark-tabs__tab:hover:not(.lark-tabs__tab--disabled) {
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-tabs__tab svg {
+  vertical-align: -0.125em;
+}
+
+.lark-tabs__tab--disabled {
+  color: var(--lark-text-disabled);
+  cursor: not-allowed;
+}
+
+.lark-tabs__tab--hidden {
+  visibility: hidden;
+}
+
+.lark-tabs__tab-bar-holder {
+  position: relative;
+}
+
+.lark-tabs__tab-bar-ink {
+  box-sizing: border-box;
+  height: 3px;
+  left: 0;
+  overflow: hidden;
+  position: absolute;
+  visibility: visible;
+  z-index: 1;
+}
+
+.lark-tabs__tab-bar-ink::before {
+  background-color: var(--lark-primary-pri-500);
+  border-radius: 3px;
+  content: "";
+  display: block;
+  height: 6px;
+  width: 100%;
+}
+
+.lark-tabs__tab-bar-ink-animated {
+  transition: width 0.3s cubic-bezier(0.34, 0.69, 0.1, 1), left 0.3s cubic-bezier(0.34, 0.69, 0.1, 1), top 0.3s cubic-bezier(0.34, 0.69, 0.1, 1);
+}
+
+.lark-tabs__tab-bar-ink--hidden {
+  visibility: hidden;
+}
+
+.lark-tabs__content {
+  flex: auto;
+  min-height: 0;
+}
+
+.lark-tabs__content,
+.lark-tabs__pane {
+  box-sizing: border-box;
+}
+
+.lark-tabs__pane--inactive {
+  display: none;
+}
+
+.lark-tabs--type-line .lark-tabs__tab-bar-holder {
+  display: flex;
+}
+
+.lark-tabs--type-line .lark-tabs__tab-bar-holder-divider {
+  background-color: var(--lark-line-divider-default);
+  bottom: 0;
+  height: 1px;
+  left: 0;
+  position: absolute;
+  right: 0;
+  z-index: 0;
+}
+
+.lark-tabs--type-line .lark-tabs__tab-bar {
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.lark-tabs--type-card .lark-tabs__content {
+  background-color: var(--lark-bg-base);
+}
+
+.lark-tabs--type-card .lark-tabs__tab-bar {
+  overflow: hidden;
+  position: relative;
+  white-space: nowrap;
+}
+
+.lark-tabs--type-card .lark-tabs__tab-bar__operation {
+  margin-left: 12px;
+}
+
+.lark-tabs--type-card .lark-tabs__tab-bar-holder {
+  display: flex;
+  margin: 0;
+}
+
+.lark-tabs--type-card .lark-tabs__tab-bar-holder::after {
+  background-color: var(--lark-N300);
+  bottom: 0;
+  content: "";
+  height: 1px;
+  position: absolute;
+  width: 100%;
+  z-index: 0;
+}
+
+.lark-tabs--type-card .lark-tabs__tab--divider::after {
+  background-color: var(--lark-line-divider-default);
+  bottom: 8px;
+  content: "";
+  position: absolute;
+  right: -1px;
+  top: 8px;
+  width: 1px;
+}
+
+.lark-tabs--type-card .lark-tabs__tab--card-with-border {
+  border: 1px solid transparent;
+}
+
+.lark-tabs--type-card .lark-tabs__tab--card-with-border--active {
+  background-color: var(--lark-bg-base);
+  border: 1px solid var(--lark-line-border-card);
+  border-bottom-color: transparent;
+  border-top-left-radius: 6px;
+  border-top-right-radius: 6px;
+  z-index: 1;
+}
+
+.lark-tabs--type-card .lark-tabs__tab-bar__operation {
+  margin: 0;
+}
+
+.lark-tabs--type-tag .lark-tabs__tab-bar {
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.lark-tabs--type-tag .lark-tabs__tab-bar-holder {
+  display: flex;
+}
+
+.lark-tabs--size-sm .lark-tabs__tab-bar-more-body svg {
+  font-size: 10px;
+}
+
+.lark-tabs--size-sm.lark-tabs--type-tag .lark-tabs__tab-bar-more {
+  padding: 0;
+}
+
+.lark-tabs-neutral-background {
+  background-color: var(--lark-udtoken-tab-se-bg-unselected);
+}
+
+.lark-tabs-primary-background {
+  background-color: var(--lark-udtoken-tab-pri-bg);
+}
+
+.lark-tabs-color-pri-text {
+  color: var(--lark-udtoken-tab-pri-text);
+}
+
+.lark-tabs-sm-border-radius {
+  border-radius: 6px;
+}
+
+/* 下面几条：真实页面上这些元素身上带的小样式类，合到一起写 */
+
+.lark-tabs--size-md .lark-tabs__tab {
+  font-size: 14px;
+  line-height: 22px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+
+.lark-tabs--size-lg .lark-tabs__tab {
+  font-size: 16px;
+  line-height: 24px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+
+.lark-tabs__tab:not(.lark-tabs__tab--active) {
+  font-weight: 400;
+}
+
+.lark-tabs__tab--active {
+  font-weight: 500;
+}
+
+.lark-tabs__tab-bar-more {
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.lark-tabs__tab-bar-more:not(.lark-tabs__tab-bar-more--selected) {
+  font-weight: 400;
+}
+
+.lark-tabs__tab-bar-more--selected {
+  font-weight: 500;
+}
+
+.lark-tabs--size-md .lark-tabs__tab-bar-more-body {
+  font-size: 14px;
+  line-height: 22px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+
+.lark-tabs--size-lg .lark-tabs__tab-bar-more-body {
+  font-size: 16px;
+  line-height: 24px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+}

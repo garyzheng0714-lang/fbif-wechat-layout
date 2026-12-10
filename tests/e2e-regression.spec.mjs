@@ -1,23 +1,44 @@
 /**
- * Playwright E2E Regression Test — 8 visual scenarios x 3 breakpoints + focused interaction regressions
+ * Playwright E2E 回归：公众号编辑器 7 个状态、FoodTalks 编辑页空状态（8）各 × 3 个断点的截图与溢出检查，加几条交互回归。
+ *
+ * 2026-12-10 编辑器换成飞书组件库（frontend/src/editor）后改成点新界面：按用户看得到的角色和名字找
+ * （tests/e2e-editor.mjs）。
  *
  * Run: npx playwright test tests/e2e-regression.spec.mjs --reporter=list
- *
- * Screenshots saved to: tests/e2e-screenshots/
+ * 截图存到 tests/e2e-screenshots/；像素基线在 tests/e2e-baselines/（不入库，npm run test:e2e:baseline 重建）。
  */
 
 import { test, expect } from '@playwright/test';
-import { loginAs } from './e2e-login.mjs';
 import path from 'path';
 import fs from 'fs';
+import {
+  BASE,
+  copyButton,
+  currentAccount,
+  emptyState,
+  expectArticleShown,
+  holdRuleRequest,
+  horizontalOverflow,
+  importBox,
+  importProgress,
+  moreCopyButton,
+  newEditorContext,
+  openAdminSection,
+  openEditor,
+  pasteIntoImportBox,
+  previewBody,
+  uploadFile,
+} from './e2e-editor.mjs';
+import { loginAsRuleAdmin } from './e2e-login.mjs';
 
-const BASE = `http://127.0.0.1:${Number(process.env.E2E_PORT || 19090)}`;
 const VISUAL_ENABLED = process.env.E2E_SKIP_VISUAL !== '1';
 const DOCX_PATH = path.resolve('tests/fixtures/tea-pyramid.docx');
 const SCREENSHOT_DIR = path.resolve('tests/e2e-screenshots');
-const E2E_USERNAME = 'e2e';
+const ACCOUNT_NAME = 'FBIF食品饮料创新';
+const SITE_ACCOUNT_NAME = '网站默认';
+// 预览头上的发文时间（frontend/src/editor/controller.ts previewDate）每分钟都变，截图时盖住。
+const PREVIEW_DATE = /^\d{4}年\d{1,2}月\d{1,2}日 \d{2}:\d{2}$/;
 
-// Ensure screenshot directory
 fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
 
 const BREAKPOINTS = [
@@ -30,66 +51,46 @@ const RESULTS = [];
 
 // ============ Helpers ============
 
-async function newAuthenticatedContext(browser, options = {}) {
-  const context = await browser.newContext(options);
-  try {
-    await loginAs(context, { username: E2E_USERNAME });
-  } catch (error) {
-    await context.close();
-    throw error;
-  }
-  return context;
-}
-
-function screenshotName(scenario, bp) {
-  return `${scenario}__${bp.name}.png`;
-}
-
-async function waitForAppReady(page) {
-  // Wait for the app to fully load (script modules executed)
-  await page.waitForSelector('.app-layout', { timeout: 15000 });
-  // Wait a bit for dynamic JS to settle
-  await page.waitForTimeout(2000);
-}
-
-async function captureAndCheck(page, scenario, bp, extraChecks = null, screenshotOptions = {}) {
-  const name = screenshotName(scenario, bp);
-  const filePath = path.join(SCREENSHOT_DIR, name);
-  const fullPage = screenshotOptions.fullPage ?? true;
-  if (VISUAL_ENABLED) {
-    await page.screenshot({ path: filePath, fullPage });
-    await expect(page).toHaveScreenshot(name, {
-      fullPage,
-      mask: [page.locator('input[type="date"]')],
-    });
-  }
-
-  const result = {
-    scenario,
-    breakpoint: bp.name,
-    screenshot: name,
-    issues: [],
-  };
-
-  // Check for horizontal overflow
-  const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
-  const clientWidth = await page.evaluate(() => document.documentElement.clientWidth);
-  if (scrollWidth > clientWidth + 5) {
-    result.issues.push(`水平溢出: scrollWidth=${scrollWidth} > clientWidth=${clientWidth}`);
-  }
-
-  // Check for JS console errors
-  const consoleErrors = [];
+function watchConsoleErrors(page) {
+  const errors = [];
   page.on('console', msg => {
-    if (msg.type() === 'error') consoleErrors.push(msg.text());
+    if (msg.type() === 'error') errors.push(msg.text());
   });
+  return errors;
+}
 
-  if (extraChecks) {
-    await extraChecks(result);
+async function captureAndCheck(page, scenario, bp, { fullPage = true } = {}) {
+  const name = `${scenario}__${bp.name}.png`;
+  if (VISUAL_ENABLED) {
+    const mask = [page.getByText(PREVIEW_DATE)];
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, name), fullPage, mask });
+    await expect(page).toHaveScreenshot(name, { fullPage, mask });
   }
-
+  const result = { scenario, breakpoint: bp.name, screenshot: name, issues: [] };
+  const overflow = await horizontalOverflow(page);
+  if (overflow > 5) result.issues.push(`水平溢出: 多出 ${overflow}px`);
   RESULTS.push(result);
   return result;
+}
+
+function noteConsoleErrors(result, errors) {
+  if (errors.length > 0) result.issues.push(`控制台错误: ${errors.join('; ')}`);
+}
+
+/** 上传样稿，等预览出文章、导入进度收起。 */
+async function uploadSample(page) {
+  await uploadFile(page, DOCX_PATH);
+  await expectArticleShown(page);
+  await expect(importProgress(page)).toBeHidden({ timeout: 30000 });
+}
+
+const readClipboardText = page => page.evaluate(() => navigator.clipboard.readText());
+const copyHtmlItem = page => page.getByRole('menuitem', { name: '复制 HTML' });
+
+/** 导入框里填一条公众号链接，按 Cmd/Ctrl+Enter 提交（框里手输的提交方式，红线 32）。 */
+async function submitLink(page, url) {
+  await importBox(page).fill(url);
+  await importBox(page).press('ControlOrMeta+Enter');
 }
 
 // ============ Test Suite ============
@@ -98,38 +99,20 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
   // ---- Scenario 1: 初始空状态 ----
   for (const bp of BREAKPOINTS) {
     test(`1-初始空状态 [${bp.name}]`, async ({ browser }) => {
-      const context = await newAuthenticatedContext(browser, {
-        viewport: { width: bp.width, height: bp.height },
-      });
+      const context = await newEditorContext(browser, bp);
       const page = await context.newPage();
-      const consoleErrors = [];
-      page.on('console', msg => {
-        if (msg.type() === 'error') consoleErrors.push(msg.text());
-      });
+      const consoleErrors = watchConsoleErrors(page);
 
-      await page.goto(BASE + '/mp/fbif', { waitUntil: 'networkidle' });
-      await waitForAppReady(page);
+      await openEditor(page);
 
-      // Verify empty state is visible
-      const emptyState = page.locator('#emptyState');
-      await expect(emptyState).toBeVisible();
-
-      // Verify preview content is hidden
-      const previewContent = page.locator('#previewContent');
-      await expect(previewContent).toBeHidden();
-
-      // Verify copy button exists
-      await expect(page.locator('#copyBtn')).toBeVisible();
-
-      // Verify sidebar upload zone exists
-      await expect(page.locator('#dropZone')).toBeVisible();
+      await expect(emptyState(page)).toBeVisible();
+      await expect(previewBody(page)).toBeHidden();
+      await expect(copyButton(page)).toBeVisible();
+      await expect(copyButton(page), '还没有文章时复制键不能点').toBeDisabled();
+      await expect(page.getByRole('button', { name: '上传文件' })).toBeVisible();
 
       const result = await captureAndCheck(page, '1-empty-state', bp);
-
-      if (consoleErrors.length > 0) {
-        result.issues.push(`控制台错误: ${consoleErrors.join('; ')}`);
-      }
-
+      noteConsoleErrors(result, consoleErrors);
       console.log(`[${bp.name}] Scenario 1 完成: ${result.issues.length} 个问题`);
       await context.close();
     });
@@ -138,50 +121,20 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
   // ---- Scenario 2: 上传 DOCX 全流程 ----
   for (const bp of BREAKPOINTS) {
     test(`2-上传DOCX全流程 [${bp.name}]`, async ({ browser }) => {
-      const context = await newAuthenticatedContext(browser, {
-        viewport: { width: bp.width, height: bp.height },
-      });
+      const context = await newEditorContext(browser, bp);
       const page = await context.newPage();
-      const consoleErrors = [];
-      page.on('console', msg => {
-        if (msg.type() === 'error') consoleErrors.push(msg.text());
-      });
+      const consoleErrors = watchConsoleErrors(page);
 
-      await page.goto(BASE + '/mp/fbif', { waitUntil: 'networkidle' });
-      await waitForAppReady(page);
+      await openEditor(page);
+      await uploadSample(page);
 
-      // Upload DOCX
-      const fileInput = page.locator('#fileInput');
-      await fileInput.setInputFiles(DOCX_PATH);
-
-      // Wait for parsing to complete (empty state should disappear)
-      await page.waitForFunction(() => {
-        const el = document.getElementById('previewContent');
-        return el && el.style.display !== 'none';
-      }, { timeout: 30000 });
-
-      // Wait a bit for rendering
-      await page.waitForTimeout(2000);
-
-      // Verify content is showing
-      const previewContent = page.locator('#previewContent');
-      await expect(previewContent).toBeVisible();
-
-      // Verify empty state is hidden
-      const emptyState = page.locator('#emptyState');
-      await expect(emptyState).toBeHidden();
-
-      // Verify article title is populated (or at least the content area has content)
-      const contentArea = page.locator('#contentArea');
-      const hasContent = await contentArea.evaluate(el => el.innerHTML.length > 0);
-      expect(hasContent).toBeTruthy();
+      await expect(previewBody(page)).toBeVisible();
+      await expect(emptyState(page)).toBeHidden();
+      await expect(page.getByText('tea-pyramid.docx', { exact: true }), '导入框下面要列出刚上传的文件').toBeVisible();
+      expect(await previewBody(page).evaluate(el => el.innerHTML.length)).toBeGreaterThan(0);
 
       const result = await captureAndCheck(page, '2-docx-upload', bp);
-
-      if (consoleErrors.length > 0) {
-        result.issues.push(`控制台错误: ${consoleErrors.join('; ')}`);
-      }
-
+      noteConsoleErrors(result, consoleErrors);
       console.log(`[${bp.name}] Scenario 2 完成: ${result.issues.length} 个问题`);
       await context.close();
     });
@@ -190,51 +143,29 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
   // ---- Scenario 3: URL 导入全流程 ----
   for (const bp of BREAKPOINTS) {
     test(`3-URL导入全流程 [${bp.name}]`, async ({ browser }) => {
-      const context = await newAuthenticatedContext(browser, {
-        viewport: { width: bp.width, height: bp.height },
-      });
+      const context = await newEditorContext(browser, bp);
       const page = await context.newPage();
-      const consoleErrors = [];
-      page.on('console', msg => {
-        if (msg.type() === 'error') consoleErrors.push(msg.text());
-      });
+      const consoleErrors = watchConsoleErrors(page);
 
-      // S5：拦截后端抓取接口返回确定性错误桩——本场景测的是「导入失败的前端
-      // 流程与错误 UI」，真实外网请求时长不可控（曾把 toHaveScreenshot 拖到
-      // 120s 超时），且外网状态会让视觉基线不稳定。
+      // 抓取接口打桩成确定的报错：这里测「导入失败的前端流程与错误提示」，真打外网时长不可控
+      // （曾把 toHaveScreenshot 拖到 120s 超时），外网状态也会让视觉基线不稳。
       await page.route('**/api/fetch-article*', route => route.fulfill({
         status: 422,
         contentType: 'application/json; charset=utf-8',
         body: JSON.stringify({ error: '无法抓取该链接（E2E 测试桩）' }),
       }));
 
-      await page.goto(BASE + '/mp/fbif', { waitUntil: 'networkidle' });
-      await waitForAppReady(page);
+      await openEditor(page);
+      await submitLink(page, 'https://mp.weixin.qq.com/s/test-article');
 
-      // Type URL and fetch。当前 UI 没有独立抓取按钮（旧 #urlFetchBtn 已随导入改版
-      // 删除）：粘贴到 #urlInput 自动触发导入，等价入口是页面暴露的 window.fetchArticle()。
-      const urlInput = page.locator('#urlInput');
-      await urlInput.fill('https://mp.weixin.qq.com/s/test-article');
-      await page.evaluate(() => window.fetchArticle());
-
-      // Wait for the deterministic error state to render
-      await page.locator('#error').waitFor({ state: 'visible', timeout: 15000 }).catch(() => {});
-      await page.waitForTimeout(1000);
-
-      // Check for error display (expected since URL is fake)
-      const errorEl = page.locator('#error');
-      const errorText = await errorEl.textContent();
-      const isErrorVisible = await errorEl.isVisible();
+      const error = page.getByRole('alert');
+      await expect(error, '抓取失败要在左栏给出提示').toBeVisible({ timeout: 15000 });
+      await expect(emptyState(page), '抓取失败不出残缺预览').toBeVisible();
 
       const result = await captureAndCheck(page, '3-url-import', bp);
-      result.fetchResult = isErrorVisible ? 'error' : 'success';
-      result.fetchMessage = errorText;
-
-      if (consoleErrors.length > 0) {
-        result.issues.push(`控制台错误: ${consoleErrors.join('; ')}`);
-      }
-
-      console.log(`[${bp.name}] Scenario 3 完成: ${result.fetchResult}, ${result.issues.length} 个问题`);
+      result.fetchMessage = await error.textContent();
+      noteConsoleErrors(result, consoleErrors);
+      console.log(`[${bp.name}] Scenario 3 完成: "${result.fetchMessage}", ${result.issues.length} 个问题`);
       await context.close();
     });
   }
@@ -242,52 +173,29 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
   // ---- Scenario 4: 排版完成状态 ----
   for (const bp of BREAKPOINTS) {
     test(`4-排版完成状态 [${bp.name}]`, async ({ browser }) => {
-      const context = await newAuthenticatedContext(browser, {
-        viewport: { width: bp.width, height: bp.height },
-      });
+      const context = await newEditorContext(browser, bp);
       const page = await context.newPage();
-      const consoleErrors = [];
-      page.on('console', msg => {
-        if (msg.type() === 'error') consoleErrors.push(msg.text());
-      });
+      const consoleErrors = watchConsoleErrors(page);
 
-      await page.goto(BASE + '/mp/fbif', { waitUntil: 'networkidle' });
-      await waitForAppReady(page);
-
-      // Upload DOCX to get to "done" state
-      const fileInput = page.locator('#fileInput');
-      await fileInput.setInputFiles(DOCX_PATH);
-
-      // Wait for content to appear
-      await page.waitForFunction(() => {
-        const el = document.getElementById('previewContent');
-        return el && el.style.display !== 'none';
-      }, { timeout: 30000 });
-
-      await page.waitForTimeout(3000);
+      await openEditor(page);
+      await uploadSample(page);
 
       const result = await captureAndCheck(page, '4-layout-done', bp);
 
-      // Verify footer is visible
-      const wxFooter = page.locator('#wxFooter');
-      const footerVisible = await wxFooter.isVisible();
-      result.footerVisible = footerVisible;
-
-      // Check bottom bar styling (white background, centered divider)
-      if (footerVisible) {
-        const footerBg = await wxFooter.evaluate(el => getComputedStyle(el).backgroundColor);
-        result.footerBg = footerBg;
-        // Should be white-ish (rgb(255, 255, 255) or similar)
-        if (!footerBg.includes('255, 255, 255') && !footerBg.includes('transparent')) {
-          result.issues.push(`底部栏背景不是白色: ${footerBg}`);
+      // 预览底部是微信式底栏（红线 6）：账号头像在，底下是白底。
+      const footerAvatar = page.getByRole('img', { name: ACCOUNT_NAME, exact: true });
+      await expect(footerAvatar, '预览底部要有微信式底栏').toBeVisible();
+      const footerBg = await footerAvatar.evaluate(el => {
+        for (let node = el; node; node = node.parentElement) {
+          const bg = getComputedStyle(node).backgroundColor;
+          if (bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') return bg;
         }
-      }
+        return 'transparent';
+      });
+      expect(footerBg, '底栏背景必须是白色').toBe('rgb(255, 255, 255)');
 
-      if (consoleErrors.length > 0) {
-        result.issues.push(`控制台错误: ${consoleErrors.join('; ')}`);
-      }
-
-      console.log(`[${bp.name}] Scenario 4 完成: footer=${footerVisible}, ${result.issues.length} 个问题`);
+      noteConsoleErrors(result, consoleErrors);
+      console.log(`[${bp.name}] Scenario 4 完成: footer=${footerBg}, ${result.issues.length} 个问题`);
       await context.close();
     });
   }
@@ -295,56 +203,23 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
   // ---- Scenario 5: 复制成功状态 ----
   for (const bp of BREAKPOINTS) {
     test(`5-复制成功状态 [${bp.name}]`, async ({ browser }) => {
-      const context = await newAuthenticatedContext(browser, {
-        viewport: { width: bp.width, height: bp.height },
-        permissions: ['clipboard-read', 'clipboard-write'],
-      });
+      const context = await newEditorContext(browser, { ...bp, clipboard: true });
       const page = await context.newPage();
-      const consoleErrors = [];
-      page.on('console', msg => {
-        if (msg.type() === 'error') consoleErrors.push(msg.text());
-      });
+      const consoleErrors = watchConsoleErrors(page);
 
-      await page.goto(BASE + '/mp/fbif', { waitUntil: 'networkidle' });
-      await waitForAppReady(page);
+      await openEditor(page);
+      await uploadSample(page);
 
-      // Upload DOCX first
-      const fileInput = page.locator('#fileInput');
-      await fileInput.setInputFiles(DOCX_PATH);
-
-      await page.waitForFunction(() => {
-        const el = document.getElementById('previewContent');
-        return el && el.style.display !== 'none';
-      }, { timeout: 30000 });
-
-      await page.waitForTimeout(3000);
-
-      // Click copy button
-      const copyBtn = page.locator('#copyBtn');
-      await copyBtn.click();
-
-      // Wait for copy success indicator
-      await page.waitForTimeout(2000);
+      await copyButton(page).click();
+      // 只写「已复制」：带「N 张图缺失」就是复制层缺图（红线 9）。
+      await expect(copyButton(page)).toHaveText('已复制', { timeout: 15000 });
+      // 复制只复制不跳转，去后台粘贴的入口由人点开（红线 8）。
+      await expect(page.getByRole('link', { name: '公众号后台' })).toBeVisible();
+      await expect(page).toHaveURL(`${BASE}/mp/fbif`);
 
       const result = await captureAndCheck(page, '5-copy-success', bp);
-
-      // Check if copy success message appeared
-      const copySuccess = page.locator('#copySuccess');
-      const successVisible = await copySuccess.isVisible();
-      result.copySuccessVisible = successVisible;
-
-      // Check button feedback
-      const btnText = await copyBtn.textContent();
-      result.copyBtnText = btnText;
-      const copyWarning = await page.evaluate(() => window._copyImageWarning || 0);
-      expect(copyWarning).toBe(0);
-      expect(btnText).toBe('✓ 已复制');
-
-      if (consoleErrors.length > 0) {
-        result.issues.push(`控制台错误: ${consoleErrors.join('; ')}`);
-      }
-
-      console.log(`[${bp.name}] Scenario 5 完成: success=${successVisible}, btn="${btnText}", ${result.issues.length} 个问题`);
+      noteConsoleErrors(result, consoleErrors);
+      console.log(`[${bp.name}] Scenario 5 完成: ${result.issues.length} 个问题`);
       await context.close();
     });
   }
@@ -352,153 +227,83 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
   // ---- Scenario 6: 抓取失败状态 ----
   for (const bp of BREAKPOINTS) {
     test(`6-抓取失败状态 [${bp.name}]`, async ({ browser }) => {
-      const context = await newAuthenticatedContext(browser, {
-        viewport: { width: bp.width, height: bp.height },
-      });
+      const context = await newEditorContext(browser, bp);
       const page = await context.newPage();
-      const consoleErrors = [];
-      page.on('console', msg => {
-        if (msg.type() === 'error') consoleErrors.push(msg.text());
-      });
+      const consoleErrors = watchConsoleErrors(page);
 
-      // S5：拦截后端抓取接口返回确定性 500——本场景测「抓取失败的错误 UI」，
-      // 真实打无效域名的时长与文案都不可控（同场景 3 的教训）。
+      // 抓取接口打桩成确定的 500：测「抓取失败的错误提示」，真打无效域名的时长与文案都不可控（同场景 3）。
       await page.route('**/api/fetch-article*', route => route.fulfill({
         status: 500,
         contentType: 'application/json; charset=utf-8',
         body: JSON.stringify({ error: '抓取服务暂时不可用（E2E 测试桩）' }),
       }));
 
-      await page.goto(BASE + '/mp/fbif', { waitUntil: 'networkidle' });
-      await waitForAppReady(page);
+      await openEditor(page);
+      // 公众号形状的链接（别的域名会被当成正文排版，不走抓取）。
+      await submitLink(page, 'https://mp.weixin.qq.com/s/e2e-fetch-error');
 
-      // Type a WeChat-shaped URL（非公众号域名会被自动识别成正文文字而非链接）and fetch.
-      // 旧 #urlFetchBtn 已删：等价入口是 window.fetchArticle()。
-      const urlInput = page.locator('#urlInput');
-      await urlInput.fill('https://mp.weixin.qq.com/s/e2e-fetch-error');
-      await page.evaluate(() => window.fetchArticle());
-
-      // Wait for the deterministic error state to render
-      await page.locator('#error').waitFor({ state: 'visible', timeout: 15000 }).catch(() => {});
-      await page.waitForTimeout(1000);
+      const error = page.getByRole('alert');
+      await expect(error, '抓取失败后要显示错误信息').toBeVisible({ timeout: 15000 });
 
       const result = await captureAndCheck(page, '6-fetch-error', bp);
-
-      // Verify error message is displayed
-      const errorEl = page.locator('#error');
-      const errorVisible = await errorEl.isVisible();
-      const errorText = await errorEl.textContent();
-      result.errorVisible = errorVisible;
-      result.errorText = errorText;
-
-      if (!errorVisible) {
-        result.issues.push('抓取失败后未显示错误信息');
-      }
-
-      if (consoleErrors.length > 0) {
-        result.issues.push(`控制台错误: ${consoleErrors.join('; ')}`);
-      }
-
-      console.log(`[${bp.name}] Scenario 6 完成: error="${errorText}", ${result.issues.length} 个问题`);
+      result.errorText = await error.textContent();
+      noteConsoleErrors(result, consoleErrors);
+      console.log(`[${bp.name}] Scenario 6 完成: error="${result.errorText}", ${result.issues.length} 个问题`);
       await context.close();
     });
   }
 
   // ---- Scenario 7: 规则后台视图 ----
+  // 原来用的是没有规则后台权限的账号，入口看不见就整段跳过；现在用规则管理员从侧边栏点进去。
   for (const bp of BREAKPOINTS) {
     test(`7-规则后台视图 [${bp.name}]`, async ({ browser }) => {
-      const context = await newAuthenticatedContext(browser, {
-        viewport: { width: bp.width, height: bp.height },
-      });
+      const context = await browser.newContext({ viewport: { width: bp.width, height: bp.height } });
+      await loginAsRuleAdmin(context);
       const page = await context.newPage();
-      const consoleErrors = [];
-      page.on('console', msg => {
-        if (msg.type() === 'error') consoleErrors.push(msg.text());
-      });
+      const consoleErrors = watchConsoleErrors(page);
 
-      await page.goto(BASE + '/mp/fbif', { waitUntil: 'networkidle' });
-      await waitForAppReady(page);
+      await openEditor(page);
+      await openAdminSection(page, '排版规则');
+      await expect(page).toHaveURL(/\/admin\/rules/);
+      await expect(page.getByRole('textbox', { name: '规则名称' })).toBeVisible();
+      await expect(page.getByLabel('排版样张')).toBeVisible();
 
-      // Click the rule settings entry inside the signed-in identity menu.
-      await page.locator('.rail-foot .user-identity-trigger').click();
-      const adminBtn = page.locator('.user-identity-menu #adminLockBtn');
-      const adminEntryVisible = await adminBtn.isVisible();
-      if (adminEntryVisible) {
-        await adminBtn.click();
-        await page.waitForTimeout(2000);
-      }
-
-      // 768px 正好是 admin-panel.css 的响应式边界。页面启动时会把裸 CSS URL 换成
-      // 带构建号的 URL；换链期间旧缓存可能仍把 overlay 当成 app-layout 内的绝对定位，
-      // 即使 padding/max-width 已经相同，截图仍会随机上下偏移一个顶栏高度。这里等待
-      // 最终样式合同全部落稳：overlay 固定铺满视口，tablet 抽屉保留 12px 安全边距。
-      if (bp.width === 768 && adminEntryVisible) {
-        await expect(page.locator('.admin-overlay')).toHaveCSS('padding', '12px');
-        await expect(page.locator('.admin-overlay')).toHaveCSS('position', 'fixed');
-        await expect(page.locator('.admin-overlay')).toHaveCSS('top', '0px');
-        await expect(page.locator('.admin-dialog')).toHaveCSS('max-width', '744px');
-        await expect.poll(async () => (await page.locator('.admin-dialog').boundingBox())?.y)
-          .toBe(12);
-      }
-
-      // 固定定位的浮层不能用 fullPage 拼接截图：页面比 viewport 高时，Chromium 会把
-      // fixed 元素随机放在首屏或下一拼接片，造成 60px 假差异。规则后台只验可见视口。
-      const result = await captureAndCheck(page, '7-rule-admin', bp, null, { fullPage: false });
-
-      // Check if admin panel is open
-      const adminPanel = page.locator('#adminPanel, .admin-panel, [class*="admin"]');
-      const adminVisible = await adminPanel.first().isVisible().catch(() => false);
-      result.adminVisible = adminVisible;
-
-      if (consoleErrors.length > 0) {
-        result.issues.push(`控制台错误: ${consoleErrors.join('; ')}`);
-      }
-
-      console.log(`[${bp.name}] Scenario 7 完成: admin=${adminVisible}, ${result.issues.length} 个问题`);
+      // 只截可见视口：后台页头固定在上面，整页拼接截图会把它随机放进不同的拼接片。
+      const result = await captureAndCheck(page, '7-rule-admin', bp, { fullPage: false });
+      noteConsoleErrors(result, consoleErrors);
+      console.log(`[${bp.name}] Scenario 7 完成: ${result.issues.length} 个问题`);
       await context.close();
     });
   }
 
-  // ---- Scenario 8: 网站渠道视图 ----
+  // ---- Scenario 8: FoodTalks 编辑页（网站渠道）空状态 ----
   for (const bp of BREAKPOINTS) {
     test(`8-网站渠道视图 [${bp.name}]`, async ({ browser }) => {
-      const context = await newAuthenticatedContext(browser, {
-        viewport: { width: bp.width, height: bp.height },
-      });
+      const context = await newEditorContext(browser, bp);
       const page = await context.newPage();
-      const consoleErrors = [];
-      page.on('console', msg => {
-        if (msg.type() === 'error') consoleErrors.push(msg.text());
-      });
+      const consoleErrors = watchConsoleErrors(page);
 
-      // Navigate to FoodTalks site channel
-      await page.goto(BASE + '/ft/default', { waitUntil: 'networkidle' });
-      await waitForAppReady(page);
+      // 写错的 /ft/<账号> 落到网站默认账号（红线 21），地址栏改成它。
+      await openEditor(page, '/ft/default');
+      await expect(page).toHaveURL(`${BASE}/ft/ft-default`);
+      // 旧页面的渠道 tab 已随两层切换器删掉（红线 2）：认左栏第一行的账号是网站账号。
+      await expect(currentAccount(page, SITE_ACCOUNT_NAME), '左栏第一行是网站账号').toBeVisible();
+      await expect(page.getByRole('region', { name: '文章顶部信息' }), 'FoodTalks 编辑页左栏有文章顶部信息').toBeVisible();
+      await expect(page.getByRole('region', { name: '文章底部拖尾' })).toBeVisible();
+      await expect(emptyState(page)).toBeVisible();
+      await expect(copyButton(page), '还没有文章时复制键不能点').toBeDisabled();
+      await expect(moreCopyButton(page)).toBeDisabled();
 
       const result = await captureAndCheck(page, '8-site-channel', bp);
-
-      // Verify FoodTalks channel is active：旧 [data-channel] 渠道 tab 已随两层切换器
-      // 删除（红线 #2），现在验证左栏导入卡账号菜单显示的是网站渠道账号。
-      const acctName = await page.locator('.acct-trigger-name').textContent().catch(() => '');
-      result.ftChannelActive = /网站/.test(acctName || '');
-
-      // Verify sidebar has site-specific class
-      const sidebar = page.locator('.sidebar');
-      const sidebarClass = await sidebar.getAttribute('class');
-      result.sidebarClass = sidebarClass;
-
-      if (consoleErrors.length > 0) {
-        result.issues.push(`控制台错误: ${consoleErrors.join('; ')}`);
-      }
-
-      console.log(`[${bp.name}] Scenario 8 完成: ft=${result.ftChannelActive}, ${result.issues.length} 个问题`);
+      noteConsoleErrors(result, consoleErrors);
+      console.log(`[${bp.name}] Scenario 8 完成: ${result.issues.length} 个问题`);
       await context.close();
     });
   }
 
   // ---- Scenario 9: 更多文章编辑必须实时反映到右侧预览 ----
   test('9-更多文章链接抓取后实时更新预览', async ({ browser }) => {
-    const context = await newAuthenticatedContext(browser, { viewport: { width: 1440, height: 900 } });
+    const context = await newEditorContext(browser);
     const page = await context.newPage();
     const nextURL = 'https://mp.weixin.qq.com/s/e2e-live-preview';
     const nextCover = 'https://example.com/e2e-live-preview.png';
@@ -507,8 +312,7 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
       'base64',
     );
 
-    // 抓取元数据与远程封面均走确定性桩：本场景只验证「左侧成功后右侧立即换卡」，
-    // 不把微信限流或图片 CORS 混进交互合同。
+    // 抓取元数据与远程封面都走确定的桩：这里只验「左边抓到后右边立刻换卡」，不把微信限流或图片跨域混进来。
     await page.route('**/api/fetch-article-meta', route => route.fulfill({
       status: 200,
       contentType: 'application/json; charset=utf-8',
@@ -525,47 +329,42 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
       body: tinyPNG,
     }));
 
-    await page.goto(BASE + '/mp/fbif', { waitUntil: 'networkidle' });
-    await waitForAppReady(page);
-    await page.locator('#fileInput').setInputFiles(DOCX_PATH);
-    await page.waitForFunction(() => {
-      const el = document.getElementById('previewContent');
-      return el && el.style.display !== 'none';
-    }, { timeout: 30000 });
+    await openEditor(page);
+    await uploadSample(page);
 
-    const urlInputs = page.locator('#moreArticlesEditor .ma-url');
+    const urlInputs = page.getByRole('textbox', { name: '粘贴公众号链接自动抓取' });
     await expect(urlInputs).toHaveCount(3);
-    const oldThirdLink = page.locator('#contentArea a[href*="2652906407"]');
+    const oldThirdLink = previewBody(page).locator('a[href*="2652906407"]');
     await expect(oldThirdLink).toHaveCount(1);
     const oldPreviewSrc = await oldThirdLink.locator('img').getAttribute('src');
 
     await urlInputs.nth(2).fill(nextURL);
-    const thirdCard = page.locator('#moreArticlesEditor .ma-card').nth(2);
-    await expect(thirdCard.locator('.ma-card-status')).toHaveText('✓ 已抓取', { timeout: 20000 });
+    // 第 3 篇那张卡：同时含「第 3 篇」和链接框的最里层那块。
+    const thirdCard = page.locator('div')
+      .filter({ has: page.getByText('第 3 篇', { exact: true }) })
+      .filter({ has: urlInputs })
+      .last();
+    await expect(thirdCard.getByText('已抓取', { exact: true })).toBeVisible({ timeout: 20000 });
 
-    const nextLink = page.locator(`#contentArea a[href="${nextURL}"]`);
+    const nextLink = previewBody(page).locator(`a[href="${nextURL}"]`);
     await expect(nextLink).toHaveCount(1);
     const nextPreviewSrc = await nextLink.locator('img').getAttribute('src');
     expect(nextPreviewSrc).toMatch(/^data:image\/png;base64,/);
     expect(nextPreviewSrc).not.toBe(oldPreviewSrc);
-    const savedCards = await page.evaluate(() => JSON.parse(localStorage.getItem('more_articles_v1::fbif') || '[]'));
-    expect(savedCards[2]?.title).toBe('新增文章必须实时出现在右侧预览');
+    await expect.poll(() => page.evaluate(() => (
+      JSON.parse(localStorage.getItem('more_articles_v1::fbif') || '[]')[2]?.title
+    )), { message: '抓到的那篇要记进本机，刷新后还在' }).toBe('新增文章必须实时出现在右侧预览');
 
     await context.close();
   });
 
   // ---- Scenario 10: 浏览器拒绝两种剪贴板写法时必须明确失败 ----
   test('10-剪贴板权限失败不得显示复制成功', async ({ browser }) => {
-    const context = await newAuthenticatedContext(browser, { viewport: { width: 1440, height: 900 } });
+    const context = await newEditorContext(browser);
     const page = await context.newPage();
 
-    await page.goto(BASE + '/mp/fbif', { waitUntil: 'networkidle' });
-    await waitForAppReady(page);
-    await page.locator('#fileInput').setInputFiles(DOCX_PATH);
-    await page.waitForFunction(() => {
-      const el = document.getElementById('previewContent');
-      return el && el.style.display !== 'none';
-    }, { timeout: 30000 });
+    await openEditor(page);
+    await uploadSample(page);
 
     await page.evaluate(() => {
       Object.defineProperty(navigator, 'clipboard', {
@@ -580,17 +379,9 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
       });
     });
 
-    const copyButton = page.locator('#copyBtn');
-    await copyButton.click();
-    await expect(copyButton).toHaveText('复制失败');
-    await expect(copyButton).not.toHaveClass(/\bcopied\b/);
-    await expect(page.locator('#copySuccess')).toBeHidden();
-    await expect(page.locator('#copyPasteHint')).toHaveCount(0);
-    const copyLog = await page.evaluate(() => (
-      window.getConvLog().findLast(entry => entry.msg === '复制失败')
-    ));
-    expect(copyLog).toMatchObject({ level: 'error', msg: '复制失败' });
-    expect(copyLog.detail.artifactHash).toMatch(/^[0-9a-f]{8}$/);
+    await copyButton(page).click();
+    await expect(copyButton(page)).toHaveText('复制失败');
+    await expect(page.getByRole('link', { name: '公众号后台' }), '没复制成功就不给去后台粘贴的入口').toHaveCount(0);
 
     await context.close();
   });
@@ -604,21 +395,14 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
         width: Math.floor(1440 / scale),
         height: Math.floor(900 / scale),
       };
-      const context = await newAuthenticatedContext(browser, {
-        viewport: { width: bp.width, height: bp.height },
-      });
+      const context = await newEditorContext(browser, bp);
       const page = await context.newPage();
 
-      await page.goto(BASE + '/mp/fbif', { waitUntil: 'networkidle' });
-      await waitForAppReady(page);
-      await page.locator('#fileInput').setInputFiles(DOCX_PATH);
-      await page.waitForFunction(() => {
-        const el = document.getElementById('previewContent');
-        return el && el.style.display !== 'none';
-      }, { timeout: 30000 });
+      await openEditor(page);
+      await uploadSample(page);
 
-      await expect(page.locator('.global-channel-bar')).toBeVisible();
-      await expect(page.locator('#copyBtn')).toBeVisible();
+      await expect(importBox(page)).toBeVisible();
+      await expect(copyButton(page)).toBeVisible();
       const result = await captureAndCheck(page, `11-browser-zoom-${zoom}`, bp);
       expect(result.issues).toEqual([]);
 
@@ -627,60 +411,58 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
   }
 
   // ---- Scenario 12: 规则 API 弱网期间输出保持 fail-closed，响应后自动解锁 ----
-  test('12-规则 API 延迟期间禁用复制并在解析后恢复', async ({ browser }) => {
-    const context = await newAuthenticatedContext(browser, { viewport: { width: 1440, height: 900 } });
+  // 规则没经服务端确认（取中、失败、只有本机缓存）时复制键锁住，导入框照常能用；快捷键也绕不过去（红线 26）。
+  test('12-规则 API 延迟期间不放行复制，取回后恢复', async ({ browser }) => {
+    const context = await newEditorContext(browser, { clipboard: true });
     const page = await context.newPage();
-    let releaseRuleRequest;
-    let markRuleRequest;
-    const ruleRequestHeld = new Promise(resolve => { releaseRuleRequest = resolve; });
-    const ruleRequestSeen = new Promise(resolve => { markRuleRequest = resolve; });
+    const TEXT = '规则还没取回来时粘进来的一段正文。';
+    const hold = await holdRuleRequest(page);
 
-    await page.route('**/api/rules/active?**', async route => {
-      markRuleRequest();
-      await ruleRequestHeld;
-      await route.continue();
-    });
-
-    const navigation = page.goto(BASE + '/mp/fbif', { waitUntil: 'networkidle' });
-    await ruleRequestSeen;
+    await page.goto(BASE + '/mp/fbif', { waitUntil: 'domcontentloaded' });
+    await hold.seen;
+    const ruleResponse = page.waitForResponse(response => response.url().includes('/api/rules/active'));
     try {
-      await expect(page.locator('#copyBtn')).toBeDisabled();
-      await expect.poll(() => page.evaluate(() => window._activeRuleState)).toBe('loading');
+      await pasteIntoImportBox(page, TEXT);
+      await expect(previewBody(page)).toContainText(TEXT, { timeout: 15000 });
+      await expect(copyButton(page), '规则没确认前复制键不能点').toBeDisabled();
+
+      await page.evaluate(() => navigator.clipboard.writeText('复制前的剪贴板'));
+      await importBox(page).blur();
+      await page.keyboard.press('ControlOrMeta+Enter');
+      await expect(copyButton(page), '按快捷键复制也被规则门拦下').toHaveText('规则未就绪');
+      expect(await readClipboardText(page), '规则没确认不得写剪贴板').toBe('复制前的剪贴板');
+      await expect(page.getByRole('link', { name: '公众号后台' })).toHaveCount(0);
     } finally {
-      releaseRuleRequest();
+      hold.release();
     }
-    await navigation;
-    await waitForAppReady(page);
-    await expect.poll(() => page.evaluate(() => window._activeRuleState)).toBe('resolved');
-    await expect(page.locator('#copyBtn')).toBeEnabled();
+    await ruleResponse;
+
+    await expect(copyButton(page), '规则取回后复制键能点').toBeEnabled({ timeout: 15000 });
+    await copyButton(page).click();
+    await expect(copyButton(page)).toHaveText('已复制', { timeout: 15000 });
+    expect(await readClipboardText(page)).toContain(TEXT);
 
     await context.close();
   });
 
-  // ---- Scenario 13: 网站分裂按钮复制当前最终 HTML 源码 ----
+  // ---- Scenario 13: FoodTalks 复制键旁的下拉里「复制 HTML」写进剪贴板 ----
   test('13-网站复制 HTML 写入真实剪贴板并保留 CMS 结构', async ({ browser }) => {
-    const context = await newAuthenticatedContext(browser, {
-      viewport: { width: 1440, height: 900 },
-      permissions: ['clipboard-read', 'clipboard-write'],
-    });
+    const context = await newEditorContext(browser, { clipboard: true });
     const page = await context.newPage();
 
-    await page.goto(BASE + '/ft/ft-default', { waitUntil: 'networkidle' });
-    await waitForAppReady(page);
-    await page.locator('#fileInput').setInputFiles(DOCX_PATH);
-    await page.waitForFunction(() => {
-      const el = document.getElementById('previewContent');
-      return el && el.style.display !== 'none';
-    }, { timeout: 30000 });
+    await openEditor(page, '/ft/ft-default');
+    await uploadSample(page);
+    await page.evaluate(() => navigator.clipboard.writeText('复制前的剪贴板'));
 
-    await page.locator('#copyMenuBtn').click();
-    await expect(page.locator('#copyMenuBtn')).toHaveAttribute('aria-expanded', 'true');
-    await expect(page.getByRole('menuitem', { name: '复制 HTML' })).toBeVisible();
-    await page.getByRole('menuitem', { name: '复制 HTML' }).click();
+    await moreCopyButton(page).click();
+    await expect(copyHtmlItem(page)).toBeVisible();
+    await copyHtmlItem(page).click();
+    await expect(copyHtmlItem(page), '点完菜单收起').toBeHidden();
 
-    await expect(page.locator('#copyMenu')).toBeHidden();
-    await expect(page.locator('#copySuccess')).toHaveText('已复制 HTML 源码');
-    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    await expect(copyButton(page), '复制 HTML 成功要在复制键上报出来').toHaveText('已复制 HTML', { timeout: 15000 });
+    await expect.poll(() => readClipboardText(page), { message: '复制 HTML 要写进剪贴板', timeout: 15000 })
+      .not.toBe('复制前的剪贴板');
+    const copied = await readClipboardText(page);
     expect(copied).toMatch(/^\s*</);
     expect(copied).toContain('<h2');
     expect(copied).toContain('<strong>');
@@ -693,67 +475,57 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
     await context.close();
   });
 
+  // ---- Scenario 14: 复制键和下拉键在三个断点等高、对齐、同一套尺寸 ----
   test('14-网站复制分体按钮在桌面、平板和手机断点保持统一几何', async ({ browser }) => {
+    const heights = [];
     for (const bp of BREAKPOINTS) {
-      const context = await newAuthenticatedContext(browser, {
-        viewport: { width: bp.width, height: bp.height },
-      });
+      const context = await newEditorContext(browser, bp);
       const page = await context.newPage();
-      await page.goto(BASE + '/ft/ft-default', { waitUntil: 'networkidle' });
-      await waitForAppReady(page);
+      await openEditor(page, '/ft/ft-default');
 
-      const geometry = await page.evaluate(() => {
-        const root = document.getElementById('copySplit').getBoundingClientRect();
-        const primary = document.getElementById('copyBtn').getBoundingClientRect();
-        const toggle = document.getElementById('copyMenuBtn').getBoundingClientRect();
-        return {
-          rootHeight: root.height,
-          primaryHeight: primary.height,
-          toggleHeight: toggle.height,
-          primaryBottom: primary.bottom,
-          toggleBottom: toggle.bottom,
-        };
-      });
-      const expectedHeight = bp.width <= 820 ? 44 : 36;
-      expect(geometry.rootHeight).toBe(expectedHeight);
-      expect(geometry.primaryHeight).toBe(expectedHeight);
-      expect(geometry.toggleHeight).toBe(expectedHeight);
-      expect(geometry.primaryBottom).toBe(geometry.toggleBottom);
-      await expect(page.locator('#copyBtn')).toHaveAttribute('aria-label', '复制全文');
+      await expect(copyButton(page)).toHaveAccessibleName('复制全文');
+      const primary = await copyButton(page).boundingBox();
+      const toggle = await moreCopyButton(page).boundingBox();
+      expect(Math.abs(primary.height - toggle.height), `[${bp.name}] 两个键等高`).toBeLessThanOrEqual(1);
+      expect(Math.abs(primary.y - toggle.y), `[${bp.name}] 两个键顶边对齐`).toBeLessThanOrEqual(1);
+      expect(Math.abs((primary.y + primary.height) - (toggle.y + toggle.height)), `[${bp.name}] 两个键底边对齐`).toBeLessThanOrEqual(1);
+      expect(Math.abs(toggle.width - toggle.height), `[${bp.name}] 下拉键是方的`).toBeLessThanOrEqual(1);
+      expect(toggle.x, `[${bp.name}] 下拉键紧跟在复制键右边`).toBeGreaterThanOrEqual(primary.x + primary.width);
+      expect(toggle.x + toggle.width, `[${bp.name}] 下拉键不出屏`).toBeLessThanOrEqual(bp.width);
+      heights.push(primary.height);
 
       await context.close();
     }
+    expect(new Set(heights).size, `三个断点同一个高度：${heights.join(' / ')}`).toBe(1);
   });
 
+  // ---- Scenario 15: FoodTalks 规则没取回时复制键和下拉键一起锁住 ----
   test('15-网站规则加载期间锁定整个复制分体按钮', async ({ browser }) => {
-    const context = await newAuthenticatedContext(browser, { viewport: { width: 768, height: 1024 } });
+    const context = await newEditorContext(browser, { width: 768, height: 1024, clipboard: true });
     const page = await context.newPage();
-    let releaseRuleRequest;
-    let markRuleRequest;
-    const ruleRequestHeld = new Promise(resolve => { releaseRuleRequest = resolve; });
-    const ruleRequestSeen = new Promise(resolve => { markRuleRequest = resolve; });
+    const TEXT = '规则还没取回来时粘进网站编辑页的一段正文。';
+    const hold = await holdRuleRequest(page);
 
-    await page.route('**/api/rules/active?**', async route => {
-      markRuleRequest();
-      await ruleRequestHeld;
-      await route.continue();
-    });
-
-    const navigation = page.goto(BASE + '/ft/ft-default', { waitUntil: 'networkidle' });
-    await ruleRequestSeen;
+    await page.goto(BASE + '/ft/ft-default', { waitUntil: 'domcontentloaded' });
+    await hold.seen;
+    const ruleResponse = page.waitForResponse(response => response.url().includes('/api/rules/active'));
     try {
-      await expect(page.locator('#copyBtn')).toBeDisabled();
-      await expect(page.locator('#copyMenuBtn')).toBeDisabled();
-      await expect(page.locator('#copyHtmlBtn')).toBeDisabled();
-      await expect(page.locator('#copyMenu')).toBeHidden();
+      await pasteIntoImportBox(page, TEXT);
+      await expect(previewBody(page)).toContainText(TEXT, { timeout: 15000 });
+      await expect(copyButton(page), '规则没确认前复制键不能点').toBeDisabled();
+      await expect(moreCopyButton(page), '规则没确认前下拉键也不能点').toBeDisabled();
+      await expect(copyHtmlItem(page)).toHaveCount(0);
     } finally {
-      releaseRuleRequest();
+      hold.release();
     }
-    await navigation;
-    await waitForAppReady(page);
-    await expect(page.locator('#copyBtn')).toBeEnabled();
-    await expect(page.locator('#copyMenuBtn')).toBeEnabled();
-    await expect(page.locator('#copyHtmlBtn')).toBeEnabled();
+    await ruleResponse;
+
+    await expect(copyButton(page), '规则取回后复制键能点').toBeEnabled({ timeout: 15000 });
+    await expect(moreCopyButton(page), '规则取回后下拉键能点').toBeEnabled();
+    await page.evaluate(() => navigator.clipboard.writeText('复制前的剪贴板'));
+    await moreCopyButton(page).click();
+    await copyHtmlItem(page).click();
+    await expect.poll(() => readClipboardText(page), { message: '规则取回后能复制 HTML', timeout: 15000 }).toContain(TEXT);
 
     await context.close();
   });

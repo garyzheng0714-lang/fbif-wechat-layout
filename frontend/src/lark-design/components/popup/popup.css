@@ -1,0 +1,146 @@
+/* 由 pnpm styles 照飞书样式表生成，别手改：要改去改 fidelity.mjs 或 scripts/draft.mjs。核对用 pnpm check popup。 */
+
+.ud-slide-up-appear,
+.ud-slide-up-enter,
+.ud-slide-up-leave {
+  animation-duration: 0.2s;
+  animation-fill-mode: both;
+  animation-play-state: paused;
+}
+
+.ud-slide-up-appear.ud-slide-up-appear-active,
+.ud-slide-up-enter.ud-slide-up-enter-active {
+  animation-name: udSlideUpIn;
+  animation-play-state: running;
+}
+
+.ud-slide-up-leave.ud-slide-up-leave-active {
+  animation-name: udSlideUpOut;
+  animation-play-state: running;
+  pointer-events: none;
+}
+
+.ud-slide-up-appear,
+.ud-slide-up-enter {
+  opacity: 0;
+}
+
+.ud-slide-up-appear,
+.ud-slide-up-enter,
+.ud-slide-up-leave {
+  animation-timing-function: cubic-bezier(0.34, 0.69, 0.1, 1);
+}
+
+.ud-tooltip-zoom-appear,
+.ud-tooltip-zoom-enter,
+.ud-tooltip-zoom-leave {
+  animation-duration: 0.2s;
+  animation-fill-mode: both;
+  animation-play-state: paused;
+}
+
+.ud-tooltip-zoom-appear.ud-tooltip-zoom-appear-active,
+.ud-tooltip-zoom-enter.ud-tooltip-zoom-enter-active {
+  animation-name: udTooltipZoomIn;
+  animation-play-state: running;
+}
+
+.ud-tooltip-zoom-leave.ud-tooltip-zoom-leave-active {
+  animation-name: udTooltipZoomOut;
+  animation-play-state: running;
+  pointer-events: none;
+}
+
+.ud-tooltip-zoom-appear,
+.ud-tooltip-zoom-enter {
+  opacity: 0;
+}
+
+.ud-tooltip-zoom-appear,
+.ud-tooltip-zoom-enter,
+.ud-tooltip-zoom-leave {
+  animation-timing-function: cubic-bezier(0.34, 0.69, 0.1, 1);
+}
+
+.ud-tooltip-zoom[class*=-top] {
+  transform-origin: bottom;
+}
+
+.ud-tooltip-zoom[class*=-left] {
+  transform-origin: right;
+}
+
+.ud-tooltip-zoom[class*=-right] {
+  transform-origin: left;
+}
+
+.ud-tooltip-zoom[class*=-bottom] {
+  transform-origin: top;
+}
+
+.ud-tooltip-zoom[class*=-rightBottom],
+.ud-tooltip-zoom[class*=-topLeft] {
+  transform-origin: 0 100%;
+}
+
+.ud-tooltip-zoom[class*=-leftBottom],
+.ud-tooltip-zoom[class*=-topRight] {
+  transform-origin: 100% 100%;
+}
+
+.ud-tooltip-zoom[class*=-bottomRight],
+.ud-tooltip-zoom[class*=-leftTop] {
+  transform-origin: 100% 0;
+}
+
+.ud-tooltip-zoom[class*=-bottomLeft],
+.ud-tooltip-zoom[class*=-rightTop] {
+  transform-origin: 0 0;
+}
+
+@keyframes udSlideUpIn {
+  0% {
+    opacity: 0;
+    transform: translateY(-8px);
+    transform-origin: 0 0;
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    transform-origin: 0 0;
+  }
+}
+
+@keyframes udSlideUpOut {
+  0% {
+    opacity: 1;
+    transform: translateY(0);
+    transform-origin: 0 0;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-8px);
+    transform-origin: 0 0;
+  }
+}
+
+@keyframes udTooltipZoomIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes udTooltipZoomOut {
+  0% {
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+}

@@ -1,0 +1,14 @@
+/* 由 pnpm styles 照飞书样式表生成，别手改：要改去改 fidelity.mjs 或 scripts/draft.mjs。核对用 pnpm check overflow。 */
+
+.lark-overflow {
+  display: flex;
+  flex-wrap: wrap;
+  position: relative;
+}
+
+.lark-overflow,
+.lark-overflow__item,
+.lark-overflow__rest,
+.lark-overflow__suffix {
+  box-sizing: border-box;
+}

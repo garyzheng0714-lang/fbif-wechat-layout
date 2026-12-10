@@ -15,6 +15,7 @@
 
 ### 架构与规则边界
 
+- 公众号编辑器、FoodTalks 编辑器和管理后台由同一个前端入口按地址打开。界面、排版内核和构建产物的位置见[前端架构决策](adr/2026-12-10-前端换飞书组件库.md)。
 - **三系统边界**（2026-08-06 用户裁定，真身在 [CLAUDE](../CLAUDE.md) 顶部）：FBIF 内容链路由三个互相独立的系统组成——本项目**只做加工**，`FoodTalks_Feed` 做**实时监控**，`fbif-wechat-article` 做 **T+1 归档监控**。只经 HTTP 通信，不共享存储；本项目不碰监控端代码，也不主动探别人的死活。
 - [发布接入契约](publish-intake-contract.md)：**上游怎么把文章交进来**——只接收链接的红线、鉴权头、类型证据、`mp.weixin.qq.com` 约束、状态码与长/短链幂等差异。改 `POST /api/publish/{site,official}-sync` 必须同步改这份。
 - [任务状态推送约定](publish-status-callback.md)：**状态怎么推回去**——提交时带 `status_callback_url`，状态每变一次带 Standard Webhooks 签名 POST 给资讯订阅（密钥是现有同步令牌），重试与放弃规则。改 `api/publish_status_callback.go` 必须同步改这份。快讯的交活入口和状态推送分别在两份的 §10、§8。

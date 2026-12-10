@@ -1,5 +1,5 @@
 // 左栏「AI 校对」卡：文章一排好就自动查错别字和风险（POST /api/article-check，与发布流水线同一套提示词和模型），
-// 结果列在卡里、在预览里画波浪线，点「改正」把这一处换掉并重排，复制出去的就是改过的。
+// 结果列在卡里、在预览里画波浪线，点「改正」把这一处换掉并重排，复制出去的就是改过的。卡片本身由编辑器照 state() 画。
 //
 // 2026-11-17 审核群里 Dudu：「可以在排版工具的页面加上这个错别字或者风险核查吗？这样在排版公众号的时候就可以
 // 直接先修改了。」用户：「prompt这些都用一样的，模型也是」。
@@ -19,19 +19,6 @@ const GIVE_UP_AFTER = 12 * 60 * 1000;
 const BLOCK_TAGS = 'p,div,section,h1,h2,h3,h4,h5,h6,li,td,th,blockquote,figcaption';
 const FOOTER_MARKER = 'fbif-preview-footer';
 const ERROR_TEXT = '校对没完成';
-
-const CHECK_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
-
-function esc(text) {
-  return String(text == null ? '' : text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-
-// 原句里把出错的那几个字标出来。
-function evidenceHtml(evidence, wrong) {
-  const spot = wrong ? locate(evidence, wrong) : null;
-  if (!spot) return esc(evidence);
-  return esc(evidence.slice(0, spot.start)) + '<mark>' + esc(evidence.slice(spot.start, spot.end)) + '</mark>' + esc(evidence.slice(spot.end));
-}
 
 // 这篇没改过的标题和正文；贴图、粘贴的纯文字没有标题。
 export function sessionSource(session) {
@@ -71,24 +58,30 @@ function readPreview(titleEl, contentEl) {
   return { text, nodes, offsets };
 }
 
-export function mountArticleCheck({
-  mount,
-  titleEl = null,
-  contentEl = null,
+// 「AI 校对」卡的逻辑：自动开查、重试、改正与撤销、在预览里画线；卡片怎么画交给编辑器，照 state() 画，每变一次调 onChange。
+// state()：null 不出卡；否则 { status, error, busy, fixes:[{ wrong, correct, evidence, spot, done, fixable }],
+//   issues:[{ reason, evidence, block }], notes:[同 issues], openCount }。status：checking | verifying | done | failed。
+// titleEl / contentEl 给函数（预览换了节点也找得到），只读它们的字、不改 DOM。
+export function createArticleCheck({
+  getTitleEl = () => null,
+  getContentEl = () => null,
   getSession,
   setTextFixes,
+  onChange = () => {},
   fetchImpl = (...args) => fetch(...args),
   windowRef = window,
   timing = {},
 }) {
   const { start: startDelay, retries: retryDelays, gap } = { ...TIMING, ...timing };
-  const doc = mount.ownerDocument;
   const highlights = windowRef.CSS && windowRef.CSS.highlights && typeof windowRef.Highlight === 'function' ? windowRef.CSS.highlights : null;
   // job：{ key, title, text, lines, view, retry, abort }；view 是服务端回的那份，null 是还没回。
   let job = null;
   let startTimer = 0;
   let focusTimer = 0;
   let busy = false; // 改正、撤销正在重排
+  let notesOpen = false;
+  let state = null;
+  let ranges = { fixes: [], issues: [], notes: [] };
 
   const sleep = ms => new Promise(resolve => windowRef.setTimeout(resolve, ms));
 
@@ -194,7 +187,10 @@ export function mountArticleCheck({
 
   // 每条在预览里的位置：没改的确定错误、要核对的原句、已改正的字。
   function findRanges(view) {
-    const preview = readPreview(titleEl, contentEl);
+    const contentEl = getContentEl();
+    if (!contentEl) return { fixes: [], issues: [], notes: [] };
+    const doc = contentEl.ownerDocument;
+    const preview = readPreview(getTitleEl(), contentEl);
     const rangeOf = spot => {
       if (!spot) return null;
       const range = doc.createRange();
@@ -211,8 +207,6 @@ export function mountArticleCheck({
     };
   }
 
-  let ranges = { fixes: [], issues: [], notes: [] };
-
   function paintPreview(view) {
     ranges = view ? findRanges(view) : { fixes: [], issues: [], notes: [] };
     if (!highlights) return;
@@ -225,7 +219,7 @@ export function mountArticleCheck({
     set('proof-error', view ? ranges.fixes.filter((_, i) => !isApplied(view.fixes[i])) : []);
     set('proof-issue', ranges.issues);
     // 待核的平时不画，展开那一栏才画（灰色虚线）。
-    set('proof-note', mount.querySelector('.proof-notes[open]') ? ranges.notes : []);
+    set('proof-note', notesOpen ? ranges.notes : []);
   }
 
   function showInPreview(range) {
@@ -238,107 +232,103 @@ export function mountArticleCheck({
     focusTimer = windowRef.setTimeout(() => highlights.delete('proof-focus'), 1800);
   }
 
-  function itemRow(kind, index, item) {
-    const block = item.level === 'block';
-    return '<li class="proof-row' + (block ? ' is-block' : '') + '">' +
-      '<button class="proof-where" type="button" data-show="' + kind + ':' + index + '">' +
-      '<span class="proof-line">' + (block ? '<span class="proof-flag">阻断</span>' : '') + esc(item.reason) + '</span>' +
-      '<span class="proof-evidence">' + esc(item.evidence) + '</span>' +
-      '</button></li>';
+  function item(entry) {
+    return { reason: entry.reason, evidence: entry.evidence, block: entry.level === 'block' };
   }
 
   function render() {
     const view = job && job.view;
-    mount.hidden = !job;
-    if (!job) { mount.innerHTML = ''; paintPreview(null); return; }
+    if (!job) {
+      state = null;
+      paintPreview(null);
+      onChange(state);
+      return;
+    }
     const status = view ? view.status : 'checking';
-    const working = status === 'checking' || status === 'verifying';
     const fixes = view ? view.fixes : [];
-    const issues = view ? view.issues : [];
-    const notes = view ? view.notes : [];
     // 哪几处能在这篇里找到、点了能改上（与引擎套用时同一个找法）。
     const inBody = fixHtmlLines(job.lines, fixes).applied;
     const inTitle = fixPlainText(job.title, fixes).applied;
-    const done = fixes.map(isApplied);
-    const open = fixes.filter((_, i) => !done[i] && (inBody[i] || inTitle[i]));
-
-    let state = '';
-    if (working) state = '<span class="proof-state"><span class="proof-spinner" aria-hidden="true"></span>' + (status === 'verifying' ? '正在复核改法' : '正在通读全文，约 3 分钟') + '</span>';
-    else if (status === 'failed') state = '<span class="proof-state is-failed">' + esc(view.error || ERROR_TEXT) + '</span><button class="proof-button" type="button" data-retry>重试</button>';
-    else if (!fixes.length && !issues.length) state = '<span class="proof-state is-clean">' + CHECK_ICON + '没发现错误</span>';
-    else if (open.length > 1) state = '<button class="proof-button" type="button" data-fix-all' + (busy ? ' disabled' : '') + '>全部改正</button>';
-
-    const fixRows = fixes.map((fix, i) => {
-      const action = done[i]
-        ? '<button class="proof-button is-quiet" type="button" data-undo="' + i + '"' + (busy ? ' disabled' : '') + '>撤销</button>'
-        : (inBody[i] || inTitle[i])
-          ? '<button class="proof-button" type="button" data-fix="' + i + '"' + (busy ? ' disabled' : '') + '>改正</button>'
-          : '';
-      return '<li class="proof-row' + (done[i] ? ' is-done' : '') + '">' +
-        '<button class="proof-where" type="button" data-show="fixes:' + i + '">' +
-        '<span class="proof-line"><span class="proof-wrong">' + esc(fix.wrong) + '</span><span class="proof-arrow" aria-hidden="true">→</span><span class="proof-arrow-text">应为</span>' + esc(fix.correct) + '</span>' +
-        '<span class="proof-evidence">' + evidenceHtml(fix.evidence, fix.wrong) + '</span>' +
-        '</button>' + action + '</li>';
-    }).join('');
-    const issueRows = issues.map((item, i) => itemRow('issues', i, item)).join('');
-    const noteRows = notes.map((item, i) => itemRow('notes', i, item)).join('');
-    const wasOpen = !!mount.querySelector('.proof-notes[open]');
-
-    mount.innerHTML =
-      '<div class="proof-head"><span class="proof-title">AI 校对</span>' + state + '</div>' +
-      (fixRows || issueRows ? '<ul class="proof-list">' + fixRows + issueRows + '</ul>' : '') +
-      (noteRows ? '<details class="proof-notes"' + (wasOpen ? ' open' : '') + '><summary>待核 ' + notes.length + ' 条</summary><ul class="proof-list">' + noteRows + '</ul></details>' : '');
+    const rows = fixes.map((fix, i) => {
+      const spot = fix.wrong ? locate(fix.evidence, fix.wrong) : null;
+      return {
+        wrong: fix.wrong,
+        correct: fix.correct,
+        evidence: fix.evidence,
+        spot: spot ? { start: spot.start, end: spot.end } : null,
+        done: isApplied(fix),
+        fixable: !!(inBody[i] || inTitle[i]),
+      };
+    });
+    state = {
+      status,
+      error: status === 'failed' ? (view.error || ERROR_TEXT) : '',
+      busy,
+      fixes: rows,
+      issues: view ? view.issues.map(item) : [],
+      notes: view ? view.notes.map(item) : [],
+      openCount: rows.filter(row => !row.done && row.fixable).length,
+    };
     paintPreview(view);
+    onChange(state);
   }
 
-  mount.classList.add('proof-card');
-  mount.setAttribute('role', 'region');
-  mount.setAttribute('aria-label', 'AI 校对');
-  mount.setAttribute('aria-live', 'polite');
-  // toggle 不冒泡，在捕获阶段接：展开、收起待核时重画预览里的线。
-  mount.addEventListener('toggle', () => paintPreview(job && job.view), true);
-  mount.addEventListener('click', event => {
-    const target = event.target.closest('button');
-    if (!target || !job || !job.view) return;
-    const fixes = job.view.fixes;
-    if (target.hasAttribute('data-retry')) { retry(); return; }
-    if (target.hasAttribute('data-fix-all')) {
-      applyFixes([...appliedFixes(), ...fixes.filter(fix => !isApplied(fix))]);
-      return;
-    }
-    if (target.hasAttribute('data-fix')) {
-      const fixed = fixes[Number(target.getAttribute('data-fix'))];
-      applyFixes([...appliedFixes(), fixed], fixed);
-      return;
-    }
-    if (target.hasAttribute('data-undo')) {
-      const undone = fixes[Number(target.getAttribute('data-undo'))];
-      applyFixes(appliedFixes().filter(fix => !sameFix(fix, undone)), undone);
-      return;
-    }
-    const show = target.getAttribute('data-show');
-    if (show) {
-      const [kind, index] = show.split(':');
-      showInPreview((ranges[kind] || [])[Number(index)]);
-    }
-  });
+  function fixAt(index) {
+    return job && job.view ? job.view.fixes[index] : null;
+  }
+
+  const actions = {
+    state: () => state,
+    retry,
+    fixAll() {
+      if (!job || !job.view) return;
+      applyFixes([...appliedFixes(), ...job.view.fixes.filter(fix => !isApplied(fix))]);
+    },
+    fix(index) {
+      const fixed = fixAt(index);
+      if (fixed) applyFixes([...appliedFixes(), fixed], fixed);
+    },
+    undo(index) {
+      const undone = fixAt(index);
+      if (undone) applyFixes(appliedFixes().filter(fix => !sameFix(fix, undone)), undone);
+    },
+    // kind：fixes | issues | notes
+    show(kind, index) {
+      showInPreview((ranges[kind] || [])[index]);
+    },
+    setNotesOpen(open) {
+      notesOpen = !!open;
+      paintPreview(job && job.view);
+    },
+  };
+
+  const SYNC_EVENTS = ['fbif:article-session-activated', 'fbif:article-restored', 'fbif:article-text-ready'];
+  let destroyed = false;
 
   // 先问一句这个环境接没接模型：没接就整个不出卡（本地、端到端测试）；问不到当接了，开查时服务端还会再答一次。
-  const ready = Promise.resolve()
+  actions.ready = Promise.resolve()
     .then(() => fetchImpl(ENDPOINT, { credentials: 'same-origin' }))
     .then(response => (response.ok ? response.json() : null))
     .catch(() => null)
     .then(answer => {
-      if (answer && answer.enabled === false) return false;
-      for (const name of ['fbif:article-session-activated', 'fbif:article-restored', 'fbif:article-text-ready']) {
-        windowRef.addEventListener(name, sync);
-      }
-      for (const name of ['fbif:article-cleared', 'fbif:plain-text-ready']) {
-        windowRef.addEventListener(name, clear);
-      }
+      if (destroyed || (answer && answer.enabled === false)) return false;
+      for (const name of SYNC_EVENTS) windowRef.addEventListener(name, sync);
+      windowRef.addEventListener('fbif:article-cleared', clear);
       sync();
       return true;
     });
 
-  return { ready };
+  // 离开编辑器：停掉在查的、擦掉预览里的线、不再听文章事件。
+  actions.destroy = () => {
+    destroyed = true;
+    for (const name of SYNC_EVENTS) windowRef.removeEventListener(name, sync);
+    windowRef.removeEventListener('fbif:article-cleared', clear);
+    stop();
+    windowRef.clearTimeout(focusTimer);
+    job = null;
+    paintPreview(null);
+    if (highlights) highlights.delete('proof-focus');
+  };
+
+  return actions;
 }

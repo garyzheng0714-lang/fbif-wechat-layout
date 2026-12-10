@@ -1,0 +1,23 @@
+/* 由 pnpm styles 照飞书样式表生成，别手改：要改去改 fidelity.mjs 或 scripts/draft.mjs。核对用 pnpm check time。 */
+
+.lark-time-panel__column-title {
+  font-size: 14px;
+  line-height: 22px;
+  padding: 15px 0 10px 11px;
+}
+
+.lark-time-panel--in-datepicker {
+  background: none;
+  border-bottom: none;
+  border-radius: 0;
+  border-bottom-right-radius: 8px;
+  border-right: none;
+  border-top: none;
+  border-top-right-radius: 8px;
+  box-shadow: none;
+}
+
+.lark-time-panel--in-datepicker .lark-time-panel__column {
+  background: none;
+  padding: 0;
+}

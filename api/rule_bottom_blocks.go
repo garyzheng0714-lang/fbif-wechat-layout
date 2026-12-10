@@ -17,9 +17,8 @@ import (
 //   - 每个页脚段 → 一个 rich_html 区块（html_lines 原样保留）；
 //   - segment_order → 单预设 default 的 order（排除 tip——tip 在网站走正文流
 //     buildSiteFooterTipElem，不属 buildFooterHtml 渲染范围）；
-//   - 页脚「4 套快捷预设」(fbif-original/repost-simple/tip-only/none) 是前端面板概念
-//     （site.html FALLBACK_PRESETS / footerLib.presets，走 ft.footer.segments 勾选），
-//     不进 bottom_blocks presets[]；段显隐由前端 override.overrides[id].enabled 控制。
+//   - 页脚库的快捷预设提供面板各段的默认勾选状态。本篇的显隐保存在
+//     override.overrides[id].enabled，区块模型只生成一个 default 预设。
 //
 // 同时作为运行时 fallback：旧规则只有 fbif_footer、缺 bottom_blocks 时现场迁移（spec §10）。
 func bottomBlocksFromFooterModule(footer map[string]any) map[string]any {

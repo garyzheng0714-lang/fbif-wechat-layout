@@ -3,9 +3,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import { parseHTML } from 'linkedom';
-import { createCarrier, readStoredCarrier, CARRIER_STORAGE_KEY } from '../public/js/carrier.js';
+import { createCarrier, readStoredCarrier, CARRIER_OPTIONS, CARRIER_STORAGE_KEY } from '../public/js/carrier.js';
 
 function memoryStorage(initial = {}) {
   const items = new Map(Object.entries(initial));
@@ -20,28 +18,6 @@ function deferred() {
   let reject;
   const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
   return { promise, resolve, reject };
-}
-
-function mounted(carrier) {
-  const { document } = parseHTML('<!doctype html><html><body><div id="carrierSwitch"></div></body></html>');
-  const container = document.getElementById('carrierSwitch');
-  carrier.mount(container);
-  const option = id => container.querySelector(`[data-carrier="${id}"]`);
-  return { document, container, option };
-}
-
-function extractFunction(source, name) {
-  const functionStart = source.indexOf(`function ${name}`);
-  assert.notEqual(functionStart, -1, `${name} should exist`);
-  const start = source.slice(functionStart - 6, functionStart) === 'async ' ? functionStart - 6 : functionStart;
-  const bodyStart = source.indexOf(') {', start) + 2;
-  let depth = 0;
-  for (let i = bodyStart; i < source.length; i++) {
-    if (source[i] === '{') depth++;
-    if (source[i] === '}') depth--;
-    if (depth === 0) return source.slice(start, i + 1);
-  }
-  assert.fail(`${name} function body should be complete`);
 }
 
 test('默认是文章；记住上次选的载体，存的值不认识就回到文章', () => {
@@ -60,53 +36,31 @@ test('默认是文章；记住上次选的载体，存的值不认识就回到�
   assert.equal(fresh.templateFor('foodtalks-series'), 'foodtalks-series');
 });
 
-test('胶囊是单选组：两个选项、当前项 aria-checked，点击切换并存下来、换一次重排一次', async () => {
+test('载体是二选一：文章、贴图两项；选了立刻显示、存下来，换一次重排一次，点已选的不重排', async () => {
+  assert.deepEqual(CARRIER_OPTIONS, [
+    { value: 'article', label: '文章' },
+    { value: 'sticker', label: '贴图' },
+  ]);
   const storage = memoryStorage();
   const changes = [];
-  const carrier = createCarrier({ storage, onChange: async () => { changes.push(carrier.value); return true; } });
-  const { container, option } = mounted(carrier);
+  const shown = [];
+  const carrier = createCarrier({
+    storage,
+    onChange: async () => { changes.push(carrier.value); return true; },
+    onValue: value => shown.push(value),
+  });
+  assert.equal(carrier.value, 'article');
 
-  assert.equal(container.getAttribute('role'), 'radiogroup');
-  assert.deepEqual([...container.querySelectorAll('[role="radio"]')].map(b => b.textContent), ['文章', '贴图']);
-  assert.equal(option('article').getAttribute('aria-checked'), 'true');
-  assert.equal(option('sticker').getAttribute('aria-checked'), 'false');
-  assert.equal(option('article').getAttribute('tabindex'), '0', '当前项可 Tab 进入');
-  assert.equal(option('sticker').getAttribute('tabindex'), '-1');
-
-  option('sticker').click();
-  assert.equal(option('sticker').getAttribute('aria-checked'), 'true', '点下去立刻显示选中');
-  await new Promise(resolve => setTimeout(resolve, 0));
+  const switching = carrier.select('sticker');
+  assert.deepEqual(shown, ['sticker'], '点下去立刻显示选中，不等重排');
   assert.equal(storage.getItem(CARRIER_STORAGE_KEY), 'sticker');
+  assert.equal(await switching, 'committed');
   assert.deepEqual(changes, ['sticker']);
 
-  option('sticker').click();
-  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(await carrier.select('sticker'), 'noop');
+  assert.equal(await carrier.select('video'), 'noop', '不认识的载体不切');
   assert.deepEqual(changes, ['sticker'], '点已选中的那项不重排');
-});
-
-test('键盘：方向键在两项间切换并移焦点，Home/End 到头尾', async () => {
-  const carrier = createCarrier({ storage: memoryStorage(), onChange: async () => true });
-  const { document, option } = mounted(carrier);
-  const focused = [];
-  for (const id of ['article', 'sticker']) option(id).focus = () => { focused.push(id); };
-  const press = key => {
-    const event = new document.defaultView.Event('keydown', { bubbles: true, cancelable: true });
-    event.key = key;
-    option(carrier.value).dispatchEvent(event);
-    return event;
-  };
-
-  assert.equal(press('ArrowRight').defaultPrevented, true);
-  assert.equal(carrier.value, 'sticker');
-  assert.equal(option('sticker').getAttribute('aria-checked'), 'true');
-  assert.deepEqual(focused, ['sticker'], '焦点跟着选中项走');
-  press('ArrowRight');
-  assert.equal(carrier.value, 'article', '到尾再按回到头');
-  press('End');
-  assert.equal(carrier.value, 'sticker');
-  press('Home');
-  assert.equal(carrier.value, 'article');
-  assert.equal(press('Tab').defaultPrevented, false, '别的键不拦');
+  assert.deepEqual(shown, ['sticker']);
 });
 
 test('过期的切换不提交：快速 文章→贴图→文章，只有最后一次算数', async () => {
@@ -135,8 +89,12 @@ test('过期的切换不提交：快速 文章→贴图→文章，只有最后�
 
 test('切换失败回到原载体，存的值也回去', async () => {
   const storage = memoryStorage();
-  const carrier = createCarrier({ storage, onChange: async () => { throw new Error('模板加载失败'); } });
-  const { option } = mounted(carrier);
+  const shown = [];
+  const carrier = createCarrier({
+    storage,
+    onChange: async () => { throw new Error('模板加载失败'); },
+    onValue: value => shown.push(value),
+  });
   const warn = console.warn;
   console.warn = () => {};
   try {
@@ -146,61 +104,19 @@ test('切换失败回到原载体，存的值也回去', async () => {
   }
   assert.equal(carrier.value, 'article');
   assert.equal(storage.getItem(CARRIER_STORAGE_KEY), 'article');
-  assert.equal(option('article').getAttribute('aria-checked'), 'true');
+  assert.deepEqual(shown, ['sticker', 'article'], '先乐观切过去，失败再显示回原载体');
 });
 
-test('app.html：胶囊在导入卡第一行、账号旁边，只有公众号编辑器有', async () => {
-  const app = await readFile(new URL('../public/app.html', import.meta.url), 'utf8');
-  const site = await readFile(new URL('../public/site.html', import.meta.url), 'utf8');
-  const row = app.slice(app.indexOf('<div class="import-destination">'), app.indexOf('data-url-focus-target'));
-  assert.match(row, /id="acctMenu"[^>]*><\/div>\s*<div class="carrier-switch" id="carrierSwitch"><\/div>/);
-  assert.match(app, /createCarrier\(/);
-  assert.doesNotMatch(site, /carrier/i, '网站编辑器没有载体');
-});
-
-// loadTemplate 是 app.html 里账号切换与载体切换共用的那一步：账号给模板，载体决定实际装哪个。
-function loadTemplateHarness({ carrierValue }) {
-  return readFile(new URL('../public/app.html', import.meta.url), 'utf8').then(app => {
-    const source = extractFunction(app, 'loadTemplate');
-    const imports = new Map();
-    const engineTemplates = [];
-    const carrierState = { value: carrierValue };
-    const deps = {
-      currentTemplateId: 'fbif',
-      carrier: { templateFor: id => (carrierState.value === 'sticker' ? 'sticker' : id) },
-      syncEngineConfig() {},
-      initApp() {},
-      wrapEngineFunctions() {},
-      window: { _engineApi: { async switchTemplate(template) { engineTemplates.push(template.id); } } },
-      importTemplateModule(id) {
-        const task = deferred();
-        imports.set(id, task);
-        return task.promise;
-      },
-    };
-    const loadTemplate = new Function('deps', `with (deps) { ${source}; return loadTemplate; }`)(deps);
-    return { deps, loadTemplate, imports, engineTemplates, carrierState };
-  });
-}
-
-test('贴图载体下换账号仍装贴图模板，记下的是账号模板（切回文章时用）', async () => {
-  const { deps, loadTemplate, imports, engineTemplates } = await loadTemplateHarness({ carrierValue: 'sticker' });
-  const loading = loadTemplate('foodtalks-series', { rerender: false });
-  assert.deepEqual([...imports.keys()], ['sticker']);
-  imports.get('sticker').resolve({ default: { id: 'sticker' } });
-  assert.equal(await loading, true);
-  assert.deepEqual(engineTemplates, ['sticker']);
-  assert.equal(deps.currentTemplateId, 'foodtalks-series');
-});
-
-test('加载模板时载体又切了：不把旧载体的模板写进引擎，按新载体重装', async () => {
-  const { loadTemplate, imports, engineTemplates, carrierState } = await loadTemplateHarness({ carrierValue: 'article' });
-  const loading = loadTemplate('fbif', { rerender: true });
-  carrierState.value = 'sticker';
-  imports.get('fbif').resolve({ default: { id: 'fbif' } });
-  await new Promise(resolve => setTimeout(resolve, 0));
-  assert.deepEqual(engineTemplates, [], '旧载体的文章模板不得进引擎');
-  imports.get('sticker').resolve({ default: { id: 'sticker' } });
-  assert.equal(await loading, true);
-  assert.deepEqual(engineTemplates, ['sticker']);
+test('重排返回 false 也算没切成：回到原载体', async () => {
+  const storage = memoryStorage({ [CARRIER_STORAGE_KEY]: 'sticker' });
+  const carrier = createCarrier({ storage, onChange: async () => false });
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    assert.equal(await carrier.select('article'), 'failed');
+  } finally {
+    console.warn = warn;
+  }
+  assert.equal(carrier.value, 'sticker');
+  assert.equal(storage.getItem(CARRIER_STORAGE_KEY), 'sticker');
 });

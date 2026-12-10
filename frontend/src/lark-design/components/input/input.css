@@ -1,0 +1,1105 @@
+/* 由 pnpm styles 照飞书样式表生成，别手改：要改去改 fidelity.mjs 或 scripts/draft.mjs。核对用 pnpm check input。 */
+
+.lark-input,
+.lark-input-password {
+  background-color: var(--lark-bg-body);
+  border: 0 solid var(--lark-line-border-component);
+  border-radius: 6px;
+  box-sizing: border-box;
+  display: inline-flex;
+  overflow: hidden;
+  transition: border-color 0.1s linear;
+  width: 100%;
+}
+
+.lark-input-password:not(.lark-input-addon),
+.lark-input:not(.lark-input-addon) {
+  border-width: 1px;
+}
+
+.lark-input-input-wrap,
+.lark-input-password-input-wrap {
+  box-sizing: border-box;
+  cursor: text;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+
+.lark-input-input-wrap::before,
+.lark-input-password-input-wrap::before {
+  content: "\a0";
+  display: inline-block;
+  visibility: hidden;
+  width: 0;
+}
+
+.lark-input-input-wrap:only-child,
+.lark-input-password-input-wrap:only-child {
+  width: 100%;
+}
+
+.lark-input-input__placeholder__wrapper,
+.lark-input-password-input__placeholder__wrapper {
+  align-items: center;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  position: relative;
+}
+
+.lark-input-input__placeholder,
+.lark-input-password-input__placeholder {
+  color: var(--lark-text-placeholder);
+  cursor: text;
+  left: 0;
+  max-width: 100%;
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  user-select: none;
+}
+
+.lark-input--size-sm,
+.lark-input-password--size-sm {
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.lark-input--size-sm input,
+.lark-input-password--size-sm input {
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.lark-input--size-sm .lark-input-input-wrap,
+.lark-input--size-sm .lark-input-password-input-wrap,
+.lark-input-password--size-sm .lark-input-input-wrap,
+.lark-input-password--size-sm .lark-input-password-input-wrap {
+  padding: 3px 3px 3px 7px;
+}
+
+.lark-input--size-sm .lark-input-password__addon-after,
+.lark-input--size-sm .lark-input-password__addon-before,
+.lark-input--size-sm .lark-input__addon-after,
+.lark-input--size-sm .lark-input__addon-before,
+.lark-input-password--size-sm .lark-input-password__addon-after,
+.lark-input-password--size-sm .lark-input-password__addon-before,
+.lark-input-password--size-sm .lark-input__addon-after,
+.lark-input-password--size-sm .lark-input__addon-before {
+  box-sizing: border-box;
+  line-height: 26px;
+  padding: 0 12px;
+}
+
+.lark-input--size-sm .lark-input-password__prefix > .lark-icon,
+.lark-input--size-sm .lark-input-password__suffix > .lark-icon,
+.lark-input--size-sm .lark-input__prefix > .lark-icon,
+.lark-input--size-sm .lark-input__suffix > .lark-icon,
+.lark-input-password--size-sm .lark-input-password__prefix > .lark-icon,
+.lark-input-password--size-sm .lark-input-password__suffix > .lark-icon,
+.lark-input-password--size-sm .lark-input__prefix > .lark-icon,
+.lark-input-password--size-sm .lark-input__suffix > .lark-icon {
+  font-size: 14px;
+}
+
+.lark-input--size-sm .lark-input-password__prefix .lark-button svg,
+.lark-input--size-sm .lark-input-password__suffix .lark-button svg,
+.lark-input--size-sm .lark-input__prefix .lark-button svg,
+.lark-input--size-sm .lark-input__suffix .lark-button svg,
+.lark-input-password--size-sm .lark-input-password__prefix .lark-button svg,
+.lark-input-password--size-sm .lark-input-password__suffix .lark-button svg,
+.lark-input-password--size-sm .lark-input__prefix .lark-button svg,
+.lark-input-password--size-sm .lark-input__suffix .lark-button svg {
+  height: 14px;
+  width: 14px;
+}
+
+.lark-input--size-sm .lark-input-password__clear-icon svg,
+.lark-input--size-sm .lark-input__clear-icon svg,
+.lark-input-password--size-sm .lark-input-password__clear-icon svg,
+.lark-input-password--size-sm .lark-input__clear-icon svg {
+  color: var(--lark-text-caption);
+  font-size: 10px;
+}
+
+.lark-input--size-sm .lark-button--icon,
+.lark-input-password--size-sm .lark-button--icon {
+  margin: -1px 0;
+}
+
+.lark-input--size-sm .lark-input-password__addon-after .lark-select,
+.lark-input--size-sm .lark-input-password__addon-before .lark-select,
+.lark-input--size-sm .lark-input__addon-after .lark-select,
+.lark-input--size-sm .lark-input__addon-before .lark-select,
+.lark-input-password--size-sm .lark-input-password__addon-after .lark-select,
+.lark-input-password--size-sm .lark-input-password__addon-before .lark-select,
+.lark-input-password--size-sm .lark-input__addon-after .lark-select,
+.lark-input-password--size-sm .lark-input__addon-before .lark-select {
+  margin: -1px -13px;
+}
+
+.lark-input--size-sm .lark-input-password__addon-after .lark-select__selector-s,
+.lark-input--size-sm .lark-input-password__addon-before .lark-select__selector-s,
+.lark-input--size-sm .lark-input__addon-after .lark-select__selector-s,
+.lark-input--size-sm .lark-input__addon-before .lark-select__selector-s,
+.lark-input-password--size-sm .lark-input-password__addon-after .lark-select__selector-s,
+.lark-input-password--size-sm .lark-input-password__addon-before .lark-select__selector-s,
+.lark-input-password--size-sm .lark-input__addon-after .lark-select__selector-s,
+.lark-input-password--size-sm .lark-input__addon-before .lark-select__selector-s {
+  transform: translateY(1px);
+}
+
+.lark-input--size-md,
+.lark-input-password--size-md {
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.lark-input--size-md input,
+.lark-input-password--size-md input {
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.lark-input--size-md .lark-input-input-wrap,
+.lark-input--size-md .lark-input-password-input-wrap,
+.lark-input-password--size-md .lark-input-input-wrap,
+.lark-input-password--size-md .lark-input-password-input-wrap {
+  padding: 4px 8px 4px 11px;
+}
+
+.lark-input--size-md .lark-input-password__addon-after,
+.lark-input--size-md .lark-input-password__addon-before,
+.lark-input--size-md .lark-input__addon-after,
+.lark-input--size-md .lark-input__addon-before,
+.lark-input-password--size-md .lark-input-password__addon-after,
+.lark-input-password--size-md .lark-input-password__addon-before,
+.lark-input-password--size-md .lark-input__addon-after,
+.lark-input-password--size-md .lark-input__addon-before {
+  box-sizing: border-box;
+  line-height: 30px;
+  padding: 0 12px;
+}
+
+.lark-input--size-md .lark-input-password__prefix > .lark-icon,
+.lark-input--size-md .lark-input-password__suffix > .lark-icon,
+.lark-input--size-md .lark-input__prefix > .lark-icon,
+.lark-input--size-md .lark-input__suffix > .lark-icon,
+.lark-input-password--size-md .lark-input-password__prefix > .lark-icon,
+.lark-input-password--size-md .lark-input-password__suffix > .lark-icon,
+.lark-input-password--size-md .lark-input__prefix > .lark-icon,
+.lark-input-password--size-md .lark-input__suffix > .lark-icon {
+  font-size: 16px;
+}
+
+.lark-input--size-md .lark-input-password__prefix .lark-button svg,
+.lark-input--size-md .lark-input-password__suffix .lark-button svg,
+.lark-input--size-md .lark-input__prefix .lark-button svg,
+.lark-input--size-md .lark-input__suffix .lark-button svg,
+.lark-input-password--size-md .lark-input-password__prefix .lark-button svg,
+.lark-input-password--size-md .lark-input-password__suffix .lark-button svg,
+.lark-input-password--size-md .lark-input__prefix .lark-button svg,
+.lark-input-password--size-md .lark-input__suffix .lark-button svg {
+  height: 16px;
+  width: 16px;
+}
+
+.lark-input--size-md .lark-input-password__clear-icon svg,
+.lark-input--size-md .lark-input__clear-icon svg,
+.lark-input-password--size-md .lark-input-password__clear-icon svg,
+.lark-input-password--size-md .lark-input__clear-icon svg {
+  color: var(--lark-text-caption);
+  font-size: 12px;
+}
+
+.lark-input--size-md .lark-button--icon,
+.lark-input-password--size-md .lark-button--icon {
+  margin: -1px 0;
+}
+
+.lark-input--size-md .lark-input-password__addon-after .lark-select,
+.lark-input--size-md .lark-input-password__addon-before .lark-select,
+.lark-input--size-md .lark-input__addon-after .lark-select,
+.lark-input--size-md .lark-input__addon-before .lark-select,
+.lark-input-password--size-md .lark-input-password__addon-after .lark-select,
+.lark-input-password--size-md .lark-input-password__addon-before .lark-select,
+.lark-input-password--size-md .lark-input__addon-after .lark-select,
+.lark-input-password--size-md .lark-input__addon-before .lark-select {
+  margin: -1px -13px;
+}
+
+.lark-input--size-lg,
+.lark-input-password--size-lg {
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.lark-input--size-lg input,
+.lark-input-password--size-lg input {
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.lark-input--size-lg .lark-input-input-wrap,
+.lark-input--size-lg .lark-input-password-input-wrap,
+.lark-input-password--size-lg .lark-input-input-wrap,
+.lark-input-password--size-lg .lark-input-password-input-wrap {
+  padding: 7px 8px 7px 11px;
+}
+
+.lark-input--size-lg .lark-input-password__addon-after,
+.lark-input--size-lg .lark-input-password__addon-before,
+.lark-input--size-lg .lark-input__addon-after,
+.lark-input--size-lg .lark-input__addon-before,
+.lark-input-password--size-lg .lark-input-password__addon-after,
+.lark-input-password--size-lg .lark-input-password__addon-before,
+.lark-input-password--size-lg .lark-input__addon-after,
+.lark-input-password--size-lg .lark-input__addon-before {
+  box-sizing: border-box;
+  line-height: 38px;
+  padding: 0 12px;
+}
+
+.lark-input--size-lg .lark-input-password__prefix > .lark-icon,
+.lark-input--size-lg .lark-input-password__suffix > .lark-icon,
+.lark-input--size-lg .lark-input__prefix > .lark-icon,
+.lark-input--size-lg .lark-input__suffix > .lark-icon,
+.lark-input-password--size-lg .lark-input-password__prefix > .lark-icon,
+.lark-input-password--size-lg .lark-input-password__suffix > .lark-icon,
+.lark-input-password--size-lg .lark-input__prefix > .lark-icon,
+.lark-input-password--size-lg .lark-input__suffix > .lark-icon {
+  font-size: 20px;
+}
+
+.lark-input--size-lg .lark-input-password__prefix .lark-button svg,
+.lark-input--size-lg .lark-input-password__suffix .lark-button svg,
+.lark-input--size-lg .lark-input__prefix .lark-button svg,
+.lark-input--size-lg .lark-input__suffix .lark-button svg,
+.lark-input-password--size-lg .lark-input-password__prefix .lark-button svg,
+.lark-input-password--size-lg .lark-input-password__suffix .lark-button svg,
+.lark-input-password--size-lg .lark-input__prefix .lark-button svg,
+.lark-input-password--size-lg .lark-input__suffix .lark-button svg {
+  height: 20px;
+  width: 20px;
+}
+
+.lark-input--size-lg .lark-input-password__clear-icon svg,
+.lark-input--size-lg .lark-input__clear-icon svg,
+.lark-input-password--size-lg .lark-input-password__clear-icon svg,
+.lark-input-password--size-lg .lark-input__clear-icon svg {
+  color: var(--lark-text-caption);
+  font-size: 16px;
+}
+
+.lark-input--size-lg .lark-button--icon,
+.lark-input-password--size-lg .lark-button--icon {
+  margin: -2px 0;
+}
+
+.lark-input--size-lg .lark-input-password__addon-after .lark-select,
+.lark-input--size-lg .lark-input-password__addon-before .lark-select,
+.lark-input--size-lg .lark-input__addon-after .lark-select,
+.lark-input--size-lg .lark-input__addon-before .lark-select,
+.lark-input-password--size-lg .lark-input-password__addon-after .lark-select,
+.lark-input-password--size-lg .lark-input-password__addon-before .lark-select,
+.lark-input-password--size-lg .lark-input__addon-after .lark-select,
+.lark-input-password--size-lg .lark-input__addon-before .lark-select {
+  margin: -1px -13px;
+}
+
+.lark-input input,
+.lark-input-password input {
+  background-color: transparent;
+  border: none;
+  color: var(--lark-text-title);
+  flex: 1;
+  margin: 0;
+  min-width: 0;
+  outline: none;
+  overflow: hidden;
+  padding: 0;
+}
+
+.lark-input--focused:not(.lark-input-addon),
+.lark-input-password--focused:not(.lark-input-addon),
+.lark-input-password:focus:not(.lark-input-addon),
+.lark-input-password:hover:not(.lark-input-addon),
+.lark-input:focus:not(.lark-input-addon),
+.lark-input:hover:not(.lark-input-addon) {
+  border-color: var(--lark-primary-pri-500);
+}
+
+.lark-input--disabled,
+.lark-input-password--disabled {
+  background-color: var(--lark-udtoken-input-bg-disabled);
+  border-color: var(--lark-line-border-component);
+  color: var(--lark-text-placeholder);
+  cursor: not-allowed;
+}
+
+.lark-input--disabled > *,
+.lark-input-password--disabled > * {
+  color: var(--lark-text-placeholder);
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.lark-input--disabled .lark-input-password__addon-after,
+.lark-input--disabled .lark-input-password__addon-before,
+.lark-input--disabled .lark-input-password__prefix,
+.lark-input--disabled .lark-input-password__suffix,
+.lark-input--disabled .lark-input__addon-after,
+.lark-input--disabled .lark-input__addon-before,
+.lark-input--disabled .lark-input__prefix,
+.lark-input--disabled .lark-input__suffix,
+.lark-input-password--disabled .lark-input-password__addon-after,
+.lark-input-password--disabled .lark-input-password__addon-before,
+.lark-input-password--disabled .lark-input-password__prefix,
+.lark-input-password--disabled .lark-input-password__suffix,
+.lark-input-password--disabled .lark-input__addon-after,
+.lark-input-password--disabled .lark-input__addon-before,
+.lark-input-password--disabled .lark-input__prefix,
+.lark-input-password--disabled .lark-input__suffix {
+  background-color: transparent;
+}
+
+.lark-input--disabled .lark-input-password__addon-after svg,
+.lark-input--disabled .lark-input-password__addon-before svg,
+.lark-input--disabled .lark-input-password__prefix svg,
+.lark-input--disabled .lark-input-password__suffix svg,
+.lark-input--disabled .lark-input__addon-after svg,
+.lark-input--disabled .lark-input__addon-before svg,
+.lark-input--disabled .lark-input__prefix svg,
+.lark-input--disabled .lark-input__suffix svg,
+.lark-input-password--disabled .lark-input-password__addon-after svg,
+.lark-input-password--disabled .lark-input-password__addon-before svg,
+.lark-input-password--disabled .lark-input-password__prefix svg,
+.lark-input-password--disabled .lark-input-password__suffix svg,
+.lark-input-password--disabled .lark-input__addon-after svg,
+.lark-input-password--disabled .lark-input__addon-before svg,
+.lark-input-password--disabled .lark-input__prefix svg,
+.lark-input-password--disabled .lark-input__suffix svg {
+  color: var(--lark-text-disabled);
+}
+
+.lark-input--disabled .lark-input-password__addon-after .lark-select .lark-select__selector,
+.lark-input--disabled .lark-input-password__addon-before .lark-select .lark-select__selector,
+.lark-input--disabled .lark-input-password__prefix .lark-select .lark-select__selector,
+.lark-input--disabled .lark-input-password__suffix .lark-select .lark-select__selector,
+.lark-input--disabled .lark-input__addon-after .lark-select .lark-select__selector,
+.lark-input--disabled .lark-input__addon-before .lark-select .lark-select__selector,
+.lark-input--disabled .lark-input__prefix .lark-select .lark-select__selector,
+.lark-input--disabled .lark-input__suffix .lark-select .lark-select__selector,
+.lark-input-password--disabled .lark-input-password__addon-after .lark-select .lark-select__selector,
+.lark-input-password--disabled .lark-input-password__addon-before .lark-select .lark-select__selector,
+.lark-input-password--disabled .lark-input-password__prefix .lark-select .lark-select__selector,
+.lark-input-password--disabled .lark-input-password__suffix .lark-select .lark-select__selector,
+.lark-input-password--disabled .lark-input__addon-after .lark-select .lark-select__selector,
+.lark-input-password--disabled .lark-input__addon-before .lark-select .lark-select__selector,
+.lark-input-password--disabled .lark-input__prefix .lark-select .lark-select__selector,
+.lark-input-password--disabled .lark-input__suffix .lark-select .lark-select__selector {
+  background-color: transparent;
+  color: var(--lark-text-placeholder);
+}
+
+.lark-input--disabled .lark-input-password__addon-after .lark-select .lark-select__selector > .lark-select__selector__arrow,
+.lark-input--disabled .lark-input-password__addon-before .lark-select .lark-select__selector > .lark-select__selector__arrow,
+.lark-input--disabled .lark-input-password__prefix .lark-select .lark-select__selector > .lark-select__selector__arrow,
+.lark-input--disabled .lark-input-password__suffix .lark-select .lark-select__selector > .lark-select__selector__arrow,
+.lark-input--disabled .lark-input__addon-after .lark-select .lark-select__selector > .lark-select__selector__arrow,
+.lark-input--disabled .lark-input__addon-before .lark-select .lark-select__selector > .lark-select__selector__arrow,
+.lark-input--disabled .lark-input__prefix .lark-select .lark-select__selector > .lark-select__selector__arrow,
+.lark-input--disabled .lark-input__suffix .lark-select .lark-select__selector > .lark-select__selector__arrow,
+.lark-input-password--disabled .lark-input-password__addon-after .lark-select .lark-select__selector > .lark-select__selector__arrow,
+.lark-input-password--disabled .lark-input-password__addon-before .lark-select .lark-select__selector > .lark-select__selector__arrow,
+.lark-input-password--disabled .lark-input-password__prefix .lark-select .lark-select__selector > .lark-select__selector__arrow,
+.lark-input-password--disabled .lark-input-password__suffix .lark-select .lark-select__selector > .lark-select__selector__arrow,
+.lark-input-password--disabled .lark-input__addon-after .lark-select .lark-select__selector > .lark-select__selector__arrow,
+.lark-input-password--disabled .lark-input__addon-before .lark-select .lark-select__selector > .lark-select__selector__arrow,
+.lark-input-password--disabled .lark-input__prefix .lark-select .lark-select__selector > .lark-select__selector__arrow,
+.lark-input-password--disabled .lark-input__suffix .lark-select .lark-select__selector > .lark-select__selector__arrow {
+  color: var(--lark-text-disabled);
+}
+
+.lark-input--disabled.lark-input--error,
+.lark-input--disabled.lark-input--focused,
+.lark-input--disabled.lark-input-password--error,
+.lark-input--disabled.lark-input-password--focused,
+.lark-input--disabled.lark-input-password:focus,
+.lark-input--disabled.lark-input-password:hover,
+.lark-input--disabled.lark-input:focus,
+.lark-input--disabled.lark-input:hover,
+.lark-input-password--disabled.lark-input--error,
+.lark-input-password--disabled.lark-input--focused,
+.lark-input-password--disabled.lark-input-password--error,
+.lark-input-password--disabled.lark-input-password--focused,
+.lark-input-password--disabled.lark-input-password:focus,
+.lark-input-password--disabled.lark-input-password:hover,
+.lark-input-password--disabled.lark-input:focus,
+.lark-input-password--disabled.lark-input:hover {
+  border-color: var(--lark-line-border-component);
+}
+
+.lark-input--error,
+.lark-input--error.lark-input--focused,
+.lark-input--error.lark-input-password--focused,
+.lark-input--error.lark-input-password:focus,
+.lark-input--error.lark-input-password:hover,
+.lark-input--error.lark-input:focus,
+.lark-input--error.lark-input:hover,
+.lark-input-password--error,
+.lark-input-password--error.lark-input--focused,
+.lark-input-password--error.lark-input-password--focused,
+.lark-input-password--error.lark-input-password:focus,
+.lark-input-password--error.lark-input-password:hover,
+.lark-input-password--error.lark-input:focus,
+.lark-input-password--error.lark-input:hover {
+  border-color: var(--lark-function-danger-500);
+}
+
+.lark-input-addon .lark-input__prefix,
+.lark-input-password-addon .lark-input__prefix {
+  padding-left: 8px;
+  padding-right: 0;
+}
+
+.lark-input-addon .lark-input__clear-icon,
+.lark-input-password-addon .lark-input__clear-icon {
+  padding-right: 8px;
+}
+
+.lark-input-password__prefix,
+.lark-input-password__suffix,
+.lark-input__prefix,
+.lark-input__suffix {
+  align-items: center;
+  display: flex;
+}
+
+.lark-input-password__prefix svg,
+.lark-input-password__suffix svg,
+.lark-input__prefix svg,
+.lark-input__suffix svg {
+  color: var(--lark-text-caption);
+}
+
+.lark-input-password__suffix > .lark-icon,
+.lark-input__suffix > .lark-icon {
+  margin: 0 4px;
+}
+
+.lark-input-password__addon-after,
+.lark-input-password__addon-before,
+.lark-input__addon-after,
+.lark-input__addon-before {
+  background-color: var(--lark-bg-filler);
+  min-width: 70px;
+  text-align: center;
+}
+
+.lark-input-password__addon-after svg,
+.lark-input-password__addon-before svg,
+.lark-input__addon-after svg,
+.lark-input__addon-before svg {
+  color: var(--lark-text-caption);
+  vertical-align: middle;
+}
+
+.lark-input-password__addon-after,
+.lark-input__addon-after {
+  border: 1px solid var(--lark-line-border-component);
+  border-bottom-right-radius: 6px;
+  border-top-right-radius: 6px;
+}
+
+.lark-input-password__addon-after .lark-select .lark-select__selector,
+.lark-input__addon-after .lark-select .lark-select__selector {
+  border-bottom-left-radius: 0;
+  border-top-left-radius: 0;
+}
+
+.lark-input-password__addon-before,
+.lark-input__addon-before {
+  border: 1px solid var(--lark-line-border-component);
+  border-bottom-left-radius: 6px;
+  border-top-left-radius: 6px;
+}
+
+.lark-input-password__addon-before .lark-select .lark-select__selector,
+.lark-input__addon-before .lark-select .lark-select__selector {
+  border-bottom-right-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.lark-input-password__addon-before + input,
+.lark-input__addon-before + input {
+  border-bottom-left-radius: 0;
+  border-top-left-radius: 0;
+  margin-left: -1px;
+}
+
+.lark-input-password__addon-before + input:last-child,
+.lark-input__addon-before + input:last-child {
+  margin-right: 0;
+}
+
+.lark-input-password__prefix,
+.lark-input__prefix {
+  margin-right: 8px;
+}
+
+.lark-input-password__suffix,
+.lark-input__suffix {
+  margin-left: 8px;
+}
+
+.lark-input-password__clear-icon,
+.lark-input__clear-icon {
+  align-items: center;
+  align-self: center;
+  display: flex;
+  margin-left: 8px;
+  opacity: 0;
+}
+
+.lark-input-password__clear-icon:hover svg,
+.lark-input__clear-icon:hover svg {
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-input-password__clear-icon:active svg,
+.lark-input__clear-icon:active svg {
+  color: var(--lark-primary-pri-600);
+}
+
+.lark-input-password__clear-icon svg,
+.lark-input__clear-icon svg {
+  color: var(--lark-text-placeholder);
+}
+
+.lark-input-password__clear-icon-show,
+.lark-input__clear-icon-show {
+  cursor: pointer;
+  opacity: 1;
+}
+
+.lark-input--error.lark-input-addon.lark-input--focused .lark-input-input-wrap,
+.lark-input--error.lark-input-addon.lark-input--focused .lark-input-password-input-wrap,
+.lark-input--error.lark-input-addon.lark-input-password--focused .lark-input-input-wrap,
+.lark-input--error.lark-input-addon.lark-input-password--focused .lark-input-password-input-wrap,
+.lark-input--error.lark-input-password-addon.lark-input--focused .lark-input-input-wrap,
+.lark-input--error.lark-input-password-addon.lark-input--focused .lark-input-password-input-wrap,
+.lark-input--error.lark-input-password-addon.lark-input-password--focused .lark-input-input-wrap,
+.lark-input--error.lark-input-password-addon.lark-input-password--focused .lark-input-password-input-wrap,
+.lark-input-password--error.lark-input-addon.lark-input--focused .lark-input-input-wrap,
+.lark-input-password--error.lark-input-addon.lark-input--focused .lark-input-password-input-wrap,
+.lark-input-password--error.lark-input-addon.lark-input-password--focused .lark-input-input-wrap,
+.lark-input-password--error.lark-input-addon.lark-input-password--focused .lark-input-password-input-wrap,
+.lark-input-password--error.lark-input-password-addon.lark-input--focused .lark-input-input-wrap,
+.lark-input-password--error.lark-input-password-addon.lark-input--focused .lark-input-password-input-wrap,
+.lark-input-password--error.lark-input-password-addon.lark-input-password--focused .lark-input-input-wrap,
+.lark-input-password--error.lark-input-password-addon.lark-input-password--focused .lark-input-password-input-wrap {
+  border-color: var(--lark-function-danger-500) var(--lark-line-border-component);
+}
+
+.lark-input--error.lark-input-addon.lark-input--focused .lark-input-input-wrap:first-child,
+.lark-input--error.lark-input-addon.lark-input--focused .lark-input-password-input-wrap:first-child,
+.lark-input--error.lark-input-addon.lark-input-password--focused .lark-input-input-wrap:first-child,
+.lark-input--error.lark-input-addon.lark-input-password--focused .lark-input-password-input-wrap:first-child,
+.lark-input--error.lark-input-password-addon.lark-input--focused .lark-input-input-wrap:first-child,
+.lark-input--error.lark-input-password-addon.lark-input--focused .lark-input-password-input-wrap:first-child,
+.lark-input--error.lark-input-password-addon.lark-input-password--focused .lark-input-input-wrap:first-child,
+.lark-input--error.lark-input-password-addon.lark-input-password--focused .lark-input-password-input-wrap:first-child,
+.lark-input-password--error.lark-input-addon.lark-input--focused .lark-input-input-wrap:first-child,
+.lark-input-password--error.lark-input-addon.lark-input--focused .lark-input-password-input-wrap:first-child,
+.lark-input-password--error.lark-input-addon.lark-input-password--focused .lark-input-input-wrap:first-child,
+.lark-input-password--error.lark-input-addon.lark-input-password--focused .lark-input-password-input-wrap:first-child,
+.lark-input-password--error.lark-input-password-addon.lark-input--focused .lark-input-input-wrap:first-child,
+.lark-input-password--error.lark-input-password-addon.lark-input--focused .lark-input-password-input-wrap:first-child,
+.lark-input-password--error.lark-input-password-addon.lark-input-password--focused .lark-input-input-wrap:first-child,
+.lark-input-password--error.lark-input-password-addon.lark-input-password--focused .lark-input-password-input-wrap:first-child {
+  border-left-color: var(--lark-function-danger-500);
+}
+
+.lark-input--error.lark-input-addon.lark-input--focused .lark-input-input-wrap:last-child,
+.lark-input--error.lark-input-addon.lark-input--focused .lark-input-password-input-wrap:last-child,
+.lark-input--error.lark-input-addon.lark-input-password--focused .lark-input-input-wrap:last-child,
+.lark-input--error.lark-input-addon.lark-input-password--focused .lark-input-password-input-wrap:last-child,
+.lark-input--error.lark-input-password-addon.lark-input--focused .lark-input-input-wrap:last-child,
+.lark-input--error.lark-input-password-addon.lark-input--focused .lark-input-password-input-wrap:last-child,
+.lark-input--error.lark-input-password-addon.lark-input-password--focused .lark-input-input-wrap:last-child,
+.lark-input--error.lark-input-password-addon.lark-input-password--focused .lark-input-password-input-wrap:last-child,
+.lark-input-password--error.lark-input-addon.lark-input--focused .lark-input-input-wrap:last-child,
+.lark-input-password--error.lark-input-addon.lark-input--focused .lark-input-password-input-wrap:last-child,
+.lark-input-password--error.lark-input-addon.lark-input-password--focused .lark-input-input-wrap:last-child,
+.lark-input-password--error.lark-input-addon.lark-input-password--focused .lark-input-password-input-wrap:last-child,
+.lark-input-password--error.lark-input-password-addon.lark-input--focused .lark-input-input-wrap:last-child,
+.lark-input-password--error.lark-input-password-addon.lark-input--focused .lark-input-password-input-wrap:last-child,
+.lark-input-password--error.lark-input-password-addon.lark-input-password--focused .lark-input-input-wrap:last-child,
+.lark-input-password--error.lark-input-password-addon.lark-input-password--focused .lark-input-password-input-wrap:last-child {
+  border-right-color: var(--lark-function-danger-500);
+}
+
+.lark-input--error.lark-input-addon .lark-input-input-wrap,
+.lark-input--error.lark-input-addon .lark-input-password-input-wrap,
+.lark-input--error.lark-input-password-addon .lark-input-input-wrap,
+.lark-input--error.lark-input-password-addon .lark-input-password-input-wrap,
+.lark-input-password--error.lark-input-addon .lark-input-input-wrap,
+.lark-input-password--error.lark-input-addon .lark-input-password-input-wrap,
+.lark-input-password--error.lark-input-password-addon .lark-input-input-wrap,
+.lark-input-password--error.lark-input-password-addon .lark-input-password-input-wrap {
+  border-bottom-color: var(--lark-function-danger-500);
+  border-top-color: var(--lark-function-danger-500);
+}
+
+.lark-input--error.lark-input-addon .lark-input-input-wrap:first-child,
+.lark-input--error.lark-input-addon .lark-input-password-input-wrap:first-child,
+.lark-input--error.lark-input-password-addon .lark-input-input-wrap:first-child,
+.lark-input--error.lark-input-password-addon .lark-input-password-input-wrap:first-child,
+.lark-input-password--error.lark-input-addon .lark-input-input-wrap:first-child,
+.lark-input-password--error.lark-input-addon .lark-input-password-input-wrap:first-child,
+.lark-input-password--error.lark-input-password-addon .lark-input-input-wrap:first-child,
+.lark-input-password--error.lark-input-password-addon .lark-input-password-input-wrap:first-child {
+  border-left-color: var(--lark-function-danger-500);
+}
+
+.lark-input--error.lark-input-addon .lark-input-input-wrap:last-child,
+.lark-input--error.lark-input-addon .lark-input-password-input-wrap:last-child,
+.lark-input--error.lark-input-password-addon .lark-input-input-wrap:last-child,
+.lark-input--error.lark-input-password-addon .lark-input-password-input-wrap:last-child,
+.lark-input-password--error.lark-input-addon .lark-input-input-wrap:last-child,
+.lark-input-password--error.lark-input-addon .lark-input-password-input-wrap:last-child,
+.lark-input-password--error.lark-input-password-addon .lark-input-input-wrap:last-child,
+.lark-input-password--error.lark-input-password-addon .lark-input-password-input-wrap:last-child {
+  border-right-color: var(--lark-function-danger-500);
+}
+
+.lark-input--error.lark-input-addon .lark-input-input-wrap:hover,
+.lark-input--error.lark-input-addon .lark-input-password-input-wrap:hover,
+.lark-input--error.lark-input-password-addon .lark-input-input-wrap:hover,
+.lark-input--error.lark-input-password-addon .lark-input-password-input-wrap:hover,
+.lark-input-password--error.lark-input-addon .lark-input-input-wrap:hover,
+.lark-input-password--error.lark-input-addon .lark-input-password-input-wrap:hover,
+.lark-input-password--error.lark-input-password-addon .lark-input-input-wrap:hover,
+.lark-input-password--error.lark-input-password-addon .lark-input-password-input-wrap:hover {
+  border-color: var(--lark-function-danger-500) var(--lark-line-border-component);
+}
+
+.lark-input--error.lark-input-addon .lark-input-input-wrap:hover:first-child,
+.lark-input--error.lark-input-addon .lark-input-password-input-wrap:hover:first-child,
+.lark-input--error.lark-input-password-addon .lark-input-input-wrap:hover:first-child,
+.lark-input--error.lark-input-password-addon .lark-input-password-input-wrap:hover:first-child,
+.lark-input-password--error.lark-input-addon .lark-input-input-wrap:hover:first-child,
+.lark-input-password--error.lark-input-addon .lark-input-password-input-wrap:hover:first-child,
+.lark-input-password--error.lark-input-password-addon .lark-input-input-wrap:hover:first-child,
+.lark-input-password--error.lark-input-password-addon .lark-input-password-input-wrap:hover:first-child {
+  border-left-color: var(--lark-function-danger-500);
+}
+
+.lark-input--error.lark-input-addon .lark-input-input-wrap:hover:last-child,
+.lark-input--error.lark-input-addon .lark-input-password-input-wrap:hover:last-child,
+.lark-input--error.lark-input-password-addon .lark-input-input-wrap:hover:last-child,
+.lark-input--error.lark-input-password-addon .lark-input-password-input-wrap:hover:last-child,
+.lark-input-password--error.lark-input-addon .lark-input-input-wrap:hover:last-child,
+.lark-input-password--error.lark-input-addon .lark-input-password-input-wrap:hover:last-child,
+.lark-input-password--error.lark-input-password-addon .lark-input-input-wrap:hover:last-child,
+.lark-input-password--error.lark-input-password-addon .lark-input-password-input-wrap:hover:last-child {
+  border-right-color: var(--lark-function-danger-500);
+}
+
+.lark-input--error.lark-input-addon .lark-input__addon-after,
+.lark-input--error.lark-input-addon .lark-input__addon-after .lark-select__selector,
+.lark-input--error.lark-input-addon .lark-input__addon-before,
+.lark-input--error.lark-input-addon .lark-input__addon-before .lark-select__selector,
+.lark-input--error.lark-input-password-addon .lark-input__addon-after,
+.lark-input--error.lark-input-password-addon .lark-input__addon-after .lark-select__selector,
+.lark-input--error.lark-input-password-addon .lark-input__addon-before,
+.lark-input--error.lark-input-password-addon .lark-input__addon-before .lark-select__selector,
+.lark-input-password--error.lark-input-addon .lark-input__addon-after,
+.lark-input-password--error.lark-input-addon .lark-input__addon-after .lark-select__selector,
+.lark-input-password--error.lark-input-addon .lark-input__addon-before,
+.lark-input-password--error.lark-input-addon .lark-input__addon-before .lark-select__selector,
+.lark-input-password--error.lark-input-password-addon .lark-input__addon-after,
+.lark-input-password--error.lark-input-password-addon .lark-input__addon-after .lark-select__selector,
+.lark-input-password--error.lark-input-password-addon .lark-input__addon-before,
+.lark-input-password--error.lark-input-password-addon .lark-input__addon-before .lark-select__selector {
+  border-bottom-color: var(--lark-function-danger-500);
+  border-top-color: var(--lark-function-danger-500);
+}
+
+.lark-input--error.lark-input-addon .lark-input__addon-before,
+.lark-input--error.lark-input-addon .lark-input__addon-before .lark-select__selector,
+.lark-input--error.lark-input-password-addon .lark-input__addon-before,
+.lark-input--error.lark-input-password-addon .lark-input__addon-before .lark-select__selector,
+.lark-input-password--error.lark-input-addon .lark-input__addon-before,
+.lark-input-password--error.lark-input-addon .lark-input__addon-before .lark-select__selector,
+.lark-input-password--error.lark-input-password-addon .lark-input__addon-before,
+.lark-input-password--error.lark-input-password-addon .lark-input__addon-before .lark-select__selector {
+  border-left-color: var(--lark-function-danger-500);
+}
+
+.lark-input--error.lark-input-addon .lark-input__addon-after,
+.lark-input--error.lark-input-addon .lark-input__addon-after .lark-select__selector,
+.lark-input--error.lark-input-password-addon .lark-input__addon-after,
+.lark-input--error.lark-input-password-addon .lark-input__addon-after .lark-select__selector,
+.lark-input-password--error.lark-input-addon .lark-input__addon-after,
+.lark-input-password--error.lark-input-addon .lark-input__addon-after .lark-select__selector,
+.lark-input-password--error.lark-input-password-addon .lark-input__addon-after,
+.lark-input-password--error.lark-input-password-addon .lark-input__addon-after .lark-select__selector {
+  border-right-color: var(--lark-function-danger-500);
+}
+
+.lark-input--error.lark-input-addon.lark-input--disabled .lark-input-input-wrap,
+.lark-input--error.lark-input-addon.lark-input--disabled .lark-input-password-input-wrap,
+.lark-input--error.lark-input-addon.lark-input-password--disabled .lark-input-input-wrap,
+.lark-input--error.lark-input-addon.lark-input-password--disabled .lark-input-password-input-wrap,
+.lark-input--error.lark-input-password-addon.lark-input--disabled .lark-input-input-wrap,
+.lark-input--error.lark-input-password-addon.lark-input--disabled .lark-input-password-input-wrap,
+.lark-input--error.lark-input-password-addon.lark-input-password--disabled .lark-input-input-wrap,
+.lark-input--error.lark-input-password-addon.lark-input-password--disabled .lark-input-password-input-wrap,
+.lark-input-password--error.lark-input-addon.lark-input--disabled .lark-input-input-wrap,
+.lark-input-password--error.lark-input-addon.lark-input--disabled .lark-input-password-input-wrap,
+.lark-input-password--error.lark-input-addon.lark-input-password--disabled .lark-input-input-wrap,
+.lark-input-password--error.lark-input-addon.lark-input-password--disabled .lark-input-password-input-wrap,
+.lark-input-password--error.lark-input-password-addon.lark-input--disabled .lark-input-input-wrap,
+.lark-input-password--error.lark-input-password-addon.lark-input--disabled .lark-input-password-input-wrap,
+.lark-input-password--error.lark-input-password-addon.lark-input-password--disabled .lark-input-input-wrap,
+.lark-input-password--error.lark-input-password-addon.lark-input-password--disabled .lark-input-password-input-wrap {
+  border-bottom-color: var(--lark-line-border-component);
+  border-top-color: var(--lark-line-border-component);
+}
+
+.lark-input--error.lark-input-addon.lark-input--disabled .lark-input-input-wrap:first-child,
+.lark-input--error.lark-input-addon.lark-input--disabled .lark-input-password-input-wrap:first-child,
+.lark-input--error.lark-input-addon.lark-input-password--disabled .lark-input-input-wrap:first-child,
+.lark-input--error.lark-input-addon.lark-input-password--disabled .lark-input-password-input-wrap:first-child,
+.lark-input--error.lark-input-password-addon.lark-input--disabled .lark-input-input-wrap:first-child,
+.lark-input--error.lark-input-password-addon.lark-input--disabled .lark-input-password-input-wrap:first-child,
+.lark-input--error.lark-input-password-addon.lark-input-password--disabled .lark-input-input-wrap:first-child,
+.lark-input--error.lark-input-password-addon.lark-input-password--disabled .lark-input-password-input-wrap:first-child,
+.lark-input-password--error.lark-input-addon.lark-input--disabled .lark-input-input-wrap:first-child,
+.lark-input-password--error.lark-input-addon.lark-input--disabled .lark-input-password-input-wrap:first-child,
+.lark-input-password--error.lark-input-addon.lark-input-password--disabled .lark-input-input-wrap:first-child,
+.lark-input-password--error.lark-input-addon.lark-input-password--disabled .lark-input-password-input-wrap:first-child,
+.lark-input-password--error.lark-input-password-addon.lark-input--disabled .lark-input-input-wrap:first-child,
+.lark-input-password--error.lark-input-password-addon.lark-input--disabled .lark-input-password-input-wrap:first-child,
+.lark-input-password--error.lark-input-password-addon.lark-input-password--disabled .lark-input-input-wrap:first-child,
+.lark-input-password--error.lark-input-password-addon.lark-input-password--disabled .lark-input-password-input-wrap:first-child {
+  border-left-color: var(--lark-line-border-component);
+}
+
+.lark-input--error.lark-input-addon.lark-input--disabled .lark-input-input-wrap:last-child,
+.lark-input--error.lark-input-addon.lark-input--disabled .lark-input-password-input-wrap:last-child,
+.lark-input--error.lark-input-addon.lark-input-password--disabled .lark-input-input-wrap:last-child,
+.lark-input--error.lark-input-addon.lark-input-password--disabled .lark-input-password-input-wrap:last-child,
+.lark-input--error.lark-input-password-addon.lark-input--disabled .lark-input-input-wrap:last-child,
+.lark-input--error.lark-input-password-addon.lark-input--disabled .lark-input-password-input-wrap:last-child,
+.lark-input--error.lark-input-password-addon.lark-input-password--disabled .lark-input-input-wrap:last-child,
+.lark-input--error.lark-input-password-addon.lark-input-password--disabled .lark-input-password-input-wrap:last-child,
+.lark-input-password--error.lark-input-addon.lark-input--disabled .lark-input-input-wrap:last-child,
+.lark-input-password--error.lark-input-addon.lark-input--disabled .lark-input-password-input-wrap:last-child,
+.lark-input-password--error.lark-input-addon.lark-input-password--disabled .lark-input-input-wrap:last-child,
+.lark-input-password--error.lark-input-addon.lark-input-password--disabled .lark-input-password-input-wrap:last-child,
+.lark-input-password--error.lark-input-password-addon.lark-input--disabled .lark-input-input-wrap:last-child,
+.lark-input-password--error.lark-input-password-addon.lark-input--disabled .lark-input-password-input-wrap:last-child,
+.lark-input-password--error.lark-input-password-addon.lark-input-password--disabled .lark-input-input-wrap:last-child,
+.lark-input-password--error.lark-input-password-addon.lark-input-password--disabled .lark-input-password-input-wrap:last-child {
+  border-right-color: var(--lark-line-border-component);
+}
+
+.lark-input--error.lark-input-addon.lark-input--disabled .lark-input__addon-after,
+.lark-input--error.lark-input-addon.lark-input--disabled .lark-input__addon-after .lark-select__selector,
+.lark-input--error.lark-input-addon.lark-input--disabled .lark-input__addon-before,
+.lark-input--error.lark-input-addon.lark-input--disabled .lark-input__addon-before .lark-select__selector,
+.lark-input--error.lark-input-addon.lark-input-password--disabled .lark-input__addon-after,
+.lark-input--error.lark-input-addon.lark-input-password--disabled .lark-input__addon-after .lark-select__selector,
+.lark-input--error.lark-input-addon.lark-input-password--disabled .lark-input__addon-before,
+.lark-input--error.lark-input-addon.lark-input-password--disabled .lark-input__addon-before .lark-select__selector,
+.lark-input--error.lark-input-password-addon.lark-input--disabled .lark-input__addon-after,
+.lark-input--error.lark-input-password-addon.lark-input--disabled .lark-input__addon-after .lark-select__selector,
+.lark-input--error.lark-input-password-addon.lark-input--disabled .lark-input__addon-before,
+.lark-input--error.lark-input-password-addon.lark-input--disabled .lark-input__addon-before .lark-select__selector,
+.lark-input--error.lark-input-password-addon.lark-input-password--disabled .lark-input__addon-after,
+.lark-input--error.lark-input-password-addon.lark-input-password--disabled .lark-input__addon-after .lark-select__selector,
+.lark-input--error.lark-input-password-addon.lark-input-password--disabled .lark-input__addon-before,
+.lark-input--error.lark-input-password-addon.lark-input-password--disabled .lark-input__addon-before .lark-select__selector,
+.lark-input-password--error.lark-input-addon.lark-input--disabled .lark-input__addon-after,
+.lark-input-password--error.lark-input-addon.lark-input--disabled .lark-input__addon-after .lark-select__selector,
+.lark-input-password--error.lark-input-addon.lark-input--disabled .lark-input__addon-before,
+.lark-input-password--error.lark-input-addon.lark-input--disabled .lark-input__addon-before .lark-select__selector,
+.lark-input-password--error.lark-input-addon.lark-input-password--disabled .lark-input__addon-after,
+.lark-input-password--error.lark-input-addon.lark-input-password--disabled .lark-input__addon-after .lark-select__selector,
+.lark-input-password--error.lark-input-addon.lark-input-password--disabled .lark-input__addon-before,
+.lark-input-password--error.lark-input-addon.lark-input-password--disabled .lark-input__addon-before .lark-select__selector,
+.lark-input-password--error.lark-input-password-addon.lark-input--disabled .lark-input__addon-after,
+.lark-input-password--error.lark-input-password-addon.lark-input--disabled .lark-input__addon-after .lark-select__selector,
+.lark-input-password--error.lark-input-password-addon.lark-input--disabled .lark-input__addon-before,
+.lark-input-password--error.lark-input-password-addon.lark-input--disabled .lark-input__addon-before .lark-select__selector,
+.lark-input-password--error.lark-input-password-addon.lark-input-password--disabled .lark-input__addon-after,
+.lark-input-password--error.lark-input-password-addon.lark-input-password--disabled .lark-input__addon-after .lark-select__selector,
+.lark-input-password--error.lark-input-password-addon.lark-input-password--disabled .lark-input__addon-before,
+.lark-input-password--error.lark-input-password-addon.lark-input-password--disabled .lark-input__addon-before .lark-select__selector {
+  border-bottom-color: var(--lark-line-border-component);
+  border-top-color: var(--lark-line-border-component);
+}
+
+.lark-input--error.lark-input-addon.lark-input--disabled .lark-input__addon-before,
+.lark-input--error.lark-input-addon.lark-input--disabled .lark-input__addon-before .lark-select__selector,
+.lark-input--error.lark-input-addon.lark-input-password--disabled .lark-input__addon-before,
+.lark-input--error.lark-input-addon.lark-input-password--disabled .lark-input__addon-before .lark-select__selector,
+.lark-input--error.lark-input-password-addon.lark-input--disabled .lark-input__addon-before,
+.lark-input--error.lark-input-password-addon.lark-input--disabled .lark-input__addon-before .lark-select__selector,
+.lark-input--error.lark-input-password-addon.lark-input-password--disabled .lark-input__addon-before,
+.lark-input--error.lark-input-password-addon.lark-input-password--disabled .lark-input__addon-before .lark-select__selector,
+.lark-input-password--error.lark-input-addon.lark-input--disabled .lark-input__addon-before,
+.lark-input-password--error.lark-input-addon.lark-input--disabled .lark-input__addon-before .lark-select__selector,
+.lark-input-password--error.lark-input-addon.lark-input-password--disabled .lark-input__addon-before,
+.lark-input-password--error.lark-input-addon.lark-input-password--disabled .lark-input__addon-before .lark-select__selector,
+.lark-input-password--error.lark-input-password-addon.lark-input--disabled .lark-input__addon-before,
+.lark-input-password--error.lark-input-password-addon.lark-input--disabled .lark-input__addon-before .lark-select__selector,
+.lark-input-password--error.lark-input-password-addon.lark-input-password--disabled .lark-input__addon-before,
+.lark-input-password--error.lark-input-password-addon.lark-input-password--disabled .lark-input__addon-before .lark-select__selector {
+  border-left-color: var(--lark-line-border-component);
+}
+
+.lark-input--error.lark-input-addon.lark-input--disabled .lark-input__addon-after,
+.lark-input--error.lark-input-addon.lark-input--disabled .lark-input__addon-after .lark-select__selector,
+.lark-input--error.lark-input-addon.lark-input-password--disabled .lark-input__addon-after,
+.lark-input--error.lark-input-addon.lark-input-password--disabled .lark-input__addon-after .lark-select__selector,
+.lark-input--error.lark-input-password-addon.lark-input--disabled .lark-input__addon-after,
+.lark-input--error.lark-input-password-addon.lark-input--disabled .lark-input__addon-after .lark-select__selector,
+.lark-input--error.lark-input-password-addon.lark-input-password--disabled .lark-input__addon-after,
+.lark-input--error.lark-input-password-addon.lark-input-password--disabled .lark-input__addon-after .lark-select__selector,
+.lark-input-password--error.lark-input-addon.lark-input--disabled .lark-input__addon-after,
+.lark-input-password--error.lark-input-addon.lark-input--disabled .lark-input__addon-after .lark-select__selector,
+.lark-input-password--error.lark-input-addon.lark-input-password--disabled .lark-input__addon-after,
+.lark-input-password--error.lark-input-addon.lark-input-password--disabled .lark-input__addon-after .lark-select__selector,
+.lark-input-password--error.lark-input-password-addon.lark-input--disabled .lark-input__addon-after,
+.lark-input-password--error.lark-input-password-addon.lark-input--disabled .lark-input__addon-after .lark-select__selector,
+.lark-input-password--error.lark-input-password-addon.lark-input-password--disabled .lark-input__addon-after,
+.lark-input-password--error.lark-input-password-addon.lark-input-password--disabled .lark-input__addon-after .lark-select__selector {
+  border-right-color: var(--lark-line-border-component);
+}
+
+.lark-input-addon .lark-input-input-wrap,
+.lark-input-addon .lark-input-password-input-wrap,
+.lark-input-password-addon .lark-input-input-wrap,
+.lark-input-password-addon .lark-input-password-input-wrap {
+  border: 1px solid var(--lark-line-border-component);
+  margin: 0 -1px;
+}
+
+.lark-input-addon .lark-input-input-wrap:first-child,
+.lark-input-addon .lark-input-password-input-wrap:first-child,
+.lark-input-password-addon .lark-input-input-wrap:first-child,
+.lark-input-password-addon .lark-input-password-input-wrap:first-child {
+  border-bottom-left-radius: 6px;
+  border-bottom-right-radius: 0;
+  border-top-left-radius: 6px;
+  border-top-right-radius: 0;
+  margin-left: 0;
+  margin-right: -1px;
+}
+
+.lark-input-addon .lark-input-input-wrap:last-child,
+.lark-input-addon .lark-input-password-input-wrap:last-child,
+.lark-input-password-addon .lark-input-input-wrap:last-child,
+.lark-input-password-addon .lark-input-password-input-wrap:last-child {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 6px;
+  border-top-left-radius: 0;
+  border-top-right-radius: 6px;
+  margin-right: 0;
+}
+
+.lark-input-addon .lark-input-input-wrap:focus,
+.lark-input-addon .lark-input-input-wrap:hover,
+.lark-input-addon .lark-input-password-input-wrap:focus,
+.lark-input-addon .lark-input-password-input-wrap:hover,
+.lark-input-password-addon .lark-input-input-wrap:focus,
+.lark-input-password-addon .lark-input-input-wrap:hover,
+.lark-input-password-addon .lark-input-password-input-wrap:focus,
+.lark-input-password-addon .lark-input-password-input-wrap:hover {
+  border-color: var(--lark-primary-pri-500);
+  z-index: 1;
+}
+
+.lark-input-addon .lark-input-input-wrap .lark-input-password__prefix + input,
+.lark-input-addon .lark-input-input-wrap .lark-input__prefix + input,
+.lark-input-addon .lark-input-password-input-wrap .lark-input-password__prefix + input,
+.lark-input-addon .lark-input-password-input-wrap .lark-input__prefix + input,
+.lark-input-password-addon .lark-input-input-wrap .lark-input-password__prefix + input,
+.lark-input-password-addon .lark-input-input-wrap .lark-input__prefix + input,
+.lark-input-password-addon .lark-input-password-input-wrap .lark-input-password__prefix + input,
+.lark-input-password-addon .lark-input-password-input-wrap .lark-input__prefix + input {
+  padding-left: 0;
+}
+
+.lark-input-addon .lark-input-input-wrap .lark-input-password__clear-icon + span,
+.lark-input-addon .lark-input-input-wrap .lark-input-password__clear-icon:last-child,
+.lark-input-addon .lark-input-input-wrap .lark-input__clear-icon + span,
+.lark-input-addon .lark-input-input-wrap .lark-input__clear-icon:last-child,
+.lark-input-addon .lark-input-password-input-wrap .lark-input-password__clear-icon + span,
+.lark-input-addon .lark-input-password-input-wrap .lark-input-password__clear-icon:last-child,
+.lark-input-addon .lark-input-password-input-wrap .lark-input__clear-icon + span,
+.lark-input-addon .lark-input-password-input-wrap .lark-input__clear-icon:last-child,
+.lark-input-password-addon .lark-input-input-wrap .lark-input-password__clear-icon + span,
+.lark-input-password-addon .lark-input-input-wrap .lark-input-password__clear-icon:last-child,
+.lark-input-password-addon .lark-input-input-wrap .lark-input__clear-icon + span,
+.lark-input-password-addon .lark-input-input-wrap .lark-input__clear-icon:last-child,
+.lark-input-password-addon .lark-input-password-input-wrap .lark-input-password__clear-icon + span,
+.lark-input-password-addon .lark-input-password-input-wrap .lark-input-password__clear-icon:last-child,
+.lark-input-password-addon .lark-input-password-input-wrap .lark-input__clear-icon + span,
+.lark-input-password-addon .lark-input-password-input-wrap .lark-input__clear-icon:last-child {
+  margin-left: 0;
+}
+
+.lark-input-addon .lark-input-input-wrap input:first-child,
+.lark-input-addon .lark-input-password-input-wrap input:first-child,
+.lark-input-password-addon .lark-input-input-wrap input:first-child,
+.lark-input-password-addon .lark-input-password-input-wrap input:first-child {
+  padding-right: 0;
+}
+
+.lark-input-addon.lark-input--focused .lark-input-input-wrap,
+.lark-input-addon.lark-input--focused .lark-input-password-input-wrap,
+.lark-input-addon.lark-input-password--focused .lark-input-input-wrap,
+.lark-input-addon.lark-input-password--focused .lark-input-password-input-wrap,
+.lark-input-password-addon.lark-input--focused .lark-input-input-wrap,
+.lark-input-password-addon.lark-input--focused .lark-input-password-input-wrap,
+.lark-input-password-addon.lark-input-password--focused .lark-input-input-wrap,
+.lark-input-password-addon.lark-input-password--focused .lark-input-password-input-wrap {
+  border-color: var(--lark-primary-pri-500);
+  z-index: 1;
+}
+
+.lark-input-password__suffix {
+  cursor: pointer;
+}
+
+.lark-input-group {
+  align-items: baseline;
+  display: inline-flex;
+  width: 100%;
+}
+
+.lark-input-group > .lark-button:first-child,
+.lark-input-group > .lark-input-number:first-child,
+.lark-input-group > .lark-input:first-child,
+.lark-input-group > .lark-picker:first-child > .lark-picker-inputWrapper,
+.lark-input-group > .lark-select:first-child > .lark-select__selector {
+  border-bottom-right-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.lark-input-group > .lark-button:last-child,
+.lark-input-group > .lark-input-addon .lark-input-input-wrap:first-child,
+.lark-input-group > .lark-input-number:last-child,
+.lark-input-group > .lark-input:last-child,
+.lark-input-group > .lark-picker:last-child > .lark-picker-inputWrapper,
+.lark-input-group > .lark-select:last-child > .lark-select__selector {
+  border-bottom-left-radius: 0;
+  border-top-left-radius: 0;
+}
+
+.lark-input-group > .lark-input--error:first-child,
+.lark-input-group > .lark-input-number--error:first-child,
+.lark-input-group > .lark-picker--error:first-child > .lark-picker-inputWrapper,
+.lark-input-group > .lark-select:first-child > .lark-select__selector-error {
+  border-right-color: var(--lark-line-border-component);
+}
+
+.lark-input-group > .lark-input--error:last-child,
+.lark-input-group > .lark-input-number--error:last-child,
+.lark-input-group > .lark-picker--error:last-child > .lark-picker-inputWrapper,
+.lark-input-group > .lark-select:last-child > .lark-select__selector-error {
+  border-left-color: var(--lark-line-border-component);
+}
+
+.lark-input-group > .lark-input-number--error:first-child:hover {
+  border-right-color: var(--lark-line-border-component);
+}
+
+.lark-input-group > .lark-input-number--error:last-child:hover {
+  border-left-color: var(--lark-line-border-component);
+}
+
+.lark-input-group .lark-input-number:not(:first-child):not(:last-child),
+.lark-input-group .lark-input:not(:first-child):not(:last-child),
+.lark-input-group .lark-picker:not(:first-child):not(:last-child) .lark-picker-inputWrapper,
+.lark-input-group .lark-select:not(:first-child):not(:last-child) > .lark-select__selector {
+  border-radius: 0;
+}
+
+.lark-input-group .lark-button:not(:first-child):not(:last-child),
+.lark-input-group .lark-input--error:not(:first-child):not(:last-child),
+.lark-input-group .lark-input-number--error:not(:first-child):not(:last-child),
+.lark-input-group .lark-picker--error:not(:first-child):not(:last-child) > .lark-picker-inputWrapper,
+.lark-input-group .lark-select:not(:first-child):not(:last-child) > .lark-select__selector-error {
+  border-left-color: var(--lark-line-border-component);
+  border-right-color: var(--lark-line-border-component);
+}
+
+.lark-input-group .lark-input-number--error:not(:first-child):not(:last-child) .lark-input-number__handle {
+  border-radius: 0;
+}
+
+.lark-input-group .lark-input--focused {
+  z-index: 1;
+}
+
+.lark-input-group .lark-button,
+.lark-input-group .lark-input,
+.lark-input-group .lark-input-number,
+.lark-input-group .lark-picker,
+.lark-input-group .lark-select {
+  position: relative;
+  vertical-align: middle;
+}
+
+.lark-input-group .lark-button--focus,
+.lark-input-group .lark-button:focus,
+.lark-input-group .lark-button:hover,
+.lark-input-group .lark-input--focus,
+.lark-input-group .lark-input-number--focus,
+.lark-input-group .lark-input-number:focus,
+.lark-input-group .lark-input-number:hover,
+.lark-input-group .lark-input:focus,
+.lark-input-group .lark-input:hover,
+.lark-input-group .lark-picker--focus,
+.lark-input-group .lark-picker:focus,
+.lark-input-group .lark-picker:hover,
+.lark-input-group .lark-select--focus,
+.lark-input-group .lark-select:focus,
+.lark-input-group .lark-select:hover {
+  z-index: 1;
+}
+
+.lark-input-group--compact::before {
+  content: "";
+  display: table;
+}
+
+.lark-input-group--compact::after {
+  clear: both;
+  content: "";
+  display: table;
+}
+
+.lark-input-group--compact > .lark-button:not(:last-child),
+.lark-input-group--compact > .lark-input-number:not(:last-child),
+.lark-input-group--compact > .lark-input:not(:last-child),
+.lark-input-group--compact > .lark-picker:not(:last-child),
+.lark-input-group--compact > .lark-select:not(:last-child) > .lark-select__selector {
+  border-right-width: 1px;
+  margin-right: -1px;
+}
+
+.lark-input__count-current {
+  color: var(--lark-text-title);
+}
+
+.lark-input__count-exceed {
+  color: var(--lark-function-danger-500);
+}

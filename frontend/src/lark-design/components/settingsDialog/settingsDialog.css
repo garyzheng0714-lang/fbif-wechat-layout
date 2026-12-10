@@ -1,0 +1,317 @@
+/* 设置弹窗，手写：照用户的老组件库 Fluid Functionalism 的设置弹窗区块（dialog-sidebar）。
+   一个大弹窗当画布，左边一列分区导航，右边是能滚的设置面板；外层是库里的 Dialog（遮罩、动效、退出键、焦点都在那里）。
+   几何照老组件库的源码和官网实测，颜色、字号换成本库的设计变量；每个数的出处在 参考/老组件库实测/设置弹窗-关键尺寸.json，
+   改数字先改那份，tests/settings-dialog.test.mjs 核对。飞书组件库里没有这个组件，pnpm check 没有飞书的规则可比，不核对它；
+   pnpm styles 把它排在飞书那些组件后面引入。 */
+
+/* 弹窗本身（Dialog 的内容框）：宽高写在组件里（宽 min(880, 窗口宽 - 32)，高 min(640, 窗口高 - 64)），这里管圆角、底色和左右两栏 */
+.lark-settings-dialog {
+  display: flex;
+  overflow: hidden;
+  border-radius: 12px;
+  background-color: var(--lark-bg-body);
+  color: var(--lark-text-title);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+/* ---------- 左列：208 宽（含右边线 1），浅灰底 ---------- */
+
+.lark-settings-dialog__sidebar {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 208px;
+  min-height: 0;
+  border-right: 1px solid var(--lark-line-divider-default);
+  background-color: var(--lark-bg-body-overlay);
+}
+
+/* 弹窗标题：左 16、上 20，16 号不加粗（这里是标签不是大标题） */
+.lark-settings-dialog__header {
+  flex: none;
+  padding: 20px 16px 8px;
+}
+
+.lark-settings-dialog__title,
+.lark-settings-dialog__panel-title,
+.lark-settings-dialog__narrow-title {
+  margin: 0;
+  overflow: hidden;
+  color: var(--lark-text-title);
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 24px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 分区导航：分区多了能滚，滚动条藏起来 */
+.lark-settings-dialog__nav {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.lark-settings-dialog__nav::-webkit-scrollbar {
+  display: none;
+}
+
+/* 一组：四周留 8，行和行之间 2 */
+.lark-settings-dialog__group {
+  display: flex;
+  flex-direction: column;
+  padding: 8px;
+}
+
+.lark-settings-dialog__menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 组名：32 高的小灰字，字从 16 起 */
+.lark-settings-dialog__group-label {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 8px;
+  overflow: hidden;
+  color: var(--lark-text-caption);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+/* 导航行：32 高、左右 8、图标到字 8、圆角 8；平时灰字，指着变深、浅灰底，选中深一档的底、字加粗 */
+.lark-settings-dialog__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background-color: transparent;
+  color: var(--lark-text-caption);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 22px;
+  text-align: left;
+  cursor: pointer;
+  outline: none;
+  transition: background-color 80ms, color 80ms;
+}
+
+.lark-settings-dialog__item:hover {
+  background-color: var(--lark-N900-5);
+  color: var(--lark-text-title);
+}
+
+.lark-settings-dialog__item--selected,
+.lark-settings-dialog__item--selected:hover {
+  background-color: var(--lark-fill-hover);
+  color: var(--lark-text-title);
+  font-weight: 500;
+}
+
+/* 键盘停在哪行画一圈主色 */
+.lark-settings-dialog__item:focus-visible {
+  outline: 2px solid var(--lark-primary-pri-500);
+  outline-offset: -2px;
+}
+
+/* 行前面的单色线条图标 16，平时线宽 1.5，指着或选中加粗到 2；没给图标也留出这一格 */
+.lark-settings-dialog__item-icon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  font-size: 16px;
+}
+
+.lark-settings-dialog__item-icon svg {
+  stroke-width: 1.5;
+  transition: stroke-width 80ms;
+}
+
+.lark-settings-dialog__item:hover .lark-settings-dialog__item-icon svg,
+.lark-settings-dialog__item--selected .lark-settings-dialog__item-icon svg {
+  stroke-width: 2;
+}
+
+/* 字占满剩下的宽，宽度不随字重变；放不下省略 */
+.lark-settings-dialog__label {
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lark-settings-dialog__badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+
+/* ---------- 右边面板：标题一行，下面的正文能滚 ---------- */
+
+.lark-settings-dialog__panel {
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.lark-settings-dialog__panel-header {
+  flex: none;
+  padding: 20px 24px 16px;
+}
+
+/* 标题给右上角的关闭按钮让出地方：按钮右 18 + 宽 28 + 隔 8 = 54，面板头已经有 24 */
+.lark-settings-dialog__panel-title,
+.lark-settings-dialog__narrow-title {
+  margin-right: 30px;
+}
+
+/* 窄窗口才出来的弹窗标题加下拉选择 */
+.lark-settings-dialog__narrow {
+  display: none;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.lark-select.lark-settings-dialog__switcher {
+  display: block;
+  width: 100%;
+}
+
+.lark-settings-dialog__option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lark-settings-dialog__option-icon {
+  display: flex;
+  flex: none;
+  font-size: 16px;
+}
+
+/* 正文：右边一直留出滚动条那 11，右内边距 13，内容右边沿离弹窗右边 24，长短分区一样 */
+.lark-settings-dialog__body {
+  flex: 1 1 0%;
+  min-height: 0;
+  padding: 0 13px 24px 24px;
+  outline: none;
+  scrollbar-gutter: stable;
+}
+
+.lark-settings-dialog__body:focus-visible {
+  outline: 2px solid var(--lark-primary-pri-500);
+  outline-offset: -2px;
+}
+
+/* 设置行：名字在左、控件在右，上下各 16，行和行之间一条分隔线 */
+.lark-settings-dialog__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--lark-line-divider-default);
+}
+
+.lark-settings-dialog__row:last-child {
+  border-bottom: 0;
+}
+
+.lark-settings-dialog__row-label {
+  min-width: 0;
+  color: var(--lark-text-title);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 22px;
+}
+
+.lark-settings-dialog__row-control {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-height: 32px;
+}
+
+/* 叠放：宽控件放到名字下面、占满一行 */
+.lark-settings-dialog__row--stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.lark-settings-dialog__row--stacked > .lark-settings-dialog__row-control {
+  flex: auto;
+  justify-content: flex-start;
+}
+
+.lark-settings-dialog__row-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.lark-settings-dialog__row-desc {
+  color: var(--lark-text-caption);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.lark-settings-dialog__row--with-detail {
+  flex-wrap: wrap;
+  row-gap: 12px;
+}
+
+.lark-settings-dialog__row-detail {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+
+/* 关闭按钮（库里的纯图标按钮，28 见方）：中心离上边、右边都是 32，和两边标题在一条中线上 */
+.lark-settings-dialog__close.lark-button {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  color: var(--lark-text-caption);
+}
+
+.lark-settings-dialog__close.lark-button:hover {
+  color: var(--lark-text-title);
+}
+
+/* ---------- 窗口窄于 640：左列藏起来，面板头换成弹窗标题加一个选分区的下拉选择 ----------
+   写成 max-width 639.98（不是 width < 640）：pnpm check 只认 min-width / max-width 的写法；.98 让缩放出来的小数宽也算进窄窗口 */
+
+@media (max-width: 639.98px) {
+  .lark-settings-dialog__sidebar,
+  .lark-settings-dialog__panel-title {
+    display: none;
+  }
+
+  .lark-settings-dialog__narrow {
+    display: flex;
+  }
+}

@@ -32,7 +32,6 @@ const punctuationModule = await import('./punctuation.js' + assetQuery);
 export const { convertRuns, convertText, endsWithEnglishAbbreviation } = punctuationModule;
 
 import { copyByClipboardApi, copyByClipboardEvent } from './clipboard.js';
-import { readImportLinks, writeImportLinks } from './clipboard-links.js';
 import { createCopySession } from './copy-session.js';
 import { loadThemeCSS, processForCopy, applyThemeVars } from './css-inline.js';
 import { normalizeWechatRichHtml } from './wechat-normalize.js';
@@ -368,10 +367,6 @@ function writeBottomBlocksOverride(accountId, override) {
     else localStorage.removeItem(bottomOverrideKey(accountId));
   } catch {}
   window._bottomBlocksOverride = hasBottomBlocksOverride(next) ? next : undefined;
-  const inst = window._blockPanelInst;
-  if (inst && window._blockPanelAcct === accountId && typeof inst.setOverride === 'function') {
-    inst.setOverride(next);
-  }
 }
 
 function bottomBlocksModuleForCurrentRule() {
@@ -678,57 +673,58 @@ export async function layoutArticleForCopy(template, input, {
 }
 
 // ---- App Initialization ----
-export function initApp(initialTemplate) {
+// 编辑器页面把界面交给 host：引擎只改 host 的界面状态（host.set），预览正文仍写进 host.contentArea，
+// 界面怎么画由页面决定。返回编辑器要用的全部操作（导入、重排、复制、清空、存取草稿）。
+//   host.contentArea   预览正文容器（引擎写 innerHTML，页面不渲染它里面）
+//   host.previewScroll 预览滚动容器
+//   host.get() / host.set(patch)  界面状态，字段见 initialChromeState()
+export function initialChromeState() {
+  return {
+    view: 'empty',          // empty | article
+    bodyOnly: false,        // 只排正文（粘贴纯文字、贴图）：不出页脚
+    title: '',
+    date: '',
+    status: '',             // 图片准备、上传进度和失败数
+    error: '',
+    processing: false,
+    progress: { visible: false, percent: 0, text: '正在排版...', complete: false },
+    file: null,             // { name, size, ext }
+    retry: { visible: false, busy: false },
+    copy: { tone: 'idle', label: '复制全文', missing: 0, at: 0 },
+    copying: false,
+    input: { text: '', links: [] },
+    footerEnabled: true,
+    formats: [],
+    templateId: '',
+  };
+}
+
+export function initApp(initialTemplate, host) {
   let template = initialTemplate;
   _activeTemplate = initialTemplate;
+  const contentArea = host.contentArea;
+  const setChrome = patch => host.set(patch);
+  const chrome = () => host.get();
+  // 预览出来以后才有的三个入口（showPreview 按这篇文章重新给）；没有文章时是空操作。
+  let updateFooter = null;
+  let getArticleImageSrcs = () => [];
+  let updateMoreArticles = async () => false;
   function applyTemplateShell(nextTemplate) {
-    document.getElementById('pageTitle').textContent = nextTemplate.name;
-    document.getElementById('pageSubtitle').textContent = nextTemplate.description;
-    const fileHint = document.getElementById('fileHint');
-    if (fileHint) fileHint.textContent = 'Word / MD / TXT';
-    fileInputEl.accept = nextTemplate.formats.join(',');
-    // 预览外观按模板挂在预览容器上（app.css 的 #contentArea[data-template=…]）；复制只取排版产物，不带这个属性。
-    const contentArea = document.getElementById('contentArea');
+    setChrome({ formats: nextTemplate.formats.slice(), templateId: nextTemplate.id });
+    // 预览外观按模板挂在预览容器上（#contentArea[data-template=…]）；复制只取排版产物，不带这个属性。
     if (contentArea && contentArea.dataset) contentArea.dataset.template = nextTemplate.id;
   }
-  const fileInputEl = document.getElementById('fileInput');
   applyTemplateShell(template);
-  fileInputEl.multiple = false;
 
-  const dropZone = document.getElementById('dropZone');
-  const fileInput = fileInputEl;
-  const uploadLabel = dropZone ? dropZone.querySelector('[data-upload-label]') : null;
-  const uploadTrigger = dropZone ? dropZone.querySelector('[data-upload-trigger]') : null;
-  const importInput = document.getElementById('urlInput');
-  const addFileText = dropZone ? dropZone.querySelector('[data-add-file-text]') : null;
-  const uploadedFile = dropZone ? dropZone.querySelector('[data-uploaded-file]') : null;
-  const uploadedName = dropZone ? dropZone.querySelector('[data-uploaded-name]') : null;
-  const uploadedSize = dropZone ? dropZone.querySelector('[data-uploaded-size]') : null;
-  const uploadExt = dropZone ? dropZone.querySelector('[data-file-ext]') : null;
-  const removeUpload = dropZone ? dropZone.querySelector('[data-remove-upload]') : null;
-  const defaultUploadLabel = uploadLabel ? uploadLabel.textContent : '粘贴或拖拽至这里上传';
-  const progress = document.getElementById('progress');
-  const progressFill = document.getElementById('progressFill');
-  const progressText = document.getElementById('progressText');
-  const progressPercentEl = document.getElementById('progressPercent');
-  const errorEl = document.getElementById('error');
-  // 外壳侧写进度只走这里：条宽、aria 值和卡内可见百分比必须一起更新，
-  // 否则那个百分比会停在旧数字上——可见控件不许说假话。
-  // （飞书导入路径由 import-progress.js 的 bindImportProgressDom 统一渲染。）
+  function setProgress(patch) {
+    setChrome({ progress: { ...chrome().progress, ...patch } });
+  }
   function setShellProgress(percent) {
     const value = Math.max(0, Math.min(100, Number(percent) || 0));
-    progressFill.style.width = value + '%';
-    const rounded = Math.round(value);
-    progress.setAttribute?.('aria-valuenow', String(rounded));
-    if (progressPercentEl) progressPercentEl.textContent = rounded + '%';
+    setProgress({ percent: Math.round(value), complete: false });
   }
-  const importZone = document.getElementById('importZone');
-  const docZone = document.getElementById('docZone');
-  const docName = document.getElementById('docName');
-  const docStat = document.getElementById('docStat');
-  const docSwap = document.getElementById('docSwap');
-
-  function showError(msg) { errorEl.textContent = msg; errorEl.style.display = 'block'; }
+  function showError(msg) { setChrome({ error: String(msg || '') }); }
+  function clearError() { setChrome({ error: '' }); }
 
   function displayFileExt(file) {
     const ext = String((file && file.name || '').split('.').pop() || '').toUpperCase();
@@ -738,100 +734,29 @@ export function initApp(initialTemplate) {
     return ext ? ext.slice(0, 3) : 'T';
   }
 
-  function displayFileSize(file) {
-    const bytes = Number(file && file.size);
-    if (!Number.isFinite(bytes) || bytes <= 0) return '';
-    if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  }
-
-  function setDropActive(active) {
-    if (!dropZone) return;
-    dropZone.classList.toggle('dragover', !!active);
-    if (uploadLabel && !dropZone.classList.contains('has-file')) {
-      uploadLabel.textContent = active ? '粘贴或拖拽上传' : defaultUploadLabel;
-    }
-  }
-
   function clearUploadVisual() {
-    if (!dropZone) return;
-    setDropActive(false);
-    dropZone.classList.remove('has-file');
-    if (uploadLabel) uploadLabel.textContent = defaultUploadLabel;
-    if (addFileText) addFileText.textContent = '上传文件';
-    if (uploadedName) uploadedName.textContent = '';
-    if (uploadedSize) uploadedSize.textContent = '';
-    if (uploadExt) uploadExt.textContent = 'T';
-    if (uploadedFile) uploadedFile.hidden = true;
-    if (fileInput) fileInput.value = '';
+    setChrome({ file: null });
   }
 
   function showUploadFile(file) {
-    if (!dropZone || !file) return;
-    setDropActive(false);
-    dropZone.classList.add('has-file');
-    if (addFileText) addFileText.textContent = '重新选择文件';
-    if (uploadedName) uploadedName.textContent = file.name || '未命名文件';
-    if (uploadedSize) uploadedSize.textContent = displayFileSize(file);
-    if (uploadExt) uploadExt.textContent = displayFileExt(file);
-    if (uploadedFile) uploadedFile.hidden = false;
-  }
-
-  function showImportEntry() {
-    if (importZone) importZone.hidden = false;
-    if (docZone) docZone.hidden = true;
+    if (!file) return;
+    setChrome({ file: { name: file.name || '未命名文件', size: Number(file.size) || 0, ext: displayFileExt(file) } });
   }
 
   function resetImportEntry() {
-    showImportEntry();
-    dropZone.classList.remove('processing');
     clearUploadVisual();
-    progress.style.display = 'none';
-    setShellProgress(0);
-    progressText.textContent = '正在排版...';
-    fileInput.value = '';
+    setChrome({ processing: false, progress: { visible: false, percent: 0, text: '正在排版...', complete: false } });
   }
 
-  function formatImportStat(stats) {
-    const text = String(stats || '');
-    const para = text.match(/段落:\s*(\d+)/);
-    const image = text.match(/图片:\s*(\d+)/);
-    if (para || image) {
-      return [
-        para ? para[1] + ' 段' : '',
-        image ? image[1] + ' 张图片' : '',
-      ].filter(Boolean).join(' · ');
-    }
-    return text || '已完成提取';
-  }
-
-  function formatSidebarStatus(status) {
-    const text = String(status || '').trim();
+  // 左栏只报图片准备、上传的进度和失败数；「段落 N | 图片 N」这类统计不显示。
+  function settledSidebarStatus(stats) {
+    const text = String(stats || '').trim();
     return /^段落\s*(?:[:：]|\d)/.test(text) ? '' : text;
   }
 
-  function hasDocumentSummaryCard() {
-    return !!document.getElementById('docZone');
-  }
-
-  function settledSidebarStatus(stats) {
-    return hasDocumentSummaryCard() ? formatSidebarStatus(stats) : (stats || '');
-  }
-
-  function uploadStatus(stats, suffix) {
-    if (hasDocumentSummaryCard()) return suffix;
-    return [stats || '', suffix || ''].filter(Boolean).join(' | ');
-  }
-
-  function showImportSummary(title, stats, options = {}) {
-    if (docZone) {
-      if (docName) docName.textContent = title || '未命名文档';
-      if (docStat) docStat.textContent = formatImportStat(stats);
-      docZone.hidden = true;
-    }
-    if (importZone) importZone.hidden = false;
-    dropZone.classList.remove('processing');
-    if (!options.keepProgressVisible) progress.style.display = 'none';
+  function showImportSummary(options = {}) {
+    setChrome({ processing: false });
+    if (!options.keepProgressVisible) setProgress({ visible: false });
   }
 
   function clonePlain(value) {
@@ -848,8 +773,7 @@ export function initApp(initialTemplate) {
   }
 
   function footerCheckboxChecked() {
-    const footerEl = document.getElementById('footerEnabled');
-    return !!(footerEl && footerEl.checked);
+    return !!chrome().footerEnabled;
   }
 
   function isFooterEnabledForCurrentArticle() {
@@ -877,11 +801,10 @@ export function initApp(initialTemplate) {
   }
 
   function refreshFooterPreviewFromVisibility() {
-    if (typeof window._updateFooter === 'function') {
-      window._updateFooter('');
+    if (typeof updateFooter === 'function') {
+      updateFooter('');
       return true;
     }
-    const contentArea = document.getElementById('contentArea');
     if (!contentArea || !_articleHtml) return false;
     const enabled = isFooterEnabledForCurrentArticle();
     renderPreviewFooter(contentArea, enabled ? _footerHtml : '');
@@ -1053,7 +976,6 @@ export function initApp(initialTemplate) {
     if (list.length === 0) return;
     const valid = list.filter(isValidFile);
     if (valid.length === 0) {
-      showImportEntry();
       showError('请上传 ' + template.formats.join(' 或 ') + ' 文件');
       return;
     }
@@ -1062,60 +984,12 @@ export function initApp(initialTemplate) {
     handleFile(selected, opts);
   }
 
-  // 2026-08-03 左栏两段式：导入卡里有输入框，整卡点击不再弹文件选择器，
-  // 上传只由 [data-upload-trigger] 按钮触发。
-  uploadTrigger?.addEventListener('click', () => {
-    fileInput.value = '';
-    fileInput.click();
-  });
-  dropZone.addEventListener('dragenter', e => { e.preventDefault(); setDropActive(true); });
-  dropZone.addEventListener('dragover', e => { e.preventDefault(); setDropActive(true); });
-  dropZone.addEventListener('dragleave', e => {
-    if (!e.relatedTarget || !dropZone.contains(e.relatedTarget)) setDropActive(false);
-  });
-  dropZone.addEventListener('drop', e => {
-    e.preventDefault();
-    setDropActive(false);
-    handleUploadFiles(e.dataTransfer.files, { isRepost: false });
-  });
-  fileInput.addEventListener('change', () => {
-    if (!fileInput.files.length) return;
-    handleUploadFiles(fileInput.files, { isRepost: false });
-    fileInput.value = '';
-  });
-  // 和点上传、拖进来同一条路（智能体交接把 .md、Word 交到这里，agent-handoff.js）。
-  window._uploadFiles = files => handleUploadFiles(files, { isRepost: false });
-  if (removeUpload) {
-    removeUpload.addEventListener('click', e => {
-      e.preventDefault();
-      e.stopPropagation();
-      clearUploadVisual();
-      fileInput.value = '';
-      importInput?.focus();
-    });
-  }
-  document.addEventListener('paste', e => {
-    const files = e.clipboardData && e.clipboardData.files;
-    if (!files || !files.length) return;
-    e.preventDefault();
-    e.stopPropagation();
-    handleUploadFiles(files, { isRepost: false });
-  }, true);
-  if (docSwap) {
-    docSwap.addEventListener('click', () => {
-      resetImportEntry();
-      fileInput.click();
-    });
-  }
-
-  // Exposed so app.html fetchArticle() can feed the synthetic File produced
-  // from a URL fetch through the same pipeline as a local upload, but with
-  // isRepost=true so the footer swaps to the 转载 variant.
-  window._handleFile = (file, opts) => {
+  // 链接抓回的 Markdown、飞书文档导出的 Word 走和本地上传同一条路；转载稿不显示文件条。
+  function handleExternalFile(file, opts) {
     if (opts && opts.isRepost) clearUploadVisual();
     if (opts && opts.source === 'feishu-doc-import') showUploadFile(file);
     return handleFile(file, opts);
-  };
+  }
 
   function copyPlainTextToClipboard(text) {
     return (async () => {
@@ -1150,108 +1024,25 @@ export function initApp(initialTemplate) {
     })();
   }
 
-  function getPlainTextCopyValue() {
-    const output = document.querySelector('.plain-text-page-output');
-    if (output && typeof output.value === 'string') return output.value;
-    if (output) return normalizePlainTextOutputValue(output.innerText || output.textContent || '');
-    return _plainTextCopy || '';
-  }
-
-  function normalizePlainTextOutputValue(text) {
-    return String(text || '')
-      .replace(/\r\n?/g, '\n')
-      .replace(/\u00A0/g, ' ')
-      .replace(/\n{3,}/g, '\n\n');
-  }
-
-  function showPlainTextResult(text) {
-    const converted = formatPlainTextForCopy(text);
-    if (!converted) return false;
-    if (window._resetCopyFeedback) window._resetCopyFeedback();
-    _plainTextCopy = converted;
-    _copyArtifactUnavailableReason = '';
-    _lastCopiedHtml = '';
-    _articleSession = null;
-    _lastRenderInput = null;
-    _sourceIsDocx = false;
-    _articleBodyOnly = false;
-    _isRepost = false;
-    _articleHtml = '';
-    _articleCopy = '';
-    _footerHtml = '';
-    _footerCopy = '';
-    _failedSrcs = [];
-    _copyRequiresWechatImageTransfer = false;
-    _uploadDone = true;
-    _uploadPromise = null;
-    copySession.resetForNewArticle();
-    _articleInputPending = false;
-    clearQueuedInputRerender();
-    _moreArticlesCopyJob = null;
-    resetRetryUploadUI();
-    clearUploadVisual();
-    showImportEntry();
-    progress.style.display = 'none';
-    setShellProgress(0);
-    dropZone.classList.remove('processing');
-
-    const emptyState = document.getElementById('emptyState');
-    const previewContent = document.getElementById('previewContent');
-    const wxFooter = document.getElementById('wxFooter');
-    if (emptyState) emptyState.style.display = 'none';
-    if (previewContent) previewContent.style.display = '';
-    if (wxFooter) wxFooter.style.display = 'none';
-    document.body.classList.remove('article-text-preview');
-    document.body.classList.add('has-preview', 'plain-text-preview');
-
-    const titleInput = document.getElementById('titleInput');
-    const titleDisplay = document.getElementById('previewTitleDisplay');
-    const articleTitle = document.getElementById('articleTitle');
-    if (titleInput) titleInput.value = '';
-    if (titleDisplay) titleDisplay.textContent = '';
-    if (articleTitle) articleTitle.textContent = '';
-
-    const contentArea = document.getElementById('contentArea');
-    if (contentArea) {
-      contentArea.removeAttribute('style');
-      contentArea.innerHTML =
-        '<section class="plain-text-page" data-rule-label="' + escAttr(PLAIN_TEXT_RULE_LABEL) + '">' +
-        '<div class="plain-text-page-output" contenteditable="plaintext-only" role="textbox" aria-multiline="true" spellcheck="false" tabindex="0" aria-label="处理后的文字">' +
-        esc(converted) +
-        '</div>' +
-        '</section>';
-    }
-    const statsBar = document.getElementById('statsBar');
-    if (statsBar) statsBar.textContent = '';
-    const retryBtn = document.getElementById('retryBtn');
-    if (retryBtn) retryBtn.style.display = 'none';
-    const previewScroll = document.getElementById('previewScroll');
-    if (previewScroll) previewScroll.scrollTop = 0;
-    window._getArticleImageSrcs = function() { return []; };
-    window._updateMoreArticles = async function() { return false; };
-    dispatchArticleEvent('fbif:plain-text-ready', { text: converted, rule: PLAIN_TEXT_RULE_LABEL });
-    return true;
-  }
-
-  window._handleText = (text, { links, ...opts } = {}) => {
+  function handleText(text, { links, ...opts } = {}) {
     const raw = String(text || '');
     const body = normalizeClipboardTextForMarkdown(raw);
     if (!body) return;
     clearUploadVisual();
     if (!hasImageLikeLink(body)) {
-      window._handleBlocks(buildClipboardArticleBlocks(raw, { links }), { ...opts, isRepost: false, bodyOnly: true });
+      handleBlocks(buildClipboardArticleBlocks(raw, { links }), { ...opts, isRepost: false, bodyOnly: true });
       return;
     }
     const file = new File([body], 'clipboard.md', { type: 'text/markdown' });
     handleFile(file, { ...opts, isRepost: false, title: '', displayName: '剪贴板正文' });
-  };
+  }
 
   // URL-import structured-blocks entry point. Used when the server responds
   // to /api/fetch-article with {title, blocks} (preferred path — preserves
   // visual signals). Falls back to _handleFile with a synthetic .md File
   // when the server returns {title, content} (Jina Reader fallback for
   // non-WeChat pages whose direct fetch has no body).
-  window._handleBlocks = async (data, opts) => {
+  async function handleBlocks(data, opts) {
     // 新输入是文章级意图边界：解析、旧文章上传、更多文章、复制、重试等
     // 所有在途回写都必须同时失效，不能只挡解析结果。
     copySession.resetForNewArticle();
@@ -1270,12 +1061,9 @@ export function initApp(initialTemplate) {
       isRepost,
     });
     logConv('info', '开始转化', { source: 'blocks', blocks: (data.blocks || []).length });
-    errorEl.style.display = 'none';
-    showImportEntry();
-    dropZone.classList.add('processing');
-    progress.style.display = 'block';
-    setShellProgress(70);
-    progressText.textContent = '正在排版...';
+    clearError();
+    setChrome({ processing: true });
+    setProgress({ visible: true, percent: 70, text: '正在排版...', complete: false });
     try {
       const t0 = performance.now();
       if (typeof template.processBlocks !== 'function') {
@@ -1314,9 +1102,8 @@ export function initApp(initialTemplate) {
       session.stats = formatRenderStats(result, elapsed);
       logConv('info', '排版完成', { elapsed: elapsed + 's', headings: result.headingN });
 
-      setShellProgress(100);
-      progressText.textContent = '排版完成!';
-      dropZone.classList.remove('processing');
+      setProgress({ percent: 100, text: '排版完成!', complete: true });
+      setChrome({ processing: false });
       setTimeout(() => {
         if (inputCommit.stale()) return;
         _articleInputPending = false;
@@ -1327,13 +1114,13 @@ export function initApp(initialTemplate) {
       if (inputCommit.stale()) return false;
       _articleInputPending = false;
       logConv('error', '排版失败', { error: err.message });
-      dropZone.classList.remove('processing');
-      progress.style.display = 'none';
+      setChrome({ processing: false });
+      setProgress({ visible: false });
       showError('排版失败: ' + sanitizeErrMsg(err.message));
       flushRerenderAfterInput();
       return false;
     }
-  };
+  }
 
   // 规则在文件 / blocks 解析期间变更时，不能直接丢掉重排。
   // 先合并为一个待处理任务；当前输入激活（或失败）后立即消费。
@@ -1400,7 +1187,7 @@ export function initApp(initialTemplate) {
       });
       if (!session || renderCommit.stale()) return outcome('superseded', false);
       const reusableImages = renderInput.kind === 'docx'
-        ? collectReusableArticleImages(document.getElementById('contentArea'))
+        ? collectReusableArticleImages(contentArea)
         : new Map();
       await refreshLocalPreviewImages(reusableImages);
       if (renderCommit.stale()) return outcome('superseded', false);
@@ -1413,14 +1200,13 @@ export function initApp(initialTemplate) {
     }
   }
 
-  // Make rerender callable from inline scripts (site.html / app.html sidebar)
-  window._engineRerender = _engineRerender;
-  window.addEventListener('fbif:rules-ready', event => {
+  function onRulesReady(event) {
     if (event && event.detail && event.detail.failed) return;
     if (_articleInputPending || (_articleSession && _articleSession.input) || _lastRenderInput) {
       _engineRerender({ autofillAuthorCard: true });
     }
-  });
+  }
+  window.addEventListener('fbif:rules-ready', onRulesReady);
   function invalidatePendingArticleWork() {
     copySession.resetForNewArticle();
     if (_articlePreparationController) _articlePreparationController.abort();
@@ -1428,12 +1214,11 @@ export function initApp(initialTemplate) {
     _articleInputPending = false;
     clearQueuedInputRerender();
     _moreArticlesCopyJob = null;
-    dropZone.classList.remove('processing');
-    progress.style.display = 'none';
-    setShellProgress(0);
+    setChrome({ processing: false });
+    setProgress({ visible: false, percent: 0, complete: false });
     resetRetryUploadUI();
   }
-  window._engineSwitchTemplate = async function(nextTemplate, options = {}) {
+  async function switchTemplate(nextTemplate, options = {}) {
     if (!nextTemplate) return false;
     invalidatePendingArticleWork();
     template = nextTemplate;
@@ -1441,7 +1226,7 @@ export function initApp(initialTemplate) {
     applyTemplateShell(template);
     if (options.rerender !== false) await _engineRerender();
     return true;
-  };
+  }
   async function setFooterVisibilityOverride(next) {
     const normalized = normalizeFooterVisibilityOverride(next);
     window._footerVisibilityOverride = normalized;
@@ -1497,23 +1282,6 @@ export function initApp(initialTemplate) {
     _lastRenderInput = _articleSession.input;
     return (await _engineRerender()) === true;
   }
-  window._engineApi = {
-    ...window._engineApi,
-    setActiveConfig,
-    getActiveConfig,
-    rerender: (options) => _engineRerender(options),
-    rerenderWithStatus: (options = {}) => _engineRerender({ ...options, __detailedOutcome: true }),
-    switchTemplate: window._engineSwitchTemplate,
-    setFooterVisibilityOverride,
-    setArticleArtifactOverride,
-    setArticleFooterProfileOverride,
-    setArticleStrategy,
-    setArticleRepost,
-    setTextFixes,
-    getArticleSession: () => _articleSession,
-    invalidatePendingWork: invalidatePendingArticleWork,
-  };
-
   async function handleFile(file, opts) {
     const importProgress = opts && opts.importProgress;
     const hasImportProgress = !!(
@@ -1558,18 +1326,14 @@ export function initApp(initialTemplate) {
       isRepost,
     });
     logConv('info', '开始转化', { file: file.name, size: (file.size / 1024).toFixed(1) + 'KB' });
-    errorEl.style.display = 'none';
-    showImportEntry();
-    dropZone.classList.add('processing');
+    clearError();
+    setChrome({ processing: true });
     if (!hasImportProgress) {
-      progress.style.display = 'block';
-      progress.classList?.remove('is-indeterminate');
       // 本地上传的进度权重按真实耗时分配：解析很快，图片准备才是大头。
       // 先前解析阶段直接冲到 97%，把主要等待压进最后 1.5%，导致出现
       // 「1/13 图 → 98%」这种自相矛盾的读数。
       const legacyPercent = opts && opts.source === 'feishu-doc-import' ? 20 : 8;
-      setShellProgress(legacyPercent);
-      progressText.textContent = '正在解析...';
+      setProgress({ visible: true, percent: legacyPercent, text: '正在解析...', complete: false });
     }
     const superseded = () => {
       importProgress?.cancel?.('superseded');
@@ -1581,7 +1345,7 @@ export function initApp(initialTemplate) {
     // 因此占进度条的主段；文案里的 done/total 与这里的百分比必须互相自洽。
     const LOCAL_PHASE_RANGE = { materialize: [40, 75], decode: [75, 95] };
     const reportLocalPreparationProgress = (text, done, total, phase = 'materialize') => {
-      progressText.textContent = text;
+      setProgress({ text });
       if (!(total > 0)) return;
       const [from, to] = LOCAL_PHASE_RANGE[phase] || LOCAL_PHASE_RANGE.materialize;
       setShellProgress(from + (Math.min(done, total) / total) * (to - from));
@@ -1593,7 +1357,7 @@ export function initApp(initialTemplate) {
       file = await normalizeToDocx(file, (pct, msg) => {
         if (inputCommit.stale()) return;
         if (!hasImportProgress) {
-          progressText.textContent = msg;
+          setProgress({ text: msg });
           // .doc→.docx 转换自带 0–100 的进度，映射进总进度的 8→30 段，
           // 不能直传，否则转换一结束进度条就冲到满格再退回去。
           setShellProgress(8 + Math.max(0, Math.min(100, Number(pct) || 0)) * 0.22);
@@ -1605,8 +1369,7 @@ export function initApp(initialTemplate) {
       if (inputCommit.stale()) return superseded();
       importProgress?.completePhase?.('rules', { status: '排版规则已确认' });
       if (!hasImportProgress) {
-        setShellProgress(35);
-        progressText.textContent = '正在解析...';
+        setProgress({ percent: 35, text: '正在解析...' });
       } else {
         importProgress.updatePhase('parse', 0, 6, { status: '正在打开 Word 文档…' });
       }
@@ -1633,8 +1396,7 @@ export function initApp(initialTemplate) {
       if (input.kind === 'docx') {
         logConv('info', 'DOCX解析完成', { paragraphs: result.lines.length, images: result.imgN });
         if (!hasImportProgress) {
-          setShellProgress(40);
-          progressText.textContent = '正在准备图片...';
+          setProgress({ percent: 40, text: '正在准备图片...' });
         }
       } else if (input.kind === 'md') {
         logConv('info', 'Markdown解析完成', { paragraphs: result.lines.length, images: result.imgN });
@@ -1821,10 +1583,8 @@ export function initApp(initialTemplate) {
       session.stats = formatRenderStats(result, elapsed);
       logConv('info', '排版完成', { elapsed: elapsed + 's', headings: result.headingN });
 
-      // Drop the processing state so the upload zone is clickable again for
-      // the next file. (Previously only the error branch cleared it, so a
-      // successful upload left pointer-events:none on the drop zone.)
-      dropZone.classList.remove('processing');
+      // 排好了就放开导入卡，下一篇可以接着拖、接着贴。
+      setChrome({ processing: false });
       const activationDelayMs = Number.isFinite(Number(opts && opts.activationDelayMs))
         ? Math.max(0, Number(opts.activationDelayMs))
         : 0;
@@ -1855,17 +1615,12 @@ export function initApp(initialTemplate) {
         }
         const committedTracker = importProgress;
         setTimeout(() => {
-          if (
-            committedTracker.snapshot?.().committed
-            && progress.getAttribute('aria-valuenow') === '100'
-          ) {
-            progress.style.display = 'none';
-            progress.dataset.totalProgress = 'false';
+          if (committedTracker.snapshot?.().committed && chrome().progress.percent === 100) {
+            setProgress({ visible: false });
           }
         }, 700);
       } else {
-        setShellProgress(100);
-        progressText.textContent = '排版完成!';
+        setProgress({ percent: 100, text: '排版完成!', complete: true });
         if (activationDelayMs > 0) setTimeout(activate, activationDelayMs);
         else activate();
       }
@@ -1875,8 +1630,8 @@ export function initApp(initialTemplate) {
       importProgress?.cancel?.('failed');
       _articleInputPending = false;
       logConv('error', '排版失败', { error: err.message });
-      dropZone.classList.remove('processing');
-      progress.style.display = 'none';
+      setChrome({ processing: false });
+      setProgress({ visible: false });
       showError('排版失败: ' + sanitizeErrMsg(err.message));
       flushRerenderAfterInput();
       return false;
@@ -1886,7 +1641,7 @@ export function initApp(initialTemplate) {
       const stillOwnsPreparation = _articlePreparationController === preparationController;
       if (stillOwnsPreparation && inputCommit.stale()) {
         _articleInputPending = false;
-        dropZone.classList.remove('processing');
+        setChrome({ processing: false });
         flushRerenderAfterInput();
       }
       if (stillOwnsPreparation) {
@@ -1928,8 +1683,6 @@ export function initApp(initialTemplate) {
   let _articlePreparationController = null;
   let _rerenderAfterInput = false;
   let _rerenderAfterInputOptions = null;
-  const PLAIN_TEXT_RULE_LABEL = '中文标点规则';
-  let _plainTextCopy = null;
   let _lastCopiedHtml = '';
   // 复制要的样式表读不到时报错、这次不复制（见 css-inline.js），返回空。
   async function themeCSSForCopy() {
@@ -1943,7 +1696,6 @@ export function initApp(initialTemplate) {
   }
   let _copyArtifactUnavailableReason = '';
   let _preparedClipboardArtifact = null;
-  window._copyInProgress = false;
 
   function findWechatImageSrcs(html) {
     const urls = [];
@@ -2013,7 +1765,6 @@ export function initApp(initialTemplate) {
   }
 
   function markFailedImages(failedSrcs) {
-    const contentArea = document.getElementById('contentArea');
     if (!contentArea) return;
     const refs = Array.isArray(failedSrcs) ? failedSrcs : [];
     const imgs = contentArea.querySelectorAll('img');
@@ -2031,11 +1782,7 @@ export function initApp(initialTemplate) {
   }
 
   function resetRetryUploadUI() {
-    const retryBtn = document.getElementById('retryBtn');
-    if (!retryBtn) return;
-    retryBtn.textContent = '重试上传';
-    retryBtn.disabled = false;
-    retryBtn.style.display = 'none';
+    setChrome({ retry: { visible: false, busy: false } });
   }
 
   function cardsNeedComposite(cards) {
@@ -2059,7 +1806,7 @@ export function initApp(initialTemplate) {
     moreArticlesGate.invalidate();
     _moreArticlesCopyJob = null;
     _preparedClipboardArtifact = null;
-    if (window._refreshMoreArticlesSidebar) window._refreshMoreArticlesSidebar();
+    dispatchArticleEvent('fbif:more-articles-reset');
   }
 
   function prepareMoreArticlesForCopy(reason) {
@@ -2116,12 +1863,9 @@ export function initApp(initialTemplate) {
 
   function showPreview(title, articleContent, footerContent, stats, importTitle = title, opts = {}) {
     const bodyOnly = !!(opts && opts.bodyOnly);
-    // 渲染新文章 → 复位上一篇的复制状态（按钮变身 + 后台入口），避免显示陈旧的「✓已复制」。
-    if (window._resetCopyFeedback) window._resetCopyFeedback();
-    _plainTextCopy = null;
+    // 渲染新文章 → 复位上一篇的复制状态，避免显示陈旧的「已复制」。
+    resetCopyFeedback();
     _copyArtifactUnavailableReason = '';
-    document.body.classList.remove('plain-text-preview');
-    document.body.classList.toggle('article-text-preview', bodyOnly);
     _articleHtml = normalizeRich(articleContent);
     _articleCopy = normalizeRich((opts && opts.articleCopy) || _articleHtml);
     _footerHtml = bodyOnly ? '' : normalizeRich(footerContent);
@@ -2135,20 +1879,9 @@ export function initApp(initialTemplate) {
     copySession.resetForPreviewCommit();
     _moreArticlesCopyJob = null;
 
-    // Split layout: show preview content, hide empty state
-    const emptyState = document.getElementById('emptyState');
-    const previewContent = document.getElementById('previewContent');
-    const wxFooter = document.getElementById('wxFooter');
-    if (emptyState) emptyState.style.display = 'none';
-    if (previewContent) previewContent.style.display = '';
-    if (wxFooter) wxFooter.style.display = bodyOnly ? 'none' : '';
-    document.body.classList.add('has-preview');
-
-    document.getElementById('titleInput').value = bodyOnly ? '' : title;
-    document.getElementById('previewTitleDisplay').textContent = bodyOnly ? '' : title;
+    setChrome({ view: 'article', bodyOnly, title: bodyOnly ? '' : title });
 
     // Apply theme CSS variables to contentArea for preview
-    const contentArea = document.getElementById('contentArea');
     if (window._activeConfig) applyThemeVars(contentArea, window._activeConfig.config);
     const renderedImages = opts?.preparedPreview
       ? commitPreparedPreviewContent(contentArea, opts.preparedPreview)
@@ -2159,15 +1892,14 @@ export function initApp(initialTemplate) {
         { preparedImages: opts && opts.preparedImages },
       );
     hookPreviewImages(renderedImages);
-    showImportSummary(importTitle, stats, {
+    showImportSummary({
       keepProgressVisible: !!(opts && opts.keepProgressVisible),
     });
-    document.getElementById('statsBar').textContent = settledSidebarStatus(stats);
+    setChrome({ status: settledSidebarStatus(stats) });
 
-    const retryBtn = document.getElementById('retryBtn');
     resetRetryUploadUI();
 
-    window._updateFooter = function(newHtml) {
+    updateFooter = function(newHtml) {
       if (bodyOnly) {
         renderPreviewFooter(contentArea, '');
         return;
@@ -2193,7 +1925,7 @@ export function initApp(initialTemplate) {
     // can offer them as thumbnails. Footer images are intentionally excluded
     // — we only want images from the uploaded article, not the FBIF footer
     // assets (QR code, avatar, etc).
-    window._getArticleImageSrcs = function() {
+    getArticleImageSrcs = function() {
       const srcs = [];
       const seen = new Set();
       const re = /<img\b[^>]*?\bsrc=["']([^"']+)["']/gi;
@@ -2209,7 +1941,7 @@ export function initApp(initialTemplate) {
 
     // Re-render the "更多文章" section after the user edits card config.
     // Uses fast preview data URLs; real OSS URLs are swapped in at copy time.
-    window._updateMoreArticles = async function(cardsOverride) {
+    updateMoreArticles = async function(cardsOverride) {
       if (bodyOnly) return false;
       if (cardsOverride) saveMoreArticlesCards(cardsOverride);
       moreArticlesPreviewGate.invalidate();
@@ -2252,19 +1984,19 @@ export function initApp(initialTemplate) {
     // Background: upload non-mmbiz images to WeChat CDN for the copy layer
     _uploadDone = false;
     _uploadPromise = null;
-    const statsBar = document.getElementById('statsBar');
+    const setStatus = status => setChrome({ status });
     const stableStats = settledSidebarStatus(stats);
     const articleResult = articleResultGate.capture();
 
     const skipUploadForThisFile = !!window._skipUpload && _sourceIsDocx;
     if (bodyOnly) {
       _uploadDone = true;
-      statsBar.textContent = settledSidebarStatus(stats);
+      setStatus(stableStats);
       return;
     }
     if (opts && opts.copyPrepared) {
       _uploadDone = true;
-      statsBar.textContent = stableStats;
+      setStatus(stableStats);
       return;
     }
     if (skipUploadForThisFile) {
@@ -2272,7 +2004,7 @@ export function initApp(initialTemplate) {
       _uploadPromise = materializeLazyImages(_articleCopy, _footerCopy, {
         onProgress(done, total) {
           if (articleResult.stale()) return;
-          if (total > 0) statsBar.textContent = '准备图片 (' + done + '/' + total + ')...';
+          if (total > 0) setStatus('准备图片 (' + done + '/' + total + ')...');
         },
         onLog(...args) {
           if (!articleResult.stale()) logConv(...args);
@@ -2285,10 +2017,10 @@ export function initApp(initialTemplate) {
         _uploadDone = true;
         const failedCount = _failedSrcs.length;
         if (failedCount > 0) {
-          statsBar.textContent = uploadStatus(stableStats, failedCount + '张图片准备失败');
+          setStatus(failedCount + '张图片准备失败');
           markFailedImages(_failedSrcs);
         } else {
-          statsBar.textContent = stableStats;
+          setStatus(stableStats);
         }
         return true;
       });
@@ -2310,7 +2042,7 @@ export function initApp(initialTemplate) {
       transferMmbiz,
       onProgress(done, total) {
         if (articleResult.stale()) return;
-        statsBar.textContent = (transferMmbiz ? '转存图片 (' : '上传图片 (') + done + '/' + total + ')...';
+        setStatus((transferMmbiz ? '转存图片 (' : '上传图片 (') + done + '/' + total + ')...');
       },
       onLog(...args) {
         if (!articleResult.stale()) logConv(...args);
@@ -2329,18 +2061,18 @@ export function initApp(initialTemplate) {
       _uploadDone = true;
       const failedCount = _failedSrcs.length;
       if (failedCount > 0) {
-        statsBar.textContent = uploadStatus(stableStats, failedCount + '张图片上传失败');
+        setStatus(failedCount + '张图片上传失败');
         markFailedImages(_failedSrcs);
-        if (retryBtn) retryBtn.style.display = 'inline-block';
+        setChrome({ retry: { visible: true, busy: false } });
       } else {
-        statsBar.textContent = hasDocumentSummaryCard() ? '' : uploadStatus(stableStats, '全部图片已就绪');
+        setStatus('');
       }
       return true;
     });
     prepareMoreArticlesForCopy('preview');
   }
 
-  window.retryUpload = async function() {
+  async function retryUpload() {
     reconcileFailedImageRefs();
     if (!_failedSrcs.length) {
       resetRetryUploadUI();
@@ -2348,9 +2080,8 @@ export function initApp(initialTemplate) {
     }
     retryGate.invalidate();
     const retryCommit = retryGate.capture();
-    const retryBtn = document.getElementById('retryBtn');
-    const statsBar = document.getElementById('statsBar');
-    if (retryBtn) { retryBtn.textContent = '重试中...'; retryBtn.disabled = true; }
+    const setStatus = status => setChrome({ status });
+    setChrome({ retry: { visible: true, busy: true } });
 
     const articleResult = articleResultGate.capture();
     const footerWriteGate = footerCopyGate.capture();
@@ -2358,7 +2089,7 @@ export function initApp(initialTemplate) {
       const result = await retryFailedImages(_articleCopy, _footerCopy, _failedSrcs, {
         onProgress(done, total) {
           if (articleResult.stale() || retryCommit.stale()) return;
-          statsBar.textContent = '重试上传 (' + done + '/' + total + ')...';
+          setStatus('重试上传 (' + done + '/' + total + ')...');
         },
         onLog(...args) {
           if (!articleResult.stale() && !retryCommit.stale()) logConv(...args);
@@ -2371,26 +2102,25 @@ export function initApp(initialTemplate) {
 
       const failedCount = _failedSrcs.length;
       if (failedCount > 0) {
-        statsBar.textContent = failedCount + '张图片仍然失败';
+        setStatus(failedCount + '张图片仍然失败');
         markFailedImages(_failedSrcs);
       } else {
-        statsBar.textContent = hasDocumentSummaryCard() ? '' : '全部图片已就绪';
+        setStatus('');
         markFailedImages([]);
-        if (retryBtn) retryBtn.style.display = 'none';
+        setChrome({ retry: { visible: false, busy: false } });
       }
       return true;
     } catch (err) {
       if (articleResult.stale() || retryCommit.stale()) return false;
-      statsBar.textContent = '重试上传失败';
+      setStatus('重试上传失败');
       logConv('error', '重试上传失败', { error: err.message });
       return false;
     } finally {
-      if (!articleResult.stale() && !retryCommit.stale() && retryBtn) {
-        retryBtn.textContent = '重试上传';
-        retryBtn.disabled = false;
+      if (!articleResult.stale() && !retryCommit.stale() && chrome().retry.busy) {
+        setChrome({ retry: { ...chrome().retry, busy: false } });
       }
     }
-  };
+  }
 
   // ---- Conversion Log ----
   const _convLog = [];
@@ -2400,37 +2130,26 @@ export function initApp(initialTemplate) {
     _convLog.push(entry);
     const prefix = level === 'error' ? '❌' : level === 'warn' ? '⚠️' : '✅';
     console.log('[排版日志] ' + prefix + ' ' + msg, detail || '');
-    if (window._pushLog) window._pushLog(level, msg, detail);
   }
-  window.getConvLog = function() { return JSON.parse(JSON.stringify(_convLog)); };
 
   // ---- Copy (with CSS inlining) ----
-  function copyButtonLabel(btn) {
-    if (!btn) return '复制全文';
-    const label = typeof btn.querySelector === 'function' ? btn.querySelector('[data-copy-label]') : null;
-    return (label ? label.textContent : btn.textContent) || '复制全文';
+  // 复制按钮的反馈只写界面状态：tone 定颜色（idle/success/warning/danger/pending），label 是按钮上的字，
+  // missing 是粘贴后可能缺的图数，at 让页面知道又复制了一次。状态保持到下一次动作才复位。
+  function setCopyFeedback(tone, label, missing = 0) {
+    setChrome({ copy: { tone, label, missing, at: Date.now() } });
   }
-
-  function setCopyButtonLabel(btn, text) {
-    if (!btn) return;
-    const label = typeof btn.querySelector === 'function' ? btn.querySelector('[data-copy-label]') : null;
-    if (label) label.textContent = text;
-    else btn.textContent = text;
+  function resetCopyFeedback() {
+    setCopyFeedback('idle', '复制全文');
   }
-
-  function setCopyButtonCopied(btn, copied) {
-    if (!btn) return;
-    btn.classList.toggle('copied', !!copied);
-    const group = typeof btn.closest === 'function' ? btn.closest('.copy-split') : null;
-    if (group) group.classList.toggle('is-copied', !!copied);
-    if (!copied) setCopyButtonWarning(btn, false);
-  }
-
-  function setCopyButtonWarning(btn, warning) {
-    if (!btn) return;
-    btn.classList.toggle('is-warning', !!warning);
-    const group = typeof btn.closest === 'function' ? btn.closest('.copy-split') : null;
-    if (group) group.classList.toggle('is-warning', !!warning);
+  // 挡回复制时按钮短暂换字，到点（或 until 兑现）再回到原来的样子。
+  function flashCopyFeedback(tone, label, copyAction, { ms = 0, until = null } = {}) {
+    const previous = chrome().copy;
+    setCopyFeedback(tone, label);
+    const restore = () => {
+      if (!copyAction.stale()) setChrome({ copy: previous });
+    };
+    if (until) until.then(restore, restore);
+    else setTimeout(restore, ms);
   }
 
   function copyArtifactFingerprint(html) {
@@ -2492,16 +2211,14 @@ export function initApp(initialTemplate) {
   }
 
   // 模板自己给的剪贴板内容（贴图）：原样写 text/html 与 text/plain，不内联主题、不归一化、不加光标段。
-  async function copyTemplateClipboard(payload, btn, copyAction) {
+  async function copyTemplateClipboard(payload, copyAction) {
     const html = String(payload.html || '');
     const text = String(payload.text || '');
     if (!text.trim()) {
       _lastCopiedHtml = '';
       logConv('error', '复制已阻止：正文为空');
       showError('当前正文为空，请重新导入后再复制。');
-      setCopyButtonLabel(btn, '请重新导入');
-      setCopyButtonCopied(btn, false);
-      btn.style.background = '';
+      setCopyFeedback('danger', '请重新导入');
       return false;
     }
     let ok = false;
@@ -2519,83 +2236,47 @@ export function initApp(initialTemplate) {
     }
     if (copyAction.stale()) return false;
     _lastCopiedHtml = ok ? html : '';
-    window._copyImageWarning = 0;
     logConv(ok ? 'info' : 'error', ok ? '复制完成' : '复制失败', {
       method,
       htmlSize: (html.length / 1024).toFixed(1) + 'KB',
       textChars: text.length,
       channel: (_activeTemplate && _activeTemplate.id) || 'unknown',
     });
-    setCopyButtonLabel(btn, ok ? '\u2713 已复制' : '复制失败');
-    setCopyButtonCopied(btn, ok);
-    setCopyButtonWarning(btn, false);
-    btn.style.background = '';
+    if (ok) setCopyFeedback('success', '已复制');
+    else setCopyFeedback('danger', '复制失败');
     return ok;
   }
 
-  window.copyContent = async function() {
+  async function copyContentNow() {
     copyActionGate.invalidate();
     const copyAction = copyActionGate.capture();
-    const content = document.getElementById('contentArea');
-    const btn = document.getElementById('copyBtn');
+    const content = contentArea;
 
     if (window._activeRuleState && window._activeRuleState !== 'resolved') {
       _lastCopiedHtml = '';
       logConv('error', '复制已阻止：排版规则尚未由服务端确认', { state: window._activeRuleState });
       showError('排版规则尚未加载成功，请点击顶部“重试加载”后再复制。');
-      setCopyButtonLabel(btn, '规则未就绪');
-      setCopyButtonCopied(btn, false);
-      btn.style.background = '';
+      setCopyFeedback('danger', '规则未就绪');
       return false;
     }
 
     if (_copyArtifactUnavailableReason) {
       _lastCopiedHtml = '';
-      window._copyImageWarning = 0;
       logConv('error', '复制已阻止：恢复会话缺少安全复制产物', { reason: 'degraded-session' });
       showError(_copyArtifactUnavailableReason);
-      setCopyButtonLabel(btn, '请重新导入');
-      setCopyButtonCopied(btn, false);
-      btn.style.background = '';
+      setCopyFeedback('danger', '请重新导入');
       return false;
     }
 
     const templateClipboard = _articleSession && _articleSession.clipboard;
-    if (templateClipboard) return copyTemplateClipboard(templateClipboard, btn, copyAction);
-
-    if (_plainTextCopy !== null) {
-      const text = getPlainTextCopyValue();
-      if (!String(text || '').trim()) {
-        _lastCopiedHtml = '';
-        logConv('error', '纯文字复制已阻止：正文为空');
-        showError('当前正文为空，请重新导入后再复制。');
-        setCopyButtonLabel(btn, '请重新导入');
-        setCopyButtonCopied(btn, false);
-        btn.style.background = '';
-        return false;
-      }
-      const ok = await copyPlainTextToClipboard(text);
-      if (copyAction.stale()) return false;
-      _plainTextCopy = text;
-      _lastCopiedHtml = '';
-      logConv(ok ? 'info' : 'error', ok ? '纯文字复制完成' : '纯文字复制失败', {
-        rule: PLAIN_TEXT_RULE_LABEL,
-        chars: text.length,
-      });
-      setCopyButtonLabel(btn, ok ? '\u2713 已复制' : '复制失败');
-      setCopyButtonCopied(btn, ok);
-      btn.style.background = '';
-      return ok;
-    }
+    if (templateClipboard) return copyTemplateClipboard(templateClipboard, copyAction);
 
     const enabled = isFooterEnabledForCurrentArticle();
     if (!copyBodyHasMeaningfulContent(_articleCopy)) {
       _lastCopiedHtml = '';
       logConv('error', '复制已阻止：正文复制产物为空');
       showError('当前正文复制产物为空，请重新导入后再复制。');
-      setCopyButtonLabel(btn, '请重新导入');
-      setCopyButtonCopied(btn, false);
-      btn.style.background = '';
+      setCopyFeedback('danger', '请重新导入');
       return false;
     }
     const sourceArtifact = _articleCopy + '\n' + (enabled ? _footerCopy : '');
@@ -2616,9 +2297,7 @@ export function initApp(initialTemplate) {
         count: pendingWechatSrcs.length,
         first: pendingWechatSrcs[0].slice(0, 80),
       });
-      const originalText = copyButtonLabel(btn);
-      setCopyButtonLabel(btn, waiting ? '图片准备中' : '图片需重试');
-      setTimeout(() => { if (!copyAction.stale()) setCopyButtonLabel(btn, originalText); }, 1600);
+      flashCopyFeedback(waiting ? 'pending' : 'danger', waiting ? '图片准备中' : '图片需重试', copyAction, { ms: 1600 });
       return false;
     }
 
@@ -2634,11 +2313,7 @@ export function initApp(initialTemplate) {
           count: preparingRefs.length,
           first: preparingRefs[0].slice(0, 80),
         });
-        const originalText = copyButtonLabel(btn);
-        setCopyButtonLabel(btn, '图片准备中');
-        setCopyButtonCopied(btn, false);
-        const restore = () => { if (!copyAction.stale()) setCopyButtonLabel(btn, originalText); };
-        _uploadPromise.then(restore, restore);
+        flashCopyFeedback('pending', '图片准备中', copyAction, { until: _uploadPromise });
         return false;
       }
     }
@@ -2653,9 +2328,7 @@ export function initApp(initialTemplate) {
         _lastCopiedHtml = '';
         logConv('warn', '复制已取消：排版产物在复制期间更新', { artifactHash });
         showError('排版内容刚刚更新，请再次点击复制。');
-        setCopyButtonLabel(btn, '复制全文');
-        setCopyButtonCopied(btn, false);
-        btn.style.background = '';
+        resetCopyFeedback();
         return false;
       }
       html = processForCopy(html, themeCSS, config, { preserveClasses: isWebsiteTemplate() });
@@ -2694,7 +2367,6 @@ export function initApp(initialTemplate) {
     // 告警只以已写入剪贴板的最终 HTML 为真值。OSS 上传是后台增强；
     // 公众号 <img src> 中的位图 data: 仍会被微信粘贴转存，不得误报为缺图。
     const failedImgCount = ok ? unsafeCopyRefs.length : 0;
-    window._copyImageWarning = failedImgCount;
     logConv(ok ? (failedImgCount ? 'warn' : 'info') : 'error',
       ok ? (failedImgCount ? '复制完成，但有图片无法安全粘贴' : '复制完成') : '复制失败', {
         method,
@@ -2707,16 +2379,13 @@ export function initApp(initialTemplate) {
         artifactHash,
       });
 
-    setCopyButtonLabel(btn, ok ? '\u2713 已复制' : '复制失败');
-    if (ok && failedImgCount) setCopyButtonLabel(btn, '已复制·' + failedImgCount + '张图缺失');
-    setCopyButtonCopied(btn, ok);
-    // 按钮警告态走样式类（2026-08-05 de7a8ea），不再写 inline 底色。
-    setCopyButtonWarning(btn, ok && failedImgCount > 0);
-    btn.style.background = '';
+    if (!ok) setCopyFeedback('danger', '复制失败');
+    else if (failedImgCount) setCopyFeedback('warning', '已复制，' + failedImgCount + ' 张图缺失', failedImgCount);
+    else setCopyFeedback('success', '已复制');
     return ok;
-  };
+  }
 
-  window.copyHTMLSource = async function() {
+  async function copyHTMLSourceNow() {
     copyActionGate.invalidate();
     const copyAction = copyActionGate.capture();
 
@@ -2732,11 +2401,6 @@ export function initApp(initialTemplate) {
     if (_copyArtifactUnavailableReason) {
       _lastCopiedHtml = '';
       showError(_copyArtifactUnavailableReason);
-      return false;
-    }
-    if (_plainTextCopy !== null) {
-      _lastCopiedHtml = '';
-      showError('当前是纯文字结果，没有可复制的 HTML。');
       return false;
     }
 
@@ -2788,71 +2452,43 @@ export function initApp(initialTemplate) {
       ruleRevision: (window._activeConfig && (window._activeConfig.revision || window._activeConfig.version)) || undefined,
       artifactHash,
     });
+    if (ok) setCopyFeedback('success', '已复制 HTML');
+    else setCopyFeedback('danger', '复制失败');
     return ok;
-  };
+  }
 
-  const immediateCopyContent = window.copyContent;
-  window.copyContent = function(...args) {
-    window._copyInProgress = true;
+  // 复制进行中页面不许离开、不许清空（hasUnsavedWork 读 copying）。
+  function trackCopying(run) {
+    setChrome({ copying: true });
     try {
-      return Promise.resolve(immediateCopyContent(...args)).finally(() => {
-        window._copyInProgress = false;
-      });
+      return Promise.resolve(run()).finally(() => setChrome({ copying: false }));
     } catch (error) {
-      window._copyInProgress = false;
+      setChrome({ copying: false });
       throw error;
     }
-  };
+  }
+  const copyContent = () => trackCopying(copyContentNow);
+  const copyHTMLSource = () => trackCopying(copyHTMLSourceNow);
 
-  const immediateCopyHTMLSource = window.copyHTMLSource;
-  window.copyHTMLSource = function(...args) {
-    window._copyInProgress = true;
-    try {
-      return Promise.resolve(immediateCopyHTMLSource(...args)).finally(() => {
-        window._copyInProgress = false;
-      });
-    } catch (error) {
-      window._copyInProgress = false;
-      throw error;
-    }
-  };
-
-  window._hasUnsavedEditorWork = function() {
-    const previewContent = document.getElementById('previewContent');
-    const importInput = document.getElementById('urlInput');
+  function hasUnsavedWork() {
+    const state = chrome();
     return !!(
-      window._copyInProgress
+      state.copying
       || _articleInputPending
       || (_uploadPromise && !_uploadDone)
-      || dropZone.classList.contains('processing')
-      || (previewContent && previewContent.style.display !== 'none')
-      || (importInput && String(importInput.value || '').trim())
-      || document.body.classList.contains('has-preview')
+      || state.processing
+      || state.view !== 'empty'
+      || String(state.input && state.input.text || '').trim()
     );
-  };
+  }
 
-  window.getClipboardHtml = function() { return _lastCopiedHtml; };
-
-  // ---- UI Controls ----
-  const ZOOM_STEPS = [50, 75, 100, 125, 150, 200];
-  let zoomIdx = ZOOM_STEPS.length - 1;
-
-  window.goBack = function() {
+  // ---- 清空当前文章 ----
+  function clearArticle() {
     copySession.resetForNewArticle();
     _articleInputPending = false;
     clearQueuedInputRerender();
     _moreArticlesCopyJob = null;
     resetRetryUploadUI();
-    // Split layout: hide preview, show empty state
-    const emptyState = document.getElementById('emptyState');
-    const previewContent = document.getElementById('previewContent');
-    const wxFooter = document.getElementById('wxFooter');
-    if (emptyState) emptyState.style.display = '';
-    if (previewContent) previewContent.style.display = 'none';
-    if (wxFooter) wxFooter.style.display = 'none';
-    document.body.classList.remove('has-preview', 'plain-text-preview', 'article-text-preview');
-
-    _plainTextCopy = null;
     _copyArtifactUnavailableReason = '';
     _articleBodyOnly = false;
     _articleSession = null;
@@ -2861,49 +2497,27 @@ export function initApp(initialTemplate) {
     window._footerVisibilityOverride = undefined;
     window._articleArtifactOverride = undefined;
     _lastRenderInput = null;
-    dropZone.classList.remove('processing');
+    updateFooter = null;
+    getArticleImageSrcs = () => [];
+    updateMoreArticles = async () => false;
     resetImportEntry();
-    fileInput.value = '';
-    const copyBtn = document.getElementById('copyBtn');
-    if (copyBtn) {
-      setCopyButtonLabel(copyBtn, '复制全文');
-      setCopyButtonCopied(copyBtn, false);
-    }
-    const contentArea = document.getElementById('contentArea');
+    resetCopyFeedback();
     if (contentArea) contentArea.innerHTML = '';
-    document.getElementById('statsBar').textContent = '';
+    setChrome({ view: 'empty', bodyOnly: false, title: '', status: '', error: '' });
     dispatchArticleEvent('fbif:article-cleared');
-  };
-
-  window.zoom = function(dir) {
-    zoomIdx = Math.max(0, Math.min(ZOOM_STEPS.length - 1, zoomIdx + dir));
-    const pct = ZOOM_STEPS[zoomIdx];
-    document.getElementById('phoneFrame').style.maxWidth = (420 * pct / 100) + 'px';
-    document.getElementById('zoomLabel').textContent = pct + '%';
-    if (window._positionTOC) window._positionTOC();
-  };
+  }
 
   // ---- Real-time theme updates ----
-  window.updateThemePreview = function(config) {
-    const contentArea = document.getElementById('contentArea');
+  function updateThemePreview(config) {
     if (contentArea) applyThemeVars(contentArea, config);
-  };
+  }
 
-  // ---- Session snapshot (cross-channel navigation) ----
-  // Captures all closure + DOM state needed to restore the editor after a top
-  // pill switches channel. Closure copies of _articleHtml/_articleCopy/etc.
-  // are the source of truth for `copyContent`; DOM is the source of truth for
-  // preview. Both must be persisted, otherwise restore yields a broken
-  // editor (preview shows but copy is empty, or vice versa).
-  window._captureSessionSnapshot = function() {
-    const ca = document.getElementById('contentArea');
-    const importInput = document.getElementById('urlInput');
-    const titleDisplay = document.getElementById('previewTitleDisplay');
-    const titleInput = document.getElementById('titleInput');
-    const date = document.getElementById('wxDate');
-    const previewContent = document.getElementById('previewContent');
-    const emptyState = document.getElementById('emptyState');
-    const wxFooter = document.getElementById('wxFooter');
+  // ---- Session snapshot（草稿：刷新、换账号、换编辑器后接着用） ----
+  // 引擎里的复制产物（_articleCopy 等）是复制的真相，预览 DOM 是预览的真相，两样都要存，
+  // 否则恢复后会出现「预览有、复制空」或反过来。dom 一栏沿用旧字段名，旧草稿照样能恢复。
+  function captureSnapshot() {
+    const state = chrome();
+    const hasPreview = state.view !== 'empty';
     return {
       schema_version: 1,
       timestamp: Date.now(),
@@ -2913,7 +2527,6 @@ export function initApp(initialTemplate) {
         footer_html: _footerHtml,
         footer_copy: _footerCopy,
         copy_unavailable_reason: _copyArtifactUnavailableReason,
-        plain_text_copy: _plainTextCopy === null ? null : getPlainTextCopyValue(),
         is_repost: _isRepost,
         source_is_docx: _sourceIsDocx,
         article_body_only: _articleBodyOnly,
@@ -2924,29 +2537,23 @@ export function initApp(initialTemplate) {
         article_session: clonePlain(_articleSession),
       },
       dom: {
-        content_area_html: ca ? ca.innerHTML : '',
-        content_area_style: ca ? (ca.getAttribute('style') || '') : '',
-        title_display: titleDisplay ? titleDisplay.textContent : '',
-        title_input_value: titleInput ? titleInput.value : '',
-        article_title_text: (document.getElementById('articleTitle') || {}).textContent || '',
-        date_text: date ? date.textContent : '',
-        preview_visible: previewContent ? previewContent.style.display !== 'none' : false,
-        empty_visible: emptyState ? emptyState.style.display !== 'none' : true,
-        footer_visible: wxFooter ? wxFooter.style.display !== 'none' : false,
-        has_preview_class: document.body.classList.contains('has-preview'),
-        plain_text_preview: document.body.classList.contains('plain-text-preview'),
-        article_text_preview: document.body.classList.contains('article-text-preview'),
-        import_visible: importZone ? !importZone.hidden : true,
-        doc_visible: docZone ? !docZone.hidden : false,
-        doc_name: docName ? docName.textContent : '',
-        doc_stat: docStat ? docStat.textContent : '',
-        stats_text: (document.getElementById('statsBar') || {}).textContent || '',
-        preview_scroll_top: (document.getElementById('previewScroll') || {}).scrollTop || 0,
-        import_input_value: importInput ? importInput.value : '',
-        import_input_links: readImportLinks(importInput),
+        content_area_html: contentArea ? contentArea.innerHTML : '',
+        content_area_style: contentArea ? (contentArea.getAttribute('style') || '') : '',
+        title_input_value: state.title || '',
+        article_title_text: state.title || '',
+        date_text: state.date || '',
+        preview_visible: hasPreview,
+        empty_visible: !hasPreview,
+        footer_visible: hasPreview && !state.bodyOnly,
+        has_preview_class: hasPreview,
+        article_text_preview: hasPreview && !!state.bodyOnly,
+        stats_text: state.status || '',
+        preview_scroll_top: (host.previewScroll && host.previewScroll.scrollTop) || 0,
+        import_input_value: (state.input && state.input.text) || '',
+        import_input_links: (state.input && Array.isArray(state.input.links)) ? state.input.links.slice() : [],
       },
     };
-  };
+  }
 
   function restoredImportInputValue(dom, closureState) {
     if (Object.prototype.hasOwnProperty.call(dom, 'import_input_value')) {
@@ -2966,10 +2573,12 @@ export function initApp(initialTemplate) {
     return '';
   }
 
-  window._restoreSessionSnapshot = function(snap) {
+  function restoreSnapshot(snap) {
     if (!snap || snap.schema_version !== 1) return false;
     const cs = snap.closure_state || {};
     const dom = snap.dom || {};
+    // 旧版的纯文字结果已不再生成；这种草稿不恢复，当没有草稿。
+    if (cs.plain_text_copy != null || dom.plain_text_preview) return false;
     _articleHtml = cs.article_html || '';
     _articleCopy = cs.article_copy || '';
     _footerHtml = cs.footer_html || '';
@@ -2977,8 +2586,7 @@ export function initApp(initialTemplate) {
     copySession.resetForNewArticle();
     _articleInputPending = false;
     clearQueuedInputRerender();
-    _plainTextCopy = cs.plain_text_copy != null ? cs.plain_text_copy : null;
-    const restoredCopyMissing = !!dom.preview_visible && _plainTextCopy === null && !String(_articleCopy || '').trim();
+    const restoredCopyMissing = !!dom.preview_visible && !String(_articleCopy || '').trim();
     _copyArtifactUnavailableReason = String(
       cs.copy_unavailable_reason
         || snap.degraded_reason
@@ -3010,57 +2618,30 @@ export function initApp(initialTemplate) {
       };
     }
     reconcileFailedImageRefs();
-    const ca = document.getElementById('contentArea');
-    if (ca) {
-      ca.innerHTML = dom.content_area_html || '';
-      adoptPreviewContent(ca, _articleBodyOnly || !isFooterEnabledForCurrentArticle() ? '' : _footerHtml);
-      if (dom.content_area_style) ca.setAttribute('style', dom.content_area_style);
-      else ca.removeAttribute('style');
-      if (dom.plain_text_preview) {
-        const output = ca.querySelector('.plain-text-page-output');
-        if (output && typeof output.value === 'string') output.value = _plainTextCopy || '';
-        else if (output) output.textContent = _plainTextCopy || '';
-      }
+    if (contentArea) {
+      contentArea.innerHTML = dom.content_area_html || '';
+      adoptPreviewContent(contentArea, _articleBodyOnly || !isFooterEnabledForCurrentArticle() ? '' : _footerHtml);
+      if (dom.content_area_style) contentArea.setAttribute('style', dom.content_area_style);
+      else contentArea.removeAttribute('style');
     }
-    const titleDisplay = document.getElementById('previewTitleDisplay');
-    if (titleDisplay) titleDisplay.textContent = dom.title_display || '';
-    const titleInput = document.getElementById('titleInput');
-    if (titleInput) titleInput.value = dom.title_input_value || '';
-    // titleInput → articleTitle setter is defined later in app.html, so we set
-    // h2#articleTitle directly here to avoid order-of-init breakage.
-    const articleTitleEl = document.getElementById('articleTitle');
-    if (articleTitleEl) articleTitleEl.textContent = dom.article_title_text || dom.title_input_value || '';
-    const date = document.getElementById('wxDate');
-    if (date) date.textContent = dom.date_text || '';
-    const previewContent = document.getElementById('previewContent');
-    if (previewContent) previewContent.style.display = dom.preview_visible ? '' : 'none';
-    const emptyState = document.getElementById('emptyState');
-    if (emptyState) emptyState.style.display = dom.empty_visible ? '' : 'none';
-    const wxFooter = document.getElementById('wxFooter');
-    if (wxFooter) wxFooter.style.display = dom.footer_visible ? '' : 'none';
-    if (dom.doc_visible || (dom.preview_visible && !dom.import_visible)) {
-      showImportSummary(
-        dom.doc_name || dom.title_input_value || dom.article_title_text || '',
-        dom.doc_stat || dom.stats_text || ''
-      );
-      const statsBarEl = document.getElementById('statsBar');
-      if (statsBarEl) statsBarEl.textContent = formatSidebarStatus(dom.stats_text || '');
-    } else {
-      resetImportEntry();
-    }
-    document.body.classList.toggle('has-preview', !!dom.has_preview_class);
-    document.body.classList.toggle('plain-text-preview', !!dom.plain_text_preview);
-    document.body.classList.toggle('article-text-preview', !!dom.article_text_preview);
-    const previewScroll = document.getElementById('previewScroll');
-    if (previewScroll) previewScroll.scrollTop = dom.preview_scroll_top || 0;
-    const importInput = document.getElementById('urlInput');
-    if (importInput) {
-      importInput.value = restoredImportInputValue(dom, cs);
-      writeImportLinks(importInput, dom.import_input_links);
-    }
-    if (dom.plain_text_preview) {
-      dispatchArticleEvent('fbif:plain-text-ready', { text: _plainTextCopy || '', rule: PLAIN_TEXT_RULE_LABEL });
-    } else if (dom.article_text_preview) {
+    resetImportEntry();
+    resetRetryUploadUI();
+    resetCopyFeedback();
+    const restoredDate = dom.date_text || '';
+    setChrome({
+      view: dom.preview_visible ? 'article' : 'empty',
+      bodyOnly: !!dom.article_text_preview,
+      title: dom.article_title_text || dom.title_input_value || '',
+      ...(restoredDate ? { date: restoredDate } : {}),
+      status: settledSidebarStatus(dom.stats_text || ''),
+      error: '',
+      input: {
+        text: restoredImportInputValue(dom, cs),
+        links: Array.isArray(dom.import_input_links) ? dom.import_input_links.slice() : [],
+      },
+    });
+    if (host.previewScroll) host.previewScroll.scrollTop = dom.preview_scroll_top || 0;
+    if (dom.article_text_preview) {
       dispatchArticleEvent('fbif:article-text-ready', { snapshot: snap });
     } else {
       dispatchArticleEvent('fbif:article-restored', { snapshot: snap });
@@ -3071,21 +2652,46 @@ export function initApp(initialTemplate) {
       Promise.resolve(_engineRerender()).catch(err => console.error('[engine] restore rerender failed:', err));
     }
     return true;
-  };
-}
+  }
 
-// Inline scripts (site.html / app.html) push config / trigger rerender
-// through this small surface. Defined at module scope so it's set even if
-// initApp hasn't been called yet (e.g., before file is uploaded).
-if (typeof window !== 'undefined') {
-  window._engineApi = {
-    ...window._engineApi,
-    setActiveConfig,
-    getActiveConfig,
-    rerender: (options) => {
-      if (typeof window._engineRerender === 'function') {
-        return window._engineRerender(options);
-      }
+  return {
+    // 导入
+    handleText,
+    handleBlocks,
+    handleFile: handleExternalFile,
+    uploadFiles: files => handleUploadFiles(files, { isRepost: false }),
+    // 重排与覆盖
+    rerender: options => _engineRerender(options),
+    rerenderWithStatus: (options = {}) => _engineRerender({ ...options, __detailedOutcome: true }),
+    switchTemplate,
+    setFooterVisibilityOverride,
+    setArticleArtifactOverride,
+    setArticleFooterProfileOverride,
+    setArticleStrategy,
+    setArticleRepost,
+    setTextFixes,
+    updateThemePreview,
+    getArticleSession: () => _articleSession,
+    invalidatePendingWork: invalidatePendingArticleWork,
+    // 页脚与更多文章（预览出来以后才有）
+    updateFooter: html => (typeof updateFooter === 'function' ? updateFooter(html) : undefined),
+    updateMoreArticles: cards => updateMoreArticles(cards),
+    getArticleImageSrcs: () => getArticleImageSrcs(),
+    // 复制、重试、清空
+    copyContent,
+    copyHTMLSource,
+    retryUpload,
+    clearArticle,
+    hasUnsavedWork,
+    getClipboardHtml: () => _lastCopiedHtml,
+    getConvLog: () => JSON.parse(JSON.stringify(_convLog)),
+    // 草稿
+    captureSnapshot,
+    restoreSnapshot,
+    // 离开编辑器：作废在途工作、不再听规则就绪
+    destroy() {
+      window.removeEventListener('fbif:rules-ready', onRulesReady);
+      invalidatePendingArticleWork();
     },
   };
 }

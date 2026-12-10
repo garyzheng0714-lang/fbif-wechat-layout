@@ -1,9 +1,10 @@
-// 左栏「AI 校对」卡（public/js/article-check.js）：文章排好自动查、同一篇不重查、改正和撤销走引擎、最新的一篇说了算。
+// 「AI 校对」卡的逻辑（public/js/article-check.js）：文章排好自动查、同一篇不重查、改正和撤销走引擎、最新的一篇说了算。
+// 卡片由编辑器照 state() 画，这里只看 state() 和交给服务端、引擎的东西。
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseHTML } from 'linkedom';
-import { mountArticleCheck, sessionSource } from '../public/js/article-check.js';
+import { createArticleCheck, sessionSource } from '../public/js/article-check.js';
 
 const FIX = { wrong: '重回重回', correct: '重回', evidence: '仿佛重回重回高中生物课堂' };
 const ISSUE = { label: '数字与口径', level: 'warning', evidence: '市占率约为45%', reason: '前后两个数，必须二选一。' };
@@ -26,8 +27,12 @@ function session(lines = LINES, extra = {}) {
 }
 
 // 一个假页面：引擎的当前稿、改正入口和服务端都是假的；replies 按顺序回，回完了就一直挂着。
-async function page({ replies = [], enabled = true } = {}) {
-  const { document, window } = parseHTML('<!doctype html><html><body><h2 id="title"></h2><div id="content"></div><div id="check" hidden></div></body></html>');
+async function page({ replies = [], enabled = true, highlights = null } = {}) {
+  const { document, window } = parseHTML('<!doctype html><html><body><h2 id="title"></h2><div id="content"></div></body></html>');
+  if (highlights) {
+    window.CSS = { highlights };
+    window.Highlight = class Highlight { constructor(...ranges) { this.ranges = ranges; } };
+  }
   // linkedom 的 Range 没有 setStart/setEnd，这里补一个只记位置的。
   document.createRange = () => {
     const range = {
@@ -36,7 +41,7 @@ async function page({ replies = [], enabled = true } = {}) {
     };
     return range;
   };
-  const state = { session: null, posts: [], fixes: [] };
+  const state = { session: null, posts: [], fixes: [], changes: 0 };
   const queue = replies.slice();
   const fetchImpl = (url, init) => {
     // 加载时那句「能不能用」：照 enabled 答，不算进 posts。
@@ -55,11 +60,9 @@ async function page({ replies = [], enabled = true } = {}) {
     document.getElementById('content').innerHTML = next ? next.articleHtml : '';
     window.dispatchEvent(new window.CustomEvent(next ? 'fbif:article-session-activated' : 'fbif:article-cleared'));
   };
-  const mount = document.getElementById('check');
-  const { ready } = mountArticleCheck({
-    mount,
-    titleEl: document.getElementById('title'),
-    contentEl: document.getElementById('content'),
+  const check = createArticleCheck({
+    getTitleEl: () => document.getElementById('title'),
+    getContentEl: () => document.getElementById('content'),
     getSession: () => state.session,
     // 引擎套用改正后会带着同一份原文重新激活这篇。
     setTextFixes: async fixes => {
@@ -67,16 +70,17 @@ async function page({ replies = [], enabled = true } = {}) {
       show({ ...state.session, result: { ...state.session.result, sourceLines: LINES, appliedTextFixes: fixes } });
       return true;
     },
+    onChange: () => { state.changes++; },
     fetchImpl,
     windowRef: window,
     timing: { start: 0, retries: [0, 0], gap: 0 },
   });
-  state.enabled = await ready;
+  state.enabled = await check.ready;
+  const card = () => check.state();
   return {
-    state, mount, show,
-    text: () => mount.textContent,
-    rows: () => [...mount.querySelectorAll('.proof-row')].map(row => row.textContent),
-    click: selector => mount.querySelector(selector).dispatchEvent(new window.Event('click', { bubbles: true })),
+    state, show, check, card, document,
+    status: () => card() && card().status,
+    fixed: () => card().fixes.map(row => row.done),
   };
 }
 
@@ -98,8 +102,8 @@ test('文章排好自动查：先出要核对的，带着已拿到的那一步�
   ] });
   p.show(session());
   await until(() => p.state.posts.length === 2, '接着等复核');
-  assert.match(p.text(), /正在复核改法/);
-  assert.equal(p.rows().length, 2);
+  assert.equal(p.status(), 'verifying');
+  assert.equal(p.card().issues.length, 2);
 });
 
 test('查完列出改法、要核对的、待核的；原句里标出出错的字', async () => {
@@ -107,55 +111,60 @@ test('查完列出改法、要核对的、待核的；原句里标出出错的�
     view('verifying', { issues: [ISSUE] }),
     view('done', { fixes: [FIX], issues: [BLOCK, ISSUE], notes: [NOTE] }),
   ] });
-  assert.equal(p.mount.hidden, true, '没有文章不出卡');
+  assert.equal(p.card(), null, '没有文章不出卡');
   p.show(session());
-  assert.equal(p.mount.hidden, false);
-  assert.match(p.text(), /AI 校对正在通读全文，约 3 分钟/);
-  await until(() => p.state.posts.length === 2 && !/正在/.test(p.text()), '查完');
+  assert.equal(p.status(), 'checking', '一排好就出卡说在查');
+  await until(() => p.state.posts.length === 2 && p.status() === 'done', '查完');
   assert.deepEqual(p.state.posts.map(post => [post.url, post.title, post.text, post.have, post.retry]), [
     ['/api/article-check', '标题', '仿佛重回重回高中生物课堂。\n市占率约为45%，增强免疫力，经认证。', '', false],
     ['/api/article-check', '标题', '仿佛重回重回高中生物课堂。\n市占率约为45%，增强免疫力，经认证。', 'verifying', false],
   ]);
-  assert.deepEqual(p.rows(), [
-    '重回重回→应为重回仿佛重回重回高中生物课堂改正',
-    '阻断普通食品写「增强免疫力」。增强免疫力',
-    '前后两个数，必须二选一。市占率约为45%',
-    '可能已经变化，请核实。经认证',
+  const card = p.card();
+  assert.deepEqual(card.fixes, [{
+    wrong: '重回重回', correct: '重回', evidence: '仿佛重回重回高中生物课堂', spot: { start: 2, end: 6 }, done: false, fixable: true,
+  }]);
+  assert.equal(card.fixes[0].evidence.slice(card.fixes[0].spot.start, card.fixes[0].spot.end), '重回重回', '原句里标出出错的字');
+  assert.deepEqual(card.issues, [
+    { reason: '普通食品写「增强免疫力」。', evidence: '增强免疫力', block: true },
+    { reason: '前后两个数，必须二选一。', evidence: '市占率约为45%', block: false },
   ]);
-  assert.equal(p.mount.querySelector('.proof-notes summary').textContent, '待核 1 条');
-  assert.equal(p.mount.querySelector('.proof-evidence mark').textContent, '重回重回', '原句里标出出错的字');
+  assert.deepEqual(card.notes, [{ reason: '可能已经变化，请核实。', evidence: '经认证', block: false }]);
+  assert.equal(card.openCount, 1);
+  assert.equal(card.error, '');
 });
 
 test('没发现错误说一句；同一篇再激活（换规则重排）不重查', async () => {
   const p = await page({ replies: [view('done')] });
   p.show(session());
-  await until(() => /没发现错误/.test(p.text()), '查完');
+  await until(() => p.status() === 'done', '查完');
   p.show(session());
   p.show(session(LINES, { title: '标题' }));
   await tick(20);
   assert.equal(p.state.posts.length, 1);
-  assert.equal(p.rows().length, 0);
+  assert.deepEqual([p.card().fixes, p.card().issues, p.card().notes], [[], [], []]);
 });
 
 test('点改正交给引擎重排，改过的那行变成可撤销，不重查；全部改正一次交齐', async () => {
   const second = { wrong: '45%', correct: '54%', evidence: '市占率约为45%' };
   const p = await page({ replies: [view('done', { fixes: [FIX, second] })] });
   p.show(session());
-  await until(() => p.rows().length === 2, '查完');
-  assert.match(p.text(), /全部改正/);
+  await until(() => p.status() === 'done' && p.card().fixes.length === 2, '查完');
+  assert.equal(p.card().openCount, 2, '两处没改才出全部改正');
 
-  p.click('[data-fix="0"]');
-  await until(() => /撤销/.test(p.rows()[0]), '改上');
+  p.check.fix(0);
+  await until(() => p.fixed()[0], '改上');
   assert.deepEqual(p.state.fixes.at(-1), [FIX]);
-  assert.doesNotMatch(p.text(), /全部改正/, '只剩一处没改就不出全部改正');
+  assert.equal(p.card().openCount, 1, '只剩一处没改就不出全部改正');
+  assert.equal(p.card().busy, false);
 
-  p.click('[data-undo="0"]');
-  await until(() => /改正$/.test(p.rows()[0]), '撤销');
+  p.check.undo(0);
+  await until(() => !p.fixed()[0], '撤销');
   assert.deepEqual(p.state.fixes.at(-1), []);
 
-  p.click('[data-fix-all]');
-  await until(() => p.rows().every(row => /撤销$/.test(row)), '全部改上');
+  p.check.fixAll();
+  await until(() => p.fixed().every(Boolean), '全部改上');
   assert.deepEqual(p.state.fixes.at(-1), [FIX, second]);
+  assert.equal(p.card().openCount, 0);
   assert.equal(p.state.posts.length, 1, '改正、撤销都不重查');
 });
 
@@ -163,8 +172,9 @@ test('在这篇里找不到的改法只列出来，不给改正按钮', async ()
   const lost = { wrong: '腌采', correct: '腌菜', evidence: '别的稿子里的腌采' };
   const p = await page({ replies: [view('done', { fixes: [lost] })] });
   p.show(session());
-  await until(() => p.rows().length === 1, '查完');
-  assert.equal(p.mount.querySelector('[data-fix]'), null);
+  await until(() => p.status() === 'done' && p.card().fixes.length === 1, '查完');
+  assert.equal(p.card().fixes[0].fixable, false);
+  assert.equal(p.card().openCount, 0);
 });
 
 test('这个环境没接模型：加载时问到了就整个不出卡，也不开查', async () => {
@@ -172,7 +182,7 @@ test('这个环境没接模型：加载时问到了就整个不出卡，也不�
   assert.equal(p.state.enabled, false);
   p.show(session());
   await tick(20);
-  assert.equal(p.mount.hidden, true);
+  assert.equal(p.card(), null);
   assert.equal(p.state.posts.length, 0);
 });
 
@@ -183,41 +193,73 @@ test('换了一篇：旧的那次作废，卡片只认最新这篇', async () =>
   p.show(session(['<p>另一篇。</p>']));
   await until(() => p.state.posts.length === 2, '第二篇开查');
   assert.equal(p.state.posts[1].text, '另一篇。');
-  assert.match(p.text(), /正在通读全文/);
+  assert.equal(p.status(), 'checking');
   p.show(null);
-  assert.equal(p.mount.hidden, true, '清空文章收起卡片');
-  assert.equal(p.mount.textContent, '');
+  assert.equal(p.card(), null, '清空文章收起卡片');
 });
 
 test('没查成给重试：点了带 retry 重新交；内部原因不上页面', async () => {
   const p = await page({ replies: [view('failed', { error: '校对没完成' }), view('done')] });
   p.show(session());
-  await until(() => /重试/.test(p.text()), '没查成');
-  assert.equal(p.text(), 'AI 校对校对没完成重试');
-  p.click('[data-retry]');
-  await until(() => /没发现错误/.test(p.text()), '重试查完');
+  await until(() => p.status() === 'failed', '没查成');
+  assert.equal(p.card().error, '校对没完成');
+  p.check.retry();
+  await until(() => p.status() === 'done', '重试查完');
   assert.deepEqual(p.state.posts.map(post => post.retry), [false, true]);
 });
 
 test('断网、发版重启自己再试两次，还不行才说没完成；太频繁照服务端的话说', async () => {
   const flaky = await page({ replies: [new Error('offline'), { status: 502, body: {} }, view('done')] });
   flaky.show(session());
-  await until(() => /没发现错误/.test(flaky.text()), '重试后查完');
+  await until(() => flaky.status() === 'done', '重试后查完');
   assert.equal(flaky.state.posts.length, 3);
 
   const down = await page({ replies: [new Error('offline'), new Error('offline'), new Error('offline'), view('done')] });
   down.show(session());
-  await until(() => /校对没完成/.test(down.text()), '放弃');
+  await until(() => down.status() === 'failed', '放弃');
+  assert.equal(down.card().error, '校对没完成');
   assert.equal(down.state.posts.length, 3, '试满就停，不一直打');
 
   const off = await page({ replies: [view('off')] });
   off.show(session());
-  await until(() => off.state.posts.length === 1 && off.mount.hidden, '开查时才发现没接模型：收起卡');
+  await until(() => off.state.posts.length === 1 && off.card() === null, '开查时才发现没接模型：收起卡');
   await tick(20);
   assert.equal(off.state.posts.length, 1, '没接模型不重试');
 
   const busy = await page({ replies: [{ status: 429, body: { error: '校对太频繁，请稍后再试' } }] });
   busy.show(session());
-  await until(() => /校对太频繁/.test(busy.text()), '限流');
+  await until(() => busy.status() === 'failed', '限流');
+  assert.equal(busy.card().error, '校对太频繁，请稍后再试');
   assert.equal(busy.state.posts.length, 1, '被限流不自己重试');
+});
+
+test('离开编辑器：停掉在查的、不再听文章事件', async () => {
+  const p = await page({ replies: [] });
+  p.show(session());
+  await until(() => p.state.posts.length === 1, '开查');
+  p.check.destroy();
+  p.show(session(['<p>另一篇。</p>']));
+  await tick(20);
+  assert.equal(p.state.posts.length, 1, '销毁后换文章不再开查');
+});
+
+test('预览里的标记只画在高亮层，不动预览 DOM（复制出去不带）；改上的不再画红线，待核的展开才画', async () => {
+  const highlights = new Map();
+  const p = await page({ highlights, replies: [view('done', { fixes: [FIX], issues: [ISSUE], notes: [NOTE] })] });
+  p.show(session());
+  await until(() => p.status() === 'done', '查完');
+  const content = p.document.getElementById('content');
+  assert.equal(content.innerHTML, LINES.join('\n'), '预览 DOM 一字不动');
+  const marked = name => (highlights.get(name)?.ranges || []).map(range => range.startContainer.nodeValue.slice(range.startOffset, range.endOffset));
+  assert.deepEqual(marked('proof-error'), ['重回重回']);
+  assert.deepEqual(marked('proof-issue'), ['市占率约为45%']);
+  assert.equal(highlights.has('proof-note'), false, '待核的平时不画');
+  p.check.setNotesOpen(true);
+  assert.deepEqual(marked('proof-note'), ['经认证']);
+
+  p.check.fix(0);
+  await until(() => p.fixed()[0], '改上');
+  assert.equal(highlights.has('proof-error'), false, '改上的不再画红线');
+  p.check.destroy();
+  assert.equal(highlights.has('proof-issue'), false, '离开编辑器擦掉线');
 });

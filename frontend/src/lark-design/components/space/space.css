@@ -1,0 +1,47 @@
+/* 由 pnpm styles 照飞书样式表生成，别手改：要改去改 fidelity.mjs 或 scripts/draft.mjs。核对用 pnpm check space。 */
+
+.lark-space {
+  box-sizing: border-box;
+  display: flex;
+}
+
+.lark-space-inline {
+  display: inline-flex;
+}
+
+.lark-space-horizontal {
+  flex-direction: row;
+}
+
+.lark-space-vertical {
+  flex-direction: column;
+}
+
+.lark-space__item {
+  box-sizing: border-box;
+}
+
+.lark-space__item-confined {
+  min-height: 0;
+  min-width: 0;
+}
+
+.lark-space-align-center {
+  align-items: center;
+}
+
+.lark-space-align-start {
+  align-items: flex-start;
+}
+
+.lark-space-align-end {
+  align-items: flex-end;
+}
+
+.lark-space-align-baseline {
+  align-items: baseline;
+}
+
+.lark-space-align-stretch {
+  align-items: stretch;
+}

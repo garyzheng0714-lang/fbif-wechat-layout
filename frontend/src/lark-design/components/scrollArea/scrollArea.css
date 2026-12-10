@@ -1,0 +1,52 @@
+/* 由 pnpm styles 照飞书样式表生成，别手改：要改去改 fidelity.mjs 或 scripts/draft.mjs。核对用 pnpm check scrollArea。 */
+
+.lark-scrollArea {
+  box-sizing: border-box;
+}
+
+.lark-scrollArea::-webkit-scrollbar-thumb {
+  background-clip: padding-box;
+  background-color: var(--lark-N900-30);
+  border: 2px solid transparent;
+  border-radius: 9999px;
+  transition: background 0.2s cubic-bezier(0.34, 0.69, 0.1, 1);
+}
+
+.lark-scrollArea::-webkit-scrollbar {
+  background-color: transparent;
+  height: 11px;
+  width: 11px;
+}
+
+.lark-scrollArea::-webkit-scrollbar-thumb:hover {
+  background-color: var(--lark-N900-60) !important;
+}
+
+.lark-scrollArea::-webkit-scrollbar:hover {
+  height: 11px;
+  width: 11px;
+}
+
+.lark-scrollArea::-webkit-scrollbar-button {
+  display: none;
+}
+
+.lark-scrollArea::-webkit-scrollbar-corner {
+  background-color: transparent;
+}
+
+.lark-scrollArea::-webkit-scrollbar-track {
+  background-color: transparent;
+}
+
+.lark-scrollArea-x {
+  overflow-x: overlay;
+}
+
+.lark-scrollArea-y {
+  overflow-y: overlay;
+}
+
+.lark-scrollArea-hide-bar::-webkit-scrollbar-thumb {
+  background-color: transparent;
+}

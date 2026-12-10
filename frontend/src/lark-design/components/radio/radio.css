@@ -1,0 +1,305 @@
+/* 由 pnpm styles 照飞书样式表生成，别手改：要改去改 fidelity.mjs 或 scripts/draft.mjs。核对用 pnpm check radio。 */
+
+.lark-radio {
+  box-sizing: border-box;
+  position: relative;
+}
+
+.lark-radio::after {
+  content: "\a0";
+  display: inline-block;
+  visibility: hidden;
+  width: 16px;
+}
+
+.lark-radio__wrapper {
+  align-items: baseline;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: inline-flex;
+  margin: 0 8px 0 0;
+  padding: 0;
+  position: relative;
+}
+
+.lark-radio__wrapper--disable {
+  cursor: not-allowed;
+}
+
+.lark-radio__input {
+  cursor: pointer;
+  font-size: inherit;
+  height: 16px;
+  left: 0;
+  line-height: inherit;
+  margin: 0;
+  opacity: 0;
+  padding: 0;
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 100%;
+  z-index: 1;
+}
+
+.lark-radio__input:disabled {
+  cursor: not-allowed;
+}
+
+.lark-radio__wallpaper {
+  background-color: var(--lark-bg-body);
+  border: 1px solid var(--lark-N500);
+  border-radius: 999999px;
+  box-sizing: border-box;
+  display: block;
+  height: 16px;
+  left: 0;
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  transition: background 0.2s cubic-bezier(0.34, 0.69, 0.1, 1), border 0.2s cubic-bezier(0.34, 0.69, 0.1, 1);
+  width: 100%;
+}
+
+.lark-radio__input:hover ~ .lark-radio__wallpaper {
+  border-color: var(--lark-primary-pri-500);
+}
+
+.lark-radio__input:active ~ .lark-radio__wallpaper {
+  border-color: var(--lark-primary-pri-600);
+}
+
+.lark-radio__input:focus-visible ~ .lark-radio__wallpaper {
+  border-color: var(--lark-primary-pri-500);
+}
+
+.lark-radio__input:checked ~ .lark-radio__wallpaper {
+  background: var(--lark-primary-pri-500);
+  border: none;
+}
+
+.lark-radio__input:checked:hover ~ .lark-radio__wallpaper {
+  background: var(--lark-primary-pri-400);
+}
+
+.lark-radio__input:checked:active ~ .lark-radio__wallpaper {
+  background: var(--lark-primary-pri-600);
+}
+
+.lark-radio__input:checked:focus-visible ~ .lark-radio__wallpaper {
+  background: var(--lark-primary-pri-400);
+}
+
+.lark-radio--error .lark-radio__input:active ~ .lark-radio__wallpaper,
+.lark-radio--error .lark-radio__input:hover ~ .lark-radio__wallpaper,
+.lark-radio--error .lark-radio__wallpaper {
+  border-color: var(--lark-function-danger-500);
+}
+
+.lark-radio--error .lark-radio__input:focus-visible ~ .lark-radio__wallpaper {
+  border-color: var(--lark-function-danger-500);
+}
+
+.lark-radio--error .lark-radio__input:disabled ~ .lark-radio__wallpaper,
+.lark-radio__input:disabled ~ .lark-radio__wallpaper {
+  background-color: var(--lark-bg-filler);
+  border-color: var(--lark-N400);
+}
+
+.lark-radio__input:checked:disabled ~ .lark-radio__wallpaper {
+  background: var(--lark-fill-disabled);
+}
+
+.lark-radio__checked-ink {
+  background: var(--lark-bg-body);
+  border-radius: 999999px;
+  box-sizing: border-box;
+  height: 6px;
+  left: 50%;
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 6px;
+}
+
+.lark-radio__input:disabled ~ .lark-radio__checked-ink {
+  background-color: var(--lark-bg-filler);
+}
+
+.lark-radio__label-content {
+  color: var(--lark-text-title);
+}
+
+.lark-radio__label-content-disabled {
+  color: var(--lark-text-disabled);
+}
+
+.lark-radio-button__wrapper {
+  align-items: center;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: inline-block;
+  margin-right: 4px;
+  position: relative;
+  vertical-align: middle;
+}
+
+.lark-radio-button__input,
+.lark-radio-button__wallpaper {
+  box-sizing: border-box;
+  display: none;
+}
+
+.lark-radio-button__click-layer {
+  bottom: 0;
+  cursor: pointer;
+  left: 0;
+  position: absolute;
+  right: 0;
+  top: 0;
+}
+
+.lark-radio-group {
+  box-sizing: border-box;
+  display: inline-block;
+  font-size: 0;
+  line-height: unset;
+  vertical-align: top;
+}
+
+.lark-radio-group-button {
+  border: 1px solid var(--lark-line-border-card);
+  border-radius: 6px;
+  padding: 3px;
+}
+
+.lark-radio-group .lark-radio__wrapper {
+  margin: 0 16px 0 0;
+}
+
+.lark-radio-group .lark-radio__wrapper:last-child {
+  margin-right: 0;
+}
+
+.lark-radio-group--direction-vertical .lark-radio__wrapper {
+  display: flex;
+}
+
+.lark-radio-group--direction-vertical .lark-radio__wrapper:not(:last-child) {
+  margin-bottom: 8px;
+}
+
+.lark-radio-group--mode-solid .lark-radio-button__wrapper {
+  background: transparent;
+  border-radius: 4px;
+  color: var(--lark-text-title);
+}
+
+.lark-radio-group--mode-solid .lark-radio-button__wrapper:hover {
+  background: var(--lark-fill-hover);
+  border-color: transparent;
+  color: var(--lark-text-title);
+}
+
+.lark-radio-group--mode-solid .lark-radio-button__wrapper:active {
+  background: var(--lark-fill-pressed);
+  border-color: transparent;
+  color: var(--lark-text-title);
+}
+
+.lark-radio-group--mode-solid .lark-radio-button__wrapper--disable,
+.lark-radio-group--mode-solid .lark-radio-button__wrapper--disable:active,
+.lark-radio-group--mode-solid .lark-radio-button__wrapper--disable:hover {
+  background: unset;
+  border-color: var(--lark-N400);
+  color: var(--lark-text-disabled);
+  cursor: not-allowed;
+}
+
+.lark-radio-group--mode-solid .lark-radio-button__wrapper--checked {
+  background: var(--lark-fill-selected);
+  border-color: transparent;
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-radio-group--mode-solid .lark-radio-button__wrapper--checked:hover {
+  background: var(--lark-udtoken-btn-text-bg-pri-pressed);
+  border-color: transparent;
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-radio-group--mode-solid .lark-radio-button__wrapper--checked.lark-radio-button__wrapper--disable {
+  background: var(--lark-N300);
+  border-color: var(--lark-N400);
+  color: var(--lark-text-placeholder);
+}
+
+.lark-radio-button__wrapper:last-child {
+  margin-right: 0;
+}
+
+/* 下面几条：真实页面上这些元素身上带的小样式类，合到一起写 */
+
+.lark-radio__wrapper {
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 400;
+}
+
+.lark-radio__label-content {
+  display: block;
+  box-sizing: border-box;
+  margin-top: 0;
+  margin-bottom: 0;
+  padding-top: 0;
+  padding-right: 0;
+  padding-bottom: 0;
+  padding-left: 0;
+  margin-right: 8px;
+  margin-left: 8px;
+  z-index: 1;
+  overflow-wrap: break-word;
+}
+
+.lark-radio-button__wrapper {
+  font-size: 14px;
+  line-height: 22px;
+  padding-top: 1px;
+  padding-right: 8px;
+  padding-bottom: 1px;
+  padding-left: 8px;
+}
+
+.lark-radio-button__wrapper:not(.lark-radio-button__wrapper--checked) {
+  font-weight: 400;
+}
+
+.lark-radio-button__wrapper--checked {
+  font-weight: 500;
+}
+
+.lark-radio-button__label-content {
+  display: block;
+  box-sizing: border-box;
+  margin-top: 0;
+  margin-bottom: 0;
+  padding-top: 0;
+  padding-right: 0;
+  padding-bottom: 0;
+  padding-left: 0;
+  margin-right: 0;
+  margin-left: 0;
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 400;
+}
+
+.lark-radio-button__input {
+  display: block;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  pointer-events: none;
+}

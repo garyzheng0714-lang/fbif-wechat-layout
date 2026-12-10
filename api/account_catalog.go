@@ -62,7 +62,7 @@ func accountCatalog() []accountMeta {
 			BehaviorAccountName: "FoodTalks什么是系列",
 			AvatarURL:           "fbif-avatar.webp",
 			FooterURL:           "",          // 空串 = 不追加 FBIF 公众号页脚；「什么是」系列尾部（名片/Eileen/群二维码）由模板自身在正文末渲染
-			FooterPicker:        "ft-series", // 声明侧栏用系列尾部选择器；app.html 据此显隐，取代硬编码 id 比较
+			FooterPicker:        "ft-series", // 账号目录中登记的系列页脚类型
 			Location:            "上海",
 			DefaultPresetID:     foodTalksDefaultRulePresetID, // "foodtalks-series-default"
 			Note:                "独立渲染器；尾部由模板自身渲染，footerUrl 空串；footerPicker=ft-series 驱动侧栏系列尾部选择器。",

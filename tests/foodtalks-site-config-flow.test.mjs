@@ -1,26 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { loadLocalRulePreset, saveLocalRulePreset } from '../public/js/rule-presets.js';
-
-function extractObjectMethod(source, signature) {
-  const start = source.indexOf(signature);
-  assert.notEqual(start, -1, `${signature} should exist`);
-  const signatureEnd = source.indexOf(') {', start);
-  assert.notEqual(signatureEnd, -1, `${signature} signature should be complete`);
-  const bodyStart = signatureEnd + 2;
-  let depth = 0;
-  for (let i = bodyStart; i < source.length; i++) {
-    if (source[i] === '{') depth++;
-    if (source[i] === '}') depth--;
-    if (depth === 0) return 'function ' + source.slice(start, i + 1);
-  }
-  assert.fail(`${signature} should be complete`);
-}
-
-test.before(async () => {
-  // 集成测试同样走源码 grep —— jsdom 不是项目依赖
-});
+import { siteEngineConfig } from '../public/js/engine-config.js';
 
 test('engine.js: setActiveConfig exists and writes to _activeConfig', async () => {
   const src = await readFile(
@@ -139,17 +120,38 @@ test('engine.js: 本篇隐藏底部区域时不得 fallback 到旧 footer.html',
 
 test('engine.js: 更多文章刷新必须沿用当前文章的底部可见性状态', async () => {
   // WHY：编辑更多文章只是更新卡片，不能偷偷恢复用户已经隐藏的底部区域。
-  const engine = await readFile(
-    new URL('../public/js/engine.js', import.meta.url),
-    'utf8'
-  );
-  const updateMore = engine.slice(
-    engine.indexOf('window._updateMoreArticles = async function(cardsOverride)'),
-    engine.indexOf('dispatchArticleEvent(bodyOnly')
-  );
-  assert.match(updateMore, /articleMeta:\s*_articleSession && _articleSession\.articleMeta/, '刷新更多文章应带本篇 articleMeta');
-  assert.match(updateMore, /bottomBlocksOverride:\s*_articleSession && _articleSession\.bottomBlocksOverride/, '刷新更多文章应带本篇 bottomBlocksOverride');
-  assert.match(updateMore, /footerVisibilityOverride:\s*_articleSession && _articleSession\.footerVisibilityOverride/, '刷新更多文章应带本篇 footerVisibilityOverride');
+  const host = await import('./helpers/editor-host.mjs');
+  host.muteConsole();
+  host.resetWorld();
+  try {
+    const articleMeta = { author: '本篇作者' };
+    const template = host.fakeTemplate({
+      render: (kind, payload) => ({
+        lines: ['<section class="wx-p">正文</section>'],
+        imgN: 0,
+        headingN: 0,
+        title: payload.title || '',
+        articleMeta,
+      }),
+    });
+    const editor = await host.openEditor(template);
+    assert.equal(await editor.api.handleBlocks({ title: '本篇', lines: [] }), true);
+    await host.waitFor(() => editor.events.some(event => event.name === 'fbif:article-session-activated'), { message: '文章没上屏' });
+
+    const hidden = { blocks: { more_info: 'hide' } };
+    await editor.api.setFooterVisibilityOverride(hidden);
+    template.footerCalls.length = 0;
+    assert.equal(await editor.api.updateMoreArticles([]), true);
+
+    assert.ok(template.footerCalls.length > 0, '刷新更多文章应重新取本篇底部');
+    const call = template.footerCalls.at(-1);
+    assert.deepEqual(call.footerVisibilityOverride, hidden, '刷新更多文章应带本篇 footerVisibilityOverride');
+    assert.deepEqual(call.articleMeta, articleMeta, '刷新更多文章应带本篇 articleMeta');
+    assert.ok(Object.prototype.hasOwnProperty.call(call, 'bottomBlocksOverride'), '刷新更多文章应带本篇 bottomBlocksOverride');
+    assert.deepEqual(call.bottomBlocksOverride, editor.api.getArticleSession().bottomBlocksOverride);
+  } finally {
+    host.restoreConsole();
+  }
 });
 
 test('engine.js: 读取本地底部覆盖时必须迁移旧结构覆盖', async () => {
@@ -210,16 +212,6 @@ test('engine.js: 网站策略切换可更新当前文章原创/转载状态并�
   assert.match(engine, /setArticleStrategy,/, 'engine API 应导出 setArticleStrategy');
 });
 
-test('app.html: 暴露当前规则 ready promise 给上传流程等待', async () => {
-  const src = await readFile(
-    new URL('../public/app.html', import.meta.url),
-    'utf8'
-  );
-  assert.match(src, /function\s+trackActiveRuleHydration/, 'app 应跟踪 active rule hydration');
-  assert.match(src, /window\._activeRuleReadyPromise/, 'app 应暴露 ready promise 给 engine');
-  assert.match(src, /fbif:rules-ready/, '规则加载完成后应发 rules-ready 事件');
-});
-
 test('fbif.js: 3 process entries accept config param', async () => {
   const src = await readFile(
     new URL('../public/js/templates/fbif.js', import.meta.url),
@@ -242,201 +234,43 @@ test('foodtalks-site.js: 3 process entries accept config param', async () => {
   assert.match(src, /processBlocks[\s\S]{0,200}config\s*=/, 'foodtalks-site processBlocks 须从 opts 提取 config');
 });
 
-test('site.html: 注入 engine 的 config 并入扁平参数（loadConfig）', async () => {
-  const src = await readFile(
-    new URL('../public/site.html', import.meta.url),
-    'utf8'
-  );
-  assert.match(src, /function\s+syncEngineConfig/, 'site.html 应有 syncEngineConfig');
-  const fn = src.match(/function\s+syncEngineConfig[\s\S]+?\n\}/);
-  assert.ok(fn, '找不到 syncEngineConfig 函数体');
-  const shared = await readFile(new URL('../public/js/engine-config.js', import.meta.url), 'utf8');
-  assert.match(fn[0], /siteEngineConfig\(\{[\s\S]{0,40}flat:\s*loadConfig\(\)/, 'syncEngineConfig 必须把 loadConfig() 的扁平字段交给 siteEngineConfig');
-  assert.match(shared, /\.\.\.flat,\s*behavior:\s*behavior \|\| \{\}/, 'siteEngineConfig 必须 spread 扁平字段并带上 behavior');
-  assert.match(fn[0], /behavior:\s*\(window\._activeConfig\s*&&\s*window\._activeConfig\.behavior\)\s*\|\|\s*\{\}/,
-    'site.html 必须从 channel-aware applyActiveRuleConfig 取网站原始 behavior，把 lists 与顶层正则原样传给 foodtalks-site 渲染器');
-  assert.match(fn[0], /setActiveConfig/, 'syncEngineConfig 必须调 setActiveConfig');
-});
-
-test('site.html: admin applyConfig 改规则后触发 engine 同步（验收线1必要环）', async () => {
-  const src = await readFile(
-    new URL('../public/site.html', import.meta.url),
-    'utf8'
-  );
-  assert.match(src, /applyConfig\s*\([\s\S]{0,500}syncEngineConfig/, 'applyConfig 内须调 syncEngineConfig（否则后台改规则不重排）');
-});
-
-test('site.html: 服务端网站 preset 落本地时带上 behavior，断网恢复不丢自定义规则', async () => {
-  const src = await readFile(new URL('../public/site.html', import.meta.url), 'utf8');
-  const methodSource = extractObjectMethod(src, 'applyConfig(config, preset, meta = {})');
-  const storage = new Map();
-  const windowRef = {
-    localStorage: {
-      getItem(key) { return storage.has(key) ? storage.get(key) : null; },
-      setItem(key, value) { storage.set(key, String(value)); },
-    },
-  };
-  globalThis.window = windowRef;
-  const deps = {
-    adminApplyGeneration: 0,
-    window: windowRef,
-    ruleSelector: { setSource() {} },
-    cacheServerRuleFallback(config, preset) {
-      saveLocalRulePreset({ ...(preset || {}), config }, 'ft-default');
-    },
-    saveConfig: config => config,
-    syncEngineConfig: () => ({ status: 'noop' }),
-  };
-  const applyConfig = new Function('deps', `with (deps) { ${methodSource}; return applyConfig; }`)(deps);
-  const behavior = {
-    author_regex: '^署名[：:]',
-    lists: { wechat_trailer_markers: ['网站自定义尾标'] },
-  };
-  const preset = {
-    id: 'website-custom',
-    name: '网站自定义',
-    baseline_id: 'ft-default-v1',
-    rule_family: 'foodtalks-site',
+test('FoodTalks 把规则参数和行为传进排版，按本篇设置决定区块显隐、图片与顺序', () => {
+  const behavior = { author_regex: '^署名[：:]', lists: { wechat_trailer_markers: ['尾标'] } };
+  const fields = { html_lines: ['<p><img src="{{asset#article_logo}}"></p>'] };
+  const blocks = { logo: { enabled: true }, extra: { enabled: true }, hidden: { enabled: false } };
+  const config = siteEngineConfig({
+    flat: { tip_title_color: '#123456' },
     behavior,
-  };
-  try {
-    await Promise.resolve(applyConfig({ tip_title_color: '#123456' }, preset, { source: 'server' }));
-    const restored = loadLocalRulePreset('ft-default');
-    assert.equal(restored.id, 'website-custom');
-    assert.equal(restored.config.tip_title_color, '#123456');
-    assert.deepEqual(restored.behavior, behavior);
-  } finally {
-    delete globalThis.window;
-  }
+    modules: { bottom_blocks: {
+      schema_version: 2, active_preset_id: 'default',
+      presets: [{ id: 'default', order: Object.keys(blocks), blocks }],
+    } },
+    footerState: { footerLib: {}, enabled: true, order: ['tip', 'extra', 'logo', 'hidden'], segments: { tip: 1, logo: 0 } },
+    segmentFields: { logo: fields },
+  });
+
+  assert.equal(config.tip_title_color, '#123456');
+  assert.deepEqual(config.behavior, behavior);
+  assert.deepEqual(config._bottomBlocksOverride, {
+    enabled: true, order: ['extra', 'logo', 'hidden'],
+    overrides: { logo: { enabled: false, fields }, extra: { enabled: true }, hidden: { enabled: false } },
+  });
+  assert.deepEqual(config.modules.fbif_footer.segment_order, ['extra', 'logo', 'hidden']);
 });
 
-test('site.html: 页脚侧栏从服务端 segment_order/presets 动态渲染并支持拖拽排序', async () => {
-  const src = await readFile(
-    new URL('../public/site.html', import.meta.url),
-    'utf8'
-  );
-  const stateSrc = await readFile(
-    new URL('../public/js/site-footer-state.js', import.meta.url),
-    'utf8'
-  );
-  assert.match(
-    src,
-    /data-site-section="footer-trailer"[\s\S]{0,140}id="footerLib"[\s\S]{0,20}open/,
-    '底部区域控制区应作为固定“文章底部拖尾”分区默认展开'
-  );
-  assert.match(src, /serverFooterLibrary\(\)/, '页脚侧栏应读取服务端页脚库');
-  assert.match(stateSrc, /footerLib\.presets/, '预设按钮应由服务端 presets 渲染');
-  assert.match(stateSrc, /footerLib\.segment_order/, '片段顺序应由服务端 segment_order 渲染');
-  assert.match(src, /saveFooterPanelState\(/, '当前文章排序应保存到单个 bottom_blocks 形状状态');
-  assert.match(src, /data-seg-row/, '片段行应有拖拽目标');
-  assert.match(src, /data-footer-drag-handle/, '片段行应有专用拖拽 handle');
-  assert.match(src, /function\s+hydrateFooterDragHandles\(\)/, '拖拽 handle 图标应由 createIcon 注入');
-  assert.match(src, /dragstart/, '应支持拖拽排序');
-  assert.match(src, /function\s+isEmptyFooterPreset/, '无页脚 preset 应被识别为空页脚状态');
-  assert.match(src, /enabled\s*=\s*!\s*isEmptyFooterPreset\(nextSegments\)/, '点击无页脚应同步关闭总开关，点击完整预设应重新打开');
-  assert.doesNotMatch(src, /<button type="button" class="ft-footer-preset" data-preset="fbif-original">FBIF原创<\/button>/, '不应在 HTML 静态写死预设按钮');
-});
-
-test('engine-config.js（site.html 调）: 本篇底部区域开关必须同步到正文流 tip', async () => {
-  // WHY：网站 tip 在 foodtalks-site.js 里走正文流，不在底部 HTML 拼接里。
-  // 如果前台只关 footer.enabled，tip 会继续显示，违背所见即所得。
-  const src = await readFile(
-    new URL('../public/js/engine-config.js', import.meta.url),
-    'utf8'
-  );
-  assert.match(src, /const\s+effectiveFooterSegments\s*=\s*footerEnabled\s*\?\s*footerActiveSegments\s*:\s*disabledFooterSegments\(footerActiveSegments,\s*footerOrder\)/, '关闭底部区域时必须生成全 false 的本篇片段状态');
-  assert.ok(
-    src.indexOf('const footerOrder = footerState.order') < src.indexOf('const effectiveFooterSegments ='),
-    'effectiveFooterSegments 不能在 footerOrder 声明前读取 footerOrder'
-  );
-  assert.match(src, /active_preset_id:\s*'__article_override__'/, '传给渲染器的页脚库应使用本篇覆盖 preset');
-  assert.match(src, /presets:\s*\[\{\s*id:\s*'__article_override__'[\s\S]{0,120}segments:\s*effectiveFooterSegments/, '本篇覆盖 preset 必须压过服务端 preset，确保 tip 开关即时生效');
-  assert.match(src, /active_segments:\s*effectiveFooterSegments/, '旧 active_segments 兼容字段也应同步本篇状态');
-});
-
-test('engine-config.js（site.html 调）: 关闭底部区域时即使 preset 缺 tip 也要关闭正文流 tip', async () => {
-  // WHY：FoodTalks tip 是正文流元素；active segments 缺 tip 时模板默认会继续输出。
-  // 父级关闭必须显式补 tip:0，不能只把已有 segment 置 0。
-  const src = await readFile(
-    new URL('../public/js/engine-config.js', import.meta.url),
-    'utf8'
-  );
-  assert.match(src, /function\s+disabledFooterSegments\(segments,\s*order\s*=\s*\[\]\)/, 'disabledFooterSegments 应接收 footer order');
-  assert.match(src, /\['tip',\s*\.\.\.order,\s*\.\.\.Object\.keys\(segments \|\| \{\}\)\]/, '关闭态必须强制包含 tip 和当前顺序里的所有片段');
-  assert.match(src, /disabledFooterSegments\(footerActiveSegments,\s*footerOrder\)/, '关闭底部区域时必须按当前页脚顺序生成全 false 状态');
-});
-
-test('engine-config.js（site.html 调）: bottom_blocks 自有块不被旧 fbif_footer 片段缺省误关', async () => {
-  // WHY：bottom_blocks 是新主合同；fbif_footer 只是兼容回退。
-  // 后台新增的 bottom_blocks-only 区块不应因为旧 preset 没同名 segment 而被映射成 false。
-  const src = await readFile(
-    new URL('../public/js/engine-config.js', import.meta.url),
-    'utf8'
-  );
-  assert.match(src, /function\s+footerSegmentEnabledForBlock\(id,\s*block,\s*effectiveSegments,\s*footerEnabled\)/, 'bottom_blocks 显隐应通过专门桥接函数判定');
-  assert.match(src, /Object\.prototype\.hasOwnProperty\.call\(effectiveSegments,\s*id\)/, '只有 legacy segments 显式声明同名 id 时才覆盖 bottom block');
-  assert.match(src, /return\s+!\(block && block\.enabled === false\)/, 'legacy segments 缺省时应回到 bottom block 自身默认 enabled');
-  assert.match(src, /overrides\[id\]\s*=\s*\{\s*enabled:\s*footerSegmentEnabledForBlock\(id,\s*bbBlocks\[id\],\s*effectiveFooterSegments,\s*footerEnabled\)\s*\}/, 'bottom_blocks override 应从 block 默认和显式本篇开关合成');
-});
-
-test('site.html: 服务端页脚结构变化时清理旧本地状态，避免 tip=true 或漏 BD 名片', async () => {
-  const src = await readFile(
-    new URL('../public/site.html', import.meta.url),
-    'utf8'
-  );
-  const stateSrc = await readFile(
-    new URL('../public/js/site-footer-state.js', import.meta.url),
-    'utf8'
-  );
-  assert.match(src, /readFooterPanelState\(/, '本地页脚状态应通过统一 bottom_blocks 状态读取');
-  assert.match(stateSrc, /signature:\s*footerPanelSignature/, '本地页脚状态必须带服务端结构签名');
-  assert.match(stateSrc, /function\s+normalizeStoredState/, '应集中校验本地状态签名');
-  assert.match(stateSrc, /raw\.signature\s*!==\s*defaults\.signature/, '签名变化时应重置到服务端默认');
-  assert.match(src, /bd_card:\s*'BD 名片'/, '左侧必须能显示 BD 名片分块');
-  assert.match(src, /coop_table:\s*'相关合作表'/, '左侧必须能显示相关合作表分块');
-  assert.doesNotMatch(src, /资讯投稿 & 商务合作/, '网站什么是系列不能继续显示旧商务合作标签');
-});
-
-test('site.html: 网站什么是系列 BD 名片可按当前文章选择，且新文章重置为规则默认', async () => {
-  // WHY：BD 名片是运营手动选择项，不应由 DOCX 解析自动决定；同时不能把本篇选择串到下一篇。
-  const src = await readFile(
-    new URL('../public/site.html', import.meta.url),
-    'utf8'
-  );
-  assert.match(src, /let\s+footerBdCardAssetID\s*=\s*''/, 'BD 名片选择应是当前页面内存态，不落入全局默认规则');
-  assert.match(src, /FT_FOOTER_BD_CARD_RE/, '候选应限制为网站 ft-series BD 名片素材');
-  assert.match(src, /activeRulePack\.id\s*!==\s*'ft-series'/, '选择器必须只在网站 ft-series 生效');
-  assert.match(src, /data-bd-card-select/, '页脚侧栏应提供 BD 名片选择控件');
-  assert.match(src, /data-bd-card-preview/, 'BD 名片选择应显示当前图片预览');
-  assert.match(src, /footerSelectedBdCardAsset/, '预览图应来自当前选择或规则默认素材');
-  assert.match(src, /applyFooterArticleOverrides/, '渲染前应把当前文章选择合入 footer library');
-  assert.match(src, /replaceBdCardAssetRef/, '选择器只应替换 bd_card 的 asset 引用');
-  assert.match(src, /payload\s*===\s*footerLastArticlePayload/, '同一篇文章重排时不应清空手动选择');
-  assert.match(src, /footerLastArticlePayload\s*=\s*payload/, '新文章激活时必须记录新的文章 payload');
-  assert.match(src, /footerBdCardAssetID\s*=\s*''[\s\S]{0,160}syncEngineConfig\(true\)/, '新文章应清空本篇名片覆盖并回到规则默认');
-  assert.match(src, /fbif:article-input-started[\s\S]{0,160}clearFooterArticleOverrides\(false\)/, '新输入开始时应先清空本篇名片覆盖');
-});
-
-test('site.html: /ft 底部图片替换通过中性 asset-picker 写入 bottom block fields', async () => {
-  // WHY: 网站渠道不能 import 公众号渲染器，也不能硬编码某几个 footer 图片块。
-  // 选图入口应动态检测 rich_html 里的 asset token，并把本篇替换写入 _bottomBlocksOverride.fields。
-  const src = await readFile(
-    new URL('../public/site.html', import.meta.url),
-    'utf8'
-  );
-  assert.match(src, /openAssetPicker[\s\S]{0,120}resolveAssetThumb/, 'site.html 应 import 中性 asset-picker 的打开弹层和缩略图解析');
-  assert.match(src, /openAssetPicker\(\{[\s\S]{0,220}scope:\s*'ft-default'/, '网站页脚选图 scope 必须固定 ft-default');
-  assert.match(src, /function\s+footerSegmentAssetToken/, '页脚图片块应从 html_lines 动态检测 asset token');
-  assert.match(src, /\{\{asset(?:#|:)[^}]+\}\}/, '动态检测应覆盖 asset#id 和 asset:usage 两类 token');
-  assert.match(src, /footerSegmentFields/, '前台应维护本篇 footer field overrides');
-  const shared = await readFile(new URL('../public/js/engine-config.js', import.meta.url), 'utf8');
-  assert.match(src, /segmentFields:\s*footerSegmentFields/, 'syncEngineConfig 必须把本篇 footer fields 交给 siteEngineConfig');
-  assert.match(shared, /fields:\s*segmentFields\[id\]/, 'siteEngineConfig 合成 _bottomBlocksOverride 时必须把 fields 合入 block override');
-  assert.match(src, /saveFooterPanelState\(\{[\s\S]{0,220}fields:\s*footerSegmentFields/, '持久化应保存本篇 fields');
-  assert.match(src, /sameFooterHtmlLines/, '选回规则默认素材时应识别为同默认，避免落无意义 field diff');
-  assert.match(src, /delete\s+footerSegmentFields\[key\][\s\S]{0,160}else[\s\S]{0,120}footerSegmentFields\[key\]/, '选回默认应删除 field，只有非默认替换才写入 fields');
-  assert.match(src, /footerSegmentFields\s*=\s*\{\}[\s\S]{0,120}saveFooterArticleOverrideState\(\)/, '新文章开始时应清空并保存 footer fields，避免上一稿替换串稿');
-  assert.match(src, /saveFooterArticleOverrideState\s*=\s*\(\)\s*=>\s*\{[\s\S]{0,220}saveFooterPanelState/, '清空本篇 fields 的保存回调应写回统一 footer state');
+test('本篇关闭底部时覆盖规则默认，正文里的提示声明、排序中的片段和单独勾选的片段都关闭', () => {
+  const config = siteEngineConfig({
+    flat: {}, modules: {},
+    footerState: {
+      footerLib: { active_preset_id: 'full', presets: [{ id: 'full', segments: { tip: 1 } }] },
+      enabled: false, order: ['logo'], segments: { more_info: 1 },
+    },
+  });
+  const footer = config.modules.fbif_footer;
+  const selected = footer.presets.find(preset => preset.id === footer.active_preset_id);
+  assert.equal(footer.enabled, false);
+  assert.deepEqual(selected.segments, { tip: 0, logo: 0, more_info: 0 });
+  assert.deepEqual(footer.active_segments, selected.segments);
 });
 
 test('engine.js: 新文件和 URL blocks 导入都会通知站点清理当前文章覆盖', async () => {

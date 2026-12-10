@@ -1,0 +1,745 @@
+/* 由 pnpm styles 照飞书样式表生成，别手改：要改去改 fidelity.mjs 或 scripts/draft.mjs。核对用 pnpm check pagination。 */
+
+.lark-pagination {
+  color: var(--lark-text-title);
+  font-size: 14px;
+  font-variant: tabular-nums;
+  line-height: 1.5715;
+}
+
+.lark-pagination,
+.lark-pagination ol,
+.lark-pagination ul {
+  box-sizing: border-box;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.lark-pagination::after {
+  box-sizing: border-box;
+  clear: both;
+  content: " ";
+  display: block;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+
+.lark-pagination-total-text {
+  margin-right: 12px;
+}
+
+.lark-pagination-item,
+.lark-pagination-total-text {
+  box-sizing: border-box;
+  display: inline-block;
+  height: 28px;
+  line-height: 26px;
+  vertical-align: middle;
+}
+
+.lark-pagination-item {
+  border: 1px solid;
+  border-radius: 6px;
+  cursor: pointer;
+  list-style: none;
+  margin-right: 8px;
+  min-width: 28px;
+  outline: 0;
+  text-align: center;
+  user-select: none;
+}
+
+.lark-pagination-item,
+.lark-pagination-item.lark-lang-zh {
+  font-family: LarkHackSafariFont, LarkEmojiFont, LarkChineseQuote, -apple-system, BlinkMacSystemFont, Helvetica Neue, Tahoma, PingFang SC, Microsoft Yahei, Arial, Hiragino Sans GB, sans-serif, Apple Color Emoji, Segoe UI Emoji, Segoe UI Symbol, Noto Color Emoji;
+}
+
+.lark-pagination-item.lark-lang-en {
+  font-family: LarkHackSafariFont, LarkEmojiFont, -apple-system, BlinkMacSystemFont, Helvetica Neue, Tahoma, PingFang SC, Microsoft Yahei, Arial, Hiragino Sans GB, sans-serif, Apple Color Emoji, Segoe UI Emoji, Segoe UI Symbol, Noto Color Emoji;
+}
+
+.lark-pagination-item.lark-lang-ja {
+  font-family: LarkHackSafariFont, ヒラギノ角ゴシック, Yu Gothic UI, Microsoft Jhenghei UI, Microsoft Yahei UI, ＭＳ Ｐゴシック, PingFang SC, Hiragino Sans GB, Arial, sans-serif, Apple Color Emoji, Segoe UI Emoji, Segoe UI Symbol, Noto Color Emoji;
+}
+
+.lark-pagination-item a {
+  box-sizing: border-box;
+  display: block;
+  padding: 0 4px;
+  transition: none;
+}
+
+.lark-pagination-item a:hover {
+  text-decoration: none;
+}
+
+.lark-pagination-item:active,
+.lark-pagination-item:focus,
+.lark-pagination-item:hover {
+  transition: all 0.3s;
+}
+
+.lark-pagination-item-active,
+.lark-pagination-item-active.lark-os-mac {
+  font-weight: 400;
+}
+
+.lark-pagination-item-active.lark-os-win {
+  font-weight: 500;
+}
+
+.lark-pagination-jump-next,
+.lark-pagination-jump-prev {
+  outline: 0;
+}
+
+.lark-pagination-jump-next .lark-pagination-item-container,
+.lark-pagination-jump-prev .lark-pagination-item-container {
+  align-items: center;
+  box-sizing: border-box;
+  display: flex;
+  height: 28px;
+  justify-content: center;
+  position: relative;
+}
+
+.lark-pagination-jump-next .lark-pagination-item-container .lark-pagination-item-link-icon,
+.lark-pagination-jump-prev .lark-pagination-item-container .lark-pagination-item-link-icon {
+  box-sizing: border-box;
+  letter-spacing: -1px;
+  opacity: 0;
+  transition: all 0.2s;
+}
+
+.lark-pagination-jump-next .lark-pagination-item-container .lark-pagination-item-link-icon-svg,
+.lark-pagination-jump-prev .lark-pagination-item-container .lark-pagination-item-link-icon-svg {
+  bottom: 0;
+  left: 0;
+  margin: auto;
+  right: 0;
+  top: 0;
+}
+
+.lark-pagination-jump-next .lark-pagination-item-container .lark-pagination-item-ellipsis,
+.lark-pagination-jump-prev .lark-pagination-item-container .lark-pagination-item-ellipsis {
+  align-items: center;
+  bottom: 0;
+  box-sizing: border-box;
+  color: var(--lark-text-caption);
+  display: flex;
+  justify-content: center;
+  left: 0;
+  margin: auto;
+  opacity: 1;
+  position: absolute;
+  right: 0;
+  top: 0;
+  transition: all 0.2s;
+}
+
+.lark-pagination-jump-next:focus .lark-pagination-item-link-icon,
+.lark-pagination-jump-next:hover .lark-pagination-item-link-icon,
+.lark-pagination-jump-prev:focus .lark-pagination-item-link-icon,
+.lark-pagination-jump-prev:hover .lark-pagination-item-link-icon {
+  opacity: 1;
+}
+
+.lark-pagination-jump-next:focus .lark-pagination-item-ellipsis,
+.lark-pagination-jump-next:hover .lark-pagination-item-ellipsis,
+.lark-pagination-jump-prev:focus .lark-pagination-item-ellipsis,
+.lark-pagination-jump-prev:hover .lark-pagination-item-ellipsis {
+  opacity: 0;
+}
+
+.lark-pagination-jump-next,
+.lark-pagination-jump-prev,
+.lark-pagination-prev {
+  margin-right: 8px;
+}
+
+.lark-pagination-jump-next,
+.lark-pagination-jump-prev,
+.lark-pagination-next,
+.lark-pagination-prev {
+  border-radius: 6px;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: inline-block;
+  font-size: 12px;
+  height: 28px;
+  line-height: 28px;
+  list-style: none;
+  min-width: 28px;
+  text-align: center;
+  transition: all 0.3s;
+  vertical-align: middle;
+}
+
+.lark-pagination-jump-next,
+.lark-pagination-jump-next.lark-lang-zh,
+.lark-pagination-jump-prev,
+.lark-pagination-jump-prev.lark-lang-zh,
+.lark-pagination-next,
+.lark-pagination-next.lark-lang-zh,
+.lark-pagination-prev,
+.lark-pagination-prev.lark-lang-zh {
+  font-family: LarkHackSafariFont, LarkEmojiFont, LarkChineseQuote, -apple-system, BlinkMacSystemFont, Helvetica Neue, Tahoma, PingFang SC, Microsoft Yahei, Arial, Hiragino Sans GB, sans-serif, Apple Color Emoji, Segoe UI Emoji, Segoe UI Symbol, Noto Color Emoji;
+}
+
+.lark-pagination-jump-next.lark-lang-en,
+.lark-pagination-jump-prev.lark-lang-en,
+.lark-pagination-next.lark-lang-en,
+.lark-pagination-prev.lark-lang-en {
+  font-family: LarkHackSafariFont, LarkEmojiFont, -apple-system, BlinkMacSystemFont, Helvetica Neue, Tahoma, PingFang SC, Microsoft Yahei, Arial, Hiragino Sans GB, sans-serif, Apple Color Emoji, Segoe UI Emoji, Segoe UI Symbol, Noto Color Emoji;
+}
+
+.lark-pagination-jump-next.lark-lang-ja,
+.lark-pagination-jump-prev.lark-lang-ja,
+.lark-pagination-next.lark-lang-ja,
+.lark-pagination-prev.lark-lang-ja {
+  font-family: LarkHackSafariFont, ヒラギノ角ゴシック, Yu Gothic UI, Microsoft Jhenghei UI, Microsoft Yahei UI, ＭＳ Ｐゴシック, PingFang SC, Hiragino Sans GB, Arial, sans-serif, Apple Color Emoji, Segoe UI Emoji, Segoe UI Symbol, Noto Color Emoji;
+}
+
+.lark-pagination-next,
+.lark-pagination-prev {
+  border: 1px solid;
+  transition: all 0.3s;
+}
+
+.lark-pagination-next button,
+.lark-pagination-prev button {
+  background-color: unset;
+  color: unset;
+  cursor: pointer;
+  font-size: 12px;
+  user-select: none;
+}
+
+.lark-pagination-next .lark-pagination-item-link,
+.lark-pagination-prev .lark-pagination-item-link {
+  align-items: center;
+  border: none;
+  box-sizing: border-box;
+  display: flex;
+  height: 100%;
+  justify-content: center;
+  outline: none;
+  padding: 0;
+  text-align: center;
+  width: 100%;
+}
+
+.lark-pagination-disabled,
+.lark-pagination-disabled .lark-pagination-item-link,
+.lark-pagination-disabled:focus,
+.lark-pagination-disabled:focus .lark-pagination-item-link,
+.lark-pagination-disabled:hover,
+.lark-pagination-disabled:hover .lark-pagination-item-link {
+  cursor: not-allowed;
+}
+
+.lark-pagination-slash {
+  margin: 0 10px 0 5px;
+}
+
+.lark-pagination-options {
+  box-sizing: border-box;
+  display: inline-block;
+  margin-left: 8px;
+  vertical-align: middle;
+}
+
+@media (-ms-high-contrast:none) {
+  .lark-pagination-options {
+    vertical-align: top;
+  }
+}
+
+.lark-pagination-options-size-changer.lark-select {
+  display: inline-block;
+  width: auto;
+}
+
+.lark-pagination-options-quick-jumper {
+  box-sizing: border-box;
+  display: inline-block;
+  height: 28px;
+  line-height: 28px;
+  margin-left: 12px;
+  vertical-align: top;
+}
+
+.lark-pagination-options-quick-jumper input {
+  background-color: var(--lark-bg-body);
+  background-image: none;
+  border: 1px solid var(--lark-line-border-component);
+  border-radius: 6px;
+  box-sizing: border-box;
+  color: var(--lark-text-title);
+  display: inline-block;
+  font-size: 14px;
+  line-height: 18px;
+  margin: 0 8px;
+  min-width: 0;
+  padding: 4px 11px;
+  position: relative;
+  transition: all 0.3s;
+  width: 50px;
+}
+
+.lark-pagination-options-quick-jumper input::placeholder {
+  color: var(--lark-text-placeholder);
+}
+
+.lark-pagination-options-quick-jumper input:placeholder-shown {
+  text-overflow: ellipsis;
+}
+
+.lark-pagination-options-quick-jumper input:hover {
+  border-color: var(--lark-primary-pri-500);
+  border-right-width: 1px !important;
+}
+
+.lark-pagination-options-quick-jumper input-focused,
+.lark-pagination-options-quick-jumper input:focus {
+  border-color: var(--lark-primary-pri-500);
+  border-right-width: 1px !important;
+  outline: 0;
+}
+
+.lark-pagination-options-quick-jumper input-disabled {
+  background-color: var(--lark-bg-filler);
+  color: var(--lark-text-placeholder);
+  cursor: not-allowed;
+  opacity: 1;
+}
+
+.lark-pagination-options-quick-jumper input-disabled:hover {
+  border-color: var(--lark-line-border-component);
+  border-right-width: 1px !important;
+}
+
+.lark-pagination-options-quick-jumper input[disabled] {
+  background-color: var(--lark-bg-filler);
+  color: var(--lark-text-placeholder);
+  cursor: not-allowed;
+  opacity: 1;
+}
+
+.lark-pagination-options-quick-jumper input[disabled]:hover {
+  border-color: var(--lark-line-border-component);
+  border-right-width: 1px !important;
+}
+
+.lark-pagination-simple .lark-pagination-next,
+.lark-pagination-simple .lark-pagination-prev {
+  height: 24px;
+  line-height: 24px;
+  vertical-align: top;
+}
+
+.lark-pagination-simple .lark-pagination-next .lark-pagination-item-link,
+.lark-pagination-simple .lark-pagination-prev .lark-pagination-item-link {
+  background: transparent;
+  border: 0;
+  height: 24px;
+}
+
+.lark-pagination-simple .lark-pagination-next .lark-pagination-item-link::after,
+.lark-pagination-simple .lark-pagination-prev .lark-pagination-item-link::after {
+  height: 24px;
+  line-height: 24px;
+}
+
+.lark-pagination-simple .lark-pagination-simple-pager {
+  display: inline-block;
+  height: 24px;
+  margin-right: 8px;
+}
+
+.lark-pagination-simple .lark-pagination-simple-pager input {
+  background: var(--lark-bg-body);
+  border: 1px solid var(--lark-line-border-card);
+  border-radius: 6px;
+  box-sizing: border-box;
+  height: 100%;
+  margin-right: 8px;
+  outline: none;
+  padding: 0 6px;
+  text-align: center;
+  transition: border-color 0.3s;
+}
+
+.lark-pagination-simple .lark-pagination-simple-pager input:hover {
+  border-color: var(--lark-primary-pri-500);
+}
+
+.lark-pagination-simple .lark-pagination-simple-pager input[disabled] {
+  background: #f5f5f5;
+  border-color: var(--lark-line-border-card);
+  color: var(--lark-text-disabled);
+  cursor: not-allowed;
+}
+
+.lark-pagination.mini .lark-pagination-simple-pager,
+.lark-pagination.mini .lark-pagination-total-text {
+  height: 24px;
+  line-height: 24px;
+}
+
+.lark-pagination.mini .lark-pagination-item {
+  height: 24px;
+  line-height: 22px;
+  margin-right: 4px;
+  min-width: 24px;
+}
+
+.lark-pagination.mini .lark-pagination-item a {
+  padding: 0 2px;
+}
+
+.lark-pagination.mini .lark-pagination-next,
+.lark-pagination.mini .lark-pagination-prev {
+  height: 24px;
+  line-height: 24px;
+  margin-right: 4px;
+  min-width: 24px;
+}
+
+.lark-pagination.mini .lark-pagination-next .lark-pagination-item-link::after,
+.lark-pagination.mini .lark-pagination-prev .lark-pagination-item-link::after {
+  height: 24px;
+  line-height: 24px;
+}
+
+.lark-pagination.mini .lark-pagination-jump-next,
+.lark-pagination.mini .lark-pagination-jump-prev {
+  height: 24px;
+  line-height: 24px;
+  margin-right: 0;
+}
+
+.lark-pagination.mini .lark-pagination-jump-next .lark-pagination-item-container,
+.lark-pagination.mini .lark-pagination-jump-prev .lark-pagination-item-container {
+  height: 24px;
+}
+
+.lark-pagination.mini .lark-pagination-options {
+  margin-left: 2px;
+}
+
+.lark-pagination.mini .lark-pagination-options-size-changer {
+  top: 0;
+}
+
+.lark-pagination.mini .lark-pagination-options-quick-jumper {
+  height: 24px;
+  line-height: 24px;
+}
+
+.lark-pagination.mini .lark-pagination-options-quick-jumper input {
+  width: 44px;
+}
+
+.lark-pagination.lark-pagination-disabled,
+.lark-pagination.lark-pagination-disabled .lark-pagination-item {
+  cursor: not-allowed;
+}
+
+.lark-pagination.lark-pagination-disabled .lark-pagination-item a {
+  border: none;
+  cursor: not-allowed;
+}
+
+.lark-pagination.lark-pagination-disabled .lark-pagination-item-link {
+  cursor: not-allowed;
+}
+
+.lark-pagination-simple.lark-pagination.lark-pagination-disabled .lark-pagination-item-link {
+  background: transparent;
+}
+
+.lark-pagination.lark-pagination-disabled .lark-pagination-item-link-icon {
+  opacity: 0;
+}
+
+.lark-pagination.lark-pagination-disabled .lark-pagination-item-ellipsis {
+  opacity: 1;
+}
+
+.lark-pagination.lark-pagination-disabled .lark-pagination-simple-pager {
+  color: var(--lark-text-disabled);
+}
+
+.lark-pagination .lark-pagination-item a {
+  color: var(--lark-text-title);
+}
+
+.lark-pagination .lark-pagination-item.lark-pagination-item-active {
+  background-color: var(--lark-bg-body);
+  border-color: var(--lark-primary-pri-500);
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-pagination .lark-pagination-item.lark-pagination-item-active a {
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-pagination .lark-pagination-item,
+.lark-pagination .lark-pagination-next,
+.lark-pagination .lark-pagination-prev {
+  background-color: var(--lark-bg-body);
+  border-color: var(--lark-line-border-component);
+  color: var(--lark-text-title);
+}
+
+.lark-pagination .lark-pagination-item:hover,
+.lark-pagination .lark-pagination-next:hover,
+.lark-pagination .lark-pagination-prev:hover {
+  background-color: var(--lark-primary-pri-100);
+  border-color: var(--lark-primary-pri-500);
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-pagination .lark-pagination-item:hover a,
+.lark-pagination .lark-pagination-next:hover a,
+.lark-pagination .lark-pagination-prev:hover a {
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-pagination .lark-pagination-item:active,
+.lark-pagination .lark-pagination-next:active,
+.lark-pagination .lark-pagination-prev:active {
+  background-color: var(--lark-primary-pri-200);
+  border-color: var(--lark-primary-pri-600);
+  color: var(--lark-primary-pri-600);
+}
+
+.lark-pagination .lark-pagination-item:active a,
+.lark-pagination .lark-pagination-next:active a,
+.lark-pagination .lark-pagination-prev:active a {
+  color: var(--lark-primary-pri-600);
+}
+
+.lark-pagination .lark-pagination-next,
+.lark-pagination .lark-pagination-prev {
+  color: var(--lark-text-caption);
+}
+
+.lark-pagination .lark-pagination-next.lark-pagination-disabled,
+.lark-pagination .lark-pagination-prev.lark-pagination-disabled {
+  background-color: var(--lark-bg-body);
+  border-color: var(--lark-line-border-component);
+  color: var(--lark-text-disabled);
+}
+
+.lark-pagination .lark-pagination-item-link-icon {
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-pagination .lark-pagination-item-link:active .lark-pagination-item-link-icon {
+  color: var(--lark-primary-pri-600);
+}
+
+.lark-pagination.lark-pagination-disabled .lark-pagination-item,
+.lark-pagination.lark-pagination-disabled .lark-pagination-next,
+.lark-pagination.lark-pagination-disabled .lark-pagination-prev {
+  pointer-events: none;
+}
+
+.lark-pagination.lark-pagination-disabled .lark-pagination-item,
+.lark-pagination.lark-pagination-disabled .lark-pagination-item.lark-pagination-disabled,
+.lark-pagination.lark-pagination-disabled .lark-pagination-item:active,
+.lark-pagination.lark-pagination-disabled .lark-pagination-item:hover,
+.lark-pagination.lark-pagination-disabled .lark-pagination-next,
+.lark-pagination.lark-pagination-disabled .lark-pagination-next.lark-pagination-disabled,
+.lark-pagination.lark-pagination-disabled .lark-pagination-next:active,
+.lark-pagination.lark-pagination-disabled .lark-pagination-next:hover,
+.lark-pagination.lark-pagination-disabled .lark-pagination-prev,
+.lark-pagination.lark-pagination-disabled .lark-pagination-prev.lark-pagination-disabled,
+.lark-pagination.lark-pagination-disabled .lark-pagination-prev:active,
+.lark-pagination.lark-pagination-disabled .lark-pagination-prev:hover {
+  background-color: #f5f5f5;
+  border-color: var(--lark-N400);
+  color: var(--lark-text-disabled);
+}
+
+.lark-pagination.lark-pagination-disabled .lark-pagination-item a,
+.lark-pagination.lark-pagination-disabled .lark-pagination-item-ellipsis,
+.lark-pagination.lark-pagination-disabled .lark-pagination-item.lark-pagination-disabled a,
+.lark-pagination.lark-pagination-disabled .lark-pagination-item:active a,
+.lark-pagination.lark-pagination-disabled .lark-pagination-item:hover a,
+.lark-pagination.lark-pagination-disabled .lark-pagination-next a,
+.lark-pagination.lark-pagination-disabled .lark-pagination-next.lark-pagination-disabled a,
+.lark-pagination.lark-pagination-disabled .lark-pagination-next:active a,
+.lark-pagination.lark-pagination-disabled .lark-pagination-next:hover a,
+.lark-pagination.lark-pagination-disabled .lark-pagination-prev a,
+.lark-pagination.lark-pagination-disabled .lark-pagination-prev.lark-pagination-disabled a,
+.lark-pagination.lark-pagination-disabled .lark-pagination-prev:active a,
+.lark-pagination.lark-pagination-disabled .lark-pagination-prev:hover a {
+  color: var(--lark-text-disabled);
+}
+
+.lark-pagination.lark-pagination-disabled .lark-pagination-item.lark-pagination-item-active {
+  background-color: #dbdbdb;
+  border-color: transparent;
+  color: var(--lark-static-white);
+}
+
+.lark-pagination.lark-pagination-disabled .lark-pagination-item.lark-pagination-item-active a {
+  color: var(--lark-static-white);
+}
+
+.lark-pagination.mini .lark-pagination-item a {
+  color: var(--lark-text-title);
+}
+
+.lark-pagination.mini .lark-pagination-item.lark-pagination-item-active {
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-pagination.mini .lark-pagination-item.lark-pagination-item-active a {
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-pagination.mini .lark-pagination-item,
+.lark-pagination.mini .lark-pagination-next,
+.lark-pagination.mini .lark-pagination-prev {
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--lark-text-title);
+}
+
+.lark-pagination.mini .lark-pagination-item:hover,
+.lark-pagination.mini .lark-pagination-next:hover,
+.lark-pagination.mini .lark-pagination-prev:hover {
+  background-color: var(--lark-fill-tag);
+  border-color: transparent;
+}
+
+.lark-pagination.mini .lark-pagination-item:active,
+.lark-pagination.mini .lark-pagination-next:active,
+.lark-pagination.mini .lark-pagination-prev:active {
+  background-color: var(--lark-N900-20);
+  border-color: transparent;
+}
+
+.lark-pagination.mini .lark-pagination-next,
+.lark-pagination.mini .lark-pagination-prev {
+  color: var(--lark-text-caption);
+}
+
+.lark-pagination.mini .lark-pagination-next.lark-pagination-disabled,
+.lark-pagination.mini .lark-pagination-prev.lark-pagination-disabled {
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--lark-text-disabled);
+}
+
+.lark-pagination.mini.lark-pagination-disabled .lark-pagination-item,
+.lark-pagination.mini.lark-pagination-disabled .lark-pagination-next,
+.lark-pagination.mini.lark-pagination-disabled .lark-pagination-prev {
+  pointer-events: none;
+}
+
+.lark-pagination.mini.lark-pagination-disabled .lark-pagination-item,
+.lark-pagination.mini.lark-pagination-disabled .lark-pagination-item.lark-pagination-disabled,
+.lark-pagination.mini.lark-pagination-disabled .lark-pagination-item:active,
+.lark-pagination.mini.lark-pagination-disabled .lark-pagination-item:hover,
+.lark-pagination.mini.lark-pagination-disabled .lark-pagination-next,
+.lark-pagination.mini.lark-pagination-disabled .lark-pagination-next.lark-pagination-disabled,
+.lark-pagination.mini.lark-pagination-disabled .lark-pagination-next:active,
+.lark-pagination.mini.lark-pagination-disabled .lark-pagination-next:hover,
+.lark-pagination.mini.lark-pagination-disabled .lark-pagination-prev,
+.lark-pagination.mini.lark-pagination-disabled .lark-pagination-prev.lark-pagination-disabled,
+.lark-pagination.mini.lark-pagination-disabled .lark-pagination-prev:active,
+.lark-pagination.mini.lark-pagination-disabled .lark-pagination-prev:hover {
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--lark-text-disabled);
+}
+
+.lark-pagination.mini.lark-pagination-disabled .lark-pagination-item a,
+.lark-pagination.mini.lark-pagination-disabled .lark-pagination-item-ellipsis,
+.lark-pagination.mini.lark-pagination-disabled .lark-pagination-item.lark-pagination-disabled a,
+.lark-pagination.mini.lark-pagination-disabled .lark-pagination-item:active a,
+.lark-pagination.mini.lark-pagination-disabled .lark-pagination-item:hover a,
+.lark-pagination.mini.lark-pagination-disabled .lark-pagination-next a,
+.lark-pagination.mini.lark-pagination-disabled .lark-pagination-next.lark-pagination-disabled a,
+.lark-pagination.mini.lark-pagination-disabled .lark-pagination-next:active a,
+.lark-pagination.mini.lark-pagination-disabled .lark-pagination-next:hover a,
+.lark-pagination.mini.lark-pagination-disabled .lark-pagination-prev a,
+.lark-pagination.mini.lark-pagination-disabled .lark-pagination-prev.lark-pagination-disabled a,
+.lark-pagination.mini.lark-pagination-disabled .lark-pagination-prev:active a,
+.lark-pagination.mini.lark-pagination-disabled .lark-pagination-prev:hover a {
+  color: var(--lark-text-disabled);
+}
+
+.lark-pagination.mini.lark-pagination-disabled .lark-pagination-item.lark-pagination-item-active {
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--lark-text-disabled);
+}
+
+.lark-pagination.mini.lark-pagination-disabled .lark-pagination-item.lark-pagination-item-active a {
+  color: var(--lark-text-disabled);
+}
+
+@media only screen and (max-width:992px) {
+  .lark-pagination-item-after-jump-prev,
+  .lark-pagination-item-before-jump-next {
+    display: none;
+  }
+}
+
+@media only screen and (max-width:576px) {
+  .lark-pagination-options {
+    display: none;
+  }
+}
+
+.lark-pagination-options-size-changer .lark-select__selector.lark-select__selector-sm {
+  font-size: 14px;
+}
+
+.lark-pagination-rtl .lark-pagination-item,
+.lark-pagination-rtl .lark-pagination-jump-next,
+.lark-pagination-rtl .lark-pagination-jump-prev,
+.lark-pagination-rtl .lark-pagination-prev,
+.lark-pagination-rtl .lark-pagination-total-text {
+  margin-left: 8px;
+  margin-right: 0;
+}
+
+.lark-pagination-rtl .lark-pagination-slash {
+  margin: 0 5px 0 10px;
+}
+
+.lark-pagination-rtl .lark-pagination-options {
+  margin-left: 0;
+  margin-right: 16px;
+}
+
+.lark-pagination-rtl .lark-pagination-options .lark-pagination-options-size-changer.lark-select {
+  margin-left: 8px;
+  margin-right: 0;
+}
+
+.lark-pagination-rtl .lark-pagination-options .lark-pagination-options-quick-jumper {
+  margin-left: 0;
+}
+
+.lark-pagination-rtl.lark-pagination-simple .lark-pagination-simple-pager,
+.lark-pagination-rtl.lark-pagination-simple .lark-pagination-simple-pager input {
+  margin-left: 8px;
+  margin-right: 0;
+}
+
+.lark-pagination-rtl.lark-pagination.mini .lark-pagination-options {
+  margin-left: 0;
+  margin-right: 2px;
+}

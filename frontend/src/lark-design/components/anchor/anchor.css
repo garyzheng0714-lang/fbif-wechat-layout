@@ -1,0 +1,92 @@
+/* 由 pnpm styles 照飞书样式表生成，别手改：要改去改 fidelity.mjs 或 scripts/draft.mjs。核对用 pnpm check anchor。 */
+
+.lark-anchor {
+  background-color: var(--lark-bg-body);
+  box-sizing: border-box;
+  max-height: 100vh;
+  padding-left: 18px;
+  position: relative;
+}
+
+.lark-anchor::before {
+  background-color: var(--lark-N300);
+  border-radius: 2px;
+  content: "";
+  height: 100%;
+  left: 0;
+  position: absolute;
+  top: 0;
+  width: 2px;
+}
+
+.lark-anchor--simple {
+  border: none;
+  box-sizing: border-box;
+  padding-left: 0;
+}
+
+.lark-anchor--simple::before {
+  content: none;
+}
+
+.lark-anchor__ink {
+  background: var(--lark-primary-pri-500);
+  border-radius: 2px;
+  box-sizing: border-box;
+  left: 0;
+  position: absolute;
+  transition: top 0.3s cubic-bezier(0.34, 0.69, 0.1, 1), height 0.3s cubic-bezier(0.34, 0.69, 0.1, 1);
+  width: 2px;
+}
+
+.lark-anchor-link {
+  box-sizing: border-box;
+  cursor: pointer;
+  line-height: 0;
+  margin-bottom: 14px;
+}
+
+.lark-anchor-link:last-child {
+  margin-bottom: 0;
+}
+
+.lark-anchor-link__title {
+  box-sizing: border-box;
+  color: var(--lark-text-caption);
+  display: inline-block;
+  margin-bottom: 14px;
+  overflow: hidden;
+  padding: 1px 0;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  transition: color 0.1s linear;
+  white-space: nowrap;
+  width: 100%;
+}
+
+.lark-anchor-link__title:hover {
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-anchor-link__title:active {
+  color: var(--lark-primary-pri-600);
+}
+
+.lark-anchor-link__title:only-child {
+  margin-bottom: 0;
+}
+
+.lark-anchor-link__title--active {
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-anchor-link .lark-anchor-link {
+  margin-left: 16px;
+}
+
+/* 下面几条：真实页面上这些元素身上带的小样式类，合到一起写 */
+
+.lark-anchor-link__title {
+  font-size: 14px;
+  line-height: 22px;
+}

@@ -1,0 +1,50 @@
+/* 由 pnpm styles 照飞书样式表生成，别手改：要改去改 fidelity.mjs 或 scripts/draft.mjs。核对用 pnpm check card。 */
+
+.lark-card {
+  background-color: var(--lark-bg-body);
+  border: 1px solid var(--lark-line-border-card);
+  box-sizing: border-box;
+  padding: 12px;
+  width: 100%;
+}
+
+.lark-card:hover:not(.lark-card--no-hover-state) {
+  box-shadow: var(--lark-shadow-s3-down);
+  cursor: pointer;
+}
+
+.lark-card--shadow-sm {
+  box-shadow: var(--lark-shadow-s1-down);
+}
+
+.lark-card--shadow-md {
+  box-shadow: var(--lark-shadow-s2-down);
+}
+
+.lark-card--shadow-lg {
+  box-shadow: var(--lark-shadow-s3-down);
+}
+
+.lark-card--br-sm {
+  border-radius: 8px;
+}
+
+.lark-card--br-md {
+  border-radius: 10px;
+}
+
+.lark-card--br-lg {
+  border-radius: 12px;
+}
+
+.lark-card--noborder {
+  border-color: transparent;
+}
+
+.lark-card--noborder:hover:not(.lark-card--no-hover-state) {
+  box-shadow: var(--lark-shadow-s3-down);
+}
+
+.lark-card--noshadows {
+  box-shadow: unset;
+}

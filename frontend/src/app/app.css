@@ -1,0 +1,16 @@
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+/* 滚到头不回弹、不带着整页晃 */
+html,
+body {
+  overscroll-behavior: none;
+}
+
+.app-boot-failed {
+  padding-top: 20vh;
+}

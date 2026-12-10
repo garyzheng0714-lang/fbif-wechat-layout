@@ -73,6 +73,28 @@ test('site footer state falls back to footer-segments-defaults source of truth',
   assert.deepEqual(state.segments, FOOTER_PRESETS_DEFAULT[0].segments);
 });
 
+test('服务端换了页脚结构后采用新顺序和当前预设，清掉旧稿的图片和开关', () => {
+  const storage = createStorage();
+  const accountId = 'ft-series';
+  saveFooterPanelState({
+    storage, accountId, footerLib: FOOTER_LIB, enabled: false, segments: { tip: true },
+    order: ['logo'], fields: { logo: { html_lines: ['旧图'] } },
+  });
+  const preset = { id: 'series', segments: { tip: 0, bd_card: 1, logo: 1 } };
+  const footerLib = {
+    enabled: true, segment_order: ['bd_card', 'logo'], segments: { tip: {}, bd_card: {}, logo: {} },
+    active_preset_id: preset.id, presets: [{ id: 'none', segments: {} }, preset],
+  };
+  const read = () => readFooterPanelState({ storage, accountId, footerLib });
+  const state = read();
+  assert.deepEqual(state.presets, footerLib.presets);
+  assert.deepEqual(state.order, ['tip', 'bd_card', 'logo']);
+  assert.deepEqual(state.segments, { tip: false, bd_card: true, logo: true });
+  assert.equal(state.enabled, true);
+  assert.equal(state.override.overrides.logo.fields, undefined);
+  assert.deepEqual(read(), state);
+});
+
 test('site footer state migrates legacy ft.footer.* keys once and deletes them', () => {
   const accountId = 'ft-default';
   const oldSegments = {
