@@ -78,7 +78,19 @@ export function EditorPage({ channel, active }: { channel: 'mp' | 'ft'; active: 
   )
 }
 
+// 内核开机已经预取，平常左栏和顶栏几乎一起出来；网特别慢、过了这么久还没好才转圈，免得一闪而过（2026-12-10 用户：「这打开还要加载这些啊」）
+const SLOW_BOOT_MS = 600
+
 function AsideStatus({ state }: { state: EditorState }) {
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), SLOW_BOOT_MS)
+    return () => clearTimeout(timer)
+  }, [])
   if (state.phase === 'failed') return <Empty title="编辑器没打开" description={state.bootError} />
-  return <Loading className="ed-aside-loading" />
+  return slow ? (
+    <div className="ed-aside-status">
+      <Loading />
+    </div>
+  ) : null
 }

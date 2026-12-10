@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { DeliveryPage } from '../src/admin/DeliveryPage'
-import { fail, route, sent, serve } from './admin-harness'
+import { fail, route, sent, serve, renderAdmin } from './admin-harness'
 
 vi.mock('../src/lib/auth', async () => ({ authFetch: (await import('./admin-harness')).authFetch }))
 
@@ -55,7 +55,7 @@ beforeEach(standard)
 
 describe('发布链路', () => {
   it('读三处：推送应用、群、负责人；群和人带头像，已选的人显示出来', async () => {
-    render(<DeliveryPage />)
+    renderAdmin(<DeliveryPage />)
     expect(await screen.findByText('文章审核群')).toBeTruthy()
     expect(screen.getByText('编辑甲')).toBeTruthy()
     expect(sent('GET', '/api/publish/delivery-settings')).toHaveLength(1)
@@ -68,7 +68,7 @@ describe('发布链路', () => {
 
   it('打开自动发布再保存：只写发布设置，没动的负责人不写', async () => {
     route('PUT /api/publish/delivery-settings', (body: unknown) => ({ settings: body }))
-    render(<DeliveryPage />)
+    renderAdmin(<DeliveryPage />)
     await screen.findByText('文章审核群')
     fireEvent.click(screen.getByRole('switch', { name: '自动发布' }))
     expect(saveButton().disabled).toBe(false)
@@ -82,7 +82,7 @@ describe('发布链路', () => {
   it('加一个审核群、加一个校对负责人：两处各写一次', async () => {
     route('PUT /api/publish/delivery-settings', (body: unknown) => ({ settings: body }))
     route('PUT /api/publish/delivery-settings/proofread-owners', (body: { open_ids: string[] }) => ({ proofread_owners: { owners: body.open_ids.map(id => ({ open_id: id })) } }))
-    render(<DeliveryPage />)
+    renderAdmin(<DeliveryPage />)
     await screen.findByText('文章审核群')
     await pick('审核群', '网站运营群')
     await pick('校对负责人', '编辑乙')
@@ -93,7 +93,7 @@ describe('发布链路', () => {
   })
 
   it('选人时看得到部门和职务', async () => {
-    render(<DeliveryPage />)
+    renderAdmin(<DeliveryPage />)
     await screen.findByText('文章审核群')
     const box = picker('校对负责人')
     fireEvent.focus(box)
@@ -104,7 +104,7 @@ describe('发布链路', () => {
   it('群列表读不到（不是飞书登录）：说清楚，已保存的群照旧能保存别的改动', async () => {
     route('GET /api/feishu/chats', fail(403))
     route('PUT /api/publish/delivery-settings', (body: unknown) => ({ settings: body }))
-    render(<DeliveryPage />)
+    renderAdmin(<DeliveryPage />)
     expect(await screen.findByText('要用飞书账号登录才能读群列表')).toBeTruthy()
     fireEvent.click(screen.getByRole('switch', { name: '自动发布' }))
     fireEvent.click(saveButton())
@@ -114,7 +114,7 @@ describe('发布链路', () => {
 
   it('推送应用读不到：整页报错，不能保存', async () => {
     route('GET /api/publish/delivery-settings', fail(403))
-    render(<DeliveryPage />)
+    renderAdmin(<DeliveryPage />)
     expect(await screen.findByText('当前账号没有配置权限')).toBeTruthy()
     expect(saveButton().disabled).toBe(true)
   })
@@ -122,7 +122,7 @@ describe('发布链路', () => {
   it('分发负责人、手改周报接收人：各自单独写一次，没动的不写', async () => {
     route(`PUT ${OWNERS_PATH}`, (body: { open_ids: string[] }) => ({ distribution_owners: { owners: body.open_ids.map(id => ({ open_id: id })) } }))
     route('PUT /api/publish/delivery-settings/edit-report-owners', (body: { open_ids: string[] }) => ({ edit_report_owners: { owners: body.open_ids.map(id => ({ open_id: id })) } }))
-    render(<DeliveryPage />)
+    renderAdmin(<DeliveryPage />)
     await screen.findByText('文章审核群')
     await pick('分发负责人', '编辑乙')
     await pick('手改周报接收人', '编辑甲')
@@ -139,7 +139,7 @@ describe('发布链路', () => {
   it('审核群成员读不到：负责人那块说清楚，别的设置照样能存', async () => {
     route(`GET ${OWNERS_PATH}`, owners({ candidates: [], candidates_error: '飞书暂时连不上' }))
     route('PUT /api/publish/delivery-settings', (body: unknown) => ({ settings: body }))
-    render(<DeliveryPage />)
+    renderAdmin(<DeliveryPage />)
     const notice = await screen.findByText('读不到审核群成员：飞书暂时连不上')
     // 和审核群那条提示、下面的选人框一样待在控件那一列（左边线对齐），不整行顶到标签前面
     expect(notice.closest('.lark-form__item__control')).toBeTruthy()

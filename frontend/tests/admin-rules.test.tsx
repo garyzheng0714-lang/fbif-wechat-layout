@@ -1,10 +1,10 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { RulesPage } from '../src/admin/RulesPage'
 import { loadAdminKernel } from '../src/admin/kernel'
 import { onRulesChanged } from '../src/lib/rule-events'
 import { navigate } from '../src/lib/route'
-import { chooseOption, confirmPop, route, sent, serve } from './admin-harness'
+import { chooseOption, confirmPop, route, sent, serve, renderAdmin } from './admin-harness'
 import { rulesDoc, rulesServer } from './admin-rules-fixture'
 
 vi.mock('../src/lib/auth', async () => ({ authFetch: (await import('./admin-harness')).authFetch }))
@@ -14,7 +14,7 @@ let server: ReturnType<typeof rulesServer>
 
 async function open(account = 'fbif') {
   history.replaceState(null, '', `/admin/rules?account=${account}`)
-  const page = render(<RulesPage />)
+  const page = renderAdmin(<RulesPage />)
   await screen.findByLabelText('规则名称', {}, { timeout: 5000 })
   return page
 }

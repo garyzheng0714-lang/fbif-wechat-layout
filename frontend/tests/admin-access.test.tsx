@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import { AccessPage } from '../src/admin/AccessPage'
-import { chooseOption, sent, serve } from './admin-harness'
+import { chooseOption, sent, serve, renderAdmin } from './admin-harness'
 
 vi.mock('../src/lib/auth', async () => ({ authFetch: (await import('./admin-harness')).authFetch }))
 
@@ -19,7 +19,7 @@ beforeEach(() => {
 
 describe('权限管理', () => {
   it('超级管理员固定不能改，其他人能选角色；登录方式用标签', async () => {
-    render(<AccessPage />)
+    renderAdmin(<AccessPage />)
     await screen.findByText('超管甲')
     expect(within(row('超管甲')).getByText('超级管理员')).toBeTruthy()
     expect(within(row('超管甲')).queryByRole('combobox')).toBeNull()
@@ -33,7 +33,7 @@ describe('权限管理', () => {
       'GET /api/rules/admin/access-users': { users: USERS },
       'PUT /api/rules/admin/access-users/feishu%3Aou_editor': (body: unknown) => ({ user: { ...USERS[1], ...(body as object) } }),
     })
-    render(<AccessPage />)
+    renderAdmin(<AccessPage />)
     await screen.findByText('编辑乙')
     await chooseOption(within(row('编辑乙')).getByRole('combobox'), '管理员')
     await waitFor(() => expect(sent('PUT', '/api/rules/admin/access-users/feishu%3Aou_editor')).toHaveLength(1))
@@ -42,7 +42,7 @@ describe('权限管理', () => {
 
   it('没人登录过时给空状态', async () => {
     serve({ 'GET /api/rules/admin/access-users': { users: [] } })
-    render(<AccessPage />)
+    renderAdmin(<AccessPage />)
     expect(await screen.findByText('还没有其他账号登录过。让对方先登录一次，就会出现在这里。')).toBeTruthy()
   })
 })

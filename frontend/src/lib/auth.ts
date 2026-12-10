@@ -1,4 +1,5 @@
 import { kernel } from './kernel'
+import { AUTH_KERNEL } from './kernel-roots'
 
 // 登录由入口统一拦截；页面开着以后的事（401 去登录、切回标签页续登录、飞书云文档授权）都在内核的 auth-session.js，这里只给它补上类型。
 
@@ -31,7 +32,7 @@ export interface AuthSession {
 let session: Promise<AuthSession> | null = null
 
 export function authSession(): Promise<AuthSession> {
-  session ??= kernel<AuthSession>('auth-session.js')
+  session ??= kernel<AuthSession>(AUTH_KERNEL)
   return session
 }
 

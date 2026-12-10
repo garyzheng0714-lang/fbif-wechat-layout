@@ -55,6 +55,9 @@ const TabButton = memo(function TabButton({ item, active, entry, hidden, bind, a
         ref={attach}
         className={cx('lark-tabs__tab', 'lark-tabs__tab--line', active && 'lark-tabs__tab--active', item.disabled && 'lark-tabs__tab--disabled')}
         style={{ marginRight: 28 }}
+        role="tab"
+        aria-selected={active}
+        aria-disabled={item.disabled || undefined}
         tabIndex={hidden || item.disabled ? undefined : entry ? 0 : -1}
         onClick={() => { if (!active && !item.disabled) select(item.key) }}
       >
@@ -124,7 +127,7 @@ export function Tabs({ items, activeKey, defaultActiveKey, onChange, size = 'md'
   return (
     <div className={cx('lark-tabs', 'lark-tabs--type-line', `lark-tabs--size-${size}`, className)} style={style}>
       <div className="lark-tabs__tab-bar-holder lark-tabs__tab-bar-nav">
-        <div className="lark-tabs__tab-bar-wrap" onKeyDown={nav.onKeyDown}>
+        <div className="lark-tabs__tab-bar-wrap" role="tablist" onKeyDown={nav.onKeyDown}>
           <Overflow
             items={items}
             itemKey={tabKey}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Button, Select, ShellPage, Table, Tag, openToast } from 'lark-design'
+import { Button, Select, Table, Tag, openToast } from 'lark-design'
+import { AdminShellPage } from './AdminShellPage'
 import { RotateCw } from 'lucide-react'
 import { api } from '../lib/api'
 import { EmptyState, NameAvatar, PageState, errorText } from './common'
@@ -56,8 +57,7 @@ export function AccessPage() {
   }
 
   return (
-    <ShellPage
-      title="权限管理"
+    <AdminShellPage
       extra={
         <Button icon={<RotateCw />} loading={loading && users.length > 0} onClick={() => void load()}>
           刷新账号
@@ -109,6 +109,6 @@ export function AccessPage() {
           <EmptyState description="还没有其他账号登录过。让对方先登录一次，就会出现在这里。" />
         )}
       </PageState>
-    </ShellPage>
+    </AdminShellPage>
   )
 }

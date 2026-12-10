@@ -1,6 +1,9 @@
 // 规则后台测试共用：假接口记下每次调用（路径、方法、请求体），排版内核直接取 public/js 里的真模块。
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { createElement, type ReactElement, type ReactNode } from 'react'
 import { afterEach } from 'vitest'
+import { UserContext } from '../src/app/user'
+import type { CurrentUser } from '../src/lib/auth'
 
 export interface Call {
   url: string
@@ -102,4 +105,17 @@ export async function confirmPop(okText: string) {
   const ok = [...dialog.querySelectorAll('button')].find(b => b.textContent?.includes(okText))
   if (!ok) throw new Error(`确认框里没有「${okText}」`)
   fireEvent.click(ok)
+}
+
+/** 后台各页由登录后的外壳画，页头的页签按当前用户的权限列；测试里用超级管理员。 */
+export const SUPER_ADMIN: CurrentUser = {
+  id: 'ou_admin',
+  name: '测试管理员',
+  auth_mode: 'feishu',
+  role: 'super_admin',
+  capabilities: { feishu_documents: true, rule_admin: true, rule_super_admin: true, agent: false },
+}
+
+export function renderAdmin(ui: ReactElement) {
+  return render(ui, { wrapper: ({ children }: { children: ReactNode }) => createElement(UserContext, { value: SUPER_ADMIN }, children) })
 }

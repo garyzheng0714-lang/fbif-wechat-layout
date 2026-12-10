@@ -1,6 +1,7 @@
 import JSZip from 'jszip'
 import type { CurrentUser } from '../lib/auth'
 import { BASE, buildInfo, kernelStyle, loadVersionInfo } from '../lib/kernel'
+import { editorStyles } from '../lib/kernel-roots'
 import { navigate } from '../lib/route'
 import { onRulesChanged } from '../lib/rule-events'
 import { createStore, type Store } from '../lib/store'
@@ -551,10 +552,8 @@ export function createEditorController({
   async function start(refs: EditorRefs) {
     try {
       win.JSZip = JSZip
-      // 预览用公众号正文主题（wx-theme.css）和微信文章外观（wx-preview.css），都在内核这边，和复制读的是同一份；
-      // FoodTalks 再加网站文章页的外观（ft-preview.css）。
-      const styles = ['css/wx-theme.css', 'css/wx-preview.css', ...(channel === 'ft' ? ['css/ft-preview.css'] : [])]
-      const [loaded] = await Promise.all([loadEditorKernel(), ...styles.map(path => kernelStyle(path))])
+      // 预览用的样式表都在内核这边，和复制读的是同一份（哪几张见 editorStyles）。
+      const [loaded] = await Promise.all([loadEditorKernel(), ...editorStyles(channel).map(path => kernelStyle(path))])
       k = loaded
       const build = await buildInfo()
       if (disposed) return

@@ -1,4 +1,5 @@
 import { kernel } from '../lib/kernel'
+import { EDITOR_KERNEL } from '../lib/kernel-roots'
 
 // 编辑器用到的排版内核（public/js）：导入、排版、复制、规则、草稿、飞书导入、校对都在内核，
 // 这里一次取齐、补上类型，控制层（controller.ts）把它们接到页面状态上。
@@ -365,32 +366,7 @@ export interface EditorKernel {
   importTemplate(id: string): Promise<Template>
 }
 
-const MODULES = [
-  'engine.js',
-  'engine-config.js',
-  'rule-presets.js',
-  'rule-packs/registry.js',
-  'rule-packs/url.js',
-  'rule-preview-sync.js',
-  'rule-readiness.js',
-  'active-rule.js',
-  'carrier.js',
-  'editor-shell.js',
-  'account-menu.js',
-  'session-restore.js',
-  'version-refresh.js',
-  'feishu-doc-import.js',
-  'article-check.js',
-  'agent-handoff.js',
-  'import-links.js',
-  'auth-session.js',
-  'blocks/footer-panel.js',
-  'more-articles-editor.js',
-  'site-footer-state.js',
-  'blocks/block-merge.js',
-  'blocks/asset-picker.js',
-  'site-base.js',
-] as const
+const MODULES = EDITOR_KERNEL
 
 let loading: Promise<EditorKernel> | null = null
 

@@ -52,7 +52,7 @@ export function navigate(path: string, { replace = false, force = false } = {}) 
 // 后台各页记在 ?account=。进后台带上它，回编辑器回到离开时那个账号。
 let lastEditorPath = 'mp'
 
-/** 顶栏点哪页去哪页：editor 回编辑器，admin/<页> 进后台。 */
+/** 换页：editor 回编辑器（后台页头的回到排版），admin/<页> 进后台（头像菜单的规则后台、后台的页签）。 */
 export function openSection(key: string) {
   if (key !== 'editor' && !key.startsWith('admin/')) return
   const rest = location.pathname.startsWith(BASE) ? location.pathname.slice(BASE.length) : location.pathname.replace(/^\/+/, '')

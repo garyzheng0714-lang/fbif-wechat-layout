@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { renderAdmin } from './admin-harness'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { useState } from 'react'
 import { FooterLibrary } from '../src/admin/FooterLibrary'
 import { loadAdminKernel, type AdminKernel, type Json } from '../src/admin/kernel'
@@ -30,7 +31,7 @@ describe('页脚内容库', () => {
   it('服务端新增的片段可以编辑，内容格式不合要求时保留原稿', async () => {
     const changed = vi.fn()
     const initial = { segments: { '新增栏目': { html_lines: ['<p>原稿</p>'] } } }
-    render(<Library k={k} onChange={changed} initial={initial} />)
+    renderAdmin(<Library k={k} onChange={changed} initial={initial} />)
     fireEvent.click(screen.getByRole('button', { name: '新增栏目' }))
     const field = screen.getByLabelText('新增栏目HTML 内容')
     fireEvent.change(field, { target: { value: '<h6>这类标题不可用</h6>' } })
@@ -45,7 +46,7 @@ describe('页脚内容库', () => {
 
   it('折叠面板标题里没有按钮套按钮；调顺序在展开后的面板里', async () => {
     const changed = vi.fn()
-    render(<Library k={k} onChange={changed} />)
+    renderAdmin(<Library k={k} onChange={changed} />)
 
     // 面板标题整条是按钮，里面再放按钮浏览器会拆坏结构，读屏也读不对
     expect(document.querySelectorAll('button button')).toHaveLength(0)

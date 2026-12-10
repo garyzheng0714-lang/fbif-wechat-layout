@@ -116,21 +116,23 @@ export async function chooseAccount(page, accountName) {
   await page.getByText(accountName, { exact: true }).last().click();
 }
 
+/** 顶栏右上角的头像按钮（名字就是登录的人名），点开是头像菜单。 */
+export const avatarButton = page => page.getByRole('banner').getByRole('button').last();
+
 /**
- * 从顶栏进规则后台的某一页（账号、排版规则、素材库、发布链路、失败任务）：
- * 鼠标移到顶栏「规则后台」上弹出下拉，点那一页，等页头标题出来。窄屏顶栏换成抽屉，就从抽屉里点。
+ * 进规则后台的某一页（账号、排版规则、素材库、发布链路、失败任务）：
+ * 顶栏不放导航，不在后台时先点头像、在菜单里点「规则后台」；进了后台点页头那排页签，等这一页的页签选中。
  */
 export async function openAdminSection(page, label) {
-  const drawerButton = page.getByRole('button', { name: '打开导航' });
-  if (await drawerButton.isVisible()) {
-    await drawerButton.click();
-    await page.getByRole('dialog').getByRole('button', { name: label, exact: true }).click();
-  } else {
-    await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '规则后台' }).hover();
-    await page.getByRole('menuitem', { name: label, exact: true }).click();
+  if (!/\/admin\//.test(page.url())) {
+    await avatarButton(page).click();
+    await page.getByRole('menuitem', { name: '规则后台', exact: true }).click();
+    await expect(page).toHaveURL(/\/admin\//);
   }
-  await expect(page).toHaveURL(/\/admin\//);
-  await expect(page.getByRole('heading', { name: label, level: 1 })).toBeVisible({ timeout: 15000 });
+  const tab = page.getByRole('main').getByRole('tab', { name: label, exact: true });
+  await tab.click();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('heading', { name: '规则后台', level: 1 })).toBeVisible({ timeout: 15000 });
 }
 
 /** 页面在当前视口里没有横向溢出。 */

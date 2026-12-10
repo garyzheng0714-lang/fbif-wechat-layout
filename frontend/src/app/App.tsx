@@ -5,7 +5,7 @@ import { EditorPage } from '../editor/EditorPage'
 import { authSession } from '../lib/auth'
 import { navigate, openSection, useRoute } from '../lib/route'
 import { AgentConnect } from './AgentConnect'
-import { adminSectionsFor, navFor } from './nav'
+import { adminSectionsFor } from './nav'
 import { useUser } from './user'
 
 // 顶栏右边放页面动作的那一格：编辑页把复制这些按钮挂进来（红线 4），后台页不挂。
@@ -13,24 +13,25 @@ const ActionSlot = createContext<HTMLElement | null>(null)
 export const useActionSlot = () => use(ActionSlot)
 
 /**
- * 整页外壳：没有侧边栏（2026-12-10 用户：「不需要有侧边栏」），一条顶栏放标志、导航（排版、规则后台下拉）、
- * 页面动作和右上角头像菜单。
+ * 整页外壳：没有侧边栏（2026-12-10 用户：「不需要有侧边栏」），顶栏只放标志、页面动作和右上角头像菜单；
+ * 不放导航，规则后台从头像菜单进，后台页头左上角回到排版（同日用户：「规则后台放在头像展开的菜单里」）。
  */
 function AppShell({ children }: { children: ReactNode }) {
   const user = useUser()
-  const route = useRoute()
   const [agentOpen, setAgentOpen] = useState(false)
   const [slot, setSlot] = useState<HTMLElement | null>(null)
-  const selectedKey = route.page === 'admin' ? `admin/${route.section}` : 'editor'
+  const admin = adminSectionsFor(user)
 
   const menuItems = [
+    ...(admin.length ? [{ key: 'admin', label: '规则后台' }] : []),
     ...(user.capabilities.agent ? [{ key: 'agent', label: '接入智能体' }] : []),
     ...(user.feishu === 'required' ? [{ key: 'feishu', label: '授权飞书云文档' }] : []),
     { key: 'logout', label: '退出登录' },
   ]
   const onMenu = async (key: string) => {
     const auth = await authSession()
-    if (key === 'agent') setAgentOpen(true)
+    if (key === 'admin') openSection(`admin/${admin[0].key}`)
+    else if (key === 'agent') setAgentOpen(true)
     else if (key === 'feishu') location.assign(auth.feishuGrantURL())
     // 退完去登录页（登录中心连不上也去），登回来回到这一页
     else if (key === 'logout') await auth.logoutSession()
@@ -41,9 +42,7 @@ function AppShell({ children }: { children: ReactNode }) {
       <Shell
         layout="topnav"
         brand={{ logo: <img src="fbif-logo.png" alt="" width={20} height={20} />, name: 'FBIF 排版工具' }}
-        nav={navFor(user)}
-        selectedKey={selectedKey}
-        onSelect={openSection}
+        nav={[]}
         headerExtra={<span ref={setSlot} className="app-actions" />}
         account={{ name: user.name, avatar: user.avatar_url, menu: { items: menuItems, onClick: key => void onMenu(key) } }}
       >

@@ -1,5 +1,3 @@
-import { FileText } from 'lucide-react'
-import type { ShellNavItem } from 'lark-design'
 import type { CurrentUser } from '../lib/auth'
 
 // 管理后台各页：地址 admin/<key>。权限管理只给超级管理员。
@@ -17,14 +15,4 @@ export type AdminSection = (typeof ADMIN_SECTIONS)[number]['key']
 export function adminSectionsFor(user: CurrentUser) {
   if (!user.capabilities.rule_admin) return []
   return ADMIN_SECTIONS.filter(s => !('superAdmin' in s) || user.capabilities.rule_super_admin)
-}
-
-/** 顶栏导航：只有管理员有，排版和规则后台（下拉选哪一页）；别人只用排版这一页，顶栏不放导航。 */
-export function navFor(user: CurrentUser): ShellNavItem[] {
-  const admin = adminSectionsFor(user)
-  if (!admin.length) return []
-  return [
-    { key: 'editor', label: '排版', icon: <FileText /> },
-    { key: 'admin', label: '规则后台', children: admin.map(s => ({ key: `admin/${s.key}`, label: s.label })) },
-  ]
 }

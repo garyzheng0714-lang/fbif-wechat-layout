@@ -40,16 +40,7 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      # 页面是 frontend/ 打包进 public/ 的（app.html、distribute.html、ui-assets/），打包产物不入库。
-      - name: Build UI
-        working-directory: frontend
-        run: npm ci && npm run build
-
-      - name: Build API server
-        run: |
-          cd api
-          GOOS=linux GOARCH=amd64 go build -o fbif-api .
-
+      # 版本号先写好：打包界面时照它把构建号写进页面，开机不用再去问一次（frontend/scripts/kernel-graph.mjs）。
       - name: Generate deploy version file
         run: |
           cat > public/version.json <<EOF
@@ -59,6 +50,16 @@ jobs:
             "deployed_at": "$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
           }
           EOF
+
+      # 页面是 frontend/ 打包进 public/ 的（app.html、distribute.html、ui-assets/），打包产物不入库。
+      - name: Build UI
+        working-directory: frontend
+        run: npm ci && npm run build
+
+      - name: Build API server
+        run: |
+          cd api
+          GOOS=linux GOARCH=amd64 go build -o fbif-api .
 
       - name: Deploy transactionally
         env:

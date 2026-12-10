@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { kernel } from '../lib/kernel'
+import { ADMIN_KERNEL } from '../lib/kernel-roots'
 
 // 规则后台用到的内核纯逻辑（规则归一、存法、素材引用、区块注册表、页脚拼装……）都在 public/js，
 // 这里一次取齐、补上类型，页面只管界面。网络请求走 lib/api，不走内核里的那几个请求函数。
@@ -125,29 +126,7 @@ export interface AdminKernel {
   siteURL(ref: string): string
 }
 
-const MODULES = [
-  'rule-document.js',
-  'rule-presets.js',
-  'admin-rule-state.js',
-  'admin-rule-payload.js',
-  'admin-dirty-state.js',
-  'admin-footer-data.js',
-  'admin-asset-data.js',
-  'admin-block-data.js',
-  'admin-article-footer-defaults.js',
-  'rule-packs/registry.js',
-  'blocks/block-registry.gen.js',
-  'blocks/asset-picker.js',
-  'blocks/asset-upload.js',
-  'more-articles-config.js',
-  'more-articles-meta.js',
-  'uploader.js',
-  'asset-library-rule-editor.js',
-  'footer-html-policy.js',
-  'footer-segments-defaults.js',
-  'rule-behavior-foodtalks.js',
-  'site-base.js',
-]
+const MODULES = ADMIN_KERNEL
 
 let loading: Promise<AdminKernel> | null = null
 

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { AssetsPage } from '../src/admin/AssetsPage'
-import { confirmPop, sent, serve } from './admin-harness'
+import { confirmPop, sent, serve, renderAdmin } from './admin-harness'
 import { rulesDoc, rulesServer } from './admin-rules-fixture'
 
 vi.mock('../src/lib/auth', async () => ({ authFetch: (await import('./admin-harness')).authFetch }))
@@ -19,7 +19,7 @@ let server: ReturnType<typeof rulesServer>
 
 async function open() {
   history.replaceState(null, '', '/admin/assets?account=fbif')
-  render(<AssetsPage />)
+  renderAdmin(<AssetsPage />)
   await screen.findByText('示例二维码', {}, { timeout: 5000 })
 }
 

@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Button, Form, FormItem, Notice, Popconfirm, Select, ShellPage, Space, Tabs, Tag, openToast } from 'lark-design'
+import { Button, Form, FormItem, Notice, Popconfirm, Select, Space, Tabs, Tag, openToast } from 'lark-design'
+import { AdminShellPage } from './AdminShellPage'
 import { Check, Copy, Plus, RotateCcw, Save, Trash2 } from 'lucide-react'
 import { AccountSelect, PageState, TextField, confirmDiscard, errorText, readAccountParam, useLeaveGuard, writeAccountParam } from './common'
 import { AuthorProfiles } from './AuthorProfiles'
@@ -15,9 +16,9 @@ export function RulesPage() {
   const { doc, setDoc, error, loading, reload } = useRulesDoc()
   if (!k || !doc) {
     return (
-      <ShellPage title="排版规则">
+      <AdminShellPage>
         <PageState loading={!k || loading} error={kernelError || error} onRetry={reload} />
-      </ShellPage>
+      </AdminShellPage>
     )
   }
   return <RulesEditor k={k} doc={doc} setDoc={setDoc} />
@@ -102,8 +103,7 @@ function RulesEditor({ k, doc, setDoc }: { k: AdminKernel; doc: RulesDoc; setDoc
   ]
 
   return (
-    <ShellPage
-      title="排版规则"
+    <AdminShellPage
       extra={
         <Space size={8} align="center">
           {s.dirty > 0 && <Tag color="warning">{s.dirty} 处没保存</Tag>}
@@ -146,7 +146,7 @@ function RulesEditor({ k, doc, setDoc }: { k: AdminKernel; doc: RulesDoc; setDoc
         </div>
         <Tabs activeKey={tab} onChange={setTab} items={s.migration ? tabs.map(t => ({ ...t, children: <div className="admin-locked" inert>{t.children}</div> })) : tabs} />
       </div>
-    </ShellPage>
+    </AdminShellPage>
   )
 }
 

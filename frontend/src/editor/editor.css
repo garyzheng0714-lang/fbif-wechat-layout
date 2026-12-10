@@ -17,8 +17,12 @@
   overflow: hidden;
 }
 
-.ed-aside-loading {
-  margin-top: 48px;
+/* 转圈摆在左栏正中，不贴左上角 */
+.ed-aside-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
 }
 
 .ed-aside {

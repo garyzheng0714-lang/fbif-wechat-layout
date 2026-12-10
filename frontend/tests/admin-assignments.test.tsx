@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { AssignmentsPage } from '../src/admin/AssignmentsPage'
 import { onRulesChanged } from '../src/lib/rule-events'
-import { chooseOption, fail, route, sent, serve } from './admin-harness'
+import { chooseOption, fail, route, sent, serve, renderAdmin } from './admin-harness'
 import { rulesDoc, rulesServer } from './admin-rules-fixture'
 
 vi.mock('../src/lib/auth', async () => ({ authFetch: (await import('./admin-harness')).authFetch }))
@@ -18,7 +18,7 @@ beforeEach(async () => {
 
 describe('账号', () => {
   it('按渠道列出每个账号用的规则', async () => {
-    render(<AssignmentsPage />)
+    renderAdmin(<AssignmentsPage />)
     await screen.findByText('FBIF食品饮料创新', {}, { timeout: 5000 })
     expect(screen.getByText('公众号')).toBeTruthy()
     expect(screen.getByText('FoodTalks')).toBeTruthy()
@@ -28,7 +28,7 @@ describe('账号', () => {
   it('换规则：带上绑定修订号写进去，并通知编辑器重排', async () => {
     const changed = vi.fn()
     const off = onRulesChanged(changed)
-    render(<AssignmentsPage />)
+    renderAdmin(<AssignmentsPage />)
     await screen.findByText('FBIF食品饮料创新', {}, { timeout: 5000 })
     await chooseOption(within(row('FBIF食品饮料创新')).getByRole('combobox'), '宽松段距')
     await waitFor(() => expect(sent('PUT', '/api/rules/admin/active')).toHaveLength(1))
@@ -43,7 +43,7 @@ describe('账号', () => {
     const changed = vi.fn()
     const off = onRulesChanged(changed)
     try {
-      render(<AssignmentsPage />)
+      renderAdmin(<AssignmentsPage />)
       await screen.findByText('FBIF食品饮料创新', {}, { timeout: 5000 })
       const account = within(row('FBIF食品饮料创新'))
       await chooseOption(account.getByRole('combobox'), '宽松段距')
@@ -57,7 +57,7 @@ describe('账号', () => {
   })
 
   it('改规则：带着账号跳到排版规则页', async () => {
-    render(<AssignmentsPage />)
+    renderAdmin(<AssignmentsPage />)
     await screen.findByText('WowFood爆品超市', {}, { timeout: 5000 })
     fireEvent.click(within(row('WowFood爆品超市')).getByRole('button', { name: /改规则/ }))
     expect(location.pathname + location.search).toMatch(/admin\/rules\?account=wowfood$/)

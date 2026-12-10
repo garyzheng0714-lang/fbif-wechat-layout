@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Button, Select, ShellPage, Table, openToast, type TableColumn } from 'lark-design'
+import { Button, Select, Table, openToast, type TableColumn } from 'lark-design'
+import { AdminShellPage } from './AdminShellPage'
 import { SlidersHorizontal } from 'lucide-react'
 import { navigate } from '../lib/route'
 import { emitRulesChanged } from '../lib/rule-events'
@@ -14,11 +15,11 @@ export function AssignmentsPage() {
   const { k, error: kernelError } = useAdminKernel()
   const { doc, setDoc, error, loading, reload } = useRulesDoc()
   return (
-    <ShellPage title="账号">
+    <AdminShellPage>
       <PageState loading={!k || loading} error={kernelError || error} onRetry={reload}>
         {k && doc && <AssignmentsTable k={k} doc={doc} setDoc={setDoc} />}
       </PageState>
-    </ShellPage>
+    </AdminShellPage>
   )
 }
 

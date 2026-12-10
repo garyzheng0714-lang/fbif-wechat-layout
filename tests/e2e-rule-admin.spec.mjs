@@ -6,7 +6,7 @@
  * 情况下把后台改坏。这个文件补上真正的覆盖：提权到管理员、打开后台、走完保存链路，
  * 并检查权限门对普通账号仍然关着。
  *
- * 2026-12-10 改成点新后台（frontend/src/admin）：后台是顶栏「规则后台」下拉里的几页（/admin/<页>），
+ * 2026-12-10 改成点新后台（frontend/src/admin）：头像菜单里点「规则后台」进去，页头一排页签切各页（/admin/<页>），
  * 不再是编辑器里弹出的对话框。会改规则的几条都换到「FoodTalks什么是系列」上改，
  * 不碰公众号回归截图用的 FBIF食品饮料创新，两边并行跑时截图不受影响。
  *
@@ -14,7 +14,7 @@
  */
 
 import { test, expect } from '@playwright/test';
-import { BASE, E2E_USER, chooseAccount, openAdminSection, openEditor } from './e2e-editor.mjs';
+import { BASE, E2E_USER, avatarButton, chooseAccount, openAdminSection, openEditor } from './e2e-editor.mjs';
 import { loginAs, loginAsRuleAdmin } from './e2e-login.mjs';
 
 const SANDBOX_ACCOUNT = 'FoodTalks什么是系列';
@@ -50,7 +50,7 @@ async function adminPage(browser) {
   return { context, page, problems };
 }
 
-/** 从编辑器顶栏进「排版规则」，切到试验用的账号。 */
+/** 从编辑器头像菜单进「排版规则」，切到试验用的账号。 */
 async function openSandboxRules(page) {
   await openEditor(page);
   await openAdminSection(page, '排版规则');
@@ -58,10 +58,10 @@ async function openSandboxRules(page) {
   await expect(page).toHaveURL(/foodtalks-series/);
 }
 
-/** 刷新后台页，等「排版规则」页头和规则名称出来。 */
+/** 刷新后台页，等「排版规则」页签选中、规则名称出来。 */
 async function reloadRules(page) {
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await expect(page.getByRole('heading', { name: '排版规则', level: 1 })).toBeVisible({ timeout: 15000 });
+  await expect(page.getByRole('tab', { name: '排版规则', exact: true })).toHaveAttribute('aria-selected', 'true', { timeout: 15000 });
   await expect(page.getByRole('textbox', { name: '规则名称' })).toBeVisible();
 }
 
@@ -96,9 +96,11 @@ test.describe('规则后台 — 端到端覆盖', () => {
 
     const page = await context.newPage();
     await openEditor(page);
-    // 普通账号只用排版这一页，顶栏不放导航
-    await expect(page.getByRole('navigation', { name: '主导航' }).getByRole('button')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: '规则后台' })).toHaveCount(0);
+    // 顶栏不放导航；头像菜单里没有规则后台
+    await expect(page.getByRole('navigation', { name: '主导航' })).toHaveCount(0);
+    await avatarButton(page).click();
+    await expect(page.getByRole('menuitem', { name: '退出登录' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: '规则后台' })).toHaveCount(0);
     await context.close();
   });
 
@@ -117,9 +119,12 @@ test.describe('规则后台 — 端到端覆盖', () => {
       await openAdminSection(page, label);
       await expect(page.getByRole('main').getByText(empty, { exact: true }), `「${label}」页要说清楚是空的`).toBeVisible();
     }
-    await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '规则后台' }).hover();
-    await expect(page.getByRole('menuitem', { name: '账号', exact: true })).toBeVisible();
-    await expect(page.getByRole('menuitem', { name: '权限管理' }), '不是超级管理员看不到权限管理').toHaveCount(0);
+    await expect(page.getByRole('main').getByRole('tab', { name: '账号', exact: true })).toBeVisible();
+    await expect(page.getByRole('tab', { name: '权限管理' }), '不是超级管理员看不到权限管理').toHaveCount(0);
+    // 页头左上角回到排版：编辑页原样还在
+    await page.getByRole('button', { name: '回到排版' }).click();
+    await expect(page).not.toHaveURL(/\/admin\//);
+    await expect(page.getByRole('heading', { name: '规则后台' })).toHaveCount(0);
     expect(problems, `后台不得有脚本错误或失败请求：${problems.join(' | ')}`).toEqual([]);
     await context.close();
   });

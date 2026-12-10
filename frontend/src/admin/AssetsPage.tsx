@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Button, Drawer, Form, FormItem, Input, Notice, Popconfirm, Select, ShellPage, Space, Table, Tag, Tooltip, Upload, openToast, type TableColumn } from 'lark-design'
+import { Button, Drawer, Form, FormItem, Input, Notice, Popconfirm, Select, Space, Table, Tag, Tooltip, Upload, openToast, type TableColumn } from 'lark-design'
+import { AdminShellPage } from './AdminShellPage'
 import { ImagePlus, ImageUp, Link2, Pencil, RotateCcw, Save, Search, Trash2 } from 'lucide-react'
 import { navigate } from '../lib/route'
 import { AccountSelect, EmptyState, NumberField, PageState, TextField, confirmDiscard, errorText, readAccountParam, useLeaveGuard, writeAccountParam } from './common'
@@ -100,9 +101,9 @@ export function AssetsPage() {
   const { doc, setDoc, error, loading, reload } = useRulesDoc()
   if (!k || !doc) {
     return (
-      <ShellPage title="素材库">
+      <AdminShellPage>
         <PageState loading={!k || loading} error={kernelError || error} onRetry={reload} />
-      </ShellPage>
+      </AdminShellPage>
     )
   }
   return <AssetLibrary k={k} doc={doc} setDoc={setDoc} />
@@ -264,9 +265,7 @@ function AssetLibrary({ k, doc, setDoc }: { k: AdminKernel; doc: RulesDoc; setDo
   const editingAsset = library.assets.find(a => a.id === editing)
 
   return (
-    <ShellPage
-     
-      title="素材库"
+    <AdminShellPage
       extra={
         <Space size={8} align="center">
           {s.dirty > 0 && <Tag color="warning">{s.dirty} 处没保存</Tag>}
@@ -346,7 +345,7 @@ function AssetLibrary({ k, doc, setDoc }: { k: AdminKernel; doc: RulesDoc; setDo
           />
         )}
       </Drawer>
-    </ShellPage>
+    </AdminShellPage>
   )
 }
 

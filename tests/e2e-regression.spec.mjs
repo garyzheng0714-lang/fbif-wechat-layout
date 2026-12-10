@@ -254,7 +254,7 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
   }
 
   // ---- Scenario 7: 规则后台视图 ----
-  // 原来用的是没有规则后台权限的账号，入口看不见就整段跳过；现在用规则管理员从顶栏点进去。
+  // 原来用的是没有规则后台权限的账号，入口看不见就整段跳过；现在用规则管理员从头像菜单点进去。
   for (const bp of BREAKPOINTS) {
     test(`7-规则后台视图 [${bp.name}]`, async ({ browser }) => {
       const context = await browser.newContext({ viewport: { width: bp.width, height: bp.height } });

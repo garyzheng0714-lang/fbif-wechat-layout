@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Button, Popconfirm, ShellPage, Space, Table, Tag, openToast } from 'lark-design'
+import { Button, Popconfirm, Space, Table, Tag, openToast } from 'lark-design'
+import { AdminShellPage } from './AdminShellPage'
 import { ExternalLink, RotateCcw, RotateCw, X } from 'lucide-react'
 import { api } from '../lib/api'
 import { EmptyState, PageState, errorText } from './common'
@@ -84,8 +85,7 @@ export function FailedJobsPage() {
   }
 
   return (
-    <ShellPage
-      title="失败任务"
+    <AdminShellPage
       extra={
         <Space size={8} align="center">
           {jobs.length > 0 && <Tag color="error">{jobs.length} 篇</Tag>}
@@ -153,6 +153,6 @@ export function FailedJobsPage() {
           <EmptyState description="没有失败的任务" />
         )}
       </PageState>
-    </ShellPage>
+    </AdminShellPage>
   )
 }

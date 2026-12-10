@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { FailedJobsPage, failedStageLabel } from '../src/admin/FailedJobsPage'
-import { calls, confirmPop, fail, sent, serve } from './admin-harness'
+import { calls, confirmPop, fail, sent, serve, renderAdmin } from './admin-harness'
 
 vi.mock('../src/lib/auth', async () => ({ authFetch: (await import('./admin-harness')).authFetch }))
 
@@ -18,7 +18,7 @@ beforeEach(() => {
 
 describe('失败任务', () => {
   it('列出失败的稿：卡在哪一步、原因、进来时间，没标题的写清楚', async () => {
-    render(<FailedJobsPage />)
+    renderAdmin(<FailedJobsPage />)
     expect(await screen.findByText('一篇抓不到原文的稿')).toBeTruthy()
     expect(within(row('一篇抓不到原文的稿')).getByText('抓原文失败')).toBeTruthy()
     expect(within(row('一篇抓不到原文的稿')).getByText('12-01 10:30')).toBeTruthy()
@@ -32,7 +32,7 @@ describe('失败任务', () => {
 
   it('重试：调重试接口，再重新读一遍列表', async () => {
     serve({ 'GET /api/publish/failed-jobs': { jobs: JOBS }, 'POST /api/publish/jobs/7/retry': {} })
-    render(<FailedJobsPage />)
+    renderAdmin(<FailedJobsPage />)
     await screen.findByText('一篇抓不到原文的稿')
     fireEvent.click(within(row('一篇抓不到原文的稿')).getByRole('button', { name: /重试/ }))
     await waitFor(() => expect(sent('POST', '/api/publish/jobs/7/retry')).toHaveLength(1))
@@ -41,7 +41,7 @@ describe('失败任务', () => {
 
   it('放弃：先确认，再调放弃接口并写明原因', async () => {
     serve({ 'GET /api/publish/failed-jobs': { jobs: JOBS }, 'POST /api/publish/jobs/8/abandon': {} })
-    render(<FailedJobsPage />)
+    renderAdmin(<FailedJobsPage />)
     await screen.findByText('暂无标题')
     const abandon = within(row('暂无标题')).getByRole('button', { name: /放弃/ })
     fireEvent.click(abandon)
@@ -56,13 +56,13 @@ describe('失败任务', () => {
 
   it('没有失败任务时给空状态', async () => {
     serve({ 'GET /api/publish/failed-jobs': { jobs: [] } })
-    render(<FailedJobsPage />)
+    renderAdmin(<FailedJobsPage />)
     expect(await screen.findByText('没有失败的任务')).toBeTruthy()
   })
 
   it('没权限时说清楚，能重新读', async () => {
     serve({ 'GET /api/publish/failed-jobs': fail(403) })
-    render(<FailedJobsPage />)
+    renderAdmin(<FailedJobsPage />)
     expect(await screen.findByText('当前账号没有发布管理权限')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /重新读取/ }))
     await waitFor(() => expect(calls).toHaveLength(2))

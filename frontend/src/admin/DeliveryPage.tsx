@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Button, EntityPicker, Form, FormItem, Notice, PageSection, Select, ShellPage, Space, Switch, Tag, openToast, type EntityItem } from 'lark-design'
+import { Button, EntityPicker, Form, FormItem, Notice, PageSection, Select, Space, Switch, Tag, openToast, type EntityItem } from 'lark-design'
+import { AdminShellPage } from './AdminShellPage'
 import { RefreshCw, RotateCw, Save } from 'lucide-react'
 import { api, ApiError } from '../lib/api'
 import { PageState, errorText, useLeaveGuard } from './common'
@@ -183,8 +184,7 @@ export function DeliveryPage() {
   )
 
   return (
-    <ShellPage
-      title="发布链路"
+    <AdminShellPage
       extra={
         <Space size={8} align="center">
           {dirtyCount > 0 && <Tag color="warning">{dirtyCount} 处没保存</Tag>}
@@ -262,6 +262,6 @@ export function DeliveryPage() {
           </PageSection>
         </div>
       </PageState>
-    </ShellPage>
+    </AdminShellPage>
   )
 }

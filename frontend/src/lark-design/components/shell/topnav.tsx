@@ -36,6 +36,8 @@ export function TopNavShell({
   style,
 }: ShellViewProps) {
   const buttons = actions?.filter((a) => a !== 'divider') ?? []
+  const hasNav = nav.length > 0
+  const drawer = narrow && (hasNav || search != null)
   const selected = tree.selected
   const select = tree.select
 
@@ -79,13 +81,13 @@ export function TopNavShell({
     <div className={cx(T, narrow && `${T}--narrow`, className)} style={style}>
       <header className={`${T}__header`}>
         <div className={`${T}__header-left`}>
-          {narrow && (
+          {drawer && (
             <TipButton className={`${T}__menu-btn`} label="打开导航" onClick={() => setDrawerOpen(true)}>
               {iconNode(<MenuIcon />)}
             </TipButton>
           )}
           <ShellBrand cls={T} brand={brand} />
-          {!narrow && (
+          {!narrow && hasNav && (
             <nav className={`${T}__nav`} aria-label="主导航">
               {tree.nodes.map(renderTopItem)}
             </nav>
@@ -101,7 +103,7 @@ export function TopNavShell({
         </div>
       </header>
       <main className={`${T}__main`}>{children}</main>
-      {narrow && (
+      {drawer && (
         <Drawer open={drawerOpen} onClose={() => setDrawerOpen(false)} placement="left" size={268} mask title={brand.name ?? '导航'} className={`${T}__drawer`}>
           {search && <Input {...search} prefix={<SearchIcon />} allowClear className={cx(`${T}__drawer-search`, search.className)} />}
           <div className={`${T}__drawer-nav`}>

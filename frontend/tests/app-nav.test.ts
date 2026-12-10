@@ -4,7 +4,7 @@ import { openSection } from '../src/lib/route'
 const here = () => location.pathname + location.search
 
 // 从哪个账号的编辑器进后台，后台就停在哪个账号；后台换页账号跟着走；回编辑器回到离开时那个账号。
-describe('顶栏换页带着当前账号', () => {
+describe('进后台、换页、回到排版都带着当前账号', () => {
   it('从 FoodTalks 编辑器进后台停在 FoodTalks 账号，回编辑器回到 FoodTalks', () => {
     history.replaceState(null, '', '/ft/ft-default')
     openSection('admin/rules')
