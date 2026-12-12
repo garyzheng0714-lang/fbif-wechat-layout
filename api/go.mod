@@ -1,8 +1,8 @@
 module fbif-wechat-layout/api
 
-go 1.26.11
+go 1.26.12
 
-require golang.org/x/net v0.62.0
+require golang.org/x/net v0.64.0
 
 require golang.org/x/image v0.45.0
 
@@ -17,7 +17,7 @@ require (
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect
 	golang.org/x/sync v0.20.0 // indirect
-	golang.org/x/sys v0.49.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 )
 

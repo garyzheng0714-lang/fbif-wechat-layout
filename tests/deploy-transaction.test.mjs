@@ -171,8 +171,20 @@ test('workflow preflights before staging, never rsyncs directly into live, and k
   assert.match(workflow, /uses: actions\/setup-go@v6/);
   assert.match(workflow, /cache-dependency-path: api\/go\.sum/,
     'Go 模块位于 api/，缓存不得再去仓库根目录找 go.sum');
-  assert.match(workflow, /go-version: '1\.26\.11'/,
-    '必须锁定已修复当前标准库漏洞的 Go patch 版本（2026-11-11 GO-2026-6859 net/http Fixed in 1.26.11），并和 api/go.mod 一致');
+  const goModule = await projectFile('api/go.mod');
+  const version = goModule.match(/^go (\d+)\.(\d+)\.(\d+)$/m);
+  assert.ok(version, 'Go 版本必须明确到补丁号');
+  const [major, minor, patch] = version.slice(1).map(Number);
+  assert.ok(major > 1 || (major === 1 && (minor > 26 || (minor === 26 && patch >= 12))),
+    'Go 不能退回未修复 GO-2026-7052 的版本');
+  const checks = await projectFile('.github/workflows/p0-monitoring-contract.yml');
+  for (const [source, name] of [[workflow, 'deploy'], [checks, 'backend-and-watchdog'], [checks, 'browser-contracts']]) {
+    const job = source.split(/(?=^  [\w-]+:\s*$)/m).find(block => block.startsWith('  ' + name + ':'));
+    assert.ok(job, '找不到任务 ' + name);
+    assert.match(job, /^\s*(?:-\s+)?uses:\s*actions\/setup-go@v\d+/m, name + ' 必须安装 Go');
+    assert.match(job, /^\s*go-version-file:\s*api\/go\.mod\s*$/m, name + ' 必须共用 API 的 Go 版本');
+    assert.doesNotMatch(job, /^\s*go-version:/m, name + ' 单独指定 Go 版本会覆盖 go.mod');
+  }
   assert.match(workflow, /permissions:\s*\n\s*contents: read/,
     'deploy workflow 必须使用最小 GitHub token 权限');
   assert.match(workflow, /remote_transaction rollback/);
