@@ -17,6 +17,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -93,53 +94,20 @@ func (n *feishuNotifier) listChatMembers(ctx context.Context, chatID string) ([]
 	if err != nil {
 		return nil, err
 	}
-	var out []publishDistributionOwner
-	pageToken := ""
-	for page := 0; page < 20; page++ {
-		values := url.Values{"member_id_type": {"open_id"}, "page_size": {"100"}}
-		if pageToken != "" {
-			values.Set("page_token", pageToken)
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-			n.baseURL+"/open-apis/im/v1/chats/"+url.PathEscape(chatID)+"/members?"+values.Encode(), nil)
-		if err != nil {
-			return nil, fmt.Errorf("feishu: 构造群成员请求: %w", err)
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
-		resp, err := n.httpClient.Do(req)
-		if err != nil {
-			return nil, fmt.Errorf("飞书群成员接口不可达: %w", err)
-		}
-		body, err := readBoundedBody(resp.Body, 2<<20)
-		resp.Body.Close()
-		if err != nil {
-			return nil, fmt.Errorf("飞书群成员响应读取失败: %w", err)
-		}
-		var env struct {
-			Code int    `json:"code"`
-			Msg  string `json:"msg"`
-			Data struct {
-				Items []struct {
-					MemberID string `json:"member_id"`
-					Name     string `json:"name"`
-				} `json:"items"`
-				HasMore   bool   `json:"has_more"`
-				PageToken string `json:"page_token"`
-			} `json:"data"`
-		}
-		if err := json.Unmarshal(body, &env); err != nil {
-			return nil, fmt.Errorf("飞书群成员响应异常（HTTP %d）: %w", resp.StatusCode, err)
-		}
-		if env.Code != 0 {
-			return nil, fmt.Errorf("读取群成员失败 code=%d msg=%s", env.Code, env.Msg)
-		}
-		for _, item := range env.Data.Items {
-			out = append(out, publishDistributionOwner{OpenID: item.MemberID, Name: item.Name})
-		}
-		if !env.Data.HasMore || env.Data.PageToken == "" {
-			break
-		}
-		pageToken = env.Data.PageToken
+	type member struct {
+		ID   string `json:"member_id"`
+		Name string `json:"name"`
+	}
+	path := "/open-apis/im/v1/chats/" + url.PathEscape(chatID) + "/members"
+	members, err := listFeishuChatPages("member_id_type", func(q url.Values, page *feishuChatPage[member]) error {
+		return n.tenantGet(ctx, token, path, q, page)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("读取群成员失败: %w", err)
+	}
+	out := make([]publishDistributionOwner, len(members))
+	for i, m := range members {
+		out[i] = publishDistributionOwner{OpenID: m.ID, Name: m.Name}
 	}
 	return out, nil
 }
@@ -346,9 +314,8 @@ func (n *feishuNotifier) userProfiles(ctx context.Context, openIDs []string) (ma
 	}
 	out := map[string]publishOwnerProfile{}
 	firstDept := map[string]string{}
-	for start := 0; start < len(openIDs); start += 50 {
-		end := min(start+50, len(openIDs))
-		values := url.Values{"user_id_type": {"open_id"}, "department_id_type": {"open_department_id"}, "user_ids": openIDs[start:end]}
+	for batch := range slices.Chunk(openIDs, 50) {
+		values := url.Values{"user_id_type": {"open_id"}, "department_id_type": {"open_department_id"}, "user_ids": batch}
 		var data struct {
 			Items []struct {
 				OpenID   string `json:"open_id"`
@@ -359,7 +326,7 @@ func (n *feishuNotifier) userProfiles(ctx context.Context, openIDs []string) (ma
 				DepartmentIDs []string `json:"department_ids"`
 			} `json:"items"`
 		}
-		if err := n.contactGet(ctx, token, "/open-apis/contact/v3/users/batch", values, &data); err != nil {
+		if err := n.tenantGet(ctx, token, "/open-apis/contact/v3/users/batch", values, &data); err != nil {
 			return out, fmt.Errorf("读取飞书用户资料失败: %w", err)
 		}
 		for _, item := range data.Items {
@@ -378,7 +345,7 @@ func (n *feishuNotifier) userProfiles(ctx context.Context, openIDs []string) (ma
 					Name string `json:"name"`
 				} `json:"department"`
 			}
-			if err := n.contactGet(ctx, token, "/open-apis/contact/v3/departments/"+url.PathEscape(deptID), url.Values{"department_id_type": {"open_department_id"}}, &data); err != nil {
+			if err := n.tenantGet(ctx, token, "/open-apis/contact/v3/departments/"+url.PathEscape(deptID), url.Values{"department_id_type": {"open_department_id"}}, &data); err != nil {
 				log.Printf("后台选人：读不到部门 %s 的名字：%v", deptID, err)
 			}
 			name = truncateRunes(strings.TrimSpace(data.Department.Name), 64)
@@ -391,8 +358,8 @@ func (n *feishuNotifier) userProfiles(ctx context.Context, openIDs []string) (ma
 	return out, nil
 }
 
-// contactGet 用租户凭证读一个飞书通讯录 GET 接口，把 data 解进 into。
-func (n *feishuNotifier) contactGet(ctx context.Context, token, path string, values url.Values, into any) error {
+// tenantGet 用审核应用的租户凭证读取群成员和通讯录。
+func (n *feishuNotifier) tenantGet(ctx context.Context, token, path string, values url.Values, into any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, n.baseURL+path+"?"+values.Encode(), nil)
 	if err != nil {
 		return err
@@ -400,7 +367,7 @@ func (n *feishuNotifier) contactGet(ctx context.Context, token, path string, val
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := n.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("飞书通讯录接口不可达: %w", err)
+		return fmt.Errorf("飞书接口不可达: %w", err)
 	}
 	body, err := readBoundedBody(resp.Body, 2<<20)
 	resp.Body.Close()
@@ -413,10 +380,13 @@ func (n *feishuNotifier) contactGet(ctx context.Context, token, path string, val
 		Data json.RawMessage `json:"data"`
 	}
 	if err := json.Unmarshal(body, &env); err != nil {
-		return fmt.Errorf("飞书通讯录响应异常（HTTP %d）: %w", resp.StatusCode, err)
+		return fmt.Errorf("飞书响应异常（HTTP %d）: %w", resp.StatusCode, err)
 	}
 	if env.Code != 0 {
 		return fmt.Errorf("code=%d msg=%s", env.Code, env.Msg)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("飞书接口返回 HTTP %d", resp.StatusCode)
 	}
 	if len(env.Data) == 0 {
 		return nil
