@@ -52,14 +52,31 @@ func TestFeishuChatListsReachLastPage(t *testing.T) {
 	}
 }
 
+func TestFeishuChatListsAcceptEmptyResults(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"code":0,"data":{"items":[],"has_more":false}}`)
+	}))
+	defer server.Close()
+	p, n := chatListClients(server)
+	if chats, err := p.ListChats(t.Context(), "user-test"); err != nil || len(chats) != 0 {
+		t.Errorf("chats=%v, err=%v", chats, err)
+	}
+	if members, err := n.listChatMembers(t.Context(), "example"); err != nil || len(members) != 0 {
+		t.Errorf("members=%v, err=%v", members, err)
+	}
+}
+
 func TestFeishuChatListsRejectPartialResults(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		status int
 		body   string
 	}{
-		{"missing cursor", 200, `{"code":0,"data":{"has_more":true}}`},
-		{"cursor cycle", 200, `{"code":0,"data":{"has_more":true,"page_token":"a"}}`},
+		{"missing cursor", 200, `{"code":0,"data":{"items":[],"has_more":true}}`},
+		{"cursor cycle", 200, `{"code":0,"data":{"items":[],"has_more":true,"page_token":"a"}}`},
+		{"missing list", 200, `{"code":0,"data":{"has_more":false}}`},
+		{"null list", 200, `{"code":0,"data":{"items":null,"has_more":false}}`},
+		{"missing flag", 200, `{"code":0,"data":{"items":[]}}`},
 		{"missing page", 200, `{"code":0,"data":null}`},
 		{"failed request", 503, `{"code":0,"data":{"has_more":false,"items":[]}}`},
 		{"denied", 200, `{"code":999,"msg":"denied"}`},

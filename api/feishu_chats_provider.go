@@ -38,8 +38,8 @@ func listFeishuChatPages[T any](idType string, fetch func(url.Values, *feishuCha
 		if err := fetch(q, &page); err != nil {
 			return nil, err
 		}
-		if page.HasMore == nil {
-			return nil, errors.New("飞书群列表缺少分页信息")
+		if page.HasMore == nil || page.Items == nil {
+			return nil, errors.New("飞书返回的列表或分页信息不完整")
 		}
 		items = append(items, page.Items...)
 		if !*page.HasMore {
