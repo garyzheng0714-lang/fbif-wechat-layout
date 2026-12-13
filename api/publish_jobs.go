@@ -138,7 +138,7 @@ type publishJob struct {
 	ArticleURL    string `json:"article_url,omitempty"`
 	PublishedAt   string `json:"published_at,omitempty"`
 	UnpublishedAt string `json:"unpublished_at,omitempty"`
-	// 文章首次成功公开时从网站规则中固化的下线窗口。0 表示关闭下线能力。
+	// 首次公开时固化的下线窗口。0 关闭下线，只有系统自动发出的转载用 -1 表示不限时。
 	// 不跟随之后的规则修改，避免历史文章的可操作边界漂移。
 	UnpublishWindowHours int    `json:"unpublish_window_hours"`
 	UnpublishPolicySet   bool   `json:"unpublish_policy_set,omitempty"`

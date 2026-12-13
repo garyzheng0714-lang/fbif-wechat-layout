@@ -168,8 +168,13 @@ func (r *opsRecord) reject(by, at, reason string) {
 	r.History = append(r.History, opsAction{"reject", by, at, reason})
 }
 
-// 只给系统实际放行的转载单独封存窗口，人工审核与普通文章仍按规则包。
-const autoReprintUnpublishHours = 8
+// 仅任务内部使用 -1 表示自动转载下线不限时。网站规则仍只接受 0 到 720 小时。
+const autoReprintUnpublishHours = -1
+
+func autoReprintUnpublishUnlimited(job publishJob) bool {
+	return publishJobIsAutoReprint(job) && job.AutoPublished &&
+		job.UnpublishPolicySet && job.UnpublishWindowHours == autoReprintUnpublishHours
+}
 
 type opsLineStatus struct {
 	Line           string `json:"line"`

@@ -140,6 +140,112 @@ func TestOpsReprintAutomaticToFakeTestSite(t *testing.T) {
 	}
 	assertOpsSummary(t, newPublishSyncJobSummary(off), true, "other")
 }
+func TestOpsReprintUnpublishWithoutDeadline(t *testing.T) {
+	for _, age := range []time.Duration{9 * time.Hour, 31 * 24 * time.Hour} {
+		t.Run(age.String(), func(t *testing.T) {
+			opsEnv(t)
+			t.Setenv("REPRINT_AUTO_PUBLISH_TEST", "1")
+			t.Setenv("REPRINT_AUTO_EDITOR_TEST", "FBIF 媒体部")
+			env := opsReprintEnv(t, publishRiskPass)
+			env.ft.forbidPublish = false
+			j := opsSubmitReprint(t, env)
+			if !j.AutoPublished || !j.UnpublishPolicySet || j.UnpublishWindowHours != -1 || j.UnpublishWindowUntil != "" {
+				t.Fatalf("自动发布时误设了下线期限：%d %s", j.UnpublishWindowHours, j.UnpublishWindowUntil)
+			}
+			// 按真实卡片版本操作，模拟在原卡保留多天后再点下线。
+			j = agePublishedJob(t, env, j.ID, age)
+			for _, card := range []map[string]any{buildReviewBatchCard([]publishJob{j}), buildReviewDoneCard(j)} {
+				body := cardJSON(t, card)
+				for _, want := range []string{"下线不限时间", "请选择下线原因", `"required":true`, `"action":"unpublish"`, publishLifecycleCardVersion(j)} {
+					if !strings.Contains(body, want) {
+						t.Fatalf("卡片缺少 %s：%s", want, body)
+					}
+				}
+				for _, wrong := range []string{"可下线至", "窗口", "未开启"} {
+					if strings.Contains(body, wrong) {
+						t.Fatalf("自动稿卡片仍写了 %s", wrong)
+					}
+				}
+			}
+			summary := newPublishSyncJobSummary(j)
+			if summary.UnpublishWindowHours != -1 || summary.UnpublishWindowUntil != "" || len(summary.AvailableActions) != 1 || summary.AvailableActions[0] != "unpublish" {
+				t.Fatalf("自动稿回执没保留下线操作：%+v", summary)
+			}
+			raw := lifecycleCardActionValue(feishuCardActionUnpublish, j.ID, publishLifecycleCardVersion(j))
+			click := func(reason string) reviewCardOutcome {
+				return env.pipeline.reviewCardActionWithForm(context.Background(), "ou_reviewer", "oc_flash_test", raw, map[string]any{opsReasonField(j.ID): reason})
+			}
+			for _, bad := range []string{"", "invalid"} {
+				if out := click(bad); out.toastType != "error" || !strings.Contains(out.toastContent, "请选择下线原因") || len(env.ft.updateStatuses) != 1 {
+					t.Fatalf("没选有效原因就受理：%+v", out)
+				}
+			}
+			if out := click("fact_error"); out.toastType != "success" {
+				t.Fatalf("有效下线被拒绝：%+v", out)
+			}
+			off, err := env.store.byID(j.ID)
+			if err != nil || off.Stage != publishStageOffline || off.UnpublishReason != "fact_error" || off.UnpublishedBy != "ou_reviewer" || off.UnpublishedAt == "" || len(env.ft.updateStatuses) != 2 || env.ft.updateStatuses[1] != foodTalksPublishStatusOffline {
+				t.Fatalf("实际下线或审计不对：%v %s %+v %v", err, off.Stage, off.opsRecord, env.ft.updateStatuses)
+			}
+		})
+	}
+}
+
+func agePublishedJob(t *testing.T, env *publishTestEnv, id int64, age time.Duration) publishJob {
+	t.Helper()
+	published := time.Now().UTC().Add(-age)
+	job, err := env.store.update(id, func(j *publishJob) {
+		j.PublishedAt = published.Format(time.RFC3339)
+		j.UnpublishWindowUntil = publishWindowUntil(published, j.UnpublishWindowHours)
+	})
+	if err != nil || job.Stage != publishStagePublished {
+		t.Fatalf("模拟旧稿失败：%v %s %s", err, job.Stage, job.Error)
+	}
+	return job
+}
+
+func TestOpsHumanReprintAndArticleStillExpire(t *testing.T) {
+	for _, kind := range []string{"人工转载", "普通文章"} {
+		t.Run(kind, func(t *testing.T) {
+			opsEnv(t)
+			var env *publishTestEnv
+			var j publishJob
+			if kind == "人工转载" {
+				env = opsReprintEnv(t, publishRiskPass)
+				j = opsSubmitReprint(t, env)
+			} else {
+				env = newPublishTestEnv(t)
+				var err error
+				j, _, err = env.pipeline.submit(testPublishSourceURL)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			env.ft.forbidPublish = false
+			if _, err := env.pipeline.review(context.Background(), j.ID, publishReviewApprove, "ou_reviewer"); err != nil {
+				t.Fatal(err)
+			}
+			j = agePublishedJob(t, env, j.ID, 9*time.Hour)
+			if j.AutoPublished || j.UnpublishWindowHours != 8 || !j.UnpublishPolicySet || j.UnpublishWindowUntil == "" {
+				t.Fatal("人工通过稿的下线时限变了")
+			}
+			if action, _ := reviewBatchActionButton(j); action != nil || !strings.Contains(cardJSON(t, buildReviewDoneCard(j)), "下线窗口已结束") {
+				t.Fatal("已过期的稿还在显示下线按钮")
+			}
+			if _, err := env.pipeline.requestUnpublish(j.ID, "ou_reviewer", publishLifecycleCardVersion(j), "other"); err == nil || !strings.Contains(err.Error(), "超过下线窗口") || len(env.ft.updateStatuses) != 1 {
+				t.Fatalf("过期后仍能下线：%v %v", err, env.ft.updateStatuses)
+			}
+			if len(newPublishSyncJobSummary(j).AvailableActions) != 0 {
+				t.Fatal("过期回执仍可操作")
+			}
+			j.UnpublishWindowHours = -1
+			if publishUnpublishWindowOpen(j, time.Now()) {
+				t.Fatal("只有自动发出的转载才允许不限时")
+			}
+		})
+	}
+}
+
 func TestOpsMissingEnvironmentKeepsHumanReview(t *testing.T) {
 	opsEnv(t)
 	for _, line := range []string{opsFlash, opsReprint} {

@@ -273,4 +273,6 @@ ok := hmac.Equal([]byte(sig), []byte(want))
 | `foodtalks_site` | 字符串 | 快讯明确为 `test` 或 `production`，没存站点的旧快讯按测试站。转载仍是 test 为测试，省略为正式 |
 | `edited_by` | 字符串 | 快讯最后改稿人的 open_id，没人改过省略，转载不加 |
 
+2026-12-13 用户决定，自动发出的转载和快讯均可随时下线，仍须选原因。转载回执原有的整数 `unpublish_window_hours` 在系统自动公开前记录为 `-1`，不返回 `unpublish_window_until`。只有 `auto_published=true` 才表示实际自动发出，能否下线看 `stage=published` 和 `available_actions` 里的 `unpublish`。人工通过的转载和普通文章仍按网站规则，默认 8 小时，关闭时为 0（回执省略），最多 720 小时。快讯不传这两个窗口字段。
+
 不发和下线共用四个原因值。`fact_error` 事实错误，`unsuitable` 不适合发，`duplicate` 重复，`other` 其他。时间均为 RFC3339 UTC。两条线确认下线后均为 `stage=offline`，原稿编号、链接与发布时间保留，快讯下线处理中为 `unpublishing`。转载沿用原有 `unpublishing`、`unpublishing_updating` 和结果待核对的阶段。按任务及序号幂等，事实错误只在确认下线后计入来源记录。来源连续两次事实错误后的停用与恢复归 FoodTalks-资讯订阅。

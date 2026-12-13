@@ -169,6 +169,9 @@ func composeReviewBatchCard(jobs []publishJob, icons reviewCardIcons, compact bo
 // reviewBatchSubtitle 全批同一状态时只说一次（「3篇文章 · 已发布3篇」是同一个数说两遍）。
 func reviewBatchSubtitle(jobs []publishJob, pending, published int) string {
 	date := reviewBatchDateLabel(jobs)
+	if len(jobs) == 1 && published == 1 && autoReprintUnpublishUnlimited(jobs[0]) {
+		return date + " · 已自动发布 · " + publishUnpublishWindowLabel(jobs[0], time.Now().UTC())
+	}
 	switch len(jobs) {
 	case pending:
 		return fmt.Sprintf("%s · 待审核%d篇", date, pending)
@@ -545,9 +548,13 @@ func reviewBatchActionButton(job publishJob) (map[string]any, bool) {
 			return nil, false
 		}
 		button := reviewBatchButton("下线", "danger", reviewIconUnpublish)
+		confirm := "文章会从 FoodTalks 前台下线，在规则窗口内可重新发布。"
+		if autoReprintUnpublishUnlimited(job) {
+			confirm = "文章会从 FoodTalks 前台下线，所选原因会记在任务里。"
+		}
 		button["confirm"] = map[string]any{
 			"title": feishuPlainText("下线这篇文章？"),
-			"text":  feishuPlainText("文章会从 FoodTalks 前台下线，在规则窗口内可重新发布。"),
+			"text":  feishuPlainText(confirm),
 		}
 		button["behaviors"] = []any{map[string]any{"type": "callback", "value": map[string]any{
 			"action": feishuCardActionUnpublish, "job_id": job.ID, "lifecycle_version": publishLifecycleCardVersion(job),
@@ -822,6 +829,10 @@ func buildReviewLifecycleProgressCard(job publishJob, action string) map[string]
 // 封面用待审核时存下的 img_key（卡片回调要同步返回新卡，不能在这里现传图片）。
 func buildReviewDoneCard(job publishJob) map[string]any {
 	published := job.Stage == publishStagePublished
+	if published && autoReprintUnpublishUnlimited(job) {
+		// 重复点击回传终态时也保留原卡的必选下线原因表单。
+		return buildReviewBatchCard([]publishJob{job})
+	}
 	offline := job.Stage == publishStageOffline
 	header := map[string]any{
 		"title": feishuPlainText(reviewCardHeaderTitle),

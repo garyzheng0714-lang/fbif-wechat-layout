@@ -123,11 +123,17 @@ func publishUnpublishWindowDeadline(job publishJob) (time.Time, bool) {
 }
 
 func publishUnpublishWindowOpen(job publishJob, now time.Time) bool {
+	if autoReprintUnpublishUnlimited(job) {
+		return true
+	}
 	deadline, ok := publishUnpublishWindowDeadline(job)
 	return ok && now.Before(deadline)
 }
 
 func publishUnpublishWindowLabel(job publishJob, now time.Time) string {
+	if autoReprintUnpublishUnlimited(job) {
+		return "下线不限时间"
+	}
 	deadline, ok := publishUnpublishWindowDeadline(job)
 	if !ok {
 		return "发布后下线能力未开启"
