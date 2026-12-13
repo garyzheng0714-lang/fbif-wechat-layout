@@ -241,7 +241,7 @@ ok := hmac.Equal([]byte(sig), []byte(want))
 | `queued` | 收下了 | → `writing` |
 | `writing` | 正在取原文、读规范、写稿 | → `checking`，或 `skipped` |
 | `checking` | 正在对原文、查风险（编辑在卡上改了字也回到这里重查） | → `awaiting_review`；编辑点的是改好并发布、查完能发的直接 → `publishing` |
-| `awaiting_review` | 审核卡已发，等人点 | → `publishing`、`rejected`，或改好并发布后回 `checking` |
+| `awaiting_review` | 等待人工或首次自动审核 | → `publishing`、`rejected`，或改好并发布后回 `checking` |
 | `publishing` | 系统批准或人工批准，正在发到 FoodTalks | → `published`，或发布前查到同题的一条 → `skipped` |
 | `published` | **已发到 FoodTalks 快讯，前台看得到**（发完读回核对过才算） | 自动发布的可以下线，见第 9 节 |
 | `rejected` | 人在卡上点了不发 | 终态，可带 `reject_reason` |
@@ -259,14 +259,18 @@ ok := hmac.Equal([]byte(sig), []byte(want))
 
 只给快讯和 `flow=auto_reprint` 的 `data.job` 增加以下信息。沿用原来的两种事件、签名、递增序号和地址，有变化才推。缺项表示尚无记录，收件方应忽略不认识的字段。普通公众号文章不加字段。历史任务不补审、不补推。
 
-| 字段 | 值 |
-| --- | --- |
-| `machine_review`、`machine_review_reason` | 检查完成后分别为 `pass` 可发、`hold` 等人看、`block` 不发，以及给人看的具体原因。可发不等于已发 |
-| `auto_published` | 布尔值。系统实际发出为 true，下线后也保留。未发、人工发布为 false，旧版缺省按 false |
-| `reviewed_by`、`reviewed_at` | 原有审核人和审核时刻，快讯补时刻。自动通过用 `system:auto_publish`，人工用飞书 open_id |
-| `reject_reason` | 人选不发时可选。未选省略 |
-| `unpublish_reason`、`unpublished_by`、`unpublished_at` | 下线成功才记原因、操作人 open_id 和实际完成时间。沿用转载已有的 `unpublished_at`。保留原稿编号、链接与发布时间 |
-| `foodtalks_site` | 快讯明确为 `test` 或 `production`，没存站点的旧快讯按测试站。转载仍是 test 为测试，空为正式 |
-| `edited_by` | 快讯最后改稿人的 open_id，没人改过省略 |
+| 字段 | 类型 | 什么时候有，什么时候空 |
+| --- | --- | --- |
+| `machine_review` | 字符串 | 检查完成后为 `pass` 可发、`hold` 等人看或 `block` 不发。未检查和历史无记录省略，模型判不写的快讯记 block |
+| `machine_review_reason` | 字符串 | 与档位一起出现，给人看的原因，尚未判定省略 |
+| `auto_published` | 布尔值 | 系统实际发出为 true，下线后也保留。未发、人工发布为 false，旧版缺省按 false |
+| `reviewed_by` | 字符串 | 审核通过或人工不发时的审核人，自动通过用 `system:auto_publish`，人工用飞书 open_id。未决省略 |
+| `reviewed_at` | 时间字符串 | 与 reviewed_by 一起出现，快讯补此字段，未决省略 |
+| `reject_reason` | 字符串 | 人点不发时可选，取下文四值之一。未选、系统拦截、其他状态均省略 |
+| `unpublish_reason` | 字符串 | 下线成功才有，自动稿必填四值之一，无记录省略 |
+| `unpublished_by` | 字符串 | 下线成功才有，飞书操作者 open_id 或原管理入口记录的身份，无记录省略 |
+| `unpublished_at` | 时间字符串 | 下线成功才有，实际完成时刻，沿用转载现有字段。未下线省略 |
+| `foodtalks_site` | 字符串 | 快讯明确为 `test` 或 `production`，没存站点的旧快讯按测试站。转载仍是 test 为测试，省略为正式 |
+| `edited_by` | 字符串 | 快讯最后改稿人的 open_id，没人改过省略，转载不加 |
 
-不发和下线共用四个原因值。`fact_error` 事实错误，`unsuitable` 不适合发，`duplicate` 重复，`other` 其他。时间均为 RFC3339 UTC。两条线确认下线后均为 `stage=offline`，下线处理中为 `unpublishing`。按任务及序号幂等，事实错误只在确认下线后计入来源记录。来源连续两次事实错误后的停用与恢复归 FoodTalks-资讯订阅。
+不发和下线共用四个原因值。`fact_error` 事实错误，`unsuitable` 不适合发，`duplicate` 重复，`other` 其他。时间均为 RFC3339 UTC。两条线确认下线后均为 `stage=offline`，原稿编号、链接与发布时间保留，快讯下线处理中为 `unpublishing`。转载沿用原有 `unpublishing`、`unpublishing_updating` 和结果待核对的阶段。按任务及序号幂等，事实错误只在确认下线后计入来源记录。来源连续两次事实错误后的停用与恢复归 FoodTalks-资讯订阅。
