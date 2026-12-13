@@ -424,6 +424,9 @@ func reviewBatchStatus(job publishJob) (string, string) {
 		return "重新发布中", "blue"
 	case publishStageRejected:
 		if publishJobIsAutoReprint(job) {
+			if job.ReviewedBy == publishStaleCleanupActor {
+				return "不发 · 系统清理", "neutral"
+			}
 			return "不发", "neutral"
 		}
 		return "已驳回", "red"
@@ -828,6 +831,9 @@ func buildReviewLifecycleProgressCard(job publishJob, action string) map[string]
 // 的唯一入口；只留来源/作者/时间和任务号，等于把一篇文章压成一个查不动的编号。
 // 封面用待审核时存下的 img_key（卡片回调要同步返回新卡，不能在这里现传图片）。
 func buildReviewDoneCard(job publishJob) map[string]any {
+	if job.Stage == publishStageRejected && job.ReviewedBy == publishStaleCleanupActor {
+		return buildReviewBatchCard([]publishJob{job})
+	}
 	published := job.Stage == publishStagePublished
 	if published && autoReprintUnpublishUnlimited(job) {
 		// 重复点击回传终态时也保留原卡的必选下线原因表单。

@@ -141,11 +141,38 @@ func flashReviewEvidence(j flashJob) reviewEvidence {
 
 func reprintReviewEvidence(j publishJob, cfg opsPolicy) reviewEvidence {
 	ev := reviewEvidence{first: publishFirstReviewEntry(&j), created: j.CreatedAt, risk: j.RiskLevel, retried: j.Retried || j.StageRetries != 0}
+	ev.problem = reprintSourceProblem(j)
 	if cfg.editor == "" {
-		ev.problem = "本站还没配自动转载的责任编辑，请审核人确认并署名"
+		if ev.problem != "" {
+			ev.problem += "。"
+		}
+		ev.problem += "本站还没配自动转载的责任编辑，请审核人确认并署名"
 	}
 	return ev
 }
+
+// 白名单认的是来稿公众号。原号、AI、正文声明的优先级和自家号判断都沿用排版时的出处。
+func reprintSourceProblem(j publishJob) string {
+	if !publishJobIsAutoReprint(j) {
+		return ""
+	}
+	_, source, _ := publishArticleProvenance(j)
+	// 只去掉名称外的书名号，不能截到第一个标点就把两个号当成同一个。
+	source = strings.Trim(strings.TrimSpace(source), "《》")
+	account := strings.Trim(strings.TrimSpace(j.SourceName), "《》")
+	sourceKey, accountKey := normalizeFoodTalksSourceName(source), normalizeFoodTalksSourceName(account)
+	if sourceKey == "" || accountKey == "" {
+		return "没认出来稿公众号或出处，请人工确认"
+	}
+	if sourceKey != accountKey {
+		return "来稿公众号是" + account + "，出处是" + source + "，请确认能不能转载"
+	}
+	if !j.ReprintSourceChecked {
+		return "出处还没核实，请人工确认"
+	}
+	return ""
+}
+
 func (r *opsRecord) approve(at string) {
 	r.AutoApprovedAt = at
 	r.History = append(r.History, opsAction{"approve", publishAutoPublishActor, at, ""})
@@ -165,6 +192,10 @@ func (r *opsRecord) offline(by, at string) {
 
 func (r *opsRecord) reject(by, at, reason string) {
 	r.RejectReason = reason
+	if by == publishStaleCleanupActor {
+		r.RejectReason = ""
+		reason = "测试期旧卡清理"
+	}
 	r.History = append(r.History, opsAction{"reject", by, at, reason})
 }
 

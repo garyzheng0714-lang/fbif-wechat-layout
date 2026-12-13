@@ -110,6 +110,7 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 	registerPublishDistributionOwnerRoutes(mux, p, auth)
 	registerPublishProofreadRoutes(mux, p, auth)
 	registerPublishEditReportRoutes(mux, p, auth)
+	registerStaleReviewRoutes(mux, p, auth)
 	registerExternalDistributionEditRoutes(mux, p, auth)
 	mux.HandleFunc("POST /api/publish/monitor-alert", func(w http.ResponseWriter, r *http.Request) {
 		if !requirePublishServiceToken(w, r) {

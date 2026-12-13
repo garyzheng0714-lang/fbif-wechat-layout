@@ -36,6 +36,9 @@ func opsSubmitFlash(t *testing.T, env *flashTestEnv, stage string) flashJob {
 func opsReprintEnv(t *testing.T, level string) *publishTestEnv {
 	t.Helper()
 	env := newReprintTestEnv(t)
+	env.pipeline.enrich = func(context.Context, publishJob) (publishEnrichment, error) {
+		return parseEnrichmentJSON(`{"source_name":""}`, nil)
+	}
 	env.pipeline.assessRisk = func(context.Context, publishJob) (publishRiskAssessment, error) {
 		return opsTestRisk(level), nil
 	}
@@ -48,6 +51,182 @@ func opsReprintEnv(t *testing.T, level string) *publishTestEnv {
 	}
 	return env
 }
+
+func TestOpsReprintSourceAtReview(t *testing.T) {
+	for _, tc := range []struct {
+		name, repost, ai, text, problem string
+	}{
+		{"没有另署出处", "", `{"source_name":""}`, "正文", ""},
+		{"名称清洗后是同一个号", "", `{"source_name":"《示 例周刊》"}`, "正文", ""},
+		{"原号优先", "样本财经", `{"source_name":"示例周刊"}`, "来源：其他媒体", "样本财经"},
+		{"AI 读出出处", "", `{"source_name":"样本财经"}`, "据样本财经，行业有新消息。", "样本财经"},
+		{"头尾声明", "", `{"source_name":""}`, "来源：样本财经（ID：example）", "样本财经"},
+		{"同时缺责任编辑", "样本财经", `{"source_name":""}`, "正文", "样本财经"},
+		{"预填失败", "", "invalid", "正文", "出处还没核实"},
+		{"没回答出处", "", `{}`, "正文", "出处还没核实"},
+		{"出处不是字符串", "", `{"source_name":null}`, "正文", "出处还没核实"},
+		{"出处缺少证据", "", `{"source_name":"找不到的名字"}`, "正文", "出处还没核实"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opsEnv(t)
+			t.Setenv("REPRINT_AUTO_PUBLISH_TEST", "1")
+			if tc.name != "同时缺责任编辑" {
+				t.Setenv("REPRINT_AUTO_EDITOR_TEST", "测试编辑")
+			}
+			env := opsReprintEnv(t, publishRiskPass)
+			env.ft.forbidPublish = tc.problem != ""
+			env.pipeline.fetch = func(_ context.Context, url string) (publishFetchedArticle, error) {
+				return publishFetchedArticle{Title: "报道", SourceName: "示例周刊", RepostedFrom: tc.repost,
+					CanonicalURL: url, BlocksJSON: strings.Replace(testPublishBlocksJSON, "正文", tc.text, 1)}, nil
+			}
+			env.pipeline.enrich = func(_ context.Context, j publishJob) (publishEnrichment, error) {
+				if j.SourceRepostedFrom != tc.repost || !strings.Contains(j.BlocksJSON, tc.text) {
+					t.Fatal("抓取结果没有先落库")
+				}
+				result, err := parseEnrichmentJSON(tc.ai, nil)
+				return enforceEnrichmentEvidence(result, tc.text+"《示例周刊》"), err
+			}
+			j := opsSubmitReprint(t, env)
+			if tc.problem == "" {
+				if j.MachineReview != reviewPass || !j.AutoPublished {
+					t.Fatalf("同一公众号应照常自动发布：%s %+v", j.Stage, j.opsRecord)
+				}
+				return
+			}
+			if j.Stage != publishStageAwaitingReview || j.AutoPublishEligible || j.ReviewedBy != "" || j.MachineReview != reviewHold ||
+				!strings.Contains(j.MachineReviewReason, tc.problem) || len(env.ft.updateStatuses) != 0 {
+				t.Fatalf("应留给人核对：%s %+v", j.Stage, j.opsRecord)
+			}
+			if tc.problem == "样本财经" && !strings.Contains(j.MachineReviewReason, "示例周刊") ||
+				tc.name == "同时缺责任编辑" && !strings.Contains(j.MachineReviewReason, "本站还没配自动转载的责任编辑，请审核人确认并署名") {
+				t.Fatal(j.MachineReviewReason)
+			}
+			if summary := newPublishSyncJobSummary(j); summary.MachineReview != reviewHold || summary.MachineReviewReason != j.MachineReviewReason ||
+				!strings.Contains(cardJSON(t, buildReviewBatchCard([]publishJob{j})), "等人看："+j.MachineReviewReason) {
+				t.Fatal("卡片和回执应展示同一个原因")
+			}
+			if tc.name == "AI 读出出处" {
+				env.ft.forbidPublish = false
+				if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), j.ID, publishReviewApprove, "ou_reviewer", publishReviewCardVersion(j)); err != nil {
+					t.Fatal(err)
+				}
+				if got := mustJob(t, env, j.ID); got.Stage != publishStagePublished || got.ReviewedByName != "张三" || got.AutoPublished ||
+					!strings.Contains(env.ft.lastPut.Content, "责任编辑：张三") {
+					t.Fatal("出处待核实的稿仍可由审核人确认并署名")
+				}
+			}
+		})
+	}
+}
+
+func TestOpsReprintSourceOnBothSitesAndBeforeRelease(t *testing.T) {
+	opsEnv(t)
+	env := opsReprintEnv(t, publishRiskPass)
+	for _, site := range []string{foodTalksSiteMain, foodTalksSiteTest} {
+		suffix := "_TEST"
+		if site == foodTalksSiteMain {
+			suffix = "_PRODUCTION"
+		}
+		t.Setenv("REPRINT_AUTO_PUBLISH"+suffix, "1")
+		t.Setenv("REPRINT_AUTO_EDITOR"+suffix, "测试编辑")
+		now := env.pipeline.now()
+		stamp := now.UTC().Format(time.RFC3339)
+		j, _, err := env.store.createSeeded("example", "https://example.com/news", func(cur *publishJob) {
+			cur.Flow, cur.FoodTalksSite, cur.SourceName = publishFlowAutoReprint, site, "示例报"
+			cur.RiskLevel, cur.Stage, cur.ContentSource = publishRiskPass, publishStageEnriching, publishContentWebFetch
+			cur.CreatedAt = stamp
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := env.pipeline.stageEnrich(context.Background(), j); err != nil {
+			t.Fatal(err)
+		}
+		j = mustJob(t, env, j.ID)
+		cfg := loadOpsPolicy(opsReprint, site)
+		if !j.ReprintSourceChecked || reprintReviewEvidence(j, cfg).grade(now).MachineReview != reviewPass {
+			t.Fatal("本站同号稿件已核实出处，应该通过")
+		}
+		j.AISource = "示例报｜地方版"
+		if reprintReviewEvidence(j, cfg).grade(now).MachineReview != reviewHold {
+			t.Fatal("两个号不能只比标点前的部分")
+		}
+		j.AutoIntake, j.AutoPublishEligible, j.MachineReview = true, true, reviewPass
+		j.ReviewedBy, j.ReviewedByName, j.ReviewCardMsgID = publishAutoPublishActor, cfg.editor, "om_example"
+		j.AutoApprovedAt, j.ReviewedAt = stamp, stamp
+		if why := env.pipeline.reprintReleaseProblem(j); !strings.Contains(why, j.AISource) {
+			t.Fatalf("公开前没复查出处：%s", why)
+		}
+		j.AISource = ""
+		if why := env.pipeline.reprintReleaseProblem(j); why != "" {
+			t.Fatalf("已核对的同号稿被挡：%s", why)
+		}
+		j.ReprintSourceChecked = false
+		if why := env.pipeline.reprintReleaseProblem(j); !strings.Contains(why, "出处") {
+			t.Fatalf("公开前漏了未核实的出处：%s", why)
+		}
+		j.Flow = ""
+		if reprintSourceProblem(j) != "" {
+			t.Fatal("普通文章不查这条")
+		}
+	}
+}
+
+func TestOpsReprintSourceReset(t *testing.T) {
+	for _, action := range []string{"重排", "重抓", "换正文", "规则兜底", "已发稿重新同步"} {
+		t.Run(action, func(t *testing.T) {
+			opsEnv(t)
+			t.Setenv("REPRINT_AUTO_EDITOR_TEST", "测试编辑")
+			env := opsReprintEnv(t, publishRiskPass)
+			j := opsSubmitReprint(t, env)
+			if !j.ReprintSourceChecked || j.Stage != publishStageAwaitingReview {
+				t.Fatal("测试稿没有记下出处确认")
+			}
+			var err error
+			ctx := context.Background()
+			switch action {
+			case "重排", "重抓":
+				env.pipeline.spawn = func(func()) {} // 只看重排开始时落盘的状态，先不跑新一轮预填。
+				if action == "重排" {
+					j, err = env.pipeline.rerenderLatest(j.ID)
+				} else {
+					j, err = env.pipeline.refetchLatestWithRulePack(ctx, j.ID, "")
+				}
+			case "换正文":
+				applyPublishContentSeed(&j, newPublishContentSeed(publishContentOfficial, "新稿", "示例报", "", testPublishBlocksJSON, ""))
+			case "规则兜底":
+				env.pipeline.enrich = nil
+				j, err = env.store.setStage(j.ID, publishStageEnriching)
+				if err == nil {
+					err = env.pipeline.stageEnrich(ctx, j)
+					j = mustJob(t, env, j.ID)
+				}
+			case "已发稿重新同步":
+				env.ft.forbidPublish = false
+				if _, err := env.pipeline.review(ctx, j.ID, publishReviewApprove, "ou_reviewer"); err != nil {
+					t.Fatal(err)
+				}
+				j = mustJob(t, env, j.ID)
+				seedSourceResyncLiveNews(t, env, j, "")
+				// 取已记过站上正文指纹的稿。站上的稿子多了责任编辑，和排版时的正文不同。
+				j, err = env.store.update(j.ID, func(cur *publishJob) {
+					cur.SiteContentHash = publishRenderOutputHash(env.ft.lastPut.Content)
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				j, err = env.pipeline.requestSourceResync(j.ID, "ou_reviewer", publishUpdateLatestCardVersion(j))
+				if j.SourceResyncState != publishSourceResyncSucceeded {
+					t.Fatalf("重新同步失败：%v %s", err, j.SourceResyncError)
+				}
+			}
+			if err != nil || j.ReprintSourceChecked {
+				t.Fatalf("不能沿用上次核实的出处：%v，标记 %v", err, j.ReprintSourceChecked)
+			}
+		})
+	}
+}
+
 func opsSubmitReprint(t *testing.T, env *publishTestEnv) publishJob {
 	t.Helper()
 	rec := doPublishServiceReq(newPublishTestMux(t, env), http.MethodPost, "/api/publish/site-sync", fmt.Sprintf(testReprintBody, testPublishSourceURL, `,"flow":"auto_reprint"`))

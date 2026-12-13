@@ -146,11 +146,17 @@ FBIF、WowFood 的字形靠复制时读 `css/wx-theme.css` 内联进去：读不
 
 2026-12-13 用户决定，测试站快讯可按第 26 条自动发布。首次机器稿无人改过、同版本检查完成、内容能对上原文、没有不推荐说法或待核实提示、风险通过、未查到同题同文同一事件，原审核卡已送达才自动放行。风险阻断和确认重复不发，其他没过的留卡写明原因。正式站仍要人点。人审与系统发布分别用“本文由 AI 辅助生成，经编辑审核”和“本文由 AI 生成”。两线原卡改成已自动发布，可查看、选原因下线，保留人、时间、原因。人工不发原因可不选。北京时间 09:30、17:00 各发一张清单，空期不发，快讯两成、新闻一成标通读，向上取整。连续三次失败才进告警。时刻未下发不启动，详见 [快讯与自动运营](foodtalks-flash.md)。
 
+2026-12-13 用户决定，一次关掉测试站开自动发布之前积压的快讯和自动转载审核卡。只给登录的超级管理员用 `POST /api/publish/ops/close-stale-reviews`。`site` 只收 `test`，`before` 必须是 RFC3339 时间，不得晚于当前时间或北京时间 2026-12-13 18:04。只关第一次进审核早于它、现在还在等人审核的任务。缺进审核时间才看建单时间，时间读不懂就不碰。快讯没记站点算测试站，转载没记站点算正式站。部署暂停写入期间不接受请求。
+
+先用 `dry_run: true` 点数，按两条线列编号，没登记回调和对方回过 410 的分开列。真跑用 `dry_run: false`，`expected.flash`、`expected.reprint` 都要和重新点的数相同，否则回 409，一条不动。同一时间只跑一批，每秒最多两条，写入时再核站点、阶段、时间和版本，人已处理就跳过。沿用不发流程，不删数据，不补发新卡，原卡标系统清理，过期记 `expired` 不再试。操作记录追加测试期旧卡清理，回执按[状态推送约定第 9 节](publish-status-callback.md)标明系统身份，资讯订阅不计入来源的不发统计。`GET` 同一路径查本次进度和失败原因，关单数按决定落盘算。重启后先补送已记下的卡片更新和回执，进度从空闲开始，重新点数执行只关剩余的卡。
+
 ## §54 FoodTalks 自动转载
 
 54. **FoodTalks 自动转载（2026-11-30 用户在 FoodTalks-资讯订阅会话里交代：“然后你看还有什么待办，一起都干了，都上线测试站”）**：资讯订阅从运营转载白名单里挑稿（选题、去广告和周报、同一件事一篇、网站已发的不交都在它那边），每天最多 10 篇，经 `POST /api/publish/site-sync` 只交链接、多带 `"flow":"auto_reprint"`；`flow` 只认这一个值，别的 400，`official-sync` 不收；回包 `job.flow`、`job.foodtalks_site` 回显，不带 `flow` 的回包没有这两项（约定在 [接入契约](publish-intake-contract.md) §11）。代码 `api/publish_reprint.go`、`api/foodtalks_site.go`。发哪个站建单时定（`publishFlowSite`）：中台 `REPRINT_FOODTALKS_TARGET` 明写 `production` 才发正式站，其余测试站，测试站凭证 `FOODTALKS_TEST_TOKEN` 缺了报错、不拿正式站顶；`source_key` 按站点分开去重，测试站发过不挡以后的正式站。`publishArticleProvenance` 头一条就判自动转载为转载，进转载分类 53（测试站分类编号与正式站一样，2026-11-30 读测试站标签表核过）。审核卡标题「FoodTalks 测试站自动转载」、每篇写明发到测试站，发网站自动运营群（`FOODTALKS_AUTO_OPS_CHAT_ID`，2026-11-30 由 `FLASH_REVIEW_CHAT_ID` 改名，快讯、转载、投稿共用）。《互联网新闻信息服务管理规定》第十五条：来源、原作者照转载署名（红线 40）；原标题不改，文末「本文为X原创《原标题》」；人工通过的编辑真实姓名在 `stagePublicize` 取点通过的人在审核群里的名字（飞书群成员接口），记成 `reviewed_by_name`，组装网站稿时在文末「提示：」前写「责任编辑：X」（`withReprintEditorLine`，只进网站稿、不改审过的正文），读不到名字就停在失败、不公开。一篇一张卡，不并进当天的合并卡（`reviewCardBatch`）：2026-11-30 十篇并成一张超过飞书 200 个组件，十篇的卡都没发出去。待审核卡和快讯卡一样有发布、不发，旁边一个原文（`reprintAwaitingButtonRow`，2026-11-30 用户：「也改成一样简单的」），不发就是驳回；普通文章卡不动。第十五条另限转载来源须是中央或省级新闻单位等，白名单里的号多数不是，这是业务和法务的事，已报用户。
 
 2026-12-13 用户决定，测试站自动转载也可按第 26 条自动发布、按第 53 条事后抽查。必须风险通过、同站无重复、首次合格新稿、审核卡送达并配好本站责任编辑。自动署名按站分开，测试站先由中台配置 FBIF 媒体部，正式站等用户指定真人。缺本站署名就留给人点。人工审核仍取本人的真实姓名。正式站仍由人点。不得借用普通文章的自动发布开关，也不得借另一站的署名。
+
+2026-12-13 用户决定，白名单只认来稿的公众号。两站的自动转载在进审核和自动公开前都用 `publishArticleProvenance` 核对出处，依次看公众号转载功能记的原号、AI 识别的出处、头尾声明。出处和来稿公众号不同，写明两个名字，留给人确认能不能转。AI 在本版明确给出空字符串才算没有另署出处。预填失败、没答、给了空值 `null`、给出的出处在原文找不到证据，或认不出来稿公众号，都留给人看。重排、重抓、换正文和已发布稿重新同步不继承旧的确认。仅出处存疑记 `hold`，缺责任编辑的提示也保留，原有风险阻断和查重规则照旧。卡片与回执共用原因，审核人点通过仍署本人真名。普通公众号文章、快讯和客户投稿不查这一条。
 
 2026-12-13 用户决定，机器实际自动发出的转载和自动快讯一样，下线不限时间，仍须按站验权、核对卡片版本并选原因。人工通过的转载和普通文章沿用原下线规则，默认 8 小时。网站规则的 0 仍表示关闭下线，最大值仍为 720 小时。
 
@@ -175,6 +181,10 @@ FBIF、WowFood 的字形靠复制时读 `css/wx-theme.css` 内联进去：读不
 - 19–24：`frontend/tests/site-editor.test.ts`（导入和恢复时的摘要、署名、名片及本篇换图）、`tests/site-footer-state.test.mjs`（页脚结构变化后重置开关、顺序和图片）、`tests/footer-panel.test.mjs`（单稿换图使用素材引用、清理旧覆盖）、`frontend/tests/admin-rules.test.tsx`（原创与转载的底部区块互不影响、系列单套页脚与原始素材）、`frontend/tests/admin-footer-library.test.tsx`（服务端新增片段可以调整、内容不合规时保留原稿）；公众号每段字套 leaf + textstyle `tests/wechat-text.test.mjs`；`site-footer-parity/series-blocks-fidelity/foodtalks-site-config-flow/table-renderer-shared/foodtalks-site-docx`；原文字色不带 `tests/render-service-site.test.mjs`、`tests/fbif-template.test.mjs`（`原文字色不带`）、`api/distribution_blocks_test.go`（`TestDistributionBlocksFollowContract`）。
 
 - 26、53、54、55（2026-12-13）由 `api/site_match_test.go` 和 `api/site_match_integration_test.go` 核对跨线同文、在架状态、并发、原卡与站点隔离。`api/site_ops_test.go`、`api/site_ops_safety_test.go`、`api/site_ops_recovery_test.go` 核对四个开关、两站署名、机器审核、假站发布、下线、回执、308 张旧卡、每日上限和暂停恢复。`api/site_spotcheck_test.go` 核对抽样、空期、跨天、重启、退避与监控。
+
+- 54（2026-12-13）由 `api/site_ops_test.go` 的 `TestOpsReprintSourceAtReview`、`TestOpsReprintSourceOnBothSitesAndBeforeRelease`、`TestOpsReprintSourceReset` 守住两站的出处核对、证据不足等人看、人工署名和换版清空旧结论。
+
+- 26、34、53、54、三系统边界 4（2026-12-13）由 `api/site_ops_stale_test.go` 的 `TestStaleReview*` 核对超级管理员权限、截止时间、两站和稿件隔离、空跑和条数保护、写入前复核、限速与重入、单条失败、原卡更新和过期、重启补送、旧按钮不能发布以及两种清理回执。
 
 - 26：`api/publish_foodtalks_credential_wait_test.go`（建稿、公开回 401 不转人工、换凭证后自己接着做且只做一次）、`api/publish_duplicate_guard_test.go`（近期同题进站前自动关 `TestStagingClosesRecentSiteDuplicate`、超 30 天或时间读不出照旧进审核 `TestStagingKeepsOlderSiteDuplicateForReview`）、`api/publish_auto_publish_test.go`、`api/publish_stage_retry_test.go`（搬图、排版服务暂时不可用自动重试 `TestPublishRenderUnavailableRetriesLater`、一天内补好的照常自动发、超 24 小时不自动发布、失败任务列表）、发卡失败后重排不自动发 `TestAutoPublishSkipsRestageBeforeCardSent`、同题两篇只公开一篇 `TestSameTitleJobsPublicizeOneAtATime`、`frontend/tests/admin-failed-jobs.test.tsx`；27/36：`tests/deploy-transaction.test.mjs`。
 

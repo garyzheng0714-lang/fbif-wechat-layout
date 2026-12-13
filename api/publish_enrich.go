@@ -37,12 +37,13 @@ import (
 
 // publishEnrichment enriching 阶段的产出（AI 或规则兜底）。
 type publishEnrichment struct {
-	CoverURL   string
-	Summary    string
-	Tags       []string
-	Author     string
-	SourceName string // 正文声明的原始出处（「本文来自微信公众号：XX」），没有则空
-	Notes      string
+	CoverURL      string
+	Summary       string
+	Tags          []string
+	Author        string
+	SourceName    string // 正文声明的原始出处（「本文来自微信公众号：XX」），没有则空
+	SourceChecked bool   // 明确答了出处（空串表示没有声明），且没有因缺证据被清掉
+	Notes         string
 }
 
 // enrichMaxTags 编辑部口径每篇 1~3 个标签（规范文档 §4），模型超发时硬截断。
@@ -103,7 +104,7 @@ func parseEnrichmentJSON(text string, candidates []string) (publishEnrichment, e
 		Summary    string   `json:"summary"`
 		Tags       []string `json:"tags"`
 		Author     string   `json:"author"`
-		SourceName string   `json:"source_name"`
+		SourceName *string  `json:"source_name"`
 		Notes      string   `json:"notes"`
 	}
 	if err := json.Unmarshal([]byte(cleaned), &parsed); err != nil {
@@ -136,13 +137,18 @@ func parseEnrichmentJSON(text string, candidates []string) (publishEnrichment, e
 			break
 		}
 	}
+	var source string
+	if parsed.SourceName != nil {
+		source = strings.TrimSpace(*parsed.SourceName)
+	}
 	return publishEnrichment{
-		CoverURL:   cover,
-		Summary:    strings.TrimSpace(parsed.Summary),
-		Tags:       tags,
-		Author:     strings.TrimSpace(parsed.Author),
-		SourceName: strings.TrimSpace(parsed.SourceName),
-		Notes:      strings.TrimSpace(parsed.Notes),
+		CoverURL:      cover,
+		Summary:       strings.TrimSpace(parsed.Summary),
+		Tags:          tags,
+		Author:        strings.TrimSpace(parsed.Author),
+		SourceName:    source,
+		SourceChecked: parsed.SourceName != nil,
+		Notes:         strings.TrimSpace(parsed.Notes),
 	}, nil
 }
 
@@ -159,6 +165,7 @@ func enforceEnrichmentEvidence(result publishEnrichment, sourceText string) publ
 	}
 	if result.SourceName != "" && !strings.Contains(haystack, normalizeEnrichmentEvidence(result.SourceName)) {
 		result.SourceName = ""
+		result.SourceChecked = false
 		dropped = append(dropped, "出处")
 	}
 	if len(dropped) > 0 {

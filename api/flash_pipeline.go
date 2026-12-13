@@ -158,6 +158,10 @@ func (p *flashPipeline) recover() {
 		return
 	}
 	for _, j := range jobs {
+		if j.pendingCleanupCard() {
+			p.kick(j.ID)
+			continue
+		}
 		if j.AutoPublished && j.terminal() && p.cardInReviewChat(j) && j.CardHash != reviewCardFingerprint(p.card(j)) {
 			p.kick(j.ID)
 			continue
@@ -221,6 +225,11 @@ func (p *flashPipeline) advance(id int64) {
 			stepErr = p.stepPublish(job)
 		case flashStageUnpublishing:
 			stepErr = p.stepUnpublish(job)
+		case flashStageRejected:
+			if job.pendingCleanupCard() {
+				p.refreshCard(job)
+			}
+			return
 		case flashStageOffline, flashStagePublished:
 			if job.AutoPublished && p.cardInReviewChat(job) && job.CardHash != reviewCardFingerprint(p.card(job)) {
 				p.refreshCard(job)
@@ -571,7 +580,12 @@ func (p *flashPipeline) stepCard(job flashJob) {
 		return
 	}
 	chat, hash := p.cards.chatID(), reviewCardFingerprint(card)
-	_, _ = p.store.update(job.ID, func(j *flashJob) { j.CardMessageID, j.CardChatID, j.CardHash = msgID, chat, hash })
+	_, _ = p.store.update(job.ID, func(j *flashJob) {
+		j.CardMessageID, j.CardChatID, j.CardHash = msgID, chat, hash
+		if j.ReviewedBy == publishStaleCleanupActor {
+			j.CardUpdateState = publishNotificationStatePending
+		}
+	})
 }
 
 // noteCardHash 记下群里那张卡现在的样子，下次上线比对。
@@ -588,7 +602,12 @@ func (p *flashPipeline) refreshCard(job flashJob) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	card := p.card(job)
-	if err := p.cards.update(ctx, job.CardMessageID, card); err != nil {
+	err := p.cards.update(ctx, job.CardMessageID, card)
+	if job.pendingCleanupCard() {
+		p.finishCleanupCard(job, card, err)
+		return
+	}
+	if err != nil {
 		log.Printf("flash: WARN #%d 更新卡片没成：%v", job.ID, err)
 		if job.AutoIntake && !errors.Is(err, errFeishuMessageExpired) {
 			p.scheduleAt(job.ID, p.now().Add(5*time.Minute))
@@ -596,6 +615,38 @@ func (p *flashPipeline) refreshCard(job flashJob) {
 		return
 	}
 	p.noteCardHash(job.ID, card)
+}
+
+func (j flashJob) pendingCleanupCard() bool {
+	return j.Stage == flashStageRejected && j.ReviewedBy == publishStaleCleanupActor &&
+		j.CardMessageID != "" && j.CardUpdateState == publishNotificationStatePending
+}
+
+// 清理决定已经落盘。飞书暂时没接到就只重试改卡，过期就到此为止。
+func (p *flashPipeline) finishCleanupCard(job flashJob, card map[string]any, sendErr error) {
+	updated, changed, err := p.store.updateIf(job.ID, func(j flashJob) bool {
+		return j.pendingCleanupCard() && j.CardMessageID == job.CardMessageID
+	}, func(j *flashJob) {
+		j.CardUpdateAttempts++
+		switch {
+		case sendErr == nil:
+			j.CardUpdateState, j.CardHash = "", reviewCardFingerprint(card)
+		case errors.Is(sendErr, errFeishuMessageExpired):
+			j.CardUpdateState = publishNotificationStateExpired
+		case j.CardUpdateAttempts >= publishNotificationMaxAttempts:
+			j.CardUpdateState = publishNotificationStateDeadLetter
+		}
+	})
+	if err != nil {
+		log.Printf("flash: #%d 记录旧卡更新结果失败：%v", job.ID, err)
+		return
+	}
+	if changed && sendErr != nil && updated.CardUpdateState != publishNotificationStateExpired {
+		log.Printf("flash: #%d 更新旧卡失败：%v", job.ID, sendErr)
+		if updated.pendingCleanupCard() {
+			p.scheduleAt(job.ID, p.now().Add(publishNotificationRetryDelay(updated.CardUpdateAttempts)))
+		}
+	}
 }
 
 // approve 人点了通过：这一版查过、没有挡发布的风险，才进发布。
@@ -642,16 +693,7 @@ func flashApproveBlocked(j flashJob, version int) string {
 }
 
 func (p *flashPipeline) reject(id int64, version int, operator string, reasons ...string) (flashJob, error) {
-	now := p.now().UTC().Format(time.RFC3339)
-	updated, swapped, err := p.store.updateIf(id, func(j flashJob) bool {
-		return (j.Stage == flashStageAwaitingReview || j.Stage == flashStageChecking || j.Stage == flashStageFailed && !j.AutoPublished) && j.Version == version
-	}, func(j *flashJob) {
-		j.Stage = flashStageRejected
-		j.opsRecord.reject(operator, now, optionalReason(reasons))
-		j.ReviewedBy = operator
-		j.ReviewedAt = now
-		j.RetryAt = ""
-	})
+	updated, swapped, err := p.rejectIf(id, version, operator, optionalReason(reasons), time.Time{})
 	if err != nil {
 		return flashJob{}, err
 	}
@@ -659,6 +701,28 @@ func (p *flashPipeline) reject(id int64, version int, operator string, reasons .
 		return updated, errors.New("这条已经处理过了（" + flashStageLabel(updated.Stage) + "）")
 	}
 	return updated, nil
+}
+
+func (p *flashPipeline) rejectIf(id int64, version int, operator, reason string, before time.Time) (flashJob, bool, error) {
+	now := p.now().UTC().Format(time.RFC3339)
+	return p.store.updateIf(id, func(j flashJob) bool {
+		if j.Version != version {
+			return false
+		}
+		if operator == publishStaleCleanupActor {
+			return !publishWorkersPaused() && j.staleReview(before)
+		}
+		return j.Stage == flashStageAwaitingReview || j.Stage == flashStageChecking || j.Stage == flashStageFailed && !j.AutoPublished
+	}, func(j *flashJob) {
+		j.Stage = flashStageRejected
+		j.opsRecord.reject(operator, now, reason)
+		j.ReviewedBy = operator
+		j.ReviewedAt = now
+		j.RetryAt = ""
+		if operator == publishStaleCleanupActor && j.CardMessageID != "" {
+			j.CardUpdateState = publishNotificationStatePending
+		}
+	})
 }
 
 // edit 人在卡上改好标题、正文点了改好并发布：版本加一、重新查，查完能发就直接发（stepCheck），不用再点一次。

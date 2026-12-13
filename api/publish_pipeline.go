@@ -202,7 +202,8 @@ type publishPipeline struct {
 	// 校对提醒串行复核与发送（publish_proofread.go）。
 	proofreadReminderMu sync.Mutex
 	// 快讯这条线（flash_pipeline.go）：没开（FLASH_ENABLED）时 nil，入口回 503。
-	flash *flashPipeline
+	flash        *flashPipeline
+	staleReviews staleReviewCleanup
 	// 客户投稿装上的几条线（contrib_line.go）：中台没下发哪条线的口令和回调钥匙，哪条就不在里面、本机入口不开。
 	contrib contribLines
 	// 官网首页轮播图（publish_home_banner.go）：nil 时不建；同一时间只跑一轮，homeBannerWakeAt 是约好的下一轮。
@@ -1100,6 +1101,9 @@ func (p *publishPipeline) stageEnrich(ctx context.Context, job publishJob) error
 			j.Author = result.Author
 		}
 		j.AISource = result.SourceName
+		if publishJobIsAutoReprint(*j) {
+			j.ReprintSourceChecked = result.SourceChecked && j.ContentSource == publishContentWebFetch
+		}
 		j.AINotes = result.Notes
 		j.Stage = publishStageAssessing
 		j.FailedStage = ""
@@ -1646,21 +1650,7 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 		p.spawn(func() { p.runJob(jobID) })
 		return job, nil
 	case publishReviewReject:
-		job, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
-			return current.Stage == publishStageAwaitingReview && (!publishJobIsAutoReprint(current) || expectedRiskVersion == "" || expectedRiskVersion == publishReviewCardVersion(current))
-		}, func(j *publishJob) {
-			if publishJobIsAutoReprint(*j) {
-				j.opsRecord.reject(reviewedBy, reviewedAt, optionalReason(reasons))
-			}
-			j.Stage = publishStageRejected
-			j.FailedStage = ""
-			j.Error = ""
-			j.ReviewedBy = reviewedBy
-			j.ReviewedAt = reviewedAt
-			j.ReviewAction = publishReviewReject
-			j.ApprovedRiskVersion = ""
-			enqueuePublishNotification(j, publishNotificationRejected)
-		})
+		job, swapped, err := p.rejectIf(jobID, expectedRiskVersion, reviewedBy, reviewedAt, optionalReason(reasons), time.Time{})
 		if err != nil {
 			return publishJob{}, err
 		}
@@ -1670,6 +1660,32 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 		p.schedulePublishNotification(job.ID)
 	}
 	return p.store.byID(jobID)
+}
+
+// 人点不发和系统清理共用一次落盘。清理还要在锁内复核这张卡是否仍在范围内。
+func (p *publishPipeline) rejectIf(id int64, version, by, at, reason string, before time.Time) (publishJob, bool, error) {
+	return p.store.updateIf(id, func(j publishJob) bool {
+		if by == publishStaleCleanupActor {
+			return !publishWorkersPaused() && j.staleReview(before) && version == publishReviewCardVersion(j)
+		}
+		return j.Stage == publishStageAwaitingReview &&
+			(!publishJobIsAutoReprint(j) || version == "" || version == publishReviewCardVersion(j))
+	}, func(j *publishJob) {
+		if publishJobIsAutoReprint(*j) {
+			j.opsRecord.reject(by, at, reason)
+		}
+		j.Stage = publishStageRejected
+		j.FailedStage = ""
+		j.Error = ""
+		j.ReviewedBy = by
+		j.ReviewedAt = at
+		j.ReviewAction = publishReviewReject
+		j.ApprovedRiskVersion = ""
+		if by == publishStaleCleanupActor && j.NotificationState == publishNotificationStateExpired {
+			return // 之前已收到飞书的过期答复，不再排队改卡。
+		}
+		enqueuePublishNotification(j, publishNotificationRejected)
+	})
 }
 
 // retry failed 任务从 failed_stage 续跑（异步推进）。publicizing 只有在尚未落

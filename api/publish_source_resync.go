@@ -246,6 +246,7 @@ func (p *publishPipeline) prepareSourceResync(ctx context.Context, job publishJo
 	}
 	candidate := job
 	candidate.BlocksJSON = fetched.BlocksJSON
+	candidate.ReprintSourceChecked = false // 已发稿重新同步不跑 AI 预填，不能沿用上一版的回答。
 	candidate.SourceRepostedFrom = strings.TrimSpace(fetched.RepostedFrom)
 	candidate.OriginalSourceURL = preferOriginalSourceURL(fetched.OriginalSourceURL, job.OriginalSourceURL)
 	p.ensureRepostOriginalURL(ctx, &candidate)
@@ -430,6 +431,7 @@ func (p *publishPipeline) finishSourceResync(job, candidate publishJob, news foo
 		current.OriginalSourceTitle = candidate.OriginalSourceTitle
 		current.OriginalSourceTitleURL = candidate.OriginalSourceTitleURL
 		current.BlocksJSON = candidate.BlocksJSON
+		current.ReprintSourceChecked = candidate.ReprintSourceChecked
 		current.ContentHTML = candidate.ContentHTML
 		current.ImageMap = candidate.ImageMap
 		current.ContentSource = candidate.ContentSource

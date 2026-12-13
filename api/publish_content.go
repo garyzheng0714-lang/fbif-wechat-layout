@@ -109,6 +109,7 @@ func applyPublishContentSeed(job *publishJob, seed publishContentSeed) {
 			job.Retried = true
 		}
 		job.machineReview = machineReview{}
+		job.ReprintSourceChecked = false
 		job.AutoPublishEligible = false
 		job.CrossDuplicate = nil
 	}

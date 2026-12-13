@@ -186,6 +186,9 @@ func (p *publishPipeline) reprintReleaseProblem(j publishJob) string {
 	case cfg.editor == "" || cfg.editor != j.ReviewedByName:
 		return "本站责任编辑未配置或已变更，请人工确认"
 	}
+	if why := reprintSourceProblem(j); why != "" {
+		return why
+	}
 	jobs, err := p.store.all()
 	if err != nil {
 		return "读不到自动发布记录，请人工核实"

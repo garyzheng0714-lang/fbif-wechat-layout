@@ -205,6 +205,9 @@ func flashCardStatus(job flashJob, site string) string {
 	case flashStageOffline:
 		return "已下线，原因是" + reasonLabel(job.UnpublishReason)
 	case flashStageRejected:
+		if job.ReviewedBy == publishStaleCleanupActor {
+			return "<font color='grey'>不发 · 系统清理</font>"
+		}
 		return "<font color='grey'>" + who + "选了不发</font>"
 	case flashStageSkipped:
 		return "<font color='grey'>不写：" + reviewCardSafeText(job.SkipReason, 120) + "</font>"

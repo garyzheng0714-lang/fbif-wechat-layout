@@ -6,7 +6,10 @@ import (
 	"time"
 )
 
-const publishAutoPublishActor = "system:auto_publish"
+const (
+	publishAutoPublishActor  = "system:auto_publish"
+	publishStaleCleanupActor = "system:stale_cleanup"
+)
 
 // publishAutoPublishMaxAge 建单后多久还没进 FoodTalks 就不算新稿：自动发布只发新闻，
 // 卡了一天以上（重试、补跑）才进站的稿停在待审核等人确认，免得旧闻直接上站。

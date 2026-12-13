@@ -284,6 +284,11 @@ func (p *publishPipeline) sendTerminalCardNotification(ctx context.Context, job 
 	if err != nil {
 		return fmt.Errorf("发送卡片前重读任务 #%d 失败: %w", job.ID, err)
 	}
+	if latest.ReviewedBy == publishStaleCleanupActor {
+		if latest.NotificationState == publishNotificationStateExpired || (latest.ReviewCardMsgID == "" && len(latest.ReviewCardMsgIDs) == 0) {
+			return nil // 没原卡不补发，旧按钮回调也不能再尝试更新过期卡。
+		}
+	}
 	latest = p.prepareReviewCoverImgKey(ctx, latest)
 	return p.sendTerminalCardNotificationUnlocked(ctx, latest, buildReviewCardForCurrentState(latest), fallbackText)
 }
@@ -310,11 +315,14 @@ func (p *publishPipeline) sendTerminalCardNotificationUnlocked(ctx context.Conte
 		} else if errors.Is(err, errFeishuMessageExpired) {
 			return err // 过期的卡不再补发新卡，免得旧稿在群里刷屏
 		} else {
-			if job.AutoPublished {
+			if job.AutoPublished || job.ReviewedBy == publishStaleCleanupActor {
 				return err
 			}
 			log.Printf("publish: 原位更新审核卡失败，兼容发送新终态卡: %v", err)
 		}
+	}
+	if job.ReviewedBy == publishStaleCleanupActor {
+		return errors.New("没有可用的原卡更新通道")
 	}
 	if job.AutoPublished {
 		return errors.New("自动稿只更新原审核卡")
@@ -491,6 +499,9 @@ func (p *publishPipeline) sendConfiguredReviewCardToTargets(ctx context.Context,
 				return fmt.Errorf("更新审核群 %s 的卡片失败：%w", chatID, err)
 			}
 		} else {
+			if job.ReviewedBy == publishStaleCleanupActor {
+				continue
+			}
 			if job.AutoPublished {
 				return errors.New("自动稿找不到原卡，不补发新卡")
 			}

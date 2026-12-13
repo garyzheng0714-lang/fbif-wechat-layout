@@ -79,6 +79,8 @@ type publishJob struct {
 	SourceDigest   string `json:"source_digest,omitempty"`
 	// SourceDeclaredOriginal 公众号上标了「原创」（页面 _copyright_stat 是 1），抓原文时记下；算不算 FBIF 原创的凭据之一（publishArticleProvenance）。
 	SourceDeclaredOriginal bool `json:"source_declared_original,omitempty"`
+	// 自动转载只有在 AI 明确回答过这一版的出处时，才能把空出处当作没有另署来源。
+	ReprintSourceChecked bool `json:"reprint_source_checked,omitempty"`
 	// SourceRepostedFrom 用公众号「转载」功能转来的（页面开头「以下文章来源于X」），X 是原号名；转载出处以它为准（publishArticleProvenance）。
 	SourceRepostedFrom string `json:"source_reposted_from,omitempty"`
 	Stage              string `json:"stage"`

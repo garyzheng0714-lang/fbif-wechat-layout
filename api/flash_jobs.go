@@ -26,7 +26,7 @@ const (
 	flashStageAwaitingReview = "awaiting_review" // 等人在卡片上点
 	flashStagePublishing     = "publishing"      // 人点了通过，正在发到 FoodTalks
 	flashStagePublished      = "published"       // FoodTalks 上看得见了
-	flashStageRejected       = "rejected"        // 人驳回
+	flashStageRejected       = "rejected"        // 人点不发或系统清理旧卡
 	flashStageSkipped        = "skipped"         // 按规矩不写：资讯订阅判了不该写、网站已经发过同一件事、原文不够写
 	flashStageFailed         = "failed"          // 重试到头还没成，等人看
 
@@ -96,8 +96,11 @@ type flashJob struct {
 	CardMessageID string `json:"card_message_id,omitempty"`
 	CardChatID    string `json:"card_chat_id,omitempty"` // 卡发在哪个群；中台换了审核群，没审完的就往新群重发一张
 	CardHash      string `json:"card_hash,omitempty"`    // 群里那张卡现在长什么样；上线后卡片样子变了，没审完的原位换新
-	ReviewedBy    string `json:"reviewed_by,omitempty"`
-	ReviewedAt    string `json:"reviewed_at,omitempty"`
+	// 系统清理没有按钮回调可以捎回新卡，随不发决定记下待更新，重启补改原卡。
+	CardUpdateState    string `json:"card_update_state,omitempty"`
+	CardUpdateAttempts int    `json:"card_update_attempts,omitempty"`
+	ReviewedBy         string `json:"reviewed_by,omitempty"`
+	ReviewedAt         string `json:"reviewed_at,omitempty"`
 
 	// 发布：先记 PublishIntentAt 再调 FoodTalks；断在中间下次先按标题找，找到就认，不建第二条。
 	PublishIntentAt string `json:"publish_intent_at,omitempty"`
