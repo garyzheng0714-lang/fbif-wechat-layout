@@ -93,8 +93,7 @@ func TestFlashLiveTrialOnFoodTalksTest(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(out, "spec.txt"), []byte(first.Text), 0600)
 	p.spec = spec.load
 	p.cards = flashLiveCardFiles{dir: cardDir}
-	p.frontURL = siteFrontURL()
-	p.site = func() (foodTalksFlashAPI, error) { return newFoodTalksClientFromEnv() } // 上面已核过是测试环境的地址
+	p.site = func(string) (foodTalksFlashAPI, error) { return newFoodTalksClientFromEnv() } // 上面已核过是测试环境的地址
 
 	results := make([]flashLiveResult, 0, len(candidates.Candidates))
 	for _, c := range candidates.Candidates {

@@ -380,15 +380,8 @@ func (p *contribPipeline) cardAction(operatorOpenID, chatID string, value contri
 	return reviewCardOutcome{toastType: "success", toastContent: ok, card: p.card(job)}
 }
 
-// actionAllowed 审核人名单里的人，或开了群成员模式时发这张卡的那个群里的人。
 func (p *contribPipeline) actionAllowed(operatorOpenID, chatID string, j contribJob) bool {
-	if feishuReviewerAllowed(operatorOpenID) {
-		return true
-	}
-	if !feishuReviewerChatModeEnabled() || !feishuOpenIDSafe(strings.TrimSpace(operatorOpenID)) {
-		return false
-	}
-	return chatID != "" && chatID == j.CardChatID
+	return opsReviewAllowed(p.line.site, operatorOpenID, chatID, j.CardChatID)
 }
 
 // contribPreviewSig 预览签名绑线名、投稿编号和版本：换了版本，旧卡上的预览地址就打不开（框架方案 6.3）；

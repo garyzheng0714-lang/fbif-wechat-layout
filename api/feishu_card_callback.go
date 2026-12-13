@@ -243,6 +243,34 @@ func (p *publishPipeline) feishuReviewActionAllowed(operatorOpenID, actionChatID
 	return p.reviewChatAllowed(actionChatID)
 }
 
+// 运营群同时收两站的卡。群成员模式只给测试站，正式站须是原有审核人。
+// 必须核对任务实际投递的群，不能用转发来的卡或其他审核群取得试审资格。
+func opsReviewAllowed(site, actor, chat, sentTo string) bool {
+	if site != foodTalksSiteMain && site != foodTalksSiteTest {
+		return false
+	}
+	if feishuReviewerAllowed(actor) {
+		return true
+	}
+	return site == foodTalksSiteTest && feishuReviewerChatModeEnabled() && feishuOpenIDSafe(actor) &&
+		chat != "" && chat == sentTo && (foodTalksAutoOpsChatID() == "" || chat == foodTalksAutoOpsChatID())
+}
+
+func (p *publishPipeline) reviewAllowedForJob(job publishJob, actor, chat string) bool {
+	if !publishJobOnMainSite(job) || publishJobIsAutoReprint(job) {
+		sentTo := ""
+		if len(job.ReviewDeliveryChatIDs) == 1 {
+			sentTo = job.ReviewDeliveryChatIDs[0]
+		}
+		return opsReviewAllowed(job.FoodTalksSite, actor, chat, sentTo)
+	}
+	// 普通文章沿用原审核群权限，不能从混合运营群跨到正式站。
+	if chat != "" && chat == foodTalksAutoOpsChatID() {
+		return feishuReviewerAllowed(actor)
+	}
+	return p.feishuReviewActionAllowed(actor, chat)
+}
+
 // feishuReviewerAuthConfigured readiness 口径：白名单与群成员模式二者有其一即算
 // 配置完备；群成员模式必须同时有明确的审核群配置，否则等于没有任何权限来源。
 func feishuReviewerAuthConfigured() bool {
@@ -343,6 +371,9 @@ func (p *publishPipeline) reviewCardActionWithForm(ctx context.Context, operator
 	job, err := p.store.byID(jobID)
 	if err != nil {
 		return reviewCardOutcome{toastType: "error", toastContent: err.Error()}
+	}
+	if !p.reviewAllowedForJob(job, operatorOpenID, actionChatID) {
+		return reviewCardOutcome{toastType: "error", toastContent: "这篇稿的站点不在你的审核权限内"}
 	}
 	switch value.Action {
 	case feishuCardActionUpdateLatest:

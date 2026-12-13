@@ -3,26 +3,104 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
-// TestFlashAINoteOnlyOnTestSite 测试站的快讯正文最后加 AI 说明，正式站还不加；审核卡上的稿子不带这一行。
-func TestFlashAINoteOnlyOnTestSite(t *testing.T) {
-	t.Setenv(flashFoodTalksTargetEnv, "")
-	test := flashSiteTargetFromEnv()
-	if test.aiNote != flashAINote || test.front != foodTalksTestFrontURL {
-		t.Fatalf("测试站：%+v", test)
+func TestFlashAINoteByReviewerOnBothSites(t *testing.T) {
+	for _, site := range []string{"", foodTalksSiteTest, flashProduction} {
+		for actor, want := range map[string]string{"ou_editor": flashAINote, publishAutoPublishActor: flashAutoAINote} {
+			j := flashJob{FoodTalksSite: site, ReviewedBy: actor, Draft: &flashDraft{Body: []string{"甲", "乙", flashAINote, flashAutoAINote}}}
+			for range 2 {
+				html := foodTalksFlashHTML(j.publishedBody())
+				if !strings.HasSuffix(html, "<p>"+want+"</p>") || strings.Count(html, "本文由 AI") != 1 || len(j.Draft.Body) != 4 {
+					t.Fatalf("%s %s: %s", site, actor, html)
+				}
+			}
+		}
 	}
-	p := &flashPipeline{aiNote: test.aiNote}
-	body := []string{"甲", "乙"}
-	html := foodTalksFlashHTML(p.publishedBody(body))
-	if !strings.HasSuffix(html, "<p>"+flashAINote+"</p>") || len(body) != 2 {
-		t.Fatalf("发出去的正文最后一段应是 AI 说明，原稿不动：%s %v", html, body)
+}
+
+func TestFlashSitePinSurvivesChangeRetryAndLegacyCards(t *testing.T) {
+	t.Setenv(flashFoodTalksTargetEnv, "test")
+	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
+	env := newFlashTestEnv(t)
+	store := env.p.store
+	j, _, err := store.create("first", "", "")
+	if err != nil || j.FoodTalksSite != "test" {
+		t.Fatal(j.FoodTalksSite, err)
 	}
 	t.Setenv(flashFoodTalksTargetEnv, "production")
-	if prod := flashSiteTargetFromEnv(); prod.aiNote != "" {
-		t.Fatal("正式站还没定措辞，不加")
+	store = newFlashJobStore(store.path)
+	again, existing, err := store.create("first", "", "")
+	if err != nil || !existing || again.FoodTalksSite != "test" {
+		t.Fatal(again.FoodTalksSite, err)
 	}
-	if got := (&flashPipeline{}).publishedBody(body); len(got) != 2 {
-		t.Fatalf("没配说明就原样：%v", got)
+	site := &fakeFlashSite{failGet: true}
+	p := newFlashPipeline(store)
+	defer p.stop()
+	production := &fakeFlashSite{}
+	p.site = func(key string) (foodTalksFlashAPI, error) {
+		if key == foodTalksSiteTest {
+			return site, nil
+		}
+		return production, nil
+	}
+	j, err = store.update(j.ID, func(j *flashJob) {
+		j.FoodTalksSite = ""
+		j.Version = 1
+		j.Draft = &flashDraft{Title: "旧稿", Body: []string{"正文"}}
+		j.Checks = &flashChecks{Version: 1, Risk: publishRiskAssessment{Level: publishRiskPass}}
+		j.Stage = flashStageAwaitingReview
+	})
+	if err != nil || newFlashJobSummary(j).FoodTalksSite != "test" || !strings.Contains(j.siteName(), "测试") {
+		t.Fatal(err)
+	}
+	if _, err = p.approve(j.ID, 1, "ou_editor"); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(3 * time.Second); p.busy(j.ID) && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	j, err = store.byID(j.ID)
+	if err != nil || j.FlashID <= 0 || j.RetryAt == "" {
+		t.Fatal("读回超时没有记下编号和重试", err)
+	}
+	site.mu.Lock()
+	site.failGet = false
+	site.mu.Unlock()
+	if err = p.stepPublish(j); err != nil {
+		t.Fatal(err)
+	}
+	j, err = store.byID(j.ID)
+	if err != nil || !strings.HasPrefix(j.FlashURL, foodTalksTestFrontURL) || len(production.created) != 0 || len(site.created) != 1 {
+		t.Fatal(j.FlashURL, err)
+	}
+	fresh, _, _ := store.create("new", "", "")
+	fresh, _ = store.update(fresh.ID, func(j *flashJob) {
+		j.Draft = &flashDraft{Title: "新稿", Body: []string{"另一段"}}
+		j.Stage = flashStagePublishing
+	})
+	if fresh.FoodTalksSite != flashProduction || strings.Contains(fresh.siteName(), "测试") {
+		t.Fatal("新稿没记正式站")
+	}
+	if err = p.stepPublish(fresh); err != nil {
+		t.Fatal(err)
+	}
+	fresh, _ = store.byID(fresh.ID)
+	if !strings.HasPrefix(fresh.FlashURL, "https://www.foodtalks.cn/flash/") || len(production.created) != 1 {
+		t.Fatal(fresh.FlashURL)
+	}
+}
+
+func TestOpsReviewPermissionsBoundToSite(t *testing.T) {
+	t.Setenv("FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS", "1")
+	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "ou_formal")
+	t.Setenv(foodTalksAutoOpsChatEnv, "oc_ops")
+	p := &publishPipeline{}
+	test := publishJob{FoodTalksSite: foodTalksSiteTest, Flow: publishFlowAutoReprint, ReviewDeliveryChatIDs: []string{"oc_ops"}}
+	formal := test
+	formal.FoodTalksSite = foodTalksSiteMain
+	if !p.reviewAllowedForJob(test, "ou_trial", "oc_ops") || p.reviewAllowedForJob(formal, "ou_trial", "oc_ops") || !p.reviewAllowedForJob(formal, "ou_formal", "oc_ops") || p.reviewAllowedForJob(publishJob{}, "ou_trial", "oc_ops") || p.reviewAllowedForJob(test, "ou_trial", "oc_forward") {
+		t.Fatal("混合群审核权限未按任务隔离")
 	}
 }

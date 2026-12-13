@@ -38,34 +38,52 @@ var flashRetryDelays = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.M
 // 两个站的客户端、网址、站名只在 foodtalks_site.go。
 const flashFoodTalksTargetEnv = "FLASH_FOODTALKS_TARGET" // test（不填也是）或 production
 
-// flashAINote 测试站的快讯正文最后加这一行（2026-11-30 用户定先加上，措辞以后再定）；正式站还不加。
-const flashAINote = "本文由 AI 辅助生成，经编辑审核"
+// 两站的标识只在这里写，依据真正批准发布的人选择。
+const (
+	flashAINote     = "本文由 AI 辅助生成，经编辑审核"
+	flashAutoAINote = "本文由 AI 生成"
+	flashProduction = "production"
+)
 
-type flashSiteTarget struct {
-	label  string // 卡片上说发到哪：FoodTalks 测试站 / FoodTalks
-	front  string // 快讯网址的前缀
-	aiNote string // 正文最后加的 AI 说明；空就不加
-	site   func() (foodTalksFlashAPI, error)
+func flashSiteFromEnv() string {
+	if strings.TrimSpace(os.Getenv(flashFoodTalksTargetEnv)) == flashProduction {
+		return flashProduction
+	}
+	return foodTalksSiteTest
 }
 
-// flashSiteTargetFromEnv 只有明写 production 才发正式站，别的（没填、写错）一律测试站；
-// 测试站凭证缺了就报错，绝不回落到正式站的凭证。
-func flashSiteTargetFromEnv() flashSiteTarget {
-	site := foodTalksSiteTest
-	if strings.TrimSpace(os.Getenv(flashFoodTalksTargetEnv)) == "production" {
-		site = foodTalksSiteMain
+func (j flashJob) target() string {
+	if j.FoodTalksSite == "" {
+		return foodTalksSiteTest
 	}
-	aiNote := ""
-	if site == foodTalksSiteTest {
-		aiNote = flashAINote
+	return j.FoodTalksSite
+}
+
+// 快讯库的空值和文章库相反。只有明确记下 production 才能用正式站。
+func (j flashJob) siteKey() string {
+	if j.target() == flashProduction {
+		return foodTalksSiteMain
 	}
-	return flashSiteTarget{label: foodTalksSiteLabel(site), front: foodTalksSiteFrontURL(site), aiNote: aiNote, site: func() (foodTalksFlashAPI, error) {
-		c, err := foodTalksClientForSite(site)
-		if err != nil {
-			return nil, err
-		}
-		return c, nil
-	}}
+	return j.target()
+}
+
+func (j flashJob) siteName() string { return foodTalksSiteLabel(j.siteKey()) }
+func (j flashJob) flashURL(id int64) string {
+	return foodTalksSiteFrontURL(j.siteKey()) + "/flash/" + strconv.FormatInt(id, 10)
+}
+
+func flashSiteClient(site string) (foodTalksFlashAPI, error) {
+	if site != foodTalksSiteTest && site != foodTalksSiteMain {
+		return nil, errors.New("任务里的 FoodTalks 站点不认识")
+	}
+	if site == foodTalksSiteMain && currentFoodTalksTarget() != "production" {
+		return nil, errors.New("正式快讯不能使用非正式环境的客户端")
+	}
+	c, err := foodTalksClientForSite(site)
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
 }
 
 func flashEnabled() bool {
@@ -84,33 +102,26 @@ type flashCards interface {
 }
 
 type flashPipeline struct {
-	store    *flashJobStore
-	source   func(ctx context.Context, articleID string) (flashSourceDoc, error)
-	spec     func(ctx context.Context) (flashSpec, error)
-	writer   flashWriter
-	risk     func(ctx context.Context, title, body, who string) (publishRiskAssessment, error)
-	site     func() (foodTalksFlashAPI, error)
-	cards    flashCards
-	frontURL string
-	siteName string // 卡片上说发到哪（flashSiteTarget.label）
-	aiNote   string // 正文最后加的 AI 说明（flashSiteTarget.aiNote）
-	now      func() time.Time
+	store  *flashJobStore
+	source func(ctx context.Context, articleID string) (flashSourceDoc, error)
+	spec   func(ctx context.Context) (flashSpec, error)
+	writer flashWriter
+	risk   func(ctx context.Context, title, body, who string) (publishRiskAssessment, error)
+	site   func(string) (foodTalksFlashAPI, error)
+	cards  flashCards
+	now    func() time.Time
 
 	*jobRunner // 排队、到点重试（job_runner.go）
 }
 
 func newFlashPipeline(store *flashJobStore) *flashPipeline {
-	target := flashSiteTargetFromEnv()
 	p := &flashPipeline{
-		store:    store,
-		source:   fetchFlashSource,
-		writer:   flashWriter{ai: mimoFlashAI, now: time.Now},
-		risk:     aiAssessRiskText,
-		now:      time.Now,
-		site:     target.site,
-		frontURL: target.front,
-		siteName: target.label,
-		aiNote:   target.aiNote,
+		store:  store,
+		source: fetchFlashSource,
+		writer: flashWriter{ai: mimoFlashAI, now: time.Now},
+		risk:   aiAssessRiskText,
+		now:    time.Now,
+		site:   flashSiteClient,
 	}
 	p.jobRunner = newJobRunner(flashConcurrent, p.advance)
 	return p
@@ -118,7 +129,7 @@ func newFlashPipeline(store *flashJobStore) *flashPipeline {
 
 // card 这条快讯现在的审核卡。
 func (p *flashPipeline) card(job flashJob) map[string]any {
-	return buildFlashCard(job, p.now(), p.siteName)
+	return buildFlashCard(job, p.now(), job.siteName())
 }
 
 // submit 收下一篇；同一篇（article_id）只建一条。
@@ -255,7 +266,7 @@ func (p *flashPipeline) stepWrite(job flashJob) error {
 	if reason := flashSkipReason(src); reason != "" {
 		return p.skip(job.ID, src, eventID, reason, "")
 	}
-	if dup, ok := p.sameEventJob(job.ID, eventID); ok {
+	if dup, ok := p.sameEventJob(job, eventID); ok {
 		return p.skip(job.ID, src, eventID, "同一件事已经有快讯任务 #"+strconv.FormatInt(dup, 10), "")
 	}
 	var earliest *flashSourceDoc
@@ -270,7 +281,7 @@ func (p *flashPipeline) stepWrite(job flashJob) error {
 	if err != nil {
 		return err
 	}
-	recent := p.siteRecent(ctx)
+	recent := p.siteRecent(ctx, job)
 	usage := &aiUsage{}
 	result, err := p.writer.write(withAIUsage(ctx, usage), spec, src, earliest, recent)
 	spent := usage.snapshot()
@@ -334,7 +345,7 @@ func (p *flashPipeline) skip(id int64, src flashSourceDoc, eventID, reason, dupl
 }
 
 // sameEventJob 同一件事（资讯订阅的事件编号）已有一条没被驳回、没失败的快讯任务。
-func (p *flashPipeline) sameEventJob(id int64, eventID string) (int64, bool) {
+func (p *flashPipeline) sameEventJob(job flashJob, eventID string) (int64, bool) {
 	if eventID == "" {
 		return 0, false
 	}
@@ -343,14 +354,14 @@ func (p *flashPipeline) sameEventJob(id int64, eventID string) (int64, bool) {
 		return 0, false
 	}
 	for _, j := range jobs {
-		if j.ID == id || j.EventID != eventID {
+		if j.target() != job.target() || j.ID == job.ID || j.EventID != eventID {
 			continue
 		}
 		switch j.Stage {
 		case flashStageRejected, flashStageFailed, flashStageSkipped:
 			continue
 		}
-		if j.ID < id {
+		if j.ID < job.ID {
 			return j.ID, true
 		}
 	}
@@ -358,11 +369,11 @@ func (p *flashPipeline) sameEventJob(id int64, eventID string) (int64, bool) {
 }
 
 // siteRecent 网站最近的快讯和资讯标题，给模型判同一件事。读不到就不给（发布前还会按标题查一次）。
-func (p *flashPipeline) siteRecent(ctx context.Context) []string {
+func (p *flashPipeline) siteRecent(ctx context.Context, job flashJob) []string {
 	if p.site == nil {
 		return nil
 	}
-	site, err := p.site()
+	site, err := p.site(job.siteKey())
 	if err != nil {
 		return nil
 	}
@@ -643,7 +654,7 @@ func (p *flashPipeline) stepPublish(job flashJob) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	site, err := p.site()
+	site, err := p.site(job.siteKey())
 	if err != nil {
 		return fmt.Errorf("FoodTalks 没配：%w", err)
 	}
@@ -665,7 +676,7 @@ func (p *flashPipeline) stepPublish(job flashJob) error {
 				_, err := p.store.update(job.ID, func(j *flashJob) {
 					j.Stage = flashStageSkipped
 					j.SkipReason = "FoodTalks 快讯里已经有同题的一条"
-					j.DuplicateOf = p.flashURL(f.ID)
+					j.DuplicateOf = job.flashURL(f.ID)
 				})
 				if err == nil {
 					p.refreshCardByID(job.ID)
@@ -685,7 +696,7 @@ func (p *flashPipeline) stepPublish(job flashJob) error {
 		}
 		created, err := site.CreateFlash(ctx, foodTalksNewFlash{
 			Title:     job.Draft.Title,
-			Content:   foodTalksFlashHTML(p.publishedBody(job.Draft.Body)),
+			Content:   foodTalksFlashHTML(job.publishedBody()),
 			SourceURL: job.Draft.Source.URL,
 			Publish:   true,
 		})
@@ -709,7 +720,7 @@ func (p *flashPipeline) stepPublish(job flashJob) error {
 	}
 	published, err := p.store.update(job.ID, func(j *flashJob) {
 		j.FlashID = id
-		j.FlashURL = p.flashURL(id)
+		j.FlashURL = job.flashURL(id)
 		j.PublishedAt = p.now().UTC().Format(time.RFC3339)
 		j.Stage = flashStagePublished
 		j.Failures, j.Error, j.FailedStage, j.RetryAt = 0, "", "", ""
@@ -722,12 +733,19 @@ func (p *flashPipeline) stepPublish(job flashJob) error {
 	return nil
 }
 
-// publishedBody 发到 FoodTalks 的段落：稿子正文，测试站再加一行 AI 说明。
-func (p *flashPipeline) publishedBody(body []string) []string {
-	if p.aiNote == "" {
-		return body
+// publishedBody 不改卡上原稿。编辑把旧说明一起粘进正文，发送时也只保留一行。
+func (j flashJob) publishedBody() []string {
+	note := flashAINote
+	if j.ReviewedBy == publishAutoPublishActor {
+		note = flashAutoAINote
 	}
-	return append(append([]string(nil), body...), p.aiNote)
+	body := make([]string, 0, len(j.Draft.Body)+1)
+	for _, paragraph := range j.Draft.Body {
+		if s := strings.TrimSpace(paragraph); s != flashAINote && s != flashAutoAINote {
+			body = append(body, paragraph)
+		}
+	}
+	return append(body, note)
 }
 
 // flashCreateOutcome 建快讯失败时说清楚建没建上：网络断在中间的不知道，下次先找再建。
@@ -747,10 +765,6 @@ func (p *flashPipeline) refreshCardByID(id int64) {
 	if job, err := p.store.byID(id); err == nil {
 		p.refreshCard(job)
 	}
-}
-
-func (p *flashPipeline) flashURL(id int64) string {
-	return strings.TrimRight(p.frontURL, "/") + "/flash/" + strconv.FormatInt(id, 10)
 }
 
 // retry 人要求重跑一条失败的：从失败那一步接着做。

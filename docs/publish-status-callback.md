@@ -226,7 +226,7 @@ ok := hmac.Equal([]byte(sig), []byte(want))
 | `foodtalks_flash_id` | **`published` 时一定有** | FoodTalks 快讯编号 |
 | `flash_url` | **`published` 时一定有** | FoodTalks 前台网址 `<前台>/flash/<编号>`。2026-11-29 起快讯先发测试站（用户定，伙伴审核看效果），这段时间是 `https://test.foodtalks.cn/flash/<编号>`、`foodtalks_flash_id` 也是测试站的编号；用户说上正式站后才是 `https://www.foodtalks.cn/flash/<编号>`。看网址的域名就知道是哪个站 |
 | `published_at` | `published` 时有 | 发上去的时刻（UTC） |
-| `reviewed_by` | `published`、`rejected` 时有 | 点按钮的人的飞书 open_id |
+| `reviewed_by` | `published`、`rejected` 时有 | 审核人的飞书 open_id 或系统身份，见第 9 节 |
 | `skip_reason` | `skipped` 时有 | 为什么不写 |
 | `duplicate_of` | 认出网站已有同一件事时有 | 网站上已有的那条（快讯网址，或模型认出的资讯标题） |
 | `failed_stage`、`error` | `failed` 时有；重试中途也可能有 | 哪一步、什么原因 |
@@ -242,9 +242,9 @@ ok := hmac.Equal([]byte(sig), []byte(want))
 | `writing` | 正在取原文、读规范、写稿 | → `checking`，或 `skipped` |
 | `checking` | 正在对原文、查风险（编辑在卡上改了字也回到这里重查） | → `awaiting_review`；编辑点的是改好并发布、查完能发的直接 → `publishing` |
 | `awaiting_review` | 审核卡已发，等人点 | → `publishing`、`rejected`，或改好并发布后回 `checking` |
-| `publishing` | 人点了发布（或改好并发布、查完能发），正在发到 FoodTalks | → `published`，或发布前查到同题的一条 → `skipped` |
-| `published` | **已发到 FoodTalks 快讯，前台看得到**（发完读回核对过才算） | 终态 |
-| `rejected` | 人在卡上点了不发 | 终态。**不带理由**：卡上现在没有填理由的地方，只给 `reviewed_by`；要理由再加 |
+| `publishing` | 系统批准或人工批准，正在发到 FoodTalks | → `published`，或发布前查到同题的一条 → `skipped` |
+| `published` | **已发到 FoodTalks 快讯，前台看得到**（发完读回核对过才算） | 自动发布的可以下线，见第 9 节 |
+| `rejected` | 人在卡上点了不发 | 终态，可带 `reject_reason` |
 | `skipped` | 不写或不发，原因在 `skip_reason`（§8.3、接入契约 §10.4） | 终态 |
 | `failed` | 某一步出错放弃了，`failed_stage` 是哪一步 | 管理员重试后回到那一步 |
 
@@ -254,3 +254,19 @@ ok := hmac.Equal([]byte(sig), []byte(want))
 
 一条快讯从交进来到发布大约推 6–8 次。按每天交 10–20 篇算，每天 100–200 次请求，每次几百字节。
 
+
+## 9. 自动运营回执（2026-12-13）
+
+只给快讯和 `flow=auto_reprint` 的 `data.job` 增加以下信息。沿用原来的两种事件、签名、递增序号和地址，有变化才推。缺项表示尚无记录，收件方应忽略不认识的字段。普通公众号文章不加字段。历史任务不补审、不补推。
+
+| 字段 | 值 |
+| --- | --- |
+| `machine_review`、`machine_review_reason` | 检查完成后分别为 `pass` 可发、`hold` 等人看、`block` 不发，以及给人看的具体原因。可发不等于已发 |
+| `auto_published` | 布尔值。系统实际发出为 true，下线后也保留。未发、人工发布为 false，旧版缺省按 false |
+| `reviewed_by`、`reviewed_at` | 原有审核人和审核时刻，快讯补时刻。自动通过用 `system:auto_publish`，人工用飞书 open_id |
+| `reject_reason` | 人选不发时可选。未选省略 |
+| `unpublish_reason`、`unpublished_by`、`unpublished_at` | 下线成功才记原因、操作人 open_id 和实际完成时间。沿用转载已有的 `unpublished_at`。保留原稿编号、链接与发布时间 |
+| `foodtalks_site` | 快讯明确为 `test` 或 `production`，没存站点的旧快讯按测试站。转载仍是 test 为测试，空为正式 |
+| `edited_by` | 快讯最后改稿人的 open_id，没人改过省略 |
+
+不发和下线共用四个原因值。`fact_error` 事实错误，`unsuitable` 不适合发，`duplicate` 重复，`other` 其他。时间均为 RFC3339 UTC。两条线确认下线后均为 `stage=offline`，下线处理中为 `unpublishing`。按任务及序号幂等，事实错误只在确认下线后计入来源记录。来源连续两次事实错误后的停用与恢复归 FoodTalks-资讯订阅。

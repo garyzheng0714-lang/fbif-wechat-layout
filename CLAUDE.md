@@ -125,7 +125,7 @@
 ## 运行/规则卫生
 
 - 新流程先上 FoodTalks 测试站（2026-11-29 用户定：「真发的话，也是发测试站，因为需要我们的伙伴来审核」「测试站这边没问题了之后，我这边说上正式站，你再上」）：新做的流程真发也只发测试站，审核卡进「FoodTalks 网站自动化运营」外部群给关联组织的伙伴审；用户说上正式站才切。文章那条线、首页轮播图照旧发正式站。
-- 每篇稿发哪个 FoodTalks 建单时定下、记在任务上（`foodtalks_site`，空是正式站、`test` 是测试站），读写 FoodTalks 只经 `p.siteAPI(job)`、网址只用 `publishJobFrontURL(job)`（`api/foodtalks_site.go`，`TestPipelineReadsFoodTalksOnlyThroughSiteAPI` 守着）；测试站的稿不外发、不自动公开、不建首页轮播图、不进每周手改清单，卡只发中台 `FOODTALKS_AUTO_OPS_CHAT_ID` 那个群，没配就不发、绝不退回文章审核群；`source_key` 按站点分开去重。
+- 每篇稿发哪个 FoodTalks 建单时定下、记在任务上（`foodtalks_site`，文章空是正式站、`test` 是测试站。2026-12-13 用户定快讯明确记 test 或 production，旧快讯缺值永远按测试站，两站均附 AI 说明。混合运营群中的正式任务只认正式审核人名单），读写 FoodTalks 只经 `p.siteAPI(job)`、网址只用 `publishJobFrontURL(job)`（`api/foodtalks_site.go`，`TestPipelineReadsFoodTalksOnlyThroughSiteAPI` 守着）；测试站的稿不外发、不自动公开、不建首页轮播图、不进每周手改清单，卡只发中台 `FOODTALKS_AUTO_OPS_CHAT_ID` 那个群，没配就不发、绝不退回文章审核群；`source_key` 按站点分开去重。
 - 后台循环多久跑一次只在 FBIF 中台总账本「定时任务和回调」改（2026-11-03 用户定，One-Api `docs/hub/轮询和定时任务.md`）：中台下发进 `/etc/fbif-hub/env/layout.env`，启动时读（`api/job_intervals.go`，启动日志 `schedule:` 一行列出现在按多少跑）；代码里的值只是没下发时的默认，和表里一样；不许写死、不许在 `.env`、规则库、管理后台另设一处。本文件写的「每 2 分钟」「每分钟」这类都是默认值。新加循环先在表里登记一行，再照这个文件加一个变量。
 - 只有 `main` 一个分支（2026-10-08 用户裁定）：禁止建分支/PR 分支，改动本地跑完 Go/Node 全测后直接提交推 `main`（即触发 deploy）。未合并的旧工作已存为 tag `archive/codex-unify-punctuation`、`archive/su-design-migration`。
 - 仓库公开（2026-11-12 用户定，为了 Actions 免费）：代码、全部历史和 Actions 日志谁都能看；密钥只在中台和 GitHub Secrets、日志只打印变量名，测试数据只用已公开发表的内容，不放客户名单、内部表格数据和真实账号。

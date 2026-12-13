@@ -56,12 +56,13 @@ type flashChecks struct {
 }
 
 type flashJob struct {
-	ID        int64  `json:"id"`
-	ArticleID string `json:"article_id"`
-	SourceURL string `json:"source_url,omitempty"` // 资讯订阅交来时带的链接，只记着
-	EventID   string `json:"event_id,omitempty"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
+	FoodTalksSite string `json:"foodtalks_site,omitempty"` // test 或 production；历史空值只代表测试站
+	ID            int64  `json:"id"`
+	ArticleID     string `json:"article_id"`
+	SourceURL     string `json:"source_url,omitempty"` // 资讯订阅交来时带的链接，只记着
+	EventID       string `json:"event_id,omitempty"`
+	CreatedAt     string `json:"created_at"`
+	UpdatedAt     string `json:"updated_at"`
 
 	Stage       string `json:"stage"`
 	FailedStage string `json:"failed_stage,omitempty"`
@@ -110,25 +111,28 @@ func (j flashJob) terminal() bool {
 
 // flashJobSummary 推给资讯订阅、接口回的那一份。
 type flashJobSummary struct {
-	ID          int64  `json:"id"`
-	ArticleID   string `json:"article_id"`
-	SourceURL   string `json:"source_url,omitempty"`
-	Stage       string `json:"stage"`
-	FailedStage string `json:"failed_stage,omitempty"`
-	Error       string `json:"error,omitempty"`
-	SkipReason  string `json:"skip_reason,omitempty"`
-	DuplicateOf string `json:"duplicate_of,omitempty"`
-	Title       string `json:"title,omitempty"`
-	FlashID     int64  `json:"foodtalks_flash_id,omitempty"`
-	FlashURL    string `json:"flash_url,omitempty"`
-	PublishedAt string `json:"published_at,omitempty"`
-	ReviewedBy  string `json:"reviewed_by,omitempty"`
-	CreatedAt   string `json:"created_at"`
-	UpdatedAt   string `json:"updated_at"`
+	FoodTalksSite string `json:"foodtalks_site"`
+	EditedBy      string `json:"edited_by,omitempty"`
+	ReviewedAt    string `json:"reviewed_at,omitempty"`
+	ID            int64  `json:"id"`
+	ArticleID     string `json:"article_id"`
+	SourceURL     string `json:"source_url,omitempty"`
+	Stage         string `json:"stage"`
+	FailedStage   string `json:"failed_stage,omitempty"`
+	Error         string `json:"error,omitempty"`
+	SkipReason    string `json:"skip_reason,omitempty"`
+	DuplicateOf   string `json:"duplicate_of,omitempty"`
+	Title         string `json:"title,omitempty"`
+	FlashID       int64  `json:"foodtalks_flash_id,omitempty"`
+	FlashURL      string `json:"flash_url,omitempty"`
+	PublishedAt   string `json:"published_at,omitempty"`
+	ReviewedBy    string `json:"reviewed_by,omitempty"`
+	CreatedAt     string `json:"created_at"`
+	UpdatedAt     string `json:"updated_at"`
 }
 
 func newFlashJobSummary(j flashJob) flashJobSummary {
-	s := flashJobSummary{ID: j.ID, ArticleID: j.ArticleID, SourceURL: j.SourceURL, Stage: j.Stage, FailedStage: j.FailedStage,
+	s := flashJobSummary{FoodTalksSite: j.target(), EditedBy: j.EditedBy, ReviewedAt: j.ReviewedAt, ID: j.ID, ArticleID: j.ArticleID, SourceURL: j.SourceURL, Stage: j.Stage, FailedStage: j.FailedStage,
 		Error: j.Error, SkipReason: j.SkipReason, DuplicateOf: j.DuplicateOf, FlashID: j.FlashID, FlashURL: j.FlashURL,
 		PublishedAt: j.PublishedAt, ReviewedBy: j.ReviewedBy, CreatedAt: j.CreatedAt, UpdatedAt: j.UpdatedAt}
 	if j.Draft != nil {
@@ -247,7 +251,7 @@ func (s *flashJobStore) create(articleID, sourceURL, callbackURL string) (flashJ
 		return job, true, nil
 	}
 	now := s.stamp()
-	job := flashJob{ID: doc.NextID, ArticleID: articleID, SourceURL: sourceURL, Stage: flashStageQueued, CreatedAt: now, UpdatedAt: now}
+	job := flashJob{FoodTalksSite: flashSiteFromEnv(), ID: doc.NextID, ArticleID: articleID, SourceURL: sourceURL, Stage: flashStageQueued, CreatedAt: now, UpdatedAt: now}
 	job.StatusCallback.URL = callbackURL
 	queued := stampFlashStatusCallback(&job)
 	doc.NextID++

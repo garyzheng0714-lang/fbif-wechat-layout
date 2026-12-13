@@ -313,7 +313,8 @@ func (p *flashPipeline) cardAction(operatorOpenID, chatID string, rawValue json.
 	if id <= 0 {
 		return reviewCardOutcome{toastType: "error", toastContent: "按钮数据不完整，找不到是哪条快讯"}, true
 	}
-	if !p.actionAllowed(operatorOpenID, chatID) {
+	saved, readErr := p.store.byID(id)
+	if readErr != nil || !opsReviewAllowed(saved.siteKey(), operatorOpenID, chatID, saved.CardChatID) {
 		return reviewCardOutcome{toastType: "error", toastContent: "你没有快讯审核权限：请在快讯审核群里操作，或联系管理员把你加进审核人名单"}, true
 	}
 	var (
@@ -324,7 +325,7 @@ func (p *flashPipeline) cardAction(operatorOpenID, chatID string, rawValue json.
 	switch value.Action {
 	case flashCardActionApprove:
 		job, err = p.approve(id, value.Version, operatorOpenID)
-		ok = "正在发到 " + p.siteName
+		ok = "正在发到 " + job.siteName()
 	case flashCardActionReject:
 		job, err = p.reject(id, value.Version, operatorOpenID)
 		ok = "不发了"
@@ -334,7 +335,7 @@ func (p *flashPipeline) cardAction(operatorOpenID, chatID string, rawValue json.
 			return reviewCardOutcome{toastType: "info", toastContent: "卡片不是最新的", card: p.card(job)}, true
 		}
 		if err == nil {
-			return reviewCardOutcome{toastType: "info", toastContent: "改好后点改好并发布", card: buildFlashEditCard(job, p.siteName)}, true
+			return reviewCardOutcome{toastType: "info", toastContent: "改好后点改好并发布", card: buildFlashEditCard(job, job.siteName())}, true
 		}
 	case flashCardActionCancel:
 		job, err = p.store.byID(id)
@@ -355,15 +356,4 @@ func (p *flashPipeline) cardAction(operatorOpenID, chatID string, rawValue json.
 		return out, true
 	}
 	return reviewCardOutcome{toastType: "success", toastContent: ok, card: p.card(job)}, true
-}
-
-// actionAllowed 审核人名单里的人，或开了群成员模式时快讯审核群里的人。
-func (p *flashPipeline) actionAllowed(operatorOpenID, chatID string) bool {
-	if feishuReviewerAllowed(operatorOpenID) {
-		return true
-	}
-	if !feishuReviewerChatModeEnabled() || !feishuOpenIDSafe(strings.TrimSpace(operatorOpenID)) {
-		return false
-	}
-	return p.cards != nil && chatID != "" && chatID == p.cards.chatID()
 }

@@ -259,6 +259,10 @@ func TestContribCardsSeparateLines(t *testing.T) {
 		}
 		return out
 	}
+	if out := click("prod"); out.toastType != "error" {
+		t.Fatal("只在群里试审的人不能操作正式投稿")
+	}
+	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "ou_abcdefghijklmnop")
 	if out := click("prod"); out.toastType != "success" {
 		t.Fatalf("正式线的卡：%+v", out)
 	}

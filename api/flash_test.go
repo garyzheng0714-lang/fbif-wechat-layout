@@ -160,9 +160,8 @@ func newFlashTestEnv(t *testing.T) *flashTestEnv {
 	p.risk = func(context.Context, string, string, string) (publishRiskAssessment, error) {
 		return publishRiskAssessment{Level: publishRiskPass, Headline: "没发现问题"}, nil
 	}
-	p.site = func() (foodTalksFlashAPI, error) { return env.site, nil }
+	p.site = func(string) (foodTalksFlashAPI, error) { return env.site, nil }
 	p.cards = env.cards
-	p.frontURL = "https://test.foodtalks.cn"
 	t.Cleanup(p.stop)
 	env.p = p
 	return env
@@ -711,7 +710,6 @@ func TestFlashCardShapeAndActions(t *testing.T) {
 	env.src["k1"] = flashTestSource("k1")
 	job, _, _ := env.p.submit("k1", "", "")
 	job = waitFlashStage(t, env.p, job.ID, flashStageAwaitingReview)
-	env.p.siteName = "FoodTalks 测试站"
 	card := env.p.card(job)
 	raw, _ := json.Marshal(card)
 	text := string(raw)
@@ -996,7 +994,7 @@ func TestFlashSiteRecentOnlyCountsLiveItems(t *testing.T) {
 		{ID: 4, Title: "隐藏草稿", PublishStatus: 0},
 		{ID: 5, Title: "下线的资讯", PublishStatus: 2},
 	}
-	got := strings.Join(env.p.siteRecent(context.Background()), "\n")
+	got := strings.Join(env.p.siteRecent(context.Background(), flashJob{}), "\n")
 	if !strings.Contains(got, "在架的快讯") || !strings.Contains(got, "公开的资讯") {
 		t.Fatalf("在架的要给模型看：%s", got)
 	}
@@ -1027,28 +1025,28 @@ func TestFlashSiteTargetDefaultsToTestSite(t *testing.T) {
 	for _, v := range []string{"", "test", "prod", "Production"} {
 		t.Setenv(flashFoodTalksTargetEnv, v)
 		t.Setenv(foodTalksTestTokenEnv, "")
-		target := flashSiteTargetFromEnv()
-		if target.front != "https://test.foodtalks.cn" || target.label != "FoodTalks 测试站" {
+		target := flashJob{FoodTalksSite: flashSiteFromEnv()}
+		if foodTalksSiteFrontURL(target.siteKey()) != "https://test.foodtalks.cn" || target.siteName() != "FoodTalks 测试站" {
 			t.Fatalf("%q 应发测试站：%+v", v, target)
 		}
-		if _, err := target.site(); err == nil || !strings.Contains(err.Error(), foodTalksTestTokenEnv) {
+		if _, err := flashSiteClient(target.siteKey()); err == nil || !strings.Contains(err.Error(), foodTalksTestTokenEnv) {
 			t.Fatalf("%q 测试站凭证缺了要报错，不能拿正式站的：%v", v, err)
 		}
 		t.Setenv(foodTalksTestTokenEnv, "Bearer test-token")
-		api, err := target.site()
+		api, err := flashSiteClient(target.siteKey())
 		c, _ := api.(*foodTalksClient)
 		if err != nil || c == nil || c.baseURL != "https://api-we-test.foodtalks.cn" || c.token != "test-token" || c.origin != "https://test.foodtalks.cn" {
 			t.Fatalf("%q 测试站客户端不对：%+v %v", v, c, err)
 		}
 	}
 	t.Setenv(flashFoodTalksTargetEnv, "production")
-	target := flashSiteTargetFromEnv()
-	api, err := target.site()
+	target := flashJob{FoodTalksSite: flashSiteFromEnv()}
+	api, err := flashSiteClient(target.siteKey())
 	c, _ := api.(*foodTalksClient)
-	if err != nil || c == nil || c.baseURL != "https://api-we.foodtalks.cn" || c.token != "prod-token" || target.front != "https://www.foodtalks.cn" || target.label != "FoodTalks" {
+	if err != nil || c == nil || c.baseURL != "https://api-we.foodtalks.cn" || c.token != "prod-token" || foodTalksSiteFrontURL(target.siteKey()) != "https://www.foodtalks.cn" || target.siteName() != "FoodTalks" {
 		t.Fatalf("production 应发正式站：%+v %+v %v", target, c, err)
 	}
-	if p := newFlashPipeline(newFlashJobStore(filepath.Join(t.TempDir(), "f.json"))); p.siteName != "FoodTalks" || p.frontURL != "https://www.foodtalks.cn" {
-		t.Fatalf("任务线要用同一个目标：%q %q", p.siteName, p.frontURL)
+	if j, _, err := newFlashJobStore(filepath.Join(t.TempDir(), "f.json")).create("new", "", ""); err != nil || j.siteName() != "FoodTalks" || j.flashURL(1) != "https://www.foodtalks.cn/flash/1" {
+		t.Fatalf("任务线要用同一个目标：%q %q", j.siteName(), j.flashURL(1))
 	}
 }
