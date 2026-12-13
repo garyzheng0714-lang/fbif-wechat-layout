@@ -575,6 +575,7 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 		}
 		var req struct {
 			Action string `json:"action"`
+			Reason string `json:"reason"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid JSON")
@@ -585,7 +586,7 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			writeError(w, http.StatusServiceUnavailable, "HTTP review reviewer is not configured in the reviewer allowlist")
 			return
 		}
-		job, err := p.review(r.Context(), id, req.Action, reviewer)
+		job, err := p.reviewWithRiskVersion(r.Context(), id, req.Action, reviewer, "", req.Reason)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "job": job})
 			return
@@ -606,6 +607,7 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 		}
 		var req struct {
 			LifecycleVersion string `json:"lifecycle_version"`
+			Reason           string `json:"reason"`
 		}
 		if r.Body != nil {
 			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
@@ -613,7 +615,7 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 				return
 			}
 		}
-		job, err := p.requestUnpublish(id, publishAdminActor(r, auth), req.LifecycleVersion)
+		job, err := p.requestUnpublish(id, publishAdminActor(r, auth), req.LifecycleVersion, req.Reason)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "job": job})
 			return
@@ -1271,6 +1273,7 @@ func registerPublishStatusCallback(w http.ResponseWriter, p *publishPipeline, jo
 }
 
 type publishSyncJobSummary struct {
+	*OpsSummary
 	ID                   int64    `json:"id"`
 	SourceKey            string   `json:"source_key"`
 	SourceURL            string   `json:"source_url"`
@@ -1329,8 +1332,13 @@ func newPublishSyncJobSummary(job publishJob) publishSyncJobSummary {
 	case job.Stage == publishStageSupersededDuplicate && job.SupersededByJobID > 0:
 		actions = append(actions, "open_winner")
 	}
+	var ops *OpsSummary
+	if publishJobIsAutoReprint(job) {
+		ops = job.summary()
+	}
 	return publishSyncJobSummary{
-		ID: job.ID, SourceKey: job.SourceKey, SourceURL: job.SourceURL, Title: job.Title,
+		OpsSummary: ops,
+		ID:         job.ID, SourceKey: job.SourceKey, SourceURL: job.SourceURL, Title: job.Title,
 		RulePackID: firstNonEmpty(job.RulePackID, sitePublishRulePackID),
 		Stage:      job.Stage, FailedStage: job.FailedStage, Error: truncateRunes(job.Error, 500),
 		FoodTalksNewsID: job.FoodTalksNewsID, ArticleURL: job.ArticleURL,

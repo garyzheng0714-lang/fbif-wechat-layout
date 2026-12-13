@@ -3,11 +3,11 @@ package main
 // flash_pipeline.go — 快讯这条线（2026-11-29，用户在资讯订阅会话里定：FoodTalks 每天自动发 10 条 AI 快讯）：
 //
 //	资讯订阅交来文章编号 → 取原文事实 → 照飞书上最新的规范写 → 对原文、查风险、查不推荐说法
-//	→ 审核群出卡片（发布、不发、修改）→ 人点发布（或改好并发布、查完能发）才调 FoodTalks 快讯后台建一条公开的 → 状态推回资讯订阅
+//	→ 审核群出卡片（发布、不发、修改）→ 人工或符合条件的新稿由系统批准，查重后写入 FoodTalks 快讯 → 状态推回资讯订阅
 //
 // 怎么跑：收下、人点按钮、重启时叫一下（kick），一篇一个 goroutine 往前走到要等人或到头为止；没成的按
 // 1、5、15、30 分钟退避，之后每 30 分钟，24 小时还没成就落 failed 等人看。没有定时轮询。
-// 发布没有幂等键：建之前先记 PublishAttempts，再按标题在快讯后台找；记过一次以后找到同题的就认是自己建的，
+// 发布没有幂等键：建之前先记 PublishAttempts，再按标题在快讯后台找；系统稿还要核对来源、正文和生成说明，
 // 不建第二条（红线 26 的同一个道理：外调前落记录、结果不确定先找再建）。
 // 开关 FLASH_ENABLED（中台）没开时这条线不装、入口回 503。卡片只发网站自动运营群（中台 FOODTALKS_AUTO_OPS_CHAT_ID），没配就不发卡、
 // 稿子停在待审核。
@@ -102,14 +102,15 @@ type flashCards interface {
 }
 
 type flashPipeline struct {
-	store  *flashJobStore
-	source func(ctx context.Context, articleID string) (flashSourceDoc, error)
-	spec   func(ctx context.Context) (flashSpec, error)
-	writer flashWriter
-	risk   func(ctx context.Context, title, body, who string) (publishRiskAssessment, error)
-	site   func(string) (foodTalksFlashAPI, error)
-	cards  flashCards
-	now    func() time.Time
+	catalog *siteCatalog
+	store   *flashJobStore
+	source  func(ctx context.Context, articleID string) (flashSourceDoc, error)
+	spec    func(ctx context.Context) (flashSpec, error)
+	writer  flashWriter
+	risk    func(ctx context.Context, title, body, who string) (publishRiskAssessment, error)
+	site    func(string) (foodTalksFlashAPI, error)
+	cards   flashCards
+	now     func() time.Time
 
 	*jobRunner // 排队、到点重试（job_runner.go）
 }
@@ -157,12 +158,22 @@ func (p *flashPipeline) recover() {
 		return
 	}
 	for _, j := range jobs {
+		if j.AutoPublished && j.terminal() && p.cardInReviewChat(j) && j.CardHash != reviewCardFingerprint(p.card(j)) {
+			p.kick(j.ID)
+			continue
+		}
 		if j.terminal() || j.Stage == flashStageFailed {
 			continue
 		}
 		// 待审核的卡在现在的群里、样子也没变就不动；上线换了卡片样子的，原位换新（stepCard）。
 		if j.Stage == flashStageAwaitingReview && (p.cards == nil || (p.cardInReviewChat(j) && j.CardHash == reviewCardFingerprint(p.card(j)))) {
 			continue
+		}
+		if j.AutoIntake && !j.Retried && j.Stage != flashStageAwaitingReview && j.Stage != flashStageUnpublishing {
+			if _, err := p.store.update(j.ID, func(cur *flashJob) { cur.Retried = true }); err != nil {
+				log.Printf("flash: #%d 标记补跑失败，先不推进 %v", j.ID, err)
+				continue
+			}
 		}
 		if at, err := time.Parse(time.RFC3339, j.RetryAt); err == nil && at.After(p.now()) {
 			p.scheduleAt(j.ID, at)
@@ -174,6 +185,7 @@ func (p *flashPipeline) recover() {
 
 // advance 一步一步走，直到要等人、到头、或排了重试。
 func (p *flashPipeline) advance(id int64) {
+	checkedHere := false
 	for i := 0; i < 8; i++ {
 		job, err := p.store.byID(id)
 		if err != nil {
@@ -186,11 +198,34 @@ func (p *flashPipeline) advance(id int64) {
 			stepErr = p.stepWrite(job)
 		case flashStageChecking:
 			stepErr = p.stepCheck(job)
+			checkedHere = true
 		case flashStageAwaitingReview:
 			p.stepCard(job)
+			// 必须是本次推进亲自检查并首次送卡。重启、补卡的调用栈没有资格。
+			if checkedHere && job.AutoIntake && job.MachineReview == reviewPass && job.CardMessageID == "" {
+				if err := p.autoApproveFlash(job); err != nil {
+					log.Printf("flash: #%d 未自动批准 %v", id, err)
+					return
+				}
+				approved, err := p.store.byID(id)
+				if err == nil && approved.Stage == flashStagePublishing {
+					checkedHere = false
+					continue
+				}
+				if err == nil && approved.Stage == flashStageAwaitingReview && p.cardInReviewChat(approved) {
+					p.refreshCard(approved)
+				}
+			}
 			return
 		case flashStagePublishing:
 			stepErr = p.stepPublish(job)
+		case flashStageUnpublishing:
+			stepErr = p.stepUnpublish(job)
+		case flashStageOffline, flashStagePublished:
+			if job.AutoPublished && p.cardInReviewChat(job) && job.CardHash != reviewCardFingerprint(p.card(job)) {
+				p.refreshCard(job)
+			}
+			return
 		default:
 			return
 		}
@@ -217,6 +252,11 @@ func (p *flashPipeline) fail(job flashJob, cause error) {
 			started = t
 		}
 	}
+	for _, stamp := range []string{job.UnpublishIntentAt, job.RetryStartedAt} {
+		if t, err := time.Parse(time.RFC3339, stamp); err == nil && t.After(started) {
+			started = t
+		}
+	}
 	giveUp := errors.Is(cause, errFlashSourceNotFound) || now.Sub(started) >= flashGiveUpAfter
 	delay := flashRetryDelays[len(flashRetryDelays)-1]
 	if job.Failures < len(flashRetryDelays) {
@@ -224,6 +264,7 @@ func (p *flashPipeline) fail(job flashJob, cause error) {
 	}
 	retryAt := now.Add(delay)
 	updated, err := p.store.update(job.ID, func(j *flashJob) {
+		j.Retried = true
 		j.Failures++
 		j.Error = truncateRunes(cause.Error(), 500)
 		j.FailedStage = stage
@@ -334,6 +375,7 @@ func (p *flashPipeline) skip(id int64, src flashSourceDoc, eventID, reason, dupl
 		j.Source = &src
 		j.EventID = eventID
 		j.Stage = flashStageSkipped
+		j.machineReview = machineReview{reviewBlock, reason}
 		j.SkipReason = reason
 		j.DuplicateOf = duplicateOf
 		j.Failures, j.Error, j.FailedStage, j.RetryAt = 0, "", "", ""
@@ -358,7 +400,7 @@ func (p *flashPipeline) sameEventJob(job flashJob, eventID string) (int64, bool)
 			continue
 		}
 		switch j.Stage {
-		case flashStageRejected, flashStageFailed, flashStageSkipped:
+		case flashStageRejected, flashStageFailed, flashStageSkipped, flashStageOffline:
 			continue
 		}
 		if j.ID < job.ID {
@@ -393,7 +435,7 @@ func (p *flashPipeline) siteRecent(ctx context.Context, job flashJob) []string {
 	if news, err := site.RecentNewsTitles(ctx, 2*flashSiteRecent); err == nil {
 		n := 0
 		for _, item := range news {
-			if item.PublishStatus == foodTalksPublishStatusPublished && n < flashSiteRecent {
+			if item.PublishStatus == foodTalksPublishStatusPublished && item.IsBanned == 0 && n < flashSiteRecent {
 				out = append(out, "资讯 "+flashDay(item.PublishTime)+" "+item.Title)
 				n++
 			}
@@ -455,13 +497,29 @@ func (p *flashPipeline) stepCheck(job flashJob) error {
 	checks.CheckedAt = now
 	spent := usage.snapshot()
 	version := job.Version
-	_, swapped, err := p.store.updateIf(job.ID, func(j flashJob) bool {
+	job.Checks = &checks
+	evidence := flashReviewEvidence(job)
+	if site, readErr := p.site(job.siteKey()); readErr != nil {
+		evidence.lookupErr = readErr
+	} else {
+		evidence.duplicate, evidence.lookupErr = p.catalog.lookup(ctx, job.siteKey(), site, flashCandidate(job), p.now())
+	}
+	grade := evidence.grade(p.now())
+	enabled := job.AutoIntake && loadOpsPolicy(opsFlash, job.siteKey()).enabled
+	updated, swapped, err := p.store.updateIf(job.ID, func(j flashJob) bool {
 		return j.Stage == flashStageChecking && j.Version == version
 	}, func(j *flashJob) {
 		j.Checks = &checks
+		j.machineReview = grade
 		j.Usage = addTokenUsage(j.Usage, spent)
 		j.Stage = flashStageAwaitingReview
 		j.Failures, j.Error, j.FailedStage, j.RetryAt = 0, "", "", ""
+		if enabled && grade.MachineReview == reviewBlock && j.PublishAfterCheck == "" {
+			j.Stage = flashStageSkipped
+			j.SkipReason = grade.MachineReviewReason
+			j.DuplicateOf = evidence.duplicate.Link
+			return
+		}
 		// 改好并发布：这一版查完能发就直接发（和点发布同一道关），不能发就留在待审核，卡上照常显示风险。
 		if operator := j.PublishAfterCheck; operator != "" {
 			j.PublishAfterCheck = ""
@@ -473,6 +531,9 @@ func (p *flashPipeline) stepCheck(job flashJob) error {
 			}
 		}
 	})
+	if err == nil && swapped && updated.Stage == flashStageSkipped && updated.CardMessageID != "" {
+		p.refreshCard(updated)
+	}
 	if err == nil && !swapped {
 		p.addUsage(job.ID, spent) // 查的时候人又改了一版：这一轮作废，下一轮查新的
 	}
@@ -495,6 +556,9 @@ func (p *flashPipeline) stepCard(job flashJob) {
 	if p.cardInReviewChat(job) {
 		if err := p.cards.update(ctx, job.CardMessageID, card); err != nil {
 			log.Printf("flash: WARN #%d 更新卡片没成：%v", job.ID, err)
+			if job.AutoIntake {
+				p.scheduleAt(job.ID, p.now().Add(5*time.Minute))
+			}
 			return
 		}
 		p.noteCardHash(job.ID, card)
@@ -526,6 +590,9 @@ func (p *flashPipeline) refreshCard(job flashJob) {
 	card := p.card(job)
 	if err := p.cards.update(ctx, job.CardMessageID, card); err != nil {
 		log.Printf("flash: WARN #%d 更新卡片没成：%v", job.ID, err)
+		if job.AutoIntake && !errors.Is(err, errFeishuMessageExpired) {
+			p.scheduleAt(job.ID, p.now().Add(5*time.Minute))
+		}
 		return
 	}
 	p.noteCardHash(job.ID, card)
@@ -574,12 +641,13 @@ func flashApproveBlocked(j flashJob, version int) string {
 	return ""
 }
 
-func (p *flashPipeline) reject(id int64, version int, operator string) (flashJob, error) {
+func (p *flashPipeline) reject(id int64, version int, operator string, reasons ...string) (flashJob, error) {
 	now := p.now().UTC().Format(time.RFC3339)
 	updated, swapped, err := p.store.updateIf(id, func(j flashJob) bool {
-		return (j.Stage == flashStageAwaitingReview || j.Stage == flashStageChecking || j.Stage == flashStageFailed) && j.Version == version
+		return (j.Stage == flashStageAwaitingReview || j.Stage == flashStageChecking || j.Stage == flashStageFailed && !j.AutoPublished) && j.Version == version
 	}, func(j *flashJob) {
 		j.Stage = flashStageRejected
+		j.opsRecord.reject(operator, now, optionalReason(reasons))
 		j.ReviewedBy = operator
 		j.ReviewedAt = now
 		j.RetryAt = ""
@@ -611,6 +679,7 @@ func (p *flashPipeline) edit(id int64, version int, title, body, operator string
 		j.EditedBy = operator
 		j.PublishAfterCheck = operator
 		j.Checks = nil
+		j.machineReview = machineReview{}
 		j.Stage = flashStageChecking
 	})
 	if err != nil {
@@ -658,8 +727,14 @@ func (p *flashPipeline) stepPublish(job flashJob) error {
 	if err != nil {
 		return fmt.Errorf("FoodTalks 没配：%w", err)
 	}
+	unlock := lockSiteWrite(job.siteKey())
+	defer unlock()
+	if job.ReviewedBy == publishAutoPublishActor {
+		flashAutoRelease.Lock()
+		defer flashAutoRelease.Unlock()
+	}
 	id := job.FlashID
-	if id == 0 {
+	if id == 0 && job.PublishAttempts > 0 {
 		found, err := site.SearchFlashes(ctx, job.Draft.Title, 20)
 		if err != nil {
 			return fmt.Errorf("发之前按标题查 FoodTalks 快讯：%w", err)
@@ -668,30 +743,54 @@ func (p *flashPipeline) stepPublish(job flashJob) error {
 			if strings.TrimSpace(f.Title) != strings.TrimSpace(job.Draft.Title) {
 				continue
 			}
-			if job.PublishAttempts == 0 {
-				if !f.live() {
-					continue // 下架了的不算网站上有
-				}
-				// 一次都没建过，网站上却有同题的在架：是别人发过的同一件事，不发第二条。
-				_, err := p.store.update(job.ID, func(j *flashJob) {
-					j.Stage = flashStageSkipped
-					j.SkipReason = "FoodTalks 快讯里已经有同题的一条"
-					j.DuplicateOf = job.flashURL(f.ID)
-				})
-				if err == nil {
-					p.refreshCardByID(job.ID)
-				}
-				return err
-			}
 			// 建过但没记上编号：认点通过之后才建出来的那条（别的任务早先发过的同题旧快讯不认），列表新的在前。
 			if flashCreatedSince(f, job.PublishIntentAt) {
+				if job.ReviewedBy == publishAutoPublishActor {
+					detail, err := site.GetFlash(ctx, f.ID)
+					if err != nil {
+						return err
+					}
+					if detail.ID != f.ID || siteBody(detail.Content) != siteBody(foodTalksFlashHTML(job.publishedBody())) || !strings.Contains(detail.Content, flashAutoAINote) || detail.SourceURL != job.Draft.Source.URL {
+						continue
+					}
+				}
 				id = f.ID
 				break
 			}
 		}
 	}
 	if id == 0 {
-		if _, err := p.store.update(job.ID, func(j *flashJob) { j.PublishAttempts++ }); err != nil {
+		match, err := p.catalog.lookup(ctx, job.siteKey(), site, flashCandidate(job), p.now())
+		if err != nil {
+			if job.ReviewedBy == publishAutoPublishActor && job.PublishAttempts == 0 {
+				return p.holdFlash(job, "FoodTalks 查重没完成，请人工核实")
+			}
+			return fmt.Errorf("FoodTalks 查重没完成：%w", err)
+		}
+		if match.found() {
+			updated, err := p.store.update(job.ID, func(j *flashJob) {
+				j.Stage = flashStageSkipped
+				j.SkipReason = match.reason()
+				j.machineReview = machineReview{reviewBlock, j.SkipReason}
+				j.DuplicateOf = match.Link
+			})
+			if err == nil {
+				p.refreshCard(updated)
+			}
+			return err
+		}
+		if job.ReviewedBy == publishAutoPublishActor {
+			if job.PublishAttempts != 0 {
+				return fmt.Errorf("上次自动建快讯结果不明，未认回原稿，请核对，不会再次创建")
+			}
+			if reason := p.flashReleaseProblem(job); reason != "" {
+				return p.holdFlash(job, reason)
+			}
+		}
+		_, claimed, err := p.store.updateIf(job.ID, func(cur flashJob) bool {
+			return cur.Stage == flashStagePublishing && cur.Version == job.Version && cur.ReviewedBy == job.ReviewedBy && cur.PublishIntentAt == job.PublishIntentAt && cur.PublishAttempts == job.PublishAttempts && cur.FlashID == 0
+		}, func(j *flashJob) { j.PublishAttempts++ })
+		if err != nil || !claimed {
 			return err
 		}
 		created, err := site.CreateFlash(ctx, foodTalksNewFlash{
@@ -715,6 +814,9 @@ func (p *flashPipeline) stepPublish(job flashJob) error {
 		}
 		return fmt.Errorf("建好了 %d，读回没成：%w", id, err)
 	}
+	if got.ID != id {
+		return errors.New("快讯读回编号不符")
+	}
 	if !got.live() {
 		return fmt.Errorf("FoodTalks 快讯 %d 读回不是公开状态（发布 %d、下架 %d）", id, got.PublishStatus, got.IsBanned)
 	}
@@ -722,6 +824,9 @@ func (p *flashPipeline) stepPublish(job flashJob) error {
 		j.FlashID = id
 		j.FlashURL = job.flashURL(id)
 		j.PublishedAt = p.now().UTC().Format(time.RFC3339)
+		if j.ReviewedBy == publishAutoPublishActor {
+			j.published(j.PublishedAt)
+		}
 		j.Stage = flashStagePublished
 		j.Failures, j.Error, j.FailedStage, j.RetryAt = 0, "", "", ""
 	})
@@ -761,12 +866,6 @@ func flashCreateOutcome(err error) string {
 	return "下次先按标题找再建"
 }
 
-func (p *flashPipeline) refreshCardByID(id int64) {
-	if job, err := p.store.byID(id); err == nil {
-		p.refreshCard(job)
-	}
-}
-
 // retry 人要求重跑一条失败的：从失败那一步接着做。
 func (p *flashPipeline) retry(id int64) (flashJob, error) {
 	updated, swapped, err := p.store.updateIf(id, func(j flashJob) bool { return j.Stage == flashStageFailed }, func(j *flashJob) {
@@ -775,11 +874,14 @@ func (p *flashPipeline) retry(id int64) (flashJob, error) {
 			stage = flashStageWriting
 		}
 		if stage == flashStagePublishing {
-			j.PublishIntentAt = p.now().UTC().Format(time.RFC3339)
+			if j.PublishAttempts == 0 {
+				j.PublishIntentAt = p.now().UTC().Format(time.RFC3339)
+			}
 		} else {
-			j.CreatedAt = p.now().UTC().Format(time.RFC3339) // 重新给 24 小时
+			j.RetryStartedAt = p.now().UTC().Format(time.RFC3339) // 重新给 24 小时，保留首次收稿时间
 		}
 		j.Stage = stage
+		j.Retried = true
 		j.Failures, j.RetryAt = 0, ""
 	})
 	if err != nil {
@@ -806,6 +908,10 @@ func flashStageLabel(stage string) string {
 		return "发布中"
 	case flashStagePublished:
 		return "已发布"
+	case flashStageOffline:
+		return "已下线"
+	case flashStageUnpublishing:
+		return "下线中"
 	case flashStageRejected:
 		return "不发"
 	case flashStageSkipped:
@@ -816,20 +922,22 @@ func flashStageLabel(stage string) string {
 	return stage
 }
 
-// flashMonitoringFailures 要找人的快讯篇数（口径 lineNeedsPerson）；任务库读不了算一篇。
-func (p *flashPipeline) flashMonitoringFailures() int {
+// monitorFlash 要找人的快讯篇数（口径 lineNeedsPerson）；任务库读不了算一篇。
+func (p *flashPipeline) monitorFlash(now time.Time) (int, opsSafety) {
 	if p == nil {
-		return 0
+		return 0, opsSafety{}
 	}
 	jobs, err := p.store.list()
 	if err != nil {
-		return 1
+		return 1, opsSafety{}
 	}
 	n := 0
+
 	for _, j := range jobs {
-		if lineNeedsPerson(j.Stage == flashStageFailed, j.terminal(), j.Failures, j.UpdatedAt, p.now()) {
+
+		if lineNeedsPerson(j.Stage == flashStageFailed, j.terminal(), j.Failures, j.UpdatedAt, now) {
 			n++
 		}
 	}
-	return n
+	return n, flashSafety(jobs, now)
 }

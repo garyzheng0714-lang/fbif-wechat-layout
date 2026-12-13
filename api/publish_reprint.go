@@ -6,9 +6,9 @@ package main
 // docs/publish-intake-contract.md）。不带 flow 的请求和以前一字不差。带了的：
 //   - 建单时定站点：中台 REPRINT_FOODTALKS_TARGET 只有写 production 才发正式站，别的一律测试站，
 //     测试站凭证缺了就报错、不拿正式站的顶（foodtalks_site.go）；
-//   - 一律算转载（publishArticleProvenance），不外发、不自动公开，审核卡发网站自动运营群；
+//   - 一律算转载（publishArticleProvenance），不外发，独立开关按站生效，审核卡发网站自动运营群；
 //   - 照《互联网新闻信息服务管理规定》第十五条注明来源、原作者、原标题（渲染器已有：开头署名、文末「本文为X原创《原标题》」），
-//     编辑真实姓名用点通过的那个人在审核群里的名字，公开那一刻写进正文「责任编辑：X」；
+//     人工取点通过的人在审核群里的名字，系统批准取本站配置的署名，公开那一刻写进正文「责任编辑：X」；
 //   - 待审核的卡和快讯卡一样简单（用户 2026-11-30：「也改成一样简单的」）：发布、不发，旁边一个原文。
 
 import (
@@ -52,7 +52,7 @@ func publishFlowSite(flow string) string {
 
 func publishJobIsAutoReprint(job publishJob) bool { return job.Flow == publishFlowAutoReprint }
 
-// reprintEditorName 自动转载稿的责任编辑：点通过的人在审核群里的名字。公开前调一次，读到就记在任务上，
+// reprintEditorName 自动转载稿已经记下本站系统署名就复用，否则取点通过的人在审核群里的名字。公开前调一次，读到就记在任务上，
 // 下线、重新发布、重同步都用同一个名字。读不到就报错、不公开：第十五条要写编辑真实姓名。
 func (p *publishPipeline) reprintEditorName(ctx context.Context, job publishJob) (string, error) {
 	if name := strings.TrimSpace(job.ReviewedByName); name != "" {
@@ -122,11 +122,9 @@ func reprintAwaitingButtonRow(job publishJob) map[string]any {
 	if publish, _ := reviewBatchAwaitingActionButton(job); publish != nil {
 		buttons = append(buttons, publish)
 	}
-	skip := reviewBatchButton("不发", "default", "")
-	skip["behaviors"] = []any{map[string]any{"type": "callback", "value": map[string]any{
-		"action": feishuCardActionReject, "job_id": job.ID, "review_version": publishReviewCardVersion(job),
-	}}}
-	buttons = append(buttons, skip)
+	if !job.AutoIntake {
+		buttons = append(buttons, reprintRejectButton(job))
+	}
 	if source := reviewBatchSourceButton(job); source != nil {
 		source["type"] = "text"
 		buttons = append(buttons, source)
@@ -154,4 +152,12 @@ func withReprintEditorLine(content, editor string) string {
 		return content[:at] + line + content[at:]
 	}
 	return content + line
+}
+
+func reprintRejectButton(job publishJob) map[string]any {
+	skip := reviewBatchButton("不发", "default", "")
+	skip["behaviors"] = []any{map[string]any{"type": "callback", "value": map[string]any{
+		"action": feishuCardActionReject, "job_id": job.ID, "review_version": publishReviewCardVersion(job),
+	}}}
+	return skip
 }

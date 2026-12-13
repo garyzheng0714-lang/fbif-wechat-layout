@@ -42,6 +42,7 @@ var contribRetryDelays = []time.Duration{time.Minute, 5 * time.Minute, 15 * time
 
 // contribSiteAPI 投稿用到的 FoodTalks 接口（这条线那个站的客户端）。
 type contribSiteAPI interface {
+	siteReader
 	CreateNews(ctx context.Context, n foodTalksNews) (int64, error)
 	UpdateNews(ctx context.Context, n foodTalksNews) error
 	GetNews(ctx context.Context, newsID int64) (foodTalksNewsDetail, error)
@@ -56,6 +57,7 @@ type contribCards interface {
 }
 
 type contribPipeline struct {
+	catalog    *siteCatalog
 	line       contribLine
 	store      *contribJobStore
 	render     func(ctx context.Context, c contribContent, member contribMember, ref contribImageRef) (publishRenderResult, error)
@@ -396,6 +398,8 @@ func (p *contribPipeline) stepStage(job contribJob) error {
 	version := job.Version
 	_, _, err = p.store.updateIf(job.ID, func(j contribJob) bool { return j.Stage == contribStageStaging && j.Version == version },
 		func(j *contribJob) {
+			j.Duplicate = nil
+			j.PublishIntent = ""
 			j.StagedVersion = version
 			j.StagedFingerprint = contribNewsFingerprint(d)
 			j.Stage = contribStageAwaitingReview
@@ -635,11 +639,46 @@ func (p *contribPipeline) stepPublish(job contribJob) error {
 	if job.StagedFingerprint == "" || job.NewsID == 0 {
 		return fmt.Errorf("%w：这一版还没写进%s草稿", errContribNeedsPerson, p.line.label)
 	}
+	news, err := p.buildNews(job, foodTalksPublishStatusPublished, contribMediaURLs{images: job.Mirrored, videos: job.MirroredVideos})
+	if err != nil {
+		return err
+	}
+	unlock := lockSiteWrite(p.line.site)
+	defer unlock()
+	if job.PublishIntent != "" {
+		// 上次写入结果不明，先认回自己的公开记录，绝不覆盖后台改稿。
+		d, err := site.GetNews(ctx, job.NewsID)
+		if err != nil {
+			return fmt.Errorf("公开后读回：%w", err)
+		}
+		if d.ID == job.NewsID && d.PublishStatus == foodTalksPublishStatusPublished && contribNewsFingerprint(d) == job.PublishIntent {
+			return p.confirmPublication(job, d)
+		}
+		return fmt.Errorf("%w：上次公开结果不明，请核对本站原稿", errContribNeedsPerson)
+	}
+	q := siteCandidate{siteRef: siteRef{ID: job.NewsID}, title: news.Title, body: siteBody(news.Content)}
+	match, err := p.catalog.lookup(ctx, p.line.site, site, q, p.now())
+	if err != nil {
+		return fmt.Errorf("FoodTalks 查重没完成：%w", err)
+	}
+	if match.found() && (job.Duplicate == nil || *job.Duplicate != match) {
+		// 仍由人判断，不退稿。作废旧批次，在原卡上标出核对链接。
+		_, _, err = p.store.updateIf(job.ID, func(j contribJob) bool { return j.Stage == contribStagePublishing && j.Version == job.Version }, func(j *contribJob) {
+			j.Stage = contribStageAwaitingReview
+			j.CardBatch++
+			j.Duplicate = &match
+			j.clearFailure()
+		})
+		return err
+	}
 	if err := p.checkUntouched(ctx, site, job); err != nil {
 		return err
 	}
-	news, err := p.buildNews(job, foodTalksPublishStatusPublished, contribMediaURLs{images: job.Mirrored, videos: job.MirroredVideos})
-	if err != nil {
+	intent := contribNewsFingerprint(foodTalksNewsDetail{Title: news.Title, Content: news.Content, PublishStatus: foodTalksPublishStatusPublished})
+	_, claimed, err := p.store.updateIf(job.ID, func(j contribJob) bool {
+		return j.Stage == contribStagePublishing && j.Version == job.Version && j.PublishIntent == ""
+	}, func(j *contribJob) { j.PublishIntent = intent })
+	if err != nil || !claimed {
 		return err
 	}
 	if err := site.UpdateNews(ctx, news); err != nil {
@@ -649,9 +688,13 @@ func (p *contribPipeline) stepPublish(job contribJob) error {
 	if err != nil {
 		return fmt.Errorf("公开后读回：%w", err)
 	}
-	if d.PublishStatus != foodTalksPublishStatusPublished {
+	if d.ID != job.NewsID || d.PublishStatus != foodTalksPublishStatusPublished {
 		return fmt.Errorf("公开后读回还不是公开状态（%d）", d.PublishStatus)
 	}
+	return p.confirmPublication(job, d)
+}
+
+func (p *contribPipeline) confirmPublication(job contribJob, d foodTalksNewsDetail) error {
 	updated, err := p.store.update(job.ID, func(j *contribJob) {
 		j.Stage = contribStagePublished
 		j.ArticleURL = p.frontURL() + "/news/" + strconv.FormatInt(j.NewsID, 10)

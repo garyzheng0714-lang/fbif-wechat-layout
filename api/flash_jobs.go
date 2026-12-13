@@ -18,6 +18,8 @@ import (
 )
 
 const (
+	flashStageOffline        = "offline"
+	flashStageUnpublishing   = "unpublishing"
 	flashStageQueued         = "queued"          // 收下了，等取原文
 	flashStageWriting        = "writing"         // 取原文、照规范写
 	flashStageChecking       = "checking"        // 对原文、查风险、查不推荐说法
@@ -56,13 +58,19 @@ type flashChecks struct {
 }
 
 type flashJob struct {
-	FoodTalksSite string `json:"foodtalks_site,omitempty"` // test 或 production；历史空值只代表测试站
-	ID            int64  `json:"id"`
-	ArticleID     string `json:"article_id"`
-	SourceURL     string `json:"source_url,omitempty"` // 资讯订阅交来时带的链接，只记着
-	EventID       string `json:"event_id,omitempty"`
-	CreatedAt     string `json:"created_at"`
-	UpdatedAt     string `json:"updated_at"`
+	opsRecord
+	ReviewEnteredAt   string `json:"review_entered_at,omitempty"`
+	UnpublishedAt     string `json:"unpublished_at,omitempty"`
+	UnpublishActor    string `json:"unpublish_actor,omitempty"`
+	UnpublishIntentAt string `json:"unpublish_intent_at,omitempty"`
+	RetryStartedAt    string `json:"retry_started_at,omitempty"`
+	FoodTalksSite     string `json:"foodtalks_site,omitempty"` // test 或 production；历史空值只代表测试站
+	ID                int64  `json:"id"`
+	ArticleID         string `json:"article_id"`
+	SourceURL         string `json:"source_url,omitempty"` // 资讯订阅交来时带的链接，只记着
+	EventID           string `json:"event_id,omitempty"`
+	CreatedAt         string `json:"created_at"`
+	UpdatedAt         string `json:"updated_at"`
 
 	Stage       string `json:"stage"`
 	FailedStage string `json:"failed_stage,omitempty"`
@@ -103,7 +111,7 @@ type flashJob struct {
 
 func (j flashJob) terminal() bool {
 	switch j.Stage {
-	case flashStagePublished, flashStageRejected, flashStageSkipped:
+	case flashStagePublished, flashStageRejected, flashStageSkipped, flashStageOffline:
 		return true
 	}
 	return false
@@ -111,6 +119,8 @@ func (j flashJob) terminal() bool {
 
 // flashJobSummary 推给资讯订阅、接口回的那一份。
 type flashJobSummary struct {
+	*OpsSummary
+	UnpublishedAt string `json:"unpublished_at,omitempty"`
 	FoodTalksSite string `json:"foodtalks_site"`
 	EditedBy      string `json:"edited_by,omitempty"`
 	ReviewedAt    string `json:"reviewed_at,omitempty"`
@@ -132,7 +142,7 @@ type flashJobSummary struct {
 }
 
 func newFlashJobSummary(j flashJob) flashJobSummary {
-	s := flashJobSummary{FoodTalksSite: j.target(), EditedBy: j.EditedBy, ReviewedAt: j.ReviewedAt, ID: j.ID, ArticleID: j.ArticleID, SourceURL: j.SourceURL, Stage: j.Stage, FailedStage: j.FailedStage,
+	s := flashJobSummary{OpsSummary: j.summary(), UnpublishedAt: j.UnpublishedAt, FoodTalksSite: j.target(), EditedBy: j.EditedBy, ReviewedAt: j.ReviewedAt, ID: j.ID, ArticleID: j.ArticleID, SourceURL: j.SourceURL, Stage: j.Stage, FailedStage: j.FailedStage,
 		Error: j.Error, SkipReason: j.SkipReason, DuplicateOf: j.DuplicateOf, FlashID: j.FlashID, FlashURL: j.FlashURL,
 		PublishedAt: j.PublishedAt, ReviewedBy: j.ReviewedBy, CreatedAt: j.CreatedAt, UpdatedAt: j.UpdatedAt}
 	if j.Draft != nil {
@@ -252,6 +262,7 @@ func (s *flashJobStore) create(articleID, sourceURL, callbackURL string) (flashJ
 	}
 	now := s.stamp()
 	job := flashJob{FoodTalksSite: flashSiteFromEnv(), ID: doc.NextID, ArticleID: articleID, SourceURL: sourceURL, Stage: flashStageQueued, CreatedAt: now, UpdatedAt: now}
+	job.AutoIntake = loadOpsPolicy(opsFlash, job.siteKey()).enabled
 	job.StatusCallback.URL = callbackURL
 	queued := stampFlashStatusCallback(&job)
 	doc.NextID++
@@ -312,7 +323,15 @@ func (s *flashJobStore) updateIf(id int64, cond func(flashJob) bool, mutate func
 			s.mu.Unlock()
 			return job, false, nil
 		}
+		oldStage := doc.Jobs[i].Stage
 		mutate(&doc.Jobs[i])
+		if j := &doc.Jobs[i]; j.Stage == flashStageOffline && oldStage != j.Stage {
+			now := s.now()
+			flashSafety(doc.Jobs, now).stopIfNeeded(&j.opsRecord, now)
+		}
+		if doc.Jobs[i].Stage == flashStageAwaitingReview && doc.Jobs[i].ReviewEnteredAt == "" {
+			doc.Jobs[i].ReviewEnteredAt = s.stamp()
+		}
 		doc.Jobs[i].UpdatedAt = s.stamp()
 		queued := stampFlashStatusCallback(&doc.Jobs[i])
 		if err := s.writeLocked(doc); err != nil {

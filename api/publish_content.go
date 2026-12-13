@@ -104,6 +104,14 @@ func applyPublishContentSeed(job *publishJob, seed publishContentSeed) {
 		job.ContentVersion = 1
 	}
 	job.ContentHTML = ""
+	if publishJobIsAutoReprint(*job) {
+		if job.ReviewEnteredAt != "" || job.ContentVersion > 1 {
+			job.Retried = true
+		}
+		job.machineReview = machineReview{}
+		job.AutoPublishEligible = false
+		job.CrossDuplicate = nil
+	}
 	job.RulePresetID = ""
 	job.RuleRevision = 0
 	job.RuleConfigHash = ""

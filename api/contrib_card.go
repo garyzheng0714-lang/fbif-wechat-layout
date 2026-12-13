@@ -49,6 +49,9 @@ func buildContribCard(j contribJob, line contribLine, previewURL string) map[str
 			elements = append(elements, earlier)
 		}
 		elements = append(elements, contribCardRisk(j))
+		if status := contribCardStatus(j, line.label); status != "" {
+			elements = append(elements, map[string]any{"tag": "markdown", "content": status})
+		}
 		elements = append(elements, contribCardDecisionForm(j, line))
 	} else if status := contribCardStatus(j, line.label); status != "" {
 		elements = append(elements, map[string]any{"tag": "markdown", "content": status})
@@ -261,6 +264,10 @@ func contribCardStatus(j contribJob, site string) string {
 		reason = "：" + reviewCardSafeText(r, 200)
 	}
 	switch j.Stage {
+	case contribStageAwaitingReview:
+		if j.Duplicate != nil {
+			return j.Duplicate.cardText() + "。请看原稿，确认是独立报道后再通过。"
+		}
 	case contribStageReceived, contribStageStaging:
 		return "<font color='grey'>排版、查风险中</font>"
 	case contribStagePublishing:

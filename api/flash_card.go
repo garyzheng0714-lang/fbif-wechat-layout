@@ -21,11 +21,12 @@ import (
 )
 
 const (
-	flashCardActionApprove = "flash_approve"
-	flashCardActionReject  = "flash_reject"
-	flashCardActionEdit    = "flash_edit"   // 换成编辑框
-	flashCardActionSave    = "flash_save"   // 编辑框提交：改好并发布
-	flashCardActionCancel  = "flash_cancel" // 不改了
+	flashCardActionApprove   = "flash_approve"
+	flashCardActionReject    = "flash_reject"
+	flashCardActionUnpublish = "flash_unpublish"
+	flashCardActionEdit      = "flash_edit"   // 换成编辑框
+	flashCardActionSave      = "flash_save"   // 编辑框提交：改好并发布
+	flashCardActionCancel    = "flash_cancel" // 不改了
 )
 
 type flashCardActionValue struct {
@@ -113,6 +114,9 @@ func composeFlashCard(job flashJob, editing bool, site string) map[string]any {
 	if job.SpecNote != "" {
 		grey(reviewCardSafeText(job.SpecNote, 160))
 	}
+	if job.AutoIntake && job.Stage == flashStageAwaitingReview && job.MachineReview == reviewHold {
+		plain("等人看：" + job.MachineReviewReason)
+	}
 	if status := flashCardStatus(job, site); status != "" {
 		md(status)
 	}
@@ -121,6 +125,10 @@ func composeFlashCard(job flashJob, editing bool, site string) map[string]any {
 			elements = append(elements, row)
 		}
 	}
+	if !editing && job.AutoIntake && job.Stage == flashStageAwaitingReview {
+		elements = append(elements, opsReasonForm(job.ID, flashCardButton("不发", "default", flashCardActionReject, job), false))
+	}
+	elements = appendOpsPause(elements, opsFlash, job.ID, job.PausedAt)
 	subtitle := flashStageLabel(job.Stage) + " #" + strconv.FormatInt(job.ID, 10)
 	if job.Version > 1 {
 		subtitle += " 第 " + strconv.Itoa(job.Version) + " 版"
@@ -185,10 +193,17 @@ func flashCardStatus(job flashJob, site string) string {
 		return "<font color='grey'>" + who + "发布了，正在发到 " + site + "</font>"
 	case flashStagePublished:
 		line := who + "发布了"
+		if job.AutoPublished {
+			line = "已自动发布"
+		}
 		if link := reviewCardSafeURL(job.FlashURL); link != "" {
 			line += " [在 " + site + " 查看](" + link + ")"
 		}
 		return line
+	case flashStageUnpublishing:
+		return "正在下线"
+	case flashStageOffline:
+		return "已下线，原因是" + reasonLabel(job.UnpublishReason)
 	case flashStageRejected:
 		return "<font color='grey'>" + who + "选了不发</font>"
 	case flashStageSkipped:
@@ -218,10 +233,21 @@ func flashCardButtons(job flashJob, site string) map[string]any {
 		if flashApproveBlocked(job, job.Version) == "" {
 			buttons = append(buttons, flashCardPublishButton("发布", flashCardActionApprove, job, site))
 		}
-		buttons = append(buttons, flashCardButton("不发", "default", flashCardActionReject, job),
-			flashCardButton("修改", "text", flashCardActionEdit, job))
+		if !job.AutoIntake {
+			buttons = append(buttons, flashCardButton("不发", "default", flashCardActionReject, job))
+		}
+		buttons = append(buttons, flashCardButton("修改", "text", flashCardActionEdit, job))
 		return reviewBatchInlineButtons(buttons...)
+	case flashStagePublished:
+		if job.AutoPublished {
+			b := flashCardButton("下线", "danger", flashCardActionUnpublish, job)
+			b["confirm"] = map[string]any{"title": feishuPlainText("下线这条快讯？"), "text": feishuPlainText("下线后快讯将从网站隐藏。")}
+			return opsReasonForm(job.ID, b, true)
+		}
 	case flashStageFailed:
+		if job.AutoPublished {
+			return nil
+		}
 		return reviewBatchInlineButtons(flashCardButton("不发", "default", flashCardActionReject, job))
 	}
 	return nil
@@ -322,12 +348,16 @@ func (p *flashPipeline) cardAction(operatorOpenID, chatID string, rawValue json.
 		err error
 		ok  string
 	)
+	reason, _ := feishuFormText(formValue, opsReasonField(id))
 	switch value.Action {
+	case flashCardActionUnpublish:
+		job, err = p.requestFlashUnpublish(id, value.Version, operatorOpenID, reason)
+		ok = "正在下线"
 	case flashCardActionApprove:
 		job, err = p.approve(id, value.Version, operatorOpenID)
 		ok = "正在发到 " + job.siteName()
 	case flashCardActionReject:
-		job, err = p.reject(id, value.Version, operatorOpenID)
+		job, err = p.reject(id, value.Version, operatorOpenID, reason)
 		ok = "不发了"
 	case flashCardActionEdit:
 		job, err = p.store.byID(id)

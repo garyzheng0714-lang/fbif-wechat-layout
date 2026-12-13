@@ -68,7 +68,17 @@ func (s *fakeFlashSite) SearchFlashes(_ context.Context, title string, _ int) ([
 	return out, nil
 }
 
-func (s *fakeFlashSite) BanFlash(context.Context, int64) error { return nil }
+func (s *fakeFlashSite) BanFlash(_ context.Context, id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.flashes {
+		if s.flashes[i].ID == id {
+			s.flashes[i].IsBanned = 1
+			return nil
+		}
+	}
+	return errors.New("快讯不存在")
+}
 
 func (s *fakeFlashSite) RecentNewsTitles(context.Context, int) ([]foodTalksNewsListItem, error) {
 	return s.news, nil
@@ -463,7 +473,7 @@ func TestFlashSourceErrorsRetryOrGiveUp(t *testing.T) {
 	if got.Stage != flashStageFailed {
 		t.Fatalf("404 重试没用，直接失败：%+v", got)
 	}
-	if n := env.p.flashMonitoringFailures(); n != 1 {
+	if n, _ := env.p.monitorFlash(time.Now()); n != 1 {
 		t.Fatalf("监控要报 1 条：%d", n)
 	}
 	status := currentPublishMonitoring(newPublishJobStore(t.TempDir()+"/jobs.json"), false, publishLineFailures{Flash: 1}, time.Now())

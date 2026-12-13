@@ -73,6 +73,9 @@ func (p *publishPipeline) startPublishMonitorWake() {
 	w := newPublishMonitorWake(foodTalksFeedBaseURL()+publishMonitorWakePath, p.monitoringStatus)
 	w.begin(context.Background())
 	p.store.onWrite(w.notify)
+	if p.spotchecks != nil {
+		p.spotchecks.notify = w.notify
+	}
 	if p.flash != nil {
 		p.flash.store.written = w.notify
 	}
@@ -85,7 +88,12 @@ func (p *publishPipeline) startPublishMonitorWake() {
 
 // monitoringStatus 监控接口和叫醒看门狗看的同一份：文章任务库，加上快讯、投稿各自任务库里要找人的。
 func (p *publishPipeline) monitoringStatus(now time.Time) publishMonitoringStatus {
-	lines := publishLineFailures{Flash: p.flash.flashMonitoringFailures(), Contrib: p.contrib.monitoringFailures()}
+	lines := publishLineFailures{Contrib: p.contrib.monitoringFailures()}
+	lines.Flash, lines.FlashSafety = p.flash.monitorFlash(now)
+	if p.spotchecks != nil {
+		lines.SpotcheckFailures = int(p.spotchecks.failures.Load())
+
+	}
 	return currentPublishMonitoring(p.store, p.foodTalksAuth.invalid(), lines, now)
 }
 

@@ -310,8 +310,14 @@ func (p *publishPipeline) sendTerminalCardNotificationUnlocked(ctx context.Conte
 		} else if errors.Is(err, errFeishuMessageExpired) {
 			return err // 过期的卡不再补发新卡，免得旧稿在群里刷屏
 		} else {
+			if job.AutoPublished {
+				return err
+			}
 			log.Printf("publish: 原位更新审核卡失败，兼容发送新终态卡: %v", err)
 		}
+	}
+	if job.AutoPublished {
+		return errors.New("自动稿只更新原审核卡")
 	}
 	if p.notifyCard != nil {
 		if err := p.notifyCard(ctx, card); err == nil {
@@ -485,6 +491,9 @@ func (p *publishPipeline) sendConfiguredReviewCardToTargets(ctx context.Context,
 				return fmt.Errorf("更新审核群 %s 的卡片失败：%w", chatID, err)
 			}
 		} else {
+			if job.AutoPublished {
+				return errors.New("自动稿找不到原卡，不补发新卡")
+			}
 			messageID, err = p.sendConfiguredReviewCard(ctx, job, chatID, card)
 			if err != nil {
 				return fmt.Errorf("向审核群 %s 发送卡片失败：%w", chatID, err)

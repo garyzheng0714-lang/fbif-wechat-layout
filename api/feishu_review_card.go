@@ -122,6 +122,19 @@ func composeReviewBatchCard(jobs []publishJob, icons reviewCardIcons, compact bo
 			published++
 		}
 		elements = append(elements, reviewBatchArticleBlock(job))
+		// 原卡的原因表单放在交互容器外，选择原因不会打开文章。
+		if job.AutoIntake && job.Stage == publishStageAwaitingReview {
+			elements = append(elements, opsReasonForm(job.ID, reprintRejectButton(job), false))
+		}
+		if job.AutoPublished && job.Stage == publishStagePublished {
+			if action, _ := reviewBatchActionButton(job); action != nil {
+				elements = append(elements, opsReasonForm(job.ID, action, true))
+			}
+		}
+		if job.AutoPublished && job.Stage == publishStageOffline {
+			elements = append(elements, map[string]any{"tag": "markdown", "content": "下线原因：" + reasonLabel(job.UnpublishReason)})
+		}
+		elements = appendOpsPause(elements, opsReprint, job.ID, job.PausedAt)
 	}
 	if risk := reviewBatchRiskSection(jobs); risk != nil {
 		elements = append(elements, risk)
@@ -224,6 +237,12 @@ func reviewBatchArticleBlock(job publishJob) map[string]any {
 	metaRow := map[string]any{"tag": "markdown", "margin": reviewBatchMetaMargin, "text_size": "notation",
 		"content": reviewBatchMeta(job)}
 	text := []any{titleRow, summaryRow, metaRow}
+	if job.AutoIntake && job.Stage == publishStageAwaitingReview && job.MachineReview == reviewHold {
+		text = append(text, map[string]any{"tag": "markdown", "content": "等人看：" + reviewCardSafeText(job.MachineReviewReason, 160)})
+	}
+	if job.CrossDuplicate != nil && job.Stage == publishStageAwaitingReview {
+		text = append(text, map[string]any{"tag": "markdown", "content": job.CrossDuplicate.cardText() + "。请核实后再决定。"})
+	}
 	if buttons := reviewBatchButtonRow(job); buttons != nil {
 		buttons["margin"] = reviewBatchButtonMargin
 		text = append(text, buttons)
@@ -390,6 +409,9 @@ func reviewBatchStatus(job publishJob) (string, string) {
 	case publishStagePublicizing, publishStagePublicizingUpdating:
 		return "发布中", "blue"
 	case publishStagePublished:
+		if job.AutoPublished {
+			return "已自动发布", "green"
+		}
 		return "已发布", "green"
 	case publishStageUnpublishing, publishStageUnpublishingUpdating:
 		return "下线中", "blue"
@@ -476,7 +498,7 @@ func reviewBatchButtonRow(job publishJob) map[string]any {
 	if update := reviewCardUpdateLatestButton(job); update != nil {
 		buttons = append(buttons, update)
 	}
-	if action != nil && !leading {
+	if action != nil && !leading && !(job.AutoPublished && job.Stage == publishStagePublished) {
 		buttons = append(buttons, action)
 	}
 	columns := make([]any, 0, len(buttons))

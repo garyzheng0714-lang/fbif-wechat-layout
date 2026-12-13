@@ -183,6 +183,10 @@ func newFTStub(t *testing.T) *ftStub {
 			fmt.Fprint(w, `{"code":0,"msg":"success","data":99001}`)
 			return
 		}
+		if r.URL.Path == foodTalksFlashPagePath {
+			fmt.Fprint(w, `{"code":0,"data":{"records":[],"total":0}}`)
+			return
+		}
 		if r.URL.Path == "/news/admin/news/page" {
 			// 同题防重 / 后台已发布对账：默认无同名已发布稿，测试可注入 searchRecords。
 			stub.mu.Lock()

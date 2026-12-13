@@ -1,0 +1,413 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// 同站各条线从最后一次查重到写入结果落盘串行。不同标题也可能是同文或同一件事。
+var siteWrites = map[string]*sync.Mutex{foodTalksSiteTest: {}, foodTalksSiteMain: {}}
+
+func lockSiteWrite(site string) func() {
+	mu := siteWrites[site]
+	if mu == nil {
+		mu = siteWrites[foodTalksSiteTest]
+	}
+	mu.Lock()
+	return mu.Unlock
+}
+
+type siteRef struct {
+	Flash bool
+	ID    int64
+}
+
+type siteCandidate struct {
+	siteRef
+	title, body, event             string
+	sources, reports, reportTitles []string
+}
+
+type siteMatch struct {
+	Kind string `json:"kind,omitempty"`
+	Link string `json:"link,omitempty"`
+}
+
+func (m siteMatch) found() bool    { return m.Link != "" }
+func (m siteMatch) reason() string { return "FoodTalks 已有" + m.Kind + "的稿件，" + m.Link }
+func (m siteMatch) cardText() string {
+	return "FoodTalks 已有" + reviewCardSafeText(m.Kind, 30) + "的稿件，[查看原稿](" + reviewCardSafeURL(m.Link) + ")"
+}
+func (m siteMatch) sameText() bool { return m.Kind == "同一篇原文" || m.Kind == "相同正文" }
+
+func siteSourceID(raw string) string {
+	raw = strings.TrimPrefix(strings.TrimSpace(raw), "site:")
+	if key, err := normalizeSiteSourceKey(raw); err == nil {
+		return key
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil {
+		return ""
+	}
+	u.Fragment = ""
+	u.Host = strings.ToLower(u.Host)
+	u.Scheme = "https"
+	q := u.Query()
+	for k := range q {
+		if strings.HasPrefix(strings.ToLower(k), "utm_") {
+			q.Del(k)
+		}
+	}
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+func (q *siteCandidate) addSource(raw ...string) {
+	for _, s := range raw {
+		if id := siteSourceID(s); id != "" && !slices.Contains(q.sources, id) {
+			q.sources = append(q.sources, id)
+		}
+	}
+}
+
+func flashCandidate(j flashJob) siteCandidate {
+	q := siteCandidate{siteRef: siteRef{true, j.FlashID}, event: j.EventID}
+	q.addSource(j.SourceURL)
+	if j.Draft != nil {
+		q.title = j.Draft.Title
+		q.body = siteBody(foodTalksFlashHTML(j.Draft.Body))
+		q.addSource(j.Draft.Source.URL)
+	}
+	if j.Source != nil {
+		q.addSource(j.Source.Article.URL)
+		q.reportTitles = append(q.reportTitles, normalizeSiteTitle(j.Source.Article.Title))
+		if ev := j.Source.Event; ev != nil {
+			q.event = ev.ID
+			q.reportTitles = append(q.reportTitles, normalizeSiteTitle(ev.Title))
+			for _, r := range ev.Reports {
+				q.reportTitles = append(q.reportTitles, normalizeSiteTitle(r.Title))
+				if key := siteSourceID(r.URL); key != "" {
+					q.reports = append(q.reports, key)
+				}
+			}
+		}
+	}
+	return q
+}
+
+func newsCandidate(j publishJob) siteCandidate {
+	q := siteCandidate{siteRef: siteRef{ID: j.FoodTalksNewsID}, title: j.Title, body: siteBody(j.ContentHTML)}
+	q.addSource(j.SourceKey, j.SourceURL, j.OriginalSourceURL)
+	q.addSource(j.SourceAliases...)
+	return q
+}
+
+// 去掉版式与固定声明，避免只因共用页脚、品牌名或一个相似标题就判同文。
+func siteBody(raw string) string {
+	var lines []string
+	for _, s := range strings.Split(htmlToPlainText(raw), "\n") {
+		if s == "提示：" || s == "提示:" {
+			break
+		}
+		if s == flashAINote || s == flashAutoAINote || strings.HasPrefix(s, "责任编辑：") ||
+			(strings.HasPrefix(s, "本文为") && strings.Contains(s, "原创")) {
+			continue
+		}
+		lines = append(lines, s)
+	}
+	return normalizeOriginalTitle(strings.Join(lines, ""))
+}
+
+func (q siteCandidate) match(other siteCandidate) string {
+	if q.siteRef == other.siteRef && q.ID > 0 {
+		return ""
+	}
+	for _, key := range q.sources {
+		if slices.Contains(other.sources, key) {
+			return "同一篇原文"
+		}
+	}
+	if q.body != "" && q.body == other.body {
+		return "相同正文"
+	}
+	if title := normalizeSiteTitle(q.title); title != "" && title == normalizeSiteTitle(other.title) {
+		return "相同标题"
+	}
+	if (q.event != "" && q.event == other.event) || q.sameReport(other) || other.sameReport(q) {
+		return "同一事件"
+	}
+	return ""
+}
+
+func (q siteCandidate) sameReport(other siteCandidate) bool {
+	if title := normalizeSiteTitle(other.title); title != "" && slices.Contains(q.reportTitles, title) {
+		return true
+	}
+	for _, key := range q.reports {
+		if slices.Contains(other.sources, key) || slices.Contains(other.reports, key) {
+			return true
+		}
+	}
+	return false
+}
+
+type siteReader interface {
+	liveRows(context.Context, string, time.Time) ([]siteCandidate, error)
+	readLive(context.Context, siteRef) (siteCandidate, bool, error)
+}
+
+type siteCatalog struct {
+	// 只合并已发表稿的线索，不向其他流程暴露客户待审稿。
+	local func(string) (map[siteRef]siteCandidate, error)
+	mu    sync.Mutex
+	cache map[string]cachedSiteBody
+}
+
+type cachedSiteBody struct {
+	title, body string
+	sources     []string
+	expires     time.Time
+}
+
+func connectSiteCatalog(p *publishPipeline) {
+	c := &siteCatalog{local: p.publishedCandidates, cache: make(map[string]cachedSiteBody)}
+	p.catalog = c
+	if p.flash != nil {
+		p.flash.catalog = c
+	}
+	for _, cp := range p.contrib {
+		cp.catalog = c
+	}
+}
+
+// 本服务经手的全部历史来源和事件都参与比对。命中时仍要向本站读回，确认没有下线。
+func (p *publishPipeline) publishedCandidates(site string) (map[siteRef]siteCandidate, error) {
+	out := make(map[siteRef]siteCandidate)
+	jobs, err := p.store.all()
+	if err != nil {
+		return nil, err
+	}
+	for _, j := range jobs {
+		if j.FoodTalksSite == site && j.Stage == publishStagePublished && j.FoodTalksNewsID > 0 {
+			q := newsCandidate(j)
+			out[q.siteRef] = q
+		}
+	}
+	if p.flash != nil {
+		flashes, err := p.flash.store.list()
+		if err != nil {
+			return nil, err
+		}
+		for _, j := range flashes {
+			if j.siteKey() == site && j.Stage == flashStagePublished && j.FlashID > 0 {
+				q := flashCandidate(j)
+				out[q.siteRef] = q
+			}
+		}
+	}
+	for _, cp := range p.contrib {
+		if cp.line.site != site {
+			continue
+		}
+		entries, err := cp.store.list()
+		if err != nil {
+			return nil, err
+		}
+		for _, j := range entries {
+			if j.Stage == contribStagePublished && j.NewsID > 0 {
+				ref := siteRef{ID: j.NewsID}
+				out[ref] = siteCandidate{siteRef: ref, title: j.Content.Title, body: siteBody(j.HTML)}
+			}
+		}
+	}
+	return out, nil
+}
+
+func (c *siteCatalog) lookup(ctx context.Context, site string, client siteReader, q siteCandidate, now time.Time) (siteMatch, error) {
+	if client == nil || strings.TrimSpace(q.title) == "" {
+		return siteMatch{}, errors.New("没有可核对的稿件或站点")
+	}
+	var local map[siteRef]siteCandidate
+	if c != nil && c.local != nil {
+		var err error
+		local, err = c.local(site)
+		if err != nil {
+			return siteMatch{}, err
+		}
+	}
+	rows, err := client.liveRows(ctx, q.title, now)
+	if err != nil {
+		return siteMatch{}, err
+	}
+	seen := make(map[siteRef]bool)
+	var hint siteMatch
+	for ref, known := range local {
+		if q.match(known) != "" {
+			rows = append(rows, siteCandidate{siteRef: ref})
+		}
+	}
+	for _, r := range rows {
+		if r.siteRef == q.siteRef || r.ID <= 0 || seen[r.siteRef] {
+			continue
+		}
+		seen[r.siteRef] = true
+		path := "/news/"
+		if r.Flash {
+			path = "/flash/"
+		}
+		link := foodTalksSiteFrontURL(site) + path + strconv.FormatInt(r.ID, 10)
+		known := local[r.siteRef]
+		r.event, r.reports, r.reportTitles = known.event, known.reports, known.reportTitles
+		r.sources = append(r.sources, known.sources...)
+		if kind := q.match(r); kind != "" && r.title != "" {
+			hint = siteMatch{kind, link}
+			if hint.sameText() {
+				return hint, nil
+			}
+			if kind == "相同标题" && !q.Flash && !r.Flash && q.ID > 0 && len(q.sources) > 0 {
+				// 文章线同名已是硬闸。客户稿仍需核对正文，给出同文或同名的准确提示。
+				continue
+			}
+		}
+		if r.body == "" {
+			detail, live, err := c.detail(ctx, client, r, site+"|"+link, now)
+			if err != nil {
+				return siteMatch{}, err
+			}
+			if !live {
+				continue
+			}
+			r.body, r.title = detail.body, detail.title
+			r.sources = append(r.sources, detail.sources...)
+		}
+		if kind := q.match(r); kind != "" {
+			m := siteMatch{kind, link}
+			if m.sameText() {
+				return m, nil
+			}
+			if !hint.found() {
+				hint = m
+			}
+		}
+	}
+	return hint, nil
+}
+
+// 每次重新取在架列表，缓存的只是正文。命中后和回收旧任务时都按站点区分。
+func (c *siteCatalog) detail(ctx context.Context, client siteReader, row siteCandidate, cacheKey string, now time.Time) (siteCandidate, bool, error) {
+	if c == nil || c.cache == nil || row.title == "" {
+		return client.readLive(ctx, row.siteRef)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if item, ok := c.cache[cacheKey]; ok && item.title == row.title && item.expires.After(now) {
+		row.body, row.sources = item.body, item.sources
+		return row, true, nil
+	}
+	detail, live, err := client.readLive(ctx, row.siteRef)
+	if err == nil && live {
+		for k, v := range c.cache {
+			if !v.expires.After(now) {
+				delete(c.cache, k)
+			}
+		}
+		c.cache[cacheKey] = cachedSiteBody{detail.title, detail.body, detail.sources, now.Add(30 * time.Minute)}
+	}
+	return detail, live, err
+}
+
+// 只取本站后台。从第 1 页读到 30 天边界（与同题规则一致），同标题再不限日期查一次。
+func (c *foodTalksClient) liveRows(ctx context.Context, title string, now time.Time) ([]siteCandidate, error) {
+	var out []siteCandidate
+	for _, flash := range []bool{false, true} {
+		path := foodTalksNewsPath + "/page"
+		if flash {
+			path = foodTalksFlashPagePath
+		}
+		for _, filter := range []string{title, ""} {
+			seen := make(map[int64]bool)
+			for page := 1; ; page++ {
+				params := url.Values{"current": {strconv.Itoa(page)}, "size": {"100"}, "publishStatus": {"1"}}
+				if filter != "" {
+					params.Set("title", filter)
+				}
+				data, err := c.adminCall(ctx, "查重", http.MethodGet, path+"?"+params.Encode(), nil)
+				if err != nil {
+					return nil, err
+				}
+				var result struct {
+					Records []foodTalksFlash `json:"records"`
+					Total   int              `json:"total"`
+				}
+				if err = json.Unmarshal(data, &result); err != nil || result.Records == nil {
+					return nil, errors.New("FoodTalks 查重列表不完整")
+				}
+				older := false
+				for _, item := range result.Records {
+					if item.ID <= 0 || seen[item.ID] {
+						return nil, errors.New("FoodTalks 查重列表缺编号或翻页重复")
+					}
+					seen[item.ID] = true
+					if at, err := time.ParseInLocation("2006-01-02 15:04:05", item.PublishTime, beijing); filter == "" && err == nil && now.Sub(at) > siteDuplicateAutoCloseWindow {
+						older = true
+						continue
+					}
+					if !item.live() {
+						continue
+					}
+					q := siteCandidate{siteRef: siteRef{flash, item.ID}, title: item.Title, body: siteBody(item.Content)}
+					q.addSource(item.SourceURL)
+					out = append(out, q)
+				}
+				if older || len(seen) >= result.Total {
+					break
+				}
+				if len(result.Records) == 0 {
+					return nil, errors.New("FoodTalks 查重列表缺页")
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+var originalLinkPattern = regexp.MustCompile(`(?i)<a\b[^>]*?href=["']([^"']+)["'][^>]*>[^<]*《[^<]*》`)
+
+func (c *foodTalksClient) readLive(ctx context.Context, ref siteRef) (siteCandidate, bool, error) {
+	q := siteCandidate{siteRef: ref}
+	if ref.Flash {
+		f, err := c.GetFlash(ctx, ref.ID)
+		if err != nil {
+			return q, false, err
+		}
+		if f.ID != ref.ID {
+			return q, false, fmt.Errorf("快讯 %d 读回编号不符", ref.ID)
+		}
+		q.title, q.body = f.Title, siteBody(f.Content)
+		q.addSource(f.SourceURL)
+		return q, f.live(), nil
+	}
+	n, err := c.GetNews(ctx, ref.ID)
+	if err != nil {
+		return q, false, err
+	}
+	if n.ID != ref.ID {
+		return q, false, fmt.Errorf("资讯 %d 读回编号不符", ref.ID)
+	}
+	q.title, q.body = n.Title, siteBody(n.Content)
+	if match := originalLinkPattern.FindStringSubmatch(n.Content); match != nil {
+		q.addSource(html.UnescapeString(match[1]))
+	}
+	return q, n.PublishStatus == foodTalksPublishStatusPublished && n.IsBanned == 0, nil
+}

@@ -30,10 +30,12 @@ const (
 )
 
 type contribJob struct {
-	ID        int64  `json:"id"`
-	DraftID   string `json:"draft_id"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
+	Duplicate     *siteMatch `json:"duplicate,omitempty"`
+	PublishIntent string     `json:"publish_intent,omitempty"`
+	ID            int64      `json:"id"`
+	DraftID       string     `json:"draft_id"`
+	CreatedAt     string     `json:"created_at"`
+	UpdatedAt     string     `json:"updated_at"`
 
 	Stage        string `json:"stage"`
 	FailedStage  string `json:"failed_stage,omitempty"`

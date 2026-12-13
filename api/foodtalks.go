@@ -455,6 +455,7 @@ func (c *foodTalksClient) applyHeaders(req *http.Request) {
 
 // foodTalksNewsListItem 资讯列表页条目（同题防重用最小字段集）。
 type foodTalksNewsListItem struct {
+	IsBanned      int    `json:"isBanned"`
 	ID            int64  `json:"id"`
 	Title         string `json:"title"`
 	PublishStatus int    `json:"publishStatus"`
@@ -466,6 +467,7 @@ type foodTalksNewsListItem struct {
 // 不用任务里存过的历史正文。ID 必须从 JSON 读出，不能复用 foodTalksNews
 // （那边的 ID 是 json:"-"，给 POST/PUT 用）。
 type foodTalksNewsDetail struct {
+	IsBanned           int                             `json:"isBanned"`
 	ID                 int64                           `json:"id"`
 	Title              string                          `json:"title"`
 	Language           string                          `json:"language"`

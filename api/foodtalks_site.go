@@ -78,7 +78,7 @@ func foodTalksAutoOpsChatID() string { return strings.TrimSpace(os.Getenv(foodTa
 
 func publishJobFrontURL(job publishJob) string { return foodTalksSiteFrontURL(job.FoodTalksSite) }
 
-// publishJobOnMainSite 这篇发正式站（文章那条线）。测试站的稿子不外发、不自动公开、不建首页轮播图、
+// publishJobOnMainSite 这篇发正式站（文章那条线）。测试站的稿子不外发、不建首页轮播图、
 // 不进每周手改清单。
 func publishJobOnMainSite(job publishJob) bool { return job.FoodTalksSite == foodTalksSiteMain }
 

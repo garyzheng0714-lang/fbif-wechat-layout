@@ -143,6 +143,7 @@ var errPublishDuplicateSuperseded = errors.New("publish job superseded by canoni
 
 // foodTalksAPI FoodTalks 发布客户端能力面（*foodTalksClient 满足；测试可注入 fake）。
 type foodTalksAPI interface {
+	siteReader
 	CreateNews(ctx context.Context, n foodTalksNews) (int64, error)
 	UpdateNews(ctx context.Context, n foodTalksNews) error
 	GetNews(ctx context.Context, newsID int64) (foodTalksNewsDetail, error)
@@ -176,8 +177,10 @@ func publishRenderOutputHash(html string) string {
 // publishPipeline 状态机执行器。函数字段的默认值在 newPublishPipeline 装配为
 // 进程内复用实现，测试逐项替换。
 type publishPipeline struct {
-	store *publishJobStore
-	rules *rulePresetStore
+	catalog    *siteCatalog
+	spotchecks *spotcheckWorker
+	store      *publishJobStore
+	rules      *rulePresetStore
 	// deliverySettings 是审核卡投递配置的服务端真相源。任务进入待审核时
 	// 会把当前选择快照到 publishJob，后续改后台配置不会把旧卡切到别的群。
 	deliverySettings *publishDeliverySettingsStore
@@ -1186,6 +1189,37 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 	if err != nil {
 		return err
 	}
+	var evidence reviewEvidence
+	if publishJobIsAutoReprint(job) {
+		cfg := loadOpsPolicy(opsReprint, job.FoodTalksSite)
+		evidence = reprintReviewEvidence(job, cfg)
+		if job.AutoIntake && cfg.enabled && evidence.problem == "" {
+			if jobs, readErr := p.store.all(); readErr == nil {
+				evidence.problem = reprintSafety(jobs, pipelineNow(p)).hold(cfg)
+			} else {
+				evidence.problem = "读不到自动发布记录，请人工核实"
+			}
+		}
+		evidence.duplicate, evidence.lookupErr = p.catalog.lookup(ctx, job.FoodTalksSite, ft, newsCandidate(job), pipelineNow(p))
+		if job.AutoIntake && job.FoodTalksNewsID == 0 && evidence.first && cfg.enabled && evidence.grade(pipelineNow(p)).MachineReview == reviewBlock {
+			_, swapped, err := p.store.updateIf(job.ID, func(cur publishJob) bool {
+				return cur.Stage == publishStageStaging && cur.ContentVersion == job.ContentVersion && cur.ContentFrozenVersion == job.ContentVersion && cur.FoodTalksNewsID == 0 && cur.RiskLevel == job.RiskLevel
+			}, func(cur *publishJob) {
+				cur.gradeAtEntry(evidence, pipelineNow(p))
+				cur.Stage = publishStageRejected
+				if cur.CrossDuplicate != nil {
+					cur.Stage = publishStageSupersededDuplicate
+				}
+			})
+			if err != nil {
+				return err
+			}
+			if !swapped {
+				return errPublishContentSuperseded
+			}
+			return nil
+		}
+	}
 	newsID := job.FoodTalksNewsID
 	if newsID > 0 {
 		// 幂等锚点已回填：全量覆盖更新既有草稿，绝不重复 CreateNews
@@ -1217,7 +1251,7 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 			return current.Stage == publishStageStaging && current.ContentVersion == job.ContentVersion &&
 				current.ContentFrozenVersion == job.ContentVersion
 		}, func(j *publishJob) {
-			j.AutoPublishEligible = publishAutoPublishEligible(j, pipelineNow(p))
+			j.gradeAtEntry(evidence, pipelineNow(p))
 			j.Stage = publishStageAwaitingReview
 			j.StagingTarget = stagedTarget
 			j.ContentHTML = job.ContentHTML
@@ -1233,8 +1267,7 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 		if !swapped {
 			return errPublishContentSuperseded
 		}
-		p.schedulePublishNotification(updated.ID)
-		p.maybeAutoPublish(updated.ID)
+		p.firstReviewCard(updated)
 		return nil
 	}
 
@@ -1296,7 +1329,7 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 	}, func(j *publishJob) {
 		j.FoodTalksNewsID = newsID
 		j.StagingTarget = createdTarget
-		j.AutoPublishEligible = publishAutoPublishEligible(j, pipelineNow(p))
+		j.gradeAtEntry(evidence, pipelineNow(p))
 		j.Stage = publishStageAwaitingReview
 		j.FailedStage = ""
 		j.Error = ""
@@ -1310,8 +1343,7 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 	if !swapped {
 		return fmt.Errorf("%w：FoodTalks 已返回资讯 id=%d，但任务状态已变为 %s（intent=%s）", errStagingOutcomeUncertain, newsID, updated.Stage, intentKey)
 	}
-	p.schedulePublishNotification(updated.ID)
-	p.maybeAutoPublish(updated.ID)
+	p.firstReviewCard(updated)
 	return nil
 }
 
@@ -1334,6 +1366,12 @@ func (p *publishPipeline) stagePublicize(ctx context.Context, job publishJob) er
 	if err != nil {
 		return err
 	}
+	autoReprint := publishJobIsAutoReprint(job) && job.ReviewedBy == publishAutoPublishActor && !job.AutoPublished
+	if autoReprint {
+		if why := p.reprintReleaseProblem(job); why != "" {
+			return p.returnReprint(job, machineReview{reviewHold, why}, nil)
+		}
+	}
 	if publishJobIsAutoReprint(job) {
 		name, nameErr := p.reprintEditorName(ctx, job)
 		if nameErr != nil {
@@ -1348,10 +1386,33 @@ func (p *publishPipeline) stagePublicize(ctx context.Context, job publishJob) er
 	// 同题防重硬闸（2026-08-14 用户裁定）：手工发布优先，站上已有同名已发布稿时
 	// 绝不重复公开；查询失败同样 fail closed。此时尚未持久化公开意图，纯失败可重试。
 	// 同题稿排队到这篇翻公开有结果，后一篇查重才看得见这一篇。
-	unlockTitle := lockPublishTitle(job)
+	unlockTitle := lockSiteWrite(job.FoodTalksSite)
 	defer unlockTitle()
-	if err := p.sitePublishDuplicateGate(ctx, job); err != nil {
-		return err
+	if autoReprint {
+		reprintAutoRelease.Lock()
+		defer reprintAutoRelease.Unlock()
+	} else {
+		if err := p.sitePublishDuplicateGate(ctx, job); err != nil {
+			return err
+		}
+	}
+	match, err := p.catalog.lookup(ctx, job.FoodTalksSite, ft, newsCandidate(job), pipelineNow(p))
+	if autoReprint {
+		if err != nil {
+			return p.returnReprint(job, machineReview{reviewHold, "FoodTalks 查重没完成，请人工确认"}, nil)
+		}
+		if match.found() {
+			return p.returnReprint(job, machineReview{reviewBlock, match.reason()}, &match)
+		}
+		if why := p.reprintReleaseProblem(job); why != "" {
+			return p.returnReprint(job, machineReview{reviewHold, why}, nil)
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("FoodTalks 查重没完成，暂不公开：%w", err)
+	}
+	if match.found() && (job.CrossDuplicate == nil || *job.CrossDuplicate != match || match.sameText() || job.ReviewedBy == publishAutoPublishActor) {
+		return p.holdDuplicate(job, match)
 	}
 	news.ID = job.FoodTalksNewsID
 	rulePackID, err := publishRulePackIDForJob(job)
@@ -1377,6 +1438,9 @@ func (p *publishPipeline) stagePublicize(ctx context.Context, job publishJob) er
 		j.PublicizeIntentKey = intentKey
 		j.PublicizeIntentAt = p.now().UTC().Format(time.RFC3339)
 		j.UnpublishWindowHours = hours
+		if autoReprint {
+			j.UnpublishWindowHours = autoReprintUnpublishHours
+		}
 		j.UnpublishPolicySet = true
 		j.PublicationAction = publishPublicationActionPublish
 		j.PublicationActor = strings.TrimSpace(j.ReviewedBy)
@@ -1485,7 +1549,7 @@ func (p *publishPipeline) review(ctx context.Context, jobID int64, action, revie
 // reviewWithRiskVersion 把卡片上看到的风险版本纳入同一次存储 CAS，消除
 // “先读版本、后审核”的 TOCTOU。expectedRiskVersion 为空表示后台人工操作
 // 管理端明确审批 CAS 当刻的最新风险快照；两条路径都会持久化该版本。
-func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, action, reviewedBy, expectedRiskVersion string) (publishJob, error) {
+func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, action, reviewedBy, expectedRiskVersion string, reasons ...string) (publishJob, error) {
 	if publishWorkersPaused() {
 		job, _ := p.store.byID(jobID)
 		return job, errPublishWorkersPaused
@@ -1514,6 +1578,18 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 				versionMismatch = true
 				return false
 			}
+			if publishJobIsAutoReprint(current) {
+				if current.AutoIntake && current.MachineReview == reviewBlock {
+					return false
+				}
+				if reviewedBy == publishAutoPublishActor {
+					cfg := loadOpsPolicy(opsReprint, current.FoodTalksSite)
+					if !current.AutoIntake || !cfg.enabled || cfg.editor == "" || current.Retried || current.ReviewedAt != "" || current.AutoApprovedAt != "" || current.NotificationAttempts != 1 ||
+						current.MachineReview != reviewPass || current.RiskLevel != publishRiskPass || current.ReviewCardMsgID == "" || current.NotificationSentAt == "" || expectedRiskVersion == "" || !opsNewEnough(current.CreatedAt, pipelineNow(p)) {
+						return false
+					}
+				}
+			}
 			if reviewedBy == publishAutoPublishActor && !current.AutoPublishEligible {
 				return false // 系统只批这一次进审核时就有资格的稿；之间重排过、再进审核的等人点
 			}
@@ -1530,6 +1606,14 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 			j.ReviewedBy = reviewedBy
 			j.ReviewedAt = reviewedAt
 			j.ReviewAction = publishReviewApprove
+			if publishJobIsAutoReprint(*j) {
+				j.AutoPublishEligible = reviewedBy == publishAutoPublishActor
+				j.ReviewedByName = ""
+				if j.AutoPublishEligible {
+					j.ReviewedByName = loadOpsPolicy(opsReprint, j.FoodTalksSite).editor
+					j.opsRecord.approve(reviewedAt)
+				}
+			}
 			j.ReviewForced = force && j.RiskLevel == publishRiskBlock
 			j.ApprovedRiskVersion = publishReviewCardVersion(*j)
 			j.PublicizeIntentKey = ""
@@ -1563,8 +1647,11 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 		return job, nil
 	case publishReviewReject:
 		job, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
-			return current.Stage == publishStageAwaitingReview
+			return current.Stage == publishStageAwaitingReview && (!publishJobIsAutoReprint(current) || expectedRiskVersion == "" || expectedRiskVersion == publishReviewCardVersion(current))
 		}, func(j *publishJob) {
+			if publishJobIsAutoReprint(*j) {
+				j.opsRecord.reject(reviewedBy, reviewedAt, optionalReason(reasons))
+			}
 			j.Stage = publishStageRejected
 			j.FailedStage = ""
 			j.Error = ""
@@ -1664,6 +1751,12 @@ func (p *publishPipeline) recoverJobs() {
 	p.recoverRepostSourceSubscribe()
 	for _, job := range jobs {
 		p.store.statusCallbacks.queued(job) // 没送达的那一版补推
+		if job.AutoIntake && !job.Retried && publishJobIsAutoReprint(job) && ((job.ReviewEnteredAt == "" && job.MachineReview == "") || job.Stage == publishStagePublicizing && job.ReviewedBy == publishAutoPublishActor) {
+			if _, err := p.store.update(job.ID, func(j *publishJob) { j.Retried = true }); err != nil {
+				log.Printf("publish: 转载 #%d 重启后标记补跑失败，先不推进 %v", job.ID, err)
+				continue
+			}
+		}
 		p.recoverPublishNotification(job)
 		p.recoverExternalDistribution(job)
 		p.recoverProofreadReminder(job)

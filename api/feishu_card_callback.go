@@ -324,6 +324,7 @@ func (o reviewCardOutcome) replyCard() map[string]any {
 }
 
 type reviewCardActionValue struct {
+	Reason string `json:"-"`
 	Action string `json:"action"`
 	JobID  any    `json:"job_id"`
 	// Account 外发按钮推哪个号（多维表格「平台账号」的 record_id），服务端只在这篇能发的号里认；
@@ -345,6 +346,9 @@ func (p *publishPipeline) reviewCardAction(ctx context.Context, operatorOpenID, 
 
 // reviewCardActionWithForm formValue 是表单提交按钮带上来的字段（外发改稿用），其余按钮为 nil。
 func (p *publishPipeline) reviewCardActionWithForm(ctx context.Context, operatorOpenID, actionChatID string, rawValue json.RawMessage, formValue map[string]any) (out reviewCardOutcome) {
+	if resume, ok := p.resumeOps(operatorOpenID, actionChatID, rawValue); ok {
+		return resume
+	}
 	// 快讯卡的按钮（flash_card.go）同一个飞书应用、同一条长连接进来，按 action 前缀分走。
 	if p.flash != nil {
 		if flashOut, handled := p.flash.cardAction(operatorOpenID, actionChatID, rawValue, formValue); handled {
@@ -375,6 +379,7 @@ func (p *publishPipeline) reviewCardActionWithForm(ctx context.Context, operator
 	if !p.reviewAllowedForJob(job, operatorOpenID, actionChatID) {
 		return reviewCardOutcome{toastType: "error", toastContent: "这篇稿的站点不在你的审核权限内"}
 	}
+	value.Reason, _ = feishuFormText(formValue, opsReasonField(job.ID))
 	switch value.Action {
 	case feishuCardActionUpdateLatest:
 		return p.handleUpdateLatestCardAction(job, operatorOpenID, value.UpdateLatestVersion)
@@ -383,7 +388,7 @@ func (p *publishPipeline) reviewCardActionWithForm(ctx context.Context, operator
 	case feishuCardActionDistributeFix:
 		return p.handleExternalDistributionFixAction(job, operatorOpenID, value, formValue)
 	case feishuCardActionUnpublish, feishuCardActionRepublish:
-		return p.handleLifecycleCardAction(job, operatorOpenID, value.Action, value.LifecycleVersion)
+		return p.handleLifecycleCardAction(job, operatorOpenID, value.Action, value.LifecycleVersion, value.Reason)
 	default:
 		return p.handleReviewDecisionCardAction(ctx, job, operatorOpenID, value)
 	}
@@ -471,7 +476,7 @@ func (p *publishPipeline) handleExternalDistributionCardAction(job publishJob, a
 	return reviewCardOutcome{toastType: "success", toastContent: "已受理，正在同步分发"}
 }
 
-func (p *publishPipeline) handleLifecycleCardAction(job publishJob, actor, action, version string) reviewCardOutcome {
+func (p *publishPipeline) handleLifecycleCardAction(job publishJob, actor, action, version, reason string) reviewCardOutcome {
 	if outcome, handled := lifecycleCardStateOutcome(action, job); handled {
 		return outcome
 	}
@@ -481,7 +486,7 @@ func (p *publishPipeline) handleLifecycleCardAction(job publishJob, actor, actio
 	var next publishJob
 	var err error
 	if action == feishuCardActionUnpublish {
-		next, err = p.requestUnpublish(job.ID, actor, version)
+		next, err = p.requestUnpublish(job.ID, actor, version, reason)
 	} else {
 		next, err = p.requestRepublish(job.ID, actor, version)
 	}
@@ -523,7 +528,7 @@ func (p *publishPipeline) handleReviewDecisionCardAction(ctx context.Context, jo
 		return reviewCardOutcome{toastType: "info", toastContent: fmt.Sprintf("任务当前阶段（%s）无法在卡片上操作，请到管理后台处理", job.Stage)}
 	}
 	// 审核人身份唯一可信来源是 operator.open_id（cardkit 规范 04），不信 value 自带字段。
-	reviewed, err := p.reviewWithRiskVersion(ctx, job.ID, value.Action, actor, value.ReviewVersion)
+	reviewed, err := p.reviewWithRiskVersion(ctx, job.ID, value.Action, actor, value.ReviewVersion, value.Reason)
 	if err != nil {
 		return reviewCardOutcome{toastType: "error", toastContent: err.Error()}
 	}

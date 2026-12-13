@@ -1,0 +1,176 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestSiteCatalogChecksBothKindsPagesDetailsAndSite(t *testing.T) {
+	t.Setenv(siteFrontURLEnv, foodTalksTestFrontURL) // 同样的测试域名也不能混用两站的缓存
+	now := time.Now()
+	var detailCalls atomic.Int32
+	var broken atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Error("查重不能向网站写入")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		var data any
+		switch r.URL.Path {
+		case foodTalksNewsPath + "/page":
+			if broken.Load() {
+				fmt.Fprint(w, `{"code":0,"data":{}}`)
+				return
+			}
+			q := r.URL.Query()
+			records := []foodTalksFlash{{ID: 11, Title: "新闻旧题", PublishStatus: 1}}
+			if q.Get("current") == "2" {
+				records = []foodTalksFlash{{ID: 12, Title: "新闻二", PublishStatus: 1}, {ID: 13, Title: "已下线", PublishStatus: 1, IsBanned: 1}}
+			}
+			data = map[string]any{"records": records, "total": 3}
+		case foodTalksFlashPagePath:
+			data = map[string]any{"records": []foodTalksFlash{{ID: 11, Title: "快讯旧题", PublishStatus: 1}, {ID: 14, Title: "草稿"}}, "total": 2}
+		case foodTalksNewsPath + "/11":
+			detailCalls.Add(1)
+			data = foodTalksNewsDetail{ID: 11, Title: "新闻旧题", Content: "<p>同一篇文章</p><p>提示：</p><p>页尾</p>", PublishStatus: 1}
+		case foodTalksNewsPath + "/12":
+			detailCalls.Add(1)
+			data = foodTalksNewsDetail{ID: 12, Title: "新闻二", Content: `<p>另外的内容</p><a href="https://mp.weixin.qq.com/s/report?from=old">《原题》</a>`, PublishStatus: 1}
+		case foodTalksFlashPath + "/11":
+			detailCalls.Add(1)
+			data = foodTalksFlash{ID: 11, Title: "快讯旧题", SourceURL: "http://example.com/flash?utm_source=old", Content: "快讯正文", PublishStatus: 1}
+		default:
+			t.Errorf("不该读 %s", r.URL.Path)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": data})
+	}))
+	defer server.Close()
+	client := &foodTalksClient{httpClient: server.Client(), baseURL: server.URL, token: "fake"}
+	c := &siteCatalog{cache: map[string]cachedSiteBody{}}
+	lookup := func(site string, q siteCandidate, kind, suffix string) {
+		t.Helper()
+		match, err := c.lookup(context.Background(), site, client, q, now)
+		if err != nil || match.Kind != kind || !strings.HasSuffix(match.Link, suffix) {
+			t.Fatalf("查重 %v %+v %v", q, match, err)
+		}
+	}
+	q := siteCandidate{title: "新题", body: siteBody("<p>新正文。</p>")}
+	lookup(foodTalksSiteTest, q, "", "")
+	q.body = siteBody("<div>同一篇文章</div>")
+	lookup(foodTalksSiteTest, q, "相同正文", "/news/11")
+	q.body = ""
+	q.addSource("https://mp.weixin.qq.com/s/report#share")
+	lookup(foodTalksSiteTest, q, "同一篇原文", "/news/12")
+	q.sources = nil
+	q.addSource("https://example.com/flash")
+	lookup(foodTalksSiteTest, q, "同一篇原文", "/flash/11")
+	if detailCalls.Load() != 3 {
+		t.Fatal("重复读取在架正文", detailCalls.Load())
+	}
+	lookup(foodTalksSiteMain, q, "同一篇原文", "/flash/11")
+	if detailCalls.Load() != 6 {
+		t.Fatal("缓存串站")
+	}
+	broken.Store(true)
+	if _, err := c.lookup(context.Background(), foodTalksSiteTest, client, q, now); err == nil {
+		t.Fatal("列表缺页放行")
+	}
+}
+
+func TestSiteCatalogReadsPublishedHistoryOnlyAndHoldsCustomerOnOriginalCard(t *testing.T) {
+	cp := newContribTestEnv(t)
+	fp := newFlashTestEnv(t)
+	p := newReprintTestEnv(t).pipeline
+	p.flash = fp.p
+	p.contrib = contribLines{cp.p}
+	connectSiteCatalog(p)
+	if p.catalog == nil || cp.p.catalog != p.catalog || fp.p.catalog != p.catalog {
+		t.Fatal("没有共用同一份查重")
+	}
+	env := publishJobDocument{Jobs: []publishJob{
+		{ID: 1, Stage: publishStagePublished, Title: "公众号", FoodTalksNewsID: 10, ContentHTML: "<div>文章</div>"},
+		{ID: 2, Stage: publishStagePublished, Title: "转载", Flow: publishFlowAutoReprint, FoodTalksSite: foodTalksSiteTest, FoodTalksNewsID: 11, SourceURL: "https://mp.weixin.qq.com/s/reprint"},
+		{ID: 3, Stage: publishStageAwaitingReview, Title: "不公开", FoodTalksSite: foodTalksSiteTest, FoodTalksNewsID: 12},
+	}}
+	if err := p.store.writeLocked(env); err != nil {
+		t.Fatal(err)
+	}
+	if err := fp.p.store.writeLocked(flashJobDocument{Jobs: []flashJob{{ID: 1, FlashID: 11, Stage: flashStagePublished, Draft: &flashDraft{Title: "快讯"}, EventID: "ev"}}}); err != nil {
+		t.Fatal(err)
+	}
+	job, _, err := cp.p.submit(cp.sub(t, 1, "新标题"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	job = waitContribStage(t, cp.p, job.ID, contribStageAwaitingReview)
+	draft, _ := cp.site.GetNews(context.Background(), job.NewsID)
+	cp.site.mu.Lock()
+	cp.site.news[17] = foodTalksNewsDetail{ID: 17, Title: "原来的标题", Content: draft.Content, PublishStatus: 1}
+	cp.site.mu.Unlock()
+	if _, err := cp.p.approve(job.ID, job.Version, job.CardBatch, "ou_reviewer"); err != nil {
+		t.Fatal(err)
+	}
+	held := waitContribStage(t, cp.p, job.ID, contribStageAwaitingReview)
+	if held.Duplicate == nil || held.Duplicate.Kind != "相同正文" || held.CardMessageID != job.CardMessageID || held.CardBatch == job.CardBatch || cp.cards.sentCount() != 1 || !strings.Contains(fmt.Sprint(cp.p.card(held)), "/news/17") {
+		t.Fatalf("疑似同文必须留原卡让人复核 %+v", held.Duplicate)
+	}
+	if _, err := cp.p.approve(job.ID, job.Version, job.CardBatch, "ou_reviewer"); err == nil {
+		t.Fatal("旧按钮越过新提示")
+	}
+	if _, err := cp.p.approve(job.ID, job.Version, held.CardBatch, "ou_reviewer"); err != nil {
+		t.Fatal(err)
+	}
+	live := waitContribStage(t, cp.p, job.ID, contribStagePublished)
+	testItems, err := p.publishedCandidates(foodTalksSiteTest)
+	if err != nil || len(testItems) != 3 || testItems[siteRef{ID: 11}].title != "转载" || testItems[siteRef{Flash: true, ID: 11}].event != "ev" || testItems[siteRef{ID: live.NewsID}].title != "新标题" {
+		t.Fatal(testItems, err)
+	}
+	main, err := p.publishedCandidates(foodTalksSiteMain)
+	if err != nil || len(main) != 1 || main[siteRef{ID: 10}].title != "公众号" {
+		t.Fatal(main, err)
+	}
+	// 已落公开意图，上一轮返回时丢了确认，只能读回原编号。
+	old := len(cp.site.snapshot())
+	interrupted, err := cp.p.store.update(job.ID, func(j *contribJob) { j.Stage = contribStagePublishing })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = cp.p.stepPublish(interrupted); err != nil || len(cp.site.snapshot()) != old {
+		t.Fatal("重试重复写入", err)
+	}
+}
+
+func TestOpsTwoNewFlashesWithOneOriginalPublishOnlyOnce(t *testing.T) {
+	opsEnv(t)
+	t.Setenv("FLASH_AUTO_PUBLISH_TEST", "1")
+	env := newFlashTestEnv(t)
+	env.src["a1"] = flashTestSource("a1")
+	env.src["a2"] = flashTestSource("a2")
+	one, _, _ := env.p.submit("a1", "https://example.com/a1", "")
+	two, _, _ := env.p.submit("a2", "https://example.com/a1", "")
+	deadline := time.Now().Add(5 * time.Second)
+	for env.p.busy(one.ID) || env.p.busy(two.ID) {
+		if time.Now().After(deadline) {
+			t.Fatal("快讯没结束")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	jobs, _ := env.p.store.list()
+	got := map[string]int{}
+	for _, j := range jobs {
+		got[j.MachineReview]++
+		if j.MachineReview == reviewBlock && j.DuplicateOf == "" {
+			t.Fatal("未附已发稿链接")
+		}
+	}
+	if len(jobs) != 2 || len(env.site.created) != 1 || got[reviewBlock] != 1 || got[reviewPass] != 1 {
+		t.Fatal(got, len(env.site.created))
+	}
+}

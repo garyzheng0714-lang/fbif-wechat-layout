@@ -176,6 +176,8 @@ func main() {
 	publishPipe.flash = newFlashPipelineFromEnv(publishPipe, authService, publishPath)
 	// 客户投稿（contrib_line.go）：测试线、正式线各自中台下发了口令和回调钥匙才装，投稿系统专用入口各听本机一个端口。
 	publishPipe.contrib = installContribLines(publishPipe, publishPath)
+	connectSiteCatalog(publishPipe)
+	publishPipe.spotchecks = newSpotcheckWorker(publishPipe)
 	publishPipe.enableBoundedWorkers(4, 128)
 	if !feishuReviewerAllowlistConfigured() {
 		log.Printf("publish: FEISHU_REVIEWER_OPEN_IDS 未配置；卡片审核仅在群成员模式与审核群均已配置时可用，否则 fail closed")
@@ -197,6 +199,7 @@ func main() {
 		publishPipe.startCMSPublicationSync()
 		publishPipe.startExternalAutoDistribution()
 		publishPipe.startPublishEditReport()
+		publishPipe.spotchecks.start()
 	}
 	registerPublishRoutes(mux, publishPipe, authService)
 	registerFlashRoutes(mux, publishPipe, authService)

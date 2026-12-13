@@ -55,6 +55,7 @@ type foodTalksNewFlash struct {
 
 // foodTalksFlashAPI 快讯要用的几件事；生产是 *foodTalksClient，测试换成内存里的假后台。
 type foodTalksFlashAPI interface {
+	siteReader
 	CreateFlash(ctx context.Context, f foodTalksNewFlash) (int64, error)
 	GetFlash(ctx context.Context, id int64) (foodTalksFlash, error)
 	SearchFlashes(ctx context.Context, title string, size int) ([]foodTalksFlash, error)

@@ -171,7 +171,7 @@ func lifecycleVersionMatches(expected string, job publishJob) bool {
 	return expected != "" && expected == publishLifecycleCardVersion(job)
 }
 
-func (p *publishPipeline) requestUnpublish(jobID int64, actor, expectedVersion string) (publishJob, error) {
+func (p *publishPipeline) requestUnpublish(jobID int64, actor, expectedVersion string, reasons ...string) (publishJob, error) {
 	if publishWorkersPaused() {
 		job, _ := p.store.byID(jobID)
 		return job, errPublishWorkersPaused
@@ -179,8 +179,14 @@ func (p *publishPipeline) requestUnpublish(jobID int64, actor, expectedVersion s
 	now := pipelineNow(p)
 	versionMismatch := false
 	job, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
+		if current.AutoPublished && (optionalReason(reasons) == "" || strings.TrimSpace(actor) == "") {
+			return false
+		}
 		return publishUnpublishRequestEligible(current, expectedVersion, now, &versionMismatch)
 	}, func(current *publishJob) {
+		if publishJobIsAutoReprint(*current) {
+			current.PendingReason = optionalReason(reasons)
+		}
 		current.Stage = publishStageUnpublishing
 		current.FailedStage = ""
 		current.Error = ""
@@ -195,6 +201,9 @@ func (p *publishPipeline) requestUnpublish(jobID int64, actor, expectedVersion s
 		return publishJob{}, err
 	}
 	if !swapped {
+		if job.AutoPublished && optionalReason(reasons) == "" {
+			return job, fmt.Errorf("请选择下线原因")
+		}
 		return job, publishUnpublishRequestError(job, now, versionMismatch)
 	}
 	if p.spawn != nil {

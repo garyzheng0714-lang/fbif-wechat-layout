@@ -62,11 +62,13 @@ const (
 
 // publishJob 一条「公众号 → FoodTalks 网站」发布任务（字段清单来自施工图 S1）。
 type publishJob struct {
-	ID                int64    `json:"id"`
-	SourceKey         string   `json:"source_key"`                    // 归一化幂等键（normalizeSiteSourceKey）
-	SourceAliases     []string `json:"source_aliases,omitempty"`      // 抓取后解出的同文规范身份（短链↔长链去重）
-	SourceURL         string   `json:"source_url"`                    // 用户提交的原始公众号文章链接
-	OriginalSourceURL string   `json:"original_source_url,omitempty"` // 公众号「阅读原文」指向的原文地址（转载稿声明链接优先用它）
+	opsRecord
+	CrossDuplicate    *siteMatch `json:"cross_duplicate,omitempty"`
+	ID                int64      `json:"id"`
+	SourceKey         string     `json:"source_key"`                    // 归一化幂等键（normalizeSiteSourceKey）
+	SourceAliases     []string   `json:"source_aliases,omitempty"`      // 抓取后解出的同文规范身份（短链↔长链去重）
+	SourceURL         string     `json:"source_url"`                    // 用户提交的原始公众号文章链接
+	OriginalSourceURL string     `json:"original_source_url,omitempty"` // 公众号「阅读原文」指向的原文地址（转载稿声明链接优先用它）
 	// OriginalSourceTitle 抓回原文核验过正文后记下的原文真标题，转载声明《》里用；
 	// OriginalSourceTitleURL 是它所属的原文链接，与 OriginalSourceURL 对不上就作废（见 publishOriginalTitleForRender）。
 	OriginalSourceTitle    string `json:"original_source_title,omitempty"`
@@ -407,6 +409,9 @@ func (s *publishJobStore) createSeeded(sourceKey, sourceURL string, seed func(*p
 	if seed != nil {
 		seed(&job)
 	}
+	if publishJobIsAutoReprint(job) {
+		job.AutoIntake = loadOpsPolicy(opsReprint, job.FoodTalksSite).enabled
+	}
 	for _, j := range doc.Jobs {
 		if publishJobHasSourceKey(j, job.FoodTalksSite, sourceKey) {
 			return j, false, nil
@@ -578,7 +583,22 @@ func (s *publishJobStore) updateIfLocked(id int64, predicate func(publishJob) bo
 		if !predicate(doc.Jobs[i]) {
 			return doc.Jobs[i], false, false, nil
 		}
+		was := doc.Jobs[i].Stage
 		mutate(&doc.Jobs[i])
+		j := &doc.Jobs[i]
+		if publishJobIsAutoReprint(*j) {
+			if j.StageRetries > 0 || j.Stage == publishStageFailed || was == publishStageFailed {
+				j.Retried = true
+			}
+			if j.Stage == publishStagePublished && j.ReviewedBy == publishAutoPublishActor && j.PublishedAt != "" && j.PublicationAction != publishPublicationActionManualCMS {
+				j.published(j.PublishedAt)
+			}
+			if j.Stage == publishStageOffline && j.UnpublishedAt != "" && was != j.Stage && j.PublicationAction == publishPublicationActionUnpublish {
+				j.offline(j.PublicationActor, j.UnpublishedAt)
+				at, _ := time.Parse(time.RFC3339, j.UnpublishedAt)
+				reprintSafety(doc.Jobs, at).stopIfNeeded(&j.opsRecord, at)
+			}
+		}
 		now := time.Now().UTC().Format(time.RFC3339)
 		doc.Jobs[i].UpdatedAt = now
 		if doc.Jobs[i].Stage == publishStageAwaitingReview && doc.Jobs[i].ReviewEnteredAt == "" {
