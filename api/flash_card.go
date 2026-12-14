@@ -48,14 +48,18 @@ func reviewCardFingerprint(card map[string]any) string {
 }
 
 func buildFlashCard(job flashJob, now time.Time, site string) map[string]any {
-	return composeFlashCard(job, false, site)
+	card := composeFlashCard(job, false, site, false)
+	if feishuCardElementCount(card) > feishuCardElementLimit {
+		card = composeFlashCard(job, false, site, true)
+	}
+	return card
 }
 
 func buildFlashEditCard(job flashJob, site string) map[string]any {
-	return composeFlashCard(job, true, site)
+	return composeFlashCard(job, true, site, false)
 }
 
-func composeFlashCard(job flashJob, editing bool, site string) map[string]any {
+func composeFlashCard(job flashJob, editing bool, site string, compact bool) map[string]any {
 	var elements []any
 	md := func(content string) {
 		elements = append(elements, map[string]any{"tag": "div", "text": map[string]any{"tag": "lark_md", "content": content}})
@@ -127,6 +131,11 @@ func composeFlashCard(job flashJob, editing bool, site string) map[string]any {
 	}
 	if !editing && job.AutoIntake && job.Stage == flashStageAwaitingReview {
 		elements = append(elements, opsReasonForm(job.ID, flashCardButton("不发", "default", flashCardActionReject, job), false))
+	}
+	if !editing {
+		if version := flashFeedbackVersion(job); version != "" {
+			elements = append(elements, siteFeedbackCardElements(opsFlash, job.ID, version, compact)...)
+		}
 	}
 	elements = appendOpsPause(elements, opsFlash, job.ID, job.PausedAt)
 	subtitle := flashStageLabel(job.Stage) + " #" + strconv.FormatInt(job.ID, 10)

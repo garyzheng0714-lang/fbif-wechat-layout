@@ -76,6 +76,9 @@ func feishuWSCardActionHandler(p *publishPipeline) func(ctx context.Context, eve
 		if event != nil && event.Event != nil && event.Event.Action != nil {
 			formValue = event.Event.Action.FormValue
 		}
+		if out, handled := p.siteFeedbackCardAction(ctx, feishuWSFeedbackEvent(event, openID, chatID, rawValue, formValue)); handled {
+			return &callback.CardActionTriggerResponse{Toast: &callback.Toast{Type: out.toastType, Content: out.toastContent}}, nil
+		}
 		out := p.reviewCardActionWithinSLA(ctx, openID, chatID, rawValue, formValue)
 		log.Printf("publish: 飞书长连接收到卡片动作 operator=%s → %s（%s）", openID, out.toastType, out.toastContent)
 		resp := &callback.CardActionTriggerResponse{
@@ -110,4 +113,22 @@ func feishuWSEventParams(event *callback.CardActionTriggerEvent) (openID, chatID
 		}
 	}
 	return openID, chatID, rawValue
+}
+
+// feishuWSFeedbackEvent 长连接事件 → 站点反馈要的字段：事件编号、产生时间在事件头，回调凭证在事件体。
+func feishuWSFeedbackEvent(event *callback.CardActionTriggerEvent, openID, chatID string, rawValue json.RawMessage, formValue map[string]any) siteFeedbackEvent {
+	ev := siteFeedbackEvent{actor: openID, chat: chatID, value: rawValue, form: formValue}
+	if event == nil {
+		return ev
+	}
+	if event.EventV2Base != nil && event.EventV2Base.Header != nil {
+		ev.eventID, ev.createTime = event.EventV2Base.Header.EventID, event.EventV2Base.Header.CreateTime
+	}
+	if event.Event != nil {
+		ev.callbackToken = event.Event.Token
+		if event.Event.Action != nil {
+			ev.name = event.Event.Action.Name
+		}
+	}
+	return ev
 }

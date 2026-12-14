@@ -131,6 +131,9 @@ func composeReviewBatchCard(jobs []publishJob, icons reviewCardIcons, compact bo
 				elements = append(elements, opsReasonForm(job.ID, action, true))
 			}
 		}
+		if version := reprintFeedbackVersion(job); version != "" {
+			elements = append(elements, siteFeedbackCardElements(opsReprint, job.ID, version, compact)...)
+		}
 		if job.AutoPublished && job.Stage == publishStageOffline {
 			elements = append(elements, map[string]any{"tag": "markdown", "content": "下线原因：" + reasonLabel(job.UnpublishReason)})
 		}
@@ -724,6 +727,9 @@ func buildReviewPendingCard(job publishJob, coverImgKey string) map[string]any {
 		elements = append(elements, details)
 	}
 	elements = append(elements, buttons)
+	if version := reprintFeedbackVersion(job); version != "" {
+		elements = append(elements, siteFeedbackCardElements(opsReprint, job.ID, version, false)...)
+	}
 	headerTemplate := "blue"
 	headerTagColor := "yellow"
 	headerTagText := reviewPendingStatusText(job)
@@ -835,8 +841,8 @@ func buildReviewDoneCard(job publishJob) map[string]any {
 		return buildReviewBatchCard([]publishJob{job})
 	}
 	published := job.Stage == publishStagePublished
-	if published && autoReprintUnpublishUnlimited(job) {
-		// 重复点击回传终态时也保留原卡的必选下线原因表单。
+	if published && (autoReprintUnpublishUnlimited(job) || reprintFeedbackVersion(job) != "") {
+		// 重复点击回传终态时也保留原卡的必选下线原因和反馈表单。
 		return buildReviewBatchCard([]publishJob{job})
 	}
 	offline := job.Stage == publishStageOffline

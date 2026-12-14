@@ -1,0 +1,593 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestFlashFeedbackVersionEligibility(t *testing.T) {
+	base := func() flashJob {
+		return flashJob{
+			ID: 31, FoodTalksSite: foodTalksSiteTest, Version: 2,
+			Stage:     flashStageAwaitingReview,
+			opsRecord: opsRecord{AutoIntake: true},
+		}
+	}
+	cases := []struct {
+		name string
+		mod  func(*flashJob)
+		want string
+	}{
+		{"测试站自动来源待审核", func(j *flashJob) {}, "2"},
+		{"历史空站点按测试站待审核", func(j *flashJob) { j.FoodTalksSite = ""; j.Version = 1 }, "1"},
+		{"测试站自动发布", func(j *flashJob) { j.Stage = flashStagePublished; j.AutoPublished = true }, "2"},
+		{"测试站人工发布不加反馈", func(j *flashJob) { j.Stage = flashStagePublished; j.AutoPublished = false }, ""},
+		{"非自动来源待审核", func(j *flashJob) { j.AutoIntake = false }, ""},
+		{"非自动来源且标已自动发布", func(j *flashJob) { j.AutoIntake = false; j.Stage = flashStagePublished; j.AutoPublished = true }, ""},
+		{"正式站待审核", func(j *flashJob) { j.FoodTalksSite = flashProduction }, ""},
+		{"正式站自动发布", func(j *flashJob) {
+			j.FoodTalksSite = flashProduction
+			j.Stage = flashStagePublished
+			j.AutoPublished = true
+		}, ""},
+		{"未知站点", func(j *flashJob) { j.FoodTalksSite = "staging" }, ""},
+		{"版本号为0", func(j *flashJob) { j.Version = 0 }, ""},
+		{"版本号为负", func(j *flashJob) { j.Version = -1 }, ""},
+	}
+	for _, stage := range []string{
+		flashStageQueued, flashStageWriting, flashStageChecking, flashStagePublishing,
+		flashStageUnpublishing, flashStageOffline, flashStageRejected, flashStageSkipped, flashStageFailed,
+	} {
+		stage := stage
+		cases = append(cases, struct {
+			name string
+			mod  func(*flashJob)
+			want string
+		}{"其他状态_" + stage, func(j *flashJob) { j.Stage = stage; j.AutoPublished = true }, ""})
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			j := base()
+			tc.mod(&j)
+			if got := flashFeedbackVersion(j); got != tc.want {
+				t.Fatalf("flashFeedbackVersion = %q, want %q (job=%+v)", got, tc.want, j)
+			}
+		})
+	}
+}
+
+func TestReprintFeedbackVersionEligibility(t *testing.T) {
+	base := func() publishJob {
+		return publishJob{
+			ID: 72, Flow: publishFlowAutoReprint,
+			FoodTalksSite: foodTalksSiteTest, StagingTarget: foodTalksSiteTest,
+			Stage: publishStageAwaitingReview, RiskLevel: publishRiskPass,
+			ContentHash: "abc", ContentVersion: 1,
+			opsRecord: opsRecord{AutoIntake: true},
+		}
+	}
+	wantVer := publishReviewCardVersion(base())
+	if wantVer == "" {
+		t.Fatal("测试样本应有有效审核卡版本")
+	}
+	cases := []struct {
+		name string
+		mod  func(*publishJob)
+		want string
+	}{
+		{"测试站自动转载待审核", func(j *publishJob) {}, wantVer},
+		{"测试站空StagingTarget待审核", func(j *publishJob) { j.StagingTarget = "" }, wantVer},
+		{"测试站自动转载风险提醒待审核", func(j *publishJob) { j.RiskLevel = publishRiskWarning }, ""},
+		{"测试站自动转载已自动发布", func(j *publishJob) { j.Stage = publishStagePublished; j.AutoPublished = true }, wantVer},
+		{"测试站自动转载人工发布不加反馈", func(j *publishJob) { j.Stage = publishStagePublished; j.AutoPublished = false }, ""},
+		{"非自动来源待审核", func(j *publishJob) { j.AutoIntake = false }, ""},
+		{"非自动来源已自动发布", func(j *publishJob) { j.AutoIntake = false; j.Stage = publishStagePublished; j.AutoPublished = true }, ""},
+		{"普通文章不是自动转载", func(j *publishJob) { j.Flow = "" }, ""},
+		{"正式站空站点自动转载", func(j *publishJob) { j.FoodTalksSite = foodTalksSiteMain; j.StagingTarget = "" }, ""},
+		{"正式站显式站点", func(j *publishJob) { j.FoodTalksSite = "production" }, ""},
+		{"草稿锚点指向正式站", func(j *publishJob) { j.StagingTarget = "production" }, ""},
+		{"风险未完成无版本", func(j *publishJob) { j.RiskLevel = "" }, ""},
+	}
+	for _, stage := range []string{
+		publishStageCreated, publishStageFetching, publishStageRendering, publishStageStaging,
+		publishStagePublicizing, publishStageUnpublishing, publishStageOffline,
+		publishStageRepublishing, publishStageRejected, publishStageSupersededDuplicate,
+		publishStageFailed, publishStageAbandoned, publishStageReconciliationRequired,
+	} {
+		stage := stage
+		cases = append(cases, struct {
+			name string
+			mod  func(*publishJob)
+			want string
+		}{"其他状态_" + stage, func(j *publishJob) { j.Stage = stage; j.AutoPublished = true }, ""})
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			j := base()
+			tc.mod(&j)
+			want := tc.want
+			if tc.name == "测试站自动转载风险提醒待审核" {
+				want = publishReviewCardVersion(j)
+			}
+			if got := reprintFeedbackVersion(j); got != want {
+				t.Fatalf("reprintFeedbackVersion = %q, want %q (stage=%s site=%q flow=%q)", got, want, j.Stage, j.FoodTalksSite, j.Flow)
+			}
+		})
+	}
+}
+
+func TestSiteFeedbackCardOptionsMatchBackendSets(t *testing.T) {
+	for _, line := range []string{opsFlash, opsReprint} {
+		opts := siteFeedbackCardOptionsForLine(line)
+		backend := siteFeedbackOpinions[line]
+		if len(opts) != len(backend) {
+			t.Fatalf("%s 选项数量与后端不一致：card=%d backend=%d", line, len(opts), len(backend))
+		}
+		seen := map[string]bool{}
+		for _, opt := range opts {
+			if !backend[opt.code] || seen[opt.code] || opt.label == "" {
+				t.Fatalf("%s 非法或重复选项：%+v", line, opt)
+			}
+			seen[opt.code] = true
+		}
+	}
+	if len(siteFeedbackMissedCardOptions) != len(siteFeedbackMissedOpinions) {
+		t.Fatalf("补报选项数量与后端不一致：%d vs %d", len(siteFeedbackMissedCardOptions), len(siteFeedbackMissedOpinions))
+	}
+	seen := map[string]bool{}
+	for _, opt := range siteFeedbackMissedCardOptions {
+		if !siteFeedbackMissedOpinions[opt.code] || seen[opt.code] || opt.label == "" {
+			t.Fatalf("补报非法或重复选项：%+v", opt)
+		}
+		seen[opt.code] = true
+	}
+	wantLabels := map[string]string{
+		"right": "选得准", "ordinary": "不算热点", "digest": "只够简报",
+		"not_flash": "不适合发快讯", "not_reprint": "不适合转载",
+		"weak": "内容太水", "advert": "广告味重", "edit": "成稿要改", "other": "其他",
+	}
+	for _, line := range []string{opsFlash, opsReprint} {
+		for _, opt := range siteFeedbackCardOptionsForLine(line) {
+			if opt.label != wantLabels[opt.code] {
+				t.Fatalf("%s 选项 %q 文案为 %q，期望 %q", line, opt.code, opt.label, wantLabels[opt.code])
+			}
+		}
+	}
+}
+
+func TestFlashCardFeedbackStatesAndIsolation(t *testing.T) {
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, beijing)
+	makeFlash := func(id int64, stage string, autoIntake, autoPublished bool) flashJob {
+		return flashJob{
+			ID: id, FoodTalksSite: foodTalksSiteTest, Version: 2, Stage: stage,
+			opsRecord: opsRecord{AutoIntake: autoIntake, AutoPublished: autoPublished},
+			Draft: &flashDraft{
+				Title:  "样本品牌推出新品",
+				Body:   []string{"第一段正文。", "第二段正文。"},
+				Source: flashDraftSource{Name: "样本媒体", Title: "原文标题", URL: "https://example.com/src"},
+			},
+			FlashURL: fmt.Sprintf("https://test.foodtalks.cn/flash/%d", id),
+		}
+	}
+
+	for _, tc := range []struct {
+		name          string
+		stage         string
+		autoPublished bool
+		opsFormAction string
+	}{
+		{"待审核自动来源快讯", flashStageAwaitingReview, false, flashCardActionReject},
+		{"已自动发布快讯", flashStagePublished, true, flashCardActionUnpublish},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			j := makeFlash(42, tc.stage, true, tc.autoPublished)
+			card := buildFlashCard(j, now, foodTalksSiteLabel(foodTalksSiteTest))
+			assertCardFormsValidAndUnique(t, card)
+			if n := feishuCardElementCount(card); n > feishuCardElementLimit {
+				t.Fatalf("快讯卡元素超上限：%d", n)
+			}
+			forms := cardRootForms(card)
+			if len(forms) != 2 {
+				t.Fatalf("原卡应有独立的不发/下线表单与反馈表单，实际 %d 个：%s", len(forms), cardJSON(t, card))
+			}
+			var opsForm, fbForm map[string]any
+			for _, f := range forms {
+				switch f["name"] {
+				case "ops_form_42":
+					opsForm = f
+				case "ops_feedback_form_flash_42":
+					fbForm = f
+				}
+			}
+			if opsForm == nil || fbForm == nil {
+				t.Fatalf("未分离不发/下线表单与反馈表单：%v", forms)
+			}
+			if !strings.Contains(cardJSON(t, opsForm), `"action":"`+tc.opsFormAction+`"`) {
+				t.Fatalf("原不发/下线表单缺少 %s：%s", tc.opsFormAction, cardJSON(t, opsForm))
+			}
+			assertFeedbackFormContract(t, card, fbForm, opsFlash, 42, "2")
+		})
+	}
+
+	// 编辑中、正式站、非自动来源、人工发布、其他状态均不能出现反馈区。
+	excluded := map[string]map[string]any{
+		"编辑中":  buildFlashEditCard(makeFlash(42, flashStageAwaitingReview, true, false), "FoodTalks 测试站"),
+		"非自动":  buildFlashCard(makeFlash(43, flashStageAwaitingReview, false, false), now, "FoodTalks 测试站"),
+		"人工发布": buildFlashCard(makeFlash(44, flashStagePublished, true, false), now, "FoodTalks 测试站"),
+		"已下线":  buildFlashCard(makeFlash(45, flashStageOffline, true, true), now, "FoodTalks 测试站"),
+		"已拒绝":  buildFlashCard(makeFlash(46, flashStageRejected, true, false), now, "FoodTalks 测试站"),
+		"失败":   buildFlashCard(makeFlash(47, flashStageFailed, true, false), now, "FoodTalks 测试站"),
+		"检查中":  buildFlashCard(makeFlash(48, flashStageChecking, true, false), now, "FoodTalks 测试站"),
+	}
+	prod := makeFlash(49, flashStageAwaitingReview, true, false)
+	prod.FoodTalksSite = flashProduction
+	excluded["正式站待审核"] = buildFlashCard(prod, now, "FoodTalks")
+	prodAuto := makeFlash(50, flashStagePublished, true, true)
+	prodAuto.FoodTalksSite = flashProduction
+	excluded["正式站自动发布"] = buildFlashCard(prodAuto, now, "FoodTalks")
+	noVer := makeFlash(51, flashStageAwaitingReview, true, false)
+	noVer.Version = 0
+	excluded["无版本号"] = buildFlashCard(noVer, now, "FoodTalks 测试站")
+
+	for name, card := range excluded {
+		body := cardJSON(t, card)
+		for _, forbidden := range []string{siteFeedbackActionOpinion, siteFeedbackActionBasis, siteFeedbackActionMissed, "ops_feedback_form_"} {
+			if strings.Contains(body, forbidden) {
+				t.Fatalf("%s 不应出现 %q：%s", name, forbidden, body)
+			}
+		}
+	}
+
+	// 极端长快讯超 200 元素时自动降级紧凑反馈（收起反馈表单，保留查看依据）。
+	huge := makeFlash(52, flashStageAwaitingReview, true, false)
+	for i := 0; i < 82; i++ {
+		huge.Draft.Body = append(huge.Draft.Body, fmt.Sprintf("第 %d 段", i))
+	}
+	if feishuCardElementCount(composeFlashCard(huge, false, "FoodTalks 测试站", false)) <= feishuCardElementLimit {
+		t.Fatal("样本应先在常规态超出 200 元素以触发紧凑降级")
+	}
+	compactCard := buildFlashCard(huge, now, "FoodTalks 测试站")
+	if n := feishuCardElementCount(compactCard); n > feishuCardElementLimit {
+		t.Fatalf("超长快讯紧凑降级后仍超 200：%d", n)
+	}
+	compactBody := cardJSON(t, compactCard)
+	if strings.Contains(compactBody, "ops_feedback_form_flash_52") || !strings.Contains(compactBody, `"action":"`+siteFeedbackActionBasis+`"`) {
+		t.Fatalf("紧凑快讯卡应收起反馈表单并保留查看依据：%s", compactBody)
+	}
+}
+
+func TestReprintCardFeedbackStatesMultiArticleAndCompact(t *testing.T) {
+	t.Setenv("AUTH_SESSION_SECRET", "feedback-card-test-secret")
+	makeReprint := func(id int64, stage string, autoIntake, autoPublished bool) publishJob {
+		j := reviewCardTestJob(stage)
+		j.ID = id
+		j.Flow = publishFlowAutoReprint
+		j.FoodTalksSite = foodTalksSiteTest
+		j.StagingTarget = foodTalksSiteTest
+		j.RiskLevel = publishRiskPass
+		j.ContentHash = fmt.Sprintf("hash-%d", id)
+		j.ContentVersion = 1
+		j.AutoIntake = autoIntake
+		j.AutoPublished = autoPublished
+		if autoPublished {
+			j.UnpublishPolicySet = true
+			j.UnpublishWindowHours = autoReprintUnpublishHours
+		}
+		return j
+	}
+
+	// 单篇待审核 & 单篇已自动发布（含 buildReviewDoneCard 和 buildReviewPendingCard）。
+	awaiting := makeReprint(101, publishStageAwaitingReview, true, false)
+	autoPub := makeReprint(102, publishStagePublished, true, true)
+	for _, tc := range []struct {
+		name string
+		job  publishJob
+		card map[string]any
+	}{
+		{"批量卡待审核转载", awaiting, buildReviewBatchCard([]publishJob{awaiting})},
+		{"批量卡已自动发布转载", autoPub, buildReviewBatchCard([]publishJob{autoPub})},
+		{"终态卡已自动发布转载", autoPub, buildReviewDoneCard(autoPub)},
+		{"单篇待审核兜底卡", awaiting, buildReviewPendingCard(awaiting, awaiting.ReviewCoverImgKey)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assertCardFormsValidAndUnique(t, tc.card)
+			if n := feishuCardElementCount(tc.card); n > feishuCardElementLimit {
+				t.Fatalf("元素超上限：%d", n)
+			}
+			var fbForm map[string]any
+			wantFormName := siteFeedbackFormName(opsReprint, tc.job.ID)
+			for _, f := range cardRootForms(tc.card) {
+				if f["name"] == wantFormName {
+					fbForm = f
+				}
+			}
+			if fbForm == nil {
+				t.Fatalf("缺少反馈表单 %s：%s", wantFormName, cardJSON(t, tc.card))
+			}
+			assertFeedbackFormContract(t, tc.card, fbForm, opsReprint, tc.job.ID, reprintFeedbackVersion(tc.job))
+		})
+	}
+
+	// 排除场景：正式站转载、普通文章、非自动来源、人工发布、已下线、已拒绝、客户投稿卡。
+	prodReprint := makeReprint(201, publishStageAwaitingReview, true, false)
+	prodReprint.FoodTalksSite, prodReprint.StagingTarget = foodTalksSiteMain, ""
+	normalArticle := makeReprint(202, publishStageAwaitingReview, true, false)
+	normalArticle.Flow = ""
+	nonAuto := makeReprint(203, publishStageAwaitingReview, false, false)
+	humanPub := makeReprint(204, publishStagePublished, true, false)
+	offline := makeReprint(205, publishStageOffline, true, true)
+	rejected := makeReprint(206, publishStageRejected, true, false)
+	noRisk := makeReprint(207, publishStageAwaitingReview, true, false)
+	noRisk.RiskLevel = ""
+
+	contribCard := buildContribCard(contribJob{
+		ID: 1, Version: 1, Stage: contribStageAwaitingReview,
+		Content: contribContent{Title: "客户投稿测试"},
+		Risk:    &publishRiskAssessment{Level: publishRiskPass},
+	}, contribLine{name: "test", label: "FoodTalks 测试站", cardTemplate: "wathet", site: foodTalksSiteTest}, "https://example.com/preview")
+
+	for name, card := range map[string]map[string]any{
+		"正式站转载":  buildReviewBatchCard([]publishJob{prodReprint}),
+		"普通文章":   buildReviewBatchCard([]publishJob{normalArticle}),
+		"非自动转载":  buildReviewBatchCard([]publishJob{nonAuto}),
+		"人工发布转载": buildReviewBatchCard([]publishJob{humanPub}),
+		"已下线转载":  buildReviewBatchCard([]publishJob{offline}),
+		"不发转载":   buildReviewBatchCard([]publishJob{rejected}),
+		"风险未完成":  buildReviewBatchCard([]publishJob{noRisk}),
+		"客户投稿卡":  contribCard,
+	} {
+		body := cardJSON(t, card)
+		for _, forbidden := range []string{siteFeedbackActionOpinion, siteFeedbackActionBasis, siteFeedbackActionMissed, "ops_feedback_form_"} {
+			if strings.Contains(body, forbidden) {
+				t.Fatalf("%s 不应出现 %q：%s", name, forbidden, body)
+			}
+		}
+	}
+
+	// 多篇转载卡按稿件隔离：2 篇和 3 篇各有独立 form，name 全局唯一，不超 200 元素。
+	multi := []publishJob{
+		makeReprint(301, publishStageAwaitingReview, true, false),
+		makeReprint(302, publishStagePublished, true, true),
+		makeReprint(303, publishStageAwaitingReview, true, false),
+	}
+	multiCard := buildReviewBatchCard(multi)
+	assertCardFormsValidAndUnique(t, multiCard)
+	if n := feishuCardElementCount(multiCard); n > feishuCardElementLimit {
+		t.Fatalf("3 篇测试站转载卡超上限：%d", n)
+	}
+	rootForms := cardRootForms(multiCard)
+	if len(rootForms) != 6 {
+		t.Fatalf("3 篇应各有 1 个原因表单 + 1 个反馈表单共 6 个，实际 %d 个", len(rootForms))
+	}
+	byName := map[string]map[string]any{}
+	for _, f := range rootForms {
+		byName[fmt.Sprint(f["name"])] = f
+	}
+	for _, j := range multi {
+		fbForm := byName[siteFeedbackFormName(opsReprint, j.ID)]
+		if fbForm == nil {
+			t.Fatalf("多篇卡缺少 #%d 的独立反馈表单", j.ID)
+		}
+		assertFeedbackFormContract(t, multiCard, fbForm, opsReprint, j.ID, reprintFeedbackVersion(j))
+	}
+
+	// 4 篇和 5 篇测试站转载卡常规态超 200 元素 -> 自动进紧凑模式并守住 200 上限。
+	icons := reviewCardTestIconKeys(t)
+	for _, count := range []int{4, 5} {
+		var crowd []publishJob
+		for i := 0; i < count; i++ {
+			crowd = append(crowd, makeReprint(int64(401+i), publishStageAwaitingReview, true, false))
+		}
+		if feishuCardElementCount(composeReviewBatchCard(crowd, nil, false)) <= feishuCardElementLimit || !reviewBatchCardCompact(crowd) {
+			t.Fatalf("%d 篇转载卡常规态应超过 200 才能测紧凑模式", count)
+		}
+		card := buildReviewBatchCardWithIcons(crowd, icons)
+		assertCardFormsValidAndUnique(t, card)
+		if n := feishuCardElementCount(card); n > feishuCardElementLimit {
+			t.Fatalf("%d 篇紧凑转载卡仍超过 200：%d", count, n)
+		}
+		body := cardJSON(t, card)
+		if strings.Contains(body, "ops_feedback_form_") || strings.Contains(body, reviewCardIconField) {
+			t.Fatalf("%d 篇紧凑卡应收起反馈表单且不留图标标记：%s", count, body)
+		}
+		for _, j := range crowd {
+			if !strings.Contains(body, fmt.Sprintf(`"action":"%s","job_id":%d,"line":"reprint","version":"%s"`, siteFeedbackActionBasis, j.ID, reprintFeedbackVersion(j))) {
+				t.Fatalf("%d 篇紧凑卡缺少 #%d 的查看依据按钮：%s", count, j.ID, body)
+			}
+		}
+	}
+}
+
+func assertFeedbackFormContract(t *testing.T, card, fbForm map[string]any, line string, jobID int64, version string) {
+	t.Helper()
+	// 1. 反馈表单内的 select / input / submit button 字段名、必填、字数限制和动作值。
+	var opinionNode, noteNode, submitNode map[string]any
+	walkCardNodes(fbForm, func(m map[string]any) {
+		switch m["tag"] {
+		case "select_static":
+			opinionNode = m
+		case "input":
+			noteNode = m
+		case "button":
+			if m["form_action_type"] == "submit" {
+				submitNode = m
+			}
+		}
+	})
+	wantOpinionName := "opinion_" + line + "_" + strconv.FormatInt(jobID, 10)
+	wantNoteName := "note_" + line + "_" + strconv.FormatInt(jobID, 10)
+	if opinionNode == nil || opinionNode["name"] != wantOpinionName || opinionNode["required"] != true {
+		t.Fatalf("意见下拉不符合协议：%#v", opinionNode)
+	}
+	if noteNode == nil || noteNode["name"] != wantNoteName || noteNode["required"] != false || noteNode["max_length"] != siteFeedbackNoteMaxRunes {
+		t.Fatalf("理由输入框不符合协议：%#v", noteNode)
+	}
+	if submitNode == nil || submitNode["name"] != siteFeedbackSubmitName(line, jobID) {
+		t.Fatalf("提交按钮不符合协议：%#v", submitNode)
+	}
+	assertCallbackValue(t, submitNode, siteFeedbackActionOpinion, line, jobID, version)
+
+	// 2. 查看依据按钮必须在所有 form 之外，且带同一组 action/line/job_id/version。
+	if strings.Contains(cardJSON(t, fbForm), siteFeedbackActionBasis) {
+		t.Fatalf("查看依据按钮不应放进反馈表单里（会被 required 拦住）：%s", cardJSON(t, fbForm))
+	}
+	var basisFound bool
+	for _, rootEl := range card["body"].(map[string]any)["elements"].([]any) {
+		m, _ := rootEl.(map[string]any)
+		if m["tag"] == "form" {
+			if strings.Contains(cardJSON(t, m), siteFeedbackActionBasis) {
+				t.Fatalf("查看依据按钮不应出现在任何 form 内：%s", cardJSON(t, m))
+			}
+			continue
+		}
+		walkCardNodes(m, func(node map[string]any) {
+			if node["tag"] == "button" && strings.Contains(cardJSON(t, node), `"action":"`+siteFeedbackActionBasis+`"`) {
+				val := callbackValueMap(t, node)
+				if val["line"] == line && coerceFeishuJobID(val["job_id"]) == jobID {
+					assertCallbackValue(t, node, siteFeedbackActionBasis, line, jobID, version)
+					basisFound = true
+				}
+			}
+		})
+	}
+	if !basisFound {
+		t.Fatalf("卡片缺少 %s #%d 的查看依据按钮：%s", line, jobID, cardJSON(t, card))
+	}
+
+	// 3. 核对每个选项都能通过后端 fillSiteFeedbackForm 校验。
+	opts, _ := opinionNode["options"].([]any)
+	if len(opts) != len(siteFeedbackOpinions[line]) {
+		t.Fatalf("选项个数不对：%d", len(opts))
+	}
+	for _, rawOpt := range opts {
+		code := fmt.Sprint(rawOpt.(map[string]any)["value"])
+		req := siteFeedbackRequest{Action: siteFeedbackActionOpinion, Line: line, JobID: jobID, Version: version}
+		if why := fillSiteFeedbackForm(&req, map[string]any{wantOpinionName: code, wantNoteName: "一句理由"}); why != "" {
+			t.Fatalf("选项 %q 未通过后端表单校验：%s", code, why)
+		}
+		if req.Opinion != code || req.Note != "一句理由" {
+			t.Fatalf("后端解析字段不对：%+v", req)
+		}
+	}
+}
+
+func assertCallbackValue(t *testing.T, button map[string]any, action, line string, jobID int64, version string) {
+	t.Helper()
+	val := callbackValueMap(t, button)
+	if len(val) != 4 || val["action"] != action || val["line"] != line || val["version"] != version {
+		t.Fatalf("回调 value 不符：%#v", val)
+	}
+	rawNum, ok := val["job_id"].(float64)
+	if !ok || int64(rawNum) != jobID {
+		t.Fatalf("job_id 应为 JSON 数字 %d，实际 %#v", jobID, val["job_id"])
+	}
+}
+
+func callbackValueMap(t *testing.T, button map[string]any) map[string]any {
+	t.Helper()
+	raw, err := json.Marshal(button)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Behaviors []struct {
+			Type  string         `json:"type"`
+			Value map[string]any `json:"value"`
+		} `json:"behaviors"`
+	}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range decoded.Behaviors {
+		if b.Type == "callback" {
+			return b.Value
+		}
+	}
+	t.Fatalf("按钮缺少 callback behavior：%s", raw)
+	return nil
+}
+
+func cardRootForms(card map[string]any) []map[string]any {
+	body, _ := card["body"].(map[string]any)
+	elements, _ := body["elements"].([]any)
+	var forms []map[string]any
+	for _, el := range elements {
+		if m, ok := el.(map[string]any); ok && m["tag"] == "form" {
+			forms = append(forms, m)
+		}
+	}
+	return forms
+}
+
+// assertCardFormsValidAndUnique 校验飞书 Card JSON 2.0 表单硬规则：form 只在 body 根级、不可嵌套、
+// 每个 form 及表单内交互组件（select_static / input / button）都带全局唯一 name。
+func assertCardFormsValidAndUnique(t *testing.T, card map[string]any) {
+	t.Helper()
+	body, _ := card["body"].(map[string]any)
+	elements, _ := body["elements"].([]any)
+	names := map[string]bool{}
+	claim := func(kind, name string) {
+		if strings.TrimSpace(name) == "" {
+			t.Fatalf("%s 缺少 name", kind)
+		}
+		if names[name] {
+			t.Fatalf("卡片里出现重复的 form/控件 name：%q", name)
+		}
+		names[name] = true
+	}
+	for _, el := range elements {
+		root, _ := el.(map[string]any)
+		if root["tag"] != "form" {
+			walkCardNodes(root, func(m map[string]any) {
+				if m["tag"] == "form" {
+					t.Fatalf("form 只能放在卡片根级，不能被内嵌：%s", cardJSON(t, root))
+				}
+			})
+			continue
+		}
+		claim("form", fmt.Sprint(root["name"]))
+		submitCount := 0
+		for _, child := range root["elements"].([]any) {
+			walkCardNodes(child, func(m map[string]any) {
+				switch m["tag"] {
+				case "form":
+					t.Fatalf("form 不能嵌套 form：%s", cardJSON(t, root))
+				case "select_static", "input":
+					name, _ := m["name"].(string)
+					claim(fmt.Sprint(m["tag"]), name)
+				case "button":
+					name, _ := m["name"].(string)
+					claim("button", name)
+					if m["form_action_type"] == "submit" {
+						submitCount++
+					}
+				}
+			})
+		}
+		if submitCount == 0 {
+			t.Fatalf("form %q 缺少 submit 按钮", root["name"])
+		}
+	}
+}
+
+func walkCardNodes(node any, visit func(map[string]any)) {
+	switch v := node.(type) {
+	case map[string]any:
+		visit(v)
+		for _, child := range v {
+			walkCardNodes(child, visit)
+		}
+	case []any:
+		for _, child := range v {
+			walkCardNodes(child, visit)
+		}
+	case []map[string]any:
+		for _, child := range v {
+			walkCardNodes(child, visit)
+		}
+	}
+}

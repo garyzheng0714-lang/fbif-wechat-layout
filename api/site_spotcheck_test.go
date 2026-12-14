@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -44,7 +45,7 @@ func TestSpotcheckStableSamplesAndAllLinks(t *testing.T) {
 		if i > 6 {
 			line = opsReprint
 		}
-		b.Items = append(b.Items, spotcheckItem{line, int64(i), fmt.Sprintf("文章第%d条", i), fmt.Sprintf("https://example.com/%d", i)})
+		b.Items = append(b.Items, spotcheckItem{Line: line, ID: int64(i), Title: fmt.Sprintf("文章第%d条", i), Link: fmt.Sprintf("https://example.com/%d", i)})
 	}
 	card := b.card()
 	slices.Reverse(b.Items)
@@ -144,5 +145,130 @@ func TestSpotcheckDurableRetryOneAlertAndNoEmptyOrRepeatedSend(t *testing.T) {
 	restart().run(evening.Add(20 * time.Hour))
 	if attempts != 6 {
 		t.Fatal("没稿也发")
+	}
+}
+
+func TestSpotcheckTestSiteMissedFormAndProductionExclusion(t *testing.T) {
+	opsEnv(t)
+	p := newReprintTestEnv(t).pipeline
+	f := newFlashTestEnv(t)
+	p.flash = f.p
+	slot := time.Date(2026, 12, 14, 9, 30, 0, 0, beijing)
+	pubAt := slot.Add(-time.Minute)
+
+	flashDoc := flashJobDocument{Jobs: []flashJob{
+		{ID: 11, FoodTalksSite: foodTalksSiteTest, Version: 2, Stage: flashStagePublished, opsRecord: opsPublished(pubAt), Draft: &flashDraft{Title: "测试站快讯"}, FlashURL: "https://test.foodtalks.cn/flash/11"},
+		{ID: 12, FoodTalksSite: foodTalksSiteTest, Version: 1, Stage: flashStageOffline, opsRecord: opsPublished(pubAt), Draft: &flashDraft{Title: "测试站已下线快讯"}, FlashURL: "https://test.foodtalks.cn/flash/12"},
+		{ID: 13, FoodTalksSite: flashProduction, Version: 1, Stage: flashStagePublished, opsRecord: opsPublished(pubAt), Draft: &flashDraft{Title: "正式站快讯"}, FlashURL: "https://www.foodtalks.cn/flash/13"},
+	}}
+	if err := f.p.store.writeLocked(flashDoc); err != nil {
+		t.Fatal(err)
+	}
+	reprintJob := publishJob{
+		ID: 21, Flow: publishFlowAutoReprint, FoodTalksSite: foodTalksSiteTest, StagingTarget: foodTalksSiteTest,
+		Stage: publishStagePublished, RiskLevel: publishRiskPass, ContentHash: "h21", ContentVersion: 1,
+		opsRecord: opsPublished(pubAt), Title: "测试站转载", ArticleURL: "https://test.foodtalks.cn/news/21",
+	}
+	newsDoc := publishJobDocument{Jobs: []publishJob{
+		reprintJob,
+		{ID: 22, Flow: publishFlowAutoReprint, FoodTalksSite: foodTalksSiteMain, Stage: publishStagePublished, RiskLevel: publishRiskPass, opsRecord: opsPublished(pubAt), Title: "正式站转载", ArticleURL: "https://www.foodtalks.cn/news/22"},
+		{ID: 23, Flow: publishFlowAutoReprint, FoodTalksSite: foodTalksSiteTest, StagingTarget: foodTalksSiteTest, Stage: publishStageOffline, RiskLevel: publishRiskPass, opsRecord: opsPublished(pubAt), Title: "测试站已下线转载", ArticleURL: "https://test.foodtalks.cn/news/23"},
+	}}
+	if err := p.store.writeLocked(newsDoc); err != nil {
+		t.Fatal(err)
+	}
+
+	items, err := p.spotcheckItems(slot, map[string]string{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	versions := map[string]string{}
+	for _, it := range items {
+		versions[it.key()] = it.Version
+	}
+	wantReprintVer := reprintFeedbackVersion(reprintJob)
+	if len(items) != 6 || versions["flash:11"] != "2" || versions["flash:12"] != "" || versions["flash:13"] != "" ||
+		versions["reprint:21"] != wantReprintVer || versions["reprint:22"] != "" || versions["reprint:23"] != "" {
+		t.Fatalf("抽查项版本归属不对：%#v", versions)
+	}
+
+	// 纯正式站清单：不带测试期回原卡反馈提示和补报漏选表单。
+	prodOnly := spotcheckBatch{Slot: slot, Items: []spotcheckItem{
+		{Line: opsFlash, ID: 13, Title: "正式站快讯", Link: "https://www.foodtalks.cn/flash/13"},
+		{Line: opsReprint, ID: 22, Title: "正式站转载", Link: "https://www.foodtalks.cn/news/22"},
+	}}
+	prodCard := prodOnly.card()
+	for _, forbidden := range []string{siteFeedbackActionMissed, `"tag":"form"`, "补报", "原卡提交反馈"} {
+		if strings.Contains(prodCard, forbidden) {
+			t.Fatalf("纯正式站清单不应含 %q：%s", forbidden, prodCard)
+		}
+	}
+
+	// 旧记录缺少 version 字段时正常反序列化且保持为空，不出无效补报表单。
+	var legacy spotcheckBatch
+	if err := json.Unmarshal([]byte(`{"slot":"2026-12-14T01:30:00Z","items":[{"line":"flash","id":11,"title":"旧快讯","link":"https://test.foodtalks.cn/flash/11"}]}`), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	if len(legacy.Items) != 1 || legacy.Items[0].Version != "" || strings.Contains(legacy.card(), siteFeedbackActionMissed) {
+		t.Fatalf("旧记录 version 应保持空且不挂补报表单：%+v %s", legacy, legacy.card())
+	}
+
+	// 全是已下线测试稿（没有合资格版本）也不出失效的补报入口。
+	offlineOnly := spotcheckBatch{Slot: slot, Items: []spotcheckItem{
+		{Line: opsFlash, ID: 12, Title: "测试站已下线快讯", Link: "https://test.foodtalks.cn/flash/12"},
+		{Line: opsReprint, ID: 23, Title: "测试站已下线转载", Link: "https://test.foodtalks.cn/news/23"},
+	}}
+	if strings.Contains(offlineOnly.card(), siteFeedbackActionMissed) {
+		t.Fatalf("无合资格测试稿不应出补报表单：%s", offlineOnly.card())
+	}
+
+	// 混合清单（含测试站合资格稿 + 正式站稿 + 下线稿）：带回原卡提示和唯一补报表单，且顺序反转卡片字节不变。
+	mixed := spotcheckBatch{Slot: slot, Items: items}
+	raw := mixed.card()
+	slices.Reverse(mixed.Items)
+	if mixed.card() != raw {
+		t.Fatalf("反转条目顺序后抽查卡变化了")
+	}
+	var card map[string]any
+	if err := json.Unmarshal([]byte(raw), &card); err != nil {
+		t.Fatal(err)
+	}
+	assertCardFormsValidAndUnique(t, card)
+	if n := feishuCardElementCount(card); n > feishuCardElementLimit {
+		t.Fatalf("抽查卡元素超上限：%d", n)
+	}
+	if !strings.Contains(raw, "回对应原卡提交反馈") || strings.Count(raw, `"tag":"form"`) != 1 || strings.Count(raw, `"action":"`+siteFeedbackActionMissed+`"`) != 1 {
+		t.Fatalf("测试站抽查卡缺少反馈提示或唯一补报表单：%s", raw)
+	}
+	// 仅绑定到清单中一篇合资格测试稿（flash:11），绝不绑到正式站或下线稿。
+	if !strings.Contains(raw, `"line":"flash"`) || !strings.Contains(raw, `"job_id":11`) || !strings.Contains(raw, `"version":"2"`) ||
+		!strings.Contains(raw, `"name":"url_flash_11"`) || !strings.Contains(raw, `"name":"opinion_flash_11"`) || !strings.Contains(raw, `"name":"note_flash_11"`) {
+		t.Fatalf("补报绑定或控件命名不对：%s", raw)
+	}
+	for _, want := range []string{`"value":"flash"`, `"value":"reprint"`, `"value":"hot"`, `"max_length":300`, "**通读**", "https://test.foodtalks.cn/flash/11", "https://test.foodtalks.cn/news/21"} {
+		if !strings.Contains(raw, want) {
+			t.Fatalf("补报或原抽查内容缺少 %q：%s", want, raw)
+		}
+	}
+	for _, code := range []string{"flash", "reprint", "hot"} {
+		req := siteFeedbackRequest{Action: siteFeedbackActionMissed, Line: opsFlash, JobID: 11, Version: "2"}
+		if why := fillSiteFeedbackForm(&req, map[string]any{
+			"url_flash_11":     "https://example.com/missed",
+			"opinion_flash_11": code,
+			"note_flash_11":    "漏选补充",
+		}); why != "" {
+			t.Fatalf("补报选项 %q 未通过后端表单校验：%s", code, why)
+		}
+	}
+
+	// 只有转载测试稿合资格时，补报绑定到该转载测试稿。
+	reprintOnly := spotcheckBatch{Slot: slot, Items: []spotcheckItem{
+		{Line: opsFlash, ID: 13, Title: "正式站快讯", Link: "https://www.foodtalks.cn/flash/13"},
+		{Line: opsReprint, ID: 21, Title: "测试站转载", Link: "https://test.foodtalks.cn/news/21", Version: wantReprintVer},
+	}}
+	reprintCard := reprintOnly.card()
+	if !strings.Contains(reprintCard, `"line":"reprint"`) || !strings.Contains(reprintCard, `"job_id":21`) || !strings.Contains(reprintCard, `"version":"`+wantReprintVer+`"`) ||
+		!strings.Contains(reprintCard, `"name":"url_reprint_21"`) || !strings.Contains(reprintCard, `"name":"opinion_reprint_21"`) || !strings.Contains(reprintCard, `"name":"note_reprint_21"`) {
+		t.Fatalf("转载测试稿补报绑定不对：%s", reprintCard)
 	}
 }

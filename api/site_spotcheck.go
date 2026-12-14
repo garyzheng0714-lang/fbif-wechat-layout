@@ -50,10 +50,11 @@ func spotcheckBounds(now time.Time, times []int) (time.Time, time.Time) {
 }
 
 type spotcheckItem struct {
-	Line  string `json:"line"`
-	ID    int64  `json:"id"`
-	Title string `json:"title"`
-	Link  string `json:"link"`
+	Line    string `json:"line"`
+	ID      int64  `json:"id"`
+	Title   string `json:"title"`
+	Link    string `json:"link"`
+	Version string `json:"version,omitempty"`
 }
 
 func (i spotcheckItem) key() string { return fmt.Sprintf("%s:%d", i.Line, i.ID) }
@@ -137,7 +138,7 @@ func (p *publishPipeline) spotcheckItems(slot time.Time, sent map[string]string)
 			if j.Draft != nil {
 				title = j.Draft.Title
 			}
-			if err = add(j.opsRecord, spotcheckItem{opsFlash, j.ID, title, j.FlashURL}); err != nil {
+			if err = add(j.opsRecord, spotcheckItem{Line: opsFlash, ID: j.ID, Title: title, Link: j.FlashURL, Version: flashFeedbackVersion(j)}); err != nil {
 				return nil, err
 			}
 		}
@@ -148,7 +149,7 @@ func (p *publishPipeline) spotcheckItems(slot time.Time, sent map[string]string)
 	}
 	for _, j := range jobs {
 		if publishJobIsAutoReprint(j) {
-			if err = add(j.opsRecord, spotcheckItem{opsReprint, j.ID, j.Title, j.ArticleURL}); err != nil {
+			if err = add(j.opsRecord, spotcheckItem{Line: opsReprint, ID: j.ID, Title: j.Title, Link: j.ArticleURL, Version: reprintFeedbackVersion(j)}); err != nil {
 				return nil, err
 			}
 		}
@@ -159,6 +160,7 @@ func (p *publishPipeline) spotcheckItems(slot time.Time, sent map[string]string)
 // 哈希排序可复算，重试和重启不会换样本。两条线分开向上取整。
 func (b spotcheckBatch) card() string {
 	var sections []any
+	var anchor spotcheckItem
 	for _, line := range []string{opsFlash, opsReprint} {
 		label, divisor := "快讯", 5
 		if line == opsReprint {
@@ -178,6 +180,10 @@ func (b spotcheckBatch) card() string {
 		count := (len(group) + divisor - 1) / divisor
 		lines := []string{fmt.Sprintf("**%s %d 条，通读 %d 条**", label, len(group), count)}
 		for n, i := range group {
+			if anchor.Version == "" && i.ID > 0 && strings.TrimSpace(i.Version) != "" {
+				anchor = i
+				anchor.Version = strings.TrimSpace(i.Version)
+			}
 			prefix := ""
 			if n < count {
 				prefix = "**通读** "
@@ -187,6 +193,9 @@ func (b spotcheckBatch) card() string {
 		sections = append(sections, map[string]any{"tag": "markdown", "content": strings.Join(lines, "\n")})
 	}
 	sections = append(sections, map[string]any{"tag": "markdown", "content": "新闻标题请全部过一遍。发现严重事实错误请立即更正并反馈，需要下线请在原卡选原因。"})
+	if anchor.Version != "" {
+		sections = append(sections, siteFeedbackMissedElements(anchor.Line, anchor.ID, anchor.Version)...)
+	}
 	data, _ := json.Marshal(map[string]any{"schema": "2.0", "header": map[string]any{"title": feishuPlainText("FoodTalks 自动发布抽查清单 · " + b.Slot.In(beijing).Format("01-02 15:04")), "template": "wathet"}, "body": map[string]any{"elements": sections}})
 	return string(data)
 }

@@ -67,14 +67,19 @@ type feishuCardCallbackPayload struct {
 	Challenge string `json:"challenge"`
 	Token     string `json:"token"`
 	Header    struct {
-		EventType string `json:"event_type"`
-		Token     string `json:"token"`
+		EventID    string `json:"event_id"`
+		EventType  string `json:"event_type"`
+		Token      string `json:"token"`
+		CreateTime string `json:"create_time"`
 	} `json:"header"`
 	Event struct {
+		// Token 这一次回调的凭证（c- 开头），站点反馈在缺事件编号时拿它的哈希去重；和上面校验来源的 token 不是一回事。
+		Token    string `json:"token"`
 		Operator struct {
 			OpenID string `json:"open_id"`
 		} `json:"operator"`
 		Action struct {
+			Name      string          `json:"name"`
 			Value     json.RawMessage `json:"value"`
 			FormValue map[string]any  `json:"form_value"`
 		} `json:"action"`
@@ -282,6 +287,14 @@ func feishuReviewerAuthConfigured() bool {
 
 // handleReviewCardAction Webhook 模式薄壳：事件字段 → 共用业务段 → 3 秒内只回 {toast}。
 func (p *publishPipeline) handleReviewCardAction(r *http.Request, payload feishuCardCallbackPayload) map[string]any {
+	// 提意见、补报、看入选依据（site_feedback.go）不进审核核心，也不走「已受理」的兜底：只回存上了或明确失败。
+	if out, handled := p.siteFeedbackCardAction(r.Context(), siteFeedbackEvent{
+		actor: payload.Event.Operator.OpenID, chat: payload.Event.Context.OpenChatID,
+		name: payload.Event.Action.Name, value: payload.Event.Action.Value, form: payload.Event.Action.FormValue,
+		eventID: payload.Header.EventID, callbackToken: payload.Event.Token, createTime: payload.Header.CreateTime,
+	}); handled {
+		return feishuCardToast(out.toastType, out.toastContent, nil)
+	}
 	out := p.reviewCardActionWithinSLA(r.Context(), payload.Event.Operator.OpenID, payload.Event.Context.OpenChatID, payload.Event.Action.Value, payload.Event.Action.FormValue)
 	return feishuCardToast(out.toastType, out.toastContent, out.replyCard())
 }
@@ -346,6 +359,10 @@ func (p *publishPipeline) reviewCardAction(ctx context.Context, operatorOpenID, 
 
 // reviewCardActionWithForm formValue 是表单提交按钮带上来的字段（外发改稿用），其余按钮为 nil。
 func (p *publishPipeline) reviewCardActionWithForm(ctx context.Context, operatorOpenID, actionChatID string, rawValue json.RawMessage, formValue map[string]any) (out reviewCardOutcome) {
+	// 反馈按钮只由两种通路先交给 siteFeedbackCardAction；漏到这里也绝不碰发布、不发、下线。
+	if siteFeedbackActionOf(rawValue) != "" {
+		return reviewCardOutcome{toastType: "error", toastContent: "意见没有保存，请再点一次"}
+	}
 	if resume, ok := p.resumeOps(operatorOpenID, actionChatID, rawValue); ok {
 		return resume
 	}
