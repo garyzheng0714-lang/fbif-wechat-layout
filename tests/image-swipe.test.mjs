@@ -5,17 +5,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { parseHTML } from 'linkedom';
+import {
+  openEditor, loadTemplate, loadModule, clipboard, waitFor,
+  muteConsole, restoreConsole, resetWorld,
+} from './helpers/editor-host.mjs';
 
-const storage = { getItem() { return null; }, setItem() {}, removeItem() {} };
-globalThis.window = { __APP_BUILD_INFO: { build: 'test' }, localStorage: storage };
-globalThis.localStorage = storage;
-globalThis.fetch = async () => ({ ok: false, text: async () => '' });
+test.before(muteConsole);
+test.after(restoreConsole);
+test.beforeEach(resetWorld);
 
-const swipe = await import('../public/js/templates/shared/image-swipe.js?test=' + Date.now());
-const fbif = (await import('../public/js/templates/fbif.js?test=' + Date.now())).default;
-const series = (await import('../public/js/templates/foodtalks-series.js?test=' + Date.now())).default;
-const { processForCopy } = await import('../public/js/css-inline.js?test=' + Date.now());
-const { DEFAULT_RULE_CONFIG } = await import('../public/js/rule-presets.js?test-swipe=' + Date.now());
+const swipe = await loadModule('templates/shared/image-swipe.js');
+const fbif = await loadTemplate('fbif');
+const series = await loadTemplate('foodtalks-series');
+const site = await loadTemplate('foodtalks-site');
+const { processForCopy } = await loadModule('css-inline.js');
+const { DEFAULT_RULE_CONFIG } = await loadModule('rule-presets.js');
 const samples = JSON.parse(await readFile(new URL('../api/testdata/swipe-hints.json', import.meta.url), 'utf8'));
 const themeCSS = await readFile(new URL('../public/css/wx-theme.css', import.meta.url), 'utf8');
 
@@ -70,11 +75,12 @@ test('认组：原文记了组号的连成一组；飞书、Word 稿只认紧跟
 
 test('排法：照 135 滑动图结构，N 格各 100/N（不超 100%），格子之间没有空白', () => {
   const html = swipe.renderImageSwipe([1, 2, 3, 4, 5, 6].map(n => ({ n })), item => `<img src="${item.n}" />`);
-  assert.match(html, /^<section style="display: inline-block; width: 100%; vertical-align: top; overflow-x: auto; box-sizing: border-box;"><section style="overflow: hidden; width: 600%; max-width: 600% !important; box-sizing: border-box;">/);
+  assert.match(html, /^<section style="display: inline-block; width: 100%; vertical-align: top; overflow-x: auto; box-sizing: border-box;"><section data-ignore-width="" style="overflow: hidden; width: 600%; max-width: 600% !important; box-sizing: border-box;">/);
   const widths = [...html.matchAll(/display: inline-block; width: ([0-9.]+)%; vertical-align: top; box-sizing/g)].map(m => Number(m[1]));
   assert.equal(widths.length, 6);
   assert.ok(widths.reduce((a, b) => a + b, 0) <= 100, '六格加起来超过 100% 最后一格会掉到下一行');
   assert.doesNotMatch(html, />\s+</, '格子之间不能有空白字符');
+  assert.equal((html.match(/<section data-ignore-width="" style="text-align: center; margin: 0px; line-height: 0; box-sizing: border-box;"><img /g) || []).length, 6, '每格直接包 img 的段落都带 data-ignore-width=""');
 });
 
 test('FBIF 公众号：原文的滑动图排成滑动图，图注跟在后面，单张图照旧；复制进后台横滑还在', () => {
@@ -172,4 +178,98 @@ test('FoodTalks 网站（去提示）：图注里的「左右滑动查看」去�
   ]);
   const untouched = [{ k: 'img', src: 'a' }, { k: 'cap', runs: [{ type: 'txt', text: '图片来源：So Acai' }] }];
   assert.equal(swipe.withoutSwipeHints(untouched), untouched);
+});
+
+async function copyBlocksWithRealEngine(template, data) {
+  const editor = openEditor(template);
+  const before = editor.events.filter(event => event.name === 'fbif:article-session-activated').length;
+  assert.equal(await editor.api.handleBlocks(data, { isRepost: true, bodyOnly: true }), true);
+  await waitFor(
+    () => editor.events.filter(event => event.name === 'fbif:article-session-activated').length > before,
+    { message: `${template.id} 没上屏` },
+  );
+  assert.equal(await editor.api.copyContent(), true, `${template.id} 复制失败`);
+  return clipboard.writes.at(-1).html;
+}
+
+test('真实复制（两套公众号模板共用）：10 张滑动图直接父段与超宽长条留 data-ignore-width，外框与其余内容不豁免', async () => {
+  const posterNames = Array.from({ length: 10 }, (_, idx) => `poster-${idx + 1}`);
+  const data = {
+    title: '十张活动海报横滑回归',
+    blocks: [
+      img('lead-plain'),
+      txt('活动海报前的正文段落。'),
+      ...posterNames.map((name, idx) => img(name, { swipe: 1, ...(idx === 0 ? { blankBefore: true } : {}) })),
+      cap('左右滑动查看'),
+      txt('活动海报后的正文段落。'),
+      img('tail-plain'),
+    ],
+  };
+
+  for (const template of [fbif, series]) {
+    const copiedHtml = await copyBlocksWithRealEngine(template, data);
+    const { document } = parseHTML(`<div id="root">${copiedHtml}</div>`);
+    const root = document.getElementById('root');
+
+    const swipeParents = posterNames.map(name => {
+      const pic = root.querySelector(`img[src="https://mmbiz.qpic.cn/${name}/640"]`);
+      assert.ok(pic, `${template.id} 缺滑动图 ${name}`);
+      const parent = pic.parentNode;
+      assert.equal(parent.tagName, 'SECTION', `${template.id} ${name} 直接父段应为 section`);
+      assert.equal(parent.getAttribute('data-ignore-width'), '', `${template.id} ${name} 直接父段须带 data-ignore-width=""`);
+      assert.equal(pic.closest('[data-ignore-width]'), parent, `${template.id} ${name} 图片自身应被直接父段覆盖`);
+      return parent;
+    });
+
+    const strip = swipeParents[0].parentNode.parentNode;
+    assert.equal(strip.getAttribute('data-ignore-width'), '', `${template.id} 超宽长条须带 data-ignore-width=""`);
+    assert.match(strip.getAttribute('style') || '', /width:\s*1000%;\s*max-width:\s*1000% !important/);
+    assert.deepEqual(
+      Array.from(strip.children, cell => cell.firstElementChild),
+      swipeParents,
+      `${template.id} 10 张图顺序与 10 个直接父段一一对应`,
+    );
+
+    const scrollBox = strip.parentNode;
+    assert.match(scrollBox.getAttribute('style') || '', /width:\s*100%[\s\S]*overflow-x:\s*auto/);
+    assert.equal(scrollBox.hasAttribute('data-ignore-width'), false, `${template.id} 正常 100% 外框不能豁免`);
+    assert.equal(scrollBox.closest('[data-ignore-width]'), null, `${template.id} 外层图片框不能豁免`);
+
+    // 整篇剪贴板 DOM 中带 data-ignore-width 的节点集合精确等于超宽长条 + 10 个直接包 img 的段落。
+    const marked = Array.from(root.querySelectorAll('[data-ignore-width]'));
+    assert.equal(marked.length, 11, `${template.id} 只给长条和 10 个图片父段打标`);
+    assert.deepEqual(new Set(marked), new Set([strip, ...swipeParents]), `${template.id} 标记集合不含任何其他节点`);
+
+    assert.equal(root.querySelector('img[src="https://mmbiz.qpic.cn/lead-plain/640"]').closest('[data-ignore-width]'), null);
+    assert.equal(root.querySelector('img[src="https://mmbiz.qpic.cn/tail-plain/640"]').closest('[data-ignore-width]'), null);
+    assert.ok(
+      copiedHtml.indexOf('lead-plain/640') < copiedHtml.indexOf('poster-1/640')
+      && copiedHtml.indexOf('poster-10/640') < copiedHtml.indexOf('左右滑动查看')
+      && copiedHtml.indexOf('左右滑动查看') < copiedHtml.indexOf('tail-plain/640'),
+      `${template.id} 顺序与滑动提示保持不变`,
+    );
+  }
+});
+
+test('普通稿与 FoodTalks 网站不受影响：无滑动图不带 data-ignore-width，网站照旧竖排并去提示', async () => {
+  const plain = {
+    title: '普通文章',
+    blocks: [txt('第一段。'), img('normal-1'), cap('图注说明'), txt('第二段。'), img('normal-2')],
+  };
+  for (const template of [fbif, series]) {
+    assert.doesNotMatch(await copyBlocksWithRealEngine(template, plain), /data-ignore-width/, `${template.id} 普通稿不应带标记`);
+  }
+
+  const siteHtml = site.processBlocks({
+    title: '带滑动图的原文进 FoodTalks',
+    source_name: '天下网商',
+    blocks: [
+      txt('正文前。'),
+      ...Array.from({ length: 10 }, (_, idx) => img(`ft-poster-${idx + 1}`, { swipe: 1 })),
+      cap('左右滑动查看'),
+      txt('正文后。'),
+    ],
+  }, { isRepost: true }).lines.join('\n');
+  assert.doesNotMatch(siteHtml, /data-ignore-width|overflow-x:\s*auto|左右滑动查看/);
+  assert.equal((siteHtml.match(/ft-poster-\d+\/640/g) || []).length, 10);
 });

@@ -90,16 +90,19 @@ export function groupImageSwipes(elems, { byCaption = false } = {}) {
 }
 
 // 一组图排成滑动图。imageTag(item) 给出这一格的 <img …/>（各模板自己的图片写法）。
+// 微信文章结构校验（1.4.4 data-ignore-width）会把每张图直接的父 <section> 拆成独立段落并单独判断
+// hasAttribute('data-ignore-width')，横滑第 2 张起落在视口右侧会误报宽度溢出；只给超宽长条与每个
+// 直接包 <img> 的段落打标，外层 100% 滚动框与普通内容不豁免。
 export function renderImageSwipe(items, imageTag) {
   const n = items.length;
   const slide = Math.floor(10000 * 100 / n) / 10000;
   const cells = items.map(item =>
     '<section style="display: inline-block; width: ' + slide + '%; vertical-align: top; box-sizing: border-box;">' +
-    '<section style="text-align: center; margin: 0px; line-height: 0; box-sizing: border-box;">' +
+    '<section data-ignore-width="" style="text-align: center; margin: 0px; line-height: 0; box-sizing: border-box;">' +
     imageTag(item) +
     '</section></section>').join('');
   return '<section style="display: inline-block; width: 100%; vertical-align: top; overflow-x: auto; box-sizing: border-box;">' +
-    '<section style="overflow: hidden; width: ' + (n * 100) + '%; max-width: ' + (n * 100) + '% !important; box-sizing: border-box;">' +
+    '<section data-ignore-width="" style="overflow: hidden; width: ' + (n * 100) + '%; max-width: ' + (n * 100) + '% !important; box-sizing: border-box;">' +
     cells +
     '</section></section>';
 }

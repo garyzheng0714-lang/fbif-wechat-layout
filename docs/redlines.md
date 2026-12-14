@@ -130,7 +130,7 @@ FBIF、WowFood 的字形靠复制时读 `css/wx-theme.css` 内联进去：读不
 
 ## §50 公众号滑动图
 
-50. **公众号滑动图（2026-11-18 媒体提效群 Dudu：「排版工具有可能排版滑动图吗？（目前排版工具是将滑动图一张张摊开）」，用户：「都按你建议的来」）**：只有公众号排成滑动图（几张图左右滑着看），两套公众号模板（fbif、foodtalks-series）共用 `public/js/templates/shared/image-swipe.js`；FoodTalks、头条号、百家号、排版接口的网站账号照旧一张张竖排。哪几张是一组：公众号原文按原文结构认，抓原文时写明 `overflow-x: auto|scroll` 的外框里、格子排成一行（长条宽过 100%、nowrap 或不换行的 flex）、只有两张以上的图、没有字，同一个框的图记同一个组号（块的 `swipe`，`api/wechat_swipe.go`）；飞书、Word、Markdown 稿连着两张以上的图、紧跟的图注里写了「左右滑动查看」这类话（上下滑的长图不算）才算。图注照原文留着，工具不加不改。排法照 135 编辑器的滑动图（Dudu 粘进后台预览过、滑得动）：外框横滑、长条 N 倍宽、每格 100/N（往下取，加起来不超 100%）、格子之间不留空白字符，外层左右缩进与单张图一样。FoodTalks 网站、外发平台上图竖着排，图注里的滑动提示去掉、整条只有提示的不要（网站 `withoutSwipeHints`，外发 `stripSwipeHint`）；提示语认法 Go、网页各一份，都用 `api/testdata/swipe-hints.json` 考，改一边就要改另一边。还没在公众号后台亲手粘过本工具排出来的滑动图，第一篇用上的稿请编辑在后台预览里滑一下。
+50. **公众号滑动图（2026-11-18 媒体提效群 Dudu：「排版工具有可能排版滑动图吗？（目前排版工具是将滑动图一张张摊开）」，用户：「都按你建议的来」）**：只有公众号排成滑动图（几张图左右滑着看），两套公众号模板（fbif、foodtalks-series）共用 `public/js/templates/shared/image-swipe.js`；FoodTalks、头条号、百家号、排版接口的网站账号照旧一张张竖排。哪几张是一组：公众号原文按原文结构认，抓原文时写明 `overflow-x: auto|scroll` 的外框里、格子排成一行（长条宽过 100%、nowrap 或不换行的 flex）、只有两张以上的图、没有字，同一个框的图记同一个组号（块的 `swipe`，`api/wechat_swipe.go`）；飞书、Word、Markdown 稿连着两张以上的图、紧跟的图注里写了「左右滑动查看」这类话（上下滑的长图不算）才算。图注照原文留着，工具不加不改。排法照 135 编辑器的滑动图（Dudu 粘进后台预览过、滑得动）：外框横滑、长条 N 倍宽、每格 100/N（往下取，加起来不超 100%）、格子之间不留空白字符，外层左右缩进与单张图一样。FoodTalks 网站、外发平台上图竖着排，图注里的滑动提示去掉、整条只有提示的不要（网站 `withoutSwipeHints`，外发 `stripSwipeHint`）；提示语认法 Go、网页各一份，都用 `api/testdata/swipe-hints.json` 考，改一边就要改另一边。按[微信文章结构规范第 1.4.4 节](https://github.com/wechatjs/verify-article-structure-spec/blob/main/verify_article_structure.md#144-豁免机制data-ignore-width)，只给横滑长条和每张滑动图直接所在的段落加 `data-ignore-width`。微信会把每张图拆成一段，只标长条仍会报溢出。外面的正常宽度框、普通图片、正文和图注照常检查。
 
 ## §51 智能体入口
 
@@ -224,7 +224,7 @@ FBIF、WowFood 的字形靠复制时读 `css/wx-theme.css` 内联进去：读不
 
 - 49：`api/article_check_test.go`（先初检再复核、改法/要核对/待核分层、同一份内容只查一次、长等待按步回、没查成要点重试、复核没成整次算没成、每人频率上限、结果留 2 小时、只给登录的同事且不截断、没接模型回 off、与流水线同一份提示词输入）、`tests/text-fixes.test.mjs`（只认原句里那一处、只换不一样的字、标签不动）、`tests/article-check.test.mjs`（自动查、同一篇不重查、改正撤销走引擎、换一篇旧的作废、重试、断网自己再试）、`tests/carrier-engine.test.mjs`（`校对改正…`：预览和复制都改、贴图那份也改、撤销后逐字一样、跟着草稿走、新导入清空）。
 
-- 50：`api/wechat_swipe_test.go`（`TestWechatSwipeBoxesMarkTheirImages`：横滑框里的图记组号，单张、带字、上下滑、能换行的不算）、`api/swipe_hint_test.go` 与 `tests/image-swipe.test.mjs`（提示语两边同一份样例、认组、135 结构与格子无空白、复制后横滑还在、飞书 Word 稿按图注认、「什么是」系列、网站去提示）、`tests/render-service-site.test.mjs`（`原文的滑动图在网站上照旧一张张竖着排`）；标题考卷 #146 是真稿里的一组 4 张。
+- 50：`api/wechat_swipe_test.go`（`TestWechatSwipeBoxesMarkTheirImages`：横滑框里的图记组号，单张、带字、上下滑、能换行的不算）、`api/swipe_hint_test.go` 与 `tests/image-swipe.test.mjs`（提示语两边同一份样例、认组、135 结构与格子无空白、两套公众号模板复制后保留横滑、仅横滑长条和组内图片段落带宽度豁免标记、飞书 Word 稿按图注认、「什么是」系列、网站去提示）、`tests/render-service-site.test.mjs`（`原文的滑动图在网站上照旧一张张竖着排`）；标题考卷 #146 是真稿里的一组 4 张。
 
 - 51：`api/internal/mcpauth/mcpauth_test.go`（元数据指回本站、PKCE 登录后按本人调 MCP、授权码重复用作废、刷新换新与重复用作废、停用当场进不来、重启还在、吊销、回调只回本机、确认页只认本站本人、动态注册只收本机地址、VS Code 和 Cursor 连网页回调一起报的只登记本机的 `TestDynamicRegistrationKeepsOnlyLocalCallbacks`）、`api/agent_mcp_test.go`（Markdown 排好交给编辑器、校对与编辑器共用、记录只给本人、Word 上传后排、文字是链接就抓、慢的给 `result_id`、停用即停、飞书按本人读、绝不碰平台 `TestAgentNeverTouchesPlatforms`）、`tests/agent-handoff.test.mjs`（编号取出就去掉、粘贴与上传两条路、取不到写错误条、两个编辑器都挂上）、`.md` 认结构 `tests/parser.test.mjs`（`.md 文件按 Markdown 认结构`）与 `tests/layout-parity.test.mjs`（`Markdown 文件：每个账号都不漏记号`）；接入窗口 `tests/agent-connect.test.mjs`（只给能接的人、地址用服务器说的、复制提示词、取不到地址不给复制、每个工具提示词里都讲到、README 与窗口一字不差）与 `api/auth_http_test.go`（`TestAgentCapabilityOnlyForFeishuColleagues`）。
 
