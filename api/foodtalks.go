@@ -538,7 +538,15 @@ func (c *foodTalksClient) GetNews(ctx context.Context, newsID int64) (foodTalksN
 		return foodTalksNewsDetail{}, fmt.Errorf("FoodTalks 接口不可达（GET %s）: %w", path, err)
 	}
 	defer resp.Body.Close()
-	respBody, err := readBoundedBody(resp.Body, 1<<20)
+	// 详情含完整排版 HTML。查重时一篇在架长稿读不全，会让后续稿件都无法确认是否重复。
+	limit := int64(1 << 20)
+	if resp.StatusCode == http.StatusOK {
+		limit = maxArticlePageBytes
+	}
+	respBody, err := readBoundedBody(resp.Body, limit)
+	if errors.Is(err, errOutboundResponseTooLarge) {
+		return foodTalksNewsDetail{}, fmt.Errorf("FoodTalks 资讯 %d 的详情响应超过 %d MiB：%w", newsID, limit>>20, err)
+	}
 	if err != nil {
 		return foodTalksNewsDetail{}, fmt.Errorf("foodtalks: 读资讯详情响应: %w", err)
 	}

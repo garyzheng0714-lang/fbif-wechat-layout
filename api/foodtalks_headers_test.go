@@ -9,6 +9,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -80,6 +82,30 @@ func TestFoodTalksGetNewsReadsPublishedDetail(t *testing.T) {
 	}
 	if news.ID != 62852 || news.PublishStatus != foodTalksPublishStatusPublished || !strings.Contains(news.Content, "最新已发布正文") {
 		t.Fatalf("GetNews 未读到已发布详情：%+v", news)
+	}
+}
+
+func TestFoodTalksGetNewsResponseLimit(t *testing.T) {
+	// 开头已是完整 JSON，仍须核对整个响应的大小，不能截断后当作成功。
+	const payload = `{"code":0,"data":{"id":8042,"content":"正文"}}`
+	body := payload + strings.Repeat(" ", maxArticlePageBytes-len(payload)+1)
+	client := func(size int) *foodTalksClient {
+		return &foodTalksClient{baseURL: "https://example.com", httpClient: &http.Client{
+			Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body[:size]))}, nil
+			}),
+		}}
+	}
+	news, err := client(maxArticlePageBytes).GetNews(t.Context(), 8042)
+	if err != nil || news.Content != "正文" {
+		t.Fatalf("刚好到上限的详情应完整读出，err=%v", err)
+	}
+	_, err = client(maxArticlePageBytes+1).GetNews(t.Context(), 8042)
+	if !errors.Is(err, errOutboundResponseTooLarge) || !strings.Contains(err.Error(), "8042") {
+		t.Fatalf("超过上限应报错并指出是哪篇资讯，err=%v", err)
+	}
+	if _, err := client(1<<20+1).SearchNewsByTitle(t.Context(), "标题"); !errors.Is(err, errOutboundResponseTooLarge) {
+		t.Fatalf("标题检索的响应上限不应改变，err=%v", err)
 	}
 }
 

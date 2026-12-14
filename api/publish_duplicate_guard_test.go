@@ -66,6 +66,71 @@ func TestSitePublishDuplicateGateFailsClosed(t *testing.T) {
 	}
 }
 
+// 旧稿的详情可能超过 1 MiB。把关键内容放在末尾，防止截断正文或跳过大稿后误发。
+func TestPublishChecksLargeNewsDetail(t *testing.T) {
+	for _, tc := range []struct {
+		name, tail, duplicate string
+	}{
+		{"不同稿", "<p>另一篇文章</p>", ""},
+		{"同正文", testPublishRenderedHTML, "相同正文"},
+		{"同原文", `<a href="` + testPublishSourceURL + `">《旧标题》</a>`, "同一篇原文"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newPublishTestEnv(t)
+			connectSiteCatalog(env.pipeline)
+			job, _, err := env.pipeline.submit(testPublishSourceURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			old := foodTalksNewsDetail{
+				ID: 8042, Title: "旧标题", PublishStatus: foodTalksPublishStatusPublished,
+				Content: strings.Repeat(" ", 1<<20) + tc.tail,
+			}
+			env.ft.mu.Lock()
+			env.ft.searchRecords = []foodTalksNewsListItem{{ID: old.ID, Title: old.Title, PublishStatus: old.PublishStatus}}
+			env.ft.mu.Unlock()
+
+			// 列表有这篇文章，但详情暂时无法读取，必须在写入公开意图前停下。
+			if _, err := env.pipeline.review(t.Context(), job.ID, publishReviewApprove, ""); err != nil {
+				t.Fatal(err)
+			}
+			failed, err := env.store.byID(job.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, updates := env.ft.counts(); failed.Stage != publishStageFailed || failed.FailedStage != publishStagePublicizing ||
+				!strings.Contains(failed.Error, "查重没完成") || failed.PublicizeIntentKey != "" || updates != 0 {
+				t.Fatalf("查重失败时不应发起公开，stage=%s update=%d err=%s", failed.Stage, updates, failed.Error)
+			}
+
+			// 重试必须重新查完整详情，沿用审核过的草稿。
+			env.ft.mu.Lock()
+			env.ft.newsByID = map[int64]foodTalksNewsDetail{old.ID: old}
+			env.ft.forbidPublish = tc.duplicate != ""
+			env.ft.mu.Unlock()
+			if _, err := env.pipeline.retry(job.ID); err != nil {
+				t.Fatal(err)
+			}
+			got, err := env.store.byID(job.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			creates, updates := env.ft.counts()
+			if tc.duplicate == "" {
+				if got.Stage != publishStagePublished || creates != 1 || updates != 1 ||
+					env.ft.updateStatuses[0] != foodTalksPublishStatusPublished || env.ft.updateIDs[0] != failed.FoodTalksNewsID {
+					t.Fatalf("审核通过后应只公开原草稿一次，stage=%s create=%d update=%d err=%s", got.Stage, creates, updates, got.Error)
+				}
+				return
+			}
+			if got.Stage != publishStageAwaitingReview || updates != 0 || got.CrossDuplicate == nil ||
+				got.CrossDuplicate.Kind != tc.duplicate || !strings.HasSuffix(got.CrossDuplicate.Link, "/news/8042") {
+				t.Fatalf("重复稿应带原稿链接退回审核，stage=%s duplicate=%+v update=%d err=%s", got.Stage, got.CrossDuplicate, updates, got.Error)
+			}
+		})
+	}
+}
+
 func TestReviewPendingCardShowsDuplicateWarning(t *testing.T) {
 	job := publishJob{ID: 78, Title: "标题", RiskLevel: "warning", SiteDuplicateNewsID: 62773}
 	raw, err := json.Marshal(buildReviewPendingCard(job, ""))
