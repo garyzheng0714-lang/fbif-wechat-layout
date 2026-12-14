@@ -142,7 +142,7 @@ func fetchFlashSource(ctx context.Context, articleID string) (flashSourceDoc, er
 		return flashSourceDoc{}, fmt.Errorf("连不上资讯订阅：%w", err)
 	}
 	defer resp.Body.Close()
-	raw, err := readBoundedBody(resp.Body, 8<<20)
+	raw, err := readBoundedBody(resp.Body, maxArticlePageBytes)
 	if err != nil {
 		return flashSourceDoc{}, fmt.Errorf("读资讯订阅回复失败：%w", err)
 	}

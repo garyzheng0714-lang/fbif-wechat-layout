@@ -196,7 +196,7 @@ func tikhubRequest(ctx context.Context, method, path string, reqBody io.Reader) 
 		return nil, err
 	}
 	defer resp.Body.Close()
-	body, err := readBoundedBody(resp.Body, 1<<20)
+	body, err := readBoundedBody(resp.Body, maxArticlePageBytes)
 	if err != nil {
 		return nil, err
 	}

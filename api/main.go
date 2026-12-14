@@ -431,7 +431,7 @@ func handleImageUpload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer resp.Body.Close()
-		respBody, readErr := readBoundedBody(resp.Body, 8<<20)
+		respBody, readErr := readBoundedBody(resp.Body, maxArticlePageBytes)
 		if errors.Is(readErr, errOutboundResponseTooLarge) {
 			writeError(w, 502, "upload service response too large")
 			return

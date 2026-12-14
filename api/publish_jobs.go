@@ -102,9 +102,12 @@ type publishJob struct {
 	RenderOutputHash   string `json:"render_output_hash,omitempty"`
 	CoverURL           string `json:"cover_url,omitempty"`
 	ImageMap           string `json:"image_map,omitempty"` // {原图url: OSS url}，转存幂等锚点
-	// StageRetries 当前这一步（搬图或排版）已自动重试几次：微信图偶尔打不开、排版服务重启那半分钟回 503，
-	// 先隔一会儿自己再试（publishStageRetryDelays），用完才落 failed。每步做成、人工重试都清零。
+	// StageRetries 当前这一步（搬图、排版或发布前查重）已排了几次重试。
 	StageRetries int `json:"stage_retries,omitempty"`
+	// 查重只等下一次到点，服务重启也能认回；不靠失败文案推断是否发过。
+	CheckRetryAt string `json:"check_retry_at,omitempty"`
+	// 最新一次草稿进站写入的正文（含站内链接和目录），恢复前据此识别后台手改。
+	DraftContentHash string `json:"draft_content_hash,omitempty"`
 	// WaitingFoodTalksCredential 这次落 failed 是 FoodTalks 不认凭证（请求没进到业务，站上没动）：
 	// 凭证好了（重启或鉴权结论翻回有效）自己接着做，不等人点重试（publish_foodtalks_credential_wait.go）。
 	WaitingFoodTalksCredential bool `json:"waiting_foodtalks_credential,omitempty"`
@@ -588,6 +591,9 @@ func (s *publishJobStore) updateIfLocked(id int64, predicate func(publishJob) bo
 		was := doc.Jobs[i].Stage
 		mutate(&doc.Jobs[i])
 		j := &doc.Jobs[i]
+		if was == publishStagePublicizing && j.Stage != was {
+			j.StageRetries, j.CheckRetryAt = 0, ""
+		}
 		if publishJobIsAutoReprint(*j) {
 			if j.StageRetries > 0 || j.Stage == publishStageFailed || was == publishStageFailed {
 				j.Retried = true

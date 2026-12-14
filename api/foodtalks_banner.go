@@ -164,7 +164,7 @@ func (c *foodTalksClient) adminCall(ctx context.Context, what, method, path stri
 		return nil, fmt.Errorf("FoodTalks 接口不可达（%s %s）: %w", method, strings.SplitN(path, "?", 2)[0], err)
 	}
 	defer resp.Body.Close()
-	respBody, err := readBoundedBody(resp.Body, 1<<20)
+	respBody, err := readBoundedBody(resp.Body, foodTalksResponseLimit(resp))
 	if err != nil {
 		return nil, fmt.Errorf("foodtalks: 读%s响应: %w", what, err)
 	}

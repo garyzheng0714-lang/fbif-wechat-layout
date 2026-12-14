@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -19,6 +20,8 @@ import (
 )
 
 const defaultRenderServiceURL = "http://127.0.0.1:19091"
+
+var errRenderBodyTooLarge = fmt.Sprintf("请求体过大（最大 %d MiB）", maxArticlePageBytes>>20)
 
 func renderToken() string {
 	return strings.TrimSpace(os.Getenv("RENDER_TOKEN"))
@@ -74,12 +77,12 @@ func renderServiceHTTPClient() *http.Client {
 // handleRenderProxy 原样转发请求体到本机 Node 渲染服务。渲染服务未就绪时返回明确 502
 // （调用方据此把发布任务置为 failed，提示「排版服务未就绪」，不得挂起）。
 func handleRenderProxy(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
+	r.Body = http.MaxBytesReader(w, r.Body, maxArticlePageBytes)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "请求体过大（最大 8 MB）"})
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": errRenderBodyTooLarge})
 			return
 		}
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "读取请求体失败: " + err.Error()})
@@ -96,7 +99,7 @@ func handleRenderProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer resp.Body.Close()
-	respBody, err := readBoundedBody(resp.Body, 16<<20)
+	respBody, err := readBoundedBody(resp.Body, maxArticlePageBytes)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "渲染服务响应过大或读取失败"})
 		return
@@ -112,11 +115,11 @@ func handleHTMLToBlocks(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		HTML string `json:"html"`
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
+	r.Body = http.MaxBytesReader(w, r.Body, maxArticlePageBytes)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "请求体过大（最大 8 MB）"})
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": errRenderBodyTooLarge})
 			return
 		}
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求体不是合法 JSON: " + err.Error()})

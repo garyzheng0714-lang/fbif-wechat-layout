@@ -25,6 +25,41 @@ async function freePort() {
   return port;
 }
 
+async function waitForServer(t, child) {
+  t.after(() => child.kill());
+  let log = '';
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('排版进程没起来：' + log)), 20000);
+    const onData = (chunk) => {
+      log += chunk;
+      if (log.includes('listening')) { clearTimeout(timer); resolve(); }
+    };
+    child.stdout.on('data', onData);
+    child.stderr.on('data', onData);
+    child.on('exit', code => { clearTimeout(timer); reject(new Error(`排版进程退出 ${code}：${log}`)); });
+  });
+}
+
+test('发布渲染服务能读入 8 MiB 以上的稿件，超过 16 MiB 明确返回 413', async (t) => {
+  const port = await freePort();
+  const child = spawn(process.execPath, [path.join(ROOT, 'render-service/server.mjs')], {
+    env: { PATH: process.env.PATH, RENDER_PORT: String(port), RENDER_TOKEN: 'tok' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  await waitForServer(t, child);
+  const send = size => fetch(`http://127.0.0.1:${port}/render`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok' },
+    body: JSON.stringify({ packId: 'unknown', pad: ' '.repeat(size) }),
+  });
+  // 无效账号会在读全 JSON 后明确报错，不触发规则请求。
+  const accepted = await send(8 << 20);
+  assert.equal(accepted.status, 400);
+  assert.match((await accepted.json()).error, /packId/);
+  const rejected = await send(16 << 20);
+  assert.equal(rejected.status, 413);
+});
+
 function post(base, body, token = 'tok') {
   return fetch(base + '/layout', {
     method: 'POST',
@@ -114,18 +149,7 @@ test('排版进程：真起一个进程，排出来与网页逐字一样', async
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  t.after(() => child.kill());
-  let log = '';
-  await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('排版进程没起来：' + log)), 20000);
-    const onData = (chunk) => {
-      log += chunk;
-      if (log.includes('listening')) { clearTimeout(timer); resolve(); }
-    };
-    child.stdout.on('data', onData);
-    child.stderr.on('data', onData);
-    child.on('exit', code => { clearTimeout(timer); reject(new Error(`排版进程退出 ${code}：${log}`)); });
-  });
+  await waitForServer(t, child);
 
   const base = `http://127.0.0.1:${port}`;
   assert.equal((await (await fetch(base + '/healthz')).json()).build, 'test-build');

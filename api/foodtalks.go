@@ -266,7 +266,7 @@ func (c *foodTalksClient) ListTagsByType(ctx context.Context, tagTypeID int64, k
 		return nil, fmt.Errorf("FoodTalks 接口不可达（GET %s）: %w", path, err)
 	}
 	defer resp.Body.Close()
-	respBody, err := readBoundedBody(resp.Body, 1<<20)
+	respBody, err := readBoundedBody(resp.Body, foodTalksResponseLimit(resp))
 	if err != nil {
 		return nil, fmt.Errorf("foodtalks: 读标签列表响应: %w", err)
 	}
@@ -311,7 +311,7 @@ func (c *foodTalksClient) CreateTagByName(ctx context.Context, tagTypeID int64, 
 		return 0, fmt.Errorf("FoodTalks 接口不可达（POST %s）: %w", foodTalksTagByNamePath, err)
 	}
 	defer resp.Body.Close()
-	respBody, err := readBoundedBody(resp.Body, 1<<20)
+	respBody, err := readBoundedBody(resp.Body, foodTalksResponseLimit(resp))
 	if err != nil {
 		return 0, fmt.Errorf("foodtalks: 读创建标签响应: %w", err)
 	}
@@ -410,7 +410,7 @@ func (c *foodTalksClient) send(ctx context.Context, method string, body foodTalk
 		return nil, fmt.Errorf("FoodTalks 接口不可达（%s %s）: %w", method, foodTalksNewsPath, err)
 	}
 	defer resp.Body.Close()
-	respBody, err := readBoundedBody(resp.Body, 1<<20)
+	respBody, err := readBoundedBody(resp.Body, foodTalksResponseLimit(resp))
 	if err != nil {
 		return nil, fmt.Errorf("foodtalks: 读响应: %w", err)
 	}
@@ -520,6 +520,14 @@ type foodTalksRelatedFoodpedia struct {
 	FoodpediaID int64 `json:"foodpediaId"`
 }
 
+// 后台同一份长稿可能出现在详情、查重列表和写入回包里，成功时按完整文章读，错误页仍只读 1 MiB。
+func foodTalksResponseLimit(resp *http.Response) int64 {
+	if resp.StatusCode == http.StatusOK {
+		return maxArticlePageBytes
+	}
+	return 1 << 20
+}
+
 // GetNews 读取一篇资讯的当前详情（GET /news/admin/news/{id}）。
 // 2026-08-19 生产实测：返回完整 content/coverImg/publishStatus，供外发只用
 // 网站上最新已发布稿，而不是流水线库存里的历史版本。
@@ -549,10 +557,7 @@ func getFoodTalksDetail[T any](ctx context.Context, c *foodTalksClient, kind, ba
 		return zero, fmt.Errorf("FoodTalks 接口不可达（GET %s）: %w", path, err)
 	}
 	defer resp.Body.Close()
-	limit := int64(1 << 20)
-	if resp.StatusCode == http.StatusOK {
-		limit = maxArticlePageBytes
-	}
+	limit := foodTalksResponseLimit(resp)
 	respBody, err := readBoundedBody(resp.Body, limit)
 	if errors.Is(err, errOutboundResponseTooLarge) {
 		return zero, fmt.Errorf("FoodTalks %s %d 的详情响应超过 %d MiB：%w", kind, id, limit>>20, err)
@@ -580,53 +585,42 @@ func getFoodTalksDetail[T any](ctx context.Context, c *foodTalksClient, kind, ba
 	return *env.Data, nil
 }
 
-// SearchNewsByTitle 按标题在资讯库检索（GET /news/admin/news/page?title=，
-// 2026-08-14 实测：title 参数精确过滤，keywords 参数被后端忽略）。
-// 同题防重用：返回前 20 条即可覆盖同名场景。
+// SearchNewsByTitle 读完同题稿所有分页。第一页可能全是草稿，已发布的同名稿在后面。
 func (c *foodTalksClient) SearchNewsByTitle(ctx context.Context, title string) ([]foodTalksNewsListItem, error) {
 	title = strings.TrimSpace(title)
 	if title == "" {
 		return nil, nil
 	}
-	query := url.Values{}
-	query.Set("current", "1")
-	query.Set("size", "20")
-	query.Set("title", title)
-	path := foodTalksNewsPath + "/page?" + query.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
-	if err != nil {
-		return nil, fmt.Errorf("foodtalks: 构造标题检索请求: %w", err)
-	}
-	c.applyHeaders(req)
-	resp, err := c.do(req)
-	if err != nil {
-		return nil, fmt.Errorf("FoodTalks 接口不可达（GET %s）: %w", foodTalksNewsPath+"/page", err)
-	}
-	defer resp.Body.Close()
-	respBody, err := readBoundedBody(resp.Body, 1<<20)
-	if err != nil {
-		return nil, fmt.Errorf("foodtalks: 读标题检索响应: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, c.statusError("标题检索", resp.StatusCode, respBody)
-	}
-	var env struct {
-		Code int    `json:"code"`
-		Msg  string `json:"msg"`
-		Data *struct {
+	query := url.Values{"size": {"20"}, "title": {title}}
+	var items []foodTalksNewsListItem
+	seen := make(map[int64]bool)
+	for page := 1; ; page++ {
+		query.Set("current", strconv.Itoa(page))
+		data, err := c.adminCall(ctx, "标题检索", http.MethodGet, foodTalksNewsPath+"/page?"+query.Encode(), nil)
+		if err != nil {
+			return nil, err
+		}
+		var result struct {
 			Records []foodTalksNewsListItem `json:"records"`
-		} `json:"data"`
+			Total   int                     `json:"total"`
+		}
+		if err := json.Unmarshal(data, &result); err != nil || result.Records == nil {
+			return nil, errors.New("FoodTalks 标题检索列表不完整")
+		}
+		for _, item := range result.Records {
+			if item.ID <= 0 || seen[item.ID] {
+				return nil, errors.New("FoodTalks 标题检索缺编号或分页重复")
+			}
+			seen[item.ID] = true
+			items = append(items, item)
+		}
+		if len(items) >= result.Total {
+			return items, nil
+		}
+		if len(result.Records) == 0 {
+			return nil, errors.New("FoodTalks 标题检索缺页")
+		}
 	}
-	if err := json.Unmarshal(respBody, &env); err != nil {
-		return nil, fmt.Errorf("FoodTalks 标题检索响应不是预期 JSON（响应片段：%s): %w", c.snippet(respBody), err)
-	}
-	if env.Code != 0 {
-		return nil, &foodTalksAPIError{Code: env.Code, Msg: env.Msg}
-	}
-	if env.Data == nil {
-		return []foodTalksNewsListItem{}, nil
-	}
-	return env.Data.Records, nil
 }
 
 // foodTalksCompany 公司库检索结果（2026-08-17 生产实测字段）。
@@ -662,7 +656,7 @@ func (c *foodTalksClient) SearchCompanies(ctx context.Context, keyword string) (
 		return nil, fmt.Errorf("FoodTalks 接口不可达（GET %s）: %w", foodTalksCompanySearchPath, err)
 	}
 	defer resp.Body.Close()
-	respBody, err := readBoundedBody(resp.Body, 1<<20)
+	respBody, err := readBoundedBody(resp.Body, foodTalksResponseLimit(resp))
 	if err != nil {
 		return nil, fmt.Errorf("foodtalks: 读公司检索响应: %w", err)
 	}
@@ -707,7 +701,7 @@ func (c *foodTalksClient) PreviewToken(ctx context.Context, newsID int64) (strin
 		return "", fmt.Errorf("FoodTalks 接口不可达（POST %s）: %w", path, err)
 	}
 	defer resp.Body.Close()
-	respBody, err := readBoundedBody(resp.Body, 1<<20)
+	respBody, err := readBoundedBody(resp.Body, foodTalksResponseLimit(resp))
 	if err != nil {
 		return "", fmt.Errorf("foodtalks: 读预览 token 响应: %w", err)
 	}

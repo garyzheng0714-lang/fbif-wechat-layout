@@ -341,7 +341,7 @@ func (s *flashSpecSource) call(ctx context.Context, method, path, token string, 
 		return err
 	}
 	defer resp.Body.Close()
-	raw, err := readBoundedBody(resp.Body, 4<<20)
+	raw, err := readBoundedBody(resp.Body, maxArticlePageBytes)
 	if err != nil {
 		return err
 	}

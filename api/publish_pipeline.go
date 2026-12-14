@@ -297,8 +297,7 @@ type publishPipeline struct {
 	externalSpawn func(func())
 	// retryNotification 失败通知的延迟重试调度；测试可注入捕获回调。
 	retryNotification func(time.Duration, func())
-	// retryStageLater 搬图失败后隔一会儿自己再试的调度（生产 time.AfterFunc）；nil 时不自动重试、
-	// 直接落 failed。进程重启丢了计时器也不要紧：recoverJobs 会把 mirroring 的任务当场续跑。
+	// 搬图、排版和发布前核对共用单次延时调度。重启后由 recoverJobs 从持久状态续跑。
 	retryStageLater func(time.Duration, func())
 	// 每周手改清单（publish_edit_report_delivery.go）：投递记录、串行锁与私信发送（测试注入）。
 	editReports      *publishEditReportStore
@@ -559,7 +558,7 @@ func callRenderService(ctx context.Context, request map[string]any) (publishRend
 		return publishRenderResult{}, publishRenderUnavailable("渲染服务未就绪（render-service 未启动或不可达）: %w", err)
 	}
 	defer resp.Body.Close()
-	body, err := readBoundedBody(resp.Body, 16<<20)
+	body, err := readBoundedBody(resp.Body, maxArticlePageBytes)
 	if err != nil {
 		return publishRenderResult{}, fmt.Errorf("读渲染服务响应失败: %w", err)
 	}
@@ -616,7 +615,7 @@ func ossUploadPayload(ctx context.Context, payload map[string]any) (map[string]s
 		return nil, fmt.Errorf("图片转存上游不可达: %w", err)
 	}
 	defer resp.Body.Close()
-	respBody, err := readBoundedBody(resp.Body, 8<<20)
+	respBody, err := readBoundedBody(resp.Body, maxArticlePageBytes)
 	if err != nil {
 		return nil, fmt.Errorf("读转存响应失败: %w", err)
 	}
@@ -696,6 +695,9 @@ func (p *publishPipeline) runJob(jobID int64) {
 		case publishStageStaging:
 			stageErr = p.stageStage(ctx, job)
 		case publishStagePublicizing:
+			if job.CheckRetryAt != "" {
+				return // 自动审批的外层推进器不能跳过等待时间
+			}
 			stageErr = p.stagePublicize(ctx, job)
 		case publishStageUnpublishing:
 			stageErr = p.stageUnpublish(ctx, job)
@@ -726,9 +728,10 @@ func (p *publishPipeline) runJob(jobID int64) {
 			}
 			log.Printf("publish: job %d stage %s failed: %v", jobID, job.Stage, stageErr)
 			if job.Stage == publishStagePublicizing {
-				failed, swapped, persistErr := p.store.updateIf(jobID, func(current publishJob) bool {
-					return current.Stage == publishStagePublicizing && current.PublicizeIntentKey == ""
-				}, func(j *publishJob) {
+				if p.schedulePublishCheck(job, stageErr) {
+					return
+				}
+				failed, swapped, persistErr := p.store.updateIf(jobID, job.publicizeAttempt().matches, func(j *publishJob) {
 					j.Stage = publishStageFailed
 					j.FailedStage = publishStagePublicizing
 					j.Error = stageErr.Error()
@@ -1258,6 +1261,7 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 			j.gradeAtEntry(evidence, pipelineNow(p))
 			j.Stage = publishStageAwaitingReview
 			j.StagingTarget = stagedTarget
+			j.DraftContentHash = publishRenderOutputHash(news.Content)
 			j.ContentHTML = job.ContentHTML
 			j.FailedStage = ""
 			j.Error = ""
@@ -1333,6 +1337,7 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 	}, func(j *publishJob) {
 		j.FoodTalksNewsID = newsID
 		j.StagingTarget = createdTarget
+		j.DraftContentHash = publishRenderOutputHash(news.Content)
 		j.gradeAtEntry(evidence, pipelineNow(p))
 		j.Stage = publishStageAwaitingReview
 		j.FailedStage = ""
@@ -1357,6 +1362,9 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 // 人工确认“上次未发布”后续跑到达。不可逆 sink 自身必须复核 approve +
 // reviewed_at + 被审核的风险版本，不依赖上游调用者自律。
 func (p *publishPipeline) stagePublicize(ctx context.Context, job publishJob) error {
+	if job.StageRetries > 0 && !p.checkRecoveryAllowed(job) {
+		return errors.New("自动恢复已过期或自动发布已关闭，请人工核对")
+	}
 	if job.FoodTalksNewsID == 0 {
 		return errors.New("缺少 FoodTalks 资讯 id（草稿进站未完成），无法公开")
 	}
@@ -1413,10 +1421,18 @@ func (p *publishPipeline) stagePublicize(ctx context.Context, job publishJob) er
 		}
 	}
 	if err != nil {
-		return fmt.Errorf("FoodTalks 查重没完成，暂不公开：%w", err)
+		return publishCheckUnavailable("FoodTalks 查重没完成，暂不公开：%w", err)
 	}
 	if match.found() && (job.CrossDuplicate == nil || *job.CrossDuplicate != match || match.sameText() || job.ReviewedBy == publishAutoPublishActor) {
 		return p.holdDuplicate(job, match)
+	}
+	if job.StageRetries > 0 {
+		if err := p.verifyRecoveryDraft(ctx, ft, job); err != nil {
+			return err
+		}
+		if publishWorkersPaused() || !p.checkRecoveryAllowed(job) {
+			return errors.New("恢复期间发布已暂停或授权过期，请人工核对")
+		}
 	}
 	news.ID = job.FoodTalksNewsID
 	rulePackID, err := publishRulePackIDForJob(job)
@@ -1435,8 +1451,8 @@ func (p *publishPipeline) stagePublicize(ctx context.Context, job publishJob) er
 	}
 	intentKey := fmt.Sprintf("foodtalks-publicize:job-%d:%s", job.ID, job.ApprovedRiskVersion)
 	claimed, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
-		return current.Stage == publishStagePublicizing && current.PublicizeIntentKey == "" &&
-			validPersistedPublishApproval(current)
+		return job.publicizeAttempt().matches(current) && validPersistedPublishApproval(current) &&
+			publishStagingTargetMismatch(current) == nil
 	}, func(j *publishJob) {
 		j.Stage = publishStagePublicizingUpdating
 		j.PublicizeIntentKey = intentKey
@@ -1802,7 +1818,11 @@ func (p *publishPipeline) recoverJobs() {
 			}
 		case publishStagePublicizing:
 			if validPersistedPublishApproval(job) && job.PublicizeIntentKey == "" {
-				p.spawn(func() { p.runJob(job.ID) })
+				if job.CheckRetryAt != "" {
+					p.resumePublishCheck(job.publicizeAttempt())
+				} else {
+					p.spawn(func() { p.runJob(job.ID) })
+				}
 				continue
 			}
 			_, _, updateErr := p.store.updateIf(job.ID, func(current publishJob) bool {

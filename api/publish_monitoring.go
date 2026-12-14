@@ -69,6 +69,7 @@ type publishMonitoringStatus struct {
 	ExternalLoginRequired []publishMonitoringLogin `json:"external_login_required,omitempty"`
 
 	failedUnresolved int
+	checksRetrying   int
 	// nextChange 下一个只靠时间流逝就可能让告警翻转的时刻（处理中满 20 分钟、近期失败满 24 小时……）；
 	// 零值表示没有。叫醒看门狗（publish_monitor_wake.go）到这一刻重算一次，不按固定间隔去问。
 	nextChange time.Time
@@ -289,6 +290,9 @@ func boolInt(value bool) int {
 
 func updatePublishMonitoringFailures(status *publishMonitoringStatus, job publishJob, now time.Time) {
 	jobFailed := job.Stage == publishStageFailed
+	if job.Stage == publishStagePublicizing && job.StageRetries >= 3 {
+		status.checksRetrying++
+	}
 	// 第三方平台的失败按 lane 失败那一刻算近期：补查、刷卡都会刷新 job.UpdatedAt，
 	// 用它算就会把几周前的失败当新失败一直告警（2026-10-14 #153/#260/#183）。
 	// 草稿存好却读回对不上、没发的（draft_saved）也是这篇没发出去：系统按退避另存重推，3 次都没对上多半是写法错了、
@@ -409,6 +413,9 @@ func finalizePublishMonitoring(status *publishMonitoringStatus) {
 			publishMonitoringHint{"有文章在等审核，却没发出审核卡", "查排版工具日志，在管理后台补发审核卡"}},
 		{status.DuplicateSourceKeys > 0, fmt.Sprintf("duplicate_source_keys:%d", status.DuplicateSourceKeys), publishMonitoringIssue | publishMonitoringAlert,
 			publishMonitoringHint{"同一篇原文进了两个任务", "在管理后台找出重复的任务，只留一个"}},
+		{status.checksRetrying > 0, fmt.Sprintf("publish_check_retrying:%d", status.checksRetrying), publishMonitoringIssue | publishMonitoringAlert,
+			publishMonitoringHint{fmt.Sprintf("有 %d 篇文章连续 3 次以上未完成发布前核对，系统仍在自动重试", status.checksRetrying),
+				"检查 FoodTalks 的检索和详情接口，无需手动重发"}},
 		{status.FailedRecent > 0, fmt.Sprintf("failed_jobs_recent:%d", status.FailedRecent), publishMonitoringIssue | publishMonitoringAlert,
 			publishMonitoringHint{fmt.Sprintf("最近 24 小时有 %d 篇没做成（排版、发布、重抓原文，或同步第三方平台自己重推 3 次都没成、草稿读回 3 次都对不上）", status.FailedRecent),
 				"在管理后台看失败原因；第三方平台的看审核卡上那一行"}},

@@ -127,7 +127,7 @@ func (p *publishPipeline) refreshSiteDuplicateFlag(ctx context.Context, job publ
 func (p *publishPipeline) sitePublishDuplicateGate(ctx context.Context, job publishJob) error {
 	dup, found, err := p.findPublishedSiteDuplicate(ctx, job)
 	if err != nil {
-		return fmt.Errorf("同题防重检查失败，按 fail closed 不公开（可重试）: %w", err)
+		return publishCheckUnavailable("同题防重检查失败，暂不公开：%w", err)
 	}
 	if found {
 		return fmt.Errorf("站上已有同名已发布文章（news/%d，来源 %s）：手工发布优先，不重复发布；请驳回本稿，确需以本稿为准时先下线该文章", dup.ID, strings.TrimSpace(dup.SourceName))
@@ -137,10 +137,9 @@ func (p *publishPipeline) sitePublishDuplicateGate(ctx context.Context, job publ
 
 // 同一事件或同名独立报道由人看过原稿再定。同源同文须先消除重复，不能靠重复点通过绕过。
 func (p *publishPipeline) holdDuplicate(job publishJob, match siteMatch) error {
-	_, swapped, err := p.store.updateIf(job.ID, func(j publishJob) bool {
-		return j.Stage == publishStagePublicizing && j.PublicizeIntentKey == "" && j.ApprovedRiskVersion == job.ApprovedRiskVersion
-	}, func(j *publishJob) {
+	_, swapped, err := p.store.updateIf(job.ID, job.publicizeAttempt().matches, func(j *publishJob) {
 		j.Stage = publishStageAwaitingReview
+		j.Error = ""
 		j.CrossDuplicate = &match
 		j.AutoPublishEligible = false
 		j.ApprovedRiskVersion = ""

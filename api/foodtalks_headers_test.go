@@ -104,14 +104,48 @@ func TestFoodTalksGetNewsResponseLimit(t *testing.T) {
 	if !errors.Is(err, errOutboundResponseTooLarge) || !strings.Contains(err.Error(), "8042") {
 		t.Fatalf("超过上限应报错并指出是哪篇资讯，err=%v", err)
 	}
-	if _, err := client(1<<20+1).SearchNewsByTitle(t.Context(), "标题"); !errors.Is(err, errOutboundResponseTooLarge) {
-		t.Fatalf("标题检索的响应上限不应改变，err=%v", err)
+	if _, err := client(maxArticlePageBytes+1).SearchNewsByTitle(t.Context(), "标题"); !errors.Is(err, errOutboundResponseTooLarge) {
+		t.Fatalf("超限的标题检索不能当作没有重复，err=%v", err)
 	}
 	if _, err := client(maxArticlePageBytes+1).GetFlash(t.Context(), 8042); !errors.Is(err, errOutboundResponseTooLarge) || !strings.Contains(err.Error(), "快讯 8042") {
 		t.Fatalf("超限的快讯详情也应报错并指出编号，err=%v", err)
 	}
-	if _, err := client(1<<20+1).SearchFlashes(t.Context(), "标题", 20); !errors.Is(err, errOutboundResponseTooLarge) {
-		t.Fatalf("快讯列表的响应上限不应改变，err=%v", err)
+	if _, err := client(maxArticlePageBytes+1).SearchFlashes(t.Context(), "标题", 20); !errors.Is(err, errOutboundResponseTooLarge) {
+		t.Fatalf("超限的快讯列表不能截断后放行，err=%v", err)
+	}
+}
+
+func TestFoodTalksLargeListsAndLaterTitleMatch(t *testing.T) {
+	padding := strings.Repeat(" ", 1<<20)
+	cli := &foodTalksClient{baseURL: "https://example.com", httpClient: &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			record := `{"id":17,"title":"同名","publishStatus":0}`
+			if r.URL.Query().Get("current") == "2" {
+				record = `{"id":18,"title":"同名","publishStatus":1}`
+			}
+			body := `{"code":0,"data":{"total":2,"records":[` + padding + record + `]}}`
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+		}),
+	}}
+	items, err := cli.SearchNewsByTitle(t.Context(), "同名")
+	if err != nil || len(items) != 2 || items[1].ID != 18 || items[1].PublishStatus != 1 {
+		t.Fatalf("漏掉后页同名已发稿：%v %v", items, err)
+	}
+	if rows, err := cli.SearchFlashes(t.Context(), "同名", 1); err != nil || len(rows) != 1 || rows[0].ID != 17 {
+		t.Fatalf("快讯列表应读到末尾：%v %v", rows, err)
+	}
+}
+
+func TestFoodTalksIncompleteTitleLookup(t *testing.T) {
+	for _, body := range []string{
+		`{"code":0,"data":null}`,
+		`{"code":0,"data":{"total":2,"records":[]}}`,
+		`{"code":0,"data":{"total":2,"records":[{"id":1}]}}`,
+	} {
+		cli := foodTalksRedactionClient(t, http.StatusOK, body)
+		if _, err := cli.SearchNewsByTitle(t.Context(), "同名"); err == nil {
+			t.Fatal("缺页或重复返回第一页不能当作查重通过")
+		}
 	}
 }
 

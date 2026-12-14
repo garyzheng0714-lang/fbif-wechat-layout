@@ -10,7 +10,7 @@ const EXPECTED_CONFIG_SCHEMA_VERSION = '1';
 const CONFIG_SCHEMA_VERSION = String(
   process.env.FBIF_CONFIG_SCHEMA_VERSION || (process.env.NODE_ENV === 'production' ? '' : EXPECTED_CONFIG_SCHEMA_VERSION),
 ).trim();
-const MAX_BODY = 8 * 1024 * 1024; // 8MB，长文+多图 blocks 足够
+const MAX_BODY = 16 * 1024 * 1024; // 与 Go 发布和排版入口的 maxArticlePageBytes 一致
 
 if (CONFIG_SCHEMA_VERSION !== EXPECTED_CONFIG_SCHEMA_VERSION) {
   throw new Error(
@@ -29,10 +29,11 @@ function readBody(req) {
     const chunks = [];
     let size = 0;
     req.on('data', (c) => {
+      if (size > MAX_BODY) return;
       size += c.length;
       if (size > MAX_BODY) {
+        chunks.length = 0;
         reject(Object.assign(new Error('请求体过大'), { status: 413 }));
-        req.destroy();
         return;
       }
       chunks.push(c);
