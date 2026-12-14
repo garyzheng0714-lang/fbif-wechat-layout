@@ -20,7 +20,7 @@ import {
   FOOTER_PRESETS_DEFAULT,
 } from './footer-segments-defaults.js';
 import { resolveAssetRefs } from './asset-library.js';
-import { LIKE_PROMPT_RE } from './heading-detect.js';
+import { LIKE_PROMPT_RE, isNearTail, hasLinkRun } from './heading-detect.js';
 import { filterSafeFooterHTMLLines } from './footer-html-policy.js';
 
 // ── 规则读取助手：共享实现收敛到 rule-behavior-utils.js（架构体检 S6，勿再本地复制）──
@@ -141,10 +141,6 @@ function isSeriesSiteConfig(config = {}) {
   return behaviorParamStr(behavior, 'site_variant', '') === 'ft-series';
 }
 
-function hasLinkRun(runs) {
-  return (runs || []).some(r => r && r.type === 'link' && r.href);
-}
-
 function matchesRefHeader(text, refHeaderRe) {
   const raw = String(text || '').trim();
   if (!raw) return false;
@@ -170,13 +166,6 @@ function splitFooterNoteLines(text) {
     if (idx > 0) return [raw.slice(0, idx).trim(), raw.slice(idx).trim()].filter(Boolean);
   }
   return [raw];
-}
-
-function isNearTail(elems, i) {
-  const len = Array.isArray(elems) ? elems.length : 0;
-  if (len <= 0) return false;
-  if (len <= 8) return i >= Math.max(1, len - 3);
-  return i >= Math.floor(len * 0.65);
 }
 
 function isExternalMediaTrailer(elems, i, text, markers) {

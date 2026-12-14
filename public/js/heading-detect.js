@@ -35,6 +35,24 @@ const SUB_NUMBER_RE = new RegExp(String.raw`^(?:[A-Za-z]` + MARKER_TAIL + String
 // 网站把它当来源号文末导流切掉（rule-behavior-foodtalks.js 用的就是这一条）；没切的渠道也不升标题。
 export const LIKE_PROMPT_RE = /(?:点击|点个|点亮|点一下)[^，。！!]{0,6}在看|(?:点赞|分享)[、，\s]*在看|在看[、，\s]*(?:点赞|分享)/;
 
+// 独占一段的正文结束标志（END、— END —、- END -、· END · 等）：
+// 只认纯空白或两侧对称装饰分隔符，不命中含 END 的英文词/短语或带句子标点的行。
+const END_MARKER_DECOR = String.raw`[\-_=—–━·•*\/／|｜]+`;
+const ARTICLE_END_MARKER_RE = new RegExp(
+  String.raw`^[\s\u200b-\u200f\u2060\ufeff]*(?:END|${END_MARKER_DECOR}\s*END\s*${END_MARKER_DECOR})[\s\u200b-\u200f\u2060\ufeff]*$`,
+  'i',
+);
+const TRAILING_NON_BODY_KINDS = new Set(['tip', 'footer-note', 'coop-line', 'ref-header', 'ref-item']);
+const STRUCTURED_BODY_KINDS = new Set(['h', 'table', 'bq']);
+
+// 近文末判定：与网站切尾（rule-behavior-foodtalks.js）共用同一口径。
+export function isNearTail(elems, i) {
+  const len = Array.isArray(elems) ? elems.length : 0;
+  if (len <= 0) return false;
+  if (len <= 8) return i >= Math.max(1, len - 3);
+  return i >= Math.floor(len * 0.65);
+}
+
 const EXCLAIM_SENTENCES_RE = /[！!？?。][^！!？?。]+[！!]+$/;
 const MODAL_PARTICLE_RE = /[啊呀啦哦嘛呗咯喔哟][，,！!～~…]/;
 
@@ -84,14 +102,21 @@ export function detectHeadingLevel(text, opts) {
 //      实测两篇里被排除的"加粗强调正文"都是 43~45 字 + 句号结尾，靠句号 + 长度双重拦截。
 //   4. 不是图注/来源行
 // 段内允许逗号/顿号/冒号（"疯狂的梦想：5年要开到1000家店"是标题）。
+function allBoldText(runs) {
+  const visible = (runs || []).filter(r =>
+    r && (r.type === 'txt' || r.type === 'link') && r.text && r.text.trim());
+  if (!visible.length || !visible.every(r => r.bold)) return '';
+  return visible.map(r => r.text).join('').trim();
+}
+
+export function hasLinkRun(runs) {
+  return Array.isArray(runs) && runs.some(r => r && r.type === 'link' && r.href);
+}
+
 export function isBoldHeading(runs, opts) {
   const captionRe = (opts && opts.captionLeadRe) || CAPTION_LEAD_RE;
-  const visibleRuns = (runs || []).filter(r =>
-    r && (r.type === 'txt' || r.type === 'link') && r.text && r.text.trim());
-  if (!visibleRuns.length) return false;
-  if (!visibleRuns.every(r => r.bold)) return false;
-  const plain = visibleRuns.map(r => r.text).join('').trim();
-  if (plain.length === 0 || plain.length > 36) return false;
+  const plain = allBoldText(runs);
+  if (!plain || plain.length > 36) return false;
   if (DECORATIVE_LINE_RE.test(plain)) return false;
   // 网站渠道把「1、2、3」当二级标题（标题2）；公众号仍把阿拉伯数字编号当步骤列表，不升标题。
   if (SECONDARY_NUMBER_RE.test(plain) && !(opts && opts.arabicAsSubheading)) return false;
@@ -126,9 +151,11 @@ export function hasExplicitDocxHeadings(elems) {
 export function promoteHeuristicHeadings(elems, opts) {
   const list = elems || [];
   const para = paragraphKind(opts);
+  const bodyEndIdx = findBodyEndMarkerIndex(list, para, opts);
   const promoted = list.map((e, i) => {
     if (!e || e.k !== para) return e;
     if (e.skipHeadingPromote) return e;
+    if (bodyEndIdx >= 0 && i >= bodyEndIdx) return { ...e, skipHeadingPromote: true };
     const plain = elemPlain(e);
     const level = detectHeadingLevel(plain, opts);
     if (level !== 0) return { k: 'h', level, runs: e.runs };
@@ -143,6 +170,75 @@ export function promoteHeuristicHeadings(elems, opts) {
 
 function elemPlain(e) {
   return ((e && e.runs) || []).filter(r => r && (r.type === 'txt' || r.type === 'link')).map(r => r.text || '').join('');
+}
+
+function contentEndIndex(list, para) {
+  let end = list.length;
+  while (end > 0) {
+    const e = list[end - 1];
+    if (!e || TRAILING_NON_BODY_KINDS.has(e.k)) {
+      end--;
+      continue;
+    }
+    if (e.k === para && !elemPlain(e).trim()) {
+      end--;
+      continue;
+    }
+    break;
+  }
+  return end;
+}
+
+function isStandaloneEndMarker(e, para) {
+  if (!e || (e.k !== para && e.k !== 'h')) return false;
+  if (hasLinkRun(e.runs)) return false;
+  return ARTICLE_END_MARKER_RE.test(headingPlain(e));
+}
+
+function hasBodyBefore(list, idx, para) {
+  for (let j = 0; j < idx; j++) {
+    const e = list[j];
+    if (e && e.k === para && elemPlain(e).trim()) return true;
+  }
+  return false;
+}
+
+// END 后（到尾部非正文区前）若仍有已分类标题/表格/引用、显式编号/关键词标题或持续正文，
+// 说明该 END 只是正文里偶现的词，不拦后续标题；仅当后面只剩推广/收尾短块与图文时才生效。
+function isPostEndTailOnly(list, idx, contentEnd, para, opts) {
+  let plainBodyChars = 0;
+  let plainSentenceParas = 0;
+  for (let j = idx + 1; j < contentEnd; j++) {
+    const e = list[j];
+    if (!e) continue;
+    if (STRUCTURED_BODY_KINDS.has(e.k)) return false;
+    if (e.k !== para) continue;
+    const text = elemPlain(e).trim();
+    if (!text) continue;
+    if (detectHeadingLevel(text, opts) !== 0) return false;
+    if (allBoldText(e.runs)) {
+      if (text.length > 40 && /[。.]$/.test(text)) return false;
+      continue;
+    }
+    plainBodyChars += text.length;
+    if (text.length > 40 || plainBodyChars > 60) return false;
+    if (/[。.！？!?]$/.test(text) && ++plainSentenceParas >= 2) return false;
+  }
+  return true;
+}
+
+function findBodyEndMarkerIndex(list, para, opts) {
+  const contentEnd = contentEndIndex(list, para);
+  if (contentEnd <= 1) return -1;
+  const content = contentEnd === list.length ? list : list.slice(0, contentEnd);
+  for (let i = 0; i < contentEnd; i++) {
+    if (!isStandaloneEndMarker(list[i], para)) continue;
+    if (!isNearTail(content, i)) continue;
+    if (!hasBodyBefore(list, i, para)) continue;
+    if (!isPostEndTailOnly(list, i, contentEnd, para, opts)) continue;
+    return i;
+  }
+  return -1;
 }
 
 function isNumberedLine(t) {

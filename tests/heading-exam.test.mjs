@@ -22,15 +22,16 @@ const engine = await loadLayoutEngine({
 
 const keys = (await readdir(EXAM)).filter(f => f.endsWith('.blocks.json')).map(f => f.slice(0, -'.blocks.json'.length)).sort();
 
-async function layout(key, account) {
+async function layoutResult(key, account) {
   const a = JSON.parse(await readFile(path.join(EXAM, `${key}.blocks.json`), 'utf8'));
   const meta = { title: a.title, source: '', source_name: a.source_name || '' };
-  const out = await engine.layout({
+  return engine.layout({
     account, title: '', repost: null,
     input: { kind: 'blocks', ...meta, byline: a.byline || '', blocks: a.blocks, fetch_meta: meta },
   });
-  return out.html;
 }
+
+const layout = async (key, account) => (await layoutResult(key, account)).html;
 
 const siteOutline = async key => outlineFromHTML(await layout(key, 'ft-default'));
 
@@ -108,6 +109,30 @@ for (const key of keys) {
     assert.deepEqual(await mpTitles(key), await siteTitlesAsMp(key));
   });
 }
+
+test('标题考卷 rongzhong-danbaibang：真实模板标题计数均为 4，END 后推广加粗和图注留在正文', async () => {
+  const promos = ['融中第16届中国资本年会', '暨第5届创新企业峰会', '火热筹备中~~'];
+  const captions = ['融中2026年度中国股权投资榜单', '融中2026年度POWER50企业榜'];
+  for (const account of ['ft-default', 'ft-series', 'foodtalks-mp']) {
+    const out = await layoutResult('rongzhong-danbaibang', account);
+    assert.equal(out.stats.headings, 4, `${account} stats.headings`);
+    assert.equal(out.stats.images, 5, `${account} stats.images`);
+    for (const text of promos) {
+      assert.match(
+        out.html,
+        account === 'foodtalks-mp'
+          ? new RegExp(`font-size:\\s*15px;[^"]*font-weight:\\s*bold;">${text}<`)
+          : new RegExp(`<strong>${text}</strong>`),
+        `${account} 推广加粗保留: ${text}`,
+      );
+    }
+    for (const cap of captions) assert.ok(out.html.includes(cap), `${account} 图注保留: ${cap}`);
+    if (account === 'foodtalks-mp') {
+      const mpAlts = [...out.html.matchAll(/<img\b[^>]*\balt="([^"]+)"/g)].map(m => decode(m[1]));
+      assert.equal(mpAlts.length, 4, 'foodtalks-mp 只出 4 张章节序号图');
+    }
+  }
+});
 
 test('标题考卷：每篇都有答案', async () => {
   for (const key of keys) {

@@ -210,7 +210,7 @@ export function classifySeries(neutralElems, config = {}) {
 
     // 标题分级
     if (isHeadingLike(e)) {
-      if (level1Re.test(plain)) {
+      if (!e.skipHeadingPromote && level1Re.test(plain)) {
         const stripped = plain.replace(level1Re, '').trim();
         sectionIndex++;
         out.push({ k: 'h1', index: sectionIndex, text: stripped, full: plain });
@@ -218,7 +218,7 @@ export function classifySeries(neutralElems, config = {}) {
         refMode = refSecRe.test(stripped);
         continue;
       }
-      if (level2Re.test(plain)) {
+      if (!e.skipHeadingPromote && level2Re.test(plain)) {
         refMode = false;
         out.push({ k: 'h2', text: normalizeParens(plain) });
         continue;
@@ -235,7 +235,7 @@ export function classifySeries(neutralElems, config = {}) {
       // 其余：DOCX 标题样式段（k:'h'，如阿拉伯数字小标题「2、个性与定制化」，标了标题样式
       // 但不匹配 一、/（一）），或整段加粗短句 → 三级标题（正文加粗）。共享层 k:'h' 只带 text
       // 不带 runs，缺失时从纯文本合成 runs，避免文字丢失（红线：失败要响，不能静默吞字）。
-      if (e.k === 'h' || isBoldLine(e.runs)) {
+      if (e.k === 'h' || (!e.skipHeadingPromote && isBoldLine(e.runs))) {
         refMode = false;
         const runs = (Array.isArray(e.runs) && e.runs.length) ? e.runs : [{ type: 'txt', text: plain }];
         out.push({ k: 'h3', runs });

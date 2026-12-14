@@ -4,6 +4,7 @@ import {
   detectHeadingLevel,
   isBoldHeading,
   promoteHeuristicHeadings,
+  decideSiteHeadings,
   hasExplicitDocxHeadings,
   liftOrphanSubheadings,
 } from '../public/js/heading-detect.js';
@@ -353,4 +354,204 @@ test('点后空一格再跟数字是序号，不是小数：「3. 108种茶」�
   assert.equal(levels(liftOrphanSubheadings([
     h(3, '1、先说结论'), h(2, 'a. 3种口味'), h(3, '2、再说原因'),
   ])), '2* 3 2*');
+});
+
+// ---- 近文末独占一段 END 后的短粗体活动推广不升标题（保留在正文，不删改原稿） ----
+
+function bodyFiller(n, kind = 'p') {
+  return Array.from({ length: n }, (_, i) => ({
+    k: kind,
+    runs: [{ type: 'txt', text: `第${i + 1}段正文内容，讲述行业演进与品牌渠道扩张细节，长度足够代表正常正文。` }],
+  }));
+}
+
+function headingTexts(elems) {
+  return elems
+    .filter(e => e && e.k === 'h')
+    .map(e => ((e.runs || []).map(r => r.text || '').join('') || e.text || '').trim());
+}
+
+test('decideSiteHeadings：近文末独占一段 END 后的粗体推广不升标题，结束前的真实小标题保留，推广留在正文', () => {
+  const elems = [
+    h(2, '导读'),
+    ...bodyFiller(4),
+    h(2, '从邻居家的配方到美国第二大蛋白棒品牌'),
+    ...bodyFiller(4),
+    boldP('渠道扩张带来的复购壁垒'),
+    ...bodyFiller(4),
+    plainP('END'),
+    boldP('第16届行业年度峰会'),
+    boldP('暨第5届创新企业论坛'),
+    boldP('火热筹备中~~'),
+    { k: 'img', src: 'https://example.com/poster.jpg' },
+    { k: 'cap', runs: [{ type: 'txt', text: '2026年度榜单火热进行中~' }] },
+    { k: 'tip', title: '提示：', rest_runs: [{ type: 'txt', text: '*本文为示例转载。' }] },
+  ];
+
+  const out = decideSiteHeadings(elems, SITE);
+  assert.deepEqual(headingTexts(out), [
+    '导读',
+    '从邻居家的配方到美国第二大蛋白棒品牌',
+    '渠道扩张带来的复购壁垒',
+  ]);
+  // 推广文字和图片必须原样留在正文（仍是 p 且保留 bold），不被删改或降丢。
+  const keptPromos = out.filter(e => e.k === 'p' && e.runs?.[0]?.bold).map(e => e.runs[0].text);
+  assert.deepEqual(keptPromos, ['第16届行业年度峰会', '暨第5届创新企业论坛', '火热筹备中~~']);
+  assert.equal(out.filter(e => e.k === 'img').length, 1);
+  assert.equal(out.filter(e => e.k === 'cap').length, 1);
+  assert.equal(out.filter(e => e.k === 'tip').length, 1);
+});
+
+test('decideSiteHeadings：FoodTalks食品资讯（paragraphKind=txt）与网站共用同一 END 后判定', () => {
+  const txt = (text, extra = {}) => ({ k: 'txt', runs: [{ type: 'txt', text, ...extra }] });
+  const elems = [
+    ...bodyFiller(5, 'txt'),
+    txt('真实加粗小标题', { bold: true }),
+    ...bodyFiller(5, 'txt'),
+    txt('END'),
+    txt('年度峰会火热报名中', { bold: true }),
+    txt('扫码海报立即参与', { bold: true }),
+    { k: 'img', src: 'https://example.com/poster.jpg' },
+  ];
+  const out = decideSiteHeadings(elems, { ...SITE, paragraphKind: 'txt' });
+  assert.deepEqual(headingTexts(out), ['真实加粗小标题']);
+  assert.deepEqual(
+    out.filter(e => e.k === 'txt' && e.runs?.[0]?.bold).map(e => e.runs[0].text),
+    ['年度峰会火热报名中', '扫码海报立即参与'],
+  );
+  assert.deepEqual(
+    out.filter(e => e.skipHeadingPromote).map(e => e.runs?.[0]?.text),
+    ['END', '年度峰会火热报名中', '扫码海报立即参与'],
+    '仅命中的 END 及后续推广行打 skipHeadingPromote，避免下游二次升标题',
+  );
+});
+
+test('decideSiteHeadings：装饰线包裹或加粗的近文末 END 同样生效，加粗 END 本身不升标题', () => {
+  for (const marker of [
+    plainP('end'),
+    plainP('— END —'),
+    plainP('- END -'),
+    plainP('· END ·'),
+    boldP('END'),
+    boldP('—— END ——'),
+  ]) {
+    const out = decideSiteHeadings([
+      ...bodyFiller(6),
+      boldP('正文里的真实标题'),
+      ...bodyFiller(4),
+      marker,
+      boldP('活动报名通道开启'),
+      plainP('时间：6月18日'),
+      plainP('地点：上海'),
+      plainP('欢迎扫码下方海报报名。'),
+      { k: 'img', src: 'https://example.com/qr.png' },
+    ], SITE);
+    assert.deepEqual(headingTexts(out), ['正文里的真实标题'], marker.runs[0].text);
+    const bodyTexts = out.filter(e => e.k === 'p').map(e => e.runs[0].text);
+    assert.ok(bodyTexts.includes('活动报名通道开启'), `${marker.runs[0].text}: 推广需保留在正文`);
+  }
+});
+
+test('decideSiteHeadings：正文中前段偶现 END 不误触发，后续真实小标题照常升级', () => {
+  const out = decideSiteHeadings([
+    ...bodyFiller(3),
+    plainP('END'),
+    boldP('中段偶现后的真实小标题'),
+    ...bodyFiller(8),
+  ], SITE);
+  assert.deepEqual(headingTexts(out), ['中段偶现后的真实小标题']);
+});
+
+test('decideSiteHeadings：近文末含英文 END 的词或短语不误触发', () => {
+  for (const line of [
+    'TREND',
+    'WEEKEND',
+    'BACKEND',
+    'ENDGAME',
+    'The END of an Era',
+    'END 之后的新周期',
+    'END：故事的终点',
+    '--end',
+  ]) {
+    const out = decideSiteHeadings([
+      ...bodyFiller(10),
+      plainP(line),
+      boldP('随后的真实小标题'),
+      plainP('简短收尾。'),
+    ], SITE);
+    assert.deepEqual(headingTexts(out), ['随后的真实小标题'], `不应由「${line}」触发`);
+  }
+});
+
+test('decideSiteHeadings：近文末偶现 END 后仍有正文延续、真标题或显式编号标题时不误触发', () => {
+  // 1) END 后有超过 40 字的正常正文段
+  const withLongBody = decideSiteHeadings([
+    ...bodyFiller(10),
+    plainP('END'),
+    boldP('写在最后：下半场才刚开始'),
+    plainP('回头看过去十年的行业变化，真正决定品牌能否穿过周期的不是短期流量，而是稳定的产品复购和线下渠道效率。'),
+  ], SITE);
+  assert.deepEqual(headingTexts(withLongBody), ['写在最后：下半场才刚开始']);
+
+  // 2) END 后有两段连续陈述句正文
+  const withTwoSentences = decideSiteHeadings([
+    ...bodyFiller(10),
+    plainP('END'),
+    boldP('结语与思考'),
+    plainP('第一段简短总结行业现状。'),
+    plainP('第二段说明后续观察方向。'),
+  ], SITE);
+  assert.deepEqual(headingTexts(withTwoSentences), ['结语与思考']);
+
+  // 3) END 后已有已分类真标题 k:'h'
+  const withRealH = decideSiteHeadings([
+    ...bodyFiller(10),
+    plainP('END'),
+    h(2, '尾声'),
+    boldP('1、第一条启示'),
+    plainP('简短说明。'),
+  ], SITE);
+  assert.deepEqual(headingTexts(withRealH), ['尾声', '1、第一条启示']);
+
+  // 4) END 后有显式编号标题
+  const withExplicitNum = decideSiteHeadings([
+    ...bodyFiller(10),
+    plainP('END'),
+    plainP('四、未来展望'),
+    boldP('渠道整合仍在加速'),
+    plainP('简短说明。'),
+  ], SITE);
+  assert.deepEqual(headingTexts(withExplicitNum), ['四、未来展望', '渠道整合仍在加速']);
+});
+
+test('decideSiteHeadings：先偶现正文 END、末尾再现真 END 时，只拦截真 END 后的推广', () => {
+  const out = decideSiteHeadings([
+    ...bodyFiller(14),
+    plainP('END'),
+    boldP('故事并没有画上句号'),
+    plainP('大公司接手之后，如何平衡规模扩张与产品创新，才是更漫长也更难打的下半场，行业格局远未定型。'),
+    plainP('END'),
+    boldP('年度行业大会火热筹备中'),
+    { k: 'img', src: 'https://example.com/poster.png' },
+  ], SITE);
+  assert.deepEqual(headingTexts(out), ['故事并没有画上句号']);
+  assert.ok(out.some(e => e.k === 'p' && e.runs?.[0]?.text === '年度行业大会火热筹备中'));
+});
+
+test('decideSiteHeadings：图注或超链接里的 END 不当作正文结束标志', () => {
+  const fromCap = decideSiteHeadings([
+    ...bodyFiller(10),
+    { k: 'cap', runs: [{ type: 'txt', text: 'END' }] },
+    boldP('图片后的真实小标题'),
+    plainP('简短说明。'),
+  ], SITE);
+  assert.deepEqual(headingTexts(fromCap), ['图片后的真实小标题']);
+
+  const fromLink = decideSiteHeadings([
+    ...bodyFiller(10),
+    { k: 'p', runs: [{ type: 'link', text: 'END', href: 'https://example.com/brand' }] },
+    boldP('品牌链接后的真实小标题'),
+    plainP('简短说明。'),
+  ], SITE);
+  assert.deepEqual(headingTexts(fromLink), ['品牌链接后的真实小标题']);
 });

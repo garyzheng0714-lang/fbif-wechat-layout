@@ -685,6 +685,61 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
     for (const fragment of SPLIT_FRAGMENTS) {
       expect(copiedInspect.sectionTexts, `复制 HTML 不得残留折行拆段：${fragment}`).not.toContain(fragment);
     }
+
+    // 同一篇在 FoodTalks 网站编辑页：只保留导读 + 3 处真实小标题，文末 END 后 3 段推广粗体保留在正文且不升 h2。
+    const TAIL_PROMOS = ['融中第16届中国资本年会', '暨第5届创新企业峰会', '火热筹备中~~'];
+    const SITE_HEADINGS = ['导读', ...EXPECTED_HEADINGS];
+    await page.route('https://static.foodtalks.cn/**', route => route.fulfill({
+      status: 200,
+      contentType: 'image/png',
+      body: TINY_PNG,
+    }));
+    await page.route(url => url.pathname === '/api/oss-upload', async route => {
+      const body = route.request().postDataJSON() || {};
+      const results = {};
+      (body.urls || []).forEach((u, idx) => { results[u] = `https://static.foodtalks.cn/e2e/rongzhong-u${idx}.png`; });
+      Object.keys(body.base64_images || {}).forEach((k, idx) => { results[k] = `https://static.foodtalks.cn/e2e/rongzhong-b${idx}.png`; });
+      await route.fulfill({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify({ results }) });
+    });
+
+    await openEditor(page, '/ft/ft-default');
+    await expect(currentAccount(page, SITE_ACCOUNT_NAME)).toBeVisible();
+    await pasteIntoImportBox(page, RONGZHONG_ARTICLE_URL);
+    await expect(page.getByRole('heading', { name: '一根网红蛋白棒卖了200亿' })).toBeVisible({ timeout: 15000 });
+    await expectArticleShown(page);
+
+    const inspectSiteDom = root => ({
+      headings: [...root.querySelectorAll('h2, h3')].map(el => (el.textContent || '').trim()),
+      boldParagraphs: [...root.querySelectorAll('p strong')].map(el => (el.textContent || '').trim()),
+      paragraphs: [...root.querySelectorAll('p')].map(el => (el.textContent || '').trim()),
+    });
+    const sitePreview = await previewBody(page).evaluate(inspectSiteDom);
+    expect(sitePreview.headings, 'FoodTalks 预览只应有导读与三处真实小标题').toEqual(SITE_HEADINGS);
+    expect(sitePreview.paragraphs, 'FoodTalks 预览须保留正文结束标志 END').toContain('END');
+    for (const promo of TAIL_PROMOS) {
+      expect(sitePreview.headings, `FoodTalks 预览不得把 END 后推广升为标题：${promo}`).not.toContain(promo);
+      expect(sitePreview.boldParagraphs, `FoodTalks 预览须保留推广在加粗正文：${promo}`).toContain(promo);
+    }
+
+    await page.evaluate(() => navigator.clipboard.writeText('复制前的剪贴板'));
+    await moreCopyButton(page).click();
+    await expect(copyHtmlItem(page)).toBeVisible();
+    await copyHtmlItem(page).click();
+    await expect(copyButton(page), 'FoodTalks 复制 HTML 必须成功').toHaveText('已复制 HTML', { timeout: 15000 });
+    const siteCopiedHtml = await readClipboardText(page);
+    const siteCopied = await page.evaluate(html => {
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      return {
+        headings: [...doc.querySelectorAll('h2, h3')].map(el => (el.textContent || '').trim()),
+        boldParagraphs: [...doc.querySelectorAll('p strong')].map(el => (el.textContent || '').trim()),
+      };
+    }, siteCopiedHtml);
+    expect(siteCopied.headings, 'FoodTalks 复制 HTML 只应有导读与三处真实小标题').toEqual(SITE_HEADINGS);
+    for (const promo of TAIL_PROMOS) {
+      expect(siteCopied.headings, `FoodTalks 复制 HTML 不得把 END 后推广升为标题：${promo}`).not.toContain(promo);
+      expect(siteCopied.boldParagraphs, `FoodTalks 复制 HTML 须保留推广在加粗正文：${promo}`).toContain(promo);
+    }
+
     expect(consoleErrors, '全流程不得出现浏览器控制台错误').toEqual([]);
 
     await context.close();
