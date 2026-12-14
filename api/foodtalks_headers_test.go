@@ -107,6 +107,12 @@ func TestFoodTalksGetNewsResponseLimit(t *testing.T) {
 	if _, err := client(1<<20+1).SearchNewsByTitle(t.Context(), "标题"); !errors.Is(err, errOutboundResponseTooLarge) {
 		t.Fatalf("标题检索的响应上限不应改变，err=%v", err)
 	}
+	if _, err := client(maxArticlePageBytes+1).GetFlash(t.Context(), 8042); !errors.Is(err, errOutboundResponseTooLarge) || !strings.Contains(err.Error(), "快讯 8042") {
+		t.Fatalf("超限的快讯详情也应报错并指出编号，err=%v", err)
+	}
+	if _, err := client(1<<20+1).SearchFlashes(t.Context(), "标题", 20); !errors.Is(err, errOutboundResponseTooLarge) {
+		t.Fatalf("快讯列表的响应上限不应改变，err=%v", err)
+	}
 }
 
 func TestFoodTalksNewsTagsUseConfirmedObjectShape(t *testing.T) {

@@ -94,15 +94,7 @@ func (c *foodTalksClient) GetFlash(ctx context.Context, id int64) (foodTalksFlas
 	if id <= 0 {
 		return foodTalksFlash{}, fmt.Errorf("读快讯要编号，收到 %d", id)
 	}
-	data, err := c.adminCall(ctx, "快讯", http.MethodGet, foodTalksFlashPath+"/"+strconv.FormatInt(id, 10), nil)
-	if err != nil {
-		return foodTalksFlash{}, err
-	}
-	var f foodTalksFlash
-	if err := json.Unmarshal(data, &f); err != nil {
-		return foodTalksFlash{}, fmt.Errorf("FoodTalks 快讯详情读不懂（响应片段：%s）: %w", c.snippet(data), err)
-	}
-	return f, nil
+	return getFoodTalksDetail[foodTalksFlash](ctx, c, "快讯", foodTalksFlashPath, id)
 }
 
 // SearchFlashes 后台列表按标题模糊查（title 空就是最新的几条），按发布时间从新到旧。

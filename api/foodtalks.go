@@ -527,45 +527,55 @@ func (c *foodTalksClient) GetNews(ctx context.Context, newsID int64) (foodTalksN
 	if newsID <= 0 {
 		return foodTalksNewsDetail{}, fmt.Errorf("GetNews 需要已有资讯 id（>0），当前 id=%d", newsID)
 	}
-	path := foodTalksNewsPath + "/" + strconv.FormatInt(newsID, 10)
+	n, err := getFoodTalksDetail[foodTalksNewsDetail](ctx, c, "资讯", foodTalksNewsPath, newsID)
+	if err == nil && n.ID == 0 {
+		return foodTalksNewsDetail{}, errors.New("FoodTalks 资讯详情响应缺 data")
+	}
+	return n, err
+}
+
+// 发布前查重会逐篇读资讯和快讯。两类详情都含完整富文本，共用整篇文章的上限。
+// 直接解码到目标类型，避免额外复制一份完整的 data。
+func getFoodTalksDetail[T any](ctx context.Context, c *foodTalksClient, kind, basePath string, id int64) (T, error) {
+	var zero T
+	path := basePath + "/" + strconv.FormatInt(id, 10)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
 	if err != nil {
-		return foodTalksNewsDetail{}, fmt.Errorf("foodtalks: 构造资讯详情请求: %w", err)
+		return zero, fmt.Errorf("foodtalks: 构造%s详情请求: %w", kind, err)
 	}
 	c.applyHeaders(req)
 	resp, err := c.do(req)
 	if err != nil {
-		return foodTalksNewsDetail{}, fmt.Errorf("FoodTalks 接口不可达（GET %s）: %w", path, err)
+		return zero, fmt.Errorf("FoodTalks 接口不可达（GET %s）: %w", path, err)
 	}
 	defer resp.Body.Close()
-	// 详情含完整排版 HTML。查重时一篇在架长稿读不全，会让后续稿件都无法确认是否重复。
 	limit := int64(1 << 20)
 	if resp.StatusCode == http.StatusOK {
 		limit = maxArticlePageBytes
 	}
 	respBody, err := readBoundedBody(resp.Body, limit)
 	if errors.Is(err, errOutboundResponseTooLarge) {
-		return foodTalksNewsDetail{}, fmt.Errorf("FoodTalks 资讯 %d 的详情响应超过 %d MiB：%w", newsID, limit>>20, err)
+		return zero, fmt.Errorf("FoodTalks %s %d 的详情响应超过 %d MiB：%w", kind, id, limit>>20, err)
 	}
 	if err != nil {
-		return foodTalksNewsDetail{}, fmt.Errorf("foodtalks: 读资讯详情响应: %w", err)
+		return zero, fmt.Errorf("foodtalks: 读%s详情响应: %w", kind, err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return foodTalksNewsDetail{}, c.statusError("资讯详情", resp.StatusCode, respBody)
+		return zero, c.statusError(kind+"详情", resp.StatusCode, respBody)
 	}
 	var env struct {
-		Code int                  `json:"code"`
-		Msg  string               `json:"msg"`
-		Data *foodTalksNewsDetail `json:"data"`
+		Code int    `json:"code"`
+		Msg  string `json:"msg"`
+		Data *T     `json:"data"`
 	}
 	if err := json.Unmarshal(respBody, &env); err != nil {
-		return foodTalksNewsDetail{}, fmt.Errorf("FoodTalks 资讯详情响应不是预期 JSON（响应片段：%s): %w", c.snippet(respBody), err)
+		return zero, fmt.Errorf("FoodTalks %s详情响应不是预期 JSON（响应片段：%s）: %w", kind, c.snippet(respBody), err)
 	}
 	if env.Code != 0 {
-		return foodTalksNewsDetail{}, &foodTalksAPIError{Code: env.Code, Msg: env.Msg}
+		return zero, &foodTalksAPIError{Code: env.Code, Msg: env.Msg}
 	}
-	if env.Data == nil || env.Data.ID == 0 {
-		return foodTalksNewsDetail{}, errors.New("FoodTalks 资讯详情响应缺 data")
+	if env.Data == nil {
+		return zero, fmt.Errorf("FoodTalks %s详情响应缺 data", kind)
 	}
 	return *env.Data, nil
 }

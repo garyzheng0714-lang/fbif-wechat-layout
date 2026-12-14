@@ -17,6 +17,8 @@ func TestSiteCatalogChecksBothKindsPagesDetailsAndSite(t *testing.T) {
 	now := time.Now()
 	var detailCalls atomic.Int32
 	var broken atomic.Bool
+	// 同一次发布既要读大资讯也要读大快讯。把可判重的正文放在原先 1 MiB 上限之后。
+	padding := strings.Repeat(" ", 1_600_000)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			t.Error("查重不能向网站写入")
@@ -39,13 +41,13 @@ func TestSiteCatalogChecksBothKindsPagesDetailsAndSite(t *testing.T) {
 			data = map[string]any{"records": []foodTalksFlash{{ID: 11, Title: "快讯旧题", PublishStatus: 1}, {ID: 14, Title: "草稿"}}, "total": 2}
 		case foodTalksNewsPath + "/11":
 			detailCalls.Add(1)
-			data = foodTalksNewsDetail{ID: 11, Title: "新闻旧题", Content: "<p>同一篇文章</p><p>提示：</p><p>页尾</p>", PublishStatus: 1}
+			data = foodTalksNewsDetail{ID: 11, Title: "新闻旧题", Content: padding + "<p>同一篇文章</p><p>提示：</p><p>页尾</p>", PublishStatus: 1}
 		case foodTalksNewsPath + "/12":
 			detailCalls.Add(1)
 			data = foodTalksNewsDetail{ID: 12, Title: "新闻二", Content: `<p>另外的内容</p><a href="https://mp.weixin.qq.com/s/report?from=old">《原题》</a>`, PublishStatus: 1}
 		case foodTalksFlashPath + "/11":
 			detailCalls.Add(1)
-			data = foodTalksFlash{ID: 11, Title: "快讯旧题", SourceURL: "http://example.com/flash?utm_source=old", Content: "快讯正文", PublishStatus: 1}
+			data = foodTalksFlash{ID: 11, Title: "快讯旧题", SourceURL: "http://example.com/flash?utm_source=old", Content: padding + "快讯正文", PublishStatus: 1}
 		default:
 			t.Errorf("不该读 %s", r.URL.Path)
 		}
@@ -65,6 +67,8 @@ func TestSiteCatalogChecksBothKindsPagesDetailsAndSite(t *testing.T) {
 	lookup(foodTalksSiteTest, q, "", "")
 	q.body = siteBody("<div>同一篇文章</div>")
 	lookup(foodTalksSiteTest, q, "相同正文", "/news/11")
+	q.body = siteBody("<p>快讯正文</p>")
+	lookup(foodTalksSiteTest, q, "相同正文", "/flash/11")
 	q.body = ""
 	q.addSource("https://mp.weixin.qq.com/s/report#share")
 	lookup(foodTalksSiteTest, q, "同一篇原文", "/news/12")
