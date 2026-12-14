@@ -799,11 +799,8 @@ func (w *blockWalker) emit(cx *blockCtx) {
 	}
 }
 
-// isCenteredLargeHeadingObservation: 兜底识别「没有任何加粗痕迹」的章节小标题。
-// 判据用微信排版的第一性信号，不猜作者是否加了 <b>、是否带冒号：
-//
-//	居中 + 字号 ≥18px（外层 hasHeadingFontSize 已保证，严格大于正文 15–17px）+ 短
-//	（≤40 字）+ 不是图片来源行 / 参考来源头 / 小字灰色内容。
+// 居中短标题的共同条件。调用方另验字号：独立大标题至少 18px，
+// 同篇反复出现的整行粗体则须大于该篇正文。
 //
 // 历史教训：早期版本额外要求「文本含冒号」或「run 全在 <b> 下」，这两条都是某一篇
 // 样例文章的巧合属性（作者恰好那样写），换一篇没冒号、没加粗的真标题就漏判——
@@ -1606,6 +1603,80 @@ func captionProofReason(proof CaptionProof) string {
 	}
 }
 
+// 只用同篇长正文段中占多数的显式字号作比较。混排段不取其中某一片的字号。
+func uniformTextSize(obs ObservedBlock) int {
+	size := 0
+	for _, run := range obs.BaseBlock.Runs {
+		if strings.TrimSpace(run.Text) == "" {
+			continue
+		}
+		if run.FontSize == 0 || (size != 0 && size != run.FontSize) {
+			return 0
+		}
+		size = run.FontSize
+	}
+	return size
+}
+
+// 访谈问答和整行引语也常用相同的居中粗体。保留不带问答标记的疑问式标题。
+var interviewOrQuoteLineRe = regexp.MustCompile(`(?i)^(?:[qa问答]\s*[:：]|“[^”]+”$|"[^"]+"$|「[^」]+」$)`)
+
+// 微信正文可能本身就有 17px。小于 18px 的居中粗体只有在不同正文段前
+// 反复用作同款标题时才认。折成几行只算一次，图注和后面没接正文的行不参与。
+func repeatedHeadingLines(observed []ObservedBlock, profile articleProfile, captions map[int]CaptionBinding) map[int]bool {
+	isBody := func(i int) bool {
+		obs := observed[i]
+		_, caption := captions[i]
+		return profile.bodyFlow[i] && !profile.refFlow[i] && !caption && !obs.Centered && !obs.AllBold
+	}
+	sizes := map[int]int{}
+	total := 0
+	for i, obs := range observed {
+		if isBody(i) && obs.TextLen > 40 {
+			sizes[uniformTextSize(obs)]++
+			total++
+		}
+	}
+	bodySize := majorityInt(sizes)
+	if bodySize == 0 || sizes[bodySize] < 2 || sizes[bodySize]*2 <= total {
+		return nil
+	}
+
+	counts := map[textVisualSignature]int{}
+	candidates := map[int]textVisualSignature{}
+	for i := 1; i < len(observed); i++ {
+		if !isBody(i) {
+			continue
+		}
+		// 从正文往前找相邻的一组标题行，沿用原稿显式折行的边界。
+		style := visualSignatureForObservation(observed[i-1])
+		for j := i - 1; j >= 0; j-- {
+			obs := observed[j]
+			if j < i-1 && (!obs.ContinuesVisualHeading || observed[j+1].BaseBlock.BlankBefore ||
+				visualSignatureForObservation(obs) != style) {
+				break
+			}
+			_, caption := captions[j]
+			if caption || obs.CaptionProof != CaptionProofNone || profile.refFlow[j] ||
+				obs.BaseBlock.K != "txt" || !obs.AllBold || obs.HeadingFontSize ||
+				!isCenteredLargeHeadingObservation(obs) || obs.ReferenceItem || obs.ReferenceContinue ||
+				isPrefaceMetadataLine(obs.Text) || interviewOrQuoteLineRe.MatchString(obs.Text) ||
+				uniformTextSize(obs) <= bodySize {
+				break
+			}
+			if j == i-1 {
+				counts[style]++
+			}
+			candidates[j] = style
+		}
+	}
+	lines := map[int]bool{}
+	for i, style := range candidates {
+		lines[i] = counts[style] >= 2
+	}
+	return lines
+}
+
 func resolveRoleDecisions(observed []ObservedBlock, profile articleProfile, captions map[int]CaptionBinding) []RoleDecision {
 	sectionTitles := map[int]bool{}
 	sectionNumbers := map[int]bool{}
@@ -1623,6 +1694,7 @@ func resolveRoleDecisions(observed []ObservedBlock, profile articleProfile, capt
 		}
 	}
 
+	repeated := repeatedHeadingLines(observed, profile, captions)
 	decisions := make([]RoleDecision, 0, len(observed))
 	firstBody := firstBodyFlowIndex(profile)
 	for _, obs := range observed {
@@ -1668,6 +1740,10 @@ func resolveRoleDecisions(observed []ObservedBlock, profile articleProfile, capt
 			role = "h"
 			group = "StandaloneHeading"
 			reason = headingReason
+		} else if repeated[obs.Index] {
+			role = "h"
+			group = "RepeatedHeading"
+			reason = "visual-heading"
 		} else if profile.bodyFlow[obs.Index] {
 			role = "txt"
 			group = "BodyFlow"
@@ -1726,7 +1802,7 @@ func canMergeVisualHeadingContinuation(current, next RoleDecision, observed []Ob
 	// 左对齐的两行标题同样会拆成两个 section（#128「嘴上要健康，/手却伸向全糖」、
 	// #146、#169，编辑都手工合成一行）；只要求两行对齐方式一致。
 	if !curObs.ContinuesVisualHeading || curObs.Centered != nextObs.Centered ||
-		!curObs.HeadingFontSize || !nextObs.HeadingFontSize ||
+		(current.Group != "RepeatedHeading" && (!curObs.HeadingFontSize || !nextObs.HeadingFontSize)) ||
 		!curObs.AllBold || !nextObs.AllBold {
 		return false
 	}
@@ -1738,7 +1814,7 @@ func mergeableVisualHeadingDecision(decision RoleDecision) bool {
 		(decision.Reason == "marker-title-body" || decision.Reason == "visual-heading-lines") {
 		return true
 	}
-	return decision.Group == "StandaloneHeading" &&
+	return (decision.Group == "StandaloneHeading" || decision.Group == "RepeatedHeading") &&
 		(decision.Reason == "visual-heading" || decision.Reason == "visual-heading-lines")
 }
 
@@ -1759,7 +1835,9 @@ func joinVisualHeadingLines(lines []string) string {
 		return strings.Join(parts, "")
 	}
 	first, second := parts[0], parts[1]
-	if hasHeadingJoinPunctuation(first) || strings.HasSuffix(first, "的") || strings.HasSuffix(first, "之") {
+	// “从…到”在介词后折行，下一行是终点。“没想到”等普通句尾仍按两句处理。
+	if hasHeadingJoinPunctuation(first) || strings.HasSuffix(first, "的") || strings.HasSuffix(first, "之") ||
+		(strings.HasPrefix(first, "从") && strings.HasSuffix(first, "到")) {
 		return first + second
 	}
 	for _, prefix := range []string{"与", "和", "及", "暨", "以及", "或", "都"} {

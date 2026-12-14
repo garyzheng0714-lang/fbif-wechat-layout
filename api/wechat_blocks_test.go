@@ -929,6 +929,56 @@ func TestWechatNumberTitleHeadingsStaySeparateAndLongBoldBodyStaysTxt(t *testing
 	}
 }
 
+// 融中财经《一根网红蛋白棒卖了200亿》正文 15px，同款居中加粗小标题 17px。
+// 保持原稿的折行、字号与正文关系，逐个改变判据，防止只认这篇的文字或颜色。
+func TestWechatRepeatedHeadingsAgainstBody(t *testing.T) {
+	body := `<p style="font-size:15px">曾经更多出现在健身房里的蛋白质生意，正在走进咖啡店、便利店和商超货架。而在这场愈演愈烈的高蛋白消费热潮背后，一门新的健康生意正在逐渐浮出水面。</p>`
+	line := func(s string) string {
+		return `<p style="text-align:center;margin-bottom:0"><strong><span style="color:#346ca2;font-size:17px">` + s + `</span></strong></p>`
+	}
+	first := line("从原料到") + line("货架")
+	second := line("市场有多大？")
+	article := body + first + body + second + body
+	for _, tc := range []struct {
+		name, html string
+		want       string
+	}{
+		{"repeated", article, "从原料到货架|市场有多大？"},
+		{"verb before break", strings.ReplaceAll(article, "从原料到", "谁也没想到"), "谁也没想到，货架|市场有多大？"},
+		{"smaller pair", strings.NewReplacer("15px", "14px", "17px", "16px").Replace(article), "从原料到货架|市场有多大？"},
+		{"one split title", body + first + body, ""},
+		{"same as body", strings.ReplaceAll(article, "15px", "17px"), ""},
+		{"no reliable body size", strings.ReplaceAll(article, "font-size:15px", ""), ""},
+		{"no majority", body + first + body + second + strings.Repeat(strings.ReplaceAll(body, "15px", "17px"), 2), ""},
+		{"mixed sizes", strings.ReplaceAll(article, "市场有多大？", `市场<span style="font-size:15px">有多大</span>？`), ""},
+		{"different styles", body + first + body + strings.ReplaceAll(second, "346ca2", "df9b35") + body, ""},
+		{"different style across break", strings.Replace(article, "346ca2", "df9b35", 1), "货架|市场有多大？"},
+		{"no explicit break", strings.Replace(article, ";margin-bottom:0", "", 1), "货架|市场有多大？"},
+		{"blank between lines", strings.Replace(article, line("货架"), `<p><br></p>`+line("货架"), 1), "货架|市场有多大？"},
+		{"centered paragraph after title", body + first + body + second + strings.Replace(body, "font-size", "text-align:center;font-size", 1), ""},
+		{"not bold", strings.NewReplacer("<strong>", "", "</strong>", "").Replace(article), ""},
+		{"left aligned", strings.ReplaceAll(article, "center", "left"), ""},
+		{"body sentences", body + line("这是正文。") + body + line("也是正文。") + body, ""},
+		{"interview", body + line("Q：为什么做蛋白棒？") + body + line("问：口味怎么选？") + body, ""},
+		{"quoted remarks", body + line("“好吃才是第一位的”") + body + line("“我每天都带一根”") + body, ""},
+		{"footer", article + line("更多文章"), "从原料到货架|市场有多大？"},
+		{"caption", body + first + body + `<p><img data-src="https://mmbiz.qpic.cn/photo.jpg" data-ratio="0.75"></p>` + second + body, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, blocks, _ := extractArticleBlocks(jsContentWrap(tc.html))
+			var headings []string
+			for _, b := range blocks {
+				if b.K == "h" {
+					headings = append(headings, b.Text)
+				}
+			}
+			if got := strings.Join(headings, "|"); got != tc.want {
+				t.Fatalf("got headings %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestWechatVisualHeadingLinesWithZeroBottomMarginAreJoined(t *testing.T) {
 	html := jsContentWrap(
 		`<section style="text-align:center;margin-bottom:0;line-height:2em">` +

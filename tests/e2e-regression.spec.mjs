@@ -11,8 +11,10 @@
 import { test, expect } from '@playwright/test';
 import path from 'path';
 import fs from 'fs';
+import { gunzipSync } from 'zlib';
 import {
   BASE,
+  TINY_PNG,
   copyButton,
   currentAccount,
   emptyState,
@@ -27,12 +29,16 @@ import {
   openEditor,
   pasteIntoImportBox,
   previewBody,
+  readClipboard,
   uploadFile,
 } from './e2e-editor.mjs';
 import { loginAsRuleAdmin } from './e2e-login.mjs';
 
 const VISUAL_ENABLED = process.env.E2E_SKIP_VISUAL !== '1';
 const DOCX_PATH = path.resolve('tests/fixtures/tea-pyramid.docx');
+const RONGZHONG_ARTICLE_URL = 'https://mp.weixin.qq.com/s/ovbvNYAgeIv9F838bwSa-w';
+const RONGZHONG_HTML_GZ = path.resolve('api/testdata/heading-exam/rongzhong-danbaibang.html.gz');
+const RONGZHONG_BLOCKS = path.resolve('api/testdata/heading-exam/rongzhong-danbaibang.blocks.json');
 const SCREENSHOT_DIR = path.resolve('tests/e2e-screenshots');
 const ACCOUNT_NAME = 'FBIF食品饮料创新';
 const SITE_ACCOUNT_NAME = '网站默认';
@@ -526,6 +532,160 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
     await moreCopyButton(page).click();
     await copyHtmlItem(page).click();
     await expect.poll(() => readClipboardText(page), { message: '规则取回后能复制 HTML', timeout: 15000 }).toContain(TEXT);
+
+    await context.close();
+  });
+
+  // ---- Scenario 16: 公众号 URL 导入折行小标题合并、标题样式展示与剪贴板复制 ----
+  test('16-公众号URL导入折行小标题合并并以标题样式显示与复制', async ({ browser }) => {
+    const EXPECTED_HEADINGS = [
+      '从邻居家的配方到美国第二大蛋白棒品牌',
+      '巧克力巨头的增长焦虑，藏在蛋白质生意里',
+      '蛋白棒是门好生意吗？',
+    ];
+    const SPLIT_FRAGMENTS = [
+      '从邻居家的配方到',
+      '美国第二大蛋白棒品牌',
+      '巧克力巨头的增长焦虑',
+      '藏在蛋白质生意里',
+    ];
+    const BAD_COMMA_HEADING = '从邻居家的配方到，美国第二大蛋白棒品牌';
+    const BODY_SAMPLE = '你敢信吗？一根蛋白棒竟然卖出了约200亿的估值。';
+
+    const context = await newEditorContext(browser, { clipboard: true });
+    const page = await context.newPage();
+    const consoleErrors = watchConsoleErrors(page);
+
+    // 优先走本机真实 Go API（/api/html-to-blocks + 同名 .html.gz）；默认 CI 未配 RENDER_TOKEN 时
+    // 复用标题考卷同名 blocks.json（Go TestHeadingExamBlocks 守卫两者逐字节一致）。
+    let articlePayload;
+    const renderToken = (process.env.RENDER_TOKEN || '').trim();
+    if (renderToken) {
+      const rawHtml = gunzipSync(fs.readFileSync(RONGZHONG_HTML_GZ)).toString('utf8');
+      const parsedResp = await context.request.post(`${BASE}/api/html-to-blocks`, {
+        headers: { Authorization: `Bearer ${renderToken}` },
+        data: { html: rawHtml },
+      });
+      expect(parsedResp.ok(), `本地 /api/html-to-blocks 必须返回 200（实际 ${parsedResp.status()}）`).toBe(true);
+      articlePayload = { ...(await parsedResp.json()), source: RONGZHONG_ARTICLE_URL };
+    } else {
+      articlePayload = { ...JSON.parse(fs.readFileSync(RONGZHONG_BLOCKS, 'utf8')), source: RONGZHONG_ARTICLE_URL };
+    }
+
+    await page.route(url => url.pathname === '/api/fetch-article', async route => {
+      expect(route.request().postDataJSON()?.url).toBe(RONGZHONG_ARTICLE_URL);
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json; charset=utf-8',
+        body: JSON.stringify(articlePayload),
+      });
+    });
+    // 拦截微信图床与图片代理，避免 E2E 触发任何公网图片请求。
+    await page.route('https://mmbiz.qpic.cn/**', route => route.fulfill({
+      status: 200,
+      contentType: 'image/png',
+      body: TINY_PNG,
+    }));
+    await page.route('**/api/image-proxy?**', route => route.fulfill({
+      status: 200,
+      contentType: 'image/png',
+      body: TINY_PNG,
+    }));
+
+    await openEditor(page, '/mp/fbif');
+    await expect(currentAccount(page, ACCOUNT_NAME)).toBeVisible();
+    await pasteIntoImportBox(page, RONGZHONG_ARTICLE_URL);
+
+    await expect(page.getByRole('heading', { name: '一根网红蛋白棒卖了200亿' })).toBeVisible({ timeout: 15000 });
+    await expectArticleShown(page);
+
+    const preview = await previewBody(page).evaluate((root, bodySample) => {
+      const styleOf = el => {
+        const cs = getComputedStyle(el);
+        return { fontSize: parseFloat(cs.fontSize), fontWeight: cs.fontWeight };
+      };
+      const headings = [...root.querySelectorAll('span.wx-th')].map(el => ({
+        text: (el.textContent || '').trim(),
+        ...styleOf(el),
+      }));
+      const boldBodyTexts = [...root.querySelectorAll('span.wx-t.wx-bold')].map(el => (el.textContent || '').trim());
+      const bodyEl = [...root.querySelectorAll('span.wx-t')].find(el => (el.textContent || '').includes(bodySample));
+      const sectionTexts = [...root.querySelectorAll('section')].map(el => (el.textContent || '').trim());
+      return {
+        headings,
+        boldBodyTexts,
+        bodyFontSize: bodyEl ? styleOf(bodyEl).fontSize : 0,
+        sectionTexts,
+        fullText: root.innerText || '',
+      };
+    }, BODY_SAMPLE);
+
+    expect(preview.bodyFontSize, '正文基准字号必须存在').toBeGreaterThan(0);
+    expect(preview.fullText, '「到」后不得误插逗号').not.toContain(BAD_COMMA_HEADING);
+    expect(
+      preview.headings.map(item => item.text).filter(text => EXPECTED_HEADINGS.includes(text)),
+      '预览中三处小标题必须按原顺序出现',
+    ).toEqual(EXPECTED_HEADINGS);
+
+    for (const heading of EXPECTED_HEADINGS) {
+      const matches = preview.headings.filter(item => item.text === heading);
+      expect(matches, `预览必须以 .wx-th 渲染合并后的小标题：${heading}`).toHaveLength(1);
+      expect(matches[0].fontSize, `小标题字号必须大于正文（${heading}）`).toBeGreaterThan(preview.bodyFontSize);
+      expect(
+        matches[0].fontWeight === 'bold' || Number(matches[0].fontWeight) >= 700,
+        `小标题必须加粗（${heading}）`,
+      ).toBe(true);
+      expect(preview.boldBodyTexts, `小标题不得退化成普通加粗正文（${heading}）`).not.toContain(heading);
+    }
+    for (const fragment of SPLIT_FRAGMENTS) {
+      expect(preview.sectionTexts, `折行残片不得仍拆成独立段落：${fragment}`).not.toContain(fragment);
+      expect(preview.boldBodyTexts, `折行残片不得作为加粗正文残留：${fragment}`).not.toContain(fragment);
+    }
+
+    await page.evaluate(() => navigator.clipboard.writeText('复制前的剪贴板'));
+    await copyButton(page).click();
+    await expect(copyButton(page), '复制必须成功且不缺图').toHaveText('已复制', { timeout: 15000 });
+    const copied = await readClipboard(page);
+
+    expect(copied.text).not.toContain(BAD_COMMA_HEADING);
+    expect(copied.html, '复制层必须完成 CSS 内联，不留裸 wx-th class').not.toContain('class="wx-th"');
+    expect(copied.html).not.toContain(BAD_COMMA_HEADING);
+
+    const copiedInspect = await page.evaluate(({ html, bodySample }) => {
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      const spans = [...doc.querySelectorAll('span[textstyle]')].map(el => ({
+        text: (el.textContent || '').trim(),
+        fontSize: parseFloat(el.style.fontSize || '0'),
+        fontWeight: el.style.fontWeight || '',
+      }));
+      const bodySpan = spans.find(s => s.text.includes(bodySample));
+      const sectionTexts = [...doc.querySelectorAll('section')].map(el => (el.textContent || '').trim());
+      return {
+        spans,
+        bodyFontSize: bodySpan ? bodySpan.fontSize : 0,
+        sectionTexts,
+      };
+    }, { html: copied.html, bodySample: BODY_SAMPLE });
+
+    expect(copiedInspect.bodyFontSize, '复制 HTML 正文字号必须已内联').toBeGreaterThan(0);
+    expect(
+      copiedInspect.spans.map(s => s.text).filter(text => EXPECTED_HEADINGS.includes(text)),
+      '复制 HTML 中三处小标题必须按原顺序出现',
+    ).toEqual(EXPECTED_HEADINGS);
+    for (const heading of EXPECTED_HEADINGS) {
+      expect(copied.text).toContain(heading);
+      const matches = copiedInspect.spans.filter(s => s.text === heading);
+      expect(matches, `复制 HTML 必须保留完整小标题节点：${heading}`).toHaveLength(1);
+      expect(matches[0].fontSize, `复制 HTML 小标题字号必须大于正文（${heading}）`).toBeGreaterThan(copiedInspect.bodyFontSize);
+      expect(
+        matches[0].fontWeight === 'bold' || Number(matches[0].fontWeight) >= 700,
+        `复制 HTML 小标题必须保留加粗（${heading}）`,
+      ).toBe(true);
+    }
+    for (const fragment of SPLIT_FRAGMENTS) {
+      expect(copiedInspect.sectionTexts, `复制 HTML 不得残留折行拆段：${fragment}`).not.toContain(fragment);
+    }
+    expect(consoleErrors, '全流程不得出现浏览器控制台错误').toEqual([]);
 
     await context.close();
   });
