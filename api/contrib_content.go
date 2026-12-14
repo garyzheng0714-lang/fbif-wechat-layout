@@ -11,6 +11,10 @@ package main
 // 投稿系统会把 ordered:false、colspan:1、rowspan:1 规范成不写，这里也一样。
 // 内容哈希 = 规范 JSON（键按字节序排、无多余空白、不转义 HTML 字符）的 sha256，两边对同一份算；
 // 两边算法一致由 testdata/contrib-hash.json 里投稿系统算出来的样例守着。
+//
+// 2026-12-14 起分资讯和客户快讯（框架方案 9.6 节，约定在投稿系统 docs/接口.md「稿件内容」2026-12-14 那段）：
+// kind 写 flash 是快讯，不写或写 news 是资讯；资讯的规范 JSON 不带 kind（老稿哈希不变），快讯一定带。
+// 子类型各有各的、不跨类；快讯不带封面；快讯标题 30 字、正文 500 字只在交稿时拦。
 
 import (
 	"bytes"
@@ -24,6 +28,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -33,16 +38,24 @@ const (
 	contribImagePlaceholder = "https://contrib.invalid/img/"   // 排出来的 HTML 里图先写成这个，用到时再换成真地址
 	contribVideoPlaceholder = "https://contrib.invalid/video/" // 视频同理
 	contribTitleMaxRunes    = 64
+	contribFlashTitleMax    = 30  // 快讯标题，交稿时拦
+	contribFlashBodyMax     = 500 // 快讯正文，交稿时拦（计法见 flashBodyRunes）
+	contribKindFlash        = "flash"
+	contribKindNews         = "news" // 交来时可以明写，存和算哈希时规范成不写
 	contribTableMaxRows     = 1000
 	contribTableMaxCols     = 20
 )
 
 var contribSubtypes = map[string]bool{"industry_trend": true, "exclusive": true, "hot_take": true, "deep_dive": true, "other": true}
 
+// contribFlashSubtypes 客户快讯的子类型：食品新品、快闪活动、门店开拓、企业动向、其他。
+var contribFlashSubtypes = map[string]bool{"new_product": true, "pop_up": true, "store_opening": true, "company_news": true, "other": true}
+
 var contribImageIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // contribContent 一篇投稿的全部内容；字段、JSON 名、哪些省掉和投稿系统 blocks.Content 一字不差（算哈希要一样）。
 type contribContent struct {
+	Kind         string         `json:"kind,omitempty"` // 空是资讯，flash 是客户快讯
 	Title        string         `json:"title"`
 	Subtype      string         `json:"subtype"`
 	Summary      string         `json:"summary"`
@@ -133,13 +146,23 @@ func parseContribContent(raw json.RawMessage, ref contribImageRef) (contribConte
 	bad := func(path, msg string) (contribContent, error) {
 		return contribContent{}, fmt.Errorf("%w：%s %s", errContribContent, path, msg)
 	}
-	for _, s := range []string{c.Title, c.Subtype, c.Summary, c.SourceName, c.Author, c.CoverImageID} {
+	for _, s := range []string{c.Kind, c.Title, c.Subtype, c.Summary, c.SourceName, c.Author, c.CoverImageID} {
 		if !utf8.ValidString(s) || strings.ContainsRune(s, 0) {
 			return bad("", "有不能用的字符")
 		}
 	}
-	if c.Subtype != "" && !contribSubtypes[c.Subtype] {
-		return bad("subtype", "没有这个子类型")
+	switch c.Kind {
+	case "", contribKindNews:
+		c.Kind = ""
+	case contribKindFlash:
+		if c.CoverImageID != "" {
+			return bad("coverImageId", "快讯不带封面")
+		}
+	default:
+		return bad("kind", "没有这种稿件类型")
+	}
+	if c.Subtype != "" && !c.subtypes()[c.Subtype] {
+		return bad("subtype", "没有这个子类型（资讯、快讯的子类型不能混用）")
 	}
 	if c.CoverImageID != "" && !contribImageIDRe.MatchString(c.CoverImageID) {
 		return bad("coverImageId", "图片编号不对")
@@ -414,8 +437,21 @@ func (c contribContent) mediaIDs() (images, videos []string) {
 	return images, videos
 }
 
+func (c contribContent) flash() bool { return c.Kind == contribKindFlash }
+
+// subtypes 这一类稿件能选的子类型。
+func (c contribContent) subtypes() map[string]bool {
+	if c.flash() {
+		return contribFlashSubtypes
+	}
+	return contribSubtypes
+}
+
 // missing 交稿时还缺什么（投稿系统提交前已经查过，这里再挡一道）。
 func (c contribContent) missing() string {
+	if c.flash() {
+		return c.flashMissing()
+	}
 	title := strings.TrimSpace(c.Title)
 	switch {
 	case title == "":
@@ -430,6 +466,90 @@ func (c contribContent) missing() string {
 		return "正文没有字"
 	}
 	return ""
+}
+
+// flashMissing 快讯交稿时还缺什么、超了什么（和投稿系统同一个计法：标题、正文都去掉空白和不可见的格式字符，
+// 按 Unicode 码位数；只有标题、图注没有段落、列表、表格的字算缺正文）。不截断，超了就不收。
+func (c contribContent) flashMissing() string {
+	title := contribVisibleText(c.Title)
+	switch {
+	case title == "":
+		return "没写标题"
+	case utf8.RuneCountInString(title) > contribFlashTitleMax:
+		return "快讯标题超过 30 字"
+	case c.Subtype == "":
+		return "没选子类型"
+	case !slices.ContainsFunc(c.Blocks, contribBlockHasBodyText):
+		return "正文没有字"
+	case c.flashBodyRunes() > contribFlashBodyMax:
+		return "快讯正文超过 500 字"
+	}
+	return ""
+}
+
+// flashBodyRunes 快讯正文字数：段落、列表、小标题、表格每格、图注里的字，去掉空白和不可见的格式字符，按 Unicode 码位数，标点算字。
+func (c contribContent) flashBodyRunes() int {
+	n := 0
+	count := func(s string) {
+		for _, r := range s {
+			if !unicode.IsSpace(r) && !contribInvisible(r) {
+				n++
+			}
+		}
+	}
+	countRuns := func(runs []contribRun) {
+		for _, r := range runs {
+			count(r.Text)
+		}
+	}
+	for _, b := range c.Blocks {
+		switch b.K {
+		case "txt", "li":
+			countRuns(b.Runs)
+		case "h", "cap":
+			count(b.Text)
+		case "table":
+			for _, row := range b.Rows {
+				for _, cell := range row {
+					countRuns(cell.Runs)
+				}
+			}
+		}
+	}
+	return n
+}
+
+// contribInvisible 没有字形的格式字符（和投稿系统 internal/blocks visibleText 同一张单子）。
+func contribInvisible(r rune) bool {
+	return unicode.Is(unicode.Cf, r) || r == '\u034f' || (r >= '\ufe00' && r <= '\ufe0f') || (r >= '\U000e0100' && r <= '\U000e01ef')
+}
+
+// contribVisibleText 去掉格式字符和首尾空白，只用来判断和计数，存下的文字不动。
+func contribVisibleText(s string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if contribInvisible(r) {
+			return -1
+		}
+		return r
+	}, s))
+}
+
+// contribBlockHasBodyText 段落、列表项、表格里有看得见的字才算正文（同投稿系统 hasBodyText）。
+func contribBlockHasBodyText(b contribBlock) bool {
+	has := func(runs []contribRun) bool {
+		return slices.ContainsFunc(runs, func(r contribRun) bool { return contribVisibleText(r.Text) != "" })
+	}
+	if has(b.Runs) {
+		return true
+	}
+	for _, row := range b.Rows {
+		for _, cell := range row {
+			if has(cell.Runs) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // layoutBlocks 交给渲染器的正文块：图、视频一律写成占位地址，尺寸照内容里写的；表格逐格带上片段、表头标记和合并格数。

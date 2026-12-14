@@ -10,6 +10,7 @@ package main
 //	GET  /api/contrib/v1/submissions/{draftId}/final  最终稿 {html,version,hash}
 //
 // 这是红线 33 的第四个例外：只收结构化正文块（白名单，contrib_content.go），不收 HTML；原来两个机器入口一字不动。
+// 资讯和客户快讯（content.kind 为 flash，2026-12-14）走同样四个接口；快讯换成资讯或反过来交新版本回 409 kind_changed。
 // 主服务上另有两条给人用的：GET /preview/contrib/{line}/{id}（卡片上的预览，签名绑线名和版本）、
 // GET|POST /api/publish/contrib-jobs/{line}/{id}[/retry]（管理员看、重跑）。
 
@@ -147,7 +148,8 @@ func contribHandler(cp *contribPipeline) http.Handler {
 		job, _, err := cp.submit(contribSubmission{DraftID: req.DraftID, Version: req.Version, Hash: req.Hash,
 			Member: req.Member, Content: c, Images: req.Images, Videos: req.Videos})
 		switch {
-		case errors.Is(err, errContribVersionConflict), errors.Is(err, errContribStaleVersion), errors.Is(err, errContribNotReturned):
+		case errors.Is(err, errContribVersionConflict), errors.Is(err, errContribStaleVersion), errors.Is(err, errContribNotReturned),
+			errors.Is(err, errContribKindChanged):
 			contribError(w, http.StatusConflict, err.Error(), "")
 			return
 		case err != nil:

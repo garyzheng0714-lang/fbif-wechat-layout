@@ -11,6 +11,10 @@ package main
 // 从结构上碰不到投稿。FoodTalks 客户端只经 p.site 取，p.site 只是这条线的 siteClient。
 // FoodTalks 没有带条件的写入：每次写草稿、公开之前先读回来，和上次写完读回的那一份比，变了（有人在后台改过、
 // 发过）就停下等人看，不覆盖。
+//
+// 客户快讯（2026-12-14，框架方案 9.6 节）走同一条线、同一张卡、同样人点：待审期间不碰 FoodTalks（不建隐藏草稿），
+// 点通过以后转存图片和视频、同站资讯快讯一起查重、先记尝试再用快讯新建接口建成即公开，读回在架才算发布（publishFlash）。
+// 不进快讯任务库，不调模型写稿，不加 AI 说明，没有自动发布。
 
 import (
 	"context"
@@ -40,13 +44,16 @@ const (
 
 var contribRetryDelays = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, 30 * time.Minute}
 
-// contribSiteAPI 投稿用到的 FoodTalks 接口（这条线那个站的客户端）。
+// contribSiteAPI 投稿用到的 FoodTalks 接口（这条线那个站的客户端）：资讯用前四个，客户快讯用后三个（foodtalks_flash.go）。
 type contribSiteAPI interface {
 	siteReader
 	CreateNews(ctx context.Context, n foodTalksNews) (int64, error)
 	UpdateNews(ctx context.Context, n foodTalksNews) error
 	GetNews(ctx context.Context, newsID int64) (foodTalksNewsDetail, error)
 	PreviewToken(ctx context.Context, newsID int64) (string, error)
+	CreateFlash(ctx context.Context, f foodTalksNewFlash) (int64, error)
+	GetFlash(ctx context.Context, id int64) (foodTalksFlash, error)
+	SearchFlashes(ctx context.Context, title string, size int) ([]foodTalksFlash, error)
 }
 
 // contribCards 往网站自动运营群发投稿卡；卡上的封面要先传到发卡的应用。
@@ -251,6 +258,7 @@ func (p *contribPipeline) stepPrepare(job contribJob) error {
 
 // contribFinalHash 整套待发内容的指纹（框架方案 9.1）：标题、子类型、摘要、来源、署名、封面、图片、视频、正文一起算，
 // 图和视频按内容的 sha256 记，批准后换成图床地址指纹不变。没有视频的稿不带 videos，和以前算的一样。
+// 客户快讯没有封面、FoodTalks 快讯没有摘要，这两样不算，另带 kind，和资讯的指纹分得开。
 func contribFinalHash(j contribJob) string {
 	images := make([]string, 0, len(j.Images))
 	for _, id := range j.Content.imageIDs() {
@@ -267,6 +275,11 @@ func contribFinalHash(j contribJob) string {
 			videos = append(videos, j.Videos[id].SHA256)
 		}
 		fields["videos"] = videos
+	}
+	if j.flash() {
+		delete(fields, "cover")
+		delete(fields, "summary")
+		fields["kind"] = contribKindFlash
 	}
 	raw, _ := json.Marshal(fields)
 	sum := sha256.Sum256(raw)
@@ -356,6 +369,17 @@ func (p *contribPipeline) checkUntouched(ctx context.Context, site contribSiteAP
 func (p *contribPipeline) stepStage(job contribJob) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
+	if job.flash() {
+		// 客户快讯待审期间不碰 FoodTalks：快讯接口的修改没实测过，审稿图地址也不该进 FoodTalks 后台；点通过以后才建（publishFlash）。
+		version := job.Version
+		_, _, err := p.store.updateIf(job.ID, func(j contribJob) bool { return j.Stage == contribStageStaging && j.Version == version },
+			func(j *contribJob) {
+				j.Duplicate = nil
+				j.Stage = contribStageAwaitingReview
+				j.clearFailure()
+			})
+		return err
+	}
 	site, err := p.site()
 	if err != nil {
 		return err
@@ -636,6 +660,9 @@ func (p *contribPipeline) stepPublish(job contribJob) error {
 			return err
 		}
 	}
+	if job.flash() {
+		return p.publishFlash(ctx, site, job)
+	}
 	if job.StagedFingerprint == "" || job.NewsID == 0 {
 		return fmt.Errorf("%w：这一版还没写进%s草稿", errContribNeedsPerson, p.line.label)
 	}
@@ -708,6 +735,114 @@ func (p *contribPipeline) confirmPublication(job contribJob, d foodTalksNewsDeta
 	p.logf("#%d 已公开在 %s：%s", updated.ID, p.line.label, updated.ArticleURL)
 	p.refreshCard(updated)
 	return nil
+}
+
+// publishFlash 客户快讯点通过、图和视频转存完以后：同站资讯和快讯一起查重 → 记尝试 → 快讯新建接口建成即公开 → 马上记编号 →
+// 读回在架才算发布，回执网址是 /flash/{编号}。有编号的只读回、不再建；记了尝试没编号（上次结果不明）只认那之后建出来、
+// 样子对得上的那条，认不回就停下等人，绝不建第二条。从查重到记下编号按站串行（lockSiteWrite）。
+func (p *contribPipeline) publishFlash(ctx context.Context, site contribSiteAPI, job contribJob) error {
+	content, err := withContribMediaURLs(job.HTML, contribMediaURLs{images: job.Mirrored, videos: job.MirroredVideos})
+	if err != nil {
+		return err
+	}
+	title := strings.TrimSpace(job.Content.Title)
+	unlock := lockSiteWrite(p.line.site)
+	defer unlock()
+	if job.FlashID == 0 && job.PublishIntent != "" {
+		id, err := p.reclaimFlash(ctx, site, job, title)
+		if err != nil {
+			return err
+		}
+		if job, err = p.store.update(job.ID, func(j *contribJob) { j.FlashID = id }); err != nil {
+			return err
+		}
+	}
+	if job.FlashID == 0 {
+		q := siteCandidate{siteRef: siteRef{Flash: true}, title: title, body: siteBody(content)}
+		match, err := p.catalog.lookup(ctx, p.line.site, site, q, p.now())
+		if err != nil {
+			return fmt.Errorf("FoodTalks 查重没完成：%w", err)
+		}
+		if match.found() && (job.Duplicate == nil || *job.Duplicate != match) {
+			// 和资讯一样仍由人判断，不退稿：作废旧批次，在原卡上标出核对链接。
+			_, _, err = p.store.updateIf(job.ID, func(j contribJob) bool { return j.Stage == contribStagePublishing && j.Version == job.Version }, func(j *contribJob) {
+				j.Stage = contribStageAwaitingReview
+				j.CardBatch++
+				j.Duplicate = &match
+				j.clearFailure()
+			})
+			return err
+		}
+		intent, at := contribFlashFingerprint(title, content), p.now().UTC().Format(time.RFC3339)
+		_, claimed, err := p.store.updateIf(job.ID, func(j contribJob) bool {
+			return j.Stage == contribStagePublishing && j.Version == job.Version && j.PublishIntent == "" && j.FlashID == 0
+		}, func(j *contribJob) { j.PublishIntent, j.FlashIntentAt = intent, at })
+		if err != nil || !claimed {
+			return err
+		}
+		id, err := site.CreateFlash(ctx, foodTalksNewFlash{Title: title, Content: content, Publish: true})
+		if err != nil {
+			if foodTalksCreateDefinitelyFailed(err) {
+				_, _ = p.store.update(job.ID, func(j *contribJob) { j.PublishIntent, j.FlashIntentAt = "", "" })
+				return fmt.Errorf("建%s快讯：%w", p.line.label, err)
+			}
+			return fmt.Errorf("建%s快讯结果不明（%v），下次先按标题找回、不再新建", p.line.label, err)
+		}
+		if job, err = p.store.update(job.ID, func(j *contribJob) { j.FlashID = id }); err != nil {
+			return err
+		}
+	}
+	got, err := site.GetFlash(ctx, job.FlashID)
+	switch {
+	case err != nil:
+		return fmt.Errorf("读回%s快讯 %d：%w", p.line.label, job.FlashID, err)
+	case got.ID != job.FlashID:
+		return fmt.Errorf("%w：%s快讯 %d 读回编号不符（%d）", errContribNeedsPerson, p.line.label, job.FlashID, got.ID)
+	case got.IsBanned != 0:
+		return fmt.Errorf("%w：%s快讯 %d 已被下架，先去后台核对", errContribNeedsPerson, p.line.label, job.FlashID)
+	case got.PublishStatus != foodTalksPublishStatusPublished:
+		return fmt.Errorf("%s快讯 %d 读回还不是公开状态（%d）", p.line.label, job.FlashID, got.PublishStatus)
+	}
+	updated, err := p.store.update(job.ID, func(j *contribJob) {
+		j.Stage = contribStagePublished
+		j.ArticleURL = p.frontURL() + "/flash/" + strconv.FormatInt(j.FlashID, 10)
+		j.PublishedAt = p.now().UTC().Format(time.RFC3339)
+		j.clearFailure()
+	})
+	if err != nil {
+		return err
+	}
+	p.logf("#%d 客户快讯已公开在 %s：%s", updated.ID, p.line.label, updated.ArticleURL)
+	p.refreshCard(updated)
+	return nil
+}
+
+// reclaimFlash 上次建快讯没等到结果：按标题找点通过之后建出来、标题和正文都对得上的那条认回来；找不到就停下等人。
+func (p *contribPipeline) reclaimFlash(ctx context.Context, site contribSiteAPI, job contribJob, title string) (int64, error) {
+	found, err := site.SearchFlashes(ctx, title, 20)
+	if err != nil {
+		return 0, fmt.Errorf("按标题找上次建的%s快讯：%w", p.line.label, err)
+	}
+	for _, f := range found {
+		if strings.TrimSpace(f.Title) != title || !flashCreatedSince(f, job.FlashIntentAt) {
+			continue
+		}
+		d, err := site.GetFlash(ctx, f.ID)
+		if err != nil {
+			return 0, fmt.Errorf("读回%s快讯 %d：%w", p.line.label, f.ID, err)
+		}
+		if d.ID == f.ID && contribFlashFingerprint(d.Title, d.Content) == job.PublishIntent {
+			return f.ID, nil
+		}
+	}
+	return 0, fmt.Errorf("%w：上次建%s快讯没等到结果，按标题「%s」没找到对得上的那条，不会再建；去后台核对，确认没有再点重跑",
+		errContribNeedsPerson, p.line.label, title)
+}
+
+// contribFlashFingerprint 要发的快讯认不认得回来：标题加去掉版式的正文（FoodTalks 存的时候可能改写标签）。
+func contribFlashFingerprint(title, content string) string {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(title) + "\x00" + siteBody(content)))
+	return hex.EncodeToString(sum[:])
 }
 
 // mirrorImage 从投稿系统取这张图，sha256 对上才传图床，传完读回来再对一次。
@@ -798,6 +933,9 @@ func (p *contribPipeline) retry(id int64) (contribJob, error) {
 		}
 		if stage == contribStageStaging || stage == contribStagePublishing {
 			j.StagedFingerprint = "" // 管理员核对过后台，按现在的样子接着写
+		}
+		if stage == contribStagePublishing && j.flash() && j.FlashID == 0 {
+			j.PublishIntent, j.FlashIntentAt = "", "" // 管理员核对过后台没有这条快讯；重跑照样先查重
 		}
 		j.Stage = stage
 		j.clearFailure()

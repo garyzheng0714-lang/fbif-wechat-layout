@@ -39,6 +39,11 @@ func (s *fakeContribSite) liveRows(context.Context, string, time.Time) ([]siteCa
 			out = append(out, siteCandidate{siteRef: siteRef{ID: n.ID}, title: n.Title, body: siteBody(n.Content)})
 		}
 	}
+	for _, f := range s.flashes {
+		if f.live() {
+			out = append(out, siteCandidate{siteRef: siteRef{Flash: true, ID: f.ID}, title: f.Title, body: siteBody(f.Content)})
+		}
+	}
 	return out, nil
 }
 func (s *fakeContribSite) readLive(_ context.Context, ref siteRef) (siteCandidate, bool, error) {

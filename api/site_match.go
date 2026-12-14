@@ -225,8 +225,12 @@ func (p *publishPipeline) publishedCandidates(site string) (map[siteRef]siteCand
 			return nil, err
 		}
 		for _, j := range entries {
-			if j.Stage == contribStagePublished && j.NewsID > 0 {
-				ref := siteRef{ID: j.NewsID}
+			// 客户快讯记快讯编号，和同号的资讯分开认。
+			ref := siteRef{ID: j.NewsID}
+			if j.flash() {
+				ref = siteRef{Flash: true, ID: j.FlashID}
+			}
+			if j.Stage == contribStagePublished && ref.ID > 0 {
 				out[ref] = siteCandidate{siteRef: ref, title: j.Content.Title, body: siteBody(j.HTML)}
 			}
 		}

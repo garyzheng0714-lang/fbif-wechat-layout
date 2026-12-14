@@ -16,6 +16,8 @@ package main
 // 防呆（2026-12-03 用户拍板）：框里写了字又点审核通过，不公开、卡不变，回提示要先删掉原因。
 // 按钮带 line、contrib_id、version、batch：line 分清是哪条线的卡（两条线编号各自从 1 起），
 // 版本或批次不是最新的一律不认（换版、重发卡都会让旧卡失效）。
+// 客户快讯（2026-12-14）同一张卡、同样两个按钮：卡头写「客户快讯」，类型标签写快讯的细分类别，
+// 不放封面和摘要（FoodTalks 快讯没有这两样），不另做样子。
 
 import (
 	"crypto/hmac"
@@ -63,7 +65,7 @@ func buildContribCard(j contribJob, line contribLine, previewURL string) map[str
 func contribCardShell(line contribLine, j contribJob, template, tag, color string, elements []any) map[string]any {
 	header := map[string]any{
 		"template": template,
-		"title":    feishuPlainText(line.label + " 客户投稿"),
+		"title":    feishuPlainText(line.label + " " + contribKindLabel(j.Content)),
 	}
 	who := strings.TrimSpace(reviewCardSafeText(j.Member.Company, 40) + " " + reviewCardSafeText(j.Member.Name, 20))
 	if who != "" {
@@ -121,6 +123,30 @@ var contribSubtypeLabels = map[string]string{
 	"other":          "其他",
 }
 
+// contribFlashSubtypeLabels 客户快讯的细分类别（投稿系统 docs/接口.md 2026-12-14）。
+var contribFlashSubtypeLabels = map[string]string{
+	"new_product":   "食品新品",
+	"pop_up":        "快闪活动",
+	"store_opening": "门店开拓",
+	"company_news":  "企业动向",
+	"other":         "其他",
+}
+
+// contribKindLabel 卡头上写的稿件类型。
+func contribKindLabel(c contribContent) string {
+	if c.flash() {
+		return "客户快讯"
+	}
+	return "客户投稿"
+}
+
+func contribSubtypeLabel(c contribContent) string {
+	if c.flash() {
+		return contribFlashSubtypeLabels[c.Subtype]
+	}
+	return contribSubtypeLabels[c.Subtype]
+}
+
 // contribCardHero 稿件：左边封面，右边标题、摘要、类型；署名、来源和投稿人、投稿公司不一样时才写出来。
 func contribCardHero(j contribJob, previewURL string) map[string]any {
 	title := "**" + reviewCardSafeOrDash(j.Content.Title, 100) + "**"
@@ -128,13 +154,13 @@ func contribCardHero(j contribJob, previewURL string) map[string]any {
 		title = "**[" + reviewCardSafeOrDash(j.Content.Title, 100) + "](" + link + ")**"
 	}
 	text := []any{map[string]any{"tag": "div", "text": map[string]any{"tag": "lark_md", "content": title, "lines": 2}}}
-	if s := strings.TrimSpace(contribSummary(j)); s != "" {
+	if s := strings.TrimSpace(contribSummary(j)); s != "" && !j.flash() {
 		text = append(text, map[string]any{"tag": "div", "text": map[string]any{
 			"tag": "plain_text", "content": reviewCardSafeText(s, 200), "text_color": "grey", "lines": 2,
 		}})
 	}
 	var meta []string
-	if label := contribSubtypeLabels[j.Content.Subtype]; label != "" {
+	if label := contribSubtypeLabel(j.Content); label != "" {
 		meta = append(meta, "<text_tag color='blue'>"+label+"</text_tag>")
 	}
 	if src := strings.TrimSpace(j.Content.SourceName); src != "" && src != strings.TrimSpace(j.Member.Company) {
@@ -151,7 +177,7 @@ func contribCardHero(j contribJob, previewURL string) map[string]any {
 		"vertical_spacing": "6px", "elements": text,
 	}
 	columns := []any{textColumn}
-	if key := strings.TrimSpace(j.CardCover.Key); key != "" {
+	if key := strings.TrimSpace(j.CardCover.Key); key != "" && !j.flash() {
 		columns = []any{map[string]any{
 			"tag": "column", "width": "weighted", "weight": 1, "vertical_align": "top", "elements": []any{map[string]any{
 				"tag": "img", "img_key": key, "alt": feishuPlainText("封面"), "scale_type": "fit_horizontal",
@@ -308,6 +334,12 @@ func contribCardDecisionForm(j contribJob, line contribLine) map[string]any {
 		approve["confirm"] = map[string]any{
 			"title": feishuPlainText("审核通过这篇投稿？"),
 			"text":  feishuPlainText("通过后会公开在 " + line.label + " 上。"),
+		}
+		if j.flash() {
+			approve["confirm"] = map[string]any{
+				"title": feishuPlainText("审核通过这条客户快讯？"),
+				"text":  feishuPlainText("通过后会作为快讯公开在 " + line.label + " 上。"),
+			}
 		}
 		elements = append(elements, approve)
 	}

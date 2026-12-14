@@ -217,6 +217,71 @@ type fakeContribSite struct {
 	news   map[int64]foodTalksNewsDetail
 	writes []foodTalksNews
 	nextID int64
+
+	// 客户快讯：编号和资讯各数各的（真站是两张表），同号的资讯和快讯都从 1 起。
+	flashes      []foodTalksFlash
+	flashCreates []foodTalksNewFlash // 每一次调新建都记，没建成的也记
+	// flashFault 下一次新建出什么事：lost 没建成也没回音，created 建成了但没回音，rejected 后台明确拒了。
+	flashFault    string
+	flashGetFails int // 接下来几次读快讯失败
+}
+
+func (s *fakeContribSite) CreateFlash(_ context.Context, f foodTalksNewFlash) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.flashCreates = append(s.flashCreates, f)
+	fault := s.flashFault
+	s.flashFault = ""
+	switch fault {
+	case "rejected":
+		return 0, &foodTalksAPIError{Code: 500, Msg: "内容不合规"}
+	case "lost":
+		return 0, errors.New("read tcp: i/o timeout")
+	}
+	status := 0
+	if f.Publish {
+		status = 1
+	}
+	id := int64(len(s.flashes) + 1)
+	s.flashes = append(s.flashes, foodTalksFlash{ID: id, Title: f.Title, Language: "ZH", Content: f.Content, SourceURL: f.SourceURL,
+		PublishStatus: status, PublishTime: time.Now().In(beijing).Format("2006-01-02 15:04:05")})
+	if fault == "created" {
+		return 0, errors.New("read tcp: i/o timeout")
+	}
+	return id, nil
+}
+
+func (s *fakeContribSite) GetFlash(_ context.Context, id int64) (foodTalksFlash, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.flashGetFails > 0 {
+		s.flashGetFails--
+		return foodTalksFlash{}, errors.New("读回超时")
+	}
+	for _, f := range s.flashes {
+		if f.ID == id {
+			return f, nil
+		}
+	}
+	return foodTalksFlash{}, &foodTalksAPIError{Code: 500, Msg: "快讯不存在"}
+}
+
+func (s *fakeContribSite) SearchFlashes(_ context.Context, title string, _ int) ([]foodTalksFlash, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []foodTalksFlash
+	for i := len(s.flashes) - 1; i >= 0; i-- { // 和真接口一样新的在前、标题模糊匹配
+		if f := s.flashes[i]; title == "" || strings.Contains(f.Title, title) {
+			out = append(out, f)
+		}
+	}
+	return out, nil
+}
+
+func (s *fakeContribSite) flashSnapshot() ([]foodTalksFlash, []foodTalksNewFlash) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]foodTalksFlash(nil), s.flashes...), append([]foodTalksNewFlash(nil), s.flashCreates...)
 }
 
 func (s *fakeContribSite) CreateNews(_ context.Context, n foodTalksNews) (int64, error) {

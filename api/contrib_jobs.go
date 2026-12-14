@@ -6,6 +6,9 @@ package main
 // 状态推回投稿系统：只推客户看得到的几项（contribState：状态、版本、哈希、拒绝原因、文章链接），每变一次序号加一；
 // 请求体就是这一份、用这条线投稿系统那把回调钥匙签（Standard Webhooks，whsec_ 写法），收件地址写死在这条线上（contrib_line.go）。
 // 投稿系统对账查 GET /api/contrib/v1/submissions/{draftId} 回同一份、同一个序号。
+//
+// 客户快讯（2026-12-14，框架方案 9.6 节）和资讯同一个任务库、同一套状态：一篇稿第一次交来是什么类型就一直是什么类型，
+// FoodTalks 上的编号分开记（资讯 NewsID、快讯 FlashID），两边同号也认得开。
 
 import (
 	"crypto/sha256"
@@ -64,6 +67,11 @@ type contribJob struct {
 	// StagedFingerprint 上次写完读回来的后台样子（contribNewsFingerprint）；再写之前比一下，不一样就是有人动过
 	StagedFingerprint string `json:"staged_fingerprint,omitempty"`
 
+	// FlashID 客户快讯在 FoodTalks 上的快讯编号：点通过以后才建、建成即公开，只建一次。
+	FlashID int64 `json:"foodtalks_flash_id,omitempty"`
+	// FlashIntentAt 调快讯新建之前记的时刻（PublishIntent 同时记要发的样子）；结果不明时只认这之后建出来、样子对得上的那条。
+	FlashIntentAt string `json:"flash_intent_at,omitempty"`
+
 	CardMessageID string           `json:"card_message_id,omitempty"`
 	CardChatID    string           `json:"card_chat_id,omitempty"`
 	CardBatch     int              `json:"card_batch,omitempty"`   // 每发一张新卡加一，按钮带着它，旧卡点不动
@@ -106,6 +114,9 @@ func (j *contribJob) clearFailure() {
 func (j contribJob) terminal() bool {
 	return j.Stage == contribStagePublished
 }
+
+// flash 这篇是客户快讯（类型跟着第一次交来的那一版，之后不许换）。
+func (j contribJob) flash() bool { return j.Content.flash() }
 
 // contribState 推给投稿系统、对账回的那一份（投稿系统 internal/layout.State）。
 type contribState struct {
@@ -227,6 +238,7 @@ var (
 	errContribVersionConflict = errors.New("version_conflict") // 同一版本、内容不一样
 	errContribStaleVersion    = errors.New("stale_version")    // 比现在的旧
 	errContribNotReturned     = errors.New("not_returned")     // 新版本只在拒绝以后收
+	errContribKindChanged     = errors.New("kind_changed")     // 第一次交来以后不许在资讯和快讯之间换
 )
 
 // submit 收一版：没有就建；同版同哈希回原样（changed=false）；拒绝以后收新版本、从排版重来。
@@ -260,6 +272,9 @@ func (s *contribJobStore) submit(sub contribSubmission) (contribJob, bool, error
 		case cur.Stage != contribStageReturned:
 			s.mu.Unlock()
 			return cur, false, errContribNotReturned
+		case sub.Content.flash() != cur.flash():
+			s.mu.Unlock()
+			return cur, false, errContribKindChanged
 		}
 		j := &doc.Jobs[idx]
 		j.Version, j.Hash, j.Member, j.Content, j.Images, j.Videos = sub.Version, sub.Hash, sub.Member, sub.Content, sub.Images, sub.Videos
