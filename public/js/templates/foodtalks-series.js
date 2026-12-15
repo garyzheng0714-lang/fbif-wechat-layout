@@ -147,7 +147,7 @@ function moreArticlesTitle(f, sp) {
 
 // 系列底部区块渲染器（type → HTML）。复用本模板的 imageSection，保持与正文同一字节口径
 // （满宽 100%，区别于 FBIF mp-blocks 的 661px）。图片字段走素材库 {{asset#id}}；解析失败/为空
-// → 不渲染（对齐旧 buildSeriesFooterElems 跳过空选的语义）。more_articles 输出现有复制链路
+// → 不渲染（空选就跳过）。more_articles 输出现有复制链路
 // 识别的两个锚点，卡片仍由 more-articles-footer.js 非阻塞合成（红线 #9）。
 function seriesBlockRenderers(sp, assetLibrary, scope) {
   const toUrl = (raw) => {
@@ -442,7 +442,7 @@ function buildDocxOpts(config) {
 function processDocxInternal(paragraphs, imgCache, config) {
   const neutral = classifyDocxArticle(paragraphs || [], imgCache || {}, buildDocxOpts(config));
   const elems = classifySeries(neutral.elems, config);
-  // 底部页脚不再 concat 进正文——改由 export default 的 renderBottomFooter() 经 engine footer 链路渲染。
+  // 底部页脚不进正文：由 export default 的 renderBottomFooter() 经 engine footer 链路渲染。
   return {
     elems,
     imgN: elems.filter(e => e.k === 'img').length,
@@ -530,7 +530,7 @@ export default {
     };
   },
 
-  // 整段底部由统一区块模型渲染（替代旧 buildSeriesFooterElems 的 body-concat），骨架在 shared/wechat-bottom-footer.js；
+  // 整段底部由统一区块模型渲染，骨架在 shared/wechat-bottom-footer.js；
   // bottom_blocks 缺失/禁用返回 null → fallback footerUrl（系列 footerUrl='' → 空）。红线#19：seriesBlockRenderers 只在系列侧定义。
   renderBottomFooter(opts) {
     const ctx = contextOf(opts);

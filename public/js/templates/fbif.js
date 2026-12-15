@@ -17,9 +17,9 @@ const behaviorModule = await import('../rule-behavior.js' + assetQuery);
 const { applyBehaviorToElems, normalizeAuthorName, renderBehaviorTemplate } = behaviorModule;
 const behaviorUtilsModule = await import('../rule-behavior-utils.js' + assetQuery);
 const { tryCompileBehaviorRegex } = behaviorUtilsModule;
-// DOCX 内容结构分类已抽到共享模块（公众号与 FoodTalks 网站共用一套，红线#19：
+// DOCX 内容结构分类在共享模块（公众号与 FoodTalks 网站共用一套，红线#19：
 // 两渲染器不互相 import，都只 import 本数据模块）。公众号走默认 opts（consumeAuthorLine
-// / classifyReferences 均为 true），输出与抽取前逐字节一致（golden tea-pyramid 守卫）。
+// / classifyReferences 均为 true），golden tea-pyramid 守着输出。
 const docxModelModule = await import('../docx-article-model.js' + assetQuery);
 const { classifyDocxArticle } = docxModelModule;
 // 标题启发式纯函数（网站渲染器也用，红线#19 中性共享模块，不跨渲染器 import）。
@@ -270,13 +270,13 @@ const RE_DOCX_FRONT_MATTER_MARKER = /^(正文|标题|封面|推荐语|校对)[�
 // 内容结构分类下沉到共享模块 docx-article-model.js（与 FoodTalks 网站共用一套）。
 // 公众号走默认 opts：consumeAuthorLine=true（吃掉作者行、顶部单独渲染）、
 // classifyReferences=true（分类 refH/ref）。正则仍由本模板从全局 behavior 解析后注入
-// （规则源无关边界）；ref_heading_prefix_regex 是把旧 line 224 写死正则下放为可配项，
-// 缺省 fallback 与旧值逐字一致——故公众号输出逐字节不变（golden tea-pyramid 守卫）。
+// （规则源无关边界）；ref_heading_prefix_regex 可在规则后台配，缺省值就是原先写死的
+// 那条正则（golden tea-pyramid 守卫）。
 // DOCX 整段加粗标题启发式升级：classifyDocxArticle 只认 Word 大纲级别/标题样式，但大量作者
 // 用「整段加粗」或「一、xx」中文编号写章节标题。复用 heading-detect 纯函数（isBoldHeading 看
 // runs 的 bold 标志、detectHeadingLevel 看纯文本）把这类正文段（k:'txt'）升级为标题（k:'h'），
 // 与 MD 路径整段加粗标题识别对齐。只动顶层正文段：参考段内行已是 k:'ref'、图注 k:'cap'，不受影响。
-// 保留原 elem 的段距 meta（blankBefore 等），与既有 docx heading 同款（docx-article-model.js:203）。
+// 保留原 elem 的段距 meta（blankBefore 等），与 docx-article-model.js 产出的标题同款。
 function promoteDocxBoldHeadings(elems) {
   return (elems || []).map(e => {
     if (!e || e.k !== 'txt') return e;
@@ -413,12 +413,10 @@ async function classifyMd(text, rules) {
     if (behaviorRegexParam(rules, 'md_metadata_skip_regex', RE_MD_METADATA_SKIP).test(para)) continue;
     if (/Author:.*\|.*Published:/i.test(para)) continue;
 
-    // Detect author/source/editor attribution
     const attr = parseAttribution(para, rules);
     if (attr) {
       if (attr.role === '作者' && !author) author = attr.name;
       if (attr.role === '来源') source = attr.name;
-      // Render attribution as styled text
       inRef = false;
       elems.push({ k: 'attr', role: attr.role, name: attr.name });
       continue;
@@ -608,7 +606,7 @@ function render(elems, author, source, rules, opts) {
     if (line) lines.push(line);
   }
 
-  // 底部区块不再追加到正文末——改由 export default 的 renderBottomFooter() 作为整段页脚渲染，
+  // 底部区块不进正文：由 export default 的 renderBottomFooter() 作为整段页脚渲染，
   // 经 engine footer 链路接管（替代 footer.html；更多文章卡片复制链路在其输出上委托工作）。
   return lines;
 }
@@ -618,7 +616,7 @@ function render(elems, author, source, rules, opts) {
 // step is light: apply punctuation conversion to runs, promote attribution
 // paragraphs to 'attr' blocks, and track 参考文献/信息来源 sections. No
 // visual-heuristic role-guessing — that was the whole point of moving to
-// structured blocks. See api/wechat_blocks.go for the upstream contract.
+// structured blocks. See api/article_blocks.go for the block contract.
 const ATTRIBUTION_BLOCK_KINDS = new Set(['h', 'txt', 'bq', 'li']);
 
 function captureBlockAttribution(state, attr, replaceSource) {
