@@ -46,8 +46,6 @@
         "TIKHUB_API_KEY": { "required": false, "secret": true },
         "TIKHUB_API_BASE_URL": { "required": false, "secret": false },
         "JINA_OUTBOUND_PROXY": { "required": false, "secret": true },
-        "REDFOX_API_KEY": { "required": false, "secret": true },
-        "REDFOX_API_BASE_URL": { "required": false, "secret": false },
         "PUBLISH_HTTP_REVIEW_ENABLED": { "required": false, "secret": false },
         "PUBLISH_HTTP_REVIEWER_OPEN_ID": { "required": false, "secret": false },
         "FLASH_ENABLED": { "required": false, "secret": false },
@@ -97,15 +95,7 @@
         "MIMO_API_KEY": { "required": false, "secret": true },
         "MIMO_BASE_URL": { "required": false, "secret": false },
         "MIMO_PRO_MODEL": { "required": false, "secret": false },
-        "MIMO_FLASH_MODEL": { "required": false, "secret": false },
-        "ARK_API_KEY": { "required": false, "secret": true },
-        "ARK_MODEL_ID": { "required": false, "secret": false },
-        "ARK_MODEL_ID_B": { "required": false, "secret": false },
-        "ARK_JUDGE_MODEL_ID": { "required": false, "secret": false },
-        "ARK_BASE_URL": { "required": false, "secret": false },
-        "LAYOUT_MONITOR_URL": { "required": false, "secret": false },
-        "FEED_MONITOR_URL": { "required": false, "secret": false },
-        "OFFICIAL_MONITOR_URL": { "required": false, "secret": false }
+        "MIMO_FLASH_MODEL": { "required": false, "secret": false }
       }
     },
     "render": {
