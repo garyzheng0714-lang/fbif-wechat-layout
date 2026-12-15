@@ -1,5 +1,5 @@
 // FoodTalks「什么是」系列【底部区块】渲染器保真测试（P1 统一底部区块）。
-// 守护：系列把作者/BD/群二维码表达成 image 区块后，renderBottomFooter() 仍输出与旧
+// 守护：系列把作者/BD/群二维码表达成 image 区块后，renderBottomFooter 仍输出与旧
 // buildSeriesFooterElems 同字节口径的满宽 banner（width:100%，非 FBIF 661px），
 // 且不泄漏 FBIF 页脚（波波/1000/mp-quote）。more_articles 默认隐藏不渲染。
 // 渲染器 top-level await import 内核模块，需浏览器全局 shim（仿 foodtalks-series-render.test.mjs）。
@@ -14,6 +14,7 @@ globalThis.fetch = async () => ({ ok: false, text: async () => '' });
 
 const template = (await import('../public/js/templates/foodtalks-series.js?test=' + Date.now())).default;
 const { mergeIntoFooter } = await import('../public/js/more-articles-footer.js?test=' + Date.now());
+const { createRenderContext } = await import('../public/js/render-context.js');
 
 // 系列底部默认（v2 单预设，与 api/rule_bottom_blocks.go defaultSeriesBottomBlocksModule 对齐）。
 function seriesBottomBlocks() {
@@ -44,13 +45,15 @@ const ASSET_LIB = {
   ],
 };
 
-function setActive(bb, override) {
-  globalThis.window._activeRulePack = { id: 'foodtalks-series' };
-  globalThis.window._activeConfig = {
-    config: {},
-    preset: { config: { modules: { bottom_blocks: bb, asset_library: ASSET_LIB } } },
-  };
-  globalThis.window._bottomBlocksOverride = override;
+function seriesContext(bb, override) {
+  return createRenderContext({
+    pack: { id: 'foodtalks-series' },
+    rawRule: {
+      config: {},
+      preset: { config: { modules: { bottom_blocks: bb, asset_library: ASSET_LIB } } },
+    },
+    overrides: { bottomBlocks: override },
+  });
 }
 
 // 系列满宽图 section 字节口径（区别于 FBIF 的 661px）。
@@ -58,8 +61,8 @@ const SERIES_SECTION_STYLE = 'margin: 0 0 20px; text-align: center; line-height:
 const FULL_IMG_STYLE = 'width: 100%; max-width: 100%; height: auto; display: block; margin: 0 auto; vertical-align: top;';
 
 test('renderBottomFooter: 系列默认 = Eileen 名片 + 包装群二维码 两张满宽 banner（author 空跳过、更多文章默认隐藏）', () => {
-  setActive(seriesBottomBlocks(), undefined);
-  const html = template.renderBottomFooter().html;
+  const context = seriesContext(seriesBottomBlocks(), undefined);
+  const html = template.renderBottomFooter({ context }).html;
   assert.equal(typeof html, 'string', 'renderBottomFooter 返回字符串');
   assert.equal((html.match(/<section /g) || []).length, 2, '恰好 2 张图（author 空 + more_articles 禁用各跳过）');
   assert.match(html, /src="\/assets\/foodtalks-series\/cards\/eileen\.jpg"/, 'BD 名片=Eileen');
@@ -69,8 +72,8 @@ test('renderBottomFooter: 系列默认 = Eileen 名片 + 包装群二维码 两�
 });
 
 test('renderBottomFooter: 不泄漏 FBIF 页脚口径（661px / mp-quote / 波波 / 1000）', () => {
-  setActive(seriesBottomBlocks(), undefined);
-  const html = template.renderBottomFooter().html;
+  const context = seriesContext(seriesBottomBlocks(), undefined);
+  const html = template.renderBottomFooter({ context }).html;
   assert.ok(!html.includes('661px'), '非 FBIF 661px 满宽');
   assert.ok(!html.includes('mp-quote'), '非 FBIF mp-quote 字体栈');
   assert.ok(!/波波|1000个食品创新/.test(html), '无 FBIF 名片/案例引流内容');
@@ -78,16 +81,16 @@ test('renderBottomFooter: 不泄漏 FBIF 页脚口径（661px / mp-quote / 波�
 });
 
 test('renderBottomFooter: 单篇 override 显隐生效（隐藏 bd_card → 只剩群二维码）', () => {
-  setActive(seriesBottomBlocks(), { overrides: { bd_card: { enabled: false } } });
-  const html = template.renderBottomFooter().html;
+  const context = seriesContext(seriesBottomBlocks(), { overrides: { bd_card: { enabled: false } } });
+  const html = template.renderBottomFooter({ context }).html;
   assert.equal((html.match(/<section /g) || []).length, 1, '隐藏 BD 名片后只剩 1 张');
   assert.ok(!html.includes('eileen.jpg'), 'BD 名片已隐藏');
   assert.match(html, /packaging\.png/, '群二维码仍在');
 });
 
 test('renderBottomFooter: 系列启用 more_articles 时输出复制链路识别的锚点', () => {
-  setActive(seriesBottomBlocks(), { overrides: { more_articles: { enabled: true } } });
-  const html = template.renderBottomFooter().html;
+  const context = seriesContext(seriesBottomBlocks(), { overrides: { more_articles: { enabled: true } } });
+  const html = template.renderBottomFooter({ context }).html;
   assert.match(html, /<section data-role="paragraph">/, '保留 paragraph 包裹锚点');
   assert.match(html, /\/ 更多文章 \//, '渲染更多文章标题');
   assert.match(html, /<section style="text-align: center;" data-card-inset="0"><\/section>/, '保留 more-articles.js 合成卡片的外层锚点，并声明系列不加 FBIF 横向缩进');
@@ -95,8 +98,8 @@ test('renderBottomFooter: 系列启用 more_articles 时输出复制链路识别
 });
 
 test('renderBottomFooter: 系列 more_articles 合并后卡片不继承 FBIF 8px 缩进', () => {
-  setActive(seriesBottomBlocks(), { overrides: { more_articles: { enabled: true } } });
-  const footer = template.renderBottomFooter().html;
+  const context = seriesContext(seriesBottomBlocks(), { overrides: { more_articles: { enabled: true } } });
+  const footer = template.renderBottomFooter({ context }).html;
   const html = mergeIntoFooter(footer, [
     { href: 'https://mp.weixin.qq.com/s/a', final_url: 'https://example.com/a.png' },
   ]);
@@ -110,6 +113,6 @@ test('renderBottomFooter: 系列 more_articles 合并后卡片不继承 FBIF 8px
 
 test('renderBottomFooter: 模块禁用 → 返回 null（engine fallback footerUrl）', () => {
   const bb = seriesBottomBlocks(); bb.enabled = false;
-  setActive(bb, undefined);
-  assert.equal(template.renderBottomFooter(), null, 'enabled=false → null');
+  const context = seriesContext(bb, undefined);
+  assert.equal(template.renderBottomFooter({ context }), null, 'enabled=false → null');
 });

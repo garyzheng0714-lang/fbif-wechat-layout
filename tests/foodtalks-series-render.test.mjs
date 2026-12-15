@@ -24,7 +24,7 @@ function p(text, extra = {}) {
 const imgP = (file, w, aspect) => p('', { hasImg: true, isEmpty: false, runs: [{ type: 'img', file, w, aspect }] });
 const tableP = (rows, colWidths) => p('', { type: 'table', isEmpty: false, rows, colWidths });
 
-const render = (paras, imgCache = {}) => template.processDocx({ paragraphs: paras, imgCache, config: {} }).lines.join('\n');
+const render = (paras, imgCache = {}) => template.processDocx({ paragraphs: paras, imgCache }).lines.join('\n');
 // 取含指定文字的 <section> 的 margin-bottom（"margin: 0 8px <mb>"）。
 function marginBottomOf(html, text) {
   const re = new RegExp(`<section style="margin: 0 8px ([0-9]+)px;[^"]*">(?:(?!</section>)[\\s\\S])*?${text}`);
@@ -141,7 +141,6 @@ test('processDocx: 暴露 authorName 给上传流程自动补作者名片', () =
       p('本文作者：Ian, FoodTalks'),
     ],
     imgCache: { 'h.png': 'blob:h' },
-    config: {},
   });
   assert.equal(result.authorName, 'Ian');
 });
@@ -156,7 +155,7 @@ test('processBlocks: 合并尾注里也要暴露 authorName 给作者名片自�
       { k: 'txt', runs: [{ type: 'txt', text: '正文引子。' }] },
       { k: 'txt', runs: [{ type: 'txt', text: '本文未标注来源图片/数据均来自橙宝 本文作者：Ian, FoodTalks' }] },
     ],
-  }, { config: {} });
+  });
   assert.equal(result.authorName, 'Ian');
 });
 

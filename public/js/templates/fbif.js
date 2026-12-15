@@ -7,9 +7,12 @@ const {
 } = await import('../parser.js' + assetQuery);
 const { convertRuns, convertText } = await import('../punctuation.js' + assetQuery);
 const { looksLikeGifSource } = await import('../image-utils.mjs' + assetQuery);
-const { ruleModulesOf } = await import('../engine-config.js' + assetQuery);
 const ruleModule = await import('../rule-presets.js' + assetQuery);
-const { getActiveRuleConfig, getActiveRuleBehavior, getRuleNumber, getRuleBoolean } = ruleModule;
+const { getRuleNumber, getRuleBoolean } = ruleModule;
+const renderContextModule = await import('../render-context.js' + assetQuery);
+const {
+  createRenderContext, contextRuleConfig, contextRuleBehavior, contextRuleModules, contextAccount,
+} = renderContextModule;
 const behaviorModule = await import('../rule-behavior.js' + assetQuery);
 const { applyBehaviorToElems, normalizeAuthorName, renderBehaviorTemplate } = behaviorModule;
 const behaviorUtilsModule = await import('../rule-behavior-utils.js' + assetQuery);
@@ -51,29 +54,32 @@ function leafWrapAuthor(inner) {
   return wechatLeaf(inner, ' class="wx-la"');
 }
 
-function ruleNumber(key) {
-  return getRuleNumber(getActiveRuleConfig(), key);
-}
-
-// 底部区块、素材库、作者方案这些结构化模块读当前账号规则原样的 config（normalizeRuleConfig 会丢掉 .modules）。
-function activeRuleModules() {
-  return ruleModulesOf(typeof window !== 'undefined' ? window._activeConfig : null);
-}
-
-function activeBehaviorAccount() {
-  const pack = typeof window !== 'undefined' ? window._activeRulePack : null;
+// 这一次排版的规则，从调用方建的 RenderContext（render-context.js）取：扁平参数、行为、
+// 结构化模块（底部区块、素材库、作者方案；normalizeRuleConfig 会丢掉 .modules，读规则原样）、账号、本篇手改。
+// 没给 context 时按默认规则排。
+const DEFAULT_CONTEXT = createRenderContext();
+function rulesOf(opts) {
+  const ctx = (opts && opts.context) || DEFAULT_CONTEXT;
   return {
-    name: (pack && pack.behaviorAccountName) || 'FBIF',
-    id: (pack && pack.id) || 'fbif',
+    context: ctx,
+    config: contextRuleConfig(ctx),
+    behavior: contextRuleBehavior(ctx),
+    modules: contextRuleModules(ctx),
+    account: contextAccount(ctx),
+    overrides: ctx.overrides,
   };
+}
+
+function ruleNumber(rules, key) {
+  return getRuleNumber(rules.config, key);
 }
 
 // 读 behavior.params.<key>.default 编译为正则（红线下放：公众号识别正则规则后台可配；
 // 读不到/非法时降级到传入的 fallback RegExp const）。共享编译器负责 RE2 内联 flag、
 // 浏览器安全子集与输入长度上限，避免这里形成第二套正则执行口径。
-function behaviorRegexParam(key, fallbackRe) {
+function behaviorRegexParam(rules, key, fallbackRe) {
   try {
-    const params = getActiveRuleBehavior().params || {};
+    const params = rules.behavior.params || {};
     const src = params[key] && params[key].default;
     if (typeof src === 'string' && src) {
       return tryCompileBehaviorRegex(src, `behavior.params.${key}.default`) || fallbackRe;
@@ -84,9 +90,9 @@ function behaviorRegexParam(key, fallbackRe) {
 
 // 读 behavior.params.<key>.default 为正数（红线下放：扫描上限等数值规则后台可配；
 // 读不到/非法时降级到传入的 fallback）。
-function behaviorNumberParam(key, fallback) {
+function behaviorNumberParam(rules, key, fallback) {
   try {
-    const params = getActiveRuleBehavior().params || {};
+    const params = rules.behavior.params || {};
     const v = Number(params[key] && params[key].default);
     if (Number.isFinite(v) && v > 0) return v;
   } catch (e) { /* 降级到 const */ }
@@ -94,23 +100,23 @@ function behaviorNumberParam(key, fallback) {
 }
 
 // 读 behavior.params.<key>.default 为布尔值；缺失或非法时降级到 fallback。
-function behaviorBooleanParam(key, fallback) {
+function behaviorBooleanParam(rules, key, fallback) {
   try {
-    const params = getActiveRuleBehavior().params || {};
+    const params = rules.behavior.params || {};
     const v = params[key] && params[key].default;
     if (typeof v === 'boolean') return v;
   } catch (e) { /* 降级到 fallback */ }
   return fallback;
 }
 
-function behaviorContext(author, source) {
+function behaviorContext(rules, author, source) {
   return {
     article: {
       author: author || '',
       source: source || '',
       author_normalized: normalizeAuthorName(author),
     },
-    account: activeBehaviorAccount(),
+    account: rules.account,
   };
 }
 
@@ -186,21 +192,21 @@ function renderRuns(runs, opts) {
 // 公众号表格【必须全 inline-style】：css-inline.js 只内联 .wx-* class，碰不到裸 <table>/<td>，
 // 复制到微信会丢样式。单元格文本也不走 wx-t（那会被 css-inline 套上正文色 #544545，与
 // 表格自有色冲突），而是输出极简 inline HTML（<strong>/<a>/纯文本），样式全由 <td> 内联控制。
-// 颜色/字号/边框/内距全部读 getActiveRuleConfig() 的扁平规则键（红线下放，规则后台可配），
+// 颜色/字号/边框/内距全部读这次排版的扁平规则键（红线下放，规则后台可配），
 // 读不到/非法时降级到与服务端 defaultRuleConfig 逐字一致的 const。
-function ruleColor(key, fallback) {
-  const v = getActiveRuleConfig()[key];
+function ruleColor(cfg, key, fallback) {
+  const v = cfg[key];
   return (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v.trim())) ? v.trim() : fallback;
 }
-function renderTable(elem) {
-  const cfg = getActiveRuleConfig();
+function renderTable(elem, rules) {
+  const cfg = rules.config;
   const fs = getRuleNumber(cfg, 'table_font_size') || 15;
   const padRaw = getRuleNumber(cfg, 'table_cell_padding');
   const pad = Number.isFinite(padRaw) && padRaw >= 0 ? padRaw : 8;
   return renderSharedTable(elem, {
-    headerBg: ruleColor('table_header_bg', '#01396a'),
-    headerColor: ruleColor('table_header_text_color', '#ffffff'),
-    borderColor: ruleColor('table_border_color', '#e5e7eb'),
+    headerBg: ruleColor(cfg, 'table_header_bg', '#01396a'),
+    headerColor: ruleColor(cfg, 'table_header_text_color', '#ffffff'),
+    borderColor: ruleColor(cfg, 'table_border_color', '#e5e7eb'),
     fontSize: fs,
     padding: pad,
     headerBold: getRuleBoolean(cfg, 'table_header_bold'),
@@ -283,13 +289,13 @@ function promoteDocxBoldHeadings(elems) {
   });
 }
 
-function classifyDocx(paragraphs, imgCache) {
+function classifyDocx(paragraphs, imgCache, rules) {
   const result = classifyDocxArticle(paragraphs, imgCache, {
-    authorLineRegex: behaviorRegexParam('docx_author_line_regex', RE_DOCX_AUTHOR_LINE),
-    refSectionRegex: behaviorRegexParam('ref_section_regex', RE_REF_SECTION),
-    refHeadingPrefixRegex: behaviorRegexParam('ref_heading_prefix_regex', /^(参考(来源|文献|资料|链接)|信息来源)/),
-    frontMatterMarkerRegex: behaviorRegexParam('docx_front_matter_marker_regex', RE_DOCX_FRONT_MATTER_MARKER),
-    frontMatterScanLimit: behaviorNumberParam('docx_front_matter_scan_limit', 25),
+    authorLineRegex: behaviorRegexParam(rules, 'docx_author_line_regex', RE_DOCX_AUTHOR_LINE),
+    refSectionRegex: behaviorRegexParam(rules, 'ref_section_regex', RE_REF_SECTION),
+    refHeadingPrefixRegex: behaviorRegexParam(rules, 'ref_heading_prefix_regex', /^(参考(来源|文献|资料|链接)|信息来源)/),
+    frontMatterMarkerRegex: behaviorRegexParam(rules, 'docx_front_matter_marker_regex', RE_DOCX_FRONT_MATTER_MARKER),
+    frontMatterScanLimit: behaviorNumberParam(rules, 'docx_front_matter_scan_limit', 25),
   });
   // 信号优先级：正文里已有真·Word 标题样式的标题（k:'h'）时，作者显然会用标题样式，
   // 整段加粗只是强调 ⇒ 启发式停用（否则加粗强调句会被误升 h2，判据加多少条都堵不完）。
@@ -307,12 +313,12 @@ const RE_EDITOR = /^(?:\*\*)?(?:编辑|责编)(?:\*\*)?[\s]*[：:/|｜]\s*(.+)/;
 const RE_REF_SECTION = /^(参考(来源|文献|资料|链接)|信息来源)[：:]?$/;
 const RE_MD_METADATA_SKIP = /^Author:\s|^Published:\s|^Source:\s/i;
 
-function parseAttribution(para) {
+function parseAttribution(para, rules) {
   const clean = para.replace(/\*\*/g, '').trim();
   // 作者/来源/编辑识别正则（红线下放 behavior.params.*_line_regex，缺省降级同值 const）。
-  const reAuthor = behaviorRegexParam('author_line_regex', RE_AUTHOR);
-  const reSource = behaviorRegexParam('source_line_regex', RE_SOURCE);
-  const reEditor = behaviorRegexParam('editor_line_regex', RE_EDITOR);
+  const reAuthor = behaviorRegexParam(rules, 'author_line_regex', RE_AUTHOR);
+  const reSource = behaviorRegexParam(rules, 'source_line_regex', RE_SOURCE);
+  const reEditor = behaviorRegexParam(rules, 'editor_line_regex', RE_EDITOR);
   let m = para.match(reAuthor);
   if (m) return { role: '作者', name: m[1].replace(/\*\*/g, '').trim() };
   m = para.match(reSource);
@@ -347,8 +353,8 @@ function orderArticleAttributions(attrs) {
 
 // 页脚分界词「提示：」默认正则（红线下放 behavior.params.footer_prompt_marker）。
 const RE_FOOTER_PROMPT_MARKER = /^提示[：:]$/;
-function isFooterPromptText(text) {
-  const re = behaviorRegexParam('footer_prompt_marker', RE_FOOTER_PROMPT_MARKER);
+function isFooterPromptText(text, rules) {
+  const re = behaviorRegexParam(rules, 'footer_prompt_marker', RE_FOOTER_PROMPT_MARKER);
   return re.test(String(text || '').trim());
 }
 
@@ -364,18 +370,18 @@ function rawBlockText(block) {
 
 // FBIF 标准页脚特征词正则默认值（红线下放 behavior.params.footer_prompt_detection_regex）。
 const RE_FOOTER_PROMPT_DETECTION = /本文为.*转载|转载请|FBIF投稿|商务合作|fbifmedia1/i;
-function isStandardFooterPrompt(blocks, index) {
+function isStandardFooterPrompt(blocks, index, rules) {
   const tail = (blocks || [])
     .slice(index + 1, index + 6)
     .map(rawBlockText)
     .filter(Boolean)
     .join('\n');
-  const re = behaviorRegexParam('footer_prompt_detection_regex', RE_FOOTER_PROMPT_DETECTION);
+  const re = behaviorRegexParam(rules, 'footer_prompt_detection_regex', RE_FOOTER_PROMPT_DETECTION);
   return re.test(tail);
 }
 
 // ---- Markdown Classification ----
-async function classifyMd(text) {
+async function classifyMd(text, rules) {
   const { author: fmAuthor, title: fmTitle, content } = parseMdFrontmatter(text);
   const blocks = markdownFileBlocks(content);
   const title = fmTitle || markdownFileTitle(blocks);
@@ -404,11 +410,11 @@ async function classifyMd(text) {
     }
     const para = block.text;
     // Skip x-reader metadata lines（红线下放 behavior.params.md_metadata_skip_regex）
-    if (behaviorRegexParam('md_metadata_skip_regex', RE_MD_METADATA_SKIP).test(para)) continue;
+    if (behaviorRegexParam(rules, 'md_metadata_skip_regex', RE_MD_METADATA_SKIP).test(para)) continue;
     if (/Author:.*\|.*Published:/i.test(para)) continue;
 
     // Detect author/source/editor attribution
-    const attr = parseAttribution(para);
+    const attr = parseAttribution(para, rules);
     if (attr) {
       if (attr.role === '作者' && !author) author = attr.name;
       if (attr.role === '来源') source = attr.name;
@@ -435,7 +441,7 @@ async function classifyMd(text) {
     // the plain-text "参考X" regex so that "**参考文献**" becomes a heading
     // (bold emphasis marker) rather than opening a reference section.
     const boldOnly = para.match(/^\*\*(.+)\*\*$/);
-    if (boldOnly && para.length < ruleNumber('md_heading_max_chars')) {
+    if (boldOnly && para.length < ruleNumber(rules, 'md_heading_max_chars')) {
       inRef = false;
       elems.push({ k: 'h', text: boldOnly[1] });
       continue;
@@ -451,7 +457,7 @@ async function classifyMd(text) {
       // (e.g. section-number banners at 279px). Without this, small images
       // get stretched to 100% of the content column.
       const dwMatch = imgSrc.match(/[#&]dataW=(\d+)/);
-      const decorativeLimit = ruleNumber('decorative_image_max_px');
+      const decorativeLimit = ruleNumber(rules, 'decorative_image_max_px');
       const maxPx = dwMatch && Number(dwMatch[1]) > 0 && Number(dwMatch[1]) < decorativeLimit
         ? Number(dwMatch[1]) : 0;
       imgN++;
@@ -477,16 +483,17 @@ function localizePunct(text) {
 // ---- HTML Rendering (class-based) ----
 // opts.isRepost — 转载路径保持微信原色（var(--wx-link-color)）；原创路径
 // 给作者行加 wx-ta-author，覆盖为 #396FBC（FBIF 视觉规范）。
-function prepareRenderState(elems, author, source, opts) {
-  const behavior = getActiveRuleBehavior();
-  const context = behaviorContext(author, source);
-  const mods = activeRuleModules();
+// 本篇手改（作者方案、正文附件显隐）在 rules.overrides。
+function prepareRenderState(elems, author, source, rules) {
+  const behavior = rules.behavior;
+  const context = behaviorContext(rules, author, source);
+  const mods = rules.modules;
   // 作者规则选择（手选覆盖自动识别）：手选 profile 注入其行为身份（署名图等按作者触发的
   // 规则一并生效）；手选「通用默认」中和身份（识别到 Mote 也不触发）；不改 author 显示名。
   const selection = resolveArticleFooterSelection({
     articleMeta: context.article,
     footerDefaults: mods.article_footer_defaults,
-    profileOverride: opts?.articleFooterProfileOverride,
+    profileOverride: rules.overrides.articleFooterProfile,
   });
   if (selection.authorNormalizedOverride !== undefined) {
     context.article = { ...context.article, author_normalized: selection.authorNormalizedOverride };
@@ -496,7 +503,7 @@ function prepareRenderState(elems, author, source, opts) {
     : undefined;
   const articleArtifactOverride = mergeArticleArtifactOverrides(
     artifactDefaults,
-    opts?.articleArtifactOverride,
+    rules.overrides.articleArtifact,
   );
   const behaved = applyBehaviorToElems(elems, context, behavior, { articleArtifactOverride });
   return {
@@ -548,14 +555,14 @@ function renderSwipeElement(elem, spaceAfter) {
     renderImageSwipe(elem.items, item => imageTag(item, '100%')) + '</section>';
 }
 
-function renderTableElement(elem, spaceAfter) {
+function renderTableElement(elem, spaceAfter, rules) {
   // 表格整体走 inline-style（含外层间距）：css-inline 不碰裸 table，间距也得内联。
-  const gapPx = spaceAfter ? (getRuleNumber(getActiveRuleConfig(), 'paragraph_gap') || 20) : 0;
+  const gapPx = spaceAfter ? (getRuleNumber(rules.config, 'paragraph_gap') || 20) : 0;
   return '<section style="margin: 0 0 ' + gapPx + 'px; overflow-x: auto;">' +
-    renderTable(elem) + '</section>';
+    renderTable(elem, rules) + '</section>';
 }
 
-function renderElement(elem, spaceAfter, context, behavior) {
+function renderElement(elem, spaceAfter, context, behavior, rules) {
   switch (elem.k) {
     case 'h':
       return sec(leafWrap('<span textstyle="" class="wx-th"' +
@@ -582,14 +589,14 @@ function renderElement(elem, spaceAfter, context, behavior) {
       return '<section class="' + sectionClass('wx-bq', spaceAfter) + '">' +
         renderRuns(elem.runs, { textCls: 'wx-tr' }) + '</section>';
     case 'table':
-      return renderTableElement(elem, spaceAfter);
+      return renderTableElement(elem, spaceAfter, rules);
     default:
       return '';
   }
 }
 
-function render(elems, author, source, opts) {
-  const prepared = prepareRenderState(elems, author, source, opts);
+function render(elems, author, source, rules, opts) {
+  const prepared = prepareRenderState(elems, author, source, rules);
   const lines = renderTopAttributionLines(author, source, opts, prepared.context, prepared.behavior);
   // 原文的滑动图（块的 swipe）合成一组；飞书、Word、Markdown 稿按图注里的「左右滑动查看」认。
   const body = groupImageSwipes(prepared.elems, { byCaption: !!opts?.swipeByCaption });
@@ -597,7 +604,7 @@ function render(elems, author, source, opts) {
   for (let index = 0; index < body.length; index++) {
     const elem = body[index];
     const next = index + 1 < body.length ? body[index + 1] : null;
-    const line = renderElement(elem, shouldSpaceAfter(elem, next), prepared.context, prepared.behavior);
+    const line = renderElement(elem, shouldSpaceAfter(elem, next), prepared.context, prepared.behavior, rules);
     if (line) lines.push(line);
   }
 
@@ -626,7 +633,7 @@ function takeLeadingAttribution(state, block, blockIndex) {
       blockIndex >= state.leadingAttributionScanLimit ||
       !ATTRIBUTION_BLOCK_KINDS.has(block.k)) return false;
 
-  const attr = parseAttribution(rawBlockText(block));
+  const attr = parseAttribution(rawBlockText(block), state.rules);
   if (!attr) return false;
   captureBlockAttribution(state, attr, false);
   return true;
@@ -636,7 +643,7 @@ function takeStructuralBlock(state, block) {
   switch (block.k) {
     case 'img': {
       const width = Number(block.dataW);
-      const maxPx = width > 0 && width < ruleNumber('decorative_image_max_px') ? width : 0;
+      const maxPx = width > 0 && width < ruleNumber(state.rules, 'decorative_image_max_px') ? width : 0;
       const src = typeof block.src === 'string' ? block.src : '';
       state.imgN++;
       state.inRef = false;
@@ -686,7 +693,7 @@ function appendRunsBlock(state, block, blockIndex) {
   // Include txt and link display text so "作者：<a>张三</a>" still yields "作者：张三".
   const text = blockRunsText(runs);
   if (!state.isClipboardText && state.attrs.length > 0 &&
-      isFooterPromptText(text) && isStandardFooterPrompt(state.inputBlocks, blockIndex)) return false;
+      isFooterPromptText(text, state.rules) && isStandardFooterPrompt(state.inputBlocks, blockIndex, state.rules)) return false;
 
   if (block.k === 'bq') {
     state.inRef = false;
@@ -694,13 +701,13 @@ function appendRunsBlock(state, block, blockIndex) {
     return true;
   }
 
-  const attr = state.isClipboardText ? null : parseAttribution(text);
+  const attr = state.isClipboardText ? null : parseAttribution(text, state.rules);
   if (attr) {
     captureBlockAttribution(state, attr, true);
     return true;
   }
 
-  if (behaviorRegexParam('ref_section_regex', RE_REF_SECTION).test(text)) {
+  if (behaviorRegexParam(state.rules, 'ref_section_regex', RE_REF_SECTION).test(text)) {
     state.inRef = true;
     state.elems.push({ k: 'refH', text: text.replace(/[：:]$/, '') });
     return true;
@@ -718,7 +725,7 @@ function appendRunsBlock(state, block, blockIndex) {
 
 function applySourceNameFallback(state, data) {
   if (state.isClipboardText || state.source ||
-      !behaviorBooleanParam('url_source_name_fallback_enabled', true)) return;
+      !behaviorBooleanParam(state.rules, 'url_source_name_fallback_enabled', true)) return;
 
   const sourceName = String(data.source_name || '').trim();
   if (!sourceName) return;
@@ -726,9 +733,10 @@ function applySourceNameFallback(state, data) {
   pushUniqueAttribution(state.attrs, { role: '来源', name: sourceName });
 }
 
-function classifyBlocks(data) {
+function classifyBlocks(data, rules) {
   const input = data || {};
   const state = {
+    rules,
     elems: [],
     attrs: [],
     author: '',
@@ -737,7 +745,7 @@ function classifyBlocks(data) {
     inRef: false,
     isClipboardText: input.source === 'clipboard-text',
     inputBlocks: input.blocks || [],
-    leadingAttributionScanLimit: behaviorNumberParam('url_attribution_scan_limit', 12),
+    leadingAttributionScanLimit: behaviorNumberParam(rules, 'url_attribution_scan_limit', 12),
   };
 
   for (let blockIndex = 0; blockIndex < state.inputBlocks.length; blockIndex++) {
@@ -769,35 +777,35 @@ export default {
   formats: ['.docx', '.doc', '.md', '.txt'],
   copyTarget: 'wechat',
 
-  processDocx({ paragraphs, imgCache, isRepost, config: _config, articleArtifactOverride, articleFooterProfileOverride }) {
-    // config 当前不消费 —— 仅为接口兼容，不破坏公众号现有行为
-    const { elems, author, imgN } = classifyDocx(paragraphs, imgCache);
+  // 规则和本篇手改都从 opts.context（RenderContext）取。
+  processDocx({ paragraphs, imgCache, isRepost, context }) {
+    const rules = rulesOf({ context });
+    const { elems, author, imgN } = classifyDocx(paragraphs, imgCache, rules);
     return {
-      lines: render(elems, author, '', { isRepost, articleArtifactOverride, articleFooterProfileOverride, swipeByCaption: true }),
+      lines: render(elems, author, '', rules, { isRepost, swipeByCaption: true }),
       imgN,
       headingN: elems.filter(e => e.k === 'h').length,
       articleMeta: articleMeta(author, ''),
     };
   },
-  async processMd(text, { config: _config, ...opts } = {}) {
-    // config 当前不消费 —— 仅为接口兼容，不破坏公众号现有行为
-    // opts 已含 articleArtifactOverride / articleFooterProfileOverride，透传 render。
-    const { elems, author, source, title, imgN } = await classifyMd(text);
+  async processMd(text, opts = {}) {
+    const rules = rulesOf(opts);
+    const { elems, author, source, title, imgN } = await classifyMd(text, rules);
     return {
-      lines: render(elems, author, source, { ...opts, swipeByCaption: true }),
+      lines: render(elems, author, source, rules, { ...opts, swipeByCaption: true }),
       imgN,
       headingN: elems.filter(e => e.k === 'h').length,
       title,
       articleMeta: articleMeta(author, source),
     };
   },
-  processBlocks(data, { config: _config, ...opts } = {}) {
-    // config 当前不消费 —— 仅为接口兼容，不破坏公众号现有行为
-    const { elems, attributions, author, source, title, imgN } = classifyBlocks(data);
+  processBlocks(data, opts = {}) {
+    const rules = rulesOf(opts);
+    const { elems, attributions, author, source, title, imgN } = classifyBlocks(data, rules);
     // 2026-09-01 用户裁定：转载署名放正文开头；原创维持标准页脚前的位置。
     const positionedElems = opts.isRepost ? attributions.concat(elems) : elems.concat(attributions);
     return {
-      lines: render(positionedElems, author, source, { ...opts, suppressTopAttribution: true }),
+      lines: render(positionedElems, author, source, rules, { ...opts, suppressTopAttribution: true }),
       imgN,
       headingN: elems.filter(e => e.k === 'h').length,
       title,
@@ -807,22 +815,21 @@ export default {
 
   // 整段底部由统一区块模型渲染（替代 footer.html），骨架在 shared/wechat-bottom-footer.js。
   // 红线 #19：mpBlockRenderers 只在公众号侧 import；engine 通过此回调拿结果、不直接依赖渲染器。
+  // 本篇的底部区块覆盖、底部显隐、作者方案在 opts.context.overrides。
   renderBottomFooter(opts) {
-    const mods = activeRuleModules();
-    return renderWechatBottomFooter(opts, {
+    const rules = rulesOf(opts);
+    const mods = rules.modules;
+    return renderWechatBottomFooter({ isRepost: opts && opts.isRepost, context: rules.context }, {
       modules: mods,
       defaultScope: 'fbif',
       render({ module, override, scope, presetId }) {
-        const profileOverride = opts && Object.prototype.hasOwnProperty.call(opts, 'articleFooterProfileOverride')
-          ? opts.articleFooterProfileOverride
-          : ((typeof window !== 'undefined' && window._articleFooterProfileOverride) || undefined);
         const prepared = prepareBottomBlocksForArticle({
           module,
           articleMeta: opts && opts.articleMeta,
           footerDefaults: mods.article_footer_defaults,
           contentOverride: override,
-          visibilityOverride: opts && opts.footerVisibilityOverride,
-          profileOverride,
+          visibilityOverride: rules.overrides.footerVisibility,
+          profileOverride: rules.overrides.articleFooterProfile,
         });
         const html = renderBottomBlocksHtml(
           prepared.module,

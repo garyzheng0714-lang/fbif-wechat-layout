@@ -137,7 +137,7 @@ test('「什么是」系列 / FoodTalks食品资讯：原文的滑动图同样�
       cap('巴西莓系列产品包装'),
       txt('正文第二段。'),
     ],
-  }, { config: {} }).lines.join('\n');
+  }).lines.join('\n');
   const boxes = swipeBoxes(out);
   assert.equal(boxes.length, 1);
   assert.deepEqual(imagesIn(boxes[0]), ['b1', 'b2']);
@@ -148,7 +148,6 @@ test('「什么是」系列 / FoodTalks食品资讯：原文的滑动图同样�
   const docx = series.processDocx({
     paragraphs: [p('什么是巴西莓'), imgP('a.png'), p('正文。'), imgP('b.png'), imgP('c.png'), p('左右滑动查看更多', { align: 'center' }), p('正文二。')],
     imgCache: { 'a.png': 'https://cdn.example/a.png', 'b.png': 'https://cdn.example/b.png', 'c.png': 'https://cdn.example/c.png' },
-    config: {},
   }).lines.join('\n');
   assert.equal(swipeBoxes(docx).length, 1);
 });

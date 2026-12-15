@@ -92,9 +92,9 @@ test('editor-session.js/templates: 底部区块渲染读取 session override，�
     new URL('../public/js/templates/shared/wechat-bottom-footer.js', import.meta.url),
     'utf8'
   );
-  assert.match(wechatFooter, /hasOwnProperty\.call\(opts, 'bottomBlocksOverride'\)/, '公众号底部区块骨架应支持显式 override');
-  assert.match(series, /renderBottomFooter\(opts\) \{[\s\S]*?renderWechatBottomFooter\(opts, /, 'FoodTalks 系列页脚应经公众号底部区块骨架取 override');
-  assert.match(fbif, /renderBottomFooter\(opts\) \{[\s\S]*?renderWechatBottomFooter\(opts, /, '公众号页脚应经公众号底部区块骨架取 override');
+  assert.match(wechatFooter, /const override = context\.overrides\.bottomBlocks;/, '公众号底部区块骨架从本篇 RenderContext 取 override');
+  assert.match(series, /renderBottomFooter\(opts\) \{[\s\S]*?renderWechatBottomFooter\(\{ isRepost: opts && opts\.isRepost, context: ctx \}, /, 'FoodTalks 系列页脚应经公众号底部区块骨架取 override');
+  assert.match(fbif, /renderBottomFooter\(opts\) \{[\s\S]*?renderWechatBottomFooter\(\{ isRepost: opts && opts\.isRepost, context: rules\.context \}, /, '公众号页脚应经公众号底部区块骨架取 override');
 });
 
 test('engine.js: 本篇隐藏底部区域时不得 fallback 到旧 footer.html', async () => {
@@ -209,14 +209,15 @@ test('editor-session.js: 网站策略切换可更新当前文章原创/转载状
   assert.match(session, /setArticleStrategy,/, '编辑器 API 应导出 setArticleStrategy');
 });
 
-test('fbif.js: 3 process entries accept config param', async () => {
+test('fbif.js: 3 process entries read the rules from the RenderContext', async () => {
   const src = await readFile(
     new URL('../public/js/templates/fbif.js', import.meta.url),
     'utf8'
   );
-  assert.match(src, /processDocx\s*\(\s*\{[^}]*config[^}]*\}/, 'fbif processDocx 签名含 config');
-  assert.match(src, /processMd\s*\([^)]*config[^)]*\)/, 'fbif processMd 签名含 config');
-  assert.match(src, /processBlocks\s*\([^)]*config[^)]*\)/, 'fbif processBlocks 签名含 config');
+  assert.match(src, /function rulesOf\(opts\) \{\s*const ctx = \(opts && opts\.context\) \|\| DEFAULT_CONTEXT;/, '规则只从 opts.context 取');
+  assert.match(src, /processDocx\(\{[^}]*context[^}]*\}\) \{\s*const rules = rulesOf\(\{ context \}\);/, 'fbif processDocx 须从 context 取规则');
+  assert.match(src, /processMd\(text, opts = \{\}\) \{\s*const rules = rulesOf\(opts\);/, 'fbif processMd 须从 context 取规则');
+  assert.match(src, /processBlocks\(data, opts = \{\}\) \{\s*const rules = rulesOf\(opts\);/, 'fbif processBlocks 须从 context 取规则');
 });
 
 test('foodtalks-site.js: 3 process entries read the engine config from the RenderContext', async () => {

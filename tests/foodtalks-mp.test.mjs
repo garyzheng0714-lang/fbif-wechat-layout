@@ -15,10 +15,12 @@ globalThis.localStorage = storage;
 globalThis.fetch = async () => ({ ok: false, text: async () => '' });
 
 const template = (await import('../public/js/templates/foodtalks-series.js?test=' + Date.now())).default;
+const { createRenderContext } = await import('../public/js/render-context.js');
 
 const dir = new URL('../api/testdata/foodtalks-mp/', import.meta.url);
 const rules = JSON.parse(fs.readFileSync(new URL('rules.json', dir), 'utf8'));
 const config = { ...rules.config, behavior: rules.behavior };
+const context = createRenderContext({ engineConfig: config });
 const sample = (id) => JSON.parse(fs.readFileSync(new URL(`${id}.blocks.json`, dir), 'utf8'));
 
 // 每个 <section>/<p> 一行纯文字（图写成 [图 文件名]），方便按读者看到的顺序断言。
@@ -30,7 +32,7 @@ function readerLines(lines) {
     .map(s => s.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').trim())
     .filter(Boolean);
 }
-const layout = (id, cfg = config) => template.processBlocks(sample(id), { config: cfg });
+const layout = (id, cfg = config) => template.processBlocks(sample(id), { context: createRenderContext({ engineConfig: cfg }) });
 
 test('网站开头署名挪到文末：来源、作者逐行深蓝斜体，再空一行接提示（63296 懂经）', () => {
   const out = layout('63296');
@@ -90,7 +92,7 @@ test('图注去句末句号，「来源：」写成「图片来源：」', () =>
       { k: 'cap', text: '来源：星巴克' },
       { k: 'txt', runs: [{ type: 'txt', text: '正文。' }] },
     ],
-  }, { config });
+  }, { context });
   assert.ok(readerLines(out.lines).includes('图片来源：星巴克'));
 });
 
@@ -102,7 +104,7 @@ test('FoodTalks 原创：不写来源行，提示写「转载请底部留言」'
       { k: 'txt', runs: [{ type: 'txt', text: '提示：', bold: true }] },
       { k: 'txt', runs: [{ type: 'txt', text: '*本文为FoodTalks原创，不代表FoodTalks立场，转载请联系出处。' }] },
     ],
-  }, { config });
+  }, { context });
   assert.deepEqual(readerLines(out.lines).slice(-4), [
     '作者：Doris', '提示：', '*本文为FoodTalks原创，转载请底部留言。', '*投稿与商务合作请在后台回复“商务合作”。',
   ]);
@@ -114,16 +116,17 @@ test('英文稿正文 14px；列表项加小黑点', () => {
       { k: 'txt', runs: [{ type: 'txt', text: 'Nestle is cutting prices on coffee as demand for premium capsules softens across Europe.' }] },
       { k: 'li', runs: [{ type: 'txt', text: 'Capsules down 4% year over year' }] },
     ],
-  }, { config });
+  }, { context });
   const html = out.lines.join('\n');
   assert.match(html, /font-size: 14px;[^"]*">Nestle is cutting/);
   assert.match(html, />• <\/span><\/span><span leaf=""[^>]*><span textstyle=""[^>]*>Capsules down/);
 });
 
 test('页脚：Bobo 名片 →「关注公众号」→ 名片卡提示 →「加入微信群」→ 食品资讯群码 → Lemon', () => {
-  globalThis.window._activeConfig = { config };
-  globalThis.window._activeRulePack = { id: 'foodtalks-mp' };
-  const footer = template.renderBottomFooter({ isRepost: true });
+  const footer = template.renderBottomFooter({
+    isRepost: true,
+    context: createRenderContext({ pack: { id: 'foodtalks-mp' }, rawRule: { config } }),
+  });
   const text = readerLines([footer.html]);
   assert.deepEqual(text, [
     '[图 bobo-card.webp]',
@@ -146,26 +149,24 @@ test('网站自动加的公司库链接去掉只留字，公众号文章链接�
         { type: 'link', text: '上一篇', href: 'https://mp.weixin.qq.com/s/abc' },
       ] },
     ],
-  }, { config });
+  }, { context });
   const html = out.lines.join('\n');
   assert.ok(!html.includes('foodtalks.cn/company'), '公司库链接去掉');
   assert.match(html, /<a href="https:\/\/mp\.weixin\.qq\.com\/s\/abc"/, '公众号文章链接保留');
 });
 
 test('网页里 engine 只给通用扁平参数 + 行为：序号图、标题 18px、图片边距照样用本账号规则（不落回什么是系列）', () => {
-  globalThis.window._activeConfig = { config: rules.config, behavior: rules.behavior };
-  try {
-    const out = template.processBlocks(sample('63234'), { config: { font_size: '15', behavior: rules.behavior } });
-    const html = out.lines.join('\n');
-    assert.ok(html.includes('/assets/foodtalks-mp/sections/01.png'));
-    assert.ok(!html.includes('/assets/foodtalks-series/sections/'));
-    assert.match(html, /font-size: 18px;[^"]*font-weight: bold;">黑龙江首家山姆</, '标题 18px（曾按什么是系列排成 20px）');
-    assert.doesNotMatch(html, /font-size: 20px/);
-    assert.match(html, /<section style="margin: 0 8px 20px; text-align: center; line-height: 0; font-size: 0;"><img/, '图片与正文同为两端 8px');
-    assert.doesNotMatch(html, /<section style="margin: 0 0 \d+px; text-align: center; line-height: 0; font-size: 0;"><img/);
-  } finally {
-    globalThis.window._activeConfig = undefined;
-  }
+  const out = template.processBlocks(sample('63234'), { context: createRenderContext({
+    rawRule: { config: rules.config, behavior: rules.behavior },
+    engineConfig: { font_size: '15', behavior: rules.behavior },
+  }) });
+  const html = out.lines.join('\n');
+  assert.ok(html.includes('/assets/foodtalks-mp/sections/01.png'));
+  assert.ok(!html.includes('/assets/foodtalks-series/sections/'));
+  assert.match(html, /font-size: 18px;[^"]*font-weight: bold;">黑龙江首家山姆</, '标题 18px（曾按什么是系列排成 20px）');
+  assert.doesNotMatch(html, /font-size: 20px/);
+  assert.match(html, /<section style="margin: 0 8px 20px; text-align: center; line-height: 0; font-size: 0;"><img/, '图片与正文同为两端 8px');
+  assert.doesNotMatch(html, /<section style="margin: 0 0 \d+px; text-align: center; line-height: 0; font-size: 0;"><img/);
 });
 
 // 2026-10-28 用户贴灵兽 https://mp.weixin.qq.com/s/frys28EF1-FyWlzNOrsj_A：原文章节是单独一行的大号「1」
@@ -183,7 +184,7 @@ test('贴公众号链接：小标题和 FoodTalks 网站同一套判定，单独
       bold('加粗强调句'), txt('普通正文。'),
       bold('“新鲜零食不是噱头，是真实需求。”'), txt('受访者这样说。'),
     ],
-  }, { config });
+  }, { context });
   const text = readerLines(out.lines);
   const html = out.lines.join('\n');
   assert.deepEqual(text.slice(0, 11), [

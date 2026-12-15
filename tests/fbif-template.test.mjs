@@ -16,6 +16,7 @@ globalThis.localStorage = storage;
 globalThis.fetch = async () => ({ ok: false, text: async () => '' });
 
 const template = (await import('../public/js/templates/fbif.js?test=' + Date.now())).default;
+const { createRenderContext, withOverrides } = await import('../public/js/render-context.js');
 const { processForCopy } = await import('../public/js/css-inline.js?test=' + Date.now());
 const { DEFAULT_RULE_CONFIG } = await import('../public/js/rule-presets.js?test-copy=' + Date.now());
 const moteImageUrl = 'https://fbif-feishu-base.oss-cn-shanghai.aliyuncs.com/fbif-attachment-to-url/2026/05/tblMQeXvSGd7Hebf_-CkOuPdpNzb-_3u9Rxc5KA_1778028720411/img_v3_0211e_8b79127d-72a5-4011-9f01-fe3b30c7548g_1778028720565.png';
@@ -55,6 +56,7 @@ function renderDocx(paragraphs, opts = {}) {
     paragraphs,
     imgCache: opts.imgCache || {},
     isRepost: !!opts.isRepost,
+    context: opts.context,
   }).lines.join('\n');
 }
 
@@ -67,7 +69,7 @@ function renderBlocks(blocks, opts = {}) {
     title: opts.title || '测试文章',
     source: opts.source,
     blocks,
-  }, { isRepost: opts.isRepost !== false }).lines.join('\n');
+  }, { isRepost: opts.isRepost !== false, context: opts.context }).lines.join('\n');
 }
 
 function boldP(text, extra = {}) {
@@ -220,7 +222,7 @@ test('docx Mote author card can be hidden per article without changing original 
     ],
     imgCache: {},
     isRepost: false,
-    articleArtifactOverride: { mote_ref_author_card: false },
+    context: createRenderContext({ overrides: { articleArtifact: { mote_ref_author_card: false } } }),
   });
   const html = result.lines.join('\n');
 
@@ -231,8 +233,7 @@ test('docx Mote author card can be hidden per article without changing original 
 });
 
 test('docx Mote author card follows article footer artifact defaults and can be reopened per article', () => {
-  const previousActiveConfig = globalThis.window._activeConfig;
-  globalThis.window._activeConfig = {
+  const context = createRenderContext({ rawRule: {
     config: {
       modules: {
         article_footer_defaults: {
@@ -249,35 +250,32 @@ test('docx Mote author card follows article footer artifact defaults and can be 
         },
       },
     },
-  };
-  try {
-    const hidden = template.processDocx({
-      paragraphs: [
-        p('作者：Mote莫特'),
-        p('正文内容'),
-        h('参考来源'),
-        p('[1] source'),
-      ],
-      imgCache: {},
-      isRepost: false,
-    }).lines.join('\n');
-    assert.doesNotMatch(hidden, new RegExp(moteImageUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  } });
+  const hidden = template.processDocx({
+    paragraphs: [
+      p('作者：Mote莫特'),
+      p('正文内容'),
+      h('参考来源'),
+      p('[1] source'),
+    ],
+    imgCache: {},
+    isRepost: false,
+    context,
+  }).lines.join('\n');
+  assert.doesNotMatch(hidden, new RegExp(moteImageUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 
-    const shown = template.processDocx({
-      paragraphs: [
-        p('作者：Mote莫特'),
-        p('正文内容'),
-        h('参考来源'),
-        p('[1] source'),
-      ],
-      imgCache: {},
-      isRepost: false,
-      articleArtifactOverride: { mote_ref_author_card: 'show' },
-    }).lines.join('\n');
-    assert.match(shown, new RegExp(moteImageUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-  } finally {
-    globalThis.window._activeConfig = previousActiveConfig;
-  }
+  const shown = template.processDocx({
+    paragraphs: [
+      p('作者：Mote莫特'),
+      p('正文内容'),
+      h('参考来源'),
+      p('[1] source'),
+    ],
+    imgCache: {},
+    isRepost: false,
+    context: withOverrides(context, { articleArtifact: { mote_ref_author_card: 'show' } }),
+  }).lines.join('\n');
+  assert.match(shown, new RegExp(moteImageUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 });
 
 test('docx Mote card inherits the blank line before references and keeps references tight', () => {
@@ -359,8 +357,7 @@ test('copy HTML preserves Mote card spacing after CSS inlining', async () => {
 });
 
 test('behavior rules control author label and Mote image insertion', () => {
-  const previous = globalThis.window._activeConfig;
-  globalThis.window._activeConfig = {
+  const context = createRenderContext({ rawRule: {
     config: {},
     behavior: {
       actions: [],
@@ -368,26 +365,21 @@ test('behavior rules control author label and Mote image insertion', () => {
         author_line: '撰文：{{ article.author }}',
       },
     },
-  };
-  try {
-    const html = renderDocx([
-      p('作者：Mote莫特'),
-      p('正文内容'),
-      h('参考来源'),
-      p('[1] source'),
-    ]);
+  } });
+  const html = renderDocx([
+    p('作者：Mote莫特'),
+    p('正文内容'),
+    h('参考来源'),
+    p('[1] source'),
+  ], { context });
 
-    assert.match(html, /撰文：Mote莫特/);
-    assert.doesNotMatch(html, /作者：Mote莫特/);
-    assert.doesNotMatch(html, new RegExp(moteImageUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-  } finally {
-    globalThis.window._activeConfig = previous;
-  }
+  assert.match(html, /撰文：Mote莫特/);
+  assert.doesNotMatch(html, /作者：Mote莫特/);
+  assert.doesNotMatch(html, new RegExp(moteImageUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 });
 
 test('behavior image URL is escaped before rendering into img attributes', () => {
-  const previous = globalThis.window._activeConfig;
-  globalThis.window._activeConfig = {
+  const context = createRenderContext({ rawRule: {
     config: {},
     behavior: {
       params: {
@@ -398,20 +390,16 @@ test('behavior image URL is escaped before rendering into img attributes', () =>
         },
       },
     },
-  };
-  try {
-    const html = renderDocx([
-      p('作者：Mote莫特'),
-      p('正文内容'),
-      h('参考来源'),
-      p('[1] source'),
-    ]);
+  } });
+  const html = renderDocx([
+    p('作者：Mote莫特'),
+    p('正文内容'),
+    h('参考来源'),
+    p('[1] source'),
+  ], { context });
 
-    assert.match(html, /src="https:\/\/example\.com\/a\.png&quot; onerror=&quot;alert\(1\)"/);
-    assert.doesNotMatch(html, /src="[^"]*"\s+onerror=/i);
-  } finally {
-    globalThis.window._activeConfig = previous;
-  }
+  assert.match(html, /src="https:\/\/example\.com\/a\.png&quot; onerror=&quot;alert\(1\)"/);
+  assert.doesNotMatch(html, /src="[^"]*"\s+onerror=/i);
 });
 
 test('docx consecutive body paragraphs stay compact until a blank paragraph separates them', () => {
@@ -821,28 +809,24 @@ test('a bullet list item renders its bullet, an ordinary paragraph does not', ()
 
 // Mote 二级标题 16px（2026-11-02 用户裁定，只给 Mote；样稿《中国茶叶的下一个10年》）：
 // 挂在「一、」下的「1. 2. 3.」是二级，与网站同一套判定；作者方案没设字号的作者不变。
-function withMoteSubheadingRule(fn) {
-  const previousActiveConfig = globalThis.window._activeConfig;
-  globalThis.window._activeConfig = {
-    config: {
-      modules: {
-        article_footer_defaults: {
-          schema_version: 1,
-          enabled: true,
-          author_aliases: { mote: ['mote', '莫特'] },
-          profiles: [{
-            id: 'mote_author',
-            name: 'Mote 作者默认',
-            match: { author_alias_group: 'mote' },
-            block_visibility: {},
-            subheading_size: '16',
-          }],
-        },
+const moteSubheadingContext = createRenderContext({ rawRule: {
+  config: {
+    modules: {
+      article_footer_defaults: {
+        schema_version: 1,
+        enabled: true,
+        author_aliases: { mote: ['mote', '莫特'] },
+        profiles: [{
+          id: 'mote_author',
+          name: 'Mote 作者默认',
+          match: { author_alias_group: 'mote' },
+          block_visibility: {},
+          subheading_size: '16',
+        }],
       },
     },
-  };
-  try { return fn(); } finally { globalThis.window._activeConfig = previousActiveConfig; }
-}
+  },
+} });
 
 function headingSizes(html) {
   return [...html.matchAll(/<span textstyle="" class="wx-th"( style="font-size: (\d+)px;")?>([^<]+)<\/span>/g)]
@@ -864,8 +848,10 @@ const teaParagraphs = author => [
   p('正文'),
 ];
 
-test('Mote 二级标题（「一、」下的「1. 2.」）排 16px，一级标题照旧', () => withMoteSubheadingRule(async () => {
-  const html = template.processDocx({ paragraphs: teaParagraphs('Mote莫特'), imgCache: {}, isRepost: false }).lines.join('\n');
+test('Mote 二级标题（「一、」下的「1. 2.」）排 16px，一级标题照旧', async () => {
+  const html = template.processDocx({
+    paragraphs: teaParagraphs('Mote莫特'), imgCache: {}, isRepost: false, context: moteSubheadingContext,
+  }).lines.join('\n');
   assert.deepEqual(headingSizes(html), [
     ['一、 中国茶业的痛点', 0],
     ['1. 假如可乐像茶叶一样卖', 16],
@@ -878,10 +864,12 @@ test('Mote 二级标题（「一、」下的「1. 2.」）排 16px，一级标�
   const copyHtml = processForCopy(html, themeCSS, DEFAULT_RULE_CONFIG);
   assert.match(copyHtml, /font-size: 16px;[^"]*">1\. 假如可乐像茶叶一样卖/);
   assert.match(copyHtml, /font-size: 18px;[^"]*">一、 中国茶业的痛点/);
-}));
+});
 
-test('Mote 二级标题字号只给 Mote：别的作者、前面没有「一、」的序号标题都不变', () => withMoteSubheadingRule(() => {
-  const other = template.processDocx({ paragraphs: teaParagraphs('张三'), imgCache: {}, isRepost: false }).lines.join('\n');
+test('Mote 二级标题字号只给 Mote：别的作者、前面没有「一、」的序号标题都不变', () => {
+  const other = template.processDocx({
+    paragraphs: teaParagraphs('张三'), imgCache: {}, isRepost: false, context: moteSubheadingContext,
+  }).lines.join('\n');
   assert.equal(headingSizes(other).length, 6);
   assert.ok(headingSizes(other).every(([, size]) => size === 0));
 
@@ -889,7 +877,8 @@ test('Mote 二级标题字号只给 Mote：别的作者、前面没有「一、�
     paragraphs: [p('作者：Mote莫特'), p('开头'), h('1. 取个好名字'), p('正文'), h('2. 讲人话'), p('正文')],
     imgCache: {},
     isRepost: false,
+    context: moteSubheadingContext,
   }).lines.join('\n');
   assert.equal(headingSizes(orphan).length, 2);
   assert.ok(headingSizes(orphan).every(([, size]) => size === 0));
-}));
+});

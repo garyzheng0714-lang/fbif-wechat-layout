@@ -43,19 +43,24 @@ const { cfgNum, cfgColor, runsToText } = await import('../rule-behavior-utils.js
 const assetLibModule = await import('../asset-library.js' + assetQuery);
 const { resolveAssetRefs } = assetLibModule;
 const engineConfigModule = await import('../engine-config.js' + assetQuery);
-const { ruleConfigOf, ruleModulesOf } = engineConfigModule;
+const { ruleConfigOf } = engineConfigModule;
+const { createRenderContext, contextRuleModules } = await import('../render-context.js' + assetQuery);
 const { siteURL } = await import('../site-base.js' + assetQuery);
 
-function activeRuleModules() {
-  return ruleModulesOf(typeof window !== 'undefined' ? window._activeConfig : null);
+// 这一次排版的账号与规则从调用方建的 RenderContext（opts.context）取；没给按默认规则排。
+const DEFAULT_CONTEXT = createRenderContext();
+function contextOf(opts) {
+  return (opts && opts.context) || DEFAULT_CONTEXT;
 }
 
-// engine 给公众号模板的 config 只有通用扁平参数 + 行为；本模板专属参数（h1_font_size、footer_note_*、
-// image_margin_x…）与序号图素材、底部区块一样读当前账号规则原样的 config，否则账号自己的值会落回
+// engine 给公众号模板的排版配置只有通用扁平参数 + 行为；本模板专属参数（h1_font_size、footer_note_*、
+// image_margin_x…）与序号图素材、底部区块一样读这个账号规则原样的 config，否则账号自己的值会落回
 // 什么是系列的默认（FoodTalks食品资讯的标题 18px 曾排成 20px）。
-function withRuleConfig(config) {
+function seriesConfig(opts) {
+  const ctx = contextOf(opts);
+  const config = ctx.engineConfig;
   if (config && config.modules) return config;
-  const { modules, ...own } = ruleConfigOf(typeof window !== 'undefined' ? window._activeConfig : null);
+  const { modules, ...own } = ruleConfigOf(ctx.rawRule);
   const merged = { ...own, ...config };
   if (modules && typeof modules === 'object' && Object.keys(modules).length) merged.modules = modules;
   return merged;
@@ -453,14 +458,14 @@ export default {
   formats: ['.docx', '.doc', '.md', '.txt'],
   copyTarget: 'wechat',
 
-  processDocx({ paragraphs, imgCache, config: rawConfig = {} }) {
-    const config = withRuleConfig(rawConfig);
+  processDocx({ paragraphs, imgCache, context }) {
+    const config = seriesConfig({ context });
     const { elems, imgN, headingN, authorName } = processDocxInternal(paragraphs, imgCache, config);
     return { lines: render(elems, config, { swipeByCaption: true }), imgN, headingN, authorName };
   },
 
   async processMd(text, opts = {}) {
-    const config = withRuleConfig((opts && opts.config) || {});
+    const config = seriesConfig(opts);
     const fm = parseMdFrontmatter(text);
     const body = (fm && fm.content) || text;
     // Markdown 结构与 fbif、网站同一套切分（parser.js markdownFileBlocks）：开头的一级标题是文章标题、不进正文；
@@ -488,7 +493,7 @@ export default {
   },
 
   processBlocks(data, opts = {}) {
-    const config = withRuleConfig((opts && opts.config) || {});
+    const config = seriesConfig(opts);
     const siteLayout = isSiteArticleLayout(config);
     // URL 导入：把结构化块转成中性 elem（与 fbif 同口径），再走系列分类。
     const neutral = ((data && data.blocks) || []).map(b => {
@@ -528,12 +533,13 @@ export default {
   // 整段底部由统一区块模型渲染（替代旧 buildSeriesFooterElems 的 body-concat），骨架在 shared/wechat-bottom-footer.js；
   // bottom_blocks 缺失/禁用返回 null → fallback footerUrl（系列 footerUrl='' → 空）。红线#19：seriesBlockRenderers 只在系列侧定义。
   renderBottomFooter(opts) {
-    const mods = activeRuleModules();
-    return renderWechatBottomFooter(opts, {
+    const ctx = contextOf(opts);
+    const mods = contextRuleModules(ctx);
+    return renderWechatBottomFooter({ isRepost: opts && opts.isRepost, context: ctx }, {
       modules: mods,
       defaultScope: 'foodtalks-series',
       render({ module, override, scope, presetId }) {
-        const ac = (typeof window !== 'undefined' && window._activeConfig) || {};
+        const ac = ctx.rawRule || {};
         const sp = styleProps((ac.config && typeof ac.config === 'object') ? ac.config : {});
         return { html: renderBottomBlocksHtml(module, override, seriesBlockRenderers(sp, mods.asset_library, scope), { presetId }) };
       },
