@@ -79,7 +79,7 @@ func wantUpdatePayload(t *testing.T, env *publishTestEnv, job publishJob, accoun
 		t.Fatalf("%s 的 lane 读不出平台", accountID)
 	}
 	draft, _ := externalDraftFor(snapshot, accountID)
-	payload, err := buildRobotDraftPayload(snapshot, profile, draft)
+	payload, err := buildRobotDraftPayload(snapshot, profile, draft, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

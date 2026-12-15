@@ -79,6 +79,11 @@ type publishExternalIssue struct {
 	Missing   bool `json:"missing,omitempty"`
 }
 
+// tooShort 标题不到平台下限；别的字数问题都是超了上限。
+func (i publishExternalIssue) tooShort() bool {
+	return i.Field == publishExternalIssueTitle && i.Length < i.Min
+}
+
 type publishExternalCoverCandidate struct {
 	URL    string `json:"url"`
 	Width  int    `json:"width"`
@@ -134,7 +139,7 @@ func externalDraftBlocked(job publishJob, target externalAccount) bool {
 	for _, issue := range draft.Issues {
 		switch issue.Field {
 		case publishExternalIssueTitle:
-			if length, max, over := profile.titleOver(issue.Current); !over || length != issue.Length || max != issue.Max {
+			if again := profile.titleIssue(issue.Current); again == nil || *again != issue {
 				return false
 			}
 		case publishExternalIssueSummary:
@@ -182,10 +187,8 @@ func externalEffectiveSummary(job publishJob, draft publishExternalDraft) string
 // externalTextIssues 标题、摘要的字数检查（纯计算，卡片回调里也能当场重算）。
 func externalTextIssues(job publishJob, profile distributionPlatform, draft publishExternalDraft) []publishExternalIssue {
 	var issues []publishExternalIssue
-	title := externalEffectiveTitle(job, draft)
-	min, _ := profile.titleLimits()
-	if length, max, over := profile.titleOver(title); over {
-		issues = append(issues, publishExternalIssue{Field: publishExternalIssueTitle, Current: title, Length: length, Min: min, Max: max})
+	if issue := profile.titleIssue(externalEffectiveTitle(job, draft)); issue != nil {
+		issues = append(issues, *issue)
 	}
 	if profile.SummaryMax > 0 {
 		if summary := externalEffectiveSummary(job, draft); runeLen(summary) > profile.SummaryMax {
@@ -203,7 +206,7 @@ func externalCoverIssue(job publishJob, profile distributionPlatform, draft publ
 	}
 	tooSmall := func(src string) *publishExternalIssue {
 		width, height, ok := distributionImageSize(src)
-		if !ok || (width >= profile.CoverMinWidth && height >= profile.CoverMinHeight) {
+		if !ok || profile.coverFits(width, height) {
 			return nil
 		}
 		return &publishExternalIssue{Field: publishExternalIssueCover, Current: src, Width: width, Height: height,
@@ -211,7 +214,7 @@ func externalCoverIssue(job publishJob, profile distributionPlatform, draft publ
 	}
 	if chosen := publicMediaURL(strings.TrimSpace(draft.CoverURL)); chosen != "" {
 		for _, candidate := range draft.Candidates {
-			if candidate.URL == chosen && candidate.Width >= profile.CoverMinWidth && candidate.Height >= profile.CoverMinHeight {
+			if candidate.URL == chosen && profile.coverFits(candidate.Width, candidate.Height) {
 				return nil
 			}
 		}
@@ -299,10 +302,14 @@ func addExternalCoverCandidates(current, added []publishExternalCoverCandidate) 
 }
 
 // externalFallbackSuggestions 建议值的保底：在标点处截到平台上限。AI 缩写好了再换（publish_external_reminders.go）。
-func externalFallbackSuggestions(draft *publishExternalDraft, profile distributionPlatform) {
+// 标题太短截不出来，不给保底。
+func externalFallbackSuggestions(draft *publishExternalDraft) {
 	for _, issue := range draft.Issues {
 		switch issue.Field {
 		case publishExternalIssueTitle:
+			if issue.tooShort() {
+				continue
+			}
 			if draft.SuggestedTitle == "" || runeLen(draft.SuggestedTitle) > issue.Max {
 				draft.SuggestedTitle = truncateTitleAtPause(issue.Current, issue.Min, issue.Max)
 				draft.SuggestedBy = "cut"
@@ -314,7 +321,6 @@ func externalFallbackSuggestions(draft *publishExternalDraft, profile distributi
 			}
 		}
 	}
-	_ = profile
 }
 
 // recordExternalPreflight 把一次推送前检查的结果写进 draft（锁内调用）。
@@ -331,7 +337,7 @@ func recordExternalPreflight(job *publishJob, target externalAccount, issues []p
 	if len(issues) == 0 {
 		draft.SuggestedTitle, draft.SuggestedSummary, draft.SuggestedBy = "", "", ""
 	} else {
-		externalFallbackSuggestions(&draft, platformForAccount(target))
+		externalFallbackSuggestions(&draft)
 	}
 	setExternalDraft(job, draft)
 }
@@ -378,15 +384,13 @@ func applyExternalDraftEdit(job publishJob, target externalAccount, edit externa
 	draft, _ := externalDraftFor(job, target.ID)
 	if edit.Title != nil {
 		title := compactSpaces(*edit.Title)
-		min, _ := profile.titleLimits()
-		length, max, over := profile.titleOver(title)
-		switch n := runeLen(title); {
-		case title == "":
+		if title == "" {
 			return draft, fmt.Errorf("%s标题不能为空", profile.Name)
-		case over:
-			return draft, fmt.Errorf("%s标题最多 %d 字，现在 %d 字，还要删 %d 字", profile.Name, max, length, length-max)
-		case n < min:
-			return draft, fmt.Errorf("%s标题至少 %d 字，现在 %d 字", profile.Name, min, n)
+		}
+		if issue := profile.titleIssue(title); issue != nil && issue.tooShort() {
+			return draft, fmt.Errorf("%s标题至少 %d 字%s，现在 %d 字", profile.Name, issue.Min, profile.titleCountParen(), issue.Length)
+		} else if issue != nil {
+			return draft, fmt.Errorf("%s标题最多 %d 字，现在 %d 字，还要删 %d 字", profile.Name, issue.Max, issue.Length, issue.Length-issue.Max)
 		}
 		if title == compactSpaces(job.Title) {
 			title = ""
@@ -421,7 +425,7 @@ func applyExternalDraftEdit(job publishJob, target externalAccount, edit externa
 		if picked == nil {
 			return draft, errors.New("只能从给出的图片里选封面，或在侧边栏上传一张")
 		}
-		if picked.Width < profile.CoverMinWidth || picked.Height < profile.CoverMinHeight {
+		if !profile.coverFits(picked.Width, picked.Height) {
 			return draft, fmt.Errorf("这张图 %d×%d，%s封面至少 %d×%d", picked.Width, picked.Height, profile.Name, profile.CoverMinWidth, profile.CoverMinHeight)
 		}
 		draft.CoverURL = chosen
@@ -498,7 +502,7 @@ func (p *publishPipeline) submitExternalDraftEdit(jobID int64, accountID string,
 		}
 	}
 	// 非 auto 账号，或受理前失败的 auto 账号：人已经确认过，直接推这一个平台。
-	pushed, pushErr := p.queueExternalDistribution(jobID, actor, publishExternalDistributionCardVersion(updated), externalQueueCard,
+	pushed, pushErr := p.queueExternalDistribution(jobID, actor, "", externalQueueCard,
 		map[string]bool{strings.TrimSpace(target.ID): true})
 	if pushErr != nil && !errors.Is(pushErr, errExternalLanesNotQueued) && !errors.Is(pushErr, errExternalLanesNeedFix) {
 		return pushed, pushErr

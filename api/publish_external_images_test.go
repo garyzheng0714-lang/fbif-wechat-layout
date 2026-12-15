@@ -97,7 +97,7 @@ func TestExternalImagesShrunkBeforePush(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again := env.pipeline.externalImagesFor(snapshot, testPlatform(t, "tencent"), draft); again[testBigGIF] != stored || shrinks != 1 {
+	if again, _ := env.pipeline.fitExternalDraft(snapshot, testPlatform(t, "tencent"), draft); again.Images[testBigGIF] != stored || shrinks != 1 {
 		t.Fatalf("同一份内容再推照用记下的、不再压：%v shrinks=%d", again, shrinks)
 	}
 }
@@ -118,7 +118,7 @@ func TestExternalImagesKeepOriginalWhenShrinkFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := env.pipeline.externalImagesFor(snapshot, testPlatform(t, "tencent"), publishExternalDraft{}); got != nil {
+	if got, _ := env.pipeline.fitExternalDraft(snapshot, testPlatform(t, "tencent"), publishExternalDraft{}); got.Images != nil {
 		t.Fatalf("压不成不换：%v", got)
 	}
 }

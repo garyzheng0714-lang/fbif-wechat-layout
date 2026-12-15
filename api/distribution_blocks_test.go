@@ -56,7 +56,7 @@ func TestDistributionBlocksDropLinksAndScripts(t *testing.T) {
 		ImageMap:   imageMap,
 		CoverURL:   "https://origin.example/image.jpg",
 	}
-	payload, err := buildRobotDraftPayload(job, testPlatform(t, "toutiao"), publishExternalDraft{})
+	payload, err := buildRobotDraftPayload(job, testPlatform(t, "toutiao"), publishExternalDraft{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestDistributionBlocksFollowManualDrafts(t *testing.T) {
 	}, "\n")
 	var first []Block
 	for _, key := range []string{"toutiao", "baijiahao"} {
-		payload, err := buildRobotDraftPayload(job, testPlatform(t, key), publishExternalDraft{})
+		payload, err := buildRobotDraftPayload(job, testPlatform(t, key), publishExternalDraft{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -291,7 +291,7 @@ func TestDistributionCoverIsUploadedSeparately(t *testing.T) {
 		ImageMap:   `{"https://cdn.example/lead.jpg":"https://cdn.example/lead.jpg","https://cdn.example/wechat-cover.jpg":"https://cdn.example/wechat-cover.jpg"}`,
 	}
 	for _, key := range []string{"toutiao", "baijiahao"} {
-		payload, err := buildRobotDraftPayload(job, testPlatform(t, key), publishExternalDraft{})
+		payload, err := buildRobotDraftPayload(job, testPlatform(t, key), publishExternalDraft{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -316,13 +316,13 @@ func TestDistributionTitleKeepsOriginal(t *testing.T) {
 	for _, title := range []string{"西柚汁原料价格翻倍，可果美开始用胡萝卜做“西柚汁”了", "巧克力也想成新茶饮的“心头好”"} {
 		job.Title = title
 		for _, profile := range []distributionPlatform{toutiao, baijia} {
-			if payload, err := buildRobotDraftPayload(job, profile, publishExternalDraft{}); err != nil || payload.Title != title {
+			if payload, err := buildRobotDraftPayload(job, profile, publishExternalDraft{}, nil); err != nil || payload.Title != title {
 				t.Fatalf("%s标题原样送：%+v %v", profile.Name, payload, err)
 			}
 		}
 	}
 	job.Title = "茶"
-	if _, err := buildRobotDraftPayload(job, baijia, publishExternalDraft{}); err == nil || !strings.Contains(err.Error(), "百家号标题要 2–64 字，现在 1 字") {
+	if _, err := buildRobotDraftPayload(job, baijia, publishExternalDraft{}, nil); err == nil || !strings.Contains(err.Error(), "百家号标题要 2–64 字，现在 1 字") {
 		t.Fatalf("百家号标题不到 2 字应拦：%v", err)
 	}
 }
@@ -350,7 +350,7 @@ func TestToutiaoTitleCountsASCIIAsHalf(t *testing.T) {
 	stubDistributionImageSize(t, nil)
 	job := manualLayoutTestJob()
 	job.Title = "这个标题全是汉字一共三十一个字远远超过了头条号的标题字数上限啊"
-	if _, err := buildRobotDraftPayload(job, profile, publishExternalDraft{}); err == nil || !strings.Contains(err.Error(), "头条号标题要 2–30 字（英文字母、数字两个算一个字），现在 31 字") {
+	if _, err := buildRobotDraftPayload(job, profile, publishExternalDraft{}, nil); err == nil || !strings.Contains(err.Error(), "头条号标题要 2–30 字（英文字母、数字两个算一个字），现在 31 字") {
 		t.Fatalf("存草稿前按头条的数法拦：%v", err)
 	}
 }
@@ -402,7 +402,7 @@ func TestDistributionCoverRespectsPlatformMinimum(t *testing.T) {
 		"https://cdn.example/lead.png":     {1080, 720},
 		"https://cdn.example/wx-cover.jpg": {1200, 510},
 	})
-	payload, err := buildRobotDraftPayload(job, toutiao, publishExternalDraft{})
+	payload, err := buildRobotDraftPayload(job, toutiao, publishExternalDraft{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -415,14 +415,14 @@ func TestDistributionCoverRespectsPlatformMinimum(t *testing.T) {
 		"https://cdn.example/lead.png":     {1080, 720},
 		"https://cdn.example/wx-cover.jpg": {780, 332},
 	})
-	if _, err = buildRobotDraftPayload(job, toutiao, publishExternalDraft{}); err == nil || !strings.Contains(err.Error(), "780x332") {
+	if _, err = buildRobotDraftPayload(job, toutiao, publishExternalDraft{}, nil); err == nil || !strings.Contains(err.Error(), "780x332") {
 		t.Fatalf("封面不够头条下限应拒绝存草稿并给出尺寸，实际 err=%v", err)
 	}
 
 	// 没有公众号封面才用正文第一张够大的图，正文照旧不动。
 	job.CoverURL = ""
 	stubDistributionImageSize(t, map[string][2]int{"https://cdn.example/lead.png": {1080, 720}})
-	if payload, err = buildRobotDraftPayload(job, toutiao, publishExternalDraft{}); err != nil ||
+	if payload, err = buildRobotDraftPayload(job, toutiao, publishExternalDraft{}, nil); err != nil ||
 		payload.CoverURL != "https://cdn.example/lead.png" || !strings.Contains(distributionOutline(payload.Blocks), "img https://cdn.example/lead.png") {
 		t.Fatalf("没有公众号封面时用正文第一张图：cover=%q err=%v", payload.CoverURL, err)
 	}
@@ -504,7 +504,7 @@ func TestDistributionBlocksDropUnmirroredAndNonPublicURLs(t *testing.T) {
 		ImageMap:   string(imageMapJSON),
 		CoverURL:   "https://cdn.example/cover.jpg", // 已是 ImageMap value，允许。
 	}
-	payload, err := buildRobotDraftPayload(job, testPlatform(t, "toutiao"), publishExternalDraft{})
+	payload, err := buildRobotDraftPayload(job, testPlatform(t, "toutiao"), publishExternalDraft{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -543,7 +543,7 @@ func TestDistributionStripsWechatTrailer(t *testing.T) {
 		CoverURL:   "https://cdn.example/cover.jpg",
 		BlocksJSON: blocks,
 		ImageMap:   imageMap,
-	}, testPlatform(t, "baijiahao"), publishExternalDraft{})
+	}, testPlatform(t, "baijiahao"), publishExternalDraft{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

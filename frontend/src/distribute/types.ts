@@ -26,6 +26,8 @@ export interface Platform {
   action: string
   editable: boolean
   needs_fix: boolean
+  /** 排队、同步、发布、平台审核还没出结果（服务端定），页面隔一会儿再取。 */
+  busy: boolean
   auto: boolean
 
   title: string

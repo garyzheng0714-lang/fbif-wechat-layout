@@ -172,10 +172,11 @@ func (p *publishPipeline) planExternalUpdates(ctx context.Context, job publishJo
 		}
 		stored, _ := externalDraftFor(snapshot, lane.AccountID)
 		plan.platform = payload.Platform
-		plan.draft = p.fitExternalDraft(snapshot, profile, stored)
+		var base *distributionContent
+		plan.draft, base = p.fitExternalDraft(snapshot, profile, stored)
 		plan.fitted = !maps.Equal(plan.draft.Captions, stored.Captions) || !maps.Equal(plan.draft.Images, stored.Images)
 		var content distributionContent
-		plan.title, content, plan.err = buildRobotOutgoing(snapshot, profile, plan.draft)
+		plan.title, content, plan.err = buildRobotOutgoing(snapshot, profile, plan.draft, base)
 		plan.blocks = content.Blocks
 		plans = append(plans, plan)
 	}

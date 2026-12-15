@@ -50,25 +50,26 @@ type robotDraftPayload struct {
 
 // buildRobotOutgoing 交给分发服务的标题和正文：通用正文规则与导流尾拦截，标题原样（人给这个平台改过的优先），标题字数、
 // 图注字数按平台限制查。存草稿（buildRobotDraftPayload）和在原文上更新（publish_external_update.go）都按它，送的是同一份。
-// 平台限制还没从分发服务拿到的不推：没检查过不算通过。
-func buildRobotOutgoing(job publishJob, profile distributionPlatform, draft publishExternalDraft) (string, distributionContent, error) {
+// 平台限制还没从分发服务拿到的不推：没检查过不算通过。base 是 fitExternalDraft 建好的那份正文，nil 就现建。
+func buildRobotOutgoing(job publishJob, profile distributionPlatform, draft publishExternalDraft, base *distributionContent) (string, distributionContent, error) {
 	if !profile.Known {
 		return "", distributionContent{}, errors.New(profile.unknownNote())
 	}
-	content, err := buildDistributionContent(job, profile, draft)
-	if err != nil {
-		return "", distributionContent{}, err
+	var content distributionContent
+	if base != nil {
+		content = base.fitted(draft)
+	} else {
+		var err error
+		if content, err = buildDistributionContent(job, profile, draft); err != nil {
+			return "", distributionContent{}, err
+		}
 	}
 	if leak := publishHTMLWechatTrailerLeak(distributionBlocksText(content.Blocks)); leak != "" {
 		return "", distributionContent{}, fmt.Errorf("%s草稿正文仍含公众号导流尾（%s），禁止外发", profile.Name, leak)
 	}
 	title := externalEffectiveTitle(job, draft)
-	if min, max := profile.titleLimits(); profile.titleLength(title) < min || profile.titleLength(title) > max {
-		note := profile.titleCountNote()
-		if note != "" {
-			note = "（" + note + "）"
-		}
-		return "", distributionContent{}, fmt.Errorf("%s标题要 %d–%d 字%s，现在 %d 字", profile.Name, min, max, note, profile.titleLength(title))
+	if issue := profile.titleIssue(title); issue != nil {
+		return "", distributionContent{}, fmt.Errorf("%s标题要 %d–%d 字%s，现在 %d 字", profile.Name, issue.Min, issue.Max, profile.titleCountParen(), issue.Length)
 	}
 	if over := captionsOverLimit(profile, content.Blocks); len(over) > 0 {
 		return "", distributionContent{}, fmt.Errorf("%s图注最多 %d 字，有 %d 条超了（第一条 %d 字：%s）", profile.Name, profile.CaptionMax, len(over),
@@ -78,8 +79,8 @@ func buildRobotOutgoing(job publishJob, profile distributionPlatform, draft publ
 }
 
 // buildRobotDraftPayload 存草稿的内容：标题和正文见 buildRobotOutgoing，封面单独上传、不进正文。
-func buildRobotDraftPayload(job publishJob, profile distributionPlatform, draft publishExternalDraft) (robotDraftPayload, error) {
-	title, content, err := buildRobotOutgoing(job, profile, draft)
+func buildRobotDraftPayload(job publishJob, profile distributionPlatform, draft publishExternalDraft, base *distributionContent) (robotDraftPayload, error) {
+	title, content, err := buildRobotOutgoing(job, profile, draft, base)
 	if err != nil {
 		return robotDraftPayload{}, err
 	}
@@ -94,8 +95,8 @@ func buildRobotDraftPayload(job publishJob, profile distributionPlatform, draft 
 }
 
 // buildExternalLanePayload 冻结这条 lane 的草稿内容：返回 JSON 与存到平台上的标题。
-func buildExternalLanePayload(job publishJob, target externalAccount, draft publishExternalDraft) ([]byte, string, error) {
-	payload, err := buildRobotDraftPayload(job, platformForAccount(target), draft)
+func buildExternalLanePayload(job publishJob, target externalAccount, draft publishExternalDraft, base *distributionContent) ([]byte, string, error) {
+	payload, err := buildRobotDraftPayload(job, platformForAccount(target), draft, base)
 	if err != nil {
 		return nil, "", err
 	}
@@ -827,56 +828,4 @@ func (p *publishPipeline) applyRobotFollowResult(jobID int64, lane publishExtern
 		log.Printf("publish: 外发发布更新（任务 #%d %s）：%s → %s", jobID, lane.Name, lane.State, result.State)
 		p.scheduleExternalDistributionCardUpdate(jobID)
 	}
-}
-
-// robotPlatformState 经分发服务的平台现在的状态（卡片与侧边栏）。
-func robotPlatformState(lane publishExternalLane, profile distributionPlatform) externalPlatformState {
-	state := externalPlatformState{URL: reviewCardSafeURL(lane.URL), Title: strings.TrimSpace(lane.Title)}
-	switch {
-	case lane.State == publishExternalDistributionSucceeded:
-		state.Status, state.Tone = "已发布", "green"
-		state.Fidelity = lane.Fidelity.Note
-		if state.URL == "" {
-			state.ManageURL = profile.ManageURL
-		}
-	case lane.State == publishExternalDistributionReviewing:
-		state.Status, state.Tone = "平台审核中", "blue"
-		state.Fidelity = lane.Fidelity.Note
-	case lane.State == publishExternalDistributionPublishing:
-		state.Status, state.Tone = "发布中", "blue"
-		state.Fidelity = lane.Fidelity.Note
-	case publishExternalDistributionProcessing(lane.State):
-		state.Status, state.Tone = "同步中", "blue"
-	case lane.State == publishExternalDistributionUnpublished:
-		// 文章已不公开：不给文章链接，要看去平台后台。
-		state.Status, state.Tone, state.URL = "已下线", "grey", ""
-		state.Reason = lane.Error
-		state.ManageURL = profile.ManageURL
-	case lane.State == publishExternalDistributionRejected:
-		state.Status, state.Tone = "未通过", "red"
-		state.Reason = firstNonEmpty(lane.Error, "平台没给原因")
-		state.ManageURL = profile.ManageURL
-	case lane.State == publishExternalDistributionDraftSaved:
-		state.Status, state.Tone = "未发布", "orange"
-		state.Reason = firstNonEmpty(lane.Error, "只存了草稿，没有发布")
-		state.DraftURL = reviewCardSafeURL(lane.DraftURL)
-		if state.DraftURL == "" {
-			state.ManageURL = profile.ManageURL
-		}
-	case lane.State == publishExternalDistributionReconciliationRequired:
-		state.Status, state.Tone = "待核对", "orange"
-		state.Reason = firstNonEmpty(lane.Error, "结果未确认，系统按同一个幂等键向分发工具核对，不会重复存稿")
-		if externalLaneDraftSaved(lane) && state.URL == "" {
-			state.ManageURL = profile.ManageURL
-		}
-	default:
-		state.Status, state.Tone, state.FailedLabel = "失败", "red", "上次同步失败"
-		state.Reason = firstNonEmpty(externalLaneFailureReason(lane), "分发工具没同步成")
-		state.Syncable = externalLaneCanSafeRetry(lane)
-		state.Editable = externalLaneEditable(lane)
-		if externalLaneDraftSaved(lane) {
-			state.DraftURL = reviewCardSafeURL(lane.DraftURL)
-		}
-	}
-	return state
 }

@@ -21,6 +21,7 @@ function platform(overrides: Partial<Platform> = {}): Platform {
     action: '同步至头条号',
     editable: true,
     needs_fix: true,
+    busy: false,
     auto: true,
     title: LONG_TITLE,
     title_min: 5,
@@ -196,7 +197,7 @@ describe('改稿', () => {
     show()
     await userEvent.click(await screen.findByRole('button', { name: '用这个' }))
     await userEvent.click(screen.getByRole('radio', { name: /1080×720/ }))
-    const after = platform({ status: '同步中', tone: 'blue', editable: false, needs_fix: false, title: '老字号把茶做成零食，年营收1.4亿' })
+    const after = platform({ status: '同步中', tone: 'blue', busy: true, editable: false, needs_fix: false, title: '老字号把茶做成零食，年营收1.4亿' })
     answer(method => view([method === 'PUT' ? after : before]))
 
     await userEvent.click(screen.getByRole('button', { name: '保存并同步至头条号' }))
@@ -257,7 +258,7 @@ describe('上传封面', () => {
     await userEvent.clear(title)
     await userEvent.type(title, '老字号把茶做成零食')
     const uploaded = { url: 'https://img.example/up.png', width: 1200, height: 800, uploaded: true }
-    answer(method => view([method === 'POST' ? { ...before, status: '排队中', tone: 'blue', editable: false, needs_fix: false, title: '老字号把茶做成零食', cover: uploaded } : before]))
+    answer(method => view([method === 'POST' ? { ...before, status: '排队中', tone: 'blue', busy: true, editable: false, needs_fix: false, title: '老字号把茶做成零食', cover: uploaded } : before]))
     const file = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'cover.png', { type: 'image/png' })
     fireEvent.change(fileInput(), { target: { files: [file] } })
 
@@ -294,8 +295,8 @@ describe('上传封面', () => {
 
 it('还在发布中就隔 4 秒再取一次，出结果后不再取', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
-  const busy = platform({ account: 'rec_tx', name: '腾讯号', status: '发布中', tone: 'blue', editable: false, needs_fix: false })
-  const done = { ...busy, status: '已发布', tone: 'green', url: 'https://new.qq.com/1' }
+  const busy = platform({ account: 'rec_tx', name: '腾讯号', status: '发布中', tone: 'blue', busy: true, editable: false, needs_fix: false })
+  const done = { ...busy, status: '已发布', tone: 'green', busy: false, url: 'https://new.qq.com/1' }
   let gets = 0
   answer(() => view([++gets >= 2 ? done : busy]))
   show()
@@ -315,6 +316,9 @@ describe('规则', () => {
     expect(charCount('abcd老字号')).toBe(7)
     expect(counterState('abcdefgh', 3, 0, true)).toMatchObject({ length: 4, invalid: true, text: '超出 1 字' })
     expect(counterState('茶', 30, 5)).toMatchObject({ invalid: true, text: '至少 5 字' })
+    // 下限也按平台数法（B11）：头条号「IPO」只算 1 字，不到 2 字。
+    expect(counterState('IPO', 30, 2, true)).toMatchObject({ length: 1, invalid: true, text: '至少 2 字' })
+    expect(counterState('IPO来了', 30, 2, true)).toMatchObject({ length: 3, invalid: false })
     expect(counterState('   ', 30)).toMatchObject({ invalid: true, text: '不能为空' })
   })
 
@@ -335,7 +339,7 @@ describe('规则', () => {
   })
 
   it('哪些状态要接着取、保存后怎么说', () => {
-    expect(stillWorking([platform({ status: '平台审核中' })])).toBe(true)
+    expect(stillWorking([platform({ status: '平台审核中', busy: true })])).toBe(true)
     expect(stillWorking([platform({ status: '已发布' })])).toBe(false)
     expect(outcomeText('已保存', platform({ reason: '标题太长' }))).toBe('已保存，还要改：标题太长')
     expect(outcomeText('已保存', platform({ needs_fix: false }))).toBe('已保存，正在排队同步')

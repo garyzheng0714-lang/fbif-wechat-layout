@@ -125,7 +125,7 @@ func distributionCoverCandidates(blocks []Block, imageMap map[string]string, pro
 		if len(out) >= limit {
 			break
 		}
-		if image.Width >= profile.CoverMinWidth && image.Height >= profile.CoverMinHeight {
+		if profile.coverFits(image.Width, image.Height) {
 			out = append(out, image)
 		}
 	}

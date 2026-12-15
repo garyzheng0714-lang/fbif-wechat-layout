@@ -61,73 +61,6 @@ func externalDistributionSidebarLink(jobID int64) string {
 	return "https://applink.feishu.cn/client/web_url/open?mode=sidebar-semi&url=" + url.QueryEscape(target)
 }
 
-// externalPlatformStatus 一个平台现在的状态（卡片与侧边栏共用）。tone：green/blue/orange/red/grey。
-type externalPlatformState struct {
-	Status string
-	Tone   string
-	Reason string
-	URL    string
-	// ManageURL 没有文章链接、要去平台后台看的（已发布没拿到链接、没通过、待核对）：平台后台内容管理页。
-	ManageURL string
-	// DraftURL 停在草稿的（读回对不上没发、发布没成）：平台上这篇草稿的编辑页。
-	DraftURL string
-	Title    string // 平台上的标题（推送时冻结）
-	// Syncable 卡片上给「同步至X」「重新同步至X」按钮：没推过，或失败了能重推。
-	Syncable bool
-	// Editable 还能改标题/摘要/封面：没推过，或失败了、草稿也还没存进平台。
-	Editable bool
-	NeedsFix bool
-	// Fidelity 分发服务那边要人留意的（模型兜底改点了别的按钮，或旧稿读回对不上）。
-	Fidelity string
-	// FailedLabel 失败且能重推时原因前那句（「上次同步失败」）。
-	FailedLabel string
-}
-
-func externalPlatformStatus(job publishJob, target externalAccount) externalPlatformState {
-	lane, ok := externalLaneFor(job, target.ID)
-	if target.manual() && !(ok && externalLaneSettled(lane)) {
-		// 人工发的号还没在平台上查到这篇（publish_external_manual.go）：没有按钮，也不算失败。
-		return externalPlatformState{Status: "待人工发", Tone: "grey"}
-	}
-	if ok {
-		state := externalPlatformState{URL: reviewCardSafeURL(lane.URL), Title: strings.TrimSpace(lane.Title)}
-		switch {
-		case lane.State == publishExternalLaneManual:
-			state.Status, state.Tone = "人工已发", "green"
-		case lane.Driver == externalDriverRobot:
-			state := robotPlatformState(lane, platformForAccount(target))
-			if at, ok := externalLaneNextAutoRetry(lane, target, externalCardNow()); ok {
-				noteExternalAutoRetry(&state, lane, at)
-			}
-			return state
-		// 以下是云梭（2026-10-24 下线）留下的旧 lane，只显示；失败的可以重新同步。
-		case lane.State == publishExternalDistributionSucceeded:
-			state.Status, state.Tone = "已发布", "green"
-			state.Fidelity = externalLaneFidelityNote(lane)
-			if state.URL == "" {
-				state.ManageURL = platformForAccount(target).ManageURL
-			}
-		case lane.State == publishExternalDistributionReconciliationRequired:
-			state.Status, state.Tone = "待核对", "orange"
-			state.Reason = externalLegacyUnresolved
-		default:
-			state.Status, state.Tone, state.FailedLabel = "失败", "red", "上次同步失败"
-			state.Reason = externalLaneFailureReason(lane)
-			state.Syncable = externalLaneCanSafeRetry(lane)
-			state.Editable = state.Syncable
-		}
-		return state
-	}
-	state := externalPlatformState{Status: "未同步", Tone: "grey", Syncable: true, Editable: true}
-	if draft, ok := externalDraftFor(job, target.ID); ok && len(draft.Issues) > 0 {
-		state.Status, state.Tone, state.NeedsFix = "待修改", "orange", true
-		state.Reason = externalIssueSummaryText(draft.Issues)
-	} else if target.Auto && strings.TrimSpace(job.ExternalDistributionAutoPending) != "" {
-		state.Status, state.Tone = "排队中", "grey"
-	}
-	return state
-}
-
 type externalEditImage struct {
 	URL    string `json:"url"`
 	Width  int    `json:"width"`
@@ -153,7 +86,9 @@ type externalEditPlatform struct {
 	Action   string `json:"action"`
 	Editable bool   `json:"editable"`
 	NeedsFix bool   `json:"needs_fix"`
-	Auto     bool   `json:"auto"`
+	// Busy 还没出结果，网页隔一会儿再取（externalPlatformState.Busy）。
+	Busy bool `json:"busy"`
+	Auto bool `json:"auto"`
 
 	Title    string `json:"title"`
 	TitleMin int    `json:"title_min"`
@@ -197,7 +132,7 @@ func externalEditView(job publishJob, cfg externalTargets) map[string]any {
 		view := externalEditPlatform{
 			Account: target.ID, Name: target.label(), Icon: externalPlatformIconPath(profile), Status: state.Status, Tone: state.Tone, Reason: firstNonEmpty(state.Reason, state.Fidelity),
 			URL: state.URL, ManageURL: state.ManageURL, DraftURL: state.DraftURL, Action: profile.syncAction(target.label()),
-			Editable: state.Editable, NeedsFix: state.NeedsFix, Auto: target.Auto,
+			Editable: state.Editable, NeedsFix: state.NeedsFix, Busy: state.Busy, Auto: target.Auto,
 			Title: externalEffectiveTitle(job, draft), TitleMin: min, TitleMax: max,
 			TitleHalfWidth: profile.TitleHalfWidthASCII,
 			Summary:        externalEffectiveSummary(job, draft), SummaryMax: profile.SummaryMax,
@@ -208,9 +143,8 @@ func externalEditView(job publishJob, cfg externalTargets) map[string]any {
 			view.Title = state.Title
 		}
 		issues := externalIssueFields(draft.Issues)
-		if issue, ok := issues[publishExternalIssueTitle]; ok && state.NeedsFix {
+		if _, ok := issues[publishExternalIssueTitle]; ok && state.NeedsFix {
 			view.TitleIssue, view.TitleSuggested = true, draft.SuggestedTitle
-			_ = issue
 		}
 		if _, ok := issues[publishExternalIssueSummary]; ok && state.NeedsFix {
 			view.SummaryIssue, view.SummarySuggested = true, draft.SuggestedSummary
@@ -235,7 +169,7 @@ func externalEditView(job publishJob, cfg externalTargets) map[string]any {
 			}
 			seen := map[string]bool{}
 			add := func(candidate publishExternalCoverCandidate) {
-				if seen[candidate.URL] || candidate.Width < profile.CoverMinWidth || candidate.Height < profile.CoverMinHeight {
+				if seen[candidate.URL] || !profile.coverFits(candidate.Width, candidate.Height) {
 					return
 				}
 				seen[candidate.URL] = true
@@ -508,7 +442,7 @@ func (p *publishPipeline) uploadExternalCover(ctx context.Context, jobID int64, 
 	if format != "jpeg" && format != "png" {
 		return publishJob{}, publishExternalCoverCandidate{}, errors.New("只支持 JPG、PNG 图片")
 	}
-	if config.Width < profile.CoverMinWidth || config.Height < profile.CoverMinHeight {
+	if !profile.coverFits(config.Width, config.Height) {
 		return publishJob{}, publishExternalCoverCandidate{}, fmt.Errorf("这张图 %d×%d，%s封面至少 %d×%d", config.Width, config.Height, target.label(), profile.CoverMinWidth, profile.CoverMinHeight)
 	}
 	if err := externalDistributionEligibility(job); err != nil {

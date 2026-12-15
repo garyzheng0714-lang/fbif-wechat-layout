@@ -27,16 +27,22 @@ func toutiaoTitleLength(title string) int {
 // createLongTitleDistributionJob 一篇已发布原创，标题超过头条号 30 字（网站最新稿同标题）。
 func createLongTitleDistributionJob(t *testing.T, env *publishTestEnv, key string) publishJob {
 	t.Helper()
+	return createTitledDistributionJob(t, env, key, testLongToutiaoTitle)
+}
+
+// createTitledDistributionJob 一篇已发布原创，标题是 title（网站最新稿同标题）。
+func createTitledDistributionJob(t *testing.T, env *publishTestEnv, key, title string) publishJob {
+	t.Helper()
 	job := createPublishedDistributionJobWithKey(t, env, key, "FBIF食品饮料创新")
 	job, err := env.store.update(job.ID, func(current *publishJob) {
-		current.Title = testLongToutiaoTitle
+		current.Title = title
 		current.ApprovedRiskVersion = publishReviewCardVersion(*current)
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	seedLivePublishedNews(t, env, foodTalksNewsDetail{
-		ID: testDistributionNewsID, Title: testLongToutiaoTitle, CoverImg: job.CoverURL,
+		ID: testDistributionNewsID, Title: title, CoverImg: job.CoverURL,
 		Content: testDistributionLiveHTML, Summary: job.Summary, SourceName: "FBIF食品饮料创新",
 		PublishStatus: foodTalksPublishStatusPublished,
 	})
@@ -122,6 +128,54 @@ func TestExternalPreflightHoldsLongTitleUntilFixedInCard(t *testing.T) {
 	out = env.pipeline.routeCardAction(context.Background(), cardEvent{actor: "ou_reviewer_1", value: fixActionValue(t, got, testToutiaoAccountID), form: map[string]any{reviewCardFixFieldName("t", got.ID, testToutiaoAccountID): "再改一次标题也不会重推"}})
 	if out.toastType == "success" || len(robot.saves) != 2 {
 		t.Fatalf("已存的平台不得再改再存：%+v robot=%v", out, robot.platforms)
+	}
+}
+
+// TestExternalPreflightHoldsShortHalfWidthTitle B11：头条号英文字母、数字两个算一个字，标题下限也按这个数。
+// 「IPO」三个字母只算 1 字、不到 2 字：以前推送前检查和卡片表单只按字符数看下限，放过去，到推的时候才按平台数法
+// 拦下、记成失败；现在推送前检查与推送同一条规则，头条号先不推、记成待修改，表单也按平台数法拦。
+func TestExternalPreflightHoldsShortHalfWidthTitle(t *testing.T) {
+	setTestDistributionAccounts(t)
+	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "ou_reviewer_1")
+	stubDistributionImageSize(t, map[string][2]int{})
+	env := newPublishTestEnv(t)
+	robot := useFakeRobot(env)
+	env.pipeline.externalSuggest = func(context.Context, string, string, int, int) (string, error) {
+		return "", errors.New("不缩")
+	}
+	job := createTitledDistributionJob(t, env, "site:short-title", "IPO")
+
+	if _, err := env.pipeline.requestExternalDistribution(job.ID, "ou_reviewer_1", publishExternalDistributionCardVersion(job)); err != nil {
+		t.Fatalf("百家号能推，整体请求不应失败：%v", err)
+	}
+	if fmt.Sprint(robot.platforms) != "[baijiahao]" {
+		t.Fatalf("头条号标题不到下限应先不存：robot=%v", robot.platforms)
+	}
+	got := mustJob(t, env, job.ID)
+	if lane, ok := externalLaneFor(got, testToutiaoAccountID); ok {
+		t.Fatalf("头条号应待修改，不该记成失败：%+v", lane)
+	}
+	draft, _ := externalDraftFor(got, testToutiaoAccountID)
+	issue, ok := externalIssueFields(draft.Issues)[publishExternalIssueTitle]
+	if !ok || issue.Length != 1 || issue.Min != 2 || issue.Current != "IPO" || !externalJobNeedsFix(got) {
+		t.Fatalf("应按平台数法记下标题不足：%+v", draft)
+	}
+	if draft.SuggestedTitle != "" {
+		t.Fatalf("截短给不出更长的标题，不该建议原样：%+v", draft)
+	}
+	form, _ := json.Marshal(reviewCardFixFields(got, draft, platformByKey("toutiao"), "头条号", testToutiaoAccountID, ""))
+	if !strings.Contains(string(form), `标题太短\u003c/font\u003e：头条号至少 2 字（英文字母、数字两个算一个字），现在 1 字`) {
+		t.Fatalf("卡片表单应说至少几字：%s", form)
+	}
+
+	out := env.pipeline.routeCardAction(context.Background(), cardEvent{actor: "ou_reviewer_1", value: fixActionValue(t, got, testToutiaoAccountID), form: map[string]any{reviewCardFixFieldName("t", got.ID, testToutiaoAccountID): "AB"}})
+	if out.toastType != "error" || !strings.Contains(out.toastContent, "头条号标题至少 2 字（英文字母、数字两个算一个字），现在 1 字") {
+		t.Fatalf("表单也按平台数法拦下限：%+v", out)
+	}
+	fixed := "IPO来了"
+	out = env.pipeline.routeCardAction(context.Background(), cardEvent{actor: "ou_reviewer_1", value: fixActionValue(t, got, testToutiaoAccountID), form: map[string]any{reviewCardFixFieldName("t", got.ID, testToutiaoAccountID): fixed}})
+	if out.toastType != "success" || fmt.Sprint(robot.platforms) != "[baijiahao toutiao]" || robot.saves[1].Title != fixed {
+		t.Fatalf("改够字数后应推头条号：%+v robot=%v", out, robot.platforms)
 	}
 }
 

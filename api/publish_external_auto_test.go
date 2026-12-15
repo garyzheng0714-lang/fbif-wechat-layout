@@ -365,6 +365,51 @@ func TestExternalAutoDistributionTransientErrorKeepsPending(t *testing.T) {
 	}
 }
 
+// setTestExternalAccountsUnreadable 账号目录读不到（中台配置包和本地那份都没有），测试结束还原。
+func setTestExternalAccountsUnreadable(t *testing.T) {
+	t.Helper()
+	d := externalAccounts
+	d.mu.Lock()
+	prevAccounts, prevLoaded, prevErr := d.items, d.loaded, d.lastErr
+	d.items, d.loaded, d.lastErr = nil, false, "中台连不上"
+	d.mu.Unlock()
+	t.Cleanup(func() {
+		d.mu.Lock()
+		d.items, d.loaded, d.lastErr = prevAccounts, prevLoaded, prevErr
+		d.mu.Unlock()
+	})
+}
+
+// B10：原创稿公开那一刻账号目录读不到，不能就此不自动外发：记下待办，等账号读得到了自己接着推。
+func TestExternalAutoDistributionWaitsForUnreadableAccounts(t *testing.T) {
+	env := newPublishTestEnv(t)
+	robot := useFakeRobot(env)
+	job := createPublishedDistributionJob(t, env, "FBIF食品饮料创新")
+	seedLivePublishedNews(t, env, foodTalksNewsDetail{
+		ID: testDistributionNewsID, Title: job.Title, CoverImg: job.CoverURL, Content: testDistributionLiveHTML,
+		Summary: job.Summary, SourceName: "FBIF食品饮料创新", PublishStatus: foodTalksPublishStatusPublished,
+	})
+	setTestExternalAccountsUnreadable(t)
+	if _, err := env.store.update(job.ID, markExternalAutoDistributionPending); err != nil {
+		t.Fatal(err)
+	}
+	env.pipeline.runExternalAutoDistribution()
+	got, _ := env.store.byID(job.ID)
+	if got.ExternalDistributionAutoPending != publishExternalAutoKindPublish || len(robot.saves) != 0 {
+		t.Fatalf("账号读不到时应记下待办、先不推：pending=%q saves=%d", got.ExternalDistributionAutoPending, len(robot.saves))
+	}
+
+	setTestAutoAccounts(t)
+	env.pipeline.runExternalAutoDistribution()
+	got, _ = env.store.byID(job.ID)
+	if len(robot.saves) != 1 || robot.saves[0].Account != testToutiaoAccountID {
+		t.Fatalf("账号读得到以后应自己推给 auto 账号：saves=%+v", robot.saves)
+	}
+	if got.ExternalDistributionAutoPending != "" {
+		t.Fatalf("推出去以后待办应清掉：%q", got.ExternalDistributionAutoPending)
+	}
+}
+
 func TestExternalAutoDistributionTurnedOffDropsPending(t *testing.T) {
 	setTestDistributionAccounts(t) // 没有 auto 账号
 	env := newPublishTestEnv(t)
@@ -566,7 +611,7 @@ func TestExternalAutoSupplementAddsOnlyMissingAccount(t *testing.T) {
 		if other.ExternalDistributionAutoPending != "" || len(other.ExternalDistributionLanes) != 2 {
 			t.Fatalf("任务 #%d 不应补发：lanes=%+v pending=%q", id, other.ExternalDistributionLanes, other.ExternalDistributionAutoPending)
 		}
-		if _, err := env.pipeline.queueAutoExternalDistribution(id, publishExternalAutoActor, nil); !isExternalDistributionIneligible(err) || len(robot.saves) != 2 {
+		if _, err := env.pipeline.queueExternalDistribution(id, publishExternalAutoActor, "", externalQueueAuto, nil); !isExternalDistributionIneligible(err) || len(robot.saves) != 2 {
 			t.Fatalf("任务 #%d 两个平台都有记录，直接提交也应被拒：err=%v saves=%d", id, err, len(robot.saves))
 		}
 	}

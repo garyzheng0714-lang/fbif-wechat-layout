@@ -23,7 +23,7 @@ func TestDistributionCodeNamesNoPlatform(t *testing.T) {
 		terms = append(terms, p.ID, p.Name, strings.TrimSuffix(p.Name, "号"))
 	}
 	var files []string
-	for _, pattern := range []string{"distribution_*.go", "publish_external_*.go"} {
+	for _, pattern := range []string{"distribution_*.go", "publish_external_*.go", "publish_distribution_*.go", "feishu_review_card_distribution.go"} {
 		matched, _ := filepath.Glob(pattern)
 		files = append(files, matched...)
 	}

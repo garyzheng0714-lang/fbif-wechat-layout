@@ -18,6 +18,11 @@ const (
 )
 
 // setTestDistributionAccounts 多维表格「平台账号」里 FBIF食品饮料创新的头条号、百家号各一个在用号。
+// requestExternalDistribution 测试里替人点卡片上的「同步」：卡片模式、核卡片版本、推这篇所有能推的号。
+func (p *publishPipeline) requestExternalDistribution(jobID int64, actor, cardVersion string) (publishJob, error) {
+	return p.queueExternalDistribution(jobID, actor, cardVersion, externalQueueCard, nil)
+}
+
 func setTestDistributionAccounts(t *testing.T) {
 	t.Helper()
 	setTestExternalAccounts(t, testArticleAccount(testToutiaoAccountID, "toutiao", false), testArticleAccount(testBaijiaAccountID, "baijiahao", false))
@@ -500,7 +505,7 @@ func TestReplaceExternalDistributionAfterReconcile(t *testing.T) {
 		t.Fatal("卡片路径不得对待核对的平台再存一次")
 	}
 
-	queued, err := env.pipeline.replaceExternalDistributionAfterReconcile(job.ID, publishExternalAdminRetryActor)
+	queued, err := env.pipeline.queueExternalDistribution(job.ID, publishExternalAdminRetryActor, "", externalQueueReplaceReconcile, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -542,7 +547,7 @@ func TestReplaceExternalDistributionRefusesOldFormatRobotLane(t *testing.T) {
 	baijia.IntentKey = robotIdempotencyKey(job.ID, testBaijiaAccountID, baijia.PayloadHash)
 	job = setTestLanes(t, env, job.ID, baijia)
 	robot := useFakeRobot(env)
-	_, err := env.pipeline.replaceExternalDistributionAfterReconcile(job.ID, publishExternalAdminRetryActor)
+	_, err := env.pipeline.queueExternalDistribution(job.ID, publishExternalAdminRetryActor, "", externalQueueReplaceReconcile, nil)
 	if err == nil || !strings.Contains(err.Error(), "旧格式") || len(robot.saves) != 0 {
 		t.Fatalf("旧格式的待核对 lane 不得换键重存：err=%v saves=%d", err, len(robot.saves))
 	}
@@ -559,7 +564,7 @@ func TestReplaceExternalDistributionRejectedWhenSettled(t *testing.T) {
 	saved.Driver, saved.ContentPK = externalDriverRobot, testRobotArticleID
 	job = setTestLanes(t, env, job.ID, yunsuoLegacyLane(testToutiaoAccountID, "头条号", publishExternalDistributionSucceeded), saved)
 	robot := useFakeRobot(env)
-	if _, err := env.pipeline.replaceExternalDistributionAfterReconcile(job.ID, publishExternalAdminRetryActor); err == nil || len(robot.saves) != 0 {
+	if _, err := env.pipeline.queueExternalDistribution(job.ID, publishExternalAdminRetryActor, "", externalQueueReplaceReconcile, nil); err == nil || len(robot.saves) != 0 {
 		t.Fatalf("已发布、已存草稿的平台不得管理员重发：err=%v saves=%d", err, len(robot.saves))
 	}
 }

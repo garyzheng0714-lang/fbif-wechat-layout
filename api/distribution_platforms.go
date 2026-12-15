@@ -342,11 +342,29 @@ func (p distributionPlatform) titleCountNote() string {
 	return ""
 }
 
-// titleOver 标题超了平台上限吗（按平台的数法）：返回上限与数出的长度。
-func (p distributionPlatform) titleOver(title string) (length, max int, over bool) {
-	_, max = p.titleLimits()
-	length = p.titleLength(title)
-	return length, max, p.Known && length > max
+// titleCountParen 括号里的 titleCountNote，接在「最多/至少 N 字」后面；数法与字符数一样时是空串。
+func (p distributionPlatform) titleCountParen() string {
+	if note := p.titleCountNote(); note != "" {
+		return "（" + note + "）"
+	}
+	return ""
+}
+
+// titleIssue 标题合不合这个平台的字数范围（按平台的数法），不合就是那条问题：推送前检查、卡片与侧边栏改稿、
+// 推送都只问它（B11：以前推送前检查只看上限、改稿按字符数看下限，头条号「IPO」这种到推的时候才拦下）。
+// 没拿到平台限制不判，推送另有 Known 门（buildRobotOutgoing）。
+func (p distributionPlatform) titleIssue(title string) *publishExternalIssue {
+	min, max := p.titleLimits()
+	length := p.titleLength(title)
+	if !p.Known || (length >= min && length <= max) {
+		return nil
+	}
+	return &publishExternalIssue{Field: publishExternalIssueTitle, Current: title, Length: length, Min: min, Max: max}
+}
+
+// coverFits 这么大的图够这个平台的封面下限。
+func (p distributionPlatform) coverFits(width, height int) bool {
+	return width >= p.CoverMinWidth && height >= p.CoverMinHeight
 }
 
 // syncAction 卡片、侧边栏与提醒里「送去这个平台」怎么说：存草稿再公开发布，统称同步（2026-10-30 起）。
@@ -360,5 +378,5 @@ func (p distributionPlatform) coverTooSmall(src string) (int, int, bool) {
 		return 0, 0, false
 	}
 	width, height, ok := distributionImageSize(src)
-	return width, height, ok && (width < p.CoverMinWidth || height < p.CoverMinHeight)
+	return width, height, ok && !p.coverFits(width, height)
 }

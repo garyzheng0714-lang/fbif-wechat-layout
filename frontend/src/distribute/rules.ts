@@ -16,11 +16,12 @@ export interface Counter {
   invalid: boolean
 }
 
+// 上下限都按平台数法（与服务端 titleIssue 同一条规则）。
 export function counterState(value: string, max: number, min = 0, halfWidth = false): Counter {
   const chars = charCount(value)
   const length = charCount(value, halfWidth)
   if (max > 0 && length > max) return { length, text: `超出 ${length - max} 字`, invalid: true }
-  if (min > 0 && chars > 0 && chars < min) return { length, text: `至少 ${min} 字`, invalid: true }
+  if (min > 0 && chars > 0 && length < min) return { length, text: `至少 ${min} 字`, invalid: true }
   if (chars === 0) return { length, text: '不能为空', invalid: true }
   return { length, text: '', invalid: false }
 }
@@ -85,11 +86,9 @@ export function typedText(platform: Platform, draft: Draft): Partial<Record<Fiel
   return out
 }
 
-const BUSY = new Set(['排队中', '同步中', '发布中', '平台审核中'])
-
 /** 同步、发布、平台审核还没出结果：隔一会儿再取，文章链接一出来就显示。 */
 export function stillWorking(platforms: Platform[]): boolean {
-  return platforms.some(platform => BUSY.has(platform.status))
+  return platforms.some(platform => platform.busy)
 }
 
 /** 保存、换封面后这个平台现在怎样了。 */

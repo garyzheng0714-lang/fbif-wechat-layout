@@ -54,7 +54,7 @@ func externalManualWaiting(job publishJob, account externalAccount, now time.Tim
 	if job.Stage != publishStagePublished || len(accountsForJob([]externalAccount{account}, job)) == 0 {
 		return false
 	}
-	if original, _, _ := publishArticleProvenance(job); !original || externalDistributionExcluded(job) != "" {
+	if externalDistributionContentRefusal(job) != "" {
 		return false
 	}
 	since, err := time.Parse(time.RFC3339, job.PublishedAt)

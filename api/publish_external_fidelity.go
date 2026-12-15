@@ -36,7 +36,7 @@ type publishExternalFidelity struct {
 	Note string `json:"note,omitempty"`
 }
 
-// externalLaneFidelityNote 卡片与侧边栏的一句：平台上对不上的地方（经分发服务的草稿见 robotPlatformState）。
+// externalLaneFidelityNote 卡片与侧边栏的一句：平台上对不上的地方（经分发服务的草稿见 robotLaneStatus）。
 func externalLaneFidelityNote(lane publishExternalLane) string {
 	if lane.State != publishExternalDistributionSucceeded || lane.Fidelity.CheckedAt == "" {
 		return ""

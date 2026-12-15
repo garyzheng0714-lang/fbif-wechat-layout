@@ -33,21 +33,15 @@ const externalCaptionPrompt = `你是中文新媒体编辑。把用户给的图�
 要求：保留品牌名、产品名、地名和关键信息；不编造原文没有的内容；不加引号或解释。只输出改好的图片说明本身。`
 
 // externalCaptionsFor 这个平台要换的图注：现在正文里超了上限的每一条，上次缩好、没超的照用，其余重新缩。
-// 平台不限图注、或正文里没有超的，就是 nil。
-func (p *publishPipeline) externalCaptionsFor(job publishJob, profile distributionPlatform, draft publishExternalDraft) map[string]string {
+// 平台不限图注、或正文里没有超的，就是 nil。base 是还没换图注的正文（buildDistributionBase）。
+func (p *publishPipeline) externalCaptionsFor(jobID int64, profile distributionPlatform, draft publishExternalDraft, base []Block) map[string]string {
 	if profile.CaptionMax <= 0 {
 		return nil
-	}
-	original := draft
-	original.Captions = nil
-	content, err := buildDistributionContent(job, profile, original)
-	if err != nil {
-		return draft.Captions // 正文解不开，交给构造 payload 那一步报错
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), externalCaptionTimeout)
 	defer cancel()
 	var out map[string]string
-	for _, block := range content.Blocks {
+	for _, block := range base {
 		if block.K != "cap" || profile.captionFits(block.Text) {
 			continue
 		}
@@ -58,8 +52,8 @@ func (p *publishPipeline) externalCaptionsFor(job publishJob, profile distributi
 			out[block.Text] = short
 			continue
 		}
-		short, by := p.shortenExternalCaption(ctx, job.ID, profile, block.Text)
-		log.Printf("publish: #%d %s图注 %d 字超了 %d 字的上限，%s成 %d 字：「%s」→「%s」", job.ID, profile.Name,
+		short, by := p.shortenExternalCaption(ctx, jobID, profile, block.Text)
+		log.Printf("publish: #%d %s图注 %d 字超了 %d 字的上限，%s成 %d 字：「%s」→「%s」", jobID, profile.Name,
 			profile.captionLength(block.Text), profile.CaptionMax, by, profile.captionLength(short), block.Text, short)
 		out[block.Text] = short
 	}

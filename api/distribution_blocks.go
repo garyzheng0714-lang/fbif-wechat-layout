@@ -35,11 +35,21 @@ func decodeDistributionSource(blocksJSON, imageMapJSON string) ([]Block, map[str
 // （正文里够得上平台下限的图）；draft 里人给这个平台换的封面优先，超了平台上限的图注换成 draft 里缩好的，
 // 超了平台上限的动图换成 draft 里压小的。
 func buildDistributionContent(job publishJob, platform distributionPlatform, draft publishExternalDraft) (distributionContent, error) {
+	base, err := buildDistributionBase(job, platform, draft.CoverURL)
+	if err != nil {
+		return distributionContent{}, err
+	}
+	return base.fitted(draft), nil
+}
+
+// buildDistributionBase 还没换图注、动图的那一份：配图注、动图（fitExternalDraft）和推送都在它上面看、换，一次推送只建一次
+// （建的时候要读图片尺寸挑封面、认名片）。coverURL 是人给这个平台换的封面，空就按规则挑。
+func buildDistributionBase(job publishJob, platform distributionPlatform, coverURL string) (distributionContent, error) {
 	decoded, imageMap, err := decodeDistributionSource(job.BlocksJSON, job.ImageMap)
 	if err != nil {
 		return distributionContent{}, err
 	}
-	chosen := publicMediaURL(strings.TrimSpace(draft.CoverURL))
+	chosen := publicMediaURL(strings.TrimSpace(coverURL))
 	dist := prepareDistribution(decoded, imageMap, platform, wechatCoverURL(job, imageMap), chosen)
 	blocks, hasStatement := outgoingDistributionBlocks(dist.Blocks, imageMap)
 	if len(blocks) == 0 {
@@ -48,6 +58,12 @@ func buildDistributionContent(job publishJob, platform distributionPlatform, dra
 	if !hasStatement {
 		blocks = append(blocks, Block{K: "txt", Runs: []Run{{Type: "txt", Text: distributionStatement(job.SourceName, dist.Credits)}}})
 	}
+	return distributionContent{Blocks: blocks, Cover: dist.Cover}, nil
+}
+
+// fitted 换上 draft 里缩好的图注、压小的动图，c 本身不动。
+func (c distributionContent) fitted(draft publishExternalDraft) distributionContent {
+	blocks := append([]Block(nil), c.Blocks...)
 	for i := range blocks {
 		if short, ok := draft.Captions[blocks[i].Text]; ok && blocks[i].K == "cap" {
 			blocks[i].Text = short
@@ -56,7 +72,7 @@ func buildDistributionContent(job publishJob, platform distributionPlatform, dra
 			blocks[i].Src = small
 		}
 	}
-	return distributionContent{Blocks: blocks, Cover: dist.Cover}, nil
+	return distributionContent{Blocks: blocks, Cover: c.Cover}
 }
 
 // outgoingDistributionBlocks 把整理好的块收成外发通用版；hasStatement 是正文里已经有转载声明。

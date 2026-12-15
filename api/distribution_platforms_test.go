@@ -203,10 +203,10 @@ func TestUnknownPlatformShowsButNeverPushes(t *testing.T) {
 	if profile.Known {
 		t.Fatal("没拿到的平台不能算 Known")
 	}
-	if _, _, over := profile.titleOver(strings.Repeat("长", 200)); over {
+	if profile.titleIssue(strings.Repeat("长", 200)) != nil {
 		t.Fatal("没拿到上限时不判超")
 	}
-	_, err = buildRobotDraftPayload(manualLayoutTestJob(), profile, publishExternalDraft{})
+	_, err = buildRobotDraftPayload(manualLayoutTestJob(), profile, publishExternalDraft{}, nil)
 	if err == nil || !strings.Contains(err.Error(), "还没从分发服务拿到大鱼号 · FBIF的平台限制") {
 		t.Fatalf("推送前就失败并说清楚：%v", err)
 	}

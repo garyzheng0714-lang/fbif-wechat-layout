@@ -22,6 +22,7 @@ package main
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -265,7 +266,7 @@ func reviewCardPlatformLine(job publishJob, target externalAccount, configured, 
 	}
 	if actionable {
 		text := profile.syncAction(name)
-		if state.Status == "失败" {
+		if state.Failed {
 			text = "重新" + text
 		}
 		parts = append(parts, "["+text+"]("+editLink+")")
@@ -308,8 +309,8 @@ func reviewCardPlatformReason(state externalPlatformState, fixing, buttoned bool
 		return "" // 有文章链接就不再写原因；表单里逐项写清楚
 	}
 	reason := reviewCardSafeText(state.Reason, 80)
-	if buttoned && state.Tone == "red" {
-		failed := "<font color='red'>" + firstNonEmpty(state.FailedLabel, "上次同步失败") + "</font>"
+	if buttoned && state.Failed {
+		failed := "<font color='red'>上次同步失败</font>"
 		if reason == "" {
 			return failed
 		}
@@ -329,7 +330,7 @@ func reviewCardPlatformReason(state externalPlatformState, fixing, buttoned bool
 func reviewCardPlatformSyncButton(job publishJob, accountID, name string, state externalPlatformState, profile distributionPlatform) map[string]any {
 	text := profile.syncAction(name)
 	confirm := "将由分发工具把本文公开发布到" + name + "。请确认本文为原创文章。"
-	if state.Status == "失败" {
+	if state.Failed {
 		text = "重新" + text
 		confirm = "上次没有发到" + name + "，这次由分发工具重新同步、公开发布到" + name + "，不会重复存稿。请同时确认本文为原创文章。"
 	}
@@ -354,12 +355,12 @@ func reviewCardFixFields(job publishJob, draft publishExternalDraft, profile dis
 	}
 	fields := externalIssueFields(draft.Issues)
 	if issue, ok := fields[publishExternalIssueTitle]; ok {
-		how := ""
-		if note := profile.titleCountNote(); note != "" {
-			how = "（" + note + "）"
+		problem, limit := fmt.Sprintf("标题超出 %d 字", issue.Length-issue.Max), fmt.Sprintf("最多 %d 字", issue.Max)
+		if issue.tooShort() {
+			problem, limit = "标题太短", fmt.Sprintf("至少 %d 字", issue.Min)
 		}
-		note(fmt.Sprintf("<font color='orange'>标题超出 %d 字</font>：%s最多 %d 字%s，现在 %d 字",
-			issue.Length-issue.Max, name, issue.Max, how, issue.Length))
+		note(fmt.Sprintf("<font color='orange'>%s</font>：%s%s%s，现在 %d 字",
+			problem, name, limit, profile.titleCountParen(), issue.Length))
 		note("<font color='grey'>现在：" + reviewCardSafeText(issue.Current, 120) + "</font>")
 		out = append(out, reviewCardFixInput(reviewCardFixFieldName("t", job.ID, accountID), "改成",
 			firstNonEmpty(draft.SuggestedTitle, issue.Current), issue.Max, max(issue.Max, profile.titleInputMax()), false))
@@ -455,4 +456,163 @@ func reviewCardFixFieldName(kind string, jobID int64, accountID string) string {
 func reviewCardCoverValue(url string) string {
 	digest := sha256.Sum256([]byte(url))
 	return fmt.Sprintf("%x", digest[:6])
+}
+
+// handleExternalDistributionCardAction 卡片上「同步至X」「重新同步至X」按钮。
+func (p *publishPipeline) handleExternalDistributionCardAction(job publishJob, actor string, value reviewCardActionValue) reviewCardOutcome {
+	// 新卡每个平台一枚按钮，带账号编号，只推这一个号；更早的卡按钮什么都不带，推这篇所有能推的号。
+	version := value.DistributionVersion
+	var only map[string]bool
+	var target externalAccount
+	if value.Slot != nil && strings.TrimSpace(value.Account) == "" {
+		return reviewCardOutcome{toastType: "error", toastContent: "分发平台配置已变化，请使用最新卡片"}
+	}
+	if account := strings.TrimSpace(value.Account); account != "" {
+		cfg, err := loadExternalTargets()
+		if err != nil {
+			return reviewCardOutcome{toastType: "error", toastContent: err.Error()}
+		}
+		picked, ok := cfg.jobTarget(job, account)
+		if !ok {
+			return reviewCardOutcome{toastType: "error", toastContent: "分发平台配置已变化，请使用最新卡片"}
+		}
+		target = picked
+		only = map[string]bool{target.ID: true}
+	}
+	stateOutcome := func(current publishJob) (reviewCardOutcome, bool) {
+		if only == nil {
+			return externalDistributionCardStateOutcome(current)
+		}
+		if lane, ok := externalLaneFor(current, target.ID); ok && !externalLaneCanSafeRetry(lane) {
+			state := externalPlatformStatus(current, target)
+			return reviewCardOutcome{toastType: "info", toastContent: target.label() + state.Status + "，不会重复同步"}, true
+		}
+		return reviewCardOutcome{}, false
+	}
+	if outcome, handled := stateOutcome(job); handled {
+		return outcome
+	}
+	if !externalDistributionVersionMatches(version, job) {
+		return reviewCardOutcome{toastType: "error", toastContent: "分发卡片已过期，请使用最新卡片"}
+	}
+	if _, err := p.queueExternalDistribution(job.ID, actor, version, externalQueueCard, only); err != nil {
+		if errors.Is(err, errExternalLanesNeedFix) {
+			return reviewCardOutcome{toastType: "info", toastContent: "要先改好再同步，卡片里已列出要改的地方"}
+		}
+		if latest, loadErr := p.store.byID(job.ID); loadErr == nil {
+			if outcome, handled := stateOutcome(latest); handled {
+				return outcome
+			}
+		}
+		return reviewCardOutcome{toastType: "error", toastContent: err.Error()}
+	}
+	if only != nil {
+		return reviewCardOutcome{toastType: "success", toastContent: "已受理，正在" + platformForAccount(target).syncAction(target.label())}
+	}
+	return reviewCardOutcome{toastType: "success", toastContent: "已受理，正在同步分发"}
+}
+
+// handleExternalDistributionFixAction 卡片里「保存并同步至X」：读这一篇、这个平台的表单字段，
+// 交给与侧边栏同一个修改入口（submitExternalDraftEdit）。卡片只回 toast，新卡由 outbox 原位更新。
+func (p *publishPipeline) handleExternalDistributionFixAction(job publishJob, actor string, value reviewCardActionValue, formValue map[string]any) reviewCardOutcome {
+	if !externalDistributionVersionMatches(value.DistributionVersion, job) {
+		return reviewCardOutcome{toastType: "error", toastContent: "卡片内容已更新，请在最新卡片上修改"}
+	}
+	account := strings.TrimSpace(value.Account)
+	if account == "" {
+		return reviewCardOutcome{toastType: "error", toastContent: "分发平台配置已变化，请在最新卡片上修改"}
+	}
+	cfg, err := loadExternalTargets()
+	if err != nil {
+		return reviewCardOutcome{toastType: "error", toastContent: err.Error()}
+	}
+	target, ok := cfg.jobTarget(job, account)
+	if !ok {
+		return reviewCardOutcome{toastType: "error", toastContent: "分发平台配置已变化，请使用最新卡片"}
+	}
+	draft, _ := externalDraftFor(job, target.ID)
+	fields := externalIssueFields(draft.Issues)
+	var edit externalDraftEdit
+	if _, ok := fields[publishExternalIssueTitle]; ok {
+		if text, present := feishuFormText(formValue, reviewCardFixFieldName("t", job.ID, target.ID)); present {
+			edit.Title = &text
+		}
+	}
+	if _, ok := fields[publishExternalIssueSummary]; ok {
+		if text, present := feishuFormText(formValue, reviewCardFixFieldName("s", job.ID, target.ID)); present {
+			edit.Summary = &text
+		}
+	}
+	if _, ok := fields[publishExternalIssueCover]; ok {
+		if picked, present := feishuFormText(formValue, reviewCardFixFieldName("c", job.ID, target.ID)); present && picked != "" {
+			for _, candidate := range draft.Candidates {
+				if reviewCardCoverValue(candidate.URL) == picked {
+					url := candidate.URL
+					edit.CoverURL = &url
+					break
+				}
+			}
+			if edit.CoverURL == nil {
+				return reviewCardOutcome{toastType: "error", toastContent: "这张图已不在可选范围，请在最新卡片上重新选"}
+			}
+		}
+	}
+	if edit.Title == nil && edit.Summary == nil && edit.CoverURL == nil {
+		return reviewCardOutcome{toastType: "error", toastContent: "没有收到修改内容"}
+	}
+	updated, err := p.submitExternalDraftEdit(job.ID, target.ID, edit, actor)
+	if err != nil {
+		return reviewCardOutcome{toastType: "error", toastContent: err.Error()}
+	}
+	profile := platformForAccount(target)
+	if draft, _ := externalDraftFor(updated, target.ID); len(draft.Issues) > 0 {
+		return reviewCardOutcome{toastType: "info", toastContent: "已保存，" + target.label() + "还要改：" + externalIssueSummaryText(draft.Issues)}
+	}
+	return reviewCardOutcome{toastType: "success", toastContent: "已保存，正在" + profile.syncAction(target.label())}
+}
+
+// externalDistributionCardStateOutcome 卡片按钮点下去时：还有能推的平台就受理，
+// 否则按各平台现状给提示，不重复推。
+func externalDistributionCardStateOutcome(job publishJob) (reviewCardOutcome, bool) {
+	if !externalDistributionStarted(job) {
+		return reviewCardOutcome{}, false
+	}
+	if externalDistributionAnyProcessing(job) {
+		return reviewCardOutcome{
+			toastType: "info", toastContent: "文章正在同步分发，请勿重复操作",
+		}, true
+	}
+	if cfg, err := loadExternalTargets(); err == nil && len(externalDistributionTargetsFor(job, cfg, externalQueueCard, nil)) > 0 {
+		return reviewCardOutcome{}, false
+	}
+	switch externalDistributionSummaryState(job) {
+	case publishExternalDistributionPolling:
+		return reviewCardOutcome{toastType: "info", toastContent: "平台正在审核，结果出来会更新卡片"}, true
+	case publishExternalDistributionSucceeded:
+		text := "文章已同步至其他平台，无需重复操作"
+		if externalDistributionAnyHeld(job) {
+			text = "有平台停在草稿、没有发布，请看卡片"
+		}
+		return reviewCardOutcome{toastType: "info", toastContent: text}, true
+	case publishExternalDistributionReconciliationRequired:
+		return reviewCardOutcome{
+			toastType: "error", toastContent: "外部分发结果待核对，系统不会重复同步",
+		}, true
+	case publishExternalDistributionFailed, publishExternalDistributionPartialFailed:
+		return reviewCardOutcome{toastType: "error", toastContent: "外部分发有平台未完成，请查看卡片"}, true
+	default:
+		return reviewCardOutcome{
+			toastType: "error", toastContent: "外部分发状态异常，请到管理后台核对",
+		}, true
+	}
+}
+
+// externalDistributionAnyHeld 有平台停在草稿、没发（读回与原文对不上，或 2026-10-30 之前只存草稿）。
+func externalDistributionAnyHeld(job publishJob) bool {
+	for _, lane := range job.ExternalDistributionLanes {
+		if lane.State == publishExternalDistributionDraftSaved {
+			return true
+		}
+	}
+	return false
 }

@@ -44,22 +44,16 @@ var (
 )
 
 // externalImagesFor 这个平台要换的正文动图：现在正文里超了上限的每一张，上次压好的照用，其余现压。
-// 平台不限动图大小、或正文里没有超的，就是 nil。
-func (p *publishPipeline) externalImagesFor(job publishJob, profile distributionPlatform, draft publishExternalDraft) map[string]string {
+// 平台不限动图大小、或正文里没有超的，就是 nil。base 是还没换动图的正文（buildDistributionBase）。
+func (p *publishPipeline) externalImagesFor(jobID int64, profile distributionPlatform, draft publishExternalDraft, base []Block) map[string]string {
 	limit := profile.gifMaxBytes()
 	if limit <= 0 {
 		return nil
 	}
-	original := draft
-	original.Images = nil
-	content, err := buildDistributionContent(job, profile, original)
-	if err != nil {
-		return draft.Images // 正文解不开，交给构造 payload 那一步报错
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), externalImageTimeout)
 	defer cancel()
 	var out map[string]string
-	for _, block := range content.Blocks {
+	for _, block := range base {
 		if block.K != "img" || block.Src == "" {
 			continue
 		}
@@ -69,11 +63,11 @@ func (p *publishPipeline) externalImagesFor(job publishJob, profile distribution
 			if err != nil || kind != "image/gif" || size <= limit {
 				continue
 			}
-			if small, err = p.shrinkExternalGIF(ctx, job.ID, block.Src, limit); err != nil {
-				log.Printf("publish: #%d %s正文动图 %s 有 %s，超了 %s 的上限，没压成，照原图推：%v", job.ID, profile.Name, block.Src, byteSize(size), byteSize(limit), err)
+			if small, err = p.shrinkExternalGIF(ctx, jobID, block.Src, limit); err != nil {
+				log.Printf("publish: #%d %s正文动图 %s 有 %s，超了 %s 的上限，没压成，照原图推：%v", jobID, profile.Name, block.Src, byteSize(size), byteSize(limit), err)
 				continue
 			}
-			log.Printf("publish: #%d %s正文动图 %s 有 %s，超了 %s 的上限，压小成 %s", job.ID, profile.Name, block.Src, byteSize(size), byteSize(limit), small)
+			log.Printf("publish: #%d %s正文动图 %s 有 %s，超了 %s 的上限，压小成 %s", jobID, profile.Name, block.Src, byteSize(size), byteSize(limit), small)
 		}
 		if out == nil {
 			out = map[string]string{}

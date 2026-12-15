@@ -167,40 +167,6 @@ func externalDistributionMissingAutoTargets(job publishJob, cfg externalTargets)
 	return externalDistributionMissingTargets(job, auto)
 }
 
-// externalDistributionSummaryState 各 lane 汇总成一个状态，给卡片版本、回调提示与旧口径用：
-// 有在推、在发、平台在审核的 → polling；全部在平台上、或停在草稿（对不上没发、改版前存的）→ succeeded；
-// 有待核对 → reconciliation_required；有失败或没通过：有平台已成功 → partial_failed，否则 failed。
-func externalDistributionSummaryState(job publishJob) string {
-	lanes := job.ExternalDistributionLanes
-	if len(lanes) == 0 {
-		return ""
-	}
-	settled, failed, reconcile := 0, 0, 0
-	for _, lane := range lanes {
-		switch {
-		case publishExternalDistributionProcessing(lane.State) || lane.State == publishExternalDistributionReviewing:
-			return publishExternalDistributionPolling
-		case externalLaneSettled(lane) || lane.State == publishExternalDistributionDraftSaved || lane.State == publishExternalDistributionUnpublished:
-			settled++
-		case lane.State == publishExternalDistributionReconciliationRequired:
-			reconcile++
-		default:
-			failed++
-		}
-	}
-	switch {
-	case settled == len(lanes):
-		return publishExternalDistributionSucceeded
-	case reconcile > 0:
-		return publishExternalDistributionReconciliationRequired
-	case settled > 0:
-		return publishExternalDistributionPartialFailed
-	default:
-		_ = failed
-		return publishExternalDistributionFailed
-	}
-}
-
 // externalLegacyUnresolved 云梭旧 lane 待核对时卡片与侧边栏的说法（旧回执里可能写着云梭，不显示）。
 const externalLegacyUnresolved = "旧的送稿方式已停用，没拿到这条的结果；请到平台后台看有没有这篇，系统不会再推"
 

@@ -198,16 +198,22 @@ func externalDistributionEligibility(job publishJob) error {
 	if job.FoodTalksNewsID <= 0 {
 		return errors.New("任务还没有对应的网站文章，不能同步外部平台")
 	}
-	if original, _, evidence := publishArticleProvenance(job); !original {
-		return fmt.Errorf("转载文章只发 FoodTalks，不同步到第三方平台（%s）", evidence)
-	}
-	if why := externalDistributionExcluded(job); why != "" {
+	if why := externalDistributionContentRefusal(job); why != "" {
 		return errors.New(why)
 	}
 	if strings.TrimSpace(job.BlocksJSON) == "" {
 		return errors.New("文章缺少中立正文，不能生成外部分发内容")
 	}
 	return nil
+}
+
+// externalDistributionContentRefusal 按内容就不往第三方平台发的原因，能发返回空：转载（原创只认明说，只问
+// publishArticleProvenance）、创新周报。受理、自动外发记待办、人工发的号等不等人发都问它。
+func externalDistributionContentRefusal(job publishJob) string {
+	if original, _, evidence := publishArticleProvenance(job); !original {
+		return fmt.Sprintf("转载文章只发 FoodTalks，不同步到第三方平台（%s）", evidence)
+	}
+	return externalDistributionExcluded(job)
 }
 
 // weeklyReportTitle 创新周报的标题：编辑一直写成「本周两条新品 | 创新周报」（2026-11-10 看过的 16 期都是）。
@@ -304,17 +310,23 @@ func overlayPublishJobWithPublishedNews(job publishJob, news foodTalksNewsDetail
 	return out, nil
 }
 
-// externalDistributionQueueMode 区分三种发起方：审核卡人工按钮、管理员对账后重发、
-// 原创公开后的系统自动外发。三者共用同一套 payload 冻结与 intent 状态机。
+// externalDistributionQueueMode 区分发起方，共用同一套 payload 冻结与 intent 状态机。
 type externalDistributionQueueMode int
 
 const (
+	// externalQueueCard 人点的（审核卡按钮、卡片表单或侧边栏改好后接着推、管理员替人点）：还没推过的号与失败能重推的号。
 	externalQueueCard externalDistributionQueueMode = iota
+	// externalQueueReplaceReconcile 管理员在平台草稿箱核对、删掉多出来的稿之后再存一次：交过分发服务的按原来的冻结内容和
+	// 幂等键再交（robotResendFrozenLane），云梭旧 lane 用当前代码重建。不接受飞书卡片 callback。
 	externalQueueReplaceReconcile
+	// externalQueueAuto 系统把原创稿推给还没推过的 auto 账号；推过没成的不走这里。
 	externalQueueAuto
 	// externalQueueAutoRetry 系统按退避自己重推没成的平台（publish_external_retry.go）。
 	externalQueueAutoRetry
 )
+
+// externalAlreadyQueuedText 这次能推的号都推过了。
+const externalAlreadyQueuedText = "这篇文章已经提交过外部分发，系统不会重复发布"
 
 // externalDistributionIneligibleError 表示这篇文章按规则就不该外发（未公开、转载、
 // 缺审核、网站稿不可用等），重试也不会变；与读网站失败这类暂时错误区分开，
@@ -344,12 +356,6 @@ func isExternalDistributionIneligible(err error) bool {
 	return errors.As(err, &target)
 }
 
-// requestExternalDistribution 只受理一次人工动作：先按平台各自构造并持久化精确 payload
-// 快照，再把实际 HTTP 交给 worker。卡片回调因此能在 3 秒内返回，不等分发服务。
-func (p *publishPipeline) requestExternalDistribution(jobID int64, actor, expectedVersion string) (publishJob, error) {
-	return p.queueExternalDistribution(jobID, actor, expectedVersion, externalQueueCard, nil)
-}
-
 const publishExternalAdminSyncActor = "system:admin_sync"
 
 // syncExternalAccountAsAdmin 管理员替人点卡片上这个号的「同步至X」「重新同步至X」（2026-11-03）：运维和助手点不了
@@ -373,19 +379,6 @@ func (p *publishPipeline) syncExternalAccountAsAdmin(jobID int64, accountID stri
 	}
 	return p.queueExternalDistribution(jobID, publishExternalAdminSyncActor, "", externalQueueCard,
 		map[string]bool{target.ID: true})
-}
-
-// replaceExternalDistributionAfterReconcile 管理员在平台草稿箱核对、删掉多出来的稿之后再存一次：
-// 交过分发服务的按原来的冻结内容和幂等键再交（robotResendFrozenLane），云梭旧 lane 用当前代码重建。
-// 不接受飞书卡片 callback。
-func (p *publishPipeline) replaceExternalDistributionAfterReconcile(jobID int64, actor string) (publishJob, error) {
-	return p.queueExternalDistribution(jobID, actor, "", externalQueueReplaceReconcile, nil)
-}
-
-// queueAutoExternalDistribution 系统按配置把原创稿推给还没推过的 auto 账号；only 限定本次
-// 可推的账号（各平台当天还有配额的），nil 表示不限。推过没成的不走这里，由 retryExternalLanes 按退避重推。
-func (p *publishPipeline) queueAutoExternalDistribution(jobID int64, actor string, only map[string]bool) (publishJob, error) {
-	return p.queueExternalDistribution(jobID, actor, "", externalQueueAuto, only)
 }
 
 // externalDistributionTargetsFor 选本次要推的账号，每个账号一条 lane（只在「来源公众号」是这篇的号里选，按表里的顺序）：
@@ -427,7 +420,11 @@ func externalDistributionLaneEligible(job publishJob, target externalAccount, cf
 	}
 }
 
-func (p *publishPipeline) queueExternalDistribution(jobID int64, actor, expectedVersion string, mode externalDistributionQueueMode, only map[string]bool) (publishJob, error) {
+// queueExternalDistribution 受理一次外发：先按平台各自构造并持久化精确 payload 快照，再把实际 HTTP 交给 worker，
+// 卡片回调因此能在 3 秒内返回、不等分发服务。only 限定这次推哪几个号（自动外发是当天还有配额的），nil 不限。
+// cardVersion 只有从卡片按钮点的才带（卡片上的分发版本，对不上就是旧卡、不推）；没有卡片的发起（管理员替人点、
+// 改好后接着推、系统自动）传空、不核：卡片版本含别的号的进度，别的号正在发时它一直在变（2026-11-03 #338）。
+func (p *publishPipeline) queueExternalDistribution(jobID int64, actor, cardVersion string, mode externalDistributionQueueMode, only map[string]bool) (publishJob, error) {
 	if publishWorkersPaused() {
 		job, _ := p.store.byID(jobID)
 		return job, errPublishWorkersPaused
@@ -454,22 +451,21 @@ func (p *publishPipeline) queueExternalDistribution(jobID int64, actor, expected
 			return job, externalDistributionIneligible(errors.New("没有配置自动外发账号"))
 		}
 		if len(externalDistributionTargetsFor(job, cfg, mode, only)) == 0 {
-			return job, externalDistributionIneligible(errors.New("这篇文章已经提交过外部分发，系统不会重复发布"))
+			return job, externalDistributionIneligible(errors.New(externalAlreadyQueuedText))
 		}
 	default:
 		if len(cfg.forJob(job)) == 0 {
 			return job, externalDistributionNoTargets(job)
 		}
 		if len(externalDistributionTargetsFor(job, cfg, mode, nil)) == 0 {
-			return job, errors.New("这篇文章已经提交过外部分发，系统不会重复发布")
+			return job, errors.New(externalAlreadyQueuedText)
 		}
 	}
 	if strings.TrimSpace(actor) == "" {
 		return job, errors.New("外部分发必须由审核人从飞书卡片确认原创后发起")
 	}
-	// 从卡片点的要核对卡片版本（防点旧卡）；管理员替人点的没有卡片（syncExternalAccountAsAdmin），不核。
-	cardVersioned := mode == externalQueueCard && actor != publishExternalAdminSyncActor
-	if cardVersioned && !externalDistributionVersionMatches(expectedVersion, job) {
+	cardVersioned := cardVersion != ""
+	if cardVersioned && !externalDistributionVersionMatches(cardVersion, job) {
 		return job, errors.New("分发卡片已过期，请使用最新卡片")
 	}
 	if job.Stage != publishStagePublished {
@@ -487,7 +483,7 @@ func (p *publishPipeline) queueExternalDistribution(jobID int64, actor, expected
 	}
 	chosen := externalDistributionTargetsFor(job, cfg, mode, only)
 	if len(chosen) == 0 {
-		return job, externalDistributionIneligible(errors.New("这篇文章已经提交过外部分发，系统不会重复发布"))
+		return job, externalDistributionIneligible(errors.New(externalAlreadyQueuedText))
 	}
 	requestedAt := pipelineNow(p).Format(time.RFC3339)
 	_, attributionSource, attributionEvidence := publishArticleProvenance(job)
@@ -549,11 +545,12 @@ func (p *publishPipeline) queueExternalDistribution(jobID int64, actor, expected
 			}
 		}
 		result := preflightResult{target: target, issues: issues, candidates: candidates, autoCover: autoCover}
+		var base *distributionContent
 		if len(issues) == 0 {
-			fitted := p.fitExternalDraft(snapshot, platformForAccount(target), draft)
+			fitted, fittedBase := p.fitExternalDraft(snapshot, platformForAccount(target), draft)
 			result.captions, result.captionsChanged = fitted.Captions, !maps.Equal(fitted.Captions, draft.Captions)
 			result.images, result.imagesChanged = fitted.Images, !maps.Equal(fitted.Images, draft.Images)
-			draft = fitted
+			draft, base = fitted, fittedBase
 		}
 		checked = append(checked, result)
 		if len(issues) > 0 {
@@ -573,7 +570,7 @@ func (p *publishPipeline) queueExternalDistribution(jobID int64, actor, expected
 			continueExternalLane(&lane, old, mode, true)
 		}
 		lane.Driver = externalDriverRobot
-		payloadJSON, platformTitle, buildErr := buildExternalLanePayload(snapshot, target, draft)
+		payloadJSON, platformTitle, buildErr := buildExternalLanePayload(snapshot, target, draft, base)
 		if buildErr != nil {
 			lane.State = publishExternalDistributionFailed
 			lane.Error = truncateRunes(strings.Join(strings.Fields(buildErr.Error()), " "), 500)
@@ -594,7 +591,7 @@ func (p *publishPipeline) queueExternalDistribution(jobID int64, actor, expected
 			current.FoodTalksNewsID != job.FoodTalksNewsID || current.FoodTalksNewsID <= 0 {
 			return false
 		}
-		if cardVersioned && !externalDistributionVersionMatches(expectedVersion, current) {
+		if cardVersioned && !externalDistributionVersionMatches(cardVersion, current) {
 			return false
 		}
 		for _, lane := range lanes {
@@ -677,10 +674,26 @@ func (p *publishPipeline) queueExternalDistribution(jobID int64, actor, expected
 
 // fitExternalDraft 交给分发服务之前按平台上限把这个号的改稿配好：超长图注缩好（publish_external_captions.go）、超限动图
 // 压小（publish_external_images.go），以前缩过、压过的照用。存草稿和在原文上更新（publish_external_update.go）都先过它。
-func (p *publishPipeline) fitExternalDraft(snapshot publishJob, profile distributionPlatform, draft publishExternalDraft) publishExternalDraft {
-	draft.Captions = p.externalCaptionsFor(snapshot, profile, draft)
-	draft.Images = p.externalImagesFor(snapshot, profile, draft)
-	return draft
+// 还返回配的时候建的那份正文（还没换图注、动图），推的时候在它上面换、不再重建；平台都不限、或正文解不开时是 nil，推的时候现建。
+func (p *publishPipeline) fitExternalDraft(snapshot publishJob, profile distributionPlatform, draft publishExternalDraft) (publishExternalDraft, *distributionContent) {
+	if profile.CaptionMax <= 0 && profile.gifMaxBytes() <= 0 {
+		draft.Captions, draft.Images = nil, nil
+		return draft, nil
+	}
+	base, err := buildDistributionBase(snapshot, profile, draft.CoverURL)
+	if err != nil {
+		// 正文解不开，交给构造 payload 那一步报错；平台不限的那一项照旧清掉。
+		if profile.CaptionMax <= 0 {
+			draft.Captions = nil
+		}
+		if profile.gifMaxBytes() <= 0 {
+			draft.Images = nil
+		}
+		return draft, nil
+	}
+	draft.Captions = p.externalCaptionsFor(snapshot.ID, profile, draft, base.Blocks)
+	draft.Images = p.externalImagesFor(snapshot.ID, profile, draft, base.Blocks)
+	return draft, &base
 }
 
 func (p *publishPipeline) runExternalLane(jobID int64, accountID string) {
@@ -889,52 +902,6 @@ func (p *publishPipeline) recoverExternalDistribution(job publishJob) {
 	}
 }
 
-// externalDistributionCardStateOutcome 卡片按钮点下去时：还有能推的平台就受理，
-// 否则按各平台现状给提示，不重复推。
-func externalDistributionCardStateOutcome(job publishJob) (reviewCardOutcome, bool) {
-	if !externalDistributionStarted(job) {
-		return reviewCardOutcome{}, false
-	}
-	if externalDistributionAnyProcessing(job) {
-		return reviewCardOutcome{
-			toastType: "info", toastContent: "文章正在同步分发，请勿重复操作",
-		}, true
-	}
-	if cfg, err := loadExternalTargets(); err == nil && len(externalDistributionTargetsFor(job, cfg, externalQueueCard, nil)) > 0 {
-		return reviewCardOutcome{}, false
-	}
-	switch externalDistributionSummaryState(job) {
-	case publishExternalDistributionPolling:
-		return reviewCardOutcome{toastType: "info", toastContent: "平台正在审核，结果出来会更新卡片"}, true
-	case publishExternalDistributionSucceeded:
-		text := "文章已同步至其他平台，无需重复操作"
-		if externalDistributionAnyHeld(job) {
-			text = "有平台停在草稿、没有发布，请看卡片"
-		}
-		return reviewCardOutcome{toastType: "info", toastContent: text}, true
-	case publishExternalDistributionReconciliationRequired:
-		return reviewCardOutcome{
-			toastType: "error", toastContent: "外部分发结果待核对，系统不会重复同步",
-		}, true
-	case publishExternalDistributionFailed, publishExternalDistributionPartialFailed:
-		return reviewCardOutcome{toastType: "error", toastContent: "外部分发有平台未完成，请查看卡片"}, true
-	default:
-		return reviewCardOutcome{
-			toastType: "error", toastContent: "外部分发状态异常，请到管理后台核对",
-		}, true
-	}
-}
-
-// externalDistributionAnyHeld 有平台停在草稿、没发（读回与原文对不上，或 2026-10-30 之前只存草稿）。
-func externalDistributionAnyHeld(job publishJob) bool {
-	for _, lane := range job.ExternalDistributionLanes {
-		if lane.State == publishExternalDistributionDraftSaved {
-			return true
-		}
-	}
-	return false
-}
-
 // refreshExternalDistributionResults 经分发服务、存草稿结果不明的 lane 每轮按幂等键查一次，把结果补回任务和审核卡
 // （查到存好了照样转发布中再发）。发布中、审核中的由 followRobotLanes 每分钟跟。
 func (p *publishPipeline) refreshExternalDistributionResults() {
@@ -1026,7 +993,7 @@ func registerExternalDistributionRoutes(mux *http.ServeMux, p *publishPipeline, 
 		if !ok {
 			return
 		}
-		job, err := p.replaceExternalDistributionAfterReconcile(id, publishExternalAdminRetryActor)
+		job, err := p.queueExternalDistribution(id, publishExternalAdminRetryActor, "", externalQueueReplaceReconcile, nil)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "job": newPublishSyncJobSummary(job)})
 			return

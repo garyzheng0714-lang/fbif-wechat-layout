@@ -152,7 +152,7 @@ func TestExternalCaptionsShortenedBeforePush(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again := env.pipeline.externalCaptionsFor(snapshot, testPlatform(t, "toutiao"), draft); again[testLongCaption()] != want || calls != 1 {
+	if again, _ := env.pipeline.fitExternalDraft(snapshot, testPlatform(t, "toutiao"), draft); again.Captions[testLongCaption()] != want || calls != 1 {
 		t.Fatalf("同一份内容再推照用记下的、不再问 AI：%v calls=%d", again, calls)
 	}
 }
