@@ -2,7 +2,7 @@
 // 守护：系列把作者/BD/群二维码表达成 image 区块后，renderBottomFooter() 仍输出与旧
 // buildSeriesFooterElems 同字节口径的满宽 banner（width:100%，非 FBIF 661px），
 // 且不泄漏 FBIF 页脚（波波/1000/mp-quote）。more_articles 默认隐藏不渲染。
-// 渲染器 top-level await import engine.js，需浏览器全局 shim（仿 foodtalks-series-render.test.mjs）。
+// 渲染器 top-level await import 内核模块，需浏览器全局 shim（仿 foodtalks-series-render.test.mjs）。
 
 import test from 'node:test';
 import assert from 'node:assert/strict';

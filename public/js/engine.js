@@ -5,14 +5,7 @@
 // 在页面里也只有一份。只被静态 import 的叶子模块（fetch-timeout.js、more-articles-placeholder.js）照旧静态 import。
 const assetQuery = new URL(import.meta.url).search;
 
-const {
-  esc, escAttr, parseMdRuns, parseMdFrontmatter, markdownFileBlocks, markdownFileTitle, markdownPlainText, markdownImageLine,
-} = await import('./parser.js' + assetQuery);
-// fbif.js、foodtalks-series.js 还从这里取这几个解析、标点、图片工具；它们改成直接 import 后删掉。
-export { esc, escAttr, parseMdRuns, parseMdFrontmatter, markdownFileBlocks, markdownFileTitle, markdownPlainText, markdownImageLine };
-export const { convertRuns, convertText } = await import('./punctuation.js' + assetQuery);
-export const { looksLikeGifSource } = await import('./image-utils.mjs' + assetQuery);
-
+const { esc } = await import('./parser.js' + assetQuery);
 const { loadThemeCSS, processForCopy } = await import('./css-inline.js' + assetQuery);
 const { normalizeWechatRichHtml } = await import('./wechat-normalize.js' + assetQuery);
 const { articleText } = await import('./text-fixes.js' + assetQuery);

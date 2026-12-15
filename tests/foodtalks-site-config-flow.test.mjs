@@ -96,8 +96,13 @@ test('editor-session.js/templates: 底部区块渲染读取 session override，�
     new URL('../public/js/templates/fbif.js', import.meta.url),
     'utf8'
   );
-  assert.match(series, /hasOwnProperty\.call\(opts, 'bottomBlocksOverride'\)/, 'FoodTalks 系列页脚应支持显式 override');
-  assert.match(fbif, /hasOwnProperty\.call\(opts, 'bottomBlocksOverride'\)/, '公众号页脚应支持显式 override');
+  const wechatFooter = await readFile(
+    new URL('../public/js/templates/shared/wechat-bottom-footer.js', import.meta.url),
+    'utf8'
+  );
+  assert.match(wechatFooter, /hasOwnProperty\.call\(opts, 'bottomBlocksOverride'\)/, '公众号底部区块骨架应支持显式 override');
+  assert.match(series, /renderBottomFooter\(opts\) \{[\s\S]*?renderWechatBottomFooter\(opts, /, 'FoodTalks 系列页脚应经公众号底部区块骨架取 override');
+  assert.match(fbif, /renderBottomFooter\(opts\) \{[\s\S]*?renderWechatBottomFooter\(opts, /, '公众号页脚应经公众号底部区块骨架取 override');
 });
 
 test('engine.js: 本篇隐藏底部区域时不得 fallback 到旧 footer.html', async () => {

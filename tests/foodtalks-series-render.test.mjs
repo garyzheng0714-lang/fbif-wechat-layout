@@ -1,6 +1,6 @@
 // FoodTalks「什么是」系列【渲染器】级契约测试（与纯分类层 foodtalks-series.test.mjs 互补）。
 // 守护：连续紧凑正文段距（红线#18）、信息表表头横幅跨列+列宽、头图满宽/二维码 140。
-// 渲染器 top-level await import engine.js，需浏览器全局 shim（仿 fbif-template.test.mjs）。
+// 渲染器 top-level await import 内核模块，需浏览器全局 shim（仿 fbif-template.test.mjs）。
 
 import test from 'node:test';
 import assert from 'node:assert/strict';

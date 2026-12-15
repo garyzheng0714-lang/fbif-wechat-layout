@@ -1,7 +1,13 @@
 // FBIF 公众号排版模板 — CSS class-based rendering
+// paragraph-breaks.js 别处都静态 import，这里也静态取，页面里只有一份。
+import { isCompactDocxPair } from '../paragraph-breaks.js';
 const assetQuery = new URL(import.meta.url).search;
-const engineModule = await import('../engine.js' + assetQuery);
-const { esc, escAttr, parseMdRuns, parseMdFrontmatter, markdownFileBlocks, markdownFileTitle, markdownPlainText, looksLikeGifSource, convertRuns, convertText } = engineModule;
+const {
+  esc, escAttr, parseMdRuns, parseMdFrontmatter, markdownFileBlocks, markdownFileTitle, markdownPlainText, markdownImageLine,
+} = await import('../parser.js' + assetQuery);
+const { convertRuns, convertText } = await import('../punctuation.js' + assetQuery);
+const { looksLikeGifSource } = await import('../image-utils.mjs' + assetQuery);
+const { ruleModulesOf } = await import('../engine-config.js' + assetQuery);
 const ruleModule = await import('../rule-presets.js' + assetQuery);
 const { getActiveRuleConfig, getActiveRuleBehavior, getRuleNumber, getRuleBoolean } = ruleModule;
 const behaviorModule = await import('../rule-behavior.js' + assetQuery);
@@ -35,7 +41,8 @@ const {
 
 // 公众号编辑器认的字写法（leaf + textstyle 两层），三个公众号渲染器共用一份（为什么见该模块）。
 const wechatTextModule = await import('./shared/wechat-text.js' + assetQuery);
-const { wechatLeaf, wechatCellText } = wechatTextModule;
+const { wechatLeaf, wechatTableRunRenderers } = wechatTextModule;
+const { renderWechatBottomFooter } = await import('./shared/wechat-bottom-footer.js' + assetQuery);
 // 本模板的样式走 class，复制时由 css-inline 内联，所以 leaf 挂 class 而不直接写 style。
 function leafWrap(inner) {
   return wechatLeaf(inner, ' class="wx-leaf"');
@@ -48,13 +55,9 @@ function ruleNumber(key) {
   return getRuleNumber(getActiveRuleConfig(), key);
 }
 
-// rawActiveModules 读【原始】服务端规则模块（绕过 normalizeRuleConfig 丢 .modules 的行为）。
-// 与网站 site.html serverRuleModules 同源做法——底部区块/素材库等结构化模块必须从原始 config 取。
-function rawActiveModules() {
-  const ac = (typeof window !== 'undefined' && window._activeConfig) || {};
-  let cfg = (ac.preset && (ac.preset.raw_config || ac.preset.config)) || ac.config || {};
-  if (cfg && cfg.config && cfg.config.modules) cfg = cfg.config;
-  return (cfg && cfg.modules && typeof cfg.modules === 'object') ? cfg.modules : {};
+// 底部区块、素材库、作者方案这些结构化模块读当前账号规则原样的 config（normalizeRuleConfig 会丢掉 .modules）。
+function activeRuleModules() {
+  return ruleModulesOf(typeof window !== 'undefined' ? window._activeConfig : null);
 }
 
 function activeBehaviorAccount() {
@@ -189,25 +192,6 @@ function ruleColor(key, fallback) {
   const v = getActiveRuleConfig()[key];
   return (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v.trim())) ? v.trim() : fallback;
 }
-// 格子里的字套公众号编辑器认的写法，字号颜色加粗跟格子走（shared/wechat-text.js）；格子里的图由 table-renderer 出。
-function tableRunRenderers() {
-  return {
-    text(r, cell) {
-      if (r.type === 'txt') return wechatCellText(esc(r.text), cell, { bold: r.bold });
-      return '';
-    },
-    link(r, cell) {
-      if (r.type === 'link') {
-        const h = r.href || '';
-        return /^https?:\/\//i.test(h)
-          ? wechatCellText(esc(r.text), cell, { bold: r.bold, hrefAttr: escAttr(h) })
-          : wechatCellText(esc(r.text), cell, { bold: r.bold });
-      }
-      return '';
-    },
-  };
-}
-
 function renderTable(elem) {
   const cfg = getActiveRuleConfig();
   const fs = getRuleNumber(cfg, 'table_font_size') || 15;
@@ -221,7 +205,8 @@ function renderTable(elem) {
     padding: pad,
     headerBold: getRuleBoolean(cfg, 'table_header_bold'),
     marginAuto: true,
-    renderers: tableRunRenderers(),
+    // 格子里的字套公众号编辑器认的写法，字号颜色加粗跟格子走（shared/wechat-text.js）。
+    renderers: wechatTableRunRenderers({ esc, escAttr }),
   });
 }
 
@@ -236,28 +221,6 @@ function secCenter(inner, gap) {
   return '<section class="' + sectionClass('wx-pc', gap) + '">' + inner + '</section>';
 }
 
-function sameDocxStyle(a, b) {
-  if (!a || !b) return false;
-  if (a.styleId && b.styleId) return a.styleId === b.styleId;
-  if (a.styleName && b.styleName) return a.styleName === b.styleName;
-  return false;
-}
-
-function isCompactDocxPair(a, b) {
-  if (!a || !b) return false;
-  if ((a.k !== 'txt' && a.k !== 'ref') || (b.k !== 'txt' && b.k !== 'ref')) return false;
-  if (!a.fromDocx || !b.fromDocx || b.blankBefore) return false;
-  if (a.isList && b.isList) return true;
-  if (sameDocxStyle(a, b) && (a.contextualSpacing || b.contextualSpacing)) return true;
-  // 靠段距分段的稿（段与段之间不空行）每段都留空，小段距不算一组。
-  if (a.blankLineBreaks === false) return false;
-
-  const after = Number(a.spacing && a.spacing.after);
-  const before = Number(b.spacing && b.spacing.before);
-  return Number.isFinite(after) && after <= 160 &&
-    (!Number.isFinite(before) || before <= 160);
-}
-
 function isMoteAuthorCard(e) {
   return !!e && (e.role === 'mote-author-card' || e.className === 'wx-mote-author');
 }
@@ -269,6 +232,9 @@ function elemExtraClass(e) {
 function isNumericHeadingMarker(e) {
   return !!e && e.k === 'h' && /^0?\d{1,2}$/.test((e.text || '').trim());
 }
+
+// 连续正文排紧（红线 18，判定在 paragraph-breaks.js）只看这两种正文块。
+const COMPACT_BODY_KINDS = ['txt', 'ref'];
 
 function shouldSpaceAfter(e, next) {
   // No `next` means this is the article body's tail. The FBIF footer is
@@ -284,7 +250,7 @@ function shouldSpaceAfter(e, next) {
   if (e.k === 'ref' && next.k === 'ref') return false;
   if (e.k === 'attr' && next.k === 'attr') return false;
   if ((e.k === 'img' || e.k === 'swipe') && (next.k === 'cap' || next.k === 'img' || next.k === 'swipe')) return false;
-  if (isCompactDocxPair(e, next)) return false;
+  if (isCompactDocxPair(e, next, COMPACT_BODY_KINDS)) return false;
   return true;
 }
 
@@ -478,9 +444,9 @@ async function classifyMd(text) {
     if (/^(参考(来源|文献|资料|链接)|信息来源)/.test(para)) { inRef = true; elems.push({ k: 'refH', text: para.replace(/[：:].*$/, '').trim() }); continue; }
     if (inRef) { elems.push({ k: 'ref', runs: parseMdRuns(para) }); continue; }
 
-    const imgMatch = para.match(/^!\[([^\]]*)\]\(([^)]+)\)\s*$/);
-    if (imgMatch) {
-      const imgSrc = imgMatch[2].replace(/"/g, '').replace(/</g, '').replace(/>/g, '');
+    const mdImage = markdownImageLine(para);
+    if (mdImage && mdImage.src) {
+      const imgSrc = mdImage.src.replace(/"/g, '').replace(/</g, '').replace(/>/g, '');
       // Respect WeChat's data-w when it signals a decorative narrow image
       // (e.g. section-number banners at 279px). Without this, small images
       // get stretched to 100% of the content column.
@@ -514,7 +480,7 @@ function localizePunct(text) {
 function prepareRenderState(elems, author, source, opts) {
   const behavior = getActiveRuleBehavior();
   const context = behaviorContext(author, source);
-  const mods = rawActiveModules();
+  const mods = activeRuleModules();
   // 作者规则选择（手选覆盖自动识别）：手选 profile 注入其行为身份（署名图等按作者触发的
   // 规则一并生效）；手选「通用默认」中和身份（识别到 Mote 也不触发）；不改 author 显示名。
   const selection = resolveArticleFooterSelection({
@@ -801,6 +767,7 @@ export default {
   name: 'FBIF 公众号排版',
   description: '按 FBIF 排版规范格式化，支持标题/引言/图片说明/参考来源',
   formats: ['.docx', '.doc', '.md', '.txt'],
+  copyTarget: 'wechat',
 
   processDocx({ paragraphs, imgCache, isRepost, config: _config, articleArtifactOverride, articleFooterProfileOverride }) {
     // config 当前不消费 —— 仅为接口兼容，不破坏公众号现有行为
@@ -838,40 +805,33 @@ export default {
     };
   },
 
-  // 整段底部由统一区块模型渲染（替代 footer.html）。engine.loadBaseFooterHtml 接管时调用：
-  // 模块缺失/禁用返回 null → engine fallback 到 footerUrl(footer.html)。
+  // 整段底部由统一区块模型渲染（替代 footer.html），骨架在 shared/wechat-bottom-footer.js。
   // 红线 #19：mpBlockRenderers 只在公众号侧 import；engine 通过此回调拿结果、不直接依赖渲染器。
   renderBottomFooter(opts) {
-    const mods = rawActiveModules();
-    const bb = mods.bottom_blocks;
-    if (!bb || typeof bb !== 'object' || bb.enabled === false) return null;
-    const scope = (typeof window !== 'undefined' && window._activeRulePack && window._activeRulePack.id) || 'fbif';
-    const ov = opts && Object.prototype.hasOwnProperty.call(opts, 'bottomBlocksOverride')
-      ? opts.bottomBlocksOverride
-      : ((typeof window !== 'undefined' && window._bottomBlocksOverride) || undefined);
-    const profileOverride = opts && Object.prototype.hasOwnProperty.call(opts, 'articleFooterProfileOverride')
-      ? opts.articleFooterProfileOverride
-      : ((typeof window !== 'undefined' && window._articleFooterProfileOverride) || undefined);
-    // v2 双预设：来源决定原创/转载（v1 模块忽略 presetId，行为不变）。
-    const presetId = (opts && opts.isRepost) ? 'repost' : 'original';
-    const prepared = prepareBottomBlocksForArticle({
-      module: bb,
-      articleMeta: opts && opts.articleMeta,
-      footerDefaults: mods.article_footer_defaults,
-      contentOverride: ov,
-      visibilityOverride: opts && opts.footerVisibilityOverride,
-      profileOverride,
+    const mods = activeRuleModules();
+    return renderWechatBottomFooter(opts, {
+      modules: mods,
+      defaultScope: 'fbif',
+      render({ module, override, scope, presetId }) {
+        const profileOverride = opts && Object.prototype.hasOwnProperty.call(opts, 'articleFooterProfileOverride')
+          ? opts.articleFooterProfileOverride
+          : ((typeof window !== 'undefined' && window._articleFooterProfileOverride) || undefined);
+        const prepared = prepareBottomBlocksForArticle({
+          module,
+          articleMeta: opts && opts.articleMeta,
+          footerDefaults: mods.article_footer_defaults,
+          contentOverride: override,
+          visibilityOverride: opts && opts.footerVisibilityOverride,
+          profileOverride,
+        });
+        const html = renderBottomBlocksHtml(
+          prepared.module,
+          prepared.override,
+          mpBlockRenderers(mods.asset_library, scope),
+          { presetId }
+        );
+        return { html, articleFooterProfile: prepared.articleFooterProfile };
+      },
     });
-    const html = renderBottomBlocksHtml(
-      prepared.module,
-      prepared.override,
-      mpBlockRenderers(mods.asset_library, scope),
-      { presetId }
-    );
-    return {
-      html,
-      isV2: Number(bb.schema_version) >= 2,
-      articleFooterProfile: prepared.articleFooterProfile,
-    }; // isV2：engine 据此对 v2 跳过 applyRepostTransform（codex #4）
   },
 };

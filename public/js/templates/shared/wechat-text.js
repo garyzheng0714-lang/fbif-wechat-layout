@@ -40,6 +40,26 @@ export function wechatCellText(textHtml, cell, { bold = false, hrefAttr = '' } =
   return hrefAttr ? wechatLink(textHtml, style, hrefAttr) : wechatText(textHtml, style);
 }
 
+// 表格格子里的文字段、链接段（shared/table-renderer.js 的 renderers）；格子里的图由 table-renderer 出。
+// esc、escAttr 由模板给（parser.js 那两个）；只有 http(s) 链接出成链接，别的只留字。
+export function wechatTableRunRenderers({ esc, escAttr }) {
+  return {
+    text(r, cell) {
+      if (r.type === 'txt') return wechatCellText(esc(r.text), cell, { bold: r.bold });
+      return '';
+    },
+    link(r, cell) {
+      if (r.type === 'link') {
+        const h = r.href || '';
+        return /^https?:\/\//i.test(h)
+          ? wechatCellText(esc(r.text), cell, { bold: r.bold, hrefAttr: escAttr(h) })
+          : wechatCellText(esc(r.text), cell, { bold: r.bold });
+      }
+      return '';
+    },
+  };
+}
+
 // 底部区块的富文本按这个写法出字：交给 blocks/rich-text-render.js 的 richTextToInline 当 ch。
 // spanStyle(s) 把合并好的样式写成这段字的 style（各号的默认字号、颜色、字体在里面，所以每段字都带齐）；
 // baseFontSize 是 em、% 的基准，相对字号先换成 px 再写，两层不会叠乘。

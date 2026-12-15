@@ -7,7 +7,7 @@
 //   - 可配字段（文字/字号/颜色/居中/图）填入；固定排版（font-family / 间距 / 661px）写在模板常量；
 //   - 颜色字段（hex）渲染为 rgb(r, g, b)，与 footer.html 口径一致；
 //   - more_articles 块只输出「标题 + 空卡片容器（带 mergeIntoFooter 锚点）」，卡片由现有
-//     more-articles.js 复制链路委托填充（红线 #9/#14，不在此重复造卡）。
+//     more-articles-footer.js 复制链路委托填充（红线 #9/#14，不在此重复造卡）。
 
 import { resolveAssetRefs } from '../asset-library.js';
 import { richTextToInline, richFontSize, browserParseDoc, escapeHtml, intOr, alignOr } from '../blocks/rich-text-render.js';
@@ -16,7 +16,7 @@ import { wechatText, wechatRichChannel } from './shared/wechat-text.js';
 // footer.html 标题/正文统一字体栈（mp-quote 优先 + 微信端字体回退）。&quot; 是 footer 原始转义形态，保留。
 const FONT_FAMILY = 'mp-quote, &quot;PingFang SC&quot;, system-ui, -apple-system, BlinkMacSystemFont, &quot;Helvetica Neue&quot;, &quot;Hiragino Sans GB&quot;, &quot;Microsoft YaHei UI&quot;, &quot;Microsoft YaHei&quot;, Arial, sans-serif';
 // 更多文章卡片外层容器开标签。data-card-inset 声明唯一横向缩进所有者，
-// more-articles.js 合成卡片时把它落到卡片 section，避免外层/内层双缩进。
+// more-articles-footer.js 合成卡片时把它落到卡片 section，避免外层/内层双缩进。
 const CARDS_WRAPPER_OPEN = '<section style="text-align: center;" data-card-inset="8">';
 
 // hex 颜色 → rgb(r, g, b)（footer.html 口径）。非 hex（已是 rgb()/具名色）原样返回。
@@ -98,7 +98,7 @@ export function mpBlockRenderers(assetLibrary, scope = 'global', opts = {}) {
     rich_html: () => '',
 
     // 更多文章：标题 + 空卡片容器（带 mergeIntoFooter 锚点）。卡片由现有 more-articles 复制链路委托填充。
-    // paragraph 外层【无 style】——必须与 more-articles.js 的 PARAGRAPH_WRAPPER_OPEN 字节一致。
+    // paragraph 外层【无 style】——必须与 more-articles-footer.js 的 PARAGRAPH_WRAPPER_OPEN 字节一致。
     more_articles: (f) => {
       const title = String(f.title == null ? '' : f.title).trim();
       const parts = ['<section data-role="paragraph">'];

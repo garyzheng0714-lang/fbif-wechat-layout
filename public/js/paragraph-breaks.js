@@ -22,3 +22,26 @@ export function separatesWithBlankLines(paragraphs) {
   }
   return pairs === 0 || blank * 2 >= pairs;
 }
+
+// 公众号两个模板（fbif.js、foodtalks-series.js）的连续正文排紧：相邻两段正文（kind 在 bodyKinds 里，
+// 两边块名不同）都来自 Word/飞书、之间没有原文空段，且同属列表、同样式带 contextualSpacing，
+// 或段后、段前距都 ≤160 时不留 gap。
+export function isCompactDocxPair(a, b, bodyKinds) {
+  if (!a || !b) return false;
+  if (!bodyKinds.includes(a.k) || !bodyKinds.includes(b.k)) return false;
+  if (!a.fromDocx || !b.fromDocx || b.blankBefore) return false;
+  if (a.isList && b.isList) return true;
+  if (sameDocxStyle(a, b) && (a.contextualSpacing || b.contextualSpacing)) return true;
+  // 靠段距分段的稿（段与段之间不空行）每段都留空，小段距不算一组。
+  if (a.blankLineBreaks === false) return false;
+  const after = Number(a.spacing && a.spacing.after);
+  const before = Number(b.spacing && b.spacing.before);
+  return Number.isFinite(after) && after <= 160 &&
+    (!Number.isFinite(before) || before <= 160);
+}
+
+function sameDocxStyle(a, b) {
+  if (a.styleId && b.styleId) return a.styleId === b.styleId;
+  if (a.styleName && b.styleName) return a.styleName === b.styleName;
+  return false;
+}

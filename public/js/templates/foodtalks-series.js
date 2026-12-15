@@ -8,12 +8,14 @@
 //
 // 排版规范：飞书《策划文公众号排版标准》。核心差异——一级标题用「序号图 + 居中文字」呈现。
 
+// paragraph-breaks.js 别处都静态 import，这里也静态取，页面里只有一份。
+import { isCompactDocxPair } from '../paragraph-breaks.js';
 const assetQuery = new URL(import.meta.url).search;
-const engineModule = await import('../engine.js' + assetQuery);
 const {
   esc, escAttr, parseMdRuns, parseMdFrontmatter, markdownFileBlocks, markdownFileTitle, markdownPlainText, markdownImageLine,
-  convertRuns, looksLikeGifSource,
-} = engineModule;
+} = await import('../parser.js' + assetQuery);
+const { convertRuns } = await import('../punctuation.js' + assetQuery);
+const { looksLikeGifSource } = await import('../image-utils.mjs' + assetQuery);
 const behaviorModule = await import('../rule-behavior-foodtalks-series.js' + assetQuery);
 const {
   classifySeries, extractSeriesAuthorName, sectionImageUrl, isSiteArticleLayout, adaptSiteArticle,
@@ -29,7 +31,8 @@ const { groupImageSwipes, renderImageSwipe } = imageSwipeModule;
 const { renderTable: renderSharedTable } = tableModule;
 // 公众号编辑器认的字写法（leaf + textstyle 两层）：与 fbif 共用的中性模块，不套就会被编辑器事后清成默认 17 号。
 const wechatTextModule = await import('./shared/wechat-text.js' + assetQuery);
-const { wechatText, wechatLink, wechatCellText, wechatRichChannel } = wechatTextModule;
+const { wechatText, wechatLink, wechatTableRunRenderers, wechatRichChannel } = wechatTextModule;
+const { renderWechatBottomFooter } = await import('./shared/wechat-bottom-footer.js' + assetQuery);
 // 底部统一区块模型：中性编排器 + 系列专属渲染器（红线#19：系列(公众号)渲染器独立，
 // 不 import mp-blocks/site-blocks；只 import 中性的 block-render 编排层、rich-text-render 富文本层与 asset-library 解析）。
 const blockRenderModule = await import('../blocks/block-render.js' + assetQuery);
@@ -140,7 +143,7 @@ function moreArticlesTitle(f, sp) {
 // 系列底部区块渲染器（type → HTML）。复用本模板的 imageSection，保持与正文同一字节口径
 // （满宽 100%，区别于 FBIF mp-blocks 的 661px）。图片字段走素材库 {{asset#id}}；解析失败/为空
 // → 不渲染（对齐旧 buildSeriesFooterElems 跳过空选的语义）。more_articles 输出现有复制链路
-// 识别的两个锚点，卡片仍由 more-articles.js 非阻塞合成（红线 #9）。
+// 识别的两个锚点，卡片仍由 more-articles-footer.js 非阻塞合成（红线 #9）。
 function seriesBlockRenderers(sp, assetLibrary, scope) {
   const toUrl = (raw) => {
     const v = String(raw == null ? '' : raw).trim();
@@ -242,21 +245,6 @@ function renderRuns(runs, { size, color, sp }) {
 
 // ── 表格（统一表格样式，内联；表头底色读 table_header_bg，系列默认 #02396b）──
 // 格子里的字套公众号编辑器认的写法，字号颜色加粗跟格子走（shared/wechat-text.js）。
-function tableRunRenderers() {
-  return {
-    text(r, cell) {
-      if (r.type === 'txt') return wechatCellText(esc(r.text), cell, { bold: r.bold });
-      return '';
-    },
-    link(r, cell) {
-      if (r.type === 'link') {
-        const h = r.href || '';
-        return HTTP_RE.test(h) ? wechatCellText(esc(r.text), cell, { bold: r.bold, hrefAttr: escAttr(h) }) : wechatCellText(esc(r.text), cell, { bold: r.bold });
-      }
-      return '';
-    },
-  };
-}
 // 信息表（成品标准）：首行=标题文字+其余空 → 渲成跨整行的深蓝实心横幅（白字加粗居中、无内框）；
 // 列宽按 DOCX gridCol 比例（左窄右宽）走 colgroup + table-layout:fixed；正文格细灰边框居中、多行。
 function renderTable(elem, config) {
@@ -275,32 +263,12 @@ function renderTable(elem, config) {
     bannerHeader: true,
     outerBorder: true,
     cmsSurvival: true,
-    renderers: tableRunRenderers(),
+    renderers: wechatTableRunRenderers({ esc, escAttr }),
   });
 }
 
-// 连续正文紧凑判定（红线#18）：移植 fbif.js 的同名口径（不跨渲染器 import——红线#19），
-// 阈值 160 与 fbif 逐字一致。只作用于正文类块（p / ref-item）：Word 段距小、无空段、
-// contextualSpacing 列表、同样式时不留 gap；原文有空段（blankBefore）则恢复标准间距。
-function sameDocxStyle(a, b) {
-  if (!a || !b) return false;
-  if (a.styleId && b.styleId) return a.styleId === b.styleId;
-  if (a.styleName && b.styleName) return a.styleName === b.styleName;
-  return false;
-}
-function isCompactDocxPair(a, b) {
-  if (!a || !b) return false;
-  if ((a.k !== 'p' && a.k !== 'ref-item') || (b.k !== 'p' && b.k !== 'ref-item')) return false;
-  if (!a.fromDocx || !b.fromDocx || b.blankBefore) return false;
-  if (a.isList && b.isList) return true;
-  if (sameDocxStyle(a, b) && (a.contextualSpacing || b.contextualSpacing)) return true;
-  // 靠段距分段的稿（段与段之间不空行）每段都留空，小段距不算一组。
-  if (a.blankLineBreaks === false) return false;
-  const after = Number(a.spacing && a.spacing.after);
-  const before = Number(b.spacing && b.spacing.before);
-  return Number.isFinite(after) && after <= 160 &&
-    (!Number.isFinite(before) || before <= 160);
-}
+// 连续正文排紧（红线 18，判定在 paragraph-breaks.js）只看正文类块 p / ref-item。
+const COMPACT_BODY_KINDS = ['p', 'ref-item'];
 
 // ── 间距：默认每块后留 1 行空（gap）；紧凑成对例外不留 ──
 function gapAfter(e, next) {
@@ -318,7 +286,7 @@ function gapAfter(e, next) {
   if (e.k === 'credit' && next.k === 'credit') return false;   // 文末署名逐行紧贴（网站稿）
   if (e.k === 'ref-title') return false;                      // 「参考来源：」紧贴首条
   if (e.k === 'tip-item' && next.k === 'tip-item') return false;
-  if (isCompactDocxPair(e, next)) return false;               // 连续紧凑正文（红线#18）
+  if (isCompactDocxPair(e, next, COMPACT_BODY_KINDS)) return false; // 连续紧凑正文（红线#18）
   return true;
 }
 
@@ -557,22 +525,18 @@ export default {
     };
   },
 
-  // 整段底部由统一区块模型渲染（替代旧 buildSeriesFooterElems 的 body-concat）。
-  // engine.loadBaseFooterHtml 接管时调用；bottom_blocks 缺失/禁用返回 null → fallback footerUrl
-  // （系列 footerUrl='' → 空）。红线#19：seriesBlockRenderers 只在系列侧定义，engine 经此回调拿结果。
+  // 整段底部由统一区块模型渲染（替代旧 buildSeriesFooterElems 的 body-concat），骨架在 shared/wechat-bottom-footer.js；
+  // bottom_blocks 缺失/禁用返回 null → fallback footerUrl（系列 footerUrl='' → 空）。红线#19：seriesBlockRenderers 只在系列侧定义。
   renderBottomFooter(opts) {
-    const ac = (typeof window !== 'undefined' && window._activeConfig) || {};
     const mods = activeRuleModules();
-    const bb = mods.bottom_blocks;
-    if (!bb || typeof bb !== 'object' || bb.enabled === false) return null;
-    const scope = (typeof window !== 'undefined' && window._activeRulePack && window._activeRulePack.id) || 'foodtalks-series';
-    const ov = opts && Object.prototype.hasOwnProperty.call(opts, 'bottomBlocksOverride')
-      ? opts.bottomBlocksOverride
-      : ((typeof window !== 'undefined' && window._bottomBlocksOverride) || undefined);
-    const sp = styleProps((ac.config && typeof ac.config === 'object') ? ac.config : {});
-    // v2 双预设：来源决定原创/转载（v1 模块忽略 presetId，行为不变）。
-    const presetId = (opts && opts.isRepost) ? 'repost' : 'original';
-    const html = renderBottomBlocksHtml(bb, ov, seriesBlockRenderers(sp, mods.asset_library, scope), { presetId });
-    return { html, isV2: Number(bb.schema_version) >= 2 }; // isV2：engine 据此对 v2 跳过 applyRepostTransform（codex #4）
+    return renderWechatBottomFooter(opts, {
+      modules: mods,
+      defaultScope: 'foodtalks-series',
+      render({ module, override, scope, presetId }) {
+        const ac = (typeof window !== 'undefined' && window._activeConfig) || {};
+        const sp = styleProps((ac.config && typeof ac.config === 'object') ? ac.config : {});
+        return { html: renderBottomBlocksHtml(module, override, seriesBlockRenderers(sp, mods.asset_library, scope), { presetId }) };
+      },
+    });
   },
 };
