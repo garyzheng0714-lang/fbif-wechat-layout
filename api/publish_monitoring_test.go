@@ -716,3 +716,22 @@ func TestPublishMonitorAlertRelaySendsOversizedAlertAsAcceptedCard(t *testing.T)
 		t.Fatalf("要以卡片发给监控私聊：%s %s %s %.200s", got.MsgType, got.ReceiveID, gotQuery, got.Content)
 	}
 }
+
+// TestContribFailedHintNamesRealLines 告警里写的投稿线名要和管理接口认的一样：
+// 以前写「test 或 production」，照着调 /api/publish/contrib-jobs/production/… 回 404「没有这条投稿线」，正式线叫 prod。
+func TestContribFailedHintNamesRealLines(t *testing.T) {
+	status := currentPublishMonitoring(newPublishJobStore(t.TempDir()+"/jobs.json"), false, publishLineFailures{Contrib: 1}, time.Now())
+	action := status.AlertHints["contrib_failed:1"].Action
+	_, rest, ok := strings.Cut(action, "线是 ")
+	if !ok {
+		t.Fatalf("提示要写明线名：%q", action)
+	}
+	listed, _, _ := strings.Cut(rest, "）")
+	var want []string
+	for _, line := range contribAllLines {
+		want = append(want, line.name)
+	}
+	if got := strings.Split(listed, " 或 "); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("提示里的线名 %v 要和管理接口认的 %v 一样", got, want)
+	}
+}

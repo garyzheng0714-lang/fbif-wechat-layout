@@ -444,7 +444,7 @@ func finalizePublishMonitoring(status *publishMonitoringStatus) {
 				"调 GET /api/publish/flash-jobs/{编号} 看 error 和 failed_stage；修好后调 POST /api/publish/flash-jobs/{编号}/retry 重跑，发过的不会发第二条"}},
 		{status.ContribFailed > 0, fmt.Sprintf("contrib_failed:%d", status.ContribFailed), publishMonitoringAlert,
 			publishMonitoringHint{"有客户投稿连着 3 次没做成（排版、写进 FoodTalks 隐藏草稿或公开），或卡在要人看的地方（建草稿结果不确定、后台有人改过）",
-				"调 GET /api/publish/contrib-jobs/{线}/{编号} 看 error 和 failed_stage（线是 test 或 production）；修好后调 POST /api/publish/contrib-jobs/{线}/{编号}/retry 接着做，建过的草稿不会建第二篇"}},
+				"调 GET /api/publish/contrib-jobs/{线}/{编号} 看 error 和 failed_stage（线是 " + contribLineNames() + "）；修好后调 POST /api/publish/contrib-jobs/{线}/{编号}/retry 接着做，建过的草稿不会建第二篇"}},
 	}
 	signals = append(signals, status.loginSignals()...)
 	appendPublishMonitoringSignals(status, signals)

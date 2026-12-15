@@ -136,6 +136,49 @@ func TestRecoverRepostSubscribeCatchesUpSourcesAlreadyOverThreshold(t *testing.T
 	}
 }
 
+// TestRecoverRepostSubscribeSkipsSourcesFeedAlreadyAnswered Feed 回过话的号（202 等今天看啥确认、订阅失败、
+// 订上了但快速订阅没开成）重启不再交，等这个号再转一篇时再交。2026-12-14 起 13 个号每次发版都重交一遍，
+// 一天半交了 9 次，今天看啥每次都回「您还未关注」，重交没用。
+func TestRecoverRepostSubscribeSkipsSourcesFeedAlreadyAnswered(t *testing.T) {
+	env := newPublishTestEnv(t)
+	t.Setenv("SITE_OWN_ACCOUNTS", "FBIF食品饮料创新")
+	store := newPublishRepostSourceStore(filepath.Join(t.TempDir(), "repost.json"))
+	env.pipeline.repostSources = store
+	now := time.Now()
+	for _, name := range []string{"胖鲸头条", "盐财经", "投资界", "小食代"} {
+		for i := 1; i <= repostSubscribeThreshold; i++ {
+			if _, _, err := store.record(name, "https://mp.weixin.qq.com/s?__biz="+name+"&mid="+itoaRepost(i)+"&idx=1", "标题", 0, now); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	_ = store.markSubscribe("胖鲸头条", repostSubscribeAccepted, repostSubscribeFailed, "", "已向 Feed 提交：您还未关注", now)
+	_ = store.markSubscribe("盐财经", repostSubscribeFailed, repostSubscribeFailed, "", "订阅失败（HTTP 409）", now)
+	_ = store.markSubscribe("投资界", repostSubscribeSuccess, repostSubscribeFailed, "", "积分不足", now)
+	var subscribed []string
+	env.pipeline.subscribeFeedWechatArticle = func(_ context.Context, sourceName, _ string) error {
+		subscribed = append(subscribed, sourceName)
+		return errFeedSubscribeAccepted
+	}
+	for restart := 1; restart <= 3; restart++ {
+		env.pipeline.recoverRepostSourceSubscribe()
+	}
+	if strings.Join(subscribed, ",") != "小食代" {
+		t.Fatalf("重启只补从没交过的号，Feed 回过话的不重交：%v", subscribed)
+	}
+	subscribed = nil
+	env.pipeline.recordPublishedRepost(context.Background(), publishJob{
+		ID:                99,
+		Title:             "标题",
+		SourceName:        "FBIF食品饮料创新",
+		BlocksJSON:        `[{"k":"txt","text":"来源：胖鲸头条"}]`,
+		OriginalSourceURL: "https://mp.weixin.qq.com/s?__biz=胖鲸头条&mid=99&idx=1",
+	})
+	if strings.Join(subscribed, ",") != "胖鲸头条" {
+		t.Fatalf("这个号再转一篇时照样再交：%v", subscribed)
+	}
+}
+
 // TestRepostSubscribeSendsHTTPSToFeed 阅读原文记下的是 http:// 链接，Feed 只收 https://mp.weixin.qq.com，
 // 2026-10-19 起联商网、咖门、中国企业家杂志每次都 400「source_name and wechat article url are required」。
 func TestRepostSubscribeSendsHTTPSToFeed(t *testing.T) {

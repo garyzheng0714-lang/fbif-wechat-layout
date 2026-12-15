@@ -17,7 +17,8 @@ import (
 // 自家号转发外部公众号：先查 Feed 订阅源，没有再走 TikHub 广域搜。
 // 查到原文只记账，不立刻订阅；同一公众号累计转发满 3 篇且有微信链接，才向 Feed 订阅（2026-11-01 用户：「5 次有点严格，3 次吧」），
 // 并请 Feed 顺手开快速订阅（2026-11-02 用户：「满三次自动快速订阅」）。
-// 启动恢复会把已满阈值、还没订上或快速订阅还没开成的号都排进订阅，所以改阈值、改规则后已满的号重启即补。
+// 启动恢复只补从没交过的号（改阈值、加快速订阅后已满的号重启即补）和停在订阅中的；Feed 回过话的
+// （等今天看啥确认、订阅失败、快速订阅没开成）等这个号再转一篇时再交，不随发版重启重交。
 
 const (
 	repostSubscribeThreshold         = 3
@@ -34,11 +35,11 @@ const (
 )
 
 // errFeedFastPending Feed 回 200 订上了，但快速订阅没开成（今天看啥积分不够、核对没过，或 Feed 没回结果）；
-// 订阅记成功、快速订阅记失败，下次重启或这个号再转一篇时再交（已开的 Feed 不再扣分）。
+// 订阅记成功、快速订阅记失败，这个号再转一篇时再交（已开的 Feed 不再扣分）。
 var errFeedFastPending = errors.New("已订阅，快速订阅没开成")
 
 // errFeedSubscribeAccepted Feed 回 202：今天看啥收下了、还没确认关注，号也还没进 Feed；
-// 不算失败，下次重启或这个号再转一篇时照样再提交，确认了才回 200。
+// 不算失败，这个号再转一篇时照样再提交，确认了才回 200。
 var errFeedSubscribeAccepted = errors.New("已向 Feed 提交")
 
 type publishRepostArticle struct {
@@ -198,11 +199,24 @@ func (s *publishRepostSourceStore) pendingSubscribe() []publishRepostSource {
 	}
 	var out []publishRepostSource
 	for _, src := range doc.Sources {
-		if src.readyToSubscribe() || src.stuckSubscribing() {
+		if (src.readyToSubscribe() && !src.answeredByFeed()) || src.stuckSubscribing() {
 			out = append(out, src)
 		}
 	}
 	return out
+}
+
+// answeredByFeed Feed 对上次提交回过话：202 等今天看啥确认、订阅失败、订上了但快速订阅没开成。
+// 重启不重交，等这个号再转一篇时再交。2026-12-14 起 13 个号每次发版重启都重交，一天半各交 9 次，
+// 今天看啥每次都回「您还未关注」，重交没用。
+func (src publishRepostSource) answeredByFeed() bool {
+	switch src.SubscribeState {
+	case repostSubscribeAccepted, repostSubscribeFailed:
+		return true
+	case repostSubscribeSuccess:
+		return src.FastState == repostSubscribeFailed
+	}
+	return false
 }
 
 // stuckSubscribing 订阅请求发出后进程退出，状态停在 subscribing；只在启动恢复时捞回来重交（Feed 订阅幂等）。

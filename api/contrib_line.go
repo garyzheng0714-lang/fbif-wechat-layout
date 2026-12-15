@@ -54,6 +54,15 @@ var (
 	contribAllLines = []contribLine{contribLineTest, contribLineProd}
 )
 
+// contribLineNames 管理接口认的线名，告警提示照这个写（以前手写成 production，照着调回 404）。
+func contribLineNames() string {
+	names := make([]string, 0, len(contribAllLines))
+	for _, line := range contribAllLines {
+		names = append(names, line.name)
+	}
+	return strings.Join(names, " 或 ")
+}
+
 const contribSiteHost = "mp.foodtalks.cn" // 投稿系统的网址（两个站同一个域名，测试站挂在 /test 下）
 
 func (l contribLine) token() string { return strings.TrimSpace(os.Getenv(l.tokenEnv)) }
