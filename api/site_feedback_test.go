@@ -53,7 +53,7 @@ func newFakeSiteFeedback(t *testing.T) *fakeSiteFeedback {
 			return
 		}
 		ts, _ := strconv.ParseInt(h.ts, 10, 64)
-		if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/json" || h.sig != signPublishStatusCallback(feedbackTestSecret, h.id, ts, raw) {
+		if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/json" || h.sig != signWebhook([]byte(feedbackTestSecret), h.id, ts, raw) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}

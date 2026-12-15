@@ -158,45 +158,20 @@ func (s *publishEditReportStore) put(rec publishEditReportRecord) error {
 	if err != nil {
 		return err
 	}
-	body = append(body, '\n')
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
-		return fmt.Errorf("创建手改周报目录失败: %w", err)
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(s.path), ".publish-edit-report-*.tmp")
-	if err != nil {
-		return fmt.Errorf("创建手改周报临时文件失败: %w", err)
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(body); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmpName, s.path)
+	return writeDurableFile(s.path, ".publish-edit-report-*.tmp", append(body, '\n'), 0o700)
 }
 
 // publishEditReportLastWeek now 之前的最后一整周：周一 0 点到下周一 0 点（北京时间）。
 func publishEditReportLastWeek(now time.Time) (time.Time, time.Time) {
-	local := now.In(publishSiteTimeZone)
+	local := now.In(beijing)
 	offset := (int(local.Weekday()) + 6) % 7 // 周一 = 0
-	monday := time.Date(local.Year(), local.Month(), local.Day()-offset, 0, 0, 0, 0, publishSiteTimeZone)
+	monday := time.Date(local.Year(), local.Month(), local.Day()-offset, 0, 0, 0, 0, beijing)
 	return monday.AddDate(0, 0, -7), monday
 }
 
 // publishEditReportWeekFromParam 接口里的 week=YYYY-MM-DD 必须是周一。
 func publishEditReportWeekFromParam(value string) (time.Time, time.Time, error) {
-	start, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(value), publishSiteTimeZone)
+	start, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(value), beijing)
 	if err != nil {
 		return time.Time{}, time.Time{}, errors.New("week 要写成 YYYY-MM-DD")
 	}
@@ -225,8 +200,8 @@ func publishEditReportEligible(job publishJob, start, end time.Time) bool {
 // 个别读不到的记数跳过；已在 FoodTalks 下线的不算。
 func (p *publishPipeline) buildPublishEditReport(ctx context.Context, start, end time.Time) (publishEditReport, error) {
 	report := publishEditReport{
-		WeekStart: start.In(publishSiteTimeZone).Format("2006-01-02"),
-		WeekEnd:   end.In(publishSiteTimeZone).AddDate(0, 0, -1).Format("2006-01-02"),
+		WeekStart: start.In(beijing).Format("2006-01-02"),
+		WeekEnd:   end.In(beijing).AddDate(0, 0, -1).Format("2006-01-02"),
 	}
 	jobs, err := p.store.all()
 	if err != nil {
@@ -383,7 +358,7 @@ func (p *publishPipeline) sendPublishEditReport(ctx context.Context, target publ
 func (p *publishPipeline) deliverPublishEditReport(ctx context.Context, start, end time.Time, actor string, force bool) (publishEditReportRecord, publishEditReport, error) {
 	p.editReportMu.Lock()
 	defer p.editReportMu.Unlock()
-	week := start.In(publishSiteTimeZone).Format("2006-01-02")
+	week := start.In(beijing).Format("2006-01-02")
 	nowT := pipelineNow(p)
 	if nowT.Before(end) {
 		// 提前发会把没过完的一周记成已发，到周一定时任务就跳过了，后半周的稿永远不统计。
@@ -555,7 +530,7 @@ func (p *publishPipeline) retirePublishEditReportLeftovers(current time.Time) {
 		log.Printf("publish: 读取手改周报记录失败：%v", err)
 		return
 	}
-	week := current.In(publishSiteTimeZone).Format("2006-01-02")
+	week := current.In(beijing).Format("2006-01-02")
 	now := pipelineNow(p).Format(time.RFC3339)
 	target, targetErr := p.publishEditReportTargetNow()
 	for _, rec := range records {

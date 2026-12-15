@@ -83,11 +83,6 @@ func loadOpsPolicy(line, site string) opsPolicy {
 	return cfg
 }
 
-func opsNewEnough(created string, now time.Time) bool {
-	start, err := time.Parse(time.RFC3339, created)
-	return err == nil && !start.After(now) && now.Sub(start) <= publishAutoPublishMaxAge
-}
-
 type reviewEvidence struct {
 	risk, created  string
 	first, retried bool
@@ -112,7 +107,7 @@ func (ev reviewEvidence) grade(now time.Time) machineReview {
 		return machineReview{reviewHold, "这篇稿以前进过审核，请人工确认"}
 	case ev.retried:
 		return machineReview{reviewHold, "这篇稿补跑或重试过，请人工确认"}
-	case !opsNewEnough(ev.created, now):
+	case !withinAutoPublishAge(ev.created, now):
 		return machineReview{reviewHold, "建单时间不在最近 24 小时内"}
 	}
 	return machineReview{reviewPass, "首次审核通过，风险检查通过，未发现重复"}

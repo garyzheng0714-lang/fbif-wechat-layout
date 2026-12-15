@@ -1,16 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"fmt"
 	"html"
-	"io"
 	"log"
-	"net/http"
-	"net/url"
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -22,12 +15,9 @@ import (
 
 const (
 	tikhubSearchPath     = "/api/v1/wechat_search/v2/fetch_search"
-	defaultTikhubAPIBase = "https://api.tikhub.dev"
 	tikhubLookupTimeout  = 70 * time.Second
-	tikhubRequestTimeout = 30 * time.Second
 	tikhubSearchMaxPages = 2
 	repostBodyMaxFetches = 4
-	tikhubSuccessCode    = 200
 )
 
 var (
@@ -35,18 +25,6 @@ var (
 	htmlTagRe                   = regexp.MustCompile(`<[^>]*>`)
 	ghUsernameRe                = regexp.MustCompile(`^gh_[A-Za-z0-9_]+$`)
 )
-
-func tikhubAPIBase() string {
-	base := strings.TrimRight(strings.TrimSpace(os.Getenv("TIKHUB_API_BASE_URL")), "/")
-	if base == "" {
-		return defaultTikhubAPIBase
-	}
-	return base
-}
-
-func tikhubAPIKey() string {
-	return strings.TrimSpace(os.Getenv("TIKHUB_API_KEY"))
-}
 
 // defaultLookupWechatOriginalArticle 先按本稿标题、再按正文第一句搜一搜。标题和作者都对上直接用；
 // FBIF 转载常改标题（2026-10-14：#255/#274/#275/#277 编辑都在 FoodTalks 后台手改成原标题），
@@ -163,81 +141,6 @@ type wechatWorkItem struct {
 	Author string
 }
 
-func tikhubPOST(ctx context.Context, path string, payload any) (any, error) {
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return nil, err
-	}
-	return tikhubRequest(ctx, http.MethodPost, path, bytes.NewReader(raw))
-}
-
-func tikhubGET(ctx context.Context, path string, query url.Values) (any, error) {
-	return tikhubRequest(ctx, http.MethodGet, path+"?"+query.Encode(), nil)
-}
-
-func tikhubRequest(ctx context.Context, method, path string, reqBody io.Reader) (any, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	reqCtx, cancel := context.WithTimeout(ctx, tikhubRequestTimeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, method, tikhubAPIBase()+path, reqBody)
-	if err != nil {
-		return nil, err
-	}
-	if reqBody != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; FBIF-layout/1.0)")
-	req.Header.Set("Authorization", "Bearer "+tikhubAPIKey())
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	body, err := readBoundedBody(resp.Body, maxArticlePageBytes)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
-	}
-	var parsed struct {
-		Code int             `json:"code"`
-		Msg  string          `json:"message_zh"`
-		Data json.RawMessage `json:"data"`
-	}
-	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, err
-	}
-	if parsed.Code != tikhubSuccessCode {
-		if strings.TrimSpace(parsed.Msg) != "" {
-			return nil, fmt.Errorf("%s", parsed.Msg)
-		}
-		return nil, fmt.Errorf("TikHub 返回 %d", parsed.Code)
-	}
-	return decodeTikhubData(parsed.Data), nil
-}
-
-func decodeTikhubData(raw json.RawMessage) any {
-	raw = bytes.TrimSpace(raw)
-	if len(raw) == 0 || string(raw) == "null" {
-		return nil
-	}
-	if raw[0] == '"' {
-		var inner string
-		if json.Unmarshal(raw, &inner) == nil {
-			return decodeTikhubData([]byte(inner))
-		}
-	}
-	var v any
-	if json.Unmarshal(raw, &v) != nil {
-		return nil
-	}
-	return v
-}
-
 func collectWechatWorkItems(v any) []wechatWorkItem {
 	var out []wechatWorkItem
 	seen := map[string]bool{}
@@ -318,68 +221,6 @@ func firstWechatURL(v any) string {
 		}
 	}
 	return ""
-}
-
-func firstString(m map[string]any, keys ...string) string {
-	for _, key := range keys {
-		s, ok := m[key].(string)
-		if !ok {
-			continue
-		}
-		s = strings.TrimSpace(s)
-		if s != "" {
-			return s
-		}
-	}
-	return ""
-}
-
-func nestedMap(m map[string]any, keys ...string) (map[string]any, bool) {
-	for _, key := range keys {
-		child, ok := m[key].(map[string]any)
-		if ok {
-			return child, true
-		}
-	}
-	return nil, false
-}
-
-func tikhubString(v any, keys ...string) string {
-	m, ok := v.(map[string]any)
-	if !ok {
-		return ""
-	}
-	return firstString(m, keys...)
-}
-
-func tikhubFlag(v any, keys ...string) bool {
-	m, ok := v.(map[string]any)
-	if !ok {
-		return false
-	}
-	for _, key := range keys {
-		if _, exists := m[key]; exists {
-			return jsonFlagTrue(m[key])
-		}
-	}
-	return false
-}
-
-func jsonFlagTrue(v any) bool {
-	switch n := v.(type) {
-	case bool:
-		return n
-	case float64:
-		return n != 0
-	case json.Number:
-		i, err := n.Int64()
-		return err == nil && i != 0
-	case string:
-		s := strings.ToLower(strings.TrimSpace(n))
-		return s == "true" || s == "1"
-	default:
-		return false
-	}
 }
 
 func stripSearchHighlight(v string) string {

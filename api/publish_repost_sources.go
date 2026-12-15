@@ -26,7 +26,6 @@ const (
 	// Feed 订上后还要查、开、再查今天看啥的快速订阅，一次要十几秒（2026-11-02 8 秒超时把全球烘焙指南打断在核对那一步）；
 	// 后台异步跑，放到 50 秒，仍短于网关默认的 60 秒。
 	feedOriginalArticleSubscribeTO = 50 * time.Second
-	repostSubscribeIdle            = ""
 	repostSubscribePending         = "pending"
 	repostSubscribeSubscribing     = "subscribing"
 	repostSubscribeAccepted        = "accepted"
@@ -76,7 +75,7 @@ func publishRepostSourcesPath(jobsPath string) string {
 	if strings.TrimSpace(jobsPath) != "" {
 		return filepath.Join(filepath.Dir(jobsPath), "publish-repost-sources.json")
 	}
-	return filepath.Join("data", "publish-repost-sources.json")
+	return filepath.Join(defaultDataDir, "publish-repost-sources.json")
 }
 
 func newPublishRepostSourceStore(path string) *publishRepostSourceStore {
@@ -275,54 +274,26 @@ func (s *publishRepostSourceStore) writeLocked(doc publishRepostSourcesDoc) erro
 	if s.path == "" {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(s.path), 0755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(s.path), ".publish-repost-sources-*.json")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	enc := json.NewEncoder(tmp)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(doc); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
-		return err
-	}
-	return os.Rename(tmpName, s.path)
+	return writeDurableJSON(s.path, ".publish-repost-sources-*.json", doc)
 }
 
 func defaultSubscribeFeedWechatArticle(ctx context.Context, sourceName, articleURL string) error {
-	token := strings.TrimSpace(os.Getenv("PUBLISH_SYNC_SERVICE_TOKEN"))
-	if token == "" {
-		return fmt.Errorf("同步服务令牌未配置")
-	}
-	base := foodTalksFeedBaseURL()
-	payload, err := json.Marshal(map[string]any{
-		"source_name": strings.TrimSpace(sourceName),
-		"url":         strings.TrimSpace(articleURL),
-		"fast":        true,
-	})
-	if err != nil {
-		return err
-	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	reqCtx, cancel := context.WithTimeout(ctx, feedOriginalArticleSubscribeTO)
 	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, base+feedOriginalArticleSubscribePath, strings.NewReader(string(payload)))
+	req, err := newFeedRequest(reqCtx, feedOriginalArticleSubscribePath, map[string]any{
+		"source_name": strings.TrimSpace(sourceName),
+		"url":         strings.TrimSpace(articleURL),
+		"fast":        true,
+	})
+	if errors.Is(err, errFeedTokenMissing) {
+		return fmt.Errorf("同步服务令牌未配置")
+	}
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("X-Publish-Sync-Token", token)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("订阅接口不可达: %w", err)

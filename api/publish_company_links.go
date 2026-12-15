@@ -311,27 +311,6 @@ func injectOneCompanyLink(contentHTML string, m siteCompanyMatch) string {
 	return b.String()
 }
 
-// parseTagName 从 "<tag attr...>" / "</tag>" 里取小写标签名；注释/doctype 返回空。
-func parseTagName(tag string) (name string, closing bool) {
-	inner := strings.TrimSuffix(strings.TrimPrefix(tag, "<"), ">")
-	inner = strings.TrimSpace(inner)
-	if strings.HasPrefix(inner, "!") || strings.HasPrefix(inner, "?") {
-		return "", false
-	}
-	if strings.HasPrefix(inner, "/") {
-		closing = true
-		inner = strings.TrimSpace(inner[1:])
-	}
-	for j := 0; j < len(inner); j++ {
-		c := inner[j]
-		if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '/' {
-			inner = inner[:j]
-			break
-		}
-	}
-	return strings.ToLower(inner), closing
-}
-
 // companyLinkHTML CMS「小工具箱」同款链接形态（news/48190 成品 DOM 逐属性对齐）：
 // class/data-* 供前台识别公司关联，target=_blank 满足规范「一定要新窗口打开」。
 func companyLinkHTML(m siteCompanyMatch) string {

@@ -66,68 +66,6 @@ func TestLateCanonicalDuplicateBecomesSupersededWinnerReference(t *testing.T) {
 	}
 }
 
-func TestStructuredSupplierShortAliasesResolveBeforeCreatingJob(t *testing.T) {
-	store := newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json"))
-	canonicalURL := "https://mp.weixin.qq.com/s?__biz=MzStructured&mid=9&idx=1"
-	pipeline := &publishPipeline{
-		store: store,
-		fetch: func(context.Context, string) (publishFetchedArticle, error) {
-			return publishFetchedArticle{Title: "身份解析", SourceName: "FBIF", CanonicalURL: canonicalURL, BlocksJSON: testPublishBlocksJSON}, nil
-		},
-		spawn: func(func()) {},
-		now:   time.Now,
-	}
-	input := officialPublishInput{
-		Title: "供应商正文", SourceName: "FBIF", ContentHTML: "<p>供应商提供的完整正文内容。</p>",
-	}
-	input.URL = "https://mp.weixin.qq.com/s/short-a"
-	first, created, err := pipeline.submitSupplier(input)
-	if err != nil || !created {
-		t.Fatalf("first submit: job=%+v created=%v err=%v", first, created, err)
-	}
-	input.URL = "https://mp.weixin.qq.com/s/short-b"
-	second, created, err := pipeline.submitSupplier(input)
-	if err != nil || created || second.ID != first.ID {
-		t.Fatalf("second alias must reuse winner: first=%+v second=%+v created=%v err=%v", first, second, created, err)
-	}
-	jobs, err := store.all()
-	if err != nil || len(jobs) != 1 || jobs[0].ContentSource != publishContentSupplier {
-		t.Fatalf("structured canonical jobs=%+v err=%v", jobs, err)
-	}
-}
-
-func TestLateOfficialContentCanRestartFailedExistingDraft(t *testing.T) {
-	store := newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json"))
-	pipeline := &publishPipeline{store: store, spawn: func(func()) {}, now: time.Now}
-	input := officialPublishInput{
-		URL: testPublishSourceURL, Title: "供应商版本", SourceName: "FBIF",
-		ContentHTML: "<p>供应商提供的正文。</p>",
-	}
-	job, _, err := pipeline.submitSupplier(input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	job, err = store.update(job.ID, func(current *publishJob) {
-		current.Stage = publishStageFailed
-		current.FailedStage = publishStageStaging
-		current.FoodTalksNewsID = 88
-		current.StagingIntentKey = "foodtalks-create:job-1"
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	input.Title = "官方版本"
-	input.ContentHTML = "<p>官方接口提供的更高权威正文。</p>"
-	updated, created, err := pipeline.submitOfficial(input)
-	if err != nil || created {
-		t.Fatalf("official merge: job=%+v created=%v err=%v", updated, created, err)
-	}
-	if updated.Stage != publishStageRendering || updated.ContentSource != publishContentOfficial ||
-		updated.ContentVersion != job.ContentVersion+1 || updated.PendingContentHash != "" || updated.ContentConflict {
-		t.Fatalf("failed existing draft did not restart safely: %+v", updated)
-	}
-}
-
 const testPublishSourceURL = "https://mp.weixin.qq.com/s?__biz=MzTest&mid=123&idx=1&sn=test-signature"
 
 // 测试用中立 Block[]：一段正文 + 两张 mmbiz 图（第一张兼任封面兜底）。
@@ -346,6 +284,11 @@ func successfulPublishRenderResult(html string, rule publishResolvedRule) publis
 	}
 }
 
+// submit 按 site-sync 的默认参数（网站规则包、无分类元数据）建单，测试里代替 HTTP 入口。
+func (p *publishPipeline) submit(sourceURL string) (publishJob, bool, error) {
+	return p.submitWithRulePackAndMetadataContext(context.Background(), sourceURL, sitePublishRulePackID, "", "", "", "")
+}
+
 func newPublishTestEnv(t *testing.T) *publishTestEnv {
 	t.Helper()
 	t.Setenv(runtimeConfigSchemaEnv, runtimeConfigSchemaVersion)
@@ -482,81 +425,8 @@ func TestPublishRenderRetryUsesLatestRuleAtRetryTime(t *testing.T) {
 func TestValidatePublishRenderResultRejectsMalformedRuleHash(t *testing.T) {
 	result := successfulPublishRenderResult(testPublishRenderedHTML, testPublishResolvedRule())
 	result.ResolvedRule.ConfigHash = "sha256:old"
-	if err := validatePublishRenderResult(result); err == nil {
+	if err := validatePublishRenderResultForPack(result, sitePublishRulePackID); err == nil {
 		t.Fatal("不完整的规则指纹必须被拒绝")
-	}
-}
-
-func TestLateOfficialContentRebuildsExistingDraftWithoutCreatingDuplicate(t *testing.T) {
-	env := newPublishTestEnv(t)
-	job, _, err := env.pipeline.submit(testPublishSourceURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	before, err := env.store.byID(job.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	oldReviewVersion := publishReviewCardVersion(before)
-	if before.ContentSource != publishContentWebFetch || before.ContentVersion != 1 || before.ContentFrozenVersion != 1 {
-		t.Fatalf("initial content provenance=%+v", before)
-	}
-
-	official, created, err := env.pipeline.submitOfficial(officialPublishInput{
-		URL: testPublishSourceURL, Title: "官方标题", SourceName: "官方公众号",
-		ContentHTML: `<p>官方更正正文</p><img src="https://mmbiz.qpic.cn/a.jpg">`,
-		CoverURL:    "https://mmbiz.qpic.cn/a.jpg",
-	})
-	if err != nil || created {
-		t.Fatalf("official merge created=%v err=%v", created, err)
-	}
-	official, err = env.store.byID(official.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if official.ID != before.ID || official.FoodTalksNewsID != before.FoodTalksNewsID || official.Stage != publishStageAwaitingReview {
-		t.Fatalf("official merge must reuse job/draft: before=%+v after=%+v", before, official)
-	}
-	if official.ContentSource != publishContentOfficial || official.ContentVersion != 2 ||
-		official.ContentFrozenVersion != 2 || official.ContentHash == before.ContentHash {
-		t.Fatalf("official provenance/version not advanced: before=%+v after=%+v", before, official)
-	}
-	if publishReviewCardVersion(official) == oldReviewVersion {
-		t.Fatal("late authoritative content must invalidate the old review card version")
-	}
-	if createN, updateN := env.ft.counts(); createN != 1 || updateN != 1 {
-		t.Fatalf("must update the existing draft, not create another: create=%d update=%d", createN, updateN)
-	}
-}
-
-func TestLateOfficialContentAfterPublishIsPersistedAsConflictWithoutOverwrite(t *testing.T) {
-	env := newPublishTestEnv(t)
-	job, _, err := env.pipeline.submit(testPublishSourceURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	env.ft.mu.Lock()
-	env.ft.forbidPublish = false
-	env.ft.mu.Unlock()
-	ready, _ := env.store.byID(job.ID)
-	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "ou_reviewer", publishReviewCardVersion(ready)); err != nil {
-		t.Fatal(err)
-	}
-	published, _ := env.store.byID(job.ID)
-
-	merged, created, err := env.pipeline.submitOfficial(officialPublishInput{
-		URL: testPublishSourceURL, Title: "发布后到达的官方版本", SourceName: "官方公众号",
-		ContentHTML: `<p>不能静默覆盖的正文</p>`, CoverURL: "https://mmbiz.qpic.cn/a.jpg",
-	})
-	if err != nil || created {
-		t.Fatalf("created=%v err=%v", created, err)
-	}
-	if merged.Stage != publishStagePublished || merged.ContentVersion != published.ContentVersion ||
-		!merged.ContentConflict || merged.PendingContentSource != publishContentOfficial || merged.PendingContentHash == "" {
-		t.Fatalf("late published conflict was not preserved safely: %+v", merged)
-	}
-	if createN, updateN := env.ft.counts(); createN != 1 || updateN != 1 {
-		t.Fatalf("late conflict must not call FoodTalks: create=%d update=%d", createN, updateN)
 	}
 }
 

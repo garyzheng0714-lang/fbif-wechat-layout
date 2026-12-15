@@ -13,8 +13,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,7 +21,6 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -35,14 +32,10 @@ import (
 const maxExternalCoverUploadBytes = 10 << 20
 
 func externalDistributionEditSig(jobID int64) string {
-	secret := strings.TrimSpace(os.Getenv("AUTH_SESSION_SECRET"))
-	if secret == "" || jobID <= 0 {
+	if jobID <= 0 {
 		return ""
 	}
-	derived := sha256.Sum256(append([]byte("fbif-distribution-edit\x00"), []byte(secret)...))
-	mac := hmac.New(sha256.New, derived[:])
-	mac.Write([]byte("distribution-edit:" + strconv.FormatInt(jobID, 10)))
-	return hex.EncodeToString(mac.Sum(nil))
+	return linkSignature("distribution-edit", strconv.FormatInt(jobID, 10))
 }
 
 func externalDistributionEditSigValid(jobID int64, token string) bool {

@@ -191,7 +191,7 @@ func (d *distributionCache[T]) store(items []T) error {
 	now := time.Now().UTC()
 	if d.path != "" {
 		doc, _ := json.MarshalIndent(map[string]any{"refreshed_at": now.Format(time.RFC3339), d.key: items}, "", "  ")
-		if writeErr := writeDistributionCacheFile(d.path, append(doc, '\n')); writeErr != nil {
+		if writeErr := writeDurableFile(d.path, "."+filepath.Base(d.path)+"-*.tmp", append(doc, '\n'), 0o700); writeErr != nil {
 			log.Printf("publish: %s写不进本地（%s）：%v", d.what, d.path, writeErr)
 		}
 	}
@@ -388,23 +388,4 @@ func fetchDistributionPlatforms(ctx context.Context) ([]distributionPlatformInfo
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	return newDistributionRobotClient(cfg).Platforms(ctx)
-}
-
-func writeDistributionCacheFile(path string, body []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(body); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
 }

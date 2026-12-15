@@ -15,6 +15,12 @@ const (
 // 卡了一天以上（重试、补跑）才进站的稿停在待审核等人确认，免得旧闻直接上站。
 const publishAutoPublishMaxAge = 24 * time.Hour
 
+// withinAutoPublishAge at（RFC3339）不晚于 now、离 now 不超过 publishAutoPublishMaxAge；解析不了算不新。
+func withinAutoPublishAge(at string, now time.Time) bool {
+	start, err := time.Parse(time.RFC3339, at)
+	return err == nil && !start.After(now) && now.Sub(start) <= publishAutoPublishMaxAge
+}
+
 // publishFirstReviewEntry 在进入待审核前调用：从未进过待审核、从未发过审核卡、从未有审核记录，
 // 才算新同步稿第一次进审核。ReviewEnteredAt 由存储层在第一次进审核时盖章，卡没发出去也算进过
 // （2026-12-01 Codex 复审：只看卡片字段时，发卡失败的稿重排后会被当新稿自动公开）。
@@ -31,7 +37,7 @@ func publishAutoPublishEligible(j *publishJob, now time.Time) bool {
 	if !publishFirstReviewEntry(j) || !publishJobOnMainSite(*j) || publishJobIsAutoReprint(*j) {
 		return false
 	}
-	return opsNewEnough(j.CreatedAt, now)
+	return withinAutoPublishAge(j.CreatedAt, now)
 }
 
 func (p *publishPipeline) autoPublishEnabled() bool {

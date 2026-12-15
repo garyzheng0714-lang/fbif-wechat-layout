@@ -131,7 +131,7 @@ func TestRecoverRepostSubscribeCatchesUpSourcesAlreadyOverThreshold(t *testing.T
 			t.Fatalf("%s 应订上并开快速订阅：state=%q fast=%q", name, src.SubscribeState, src.FastState)
 		}
 	}
-	if src, _, _ := store.byKey("盐财经"); src.SubscribeState != repostSubscribeIdle {
+	if src, _, _ := store.byKey("盐财经"); src.SubscribeState != "" {
 		t.Fatalf("没满 3 篇不应订阅：state=%q", src.SubscribeState)
 	}
 }

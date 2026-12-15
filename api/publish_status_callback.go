@@ -16,11 +16,8 @@ package main
 //   - 只有送达、放弃、410 才写盘（每次送达多写一次任务库）；进程重启后，没送达的按盘上 seq 补推。
 
 import (
-	"bytes"
 	"context"
-	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -29,7 +26,6 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -72,14 +68,6 @@ type publishStatusCallback struct {
 	State        string          `json:"state,omitempty"` // "" / dead_letter / gone
 	StateAt      string          `json:"state_at,omitempty"`
 	Error        string          `json:"error,omitempty"`
-}
-
-// foodTalksFeedBaseURL 资讯订阅的地址（FOODTALKS_FEED_BASE_URL，没配就是正式域名），不带结尾斜杠。
-func foodTalksFeedBaseURL() string {
-	if base := strings.TrimRight(strings.TrimSpace(os.Getenv("FOODTALKS_FEED_BASE_URL")), "/"); base != "" {
-		return base
-	}
-	return defaultFoodTalksFeedBase
 }
 
 // publishStatusCallbackTarget 校验调用方给的回调地址：只许和资讯订阅同一个源（协议 + 域名 + 端口），
@@ -179,18 +167,6 @@ func publishStatusCallbackBody(eventType string, jobID, seq int64, queuedAt stri
 // publishStatusCallbackMessageID webhook-id：文章 layout-job-<编号>-<版>，快讯 layout-flash-<编号>-<版>。
 func publishStatusCallbackMessageID(prefix string, jobID, seq int64) string {
 	return fmt.Sprintf("%s-%d-%d", prefix, jobID, seq)
-}
-
-// signPublishStatusCallback Standard Webhooks 的对称签名：v1,base64(HMAC-SHA256(密钥, "id.时间戳.请求体"))。
-func signPublishStatusCallback(secret, msgID string, timestamp int64, body []byte) string {
-	return signStatusCallbackKey([]byte(secret), msgID, timestamp, body)
-}
-
-func signStatusCallbackKey(key []byte, msgID string, timestamp int64, body []byte) string {
-	mac := hmac.New(sha256.New, key)
-	fmt.Fprintf(mac, "%s.%d.", msgID, timestamp)
-	mac.Write(body)
-	return "v1," + base64.StdEncoding.EncodeToString(mac.Sum(nil))
 }
 
 // ---- 发送器 ----
@@ -390,15 +366,10 @@ func (c *publishStatusCallbacks) deliver(ctx context.Context, e publishStatusCal
 	}
 	msgID := publishStatusCallbackMessageID(c.idPrefix, e.jobID, e.seq)
 	timestamp := c.now().Unix()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.url, bytes.NewReader(body))
+	req, err := newSignedWebhookRequest(ctx, e.url, "FBIF-layout-status-callback/1", key, msgID, timestamp, body)
 	if err != nil {
 		return publishStatusCallbackFailed, 0, "请求生成失败：" + err.Error()
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "FBIF-layout-status-callback/1")
-	req.Header.Set("webhook-id", msgID)
-	req.Header.Set("webhook-timestamp", strconv.FormatInt(timestamp, 10))
-	req.Header.Set("webhook-signature", signStatusCallbackKey(key, msgID, timestamp, body))
 	resp, err := c.client.Do(req)
 	if err != nil {
 		peer := c.peer

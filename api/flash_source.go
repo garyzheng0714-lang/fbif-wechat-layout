@@ -6,13 +6,11 @@ package main
 // 没口令或不对 401、没配口令 503、没给编号 400、没这篇 404、库出错 503。
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 )
@@ -124,19 +122,15 @@ func parseFlashTime(raw string) (time.Time, bool) {
 
 // fetchFlashSource 取一篇。404 回 errFlashSourceNotFound（不重试），其余失败都可以过会儿再试。
 func fetchFlashSource(ctx context.Context, articleID string) (flashSourceDoc, error) {
-	token := strings.TrimSpace(os.Getenv(publishSyncServiceTokenEnv))
-	if token == "" {
-		return flashSourceDoc{}, errors.New("没配资讯订阅的服务口令（" + publishSyncServiceTokenEnv + "）")
-	}
-	body, _ := json.Marshal(map[string]string{"article_id": articleID})
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, foodTalksFeedBaseURL()+flashSourcePath, bytes.NewReader(body))
+	req, err := newFeedRequest(ctx, flashSourcePath, map[string]string{"article_id": articleID})
+	if errors.Is(err, errFeedTokenMissing) {
+		return flashSourceDoc{}, errors.New("没配资讯订阅的服务口令（" + publishSyncServiceTokenEnv + "）")
+	}
 	if err != nil {
 		return flashSourceDoc{}, err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(publishSyncServiceHeader, token)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return flashSourceDoc{}, fmt.Errorf("连不上资讯订阅：%w", err)

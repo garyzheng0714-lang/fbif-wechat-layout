@@ -240,23 +240,23 @@ func TestReviewSquareCoverPrefersEditorChoice(t *testing.T) {
 	var fetched string
 	page := `var msg_cdn_url = "https://mmbiz.qpic.cn/wide/0?wx_fmt=jpeg";
 var cdn_url_1_1 = "https://mmbiz.qpic.cn/sz_mmbiz_jpg/square/0?wx_fmt=jpeg";`
-	got := reviewSquareCoverURL(context.Background(), job, func(_ context.Context, raw string) (string, string, error) {
+	got := reviewSquareCoverURL(context.Background(), job, func(_ context.Context, raw string, _ articlePageOptions) ([]byte, string, error) {
 		fetched = raw
-		return page, raw, nil
+		return []byte(page), raw, nil
 	})
 	if got != "https://mmbiz.qpic.cn/sz_mmbiz_jpg/square/0?wx_fmt=jpeg" || !strings.HasPrefix(fetched, "https://mp.weixin.qq.com/") {
 		t.Fatalf("应按 https 取原文页并用编辑选的方图，fetched=%q got=%q", fetched, got)
 	}
-	got = reviewSquareCoverURL(context.Background(), job, func(context.Context, string) (string, string, error) {
-		return "", "", fmt.Errorf("环境异常")
+	got = reviewSquareCoverURL(context.Background(), job, func(context.Context, string, articlePageOptions) ([]byte, string, error) {
+		return nil, "", fmt.Errorf("环境异常")
 	})
 	if got != job.CoverURL {
 		t.Fatalf("取不到原文页时退回横版封面，实际 %q", got)
 	}
 	job.SourceURL = "https://www.example.com/news/1"
-	got = reviewSquareCoverURL(context.Background(), job, func(context.Context, string) (string, string, error) {
+	got = reviewSquareCoverURL(context.Background(), job, func(context.Context, string, articlePageOptions) ([]byte, string, error) {
 		t.Fatalf("非公众号来源不应去抓页面")
-		return "", "", nil
+		return nil, "", nil
 	})
 	if got != job.CoverURL {
 		t.Fatalf("非公众号来源直接用横版封面，实际 %q", got)

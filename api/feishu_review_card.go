@@ -199,7 +199,7 @@ func reviewBatchDateLabel(jobs []publishJob) string {
 	if err != nil {
 		return "今日"
 	}
-	return created.In(time.FixedZone("CST", 8*3600)).Format("1月2日")
+	return created.In(beijing).Format("1月2日")
 }
 
 // reviewBatchArticleBlock 一篇文章（2026-10-10 用户定下「S2」：「这个感觉对了」，并定「优先
@@ -1649,5 +1649,5 @@ func formatReviewCardTime(rfc3339 string) string {
 	if err != nil {
 		return rfc3339
 	}
-	return t.In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04")
+	return t.In(beijing).Format("2006-01-02 15:04")
 }

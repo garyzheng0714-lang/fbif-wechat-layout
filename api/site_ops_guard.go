@@ -128,7 +128,7 @@ func (p *flashPipeline) autoApproveFlash(job flashJob) error {
 			reason = "自动发布已关闭，请人工确认"
 		case !p.cardInReviewChat(*j):
 			reason = "审核卡还没送达，留给人确认"
-		case !opsNewEnough(j.CreatedAt, now):
+		case !withinAutoPublishAge(j.CreatedAt, now):
 			reason = "稿件已超过 24 小时"
 		}
 		if reason != "" {
@@ -181,7 +181,7 @@ func (p *publishPipeline) reprintReleaseProblem(j publishJob) string {
 		return "自动发布已关闭，需要人确认"
 	case j.AutoApprovedAt == "" || j.AutoApprovedAt != j.ReviewedAt || j.ReviewCardMsgID == "" || !j.AutoPublishEligible || j.MachineReview != reviewPass || j.RiskLevel != publishRiskPass:
 		return "系统审核或送卡记录不完整，请人工核实"
-	case j.Retried || !opsNewEnough(j.CreatedAt, pipelineNow(p)):
+	case j.Retried || !withinAutoPublishAge(j.CreatedAt, pipelineNow(p)):
 		return "稿件重试过或已超过 24 小时，请人工确认"
 	case cfg.editor == "" || cfg.editor != j.ReviewedByName:
 		return "本站责任编辑未配置或已变更，请人工确认"
@@ -268,5 +268,5 @@ func (j *publishJob) gradeAtEntry(ev reviewEvidence, now time.Time) {
 	if ev.duplicate.found() {
 		j.CrossDuplicate = &ev.duplicate
 	}
-	j.AutoPublishEligible = j.AutoIntake && j.MachineReview == reviewPass && loadOpsPolicy(opsReprint, j.FoodTalksSite).enabled && j.PendingContentHash == ""
+	j.AutoPublishEligible = j.AutoIntake && j.MachineReview == reviewPass && loadOpsPolicy(opsReprint, j.FoodTalksSite).enabled
 }

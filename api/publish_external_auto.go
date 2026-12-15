@@ -34,8 +34,6 @@ const (
 	publishExternalAutoBackfillEndHour    = 20
 )
 
-var publishExternalAutoZone = time.FixedZone("CST", 8*3600)
-
 // markExternalAutoDistributionPending 在任务落为已发布的同一次写入里调用：配置了 auto
 // 账号、从未外发过、按外发口径是原创、不是只发 FoodTalks 的（创新周报），才记待办。转载与待核原创一律不记；外发过的稿
 // 重新发布也不记，后加的 auto 账号只经管理员补发。
@@ -107,7 +105,7 @@ func externalAutoQuotaFor(jobs []publishJob, autoTargets []externalAccount, now 
 	for _, target := range autoTargets {
 		quota.limits[strings.TrimSpace(target.ID)] = platformForAccount(target).dailyLimit()
 	}
-	today := now.In(publishExternalAutoZone).Format("2006-01-02")
+	today := now.In(beijing).Format("2006-01-02")
 	for _, job := range jobs {
 		for _, lane := range job.ExternalDistributionLanes {
 			id := strings.TrimSpace(lane.AccountID)
@@ -125,7 +123,7 @@ func externalAutoQuotaFor(jobs []publishJob, autoTargets []externalAccount, now 
 			if requestedAt.After(quota.last[id]) {
 				quota.last[id] = requestedAt
 			}
-			if requestedAt.In(publishExternalAutoZone).Format("2006-01-02") != today {
+			if requestedAt.In(beijing).Format("2006-01-02") != today {
 				continue
 			}
 			quota.today[id]++
@@ -148,7 +146,7 @@ func (q externalAutoQuota) allows(kind, accountID string, now time.Time) bool {
 	if q.backfill[accountID] >= publishExternalAutoBackfillDailyLimit {
 		return false
 	}
-	hour := now.In(publishExternalAutoZone).Hour()
+	hour := now.In(beijing).Hour()
 	if hour < publishExternalAutoBackfillStartHour || hour >= publishExternalAutoBackfillEndHour {
 		return false
 	}

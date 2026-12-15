@@ -13,8 +13,6 @@ import (
 	"time"
 )
 
-var beijing = time.FixedZone("CST", 8*3600)
-
 // dayWindow 北京时间每天的一个时段 [from, to)，记当天第几分钟：to 可以是 1440（24:00），from > to 是跨零点。
 type dayWindow struct{ from, to int }
 

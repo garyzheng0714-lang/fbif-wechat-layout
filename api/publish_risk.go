@@ -153,7 +153,7 @@ func buildRiskUserInput(job publishJob, now time.Time) (bodyText, userText strin
 //     必须显式声明分隔标记内一律为待检数据。
 func riskUserInput(title, bodyText string, now time.Time) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "今天是 %s。\n", now.In(time.FixedZone("CST", 8*3600)).Format("2006年1月2日"))
+	fmt.Fprintf(&b, "今天是 %s。\n", now.In(beijing).Format("2006年1月2日"))
 	b.WriteString("你的训练知识可能早于本文。正文与你的记忆冲突时，只能提醒、不能断言正文写错。\n")
 	b.WriteString("\n文章标题：")
 	b.WriteString(title)

@@ -82,13 +82,6 @@ func rewriteQuotedAnchorHrefs(contentHTML string, re *regexp.Regexp, replace fun
 	return b.String()
 }
 
-func escapeHTMLAttr(s string) string {
-	s = strings.ReplaceAll(s, "&", "&amp;")
-	s = strings.ReplaceAll(s, `"`, "&quot;")
-	s = strings.ReplaceAll(s, "<", "&lt;")
-	return s
-}
-
 func (p *publishPipeline) resolveMoteSeriesNewsID(
 	ctx context.Context,
 	job publishJob,
@@ -223,8 +216,6 @@ func (p *publishPipeline) lookupMoteSeriesNewsIDByTitle(ctx context.Context, job
 
 const publishMoteSeriesDateWindow = 7 * 24 * time.Hour
 
-var publishSiteTimeZone = time.FixedZone("CST", 8*3600)
-
 // pickMoteSeriesNews 从站内检索结果里挑公众号文章对应的已发布稿（不含本稿）：
 //   - 标题相同且只有一篇：就是它（老文可能很晚才搬上网站，不看日期）；
 //   - 标题相同但有多篇（网站重复稿，如「FBIF 航海书」发了 11 篇）：取发布时间离公众号发文最近、
@@ -261,7 +252,7 @@ func pickMoteSeriesNews(ref wechatArticleRef, items []foodTalksNewsListItem, sel
 	var best int64
 	var bestGap time.Duration
 	for _, item := range exact {
-		at, err := time.ParseInLocation("2006-01-02 15:04:05", strings.TrimSpace(item.PublishTime), publishSiteTimeZone)
+		at, err := time.ParseInLocation("2006-01-02 15:04:05", strings.TrimSpace(item.PublishTime), beijing)
 		if err != nil {
 			continue
 		}
@@ -351,10 +342,11 @@ func defaultFetchWechatTitle(ctx context.Context, articleURL string) (wechatArti
 }
 
 func fetchWechatTitleDirect(ctx context.Context, articleURL string) (wechatArticleRef, error) {
-	raw, _, err := fetchArticleHTML(ctx, articleURL)
+	page, _, err := fetchArticlePage(ctx, articleURL, articleMetaPage)
 	if err != nil {
 		return wechatArticleRef{}, err
 	}
+	raw := string(page)
 	title, _ := extractArticleMeta(raw)
 	title = strings.TrimSpace(title)
 	if title == "" {
@@ -383,7 +375,7 @@ func fetchWechatTitleTikhub(ctx context.Context, articleURL string) (wechatArtic
 	ref := wechatArticleRef{Title: title}
 	if sec, ok := content["create_timestamp"].(float64); ok && sec > 0 {
 		ref.PublishedAt = time.Unix(int64(sec), 0)
-	} else if at, err := time.ParseInLocation("2006-01-02 15:04", tikhubString(content, "create_time"), publishSiteTimeZone); err == nil {
+	} else if at, err := time.ParseInLocation("2006-01-02 15:04", tikhubString(content, "create_time"), beijing); err == nil {
 		ref.PublishedAt = at
 	}
 	return ref, nil

@@ -18,8 +18,6 @@ package main
 
 import (
 	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"html"
 	"log"
@@ -42,17 +40,9 @@ func publishPreviewBaseURL() string {
 	return defaultPublishPreviewBaseURL
 }
 
-// publishPreviewSig 预览签名：HMAC-SHA256(key=由 AUTH_SESSION_SECRET 派生的独立子密钥,
-// "publish-preview:"+id)。规则后台不再有共享密码；未配置时返回空串，端点侧 503。
+// publishPreviewSig 预览签名（linkSignature）。规则后台不再有共享密码；未配置时返回空串，端点侧 503。
 func publishPreviewSig(jobID int64) string {
-	secret := strings.TrimSpace(os.Getenv("AUTH_SESSION_SECRET"))
-	if secret == "" {
-		return ""
-	}
-	derived := sha256.Sum256(append([]byte("fbif-publish-preview\x00"), []byte(secret)...))
-	mac := hmac.New(sha256.New, derived[:])
-	mac.Write([]byte("publish-preview:" + strconv.FormatInt(jobID, 10)))
-	return hex.EncodeToString(mac.Sum(nil))
+	return linkSignature("publish-preview", strconv.FormatInt(jobID, 10))
 }
 
 // publishPreviewURL 完整预览链接（卡片「预览效果」按钮 open_url 用）。

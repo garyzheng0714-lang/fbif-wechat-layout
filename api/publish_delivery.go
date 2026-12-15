@@ -73,7 +73,7 @@ func publishDeliverySettingsPath(rulesPath string) string {
 	if strings.TrimSpace(rulesPath) != "" {
 		return filepath.Join(filepath.Dir(rulesPath), "publish-delivery.json")
 	}
-	return filepath.Join("data", "publish-delivery.json")
+	return filepath.Join(defaultDataDir, "publish-delivery.json")
 }
 
 func safePublishDeliveryID(value string) bool {
@@ -228,44 +228,14 @@ func (s *publishDeliverySettingsStore) write(settings publishDeliverySettings) e
 	if strings.TrimSpace(s.path) == "" {
 		return errors.New("发布通知配置路径为空")
 	}
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
-		return fmt.Errorf("创建发布通知配置目录失败: %w", err)
-	}
 	body, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
 		return fmt.Errorf("编码发布通知配置失败: %w", err)
 	}
-	body = append(body, '\n')
-	tmp, err := os.CreateTemp(filepath.Dir(s.path), ".publish-delivery-*.tmp")
-	if err != nil {
-		return fmt.Errorf("创建发布通知配置临时文件失败: %w", err)
+	if err := writeDurableFile(s.path, ".publish-delivery-*.tmp", append(body, '\n'), 0o700); err != nil {
+		return fmt.Errorf("写发布通知配置失败: %w", err)
 	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(body); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpName, s.path); err != nil {
-		return fmt.Errorf("替换发布通知配置失败: %w", err)
-	}
-	dir, err := os.Open(filepath.Dir(s.path))
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
+	return nil
 }
 
 func (s *publishDeliverySettingsStore) resolve() (publishDeliverySettings, []feishuNotificationApp, error) {

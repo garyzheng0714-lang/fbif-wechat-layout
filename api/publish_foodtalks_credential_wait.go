@@ -104,7 +104,7 @@ func (p *publishPipeline) credentialWaiters() []publishJob {
 		if job.Stage != publishStageFailed || !job.WaitingFoodTalksCredential {
 			continue
 		}
-		if job.FailedStage == publishStagePublicizing && job.ReviewedBy == publishAutoPublishActor && !publishCreatedWithin(job, now, publishAutoPublishMaxAge) {
+		if job.FailedStage == publishStagePublicizing && job.ReviewedBy == publishAutoPublishActor && !withinAutoPublishAge(job.CreatedAt, now) {
 			continue
 		}
 		waiters = append(waiters, job)
@@ -162,15 +162,6 @@ func (p *publishPipeline) foodTalksCredentialWorks(job publishJob) bool {
 // （2026-12-07 一次上线开机慢了 48 秒，部署健康检查判失败）。
 func (p *publishPipeline) resumeCredentialWaitersOnStart() {
 	p.spawnExternalWork(func() { p.resumeCredentialWaiters(true) })
-}
-
-func publishCreatedWithin(job publishJob, now time.Time, d time.Duration) bool {
-	created, err := time.Parse(time.RFC3339, job.CreatedAt)
-	if err != nil {
-		return false
-	}
-	age := now.Sub(created)
-	return age >= 0 && age <= d
 }
 
 // watchFoodTalksCredential 鉴权结论从失效翻回有效时，接着做等凭证的任务。

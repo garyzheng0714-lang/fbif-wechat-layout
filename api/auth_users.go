@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -97,35 +96,11 @@ func (s *authUserStore) saveLocked(doc authUserDocument) error {
 	if s.path == "" {
 		return errors.New("auth user store path is empty")
 	}
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
-		return fmt.Errorf("create auth user directory: %w", err)
-	}
 	body, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encode auth users: %w", err)
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(s.path), ".auth-users-*.tmp")
-	if err != nil {
-		return fmt.Errorf("create auth user temp file: %w", err)
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return fmt.Errorf("chmod auth user temp file: %w", err)
-	}
-	if _, err := tmp.Write(body); err != nil {
-		tmp.Close()
-		return fmt.Errorf("write auth user temp file: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return fmt.Errorf("sync auth user temp file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close auth user temp file: %w", err)
-	}
-	if err := os.Rename(tmpName, s.path); err != nil {
+	if err := writeDurableFile(s.path, ".auth-users-*.tmp", body, 0o700); err != nil {
 		return fmt.Errorf("replace auth user store: %w", err)
 	}
 	return nil

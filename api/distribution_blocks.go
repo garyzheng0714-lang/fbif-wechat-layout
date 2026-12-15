@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"net/url"
 	"strings"
 	"unicode"
 )
@@ -266,14 +265,6 @@ func mapMirroredMedia(raw string, imageMap map[string]string) string {
 	return ""
 }
 
-func publicMediaURL(raw string) string {
-	parsed, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || publicWebURLPolicy(parsed) != nil {
-		return ""
-	}
-	return parsed.String()
-}
-
 func inlinePlainText(text string, runs []Run) string {
 	if len(runs) == 0 {
 		return compactSpaces(text)
@@ -318,8 +309,4 @@ func titleBalanced(value string) bool {
 		}
 	}
 	return strings.Count(value, "\"")%2 == 0
-}
-
-func compactSpaces(value string) string {
-	return strings.Join(strings.FieldsFunc(value, unicode.IsSpace), " ")
 }

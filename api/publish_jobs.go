@@ -111,8 +111,8 @@ type publishJob struct {
 	// WaitingFoodTalksCredential 这次落 failed 是 FoodTalks 不认凭证（请求没进到业务，站上没动）：
 	// 凭证好了（重启或鉴权结论翻回有效）自己接着做，不等人点重试（publish_foodtalks_credential_wait.go）。
 	WaitingFoodTalksCredential bool `json:"waiting_foodtalks_credential,omitempty"`
-	// 内容版本契约：权威顺序 official_api > supplier > web_fetch。高权威
-	// 内容晚到时先持久化；可逆阶段重跑草稿，已进入不确定/公开窗口则只留冲突证据。
+	// 内容版本：每换一次正文 ContentVersion 加一，审核只认冻结的那一版。ContentSource 现在只写
+	// web_fetch；旧任务可能留着已下线的 official_api/supplier。
 	ContentSource        string `json:"content_source,omitempty"`
 	ContentHash          string `json:"content_hash,omitempty"`
 	ContentVersion       int64  `json:"content_version,omitempty"`
@@ -120,18 +120,10 @@ type publishJob struct {
 	ContentFrozenAt      string `json:"content_frozen_at,omitempty"`
 	// SiteContentHash 是最近一次由流水线成功 PUT 的站点正文指纹。
 	// 已发布稿回源更新前用它识别 CMS 人工改稿，命中时拒绝覆盖。
-	SiteContentHash      string `json:"site_content_hash,omitempty"`
-	PendingContentSource string `json:"pending_content_source,omitempty"`
-	PendingContentHash   string `json:"pending_content_hash,omitempty"`
-	PendingTitle         string `json:"pending_title,omitempty"`
-	PendingSourceName    string `json:"pending_source_name,omitempty"`
-	PendingAuthor        string `json:"pending_author,omitempty"`
-	PendingBlocksJSON    string `json:"pending_blocks_json,omitempty"`
-	PendingCoverURL      string `json:"pending_cover_url,omitempty"`
-	PendingContentAt     string `json:"pending_content_at,omitempty"`
-	ContentConflict      bool   `json:"content_conflict,omitempty"`
-	ContentConflictNote  string `json:"content_conflict_note,omitempty"`
-	FoodTalksNewsID      int64  `json:"foodtalks_news_id,omitempty"`
+	SiteContentHash     string `json:"site_content_hash,omitempty"`
+	ContentConflict     bool   `json:"content_conflict,omitempty"`
+	ContentConflictNote string `json:"content_conflict_note,omitempty"`
+	FoodTalksNewsID     int64  `json:"foodtalks_news_id,omitempty"`
 	// 草稿建在哪个 FoodTalks 环境（test/production，口径同 foodTalksURLTarget）。
 	// 环境守卫据此拒绝拿着 A 环境的资讯 id 去 B 环境读写（见 publish_target_guard.go）。
 	StagingTarget string `json:"staging_target,omitempty"`
@@ -296,12 +288,12 @@ func publishJobsPath(rulesPath string) string {
 	if strings.TrimSpace(rulesPath) != "" {
 		return filepath.Join(filepath.Dir(rulesPath), "publish-jobs.json")
 	}
-	return filepath.Join("data", "publish-jobs.json")
+	return filepath.Join(defaultDataDir, "publish-jobs.json")
 }
 
 func newPublishJobStore(path string) *publishJobStore {
 	if strings.TrimSpace(path) == "" {
-		path = filepath.Join("data", "publish-jobs.json")
+		path = filepath.Join(defaultDataDir, "publish-jobs.json")
 	}
 	return &publishJobStore{path: path}
 }
@@ -342,45 +334,6 @@ func (s *publishJobStore) writeLocked(doc publishJobDocument) error {
 		s.written()
 	}
 	return nil
-}
-
-// writeDurableJSON 把 v 缩进写成 JSON：临时文件 + rename 原子替换，再同步目录。rename 原子但不等于掉电持久，
-// 目录也同步了，「先落 intent、再外调」的顺序才成立。发布任务库和快讯任务库共用。
-func writeDurableJSON(path, tmpPattern string, v any) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), tmpPattern)
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	enc := json.NewEncoder(tmp)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(v); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
-		return err
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		os.Remove(tmpName)
-		return err
-	}
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
 }
 
 // create 建单 + source_key 永久幂等收敛：同 key 只允许存在一条任务，包含 published /

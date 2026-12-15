@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -132,8 +133,24 @@ type foodTalksNews struct {
 	TopicSectionIDList  []int64            `json:"topicSectionIdList"`
 	RelatedCompanyIDs   []int64            `json:"relatedCompanyIds"`
 	RelatedFoodpediaIDs []int64            `json:"relatedFoodpediaIds"`
-	Language            string             `json:"language"` // 中文站固定 "ZH"（由调用方传，本文件不设默认）
+	Language            string             `json:"language"` // 中文站固定 "ZH"（foodTalksNewsDefaults）
 	TOC                 string             `json:"toc"`
+}
+
+// foodTalksNewsDefaults 每篇进站资讯都一样的字段：中文站、SEO 标题带站名、isPublic 恒 1
+// （实测不是可见性开关，契约 §4；隐藏靠 publishStatus=0）。isLatest、imgPreviewEnable、commentEnable
+// 是发布/编辑接口必填：PUT 全量覆盖，Go 零值会把 CMS 默认值盖成 0/false；官方文档示例与字段表均为
+// isLatest=1 / imgPreviewEnable=true / commentEnable=1，isLatest=0 时文章直链可见，但进不了首页「最新资讯」。
+func foodTalksNewsDefaults(title string) foodTalksNews {
+	return foodTalksNews{
+		Title:            title,
+		IsPublic:         1,
+		IsLatest:         1,
+		ImgPreviewEnable: true,
+		CommentEnable:    1,
+		Language:         "ZH",
+		SEOTitle:         title + "-FoodTalks全球食品资讯",
+	}
 }
 
 // foodTalksNewsBody 请求体 = id + News 全字段。id 是本 API 的怪点：POST 传空字符串 ""、
@@ -767,4 +784,51 @@ func (c *foodTalksClient) snippet(b []byte) string {
 		return string(r[:200]) + "…"
 	}
 	return s
+}
+
+// adminCall 发一次 FoodTalks 后台请求（轮播图、快讯、检索、查重共用）：HTTP 200 也要看 code，成功时交回 data；what 只用在出错的说法里。
+func (c *foodTalksClient) adminCall(ctx context.Context, what, method, path string, body io.Reader) (json.RawMessage, error) {
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, body)
+	if err != nil {
+		return nil, fmt.Errorf("foodtalks: 构造%s请求: %w", what, err)
+	}
+	c.applyHeaders(req)
+	resp, err := c.do(req)
+	if err != nil {
+		return nil, fmt.Errorf("FoodTalks 接口不可达（%s %s）: %w", method, strings.SplitN(path, "?", 2)[0], err)
+	}
+	defer resp.Body.Close()
+	respBody, err := readBoundedBody(resp.Body, foodTalksResponseLimit(resp))
+	if err != nil {
+		return nil, fmt.Errorf("foodtalks: 读%s响应: %w", what, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, c.statusError(what+"接口", resp.StatusCode, respBody)
+	}
+	var env struct {
+		Code int             `json:"code"`
+		Msg  string          `json:"msg"`
+		Data json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(respBody, &env); err != nil {
+		return nil, fmt.Errorf("FoodTalks %s响应不是预期 JSON（响应片段：%s）: %w", what, c.snippet(respBody), err)
+	}
+	if env.Code != 0 {
+		return nil, &foodTalksAPIError{Code: env.Code, Msg: env.Msg}
+	}
+	if len(env.Data) == 0 {
+		return nil, fmt.Errorf("FoodTalks %s响应缺 data", what)
+	}
+	return env.Data, nil
+}
+
+// sitePublishTime 任务创建时间 → FoodTalks publishTime（YYYY-MM-DD HH:mm:ss，北京时间）。
+// 存储串解析失败时回退当前时间——publishTime 只影响前台展示排序，不值得让任务失败。
+func sitePublishTime(createdAt string, fallback time.Time) string {
+	t, err := time.Parse(time.RFC3339, createdAt)
+	if err != nil {
+		t = fallback
+	}
+	// FoodTalks 是中文站，publishTime 无时区字段，按运营口径固定北京时间。
+	return t.In(beijing).Format("2006-01-02 15:04:05")
 }

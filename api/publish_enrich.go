@@ -25,7 +25,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
-	"regexp"
 	"strings"
 	"unicode"
 )
@@ -95,10 +94,7 @@ func aiEnrichArticle(ctx context.Context, job publishJob) (publishEnrichment, er
 // 截取首尾大括号之间的 JSON。cover_url 必须原样命中候选列表，否则弃用（防模型幻觉
 // URL 混进发布参数——封面维持 mirroring 已定值）。
 func parseEnrichmentJSON(text string, candidates []string) (publishEnrichment, error) {
-	cleaned := stripMarkdownFence(text)
-	if start, end := strings.Index(cleaned, "{"), strings.LastIndex(cleaned, "}"); start >= 0 && end > start {
-		cleaned = cleaned[start : end+1]
-	}
+	cleaned := modelJSONObject(text)
 	var parsed struct {
 		CoverURL   string   `json:"cover_url"`
 		Summary    string   `json:"summary"`
@@ -295,48 +291,4 @@ func publishImageIdentity(src string) string {
 	}
 	src = strings.TrimPrefix(strings.TrimPrefix(src, "https:"), "http:")
 	return strings.ToLower(strings.TrimPrefix(src, "//"))
-}
-
-var (
-	// htmlBlockBreakRe 块级收尾/换行标签 → 换行，防剥标签后词句粘连。
-	htmlBlockBreakRe = regexp.MustCompile(`(?i)<br\s*/?>|</(p|div|section|h[1-6]|li|tr|blockquote|figcaption)>`)
-	htmlAnyTagRe     = regexp.MustCompile(`(?s)<[^>]*>`)
-)
-
-// htmlToPlainText 正文 HTML → 纯文本（喂模型 + 摘要兜底用，不追求排版完美）：
-// 块级标签转换行 → 剥所有标签 → 实体解码 → 逐行去空白。
-func htmlToPlainText(rawHTML string) string {
-	s := htmlBlockBreakRe.ReplaceAllString(rawHTML, "\n")
-	s = htmlAnyTagRe.ReplaceAllString(s, "")
-	s = html.UnescapeString(s)
-	var lines []string
-	for _, line := range strings.Split(s, "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			lines = append(lines, line)
-		}
-	}
-	return strings.Join(lines, "\n")
-}
-
-// stripMarkdownFence 剥 ```json ... ``` / ``` ... ``` 围栏（模型即使被叮嘱也可能加）。
-func stripMarkdownFence(s string) string {
-	s = strings.TrimSpace(s)
-	if !strings.HasPrefix(s, "```") {
-		return s
-	}
-	s = strings.TrimPrefix(s, "```")
-	if i := strings.Index(s, "\n"); i >= 0 {
-		s = s[i+1:] // 丢掉 ```json 这一行的语言标注
-	}
-	s = strings.TrimSuffix(strings.TrimSpace(s), "```")
-	return strings.TrimSpace(s)
-}
-
-// truncateRunes 按字符数截断（中文一个字算一个，不能按字节截出半个汉字）。
-func truncateRunes(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n])
 }

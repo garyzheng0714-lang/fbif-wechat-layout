@@ -89,7 +89,7 @@ func TestPublishMonitoringAlertsOnFoodTalksCredentialInvalid(t *testing.T) {
 	t.Setenv(deploymentWritesPausedEnv, "0")
 	stub := newFoodTalksAuthStub(t)
 	store := newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json"))
-	p := newPublishPipeline(store, nil)
+	p := newPublishPipeline(publishPipelineDeps{store: store})
 	mux := http.NewServeMux()
 	registerPublishRoutes(mux, p)
 	monitor := func() (map[string]any, string) {

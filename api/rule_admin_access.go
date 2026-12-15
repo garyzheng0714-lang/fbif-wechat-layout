@@ -43,7 +43,7 @@ func requireRuleAdminRequest(w http.ResponseWriter, r *http.Request, service *au
 	}
 	// 只有没有装配 runtime auth 的单元测试 mux 才允许使用 CI 操作令牌；
 	// 正式入口在 main 中始终传入 authService，不能绕过登录角色。
-	if !productionRuntime() && validPublishAdminServiceToken(r.Header.Get(publishAdminServiceHeader)) {
+	if !productionRuntime() && constantTimeCredentialMatch(strings.TrimSpace(r.Header.Get(publishAdminServiceHeader)), publishAdminServiceToken()) {
 		return true
 	}
 	writeError(w, http.StatusUnauthorized, "authentication_required")

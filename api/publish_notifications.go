@@ -619,7 +619,7 @@ func (p *publishPipeline) uploadReviewThumbForJob(ctx context.Context, job publi
 	}
 	uploadCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	coverURL := reviewSquareCoverURL(uploadCtx, job, fetchArticleHTML)
+	coverURL := reviewSquareCoverURL(uploadCtx, job, fetchArticlePage)
 	if coverURL == "" {
 		return "", errors.New("没有可用的封面图")
 	}
@@ -630,13 +630,13 @@ func (p *publishPipeline) uploadReviewThumbForJob(ctx context.Context, job publi
 // （原文页的 cdn_url_1_1，构图由编辑定，不用我们裁；2026-10-10 用户看过真机「这个感觉
 // 对了」）；原文页取不到时退回横版封面（随后居中裁成方图）。公众号旧链接存的是 http，
 // 而 http 只回「未知错误」页（2026-10-10 实测），统一按 https 取。
-func reviewSquareCoverURL(ctx context.Context, job publishJob, fetchHTML func(context.Context, string) (string, string, error)) string {
+func reviewSquareCoverURL(ctx context.Context, job publishJob, fetchPage func(context.Context, string, articlePageOptions) ([]byte, string, error)) string {
 	if sourceURL := strings.TrimSpace(job.SourceURL); isSafeWeChatArticleURL(sourceURL) {
 		if strings.HasPrefix(sourceURL, "http://") {
 			sourceURL = "https://" + strings.TrimPrefix(sourceURL, "http://")
 		}
-		if raw, _, err := fetchHTML(ctx, sourceURL); err == nil {
-			if square := extractWechatSquareCover(raw); square != "" {
+		if page, _, err := fetchPage(ctx, sourceURL, articleMetaPage); err == nil {
+			if square := extractWechatSquareCover(string(page)); square != "" {
 				return square
 			}
 		} else {
@@ -691,7 +691,7 @@ func reviewCardBatchDay(raw string) string {
 	if err != nil {
 		return raw
 	}
-	return created.In(time.FixedZone("CST", 8*3600)).Format("2006-01-02")
+	return created.In(beijing).Format("2006-01-02")
 }
 
 func sameReviewDelivery(a, b publishJob) bool {

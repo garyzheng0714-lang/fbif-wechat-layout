@@ -33,7 +33,7 @@ func publishDeliveryActor(r *http.Request, auth *authService) string {
 }
 
 func requirePublishAdmin(w http.ResponseWriter, r *http.Request, auth *authService) bool {
-	if validPublishAdminServiceToken(r.Header.Get(publishAdminServiceHeader)) {
+	if constantTimeCredentialMatch(strings.TrimSpace(r.Header.Get(publishAdminServiceHeader)), publishAdminServiceToken()) {
 		return true
 	}
 	if auth != nil {
@@ -60,8 +60,8 @@ func requirePublishAdmin(w http.ResponseWriter, r *http.Request, auth *authServi
 //     靠字号判定的 hasHeadingFontSize 小标题识别是否等价，无样本可证）。
 //     用户报告的任务 #72 排版崩坏（长文零小标题、正文段落被排成灰色小字图注）
 //     即出自这条正文路径；具体崩在哪一步未经复现，故此处只陈述机制不断言成因。
-//  2. 内容可信度。外部可投递任意正文，而 publishContentRank 里 official_api/
-//     supplier 的优先级高于自抓的 web_fetch，投什么就发什么。
+//  2. 内容可信度。外部可投递任意正文，当时 official_api/supplier 的优先级还高于
+//     自抓的 web_fetch，投什么就发什么（那条投递通道已整条删除）。
 //
 // 因此两个入口共用这一份判定（ADR 四层模型 L1：能力代码只此一份，杜绝复制漂移）。
 // 静默忽略比拒绝更危险：调用方会以为自己传的正文生效了。
@@ -291,7 +291,7 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 		machineRequest := strings.TrimSpace(r.Header.Get(publishSyncServiceHeader)) != ""
 		if machineRequest {
 			// 正文入口已关闭，机器提交恒为 URL-only，证据校验不再看正文。
-			if evidenceErr := validatePublishMachineEvidence(req.ContentKind, req.Classification, req.ClassifierVersion, ""); evidenceErr != nil {
+			if evidenceErr := validatePublishMachineEvidence(req.ContentKind, req.Classification, req.ClassifierVersion); evidenceErr != nil {
 				writeError(w, http.StatusUnprocessableEntity, evidenceErr.Error())
 				return
 			}
@@ -411,7 +411,7 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 		machineRequest := strings.TrimSpace(r.Header.Get(publishSyncServiceHeader)) != ""
 		if machineRequest {
 			// 正文入口已关闭，机器提交恒为 URL-only，证据校验不再看正文。
-			if evidenceErr := validatePublishMachineEvidence(req.ContentKind, req.Classification, req.ClassifierVersion, ""); evidenceErr != nil {
+			if evidenceErr := validatePublishMachineEvidence(req.ContentKind, req.Classification, req.ClassifierVersion); evidenceErr != nil {
 				writeError(w, http.StatusUnprocessableEntity, evidenceErr.Error())
 				return
 			}

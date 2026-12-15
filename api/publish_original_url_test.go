@@ -41,7 +41,7 @@ func TestResolveRepostOriginalURLPrefersFeedLookup(t *testing.T) {
 		lookupFeedOriginalArticleDetail = defaultLookupFeedOriginalArticleDetail
 		lookupWechatOriginalArticle = defaultLookupWechatOriginalArticle
 		searchOriginalArticleURLs = defaultSearchOriginalArticleURLs
-		fetchOriginalArticlePage = fetchRawHTML
+		fetchOriginalArticlePage = defaultFetchOriginalArticlePage
 	})
 	lookupFeedOriginalArticleDetail = func(context.Context, string, string) feedOriginalArticleHit {
 		return feedOriginalArticleHit{URL: "http://mp.weixin.qq.com/s?__biz=MzkzNzI3NTc1Mg&mid=1&idx=1&sn=abc"}
@@ -94,7 +94,7 @@ func TestDefaultLookupFeedOriginalArticle(t *testing.T) {
 	t.Cleanup(srv.Close)
 	t.Setenv("FOODTALKS_FEED_BASE_URL", srv.URL)
 	t.Setenv("PUBLISH_SYNC_SERVICE_TOKEN", "sync-secret")
-	got := defaultLookupFeedOriginalArticle(context.Background(), "餐饮零食化，火了猪油渣", "惊蛰研究所")
+	got := defaultLookupFeedOriginalArticleDetail(context.Background(), "餐饮零食化，火了猪油渣", "惊蛰研究所").URL
 	if gotTitle != "餐饮零食化，火了猪油渣" || gotSource != "惊蛰研究所" || gotToken != "sync-secret" {
 		t.Fatalf("request title=%q source=%q token=%q", gotTitle, gotSource, gotToken)
 	}
@@ -112,7 +112,7 @@ func TestResolveRepostOriginalURLUsesVerifiedCandidate(t *testing.T) {
 		lookupFeedOriginalArticleDetail = defaultLookupFeedOriginalArticleDetail
 		lookupWechatOriginalArticle = defaultLookupWechatOriginalArticle
 		searchOriginalArticleURLs = defaultSearchOriginalArticleURLs
-		fetchOriginalArticlePage = fetchRawHTML
+		fetchOriginalArticlePage = defaultFetchOriginalArticlePage
 	})
 	searchOriginalArticleURLs = func(context.Context, string, string) []string {
 		return []string{
@@ -143,7 +143,7 @@ func TestResolveRepostOriginalURLRejectsUnverifiedCandidate(t *testing.T) {
 		lookupFeedOriginalArticleDetail = defaultLookupFeedOriginalArticleDetail
 		lookupWechatOriginalArticle = defaultLookupWechatOriginalArticle
 		searchOriginalArticleURLs = defaultSearchOriginalArticleURLs
-		fetchOriginalArticlePage = fetchRawHTML
+		fetchOriginalArticlePage = defaultFetchOriginalArticlePage
 	})
 	searchOriginalArticleURLs = func(context.Context, string, string) []string {
 		return []string{"https://example.com/unrelated"}
@@ -202,7 +202,7 @@ func TestRepostOriginalForReadMoreTakesRealTitle(t *testing.T) {
 		return repostOriginalArticle{}
 	}
 	t.Cleanup(func() {
-		fetchOriginalArticlePage = fetchRawHTML
+		fetchOriginalArticlePage = defaultFetchOriginalArticlePage
 		lookupWechatOriginalArticle = defaultLookupWechatOriginalArticle
 	})
 	got, changed := repostOriginalFor(context.Background(), job)

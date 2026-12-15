@@ -138,10 +138,10 @@ footerUrl='' 契约）共多项；`npm test` 264 全过、`go test ./...` 全过
 
 ## 10. 抓取重试 + 错误脱敏（2026-05-30，build 22e08ed，已修复并真机验证）
 
-- **抓取自动重试**（`api/main.go` `fetchDirectBlocks`）：对传输失败/空内容（微信反爬
+- **抓取自动重试**（`api/article_fetch.go` `fetchDirectBlocksWithOptions`）：对传输失败/空内容（微信反爬
   中间页）做 3 次带退避重试（0/600ms/1500ms），不再一遇失败就 fallback 到服务器
   未安装的 x-reader。真机：导入 MATCH 不再出现 `x-reader not found in PATH`。
-- **错误脱敏**（`api/main.go` + `site.html`）：导入失败后端只记日志、返回中文友好提示
+- **错误脱敏**（`api/article_fetch.go` + `site.html`）：导入失败后端只记日志、返回中文友好提示
   「文章抓取失败，请稍后重试（公众号可能临时限流）」；前端再脱一层兜底，成功触发时
   清空旧错误文案。真机：`err=(empty)`、内部细节不再泄漏。
 

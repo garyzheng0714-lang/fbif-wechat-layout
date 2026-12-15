@@ -70,12 +70,12 @@ func (p *publishPipeline) closeRecentSiteDuplicate(ctx context.Context, job publ
 	if !found {
 		return nil
 	}
-	publishedAt, err := time.ParseInLocation("2006-01-02 15:04:05", strings.TrimSpace(dup.PublishTime), publishSiteTimeZone)
+	publishedAt, err := time.ParseInLocation("2006-01-02 15:04:05", strings.TrimSpace(dup.PublishTime), beijing)
 	if err != nil || p.now().Sub(publishedAt) > siteDuplicateAutoCloseWindow {
 		return nil
 	}
 	_, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
-		return current.Stage == publishStageStaging && current.ContentVersion == job.ContentVersion && current.PendingContentHash == ""
+		return current.Stage == publishStageStaging && current.ContentVersion == job.ContentVersion
 	}, func(current *publishJob) {
 		current.Stage = publishStageSupersededDuplicate
 		current.SiteDuplicateNewsID = dup.ID

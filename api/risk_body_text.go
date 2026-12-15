@@ -70,7 +70,7 @@ func riskTextWalk(sb *strings.Builder, n *html.Node) {
 			}
 			text := inner.String()
 			sb.WriteString(text)
-			if href := strings.TrimSpace(htmlAttr(n, "href")); riskLinkShown(href) && strings.TrimSpace(text) != "" && strings.TrimSpace(text) != href {
+			if href := strings.TrimSpace(getAttr(n, "href")); riskLinkShown(href) && strings.TrimSpace(text) != "" && strings.TrimSpace(text) != href {
 				sb.WriteString("（" + href + "）")
 			}
 			return
@@ -99,15 +99,6 @@ func riskLinkShown(href string) bool {
 	return host != "foodtalks.cn" && !strings.HasSuffix(host, ".foodtalks.cn")
 }
 
-func htmlAttr(n *html.Node, key string) string {
-	for _, a := range n.Attr {
-		if a.Key == key {
-			return a.Val
-		}
-	}
-	return ""
-}
-
 // riskTableLines 一张表摊成几行字（合并格子的写法见文件开头）。嵌在格子里的表按格子里的字算。
 func riskTableLines(table *html.Node) []string {
 	type cell struct {
@@ -134,8 +125,8 @@ func riskTableLines(table *html.Node) []string {
 					}
 					row = append(row, cell{
 						text:    strings.Join(strings.Fields(inner.String()), " "),
-						colspan: riskSpan(htmlAttr(td, "colspan")),
-						rowspan: riskSpan(htmlAttr(td, "rowspan")),
+						colspan: riskSpan(getAttr(td, "colspan")),
+						rowspan: riskSpan(getAttr(td, "rowspan")),
 					})
 				}
 				rows = append(rows, row)

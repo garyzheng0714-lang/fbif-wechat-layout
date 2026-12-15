@@ -91,12 +91,12 @@ func homeBannerHeadlineDay(job publishJob) (string, bool) {
 }
 
 func homeBannerDayOf(t time.Time) string {
-	return t.In(publishExternalAutoZone).Format("2006-01-02")
+	return t.In(beijing).Format("2006-01-02")
 }
 
 // homeBannerDayEnd 北京时间那天的 24 点。
 func homeBannerDayEnd(day string) time.Time {
-	start, err := time.ParseInLocation("2006-01-02", day, publishExternalAutoZone)
+	start, err := time.ParseInLocation("2006-01-02", day, beijing)
 	if err != nil {
 		return time.Time{}
 	}

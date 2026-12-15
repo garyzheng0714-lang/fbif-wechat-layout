@@ -175,7 +175,7 @@ func TestDefaultLookupWechatFindsRetitledOriginalByBody(t *testing.T) {
 		}
 		return []byte(retitledOriginalPage("另一篇：烘焙赛道的价格战", "窄播", []string{"同一个号的另一篇稿子，讲的是烘焙价格战，正文和本稿完全不同。"})), raw, nil
 	}
-	t.Cleanup(func() { fetchOriginalArticlePage = fetchRawHTML })
+	t.Cleanup(func() { fetchOriginalArticlePage = defaultFetchOriginalArticlePage })
 
 	got := defaultLookupWechatOriginalArticle(context.Background(), "3年开出300家门店，社区烘焙第一品牌是怎么跑出来的", "窄播", retitledOriginalBody)
 	if !strings.HasPrefix(got.URL, "https://mp.weixin.qq.com/s?") || !strings.Contains(got.URL, "sn=orig") || strings.Contains(got.URL, "#rd") ||
@@ -226,7 +226,7 @@ func TestDefaultLookupWechatFallsBackToLeadSentence(t *testing.T) {
 	fetchOriginalArticlePage = func(raw string) ([]byte, string, error) {
 		return []byte(retitledOriginalPage("去潮苦水：把传统非遗凉茶带进高奢场，如何做“东方草本”的文化溢价？｜对话新势力", "品牌数读", body)), raw, nil
 	}
-	t.Cleanup(func() { fetchOriginalArticlePage = fetchRawHTML })
+	t.Cleanup(func() { fetchOriginalArticlePage = defaultFetchOriginalArticlePage })
 
 	got := defaultLookupWechatOriginalArticle(context.Background(), "把传统凉茶带进高奢商场，靠什么把单价拉到38元？", "品牌数读", body)
 	if !strings.Contains(got.URL, "sn=liangcha") || !strings.HasPrefix(got.Title, "去潮苦水") {

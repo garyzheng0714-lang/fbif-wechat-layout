@@ -546,25 +546,6 @@ func TestPublishOfficialSyncRejectsCallerSuppliedContent(t *testing.T) {
 	}
 }
 
-// TestOfficialPlainTextBlocks 纯文本正文的段落/空行/行内链接转换。
-//
-// 曾经挂在 official-sync 的 HTTP 正文入口上验证。入口按红线关闭后，覆盖下沉到
-// officialPlainTextBlocks 函数本身：不再给已废除的 HTTP 契约背书，同时保住这段
-// 转换逻辑的行为覆盖。注意该函数当前已无生产调用方（见 submitStructuredContent
-// 的死代码待清理说明），这份测试只锁行为，不代表入口还在。
-func TestOfficialPlainTextBlocks(t *testing.T) {
-	blocks := officialPlainTextBlocks("第一段官方正文。\n\n第二段官方正文。\n\n参考来源：官方公告")
-	if len(blocks) != 3 || blocks[0].Text != "第一段官方正文。" || !blocks[1].BlankBefore {
-		t.Fatalf("纯文本段落转换不符：%+v", blocks)
-	}
-
-	linked := officialPlainTextBlocks(
-		"第一段官方正文。\n\n更多阅读：\n<a href=\"https://mp.weixin.qq.com/s/related\">相关历史文章</a>")
-	if len(linked) != 3 || linked[2].Runs[0].Type != "link" || linked[2].Runs[0].Text != "相关历史文章" {
-		t.Fatalf("带行内链接的纯文本段落转换不符：%+v", linked)
-	}
-}
-
 // TestPublishSiteSyncIdempotentHTTP 同一篇文章的不同链接形态（chksm 等易变参数）
 // 幂等收敛到同一个任务：第二次提交返回既有单，不重复建单、不重复推进。
 func TestPublishSiteSyncIdempotentHTTP(t *testing.T) {

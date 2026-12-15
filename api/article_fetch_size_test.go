@@ -58,8 +58,8 @@ func TestFetchDirectBlocksAcceptsWeChatPageOver5MB(t *testing.T) {
 		t.Fatalf("calls=%d, want 1", got)
 	}
 
-	raw, _, err := fetchArticleHTML(context.Background(), "https://mp.weixin.qq.com/s/hAjWhCtac9CLCgpeLx84-g")
-	if err != nil || !strings.Contains(raw, "js_content") {
+	raw, _, err := fetchArticlePage(context.Background(), "https://mp.weixin.qq.com/s/hAjWhCtac9CLCgpeLx84-g", articleMetaPage)
+	if err != nil || !strings.Contains(string(raw), "js_content") {
 		t.Fatalf("more-articles meta fetch of 6 MB page: err=%v", err)
 	}
 }

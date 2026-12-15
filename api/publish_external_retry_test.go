@@ -174,7 +174,7 @@ func TestExternalAutoRetryBacksOffThenDailyForAWeek(t *testing.T) {
 		}
 		clock.now = at
 		env.pipeline.retryExternalLanes()
-		pushed = append(pushed, at.In(publishExternalAutoZone).Format("01-02 15:04"))
+		pushed = append(pushed, at.In(beijing).Format("01-02 15:04"))
 	}
 	want := "[11-12 18:10 11-12 19:10 11-13 09:00 11-14 09:00 11-15 09:00 11-16 09:00 11-17 09:00 11-18 09:00 11-19 09:00]"
 	if fmt.Sprint(pushed) != want || len(robot.saves) != 1+len(pushed) {
@@ -355,7 +355,7 @@ func TestExternalAutoRetryDaytime(t *testing.T) {
 		"2026-11-12 21:00": "11-13 09:00",
 		"2026-11-12 23:40": "11-13 09:00",
 	} {
-		if got := externalAutoRetryDaytime(newCSTClock(in).now).In(publishExternalAutoZone).Format("01-02 15:04"); got != want {
+		if got := externalAutoRetryDaytime(newCSTClock(in).now).In(beijing).Format("01-02 15:04"); got != want {
 			t.Errorf("%s → %s，要 %s", in, got, want)
 		}
 	}

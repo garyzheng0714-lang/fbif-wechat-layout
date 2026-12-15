@@ -235,11 +235,7 @@ func parseFlashWriteOutput(raw string) (flashWriteOutput, error) {
 
 // decodeFlashJSON 模型回复里取第一个 JSON 对象（可能包着 ``` 或前后有字）。
 func decodeFlashJSON(raw string, out any) error {
-	s := stripMarkdownFence(raw)
-	if start, end := strings.Index(s, "{"), strings.LastIndex(s, "}"); start >= 0 && end > start {
-		s = s[start : end+1]
-	}
-	return json.Unmarshal([]byte(s), out)
+	return json.Unmarshal([]byte(modelJSONObject(raw)), out)
 }
 
 // flashBodyRunes 正文字数，照编辑平时的数法（Word 的“字数”）：汉字、标点一个算一个，

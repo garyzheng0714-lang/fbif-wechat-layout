@@ -520,12 +520,16 @@ func (n *feishuNotifier) uploadThumbByURL(ctx context.Context, imgURL string) (s
 	return n.uploadImageBytes(ctx, "thumb.jpg", imgBytes)
 }
 
+// feishuCoverHTTPClient 下载审核卡封面。封面地址来自原文页和 AI，和别的外取一样过出站守卫：
+// 只连公网、不跟去内网的跳转、不走代理。
+var feishuCoverHTTPClient = newOutboundHTTPClient(15*time.Second, publicWebURLPolicy)
+
 func (n *feishuNotifier) downloadCoverImage(ctx context.Context, imgURL string) ([]byte, error) {
 	dlReq, err := http.NewRequestWithContext(ctx, http.MethodGet, imgURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("feishu: 构造封面下载请求: %w", err)
 	}
-	dlResp, err := n.httpClient.Do(dlReq)
+	dlResp, err := doOutboundRequest(feishuCoverHTTPClient, dlReq, publicWebURLPolicy)
 	if err != nil {
 		return nil, fmt.Errorf("封面图下载失败: %w", err)
 	}

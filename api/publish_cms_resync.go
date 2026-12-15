@@ -32,8 +32,7 @@ func parseCMSResyncDayCST(raw string) (time.Time, error) {
 	if day == "" {
 		return time.Time{}, fmt.Errorf("请提供 CST 日期，例如 2026-08-13")
 	}
-	loc := time.FixedZone("CST", 8*3600)
-	t, err := time.ParseInLocation("2006-01-02", day, loc)
+	t, err := time.ParseInLocation("2006-01-02", day, beijing)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("日期 %q 无法解析，请用 YYYY-MM-DD", day)
 	}
@@ -41,8 +40,7 @@ func parseCMSResyncDayCST(raw string) (time.Time, error) {
 }
 
 func publishJobInCSTDay(job publishJob, dayCST time.Time) bool {
-	loc := time.FixedZone("CST", 8*3600)
-	start := time.Date(dayCST.Year(), dayCST.Month(), dayCST.Day(), 0, 0, 0, 0, loc)
+	start := time.Date(dayCST.Year(), dayCST.Month(), dayCST.Day(), 0, 0, 0, 0, beijing)
 	end := start.Add(24 * time.Hour)
 	for _, raw := range []string{job.PublishedAt, job.ReviewedAt} {
 		t, err := time.Parse(time.RFC3339, strings.TrimSpace(raw))
@@ -130,7 +128,7 @@ func runCMSResyncAndExit(dayRaw, rulesPath string) {
 		log.Fatal(err)
 	}
 	store := newPublishJobStore(publishJobsPath(rulesPath))
-	p := newPublishPipeline(store, nil)
+	p := newPublishPipeline(publishPipelineDeps{store: store})
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	report, err := p.resyncPublishedCMSDay(ctx, day)

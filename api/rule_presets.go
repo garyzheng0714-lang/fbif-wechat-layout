@@ -144,7 +144,7 @@ type rulePresetStore struct {
 
 func newRulePresetStore(path string) *rulePresetStore {
 	if strings.TrimSpace(path) == "" {
-		path = filepath.Join("data", "rule-presets.json")
+		path = filepath.Join(defaultDataDir, "rule-presets.json")
 	}
 	return &rulePresetStore{path: path}
 }
@@ -629,26 +629,7 @@ func (s *rulePresetStore) writeStoreLocked(doc ruleStoreDocumentV2) error {
 	shadow := legacyDocumentFromStore(doc)
 	doc.ActiveID = shadow.ActiveID
 	doc.Presets = shadow.Presets
-	if err := os.MkdirAll(filepath.Dir(s.path), 0755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(s.path), ".rule-presets-*.json")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	enc := json.NewEncoder(tmp)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(doc); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
-		return err
-	}
-	return os.Rename(tmpName, s.path)
+	return writeDurableJSON(s.path, ".rule-presets-*.json", doc)
 }
 
 func (s *rulePresetStore) list() (rulePresetDocument, error) {

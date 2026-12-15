@@ -193,7 +193,7 @@ func TestOpsReprintSourceReset(t *testing.T) {
 					j, err = env.pipeline.refetchLatestWithRulePack(ctx, j.ID, "")
 				}
 			case "换正文":
-				applyPublishContentSeed(&j, newPublishContentSeed(publishContentOfficial, "新稿", "示例报", "", testPublishBlocksJSON, ""))
+				applyPublishContentSeed(&j, newPublishContentSeed(publishContentWebFetch, "新稿", "示例报", "", testPublishBlocksJSON, ""))
 			case "规则兜底":
 				env.pipeline.enrich = nil
 				j, err = env.store.setStage(j.ID, publishStageEnriching)

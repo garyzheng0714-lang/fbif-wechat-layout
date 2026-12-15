@@ -39,7 +39,7 @@ func authUsersPath(rulesPath string) string {
 	if strings.TrimSpace(rulesPath) != "" {
 		return filepath.Join(filepath.Dir(rulesPath), "auth-users.json")
 	}
-	return filepath.Join("data", "auth-users.json")
+	return filepath.Join(defaultDataDir, "auth-users.json")
 }
 
 func authConfigFromEnvironment() (authConfig, error) {

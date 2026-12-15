@@ -309,28 +309,20 @@ func (p *contribPipeline) buildNews(j contribJob, status int, urls contribMediaU
 	if err != nil {
 		return foodTalksNews{}, err
 	}
-	title := strings.TrimSpace(j.Content.Title)
-	return foodTalksNews{
-		ID:                j.NewsID,
-		Title:             title,
-		CoverImg:          urls.images[j.Content.CoverImageID],
-		SourceType:        contribCategorySourceType,
-		SourceName:        contribSourceName(j),
-		Author:            strings.TrimSpace(j.Content.Author),
-		Summary:           contribSummary(j),
-		PublishStatus:     status,
-		IsPublic:          1,
-		IsLatest:          1,
-		ImgPreviewEnable:  true,
-		CommentEnable:     1,
-		Content:           content,
-		TOC:               toc,
-		PublishTime:       sitePublishTime(j.CreatedAt, p.now()),
-		PrimaryCategoryID: primary,
-		CategoryIDs:       categories,
-		Language:          "ZH",
-		SEOTitle:          title + "-FoodTalks全球食品资讯",
-	}, nil
+	news := foodTalksNewsDefaults(strings.TrimSpace(j.Content.Title))
+	news.ID = j.NewsID
+	news.CoverImg = urls.images[j.Content.CoverImageID]
+	news.SourceType = contribCategorySourceType
+	news.SourceName = contribSourceName(j)
+	news.Author = strings.TrimSpace(j.Content.Author)
+	news.Summary = contribSummary(j)
+	news.PublishStatus = status
+	news.Content = content
+	news.TOC = toc
+	news.PublishTime = sitePublishTime(j.CreatedAt, p.now())
+	news.PrimaryCategoryID = primary
+	news.CategoryIDs = categories
+	return news, nil
 }
 
 func contribReviewURLs(j contribJob) contribMediaURLs {

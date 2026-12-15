@@ -13,9 +13,11 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -231,9 +233,6 @@ func TestFeishuNotifierUploadCoverUsesSquarePNG(t *testing.T) {
 		switch r.URL.Path {
 		case "/open-apis/auth/v3/tenant_access_token/internal":
 			fmt.Fprint(w, `{"code":0,"msg":"ok","tenant_access_token":"tok-cover","expire":7200}`)
-		case "/cover.png":
-			w.Header().Set("Content-Type", "image/png")
-			w.Write(portrait)
 		case "/open-apis/im/v1/images":
 			if got := r.Header.Get("Authorization"); got != "Bearer tok-cover" {
 				t.Errorf("上传鉴权不符：%q", got)
@@ -268,15 +267,53 @@ func TestFeishuNotifierUploadCoverUsesSquarePNG(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	stubFeishuCoverDownload(t, map[string][]byte{"https://mmbiz.qpic.cn/cover.png": portrait})
+
 	n := &feishuNotifier{
 		baseURL: srv.URL, appID: "a", appSecret: "b", httpClient: srv.Client(),
 	}
-	key, err := n.uploadImageByURL(context.Background(), srv.URL+"/cover.png")
+	key, err := n.uploadImageByURL(context.Background(), "https://mmbiz.qpic.cn/cover.png")
 	if err != nil || key != "img_square" {
 		t.Fatalf("upload cover: key=%q err=%v", key, err)
 	}
 	if uploadedName != "cover.png" || uploadedFormat != "png" || uploadedBounds.Dx() != feishuCoverSquareSize || uploadedBounds.Dy() != feishuCoverSquareSize {
 		t.Fatalf("飞书收到的封面必须是方形 PNG：name=%q format=%q bounds=%v", uploadedName, uploadedFormat, uploadedBounds)
+	}
+}
+
+// stubFeishuCoverDownload 封面下载换成假图床：只认 pages 里的地址，其余 404。
+func stubFeishuCoverDownload(t *testing.T, pages map[string][]byte) {
+	t.Helper()
+	prev := feishuCoverHTTPClient
+	feishuCoverHTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		body, ok := pages[r.URL.String()]
+		if !ok {
+			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"image/png"}}, Body: io.NopCloser(bytes.NewReader(body)), Request: r}, nil
+	})}
+	t.Cleanup(func() { feishuCoverHTTPClient = prev })
+}
+
+// TestFeishuCoverDownloadRefusesPrivateAddress 审核卡封面地址来自原文页和 AI：内网地址一律不取，
+// 和文章抓取、图片代理同一道出站守卫（B8：之前用飞书接口的普通客户端直接下载）。
+func TestFeishuCoverDownloadRefusesPrivateAddress(t *testing.T) {
+	var hits atomic.Int32
+	internal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "image/png")
+		w.Write(testCoverPNG(t, 2, 2, color.RGBA{A: 255}))
+	}))
+	defer internal.Close()
+	n := &feishuNotifier{baseURL: internal.URL, appID: "a", appSecret: "b", httpClient: internal.Client()}
+	if _, err := n.uploadImageByURL(context.Background(), internal.URL+"/cover.png"); err == nil {
+		t.Fatal("内网地址的封面不该下载成功")
+	}
+	if _, err := n.uploadThumbByURL(context.Background(), internal.URL+"/thumb.png"); err == nil {
+		t.Fatal("内网地址的方形小图不该下载成功")
+	}
+	if got := hits.Load(); got != 0 {
+		t.Fatalf("出站守卫应在连接前拒绝，内网服务却收到 %d 次请求", got)
 	}
 }
 

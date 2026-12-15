@@ -20,12 +20,8 @@ package main
 // 不放封面和摘要（FoodTalks 快讯没有这两样），不另做样子。
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 )
@@ -426,14 +422,7 @@ func (p *contribPipeline) actionAllowed(operatorOpenID, chatID string, j contrib
 // contribPreviewSig 预览签名绑线名、投稿编号和版本：换了版本，旧卡上的预览地址就打不开（框架方案 6.3）；
 // 两条线编号各自从 1 起，测试线的签名打不开正式线的同号投稿。
 func contribPreviewSig(line string, id int64, version int) string {
-	secret := strings.TrimSpace(os.Getenv("AUTH_SESSION_SECRET"))
-	if secret == "" {
-		return ""
-	}
-	derived := sha256.Sum256(append([]byte("fbif-contrib-preview\x00"), []byte(secret)...))
-	mac := hmac.New(sha256.New, derived[:])
-	mac.Write([]byte("contrib-preview:" + line + ":" + strconv.FormatInt(id, 10) + ":" + strconv.Itoa(version)))
-	return hex.EncodeToString(mac.Sum(nil))
+	return linkSignature("contrib-preview", line, strconv.FormatInt(id, 10), strconv.Itoa(version))
 }
 
 func contribPreviewURL(line string, id int64, version int) string {

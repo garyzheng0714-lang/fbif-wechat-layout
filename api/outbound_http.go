@@ -68,6 +68,15 @@ func parsePublicWebURL(raw string) (*url.URL, error) {
 	return u, nil
 }
 
+// publicMediaURL 规范化后的公网 http(s) 地址；解析不了或不安全返回空串。
+func publicMediaURL(raw string) string {
+	u, err := parsePublicWebURL(raw)
+	if err != nil {
+		return ""
+	}
+	return u.String()
+}
+
 func publicWebURLPolicy(u *url.URL) error {
 	if u == nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.Opaque != "" {
 		return fmt.Errorf("%w: only absolute HTTP(S) URLs are allowed", errUnsafeOutboundTarget)
@@ -115,6 +124,15 @@ func isPublicOutboundAddr(addr netip.Addr) bool {
 		}
 	}
 	return true
+}
+
+// hostAllowlistCDN 图片代理只放行公众号图床，不能被当成开放代理。
+var hostAllowlistCDN = []string{
+	"mmbiz.qpic.cn",
+	"mmecoa.qpic.cn",
+	"mmbiz.qlogo.cn",
+	"wx.qlogo.cn",
+	"mp.weixin.qq.com",
 }
 
 func imageProxyURLPolicy(u *url.URL) error {

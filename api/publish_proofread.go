@@ -425,10 +425,7 @@ func parsePublishProofread(text string, candidates []publishRiskItem, sourceText
 
 // parsePublishProofreadIndexed 同 parsePublishProofread，另外说出每处错误来自第几条候选（从 0 数）。
 func parsePublishProofreadIndexed(text string, candidates []publishRiskItem, sourceText string) ([]publishProofreadFinding, []int, error) {
-	cleaned := stripMarkdownFence(text)
-	if start, end := strings.Index(cleaned, "{"), strings.LastIndex(cleaned, "}"); start >= 0 && end > start {
-		cleaned = cleaned[start : end+1]
-	}
+	cleaned := modelJSONObject(text)
 	var out struct {
 		Items []struct {
 			Index    int    `json:"index"`

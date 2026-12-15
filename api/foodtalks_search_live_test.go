@@ -21,7 +21,7 @@ func TestFoodTalksTitleSearchSeesWritesAtOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	now := time.Now().In(time.FixedZone("CST", 8*3600))
+	now := time.Now().In(beijing)
 	title := "排版工具自测草稿可删 同题查重 " + now.Format("20060102150405")
 	news := foodTalksNews{
 		Title: title, Summary: "排版工具自测草稿，可删", Author: "排版工具", Content: "<p>排版工具自测草稿，可删。</p>",

@@ -20,7 +20,7 @@ func setTestAutoAccounts(t *testing.T) {
 type cstClock struct{ now time.Time }
 
 func newCSTClock(value string) *cstClock {
-	at, err := time.ParseInLocation("2006-01-02 15:04", value, publishExternalAutoZone)
+	at, err := time.ParseInLocation("2006-01-02 15:04", value, beijing)
 	if err != nil {
 		panic(err)
 	}
@@ -28,7 +28,7 @@ func newCSTClock(value string) *cstClock {
 }
 
 func (c *cstClock) set(value string) {
-	at, err := time.ParseInLocation("2006-01-02 15:04", value, publishExternalAutoZone)
+	at, err := time.ParseInLocation("2006-01-02 15:04", value, beijing)
 	if err != nil {
 		panic(err)
 	}
@@ -134,7 +134,7 @@ func TestExternalAutoDistributionNeedsAutoAccount(t *testing.T) {
 // sentLane 某时刻（北京时间）由 by 给 accountID 存好草稿的一条 lane。
 func sentLane(t *testing.T, at, by, accountID string) publishExternalLane {
 	t.Helper()
-	requested, err := time.ParseInLocation("2006-01-02 15:04", at, publishExternalAutoZone)
+	requested, err := time.ParseInLocation("2006-01-02 15:04", at, beijing)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +247,7 @@ func TestExternalAutoBackfillPacesAcrossHoursAndDays(t *testing.T) {
 		job := createPublishedDistributionJobWithKey(t, env, fmt.Sprintf("site:backfill-%d", i), "FBIF食品饮料创新")
 		ids = append(ids, job.ID)
 	}
-	since := time.Date(2026, 8, 1, 0, 0, 0, 0, publishExternalAutoZone)
+	since := time.Date(2026, 8, 1, 0, 0, 0, 0, beijing)
 
 	preview, err := env.pipeline.markExternalAutoBackfill(since, true)
 	if err != nil || len(preview) != 4 || len(robot.saves) != 0 {
@@ -527,7 +527,7 @@ func TestExternalAutoSupplementAddsOnlyMissingAccount(t *testing.T) {
 	// 头条号失败、百家号没推过：各平台分开，百家号照补，头条号原样。
 	toutiaoFailed := createPublishedDistributionJobWithKey(t, env, "site:toutiao-failed", "FBIF食品饮料创新")
 	setTestLanes(t, env, toutiaoFailed.ID, doneLane(testToutiaoAccountID, "头条号", publishExternalDistributionFailed, "pk-failed"))
-	since := time.Date(2026, 8, 1, 0, 0, 0, 0, publishExternalAutoZone)
+	since := time.Date(2026, 8, 1, 0, 0, 0, 0, beijing)
 
 	preview, err := env.pipeline.markExternalAutoBackfill(since, true)
 	if err != nil || len(preview) != 2 {

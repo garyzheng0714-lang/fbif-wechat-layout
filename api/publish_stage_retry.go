@@ -67,7 +67,7 @@ func (p *publishPipeline) scheduleStageRetry(job publishJob, cause error) bool {
 	var delay time.Duration
 	updated, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
 		return current.Stage == stage && current.ContentVersion == job.ContentVersion &&
-			current.PendingContentHash == "" && current.StageRetries < len(publishStageRetryDelays)
+			current.StageRetries < len(publishStageRetryDelays)
 	}, func(j *publishJob) {
 		delay = publishStageRetryDelays[j.StageRetries]
 		j.StageRetries++

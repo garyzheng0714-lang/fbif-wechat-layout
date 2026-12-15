@@ -250,7 +250,7 @@ func newEditReportTestEnv(t *testing.T, receivers ...publishDistributionOwner) *
 	t.Setenv(publishNotificationAppsEnv, `[{"id":"review-app","name":"审核应用","app_id":"cli_review","app_secret":"secret-review"}]`)
 	env.pipeline.deliverySettings = newPublishDeliverySettingsStore(filepath.Join(t.TempDir(), "delivery.json"))
 	setEditReportReceivers(t, env, receivers...)
-	env.now = time.Date(2026, 10, 12, 10, 1, 0, 0, publishSiteTimeZone)
+	env.now = time.Date(2026, 10, 12, 10, 1, 0, 0, beijing)
 	env.pipeline.now = func() time.Time { return env.now }
 	env.pipeline.editReportSender = func(ctx context.Context, openID string, post map[string]any) (string, error) {
 		if env.fail[openID] {
@@ -280,7 +280,7 @@ func newEditReportTestEnv(t *testing.T, receivers ...publishDistributionOwner) *
 		seedLivePublishedNews(t, env.publishTestEnv, foodTalksNewsDetail{ID: newsID, Title: "稿件" + key, Content: live, PublishStatus: status})
 	}
 	target := currentFoodTalksTarget()
-	week := time.Date(2026, 10, 5, 9, 0, 0, 0, publishSiteTimeZone)
+	week := time.Date(2026, 10, 5, 9, 0, 0, 0, beijing)
 	seed("a", week, target, 70001, edited, foodTalksPublishStatusPublished)
 	seed("b", week.AddDate(0, 0, 2), target, 70002, edited, foodTalksPublishStatusPublished)
 	seed("c", week.AddDate(0, 0, 6).Add(14*time.Hour), target, 70003, edited, foodTalksPublishStatusPublished) // 周日 23:00
@@ -314,12 +314,12 @@ func editReportRecord(t *testing.T, env *editReportTestEnv) publishEditReportRec
 // TestEditReportScheduledOncePerWeek 周一 10 点前不发；之后发一次上周的，再跑不重发；只算上周发到当前环境、仍在线的稿。
 func TestEditReportScheduledOncePerWeek(t *testing.T) {
 	env := newEditReportTestEnv(t, publishDistributionOwner{OpenID: "ou_gary", Name: "郑梽煌"})
-	env.now = time.Date(2026, 10, 12, 9, 59, 0, 0, publishSiteTimeZone)
+	env.now = time.Date(2026, 10, 12, 9, 59, 0, 0, beijing)
 	env.pipeline.runScheduledPublishEditReport(context.Background())
 	if len(env.sent) != 0 {
 		t.Fatalf("周一 10 点前不发：%v", env.sent)
 	}
-	env.now = time.Date(2026, 10, 12, 10, 1, 0, 0, publishSiteTimeZone)
+	env.now = time.Date(2026, 10, 12, 10, 1, 0, 0, beijing)
 	env.pipeline.runScheduledPublishEditReport(context.Background())
 	if len(env.sent) != 1 || env.sent[0] != "ou_gary" {
 		t.Fatalf("应私信接收人一次：%v", env.sent)
@@ -532,9 +532,9 @@ func TestEditReportLastWeekBoundaries(t *testing.T) {
 		now  time.Time
 		want string
 	}{
-		{time.Date(2026, 10, 12, 0, 0, 0, 0, publishSiteTimeZone), "2026-10-05"},
-		{time.Date(2026, 10, 15, 13, 0, 0, 0, publishSiteTimeZone), "2026-10-05"},
-		{time.Date(2026, 10, 18, 23, 59, 0, 0, publishSiteTimeZone), "2026-10-05"},
+		{time.Date(2026, 10, 12, 0, 0, 0, 0, beijing), "2026-10-05"},
+		{time.Date(2026, 10, 15, 13, 0, 0, 0, beijing), "2026-10-05"},
+		{time.Date(2026, 10, 18, 23, 59, 0, 0, beijing), "2026-10-05"},
 		{time.Date(2026, 10, 11, 16, 30, 0, 0, time.UTC), "2026-10-05"}, // 北京时间周一 00:30
 	} {
 		start, end := publishEditReportLastWeek(tc.now)
@@ -547,7 +547,7 @@ func TestEditReportLastWeekBoundaries(t *testing.T) {
 // TestEditReportStoreKeepsTwoYears 记录只留最近 104 周；换了审核应用后旧 open_id 作废，不拿新应用去发。
 func TestEditReportStoreKeepsTwoYears(t *testing.T) {
 	store := newPublishEditReportStore(filepath.Join(t.TempDir(), "edit-report.json"))
-	start := time.Date(2024, 1, 1, 0, 0, 0, 0, publishSiteTimeZone)
+	start := time.Date(2024, 1, 1, 0, 0, 0, 0, beijing)
 	for i := 0; i < publishEditReportKeepRecords+3; i++ {
 		week := start.AddDate(0, 0, 7*i).Format("2006-01-02")
 		if err := store.put(publishEditReportRecord{Week: week, State: publishEditReportStateSent}); err != nil {

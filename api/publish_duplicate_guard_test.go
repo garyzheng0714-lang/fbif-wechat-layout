@@ -279,7 +279,7 @@ func TestStagingClosesRecentSiteDuplicate(t *testing.T) {
 	env.ft.mu.Lock()
 	env.ft.searchRecords = []foodTalksNewsListItem{{
 		ID: 88002, Title: "测试标题", PublishStatus: foodTalksPublishStatusPublished, SourceName: "手工后台",
-		PublishTime: time.Now().In(publishSiteTimeZone).Add(-48 * time.Hour).Format("2006-01-02 15:04:05"),
+		PublishTime: time.Now().In(beijing).Add(-48 * time.Hour).Format("2006-01-02 15:04:05"),
 	}}
 	env.ft.mu.Unlock()
 
@@ -305,7 +305,7 @@ func TestStagingClosesRecentSiteDuplicate(t *testing.T) {
 // 同名稿发布超过 30 天、或发布时间读不出，可能是隔了很久的同题新文：照旧进审核，由人定。
 func TestStagingKeepsOlderSiteDuplicateForReview(t *testing.T) {
 	for name, publishTime := range map[string]string{
-		"40 天前": time.Now().In(publishSiteTimeZone).Add(-40 * 24 * time.Hour).Format("2006-01-02 15:04:05"),
+		"40 天前": time.Now().In(beijing).Add(-40 * 24 * time.Hour).Format("2006-01-02 15:04:05"),
 		"时间读不出": "",
 	} {
 		t.Run(name, func(t *testing.T) {

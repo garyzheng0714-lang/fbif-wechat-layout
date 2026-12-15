@@ -34,7 +34,7 @@ type fakeBannerSite struct {
 func newFakeBannerSite(t *testing.T) *fakeBannerSite {
 	t.Helper()
 	site := &fakeBannerSite{nextID: 5875, sorts: map[int64]int64{}, createOK: true,
-		clock: time.Date(2026, 11, 28, 9, 0, 0, 0, publishExternalAutoZone)}
+		clock: time.Date(2026, 11, 28, 9, 0, 0, 0, beijing)}
 	// 正式首页 2026-11-28 上的 6 张人工图（编号、建的时间照抄）。
 	for i, created := range []string{"2026-11-17 11:04:28", "2026-11-18 09:01:36", "2026-11-19 09:23:04",
 		"2026-11-20 10:49:49", "2026-11-24 09:19:13", "2026-11-25 08:55:02"} {
@@ -134,7 +134,7 @@ func newHomeBannerTestEnv(t *testing.T) *homeBannerTestEnv {
 	env := &homeBannerTestEnv{
 		store: newPublishJobStore(filepath.Join(t.TempDir(), "publish-jobs.json")),
 		site:  newFakeBannerSite(t),
-		now:   time.Date(2026, 11, 28, 8, 50, 0, 0, publishExternalAutoZone),
+		now:   time.Date(2026, 11, 28, 8, 50, 0, 0, beijing),
 	}
 	env.pipeline = &publishPipeline{
 		store:       env.store,
@@ -189,7 +189,7 @@ func (env *homeBannerTestEnv) job(t *testing.T, id int64) publishJob {
 }
 
 func TestHomeBannerOnlyForTodaysFBIFHeadline(t *testing.T) {
-	morning := time.Date(2026, 11, 28, 8, 48, 27, 0, publishExternalAutoZone)
+	morning := time.Date(2026, 11, 28, 8, 48, 27, 0, beijing)
 	cases := []struct {
 		name   string
 		job    publishJob
@@ -309,7 +309,7 @@ func TestHomeBannerManualRequestForEarlierHeadline(t *testing.T) {
 	env := newHomeBannerTestEnv(t)
 	// 上线前就发上去的头条：发布那一刻还没有这项功能，管理员手动补这一篇。
 	job := env.seedPublished(t, homeBannerTestHeadlineURL, 63487, env.now.Add(-2*time.Minute), nil)
-	env.now = time.Date(2026, 11, 29, 0, 20, 0, 0, publishExternalAutoZone) // 拖过了零点
+	env.now = time.Date(2026, 11, 29, 0, 20, 0, 0, beijing) // 拖过了零点
 	got, err := env.pipeline.requestHomeBanner(job.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -343,7 +343,7 @@ func TestHomeBannerFailuresAlertAfterThreeAndGiveUpAtMidnight(t *testing.T) {
 	if hint := status.AlertHints["home_banner_failed:1"]; hint.Meaning == "" || hint.Action == "" {
 		t.Fatalf("告警要写清怎么办：%+v", hint)
 	}
-	env.now = time.Date(2026, 11, 29, 0, 1, 0, 0, publishExternalAutoZone)
+	env.now = time.Date(2026, 11, 29, 0, 1, 0, 0, beijing)
 	env.pipeline.kickHomeBanners()
 	if hb := env.job(t, job.ID).HomeBanner; hb.State != homeBannerFailed || !strings.Contains(hb.Note, "HTTP 502") {
 		t.Fatalf("过了当天应放弃并留原因：%+v", hb)

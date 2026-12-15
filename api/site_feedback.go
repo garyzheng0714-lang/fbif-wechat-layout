@@ -11,7 +11,6 @@ package main
 // 资讯订阅按它去重；明文编号和 token 都不出本进程。
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -450,16 +449,10 @@ func siteFeedbackStatusOutcome(status int, failText string) reviewCardOutcome {
 
 // postSiteFeedback 发一次。每次重新签时间戳；回包只读前 4KB，不回显给人。
 func postSiteFeedback(ctx context.Context, target, key, msgID string, body []byte) (int, []byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
+	req, err := newSignedWebhookRequest(ctx, target, "FBIF-layout-site-feedback/1", []byte(key), msgID, time.Now().Unix(), body)
 	if err != nil {
 		return 0, nil, err
 	}
-	timestamp := time.Now().Unix()
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "FBIF-layout-site-feedback/1")
-	req.Header.Set("webhook-id", msgID)
-	req.Header.Set("webhook-timestamp", strconv.FormatInt(timestamp, 10))
-	req.Header.Set("webhook-signature", signPublishStatusCallback(key, msgID, timestamp, body))
 	resp, err := siteFeedbackClient.Do(req)
 	if err != nil {
 		return 0, nil, err

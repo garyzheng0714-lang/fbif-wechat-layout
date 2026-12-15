@@ -11,11 +11,7 @@ import (
 	"time"
 )
 
-const (
-	publishContentWebFetch = "web_fetch"
-	publishContentSupplier = "supplier"
-	publishContentOfficial = "official_api"
-)
+const publishContentWebFetch = "web_fetch"
 
 type publishContentSeed struct {
 	Source     string
@@ -43,47 +39,6 @@ func newPublishContentSeed(source, title, sourceName, author, blocksJSON, coverU
 	digest := sha256.Sum256(payload)
 	seed.Hash = hex.EncodeToString(digest[:])
 	return seed
-}
-
-func publishContentRank(source string) int {
-	switch source {
-	case publishContentOfficial:
-		return 3
-	case publishContentSupplier:
-		return 2
-	case publishContentWebFetch:
-		return 1
-	default:
-		return 0
-	}
-}
-
-func publishContentPromotableStage(job publishJob) bool {
-	switch job.Stage {
-	case publishStageCreated, publishStageFetching, publishStageRendering,
-		publishStageMirroring, publishStageEnriching, publishStageAssessing,
-		publishStageAssessingReview, publishStageStaging, publishStageAwaitingReview:
-		return true
-	case publishStagePublicizing:
-		return job.PublicizeIntentKey == ""
-	case publishStageFailed:
-		return !publishContentHasUncertainIntent(job)
-	default:
-		return false
-	}
-}
-
-func publishContentApplyImmediately(job publishJob) bool {
-	switch job.Stage {
-	case publishStageCreated, publishStageFetching, publishStageAwaitingReview:
-		return true
-	case publishStagePublicizing:
-		return job.PublicizeIntentKey == ""
-	case publishStageFailed:
-		return !publishContentHasUncertainIntent(job)
-	default:
-		return false
-	}
 }
 
 func publishContentHasUncertainIntent(job publishJob) bool {
@@ -133,7 +88,6 @@ func applyPublishContentSeed(job *publishJob, seed publishContentSeed) {
 	notePublishProofread(job)
 	job.ContentFrozenVersion = 0
 	job.ContentFrozenAt = ""
-	clearPendingPublishContent(job)
 	job.ContentConflict = false
 	job.ContentConflictNote = ""
 	job.Stage = publishStageRendering
@@ -382,96 +336,13 @@ func (p *publishPipeline) refetchLatestWithRulePack(ctx context.Context, jobID i
 	return reset, nil
 }
 
-func setPendingPublishContent(job *publishJob, seed publishContentSeed, now time.Time) {
-	job.PendingContentSource = seed.Source
-	job.PendingContentHash = seed.Hash
-	job.PendingTitle = seed.Title
-	job.PendingSourceName = seed.SourceName
-	job.PendingAuthor = seed.Author
-	job.PendingBlocksJSON = seed.BlocksJSON
-	job.PendingCoverURL = seed.CoverURL
-	job.PendingContentAt = now.UTC().Format(time.RFC3339)
-	if !publishContentPromotableStage(*job) {
-		job.ContentConflict = true
-		job.ContentConflictNote = fmt.Sprintf("更高权威内容在任务阶段 %s 到达，未覆盖已冻结版本 %d", job.Stage, job.ContentFrozenVersion)
-	}
-}
-
-func pendingPublishContent(job publishJob) publishContentSeed {
-	return publishContentSeed{
-		Source: job.PendingContentSource, Hash: job.PendingContentHash,
-		Title: job.PendingTitle, SourceName: job.PendingSourceName,
-		Author: job.PendingAuthor, BlocksJSON: job.PendingBlocksJSON,
-		CoverURL: job.PendingCoverURL,
-	}
-}
-
-func clearPendingPublishContent(job *publishJob) {
-	job.PendingContentSource = ""
-	job.PendingContentHash = ""
-	job.PendingTitle = ""
-	job.PendingSourceName = ""
-	job.PendingAuthor = ""
-	job.PendingBlocksJSON = ""
-	job.PendingCoverURL = ""
-	job.PendingContentAt = ""
-}
-
-// mergeIncomingContent 实现来源优先级与晚到内容留痕。返回 restart=true 表示任务已
-// 原子重置到 rendering，调用方需要确保有 worker 继续推进。
-func (p *publishPipeline) mergeIncomingContent(jobID int64, seed publishContentSeed) (job publishJob, restart bool, err error) {
-	if seed.Source == "" || seed.BlocksJSON == "" || seed.Hash == "" {
-		return publishJob{}, false, fmt.Errorf("incoming content seed is incomplete")
-	}
-	now := p.now()
-	job, _, err = p.store.updateIf(jobID, func(publishJob) bool { return true }, func(current *publishJob) {
-		currentHash := current.ContentHash
-		if currentHash == "" && strings.TrimSpace(current.BlocksJSON) != "" {
-			currentSeed := newPublishContentSeed(current.ContentSource, current.Title, current.SourceName, current.Author, current.BlocksJSON, current.CoverURL)
-			currentHash = currentSeed.Hash
-		}
-		incomingRank := publishContentRank(seed.Source)
-		currentRank := publishContentRank(current.ContentSource)
-		if seed.Hash == currentHash {
-			if incomingRank > currentRank {
-				current.ContentSource = seed.Source
-			}
-			return
-		}
-		if incomingRank < currentRank {
-			return
-		}
-		if publishContentApplyImmediately(*current) {
-			applyPublishContentSeed(current, seed)
-			restart = true
-			return
-		}
-		if publishContentRank(current.PendingContentSource) > incomingRank {
-			return
-		}
-		setPendingPublishContent(current, seed, now)
-	})
-	return job, restart, err
-}
-
-func (p *publishPipeline) promotePendingContent(jobID int64) (publishJob, bool, error) {
-	promoted := false
-	job, _, err := p.store.updateIf(jobID, func(current publishJob) bool {
-		return current.PendingContentHash != "" && publishContentPromotableStage(current)
-	}, func(current *publishJob) {
-		applyPublishContentSeed(current, pendingPublishContent(*current))
-		promoted = true
-	})
-	return job, promoted, err
-}
-
 func freezePublishContent(job *publishJob, now time.Time) {
 	job.ContentFrozenVersion = job.ContentVersion
 	job.ContentFrozenAt = now.UTC().Format(time.RFC3339)
 }
 
 func publishContentVersionReadyForReview(job publishJob) bool {
-	if job.ContentConflict || job.PendingContentHash != "" {
+	if job.ContentConflict {
 		return false
 	}
 	// 兼容上线前已经待审的存量任务；新任务从抓取/官方正文入口都会写入版本。

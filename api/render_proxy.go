@@ -136,3 +136,78 @@ func handleHTMLToBlocks(w http.ResponseWriter, r *http.Request) {
 		"author": author,
 	})
 }
+
+// renderSiteHTML 发布流水线的排版（复用上面的转发内核）；自动发布强制 latest 模式，
+// 由 Node 在每次请求内读取选定规则包的最新激活规则，不接受任务内旧快照。
+func renderSiteHTML(ctx context.Context, title, source, blocksJSON string, isRepost bool) (publishRenderResult, error) {
+	return renderSiteHTMLForPack(ctx, publishRulePackIDFromContext(ctx), title, source, blocksJSON, isRepost)
+}
+
+func renderSiteHTMLForPack(ctx context.Context, rulePackID, title, source, blocksJSON string, isRepost bool) (publishRenderResult, error) {
+	rulePackID, err := normalizeSitePublishRulePackID(rulePackID)
+	if err != nil {
+		return publishRenderResult{}, err
+	}
+	request := map[string]any{
+		"title":    title,
+		"source":   source,
+		"blocks":   json.RawMessage(blocksJSON),
+		"isRepost": isRepost,
+		"packId":   rulePackID,
+		"ruleMode": "latest",
+	}
+	if originalTitle := publishOriginalTitleFromContext(ctx); originalTitle != "" {
+		request["originalTitle"] = originalTitle
+	}
+	if provenance, ok := ctx.Value(publishRenderProvenanceContextKey{}).(articleProvenance); ok {
+		request["provenance"] = provenance
+	}
+	return callRenderService(ctx, request)
+}
+
+// callRenderService 进程内调渲染服务（render-service/server.mjs → render.mjs renderArticle），请求字段照 renderArticle。
+func callRenderService(ctx context.Context, request map[string]any) (publishRenderResult, error) {
+	token := renderToken()
+	if token == "" {
+		return publishRenderResult{}, errors.New("RENDER_TOKEN 未配置：无法调用渲染服务")
+	}
+	payload, err := json.Marshal(request)
+	if err != nil {
+		return publishRenderResult{}, fmt.Errorf("序列化渲染请求失败: %w", err)
+	}
+	req, err := newRenderServiceRequest(ctx, payload, "Bearer "+token)
+	if err != nil {
+		return publishRenderResult{}, err
+	}
+	resp, err := renderServiceHTTPClient().Do(req)
+	if err != nil {
+		return publishRenderResult{}, publishRenderUnavailable("渲染服务未就绪（render-service 未启动或不可达）: %w", err)
+	}
+	defer resp.Body.Close()
+	body, err := readBoundedBody(resp.Body, maxArticlePageBytes)
+	if err != nil {
+		return publishRenderResult{}, fmt.Errorf("读渲染服务响应失败: %w", err)
+	}
+	var out publishRenderResult
+	jsonErr := json.Unmarshal(body, &out)
+	if resp.StatusCode >= 500 {
+		detail := out.Error
+		if jsonErr != nil || detail == "" {
+			detail = truncateRunes(strings.TrimSpace(string(body)), 200)
+		}
+		return publishRenderResult{}, publishRenderUnavailable("渲染服务错误（HTTP %d）: %s", resp.StatusCode, detail)
+	}
+	if jsonErr != nil {
+		return publishRenderResult{}, fmt.Errorf("渲染服务响应异常（HTTP %d）: %w", resp.StatusCode, jsonErr)
+	}
+	if resp.StatusCode != http.StatusOK {
+		if out.Error != "" {
+			return publishRenderResult{}, fmt.Errorf("渲染服务错误（HTTP %d）: %s", resp.StatusCode, out.Error)
+		}
+		return publishRenderResult{}, fmt.Errorf("渲染服务错误（HTTP %d）", resp.StatusCode)
+	}
+	if strings.TrimSpace(out.HTML) == "" {
+		return publishRenderResult{}, errors.New("渲染服务返回空 HTML")
+	}
+	return out, nil
+}

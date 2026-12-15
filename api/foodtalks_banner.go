@@ -14,7 +14,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -77,7 +76,7 @@ func (c *foodTalksClient) CreateBanner(ctx context.Context, b foodTalksNewBanner
 	if err != nil {
 		return 0, fmt.Errorf("foodtalks: 序列化轮播图: %w", err)
 	}
-	data, err := c.bannerCall(ctx, http.MethodPost, foodTalksBannerPath, bytes.NewReader(raw))
+	data, err := c.adminCall(ctx, "轮播图", http.MethodPost, foodTalksBannerPath, bytes.NewReader(raw))
 	if err != nil {
 		return 0, err
 	}
@@ -105,7 +104,7 @@ func (c *foodTalksClient) ListBanners(ctx context.Context, q foodTalksBannerQuer
 	if q.OnlyLive {
 		query.Set("isBanned", "0")
 	}
-	data, err := c.bannerCall(ctx, http.MethodGet, foodTalksBannerPagePath+"?"+query.Encode(), nil)
+	data, err := c.adminCall(ctx, "轮播图", http.MethodGet, foodTalksBannerPagePath+"?"+query.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +133,7 @@ func (c *foodTalksClient) BanBanner(ctx context.Context, id int64) error {
 		return fmt.Errorf("下架轮播图要编号，收到 %d", id)
 	}
 	query := url.Values{"id": {strconv.FormatInt(id, 10)}, "bannedStatus": {"1"}}
-	_, err := c.bannerCall(ctx, http.MethodPut, foodTalksBannerBannedPath+"?"+query.Encode(), nil)
+	_, err := c.adminCall(ctx, "轮播图", http.MethodPut, foodTalksBannerBannedPath+"?"+query.Encode(), nil)
 	return err
 }
 
@@ -143,47 +142,6 @@ func (c *foodTalksClient) SortBanner(ctx context.Context, id, sort int64) error 
 		return fmt.Errorf("轮播图排序要编号，收到 %d", id)
 	}
 	query := url.Values{"id": {strconv.FormatInt(id, 10)}, "sort": {strconv.FormatInt(sort, 10)}}
-	_, err := c.bannerCall(ctx, http.MethodPut, foodTalksBannerSortPath+"?"+query.Encode(), nil)
+	_, err := c.adminCall(ctx, "轮播图", http.MethodPut, foodTalksBannerSortPath+"?"+query.Encode(), nil)
 	return err
-}
-
-// bannerCall 发一次轮播图请求，按 FoodTalks 的老规矩判结果：HTTP 200 也要看 code，成功时交回 data。
-func (c *foodTalksClient) bannerCall(ctx context.Context, method, path string, body io.Reader) (json.RawMessage, error) {
-	return c.adminCall(ctx, "轮播图", method, path, body)
-}
-
-// adminCall 发一次 FoodTalks 后台请求（轮播图、快讯共用）：HTTP 200 也要看 code，成功时交回 data；what 只用在出错的说法里。
-func (c *foodTalksClient) adminCall(ctx context.Context, what, method, path string, body io.Reader) (json.RawMessage, error) {
-	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, body)
-	if err != nil {
-		return nil, fmt.Errorf("foodtalks: 构造%s请求: %w", what, err)
-	}
-	c.applyHeaders(req)
-	resp, err := c.do(req)
-	if err != nil {
-		return nil, fmt.Errorf("FoodTalks 接口不可达（%s %s）: %w", method, strings.SplitN(path, "?", 2)[0], err)
-	}
-	defer resp.Body.Close()
-	respBody, err := readBoundedBody(resp.Body, foodTalksResponseLimit(resp))
-	if err != nil {
-		return nil, fmt.Errorf("foodtalks: 读%s响应: %w", what, err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, c.statusError(what+"接口", resp.StatusCode, respBody)
-	}
-	var env struct {
-		Code int             `json:"code"`
-		Msg  string          `json:"msg"`
-		Data json.RawMessage `json:"data"`
-	}
-	if err := json.Unmarshal(respBody, &env); err != nil {
-		return nil, fmt.Errorf("FoodTalks %s响应不是预期 JSON（响应片段：%s）: %w", what, c.snippet(respBody), err)
-	}
-	if env.Code != 0 {
-		return nil, &foodTalksAPIError{Code: env.Code, Msg: env.Msg}
-	}
-	if len(env.Data) == 0 {
-		return nil, fmt.Errorf("FoodTalks %s响应缺 data", what)
-	}
-	return env.Data, nil
 }

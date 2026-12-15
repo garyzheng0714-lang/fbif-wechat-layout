@@ -8,7 +8,6 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -137,7 +136,7 @@ var (
 	// 测试可替换；默认先问 Feed 订阅列表，再走公开网页检索。失败只降级，不让发布任务失败。
 	lookupFeedOriginalArticleDetail = defaultLookupFeedOriginalArticleDetail
 	searchOriginalArticleURLs       = defaultSearchOriginalArticleURLs
-	fetchOriginalArticlePage        = fetchRawHTML
+	fetchOriginalArticlePage        = defaultFetchOriginalArticlePage
 	hrefInHTMLRe                    = regexp.MustCompile(`(?i)(?:href|data-url|data-href)\s*=\s*["']([^"']+)["']`)
 	absoluteHTTPURLRe               = regexp.MustCompile(`https?://[^\s"'<>\\]+`)
 	htmlTitleRe                     = regexp.MustCompile(`(?is)<title[^>]*>([^<]+)</title>`)
@@ -145,39 +144,26 @@ var (
 
 const (
 	feedOriginalArticlePath    = "/api/internal/original-article"
-	defaultFoodTalksFeedBase   = "https://feed.foodtalks.cn"
 	feedOriginalArticleTimeout = 8 * time.Second
 )
 
-func defaultLookupFeedOriginalArticle(ctx context.Context, title, sourceName string) string {
-	return defaultLookupFeedOriginalArticleDetail(ctx, title, sourceName).URL
+func defaultFetchOriginalArticlePage(rawURL string) ([]byte, string, error) {
+	return fetchArticlePage(context.Background(), rawURL, articleBodyPage)
 }
 
 func defaultLookupFeedOriginalArticleDetail(ctx context.Context, title, sourceName string) feedOriginalArticleHit {
-	token := strings.TrimSpace(os.Getenv("PUBLISH_SYNC_SERVICE_TOKEN"))
-	if token == "" {
-		return feedOriginalArticleHit{}
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	base := foodTalksFeedBaseURL()
-	payload, err := json.Marshal(map[string]string{
+	reqCtx, cancel := context.WithTimeout(ctx, feedOriginalArticleTimeout)
+	defer cancel()
+	req, err := newFeedRequest(reqCtx, feedOriginalArticlePath, map[string]string{
 		"title":       title,
 		"source_name": sourceName,
 	})
 	if err != nil {
 		return feedOriginalArticleHit{}
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	reqCtx, cancel := context.WithTimeout(ctx, feedOriginalArticleTimeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, base+feedOriginalArticlePath, strings.NewReader(string(payload)))
-	if err != nil {
-		return feedOriginalArticleHit{}
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("X-Publish-Sync-Token", token)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		log.Printf("publish: 向 Feed 查询原文链接失败：%v", err)

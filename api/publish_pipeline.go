@@ -31,7 +31,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/http"
 	"net/url"
 	"os"
 	"regexp"
@@ -39,8 +38,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"golang.org/x/net/html"
 )
 
 // sitePublishRulePackID 网站渠道默认排版规则包（registry 的 ft-default）。
@@ -347,11 +344,28 @@ func (p *publishPipeline) spawnExternalWork(f func()) {
 	p.spawn(f)
 }
 
+// publishPipelineDeps 发布流水线的全部依赖，构造时一次给齐，后台循环起来前不会有半装好的字段。
+type publishPipelineDeps struct {
+	store            *publishJobStore
+	rules            *rulePresetStore
+	deliverySettings *publishDeliverySettingsStore
+	editReports      *publishEditReportStore
+	publicDir        string
+	// server 为 true（main）时再读外发账号、装快讯、客户投稿、站内查重、抽查，并把异步任务收进固定数量的
+	// worker；命令行对账和单测只要核心。
+	server bool
+	auth   *authService
+}
+
 // newPublishPipeline 生产装配：全部依赖用进程内复用的默认实现。
-func newPublishPipeline(store *publishJobStore, rules *rulePresetStore) *publishPipeline {
+func newPublishPipeline(deps publishPipelineDeps) *publishPipeline {
+	store, rules := deps.store, deps.rules
 	p := &publishPipeline{
 		store:                      store,
 		rules:                      rules,
+		deliverySettings:           deps.deliverySettings,
+		editReports:                deps.editReports,
+		publicDir:                  deps.publicDir,
 		render:                     renderSiteHTML,
 		ossUpload:                  ossUploadByURLs,
 		enrich:                     aiEnrichArticle,
@@ -414,6 +428,18 @@ func newPublishPipeline(store *publishJobStore, rules *rulePresetStore) *publish
 	} else {
 		log.Printf("publish: 监控私聊未配置（需 FEISHU_APP_ID / FEISHU_APP_SECRET / %s），监控 relay 禁用", publishMonitorFeishuUserIDEnv)
 	}
+	if !deps.server {
+		return p
+	}
+	// 外发账号（多维表格「平台账号」）经分发服务读，存一份在任务库旁边；任务恢复与 worker 起来前先备好。
+	startDistributionDirectory(store.path)
+	// 快讯（flash_pipeline.go）：中台 FLASH_ENABLED 开了才装，没开时入口回 503。
+	p.flash = newFlashPipelineFromEnv(p, deps.auth, store.path)
+	// 客户投稿（contrib_line.go）：测试线、正式线各自中台下发了口令和回调钥匙才装，投稿系统专用入口各听本机一个端口。
+	p.contrib = installContribLines(p, store.path)
+	connectSiteCatalog(p)
+	p.spotchecks = newSpotcheckWorker(p)
+	p.enableBoundedWorkers(4, 128)
 	return p
 }
 
@@ -471,9 +497,6 @@ func normalizeSiteSourceKey(rawURL string) (string, error) {
 
 // ---- 默认阶段实现（进程内复用既有内核，不复制第二份）----
 
-// fetchSiteArticleWithContext 进程内复用 main.go 的抓取主路径
-// fetchDirectBlocksWithOptions（含限流重试）；x-reader Markdown 回退喂不进渲染器，
-// 此处按失败处理（fail loud）。规则包从当前 worker context 进入。
 // publishFetchedArticle 原文抓取结果。Byline 是发布者填的结构化署名，比 AI 从正文猜
 // 准确——AI 只在它为空时兜底（M7）；OriginalSourceURL 是转载稿「阅读原文」地址，网站
 // 转载声明超链接优先用它；CoverURL/Digest 是公众号原封面与摘要，网站直接沿用
@@ -491,6 +514,8 @@ type publishFetchedArticle struct {
 	RepostedFrom      string // 用公众号「转载」功能转的：原号名
 }
 
+// fetchSiteArticleWithContext 复用编辑器的抓取主路径 fetchDirectBlocksWithOptions（含限流重试），
+// 没解析出正文按失败处理。规则包从当前 worker context 进入。
 func fetchSiteArticleWithContext(ctx context.Context, rules *rulePresetStore, articleURL string) (publishFetchedArticle, error) {
 	rulePackID := publishRulePackIDFromContext(ctx)
 	direct, err := fetchDirectBlocksWithOptions(articleURL, articleBlockOptionsForAccount(rules, rulePackID))
@@ -511,133 +536,6 @@ func fetchSiteArticleWithContext(ctx context.Context, rules *rulePresetStore, ar
 	}, nil
 }
 
-// renderSiteHTML 进程内复用 render_proxy.go 的转发内核；自动发布强制 latest 模式，
-// 由 Node 在每次请求内读取选定规则包的最新激活规则，不接受任务内旧快照。
-func renderSiteHTML(ctx context.Context, title, source, blocksJSON string, isRepost bool) (publishRenderResult, error) {
-	return renderSiteHTMLForPack(ctx, publishRulePackIDFromContext(ctx), title, source, blocksJSON, isRepost)
-}
-
-func renderSiteHTMLForPack(ctx context.Context, rulePackID, title, source, blocksJSON string, isRepost bool) (publishRenderResult, error) {
-	rulePackID, err := normalizeSitePublishRulePackID(rulePackID)
-	if err != nil {
-		return publishRenderResult{}, err
-	}
-	request := map[string]any{
-		"title":    title,
-		"source":   source,
-		"blocks":   json.RawMessage(blocksJSON),
-		"isRepost": isRepost,
-		"packId":   rulePackID,
-		"ruleMode": "latest",
-	}
-	if originalTitle := publishOriginalTitleFromContext(ctx); originalTitle != "" {
-		request["originalTitle"] = originalTitle
-	}
-	if provenance, ok := ctx.Value(publishRenderProvenanceContextKey{}).(articleProvenance); ok {
-		request["provenance"] = provenance
-	}
-	return callRenderService(ctx, request)
-}
-
-// callRenderService 进程内调渲染服务（render-service/server.mjs → render.mjs renderArticle），请求字段照 renderArticle。
-func callRenderService(ctx context.Context, request map[string]any) (publishRenderResult, error) {
-	token := renderToken()
-	if token == "" {
-		return publishRenderResult{}, errors.New("RENDER_TOKEN 未配置：无法调用渲染服务")
-	}
-	payload, err := json.Marshal(request)
-	if err != nil {
-		return publishRenderResult{}, fmt.Errorf("序列化渲染请求失败: %w", err)
-	}
-	req, err := newRenderServiceRequest(ctx, payload, "Bearer "+token)
-	if err != nil {
-		return publishRenderResult{}, err
-	}
-	resp, err := renderServiceHTTPClient().Do(req)
-	if err != nil {
-		return publishRenderResult{}, publishRenderUnavailable("渲染服务未就绪（render-service 未启动或不可达）: %w", err)
-	}
-	defer resp.Body.Close()
-	body, err := readBoundedBody(resp.Body, maxArticlePageBytes)
-	if err != nil {
-		return publishRenderResult{}, fmt.Errorf("读渲染服务响应失败: %w", err)
-	}
-	var out publishRenderResult
-	jsonErr := json.Unmarshal(body, &out)
-	if resp.StatusCode >= 500 {
-		detail := out.Error
-		if jsonErr != nil || detail == "" {
-			detail = truncateRunes(strings.TrimSpace(string(body)), 200)
-		}
-		return publishRenderResult{}, publishRenderUnavailable("渲染服务错误（HTTP %d）: %s", resp.StatusCode, detail)
-	}
-	if jsonErr != nil {
-		return publishRenderResult{}, fmt.Errorf("渲染服务响应异常（HTTP %d）: %w", resp.StatusCode, jsonErr)
-	}
-	if resp.StatusCode != http.StatusOK {
-		if out.Error != "" {
-			return publishRenderResult{}, fmt.Errorf("渲染服务错误（HTTP %d）: %s", resp.StatusCode, out.Error)
-		}
-		return publishRenderResult{}, fmt.Errorf("渲染服务错误（HTTP %d）", resp.StatusCode)
-	}
-	if strings.TrimSpace(out.HTML) == "" {
-		return publishRenderResult{}, errors.New("渲染服务返回空 HTML")
-	}
-	return out, nil
-}
-
-// ossUploadByURLs 进程内复用 handleImageUpload 的上游代理内核（urls 模式：上游服务器
-// 内网并发「取图+传 OSS」）。返回 {原url: oss_url}；上游取图失败的 URL 不在响应里，
-// 缺失项的重试与 fail loud 由 stageMirror 负责。
-func ossUploadByURLs(ctx context.Context, urls []string) (map[string]string, error) {
-	return ossUploadPayload(ctx, map[string]any{"urls": urls})
-}
-
-func ossUploadByBase64Images(ctx context.Context, images map[string]string) (map[string]string, error) {
-	return ossUploadPayload(ctx, map[string]any{"base64_images": images})
-}
-
-func ossUploadPayload(ctx context.Context, payload map[string]any) (map[string]string, error) {
-	endpoint := strings.TrimSpace(os.Getenv("WECHAT_UPLOAD_ENDPOINT"))
-	if endpoint == "" {
-		return nil, errors.New("WECHAT_UPLOAD_ENDPOINT 未配置：图片转存不可用")
-	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return nil, fmt.Errorf("序列化转存请求失败: %w", err)
-	}
-	req, err := newUploadProxyRequest(ctx, endpoint, "/api/oss-upload", "application/json", body)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("图片转存上游不可达: %w", err)
-	}
-	defer resp.Body.Close()
-	respBody, err := readBoundedBody(resp.Body, maxArticlePageBytes)
-	if err != nil {
-		return nil, fmt.Errorf("读转存响应失败: %w", err)
-	}
-	var out struct {
-		Results map[string]string `json:"results"`
-		Error   string            `json:"error"`
-	}
-	if err := json.Unmarshal(respBody, &out); err != nil {
-		return nil, fmt.Errorf("转存上游响应异常（HTTP %d）: %w", resp.StatusCode, err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		if out.Error != "" {
-			return nil, fmt.Errorf("图片转存失败（HTTP %d）: %s", resp.StatusCode, out.Error)
-		}
-		return nil, fmt.Errorf("图片转存失败（HTTP %d）", resp.StatusCode)
-	}
-	if out.Results == nil {
-		out.Results = map[string]string{}
-	}
-	return out.Results, nil
-}
-
 // ---- 状态机推进 ----
 
 // runJob 从当前阶段推进任务直至 awaiting_review / 终态 / failed。一般阶段出错落
@@ -651,16 +549,6 @@ func (p *publishPipeline) runJob(jobID int64) {
 			log.Printf("publish: load job %d failed: %v", jobID, err)
 			return
 		}
-		if job.PendingContentHash != "" {
-			promoted, changed, promoteErr := p.promotePendingContent(jobID)
-			if promoteErr != nil {
-				log.Printf("publish: promote pending content for job %d failed: %v", jobID, promoteErr)
-				return
-			}
-			if changed {
-				job = promoted
-			}
-		}
 		if job.terminal() || job.Stage == publishStageAwaitingReview || job.Stage == publishStageFailed ||
 			job.Stage == publishStageStagingCreating || job.Stage == publishStageReconciliationRequired ||
 			job.Stage == publishStagePublicizingUpdating || job.Stage == publishStagePublicizeReconciliationRequired ||
@@ -672,7 +560,7 @@ func (p *publishPipeline) runJob(jobID int64) {
 		switch job.Stage {
 		case publishStageCreated:
 			_, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
-				return current.Stage == publishStageCreated && current.ContentVersion == job.ContentVersion && current.PendingContentHash == ""
+				return current.Stage == publishStageCreated && current.ContentVersion == job.ContentVersion
 			}, func(current *publishJob) {
 				current.Stage = publishStageFetching
 				current.FailedStage = ""
@@ -713,9 +601,6 @@ func (p *publishPipeline) runJob(jobID int64) {
 			if errors.Is(stageErr, errPublishDuplicateSuperseded) {
 				return
 			}
-			if latest, loadErr := p.store.byID(jobID); loadErr == nil && latest.PendingContentHash != "" && publishContentPromotableStage(latest) {
-				continue
-			}
 			if errors.Is(stageErr, errPublishAwaitingCredential) {
 				return // 已撤回外调意图、落盘等凭证
 			}
@@ -749,9 +634,6 @@ func (p *publishPipeline) runJob(jobID int64) {
 					// 另一 worker 已经认领 PUT intent；它负责最终结果，
 					// 本 worker 不得覆写其 publicizing_updating/reconciliation 状态。
 					return
-				}
-				if failed.PendingContentHash != "" && publishContentPromotableStage(failed) {
-					continue
 				}
 				p.schedulePublishNotification(failed.ID)
 				return
@@ -789,18 +671,14 @@ func (p *publishPipeline) runJob(jobID int64) {
 					failMsg = fmt.Sprintf("已自动重试 %d 次仍没成功：%s", len(publishStageRetryDelays), failMsg)
 				}
 			}
-			var failed publishJob
 			var err error
 			if foodTalksRejectedBeforeWrite(stageErr) {
-				failed, err = p.markWaitingCredential(jobID, job.Stage, stageErr)
+				_, err = p.markWaitingCredential(jobID, job.Stage, stageErr)
 			} else {
-				failed, err = p.store.setFailed(jobID, job.Stage, failMsg)
+				_, err = p.store.setFailed(jobID, job.Stage, failMsg)
 			}
 			if err != nil {
 				log.Printf("publish: record job %d failure failed: %v", jobID, err)
-			}
-			if err == nil && failed.PendingContentHash != "" && publishContentPromotableStage(failed) {
-				continue
 			}
 			return
 		}
@@ -854,8 +732,7 @@ func (p *publishPipeline) stageFetch(ctx context.Context, job publishJob) error 
 	seed := newPublishContentSeed(publishContentWebFetch, title, fetched.SourceName, fetched.Byline, fetched.BlocksJSON,
 		firstNonEmpty(job.CoverURL, fetched.CoverURL))
 	_, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
-		return current.Stage == publishStageFetching && current.ContentVersion == job.ContentVersion &&
-			current.PendingContentHash == "" && publishContentRank(current.ContentSource) <= publishContentRank(seed.Source)
+		return current.Stage == publishStageFetching && current.ContentVersion == job.ContentVersion
 	}, func(current *publishJob) {
 		applyPublishContentSeed(current, seed)
 		current.OriginalSourceURL = preferOriginalSourceURL(originalSourceURL, current.OriginalSourceURL)
@@ -878,10 +755,6 @@ func applyWechatSourceMeta(job *publishJob, fetched publishFetchedArticle) {
 }
 
 var publishRuleConfigHashPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-
-func validatePublishRenderResult(result publishRenderResult) error {
-	return validatePublishRenderResultForPack(result, sitePublishRulePackID)
-}
 
 func validatePublishRenderResultForPack(result publishRenderResult, rulePackID string) error {
 	if strings.TrimSpace(result.HTML) == "" {
@@ -949,7 +822,7 @@ func (p *publishPipeline) stageRender(ctx context.Context, job publishJob) error
 		return fmt.Errorf("排版结果仍含公众号导流尾（%s），禁止发布到网站", leak)
 	}
 	_, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
-		return current.Stage == publishStageRendering && current.ContentVersion == job.ContentVersion && current.PendingContentHash == ""
+		return current.Stage == publishStageRendering && current.ContentVersion == job.ContentVersion
 	}, func(j *publishJob) {
 		j.ContentHTML = result.HTML
 		j.RulePresetID = result.ResolvedRule.PresetID
@@ -1027,7 +900,7 @@ func (p *publishPipeline) stageMirror(ctx context.Context, job publishJob) error
 		// 成功的先落库（幂等锚点：即使后续失败，重试也不重传这批）。
 		mapJSON, _ := json.Marshal(imageMap)
 		_, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
-			return current.Stage == publishStageMirroring && current.ContentVersion == job.ContentVersion && current.PendingContentHash == ""
+			return current.Stage == publishStageMirroring && current.ContentVersion == job.ContentVersion
 		}, func(j *publishJob) { j.ImageMap = string(mapJSON) })
 		if err != nil {
 			return err
@@ -1047,7 +920,7 @@ func (p *publishPipeline) stageMirror(ctx context.Context, job publishJob) error
 		return publishMirrorTransient("封面图转存结果缺失（%s）", cover)
 	}
 	_, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
-		return current.Stage == publishStageMirroring && current.ContentVersion == job.ContentVersion && current.PendingContentHash == ""
+		return current.Stage == publishStageMirroring && current.ContentVersion == job.ContentVersion
 	}, func(j *publishJob) {
 		j.ContentHTML = finalHTML
 		j.CoverURL = ossCover
@@ -1083,7 +956,7 @@ func (p *publishPipeline) stageEnrich(ctx context.Context, job publishJob) error
 	tagged.Tags = result.Tags
 	linkedHTML, _ := p.applySiteCompanyLinks(ctx, tagged)
 	_, swapped, uerr := p.store.updateIf(job.ID, func(current publishJob) bool {
-		return current.Stage == publishStageEnriching && current.ContentVersion == job.ContentVersion && current.PendingContentHash == ""
+		return current.Stage == publishStageEnriching && current.ContentVersion == job.ContentVersion
 	}, func(j *publishJob) {
 		// 与公众号保持一致（2026-10-07 用户裁定）：有公众号原封面就不让 AI 改选；
 		// 有公众号摘要就直接用，AI 摘要只在原文没填摘要时兜底。
@@ -1136,7 +1009,7 @@ func (p *publishPipeline) stageAssessRisk(ctx context.Context, job publishJob) e
 	}
 	proofread := false
 	updated, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
-		return current.Stage == job.Stage && current.ContentVersion == job.ContentVersion && current.PendingContentHash == ""
+		return current.Stage == job.Stage && current.ContentVersion == job.ContentVersion
 	}, func(j *publishJob) {
 		j.RiskLevel = result.Level
 		j.RiskItems = append([]publishRiskItem(nil), result.Items...)
@@ -1178,7 +1051,7 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 		return err
 	}
 	frozen, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
-		return current.Stage == publishStageStaging && current.ContentVersion == job.ContentVersion && current.PendingContentHash == ""
+		return current.Stage == publishStageStaging && current.ContentVersion == job.ContentVersion
 	}, func(current *publishJob) {
 		freezePublishContent(current, p.now())
 	})
@@ -1265,9 +1138,7 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 			j.ContentHTML = job.ContentHTML
 			j.FailedStage = ""
 			j.Error = ""
-			if j.PendingContentHash == "" {
-				p.enqueueReviewNotification(j)
-			}
+			p.enqueueReviewNotification(j)
 		})
 		if err != nil {
 			return err
@@ -1283,7 +1154,7 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 	intentAt := p.now().UTC().Format(time.RFC3339)
 	intentJob, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
 		return current.Stage == publishStageStaging && current.FoodTalksNewsID == 0 && current.StagingIntentKey == "" &&
-			current.ContentVersion == job.ContentVersion && current.ContentFrozenVersion == job.ContentVersion && current.PendingContentHash == ""
+			current.ContentVersion == job.ContentVersion && current.ContentFrozenVersion == job.ContentVersion
 	}, func(j *publishJob) {
 		j.Stage = publishStageStagingCreating
 		j.StagingIntentKey = intentKey
@@ -1342,9 +1213,7 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 		j.Stage = publishStageAwaitingReview
 		j.FailedStage = ""
 		j.Error = ""
-		if j.PendingContentHash == "" {
-			p.enqueueReviewNotification(j)
-		}
+		p.enqueueReviewNotification(j)
 	})
 	if err != nil {
 		return fmt.Errorf("%w：FoodTalks 已返回资讯 id=%d，但本地锚点落盘失败（intent=%s）：%v", errStagingOutcomeUncertain, newsID, intentKey, err)
@@ -1605,7 +1474,7 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 				if reviewedBy == publishAutoPublishActor {
 					cfg := loadOpsPolicy(opsReprint, current.FoodTalksSite)
 					if !current.AutoIntake || !cfg.enabled || cfg.editor == "" || current.Retried || current.ReviewedAt != "" || current.AutoApprovedAt != "" || current.NotificationAttempts != 1 ||
-						current.MachineReview != reviewPass || current.RiskLevel != publishRiskPass || current.ReviewCardMsgID == "" || current.NotificationSentAt == "" || expectedRiskVersion == "" || !opsNewEnough(current.CreatedAt, pipelineNow(p)) {
+						current.MachineReview != reviewPass || current.RiskLevel != publishRiskPass || current.ReviewCardMsgID == "" || current.NotificationSentAt == "" || expectedRiskVersion == "" || !withinAutoPublishAge(current.CreatedAt, pipelineNow(p)) {
 						return false
 					}
 				}
@@ -1997,15 +1866,7 @@ func (p *publishPipeline) reconcilePublicize(jobID int64, confirmPublished, conf
 	return job, nil
 }
 
-// submit source_key 永久幂等建单：任意阶段（含终态）同源任务都返回原单，绝不再建文。
-func (p *publishPipeline) submit(sourceURL string) (publishJob, bool, error) {
-	return p.submitWithContext(context.Background(), sourceURL)
-}
-
-func (p *publishPipeline) submitWithContext(ctx context.Context, sourceURL string) (publishJob, bool, error) {
-	return p.submitWithRulePackAndMetadataContext(ctx, sourceURL, sitePublishRulePackID, "", "", "", "")
-}
-
+// submitWithRulePackAndMetadataContext source_key 永久幂等建单：任意阶段（含终态）同源任务都返回原单，绝不再建文。
 func (p *publishPipeline) submitWithRulePackAndMetadataContext(
 	ctx context.Context, sourceURL, rulePackID, classification, classifier, submittedOriginalURL, flow string,
 ) (publishJob, bool, error) {
@@ -2103,224 +1964,6 @@ func publishSourceKeyIsShort(sourceKey string) bool {
 	return strings.HasPrefix(path, "/s/") && len(path) > len("/s/")
 }
 
-type officialPublishInput struct {
-	URL               string
-	Title             string
-	SourceName        string
-	Author            string
-	ContentHTML       string
-	CoverURL          string
-	RulePackID        string
-	Classification    string
-	ClassifierVersion string
-}
-
-// ⚠️ 以下 submitOfficial* / submitSupplier* / submitStructuredContent 这条「外部
-// 投递正文」通道**已无生产调用方**，仅存单元测试。2026-08-06 用户裁定的红线是
-// 「对外发布接口只接收链接」，site-sync 与 official-sync 两个 HTTP 入口都已在
-// rejectedPublishContentFields 处把正文字段 400 挡掉。
-//
-// 不要把它接回任何 HTTP 入口。用户报告的任务 #72 排版崩坏（长文零小标题、正文段落
-// 被排成灰色图注）就出自这条通道：它用 extractArticleBlocks 解析外部投递的官方 API
-// HTML，与抓取路径的 extractArticleBlocksWithOptions + articleBlockOptionsForAccount
-// 不是同一条路；而 publishContentRank 里 official_api/supplier 的优先级又高于自抓的
-// web_fetch，投什么就发什么。（#72 具体崩在哪一步未复现——没有留存的原始正文样本。）
-//
-// 保留而非立即删除，是为了把这一轮改动面收窄到「关入口」；整条通道连同
-// officialPlainTextBlocks 的清理另行安排。
-func (p *publishPipeline) submitOfficial(input officialPublishInput) (publishJob, bool, error) {
-	return p.submitOfficialWithContext(context.Background(), input)
-}
-
-func (p *publishPipeline) submitSupplier(input officialPublishInput) (publishJob, bool, error) {
-	return p.submitSupplierWithContext(context.Background(), input)
-}
-
-func (p *publishPipeline) submitOfficialWithContext(ctx context.Context, input officialPublishInput) (publishJob, bool, error) {
-	return p.submitStructuredContent(ctx, input, publishContentOfficial, nil)
-}
-
-func (p *publishPipeline) submitSupplierWithContext(ctx context.Context, input officialPublishInput) (publishJob, bool, error) {
-	return p.submitStructuredContent(ctx, input, publishContentSupplier, nil)
-}
-
-// submitSupplierWithRestartContext 随 site-sync 的正文入口一并下线：该函数唯一的
-// 调用点是「外部提交的正文变了就重启同一条任务」，而发布接口已不再接收正文。
-
-func (p *publishPipeline) submitStructuredContent(
-	ctx context.Context,
-	input officialPublishInput,
-	contentSource string,
-	restartedOut *bool,
-) (publishJob, bool, error) {
-	if restartedOut != nil {
-		*restartedOut = false
-	}
-	if publishWorkersPaused() {
-		return publishJob{}, false, errPublishWorkersPaused
-	}
-	rulePackID, err := normalizeSitePublishRulePackID(input.RulePackID)
-	if err != nil {
-		return publishJob{}, false, err
-	}
-	classification := strings.TrimSpace(input.Classification)
-	classifier := strings.TrimSpace(input.ClassifierVersion)
-	sourceKey, err := normalizeSiteSourceKey(input.URL)
-	if err != nil {
-		return publishJob{}, false, err
-	}
-	originalSourceKey := sourceKey
-	if publishSourceKeyIsShort(sourceKey) {
-		if p.fetch == nil {
-			return publishJob{}, false, errors.New("短链缺少 canonical identity 解析器，未创建发布任务")
-		}
-		fetched, fetchErr := p.fetch(withPublishRulePackID(ctx, rulePackID), input.URL)
-		canonicalURL := fetched.CanonicalURL
-		if fetchErr != nil {
-			return publishJob{}, false, fmt.Errorf("短链规范身份解析失败，未创建发布任务: %w", fetchErr)
-		}
-		canonicalKey, keyErr := normalizeSiteSourceKey(canonicalURL)
-		if keyErr != nil || publishSourceKeyIsShort(canonicalKey) {
-			if keyErr != nil {
-				return publishJob{}, false, fmt.Errorf("短链未解析出可验证的文章规范身份: %w", keyErr)
-			}
-			return publishJob{}, false, errors.New("短链未解析出 __biz/mid/idx 文章规范身份，未创建发布任务")
-		}
-		sourceKey = canonicalKey
-	}
-	input.Title = strings.TrimSpace(input.Title)
-	input.ContentHTML = strings.TrimSpace(input.ContentHTML)
-	if input.Title == "" {
-		return publishJob{}, false, errors.New("title is required")
-	}
-	if input.ContentHTML == "" {
-		return publishJob{}, false, errors.New("content_html is required")
-	}
-	_, blocks, parsedAuthor := extractArticleBlocks(input.ContentHTML)
-	if len(blocks) == 0 {
-		blocks = officialPlainTextBlocks(input.ContentHTML)
-	}
-	if len(blocks) == 0 {
-		return publishJob{}, false, errors.New("官方 API 正文未解析出可排版内容块")
-	}
-	blocksJSON, err := json.Marshal(blocks)
-	if err != nil {
-		return publishJob{}, false, fmt.Errorf("序列化官方 API 正文内容块失败: %w", err)
-	}
-	input.Author = strings.TrimSpace(input.Author)
-	if input.Author == "" {
-		input.Author = strings.TrimSpace(parsedAuthor)
-	}
-	seed := newPublishContentSeed(contentSource, input.Title, input.SourceName, input.Author, string(blocksJSON), input.CoverURL)
-	job, created, err := p.store.createSeeded(sourceKey, input.URL, func(j *publishJob) {
-		j.RulePackID = rulePackID
-		j.Classification = classification
-		j.Classifier = classifier
-		if originalSourceKey != sourceKey {
-			j.SourceAliases = []string{originalSourceKey}
-		}
-		applyPublishContentSeed(j, seed)
-	})
-	if err != nil {
-		return publishJob{}, false, err
-	}
-	if !created {
-		if originalSourceKey != sourceKey {
-			if _, conflictingID, aliasErr := p.store.claimSourceAlias(job.ID, originalSourceKey); aliasErr != nil {
-				return publishJob{}, false, aliasErr
-			} else if conflictingID > 0 && conflictingID != job.ID {
-				return publishJob{}, false, fmt.Errorf("短链身份已属于发布任务 #%d", conflictingID)
-			}
-		}
-		var restart bool
-		job, restart, err = p.mergeIncomingContent(job.ID, seed)
-		if err != nil {
-			return publishJob{}, false, err
-		}
-		if restart {
-			if restartedOut != nil {
-				*restartedOut = true
-			}
-			p.spawn(func() { p.runJob(job.ID) })
-		}
-	} else {
-		p.spawn(func() { p.runJob(job.ID) })
-	}
-	return job, created, nil
-}
-
-// officialPlainTextBlocks 兼容 freepublish 对快讯正文返回「根级纯文本 + 少量行内
-// 链接」的真实形态。空行保留为下一段的 blankBefore；链接继续保留为 runs，
-// 不做 Markdown 猜测，也不引入任何网页回源。
-func officialPlainTextBlocks(content string) []Block {
-	content = strings.ReplaceAll(content, "\r\n", "\n")
-	content = strings.ReplaceAll(content, "\r", "\n")
-	blocks := make([]Block, 0)
-	pendingBlank := false
-	for _, line := range strings.Split(content, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			if len(blocks) > 0 {
-				pendingBlank = true
-			}
-			continue
-		}
-		block := Block{K: "txt", BlankBefore: pendingBlank}
-		if regexp.MustCompile(`(?i)</?[a-z][^>]*>`).MatchString(line) {
-			block.Runs = officialInlineRuns(line)
-			if !hasContent(block.Runs) {
-				continue
-			}
-		} else {
-			block.Text = line
-		}
-		blocks = append(blocks, block)
-		pendingBlank = false
-	}
-	return blocks
-}
-
-func officialInlineRuns(line string) []Run {
-	doc, err := html.Parse(strings.NewReader("<body>" + line + "</body>"))
-	if err != nil {
-		return nil
-	}
-	var runs []Run
-	var walk func(*html.Node, string, bool)
-	walk = func(node *html.Node, href string, bold bool) {
-		if node.Type == html.TextNode {
-			runType := "txt"
-			if href != "" {
-				runType = "link"
-			}
-			runs = append(runs, Run{Type: runType, Text: node.Data, Href: href, Bold: bold})
-			return
-		}
-		if node.Type == html.ElementNode {
-			tag := strings.ToLower(node.Data)
-			switch tag {
-			case "script", "style", "noscript", "iframe", "img":
-				return
-			case "br":
-				runs = append(runs, Run{Type: "txt", Text: " "})
-				return
-			case "a":
-				candidate := strings.TrimSpace(getAttr(node, "href"))
-				if candidate != "" && !strings.HasPrefix(strings.ToLower(candidate), "javascript:") {
-					href = candidate
-				}
-			case "strong", "b":
-				bold = true
-			}
-		}
-		for child := node.FirstChild; child != nil; child = child.NextSibling {
-			walk(child, href, bold)
-		}
-	}
-	walk(doc, "", false)
-	return normalizeRuns(runs)
-}
-
 // ---- News 组装与可配项 ----
 
 // buildSiteNews News 组装唯一入口：staging（草稿）与 publicizing（公开）都从这一个函数
@@ -2371,36 +2014,26 @@ func (p *publishPipeline) buildSiteNews(ctx context.Context, job publishJob, pub
 	if publishJobIsAutoReprint(job) {
 		content = withReprintEditorLine(content, job.ReviewedByName) // 第十五条：编辑真实姓名（公开前才有）
 	}
-	return foodTalksNews{
-		Title:         job.Title,
-		CoverImg:      job.CoverURL, // mirroring 后已是转存 OSS URL；enriching 可能换成 AI 选中图
-		SourceType:    sourceType,
-		SourceID:      p.articleSourceID(ctx, job, sourceName),
-		SourceName:    sourceName,
-		PublishStatus: publishStatus,
-		IsPublic:      1, // ⚠️ 实测非可见性开关（契约 §4），恒 1；隐藏靠 publishStatus=0
-		Author:        strings.TrimSpace(job.Author),
-		Summary:       job.Summary, // M5 AI 摘要（兜底=正文前 100 字）
-		// newsTags（2026-08-14 复测解除封印）：契约 §9 记载的「PUT 带标签必 500 且污染
-		// 文章」已在后端修复——测试环境 7321/7322 实测 POST/PUT 带标签、重复 PUT、清空
-		// 全部 code=0 且读写闭环；生产 62765 运营带标签多次编辑亦正常。所有文章解析
-		// AI 标签，Mote/系列标签优先，总数最多 3 个且只解析不创建（见 siteNewsTagsFor）。
-		NewsTags: newsTags,
-		// 以下三项是发布/编辑接口必填。PUT 是全量覆盖，Go 零值会把 CMS 默认值盖成
-		// 0/false。官方文档示例与字段表均为 isLatest=1 / imgPreviewEnable=true /
-		// commentEnable=1；isLatest=0 时文章可以直链可见，但进不了首页「最新资讯」。
-		IsLatest:          1,
-		ImgPreviewEnable:  true,
-		CommentEnable:     1,
-		Content:           content, // mirroring 后成品（图片已全部 OSS 化）；组装层再注入公司链接、Mote 系列站内链与 h2 锚点 id
-		TOC:               toc,
-		RelatedCompanyIDs: relatedCompanyIDs,
-		PublishTime:       sitePublishTime(job.CreatedAt, p.now()),
-		PrimaryCategoryID: primary,
-		CategoryIDs:       categories,
-		Language:          "ZH", // 中文站固定
-		SEOTitle:          job.Title + "-FoodTalks全球食品资讯",
-	}, nil
+	news := foodTalksNewsDefaults(job.Title)
+	news.CoverImg = job.CoverURL // mirroring 后已是转存 OSS URL；enriching 可能换成 AI 选中图
+	news.SourceType = sourceType
+	news.SourceID = p.articleSourceID(ctx, job, sourceName)
+	news.SourceName = sourceName
+	news.PublishStatus = publishStatus
+	news.Author = strings.TrimSpace(job.Author)
+	news.Summary = job.Summary // M5 AI 摘要（兜底=正文前 100 字）
+	// newsTags（2026-08-14 复测解除封印）：契约 §9 记载的「PUT 带标签必 500 且污染
+	// 文章」已在后端修复——测试环境 7321/7322 实测 POST/PUT 带标签、重复 PUT、清空
+	// 全部 code=0 且读写闭环；生产 62765 运营带标签多次编辑亦正常。所有文章解析
+	// AI 标签，Mote/系列标签优先，总数最多 3 个且只解析不创建（见 siteNewsTagsFor）。
+	news.NewsTags = newsTags
+	news.Content = content // mirroring 后成品（图片已全部 OSS 化）；组装层再注入公司链接、Mote 系列站内链与 h2 锚点 id
+	news.TOC = toc
+	news.RelatedCompanyIDs = relatedCompanyIDs
+	news.PublishTime = sitePublishTime(job.CreatedAt, p.now())
+	news.PrimaryCategoryID = primary
+	news.CategoryIDs = categories
+	return news, nil
 }
 
 const foodTalksSourceTagCacheTTL = 10 * time.Minute
@@ -2696,53 +2329,4 @@ func parseSiteCategoryIDs(raw, envName string) (int64, []int64, error) {
 		return 0, nil, fmt.Errorf("分类配置 %s 为空：至少需要一个分类 id", envName)
 	}
 	return ids[0], ids, nil
-}
-
-// sitePublishTime 任务创建时间 → FoodTalks publishTime（YYYY-MM-DD HH:mm:ss，北京时间）。
-// 存储串解析失败时回退当前时间——publishTime 只影响前台展示排序，不值得让任务失败。
-func sitePublishTime(createdAt string, fallback time.Time) string {
-	t, err := time.Parse(time.RFC3339, createdAt)
-	if err != nil {
-		t = fallback
-	}
-	// FoodTalks 是中文站，publishTime 无时区字段，按运营口径固定北京时间
-	//（FixedZone 不依赖系统 tzdata，容器内确定性）。
-	return t.In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04:05")
-}
-
-// ---- 正文图片提取 / 重写（照抄资讯订阅仓 pipeline.go 同名函数）----
-
-var publishImgSrcRe = regexp.MustCompile(`(?i)<img\b[^>]*?\bsrc="([^"]+)"`)
-
-// extractImgSrcs 按出现顺序提取去重后的 img src。
-func extractImgSrcs(rawHTML string) []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, m := range publishImgSrcRe.FindAllStringSubmatch(rawHTML, -1) {
-		src := html.UnescapeString(m[1])
-		if src == "" || seen[src] {
-			continue
-		}
-		seen[src] = true
-		out = append(out, src)
-	}
-	return out
-}
-
-// rewriteImgSrcs 把已转存图片的 src 替换为 OSS URL（只替换 src 属性值，不动其他）。
-func rewriteImgSrcs(rawHTML string, imageMap map[string]string) string {
-	if len(imageMap) == 0 {
-		return rawHTML
-	}
-	for src, ossURL := range imageMap {
-		if ossURL == "" {
-			continue
-		}
-		escaped := html.EscapeString(src)
-		rawHTML = strings.ReplaceAll(rawHTML, `src="`+src+`"`, `src="`+ossURL+`"`)
-		if escaped != src {
-			rawHTML = strings.ReplaceAll(rawHTML, `src="`+escaped+`"`, `src="`+ossURL+`"`)
-		}
-	}
-	return rawHTML
 }
