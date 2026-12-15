@@ -11,7 +11,9 @@ import (
 	"fmt"
 	"log"
 	"math/big"
+	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -649,7 +651,7 @@ func (p *publishPipeline) markReviewThumbFailed(jobID int64) {
 // 自动转载一篇一张卡、不并进当天的合并卡：资讯订阅一天交十来篇，合在一张卡里超过飞书 200 个组件，
 // 整张发不出去（2026-11-30 测试站十篇卡在 230099）；和同群的快讯一样一条一张，话题也各归各的。
 func (p *publishPipeline) reviewCardBatch(anchor publishJob) ([]publishJob, error) {
-	if publishJobIsAutoReprint(anchor) {
+	if !anchor.flow().batchesReviewCards() {
 		return []publishJob{anchor}, nil
 	}
 	jobs, err := p.store.all()
@@ -659,7 +661,7 @@ func (p *publishPipeline) reviewCardBatch(anchor publishJob) ([]publishJob, erro
 	day := reviewCardBatchDay(anchor.CreatedAt)
 	out := make([]publishJob, 0, len(jobs))
 	for _, job := range jobs {
-		if publishJobIsAutoReprint(job) || reviewCardBatchDay(job.CreatedAt) != day || !sameReviewDelivery(anchor, job) || !reviewCardBatchStage(job) {
+		if !job.flow().batchesReviewCards() || reviewCardBatchDay(job.CreatedAt) != day || !sameReviewDelivery(anchor, job) || !reviewCardBatchStage(job) {
 			continue
 		}
 		out = append(out, job)
@@ -972,4 +974,120 @@ func (p *publishPipeline) refreshReviewCard(ctx context.Context, jobID int64, re
 	default:
 		return job, fmt.Errorf("任务当前阶段（%s）没有对应的审核卡，无法刷新", job.Stage)
 	}
+}
+
+func registerPublishNotificationRoutes(mux *http.ServeMux, p *publishPipeline, auth *authService) {
+	// 用当前代码重出审核卡。卡片改版后，历史任务的卡还停在旧样式上，群里回看
+	// 到的仍是旧信息；已记过 message_id 的群走原位更新，不会刷屏。
+	// 与 notification-replay 的分工见 refreshReviewCard 注释。
+	mux.HandleFunc("POST /api/publish/jobs/{id}/card-refresh", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
+		if !requireDeploymentWritesActive(w) {
+			return
+		}
+		id, ok := publishJobIDFromPath(w, r)
+		if !ok {
+			return
+		}
+		// ?resend=1：撤回群里旧卡并发一张全新卡（默认仍是原位更新不刷屏）。
+		resend := r.URL.Query().Get("resend") == "1"
+		job, err := p.refreshReviewCard(r.Context(), id, resend)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "job": newPublishSyncJobSummary(job)})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"job": newPublishSyncJobSummary(job), "refreshed": true})
+	}))
+
+	// 用当前 prompt 重跑风险检查（只对待审核任务）。card-refresh 只换样式、用的还是
+	// 旧结论；prompt 改版后想让新检查能力作用在存量文章上，只能走这里真调一次模型。
+	mux.HandleFunc("POST /api/publish/jobs/{id}/risk-recheck", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
+		if !requireDeploymentWritesActive(w) {
+			return
+		}
+		id, ok := publishJobIDFromPath(w, r)
+		if !ok {
+			return
+		}
+		// 不用 r.Context()：模型通读全文要一到几分钟，而网关会在 60 秒左右切断连接，
+		// 请求 context 一取消，ARK 调用就跟着 context canceled、落进 fallback。
+		// 用独立 context 让检查跑完，客户端拿不到响应也没关系——结论已落库，
+		// 卡片也已刷新（2026-08-08 首次真机重跑踩到）。
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 6*time.Minute)
+		defer cancel()
+		job, err := p.recheckPublishRisk(ctx, id)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "job": newPublishSyncJobSummary(job)})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"job": newPublishSyncJobSummary(job), "rechecked": true,
+			"risk_level": job.RiskLevel, "risk_headline": job.RiskHeadline,
+			"risk_items": job.RiskItems,
+		})
+	}))
+
+	mux.HandleFunc("POST /api/publish/jobs/{id}/notification-replay", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
+		if !requireDeploymentWritesActive(w) {
+			return
+		}
+		id, ok := publishJobIDFromPath(w, r)
+		if !ok {
+			return
+		}
+		job, err := p.replayPublishNotification(id)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "job": job})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"job": job})
+	}))
+}
+
+// monitorNotificationJob 审核卡的通知 outbox；在等审核却从没发过卡的单记一条。
+func monitorNotificationJob(status *publishMonitoringStatus, watch *publishJobWatch, job publishJob, _ time.Time, _ int64) {
+	status.noteOutbox(watch, job.NotificationState == publishNotificationStatePending || job.NotificationState == publishNotificationStateSending,
+		job.NotificationState == publishNotificationStateDeadLetter, job.NotificationError)
+	if job.Stage == publishStageAwaitingReview && job.NotificationKind == "" && job.NotificationSentAt == "" {
+		status.ReviewCardsMissing++
+	}
+}
+
+// notificationMonitoringSignals 审核卡、外发卡、外发提醒、校对提醒这几条持久通知合起来报。
+func notificationMonitoringSignals(status *publishMonitoringStatus) []publishMonitoringSignal {
+	return []publishMonitoringSignal{
+		{status.NotificationPending > 0, fmt.Sprintf("review_notification_pending:%d", status.NotificationPending), publishMonitoringIssue, publishMonitoringHint{}},
+		{status.OldestNotificationAgeSeconds > int64(publishNotificationCriticalAfter/time.Second), fmt.Sprintf("notification_outbox_stale:%ds", status.OldestNotificationAgeSeconds), publishMonitoringIssue | publishMonitoringAlert,
+			publishMonitoringHint{"有审核卡或提醒 10 分钟还没发出去", "查排版工具日志里发飞书消息的报错"}},
+		{status.NotificationErrors > 0, fmt.Sprintf("notification_errors:%d", status.NotificationErrors), publishMonitoringIssue | publishMonitoringWarning, publishMonitoringHint{}},
+		{status.NotificationDeadLetters > 0, fmt.Sprintf("notification_dead_letters:%d", status.NotificationDeadLetters), publishMonitoringIssue | publishMonitoringAlert,
+			publishMonitoringHint{"有审核卡或提醒发了多次都没发出去，已不再重试", "查排版工具日志里发飞书消息失败的原因，修好后在管理后台重发"}},
+		{status.ReviewCardsMissing > 0, fmt.Sprintf("review_cards_missing:%d", status.ReviewCardsMissing), publishMonitoringIssue | publishMonitoringAlert,
+			publishMonitoringHint{"有文章在等审核，却没发出审核卡", "查排版工具日志，在管理后台补发审核卡"}},
+	}
+}
+
+// publishReviewCardState 审核卡自己的锁、缓存和测试接缝（publishPipeline 内嵌）。
+type publishReviewCardState struct {
+	// 网站生命周期与外部分发各有持久 outbox，但它们更新的是同一张飞书卡。
+	// 单进程部署下统一串行发送，并在拿锁后重读任务，避免旧快照最后覆盖新状态。
+	reviewCardUpdateMu sync.Mutex
+	// 审核聚合卡按钮图标的 img_key，按审核应用缓存（见 feishu_review_card_icons.go）。
+	reviewCardIconCache reviewCardIconCache
+	// 审核聚合卡 16:9 封面小图：上传失败的任务短时间内不重试（见 prepareReviewThumbs）。
+	// reviewThumbUploader 仅测试注入；为空时用任务自己的审核应用上传。
+	reviewThumbMu       sync.Mutex
+	reviewThumbFailedAt map[int64]time.Time
+	reviewThumbUploader func(ctx context.Context, job publishJob) (string, error)
+}
+
+// publishJobNotification 审核卡的持久通知 outbox（publishJob 内嵌，JSON 平铺）。
+type publishJobNotification struct {
+	// 持久 notification outbox：状态迁移与待发送事件同一次 JSON 原子写；sending
+	// 在进程启动时视为上次崩溃遗留并重置 pending。seq 防旧发送结果清掉新事件。
+	NotificationKind     string `json:"notification_kind,omitempty"`
+	NotificationState    string `json:"notification_state,omitempty"`
+	NotificationSeq      int64  `json:"notification_seq,omitempty"`
+	NotificationAttempts int    `json:"notification_attempts,omitempty"`
+	NotificationError    string `json:"notification_error,omitempty"`
+	NotificationSentAt   string `json:"notification_sent_at,omitempty"`
 }

@@ -8,8 +8,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"time"
@@ -464,4 +466,81 @@ func publishDeliverySelectionFromRequest(body publishDeliverySelectionRequest, c
 		settings.EditReportOwnersApp = current.EditReportOwnersApp
 	}
 	return settings, nil
+}
+
+func registerPublishDeliverySettingsRoutes(mux *http.ServeMux, p *publishPipeline, auth *authService) {
+	// 发布链路配置只返回应用名称和当前登录用户可选的群 ID；应用密钥永不
+	// 出现在响应里，群名称也只来自 /api/feishu/chats 的实时目录。
+	mux.HandleFunc("GET /api/publish/delivery-settings", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
+		store := p.deliverySettings
+		if store == nil {
+			store = newPublishDeliverySettingsStore("")
+		}
+		settings, apps, err := store.resolve()
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, publishDeliverySettingsView(settings, apps))
+	}))
+
+	mux.HandleFunc("PUT /api/publish/delivery-settings", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
+		if !requireDeploymentWritesActive(w) {
+			return
+		}
+		if p.deliverySettings == nil {
+			writeError(w, http.StatusServiceUnavailable, "发布通知配置存储未初始化")
+			return
+		}
+		var body publishDeliverySelectionRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&body); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid JSON")
+			return
+		}
+		current, apps, err := p.deliverySettings.resolve()
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, err.Error())
+			return
+		}
+		actor := requestActor(r, auth).id()
+		if samePublishDeliveryTargets(body, current) {
+			settings := current
+			settings.AutoPublish = body.AutoPublish
+			settings.UpdatedBy = actor
+			settings.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+			if err := p.deliverySettings.write(settings); err != nil {
+				writeError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, publishDeliverySettingsView(settings, apps))
+			return
+		}
+		if auth == nil {
+			writeError(w, http.StatusServiceUnavailable, "改审核群需要飞书登录服务")
+			return
+		}
+		user, err := auth.requireFeishuUser(r)
+		if err != nil {
+			writeFeishuChatError(w, err)
+			return
+		}
+		chats, err := auth.listFeishuChats(r.Context(), user)
+		if err != nil {
+			writeFeishuChatError(w, err)
+			return
+		}
+		if actor == "" {
+			actor = strings.TrimSpace(user.FeishuOpenID)
+		}
+		settings, err := publishDeliverySelectionFromRequest(body, current, apps, chats, actor)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err := p.deliverySettings.write(settings); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, publishDeliverySettingsView(settings, apps))
+	}))
 }

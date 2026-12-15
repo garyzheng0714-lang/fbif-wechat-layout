@@ -214,7 +214,7 @@ func TestProofreadReminderWaitsForReviewCard(t *testing.T) {
 		t.Fatalf("卡片没发之前不复核：%+v", *calls)
 	}
 	var waiting publishMonitoringStatus
-	updatePublishMonitoringNotifications(&waiting, got, time.Now(), 0)
+	monitorPublishJob(&waiting, got, time.Now())
 	if waiting.NotificationPending != 0 {
 		t.Fatalf("等审核卡的提醒不算积压通知：%+v", waiting)
 	}
@@ -277,7 +277,7 @@ func TestProofreadReminderFailureRetriesAndCountsInMonitoring(t *testing.T) {
 		t.Fatalf("失败应保留 pending 并记错误（复核结果留着，重试不再调模型）：%+v", r)
 	}
 	var status publishMonitoringStatus
-	updatePublishMonitoringNotifications(&status, got, time.Now(), 0)
+	monitorPublishJob(&status, got, time.Now())
 	if status.NotificationErrors != 1 || status.NotificationPending != 1 {
 		t.Fatalf("失败要进监控：%+v", status)
 	}

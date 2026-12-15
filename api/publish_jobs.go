@@ -141,51 +141,13 @@ type publishJob struct {
 	PublicationAction   string `json:"publication_action,omitempty"` // publish / unpublish / republish / manual_cms
 	PublicationActor    string `json:"publication_actor,omitempty"`
 	PublicationActionAt string `json:"publication_action_at,omitempty"`
-	// 外部分发是 FoodTalks 主发布状态机之外的正交子流程，只发原创。按平台账号分道
-	// （2026-10-12 用户裁定：各平台分开发布）：每个账号一条 lane，各自冻结 payload、
-	// 落 intent、存草稿、对账，互不牵连（publish_external_lanes.go）。
-	ExternalDistributionLanes []publishExternalLane `json:"external_distribution_lanes,omitempty"`
-	// 推送前检查的待修改项与人给各平台改过的标题/摘要/封面（publish_external_drafts.go），
-	// 以及有平台待修改时在审核卡话题里 @ 作者或分发负责人的提醒（publish_external_reminders.go）。
-	ExternalDistributionDrafts   []publishExternalDraft  `json:"external_distribution_drafts,omitempty"`
-	ExternalDistributionReminder publishExternalReminder `json:"external_distribution_reminder,omitzero"`
+	// 内嵌的几组字段各在自己的功能文件里定义，JSON 照旧平铺、键序不变（TestPublishJobEveryFieldOnDisk 守着），别挪位置。
+	publishJobExternalLanes
 	// 风险检查里确定无疑的错误：复核后在审核卡话题里 @ 校对负责人（publish_proofread.go），不挡同步。
 	ProofreadReminder publishProofreadReminder `json:"proofread_reminder,omitzero"`
-	// 自动外发待办（2026-10-10 用户裁定：原创公开后自动同步头条号）。publish=新公开稿，
-	// backfill=管理员补发的存量稿；由 runExternalAutoDistribution 按每日配额消化后清空。
-	ExternalDistributionAutoPending string `json:"external_distribution_auto_pending,omitempty"`
-	ExternalDistributionAutoError   string `json:"external_distribution_auto_error,omitempty"`
-	// 分发结果单独更新同一张审核卡，不占用网站发布的单槽 notification outbox。
-	ExternalDistributionCardState     string `json:"external_distribution_card_state,omitempty"`
-	ExternalDistributionCardSeq       int64  `json:"external_distribution_card_seq,omitempty"`
-	ExternalDistributionCardAttempts  int    `json:"external_distribution_card_attempts,omitempty"`
-	ExternalDistributionCardError     string `json:"external_distribution_card_error,omitempty"`
-	ExternalDistributionCardUpdatedAt string `json:"external_distribution_card_updated_at,omitempty"`
-	// 已发布稿「更新到最新」的 FoodTalks 那一步（publish_source_resync.go）是不改主 Stage 的正交子流程。
-	// updating 表示已可能发出 FoodTalks PUT，之后的断线只能对账。
-	SourceResyncState           string `json:"source_resync_state,omitempty"`
-	SourceResyncRequestedBy     string `json:"source_resync_requested_by,omitempty"`
-	SourceResyncRequestedAt     string `json:"source_resync_requested_at,omitempty"`
-	SourceResyncCompletedAt     string `json:"source_resync_completed_at,omitempty"`
-	SourceResyncError           string `json:"source_resync_error,omitempty"`
-	SourceResyncIntentKey       string `json:"source_resync_intent_key,omitempty"`
-	SourceResyncIntentAt        string `json:"source_resync_intent_at,omitempty"`
-	SourceResyncApprovedBy      string `json:"source_resync_approved_by,omitempty"`
-	SourceResyncApprovedAt      string `json:"source_resync_approved_at,omitempty"`
-	SourceResyncApprovedVersion string `json:"source_resync_approved_version,omitempty"`
-	// FoodTalks CreateNews 没有服务端幂等键：外调前先持久化本地 intent。
-	// 调用结果不确定时凭此转人工核对，禁止自动 POST 第二次。
-	StagingIntentKey string `json:"staging_intent_key,omitempty"`
-	StagingIntentAt  string `json:"staging_intent_at,omitempty"`
-	// 公开 PUT 同样先落意图：publicizing_updating 表示已可能向 FoodTalks
-	// 发出不可逆请求，崩溃/断线后只能人工核对，不得盲目重放。
-	PublicizeIntentKey string `json:"publicize_intent_key,omitempty"`
-	PublicizeIntentAt  string `json:"publicize_intent_at,omitempty"`
-	// 下线 / 重新发布同样先落 intent；进入 updating 后结果不确定只能人工对账。
-	UnpublishIntentKey string `json:"unpublish_intent_key,omitempty"`
-	UnpublishIntentAt  string `json:"unpublish_intent_at,omitempty"`
-	RepublishIntentKey string `json:"republish_intent_key,omitempty"`
-	RepublishIntentAt  string `json:"republish_intent_at,omitempty"`
+	publishJobExternalOutbox
+	publishJobSourceResync
+	publishJobIntents
 	// M5 AI 预填发布参数（enriching 阶段落库；AI 失败时是规则兜底值，任务照常推进）。
 	// 口径见 docs/editorial-norms-foodtalks.md（M7 从编辑部历史文章倒推）。
 	Summary   string            `json:"summary,omitempty"`    // 摘要（一句话钩子 10~40 字；兜底=正文纯文本前 40 字）
@@ -200,15 +162,8 @@ type publishJob struct {
 	RiskHeadline string `json:"risk_headline,omitempty"`
 	RiskNotes    string `json:"risk_notes,omitempty"`
 	RiskRaw      string `json:"risk_raw,omitempty"` // 模型解析失败时留痕，最多 2000 字
-	// 持久 notification outbox：状态迁移与待发送事件同一次 JSON 原子写；sending
-	// 在进程启动时视为上次崩溃遗留并重置 pending。seq 防旧发送结果清掉新事件。
-	NotificationKind     string `json:"notification_kind,omitempty"`
-	NotificationState    string `json:"notification_state,omitempty"`
-	NotificationSeq      int64  `json:"notification_seq,omitempty"`
-	NotificationAttempts int    `json:"notification_attempts,omitempty"`
-	NotificationError    string `json:"notification_error,omitempty"`
-	NotificationSentAt   string `json:"notification_sent_at,omitempty"`
-	ReviewedBy           string `json:"reviewed_by,omitempty"` // 审核人 open_id（飞书卡片回调 operator；HTTP 审核为空）
+	publishJobNotification
+	ReviewedBy string `json:"reviewed_by,omitempty"` // 审核人 open_id（飞书卡片回调 operator；HTTP 审核为空）
 	// ReviewedByName 自动转载稿公开前读到的审核人真名，正文「责任编辑：」用它（publish_reprint.go）。
 	ReviewedByName      string `json:"reviewed_by_name,omitempty"`
 	ReviewedAt          string `json:"reviewed_at,omitempty"`           // 审核时刻（RFC3339 UTC）
@@ -288,7 +243,7 @@ func newPublishJobStore(path string) *publishJobStore {
 // publishJobChanged 每次改任务、写盘前：各功能记自己的账，再盖更新时间和进待审核的时刻。
 func publishJobChanged(jobs []publishJob, j *publishJob, was publishJob, now time.Time) {
 	clearPublicizeRetries(j, was)
-	recordReprintOps(jobs, j, was)
+	j.flow().recordOps(jobs, j, was)
 	stamp := now.UTC().Format(time.RFC3339)
 	j.UpdatedAt = stamp
 	if j.Stage == publishStageAwaitingReview && j.ReviewEnteredAt == "" {
@@ -447,4 +402,21 @@ func (s *publishJobStore) setFailed(id int64, failedStage, errMsg string) (publi
 		j.Error = errMsg
 		j.WaitingFoodTalksCredential = false
 	})
+}
+
+// publishJobIntents 对 FoodTalks 不可逆的几次外调各自先落的意图（publishJob 内嵌，JSON 平铺）。
+type publishJobIntents struct {
+	// FoodTalks CreateNews 没有服务端幂等键：外调前先持久化本地 intent。
+	// 调用结果不确定时凭此转人工核对，禁止自动 POST 第二次。
+	StagingIntentKey string `json:"staging_intent_key,omitempty"`
+	StagingIntentAt  string `json:"staging_intent_at,omitempty"`
+	// 公开 PUT 同样先落意图：publicizing_updating 表示已可能向 FoodTalks
+	// 发出不可逆请求，崩溃/断线后只能人工核对，不得盲目重放。
+	PublicizeIntentKey string `json:"publicize_intent_key,omitempty"`
+	PublicizeIntentAt  string `json:"publicize_intent_at,omitempty"`
+	// 下线 / 重新发布同样先落 intent；进入 updating 后结果不确定只能人工对账。
+	UnpublishIntentKey string `json:"unpublish_intent_key,omitempty"`
+	UnpublishIntentAt  string `json:"unpublish_intent_at,omitempty"`
+	RepublishIntentKey string `json:"republish_intent_key,omitempty"`
+	RepublishIntentAt  string `json:"republish_intent_at,omitempty"`
 }

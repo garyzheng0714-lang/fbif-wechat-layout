@@ -453,13 +453,14 @@ func TestExternalReminderCoverOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	job := publishJob{ID: 196, Title: "把茶做成零食", SourceName: "FBIF食品饮料创新", ExternalDistributionDrafts: []publishExternalDraft{{
-		AccountID: testToutiaoAccountID,
-		Issues:    []publishExternalIssue{{Field: publishExternalIssueCover, Width: 300, Height: 200, MinWidth: 452, MinHeight: 352}},
-	}, {
-		AccountID: testBaijiaAccountID,
-		Issues:    []publishExternalIssue{{Field: publishExternalIssueTitle, Current: "一个很长的标题", Length: 45, Min: 15, Max: 40}},
-	}}}
+	job := publishJob{ID: 196, Title: "把茶做成零食", SourceName: "FBIF食品饮料创新",
+		publishJobExternalLanes: publishJobExternalLanes{ExternalDistributionDrafts: []publishExternalDraft{{
+			AccountID: testToutiaoAccountID,
+			Issues:    []publishExternalIssue{{Field: publishExternalIssueCover, Width: 300, Height: 200, MinWidth: 452, MinHeight: 352}},
+		}, {
+			AccountID: testBaijiaAccountID,
+			Issues:    []publishExternalIssue{{Field: publishExternalIssueTitle, Current: "一个很长的标题", Length: 45, Min: 15, Max: 40}},
+		}}}}
 	owners := []publishDistributionOwner{{OpenID: "ou_a"}}
 	plain := panelJSON(t, buildExternalReminderOpening(job, cfg, owners, nil, true))
 	for _, want := range []string{"同步到头条号、百家号前，还差 2 处要改：", "1. 头条号封面太小（头条号至少 452×352，现在 300×200）",
@@ -569,15 +570,15 @@ func TestExternalReminderExpiredCardPointsToSidebar(t *testing.T) {
 }
 
 func TestExternalReminderFailureCountsInMonitoring(t *testing.T) {
-	job := publishJob{ExternalDistributionReminder: publishExternalReminder{State: publishExternalCardDeadLetter, Error: "飞书回复消息失败"}}
+	job := publishJob{publishJobExternalLanes: publishJobExternalLanes{ExternalDistributionReminder: publishExternalReminder{State: publishExternalCardDeadLetter, Error: "飞书回复消息失败"}}}
 	var status publishMonitoringStatus
-	updatePublishMonitoringNotifications(&status, job, time.Now(), 60)
+	monitorPublishJob(&status, job, time.Now())
 	if status.NotificationDeadLetters != 1 || status.NotificationErrors != 1 {
 		t.Fatalf("提醒死信应计入监控：%+v", status)
 	}
 	job.ExternalDistributionReminder = publishExternalReminder{State: publishExternalCardPending}
 	status = publishMonitoringStatus{}
-	updatePublishMonitoringNotifications(&status, job, time.Now(), 60)
+	monitorPublishJob(&status, job, time.Now())
 	if status.NotificationPending != 1 {
 		t.Fatalf("待发提醒应计入监控：%+v", status)
 	}

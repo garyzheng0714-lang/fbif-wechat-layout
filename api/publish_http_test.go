@@ -1037,3 +1037,31 @@ func TestOSSUploadByURLsReusesUploadProxyCore(t *testing.T) {
 		t.Fatalf("WECHAT_UPLOAD_ENDPOINT 缺失应报错")
 	}
 }
+
+// TestPublishIntakeEntriesKeepTheirOwnRequestReading 两个机器入口共用一份处理，
+// 只在读请求体和建单后收尾上不同；这里钉住读请求体那几处差别，合并时不能抹平。
+func TestPublishIntakeEntriesKeepTheirOwnRequestReading(t *testing.T) {
+	env := newPublishTestEnv(t)
+	mux := newPublishTestMux(t, env)
+	cases := []struct {
+		path, body string
+		code       int
+		message    string
+	}{
+		{"/api/publish/site-sync", `{`, http.StatusBadRequest, "url is required"},
+		{"/api/publish/official-sync", `{`, http.StatusBadRequest, "invalid JSON: "},
+		{"/api/publish/official-sync", `{"url":"   "}`, http.StatusBadRequest, "url is required"},
+		{"/api/publish/site-sync", `{"url":"x","flow":"reprint"}`, http.StatusBadRequest, "flow 只认"},
+		// official-sync 的请求体里没有这几个字段：类型不对也不认、不报错，照常往下走到规则包。
+		{"/api/publish/official-sync", `{"url":"x","flow":1,"rerender_latest":"y","rule_pack_id":"no-such-pack"}`, http.StatusBadRequest, "no-such-pack"},
+	}
+	for _, tc := range cases {
+		rec := doPublishReq(mux, http.MethodPost, tc.path, tc.body, true)
+		if rec.Code != tc.code || !strings.Contains(rec.Body.String(), tc.message) {
+			t.Fatalf("%s %s: status=%d body=%s，想要 %d 含 %q", tc.path, tc.body, rec.Code, rec.Body.String(), tc.code, tc.message)
+		}
+	}
+	if jobs, err := env.store.all(); err != nil || len(jobs) != 0 {
+		t.Fatalf("被拒请求不得建任务: jobs=%d err=%v", len(jobs), err)
+	}
+}

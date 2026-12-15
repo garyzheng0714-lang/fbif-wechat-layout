@@ -1,0 +1,331 @@
+{
+  "next_id": 3,
+  "jobs": [
+    {
+      "machine_review": "machine_review",
+      "machine_review_reason": "machine_review_reason",
+      "reject_reason": "reject_reason",
+      "unpublish_reason": "unpublish_reason",
+      "unpublished_by": "unpublished_by",
+      "auto_published": true,
+      "auto_paused_at": "auto_paused_at",
+      "auto_intake": true,
+      "ops_retried": true,
+      "auto_approved_at": "auto_approved_at",
+      "auto_published_at": "auto_published_at",
+      "pending_unpublish_reason": "pending_unpublish_reason",
+      "ops_history": [
+        {
+          "action": "action",
+          "by": "by",
+          "at": "at",
+          "reason": "reason"
+        }
+      ],
+      "cross_duplicate": {
+        "kind": "kind",
+        "link": "link"
+      },
+      "id": 2,
+      "source_key": "source_key",
+      "source_aliases": [
+        "source_aliases"
+      ],
+      "source_url": "source_url",
+      "original_source_url": "original_source_url",
+      "original_source_title": "original_source_title",
+      "original_source_title_url": "original_source_title_url",
+      "source_cover_url": "source_cover_url",
+      "source_digest": "source_digest",
+      "source_declared_original": true,
+      "reprint_source_checked": true,
+      "source_reposted_from": "source_reposted_from",
+      "stage": "stage",
+      "failed_stage": "failed_stage",
+      "error": "error",
+      "title": "title",
+      "source_name": "source_name",
+      "rule_pack_id": "rule_pack_id",
+      "classification": "classification",
+      "classifier_version": "classifier_version",
+      "superseded_by_job_id": 20,
+      "blocks_json": "blocks_json",
+      "content_html": "content_html",
+      "rule_preset_id": "rule_preset_id",
+      "rule_revision": 13,
+      "rule_config_hash": "rule_config_hash",
+      "rule_snapshot_json": "rule_snapshot_json",
+      "renderer_build_sha": "renderer_build_sha",
+      "render_output_hash": "render_output_hash",
+      "cover_url": "cover_url",
+      "image_map": "image_map",
+      "stage_retries": 13,
+      "check_retry_at": "check_retry_at",
+      "draft_content_hash": "draft_content_hash",
+      "waiting_foodtalks_credential": true,
+      "content_source": "content_source",
+      "content_hash": "content_hash",
+      "content_version": 15,
+      "content_frozen_version": 22,
+      "content_frozen_at": "content_frozen_at",
+      "site_content_hash": "site_content_hash",
+      "content_conflict": true,
+      "content_conflict_note": "content_conflict_note",
+      "foodtalks_news_id": 17,
+      "staging_target": "staging_target",
+      "foodtalks_site": "foodtalks_site",
+      "flow": "flow",
+      "article_url": "article_url",
+      "published_at": "published_at",
+      "unpublished_at": "unpublished_at",
+      "unpublish_window_hours": 22,
+      "unpublish_policy_set": true,
+      "unpublish_window_until": "unpublish_window_until",
+      "publication_action": "publication_action",
+      "publication_actor": "publication_actor",
+      "publication_action_at": "publication_action_at",
+      "external_distribution_lanes": [
+        {
+          "account_id": "account_id",
+          "name": "name",
+          "driver": "driver",
+          "state": "state",
+          "requested_by": "requested_by",
+          "requested_at": "requested_at",
+          "content_hash": "content_hash",
+          "content_version": 15,
+          "attribution": "attribution",
+          "source": "source",
+          "title": "title",
+          "payload_json": "payload_json",
+          "payload_hash": "payload_hash",
+          "intent_key": "intent_key",
+          "intent_at": "intent_at",
+          "content_pk": "content_pk",
+          "error": "error",
+          "completed_at": "completed_at",
+          "poll_attempts": 13,
+          "last_polled_at": "last_polled_at",
+          "remark": "remark",
+          "url": "url",
+          "draft_url": "draft_url",
+          "fidelity": {
+            "checked_at": "checked_at",
+            "attempts": 8,
+            "last_tried_at": "last_tried_at",
+            "error": "error",
+            "expected": {
+              "headings": 8,
+              "images": 6,
+              "captioned_images": 16
+            },
+            "online": {
+              "headings": 8,
+              "images": 6,
+              "captioned_images": 16
+            },
+            "note": "note"
+          },
+          "action_id": "action_id",
+          "auto_retries": 12,
+          "draft_attempt": 13,
+          "login_required": true,
+          "update": {
+            "state": "state",
+            "error": "error",
+            "requested_by": "requested_by",
+            "requested_at": "requested_at",
+            "intent_at": "intent_at",
+            "completed_at": "completed_at",
+            "action_id": "action_id",
+            "previous_action_id": "previous_action_id"
+          }
+        }
+      ],
+      "external_distribution_drafts": [
+        {
+          "account_id": "account_id",
+          "title": "title",
+          "summary": "summary",
+          "cover_url": "cover_url",
+          "edited_by": "edited_by",
+          "edited_at": "edited_at",
+          "issues": [
+            {
+              "field": "field",
+              "current": "current",
+              "length": 6,
+              "min": 3,
+              "max": 3,
+              "width": 5,
+              "height": 6,
+              "min_width": 9,
+              "min_height": 10,
+              "missing": true
+            }
+          ],
+          "checked_at": "checked_at",
+          "checked_material": "checked_material",
+          "suggested_title": "suggested_title",
+          "suggested_summary": "suggested_summary",
+          "suggested_by": "suggested_by",
+          "prepared_for": "prepared_for",
+          "candidates": [
+            {
+              "url": "url",
+              "width": 5,
+              "height": 6,
+              "img_key": "img_key",
+              "img_app": "img_app",
+              "uploaded_by": "uploaded_by"
+            }
+          ],
+          "captions": {
+            "captions_key": "captions"
+          },
+          "images": {
+            "images_key": "images"
+          }
+        }
+      ],
+      "external_distribution_reminder": {
+        "round": 5,
+        "want": "want",
+        "signature": "signature",
+        "message_ids": {
+          "message_ids_key": "message_ids"
+        },
+        "closed_ids": {
+          "closed_ids_key": "closed_ids"
+        },
+        "state": "state",
+        "attempts": 8,
+        "error": "error",
+        "seq": 3,
+        "sent_at": "sent_at",
+        "skipped": "skipped"
+      },
+      "proofread_reminder": {
+        "want": "want",
+        "checked": "checked",
+        "findings": [
+          {
+            "wrong": "wrong",
+            "correct": "correct",
+            "evidence": "evidence"
+          }
+        ],
+        "sent": "sent",
+        "round": "round",
+        "message_ids": {
+          "message_ids_key": "message_ids"
+        },
+        "state": "state",
+        "attempts": 8,
+        "error": "error",
+        "sent_at": "sent_at",
+        "skipped": "skipped"
+      },
+      "external_distribution_auto_pending": "external_distribution_auto_pending",
+      "external_distribution_auto_error": "external_distribution_auto_error",
+      "external_distribution_card_state": "external_distribution_card_state",
+      "external_distribution_card_seq": 30,
+      "external_distribution_card_attempts": 35,
+      "external_distribution_card_error": "external_distribution_card_error",
+      "external_distribution_card_updated_at": "external_distribution_card_updated_at",
+      "source_resync_state": "source_resync_state",
+      "source_resync_requested_by": "source_resync_requested_by",
+      "source_resync_requested_at": "source_resync_requested_at",
+      "source_resync_completed_at": "source_resync_completed_at",
+      "source_resync_error": "source_resync_error",
+      "source_resync_intent_key": "source_resync_intent_key",
+      "source_resync_intent_at": "source_resync_intent_at",
+      "source_resync_approved_by": "source_resync_approved_by",
+      "source_resync_approved_at": "source_resync_approved_at",
+      "source_resync_approved_version": "source_resync_approved_version",
+      "staging_intent_key": "staging_intent_key",
+      "staging_intent_at": "staging_intent_at",
+      "publicize_intent_key": "publicize_intent_key",
+      "publicize_intent_at": "publicize_intent_at",
+      "unpublish_intent_key": "unpublish_intent_key",
+      "unpublish_intent_at": "unpublish_intent_at",
+      "republish_intent_key": "republish_intent_key",
+      "republish_intent_at": "republish_intent_at",
+      "summary": "summary",
+      "tags": [
+        "tags"
+      ],
+      "author": "author",
+      "ai_source": "ai_source",
+      "ai_notes": "ai_notes",
+      "risk_level": "risk_level",
+      "risk_items": [
+        {
+          "category": "category",
+          "level": "level",
+          "certainty": "certainty",
+          "evidence": "evidence",
+          "reason": "reason"
+        }
+      ],
+      "risk_headline": "risk_headline",
+      "risk_notes": "risk_notes",
+      "risk_raw": "risk_raw",
+      "notification_kind": "notification_kind",
+      "notification_state": "notification_state",
+      "notification_seq": 16,
+      "notification_attempts": 21,
+      "notification_error": "notification_error",
+      "notification_sent_at": "notification_sent_at",
+      "reviewed_by": "reviewed_by",
+      "reviewed_by_name": "reviewed_by_name",
+      "reviewed_at": "reviewed_at",
+      "review_action": "review_action",
+      "review_forced": true,
+      "approved_risk_version": "approved_risk_version",
+      "site_duplicate_news_id": 22,
+      "review_card_msg_id": "review_card_msg_id",
+      "review_delivery_app_id": "review_delivery_app_id",
+      "review_delivery_chat_ids": [
+        "review_delivery_chat_ids"
+      ],
+      "review_card_msg_ids": {
+        "review_card_msg_ids_key": "review_card_msg_ids"
+      },
+      "auto_publish_eligible": true,
+      "review_entered_at": "review_entered_at",
+      "review_cover_img_key": "review_cover_img_key",
+      "review_thumb_img_key": "review_thumb_img_key",
+      "home_banner": {
+        "state": "state",
+        "day": "day",
+        "until": "until",
+        "manual": true,
+        "requested_at": "requested_at",
+        "banner_id": 9,
+        "retired_ids": [
+          11
+        ],
+        "failures": 8,
+        "next_at": "next_at",
+        "error": "error",
+        "note": "note",
+        "finished_at": "finished_at"
+      },
+      "status_callback": {
+        "url": "url",
+        "seq": 3,
+        "fingerprint": "fingerprint",
+        "snapshot": "snapshot",
+        "queued_at": "queued_at",
+        "delivered_seq": 13,
+        "delivered_at": "delivered_at",
+        "state": "state",
+        "state_at": "state_at",
+        "error": "error"
+      },
+      "created_at": "created_at",
+      "updated_at": "updated_at"
+    }
+  ]
+}

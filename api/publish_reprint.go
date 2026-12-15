@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"log"
 	"regexp"
 	"strings"
 	"time"
@@ -45,19 +46,28 @@ func publishFlowSite(flow string) string {
 
 func publishJobIsAutoReprint(job publishJob) bool { return job.Flow == publishFlowAutoReprint }
 
-// seedReprintIntake 建单那一刻按本站开关记下要不要自动接手，之后改开关不影响已建的单。放在建单的 seed 最后。
-func seedReprintIntake(j *publishJob) {
-	if publishJobIsAutoReprint(*j) {
-		j.AutoIntake = reprintOpsLine.policy(j.FoodTalksSite).enabled
-	}
+// seedIntake 建单那一刻按本站开关记下要不要自动接手，之后改开关不影响已建的单。
+func (r *reprintOps) seedIntake(j *publishJob) {
+	j.AutoIntake = r.policy(j.FoodTalksSite).enabled
 }
 
-// recordReprintOps 自动转载的运营账，每次改任务写盘前记：重试过；系统批准的发出去了；
-// 人点下线（24 小时内两篇自动稿被下线就暂停这条线）。
-func recordReprintOps(jobs []publishJob, j *publishJob, was publishJob) {
-	if !publishJobIsAutoReprint(*j) {
-		return
+// onRecover 自动接手的转载在审核前、或系统批准后公开途中重启：记下补跑过（抽查清单要列出来）。
+// 记不上就这次先不推进这篇。
+func (*reprintOps) onRecover(p *publishPipeline, job publishJob) bool {
+	if !job.AutoIntake || job.Retried ||
+		!((job.ReviewEnteredAt == "" && job.MachineReview == "") || job.Stage == publishStagePublicizing && job.ReviewedBy == publishAutoPublishActor) {
+		return true
 	}
+	if _, err := p.store.update(job.ID, func(j *publishJob) { j.Retried = true }); err != nil {
+		log.Printf("publish: 转载 #%d 重启后标记补跑失败，先不推进 %v", job.ID, err)
+		return false
+	}
+	return true
+}
+
+// recordOps 自动转载的运营账，每次改任务写盘前记：重试过；系统批准的发出去了；
+// 人点下线（24 小时内两篇自动稿被下线就暂停这条线）。
+func (*reprintOps) recordOps(jobs []publishJob, j *publishJob, was publishJob) {
 	if j.StageRetries > 0 || j.Stage == publishStageFailed || was.Stage == publishStageFailed {
 		j.Retried = true
 	}
@@ -73,7 +83,7 @@ func recordReprintOps(jobs []publishJob, j *publishJob, was publishJob) {
 
 // reviewedInOpsChat 审核卡发网站自动运营群、按运营群的规矩审：测试站的稿和自动转载都是，主站普通文章不是。
 func (j publishJob) reviewedInOpsChat() bool {
-	return !publishJobOnMainSite(j) || publishJobIsAutoReprint(j)
+	return !publishJobOnMainSite(j) || j.flow().opsChat()
 }
 
 // AutoPublishEligible 一个字段按时刻有不同意思，读的地方用下面两个名字：
@@ -213,4 +223,111 @@ func reprintRejectButton(job publishJob) map[string]any {
 		"action": feishuCardActionReject, "job_id": job.ID, "review_version": publishReviewCardVersion(job),
 	}}}
 	return skip
+}
+
+// 以下是自动转载在核心几处的做法（publishFlowPolicy，publish_flow.go）。
+
+func (*reprintOps) opsChat() bool            { return true }
+func (*reprintOps) batchesReviewCards() bool { return false }
+
+// articleAutoPublish 文章那条线的「自动发布」开关不管自动转载：它按本站自己的开关机审（gradeAtEntry）。
+func (*reprintOps) articleAutoPublish() bool { return false }
+
+func (*reprintOps) notOriginal() string { return "资讯订阅的自动转载" }
+
+func (*reprintOps) opsSummary(job publishJob) *OpsSummary { return job.summary() }
+
+// onNewContent 换了一版正文：进过审核或不是第一版就算补跑过；上一版的机审结论和出处核验作废。
+func (*reprintOps) onNewContent(j *publishJob) {
+	if j.ReviewEnteredAt != "" || j.ContentVersion > 1 {
+		j.Retried = true
+	}
+	j.machineReview = machineReview{}
+	j.ReprintSourceChecked = false
+	j.AutoPublishEligible = false
+	j.CrossDuplicate = nil
+}
+
+// onEnriched 只有现抓原文、AI 明确回答过这一版的出处，空出处才能当作没有另署来源。
+func (*reprintOps) onEnriched(j *publishJob, sourceChecked bool) {
+	j.ReprintSourceChecked = sourceChecked && j.ContentSource == publishContentWebFetch
+}
+
+func (*reprintOps) onSiteDuplicate(j *publishJob) {
+	j.machineReview = machineReview{reviewBlock, "FoodTalks 已有同标题的资讯"}
+}
+
+func (*reprintOps) onUnpublishRequest(j *publishJob, reasons []string) {
+	j.PendingReason = optionalReason(reasons)
+}
+
+// stageEvidence 进站前按本站开关机审：出处、跨线查重、这条线的自动发布记录；自动接手的、第一次进站的判了挡下就不建草稿、直接退回。
+func (r *reprintOps) stageEvidence(ctx context.Context, p *publishPipeline, job publishJob, ft foodTalksAPI) (reviewEvidence, bool) {
+	cfg := r.policy(job.FoodTalksSite)
+	evidence := reprintReviewEvidence(job, cfg)
+	if job.AutoIntake && cfg.enabled && evidence.problem == "" {
+		if jobs, readErr := p.store.all(); readErr == nil {
+			evidence.problem = reprintSafety(jobs, pipelineNow(p)).hold(cfg)
+		} else {
+			evidence.problem = "读不到自动发布记录，请人工核实"
+		}
+	}
+	evidence.duplicate, evidence.lookupErr = p.catalog.lookup(ctx, job.FoodTalksSite, ft, newsCandidate(job), pipelineNow(p))
+	reject := job.AutoIntake && job.FoodTalksNewsID == 0 && evidence.first && cfg.enabled && evidence.grade(pipelineNow(p)).MachineReview == reviewBlock
+	return evidence, reject
+}
+
+// mayReview 机审挡下的自动稿不能点通过；系统批准只给自动接手、机审和风险都过、卡发出过一次、没补跑过、没过期的。
+func (r *reprintOps) mayReview(p *publishPipeline, current publishJob, reviewedBy, expectedRiskVersion string) bool {
+	if current.AutoIntake && current.MachineReview == reviewBlock {
+		return false
+	}
+	if reviewedBy == publishAutoPublishActor {
+		cfg := r.policy(current.FoodTalksSite)
+		if !current.AutoIntake || !cfg.enabled || cfg.editor == "" || current.Retried || current.ReviewedAt != "" || current.AutoApprovedAt != "" || current.NotificationAttempts != 1 ||
+			current.MachineReview != reviewPass || current.RiskLevel != publishRiskPass || current.ReviewCardMsgID == "" || current.NotificationSentAt == "" || expectedRiskVersion == "" || !withinAutoPublishAge(current.CreatedAt, pipelineNow(p)) {
+			return false
+		}
+	}
+	return true
+}
+
+// onApprove 系统批的记本站系统署名和运营账；人点的署名公开前再读（reprintEditorName）。
+func (r *reprintOps) onApprove(j *publishJob, reviewedBy, reviewedAt string) {
+	j.AutoPublishEligible = reviewedBy == publishAutoPublishActor
+	j.ReviewedByName = ""
+	if j.AutoPublishEligible {
+		j.ReviewedByName = r.policy(j.FoodTalksSite).editor
+		j.opsRecord.approve(reviewedAt)
+	}
+}
+
+// rejectVersionOK 不发也要对得上卡片版本（没带版本的是后台清理）。
+func (*reprintOps) rejectVersionOK(j publishJob, version string) bool {
+	return version == "" || version == publishReviewCardVersion(j)
+}
+
+func (*reprintOps) onReject(j *publishJob, by, at, reason string) {
+	j.opsRecord.reject(by, at, reason)
+}
+
+// beforePublicize 系统批的第一次放出去前再查一遍能不能放（不能就退回审核）；公开前取好责任编辑的名字。
+func (*reprintOps) beforePublicize(ctx context.Context, p *publishPipeline, job *publishJob) (bool, bool, error) {
+	systemRelease := job.ReviewedBy == publishAutoPublishActor && !job.AutoPublished
+	if systemRelease {
+		if why := p.reprintReleaseProblem(*job); why != "" {
+			return systemRelease, true, p.returnReprint(*job, machineReview{reviewHold, why}, nil)
+		}
+	}
+	name, nameErr := p.reprintEditorName(ctx, *job)
+	if nameErr != nil {
+		return systemRelease, true, nameErr
+	}
+	job.ReviewedByName = name
+	return systemRelease, false, nil
+}
+
+// siteContent 第十五条：编辑真实姓名（公开前才有）。
+func (*reprintOps) siteContent(content string, job publishJob) string {
+	return withReprintEditorLine(content, job.reprintEditor())
 }

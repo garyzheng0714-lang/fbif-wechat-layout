@@ -400,3 +400,16 @@ func (p *publishPipeline) recoverRepostSourceSubscribe() {
 		p.scheduleRepostSourceSubscribe(src.Name)
 	}
 }
+
+// publishRepostSourceState 转载来源号订阅（publishPipeline 内嵌）。
+type publishRepostSourceState struct {
+	repostSources              *publishRepostSourceStore
+	subscribeFeedWechatArticle func(ctx context.Context, sourceName, articleURL string) error
+}
+
+func installRepostSources(p *publishPipeline, deps publishPipelineDeps) {
+	p.subscribeFeedWechatArticle = defaultSubscribeFeedWechatArticle
+	if deps.store != nil {
+		p.repostSources = newPublishRepostSourceStore(publishRepostSourcesPath(deps.store.path))
+	}
+}

@@ -190,9 +190,7 @@ func (p *publishPipeline) requestUnpublish(jobID int64, actor, expectedVersion s
 		}
 		return publishUnpublishRequestEligible(current, expectedVersion, now, &versionMismatch)
 	}, func(current *publishJob) {
-		if publishJobIsAutoReprint(*current) {
-			current.PendingReason = optionalReason(reasons)
-		}
+		current.flow().onUnpublishRequest(current, reasons)
 		current.Stage = publishStageUnpublishing
 		current.FailedStage = ""
 		current.Error = ""

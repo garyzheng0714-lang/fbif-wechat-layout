@@ -480,3 +480,16 @@ func statusCallbackDeadLetterRecent(job publishJob, now time.Time) bool {
 	at, err := time.Parse(time.RFC3339, cb.StateAt)
 	return err != nil || now.Sub(at) <= publishStatusCallbackWarnFor
 }
+
+// monitorStatusCallbackJob 7 天内连续推不出去、已放弃的任务状态推送（资讯订阅还有兜底回查，不是 P0）。
+func monitorStatusCallbackJob(status *publishMonitoringStatus, _ *publishJobWatch, job publishJob, now time.Time, _ int64) {
+	if statusCallbackDeadLetterRecent(job, now) {
+		status.StatusCallbackDeadLetters++
+	}
+}
+
+func statusCallbackMonitoringSignals(status *publishMonitoringStatus) []publishMonitoringSignal {
+	return []publishMonitoringSignal{
+		{status.StatusCallbackDeadLetters > 0, fmt.Sprintf("status_callback_dead_letters:%d", status.StatusCallbackDeadLetters), publishMonitoringWarning, publishMonitoringHint{}},
+	}
+}

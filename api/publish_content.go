@@ -59,15 +59,7 @@ func applyPublishContentSeed(job *publishJob, seed publishContentSeed) {
 		job.ContentVersion = 1
 	}
 	job.ContentHTML = ""
-	if publishJobIsAutoReprint(*job) {
-		if job.ReviewEnteredAt != "" || job.ContentVersion > 1 {
-			job.Retried = true
-		}
-		job.machineReview = machineReview{}
-		job.ReprintSourceChecked = false
-		job.AutoPublishEligible = false
-		job.CrossDuplicate = nil
-	}
+	job.flow().onNewContent(job)
 	job.RulePresetID = ""
 	job.RuleRevision = 0
 	job.RuleConfigHash = ""

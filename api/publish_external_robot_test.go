@@ -981,7 +981,7 @@ func TestRobotDraftFidelityFromReadBack(t *testing.T) {
 	if failed.CheckedAt != "" || failed.Attempts != externalFidelityMaxAttempts || failed.Error != "读回草稿失败：编辑页没打开" {
 		t.Fatalf("读回失败按取满次数记：%+v", failed)
 	}
-	job := publishJob{ExternalDistributionLanes: []publishExternalLane{{Fidelity: mismatch}, {Fidelity: failed}}}
+	job := publishJob{publishJobExternalLanes: publishJobExternalLanes{ExternalDistributionLanes: []publishExternalLane{{Fidelity: mismatch}, {Fidelity: failed}}}}
 	if mismatched, unavailable := externalFidelityMonitoring(job, time.Now()); mismatched != 1 || unavailable != 1 {
 		t.Fatalf("monitoring 应各报一条：mismatched=%d unavailable=%d", mismatched, unavailable)
 	}

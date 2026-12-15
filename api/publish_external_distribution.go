@@ -13,10 +13,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"maps"
+	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -958,5 +961,230 @@ func (p *publishPipeline) refreshExternalDistributionResults() {
 			}
 			p.resolveRobotLaneWithClient(job.ID, lane, robot)
 		}
+	}
+}
+
+// registerExternalDistributionRoutes 外发的管理接口：替人点卡片、对账后重存、下线、补发、登记人工已发、改稿页、负责人。
+func registerExternalDistributionRoutes(mux *http.ServeMux, p *publishPipeline, auth *authService) {
+	registerExternalDistributionEditRoutes(mux, p, auth)
+	registerPublishDistributionOwnerRoutes(mux, p, auth)
+	// 只做「更新到最新」的第二步（2026-11-30 用户：「我点按钮了之后，所有分发平台更新最新的」）：不动 FoodTalks，按网站现在的稿
+	// 把经分发服务已发出去的第三方平台在原文上更新，链接不变、不另发、封面不动。{"dry_run":true} 只请分发服务打开修改页比一比、
+	// 什么也不记，回每个平台要改的地方和还能改几次；真做和卡片同一段（记在每个平台上、刷卡片），回 202，结果看卡片或再 dry_run。
+	mux.HandleFunc("POST /api/publish/jobs/{id}/external/update", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
+		id, ok := publishJobIDFromPath(w, r)
+		if !ok {
+			return
+		}
+		var body struct {
+			DryRun bool `json:"dry_run"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+			writeError(w, http.StatusBadRequest, "请求体必须是 JSON：{\"dry_run\":true}，或不带请求体")
+			return
+		}
+		job, err := p.store.byID(id)
+		if err != nil {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		if body.DryRun {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Minute)
+			defer cancel()
+			lanes, err := p.previewExternalUpdates(ctx, id)
+			if err != nil {
+				writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "job": newPublishSyncJobSummary(job)})
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"job": newPublishSyncJobSummary(job), "dry_run": true, "lanes": lanes})
+			return
+		}
+		if !requireDeploymentWritesActive(w) {
+			return
+		}
+		job, err = p.requestExternalUpdates(id, requestActor(r, auth).openIDOr("admin"))
+		if err != nil {
+			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "job": newPublishSyncJobSummary(job)})
+			return
+		}
+		lanes := []map[string]any{}
+		for _, lane := range job.ExternalDistributionLanes {
+			if lane.Update.State != "" {
+				lanes = append(lanes, map[string]any{"account_id": lane.AccountID, "name": lane.Name, "update_state": lane.Update.State, "update_error": lane.Update.Error})
+			}
+		}
+		writeJSON(w, http.StatusAccepted, map[string]any{"job": newPublishSyncJobSummary(job), "lanes": lanes})
+	}))
+
+	// 待核对的外发：管理员在平台草稿箱核对、删掉多出来的稿之后，用当前正文再存一次。
+	// 飞书卡片没有这个按钮，避免误点造成重复稿。
+	mux.HandleFunc("POST /api/publish/jobs/{id}/retry-external-distribution", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
+		if !requireDeploymentWritesActive(w) {
+			return
+		}
+		id, ok := publishJobIDFromPath(w, r)
+		if !ok {
+			return
+		}
+		job, err := p.replaceExternalDistributionAfterReconcile(id, publishExternalAdminRetryActor)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "job": newPublishSyncJobSummary(job)})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"job": newPublishSyncJobSummary(job), "retried": true})
+	}))
+
+	// 替人点卡片上某个号的「同步至X」「重新同步至X」（2026-11-03）：运维和助手点不了飞书卡片。
+	mux.HandleFunc("POST /api/publish/jobs/{id}/external-distribution/sync", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
+		if !requireDeploymentWritesActive(w) {
+			return
+		}
+		id, ok := publishJobIDFromPath(w, r)
+		if !ok {
+			return
+		}
+		var body struct {
+			AccountID string `json:"account_id"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil || strings.TrimSpace(body.AccountID) == "" {
+			writeError(w, http.StatusBadRequest, "请求体必须是 JSON：{\"account_id\":\"rec…\"}（多维表格「平台账号」的 record_id）")
+			return
+		}
+		job, err := p.syncExternalAccountAsAdmin(id, body.AccountID)
+		if err != nil {
+			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "job": newPublishSyncJobSummary(job)})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"job": newPublishSyncJobSummary(job), "queued": true})
+	}))
+
+	// 把发到某个号上的这篇下线（2026-11-03 #340 读者投稿被误判原创、自动发出去）：经分发服务下线，做成了卡片那一行
+	// 改「已下线」、灰字写 reason，不再自动发、不给重新同步。dry_run 只核对能不能下、不碰平台；分发服务还在做回 202，
+	// 过一会儿再调同一个接口。真下线是对外动作，先问过用户。
+	mux.HandleFunc("POST /api/publish/jobs/{id}/external-distribution/unpublish", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
+		id, ok := publishJobIDFromPath(w, r)
+		if !ok {
+			return
+		}
+		var body struct {
+			AccountID string `json:"account_id"`
+			Reason    string `json:"reason"`
+			DryRun    bool   `json:"dry_run"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil ||
+			strings.TrimSpace(body.AccountID) == "" || strings.TrimSpace(body.Reason) == "" {
+			writeError(w, http.StatusBadRequest, "请求体必须是 JSON：{\"account_id\":\"rec…\",\"reason\":\"为什么下线（写在卡片上）\",\"dry_run\":true}")
+			return
+		}
+		if !body.DryRun && !requireDeploymentWritesActive(w) {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Minute)
+		defer cancel()
+		lane, err := p.unpublishExternalAccount(ctx, id, body.AccountID, strings.TrimSpace(body.Reason), publishExternalAdminUnpublishActor, body.DryRun)
+		summary := map[string]any{"account_id": lane.AccountID, "name": lane.Name, "state": lane.State, "url": lane.URL}
+		switch {
+		case errors.Is(err, errExternalUnpublishPending):
+			writeJSON(w, http.StatusAccepted, map[string]any{"error": err.Error(), "lane": summary})
+		case err != nil:
+			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "lane": summary})
+		default:
+			writeJSON(w, http.StatusOK, map[string]any{"dry_run": body.DryRun, "lane": summary})
+		}
+	}))
+
+	// 存量原创补发到 auto 账号（2026-10-10 用户裁定）：只记待办，由自动外发按补发配额
+	// 逐日推送；dry_run 只列名单。since 为 RFC3339，按公开时间筛选。
+	mux.HandleFunc("POST /api/publish/external-distribution/auto-backfill", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Since  string `json:"since"`
+			DryRun bool   `json:"dry_run"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
+			writeError(w, http.StatusBadRequest, "请求体必须是 JSON：{\"since\":\"2026-09-01T00:00:00+08:00\",\"dry_run\":true}")
+			return
+		}
+		since, err := time.Parse(time.RFC3339, strings.TrimSpace(body.Since))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "since 必须是 RFC3339 时间")
+			return
+		}
+		if !body.DryRun && !requireDeploymentWritesActive(w) {
+			return
+		}
+		jobs, err := p.markExternalAutoBackfill(since, body.DryRun)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		items := make([]map[string]any, 0, len(jobs))
+		for _, job := range jobs {
+			items = append(items, map[string]any{"id": job.ID, "title": job.Title, "published_at": job.PublishedAt})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"dry_run": body.DryRun, "count": len(items), "jobs": items})
+	}))
+
+	// 某平台人工已发 / 补文章链接（2026-10-12）：登记成「人工已发」后自动外发不再推这个平台
+	// （8 月头条号是人工发的，补百家号前先登记）。url 只认平台域名；不给 url 时 lookup=true
+	// 按平台规则自动找（目前只有头条号），找不到不写；dry_run 只报告。
+	mux.HandleFunc("POST /api/publish/jobs/{id}/external-distribution/manual", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
+		id, ok := publishJobIDFromPath(w, r)
+		if !ok {
+			return
+		}
+		var body externalManualRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
+			writeError(w, http.StatusBadRequest, "请求体必须是 JSON：{\"account_id\":\"…\",\"url\":\"https://…\"}，或 {\"account_id\":\"…\",\"lookup\":true,\"dry_run\":true}")
+			return
+		}
+		if !body.DryRun && !requireDeploymentWritesActive(w) {
+			return
+		}
+		res, err := p.registerExternalDistributionManual(r.Context(), id, body)
+		if err != nil {
+			status := http.StatusConflict
+			if errors.Is(err, errExternalArticleNotFound) {
+				status = http.StatusNotFound
+			}
+			writeJSON(w, status, map[string]any{"error": err.Error(), "result": res})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"result": res})
+	}))
+}
+
+// publishExternalState 外发自己的锁、分发服务客户端和测试接缝（publishPipeline 内嵌）。
+type publishExternalState struct {
+	// distributionRobot 自己的分发服务客户端：原创文章存草稿到第三方平台（publish_external_robot.go），
+	// 由已发布卡片人工点击，或原创稿公开后按 auto 账号自动外发；与网站主状态机正交，测试可注入 fake。
+	distributionRobot func() (distributionRobotAPI, error)
+	// 自动外发每轮扫描串行，避免两轮并发各自数配额、同一天超发。
+	externalAutoMu sync.Mutex
+	// 外发待修改提醒串行发送：同一轮提醒不会因并发重复回复、重复 @。
+	externalReminderMu sync.Mutex
+	// robotPublishing 正在调分发服务发布的 lane（「任务号/账号」）：同一条同一时间只调一次，跟进循环跳过它。
+	robotPublishing sync.Map
+	// 以下三个仅测试注入：提醒发送、AI 缩写建议、封面候选图上传（默认走审核应用与 MiMo）。
+	externalReminderSender func(ctx context.Context, job publishJob, chatID, kind string, post map[string]any) (string, error)
+	// reviewCardSentAt 审核卡的发送时间（外发提醒判断卡片还能不能改）；测试注入，生产读飞书。
+	reviewCardSentAt func(ctx context.Context, job publishJob, chatID, messageID string) (time.Time, error)
+	externalSuggest  func(ctx context.Context, kind, current string, min, max int) (string, error)
+	// externalCaptionAI 仅测试注入：把超长图注的说明缩到 max 字以内（默认走 MiMo Flash）。
+	externalCaptionAI     func(ctx context.Context, desc string, max int, countNote string) (string, error)
+	externalCoverUploader func(ctx context.Context, job publishJob, imgURL string) (string, string, error)
+	// distributionOwnerLister 仅测试注入：读取审核群成员（默认用审核应用调飞书）。
+	distributionOwnerLister func(ctx context.Context, appProfileID, chatID string) ([]publishDistributionOwner, error)
+	// distributionOwnerProfiler 仅测试注入：按 open_id 读审核群成员的飞书头像、部门、职务（默认用审核应用调飞书通讯录）。
+	distributionOwnerProfiler func(ctx context.Context, appProfileID string, openIDs []string) (map[string]publishOwnerProfile, error)
+	// externalCoverStore 仅测试注入：外发用的图（侧边栏上传的封面、放大的封面、压小的动图）转存（默认 OSS）。
+	externalCoverStore func(ctx context.Context, name string, body []byte) (string, error)
+}
+
+// installExternalDistribution 接上分发服务；服务进程里外发账号（多维表格「平台账号」）经分发服务读，存一份在任务库旁边，
+// 任务恢复与 worker 起来前先备好。
+func installExternalDistribution(p *publishPipeline, deps publishPipelineDeps) {
+	p.distributionRobot = newDistributionRobotClientFromEnv
+	if deps.server {
+		startDistributionDirectory(deps.store.path)
 	}
 }

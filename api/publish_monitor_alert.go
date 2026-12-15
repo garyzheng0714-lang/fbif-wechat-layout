@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 )
 
@@ -89,4 +90,28 @@ func publishMonitorAlertCardWith(label, color, sourceLabel, summary string, deta
 
 func cleanPublishMonitorAlertField(value string, maxRunes int) string {
 	return truncateRunes(strings.Join(strings.Fields(value), " "), maxRunes)
+}
+
+func registerPublishMonitorAlertRoutes(mux *http.ServeMux, p *publishPipeline) {
+	mux.HandleFunc("POST /api/publish/monitor-alert", withServiceToken(func(w http.ResponseWriter, r *http.Request) {
+		var req publishMonitorAlertRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid monitoring alert")
+			return
+		}
+		card, err := publishMonitorAlertCard(req)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if p.monitorNotify == nil {
+			writeError(w, http.StatusServiceUnavailable, "monitoring private reporter is not configured")
+			return
+		}
+		if err := p.monitorNotify(r.Context(), card); err != nil {
+			writeError(w, http.StatusBadGateway, "monitoring alert delivery failed")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"delivered": true})
+	}))
 }

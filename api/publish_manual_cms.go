@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -233,4 +234,22 @@ func (p *publishPipeline) syncManualCMSPublications(ctx context.Context) {
 			log.Printf("publish: 后台发布后更新群卡失败（任务 #%d）：%v", job.ID, ackErr)
 		}
 	}
+}
+
+func registerManualCMSRoutes(mux *http.ServeMux, p *publishPipeline, auth *authService) {
+	mux.HandleFunc("POST /api/publish/jobs/{id}/ack-cms-published", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
+		if !requireDeploymentWritesActive(w) {
+			return
+		}
+		id, ok := publishJobIDFromPath(w, r)
+		if !ok {
+			return
+		}
+		job, err := p.ackManualCMSPublication(r.Context(), id)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "job": newPublishSyncJobSummary(job)})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"job": newPublishSyncJobSummary(job), "acked": true})
+	}))
 }

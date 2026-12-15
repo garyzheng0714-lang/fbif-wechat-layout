@@ -37,10 +37,10 @@ func TestHomeBannerLiveOnFoodTalksTest(t *testing.T) {
 	store := newPublishJobStore(filepath.Join(t.TempDir(), "publish-jobs.json"))
 	now := time.Now()
 	p := &publishPipeline{
-		store:       store,
-		homeBanners: func() (foodTalksBannerAPI, error) { return ft, nil },
-		spawn:       func(f func()) { f() },
-		now:         func() time.Time { return now },
+		store:                  store,
+		publishHomeBannerState: publishHomeBannerState{homeBanners: func() (foodTalksBannerAPI, error) { return ft, nil }},
+		spawn:                  func(f func()) { f() },
+		now:                    func() time.Time { return now },
 	}
 	before, err := ft.ListBanners(ctx, foodTalksBannerQuery{Position: homeBannerPosition, OnlyLive: true})
 	if err != nil {

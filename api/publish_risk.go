@@ -65,17 +65,34 @@ type publishRiskAssessment struct {
 // publishRiskHeadlineMaxRunes 首屏一句话结论的硬上限（用户裁定 100 字内）。
 const publishRiskHeadlineMaxRunes = 100
 
+// publishRiskCategoryInfo 一类风险：给人看的名字；模型能不能报这一类；算不算合规族。
+type publishRiskCategoryInfo struct {
+	label      string
+	fromModel  bool
+	compliance bool
+}
+
+// publishRiskCategories 风险类别只在这一张表里登记。
+// 新旧类别都必须让模型能报：未知 category 会让整份结果解析失败、降级成「风险检查未完成」，比报错更糟。
+// 旧四类保留是为了存量数据与模型的习惯输出。system 只由本服务写（检查没跑完），模型报了算解析失败。
+var publishRiskCategories = map[string]publishRiskCategoryInfo{
+	publishRiskCategoryFactual:       {"事实与常识", true, false},
+	publishRiskCategoryNaming:        {"名称与身份", true, false},
+	publishRiskCategoryNumber:        {"数字与口径", true, false},
+	publishRiskCategoryIntegrity:     {"成稿问题", true, false},
+	publishRiskCategoryCompliance:    {"合规提示", true, true},
+	publishRiskCategoryEfficacy:      {"功效表达", true, true},
+	publishRiskCategoryRepublication: {"转载授权", true, true},
+	publishRiskCategoryCompetitor:    {"竞品评价", true, true},
+	publishRiskCategoryDataSource:    {"数据来源", true, true},
+	publishRiskCategorySystem:        {"风险检查异常", false, false},
+}
+
 // publishRiskComplianceFamily 合规族：转载授权、广告法、竞品评价、数据来源标注。
 // 新旧分类合并判定一处——模型出 1 条 efficacy + 1 条 data_source 就绕过「最多一条」
 // 的限制，计数必须按族来。
 func publishRiskComplianceFamily(category string) bool {
-	switch category {
-	case publishRiskCategoryCompliance, publishRiskCategoryEfficacy,
-		publishRiskCategoryRepublication, publishRiskCategoryCompetitor,
-		publishRiskCategoryDataSource:
-		return true
-	}
-	return false
+	return publishRiskCategories[category].compliance
 }
 
 // publishRiskItemConfirmed 该条是否属于「已证实的实质性问题」——只有这类才上首屏。
@@ -220,15 +237,6 @@ func parsePublishRiskAssessment(text string) (publishRiskAssessment, error) {
 		return publishRiskAssessment{}, errors.New("风险条目超过 12 条")
 	}
 	highest := publishRiskPass
-	// 新旧类别都必须在白名单里：未知 category 会让整份结果解析失败、降级成
-	// 「风险检查未完成」，比报错更糟。旧四类保留是为了存量数据与模型的习惯输出。
-	allowedCategories := map[string]bool{
-		publishRiskCategoryFactual: true, publishRiskCategoryNaming: true,
-		publishRiskCategoryNumber: true, publishRiskCategoryIntegrity: true,
-		publishRiskCategoryCompliance: true, publishRiskCategoryEfficacy: true,
-		publishRiskCategoryRepublication: true,
-		publishRiskCategoryCompetitor:    true, publishRiskCategoryDataSource: true,
-	}
 	for i := range result.Items {
 		item := &result.Items[i]
 		item.Category = strings.ToLower(strings.TrimSpace(item.Category))
@@ -243,7 +251,7 @@ func parsePublishRiskAssessment(text string) (publishRiskAssessment, error) {
 		}
 		item.Evidence = truncateRunes(strings.TrimSpace(item.Evidence), 500)
 		item.Reason = truncateRunes(strings.TrimSpace(item.Reason), 500)
-		if !allowedCategories[item.Category] {
+		if !publishRiskCategories[item.Category].fromModel {
 			return publishRiskAssessment{}, fmt.Errorf("风险条目 %d 的 category=%q 不在允许集", i+1, item.Category)
 		}
 		if !validPublishRiskLevel(item.Level, false) {
@@ -473,30 +481,10 @@ func publishRiskLevelKnown(level string) bool {
 }
 
 func publishRiskCategoryLabel(category string) string {
-	switch category {
-	case publishRiskCategoryFactual:
-		return "事实与常识"
-	case publishRiskCategoryNaming:
-		return "名称与身份"
-	case publishRiskCategoryNumber:
-		return "数字与口径"
-	case publishRiskCategoryIntegrity:
-		return "成稿问题"
-	case publishRiskCategoryCompliance:
-		return "合规提示"
-	case publishRiskCategoryEfficacy:
-		return "功效表达"
-	case publishRiskCategoryRepublication:
-		return "转载授权"
-	case publishRiskCategoryCompetitor:
-		return "竞品评价"
-	case publishRiskCategoryDataSource:
-		return "数据来源"
-	case publishRiskCategorySystem:
-		return "风险检查异常"
-	default:
-		return "其他风险"
+	if info, ok := publishRiskCategories[category]; ok {
+		return info.label
 	}
+	return "其他风险"
 }
 
 // formatPublishRiskText 是飞书卡片降级为纯文本时的风险摘要；限制条目与长度，避免

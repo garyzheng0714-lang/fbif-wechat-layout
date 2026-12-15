@@ -16,10 +16,12 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"net/url"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -123,11 +125,7 @@ func markPublishedFollowUps(j *publishJob, now time.Time) {
 	markHomeBannerPending(j, now)
 }
 
-func (p *publishPipeline) kickPublishedFollowUps() {
-	p.kickExternalAutoDistribution()
-	p.kickHomeBanners()
-}
-
+// kickHomeBanners 刚公开一篇、或启动时接着做上次没做完的（建过没记上的，先按链接找到再沿用）。
 func (p *publishPipeline) kickHomeBanners() {
 	if p == nil || p.homeBanners == nil {
 		return
@@ -433,4 +431,56 @@ func homeBannerFailing(job publishJob, now time.Time) (bool, time.Time) {
 		return true, clear
 	}
 	return false, time.Time{}
+}
+
+func registerHomeBannerRoutes(mux *http.ServeMux, p *publishPipeline, auth *authService) {
+	// FBIF食品饮料创新的头条补建官网首页轮播图（上线当天补跑、失败后重跑）：不看是不是当天，
+	// 建过的原样返回、不建第二张；接受后在后台做，结果看 GET /api/publish/jobs/{id} 的 home_banner。
+	mux.HandleFunc("POST /api/publish/jobs/{id}/home-banner", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
+		if !requireDeploymentWritesActive(w) {
+			return
+		}
+		id, ok := publishJobIDFromPath(w, r)
+		if !ok {
+			return
+		}
+		job, err := p.requestHomeBanner(id)
+		if err != nil {
+			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "home_banner": job.HomeBanner})
+			return
+		}
+		writeJSON(w, http.StatusAccepted, map[string]any{"job_id": job.ID, "home_banner": job.HomeBanner})
+	}))
+}
+
+// monitorHomeBannerJob 连续 3 次没建成、或过了当天放弃的头条；到它不再算失败的那一刻要重算告警。
+func monitorHomeBannerJob(status *publishMonitoringStatus, _ *publishJobWatch, job publishJob, now time.Time, _ int64) {
+	if failing, clears := homeBannerFailing(job, now); failing {
+		status.HomeBannerFailed++
+		if !clears.IsZero() && (status.nextChange.IsZero() || clears.Before(status.nextChange)) {
+			status.nextChange = clears
+		}
+	}
+}
+
+func homeBannerMonitoringSignals(status *publishMonitoringStatus) []publishMonitoringSignal {
+	return []publishMonitoringSignal{
+		{status.HomeBannerFailed > 0, fmt.Sprintf("home_banner_failed:%d", status.HomeBannerFailed), publishMonitoringAlert,
+			publishMonitoringHint{"今天的头条发到 FoodTalks 了，官网首页轮播图连续 3 次没换上（或过了当天还没换上，已放弃）",
+				"看排版工具日志里「首页轮播图」那几行的原因；修好后对这篇调 POST /api/publish/jobs/{任务号}/home-banner 重跑，建过的不会建第二张"}},
+	}
+}
+
+// publishHomeBannerState 官网首页轮播图（publishPipeline 内嵌）：homeBanners 为 nil 时不建；同一时间只跑一轮，homeBannerWakeAt 是约好的下一轮。
+type publishHomeBannerState struct {
+	homeBanners      func() (foodTalksBannerAPI, error)
+	homeBannerMu     sync.Mutex
+	homeBannerWakeAt time.Time
+}
+
+// installHomeBanners 首页轮播图只建在正式站。
+func installHomeBanners(p *publishPipeline, _ publishPipelineDeps) {
+	p.homeBanners = func() (foodTalksBannerAPI, error) {
+		return asSiteAPI[foodTalksBannerAPI](p.sites().client(foodTalksMain))
+	}
 }

@@ -64,7 +64,7 @@ func (p *publishPipeline) maybeAutoPublish(jobID int64) {
 		log.Printf("publish: 自动发布读任务 #%d 失败：%v", jobID, err)
 		return
 	}
-	if publishJobIsAutoReprint(job) || job.Stage != publishStageAwaitingReview {
+	if !job.flow().articleAutoPublish() || job.Stage != publishStageAwaitingReview {
 		return
 	}
 	if !job.systemMayApprove() {

@@ -3,8 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -141,4 +144,37 @@ func runCMSResyncAndExit(dayRaw, rulesPath string) {
 	if report.Failed > 0 {
 		os.Exit(1)
 	}
+}
+
+func registerCMSResyncRoutes(mux *http.ServeMux, p *publishPipeline, auth *authService) {
+	// 对已公开任务再 PUT 一次 FoodTalks：补 isLatest（首页）和 sourceId（来源出处）。
+	// 不改本地状态机、不发飞书通知。day 为北京时间 YYYY-MM-DD。
+	mux.HandleFunc("POST /api/publish/cms-resync", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
+		if !requireDeploymentWritesActive(w) {
+			return
+		}
+		var req struct {
+			Day string `json:"day"`
+		}
+		if r.Body != nil {
+			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+				writeError(w, http.StatusBadRequest, "invalid JSON")
+				return
+			}
+		}
+		if strings.TrimSpace(req.Day) == "" {
+			req.Day = r.URL.Query().Get("day")
+		}
+		day, err := parseCMSResyncDayCST(req.Day)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		report, err := p.resyncPublishedCMSDay(r.Context(), day)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, report)
+	}))
 }

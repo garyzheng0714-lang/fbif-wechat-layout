@@ -612,19 +612,19 @@ func TestExternalCardExpiredIsTerminal(t *testing.T) {
 		t.Fatalf("过期卡应一次就停：state=%q err=%q calls=%d new=%d retried=%v", got.ExternalDistributionCardState, got.ExternalDistributionCardError, calls, newCards, retried)
 	}
 	var status publishMonitoringStatus
-	updatePublishMonitoringNotifications(&status, got, time.Now(), 60)
+	monitorPublishJob(&status, got, time.Now())
 	if status.NotificationDeadLetters != 0 || status.NotificationErrors != 0 || status.NotificationPending != 0 {
 		t.Fatalf("过期卡不算告警：%+v", status)
 	}
 
 	// 改之前进了死信的旧数据：读盘即改记 expired；别的死信不动。
-	old := publishJob{ExternalDistributionCardState: publishExternalCardDeadLetter,
-		ExternalDistributionCardError: "更新审核群 oc_x 的卡片失败：飞书更新卡片失败 code=230031 msg=Message has expired when updating message, ext="}
+	old := publishJob{publishJobExternalOutbox: publishJobExternalOutbox{ExternalDistributionCardState: publishExternalCardDeadLetter,
+		ExternalDistributionCardError: "更新审核群 oc_x 的卡片失败：飞书更新卡片失败 code=230031 msg=Message has expired when updating message, ext="}}
 	migrateExpiredExternalCard(&old)
 	if old.ExternalDistributionCardState != publishExternalCardExpired || old.ExternalDistributionCardError != "" {
 		t.Fatalf("过期死信应迁为 expired：%+v", old)
 	}
-	other := publishJob{ExternalDistributionCardState: publishExternalCardDeadLetter, ExternalDistributionCardError: "飞书更新卡片接口不可达"}
+	other := publishJob{publishJobExternalOutbox: publishJobExternalOutbox{ExternalDistributionCardState: publishExternalCardDeadLetter, ExternalDistributionCardError: "飞书更新卡片接口不可达"}}
 	migrateExpiredExternalCard(&other)
 	if other.ExternalDistributionCardState != publishExternalCardDeadLetter {
 		t.Fatalf("别的死信不动：%+v", other)
@@ -671,14 +671,14 @@ func TestYunsuoLegacyLanesOnlyDisplay(t *testing.T) {
 	// 没走完的旧 lane（下线时线上一条都没有）：读盘转待核对，恢复不推。
 	for _, state := range []string{publishExternalDistributionQueued, publishExternalDistributionPushing, publishExternalDistributionPolling} {
 		stuck := yunsuoLegacyLane(testToutiaoAccountID, "头条号", state)
-		j := publishJob{ExternalDistributionLanes: []publishExternalLane{stuck}}
+		j := publishJob{publishJobExternalLanes: publishJobExternalLanes{ExternalDistributionLanes: []publishExternalLane{stuck}}}
 		retireYunsuoLanes(&j)
 		if lane := j.ExternalDistributionLanes[0]; lane.State != publishExternalDistributionReconciliationRequired || !strings.Contains(lane.Error, "系统不会再推") {
 			t.Fatalf("%s 的云梭旧 lane 应转待核对：%+v", state, lane)
 		}
 		saved := testLane(testBaijiaAccountID, "百家号", state)
 		saved.Driver = externalDriverRobot
-		j = publishJob{ExternalDistributionLanes: []publishExternalLane{saved}}
+		j = publishJob{publishJobExternalLanes: publishJobExternalLanes{ExternalDistributionLanes: []publishExternalLane{saved}}}
 		if retireYunsuoLanes(&j); j.ExternalDistributionLanes[0].State != state {
 			t.Fatalf("经分发服务的 lane 不动：%+v", j.ExternalDistributionLanes[0])
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 )
 
@@ -191,4 +192,35 @@ func (p *publishPipeline) repairPublishedWechatTrailerLeaks(ctx context.Context,
 		report.Results = append(report.Results, item)
 	}
 	return report, nil
+}
+
+func registerTrailerRepairRoutes(mux *http.ServeMux, p *publishPipeline, auth *authService) {
+	// 已公开稿若带着微信导流尾，按当前规则重排后覆盖 FoodTalks。不改审核状态。
+	mux.HandleFunc("POST /api/publish/jobs/{id}/repair-wechat-trailer", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
+		if !requireDeploymentWritesActive(w) {
+			return
+		}
+		id, ok := publishJobIDFromPath(w, r)
+		if !ok {
+			return
+		}
+		job, err := p.repairPublishedWechatTrailer(r.Context(), id)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "job": newPublishSyncJobSummary(job)})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"job": newPublishSyncJobSummary(job), "repaired": true})
+	}))
+
+	mux.HandleFunc("POST /api/publish/repair-wechat-trailer", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
+		if !requireDeploymentWritesActive(w) {
+			return
+		}
+		report, err := p.repairPublishedWechatTrailerLeaks(r.Context(), 0)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error(), "report": report})
+			return
+		}
+		writeJSON(w, http.StatusOK, report)
+	}))
 }

@@ -74,20 +74,17 @@ func (p *publishPipeline) startPublishMonitorWake() {
 	for _, line := range p.siteLines() {
 		line.onWrite(w.notify)
 	}
-	if p.spotchecks != nil {
-		p.spotchecks.notify = w.notify
-	}
-	p.foodTalksAuth.onFlip(w.notify)
+	p.watchPublishFeatures(w.notify)
 	log.Printf("monitor-wake: 要找人的告警多一类或少一类就 POST %s", w.url)
 }
 
 // monitoringStatus 监控接口和叫醒看门狗看的同一份：文章任务库，加上快讯、投稿各自任务库里要找人的。
 func (p *publishPipeline) monitoringStatus(now time.Time) publishMonitoringStatus {
-	lines := publishLineFailures{Contrib: p.contrib.monitoringFailures()}
-	lines.Flash, lines.FlashSafety = p.flash.monitorFlash(now)
-	if p.spotchecks != nil {
-		lines.SpotcheckFailures = int(p.spotchecks.failures.Load())
-
+	var lines publishLineFailures
+	for _, f := range publishFeatures() {
+		if f.monitorLine != nil {
+			f.monitorLine(p, &lines, now)
+		}
 	}
 	return currentPublishMonitoring(p.store, p.foodTalksAuth.invalid(), lines, now)
 }

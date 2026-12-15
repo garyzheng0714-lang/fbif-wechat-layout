@@ -25,6 +25,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 )
@@ -598,4 +599,22 @@ func (p *publishPipeline) recoverProofreadReminder(job publishJob) {
 	case publishExternalCardPending:
 		p.scheduleProofreadReminder(job.ID)
 	}
+}
+
+// monitorProofreadJob 校对提醒（回复在审核卡下、@ 校对负责人）是持久通知；还在等审核卡发出的不算待发。
+func monitorProofreadJob(status *publishMonitoringStatus, watch *publishJobWatch, job publishJob, _ time.Time, _ int64) {
+	r := job.ProofreadReminder
+	status.noteOutbox(watch, (r.State == publishExternalCardPending && !publishProofreadAwaitingCard(job)) || r.State == publishExternalCardSending,
+		r.State == publishExternalCardDeadLetter, r.Error)
+}
+
+// publishProofreadState 校对提醒自己的锁和测试接缝（publishPipeline 内嵌）。
+type publishProofreadState struct {
+	// 校对提醒串行复核与发送（publish_proofread.go）。
+	proofreadReminderMu sync.Mutex
+	// 以下两个仅测试注入：校对提醒的发送与复核（默认走审核应用与 MiMo Pro）。
+	proofreadReminderSender func(ctx context.Context, job publishJob, chatID string, post map[string]any) (string, error)
+	proofreadVerify         func(ctx context.Context, job publishJob, candidates []publishRiskItem) (string, string, error)
+	// proofreadMemberLister 仅测试注入：审核群成员连同飞书资料里的笔名（默认用审核应用调飞书）。
+	proofreadMemberLister func(ctx context.Context, appProfileID, chatID string) ([]proofreadMember, error)
 }

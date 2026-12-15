@@ -369,7 +369,7 @@ func TestPublishNotificationExpiredCardIsTerminal(t *testing.T) {
 			got.NotificationState, got.NotificationError, calls, newCards, texts, retried)
 	}
 	var status publishMonitoringStatus
-	updatePublishMonitoringNotifications(&status, got, time.Now(), 60)
+	monitorPublishJob(&status, got, time.Now())
 	if status.NotificationDeadLetters != 0 || status.NotificationErrors != 0 || status.NotificationPending != 0 {
 		t.Fatalf("过期卡不算告警：%+v", status)
 	}
@@ -378,13 +378,13 @@ func TestPublishNotificationExpiredCardIsTerminal(t *testing.T) {
 		t.Fatalf("启动恢复不得重排过期通知：calls=%d", calls)
 	}
 
-	old := publishJob{NotificationKind: publishNotificationPublished, NotificationState: publishNotificationStateDeadLetter,
-		NotificationError: "更新审核群 oc_x 的卡片失败：飞书更新卡片失败 code=230031 msg=Message has expired when updating message, ext="}
+	old := publishJob{publishJobNotification: publishJobNotification{NotificationKind: publishNotificationPublished, NotificationState: publishNotificationStateDeadLetter,
+		NotificationError: "更新审核群 oc_x 的卡片失败：飞书更新卡片失败 code=230031 msg=Message has expired when updating message, ext="}}
 	migrateExpiredPublishNotification(&old)
 	if old.NotificationState != publishNotificationStateExpired || old.NotificationError != "" {
 		t.Fatalf("过期死信应迁为 expired：%+v", old)
 	}
-	other := publishJob{NotificationKind: publishNotificationPublished, NotificationState: publishNotificationStateDeadLetter, NotificationError: "飞书更新卡片接口不可达"}
+	other := publishJob{publishJobNotification: publishJobNotification{NotificationKind: publishNotificationPublished, NotificationState: publishNotificationStateDeadLetter, NotificationError: "飞书更新卡片接口不可达"}}
 	migrateExpiredPublishNotification(&other)
 	if other.NotificationState != publishNotificationStateDeadLetter {
 		t.Fatalf("别的死信不动：%+v", other)

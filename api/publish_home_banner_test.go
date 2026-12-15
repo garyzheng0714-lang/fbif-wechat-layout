@@ -137,10 +137,10 @@ func newHomeBannerTestEnv(t *testing.T) *homeBannerTestEnv {
 		now:   time.Date(2026, 11, 28, 8, 50, 0, 0, beijing),
 	}
 	env.pipeline = &publishPipeline{
-		store:       env.store,
-		homeBanners: func() (foodTalksBannerAPI, error) { return env.site, nil },
-		spawn:       func(f func()) { f() },
-		now:         func() time.Time { return env.now },
+		store:                  env.store,
+		publishHomeBannerState: publishHomeBannerState{homeBanners: func() (foodTalksBannerAPI, error) { return env.site, nil }},
+		spawn:                  func(f func()) { f() },
+		now:                    func() time.Time { return env.now },
 	}
 	return env
 }

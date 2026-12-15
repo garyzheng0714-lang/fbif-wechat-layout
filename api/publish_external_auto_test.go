@@ -124,7 +124,7 @@ func TestExternalAutoDistributionNeedsAutoAccount(t *testing.T) {
 		t.Fatalf("有 auto 账号的原创稿应记待办，实际 %q", job.ExternalDistributionAutoPending)
 	}
 	distributed := publishJob{Stage: publishStagePublished, SourceName: "FBIF食品饮料创新", SourceDeclaredOriginal: true, BlocksJSON: testPublishBlocksJSON,
-		ExternalDistributionLanes: []publishExternalLane{testLane(testToutiaoAccountID, "头条号", publishExternalDistributionSucceeded)}}
+		publishJobExternalLanes: publishJobExternalLanes{ExternalDistributionLanes: []publishExternalLane{testLane(testToutiaoAccountID, "头条号", publishExternalDistributionSucceeded)}}}
 	markExternalAutoDistributionPending(&distributed)
 	if distributed.ExternalDistributionAutoPending != "" {
 		t.Fatalf("已外发过的稿不得再记待办")
@@ -148,7 +148,7 @@ func sentLane(t *testing.T, at, by, accountID string) publishExternalLane {
 func jobsWithLanes(lanes ...publishExternalLane) []publishJob {
 	jobs := make([]publishJob, 0, len(lanes))
 	for _, lane := range lanes {
-		jobs = append(jobs, publishJob{ExternalDistributionLanes: []publishExternalLane{lane}})
+		jobs = append(jobs, publishJob{publishJobExternalLanes: publishJobExternalLanes{ExternalDistributionLanes: []publishExternalLane{lane}}})
 	}
 	return jobs
 }
@@ -224,10 +224,10 @@ func TestExternalAutoQuotaRules(t *testing.T) {
 		t.Fatalf("补发配额用完不影响新稿")
 	}
 	// 同一篇的两个平台各占各的名额。
-	quota = externalAutoQuotaFor([]publishJob{{ExternalDistributionLanes: []publishExternalLane{
+	quota = externalAutoQuotaFor([]publishJob{{publishJobExternalLanes: publishJobExternalLanes{ExternalDistributionLanes: []publishExternalLane{
 		sentLane(t, "2026-10-12 09:00", publishExternalAutoActor, testToutiaoAccountID),
 		sentLane(t, "2026-10-12 09:40", publishExternalAutoBackfillActor, testBaijiaAccountID),
-	}}}, auto, clock.now)
+	}}}}, auto, clock.now)
 	if quota.today[testToutiaoAccountID] != 1 || quota.today[testBaijiaAccountID] != 1 || quota.backfill[testBaijiaAccountID] != 1 {
 		t.Fatalf("同篇两平台应各计一次：today=%+v backfill=%+v", quota.today, quota.backfill)
 	}

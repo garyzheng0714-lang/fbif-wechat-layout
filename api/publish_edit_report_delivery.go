@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -652,4 +653,11 @@ func registerPublishEditReportRoutes(mux *http.ServeMux, p *publishPipeline, aut
 			writeJSON(w, http.StatusOK, map[string]any{"record": rec, "listed": report.Listed})
 		}
 	}))
+}
+
+// publishEditReportState 每周手改清单（publishPipeline 内嵌）：投递记录、串行锁与私信发送（测试注入）。
+type publishEditReportState struct {
+	editReports      *publishEditReportStore
+	editReportMu     sync.Mutex
+	editReportSender func(ctx context.Context, openID string, post map[string]any) (string, error)
 }

@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -658,4 +659,81 @@ func foodTalksDetailFoodpediaIDs(items []foodTalksRelatedFoodpedia) []int64 {
 		ids = append(ids, id)
 	}
 	return ids
+}
+
+func registerSourceResyncRoutes(mux *http.ServeMux, p *publishPipeline, auth *authService) {
+	// 已发布稿按公众号原文重排并覆盖同一篇 FoodTalks 稿，与卡片「更新到最新」同一条路径（FoodTalks 后台有人改过正文就停）：
+	// FoodTalks 改好了（本来就一样也算）接着把已发出去的第三方平台在原文上更新（publish_external_update.go），这一步是对外动作；
+	// 给卡片已过 14 天点不了的旧稿用。?dry_run=1 只报告 FoodTalks 那一步能不能做，平台那一步先用 external/update 的 dry_run 看。
+	mux.HandleFunc("POST /api/publish/jobs/{id}/source-resync", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
+		id, ok := publishJobIDFromPath(w, r)
+		if !ok {
+			return
+		}
+		job, err := p.store.byID(id)
+		if err != nil {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		if r.URL.Query().Get("dry_run") == "1" {
+			res := map[string]any{"job": newPublishSyncJobSummary(job), "source_resync_state": job.SourceResyncState, "eligible": true, "dry_run": true}
+			if err := sourceResyncEligibility(job); err != nil {
+				res["eligible"], res["reason"] = false, err.Error()
+			}
+			writeJSON(w, http.StatusOK, res)
+			return
+		}
+		if !requireDeploymentWritesActive(w) {
+			return
+		}
+		job, err = p.requestSourceResync(id, requestActor(r, auth).openIDOr("admin"), publishUpdateLatestCardVersion(job))
+		if err != nil {
+			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "job": newPublishSyncJobSummary(job)})
+			return
+		}
+		writeJSON(w, http.StatusAccepted, map[string]any{"job": newPublishSyncJobSummary(job),
+			"source_resync_state": job.SourceResyncState, "source_resync_error": job.SourceResyncError})
+	}))
+}
+
+// monitorSourceResyncJob 重抓原文更新：处理中、失败（等凭证的不算近期失败）、结果不确定待核对。
+func monitorSourceResyncJob(status *publishMonitoringStatus, watch *publishJobWatch, job publishJob, now time.Time, _ int64) {
+	startedAge := publishMonitoringAge(now, publishSourceResyncStartedAt(job))
+	if publishSourceResyncProcessing(job.SourceResyncState) {
+		watch.noteProcessing(startedAge)
+	}
+	if job.SourceResyncState == publishSourceResyncFailed {
+		watch.failures = append(watch.failures, publishMonitoringFailure{
+			firstNonEmpty(job.SourceResyncCompletedAt, job.UpdatedAt), !status.waitingCredential(job)})
+	}
+	if job.SourceResyncState == publishSourceResyncReconciliationRequired {
+		status.ReconciliationRequired++
+		status.changesWhenOlderThan(now, startedAge, publishReconciliationCriticalAfter)
+		if startedAge > status.OldestReconciliationAgeSeconds {
+			status.OldestReconciliationAgeSeconds = startedAge
+		}
+	}
+}
+
+func publishSourceResyncStartedAt(job publishJob) string {
+	if value := strings.TrimSpace(job.SourceResyncIntentAt); value != "" {
+		return value
+	}
+	return strings.TrimSpace(job.SourceResyncRequestedAt)
+}
+
+// publishJobSourceResync 「更新到最新」的 FoodTalks 那一步（publishJob 内嵌，JSON 平铺）。
+type publishJobSourceResync struct {
+	// 已发布稿「更新到最新」的 FoodTalks 那一步（publish_source_resync.go）是不改主 Stage 的正交子流程。
+	// updating 表示已可能发出 FoodTalks PUT，之后的断线只能对账。
+	SourceResyncState           string `json:"source_resync_state,omitempty"`
+	SourceResyncRequestedBy     string `json:"source_resync_requested_by,omitempty"`
+	SourceResyncRequestedAt     string `json:"source_resync_requested_at,omitempty"`
+	SourceResyncCompletedAt     string `json:"source_resync_completed_at,omitempty"`
+	SourceResyncError           string `json:"source_resync_error,omitempty"`
+	SourceResyncIntentKey       string `json:"source_resync_intent_key,omitempty"`
+	SourceResyncIntentAt        string `json:"source_resync_intent_at,omitempty"`
+	SourceResyncApprovedBy      string `json:"source_resync_approved_by,omitempty"`
+	SourceResyncApprovedAt      string `json:"source_resync_approved_at,omitempty"`
+	SourceResyncApprovedVersion string `json:"source_resync_approved_version,omitempty"`
 }

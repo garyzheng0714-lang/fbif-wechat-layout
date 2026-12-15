@@ -343,3 +343,17 @@ func (p *publishPipeline) markExternalAutoBackfill(since time.Time, dryRun bool)
 	}
 	return marked, nil
 }
+
+// publishJobExternalOutbox 自动外发待办和外发结果卡的 outbox（publishJob 内嵌，JSON 平铺）。
+type publishJobExternalOutbox struct {
+	// 自动外发待办（2026-10-10 用户裁定：原创公开后自动同步头条号）。publish=新公开稿，
+	// backfill=管理员补发的存量稿；由 runExternalAutoDistribution 按每日配额消化后清空。
+	ExternalDistributionAutoPending string `json:"external_distribution_auto_pending,omitempty"`
+	ExternalDistributionAutoError   string `json:"external_distribution_auto_error,omitempty"`
+	// 分发结果单独更新同一张审核卡，不占用网站发布的单槽 notification outbox。
+	ExternalDistributionCardState     string `json:"external_distribution_card_state,omitempty"`
+	ExternalDistributionCardSeq       int64  `json:"external_distribution_card_seq,omitempty"`
+	ExternalDistributionCardAttempts  int    `json:"external_distribution_card_attempts,omitempty"`
+	ExternalDistributionCardError     string `json:"external_distribution_card_error,omitempty"`
+	ExternalDistributionCardUpdatedAt string `json:"external_distribution_card_updated_at,omitempty"`
+}

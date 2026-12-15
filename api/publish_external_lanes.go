@@ -10,7 +10,12 @@ package main
 // 2026-10-24 云梭下线：它留下的 lane（Driver 为空）只显示；已发布的照旧显示已发布，失败的可以从卡片
 // 重新同步（换成一条经分发服务的 lane）。
 
-import "strings"
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+)
 
 // publishExternalLaneManual 系统之外已经发过（人工发的头条稿等），只登记链接；
 // 系统永不再推这个账号。
@@ -226,4 +231,169 @@ func externalDistributionLaneSignature(job publishJob) []string {
 		out = append(out, strings.TrimSpace(lane.AccountID)+":"+lane.State)
 	}
 	return out
+}
+
+// monitorExternalDistributionJob 第三方平台这一篇：外发卡、待修改提醒两条持久通知，各个号的 lane（发布中、审核中、处理中、
+// 待核对、失败），草稿读回对不上的。
+func monitorExternalDistributionJob(status *publishMonitoringStatus, watch *publishJobWatch, job publishJob, now time.Time, age int64) {
+	card := job.ExternalDistributionCardState
+	status.noteOutbox(watch, card == publishExternalCardPending || card == publishExternalCardSending,
+		card == publishExternalCardDeadLetter, job.ExternalDistributionCardError)
+	// 外发待修改提醒（回复在审核卡下、@ 作者或分发负责人）同样是持久通知。
+	reminder := job.ExternalDistributionReminder
+	status.noteOutbox(watch, reminder.State == publishExternalCardPending || reminder.State == publishExternalCardSending,
+		reminder.State == publishExternalCardDeadLetter, reminder.Error)
+	reconcile := false
+	for _, lane := range job.ExternalDistributionLanes {
+		switch {
+		case lane.State == publishExternalDistributionPublishing:
+			watch.publishing = true
+			age := publishMonitoringAge(now, publishExternalLaneEnteredAt(lane))
+			status.changesWhenOlderThan(now, age, publishExternalPublishingCriticalAfter)
+			if age > status.OldestExternalPublishingAgeSeconds {
+				status.OldestExternalPublishingAgeSeconds = age
+			}
+		case lane.State == publishExternalDistributionReviewing:
+			if age := publishMonitoringAge(now, publishExternalLaneEnteredAt(lane)); age > status.OldestExternalReviewingAgeSeconds {
+				status.OldestExternalReviewingAgeSeconds = age
+			}
+		case publishExternalDistributionProcessing(lane.State):
+			watch.noteProcessing(publishMonitoringAge(now, publishExternalLaneStartedAt(lane)))
+		}
+		reconcile = reconcile || lane.State == publishExternalDistributionReconciliationRequired
+	}
+	if reconcile {
+		status.noteReconciliation(now, age)
+	}
+	if failed, at := externalLanesFailure(status, job, now); failed {
+		watch.failures = append(watch.failures, publishMonitoringFailure{at, true})
+	}
+	mismatched, unavailable := externalFidelityMonitoring(job, now)
+	status.ExternalFidelityMismatches += mismatched
+	status.ExternalFidelityUnavailable += unavailable
+}
+
+// externalLanesFailure 这一篇在第三方平台算不算没做成、按哪一刻算近期。
+// 第三方平台的失败按 lane 失败那一刻算近期：补查、刷卡都会刷新 job.UpdatedAt，
+// 用它算就会把几周前的失败当新失败一直告警（2026-10-14 #153/#260/#183）。
+// 草稿存好却读回对不上、没发的（draft_saved）也是这篇没发出去：系统按退避另存重推，3 次都没对上多半是写法错了、
+// 重推也一样，和失败一样告警（2026-11-26 #400 头条号、知乎号对不上卡了 2 天，#369 知乎号卡了 12 天，都只记了一条不提醒的警告，
+// 是人在群里问了才发现）。
+func externalLanesFailure(status *publishMonitoringStatus, job publishJob, now time.Time) (bool, string) {
+	externalFailed, externalFailedAt := false, time.Time{}
+	for _, lane := range job.ExternalDistributionLanes {
+		held := lane.State == publishExternalDistributionDraftSaved && externalLaneAutoRetryState(lane)
+		if lane.State != publishExternalDistributionFailed && lane.State != publishExternalDistributionRejected && !held {
+			continue
+		}
+		outlook := externalLaneOutlookOf(job, lane, now)
+		// 号改成人工发以后，它上面以前没推成的归人去发，不算失败（publish_external_manual.go）。
+		if outlook.Manual {
+			continue
+		}
+		// 号没登录停着的不算这一篇失败：按号报一条，等到 30 天。
+		if outlook.Login == externalLoginWaiting {
+			status.noteLoginWait(outlook.Target, job.ID)
+			status.changesWhenOlderThan(now, publishMonitoringAge(now, lane.RequestedAt), externalLoginWaitWindow)
+			continue
+		}
+		// 系统还会自己重推的（前 3 次退避没用完、号刚登好）先不算失败：连续 3 次没成才找人。
+		if outlook.Retrying {
+			// 过了 7 天系统就不再自己重推，那一刻起算失败。
+			status.changesWhenOlderThan(now, publishMonitoringAge(now, lane.RequestedAt), externalAutoRetryWindow)
+			continue
+		}
+		externalFailed = true
+		if at, err := time.Parse(time.RFC3339, lane.CompletedAt); err == nil && at.After(externalFailedAt) {
+			externalFailedAt = at
+		}
+	}
+	if !externalFailed {
+		return false, ""
+	}
+	if externalFailedAt.IsZero() {
+		return true, job.UpdatedAt
+	}
+	return true, externalFailedAt.Format(time.RFC3339Nano)
+}
+
+// externalDistributionMonitoringSignals 草稿读回对不上（平台编辑器改了），或分发服务没读回：要有人看，但不是 P0、不挡 ready。
+// 没登录的号每个号一条。
+func externalDistributionMonitoringSignals(status *publishMonitoringStatus) []publishMonitoringSignal {
+	return append([]publishMonitoringSignal{
+		{status.OldestExternalPublishingAgeSeconds > int64(publishExternalPublishingCriticalAfter/time.Second), fmt.Sprintf("external_publishing_stale:%ds", status.OldestExternalPublishingAgeSeconds), publishMonitoringAlert,
+			publishMonitoringHint{"有文章在第三方平台「发布中」30 分钟还没出结果", "看审核卡上那个平台的状态和分发工具日志"}},
+		{status.OldestExternalReviewingAgeSeconds > int64(publishExternalReviewingWarningAfter/time.Second), fmt.Sprintf("external_reviewing_slow:%ds", status.OldestExternalReviewingAgeSeconds), publishMonitoringWarning, publishMonitoringHint{}},
+		{status.ExternalFidelityMismatches > 0, fmt.Sprintf("external_fidelity_mismatch:%d", status.ExternalFidelityMismatches), publishMonitoringWarning, publishMonitoringHint{}},
+		{status.ExternalFidelityUnavailable > 0, fmt.Sprintf("external_fidelity_unavailable:%d", status.ExternalFidelityUnavailable), publishMonitoringWarning, publishMonitoringHint{}},
+	}, status.loginSignals()...)
+}
+
+// noteLoginWait 这篇在等这个号登录。
+func (s *publishMonitoringStatus) noteLoginWait(target externalAccount, jobID int64) {
+	for i := range s.ExternalLoginRequired {
+		if entry := &s.ExternalLoginRequired[i]; entry.AccountID == target.ID {
+			entry.Jobs = append(entry.Jobs, jobID)
+			return
+		}
+	}
+	s.ExternalLoginRequired = append(s.ExternalLoginRequired, publishMonitoringLogin{
+		AccountID: target.ID, Platform: target.Platform, Label: target.label(), Jobs: []int64{jobID},
+	})
+}
+
+// loginSignals 每个没登录的号一条告警：external_login_required:<平台>:<篇数>（一个平台不止一个号时再带上号的编号）。
+func (s *publishMonitoringStatus) loginSignals() []publishMonitoringSignal {
+	sort.Slice(s.ExternalLoginRequired, func(i, j int) bool {
+		return s.ExternalLoginRequired[i].AccountID < s.ExternalLoginRequired[j].AccountID
+	})
+	perPlatform := map[string]int{}
+	for _, entry := range s.ExternalLoginRequired {
+		perPlatform[entry.Platform]++
+	}
+	out := make([]publishMonitoringSignal, 0, len(s.ExternalLoginRequired))
+	for _, entry := range s.ExternalLoginRequired {
+		sort.Slice(entry.Jobs, func(i, j int) bool { return entry.Jobs[i] < entry.Jobs[j] })
+		where := entry.Platform
+		if perPlatform[entry.Platform] > 1 {
+			where += ":" + entry.AccountID
+		}
+		ids := make([]string, len(entry.Jobs))
+		for i, id := range entry.Jobs {
+			ids[i] = fmt.Sprintf("#%d", id)
+		}
+		out = append(out, publishMonitoringSignal{
+			true, fmt.Sprintf("external_login_required:%s:%d", where, len(entry.Jobs)), publishMonitoringIssue | publishMonitoringAlert,
+			publishMonitoringHint{
+				Meaning: fmt.Sprintf("%s在分发服务器上没登录，%d 篇原创停着没同步（%s）", entry.Label, len(entry.Jobs), strings.Join(ids, "、")),
+				Action: fmt.Sprintf("在内部工具服务器上跑 docker exec fbif-distribution-browser node service/cli.mjs login %s，"+
+					"把打出的远程画面链接发给能扫码的人登录；登好后这几篇系统自己重新同步，不用点卡片", entry.AccountID),
+			},
+		})
+	}
+	return out
+}
+
+// publishExternalLaneEnteredAt lane 进入现在这个状态的时间（发布中、审核中按它算多久了）。
+func publishExternalLaneEnteredAt(lane publishExternalLane) string {
+	return firstNonEmpty(strings.TrimSpace(lane.CompletedAt), publishExternalLaneStartedAt(lane))
+}
+
+func publishExternalLaneStartedAt(lane publishExternalLane) string {
+	if value := strings.TrimSpace(lane.IntentAt); value != "" {
+		return value
+	}
+	return strings.TrimSpace(lane.RequestedAt)
+}
+
+// publishJobExternalLanes 一篇稿在各个第三方平台的 lane、待修改项和提醒（publishJob 内嵌，JSON 平铺）。
+type publishJobExternalLanes struct {
+	// 外部分发是 FoodTalks 主发布状态机之外的正交子流程，只发原创。按平台账号分道
+	// （2026-10-12 用户裁定：各平台分开发布）：每个账号一条 lane，各自冻结 payload、
+	// 落 intent、存草稿、对账，互不牵连（publish_external_lanes.go）。
+	ExternalDistributionLanes []publishExternalLane `json:"external_distribution_lanes,omitempty"`
+	// 推送前检查的待修改项与人给各平台改过的标题/摘要/封面（publish_external_drafts.go），
+	// 以及有平台待修改时在审核卡话题里 @ 作者或分发负责人的提醒（publish_external_reminders.go）。
+	ExternalDistributionDrafts   []publishExternalDraft  `json:"external_distribution_drafts,omitempty"`
+	ExternalDistributionReminder publishExternalReminder `json:"external_distribution_reminder,omitzero"`
 }

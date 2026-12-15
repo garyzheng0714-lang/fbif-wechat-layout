@@ -15,7 +15,9 @@ import (
 	"context"
 	"fmt"
 	"html"
+	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -178,4 +180,24 @@ func (p *publishPipeline) repairRepostNoticeTitle(ctx context.Context, job publi
 	notice := content[m[2]:m[3]] + `<a href="` + html.EscapeString(job.OriginalSourceURL) + `" target="_blank" rel="noopener">《` +
 		html.EscapeString(title) + `》</a>`
 	return content[:m[0]] + notice + content[m[1]:], title
+}
+
+func registerRepairLinksRoutes(mux *http.ServeMux, p *publishPipeline, auth *authService) {
+	// 网站稿（按资讯 id，流水线稿与编辑手工稿都行）补链接：系列声明段→同名标签页，Mote 的公众号文章链→站内稿；?dry_run=1 只报告。
+	mux.HandleFunc("POST /api/publish/news/{id}/repair-links", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
+		if !requireDeploymentWritesActive(w) {
+			return
+		}
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id <= 0 {
+			writeError(w, http.StatusBadRequest, "资讯 id 必须是正整数")
+			return
+		}
+		res, err := p.repairNewsLinks(r.Context(), id, r.URL.Query().Get("dry_run") == "1")
+		if err != nil {
+			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "result": res})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"result": res})
+	}))
 }

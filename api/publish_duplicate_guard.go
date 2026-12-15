@@ -79,9 +79,7 @@ func (p *publishPipeline) closeRecentSiteDuplicate(ctx context.Context, job publ
 	}, func(current *publishJob) {
 		current.Stage = publishStageSupersededDuplicate
 		current.SiteDuplicateNewsID = dup.ID
-		if publishJobIsAutoReprint(*current) {
-			current.machineReview = machineReview{reviewBlock, "FoodTalks 已有同标题的资讯"}
-		}
+		current.flow().onSiteDuplicate(current)
 		current.FailedStage = ""
 		current.Error = fmt.Sprintf("站上已有同名已发布文章（news/%d，来源 %s）：手工发布优先，本稿自动关闭、不进审核",
 			dup.ID, strings.TrimSpace(dup.SourceName))

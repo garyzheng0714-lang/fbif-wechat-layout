@@ -167,6 +167,14 @@ func publishRenderOutputHash(html string) string {
 // publishPipeline 状态机执行器。函数字段的默认值在 newPublishPipeline 装配为
 // 进程内复用实现，测试逐项替换。
 type publishPipeline struct {
+	// 各项功能自己的锁、缓存和测试接缝，各在自己的文件里定义（登记表见 publish_features.go）。
+	publishReviewCardState
+	publishExternalState
+	publishProofreadState
+	publishHomeBannerState
+	publishEditReportState
+	publishRepostSourceState
+
 	catalog    *siteCatalog
 	spotchecks *spotcheckWorker
 	store      *publishJobStore
@@ -180,52 +188,11 @@ type publishPipeline struct {
 	// spawn，避免每个测试 pipeline 都创建常驻 goroutine。
 	workerPool         *boundedWorkerPool
 	externalWorkerPool *boundedWorkerPool
-	// 网站生命周期与外部分发各有持久 outbox，但它们更新的是同一张飞书卡。
-	// 单进程部署下统一串行发送，并在拿锁后重读任务，避免旧快照最后覆盖新状态。
-	reviewCardUpdateMu sync.Mutex
-	// 自动外发每轮扫描串行，避免两轮并发各自数配额、同一天超发。
-	externalAutoMu sync.Mutex
-	// 外发待修改提醒串行发送：同一轮提醒不会因并发重复回复、重复 @。
-	externalReminderMu sync.Mutex
-	// robotPublishing 正在调分发服务发布的 lane（「任务号/账号」）：同一条同一时间只调一次，跟进循环跳过它。
-	robotPublishing sync.Map
-	// 校对提醒串行复核与发送（publish_proofread.go）。
-	proofreadReminderMu sync.Mutex
 	// 快讯这条线（flash_pipeline.go）：没开（FLASH_ENABLED）时 nil，入口回 503。
 	flash        *flashPipeline
 	staleReviews staleReviewCleanup
 	// 客户投稿装上的几条线（contrib_line.go）：中台没下发哪条线的口令和回调钥匙，哪条就不在里面、本机入口不开。
 	contrib contribLines
-	// 官网首页轮播图（publish_home_banner.go）：nil 时不建；同一时间只跑一轮，homeBannerWakeAt 是约好的下一轮。
-	homeBanners      func() (foodTalksBannerAPI, error)
-	homeBannerMu     sync.Mutex
-	homeBannerWakeAt time.Time
-	// 以下两个仅测试注入：校对提醒的发送与复核（默认走审核应用与 MiMo Pro）。
-	proofreadReminderSender func(ctx context.Context, job publishJob, chatID string, post map[string]any) (string, error)
-	proofreadVerify         func(ctx context.Context, job publishJob, candidates []publishRiskItem) (string, string, error)
-	// 以下三个仅测试注入：提醒发送、AI 缩写建议、封面候选图上传（默认走审核应用与 MiMo）。
-	externalReminderSender func(ctx context.Context, job publishJob, chatID, kind string, post map[string]any) (string, error)
-	// reviewCardSentAt 审核卡的发送时间（外发提醒判断卡片还能不能改）；测试注入，生产读飞书。
-	reviewCardSentAt func(ctx context.Context, job publishJob, chatID, messageID string) (time.Time, error)
-	externalSuggest  func(ctx context.Context, kind, current string, min, max int) (string, error)
-	// externalCaptionAI 仅测试注入：把超长图注的说明缩到 max 字以内（默认走 MiMo Flash）。
-	externalCaptionAI     func(ctx context.Context, desc string, max int, countNote string) (string, error)
-	externalCoverUploader func(ctx context.Context, job publishJob, imgURL string) (string, string, error)
-	// proofreadMemberLister 仅测试注入：审核群成员连同飞书资料里的笔名（默认用审核应用调飞书）。
-	proofreadMemberLister func(ctx context.Context, appProfileID, chatID string) ([]proofreadMember, error)
-	// distributionOwnerLister 仅测试注入：读取审核群成员（默认用审核应用调飞书）。
-	distributionOwnerLister func(ctx context.Context, appProfileID, chatID string) ([]publishDistributionOwner, error)
-	// distributionOwnerProfiler 仅测试注入：按 open_id 读审核群成员的飞书头像、部门、职务（默认用审核应用调飞书通讯录）。
-	distributionOwnerProfiler func(ctx context.Context, appProfileID string, openIDs []string) (map[string]publishOwnerProfile, error)
-	// externalCoverStore 仅测试注入：外发用的图（侧边栏上传的封面、放大的封面、压小的动图）转存（默认 OSS）。
-	externalCoverStore func(ctx context.Context, name string, body []byte) (string, error)
-	// 审核聚合卡按钮图标的 img_key，按审核应用缓存（见 feishu_review_card_icons.go）。
-	reviewCardIconCache reviewCardIconCache
-	// 审核聚合卡 16:9 封面小图：上传失败的任务短时间内不重试（见 prepareReviewThumbs）。
-	// reviewThumbUploader 仅测试注入；为空时用任务自己的审核应用上传。
-	reviewThumbMu       sync.Mutex
-	reviewThumbFailedAt map[int64]time.Time
-	reviewThumbUploader func(ctx context.Context, job publishJob) (string, error)
 	// 来源出处按名称检索（type=10）的进程内短缓存。测试可预置 sourceTags。
 	sourceTagsMu     sync.Mutex
 	sourceTags       []foodTalksTag
@@ -256,13 +223,8 @@ type publishPipeline struct {
 	// reviewMemberName 按 open_id 读审核群里这个人的名字（自动转载署责任编辑用）；测试里换成假的。
 	reviewMemberName func(ctx context.Context, job publishJob, openID string) (string, error)
 	// foodTalksAuth 汇总所有现建客户端的鉴权结论；nil 时监控不报凭证信号（测试装配）。
-	foodTalksAuth *foodTalksAuthHealth
-	// distributionRobot 自己的分发服务客户端：原创文章存草稿到第三方平台（publish_external_robot.go），
-	// 由已发布卡片人工点击，或原创稿公开后按 auto 账号自动外发；与网站主状态机正交，测试可注入 fake。
-	distributionRobot          func() (distributionRobotAPI, error)
-	cmsSyncInterval            time.Duration
-	repostSources              *publishRepostSourceStore
-	subscribeFeedWechatArticle func(ctx context.Context, sourceName, articleURL string) error
+	foodTalksAuth   *foodTalksAuthHealth
+	cmsSyncInterval time.Duration
 	// notify 人审群通知；nil 或返回错误都不阻断流水线——人可以查任务列表，通知只是加速器
 	notify func(ctx context.Context, text string) error
 	// monitorNotify P0 监控私聊；与审核群物理分开，缺配置时监控 relay 必须失败，
@@ -289,11 +251,7 @@ type publishPipeline struct {
 	retryNotification func(time.Duration, func())
 	// 搬图、排版和发布前核对共用单次延时调度。重启后由 recoverJobs 从持久状态续跑。
 	retryStageLater func(time.Duration, func())
-	// 每周手改清单（publish_edit_report_delivery.go）：投递记录、串行锁与私信发送（测试注入）。
-	editReports      *publishEditReportStore
-	editReportMu     sync.Mutex
-	editReportSender func(ctx context.Context, openID string, post map[string]any) (string, error)
-	now              func() time.Time
+	now             func() time.Time
 }
 
 // enableBoundedWorkers 把所有发布任务和通知发送收敛到固定数量的 worker。
@@ -354,36 +312,25 @@ type publishPipelineDeps struct {
 func newPublishPipeline(deps publishPipelineDeps) *publishPipeline {
 	store, rules := deps.store, deps.rules
 	p := &publishPipeline{
-		store:                      store,
-		rules:                      rules,
-		deliverySettings:           deps.deliverySettings,
-		editReports:                deps.editReports,
-		publicDir:                  deps.publicDir,
-		render:                     renderSiteHTML,
-		ossUpload:                  ossUploadByURLs,
-		enrich:                     aiEnrichArticle,
-		assessRisk:                 aiAssessPublishRisk,
-		foodTalksAuth:              &foodTalksAuthHealth{},
-		distributionRobot:          newDistributionRobotClientFromEnv,
-		subscribeFeedWechatArticle: defaultSubscribeFeedWechatArticle,
-		spawn:                      func(f func()) { go f() },
-		externalSpawn:              func(f func()) { go f() },
-		retryNotification:          func(delay time.Duration, f func()) { time.AfterFunc(delay, f) },
-		retryStageLater:            func(delay time.Duration, f func()) { time.AfterFunc(delay, f) },
-		now:                        time.Now,
+		store:             store,
+		rules:             rules,
+		deliverySettings:  deps.deliverySettings,
+		publicDir:         deps.publicDir,
+		render:            renderSiteHTML,
+		ossUpload:         ossUploadByURLs,
+		enrich:            aiEnrichArticle,
+		assessRisk:        aiAssessPublishRisk,
+		foodTalksAuth:     &foodTalksAuthHealth{},
+		spawn:             func(f func()) { go f() },
+		externalSpawn:     func(f func()) { go f() },
+		retryNotification: func(delay time.Duration, f func()) { time.AfterFunc(delay, f) },
+		retryStageLater:   func(delay time.Duration, f func()) { time.AfterFunc(delay, f) },
+		now:               time.Now,
 	}
 	p.foodTalks = func() (foodTalksAPI, error) { return asSiteAPI[foodTalksAPI](p.sites().client(foodTalksMain)) }
 	p.testFoodTalks = func() (foodTalksAPI, error) { return asSiteAPI[foodTalksAPI](p.sites().client(foodTalksTest)) }
-	p.homeBanners = func() (foodTalksBannerAPI, error) {
-		return asSiteAPI[foodTalksBannerAPI](p.sites().client(foodTalksMain))
-	}
 	p.watchFoodTalksCredential()
 	p.reviewMemberName = p.lookupReviewMemberName
-	if store != nil {
-		p.repostSources = newPublishRepostSourceStore(publishRepostSourcesPath(store.path))
-		// 任务状态推给资讯订阅：挂在任务库上，写盘即排队；由 main 在非暂停态启动发送。
-		newPublishStatusCallbacks(store)
-	}
 	p.fetch = func(ctx context.Context, articleURL string) (publishFetchedArticle, error) {
 		return fetchSiteArticleWithContext(ctx, rules, articleURL)
 	}
@@ -403,11 +350,14 @@ func newPublishPipeline(deps publishPipelineDeps) *publishPipeline {
 	} else {
 		log.Printf("publish: 监控私聊未配置（需 FEISHU_APP_ID / FEISHU_APP_SECRET / %s），监控 relay 禁用", publishMonitorFeishuUserIDEnv)
 	}
+	for _, f := range publishFeatures() {
+		if f.install != nil {
+			f.install(p, deps)
+		}
+	}
 	if !deps.server {
 		return p
 	}
-	// 外发账号（多维表格「平台账号」）经分发服务读，存一份在任务库旁边；任务恢复与 worker 起来前先备好。
-	startDistributionDirectory(store.path)
 	// 快讯（flash_pipeline.go）：中台 FLASH_ENABLED 开了才装，没开时入口回 503。
 	p.flash = newFlashPipelineFromEnv(p, deps.auth, store.path)
 	// 客户投稿（contrib_line.go）：测试线、正式线各自中台下发了口令和回调钥匙才装，投稿系统专用入口各听本机一个端口。
@@ -956,9 +906,7 @@ func (p *publishPipeline) stageEnrich(ctx context.Context, job publishJob) error
 			j.Author = result.Author
 		}
 		j.AISource = result.SourceName
-		if publishJobIsAutoReprint(*j) {
-			j.ReprintSourceChecked = result.SourceChecked && j.ContentSource == publishContentWebFetch
-		}
+		j.flow().onEnriched(j, result.SourceChecked)
 		j.AINotes = result.Notes
 		j.Stage = publishStageAssessing
 		j.FailedStage = ""
@@ -1048,36 +996,24 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 	if err != nil {
 		return err
 	}
-	var evidence reviewEvidence
-	if publishJobIsAutoReprint(job) {
-		cfg := reprintOpsLine.policy(job.FoodTalksSite)
-		evidence = reprintReviewEvidence(job, cfg)
-		if job.AutoIntake && cfg.enabled && evidence.problem == "" {
-			if jobs, readErr := p.store.all(); readErr == nil {
-				evidence.problem = reprintSafety(jobs, pipelineNow(p)).hold(cfg)
-			} else {
-				evidence.problem = "读不到自动发布记录，请人工核实"
+	evidence, reject := job.flow().stageEvidence(ctx, p, job, ft)
+	if reject {
+		_, swapped, err := p.store.updateIf(job.ID, func(cur publishJob) bool {
+			return cur.Stage == publishStageStaging && cur.ContentVersion == job.ContentVersion && cur.ContentFrozenVersion == job.ContentVersion && cur.FoodTalksNewsID == 0 && cur.RiskLevel == job.RiskLevel
+		}, func(cur *publishJob) {
+			cur.gradeAtEntry(evidence, pipelineNow(p))
+			cur.Stage = publishStageRejected
+			if cur.CrossDuplicate != nil {
+				cur.Stage = publishStageSupersededDuplicate
 			}
+		})
+		if err != nil {
+			return err
 		}
-		evidence.duplicate, evidence.lookupErr = p.catalog.lookup(ctx, job.FoodTalksSite, ft, newsCandidate(job), pipelineNow(p))
-		if job.AutoIntake && job.FoodTalksNewsID == 0 && evidence.first && cfg.enabled && evidence.grade(pipelineNow(p)).MachineReview == reviewBlock {
-			_, swapped, err := p.store.updateIf(job.ID, func(cur publishJob) bool {
-				return cur.Stage == publishStageStaging && cur.ContentVersion == job.ContentVersion && cur.ContentFrozenVersion == job.ContentVersion && cur.FoodTalksNewsID == 0 && cur.RiskLevel == job.RiskLevel
-			}, func(cur *publishJob) {
-				cur.gradeAtEntry(evidence, pipelineNow(p))
-				cur.Stage = publishStageRejected
-				if cur.CrossDuplicate != nil {
-					cur.Stage = publishStageSupersededDuplicate
-				}
-			})
-			if err != nil {
-				return err
-			}
-			if !swapped {
-				return errPublishContentSuperseded
-			}
-			return nil
+		if !swapped {
+			return errPublishContentSuperseded
 		}
+		return nil
 	}
 	newsID := job.FoodTalksNewsID
 	if newsID > 0 {
@@ -1203,18 +1139,9 @@ func (p *publishPipeline) stagePublicize(ctx context.Context, job publishJob) er
 	if err != nil {
 		return err
 	}
-	autoReprint := publishJobIsAutoReprint(job) && job.ReviewedBy == publishAutoPublishActor && !job.AutoPublished
-	if autoReprint {
-		if why := p.reprintReleaseProblem(job); why != "" {
-			return p.returnReprint(job, machineReview{reviewHold, why}, nil)
-		}
-	}
-	if publishJobIsAutoReprint(job) {
-		name, nameErr := p.reprintEditorName(ctx, job)
-		if nameErr != nil {
-			return nameErr
-		}
-		job.ReviewedByName = name
+	autoReprint, stop, err := job.flow().beforePublicize(ctx, p, &job)
+	if stop {
+		return err
 	}
 	news, err := p.buildSiteNews(ctx, job, foodTalksPublishStatusPublished)
 	if err != nil {
@@ -1392,17 +1319,8 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 				versionMismatch = true
 				return false
 			}
-			if publishJobIsAutoReprint(current) {
-				if current.AutoIntake && current.MachineReview == reviewBlock {
-					return false
-				}
-				if reviewedBy == publishAutoPublishActor {
-					cfg := reprintOpsLine.policy(current.FoodTalksSite)
-					if !current.AutoIntake || !cfg.enabled || cfg.editor == "" || current.Retried || current.ReviewedAt != "" || current.AutoApprovedAt != "" || current.NotificationAttempts != 1 ||
-						current.MachineReview != reviewPass || current.RiskLevel != publishRiskPass || current.ReviewCardMsgID == "" || current.NotificationSentAt == "" || expectedRiskVersion == "" || !withinAutoPublishAge(current.CreatedAt, pipelineNow(p)) {
-						return false
-					}
-				}
+			if !current.flow().mayReview(p, current, reviewedBy, expectedRiskVersion) {
+				return false
 			}
 			if reviewedBy == publishAutoPublishActor && !current.systemMayApprove() {
 				return false // 系统只批这一次进审核时就有资格的稿；之间重排过、再进审核的等人点
@@ -1420,14 +1338,7 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 			j.ReviewedBy = reviewedBy
 			j.ReviewedAt = reviewedAt
 			j.ReviewAction = publishReviewApprove
-			if publishJobIsAutoReprint(*j) {
-				j.AutoPublishEligible = reviewedBy == publishAutoPublishActor
-				j.ReviewedByName = ""
-				if j.AutoPublishEligible {
-					j.ReviewedByName = reprintOpsLine.policy(j.FoodTalksSite).editor
-					j.opsRecord.approve(reviewedAt)
-				}
-			}
+			j.flow().onApprove(j, reviewedBy, reviewedAt)
 			j.ReviewForced = force && j.RiskLevel == publishRiskBlock
 			j.ApprovedRiskVersion = publishReviewCardVersion(*j)
 			j.PublicizeIntentKey = ""
@@ -1479,11 +1390,9 @@ func (p *publishPipeline) rejectIf(id int64, version, by, at, reason string, bef
 			return !publishWorkersPaused() && j.staleReview(before) && version == publishReviewCardVersion(j)
 		}
 		return j.Stage == publishStageAwaitingReview &&
-			(!publishJobIsAutoReprint(j) || version == "" || version == publishReviewCardVersion(j))
+			j.flow().rejectVersionOK(j, version)
 	}, func(j *publishJob) {
-		if publishJobIsAutoReprint(*j) {
-			j.opsRecord.reject(by, at, reason)
-		}
+		j.flow().onReject(j, by, at, reason)
 		j.Stage = publishStageRejected
 		j.FailedStage = ""
 		j.Error = ""
@@ -1545,18 +1454,16 @@ func (p *publishPipeline) recoverJobs() {
 		log.Printf("publish: 启动恢复扫描失败: %v", err)
 		return
 	}
-	p.recoverRepostSourceSubscribe()
-	for _, job := range jobs {
-		p.store.callbacks.queued(job) // 没送达的那一版补推
-		if job.AutoIntake && !job.Retried && publishJobIsAutoReprint(job) && ((job.ReviewEnteredAt == "" && job.MachineReview == "") || job.Stage == publishStagePublicizing && job.ReviewedBy == publishAutoPublishActor) {
-			if _, err := p.store.update(job.ID, func(j *publishJob) { j.Retried = true }); err != nil {
-				log.Printf("publish: 转载 #%d 重启后标记补跑失败，先不推进 %v", job.ID, err)
-				continue
-			}
+	features := publishFeatures()
+	for _, f := range features {
+		if f.recoverBegin != nil {
+			f.recoverBegin(p)
 		}
-		p.recoverPublishNotification(job)
-		p.recoverExternalDistribution(job)
-		p.recoverProofreadReminder(job)
+	}
+	for _, job := range jobs {
+		if !p.recoverPublishFeatures(features, job) {
+			continue
+		}
 		switch job.Stage {
 		case publishStageCreated, publishStageFetching, publishStageRendering,
 			publishStageMirroring, publishStageEnriching, publishStageAssessing, publishStageAssessingReview:
@@ -1618,10 +1525,20 @@ func (p *publishPipeline) recoverJobs() {
 				"进程在重新发布 UpdateNews 调用窗口中断，外部结果不确定，启动时禁止自动重放")
 		}
 	}
-	// 上次没做完的首页轮播图接着做（建过没记上的，先按链接找到再沿用）。
-	p.kickHomeBanners()
-	// 换凭证要重启：等凭证的任务启动后在后台先问凭证，认了就接着做。
-	p.resumeCredentialWaitersOnStart()
+	for _, f := range features {
+		if f.recoverEnd != nil {
+			f.recoverEnd(p)
+		}
+	}
+}
+
+func (p *publishPipeline) recoverPublishFeatures(features []publishFeature, job publishJob) bool {
+	for _, f := range features {
+		if f.recoverJob != nil && !f.recoverJob(p, job) {
+			return false
+		}
+	}
+	return true
 }
 
 func (p *publishPipeline) queueRiskBackfill(jobID int64, expectedStage string) {
@@ -1810,7 +1727,7 @@ func (p *publishPipeline) submitWithRulePackAndMetadataContext(
 			applyPublishContentSeed(j, seed)
 			j.OriginalSourceURL = preferOriginalSourceURL(fetchedOriginalURL, submittedOriginalURL)
 			applyWechatSourceMeta(j, fetched)
-			seedReprintIntake(j)
+			j.flow().seedIntake(j)
 		})
 		if createErr != nil {
 			return publishJob{}, false, createErr
@@ -1829,7 +1746,7 @@ func (p *publishPipeline) submitWithRulePackAndMetadataContext(
 		if submittedOriginal != "" {
 			j.OriginalSourceURL = submittedOriginal
 		}
-		seedReprintIntake(j)
+		j.flow().seedIntake(j)
 	})
 	if err != nil {
 		return publishJob{}, false, err
@@ -1909,9 +1826,7 @@ func (p *publishPipeline) buildSiteNews(ctx context.Context, job publishJob, pub
 	// 字段；锚点由内容哈希派生，重复组装字节一致。阈值见 publishSiteTocForContent。
 	// 在公司链接注入之后计算，锚点基于最终正文。Mote 文章二级标题也进目录（2026-09-29）。
 	content, toc := publishSiteTocForContent(enriched, publishSiteIsMoteArticle(job))
-	if publishJobIsAutoReprint(job) {
-		content = withReprintEditorLine(content, job.reprintEditor()) // 第十五条：编辑真实姓名（公开前才有）
-	}
+	content = job.flow().siteContent(content, job)
 	news := foodTalksNewsDefaults(job.Title)
 	news.CoverImg = job.CoverURL // mirroring 后已是转存 OSS URL；enriching 可能换成 AI 选中图
 	news.SourceType = sourceType
@@ -2129,8 +2044,8 @@ func publishArticleProvenance(job publishJob) (original bool, source, evidence s
 		}
 	}
 	switch {
-	case publishJobIsAutoReprint(job):
-		return false, repostSource, "资讯订阅的自动转载"
+	case job.flow().notOriginal() != "":
+		return false, repostSource, job.flow().notOriginal()
 	case !isOwn(name):
 		if name == "" {
 			return false, repostSource, "不知道是哪个公众号发的"
