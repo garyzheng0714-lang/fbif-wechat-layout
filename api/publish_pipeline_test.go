@@ -25,7 +25,7 @@ import (
 func TestLateCanonicalDuplicateBecomesSupersededWinnerReference(t *testing.T) {
 	store := newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json"))
 	winnerKey, _ := normalizeSiteSourceKey("https://mp.weixin.qq.com/s/winner")
-	winner, created, err := store.create(winnerKey, "https://mp.weixin.qq.com/s/winner")
+	winner, created, err := store.createSeeded(winnerKey, "https://mp.weixin.qq.com/s/winner", nil)
 	if err != nil || !created {
 		t.Fatalf("create winner: job=%+v created=%v err=%v", winner, created, err)
 	}
@@ -35,11 +35,11 @@ func TestLateCanonicalDuplicateBecomesSupersededWinnerReference(t *testing.T) {
 		t.Fatalf("claim winner alias: conflict=%d err=%v", conflict, err)
 	}
 	loserKey, _ := normalizeSiteSourceKey("https://mp.weixin.qq.com/s/loser")
-	loser, created, err := store.create(loserKey, "https://mp.weixin.qq.com/s/loser")
+	loser, created, err := store.createSeeded(loserKey, "https://mp.weixin.qq.com/s/loser", nil)
 	if err != nil || !created {
 		t.Fatalf("create loser: job=%+v created=%v err=%v", loser, created, err)
 	}
-	loser, err = store.setStage(loser.ID, publishStageFetching)
+	loser, err = store.update(loser.ID, func(j *publishJob) { j.Stage = publishStageFetching; j.FailedStage = ""; j.Error = "" })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -468,7 +468,7 @@ func TestPublishApprovePublicizes(t *testing.T) {
 	env.ft.mu.Lock()
 	env.ft.forbidPublish = false // 本场景 approve 合法，解除守卫
 	env.ft.mu.Unlock()
-	accepted, err := env.pipeline.review(context.Background(), job.ID, publishReviewApprove, "")
+	accepted, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "", "")
 	if err != nil {
 		t.Fatalf("approve: %v", err)
 	}
@@ -498,14 +498,14 @@ func TestPublishRejectIsTerminal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	got, err := env.pipeline.review(context.Background(), job.ID, publishReviewReject, "")
+	got, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewReject, "", "")
 	if err != nil {
 		t.Fatalf("reject: %v", err)
 	}
 	if got.Stage != publishStageRejected {
 		t.Fatalf("stage = %q，应为 rejected", got.Stage)
 	}
-	if _, err := env.pipeline.review(context.Background(), job.ID, publishReviewApprove, ""); err == nil {
+	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "", ""); err == nil {
 		t.Fatalf("reject 终态后 approve 应被拒绝")
 	}
 	if _, updateN := env.ft.counts(); updateN != 0 {
@@ -738,12 +738,12 @@ func TestPublishCanonicalAliasConcurrentShortLinksCreateOneJob(t *testing.T) {
 func TestPublishSourceKeyMigrationKeepsLegacySNKeyDeduped(t *testing.T) {
 	store := newPublishJobStore(filepath.Join(t.TempDir(), "publish-jobs.json"))
 	legacyKey := "site:https://mp.weixin.qq.com/s?__biz=MzA1&idx=1&mid=2&sn=old-signature"
-	legacy, created, err := store.create(legacyKey, "https://mp.weixin.qq.com/s?__biz=MzA1&mid=2&idx=1&sn=old-signature")
+	legacy, created, err := store.createSeeded(legacyKey, "https://mp.weixin.qq.com/s?__biz=MzA1&mid=2&idx=1&sn=old-signature", nil)
 	if err != nil || !created {
 		t.Fatalf("准备旧 key 失败：job=%+v created=%v err=%v", legacy, created, err)
 	}
-	got, created, err := store.create("site:https://mp.weixin.qq.com/s?__biz=MzA1&idx=1&mid=2",
-		"https://mp.weixin.qq.com/s?__biz=MzA1&mid=2&idx=1&sn=new-signature")
+	got, created, err := store.createSeeded("site:https://mp.weixin.qq.com/s?__biz=MzA1&idx=1&mid=2",
+		"https://mp.weixin.qq.com/s?__biz=MzA1&mid=2&idx=1&sn=new-signature", nil)
 	if err != nil || created || got.ID != legacy.ID {
 		t.Fatalf("旧 sn key 必须与新 biz/mid/idx key 视为同文：got=%+v created=%v err=%v", got, created, err)
 	}

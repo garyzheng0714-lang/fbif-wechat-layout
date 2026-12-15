@@ -59,14 +59,14 @@ func TestRulePresetStorePersistsActivePreset(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rule-presets.json")
 	store := newRulePresetStore(path)
 
-	doc, err := store.upsert(rulePreset{
+	doc, err := store.upsertWithExpectedRevision(rulePreset{
 		ID:         "campaign",
 		Name:       "Campaign Rule",
 		BaselineID: defaultRulePresetID,
 		Config: map[string]any{
 			"font_size": "16",
 		},
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
@@ -74,12 +74,12 @@ func TestRulePresetStorePersistsActivePreset(t *testing.T) {
 		t.Fatalf("expected six account defaults + custom preset, got %d", len(doc.Presets))
 	}
 
-	if _, err := store.setActive("campaign"); err != nil {
+	if _, err := store.setActiveForAccountWithExpectedRevision(defaultRuleAccountID, "campaign", nil); err != nil {
 		t.Fatalf("setActive: %v", err)
 	}
 
 	reloaded := newRulePresetStore(path)
-	active, err := reloaded.active()
+	active, err := reloaded.activeForAccount(defaultRuleAccountID)
 	if err != nil {
 		t.Fatalf("active: %v", err)
 	}
@@ -99,26 +99,26 @@ func TestRulePresetStoreRejectsUnknownAccountInsteadOfFallingBackToFBIF(t *testi
 	if _, err := store.activeForAccount("ft-defaut"); err == nil || !strings.Contains(err.Error(), "未知规则账号") {
 		t.Fatalf("未知账号读取必须 fail loud，实际 err=%v", err)
 	}
-	if _, err := store.setActiveForAccount("ft-defaut", defaultRulePresetID); err == nil || !strings.Contains(err.Error(), "未知规则账号") {
+	if _, err := store.setActiveForAccountWithExpectedRevision("ft-defaut", defaultRulePresetID, nil); err == nil || !strings.Contains(err.Error(), "未知规则账号") {
 		t.Fatalf("未知账号绑定必须 fail loud，实际 err=%v", err)
 	}
 }
 
 func TestRulePresetStoreRejectsCrossFamilyRuleBinding(t *testing.T) {
 	store := newRulePresetStore(filepath.Join(t.TempDir(), "rules.json"))
-	if _, err := store.setActiveForAccount(foodTalksSiteRuleAccountID, defaultRulePresetID); err == nil || !strings.Contains(err.Error(), "规则族") {
+	if _, err := store.setActiveForAccountWithExpectedRevision(foodTalksSiteRuleAccountID, defaultRulePresetID, nil); err == nil || !strings.Contains(err.Error(), "规则族") {
 		t.Fatalf("网站账号不得绑定公众号 baseline，实际 err=%v", err)
 	}
-	if _, err := store.setActiveForAccount(foodTalksRuleAccountID, defaultRulePresetID); err == nil || !strings.Contains(err.Error(), "规则族") {
+	if _, err := store.setActiveForAccountWithExpectedRevision(foodTalksRuleAccountID, defaultRulePresetID, nil); err == nil || !strings.Contains(err.Error(), "规则族") {
 		t.Fatalf("FBIF 规则不得绑定独立 FoodTalks 系列渲染器，实际 err=%v", err)
 	}
-	if _, err := store.setActiveForAccount(defaultRuleAccountID, foodTalksDefaultRulePresetID); err == nil || !strings.Contains(err.Error(), "规则族") {
+	if _, err := store.setActiveForAccountWithExpectedRevision(defaultRuleAccountID, foodTalksDefaultRulePresetID, nil); err == nil || !strings.Contains(err.Error(), "规则族") {
 		t.Fatalf("FoodTalks 系列规则不得反向绑定 FBIF，实际 err=%v", err)
 	}
-	if _, err := store.setActiveForAccount(wowFoodRuleAccountID, defaultRulePresetID); err != nil {
+	if _, err := store.setActiveForAccountWithExpectedRevision(wowFoodRuleAccountID, defaultRulePresetID, nil); err != nil {
 		t.Fatalf("同为公众号渠道的规则应允许复用：%v", err)
 	}
-	if _, err := store.setActiveForAccount(foodTalksSeriesSiteRuleAccountID, foodTalksSiteDefaultRulePresetID); err != nil {
+	if _, err := store.setActiveForAccountWithExpectedRevision(foodTalksSeriesSiteRuleAccountID, foodTalksSiteDefaultRulePresetID, nil); err != nil {
 		t.Fatalf("同为 foodtalks-site 规则族应允许复用：%v", err)
 	}
 }
@@ -126,13 +126,13 @@ func TestRulePresetStoreRejectsCrossFamilyRuleBinding(t *testing.T) {
 func TestRulePresetUpsertCannotChangeBaselineAcrossBoundRuleFamily(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rules.json")
 	store := newRulePresetStore(path)
-	if _, err := store.upsert(rulePreset{ID: "bound-custom", Name: "绑定规则", BaselineID: defaultRulePresetID, Config: map[string]any{"font_size": "16"}}); err != nil {
+	if _, err := store.upsertWithExpectedRevision(rulePreset{ID: "bound-custom", Name: "绑定规则", BaselineID: defaultRulePresetID, Config: map[string]any{"font_size": "16"}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.setActiveForAccount(defaultRuleAccountID, "bound-custom"); err != nil {
+	if _, err := store.setActiveForAccountWithExpectedRevision(defaultRuleAccountID, "bound-custom", nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.upsert(rulePreset{ID: "bound-custom", Name: "错误改族", BaselineID: foodTalksDefaultRulePresetID, Config: map[string]any{"font_size": "17"}}); err == nil || !strings.Contains(err.Error(), "规则族") {
+	if _, err := store.upsertWithExpectedRevision(rulePreset{ID: "bound-custom", Name: "错误改族", BaselineID: foodTalksDefaultRulePresetID, Config: map[string]any{"font_size": "17"}}, nil); err == nil || !strings.Contains(err.Error(), "规则族") {
 		t.Fatalf("已绑定规则跨族改 baseline 必须在落盘前拒绝，实际 err=%v", err)
 	}
 	reloaded := newRulePresetStore(path)
@@ -284,7 +284,7 @@ func TestRuleStoreV2AmbiguousCrossFamilyBindingsStayReadableButCannotRebind(t *t
 	if fbif.RuleFamily != "fbif" || website.RuleFamily != "foodtalks-site" {
 		t.Fatalf("待迁移规则应按各账号自己基线读取：fbif=%q website=%q", fbif.RuleFamily, website.RuleFamily)
 	}
-	if _, err := store.setActiveForAccount(wowFoodRuleAccountID, "shared-custom"); err == nil || !strings.Contains(err.Error(), "先确认历史基线") {
+	if _, err := store.setActiveForAccountWithExpectedRevision(wowFoodRuleAccountID, "shared-custom", nil); err == nil || !strings.Contains(err.Error(), "先确认历史基线") {
 		t.Fatalf("待迁移规则禁止新绑定，实际 err=%v", err)
 	}
 }
@@ -300,21 +300,21 @@ func TestRuleStoreV2UnboundRuleCanBindOnlyAfterExplicitBaselineSave(t *testing.T
 		t.Fatal(err)
 	}
 	store := newRulePresetStore(path)
-	if _, err := store.setActiveForAccount(foodTalksSiteRuleAccountID, "legacy-custom"); err == nil || !strings.Contains(err.Error(), "先确认历史基线") {
+	if _, err := store.setActiveForAccountWithExpectedRevision(foodTalksSiteRuleAccountID, "legacy-custom", nil); err == nil || !strings.Contains(err.Error(), "先确认历史基线") {
 		t.Fatalf("未确认基线前不得绑定，实际 err=%v", err)
 	}
-	if _, err := store.upsert(rulePreset{
+	if _, err := store.upsertWithExpectedRevision(rulePreset{
 		ID: "legacy-custom", Name: "旧规则", BaselineID: foodTalksSiteDefaultRulePresetID,
 		Config: map[string]any{"text_color": "#deadbe"},
-	}); err == nil || !strings.Contains(err.Error(), "尚未确认历史基线") {
+	}, nil); err == nil || !strings.Contains(err.Error(), "尚未确认历史基线") {
 		t.Fatalf("仅传 baseline_id 不算人工确认，实际 err=%v", err)
 	}
-	doc, err := store.upsert(rulePreset{
+	doc, err := store.upsertWithExpectedRevision(rulePreset{
 		ID: "legacy-custom", Name: "旧规则", BaselineID: foodTalksSiteDefaultRulePresetID,
 		MigrationConfirmed: true,
 		Config:             map[string]any{"text_color": "#deadbe"},
 		Behavior:           map[string]any{"author_regex": "^CLIENT-WRONG$"},
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("显式选择网站 baseline 应能完成迁移：%v", err)
 	}
@@ -331,7 +331,7 @@ func TestRuleStoreV2UnboundRuleCanBindOnlyAfterExplicitBaselineSave(t *testing.T
 	if migrated.Config["text_color"] != "#123456" || migrated.Behavior["author_regex"] != "^署名[：:]" {
 		t.Fatalf("首次确认必须用原始 overrides 重建，不得信任客户端已展开值：%#v", migrated)
 	}
-	if _, err := store.setActiveForAccount(foodTalksSiteRuleAccountID, "legacy-custom"); err != nil {
+	if _, err := store.setActiveForAccountWithExpectedRevision(foodTalksSiteRuleAccountID, "legacy-custom", nil); err != nil {
 		t.Fatalf("完成迁移后应允许绑定：%v", err)
 	}
 }
@@ -370,7 +370,7 @@ func TestArticleFooterDefaultsAllowsManyAuthorProfiles(t *testing.T) {
 	}
 	mods["article_footer_defaults"] = articleFooterDefaultsWithProfiles(500)
 
-	if _, err := store.upsert(rulePreset{ID: "many-authors", Name: "Many Authors", BaselineID: defaultRulePresetID, Config: cfg}); err != nil {
+	if _, err := store.upsertWithExpectedRevision(rulePreset{ID: "many-authors", Name: "Many Authors", BaselineID: defaultRulePresetID, Config: cfg}, nil); err != nil {
 		t.Fatalf("upsert many article footer profiles: %v", err)
 	}
 }
@@ -401,7 +401,7 @@ func TestArticleFooterDefaultsAllowsArtifactVisibility(t *testing.T) {
 		},
 	}
 
-	if _, err := store.upsert(rulePreset{ID: "mote-artifact-default", Name: "Mote", BaselineID: defaultRulePresetID, Config: cfg}); err != nil {
+	if _, err := store.upsertWithExpectedRevision(rulePreset{ID: "mote-artifact-default", Name: "Mote", BaselineID: defaultRulePresetID, Config: cfg}, nil); err != nil {
 		t.Fatalf("upsert article footer artifact defaults: %v", err)
 	}
 }
@@ -461,7 +461,7 @@ func TestArticleFooterDefaultsRejectsInvalidProfiles(t *testing.T) {
 				t.Fatal("default config modules missing")
 			}
 			mods["article_footer_defaults"] = tt.module
-			if _, err := store.upsert(rulePreset{ID: "bad-author-default", Name: "Bad", BaselineID: defaultRulePresetID, Config: cfg}); err == nil {
+			if _, err := store.upsertWithExpectedRevision(rulePreset{ID: "bad-author-default", Name: "Bad", BaselineID: defaultRulePresetID, Config: cfg}, nil); err == nil {
 				t.Fatal("expected invalid article_footer_defaults profile to be rejected")
 			}
 		})
@@ -471,29 +471,29 @@ func TestArticleFooterDefaultsRejectsInvalidProfiles(t *testing.T) {
 func TestUpsertBuiltinVersionUsesPresetSpecificTarget(t *testing.T) {
 	store := newRulePresetStore(filepath.Join(t.TempDir(), "rules.json"))
 
-	if _, err := store.upsert(rulePreset{
+	if _, err := store.upsertWithExpectedRevision(rulePreset{
 		ID:       defaultRulePresetID,
 		Name:     "FBIF默认规则",
 		Config:   defaultRuleConfig(),
 		Behavior: defaultRuleBehavior(),
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatalf("upsert fbif default: %v", err)
 	}
-	if _, err := store.upsert(rulePreset{
+	if _, err := store.upsertWithExpectedRevision(rulePreset{
 		ID:       wowFoodDefaultRulePresetID,
 		Name:     "WowFood默认规则",
 		Config:   defaultWowFoodRuleConfig(),
 		Behavior: defaultWowFoodRuleBehavior(),
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatalf("upsert wowfood default: %v", err)
 	}
-	if _, err := store.upsert(rulePreset{
+	if _, err := store.upsertWithExpectedRevision(rulePreset{
 		ID:         "my-custom-rule",
 		Name:       "自建规则",
 		BaselineID: defaultRulePresetID,
 		Config:     defaultRuleConfig(),
 		Behavior:   defaultRuleBehavior(),
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatalf("upsert custom rule: %v", err)
 	}
 
@@ -706,7 +706,7 @@ func TestDefaultRulePresetIncludesBehavior(t *testing.T) {
 func TestRulePresetRejectsInvalidBehavior(t *testing.T) {
 	store := newRulePresetStore(filepath.Join(t.TempDir(), "rules.json"))
 
-	_, err := store.upsert(rulePreset{
+	_, err := store.upsertWithExpectedRevision(rulePreset{
 		ID:         "bad-behavior",
 		Name:       "Bad behavior",
 		BaselineID: defaultRulePresetID,
@@ -720,12 +720,12 @@ func TestRulePresetRejectsInvalidBehavior(t *testing.T) {
 				"author_line": `<span onclick="alert(1)">作者：{{ article.author }}</span>`,
 			},
 		},
-	})
+	}, nil)
 	if err == nil {
 		t.Fatal("expected invalid behavior to be rejected")
 	}
 
-	_, err = store.upsert(rulePreset{
+	_, err = store.upsertWithExpectedRevision(rulePreset{
 		ID:         "bad-behavior-url",
 		Name:       "Bad behavior URL",
 		BaselineID: defaultRulePresetID,
@@ -735,12 +735,12 @@ func TestRulePresetRejectsInvalidBehavior(t *testing.T) {
 				"mote_ref_image_url": map[string]any{"type": "url", "required": true, "default": `https://example.com/a.png" onerror="alert(1)`},
 			},
 		},
-	})
+	}, nil)
 	if err == nil {
 		t.Fatal("expected attribute-breaking behavior URL to be rejected")
 	}
 
-	_, err = store.upsert(rulePreset{
+	_, err = store.upsertWithExpectedRevision(rulePreset{
 		ID:         "bad-behavior-action",
 		Name:       "Bad behavior action",
 		BaselineID: defaultRulePresetID,
@@ -755,12 +755,12 @@ func TestRulePresetRejectsInvalidBehavior(t *testing.T) {
 				},
 			},
 		},
-	})
+	}, nil)
 	if err == nil {
 		t.Fatal("expected unknown behavior action param to be rejected")
 	}
 
-	_, err = store.upsert(rulePreset{
+	_, err = store.upsertWithExpectedRevision(rulePreset{
 		ID:         "bad-behavior-shape",
 		Name:       "Bad behavior shape",
 		BaselineID: defaultRulePresetID,
@@ -768,7 +768,7 @@ func TestRulePresetRejectsInvalidBehavior(t *testing.T) {
 		Behavior: map[string]any{
 			"params": []any{"not-object"},
 		},
-	})
+	}, nil)
 	if err == nil {
 		t.Fatal("expected malformed behavior sections to be rejected")
 	}
@@ -952,7 +952,7 @@ func TestRulePresetStoreMigratesLegacyV1FileToV2OnWriteKeepingLegacyFacade(t *te
 	}
 
 	store := newRulePresetStore(path)
-	active, err := store.active()
+	active, err := store.activeForAccount(defaultRuleAccountID)
 	if err != nil {
 		t.Fatalf("active: %v", err)
 	}
@@ -963,12 +963,12 @@ func TestRulePresetStoreMigratesLegacyV1FileToV2OnWriteKeepingLegacyFacade(t *te
 		t.Fatalf("font_size = %v, want 16", active.Config["font_size"])
 	}
 
-	if _, err := store.upsert(rulePreset{
+	if _, err := store.upsertWithExpectedRevision(rulePreset{
 		ID:         "campaign",
 		Name:       "Campaign Rule",
 		BaselineID: defaultRulePresetID,
 		Config:     map[string]any{"font_size": "17"},
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
 
@@ -1001,7 +1001,7 @@ func TestRulePresetStoreMigratesLegacyV1FileToV2OnWriteKeepingLegacyFacade(t *te
 	if len(doc.Presets) != 7 {
 		t.Fatalf("legacy facade presets = %d, want account defaults + campaign", len(doc.Presets))
 	}
-	active, err = reloaded.active()
+	active, err = reloaded.activeForAccount(defaultRuleAccountID)
 	if err != nil {
 		t.Fatalf("active after reload: %v", err)
 	}
@@ -1013,15 +1013,15 @@ func TestRulePresetStoreMigratesLegacyV1FileToV2OnWriteKeepingLegacyFacade(t *te
 func TestRulePresetStoreWritesRollbackReadableLegacyShadowFields(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rule-presets.json")
 	store := newRulePresetStore(path)
-	if _, err := store.upsert(rulePreset{
+	if _, err := store.upsertWithExpectedRevision(rulePreset{
 		ID:         "campaign",
 		Name:       "Campaign Rule",
 		BaselineID: defaultRulePresetID,
 		Config:     map[string]any{"font_size": "17"},
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
-	if _, err := store.setActive("campaign"); err != nil {
+	if _, err := store.setActiveForAccountWithExpectedRevision(defaultRuleAccountID, "campaign", nil); err != nil {
 		t.Fatalf("set active: %v", err)
 	}
 
@@ -1055,12 +1055,12 @@ func TestRulePresetHandlersKeepLegacyResponseShapeOnV2Store(t *testing.T) {
 	t.Setenv("PUBLISH_ADMIN_SERVICE_TOKEN", "secret")
 	path := filepath.Join(t.TempDir(), "rules.json")
 	store := newRulePresetStore(path)
-	if _, err := store.upsert(rulePreset{
+	if _, err := store.upsertWithExpectedRevision(rulePreset{
 		ID:         "campaign",
 		Name:       "Campaign Rule",
 		BaselineID: defaultRulePresetID,
 		Config:     map[string]any{"font_size": "16"},
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
 	mux := http.NewServeMux()
@@ -1438,12 +1438,12 @@ func TestRulePresetStoreCapsSavedVersionsPerRule(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rules.json")
 	store := newRulePresetStore(path)
 	for i := 0; i < maxRulePresetVersions+5; i++ {
-		if _, err := store.upsert(rulePreset{
+		if _, err := store.upsertWithExpectedRevision(rulePreset{
 			ID:         "campaign",
 			Name:       "Campaign Rule",
 			BaselineID: defaultRulePresetID,
 			Config:     map[string]any{"font_size": "16"},
-		}); err != nil {
+		}, nil); err != nil {
 			t.Fatalf("upsert %d: %v", i, err)
 		}
 	}
@@ -1548,10 +1548,10 @@ func TestRulePresetAdminAcceptsModularConfigAndProjectsFlatLegacyPreset(t *testi
 		t.Fatalf("modular config code = %d, want 200 body=%s", rec.Code, rec.Body.String())
 	}
 
-	if _, err := store.setActive("modular"); err != nil {
+	if _, err := store.setActiveForAccountWithExpectedRevision(defaultRuleAccountID, "modular", nil); err != nil {
 		t.Fatalf("setActive: %v", err)
 	}
-	active, err := store.active()
+	active, err := store.activeForAccount(defaultRuleAccountID)
 	if err != nil {
 		t.Fatalf("active: %v", err)
 	}
@@ -1578,15 +1578,15 @@ func TestRulePresetStoreDeleteFallsBackToAccountDefault(t *testing.T) {
 		t.Run(c.account, func(t *testing.T) {
 			store := newRulePresetStore(filepath.Join(t.TempDir(), "rules.json"))
 			customID := c.account + "-custom"
-			if _, err := store.upsert(rulePreset{
+			if _, err := store.upsertWithExpectedRevision(rulePreset{
 				ID:         customID,
 				Name:       "临时自定义",
 				BaselineID: c.wantDefault,
 				Config:     map[string]any{"font_size": "16"},
-			}); err != nil {
+			}, nil); err != nil {
 				t.Fatalf("upsert: %v", err)
 			}
-			if _, err := store.setActiveForAccount(c.account, customID); err != nil {
+			if _, err := store.setActiveForAccountWithExpectedRevision(c.account, customID, nil); err != nil {
 				t.Fatalf("setActiveForAccount: %v", err)
 			}
 			if got, err := store.activeForAccount(c.account); err != nil || got.ID != customID {

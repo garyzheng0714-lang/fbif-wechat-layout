@@ -348,7 +348,8 @@ func TestArticleCheckRouteRequiresSessionAndBody(t *testing.T) {
 func TestArticleCheckSharesRiskInputWithPipeline(t *testing.T) {
 	now := time.Date(2026, 11, 17, 3, 0, 0, 0, time.UTC)
 	job := publishJob{Title: "标题", ContentHTML: "<p>第一段</p><p>第二段</p>"}
-	body, viaJob := buildRiskUserInput(job, now)
+	body := riskBodyText(job.ContentHTML) // 发布流水线 aiAssessPublishRisk 的取法
+	viaJob := riskUserInput(job.Title, body, now)
 	if body != "第一段\n第二段" {
 		t.Fatalf("body = %q", body)
 	}

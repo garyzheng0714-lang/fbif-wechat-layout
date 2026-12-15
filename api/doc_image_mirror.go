@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"path"
 	"sort"
 	"strings"
@@ -26,7 +25,7 @@ const (
 var docImageMirrorSlots = make(chan struct{}, 2)
 
 func docImageMirroringConfigured() bool {
-	return strings.TrimSpace(os.Getenv("WECHAT_UPLOAD_ENDPOINT")) != ""
+	return wechatUploadEndpoint() != ""
 }
 
 func readDocxImageURLMap(docxBytes []byte) (map[string]string, error) {

@@ -32,7 +32,6 @@ import (
 	"fmt"
 	"log"
 	"net/url"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -100,16 +99,11 @@ func publishRulePackIDForJob(job publishJob) (string, error) {
 	return normalizeSitePublishRulePackID(job.RulePackID)
 }
 
-// 可配项 env（MVP 先 env/常量，绝不散落硬编码，后续进管理后台）。
+// 分类、前台、自家号单子没在 env 配时的默认（变量见 runtime_config.go）。
 const (
-	siteCategoryIDsEnv           = "FOODTALKS_CATEGORY_IDS"
-	siteRepostCategoryIDsEnv     = "FOODTALKS_REPOST_CATEGORY_IDS"
-	siteFrontURLEnv              = "FOODTALKS_FRONT_URL"
-	siteOwnAccountsEnv           = "SITE_OWN_ACCOUNTS"
-	siteAdminURLEnv              = "FOODTALKS_ADMIN_ARTICLE_URL" // readiness 用于校验 API/前台/后台目标环境一致
-	defaultSiteCategoryIDs       = "52,58"                       // 原创：独家专栏（与 2026-07-10 冒烟一致；契约 §9：线上分类表待后端给全集）
-	defaultSiteRepostCategoryIDs = "53"                          // 转载：食品新闻（2026-08-14 用户裁定 + 7 月实证，独家专栏是原创专属）
-	defaultSiteFrontURL          = "https://test.foodtalks.cn"   // 默认测试环境前台；生产切换只改 env
+	defaultSiteCategoryIDs       = "52,58"                     // 原创：独家专栏（与 2026-07-10 冒烟一致；契约 §9：线上分类表待后端给全集）
+	defaultSiteRepostCategoryIDs = "53"                        // 转载：食品新闻（2026-08-14 用户裁定 + 7 月实证，独家专栏是原创专属）
+	defaultSiteFrontURL          = "https://test.foodtalks.cn" // 默认测试环境前台；生产切换只改 env
 	// 自家账号清单（原创判定，规范文档 §1）：近一月库内 source_type=0 的全部来源名。
 	defaultSiteOwnAccounts = "FBIF食品饮料创新,FBIF食品饮料创新论坛,FoodTalks,FBIF食品创新展"
 )
@@ -1425,19 +1419,14 @@ func (p *publishPipeline) markPublicizeReconciliation(jobID int64, intentKey, re
 	}
 }
 
-// review 人审动作核心：HTTP 端点（登录角色门）与飞书卡片回调（token+
-// reviewer 白名单门）共用这一个函数——仅 awaiting_review 可操作；approve 只持久化
+// reviewWithRiskVersion 人审动作核心：HTTP 端点（登录角色门）、飞书卡片回调（token+
+// reviewer 白名单门）与自动发布共用这一个函数——仅 awaiting_review 可操作；approve 只持久化
 // publicizing intent 并排队后台 worker，不在请求内等待 FoodTalks。reviewedBy 是审核人留痕（卡片回调传
 // operator.open_id，HTTP 端点传空），落 reviewed_by/reviewed_at 进终态卡与任务存储。
 // reject 置终态 rejected——文章留在 FoodTalks 草稿态本就不可见，不额外动它，
 // 且终态校验保证 reject 后不可再 approve。
-func (p *publishPipeline) review(ctx context.Context, jobID int64, action, reviewedBy string) (publishJob, error) {
-	return p.reviewWithRiskVersion(ctx, jobID, action, reviewedBy, "")
-}
-
-// reviewWithRiskVersion 把卡片上看到的风险版本纳入同一次存储 CAS，消除
-// “先读版本、后审核”的 TOCTOU。expectedRiskVersion 为空表示后台人工操作
-// 管理端明确审批 CAS 当刻的最新风险快照；两条路径都会持久化该版本。
+// 卡片上看到的风险版本纳入同一次存储 CAS，消除“先读版本、后审核”的 TOCTOU。expectedRiskVersion
+// 为空表示后台人工操作管理端明确审批 CAS 当刻的最新风险快照；两条路径都会持久化该版本。
 func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, action, reviewedBy, expectedRiskVersion string, reasons ...string) (publishJob, error) {
 	if publishWorkersPaused() {
 		job, _ := p.store.byID(jobID)
@@ -2110,7 +2099,7 @@ func (p *publishPipeline) articleSourceID(ctx context.Context, job publishJob, s
 // source_type 语义 0=原创/自有、1=转载，来自 mc-fb 库近一月 163 篇实测分布（规范 §1）。
 func siteOwnAccounts() map[string]bool {
 	own := map[string]bool{}
-	raw := strings.TrimSpace(os.Getenv(siteOwnAccountsEnv))
+	raw := siteOwnAccountsSetting()
 	if raw == "" {
 		raw = defaultSiteOwnAccounts
 	}
@@ -2282,7 +2271,7 @@ func siteSourceFor(job publishJob) (int, string) {
 
 // siteFrontURL 前台地址（article_url 回填用），默认测试环境；生产切换只改 env。
 func siteFrontURL() string {
-	if v := strings.TrimRight(strings.TrimSpace(os.Getenv(siteFrontURLEnv)), "/"); v != "" {
+	if v := foodTalksFrontURLSetting(); v != "" {
 		return v
 	}
 	return defaultSiteFrontURL
@@ -2290,7 +2279,7 @@ func siteFrontURL() string {
 
 // siteCategoryIDs 解析分类配置：第一个为主分类（primaryCategoryId），全集进 categoryIds。
 func siteCategoryIDs() (int64, []int64, error) {
-	raw := strings.TrimSpace(os.Getenv(siteCategoryIDsEnv))
+	raw := siteCategoryIDsSetting()
 	if raw == "" {
 		raw = defaultSiteCategoryIDs
 	}
@@ -2303,7 +2292,7 @@ func siteCategoryIDs() (int64, []int64, error) {
 // 转载走 FOODTALKS_REPOST_CATEGORY_IDS（默认 53 食品新闻）。
 func siteCategoryIDsFor(sourceType int) (int64, []int64, error) {
 	if sourceType != 0 {
-		raw := strings.TrimSpace(os.Getenv(siteRepostCategoryIDsEnv))
+		raw := siteRepostCategoryIDsSetting()
 		if raw == "" {
 			raw = defaultSiteRepostCategoryIDs
 		}

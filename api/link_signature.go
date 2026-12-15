@@ -4,14 +4,13 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"os"
 	"strings"
 )
 
 // linkSignature 免登录链接的签名：HMAC-SHA256，钥匙是由 AUTH_SESSION_SECRET 按用途派生的独立子密钥
 // （"fbif-"+purpose），消息是 purpose 和各段用 ":" 连起来；一种用途的签名打不开另一种。没配密钥返回空串。
 func linkSignature(purpose string, parts ...string) string {
-	secret := strings.TrimSpace(os.Getenv("AUTH_SESSION_SECRET"))
+	secret := authSessionSecret()
 	if secret == "" {
 		return ""
 	}

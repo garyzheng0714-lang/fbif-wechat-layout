@@ -81,9 +81,8 @@ func TestFlashLiveTrialOnFoodTalksTest(t *testing.T) {
 	store := newFlashJobStore(filepath.Join(out, "flash-jobs.json"))
 	p := newFlashPipeline(store)
 	defer p.stop()
-	app := &feishuNotifier{baseURL: defaultFeishuBaseURL, appID: os.Getenv("FEISHU_LOGIN_APP_ID"),
-		appSecret: os.Getenv("FEISHU_LOGIN_APP_SECRET"), httpClient: &http.Client{Timeout: 15 * time.Second}}
-	spec := &flashSpecSource{doc: os.Getenv(flashSpecDocEnv), token: app.tenantAccessToken, baseURL: defaultFeishuBaseURL,
+	app := newFeishuTenantClient(os.Getenv("FEISHU_LOGIN_APP_ID"), os.Getenv("FEISHU_LOGIN_APP_SECRET"), 15*time.Second)
+	spec := &flashSpecSource{doc: os.Getenv(flashSpecDocEnv), feishu: app,
 		client: &http.Client{Timeout: 30 * time.Second}, cachePath: flashSpecCachePath(store.path), now: time.Now}
 	first, err := spec.load(context.Background())
 	if err != nil {

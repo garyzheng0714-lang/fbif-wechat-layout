@@ -196,14 +196,14 @@ func TestOpsReprintSourceReset(t *testing.T) {
 				applyPublishContentSeed(&j, newPublishContentSeed(publishContentWebFetch, "新稿", "示例报", "", testPublishBlocksJSON, ""))
 			case "规则兜底":
 				env.pipeline.enrich = nil
-				j, err = env.store.setStage(j.ID, publishStageEnriching)
+				j, err = env.store.update(j.ID, func(j *publishJob) { j.Stage = publishStageEnriching; j.FailedStage = ""; j.Error = "" })
 				if err == nil {
 					err = env.pipeline.stageEnrich(ctx, j)
 					j = mustJob(t, env, j.ID)
 				}
 			case "已发稿重新同步":
 				env.ft.forbidPublish = false
-				if _, err := env.pipeline.review(ctx, j.ID, publishReviewApprove, "ou_reviewer"); err != nil {
+				if _, err := env.pipeline.reviewWithRiskVersion(ctx, j.ID, publishReviewApprove, "ou_reviewer", ""); err != nil {
 					t.Fatal(err)
 				}
 				j = mustJob(t, env, j.ID)
@@ -401,7 +401,7 @@ func TestOpsHumanReprintAndArticleStillExpire(t *testing.T) {
 				}
 			}
 			env.ft.forbidPublish = false
-			if _, err := env.pipeline.review(context.Background(), j.ID, publishReviewApprove, "ou_reviewer"); err != nil {
+			if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), j.ID, publishReviewApprove, "ou_reviewer", ""); err != nil {
 				t.Fatal(err)
 			}
 			j = agePublishedJob(t, env, j.ID, 9*time.Hour)

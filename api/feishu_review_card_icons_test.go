@@ -176,7 +176,7 @@ func TestReviewCardIconCacheUploadsOncePerApp(t *testing.T) {
 	entries, _ := reviewCardIconFS.ReadDir("cardicons")
 
 	var cache reviewCardIconCache
-	notifier := &feishuNotifier{baseURL: srv.URL, appID: "cli_a", appSecret: "s", httpClient: srv.Client()}
+	notifier := &feishuNotifier{feishuTenantClient: &feishuTenantClient{baseURL: srv.URL, appID: "cli_a", appSecret: "s", httpClient: srv.Client()}}
 	icons := cache.forNotifier(context.Background(), notifier)
 	if len(icons) != len(entries) || int(uploads.Load()) != len(entries) {
 		t.Fatalf("首次应上传全部 %d 个图标，实际 icons=%d uploads=%d", len(entries), len(icons), uploads.Load())
@@ -186,7 +186,7 @@ func TestReviewCardIconCacheUploadsOncePerApp(t *testing.T) {
 	}
 
 	failing.Store(1)
-	other := &feishuNotifier{baseURL: srv.URL, appID: "cli_b", appSecret: "s", httpClient: srv.Client()}
+	other := &feishuNotifier{feishuTenantClient: &feishuTenantClient{baseURL: srv.URL, appID: "cli_b", appSecret: "s", httpClient: srv.Client()}}
 	if got := cache.forNotifier(context.Background(), other); len(got) != 0 {
 		t.Fatalf("上传失败时本卡不带图标，实际 %v", got)
 	}
@@ -420,7 +420,7 @@ func TestReviewBatchCardCompactsDistributionWhenStillOverLimit(t *testing.T) {
 	// 收成一行字的卡上没有改稿表单：待修改提醒指向侧边栏改稿页。
 	env := newPublishTestEnv(t)
 	for _, job := range jobs {
-		created, _, err := env.store.create(fmt.Sprintf("site:https://mp.weixin.qq.com/s/compact-%d", job.ID), "https://mp.weixin.qq.com/s/compact")
+		created, _, err := env.store.createSeeded(fmt.Sprintf("site:https://mp.weixin.qq.com/s/compact-%d", job.ID), "https://mp.weixin.qq.com/s/compact", nil)
 		if err != nil {
 			t.Fatal(err)
 		}

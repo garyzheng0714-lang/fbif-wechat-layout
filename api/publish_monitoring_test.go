@@ -27,7 +27,7 @@ func TestPublishMonitoringReportsOnlyOperationalMetrics(t *testing.T) {
 	t.Setenv("PUBLISH_ADMIN_SERVICE_TOKEN", "admin-service-token")
 	t.Setenv(deploymentWritesPausedEnv, "0")
 	store := newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json"))
-	job, _, err := store.create("site:https://mp.weixin.qq.com/s/a", "https://mp.weixin.qq.com/s/a")
+	job, _, err := store.createSeeded("site:https://mp.weixin.qq.com/s/a", "https://mp.weixin.qq.com/s/a", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestPublishMonitoringReportsOnlyOperationalMetrics(t *testing.T) {
 func TestPublishMonitoringSeparatesBusyDegradedAndUnhealthy(t *testing.T) {
 	t.Setenv(deploymentWritesPausedEnv, "0")
 	store := newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json"))
-	job, _, err := store.create("site:https://mp.weixin.qq.com/s/slow", "https://mp.weixin.qq.com/s/slow")
+	job, _, err := store.createSeeded("site:https://mp.weixin.qq.com/s/slow", "https://mp.weixin.qq.com/s/slow", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestPublishMonitoringAlertsSayWhatToDo(t *testing.T) {
 func TestPublishMonitoringUsesExternalIntentAgeAcrossResultChecks(t *testing.T) {
 	t.Setenv(deploymentWritesPausedEnv, "0")
 	store := newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json"))
-	job, _, err := store.create("site:https://mp.weixin.qq.com/s/external-slow", "https://mp.weixin.qq.com/s/external-slow")
+	job, _, err := store.createSeeded("site:https://mp.weixin.qq.com/s/external-slow", "https://mp.weixin.qq.com/s/external-slow", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func TestPublishMonitoringUsesExternalIntentAgeAcrossResultChecks(t *testing.T) 
 func TestPublishMonitoringAlertsOnStaleQueueAndAgesReconciliation(t *testing.T) {
 	t.Setenv(deploymentWritesPausedEnv, "0")
 	store := newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json"))
-	queued, _, err := store.create("site:https://mp.weixin.qq.com/s/queued", "https://mp.weixin.qq.com/s/queued")
+	queued, _, err := store.createSeeded("site:https://mp.weixin.qq.com/s/queued", "https://mp.weixin.qq.com/s/queued", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +212,7 @@ func TestPublishMonitoringAlertsOnStaleQueueAndAgesReconciliation(t *testing.T) 
 func TestPublishMonitoringGuardsReviewNotificationAndDeduplication(t *testing.T) {
 	t.Setenv(deploymentWritesPausedEnv, "0")
 	store := newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json"))
-	first, _, err := store.create("site:https://mp.weixin.qq.com/s/first", "https://mp.weixin.qq.com/s/first")
+	first, _, err := store.createSeeded("site:https://mp.weixin.qq.com/s/first", "https://mp.weixin.qq.com/s/first", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestPublishMonitoringGuardsReviewNotificationAndDeduplication(t *testing.T)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	missing, _, err := store.create("site:https://mp.weixin.qq.com/s/missing", "https://mp.weixin.qq.com/s/missing")
+	missing, _, err := store.createSeeded("site:https://mp.weixin.qq.com/s/missing", "https://mp.weixin.qq.com/s/missing", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +233,7 @@ func TestPublishMonitoringGuardsReviewNotificationAndDeduplication(t *testing.T)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	duplicate, _, err := store.create("site:https://mp.weixin.qq.com/s/duplicate", "https://mp.weixin.qq.com/s/duplicate")
+	duplicate, _, err := store.createSeeded("site:https://mp.weixin.qq.com/s/duplicate", "https://mp.weixin.qq.com/s/duplicate", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +257,7 @@ func TestPublishMonitoringGuardsReviewNotificationAndDeduplication(t *testing.T)
 func TestPublishMonitoringReportsNotificationDeadLetters(t *testing.T) {
 	t.Setenv(deploymentWritesPausedEnv, "0")
 	store := newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json"))
-	job, _, err := store.create("site:https://mp.weixin.qq.com/s/dead-letter", "https://mp.weixin.qq.com/s/dead-letter")
+	job, _, err := store.createSeeded("site:https://mp.weixin.qq.com/s/dead-letter", "https://mp.weixin.qq.com/s/dead-letter", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +316,7 @@ func TestCountDuplicatePublishSourceKeysScalesLinearly(t *testing.T) {
 func TestPublishMonitoringUnresolvedFailureDoesNotAgeOut(t *testing.T) {
 	t.Setenv(deploymentWritesPausedEnv, "0")
 	store := newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json"))
-	job, _, err := store.create("site:https://mp.weixin.qq.com/s/old-failure", "https://mp.weixin.qq.com/s/old-failure")
+	job, _, err := store.createSeeded("site:https://mp.weixin.qq.com/s/old-failure", "https://mp.weixin.qq.com/s/old-failure", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,7 +357,7 @@ func TestPublishMonitoringPublishedOldSubflowFailuresRemainMetricOnly(t *testing
 	for _, state := range []string{publishExternalDistributionFailed, publishExternalDistributionPartialFailed, "source_resync"} {
 		t.Run(state, func(t *testing.T) {
 			store := newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json"))
-			job, _, err := store.create("site:https://mp.weixin.qq.com/s/published", "https://mp.weixin.qq.com/s/published")
+			job, _, err := store.createSeeded("site:https://mp.weixin.qq.com/s/published", "https://mp.weixin.qq.com/s/published", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -394,7 +394,7 @@ func TestPublishMonitoringPublishedOldSubflowFailuresRemainMetricOnly(t *testing
 func TestPublishMonitoringExternalFailureRecencyUsesLaneFailureTime(t *testing.T) {
 	t.Setenv(deploymentWritesPausedEnv, "0")
 	store := newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json"))
-	job, _, err := store.create("site:https://mp.weixin.qq.com/s/old-lane", "https://mp.weixin.qq.com/s/old-lane")
+	job, _, err := store.createSeeded("site:https://mp.weixin.qq.com/s/old-lane", "https://mp.weixin.qq.com/s/old-lane", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -426,7 +426,7 @@ func TestPublishMonitoringExternalFailureRecencyUsesLaneFailureTime(t *testing.T
 func TestPublishMonitoringIncludesSourceResyncSubstate(t *testing.T) {
 	t.Setenv(deploymentWritesPausedEnv, "0")
 	store := newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json"))
-	job, _, err := store.create("site:https://mp.weixin.qq.com/s/resync", "https://mp.weixin.qq.com/s/resync")
+	job, _, err := store.createSeeded("site:https://mp.weixin.qq.com/s/resync", "https://mp.weixin.qq.com/s/resync", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -456,7 +456,7 @@ func TestPublishMonitoringIncludesSourceResyncSubstate(t *testing.T) {
 func TestAbandonFailedJobClearsRecentFailureAlert(t *testing.T) {
 	t.Setenv(deploymentWritesPausedEnv, "0")
 	env := newPublishTestEnv(t)
-	job, _, err := env.store.create("site:https://mp.weixin.qq.com/s/dead-url", "https://mp.weixin.qq.com/s/dead-url")
+	job, _, err := env.store.createSeeded("site:https://mp.weixin.qq.com/s/dead-url", "https://mp.weixin.qq.com/s/dead-url", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -560,7 +560,7 @@ func TestPublishMonitoringExternalPublishingAndReviewing(t *testing.T) {
 	status := func(t *testing.T, state string, after time.Duration) publishMonitoringStatus {
 		t.Helper()
 		store := newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json"))
-		job, _, err := store.create("site:https://mp.weixin.qq.com/s/external-"+state, "https://mp.weixin.qq.com/s/external-"+state)
+		job, _, err := store.createSeeded("site:https://mp.weixin.qq.com/s/external-"+state, "https://mp.weixin.qq.com/s/external-"+state, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -684,8 +684,7 @@ func TestPublishMonitorAlertRelaySendsOversizedAlertAsAcceptedCard(t *testing.T)
 		}
 	}))
 	defer srv.Close()
-	notifier := &feishuNotifier{baseURL: srv.URL, appID: "cli", appSecret: "secret", receiveID: "monitor-user",
-		receiveType: feishuReceiveIDTypeUser, httpClient: &http.Client{Timeout: 5 * time.Second}}
+	notifier := &feishuNotifier{feishuTenantClient: &feishuTenantClient{baseURL: srv.URL, appID: "cli", appSecret: "secret", httpClient: &http.Client{Timeout: 5 * time.Second}}, receiveID: "monitor-user", receiveType: feishuReceiveIDTypeUser}
 	pipeline := &publishPipeline{store: newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json")), monitorNotify: notifier.sendCard}
 	mux := http.NewServeMux()
 	registerPublishRoutes(mux, pipeline)

@@ -89,7 +89,7 @@ func TestPublishApproveBlockedByTargetGuard(t *testing.T) {
 	env.ft.mu.Lock()
 	env.ft.forbidPublish = false // 若守卫失效，桩不替本测试兜底
 	env.ft.mu.Unlock()
-	if _, err := env.pipeline.review(context.Background(), job.ID, publishReviewApprove, ""); err == nil ||
+	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "", ""); err == nil ||
 		!strings.Contains(err.Error(), "环境守卫") {
 		t.Fatalf("跨环境 approve 应报环境守卫错误，实际 err=%v", err)
 	}

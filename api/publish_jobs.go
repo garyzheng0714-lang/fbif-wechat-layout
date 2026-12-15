@@ -282,7 +282,7 @@ func (s *publishJobStore) onWrite(fn func()) {
 // publishJobsPath 存储路径：env PUBLISH_JOBS_PATH 优先；否则跟随规则存储所在目录
 // （与 rule-presets.json 同目录规则）；再否则默认 data/publish-jobs.json。
 func publishJobsPath(rulesPath string) string {
-	if v := strings.TrimSpace(os.Getenv("PUBLISH_JOBS_PATH")); v != "" {
+	if v := publishJobsPathSetting(); v != "" {
 		return v
 	}
 	if strings.TrimSpace(rulesPath) != "" {
@@ -336,14 +336,9 @@ func (s *publishJobStore) writeLocked(doc publishJobDocument) error {
 	return nil
 }
 
-// create 建单 + source_key 永久幂等收敛：同 key 只允许存在一条任务，包含 published /
+// createSeeded 建单 + source_key 永久幂等收敛：同 key 只允许存在一条任务，包含 published /
 // rejected 等终态。网站没有安全删除与服务端幂等 API，终态释放 key 会重复建文。
-func (s *publishJobStore) create(sourceKey, sourceURL string) (publishJob, bool, error) {
-	return s.createSeeded(sourceKey, sourceURL, nil)
-}
-
-// createSeeded 与 create 共用永久幂等语义，并把调用方提供的初始内容与任务创建
-// 原子写入。官方 API 正文直入时不能先建空任务再补正文：进程若在两次写之间退出，
+// seed 是调用方提供的初始内容，与任务创建原子写入（不需要就传 nil）。官方 API 正文直入时不能先建空任务再补正文：进程若在两次写之间退出，
 // 恢复 worker 会误走网页 fetching，破坏“正文只来自官方 API”的契约。
 //
 // 去重按「站点 + 来源」：seed 定下 FoodTalksSite（不定就是正式站），同一篇在测试站发过不挡正式站，
@@ -572,15 +567,6 @@ func (s *publishJobStore) updateIfLocked(id int64, predicate func(publishJob) bo
 		return doc.Jobs[i], true, queued, nil
 	}
 	return publishJob{}, false, false, fmt.Errorf("发布任务 #%d 不存在", id)
-}
-
-// setStage 推进阶段（清空上次失败痕迹，避免旧 error 粘在推进后的任务上误导排障）。
-func (s *publishJobStore) setStage(id int64, stage string) (publishJob, error) {
-	return s.update(id, func(j *publishJob) {
-		j.Stage = stage
-		j.FailedStage = ""
-		j.Error = ""
-	})
 }
 
 // setFailed 显式落败：记录失败阶段与人话原因，retry 端点凭 FailedStage 续跑。

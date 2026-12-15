@@ -16,16 +16,12 @@ import (
 	"errors"
 	"fmt"
 	"html"
-	"os"
 	"regexp"
 	"strings"
 	"time"
 )
 
-const (
-	publishFlowAutoReprint    = "auto_reprint"
-	reprintFoodTalksTargetEnv = "REPRINT_FOODTALKS_TARGET" // test（不填也是）或 production
-)
+const publishFlowAutoReprint = "auto_reprint"
 
 // normalizePublishFlow 机器入口的 flow 只认空和 auto_reprint，别的 400：调用方写错了要马上知道，
 // 不能悄悄按普通稿发到正式站。
@@ -44,7 +40,7 @@ func publishFlowSite(flow string) string {
 	if flow != publishFlowAutoReprint {
 		return foodTalksSiteMain
 	}
-	if strings.TrimSpace(os.Getenv(reprintFoodTalksTargetEnv)) == "production" {
+	if reprintFoodTalksTarget() == "production" {
 		return foodTalksSiteMain
 	}
 	return foodTalksSiteTest

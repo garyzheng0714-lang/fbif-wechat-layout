@@ -232,7 +232,7 @@ func TestSystemApproveRequiresEligibility(t *testing.T) {
 	if _, err := env.store.update(job.ID, func(j *publishJob) { j.AutoPublishEligible = false }); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.pipeline.review(context.Background(), job.ID, publishReviewApprove, publishAutoPublishActor); err == nil {
+	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, publishAutoPublishActor, ""); err == nil {
 		t.Fatalf("没有自动发布资格的稿，系统身份批准必须被拒")
 	}
 	got, _ := env.store.byID(job.ID)

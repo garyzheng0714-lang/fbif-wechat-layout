@@ -63,9 +63,3 @@ func editorialEnrichSystemPrompt() string {
 	editorialOnce.Do(editorialInit)
 	return editorialPromptStr
 }
-
-// editorialTagVocab 完整词表（含 tag_id），供标签查询核验与测试断言用。
-func editorialTagVocab() []editorialTag {
-	editorialOnce.Do(editorialInit)
-	return editorialTags
-}

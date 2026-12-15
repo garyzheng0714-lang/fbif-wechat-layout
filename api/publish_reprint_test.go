@@ -124,7 +124,7 @@ func TestAutoReprintPublicizeSignsEditor(t *testing.T) {
 	env.ft.mu.Lock()
 	env.ft.forbidPublish = false
 	env.ft.mu.Unlock()
-	if _, err := env.pipeline.review(context.Background(), job.ID, publishReviewApprove, "ou_reviewer"); err != nil {
+	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "ou_reviewer", ""); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
 	got, _ := env.store.byID(job.ID)
@@ -153,7 +153,7 @@ func TestAutoReprintPublicizeSignsEditor(t *testing.T) {
 	env2.ft.mu.Lock()
 	env2.ft.forbidPublish = true // 署不上名就不该有公开请求
 	env2.ft.mu.Unlock()
-	if _, err := env2.pipeline.review(context.Background(), job2.ID, publishReviewApprove, "ou_stranger"); err != nil {
+	if _, err := env2.pipeline.reviewWithRiskVersion(context.Background(), job2.ID, publishReviewApprove, "ou_stranger", ""); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
 	failed, _ := env2.store.byID(job2.ID)

@@ -19,10 +19,8 @@ import (
 )
 
 const (
-	publishDeliverySettingsEnv = "PUBLISH_DELIVERY_SETTINGS_PATH"
-	publishNotificationAppsEnv = "FEISHU_NOTIFICATION_APPS_JSON"
-	publishDeliverySchema      = 1
-	maxPublishDeliveryChats    = 200
+	publishDeliverySchema   = 1
+	maxPublishDeliveryChats = 200
 )
 
 type feishuNotificationApp struct {
@@ -67,7 +65,7 @@ func newPublishDeliverySettingsStore(path string) *publishDeliverySettingsStore 
 }
 
 func publishDeliverySettingsPath(rulesPath string) string {
-	if explicit := strings.TrimSpace(os.Getenv(publishDeliverySettingsEnv)); explicit != "" {
+	if explicit := deliverySettingsPathSetting(); explicit != "" {
 		return explicit
 	}
 	if strings.TrimSpace(rulesPath) != "" {
@@ -139,49 +137,6 @@ func normalizePublishDeliverySettings(settings publishDeliverySettings) (publish
 	return settings, nil
 }
 
-func notificationAppsFromEnvironment() ([]feishuNotificationApp, error) {
-	raw := strings.TrimSpace(os.Getenv(publishNotificationAppsEnv))
-	if raw == "" {
-		appID := strings.TrimSpace(os.Getenv("FEISHU_APP_ID"))
-		secret := strings.TrimSpace(os.Getenv("FEISHU_APP_SECRET"))
-		if appID == "" || secret == "" {
-			return []feishuNotificationApp{}, nil
-		}
-		return []feishuNotificationApp{{
-			ID: "default", Name: "FBIF文章排版工具", AppID: appID, AppSecret: secret,
-		}}, nil
-	}
-	var input []struct {
-		ID        string `json:"id"`
-		Name      string `json:"name"`
-		AppID     string `json:"app_id"`
-		AppSecret string `json:"app_secret"`
-	}
-	if err := json.Unmarshal([]byte(raw), &input); err != nil {
-		return nil, errors.New("FEISHU_NOTIFICATION_APPS_JSON 不是有效 JSON")
-	}
-	if len(input) == 0 || len(input) > 20 {
-		return nil, errors.New("FEISHU_NOTIFICATION_APPS_JSON 必须包含 1 到 20 个应用")
-	}
-	seen := make(map[string]struct{}, len(input))
-	apps := make([]feishuNotificationApp, 0, len(input))
-	for _, item := range input {
-		id := strings.TrimSpace(item.ID)
-		name := strings.TrimSpace(item.Name)
-		appID := strings.TrimSpace(item.AppID)
-		secret := strings.TrimSpace(item.AppSecret)
-		if !safePublishDeliveryID(id) || name == "" || len([]rune(name)) > 80 || appID == "" || secret == "" {
-			return nil, errors.New("FEISHU_NOTIFICATION_APPS_JSON 包含无效应用")
-		}
-		if _, ok := seen[id]; ok {
-			return nil, fmt.Errorf("FEISHU_NOTIFICATION_APPS_JSON 存在重复应用 %q", id)
-		}
-		seen[id] = struct{}{}
-		apps = append(apps, feishuNotificationApp{ID: id, Name: name, AppID: appID, AppSecret: secret})
-	}
-	return apps, nil
-}
-
 func (s *publishDeliverySettingsStore) read() (publishDeliverySettings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -211,7 +166,7 @@ func (s *publishDeliverySettingsStore) readLocked() (publishDeliverySettings, er
 }
 
 func legacyPublishReviewChatIDs() []string {
-	chatID := strings.TrimSpace(os.Getenv("FEISHU_REVIEW_CHAT_ID"))
+	chatID := feishuReviewChatID()
 	if chatID == "" {
 		return []string{}
 	}
@@ -414,44 +369,6 @@ func reviewCardMessageID(job publishJob, chatID string) string {
 		return strings.TrimSpace(job.ReviewCardMsgID)
 	}
 	return ""
-}
-
-func (p *publishPipeline) rememberReviewCardMessageIDForChat(job publishJob, chatID, messageID string) error {
-	messageID = strings.TrimSpace(messageID)
-	chatID = strings.TrimSpace(chatID)
-	if messageID == "" {
-		return errors.New("飞书审核卡发送成功但没有 message_id")
-	}
-	if chatID == "" {
-		return p.rememberReviewCardMessageID(job, messageID)
-	}
-	expected := reviewCardMessageID(job, chatID)
-	_, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
-		currentID := reviewCardMessageID(current, chatID)
-		return currentID == "" || currentID == expected || currentID == messageID
-	}, func(current *publishJob) {
-		if current.ReviewCardMsgIDs == nil {
-			current.ReviewCardMsgIDs = map[string]string{}
-		}
-		current.ReviewCardMsgIDs[chatID] = messageID
-		if strings.TrimSpace(current.ReviewCardMsgID) == "" {
-			current.ReviewCardMsgID = messageID
-		}
-	})
-	if err != nil {
-		return fmt.Errorf("保存审核卡 message_id 失败: %w", err)
-	}
-	if swapped {
-		return nil
-	}
-	current, loadErr := p.store.byID(job.ID)
-	if loadErr != nil {
-		return loadErr
-	}
-	if reviewCardMessageID(current, chatID) != "" {
-		return nil
-	}
-	return errors.New("保存审核卡 message_id 未生效")
 }
 
 func (p *publishPipeline) configuredReviewNotifier(settings publishDeliverySettings, apps []feishuNotificationApp, chatID string) (*feishuNotifier, error) {

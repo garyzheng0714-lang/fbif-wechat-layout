@@ -36,7 +36,7 @@ func TestResyncPublishedCMSDayWritesHomepageAndSource(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	if _, err := env.pipeline.review(context.Background(), job.ID, publishReviewApprove, "ou_reviewer"); err != nil {
+	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "ou_reviewer", ""); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
 	current, err := env.store.byID(job.ID)
@@ -93,7 +93,7 @@ func TestResyncPublishedCMSHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	if _, err := env.pipeline.review(context.Background(), job.ID, publishReviewApprove, "ou_reviewer"); err != nil {
+	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "ou_reviewer", ""); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
 	_, _, _ = env.store.updateIf(job.ID, func(publishJob) bool { return true }, func(j *publishJob) {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"log"
 	"net/http"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -66,7 +65,7 @@ func (p *publishPipeline) startPublishMonitorWake() {
 	if p == nil || p.store == nil {
 		return
 	}
-	if target := strings.ToLower(strings.TrimSpace(os.Getenv(foodTalksExpectedTargetEnv))); target != "production" {
+	if target := foodTalksExpectedTarget(); target != "production" {
 		log.Printf("monitor-wake: FoodTalks 目标是 %q，不叫醒资讯订阅的看门狗", target)
 		return
 	}

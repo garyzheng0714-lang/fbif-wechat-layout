@@ -31,14 +31,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"time"
 )
 
 const (
-	feishuCallbackModeEnv       = "FEISHU_CALLBACK_MODE"
 	feishuCallbackModeWebSocket = "websocket"
 	feishuCallbackModeWebhook   = "webhook"
 )
@@ -50,7 +48,7 @@ var feishuCardActionSLA = 2500 * time.Millisecond
 // configuredFeishuCallbackMode 强制两种传输层互斥。未配置或配置非法时采用更安全的
 // websocket 行为（公网 Webhook 返回 404），同时由 readiness 标记为未显式配置。
 func configuredFeishuCallbackMode() (mode string, explicit bool) {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv(feishuCallbackModeEnv))) {
+	switch feishuCallbackModeSetting() {
 	case feishuCallbackModeWebSocket:
 		return feishuCallbackModeWebSocket, true
 	case feishuCallbackModeWebhook:
@@ -135,7 +133,7 @@ func registerConfiguredFeishuCallbackRoute(mux *http.ServeMux, p *publishPipelin
 // feishuCallbackTokenOK verification token 校验。配置缺失同样拒绝（fail-closed）；
 // challenge 首次配置也必须先把 token 写入环境，不能用「配置窗口」换裸奔审核入口。
 func feishuCallbackTokenOK(got string) bool {
-	want := strings.TrimSpace(os.Getenv("FEISHU_VERIFICATION_TOKEN"))
+	want := feishuVerificationToken()
 	got = strings.TrimSpace(got)
 	if want == "" || got == "" || len(want) != len(got) {
 		return false
@@ -150,14 +148,7 @@ func feishuReviewerAllowed(operatorOpenID string) bool {
 	if !feishuOpenIDSafe(operatorOpenID) {
 		return false
 	}
-	items := strings.FieldsFunc(os.Getenv("FEISHU_REVIEWER_OPEN_IDS"), func(r rune) bool {
-		return r == ',' || r == ';' || r == '\n' || r == '\r' || r == '\t' || r == ' '
-	})
-	if len(items) == 0 {
-		return false
-	}
-	for _, item := range items {
-		candidate := strings.TrimSpace(item)
+	for _, candidate := range feishuReviewerOpenIDs() {
 		if len(candidate) == len(operatorOpenID) && subtle.ConstantTimeCompare([]byte(candidate), []byte(operatorOpenID)) == 1 {
 			return true
 		}
@@ -165,45 +156,7 @@ func feishuReviewerAllowed(operatorOpenID string) bool {
 	return false
 }
 
-func feishuOpenIDSafe(openID string) bool {
-	if openID == "" || len(openID) > 128 {
-		return false
-	}
-	for _, r := range openID {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
-			(r >= '0' && r <= '9') || r == '_' || r == '-' {
-			continue
-		}
-		return false
-	}
-	return true
-}
-
-func feishuReviewerAllowlistConfigured() bool {
-	items := strings.FieldsFunc(os.Getenv("FEISHU_REVIEWER_OPEN_IDS"), func(r rune) bool {
-		return r == ',' || r == ';' || r == '\n' || r == '\r' || r == '\t' || r == ' '
-	})
-	if len(items) == 0 {
-		return false
-	}
-	for _, item := range items {
-		if feishuOpenIDSafe(strings.TrimSpace(item)) {
-			return true
-		}
-	}
-	return false
-}
-
-// feishuReviewerChatModeEnabled 群成员审核模式（2026-08-06 用户裁定：「只要在群里
-// 面，就有权限点这个卡片」）。显式 env 开关，默认关闭保持旧白名单行为。
-func feishuReviewerChatModeEnabled() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS"))) {
-	case "1", "true", "yes", "on":
-		return true
-	default:
-		return false
-	}
-}
+func feishuReviewerAllowlistConfigured() bool { return len(feishuReviewerOpenIDs()) > 0 }
 
 // reviewChatAllowed 判定卡片动作发生的群是否是配置过的审核群：FEISHU_REVIEW_CHAT_ID、
 // 规则后台投递设置里的任一群，或网站自动运营群（测试站的稿发那里）。只有这些群里才会出现审核卡；
@@ -213,7 +166,7 @@ func (p *publishPipeline) reviewChatAllowed(chatID string) bool {
 	if chatID == "" {
 		return false
 	}
-	if envChat := strings.TrimSpace(os.Getenv("FEISHU_REVIEW_CHAT_ID")); envChat != "" && envChat == chatID {
+	if envChat := feishuReviewChatID(); envChat != "" && envChat == chatID {
 		return true
 	}
 	if autoOps := foodTalksAutoOpsChatID(); autoOps != "" && autoOps == chatID {
@@ -282,7 +235,7 @@ func feishuReviewerAuthConfigured() bool {
 	if feishuReviewerAllowlistConfigured() {
 		return true
 	}
-	return feishuReviewerChatModeEnabled() && strings.TrimSpace(os.Getenv("FEISHU_REVIEW_CHAT_ID")) != ""
+	return feishuReviewerChatModeEnabled() && feishuReviewChatID() != ""
 }
 
 // handleReviewCardAction Webhook 模式薄壳：事件字段 → 共用业务段 → 3 秒内只回 {toast}。
@@ -350,14 +303,10 @@ type reviewCardActionValue struct {
 	UpdateLatestVersion string `json:"update_latest_version"`
 }
 
-// reviewCardAction 卡片按钮动作的业务核心（两模式共用唯一入口）：解析 value
+// reviewCardActionWithForm 卡片按钮动作的业务核心（两模式共用唯一入口）：解析 value
 // （action + job_id，兼容数字/字符串）→ 读取最新任务状态 → 业务态校验 → review 核心
-// → 发布中/终态卡。审核语义与权限红线只在 publishPipeline.review 定义一次，此处不复制。
-func (p *publishPipeline) reviewCardAction(ctx context.Context, operatorOpenID, actionChatID string, rawValue json.RawMessage) reviewCardOutcome {
-	return p.reviewCardActionWithForm(ctx, operatorOpenID, actionChatID, rawValue, nil)
-}
-
-// reviewCardActionWithForm formValue 是表单提交按钮带上来的字段（外发改稿用），其余按钮为 nil。
+// → 发布中/终态卡。审核语义与权限红线只在 publishPipeline.reviewWithRiskVersion 定义一次，此处不复制。
+// formValue 是表单提交按钮带上来的字段（外发改稿用），其余按钮为 nil。
 func (p *publishPipeline) reviewCardActionWithForm(ctx context.Context, operatorOpenID, actionChatID string, rawValue json.RawMessage, formValue map[string]any) (out reviewCardOutcome) {
 	// 反馈按钮只由两种通路先交给 siteFeedbackCardAction；漏到这里也绝不碰发布、不发、下线。
 	if siteFeedbackActionOf(rawValue) != "" {

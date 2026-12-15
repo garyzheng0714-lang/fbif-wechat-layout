@@ -24,17 +24,12 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"time"
 )
 
 const (
-	foodTalksBaseURLEnv = "FOODTALKS_BASE_URL"
-	foodTalksTokenEnv   = "FOODTALKS_TOKEN"
-	foodTalksOriginEnv  = "FOODTALKS_ORIGIN"
-
 	// foodTalksNewsPath 发布与编辑共用同一路径：POST 创建、PUT 全量覆盖编辑。
 	foodTalksNewsPath = "/news/admin/news"
 
@@ -208,12 +203,7 @@ type foodTalksClient struct {
 // （fail loud）。不留默认 Base URL：测试/正式环境域名不同，写死任何一个都会让缺配置
 // 静默打错环境。
 func newFoodTalksClientFromEnv() (*foodTalksClient, error) {
-	baseURL := strings.TrimRight(strings.TrimSpace(os.Getenv(foodTalksBaseURLEnv)), "/")
-	token := strings.TrimSpace(os.Getenv(foodTalksTokenEnv))
-	// FOODTALKS_ORIGIN 是「浏览器头模式」开关（2026-07-10 用户裁定 + 双环境实测）：
-	//   - 配置了 → 带 Origin/Referer/UA 三头（测试环境网关要求，否则 403）
-	//   - 不配置 → 纯 token 直连（正式环境走 IP 白名单，后端要求不伪装浏览器）
-	origin := strings.TrimRight(strings.TrimSpace(os.Getenv(foodTalksOriginEnv)), "/")
+	baseURL, token := foodTalksBaseURL(), foodTalksToken()
 	if baseURL == "" || token == "" {
 		return nil, errFoodTalksNotConfigured
 	}
@@ -221,7 +211,7 @@ func newFoodTalksClientFromEnv() (*foodTalksClient, error) {
 		httpClient: &http.Client{Timeout: 30 * time.Second},
 		baseURL:    baseURL,
 		token:      token,
-		origin:     origin,
+		origin:     foodTalksOrigin(),
 	}, nil
 }
 

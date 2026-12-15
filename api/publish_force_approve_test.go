@@ -53,7 +53,7 @@ func TestForceApprovePublishesBlockJobWithAuditTrail(t *testing.T) {
 	env.ft.mu.Lock()
 	env.ft.forbidPublish = false
 	env.ft.mu.Unlock()
-	accepted, err := env.pipeline.review(context.Background(), job.ID, publishReviewForceApprove, "ou_boss")
+	accepted, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewForceApprove, "ou_boss", "")
 	if err != nil {
 		t.Fatalf("force_approve: %v", err)
 	}
@@ -80,7 +80,7 @@ func TestPlainApproveStillDeniedOnBlock(t *testing.T) {
 		t.Fatalf("submit: %v", err)
 	}
 	setJobRiskBlock(t, env, job.ID)
-	if _, err := env.pipeline.review(context.Background(), job.ID, publishReviewApprove, ""); err == nil ||
+	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "", ""); err == nil ||
 		!strings.Contains(err.Error(), "强制发布") {
 		t.Fatalf("block 上普通 approve 仍应拒绝并指路强制发布，实际 err=%v", err)
 	}
@@ -101,7 +101,7 @@ func TestForceApproveDeniedWhenRiskUnknown(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("清空风险: %v", err)
 	}
-	if _, err := env.pipeline.review(context.Background(), job.ID, publishReviewForceApprove, "ou_boss"); err == nil {
+	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewForceApprove, "ou_boss", ""); err == nil {
 		t.Fatalf("风险未知时强制发布也必须拒绝")
 	}
 	got, _ := env.store.byID(job.ID)
@@ -123,7 +123,7 @@ func TestForceApproveViaCardCallback(t *testing.T) {
 	env.ft.mu.Unlock()
 	raw := json.RawMessage(fmt.Sprintf(`{"action":%q,"job_id":%d,"review_version":%q}`,
 		feishuCardActionForceApprove, job.ID, publishReviewCardVersion(blocked)))
-	out := env.pipeline.reviewCardAction(context.Background(), "ou_boss", "", raw)
+	out := env.pipeline.reviewCardActionWithForm(context.Background(), "ou_boss", "", raw, nil)
 	if out.toastType != "success" || !strings.Contains(out.toastContent, "强制发布") {
 		t.Fatalf("卡片强制发布应受理并明说强制，实际 %+v", out)
 	}

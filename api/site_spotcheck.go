@@ -81,7 +81,7 @@ type spotcheckWorker struct {
 }
 
 func newSpotcheckWorker(p *publishPipeline) *spotcheckWorker {
-	raw := os.Getenv("FOODTALKS_SPOTCHECK_TIMES")
+	raw := foodTalksSpotcheckTimes()
 	times := spotcheckTimes(raw)
 	if len(times) == 0 {
 		if raw != "" {

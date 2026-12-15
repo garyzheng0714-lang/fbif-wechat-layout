@@ -11,8 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
-	"strings"
 	"time"
 )
 
@@ -20,10 +18,6 @@ const (
 	foodTalksSiteMain = ""     // 服务配置的那个站（FOODTALKS_BASE_URL，现在是正式站）；存量任务都是它
 	foodTalksSiteTest = "test" // FoodTalks 测试站
 
-	// foodTalksAutoOpsChatEnv「FoodTalks 网站自动运营」群：测试站的稿（快讯、自动转载）和两条线的客户投稿，审核卡都发这个群。
-	foodTalksAutoOpsChatEnv = "FOODTALKS_AUTO_OPS_CHAT_ID"
-
-	foodTalksTestTokenEnv = "FOODTALKS_TEST_TOKEN" // 测试站凭证，中台下发；缺了就报错，不拿正式站的顶
 	foodTalksTestBaseURL  = "https://api-we-test.foodtalks.cn"
 	foodTalksTestFrontURL = "https://test.foodtalks.cn"
 )
@@ -33,7 +27,7 @@ var errFoodTalksTestNotConfigured = fmt.Errorf("FoodTalks 测试站凭证没配�
 // newFoodTalksTestClientFromEnv 测试站客户端。测试站网关要带浏览器的三个头（origin 不空就带），
 // 见 docs/foodtalks-api-contract.md。
 func newFoodTalksTestClientFromEnv() (*foodTalksClient, error) {
-	token := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(os.Getenv(foodTalksTestTokenEnv)), "Bearer "))
+	token := foodTalksTestToken()
 	if token == "" {
 		return nil, errFoodTalksTestNotConfigured
 	}
@@ -72,9 +66,6 @@ func foodTalksSiteTarget(site string) string {
 	}
 	return currentFoodTalksTarget()
 }
-
-// foodTalksAutoOpsChatID 网站自动运营群；没配回空。
-func foodTalksAutoOpsChatID() string { return strings.TrimSpace(os.Getenv(foodTalksAutoOpsChatEnv)) }
 
 func publishJobFrontURL(job publishJob) string { return foodTalksSiteFrontURL(job.FoodTalksSite) }
 

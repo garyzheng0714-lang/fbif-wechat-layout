@@ -348,7 +348,7 @@ func (p *publishPipeline) sendPublishEditReport(ctx context.Context, target publ
 	}
 	// 没拿到消息编号不能算送达（例如网关回了个空 JSON），下一轮带同一个去重键再发。
 	if !feishuMessageIDSafe(strings.TrimSpace(messageID)) {
-		return "", &feishuSendUncertainError{errors.New("飞书没有返回消息编号，未确认送达")}
+		return "", &feishuUncertainError{errors.New("飞书没有返回消息编号，未确认送达")}
 	}
 	return strings.TrimSpace(messageID), nil
 }
@@ -450,7 +450,7 @@ func (p *publishPipeline) deliverPublishEditReport(ctx context.Context, start, e
 			messageID, sendErr := p.sendPublishEditReport(ctx, target, id, publishEditReportUUID(week, rec.Generation, id), post)
 			if sendErr != nil {
 				// 飞书明确拒收（返回了错误码）就是没发出去；这次之前也没有不确定的，下一轮照常重试。
-				if fresh && !feishuSendUncertain(sendErr) {
+				if fresh && !feishuUncertain(sendErr) {
 					delete(rec.Unconfirmed, id)
 				}
 				failures = append(failures, name+"："+sendErr.Error())

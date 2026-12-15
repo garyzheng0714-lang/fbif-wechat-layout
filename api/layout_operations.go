@@ -264,9 +264,3 @@ func (s *layoutOperationStore) lookup(caller, id string) (*layoutOperation, *lay
 	}
 	return nil, layoutErr(layoutErrOperationNotFound)
 }
-
-func (s *layoutOperationStore) storedBytes() int64 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.bytes
-}

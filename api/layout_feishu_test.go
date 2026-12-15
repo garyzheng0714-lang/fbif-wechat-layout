@@ -155,7 +155,7 @@ func TestLayoutFeishuExportStopsAtDeadline(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	ref, _ := parseFeishuDocumentURL(layoutTestFeishuURL)
-	_, lerr := feishu.export(ctx, "op_test", "lr_test", ref)
+	_, lerr := feishu.exportAs(ctx, "op_test", "lr_test", ref, nil)
 	<-started
 	if lerr == nil || lerr.Code != layoutErrTimeout {
 		t.Fatalf("到点就停：%v", lerr)
@@ -186,7 +186,7 @@ func TestLayoutFeishuFinishedJobsAreCleared(t *testing.T) {
 	feishu := layoutFeishuReturning(preparedFeishuDocument{Filename: "a.docx", Content: layoutTestDocx(t, false)}, nil)
 	ref, _ := parseFeishuDocumentURL(layoutTestFeishuURL)
 	for i := 0; i < layoutFeishuMaxJobs+4; i++ {
-		if _, lerr := feishu.export(context.Background(), fmt.Sprintf("op_%d", i), "lr", ref); lerr != nil {
+		if _, lerr := feishu.exportAs(context.Background(), fmt.Sprintf("op_%d", i), "lr", ref, nil); lerr != nil {
 			t.Fatalf("第 %d 篇：%v", i, lerr)
 		}
 	}

@@ -19,7 +19,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -616,12 +615,4 @@ func handleLayoutAPIOpenAPI(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	_, _ = w.Write([]byte(layoutAPIOpenAPICached()))
-}
-
-// layoutRenderURL 新的排版程序进程（同一份 render-service 代码，RENDER_ROLE=layout）。旧 19096 一个字节不动。
-func layoutRenderURL() string {
-	if v := strings.TrimSpace(os.Getenv("LAYOUT_RENDER_URL")); v != "" {
-		return strings.TrimRight(v, "/")
-	}
-	return "http://127.0.0.1:19098"
 }

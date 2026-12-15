@@ -197,11 +197,11 @@ func TestNormalizeLeavesUserPresetUntouched(t *testing.T) {
 func TestUpsertBuiltinPresetSurvivesReload(t *testing.T) {
 	// 用户在后台编辑内置 series preset 并保存 → 重载（模拟重启）后自定义不被内置默认覆盖。
 	store := newRulePresetStore(filepath.Join(t.TempDir(), "rules.json"))
-	if _, err := store.upsert(rulePreset{
+	if _, err := store.upsertWithExpectedRevision(rulePreset{
 		ID:     foodTalksDefaultRulePresetID,
 		Name:   "系列-用户改",
 		Config: map[string]any{"table_border_color": "#abcabc"},
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatalf("upsert 失败: %v", err)
 	}
 	got, err := store.activeForAccount("foodtalks-series")

@@ -844,3 +844,16 @@ func TestLayoutErrorResponseShape(t *testing.T) {
 		t.Fatal("html 不转义成 \\u003c")
 	}
 }
+
+// runningFor、storedBytes 看限流器和结果库里的计数（只给测试用）。
+func (l *layoutLimiter) runningFor(caller string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.running[caller]
+}
+
+func (s *layoutOperationStore) storedBytes() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.bytes
+}

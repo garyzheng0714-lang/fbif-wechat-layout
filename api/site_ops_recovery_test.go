@@ -40,7 +40,7 @@ func TestOpsReprintHoldsWarningFullDayAndLostCard(t *testing.T) {
 					t.Fatal(string(b))
 				}
 			}
-			if _, err := env.pipeline.review(context.Background(), j.ID, publishReviewReject, "ou_reviewer"); err != nil {
+			if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), j.ID, publishReviewReject, "ou_reviewer", ""); err != nil {
 				t.Fatal(err)
 			}
 			off, _ := env.store.byID(j.ID)

@@ -15,8 +15,6 @@ import (
 	"time"
 )
 
-const feishuOpenAPIBaseURL = "https://open.feishu.cn"
-
 var errFeishuInvalidDocument = errors.New("invalid Feishu document")
 var errFeishuExportTimeout = errors.New("feishu export timed out")
 var errFeishuWikiNotDocument = errors.New("the wiki node is not an exportable document")
@@ -130,7 +128,7 @@ func newHTTPFeishuProvider(client *http.Client) *httpFeishuProvider {
 	}
 	return &httpFeishuProvider{
 		client:              client,
-		apiBaseURL:          feishuOpenAPIBaseURL,
+		apiBaseURL:          feishuBaseURL,
 		exportPollAttempts:  30,
 		exportPollInterval:  250 * time.Millisecond,
 		exportStatusTimeout: 8 * time.Second,
@@ -295,21 +293,17 @@ func (p *httpFeishuProvider) SearchDocuments(ctx context.Context, accessToken, q
 	if limit > 20 {
 		limit = 20
 	}
-	var response struct {
-		Code int    `json:"code"`
-		Msg  string `json:"msg"`
-		Data struct {
-			DocsEntities []struct {
-				Token      string `json:"docs_token"`
-				Type       string `json:"docs_type"`
-				Title      string `json:"title"`
-				URL        string `json:"url"`
-				OwnerName  string `json:"owner_name"`
-				EditTime   string `json:"edit_time"`
-				UpdateTime string `json:"update_time"`
-			} `json:"docs_entities"`
-		} `json:"data"`
-	}
+	var response feishuEnvelope[struct {
+		DocsEntities []struct {
+			Token      string `json:"docs_token"`
+			Type       string `json:"docs_type"`
+			Title      string `json:"title"`
+			URL        string `json:"url"`
+			OwnerName  string `json:"owner_name"`
+			EditTime   string `json:"edit_time"`
+			UpdateTime string `json:"update_time"`
+		} `json:"docs_entities"`
+	}]
 	err := p.doJSON(ctx, http.MethodPost, p.apiBaseURL+"/open-apis/suite/docs-api/search/object", accessToken, map[string]any{
 		"search_key": query,
 		"count":      limit,
@@ -360,17 +354,13 @@ func parseFeishuTimestamp(raw string) time.Time {
 }
 
 func (p *httpFeishuProvider) resolveWikiDocument(ctx context.Context, accessToken string, ref feishuDocumentRef) (feishuDocumentRef, error) {
-	var response struct {
-		Code int    `json:"code"`
-		Msg  string `json:"msg"`
-		Data struct {
-			Node struct {
-				ObjToken string `json:"obj_token"`
-				ObjType  string `json:"obj_type"`
-				Title    string `json:"title"`
-			} `json:"node"`
-		} `json:"data"`
-	}
+	var response feishuEnvelope[struct {
+		Node struct {
+			ObjToken string `json:"obj_token"`
+			ObjType  string `json:"obj_type"`
+			Title    string `json:"title"`
+		} `json:"node"`
+	}]
 	endpoint := p.apiBaseURL + "/open-apis/wiki/v2/spaces/get_node?token=" + url.QueryEscape(ref.Token)
 	if err := p.doJSONMode(ctx, http.MethodGet, endpoint, accessToken, nil, &response, true); err != nil {
 		return ref, err
@@ -435,13 +425,9 @@ func (p *httpFeishuProvider) ExportDocument(ctx context.Context, accessToken str
 	}
 	metrics.ResolveDuration = time.Since(resolveStarted)
 	reportFeishuExportProgress(ctx, "resolve", 1, 1, "document")
-	var createResponse struct {
-		Code int    `json:"code"`
-		Msg  string `json:"msg"`
-		Data struct {
-			Ticket string `json:"ticket"`
-		} `json:"data"`
-	}
+	var createResponse feishuEnvelope[struct {
+		Ticket string `json:"ticket"`
+	}]
 	phaseStarted := time.Now()
 	reportFeishuExportProgress(ctx, "create", 0, 1, "task")
 	if err := p.doJSON(ctx, http.MethodPost, p.apiBaseURL+"/open-apis/drive/v1/export_tasks", accessToken, map[string]string{
@@ -487,18 +473,14 @@ func (p *httpFeishuProvider) ExportDocument(ctx context.Context, accessToken str
 				}
 			}
 		}
-		var statusResponse struct {
-			Code int    `json:"code"`
-			Msg  string `json:"msg"`
-			Data struct {
-				Result struct {
-					FileName    string `json:"file_name"`
-					FileToken   string `json:"file_token"`
-					JobErrorMsg string `json:"job_error_msg"`
-					JobStatus   int    `json:"job_status"`
-				} `json:"result"`
-			} `json:"data"`
-		}
+		var statusResponse feishuEnvelope[struct {
+			Result struct {
+				FileName    string `json:"file_name"`
+				FileToken   string `json:"file_token"`
+				JobErrorMsg string `json:"job_error_msg"`
+				JobStatus   int    `json:"job_status"`
+			} `json:"result"`
+		}]
 		endpoint := p.apiBaseURL + "/open-apis/drive/v1/export_tasks/" +
 			url.PathEscape(createResponse.Data.Ticket) + "?token=" + url.QueryEscape(ref.Token)
 		statusCtx := ctx

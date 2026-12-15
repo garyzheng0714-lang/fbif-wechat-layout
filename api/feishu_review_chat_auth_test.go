@@ -25,7 +25,7 @@ func TestFeishuReviewChatMemberModeAllowsGroupAction(t *testing.T) {
 	current, _ := env.store.byID(job.ID)
 	raw := json.RawMessage(fmt.Sprintf(`{"action":"reject","job_id":%d,"review_version":%q}`,
 		job.ID, publishReviewCardVersion(current)))
-	out := env.pipeline.reviewCardAction(context.Background(), "ou_group_member", "oc_review_chat", raw)
+	out := env.pipeline.reviewCardActionWithForm(context.Background(), "ou_group_member", "oc_review_chat", raw, nil)
 	if out.toastType != "success" {
 		t.Fatalf("群内成员操作应放行，实际 %+v", out)
 	}
@@ -49,7 +49,7 @@ func TestFeishuReviewChatMemberModeRejectsOtherChats(t *testing.T) {
 		"卡片被转发到别的群": "oc_other_chat",
 		"事件缺群上下文":   "",
 	} {
-		out := env.pipeline.reviewCardAction(context.Background(), "ou_group_member", chatID, raw)
+		out := env.pipeline.reviewCardActionWithForm(context.Background(), "ou_group_member", chatID, raw, nil)
 		if out.toastType != "error" || !strings.Contains(out.toastContent, "权限") {
 			t.Fatalf("%s：应拒绝并提示权限，实际 %+v", name, out)
 		}
@@ -70,7 +70,7 @@ func TestFeishuReviewChatMemberModeDefaultOff(t *testing.T) {
 		t.Fatalf("submit: %v", err)
 	}
 	raw := json.RawMessage(fmt.Sprintf(`{"action":"approve","job_id":%d}`, job.ID))
-	out := env.pipeline.reviewCardAction(context.Background(), "ou_group_member", "oc_review_chat", raw)
+	out := env.pipeline.reviewCardActionWithForm(context.Background(), "ou_group_member", "oc_review_chat", raw, nil)
 	if out.toastType != "error" || !strings.Contains(out.toastContent, "权限") {
 		t.Fatalf("模式未开启时必须维持白名单行为（拒绝），实际 %+v", out)
 	}

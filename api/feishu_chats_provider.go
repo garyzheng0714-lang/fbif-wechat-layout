@@ -56,11 +56,7 @@ func listFeishuChatPages[T any](idType string, fetch func(url.Values, *feishuCha
 
 func (p *httpFeishuProvider) ListChats(ctx context.Context, accessToken string) ([]feishuChat, error) {
 	items, err := listFeishuChatPages("user_id_type", func(q url.Values, page *feishuChatPage[feishuChat]) error {
-		var response struct {
-			Code int                        `json:"code"`
-			Msg  string                     `json:"msg"`
-			Data feishuChatPage[feishuChat] `json:"data"`
-		}
+		var response feishuEnvelope[feishuChatPage[feishuChat]]
 		endpoint := p.apiBaseURL + "/open-apis/im/v1/chats?" + q.Encode()
 		if err := p.doJSON(ctx, http.MethodGet, endpoint, accessToken, nil, &response); err != nil {
 			return err

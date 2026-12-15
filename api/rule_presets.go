@@ -645,10 +645,6 @@ func (s *rulePresetStore) validate() error {
 	return err
 }
 
-func (s *rulePresetStore) active() (rulePreset, error) {
-	return s.activeForAccount(defaultRuleAccountID)
-}
-
 func (s *rulePresetStore) activeForAccount(accountID string) (rulePreset, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -787,10 +783,6 @@ func collectChangedRulePaths(before, after any, path string, paths *[]string) {
 	*paths = append(*paths, path)
 }
 
-func (s *rulePresetStore) upsert(p rulePreset) (rulePresetDocument, error) {
-	return s.upsertWithExpectedRevision(p, nil)
-}
-
 func (s *rulePresetStore) upsertAtRevision(p rulePreset, expectedRevision int) (rulePresetDocument, error) {
 	return s.upsertWithExpectedRevision(p, &expectedRevision)
 }
@@ -892,14 +884,6 @@ func (s *rulePresetStore) upsertWithExpectedRevision(p rulePreset, expectedRevis
 		return legacyDocumentFromStore(doc), err
 	}
 	return legacyDocumentFromStore(doc), nil
-}
-
-func (s *rulePresetStore) setActive(id string) (rulePresetDocument, error) {
-	return s.setActiveForAccount(defaultRuleAccountID, id)
-}
-
-func (s *rulePresetStore) setActiveForAccount(accountID, id string) (rulePresetDocument, error) {
-	return s.setActiveForAccountWithExpectedRevision(accountID, id, nil)
 }
 
 func (s *rulePresetStore) setActiveForAccountAtRevision(accountID, id string, expectedRevision int) (rulePresetDocument, error) {

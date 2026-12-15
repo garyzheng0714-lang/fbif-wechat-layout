@@ -90,7 +90,7 @@ func TestFeishuReviewerAllowlistFailClosed(t *testing.T) {
 				t.Fatalf("submit: %v", err)
 			}
 			raw := json.RawMessage(fmt.Sprintf(`{"action":"approve","job_id":%d}`, job.ID))
-			out := env.pipeline.reviewCardAction(context.Background(), tc.operator, "", raw)
+			out := env.pipeline.reviewCardActionWithForm(context.Background(), tc.operator, "", raw, nil)
 			if out.toastType != "error" || !strings.Contains(out.toastContent, "权限") {
 				t.Fatalf("未授权审核应回 error 权限提示，实际 %+v", out)
 			}
@@ -389,7 +389,7 @@ func TestFeishuCallbackRepeatedClickNoOp(t *testing.T) {
 func TestReviewCardRiskChangeExpiresOldVersion(t *testing.T) {
 	env := newPublishTestEnv(t)
 	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "ou_reviewer_1")
-	job, _, err := env.store.create("site:risk-version", testPublishSourceURL)
+	job, _, err := env.store.createSeeded("site:risk-version", testPublishSourceURL, nil)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -418,7 +418,7 @@ func TestReviewCardRiskChangeExpiresOldVersion(t *testing.T) {
 	}
 	raw := json.RawMessage(fmt.Sprintf(
 		`{"action":"approve","job_id":%d,"review_version":%q}`, job.ID, oldVersion))
-	out := env.pipeline.reviewCardAction(context.Background(), "ou_reviewer_1", "", raw)
+	out := env.pipeline.reviewCardActionWithForm(context.Background(), "ou_reviewer_1", "", raw, nil)
 	if out.toastType != "error" || !strings.Contains(out.toastContent, "过期") {
 		t.Fatalf("风险变化后旧卡必须失效，实际 %+v", out)
 	}
@@ -431,7 +431,7 @@ func TestReviewCardRiskChangeExpiresOldVersion(t *testing.T) {
 func seedLifecyclePublishedJob(t *testing.T, env *publishTestEnv) (publishJob, string) {
 	t.Helper()
 	now := time.Now().UTC()
-	job, _, err := env.store.create("site:lifecycle-card-state", testPublishSourceURL)
+	job, _, err := env.store.createSeeded("site:lifecycle-card-state", testPublishSourceURL, nil)
 	if err != nil {
 		t.Fatalf("create lifecycle job: %v", err)
 	}
@@ -492,7 +492,7 @@ func TestReviewCardLifecycleCallbackReadsCurrentState(t *testing.T) {
 				t.Fatalf("update lifecycle state: %v", err)
 			}
 
-			out := env.pipeline.reviewCardAction(context.Background(), "ou_reviewer_1", "", lifecycleCardActionValue(feishuCardActionUnpublish, job.ID, oldVersion))
+			out := env.pipeline.reviewCardActionWithForm(context.Background(), "ou_reviewer_1", "", lifecycleCardActionValue(feishuCardActionUnpublish, job.ID, oldVersion), nil)
 			if out.toastType != tc.wantType || out.toastContent != tc.wantToast {
 				t.Fatalf("toast=%q/%q, want %q/%q", out.toastType, out.toastContent, tc.wantType, tc.wantToast)
 			}
@@ -533,7 +533,7 @@ func TestReviewCardLifecycleCallbackReadsCurrentRepublishState(t *testing.T) {
 		t.Fatalf("seed republished lifecycle state: %v", err)
 	}
 
-	out := env.pipeline.reviewCardAction(context.Background(), "ou_reviewer_1", "", lifecycleCardActionValue(feishuCardActionRepublish, job.ID, oldVersion))
+	out := env.pipeline.reviewCardActionWithForm(context.Background(), "ou_reviewer_1", "", lifecycleCardActionValue(feishuCardActionRepublish, job.ID, oldVersion), nil)
 	if out.toastType != "info" || out.toastContent != "文章已重新发布，无需重复操作" {
 		t.Fatalf("重复重新发布提示不符：%+v", out)
 	}
@@ -837,7 +837,7 @@ func TestFeishuReviewerClosedWhenUnset(t *testing.T) {
 	}
 	current, _ := env.store.byID(job.ID)
 	raw := json.RawMessage(fmt.Sprintf(`{"action":"approve","job_id":%d,"review_version":%q}`, job.ID, publishReviewCardVersion(current)))
-	out := env.pipeline.reviewCardAction(context.Background(), "ou_any_group_member", "", raw)
+	out := env.pipeline.reviewCardActionWithForm(context.Background(), "ou_any_group_member", "", raw, nil)
 	if out.toastType != "error" || !strings.Contains(out.toastContent, "权限") {
 		t.Fatalf("未配置白名单时必须拒绝审核，实际 %+v", out)
 	}

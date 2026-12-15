@@ -69,7 +69,7 @@ type publishRepostSourceStore struct {
 }
 
 func publishRepostSourcesPath(jobsPath string) string {
-	if v := strings.TrimSpace(os.Getenv("PUBLISH_REPOST_SOURCES_PATH")); v != "" {
+	if v := repostSourcesPathSetting(); v != "" {
 		return v
 	}
 	if strings.TrimSpace(jobsPath) != "" {

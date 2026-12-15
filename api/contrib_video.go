@@ -156,7 +156,7 @@ func (b *headBuffer) Write(p []byte) (int, error) {
 // ossPresignPut 找上传服务（WECHAT_UPLOAD_ENDPOINT 那台，/api/oss-presign）要一个直传地址：
 // 文件放图床桶的 wechat-layout/<key>，地址 5 分钟内开始传有效，Content-Type 签在里面。
 func ossPresignPut(ctx context.Context, key, contentType string) (putURL, publicURL string, err error) {
-	endpoint := strings.TrimSpace(os.Getenv("WECHAT_UPLOAD_ENDPOINT"))
+	endpoint := wechatUploadEndpoint()
 	if endpoint == "" {
 		return "", "", errors.New("WECHAT_UPLOAD_ENDPOINT 未配置：视频转存不可用")
 	}

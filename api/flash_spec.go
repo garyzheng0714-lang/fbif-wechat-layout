@@ -11,7 +11,6 @@ package main
 //   - 取不到：用上次取到的（存在任务库旁边），任务上记下用的是第几版、为什么没用最新版；一次都没取到就失败、过会儿再试。
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -27,7 +26,6 @@ import (
 )
 
 const (
-	flashSpecDocEnv = "FLASH_SPEC_DOC"
 	// flashSpecReuse 一批几篇连着进来时共用一份，不每篇都去飞书取。
 	flashSpecReuse = time.Minute
 )
@@ -47,11 +45,10 @@ type flashSpecPhrase struct {
 	Instead string `json:"instead,omitempty"`
 }
 
-// flashSpecSource 从飞书取规范。token 是「排版工具」登录应用的 tenant_access_token。
+// flashSpecSource 从飞书取规范，用「排版工具」登录应用的身份；文档大，读文档用 client 另给的 30 秒。
 type flashSpecSource struct {
 	doc       string
-	token     func(ctx context.Context) (string, error)
-	baseURL   string
+	feishu    *feishuTenantClient
 	client    *http.Client
 	cachePath string
 	now       func() time.Time
@@ -63,13 +60,10 @@ type flashSpecSource struct {
 }
 
 func newFlashSpecSourceFromEnv(auth *authService, cachePath string) *flashSpecSource {
-	doc := strings.TrimSpace(os.Getenv(flashSpecDocEnv))
-	s := &flashSpecSource{doc: doc, baseURL: defaultFeishuBaseURL, client: &http.Client{Timeout: 30 * time.Second},
-		cachePath: cachePath, now: time.Now}
+	doc := flashSpecDoc()
+	s := &flashSpecSource{doc: doc, client: &http.Client{Timeout: 30 * time.Second}, cachePath: cachePath, now: time.Now}
 	if auth != nil && auth.config.FeishuAppID != "" && auth.config.FeishuSecret != "" {
-		app := &feishuNotifier{baseURL: defaultFeishuBaseURL, appID: auth.config.FeishuAppID, appSecret: auth.config.FeishuSecret,
-			httpClient: &http.Client{Timeout: 15 * time.Second}}
-		s.token = app.tenantAccessToken
+		s.feishu = newFeishuTenantClient(auth.config.FeishuAppID, auth.config.FeishuSecret, 15*time.Second)
 	}
 	return s
 }
@@ -103,10 +97,10 @@ func (s *flashSpecSource) fetch(ctx context.Context) (flashSpec, error) {
 	if s.doc == "" {
 		return flashSpec{}, errors.New("没配规范文档（" + flashSpecDocEnv + "）")
 	}
-	if s.token == nil {
+	if s.feishu == nil {
 		return flashSpec{}, errors.New("没配排版工具登录应用，读不了飞书文档")
 	}
-	token, err := s.token(ctx)
+	token, err := s.feishu.tenantAccessToken(ctx)
 	if err != nil {
 		return flashSpec{}, fmt.Errorf("取飞书应用凭证：%w", err)
 	}
@@ -114,11 +108,11 @@ func (s *flashSpecSource) fetch(ctx context.Context) (flashSpec, error) {
 	if err != nil {
 		return flashSpec{}, err
 	}
-	content, revision, err := s.fetchMarkdown(ctx, token, docID)
+	content, revision, err := s.fetchMarkdown(ctx, docID)
 	if err != nil {
 		return flashSpec{}, err
 	}
-	text, avoid, err := s.render(ctx, token, content)
+	text, avoid, err := s.render(ctx, content)
 	if err != nil {
 		return flashSpec{}, err
 	}
@@ -143,7 +137,7 @@ func (s *flashSpecSource) documentID(ctx context.Context, token string) (string,
 	}
 	if ref.Type == "wiki" {
 		provider := newHTTPFeishuProvider(s.client)
-		provider.apiBaseURL = s.baseURL
+		provider.apiBaseURL = s.feishu.baseURL
 		resolved, err := provider.resolveWikiDocument(ctx, token, ref)
 		if err != nil {
 			return "", fmt.Errorf("知识库节点换不成文档（应用加进文档了吗）：%w", err)
@@ -154,29 +148,22 @@ func (s *flashSpecSource) documentID(ctx context.Context, token string) (string,
 	return s.docxID, nil
 }
 
-func (s *flashSpecSource) fetchMarkdown(ctx context.Context, token, docID string) (string, int64, error) {
+func (s *flashSpecSource) fetchMarkdown(ctx context.Context, docID string) (string, int64, error) {
 	body, _ := json.Marshal(map[string]any{
 		"format": "markdown", "lang": "zh_cn",
 		"export_option": map[string]any{"export_block_id": false, "export_cite_extra_data": false, "export_style_attrs": false},
 	})
 	var out struct {
-		Code int    `json:"code"`
-		Msg  string `json:"msg"`
-		Data struct {
-			Document struct {
-				Content    string      `json:"content"`
-				RevisionID json.Number `json:"revision_id"`
-			} `json:"document"`
-		} `json:"data"`
+		Document struct {
+			Content    string      `json:"content"`
+			RevisionID json.Number `json:"revision_id"`
+		} `json:"document"`
 	}
-	if err := s.call(ctx, http.MethodPost, "/open-apis/docs_ai/v1/documents/"+docID+"/fetch", token, body, &out); err != nil {
+	if err := s.call(ctx, http.MethodPost, "/open-apis/docs_ai/v1/documents/"+docID+"/fetch", body, &out); err != nil {
 		return "", 0, fmt.Errorf("读规范文档：%w", err)
 	}
-	if out.Code != 0 {
-		return "", 0, fmt.Errorf("读规范文档：飞书回 %d %s", out.Code, out.Msg)
-	}
-	revision, _ := out.Data.Document.RevisionID.Int64()
-	return out.Data.Document.Content, revision, nil
+	revision, _ := out.Document.RevisionID.Int64()
+	return out.Document.Content, revision, nil
 }
 
 var (
@@ -189,12 +176,12 @@ var (
 )
 
 // render 文档 Markdown → 给模型的规范全文和不推荐说法表。
-func (s *flashSpecSource) render(ctx context.Context, token, content string) (string, []flashSpecPhrase, error) {
+func (s *flashSpecSource) render(ctx context.Context, content string) (string, []flashSpecPhrase, error) {
 	var avoid []flashSpecPhrase
 	var sheetErr error
 	content = flashSpecSheetRe.ReplaceAllStringFunc(content, func(tag string) string {
 		m := flashSpecSheetRe.FindStringSubmatch(tag)
-		rows, err := s.sheetRows(ctx, token, m[2], m[1])
+		rows, err := s.sheetRows(ctx, m[2], m[1])
 		if err != nil {
 			sheetErr = err
 			return ""
@@ -222,25 +209,18 @@ func cleanFlashSpecMarkdown(content string) string {
 	return strings.TrimSpace(content)
 }
 
-func (s *flashSpecSource) sheetRows(ctx context.Context, token, spreadsheet, sheetID string) ([][]string, error) {
+func (s *flashSpecSource) sheetRows(ctx context.Context, spreadsheet, sheetID string) ([][]string, error) {
 	var out struct {
-		Code int    `json:"code"`
-		Msg  string `json:"msg"`
-		Data struct {
-			ValueRange struct {
-				Values [][]any `json:"values"`
-			} `json:"valueRange"`
-		} `json:"data"`
+		ValueRange struct {
+			Values [][]any `json:"values"`
+		} `json:"valueRange"`
 	}
 	path := "/open-apis/sheets/v2/spreadsheets/" + spreadsheet + "/values/" + sheetID + "!A1:H200?valueRenderOption=ToString"
-	if err := s.call(ctx, http.MethodGet, path, token, nil, &out); err != nil {
+	if err := s.call(ctx, http.MethodGet, path, nil, &out); err != nil {
 		return nil, err
 	}
-	if out.Code != 0 {
-		return nil, fmt.Errorf("飞书回 %d %s", out.Code, out.Msg)
-	}
-	rows := make([][]string, 0, len(out.Data.ValueRange.Values))
-	for _, raw := range out.Data.ValueRange.Values {
+	rows := make([][]string, 0, len(out.ValueRange.Values))
+	for _, raw := range out.ValueRange.Values {
 		row := make([]string, 0, len(raw))
 		empty := true
 		for _, cell := range raw {
@@ -321,34 +301,13 @@ func flashSpecAvoidRows(rows [][]string) []flashSpecPhrase {
 	return out
 }
 
-func (s *flashSpecSource) call(ctx context.Context, method, path, token string, body []byte, out any) error {
-	var reader *bytes.Reader
-	if body != nil {
-		reader = bytes.NewReader(body)
-	} else {
-		reader = bytes.NewReader(nil)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, s.baseURL+path, reader)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json; charset=utf-8")
-	}
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	raw, err := readBoundedBody(resp.Body, maxArticlePageBytes)
-	if err != nil {
-		return err
-	}
-	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("HTTP %d，回复读不懂：%s", resp.StatusCode, truncateRunes(string(raw), 160))
-	}
-	return nil
+func (s *flashSpecSource) call(ctx context.Context, method, path string, body []byte, into any) error {
+	return s.feishu.do(ctx, feishuCall{method: method, path: path, body: body, limit: maxArticlePageBytes, client: s.client, words: feishuWords{
+		unreachable: "%w",
+		read:        "%w",
+		decode:      "HTTP %[1]d，回复读不懂：%[3]s",
+		failed:      "飞书回 %d %s",
+	}}, into)
 }
 
 func (s *flashSpecSource) save(spec flashSpec) {

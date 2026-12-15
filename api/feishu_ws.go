@@ -17,8 +17,6 @@ import (
 	"context"
 	"encoding/json"
 	"log"
-	"os"
-	"strings"
 
 	"github.com/larksuite/oapi-sdk-go/v3/event/dispatcher"
 	"github.com/larksuite/oapi-sdk-go/v3/event/dispatcher/callback"
@@ -33,16 +31,15 @@ func maybeStartFeishuWS(p *publishPipeline) {
 		log.Printf("publish: workers paused，跳过飞书长连接")
 		return
 	}
-	appID := strings.TrimSpace(os.Getenv("FEISHU_APP_ID"))
-	appSecret := strings.TrimSpace(os.Getenv("FEISHU_APP_SECRET"))
-	if appID == "" || appSecret == "" {
+	app, ok := defaultFeishuNotificationApp()
+	if !ok {
 		log.Printf("publish: FEISHU_APP_ID/FEISHU_APP_SECRET 未配置，跳过飞书长连接")
 		return
 	}
 	// 长连接模式无需 verification token / encrypt key（SDK 建连鉴权），两参传空。
 	handler := dispatcher.NewEventDispatcher("", "").
 		OnP2CardActionTrigger(feishuWSCardActionHandler(p))
-	cli := larkws.NewClient(appID, appSecret,
+	cli := larkws.NewClient(app.AppID, app.AppSecret,
 		larkws.WithEventHandler(handler),
 		larkws.WithAutoReconnect(true),
 		larkws.WithOnReady(func() {

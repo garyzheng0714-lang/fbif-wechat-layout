@@ -3,32 +3,19 @@ package main
 import (
 	"fmt"
 	"net/http"
-	"os"
 	"regexp"
 	"strings"
 )
 
 const (
-	publishSyncServiceTokenEnv  = "PUBLISH_SYNC_SERVICE_TOKEN"
-	publishSyncServiceHeader    = "X-Publish-Sync-Token"
-	publishAdminServiceTokenEnv = "PUBLISH_ADMIN_SERVICE_TOKEN"
-	publishAdminServiceHeader   = "X-Publish-Admin-Token"
-	publishHTTPReviewEnv        = "PUBLISH_HTTP_REVIEW_ENABLED"
-	publishHTTPReviewerEnv      = "PUBLISH_HTTP_REVIEWER_OPEN_ID"
+	publishSyncServiceHeader  = "X-Publish-Sync-Token"
+	publishAdminServiceHeader = "X-Publish-Admin-Token"
 )
 
 var publishClassifierVersionPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 
-func publishSyncServiceToken() string {
-	return strings.TrimSpace(os.Getenv(publishSyncServiceTokenEnv))
-}
-
 func publishSyncServiceTokenConfigured() bool {
 	return publishSyncServiceToken() != ""
-}
-
-func publishAdminServiceToken() string {
-	return strings.TrimSpace(os.Getenv(publishAdminServiceTokenEnv))
 }
 
 func requirePublishServiceToken(w http.ResponseWriter, r *http.Request) bool {
@@ -50,19 +37,6 @@ func requirePublishSubmitOrAdmin(w http.ResponseWriter, r *http.Request, auth *a
 		return requirePublishServiceToken(w, r)
 	}
 	return requirePublishAdmin(w, r, auth)
-}
-
-func publishHTTPReviewEnabled() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv(publishHTTPReviewEnv))) {
-	case "1", "true", "yes", "on":
-		return true
-	default:
-		return false
-	}
-}
-
-func publishHTTPReviewerOpenID() string {
-	return strings.TrimSpace(os.Getenv(publishHTTPReviewerEnv))
 }
 
 // validatePublishMachineEvidence 机器入口只收链接（红线 33），监控端给出「普通文章」的分类证据，

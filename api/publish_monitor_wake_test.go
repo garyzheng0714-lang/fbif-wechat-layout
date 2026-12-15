@@ -179,7 +179,7 @@ func TestMonitorWakeFollowsStoreWritesAndCredential(t *testing.T) {
 	server := newWakeServer(t, http.StatusAccepted)
 	store := newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json"))
 	auth := &foodTalksAuthHealth{}
-	job, _, err := store.create("site:https://mp.weixin.qq.com/s/wake", "https://mp.weixin.qq.com/s/wake")
+	job, _, err := store.createSeeded("site:https://mp.weixin.qq.com/s/wake", "https://mp.weixin.qq.com/s/wake", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestMonitorWakeOnlyInProduction(t *testing.T) {
 func TestPublishMonitoringNextChangeIsWhenAlertsFlip(t *testing.T) {
 	t.Setenv(deploymentWritesPausedEnv, "0")
 	store := newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json"))
-	queued, _, err := store.create("site:https://mp.weixin.qq.com/s/next-queued", "https://mp.weixin.qq.com/s/next-queued")
+	queued, _, err := store.createSeeded("site:https://mp.weixin.qq.com/s/next-queued", "https://mp.weixin.qq.com/s/next-queued", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

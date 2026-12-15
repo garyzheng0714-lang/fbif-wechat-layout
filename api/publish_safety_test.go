@@ -89,7 +89,7 @@ func TestPublishReviewCASConcurrentApprovals(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := env.pipeline.review(context.Background(), job.ID, publishReviewApprove, "admin")
+			_, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "admin", "")
 			errCh <- err
 		}()
 	}
@@ -121,7 +121,7 @@ func TestPublishApproveQueuesPublicizeBeforeExternalCall(t *testing.T) {
 	queued := make([]func(), 0, 2)
 	env.pipeline.spawn = func(f func()) { queued = append(queued, f) }
 
-	accepted, err := env.pipeline.review(context.Background(), job.ID, publishReviewApprove, "admin")
+	accepted, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "admin", "")
 	if err != nil {
 		t.Fatalf("approve claim: %v", err)
 	}
@@ -144,7 +144,7 @@ func TestPublishApproveQueuesPublicizeBeforeExternalCall(t *testing.T) {
 // TestPublishRetryCASConcurrent 双 retry 必须只让一个调用者认领 failed 任务。
 func TestPublishRetryCASConcurrent(t *testing.T) {
 	env := newPublishTestEnv(t)
-	job, _, err := env.store.create("site:retry-cas", testPublishSourceURL)
+	job, _, err := env.store.createSeeded("site:retry-cas", testPublishSourceURL, nil)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -265,7 +265,7 @@ func TestPublishCreateSucceededButAnchorWriteFailed(t *testing.T) {
 
 func TestPublishStartupConvertsFailedStagingIntentToReconciliation(t *testing.T) {
 	env := newPublishTestEnv(t)
-	job, _, err := env.store.create("site:failed-staging-intent", testPublishSourceURL)
+	job, _, err := env.store.createSeeded("site:failed-staging-intent", testPublishSourceURL, nil)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -302,7 +302,7 @@ func TestPublishStartupRecoverySafeStages(t *testing.T) {
 	} {
 		t.Run(stage, func(t *testing.T) {
 			env := newPublishTestEnv(t)
-			job, _, err := env.store.create("site:recover:"+stage, testPublishSourceURL)
+			job, _, err := env.store.createSeeded("site:recover:"+stage, testPublishSourceURL, nil)
 			if err != nil {
 				t.Fatalf("create: %v", err)
 			}
@@ -341,7 +341,7 @@ func TestPublishStartupRecoverySafeStages(t *testing.T) {
 func TestPublishStartupRecoveryPublicizingRequiresApprovalIntent(t *testing.T) {
 	t.Run("有 approve intent 可恢复", func(t *testing.T) {
 		env := newPublishTestEnv(t)
-		job, _, err := env.store.create("site:recover-publicizing-ok", testPublishSourceURL)
+		job, _, err := env.store.createSeeded("site:recover-publicizing-ok", testPublishSourceURL, nil)
 		if err != nil {
 			t.Fatalf("create: %v", err)
 		}
@@ -375,7 +375,7 @@ func TestPublishStartupRecoveryPublicizingRequiresApprovalIntent(t *testing.T) {
 
 	t.Run("缺 approve intent 不恢复", func(t *testing.T) {
 		env := newPublishTestEnv(t)
-		job, _, err := env.store.create("site:recover-publicizing-deny", testPublishSourceURL)
+		job, _, err := env.store.createSeeded("site:recover-publicizing-deny", testPublishSourceURL, nil)
 		if err != nil {
 			t.Fatalf("create: %v", err)
 		}
@@ -405,7 +405,7 @@ func TestPublishStartupRecoveryPublicizingRequiresApprovalIntent(t *testing.T) {
 func TestPublishReconcileStaging(t *testing.T) {
 	t.Run("绑定已存在草稿", func(t *testing.T) {
 		env := newPublishTestEnv(t)
-		job, _, _ := env.store.create("site:reconcile-existing", testPublishSourceURL)
+		job, _, _ := env.store.createSeeded("site:reconcile-existing", testPublishSourceURL, nil)
 		_, _ = env.store.update(job.ID, func(j *publishJob) {
 			j.Stage = publishStageReconciliationRequired
 			j.StagingIntentKey = "foodtalks-create:job-1"
@@ -425,7 +425,7 @@ func TestPublishReconcileStaging(t *testing.T) {
 
 	t.Run("人工确认未创建后重试", func(t *testing.T) {
 		env := newPublishTestEnv(t)
-		job, _, _ := env.store.create("site:reconcile-absent", testPublishSourceURL)
+		job, _, _ := env.store.createSeeded("site:reconcile-absent", testPublishSourceURL, nil)
 		_, _ = env.store.update(job.ID, func(j *publishJob) {
 			j.Stage = publishStageReconciliationRequired
 			j.StagingIntentKey = "foodtalks-create:job-1"
@@ -473,7 +473,7 @@ func TestPublishSinkRejectsMissingOrStaleApproval(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := newPublishTestEnv(t)
-			job, _, err := env.store.create("site:sink:"+tc.name, testPublishSourceURL)
+			job, _, err := env.store.createSeeded("site:sink:"+tc.name, testPublishSourceURL, nil)
 			if err != nil {
 				t.Fatalf("create: %v", err)
 			}
@@ -547,7 +547,7 @@ func TestPublishPublicizeUncertainRequiresManualReconciliation(t *testing.T) {
 				},
 			}, nil
 		}
-		if _, err := env.pipeline.review(context.Background(), job.ID, publishReviewApprove, "admin"); err != nil {
+		if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "admin", ""); err != nil {
 			t.Fatalf("approve: %v", err)
 		}
 		got, _ := env.store.byID(job.ID)
@@ -594,7 +594,7 @@ func TestPublishPublicizeUncertainRequiresManualReconciliation(t *testing.T) {
 				},
 			}, nil
 		}
-		if _, err := env.pipeline.review(context.Background(), job.ID, publishReviewApprove, "admin"); err != nil {
+		if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "admin", ""); err != nil {
 			t.Fatalf("approve: %v", err)
 		}
 		fail.Store(false)
@@ -610,7 +610,7 @@ func TestPublishPublicizeUncertainRequiresManualReconciliation(t *testing.T) {
 
 func TestPublishStartupConvertsInFlightPublicizeToReconciliation(t *testing.T) {
 	env := newPublishTestEnv(t)
-	job, _, err := env.store.create("site:publicize-in-flight", testPublishSourceURL)
+	job, _, err := env.store.createSeeded("site:publicize-in-flight", testPublishSourceURL, nil)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -650,7 +650,7 @@ func TestPublishPublicizeDefiniteFailureNotifiesAndCanRetry(t *testing.T) {
 	env.pipeline.foodTalks = func() (foodTalksAPI, error) {
 		return nil, errors.New("FoodTalks 凭证未配置")
 	}
-	if _, err := env.pipeline.review(context.Background(), job.ID, publishReviewApprove, "admin"); err != nil {
+	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "admin", ""); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
 	got, _ := env.store.byID(job.ID)

@@ -7,7 +7,6 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -20,7 +19,7 @@ import (
 // 公众号不走这里：Markdown 丢了字号、颜色这些分类信号（2026-07-11 用户裁定公众号只用直抓）。
 var (
 	jinaReaderBase       = "https://r.jina.ai/"
-	jinaReaderHTTPClient = newJinaReaderHTTPClient(os.Getenv("JINA_OUTBOUND_PROXY"))
+	jinaReaderHTTPClient = newJinaReaderHTTPClient(jinaOutboundProxy())
 )
 
 // 去掉图片后不到这个字数，按验证页、登录墙处理。

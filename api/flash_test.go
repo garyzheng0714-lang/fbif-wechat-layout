@@ -810,8 +810,8 @@ func TestFlashSpecDropsStrikeImagesAndInlinesSheet(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	s := &flashSpecSource{doc: "WIKINODE", baseURL: srv.URL, client: srv.Client(), now: time.Now,
-		token:     func(context.Context) (string, error) { return "tenant-token", nil },
+	s := &flashSpecSource{doc: "WIKINODE", client: srv.Client(), now: time.Now,
+		feishu:    &feishuTenantClient{baseURL: srv.URL, token: "tenant-token", tokenExpire: time.Now().Add(time.Hour)},
 		cachePath: t.TempDir() + "/flash-spec-cache.json"}
 	spec, err := s.load(context.Background())
 	if err != nil {
@@ -837,8 +837,8 @@ func TestFlashSpecDropsStrikeImagesAndInlinesSheet(t *testing.T) {
 	if _, err := s.load(context.Background()); err != nil || len(paths) != 3 {
 		t.Fatalf("一分钟内不该再取：%v %v", err, paths)
 	}
-	s2 := &flashSpecSource{doc: "WIKINODE", baseURL: "http://127.0.0.1:1", client: &http.Client{Timeout: time.Second}, now: time.Now,
-		token: func(context.Context) (string, error) { return "tenant-token", nil }, cachePath: s.cachePath}
+	s2 := &flashSpecSource{doc: "WIKINODE", client: &http.Client{Timeout: time.Second}, now: time.Now,
+		feishu: &feishuTenantClient{baseURL: "http://127.0.0.1:1", token: "tenant-token", tokenExpire: time.Now().Add(time.Hour)}, cachePath: s.cachePath}
 	stale, err := s2.load(context.Background())
 	if err != nil || stale.Revision != 1117 || stale.Stale == "" {
 		t.Fatalf("取不到要用存下的：%v %+v", err, stale.Stale)

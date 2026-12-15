@@ -263,7 +263,7 @@ func newEditReportTestEnv(t *testing.T, receivers ...publishDistributionOwner) *
 	ours := editReportArticle()
 	edited := mustReplace(t, ours, "作者：余梦莹", "本文为投资界原创，作者：余梦莹，转载请联系出处。")
 	seed := func(key string, publishedAt time.Time, target string, newsID int64, live string, status int) {
-		job, _, err := env.store.create("site:edit-report:"+key, "https://mp.weixin.qq.com/s/"+key)
+		job, _, err := env.store.createSeeded("site:edit-report:"+key, "https://mp.weixin.qq.com/s/"+key, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -597,7 +597,7 @@ func TestEditReportUnconfirmedSendStopsAfterDedupWindow(t *testing.T) {
 	calls := 0
 	env.pipeline.editReportSender = func(context.Context, string, map[string]any) (string, error) {
 		calls++
-		return "", &feishuSendUncertainError{errors.New("飞书接口不可达: timeout")}
+		return "", &feishuUncertainError{errors.New("飞书接口不可达: timeout")}
 	}
 	env.pipeline.runScheduledPublishEditReport(context.Background())
 	if rec := editReportRecord(t, env); rec.State != publishEditReportStateFailed || rec.Unconfirmed["ou_gary"] == "" || calls != 1 {

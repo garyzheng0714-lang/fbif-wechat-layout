@@ -100,3 +100,13 @@ func TestBlockRegistryGeneratedFileInSync(t *testing.T) {
 		t.Fatalf("block-registry.gen.js out of sync — run `npm run gen:blocks`: %v", err)
 	}
 }
+
+// isAllowedBlockFieldType 字段控件类型的白名单。新增类型需同步前端控件映射与 validateBottomBlocksField。
+func isAllowedBlockFieldType(t string) bool {
+	switch t {
+	case "text", "longText", "number", "color", "image", "select", "switch", "html_lines", "rich_text":
+		return true
+	default:
+		return false
+	}
+}

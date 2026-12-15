@@ -91,17 +91,6 @@ func serveHTMLPage(publicDir, name string) http.Handler {
 	})
 }
 
-const defaultSiteURL = "https://fbifmp-layout.foodtalks.cn"
-
-// siteURL 人用界面的完整地址（不带结尾的 /）：部署时写进 API 的 .env（.github/workflows/deploy.yml 的 SITE_URL），
-// 生产是 https://work.fbif.com/layout；没写是老域名。只给人点的链接用；程序调的地址（排版接口、MCP、预览页）不看它。
-func siteURL() string {
-	if v := strings.TrimRight(strings.TrimSpace(os.Getenv("SITE_URL")), "/"); v != "" {
-		return v
-	}
-	return defaultSiteURL
-}
-
 // siteOriginOf 人用界面的源（协议加域名），授权确认页核对表单从哪提交时用。
 func siteOriginOf(site string) string {
 	u, err := url.Parse(site)

@@ -14,25 +14,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 )
 
-const defaultRenderServiceURL = "http://127.0.0.1:19091"
-
 var errRenderBodyTooLarge = fmt.Sprintf("请求体过大（最大 %d MiB）", maxArticlePageBytes>>20)
-
-func renderToken() string {
-	return strings.TrimSpace(os.Getenv("RENDER_TOKEN"))
-}
-
-func renderServiceURL() string {
-	if v := strings.TrimSpace(os.Getenv("RENDER_SERVICE_URL")); v != "" {
-		return strings.TrimRight(v, "/")
-	}
-	return defaultRenderServiceURL
-}
 
 // requireRenderToken 校验 Bearer token；RENDER_TOKEN 未配置时拒绝服务而非裸奔
 // （同运行期服务凭证的缺配置哲学）。

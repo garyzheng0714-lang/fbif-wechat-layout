@@ -759,7 +759,7 @@ func TestPublishCardRefreshReissuesCurrentCard(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	if _, err := env.pipeline.review(context.Background(), job.ID, publishReviewApprove, "ou_reviewer"); err != nil {
+	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "ou_reviewer", ""); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
 	before := len(env.notified)

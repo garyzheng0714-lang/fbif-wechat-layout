@@ -18,14 +18,12 @@ import (
 	"fmt"
 	"log"
 	"net"
-	"os"
 	"strconv"
 	"strings"
 	"time"
 )
 
 const (
-	flashEnabledEnv  = "FLASH_ENABLED"
 	flashGiveUpAfter = 24 * time.Hour
 	flashConcurrent  = 2
 	flashSiteRecent  = 50 // 写稿时给模型看的网站最近快讯、资讯各几条
@@ -36,7 +34,6 @@ var flashRetryDelays = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.M
 // 快讯发到哪个 FoodTalks。2026-11-29 用户定：新流程先发测试站，伙伴在群里审、看效果；
 // 用户说上正式站，才把中台 FLASH_FOODTALKS_TARGET 改成 production。文章那条线不受影响，照旧发正式站。
 // 两个站的客户端、网址、站名只在 foodtalks_site.go。
-const flashFoodTalksTargetEnv = "FLASH_FOODTALKS_TARGET" // test（不填也是）或 production
 
 // 两站的标识只在这里写，依据真正批准发布的人选择。
 const (
@@ -46,7 +43,7 @@ const (
 )
 
 func flashSiteFromEnv() string {
-	if strings.TrimSpace(os.Getenv(flashFoodTalksTargetEnv)) == flashProduction {
+	if flashFoodTalksTarget() == flashProduction {
 		return flashProduction
 	}
 	return foodTalksSiteTest
@@ -84,14 +81,6 @@ func flashSiteClient(site string) (foodTalksFlashAPI, error) {
 		return nil, err
 	}
 	return c, nil
-}
-
-func flashEnabled() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv(flashEnabledEnv))) {
-	case "1", "true", "yes", "on":
-		return true
-	}
-	return false
 }
 
 // flashCards 往审核群发卡、改卡；nil 表示不发卡。

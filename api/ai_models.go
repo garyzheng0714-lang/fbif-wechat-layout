@@ -21,23 +21,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 	"sync"
 	"time"
 )
 
 const (
-	mimoAPIKeyEnv      = "MIMO_API_KEY"
-	mimoBaseURLEnv     = "MIMO_BASE_URL"
-	mimoProModelEnv    = "MIMO_PRO_MODEL"
-	mimoFlashModelEnv  = "MIMO_FLASH_MODEL"
-	defaultMimoBaseURL = "https://api.xiaomimimo.com/v1"
-	mimoResponsesPath  = "/responses"
-	mimoChatPath       = "/chat/completions"
-
-	defaultMimoProModel   = "mimo-v2.6-pro"
-	defaultMimoFlashModel = "mimo-v2.6-flash"
+	mimoResponsesPath = "/responses"
+	mimoChatPath      = "/chat/completions"
 )
 
 type aiTier string
@@ -71,8 +62,6 @@ var errAIStalled = errors.New("MiMo 连着几分钟没动静")
 // 文档做指数退避；其余错误（400/401/402/403/404/421）重试无意义，直接返回。
 var aiRetryDelays = []time.Duration{2 * time.Second, 6 * time.Second}
 
-func aiAPIKey() string { return strings.TrimSpace(os.Getenv(mimoAPIKeyEnv)) }
-
 // aiCredential 这次调用用的密钥和接口根地址：接了中台只用中台发的（hub_secrets.go），没接读 env。
 func aiCredential(ctx context.Context) (key, baseURL string, err error) {
 	hub, on, err := hubSecrets()
@@ -97,24 +86,6 @@ func aiConfigured() bool {
 	defer cancel()
 	_, _, err := aiCredential(ctx)
 	return err == nil
-}
-
-func aiModel(tier aiTier) string {
-	envKey, fallback := mimoProModelEnv, defaultMimoProModel
-	if tier == aiTierFlash {
-		envKey, fallback = mimoFlashModelEnv, defaultMimoFlashModel
-	}
-	if v := strings.TrimSpace(os.Getenv(envKey)); v != "" {
-		return v
-	}
-	return fallback
-}
-
-func aiBaseURL() string {
-	if v := strings.TrimRight(strings.TrimSpace(os.Getenv(mimoBaseURLEnv)), "/"); v != "" {
-		return v
-	}
-	return defaultMimoBaseURL
 }
 
 type aiStatusError struct {

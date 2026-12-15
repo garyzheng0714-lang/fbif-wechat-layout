@@ -104,11 +104,12 @@ func (w blocklistWant) body() []byte {
 // newAgentBlocklistFromEnv 读 SSO_HUB_URL、SSO_HUB_KEY、SSO_RECONCILE_SECONDS，读回上次落盘的名单。
 // 中台没配或配错不挡服务启动（浏览器那边不靠它），只是智能体谁都用不了，启动日志写明。
 func newAgentBlocklistFromEnv(path string) *agentBlocklist {
-	every, note := blocklistInterval(os.Getenv("SSO_RECONCILE_SECONDS"))
+	every, note := blocklistInterval(ssoReconcileSeconds())
+	hubURL, hubKey := ssoHub()
 	b := &agentBlocklist{
 		path:   path,
-		hubURL: strings.TrimSpace(os.Getenv("SSO_HUB_URL")),
-		hubKey: strings.TrimSpace(os.Getenv("SSO_HUB_KEY")),
+		hubURL: hubURL,
+		hubKey: hubKey,
 		every:  every,
 		retry:  blocklistRetry,
 		gap:    blocklistMinGap,

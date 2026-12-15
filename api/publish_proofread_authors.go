@@ -223,44 +223,25 @@ func (p *publishPipeline) readProofreadMembers(ctx context.Context, job publishJ
 }
 
 // userProfileNames 一个人飞书资料里的英文名与别名（笔名填在这里）；要审核应用开通读通讯录的权限。
-func (n *feishuNotifier) userProfileNames(ctx context.Context, openID string) ([]string, error) {
-	token, err := n.tenantAccessToken(ctx)
+func (c *feishuTenantClient) userProfileNames(ctx context.Context, openID string) ([]string, error) {
+	var data struct {
+		User struct {
+			EnName   string `json:"en_name"`
+			Nickname string `json:"nickname"`
+		} `json:"user"`
+	}
+	err := c.do(ctx, feishuCall{method: http.MethodGet, path: "/open-apis/contact/v3/users/" + url.PathEscape(openID),
+		query: url.Values{"user_id_type": {"open_id"}}, words: feishuWords{
+			unreachable: "飞书用户资料接口不可达: %w",
+			read:        "飞书用户资料响应读取失败: %w",
+			decode:      "飞书用户资料响应异常（HTTP %[1]d）: %[2]w",
+			failed:      "读取飞书用户资料失败 code=%d msg=%s",
+		}}, &data)
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		n.baseURL+"/open-apis/contact/v3/users/"+url.PathEscape(openID)+"?user_id_type=open_id", nil)
-	if err != nil {
-		return nil, fmt.Errorf("feishu: 构造用户资料请求: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := n.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("飞书用户资料接口不可达: %w", err)
-	}
-	body, err := readBoundedBody(resp.Body, 1<<20)
-	resp.Body.Close()
-	if err != nil {
-		return nil, fmt.Errorf("飞书用户资料响应读取失败: %w", err)
-	}
-	var env struct {
-		Code int    `json:"code"`
-		Msg  string `json:"msg"`
-		Data struct {
-			User struct {
-				EnName   string `json:"en_name"`
-				Nickname string `json:"nickname"`
-			} `json:"user"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(body, &env); err != nil {
-		return nil, fmt.Errorf("飞书用户资料响应异常（HTTP %d）: %w", resp.StatusCode, err)
-	}
-	if env.Code != 0 {
-		return nil, fmt.Errorf("读取飞书用户资料失败 code=%d msg=%s", env.Code, env.Msg)
-	}
 	var names []string
-	for _, name := range []string{env.Data.User.EnName, env.Data.User.Nickname} {
+	for _, name := range []string{data.User.EnName, data.User.Nickname} {
 		if name = strings.TrimSpace(name); name != "" {
 			names = append(names, name)
 		}

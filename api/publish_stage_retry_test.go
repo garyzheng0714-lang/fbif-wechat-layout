@@ -201,9 +201,9 @@ func TestAutoPublishSkipsJobOlderThanMaxAge(t *testing.T) {
 func TestPublishFailedJobsEndpointListsRetryAndAbandon(t *testing.T) {
 	env := newPublishTestEnv(t)
 	mux := newPublishTestMux(t, env)
-	mirror, _, _ := env.store.create("site:https://mp.weixin.qq.com/s/a", "https://mp.weixin.qq.com/s/a")
-	offline, _, _ := env.store.create("site:https://mp.weixin.qq.com/s/b", "https://mp.weixin.qq.com/s/b")
-	waiting, _, _ := env.store.create("site:https://mp.weixin.qq.com/s/c", "https://mp.weixin.qq.com/s/c")
+	mirror, _, _ := env.store.createSeeded("site:https://mp.weixin.qq.com/s/a", "https://mp.weixin.qq.com/s/a", nil)
+	offline, _, _ := env.store.createSeeded("site:https://mp.weixin.qq.com/s/b", "https://mp.weixin.qq.com/s/b", nil)
+	waiting, _, _ := env.store.createSeeded("site:https://mp.weixin.qq.com/s/c", "https://mp.weixin.qq.com/s/c", nil)
 	env.store.update(mirror.ID, func(j *publishJob) {
 		j.Stage, j.FailedStage, j.Title, j.Error = publishStageFailed, publishStageMirroring, "搬图失败稿", "图片转存失败"
 	})

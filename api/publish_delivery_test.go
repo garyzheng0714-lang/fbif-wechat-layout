@@ -238,7 +238,7 @@ func TestPublishDeliveryJobTargetAndCardIDBranches(t *testing.T) {
 		t.Fatal(err)
 	}
 	pipeline := &publishPipeline{store: jobStore, deliverySettings: deliveryStore}
-	job, _, err := jobStore.create("site:delivery", "https://example.test/article")
+	job, _, err := jobStore.createSeeded("site:delivery", "https://example.test/article", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,18 +284,18 @@ func TestPublishDeliveryJobTargetAndCardIDBranches(t *testing.T) {
 	if got := reviewCardMessageID(switched, "oc_old_group"); got != "om_old_card" {
 		t.Fatalf("旧群的卡仍应可原位更新，实际 %q", got)
 	}
-	if err := pipeline.rememberReviewCardMessageIDForChat(job, "oc_default", ""); err == nil {
+	if err := pipeline.rememberReviewCardMessageID(job, ""); err == nil {
 		t.Fatal("empty card id accepted")
 	}
-	if err := pipeline.rememberReviewCardMessageIDForChat(job, "oc_default", "msg-1"); err != nil {
+	if err := pipeline.rememberReviewCardMessageID(job, "msg-1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := pipeline.rememberReviewCardMessageIDForChat(job, "oc_default", "msg-2"); err != nil {
+	if err := pipeline.rememberReviewCardMessageID(job, "msg-2"); err != nil {
 		t.Fatalf("stale duplicate card id should be harmless: %v", err)
 	}
 	stored, err := jobStore.byID(job.ID)
-	if err != nil || stored.ReviewCardMsgIDs["oc_default"] != "msg-1" {
-		t.Fatalf("stored card ids=%+v err=%v", stored.ReviewCardMsgIDs, err)
+	if err != nil || stored.ReviewCardMsgID != "msg-1" {
+		t.Fatalf("stored card id=%q err=%v", stored.ReviewCardMsgID, err)
 	}
 
 	if _, err := pipeline.configuredReviewNotifier(settings, apps, "oc_default"); err != nil {
@@ -317,7 +317,7 @@ func TestPublishDeliveryFallbackPaths(t *testing.T) {
 		store:            newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json")),
 		deliverySettings: store,
 	}
-	job, _, err := pipeline.store.create("site:delivery-fallback", "https://example.test/fallback")
+	job, _, err := pipeline.store.createSeeded("site:delivery-fallback", "https://example.test/fallback", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,8 +345,8 @@ func TestPublishDeliveryFallbackPaths(t *testing.T) {
 		t.Fatal("missing cover uploader accepted")
 	}
 
-	if err := pipeline.rememberReviewCardMessageIDForChat(job, "", "legacy-message"); err != nil {
-		t.Fatalf("empty chat should use legacy message id path: %v", err)
+	if err := pipeline.rememberReviewCardMessageID(job, "legacy-message"); err != nil {
+		t.Fatalf("legacy message id path: %v", err)
 	}
 	stored, err := pipeline.store.byID(job.ID)
 	if err != nil || stored.ReviewCardMsgID != "legacy-message" {

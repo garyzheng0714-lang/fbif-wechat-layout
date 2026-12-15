@@ -14,16 +14,10 @@ import (
 	"log"
 	"math"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
-)
-
-const (
-	hubBundleURLEnv = "HUB_BUNDLE_URL"
-	hubKeyEnv       = "HUB_KEY"
 )
 
 type hubBundleClient struct {
@@ -63,8 +57,7 @@ type hubAccountRow struct {
 
 // loadHubConfig 配置包地址和钥匙；错误信息只说缺哪个变量，绝不回显钥匙。
 func loadHubConfig() (url, key string, err error) {
-	url = strings.TrimSpace(os.Getenv(hubBundleURLEnv))
-	key = strings.TrimSpace(os.Getenv(hubKeyEnv))
+	url, key = hubBundleSetting()
 	if url == "" {
 		return "", "", fmt.Errorf("中台未配置：缺少 %s", hubBundleURLEnv)
 	}

@@ -127,7 +127,7 @@ func TestUpdateLatestCardActionUsesVersionedButton(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out := env.pipeline.reviewCardAction(context.Background(), "ou_resync_editor", "", stale); out.toastType != "error" ||
+	if out := env.pipeline.reviewCardActionWithForm(context.Background(), "ou_resync_editor", "", stale, nil); out.toastType != "error" ||
 		out.toastContent != "卡片已过期，请使用最新卡片" || mustJob(t, env, published.ID).SourceResyncState != "" {
 		t.Fatalf("旧卡的重新同步按钮应回卡片已过期、不受理：%+v", out)
 	}
@@ -139,7 +139,7 @@ func TestUpdateLatestCardActionUsesVersionedButton(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := env.pipeline.reviewCardAction(context.Background(), "ou_resync_editor", "", raw)
+	out := env.pipeline.reviewCardActionWithForm(context.Background(), "ou_resync_editor", "", raw, nil)
 	if out.toastType != "success" || out.toastContent != "已受理，正在更新到最新" {
 		t.Fatalf("卡片动作未走更新到最新入口：%+v", out)
 	}
@@ -206,7 +206,7 @@ func publishedSourceResyncTestJob(t *testing.T) (*publishTestEnv, publishJob) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	if _, err := env.pipeline.review(context.Background(), job.ID, publishReviewApprove, "ou_original_reviewer"); err != nil {
+	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "ou_original_reviewer", ""); err != nil {
 		t.Fatalf("publish: %v", err)
 	}
 	published, err := env.store.byID(job.ID)

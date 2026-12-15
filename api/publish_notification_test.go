@@ -13,7 +13,7 @@ import (
 
 func seedPendingReviewNotification(t *testing.T, env *publishTestEnv, state string) publishJob {
 	t.Helper()
-	job, _, err := env.store.create("site:notification:"+state, testPublishSourceURL)
+	job, _, err := env.store.createSeeded("site:notification:"+state, testPublishSourceURL, nil)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -43,7 +43,7 @@ func TestPublishTerminalNotificationsPreferDoneCardAndFallbackText(t *testing.T)
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := newPublishTestEnv(t)
-			job, _, err := env.store.create("site:terminal-notification:"+tc.name, testPublishSourceURL)
+			job, _, err := env.store.createSeeded("site:terminal-notification:"+tc.name, testPublishSourceURL, nil)
 			if err != nil {
 				t.Fatalf("create: %v", err)
 			}
@@ -97,7 +97,7 @@ func TestPublishTerminalNotificationsPreferDoneCardAndFallbackText(t *testing.T)
 
 func TestPublishTerminalNotificationBackfillsCoverAfterPendingWasCanceled(t *testing.T) {
 	env := newPublishTestEnv(t)
-	job, _, err := env.store.create("site:terminal-notification:backfill-cover", testPublishSourceURL)
+	job, _, err := env.store.createSeeded("site:terminal-notification:backfill-cover", testPublishSourceURL, nil)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -142,7 +142,7 @@ func TestPublishTerminalNotificationBackfillsCoverAfterPendingWasCanceled(t *tes
 
 func TestPublishTerminalNotificationsUpdateExistingCardInPlace(t *testing.T) {
 	env := newPublishTestEnv(t)
-	job, _, err := env.store.create("site:terminal-notification:update-in-place", testPublishSourceURL)
+	job, _, err := env.store.createSeeded("site:terminal-notification:update-in-place", testPublishSourceURL, nil)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -185,7 +185,7 @@ func TestPublishTerminalNotificationsUpdateExistingCardInPlace(t *testing.T) {
 
 func TestPublishPendingNotificationStoresAndReusesCardMessageID(t *testing.T) {
 	env := newPublishTestEnv(t)
-	job, _, err := env.store.create("site:notification:same-card", testPublishSourceURL)
+	job, _, err := env.store.createSeeded("site:notification:same-card", testPublishSourceURL, nil)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -378,7 +378,7 @@ func TestPublishTerminalStateAndNotificationAreAtomic(t *testing.T) {
 	env.ft.forbidPublish = false
 	env.ft.mu.Unlock()
 	env.pipeline.notify = func(context.Context, string) error { return errors.New("feishu down") }
-	if _, err := env.pipeline.review(context.Background(), job.ID, publishReviewApprove, "admin"); err != nil {
+	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "admin", ""); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
 	got, _ := env.store.byID(job.ID)

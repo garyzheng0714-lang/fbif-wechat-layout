@@ -4,14 +4,8 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
-)
-
-const (
-	deploymentWritesPausedEnv  = "DEPLOYMENT_WRITES_PAUSED"
-	foodTalksExpectedTargetEnv = "FOODTALKS_EXPECTED_TARGET"
 )
 
 var errPublishWorkersPaused = errors.New("发布流水线正在部署验收，写操作与后台 worker 暂停，请稍后重试")
@@ -69,15 +63,6 @@ type publishReadinessStatus struct {
 		Pro   string `json:"pro"`
 		Flash string `json:"flash"`
 	} `json:"ai_models"`
-}
-
-func publishWorkersPaused() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv(deploymentWritesPausedEnv))) {
-	case "1", "true", "yes", "on":
-		return true
-	default:
-		return false
-	}
 }
 
 func requireDeploymentWritesActive(w http.ResponseWriter) bool {
@@ -157,20 +142,17 @@ func currentPublishReadiness(p *publishPipeline) publishReadinessStatus {
 		_, storeErr := p.store.all()
 		out.StoreValid = storeErr == nil
 	}
-	baseURL := strings.TrimSpace(os.Getenv(foodTalksBaseURLEnv))
-	frontURL := strings.TrimSpace(os.Getenv(siteFrontURLEnv))
-	adminURL := strings.TrimSpace(os.Getenv(siteAdminURLEnv))
-	categoryRaw := strings.TrimSpace(os.Getenv(siteCategoryIDsEnv))
+	baseURL, frontURL, adminURL := foodTalksBaseURL(), foodTalksFrontURLSetting(), foodTalksAdminArticleURL()
 	out.FoodTalks.FrontExplicit = configuredHTTPBaseURL(frontURL)
 	out.FoodTalks.AdminExplicit = configuredHTTPBaseURL(adminURL)
-	out.FoodTalks.CategoriesExplicit = categoryRaw != ""
+	out.FoodTalks.CategoriesExplicit = siteCategoryIDsSetting() != ""
 	out.FoodTalks.Target = classifyFoodTalksTarget(baseURL, frontURL, adminURL)
-	out.FoodTalks.ExpectedTarget = strings.ToLower(strings.TrimSpace(os.Getenv(foodTalksExpectedTargetEnv)))
+	out.FoodTalks.ExpectedTarget = foodTalksExpectedTarget()
 	out.FoodTalks.TargetMatchesExpected = (out.FoodTalks.ExpectedTarget == "test" || out.FoodTalks.ExpectedTarget == "production") &&
 		out.FoodTalks.Target == out.FoodTalks.ExpectedTarget
 	_, _, categoryErr := siteCategoryIDs()
 	out.FoodTalks.Categories = out.FoodTalks.CategoriesExplicit && categoryErr == nil
-	out.FoodTalks.Configured = configuredHTTPBaseURL(baseURL) && strings.TrimSpace(os.Getenv(foodTalksTokenEnv)) != "" &&
+	out.FoodTalks.Configured = configuredHTTPBaseURL(baseURL) && foodTalksToken() != "" &&
 		out.FoodTalks.FrontExplicit && out.FoodTalks.AdminExplicit && out.FoodTalks.Categories && out.FoodTalks.TargetMatchesExpected
 	_, robotErr := loadDistributionRobotConfig()
 	out.Distribution.Configured = robotErr == nil
@@ -184,14 +166,10 @@ func currentPublishReadiness(p *publishPipeline) publishReadinessStatus {
 			out.Distribution.TargetNames = append(out.Distribution.TargetNames, target.Name)
 		}
 	}
-	out.Render.Configured = configuredHTTPBaseURL(os.Getenv("RENDER_SERVICE_URL")) && renderToken() != ""
-	appID := strings.TrimSpace(os.Getenv("FEISHU_APP_ID"))
-	appSecret := strings.TrimSpace(os.Getenv("FEISHU_APP_SECRET"))
-	chatID := strings.TrimSpace(os.Getenv("FEISHU_REVIEW_CHAT_ID"))
-	monitorUserID := strings.TrimSpace(os.Getenv(publishMonitorFeishuUserIDEnv))
-	out.Feishu.WSConfigured = appID != "" && appSecret != ""
+	out.Render.Configured = configuredHTTPBaseURL(renderServiceURLSetting()) && renderToken() != ""
+	_, out.Feishu.WSConfigured = defaultFeishuNotificationApp()
 	out.Feishu.DeliveryAppsConfigured = out.Feishu.WSConfigured
-	out.Feishu.DeliveryRecipientsConfigured = chatID != ""
+	out.Feishu.DeliveryRecipientsConfigured = feishuReviewChatID() != ""
 	if p != nil && p.deliverySettings != nil {
 		if settings, apps, err := p.deliverySettings.resolve(); err == nil {
 			out.Feishu.DeliverySettingsConfigured = settings.AppProfileID != "" && len(settings.ChatIDs) > 0
@@ -200,8 +178,8 @@ func currentPublishReadiness(p *publishPipeline) publishReadinessStatus {
 		}
 	}
 	out.Feishu.NotifyConfigured = out.Feishu.DeliveryAppsConfigured && out.Feishu.DeliveryRecipientsConfigured
-	out.Feishu.MonitorNotifyConfigured = out.Feishu.WSConfigured && monitorUserID != ""
-	out.Feishu.WebhookConfigured = strings.TrimSpace(os.Getenv("FEISHU_VERIFICATION_TOKEN")) != ""
+	out.Feishu.MonitorNotifyConfigured = newFeishuMonitorNotifierFromEnv() != nil
+	out.Feishu.WebhookConfigured = feishuVerificationToken() != ""
 	out.Feishu.CallbackMode, out.Feishu.CallbackModeExplicit = configuredFeishuCallbackMode()
 	if out.Feishu.CallbackMode == feishuCallbackModeWebhook {
 		out.Feishu.CallbackConfigured = out.Feishu.WebhookConfigured
@@ -210,7 +188,7 @@ func currentPublishReadiness(p *publishPipeline) publishReadinessStatus {
 	}
 	out.Feishu.ReviewerAllowlistConfigured = feishuReviewerAuthConfigured()
 	out.ServiceAuth.Configured = publishSyncServiceTokenConfigured()
-	out.ImageUpload.Configured = configuredHTTPBaseURL(os.Getenv("WECHAT_UPLOAD_ENDPOINT"))
+	out.ImageUpload.Configured = configuredHTTPBaseURL(wechatUploadEndpoint())
 	out.HTTPReviewEnabled = publishHTTPReviewEnabled()
 	out.EnrichMode = publishEnrichMode()
 	out.AIModels.Pro = aiModel(aiTierPro)

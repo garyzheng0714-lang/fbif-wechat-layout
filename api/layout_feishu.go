@@ -47,12 +47,7 @@ func newLayoutFeishuFromEnv(auth *authService) *layoutFeishu {
 	if auth == nil || auth.config.FeishuAppID == "" || auth.config.FeishuSecret == "" {
 		return nil
 	}
-	app := &feishuNotifier{
-		baseURL:    defaultFeishuBaseURL,
-		appID:      auth.config.FeishuAppID,
-		appSecret:  auth.config.FeishuSecret,
-		httpClient: &http.Client{Timeout: layoutFeishuTokenTTL},
-	}
+	app := newFeishuTenantClient(auth.config.FeishuAppID, auth.config.FeishuSecret, layoutFeishuTokenTTL)
 	feishu := newLayoutFeishu(app.tenantAccessToken, auth.prepareFeishuDocumentExport)
 	feishu.jobs.startGC(time.Minute)
 	return feishu
@@ -103,12 +98,7 @@ func (f *layoutFeishu) exportAs(ctx context.Context, opID, requestID string, ref
 	return f.exportWith(ctx, opID, requestID, ref, f.token)
 }
 
-// export 用应用身份导出一篇，等到导完或 ctx 到点。
-func (f *layoutFeishu) export(ctx context.Context, opID, requestID string, ref feishuDocumentRef) (layoutFeishuDoc, *layoutError) {
-	return f.exportWith(ctx, opID, requestID, ref, f.token)
-}
-
-// exportWith 每篇用自己的任务主人（layout-api:操作编号），不会顶掉别的导出。
+// exportWith 导出一篇，等到导完或 ctx 到点；每篇用自己的任务主人（layout-api:操作编号），不会顶掉别的导出。
 func (f *layoutFeishu) exportWith(ctx context.Context, opID, requestID string, ref feishuDocumentRef, tokenFor func(context.Context) (string, error)) (layoutFeishuDoc, *layoutError) {
 	owner := "layout-api:" + opID
 	outcome := &layoutFeishuOutcome{}

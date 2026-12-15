@@ -108,14 +108,7 @@ func TestFeishuNotifierSendAndTokenCache(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	n := &feishuNotifier{
-		baseURL:     srv.URL,
-		appID:       "cli_test",
-		appSecret:   "secret_test",
-		receiveID:   "oc_test_chat",
-		receiveType: feishuReceiveIDTypeChat,
-		httpClient:  &http.Client{Timeout: 5 * time.Second},
-	}
+	n := &feishuNotifier{feishuTenantClient: &feishuTenantClient{baseURL: srv.URL, appID: "cli_test", appSecret: "secret_test", httpClient: &http.Client{Timeout: 5 * time.Second}}, receiveID: "oc_test_chat", receiveType: feishuReceiveIDTypeChat}
 	if err := n.send(context.Background(), "第一条"); err != nil {
 		t.Fatalf("send 1: %v", err)
 	}
@@ -159,10 +152,7 @@ func TestFeishuNotifierCardLifecycleUsesMessageID(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	n := &feishuNotifier{
-		baseURL: srv.URL, appID: "cli_test", appSecret: "secret_test",
-		receiveID: "oc_test_chat", receiveType: feishuReceiveIDTypeChat, httpClient: srv.Client(),
-	}
+	n := &feishuNotifier{feishuTenantClient: &feishuTenantClient{baseURL: srv.URL, appID: "cli_test", appSecret: "secret_test", httpClient: srv.Client()}, receiveID: "oc_test_chat", receiveType: feishuReceiveIDTypeChat}
 	card := map[string]any{"schema": "2.0", "header": map[string]any{"title": "待审核"}}
 	messageID, err := n.sendCardWithID(context.Background(), card)
 	if err != nil || messageID != "om_card_1" {
@@ -269,9 +259,7 @@ func TestFeishuNotifierUploadCoverUsesSquarePNG(t *testing.T) {
 
 	stubFeishuCoverDownload(t, map[string][]byte{"https://mmbiz.qpic.cn/cover.png": portrait})
 
-	n := &feishuNotifier{
-		baseURL: srv.URL, appID: "a", appSecret: "b", httpClient: srv.Client(),
-	}
+	n := &feishuNotifier{feishuTenantClient: &feishuTenantClient{baseURL: srv.URL, appID: "a", appSecret: "b", httpClient: srv.Client()}}
 	key, err := n.uploadImageByURL(context.Background(), "https://mmbiz.qpic.cn/cover.png")
 	if err != nil || key != "img_square" {
 		t.Fatalf("upload cover: key=%q err=%v", key, err)
@@ -305,7 +293,7 @@ func TestFeishuCoverDownloadRefusesPrivateAddress(t *testing.T) {
 		w.Write(testCoverPNG(t, 2, 2, color.RGBA{A: 255}))
 	}))
 	defer internal.Close()
-	n := &feishuNotifier{baseURL: internal.URL, appID: "a", appSecret: "b", httpClient: internal.Client()}
+	n := &feishuNotifier{feishuTenantClient: &feishuTenantClient{baseURL: internal.URL, appID: "a", appSecret: "b", httpClient: internal.Client()}}
 	if _, err := n.uploadImageByURL(context.Background(), internal.URL+"/cover.png"); err == nil {
 		t.Fatal("内网地址的封面不该下载成功")
 	}
@@ -341,9 +329,7 @@ func TestFeishuNotifierDisabledWhenEnvMissing(t *testing.T) {
 		fmt.Fprint(w, `{"code":230002,"msg":"bot not in chat"}`)
 	}))
 	defer srv.Close()
-	n := &feishuNotifier{
-		baseURL: srv.URL, appID: "a", appSecret: "b", receiveID: "c", receiveType: feishuReceiveIDTypeChat, httpClient: srv.Client(),
-	}
+	n := &feishuNotifier{feishuTenantClient: &feishuTenantClient{baseURL: srv.URL, appID: "a", appSecret: "b", httpClient: srv.Client()}, receiveID: "c", receiveType: feishuReceiveIDTypeChat}
 	if err := n.send(context.Background(), "x"); err == nil || !strings.Contains(err.Error(), "230002") {
 		t.Fatalf("code!=0 应报错并携带 code，实际 %v", err)
 	}
@@ -360,8 +346,7 @@ func TestFeishuNotifierUpdateCardExpired(t *testing.T) {
 		fmt.Fprint(w, `{"code":230031,"msg":"Message has expired when updating message"}`)
 	}))
 	defer srv.Close()
-	n := &feishuNotifier{baseURL: srv.URL, appID: "cli_test", appSecret: "secret_test",
-		receiveID: "oc_test_chat", receiveType: feishuReceiveIDTypeChat, httpClient: srv.Client()}
+	n := &feishuNotifier{feishuTenantClient: &feishuTenantClient{baseURL: srv.URL, appID: "cli_test", appSecret: "secret_test", httpClient: srv.Client()}, receiveID: "oc_test_chat", receiveType: feishuReceiveIDTypeChat}
 	err := n.updateCard(context.Background(), "om_old", map[string]any{"schema": "2.0"})
 	if !errors.Is(err, errFeishuMessageExpired) || !strings.Contains(err.Error(), "code=230031") {
 		t.Fatalf("应识别为过期：%v", err)

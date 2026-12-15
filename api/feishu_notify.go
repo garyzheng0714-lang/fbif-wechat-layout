@@ -20,21 +20,15 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
-
-const defaultFeishuBaseURL = "https://open.feishu.cn"
 
 // feishuCodeMessageExpired 飞书只允许更新 14 天内发出的消息；过期后这张卡永远改不了，重试无用。
 const feishuCodeMessageExpired = 230031
 
 var errFeishuMessageExpired = errors.New("飞书消息已超过 14 天可更新期限")
-
-const publishMonitorFeishuUserIDEnv = "PUBLISH_MONITOR_FEISHU_USER_ID"
 
 const (
 	feishuReceiveIDTypeChat = "chat_id"
@@ -42,62 +36,46 @@ const (
 	feishuReceiveIDTypeOpen = "open_id"
 )
 
+// feishuNotifier 一个应用加一个收件人；不发给收件人的（回复、改卡、撤回、上传图、读通讯录）只用到应用。
 type feishuNotifier struct {
-	baseURL     string
-	appID       string
-	appSecret   string
+	*feishuTenantClient
 	receiveID   string
 	receiveType string
-	httpClient  *http.Client
-
-	mu          sync.Mutex
-	token       string
-	tokenExpire time.Time
 }
 
 // newFeishuMonitorNotifierFromEnv 只构造 P0 监控私聊发送器。缺 user_id 时返回 nil；
 // 调用方必须显式失败，不能把监控消息回退到审核群。
 func newFeishuMonitorNotifierFromEnv() *feishuNotifier {
-	appID := strings.TrimSpace(os.Getenv("FEISHU_APP_ID"))
-	appSecret := strings.TrimSpace(os.Getenv("FEISHU_APP_SECRET"))
-	userID := strings.TrimSpace(os.Getenv(publishMonitorFeishuUserIDEnv))
-	if appID == "" || appSecret == "" || userID == "" {
+	app, ok := defaultFeishuNotificationApp()
+	userID := publishMonitorFeishuUserID()
+	if !ok || userID == "" {
 		return nil
 	}
 	return &feishuNotifier{
-		baseURL:     defaultFeishuBaseURL,
-		appID:       appID,
-		appSecret:   appSecret,
-		receiveID:   userID,
-		receiveType: feishuReceiveIDTypeUser,
-		httpClient:  &http.Client{Timeout: 15 * time.Second},
+		feishuTenantClient: newFeishuTenantClient(app.AppID, app.AppSecret, 15*time.Second),
+		receiveID:          userID,
+		receiveType:        feishuReceiveIDTypeUser,
 	}
 }
 
 // newFeishuNotifierFromEnv 从 env 构造；任一配置缺失返回 nil（通知禁用，不影响流水线）。
 func newFeishuNotifierFromEnv() *feishuNotifier {
-	appID := strings.TrimSpace(os.Getenv("FEISHU_APP_ID"))
-	appSecret := strings.TrimSpace(os.Getenv("FEISHU_APP_SECRET"))
-	chatID := strings.TrimSpace(os.Getenv("FEISHU_REVIEW_CHAT_ID"))
-	if appID == "" || appSecret == "" || chatID == "" {
+	app, ok := defaultFeishuNotificationApp()
+	if !ok {
 		return nil
 	}
-	return newFeishuNotifierForProfile(feishuNotificationApp{
-		ID: "default", Name: "FBIF文章排版工具", AppID: appID, AppSecret: appSecret,
-	}, chatID)
+	return newFeishuNotifierForProfile(app, feishuReviewChatID())
 }
 
 func newFeishuNotifierForProfile(profile feishuNotificationApp, chatID string) *feishuNotifier {
-	if strings.TrimSpace(profile.AppID) == "" || strings.TrimSpace(profile.AppSecret) == "" || strings.TrimSpace(chatID) == "" {
+	appID, appSecret, chatID := strings.TrimSpace(profile.AppID), strings.TrimSpace(profile.AppSecret), strings.TrimSpace(chatID)
+	if appID == "" || appSecret == "" || chatID == "" {
 		return nil
 	}
 	return &feishuNotifier{
-		baseURL:     defaultFeishuBaseURL,
-		appID:       strings.TrimSpace(profile.AppID),
-		appSecret:   strings.TrimSpace(profile.AppSecret),
-		receiveID:   strings.TrimSpace(chatID),
-		receiveType: feishuReceiveIDTypeChat,
-		httpClient:  &http.Client{Timeout: 15 * time.Second},
+		feishuTenantClient: newFeishuTenantClient(appID, appSecret, 15*time.Second),
+		receiveID:          chatID,
+		receiveType:        feishuReceiveIDTypeChat,
 	}
 }
 
@@ -156,16 +134,8 @@ func (n *feishuNotifier) sendMessageWithID(ctx context.Context, msgType, content
 	return n.sendMessageWithUUID(ctx, msgType, content, "")
 }
 
-// feishuSendUncertainError 请求可能已经到了飞书、却不知道发没发出去（连接中断、响应读不了）。
-// 只包一层类型，报错文字不变；重发前要靠 uuid 去重，超过飞书去重期就不能再盲发。
-type feishuSendUncertainError struct{ err error }
-
-func (e *feishuSendUncertainError) Error() string { return e.err.Error() }
-func (e *feishuSendUncertainError) Unwrap() error { return e.err }
-
-func feishuSendUncertain(err error) bool {
-	var uncertain *feishuSendUncertainError
-	return errors.As(err, &uncertain)
+type feishuMessageData struct {
+	MessageID string `json:"message_id"`
 }
 
 // sendMessageWithUUID 同 sendMessageWithID，带飞书去重键 uuid：同一 uuid 一小时内至多成功发出一条，
@@ -179,10 +149,6 @@ func (n *feishuNotifier) sendMessageWithUUID(ctx context.Context, msgType, conte
 	if receiveIDType != feishuReceiveIDTypeChat && receiveIDType != feishuReceiveIDTypeUser && receiveIDType != feishuReceiveIDTypeOpen {
 		return "", errors.New("feishu: 不支持的消息收件人类型")
 	}
-	token, err := n.tenantAccessToken(ctx)
-	if err != nil {
-		return "", err
-	}
 	payload := map[string]string{
 		"receive_id": receiveID,
 		"msg_type":   msgType,
@@ -195,36 +161,15 @@ func (n *feishuNotifier) sendMessageWithUUID(ctx context.Context, msgType, conte
 	if err != nil {
 		return "", fmt.Errorf("feishu: 序列化请求体: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		n.baseURL+"/open-apis/im/v1/messages?receive_id_type="+receiveIDType, bytes.NewReader(body))
+	words := feishuOpWords("发消息")
+	words.unreachable = "飞书接口不可达: %w"
+	var data feishuMessageData
+	err = n.do(ctx, feishuCall{method: http.MethodPost, path: "/open-apis/im/v1/messages",
+		query: url.Values{"receive_id_type": {receiveIDType}}, body: body, words: words}, &data)
 	if err != nil {
-		return "", fmt.Errorf("feishu: 构造请求: %w", err)
+		return "", err
 	}
-	req.Header.Set("Content-Type", "application/json; charset=utf-8")
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := n.httpClient.Do(req)
-	if err != nil {
-		return "", &feishuSendUncertainError{fmt.Errorf("飞书接口不可达: %w", err)}
-	}
-	defer resp.Body.Close()
-	respBody, err := readBoundedBody(resp.Body, 1<<20)
-	if err != nil {
-		return "", &feishuSendUncertainError{fmt.Errorf("飞书发消息响应读取失败或超过 1 MB: %w", err)}
-	}
-	var env struct {
-		Code int    `json:"code"`
-		Msg  string `json:"msg"`
-		Data struct {
-			MessageID string `json:"message_id"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(respBody, &env); err != nil {
-		return "", &feishuSendUncertainError{fmt.Errorf("飞书发消息响应异常（HTTP %d）: %w", resp.StatusCode, err)}
-	}
-	if env.Code != 0 {
-		return "", fmt.Errorf("飞书发消息失败 code=%d msg=%s", env.Code, env.Msg)
-	}
-	return strings.TrimSpace(env.Data.MessageID), nil
+	return strings.TrimSpace(data.MessageID), nil
 }
 
 // replyPostWithID 以富文本（post）回复：话题里 @ 人用普通消息，卡片里的 @ 不一定提醒得到
@@ -251,40 +196,13 @@ func (n *feishuNotifier) replyMessageWithID(ctx context.Context, parentID, msgTy
 	if err != nil {
 		return "", fmt.Errorf("feishu: 序列化回复请求体: %w", err)
 	}
-	token, err := n.tenantAccessToken(ctx)
+	var data feishuMessageData
+	err = n.do(ctx, feishuCall{method: http.MethodPost, path: "/open-apis/im/v1/messages/" + url.PathEscape(parentID) + "/reply",
+		body: body, words: feishuOpWords("回复消息")}, &data)
 	if err != nil {
 		return "", err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		n.baseURL+"/open-apis/im/v1/messages/"+url.PathEscape(parentID)+"/reply", bytes.NewReader(body))
-	if err != nil {
-		return "", fmt.Errorf("feishu: 构造回复请求: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json; charset=utf-8")
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := n.httpClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("飞书回复消息接口不可达: %w", err)
-	}
-	defer resp.Body.Close()
-	respBody, err := readBoundedBody(resp.Body, 1<<20)
-	if err != nil {
-		return "", fmt.Errorf("飞书回复消息响应读取失败或超过 1 MB: %w", err)
-	}
-	var env struct {
-		Code int    `json:"code"`
-		Msg  string `json:"msg"`
-		Data struct {
-			MessageID string `json:"message_id"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(respBody, &env); err != nil {
-		return "", fmt.Errorf("飞书回复消息响应异常（HTTP %d）: %w", resp.StatusCode, err)
-	}
-	if env.Code != 0 {
-		return "", fmt.Errorf("飞书回复消息失败 code=%d msg=%s", env.Code, env.Msg)
-	}
-	messageID := strings.TrimSpace(env.Data.MessageID)
+	messageID := strings.TrimSpace(data.MessageID)
 	if !feishuMessageIDSafe(messageID) {
 		return "", errors.New("feishu: 回复响应缺少有效 message_id")
 	}
@@ -306,40 +224,13 @@ func (n *feishuNotifier) updateCard(ctx context.Context, messageID string, card 
 	if err != nil {
 		return fmt.Errorf("feishu: 序列化更新卡片请求体: %w", err)
 	}
-	token, err := n.tenantAccessToken(ctx)
-	if err != nil {
-		return err
+	err = n.do(ctx, feishuCall{method: http.MethodPatch, path: "/open-apis/im/v1/messages/" + url.PathEscape(messageID),
+		body: body, words: feishuOpWords("更新卡片")}, nil)
+	var apiErr *feishuAPIError
+	if errors.As(err, &apiErr) && apiErr.Code == feishuCodeMessageExpired {
+		return fmt.Errorf("%w: %w", err, errFeishuMessageExpired)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPatch,
-		n.baseURL+"/open-apis/im/v1/messages/"+url.PathEscape(messageID), bytes.NewReader(body))
-	if err != nil {
-		return fmt.Errorf("feishu: 构造更新卡片请求: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json; charset=utf-8")
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := n.httpClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("飞书更新卡片接口不可达: %w", err)
-	}
-	defer resp.Body.Close()
-	respBody, err := readBoundedBody(resp.Body, 1<<20)
-	if err != nil {
-		return fmt.Errorf("飞书更新卡片响应读取失败或超过 1 MB: %w", err)
-	}
-	var env struct {
-		Code int    `json:"code"`
-		Msg  string `json:"msg"`
-	}
-	if err := json.Unmarshal(respBody, &env); err != nil {
-		return fmt.Errorf("飞书更新卡片响应异常（HTTP %d）: %w", resp.StatusCode, err)
-	}
-	if env.Code == feishuCodeMessageExpired {
-		return fmt.Errorf("飞书更新卡片失败 code=%d msg=%s: %w", env.Code, env.Msg, errFeishuMessageExpired)
-	}
-	if env.Code != 0 {
-		return fmt.Errorf("飞书更新卡片失败 code=%d msg=%s", env.Code, env.Msg)
-	}
-	return nil
+	return err
 }
 
 // messageCreateTime 读一条消息的发送时间（GET /im/v1/messages/{id}）。飞书只让更新 14 天内发出的消息，
@@ -349,44 +240,21 @@ func (n *feishuNotifier) messageCreateTime(ctx context.Context, messageID string
 	if !feishuMessageIDSafe(messageID) {
 		return time.Time{}, errors.New("feishu: message_id 无效")
 	}
-	token, err := n.tenantAccessToken(ctx)
+	words := feishuOpWords("读消息")
+	words.read = "飞书读消息响应读取失败: %w"
+	var data struct {
+		Items []struct {
+			CreateTime string `json:"create_time"`
+		} `json:"items"`
+	}
+	err := n.do(ctx, feishuCall{method: http.MethodGet, path: "/open-apis/im/v1/messages/" + url.PathEscape(messageID), words: words}, &data)
 	if err != nil {
 		return time.Time{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		n.baseURL+"/open-apis/im/v1/messages/"+url.PathEscape(messageID), nil)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("feishu: 构造读消息请求: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := n.httpClient.Do(req)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("飞书读消息接口不可达: %w", err)
-	}
-	defer resp.Body.Close()
-	respBody, err := readBoundedBody(resp.Body, 1<<20)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("飞书读消息响应读取失败: %w", err)
-	}
-	var env struct {
-		Code int    `json:"code"`
-		Msg  string `json:"msg"`
-		Data struct {
-			Items []struct {
-				CreateTime string `json:"create_time"`
-			} `json:"items"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(respBody, &env); err != nil {
-		return time.Time{}, fmt.Errorf("飞书读消息响应异常（HTTP %d）: %w", resp.StatusCode, err)
-	}
-	if env.Code != 0 {
-		return time.Time{}, fmt.Errorf("飞书读消息失败 code=%d msg=%s", env.Code, env.Msg)
-	}
-	if len(env.Data.Items) == 0 {
+	if len(data.Items) == 0 {
 		return time.Time{}, errors.New("飞书读消息没有返回这条消息")
 	}
-	ms, err := strconv.ParseInt(strings.TrimSpace(env.Data.Items[0].CreateTime), 10, 64)
+	ms, err := strconv.ParseInt(strings.TrimSpace(data.Items[0].CreateTime), 10, 64)
 	if err != nil || ms <= 0 {
 		return time.Time{}, errors.New("飞书读消息没有返回发送时间")
 	}
@@ -400,96 +268,9 @@ func (n *feishuNotifier) recallMessage(ctx context.Context, messageID string) er
 	if !feishuMessageIDSafe(messageID) {
 		return errors.New("feishu: message_id 无效")
 	}
-	token, err := n.tenantAccessToken(ctx)
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete,
-		n.baseURL+"/open-apis/im/v1/messages/"+url.PathEscape(messageID), nil)
-	if err != nil {
-		return fmt.Errorf("feishu: 构造撤回请求: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := n.httpClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("飞书撤回接口不可达: %w", err)
-	}
-	defer resp.Body.Close()
-	respBody, err := readBoundedBody(resp.Body, 1<<20)
-	if err != nil {
-		return fmt.Errorf("飞书撤回响应读取失败: %w", err)
-	}
-	var env struct {
-		Code int    `json:"code"`
-		Msg  string `json:"msg"`
-	}
-	if err := json.Unmarshal(respBody, &env); err != nil {
-		return fmt.Errorf("飞书撤回响应异常（HTTP %d）: %w", resp.StatusCode, err)
-	}
-	if env.Code != 0 {
-		return fmt.Errorf("飞书撤回失败 code=%d msg=%s", env.Code, env.Msg)
-	}
-	return nil
-}
-
-func feishuMessageIDSafe(messageID string) bool {
-	if messageID == "" || len(messageID) > 256 {
-		return false
-	}
-	for _, r := range messageID {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
-			(r >= '0' && r <= '9') || r == '_' || r == '-' {
-			continue
-		}
-		return false
-	}
-	return true
-}
-
-// tenantAccessToken 获取并缓存 tenant_access_token；离过期不足 60s 视为过期提前刷新。
-func (n *feishuNotifier) tenantAccessToken(ctx context.Context) (string, error) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.token != "" && time.Now().Before(n.tokenExpire.Add(-60*time.Second)) {
-		return n.token, nil
-	}
-	body, err := json.Marshal(map[string]string{"app_id": n.appID, "app_secret": n.appSecret})
-	if err != nil {
-		return "", fmt.Errorf("feishu: 序列化鉴权请求: %w", err)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		n.baseURL+"/open-apis/auth/v3/tenant_access_token/internal", bytes.NewReader(body))
-	if err != nil {
-		return "", fmt.Errorf("feishu: 构造鉴权请求: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json; charset=utf-8")
-	resp, err := n.httpClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("飞书鉴权接口不可达: %w", err)
-	}
-	defer resp.Body.Close()
-	respBody, err := readBoundedBody(resp.Body, 1<<20)
-	if err != nil {
-		return "", fmt.Errorf("飞书鉴权响应读取失败或超过 1 MB: %w", err)
-	}
-	var env struct {
-		Code              int    `json:"code"`
-		Msg               string `json:"msg"`
-		TenantAccessToken string `json:"tenant_access_token"`
-		Expire            int    `json:"expire"` // 秒
-	}
-	if err := json.Unmarshal(respBody, &env); err != nil {
-		return "", fmt.Errorf("飞书鉴权响应异常（HTTP %d）: %w", resp.StatusCode, err)
-	}
-	if env.Code != 0 || env.TenantAccessToken == "" {
-		return "", fmt.Errorf("飞书鉴权失败 code=%d msg=%s", env.Code, env.Msg)
-	}
-	if env.Expire <= 0 {
-		return "", errors.New("飞书鉴权响应缺少有效 expire")
-	}
-	n.token = env.TenantAccessToken
-	n.tokenExpire = time.Now().Add(time.Duration(env.Expire) * time.Second)
-	return n.token, nil
+	words := feishuOpWords("撤回")
+	words.read = "飞书撤回响应读取失败: %w"
+	return n.do(ctx, feishuCall{method: http.MethodDelete, path: "/open-apis/im/v1/messages/" + url.PathEscape(messageID), words: words}, nil)
 }
 
 // uploadImageByURL 把一张图（OSS/外链）转成完整可见的方形封面，再上传为飞书图片
@@ -547,10 +328,6 @@ func (n *feishuNotifier) downloadCoverImage(ctx context.Context, imgURL string) 
 // uploadImageBytes 把一张图片上传到飞书消息图片素材，返回卡片 img/custom_icon 可用的
 // img_key。img_key 与上传它的应用绑定，换应用发卡必须由该应用重新上传。
 func (n *feishuNotifier) uploadImageBytes(ctx context.Context, filename string, imgBytes []byte) (string, error) {
-	token, err := n.tenantAccessToken(ctx)
-	if err != nil {
-		return "", err
-	}
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
 	if err := mw.WriteField("image_type", "message"); err != nil {
@@ -566,34 +343,18 @@ func (n *feishuNotifier) uploadImageBytes(ctx context.Context, filename string, 
 	if err := mw.Close(); err != nil {
 		return "", fmt.Errorf("feishu: 收口上传表单: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		n.baseURL+"/open-apis/im/v1/images", &buf)
+	words := feishuOpWords("图片上传")
+	words.unreachable = "飞书图片接口不可达: %w"
+	var data struct {
+		ImageKey string `json:"image_key"`
+	}
+	err = n.do(ctx, feishuCall{method: http.MethodPost, path: "/open-apis/im/v1/images",
+		body: buf.Bytes(), contentType: mw.FormDataContentType(), words: words}, &data)
 	if err != nil {
-		return "", fmt.Errorf("feishu: 构造图片上传请求: %w", err)
+		return "", err
 	}
-	req.Header.Set("Content-Type", mw.FormDataContentType())
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := n.httpClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("飞书图片接口不可达: %w", err)
+	if data.ImageKey == "" {
+		return "", fmt.Errorf(words.failed, 0, "")
 	}
-	defer resp.Body.Close()
-	respBody, err := readBoundedBody(resp.Body, 1<<20)
-	if err != nil {
-		return "", fmt.Errorf("飞书图片上传响应读取失败或超过 1 MB: %w", err)
-	}
-	var env struct {
-		Code int    `json:"code"`
-		Msg  string `json:"msg"`
-		Data struct {
-			ImageKey string `json:"image_key"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(respBody, &env); err != nil {
-		return "", fmt.Errorf("飞书图片上传响应异常（HTTP %d）: %w", resp.StatusCode, err)
-	}
-	if env.Code != 0 || env.Data.ImageKey == "" {
-		return "", fmt.Errorf("飞书图片上传失败 code=%d msg=%s", env.Code, env.Msg)
-	}
-	return env.Data.ImageKey, nil
+	return data.ImageKey, nil
 }

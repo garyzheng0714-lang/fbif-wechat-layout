@@ -121,7 +121,7 @@ func TestPublishPublicizeRejectedByCredentialResumes(t *testing.T) {
 	env.ft.forbidPublish = false
 	env.ft.mu.Unlock()
 	env.ft.setWriteAuthFail(true)
-	if _, err := env.pipeline.review(context.Background(), job.ID, publishReviewApprove, "admin"); err != nil {
+	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "admin", ""); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
 	got, _ := env.store.byID(job.ID)

@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 )
@@ -16,22 +15,9 @@ import (
 // TikHub（api.tikhub.dev）：公众号广域搜、读公众号文章详情。钥匙 TIKHUB_API_KEY，地址可用 TIKHUB_API_BASE_URL 换。
 
 const (
-	defaultTikhubAPIBase = "https://api.tikhub.dev"
 	tikhubRequestTimeout = 30 * time.Second
 	tikhubSuccessCode    = 200
 )
-
-func tikhubAPIBase() string {
-	base := strings.TrimRight(strings.TrimSpace(os.Getenv("TIKHUB_API_BASE_URL")), "/")
-	if base == "" {
-		return defaultTikhubAPIBase
-	}
-	return base
-}
-
-func tikhubAPIKey() string {
-	return strings.TrimSpace(os.Getenv("TIKHUB_API_KEY"))
-}
 
 func tikhubPOST(ctx context.Context, path string, payload any) (any, error) {
 	raw, err := json.Marshal(payload)

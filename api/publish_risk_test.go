@@ -178,7 +178,7 @@ func TestPublishRiskBlockCannotApproveAndCardHasNoApproveAction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	if _, err := env.pipeline.review(context.Background(), job.ID, publishReviewApprove, "admin"); err == nil || !strings.Contains(err.Error(), "风险") {
+	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "admin", ""); err == nil || !strings.Contains(err.Error(), "风险") {
 		t.Fatalf("block 风险 approve 必须被核心状态机拒绝，实际 err=%v", err)
 	}
 	got, _ := env.store.byID(job.ID)
@@ -213,7 +213,7 @@ func TestPublishMissingRiskAssessmentCannotApprove(t *testing.T) {
 	for _, level := range []string{"", "future_level"} {
 		t.Run("level="+level, func(t *testing.T) {
 			env := newPublishTestEnv(t)
-			job, _, err := env.store.create("site:missing-risk:"+level, testPublishSourceURL)
+			job, _, err := env.store.createSeeded("site:missing-risk:"+level, testPublishSourceURL, nil)
 			if err != nil {
 				t.Fatalf("create: %v", err)
 			}
@@ -228,7 +228,7 @@ func TestPublishMissingRiskAssessmentCannotApprove(t *testing.T) {
 			if err != nil {
 				t.Fatalf("seed: %v", err)
 			}
-			if _, err := env.pipeline.review(context.Background(), job.ID, publishReviewApprove, "admin"); err == nil || !strings.Contains(err.Error(), "风险") {
+			if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "admin", ""); err == nil || !strings.Contains(err.Error(), "风险") {
 				t.Fatalf("缺失/未知风险结论必须 fail-closed，实际 err=%v", err)
 			}
 			got, _ := env.store.byID(job.ID)
@@ -251,7 +251,7 @@ func TestPublishStartupBackfillsRiskForLegacyStages(t *testing.T) {
 			env.pipeline.assessRisk = func(context.Context, publishJob) (publishRiskAssessment, error) {
 				return publishRiskAssessment{Level: publishRiskPass, Notes: "历史任务补检"}, nil
 			}
-			job, _, err := env.store.create("site:legacy-risk:"+stage, testPublishSourceURL)
+			job, _, err := env.store.createSeeded("site:legacy-risk:"+stage, testPublishSourceURL, nil)
 			if err != nil {
 				t.Fatalf("create: %v", err)
 			}
@@ -281,7 +281,7 @@ func TestPublishStartupBackfillsRiskForLegacyStages(t *testing.T) {
 			}
 			if stage == publishStageAwaitingReview {
 				oldValue := json.RawMessage(`{"action":"approve","job_id":1}`)
-				out := env.pipeline.reviewCardAction(context.Background(), "ou_legacy_reviewer", "", oldValue)
+				out := env.pipeline.reviewCardActionWithForm(context.Background(), "ou_legacy_reviewer", "", oldValue, nil)
 				if out.toastType != "error" || !strings.Contains(out.toastContent, "过期") {
 					t.Fatalf("补检前旧卡必须失效，实际 %+v", out)
 				}

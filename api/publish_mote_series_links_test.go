@@ -23,7 +23,7 @@ func TestRewriteMoteSeriesLinksFromPublishedJobStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sibling, _, err := store.create(tazoKey, moteSeriesTazoWechat)
+	sibling, _, err := store.createSeeded(tazoKey, moteSeriesTazoWechat, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestRewriteMoteSeriesLinksMatchesShortHrefViaAlias(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json"))
-	sibling, _, err := store.create(longKey, longURL)
+	sibling, _, err := store.createSeeded(longKey, longURL, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestRewriteMoteSeriesLinksSkipsNonMoteAndSelfAndUnpublished(t *testing.T) {
 	t.Setenv("FOODTALKS_FRONT_URL", "https://www.foodtalks.cn")
 	store := newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json"))
 	draftKey, _ := normalizeSiteSourceKey("https://mp.weixin.qq.com/s/draftOnly")
-	draft, _, err := store.create(draftKey, "https://mp.weixin.qq.com/s/draftOnly")
+	draft, _, err := store.createSeeded(draftKey, "https://mp.weixin.qq.com/s/draftOnly", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +220,7 @@ func TestRewriteMoteSeriesLinksUnescapesLongWechatHref(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json"))
-	sibling, _, err := store.create(key, raw)
+	sibling, _, err := store.createSeeded(key, raw, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +245,7 @@ func TestRewriteMoteSeriesLinksIgnoresDataHref(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json"))
-	sibling, _, err := store.create(key, wechat)
+	sibling, _, err := store.createSeeded(key, wechat, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +276,7 @@ func TestRewriteMoteSeriesLinksGold62285TazoParagraph(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json"))
-	sibling, _, err := store.create(key, wechat)
+	sibling, _, err := store.createSeeded(key, wechat, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +298,7 @@ func TestBuildSiteNewsRewritesMoteSeriesLinks(t *testing.T) {
 	t.Setenv("FOODTALKS_FRONT_URL", "https://www.foodtalks.cn")
 	store := newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json"))
 	tazoKey, _ := normalizeSiteSourceKey(moteSeriesTazoWechat)
-	sibling, _, err := store.create(tazoKey, moteSeriesTazoWechat)
+	sibling, _, err := store.createSeeded(tazoKey, moteSeriesTazoWechat, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

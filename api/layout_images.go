@@ -19,7 +19,6 @@ import (
 	"fmt"
 	"html"
 	"net/url"
-	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -48,12 +47,8 @@ type layoutImagePolicy struct {
 }
 
 func layoutOwnImageHosts() map[string]bool {
-	raw := strings.TrimSpace(os.Getenv("LAYOUT_IMAGE_HOSTS"))
-	if raw == "" {
-		raw = layoutDefaultOwnImageHosts
-	}
 	hosts := map[string]bool{}
-	for _, host := range strings.Split(raw, ",") {
+	for _, host := range strings.Split(layoutImageHosts(), ",") {
 		if host = strings.ToLower(strings.TrimSpace(host)); host != "" {
 			hosts[host] = true
 		}

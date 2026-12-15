@@ -139,7 +139,7 @@ func TestExternalManualRegistrationLooksUpPublicArticles(t *testing.T) {
 func TestPublishMonitoringSkipsManualAccounts(t *testing.T) {
 	t.Setenv(deploymentWritesPausedEnv, "0")
 	store := newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json"))
-	job, _, err := store.create("site:https://mp.weixin.qq.com/s/manual", "https://mp.weixin.qq.com/s/manual")
+	job, _, err := store.createSeeded("site:https://mp.weixin.qq.com/s/manual", "https://mp.weixin.qq.com/s/manual", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

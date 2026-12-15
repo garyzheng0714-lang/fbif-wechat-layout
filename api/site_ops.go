@@ -1,8 +1,6 @@
 package main
 
 import (
-	"os"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -60,27 +58,6 @@ type opsPolicy struct {
 	enabled bool
 	editor  string
 	limit   int
-}
-
-// 只认逐字的 1。两站的开关和署名均不互相兜底。
-func loadOpsPolicy(line, site string) opsPolicy {
-	if (line != opsFlash && line != opsReprint) || (site != foodTalksSiteTest && site != foodTalksSiteMain) {
-		return opsPolicy{}
-	}
-	key := strings.ToUpper(line)
-	suffix := "_TEST"
-	if site == foodTalksSiteMain {
-		suffix = "_PRODUCTION"
-	}
-	n, err := strconv.Atoi(os.Getenv(key + "_AUTO_DAILY_LIMIT"))
-	if err != nil || n <= 0 {
-		n = 15
-	}
-	cfg := opsPolicy{enabled: os.Getenv(key+"_AUTO_PUBLISH"+suffix) == "1", limit: n}
-	if line == opsReprint {
-		cfg.editor = strings.TrimSpace(os.Getenv("REPRINT_AUTO_EDITOR" + suffix))
-	}
-	return cfg
 }
 
 type reviewEvidence struct {

@@ -10,7 +10,6 @@ import (
 	"log"
 	"mime/multipart"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 )
@@ -67,8 +66,7 @@ func handleDocToDocx(w http.ResponseWriter, r *http.Request) {
 
 	var docx []byte
 	var usedPath string
-	loURL := os.Getenv("LIBREOFFICE_URL")
-	loToken := os.Getenv("LIBREOFFICE_TOKEN")
+	loURL, loToken := libreOfficeAsIs()
 	// Token is optional: when LibreOffice is reached via localhost (same-box
 	// deploy), no auth layer is needed. A public URL still needs one.
 	if loURL != "" {
@@ -80,7 +78,7 @@ func handleDocToDocx(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if docx == nil {
-		apiKey := os.Getenv("CLOUDCONVERT_API_KEY")
+		apiKey := cloudConvertAPIKey()
 		if apiKey == "" {
 			log.Printf("doc-to-docx: no converter available (LIBREOFFICE_URL/TOKEN and CLOUDCONVERT_API_KEY all unset)")
 			writeError(w, 500, "文件转换服务暂不可用，请将文件另存为 .docx 后重新上传")

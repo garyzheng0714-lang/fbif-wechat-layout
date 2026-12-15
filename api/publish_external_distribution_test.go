@@ -57,7 +57,7 @@ func createPublishedDistributionJob(t *testing.T, env *publishTestEnv, sourceNam
 
 func createPublishedDistributionJobWithKey(t *testing.T, env *publishTestEnv, sourceKey, sourceName string) publishJob {
 	t.Helper()
-	job, _, err := env.store.create(sourceKey, testPublishSourceURL)
+	job, _, err := env.store.createSeeded(sourceKey, testPublishSourceURL, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +225,7 @@ func TestExternalDistributionCardAndWorkerPublishOriginalOnly(t *testing.T) {
 		"action": feishuCardActionDistributeExternal, "job_id": job.ID,
 		"distribution_version": publishExternalDistributionCardVersion(job),
 	})
-	out := env.pipeline.reviewCardAction(context.Background(), "ou_reviewer_1", "", value)
+	out := env.pipeline.reviewCardActionWithForm(context.Background(), "ou_reviewer_1", "", value, nil)
 	if out.toastType != "success" || !strings.Contains(out.toastContent, "同步分发") {
 		t.Fatalf("卡片动作应立即受理：%+v", out)
 	}
@@ -247,7 +247,7 @@ func TestExternalDistributionCardAndWorkerPublishOriginalOnly(t *testing.T) {
 			t.Fatalf("正文渠道中性：%s", distributionOutline(draft.Blocks))
 		}
 	}
-	if repeated := env.pipeline.reviewCardAction(context.Background(), "ou_reviewer_1", "", value); repeated.toastType != "info" || len(robot.saves) != 2 || len(robot.publishes) != 2 {
+	if repeated := env.pipeline.reviewCardActionWithForm(context.Background(), "ou_reviewer_1", "", value, nil); repeated.toastType != "info" || len(robot.saves) != 2 || len(robot.publishes) != 2 {
 		t.Fatalf("重复点击不得再次存草稿、发布：out=%+v robot=%v %v", repeated, robot.platforms, robot.publishes)
 	}
 }
@@ -656,7 +656,7 @@ func TestYunsuoLegacyLanesOnlyDisplay(t *testing.T) {
 	if !strings.Contains(card, "重新同步至百家号") || strings.Contains(card, "重新同步至头条号") || strings.Contains(card, "云梭") {
 		t.Fatalf("只有失败的给重新同步、不提云梭：%s", card)
 	}
-	out := env.pipeline.reviewCardAction(context.Background(), "ou_reviewer_1", "", mustDistributeValue(t, job, testBaijiaAccountID))
+	out := env.pipeline.reviewCardActionWithForm(context.Background(), "ou_reviewer_1", "", mustDistributeValue(t, job, testBaijiaAccountID), nil)
 	if out.toastType != "success" || len(robot.saves) != 1 || robot.platforms[0] != "baijiahao" {
 		t.Fatalf("点重新同步应只给百家号存一篇：%+v platforms=%v", out, robot.platforms)
 	}
@@ -717,7 +717,7 @@ func TestReviewCardRedrawSettlesExternalCardDeadLetter(t *testing.T) {
 	env := newPublishTestEnv(t)
 	create := func(key string, mutate func(*publishJob)) publishJob {
 		t.Helper()
-		job, _, err := env.store.create("site:https://mp.weixin.qq.com/s/"+key, "https://mp.weixin.qq.com/s/"+key)
+		job, _, err := env.store.createSeeded("site:https://mp.weixin.qq.com/s/"+key, "https://mp.weixin.qq.com/s/"+key, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

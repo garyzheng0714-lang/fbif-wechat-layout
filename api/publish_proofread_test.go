@@ -44,7 +44,7 @@ func setTestProofreadOwners(t *testing.T, env *publishTestEnv, owners ...publish
 // seedProofreadJob 已发到审核群的稿：卡片 message_id 已记、风险结论刚写入（同一次写入里排上复核）。
 func seedProofreadJob(t *testing.T, env *publishTestEnv, stage string, cardSent bool) publishJob {
 	t.Helper()
-	job, _, err := env.store.create("site:proofread:"+stage, "https://mp.weixin.qq.com/s/proofread-280")
+	job, _, err := env.store.createSeeded("site:proofread:"+stage, "https://mp.weixin.qq.com/s/proofread-280", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestProofreadReminderWaitsForReviewCard(t *testing.T) {
 	env.pipeline.assessRisk = func(context.Context, publishJob) (publishRiskAssessment, error) {
 		return publishRiskAssessment{Level: publishRiskWarning, Headline: "名称写错", Items: testProofreadRiskItems()}, nil
 	}
-	job, _, err := env.store.create("site:proofread-wait", "https://mp.weixin.qq.com/s/proofread-wait")
+	job, _, err := env.store.createSeeded("site:proofread-wait", "https://mp.weixin.qq.com/s/proofread-wait", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -549,7 +549,7 @@ func TestFeishuUserProfileNamesReadsEnNameAndNickname(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	n := &feishuNotifier{baseURL: srv.URL, appID: "cli_test", appSecret: "secret_test", httpClient: srv.Client()}
+	n := &feishuTenantClient{baseURL: srv.URL, appID: "cli_test", appSecret: "secret_test", httpClient: srv.Client()}
 	names, err := n.userProfileNames(context.Background(), "ou_mote")
 	if err != nil || strings.Join(names, ",") != "Mote,Mote莫特" {
 		t.Fatalf("names=%v err=%v", names, err)

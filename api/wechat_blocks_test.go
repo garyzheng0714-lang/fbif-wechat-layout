@@ -833,10 +833,10 @@ func TestArticleBlockOptionsReadActiveAccountBehavior(t *testing.T) {
 			},
 		},
 	}
-	if _, err := store.upsert(preset); err != nil {
+	if _, err := store.upsertWithExpectedRevision(preset, nil); err != nil {
 		t.Fatalf("upsert custom preset: %v", err)
 	}
-	if _, err := store.setActiveForAccount(foodTalksSiteRuleAccountID, preset.ID); err != nil {
+	if _, err := store.setActiveForAccountWithExpectedRevision(foodTalksSiteRuleAccountID, preset.ID, nil); err != nil {
 		t.Fatalf("set active: %v", err)
 	}
 

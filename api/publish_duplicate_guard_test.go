@@ -91,7 +91,7 @@ func TestPublishChecksLargeNewsDetail(t *testing.T) {
 			env.ft.mu.Unlock()
 
 			// 列表有这篇文章，但详情暂时无法读取，必须在写入公开意图前停下。
-			if _, err := env.pipeline.review(t.Context(), job.ID, publishReviewApprove, ""); err != nil {
+			if _, err := env.pipeline.reviewWithRiskVersion(t.Context(), job.ID, publishReviewApprove, "", ""); err != nil {
 				t.Fatal(err)
 			}
 			failed, err := env.store.byID(job.ID)
@@ -171,7 +171,7 @@ func TestReviewBatchCardMarksDuplicatePending(t *testing.T) {
 func TestSendReviewPendingNotificationPersistsDuplicateFlag(t *testing.T) {
 	dir := t.TempDir()
 	store := newPublishJobStore(dir + "/jobs.json")
-	job, _, err := store.create("site:dup", "https://example.test/dup")
+	job, _, err := store.createSeeded("site:dup", "https://example.test/dup", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +249,7 @@ func TestSameTitleJobsPublicizeOneAtATime(t *testing.T) {
 	}
 	queued = []func(){}
 	for _, id := range []int64{first.ID, second.ID} {
-		if _, err := env.pipeline.review(context.Background(), id, publishReviewApprove, "ou_reviewer"); err != nil {
+		if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), id, publishReviewApprove, "ou_reviewer", ""); err != nil {
 			t.Fatalf("review #%d: %v", id, err)
 		}
 	}

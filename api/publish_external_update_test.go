@@ -28,7 +28,7 @@ func publishedWithPlatformsJob(t *testing.T) (*publishTestEnv, *fakeDistribution
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.pipeline.review(context.Background(), job.ID, publishReviewApprove, "ou_reviewer_1"); err != nil {
+	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "ou_reviewer_1", ""); err != nil {
 		t.Fatal(err)
 	}
 	published := mustJob(t, env, job.ID)

@@ -6,13 +6,10 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"os"
 	"strings"
 	"sync"
 	"time"
 )
-
-const expensiveAPITokenEnv = "EXPENSIVE_API_TOKEN"
 
 const defaultMaxRateWindows = 4096
 
@@ -111,7 +108,7 @@ var (
 )
 
 func validExpensiveCredential(r *http.Request) bool {
-	want := strings.TrimSpace(os.Getenv(expensiveAPITokenEnv))
+	want := expensiveAPIToken()
 	got := strings.TrimSpace(r.Header.Get("X-Expensive-API-Token"))
 	if got == "" {
 		got = bearerCredential(r)

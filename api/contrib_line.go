@@ -19,7 +19,6 @@ import (
 	"fmt"
 	"log"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 )
@@ -65,11 +64,11 @@ func contribLineNames() string {
 
 const contribSiteHost = "mp.foodtalks.cn" // 投稿系统的网址（两个站同一个域名，测试站挂在 /test 下）
 
-func (l contribLine) token() string { return strings.TrimSpace(os.Getenv(l.tokenEnv)) }
+func (l contribLine) token() string { return strings.TrimSpace(tableEnv(l.tokenEnv)) }
 
 // webhookKey 读 whsec_<base64> 写法的回调钥匙，至少 24 字节（和投稿系统 internal/webhook 同一个规矩）。
 func (l contribLine) webhookKey() ([]byte, error) {
-	raw, ok := strings.CutPrefix(strings.TrimSpace(os.Getenv(l.webhookEnv)), "whsec_")
+	raw, ok := strings.CutPrefix(strings.TrimSpace(tableEnv(l.webhookEnv)), "whsec_")
 	if !ok {
 		return nil, errors.New("没配投稿回调钥匙（中台 " + l.webhookEnv + "，要写成 whsec_<base64>）")
 	}

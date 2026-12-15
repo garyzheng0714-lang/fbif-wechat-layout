@@ -17,7 +17,6 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -193,7 +192,7 @@ var layoutHubSecrets struct {
 
 // hubSecrets 配了 HUB_BUNDLE_URL 才算接了中台；接了但配错（缺钥匙、地址不对）回错误，不退回 env。
 func hubSecrets() (*hubSecretsClient, bool, error) {
-	if strings.TrimSpace(os.Getenv(hubBundleURLEnv)) == "" {
+	if url, _ := hubBundleSetting(); url == "" {
 		return nil, false, nil
 	}
 	layoutHubSecrets.once.Do(func() {

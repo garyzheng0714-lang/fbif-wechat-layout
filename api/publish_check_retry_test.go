@@ -84,7 +84,7 @@ func TestPublishCheckManualApprovalSurvivesIncompleteTitleSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	env.ft.searchRecords = []foodTalksNewsListItem{{Title: "查重结果缺失编号"}}
-	approved, err := env.pipeline.review(t.Context(), job.ID, publishReviewApprove, "ou_editor")
+	approved, err := env.pipeline.reviewWithRiskVersion(t.Context(), job.ID, publishReviewApprove, "ou_editor", "")
 	if err != nil || len(*scheduled) != 1 {
 		t.Fatalf("人审后检索不完整应暂缓公开，err=%v scheduled=%d", err, len(*scheduled))
 	}

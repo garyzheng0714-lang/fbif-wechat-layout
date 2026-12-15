@@ -115,7 +115,7 @@ func TestPublishPreviewStageGate(t *testing.T) {
 	env := newPublishTestEnv(t)
 	mux := newPreviewMux(t, env)
 	// 手工建一单停在 created（不推进）。
-	early, _, err := env.store.create("site:early", "https://mp.weixin.qq.com/s/early")
+	early, _, err := env.store.createSeeded("site:early", "https://mp.weixin.qq.com/s/early", nil)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -127,7 +127,7 @@ func TestPublishPreviewStageGate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	if _, err := env.pipeline.review(context.Background(), job.ID, publishReviewReject, ""); err != nil {
+	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewReject, "", ""); err != nil {
 		t.Fatalf("reject: %v", err)
 	}
 	if rec := getPreview(mux, "/preview/publish/"+itoa64(job.ID)+"?t="+publishPreviewSig(job.ID)+"&local=1"); rec.Code != http.StatusOK {

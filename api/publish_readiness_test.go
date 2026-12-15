@@ -181,7 +181,7 @@ func TestPublishWorkersPausedBlocksHTTPRecoveryAndReview(t *testing.T) {
 		t.Fatalf("暂停态不得建单：jobs=%d err=%v", len(jobs), err)
 	}
 
-	job, _, err := env.store.create("site:paused-recover", testPublishSourceURL)
+	job, _, err := env.store.createSeeded("site:paused-recover", testPublishSourceURL, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestPublishWorkersPausedBlocksHTTPRecoveryAndReview(t *testing.T) {
 	if after.Stage != publishStageCreated || env.fetchCalls != 0 {
 		t.Fatalf("暂停态恢复不得改状态/启动 worker：stage=%q fetch=%d", after.Stage, env.fetchCalls)
 	}
-	if _, err := env.pipeline.review(context.Background(), job.ID, publishReviewApprove, ""); !errors.Is(err, errPublishWorkersPaused) {
+	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "", ""); !errors.Is(err, errPublishWorkersPaused) {
 		t.Fatalf("暂停态业务核心也必须拒绝审核，实际 err=%v", err)
 	}
 	if got, err := env.store.byID(job.ID); err != nil || got.Stage != publishStageCreated {

@@ -132,19 +132,11 @@ func publishRiskSystemPrompt() string {
 	return publishRiskPromptTemplate
 }
 
-// buildRiskUserInput 组装喂给模型的 user message，返回（模型实际看到的正文, 完整消息）。
+// riskUserInput 标题和纯文字正文拼成 user message；发布流水线和网页校对（article_check.go）共用这一份。
 //
 // 正文一律全文送，不截断（2026-10-30 用户裁定）：原先只送前 8000 字，线上 285 篇里 33 篇
 // 后半篇从没查过。MiMo Pro 上下文约 1M token，线上最长稿 3.8 万字；真超了让调用报错、
-// 卡片显示检查未完成，不许静默砍掉。
-//
-// 返回的第一个值是 evidence 溯源校验的比对基准——必须是模型真正看到的那份文本。
-func buildRiskUserInput(job publishJob, now time.Time) (bodyText, userText string) {
-	bodyText = riskBodyText(job.ContentHTML)
-	return bodyText, riskUserInput(job.Title, bodyText, now)
-}
-
-// riskUserInput 标题和纯文字正文拼成 user message；发布流水线和网页校对（article_check.go）共用这一份。
+// 卡片显示检查未完成，不许静默砍掉。bodyText 也是 evidence 溯源校验的比对基准——必须是模型真正看到的那份文本。
 //
 // 抽成纯函数有两个理由，都是评审实测出来的坑：
 //   - **当前日期**：资讯讲的往往是模型知识截止之后的事。不给日期，模型会拿过时记忆

@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 )
@@ -188,7 +187,7 @@ func newFlashJobStore(path string) *flashJobStore {
 
 // flashJobsPath 在文章任务库旁边。
 func flashJobsPath(publishJobsPath string) string {
-	if v := strings.TrimSpace(os.Getenv("FLASH_JOBS_PATH")); v != "" {
+	if v := flashJobsPathSetting(); v != "" {
 		return v
 	}
 	return filepath.Join(filepath.Dir(publishJobsPath), "flash-jobs.json")

@@ -24,8 +24,8 @@ func main() {
 	host := flag.String("host", "127.0.0.1", "API server listen address; production stays on loopback behind nginx")
 	port := flag.Int("port", 9000, "API server port")
 	_ = flag.String("db", "", "legacy ignored SQLite database path")
-	rulesPath := flag.String("rules", os.Getenv("RULES_STORE_PATH"), "rule preset JSON store path")
-	publicFlag := flag.String("public", os.Getenv("PUBLIC_DIR"), "static files directory; if empty falls back to ../public then public relative to cwd")
+	rulesPath := flag.String("rules", rulesStorePathEnv(), "rule preset JSON store path")
+	publicFlag := flag.String("public", publicDirEnv(), "static files directory; if empty falls back to ../public then public relative to cwd")
 	emitRegistry := flag.Bool("emit-registry", false, "print generated public/js/rule-packs/registry.js from accountCatalog and exit")
 	emitBlocks := flag.Bool("emit-blocks", false, "print generated public/js/blocks/block-registry.gen.js from blockTypeCatalog and exit")
 	cmsResyncDay := flag.String("cms-resync-day", "", "one-off: re-PUT published FoodTalks homepage/source fields for this CST day (YYYY-MM-DD) and exit")
@@ -64,7 +64,7 @@ func main() {
 	if err := validateSiteURL(); err != nil {
 		log.Fatalf("运行配置不对：%v", err)
 	}
-	loaded, intervalsLine := loadJobIntervals(os.Getenv)
+	loaded, intervalsLine := loadJobIntervals(tableEnv)
 	intervals = loaded
 	log.Printf("schedule: %s", intervalsLine)
 

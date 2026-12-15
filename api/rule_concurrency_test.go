@@ -13,12 +13,12 @@ import (
 
 func TestRulePresetConcurrentCASAllowsExactlyOneWriter(t *testing.T) {
 	store := newRulePresetStore(filepath.Join(t.TempDir(), "rules.json"))
-	if _, err := store.upsert(rulePreset{
+	if _, err := store.upsertWithExpectedRevision(rulePreset{
 		ID:         "concurrent-rule",
 		Name:       "Concurrent Rule",
 		BaselineID: defaultRulePresetID,
 		Config:     map[string]any{"font_size": "15"},
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatal(err)
 	}
 

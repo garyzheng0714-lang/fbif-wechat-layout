@@ -15,7 +15,7 @@ func TestRepairPublishedWechatTrailerRewritesLiveArticle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.pipeline.review(context.Background(), job.ID, publishReviewApprove, "ou_reviewer"); err != nil {
+	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "ou_reviewer", ""); err != nil {
 		t.Fatal(err)
 	}
 	published, err := env.store.byID(job.ID)
@@ -70,7 +70,7 @@ func TestRepairPublishedWechatTrailerRejectsUnstrippedRender(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.pipeline.review(context.Background(), job.ID, publishReviewApprove, "ou_reviewer"); err != nil {
+	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "ou_reviewer", ""); err != nil {
 		t.Fatal(err)
 	}
 	env.pipeline.render = func(ctx context.Context, title, source, blocksJSON string, isRepost bool) (publishRenderResult, error) {
@@ -89,7 +89,7 @@ func TestRepairPublishedWechatTrailerLeaksCoversMatchingJobs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.pipeline.review(context.Background(), job.ID, publishReviewApprove, "ou_reviewer"); err != nil {
+	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "ou_reviewer", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := env.store.updateIf(job.ID, func(publishJob) bool { return true }, func(j *publishJob) {
@@ -124,7 +124,7 @@ func TestRepairPublishedWechatTrailerHTTPRequiresAdminAndRewrites(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.pipeline.review(context.Background(), job.ID, publishReviewApprove, "ou_reviewer"); err != nil {
+	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "ou_reviewer", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := env.store.updateIf(job.ID, func(publishJob) bool { return true }, func(j *publishJob) {

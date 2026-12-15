@@ -163,7 +163,7 @@ func TestExternalCaptionsShortenedBeforePush(t *testing.T) {
 func TestCardRetryRebuildsDraftWhoseCaptionsPlatformBlocks(t *testing.T) {
 	retries := map[string]func(t *testing.T, env *publishTestEnv, job publishJob) string{
 		"卡片": func(t *testing.T, env *publishTestEnv, job publishJob) string {
-			out := env.pipeline.reviewCardAction(context.Background(), "ou_reviewer_1", "", mustDistributeValue(t, job, testToutiaoAccountID))
+			out := env.pipeline.reviewCardActionWithForm(context.Background(), "ou_reviewer_1", "", mustDistributeValue(t, job, testToutiaoAccountID), nil)
 			if out.toastType != "success" {
 				t.Fatalf("重新同步应受理：%+v", out)
 			}

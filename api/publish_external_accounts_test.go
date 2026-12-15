@@ -25,7 +25,7 @@ func TestExternalCardButtonPicksAccountFromJobTargets(t *testing.T) {
 		value["action"], value["job_id"] = feishuCardActionDistributeExternal, job.ID
 		value["distribution_version"] = publishExternalDistributionCardVersion(mustJob(t, env, job.ID))
 		raw, _ := json.Marshal(value)
-		return env.pipeline.reviewCardAction(context.Background(), "ou_reviewer_1", "", raw)
+		return env.pipeline.reviewCardActionWithForm(context.Background(), "ou_reviewer_1", "", raw, nil)
 	}
 	for name, value := range map[string]map[string]any{
 		"旧卡按位置":   {"slot": 0},

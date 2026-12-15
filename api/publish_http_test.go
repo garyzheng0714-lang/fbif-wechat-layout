@@ -142,7 +142,7 @@ func TestPublishLifecycleHTTPAcceptsEmptyRequestBody(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	if _, err := env.pipeline.review(context.Background(), job.ID, publishReviewApprove, "ou_reviewer"); err != nil {
+	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "ou_reviewer", ""); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
 
@@ -632,7 +632,7 @@ func TestPublishJobRestageCurrentDetachesForeignDraft(t *testing.T) {
 func TestPublishJobAbandonFailedClearsAlert(t *testing.T) {
 	env := newPublishTestEnv(t)
 	mux := newPublishTestMux(t, env)
-	job, _, err := env.store.create(testPublishSourceURL, testPublishSourceURL)
+	job, _, err := env.store.createSeeded(testPublishSourceURL, testPublishSourceURL, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -886,7 +886,7 @@ func TestPublishJobStoreConcurrentCreate(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			job, created, err := store.create(fmt.Sprintf("site:key-%d", i), "https://mp.weixin.qq.com/s/x")
+			job, created, err := store.createSeeded(fmt.Sprintf("site:key-%d", i), "https://mp.weixin.qq.com/s/x", nil)
 			if err != nil || !created {
 				t.Errorf("create %d: err=%v created=%v", i, err, created)
 				return

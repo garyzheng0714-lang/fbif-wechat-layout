@@ -14,14 +14,13 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"strings"
 )
 
 // currentFoodTalksTarget 当前服务指向的 FoodTalks 环境：test / production /
 // custom / unconfigured（口径与 readiness 的 foodTalksURLTarget 完全一致）。
 func currentFoodTalksTarget() string {
-	return foodTalksURLTarget(strings.TrimSpace(os.Getenv(foodTalksBaseURLEnv)))
+	return foodTalksURLTarget(foodTalksBaseURL())
 }
 
 // publishStagingTargetMismatch 校验任务锚点与当前环境是否一致。返回 nil 表示

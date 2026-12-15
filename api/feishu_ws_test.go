@@ -83,7 +83,7 @@ func TestFeishuWSEventParamsEmpty(t *testing.T) {
 	}
 	// 空参进业务段 → error toast「按钮数据不完整」，不触发任何审核动作。
 	env := newPublishTestEnv(t)
-	out := env.pipeline.reviewCardAction(context.Background(), "", "", nil)
+	out := env.pipeline.reviewCardActionWithForm(context.Background(), "", "", nil, nil)
 	if out.toastType != "error" || out.card != nil {
 		t.Fatalf("空参应回 error toast 且不带卡片，实际 %+v", out)
 	}

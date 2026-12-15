@@ -21,7 +21,7 @@ func TestPublishLifecycleCanUnpublishAndRepublishTheSameNews(t *testing.T) {
 	env.ft.mu.Lock()
 	env.ft.forbidPublish = false
 	env.ft.mu.Unlock()
-	approved, err := env.pipeline.review(context.Background(), job.ID, publishReviewApprove, "ou_reviewer")
+	approved, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "ou_reviewer", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestPublishLifecycleRejectsExpiredUnpublishWindow(t *testing.T) {
 	env.ft.mu.Lock()
 	env.ft.forbidPublish = false
 	env.ft.mu.Unlock()
-	if _, err := env.pipeline.review(context.Background(), job.ID, publishReviewApprove, "ou_reviewer"); err != nil {
+	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "ou_reviewer", ""); err != nil {
 		t.Fatal(err)
 	}
 	old := time.Now().UTC().Add(-9 * time.Hour)
@@ -154,7 +154,7 @@ func TestPublishLifecyclePolicyHelpersAndReconciliation(t *testing.T) {
 	env := newPublishTestEnv(t)
 	clock := time.Date(2026, 8, 4, 4, 0, 0, 0, time.UTC)
 	env.pipeline.now = func() time.Time { return clock }
-	job, _, err := env.store.create("site:reconcile", "https://example.test/reconcile")
+	job, _, err := env.store.createSeeded("site:reconcile", "https://example.test/reconcile", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +235,7 @@ func TestPublishLifecycleRequestGuards(t *testing.T) {
 	}
 
 	env := newPublishTestEnv(t)
-	job, _, err := env.store.create("site:lifecycle-guards", "https://example.test/guards")
+	job, _, err := env.store.createSeeded("site:lifecycle-guards", "https://example.test/guards", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

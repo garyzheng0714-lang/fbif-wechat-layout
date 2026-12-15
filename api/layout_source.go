@@ -24,7 +24,6 @@ import (
 	"log"
 	"mime"
 	"net/http"
-	"os"
 	"path"
 	"strings"
 	"time"
@@ -508,11 +507,11 @@ func (a *layoutAPI) prepareURL(ctx context.Context, req layoutRequest, view layo
 func prepareLayoutWord(ctx context.Context, fileName string, data []byte) ([]byte, int, *layoutError) {
 	docx := data
 	if len(data) >= len(ole2Magic) && bytes.Equal(data[:len(ole2Magic)], ole2Magic) {
-		loURL := strings.TrimSpace(os.Getenv("LIBREOFFICE_URL"))
+		loURL, loToken := libreOffice()
 		if loURL == "" {
 			return nil, 0, layoutErr(layoutErrDocConvertUnavailable)
 		}
-		converted, err := convertViaLibreOffice(ctx, loURL, strings.TrimSpace(os.Getenv("LIBREOFFICE_TOKEN")), data, fileName)
+		converted, err := convertViaLibreOffice(ctx, loURL, loToken, data, fileName)
 		if err != nil {
 			return nil, 0, layoutErr(layoutErrDocConvertFailed).withCause(err)
 		}

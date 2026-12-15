@@ -2,9 +2,9 @@ package main
 
 import (
 	"context"
+	"net/http"
 	"strings"
 	"testing"
-	"time"
 )
 
 // 网站表格照 table-renderer 的样子写（td 上 align、style、表头 strong，合并格子 colspan/rowspan 写在最前）。
@@ -61,11 +61,18 @@ func TestRiskBodyTextPlainArticleUnchanged(t *testing.T) {
 	}
 }
 
-// 文章线、投稿线送风险检查的都是 riskBodyText：文章线经 buildRiskUserInput，投稿线拿排好的成品。
+// 文章线、投稿线送风险检查的都是 riskBodyText：文章线经 aiAssessPublishRisk，投稿线拿排好的成品。
 func TestRiskBodyTextUsedByBothLines(t *testing.T) {
-	body, msg := buildRiskUserInput(publishJob{Title: "标题", ContentHTML: riskSampleHTML}, time.Now())
-	if body != riskBodyText(riskSampleHTML) || !strings.Contains(msg, "欧洲 | 60 | 6") {
-		t.Fatalf("文章线送审正文不是 riskBodyText：%q", body)
+	got := newAIStub(t, func() (int, string) { return http.StatusOK, "{}" })
+	_, _ = aiAssessPublishRisk(context.Background(), publishJob{Title: "标题", ContentHTML: riskSampleHTML})
+	var msg string
+	for _, in := range got.Input {
+		for _, c := range in.Content {
+			msg += c.Text
+		}
+	}
+	if !strings.Contains(msg, riskBodyText(riskSampleHTML)) || !strings.Contains(msg, "欧洲 | 60 | 6") {
+		t.Fatalf("文章线送审正文不是 riskBodyText：%q", msg)
 	}
 
 	env := newContribTestEnv(t)

@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 )
@@ -32,8 +31,7 @@ func handleImageUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Proxy to upload endpoint if configured
-	legacyURL := os.Getenv("WECHAT_UPLOAD_ENDPOINT")
+	legacyURL := wechatUploadEndpointAsIs()
 	if legacyURL != "" {
 		proxyReq, err := newUploadProxyRequest(r.Context(), legacyURL, r.URL.Path, r.Header.Get("Content-Type"), body)
 		if err != nil {
@@ -152,7 +150,7 @@ func ossUploadByBase64Images(ctx context.Context, images map[string]string) (map
 }
 
 func ossUploadPayload(ctx context.Context, payload map[string]any) (map[string]string, error) {
-	endpoint := strings.TrimSpace(os.Getenv("WECHAT_UPLOAD_ENDPOINT"))
+	endpoint := wechatUploadEndpoint()
 	if endpoint == "" {
 		return nil, errors.New("WECHAT_UPLOAD_ENDPOINT 未配置：图片转存不可用")
 	}

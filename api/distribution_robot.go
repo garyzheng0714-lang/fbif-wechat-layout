@@ -17,15 +17,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 )
 
 const (
-	distributionAPIURLEnv   = "DISTRIBUTION_API_URL"
-	distributionAPITokenEnv = "DISTRIBUTION_API_TOKEN"
-
 	// 写一篇草稿约 30 秒，排在别的操作后面最长 5 分钟。
 	distributionRobotTimeout     = 6 * time.Minute
 	distributionRobotMaxResponse = 1 << 20
@@ -42,10 +38,8 @@ func (c distributionRobotConfig) String() string {
 
 // loadDistributionRobotConfig 平台限制与存草稿都经它；错误信息只说缺哪个变量，绝不回显 token。
 func loadDistributionRobotConfig() (distributionRobotConfig, error) {
-	cfg := distributionRobotConfig{
-		BaseURL: strings.TrimRight(strings.TrimSpace(os.Getenv(distributionAPIURLEnv)), "/"),
-		Token:   strings.TrimSpace(os.Getenv(distributionAPITokenEnv)),
-	}
+	var cfg distributionRobotConfig
+	cfg.BaseURL, cfg.Token = distributionRobotSetting()
 	if cfg.BaseURL == "" {
 		return distributionRobotConfig{}, fmt.Errorf("分发工具未配置：缺少 %s", distributionAPIURLEnv)
 	}

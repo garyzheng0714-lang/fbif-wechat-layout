@@ -285,7 +285,7 @@ func assertStaleButtonsBlocked(t *testing.T, e *staleReviewTest, j publishJob) {
 	t.Helper()
 	p := e.env.pipeline
 	click := func(raw string) reviewCardOutcome {
-		return p.reviewCardAction(context.Background(), "ou_reviewer", "oc_flash_test", []byte(raw))
+		return p.reviewCardActionWithForm(context.Background(), "ou_reviewer", "oc_flash_test", []byte(raw), nil)
 	}
 	if out := click(`{"action":"flash_approve","flash_id":1,"version":1}`); out.toastType != "error" || !strings.Contains(out.toastContent, "不能发") {
 		t.Fatal(out.toastContent)

@@ -33,7 +33,7 @@ const (
 )
 
 func authUsersPath(rulesPath string) string {
-	if explicit := strings.TrimSpace(os.Getenv("AUTH_USERS_PATH")); explicit != "" {
+	if explicit := authUsersPathSetting(); explicit != "" {
 		return explicit
 	}
 	if strings.TrimSpace(rulesPath) != "" {
@@ -43,11 +43,8 @@ func authUsersPath(rulesPath string) string {
 }
 
 func authConfigFromEnvironment() (authConfig, error) {
-	config := authConfig{
-		FeishuAppID:   strings.TrimSpace(os.Getenv("FEISHU_LOGIN_APP_ID")),
-		FeishuSecret:  strings.TrimSpace(os.Getenv("FEISHU_LOGIN_APP_SECRET")),
-		SuperAdminIDs: parseAuthOpenIDList(os.Getenv("RULE_SUPER_ADMIN_OPEN_IDS")),
-	}
+	appID, appSecret := feishuLoginApp()
+	config := authConfig{FeishuAppID: appID, FeishuSecret: appSecret, SuperAdminIDs: ruleSuperAdminOpenIDs()}
 	if productionRuntime() && (config.FeishuAppID == "" || config.FeishuSecret == "" || feishuGrantRedirectURL() == "") {
 		return authConfig{}, errors.New("FEISHU_LOGIN_APP_ID、FEISHU_LOGIN_APP_SECRET 和 FEISHU_LOGIN_REDIRECT_URI 必须完整配置")
 	}
@@ -55,35 +52,6 @@ func authConfigFromEnvironment() (authConfig, error) {
 		return authConfig{}, errors.New("RULE_SUPER_ADMIN_OPEN_IDS 必须配置至少一个超级管理员")
 	}
 	return config, nil
-}
-
-// feishuGrantRedirectURL 是本人授权飞书的回调（https://域名/auth/feishu/fbif/qr-callback），要登记在飞书应用的重定向 URL 里。
-func feishuGrantRedirectURL() string {
-	return strings.TrimSpace(os.Getenv("FEISHU_LOGIN_REDIRECT_URI"))
-}
-
-func parseAuthOpenIDList(raw string) map[string]struct{} {
-	ids := make(map[string]struct{})
-	for _, item := range strings.FieldsFunc(raw, func(r rune) bool {
-		return r == ',' || r == ';' || r == '\n' || r == '\r' || r == '\t' || r == ' '
-	}) {
-		id := strings.TrimSpace(item)
-		if feishuOpenIDSafe(id) {
-			ids[id] = struct{}{}
-		}
-	}
-	return ids
-}
-
-// feishuGrantScopes 是本人授权时要的飞书权限（offline_access 由授权模板自动加）：搜、导出云文档，列审核群，
-// 知识库链接换算文档（wiki:node:read）。部署可用 FEISHU_LOGIN_SCOPES 整个换掉。
-func feishuGrantScopes() string {
-	if configured := strings.TrimSpace(os.Getenv("FEISHU_LOGIN_SCOPES")); configured != "" {
-		return configured
-	}
-	// im:chat:readonly 是飞书真实存在的权限名；此前误写作 im:chat:read（飞书无此权限，授权时被静默丢弃），
-	// 导致发布链路后台「审核群」列表始终读取失败。
-	return "drive:drive.search:readonly drive:export:readonly im:chat:readonly wiki:node:read"
 }
 
 // feishuAppFor：这个人用哪个飞书应用授权。只有 FBIF 飞书登录的人能授权（本项目只有 FBIF 的飞书应用）：
@@ -136,7 +104,7 @@ func newRuntimeAuthService(ctx context.Context, rulesPath string) (*authService,
 			RedirectURL: feishuGrantRedirectURL(),
 		}},
 		Scopes:  feishuGrantScopes(),
-		SealKey: os.Getenv("SSO_TOKEN_KEY"),
+		SealKey: ssoTokenKey(),
 		File:    filepath.Join(stateDir, "feishu-grants.json"),
 		Who:     grantWho,
 		Check:   service.checkGrant,

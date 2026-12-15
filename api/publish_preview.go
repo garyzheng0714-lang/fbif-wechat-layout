@@ -23,22 +23,9 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 )
-
-// defaultPublishPreviewBaseURL 生产站点域名。取值顺序：WECHAT_UPLOAD_ORIGIN（deploy.yml
-// 已写死为本站生产域名）→ 本常量兜底——不新增平行 env（最少新概念）。
-const defaultPublishPreviewBaseURL = "https://fbifmp-layout.foodtalks.cn"
-
-// publishPreviewBaseURL 预览链接的站点前缀（飞书卡片按钮等外发场景用）。
-func publishPreviewBaseURL() string {
-	if v := strings.TrimRight(strings.TrimSpace(os.Getenv("WECHAT_UPLOAD_ORIGIN")), "/"); v != "" {
-		return v
-	}
-	return defaultPublishPreviewBaseURL
-}
 
 // publishPreviewSig 预览签名（linkSignature）。规则后台不再有共享密码；未配置时返回空串，端点侧 503。
 func publishPreviewSig(jobID int64) string {

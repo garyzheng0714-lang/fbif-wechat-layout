@@ -28,3 +28,9 @@ func TestEditorialPromptAssembly(t *testing.T) {
 		}
 	}
 }
+
+// editorialTagVocab 完整词表（含 tag_id），测试断言用；和提示词同一次加载。
+func editorialTagVocab() []editorialTag {
+	editorialOnce.Do(editorialInit)
+	return editorialTags
+}

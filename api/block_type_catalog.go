@@ -22,16 +22,6 @@ import (
 // 新增区块类型 = 在 blockTypeCatalog() 加一条 + 跑 npm run gen:blocks（+ 在各渠道渲染器补 type→html_lines），
 // 启动校验兜底。运营在规则后台按 schema 自动生成的表单填字段，不写代码。
 
-// blockFieldType 是字段控件类型的白名单。新增类型需同步前端控件映射与 validateBottomBlocksField。
-func isAllowedBlockFieldType(t string) bool {
-	switch t {
-	case "text", "longText", "number", "color", "image", "select", "switch", "html_lines", "rich_text":
-		return true
-	default:
-		return false
-	}
-}
-
 type blockFieldOption struct {
 	Value string
 	Label string
@@ -40,7 +30,7 @@ type blockFieldOption struct {
 type blockField struct {
 	Key     string
 	Label   string
-	Type    string // 见 isAllowedBlockFieldType
+	Type    string // 白名单见 block_type_catalog_test.go 的 isAllowedBlockFieldType
 	Default any
 	Tooltip string
 	Min     *int // 仅 number

@@ -9,8 +9,6 @@ import (
 	"strings"
 )
 
-const runtimeEnvironmentEnv = "ENV"
-
 // generatedArtifactsStatus 只暴露部署验收需要的布尔状态，不泄露服务器路径。
 // “hash_matches”在这里表示 committed 字节与当前 Go 真相源生成结果完全一致。
 type generatedArtifactsStatus struct {
@@ -23,10 +21,6 @@ type generatedArtifactsStatus struct {
 func (s generatedArtifactsStatus) ready() bool {
 	return s.RegistryPresent && s.RegistryHashMatches &&
 		s.BlockRegistryPresent && s.BlockRegistryHashMatches
-}
-
-func productionRuntime() bool {
-	return strings.EqualFold(strings.TrimSpace(os.Getenv(runtimeEnvironmentEnv)), "production")
 }
 
 func inspectGeneratedArtifact(path, expected string) (present, matches bool) {

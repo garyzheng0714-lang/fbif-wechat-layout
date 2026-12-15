@@ -182,9 +182,3 @@ func (l *layoutLimiter) allowWechatFetch() *layoutError {
 	}
 	return nil
 }
-
-func (l *layoutLimiter) runningFor(caller string) int {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.running[caller]
-}
