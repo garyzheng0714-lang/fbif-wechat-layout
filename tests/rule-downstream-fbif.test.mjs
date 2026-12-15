@@ -2,14 +2,9 @@
 // 【服务端覆盖的识别正则】并驱动输出（非只回退 const）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { installRenderGlobals } from './helpers/render-env.mjs';
 
-const storage = { getItem() { return null; }, setItem() {}, removeItem() {} };
-globalThis.window = {
-  __APP_BUILD_INFO: { build: 'test' },
-  localStorage: storage,
-};
-globalThis.localStorage = storage;
-globalThis.fetch = async () => ({ ok: false, text: async () => '' });
+installRenderGlobals();
 
 const fbif = (await import('../public/js/templates/fbif.js?fbifdownstream=' + Date.now())).default;
 const { createRenderContext } = await import('../public/js/render-context.js');

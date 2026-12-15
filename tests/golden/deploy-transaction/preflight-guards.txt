@@ -21,8 +21,8 @@ python3 /var/www/.fbif-layout-releases/harness-0001/validate-env.py --overlay /e
 python3 /var/www/.fbif-layout-releases/harness-0001/validate-env.py --overlay /etc/fbif-hub/env/layout.env /var/www/.fbif-layout-releases/harness-0001/config/env-schema.json api_publish /var/www/api/publish.env
 python3 /var/www/.fbif-layout-releases/harness-0001/validate-env.py --overlay /etc/fbif-hub/env/render.env /var/www/.fbif-layout-releases/harness-0001/config/env-schema.json render /var/www/.fbif-layout-releases/harness-0001/render.env
 -- stdout
-env validation ok [api_managed]: 15 variables, overlay /etc/fbif-hub/env/layout.env: 38 variables
-env validation ok [api_publish]: 17 variables, overlay /etc/fbif-hub/env/layout.env: 38 variables
+env validation ok [api_managed]: 15 variables, overlay /etc/fbif-hub/env/layout.env: 37 variables
+env validation ok [api_publish]: 17 variables, overlay /etc/fbif-hub/env/layout.env: 37 variables
 env validation ok [render]: 7 variables, overlay /etc/fbif-hub/env/render.env: 1 variables
 -- stderr
 deploy transaction: staged API env must start with DEPLOYMENT_WRITES_PAUSED=1
@@ -49,8 +49,8 @@ python3 /var/www/.fbif-layout-releases/harness-0001/validate-env.py --overlay /e
 python3 /var/www/.fbif-layout-releases/harness-0001/validate-env.py --overlay /etc/fbif-hub/env/layout.env /var/www/.fbif-layout-releases/harness-0001/config/env-schema.json api_publish /var/www/api/publish.env
 python3 /var/www/.fbif-layout-releases/harness-0001/validate-env.py --overlay /etc/fbif-hub/env/render.env /var/www/.fbif-layout-releases/harness-0001/config/env-schema.json render /var/www/.fbif-layout-releases/harness-0001/render.env
 -- stdout
-env validation ok [api_managed]: 15 variables, overlay /etc/fbif-hub/env/layout.env: 38 variables
-env validation ok [api_publish]: 17 variables, overlay /etc/fbif-hub/env/layout.env: 38 variables
+env validation ok [api_managed]: 15 variables, overlay /etc/fbif-hub/env/layout.env: 37 variables
+env validation ok [api_publish]: 17 variables, overlay /etc/fbif-hub/env/layout.env: 37 variables
 env validation ok [render]: 7 variables, overlay /etc/fbif-hub/env/render.env: 1 variables
 -- stderr
 deploy transaction: staged API env must declare ENV=production
@@ -140,7 +140,7 @@ systemctl show --property=EnvironmentFiles --value fbif-render
 python3 /var/www/.fbif-layout-releases/harness-0001/validate-env.py --overlay /etc/fbif-hub/env/layout.env /var/www/.fbif-layout-releases/harness-0001/config/env-schema.json api_managed /var/www/.fbif-layout-releases/harness-0001/api.env
 python3 /var/www/.fbif-layout-releases/harness-0001/validate-env.py --overlay /etc/fbif-hub/env/layout.env /var/www/.fbif-layout-releases/harness-0001/config/env-schema.json api_publish /var/www/api/publish.env
 -- stdout
-env validation ok [api_managed]: 15 variables, overlay /etc/fbif-hub/env/layout.env: 38 variables
+env validation ok [api_managed]: 15 variables, overlay /etc/fbif-hub/env/layout.env: 37 variables
 -- stderr
 env validation failed [api_publish]: missing or empty required variables: DISTRIBUTION_API_URL, FEISHU_APP_ID, FEISHU_CALLBACK_MODE, FEISHU_REVIEWER_OPEN_IDS, FEISHU_REVIEW_CHAT_ID, FOODTALKS_ADMIN_ARTICLE_URL, FOODTALKS_CATEGORY_IDS, FOODTALKS_EXPECTED_TARGET, FOODTALKS_FRONT_URL, HUB_BUNDLE_URL, PUBLISH_MONITOR_FEISHU_USER_ID, WECHAT_UPLOAD_ENDPOINT
 == 人用界面那段 nginx 没装: preflight -> exit 1

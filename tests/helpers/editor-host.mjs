@@ -5,7 +5,7 @@
 // 测试能控制的假货，引擎和模板一行不改。
 //
 // 用法：
-//   import { openEditor, network, clipboard, deferred, settle } from './helpers/editor-host.mjs';
+//   import { openEditor, network, clipboard, deferred, tick } from './helpers/editor-host.mjs';
 //   const editor = openEditor(template);         // 每次都是一页新的编辑器
 //   editor.api.handleText('……');                 // 引擎返回的操作
 //   editor.state().copy.tone                     // 界面状态（字段见 initialChromeState()）
@@ -18,47 +18,19 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseHTML } from 'linkedom';
 import { DOMParser as XmldomParser } from '@xmldom/xmldom';
 import JSZip from 'jszip';
+import { deferred } from './async.mjs';
+import { memoryStorage } from './browser.mjs';
+
+export { deferred, flush, tick, waitFor } from './async.mjs';
 
 export const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'public');
 export const ORIGIN = 'https://layout.test';
 // 公众号复制末尾那段零高度光标段（engine.js withPasteTail）。
 export const PASTE_TAIL = '<p style="margin:0;padding:0;line-height:0;font-size:0;min-height:0;height:0;"><br/></p>';
 
-export function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
-  return { promise, resolve, reject };
-}
-
-export function settle(ms = 0) {
-  return new Promise(resolve => setTimeout(resolve, ms));
-}
-
-// 等到 check() 为真（最多 timeout 毫秒），引擎里有 setTimeout 的步骤用它等，不猜要等多久。
-export async function waitFor(check, { timeout = 3000, message = '等待超时' } = {}) {
-  const start = Date.now();
-  while (!check()) {
-    if (Date.now() - start > timeout) throw new Error(message);
-    await settle(5);
-  }
-}
-
-// 等微任务和 setTimeout(0) 都跑完：引擎里 await 链较长，多转几轮。
-export async function flush(rounds = 5) {
-  for (let i = 0; i < rounds; i++) await settle(0);
-}
 
 // ---- 存储（localStorage / sessionStorage 同一份，测试间可清） ----
-const store = new Map();
-export const storage = {
-  getItem: key => (store.has(key) ? store.get(key) : null),
-  setItem: (key, value) => { store.set(key, String(value)); },
-  removeItem: key => { store.delete(key); },
-  clear: () => { store.clear(); },
-  key: index => [...store.keys()][index] ?? null,
-  get length() { return store.size; },
-};
+export const storage = memoryStorage();
 
 // ---- 网络：先按测试登记的路由答，没登记的照 public/ 里的文件答 ----
 // route(match, handler)：match 是网址前缀或 (url, init) => boolean；handler 返回 Response（可以是 Promise）。
@@ -282,9 +254,17 @@ function installFakeCanvas(window) {
 // 页面上只有引擎要的两个容器：预览滚动区和预览正文。界面其余部分归编辑器（React），不在这里。
 const PAGE_HTML = '<!doctype html><html><body><div id="previewScroll"><div id="contentArea"></div></div></body></html>';
 
+// linkedom 的 window 写到哪个属性都落在同一个进程全局上：上一页的 windowProps 和引擎写的 window._*
+// （本篇规则、页脚开关、文章信息）不删就带进下一页。
+let pageProps = [];
+const PROCESS_GLOBALS = new Set(['__filename', '__dirname']);
+
 export function openPage({ url = '/mp/fbif', windowProps = {} } = {}) {
   globalThis.location = new URL(url, ORIGIN);
   const { window, document } = parseHTML(PAGE_HTML);
+  const stale = Object.keys(window).filter(key => key.startsWith('_') && !PROCESS_GLOBALS.has(key));
+  for (const key of [...pageProps, ...stale]) delete window[key];
+  pageProps = Object.keys(windowProps);
   installFakeCanvas(window);
   // linkedom 的输入框不能选中、页面也不认 execCommand：复制 HTML 的同步路径照浏览器拒绝时处理，落到 writeText。
   window.HTMLTextAreaElement.prototype.select ??= function select() {};
@@ -337,12 +317,16 @@ export function createHost(page, { engineConfig = {} } = {}) {
 }
 
 // 开一页新的编辑器并把引擎接上。返回 api 就是 initApp 给编辑器的那套操作。
+// 上一个用例开的编辑器在 resetWorld 时关掉（作废在途工作），它的后台任务不会写进下一个用例共用的存储。
+const openEditors = [];
+
 export function openEditor(template, options = {}) {
   const page = openPage(options);
   const host = createHost(page, options);
   if (options.state) host.set(options.state);
   host.changes.length = 0;
   const api = editorSession.initApp(template, host);
+  openEditors.push(api);
   const events = [];
   for (const name of [
     'fbif:article-input-started',
@@ -466,6 +450,7 @@ for (const name of ['log', 'info', 'warn', 'error']) console[name] = () => {};
 
 // 每个测试开头调一次：清掉存储、网络路由、剪贴板、图片和规则相关的全局。
 export function resetWorld() {
+  openEditors.splice(0).forEach(api => api.destroy());
   storage.clear();
   network.reset();
   clipboard.reset();

@@ -11,63 +11,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import { DOMParser as XmldomParser } from '@xmldom/xmldom';
-import JSZip from 'jszip';
+import { boldPara, imgPara, para, tableCell, tablePara, textPara } from './helpers/docx-paragraphs.mjs';
+import { installDocxGlobals, installRenderGlobals } from './helpers/render-env.mjs';
 
-const storage = { getItem() { return null; }, setItem() {}, removeItem() {} };
-
-class DOMParserShim {
-  parseFromString(xml, type) {
-    const doc = new XmldomParser().parseFromString(xml, type);
-    doc.querySelectorAll = (selector) => Array.from(doc.getElementsByTagName(selector));
-    return doc;
-  }
-}
-
-globalThis.DOMParser = DOMParserShim;
-globalThis.JSZip = JSZip;
-globalThis.window = { __APP_BUILD_INFO: { build: 'test' }, localStorage: storage };
-globalThis.localStorage = storage;
-globalThis.fetch = async () => ({ ok: false, text: async () => '' });
-globalThis.URL.createObjectURL = (blob) => 'blob:test/' + (blob && blob.size || 0);
+installDocxGlobals();
+installRenderGlobals();
 
 const { parseDocx } = await import('../public/js/parser.js?ftdocx=' + Date.now());
 const template = (await import('../public/js/templates/foodtalks-site.js?ftdocx=' + Date.now())).default;
 const { createRenderContext } = await import('../public/js/render-context.js');
 // 网站排版配置经 RenderContext 交给模板（编辑器、发布流水线、排版接口同一个入口）。
 const siteContext = engineConfig => createRenderContext({ engineConfig });
-
-// parser.buildParagraph 产出的段落对象形状（含共享分类层读取的全部 docx meta）。
-function para(overrides = {}) {
-  return {
-    runs: [], text: '', isEmpty: false, hasImg: false, align: 'left',
-    isList: false, styleId: '', styleName: '', styleChain: [],
-    contextualSpacing: false, spacing: {}, hasOutlineLevel: false,
-    hasHeadingStyle: false, hasHL: false, allBold: false, fontSizes: [],
-    ...overrides,
-  };
-}
-
-function imgPara(file, w = '100%', aspect = 0, afterRuns = []) {
-  const runs = [{ type: 'img', file, w, aspect }, ...afterRuns];
-  return para({
-    runs,
-    text: afterRuns.filter(r => r.type !== 'img').map(r => r.text || '').join(''),
-    hasImg: true,
-  });
-}
-
-function txtPara(text, extra = {}) {
-  return para({ runs: [{ type: 'txt', text }], text, ...extra });
-}
-
-function boldPara(text, extra = {}) {
-  return txtPara(text, {
-    runs: [{ type: 'txt', text, bold: true }],
-    allBold: true,
-    ...extra,
-  });
-}
 
 function seriesDocxConfig(extra = {}) {
   const base = {
@@ -117,9 +71,9 @@ test('网站 DOCX：真 Word 标题样式在场时，整段加粗强调句不升
   // 样式，整段加粗只是强调；skipHeadingPromote 只在 DOCX 分类口打标，URL 导入不受影响。
   const result = template.processDocx({
     paragraphs: [
-      txtPara('正文第一段，铺垫内容，以句号结尾。'),
-      txtPara('太阳王的密使', { hasHeadingStyle: true }),
-      txtPara('小节内容若干，以句号结尾。'),
+      textPara('正文第一段，铺垫内容，以句号结尾。'),
+      textPara('太阳王的密使', { hasHeadingStyle: true }),
+      textPara('小节内容若干，以句号结尾。'),
       boldPara('更残酷的事实是什么呢？'),
     ],
     imgCache: {},
@@ -135,9 +89,9 @@ test('网站 DOCX：真 Word 标题样式在场时，整段加粗强调句不升
 test('网站 DOCX：零标题样式文档的加粗短句启发式照旧升级（不回归）', () => {
   const result = template.processDocx({
     paragraphs: [
-      txtPara('正文第一段，铺垫内容，以句号结尾。'),
+      textPara('正文第一段，铺垫内容，以句号结尾。'),
       boldPara('2个外行，教美国人喝茶'),
-      txtPara('小节内容若干，以句号结尾。'),
+      textPara('小节内容若干，以句号结尾。'),
     ],
     imgCache: {},
     context: siteContext({}),
@@ -180,9 +134,9 @@ test('网站什么是系列 DOCX：短摘要进入摘要字段并从正文移除
   const summary = '少用即环保，以年消耗1000吨塑料测算，可减少约692.0吨碳排放';
   const result = template.processDocx({
     paragraphs: [
-      txtPara(summary),
+      textPara(summary),
       imgPara('head.jpeg', '96%', 1.333, [{ type: 'txt', text: '盛放食品的塑料托盒' }]),
-      txtPara('正文第一段。'),
+      textPara('正文第一段。'),
     ],
     imgCache: { 'head.jpeg': 'blob:head' },
     context: siteContext(seriesDocxConfig()),
@@ -198,7 +152,7 @@ test('网站默认 DOCX：未配置系列摘要参数时不自动消费首段', 
   // WHY：红线是不同网站账号规则分开；ft-default 不应因为 ft-series 的 DOCX 摘要规则改变输出。
   const summary = '少用即环保，以年消耗1000吨塑料测算，可减少约692.0吨碳排放';
   const result = template.processDocx({
-    paragraphs: [txtPara(summary), imgPara('head.jpeg', '96%', 1.333)],
+    paragraphs: [textPara(summary), imgPara('head.jpeg', '96%', 1.333)],
     imgCache: { 'head.jpeg': 'blob:head' },
     context: siteContext({ modules: { fbif_footer: { enabled: false } } }),
     isRepost: false,
@@ -214,12 +168,12 @@ test('网站什么是系列 DOCX：目录空段后的一、标题不再被当成
   const heading = '一、食品包装为什么需要“轻量化”方案？';
   const result = template.processDocx({
     paragraphs: [
-      txtPara('目录', { runs: [{ type: 'txt', text: '目录', bold: true }], allBold: true }),
-      txtPara(heading),
-      txtPara('二、什么是上海艾录微发泡片材？'),
+      textPara('目录', { runs: [{ type: 'txt', text: '目录', bold: true }], allBold: true }),
+      textPara(heading),
+      textPara('二、什么是上海艾录微发泡片材？'),
       para({ isEmpty: true }),
-      txtPara(heading, { runs: [{ type: 'txt', text: heading, bold: true }], allBold: true }),
-      txtPara('正文第一段。'),
+      textPara(heading, { runs: [{ type: 'txt', text: heading, bold: true }], allBold: true }),
+      textPara('正文第一段。'),
     ],
     imgCache: {},
     context: siteContext(seriesDocxConfig()),
@@ -235,10 +189,10 @@ test('网站什么是系列 DOCX：摘要提取不得把目录当摘要吃掉', 
   // WHY：摘要提取发生在目录标记前；“目录”是普通加粗段且后文常有图片，不能被短文本规则误吞。
   const result = template.processDocx({
     paragraphs: [
-      txtPara('目录', { runs: [{ type: 'txt', text: '目录', bold: true }], allBold: true }),
-      txtPara('一、食品包装为什么需要“轻量化”方案？'),
+      textPara('目录', { runs: [{ type: 'txt', text: '目录', bold: true }], allBold: true }),
+      textPara('一、食品包装为什么需要“轻量化”方案？'),
       para({ isEmpty: true }),
-      txtPara('一、食品包装为什么需要“轻量化”方案？', { runs: [{ type: 'txt', text: '一、食品包装为什么需要“轻量化”方案？', bold: true }], allBold: true }),
+      textPara('一、食品包装为什么需要“轻量化”方案？', { runs: [{ type: 'txt', text: '一、食品包装为什么需要“轻量化”方案？', bold: true }], allBold: true }),
       imgPara('p.jpeg', '96%', 1.333, [{ type: 'txt', text: '配图说明' }]),
     ],
     imgCache: { 'p.jpeg': 'blob:p' },
@@ -256,8 +210,8 @@ test('网站什么是系列 DOCX：同段图片说明保留为图注，下一段
   const result = template.processDocx({
     paragraphs: [
       imgPara('esg.jpeg', '52%', 1, [{ type: 'txt', text: 'ESG标识' }]),
-      txtPara('图片来源：小红书@ESG绿色主义'),
-      txtPara('正文第一段。'),
+      textPara('图片来源：小红书@ESG绿色主义'),
+      textPara('正文第一段。'),
     ],
     imgCache: { 'esg.jpeg': 'blob:esg' },
     context: siteContext(seriesDocxConfig()),
@@ -290,9 +244,9 @@ test('网站 DOCX：剥离首个「作者：」行之前的前置材料（与公
   // WHY：红线#12——首个「作者：」行是正文起点，其前的编辑前置材料默认不显示。
   const result = template.processDocx({
     paragraphs: [
-      txtPara('【编辑前置材料：选题会记录，请勿外传】'),
-      txtPara('作者：张三'),
-      txtPara('这是正文第一段。'),
+      textPara('【编辑前置材料：选题会记录，请勿外传】'),
+      textPara('作者：张三'),
+      textPara('这是正文第一段。'),
     ],
     imgCache: {},
     context: siteContext({}),
@@ -308,10 +262,10 @@ test('网站 DOCX：参考来源仍由网站行为层按 [n] 口径识别（口�
   // 那套对 8 篇基石调过的更保守规则（只认 [n]/— 行），不切换成公众号更宽的规则。
   const result = template.processDocx({
     paragraphs: [
-      txtPara('正文段落。'),
-      txtPara('参考来源：'),
-      txtPara('[1] 某篇论文标题. 2020.'),
-      txtPara('[2] 另一篇. 2021.'),
+      textPara('正文段落。'),
+      textPara('参考来源：'),
+      textPara('[1] 某篇论文标题. 2020.'),
+      textPara('[2] 另一篇. 2021.'),
     ],
     imgCache: {},
     context: siteContext({ muted_color: '#888888' }),
@@ -590,17 +544,13 @@ test('网站页脚库：BD 名片片段使用传入的素材引用渲染，支�
 // ---- 统一表格样式（网站渲染：本就 inline-style，与公众号物理隔离各写各的 renderTable） ----
 // WHY：网站渠道也要支持表格，默认样式与公众号同一套（蓝底白字表头 + 浅灰网格线 = 统一），
 // 但渲染函数物理隔离；样式读扁平 config 键，缺省降级与服务端 defaultRuleConfig 逐字一致。
-function tablePara(rows, colWidths = []) {
-  return para({ type: 'table', rows, colWidths, isEmpty: false });
-}
-const stcell = (text, header = false) => ({ runs: [{ type: 'txt', text }], header });
 
 test('网站 DOCX 表格渲成 inline-style <table>（默认与公众号同一套蓝底白字）', () => {
   const result = template.processDocx({
     paragraphs: [
       tablePara([
-        [stcell('产品名称', true), stcell('价格', true)],
-        [stcell('话梅'), stcell('¥11.9')],
+        [tableCell('产品名称', true), tableCell('价格', true)],
+        [tableCell('话梅'), tableCell('¥11.9')],
       ]),
     ],
     imgCache: {},
@@ -621,8 +571,8 @@ test('网站默认 DOCX 表格保留 Word colWidths（共享底层能力）', ()
   const result = template.processDocx({
     paragraphs: [
       tablePara([
-        [stcell('图片', true), stcell('渠道', true), stcell('名称', true), stcell('供货商', true)],
-        [imgCell('p1.png'), stcell('几多全'), stcell('咸蛋黄香脆鱼皮110g'), stcell('安徽灵猫食品有限公司')],
+        [tableCell('图片', true), tableCell('渠道', true), tableCell('名称', true), tableCell('供货商', true)],
+        [imgCell('p1.png'), tableCell('几多全'), tableCell('咸蛋黄香脆鱼皮110g'), tableCell('安徽灵猫食品有限公司')],
       ], [1305, 1485, 2205, 3285]),
     ],
     imgCache: { 'p1.png': 'blob:p1' },
@@ -644,8 +594,8 @@ test('网站表格图片按 Word 显示宽度渲染（width 属性+style 双写�
   const imgCell = (file, wpx) => ({ runs: [{ type: 'img', file, w: '12%', aspect: 1, wpx }], header: false });
   const result = template.processDocx({
     paragraphs: [tablePara([
-      [imgCell('p1.png', 96), stcell('几多全')],
-      [imgCell('p2.png', 0), stcell('金粒门')], // wpx 缺失/为 0 → 维持原输出形态
+      [imgCell('p1.png', 96), tableCell('几多全')],
+      [imgCell('p2.png', 0), tableCell('金粒门')], // wpx 缺失/为 0 → 维持原输出形态
     ])],
     imgCache: { 'p1.png': 'blob:p1', 'p2.png': 'blob:p2' },
     context: siteContext({}),
@@ -660,7 +610,7 @@ test('网站表格图片按 Word 显示宽度渲染（width 属性+style 双写�
 
 test('网站表格 td 带 align 等存活属性（CMS 剥 td 样式后居中不丢）', () => {
   const result = template.processDocx({
-    paragraphs: [tablePara([[stcell('h', true)], [stcell('x')]])],
+    paragraphs: [tablePara([[tableCell('h', true)], [tableCell('x')]])],
     imgCache: {},
     context: siteContext({}),
     isRepost: false,
@@ -673,7 +623,7 @@ test('网站表格 td 带 align 等存活属性（CMS 剥 td 样式后居中不�
 
 test('网站表格样式可被规则后台 config 覆盖（红线：不可写死）', () => {
   const result = template.processDocx({
-    paragraphs: [tablePara([[stcell('h', true)], [stcell('x')]])],
+    paragraphs: [tablePara([[tableCell('h', true)], [tableCell('x')]])],
     imgCache: {},
     context: siteContext({ table_header_bg: '#123456', table_border_color: '#abcdef', table_font_size: '18' }),
     isRepost: false,
@@ -688,8 +638,8 @@ test('网站 DOCX 表格单元格内图片渲成 inline <img>（src 注入；空
   const imgCell = (file) => ({ runs: [{ type: 'img', file, w: '80%' }], header: false });
   const result = template.processDocx({
     paragraphs: [tablePara([
-      [imgCell('p1.png'), stcell('话梅')],
-      [imgCell('missing.png'), stcell('芒果干')],
+      [imgCell('p1.png'), tableCell('话梅')],
+      [imgCell('missing.png'), tableCell('芒果干')],
     ])],
     imgCache: { 'p1.png': 'blob:p1' }, // missing.png 不在缓存 → 空 src
     context: siteContext({}),
@@ -723,10 +673,10 @@ test('网站 DOCX：带标题样式的「参考来源：」仍渲染成 #888 灰
   // 导致参考区块丢失 #888 灰色口径、[n] 降级黑色正文。此前无测试覆盖，回归零捕获。
   const result = template.processDocx({
     paragraphs: [
-      txtPara('正文段落。'),
-      txtPara('参考来源：', { hasHeadingStyle: true }),   // 带标题样式
-      txtPara('[1] 某篇论文. 2020.'),
-      txtPara('[2] 另一篇. 2021.'),
+      textPara('正文段落。'),
+      textPara('参考来源：', { hasHeadingStyle: true }),   // 带标题样式
+      textPara('[1] 某篇论文. 2020.'),
+      textPara('[2] 另一篇. 2021.'),
     ],
     imgCache: {},
     context: siteContext({ muted_color: '#888888' }),
@@ -743,9 +693,9 @@ test('网站 DOCX：标题口径——outlineLvl 与中文「标题N」样式段
   // 扩大的口径，防未来误改（规则九）。注意：纯正文不得误升标题。
   const result = template.processDocx({
     paragraphs: [
-      txtPara('作者：张三'),
-      txtPara('用大纲级别的小节标题', { hasOutlineLevel: true }),
-      txtPara('这是普通正文，不该升标题。'),
+      textPara('作者：张三'),
+      textPara('用大纲级别的小节标题', { hasOutlineLevel: true }),
+      textPara('这是普通正文，不该升标题。'),
     ],
     imgCache: {},
     context: siteContext({}),
@@ -760,9 +710,9 @@ test('网站 DOCX：标题口径——outlineLvl 与中文「标题N」样式段
 test('网站 DOCX：空作者名「作者：」也剥离其前置材料（红线#12）', () => {
   const result = template.processDocx({
     paragraphs: [
-      txtPara('【编辑前置材料勿外传】'),
-      txtPara('作者：'),
-      txtPara('正文第一段。'),
+      textPara('【编辑前置材料勿外传】'),
+      textPara('作者：'),
+      textPara('正文第一段。'),
     ],
     imgCache: {},
     context: siteContext({}),
@@ -928,7 +878,7 @@ test('网站什么是系列 DOCX：上海艾录 6/15 反馈回归', () => {
   // 宽度、相关阅读/联系区空行、联系区误升标题、参考来源标题、文末图源/作者样式。
   // 这些只能在 ft-series 网站规则下生效，不能靠全局图片/标题规则兜底。
   const bold = boldPara;
-  const center = (text) => txtPara(text, { align: 'center' });
+  const center = (text) => textPara(text, { align: 'center' });
   const link = (text, href) => para({
     runs: [{ type: 'link', text, href }],
     text,
@@ -939,18 +889,18 @@ test('网站什么是系列 DOCX：上海艾录 6/15 反馈回归', () => {
     paragraphs: [
       bold('三、为什么选择上海艾录微发泡片材？'),
       bold('（一）工艺优化，确保食品安全及包装表现'),
-      txtPara('通过工艺调试，上海艾录成功掌控了材料中气孔尺寸的一致性。'),
+      textPara('通过工艺调试，上海艾录成功掌控了材料中气孔尺寸的一致性。'),
       blank(),
       imgPara('foam.jpeg', '96%', 2.69, [{ type: 'txt', text: '发泡后，原本透明或半透明的PP片材会呈现乳白色效果' }]),
       bold('（二）减少材料用量，降低采购成本'),
-      txtPara('相较传统实体塑料片材方案，上海艾录的微发泡片材单位面积的塑料用量可减少10%~30%。'),
+      textPara('相较传统实体塑料片材方案，上海艾录的微发泡片材单位面积的塑料用量可减少10%~30%。'),
       blank(),
 
       bold('四、关于上海艾录'),
       imgPara('logo.png', '52%', 1.5075, [{ type: 'txt', text: '上海艾录Logo' }]),
-      txtPara('上海艾录包装股份有限公司成立于2006年。'),
+      textPara('上海艾录包装股份有限公司成立于2006年。'),
       blank(),
-      txtPara('相关阅读：'),
+      textPara('相关阅读：'),
       link('深耕纸包装20年，储备上万种不同纸样材料的上海艾录是谁？', 'https://www.foodtalks.cn/news/53261'),
       link('对看不见的微型塑料说不，什么是上海艾录无塑膜纸基包装？', 'https://www.foodtalks.cn/news/50502'),
       link('纸包装不加塑料，也能防氧防潮？什么是上海艾录ESpeed™ Aishield？', 'https://www.foodtalks.cn/news/61922'),
@@ -958,11 +908,11 @@ test('网站什么是系列 DOCX：上海艾录 6/15 反馈回归', () => {
 
       bold('五、联系上海艾录'),
       bold('上海艾录包装股份有限公司'),
-      txtPara('地址1：总部生产基地'),
-      txtPara('上海市金山区漕廊公路3588号'),
+      textPara('地址1：总部生产基地'),
+      textPara('上海市金山区漕廊公路3588号'),
       blank(),
-      txtPara('电话：+86 021-57293030'),
-      txtPara('官网：http://www.ailugroup.com/'),
+      textPara('电话：+86 021-57293030'),
+      textPara('官网：http://www.ailugroup.com/'),
       blank(),
       bold('微信公众号'),
       imgPara('wechat.png', '26%', 1),
@@ -971,19 +921,19 @@ test('网站什么是系列 DOCX：上海艾录 6/15 反馈回归', () => {
       bold('商务合作对接人联系方式'),
       bold('彭辉'),
       bold('上海艾录快消包装销售负责人'),
-      txtPara('邮箱：jessicapeng@ailugroup.com'),
-      txtPara('手机号：+86 186-2111-4182'),
+      textPara('邮箱：jessicapeng@ailugroup.com'),
+      textPara('手机号：+86 186-2111-4182'),
       imgPara('bdqr.png', '26%', 1),
       center('（添加请备注：姓名 公司 职位）'),
 
       bold('六、参考来源'),
-      txtPara('[1] 中国包装联合会塑料包装分会（2026），《关于塑料包装制品企业成本合理传导的倡议书》'),
-      txtPara('[2] 中国蒙牛乳业有限公司（2024），《环境目标进展》'),
-      txtPara('[3] 中塑在线：中国塑料城指数'),
-      txtPara('[4] Guang-hong Hu, Wang Yue (2012), Microcellular Foam Injection Molding Process'),
+      textPara('[1] 中国包装联合会塑料包装分会（2026），《关于塑料包装制品企业成本合理传导的倡议书》'),
+      textPara('[2] 中国蒙牛乳业有限公司（2024），《环境目标进展》'),
+      textPara('[3] 中塑在线：中国塑料城指数'),
+      textPara('[4] Guang-hong Hu, Wang Yue (2012), Microcellular Foam Injection Molding Process'),
       blank(),
-      txtPara('本文为标注来源的图片均来自上海艾录'),
-      txtPara('本文作者：Isaac, FoodTalks'),
+      textPara('本文为标注来源的图片均来自上海艾录'),
+      textPara('本文作者：Isaac, FoodTalks'),
     ],
     imgCache: {
       'foam.jpeg': 'blob:foam',
@@ -1033,11 +983,11 @@ test('网站默认包：justify_paragraphs=false 不等于 ft-series 身份', ()
   // 联系区归一化、关于区 logo 300 等系列业务规则。
   const result = template.processDocx({
     paragraphs: [
-      txtPara('少用即环保，以年消耗1000吨塑料测算，可减少约692.0吨碳排放'),
+      textPara('少用即环保，以年消耗1000吨塑料测算，可减少约692.0吨碳排放'),
       imgPara('head.jpeg', '96%', 1.333, [{ type: 'txt', text: '盛放食品的塑料托盒' }]),
       boldPara('五、联系上海艾录'),
       boldPara('上海艾录包装股份有限公司'),
-      txtPara('地址1：总部生产基地'),
+      textPara('地址1：总部生产基地'),
     ],
     imgCache: { 'head.jpeg': 'blob:head' },
     context: siteContext({ justify_paragraphs: false, modules: { fbif_footer: { enabled: false } } }),

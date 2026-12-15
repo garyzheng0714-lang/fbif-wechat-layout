@@ -1,19 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import { boldPara, imgPara, tableCell, tablePara, textPara } from './helpers/docx-paragraphs.mjs';
+import { installRenderGlobals } from './helpers/render-env.mjs';
 
-const storage = {
-  getItem() { return null; },
-  setItem() {},
-  removeItem() {},
-};
-
-globalThis.window = {
-  __APP_BUILD_INFO: { build: 'test' },
-  localStorage: storage,
-};
-globalThis.localStorage = storage;
-globalThis.fetch = async () => ({ ok: false, text: async () => '' });
+installRenderGlobals();
 
 const template = (await import('../public/js/templates/fbif.js?test=' + Date.now())).default;
 const { createRenderContext, withOverrides } = await import('../public/js/render-context.js');
@@ -21,34 +12,15 @@ const { processForCopy } = await import('../public/js/css-inline.js?test=' + Dat
 const { DEFAULT_RULE_CONFIG } = await import('../public/js/rule-presets.js?test-copy=' + Date.now());
 const moteImageUrl = 'https://fbif-feishu-base.oss-cn-shanghai.aliyuncs.com/fbif-attachment-to-url/2026/05/tblMQeXvSGd7Hebf_-CkOuPdpNzb-_3u9Rxc5KA_1778028720411/img_v3_0211e_8b79127d-72a5-4011-9f01-fe3b30c7548g_1778028720565.png';
 
-function p(text, extra = {}) {
-  return {
-    text,
-    runs: text ? [{ type: 'txt', text }] : [],
-    isEmpty: !String(text || '').trim(),
-    ...extra,
-  };
-}
-
 function h(text) {
-  return p(text, { hasHeadingStyle: true });
+  return textPara(text, { hasHeadingStyle: true });
 }
 
 function docxBody(text, extra = {}) {
-  return p(text, {
+  return textPara(text, {
     spacing: { before: '120', after: '120', line: '288' },
     ...extra,
   });
-}
-
-function imgPara(file, extra = {}) {
-  return {
-    text: '',
-    runs: [{ type: 'img', file, w: '100%' }],
-    isEmpty: false,
-    hasImg: true,
-    ...extra,
-  };
 }
 
 function renderDocx(paragraphs, opts = {}) {
@@ -72,10 +44,6 @@ function renderBlocks(blocks, opts = {}) {
   }, { isRepost: opts.isRepost !== false, context: opts.context }).lines.join('\n');
 }
 
-function boldP(text, extra = {}) {
-  return p(text, { runs: [{ type: 'txt', text, bold: true }], ...extra });
-}
-
 // ---- DOCX 标题信号优先级（WORKLOG-docx-heading-signal-priority.md） ----
 // WHY：启发式「整段加粗≈标题」只为填补作者不用 Word 标题样式的空缺。作者用了真样式
 // （玛黑兄弟：正文小节全是「标题2」）时，整段加粗是强调句，再跑启发式必然误升 h2——
@@ -84,11 +52,11 @@ function boldP(text, extra = {}) {
 test('DOCX 有真标题样式时：整段加粗强调句保持正文，不升级为标题', () => {
   const result = template.processDocx({
     paragraphs: [
-      p('作者：Mote莫特'),
+      textPara('作者：Mote莫特'),
       docxBody('正文第一段，铺垫内容，以句号结尾。'),
       h('太阳王的密使'),
       docxBody('小节内容若干，以句号结尾。'),
-      boldP('更残酷的事实是什么呢？'),
+      boldPara('更残酷的事实是什么呢？'),
       docxBody('一、这不是编号标题，是正文里的列举句，同样不得升级。'),
     ],
     imgCache: {},
@@ -105,9 +73,9 @@ test('DOCX 有真标题样式时：整段加粗强调句保持正文，不升级
 test('DOCX 无任何标题样式时：加粗短句启发式照旧升级（微信作者常态不回归）', () => {
   const result = template.processDocx({
     paragraphs: [
-      p('作者：Mote莫特'),
+      textPara('作者：Mote莫特'),
       docxBody('正文第一段，铺垫内容，以句号结尾。'),
-      boldP('2个外行，教美国人喝茶'),
+      boldPara('2个外行，教美国人喝茶'),
       docxBody('小节内容若干，以句号结尾。'),
     ],
     imgCache: {},
@@ -121,8 +89,8 @@ test('DOCX 无任何标题样式时：加粗短句启发式照旧升级（微信
 test('processDocx returns articleMeta for footer article-type defaults', () => {
   const result = template.processDocx({
     paragraphs: [
-      p('作者：Mote 莫特'),
-      p('正文内容'),
+      textPara('作者：Mote 莫特'),
+      textPara('正文内容'),
     ],
     imgCache: {},
     isRepost: false,
@@ -164,12 +132,11 @@ function sectionForText(html, text) {
 test('docx whole-paragraph bold lines and CJK-numbered lines promote to section headings', () => {
   // 高频痛点：作者用「整段加粗」或「三、xx」中文编号写章节标题，而非 Word 标题样式。
   // 升级后应渲染成 wx-th 标题；普通正文（含句号陈述句）不受影响。
-  const boldP = (text) => p(text, { runs: [{ type: 'txt', text, bold: true }] });
   const html = renderDocx([
-    p('作者：张三'),
-    boldP('主要趋势'),
-    p('这是一段普通正文，以句号结尾不应升级为标题。'),
-    p('三、总结'),
+    textPara('作者：张三'),
+    boldPara('主要趋势'),
+    textPara('这是一段普通正文，以句号结尾不应升级为标题。'),
+    textPara('三、总结'),
   ]);
   assert.match(html, /class="wx-th">主要趋势</);
   assert.match(html, /class="wx-th">三、总结</);
@@ -178,15 +145,15 @@ test('docx whole-paragraph bold lines and CJK-numbered lines promote to section 
 
 test('docx lead author starts the article and hides front matter', () => {
   const html = renderDocx([
-    p('不应显示的标题'),
+    textPara('不应显示的标题'),
     h('头图'),
     h('推荐语'),
-    p('不应显示的推荐语'),
+    textPara('不应显示的推荐语'),
     h('正文'),
-    p('作者：Mote莫特'),
-    p('第一段内容'),
+    textPara('作者：Mote莫特'),
+    textPara('第一段内容'),
     h('参考来源'),
-    p('[1] ALDI source'),
+    textPara('[1] ALDI source'),
   ]);
 
   assert.match(html, /class="wx-ta wx-ta-author">作者：Mote莫特/);
@@ -202,10 +169,10 @@ test('docx lead author starts the article and hides front matter', () => {
 
 test('docx Mote author accepts the spaced name form', () => {
   const html = renderDocx([
-    p('作者：Mote 莫特'),
-    p('正文内容'),
+    textPara('作者：Mote 莫特'),
+    textPara('正文内容'),
     h('参考来源'),
-    p('[1] source'),
+    textPara('[1] source'),
   ]);
 
   assert.match(html, /作者：Mote 莫特/);
@@ -215,10 +182,10 @@ test('docx Mote author accepts the spaced name form', () => {
 test('docx Mote author card can be hidden per article without changing original author line', () => {
   const result = template.processDocx({
     paragraphs: [
-      p('作者：Mote莫特'),
-      p('正文内容'),
+      textPara('作者：Mote莫特'),
+      textPara('正文内容'),
       h('参考来源'),
-      p('[1] source'),
+      textPara('[1] source'),
     ],
     imgCache: {},
     isRepost: false,
@@ -253,10 +220,10 @@ test('docx Mote author card follows article footer artifact defaults and can be 
   } });
   const hidden = template.processDocx({
     paragraphs: [
-      p('作者：Mote莫特'),
-      p('正文内容'),
+      textPara('作者：Mote莫特'),
+      textPara('正文内容'),
       h('参考来源'),
-      p('[1] source'),
+      textPara('[1] source'),
     ],
     imgCache: {},
     isRepost: false,
@@ -266,10 +233,10 @@ test('docx Mote author card follows article footer artifact defaults and can be 
 
   const shown = template.processDocx({
     paragraphs: [
-      p('作者：Mote莫特'),
-      p('正文内容'),
+      textPara('作者：Mote莫特'),
+      textPara('正文内容'),
       h('参考来源'),
-      p('[1] source'),
+      textPara('[1] source'),
     ],
     imgCache: {},
     isRepost: false,
@@ -280,11 +247,11 @@ test('docx Mote author card follows article footer artifact defaults and can be 
 
 test('docx Mote card inherits the blank line before references and keeps references tight', () => {
   const html = renderDocx([
-    p('作者：Mote莫特'),
-    p('正文内容'),
-    p(''),
+    textPara('作者：Mote莫特'),
+    textPara('正文内容'),
+    textPara(''),
     h('参考来源'),
-    p('[1] source'),
+    textPara('[1] source'),
   ]);
 
   const bodyIdx = html.indexOf('正文内容');
@@ -306,11 +273,11 @@ test('docx Mote card inherits the blank line before references and keeps referen
 
 test('docx Mote card keeps a gap even when the body tail is an image', () => {
   const html = renderDocx([
-    p('作者：Mote莫特'),
+    textPara('作者：Mote莫特'),
     imgPara('body.png'),
-    p(''),
+    textPara(''),
     h('参考来源'),
-    p('[1] source'),
+    textPara('[1] source'),
   ], { imgCache: { 'body.png': 'https://example.com/body.png' } });
 
   const bodyImageIdx = html.indexOf('https://example.com/body.png');
@@ -323,7 +290,7 @@ test('docx Mote card keeps a gap even when the body tail is an image', () => {
 
 test('docx ordinary consecutive images still stay tight', () => {
   const html = renderDocx([
-    p('作者：张三'),
+    textPara('作者：张三'),
     imgPara('a.png'),
     imgPara('b.png'),
   ], { imgCache: { 'a.png': 'https://example.com/a.png', 'b.png': 'https://example.com/b.png' } });
@@ -339,11 +306,11 @@ test('docx ordinary consecutive images still stay tight', () => {
 
 test('copy HTML preserves Mote card spacing after CSS inlining', async () => {
   const html = renderDocx([
-    p('作者：Mote莫特'),
-    p('正文内容'),
-    p(''),
+    textPara('作者：Mote莫特'),
+    textPara('正文内容'),
+    textPara(''),
     h('参考来源'),
-    p('[1] source'),
+    textPara('[1] source'),
   ]);
   const themeCSS = await fs.readFile(new URL('../public/css/wx-theme.css', import.meta.url), 'utf8');
   const copyHtml = processForCopy(html, themeCSS, DEFAULT_RULE_CONFIG);
@@ -367,10 +334,10 @@ test('behavior rules control author label and Mote image insertion', () => {
     },
   } });
   const html = renderDocx([
-    p('作者：Mote莫特'),
-    p('正文内容'),
+    textPara('作者：Mote莫特'),
+    textPara('正文内容'),
     h('参考来源'),
-    p('[1] source'),
+    textPara('[1] source'),
   ], { context });
 
   assert.match(html, /撰文：Mote莫特/);
@@ -392,10 +359,10 @@ test('behavior image URL is escaped before rendering into img attributes', () =>
     },
   } });
   const html = renderDocx([
-    p('作者：Mote莫特'),
-    p('正文内容'),
+    textPara('作者：Mote莫特'),
+    textPara('正文内容'),
     h('参考来源'),
-    p('[1] source'),
+    textPara('[1] source'),
   ], { context });
 
   assert.match(html, /src="https:\/\/example\.com\/a\.png&quot; onerror=&quot;alert\(1\)"/);
@@ -452,7 +419,7 @@ test('text styles carry explicit line-height for WeChat paste', async () => {
 test('article images render as zero-line-height blocks for manual copy', async () => {
   const css = await fs.readFile(new URL('../public/css/wx-theme.css', import.meta.url), 'utf8');
   const html = renderDocx([
-    p('作者：Mote莫特'),
+    textPara('作者：Mote莫特'),
     { text: '', runs: [{ type: 'img', file: 'pic.png', w: '100%' }], isEmpty: false, hasImg: true },
   ], { imgCache: { 'pic.png': 'https://example.com/pic.png' } });
 
@@ -670,16 +637,12 @@ test('url-import keeps body prompt sections that are not the standard footer', (
 // ---- 统一表格样式（公众号渲染：全 inline-style，css-inline 不碰裸 table） ----
 // WHY：旧路径表格被拍平丢结构；这里锁住公众号侧渲成真正的 <table>，样式默认复刻既有
 // 公众号表格（蓝底白字表头 + 浅灰网格线），且全部 inline（复制到微信不丢样式）。
-function tablePara(rows, colWidths = []) {
-  return { text: '', runs: [], isEmpty: false, type: 'table', rows, colWidths };
-}
-const tcell = (text, header = false) => ({ runs: [{ type: 'txt', text }], header });
 
 test('公众号 DOCX 表格渲成 inline-style <table>（蓝底白字表头 + 网格线）', () => {
   const html = renderDocx([
     tablePara([
-      [tcell('产品名称', true), tcell('价格', true)],
-      [tcell('话梅'), tcell('¥11.9')],
+      [tableCell('产品名称', true), tableCell('价格', true)],
+      [tableCell('话梅'), tableCell('¥11.9')],
     ]),
   ]);
   assert.match(html, /<table[^>]*border-collapse: collapse/, '真正的 table 且 border-collapse');
@@ -696,8 +659,8 @@ test('公众号 DOCX 表格渲成 inline-style <table>（蓝底白字表头 + �
 test('公众号 DOCX 表格保留 Word colWidths（共享底层能力）', () => {
   const html = renderDocx([
     tablePara([
-      [tcell('图片', true), tcell('渠道', true), tcell('名称', true), tcell('供货商', true)],
-      [tcell(''), tcell('几多全'), tcell('咸蛋黄香脆鱼皮110g'), tcell('安徽灵猫食品有限公司')],
+      [tableCell('图片', true), tableCell('渠道', true), tableCell('名称', true), tableCell('供货商', true)],
+      [tableCell(''), tableCell('几多全'), tableCell('咸蛋黄香脆鱼皮110g'), tableCell('安徽灵猫食品有限公司')],
     ], [1305, 1485, 2205, 3285]),
   ]);
 
@@ -709,8 +672,8 @@ test('公众号 DOCX 表格保留 Word colWidths（共享底层能力）', () =>
 test('公众号 URL 导入表格块（processBlocks）也渲成 <table>', () => {
   const html = renderBlocks([
     { k: 'table', rows: [
-      [tcell('品牌', true), tcell('产地', true)],
-      [tcell('SENSE ASIA'), tcell('越南')],
+      [tableCell('品牌', true), tableCell('产地', true)],
+      [tableCell('SENSE ASIA'), tableCell('越南')],
     ] },
   ]);
   assert.match(html, /<table[^>]*border-collapse/);
@@ -722,7 +685,7 @@ test('公众号 URL 导入表格块（processBlocks）也渲成 <table>', () => 
 test('公众号 DOCX 表格单元格内图片渲成受约束 inline <img>（不再被过滤）', () => {
   const imgCell = (file) => ({ runs: [{ type: 'img', file, w: '80%' }], header: false });
   const html = renderDocx(
-    [tablePara([[imgCell('p1.png'), tcell('话梅')]])],
+    [tablePara([[imgCell('p1.png'), tableCell('话梅')]])],
     { imgCache: { 'p1.png': 'blob:p1' } }
   );
   assert.match(html, /<td[^>]*>\s*<img src="blob:p1"/, '单元格首位是图片');
@@ -834,18 +797,18 @@ function headingSizes(html) {
 }
 
 const teaParagraphs = author => [
-  p('作者：' + author),
-  p('开头一段'),
+  textPara('作者：' + author),
+  textPara('开头一段'),
   h('一、 中国茶业的痛点'),
   h('1. 假如可乐像茶叶一样卖'),
-  p('这个故事是我编的。'),
+  textPara('这个故事是我编的。'),
   h('2. 茶“贵”伤农'),
-  p('正文'),
+  textPara('正文'),
   h('二、 品牌化'),
   h('1. 取个好名字'),
-  p('正文'),
+  textPara('正文'),
   h('三、 结尾'),
-  p('正文'),
+  textPara('正文'),
 ];
 
 test('Mote 二级标题（「一、」下的「1. 2.」）排 16px，一级标题照旧', async () => {
@@ -874,7 +837,7 @@ test('Mote 二级标题字号只给 Mote：别的作者、前面没有「一、�
   assert.ok(headingSizes(other).every(([, size]) => size === 0));
 
   const orphan = template.processDocx({
-    paragraphs: [p('作者：Mote莫特'), p('开头'), h('1. 取个好名字'), p('正文'), h('2. 讲人话'), p('正文')],
+    paragraphs: [textPara('作者：Mote莫特'), textPara('开头'), h('1. 取个好名字'), textPara('正文'), h('2. 讲人话'), textPara('正文')],
     imgCache: {},
     isRepost: false,
     context: moteSubheadingContext,

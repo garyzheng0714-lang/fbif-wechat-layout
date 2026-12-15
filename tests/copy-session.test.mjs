@@ -7,42 +7,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import {
-  openEditor, fakeTemplate, network, clipboard, images, deferred, settle, flush, waitFor,
+  openEditor, fakeTemplate, network, clipboard, images, deferred, tick, flush, waitFor,
   makeDocx, resetWorld, loadModule,
 } from './helpers/editor-host.mjs';
+import { extractFunction } from './helpers/source.mjs';
 
 const { createVersionGate, createCopySession } = await import('../public/js/copy-session.js');
-
-function extractFunction(source, name) {
-  const start = source.indexOf(`function ${name}`);
-  assert.notEqual(start, -1, `${name} should exist`);
-  // showPreview has a default object argument (`opts = {}`), so the first
-  // opening brace after the name is not the function body.
-  const signatureEnd = source.indexOf(') {', start);
-  assert.notEqual(signatureEnd, -1, `${name} signature should be complete`);
-  const bodyStart = signatureEnd + 2;
-  let depth = 0;
-  for (let i = bodyStart; i < source.length; i++) {
-    if (source[i] === '{') depth++;
-    if (source[i] === '}') depth--;
-    if (depth === 0) return source.slice(start, i + 1);
-  }
-  assert.fail(`${name} function body should be complete`);
-}
-
-function extractExactAsyncFunction(source, signature) {
-  const start = source.indexOf(signature);
-  assert.notEqual(start, -1, `${signature} should exist`);
-  const signatureEnd = source.indexOf(') {', start);
-  const bodyStart = signatureEnd + 2;
-  let depth = 0;
-  for (let i = bodyStart; i < source.length; i++) {
-    if (source[i] === '{') depth++;
-    if (source[i] === '}') depth--;
-    if (depth === 0) return source.slice(start, i + 1);
-  }
-  assert.fail(`${signature} should be complete`);
-}
 
 const { createImportProgressTracker } = await loadModule('import-progress.js');
 
@@ -181,7 +151,7 @@ test('文件 A→B，A 后排完：只激活 B；B 一开始就清掉 A 那里�
   assert.equal(await b, true);
   renderA.resolve();
   assert.equal(await a, false, '旧文件排完也不算数');
-  await settle(20);
+  await tick(20);
 
   assert.deepEqual(activatedTitles(editor), ['B']);
   assert.match(editor.previewHtml(), /<section class="wx-p">B<\/section>/);
@@ -203,7 +173,7 @@ test('Word A 的图片预解码比 B 晚完成：不激活 A', async () => {
   assert.equal(await b, true);
   images.held[0].resolve(true);
   assert.equal(await a, false);
-  await settle(20);
+  await tick(20);
 
   assert.deepEqual(activatedTitles(editor), ['B']);
   assert.match(editor.previewText(), /乙文/);
@@ -256,7 +226,7 @@ test('区块 A→B，A 后排完：只激活 B；B 一开始就清掉 A 那里�
   renderA.resolve();
   assert.equal(await a, false);
   await waitFor(() => activatedTitles(editor).length > 0);
-  await settle(250);
+  await tick(250);
 
   assert.deepEqual(activatedTitles(editor), ['B']);
   assert.match(editor.previewText(), /article-B/);
@@ -266,7 +236,7 @@ test('区块 A→B，A 后排完：只激活 B；B 一开始就清掉 A 那里�
 
 test('_engineRerender latest-wins：旧规则重排后返不得覆盖新规则', async () => {
   const editorSource = await readFile(new URL('../public/js/editor-session.js', import.meta.url), 'utf8');
-  const rerenderSource = extractExactAsyncFunction(editorSource, 'async function _engineRerender(');
+  const rerenderSource = extractFunction(editorSource, 'async function _engineRerender(');
   const session = createCopySession();
   const tasks = [];
   const activated = [];
@@ -302,6 +272,32 @@ test('_engineRerender latest-wins：旧规则重排后返不得覆盖新规则',
   assert.deepEqual(activated, ['B']);
 });
 
+test('重排 latest-wins：先发的重排晚回来，不覆盖后发那次的结果', async () => {
+  const renders = [];
+  const template = fakeTemplate({
+    render: (kind, payload) => {
+      const task = deferred();
+      renders.push(task);
+      if (renders.length === 1) task.resolve(`首排-${payload.title}`);
+      return task.promise.then(text => ({ lines: [`<section class="wx-p">${text}</section>`], imgN: 0, headingN: 0, title: payload.title }));
+    },
+  });
+  const editor = openEditor(template);
+  assert.equal(await editor.api.handleBlocks({ title: 'A', lines: [] }), true);
+  await waitFor(() => activatedTitles(editor).length === 1);
+
+  const older = editor.api.rerenderWithStatus();
+  const newer = editor.api.rerenderWithStatus();
+  await waitFor(() => renders.length === 3);
+  renders[2].resolve('新规则');
+  assert.deepEqual(await newer, { status: 'committed' });
+  renders[1].resolve('旧规则');
+  assert.deepEqual(await older, { status: 'superseded' });
+  await tick(20);
+  assert.match(editor.previewText(), /新规则/);
+  assert.doesNotMatch(editor.previewText(), /旧规则/);
+});
+
 test('规则在输入解析期变更：重排不丢，几次变更合成一次，输入激活后自动跑', async () => {
   const template = fakeTemplate();
   const editor = openEditor(template);
@@ -316,7 +312,7 @@ test('规则在输入解析期变更：重排不丢，几次变更合成一次�
   render.resolve();
   assert.equal(await pending, true);
   await waitFor(() => activatedTitles(editor).length === 2, { message: '排队的重排没有跑' });
-  await settle(20);
+  await tick(20);
   assert.equal(template.rendersOf('A'), 2, '排队的几次重排合成一次');
   assert.deepEqual(activatedTitles(editor), ['A', 'A']);
 });
@@ -344,7 +340,7 @@ test('换链接、换账号作废在途的文件解析：同步放开导入卡�
 
     render.resolve();
     assert.equal(await pending, false);
-    await settle(20);
+    await tick(20);
     assert.deepEqual(activatedTitles(editor), []);
     assert.equal(editor.state().view, 'empty');
     assert.equal(template.rendersOf('A'), 1, '排队的重排一起作废');
@@ -370,7 +366,7 @@ test('清空、恢复草稿、粘贴纯文字都会结束在途输入：旧文�
     interrupt(editor);
     render.resolve();
     assert.equal(await pending, false, name);
-    await settle(260);
+    await tick(260);
     assert.equal(editor.state().view, expected.view, name);
     assert.equal(editor.previewText().includes('A'), false, `${name}：旧文章不上屏`);
     if (expected.text) assert.match(editor.previewText(), new RegExp(expected.text), name);
@@ -397,7 +393,7 @@ test('两次复制同时在跑只认后一次：前一次返回 false、不改�
 test('复制要的样式表读不到就不复制（同一个复制门内复核）', async () => {
   // 样式表读回来是否合格、三次退避在 css-inline.test.mjs 实测；这里守引擎在读样式表之后复核复制门、读不到不写剪贴板。
   const session = await readFile(new URL('../public/js/editor-session.js', import.meta.url), 'utf8');
-  const copy = extractExactAsyncFunction(session, 'async function copyContentNow(');
+  const copy = extractFunction(session, 'async function copyContentNow(');
   assert.match(copy, /copyActionGate\.invalidate\(\)[\s\S]{0,100}copyActionGate\.capture\(\)/);
   assert.match(copy, /const themeCSS = await themeCSSForCopy\(\);\s*if \(!themeCSS \|\| copyAction\.stale\(\)\) return false;/);
 });
@@ -429,7 +425,7 @@ test('文章 A 的图片上传比 B 晚回来：不改 B 的复制内容、上�
   const statusBefore = editor.state().status;
 
   uploadA.resolve();
-  await settle(30);
+  await tick(30);
   assert.equal(editor.state().status, statusBefore, 'A 的上传结果不写 B 的状态');
   assert.deepEqual(editor.state().retry, { visible: false, busy: false }, 'A 失败不给 B 亮重试');
   assert.deepEqual(editor.api.getConvLog(), logBefore, '过期任务的日志不进当前文章');
@@ -460,7 +456,7 @@ test('Word 跳过上传时，旧 A 的图片准备晚回来：不改 B 的复制
   const logBefore = await settledLog(editor);
 
   holdA.resolve();
-  await settle(30);
+  await tick(30);
   assert.equal(editor.state().status, '', 'A 准备失败不写 B 的状态');
   assert.deepEqual(editor.api.getConvLog(), logBefore);
   assert.ok([...editor.contentArea.querySelectorAll('img')].every(img => !img.getAttribute('style')?.includes('outline')), 'B 的图不被标成失败');
@@ -530,7 +526,6 @@ test('两次重试同时在跑只认后一次，重试结束放开按钮', async
 // 机制防回退：引擎和编辑器不得再出现裸计数器守卫（有人绕过 gate 加回 _footerCopyGen
 // 之类的数字比较，就会重新引入「重置点忘记成对递增」的漏洞类）。
 test('engine.js、editor-session.js 已无裸计数器守卫', async () => {
-  const { readFile } = await import('node:fs/promises');
   const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
   const session = await readFile(new URL('../public/js/editor-session.js', import.meta.url), 'utf8');
   // 匹配使用形态（声明/递增/数字比较），注释中提及历史名不算回退。

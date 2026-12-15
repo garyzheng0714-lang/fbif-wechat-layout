@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 
 import {
   DEFAULT_RULE_CONFIG,
@@ -22,9 +21,10 @@ test('rule document owns editable rule field catalog and defaults', () => {
   assert.ok(RULE_MODULE_FIELDS.get('more_articles').has('more_articles_enabled'));
 });
 
-test('rule-presets delegates rule facts to rule-document', async () => {
-  const source = await readFile(new URL('../public/js/rule-presets.js', import.meta.url), 'utf8');
-
-  assert.match(source, /from ['"]\.\/rule-document\.js['"]/);
-  assert.doesNotMatch(source, /export const RULE_SCHEMA\s*=\s*Object\.freeze\(\[/);
+test('rule-presets 对外给的规则字段和默认值就是 rule-document 那一份', async () => {
+  const presets = await import('../public/js/rule-presets.js');
+  const doc = await import('../public/js/rule-document.js');
+  for (const name of ['DEFAULT_RULE_CONFIG', 'FIELD_BY_KEY', 'RULE_MODULE_FIELDS', 'RULE_MODULE_GROUPS', 'RULE_SCHEMA']) {
+    assert.equal(presets[name], doc[name], name);
+  }
 });

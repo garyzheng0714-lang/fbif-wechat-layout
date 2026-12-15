@@ -10,18 +10,12 @@ import {
   parseFeishuDocumentUrl,
   readResponseBlobWithProgress,
 } from '../public/js/feishu-doc-import.js';
+import { tick } from './helpers/async.mjs';
+import { fakeWindow, jsonResponse } from './helpers/browser.mjs';
 
 const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const FEISHU_USER = { auth_mode: 'feishu', capabilities: { feishu_documents: true } };
 const PASSWORD_USER = { auth_mode: 'password', capabilities: { feishu_documents: false } };
-const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
-
-function jsonResponse(payload, status = 200) {
-  return new Response(JSON.stringify(payload), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  });
-}
 
 function docxResponse(filename, bytes = new Uint8Array([0x50, 0x4b, 3, 4, 1, 2])) {
   const headers = { 'Content-Type': DOCX_MIME, 'Content-Length': String(bytes.length) };
@@ -67,16 +61,6 @@ function feishuServer({ documents = [], filename = '', hooks = {} } = {}) {
     throw new Error(`unexpected request: ${options.method || 'GET'} ${path}`);
   };
   return { fetchImpl, calls, paths: () => calls.map(call => call.url) };
-}
-
-function fakeWindow() {
-  const target = new EventTarget();
-  return {
-    location: { pathname: '/mp/fbif', search: '', hash: '' },
-    addEventListener: target.addEventListener.bind(target),
-    removeEventListener: target.removeEventListener.bind(target),
-    dispatchEvent: target.dispatchEvent.bind(target),
-  };
 }
 
 function recordingTracker() {

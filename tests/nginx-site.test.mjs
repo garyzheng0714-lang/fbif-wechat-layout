@@ -5,12 +5,12 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { readTopology } from '../deploy/scripts/env-manifest.mjs';
+import { freePort, listen } from './helpers/net.mjs';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 const { SITE_URL: NEW_HOME, API_PORT, PUBLIC_DIR } = readTopology();
@@ -172,20 +172,6 @@ const nginxBin = [process.env.NGINX_BIN, 'nginx', '/usr/sbin/nginx']
   .find(bin => bin && spawnSync(bin, ['-v']).status === 0);
 const skipRealNginx = nginxBin || process.env.FBIF_REQUIRE_NGINX === '1' ? false : '本机没装 nginx';
 
-function listen(handler) {
-  return new Promise(resolve => {
-    const server = createServer(handler);
-    server.listen(0, '127.0.0.1', () => resolve(server));
-  });
-}
-
-async function freePort() {
-  const server = await listen(() => {});
-  const { port } = server.address();
-  await new Promise(resolve => server.close(resolve));
-  return port;
-}
-
 // 每条替换都要正好命中，站点文件改了样子这里先报错
 function rewrite(source, rules) {
   let out = source;
@@ -199,7 +185,7 @@ function rewrite(source, rules) {
 
 test('真跑 nginx：程序路径到 Go 且收不到冒充的头，人用的路径 308 到新地址，静态文件照旧公开', { skip: skipRealNginx }, async t => {
   assert.ok(nginxBin, 'FBIF_REQUIRE_NGINX=1 但找不到 nginx（GitHub 的 ubuntu 机器自带 /usr/sbin/nginx）');
-  const app = await listen((req, res) => {
+  const { server: app } = await listen((req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
       path: req.url,
       method: req.method,

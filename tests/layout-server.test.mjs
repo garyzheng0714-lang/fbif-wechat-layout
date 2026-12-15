@@ -1,29 +1,16 @@
 // 排版进程的 HTTP 壳（render-service/layout-server.mjs）：鉴权、错误码、体积上限，以及真起一个进程排一篇。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { freePort, listen } from './helpers/net.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PARITY = path.join(ROOT, 'tests/fixtures/layout-parity');
 const { createLayoutHandler, rulesFetcher } = await import(path.join(ROOT, 'render-service/layout-server.mjs'));
 const { LayoutError } = await import(path.join(ROOT, 'render-service/layout.mjs'));
-
-async function listen(handler) {
-  const server = createServer(handler);
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  return { server, base: `http://127.0.0.1:${server.address().port}` };
-}
-
-async function freePort() {
-  const { server } = await listen(() => {});
-  const { port } = server.address();
-  await new Promise(r => server.close(r));
-  return port;
-}
 
 async function waitForServer(t, child) {
   t.after(() => child.kill());

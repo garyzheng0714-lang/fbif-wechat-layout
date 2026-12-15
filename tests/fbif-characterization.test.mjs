@@ -1,32 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import { DOMParser as XmldomParser } from '@xmldom/xmldom';
-import JSZip from 'jszip';
+import { installDocxGlobals, installRenderGlobals } from './helpers/render-env.mjs';
 
-const storage = {
-  getItem() { return null; },
-  setItem() {},
-  removeItem() {},
-};
-
-class DOMParserShim {
-  parseFromString(xml, type) {
-    const doc = new XmldomParser().parseFromString(xml, type);
-    doc.querySelectorAll = (selector) => Array.from(doc.getElementsByTagName(selector));
-    return doc;
-  }
-}
-
-globalThis.DOMParser = DOMParserShim;
-globalThis.JSZip = JSZip;
-globalThis.window = {
-  __APP_BUILD_INFO: { build: 'test' },
-  localStorage: storage,
-};
-globalThis.localStorage = storage;
-globalThis.fetch = async () => ({ ok: false, text: async () => '' });
-globalThis.URL.createObjectURL = (blob) => 'blob:test/' + (blob && blob.size || 0);
+installDocxGlobals();
+installRenderGlobals();
 
 const parserModule = await import('../public/js/parser.js?characterization=' + Date.now());
 const { parseDocx, normalizeClipboardTextForMarkdown } = parserModule;

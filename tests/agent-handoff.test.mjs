@@ -5,22 +5,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runAgentHandoff, takeAgentHandoffID } from '../public/js/agent-handoff.js';
 import { submitImportValue } from '../public/js/editor-shell.js';
+import { fakeWindow } from './helpers/browser.mjs';
 
 const ID = 'ag_AbCdEfGhIjKlMnOpQrStUv';
-
-function fakeWindow(href) {
-  const win = {
-    location: { href },
-    history: {
-      state: { keep: true },
-      replaceState(state, _title, url) {
-        win.replaced = { state, url };
-        win.location.href = new URL(url, href).href;
-      },
-    },
-  };
-  return win;
-}
 
 function json(status, body) {
   return { ok: status >= 200 && status < 300, status, json: async () => body, blob: async () => new Blob([body]) };

@@ -93,4 +93,13 @@ describe('开机预取', () => {
     expect([...document.head.querySelectorAll<HTMLLinkElement>('link[rel=modulepreload]')].some(l => l.href.endsWith('/js/auth-session.js?v=xyz'))).toBe(true)
     expect(document.head.querySelector('link[rel=preload][as=style]')).toBeNull()
   })
+
+  it('本机开发（version.json 写 dev）：每次载入换一个新的 dev-时间 构建号，内核不吃浏览器缓存', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{"build":"dev"}'))
+    const { buildInfo, preloadKernel } = await import('../src/lib/kernel')
+    const { buildId } = await buildInfo()
+    expect(buildId).toMatch(/^dev-\d+$/)
+    await preloadKernel({ page: 'admin', section: 'rules' })
+    expect([...document.head.querySelectorAll<HTMLLinkElement>('link[rel=modulepreload]')].some(l => l.href.endsWith(`/js/auth-session.js?v=${buildId}`))).toBe(true)
+  })
 })

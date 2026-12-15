@@ -10,23 +10,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { classifyDocxArticle, parseAuthorLineWith } from '../public/js/docx-article-model.js';
+import { imgPara, para, tableCell, tablePara } from './helpers/docx-paragraphs.mjs';
 
-// parser.buildParagraph 产出的段落对象形状最小子集。
-function para(overrides = {}) {
-  return {
-    runs: [], text: '', isEmpty: false, hasImg: false, align: 'left',
-    isList: false, styleId: '', styleName: '', contextualSpacing: false,
-    spacing: {}, hasOutlineLevel: false, hasHeadingStyle: false, hasHL: false,
-    ...overrides,
-  };
-}
 const txt = (text, extra = {}) => para({ runs: [{ type: 'txt', text }], text, ...extra });
-const img = (file, w = '100%') => para({ runs: [{ type: 'img', file, w }], hasImg: true });
-const imgWithText = (file, text, w = '100%', aspect = 0) => para({
-  runs: [{ type: 'img', file, w, aspect }, { type: 'txt', text }],
-  text,
-  hasImg: true,
-});
+const img = (file, w = '100%') => imgPara(file, w);
+const imgWithText = (file, text, w = '100%', aspect = 0) => imgPara(file, w, aspect, [{ type: 'txt', text }]);
 
 test('图片按 file 字段从 imgCache 取 src（根治 file/id 错配）', () => {
   const { elems, imgN } = classifyDocxArticle(
@@ -279,8 +267,6 @@ test('consumeAuthorLine=false + 空作者名「作者：」：仍剥离其前置
 // ---- 表格块透传（k:'table'） ----
 // WHY：parser.buildTableBlock 产出的 {type:'table', rows} 是公众号与网站共用的表格结构来源，
 // 分类层必须原样透传成中性 k:'table' 元素，且不能让表格块污染作者行/正文起点扫描。
-const tableCell = (text, header = false) => ({ runs: [{ type: 'txt', text }], header });
-const tablePara = (rows, extra = {}) => para({ type: 'table', rows, ...extra });
 
 test("表格块透传成 k:'table'，二维 rows 原样保留", () => {
   const { elems } = classifyDocxArticle(

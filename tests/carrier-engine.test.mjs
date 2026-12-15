@@ -3,7 +3,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { openEditor, loadTemplate, clipboard, settle, waitFor, PASTE_TAIL } from './helpers/editor-host.mjs';
+import { openEditor, loadTemplate, clipboard, tick, waitFor, PASTE_TAIL } from './helpers/editor-host.mjs';
 
 const SAMPLE = '“这是啥？”\n\n“马冬莓。”\n\n……行了，别问了。\n\n大九酿造展位：3C馆 K30（3楼，「马冬莓」等你！）';
 const STICKER_HTML = '<p>“这是啥？”<br><br>“马冬莓。”<br><br>……行了，别问了。<br><br>大九酿造展位：3C馆 K30（3楼，「马冬莓」等你！）</p>';
@@ -35,7 +35,7 @@ test('切到贴图：按缓存原文重排成一个 <p>，复制原样写它；�
   assert.ok(articleCopy.html.endsWith(PASTE_TAIL), '文章复制仍带零高度光标段');
 
   await page.api.switchTemplate(sticker);
-  await settle(20);
+  await tick(20);
   assert.equal(page.contentArea.getAttribute('data-template'), 'sticker');
   assert.equal(page.state().templateId, 'sticker');
   assert.equal(page.contentArea.innerHTML.replace(/<!--[\s\S]*?-->/g, ''), STICKER_HTML);
@@ -44,7 +44,7 @@ test('切到贴图：按缓存原文重排成一个 <p>，复制原样写它；�
   assert.deepEqual(await copy(page), { html: STICKER_HTML, text: SAMPLE });
 
   await page.api.switchTemplate(fbif);
-  await settle(20);
+  await tick(20);
   assert.equal(page.contentArea.getAttribute('data-template'), 'fbif');
   assert.equal(page.contentArea.innerHTML, articlePreview);
   assert.deepEqual(await copy(page), articleCopy, '文章复制与切换前逐字一样');
@@ -58,7 +58,7 @@ test('连着切两次只认最后一次：先切贴图又马上切回文章，�
   const toSticker = page.api.switchTemplate(sticker);
   const backToArticle = page.api.switchTemplate(fbif);
   await Promise.all([toSticker, backToArticle]);
-  await settle(20);
+  await tick(20);
   assert.equal(page.contentArea.getAttribute('data-template'), 'fbif');
   assert.equal(page.contentArea.innerHTML, articlePreview);
 });
@@ -94,7 +94,7 @@ test('文章草稿在贴图载体下恢复：按贴图从原文重排，不留�
 
   const after = openEditor(sticker);
   assert.equal(after.api.restoreSnapshot(snapshot), true);
-  await settle(20);
+  await tick(20);
   assert.equal(after.contentArea.innerHTML.replace(/<!--[\s\S]*?-->/g, ''), STICKER_HTML);
   assert.deepEqual(await copy(after), { html: STICKER_HTML, text: SAMPLE });
 });
@@ -109,7 +109,7 @@ test('校对改正：只改原句里那一处，预览和复制都是改过的�
   const originalCopy = await copy(page);
 
   assert.equal(await page.api.setTextFixes([TYPO_FIX]), true);
-  await settle(20);
+  await tick(20);
   const fixedText = page.contentArea.textContent;
   assert.match(fixedText, /“马冬梅。”/);
   assert.match(fixedText, /「马冬莓」等你/, '别处同样的字不动');
@@ -121,16 +121,16 @@ test('校对改正：只改原句里那一处，预览和复制都是改过的�
   assert.doesNotMatch(fixedCopy.html, /“马冬莓。”/);
 
   await page.api.switchTemplate(sticker);
-  await settle(20);
+  await tick(20);
   assert.deepEqual(await copy(page), {
     html: STICKER_HTML.replace('“马冬莓。”', '“马冬梅。”'),
     text: SAMPLE.replace('“马冬莓。”', '“马冬梅。”'),
   }, '切到贴图改正还在，贴图自己的剪贴板内容也改了');
   await page.api.switchTemplate(fbif);
-  await settle(20);
+  await tick(20);
 
   assert.equal(await page.api.setTextFixes([]), true);
-  await settle(20);
+  await tick(20);
   assert.equal(page.contentArea.innerHTML, original);
   assert.deepEqual(await copy(page), originalCopy);
 });
@@ -139,7 +139,7 @@ test('校对改正跟着草稿走，新导入一篇自然清空', async () => {
   const before = openEditor(fbif);
   await pasteArticle(before);
   await before.api.setTextFixes([TYPO_FIX]);
-  await settle(20);
+  await tick(20);
   const snapshot = JSON.parse(JSON.stringify(before.api.captureSnapshot()));
 
   const after = openEditor(fbif);

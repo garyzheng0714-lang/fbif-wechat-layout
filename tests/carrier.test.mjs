@@ -4,21 +4,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCarrier, readStoredCarrier, CARRIER_OPTIONS, CARRIER_STORAGE_KEY } from '../public/js/carrier.js';
-
-function memoryStorage(initial = {}) {
-  const items = new Map(Object.entries(initial));
-  return {
-    getItem: key => (items.has(key) ? items.get(key) : null),
-    setItem: (key, value) => { items.set(key, String(value)); },
-  };
-}
-
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
-  return { promise, resolve, reject };
-}
+import { deferred } from './helpers/async.mjs';
+import { memoryStorage } from './helpers/browser.mjs';
 
 test('默认是文章；记住上次选的载体，存的值不认识就回到文章', () => {
   assert.equal(readStoredCarrier(memoryStorage()), 'article');

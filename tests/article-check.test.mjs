@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseHTML } from 'linkedom';
 import { createArticleCheck, sessionSource } from '../public/js/article-check.js';
+import { tick } from './helpers/async.mjs';
 
 const FIX = { wrong: '重回重回', correct: '重回', evidence: '仿佛重回重回高中生物课堂' };
 const ISSUE = { label: '数字与口径', level: 'warning', evidence: '市占率约为45%', reason: '前后两个数，必须二选一。' };
@@ -13,7 +14,6 @@ const NOTE = { label: '事实与常识', level: 'warning', evidence: '经认证'
 const LINES = ['<p>仿佛重回重回高中生物课堂。</p>', '<p>市占率约为45%，增强免疫力，经认证。</p>'];
 
 const view = (status, extra = {}) => ({ status, fixes: [], issues: [], notes: [], ...extra });
-const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
 async function until(check, label) {
   for (let i = 0; i < 200; i++) {
     if (check()) return;

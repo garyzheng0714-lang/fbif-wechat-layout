@@ -156,8 +156,8 @@ curl --silent --show-error --fail --max-time 3 http://127.0.0.1:19098/healthz
 curl --silent --show-error --fail --max-time 3 http://127.0.0.1:9001/api/health
 rm -rf -- /var/www/.fbif-layout-backups/harness-0001
 -- stdout
-env validation ok [api_managed]: 15 variables, overlay /etc/fbif-hub/env/layout.env: 38 variables
-env validation ok [api_publish]: 17 variables, overlay /etc/fbif-hub/env/layout.env: 38 variables
+env validation ok [api_managed]: 15 variables, overlay /etc/fbif-hub/env/layout.env: 37 variables
+env validation ok [api_publish]: 17 variables, overlay /etc/fbif-hub/env/layout.env: 37 variables
 env validation ok [render]: 7 variables, overlay /etc/fbif-hub/env/render.env: 1 variables
 == tree
 /etc/  0755

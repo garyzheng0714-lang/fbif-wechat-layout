@@ -8,14 +8,7 @@ import {
   hasExplicitRepostDisclosure,
 } from '../public/js/editor-shell.js';
 
-test('single-article product has no unreachable batch UI or documentation promise', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8');
-  assert.doesNotMatch(engine, /showBatchList|_batchResults|batch_state|batch-upload/);
-  assert.doesNotMatch(readme, /支持多文件队列处理/);
-  assert.match(readme, /编辑器一次只处理一篇文章/);
-
-  // 一次拖进、选中或粘贴几个文件，只排第一个能排的，文件条也只显示它。
+test('一次拖进、选中或粘贴几个文件，只排第一个能排的，文件条也只显示它', async () => {
   const host = await import('./helpers/editor-host.mjs');
   host.resetWorld();
   const template = host.fakeTemplate();

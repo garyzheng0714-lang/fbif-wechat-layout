@@ -12,6 +12,7 @@ import {
   isValidMoreArticleUrl,
   shouldAutoFetchMoreArticleUrl,
 } from '../public/js/more-articles-meta.js';
+import { flush } from './helpers/async.mjs';
 
 const STORE_KEY = 'more_articles_v1::fbif';
 
@@ -120,11 +121,6 @@ async function withEditorHost(fetchImpl, run) {
     }
   }
 }
-
-const flush = async () => {
-  for (let i = 0; i < 8; i++) await Promise.resolve();
-  await new Promise(resolve => setTimeout(resolve, 0));
-};
 
 test('第一次打开、删到一张不剩、恢复默认，都回到规则里的默认推荐', async () => {
   await withEditorHost(async () => { throw new Error('不该抓'); }, async ({ editor, stored }) => {

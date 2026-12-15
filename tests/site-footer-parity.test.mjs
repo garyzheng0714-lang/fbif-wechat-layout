@@ -13,11 +13,9 @@ import {
   FOOTER_SEGMENTS_DEFAULT,
   FOOTER_SEGMENT_ORDER_DEFAULT,
 } from '../public/js/footer-segments-defaults.js';
+import { installRenderGlobals } from './helpers/render-env.mjs';
 
-const storage = { getItem() { return null; }, setItem() {}, removeItem() {} };
-globalThis.window = { __APP_BUILD_INFO: { build: 'test' }, localStorage: storage };
-globalThis.localStorage = storage;
-globalThis.fetch = async () => ({ ok: false, text: async () => '' });
+installRenderGlobals();
 
 const template = (await import('../public/js/templates/foodtalks-site.js?siteFooterParity=' + Date.now())).default;
 const { createRenderContext } = await import('../public/js/render-context.js');

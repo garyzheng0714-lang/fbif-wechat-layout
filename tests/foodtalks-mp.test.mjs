@@ -8,11 +8,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { installRenderGlobals } from './helpers/render-env.mjs';
 
-const storage = { getItem() { return null; }, setItem() {}, removeItem() {} };
-globalThis.window = { __APP_BUILD_INFO: { build: 'test' }, localStorage: storage, location: { origin: 'https://layout.test' } };
-globalThis.localStorage = storage;
-globalThis.fetch = async () => ({ ok: false, text: async () => '' });
+installRenderGlobals({ location: { origin: 'https://layout.test' } });
 
 const template = (await import('../public/js/templates/foodtalks-series.js?test=' + Date.now())).default;
 const { createRenderContext } = await import('../public/js/render-context.js');

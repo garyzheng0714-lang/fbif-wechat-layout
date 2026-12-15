@@ -11,13 +11,7 @@ import {
   takeFeishuGrantResult,
   watchLoginOnReturn,
 } from '../public/js/auth-session.js';
-
-function jsonResponse(payload, status = 200, headers = {}) {
-  return new Response(JSON.stringify(payload), {
-    status,
-    headers: { 'Content-Type': 'application/json', ...headers },
-  });
-}
+import { jsonResponse, memoryStorage } from './helpers/browser.mjs';
 
 function locationRef(search = '?v=bff485e&account=legacy', userAgent = 'Mozilla/5.0 Chrome/130') {
   const assigned = [];
@@ -93,14 +87,6 @@ test('loadCurrentUser 只带同源 cookie、不带令牌，读 /api/auth/me', as
   assert.equal(requested.options.headers, undefined);
   assert.deepEqual(result, user);
 });
-
-function memoryStorage() {
-  const items = new Map();
-  return {
-    getItem: key => (items.has(key) ? items.get(key) : null),
-    setItem: (key, value) => items.set(key, String(value)),
-  };
-}
 
 const notGranted = { id: 'FJY632B9P3E:on_test', name: '张三', auth_mode: 'feishu', feishu: 'required', capabilities: { feishu_documents: true } };
 

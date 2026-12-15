@@ -2,6 +2,8 @@
 // 界面在 frontend/src/editor/BottomPanel.tsx，这里只考纯数据。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { memoryStorage } from './helpers/browser.mjs';
+import { goBottomBlocks } from './helpers/rule-presets.mjs';
 
 const {
   footerPanelView,
@@ -14,25 +16,6 @@ const {
   saveBlockOverride,
   blockDisplayLabel,
 } = await import('../public/js/blocks/footer-panel.js');
-
-function seriesBottomBlocks() {
-  return {
-    schema_version: 2,
-    enabled: true,
-    active_preset_id: 'default',
-    presets: [{
-      id: 'default',
-      name: '系列页脚',
-      order: ['author_card', 'bd_card', 'group_qr', 'more_articles'],
-      blocks: {
-        author_card: { type: 'image', display_name: '作者名片', enabled: true, frontend_editable: true, fields: { image: '' } },
-        bd_card: { type: 'image', display_name: 'BD 名片', enabled: true, frontend_editable: true, fields: { image: '{{asset#ft_series_card_eileen}}' } },
-        group_qr: { type: 'image', display_name: '包装群二维码', enabled: true, frontend_editable: true, fields: { image: '{{asset#ft_series_group_packaging}}' } },
-        more_articles: { type: 'more_articles', display_name: '推荐文章', enabled: false, fields: { title: '/ 更多文章 /' } },
-      },
-    }],
-  };
-}
 
 function fbifBottomBlocks() {
   return {
@@ -73,18 +56,8 @@ const assetLibrary = {
   ],
 };
 
-function memoryStorage() {
-  const map = new Map();
-  return {
-    map,
-    getItem: k => (map.has(k) ? map.get(k) : null),
-    setItem: (k, v) => map.set(k, String(v)),
-    removeItem: k => map.delete(k),
-  };
-}
-
 test('系列公众号：三张标了前台可改的图都有换图入口，素材只列通用和本账号的', () => {
-  const view = footerPanelView({ module: seriesBottomBlocks(), assetLibrary, accountId: 'foodtalks-series' });
+  const view = footerPanelView({ module: goBottomBlocks('foodtalks-series-default'), assetLibrary, accountId: 'foodtalks-series' });
   assert.equal(view.visible, true);
   assert.deepEqual(view.images.map(i => i.label), ['作者名片', 'BD 名片', '包装群二维码']);
   assert.deepEqual(view.images.map(i => i.fields.map(f => f.key)), [['image'], ['image'], ['image']]);
@@ -94,7 +67,7 @@ test('系列公众号：三张标了前台可改的图都有换图入口，素�
 
 test('本文不显示底部时：子模块开关和换图入口都收起，总开关还在', () => {
   const view = footerPanelView({
-    module: seriesBottomBlocks(),
+    module: goBottomBlocks('foodtalks-series-default'),
     assetLibrary,
     accountId: 'foodtalks-series',
     visibilityOverride: { enabled: 'hide' },
@@ -232,7 +205,7 @@ test('换图：选回后台默认就删掉覆盖；没有覆盖时本机不留�
   ov = withImageField(ov, 'bd_card', 'image', '{{asset#ft_series_card_eileen}}', true);
   assert.deepEqual(ov, {});
   saveBlockOverride('foodtalks-series', ov, storage);
-  assert.equal(storage.map.size, 0);
+  assert.equal(storage.items.size, 0);
   assert.deepEqual(loadBlockOverride('foodtalks-series', storage), {});
 });
 
@@ -245,11 +218,11 @@ test('旧版前台存的整段显隐、排序和不可改块的字段一律剥�
       more_articles: { fields: { title: '乱改' } },
     },
   };
-  const cleaned = migrateBlockOverride(seriesBottomBlocks(), legacy);
+  const cleaned = migrateBlockOverride(goBottomBlocks('foodtalks-series-default'), legacy);
   assert.equal('enabled' in cleaned, false);
   assert.equal('order' in cleaned, false);
   assert.deepEqual(cleaned.overrides, { bd_card: { fields: { image: '{{asset#ft_series_group_packaging}}' } } });
-  assert.deepEqual(migrateBlockOverride(seriesBottomBlocks(), cleaned), cleaned, '洗过一遍再洗不变');
+  assert.deepEqual(migrateBlockOverride(goBottomBlocks('foodtalks-series-default'), cleaned), cleaned, '洗过一遍再洗不变');
 
   const notReady = migrateBlockOverride(null, legacy);
   assert.equal('enabled' in notReady, false);

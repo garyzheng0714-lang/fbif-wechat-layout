@@ -8,16 +8,7 @@ import {
   restoreChannel,
   restorePending,
 } from '../public/js/session-restore.js';
-
-function memoryStorage() {
-  const values = new Map();
-  return {
-    values,
-    getItem(key) { return values.has(key) ? values.get(key) : null; },
-    setItem(key, value) { values.set(key, String(value)); },
-    removeItem(key) { values.delete(key); },
-  };
-}
+import { memoryStorage } from './helpers/browser.mjs';
 
 function editorSnapshot(overrides = {}) {
   return {
@@ -87,7 +78,7 @@ function installBrowserState({ snapshot = editorSnapshot(), accountID = 'fbif', 
 }
 
 function onlyDraft(store) {
-  const entries = [...store.values.entries()].filter(([key]) => key.startsWith('fbif_draft:'));
+  const entries = [...store.items.entries()].filter(([key]) => key.startsWith('fbif_draft:'));
   assert.equal(entries.length, 1);
   return { key: entries[0][0], envelope: JSON.parse(entries[0][1]) };
 }
@@ -184,7 +175,7 @@ test('expired or tampered drafts are discarded instead of restored', async () =>
       browser.store.setItem(draft.key, JSON.stringify(draft.envelope));
       assert.equal(await restoreChannel('mp'), false, kind);
       assert.equal(browser.restored.length, 0, kind);
-      assert.equal([...browser.store.values.keys()].some(key => key.startsWith('fbif_draft:')), false, kind);
+      assert.equal([...browser.store.items.keys()].some(key => key.startsWith('fbif_draft:')), false, kind);
     } finally {
       browser.restore();
     }
