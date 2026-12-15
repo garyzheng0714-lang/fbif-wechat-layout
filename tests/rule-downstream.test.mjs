@@ -14,6 +14,7 @@ globalThis.window = { __APP_BUILD_INFO: { build: 'test' }, localStorage: storage
 globalThis.localStorage = storage;
 globalThis.fetch = async () => ({ ok: false, text: async () => '' });
 const siteTemplate = (await import('../public/js/templates/foodtalks-site.js?downstream=' + Date.now())).default;
+const { createRenderContext } = await import('../public/js/render-context.js');
 
 function p(text) { return { k: 'p', runs: [{ type: 'txt', text }] }; }
 
@@ -85,7 +86,7 @@ test('foodtalks-site 渲染读 config 覆盖的颜色/字号/标签/图注词/�
     '',
     '[1] 某文献',
   ].join('\n');
-  const { lines } = await siteTemplate.processMd(md, { config });
+  const { lines } = await siteTemplate.processMd(md, { context: createRenderContext({ engineConfig: config }) });
   const html = lines.join('\n');
   assert.ok(html.includes('font-size: 22px'), '作者字号应用 author_font_size=22');
   assert.ok(html.includes('#ff0000'), '提示标题色应用 tip_title_color');

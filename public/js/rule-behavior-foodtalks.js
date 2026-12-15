@@ -270,12 +270,9 @@ export function buildSiteFooterTipElem(title, opts = {}) {
   const runs = [{ type: 'txt', text: prefix }];
   if (t) {
     const label = `《${t}》`;
-    // 原文链接优先用显式传入的 sourceUrl（processBlocks 从 data.source 传入），
-    // 其次回退到全局变量 window._currentArticleUrl（编辑器 frontend/src/editor/controller.ts 导入链接时设置）。
-    // 显式传入空串表示「这篇转载没有可核验的原文」，不得再回退到提交的公众号链接。
-    const sourceUrl = Object.prototype.hasOwnProperty.call(opts, 'sourceUrl')
-      ? String(opts.sourceUrl || '').trim()
-      : ((typeof window !== 'undefined' && window._currentArticleUrl) || '');
+    // 原文链接只用传入的 sourceUrl（processBlocks 按 pickSiteTipSourceUrl 从 data 取）；
+    // 空串表示「这篇转载没有可核验的原文」，不得再回退到提交的公众号链接。
+    const sourceUrl = String(opts.sourceUrl || '').trim();
     if (sourceUrl && /^https?:\/\//i.test(sourceUrl)) {
       runs.push({ type: 'link', text: label, href: sourceUrl });
     } else {

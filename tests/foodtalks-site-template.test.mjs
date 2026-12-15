@@ -254,11 +254,11 @@ test('M2: 引入 applyFoodTalksBehavior', () => {
   );
 });
 
-test('M2: 三个 process 入口都接受 config 参数', () => {
-  // processDocx / processMd / processBlocks 签名里都要有 config
-  const docxSig = templateSource.match(/processDocx\s*\(\s*\{([^}]+)\}/);
+test('M2: 三个 process 入口都从 RenderContext 取排版配置', () => {
+  // processDocx / processMd / processBlocks 都从 opts.context.engineConfig 取 config
+  const docxSig = templateSource.match(/processDocx\s*\(\s*\{([^}]+)\}\)\s*\{\s*const config = engineConfigOf\(opts\);/);
   assert.ok(docxSig, '找不到 processDocx');
-  assert.match(docxSig[1], /config/, 'processDocx 参数必须含 config');
+  assert.match(docxSig[1], /\.\.\.opts/, 'processDocx 参数必须收下 context');
 
   const mdSig = templateSource.match(/processMd\s*\(\s*[a-z]+\s*,\s*([a-z]+)\s*\)/);
   assert.ok(mdSig, '找不到 processMd');

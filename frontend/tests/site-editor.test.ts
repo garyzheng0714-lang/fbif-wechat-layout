@@ -53,7 +53,7 @@ const repost = vi.fn(async () => true)
 
 async function siteKernel(): Promise<EditorKernel> {
   const paths = ['engine-config.js', 'editor-shell.js', 'site-footer-state.js', 'blocks/block-merge.js', 'blocks/asset-picker.js', 'site-base.js']
-  return Object.assign({ getActiveConfig: () => ({}) }, ...(await Promise.all(paths.map(path => kernelFromPublic<object>(path))))) as EditorKernel
+  return Object.assign({}, ...(await Promise.all(paths.map(path => kernelFromPublic<object>(path))))) as EditorKernel
 }
 
 function editor(overrides: Partial<SiteDeps> = {}) {
@@ -267,7 +267,7 @@ describe('拖尾本篇手改（红线 20）', () => {
     }
     const site = editor({ pack: () => ({ ...pack, id: 'ft-series' }), activeConfig: () => ({ config: { modules } }) })
     const session = { input: { kind: 'docx', payload: '第一篇' } }
-    const rendered = () => site.engineConfig({ flat: {}, behavior: {} }).modules.fbif_footer.segments
+    const rendered = () => site.engineConfig({ flat: {}, behavior: {}, prev: {} }).modules.fbif_footer.segments
     site.sessionActivated(session)
     const choices = site.view().footer!.segments.find(row => row.key === 'bd_card')!.bdCard!
     expect(choices.options.map(option => option.id)).toEqual(['ftss_bd_default', 'ftss_bd_other'])

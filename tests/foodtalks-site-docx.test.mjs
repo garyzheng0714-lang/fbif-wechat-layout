@@ -33,6 +33,9 @@ globalThis.URL.createObjectURL = (blob) => 'blob:test/' + (blob && blob.size || 
 
 const { parseDocx } = await import('../public/js/parser.js?ftdocx=' + Date.now());
 const template = (await import('../public/js/templates/foodtalks-site.js?ftdocx=' + Date.now())).default;
+const { createRenderContext } = await import('../public/js/render-context.js');
+// 网站排版配置经 RenderContext 交给模板（编辑器、发布流水线、排版接口同一个入口）。
+const siteContext = engineConfig => createRenderContext({ engineConfig });
 
 // parser.buildParagraph 产出的段落对象形状（含共享分类层读取的全部 docx meta）。
 function para(overrides = {}) {
@@ -120,7 +123,7 @@ test('网站 DOCX：真 Word 标题样式在场时，整段加粗强调句不升
       boldPara('更残酷的事实是什么呢？'),
     ],
     imgCache: {},
-    config: {},
+    context: siteContext({}),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -137,7 +140,7 @@ test('网站 DOCX：零标题样式文档的加粗短句启发式照旧升级（
       txtPara('小节内容若干，以句号结尾。'),
     ],
     imgCache: {},
-    config: {},
+    context: siteContext({}),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -150,7 +153,7 @@ test('网站 DOCX：图片经 imgCache 按 file 字段取到 src（杜绝 src �
   const result = template.processDocx({
     paragraphs: [imgPara('image1.png')],
     imgCache: { 'image1.png': 'blob:test-image' },
-    config: {},
+    context: siteContext({}),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -164,7 +167,7 @@ test('网站 DOCX：imgCache 未命中也绝不输出 src=""', () => {
   const result = template.processDocx({
     paragraphs: [imgPara('missing.png')],
     imgCache: {},
-    config: {},
+    context: siteContext({}),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -182,7 +185,7 @@ test('网站什么是系列 DOCX：短摘要进入摘要字段并从正文移除
       txtPara('正文第一段。'),
     ],
     imgCache: { 'head.jpeg': 'blob:head' },
-    config: seriesDocxConfig(),
+    context: siteContext(seriesDocxConfig()),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -197,7 +200,7 @@ test('网站默认 DOCX：未配置系列摘要参数时不自动消费首段', 
   const result = template.processDocx({
     paragraphs: [txtPara(summary), imgPara('head.jpeg', '96%', 1.333)],
     imgCache: { 'head.jpeg': 'blob:head' },
-    config: { modules: { fbif_footer: { enabled: false } } },
+    context: siteContext({ modules: { fbif_footer: { enabled: false } } }),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -219,7 +222,7 @@ test('网站什么是系列 DOCX：目录空段后的一、标题不再被当成
       txtPara('正文第一段。'),
     ],
     imgCache: {},
-    config: seriesDocxConfig(),
+    context: siteContext(seriesDocxConfig()),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -239,7 +242,7 @@ test('网站什么是系列 DOCX：摘要提取不得把目录当摘要吃掉', 
       imgPara('p.jpeg', '96%', 1.333, [{ type: 'txt', text: '配图说明' }]),
     ],
     imgCache: { 'p.jpeg': 'blob:p' },
-    config: seriesDocxConfig(),
+    context: siteContext(seriesDocxConfig()),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -257,7 +260,7 @@ test('网站什么是系列 DOCX：同段图片说明保留为图注，下一段
       txtPara('正文第一段。'),
     ],
     imgCache: { 'esg.jpeg': 'blob:esg' },
-    config: seriesDocxConfig(),
+    context: siteContext(seriesDocxConfig()),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -274,7 +277,7 @@ test('网站什么是系列 DOCX：按图片显示比例输出方图/竖图/二�
       imgPara('qr.png', '26%', 1),
     ],
     imgCache: { 'square.jpeg': 'blob:square', 'portrait.png': 'blob:portrait', 'qr.png': 'blob:qr' },
-    config: seriesDocxConfig(),
+    context: siteContext(seriesDocxConfig()),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -292,7 +295,7 @@ test('网站 DOCX：剥离首个「作者：」行之前的前置材料（与公
       txtPara('这是正文第一段。'),
     ],
     imgCache: {},
-    config: {},
+    context: siteContext({}),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -311,7 +314,7 @@ test('网站 DOCX：参考来源仍由网站行为层按 [n] 口径识别（口�
       txtPara('[2] 另一篇. 2021.'),
     ],
     imgCache: {},
-    config: { muted_color: '#888888' },
+    context: siteContext({ muted_color: '#888888' }),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -344,7 +347,7 @@ test('网站什么是系列 URL 导入：分节图转文字标题，图片标题
       txtBlock('本文未标注来源图片/数据均来自橙宝 本文作者：Ian, FoodTalks'),
     ],
   }, {
-    config: seriesDocxConfig(),
+    context: siteContext(seriesDocxConfig()),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -370,7 +373,7 @@ test('网站 URL 导入：服务端 txt 角色是最终结果，不得在渲染�
       { k: 'img', src: 'https://mmbiz.qpic.cn/content.jpg', dataW: '1080', dataH: '720' },
       { k: 'txt', runs: [{ type: 'txt', text }] },
     ],
-  }, { config: { muted_color: '#888888' }, isRepost: true });
+  }, { context: siteContext({ muted_color: '#888888' }), isRepost: true });
   const html = result.lines.join('\n');
 
   assert.doesNotMatch(html, /<figcaption>/, '服务端已降级的超限文本不能被前端绕过');
@@ -386,7 +389,7 @@ test('网站默认 URL 导入：冒号结尾的加粗正文标签不得误升为
       { k: 'txt', runs: [{ type: 'txt', text: '这是标签对应的解释正文。' }] },
     ]),
   }, {
-    config: { muted_color: '#888888' },
+    context: siteContext({ muted_color: '#888888' }),
     isRepost: true,
   });
   const html = result.lines.join('\n');
@@ -407,7 +410,7 @@ test('网站默认 URL 导入：重复访谈角色前缀按正式网站样式加
     title: '赛百味访谈评测样例',
     blocks: [...pair, ...pair, ...pair],
   }, {
-    config: { tip_title_color: '#01396a', muted_color: '#888888' },
+    context: siteContext({ tip_title_color: '#01396a', muted_color: '#888888' }),
     isRepost: true,
   });
   const html = result.lines.join('\n');
@@ -445,7 +448,7 @@ test('网站什么是系列 URL 导入：联系区信息块居中，组内紧凑
       txtBlock('[1] 中国消费者网（2025），《HPP果汁成果汁界新晋顶流》'),
     ],
   }, {
-    config: seriesDocxConfig(),
+    context: siteContext(seriesDocxConfig()),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -490,7 +493,7 @@ test('网站什么是系列 URL 导入：联系区即使是最后一节也按信
       txtBlock('本文作者：Ian, FoodTalks'),
     ],
   }, {
-    config: seriesDocxConfig(),
+    context: siteContext(seriesDocxConfig()),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -507,7 +510,7 @@ test('网站页脚库：无 active_segments 时使用 active preset 的 segments
     title: '页脚样例',
     blocks: [{ k: 'txt', runs: [{ type: 'txt', text: '正文。' }] }],
   }, {
-    config: {
+    context: siteContext({
       modules: {
         fbif_footer: {
           enabled: true,
@@ -517,7 +520,7 @@ test('网站页脚库：无 active_segments 时使用 active preset 的 segments
           presets: [{ id: 'p1', name: '默认', segments: { tip: false, bd_card: true } }],
         },
       },
-    },
+    }),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -531,7 +534,7 @@ test('网站页脚库：active_segments 残留时仍以 active preset 为准', (
     title: '页脚迁移样例',
     blocks: [{ k: 'txt', runs: [{ type: 'txt', text: '正文。' }] }],
   }, {
-    config: {
+    context: siteContext({
       modules: {
         fbif_footer: {
           enabled: true,
@@ -542,7 +545,7 @@ test('网站页脚库：active_segments 残留时仍以 active preset 为准', (
           presets: [{ id: 'p1', name: '默认', segments: { tip: false, bd_card: true } }],
         },
       },
-    },
+    }),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -556,7 +559,7 @@ test('网站页脚库：BD 名片片段使用传入的素材引用渲染，支�
     title: 'BD 名片选择样例',
     blocks: [{ k: 'txt', runs: [{ type: 'txt', text: '正文。' }] }],
   }, {
-    config: {
+    context: siteContext({
       modules: {
         asset_library: {
           assets: [
@@ -576,7 +579,7 @@ test('网站页脚库：BD 名片片段使用传入的素材引用渲染，支�
           presets: [{ id: 'p1', name: '默认', segments: { tip: false, bd_card: true } }],
         },
       },
-    },
+    }),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -601,7 +604,7 @@ test('网站 DOCX 表格渲成 inline-style <table>（默认与公众号同一�
       ]),
     ],
     imgCache: {},
-    config: {},
+    context: siteContext({}),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -623,7 +626,7 @@ test('网站默认 DOCX 表格保留 Word colWidths（共享底层能力）', ()
       ], [1305, 1485, 2205, 3285]),
     ],
     imgCache: { 'p1.png': 'blob:p1' },
-    config: {},
+    context: siteContext({}),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -645,7 +648,7 @@ test('网站表格图片按 Word 显示宽度渲染（width 属性+style 双写�
       [imgCell('p2.png', 0), stcell('金粒门')], // wpx 缺失/为 0 → 维持原输出形态
     ])],
     imgCache: { 'p1.png': 'blob:p1', 'p2.png': 'blob:p2' },
-    config: {},
+    context: siteContext({}),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -659,7 +662,7 @@ test('网站表格 td 带 align 等存活属性（CMS 剥 td 样式后居中不�
   const result = template.processDocx({
     paragraphs: [tablePara([[stcell('h', true)], [stcell('x')]])],
     imgCache: {},
-    config: {},
+    context: siteContext({}),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -672,7 +675,7 @@ test('网站表格样式可被规则后台 config 覆盖（红线：不可写死
   const result = template.processDocx({
     paragraphs: [tablePara([[stcell('h', true)], [stcell('x')]])],
     imgCache: {},
-    config: { table_header_bg: '#123456', table_border_color: '#abcdef', table_font_size: '18' },
+    context: siteContext({ table_header_bg: '#123456', table_border_color: '#abcdef', table_font_size: '18' }),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -689,7 +692,7 @@ test('网站 DOCX 表格单元格内图片渲成 inline <img>（src 注入；空
       [imgCell('missing.png'), stcell('芒果干')],
     ])],
     imgCache: { 'p1.png': 'blob:p1' }, // missing.png 不在缓存 → 空 src
-    config: {},
+    context: siteContext({}),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -706,7 +709,7 @@ test('网站表格单元格 http 图加 referrerpolicy（绕防盗链）；blob 
   const result = template.processDocx({
     paragraphs: [tablePara([[imgCell('remote.png'), imgCell('local.png')]])],
     imgCache: { 'remote.png': 'https://mmbiz.qpic.cn/x.png', 'local.png': 'blob:local' },
-    config: {},
+    context: siteContext({}),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -726,7 +729,7 @@ test('网站 DOCX：带标题样式的「参考来源：」仍渲染成 #888 灰
       txtPara('[2] 另一篇. 2021.'),
     ],
     imgCache: {},
-    config: { muted_color: '#888888' },
+    context: siteContext({ muted_color: '#888888' }),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -745,7 +748,7 @@ test('网站 DOCX：标题口径——outlineLvl 与中文「标题N」样式段
       txtPara('这是普通正文，不该升标题。'),
     ],
     imgCache: {},
-    config: {},
+    context: siteContext({}),
     isRepost: false,
   });
   assert.equal(result.headingN, 1, '恰好识别 1 个标题');
@@ -762,7 +765,7 @@ test('网站 DOCX：空作者名「作者：」也剥离其前置材料（红线
       txtPara('正文第一段。'),
     ],
     imgCache: {},
-    config: {},
+    context: siteContext({}),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -775,7 +778,7 @@ test('网站 DOCX：缓存未命中时 imgN 反映实际渲染图数（不高估
   const result = template.processDocx({
     paragraphs: [imgPara('hit.png'), imgPara('miss.png')],
     imgCache: { 'hit.png': 'blob:hit' },
-    config: {},
+    context: siteContext({}),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -793,7 +796,7 @@ test('网站 DOCX：真实文章 fixture 不出现空 src，图片全部带 src'
   const result = template.processDocx({
     paragraphs: docx.paragraphs,
     imgCache: docx.imgCache,
-    config: {},
+    context: siteContext({}),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -823,7 +826,7 @@ test('网站 URL 导入：目录条目渲染为普通段落且条目间无空行
       hBlock('食品包装为什么需要“轻量化”方案？'),
       txtBlock('正文内容段。'),
     ],
-  }, { config: { modules: { fbif_footer: { enabled: false } } }, isRepost: false });
+  }, { context: siteContext({ modules: { fbif_footer: { enabled: false } } }), isRepost: false });
   const html = result.lines.join('\n');
   assert.match(html, /<h2[^>]*>目录<\/h2>/, '「目录」二字保持 h2');
   assert.doesNotMatch(html, /<h2[^>]*>一、食品包装为什么需要“轻量化”方案？<\/h2>/, '目录条目不得升级 h2');
@@ -851,7 +854,7 @@ test('网站 URL 导入：规范标题2「1、2、3」渲成 h3，不进一级�
       txtBlock('难点三正文。'),
       hBlock('结语'),
     ],
-  }, { config: { modules: { fbif_footer: { enabled: false } } }, isRepost: false });
+  }, { context: siteContext({ modules: { fbif_footer: { enabled: false } } }), isRepost: false });
   const html = result.lines.join('\n');
   assert.match(html, /<h2[^>]*>全行业卷价格，它为什么卷不动了<\/h2>/, '无序号章节句是标题1 / h2');
   assert.match(html, /<h2[^>]*>创业三大“地狱级”难题<\/h2>/);
@@ -875,7 +878,7 @@ test('网站 URL 导入：（一）编号标题升 h3 且括号半角化（反�
       hBlock('（二）在“少用料”和“够好用”之间找到平衡点'),
       txtBlock('又一段。'),
     ],
-  }, { config: { modules: { fbif_footer: { enabled: false } } }, isRepost: false });
+  }, { context: siteContext({ modules: { fbif_footer: { enabled: false } } }), isRepost: false });
   const html = result.lines.join('\n');
   assert.match(html, /<h3[^>]*>\(一\)包装减量正在从“理念”变成“经营问题”<\/h3>/, '（一）应为 h3 且括号半角');
   assert.match(html, /<h3[^>]*>\(二\)在“少用料”和“够好用”之间找到平衡点<\/h3>/);
@@ -893,7 +896,7 @@ test('网站 URL 导入：二维码 150、纵图长边 375（反馈问题十一/
       { k: 'img', src: 'https://mmbiz.qpic.cn/square.png', dataW: '1080', dataRatio: '1' },
       { k: 'img', src: 'https://mmbiz.qpic.cn/landscape.png', dataW: '1080', dataRatio: '0.75' },
     ],
-  }, { config: { modules: { fbif_footer: { enabled: false } } }, isRepost: false });
+  }, { context: siteContext({ modules: { fbif_footer: { enabled: false } } }), isRepost: false });
   const html = result.lines.join('\n');
   assert.match(html, /qr\.png[^>]*width="150"/, '近正方形小图按二维码 150');
   assert.match(html, /portrait\.png[^>]*width="368"/, '840×856 纵图宽 368（高 375）');
@@ -911,7 +914,7 @@ test('网站 URL 导入：商务合作导联行渲染 14px 斜体灰、链接保
         { type: 'link', text: '上海艾录商务合作联系方式', href: 'https://www.foodtalks.cn/company/ailu/contact' },
       ] },
     ],
-  }, { config: { modules: { fbif_footer: { enabled: false } } }, isRepost: false });
+  }, { context: siteContext({ modules: { fbif_footer: { enabled: false } } }), isRepost: false });
   const html = result.lines.join('\n');
   assert.match(
     html,
@@ -988,7 +991,7 @@ test('网站什么是系列 DOCX：上海艾录 6/15 反馈回归', () => {
       'wechat.png': 'blob:wechat',
       'bdqr.png': 'blob:bdqr',
     },
-    config: seriesDocxConfig(),
+    context: siteContext(seriesDocxConfig()),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -1037,7 +1040,7 @@ test('网站默认包：justify_paragraphs=false 不等于 ft-series 身份', ()
       txtPara('地址1：总部生产基地'),
     ],
     imgCache: { 'head.jpeg': 'blob:head' },
-    config: { justify_paragraphs: false, modules: { fbif_footer: { enabled: false } } },
+    context: siteContext({ justify_paragraphs: false, modules: { fbif_footer: { enabled: false } } }),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -1060,7 +1063,7 @@ test('转载稿开头已合成署名时删除文末公众号口径来源/作者�
       txt('来源：天下网商（ID：txws2013）', true),
       txt('作者：叶晨，编辑：张洁', true),
     ],
-  }, { config: { muted_color: '#888888' }, isRepost: true });
+  }, { context: siteContext({ muted_color: '#888888' }), isRepost: true });
   const html = result.lines.join('\n');
   assert.match(html, /本文为天下网商原创，作者：叶晨，编辑：张洁，转载请联系出处。/, '开头应合成网站口径署名行');
   assert.doesNotMatch(html, />来源：天下网商（ID：txws2013）/, '开头已有署名则文末来源行应删除');
@@ -1087,7 +1090,7 @@ test('图+图注后接 h2 恰好一个空行；接 h3 紧贴无空行（2026-08-
       { k: 'h', text: '（一）图注后的次级标题', level: 3 },
       txt('第四段正文。'),
     ],
-  }, { config: { muted_color: '#888888' }, isRepost: true });
+  }, { context: siteContext({ muted_color: '#888888' }), isRepost: true });
   const lines = result.lines;
   const isBlank = (l) => /^<p style="text-align: (justify|center);"><br><\/p>$/.test(l || '');
   const idxH2a = lines.findIndex(l => /一、带图注后的大标题/.test(l));
@@ -1117,7 +1120,7 @@ test('重复出现的账号名装饰行不升 h2（2026-08-17 天下网商案例
       { k: 'h', text: '一、带序号的重复标题' },
       txt('第四段正文内容。'),
     ],
-  }, { config: { muted_color: '#888888' }, isRepost: true });
+  }, { context: siteContext({ muted_color: '#888888' }), isRepost: true });
   const html = result.lines.join('\n');
   assert.doesNotMatch(html, /<h2[^>]*>天下网商<\/h2>/, '重复账号名装饰行应删除');
   assert.doesNotMatch(html, /(^|>)天下网商(<|$)/, '装饰行不得残留为正文');
@@ -1140,7 +1143,7 @@ test('转载稿头部声明行（来源｜、文｜竖线分隔）归一成开�
       txt('第五段正文。'),
       txt('第六段正文。'),
     ],
-  }, { config: { muted_color: '#888888' }, isRepost: true });
+  }, { context: siteContext({ muted_color: '#888888' }), isRepost: true });
   const html = result.lines.join('\n');
   assert.match(html, /^<p[^>]*><em><span style="font-size: 14px; color: #888888;">本文为天下网商原创，作者：范婷婷，转载请联系出处。/, '开头一行灰字署名');
   assert.doesNotMatch(html, /来源｜天下网商|文｜范婷婷/, '原来的两行并进开头署名，不再单独留着');
@@ -1160,7 +1163,7 @@ test('行首阿拉伯序号保留半角点，句中/年份仍转换（2026-09-29
       txt([t('2024.这一年很关键。')]),
       txt([t('价格涨了1.5倍。')]),
     ],
-  }, { config: { muted_color: '#888888' } });
+  }, { context: siteContext({ muted_color: '#888888' }) });
   const html = result.lines.join('\n');
   assert.match(html, /1\. 金骏眉/);
   assert.match(html, /12\.滇红茶/);
@@ -1181,7 +1184,7 @@ test('英文缩写的点保留半角（2026-10-23 #289 `Salt Co。和` 回归）
       txt([t('Apple Inc. 发布新品，Nestlé S.A.旗下品牌跟进，'), t('U.S', true), t('.市场反应平平。')]),
       txt([t('这个品牌叫Oatly.它来自瑞典，它卖到了Taco.然后扩张。')]),
     ],
-  }, { config: { muted_color: '#888888' } });
+  }, { context: siteContext({ muted_color: '#888888' }) });
   const html = result.lines.join('\n');
   assert.match(html, /Salt Co\.和Counter/);
   assert.match(html, /Seed Co\.的罐装/);
@@ -1202,7 +1205,7 @@ test("词中撇号统一成英文 '（2026-10-15 tea'stone 茶馆稿：原文 ' 
       txt([t('把中国文化融进现代产品，tea’stone是做得最好的。')]),
       txt([t('他说‘美’是关键。')]),
     ],
-  }, { config: { muted_color: '#888888' } });
+  }, { context: siteContext({ muted_color: '#888888' }) });
   const html = result.lines.join('\n');
   assert.ok(html.includes("<strong>tea'stone</strong>"), "原文英文 ' 原样保留");
   assert.ok(html.includes("，tea'stone是做得最好的"), '原文 U+2019 词中撇号改成英文');

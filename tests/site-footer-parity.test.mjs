@@ -20,6 +20,7 @@ globalThis.localStorage = storage;
 globalThis.fetch = async () => ({ ok: false, text: async () => '' });
 
 const template = (await import('../public/js/templates/foodtalks-site.js?siteFooterParity=' + Date.now())).default;
+const { createRenderContext } = await import('../public/js/render-context.js');
 const { FOOTER_PRESETS } = await import('../public/js/rule-behavior-foodtalks.js?siteFooterParity=' + Date.now());
 
 const FOOTER_KEYS = ['tip', ...FOOTER_SEGMENT_ORDER_DEFAULT];
@@ -97,7 +98,7 @@ function configPairForSegments(segments) {
 }
 
 function renderArticleHtml(config) {
-  return template.processBlocks(ARTICLE, { config, isRepost: false }).lines.join('\n');
+  return template.processBlocks(ARTICLE, { context: createRenderContext({ engineConfig: config }), isRepost: false }).lines.join('\n');
 }
 
 function extractFooterHtml(html) {

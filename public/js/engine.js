@@ -11,10 +11,9 @@ const { normalizeWechatRichHtml } = await import('./wechat-normalize.js' + asset
 const { articleText } = await import('./text-fixes.js' + assetQuery);
 const { mergeIntoFooter } = await import('./more-articles-footer.js' + assetQuery);
 const { materializeLazyImages, absolutizeAssetURLs } = await import('./copy-images.js' + assetQuery);
-const { getActiveRuleBehavior } = await import('./rule-presets.js' + assetQuery);
+const { contextRuleBehavior, contextAccount, withOverrides } = await import('./render-context.js' + assetQuery);
 const { renderBehaviorTemplate } = await import('./rule-behavior.js' + assetQuery);
 const { applySeriesAuthorCardAutofill } = await import('./author-card-autofill.js' + assetQuery);
-const { stripReadonlyOverride } = await import('./blocks/block-merge.js' + assetQuery);
 
 // 复制要用的样式表先读上；没读到的，用到时 loadThemeCSS() 再读，还读不到就报错、不复制（见 css-inline.js）。
 loadThemeCSS().catch(() => {});
@@ -25,12 +24,11 @@ loadThemeCSS().catch(() => {});
 // 由 FoodTalks 系统在发布时自动追加，工具侧不得再拼公众号那套）。此前用 `||`
 // 会把显式空串也 fallback 到 footer.html，导致网站渠道误带公众号页脚。
 const _stockFooterCache = new Map();
-function currentStockFooterUrl() {
-  const activeRulePack = typeof window !== 'undefined' ? window._activeRulePack : null;
-  return activeRulePack && activeRulePack.footerUrl != null ? activeRulePack.footerUrl : 'footer.html';
+function stockFooterUrl(pack) {
+  return pack && pack.footerUrl != null ? pack.footerUrl : 'footer.html';
 }
-function stockFooterReady() {
-  const url = currentStockFooterUrl();
+function stockFooterReady(pack) {
+  const url = stockFooterUrl(pack);
   if (!url) return Promise.resolve('');
   if (!_stockFooterCache.has(url)) {
     _stockFooterCache.set(url, fetch(url).then(r => r.ok ? r.text() : '').catch(() => ''));
@@ -54,20 +52,16 @@ export function normalizeCopyHtml(template, html) {
 // 模板接管的整段底部（bottom_blocks 启用时由区块渲染，替代 footer.html）：{ html, isV2, articleFooterProfile }，
 // isV2=true 表示 v2 双预设底部（已按 presetId 分原创/转载）。模板返回 null/undefined 是没接管，回 null；
 // 模板返回对象即已接管，对象里的空 html 是「明确输出空底部」。红线 #19：内核只经这个回调拿结果，不 import 公众号渲染器。
-// bottomBlocksOverride、articleMeta、footerVisibilityOverride 只在 opts 里写了才传给模板（没写的模板读全局）。
-function templateBottomFooter(template, opts) {
+// 本篇底部区块覆盖、底部显隐在 ctx.overrides 里（公众号模板还按 opts 上的这两项读）。
+function templateBottomFooter(template, ctx, { isRepost, articleMeta } = {}) {
   if (!template || typeof template.renderBottomFooter !== 'function') return null;
-  const renderOpts = { isRepost: opts.isRepost };
-  if (Object.prototype.hasOwnProperty.call(opts, 'bottomBlocksOverride')) {
-    renderOpts.bottomBlocksOverride = opts.bottomBlocksOverride;
-  }
-  if (Object.prototype.hasOwnProperty.call(opts, 'articleMeta')) {
-    renderOpts.articleMeta = opts.articleMeta;
-  }
-  if (Object.prototype.hasOwnProperty.call(opts, 'footerVisibilityOverride')) {
-    renderOpts.footerVisibilityOverride = opts.footerVisibilityOverride;
-  }
-  const res = template.renderBottomFooter(renderOpts);
+  const res = template.renderBottomFooter({
+    isRepost,
+    articleMeta,
+    context: ctx,
+    bottomBlocksOverride: ctx.overrides.bottomBlocks,
+    footerVisibilityOverride: ctx.overrides.footerVisibility,
+  });
   if (res && typeof res === 'object') {
     return {
       html: res.html == null ? '' : String(res.html),
@@ -84,59 +78,25 @@ function templateBottomFooter(template, opts) {
 
 // 预览和复制用的底部：模板没接管就用账号的 footerUrl（footer.html）。isV2 由调用方局部传给 footerForCards，
 // 不放模块级单例——多条 load→build 链在 await 间交错时会互相覆盖。
-export async function loadBaseFooterHtml(template, opts = {}) {
-  return templateBottomFooter(template, opts)
-    || { html: await stockFooterReady(), isV2: false, articleFooterProfile: null };
+export async function loadBaseFooterHtml(template, ctx, opts = {}) {
+  return templateBottomFooter(template, ctx, opts)
+    || { html: await stockFooterReady(ctx.pack), isV2: false, articleFooterProfile: null };
 }
 
-// 渲染调度层活跃配置 —— 编辑器（frontend/src/editor/controller.ts）与 render-service/layout.mjs 通过 setActiveConfig 注入
-let _activeConfig = {};
-export function setActiveConfig(cfg) {
-  _activeConfig = cfg || {};
-}
-export function getActiveConfig() {
-  return _activeConfig;
-}
-
-function footerBehaviorContext() {
-  const pack = typeof window !== 'undefined' ? window._activeRulePack : null;
-  return {
-    article: {},
-    account: {
-      name: (pack && pack.behaviorAccountName) || 'FBIF',
-      id: (pack && pack.id) || 'fbif',
-    },
-  };
-}
-
-function footerBehaviorText(slot, fallback) {
-  const behavior = getActiveRuleBehavior();
-  const text = renderBehaviorTemplate(behavior.templates && behavior.templates[slot], footerBehaviorContext());
+function footerBehaviorText(ctx, slot, fallback) {
+  const behavior = contextRuleBehavior(ctx);
+  const text = renderBehaviorTemplate(behavior.templates && behavior.templates[slot], { article: {}, account: contextAccount(ctx) });
   return text || fallback;
 }
 
 // 读 behavior.params.<key>.default（红线下放：规则后台可配；读不到降级 fallback）。
-function footerBehaviorParam(key, fallback) {
+function footerBehaviorParam(ctx, key, fallback) {
   try {
-    const params = getActiveRuleBehavior().params || {};
+    const params = contextRuleBehavior(ctx).params || {};
     const v = params[key] && params[key].default;
     if (typeof v === 'string' && v) return v;
   } catch (e) { /* 降级 */ }
   return fallback;
-}
-
-function bottomOverrideKey(accountId) {
-  return 'bb.override::' + accountId;
-}
-
-function readBottomBlocksOverride(accountId) {
-  let raw = {};
-  try { raw = JSON.parse(localStorage.getItem(bottomOverrideKey(accountId)) || 'null') || {}; } catch { raw = {}; }
-  return migrateStoredBottomBlocksOverride(accountId, raw);
-}
-
-function hasBottomBlocksOverride(override) {
-  return !!(override && typeof override === 'object' && !Array.isArray(override) && Object.keys(override).length);
 }
 
 export function normalizeFooterVisibilityOverride(override) {
@@ -181,64 +141,18 @@ export function normalizeArticleArtifactOverride(override) {
   return Object.keys(out).length ? out : undefined;
 }
 
-export function writeBottomBlocksOverride(accountId, override) {
-  const next = hasBottomBlocksOverride(override) ? override : {};
-  try {
-    if (hasBottomBlocksOverride(next)) localStorage.setItem(bottomOverrideKey(accountId), JSON.stringify(next));
-    else localStorage.removeItem(bottomOverrideKey(accountId));
-  } catch {}
-  window._bottomBlocksOverride = hasBottomBlocksOverride(next) ? next : undefined;
+// 规则原样里带 modules 的那份配置（没有规则原样时用排版配置）。
+export function ruleConfigWithModules(ctx) {
+  return (ctx.rawRule && ctx.rawRule.config) || ctx.engineConfig || {};
 }
 
-function bottomBlocksModuleForCurrentRule() {
-  const cfg = (window._activeConfig && window._activeConfig.config) || _activeConfig || {};
-  return cfg && cfg.modules && cfg.modules.bottom_blocks;
-}
-
-function frontendEditableBlockIDs(module) {
-  const ids = new Set();
-  function collect(blocks) {
-    if (!blocks || typeof blocks !== 'object' || Array.isArray(blocks)) return;
-    for (const id of Object.keys(blocks)) {
-      const block = blocks[id];
-      if (block && typeof block === 'object' && block.frontend_editable === true) ids.add(id);
-    }
-  }
-  if (module && Array.isArray(module.presets)) {
-    for (const preset of module.presets) collect(preset && preset.blocks);
-  } else {
-    collect(module && module.blocks);
-  }
-  return ids;
-}
-
-function migrateStoredBottomBlocksOverride(accountId, override) {
-  const module = bottomBlocksModuleForCurrentRule();
-  if (!module || typeof module !== 'object') return override;
-  const next = stripReadonlyOverride(override, frontendEditableBlockIDs(module));
-  try {
-    if (JSON.stringify(next) !== JSON.stringify(override)) {
-      if (hasBottomBlocksOverride(next)) localStorage.setItem(bottomOverrideKey(accountId), JSON.stringify(next));
-      else localStorage.removeItem(bottomOverrideKey(accountId));
-    }
-  } catch {}
-  return next;
-}
-
-export function resolveAuthorCardOverrideForArticle(result) {
-  const pack = typeof window !== 'undefined' ? window._activeRulePack : null;
-  const accountId = pack && pack.id;
+// 按这篇的作者补好系列尾部的作者名片：ctx.overrides.bottomBlocks 是本篇已存的底部区块覆盖（没账号时不补）。
+export function autofillAuthorCardOverride(ctx, result) {
+  const accountId = ctx.pack && ctx.pack.id;
   if (!accountId) return { accountId: '', override: undefined, changed: false };
-  const config = (window._activeConfig && window._activeConfig.config) || _activeConfig || {};
-  const current = readBottomBlocksOverride(accountId);
-  const applied = applySeriesAuthorCardAutofill({ result, config, accountId, override: current });
+  const config = ruleConfigWithModules(ctx);
+  const applied = applySeriesAuthorCardAutofill({ result, config, accountId, override: ctx.overrides.bottomBlocks });
   return { accountId, override: applied.override, changed: applied.changed };
-}
-
-export function readCurrentBottomBlocksOverrideForArticle() {
-  const pack = typeof window !== 'undefined' ? window._activeRulePack : null;
-  const accountId = pack && pack.id;
-  return { accountId: accountId || '', override: accountId ? readBottomBlocksOverride(accountId) : undefined };
 }
 
 // Rewrites the stock footer notice from the active behavior rule. URL imports
@@ -247,17 +161,17 @@ export function readCurrentBottomBlocksOverrideForArticle() {
 // in footer.html. If the user customized the footer and removed the sentinels
 // or the bullet text, transform no-ops (logged) — custom footers are the
 // user's responsibility.
-export function applyRepostTransform(html, isRepost) {
+export function applyRepostTransform(ctx, html, isRepost) {
   if (typeof html !== 'string' || !html) return html;
   let out = html;
   let changed = false;
   // 机构名走 account.name（红线下放：fallback 不再写死 FBIF；模板缺省时按账号名动态构造）。
-  const acctName = footerBehaviorContext().account.name || 'FBIF';
-  const before = footerBehaviorText('footer_original_notice', '* 本文为' + acctName + '原创，欢迎转发朋友圈；');
-  const after = footerBehaviorText('footer_repost_notice', '* 本文为转载文章。');
+  const acctName = contextAccount(ctx).name || 'FBIF';
+  const before = footerBehaviorText(ctx, 'footer_original_notice', '* 本文为' + acctName + '原创，欢迎转发朋友圈；');
+  const after = footerBehaviorText(ctx, 'footer_repost_notice', '* 本文为转载文章。');
   // footer.html 内嵌存量原创声明（红线下放 behavior.params.footer_stock_original_text，
   // 默认即 footer.html 中的 FBIF 文案；按此字面量在静态页脚里定位替换）。
-  const stockOriginal = footerBehaviorParam('footer_stock_original_text', '* 本文为FBIF原创，欢迎转发朋友圈；');
+  const stockOriginal = footerBehaviorParam(ctx, 'footer_stock_original_text', '* 本文为FBIF原创，欢迎转发朋友圈；');
   const nextNotice = isRepost ? after : before;
   if (out.includes(stockOriginal)) {
     out = out.replace(stockOriginal, esc(nextNotice));
@@ -283,8 +197,8 @@ export function applyRepostTransform(html, isRepost) {
 }
 
 // 并更多文章卡片前的底部：v1 旧页脚按原创/转载换声明（v2 双预设已按 presetId 分好，跳过），再归一。
-export function footerForCards(baseFooterHtml, { isRepost, isV2 }) {
-  return normalizeWechatRichHtml(isV2 ? baseFooterHtml : applyRepostTransform(baseFooterHtml, isRepost));
+export function footerForCards(ctx, baseFooterHtml, { isRepost, isV2 }) {
+  return normalizeWechatRichHtml(isV2 ? baseFooterHtml : applyRepostTransform(ctx, baseFooterHtml, isRepost));
 }
 
 // 卡片并进底部（空列表拿掉整块「更多文章」），再归一。
@@ -292,54 +206,46 @@ export function mergeMoreArticleCards(footerHtml, cards) {
   return normalizeWechatRichHtml(mergeIntoFooter(footerHtml, cards));
 }
 
-function currentRuntimeConfig() {
-  const cfg = (window._activeConfig && window._activeConfig.config) || _activeConfig || {};
-  return cfg && cfg.config && cfg.config.modules ? cfg.config : cfg;
-}
-
-function hasManagedBottomBlocksFooter() {
-  const cfg = currentRuntimeConfig();
+function hasManagedBottomBlocksFooter(ctx) {
+  let cfg = ruleConfigWithModules(ctx);
+  if (cfg && cfg.config && cfg.config.modules) cfg = cfg.config;
   const bb = cfg && cfg.modules && cfg.modules.bottom_blocks;
   return !!(bb && typeof bb === 'object' && bb.enabled !== false);
 }
 
 // footerChecked：页面隐藏的 #footerEnabled 勾选框（syncWorkflowControls 按规则 footer_enabled 设）。
-export function footerEnabledFor(footerVisibilityOverride, footerChecked) {
+export function footerEnabledFor(ctx, footerVisibilityOverride, footerChecked) {
   const override = normalizeFooterVisibilityOverride(footerVisibilityOverride);
   if (override && visibilityOverrideHides(override.enabled)) return false;
   if (override && visibilityOverrideShows(override.enabled)) return true;
-  return hasManagedBottomBlocksFooter() || !!footerChecked;
+  return hasManagedBottomBlocksFooter(ctx) || !!footerChecked;
 }
 
-export function renderArticleInputWith(template, input) {
+// 模板排正文：这篇自己的附件显隐、作者方案（input 上的）换进 ctx.overrides 交给模板。
+export function renderArticleInputWith(template, ctx, input) {
   if (!input) throw new Error('没有可渲染的文章输入');
-  const isRepost = !!input.isRepost;
+  const context = withOverrides(ctx, {
+    articleArtifact: input.articleArtifactOverride,
+    articleFooterProfile: input.articleFooterProfileOverride,
+  });
+  // 公众号模板还从 opts 读排版配置和这两项手改。
+  const opts = {
+    isRepost: !!input.isRepost,
+    context,
+    config: ctx.engineConfig,
+    articleArtifactOverride: input.articleArtifactOverride,
+    articleFooterProfileOverride: input.articleFooterProfileOverride,
+  };
   if (input.kind === 'docx') {
-    return template.processDocx({
-      ...input.payload,
-      isRepost,
-      config: _activeConfig,
-      articleArtifactOverride: input.articleArtifactOverride,
-      articleFooterProfileOverride: input.articleFooterProfileOverride,
-    });
+    return template.processDocx({ ...input.payload, ...opts });
   }
   if (input.kind === 'md') {
     if (typeof template.processMd !== 'function') throw new Error('此模板不支持该文件格式');
-    return template.processMd(input.payload, {
-      isRepost,
-      config: _activeConfig,
-      articleArtifactOverride: input.articleArtifactOverride,
-      articleFooterProfileOverride: input.articleFooterProfileOverride,
-    });
+    return template.processMd(input.payload, opts);
   }
   if (input.kind === 'blocks') {
     if (typeof template.processBlocks !== 'function') throw new Error('当前模板不支持 blocks 路径');
-    return template.processBlocks(input.payload, {
-      isRepost,
-      config: _activeConfig,
-      articleArtifactOverride: input.articleArtifactOverride,
-      articleFooterProfileOverride: input.articleFooterProfileOverride,
-    });
+    return template.processBlocks(input.payload, opts);
   }
   throw new Error('未知文章输入类型');
 }
@@ -418,38 +324,33 @@ export const HEADLESS_FOOTER_VISIBILITY = Object.freeze({ blocks: Object.freeze(
 
 // 接口排版（render-service/layout.mjs）：与网页「导入 → 预览 → 点复制」同一条链，函数都是网页在用的那几个——
 // 模板排正文、loadBaseFooterHtml 出底部、站内图转成图片数据、复制层内联。网页才有的不做：预览、本篇手改、
-// 转存图床（Go 做）、更多文章（cards 恒为空；要藏掉整块由调用方传 footerVisibilityOverride）。
-// 读写规则全局（window._activeConfig 等），只给 Node 里逐篇串行调用。
-export async function layoutArticleForCopy(template, input, {
+// 转存图床（Go 做）、更多文章（cards 恒为空；要藏掉整块由调用方在 ctx.overrides.footerVisibility 里写）。
+// ctx.overrides.bottomBlocks 是本篇已存的底部区块覆盖（新开一篇是 {}）。
+export async function layoutArticleForCopy(template, ctx, input, {
   autofillAuthorCard = false,
-  footerVisibilityOverride,
   footerChecked = false,
 } = {}) {
   const isRepost = !!input.isRepost;
   const bodyOnly = !!input.bodyOnly;
-  const result = await renderArticleInputWith(template, input);
+  const result = await renderArticleInputWith(template, ctx, input);
   const articleMeta = result.articleMeta || {};
-  const visibility = bodyOnly ? undefined : normalizeFooterVisibilityOverride(footerVisibilityOverride);
+  const visibility = bodyOnly ? undefined : normalizeFooterVisibilityOverride(ctx.overrides.footerVisibility);
   let footerCopy = '';
   if (!bodyOnly) {
-    const bottomBlocksOverride = autofillAuthorCard
-      ? resolveAuthorCardOverrideForArticle(result).override
-      : readCurrentBottomBlocksOverrideForArticle().override;
-    const { html: baseFooterHtml, isV2 } = await loadBaseFooterHtml(template, {
-      isRepost,
-      bottomBlocksOverride,
-      articleMeta,
-      footerVisibilityOverride: visibility,
-    });
-    footerCopy = mergeMoreArticleCards(footerForCards(baseFooterHtml, { isRepost, isV2 }), []);
+    const bottomBlocks = autofillAuthorCard
+      ? autofillAuthorCardOverride(ctx, result).override
+      : ctx.overrides.bottomBlocks;
+    const footerCtx = withOverrides(ctx, { bottomBlocks, footerVisibility: visibility });
+    const { html: baseFooterHtml, isV2 } = await loadBaseFooterHtml(template, footerCtx, { isRepost, articleMeta });
+    footerCopy = mergeMoreArticleCards(footerForCards(footerCtx, baseFooterHtml, { isRepost, isV2 }), []);
   }
   // showPreview 先归一成预览层、再归一一次成复制层，这里照样两次。
   const articleCopy = normalizeCopyHtml(template, normalizeCopyHtml(template, result.lines.join('\n')));
   footerCopy = bodyOnly ? '' : normalizeCopyHtml(template, footerCopy);
   const materialized = await materializeLazyImages(articleCopy, footerCopy);
-  const footer = !bodyOnly && footerEnabledFor(visibility, footerChecked);
+  const footer = !bodyOnly && footerEnabledFor(ctx, visibility, footerChecked);
   const sourceArtifact = materialized.articleCopy + '\n' + (footer ? materialized.footerCopy : '');
-  const config = (window._activeConfig && window._activeConfig.config) || {};
+  const config = (ctx.rawRule && ctx.rawRule.config) || {};
   const html = finishCopyHtml(template, sourceArtifact, COPY_TARGETS.paste, { themeCSS: await loadThemeCSS(), config });
   const title = result.title || input.title || '';
   return {
@@ -470,14 +371,13 @@ export async function layoutArticleForCopy(template, input, {
 
 // 发布流水线建草稿（render-service/render.mjs）：result 是模板 process* 排好的正文。公众号底部直接要模板接管的那段
 // （不退回 footer.html、不换旧页脚声明、不并卡片、拼之前不归一），有内容才接；FoodTalks 的底部模板已排进正文。
-// 整段同步：调用方在同一段同步代码里设规则全局（window._activeConfig），中间不能 await，否则并发请求互读规则。
-export function draftApiCopyHtml(template, result, { isRepost, withFooter = true, themeCSS, config, assetOrigin }) {
+// config：复制层内联用的配置（调用方给）。
+export function draftApiCopyHtml(template, ctx, result, { isRepost, withFooter = true, themeCSS, config, assetOrigin }) {
   let html = result.lines.join('\n');
   if (withFooter) {
-    const footer = templateBottomFooter(template, {
+    const footer = templateBottomFooter(template, withOverrides(ctx, { footerVisibility: HEADLESS_FOOTER_VISIBILITY }), {
       isRepost,
       articleMeta: result.articleMeta,
-      footerVisibilityOverride: HEADLESS_FOOTER_VISIBILITY,
     });
     if (footer && footer.html) html = html + '\n' + footer.html;
   }

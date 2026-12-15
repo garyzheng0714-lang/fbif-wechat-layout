@@ -10,14 +10,16 @@ const {
   mergeMoreArticleCards,
   normalizeFooterVisibilityOverride,
   normalizeArticleArtifactOverride,
-  writeBottomBlocksOverride,
-  resolveAuthorCardOverrideForArticle,
-  readCurrentBottomBlocksOverrideForArticle,
+  ruleConfigWithModules,
+  autofillAuthorCardOverride,
   applyRepostTransform,
   footerEnabledFor,
   renderArticleInputWith,
   copyBodyHasMeaningfulContent,
 } = kernel;
+const { createRenderContext } = await import('./render-context.js' + assetQuery);
+const { blockOverrideKey } = await import('./blocks/footer-panel.js' + assetQuery);
+const { stripReadonlyOverride } = await import('./blocks/block-merge.js' + assetQuery);
 const {
   parseDocx, normalizeClipboardTextForMarkdown, hasImageLikeLink, buildClipboardArticleBlocks,
 } = await import('./parser.js' + assetQuery);
@@ -40,7 +42,7 @@ const { mergeIntoFooter: mergeMoreArticlesIntoFooter } = await import('./more-ar
 const { BASE, sitePath } = await import('./site-base.js' + assetQuery);
 const { materializeLazyImages, isMmbizUrl } = await import('./copy-images.js' + assetQuery);
 const { uploadNonCdnImages, retryFailedImages } = await import('./uploader.js' + assetQuery);
-const { normalizeArticleFooterProfileOverride } = await import('./article-footer-defaults.js' + assetQuery);
+const { normalizeArticleFooterProfileOverride, frontendEditableBlockIDs } = await import('./article-footer-defaults.js' + assetQuery);
 const previewDomModule = await import('./preview-dom.js' + assetQuery);
 const {
   commitPreparedPreviewContent,
@@ -202,8 +204,8 @@ async function copySafeMoreArticleCardForFooter(card) {
 // Build a footer HTML that has the "更多文章" section replaced with the user's
 // current card config. Preview can use OSS/proxy URLs; the WeChat copy layer
 // must carry a local bitmap composite so title overlays survive T0 draft save.
-async function buildFooterWithMoreArticles(baseFooterHtml, opts = {}) {
-  const transformed = footerForCards(baseFooterHtml, opts);
+async function buildFooterWithMoreArticles(ctx, baseFooterHtml, opts = {}) {
+  const transformed = footerForCards(ctx, baseFooterHtml, opts);
   const cards = loadMoreArticlesCards();
   const cardsForFooter = opts.copySafe
     ? await Promise.all(cards.map(copySafeMoreArticleCardForFooter))
@@ -246,7 +248,50 @@ export function initApp(initialTemplate, host) {
   // 复制渠道、底部都看当前模板（switchTemplate 会换）。
   function copiesToFoodTalksCms() { return kernel.copiesToFoodTalksCms(template); }
   function normalizeRich(html) { return normalizeCopyHtml(template, html); }
-  function loadBaseFooterHtml(opts) { return kernel.loadBaseFooterHtml(template, opts); }
+  // 这一次排版用的账号与规则（render-context.js）：从编辑器控制层写的页面全局和 host.engineConfig() 取，
+  // 每次排版、拼底部当场取一份。overrides 里没写的作者方案用当前页面上的手选。
+  function renderContext(overrides = {}) {
+    return createRenderContext({
+      pack: window._activeRulePack || null,
+      rawRule: window._activeConfig || null,
+      engineConfig: typeof host.engineConfig === 'function' ? host.engineConfig() : {},
+      overrides: { articleFooterProfile: window._articleFooterProfileOverride || undefined, ...overrides },
+    });
+  }
+  function loadBaseFooterHtml(ctx, opts) { return kernel.loadBaseFooterHtml(template, ctx, opts); }
+  // 本篇底部区块覆盖按账号存在本机（底部区域面板同一个键）。读时剥掉规则里没标 frontend_editable 的块，剥过就写回。
+  function hasBottomBlocksOverride(override) {
+    return !!(override && typeof override === 'object' && !Array.isArray(override) && Object.keys(override).length);
+  }
+  function storeBottomBlocksOverride(accountId, override) {
+    try {
+      if (hasBottomBlocksOverride(override)) localStorage.setItem(blockOverrideKey(accountId), JSON.stringify(override));
+      else localStorage.removeItem(blockOverrideKey(accountId));
+    } catch {}
+  }
+  function readStoredBottomBlocksOverride(accountId) {
+    let raw = {};
+    try { raw = JSON.parse(localStorage.getItem(blockOverrideKey(accountId)) || 'null') || {}; } catch { raw = {}; }
+    const cfg = ruleConfigWithModules(renderContext());
+    const module = cfg && cfg.modules && cfg.modules.bottom_blocks;
+    if (!module || typeof module !== 'object') return raw;
+    const next = stripReadonlyOverride(raw, frontendEditableBlockIDs(module));
+    if (JSON.stringify(next) !== JSON.stringify(raw)) storeBottomBlocksOverride(accountId, next);
+    return next;
+  }
+  function writeBottomBlocksOverride(accountId, override) {
+    const next = hasBottomBlocksOverride(override) ? override : {};
+    storeBottomBlocksOverride(accountId, next);
+    window._bottomBlocksOverride = hasBottomBlocksOverride(next) ? next : undefined;
+  }
+  // 这篇排版时的底部区块覆盖：本机存的那份，autofill 时再按作者补好系列作者名片。
+  function articleBottomBlocksState(result, autofill) {
+    const accountId = window._activeRulePack && window._activeRulePack.id;
+    if (!accountId) return { accountId: '', override: undefined };
+    const override = readStoredBottomBlocksOverride(accountId);
+    if (!autofill) return { accountId, override };
+    return autofillAuthorCardOverride(renderContext({ bottomBlocks: override }), result);
+  }
   function inlineCopyHtml(sourceArtifact, themeCSS, config) { return kernel.inlineCopyHtml(template, sourceArtifact, themeCSS, config); }
   function withPasteTail(html) { return kernel.withPasteTail(template, html); }
   const contentArea = host.contentArea;
@@ -326,6 +371,7 @@ export function initApp(initialTemplate, host) {
   function isFooterEnabledForCurrentArticle() {
     if (_articleBodyOnly) return false;
     return footerEnabledFor(
+      renderContext(),
       _articleSession && Object.prototype.hasOwnProperty.call(_articleSession, 'footerVisibilityOverride')
         ? _articleSession.footerVisibilityOverride
         : window._footerVisibilityOverride,
@@ -335,7 +381,7 @@ export function initApp(initialTemplate, host) {
 
   function isFooterEnabledForSession(session) {
     if (!session || session.bodyOnly) return false;
-    return footerEnabledFor(session.footerVisibilityOverride, footerCheckboxChecked());
+    return footerEnabledFor(renderContext(), session.footerVisibilityOverride, footerCheckboxChecked());
   }
 
   function renderPreviewFooter(contentArea, footerHtml) {
@@ -392,7 +438,7 @@ export function initApp(initialTemplate, host) {
   }
 
   async function renderArticleInput(input) {
-    return withTextFixes(await renderArticleInputWith(template, input), input);
+    return withTextFixes(await renderArticleInputWith(template, renderContext(), input), input);
   }
 
   function formatRenderStats(result, elapsed) {
@@ -422,25 +468,22 @@ export function initApp(initialTemplate, host) {
       );
     const bottomBlocksState = bodyOnly
       ? { override: undefined, accountId: null }
-      : options.autofillAuthorCard
-      ? resolveAuthorCardOverrideForArticle(result)
-      : readCurrentBottomBlocksOverrideForArticle();
+      : articleBottomBlocksState(result, !!options.autofillAuthorCard);
     const isRepost = !!input.isRepost;
     let footerHtml = '';
     let footerCopy = '';
     let articleFooterProfile = null;
     if (!bodyOnly) {
-      const { html: baseFooterHtml, isV2, articleFooterProfile: profile } = await loadBaseFooterHtml({
+      const footerCtx = renderContext({ bottomBlocks: bottomBlocksState.override, footerVisibility: footerVisibilityOverride });
+      const { html: baseFooterHtml, isV2, articleFooterProfile: profile } = await loadBaseFooterHtml(footerCtx, {
         isRepost,
-        bottomBlocksOverride: bottomBlocksState.override,
         articleMeta,
-        footerVisibilityOverride,
       });
       if (commitGate && commitGate.stale()) return null;
       articleFooterProfile = profile || null;
-      footerHtml = await buildFooterWithMoreArticles(baseFooterHtml, { isRepost, isV2 });
+      footerHtml = await buildFooterWithMoreArticles(footerCtx, baseFooterHtml, { isRepost, isV2 });
       if (commitGate && commitGate.stale()) return null;
-      footerCopy = await buildFooterWithMoreArticles(baseFooterHtml, {
+      footerCopy = await buildFooterWithMoreArticles(footerCtx, baseFooterHtml, {
         isRepost,
         isV2,
         copySafe: true,
@@ -1331,13 +1374,15 @@ export function initApp(initialTemplate, host) {
       if (gate.stale()) return false;
       saveMoreArticlesCards(uploaded);
       const rp = _lastRenderInput && _lastRenderInput.isRepost != null ? _lastRenderInput.isRepost : _isRepost;
-      const { html: base0, isV2 } = await loadBaseFooterHtml({
+      const footerCtx = renderContext({
+        bottomBlocks: _articleSession && _articleSession.bottomBlocksOverride,
+        footerVisibility: _articleSession && _articleSession.footerVisibilityOverride,
+      });
+      const { html: base0, isV2 } = await loadBaseFooterHtml(footerCtx, {
         isRepost: rp,
         articleMeta: _articleSession && _articleSession.articleMeta,
-        bottomBlocksOverride: _articleSession && _articleSession.bottomBlocksOverride,
-        footerVisibilityOverride: _articleSession && _articleSession.footerVisibilityOverride,
       });
-      const baseFooter = normalizeWechatRichHtml(isV2 ? base0 : applyRepostTransform(base0, rp));
+      const baseFooter = normalizeWechatRichHtml(isV2 ? base0 : applyRepostTransform(footerCtx, base0, rp));
       if (gate.stale()) return false;
       const copySafeCards = uploaded.map(copySafeMoreArticleCard);
       const mergedFooter = normalizeWechatRichHtml(mergeMoreArticlesIntoFooter(baseFooter, copySafeCards));
@@ -1460,15 +1505,17 @@ export function initApp(initialTemplate, host) {
       moreArticlesGate.invalidate();
       _moreArticlesCopyJob = null;
       const rp = _lastRenderInput && _lastRenderInput.isRepost != null ? _lastRenderInput.isRepost : _isRepost;
-      const { html: base, isV2 } = await loadBaseFooterHtml({
+      const footerCtx = renderContext({
+        bottomBlocks: _articleSession && _articleSession.bottomBlocksOverride,
+        footerVisibility: _articleSession && _articleSession.footerVisibilityOverride,
+      });
+      const { html: base, isV2 } = await loadBaseFooterHtml(footerCtx, {
         isRepost: rp,
         articleMeta: _articleSession && _articleSession.articleMeta,
-        bottomBlocksOverride: _articleSession && _articleSession.bottomBlocksOverride,
-        footerVisibilityOverride: _articleSession && _articleSession.footerVisibilityOverride,
       });
-      const merged = await buildFooterWithMoreArticles(base, { isRepost: rp, isV2 });
+      const merged = await buildFooterWithMoreArticles(footerCtx, base, { isRepost: rp, isV2 });
       if (previewGate.stale()) return false;
-      const copySafeMerged = await buildFooterWithMoreArticles(base, {
+      const copySafeMerged = await buildFooterWithMoreArticles(footerCtx, base, {
         isRepost: rp,
         isV2,
         copySafe: true,

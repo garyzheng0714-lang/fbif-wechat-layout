@@ -21,17 +21,17 @@ import { resolveAssetThumb } from './asset-picker.js';
 
 function isObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
 
-// ---- 本篇图片覆盖：按账号存在本机 ----
-function overrideKey(accountId) { return 'bb.override::' + accountId; }
+// ---- 本篇图片覆盖：按账号存在本机（编辑页排版时 editor-session.js、控制层同用这个键） ----
+export function blockOverrideKey(accountId) { return 'bb.override::' + accountId; }
 
 export function loadBlockOverride(accountId, storage = globalThis.localStorage) {
-  try { return JSON.parse(storage.getItem(overrideKey(accountId)) || 'null') || {}; } catch { return {}; }
+  try { return JSON.parse(storage.getItem(blockOverrideKey(accountId)) || 'null') || {}; } catch { return {}; }
 }
 
 export function saveBlockOverride(accountId, override, storage = globalThis.localStorage) {
   try {
-    if (hasAnyOverride(override)) storage.setItem(overrideKey(accountId), JSON.stringify(override));
-    else storage.removeItem(overrideKey(accountId));
+    if (hasAnyOverride(override)) storage.setItem(blockOverrideKey(accountId), JSON.stringify(override));
+    else storage.removeItem(blockOverrideKey(accountId));
   } catch {}
 }
 

@@ -441,18 +441,24 @@ export function getRuleBoolean(config, key) {
   return normalizeRuleConfig(config)[key] === true;
 }
 
-export function getActiveRuleConfig() {
-  if (typeof window !== 'undefined' && window._activeConfig && window._activeConfig.config) {
-    return normalizeRuleConfigForRule(window._activeConfig.config, window._activeConfig.preset || {});
-  }
+// 规则原样 rawRule = { preset, config, behavior }（activeRuleState 的结果）→ 排版读的扁平参数、行为；没有规则用默认。
+export function ruleConfigFor(rawRule) {
+  if (rawRule && rawRule.config) return normalizeRuleConfigForRule(rawRule.config, rawRule.preset || {});
   return normalizeRuleConfig(DEFAULT_RULE_CONFIG);
 }
 
-export function getActiveRuleBehavior() {
-  if (typeof window !== 'undefined' && window._activeConfig && window._activeConfig.behavior) {
-    return normalizeRuleBehaviorForRule(window._activeConfig.behavior, window._activeConfig.preset || {});
-  }
+export function ruleBehaviorFor(rawRule) {
+  if (rawRule && rawRule.behavior) return normalizeRuleBehaviorForRule(rawRule.behavior, rawRule.preset || {});
   return normalizeRuleBehavior(DEFAULT_BEHAVIOR);
+}
+
+// 编辑器当前账号的规则（window._activeConfig，applyActiveRuleConfig 写）。
+export function getActiveRuleConfig() {
+  return ruleConfigFor(typeof window !== 'undefined' ? window._activeConfig : null);
+}
+
+export function getActiveRuleBehavior() {
+  return ruleBehaviorFor(typeof window !== 'undefined' ? window._activeConfig : null);
 }
 
 export function loadLocalRuleConfig(accountID = DEFAULT_RULE_ACCOUNT_ID) {
@@ -553,7 +559,8 @@ export function saveLocalRulePreset(preset, accountID = DEFAULT_RULE_ACCOUNT_ID)
   return stored;
 }
 
-export function applyActiveRuleConfig(config, preset) {
+// 账号规则 → 排版用的规则原样 { preset, config, behavior }：config 是扁平参数，挂上原始的 modules、image。
+export function activeRuleState(config, preset) {
   const identity = preset || {};
   const rawConfig = isPlainObject(identity.raw_config)
     ? identity.raw_config
@@ -562,11 +569,17 @@ export function applyActiveRuleConfig(config, preset) {
   if (isPlainObject(rawConfig) && isPlainObject(rawConfig.modules)) normalized.modules = rawConfig.modules;
   if (isPlainObject(rawConfig) && isPlainObject(rawConfig.image)) normalized.image = rawConfig.image;
   const behavior = normalizeRuleBehaviorForRule(preset && preset.behavior, preset || {});
+  return { preset: preset || null, config: normalized, behavior };
+}
+
+// 编辑器换上这个账号的规则：写进 window._activeConfig（编辑器建 RenderContext 时读它）。
+export function applyActiveRuleConfig(config, preset) {
+  const state = activeRuleState(config, preset);
   if (typeof window !== 'undefined') {
-    window._activeConfig = { preset: preset || null, config: normalized, behavior };
-    window._skipUpload = normalized.skip_upload === true;
+    window._activeConfig = state;
+    window._skipUpload = state.config.skip_upload === true;
   }
-  return normalized;
+  return state.config;
 }
 
 async function parseJSONResponse(resp) {

@@ -319,7 +319,8 @@ export const loadTemplate = async id => (await mod(`templates/${id}.js`)).defaul
 export const loadModule = mod;
 
 // host：界面状态就是一个普通对象。set 按引擎约定浅合并，changes 记下每次改了什么（看先后顺序用）。
-export function createHost(page) {
+// engineConfig：编辑器控制层拼好的排版配置（options.engineConfig，没给是 {}）。
+export function createHost(page, { engineConfig = {} } = {}) {
   let state = editorSession.initialChromeState();
   const changes = [];
   return {
@@ -331,13 +332,14 @@ export function createHost(page) {
       changes.push(patch);
       state = { ...state, ...patch };
     },
+    engineConfig: () => engineConfig,
   };
 }
 
 // 开一页新的编辑器并把引擎接上。返回 api 就是 initApp 给编辑器的那套操作。
 export function openEditor(template, options = {}) {
   const page = openPage(options);
-  const host = createHost(page);
+  const host = createHost(page, options);
   if (options.state) host.set(options.state);
   host.changes.length = 0;
   const api = editorSession.initApp(template, host);

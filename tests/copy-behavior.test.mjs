@@ -322,10 +322,10 @@ test('preview footer and copy footer are separate so preview data images do not 
   );
   const helper = extractFunction(session, 'copySafeMoreArticleCardForFooter');
   assert.doesNotMatch(helper, /compositePreviewDataUrl/, 'copy-safe 生成器不得调用会失败后退回 imgurl 的 preview helper');
-  assert.match(session, /footerCopy = await buildFooterWithMoreArticles\(baseFooterHtml, \{[\s\S]{0,180}copySafe: true,[\s\S]{0,180}canCommitCards:/);
+  assert.match(session, /footerCopy = await buildFooterWithMoreArticles\(footerCtx, baseFooterHtml, \{[\s\S]{0,180}copySafe: true,[\s\S]{0,180}canCommitCards:/);
   assert.match(session, /footerCopy: session\.footerCopy/);
   assert.match(session, /_footerCopy = bodyOnly \? '' : normalizeRich\(\(opts && opts\.footerCopy\) \|\| footerContent\)/);
-  assert.match(session, /const copySafeMerged = await buildFooterWithMoreArticles\(base, \{[\s\S]*?copySafe: true,[\s\S]*?\}\)/);
+  assert.match(session, /const copySafeMerged = await buildFooterWithMoreArticles\(footerCtx, base, \{[\s\S]*?copySafe: true,[\s\S]*?\}\)/);
   assert.match(session, /_articleSession\.footerCopy = copySafeMerged/);
 });
 
@@ -615,7 +615,7 @@ test('复制末尾的零高度光标段只给公众号，网站不加', async ()
 test('footer original and repost notices come from behavior rules', async () => {
   const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
 
-  assert.match(engine, /getActiveRuleBehavior/);
+  assert.match(engine, /contextRuleBehavior\(ctx\)/);
   assert.match(engine, /footer_original_notice/);
   assert.match(engine, /footer_repost_notice/);
   assert.match(engine, /renderBehaviorTemplate/);

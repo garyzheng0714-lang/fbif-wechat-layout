@@ -1,7 +1,7 @@
 // render-service/render.mjs — 发布流水线建草稿用的排版（/render）：Block[] → 各渠道内联样式 HTML。
 //
 // 桩 globals 后 import 生产模块。账号表来自 rule-packs/registry.js（api/account_catalog.go 生成）。
-// 这里只管取规则（每次现取、exact 快照、读不到时的兜底口径）和填规则全局；排正文之后的整条链
+// 这里只管取规则（每次现取、exact 快照、读不到时的兜底口径）、建这一篇的 RenderContext（render-context.js）；排正文之后的整条链
 // （拼底部 → 站内素材补线上域名 → 公众号去外链 → 内联 → 按渠道归一）是 engine.js draftApiCopyHtml，
 // 和网页复制同一套函数，复制目标 draftApi 与网页 paste 的不同写在 engine.js COPY_TARGETS。
 // 渠道差异只能以参数进入 CHANNELS 表（docs/adr/2026-07-10-share-vs-isolate-boundary.md
@@ -50,23 +50,24 @@ for (const pack of Object.values(RULE_PACKS)) {
 
 // —— 渠道参数表：每个 registry 账号一行，渲染主流程按表驱动，不写 if(packId===...) 散落分支 ——
 //   rulesAccount          L3 规则账号（每次请求读取 /api/rules/active?account=<id>）
-//   configViaOpts         FoodTalks 渲染器读 opts.config，页脚由 render() 内嵌（config.modules.bottom_blocks
-//                         主路径，红线 #20/#22）；公众号渲染器自己读 window._activeConfig（模板契约）
+//   siteEngine            FoodTalks 渲染器按网站排版配置排（siteEngineConfig），页脚由 render() 内嵌
+//                         （config.modules.bottom_blocks 主路径，红线 #20/#22）；公众号渲染器读规则原样
 const CHANNELS = Object.freeze(Object.fromEntries(Object.entries(RULE_PACKS).map(([packId, pack]) => {
   const template = templatesById.get(pack.templateId);
   return [packId, Object.freeze({
     pack,
     template,
     rulesAccount: packId,
-    configViaOpts: template.copyTarget === 'foodtalks-cms',
+    siteEngine: template.copyTarget === 'foodtalks-cms',
   })];
 })));
 
 export const SUPPORTED_PACK_IDS = Object.freeze(Object.keys(CHANNELS));
 
 const { draftApiCopyHtml } = await mod('engine.js');
+const { createRenderContext } = await mod('render-context.js');
 const {
-  DEFAULT_RULE_CONFIG, normalizeRuleConfig, applyActiveRuleConfig, normalizeRuleBehaviorForRule,
+  DEFAULT_RULE_CONFIG, normalizeRuleConfig, activeRuleState, normalizeRuleBehaviorForRule,
 } = await mod('rule-presets.js');
 const { normalizeRuleBehavior } = await mod('rule-behavior.js');
 
@@ -179,8 +180,6 @@ const themeCSS = await readFile(path.join(PUBLIC_DIR, 'css', 'wx-theme.css'), 'u
 // 当前生效规则预设：每次渲染都从规则 API 读取，服务端是唯一真相源。
 // 不做进程内缓存：运营保存并激活规则后，下一次 /api/render 必须立即生效。
 // 拉取失败也不能用内置默认值伪装成功，否则会把错误版式写进正式草稿。
-// 注意：这里只取数不碰全局；window._activeConfig 的写入收敛在 applyChannelRuleConfig，
-// 且必须在渲染前的同步段执行（避免并发请求间 await 交错互踩全局）。
 async function activeRulePreset(channel) {
   const account = channel.rulesAccount;
   const entry = { preset: null, config: {}, behavior: {}, source: 'server' };
@@ -218,20 +217,16 @@ async function activeRulePreset(channel) {
   }
 }
 
-// 把该账号规则灌进 window._activeConfig（fbif.js rawActiveModules / getActiveRuleConfig 的数据源），
-// 返回渲染用 config（flat + 原始 modules/image 已挂，applyActiveRuleConfig 行为）。
-// 拉取失败时显式清空全局——不能留上一账号的 _activeConfig 让 fbif.js 错读别家页脚（跨账号污染）。
-function applyChannelRuleConfig(entry) {
-  if (entry.preset) return applyActiveRuleConfig(entry.preset.raw_config, entry.preset);
-  globalThis.window._activeConfig = undefined;
-  return entry.config;
+// 该账号的规则原样 { preset, config, behavior }（网页同一个 activeRuleState）：config 是扁平参数，
+// 原始 modules/image 已挂上。没有规则预设时为 null（模板按默认规则排）。
+function channelRawRule(entry) {
+  return entry.preset ? activeRuleState(entry.preset.raw_config, entry.preset) : null;
 }
 
 // 网站渠道渲染 config：flat 参数 + behavior +
 // 原始结构化 modules（bottom_blocks/fbif_footer/asset_library 走 raw，normalizeRuleConfig 会丢它们）。
 // 无 localStorage 单篇覆盖 → 服务端默认即最终态（页脚显隐由服务端 bottom_blocks.enabled 决定）。
-function siteEngineConfig(entry, { withFooter }) {
-  const flat = applyChannelRuleConfig(entry);
+function siteEngineConfig(flat, entry, { withFooter }) {
   const rawModules = (flat && typeof flat.modules === 'object') ? flat.modules : {};
   // mctoc 锚点 id 强制关：用户 2026-05-30 确认 FoodTalks 后台自己生成目录锚点，
   // 且 genMctocId 随机、开了输出不可复现。
@@ -272,19 +267,21 @@ export async function renderArticle({
   const entry = ruleMode === 'exact'
     ? exactRuleEntry(channel, ruleSnapshot)
     : await activeRulePreset(channel);
-  // —— 以下到函数尾全部同步：window._activeConfig/_activeRulePack 是进程级全局，写入与消费之间不得有 await ——
   const { template } = channel;
+  const rawRule = channelRawRule(entry);
+  const flat = rawRule ? rawRule.config : entry.config;
+  const engineConfig = channel.siteEngine ? siteEngineConfig(flat, entry, { withFooter }) : {};
+  const context = createRenderContext({ pack: channel.pack, rawRule, engineConfig });
+  // 公众号模板还读页面全局：与消费之间不得有 await（进程级全局，并发请求会互踩）。
   globalThis.window._activeRulePack = channel.pack;
-  const config = channel.configViaOpts
-    ? siteEngineConfig(entry, { withFooter })
-    : applyChannelRuleConfig(entry);
-  const processOpts = { isRepost: isRepost !== false, asWritten: asWritten === true };
-  if (channel.configViaOpts) processOpts.config = config;
+  globalThis.window._activeConfig = rawRule || undefined;
   const result = template.processBlocks(
     { title: title || '', source: source || '', blocks, original_title: originalTitle || '', provenance },
-    processOpts,
+    { isRepost: isRepost !== false, asWritten: asWritten === true, context },
   );
-  const html = draftApiCopyHtml(template, result, {
+  // 复制层内联：网站按网站排版配置，公众号按扁平规则参数。
+  const config = channel.siteEngine ? engineConfig : flat;
+  const html = draftApiCopyHtml(template, context, result, {
     isRepost: isRepost !== false,
     withFooter: withFooter !== false,
     themeCSS,

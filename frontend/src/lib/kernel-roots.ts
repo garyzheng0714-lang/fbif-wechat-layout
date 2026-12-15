@@ -2,7 +2,6 @@
 // 两处读它：editor/kernel.ts、admin/kernel.ts 按它取；构建时 vite.config.ts 从它顺着 import 算出整张模块图，页面一打开就一次全取（lib/kernel.ts preloadKernel）。
 
 export const EDITOR_KERNEL = [
-  'engine.js',
   'engine-config.js',
   'rule-presets.js',
   'rule-packs/registry.js',

@@ -1100,6 +1100,11 @@ function layoutSiteElems(elems, config, { behaviorOpts, decideHeadings = true, p
   return { lines: render(finalElems, config), headingN: finalElems.filter(e => e.k === 'h').length };
 }
 
+// 排版配置（engine-config.js siteEngineConfig）在调用方建的 RenderContext 里（render-context.js）。
+function engineConfigOf(opts) {
+  return (opts && opts.context && opts.context.engineConfig) || {};
+}
+
 // ---- Template export ----
 
 export default {
@@ -1112,7 +1117,8 @@ export default {
   copyTarget: 'foodtalks-cms',
   transferMmbiz: true,
 
-  processDocx({ paragraphs, imgCache, config = {}, isRepost = false }) {
+  processDocx({ paragraphs, imgCache, isRepost = false, ...opts }) {
+    const config = engineConfigOf(opts);
     const { elems, imgN } = classifyDocx(paragraphs, imgCache, config);
     const docxSummary = extractDocxSummary(elems, config);
     const { lines, headingN } = layoutSiteElems(docxSummary.elems, config, { behaviorOpts: { isRepost } });
@@ -1120,7 +1126,7 @@ export default {
   },
 
   async processMd(text, opts) {
-    const config = (opts && opts.config) || {};
+    const config = engineConfigOf(opts);
     const { elems, imgN, title } = await classifyMd(text);
     const { lines, headingN } = layoutSiteElems(elems, config, {
       behaviorOpts: { isRepost: !!(opts && opts.isRepost), title },
@@ -1129,7 +1135,7 @@ export default {
   },
 
   processBlocks(data, opts) {
-    const config = (opts && opts.config) || {};
+    const config = engineConfigOf(opts);
     const asWritten = !!(opts && opts.asWritten);
     const { elems, imgN, title } = classifyBlocks(data, { asWritten });
     // 转载声明《标题》链接：有阅读原文用阅读原文；自家号转发且没有原文时不链回

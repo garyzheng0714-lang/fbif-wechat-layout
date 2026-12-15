@@ -241,7 +241,8 @@ function mergeBlockOverrides(primary, secondary) {
   return out;
 }
 
-function frontendEditableBlockIDs(module) {
+// 规则里（v2 各预设合起来）标了 frontend_editable 的块：编辑器只许本篇改这些块。
+export function frontendEditableBlockIDs(module) {
   const ids = new Set();
   function collect(blocks) {
     if (!isObj(blocks)) return;

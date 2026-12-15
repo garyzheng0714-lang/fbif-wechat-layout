@@ -20,7 +20,6 @@ const serverRule = (account: string, version = 1) => ({
 })
 const loadRule = vi.fn(async (id: string) => serverRule(id))
 const getTemplate = vi.fn(async (id: string) => ({ default: template(id) }))
-const setActiveConfig = vi.fn()
 const engine = {
   updateFooter: vi.fn(), updateThemePreview: vi.fn(), updateMoreArticles: vi.fn(async () => true),
   switchTemplate: vi.fn(async (_template: Template) => true),
@@ -44,10 +43,6 @@ vi.mock('../src/lib/kernel', async original => ({
         copying: false, input: { text: '', links: [] }, footerEnabled: true, formats: ['.md'], templateId: '',
       }),
       initApp: (_template: Template, host: EngineHost) => { activeHost = host; return engine },
-    }
-    if (path === 'engine.js') return {
-      setActiveConfig,
-      getActiveConfig: () => setActiveConfig.mock.lastCall?.[0] ?? {},
     }
     const original = await kernelFromPublic<object>(path)
     if (path === 'rule-presets.js') return { ...original, loadActiveRulePreset: loadRule }
@@ -121,10 +116,10 @@ it('FoodTalks 收到后台规则变更后用新颜色和自定义行为重排，
   emitRulesChanged({ accountID: 'ft-default' })
   await runtime._activeRuleReadyPromise
 
-  expect(setActiveConfig.mock.lastCall?.[0]).toMatchObject({
+  expect(activeHost.engineConfig()).toMatchObject({
     tip_title_color: '#123456', modules: { fbif_footer: expect.any(Object) },
   })
-  expect(setActiveConfig.mock.lastCall?.[0].behavior).toEqual(behavior)
+  expect(activeHost.engineConfig().behavior).toEqual(behavior)
   expect(engine.rerenderWithStatus).toHaveBeenCalledOnce()
   const cached = (await loadEditorKernel()).ruleModule.loadLocalRulePreset('ft-default')
   expect(cached).toMatchObject({ id: preset.id, config: { tip_title_color: '#123456' } })

@@ -3,33 +3,25 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { siteEngineConfig } from '../public/js/engine-config.js';
 
-test('engine.js: setActiveConfig exists and writes to _activeConfig', async () => {
-  const src = await readFile(
-    new URL('../public/js/engine.js', import.meta.url),
-    'utf8'
-  );
-  assert.match(src, /setActiveConfig\s*[=:(]/, 'engine.js 必须导出 setActiveConfig');
-  assert.match(src, /_activeConfig/, 'engine.js 必须有 _activeConfig 字段');
-});
-
-test('engine.js: all process call sites pass config through the unified renderer', async () => {
-  const src = await readFile(
-    new URL('../public/js/engine.js', import.meta.url),
-    'utf8'
-  );
-  const processDocxCalls = [...src.matchAll(/template\.processDocx\s*\([^)]*\)/g)];
-  assert.ok(processDocxCalls.length >= 1, `processDocx 调用点至少 1 处，实际 ${processDocxCalls.length}`);
-  for (const m of processDocxCalls) {
-    assert.match(m[0], /config/, `processDocx 调用 "${m[0]}" 必须含 config`);
+test('编辑器排每种输入都把排版配置、账号和本篇手改装进 RenderContext 交给模板', async () => {
+  // WHY：模板只读传进来的这一份配置；编辑器控制层拼好的排版配置（host.engineConfig）必须原样到模板，
+  // Word、Markdown、链接导入三条路一样。
+  const host = await import('./helpers/editor-host.mjs');
+  host.resetWorld();
+  const engineConfig = { tip_title_color: '#123456', behavior: { params: {} } };
+  const pack = { id: 'foodtalks-series', behaviorAccountName: 'FoodTalks' };
+  const template = host.fakeTemplate();
+  const editor = await host.openEditor(template, { engineConfig, windowProps: { _activeRulePack: pack } });
+  assert.equal(await editor.api.handleBlocks({ title: '本篇', blocks: [{ k: 'p', text: '正文' }] }), true);
+  await editor.api.handleFile(new File(['# 标题\n\n正文'], '稿子.md'));
+  const kinds = new Set();
+  for (const { kind, opts } of template.renders) {
+    kinds.add(kind);
+    assert.equal(opts.context.engineConfig, engineConfig, kind + ' 应拿到编辑器的排版配置');
+    assert.equal(opts.context.pack, pack, kind + ' 应拿到当前账号');
+    assert.ok(Object.isFrozen(opts.context), 'RenderContext 不得被模板改写');
   }
-  const processMdCalls = [...src.matchAll(/template\.processMd\s*\([^)]*\)/g)];
-  for (const m of processMdCalls) {
-    assert.match(m[0], /config/, `processMd 调用 "${m[0]}" 必须含 config`);
-  }
-  const processBlocksCalls = [...src.matchAll(/template\.processBlocks\s*\([^)]*\)/g)];
-  for (const m of processBlocksCalls) {
-    assert.match(m[0], /config/, `processBlocks 调用 "${m[0]}" 必须含 config`);
-  }
+  assert.deepEqual([...kinds].sort(), ['blocks', 'md']);
 });
 
 test('editor-session.js: 当前文章由统一 session 激活，重排不直接 showPreview', async () => {
@@ -84,7 +76,7 @@ test('editor-session.js/templates: 底部区块渲染读取 session override，�
   assert.match(session, /bottomBlocksOverride: bottomBlocksState\.override/, 'session 应保存本篇底部 override');
   assert.match(
     session,
-    /loadBaseFooterHtml\(\{\s*isRepost,\s*bottomBlocksOverride: bottomBlocksState\.override,/,
+    /const footerCtx = renderContext\(\{ bottomBlocks: bottomBlocksState\.override,[^\n]*\n\s*const \{[^}]*\} = await loadBaseFooterHtml\(footerCtx,/,
     '构建页脚时应传入本篇 override'
   );
 
@@ -156,15 +148,15 @@ test('engine.js: 更多文章刷新必须沿用当前文章的底部可见性状
   assert.deepEqual(call.bottomBlocksOverride, editor.api.getArticleSession().bottomBlocksOverride);
 });
 
-test('engine.js: 读取本地底部覆盖时必须迁移旧结构覆盖', async () => {
+test('editor-session.js: 读取本地底部覆盖时必须迁移旧结构覆盖', async () => {
   // WHY：旧 bb.override 里的 enabled/order/块级 enabled 不能抢在作者默认前生效。
-  const engine = await readFile(
-    new URL('../public/js/engine.js', import.meta.url),
+  const session = await readFile(
+    new URL('../public/js/editor-session.js', import.meta.url),
     'utf8'
   );
-  assert.match(engine, /stripReadonlyOverride/, 'engine 应复用底部覆盖迁移逻辑');
-  assert.match(engine, /return migrateStoredBottomBlocksOverride\(accountId, raw\)/, '读取本地 bottom override 必须先迁移');
-  assert.match(engine, /function\s+frontendEditableBlockIDs/, '迁移必须基于当前 bottom_blocks 的 frontend_editable 块集合');
+  const read = session.slice(session.indexOf('function readStoredBottomBlocksOverride'), session.indexOf('function writeBottomBlocksOverride'));
+  assert.match(read, /stripReadonlyOverride\(raw, frontendEditableBlockIDs\(module\)\)/, '读取本地 bottom override 必须先按 frontend_editable 块集合迁移');
+  assert.match(session, /readStoredBottomBlocksOverride\(accountId\)/, '排这一篇时读的是迁移后的本地覆盖');
 });
 
 test('engine.js/editor-session.js: bottom_blocks 启用时不再被旧 footer_enabled 隐藏', async () => {
@@ -182,7 +174,7 @@ test('engine.js/editor-session.js: bottom_blocks 启用时不再被旧 footer_en
   assert.match(engine, /visibilityOverrideHides\(override\.enabled\)\) return false/, '本文隐藏底部区域时必须优先于 bottom_blocks 默认显示');
   assert.match(
     engine,
-    /return hasManagedBottomBlocksFooter\(\) \|\| !!footerChecked/,
+    /return hasManagedBottomBlocksFooter\(ctx\) \|\| !!footerChecked/,
     'bottom_blocks 启用时应强制显示页脚区块'
   );
   assert.ok((engine.match(/isFooterEnabledForCurrentArticle\(\)/g) || []).length >= 3, '预览更新/更多文章/复制路径都要用统一 footer 开关');
@@ -227,16 +219,15 @@ test('fbif.js: 3 process entries accept config param', async () => {
   assert.match(src, /processBlocks\s*\([^)]*config[^)]*\)/, 'fbif processBlocks 签名含 config');
 });
 
-test('foodtalks-site.js: 3 process entries accept config param', async () => {
+test('foodtalks-site.js: 3 process entries read the engine config from the RenderContext', async () => {
   const src = await readFile(
     new URL('../public/js/templates/foodtalks-site.js', import.meta.url),
     'utf8'
   );
-  // processDocx: config 在解构签名里
-  assert.match(src, /processDocx\s*\(\s*\{[^}]*config[^}]*\}/, 'foodtalks-site processDocx 签名含 config');
-  // processMd / processBlocks: config 通过 opts 参数传入，函数体内提取
-  assert.match(src, /processMd[\s\S]{0,200}config\s*=/, 'foodtalks-site processMd 须从 opts 提取 config');
-  assert.match(src, /processBlocks[\s\S]{0,200}config\s*=/, 'foodtalks-site processBlocks 须从 opts 提取 config');
+  assert.match(src, /function engineConfigOf\(opts\) \{\s*return \(opts && opts\.context && opts\.context\.engineConfig\) \|\| \{\};/, '排版配置只从 opts.context 取');
+  assert.match(src, /processDocx\([^)]*\.\.\.opts \}\) \{\s*const config = engineConfigOf\(opts\);/, 'foodtalks-site processDocx 须从 context 取 config');
+  assert.match(src, /processMd[\s\S]{0,80}const config = engineConfigOf\(opts\);/, 'foodtalks-site processMd 须从 context 取 config');
+  assert.match(src, /processBlocks[\s\S]{0,80}const config = engineConfigOf\(opts\);/, 'foodtalks-site processBlocks 须从 context 取 config');
 });
 
 test('FoodTalks 把规则参数和行为传进排版，按本篇设置决定区块显隐、图片与顺序', () => {

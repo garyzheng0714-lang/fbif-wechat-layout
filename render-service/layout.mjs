@@ -130,7 +130,8 @@ export async function loadLayoutEngine({ publicDir, fetchRules, origin, build = 
   const mod = p => import(pathToFileURL(path.join(publicDir, 'js', p)).href);
   const engine = await mod('engine.js');
   const { parseDocx, normalizeClipboardTextForMarkdown, hasImageLikeLink, buildClipboardArticleBlocks } = await mod('parser.js');
-  const { applyActiveRuleConfig, engineFlatConfig, loadActiveRulePreset } = await mod('rule-presets.js');
+  const { activeRuleState, engineFlatConfig, loadActiveRulePreset } = await mod('rule-presets.js');
+  const { createRenderContext } = await mod('render-context.js');
   const { getRulePack, RULE_PACKS } = await mod('rule-packs/registry.js');
   const { mpEngineConfig, siteEngineConfig, ruleModulesOf } = await mod('engine-config.js');
   const { readFooterPanelState } = await mod('site-footer-state.js');
@@ -141,30 +142,42 @@ export async function loadLayoutEngine({ publicDir, fetchRules, origin, build = 
     return templates.get(id);
   }
 
-  // 等于页面打开这个账号：拉规则（只认服务端的）→ applyActiveRuleConfig → syncWorkflowControls/syncEngineConfig。
-  async function openAccount(pack) {
+  // 等于页面打开这个账号：拉规则（只认服务端的）→ 规则原样 → syncWorkflowControls/syncEngineConfig，
+  // 建这一篇的 RenderContext（新开一篇：本机没存过底部区块覆盖，即 {}）。
+  async function openAccount(pack, { hideMoreArticles }) {
     storage = memoryStorage();
     window._activeRulePack = pack;
     window._activeConfig = undefined;
-    window._bottomBlocksOverride = undefined;
     const loaded = await loadActiveRulePreset(pack.id);
     if (loaded.source !== 'server') {
       throw new LayoutError('rules_unavailable', '读不到这个账号的排版规则：' + (loaded.error || '规则服务没回'), 503);
     }
-    applyActiveRuleConfig(loaded.preset.config, loaded.preset);
-    const flat = engineFlatConfig(pack.channel, window._activeConfig.config, window._activeConfig.preset || {});
-    const behavior = window._activeConfig.behavior || {};
+    const rawRule = activeRuleState(loaded.preset.config, loaded.preset);
+    // 公众号模板还读页面全局；layout() 逐篇排队，同一时刻只排一篇。
+    window._activeConfig = rawRule;
+    const flat = engineFlatConfig(pack.channel, rawRule.config, rawRule.preset || {});
+    const behavior = rawRule.behavior || {};
+    let engineConfig;
     if (pack.channel === 'ft') {
-      const modules = ruleModulesOf(window._activeConfig);
+      const modules = ruleModulesOf(rawRule);
       const footerLib = (modules.fbif_footer && typeof modules.fbif_footer === 'object') ? modules.fbif_footer : {};
       const footerState = readFooterPanelState({ storage: storageProxy, accountId: pack.id, footerLib });
-      engine.setActiveConfig(siteEngineConfig({ flat, behavior, modules, footerState }));
+      engineConfig = siteEngineConfig({ flat, behavior, modules, footerState });
     } else {
-      engine.setActiveConfig(mpEngineConfig({ flat, behavior }));
+      engineConfig = mpEngineConfig({ flat, behavior });
     }
     return {
       preset: loaded.preset,
       footerChecked: flat.footer_enabled === true,
+      context: createRenderContext({
+        pack,
+        rawRule,
+        engineConfig,
+        overrides: {
+          bottomBlocks: {},
+          footerVisibility: hideMoreArticles ? engine.HEADLESS_FOOTER_VISIBILITY : undefined,
+        },
+      }),
     };
   }
 
@@ -227,16 +240,15 @@ export async function loadLayoutEngine({ publicDir, fetchRules, origin, build = 
     if (!carrier || typeof carrier !== 'object') throw new LayoutError('bad_request', '缺 input', 400);
     const pack = getRulePack(accountID);
     const channel = CHANNELS[pack.channel] || CHANNELS.mp;
-    const opened = await openAccount(pack);
+    const opened = await openAccount(pack, { hideMoreArticles: !!channel.hideMoreArticles });
     const { input, summary } = await articleInput(carrier, {
       repost: request.repost == null ? null : !!request.repost,
       title: request.title,
       channel,
     });
     const template = await templateFor(pack.templateId);
-    const out = await engine.layoutArticleForCopy(template, input, {
+    const out = await engine.layoutArticleForCopy(template, opened.context, input, {
       autofillAuthorCard: true,
-      footerVisibilityOverride: channel.hideMoreArticles ? engine.HEADLESS_FOOTER_VISIBILITY : undefined,
       footerChecked: opened.footerChecked,
     });
     if (!out.hasBody) throw new LayoutError('empty_article', '排出来没有正文');

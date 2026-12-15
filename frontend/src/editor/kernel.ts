@@ -50,6 +50,8 @@ export interface EngineHost {
   previewScroll: HTMLElement
   get(): ChromeState
   set(patch: Partial<ChromeState>): void
+  /** 当前排版配置（engine-config.js 拼的），编辑器每次排版建 RenderContext 时取。 */
+  engineConfig(): Json
 }
 
 export interface PreviewSync {
@@ -244,9 +246,6 @@ export interface EditorKernel {
   // editor-session.js
   initApp(template: Template, host: EngineHost): EngineApi
   initialChromeState(): ChromeState
-  // engine.js
-  setActiveConfig(config: Json): void
-  getActiveConfig(): Json
   // engine-config.js
   mpEngineConfig(args: { flat: Json; behavior: Json }): Json
   siteEngineConfig(args: Json): Json
@@ -321,6 +320,7 @@ export interface EditorKernel {
   // auth-session.js
   authFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>
   // blocks/footer-panel.js
+  blockOverrideKey(accountId: string): string
   loadBlockOverride(accountId: string): Json
   saveBlockOverride(accountId: string, override: Json): void
   migrateBlockOverride(module: Json, override: Json): Json

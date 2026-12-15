@@ -146,6 +146,8 @@ export function createEditorController({
   let version: ReturnType<typeof createVersionRefreshController> | null = null
   let moreArticles: MoreArticlesEditor | null = null
   let site: SiteEditor | null = null
+  /** 当前排版配置：编辑器每次排版经 host.engineConfig() 取，建 RenderContext（render-context.js）。 */
+  let engineConfig: Json = {}
   /** 预览里是一篇文章（不是只排正文、贴图）：这时左栏才有底部区域和更多文章。 */
   let articleShown = false
   let hydrationSeq = 0
@@ -181,15 +183,15 @@ export function createEditorController({
     const behavior = win._activeConfig?.behavior || {}
     if (site) {
       // FoodTalks：页脚库、本篇拖尾手改一起拼进去（engine-config.js siteEngineConfig）。
-      k.setActiveConfig(site.engineConfig({ flat: loadConfig(), behavior }))
+      engineConfig = site.engineConfig({ flat: loadConfig(), behavior, prev: engineConfig })
     } else {
-      // 本篇底部区块覆盖（公众号模板读 window._bottomBlocksOverride；底部区块面板写 bb.override::<账号>）。
+      // 本篇底部区块覆盖（公众号模板读 window._bottomBlocksOverride；底部区块面板写同一个键）。
       try {
-        win._bottomBlocksOverride = JSON.parse(localStorage.getItem('bb.override::' + pack.id) || 'null') || undefined
+        win._bottomBlocksOverride = JSON.parse(localStorage.getItem(k.blockOverrideKey(pack.id)) || 'null') || undefined
       } catch {
         win._bottomBlocksOverride = undefined
       }
-      k.setActiveConfig(k.mpEngineConfig({ flat: loadConfig(), behavior }))
+      engineConfig = k.mpEngineConfig({ flat: loadConfig(), behavior })
     }
     if (!engine) return { status: 'unavailable' }
     return k.requestRulePreviewSync(engine, rerender)
@@ -549,6 +551,7 @@ export function createEditorController({
           const next = site && typeof patch.title === 'string' ? { ...patch, title: site.hostTitle(patch.title) } : patch
           store.set(s => ({ chrome: { ...s.chrome!, ...next } }))
         },
+        engineConfig: () => engineConfig,
       }
       store.set({
         chrome: { ...k.initialChromeState(), date: channel === 'ft' ? siteDate() : previewDate() },

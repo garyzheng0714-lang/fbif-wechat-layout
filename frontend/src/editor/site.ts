@@ -346,12 +346,12 @@ export function createSiteEditor(deps: SiteDeps) {
 
   return {
     view,
-    /** 拼进引擎的渲染配置（engine-config.js siteEngineConfig），顺手刷新面板。 */
-    engineConfig({ flat, behavior }: { flat: Json; behavior: Json }): Json {
+    /** 拼进引擎的渲染配置（engine-config.js siteEngineConfig），顺手刷新面板。prev 是上一份排版配置。 */
+    engineConfig({ flat, behavior, prev }: { flat: Json; behavior: Json; prev: Json }): Json {
       const footerState = readPanel()
       const config = k.siteEngineConfig({
         flat,
-        prevModules: k.getActiveConfig()?.modules || {},
+        prevModules: prev?.modules || {},
         behavior,
         modules: modules(),
         footerState,
