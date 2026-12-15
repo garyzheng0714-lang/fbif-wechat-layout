@@ -48,7 +48,7 @@ func publishJobIsAutoReprint(job publishJob) bool { return job.Flow == publishFl
 // seedReprintIntake 建单那一刻按本站开关记下要不要自动接手，之后改开关不影响已建的单。放在建单的 seed 最后。
 func seedReprintIntake(j *publishJob) {
 	if publishJobIsAutoReprint(*j) {
-		j.AutoIntake = loadOpsPolicy(opsReprint, j.FoodTalksSite).enabled
+		j.AutoIntake = reprintOpsLine.policy(j.FoodTalksSite).enabled
 	}
 }
 
@@ -175,7 +175,7 @@ func reprintAwaitingButtonRow(job publishJob) map[string]any {
 		source["type"] = "text"
 		buttons = append(buttons, source)
 	}
-	return reviewBatchInlineButtons(buttons...)
+	return feishuInlineButtons(buttons...)
 }
 
 // 正文里这几行由这里写、siteBody 跨线查重时去掉，改字两边一起跟着变。

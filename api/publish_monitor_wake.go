@@ -71,15 +71,11 @@ func (p *publishPipeline) startPublishMonitorWake() {
 	}
 	w := newPublishMonitorWake(foodTalksFeedBaseURL()+publishMonitorWakePath, p.monitoringStatus)
 	w.begin(context.Background())
-	p.store.onWrite(w.notify)
+	for _, line := range p.siteLines() {
+		line.onWrite(w.notify)
+	}
 	if p.spotchecks != nil {
 		p.spotchecks.notify = w.notify
-	}
-	if p.flash != nil {
-		p.flash.store.onWrite(w.notify)
-	}
-	for _, cp := range p.contrib {
-		cp.store.onWrite(w.notify)
 	}
 	p.foodTalksAuth.onFlip(w.notify)
 	log.Printf("monitor-wake: 要找人的告警多一类或少一类就 POST %s", w.url)

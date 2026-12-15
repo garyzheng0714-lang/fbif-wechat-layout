@@ -21,7 +21,7 @@ const (
 )
 
 type publishMonitoringStatus struct {
-	AutoPublish                [2]opsLineStatus `json:"auto_publish"`
+	AutoPublish                []opsLineStatus `json:"auto_publish"` // 一条运营线一项，顺序同 opsLines
 	spotcheckFailures          int
 	Ready                      bool   `json:"ready"`
 	CheckedAt                  string `json:"checked_at"`
@@ -161,7 +161,7 @@ func currentPublishMonitoring(store *publishJobStore, credentialInvalid bool, li
 		FoodTalksCredentialInvalid: credentialInvalid,
 		FlashFailed:                lines.Flash,
 		spotcheckFailures:          lines.SpotcheckFailures,
-		AutoPublish:                [2]opsLineStatus{opsStatus(opsFlash, flashSiteFromEnv().key, lines.FlashSafety), opsStatus(opsReprint, publishFlowSite(publishFlowAutoReprint), opsSafety{})},
+		AutoPublish:                opsStatuses(lines, nil, now),
 		ContribFailed:              lines.Contrib,
 	}
 	jobs, err := store.all()
@@ -175,7 +175,7 @@ func currentPublishMonitoring(store *publishJobStore, credentialInvalid bool, li
 		status.Health = "unhealthy"
 		return status
 	}
-	status.AutoPublish[1] = opsStatus(opsReprint, publishFlowSite(publishFlowAutoReprint), reprintSafety(jobs, now))
+	status.AutoPublish = opsStatuses(lines, jobs, now)
 	status.DuplicateSourceKeys = countDuplicatePublishSourceKeys(jobs)
 	for _, job := range jobs {
 
@@ -428,8 +428,6 @@ func finalizePublishMonitoring(status *publishMonitoringStatus) {
 		{status.HomeBannerFailed > 0, fmt.Sprintf("home_banner_failed:%d", status.HomeBannerFailed), publishMonitoringAlert,
 			publishMonitoringHint{"今天的头条发到 FoodTalks 了，官网首页轮播图连续 3 次没换上（或过了当天还没换上，已放弃）",
 				"看排版工具日志里「首页轮播图」那几行的原因；修好后对这篇调 POST /api/publish/jobs/{任务号}/home-banner 重跑，建过的不会建第二张"}},
-		{status.AutoPublish[0].Paused, "flash_auto_paused", publishMonitoringAlert, publishMonitoringHint{"24 小时内两条自动快讯被下线，快讯已暂停自动发布", "请审核人查明原因后，在网站自动运营群触发暂停的原卡上点恢复快讯自动发布"}},
-		{status.AutoPublish[1].Paused, "reprint_auto_paused", publishMonitoringAlert, publishMonitoringHint{"24 小时内两篇自动转载被下线，转载已暂停自动发布", "请审核人查明原因后，在网站自动运营群触发暂停的原卡上点恢复转载自动发布"}},
 		{status.spotcheckFailures >= lineAlertAfterFailures, "spotcheck_failed", publishMonitoringAlert, publishMonitoringHint{"自动发布抽查清单连续三次没有发到网站自动运营群", "查排版工具日志中的抽查清单报错，核对运营群和审核应用的发卡权限，修好后会自动重试"}},
 		{status.FlashFailed > 0, fmt.Sprintf("flash_failed:%d", status.FlashFailed), publishMonitoringAlert,
 			publishMonitoringHint{"有快讯连着 3 次没做成（取原文、写稿、检查或发到 FoodTalks），或 24 小时还没成、已放弃",
@@ -437,6 +435,11 @@ func finalizePublishMonitoring(status *publishMonitoringStatus) {
 		{status.ContribFailed > 0, fmt.Sprintf("contrib_failed:%d", status.ContribFailed), publishMonitoringAlert,
 			publishMonitoringHint{"有客户投稿连着 3 次没做成（排版、写进 FoodTalks 隐藏草稿或公开），或卡在要人看的地方（建草稿结果不确定、后台有人改过）",
 				"调 GET /api/publish/contrib-jobs/{线}/{编号} 看 error 和 failed_stage（线是 " + contribLineNames() + "）；修好后调 POST /api/publish/contrib-jobs/{线}/{编号}/retry 接着做，建过的草稿不会建第二篇"}},
+	}
+	for _, s := range status.AutoPublish {
+		if line := opsLineNamed(s.Line); line != nil {
+			signals = append(signals, publishMonitoringSignal{s.Paused, line.info().paused, publishMonitoringAlert, line.info().pausedHint})
+		}
 	}
 	signals = append(signals, status.loginSignals()...)
 	appendPublishMonitoringSignals(status, signals)

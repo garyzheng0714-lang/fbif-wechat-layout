@@ -253,7 +253,7 @@ func TestContribCardsSeparateLines(t *testing.T) {
 	lines := contribLines{testEnv.p, prodEnv.p}
 	click := func(line string) reviewCardOutcome {
 		b, _ := json.Marshal(map[string]any{"action": contribCardActionReturn, "line": line, "contrib_id": 1, "version": 1, "batch": 1})
-		out, handled := lines.cardAction("ou_abcdefghijklmnop", "oc_contrib_test", b, map[string]any{contribReasonField: "补图"})
+		out, handled := lines.cardAction(cardEvent{actor: "ou_abcdefghijklmnop", chat: "oc_contrib_test", value: b, form: map[string]any{contribReasonField: "补图"}}, opsCardAllowed)
 		if !handled {
 			t.Fatal("投稿卡要被接走")
 		}
@@ -275,8 +275,7 @@ func TestContribCardsSeparateLines(t *testing.T) {
 	if out := click("nope"); out.toastType != "error" || out.card != nil {
 		t.Fatalf("认不出线名只回提示：%+v", out)
 	}
-	if out, _ := (contribLines{testEnv.p}).cardAction("ou_abcdefghijklmnop", "oc_contrib_test",
-		json.RawMessage(`{"action":"contrib_approve","line":"prod","contrib_id":1,"version":1,"batch":1}`), nil); out.toastType != "error" {
+	if out, _ := (contribLines{testEnv.p}).cardAction(cardEvent{actor: "ou_abcdefghijklmnop", chat: "oc_contrib_test", value: json.RawMessage(`{"action":"contrib_approve","line":"prod","contrib_id":1,"version":1,"batch":1}`)}, opsCardAllowed); out.toastType != "error" {
 		t.Fatalf("正式线没装时，正式线的卡不能落到测试线：%+v", out)
 	}
 	if got, _ := testEnv.p.store.byID(1); got.Stage != contribStageAwaitingReview {

@@ -319,27 +319,53 @@ func flashEnabled() bool { return envOn(os.Getenv(flashEnabledEnv)) }
 func flashFoodTalksTarget() string   { return strings.TrimSpace(os.Getenv(flashFoodTalksTargetEnv)) }
 func reprintFoodTalksTarget() string { return strings.TrimSpace(os.Getenv(reprintFoodTalksTargetEnv)) }
 
-// loadOpsPolicy 快讯、自动转载合格新稿自动发（红线 53、54）。两站的开关和署名各一套、不互相兜底；
-// 开关只认逐字的 1，每天上限没配或不是正整数按 15；署名只有转载有。
-func loadOpsPolicy(line, site string) opsPolicy {
-	var limit, publish, editor string
-	switch {
-	case line == opsFlash && site == foodTalksSiteTest:
-		limit, publish = os.Getenv("FLASH_AUTO_DAILY_LIMIT"), os.Getenv("FLASH_AUTO_PUBLISH_TEST")
-	case line == opsFlash && site == foodTalksSiteMain:
-		limit, publish = os.Getenv("FLASH_AUTO_DAILY_LIMIT"), os.Getenv("FLASH_AUTO_PUBLISH_PRODUCTION")
-	case line == opsReprint && site == foodTalksSiteTest:
-		limit, publish, editor = os.Getenv("REPRINT_AUTO_DAILY_LIMIT"), os.Getenv("REPRINT_AUTO_PUBLISH_TEST"), os.Getenv("REPRINT_AUTO_EDITOR_TEST")
-	case line == opsReprint && site == foodTalksSiteMain:
-		limit, publish, editor = os.Getenv("REPRINT_AUTO_DAILY_LIMIT"), os.Getenv("REPRINT_AUTO_PUBLISH_PRODUCTION"), os.Getenv("REPRINT_AUTO_EDITOR_PRODUCTION")
+// opsLineEnv 快讯、自动转载合格新稿自动发（红线 53、54）读的变量（site_ops_lines.go 一条线一组）：每天上限两站共用；
+// 开关和署名两站各一个、不互相兜底；署名只有转载有。
+type opsLineEnv struct {
+	dailyLimit               string
+	publishTest, publishMain string
+	editorTest, editorMain   string
+}
+
+const (
+	flashAutoDailyLimitEnv          = "FLASH_AUTO_DAILY_LIMIT"
+	flashAutoPublishTestEnv         = "FLASH_AUTO_PUBLISH_TEST"
+	flashAutoPublishProductionEnv   = "FLASH_AUTO_PUBLISH_PRODUCTION"
+	reprintAutoDailyLimitEnv        = "REPRINT_AUTO_DAILY_LIMIT"
+	reprintAutoPublishTestEnv       = "REPRINT_AUTO_PUBLISH_TEST"
+	reprintAutoPublishProductionEnv = "REPRINT_AUTO_PUBLISH_PRODUCTION"
+	reprintAutoEditorTestEnv        = "REPRINT_AUTO_EDITOR_TEST"
+	reprintAutoEditorProductionEnv  = "REPRINT_AUTO_EDITOR_PRODUCTION"
+)
+
+var (
+	flashAutoEnv   = opsLineEnv{dailyLimit: flashAutoDailyLimitEnv, publishTest: flashAutoPublishTestEnv, publishMain: flashAutoPublishProductionEnv}
+	reprintAutoEnv = opsLineEnv{dailyLimit: reprintAutoDailyLimitEnv, publishTest: reprintAutoPublishTestEnv, publishMain: reprintAutoPublishProductionEnv,
+		editorTest: reprintAutoEditorTestEnv, editorMain: reprintAutoEditorProductionEnv}
+)
+
+// policy 这一站的开关只认逐字的 1，每天上限没配或不是正整数按 15；认不出的站一律关。
+func (e opsLineEnv) policy(site string) opsPolicy {
+	var publish, editor string
+	switch site {
+	case foodTalksSiteTest:
+		publish, editor = e.publishTest, e.editorTest
+	case foodTalksSiteMain:
+		publish, editor = e.publishMain, e.editorMain
 	default:
 		return opsPolicy{}
 	}
-	n, err := strconv.Atoi(limit)
+	read := func(name string) string {
+		if name == "" {
+			return ""
+		}
+		return os.Getenv(name)
+	}
+	n, err := strconv.Atoi(read(e.dailyLimit))
 	if err != nil || n <= 0 {
 		n = 15
 	}
-	return opsPolicy{enabled: publish == "1", editor: strings.TrimSpace(editor), limit: n}
+	return opsPolicy{enabled: read(publish) == "1", editor: strings.TrimSpace(read(editor)), limit: n}
 }
 
 const defaultFoodTalksFeedBase = "https://feed.foodtalks.cn"

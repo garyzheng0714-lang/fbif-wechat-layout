@@ -10,7 +10,6 @@ package main
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -171,8 +170,7 @@ func publishExternalDistributionCardVersion(job publishJob) string {
 func externalDistributionVersionMatches(expected string, job publishJob) bool {
 	expected = strings.TrimSpace(expected)
 	want := publishExternalDistributionCardVersion(job)
-	return expected != "" && len(expected) == len(want) &&
-		subtle.ConstantTimeCompare([]byte(expected), []byte(want)) == 1
+	return expected != "" && cardTokenMatches(expected, want)
 }
 
 // externalDistributionNoTargets 这篇一个能发的号都没有：先说本来就不能外发的原因（如转载），再说表里没配。

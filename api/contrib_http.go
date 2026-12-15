@@ -39,13 +39,7 @@ var contribDraftIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 func newContribPipelineFromEnv(p *publishPipeline, line contribLine, publishPath string) *contribPipeline {
 	cp := newContribPipeline(line, newContribJobStore(line, line.jobsPath(publishPath)), p.sites())
 	if chat := foodTalksAutoOpsChatID(); chat != "" {
-		cp.cards = flashCardSender{chat: chat, notifier: func() (*feishuNotifier, error) {
-			settings, apps, err := p.deliverySettings.resolve()
-			if err != nil {
-				return nil, err
-			}
-			return p.configuredReviewNotifier(settings, apps, chat)
-		}}
+		cp.cards = p.opsChatCards(chat)
 	} else {
 		cp.logf("没配 %s，投稿不发审核卡，稿子停在待审核", foodTalksAutoOpsChatEnv)
 	}

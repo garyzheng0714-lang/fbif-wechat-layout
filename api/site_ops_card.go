@@ -46,49 +46,37 @@ func opsReasonForm(id int64, button map[string]any, required bool) map[string]an
 	}}
 }
 
+// opsResumeAction 原卡上「恢复X自动发布」按钮。
+const opsResumeAction = "ops_resume"
+
 // 只在触发暂停的那张原卡上提醒一次。按钮绑定暂停时间，旧回调不能解除下次暂停。
-func appendOpsPause(elements []any, line string, id int64, pausedAt string) []any {
+func appendOpsPause(elements []any, line opsLine, id int64, pausedAt string) []any {
 	if pausedAt == "" {
 		return elements
 	}
-	label := "快讯"
-	if line == opsReprint {
-		label = "转载"
-	}
+	label := line.info().label
 	b := reviewBatchButton("恢复"+label+"自动发布", "default", "")
 	b["confirm"] = map[string]any{"title": feishuPlainText("确认已核对下线原因？"), "text": feishuPlainText("恢复后只处理符合条件的新稿，旧卡仍等人审核。")}
-	b["behaviors"] = []any{map[string]any{"type": "callback", "value": map[string]any{"action": "ops_resume", "line": line, "job_id": id, "paused_at": pausedAt}}}
+	b["behaviors"] = []any{map[string]any{"type": "callback", "value": map[string]any{"action": opsResumeAction, "line": line.info().name, "job_id": id, "paused_at": pausedAt}}}
 	return append(elements, map[string]any{"tag": "markdown", "content": "**" + label + "已暂停自动发布**。24 小时内两篇自动稿被下线，请审核人查明原因后再恢复。"}, b)
 }
 
-func (p *publishPipeline) resumeOps(actor, chat string, raw json.RawMessage) (reviewCardOutcome, bool) {
+// resumeOps 原卡上点了恢复自动发布（may 谁能点）；按钮数据读不懂回 handled=false。
+func (p *publishPipeline) resumeOps(ev cardEvent, may cardPermission) (reviewCardOutcome, bool) {
 	var v struct {
-		Action string `json:"action"`
-		Line   string `json:"line"`
-		ID     int64  `json:"job_id"`
-		At     string `json:"paused_at"`
+		Line string `json:"line"`
+		ID   int64  `json:"job_id"`
+		At   string `json:"paused_at"`
 	}
-	if json.Unmarshal(raw, &v) != nil || v.Action != "ops_resume" {
+	if json.Unmarshal(ev.value, &v) != nil {
 		return reviewCardOutcome{}, false
 	}
-	if !feishuReviewerAllowed(actor) || chat == "" || chat != foodTalksAutoOpsChatID() || v.ID <= 0 || v.At == "" || publishWorkersPaused() {
+	if !may(ev, cardTarget{}) || v.ID <= 0 || v.At == "" || publishWorkersPaused() {
 		return reviewCardOutcome{toastType: "error", toastContent: "请由名单里的审核人在运营群中确认恢复"}, true
 	}
-	ok := reviewCardOutcome{toastType: "success", toastContent: "已解除暂停，新稿仍按本站开关和每日上限处理"}
-	if v.Line == opsFlash && p.flash != nil {
-		j, changed, err := p.flash.store.updateIf(v.ID, func(j flashJob) bool { return j.CardChatID == chat && j.PausedAt == v.At }, func(j *flashJob) { j.resume(actor, p.flash.now()) })
-		if err == nil && changed {
-			ok.inPlace = true
-			ok.card = p.flash.card(j)
-			return ok, true
-		}
-	} else if v.Line == opsReprint {
-		_, changed, err := p.store.updateIf(v.ID, func(j publishJob) bool {
-			return publishJobIsAutoReprint(j) && j.PausedAt == v.At && len(j.ReviewDeliveryChatIDs) == 1 && j.ReviewDeliveryChatIDs[0] == chat
-		}, func(j *publishJob) { j.resume(actor, pipelineNow(p)) })
-		if err == nil && changed {
-			p.scheduleReviewBatchCardRefresh(v.ID)
-			return ok, true
+	if line := opsLineNamed(v.Line); line != nil {
+		if card, ok := line.resume(p, v.ID, v.At, ev.actor, ev.chat); ok {
+			return reviewCardOutcome{toastType: "success", toastContent: "已解除暂停，新稿仍按本站开关和每日上限处理", card: card, inPlace: card != nil}, true
 		}
 	}
 	return reviewCardOutcome{toastType: "error", toastContent: "找不到这次暂停，请核对最新的卡片"}, true

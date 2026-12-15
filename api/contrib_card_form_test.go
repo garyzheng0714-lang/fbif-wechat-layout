@@ -56,7 +56,7 @@ func TestContribCardApproveBlockedWhenReasonWritten(t *testing.T) {
 	click := func(action string, form map[string]any) reviewCardOutcome {
 		t.Helper()
 		b, _ := json.Marshal(map[string]any{"action": action, "line": "test", "contrib_id": job.ID, "version": job.Version, "batch": job.CardBatch})
-		out, handled := contribLines{env.p}.cardAction("ou_abcdefghijklmnop", "oc_contrib_test", b, form)
+		out, handled := contribLines{env.p}.cardAction(cardEvent{actor: "ou_abcdefghijklmnop", chat: "oc_contrib_test", value: b, form: form}, opsCardAllowed)
 		if !handled {
 			t.Fatalf("%s 没被投稿卡接走", action)
 		}

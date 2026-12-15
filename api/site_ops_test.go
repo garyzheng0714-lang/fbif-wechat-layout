@@ -143,7 +143,7 @@ func TestOpsReprintSourceOnBothSitesAndBeforeRelease(t *testing.T) {
 			t.Fatal(err)
 		}
 		j = mustJob(t, env, j.ID)
-		cfg := loadOpsPolicy(opsReprint, site)
+		cfg := reprintOpsLine.policy(site)
 		if !j.ReprintSourceChecked || reprintReviewEvidence(j, cfg).grade(now).MachineReview != reviewPass {
 			t.Fatal("本站同号稿件已核实出处，应该通过")
 		}
@@ -257,7 +257,7 @@ func TestOpsFlashAutomaticToFakeTestSite(t *testing.T) {
 	}
 	v, _ := json.Marshal(flashCardActionValue{Action: flashCardActionUnpublish, FlashID: j.ID, Version: j.Version})
 	for _, reason := range []string{"", "bad", "fact_error"} {
-		out, handled := env.p.cardAction("ou_reviewer", "oc_flash_test", v, map[string]any{opsReasonField(j.ID): reason})
+		out, handled := env.p.cardAction(cardEvent{actor: "ou_reviewer", chat: "oc_flash_test", value: v, form: map[string]any{opsReasonField(j.ID): reason}}, opsCardAllowed)
 		if !handled || (out.toastType == "success") != (reason == "fact_error") {
 			t.Fatalf("快讯下线 %q %+v", reason, out)
 		}
@@ -352,7 +352,7 @@ func TestOpsReprintUnpublishWithoutDeadline(t *testing.T) {
 			}
 			raw := lifecycleCardActionValue(feishuCardActionUnpublish, j.ID, publishLifecycleCardVersion(j))
 			click := func(reason string) reviewCardOutcome {
-				return env.pipeline.reviewCardActionWithForm(context.Background(), "ou_reviewer", "oc_flash_test", raw, map[string]any{opsReasonField(j.ID): reason})
+				return env.pipeline.routeCardAction(context.Background(), cardEvent{actor: "ou_reviewer", chat: "oc_flash_test", value: raw, form: map[string]any{opsReasonField(j.ID): reason}})
 			}
 			for _, bad := range []string{"", "invalid"} {
 				if out := click(bad); out.toastType != "error" || !strings.Contains(out.toastContent, "请选择下线原因") || len(env.ft.updateStatuses) != 1 {
@@ -429,7 +429,7 @@ func TestOpsMissingEnvironmentKeepsHumanReview(t *testing.T) {
 	opsEnv(t)
 	for _, line := range []string{opsFlash, opsReprint} {
 		for _, site := range []string{foodTalksSiteTest, foodTalksSiteMain} {
-			cfg := loadOpsPolicy(line, site)
+			cfg := opsLineNamed(line).info().policy(site)
 			if cfg.enabled || cfg.editor != "" || cfg.limit != 15 {
 				t.Fatal(cfg)
 			}
@@ -454,7 +454,7 @@ func TestOpsReviewAndConfiguration(t *testing.T) {
 	opsEnv(t)
 	for _, bad := range []string{" 1", "1 ", "true", "yes", "0", "garbage"} {
 		t.Setenv("FLASH_AUTO_PUBLISH_TEST", bad)
-		if loadOpsPolicy(opsFlash, foodTalksSiteTest).enabled {
+		if flashOpsLine.policy(foodTalksSiteTest).enabled {
 			t.Fatal("开关误开")
 		}
 	}
@@ -462,22 +462,22 @@ func TestOpsReviewAndConfiguration(t *testing.T) {
 		key := strings.ToUpper(line)
 		t.Setenv(key+"_AUTO_PUBLISH_TEST", "1")
 		t.Setenv(key+"_AUTO_DAILY_LIMIT", "9")
-		if c := loadOpsPolicy(line, foodTalksSiteTest); !c.enabled || c.limit != 9 || loadOpsPolicy(line, foodTalksSiteMain).enabled {
+		if c := opsLineNamed(line).info().policy(foodTalksSiteTest); !c.enabled || c.limit != 9 || opsLineNamed(line).info().policy(foodTalksSiteMain).enabled {
 			t.Fatal(c)
 		}
 		t.Setenv(key+"_AUTO_PUBLISH_PRODUCTION", "1")
 		t.Setenv(key+"_AUTO_PUBLISH_TEST", "")
-		if !loadOpsPolicy(line, foodTalksSiteMain).enabled || loadOpsPolicy(line, foodTalksSiteTest).enabled || loadOpsPolicy(line, "invalid").enabled {
+		if !opsLineNamed(line).info().policy(foodTalksSiteMain).enabled || opsLineNamed(line).info().policy(foodTalksSiteTest).enabled || opsLineNamed(line).info().policy("invalid").enabled {
 			t.Fatal(line)
 		}
 	}
 	t.Setenv("REPRINT_AUTO_EDITOR_TEST", "FBIF 媒体部")
-	if loadOpsPolicy(opsReprint, foodTalksSiteMain).editor != "" {
+	if reprintOpsLine.policy(foodTalksSiteMain).editor != "" {
 		t.Fatal("借用了测试站署名")
 	}
 	t.Setenv("REPRINT_AUTO_EDITOR_PRODUCTION", "正式编辑")
 	t.Setenv("REPRINT_AUTO_EDITOR_TEST", " ")
-	if loadOpsPolicy(opsReprint, foodTalksSiteTest).editor != "" || loadOpsPolicy(opsReprint, foodTalksSiteMain).editor != "正式编辑" {
+	if reprintOpsLine.policy(foodTalksSiteTest).editor != "" || reprintOpsLine.policy(foodTalksSiteMain).editor != "正式编辑" {
 		t.Fatal("署名串站")
 	}
 	now := time.Now().UTC().Truncate(time.Second)

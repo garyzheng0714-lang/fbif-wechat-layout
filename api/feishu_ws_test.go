@@ -2,9 +2,9 @@ package main
 
 // feishu_ws_test.go — 飞书长连接模式测试（2026-07-10 升级）。
 // 长连接客户端本身（SDK 建连/重连）薄到无需测；这里锁的是本仓自己的两段：
-//   1. 事件体 → 业务函数参数的解析（feishuWSEventParams）：open_id 取位、
+//   1. 事件体 → cardEvent（cardEventFromWS）：open_id 取位、
 //      value map 重编码、job_id 数字/字符串两形态、空事件不 panic；
-//   2. 长连接事件驱动共用业务段（feishuWSCardActionHandler → reviewCardAction）
+//   2. 长连接事件驱动共用业务段（feishuWSCardActionHandler → cardClick）
 //      与 Webhook 走同一个 review 核心——审核语义不因传输层换轨而漂移。
 // 全程 httptest 桩（publishTestEnv），不连真实飞书。
 
@@ -26,14 +26,15 @@ func wsCardEvent(openID string, value map[string]interface{}) *callback.CardActi
 	}
 }
 
-// TestFeishuWSEventParams 事件体 → 业务函数参数：open_id 与 action.value 必须
+// TestCardEventFromWS 事件体 → cardEvent：open_id 与 action.value 必须
 // 原样到位（value 经 map 重编码后仍能被 Webhook 同款解析消费——数字 job_id 是
 // float64、字符串 job_id 原样，两形态都由 coerceFeishuJobID 兜住）。
-func TestFeishuWSEventParams(t *testing.T) {
+func TestCardEventFromWS(t *testing.T) {
 	event := wsCardEvent("ou_ws_reviewer", map[string]interface{}{
 		"action": "approve", "job_id": float64(7),
 	})
-	openID, _, rawValue := feishuWSEventParams(event)
+	ev := cardEventFromWS(event)
+	openID, rawValue := ev.actor, ev.value
 	if openID != "ou_ws_reviewer" {
 		t.Fatalf("open_id 应为 ou_ws_reviewer，实际 %q", openID)
 	}
@@ -52,9 +53,9 @@ func TestFeishuWSEventParams(t *testing.T) {
 	}
 
 	// 字符串形态 job_id（飞书回调两形态之一）同样要通。
-	_, _, rawStr := feishuWSEventParams(wsCardEvent("ou_x", map[string]interface{}{
+	rawStr := cardEventFromWS(wsCardEvent("ou_x", map[string]interface{}{
 		"action": "reject", "job_id": "42",
-	}))
+	})).value
 	if err := json.Unmarshal(rawStr, &value); err != nil {
 		t.Fatalf("字符串 job_id 的 value 应可解析：%v", err)
 	}
@@ -63,9 +64,9 @@ func TestFeishuWSEventParams(t *testing.T) {
 	}
 }
 
-// TestFeishuWSEventParamsEmpty 空/残缺事件不 panic，返回空参——业务段随后回
+// TestCardEventFromWSEmpty 空/残缺事件不 panic，返回空参——业务段随后回
 // 「按钮数据不完整」toast，而不是长连接协程崩掉。
-func TestFeishuWSEventParamsEmpty(t *testing.T) {
+func TestCardEventFromWSEmpty(t *testing.T) {
 	for name, event := range map[string]*callback.CardActionTriggerEvent{
 		"nil 事件":     nil,
 		"nil Event":  {},
@@ -73,7 +74,8 @@ func TestFeishuWSEventParamsEmpty(t *testing.T) {
 		"nil Value":  {Event: &callback.CardActionTriggerRequest{Action: &callback.CallBackAction{}}},
 		"全空 Request": {Event: &callback.CardActionTriggerRequest{}},
 	} {
-		openID, _, rawValue := feishuWSEventParams(event)
+		ev := cardEventFromWS(event)
+		openID, rawValue := ev.actor, ev.value
 		if len(rawValue) > 0 {
 			t.Fatalf("%s：应返回空 value，实际 %s", name, rawValue)
 		}
@@ -83,7 +85,7 @@ func TestFeishuWSEventParamsEmpty(t *testing.T) {
 	}
 	// 空参进业务段 → error toast「按钮数据不完整」，不触发任何审核动作。
 	env := newPublishTestEnv(t)
-	out := env.pipeline.reviewCardActionWithForm(context.Background(), "", "", nil, nil)
+	out := env.pipeline.routeCardAction(context.Background(), cardEvent{})
 	if out.toastType != "error" || out.card != nil {
 		t.Fatalf("空参应回 error toast 且不带卡片，实际 %+v", out)
 	}

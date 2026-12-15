@@ -51,7 +51,7 @@ func (s *staleReviewList) addJob(id int64, cb publishStatusCallback) {
 
 // 只把编号和审核版本留在队列里，不让几百篇正文一直占着内存。
 type staleReviewTask struct {
-	line           string
+	line           opsLine
 	id             int64
 	flashVersion   int
 	reprintVersion string
@@ -86,31 +86,26 @@ func (p *publishPipeline) staleReviewPlan(before time.Time) (staleReviewPlan, er
 	empty := staleReviewIDs{IDs: []int64{}}
 	list := staleReviewList{staleReviewIDs: empty, MissingCallback: empty, GoneCallback: empty}
 	plan := staleReviewPlan{Flash: list, Reprint: list}
-	// 先读较大的文章库，读完快讯库再放锁。两边条数来自同一时刻，读完就能继续人审。
-	var articles []publishJob
-	var flashes []flashJob
-	err := p.store.readWith(func(jobs []publishJob) error {
-		var err error
-		articles = jobs
-		flashes, err = p.flash.store.list()
-		return err
-	})
+	s, err := p.opsSnapshot()
 	if err != nil {
 		return plan, err
 	}
-	for _, j := range flashes {
-		if j.staleReview(before) {
-			plan.Flash.addJob(j.ID, j.StatusCallback)
-			plan.tasks = append(plan.tasks, staleReviewTask{line: opsFlash, id: j.ID, flashVersion: j.Version})
-		}
-	}
-	for _, j := range articles {
-		if j.staleReview(before) {
-			plan.Reprint.addJob(j.ID, j.StatusCallback)
-			plan.tasks = append(plan.tasks, staleReviewTask{line: opsReprint, id: j.ID, reprintVersion: publishReviewCardVersion(j)})
-		}
+	for _, line := range opsLines {
+		plan.tasks = append(plan.tasks, line.staleReviews(s, before, line.staleList(&plan))...)
 	}
 	return plan, nil
+}
+
+// opsSnapshot 先锁较大的文章库，读完快讯库再放锁：两边条数来自同一时刻（先文章后快讯，只在这里两本一起读）。
+func (p *publishPipeline) opsSnapshot() (opsSnapshot, error) {
+	var s opsSnapshot
+	err := p.store.readWith(func(jobs []publishJob) error {
+		var err error
+		s.articles = jobs
+		s.flashes, err = p.flash.store.list()
+		return err
+	})
+	return s, err
 }
 
 type staleReviewCounts struct {
@@ -230,14 +225,11 @@ func (p *publishPipeline) closeStaleReviews(before time.Time, tasks []staleRevie
 		}
 		closed, err := p.closeStaleReview(task, before)
 		c.mu.Lock()
-		counts := &c.progress.Flash
-		if task.line == opsReprint {
-			counts = &c.progress.Reprint
-		}
+		counts := task.line.staleCounts(&c.progress)
 		switch {
 		case err != nil:
 			counts.Failed++
-			c.progress.Errors = append(c.progress.Errors, staleReviewFailure{task.line, task.id, err.Error()})
+			c.progress.Errors = append(c.progress.Errors, staleReviewFailure{task.line.info().name, task.id, err.Error()})
 		case closed:
 			counts.Closed++
 		default:
@@ -253,24 +245,5 @@ func (p *publishPipeline) closeStaleReviews(before time.Time, tasks []staleRevie
 
 // 和人点不发共用写锁。只关仍在等同一版的稿，不拿排队前的快照覆盖人。
 func (p *publishPipeline) closeStaleReview(task staleReviewTask, before time.Time) (bool, error) {
-	if task.line == opsFlash {
-		j, changed, err := p.flash.rejectIf(task.id, task.flashVersion, publishStaleCleanupActor, "", before)
-		if changed {
-			if p.flash.busy(j.ID) {
-				p.flash.kick(j.ID) // 等正在送的旧卡送完再改，不让旧样子盖回去。
-			} else if j.pendingCleanupCard() {
-				p.flash.refreshCard(j)
-			}
-		}
-		return changed, err
-	}
-	if task.line != opsReprint {
-		return false, nil
-	}
-	at := pipelineNow(p).Format(time.RFC3339)
-	_, changed, err := p.rejectIf(task.id, task.reprintVersion, publishStaleCleanupActor, at, "", before)
-	if changed {
-		p.dispatchPublishNotification(task.id)
-	}
-	return changed, err
+	return task.line.closeStale(p, task, before)
 }

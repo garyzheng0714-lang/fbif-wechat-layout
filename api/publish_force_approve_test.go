@@ -123,7 +123,7 @@ func TestForceApproveViaCardCallback(t *testing.T) {
 	env.ft.mu.Unlock()
 	raw := json.RawMessage(fmt.Sprintf(`{"action":%q,"job_id":%d,"review_version":%q}`,
 		feishuCardActionForceApprove, job.ID, publishReviewCardVersion(blocked)))
-	out := env.pipeline.reviewCardActionWithForm(context.Background(), "ou_boss", "", raw, nil)
+	out := env.pipeline.routeCardAction(context.Background(), cardEvent{actor: "ou_boss", value: raw})
 	if out.toastType != "success" || !strings.Contains(out.toastContent, "强制发布") {
 		t.Fatalf("卡片强制发布应受理并明说强制，实际 %+v", out)
 	}

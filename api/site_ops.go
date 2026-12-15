@@ -187,8 +187,3 @@ type opsLineStatus struct {
 	DailyLimit     int    `json:"daily_limit"`
 	PublishedToday int    `json:"published_today"`
 }
-
-func opsStatus(line, site string, s opsSafety) opsLineStatus {
-	config := loadOpsPolicy(line, site)
-	return opsLineStatus{line, siteForDisplay(site).name, config.enabled, s.paused, config.limit, s.today}
-}

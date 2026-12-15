@@ -99,61 +99,45 @@ func (p *publishPipeline) dispatchPublishNotification(jobID int64) {
 	}
 
 	sendErr := p.sendPublishNotification(context.Background(), claimed)
-	if sendErr == nil {
-		_, _, ackErr := p.store.updateIf(jobID, func(current publishJob) bool {
-			return current.NotificationSeq == claimed.NotificationSeq &&
-				current.NotificationKind == claimed.NotificationKind &&
-				current.NotificationState == publishNotificationStateSending
-		}, func(j *publishJob) {
+	state := cardDeliveryState(sendErr, claimed.NotificationAttempts)
+	recorded, changed, persistErr := p.store.updateIf(jobID, func(current publishJob) bool {
+		return current.NotificationSeq == claimed.NotificationSeq &&
+			current.NotificationKind == claimed.NotificationKind &&
+			current.NotificationState == publishNotificationStateSending
+	}, func(j *publishJob) {
+		j.NotificationState = cardDeliveryState(sendErr, j.NotificationAttempts)
+		j.NotificationError = ""
+		switch j.NotificationState {
+		case "":
 			j.NotificationKind = ""
-			j.NotificationState = ""
-			j.NotificationError = ""
 			j.NotificationSentAt = p.now().UTC().Format(time.RFC3339)
-		})
-		if ackErr != nil {
-			log.Printf("publish: ack job %d notification failed（启动恢复会重发）: %v", jobID, ackErr)
+		case publishNotificationStatePending, publishNotificationStateDeadLetter:
+			j.NotificationError = truncateRunes(strings.Join(strings.Fields(sendErr.Error()), " "), 500)
+		}
+	})
+	switch state {
+	case "":
+		if persistErr != nil {
+			log.Printf("publish: ack job %d notification failed（启动恢复会重发）: %v", jobID, persistErr)
 		}
 		if claimed.ProofreadReminder.State == publishExternalCardPending {
 			// 校对提醒回复在审核卡话题下：等卡片发出才发得了。
 			p.scheduleProofreadReminder(jobID)
 		}
-		return
-	}
-
-	if errors.Is(sendErr, errFeishuMessageExpired) {
-		if _, _, persistErr := p.store.updateIf(jobID, func(current publishJob) bool {
-			return current.NotificationSeq == claimed.NotificationSeq &&
-				current.NotificationKind == claimed.NotificationKind &&
-				current.NotificationState == publishNotificationStateSending
-		}, func(j *publishJob) {
-			j.NotificationState = publishNotificationStateExpired
-			j.NotificationError = ""
-		}); persistErr != nil {
+	case publishNotificationStateExpired:
+		if persistErr != nil {
 			log.Printf("publish: record expired review card notification for job %d failed: %v", jobID, persistErr)
 		}
-		return
-	}
-
-	failed, restored, persistErr := p.store.updateIf(jobID, func(current publishJob) bool {
-		return current.NotificationSeq == claimed.NotificationSeq &&
-			current.NotificationKind == claimed.NotificationKind &&
-			current.NotificationState == publishNotificationStateSending
-	}, func(j *publishJob) {
-		if j.NotificationAttempts >= publishNotificationMaxAttempts {
-			j.NotificationState = publishNotificationStateDeadLetter
-		} else {
-			j.NotificationState = publishNotificationStatePending
+	default:
+		if persistErr != nil {
+			log.Printf("publish: persist job %d notification failure failed: %v", jobID, persistErr)
+			return
 		}
-		j.NotificationError = truncateRunes(strings.Join(strings.Fields(sendErr.Error()), " "), 500)
-	})
-	if persistErr != nil {
-		log.Printf("publish: persist job %d notification failure failed: %v", jobID, persistErr)
-		return
-	}
-	if restored && failed.NotificationState == publishNotificationStatePending && p.retryNotification != nil {
-		delay := publishNotificationRetryDelay(failed.NotificationAttempts)
-		delay += randomNotificationJitter(delay / 4)
-		p.retryNotification(delay, func() { p.schedulePublishNotification(jobID) })
+		if changed && recorded.NotificationState == publishNotificationStatePending && p.retryNotification != nil {
+			delay := publishNotificationRetryDelay(recorded.NotificationAttempts)
+			delay += randomNotificationJitter(delay / 4)
+			p.retryNotification(delay, func() { p.schedulePublishNotification(jobID) })
+		}
 	}
 }
 

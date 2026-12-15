@@ -28,13 +28,7 @@ func newFlashPipelineFromEnv(p *publishPipeline, auth *authService, publishPath 
 	fp := newFlashPipeline(store, p.sites())
 	fp.spec = newFlashSpecSourceFromEnv(auth, flashSpecCachePath(store.path)).load
 	if chat := foodTalksAutoOpsChatID(); chat != "" {
-		fp.cards = flashCardSender{chat: chat, notifier: func() (*feishuNotifier, error) {
-			settings, apps, err := p.deliverySettings.resolve()
-			if err != nil {
-				return nil, err
-			}
-			return p.configuredReviewNotifier(settings, apps, chat)
-		}}
+		fp.cards = p.opsChatCards(chat)
 	} else {
 		log.Printf("flash: 没配 %s，快讯不发审核卡，稿子停在待审核", foodTalksAutoOpsChatEnv)
 	}

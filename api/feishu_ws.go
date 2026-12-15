@@ -8,7 +8,7 @@ package main
 //   - 鉴权：长连接由官方 SDK 建连时用 app_id/app_secret 内置鉴权，
 //     无需 FEISHU_VERIFICATION_TOKEN（那是 Webhook 验证请求来源用的）。
 //   - 断线重连：SDK 自带（WithAutoReconnect），进程内无需自己重试。
-//   - 业务段：与 Webhook 共用同一个 reviewCardAction（feishu_card_callback.go），
+//   - 业务段：与 Webhook 共用同一个 cardClick（feishu_card_event.go），
 //     审核语义/权限红线仍只在 publishPipeline.review 定义一次。
 //
 // SDK：github.com/larksuite/oapi-sdk-go/v3（larkws + dispatcher + callback）。
@@ -64,20 +64,15 @@ func maybeStartFeishuWS(p *publishPipeline) {
 	}()
 }
 
-// feishuWSCardActionHandler card.action.trigger 事件 → 共用业务段 → SDK 响应
+// feishuWSCardActionHandler card.action.trigger 事件 → cardClick → SDK 响应
 // （3 秒窗口只回 toast；日批次卡后台原位更新）。SDK 负责把返回值在 3 秒窗口内回给飞书。
 func feishuWSCardActionHandler(p *publishPipeline) func(ctx context.Context, event *callback.CardActionTriggerEvent) (*callback.CardActionTriggerResponse, error) {
 	return func(ctx context.Context, event *callback.CardActionTriggerEvent) (*callback.CardActionTriggerResponse, error) {
-		openID, chatID, rawValue := feishuWSEventParams(event)
-		var formValue map[string]any
-		if event != nil && event.Event != nil && event.Event.Action != nil {
-			formValue = event.Event.Action.FormValue
+		ev := cardEventFromWS(event)
+		out, feedback := p.cardClick(ctx, ev)
+		if !feedback {
+			log.Printf("publish: 飞书长连接收到卡片动作 operator=%s → %s（%s）", ev.actor, out.toastType, out.toastContent)
 		}
-		if out, handled := p.siteFeedbackCardAction(ctx, feishuWSFeedbackEvent(event, openID, chatID, rawValue, formValue)); handled {
-			return &callback.CardActionTriggerResponse{Toast: &callback.Toast{Type: out.toastType, Content: out.toastContent}}, nil
-		}
-		out := p.reviewCardActionWithinSLA(ctx, openID, chatID, rawValue, formValue)
-		log.Printf("publish: 飞书长连接收到卡片动作 operator=%s → %s（%s）", openID, out.toastType, out.toastContent)
 		resp := &callback.CardActionTriggerResponse{
 			Toast: &callback.Toast{Type: out.toastType, Content: out.toastContent},
 		}
@@ -90,41 +85,33 @@ func feishuWSCardActionHandler(p *publishPipeline) func(ctx context.Context, eve
 	}
 }
 
-// feishuWSEventParams 长连接事件体 → 业务函数参数：operator.open_id +
-// action.value（SDK 解出的 map 重编码为 JSON，交给与 Webhook 同一套解析——
-// job_id 数字/字符串两形态由 coerceFeishuJobID 兼容）。空事件不 panic，
-// 返回空参让业务段回「按钮数据不完整」toast。
-func feishuWSEventParams(event *callback.CardActionTriggerEvent) (openID, chatID string, rawValue json.RawMessage) {
-	if event == nil || event.Event == nil {
-		return "", "", nil
-	}
-	if op := event.Event.Operator; op != nil {
-		openID = op.OpenID
-	}
-	if evtCtx := event.Event.Context; evtCtx != nil {
-		chatID = evtCtx.OpenChatID
-	}
-	if action := event.Event.Action; action != nil && action.Value != nil {
-		if b, err := json.Marshal(action.Value); err == nil {
-			rawValue = b
-		}
-	}
-	return openID, chatID, rawValue
-}
-
-// feishuWSFeedbackEvent 长连接事件 → 站点反馈要的字段：事件编号、产生时间在事件头，回调凭证在事件体。
-func feishuWSFeedbackEvent(event *callback.CardActionTriggerEvent, openID, chatID string, rawValue json.RawMessage, formValue map[string]any) siteFeedbackEvent {
-	ev := siteFeedbackEvent{actor: openID, chat: chatID, value: rawValue, form: formValue}
+// cardEventFromWS 长连接事件 → cardEvent：action.value 是 SDK 解出的 map，重编码为 JSON 交给与 Webhook 同一套解析
+// （job_id 数字/字符串两形态由 coerceFeishuJobID 兼容）；事件编号、产生时间在事件头，回调凭证在事件体。
+// 空事件不 panic，返回空事件让业务段回「按钮数据不完整」toast。
+func cardEventFromWS(event *callback.CardActionTriggerEvent) cardEvent {
+	var ev cardEvent
 	if event == nil {
 		return ev
 	}
 	if event.EventV2Base != nil && event.EventV2Base.Header != nil {
 		ev.eventID, ev.createTime = event.EventV2Base.Header.EventID, event.EventV2Base.Header.CreateTime
 	}
-	if event.Event != nil {
-		ev.callbackToken = event.Event.Token
-		if event.Event.Action != nil {
-			ev.name = event.Event.Action.Name
+	if event.Event == nil {
+		return ev
+	}
+	ev.token = event.Event.Token
+	if op := event.Event.Operator; op != nil {
+		ev.actor = op.OpenID
+	}
+	if evtCtx := event.Event.Context; evtCtx != nil {
+		ev.chat = evtCtx.OpenChatID
+	}
+	if action := event.Event.Action; action != nil {
+		ev.name, ev.form = action.Name, action.FormValue
+		if action.Value != nil {
+			if b, err := json.Marshal(action.Value); err == nil {
+				ev.value = b
+			}
 		}
 	}
 	return ev

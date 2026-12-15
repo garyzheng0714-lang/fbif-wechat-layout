@@ -1,0 +1,192 @@
+{
+  "body": {
+    "direction": "vertical",
+    "elements": [
+      {
+        "columns": [
+          {
+            "direction": "vertical",
+            "elements": [
+              {
+                "alt": {
+                  "content": "文章封面图",
+                  "tag": "plain_text"
+                },
+                "corner_radius": "8px",
+                "img_key": "img_v3_cover_key",
+                "scale_type": "fit_horizontal",
+                "tag": "img"
+              }
+            ],
+            "tag": "column",
+            "vertical_align": "top",
+            "width": "104px"
+          },
+          {
+            "direction": "vertical",
+            "elements": [
+              {
+                "content": "**首年销量破亿，冲进沃尔玛前五！这个女性能量饮料，靠青汁粉走红了**",
+                "tag": "markdown"
+              },
+              {
+                "content": "\u003ctext_tag color='blue'\u003e能量饮料\u003c/text_tag\u003e \u003ctext_tag color='blue'\u003e女性消费\u003c/text_tag\u003e",
+                "tag": "markdown"
+              },
+              {
+                "tag": "div",
+                "text": {
+                  "content": "靠青汁粉走红的女性能量饮料，凭什么首年销售额破亿冲进沃尔玛前五？",
+                  "lines": 3,
+                  "tag": "plain_text"
+                }
+              },
+              {
+                "content": "[预览效果](https://fbifmp-layout.foodtalks.cn/preview/publish/102?t=)　·　[原文](https://mp.weixin.qq.com/s?__biz=MzA5\u0026mid=1\u0026idx=1\u0026sn=abc)",
+                "tag": "markdown",
+                "text_size": "notation"
+              }
+            ],
+            "tag": "column",
+            "vertical_align": "top",
+            "vertical_spacing": "6px",
+            "weight": 1,
+            "width": "weighted"
+          }
+        ],
+        "flex_mode": "none",
+        "horizontal_spacing": "12px",
+        "tag": "column_set"
+      },
+      {
+        "content": "\u003cfont color='grey'\u003e来源\u003c/font\u003e FBIF食品饮料创新　·　\u003cfont color='grey'\u003e作者\u003c/font\u003e FBIF食品饮料创新　·　\u003cfont color='grey'\u003e进站\u003c/font\u003e 2026-12-14 10:00\n\u003cfont color='grey'\u003eFoodTalks 测试环境　·　任务 #102\u003c/font\u003e　\u003ctext_tag color='yellow'\u003e风险提醒\u003c/text_tag\u003e",
+        "tag": "markdown",
+        "text_size": "notation"
+      },
+      {
+        "columns": [
+          {
+            "direction": "vertical",
+            "elements": [
+              {
+                "behaviors": [
+                  {
+                    "android_url": "",
+                    "default_url": "https://www.foodtalks.cn/news/7318",
+                    "ios_url": "",
+                    "pc_url": "",
+                    "type": "open_url"
+                  }
+                ],
+                "icon": {
+                  "tag": "standard_icon",
+                  "token": "preview_outlined"
+                },
+                "size": "medium",
+                "tag": "button",
+                "text": {
+                  "content": "查看文章",
+                  "tag": "plain_text"
+                },
+                "type": "default",
+                "width": "fill"
+              }
+            ],
+            "tag": "column",
+            "vertical_align": "center",
+            "weight": 1,
+            "width": "weighted"
+          }
+        ],
+        "flex_mode": "none",
+        "horizontal_spacing": "8px",
+        "tag": "column_set"
+      },
+      {
+        "columns": [
+          {
+            "direction": "vertical",
+            "elements": [
+              {
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "action": "unpublish",
+                      "job_id": 102,
+                      "lifecycle_version": "lifecycle-v1:102:74ebab6c4df8cc50"
+                    }
+                  }
+                ],
+                "confirm": {
+                  "text": {
+                    "content": "文章会暂时从 FoodTalks 前台下线，仍可在窗口内重新发布。",
+                    "tag": "plain_text"
+                  },
+                  "title": {
+                    "content": "下线这篇文章？",
+                    "tag": "plain_text"
+                  }
+                },
+                "size": "medium",
+                "tag": "button",
+                "text": {
+                  "content": "下线文章",
+                  "tag": "plain_text"
+                },
+                "type": "danger",
+                "width": "fill"
+              }
+            ],
+            "tag": "column",
+            "vertical_align": "center",
+            "weight": 1,
+            "width": "weighted"
+          }
+        ],
+        "flex_mode": "none",
+        "horizontal_spacing": "8px",
+        "tag": "column_set"
+      },
+      {
+        "content": "\u003cperson id=\"ou_reviewer\" show_avatar=\"true\" show_name=\"true\" style=\"capsule\"\u003e\u003c/person\u003e 通过并发布了本文 \u003cfont color='grey'\u003e2026-12-14 10:30\u003c/font\u003e",
+        "margin": "4px 0px 0px 0px",
+        "tag": "markdown",
+        "text_size": "notation"
+      }
+    ],
+    "horizontal_align": "left",
+    "padding": "12px 12px 12px 12px",
+    "vertical_align": "top",
+    "vertical_spacing": "8px"
+  },
+  "config": {
+    "update_multi": true
+  },
+  "header": {
+    "icon": {
+      "tag": "standard_icon",
+      "token": "succeed_filled"
+    },
+    "subtitle": {
+      "content": "文章已在 FoodTalks 公开可见 · 可下线至 2099-01-01 08:00",
+      "tag": "plain_text"
+    },
+    "template": "green",
+    "text_tag_list": [
+      {
+        "color": "green",
+        "tag": "text_tag",
+        "text": {
+          "content": "已发布",
+          "tag": "plain_text"
+        }
+      }
+    ],
+    "title": {
+      "content": "网站发布审核",
+      "tag": "plain_text"
+    }
+  },
+  "schema": "2.0"
+}

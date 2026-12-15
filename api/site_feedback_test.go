@@ -210,7 +210,7 @@ func feedbackValue(action, line string, id int64, version string) json.RawMessag
 }
 
 func (env *feedbackTestEnv) click(actor, chat, eventID string, value json.RawMessage, form map[string]any) reviewCardOutcome {
-	out, handled := env.p.siteFeedbackCardAction(context.Background(), siteFeedbackEvent{actor: actor, chat: chat, value: value, form: form, eventID: eventID})
+	out, handled := env.p.siteFeedbackCardAction(context.Background(), cardEvent{actor: actor, chat: chat, value: value, form: form, eventID: eventID})
 	if !handled {
 		return reviewCardOutcome{toastType: "unhandled"}
 	}
@@ -649,13 +649,13 @@ func TestSiteFeedbackIsolatedFromReview(t *testing.T) {
 	before := env.storeBytes(t)
 	f := env.flashes["自动发布"]
 	for _, action := range []string{siteFeedbackActionOpinion, siteFeedbackActionMissed, siteFeedbackActionBasis} {
-		out := env.p.reviewCardActionWithForm(context.Background(), "ou_reviewer", "oc_ops", feedbackValue(action, opsFlash, f.ID, flashFeedbackVersion(f)), flashOpinion(f.ID, "right", ""))
+		out := env.p.routeCardAction(context.Background(), cardEvent{actor: "ou_reviewer", chat: "oc_ops", value: feedbackValue(action, opsFlash, f.ID, flashFeedbackVersion(f)), form: flashOpinion(f.ID, "right", "")})
 		if out.toastType != "error" || out.card != nil {
 			t.Fatalf("%s 漏进审核核心 %+v", action, out)
 		}
 	}
 	for _, raw := range []string{`{"action":"flash_unpublish","flash_id":2,"version":1}`, `{"action":"approve","job_id":1}`, `{"action":"ops_resume","line":"flash","job_id":2}`, `{"action":"ops_feedbackx"}`, `not json`} {
-		if _, handled := env.p.siteFeedbackCardAction(context.Background(), siteFeedbackEvent{actor: "ou_reviewer", chat: "oc_ops", value: json.RawMessage(raw), eventID: "e"}); handled {
+		if _, handled := env.p.siteFeedbackCardAction(context.Background(), cardEvent{actor: "ou_reviewer", chat: "oc_ops", value: json.RawMessage(raw), eventID: "e"}); handled {
 			t.Fatalf("%s 被当成反馈", raw)
 		}
 	}

@@ -236,7 +236,7 @@ func (s *flashJobStore) create(articleID, sourceURL, callbackURL string) (flashJ
 	} else {
 		now := s.stamp()
 		job := flashJob{FoodTalksSite: flashSiteFromEnv().name, ID: doc.NextID, ArticleID: articleID, SourceURL: sourceURL, Stage: flashStageQueued, CreatedAt: now, UpdatedAt: now}
-		job.AutoIntake = loadOpsPolicy(opsFlash, job.siteKey()).enabled
+		job.AutoIntake = flashOpsLine.policy(job.siteKey()).enabled
 		job.StatusCallback.URL = callbackURL
 		doc.NextID++
 		doc.Jobs = append(doc.Jobs, job)

@@ -285,7 +285,7 @@ func assertStaleButtonsBlocked(t *testing.T, e *staleReviewTest, j publishJob) {
 	t.Helper()
 	p := e.env.pipeline
 	click := func(raw string) reviewCardOutcome {
-		return p.reviewCardActionWithForm(context.Background(), "ou_reviewer", "oc_flash_test", []byte(raw), nil)
+		return p.routeCardAction(context.Background(), cardEvent{actor: "ou_reviewer", chat: "oc_flash_test", value: []byte(raw)})
 	}
 	if out := click(`{"action":"flash_approve","flash_id":1,"version":1}`); out.toastType != "error" || !strings.Contains(out.toastContent, "不能发") {
 		t.Fatal(out.toastContent)
@@ -469,7 +469,7 @@ func TestStaleReviewWhileOriginalCardIsOnTheWay(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("没有开始送原卡")
 	}
-	closed, err := p.closeStaleReview(staleReviewTask{line: opsFlash, id: 1, flashVersion: 1}, staleReviewCutoff)
+	closed, err := p.closeStaleReview(staleReviewTask{line: flashOpsLine, id: 1, flashVersion: 1}, staleReviewCutoff)
 	close(cards.release)
 	if err != nil || !closed {
 		t.Fatalf("没关掉：%v", err)

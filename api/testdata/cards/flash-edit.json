@@ -1,0 +1,131 @@
+{
+  "body": {
+    "elements": [
+      {
+        "elements": [
+          {
+            "default_value": "某品牌推出新品",
+            "label": {
+              "content": "标题",
+              "tag": "plain_text"
+            },
+            "label_position": "top",
+            "max_length": 100,
+            "name": "flash_title",
+            "required": true,
+            "tag": "input",
+            "width": "fill"
+          },
+          {
+            "auto_resize": true,
+            "default_value": "第一段正文。\n第二段正文。",
+            "input_type": "multiline_text",
+            "label": {
+              "content": "正文，一行一段",
+              "tag": "plain_text"
+            },
+            "label_position": "top",
+            "max_length": 1000,
+            "max_rows": 16,
+            "name": "flash_body",
+            "required": true,
+            "rows": 8,
+            "tag": "input",
+            "width": "fill"
+          },
+          {
+            "columns": [
+              {
+                "elements": [
+                  {
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "flash_save",
+                          "flash_id": 41,
+                          "version": 1
+                        }
+                      }
+                    ],
+                    "confirm": {
+                      "text": {
+                        "content": "会公开在 FoodTalks 测试站 上。",
+                        "tag": "plain_text"
+                      },
+                      "title": {
+                        "content": "发布这条快讯？",
+                        "tag": "plain_text"
+                      }
+                    },
+                    "form_action_type": "submit",
+                    "name": "flash_save_41",
+                    "size": "small",
+                    "tag": "button",
+                    "text": {
+                      "content": "改好并发布",
+                      "tag": "plain_text"
+                    },
+                    "type": "primary_filled",
+                    "width": "default"
+                  }
+                ],
+                "tag": "column",
+                "vertical_align": "center",
+                "width": "auto"
+              },
+              {
+                "elements": [
+                  {
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "flash_cancel",
+                          "flash_id": 41,
+                          "version": 1
+                        }
+                      }
+                    ],
+                    "name": "flash_cancel_41",
+                    "size": "small",
+                    "tag": "button",
+                    "text": {
+                      "content": "不改了",
+                      "tag": "plain_text"
+                    },
+                    "type": "default",
+                    "width": "default"
+                  }
+                ],
+                "tag": "column",
+                "vertical_align": "center",
+                "width": "auto"
+              }
+            ],
+            "flex_mode": "flow",
+            "horizontal_spacing": "8px",
+            "tag": "column_set"
+          }
+        ],
+        "name": "flash_form_41",
+        "tag": "form"
+      }
+    ]
+  },
+  "config": {
+    "update_multi": true
+  },
+  "header": {
+    "subtitle": {
+      "content": "待审核 #41",
+      "tag": "plain_text"
+    },
+    "template": "wathet",
+    "title": {
+      "content": "FoodTalks 测试站 快讯",
+      "tag": "plain_text"
+    }
+  },
+  "schema": "2.0"
+}

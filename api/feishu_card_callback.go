@@ -3,8 +3,8 @@ package main
 // feishu_card_callback.go — 飞书卡片回调端点（施工图 M4）：POST /api/feishu/card-callback。
 //
 // FEISHU_CALLBACK_MODE 明确选择 Webhook（本文件端点）或长连接 WebSocket
-//（feishu_ws.go）；两个传输入口不再同时开放。事件解析后的业务段抽在
-// reviewCardAction，两种模式共用一份。
+//（feishu_ws.go）；两个传输入口不再同时开放。两种模式都解成 cardEvent
+// 交给同一个 cardClick（feishu_card_event.go），文章审核卡的业务段是本文件的 articleCardAction。
 //
 // 安全模型（与其他 /api/publish/* 端点不同，本端点由飞书开放平台服务器调用，
 // **不能**依赖后台登录角色门）：
@@ -209,19 +209,13 @@ func opsReviewAllowed(site, actor, chat, sentTo string) bool {
 		chat != "" && chat == sentTo && (foodTalksAutoOpsChatID() == "" || chat == foodTalksAutoOpsChatID())
 }
 
-func (p *publishPipeline) reviewAllowedForJob(job publishJob, actor, chat string) bool {
-	if job.reviewedInOpsChat() {
-		sentTo := ""
-		if len(job.ReviewDeliveryChatIDs) == 1 {
-			sentTo = job.ReviewDeliveryChatIDs[0]
-		}
-		return opsReviewAllowed(job.FoodTalksSite, actor, chat, sentTo)
+// cardTarget 文章审核卡按钮点的这一篇（权限按它判，见 articleCardAllowed）。
+func (j publishJob) cardTarget() cardTarget {
+	t := cardTarget{site: j.FoodTalksSite, opsChat: j.reviewedInOpsChat()}
+	if len(j.ReviewDeliveryChatIDs) == 1 {
+		t.sentTo = j.ReviewDeliveryChatIDs[0]
 	}
-	// 普通文章沿用原审核群权限，不能从混合运营群跨到正式站。
-	if chat != "" && chat == foodTalksAutoOpsChatID() {
-		return feishuReviewerAllowed(actor)
-	}
-	return p.feishuReviewActionAllowed(actor, chat)
+	return t
 }
 
 // feishuReviewerAuthConfigured readiness 口径：白名单与群成员模式二者有其一即算
@@ -233,36 +227,10 @@ func feishuReviewerAuthConfigured() bool {
 	return feishuReviewerChatModeEnabled() && feishuReviewChatID() != ""
 }
 
-// handleReviewCardAction Webhook 模式薄壳：事件字段 → 共用业务段 → 3 秒内只回 {toast}。
+// handleReviewCardAction Webhook 模式薄壳：事件 → cardClick → 3 秒内回 {toast}（一张卡一篇的连新卡一起回）。
 func (p *publishPipeline) handleReviewCardAction(r *http.Request, payload feishuCardCallbackPayload) map[string]any {
-	// 提意见、补报、看入选依据（site_feedback.go）不进审核核心，也不走「已受理」的兜底：只回存上了或明确失败。
-	if out, handled := p.siteFeedbackCardAction(r.Context(), siteFeedbackEvent{
-		actor: payload.Event.Operator.OpenID, chat: payload.Event.Context.OpenChatID,
-		name: payload.Event.Action.Name, value: payload.Event.Action.Value, form: payload.Event.Action.FormValue,
-		eventID: payload.Header.EventID, callbackToken: payload.Event.Token, createTime: payload.Header.CreateTime,
-	}); handled {
-		return feishuCardToast(out.toastType, out.toastContent, nil)
-	}
-	out := p.reviewCardActionWithinSLA(r.Context(), payload.Event.Operator.OpenID, payload.Event.Context.OpenChatID, payload.Event.Action.Value, payload.Event.Action.FormValue)
+	out, _ := p.cardClick(r.Context(), cardEventFromWebhook(payload))
 	return feishuCardToast(out.toastType, out.toastContent, out.replyCard())
-}
-
-// reviewCardActionWithinSLA 保证飞书 3 秒窗口内必有 toast。
-// 连点会串行写整份任务库；超过 SLA 仍把审核做完，只是先告诉飞书「正在处理」。
-func (p *publishPipeline) reviewCardActionWithinSLA(parent context.Context, openID, chatID string, rawValue json.RawMessage, formValue map[string]any) reviewCardOutcome {
-	ctx := context.WithoutCancel(parent)
-	done := make(chan reviewCardOutcome, 1)
-	go func() {
-		done <- p.reviewCardActionWithForm(ctx, openID, chatID, rawValue, formValue)
-	}()
-	timer := time.NewTimer(feishuCardActionSLA)
-	defer timer.Stop()
-	select {
-	case out := <-done:
-		return out
-	case <-timer.C:
-		return reviewCardOutcome{toastType: "info", toastContent: "已受理，正在处理"}
-	}
 }
 
 // reviewCardOutcome 卡片按钮业务处理结果——Webhook 与长连接两模式共用的中立形态，
@@ -298,30 +266,12 @@ type reviewCardActionValue struct {
 	UpdateLatestVersion string `json:"update_latest_version"`
 }
 
-// reviewCardActionWithForm 卡片按钮动作的业务核心（两模式共用唯一入口）：解析 value
-// （action + job_id，兼容数字/字符串）→ 读取最新任务状态 → 业务态校验 → review 核心
-// → 发布中/终态卡。审核语义与权限红线只在 publishPipeline.reviewWithRiskVersion 定义一次，此处不复制。
-// formValue 是表单提交按钮带上来的字段（外发改稿用），其余按钮为 nil。
-func (p *publishPipeline) reviewCardActionWithForm(ctx context.Context, operatorOpenID, actionChatID string, rawValue json.RawMessage, formValue map[string]any) (out reviewCardOutcome) {
-	// 反馈按钮只由两种通路先交给 siteFeedbackCardAction；漏到这里也绝不碰发布、不发、下线。
-	if siteFeedbackActionOf(rawValue) != "" {
-		return reviewCardOutcome{toastType: "error", toastContent: "意见没有保存，请再点一次"}
-	}
-	if resume, ok := p.resumeOps(operatorOpenID, actionChatID, rawValue); ok {
-		return resume
-	}
-	// 快讯卡的按钮（flash_card.go）同一个飞书应用、同一条长连接进来，按 action 前缀分走。
-	if p.flash != nil {
-		if flashOut, handled := p.flash.cardAction(operatorOpenID, actionChatID, rawValue, formValue); handled {
-			flashOut.inPlace = true
-			return flashOut
-		}
-	}
-	if contribOut, handled := p.contrib.cardAction(operatorOpenID, actionChatID, rawValue, formValue); handled {
-		contribOut.inPlace = true
-		return contribOut
-	}
-	value, jobID, parseErr := parseReviewCardActionValue(rawValue)
+// articleCardAction 文章审核卡按钮：解析 value（action + job_id，兼容数字/字符串）→ 读取最新任务状态 →
+// 业务态校验 → review 核心 → 发布中/终态卡。审核语义与权限红线只在 publishPipeline.reviewWithRiskVersion
+// 定义一次，此处不复制。ev.form 是表单提交按钮带上来的字段（外发改稿、原因），其余按钮为 nil。
+func (p *publishPipeline) articleCardAction(ctx context.Context, ev cardEvent, may cardPermission) (out reviewCardOutcome) {
+	operatorOpenID, formValue := ev.actor, ev.form
+	value, jobID, parseErr := parseReviewCardActionValue(ev.value)
 	if parseErr != nil {
 		return reviewCardOutcome{toastType: "error", toastContent: parseErr.Error()}
 	}
@@ -330,14 +280,14 @@ func (p *publishPipeline) reviewCardActionWithForm(ctx context.Context, operator
 			p.scheduleReviewBatchCardRefresh(jobID)
 		}
 	}()
-	if !p.feishuReviewActionAllowed(operatorOpenID, actionChatID) {
+	if !p.feishuReviewActionAllowed(operatorOpenID, ev.chat) {
 		return reviewCardOutcome{toastType: "error", toastContent: "你没有发布操作权限：请在审核群内操作卡片，或联系管理员配置审核人白名单"}
 	}
 	job, err := p.store.byID(jobID)
 	if err != nil {
 		return reviewCardOutcome{toastType: "error", toastContent: err.Error()}
 	}
-	if !p.reviewAllowedForJob(job, operatorOpenID, actionChatID) {
+	if !may(ev, job.cardTarget()) {
 		return reviewCardOutcome{toastType: "error", toastContent: "这篇稿的站点不在你的审核权限内"}
 	}
 	value.Reason, _ = feishuFormText(formValue, opsReasonField(job.ID))
@@ -471,8 +421,7 @@ func (p *publishPipeline) handleLifecycleCardAction(job publishJob, actor, actio
 
 func reviewCardVersionMatches(expected string, job publishJob) bool {
 	want := publishReviewCardVersion(job)
-	return want == "" || len(expected) == len(want) &&
-		subtle.ConstantTimeCompare([]byte(expected), []byte(want)) == 1
+	return want == "" || cardTokenMatches(expected, want)
 }
 
 func (p *publishPipeline) handleReviewDecisionCardAction(ctx context.Context, job publishJob, actor string, value reviewCardActionValue) reviewCardOutcome {

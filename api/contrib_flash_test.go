@@ -226,7 +226,7 @@ func contribFlashClick(pp *publishPipeline, id int64, action string, version, ba
 	if reason != "" {
 		form[contribReasonField] = reason
 	}
-	return pp.reviewCardActionWithForm(context.Background(), "ou_abcdefghijklmnop", "oc_contrib_test", raw, form)
+	return pp.routeCardAction(context.Background(), cardEvent{actor: "ou_abcdefghijklmnop", chat: "oc_contrib_test", value: raw, form: form})
 }
 
 func TestContribFlashReviewPublishAndReceipts(t *testing.T) {

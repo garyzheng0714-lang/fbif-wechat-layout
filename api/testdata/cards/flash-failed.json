@@ -1,0 +1,142 @@
+{
+  "body": {
+    "elements": [
+      {
+        "tag": "div",
+        "text": {
+          "content": "**某品牌推出新品**",
+          "tag": "lark_md"
+        }
+      },
+      {
+        "tag": "div",
+        "text": {
+          "content": "第一段正文。",
+          "tag": "plain_text"
+        }
+      },
+      {
+        "tag": "div",
+        "text": {
+          "content": "第二段正文。",
+          "tag": "plain_text"
+        }
+      },
+      {
+        "tag": "div",
+        "text": {
+          "content": "\u003cfont color='grey'\u003e来源：某媒体 [《原文标题》](https://example.com/a) 2026-12-14\u003c/font\u003e",
+          "tag": "lark_md"
+        }
+      },
+      {
+        "tag": "div",
+        "text": {
+          "content": "**要核实**\n- 价格要核实",
+          "tag": "lark_md"
+        }
+      },
+      {
+        "tag": "div",
+        "text": {
+          "content": "**对原文没对上**\n- 销量说法",
+          "tag": "lark_md"
+        }
+      },
+      {
+        "tag": "div",
+        "text": {
+          "content": "**规范里不推荐的说法**\n- 首创",
+          "tag": "lark_md"
+        }
+      },
+      {
+        "tag": "div",
+        "text": {
+          "content": "**风险检查** 需人工核对：有几处数字和原文对不上\n- 数字与口径：第 1 个数字写错\n- 数字与口径：第 2 个数字写错\n- 数字与口径：第 3 个数字写错",
+          "tag": "lark_md"
+        }
+      },
+      {
+        "elements": [
+          {
+            "content": "- 数字与口径：第 4 个数字写错\n- 数字与口径：第 5 个数字写错\n- 数据来源：第 1 条数据来源没写\n- 数据来源：第 2 条数据来源没写\n- 数据来源：第 3 条数据来源没写\n- 数据来源：第 4 条数据来源没写\n- 数据来源：第 5 条数据来源没写\n- 数据来源：第 6 条数据来源没写",
+            "tag": "markdown"
+          }
+        ],
+        "expanded": false,
+        "header": {
+          "icon": {
+            "color": "grey",
+            "tag": "standard_icon",
+            "token": "down-small-ccm_outlined"
+          },
+          "icon_expanded_angle": -180,
+          "icon_position": "follow_text",
+          "title": {
+            "content": "\u003cfont color='grey'\u003e另有 8 条待核\u003c/font\u003e",
+            "tag": "markdown"
+          },
+          "width": "auto_when_fold"
+        },
+        "tag": "collapsible_panel"
+      },
+      {
+        "tag": "div",
+        "text": {
+          "content": "\u003cfont color='red'\u003e没发成：FoodTalks 回 500\u003c/font\u003e",
+          "tag": "lark_md"
+        }
+      },
+      {
+        "columns": [
+          {
+            "elements": [
+              {
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "action": "flash_reject",
+                      "flash_id": 41,
+                      "version": 1
+                    }
+                  }
+                ],
+                "size": "small",
+                "tag": "button",
+                "text": {
+                  "content": "不发",
+                  "tag": "plain_text"
+                },
+                "type": "default",
+                "width": "default"
+              }
+            ],
+            "tag": "column",
+            "vertical_align": "center",
+            "width": "auto"
+          }
+        ],
+        "flex_mode": "flow",
+        "horizontal_spacing": "8px",
+        "tag": "column_set"
+      }
+    ]
+  },
+  "config": {
+    "update_multi": true
+  },
+  "header": {
+    "subtitle": {
+      "content": "失败 #41",
+      "tag": "plain_text"
+    },
+    "template": "wathet",
+    "title": {
+      "content": "FoodTalks 快讯",
+      "tag": "plain_text"
+    }
+  },
+  "schema": "2.0"
+}

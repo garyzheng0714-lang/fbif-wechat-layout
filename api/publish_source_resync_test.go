@@ -127,7 +127,7 @@ func TestUpdateLatestCardActionUsesVersionedButton(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out := env.pipeline.reviewCardActionWithForm(context.Background(), "ou_resync_editor", "", stale, nil); out.toastType != "error" ||
+	if out := env.pipeline.routeCardAction(context.Background(), cardEvent{actor: "ou_resync_editor", value: stale}); out.toastType != "error" ||
 		out.toastContent != "卡片已过期，请使用最新卡片" || mustJob(t, env, published.ID).SourceResyncState != "" {
 		t.Fatalf("旧卡的重新同步按钮应回卡片已过期、不受理：%+v", out)
 	}
@@ -139,7 +139,7 @@ func TestUpdateLatestCardActionUsesVersionedButton(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := env.pipeline.reviewCardActionWithForm(context.Background(), "ou_resync_editor", "", raw, nil)
+	out := env.pipeline.routeCardAction(context.Background(), cardEvent{actor: "ou_resync_editor", value: raw})
 	if out.toastType != "success" || out.toastContent != "已受理，正在更新到最新" {
 		t.Fatalf("卡片动作未走更新到最新入口：%+v", out)
 	}

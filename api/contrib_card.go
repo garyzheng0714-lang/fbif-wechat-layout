@@ -27,6 +27,7 @@ import (
 )
 
 const (
+	contribCardActionPrefix  = "contrib_" // 投稿卡的按钮都以它开头（feishu_card_event.go 按它分给投稿）
 	contribCardActionApprove = "contrib_approve"
 	contribCardActionReturn  = "contrib_return"
 	contribReasonField       = "contrib_reason"
@@ -59,27 +60,16 @@ func buildContribCard(j contribJob, line contribLine, previewURL string) map[str
 }
 
 func contribCardShell(line contribLine, j contribJob, template, tag, color string, elements []any) map[string]any {
-	header := map[string]any{
-		"template": template,
-		"title":    feishuPlainText(line.label() + " " + contribKindLabel(j.Content)),
-	}
 	who := strings.TrimSpace(reviewCardSafeText(j.Member.Company, 40) + " " + reviewCardSafeText(j.Member.Name, 20))
-	if who != "" {
-		header["subtitle"] = feishuPlainText(who)
-	}
+	header := feishuCardHeader(template, line.label()+" "+contribKindLabel(j.Content), who)
 	tags := []any{contribCardTag(tag, color)}
 	if j.Version > 1 {
 		tags = append(tags, contribCardTag("第 "+strconv.Itoa(j.Version)+" 次提交", "blue"))
 	}
 	header["text_tag_list"] = tags
-	return map[string]any{
-		"schema": "2.0",
-		"config": map[string]any{"update_multi": true},
-		"header": header,
-		"body": map[string]any{
-			"direction": "vertical", "padding": "12px 12px 16px 12px", "vertical_spacing": "12px", "elements": elements,
-		},
-	}
+	return feishuCard(header, map[string]any{
+		"direction": "vertical", "padding": "12px 12px 16px 12px", "vertical_spacing": "12px", "elements": elements,
+	})
 }
 
 func contribCardTag(text, color string) map[string]any {
@@ -222,8 +212,7 @@ func contribCardRisk(j contribJob) map[string]any {
 		label, color = "不能发", "red"
 	}
 	elements := []any{map[string]any{"tag": "markdown", "content": "**<font color='" + color + "'>" + label + "</font>**"}}
-	confirmed, deferred := splitPublishRiskItems(r.Items)
-	shown := confirmed[:min(len(confirmed), 3)]
+	shown, folded := riskCardSplit(r.Items)
 	var lines []string
 	for _, item := range shown {
 		lines = append(lines, "- "+reviewCardSafeText(firstNonEmpty(item.Reason, item.Evidence), 100))
@@ -234,32 +223,14 @@ func contribCardRisk(j contribJob) map[string]any {
 	if len(lines) > 0 {
 		elements = append(elements, map[string]any{"tag": "markdown", "content": strings.Join(lines, "\n")})
 	}
-	rest := append(append([]publishRiskItem{}, confirmed[len(shown):min(len(confirmed), 10)]...), deferred[:min(len(deferred), 6)]...)
-	if len(rest) > 0 {
-		items := make([]string, 0, len(rest))
-		for _, item := range rest {
-			items = append(items, "- "+publishRiskCategoryLabel(item.Category)+"："+reviewCardSafeText(firstNonEmpty(item.Reason, item.Evidence), 160))
-		}
-		elements = append(elements, map[string]any{
-			"tag": "collapsible_panel", "expanded": false,
-			"header": map[string]any{
-				"title":               map[string]any{"tag": "markdown", "content": fmt.Sprintf("<font color='grey'>另有 %d 条待核</font>", len(rest))},
-				"width":               "auto_when_fold",
-				"icon":                map[string]any{"tag": "standard_icon", "token": "down-small-ccm_outlined", "color": "grey"},
-				"icon_position":       "follow_text",
-				"icon_expanded_angle": -180,
-			},
-			"elements": []any{map[string]any{"tag": "markdown", "content": strings.Join(items, "\n")}},
-		})
+	if fold := riskCardFold(folded); fold != nil {
+		elements = append(elements, fold)
 	}
 	return contribCardBlock(color, elements)
 }
 
 func contribCardStatus(j contribJob, site string) string {
-	who := ""
-	if feishuOpenIDSafe(j.ReviewedBy) {
-		who = "<at id=" + j.ReviewedBy + "></at> "
-	}
+	who := cardActor(j.ReviewedBy)
 	reason := ""
 	if r := strings.TrimSpace(j.Reason); r != "" {
 		reason = "：" + reviewCardSafeText(r, 200)
@@ -272,13 +243,9 @@ func contribCardStatus(j contribJob, site string) string {
 	case contribStageReceived, contribStageStaging:
 		return "<font color='grey'>排版、查风险中</font>"
 	case contribStagePublishing:
-		return "<font color='grey'>" + who + "发布了，正在发到 " + site + "</font>"
+		return cardPublishingStatus(who, site)
 	case contribStagePublished:
-		line := who + "发布了"
-		if link := reviewCardSafeURL(j.ArticleURL); link != "" {
-			line += " [在 " + site + " 查看](" + link + ")"
-		}
-		return line
+		return cardPublishedStatus(who+"发布了", site, j.ArticleURL)
 	case contribStageReturned:
 		return "<font color='grey'>" + who + "拒绝了" + reason + "</font>"
 	case contribStageFailed:
@@ -288,12 +255,9 @@ func contribCardStatus(j contribJob, site string) string {
 }
 
 func contribCardButton(label, kind, action string, line contribLine, j contribJob) map[string]any {
-	return map[string]any{
-		"tag": "button", "text": feishuPlainText(label), "type": kind, "size": "medium", "width": "default",
-		"behaviors": []any{map[string]any{"type": "callback", "value": map[string]any{
-			"action": action, "line": line.name, "contrib_id": j.ID, "version": j.Version, "batch": j.CardBatch,
-		}}},
-	}
+	return feishuCardButton(label, kind, "medium", map[string]any{
+		"action": action, "line": line.name, "contrib_id": j.ID, "version": j.Version, "batch": j.CardBatch,
+	})
 }
 
 // contribCardDecisionForm 底部表单，三块自上而下：审核通过（风险判了不能发就没有）、拒绝原因框（投稿人会看到）、拒绝。
@@ -332,21 +296,22 @@ func contribCardDecisionForm(j contribJob, line contribLine) map[string]any {
 	}
 }
 
-// cardAction 投稿卡上的按钮按 line 交给那条线；不是投稿的回 handled=false。
+// cardAction 投稿卡上的按钮按 line 交给那条线（may 谁能点）；按钮数据读不懂回 handled=false。
 // 卡上的 line 认不出（没装这条线、改版前的旧卡）只回提示，不猜是哪条线。
-func (ls contribLines) cardAction(operatorOpenID, chatID string, rawValue json.RawMessage, formValue map[string]any) (reviewCardOutcome, bool) {
+func (ls contribLines) cardAction(ev cardEvent, may cardPermission) (reviewCardOutcome, bool) {
 	var value contribCardActionValue
-	if len(rawValue) == 0 || json.Unmarshal(rawValue, &value) != nil || !strings.HasPrefix(value.Action, "contrib_") {
+	if len(ev.value) == 0 || json.Unmarshal(ev.value, &value) != nil {
 		return reviewCardOutcome{}, false
 	}
 	p := ls.byName(value.Line)
 	if p == nil {
 		return reviewCardOutcome{toastType: "error", toastContent: "这张卡点不动了：卡片不是最新的，或这条投稿线没开"}, true
 	}
-	return p.cardAction(operatorOpenID, chatID, value, formValue), true
+	return p.cardAction(ev, value, may), true
 }
 
-func (p *contribPipeline) cardAction(operatorOpenID, chatID string, value contribCardActionValue, formValue map[string]any) reviewCardOutcome {
+func (p *contribPipeline) cardAction(ev cardEvent, value contribCardActionValue, may cardPermission) reviewCardOutcome {
+	operatorOpenID, formValue := ev.actor, ev.form
 	id := coerceFeishuJobID(value.ContribID)
 	if id <= 0 {
 		return reviewCardOutcome{toastType: "error", toastContent: "按钮数据不完整，找不到是哪篇投稿"}
@@ -355,7 +320,7 @@ func (p *contribPipeline) cardAction(operatorOpenID, chatID string, value contri
 	if err != nil {
 		return reviewCardOutcome{toastType: "error", toastContent: err.Error()}
 	}
-	if !p.actionAllowed(operatorOpenID, chatID, job) {
+	if !may(ev, cardTarget{site: p.line.site.key, sentTo: job.CardChatID}) {
 		return reviewCardOutcome{toastType: "error", toastContent: "你没有投稿审核权限：请在发这张卡的群里操作，或联系管理员把你加进审核人名单"}
 	}
 	// 点的不是这一篇现在那张卡（上一版、换群前那张）：只回提示，不把现在的卡画到那条旧消息上。
@@ -392,10 +357,6 @@ func (p *contribPipeline) cardAction(operatorOpenID, chatID string, value contri
 		return out
 	}
 	return reviewCardOutcome{toastType: "success", toastContent: ok, card: p.card(job)}
-}
-
-func (p *contribPipeline) actionAllowed(operatorOpenID, chatID string, j contribJob) bool {
-	return opsReviewAllowed(p.line.site.key, operatorOpenID, chatID, j.CardChatID)
 }
 
 // contribPreviewSig 预览签名绑线名、投稿编号和版本：换了版本，旧卡上的预览地址就打不开（框架方案 6.3）；

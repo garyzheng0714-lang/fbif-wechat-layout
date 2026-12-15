@@ -749,19 +749,19 @@ func TestFlashCardShapeAndActions(t *testing.T) {
 		b, _ := json.Marshal(map[string]any{"action": action, "flash_id": job.ID, "version": version})
 		return b
 	}
-	if _, handled := env.p.cardAction("ou_reviewer", "", json.RawMessage(`{"action":"approve","job_id":3}`), nil); handled {
+	if cardRouteClaimed(feishuCardActionApprove) != -1 {
 		t.Fatal("文章卡的按钮不归快讯管")
 	}
-	if out, _ := env.p.cardAction("ou_stranger", "oc_other", value(flashCardActionApprove, 1), nil); out.toastType != "error" {
+	if out, _ := env.p.cardAction(cardEvent{actor: "ou_stranger", chat: "oc_other", value: value(flashCardActionApprove, 1)}, opsCardAllowed); out.toastType != "error" {
 		t.Fatal("不在名单、不在群里的人不能点")
 	}
-	out, _ := env.p.cardAction("ou_reviewer", "", value(flashCardActionEdit, 1), nil)
+	out, _ := env.p.cardAction(cardEvent{actor: "ou_reviewer", value: value(flashCardActionEdit, 1)}, opsCardAllowed)
 	editRaw, _ := json.Marshal(out.card)
 	if !strings.Contains(string(editRaw), `"form_action_type":"submit"`) || !strings.Contains(string(editRaw), "flash_body") ||
 		!strings.Contains(string(editRaw), "改好并发布") || !strings.Contains(string(editRaw), `"confirm"`) {
 		t.Fatalf("点修改要换成编辑框，提交按钮是改好并发布、要再确认：%s", editRaw)
 	}
-	out, _ = env.p.cardAction("ou_reviewer", "", value(flashCardActionSave, 1), map[string]any{"flash_title": "新标题", "flash_body": "一段\n二段"})
+	out, _ = env.p.cardAction(cardEvent{actor: "ou_reviewer", value: value(flashCardActionSave, 1), form: map[string]any{"flash_title": "新标题", "flash_body": "一段\n二段"}}, opsCardAllowed)
 	if out.toastType != "success" {
 		t.Fatalf("改好并发布：%+v", out)
 	}
@@ -769,7 +769,7 @@ func TestFlashCardShapeAndActions(t *testing.T) {
 	if job.Draft.Title != "新标题" || job.Version != 2 || job.ReviewedBy != "ou_reviewer" {
 		t.Fatalf("改好并发布要发改过的第 2 版：%+v", job)
 	}
-	if out, _ := env.p.cardAction("ou_reviewer", "", value(flashCardActionApprove, 1), nil); out.toastType != "error" {
+	if out, _ := env.p.cardAction(cardEvent{actor: "ou_reviewer", value: value(flashCardActionApprove, 1)}, opsCardAllowed); out.toastType != "error" {
 		t.Fatal("旧卡不能发布")
 	}
 
@@ -777,7 +777,7 @@ func TestFlashCardShapeAndActions(t *testing.T) {
 	other, _, _ := env.p.submit("k2", "", "")
 	other = waitFlashStage(t, env.p, other.ID, flashStageAwaitingReview)
 	rejectValue, _ := json.Marshal(map[string]any{"action": flashCardActionReject, "flash_id": other.ID, "version": 1})
-	if out, _ := env.p.cardAction("ou_reviewer", "", rejectValue, nil); out.toastType != "success" {
+	if out, _ := env.p.cardAction(cardEvent{actor: "ou_reviewer", value: rejectValue}, opsCardAllowed); out.toastType != "success" {
 		t.Fatalf("不发：%+v", out)
 	}
 	got, _ := env.p.store.byID(other.ID)

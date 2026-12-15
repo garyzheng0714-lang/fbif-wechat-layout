@@ -100,7 +100,10 @@ func TestOpsReviewPermissionsBoundToSite(t *testing.T) {
 	test := publishJob{FoodTalksSite: foodTalksSiteTest, Flow: publishFlowAutoReprint, ReviewDeliveryChatIDs: []string{"oc_ops"}}
 	formal := test
 	formal.FoodTalksSite = foodTalksSiteMain
-	if !p.reviewAllowedForJob(test, "ou_trial", "oc_ops") || p.reviewAllowedForJob(formal, "ou_trial", "oc_ops") || !p.reviewAllowedForJob(formal, "ou_formal", "oc_ops") || p.reviewAllowedForJob(publishJob{}, "ou_trial", "oc_ops") || p.reviewAllowedForJob(test, "ou_trial", "oc_forward") {
+	allowed := func(job publishJob, actor, chat string) bool {
+		return p.articleCardAllowed(cardEvent{actor: actor, chat: chat}, job.cardTarget())
+	}
+	if !allowed(test, "ou_trial", "oc_ops") || allowed(formal, "ou_trial", "oc_ops") || !allowed(formal, "ou_formal", "oc_ops") || allowed(publishJob{}, "ou_trial", "oc_ops") || allowed(test, "ou_trial", "oc_forward") {
 		t.Fatal("混合群审核权限未按任务隔离")
 	}
 }

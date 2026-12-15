@@ -26,7 +26,6 @@ package main
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1051,7 +1050,7 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 	}
 	var evidence reviewEvidence
 	if publishJobIsAutoReprint(job) {
-		cfg := loadOpsPolicy(opsReprint, job.FoodTalksSite)
+		cfg := reprintOpsLine.policy(job.FoodTalksSite)
 		evidence = reprintReviewEvidence(job, cfg)
 		if job.AutoIntake && cfg.enabled && evidence.problem == "" {
 			if jobs, readErr := p.store.all(); readErr == nil {
@@ -1224,12 +1223,9 @@ func (p *publishPipeline) stagePublicize(ctx context.Context, job publishJob) er
 	// 同题防重硬闸（2026-08-14 用户裁定）：手工发布优先，站上已有同名已发布稿时
 	// 绝不重复公开；查询失败同样 fail closed。此时尚未持久化公开意图，纯失败可重试。
 	// 同题稿排队到这篇翻公开有结果，后一篇查重才看得见这一篇。
-	unlockTitle := siteForDisplay(job.FoodTalksSite).lockWrite()
+	unlockTitle := reprintOpsLine.lockRelease(job.FoodTalksSite, autoReprint)
 	defer unlockTitle()
-	if autoReprint {
-		reprintAutoRelease.Lock()
-		defer reprintAutoRelease.Unlock()
-	} else {
+	if !autoReprint {
 		if err := p.sitePublishDuplicateGate(ctx, job); err != nil {
 			return err
 		}
@@ -1357,8 +1353,7 @@ func validPersistedPublishApproval(job publishJob) bool {
 		return false
 	}
 	current := publishReviewCardVersion(job)
-	return len(current) == len(job.ApprovedRiskVersion) &&
-		subtle.ConstantTimeCompare([]byte(current), []byte(job.ApprovedRiskVersion)) == 1
+	return cardTokenMatches(current, job.ApprovedRiskVersion)
 }
 
 // reviewWithRiskVersion 人审动作核心：HTTP 端点（登录角色门）、飞书卡片回调（token+
@@ -1393,8 +1388,7 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 		versionMismatch := false
 		job, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
 			currentVersion := publishReviewCardVersion(current)
-			if expectedRiskVersion != "" && (len(expectedRiskVersion) != len(currentVersion) ||
-				subtle.ConstantTimeCompare([]byte(expectedRiskVersion), []byte(currentVersion)) != 1) {
+			if expectedRiskVersion != "" && !cardTokenMatches(expectedRiskVersion, currentVersion) {
 				versionMismatch = true
 				return false
 			}
@@ -1403,7 +1397,7 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 					return false
 				}
 				if reviewedBy == publishAutoPublishActor {
-					cfg := loadOpsPolicy(opsReprint, current.FoodTalksSite)
+					cfg := reprintOpsLine.policy(current.FoodTalksSite)
 					if !current.AutoIntake || !cfg.enabled || cfg.editor == "" || current.Retried || current.ReviewedAt != "" || current.AutoApprovedAt != "" || current.NotificationAttempts != 1 ||
 						current.MachineReview != reviewPass || current.RiskLevel != publishRiskPass || current.ReviewCardMsgID == "" || current.NotificationSentAt == "" || expectedRiskVersion == "" || !withinAutoPublishAge(current.CreatedAt, pipelineNow(p)) {
 						return false
@@ -1430,7 +1424,7 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 				j.AutoPublishEligible = reviewedBy == publishAutoPublishActor
 				j.ReviewedByName = ""
 				if j.AutoPublishEligible {
-					j.ReviewedByName = loadOpsPolicy(opsReprint, j.FoodTalksSite).editor
+					j.ReviewedByName = reprintOpsLine.policy(j.FoodTalksSite).editor
 					j.opsRecord.approve(reviewedAt)
 				}
 			}

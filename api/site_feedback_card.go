@@ -78,14 +78,10 @@ func reprintFeedbackVersion(j publishJob) string {
 }
 
 func siteFeedbackCardOptionsForLine(line string) []siteFeedbackOption {
-	switch line {
-	case opsFlash:
-		return siteFeedbackFlashCardOptions
-	case opsReprint:
-		return siteFeedbackReprintCardOptions
-	default:
-		return nil
+	if l := opsLineNamed(line); l != nil {
+		return l.info().opinions
 	}
+	return nil
 }
 
 func siteFeedbackSelectOptions(items []siteFeedbackOption) []any {
@@ -244,7 +240,7 @@ func siteFeedbackCardElements(line string, jobID int64, version string, compact 
 // 补报动作绑定清单中一篇合资格测试稿的 line、job_id、version，供后端验权。
 func siteFeedbackMissedElements(line string, jobID int64, version string) []any {
 	version = strings.TrimSpace(version)
-	if (line != opsFlash && line != opsReprint) || jobID <= 0 || version == "" {
+	if opsLineNamed(line) == nil || jobID <= 0 || version == "" {
 		return nil
 	}
 	reminder := map[string]any{

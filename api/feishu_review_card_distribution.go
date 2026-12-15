@@ -417,7 +417,7 @@ func reviewCardFixFields(job publishJob, draft publishExternalDraft, profile dis
 			"distribution_version": publishExternalDistributionCardVersion(job),
 		}}},
 	}}
-	row := reviewBatchInlineButtons(buttons...)
+	row := feishuInlineButtons(buttons...)
 	if editLink != "" {
 		row["columns"] = append(row["columns"].([]any), map[string]any{
 			"tag": "column", "width": "auto", "vertical_align": "center",

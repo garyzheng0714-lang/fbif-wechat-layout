@@ -1,0 +1,139 @@
+{
+  "body": {
+    "elements": [
+      {
+        "content": "**快讯 2 条，通读 1 条**\n**通读** [快讯二](https://test.foodtalks.cn/flash/10)\n[快讯一](https://test.foodtalks.cn/flash/9)",
+        "tag": "markdown"
+      },
+      {
+        "content": "**新闻 1 条，通读 1 条**\n**通读** [转载一](https://test.foodtalks.cn/news/88)",
+        "tag": "markdown"
+      },
+      {
+        "content": "新闻标题请全部过一遍。发现严重事实错误请立即更正并反馈，需要下线请在原卡选原因。",
+        "tag": "markdown"
+      },
+      {
+        "content": "\u003cfont color='grey'\u003e测试期对选稿有意见请回对应原卡提交反馈；发现漏选可直接补报。\u003c/font\u003e",
+        "tag": "markdown",
+        "text_size": "notation"
+      },
+      {
+        "elements": [
+          {
+            "max_length": 1000,
+            "name": "url_flash_42",
+            "placeholder": {
+              "content": "粘贴漏选文章链接",
+              "tag": "plain_text"
+            },
+            "required": true,
+            "tag": "input",
+            "width": "fill"
+          },
+          {
+            "name": "opinion_flash_42",
+            "options": [
+              {
+                "text": {
+                  "content": "适合快讯",
+                  "tag": "plain_text"
+                },
+                "value": "flash"
+              },
+              {
+                "text": {
+                  "content": "适合转载",
+                  "tag": "plain_text"
+                },
+                "value": "reprint"
+              },
+              {
+                "text": {
+                  "content": "值得关注",
+                  "tag": "plain_text"
+                },
+                "value": "hot"
+              }
+            ],
+            "placeholder": {
+              "content": "选择适合类型",
+              "tag": "plain_text"
+            },
+            "required": true,
+            "tag": "select_static",
+            "type": "default",
+            "width": "fill"
+          },
+          {
+            "columns": [
+              {
+                "elements": [
+                  {
+                    "max_length": 300,
+                    "name": "note_flash_42",
+                    "placeholder": {
+                      "content": "补充说明（选填，最多 300 字）",
+                      "tag": "plain_text"
+                    },
+                    "required": false,
+                    "tag": "input",
+                    "width": "fill"
+                  }
+                ],
+                "tag": "column",
+                "vertical_align": "center",
+                "weight": 1,
+                "width": "weighted"
+              },
+              {
+                "elements": [
+                  {
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "ops_missed",
+                          "job_id": 42,
+                          "line": "flash",
+                          "version": "1"
+                        }
+                      }
+                    ],
+                    "form_action_type": "submit",
+                    "name": "ops_missed_submit_flash_42",
+                    "size": "small",
+                    "tag": "button",
+                    "text": {
+                      "content": "提交补报",
+                      "tag": "plain_text"
+                    },
+                    "type": "default",
+                    "width": "default"
+                  }
+                ],
+                "tag": "column",
+                "vertical_align": "center",
+                "width": "auto"
+              }
+            ],
+            "flex_mode": "none",
+            "horizontal_spacing": "8px",
+            "tag": "column_set"
+          }
+        ],
+        "name": "ops_missed_form_flash_42",
+        "tag": "form",
+        "vertical_spacing": "8px"
+      }
+    ]
+  },
+  "header": {
+    "template": "wathet",
+    "title": {
+      "content": "FoodTalks 自动发布抽查清单 · 12-14 10:00",
+      "tag": "plain_text"
+    }
+  },
+  "schema": "2.0"
+}

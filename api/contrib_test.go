@@ -633,7 +633,7 @@ func TestContribThreeRoundsShowEarlierReturns(t *testing.T) {
 	click := func(job contribJob, action string, form map[string]any) reviewCardOutcome {
 		t.Helper()
 		b, _ := json.Marshal(map[string]any{"action": action, "line": "test", "contrib_id": job.ID, "version": job.Version, "batch": job.CardBatch})
-		out, handled := contribLines{env.p}.cardAction("ou_abcdefghijklmnop", "oc_contrib_test", b, form)
+		out, handled := contribLines{env.p}.cardAction(cardEvent{actor: "ou_abcdefghijklmnop", chat: "oc_contrib_test", value: b, form: form}, opsCardAllowed)
 		if !handled {
 			t.Fatalf("%s 没被投稿卡接走", action)
 		}
@@ -1153,19 +1153,19 @@ func TestContribCardActionChecksChatAndBatch(t *testing.T) {
 		b, _ := json.Marshal(map[string]any{"action": action, "line": "test", "contrib_id": job.ID, "version": 1, "batch": batch})
 		return b
 	}
-	if out, handled := lines.cardAction("ou_abcdefghijklmnop", "oc_other", raw(contribCardActionApprove, 1), nil); !handled || out.toastType != "error" {
+	if out, handled := lines.cardAction(cardEvent{actor: "ou_abcdefghijklmnop", chat: "oc_other", value: raw(contribCardActionApprove, 1)}, opsCardAllowed); !handled || out.toastType != "error" {
 		t.Fatalf("别的群点不该认：%+v", out)
 	}
-	if out, _ := lines.cardAction("ou_abcdefghijklmnop", "oc_contrib_test", raw(contribCardActionReturn, 1), map[string]any{contribReasonField: ""}); out.toastType != "error" {
+	if out, _ := lines.cardAction(cardEvent{actor: "ou_abcdefghijklmnop", chat: "oc_contrib_test", value: raw(contribCardActionReturn, 1), form: map[string]any{contribReasonField: ""}}, opsCardAllowed); out.toastType != "error" {
 		t.Fatalf("拒绝不写原因不该认：%+v", out)
 	}
-	if out, _ := lines.cardAction("ou_abcdefghijklmnop", "oc_contrib_test", raw("contrib_return_form", 1), nil); out.toastType != "error" || out.card != nil {
+	if out, _ := lines.cardAction(cardEvent{actor: "ou_abcdefghijklmnop", chat: "oc_contrib_test", value: raw("contrib_return_form", 1)}, opsCardAllowed); out.toastType != "error" || out.card != nil {
 		t.Fatalf("不认识的按钮只回提示：%+v", out)
 	}
-	if out, _ := lines.cardAction("ou_abcdefghijklmnop", "oc_contrib_test", raw(contribCardActionReturn, 0), map[string]any{contribReasonField: "补图"}); out.toastType != "error" {
+	if out, _ := lines.cardAction(cardEvent{actor: "ou_abcdefghijklmnop", chat: "oc_contrib_test", value: raw(contribCardActionReturn, 0), form: map[string]any{contribReasonField: "补图"}}, opsCardAllowed); out.toastType != "error" {
 		t.Fatalf("旧批次的卡点不动：%+v", out)
 	}
-	if _, handled := lines.cardAction("ou_abcdefghijklmnop", "oc_contrib_test", json.RawMessage(`{"action":"approve","job_id":1}`), nil); handled {
+	if cardRouteClaimed(feishuCardActionApprove) != -1 {
 		t.Fatal("文章卡的按钮不该被投稿接走")
 	}
 }

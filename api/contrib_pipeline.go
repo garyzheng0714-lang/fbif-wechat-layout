@@ -56,7 +56,7 @@ type contribSiteAPI interface {
 
 // contribCards 往网站自动运营群发投稿卡；卡上的封面要先传到发卡的应用。
 type contribCards interface {
-	flashCards
+	cardSender
 	appID() (string, error)
 	uploadImage(ctx context.Context, data []byte) (string, error)
 }
@@ -130,6 +130,13 @@ func (p *contribPipeline) logf(format string, args ...any) {
 	log.Printf("contrib "+p.line.name+": "+format, args...)
 }
 
+// delivery 往审核群发卡、改卡：发卡没成过 5 分钟再发，改卡没成不再试（下次状态变了照样改）。
+func (p *contribPipeline) delivery() cardDelivery {
+	return cardDelivery{cards: p.cards, logf: p.logf, retry: func(id int64) { p.scheduleAt(id, p.now().Add(cardRetryDelay)) }}
+}
+
+func (j contribJob) cardPost() cardPost { return cardPost{j.CardMessageID, j.CardChatID, j.CardHash} }
+
 // renderContribHTML 投稿正文排成 FoodTalks 网站的样子：默认规则包、不出页脚（开头、结尾都不加固定文字，不加署名、
 // 不加免责声明，2026-12-03 用户定，框架方案待确认第 9 条）、不算自家原创、出处写投稿公司。作者写的照原样排（asWritten）：
 // 不按公众号的规矩切文末导流段、不补也不改写「本文为…原创」声明、不删署名行（2026-12-03 用户：测试站复刻稿文末声明被改成
@@ -167,7 +174,7 @@ func (p *contribPipeline) resumeOnStart(j contribJob) lineResume {
 	case j.terminal(), j.Stage == contribStageFailed, j.Stage == contribStageReturned:
 		return lineSkip
 	// 待审核的卡在现在的群里、样子也没变就不动；上线换了卡片样子的，原位换新（stepCard → refreshCard）。
-	case j.Stage == contribStageAwaitingReview && (p.cards == nil || (p.cardInReviewChat(j) && j.CardHash == reviewCardFingerprint(p.card(j)))):
+	case j.Stage == contribStageAwaitingReview && p.delivery().current(j.cardPost(), p.card(j)):
 		return lineSkip
 	}
 	return lineResumeJob
@@ -401,7 +408,7 @@ func (e contribNeedsPerson) Error() string   { return e.err.Error() }
 func (e contribNeedsPerson) Unwrap() []error { return []error{e.err, errContribNeedsPerson} }
 
 func (p *contribPipeline) cardInReviewChat(j contribJob) bool {
-	return p.cards != nil && j.CardMessageID != "" && j.CardChatID == p.cards.chatID()
+	return p.delivery().inChat(j.CardMessageID, j.CardChatID)
 }
 
 // stepCard 这一版的卡还没发就发一张新的（批次加一）。同一版的旧卡（换了群、重发）原位改成作废；
@@ -420,20 +427,16 @@ func (p *contribPipeline) stepCard(job contribJob) {
 	old := job
 	next := job
 	next.CardBatch++
-	card := p.card(next)
-	msgID, err := p.cards.send(ctx, card)
-	if err != nil {
-		p.logf("WARN #%d 发卡没成：%v", job.ID, err)
-		p.scheduleAt(job.ID, p.now().Add(5*time.Minute))
+	post, ok := p.delivery().send(ctx, job.ID, p.card(next))
+	if !ok {
 		return
 	}
-	chat, hash := p.cards.chatID(), reviewCardFingerprint(card)
 	if _, err := p.store.update(job.ID, func(j *contribJob) {
-		j.CardMessageID, j.CardChatID, j.CardBatch, j.CardVersion, j.CardHash = msgID, chat, next.CardBatch, job.Version, hash
+		j.CardMessageID, j.CardChatID, j.CardBatch, j.CardVersion, j.CardHash = post.messageID, post.chatID, next.CardBatch, job.Version, post.hash
 	}); err != nil {
 		p.logf("WARN #%d 卡发出去了但没记上：%v", job.ID, err)
 	}
-	if old.CardMessageID != "" && old.CardMessageID != msgID && old.CardVersion == job.Version {
+	if old.CardMessageID != "" && old.CardMessageID != post.messageID && old.CardVersion == job.Version {
 		if err := p.cards.update(ctx, old.CardMessageID, buildContribVoidCard(old, p.line)); err != nil {
 			p.logf("WARN #%d 旧卡改成作废没成（旧卡按钮照样点不动）：%v", job.ID, err)
 		}
@@ -501,13 +504,9 @@ func (p *contribPipeline) refreshCard(j contribJob) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	card := p.card(j)
-	if err := p.cards.update(ctx, j.CardMessageID, card); err != nil {
-		p.logf("WARN #%d 更新卡片没成：%v", j.ID, err)
-		return
+	if hash, err := p.delivery().update(ctx, j.ID, j.CardMessageID, p.card(j), false); err == nil {
+		_, _ = p.store.update(j.ID, func(cur *contribJob) { cur.CardHash = hash })
 	}
-	hash := reviewCardFingerprint(card)
-	_, _ = p.store.update(j.ID, func(cur *contribJob) { cur.CardHash = hash })
 }
 
 // contribDecisionBlocked 卡片上的按钮还认不认：只认待审核、同一版、同一批卡。

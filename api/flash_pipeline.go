@@ -77,13 +77,6 @@ func flashSiteClient(sites foodTalksClients) func(string) (foodTalksFlashAPI, er
 	}
 }
 
-// flashCards 往审核群发卡、改卡；nil 表示不发卡。
-type flashCards interface {
-	chatID() string
-	send(ctx context.Context, card map[string]any) (string, error)
-	update(ctx context.Context, messageID string, card map[string]any) error
-}
-
 type flashPipeline struct {
 	catalog *siteCatalog
 	store   *flashJobStore
@@ -92,7 +85,7 @@ type flashPipeline struct {
 	writer  flashWriter
 	risk    func(ctx context.Context, title, body, who string) (publishRiskAssessment, error)
 	site    func(string) (foodTalksFlashAPI, error)
-	cards   flashCards
+	cards   cardSender
 	now     func() time.Time
 
 	*lineRunner[flashJob] // 恢复、推进、没成再试（line_runner.go）
@@ -146,6 +139,22 @@ func (p *flashPipeline) card(job flashJob) map[string]any {
 	return buildFlashCard(job, p.now(), job.siteName())
 }
 
+// delivery 往审核群发卡、改卡：没成过 5 分钟再试（改卡只有自动来源的才再试）。
+func (p *flashPipeline) delivery() cardDelivery {
+	return cardDelivery{
+		cards: p.cards,
+		logf:  func(format string, args ...any) { log.Printf("flash: "+format, args...) },
+		retry: func(id int64) { p.scheduleAt(id, p.now().Add(cardRetryDelay)) },
+	}
+}
+
+func (j flashJob) cardPost() cardPost { return cardPost{j.CardMessageID, j.CardChatID, j.CardHash} }
+
+// cardOutdated 群里这张卡还在，但样子和现在该有的不一样。
+func (p *flashPipeline) cardOutdated(j flashJob) bool {
+	return p.cardInReviewChat(j) && !p.delivery().current(j.cardPost(), p.card(j))
+}
+
 // submit 收下一篇；同一篇（article_id）只建一条。
 func (p *flashPipeline) submit(articleID, sourceURL, callbackURL string) (flashJob, bool, error) {
 	job, existing, err := p.store.create(articleID, sourceURL, callbackURL)
@@ -170,14 +179,14 @@ func (p *flashPipeline) resumeOnStart(j flashJob) lineResume {
 	if j.pendingCleanupCard() {
 		return lineKickNow
 	}
-	if j.AutoPublished && j.terminal() && p.cardInReviewChat(j) && j.CardHash != reviewCardFingerprint(p.card(j)) {
+	if j.AutoPublished && j.terminal() && p.cardOutdated(j) {
 		return lineKickNow
 	}
 	if j.terminal() || j.Stage == flashStageFailed {
 		return lineSkip
 	}
 	// 待审核的卡在现在的群里、样子也没变就不动；上线换了卡片样子的，原位换新（stepCard）。
-	if j.Stage == flashStageAwaitingReview && (p.cards == nil || (p.cardInReviewChat(j) && j.CardHash == reviewCardFingerprint(p.card(j)))) {
+	if j.Stage == flashStageAwaitingReview && p.delivery().current(j.cardPost(), p.card(j)) {
 		return lineSkip
 	}
 	if j.AutoIntake && !j.Retried && j.Stage != flashStageAwaitingReview && j.Stage != flashStageUnpublishing {
@@ -226,7 +235,7 @@ func (p *flashPipeline) steps() func(flashJob) (bool, error) {
 				p.refreshCard(job)
 			}
 		case flashStageOffline, flashStagePublished:
-			if job.AutoPublished && p.cardInReviewChat(job) && job.CardHash != reviewCardFingerprint(p.card(job)) {
+			if job.AutoPublished && p.cardOutdated(job) {
 				p.refreshCard(job)
 			}
 		}
@@ -471,7 +480,7 @@ func (p *flashPipeline) stepCheck(job flashJob) error {
 		evidence.duplicate, evidence.lookupErr = p.catalog.lookup(ctx, job.siteKey(), site, flashCandidate(job), p.now())
 	}
 	grade := evidence.grade(p.now())
-	enabled := job.AutoIntake && loadOpsPolicy(opsFlash, job.siteKey()).enabled
+	enabled := job.AutoIntake && flashOpsLine.policy(job.siteKey()).enabled
 	updated, swapped, err := p.store.updateIf(job.ID, func(j flashJob) bool {
 		return j.Stage == flashStageChecking && j.Version == version
 	}, func(j *flashJob) {
@@ -508,37 +517,30 @@ func (p *flashPipeline) stepCheck(job flashJob) error {
 
 // cardInReviewChat 这一篇的卡就在现在的审核群里（没记群的老卡算不在）。
 func (p *flashPipeline) cardInReviewChat(job flashJob) bool {
-	return p.cards != nil && job.CardMessageID != "" && job.CardChatID == p.cards.chatID()
+	return p.delivery().inChat(job.CardMessageID, job.CardChatID)
 }
 
 // stepCard 待审核：审核群里还没有这一篇的卡就发一张，有就原位更新。发卡失败不挡流程，过会儿再发。
 func (p *flashPipeline) stepCard(job flashJob) {
-	if p.cards == nil {
+	d := p.delivery()
+	if d.cards == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	card := p.card(job)
-	if p.cardInReviewChat(job) {
-		if err := p.cards.update(ctx, job.CardMessageID, card); err != nil {
-			log.Printf("flash: WARN #%d 更新卡片没成：%v", job.ID, err)
-			if job.AutoIntake {
-				p.scheduleAt(job.ID, p.now().Add(5*time.Minute))
-			}
-			return
+	if d.inChat(job.CardMessageID, job.CardChatID) {
+		if hash, err := d.update(ctx, job.ID, job.CardMessageID, card, job.AutoIntake); err == nil {
+			p.noteCardHash(job.ID, hash)
 		}
-		p.noteCardHash(job.ID, card)
 		return
 	}
-	msgID, err := p.cards.send(ctx, card)
-	if err != nil {
-		log.Printf("flash: WARN #%d 发卡没成：%v", job.ID, err)
-		p.scheduleAt(job.ID, p.now().Add(5*time.Minute))
+	post, ok := d.send(ctx, job.ID, card)
+	if !ok {
 		return
 	}
-	chat, hash := p.cards.chatID(), reviewCardFingerprint(card)
 	_, _ = p.store.update(job.ID, func(j *flashJob) {
-		j.CardMessageID, j.CardChatID, j.CardHash = msgID, chat, hash
+		j.CardMessageID, j.CardChatID, j.CardHash = post.messageID, post.chatID, post.hash
 		if j.ReviewedBy == publishStaleCleanupActor {
 			j.CardUpdateState = publishNotificationStatePending
 		}
@@ -546,32 +548,26 @@ func (p *flashPipeline) stepCard(job flashJob) {
 }
 
 // noteCardHash 记下群里那张卡现在的样子，下次上线比对。
-func (p *flashPipeline) noteCardHash(id int64, card map[string]any) {
-	hash := reviewCardFingerprint(card)
+func (p *flashPipeline) noteCardHash(id int64, hash string) {
 	_, _ = p.store.update(id, func(j *flashJob) { j.CardHash = hash })
 }
 
 // refreshCard 状态变了把卡片原位改掉（发过卡才改）。
 func (p *flashPipeline) refreshCard(job flashJob) {
-	if p.cards == nil || job.CardMessageID == "" {
+	d := p.delivery()
+	if d.cards == nil || job.CardMessageID == "" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	card := p.card(job)
-	err := p.cards.update(ctx, job.CardMessageID, card)
 	if job.pendingCleanupCard() {
-		p.finishCleanupCard(job, card, err)
+		p.finishCleanupCard(job, card, d.cards.update(ctx, job.CardMessageID, card))
 		return
 	}
-	if err != nil {
-		log.Printf("flash: WARN #%d 更新卡片没成：%v", job.ID, err)
-		if job.AutoIntake && !errors.Is(err, errFeishuMessageExpired) {
-			p.scheduleAt(job.ID, p.now().Add(5*time.Minute))
-		}
-		return
+	if hash, err := d.update(ctx, job.ID, job.CardMessageID, card, job.AutoIntake); err == nil {
+		p.noteCardHash(job.ID, hash)
 	}
-	p.noteCardHash(job.ID, card)
 }
 
 func (j flashJob) pendingCleanupCard() bool {
@@ -585,13 +581,9 @@ func (p *flashPipeline) finishCleanupCard(job flashJob, card map[string]any, sen
 		return j.pendingCleanupCard() && j.CardMessageID == job.CardMessageID
 	}, func(j *flashJob) {
 		j.CardUpdateAttempts++
-		switch {
-		case sendErr == nil:
-			j.CardUpdateState, j.CardHash = "", reviewCardFingerprint(card)
-		case errors.Is(sendErr, errFeishuMessageExpired):
-			j.CardUpdateState = publishNotificationStateExpired
-		case j.CardUpdateAttempts >= publishNotificationMaxAttempts:
-			j.CardUpdateState = publishNotificationStateDeadLetter
+		j.CardUpdateState = cardDeliveryState(sendErr, j.CardUpdateAttempts)
+		if sendErr == nil {
+			j.CardHash = reviewCardFingerprint(card)
 		}
 	})
 	if err != nil {
@@ -766,12 +758,8 @@ func (p *flashPipeline) stepPublish(job flashJob) error {
 	if err != nil {
 		return fmt.Errorf("FoodTalks 没配：%w", err)
 	}
-	unlock := siteForDisplay(job.siteKey()).lockWrite()
+	unlock := flashOpsLine.lockRelease(job.siteKey(), job.ReviewedBy == publishAutoPublishActor)
 	defer unlock()
-	if job.ReviewedBy == publishAutoPublishActor {
-		flashAutoRelease.Lock()
-		defer flashAutoRelease.Unlock()
-	}
 	id := job.FlashID
 	if id == 0 && job.PublishAttempts > 0 {
 		found, err := flashesCreatedSince(ctx, site, job.Draft.Title, job.PublishIntentAt)

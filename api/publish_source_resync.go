@@ -9,7 +9,6 @@ package main
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -66,8 +65,7 @@ func publishUpdateLatestCardVersion(job publishJob) string {
 func publishUpdateLatestVersionMatches(expected string, job publishJob) bool {
 	expected = strings.TrimSpace(expected)
 	want := publishUpdateLatestCardVersion(job)
-	return expected != "" && len(expected) == len(want) &&
-		subtle.ConstantTimeCompare([]byte(expected), []byte(want)) == 1
+	return expected != "" && cardTokenMatches(expected, want)
 }
 
 func validPublishedSourceResyncApproval(job publishJob) bool {
@@ -79,8 +77,7 @@ func validPublishedSourceResyncApproval(job publishJob) bool {
 		return false
 	}
 	want := publishReviewCardVersion(job)
-	return len(want) == len(job.SourceResyncApprovedVersion) &&
-		subtle.ConstantTimeCompare([]byte(want), []byte(job.SourceResyncApprovedVersion)) == 1
+	return cardTokenMatches(want, job.SourceResyncApprovedVersion)
 }
 
 func sourceResyncEligibility(job publishJob) error {

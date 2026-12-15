@@ -349,7 +349,7 @@ func TestRobotLaneFreezesDraftBeforeSavingThenPublishes(t *testing.T) {
 	if status.Processing != 0 || status.Failed != 0 || status.ReconciliationRequired != 0 || status.ExternalFidelityMismatches != 0 || status.ExternalFidelityUnavailable != 0 {
 		t.Fatalf("已发布是终态，不算处理中或失败：%+v", status)
 	}
-	if out := env.pipeline.reviewCardActionWithForm(context.Background(), "ou_reviewer_1", "", mustDistributeValue(t, got, ""), nil); len(robot.saves) != 2 || out.toastContent != "文章已同步至其他平台，无需重复操作" {
+	if out := env.pipeline.routeCardAction(context.Background(), cardEvent{actor: "ou_reviewer_1", value: mustDistributeValue(t, got, "")}); len(robot.saves) != 2 || out.toastContent != "文章已同步至其他平台，无需重复操作" {
 		t.Fatalf("发出去后再点不得再提交：out=%+v saves=%d", out, len(robot.saves))
 	}
 }
@@ -407,7 +407,7 @@ func TestRobotLaneHoldsDraftThatDoesNotMatch(t *testing.T) {
 	env.pipeline.recoverExternalDistribution(got)
 	env.pipeline.followRobotLanes()
 	env.pipeline.refreshExternalDistributionResults()
-	out := env.pipeline.reviewCardActionWithForm(context.Background(), "ou_reviewer_1", "", mustDistributeValue(t, got, ""), nil)
+	out := env.pipeline.routeCardAction(context.Background(), cardEvent{actor: "ou_reviewer_1", value: mustDistributeValue(t, got, "")})
 	if len(robot.publishes) != 0 || len(robot.saves) != 1 || len(robot.gets) != 0 || out.toastContent != "有平台停在草稿、没有发布，请看卡片" {
 		t.Fatalf("停在草稿的不再发、不再查：out=%+v publishes=%v saves=%d gets=%v", out, robot.publishes, len(robot.saves), robot.gets)
 	}
@@ -457,7 +457,7 @@ func TestRobotOldDraftSavedLaneNeverPublished(t *testing.T) {
 	env.pipeline.followRobotLanes()
 	env.pipeline.refreshExternalDistributionResults()
 	env.pipeline.runExternalAutoDistribution()
-	out := env.pipeline.reviewCardActionWithForm(context.Background(), "ou_reviewer_1", "", mustDistributeValue(t, mustJob(t, env, job.ID), testBaijiaAccountID), nil)
+	out := env.pipeline.routeCardAction(context.Background(), cardEvent{actor: "ou_reviewer_1", value: mustDistributeValue(t, mustJob(t, env, job.ID), testBaijiaAccountID)})
 	if len(robot.saves) != 0 || len(robot.publishes) != 0 || len(robot.gets) != 0 {
 		t.Fatalf("旧草稿不补发、不查：out=%+v saves=%d publishes=%v gets=%v", out, len(robot.saves), robot.publishes, robot.gets)
 	}
@@ -690,7 +690,7 @@ func TestRobotLaneRetryReusesKeyAndPublishes(t *testing.T) {
 	}
 	failed := mustJob(t, env, job.ID)
 	robot.saveErr = nil
-	out := env.pipeline.reviewCardActionWithForm(context.Background(), "ou_reviewer_1", "", mustDistributeValue(t, failed, testBaijiaAccountID), nil)
+	out := env.pipeline.routeCardAction(context.Background(), cardEvent{actor: "ou_reviewer_1", value: mustDistributeValue(t, failed, testBaijiaAccountID)})
 	if out.toastType != "success" || out.toastContent != "已受理，正在同步至百家号" {
 		t.Fatalf("重新同步应受理：%+v", out)
 	}
@@ -729,7 +729,7 @@ func TestRobotLaneRetryAfterFailedPublishKeepsDraft(t *testing.T) {
 	}
 
 	robot.publishRecord = nil
-	out := env.pipeline.reviewCardActionWithForm(context.Background(), "ou_reviewer_1", "", mustDistributeValue(t, failed, testBaijiaAccountID), nil)
+	out := env.pipeline.routeCardAction(context.Background(), cardEvent{actor: "ou_reviewer_1", value: mustDistributeValue(t, failed, testBaijiaAccountID)})
 	if out.toastType != "success" || out.toastContent != "已受理，正在同步至百家号" {
 		t.Fatalf("重新同步应受理：%+v", out)
 	}

@@ -4,12 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"sync"
 	"time"
 )
-
-// 站点锁管同一站的重复稿，下面两把锁只管同线跨站的自动发布额度。
-var flashAutoRelease, reprintAutoRelease sync.Mutex
 
 func opsToday(raw string, now time.Time) bool {
 	at, err := time.Parse(time.RFC3339, raw)
@@ -82,26 +78,39 @@ func (s opsSafety) hold(cfg opsPolicy) string {
 	return ""
 }
 
+// count 一篇稿算进这条线的保险；系统批准、写站意图（intentAt，还没落就空）今天落下、还没确认发出的占着当天额度。
+func (s *opsSafety) count(r opsRecord, reviewedBy, intentAt string, now time.Time) {
+	s.add(r, now)
+	if !r.AutoPublished && reviewedBy == publishAutoPublishActor && intentAt != "" && opsToday(intentAt, now) {
+		s.reserved++
+	}
+}
+
+// reprintSafety 自动转载的写站意图是落了公开意图。
 func reprintSafety(jobs []publishJob, now time.Time) opsSafety {
 	var state opsSafety
 	for _, j := range jobs {
-		if publishJobIsAutoReprint(j) {
-			state.add(j.opsRecord, now)
-			if !j.AutoPublished && j.ReviewedBy == publishAutoPublishActor && j.PublicizeIntentKey != "" && opsToday(j.PublicizeIntentAt, now) {
-				state.reserved++
-			}
+		if !publishJobIsAutoReprint(j) {
+			continue
 		}
+		intent := ""
+		if j.PublicizeIntentKey != "" {
+			intent = j.PublicizeIntentAt
+		}
+		state.count(j.opsRecord, j.ReviewedBy, intent, now)
 	}
 	return state
 }
 
+// flashSafety 快讯的写站意图是至少发过一次。
 func flashSafety(jobs []flashJob, now time.Time) opsSafety {
 	var state opsSafety
 	for _, j := range jobs {
-		state.add(j.opsRecord, now)
-		if !j.AutoPublished && j.ReviewedBy == publishAutoPublishActor && j.PublishAttempts > 0 && opsToday(j.PublishIntentAt, now) {
-			state.reserved++
+		intent := ""
+		if j.PublishAttempts > 0 {
+			intent = j.PublishIntentAt
 		}
+		state.count(j.opsRecord, j.ReviewedBy, intent, now)
 	}
 	return state
 }
@@ -113,7 +122,7 @@ func (r *opsRecord) resume(by string, now time.Time) {
 
 func (p *flashPipeline) autoApproveFlash(job flashJob) error {
 	now := p.now()
-	cfg := loadOpsPolicy(opsFlash, job.siteKey())
+	cfg := flashOpsLine.policy(job.siteKey())
 	jobs, err := p.store.list()
 	if err != nil {
 		return err
@@ -144,7 +153,7 @@ func (p *flashPipeline) autoApproveFlash(job flashJob) error {
 }
 
 func (p *flashPipeline) flashReleaseProblem(j flashJob) string {
-	cfg := loadOpsPolicy(opsFlash, j.siteKey())
+	cfg := flashOpsLine.policy(j.siteKey())
 	if !j.AutoIntake || !cfg.enabled || publishWorkersPaused() {
 		return "自动发布已关闭，需要人确认"
 	}
@@ -175,7 +184,7 @@ func (p *flashPipeline) holdFlash(j flashJob, reason string) error {
 }
 
 func (p *publishPipeline) reprintReleaseProblem(j publishJob) string {
-	cfg := loadOpsPolicy(opsReprint, j.FoodTalksSite)
+	cfg := reprintOpsLine.policy(j.FoodTalksSite)
 	switch {
 	case !cfg.enabled || !j.AutoIntake || publishWorkersPaused():
 		return "自动发布已关闭，需要人确认"
@@ -268,5 +277,5 @@ func (j *publishJob) gradeAtEntry(ev reviewEvidence, now time.Time) {
 	if ev.duplicate.found() {
 		j.CrossDuplicate = &ev.duplicate
 	}
-	j.AutoPublishEligible = j.AutoIntake && j.MachineReview == reviewPass && loadOpsPolicy(opsReprint, j.FoodTalksSite).enabled
+	j.AutoPublishEligible = j.AutoIntake && j.MachineReview == reviewPass && reprintOpsLine.policy(j.FoodTalksSite).enabled
 }

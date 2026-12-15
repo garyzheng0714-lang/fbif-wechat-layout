@@ -111,6 +111,15 @@ func flashCandidate(j flashJob) siteCandidate {
 	return q
 }
 
+// contribCandidate 客户快讯记快讯编号，和同号的资讯分开认。
+func contribCandidate(j contribJob) siteCandidate {
+	ref := siteRef{ID: j.NewsID}
+	if j.flash() {
+		ref = siteRef{Flash: true, ID: j.FlashID}
+	}
+	return siteCandidate{siteRef: ref, title: j.Content.Title, body: siteBody(j.HTML)}
+}
+
 func newsCandidate(j publishJob) siteCandidate {
 	q := siteCandidate{siteRef: siteRef{ID: j.FoodTalksNewsID}, title: j.Title, body: siteBody(j.ContentHTML)}
 	q.addSource(j.SourceKey, j.SourceURL, j.OriginalSourceURL)
@@ -185,23 +194,51 @@ type cachedSiteBody struct {
 	expires     time.Time
 }
 
-func connectSiteCatalog(p *publishPipeline) {
-	c := &siteCatalog{local: p.publishedCandidates, cache: make(map[string]cachedSiteBody)}
-	p.catalog = c
+// siteLine 往 FoodTalks 写稿的一条线（文章、快讯、每条投稿线）：跨线查重共用一本目录（useCatalog），
+// 它已发表的稿进目录（publishedOn），任务库一写就告诉看门狗（onWrite，publish_monitor_wake.go）。加线只在 siteLines 加一行。
+type siteLine interface {
+	useCatalog(*siteCatalog)
+	publishedOn(site string, out map[siteRef]siteCandidate) error
+	onWrite(func())
+}
+
+func (p *publishPipeline) siteLines() []siteLine {
+	lines := []siteLine{articleSiteLine{p}}
 	if p.flash != nil {
-		p.flash.catalog = c
+		lines = append(lines, p.flash)
 	}
 	for _, cp := range p.contrib {
-		cp.catalog = c
+		lines = append(lines, cp)
+	}
+	return lines
+}
+
+func connectSiteCatalog(p *publishPipeline) {
+	c := &siteCatalog{local: p.publishedCandidates, cache: make(map[string]cachedSiteBody)}
+	for _, line := range p.siteLines() {
+		line.useCatalog(c)
 	}
 }
 
 // 本服务经手的全部历史来源和事件都参与比对。命中时仍要向本站读回，确认没有下线。
 func (p *publishPipeline) publishedCandidates(site string) (map[siteRef]siteCandidate, error) {
 	out := make(map[siteRef]siteCandidate)
-	jobs, err := p.store.all()
+	for _, line := range p.siteLines() {
+		if err := line.publishedOn(site, out); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+type articleSiteLine struct{ p *publishPipeline }
+
+func (a articleSiteLine) useCatalog(c *siteCatalog) { a.p.catalog = c }
+func (a articleSiteLine) onWrite(fn func())         { a.p.store.onWrite(fn) }
+func (a articleSiteLine) publishedOn(site string, out map[siteRef]siteCandidate) error {
+	jobs, err := a.p.store.all()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, j := range jobs {
 		if j.FoodTalksSite == site && j.Stage == publishStagePublished && j.FoodTalksNewsID > 0 {
@@ -209,38 +246,44 @@ func (p *publishPipeline) publishedCandidates(site string) (map[siteRef]siteCand
 			out[q.siteRef] = q
 		}
 	}
-	if p.flash != nil {
-		flashes, err := p.flash.store.list()
-		if err != nil {
-			return nil, err
-		}
-		for _, j := range flashes {
-			if j.siteKey() == site && j.Stage == flashStagePublished && j.FlashID > 0 {
-				q := flashCandidate(j)
-				out[q.siteRef] = q
-			}
+	return nil
+}
+
+func (p *flashPipeline) useCatalog(c *siteCatalog) { p.catalog = c }
+func (p *flashPipeline) onWrite(fn func())         { p.store.onWrite(fn) }
+func (p *flashPipeline) publishedOn(site string, out map[siteRef]siteCandidate) error {
+	flashes, err := p.store.list()
+	if err != nil {
+		return err
+	}
+	for _, j := range flashes {
+		if j.siteKey() == site && j.Stage == flashStagePublished && j.FlashID > 0 {
+			q := flashCandidate(j)
+			out[q.siteRef] = q
 		}
 	}
-	for _, cp := range p.contrib {
-		if cp.line.site.key != site {
+	return nil
+}
+
+func (cp *contribPipeline) useCatalog(c *siteCatalog) { cp.catalog = c }
+func (cp *contribPipeline) onWrite(fn func())         { cp.store.onWrite(fn) }
+func (cp *contribPipeline) publishedOn(site string, out map[siteRef]siteCandidate) error {
+	if cp.line.site.key != site {
+		return nil
+	}
+	entries, err := cp.store.list()
+	if err != nil {
+		return err
+	}
+	for _, j := range entries {
+		if j.Stage != contribStagePublished {
 			continue
 		}
-		entries, err := cp.store.list()
-		if err != nil {
-			return nil, err
-		}
-		for _, j := range entries {
-			// 客户快讯记快讯编号，和同号的资讯分开认。
-			ref := siteRef{ID: j.NewsID}
-			if j.flash() {
-				ref = siteRef{Flash: true, ID: j.FlashID}
-			}
-			if j.Stage == contribStagePublished && ref.ID > 0 {
-				out[ref] = siteCandidate{siteRef: ref, title: j.Content.Title, body: siteBody(j.HTML)}
-			}
+		if q := contribCandidate(j); q.ID > 0 {
+			out[q.siteRef] = q
 		}
 	}
-	return out, nil
+	return nil
 }
 
 func (c *siteCatalog) lookup(ctx context.Context, site string, client siteReader, q siteCandidate, now time.Time) (siteMatch, error) {

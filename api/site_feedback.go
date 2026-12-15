@@ -13,7 +13,6 @@ package main
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -50,13 +49,18 @@ var (
 		// 3xx 一律算失败、不跟：签过名的请求不送到别处去。
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	// 原卡可选项和回调接受的选项只维护一份。
-	siteFeedbackOpinions = map[string]map[string]bool{
-		opsFlash:   siteFeedbackCodes(siteFeedbackFlashCardOptions),
-		opsReprint: siteFeedbackCodes(siteFeedbackReprintCardOptions),
-	}
+	// 原卡可选项和回调接受的选项只维护一份（opsLineInfo.opinions）。
+	siteFeedbackOpinions       = opsLineOpinions()
 	siteFeedbackMissedOpinions = siteFeedbackCodes(siteFeedbackMissedCardOptions)
 )
+
+func opsLineOpinions() map[string]map[string]bool {
+	out := make(map[string]map[string]bool, len(opsLines))
+	for _, line := range opsLines {
+		out[line.info().name] = siteFeedbackCodes(line.info().opinions)
+	}
+	return out
+}
 
 func siteFeedbackCodes(options []siteFeedbackOption) map[string]bool {
 	codes := make(map[string]bool, len(options))
@@ -64,17 +68,6 @@ func siteFeedbackCodes(options []siteFeedbackOption) map[string]bool {
 		codes[opt.code] = true
 	}
 	return codes
-}
-
-// siteFeedbackEvent 两种飞书通路（Webhook、长连接）解出来的同一份东西。
-type siteFeedbackEvent struct {
-	actor, chat   string
-	name          string
-	value         json.RawMessage
-	form          map[string]any
-	eventID       string // header.event_id
-	callbackToken string // event.token：这一次回调的凭证，事件编号缺了才用
-	createTime    string // header.create_time
 }
 
 type siteFeedbackValue struct {
@@ -101,19 +94,13 @@ func siteFeedbackFieldName(kind, line string, id int64) string {
 	return kind + "_" + line + "_" + strconv.FormatInt(id, 10)
 }
 
-// siteFeedbackActionOf 按钮是不是反馈三件之一；不是就回空串。
-func siteFeedbackActionOf(raw json.RawMessage) string {
-	var v struct {
-		Action string `json:"action"`
-	}
-	if len(raw) == 0 || json.Unmarshal(raw, &v) != nil {
-		return ""
-	}
-	switch v.Action {
+// siteFeedbackAction 是不是反馈那几个按钮（提意见、看依据、补报、样卡看依据）。
+func siteFeedbackAction(action string) bool {
+	switch action {
 	case siteFeedbackActionOpinion, siteFeedbackActionBasis, siteFeedbackActionMissed, siteFeedbackPreviewBasis:
-		return v.Action
+		return true
 	}
-	return ""
+	return false
 }
 
 func siteFeedbackFail(text string) (reviewCardOutcome, bool) {
@@ -121,7 +108,7 @@ func siteFeedbackFail(text string) (reviewCardOutcome, bool) {
 }
 
 // 样卡不指向任何任务。只用卡上已有的示例和用户选项给本人回提示，不查询或提交业务数据。
-func siteFeedbackPreview(ev siteFeedbackEvent) (reviewCardOutcome, bool) {
+func siteFeedbackPreview(ev cardEvent) (reviewCardOutcome, bool) {
 	if ev.name == siteFeedbackPreviewSubmit {
 		req := siteFeedbackRequest{Line: opsFlash, Action: siteFeedbackActionOpinion}
 		if why := fillSiteFeedbackForm(&req, ev.form); why != "" {
@@ -145,12 +132,12 @@ func siteFeedbackPreview(ev siteFeedbackEvent) (reviewCardOutcome, bool) {
 
 // siteFeedbackCardAction 反馈按钮的唯一入口，两种通路在进审核核心之前先问它。
 // handled=false 表示不是反馈按钮，照旧交给审核卡；handled=true 时只回 toast，绝不带卡。
-func (p *publishPipeline) siteFeedbackCardAction(ctx context.Context, ev siteFeedbackEvent) (reviewCardOutcome, bool) {
-	action := siteFeedbackActionOf(ev.value)
+func (p *publishPipeline) siteFeedbackCardAction(ctx context.Context, ev cardEvent) (reviewCardOutcome, bool) {
+	action := cardActionName(ev.value)
 	if ev.name == siteFeedbackPreviewSubmit || action == siteFeedbackPreviewBasis {
 		return siteFeedbackPreview(ev)
 	}
-	if action == "" {
+	if !siteFeedbackAction(action) {
 		return reviewCardOutcome{}, false
 	}
 	var v siteFeedbackValue
@@ -158,7 +145,7 @@ func (p *publishPipeline) siteFeedbackCardAction(ctx context.Context, ev siteFee
 		return siteFeedbackFail("按钮数据看不懂，请在最新卡片上再点一次")
 	}
 	id, err := v.JobID.Int64()
-	if err != nil || (v.Line != opsFlash && v.Line != opsReprint) || id <= 0 || strings.TrimSpace(v.Version) == "" {
+	if err != nil || opsLineNamed(v.Line) == nil || id <= 0 || strings.TrimSpace(v.Version) == "" {
 		return siteFeedbackFail("按钮数据不完整，请在最新卡片上再点一次")
 	}
 	if publishWorkersPaused() {
@@ -200,58 +187,28 @@ func (p *publishPipeline) siteFeedbackCheckTarget(line string, id int64, version
 		stale        = "卡片已更新，请在最新卡片上提意见"
 		notAnchor    = "补报要从抽查清单里已自动发布的稿上点"
 	)
-	var site, sentTo, current string
-	var autoSource, autoPublished bool
-	switch line {
-	case opsFlash:
-		if p == nil || p.flash == nil {
-			return "快讯这条线没开，意见没有保存"
-		}
-		j, err := p.flash.store.byID(id)
-		if err != nil {
-			return "找不到这条快讯，请看最新卡片"
-		}
-		site, sentTo = j.siteKey(), j.CardChatID
-		autoSource, autoPublished = j.AutoIntake, j.AutoPublished
-		current = flashFeedbackVersion(j)
-		if missed && j.Stage == flashStageOffline && j.Version > 0 {
-			current = strconv.Itoa(j.Version)
-		}
-	case opsReprint:
-		if p == nil || p.store == nil {
-			return "找不到这篇转载，请看最新卡片"
-		}
-		j, err := p.store.byID(id)
-		if err != nil {
-			return "找不到这篇转载，请看最新卡片"
-		}
-		site = j.FoodTalksSite
-		if len(j.ReviewDeliveryChatIDs) == 1 {
-			sentTo = j.ReviewDeliveryChatIDs[0]
-		}
-		autoSource = publishJobIsAutoReprint(j) && j.AutoIntake && j.draftOnTestSite()
-		autoPublished = j.AutoPublished
-		current = reprintFeedbackVersion(j)
-		if missed && j.Stage == publishStageOffline {
-			current = publishReviewCardVersion(j)
-		}
-	default:
+	l := opsLineNamed(line)
+	if l == nil {
 		return outOfScope
+	}
+	t, why := l.feedbackTarget(p, id, missed)
+	if why != "" {
+		return why
 	}
 	ops := foodTalksAutoOpsChatID()
-	if chat == "" || ops == "" || chat != ops || chat != sentTo || !opsReviewAllowed(site, actor, chat, sentTo) {
+	if chat == "" || ops == "" || chat != ops || chat != t.sentTo || !opsReviewAllowed(t.site, actor, chat, t.sentTo) {
 		return noPermission
 	}
-	if site != foodTalksSiteTest || !autoSource {
+	if t.site != foodTalksSiteTest || !t.auto {
 		return outOfScope
 	}
-	if missed && !autoPublished {
+	if missed && !t.published {
 		return notAnchor
 	}
-	if current == "" {
+	if t.version == "" {
 		return outOfScope
 	}
-	if len(version) != len(current) || subtle.ConstantTimeCompare([]byte(version), []byte(current)) != 1 {
+	if !cardTokenMatches(version, t.version) {
 		return stale
 	}
 	return ""
@@ -318,10 +275,10 @@ func siteFeedbackURLProblem(raw string) string {
 }
 
 // siteFeedbackMessageID webhook-id：同一次飞书事件（重送也一样）算出同一个，换一次点击就不同。只给哈希，不给明文。
-func siteFeedbackMessageID(ev siteFeedbackEvent) (string, bool) {
+func siteFeedbackMessageID(ev cardEvent) (string, bool) {
 	kind, ref := "event", strings.TrimSpace(ev.eventID)
 	if ref == "" {
-		kind, ref = "token", strings.TrimSpace(ev.callbackToken)
+		kind, ref = "token", strings.TrimSpace(ev.token)
 	}
 	if ref == "" {
 		return "", false

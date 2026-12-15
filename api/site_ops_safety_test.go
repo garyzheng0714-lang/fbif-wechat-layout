@@ -226,7 +226,7 @@ func TestOpsPauseMonitorResumeAndDailyCap(t *testing.T) {
 		t.Fatal("原卡上没有恢复按钮")
 	}
 	status := p.monitoringStatus(now)
-	if !status.Ready || !slices.Contains(status.AlertIssues, "flash_auto_paused") || status.AutoPublish != [2]opsLineStatus{{"flash", "test", true, true, 2, 2}, {"reprint", "test", false, false, 15, 0}} {
+	if !status.Ready || !slices.Contains(status.AlertIssues, "flash_auto_paused") || !slices.Equal(status.AutoPublish, []opsLineStatus{{"flash", "test", true, true, 2, 2}, {"reprint", "test", false, false, 15, 0}}) {
 		t.Fatalf("监控不对 %+v %+v", status.AutoPublish, status.AlertIssues)
 	}
 	data, _ := json.Marshal(status)
@@ -235,7 +235,7 @@ func TestOpsPauseMonitorResumeAndDailyCap(t *testing.T) {
 	}
 	raw, _ := json.Marshal(map[string]any{"action": "ops_resume", "job_id": 2, "line": "flash", "paused_at": j.PausedAt})
 	for n, u := range []string{"ou_member", "ou_reviewer", "ou_reviewer"} {
-		out, ok := p.resumeOps(u, "oc_flash_test", raw)
+		out, ok := p.resumeOps(cardEvent{actor: u, chat: "oc_flash_test", value: raw}, opsResumeAllowed)
 		if !ok || (out.toastType == "success") != (n == 1) {
 			t.Fatal(n, out.toastContent)
 		}
@@ -276,7 +276,7 @@ func TestOpsMonitoringNewSiteAndReprintPause(t *testing.T) {
 	j, _ := env.store.byID(2)
 	raw, _ := json.Marshal(map[string]any{"action": "ops_resume", "line": "reprint", "job_id": 2, "paused_at": j.PausedAt})
 	env.pipeline.spawn = nil
-	out, ok := env.pipeline.resumeOps("ou_reviewer", "oc_flash_test", raw)
+	out, ok := env.pipeline.resumeOps(cardEvent{actor: "ou_reviewer", chat: "oc_flash_test", value: raw}, opsResumeAllowed)
 	if !ok || out.toastType != "success" || env.pipeline.monitoringStatus(now).AutoPublish[1].Paused {
 		t.Fatal(out.toastContent)
 	}

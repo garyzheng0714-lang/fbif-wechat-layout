@@ -105,30 +105,9 @@ func (p *publishPipeline) spotcheckItems(slot time.Time, sent map[string]string)
 		}
 		return nil
 	}
-	if p.flash != nil {
-		jobs, err := p.flash.store.list()
-		if err != nil {
+	for _, line := range opsLines {
+		if err := line.spotcheckItems(p, add); err != nil {
 			return nil, err
-		}
-		for _, j := range jobs {
-			title := ""
-			if j.Draft != nil {
-				title = j.Draft.Title
-			}
-			if err = add(j.opsRecord, spotcheckItem{Line: opsFlash, ID: j.ID, Title: title, Link: j.FlashURL, Version: flashFeedbackVersion(j)}); err != nil {
-				return nil, err
-			}
-		}
-	}
-	jobs, err := p.store.all()
-	if err != nil {
-		return nil, err
-	}
-	for _, j := range jobs {
-		if publishJobIsAutoReprint(j) {
-			if err = add(j.opsRecord, spotcheckItem{Line: opsReprint, ID: j.ID, Title: j.Title, Link: j.ArticleURL, Version: reprintFeedbackVersion(j)}); err != nil {
-				return nil, err
-			}
 		}
 	}
 	return items, nil
@@ -138,14 +117,11 @@ func (p *publishPipeline) spotcheckItems(slot time.Time, sent map[string]string)
 func (b spotcheckBatch) card() string {
 	var sections []any
 	var anchor spotcheckItem
-	for _, line := range []string{opsFlash, opsReprint} {
-		label, divisor := "快讯", 5
-		if line == opsReprint {
-			label, divisor = "新闻", 10
-		}
+	for _, line := range opsLines {
+		label, divisor := line.info().spotcheck, line.info().readOneIn
 		var group []spotcheckItem
 		for _, i := range b.Items {
-			if i.Line == line {
+			if i.Line == line.info().name {
 				group = append(group, i)
 			}
 		}
@@ -177,15 +153,7 @@ func (b spotcheckBatch) card() string {
 	return string(data)
 }
 func (p *publishPipeline) sendSpotcheck(ctx context.Context, uuid, content string) (string, error) {
-	chat := foodTalksAutoOpsChatID()
-	if chat == "" || p.deliverySettings == nil {
-		return "", errors.New("未配置网站自动运营群或审核应用")
-	}
-	settings, apps, err := p.deliverySettings.resolve()
-	if err != nil {
-		return "", err
-	}
-	n, err := p.configuredReviewNotifier(settings, apps, chat)
+	n, err := p.opsChatCards(foodTalksAutoOpsChatID()).notifier()
 	if err != nil {
 		return "", err
 	}

@@ -91,15 +91,13 @@ func TestExternalPreflightHoldsLongTitleUntilFixedInCard(t *testing.T) {
 
 	// 超出上限的修改当场拒绝，并说清还要删几个字。
 	tooLong := "老茶铺把茶做成零食和甜品，只开六家店，年营收就做到了一点四亿元人民币啊"
-	out := env.pipeline.reviewCardActionWithForm(context.Background(), "ou_reviewer_1", "", fixActionValue(t, got, testToutiaoAccountID),
-		map[string]any{reviewCardFixFieldName("t", got.ID, testToutiaoAccountID): tooLong})
+	out := env.pipeline.routeCardAction(context.Background(), cardEvent{actor: "ou_reviewer_1", value: fixActionValue(t, got, testToutiaoAccountID), form: map[string]any{reviewCardFixFieldName("t", got.ID, testToutiaoAccountID): tooLong}})
 	if out.toastType != "error" || !strings.Contains(out.toastContent, fmt.Sprintf("头条号标题最多 30 字，现在 %d 字，还要删 %d 字", runeLen(tooLong), runeLen(tooLong)-30)) {
 		t.Fatalf("超限修改应拒绝并说明：%+v", out)
 	}
 
 	fixed := "老茶铺把茶做成零食，年营收过亿"
-	out = env.pipeline.reviewCardActionWithForm(context.Background(), "ou_reviewer_1", "", fixActionValue(t, got, testToutiaoAccountID),
-		map[string]any{reviewCardFixFieldName("t", got.ID, testToutiaoAccountID): fixed})
+	out = env.pipeline.routeCardAction(context.Background(), cardEvent{actor: "ou_reviewer_1", value: fixActionValue(t, got, testToutiaoAccountID), form: map[string]any{reviewCardFixFieldName("t", got.ID, testToutiaoAccountID): fixed}})
 	if out.toastType != "success" || out.toastContent != "已保存，正在同步至头条号" {
 		t.Fatalf("改好后应受理：%+v", out)
 	}
@@ -121,8 +119,7 @@ func TestExternalPreflightHoldsLongTitleUntilFixedInCard(t *testing.T) {
 		t.Fatalf("推出去后不再待修改")
 	}
 	// 推过以后表单失效：旧卡再提交不会重推。
-	out = env.pipeline.reviewCardActionWithForm(context.Background(), "ou_reviewer_1", "", fixActionValue(t, got, testToutiaoAccountID),
-		map[string]any{reviewCardFixFieldName("t", got.ID, testToutiaoAccountID): "再改一次标题也不会重推"})
+	out = env.pipeline.routeCardAction(context.Background(), cardEvent{actor: "ou_reviewer_1", value: fixActionValue(t, got, testToutiaoAccountID), form: map[string]any{reviewCardFixFieldName("t", got.ID, testToutiaoAccountID): "再改一次标题也不会重推"}})
 	if out.toastType == "success" || len(robot.saves) != 2 {
 		t.Fatalf("已存的平台不得再改再存：%+v robot=%v", out, robot.platforms)
 	}

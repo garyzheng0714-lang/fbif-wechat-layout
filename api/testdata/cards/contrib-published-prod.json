@@ -1,0 +1,103 @@
+{
+  "body": {
+    "direction": "vertical",
+    "elements": [
+      {
+        "columns": [
+          {
+            "elements": [
+              {
+                "alt": {
+                  "content": "封面",
+                  "tag": "plain_text"
+                },
+                "corner_radius": "6px",
+                "img_key": "img_cover",
+                "preview": true,
+                "scale_type": "fit_horizontal",
+                "tag": "img"
+              }
+            ],
+            "tag": "column",
+            "vertical_align": "top",
+            "weight": 1,
+            "width": "weighted"
+          },
+          {
+            "direction": "vertical",
+            "elements": [
+              {
+                "tag": "div",
+                "text": {
+                  "content": "**[某公司发布年度报告](https://www.foodtalks.cn/news/55)**",
+                  "lines": 2,
+                  "tag": "lark_md"
+                }
+              },
+              {
+                "tag": "div",
+                "text": {
+                  "content": "报告摘要一句话。",
+                  "lines": 2,
+                  "tag": "plain_text",
+                  "text_color": "grey"
+                }
+              },
+              {
+                "content": "\u003ctext_tag color='blue'\u003e行业趋势\u003c/text_tag\u003e　\u003cfont color='grey'\u003e来源 另一家媒体\u003c/font\u003e　\u003cfont color='grey'\u003e署名 李四\u003c/font\u003e",
+                "tag": "markdown"
+              }
+            ],
+            "tag": "column",
+            "vertical_align": "top",
+            "vertical_spacing": "6px",
+            "weight": 4,
+            "width": "weighted"
+          }
+        ],
+        "flex_mode": "none",
+        "horizontal_spacing": "12px",
+        "tag": "column_set"
+      },
+      {
+        "content": "\u003cat id=ou_reviewer\u003e\u003c/at\u003e 发布了 [在 FoodTalks 正式站 查看](https://www.foodtalks.cn/news/55)",
+        "tag": "markdown"
+      }
+    ],
+    "padding": "12px 12px 16px 12px",
+    "vertical_spacing": "12px"
+  },
+  "config": {
+    "update_multi": true
+  },
+  "header": {
+    "subtitle": {
+      "content": "某食品公司 张三",
+      "tag": "plain_text"
+    },
+    "template": "orange",
+    "text_tag_list": [
+      {
+        "color": "green",
+        "tag": "text_tag",
+        "text": {
+          "content": "已发布",
+          "tag": "plain_text"
+        }
+      },
+      {
+        "color": "blue",
+        "tag": "text_tag",
+        "text": {
+          "content": "第 2 次提交",
+          "tag": "plain_text"
+        }
+      }
+    ],
+    "title": {
+      "content": "FoodTalks 正式站 客户投稿",
+      "tag": "plain_text"
+    }
+  },
+  "schema": "2.0"
+}
