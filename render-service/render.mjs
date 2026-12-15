@@ -272,9 +272,6 @@ export async function renderArticle({
   const flat = rawRule ? rawRule.config : entry.config;
   const engineConfig = channel.siteEngine ? siteEngineConfig(flat, entry, { withFooter }) : {};
   const context = createRenderContext({ pack: channel.pack, rawRule, engineConfig });
-  // 公众号模板还读页面全局：与消费之间不得有 await（进程级全局，并发请求会互踩）。
-  globalThis.window._activeRulePack = channel.pack;
-  globalThis.window._activeConfig = rawRule || undefined;
   const result = template.processBlocks(
     { title: title || '', source: source || '', blocks, original_title: originalTitle || '', provenance },
     { isRepost: isRepost !== false, asWritten: asWritten === true, context },

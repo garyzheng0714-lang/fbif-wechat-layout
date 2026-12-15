@@ -99,16 +99,6 @@ export function getRulePack(id = DEFAULT_RULE_PACK_ID) {
   return RULE_PACKS[id] || RULE_PACKS[DEFAULT_RULE_PACK_ID];
 }
 
-export function getRulePackIDFromLocation(locationLike = globalThis.location) {
-  try {
-    const params = new URLSearchParams(locationLike && locationLike.search || '');
-    const id = params.get('account') || params.get('rule_pack') || DEFAULT_RULE_PACK_ID;
-    return getRulePack(id).id;
-  } catch {
-    return DEFAULT_RULE_PACK_ID;
-  }
-}
-
 const CHANNEL_DEFAULTS = Object.freeze({
   mp: 'fbif',
   ft: 'ft-default',

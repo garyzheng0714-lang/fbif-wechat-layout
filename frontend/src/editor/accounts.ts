@@ -1,5 +1,6 @@
 import { sitePath } from '../lib/kernel'
 import type { RulePack } from '../lib/kernel-bridge'
+import { accountParam } from '../lib/route'
 import type { Channel, EditorKernel } from './kernel'
 
 // 编辑器的账号：开页先用哪个账号、账号开错了编辑器去哪、导入卡第一行的账号菜单（红线 2：单层）。
@@ -8,7 +9,7 @@ import type { Channel, EditorKernel } from './kernel'
 /** 本机记住上次用的账号。 */
 export const ACCOUNT_STORAGE_KEY = 'active_rule_pack'
 
-type AccountKernel = Pick<EditorKernel, 'parsePath' | 'buildPath' | 'getRulePackByPath' | 'getRulePackIDFromLocation'>
+type AccountKernel = Pick<EditorKernel, 'parsePath' | 'buildPath' | 'getRulePack' | 'getRulePackByPath'>
 
 function readStoredAccountID(storage: Storage | null | undefined): string {
   try {
@@ -18,7 +19,7 @@ function readStoredAccountID(storage: Storage | null | undefined): string {
   }
 }
 
-/** 开页用哪个账号：地址里写了就用地址的，FoodTalks 编辑器认不出的账号回落渠道默认；地址没写看 ?account=，再看本机记的。 */
+/** 开页用哪个账号：地址里写了就用地址的，FoodTalks 编辑器认不出的账号回落渠道默认；地址没写看 ?account=（更老的 ?rule_pack=），再看本机记的；都认不出用默认账号。 */
 export function resolveInitialRulePackID({
   k,
   locationLike,
@@ -38,8 +39,9 @@ export function resolveInitialRulePackID({
   if (parsed && parsed.channel && useChannelDefaultPath) {
     return k.getRulePackByPath(loc.pathname || '').id
   }
-  const storedID = readStoredAccountID(storage)
-  return k.getRulePackIDFromLocation({ search: loc.search || (storedID ? '?account=' + storedID : '') })
+  const search = loc.search || ''
+  const id = search ? accountParam(search) || new URLSearchParams(search).get('rule_pack') : readStoredAccountID(storage)
+  return k.getRulePack(id || undefined).id
 }
 
 // 账号不属于本页渠道时（如 /mp/ft-default）返回它自己的编辑器地址：公众号页挂网站

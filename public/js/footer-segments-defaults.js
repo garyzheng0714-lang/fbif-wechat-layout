@@ -8,6 +8,31 @@ export { ASSET_LIBRARY_DEFAULT } from './asset-library-defaults.js';
 
 export const FOOTER_SEGMENT_ORDER_DEFAULT = ['biz_coop', 'join_group', 'follow_account', 'logo', 'more_info'];
 
+// FoodTalks 页脚里的图按这一组素材取：两个 FoodTalks 账号同用，页脚渲染、后台页脚库、编辑页拖尾都按它。
+export const SITE_FOOTER_ASSET_SCOPE = 'ft-default';
+
+// 页脚各段叫什么：规则后台（底部区块、页脚内容库）和编辑器（公众号底部区域、FoodTalks 拖尾）共用这一张表。
+const SEGMENT_LABELS = Object.freeze(Object.assign(Object.create(null), {
+  tip: '提示声明',
+  biz_coop: '商务合作',
+  bd_card: 'BD 名片',
+  coop_table: '相关合作表',
+  join_group: '加入微信群',
+  follow_account: '关注公众号',
+  logo: '品牌标志',
+  more_info: '获取更多内容',
+}));
+
+/** 段的中文名；表里没有的（自定义段）原样给键名。 */
+export function segmentLabel(key) {
+  return hasSegmentLabel(key) ? SEGMENT_LABELS[key] : key;
+}
+
+/** 表里有这个段的中文名。 */
+export function hasSegmentLabel(key) {
+  return typeof key === 'string' && key in SEGMENT_LABELS;
+}
+
 export const FOOTER_SEGMENTS_DEFAULT = {
   biz_coop: { html_lines: [
     '<p style="text-align: left;"><em><span style="color: #7f7f7f; font-size: 14px;">*资讯投稿与商务合作，请查看&ldquo;<a style="text-decoration: underline; color: #105b89;" href="https://www.foodtalks.cn/news/30752" target="_blank" rel="noopener">FoodTalks商务合作方案</a>&rdquo;，并联系Bobo。</span></em></p>',

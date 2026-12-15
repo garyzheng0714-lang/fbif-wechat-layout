@@ -5,7 +5,7 @@ import { ConfirmIconButton } from '../lib/overlay-trigger'
 import { AccountScopedPage, type AccountScope } from './AccountScopedPage'
 import { AdminShellPage } from './AdminShellPage'
 import { ImagePlus, ImageUp, Link2, Pencil, Search, Trash2 } from 'lucide-react'
-import { navigate } from '../lib/route'
+import { navigate, withAccountParam } from '../lib/route'
 import { AccountSelect, EmptyState, NumberField, SaveBar, TextField, attempt } from './common'
 import type { AdminKernel, AssetRef, Json } from './kernel'
 import { defaultAssetLibraryData } from './rule-data'
@@ -261,7 +261,7 @@ function AssetLibrary({ k, doc, accountID, accountName, s, switchAccount: switch
             type="warning"
             title="这个账号的规则还没确认基线，确认后才能保存素材库"
             action={
-              <Button size="sm" onClick={() => navigate(`admin/rules?account=${encodeURIComponent(accountID)}`)}>
+              <Button size="sm" onClick={() => navigate(withAccountParam('admin/rules', accountID))}>
                 去确认
               </Button>
             }

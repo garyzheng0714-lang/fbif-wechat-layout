@@ -52,16 +52,10 @@ export function normalizeCopyHtml(template, html) {
 // 模板接管的整段底部（bottom_blocks 启用时由区块渲染，替代 footer.html）：{ html, isV2, articleFooterProfile }，
 // isV2=true 表示 v2 双预设底部（已按 presetId 分原创/转载）。模板返回 null/undefined 是没接管，回 null；
 // 模板返回对象即已接管，对象里的空 html 是「明确输出空底部」。红线 #19：内核只经这个回调拿结果，不 import 公众号渲染器。
-// 本篇底部区块覆盖、底部显隐在 ctx.overrides 里（公众号模板还按 opts 上的这两项读）。
+// 本篇底部区块覆盖、底部显隐、作者方案在 ctx.overrides 里。
 function templateBottomFooter(template, ctx, { isRepost, articleMeta } = {}) {
   if (!template || typeof template.renderBottomFooter !== 'function') return null;
-  const res = template.renderBottomFooter({
-    isRepost,
-    articleMeta,
-    context: ctx,
-    bottomBlocksOverride: ctx.overrides.bottomBlocks,
-    footerVisibilityOverride: ctx.overrides.footerVisibility,
-  });
+  const res = template.renderBottomFooter({ isRepost, articleMeta, context: ctx });
   if (res && typeof res === 'object') {
     return {
       html: res.html == null ? '' : String(res.html),
@@ -228,14 +222,7 @@ export function renderArticleInputWith(template, ctx, input) {
     articleArtifact: input.articleArtifactOverride,
     articleFooterProfile: input.articleFooterProfileOverride,
   });
-  // 公众号模板还从 opts 读排版配置和这两项手改。
-  const opts = {
-    isRepost: !!input.isRepost,
-    context,
-    config: ctx.engineConfig,
-    articleArtifactOverride: input.articleArtifactOverride,
-    articleFooterProfileOverride: input.articleFooterProfileOverride,
-  };
+  const opts = { isRepost: !!input.isRepost, context };
   if (input.kind === 'docx') {
     return template.processDocx({ ...input.payload, ...opts });
   }

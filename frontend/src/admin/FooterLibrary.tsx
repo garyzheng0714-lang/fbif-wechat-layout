@@ -3,34 +3,34 @@ import { Button, Checkbox, Collapse, Form, FormItem, Input, Notice, PageSection,
 import { ArrowDown, ArrowUp, Plus, RotateCcw } from 'lucide-react'
 import { AssetSelect } from '../app/AssetSelect'
 import type { AssetOption } from '../lib/assets'
-import { segmentLabel } from '../lib/footer-segments'
 import { clone } from '../lib/json'
 import { ConfirmIconButton } from '../lib/overlay-trigger'
 import { RawJSON } from './BlocksEditor'
 import { TextAreaField } from './common'
 import type { AdminKernel, Json } from './kernel'
+import { defaultFooterData } from './rule-data'
 
 // 页脚内容库（只有 FoodTalks 网站账号）：旧版页脚兼容内容。片段的 HTML、顺序、哪些预设带哪些片段、默认用哪个预设。
 
-const BASE_SEG_KEYS = ['biz_coop', 'join_group', 'follow_account', 'logo', 'more_info']
 const extractImgSrc = (lines: string[]) => lines.join('\n').match(/<img[^>]+src\s*=\s*["']([^"']+)["']/i)?.[1] ?? null
 const replaceImgSrc = (lines: string[], src: string) => lines.map(l => l.replace(/(<img[^>]+src\s*=\s*["'])([^"']+)(["'])/i, `$1${src}$3`))
 
-/** 照旧版补全：缺的片段用默认内容，缺顺序、预设也补上（只用来显示，改了才写回）。 */
+/** 缺的部分按默认页脚库补上（只用来显示，改了才写回）：缺的片段用默认内容，没有默认的给空片段；缺顺序、预设也补上。 */
 function filled(k: AdminKernel, raw: Json) {
+  const base = defaultFooterData(k)
   const state = clone(raw || {})
-  const keys = () => [...new Set([...(Array.isArray(state.segment_order) ? state.segment_order : []), ...BASE_SEG_KEYS, ...Object.keys(state.segments || {})])].filter(x => x && x !== 'tip')
   if (!state.segments) state.segments = {}
-  if (!Array.isArray(state.segment_order)) state.segment_order = [...k.FOOTER_SEGMENT_ORDER_DEFAULT]
-  if (!Array.isArray(state.presets)) state.presets = clone(k.FOOTER_PRESETS_DEFAULT)
-  if (state.enabled == null) state.enabled = false
-  if (!state.active_preset_id) state.active_preset_id = 'fbif-original'
-  for (const key of keys()) {
-    if (!state.segments[key]) state.segments[key] = clone(k.FOOTER_SEGMENTS_DEFAULT[key] || { html_lines: [] })
+  if (!Array.isArray(state.segment_order)) state.segment_order = base.segment_order
+  if (!Array.isArray(state.presets)) state.presets = base.presets
+  if (state.enabled == null) state.enabled = base.enabled
+  if (!state.active_preset_id) state.active_preset_id = base.active_preset_id
+  const keys = [...new Set<string>([...state.segment_order, ...k.FOOTER_SEGMENT_ORDER_DEFAULT, ...Object.keys(state.segments)])].filter(x => x && x !== 'tip')
+  for (const key of keys) {
+    if (!state.segments[key]) state.segments[key] = base.segments[key] || { html_lines: [] }
     if (!Array.isArray(state.segments[key].html_lines)) state.segments[key].html_lines = []
   }
-  const ordered = (state.segment_order.length ? [...state.segment_order] : [...k.FOOTER_SEGMENT_ORDER_DEFAULT]) as string[]
-  for (const key of keys()) if (!ordered.includes(key)) ordered.push(key)
+  const ordered: string[] = state.segment_order.length ? [...state.segment_order] : [...base.segment_order]
+  for (const key of keys) if (!ordered.includes(key)) ordered.push(key)
   return { state, order: ordered.filter(x => x !== 'tip') }
 }
 
@@ -45,7 +45,22 @@ function validateFooterData(k: AdminKernel, data: Json): string {
   return ''
 }
 
-export function FooterLibrary({ k, footer, original, assetLibrary, onChange }: { k: AdminKernel; footer: Json; original: Json; assetLibrary: Json; onChange: (footer: Json) => void }) {
+export function FooterLibrary({
+  k,
+  scope,
+  footer,
+  original,
+  assetLibrary,
+  onChange,
+}: {
+  k: AdminKernel
+  /** 页脚里的图按哪一组素材取，和 FoodTalks 页脚渲染同一组。 */
+  scope: string
+  footer: Json
+  original: Json
+  assetLibrary: Json
+  onChange: (footer: Json) => void
+}) {
   const { state, order } = useMemo(() => filled(k, footer), [k, footer])
   const dirty = JSON.stringify(footer) !== JSON.stringify(original)
   const emit = (mutate: (next: Json) => void) => {
@@ -54,11 +69,12 @@ export function FooterLibrary({ k, footer, original, assetLibrary, onChange }: {
     onChange(next)
   }
   const activePreset = state.presets.find((p: Json) => p.id === state.active_preset_id) || {}
-  const previewHTML = state.enabled ? k.buildFooterHtml(activePreset.segments || {}, state, assetLibrary, 'ft-default') : ''
-  const imageAssets: AssetOption[] = (assetLibrary?.assets ?? [])
-    .filter((a: Json) => a && a.type === 'image' && (a.scope === 'global' || a.scope === 'ft-default'))
-    .map((a: Json) => ({ id: a.id, label: a.label || a.id, thumb: k.siteURL(a.url) }))
-  const thumbOf = (src: string) => k.resolveAssetThumb(src, assetLibrary, 'ft-default')
+  const previewHTML = state.enabled ? k.buildFooterHtml(activePreset.segments || {}, state, assetLibrary, scope) : ''
+  const imageAssets: AssetOption[] = k
+    .normalizeAssets(assetLibrary)
+    .filter(a => a.type === 'image' && k.assetAllowedInScope(a, scope))
+    .map(a => ({ id: a.id, label: a.label || a.id, thumb: k.siteURL(a.url) }))
+  const thumbOf = (src: string) => k.resolveAssetThumb(src, assetLibrary, scope)
 
   const move = (key: string, delta: number) =>
     emit(next => {
@@ -79,11 +95,11 @@ export function FooterLibrary({ k, footer, original, assetLibrary, onChange }: {
     },
     ...['tip', ...order].map(key => ({
       key,
-      title: segmentLabel(key),
+      title: k.segmentLabel(key),
       align: 'center' as const,
       render: (_: unknown, p: Json, i: number) => (
         <Checkbox
-          aria-label={`${p.name}：${segmentLabel(key)}`}
+          aria-label={`${p.name}：${k.segmentLabel(key)}`}
           checked={!!p.segments?.[key]}
           onChange={on =>
             emit(next => {
@@ -146,7 +162,7 @@ export function FooterLibrary({ k, footer, original, assetLibrary, onChange }: {
               key,
               header: (
                 <span className="admin-inline">
-                  <span>{segmentLabel(key)}</span>
+                  <span>{k.segmentLabel(key)}</span>
                   {k.FOOTER_SEGMENTS_DEFAULT[key] && JSON.stringify(state.segments[key].html_lines) !== JSON.stringify(k.FOOTER_SEGMENTS_DEFAULT[key].html_lines) && (
                     <Tag size="sm" color="orange">
                       已改
@@ -271,7 +287,7 @@ function SegmentEditor({
     <Form layout="horizontal" labelWidth={200} className="admin-param-form">
       {src != null && (
         <FormItem label="图片链接" help={imgError}>
-          <Input aria-label={`${segmentLabel(segKey)}图片链接`} error={!!imgError} value={imgText ?? src} onChange={setImgText} onBlur={commitImg} />
+          <Input aria-label={`${k.segmentLabel(segKey)}图片链接`} error={!!imgError} value={imgText ?? src} onChange={setImgText} onBlur={commitImg} />
         </FormItem>
       )}
       {src != null && imageAssets.length > 0 && (
@@ -287,7 +303,7 @@ function SegmentEditor({
         </FormItem>
       )}
       <FormItem label="HTML 内容" help={htmlError || (savedHTMLError ? `内容不安全：${savedHTMLError}` : undefined)}>
-        <TextAreaField code label={`${segmentLabel(segKey)}HTML 内容`} rows={6} value={htmlText ?? lines.join('\n')} onChange={setHtmlText} onBlur={commitHTML} />
+        <TextAreaField code label={`${k.segmentLabel(segKey)}HTML 内容`} rows={6} value={htmlText ?? lines.join('\n')} onChange={setHtmlText} onBlur={commitHTML} />
       </FormItem>
       {/* 折叠面板的标题整条是按钮，里面不能再放按钮，调顺序放在展开后的面板里 */}
       {(onMove || defaults) && (
@@ -304,7 +320,7 @@ function SegmentEditor({
               </>
             )}
             {defaults && (
-              <Popconfirm title={`把「${segmentLabel(segKey)}」重置为默认内容？`} okText="重置" onConfirm={() => onLines(clone(defaults.html_lines))}>
+              <Popconfirm title={`把「${k.segmentLabel(segKey)}」重置为默认内容？`} okText="重置" onConfirm={() => onLines(clone(defaults.html_lines))}>
                 <Button size="sm" icon={<RotateCcw />}>
                   重置为默认
                 </Button>

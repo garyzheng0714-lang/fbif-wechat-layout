@@ -26,7 +26,10 @@ describe('开页用哪个账号', () => {
   it('地址没写账号：看 ?account=，再看本机记的', () => {
     const storage = { getItem: () => 'wowfood' } as unknown as Storage
     expect(resolveInitialRulePackID({ k, locationLike: { pathname: '/', search: '?account=foodtalks-series' }, storage })).toBe('foodtalks-series')
+    expect(resolveInitialRulePackID({ k, locationLike: { pathname: '/', search: '?account=fbif' }, storage })).toBe('fbif')
+    expect(resolveInitialRulePackID({ k, locationLike: { pathname: '/', search: '?rule_pack=foodtalks-series' }, storage }), '更老的 ?rule_pack= 也认').toBe('foodtalks-series')
     expect(resolveInitialRulePackID({ k, locationLike: { pathname: '/', search: '' }, storage })).toBe('wowfood')
+    expect(resolveInitialRulePackID({ k, locationLike: { pathname: '/', search: '?account=unknown' }, storage }), '认不出用默认账号').toBe('fbif')
   })
 
   it('账号开在另一个渠道的编辑器里：回它自己的编辑器', () => {

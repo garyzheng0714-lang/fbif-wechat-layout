@@ -2,8 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { Crop as CropIcon, Image as ImageIcon, ImagePlus, ImageUp, Plus, RotateCcw } from 'lucide-react'
 import { Button, Card, Empty, Input, Modal, Popconfirm, RadioCardGroup, Slider, Tag, Upload } from 'lark-design'
 import { ConfirmIconButton } from '../lib/overlay-trigger'
-import type { EditorController } from './controller'
 import type { Crop, MoreArticleCardView, MoreArticlesEditor } from './kernel'
+import type { MpEditor } from './mp'
 import { DragGrip, followPointer, useDragSort } from './drag'
 
 const NOOP_SUBSCRIBE = () => () => {}
@@ -12,8 +12,8 @@ const NO_CARDS: MoreArticleCardView[] = []
 
 // 「更多文章」卡片编辑：贴公众号链接自动抓标题和头图，换封面、调裁剪，拖动排序（红线 14、15）。
 // 逻辑都在内核（more-articles-editor.js），这里只照它画。
-export function MoreArticles({ ctl }: { ctl: EditorController }) {
-  const editor = ctl.moreArticles()
+export function MoreArticles({ mp }: { mp: MpEditor }) {
+  const editor = mp.moreArticles()
   const cards = useSyncExternalStore(editor?.subscribe ?? NOOP_SUBSCRIBE, editor?.view ?? (() => NO_CARDS))
   const [cover, setCover] = useState<{ key: string; sources: { src: string; thumb: string }[] } | null>(null)
   const [crop, setCrop] = useState<{ key: string; src: string; title: string; crop: Crop } | null>(null)
@@ -81,7 +81,7 @@ export function MoreArticles({ ctl }: { ctl: EditorController }) {
           src={crop.src}
           title={crop.title}
           initial={crop.crop}
-          overlay={ctl.cropTitleOverlay}
+          overlay={mp.cropTitleOverlay}
           onClose={() => setCrop(null)}
           onDone={result => {
             setCrop(null)
@@ -229,7 +229,7 @@ function CropDialog({
   src: string
   title: string
   initial: Crop
-  overlay: EditorController['cropTitleOverlay']
+  overlay: MpEditor['cropTitleOverlay']
   onClose: () => void
   onDone: (crop: Crop) => void
 }) {

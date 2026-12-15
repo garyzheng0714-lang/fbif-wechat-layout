@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { deployedBuild, kernelGraph } from '../scripts/kernel-graph.mjs'
 import { ADMIN_KERNEL, AUTH_KERNEL, EDITOR_KERNEL } from '../src/lib/kernel-roots'
+import { kernelFromPublic } from './admin-harness'
 
 const JS_DIR = resolve(import.meta.dirname, '../../public/js')
 const has = (graph: { path: string; versioned: boolean }[], path: string, versioned: boolean) =>
@@ -27,6 +28,25 @@ describe('开机要取的内核模块图', () => {
 
   it('入口写错了构建就失败，不悄悄少取', async () => {
     await expect(kernelGraph(JS_DIR, ['no-such-module.js'])).rejects.toThrow('js/no-such-module.js')
+  })
+})
+
+describe('页面挂在哪段路径下', () => {
+  afterEach(() => vi.resetModules())
+
+  it('取内核前页面自己读的 <base href>，和内核 site-base.js 认法一样', async () => {
+    const { readBase } = await import('../src/lib/kernel')
+    const kernel = await kernelFromPublic<{ readBase(doc: unknown): string }>('site-base.js')
+    for (const href of [null, '', '/', '/layout/', 'layout/', '/layout', 'https://work.fbif.com/layout/']) {
+      const doc = document.implementation.createHTMLDocument('')
+      if (href !== null) {
+        const base = doc.createElement('base')
+        base.setAttribute('href', href)
+        doc.head.append(base)
+      }
+      expect(readBase(doc), String(href)).toBe(kernel.readBase(doc))
+    }
+    expect(readBase(document)).toBe('/')
   })
 })
 

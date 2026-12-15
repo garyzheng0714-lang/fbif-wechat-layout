@@ -1,4 +1,5 @@
 import { useState, type ComponentType } from 'react'
+import { accountParam, setAccountParam } from '../lib/route'
 import { AdminShellPage } from './AdminShellPage'
 import { PageState, confirmDiscard, useLeaveGuard } from './common'
 import { useAdminKernel, type AdminKernel, type RulesDoc } from './kernel'
@@ -19,13 +20,13 @@ export interface AccountScope {
 }
 
 function readAccountParam(fallback: string, valid: (id: string) => boolean): string {
-  const id = new URLSearchParams(location.search).get('account') || ''
+  const id = accountParam()
   return id && valid(id) ? id : fallback
 }
 
 function writeAccountParam(id: string) {
   const url = new URL(location.href)
-  url.searchParams.set('account', id)
+  setAccountParam(url, id)
   history.replaceState(history.state, '', url)
 }
 

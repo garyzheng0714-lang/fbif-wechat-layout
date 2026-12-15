@@ -1,13 +1,13 @@
 import { Card, Radio, RadioGroup, SettingsRow, Switch, Tag } from 'lark-design'
 import { AssetSelect } from '../app/AssetSelect'
-import type { EditorController } from './controller'
 import type { FooterPanelView } from './kernel'
 import { MoreArticles } from './MoreArticles'
+import type { MpEditor } from './mp'
 
 // 左栏「底部区域」：只做本篇例外（红线 22）。结构、排序、样式归规则后台；
 // 这里开关本篇显不显示、切作者规则、给后台放开的图片换图；「更多文章」开着时下挂卡片编辑。
-export function BottomPanel({ ctl, view }: { ctl: EditorController; view: FooterPanelView }) {
-  const act = ctl.bottom
+export function BottomPanel({ mp, view }: { mp: MpEditor; view: FooterPanelView }) {
+  const act = mp.bottom
   const auto = view.rules?.options.find(option => option.value === '')
   return (
     <Card className="ed-bottom" role="region" aria-label="底部区域">
@@ -33,7 +33,7 @@ export function BottomPanel({ ctl, view }: { ctl: EditorController; view: Footer
           </SettingsRow>
         )}
         {view.rows.map(row => (
-          <SettingsRow key={`${row.kind}:${row.id}`} label={row.label} detail={row.moreArticles ? <MoreArticles ctl={ctl} /> : undefined}>
+          <SettingsRow key={`${row.kind}:${row.id}`} label={row.label} detail={row.moreArticles ? <MoreArticles mp={mp} /> : undefined}>
             {row.exception && (
               <Tag size="sm" color="warning">
                 本篇例外

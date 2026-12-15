@@ -3,29 +3,26 @@ import type { CurrentUser } from '../lib/auth'
 import { BASE, buildInfo, kernelStyle, loadVersionInfo } from '../lib/kernel'
 import { kernelGlobals as win, type Json } from '../lib/kernel-bridge'
 import { editorStyles } from '../lib/kernel-roots'
-import { navigate } from '../lib/route'
+import { navigate, setAccountParam } from '../lib/route'
 import { onRulesChanged } from '../lib/rule-events'
 import { createStore, type Store } from '../lib/store'
 import { ACCOUNT_STORAGE_KEY, WECHAT_MP_PATH, buildAccountGroups, foreignChannelEditorPath, resolveInitialRulePackID, type AccountGroup } from './accounts'
 import {
   loadEditorKernel,
-  type ArticleCheck,
   type Channel,
-  type CheckState,
   type ChromeState,
   type EditorKernel,
   type EngineApi,
   type EngineHost,
   type FeishuImport,
   type FeishuState,
-  type FooterPanelView,
   type ImportLink,
-  type MoreArticlesEditor,
   type PreviewSync,
   type ProgressSnapshot,
   type RulePack,
   type Template,
 } from './kernel'
+import { createMpEditor, mpRuleFallback, type MpEditor, type MpView } from './mp'
 import { clipboardImport, linksAfterPaste, pasteTargetsForChannel, valueAfterPaste } from './paste'
 import { createSiteEditor, foodTalksFetchErrorMessage, type SiteEditor, type SiteView } from './site'
 import { createVersionRefreshController, stripBuildVersionFromLocation } from './version-refresh'
@@ -46,12 +43,8 @@ export interface EditorState {
   chrome: ChromeState | null
   account: RulePack | null
   accounts: AccountGroup[]
-  /** 公众号编辑器的载体（article | sticker）；FoodTalks 编辑器没有。 */
-  carrier: string | null
-  carrierOptions: { value: string; label: string }[]
   rule: RuleView
   feishu: FeishuState
-  check: CheckState | null
   restore: { mismatches: string[] } | null
   /** 发了新版本、页面上有稿子：点了先存草稿再刷新。 */
   update: (() => void) | null
@@ -60,8 +53,8 @@ export interface EditorState {
   pasteTargets: { label: string; url: string }[]
   /** 当前排法留不留这条链接（贴图只留公众号文章链接），导入框里只把留下的画成链接。 */
   keepsLink: (href: string) => boolean
-  /** 左栏「底部区域」：有文章、规则里有底部区块才有。 */
-  bottom: FooterPanelView | null
+  /** 公众号编辑器的载体、AI 校对、底部区域；FoodTalks 编辑器没有。 */
+  mp: MpView | null
   /** FoodTalks 编辑器的文章信息、原创/转载、导入收起、拖尾；公众号编辑器没有。 */
   site: SiteView | null
 }
@@ -76,7 +69,6 @@ interface Committed {
   templateId: string
   activeConfig: Json
   skipUpload: boolean | undefined
-  bottomBlocksOverride: Json
   ruleSource: string | null
 }
 
@@ -103,18 +95,15 @@ export function initialEditorState(): EditorState {
     chrome: null,
     account: null,
     accounts: [],
-    carrier: null,
-    carrierOptions: [],
     rule: { state: 'unresolved', message: '' },
     feishu: { capable: false, panel: null, selection: null },
-    check: null,
     restore: null,
     update: null,
     urlBusy: false,
     switching: false,
     pasteTargets: [],
     keepsLink: () => true,
-    bottom: null,
+    mp: null,
     site: null,
   }
 }
@@ -138,18 +127,14 @@ export function createEditorController({
   let host!: EngineHost
   let pack!: RulePack
   let currentTemplateId = ''
-  let carrier: ReturnType<EditorKernel['createCarrier']> | null = null
   let activeRule!: ReturnType<EditorKernel['createActiveRule']>
   let fetchArticle: ReturnType<EditorKernel['createUrlImportHandler']> | null = null
   let feishu: FeishuImport | null = null
-  let check: ArticleCheck | null = null
   let version: ReturnType<typeof createVersionRefreshController> | null = null
-  let moreArticles: MoreArticlesEditor | null = null
+  let mp: MpEditor | null = null
   let site: SiteEditor | null = null
   /** 当前排版配置：编辑器每次排版经 host.engineConfig() 取，建 RenderContext（render-context.js）。 */
   let engineConfig: Json = {}
-  /** 预览里是一篇文章（不是只排正文、贴图）：这时左栏才有底部区域和更多文章。 */
-  let articleShown = false
   let hydrationSeq = 0
   let switchGeneration = 0
   let fatalLock = false
@@ -181,18 +166,8 @@ export function createEditorController({
 
   function syncEngineConfig(rerender: boolean): PreviewSync | Promise<PreviewSync> {
     const behavior = win._activeConfig?.behavior || {}
-    if (site) {
-      // FoodTalks：页脚库、本篇拖尾手改一起拼进去（engine-config.js siteEngineConfig）。
-      engineConfig = site.engineConfig({ flat: loadConfig(), behavior, prev: engineConfig })
-    } else {
-      // 本篇底部区块覆盖（公众号模板读 window._bottomBlocksOverride；底部区块面板写同一个键）。
-      try {
-        win._bottomBlocksOverride = JSON.parse(localStorage.getItem(k.blockOverrideKey(pack.id)) || 'null') || undefined
-      } catch {
-        win._bottomBlocksOverride = undefined
-      }
-      engineConfig = k.mpEngineConfig({ flat: loadConfig(), behavior })
-    }
+    // FoodTalks 把页脚库、本篇拖尾手改一起拼进去（engine-config.js siteEngineConfig）。
+    engineConfig = site ? site.engineConfig({ flat: loadConfig(), behavior, prev: engineConfig }) : mp!.engineConfig({ flat: loadConfig(), behavior })
     if (!engine) return { status: 'unavailable' }
     return k.requestRulePreviewSync(engine, rerender)
   }
@@ -203,7 +178,6 @@ export function createEditorController({
       templateId: currentTemplateId,
       activeConfig: win._activeConfig,
       skipUpload: win._skipUpload,
-      bottomBlocksOverride: win._bottomBlocksOverride,
       ruleSource: activeRule.getSource(),
     }
   }
@@ -214,9 +188,9 @@ export function createEditorController({
     const finalize = (result: PreviewSync) => {
       engine?.updateThemePreview(loadConfig())
       engine?.updateFooter(null)
-      if (articleShown) moreArticles?.reload()
+      mp?.reloadMoreArticles()
       engine?.updateMoreArticles().catch(() => {})
-      refreshBottom()
+      mp?.refreshBottom()
       // 当前账号已是最后提交的那个：规则保存、重新取规则也同步回滚快照；切换中的目标账号不算。
       if (committed && committed.pack.id === pack.id) committed = snapshotCommitted()
       return result
@@ -261,103 +235,15 @@ export function createEditorController({
     })
   }
 
-  // ---- 底部区域（本篇例外：显隐、作者规则、换图；结构归规则后台） ----
-
-  function bottomModule(): Json {
-    return win._activeConfig?.config?.modules?.bottom_blocks
-  }
-
-  // 图片覆盖按账号存本机；旧版留下的、现在前台不能改的覆盖读的时候剥掉（红线 22 以后台默认为准）。
-  function blockOverride(module: Json): Json {
-    const stored = k.loadBlockOverride(pack.id)
-    const migrated = k.migrateBlockOverride(module, stored)
-    if (JSON.stringify(migrated) !== JSON.stringify(stored)) k.saveBlockOverride(pack.id, migrated)
-    return migrated
-  }
-
-  function refreshBottom() {
-    const module = bottomModule()
-    // FoodTalks 的拖尾在 site.ts，不走公众号的底部区域。
-    if (!k || !articleShown || !module || site) {
-      if (store.get().bottom) store.set({ bottom: null })
-      return
-    }
-    const override = blockOverride(module)
-    win._bottomBlocksOverride = Object.keys(override).length ? override : undefined
-    const modules = win._activeConfig?.config?.modules || {}
-    const view = k.footerPanelView({
-      module,
-      override,
-      articleMeta: win._articleMeta || {},
-      footerDefaults: modules.article_footer_defaults || null,
-      visibilityOverride: win._footerVisibilityOverride,
-      artifactOverride: win._articleArtifactOverride,
-      profileOverride: win._articleFooterProfileOverride,
-      assetLibrary: modules.asset_library || null,
-      accountId: pack.id,
-    })
-    const next = view.visible ? view : null
-    if (JSON.stringify(next) !== JSON.stringify(store.get().bottom)) store.set({ bottom: next })
-  }
-
-  function setArticleShown(shown: boolean) {
-    articleShown = shown
-    if (shown) moreArticles?.reload()
-    refreshBottom()
-  }
-
-  const bottomActions = {
-    setFooterEnabled(checked: boolean) {
-      const view = store.get().bottom
-      if (!view || !engine) return
-      Promise.resolve(engine.setFooterVisibilityOverride(k.withFooterEnabled(view, checked))).catch(error =>
-        console.warn('[footer] visibility update failed', error),
-      )
-      engine.updateFooter(null)
-      refreshBottom()
-    },
-    setBlockEnabled(id: string, checked: boolean) {
-      const view = store.get().bottom
-      if (!view || !engine) return
-      Promise.resolve(engine.setFooterVisibilityOverride(k.withBlockEnabled(view, id, checked))).catch(error =>
-        console.warn('[footer] visibility update failed', error),
-      )
-      engine.updateFooter(null)
-      refreshBottom()
-    },
-    setArtifactEnabled(id: string, checked: boolean) {
-      const view = store.get().bottom
-      if (!view || !engine) return
-      void engine.setArticleArtifactOverride(k.withArtifactEnabled(view, id, checked))
-      refreshBottom()
-    },
-    /** 作者规则：'' 自动、'none' 通用默认、其余是某套作者规则。 */
-    setProfile(value: string) {
-      if (!engine) return
-      void engine.setArticleFooterProfileOverride(value || undefined)
-      refreshBottom()
-    },
-    /** 换图：写本篇覆盖（等于后台默认就删掉），重排预览。 */
-    setImage(blockId: string, key: string, value: string, defaultValue: string) {
-      const module = bottomModule()
-      if (!module || !engine) return
-      const next = k.withImageField(blockOverride(module), blockId, key, value, value === defaultValue)
-      k.saveBlockOverride(pack.id, next)
-      win._bottomBlocksOverride = Object.keys(next).length ? next : undefined
-      void engine.rerender()
-      refreshBottom()
-    },
-  }
-
   // ---- 模板 ----
 
   // templateId 是账号的模板；实际装哪个由载体定（贴图载体固定装 sticker）。
   async function loadTemplate(templateId: string, opts: { rerender?: boolean; stale?: () => boolean } = {}): Promise<boolean> {
-    const effective = carrier ? carrier.templateFor(templateId) : templateId
+    const effective = mp ? mp.templateFor(templateId) : templateId
     const template: Template = await k.importTemplate(effective)
     if (opts.stale?.() || disposed) return false
     // 加载期间载体又切了：按最新的载体重来，不把旧载体的模板写进引擎。
-    if (carrier && carrier.templateFor(templateId) !== effective) return loadTemplate(templateId, opts)
+    if (mp && mp.templateFor(templateId) !== effective) return loadTemplate(templateId, opts)
     store.set({ keepsLink: href => !template.keepsLink || template.keepsLink(href) })
     syncEngineConfig(false)
     if (engine) {
@@ -380,15 +266,15 @@ export function createEditorController({
 
   function commitAccountChrome(target: RulePack) {
     store.set({ account: target, accounts: buildAccountGroups(k.listRulePacks(), target.id) })
-    if (articleShown) moreArticles?.reload()
-    refreshBottom()
+    mp?.reloadMoreArticles()
+    mp?.refreshBottom()
   }
 
   // 地址栏写成当前账号的编辑器地址（/mp/<账号>），去掉旧的 ?account=。
   function canonicalizeURL() {
     const url = new URL(location.href)
     url.pathname = BASE + accountPath(pack)
-    url.searchParams.delete('account')
+    setAccountParam(url, null)
     if (url.href !== location.href) history.replaceState(null, '', url)
   }
 
@@ -459,7 +345,6 @@ export function createEditorController({
     win._activeRulePack = rollback.pack
     win._activeConfig = rollback.activeConfig
     win._skipUpload = rollback.skipUpload
-    win._bottomBlocksOverride = rollback.bottomBlocksOverride
     engine?.invalidatePendingWork()
     if (rollback.ruleSource != null) activeRule.setSource(rollback.ruleSource)
     // 无条件重装已提交的模板：上一个过期切换可能已改了引擎，却没来得及记下 currentTemplateId。
@@ -585,27 +470,29 @@ export function createEditorController({
           onChange: view => store.set({ site: view }),
         })
       }
+      if (channel === 'mp') {
+        mp = createMpEditor({
+          k,
+          pack: () => pack,
+          engine: () => engine,
+          host: () => host,
+          storage: localStorage,
+          reloadTemplate: stale => loadTemplate(pack.templateId, { rerender: true, stale }),
+          onChange: view => store.set({ mp: view }),
+        })
+      }
 
       activeRule = k.createActiveRule({
         getPack: () => pack,
         ruleModule: k.ruleModule,
         refreshRuleConsumers,
-        // 公众号：服务端规则落本机缓存时存结构化原样；FoodTalks 存扁平参数（active-rule.js 默认）。
-        ...(channel === 'mp' ? { fallbackTransform: (config: Json, preset: Json) => preset?.raw_config || preset?.config || config } : {}),
+        ...(mp ? { fallbackTransform: mpRuleFallback } : {}),
         initialSource: 'local',
       })
       const initialPreset = activeRule.localActiveRulePreset(pack.id)
       k.applyActiveRuleConfig(initialPreset.config, initialPreset)
       commitAccountChrome(pack)
-
-      if (channel === 'mp') {
-        carrier = k.createCarrier({
-          storage: localStorage,
-          onChange: ({ stale }) => loadTemplate(pack.templateId, { rerender: true, stale }),
-          onValue: value => store.set({ carrier: value }),
-        })
-        store.set({ carrier: carrier.value, carrierOptions: k.CARRIER_OPTIONS })
-      }
+      mp?.openCarrier()
 
       committed = snapshotCommitted()
       await loadTemplate(currentTemplateId)
@@ -630,7 +517,7 @@ export function createEditorController({
         submit: (value: string) => submit(value),
         importText,
         uploadFile: (file: File) => engine?.uploadFiles([file]),
-        ensureArticle: () => carrier?.select('article'),
+        ensureArticle: () => mp?.selectCarrier('article'),
         showError: (message: string) => host.set({ error: message }),
       })
     } catch (error) {
@@ -682,33 +569,7 @@ export function createEditorController({
     })
     store.set({ feishu: feishu.state() })
     cleanups.push(() => feishu?.destroy())
-
-    // 下面「AI 校对」（红线 49）、更多文章只有公众号编辑器有。
-    if (channel !== 'mp') return
-    // 「AI 校对」：文章排好自动查错别字和风险，点改正走引擎重排（红线 49）。
-    check = k.createArticleCheck({
-      getTitleEl: () => refsTitle(),
-      getContentEl: () => host.contentArea,
-      getSession: () => engine?.getArticleSession(),
-      setTextFixes: (fixes: Json) => engine?.setTextFixes(fixes),
-      onChange: (state: CheckState | null) => store.set({ check: state }),
-    })
-    cleanups.push(() => check?.destroy())
-
-    // 「更多文章」卡片：改一下就让引擎重画预览里的卡片。
-    moreArticles = k.createMoreArticlesEditor({
-      pushPreview: cards => engine?.updateMoreArticles(cards),
-      getArticleImageSrcs: () => engine?.getArticleImageSrcs() || [],
-    })
-    cleanups.push(() => moreArticles?.destroy())
-    // 每排一次（含改底部开关、换作者规则后的重排）都重算底部区域；只排正文、清空时收起。
-    listen(k.EDITOR_EVENTS.previewed, () => setArticleShown(true))
-    listen(k.EDITOR_EVENTS.restored, () => setArticleShown(true))
-    listen(k.EDITOR_EVENTS.cleared, () => setArticleShown(false))
-    listen(k.EDITOR_EVENTS.textReady, () => setArticleShown(false))
-    listen(k.EDITOR_EVENTS.moreArticlesReset, () => {
-      if (articleShown) moreArticles?.reload()
-    })
+    mp?.wire({ listen, cleanups, titleEl: refsTitle })
   }
 
   // FoodTalks：每篇新稿重置文章信息、原创/转载，清掉上一篇的拖尾换图；规则就绪了拖尾面板才能改。
@@ -823,31 +684,19 @@ export function createEditorController({
     feishuChoose: (index: number) => feishu?.choose(index),
     feishuClose: () => feishu?.close(),
     feishuCancel: () => feishu?.cancelSelection(host.get().input.text),
-    // 账号、载体
+    // 账号
     switchAccount(id: string) {
       switchAccount(id).catch(error => toast((error as Error).message || '账号切换没成功，请再试一次'))
     },
-    selectCarrier: (value: string) => void carrier?.select(value),
     retryRules: () => hydrateCurrent().catch(error => console.warn('[rules] retry failed', error)),
     // 复制
     copy: () => void engine?.copyContent(),
     copyHtml: () => void engine?.copyHTMLSource(),
     retryUpload: () => void engine?.retryUpload(),
-    // 校对
-    check: {
-      retry: () => check?.retry(),
-      fixAll: () => check?.fixAll(),
-      fix: (i: number) => check?.fix(i),
-      undo: (i: number) => check?.undo(i),
-      show: (kind: 'fixes' | 'issues' | 'notes', i: number) => check?.show(kind, i),
-      setNotesOpen: (open: boolean) => check?.setNotesOpen(open),
-    },
-    // 底部区域、更多文章
-    bottom: bottomActions,
+    /** 公众号编辑器的载体、AI 校对、底部区域、更多文章；FoodTalks 编辑器是 null。 */
+    mp: () => mp,
     /** FoodTalks 编辑器的文章信息、原创/转载、拖尾；公众号编辑器是 null。 */
     site: () => site,
-    moreArticles: () => moreArticles,
-    cropTitleOverlay: (title: string, stageWidth: number) => k.cropTitleOverlay(title, stageWidth),
     /** 复制一段纯文字（FoodTalks 预览的分享链接），和复制 HTML 源码同一个办法。 */
     copyText: (text: string) => k.copyText(text),
     // 草稿

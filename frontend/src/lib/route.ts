@@ -52,17 +52,29 @@ export function navigate(path: string, { replace = false, force = false } = {}) 
 // 后台各页记在 ?account=。进后台带上它，回编辑器回到离开时那个账号。
 let lastEditorPath = 'mp'
 
+/** 地址里的 ?account=（后台正在看的账号；编辑器的老地址也带它）。 */
+export const accountParam = (search = location.search) => new URLSearchParams(search).get('account') || ''
+
+/** 站内地址带上 ?account=；没账号原样给。 */
+export const withAccountParam = (path: string, id: string) => (id ? `${path}?account=${encodeURIComponent(id)}` : path)
+
+/** 改地址里的 ?account=，给 null 去掉。 */
+export function setAccountParam(url: URL, id: string | null) {
+  if (id) url.searchParams.set('account', id)
+  else url.searchParams.delete('account')
+}
+
 /** 换页：editor 回编辑器（后台页头的回到排版），admin/<页> 进后台（头像菜单的规则后台、后台的页签）。 */
 export function openSection(key: string) {
   if (key !== 'editor' && !key.startsWith('admin/')) return
   const rest = location.pathname.startsWith(BASE) ? location.pathname.slice(BASE.length) : location.pathname.replace(/^\/+/, '')
-  let account = new URLSearchParams(location.search).get('account') || ''
+  let account = accountParam()
   if (parseRoute(location.pathname).page === 'editor') {
     lastEditorPath = rest || 'mp'
     account = decodeURIComponent(rest.split('/').filter(Boolean)[1] || '')
   }
   if (key === 'editor') navigate(lastEditorPath)
-  else navigate(account ? `${key}?account=${encodeURIComponent(account)}` : key)
+  else navigate(withAccountParam(key, account))
 }
 
 export function useRoute(): Route {

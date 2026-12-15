@@ -26,18 +26,34 @@ function isSafeAssetURL(value) {
   }
 }
 
-function assetAllowedInScope(asset, scope) {
+// 素材按 scope 分组：没写 scope 的算通用（global），通用的哪个账号都能用。
+export function assetAllowedInScope(asset, scope) {
   const assetScope = cleanID(asset && asset.scope) || 'global';
   const targetScope = cleanID(scope) || 'global';
   return assetScope === 'global' || assetScope === targetScope;
 }
 
-function normalizeAssets(assetLibrary) {
+// 素材库写成数组或 { assets: [...] } 都认，只留对象。
+export function normalizeAssets(assetLibrary) {
   if (Array.isArray(assetLibrary)) return assetLibrary.filter(isPlainObject);
   if (isPlainObject(assetLibrary) && Array.isArray(assetLibrary.assets)) {
     return assetLibrary.assets.filter(isPlainObject);
   }
   return [];
+}
+
+// 规则里按编号引用素材的写法 {{asset#素材编号}}（换图写的就是它）；按用途引用的 {{asset:用途}} 只在渲染时认。
+export const ASSET_ID_REF = /^\{\{asset#([a-z0-9_-]+)\}\}$/i;
+
+/** {{asset#id}} 里的素材编号；不是这个写法给空串。 */
+export function assetIdOf(value) {
+  const match = ASSET_ID_REF.exec(String(value == null ? '' : value).trim());
+  return match ? match[1] : '';
+}
+
+/** 素材编号写回 {{asset#id}}；空编号给空串（不放图片）。 */
+export function assetRef(id) {
+  return id ? `{{asset#${id}}}` : '';
 }
 
 function warnMissingAsset(ref) {

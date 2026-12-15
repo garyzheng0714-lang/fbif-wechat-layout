@@ -12,6 +12,7 @@ function Library({ k, onChange, initial = {} }: { k: AdminKernel; onChange: (foo
   return (
     <FooterLibrary
       k={k}
+      scope={k.SITE_FOOTER_ASSET_SCOPE}
       footer={footer}
       original={initial}
       assetLibrary={{ assets: [] }}

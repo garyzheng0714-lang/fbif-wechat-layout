@@ -4,7 +4,6 @@ import {
   DEFAULT_RULE_PACK_ID,
   getRulePack,
   getRulePackByPath,
-  getRulePackIDFromLocation,
   getRulePacksByChannel,
   listRulePacks,
 } from '../public/js/rule-packs/registry.js';
@@ -40,10 +39,7 @@ test('rule pack registry exposes FoodTalks what-is series as a selectable accoun
   assert.equal(pack.footerUrl, '');
 });
 
-test('rule pack can be selected by account query without adding visible template switching', () => {
-  assert.equal(getRulePackIDFromLocation({ search: '?account=fbif' }), 'fbif');
-  assert.equal(getRulePackIDFromLocation({ search: '?account=foodtalks-series' }), 'foodtalks-series');
-  assert.equal(getRulePackIDFromLocation({ search: '?rule_pack=foodtalks-series' }), 'foodtalks-series');
+test('unknown rule pack id falls back to the default account', () => {
   assert.equal(getRulePack('unknown').id, 'fbif');
 });
 

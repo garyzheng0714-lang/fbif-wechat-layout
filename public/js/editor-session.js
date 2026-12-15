@@ -282,7 +282,6 @@ export function initApp(initialTemplate, host) {
   function writeBottomBlocksOverride(accountId, override) {
     const next = hasBottomBlocksOverride(override) ? override : {};
     storeBottomBlocksOverride(accountId, next);
-    window._bottomBlocksOverride = hasBottomBlocksOverride(next) ? next : undefined;
   }
   // 这篇排版时的底部区块覆盖：本机存的那份，autofill 时再按作者补好系列作者名片。
   function articleBottomBlocksState(result, autofill) {

@@ -258,7 +258,6 @@ export interface EditorKernel {
   // rule-packs/registry.js、rule-packs/url.js
   getRulePack(id?: string): RulePack
   getRulePackByPath(pathname: string): RulePack
-  getRulePackIDFromLocation(locationLike: { search?: string }): string
   listRulePacks(): RulePack[]
   parsePath(pathname: string): { channel: Channel; packId: string } | null
   buildPath(channel: Channel, packId: string): string
@@ -320,7 +319,6 @@ export interface EditorKernel {
   // auth-session.js
   authFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>
   // blocks/footer-panel.js
-  blockOverrideKey(accountId: string): string
   loadBlockOverride(accountId: string): Json
   saveBlockOverride(accountId: string, override: Json): void
   migrateBlockOverride(module: Json, override: Json): Json
@@ -335,6 +333,11 @@ export interface EditorKernel {
   activeFooterPreset(footerLib: Json): Json
   pickActivePreset(module: Json, presetId?: string): Json
   resolveAssetThumb(value: string, assetLibrary: Json, scope?: string): string
+  // asset-library.js、footer-segments-defaults.js
+  assetAllowedInScope(asset: Json, scope: string): boolean
+  normalizeAssets(assetLibrary: Json): Json[]
+  segmentLabel(key: string): string
+  SITE_FOOTER_ASSET_SCOPE: string
   siteURL(ref: string): string
   stripBuildVersionSearch(search: string): { changed: boolean; search: string }
   // more-articles-editor.js

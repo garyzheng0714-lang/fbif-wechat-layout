@@ -82,6 +82,11 @@ export interface AdminKernel {
   blockTypesForChannel(channel: 'mp' | 'ft'): BlockTypeDef[]
   defaultFieldsForType(type: string): Json
   resolveAssetThumb(value: string, assetLibrary: Json, scope?: string): string
+  assetAllowedInScope(asset: Json, scope: string): boolean
+  normalizeAssets(assetLibrary: Json): Json[]
+  /** 区块叫什么，和编辑页底部区域同一个叫法（blocks/footer-panel.js）。 */
+  blockDisplayLabel(block: Json, type: BlockTypeDef | null, assetLibrary: Json, scope: string, blockID?: string): string
+  segmentLabel(key: string): string
   normalizeMoreArticleDefaultCard(raw: Json): Json
   moveMoreArticleDefaultCard(cards: Json[], index: number, delta: number): Json[]
   isValidMoreArticleUrl(value: string): boolean
@@ -95,6 +100,8 @@ export interface AdminKernel {
   FOOTER_SEGMENT_ORDER_DEFAULT: string[]
   FOOTER_PRESETS_DEFAULT: Json[]
   ASSET_LIBRARY_DEFAULT: Json
+  /** FoodTalks 页脚里的图按这一组素材取（footer-segments-defaults.js）。 */
+  SITE_FOOTER_ASSET_SCOPE: string
   buildFooterHtml(enabledSegments: Json, library: Json, assetLibrary: Json, scope?: string): string
   siteURL(ref: string): string
 }

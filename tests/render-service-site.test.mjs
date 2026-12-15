@@ -527,7 +527,7 @@ test('fbif：网站渠道接入不影响当前公众号 golden（红线 #19）',
 });
 
 test('fbif ↔ ft-default 交错渲染互不污染，且每次请求都重新读取对应账号规则', async () => {
-  // WHY：window._activeConfig 是进程级全局，渲染服务是常驻进程——若全局残留上一账号规则，
+  // WHY：渲染服务是常驻进程，几个账号先后排——若上一篇的账号规则串到下一篇（规则曾放在进程级全局），
   // 公众号草稿会错渲网站页脚（渠道串台，历史头号事故源）。
   const fetchCountBefore = fetchedAccounts.length;
   const ft1 = await renderArticle({ ...SAMPLE_ARTICLE, packId: 'ft-default' });

@@ -19,8 +19,7 @@ import {
 } from 'lark-design'
 import { ArrowDown, ArrowUp, ImageUp, Plus, Trash2 } from 'lucide-react'
 import { AssetSelect } from '../app/AssetSelect'
-import { assetIdOf } from '../lib/assets'
-import { hasSegmentLabel, segmentLabel } from '../lib/footer-segments'
+import { assetRef } from '../lib/assets'
 import { clone, isObj } from '../lib/json'
 import { EmptyState, NumberField, TextAreaField, TextField } from './common'
 import type { AdminKernel, BlockFieldDef, BlockTypeDef, Json } from './kernel'
@@ -32,16 +31,6 @@ const KIND_LABEL: Record<string, string> = { text: '文字', image: '图片', re
 const KIND_ORDER = ['text', 'image', 'recommendations', 'spacer']
 
 const isV2 = (m: Json) => Number(m?.schema_version) >= 2 && Array.isArray(m?.presets)
-
-function assetsOf(lib: Json): Json[] {
-  if (Array.isArray(lib)) return lib
-  return isObj(lib) && Array.isArray(lib.assets) ? lib.assets : []
-}
-
-function inScope(asset: Json, scope: string) {
-  const s = asset?.scope || 'global'
-  return s === 'global' || s === scope
-}
 
 /** 整理成能编辑的样子（照旧版 normalizeModuleShape）。 */
 function shape(raw: Json): Json {
@@ -66,21 +55,6 @@ function shape(raw: Json): Json {
   if (!isObj(mod.blocks)) mod.blocks = {}
   if (!Array.isArray(mod.order)) mod.order = Object.keys(mod.blocks)
   return mod
-}
-
-export function blockDisplayLabel(block: Json, type: BlockTypeDef | null, assetLibrary: Json, scope: string, blockID = ''): string {
-  const custom = String(block?.display_name || '').trim()
-  if (custom && custom !== String(type?.label || '').trim()) return custom
-  if (hasSegmentLabel(blockID)) return segmentLabel(blockID)
-  const f = isObj(block?.fields) ? block.fields : {}
-  const title = typeof f.title === 'string' ? f.title.replace(/^[\s/]+|[\s/]+$/g, '').trim() : ''
-  if (title) return title
-  const intro = String(f.intro_text || f.caption || '').trim()
-  if (intro) return intro
-  const id = assetIdOf(f.image)
-  const asset = assetsOf(assetLibrary).find(a => a?.id === id && inScope(a, scope))
-  if (asset) return String(asset.label || '').trim()
-  return custom || type?.label || block?.type || ''
 }
 
 interface Props {
@@ -161,7 +135,7 @@ export function BlocksEditor({ k, module, channel, scope, assetLibrary, onChange
   const rows: Row[] = order.map((id, index) => {
     const block = layer.blocks[id]
     const type = k.getBlockType(block.type)
-    return { id, block, type, index, label: blockDisplayLabel(block, type, assetLibrary, scope, id) || id }
+    return { id, block, type, index, label: k.blockDisplayLabel(block, type, assetLibrary, scope, id) || id }
   })
 
   const columns: TableColumn<Row>[] = [
@@ -317,7 +291,7 @@ function BlockFields({
       <FormItem label="模块名称">
         <TextField
           label="模块名称"
-          placeholder={blockDisplayLabel({ ...block, display_name: '' }, type, assetLibrary, scope, id)}
+          placeholder={k.blockDisplayLabel({ ...block, display_name: '' }, type, assetLibrary, scope, id)}
           value={block.display_name || ''}
           onChange={text =>
             onEdit(b => {
@@ -405,7 +379,7 @@ function ImageField({
   onAddAsset: (asset: Json) => void
 }) {
   const [uploading, setUploading] = useState(false)
-  const assets = assetsOf(assetLibrary).filter(a => isObj(a) && a.url && inScope(a, scope))
+  const assets = k.normalizeAssets(assetLibrary).filter(a => a.url && k.assetAllowedInScope(a, scope))
   const upload = async (files: File[]) => {
     const file = files[0]
     if (!file) return
@@ -413,7 +387,7 @@ function ImageField({
     try {
       const asset = await k.uploadAssetIntoLibrary({ file, scope, uploadFn: k.uploadAssetFile })
       onAddAsset(asset)
-      onChange(`{{asset#${asset.id}}}`)
+      onChange(assetRef(asset.id))
       openToast('已上传并放进素材库', { type: 'success' })
     } catch (e) {
       openToast((e as Error).message || '图片上传失败', { type: 'error' })

@@ -3,7 +3,7 @@ import { Button, Checkbox, Form, FormItem, Select, Switch } from 'lark-design'
 import { Plus } from 'lucide-react'
 import { isObj } from '../lib/json'
 import { EmptyState, NumberField, TextField } from './common'
-import type { Json } from './kernel'
+import type { AdminKernel, Json } from './kernel'
 import { normalizeArticleFooterDefaultsData } from './rule-data'
 
 // 文章默认方案（只有公众号）：作者命中某组名字时，新文章默认显示哪些底部区块、二级标题多大。
@@ -44,17 +44,6 @@ function blockEntries(bottomBlocks: Json): [string, Json][] {
   return order.map(id => [id, blocks[id]])
 }
 
-function blockLabel(id: string, block: Json) {
-  const display = String(block?.display_name || '').trim()
-  if (display) return display
-  const f = isObj(block?.fields) ? block.fields : {}
-  const title = String(f.title || f.intro_text || '').replace(/^[\s/]+|[\s/]+$/g, '').trim()
-  if (title) return title
-  if (block?.type === 'spacer') return '间距'
-  if (block?.type === 'more_articles') return '更多文章'
-  return id
-}
-
 const parseAliases = (text: string) =>
   text
     .split(/[\n,，]+/)
@@ -62,7 +51,21 @@ const parseAliases = (text: string) =>
     .filter(Boolean)
     .slice(0, 20)
 
-export function AuthorProfiles({ module, bottomBlocks, onChange }: { module: Json; bottomBlocks: Json; onChange: (module: Json) => void }) {
+export function AuthorProfiles({
+  k,
+  module,
+  bottomBlocks,
+  scope,
+  assetLibrary,
+  onChange,
+}: {
+  k: AdminKernel
+  module: Json
+  bottomBlocks: Json
+  scope: string
+  assetLibrary: Json
+  onChange: (module: Json) => void
+}) {
   const [selectedID, setSelectedID] = useState('')
   const view = editable(module)
   const profile = view.profiles.find((p: Json) => p?.id === selectedID) || view.profiles[0]
@@ -137,7 +140,7 @@ export function AuthorProfiles({ module, bottomBlocks, onChange }: { module: Jso
           <div className="admin-check-grid">
             {blocks.map(([id, block]) => (
               <Checkbox key={id} checked={visibility[id] !== false} onChange={on => update((_, p) => (p.block_visibility[id] = on))}>
-                {blockLabel(id, block)}
+                {k.blockDisplayLabel(block, k.getBlockType(block?.type), assetLibrary, scope, id) || id}
               </Checkbox>
             ))}
           </div>

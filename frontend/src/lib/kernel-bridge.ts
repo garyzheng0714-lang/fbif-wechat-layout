@@ -49,7 +49,6 @@ export interface KernelGlobals {
   /** 规则原样 { config, preset, behavior }（rule-presets.js applyActiveRuleConfig 写）。 */
   _activeConfig?: Json
   _skipUpload?: boolean
-  _bottomBlocksOverride?: Json
   _footerVisibilityOverride?: Json
   _articleArtifactOverride?: Json
   _articleFooterProfileOverride?: string

@@ -166,7 +166,7 @@ it('系列模板已经装上、规则还没有返回时再换账号失败，回�
 
 it.each(['article-previewed', 'article-restored'])('空首页不读取推荐卡片，收到 %s 时才恢复本篇卡片', async event => {
   await open()
-  const cards = ctl.moreArticles()!
+  const cards = ctl.mp()!.moreArticles()!
   expect(cards.view()).toHaveLength(0)
   window.dispatchEvent(new Event('fbif:more-articles-reset'))
   expect(cards.view()).toHaveLength(0)
@@ -343,11 +343,11 @@ it('系列模板加载中切到贴图时只装贴图，切回文章后装新账�
   const late = deferred<{ default: Template }>()
   getTemplate.mockReturnValueOnce(late.promise)
   ctl.switchAccount('foodtalks-series')
-  ctl.selectCarrier('sticker')
+  void ctl.mp()!.selectCarrier('sticker')
   await waitFor(() => expect(engine.switchTemplate.mock.calls.at(-1)?.[0].id).toBe('sticker'))
   late.resolve({ default: template('foodtalks-series') })
   await waitFor(() => expect(state().account?.id).toBe('foodtalks-series'))
   expect(engine.switchTemplate.mock.calls.map(([t]) => t.id)).not.toContain('foodtalks-series')
-  ctl.selectCarrier('article')
+  void ctl.mp()!.selectCarrier('article')
   await waitFor(() => expect(engine.switchTemplate.mock.calls.at(-1)?.[0].id).toBe('foodtalks-series'))
 })

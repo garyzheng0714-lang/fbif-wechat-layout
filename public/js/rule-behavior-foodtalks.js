@@ -18,6 +18,7 @@ import {
   FOOTER_SEGMENTS_DEFAULT,
   FOOTER_SEGMENT_ORDER_DEFAULT,
   FOOTER_PRESETS_DEFAULT,
+  SITE_FOOTER_ASSET_SCOPE,
 } from './footer-segments-defaults.js';
 import { resolveAssetRefs } from './asset-library.js';
 import { LIKE_PROMPT_RE, isNearTail, hasLinkRun } from './heading-detect.js';
@@ -845,7 +846,7 @@ export function applyFoodTalksBehavior(elems, config = {}, opts = {}) {
 //            缺省时降级到 FOOTER_SEGMENTS_DEFAULT。
 //   assetLibrary: 服务端 config.modules.asset_library，缺省时降级到 ASSET_LIBRARY_DEFAULT。
 // 勾选全 false / 缺省时返回空串。
-export function buildFooterHtml(enabledSegments, library, assetLibrary, scope = 'ft-default') {
+export function buildFooterHtml(enabledSegments, library, assetLibrary, scope = SITE_FOOTER_ASSET_SCOPE) {
   const seg = enabledSegments || {};
   const lib = library || {};
   const segments = (lib.segments && typeof lib.segments === 'object') ? lib.segments : FOOTER_SEGMENTS_DEFAULT;

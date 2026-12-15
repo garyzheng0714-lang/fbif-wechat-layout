@@ -12,6 +12,7 @@ const {
   migrateBlockOverride,
   loadBlockOverride,
   saveBlockOverride,
+  blockDisplayLabel,
 } = await import('../public/js/blocks/footer-panel.js');
 
 function seriesBottomBlocks() {
@@ -254,4 +255,23 @@ test('旧版前台存的整段显隐、排序和不可改块的字段一律剥�
   assert.equal('enabled' in notReady, false);
   assert.equal('order' in notReady, false);
   assert.deepEqual(notReady.overrides, legacy.overrides, '规则没就绪时不动块覆盖');
+});
+
+test('区块叫什么：后台原样块、编辑页合并后的块同一个叫法（红线 22）', () => {
+  const imageType = { label: '图片' };
+  const library = { assets: [
+    { id: 'qr', label: '加群二维码', scope: 'fbif' },
+    { id: 'other', label: '别的号的图', scope: 'wowfood' },
+  ] };
+  const raw = { type: 'image', display_name: '', fields: { image: '{{asset#qr}}' } };
+  const resolved = { id: 'qr_block', type: 'image', displayName: '', fields: { image: { value: '{{asset#qr}}', default: '' } } };
+  assert.equal(blockDisplayLabel(raw, imageType, library, 'fbif', 'qr_block'), '加群二维码');
+  assert.equal(blockDisplayLabel(resolved, imageType, library, 'fbif'), '加群二维码');
+  assert.equal(blockDisplayLabel(raw, imageType, library, 'wowfood', 'qr_block'), '图片', '别的号的素材不拿来起名');
+  assert.equal(blockDisplayLabel({ ...raw, display_name: '图片' }, imageType, library, 'fbif', 'qr_block'), '加群二维码', '和类型名一样的自定义名不算');
+  assert.equal(blockDisplayLabel({ ...raw, display_name: '我的二维码' }, imageType, library, 'fbif', 'qr_block'), '我的二维码');
+  assert.equal(blockDisplayLabel({ type: 'rich_html', display_name: '自定义内容', fields: {} }, { label: '自定义内容' }, library, 'ft-default', 'join_group'), '加入微信群', '页脚段用段名');
+  assert.equal(blockDisplayLabel({ type: 'text', fields: { title: '/ 更多文章 /' } }, { label: '文字' }, library, 'fbif', 'x'), '更多文章');
+  assert.equal(blockDisplayLabel({ type: 'text', fields: { intro_text: { value: '扫码加群' } } }, { label: '文字' }, library, 'fbif', 'x'), '扫码加群');
+  assert.equal(blockDisplayLabel({ type: 'spacer', display_name: '间距', fields: {} }, { label: '间距' }, library, 'fbif', 'spacer_1'), '间距');
 });

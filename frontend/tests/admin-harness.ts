@@ -22,6 +22,12 @@ export class Failure {
 }
 export const fail = (status: number, error = '出错了') => new Failure(status, error)
 
+/** 回一段不是 JSON 的原文（比如网关的错误页）：serve({'GET /api/x': rawReply(502, '<html>Bad Gateway</html>')})。 */
+export class RawReply {
+  constructor(readonly status: number, readonly text: string) {}
+}
+export const rawReply = (status: number, text: string) => new RawReply(status, text)
+
 /** 按 方法+路径 配回复；没配的一律 404。 */
 export function serve(table: Record<string, Reply>) {
   calls.length = 0
@@ -35,11 +41,12 @@ export function route(key: string, reply: Reply) {
 export const sent = (method: string, path: string) => calls.filter(c => c.method === method && c.url.split('?')[0] === path)
 
 // 还在路上的请求：测试看到请求发出就收尾时，回包和后续（通知编辑器、改状态）可能等到页面环境拆掉才跑，
-// 碰 window 就报错。每条测试收尾先等它们回来（故意挂着不回的最多等 2 秒）。
+// 碰 window 就报错。每条测试收尾先等它们回来（故意挂着不回的最多等 2 秒，之后不再等它，免得拖慢后面每一条）。
 const inflight = new Set<Promise<Response>>()
 afterEach(async () => {
   const pending = Promise.allSettled([...inflight])
   await Promise.race([pending, new Promise(resolve => setTimeout(resolve, 2000))])
+  inflight.clear()
   for (let i = 0; i < 3; i++) await new Promise(resolve => setTimeout(resolve, 0))
 })
 
@@ -58,6 +65,7 @@ async function respond(input: RequestInfo | URL, init: RequestInit): Promise<Res
   const key = `${method} ${url.split('?')[0]}`
   let status = 200
   let payload: unknown
+  let raw: string | null = null
   if (!(key in routes)) {
     status = 404
     payload = { error: `没配这个接口：${key}` }
@@ -67,9 +75,12 @@ async function respond(input: RequestInfo | URL, init: RequestInit): Promise<Res
     if (value instanceof Failure) {
       status = value.status
       payload = { error: value.error }
+    } else if (value instanceof RawReply) {
+      status = value.status
+      raw = value.text
     } else payload = value
   }
-  const text = payload === undefined ? '' : JSON.stringify(payload)
+  const text = raw ?? (payload === undefined ? '' : JSON.stringify(payload))
   return { ok: status >= 200 && status < 300, status, text: async () => text, json: async () => JSON.parse(text || '{}') } as Response
 }
 

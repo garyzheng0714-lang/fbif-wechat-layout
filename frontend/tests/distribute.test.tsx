@@ -4,22 +4,9 @@ import userEvent from '@testing-library/user-event'
 import { DistributePage } from '../src/distribute/DistributePage'
 import { charCount, counterState, coverChoices, coverReady, outcomeText, stillWorking, typedText } from '../src/distribute/rules'
 import type { DistributeView, Platform } from '../src/distribute/types'
+import { calls, fail, rawReply, route, serve as resetApi } from './admin-harness'
 
-// 页面只经 lib/api 调接口；把登录那层换成假的 fetch，接口路径、方法、请求体照实记下来。
-const calls: { url: string; method: string; body: unknown }[] = []
-let respond: (url: string, method: string, body: unknown) => Promise<{ status: number; body?: unknown }>
-
-vi.mock('../src/lib/auth', () => ({
-  authFetch: async (input: RequestInfo | URL, init: RequestInit = {}) => {
-    const url = String(input)
-    const method = init.method ?? 'GET'
-    const body = typeof init.body === 'string' ? JSON.parse(init.body) : init.body
-    calls.push({ url, method, body })
-    const result = await respond(url, method, body)
-    const text = result.body === undefined ? '' : typeof result.body === 'string' ? result.body : JSON.stringify(result.body)
-    return { ok: result.status >= 200 && result.status < 300, status: result.status, text: async () => text } as Response
-  },
-}))
+vi.mock('../src/lib/auth', async () => ({ authFetch: (await import('./admin-harness')).authFetch }))
 
 const DRAFT_URL = '/api/publish/jobs/196/external-distribution/draft?t=sig'
 const COVER_URL = '/api/publish/jobs/196/external-distribution/cover?t=sig'
@@ -57,8 +44,17 @@ function view(platforms: Platform[], job: Partial<DistributeView['job']> = {}): 
   return { job: { id: 196, title: LONG_TITLE, site_url: 'https://www.foodtalks.cn/news/1', ...job }, platforms }
 }
 
+// 这页只调读稿、改稿、传封面三个接口：都按同一个回答回，回什么看方法。
+function answer(reply: (method: string) => unknown) {
+  for (const job of [196, 198]) {
+    route(`GET /api/publish/jobs/${job}/external-distribution/draft`, () => reply('GET'))
+    route(`PUT /api/publish/jobs/${job}/external-distribution/draft`, () => reply('PUT'))
+  }
+  route('POST /api/publish/jobs/196/external-distribution/cover', () => reply('POST'))
+}
+
 function serve(current: DistributeView) {
-  respond = async () => ({ status: 200, body: current })
+  answer(() => current)
 }
 
 function show(search = '?job=196&t=sig') {
@@ -68,8 +64,8 @@ function show(search = '?job=196&t=sig') {
 const section = (name: string) => screen.getByRole('heading', { name }).closest('[data-account]') as HTMLElement
 
 beforeEach(() => {
-  calls.length = 0
-  respond = async () => ({ status: 200, body: view([]) })
+  resetApi({})
+  serve(view([]))
 })
 
 describe('读取', () => {
@@ -81,34 +77,34 @@ describe('读取', () => {
   })
 
   it('读取中显示加载', () => {
-    respond = () => new Promise(() => {})
+    answer(() => new Promise(() => {}))
     show()
     expect(screen.getByText('正在读取…')).toBeTruthy()
     expect(calls[0]).toMatchObject({ url: DRAFT_URL, method: 'GET' })
   })
 
   it('签名不对（403）：叫人从审核卡的链接打开，不给重试', async () => {
-    respond = async () => ({ status: 403, body: { error: 'forbidden' } })
+    answer(() => fail(403, 'forbidden'))
     show()
     expect(await screen.findByText('请从审核卡里的链接打开')).toBeTruthy()
     expect(screen.queryByRole('button', { name: '重新读取' })).toBeNull()
   })
 
   it('文章不存在（404）', async () => {
-    respond = async () => ({ status: 404, body: { error: 'not found' } })
+    answer(() => fail(404, 'not found'))
     show()
     expect(await screen.findByText('文章不存在')).toBeTruthy()
   })
 
   it('稿子本身不能外发：照服务端的话说，不给重试', async () => {
-    respond = async () => ({ status: 409, body: { error: '创新周报不外发' } })
+    answer(() => fail(409, '创新周报不外发'))
     show()
     expect(await screen.findByText('创新周报不外发')).toBeTruthy()
     expect(screen.queryByRole('button', { name: '重新读取' })).toBeNull()
   })
 
   it('连不上服务（断网、网关 502）：说连不上，点重新读取能接着打开', async () => {
-    respond = async () => ({ status: 502, body: '<html>Bad Gateway</html>' })
+    answer(() => rawReply(502, '<html>Bad Gateway</html>'))
     show()
     expect(await screen.findByText('连不上服务')).toBeTruthy()
     serve(view([platform()]))
@@ -201,7 +197,7 @@ describe('改稿', () => {
     await userEvent.click(await screen.findByRole('button', { name: '用这个' }))
     await userEvent.click(screen.getByRole('radio', { name: /1080×720/ }))
     const after = platform({ status: '同步中', tone: 'blue', editable: false, needs_fix: false, title: '老字号把茶做成零食，年营收1.4亿' })
-    respond = async (_url, method) => ({ status: 200, body: view([method === 'PUT' ? after : before]) })
+    answer(method => view([method === 'PUT' ? after : before]))
 
     await userEvent.click(screen.getByRole('button', { name: '保存并同步至头条号' }))
     const dialog = await screen.findByRole('alertdialog')
@@ -221,7 +217,7 @@ describe('改稿', () => {
     serve(view([platform({ title: '老字号把茶做成零食', title_issue: false, summary: '祇园辻利把茶做成零食。', summary_max: 40, cover_issue: undefined, cover: { url: 'https://img.example/big.jpg', width: 1080, height: 720 } })]))
     show()
     await screen.findByRole('textbox', { name: '摘要' })
-    respond = async (_url, method) => (method === 'PUT' ? { status: 409, body: { error: '这篇正在同步，等它出结果再改' } } : { status: 200, body: view([]) })
+    answer(method => (method === 'PUT' ? fail(409, '这篇正在同步，等它出结果再改') : view([])))
     await userEvent.click(screen.getByRole('button', { name: '保存并同步至头条号' }))
     await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '同步' }))
     expect(await screen.findByText('这篇正在同步，等它出结果再改')).toBeTruthy()
@@ -232,9 +228,9 @@ describe('改稿', () => {
     serve(view([platform({ title: '老字号把茶做成零食', title_issue: false, cover_issue: undefined })]))
     show()
     await screen.findByRole('textbox', { name: '标题' })
-    respond = async () => {
+    answer(() => {
       throw new TypeError('Failed to fetch')
-    }
+    })
     await userEvent.click(screen.getByRole('button', { name: '保存并同步至头条号' }))
     await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '同步' }))
     expect(await screen.findByText('连不上服务，没有保存，请稍后再试')).toBeTruthy()
@@ -261,10 +257,7 @@ describe('上传封面', () => {
     await userEvent.clear(title)
     await userEvent.type(title, '老字号把茶做成零食')
     const uploaded = { url: 'https://img.example/up.png', width: 1200, height: 800, uploaded: true }
-    respond = async (_url, method) => ({
-      status: 200,
-      body: view([method === 'POST' ? { ...before, status: '排队中', tone: 'blue', editable: false, needs_fix: false, title: '老字号把茶做成零食', cover: uploaded } : before]),
-    })
+    answer(method => view([method === 'POST' ? { ...before, status: '排队中', tone: 'blue', editable: false, needs_fix: false, title: '老字号把茶做成零食', cover: uploaded } : before]))
     const file = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'cover.png', { type: 'image/png' })
     fireEvent.change(fileInput(), { target: { files: [file] } })
 
@@ -293,7 +286,7 @@ describe('上传封面', () => {
     serve(view([platform()]))
     show()
     await screen.findByRole('textbox', { name: '标题' })
-    respond = async () => ({ status: 400, body: { error: '这张图 300×200，头条号封面至少 452×352' } })
+    answer(() => fail(400, '这张图 300×200，头条号封面至少 452×352'))
     fireEvent.change(fileInput(), { target: { files: [new File(['x'], 'small.png', { type: 'image/png' })] } })
     expect(await screen.findByText('这张图 300×200，头条号封面至少 452×352')).toBeTruthy()
   })
@@ -304,7 +297,7 @@ it('还在发布中就隔 4 秒再取一次，出结果后不再取', async () =
   const busy = platform({ account: 'rec_tx', name: '腾讯号', status: '发布中', tone: 'blue', editable: false, needs_fix: false })
   const done = { ...busy, status: '已发布', tone: 'green', url: 'https://new.qq.com/1' }
   let gets = 0
-  respond = async () => ({ status: 200, body: view([++gets >= 2 ? done : busy]) })
+  answer(() => view([++gets >= 2 ? done : busy]))
   show()
   expect(await screen.findByText('发布中')).toBeTruthy()
   const first = gets

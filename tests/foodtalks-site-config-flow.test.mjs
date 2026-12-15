@@ -142,10 +142,9 @@ test('engine.js: 更多文章刷新必须沿用当前文章的底部可见性状
 
   assert.ok(template.footerCalls.length > 0, '刷新更多文章应重新取本篇底部');
   const call = template.footerCalls.at(-1);
-  assert.deepEqual(call.footerVisibilityOverride, hidden, '刷新更多文章应带本篇 footerVisibilityOverride');
+  assert.deepEqual(call.context.overrides.footerVisibility, hidden, '刷新更多文章应带本篇底部显隐');
   assert.deepEqual(call.articleMeta, articleMeta, '刷新更多文章应带本篇 articleMeta');
-  assert.ok(Object.prototype.hasOwnProperty.call(call, 'bottomBlocksOverride'), '刷新更多文章应带本篇 bottomBlocksOverride');
-  assert.deepEqual(call.bottomBlocksOverride, editor.api.getArticleSession().bottomBlocksOverride);
+  assert.deepEqual(call.context.overrides.bottomBlocks, editor.api.getArticleSession().bottomBlocksOverride, '刷新更多文章应带本篇底部区块覆盖');
 });
 
 test('editor-session.js: 读取本地底部覆盖时必须迁移旧结构覆盖', async () => {

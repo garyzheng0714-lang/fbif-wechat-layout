@@ -56,6 +56,7 @@ function RulesEditor({ k, doc, accountID, accountName, s, switchAccount: switchS
           children: (
             <FooterLibrary
               k={k}
+              scope={k.SITE_FOOTER_ASSET_SCOPE}
               footer={s.working.footer}
               original={footerFromPreset(k, s.selected)}
               assetLibrary={s.working.assets}
@@ -68,8 +69,11 @@ function RulesEditor({ k, doc, accountID, accountName, s, switchAccount: switchS
           label: '文章默认方案',
           children: (
             <AuthorProfiles
+              k={k}
               module={s.working.articleFooterDefaults}
               bottomBlocks={s.working.bottomBlocks}
+              scope={accountID}
+              assetLibrary={s.working.assets}
               onChange={articleFooterDefaults => s.update({ articleFooterDefaults })}
             />
           ),

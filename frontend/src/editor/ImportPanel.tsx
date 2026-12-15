@@ -14,6 +14,7 @@ export function ImportPanel({ ctl, state, channel }: Props) {
   const chrome = state.chrome!
   const progress = chrome.progress
   const site = channel === 'ft' ? state.site : null
+  const mp = ctl.mp()
   const collapsed = !!site?.collapsed && !!site.imported
   // 图片没传上去：红色提示，重试键在顶栏（红线 4）。这时再报错（比如复制被挡）说的是同一件事，
   // 合成一条：刚才的报错当标题，传图失败和重试去处写在下面（真用检查 2026-12-10：两个红框叠着）。
@@ -83,15 +84,16 @@ export function ImportPanel({ ctl, state, channel }: Props) {
         />
       )}
       {chrome.status && !uploadFailed && <div className="ed-status">{chrome.status}</div>}
-      {state.bottom && <BottomPanel ctl={ctl} view={state.bottom} />}
-      {state.check && <CheckCard ctl={ctl} check={state.check} />}
+      {mp && state.mp?.bottom && <BottomPanel mp={mp} view={state.mp.bottom} />}
+      {mp && state.mp?.check && <CheckCard mp={mp} check={state.mp.check} />}
       {site && <SitePanels ctl={ctl} view={site} />}
     </div>
   )
 }
 
 // 第一行：单层账号菜单（红线 2），公众号编辑器右边是「文章 | 贴图」载体开关（红线 48）。
-function AccountRow({ ctl, state, channel }: Props) {
+function AccountRow({ ctl, state }: Props) {
+  const mp = ctl.mp()
   const wechatIcon = useMemo(() => {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="#08A128" d="${ctl.wechatIconPath()}"/></svg>`
     return `data:image/svg+xml,${encodeURIComponent(svg)}`
@@ -117,9 +119,9 @@ function AccountRow({ ctl, state, channel }: Props) {
         disabled={state.switching}
         onChange={id => ctl.switchAccount(id)}
       />
-      {channel === 'mp' && state.carrier && (
-        <RadioGroup type="button" value={state.carrier} onChange={ctl.selectCarrier}>
-          {state.carrierOptions.map(option => (
+      {mp && state.mp?.carrier && (
+        <RadioGroup type="button" value={state.mp.carrier} onChange={value => void mp.selectCarrier(value)}>
+          {state.mp.carrierOptions.map(option => (
             <Radio key={option.value} value={option.value}>
               {option.label}
             </Radio>

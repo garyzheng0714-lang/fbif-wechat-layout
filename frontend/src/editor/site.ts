@@ -1,5 +1,4 @@
-import { assetIdOf, assetRef, type AssetOption } from '../lib/assets'
-import { segmentLabel } from '../lib/footer-segments'
+import { ASSET_ID_TOKEN, assetIdOf, assetRef, type AssetOption } from '../lib/assets'
 import type { Json } from '../lib/kernel-bridge'
 import { isObj } from '../lib/json'
 import type { EditorKernel, EngineApi, RulePack } from './kernel'
@@ -13,8 +12,6 @@ export const SITE_TAG_MAX = 24
 export const SITE_TAGS_MAX = 12
 /** 没填标签时预览里摆的样子。 */
 export const SITE_DEFAULT_TAGS = ['标签1', '标签2', '标签3']
-/** 素材库里的图按 FoodTalks 网站这一组取（两个 FoodTalks 账号的模板都按它取）。 */
-const ASSET_SCOPE = 'ft-default'
 const ASSET_TOKEN = /\{\{asset(?:#|:)[a-z0-9_-]+\}\}/i
 const BD_CARD_ID = /^ftss_bd_[a-z0-9_-]+$/i
 
@@ -188,13 +185,10 @@ export function createSiteEditor(deps: SiteDeps) {
   const modules = (): Json => k.ruleModulesOf(deps.activeConfig()) || {}
   const footerLib = (): Json => (isObj(modules().fbif_footer) ? modules().fbif_footer : {})
   const assetLib = (): Json => (isObj(modules().asset_library) ? modules().asset_library : {})
-  const assets = (): Json[] => (Array.isArray(assetLib().assets) ? assetLib().assets : [])
+  const assets = (): Json[] => k.normalizeAssets(assetLib())
   const hasFooterLib = () => Object.keys(footerLib()).length > 0
   const editable = () => deps.ruleReady() && hasFooterLib()
-  const inScope = (asset: Json) => {
-    const scope = String(asset?.scope || 'global').trim() || 'global'
-    return scope === 'global' || scope === ASSET_SCOPE
-  }
+  const inScope = (asset: Json) => k.assetAllowedInScope(asset, k.SITE_FOOTER_ASSET_SCOPE)
   const assetOption = (asset: Json): AssetOption => ({ id: String(asset.id), label: String(asset.label || asset.id), thumb: k.siteURL(asset.url) })
 
   function defaultLines(key: string): string[] {
@@ -225,7 +219,7 @@ export function createSiteEditor(deps: SiteDeps) {
     })
   }
 
-  const defaultBdCardAssetID = () => assetIdOf(linesOf(footerLib().segments?.bd_card).join('\n').match(/\{\{asset#[a-z0-9_-]+\}\}/i)?.[0])
+  const defaultBdCardAssetID = () => assetIdOf(linesOf(footerLib().segments?.bd_card).join('\n').match(ASSET_ID_TOKEN)?.[0])
 
   // 本篇手改套进页脚库（换图、换 BD 名片）；没手改原样返回。
   function applyArticleOverrides(lib: Json): Json {
@@ -236,7 +230,7 @@ export function createSiteEditor(deps: SiteDeps) {
     const entry = segments?.bd_card
     const bdLines = Array.isArray(entry) ? entry : isObj(entry) && Array.isArray(entry.html_lines) ? entry.html_lines : null
     if (bdCardAssetID && bdLines) {
-      const lines = bdLines.map((line: string) => String(line || '').replace(/\{\{asset#[a-z0-9_-]+\}\}/i, assetRef(bdCardAssetID)))
+      const lines = bdLines.map((line: string) => String(line || '').replace(ASSET_ID_TOKEN, assetRef(bdCardAssetID)))
       next.bd_card = Array.isArray(entry) ? lines : { ...entry, html_lines: lines }
       changed = true
     }
@@ -268,7 +262,7 @@ export function createSiteEditor(deps: SiteDeps) {
   // ---- 页面状态 ----
 
   function segmentView(key: string, p: Panel): SiteSegmentView {
-    const view: SiteSegmentView = { key, label: segmentLabel(key), checked: !!p.segments[key], image: null, bdCard: null }
+    const view: SiteSegmentView = { key, label: k.segmentLabel(key), checked: !!p.segments[key], image: null, bdCard: null }
     if (key === 'bd_card') {
       const options = bdCardAssets(p.order)
       if (bdCardAssetID && !options.some(asset => asset.id === bdCardAssetID)) bdCardAssetID = ''
@@ -284,7 +278,7 @@ export function createSiteEditor(deps: SiteDeps) {
     const asset = assetForToken(token)
     view.image = {
       value: asset ? assetRef(String(asset.id)) : token,
-      thumb: k.resolveAssetThumb(token, assetLib(), ASSET_SCOPE),
+      thumb: k.resolveAssetThumb(token, assetLib(), k.SITE_FOOTER_ASSET_SCOPE),
       overridden: Array.isArray(fields[key]?.html_lines),
     }
     return view

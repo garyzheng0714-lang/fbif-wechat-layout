@@ -20,10 +20,13 @@ export interface BuildInfo {
   isDev: boolean
 }
 
-export const BASE = (() => {
-  const href = document.querySelector('base[href]')?.getAttribute('href') || ''
+// 页面挂在哪段路径下：和内核 site-base.js readBase 同一个认法。取内核得先知道它，所以这边自己读一份（tests/kernel-preload.test.ts 对着考）。
+export function readBase(doc: Pick<Document, 'querySelector'>): string {
+  const href = doc.querySelector('base[href]')?.getAttribute('href') || ''
   return href.startsWith('/') && href.endsWith('/') ? href : '/'
-})()
+}
+
+export const BASE = readBase(document)
 
 /** 站内地址：path 不以 / 开头（api/auth/me），根上是 /api/auth/me，挂在 /layout/ 下是 /layout/api/auth/me。 */
 export function sitePath(path: string): string {

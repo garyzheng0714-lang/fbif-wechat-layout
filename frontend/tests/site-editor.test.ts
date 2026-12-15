@@ -10,7 +10,6 @@ import {
 } from '../src/editor/site'
 import { dropSlot, dropTarget } from '../src/editor/drag'
 import { assetIdOf, assetRef } from '../src/lib/assets'
-import { hasSegmentLabel, segmentLabel } from '../src/lib/footer-segments'
 import type { EditorKernel, RulePack } from '../src/editor/kernel'
 import { kernelFromPublic } from './admin-harness'
 
@@ -52,7 +51,7 @@ let deps: SiteDeps & { sync: ReturnType<typeof vi.fn>; engine: () => { setArticl
 const repost = vi.fn(async () => true)
 
 async function siteKernel(): Promise<EditorKernel> {
-  const paths = ['engine-config.js', 'editor-shell.js', 'site-footer-state.js', 'blocks/block-merge.js', 'blocks/asset-picker.js', 'site-base.js']
+  const paths = ['engine-config.js', 'editor-shell.js', 'site-footer-state.js', 'blocks/block-merge.js', 'blocks/asset-picker.js', 'asset-library.js', 'footer-segments-defaults.js', 'site-base.js']
   return Object.assign({}, ...(await Promise.all(paths.map(path => kernelFromPublic<object>(path))))) as EditorKernel
 }
 
@@ -172,14 +171,21 @@ describe('拖尾的纯规则', () => {
     expect(dropTarget(1, 2)).toBeNull()
   })
 
-  it('素材引用和段名共用一份', () => {
+  it('素材引用和段名共用一份', async () => {
     expect(assetIdOf(' {{asset#ft_logo}} ')).toBe('ft_logo')
     expect(assetIdOf('https://x/y.png')).toBe('')
     expect(assetRef('ft_logo')).toBe('{{asset#ft_logo}}')
     expect(assetRef('')).toBe('')
-    expect(segmentLabel('join_group')).toBe('加入微信群')
-    expect(segmentLabel('custom_x')).toBe('custom_x')
-    expect(hasSegmentLabel('bd_card')).toBe(true)
+    // 页面这份写法和内核 asset-library.js 那份逐个对上
+    const kernelAssets = await kernelFromPublic<{ assetIdOf(value: unknown): string; assetRef(id: string): string }>('asset-library.js')
+    for (const value of [' {{asset#ft_logo}} ', '{{ASSET#Ft-Logo_2}}', '{{asset:logo}}', '{{asset#a}} x', 'https://x/y.png', '', null]) {
+      expect(assetIdOf(value)).toBe(kernelAssets.assetIdOf(value))
+    }
+    for (const id of ['ft_logo', '']) expect(assetRef(id)).toBe(kernelAssets.assetRef(id))
+    const segments = await kernelFromPublic<{ segmentLabel(key: string): string; hasSegmentLabel(key: string): boolean }>('footer-segments-defaults.js')
+    expect(segments.segmentLabel('join_group')).toBe('加入微信群')
+    expect(segments.segmentLabel('custom_x')).toBe('custom_x')
+    expect(segments.hasSegmentLabel('bd_card')).toBe(true)
   })
 })
 

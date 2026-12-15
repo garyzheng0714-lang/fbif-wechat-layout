@@ -25,6 +25,8 @@ export const EDITOR_KERNEL = [
   'site-footer-state.js',
   'blocks/block-merge.js',
   'blocks/asset-picker.js',
+  'asset-library.js',
+  'footer-segments-defaults.js',
   'site-base.js',
   'editor-session.js',
 ] as const
@@ -34,6 +36,8 @@ export const ADMIN_KERNEL = [
   'rule-packs/registry.js',
   'blocks/block-registry.gen.js',
   'blocks/asset-picker.js',
+  'blocks/footer-panel.js',
+  'asset-library.js',
   'blocks/asset-upload.js',
   'more-articles-config.js',
   'more-articles-meta.js',

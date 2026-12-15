@@ -6,7 +6,7 @@
 
 export const BASE = readBase(globalThis.document);
 
-function readBase(documentRef) {
+export function readBase(documentRef) {
   const href = documentRef?.querySelector?.('base[href]')?.getAttribute('href') || '';
   return href.startsWith('/') && href.endsWith('/') ? href : '/';
 }

@@ -5,12 +5,13 @@ import { CopyActions } from '../src/editor/CopyActions'
 import { ImportPanel } from '../src/editor/ImportPanel'
 import { MoreArticles } from '../src/editor/MoreArticles'
 import type { EditorController, EditorState } from '../src/editor/controller'
+import type { MpEditor } from '../src/editor/mp'
 
 const copy = { tone: 'idle', label: '复制全文' }
 const chrome = (view = 'article') => ({ view, copy, copying: false, retry: { visible: false, busy: false }, formats: ['.docx'], progress: { visible: false }, input: { text: '', links: [] } })
 const stateWith = (patch: Record<string, unknown>) =>
   ({ chrome: chrome(), rule: { state: 'resolved', message: '' }, pasteTargets: [], accounts: [], feishu: { capable: true }, ...patch }) as unknown as EditorState
-const ctl = { copy: vi.fn(), copyHtml: vi.fn(), wechatIconPath: () => '' } as unknown as EditorController
+const ctl = { copy: vi.fn(), copyHtml: vi.fn(), wechatIconPath: () => '', mp: () => null } as unknown as EditorController
 
 // 回归：新界面规则没取回时复制键照样能点（rule-readiness.js 写的是先锁住）。服务端没确认的规则不许出成品。
 describe('复制键跟着规则就绪锁住', () => {
@@ -91,8 +92,7 @@ it('添加更多文章：新卡只在链接框里说一次贴什么，光标直�
     add: () => { cards = [...cards, card(cards.length)]; listeners.forEach(fn => fn()) },
     setUrl: vi.fn(), fetchNow: vi.fn(),
   }
-  const withCards = { ...ctl, moreArticles: () => editor } as unknown as EditorController
-  render(<MoreArticles ctl={withCards} />)
+  render(<MoreArticles mp={{ moreArticles: () => editor } as unknown as MpEditor} />)
   expect(screen.queryByText('粘贴文章链接自动抓取')).toBeNull()
   expect(document.activeElement?.tagName).not.toBe('INPUT')
   await user.click(screen.getByRole('button', { name: '添加更多文章' }))
@@ -111,7 +111,7 @@ it('点删除弹出二次确认时，按钮上的提示收起来', async () => {
     view: () => cards,
     remove, setUrl: vi.fn(), fetchNow: vi.fn(), add: vi.fn(),
   }
-  render(<MoreArticles ctl={{ ...ctl, moreArticles: () => editor } as unknown as EditorController} />)
+  render(<MoreArticles mp={{ moreArticles: () => editor } as unknown as MpEditor} />)
   const del = screen.getByRole('button', { name: '删除这张卡片' })
   await user.hover(del)
   expect(await screen.findByRole('tooltip')).toBeTruthy()

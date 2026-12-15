@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { ArrowRight, CircleCheck } from 'lucide-react'
 import { Button, Card, Collapse, ListItem, Loading, Tag } from 'lark-design'
-import type { EditorController } from './controller'
 import type { CheckIssue, CheckState } from './kernel'
+import type { MpEditor } from './mp'
 
 // 「AI 校对」卡（红线 49）：排好自动查，点一条在预览里标出来；改法要人点，不自动套用。
-export function CheckCard({ ctl, check }: { ctl: EditorController; check: CheckState }) {
+export function CheckCard({ mp, check }: { mp: MpEditor; check: CheckState }) {
   const [notesOpen, setNotesOpen] = useState(false)
   const working = check.status === 'checking' || check.status === 'verifying'
   const clean = check.status === 'done' && !check.fixes.length && !check.issues.length
@@ -15,7 +15,7 @@ export function CheckCard({ ctl, check }: { ctl: EditorController; check: CheckS
         <span className="ed-card-title">AI 校对</span>
         {working && <Loading size="sm" direction="horizontal" tip={check.status === 'verifying' ? '正在复核改法' : '正在通读全文，约 3 分钟'} />}
         {check.status === 'failed' && (
-          <Button size="sm" variant="outlined" onClick={ctl.check.retry}>
+          <Button size="sm" variant="outlined" onClick={mp.check.retry}>
             重试
           </Button>
         )}
@@ -25,7 +25,7 @@ export function CheckCard({ ctl, check }: { ctl: EditorController; check: CheckS
           </Tag>
         )}
         {!working && check.openCount > 1 && (
-          <Button size="sm" variant="filled" color="primary" disabled={check.busy} onClick={ctl.check.fixAll}>
+          <Button size="sm" variant="filled" color="primary" disabled={check.busy} onClick={mp.check.fixAll}>
             全部改正
           </Button>
         )}
@@ -42,15 +42,15 @@ export function CheckCard({ ctl, check }: { ctl: EditorController; check: CheckS
               </span>
             }
             description={<Evidence text={fix.evidence} mark={fix.wrong} />}
-            onClick={() => ctl.check.show('fixes', i)}
+            onClick={() => mp.check.show('fixes', i)}
           />
           {fix.done ? (
-            <Button size="sm" variant="outlined" disabled={check.busy} onClick={() => ctl.check.undo(i)}>
+            <Button size="sm" variant="outlined" disabled={check.busy} onClick={() => mp.check.undo(i)}>
               撤销
             </Button>
           ) : (
             fix.fixable && (
-              <Button size="sm" variant="outlined" color="primary" disabled={check.busy} onClick={() => ctl.check.fix(i)}>
+              <Button size="sm" variant="outlined" color="primary" disabled={check.busy} onClick={() => mp.check.fix(i)}>
                 改正
               </Button>
             )
@@ -58,7 +58,7 @@ export function CheckCard({ ctl, check }: { ctl: EditorController; check: CheckS
         </div>
       ))}
       {check.issues.map((issue, i) => (
-        <IssueRow key={`i${i}`} issue={issue} onShow={() => ctl.check.show('issues', i)} />
+        <IssueRow key={`i${i}`} issue={issue} onShow={() => mp.check.show('issues', i)} />
       ))}
       {check.notes.length > 0 && (
         <Collapse
@@ -67,13 +67,13 @@ export function CheckCard({ ctl, check }: { ctl: EditorController; check: CheckS
           onChange={keys => {
             const open = keys.includes('notes')
             setNotesOpen(open)
-            ctl.check.setNotesOpen(open)
+            mp.check.setNotesOpen(open)
           }}
           items={[
             {
               key: 'notes',
               header: `待核 ${check.notes.length} 条`,
-              content: check.notes.map((note, i) => <IssueRow key={`n${i}`} issue={note} onShow={() => ctl.check.show('notes', i)} />),
+              content: check.notes.map((note, i) => <IssueRow key={`n${i}`} issue={note} onShow={() => mp.check.show('notes', i)} />),
             },
           ]}
         />

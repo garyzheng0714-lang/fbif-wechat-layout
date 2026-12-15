@@ -146,15 +146,11 @@ export async function loadLayoutEngine({ publicDir, fetchRules, origin, build = 
   // 建这一篇的 RenderContext（新开一篇：本机没存过底部区块覆盖，即 {}）。
   async function openAccount(pack, { hideMoreArticles }) {
     storage = memoryStorage();
-    window._activeRulePack = pack;
-    window._activeConfig = undefined;
     const loaded = await loadActiveRulePreset(pack.id);
     if (loaded.source !== 'server') {
       throw new LayoutError('rules_unavailable', '读不到这个账号的排版规则：' + (loaded.error || '规则服务没回'), 503);
     }
     const rawRule = activeRuleState(loaded.preset.config, loaded.preset);
-    // 公众号模板还读页面全局；layout() 逐篇排队，同一时刻只排一篇。
-    window._activeConfig = rawRule;
     const flat = engineFlatConfig(pack.channel, rawRule.config, rawRule.preset || {});
     const behavior = rawRule.behavior || {};
     let engineConfig;

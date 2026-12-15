@@ -18,6 +18,8 @@ import {
 } from '../article-footer-defaults.js';
 import { getBlockType } from './block-registry.gen.js';
 import { resolveAssetThumb } from './asset-picker.js';
+import { assetAllowedInScope, assetIdOf, assetRef, normalizeAssets } from '../asset-library.js';
+import { hasSegmentLabel, segmentLabel } from '../footer-segments-defaults.js';
 
 function isObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
 
@@ -131,28 +133,28 @@ function hasRenderableFooter(module) {
     && Object.values(layer.blocks).some(block => isObj(block) && block.type !== 'spacer'));
 }
 
-function assetsOf(library) {
-  if (Array.isArray(library)) return library;
-  return isObj(library) && Array.isArray(library.assets) ? library.assets : [];
-}
-
-function assetLabel(block, assetLibrary, accountId) {
-  const ref = block && block.fields && block.fields.image && block.fields.image.value;
-  const m = /^\{\{asset#([a-z0-9_-]+)\}\}$/i.exec(String(ref == null ? '' : ref).trim());
-  if (!m) return '';
-  const asset = assetsOf(assetLibrary).find(a => a && a.id === m[1] && ((a.scope || 'global') === 'global' || a.scope === accountId));
-  return asset ? String(asset.label || '').trim() : '';
-}
-
-// 模块的名字：自定义名 > 标题字段 > 上方说明 > 素材名 > 类型名。
-export function blockDisplayLabel(block, type, assetLibrary, accountId) {
+// 区块叫什么（编辑页底部区域、后台「页脚默认结构」「文章默认方案」同一个叫法，红线 22）：
+// 自定义名（和类型名一样的不算）> 页脚段名 > 标题 > 上方说明、图注 > 所用素材的名字 > 自定义名 > 类型名。
+// 规则里的原样块（fields.title 是字）和合并后的块（fields.title.value）都认；blockID 缺省取 block.id。
+export function blockDisplayLabel(block, type, assetLibrary, scope, blockID) {
   const custom = String(block && (block.displayName || block.display_name) || '').trim();
-  if (custom) return custom;
-  const title = block && block.fields && block.fields.title && block.fields.title.value;
-  if (typeof title === 'string' && title.replace(/^[\s/]+|[\s/]+$/g, '').trim()) return title.replace(/^[\s/]+|[\s/]+$/g, '').trim();
-  const intro = block && block.fields && block.fields.intro_text && block.fields.intro_text.value;
-  if (typeof intro === 'string' && intro.trim()) return intro.trim();
-  return assetLabel(block, assetLibrary, accountId) || (type && type.label) || (block && block.type) || '';
+  const typeLabel = type && type.label;
+  if (custom && custom !== String(typeLabel || '').trim()) return custom;
+  const id = blockID == null ? block && block.id : blockID;
+  if (hasSegmentLabel(id)) return segmentLabel(id);
+  const field = key => {
+    const f = block && isObj(block.fields) ? block.fields[key] : undefined;
+    return isObj(f) ? f.value : f;
+  };
+  const rawTitle = field('title');
+  const title = typeof rawTitle === 'string' ? rawTitle.replace(/^[\s/]+|[\s/]+$/g, '').trim() : '';
+  if (title) return title;
+  const intro = String(field('intro_text') || field('caption') || '').trim();
+  if (intro) return intro;
+  const assetID = assetIdOf(field('image'));
+  const asset = assetID && normalizeAssets(assetLibrary).find(a => a.id === assetID && assetAllowedInScope(a, scope));
+  if (asset) return String(asset.label || '').trim();
+  return custom || typeLabel || (block && block.type) || '';
 }
 
 // footerPanelView：面板此刻该显示的全部内容。
@@ -235,9 +237,9 @@ export function footerPanelView({
 
   // 换图下拉里的素材：通用的和本账号的。
   const assets = images.length
-    ? assetsOf(assetLibrary)
-      .filter(a => isObj(a) && a.url && ((a.scope || 'global') === 'global' || a.scope === accountId))
-      .map(a => ({ id: a.id, label: String(a.label || a.id), thumb: resolveAssetThumb('{{asset#' + a.id + '}}', assetLibrary, accountId) }))
+    ? normalizeAssets(assetLibrary)
+      .filter(a => a.url && assetAllowedInScope(a, accountId))
+      .map(a => ({ id: a.id, label: String(a.label || a.id), thumb: resolveAssetThumb(assetRef(a.id), assetLibrary, accountId) }))
     : [];
 
   return {
