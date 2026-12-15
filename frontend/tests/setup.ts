@@ -1,6 +1,9 @@
-import {afterEach, vi} from 'vitest';
+import {afterAll, afterEach, vi} from 'vitest';
 import {cleanup} from '@testing-library/react';
 afterEach(()=>{cleanup();vi.useRealTimers();});
+// 提示条（openToast）挂在自己的根上，3 秒后靠计时自己收起，cleanup 收不到它。文件跑完先等它收完：
+// 不等的话页面环境拆掉后计时才到，React 碰 window 报错，整轮检查算失败（2026-12-15 发版被拦）。
+afterAll(async()=>{const until=Date.now()+5000;while(document.querySelector('.lark-msg-manager')&&Date.now()<until)await new Promise(resolve=>setTimeout(resolve,50));});
 // Reduced motion: Fluid's springs then settle at once.
 const warn=console.warn.bind(console);
 console.warn=(...args:unknown[])=>{if(!String(args[0]).includes('Reduced Motion enabled'))warn(...args);};
