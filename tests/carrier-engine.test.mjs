@@ -3,7 +3,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { openEditor, loadTemplate, clipboard, settle, PASTE_TAIL } from './helpers/editor-host.mjs';
+import { openEditor, loadTemplate, clipboard, settle, waitFor, PASTE_TAIL } from './helpers/editor-host.mjs';
 
 const SAMPLE = '“这是啥？”\n\n“马冬莓。”\n\n……行了，别问了。\n\n大九酿造展位：3C馆 K30（3楼，「马冬莓」等你！）';
 const STICKER_HTML = '<p>“这是啥？”<br><br>“马冬莓。”<br><br>……行了，别问了。<br><br>大九酿造展位：3C馆 K30（3楼，「马冬莓」等你！）</p>';
@@ -11,9 +11,12 @@ const fbif = await loadTemplate('fbif');
 const sticker = await loadTemplate('sticker');
 const quiet = console.log;
 
+// 粘贴不等排完就返回；等这篇上屏（article-session-activated），别按固定毫秒猜，机器忙时会没排完就往下查。
 async function pasteArticle(editor) {
+  const activated = () => editor.events.filter(event => event.name === 'fbif:article-session-activated').length;
+  const before = activated();
   editor.api.handleText(SAMPLE);
-  await settle(300);
+  await waitFor(() => activated() > before, { message: '粘贴后没排完' });
   assert.match(editor.contentArea.innerHTML, /马冬莓/);
 }
 
