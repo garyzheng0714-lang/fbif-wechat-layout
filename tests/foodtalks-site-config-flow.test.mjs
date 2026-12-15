@@ -32,16 +32,16 @@ test('engine.js: all process call sites pass config through the unified renderer
   }
 });
 
-test('engine.js: 当前文章由统一 session 激活，重排不直接 showPreview', async () => {
+test('editor-session.js: 当前文章由统一 session 激活，重排不直接 showPreview', async () => {
   // WHY：底部名片、正文页脚、复制层不能各自维护状态。当前文章必须由一个 session 统一激活，
   // 否则规则晚到时会出现左侧有名片、正文底部没有名片的分裂状态。
   const src = await readFile(
-    new URL('../public/js/engine.js', import.meta.url),
+    new URL('../public/js/editor-session.js', import.meta.url),
     'utf8'
   );
-  assert.match(src, /let _articleSession = null/, 'engine 应维护当前文章 session');
-  assert.match(src, /async function buildArticleSession/, 'engine 应集中构建文章 session');
-  assert.match(src, /function activateArticleSession/, 'engine 应集中激活当前文章');
+  assert.match(src, /let _articleSession = null/, '编辑器应维护当前文章 session');
+  assert.match(src, /async function buildArticleSession/, '编辑器应集中构建文章 session');
+  assert.match(src, /function activateArticleSession/, '编辑器应集中激活当前文章');
   const rerender = src.slice(src.indexOf('async function _engineRerender'));
   assert.match(rerender, /buildArticleSession\(renderInput, result/, '重排应用本次固定输入重建 session');
   // 允许带第二参数：重排会把已解码的图片节点透传给激活，避免重排时图片闪一下。
@@ -49,14 +49,14 @@ test('engine.js: 当前文章由统一 session 激活，重排不直接 showPrev
   assert.doesNotMatch(src, /showBatchList|_batchResults|batch-upload/, '单篇产品不得保留不可达的批量队列');
 });
 
-test('engine.js: 上传前等待当前规则加载，避免 FoodTalks 底部区块漏渲', async () => {
+test('editor-session.js: 上传前等待当前规则加载，避免 FoodTalks 底部区块漏渲', async () => {
   // WHY：用户打开页面后立刻上传时，/api/rules/active 可能还没回来；若不等待，正文会按
   // 无 bottom_blocks 的临时配置生成，左侧有名片但正文底部没有名片。
   const src = await readFile(
-    new URL('../public/js/engine.js', import.meta.url),
+    new URL('../public/js/editor-session.js', import.meta.url),
     'utf8'
   );
-  assert.match(src, /function\s+waitForActiveRuleConfigReady/, 'engine 必须有规则 ready 等待');
+  assert.match(src, /function\s+waitForActiveRuleConfigReady/, '编辑器必须有规则 ready 等待');
   assert.ok((src.match(/await waitForActiveRuleConfigReady\(/g) || []).length >= 2, '单篇/blocks 两条上传路径都要等待规则 ready');
   assert.match(
     src,
@@ -74,16 +74,16 @@ test('engine.js: 上传前等待当前规则加载，避免 FoodTalks 底部区�
   assert.match(src, /_engineRerender\(\{ autofillAuthorCard: true \}\)/, '规则晚到补渲才允许重新自动补作者名片');
 });
 
-test('engine.js/templates: 底部区块渲染读取 session override，而不是碰运气读全局', async () => {
+test('editor-session.js/templates: 底部区块渲染读取 session override，而不是碰运气读全局', async () => {
   // WHY：作者名片 override 只有进入当前文章 session 后才持久化；页脚构建必须显式使用该 session
   // 的 override，否则新稿第一次渲染会仍按旧全局值输出，正文底部漏名片。
-  const engine = await readFile(
-    new URL('../public/js/engine.js', import.meta.url),
+  const session = await readFile(
+    new URL('../public/js/editor-session.js', import.meta.url),
     'utf8'
   );
-  assert.match(engine, /bottomBlocksOverride: bottomBlocksState\.override/, 'session 应保存本篇底部 override');
+  assert.match(session, /bottomBlocksOverride: bottomBlocksState\.override/, 'session 应保存本篇底部 override');
   assert.match(
-    engine,
+    session,
     /loadBaseFooterHtml\(\{\s*isRepost,\s*bottomBlocksOverride: bottomBlocksState\.override,/,
     '构建页脚时应传入本篇 override'
   );
@@ -108,8 +108,8 @@ test('engine.js: 本篇隐藏底部区域时不得 fallback 到旧 footer.html',
     'utf8'
   );
   const loadBaseFooter = engine.slice(
-    engine.indexOf('async function loadBaseFooterHtml'),
-    engine.indexOf('// Module-level flag')
+    engine.indexOf('function templateBottomFooter'),
+    engine.indexOf('export async function loadBaseFooterHtml')
   );
   assert.match(loadBaseFooter, /res && typeof res === 'object'/, '模板返回对象时应视为已接管 footer');
   assert.match(loadBaseFooter, /html:\s*res\.html == null \? '' : String\(res\.html\)/, '对象返回的空 html 应被保留为空字符串');
@@ -167,11 +167,14 @@ test('engine.js: 读取本地底部覆盖时必须迁移旧结构覆盖', async 
   assert.match(engine, /function\s+frontendEditableBlockIDs/, '迁移必须基于当前 bottom_blocks 的 frontend_editable 块集合');
 });
 
-test('engine.js: bottom_blocks 启用时不再被旧 footer_enabled 隐藏', async () => {
+test('engine.js/editor-session.js: bottom_blocks 启用时不再被旧 footer_enabled 隐藏', async () => {
   // WHY：FoodTalks 系列的名片/BD/群二维码属于 modules.bottom_blocks，
   // 旧的隐藏 footer_enabled=false 只应用于静态 footer.html，不能把新版底部区块整段关掉。
   const engine = await readFile(
     new URL('../public/js/engine.js', import.meta.url),
+    'utf8'
+  ) + await readFile(
+    new URL('../public/js/editor-session.js', import.meta.url),
     'utf8'
   );
   assert.match(engine, /function\s+hasManagedBottomBlocksFooter/, 'engine 应识别托管底部区块');
@@ -185,33 +188,33 @@ test('engine.js: bottom_blocks 启用时不再被旧 footer_enabled 隐藏', asy
   assert.ok((engine.match(/isFooterEnabledForCurrentArticle\(\)/g) || []).length >= 3, '预览更新/更多文章/复制路径都要用统一 footer 开关');
 });
 
-test('engine.js: 恢复会话缺少 articleSession 时，底部开关仍刷新预览', async () => {
+test('editor-session.js: 恢复会话缺少 articleSession 时，底部开关仍刷新预览', async () => {
   // WHY：旧本地会话可能只恢复预览 HTML 缓存，没有完整 articleSession。
   // 此时左侧父级开关不能只更新内存状态，否则右侧预览会继续显示底部。
-  const engine = await readFile(
-    new URL('../public/js/engine.js', import.meta.url),
+  const session = await readFile(
+    new URL('../public/js/editor-session.js', import.meta.url),
     'utf8'
   );
-  const setFooterVisibility = engine.slice(
-    engine.indexOf('async function setFooterVisibilityOverride(next)'),
-    engine.indexOf('async function setArticleArtifactOverride(next)')
+  const setFooterVisibility = session.slice(
+    session.indexOf('async function setFooterVisibilityOverride(next)'),
+    session.indexOf('async function setArticleArtifactOverride(next)')
   );
-  assert.match(engine, /function\s+refreshFooterPreviewFromVisibility/, 'engine 应有无 session 时的预览刷新兜底');
+  assert.match(session, /function\s+refreshFooterPreviewFromVisibility/, '编辑器应有无 session 时的预览刷新兜底');
   assert.match(setFooterVisibility, /if \(!_articleSession\) return refreshFooterPreviewFromVisibility\(\)/, '无 articleSession 时也必须立刻刷新右侧预览');
 });
 
-test('engine.js: 网站策略切换可更新当前文章原创/转载状态并重排', async () => {
+test('editor-session.js: 网站策略切换可更新当前文章原创/转载状态并重排', async () => {
   // WHY：左侧“原创/转载”是排版策略，不是纯视觉选中态；切换后必须复用现有 isRepost 链路。
-  const engine = await readFile(
-    new URL('../public/js/engine.js', import.meta.url),
+  const session = await readFile(
+    new URL('../public/js/editor-session.js', import.meta.url),
     'utf8'
   );
-  assert.match(engine, /async function setArticleStrategy\(isRepost\)/, 'engine 应暴露文章策略切换入口');
-  assert.match(engine, /_articleSession\.input\s*=\s*\{\s*\.\.\.\(_articleSession\.input \|\| \{\}\),\s*isRepost:\s*nextIsRepost\s*\}/, '策略切换应更新当前 session input');
-  assert.match(engine, /_lastRenderInput\s*=\s*\{\s*\.\.\._lastRenderInput,\s*isRepost:\s*nextIsRepost\s*\}/, '无完整 session 时也应更新 lastRenderInput');
-  assert.match(engine, /_isRepost\s*=\s*nextIsRepost/, '策略切换应同步模块级 repost 标记');
-  assert.match(engine, /await _engineRerender\(\)/, '策略切换后应重排当前文章');
-  assert.match(engine, /setArticleStrategy,/, 'engine API 应导出 setArticleStrategy');
+  assert.match(session, /async function setArticleStrategy\(isRepost\)/, '编辑器应暴露文章策略切换入口');
+  assert.match(session, /_articleSession\.input\s*=\s*\{\s*\.\.\.\(_articleSession\.input \|\| \{\}\),\s*isRepost:\s*nextIsRepost\s*\}/, '策略切换应更新当前 session input');
+  assert.match(session, /_lastRenderInput\s*=\s*\{\s*\.\.\._lastRenderInput,\s*isRepost:\s*nextIsRepost\s*\}/, '无完整 session 时也应更新 lastRenderInput');
+  assert.match(session, /_isRepost\s*=\s*nextIsRepost/, '策略切换应同步本篇 repost 标记');
+  assert.match(session, /await _engineRerender\(\)/, '策略切换后应重排当前文章');
+  assert.match(session, /setArticleStrategy,/, '编辑器 API 应导出 setArticleStrategy');
 });
 
 test('fbif.js: 3 process entries accept config param', async () => {
@@ -275,10 +278,10 @@ test('本篇关闭底部时覆盖规则默认，正文里的提示声明、排�
   assert.deepEqual(footer.active_segments, selected.segments);
 });
 
-test('engine.js: 新文件和 URL blocks 导入都会通知站点清理当前文章覆盖', async () => {
+test('editor-session.js: 新文件和 URL blocks 导入都会通知站点清理当前文章覆盖', async () => {
   // WHY：BD 名片选择是本篇文章覆盖；新文件/URL 文章开始处理时必须清空，避免串稿。
   const src = await readFile(
-    new URL('../public/js/engine.js', import.meta.url),
+    new URL('../public/js/editor-session.js', import.meta.url),
     'utf8'
   );
   assert.match(src, /dispatchArticleEvent\('fbif:article-input-started',\s*\{\s*source:\s*'file'/, '文件上传路径应通知新输入开始');

@@ -129,7 +129,7 @@ test('all phases are required by default while explicitly optional phases do not
 });
 
 test('engine commits the visible preview and copy state before the tracker may emit 100', async () => {
-  const source = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../public/js/editor-session.js', import.meta.url), 'utf8');
   const prepareAt = source.indexOf('preparedPreview = prepareConnectedPreviewContent(');
   const validateAt = source.indexOf('validatePreparedPreview(preparedPreview)', prepareAt);
   const copyPrepareAt = source.indexOf('preparedClipboardArtifact = await prepareClipboardArtifact(', validateAt);
@@ -154,15 +154,17 @@ test('engine commits the visible preview and copy state before the tracker may e
 });
 
 test('tracked Feishu copy uses a precomputed clipboard artifact instead of processing on click', async () => {
-  const source = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../public/js/editor-session.js', import.meta.url), 'utf8');
   assert.match(source, /const preparedArtifact = \([\s\S]{0,260}_preparedClipboardArtifact\.sourceHash === artifactHash/);
   assert.match(source, /let html = preparedArtifact\?\.html \|\| sourceArtifact/);
   assert.match(source, /if \(!preparedArtifact\) \{[\s\S]*?inlineCopyHtml\(/);
-  assert.match(source, /function inlineCopyHtml\([^)]*\) \{\s*return normalizeRich\(processForCopy\(/);
+  assert.match(source, /function inlineCopyHtml\([^)]*\) \{ return kernel\.inlineCopyHtml\(template, /);
+  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
+  assert.match(engine, /function inlineCopyHtml\([^)]*\) \{\s*return normalizeCopyHtml\(template, processForCopy\(/);
 });
 
 test('optional CDN enhancement failure does not reject safe bitmap copy fallback before final validation', async () => {
-  const source = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../public/js/editor-session.js', import.meta.url), 'utf8');
   const transferResultAt = source.indexOf('const copyReady = await uploadNonCdnImages(');
   const finalSafetyAt = source.indexOf('preparedClipboardArtifact = await prepareClipboardArtifact(', transferResultAt);
   const between = source.slice(transferResultAt, finalSafetyAt);
@@ -175,24 +177,24 @@ test('optional CDN enhancement failure does not reject safe bitmap copy fallback
   );
 });
 
-test('engine.js: 外壳进度只经 setShellProgress，只写一个取整的百分数', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
+test('editor-session.js: 外壳进度只经 setShellProgress，只写一个取整的百分数', async () => {
+  const session = await readFile(new URL('../public/js/editor-session.js', import.meta.url), 'utf8');
 
   // 进度现在只是编辑器状态里的一个百分数，条宽和读数都由界面从这一个数算出来，天然同步；
   // 这里守的是「外壳只经 setShellProgress 写这个数，且写进去的是取整后的 0–100」。
-  const helperStart = engine.indexOf('function setShellProgress(');
-  assert.ok(helperStart >= 0, 'engine 必须提供统一的 setShellProgress');
-  const helper = engine.slice(helperStart, engine.indexOf('\n  }', helperStart));
+  const helperStart = session.indexOf('function setShellProgress(');
+  assert.ok(helperStart >= 0, '编辑器必须提供统一的 setShellProgress');
+  const helper = session.slice(helperStart, session.indexOf('\n  }', helperStart));
   assert.match(helper, /Math\.max\(0,\s*Math\.min\(100,/, 'setShellProgress 应把读数夹在 0–100');
   assert.match(helper, /setProgress\(\{\s*percent:\s*Math\.round\(value\)/, 'setShellProgress 应只写一个取整后的百分数');
 
   // 图片准备与解码是导入主要耗时，必须占进度条主段；解析阶段不得直接冲到 97%+。
   assert.match(
-    engine,
+    session,
     /LOCAL_PHASE_RANGE\s*=\s*\{\s*materialize:\s*\[40,\s*75\],\s*decode:\s*\[75,\s*95\]\s*\}/,
     '本地上传的图片准备/解码应占 40→95%，避免出现「1/13 图 → 98%」的矛盾读数',
   );
-  const earlyJumps = [...engine.matchAll(/setShellProgress\((9[5-9])\)/g)].map(m => m[1]);
+  const earlyJumps = [...session.matchAll(/setShellProgress\((9[5-9])\)/g)].map(m => m[1]);
   assert.deepEqual(
     earlyJumps,
     [],

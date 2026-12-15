@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-import { copyCompositeCacheKey, copySafeMoreArticleCard, mergeIntoFooter } from '../public/js/more-articles.js';
+import { copyCompositeCacheKey, copySafeMoreArticleCard } from '../public/js/more-articles.js';
+import { mergeIntoFooter } from '../public/js/more-articles-footer.js';
 import { normalizeWechatRichHtml } from '../public/js/wechat-normalize.js';
 import { sitePath } from '../public/js/site-base.js';
 import {
@@ -62,11 +63,11 @@ function extractFunction(source, name) {
 }
 
 test('copy keeps legacy DOCX skip-upload behavior', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  assert.doesNotMatch(engine, /hasDeferredCopyImages/);
-  assert.match(engine, /materializeLazyImages/);
-  assert.match(engine, /const skipUploadForThisFile = !!window\._skipUpload && _sourceIsDocx;/);
-  assert.match(engine, /return ok;/);
+  const session = await readFile(new URL('../public/js/editor-session.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(session, /hasDeferredCopyImages/);
+  assert.match(session, /materializeLazyImages/);
+  assert.match(session, /const skipUploadForThisFile = !!window\._skipUpload && _sourceIsDocx;/);
+  assert.match(session, /return ok;/);
 });
 
 test('排版规则没由服务端确认（读取中、只有本地缓存）时复制挡住：不写剪贴板，按钮报规则未就绪', async () => {
@@ -101,18 +102,19 @@ test('网站渠道跳过公众号导向的图片归一化（内联 logo 不被�
   // 会把网站页脚的内联 FoodTalks logo 误居中（预览与复制都中招）。网站渲染器输出已是干净
   // inline-style（正文图自带居中、logo 故意左对齐），须经渠道感知的 normalizeRich 跳过。
   const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  assert.match(engine, /function normalizeRich\(html\)/, '必须有渠道感知的 normalizeRich 包装器');
-  assert.match(engine, /function copiesToFoodTalksCms\(\)/, '必须有按模板复制目标的判断');
+  const session = await readFile(new URL('../public/js/editor-session.js', import.meta.url), 'utf8');
+  assert.match(extractFunction(session, 'normalizeRich'), /return normalizeCopyHtml\(template, html\)/, '必须有渠道感知的 normalizeRich 包装器');
+  assert.match(session, /function copiesToFoodTalksCms\(\)/, '必须有按模板复制目标的判断');
   assert.match(
-    engine,
-    /if \(copiesToFoodTalksCms\(\)\) return html/,
+    extractFunction(engine, 'normalizeCopyHtml'),
+    /if \(copiesToFoodTalksCms\(template\)\) return html/,
     'normalizeRich 必须对复制进 FoodTalks 后台的模板跳过归一化'
   );
   // 预览/页脚更新/复制三条内容路径都须走 normalizeRich，而非裸 normalizeWechatRichHtml。
-  assert.match(engine, /_articleHtml = normalizeRich\(articleContent\)/);
-  assert.match(engine, /_footerHtml = bodyOnly \? '' : normalizeRich\(footerContent\)/);
-  assert.match(extractFunction(engine, 'inlineCopyHtml'), /return normalizeRich\(processForCopy\(/);
-  assert.match(engine, /html = withPasteTail\(inlineCopyHtml\(html, themeCSS, config\)\)/, '复制路径必须走 normalizeRich');
+  assert.match(session, /_articleHtml = normalizeRich\(articleContent\)/);
+  assert.match(session, /_footerHtml = bodyOnly \? '' : normalizeRich\(footerContent\)/);
+  assert.match(extractFunction(engine, 'inlineCopyHtml'), /return normalizeCopyHtml\(template, processForCopy\(/);
+  assert.match(session, /html = withPasteTail\(inlineCopyHtml\(html, themeCSS, config\)\)/, '复制路径必须走 normalizeRich');
 });
 
 test('点复制不等后台图片上传、也不等更多文章封面合成：先把当前能粘贴的版本写进剪贴板', async () => {
@@ -138,8 +140,8 @@ test('点复制不等后台图片上传、也不等更多文章封面合成：�
 
 
 test('HTML 源码复制先走同步 selection copy，现代剪贴板挂起也有超时', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const helper = extractFunction(engine, 'copyPlainTextToClipboard');
+  const session = await readFile(new URL('../public/js/editor-session.js', import.meta.url), 'utf8');
+  const helper = extractFunction(session, 'copyPlainTextToClipboard');
   const legacyIndex = helper.indexOf("document.execCommand('copy')");
   const modernIndex = helper.indexOf('navigator.clipboard.writeText(text)');
 
@@ -242,10 +244,10 @@ test('剪贴板写失败时报复制失败，不显示已复制', async () => {
 
 
 test('more articles prepared footer copy is projected through copy-safe cards before replacing the copy layer', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const prepareFn = engine.slice(
-    engine.indexOf('function prepareMoreArticlesForCopy'),
-    engine.indexOf('function showPreview')
+  const session = await readFile(new URL('../public/js/editor-session.js', import.meta.url), 'utf8');
+  const prepareFn = session.slice(
+    session.indexOf('function prepareMoreArticlesForCopy'),
+    session.indexOf('function showPreview')
   );
 
   assert.match(prepareFn, /const copySafeCards = uploaded\.map\(copySafeMoreArticleCard\)/);
@@ -261,24 +263,25 @@ test('more articles prepared footer copy is projected through copy-safe cards be
 
 test('background image preparation re-projects MP footer copy through copy-safe more-article cards before writeback', async () => {
   const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  assert.match(engine, /function copiesToFoodTalksCms\(\)/);
-  assert.match(engine, /function copySafeFooterAfterImagePreparation\(footerCopy\)/);
+  const session = await readFile(new URL('../public/js/editor-session.js', import.meta.url), 'utf8');
+  assert.match(session, /function copiesToFoodTalksCms\(\)/);
+  assert.match(session, /function copySafeFooterAfterImagePreparation\(footerCopy\)/);
   // 渠道只认模板声明的复制目标，不比对模板 id。
   const websiteHelper = extractFunction(engine, 'copiesToFoodTalksCms');
-  assert.match(websiteHelper, /_activeTemplate\.copyTarget === 'foodtalks-cms'/);
-  assert.doesNotMatch(engine, /\.id === 'foodtalks-site'/);
-  assert.doesNotMatch(websiteHelper, /_activeTemplate\.channel === 'site'/);
-  const helper = extractFunction(engine, 'copySafeFooterAfterImagePreparation');
+  assert.match(websiteHelper, /template\.copyTarget === 'foodtalks-cms'/);
+  assert.doesNotMatch(engine + session, /\.id === 'foodtalks-site'/);
+  assert.doesNotMatch(websiteHelper, /\.channel === 'site'/);
+  const helper = extractFunction(session, 'copySafeFooterAfterImagePreparation');
   assert.match(helper, /if \(copiesToFoodTalksCms\(\)\) return footerCopy/);
   assert.match(helper, /const cards = loadMoreArticlesCards\(\)/);
   assert.match(helper, /cards\.map\(copySafeMoreArticleCard\)/);
   assert.match(helper, /mergeMoreArticlesIntoFooter\(footerCopy, copySafeCards\)/);
-  assert.match(engine, /_footerCopy = copySafeFooterAfterImagePreparation\(result\.footerCopy\)/);
+  assert.match(session, /_footerCopy = copySafeFooterAfterImagePreparation\(result\.footerCopy\)/);
 });
 
 test('retry upload also re-projects footer copy through copy-safe cards', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const retryFn = extractFunction(engine, 'retryUpload()');
+  const session = await readFile(new URL('../public/js/editor-session.js', import.meta.url), 'utf8');
+  const retryFn = extractFunction(session, 'retryUpload()');
 
   assert.match(retryFn, /_footerCopy = copySafeFooterAfterImagePreparation\(result\.footerCopy\)/);
   assert.doesNotMatch(retryFn, /_footerCopy = result\.footerCopy/);
@@ -310,30 +313,30 @@ test('恢复草稿时旧版不安全的页脚复制层按复制安全卡片重�
 
 
 test('preview footer and copy footer are separate so preview data images do not leak into copy', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
+  const session = await readFile(new URL('../public/js/editor-session.js', import.meta.url), 'utf8');
 
-  assert.match(engine, /ensureCopyCompositeDataUrl/, 'copy-safe 层必须走严格合成，不得复用会吞错的 preview helper');
-  assert.match(engine, /async function copySafeMoreArticleCardForFooter/, '初始复制层必须有复制专用卡片生成器');
+  assert.match(session, /ensureCopyCompositeDataUrl/, 'copy-safe 层必须走严格合成，不得复用会吞错的 preview helper');
+  assert.match(session, /async function copySafeMoreArticleCardForFooter/, '初始复制层必须有复制专用卡片生成器');
   assert.match(
-    engine,
+    session,
     /await Promise\.all\(cards\.map\(copySafeMoreArticleCardForFooter\)\)/,
     '初始 copy-safe footer 必须先生成本地合成位图，不能直接退回原始封面'
   );
-  const helper = extractFunction(engine, 'copySafeMoreArticleCardForFooter');
+  const helper = extractFunction(session, 'copySafeMoreArticleCardForFooter');
   assert.doesNotMatch(helper, /compositePreviewDataUrl/, 'copy-safe 生成器不得调用会失败后退回 imgurl 的 preview helper');
-  assert.match(engine, /footerCopy = await buildFooterWithMoreArticles\(baseFooterHtml, \{[\s\S]{0,180}copySafe: true,[\s\S]{0,180}canCommitCards:/);
-  assert.match(engine, /footerCopy: session\.footerCopy/);
-  assert.match(engine, /_footerCopy = bodyOnly \? '' : normalizeRich\(\(opts && opts\.footerCopy\) \|\| footerContent\)/);
-  assert.match(engine, /const copySafeMerged = await buildFooterWithMoreArticles\(base, \{[\s\S]*?copySafe: true,[\s\S]*?\}\)/);
-  assert.match(engine, /_articleSession\.footerCopy = copySafeMerged/);
+  assert.match(session, /footerCopy = await buildFooterWithMoreArticles\(baseFooterHtml, \{[\s\S]{0,180}copySafe: true,[\s\S]{0,180}canCommitCards:/);
+  assert.match(session, /footerCopy: session\.footerCopy/);
+  assert.match(session, /_footerCopy = bodyOnly \? '' : normalizeRich\(\(opts && opts\.footerCopy\) \|\| footerContent\)/);
+  assert.match(session, /const copySafeMerged = await buildFooterWithMoreArticles\(base, \{[\s\S]*?copySafe: true,[\s\S]*?\}\)/);
+  assert.match(session, /_articleSession\.footerCopy = copySafeMerged/);
 });
 
 test('initial copy-safe more-article helper emits data bitmap and fails closed on composite errors', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
+  const session = await readFile(new URL('../public/js/editor-session.js', import.meta.url), 'utf8');
   const copySafeHelper = new Function('deps', `
     with (deps) {
-      ${extractFunction(engine, 'moreArticleCardNeedsCopyComposite')}
-      async ${extractFunction(engine, 'copySafeMoreArticleCardForFooter')}
+      ${extractFunction(session, 'moreArticleCardNeedsCopyComposite')}
+      async ${extractFunction(session, 'copySafeMoreArticleCardForFooter')}
       return copySafeMoreArticleCardForFooter;
     }
   `)({
@@ -364,8 +367,8 @@ test('initial copy-safe more-article helper emits data bitmap and fails closed o
 
   const failingHelper = new Function('deps', `
     with (deps) {
-      ${extractFunction(engine, 'moreArticleCardNeedsCopyComposite')}
-      async ${extractFunction(engine, 'copySafeMoreArticleCardForFooter')}
+      ${extractFunction(session, 'moreArticleCardNeedsCopyComposite')}
+      async ${extractFunction(session, 'copySafeMoreArticleCardForFooter')}
       return copySafeMoreArticleCardForFooter;
     }
   `)({
@@ -406,9 +409,9 @@ test('复制警告只看最终剪贴板里的不安全图（src 和 imgurl）；
 
 
 test('过期上传失败引用只保留当前复制产物中仍存在的图片', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
+  const session = await readFile(new URL('../public/js/editor-session.js', import.meta.url), 'utf8');
   const filterFailedImageRefsInHtml = new Function(`
-    ${extractFunction(engine, 'filterFailedImageRefsInHtml')}
+    ${extractFunction(session, 'filterFailedImageRefsInHtml')}
     return filterFailedImageRefsInHtml;
   `)();
 
@@ -423,10 +426,10 @@ test('过期上传失败引用只保留当前复制产物中仍存在的图片',
 });
 
 test('materialized DOCX image srcs are copy-safe but metadata image refs still warn', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
+  const session = await readFile(new URL('../public/js/editor-session.js', import.meta.url), 'utf8');
   const findUnsafeCopyImageRefs = new Function('sitePath', `
-    ${extractFunction(engine, 'isUnsafeCopyImageRef')}
-    ${extractFunction(engine, 'findUnsafeCopyImageRefs')}
+    ${extractFunction(session, 'isUnsafeCopyImageRef')}
+    ${extractFunction(session, 'findUnsafeCopyImageRefs')}
     return findUnsafeCopyImageRefs;
   `)(sitePath);
 
@@ -525,9 +528,9 @@ test('新文章导入原子作废上一篇的更多文章预热 job（防跨文�
   // 否则两步之间的窗口（loadBaseFooterHtml/buildFooterWithMoreArticles 两个 await + 200ms setTimeout）
   // 里，上一篇在途 job 会 resolve 并把旧卡片写回存储，下一篇 loadMoreArticlesCards 读到旧卡片
   // （codex re-review #2/#3）。
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
+  const session = await readFile(new URL('../public/js/editor-session.js', import.meta.url), 'utf8');
   // 原子复位 helper：三要素同处。
-  const helper = engine.slice(engine.indexOf('function resetMoreArticlesForNewArticle'));
+  const helper = session.slice(session.indexOf('function resetMoreArticlesForNewArticle'));
   const helperBody = helper.slice(0, helper.indexOf('\n  function '));
   assert.match(helperBody, /saveMoreArticlesCards\(makeFreshUploadCards\(\)\)/, 'helper 须重置卡片');
   // S2：seq++ 裸计数器收敛为版本门，作废语义等价（moreArticlesGate.invalidate）。
@@ -536,21 +539,21 @@ test('新文章导入原子作废上一篇的更多文章预热 job（防跨文�
   // 三处新稿路径都通过 session 构建传 reset 标记，不得再裸调 saveMoreArticlesCards+refreshSidebar
   // （漏作废 → 暴露窗口）。
   assert.doesNotMatch(
-    engine,
+    session,
     /saveMoreArticlesCards\(makeFreshUploadCards\(\)\);\n\s*if \(window\._refreshMoreArticlesSidebar\)/,
     '新稿点不得裸调 saveMoreArticlesCards+refreshSidebar，须走原子 helper'
   );
-  const buildSession = engine.slice(engine.indexOf('async function buildArticleSession'), engine.indexOf('function activateArticleSession'));
+  const buildSession = session.slice(session.indexOf('async function buildArticleSession'), session.indexOf('function activateArticleSession'));
   assert.match(
     buildSession,
     /if \(options\.resetArticleArtifacts\) resetMoreArticlesForNewArticle\(\)/,
     'session 构建应负责原子 reset'
   );
-  assert.ok((engine.match(/resetArticleArtifacts: true/g) || []).length >= 2, '单篇/blocks 两处新稿入口都要传 reset 标记');
+  assert.ok((session.match(/resetArticleArtifacts: true/g) || []).length >= 2, '单篇/blocks 两处新稿入口都要传 reset 标记');
   // 双保险：在途 job resolve 的两个 await 边界都校验版本门，过期则自我丢弃，不写回 _footerCopy。
-  assert.ok((engine.match(/if \(gate\.stale\(\)\) return false/g) || []).length >= 2, '≥2 处版本门校验（原 742/747 seq 校验）');
+  assert.ok((session.match(/if \(gate\.stale\(\)\) return false/g) || []).length >= 2, '≥2 处版本门校验（原 742/747 seq 校验）');
   // showPreview 仍保留作废，供 rerender（同篇换配置）丢弃旧预热并重建。
-  const showPreview = engine.slice(engine.indexOf('function showPreview('));
+  const showPreview = session.slice(session.indexOf('function showPreview('));
   const resetZone = showPreview.slice(0, showPreview.indexOf('// Split layout'));
   assert.match(resetZone, /_moreArticlesCopyJob = null/, 'showPreview 保留作废供 rerender');
 });

@@ -1,26 +1,17 @@
-// render-service/render.mjs — headless 复用生产渲染器，Block[] → 各渠道内联样式 HTML。
+// render-service/render.mjs — 发布流水线建草稿用的排版（/render）：Block[] → 各渠道内联样式 HTML。
 //
-// 桩 globals 后 import 生产模块（与 tests/fbif-template.test.mjs 同款 bootstrap，
-// 那是渲染器可 headless 运行的既有证明）。账号表来自 rule-packs/registry.js（api/account_catalog.go 生成），
-// 渠道写法看模板声明的复制目标（copyTarget，engine.js 同一判断）：
-//   - 粘进公众号：流程对齐 engine.js copyContent：processBlocks →
-//     renderBottomFooter（bottom_blocks 页脚，转载走 repost 预设）→ 外链降纯文本 →
-//     素材绝对化 → processForCopy(内联) → normalizeWechatRichHtml。
-//   - 粘进 FoodTalks 后台（foodtalks-cms，TinyMCE）：processBlocks(opts.config) 已含 bottom_blocks 页脚 →
-//     素材绝对化 → processForCopy(内联)。不做微信归一化（归一化会把网站内联 logo 误居中），
-//     也不降级外链（网站文章保留外链是正常形态）。
+// 桩 globals 后 import 生产模块。账号表来自 rule-packs/registry.js（api/account_catalog.go 生成）。
+// 这里只管取规则（每次现取、exact 快照、读不到时的兜底口径）和填规则全局；排正文之后的整条链
+// （拼底部 → 站内素材补线上域名 → 公众号去外链 → 内联 → 按渠道归一）是 engine.js draftApiCopyHtml，
+// 和网页复制同一套函数，复制目标 draftApi 与网页 paste 的不同写在 engine.js COPY_TARGETS。
 // 渠道差异只能以参数进入 CHANNELS 表（docs/adr/2026-07-10-share-vs-isolate-boundary.md
 // 四层模型），渲染主流程零 packId 字面量分支；渲染器之间不互相 import（红线 #19）。
-// 与网页版人工复制的差异（均为 API 场景刻意为之，理由见 WORKLOG-render-api.md）：
-//   - 不追加 copyContent 末尾的零高 <p>（编辑器粘贴光标 hack，draft/add 不需要）
-//   - 公众号「更多文章」块默认隐藏：卡片依赖编辑挑选往期文章 + canvas 合成图，headless 无法产出，
-//     留空标题反而难看；后续接自动选卡再放开（footerVisibilityOverride 已预留）
-//   - 非 mp.weixin.qq.com 的 <a> 降为正文样式纯文本（微信草稿会过滤外链，先降级保版式；仅公众号）
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { BrowserLikeDOMParser } from './dom-parser.mjs';
+import { rendererBuild } from './service-shell.mjs';
 
 // —— globals 桩必须先于渲染模块 import（模块顶层会读 window/localStorage）——
 const realFetch = globalThis.fetch;
@@ -45,14 +36,7 @@ const RULES_API_ORIGIN = (process.env.RULES_API_ORIGIN || 'http://127.0.0.1:9000
 // 页脚素材（Bobo 名片等）在规则里是站内相对路径，进公众号草稿/网站 CMS 前必须绝对化到线上域名。
 const ASSET_ORIGIN = (process.env.ASSET_ORIGIN || 'https://fbifmp-layout.foodtalks.cn').replace(/\/$/, '');
 
-let RENDERER_BUILD_SHA = String(process.env.RENDER_BUILD_SHA || '').trim();
-if (!RENDERER_BUILD_SHA) {
-  try {
-    const version = JSON.parse(await readFile(path.join(PUBLIC_DIR, 'version.json'), 'utf8'));
-    RENDERER_BUILD_SHA = String(version.build || version.commit || '').trim();
-  } catch {}
-}
-if (!RENDERER_BUILD_SHA) RENDERER_BUILD_SHA = 'development';
+const RENDERER_BUILD_SHA = await rendererBuild(PUBLIC_DIR);
 
 const mod = (p) => import(pathToFileURL(path.join(PUBLIC_DIR, 'js', p)).href);
 
@@ -66,30 +50,21 @@ for (const pack of Object.values(RULE_PACKS)) {
 
 // —— 渠道参数表：每个 registry 账号一行，渲染主流程按表驱动，不写 if(packId===...) 散落分支 ——
 //   rulesAccount          L3 规则账号（每次请求读取 /api/rules/active?account=<id>）
-//   configViaOpts         FoodTalks 渲染器读 opts.config（engine.js renderArticleInput 同款）；
-//                         公众号渲染器自己读 window._activeConfig（模板契约）
-//   footerViaTemplate     公众号页脚用 renderBottomFooter 单独渲染拼接；
-//                         FoodTalks 页脚由 render() 内嵌（config.modules.bottom_blocks 主路径，红线 #20/#22）
-//   stripExternalAnchors  微信草稿只保留 mp.weixin.qq.com 链接 → 外链降纯文本；网站保留外链
-//   normalizeWechat       粘贴目标是微信编辑器才做归一化；FoodTalks CMS 不做（见文件头）
+//   configViaOpts         FoodTalks 渲染器读 opts.config，页脚由 render() 内嵌（config.modules.bottom_blocks
+//                         主路径，红线 #20/#22）；公众号渲染器自己读 window._activeConfig（模板契约）
 const CHANNELS = Object.freeze(Object.fromEntries(Object.entries(RULE_PACKS).map(([packId, pack]) => {
   const template = templatesById.get(pack.templateId);
-  const toFoodTalksCms = template.copyTarget === 'foodtalks-cms';
   return [packId, Object.freeze({
     pack,
     template,
     rulesAccount: packId,
-    configViaOpts: toFoodTalksCms,
-    footerViaTemplate: !toFoodTalksCms,
-    stripExternalAnchors: !toFoodTalksCms,
-    normalizeWechat: !toFoodTalksCms,
+    configViaOpts: template.copyTarget === 'foodtalks-cms',
   })];
 })));
 
 export const SUPPORTED_PACK_IDS = Object.freeze(Object.keys(CHANNELS));
 
-const { processForCopy } = await mod('css-inline.js');
-const { normalizeWechatRichHtml } = await mod('wechat-normalize.js');
+const { draftApiCopyHtml } = await mod('engine.js');
 const {
   DEFAULT_RULE_CONFIG, normalizeRuleConfig, applyActiveRuleConfig, normalizeRuleBehaviorForRule,
 } = await mod('rule-presets.js');
@@ -198,8 +173,7 @@ function exactRuleEntry(channel, snapshot) {
   };
 }
 
-// 两渠道复制层用同一份主题 CSS（网页编辑器也内联 /css/wx-theme.css），
-// engine.js copyContent 对网站输出同样跑 processForCopy（网站 HTML 本就全内联，近似 no-op）。
+// 两渠道复制层用同一份主题 CSS（网页编辑器也内联 /css/wx-theme.css）。
 const themeCSS = await readFile(path.join(PUBLIC_DIR, 'css', 'wx-theme.css'), 'utf8');
 
 // 当前生效规则预设：每次渲染都从规则 API 读取，服务端是唯一真相源。
@@ -272,28 +246,6 @@ function siteEngineConfig(entry, { withFooter }) {
   return { ...flat, behavior: entry.behavior || {}, modules };
 }
 
-// 微信草稿只保留 mp.weixin.qq.com 链接，其余 <a> 会被过滤破坏版式——渲染期即降级：保留文字、链接本体丢弃。
-// 正文链接（class="wx-a"）换成正文那层 textstyle（wx-t 随后被 processForCopy 内联），原来加粗的照旧加粗；
-// 自己带样式的链接（表格格子、底部富文本：字号颜色加粗都写在 <a> 上）原样搬到 textstyle 上，
-// 表头的白字、加粗不被正文样式盖掉。
-// 原文链接由调用方走草稿 content_source_url 字段承载。仅公众号渠道启用（CHANNELS 表）。
-export function stripExternalAnchors(html) {
-  return html.replace(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi, (m, attrs, inner) => {
-    const href = (attrs.match(/\bhref="([^"]*)"/i) || [])[1] || '';
-    if (/^https?:\/\/mp\.weixin\.qq\.com\//i.test(href)) return m;
-    const style = (attrs.match(/\bstyle="([^"]*)"/i) || [])[1];
-    if (style !== undefined) return `<span textstyle="" style="${style}">${inner}</span>`;
-    const bold = /\bclass="[^"]*\bwx-bold\b/i.test(attrs) ? ' wx-bold' : '';
-    return `<span textstyle="" class="wx-t${bold}">${inner}</span>`;
-  });
-}
-
-// 页脚素材相对路径绝对化：规则里的 /assets/... 引用只在排版站内有效，
-// 进公众号草稿/网站 CMS 前补全为线上域名（随后由发布方逐图转存到目标图床）。
-export function absolutizeAssetURLs(html, origin = ASSET_ORIGIN) {
-  return html.replace(/src="\/(?!\/)/g, 'src="' + origin + '/');
-}
-
 // renderArticle({packId, title, source, blocks, isRepost, withFooter, originalTitle, provenance}) → { html, imgN, headingN }
 // blocks 契约 = api/wechat_blocks.go 的 Block JSON（/api/fetch-article、/api/html-to-blocks 的输出）。
 // packId（默认 fbif）：registry 里的账号，按 CHANNELS 表选渲染器与渠道参数；未知 packId 显式 400。
@@ -332,22 +284,13 @@ export async function renderArticle({
     { title: title || '', source: source || '', blocks, original_title: originalTitle || '', provenance },
     processOpts,
   );
-  let html = result.lines.join('\n');
-  if (channel.footerViaTemplate && withFooter !== false) {
-    const footer = template.renderBottomFooter({
-      isRepost: isRepost !== false,
-      articleMeta: result.articleMeta,
-      // 「更多文章」需编辑挑卡片 + canvas 合成图，headless 产不出内容——隐藏而非留空标题
-      footerVisibilityOverride: { blocks: { more_articles: false } },
-    });
-    if (footer && footer.html) {
-      html = html + '\n' + footer.html;
-    }
-  }
-  html = absolutizeAssetURLs(html);
-  if (channel.stripExternalAnchors) html = stripExternalAnchors(html);
-  html = processForCopy(html, themeCSS, config, { preserveClasses: channel.configViaOpts });
-  if (channel.normalizeWechat) html = normalizeWechatRichHtml(html);
+  const html = draftApiCopyHtml(template, result, {
+    isRepost: isRepost !== false,
+    withFooter: withFooter !== false,
+    themeCSS,
+    config,
+    assetOrigin: ASSET_ORIGIN,
+  });
   const resolvedConfig = entry.preset?.raw_config || entry.config || {};
   const resolvedBehavior = entry.preset?.behavior || entry.behavior || {};
   const configHash = entry.configHash || renderRuleConfigHash(resolvedConfig, resolvedBehavior);

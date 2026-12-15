@@ -1,6 +1,6 @@
 // 端到端测试点新编辑器（frontend/src/editor）用的几件事：开页面、找导入框、上传文件、找复制键、看预览。
 // 一律按用户看得到的角色和名字找；唯一的例外是预览正文：它是排版内核写进去的 #contentArea
-// （frontend/src/editor/Preview.tsx 交给 engine.js 的 host.contentArea），页面没给它角色和名字。
+// （frontend/src/editor/Preview.tsx 交给 editor-session.js 的 host.contentArea），页面没给它角色和名字。
 import { expect } from '@playwright/test';
 import JSZip from 'jszip';
 import { loginAs } from './e2e-login.mjs';
@@ -8,7 +8,7 @@ import { loginAs } from './e2e-login.mjs';
 export const BASE = `http://127.0.0.1:${Number(process.env.E2E_PORT || 19090)}`;
 export const E2E_USER = { username: 'e2e', name: 'E2E 测试账号' };
 
-// 复制键的字跟着复制结果变（engine.js setCopyFeedback）：按这些字认同一个键。
+// 复制键的字跟着复制结果变（editor-session.js setCopyFeedback）：按这些字认同一个键。
 const COPY_LABELS = /^(复制全文|已复制.*|复制失败|规则未就绪|请重新导入|图片准备中|图片需重试)$/;
 
 export async function newEditorContext(browser, {

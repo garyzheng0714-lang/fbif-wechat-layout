@@ -5,6 +5,14 @@
 // 抓链接按卡片对象记版本（红线 25）：拖拽后同一张卡照样收口，删掉的卡上迟到的结果落不到新卡上。
 
 import {
+  fetchMoreArticleMetaCached,
+  isValidMoreArticleUrl,
+  shouldAutoFetchMoreArticleUrl,
+} from './more-articles-meta.js';
+import { BASE } from './site-base.js';
+
+const assetQuery = new URL(import.meta.url).search;
+const {
   loadCards,
   saveCards,
   resetCards,
@@ -13,13 +21,7 @@ import {
   makeFreshUploadCards,
   computeBannerTitleLayout,
   getBannerStyleSpec,
-} from './more-articles.js';
-import {
-  fetchMoreArticleMetaCached,
-  isValidMoreArticleUrl,
-  shouldAutoFetchMoreArticleUrl,
-} from './more-articles-meta.js';
-import { BASE } from './site-base.js';
+} = await import('./more-articles.js' + assetQuery);
 
 const DEBOUNCE_MS = 400;
 const COVER_EDGE = 1600;

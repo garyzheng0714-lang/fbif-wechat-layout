@@ -129,6 +129,7 @@ export async function loadLayoutEngine({ publicDir, fetchRules, origin, build = 
 
   const mod = p => import(pathToFileURL(path.join(publicDir, 'js', p)).href);
   const engine = await mod('engine.js');
+  const { parseDocx, normalizeClipboardTextForMarkdown, hasImageLikeLink, buildClipboardArticleBlocks } = await mod('parser.js');
   const { applyActiveRuleConfig, engineFlatConfig, loadActiveRulePreset } = await mod('rule-presets.js');
   const { getRulePack, RULE_PACKS } = await mod('rule-packs/registry.js');
   const { mpEngineConfig, siteEngineConfig, ruleModulesOf } = await mod('engine-config.js');
@@ -188,7 +189,7 @@ export async function loadLayoutEngine({ publicDir, fetchRules, origin, build = 
       if (!bytes.length) throw new LayoutError('bad_request', '没有 Word 内容', 400);
       let payload;
       try {
-        payload = await engine.parseDocx(bytes);
+        payload = await parseDocx(bytes);
       } catch (err) {
         throw new LayoutError('word_unreadable', '这份 Word 读不出来：' + String(err && err.message || err));
       }
@@ -205,11 +206,11 @@ export async function loadLayoutEngine({ publicDir, fetchRules, origin, build = 
     }
     if (carrier.kind === 'text') {
       const raw = String(carrier.text || '');
-      const body = engine.normalizeClipboardTextForMarkdown(raw);
+      const body = normalizeClipboardTextForMarkdown(raw);
       if (!body) throw new LayoutError('empty_article', '文字是空的');
       const isRepost = !!repost;
-      if (!engine.hasImageLikeLink(body)) {
-        const data = engine.buildClipboardArticleBlocks(raw);
+      if (!hasImageLikeLink(body)) {
+        const data = buildClipboardArticleBlocks(raw);
         return { input: { kind: 'blocks', payload: data, isRepost, title: data.title, bodyOnly: true }, summary: '' };
       }
       return { input: { kind: 'md', payload: body, isRepost, title: hasText(title) ? title : '' }, summary: '' };
@@ -235,7 +236,7 @@ export async function loadLayoutEngine({ publicDir, fetchRules, origin, build = 
     const template = await templateFor(pack.templateId);
     const out = await engine.layoutArticleForCopy(template, input, {
       autofillAuthorCard: true,
-      footerVisibilityOverride: channel.hideMoreArticles ? { blocks: { more_articles: false } } : undefined,
+      footerVisibilityOverride: channel.hideMoreArticles ? engine.HEADLESS_FOOTER_VISIBILITY : undefined,
       footerChecked: opened.footerChecked,
     });
     if (!out.hasBody) throw new LayoutError('empty_article', '排出来没有正文');
@@ -270,17 +271,6 @@ export async function loadLayoutEngine({ publicDir, fetchRules, origin, build = 
       return run;
     },
   };
-}
-
-export async function rendererBuild(publicDir) {
-  const fromEnv = String(process.env.RENDER_BUILD_SHA || '').trim();
-  if (fromEnv) return fromEnv;
-  try {
-    const version = JSON.parse(await readFile(path.join(publicDir, 'version.json'), 'utf8'));
-    return String(version.build || version.commit || '').trim() || 'development';
-  } catch {
-    return 'development';
-  }
 }
 
 export const DEFAULT_PUBLIC_DIR = path.resolve(__dirname, '../public');

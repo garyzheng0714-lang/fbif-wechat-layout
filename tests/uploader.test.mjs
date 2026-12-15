@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isMmbizUrl, materializeLazyImages, retryFailedImages, uploadAssetFile, uploadNonCdnImages } from '../public/js/uploader.js';
+import { retryFailedImages, uploadAssetFile, uploadNonCdnImages } from '../public/js/uploader.js';
+import { isMmbizUrl, materializeLazyImages } from '../public/js/copy-images.js';
 
 // ---- isMmbizUrl ----
 

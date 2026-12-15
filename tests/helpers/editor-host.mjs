@@ -1,11 +1,11 @@
-// 假编辑器宿主：在 Node 里把真引擎（public/js/engine.js 的 initApp）跑起来。
+// 假编辑器宿主：在 Node 里把真引擎（public/js/editor-session.js 的 initApp）跑起来。
 //
 // 编辑器把界面交给 host：引擎只改 host 的界面状态（host.set），预览正文写进 host.contentArea。
 // 这里用一个普通对象存界面状态，contentArea / previewScroll 用 linkedom 造，网络、剪贴板、图片解码换成
 // 测试能控制的假货，引擎和模板一行不改。
 //
 // 用法：
-//   import { engine, openEditor, network, clipboard, deferred, settle } from './helpers/editor-host.mjs';
+//   import { openEditor, network, clipboard, deferred, settle } from './helpers/editor-host.mjs';
 //   const editor = openEditor(template);         // 每次都是一页新的编辑器
 //   editor.api.handleText('……');                 // 引擎返回的操作
 //   editor.state().copy.tone                     // 界面状态（字段见 initialChromeState()）
@@ -314,13 +314,13 @@ installGlobals();
 openPage();
 
 const mod = p => import(pathToFileURL(path.join(PUBLIC_DIR, 'js', p)).href);
-export const engine = await mod('engine.js');
+export const editorSession = await mod('editor-session.js');
 export const loadTemplate = async id => (await mod(`templates/${id}.js`)).default;
 export const loadModule = mod;
 
 // host：界面状态就是一个普通对象。set 按引擎约定浅合并，changes 记下每次改了什么（看先后顺序用）。
 export function createHost(page) {
-  let state = engine.initialChromeState();
+  let state = editorSession.initialChromeState();
   const changes = [];
   return {
     contentArea: page.contentArea,
@@ -340,7 +340,7 @@ export function openEditor(template, options = {}) {
   const host = createHost(page);
   if (options.state) host.set(options.state);
   host.changes.length = 0;
-  const api = engine.initApp(template, host);
+  const api = editorSession.initApp(template, host);
   const events = [];
   for (const name of [
     'fbif:article-input-started',

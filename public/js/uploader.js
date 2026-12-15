@@ -2,56 +2,17 @@
 // Website-channel WeChat image CDN URLs are optionally re-hosted to our CDN.
 import { fetchWithTimeout } from './fetch-timeout.js';
 import { authFetch } from './auth-session.js';
-import { BASE, sitePath } from './site-base.js';
+import { BASE } from './site-base.js';
 
-const WECHAT_IMAGE_HOSTS = new Set([
-  'mmbiz.qpic.cn',
-  'mmecoa.qpic.cn',
-  'mmbiz.qlogo.cn',
-  'wx.qlogo.cn',
-]);
+const assetQuery = new URL(import.meta.url).search;
+const {
+  isMmbizUrl, arrayBufferToBase64, collectSrcs, replaceSrcs, materializeLazyImages,
+} = await import('./copy-images.js' + assetQuery);
 
 // The API admits at most six concurrent expensive image requests in total.
 // Keep two slots free for the independently prepared more-articles image and
 // explicit asset uploads from the same editor session.
 const BASE64_UPLOAD_CONCURRENCY = 4;
-
-export function isMmbizUrl(url) {
-  try {
-    const u = new URL(String(url || ''));
-    return /^https?:$/i.test(u.protocol) && WECHAT_IMAGE_HOSTS.has(u.hostname.toLowerCase());
-  } catch {
-    return false;
-  }
-}
-
-function arrayBufferToBase64(buffer) {
-  const bytes = new Uint8Array(buffer);
-  const chunkSize = 0x8000;
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-  }
-  return btoa(binary);
-}
-
-// Fetch a blob: or server cache URL and encode it as a base64 data URL so the
-// skip-upload copy path can paste usable image bytes instead of page-local URLs.
-async function imageRefToDataUrl(src) {
-  const resp = await fetchWithTimeout(src, {}, { timeoutMs: 20000, timeoutMessage: '图片下载超时' });
-  if (!resp.ok) throw new Error('fetch ' + src + ' -> ' + resp.status);
-  const blob = await resp.blob();
-  const mime = blob.type || 'image/png';
-  const base64 = arrayBufferToBase64(await blob.arrayBuffer());
-  return 'data:' + mime + ';base64,' + base64;
-}
-
-// 本站的图（Word 图片缓存、图片代理、素材）微信取不到，复制前转存；按站点根判断，挂在 /layout/ 下也一样（sitePath）。
-function isMaterializableImageRef(src) {
-  const value = String(src || '').trim();
-  if (value.startsWith('blob:')) return true;
-  return /^\/(?:api\/doc-cache\/|api\/image-proxy(?:\?|$)|assets\/)/.test(sitePath(value));
-}
 
 function isRemoteUploadUrl(url) {
   return /^https?:\/\//i.test(String(url || '').trim());
@@ -82,70 +43,6 @@ export async function uploadAssetFile(file) {
   const url = await uploadOne({ key: 'asset_' + Date.now().toString(36), src });
   if (!url) throw new Error('图片上传失败');
   return url;
-}
-
-// 图片地址只认 src="…" 或 src='…' 的整个属性值：按整值找、按整值换。整篇按字符串替换会把只差末尾参数的
-// 另一张图一起改坏；只认双引号会漏掉单引号写的图（2026-12-01 Codex 复审）。
-const SRC_ATTR_RE = /src=(?:"([^"]*)"|'([^']*)')/g;
-
-function collectSrcs(html, keep) {
-  const out = new Set();
-  for (const m of html.matchAll(SRC_ATTR_RE)) {
-    const src = m[1] ?? m[2];
-    if (keep(src)) out.add(src);
-  }
-  return [...out];
-}
-
-function replaceSrcs(html, map) {
-  if (!map.size) return html;
-  return html.replace(SRC_ATTR_RE, (whole, dq, sq) => {
-    const src = dq ?? sq;
-    if (!map.has(src)) return whole;
-    const q = dq !== undefined ? '"' : "'";
-    return `src=${q}${map.get(src)}${q}`;
-  });
-}
-
-// only 给了就只读这几张（重试时是上次失败的）。
-export async function materializeLazyImages(articleCopy, footerCopy, { onProgress, onLog, only = null } = {}) {
-  const allHtml = articleCopy + '\n' + footerCopy;
-
-  // Materialize in-browser and server-cached image refs to base64 at copy time.
-  //  - blob: URLs  → in-memory Blobs created by parser.js for local .docx
-  //  - /api/doc-cache/* → server-side cache for images stripped from .doc→.docx
-  //    conversions (preserves original bytes, parallel download, fast text render)
-  // In both cases a one-time fetch + FileReader roundtrip yields the data URL
-  // that the OSS upload path can consume.
-  const pending = collectSrcs(allHtml, src => isMaterializableImageRef(src) && (!only || only.has(src)));
-  onProgress && onProgress(0, pending.length);
-
-  let done = 0;
-  const resolved = new Map();
-  const failed = new Set();
-
-  // Each image starts one browser-side task immediately: 10 images = 10 concurrent
-  // reads, 20 images = 20. /api/doc-cache/* is a plain cached byte read, not the
-  // expensive upload API, so it must not inherit the upload concurrency limit.
-  // Substitution stays outside these tasks so completion order cannot affect HTML.
-  await Promise.all(pending.map(async src => {
-    try {
-      resolved.set(src, await imageRefToDataUrl(src));
-    } catch (err) {
-      onLog && onLog('error', '图片转 base64 失败', { url: src.slice(0, 60), err: String(err) });
-      failed.add(src);
-    }
-    done++;
-    onProgress && onProgress(done, pending.length);
-  }));
-
-  // Keep the original document order so failure reporting and retries stay stable.
-  const failedSrcs = pending.filter(src => failed.has(src));
-  articleCopy = replaceSrcs(articleCopy, resolved);
-  footerCopy = replaceSrcs(footerCopy, resolved);
-
-  // replacements 让预览就绪门把回填结果写回 imgCache，重渲染不再退回占位。
-  return { articleCopy, footerCopy, total: pending.length, failed: failedSrcs.length, failedSrcs, replacements: resolved };
 }
 
 // Upload base64 images from DOCX to OSS. External URLs are used directly.

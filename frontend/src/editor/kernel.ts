@@ -37,7 +37,7 @@ export interface ProgressState {
 
 export type CopyTone = 'idle' | 'success' | 'warning' | 'danger' | 'pending'
 
-/** 引擎改的那部分界面状态（engine.js initialChromeState）。 */
+/** 引擎改的那部分界面状态（editor-session.js initialChromeState）。 */
 export interface ChromeState {
   view: 'empty' | 'article'
   bodyOnly: boolean
@@ -258,9 +258,10 @@ export interface TitleOverlay {
 }
 
 export interface EditorKernel {
-  // engine.js
+  // editor-session.js
   initApp(template: Template, host: EngineHost): EngineApi
   initialChromeState(): ChromeState
+  // engine.js
   setActiveConfig(config: Json): void
   getActiveConfig(): Json
   // engine-config.js

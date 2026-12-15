@@ -128,7 +128,7 @@ test('env schema covers every runtime environment variable referenced by API and
     }
   }
 
-  for (const filename of ['render-service/server.mjs', 'render-service/render.mjs']) {
+  for (const filename of ['render-service/server.mjs', 'render-service/render.mjs', 'render-service/service-shell.mjs']) {
     const source = await text(filename);
     for (const match of source.matchAll(/process\.env\.([A-Z][A-Z0-9_]*)/g)) referenced.add(match[1]);
   }

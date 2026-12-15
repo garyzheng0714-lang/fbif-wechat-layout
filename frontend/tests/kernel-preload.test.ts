@@ -16,7 +16,7 @@ describe('开机要取的内核模块图', () => {
     const graph = await kernelGraph(JS_DIR, [AUTH_KERNEL, ...EDITOR_KERNEL, 'templates/fbif.js'])
     for (const root of [AUTH_KERNEL, ...EDITOR_KERNEL]) expect(has(graph, root, true), root).toBe(true)
     expect(has(graph, 'parser.js', true), 'engine.js 开头 await import 的').toBe(true)
-    expect(has(graph, 'clipboard.js', false), 'engine.js 静态 import 的').toBe(true)
+    expect(has(graph, 'fetch-timeout.js', false), 'editor-shell.js 静态 import 的').toBe(true)
     expect(has(graph, 'templates/shared/wechat-text.js', true), '模板开头 await import 的').toBe(true)
   })
 
@@ -61,7 +61,7 @@ describe('开机预取', () => {
     const hrefs = (selector: string) => [...document.head.querySelectorAll<HTMLLinkElement>(selector)].map(l => new URL(l.href).pathname + new URL(l.href).search)
     const modules = hrefs('link[rel=modulepreload]')
     expect(modules).toContain('/js/engine.js?v=abc123')
-    expect(modules).toContain('/js/clipboard.js')
+    expect(modules).toContain('/js/fetch-timeout.js')
     expect(hrefs('link[rel=preload][as=style]')).toEqual(['/css/wx-theme.css?v=abc123', '/css/wx-preview.css?v=abc123', '/css/ft-preview.css?v=abc123'])
   })
 

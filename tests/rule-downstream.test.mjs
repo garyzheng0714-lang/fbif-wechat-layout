@@ -8,8 +8,7 @@ import {
   buildAuthorLineFromSource,
 } from '../public/js/rule-behavior-foodtalks.js';
 
-// foodtalks-site 经 engine.js 顶层会 fetch 主题 CSS——在 Node 里需先搭最小浏览器
-// 环境（window + fetch stub），再动态导入模板，避免相对 URL fetch 抛未捕获 rejection。
+// 模板渲染时读浏览器全局：在 Node 里先搭最小浏览器环境（window + localStorage + fetch stub），再动态导入模板。
 const storage = { getItem() { return null; }, setItem() {}, removeItem() {} };
 globalThis.window = { __APP_BUILD_INFO: { build: 'test' }, localStorage: storage };
 globalThis.localStorage = storage;

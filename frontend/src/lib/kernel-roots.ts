@@ -27,6 +27,7 @@ export const EDITOR_KERNEL = [
   'blocks/block-merge.js',
   'blocks/asset-picker.js',
   'site-base.js',
+  'editor-session.js',
 ] as const
 
 export const ADMIN_KERNEL = [

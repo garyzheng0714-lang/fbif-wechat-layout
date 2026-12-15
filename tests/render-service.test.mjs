@@ -15,7 +15,9 @@ globalThis.fetch = async () => ({
 });
 
 // render.mjs 自带 globals 桩（node --test 每文件独立进程，不污染其他测试）。
-const { renderArticle, stripExternalAnchors } = await import('../render-service/render.mjs');
+const { renderArticle } = await import('../render-service/render.mjs');
+// 草稿链（去外链、素材补域名）在内核里，render.mjs 经 engine.js draftApiCopyHtml 调它们。
+const { stripExternalAnchors } = await import('../public/js/engine.js');
 
 const sampleBlocks = [
   { k: 'txt', runs: [{ type: 'txt', text: '雀巢宣布收购某植物基品牌，交易金额未披露。' }] },
@@ -68,7 +70,7 @@ test('renderArticle：withFooter=false 时不带页脚（fetch 桩下页脚数�
 });
 
 test('absolutizeAssetURLs：站内相对素材补全为线上域名，绝对 URL 不动', async () => {
-  const { absolutizeAssetURLs } = await import('../render-service/render.mjs');
+  const { absolutizeAssetURLs } = await import('../public/js/copy-images.js');
   const out = absolutizeAssetURLs('<img src="/assets/fbif/bobo-card.webp"><img src="https://mmbiz.qpic.cn/a.jpg">', 'https://example.host');
   assert.match(out, /src="https:\/\/example\.host\/assets\/fbif\/bobo-card\.webp"/);
   assert.match(out, /src="https:\/\/mmbiz\.qpic\.cn\/a\.jpg"/);

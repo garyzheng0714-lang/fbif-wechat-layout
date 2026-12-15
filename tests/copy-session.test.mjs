@@ -267,8 +267,8 @@ test('区块 A→B，A 后排完：只激活 B；B 一开始就清掉 A 那里�
 });
 
 test('_engineRerender latest-wins：旧规则重排后返不得覆盖新规则', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const rerenderSource = extractExactAsyncFunction(engine, 'async function _engineRerender(');
+  const editorSource = await readFile(new URL('../public/js/editor-session.js', import.meta.url), 'utf8');
+  const rerenderSource = extractExactAsyncFunction(editorSource, 'async function _engineRerender(');
   const session = createCopySession();
   const tasks = [];
   const activated = [];
@@ -398,15 +398,15 @@ test('两次复制同时在跑只认后一次：前一次返回 false、不改�
 
 test('复制要的样式表读不到就不复制（同一个复制门内复核）', async () => {
   // 样式表读回来是否合格、三次退避在 css-inline.test.mjs 实测；这里守引擎在读样式表之后复核复制门、读不到不写剪贴板。
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const copy = extractExactAsyncFunction(engine, 'async function copyContentNow(');
+  const session = await readFile(new URL('../public/js/editor-session.js', import.meta.url), 'utf8');
+  const copy = extractExactAsyncFunction(session, 'async function copyContentNow(');
   assert.match(copy, /copyActionGate\.invalidate\(\)[\s\S]{0,100}copyActionGate\.capture\(\)/);
   assert.match(copy, /const themeCSS = await themeCSSForCopy\(\);\s*if \(!themeCSS \|\| copyAction\.stale\(\)\) return false;/);
 });
 
 test('过期的更多文章任务失败不得记入当前文章日志', async () => {
-  const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  const prepare = extractFunction(engine, 'prepareMoreArticlesForCopy');
+  const session = await readFile(new URL('../public/js/editor-session.js', import.meta.url), 'utf8');
+  const prepare = extractFunction(session, 'prepareMoreArticlesForCopy');
   const catchIndex = prepare.indexOf('.catch(err =>');
   assert.notEqual(catchIndex, -1);
   assert.match(prepare.slice(catchIndex), /if \(!gate\.stale\(\)\)\s*logConv/);
@@ -529,13 +529,16 @@ test('两次重试同时在跑只认后一次，重试结束放开按钮', async
   assert.match(clipboard.writes.at(-1).html, /https:\/\/cdn\.test\/b\.png/);
 });
 
-// 机制防回退：engine.js 不得再出现裸计数器守卫（有人绕过 gate 加回 _footerCopyGen
+// 机制防回退：引擎和编辑器不得再出现裸计数器守卫（有人绕过 gate 加回 _footerCopyGen
 // 之类的数字比较，就会重新引入「重置点忘记成对递增」的漏洞类）。
-test('engine.js 已无裸计数器守卫', async () => {
+test('engine.js、editor-session.js 已无裸计数器守卫', async () => {
   const { readFile } = await import('node:fs/promises');
   const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
+  const session = await readFile(new URL('../public/js/editor-session.js', import.meta.url), 'utf8');
   // 匹配使用形态（声明/递增/数字比较），注释中提及历史名不算回退。
-  assert.ok(!/let _footerCopyGen|_footerCopyGen\+\+|===? footerGenAtStart/.test(engine), 'engine.js 不应再有 _footerCopyGen 裸计数器用法');
-  assert.ok(!/let _moreArticlesCopySeq|_moreArticlesCopySeq\+\+|!== _moreArticlesCopySeq/.test(engine), 'engine.js 不应再有 _moreArticlesCopySeq 裸计数器用法');
-  assert.ok(engine.includes('copy-session.js'), 'engine.js 应使用 copy-session.js 的版本门');
+  for (const [name, src] of [['engine.js', engine], ['editor-session.js', session]]) {
+    assert.ok(!/let _footerCopyGen|_footerCopyGen\+\+|===? footerGenAtStart/.test(src), name + ' 不应再有 _footerCopyGen 裸计数器用法');
+    assert.ok(!/let _moreArticlesCopySeq|_moreArticlesCopySeq\+\+|!== _moreArticlesCopySeq/.test(src), name + ' 不应再有 _moreArticlesCopySeq 裸计数器用法');
+  }
+  assert.ok(session.includes('copy-session.js'), 'editor-session.js 应使用 copy-session.js 的版本门');
 });

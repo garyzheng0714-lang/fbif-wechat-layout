@@ -1,4 +1,4 @@
-// 载体切换在真引擎上跑一遍：engine.js 的 initApp + 真模板（fbif / sticker），
+// 载体切换在真引擎上跑一遍：editor-session.js 的 initApp + 真模板（fbif / sticker），
 // 粘贴、切载体、复制、草稿恢复都走编辑器同一批操作，只把剪贴板换成记录器（tests/helpers/editor-host.mjs）。
 
 import test from 'node:test';

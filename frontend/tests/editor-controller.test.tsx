@@ -36,7 +36,7 @@ vi.mock('../src/lib/kernel', async original => ({
   buildInfo: async () => ({ info: {}, rawBuildId: 'dev', buildId: 'dev-test', isDev: true }),
   kernel: async (path: string) => {
     if (path.startsWith('templates/')) return getTemplate(path.slice('templates/'.length, -3))
-    if (path === 'engine.js') return {
+    if (path === 'editor-session.js') return {
       initialChromeState: (): ChromeState => ({
         view: 'empty', bodyOnly: false, title: '', date: '', status: '', error: '', processing: false,
         progress: { visible: false, percent: 0, text: '', complete: false }, file: null,
@@ -44,6 +44,8 @@ vi.mock('../src/lib/kernel', async original => ({
         copying: false, input: { text: '', links: [] }, footerEnabled: true, formats: ['.md'], templateId: '',
       }),
       initApp: (_template: Template, host: EngineHost) => { activeHost = host; return engine },
+    }
+    if (path === 'engine.js') return {
       setActiveConfig,
       getActiveConfig: () => setActiveConfig.mock.lastCall?.[0] ?? {},
     }

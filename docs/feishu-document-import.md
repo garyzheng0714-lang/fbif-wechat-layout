@@ -17,7 +17,7 @@
 ## 2. 项目现状链路（2026-07-28 核实的文件路径，此后有演进）
 
 ### 输入分流
-- 前端入口：`public/app.html` `#fileInput` + `#dropZone`；`public/js/engine.js` 的 `handleUploadFiles` → `handleFile`（含版本门 `articleInputGate`，红线 #25）→ `parseFileToArticleInput` **按扩展名分流**：`.docx` → `kind:'docx'`；其余 → `template.processMd` → `kind:'md'`。
+- 前端入口：`public/app.html` `#fileInput` + `#dropZone`；`public/js/editor-session.js` 的 `handleUploadFiles` → `handleFile`（含版本门 `articleInputGate`，红线 #25）→ `parseFileToArticleInput` **按扩展名分流**：`.docx` → `kind:'docx'`；其余 → `template.processMd` → `kind:'md'`。
 - DOCX 纯浏览器本地解析：`public/js/parser.js` `parseDocx`（JSZip + DOMParser）。LibreOffice/CloudConvert 只用于旧 `.doc` → `.docx`（`/api/doc-to-docx`）。
 - 其他输入源：URL 导入（`POST /api/fetch-article`）、剪贴板、`POST /api/render`（只吃 blocks）。
 

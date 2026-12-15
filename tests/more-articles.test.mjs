@@ -1,7 +1,8 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { computeBannerTitleLayout, computeCardHash, copyCompositeCacheKey, copySafeMoreArticleCard, ensureCompositeReady, ensureCopyCompositeDataUrl, loadCards, makeFreshUploadCards, mergeIntoFooter, saveCards, uploadDataUrl, wrapBannerTitleLines } from '../public/js/more-articles.js';
+import { computeBannerTitleLayout, computeCardHash, copyCompositeCacheKey, copySafeMoreArticleCard, ensureCompositeReady, ensureCopyCompositeDataUrl, loadCards, makeFreshUploadCards, saveCards, uploadDataUrl, wrapBannerTitleLines } from '../public/js/more-articles.js';
+import { mergeIntoFooter } from '../public/js/more-articles-footer.js';
 
 afterEach(() => {
   delete globalThis.window;

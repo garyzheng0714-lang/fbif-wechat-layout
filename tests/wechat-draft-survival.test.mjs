@@ -13,7 +13,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { copyCompositeCacheKey, copySafeMoreArticleCard, mergeIntoFooter } from '../public/js/more-articles.js';
+import { copyCompositeCacheKey, copySafeMoreArticleCard } from '../public/js/more-articles.js';
+import { mergeIntoFooter } from '../public/js/more-articles-footer.js';
 import { PLACEHOLDER_DATA_URL } from '../public/js/more-articles-placeholder.js';
 
 // ---- 微信草稿保存模拟器（粘贴 + 保存两阶段） ----

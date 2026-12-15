@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-// 该模板用 dynamic import + engine.js 依赖，无法在 Node 里完整加载。
+// 该模板用 dynamic import 取内核模块，无法在 Node 里完整加载。
 // 第一版用源码 grep 校验关键输出形态契约；M2 之后用 jsdom 跑真实渲染。
 
 let templateSource;

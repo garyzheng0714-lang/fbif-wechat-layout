@@ -5,33 +5,10 @@
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { loadLayoutEngine, rendererBuild, LayoutError, DEFAULT_PUBLIC_DIR } from './layout.mjs';
+import { loadLayoutEngine, LayoutError, DEFAULT_PUBLIC_DIR } from './layout.mjs';
+import { configSchemaVersion as readConfigSchemaVersion, readBody, rendererBuild, sendJSON } from './service-shell.mjs';
 
-const EXPECTED_CONFIG_SCHEMA_VERSION = '1';
 export const MAX_LAYOUT_BODY = 24 * 1024 * 1024; // Go 收的 Word 拆掉图片后 ≤16MB，base64 后再留余量
-
-function sendJSON(res, status, obj) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
-  res.end(JSON.stringify(obj));
-}
-
-function readBody(req, limit) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    let size = 0;
-    req.on('data', (c) => {
-      size += c.length;
-      if (size > limit) {
-        reject(new LayoutError('too_large', '请求体超过 ' + Math.round(limit / 1024 / 1024) + 'MB', 413));
-        req.destroy();
-        return;
-      }
-      chunks.push(c);
-    });
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-    req.on('error', reject);
-  });
-}
 
 // 拆出来方便测：layout 是 loadLayoutEngine 给的 layout(request)。
 export function createLayoutHandler({ layout, token, configSchemaVersion, build, limit = MAX_LAYOUT_BODY }) {
@@ -49,7 +26,12 @@ export function createLayoutHandler({ layout, token, configSchemaVersion, build,
     }
     let request;
     try {
-      request = JSON.parse(await readBody(req, limit));
+      request = JSON.parse(await readBody(
+        req,
+        limit,
+        () => new LayoutError('too_large', '请求体超过 ' + Math.round(limit / 1024 / 1024) + 'MB', 413),
+        { destroy: true },
+      ));
     } catch (err) {
       if (err instanceof LayoutError) return sendJSON(res, err.status, { code: err.code, error: err.message });
       return sendJSON(res, 400, { code: 'bad_request', error: '请求体不是合法 JSON' });
@@ -80,12 +62,7 @@ export function rulesFetcher(rulesOrigin, realFetch = globalThis.fetch) {
 
 async function main() {
   const env = process.env;
-  const configSchemaVersion = String(
-    env.FBIF_CONFIG_SCHEMA_VERSION || (env.NODE_ENV === 'production' ? '' : EXPECTED_CONFIG_SCHEMA_VERSION),
-  ).trim();
-  if (configSchemaVersion !== EXPECTED_CONFIG_SCHEMA_VERSION) {
-    throw new Error(`FBIF_CONFIG_SCHEMA_VERSION=${JSON.stringify(configSchemaVersion)}; expected ${EXPECTED_CONFIG_SCHEMA_VERSION}`);
-  }
+  const configSchemaVersion = readConfigSchemaVersion();
   const port = Number(env.LAYOUT_PORT || 19098);
   const token = String(env.RENDER_TOKEN || '').trim();
   const publicDir = env.PUBLIC_DIR || DEFAULT_PUBLIC_DIR;

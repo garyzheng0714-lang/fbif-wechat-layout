@@ -11,8 +11,7 @@
 //   - 可选 FBIF 公众号原创页脚：config.modules.fbif_footer.enabled 开启时在文末追加
 
 const assetQuery = new URL(import.meta.url).search;
-const engineModule = await import('../engine.js' + assetQuery);
-const { esc, escAttr, parseMdRuns, parseMdFrontmatter, markdownFileBlocks, markdownFileTitle, markdownImageLine } = engineModule;
+const { esc, escAttr, parseMdRuns, parseMdFrontmatter, markdownFileBlocks, markdownFileTitle, markdownImageLine } = await import('../parser.js' + assetQuery);
 // 逐字标点口径（挨着中文才转、括号成对转）在中性的 punctuation.js，与公众号的整段口径同一份行首序号、缩写定义。
 const { normalizeChinesePunctuation, pairedParens } = await import('../punctuation.js' + assetQuery);
 // 等价于: import { applyFoodTalksBehavior, FBIF_FOOTER_HTML } from '../rule-behavior-foodtalks.js'

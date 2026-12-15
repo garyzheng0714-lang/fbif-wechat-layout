@@ -14,7 +14,7 @@ await loadLayoutEngine({
 });
 const mod = p => import(pathToFileURL(path.join(DEFAULT_PUBLIC_DIR, 'js', p)).href);
 const sticker = (await mod('templates/sticker.js')).default;
-const { buildClipboardArticleBlocks } = await mod('engine.js');
+const { buildClipboardArticleBlocks } = await mod('parser.js');
 const { extractClipboardLinks, extractClipboardListItems, withListMarkers } = await mod('clipboard-links.js');
 const { linkSegments } = await mod('import-links.js');
 
@@ -216,11 +216,11 @@ test('没有字时剪贴板纯文本为空（引擎据此拒绝复制）', () =>
   assert.equal(clipboard.text, '');
 });
 
-test('贴图模板与其他渲染器物理隔离：只 import engine 与中性模块', async () => {
+test('贴图模板与其他渲染器物理隔离：只 import 中性的解析、标点模块与 docx-article-model', async () => {
   const { readFile } = await import('node:fs/promises');
   const source = await readFile(path.join(DEFAULT_PUBLIC_DIR, 'js', 'templates', 'sticker.js'), 'utf8');
   const imports = [...source.matchAll(/import\(\s*'([^']+)'/g)].map(m => m[1]);
-  assert.deepEqual(imports, ['../engine.js', '../docx-article-model.js']);
+  assert.deepEqual(imports, ['../parser.js', '../punctuation.js', '../docx-article-model.js']);
 });
 
 // 2026-10-27 用户在贴图编辑器里试：链到公众号文章的 <a> 粘进去变成文章链接，链到普通网页的只剩字。

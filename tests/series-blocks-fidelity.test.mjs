@@ -13,7 +13,7 @@ globalThis.localStorage = storage;
 globalThis.fetch = async () => ({ ok: false, text: async () => '' });
 
 const template = (await import('../public/js/templates/foodtalks-series.js?test=' + Date.now())).default;
-const { mergeIntoFooter } = await import('../public/js/more-articles.js?test=' + Date.now());
+const { mergeIntoFooter } = await import('../public/js/more-articles-footer.js?test=' + Date.now());
 
 // 系列底部默认（v2 单预设，与 api/rule_bottom_blocks.go defaultSeriesBottomBlocksModule 对齐）。
 function seriesBottomBlocks() {
