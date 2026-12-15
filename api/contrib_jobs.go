@@ -197,7 +197,7 @@ func newContribJobStore(line contribLine, path string) *contribJobStore {
 	s.callbacks.ledger = s
 	s.callbacks.encode = contribStatusBody
 	s.callbacks.key = line.webhookKey
-	s.callbacks.peer = "投稿系统（" + line.label + "）"
+	s.callbacks.peer = "投稿系统（" + line.label() + "）"
 	return s
 }
 

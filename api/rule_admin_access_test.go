@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -98,5 +99,29 @@ func TestRuleAdminPublicIdentityExposesEffectiveRole(t *testing.T) {
 	}
 	if payload.User.Role != string(authRoleSuperAdmin) || !payload.User.Capabilities.RuleSuperAdmin {
 		t.Fatalf("unexpected effective role: %+v", payload.User)
+	}
+}
+
+// 登录服务核对不了人时，后台接口和别的接口一样回 503 login_service_unavailable，
+// 不回 500 加原始错误（2026-12-15 修，auth_service.go errLoginUnavailable）。
+func TestAdminRoutesAnswerLoginUnavailableWith503(t *testing.T) {
+	service := newTestAuthService(t, &fakeFeishuProvider{})
+	mux := http.NewServeMux()
+	registerRulePresetHandlers(mux, newRulePresetStore(filepath.Join(t.TempDir(), "rules.json")), service)
+	registerRuleAdminAccessHandlers(mux, service)
+	registerPublishRoutes(mux, newPublishTestEnv(t).pipeline, service)
+
+	for _, target := range []string{"/api/rules/admin/presets", "/api/rules/admin/access-users", "/api/publish/jobs"} {
+		req := requestWithSession(http.MethodGet, target, "", nil)
+		req = req.WithContext(context.WithValue(req.Context(), loginUnavailableKey{}, true))
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		var body struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		if rec.Code != http.StatusServiceUnavailable || body.Error != "login_service_unavailable" {
+			t.Fatalf("%s 登录服务连不上：status=%d body=%s", target, rec.Code, rec.Body.String())
+		}
 	}
 }

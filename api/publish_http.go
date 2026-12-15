@@ -16,37 +16,6 @@ import (
 	"time"
 )
 
-func publishDeliveryActor(r *http.Request, auth *authService) string {
-	if auth == nil {
-		return ""
-	}
-	if user, err := auth.requireFeishuUser(r); err == nil {
-		if id := strings.TrimSpace(user.FeishuOpenID); id != "" {
-			return id
-		}
-		return strings.TrimSpace(user.ID)
-	}
-	if user, err := auth.currentUser(r); err == nil {
-		return strings.TrimSpace(user.ID)
-	}
-	return ""
-}
-
-func requirePublishAdmin(w http.ResponseWriter, r *http.Request, auth *authService) bool {
-	if constantTimeCredentialMatch(strings.TrimSpace(r.Header.Get(publishAdminServiceHeader)), publishAdminServiceToken()) {
-		return true
-	}
-	if auth != nil {
-		if _, err := auth.requireRuleAdmin(r); err != nil {
-			writeRuleAdminAccessError(w, err)
-			return false
-		}
-		return true
-	}
-	writeError(w, http.StatusUnauthorized, "authentication_required")
-	return false
-}
-
 // rejectedPublishContentFields 返回请求里出现的、发布入口一律拒绝的内容类字段名。
 //
 // 红线（2026-08-06 用户裁定）：对外发布接口**只接收文章链接**，`site-sync` 与
@@ -93,13 +62,15 @@ func publishContentRejectionMessage(rejected []string) string {
 			"外部提交的内容不会被采用。", strings.Join(rejected, "、"))
 }
 
-func publishAdminActor(r *http.Request, auth *authService) string {
-	if auth != nil {
-		if user, err := auth.requireFeishuUser(r); err == nil && strings.TrimSpace(user.FeishuOpenID) != "" {
-			return user.FeishuOpenID
+// withHTTPReviewEnabled HTTP 审核默认关着，关着时先回 404，不露这条接口要不要登录。
+func withHTTPReviewEnabled(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !publishHTTPReviewEnabled() {
+			http.NotFound(w, r)
+			return
 		}
+		next(w, r)
 	}
-	return "admin"
 }
 
 func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices ...*authService) {
@@ -112,10 +83,7 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 	registerPublishEditReportRoutes(mux, p, auth)
 	registerStaleReviewRoutes(mux, p, auth)
 	registerExternalDistributionEditRoutes(mux, p, auth)
-	mux.HandleFunc("POST /api/publish/monitor-alert", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishServiceToken(w, r) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/monitor-alert", withServiceToken(func(w http.ResponseWriter, r *http.Request) {
 		var req publishMonitorAlertRequest
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid monitoring alert")
@@ -135,30 +103,21 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]bool{"delivered": true})
-	})
+	}))
 
-	mux.HandleFunc("GET /api/publish/monitoring", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishSubmitOrAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("GET /api/publish/monitoring", withSubmitOrAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		status := p.monitoringStatus(time.Now())
 		p.applyPublishEditReportMonitoring(&status)
 		writeJSON(w, http.StatusOK, status)
-	})
+	}))
 
-	mux.HandleFunc("GET /api/publish/readiness", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("GET /api/publish/readiness", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, currentPublishReadiness(p))
-	})
+	}))
 
 	// 发布链路配置只返回应用名称和当前登录用户可选的群 ID；应用密钥永不
 	// 出现在响应里，群名称也只来自 /api/feishu/chats 的实时目录。
-	mux.HandleFunc("GET /api/publish/delivery-settings", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("GET /api/publish/delivery-settings", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		store := p.deliverySettings
 		if store == nil {
 			store = newPublishDeliverySettingsStore("")
@@ -169,12 +128,9 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			return
 		}
 		writeJSON(w, http.StatusOK, publishDeliverySettingsView(settings, apps))
-	})
+	}))
 
-	mux.HandleFunc("PUT /api/publish/delivery-settings", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("PUT /api/publish/delivery-settings", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		if !requireDeploymentWritesActive(w) {
 			return
 		}
@@ -192,7 +148,7 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			writeError(w, http.StatusServiceUnavailable, err.Error())
 			return
 		}
-		actor := publishDeliveryActor(r, auth)
+		actor := requestActor(r, auth).id()
 		if samePublishDeliveryTargets(body, current) {
 			settings := current
 			settings.AutoPublish = body.AutoPublish
@@ -232,13 +188,10 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			return
 		}
 		writeJSON(w, http.StatusOK, publishDeliverySettingsView(settings, apps))
-	})
+	}))
 
 	// 提交同步任务：source_key 幂等（已有未终态 job 返回它）→ 建 job → goroutine 异步推进。
-	mux.HandleFunc("POST /api/publish/site-sync", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishSubmitOrAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/site-sync", withSubmitOrAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		if !requireDeploymentWritesActive(w) {
 			return
 		}
@@ -354,7 +307,7 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			status = http.StatusCreated
 		}
 		writeJSON(w, status, response)
-	})
+	}))
 
 	// 微信官方来源的已发布文章提交口。**只接收链接**（红线，见
 	// rejectedPublishContentFields）：正文由排版服务按 rule_pack_id 现抓现排，与
@@ -363,10 +316,7 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 	// 与 site-sync 的唯一区别是身份证据：调用方已用官方草稿类型确认这是普通图文，
 	// 因此这里把 classification 钉成 ordinary_confirmed，防止小绿书/图集误投
 	// （红线 29 fail closed）。除此之外两个入口的排版行为必须一致。
-	mux.HandleFunc("POST /api/publish/official-sync", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishSubmitOrAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/official-sync", withSubmitOrAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		if !requireDeploymentWritesActive(w) {
 			return
 		}
@@ -450,14 +400,11 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			status = http.StatusCreated
 		}
 		writeJSON(w, status, response)
-	})
+	}))
 
 	// 同步中心批量读取紧凑状态。只返回跨系统编排所需字段，不返回正文、blocks、
 	// 图片映射、风险模型原文或通知载荷。
-	mux.HandleFunc("POST /api/publish/sync-status", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishSubmitOrAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/sync-status", withSubmitOrAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			JobIDs []int64 `json:"job_ids"`
 		}
@@ -498,12 +445,9 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"jobs": summaries, "missing_ids": missing})
-	})
+	}))
 
-	mux.HandleFunc("GET /api/publish/jobs", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("GET /api/publish/jobs", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		limit := 20
 		if v := r.URL.Query().Get("limit"); v != "" {
 			if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= 200 {
@@ -516,13 +460,10 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"jobs": jobs})
-	})
+	}))
 
 	// 管理后台「失败任务」：列出所有停在 failed 的任务，供网页上点重试 / 放弃。
-	mux.HandleFunc("GET /api/publish/failed-jobs", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("GET /api/publish/failed-jobs", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		jobs, err := p.store.all()
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
@@ -539,12 +480,9 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			})
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"jobs": out})
-	})
+	}))
 
-	mux.HandleFunc("GET /api/publish/jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("GET /api/publish/jobs/{id}", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		id, ok := publishJobIDFromPath(w, r)
 		if !ok {
 			return
@@ -555,18 +493,11 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"job": job})
-	})
+	}))
 
 	// 人审：approve 只原子落 publicizing/授权凭据并立即返回，后台 worker 执行唯一
 	// 不可逆的翻公开动作；reject 置终态。仅 awaiting_review 可操作。
-	mux.HandleFunc("POST /api/publish/jobs/{id}/review", func(w http.ResponseWriter, r *http.Request) {
-		if !publishHTTPReviewEnabled() {
-			http.NotFound(w, r)
-			return
-		}
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/jobs/{id}/review", withHTTPReviewEnabled(withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		if !requireDeploymentWritesActive(w) {
 			return
 		}
@@ -593,12 +524,9 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"job": job})
-	})
+	})))
 
-	mux.HandleFunc("POST /api/publish/jobs/{id}/unpublish", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/jobs/{id}/unpublish", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		if !requireDeploymentWritesActive(w) {
 			return
 		}
@@ -616,18 +544,15 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 				return
 			}
 		}
-		job, err := p.requestUnpublish(id, publishAdminActor(r, auth), req.LifecycleVersion, req.Reason)
+		job, err := p.requestUnpublish(id, requestActor(r, auth).openIDOr("admin"), req.LifecycleVersion, req.Reason)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "job": job})
 			return
 		}
 		writeJSON(w, http.StatusAccepted, map[string]any{"job": job})
-	})
+	}))
 
-	mux.HandleFunc("POST /api/publish/jobs/{id}/republish", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/jobs/{id}/republish", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		if !requireDeploymentWritesActive(w) {
 			return
 		}
@@ -644,19 +569,16 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 				return
 			}
 		}
-		job, err := p.requestRepublish(id, publishAdminActor(r, auth), req.LifecycleVersion)
+		job, err := p.requestRepublish(id, requestActor(r, auth).openIDOr("admin"), req.LifecycleVersion)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "job": job})
 			return
 		}
 		writeJSON(w, http.StatusAccepted, map[string]any{"job": job})
-	})
+	}))
 
 	// failed 任务从 failed_stage 续跑（异步）。
-	mux.HandleFunc("POST /api/publish/jobs/{id}/retry", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/jobs/{id}/retry", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		if !requireDeploymentWritesActive(w) {
 			return
 		}
@@ -670,14 +592,11 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"job": job})
-	})
+	}))
 
 	// 按任务编号用已存 blocks 走最新规则重排。短链原文过期时 site-sync
 	// 会在建单前去解析 __biz/mid/idx 并 400，这条入口不回源，专给待审/可重排失败单续跑。
-	mux.HandleFunc("POST /api/publish/jobs/{id}/rerender-latest", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/jobs/{id}/rerender-latest", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		if !requireDeploymentWritesActive(w) {
 			return
 		}
@@ -691,14 +610,11 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"job": newPublishSyncJobSummary(job), "rerendered": true})
-	})
+	}))
 
 	// 测试站时期的存量待审单：正式站上同一资讯 id 已是另一篇文章。
 	// 先摘掉旧锚点，再按已存正文块重排并在当前环境新建隐藏草稿。
-	mux.HandleFunc("POST /api/publish/jobs/{id}/restage-current", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/jobs/{id}/restage-current", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		if !requireDeploymentWritesActive(w) {
 			return
 		}
@@ -712,13 +628,10 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"job": newPublishSyncJobSummary(job), "restaged": true, "rerendered": true})
-	})
+	}))
 
 	// 无法继续的失败单结案：原文失效或测试站旧锚点不再处理。结案后不再点亮 24 小时失败铃。
-	mux.HandleFunc("POST /api/publish/jobs/{id}/abandon", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/jobs/{id}/abandon", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		if !requireDeploymentWritesActive(w) {
 			return
 		}
@@ -741,15 +654,12 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"job": newPublishSyncJobSummary(job), "abandoned": true})
-	})
+	}))
 
 	// 用当前代码重出审核卡。卡片改版后，历史任务的卡还停在旧样式上，群里回看
 	// 到的仍是旧信息；已记过 message_id 的群走原位更新，不会刷屏。
 	// 与 notification-replay 的分工见 refreshReviewCard 注释。
-	mux.HandleFunc("POST /api/publish/jobs/{id}/card-refresh", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/jobs/{id}/card-refresh", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		if !requireDeploymentWritesActive(w) {
 			return
 		}
@@ -765,14 +675,11 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"job": newPublishSyncJobSummary(job), "refreshed": true})
-	})
+	}))
 
 	// 网站上这篇已经是公开稿：不覆盖正文，只把本地任务记为已发布，并原位更新群卡片。
 	// 已发布稿的封面/摘要与公众号对齐：只替换没人手工改过的字段，其余按网站现稿原样写回。
-	mux.HandleFunc("POST /api/publish/jobs/{id}/sync-wechat-meta", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/jobs/{id}/sync-wechat-meta", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		if !requireDeploymentWritesActive(w) {
 			return
 		}
@@ -786,14 +693,11 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"result": res})
-	})
+	}))
 
 	// FBIF食品饮料创新的头条补建官网首页轮播图（上线当天补跑、失败后重跑）：不看是不是当天，
 	// 建过的原样返回、不建第二张；接受后在后台做，结果看 GET /api/publish/jobs/{id} 的 home_banner。
-	mux.HandleFunc("POST /api/publish/jobs/{id}/home-banner", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/jobs/{id}/home-banner", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		if !requireDeploymentWritesActive(w) {
 			return
 		}
@@ -807,15 +711,12 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			return
 		}
 		writeJSON(w, http.StatusAccepted, map[string]any{"job_id": job.ID, "home_banner": job.HomeBanner})
-	})
+	}))
 
 	// 已发布稿按公众号原文重排并覆盖同一篇 FoodTalks 稿，与卡片「更新到最新」同一条路径（FoodTalks 后台有人改过正文就停）：
 	// FoodTalks 改好了（本来就一样也算）接着把已发出去的第三方平台在原文上更新（publish_external_update.go），这一步是对外动作；
 	// 给卡片已过 14 天点不了的旧稿用。?dry_run=1 只报告 FoodTalks 那一步能不能做，平台那一步先用 external/update 的 dry_run 看。
-	mux.HandleFunc("POST /api/publish/jobs/{id}/source-resync", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/jobs/{id}/source-resync", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		id, ok := publishJobIDFromPath(w, r)
 		if !ok {
 			return
@@ -836,22 +737,19 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 		if !requireDeploymentWritesActive(w) {
 			return
 		}
-		job, err = p.requestSourceResync(id, publishAdminActor(r, auth), publishUpdateLatestCardVersion(job))
+		job, err = p.requestSourceResync(id, requestActor(r, auth).openIDOr("admin"), publishUpdateLatestCardVersion(job))
 		if err != nil {
 			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "job": newPublishSyncJobSummary(job)})
 			return
 		}
 		writeJSON(w, http.StatusAccepted, map[string]any{"job": newPublishSyncJobSummary(job),
 			"source_resync_state": job.SourceResyncState, "source_resync_error": job.SourceResyncError})
-	})
+	}))
 
 	// 只做「更新到最新」的第二步（2026-11-30 用户：「我点按钮了之后，所有分发平台更新最新的」）：不动 FoodTalks，按网站现在的稿
 	// 把经分发服务已发出去的第三方平台在原文上更新，链接不变、不另发、封面不动。{"dry_run":true} 只请分发服务打开修改页比一比、
 	// 什么也不记，回每个平台要改的地方和还能改几次；真做和卡片同一段（记在每个平台上、刷卡片），回 202，结果看卡片或再 dry_run。
-	mux.HandleFunc("POST /api/publish/jobs/{id}/external/update", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/jobs/{id}/external/update", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		id, ok := publishJobIDFromPath(w, r)
 		if !ok {
 			return
@@ -882,7 +780,7 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 		if !requireDeploymentWritesActive(w) {
 			return
 		}
-		job, err = p.requestExternalUpdates(id, publishAdminActor(r, auth))
+		job, err = p.requestExternalUpdates(id, requestActor(r, auth).openIDOr("admin"))
 		if err != nil {
 			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "job": newPublishSyncJobSummary(job)})
 			return
@@ -894,13 +792,10 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			}
 		}
 		writeJSON(w, http.StatusAccepted, map[string]any{"job": newPublishSyncJobSummary(job), "lanes": lanes})
-	})
+	}))
 
 	// 网站稿（按资讯 id，流水线稿与编辑手工稿都行）补链接：系列声明段→同名标签页，Mote 的公众号文章链→站内稿；?dry_run=1 只报告。
-	mux.HandleFunc("POST /api/publish/news/{id}/repair-links", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/news/{id}/repair-links", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		if !requireDeploymentWritesActive(w) {
 			return
 		}
@@ -915,12 +810,9 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"result": res})
-	})
+	}))
 
-	mux.HandleFunc("POST /api/publish/jobs/{id}/ack-cms-published", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/jobs/{id}/ack-cms-published", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		if !requireDeploymentWritesActive(w) {
 			return
 		}
@@ -934,14 +826,11 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"job": newPublishSyncJobSummary(job), "acked": true})
-	})
+	}))
 
 	// 对已公开任务再 PUT 一次 FoodTalks：补 isLatest（首页）和 sourceId（来源出处）。
 	// 不改本地状态机、不发飞书通知。day 为北京时间 YYYY-MM-DD。
-	mux.HandleFunc("POST /api/publish/cms-resync", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/cms-resync", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		if !requireDeploymentWritesActive(w) {
 			return
 		}
@@ -968,13 +857,10 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			return
 		}
 		writeJSON(w, http.StatusOK, report)
-	})
+	}))
 
 	// 已公开稿若带着微信导流尾，按当前规则重排后覆盖 FoodTalks。不改审核状态。
-	mux.HandleFunc("POST /api/publish/jobs/{id}/repair-wechat-trailer", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/jobs/{id}/repair-wechat-trailer", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		if !requireDeploymentWritesActive(w) {
 			return
 		}
@@ -988,12 +874,9 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"job": newPublishSyncJobSummary(job), "repaired": true})
-	})
+	}))
 
-	mux.HandleFunc("POST /api/publish/repair-wechat-trailer", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/repair-wechat-trailer", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		if !requireDeploymentWritesActive(w) {
 			return
 		}
@@ -1003,14 +886,11 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			return
 		}
 		writeJSON(w, http.StatusOK, report)
-	})
+	}))
 
 	// 待核对的外发：管理员在平台草稿箱核对、删掉多出来的稿之后，用当前正文再存一次。
 	// 飞书卡片没有这个按钮，避免误点造成重复稿。
-	mux.HandleFunc("POST /api/publish/jobs/{id}/retry-external-distribution", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/jobs/{id}/retry-external-distribution", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		if !requireDeploymentWritesActive(w) {
 			return
 		}
@@ -1024,13 +904,10 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"job": newPublishSyncJobSummary(job), "retried": true})
-	})
+	}))
 
 	// 替人点卡片上某个号的「同步至X」「重新同步至X」（2026-11-03）：运维和助手点不了飞书卡片。
-	mux.HandleFunc("POST /api/publish/jobs/{id}/external-distribution/sync", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/jobs/{id}/external-distribution/sync", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		if !requireDeploymentWritesActive(w) {
 			return
 		}
@@ -1051,15 +928,12 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"job": newPublishSyncJobSummary(job), "queued": true})
-	})
+	}))
 
 	// 把发到某个号上的这篇下线（2026-11-03 #340 读者投稿被误判原创、自动发出去）：经分发服务下线，做成了卡片那一行
 	// 改「已下线」、灰字写 reason，不再自动发、不给重新同步。dry_run 只核对能不能下、不碰平台；分发服务还在做回 202，
 	// 过一会儿再调同一个接口。真下线是对外动作，先问过用户。
-	mux.HandleFunc("POST /api/publish/jobs/{id}/external-distribution/unpublish", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/jobs/{id}/external-distribution/unpublish", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		id, ok := publishJobIDFromPath(w, r)
 		if !ok {
 			return
@@ -1089,14 +963,11 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 		default:
 			writeJSON(w, http.StatusOK, map[string]any{"dry_run": body.DryRun, "lane": summary})
 		}
-	})
+	}))
 
 	// 存量原创补发到 auto 账号（2026-10-10 用户裁定）：只记待办，由自动外发按补发配额
 	// 逐日推送；dry_run 只列名单。since 为 RFC3339，按公开时间筛选。
-	mux.HandleFunc("POST /api/publish/external-distribution/auto-backfill", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/external-distribution/auto-backfill", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Since  string `json:"since"`
 			DryRun bool   `json:"dry_run"`
@@ -1123,15 +994,12 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			items = append(items, map[string]any{"id": job.ID, "title": job.Title, "published_at": job.PublishedAt})
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"dry_run": body.DryRun, "count": len(items), "jobs": items})
-	})
+	}))
 
 	// 某平台人工已发 / 补文章链接（2026-10-12）：登记成「人工已发」后自动外发不再推这个平台
 	// （8 月头条号是人工发的，补百家号前先登记）。url 只认平台域名；不给 url 时 lookup=true
 	// 按平台规则自动找（目前只有头条号），找不到不写；dry_run 只报告。
-	mux.HandleFunc("POST /api/publish/jobs/{id}/external-distribution/manual", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/jobs/{id}/external-distribution/manual", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		id, ok := publishJobIDFromPath(w, r)
 		if !ok {
 			return
@@ -1154,14 +1022,11 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"result": res})
-	})
+	}))
 
 	// 用当前 prompt 重跑风险检查（只对待审核任务）。card-refresh 只换样式、用的还是
 	// 旧结论；prompt 改版后想让新检查能力作用在存量文章上，只能走这里真调一次模型。
-	mux.HandleFunc("POST /api/publish/jobs/{id}/risk-recheck", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/jobs/{id}/risk-recheck", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		if !requireDeploymentWritesActive(w) {
 			return
 		}
@@ -1185,12 +1050,9 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			"risk_level": job.RiskLevel, "risk_headline": job.RiskHeadline,
 			"risk_items": job.RiskItems,
 		})
-	})
+	}))
 
-	mux.HandleFunc("POST /api/publish/jobs/{id}/notification-replay", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/jobs/{id}/notification-replay", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		if !requireDeploymentWritesActive(w) {
 			return
 		}
@@ -1204,14 +1066,11 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"job": job})
-	})
+	}))
 
 	// CreateNews 结果不确定态的人工对账。运营在 FoodTalks 后台核对后，只能二选一：
 	// 回填已存在 news id；或明确确认未创建，才重新进入 staging 发起新 POST。
-	mux.HandleFunc("POST /api/publish/jobs/{id}/reconcile", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/jobs/{id}/reconcile", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		if !requireDeploymentWritesActive(w) {
 			return
 		}
@@ -1254,7 +1113,7 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"job": job})
-	})
+	}))
 }
 
 // registerPublishStatusCallback 两个提交口共用：带了回调地址就登记到任务上（登记即推一次当前状态），

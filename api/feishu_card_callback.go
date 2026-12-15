@@ -133,12 +133,7 @@ func registerConfiguredFeishuCallbackRoute(mux *http.ServeMux, p *publishPipelin
 // feishuCallbackTokenOK verification token 校验。配置缺失同样拒绝（fail-closed）；
 // challenge 首次配置也必须先把 token 写入环境，不能用「配置窗口」换裸奔审核入口。
 func feishuCallbackTokenOK(got string) bool {
-	want := feishuVerificationToken()
-	got = strings.TrimSpace(got)
-	if want == "" || got == "" || len(want) != len(got) {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
+	return constantTimeCredentialMatch(strings.TrimSpace(got), feishuVerificationToken())
 }
 
 // feishuReviewerAllowed 是 Webhook / WebSocket 共用的审核 RBAC。白名单以逗号、分号或
@@ -215,7 +210,7 @@ func opsReviewAllowed(site, actor, chat, sentTo string) bool {
 }
 
 func (p *publishPipeline) reviewAllowedForJob(job publishJob, actor, chat string) bool {
-	if !publishJobOnMainSite(job) || publishJobIsAutoReprint(job) {
+	if job.reviewedInOpsChat() {
 		sentTo := ""
 		if len(job.ReviewDeliveryChatIDs) == 1 {
 			sentTo = job.ReviewDeliveryChatIDs[0]

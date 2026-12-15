@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"slices"
 	"testing"
+	"time"
 )
 
 func (s *ftStub) setWriteAuthFail(fail bool) {
@@ -185,4 +187,96 @@ func TestPublishCredentialWaitersResumeOffStartupPath(t *testing.T) {
 	if got.Stage != publishStageAwaitingReview || got.FoodTalksNewsID <= 0 {
 		t.Fatalf("后台问过凭证认了应接着建稿，实际 stage=%q error=%q", got.Stage, got.Error)
 	}
+}
+
+// 下线、重新发布的 PUT 回 401：站上没动，和建稿、公开一样落 failed 等凭证，凭证好了自己接着做，
+// 不转人工对账（以前这两步、更新到最新收到 401 都转了人工对账，换好凭证也不会自己补上）。
+func TestPublishLifecycleRejectedByCredentialResumes(t *testing.T) {
+	env := newPublishTestEnv(t)
+	clock := time.Date(2026, 8, 4, 4, 0, 0, 0, time.UTC)
+	env.pipeline.now = func() time.Time { return clock }
+	job, _, err := env.pipeline.submit(testPublishSourceURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.ft.mu.Lock()
+	env.ft.forbidPublish = false
+	env.ft.mu.Unlock()
+	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "ou_reviewer", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		name      string
+		request   func(publishJob) (publishJob, error)
+		from      string
+		done      string
+		putStatus int
+	}{
+		{"下线", func(j publishJob) (publishJob, error) {
+			return env.pipeline.requestUnpublish(j.ID, "ou_reviewer", publishLifecycleCardVersion(j))
+		}, publishStageUnpublishing, publishStageOffline, foodTalksPublishStatusOffline},
+		{"重新发布", func(j publishJob) (publishJob, error) {
+			return env.pipeline.requestRepublish(j.ID, "ou_reviewer", publishLifecycleCardVersion(j))
+		}, publishStageRepublishing, publishStagePublished, foodTalksPublishStatusPublished},
+	} {
+		clock = clock.Add(time.Hour)
+		before, _ := env.store.byID(job.ID)
+		env.ft.mu.Lock()
+		env.ft.forbidPublish = false
+		puts := len(env.ft.updateStatuses)
+		env.ft.mu.Unlock()
+		env.ft.setWriteAuthFail(true)
+		if _, err := step.request(before); err != nil {
+			t.Fatalf("%s：%v", step.name, err)
+		}
+		got, _ := env.store.byID(job.ID)
+		if got.Stage != publishStageFailed || got.FailedStage != step.from || !got.WaitingFoodTalksCredential ||
+			got.UnpublishIntentKey != "" || got.RepublishIntentKey != "" {
+			t.Fatalf("%s回 401 应撤回意图、落 failed 等凭证，不转人工对账：stage=%q failed_stage=%q waiting=%v error=%q",
+				step.name, got.Stage, got.FailedStage, got.WaitingFoodTalksCredential, got.Error)
+		}
+		env.ft.setWriteAuthFail(false) // 换好凭证重启
+		env.pipeline.recoverJobs()
+		got, _ = env.store.byID(job.ID)
+		env.ft.mu.Lock()
+		statuses := slices.Clone(env.ft.updateStatuses[puts:])
+		env.ft.mu.Unlock()
+		if got.Stage != step.done || got.WaitingFoodTalksCredential || len(statuses) != 1 || statuses[0] != step.putStatus {
+			t.Fatalf("%s：凭证好了应自己接着做、只写一次，实际 stage=%q waiting=%v 写了 %v error=%q",
+				step.name, got.Stage, got.WaitingFoodTalksCredential, statuses, got.Error)
+		}
+	}
+}
+
+// 更新到最新的 PUT 回 401：同上，落失败记在等凭证，凭证好了照原来那次请求接着更新，只更新一次。
+func TestPublishSourceResyncRejectedByCredentialResumes(t *testing.T) {
+	env, published := publishedSourceResyncTestJob(t)
+	seedSourceResyncLiveNews(t, env, published, "")
+	latestBlocks := `[{"k":"p","text":"公众号刚刚更新的正文"}]`
+	env.pipeline.fetch = func(context.Context, string) (publishFetchedArticle, error) {
+		return publishFetchedArticle{Title: published.Title, SourceName: published.SourceName, Byline: published.Author, CanonicalURL: published.SourceURL, BlocksJSON: latestBlocks}, nil
+	}
+	env.pipeline.render = func(context.Context, string, string, string, bool) (publishRenderResult, error) {
+		return successfulPublishRenderResult(`<section><p>公众号刚刚更新的正文</p></section>`, testPublishResolvedRule()), nil
+	}
+	_, beforeUpdate := env.ft.counts()
+	env.ft.setWriteAuthFail(true)
+	if _, err := env.pipeline.requestSourceResync(published.ID, "ou_resync_editor", publishUpdateLatestCardVersion(published)); err != nil {
+		t.Fatalf("request source resync: %v", err)
+	}
+	got, _ := env.store.byID(published.ID)
+	if got.SourceResyncState != publishSourceResyncFailed || !got.WaitingFoodTalksCredential || got.SourceResyncIntentKey != "" {
+		t.Fatalf("更新到最新回 401 应落失败等凭证，不转人工对账：state=%q waiting=%v intent=%q error=%q",
+			got.SourceResyncState, got.WaitingFoodTalksCredential, got.SourceResyncIntentKey, got.SourceResyncError)
+	}
+	if status := currentPublishMonitoring(env.store, true, publishLineFailures{}, pipelineNow(env.pipeline)); status.FailedRecent != 0 || status.ReconciliationRequired != 0 {
+		t.Fatalf("凭证失效时只报凭证这一条：recent=%d reconciliation=%d", status.FailedRecent, status.ReconciliationRequired)
+	}
+	env.ft.setWriteAuthFail(false)
+	env.pipeline.recoverJobs()
+	got, _ = env.store.byID(published.ID)
+	if got.SourceResyncState != publishSourceResyncSucceeded || got.WaitingFoodTalksCredential {
+		t.Fatalf("凭证好了应自己接着更新，实际 state=%q waiting=%v error=%q", got.SourceResyncState, got.WaitingFoodTalksCredential, got.SourceResyncError)
+	}
+	assertSingleFoodTalksUpdate(t, env.ft, beforeUpdate, published.FoodTalksNewsID)
 }

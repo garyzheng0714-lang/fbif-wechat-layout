@@ -132,6 +132,9 @@ type foodTalksNews struct {
 	TOC                 string             `json:"toc"`
 }
 
+// foodTalksSEOSuffix 后台发布资讯、快讯的页面标题一变就把 SEO 标题填成「标题-FoodTalks全球食品资讯」，两种都照它填。
+const foodTalksSEOSuffix = "-FoodTalks全球食品资讯"
+
 // foodTalksNewsDefaults 每篇进站资讯都一样的字段：中文站、SEO 标题带站名、isPublic 恒 1
 // （实测不是可见性开关，契约 §4；隐藏靠 publishStatus=0）。isLatest、imgPreviewEnable、commentEnable
 // 是发布/编辑接口必填：PUT 全量覆盖，Go 零值会把 CMS 默认值盖成 0/false；官方文档示例与字段表均为
@@ -144,7 +147,7 @@ func foodTalksNewsDefaults(title string) foodTalksNews {
 		ImgPreviewEnable: true,
 		CommentEnable:    1,
 		Language:         "ZH",
-		SEOTitle:         title + "-FoodTalks全球食品资讯",
+		SEOTitle:         title + foodTalksSEOSuffix,
 	}
 }
 

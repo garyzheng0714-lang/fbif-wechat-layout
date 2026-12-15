@@ -311,17 +311,13 @@ func (p *publishPipeline) stageUnpublish(ctx context.Context, job publishJob) er
 	}
 	news.ID = job.FoodTalksNewsID
 	intentKey := fmt.Sprintf("foodtalks-unpublish:job-%d:%s", job.ID, job.PublicationActionAt)
-	claimed, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
-		return current.Stage == publishStageUnpublishing && current.UnpublishIntentKey == "" &&
-			current.RepublishIntentKey == "" && current.FoodTalksNewsID > 0 &&
-			publishStagingTargetMismatch(current) == nil &&
-			publishUnpublishWindowOpen(current, now)
-	}, func(current *publishJob) {
-		current.Stage = publishStageUnpublishingUpdating
-		current.UnpublishIntentKey = intentKey
-		current.UnpublishIntentAt = now.Format(time.RFC3339)
-		current.Error = ""
-	})
+	claimed, swapped, err := p.claimSiteIntent(siteIntentUnpublish, job.ID, intentKey, now.Format(time.RFC3339),
+		func(current publishJob) bool {
+			return current.Stage == publishStageUnpublishing && current.UnpublishIntentKey == "" &&
+				current.RepublishIntentKey == "" && current.FoodTalksNewsID > 0 &&
+				publishStagingTargetMismatch(current) == nil &&
+				publishUnpublishWindowOpen(current, now)
+		}, nil)
 	if err != nil {
 		return fmt.Errorf("下线意图持久化失败：%w", err)
 	}
@@ -331,33 +327,28 @@ func (p *publishPipeline) stageUnpublish(ctx context.Context, job publishJob) er
 		}
 		return errors.New("下线任务已被其他操作更新")
 	}
-	if err := ft.UpdateNews(ctx, news); err != nil {
-		msg := fmt.Sprintf("UpdateNews 下线结果不确定，请在 FoodTalks 前台/后台核对文章是否已下线（intent=%s）：%v", intentKey, err)
-		p.markUnpublishReconciliation(job.ID, intentKey, msg)
-		return fmt.Errorf("%w：%s", errUnpublishOutcomeUncertain, msg)
-	}
-	updated, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
-		return current.Stage == publishStageUnpublishingUpdating && current.UnpublishIntentKey == intentKey
-	}, func(current *publishJob) {
-		current.Stage = publishStageOffline
-		current.FailedStage = ""
-		current.UnpublishIntentKey = ""
-		current.UnpublishIntentAt = ""
-		current.UnpublishedAt = now.Format(time.RFC3339)
-		current.Error = ""
-		enqueuePublishNotification(current, publishNotificationOffline)
+	updated, settled, err := p.writeSite(siteWrite{
+		in: siteIntentUnpublish, jobID: job.ID, key: intentKey,
+		call: func() error { return ft.UpdateNews(ctx, news) },
+		unsure: func(err error) string {
+			return fmt.Sprintf("UpdateNews 下线结果不确定，请在 FoodTalks 前台/后台核对文章是否已下线（intent=%s）：%v", intentKey, err)
+		},
+		lost: func() string {
+			return fmt.Sprintf("FoodTalks 已返回下线成功，但本地终态落盘不确定（intent=%s）", intentKey)
+		},
+		settle: func(current *publishJob) {
+			current.Stage = publishStageOffline
+			current.FailedStage = ""
+			current.UnpublishIntentKey = ""
+			current.UnpublishIntentAt = ""
+			current.UnpublishedAt = now.Format(time.RFC3339)
+			current.Error = ""
+			enqueuePublishNotification(current, publishNotificationOffline)
+		},
+		done: func(latest publishJob) bool { return latest.Stage == publishStageOffline },
 	})
-	if err != nil || !swapped {
-		if latest, loadErr := p.store.byID(job.ID); loadErr == nil && latest.Stage == publishStageOffline {
-			p.schedulePublishNotification(latest.ID)
-			return nil
-		}
-		msg := fmt.Sprintf("FoodTalks 已返回下线成功，但本地终态落盘不确定（intent=%s）", intentKey)
-		if err != nil {
-			msg += "：" + err.Error()
-		}
-		p.markUnpublishReconciliation(job.ID, intentKey, msg)
-		return fmt.Errorf("%w：%s", errUnpublishOutcomeUncertain, msg)
+	if err != nil || !settled {
+		return err
 	}
 	p.schedulePublishNotification(updated.ID)
 	return nil
@@ -381,16 +372,12 @@ func (p *publishPipeline) stageRepublish(ctx context.Context, job publishJob) er
 	news.ID = job.FoodTalksNewsID
 	now := pipelineNow(p)
 	intentKey := fmt.Sprintf("foodtalks-republish:job-%d:%s", job.ID, job.PublicationActionAt)
-	claimed, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
-		return current.Stage == publishStageRepublishing && current.RepublishIntentKey == "" &&
-			current.UnpublishIntentKey == "" && current.FoodTalksNewsID > 0 &&
-			publishStagingTargetMismatch(current) == nil && validPersistedPublishApproval(current)
-	}, func(current *publishJob) {
-		current.Stage = publishStageRepublishingUpdating
-		current.RepublishIntentKey = intentKey
-		current.RepublishIntentAt = now.Format(time.RFC3339)
-		current.Error = ""
-	})
+	claimed, swapped, err := p.claimSiteIntent(siteIntentRepublish, job.ID, intentKey, now.Format(time.RFC3339),
+		func(current publishJob) bool {
+			return current.Stage == publishStageRepublishing && current.RepublishIntentKey == "" &&
+				current.UnpublishIntentKey == "" && current.FoodTalksNewsID > 0 &&
+				publishStagingTargetMismatch(current) == nil && validPersistedPublishApproval(current)
+		}, nil)
 	if err != nil {
 		return fmt.Errorf("重新发布意图持久化失败：%w", err)
 	}
@@ -400,69 +387,32 @@ func (p *publishPipeline) stageRepublish(ctx context.Context, job publishJob) er
 		}
 		return errors.New("重新发布任务已被其他操作更新")
 	}
-	if err := ft.UpdateNews(ctx, news); err != nil {
-		msg := fmt.Sprintf("UpdateNews 重新发布结果不确定，请在 FoodTalks 前台/后台核对文章是否已公开（intent=%s）：%v", intentKey, err)
-		p.markRepublishReconciliation(job.ID, intentKey, msg)
-		return fmt.Errorf("%w：%s", errRepublishOutcomeUncertain, msg)
-	}
-	updated, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
-		return current.Stage == publishStageRepublishingUpdating && current.RepublishIntentKey == intentKey
-	}, func(current *publishJob) {
-		current.Stage = publishStagePublished
-		current.FailedStage = ""
-		current.RepublishIntentKey = ""
-		current.RepublishIntentAt = ""
-		current.PublishedAt = now.Format(time.RFC3339)
-		current.UnpublishWindowUntil = publishWindowUntil(now, current.UnpublishWindowHours)
-		current.Error = ""
-		enqueuePublishNotification(current, publishNotificationRepublished)
+	updated, settled, err := p.writeSite(siteWrite{
+		in: siteIntentRepublish, jobID: job.ID, key: intentKey,
+		call: func() error { return ft.UpdateNews(ctx, news) },
+		unsure: func(err error) string {
+			return fmt.Sprintf("UpdateNews 重新发布结果不确定，请在 FoodTalks 前台/后台核对文章是否已公开（intent=%s）：%v", intentKey, err)
+		},
+		lost: func() string {
+			return fmt.Sprintf("FoodTalks 已返回重新发布成功，但本地终态落盘不确定（intent=%s）", intentKey)
+		},
+		settle: func(current *publishJob) {
+			current.Stage = publishStagePublished
+			current.FailedStage = ""
+			current.RepublishIntentKey = ""
+			current.RepublishIntentAt = ""
+			current.PublishedAt = now.Format(time.RFC3339)
+			current.UnpublishWindowUntil = publishWindowUntil(now, current.UnpublishWindowHours)
+			current.Error = ""
+			enqueuePublishNotification(current, publishNotificationRepublished)
+		},
+		done: func(latest publishJob) bool { return latest.Stage == publishStagePublished },
 	})
-	if err != nil || !swapped {
-		if latest, loadErr := p.store.byID(job.ID); loadErr == nil && latest.Stage == publishStagePublished {
-			p.schedulePublishNotification(latest.ID)
-			return nil
-		}
-		msg := fmt.Sprintf("FoodTalks 已返回重新发布成功，但本地终态落盘不确定（intent=%s）", intentKey)
-		if err != nil {
-			msg += "：" + err.Error()
-		}
-		p.markRepublishReconciliation(job.ID, intentKey, msg)
-		return fmt.Errorf("%w：%s", errRepublishOutcomeUncertain, msg)
+	if err != nil || !settled {
+		return err
 	}
 	p.schedulePublishNotification(updated.ID)
 	return nil
-}
-
-func (p *publishPipeline) markUnpublishReconciliation(jobID int64, intentKey, reason string) {
-	updated, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
-		return current.Stage == publishStageUnpublishingUpdating && current.UnpublishIntentKey == intentKey
-	}, func(current *publishJob) {
-		current.Stage = publishStageUnpublishReconciliationRequired
-		current.Error = reason
-		enqueuePublishNotification(current, publishNotificationUnpublishUncertain)
-	})
-	if err != nil {
-		return
-	}
-	if swapped {
-		p.schedulePublishNotification(updated.ID)
-	}
-}
-
-func (p *publishPipeline) markRepublishReconciliation(jobID int64, intentKey, reason string) {
-	updated, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
-		return current.Stage == publishStageRepublishingUpdating && current.RepublishIntentKey == intentKey
-	}, func(current *publishJob) {
-		current.Stage = publishStageRepublishReconciliationRequired
-		current.Error = reason
-		enqueuePublishNotification(current, publishNotificationRepublishUncertain)
-	})
-	if err != nil {
-		return
-	}
-	if swapped {
-		p.schedulePublishNotification(updated.ID)
-	}
 }
 
 func (p *publishPipeline) reconcileUnpublish(jobID int64, confirmOffline, confirmStillPublished bool) (publishJob, error) {

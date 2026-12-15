@@ -494,17 +494,19 @@ func TestContribFlashAmbiguousCreateNeverPublishesTwice(t *testing.T) {
 		}
 	})
 
-	t.Run("后台明确拒了：放掉尝试，重试照常建一次", func(t *testing.T) {
+	t.Run("后台回业务错：停下等人，人点重跑才再建一次", func(t *testing.T) {
 		env := newContribTestEnv(t)
 		env.site.mu.Lock()
 		env.site.flashFault = "rejected"
 		env.site.mu.Unlock()
 		job := approveContribFlash(t, env)
-		job = waitContribFailures(t, env.p, job.ID, 1)
-		if job.PublishIntent != "" || job.FlashIntentAt != "" || job.Stage != contribStagePublishing || !strings.Contains(job.Error, "内容不合规") {
-			t.Fatalf("明确失败要放掉尝试、原话带上：%+v", job)
+		job = waitContribStage(t, env.p, job.ID, contribStageFailed)
+		if job.PublishIntent == "" || job.FlashIntentAt == "" || job.FailedStage != contribStagePublishing || !strings.Contains(job.Error, "内容不合规") {
+			t.Fatalf("业务错要停下等人、留着尝试、原话带上：%+v", job)
 		}
-		env.p.kick(job.ID)
+		if _, err := env.p.retry(job.ID); err != nil {
+			t.Fatal(err)
+		}
 		job = waitContribStage(t, env.p, job.ID, contribStagePublished)
 		if flashes, creates := env.site.flashSnapshot(); len(creates) != 2 || len(flashes) != 1 {
 			t.Fatalf("建 %d 次、%d 条", len(creates), len(flashes))
@@ -589,7 +591,7 @@ func TestContribFlashCrossTypeDuplicateAndSameIDs(t *testing.T) {
 		t.Fatal(err)
 	}
 	pp := &publishPipeline{store: newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json")), contrib: contribLines{env.p}}
-	local, err := pp.publishedCandidates(env.line.site)
+	local, err := pp.publishedCandidates(env.line.site.key)
 	if err != nil {
 		t.Fatal(err)
 	}

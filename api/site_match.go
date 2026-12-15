@@ -16,18 +16,6 @@ import (
 	"time"
 )
 
-// 同站各条线从最后一次查重到写入结果落盘串行。不同标题也可能是同文或同一件事。
-var siteWrites = map[string]*sync.Mutex{foodTalksSiteTest: {}, foodTalksSiteMain: {}}
-
-func lockSiteWrite(site string) func() {
-	mu := siteWrites[site]
-	if mu == nil {
-		mu = siteWrites[foodTalksSiteTest]
-	}
-	mu.Lock()
-	return mu.Unlock
-}
-
 type siteRef struct {
 	Flash bool
 	ID    int64
@@ -39,17 +27,34 @@ type siteCandidate struct {
 	sources, reports, reportTitles []string
 }
 
+// siteMatchKind 跨线查重撞上的是哪一种。值存在任务 JSON 里（老任务照读），也正是卡上、原因里写的字；
+// 要改卡上的字在 label 里换，别改这几个值。
+type siteMatchKind string
+
+const (
+	siteMatchSameSource siteMatchKind = "同一篇原文"
+	siteMatchSameBody   siteMatchKind = "相同正文"
+	siteMatchSameTitle  siteMatchKind = "相同标题"
+	siteMatchSameEvent  siteMatchKind = "同一事件"
+)
+
+func (k siteMatchKind) label() string { return string(k) }
+
 type siteMatch struct {
-	Kind string `json:"kind,omitempty"`
-	Link string `json:"link,omitempty"`
+	Kind siteMatchKind `json:"kind,omitempty"`
+	Link string        `json:"link,omitempty"`
 }
 
-func (m siteMatch) found() bool    { return m.Link != "" }
-func (m siteMatch) reason() string { return "FoodTalks 已有" + m.Kind + "的稿件，" + m.Link }
-func (m siteMatch) cardText() string {
-	return "FoodTalks 已有" + reviewCardSafeText(m.Kind, 30) + "的稿件，[查看原稿](" + reviewCardSafeURL(m.Link) + ")"
+func (m siteMatch) found() bool { return m.Link != "" }
+func (m siteMatch) reason() string {
+	return "FoodTalks 已有" + m.Kind.label() + "的稿件，" + m.Link
 }
-func (m siteMatch) sameText() bool { return m.Kind == "同一篇原文" || m.Kind == "相同正文" }
+func (m siteMatch) cardText() string {
+	return "FoodTalks 已有" + reviewCardSafeText(m.Kind.label(), 30) + "的稿件，[查看原稿](" + reviewCardSafeURL(m.Link) + ")"
+}
+func (m siteMatch) sameText() bool {
+	return m.Kind == siteMatchSameSource || m.Kind == siteMatchSameBody
+}
 
 func siteSourceID(raw string) string {
 	raw = strings.TrimPrefix(strings.TrimSpace(raw), "site:")
@@ -117,10 +122,10 @@ func newsCandidate(j publishJob) siteCandidate {
 func siteBody(raw string) string {
 	var lines []string
 	for _, s := range strings.Split(htmlToPlainText(raw), "\n") {
-		if s == "提示：" || s == "提示:" {
+		if s == siteTipTitle || s == "提示:" {
 			break
 		}
-		if s == flashAINote || s == flashAutoAINote || strings.HasPrefix(s, "责任编辑：") ||
+		if s == flashAINote || s == flashAutoAINote || strings.HasPrefix(s, reprintEditorPrefix) ||
 			(strings.HasPrefix(s, "本文为") && strings.Contains(s, "原创")) {
 			continue
 		}
@@ -129,23 +134,23 @@ func siteBody(raw string) string {
 	return normalizeOriginalTitle(strings.Join(lines, ""))
 }
 
-func (q siteCandidate) match(other siteCandidate) string {
+func (q siteCandidate) match(other siteCandidate) siteMatchKind {
 	if q.siteRef == other.siteRef && q.ID > 0 {
 		return ""
 	}
 	for _, key := range q.sources {
 		if slices.Contains(other.sources, key) {
-			return "同一篇原文"
+			return siteMatchSameSource
 		}
 	}
 	if q.body != "" && q.body == other.body {
-		return "相同正文"
+		return siteMatchSameBody
 	}
 	if title := normalizeSiteTitle(q.title); title != "" && title == normalizeSiteTitle(other.title) {
-		return "相同标题"
+		return siteMatchSameTitle
 	}
 	if (q.event != "" && q.event == other.event) || q.sameReport(other) || other.sameReport(q) {
-		return "同一事件"
+		return siteMatchSameEvent
 	}
 	return ""
 }
@@ -217,7 +222,7 @@ func (p *publishPipeline) publishedCandidates(site string) (map[siteRef]siteCand
 		}
 	}
 	for _, cp := range p.contrib {
-		if cp.line.site != site {
+		if cp.line.site.key != site {
 			continue
 		}
 		entries, err := cp.store.list()
@@ -279,7 +284,7 @@ func (c *siteCatalog) lookup(ctx context.Context, site string, client siteReader
 			if hint.sameText() {
 				return hint, nil
 			}
-			if kind == "相同标题" && !q.Flash && !r.Flash && q.ID > 0 && len(q.sources) > 0 {
+			if kind == siteMatchSameTitle && !q.Flash && !r.Flash && q.ID > 0 && len(q.sources) > 0 {
 				// 文章线同名已是硬闸。客户稿仍需核对正文，给出同文或同名的准确提示。
 				continue
 			}

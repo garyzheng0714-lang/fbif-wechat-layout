@@ -25,7 +25,7 @@ const (
 func TestContribLinesSiteClientsIsolated(t *testing.T) {
 	base := func(t *testing.T, line contribLine) (string, error) {
 		t.Helper()
-		api, err := line.siteClient()
+		api, err := line.siteClient(foodTalksClients{})()
 		if err != nil {
 			return "", err
 		}
@@ -69,7 +69,7 @@ func TestContribSiteClientOnlyThroughLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	banned := regexp.MustCompile(`foodTalksClientForSite\(|newFoodTalksClientFromEnv\(|newFoodTalksTestClientFromEnv\(|foodTalksSiteMain|foodTalksSiteTest|p\.siteAPI\(|mainSiteAPI|testFoodTalks|publishJobStore|p\.store\.create|externalDistribution`)
+	banned := regexp.MustCompile(`foodTalksClientForSite\(|newFoodTalksClientFromEnv\(|\.client\(foodTalks|\.lineClient\(|foodTalksSiteMain|foodTalksSiteTest|\bfoodTalks(Main|Test)\b|p\.siteAPI\(|mainSiteAPI|testFoodTalks|publishJobStore|p\.store\.create|externalDistribution`)
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") || f == "contrib_line.go" {
 			continue
@@ -83,7 +83,7 @@ func TestContribSiteClientOnlyThroughLine(t *testing.T) {
 		}
 	}
 	src, _ := os.ReadFile("contrib_pipeline.go")
-	if n := bytes.Count(src, []byte("site:")); n != 1 || !regexp.MustCompile(`site:\s+line\.siteClient,`).Match(src) {
+	if n := bytes.Count(src, []byte("site:")); n != 1 || !regexp.MustCompile(`site:\s+line\.siteClient\(sites\),`).Match(src) {
 		t.Fatal("流水线的站点客户端只能是这条线的 siteClient")
 	}
 }

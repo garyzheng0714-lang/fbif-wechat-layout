@@ -78,7 +78,7 @@ func (j flashJob) staleReview(before time.Time) bool {
 
 func (j publishJob) staleReview(before time.Time) bool {
 	return publishJobIsAutoReprint(j) && j.FoodTalksSite == foodTalksSiteTest &&
-		(j.StagingTarget == "" || j.StagingTarget == foodTalksSiteTest) && j.Stage == publishStageAwaitingReview &&
+		j.draftOnTestSite() && j.Stage == publishStageAwaitingReview &&
 		enteredBefore(j.ReviewEnteredAt, j.CreatedAt, before)
 }
 
@@ -155,24 +155,11 @@ func (c *staleReviewCleanup) snapshot() staleReviewProgress {
 
 func registerStaleReviewRoutes(mux *http.ServeMux, p *publishPipeline, auth *authService) {
 	const path = "/api/publish/ops/close-stale-reviews"
-	// 不用 requirePublishAdmin，普通管理员和服务令牌都不能执行或查看清理。
-	superAdmin := func(handler http.HandlerFunc) http.HandlerFunc {
-		return noStoreHandler(func(w http.ResponseWriter, r *http.Request) {
-			if auth == nil {
-				writeRuleAdminAccessError(w, errAuthenticationRequired)
-				return
-			}
-			if _, err := auth.requireSuperAdmin(r); err != nil {
-				writeRuleAdminAccessError(w, err)
-				return
-			}
-			handler(w, r)
-		})
-	}
-	mux.HandleFunc("GET "+path, superAdmin(func(w http.ResponseWriter, r *http.Request) {
+	// 只放超级管理员：普通管理员和服务令牌都不能执行或查看清理。
+	mux.HandleFunc("GET "+path, noStoreHandler(withSuperAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, p.staleReviews.snapshot())
-	}))
-	mux.HandleFunc("POST "+path, superAdmin(p.startStaleReviews))
+	})))
+	mux.HandleFunc("POST "+path, noStoreHandler(withSuperAdmin(auth, p.startStaleReviews)))
 }
 
 func (p *publishPipeline) startStaleReviews(w http.ResponseWriter, r *http.Request) {

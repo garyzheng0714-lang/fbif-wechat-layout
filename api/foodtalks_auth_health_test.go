@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -146,4 +147,57 @@ func publishMonitoringWireHas(list any, want string) bool {
 		}
 	}
 	return false
+}
+
+// 快讯、客户投稿正式线写正式站收到 401，监控和文章那条线一样报凭证失效（以前这两条线的客户端没挂凭证状态，
+// 正式站凭证坏了只有文章那条线报）；测试站的 401 不算正式凭证的证据。
+func TestProductionLineClientsShareCredentialHealth(t *testing.T) {
+	stub := newFoodTalksAuthStub(t)
+	stubURL := os.Getenv("FOODTALKS_BASE_URL")
+	t.Setenv("FOODTALKS_BASE_URL", "https://api-we.foodtalks.cn") // 正式线只在连正式环境时给客户端
+	t.Setenv(foodTalksTestTokenEnv, "test-token")
+	t.Setenv(flashEnabledEnv, "1")
+	t.Setenv(flashFoodTalksTargetEnv, "production")
+	t.Setenv(foodTalksAutoOpsChatEnv, "")
+	dir := t.TempDir()
+	p := newPublishPipeline(publishPipelineDeps{store: newPublishJobStore(filepath.Join(dir, "jobs.json"))})
+	fp := newFlashPipelineFromEnv(p, nil, filepath.Join(dir, "publish-jobs.json"))
+	t.Cleanup(fp.stop)
+	cp := newContribPipelineFromEnv(p, contribLineProd, filepath.Join(dir, "publish-jobs.json"))
+	t.Cleanup(cp.stop)
+	cpTest := newContribPipelineFromEnv(p, contribLineTest, filepath.Join(dir, "publish-jobs.json"))
+	t.Cleanup(cpTest.stop)
+
+	at := func(api any, err error) *foodTalksClient {
+		t.Helper()
+		c, _ := api.(*foodTalksClient)
+		if err != nil || c == nil {
+			t.Fatalf("取不到客户端：%v", err)
+		}
+		c.baseURL = stubURL
+		return c
+	}
+	flashAPI, flashErr := fp.site(foodTalksSiteMain)
+	contribAPI, contribErr := cp.site()
+	testAPI, testErr := cpTest.site()
+	for _, c := range []struct {
+		name    string
+		cli     *foodTalksClient
+		counted bool
+	}{
+		{"快讯正式站", at(flashAPI, flashErr), true},
+		{"投稿正式线", at(contribAPI, contribErr), true},
+		{"投稿测试线", at(testAPI, testErr), false},
+	} {
+		stub.set(http.StatusUnauthorized, `{"code":401,"msg":"error"}`)
+		_, _ = c.cli.SearchNewsByTitle(context.Background(), "标题")
+		if got := p.foodTalksAuth.invalid(); got != c.counted {
+			t.Fatalf("%s 收到 401：凭证失效=%v，期望 %v", c.name, got, c.counted)
+		}
+		stub.set(http.StatusOK, `{"code":0,"msg":"success","data":{"records":[]}}`)
+		_, _ = c.cli.SearchNewsByTitle(context.Background(), "标题")
+		if c.counted && p.foodTalksAuth.invalid() {
+			t.Fatalf("%s 换好凭证后要清掉", c.name)
+		}
+	}
 }

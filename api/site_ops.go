@@ -190,8 +190,5 @@ type opsLineStatus struct {
 
 func opsStatus(line, site string, s opsSafety) opsLineStatus {
 	config := loadOpsPolicy(line, site)
-	if site == foodTalksSiteMain {
-		site = "production"
-	}
-	return opsLineStatus{line, site, config.enabled, s.paused, config.limit, s.today}
+	return opsLineStatus{line, siteForDisplay(site).name, config.enabled, s.paused, config.limit, s.today}
 }

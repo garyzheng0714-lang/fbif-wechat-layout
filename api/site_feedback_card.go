@@ -63,7 +63,7 @@ func reprintFeedbackVersion(j publishJob) string {
 	if !publishJobIsAutoReprint(j) || j.FoodTalksSite != foodTalksSiteTest || !j.AutoIntake {
 		return ""
 	}
-	if j.StagingTarget != "" && j.StagingTarget != foodTalksSiteTest {
+	if !j.draftOnTestSite() {
 		return ""
 	}
 	switch j.Stage {

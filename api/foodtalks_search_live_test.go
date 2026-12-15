@@ -16,7 +16,7 @@ func TestFoodTalksTitleSearchSeesWritesAtOnce(t *testing.T) {
 	if os.Getenv("FOODTALKS_SEARCH_LIVE_TEST") != "1" {
 		t.Skip("FOODTALKS_SEARCH_LIVE_TEST=1 才跑")
 	}
-	ft, err := newFoodTalksTestClientFromEnv()
+	ft, err := foodTalksClients{}.client(foodTalksTest)
 	if err != nil {
 		t.Fatal(err)
 	}

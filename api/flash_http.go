@@ -25,7 +25,7 @@ func newFlashPipelineFromEnv(p *publishPipeline, auth *authService, publishPath 
 		return nil
 	}
 	store := newFlashJobStore(flashJobsPath(publishPath))
-	fp := newFlashPipeline(store)
+	fp := newFlashPipeline(store, p.sites())
 	fp.spec = newFlashSpecSourceFromEnv(auth, flashSpecCachePath(store.path)).load
 	if chat := foodTalksAutoOpsChatID(); chat != "" {
 		fp.cards = flashCardSender{chat: chat, notifier: func() (*feishuNotifier, error) {
@@ -38,11 +38,11 @@ func newFlashPipelineFromEnv(p *publishPipeline, auth *authService, publishPath 
 	} else {
 		log.Printf("flash: 没配 %s，快讯不发审核卡，稿子停在待审核", foodTalksAutoOpsChatEnv)
 	}
-	target := flashJob{FoodTalksSite: flashSiteFromEnv()}
-	if _, err := fp.site(target.siteKey()); err != nil {
+	site := flashSiteFromEnv()
+	if _, err := fp.site(site.key); err != nil {
 		log.Printf("flash: %v；稿子照写，到发布那步会失败告警", err)
 	}
-	log.Printf("flash: 快讯这条线已开，发到 %s（%s），任务库 %s", target.siteName(), foodTalksSiteFrontURL(target.siteKey()), store.path)
+	log.Printf("flash: 快讯这条线已开，发到 %s（%s），任务库 %s", site.label, site.frontURL(), store.path)
 	return fp
 }
 
@@ -67,10 +67,7 @@ func newFlashJobView(j flashJob) flashJobView {
 var errFlashDisabled = errors.New("快讯这条线还没开（中台 " + flashEnabledEnv + "）")
 
 func registerFlashRoutes(mux *http.ServeMux, p *publishPipeline, auth *authService) {
-	mux.HandleFunc("POST /api/publish/flash-sync", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishSubmitOrAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/flash-sync", withSubmitOrAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		if p.flash == nil {
 			writeError(w, http.StatusServiceUnavailable, errFlashDisabled.Error())
 			return
@@ -117,12 +114,9 @@ func registerFlashRoutes(mux *http.ServeMux, p *publishPipeline, auth *authServi
 			resp["status_callback_url"] = callbackURL
 		}
 		writeJSON(w, status, resp)
-	})
+	}))
 
-	mux.HandleFunc("GET /api/publish/flash-jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishSubmitOrAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("GET /api/publish/flash-jobs/{id}", withSubmitOrAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		if p.flash == nil {
 			writeError(w, http.StatusServiceUnavailable, errFlashDisabled.Error())
 			return
@@ -138,12 +132,9 @@ func registerFlashRoutes(mux *http.ServeMux, p *publishPipeline, auth *authServi
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"job": newFlashJobView(job)})
-	})
+	}))
 
-	mux.HandleFunc("POST /api/publish/flash-jobs/{id}/retry", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/flash-jobs/{id}/retry", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		if p.flash == nil {
 			writeError(w, http.StatusServiceUnavailable, errFlashDisabled.Error())
 			return
@@ -162,5 +153,5 @@ func registerFlashRoutes(mux *http.ServeMux, p *publishPipeline, auth *authServi
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"job": newFlashJobView(job)})
-	})
+	}))
 }

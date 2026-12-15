@@ -123,7 +123,7 @@ func (p *publishPipeline) refreshSiteDuplicateFlag(ctx context.Context, job publ
 }
 
 // sitePublishDuplicateGate 翻公开前的硬闸：命中同题已发布稿或查询失败均返回错误。
-// 调用方要拿着 lockSiteWrite 的锁一直到翻公开有结果。
+// 调用方要拿着 foodTalksSite.lockWrite 的锁一直到翻公开有结果。
 func (p *publishPipeline) sitePublishDuplicateGate(ctx context.Context, job publishJob) error {
 	dup, found, err := p.findPublishedSiteDuplicate(ctx, job)
 	if err != nil {

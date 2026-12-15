@@ -142,7 +142,7 @@ func newFlashTestEnv(t *testing.T) *flashTestEnv {
 	t.Helper()
 	env := &flashTestEnv{site: &fakeFlashSite{}, cards: &fakeFlashCards{}, src: map[string]flashSourceDoc{}}
 	store := newFlashJobStore(t.TempDir() + "/flash-jobs.json")
-	p := newFlashPipeline(store)
+	p := newFlashPipeline(store, foodTalksClients{})
 	p.source = func(_ context.Context, id string) (flashSourceDoc, error) {
 		env.mu.Lock()
 		defer env.mu.Unlock()
@@ -1035,23 +1035,23 @@ func TestFlashSiteTargetDefaultsToTestSite(t *testing.T) {
 	for _, v := range []string{"", "test", "prod", "Production"} {
 		t.Setenv(flashFoodTalksTargetEnv, v)
 		t.Setenv(foodTalksTestTokenEnv, "")
-		target := flashJob{FoodTalksSite: flashSiteFromEnv()}
+		target := flashJob{FoodTalksSite: flashSiteFromEnv().name}
 		if foodTalksSiteFrontURL(target.siteKey()) != "https://test.foodtalks.cn" || target.siteName() != "FoodTalks 测试站" {
 			t.Fatalf("%q 应发测试站：%+v", v, target)
 		}
-		if _, err := flashSiteClient(target.siteKey()); err == nil || !strings.Contains(err.Error(), foodTalksTestTokenEnv) {
+		if _, err := flashSiteClient(foodTalksClients{})(target.siteKey()); err == nil || !strings.Contains(err.Error(), foodTalksTestTokenEnv) {
 			t.Fatalf("%q 测试站凭证缺了要报错，不能拿正式站的：%v", v, err)
 		}
 		t.Setenv(foodTalksTestTokenEnv, "Bearer test-token")
-		api, err := flashSiteClient(target.siteKey())
+		api, err := flashSiteClient(foodTalksClients{})(target.siteKey())
 		c, _ := api.(*foodTalksClient)
 		if err != nil || c == nil || c.baseURL != "https://api-we-test.foodtalks.cn" || c.token != "test-token" || c.origin != "https://test.foodtalks.cn" {
 			t.Fatalf("%q 测试站客户端不对：%+v %v", v, c, err)
 		}
 	}
 	t.Setenv(flashFoodTalksTargetEnv, "production")
-	target := flashJob{FoodTalksSite: flashSiteFromEnv()}
-	api, err := flashSiteClient(target.siteKey())
+	target := flashJob{FoodTalksSite: flashSiteFromEnv().name}
+	api, err := flashSiteClient(foodTalksClients{})(target.siteKey())
 	c, _ := api.(*foodTalksClient)
 	if err != nil || c == nil || c.baseURL != "https://api-we.foodtalks.cn" || c.token != "prod-token" || foodTalksSiteFrontURL(target.siteKey()) != "https://www.foodtalks.cn" || target.siteName() != "FoodTalks" {
 		t.Fatalf("production 应发正式站：%+v %+v %v", target, c, err)

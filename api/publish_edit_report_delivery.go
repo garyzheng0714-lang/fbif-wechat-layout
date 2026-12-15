@@ -613,10 +613,7 @@ func (p *publishPipeline) applyPublishEditReportMonitoring(status *publishMonito
 func registerPublishEditReportRoutes(mux *http.ServeMux, p *publishPipeline, auth *authService) {
 	// POST /api/publish/edit-report?dry_run=1&week=YYYY-MM-DD&force=1
 	// dry_run 只生成清单（含每篇的手改明细与私信预览），不发、不记；不带 week 是上一整周。
-	mux.HandleFunc("POST /api/publish/edit-report", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/edit-report", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		if p.editReports == nil {
 			writeError(w, http.StatusServiceUnavailable, "手改周报未启用")
 			return
@@ -650,7 +647,7 @@ func registerPublishEditReportRoutes(mux *http.ServeMux, p *publishPipeline, aut
 			})
 			return
 		}
-		rec, report, err := p.deliverPublishEditReport(ctx, start, end, publishDeliveryActor(r, auth), query.Get("force") == "1")
+		rec, report, err := p.deliverPublishEditReport(ctx, start, end, requestActor(r, auth).id(), query.Get("force") == "1")
 		switch {
 		case errors.Is(err, errPublishEditReportAlreadySent):
 			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error() + "；要重发请加 force=1", "record": rec})
@@ -665,5 +662,5 @@ func registerPublishEditReportRoutes(mux *http.ServeMux, p *publishPipeline, aut
 		default:
 			writeJSON(w, http.StatusOK, map[string]any{"record": rec, "listed": report.Listed})
 		}
-	})
+	}))
 }

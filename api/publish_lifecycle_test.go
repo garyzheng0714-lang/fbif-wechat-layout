@@ -199,7 +199,7 @@ func TestPublishLifecyclePolicyHelpersAndReconciliation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.pipeline.markUnpublishReconciliation(job.ID, "mark-unpublish", "核对下线")
+	env.pipeline.markSiteReconciliation(siteIntentUnpublish, job.ID, "mark-unpublish", "核对下线")
 	job, err = env.store.byID(job.ID)
 	if err != nil || job.Stage != publishStageUnpublishReconciliationRequired {
 		t.Fatalf("marked unpublish reconciliation=%+v err=%v", job, err)
@@ -211,7 +211,7 @@ func TestPublishLifecyclePolicyHelpersAndReconciliation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.pipeline.markRepublishReconciliation(job.ID, "mark-republish", "核对重新发布")
+	env.pipeline.markSiteReconciliation(siteIntentRepublish, job.ID, "mark-republish", "核对重新发布")
 	job, err = env.store.byID(job.ID)
 	if err != nil || job.Stage != publishStageRepublishReconciliationRequired {
 		t.Fatalf("marked republish reconciliation=%+v err=%v", job, err)

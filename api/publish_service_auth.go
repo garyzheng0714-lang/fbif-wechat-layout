@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"net/http"
 	"regexp"
 	"strings"
 )
@@ -16,27 +15,6 @@ var publishClassifierVersionPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9
 
 func publishSyncServiceTokenConfigured() bool {
 	return publishSyncServiceToken() != ""
-}
-
-func requirePublishServiceToken(w http.ResponseWriter, r *http.Request) bool {
-	if !publishSyncServiceTokenConfigured() {
-		writeError(w, http.StatusServiceUnavailable, publishSyncServiceTokenEnv+" is not configured")
-		return false
-	}
-	if !constantTimeCredentialMatch(strings.TrimSpace(r.Header.Get(publishSyncServiceHeader)), publishSyncServiceToken()) {
-		writeError(w, http.StatusUnauthorized, "publish sync service token required")
-		return false
-	}
-	return true
-}
-
-// requirePublishSubmitOrAdmin 给机器调用方最小的 submit/status 权限；人工操作
-// 使用登录会话角色，机器凭证不能借此进入 review/retry/reconcile/rules 管理面。
-func requirePublishSubmitOrAdmin(w http.ResponseWriter, r *http.Request, auth *authService) bool {
-	if strings.TrimSpace(r.Header.Get(publishSyncServiceHeader)) != "" {
-		return requirePublishServiceToken(w, r)
-	}
-	return requirePublishAdmin(w, r, auth)
 }
 
 // validatePublishMachineEvidence 机器入口只收链接（红线 33），监控端给出「普通文章」的分类证据，

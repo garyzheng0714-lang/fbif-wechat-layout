@@ -39,26 +39,22 @@ var flashRetryDelays = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.M
 const (
 	flashAINote     = "本文由 AI 辅助生成，经编辑审核"
 	flashAutoAINote = "本文由 AI 生成"
-	flashProduction = "production"
 )
 
-func flashSiteFromEnv() string {
-	if flashFoodTalksTarget() == flashProduction {
-		return flashProduction
-	}
-	return foodTalksSiteTest
-}
+// flashSiteFromEnv 新收的快讯发哪个站（建单时记在任务上）。
+func flashSiteFromEnv() foodTalksSite { return foodTalksSiteNamed(flashFoodTalksTarget()) }
 
+// target 任务上记的站名：快讯库的空值和文章库相反，是测试站（旧快讯缺值永远按测试站）。
 func (j flashJob) target() string {
 	if j.FoodTalksSite == "" {
-		return foodTalksSiteTest
+		return foodTalksTest.name
 	}
 	return j.FoodTalksSite
 }
 
-// 快讯库的空值和文章库相反。只有明确记下 production 才能用正式站。
+// siteKey 只有明确记下 production 才用正式站；读进来只在这里换成站点键。
 func (j flashJob) siteKey() string {
-	if j.target() == flashProduction {
+	if j.target() == foodTalksMain.name {
 		return foodTalksSiteMain
 	}
 	return j.target()
@@ -69,18 +65,18 @@ func (j flashJob) flashURL(id int64) string {
 	return foodTalksSiteFrontURL(j.siteKey()) + "/flash/" + strconv.FormatInt(id, 10)
 }
 
-func flashSiteClient(site string) (foodTalksFlashAPI, error) {
-	if site != foodTalksSiteTest && site != foodTalksSiteMain {
-		return nil, errors.New("任务里的 FoodTalks 站点不认识")
+// flashSiteClient 快讯写的客户端（正式站的挂流水线的凭证健康，见 foodTalksClients）。
+func flashSiteClient(sites foodTalksClients) func(string) (foodTalksFlashAPI, error) {
+	return func(key string) (foodTalksFlashAPI, error) {
+		c, err := sites.lineClient(key)
+		switch {
+		case errors.Is(err, errFoodTalksSiteUnknown):
+			return nil, errors.New("任务里的 FoodTalks 站点不认识")
+		case errors.Is(err, errFoodTalksNotProduction):
+			return nil, errors.New("正式快讯不能使用非正式环境的客户端")
+		}
+		return asSiteAPI[foodTalksFlashAPI](c, err)
 	}
-	if site == foodTalksSiteMain && currentFoodTalksTarget() != "production" {
-		return nil, errors.New("正式快讯不能使用非正式环境的客户端")
-	}
-	c, err := foodTalksClientForSite(site)
-	if err != nil {
-		return nil, err
-	}
-	return c, nil
 }
 
 // flashCards 往审核群发卡、改卡；nil 表示不发卡。
@@ -104,14 +100,14 @@ type flashPipeline struct {
 	*jobRunner // 排队、到点重试（job_runner.go）
 }
 
-func newFlashPipeline(store *flashJobStore) *flashPipeline {
+func newFlashPipeline(store *flashJobStore, sites foodTalksClients) *flashPipeline {
 	p := &flashPipeline{
 		store:  store,
 		source: fetchFlashSource,
 		writer: flashWriter{ai: mimoFlashAI, now: time.Now},
 		risk:   aiAssessRiskText,
 		now:    time.Now,
-		site:   flashSiteClient,
+		site:   flashSiteClient(sites),
 	}
 	p.jobRunner = newJobRunner(flashConcurrent, p.advance)
 	return p
@@ -757,6 +753,24 @@ func splitFlashParagraphs(body string) []string {
 }
 
 // flashCreatedSince 这条快讯的发布时间在点通过（intent）之后；留 2 分钟余量给两边时钟差。读不出时间的不认。
+// flashesCreatedSince 建过但没记上编号时认回用：按标题找记下尝试那一刻（since）之后才建出来的同题快讯
+// （别的任务早先发过的同题旧快讯不认），列表新的在前。快讯、客户快讯两条线共用；认哪一条由各线再核。
+func flashesCreatedSince(ctx context.Context, site interface {
+	SearchFlashes(context.Context, string, int) ([]foodTalksFlash, error)
+}, title, since string) ([]foodTalksFlash, error) {
+	found, err := site.SearchFlashes(ctx, title, 20)
+	if err != nil {
+		return nil, err
+	}
+	var out []foodTalksFlash
+	for _, f := range found {
+		if strings.TrimSpace(f.Title) == strings.TrimSpace(title) && flashCreatedSince(f, since) {
+			out = append(out, f)
+		}
+	}
+	return out, nil
+}
+
 func flashCreatedSince(f foodTalksFlash, intent string) bool {
 	at, err := time.ParseInLocation("2006-01-02 15:04:05", strings.TrimSpace(f.PublishTime), beijing)
 	if err != nil {
@@ -780,7 +794,7 @@ func (p *flashPipeline) stepPublish(job flashJob) error {
 	if err != nil {
 		return fmt.Errorf("FoodTalks 没配：%w", err)
 	}
-	unlock := lockSiteWrite(job.siteKey())
+	unlock := siteForDisplay(job.siteKey()).lockWrite()
 	defer unlock()
 	if job.ReviewedBy == publishAutoPublishActor {
 		flashAutoRelease.Lock()
@@ -788,28 +802,22 @@ func (p *flashPipeline) stepPublish(job flashJob) error {
 	}
 	id := job.FlashID
 	if id == 0 && job.PublishAttempts > 0 {
-		found, err := site.SearchFlashes(ctx, job.Draft.Title, 20)
+		found, err := flashesCreatedSince(ctx, site, job.Draft.Title, job.PublishIntentAt)
 		if err != nil {
 			return fmt.Errorf("发之前按标题查 FoodTalks 快讯：%w", err)
 		}
 		for _, f := range found {
-			if strings.TrimSpace(f.Title) != strings.TrimSpace(job.Draft.Title) {
-				continue
-			}
-			// 建过但没记上编号：认点通过之后才建出来的那条（别的任务早先发过的同题旧快讯不认），列表新的在前。
-			if flashCreatedSince(f, job.PublishIntentAt) {
-				if job.ReviewedBy == publishAutoPublishActor {
-					detail, err := site.GetFlash(ctx, f.ID)
-					if err != nil {
-						return err
-					}
-					if detail.ID != f.ID || siteBody(detail.Content) != siteBody(foodTalksFlashHTML(job.publishedBody())) || !strings.Contains(detail.Content, flashAutoAINote) || detail.SourceURL != job.Draft.Source.URL {
-						continue
-					}
+			if job.ReviewedBy == publishAutoPublishActor {
+				detail, err := site.GetFlash(ctx, f.ID)
+				if err != nil {
+					return err
 				}
-				id = f.ID
-				break
+				if detail.ID != f.ID || siteBody(detail.Content) != siteBody(foodTalksFlashHTML(job.publishedBody())) || !strings.Contains(detail.Content, flashAutoAINote) || detail.SourceURL != job.Draft.Source.URL {
+					continue
+				}
 			}
+			id = f.ID
+			break
 		}
 	}
 	if id == 0 {
@@ -908,8 +916,7 @@ func (j flashJob) publishedBody() []string {
 
 // flashCreateOutcome 建快讯失败时说清楚建没建上：网络断在中间的不知道，下次先找再建。
 func flashCreateOutcome(err error) string {
-	var apiErr *foodTalksAPIError
-	if errors.As(err, &apiErr) {
+	if classifyFoodTalksWrite(err) == foodTalksBusinessError {
 		return "FoodTalks 拒了，没建上"
 	}
 	var netErr net.Error

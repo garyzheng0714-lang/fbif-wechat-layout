@@ -223,7 +223,8 @@ type fakeContribSite struct {
 	flashCreates []foodTalksNewFlash // 每一次调新建都记，没建成的也记
 	// flashFault 下一次新建出什么事：lost 没建成也没回音，created 建成了但没回音，rejected 后台明确拒了。
 	flashFault    string
-	flashGetFails int // 接下来几次读快讯失败
+	flashGetFails int  // 接下来几次读快讯失败
+	newsRejected  bool // 下一次建资讯后台回业务错
 }
 
 func (s *fakeContribSite) CreateFlash(_ context.Context, f foodTalksNewFlash) (int64, error) {
@@ -289,6 +290,10 @@ func (s *fakeContribSite) CreateNews(_ context.Context, n foodTalksNews) (int64,
 	defer s.mu.Unlock()
 	if n.ID != 0 {
 		return 0, errors.New("新建不能带编号")
+	}
+	if s.newsRejected {
+		s.newsRejected = false
+		return 0, &foodTalksAPIError{Code: 500, Msg: "内容不合规"}
 	}
 	s.nextID++
 	n.ID = s.nextID
@@ -379,7 +384,7 @@ func newContribTestEnvOn(t *testing.T, line contribLine) *contribTestEnv {
 	t.Helper()
 	line.callbackURL = "http://127.0.0.1:1/internal/contrib/status" // 测试里不真推
 	env := &contribTestEnv{line: line, site: &fakeContribSite{}, cards: &fakeContribCards{fakeFlashCards: &fakeFlashCards{chat: "oc_contrib_test"}}, files: map[string][]byte{}}
-	p := newContribPipeline(line, newContribJobStore(line, filepath.Join(t.TempDir(), line.jobsFile)))
+	p := newContribPipeline(line, newContribJobStore(line, filepath.Join(t.TempDir(), line.jobsFile)), foodTalksClients{})
 	p.site = func() (contribSiteAPI, error) { return env.site, nil }
 	p.cards = env.cards
 	p.render = func(_ context.Context, c contribContent, _ contribMember, ref contribImageRef) (publishRenderResult, error) {
@@ -723,6 +728,34 @@ func TestContribStopsWhenDraftTouchedInAdmin(t *testing.T) {
 	}
 	if s := contribSnapshotStatus(t, job); s.Status != "publishing" {
 		t.Fatalf("发布那步出错客户仍看到发布中：%+v", s)
+	}
+}
+
+// 建草稿后台回业务错（HTTP 200、code≠0）：和文章那条线一样停下等人核对，不自己重来（2026-12-15 用户选「都停下等人核对」；
+// 以前放掉意图、过几分钟自己再建）。客户仍看到待审核，监控按投稿要找人报，人核对后点重跑才再建。
+func TestContribCreateBusinessErrorWaitsForPerson(t *testing.T) {
+	env := newContribTestEnv(t)
+	env.site.mu.Lock()
+	env.site.newsRejected = true
+	env.site.mu.Unlock()
+	job, _, _ := env.p.submit(env.sub(t, 1, ""))
+	job = waitContribStage(t, env.p, job.ID, contribStageFailed)
+	if job.FailedStage != contribStageStaging || job.StagingIntentAt == "" || job.RetryAt != "" ||
+		job.Error != "建FoodTalks 测试站草稿：FoodTalks 业务错误 code=500 msg=内容不合规" {
+		t.Fatalf("业务错要停下等人、留着建稿意图、原话不变：%+v", job)
+	}
+	if n := (contribLines{env.p}).monitoringFailures(); n != 1 {
+		t.Fatalf("要找人的投稿监控要报：%d", n)
+	}
+	if s := contribSnapshotStatus(t, job); s.Status != "pending" {
+		t.Fatalf("客户仍看到待审核：%+v", s)
+	}
+	if _, err := env.p.retry(job.ID); err != nil {
+		t.Fatal(err)
+	}
+	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
+	if job.NewsID != 1 {
+		t.Fatalf("人点重跑后只建一次：%+v", job)
 	}
 }
 
@@ -1318,8 +1351,8 @@ func TestContribCategoryIDs(t *testing.T) {
 		"deep_dive":      {53, 74},
 		"other":          {53, 74},
 	}
-	if len(contribCategories) != len(want) || len(contribSubtypes) != len(want) {
-		t.Fatalf("子类型数量对不上：栏目表 %d，校验 %d", len(contribCategories), len(contribSubtypes))
+	if len(contribSubtypes) != len(want) {
+		t.Fatalf("子类型数量对不上：表里 %d，应为 %d", len(contribSubtypes), len(want))
 	}
 	for sub, ids := range want {
 		primary, got, err := contribCategoryIDsFor(sub)

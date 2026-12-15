@@ -179,11 +179,11 @@ func (p *publishPipeline) reprintReleaseProblem(j publishJob) string {
 	switch {
 	case !cfg.enabled || !j.AutoIntake || publishWorkersPaused():
 		return "自动发布已关闭，需要人确认"
-	case j.AutoApprovedAt == "" || j.AutoApprovedAt != j.ReviewedAt || j.ReviewCardMsgID == "" || !j.AutoPublishEligible || j.MachineReview != reviewPass || j.RiskLevel != publishRiskPass:
+	case j.AutoApprovedAt == "" || j.AutoApprovedAt != j.ReviewedAt || j.ReviewCardMsgID == "" || !j.reprintSystemApproved() || j.MachineReview != reviewPass || j.RiskLevel != publishRiskPass:
 		return "系统审核或送卡记录不完整，请人工核实"
 	case j.Retried || !withinAutoPublishAge(j.CreatedAt, pipelineNow(p)):
 		return "稿件重试过或已超过 24 小时，请人工确认"
-	case cfg.editor == "" || cfg.editor != j.ReviewedByName:
+	case cfg.editor == "" || cfg.editor != j.systemEditor():
 		return "本站责任编辑未配置或已变更，请人工确认"
 	}
 	if why := reprintSourceProblem(j); why != "" {
@@ -203,7 +203,7 @@ func (p *publishPipeline) firstReviewCard(j publishJob) {
 		p.maybeAutoPublish(j.ID)
 		return
 	}
-	if !j.AutoPublishEligible {
+	if !j.systemMayApprove() {
 		p.schedulePublishNotification(j.ID)
 		return
 	}
@@ -215,7 +215,7 @@ func (p *publishPipeline) firstReviewCard(j publishJob) {
 		}
 		if sent.NotificationAttempts != 1 || sent.NotificationSentAt == "" || sent.ReviewCardMsgID == "" || sent.NotificationState != "" || sent.SiteDuplicateNewsID > 0 {
 			_, _, saveErr := p.store.updateIf(j.ID, func(cur publishJob) bool {
-				return cur.Stage == publishStageAwaitingReview && cur.NotificationSeq == j.NotificationSeq && cur.AutoPublishEligible
+				return cur.Stage == publishStageAwaitingReview && cur.NotificationSeq == j.NotificationSeq && cur.systemMayApprove()
 			}, func(cur *publishJob) {
 				cur.AutoPublishEligible = false
 				cur.machineReview = machineReview{reviewHold, "首次送卡没确认成功，请人工核对"}

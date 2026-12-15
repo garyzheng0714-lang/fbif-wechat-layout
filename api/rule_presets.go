@@ -1231,22 +1231,16 @@ func registerRulePresetHandlers(mux *http.ServeMux, store *rulePresetStore, auth
 		writeError(w, http.StatusGone, "规则后台密码入口已移除，请使用已登录账号和角色权限")
 	})
 
-	mux.HandleFunc("GET /api/rules/admin/presets", func(w http.ResponseWriter, r *http.Request) {
-		if !requireRuleAdminRequest(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("GET /api/rules/admin/presets", withRuleAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		doc, err := store.list()
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 		writeRulePresetDocument(w, http.StatusOK, doc)
-	})
+	}))
 
-	mux.HandleFunc("POST /api/rules/admin/presets", func(w http.ResponseWriter, r *http.Request) {
-		if !requireRuleAdminRequest(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/rules/admin/presets", withRuleAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		if !requireDeploymentWritesActive(w) {
 			return
 		}
@@ -1281,12 +1275,9 @@ func registerRulePresetHandlers(mux *http.ServeMux, store *rulePresetStore, auth
 			return
 		}
 		writeRulePresetDocument(w, http.StatusOK, doc)
-	})
+	}))
 
-	mux.HandleFunc("PUT /api/rules/admin/active", func(w http.ResponseWriter, r *http.Request) {
-		if !requireRuleAdminRequest(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("PUT /api/rules/admin/active", withRuleAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		if !requireDeploymentWritesActive(w) {
 			return
 		}
@@ -1321,12 +1312,9 @@ func registerRulePresetHandlers(mux *http.ServeMux, store *rulePresetStore, auth
 			return
 		}
 		writeRulePresetDocument(w, http.StatusOK, doc)
-	})
+	}))
 
-	mux.HandleFunc("DELETE /api/rules/admin/presets/{id}", func(w http.ResponseWriter, r *http.Request) {
-		if !requireRuleAdminRequest(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("DELETE /api/rules/admin/presets/{id}", withRuleAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		if !requireDeploymentWritesActive(w) {
 			return
 		}
@@ -1336,5 +1324,5 @@ func registerRulePresetHandlers(mux *http.ServeMux, store *rulePresetStore, auth
 			return
 		}
 		writeRulePresetDocument(w, http.StatusOK, doc)
-	})
+	}))
 }

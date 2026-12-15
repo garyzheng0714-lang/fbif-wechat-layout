@@ -296,7 +296,7 @@ func (p *publishPipeline) enqueueReviewNotification(job *publishJob) {
 		if settings, err := p.deliverySettings.snapshot(); err == nil {
 			job.ReviewDeliveryAppID = settings.AppProfileID
 			job.ReviewDeliveryChatIDs = append([]string(nil), settings.ChatIDs...)
-			if !publishJobOnMainSite(*job) || publishJobIsAutoReprint(*job) {
+			if job.reviewedInOpsChat() {
 				job.ReviewDeliveryChatIDs = nil
 				if chat := foodTalksAutoOpsChatID(); chat != "" {
 					job.ReviewDeliveryChatIDs = []string{chat}
@@ -309,7 +309,7 @@ func (p *publishPipeline) enqueueReviewNotification(job *publishJob) {
 		}
 	}
 	enqueuePublishNotification(job, publishNotificationReviewPending)
-	if (!publishJobOnMainSite(*job) || publishJobIsAutoReprint(*job)) && len(job.ReviewDeliveryChatIDs) == 0 {
+	if job.reviewedInOpsChat() && len(job.ReviewDeliveryChatIDs) == 0 {
 		job.NotificationError = errTestSiteNoReviewChat.Error()
 	}
 }
@@ -318,7 +318,7 @@ var errTestSiteNoReviewChat = errors.New("没配网站自动运营群（中台 "
 
 func (p *publishPipeline) reviewDeliveryForJob(job publishJob) (publishDeliverySettings, []feishuNotificationApp, error) {
 	// 测试站的稿只发网站自动运营群：任务上没记群就报错，绝不退回文章审核群。
-	if (!publishJobOnMainSite(job) || publishJobIsAutoReprint(job)) && len(job.ReviewDeliveryChatIDs) == 0 {
+	if job.reviewedInOpsChat() && len(job.ReviewDeliveryChatIDs) == 0 {
 		return publishDeliverySettings{}, nil, errTestSiteNoReviewChat
 	}
 	if p != nil && p.deliverySettings != nil {

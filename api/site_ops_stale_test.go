@@ -397,7 +397,7 @@ func TestStaleReviewRestartAndExpiredCards(t *testing.T) {
 	}
 	p.store = newPublishJobStore(p.store.path)
 	e.env.store = p.store
-	p.flash = newFlashPipeline(newFlashJobStore(p.flash.store.path))
+	p.flash = newFlashPipeline(newFlashJobStore(p.flash.store.path), foodTalksClients{})
 	t.Cleanup(p.flash.stop)
 	p.flash.cards = &failingCleanupCards{e.flash.cards, errFeishuMessageExpired}
 	calls := 0

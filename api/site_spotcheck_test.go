@@ -14,16 +14,21 @@ import (
 func TestSpotcheckMissingDisabledAndBeijingBoundaries(t *testing.T) {
 	opsEnv(t)
 	p := newReprintTestEnv(t).pipeline
-	if w := newSpotcheckWorker(p); w != nil {
-		t.Fatal("变量缺失还启动抽查")
+	missing, line := loadJobIntervals(envOf(nil))
+	if w := newSpotcheckWorker(p, missing.spotcheck); w != nil || !strings.Contains(line, "FOODTALKS_SPOTCHECK_TIMES=（没下发，不启动）") {
+		t.Fatal("变量缺失还启动抽查", line)
 	}
 	for _, s := range []string{"9:30,17:00", "09:30", "09:30,09:30", "09:30,24:00", "09:30,17:00,"} {
-		t.Setenv("FOODTALKS_SPOTCHECK_TIMES", s)
-		if w := newSpotcheckWorker(p); w != nil {
-			t.Fatal(s)
+		got, line := loadJobIntervals(envOf(map[string]string{"FOODTALKS_SPOTCHECK_TIMES": s}))
+		if w := newSpotcheckWorker(p, got.spotcheck); w != nil || !strings.Contains(line, "FOODTALKS_SPOTCHECK_TIMES=（看不懂，不启动）") {
+			t.Fatal(s, line)
 		}
 	}
-	times := spotcheckTimes("17:00,09:30")
+	got, line := loadJobIntervals(envOf(map[string]string{"FOODTALKS_SPOTCHECK_TIMES": "17:00,09:30"}))
+	if !strings.Contains(line, "FOODTALKS_SPOTCHECK_TIMES=09:30,17:00") {
+		t.Fatal(line)
+	}
+	times := got.spotcheck[:]
 	for _, tc := range []struct {
 		hour, minute int
 		prev, next   string
@@ -60,7 +65,7 @@ func TestSpotcheckStableSamplesAndAllLinks(t *testing.T) {
 
 func TestSpotcheckDurableRetryOneAlertAndNoEmptyOrRepeatedSend(t *testing.T) {
 	opsEnv(t)
-	t.Setenv("FOODTALKS_SPOTCHECK_TIMES", "09:30,17:00")
+	times, _ := parseTwiceDaily("09:30,17:00")
 	p := newReprintTestEnv(t).pipeline
 	f := newFlashTestEnv(t)
 	p.flash = f.p
@@ -83,7 +88,7 @@ func TestSpotcheckDurableRetryOneAlertAndNoEmptyOrRepeatedSend(t *testing.T) {
 	var attempts, wakes int
 	var firstKey, firstCard string
 	restart := func() *spotcheckWorker {
-		w := newSpotcheckWorker(p)
+		w := newSpotcheckWorker(p, times)
 		p.spotchecks = w
 		w.notify = func() { wakes++ }
 		w.send = func(_ context.Context, key, content string) (string, error) {
@@ -159,7 +164,7 @@ func TestSpotcheckTestSiteMissedFormAndProductionExclusion(t *testing.T) {
 	flashDoc := flashJobDocument{Jobs: []flashJob{
 		{ID: 11, FoodTalksSite: foodTalksSiteTest, Version: 2, Stage: flashStagePublished, opsRecord: opsPublished(pubAt), Draft: &flashDraft{Title: "测试站快讯"}, FlashURL: "https://test.foodtalks.cn/flash/11"},
 		{ID: 12, FoodTalksSite: foodTalksSiteTest, Version: 1, Stage: flashStageOffline, opsRecord: opsPublished(pubAt), Draft: &flashDraft{Title: "测试站已下线快讯"}, FlashURL: "https://test.foodtalks.cn/flash/12"},
-		{ID: 13, FoodTalksSite: flashProduction, Version: 1, Stage: flashStagePublished, opsRecord: opsPublished(pubAt), Draft: &flashDraft{Title: "正式站快讯"}, FlashURL: "https://www.foodtalks.cn/flash/13"},
+		{ID: 13, FoodTalksSite: foodTalksMain.name, Version: 1, Stage: flashStagePublished, opsRecord: opsPublished(pubAt), Draft: &flashDraft{Title: "正式站快讯"}, FlashURL: "https://www.foodtalks.cn/flash/13"},
 	}}
 	if err := f.p.store.writeLocked(flashDoc); err != nil {
 		t.Fatal(err)

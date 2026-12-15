@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/subtle"
 	"errors"
 	"net"
 	"net/http"
@@ -130,11 +129,6 @@ func bearerCredential(r *http.Request) string {
 		return ""
 	}
 	return strings.TrimSpace(authorization[len(bearer):])
-}
-
-func constantTimeCredentialMatch(got, want string) bool {
-	return want != "" && len(got) == len(want) &&
-		subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
 }
 
 // expensiveRoute 给写公司 OSS、占转换资源的接口把门，只放两类调用方：

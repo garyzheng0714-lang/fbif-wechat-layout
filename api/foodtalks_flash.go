@@ -26,8 +26,6 @@ const (
 	foodTalksFlashPath       = "/news/admin/short/news"
 	foodTalksFlashPagePath   = "/news/admin/short/news/page"
 	foodTalksFlashBannedPath = "/news/admin/short/news/banned"
-	// foodTalksFlashSEOSuffix 后台「发布快讯」页标题一变就把 SEO 标题填成「标题-FoodTalks全球食品资讯」，照它填。
-	foodTalksFlashSEOSuffix = "-FoodTalks全球食品资讯"
 )
 
 // foodTalksFlash 后台列表、详情里的一条快讯（2026-11-29 正式环境 20281 的字段）。
@@ -72,7 +70,7 @@ func (c *foodTalksClient) CreateFlash(ctx context.Context, f foodTalksNewFlash) 
 	body := map[string]any{
 		"id": "", "title": f.Title, "language": "ZH", "coverImg": "", "content": f.Content,
 		"sourceUrl": f.SourceURL, "sort": 0, "publishStatus": status, "publishTime": "",
-		"seoTitle": f.Title + foodTalksFlashSEOSuffix, "seoKeywords": "", "seoDescription": "",
+		"seoTitle": f.Title + foodTalksSEOSuffix, "seoKeywords": "", "seoDescription": "",
 		"categoryTagId": "", "shortNewsTagList": []any{}, "relatedCompanyIds": []any{},
 	}
 	raw, err := json.Marshal(body)

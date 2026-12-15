@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
 	"sort"
 	"strings"
@@ -18,36 +17,6 @@ type ruleAdminAccessUserView struct {
 	Role      string    `json:"role"`
 	Status    string    `json:"status"`
 	LastLogin time.Time `json:"last_login_at,omitempty"`
-}
-
-func writeRuleAdminAccessError(w http.ResponseWriter, err error) {
-	switch {
-	case errors.Is(err, errAuthenticationRequired):
-		writeError(w, http.StatusUnauthorized, "authentication_required")
-	case errors.Is(err, errRuleAdminRequired):
-		writeError(w, http.StatusForbidden, "rule_admin_required")
-	case errors.Is(err, errSuperAdminRequired):
-		writeError(w, http.StatusForbidden, "super_admin_required")
-	default:
-		writeError(w, http.StatusInternalServerError, err.Error())
-	}
-}
-
-func requireRuleAdminRequest(w http.ResponseWriter, r *http.Request, service *authService) bool {
-	if service != nil {
-		if _, err := service.requireRuleAdmin(r); err != nil {
-			writeRuleAdminAccessError(w, err)
-			return false
-		}
-		return true
-	}
-	// 只有没有装配 runtime auth 的单元测试 mux 才允许使用 CI 操作令牌；
-	// 正式入口在 main 中始终传入 authService，不能绕过登录角色。
-	if !productionRuntime() && constantTimeCredentialMatch(strings.TrimSpace(r.Header.Get(publishAdminServiceHeader)), publishAdminServiceToken()) {
-		return true
-	}
-	writeError(w, http.StatusUnauthorized, "authentication_required")
-	return false
 }
 
 func ruleAdminAccessView(service *authService, user authUser) ruleAdminAccessUserView {
@@ -68,11 +37,7 @@ func registerRuleAdminAccessHandlers(mux *http.ServeMux, service *authService) {
 		return
 	}
 
-	mux.HandleFunc("GET /api/rules/admin/access-users", func(w http.ResponseWriter, r *http.Request) {
-		if _, err := service.requireSuperAdmin(r); err != nil {
-			writeRuleAdminAccessError(w, err)
-			return
-		}
+	mux.HandleFunc("GET /api/rules/admin/access-users", withSuperAdmin(service, func(w http.ResponseWriter, r *http.Request) {
 		users, err := service.users.List()
 		if err != nil {
 			writeRuleAdminAccessError(w, err)
@@ -94,13 +59,9 @@ func registerRuleAdminAccessHandlers(mux *http.ServeMux, service *authService) {
 			return left < right
 		})
 		writeJSON(w, http.StatusOK, map[string]any{"users": views})
-	})
+	}))
 
-	mux.HandleFunc("PUT /api/rules/admin/access-users/{id}", func(w http.ResponseWriter, r *http.Request) {
-		if _, err := service.requireSuperAdmin(r); err != nil {
-			writeRuleAdminAccessError(w, err)
-			return
-		}
+	mux.HandleFunc("PUT /api/rules/admin/access-users/{id}", withSuperAdmin(service, func(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimSpace(r.PathValue("id"))
 		if id == "" {
 			writeError(w, http.StatusBadRequest, "user id is required")
@@ -137,5 +98,5 @@ func registerRuleAdminAccessHandlers(mux *http.ServeMux, service *authService) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"user": ruleAdminAccessView(service, updated)})
-	})
+	}))
 }

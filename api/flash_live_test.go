@@ -79,7 +79,7 @@ func TestFlashLiveTrialOnFoodTalksTest(t *testing.T) {
 	}
 
 	store := newFlashJobStore(filepath.Join(out, "flash-jobs.json"))
-	p := newFlashPipeline(store)
+	p := newFlashPipeline(store, foodTalksClients{})
 	defer p.stop()
 	app := newFeishuTenantClient(os.Getenv("FEISHU_LOGIN_APP_ID"), os.Getenv("FEISHU_LOGIN_APP_SECRET"), 15*time.Second)
 	spec := &flashSpecSource{doc: os.Getenv(flashSpecDocEnv), feishu: app,

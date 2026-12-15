@@ -263,7 +263,7 @@ func (s *flashJobStore) create(articleID, sourceURL, callbackURL string) (flashJ
 		return job, true, nil
 	}
 	now := s.stamp()
-	job := flashJob{FoodTalksSite: flashSiteFromEnv(), ID: doc.NextID, ArticleID: articleID, SourceURL: sourceURL, Stage: flashStageQueued, CreatedAt: now, UpdatedAt: now}
+	job := flashJob{FoodTalksSite: flashSiteFromEnv().name, ID: doc.NextID, ArticleID: articleID, SourceURL: sourceURL, Stage: flashStageQueued, CreatedAt: now, UpdatedAt: now}
 	job.AutoIntake = loadOpsPolicy(opsFlash, job.siteKey()).enabled
 	job.StatusCallback.URL = callbackURL
 	queued := stampFlashStatusCallback(&job)

@@ -312,13 +312,7 @@ func requireExternalEditAccess(w http.ResponseWriter, r *http.Request, auth *aut
 			return "", false
 		}
 	}
-	actor := strings.TrimSpace(user.Name)
-	if id := strings.TrimSpace(user.FeishuOpenID); id != "" {
-		actor = firstNonEmpty(actor, "飞书用户") + "（" + id + "）"
-	} else {
-		actor = firstNonEmpty(actor, user.ID)
-	}
-	return actor, true
+	return authActor{user: user, ok: true}.label(), true
 }
 
 func externalEditJobID(w http.ResponseWriter, r *http.Request) (int64, bool) {

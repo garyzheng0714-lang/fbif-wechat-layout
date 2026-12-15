@@ -229,7 +229,7 @@ func (p *publishPipeline) siteFeedbackCheckTarget(line string, id int64, version
 		if len(j.ReviewDeliveryChatIDs) == 1 {
 			sentTo = j.ReviewDeliveryChatIDs[0]
 		}
-		autoSource = publishJobIsAutoReprint(j) && j.AutoIntake && (j.StagingTarget == "" || j.StagingTarget == foodTalksSiteTest)
+		autoSource = publishJobIsAutoReprint(j) && j.AutoIntake && j.draftOnTestSite()
 		autoPublished = j.AutoPublished
 		current = reprintFeedbackVersion(j)
 		if missed && j.Stage == publishStageOffline {

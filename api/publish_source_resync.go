@@ -173,6 +173,7 @@ func (p *publishPipeline) requestSourceResync(jobID int64, actor, expectedVersio
 		current.SourceResyncError = ""
 		current.SourceResyncIntentKey = ""
 		current.SourceResyncIntentAt = ""
+		current.WaitingFoodTalksCredential = false
 		cancelPublishNotification(current)
 	})
 	if err != nil {
@@ -229,7 +230,7 @@ func (p *publishPipeline) runSourceResync(jobID int64) {
 		return
 	}
 	if live.Content == nextNews.Content && live.TOC == nextNews.TOC && !sourceCorrected {
-		p.finishSourceResync(job, candidate, nextNews, publishSourceResyncPreparing, "")
+		p.finishSourceResync(job, candidate, nextNews)
 		return
 	}
 	p.updateSourceResync(ctx, ft, job, candidate, nextNews)
@@ -411,77 +412,98 @@ func (p *publishPipeline) updateSourceResync(ctx context.Context, ft foodTalksAP
 		return
 	}
 	news.ID = job.FoodTalksNewsID
-	if err := ft.UpdateNews(ctx, news); err != nil {
-		p.markSourceResyncReconciliation(job.ID, intentKey, fmt.Sprintf("UpdateNews 结果不确定，系统不会自动重试（intent=%s）：%v", intentKey, err))
-		return
+	now := pipelineNow(p)
+	queued := 0
+	updated, settled, _ := p.writeSite(siteWrite{
+		in: siteIntentSourceResync, jobID: job.ID, key: intentKey,
+		still: func(current publishJob) bool {
+			return current.SourceResyncRequestedAt == claimed.SourceResyncRequestedAt
+		},
+		call: func() error { return ft.UpdateNews(ctx, news) },
+		unsure: func(err error) string {
+			return fmt.Sprintf("UpdateNews 结果不确定，系统不会自动重试（intent=%s）：%v", intentKey, err)
+		},
+		lost: func() string {
+			return fmt.Sprintf("FoodTalks 已返回覆盖成功，但本地终态落盘不确定（intent=%s）", intentKey)
+		},
+		settle:  func(current *publishJob) { queued = applySourceResync(current, candidate, news, now) },
+		done:    validPublishedSourceResyncApproval,
+		release: func(current *publishJob) { current.SourceResyncCompletedAt = now.Format(time.RFC3339Nano) },
+	})
+	if settled {
+		p.sourceResyncSettled(updated, queued)
 	}
-	p.finishSourceResync(claimed, candidate, news, publishSourceResyncUpdating, intentKey)
 }
 
-func (p *publishPipeline) finishSourceResync(job, candidate publishJob, news foodTalksNews, expectedState, intentKey string) {
+// finishSourceResync FoodTalks 上本来就是最新的：不外调，直接落成。
+func (p *publishPipeline) finishSourceResync(job, candidate publishJob, news foodTalksNews) {
 	now := pipelineNow(p)
-	completedAt := now.Format(time.RFC3339Nano)
 	queued := 0
 	updated, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
-		return current.Stage == publishStagePublished && current.SourceResyncState == expectedState &&
-			current.SourceResyncRequestedAt == job.SourceResyncRequestedAt && current.SourceResyncIntentKey == intentKey
-	}, func(current *publishJob) {
-		current.OriginalSourceURL = candidate.OriginalSourceURL
-		current.SourceRepostedFrom = candidate.SourceRepostedFrom
-		current.OriginalSourceTitle = candidate.OriginalSourceTitle
-		current.OriginalSourceTitleURL = candidate.OriginalSourceTitleURL
-		current.BlocksJSON = candidate.BlocksJSON
-		current.ReprintSourceChecked = candidate.ReprintSourceChecked
-		current.ContentHTML = candidate.ContentHTML
-		current.ImageMap = candidate.ImageMap
-		current.ContentSource = candidate.ContentSource
-		current.ContentHash = candidate.ContentHash
-		current.ContentVersion = candidate.ContentVersion
-		current.ContentFrozenVersion = candidate.ContentFrozenVersion
-		current.ContentFrozenAt = candidate.ContentFrozenAt
-		current.RulePresetID = candidate.RulePresetID
-		current.RuleRevision = candidate.RuleRevision
-		current.RuleConfigHash = candidate.RuleConfigHash
-		current.RuleSnapshotJSON = ""
-		current.RendererBuildSHA = candidate.RendererBuildSHA
-		current.RenderOutputHash = candidate.RenderOutputHash
-		current.SiteContentHash = publishRenderOutputHash(news.Content)
-		current.SourceResyncState = publishSourceResyncSucceeded
-		current.SourceResyncCompletedAt = completedAt
-		current.SourceResyncError = ""
-		current.SourceResyncIntentKey = ""
-		current.SourceResyncIntentAt = ""
-		current.SourceResyncApprovedBy = current.SourceResyncRequestedBy
-		current.SourceResyncApprovedAt = completedAt
-		current.SourceResyncApprovedVersion = publishReviewCardVersion(*current)
-		enqueuePublishNotification(current, publishNotificationSourceResyncSucceeded)
-		// 「更新到最新」第二步：FoodTalks 改好了（本来就一样也算），已发出去的第三方平台同一次写入排上（publish_external_update.go）。
-		queued = queueExternalUpdates(current, current.SourceResyncRequestedBy, now.Format(time.RFC3339))
-	})
+		return current.Stage == publishStagePublished && current.SourceResyncState == publishSourceResyncPreparing &&
+			current.SourceResyncRequestedAt == job.SourceResyncRequestedAt && current.SourceResyncIntentKey == ""
+	}, func(current *publishJob) { queued = applySourceResync(current, candidate, news, now) })
 	if err == nil && swapped {
-		p.schedulePublishNotification(updated.ID)
-		if queued > 0 {
-			p.spawnExternalWork(func() { p.runExternalUpdates(updated.ID) })
-		}
+		p.sourceResyncSettled(updated, queued)
 		return
 	}
 	if latest, loadErr := p.store.byID(job.ID); loadErr == nil && validPublishedSourceResyncApproval(latest) {
 		p.schedulePublishNotification(latest.ID)
 		return
 	}
-	if expectedState == publishSourceResyncUpdating {
-		reason := fmt.Sprintf("FoodTalks 已返回覆盖成功，但本地终态落盘不确定（intent=%s）", intentKey)
-		if err != nil {
-			reason += "：" + err.Error()
-		}
-		p.markSourceResyncReconciliation(job.ID, intentKey, reason)
-		return
-	}
 	p.markSourceResyncFailed(job, errors.New("最新正文已无需覆盖，但本地版本落盘失败，请重试"))
 }
 
+// applySourceResync 更新到最新落成：换上新版内容、记审核人，已发出去的第三方平台同一次写入排上；返回排上几个。
+func applySourceResync(current *publishJob, candidate publishJob, news foodTalksNews, now time.Time) int {
+	completedAt := now.Format(time.RFC3339Nano)
+	current.OriginalSourceURL = candidate.OriginalSourceURL
+	current.SourceRepostedFrom = candidate.SourceRepostedFrom
+	current.OriginalSourceTitle = candidate.OriginalSourceTitle
+	current.OriginalSourceTitleURL = candidate.OriginalSourceTitleURL
+	current.BlocksJSON = candidate.BlocksJSON
+	current.ReprintSourceChecked = candidate.ReprintSourceChecked
+	current.ContentHTML = candidate.ContentHTML
+	current.ImageMap = candidate.ImageMap
+	current.ContentSource = candidate.ContentSource
+	current.ContentHash = candidate.ContentHash
+	current.ContentVersion = candidate.ContentVersion
+	current.ContentFrozenVersion = candidate.ContentFrozenVersion
+	current.ContentFrozenAt = candidate.ContentFrozenAt
+	current.RulePresetID = candidate.RulePresetID
+	current.RuleRevision = candidate.RuleRevision
+	current.RuleConfigHash = candidate.RuleConfigHash
+	current.RuleSnapshotJSON = ""
+	current.RendererBuildSHA = candidate.RendererBuildSHA
+	current.RenderOutputHash = candidate.RenderOutputHash
+	current.SiteContentHash = publishRenderOutputHash(news.Content)
+	current.SourceResyncState = publishSourceResyncSucceeded
+	current.SourceResyncCompletedAt = completedAt
+	current.SourceResyncError = ""
+	current.SourceResyncIntentKey = ""
+	current.SourceResyncIntentAt = ""
+	current.SourceResyncApprovedBy = current.SourceResyncRequestedBy
+	current.SourceResyncApprovedAt = completedAt
+	current.SourceResyncApprovedVersion = publishReviewCardVersion(*current)
+	enqueuePublishNotification(current, publishNotificationSourceResyncSucceeded)
+	// 「更新到最新」第二步：FoodTalks 改好了（本来就一样也算），已发出去的第三方平台同一次写入排上（publish_external_update.go）。
+	return queueExternalUpdates(current, current.SourceResyncRequestedBy, now.Format(time.RFC3339))
+}
+
+func (p *publishPipeline) sourceResyncSettled(updated publishJob, queued int) {
+	p.schedulePublishNotification(updated.ID)
+	if queued > 0 {
+		p.spawnExternalWork(func() { p.runExternalUpdates(updated.ID) })
+	}
+}
+
+// markSourceResyncFailed 外调前就没成。FoodTalks 不认凭证时记在等凭证，凭证好了自己接着做（retrySourceResync）。
 func (p *publishPipeline) markSourceResyncFailed(job publishJob, cause error) {
-	reason := truncateRunes(strings.Join(strings.Fields(cause.Error()), " "), 500)
+	reason := sourceResyncReason(cause.Error())
+	waiting := foodTalksRejectedBeforeWrite(cause)
+	if waiting {
+		reason = sourceResyncReason(publishAwaitingCredentialMessage(cause))
+	}
 	updated, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
 		return current.Stage == publishStagePublished && current.SourceResyncState == publishSourceResyncPreparing &&
 			current.SourceResyncRequestedAt == job.SourceResyncRequestedAt && current.SourceResyncIntentKey == ""
@@ -489,6 +511,9 @@ func (p *publishPipeline) markSourceResyncFailed(job publishJob, cause error) {
 		current.SourceResyncState = publishSourceResyncFailed
 		current.SourceResyncCompletedAt = pipelineNow(p).Format(time.RFC3339Nano)
 		current.SourceResyncError = reason
+		if waiting {
+			current.WaitingFoodTalksCredential = true
+		}
 		enqueuePublishNotification(current, publishNotificationSourceResyncFailed)
 	})
 	if err != nil {
@@ -500,22 +525,30 @@ func (p *publishPipeline) markSourceResyncFailed(job publishJob, cause error) {
 	}
 }
 
-func (p *publishPipeline) markSourceResyncReconciliation(jobID int64, intentKey, reason string) {
+func sourceResyncReason(msg string) string {
+	return truncateRunes(strings.Join(strings.Fields(msg), " "), 500)
+}
+
+// retrySourceResync 更新到最新等到了凭证：照原来那次请求接着做（还是那位审核人点的，过同一道闸）。
+func (p *publishPipeline) retrySourceResync(jobID int64) (publishJob, error) {
 	updated, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
-		return current.Stage == publishStagePublished && current.SourceResyncState == publishSourceResyncUpdating &&
-			current.SourceResyncIntentKey == intentKey
+		return current.Stage == publishStagePublished && current.SourceResyncState == publishSourceResyncFailed &&
+			current.WaitingFoodTalksCredential && sourceResyncEligibility(current) == nil
 	}, func(current *publishJob) {
-		current.SourceResyncState = publishSourceResyncReconciliationRequired
-		current.SourceResyncError = truncateRunes(strings.Join(strings.Fields(reason), " "), 500)
-		enqueuePublishNotification(current, publishNotificationSourceResyncUncertain)
+		current.SourceResyncState = publishSourceResyncQueued
+		current.SourceResyncCompletedAt = ""
+		current.SourceResyncError = ""
+		current.WaitingFoodTalksCredential = false
+		cancelPublishNotification(current)
 	})
 	if err != nil {
-		log.Printf("publish: job %d 记录重新同步待对账状态失败: %v", jobID, err)
-		return
+		return publishJob{}, err
 	}
-	if swapped {
-		p.schedulePublishNotification(updated.ID)
+	if !swapped {
+		return updated, errors.New("这篇的更新到最新不在等凭证，或现在不能更新")
 	}
+	p.spawn(func() { p.runSourceResync(jobID) })
+	return updated, nil
 }
 
 func (p *publishPipeline) recoverSourceResync(job publishJob) {
@@ -535,7 +568,7 @@ func (p *publishPipeline) recoverSourceResync(job publishJob) {
 			p.spawn(func() { p.runSourceResync(reset.ID) })
 		}
 	case publishSourceResyncUpdating:
-		p.markSourceResyncReconciliation(job.ID, job.SourceResyncIntentKey,
+		p.markSiteReconciliation(siteIntentSourceResync, job.ID, job.SourceResyncIntentKey,
 			"进程在 FoodTalks UpdateNews 调用窗口中断，结果不确定，启动时禁止自动重放")
 	}
 }

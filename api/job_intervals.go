@@ -3,11 +3,13 @@ package main
 // job_intervals.go — 后台循环多久跑一次。间隔只在 FBIF 中台总账本「定时任务和回调」改（2026-11-03 用户定）：
 // 中台经变量清单下发进 /etc/fbif-hub/env/layout.env，本机代理在重启时段重启本服务，启动时读一次。
 // defaultJobIntervals 和表里现在写的一样，只在变量还没下发时用；看不懂的也用它，启动日志里写明，不退出。
+// 例外是没有默认的（noDefault，如自动发布抽查清单）：没下发、看不懂都不启动。
 // 时段按北京时间算，不看服务器时区。
 
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -60,6 +62,35 @@ func (w dayWindow) untilEdge(t time.Time) time.Duration {
 	return next
 }
 
+// twiceDaily 北京时间每天两个时刻（当天第几分钟，早的在前）；零值是没设，不启动。
+type twiceDaily [2]int
+
+// parseTwiceDaily 读中台写的 HH:MM,HH:MM：两位小时、两位分钟，两个时刻不能一样，先后不论。
+func parseTwiceDaily(raw string) (twiceDaily, bool) {
+	var times []int
+	for _, part := range strings.Split(raw, ",") {
+		t, err := time.Parse("15:04", part)
+		if err != nil || t.Format("15:04") != part {
+			return twiceDaily{}, false
+		}
+		times = append(times, t.Hour()*60+t.Minute())
+	}
+	slices.Sort(times)
+	if len(times) != 2 || times[0] == times[1] {
+		return twiceDaily{}, false
+	}
+	return twiceDaily{times[0], times[1]}, true
+}
+
+func (d twiceDaily) on() bool { return d[0] != d[1] }
+
+func (d twiceDaily) String() string {
+	if !d.on() {
+		return ""
+	}
+	return fmt.Sprintf("%02d:%02d,%02d:%02d", d[0]/60, d[0]%60, d[1]/60, d[1]%60)
+}
+
 // jobIntervals 一个字段对应总账本「定时任务和回调」的一行。
 type jobIntervals struct {
 	cmsPeak            time.Duration // 后台发布对账（白天）
@@ -71,6 +102,7 @@ type jobIntervals struct {
 	platformsFallback  time.Duration // 平台限制兜底
 	manualLookup       time.Duration // 人工发的号查链接
 	manualLookupWindow dayWindow     // 人工发的号查链接的时段
+	spotcheck          twiceDaily    // FoodTalks 自动发布抽查清单（没有默认：没下发不发）
 }
 
 var defaultJobIntervals = jobIntervals{
@@ -89,31 +121,43 @@ var defaultJobIntervals = jobIntervals{
 var intervals = defaultJobIntervals
 
 // intervalVar 中台下发的一个变量：set 读进 jobIntervals，看不懂回 false；show 是现在的值，写法和变量一样。
+// noDefault 的没下发、看不懂都不启动，不拿默认顶。
 type intervalVar struct {
-	env  string
-	set  func(raw string) bool
-	show func() string
+	env       string
+	set       func(raw string) bool
+	show      func() string
+	noDefault bool
 }
 
 func secondsVar(env string, into *time.Duration) intervalVar {
-	return intervalVar{env, func(raw string) bool {
+	return intervalVar{env: env, set: func(raw string) bool {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 60 || n > 2592000 {
 			return false
 		}
 		*into = time.Duration(n) * time.Second
 		return true
-	}, func() string { return strconv.Itoa(int(into.Seconds())) }}
+	}, show: func() string { return strconv.Itoa(int(into.Seconds())) }}
 }
 
 func windowVar(env string, into *dayWindow) intervalVar {
-	return intervalVar{env, func(raw string) bool {
+	return intervalVar{env: env, set: func(raw string) bool {
 		w, ok := parseDayWindow(raw)
 		if ok {
 			*into = w
 		}
 		return ok
-	}, func() string { return into.String() }}
+	}, show: func() string { return into.String() }}
+}
+
+func twiceDailyVar(env string, into *twiceDaily) intervalVar {
+	return intervalVar{env: env, set: func(raw string) bool {
+		d, ok := parseTwiceDaily(raw)
+		if ok {
+			*into = d
+		}
+		return ok
+	}, show: func() string { return into.String() }, noDefault: true}
 }
 
 func (s *jobIntervals) vars() []intervalVar {
@@ -127,6 +171,7 @@ func (s *jobIntervals) vars() []intervalVar {
 		secondsVar("PLATFORMS_FALLBACK_SECONDS", &s.platformsFallback),
 		windowVar("MANUAL_LOOKUP_WINDOW", &s.manualLookupWindow),
 		secondsVar("MANUAL_LOOKUP_SECONDS", &s.manualLookup),
+		twiceDailyVar("FOODTALKS_SPOTCHECK_TIMES", &s.spotcheck),
 	}
 }
 
@@ -138,9 +183,14 @@ func loadJobIntervals(getenv func(string) string) (jobIntervals, string) {
 	for _, v := range got.vars() {
 		note := ""
 		switch raw := strings.TrimSpace(getenv(v.env)); {
+		case raw != "" && v.set(raw):
+		case raw == "" && v.noDefault:
+			note = "（没下发，不启动）"
 		case raw == "":
 			note = "（默认）"
-		case !v.set(raw):
+		case v.noDefault:
+			note = "（看不懂，不启动）"
+		default:
 			note = "（看不懂，用默认）"
 		}
 		parts = append(parts, v.env+"="+v.show()+note)

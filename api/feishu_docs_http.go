@@ -29,9 +29,18 @@ func registerFeishuDocumentRoutes(mux *http.ServeMux, service *authService) {
 	mux.HandleFunc("DELETE /api/feishu/docs/export/jobs/{job_id}", noStoreHandler(service.handleFeishuDocumentExportJobCancel))
 }
 
+var feishuDocAuthMessages = map[string]string{
+	"authentication_required":   "请先登录",
+	"login_service_unavailable": "登录服务暂时连不上，请稍后重试",
+	"feishu_login_required":     "飞书云文档功能需要用 FBIF 的飞书账号登录",
+	// 2026-10-15：refresh_token 失效曾被兜底成「服务暂不可用」，用户无从下手。
+	"feishu_grant_required": "要先授权飞书，授权一次之后会自动续期",
+}
+
 func feishuExportErrorResponse(err error) (int, string, string) {
 	var taskErr *feishuExportTaskError
 	var wikiErr *feishuWikiAccessError
+	authStatus, authCode, authMessage, authErr := authErrorResponse(err, feishuDocAuthMessages)
 	switch {
 	case errors.As(err, &wikiErr):
 		// 131005：节点对当前用户不可见（已删除/移动，或账号无权）。与「缺授权
@@ -45,15 +54,8 @@ func feishuExportErrorResponse(err error) (int, string, string) {
 	case errors.Is(err, errFeishuWikiNotDocument):
 		return http.StatusBadRequest, "feishu_wiki_not_document",
 			"这个知识库节点不是文档（可能是表格、多维表格或目录），暂不支持导入"
-	case errors.Is(err, errAuthenticationRequired):
-		return http.StatusUnauthorized, "authentication_required", "请先登录"
-	case errors.Is(err, errLoginUnavailable):
-		return http.StatusServiceUnavailable, "login_service_unavailable", "登录服务暂时连不上，请稍后重试"
-	case errors.Is(err, errFeishuLoginRequired):
-		return http.StatusForbidden, "feishu_login_required", "飞书云文档功能需要用 FBIF 的飞书账号登录"
-	case errors.Is(err, errFeishuGrantRequired):
-		// 2026-10-15：refresh_token 失效曾被兜底成「服务暂不可用」，用户无从下手。
-		return http.StatusForbidden, "feishu_grant_required", "要先授权飞书，授权一次之后会自动续期"
+	case authErr:
+		return authStatus, authCode, authMessage
 	case errors.Is(err, errFeishuExportTimeout):
 		return http.StatusGatewayTimeout, "feishu_export_timeout", "飞书生成 Word 超时，请稍后重试"
 	case errors.Is(err, context.DeadlineExceeded):
@@ -137,17 +139,12 @@ func acquireFeishuStatusRequest(w http.ResponseWriter, r *http.Request) (func(),
 
 func feishuExportErrorLabel(err error) string {
 	var taskErr *feishuExportTaskError
+	_, authCode, authErr := authErrorStatus(err)
 	switch {
 	case err == nil:
 		return "none"
-	case errors.Is(err, errAuthenticationRequired):
-		return "authentication_required"
-	case errors.Is(err, errFeishuLoginRequired):
-		return "feishu_login_required"
-	case errors.Is(err, errLoginUnavailable):
-		return "login_service_unavailable"
-	case errors.Is(err, errFeishuGrantRequired):
-		return "feishu_grant_required"
+	case authErr:
+		return authCode
 	case errors.Is(err, errFeishuExportTimeout):
 		return "export_timeout"
 	case errors.As(err, &taskErr):

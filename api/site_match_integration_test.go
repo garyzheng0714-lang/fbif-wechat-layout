@@ -56,7 +56,7 @@ func TestSiteCatalogChecksBothKindsPagesDetailsAndSite(t *testing.T) {
 	defer server.Close()
 	client := &foodTalksClient{httpClient: server.Client(), baseURL: server.URL, token: "fake"}
 	c := &siteCatalog{cache: map[string]cachedSiteBody{}}
-	lookup := func(site string, q siteCandidate, kind, suffix string) {
+	lookup := func(site string, q siteCandidate, kind siteMatchKind, suffix string) {
 		t.Helper()
 		match, err := c.lookup(context.Background(), site, client, q, now)
 		if err != nil || match.Kind != kind || !strings.HasSuffix(match.Link, suffix) {

@@ -135,7 +135,7 @@ func feedbackEnv(t *testing.T) *feedbackTestEnv {
 	}{
 		{"待审", "test", flashStageAwaitingReview, "oc_ops", false},
 		{"自动发布", "test", flashStagePublished, "oc_ops", true},
-		{"正式站", flashProduction, flashStageAwaitingReview, "oc_ops", false},
+		{"正式站", foodTalksMain.name, flashStageAwaitingReview, "oc_ops", false},
 		{"人工发布", "test", flashStagePublished, "oc_ops", false},
 		{"别的群", "test", flashStageAwaitingReview, "oc_other", false},
 		{"已下线", "test", flashStageOffline, "oc_ops", true},

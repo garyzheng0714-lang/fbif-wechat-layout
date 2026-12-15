@@ -521,10 +521,7 @@ func proofreadOnlyPunctuation(wrong, correct string) bool {
 // ?dry_run=1 只复核、返回候选、确定的错误与会 @ 谁，不写库、不发；否则重新复核并发到审核卡话题（同一组错误
 // 已经提醒过的不再发）。只在风险检查写入时自动触发，存量稿不会自己补发，需要时走这里。
 func registerPublishProofreadRoutes(mux *http.ServeMux, p *publishPipeline, auth *authService) {
-	mux.HandleFunc("POST /api/publish/jobs/{id}/proofread-reminder", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("POST /api/publish/jobs/{id}/proofread-reminder", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		dryRun := r.URL.Query().Get("dry_run") == "1"
 		if !dryRun && !requireDeploymentWritesActive(w) {
 			return
@@ -583,7 +580,7 @@ func registerPublishProofreadRoutes(mux *http.ServeMux, p *publishPipeline, auth
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"job_id": id, "proofread_reminder": updated.ProofreadReminder})
-	})
+	}))
 }
 
 // recoverProofreadReminder 启动时把中断的提醒接着做完。

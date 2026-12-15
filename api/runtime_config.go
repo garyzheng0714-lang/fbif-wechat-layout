@@ -342,9 +342,6 @@ func loadOpsPolicy(line, site string) opsPolicy {
 	return opsPolicy{enabled: publish == "1", editor: strings.TrimSpace(editor), limit: n}
 }
 
-// foodTalksSpotcheckTimes 抽查清单北京时间几点发，原样交给 spotcheckTimes 认。
-func foodTalksSpotcheckTimes() string { return os.Getenv("FOODTALKS_SPOTCHECK_TIMES") }
-
 const defaultFoodTalksFeedBase = "https://feed.foodtalks.cn"
 
 // foodTalksFeedBaseURL 资讯订阅的地址（FOODTALKS_FEED_BASE_URL，没配就是正式域名），不带结尾斜杠。

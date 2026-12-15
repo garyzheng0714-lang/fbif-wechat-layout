@@ -47,21 +47,21 @@ func buildContribCard(j contribJob, line contribLine, previewURL string) map[str
 			elements = append(elements, earlier)
 		}
 		elements = append(elements, contribCardRisk(j))
-		if status := contribCardStatus(j, line.label); status != "" {
+		if status := contribCardStatus(j, line.label()); status != "" {
 			elements = append(elements, map[string]any{"tag": "markdown", "content": status})
 		}
 		elements = append(elements, contribCardDecisionForm(j, line))
-	} else if status := contribCardStatus(j, line.label); status != "" {
+	} else if status := contribCardStatus(j, line.label()); status != "" {
 		elements = append(elements, map[string]any{"tag": "markdown", "content": status})
 	}
 	tag, color := contribCardStageTag(j.Stage)
-	return contribCardShell(line, j, line.cardTemplate, tag, color, elements)
+	return contribCardShell(line, j, line.cardTemplate(), tag, color, elements)
 }
 
 func contribCardShell(line contribLine, j contribJob, template, tag, color string, elements []any) map[string]any {
 	header := map[string]any{
 		"template": template,
-		"title":    feishuPlainText(line.label + " " + contribKindLabel(j.Content)),
+		"title":    feishuPlainText(line.label() + " " + contribKindLabel(j.Content)),
 	}
 	who := strings.TrimSpace(reviewCardSafeText(j.Member.Company, 40) + " " + reviewCardSafeText(j.Member.Name, 20))
 	if who != "" {
@@ -110,24 +110,6 @@ func buildContribVoidCard(j contribJob, line contribLine) map[string]any {
 	})
 }
 
-// contribSubtypeLabels 投稿类型（投稿系统 internal/blocks.Subtypes）在卡上的短叫法。
-var contribSubtypeLabels = map[string]string{
-	"industry_trend": "行业趋势",
-	"exclusive":      "独家报道",
-	"hot_take":       "热点解读",
-	"deep_dive":      "深度观察",
-	"other":          "其他",
-}
-
-// contribFlashSubtypeLabels 客户快讯的细分类别（投稿系统 docs/接口.md 2026-12-14）。
-var contribFlashSubtypeLabels = map[string]string{
-	"new_product":   "食品新品",
-	"pop_up":        "快闪活动",
-	"store_opening": "门店开拓",
-	"company_news":  "企业动向",
-	"other":         "其他",
-}
-
 // contribKindLabel 卡头上写的稿件类型。
 func contribKindLabel(c contribContent) string {
 	if c.flash() {
@@ -137,10 +119,7 @@ func contribKindLabel(c contribContent) string {
 }
 
 func contribSubtypeLabel(c contribContent) string {
-	if c.flash() {
-		return contribFlashSubtypeLabels[c.Subtype]
-	}
-	return contribSubtypeLabels[c.Subtype]
+	return c.subtypes()[c.Subtype].label
 }
 
 // contribCardHero 稿件：左边封面，右边标题、摘要、类型；署名、来源和投稿人、投稿公司不一样时才写出来。
@@ -329,12 +308,12 @@ func contribCardDecisionForm(j contribJob, line contribLine) map[string]any {
 		approve["form_action_type"] = "submit"
 		approve["confirm"] = map[string]any{
 			"title": feishuPlainText("审核通过这篇投稿？"),
-			"text":  feishuPlainText("通过后会公开在 " + line.label + " 上。"),
+			"text":  feishuPlainText("通过后会公开在 " + line.label() + " 上。"),
 		}
 		if j.flash() {
 			approve["confirm"] = map[string]any{
 				"title": feishuPlainText("审核通过这条客户快讯？"),
-				"text":  feishuPlainText("通过后会作为快讯公开在 " + line.label + " 上。"),
+				"text":  feishuPlainText("通过后会作为快讯公开在 " + line.label() + " 上。"),
 			}
 		}
 		elements = append(elements, approve)
@@ -391,7 +370,7 @@ func (p *contribPipeline) cardAction(operatorOpenID, chatID string, value contri
 			return reviewCardOutcome{toastType: "error", toastContent: "写了拒绝原因，要通过请先把原因删掉；要拒绝就点拒绝"}
 		}
 		job, err = p.approve(id, value.Version, value.Batch, operatorOpenID)
-		ok = "正在发到 " + p.line.label
+		ok = "正在发到 " + p.line.label()
 	case contribCardActionReturn:
 		reason, _ := formValue[contribReasonField].(string)
 		if strings.TrimSpace(reason) == "" {
@@ -416,7 +395,7 @@ func (p *contribPipeline) cardAction(operatorOpenID, chatID string, value contri
 }
 
 func (p *contribPipeline) actionAllowed(operatorOpenID, chatID string, j contribJob) bool {
-	return opsReviewAllowed(p.line.site, operatorOpenID, chatID, j.CardChatID)
+	return opsReviewAllowed(p.line.site.key, operatorOpenID, chatID, j.CardChatID)
 }
 
 // contribPreviewSig 预览签名绑线名、投稿编号和版本：换了版本，旧卡上的预览地址就打不开（框架方案 6.3）；

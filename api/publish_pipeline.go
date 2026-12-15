@@ -373,31 +373,13 @@ func newPublishPipeline(deps publishPipelineDeps) *publishPipeline {
 		retryStageLater:            func(delay time.Duration, f func()) { time.AfterFunc(delay, f) },
 		now:                        time.Now,
 	}
-	p.foodTalks = func() (foodTalksAPI, error) {
-		c, err := newFoodTalksClientFromEnv()
-		if err != nil {
-			return nil, err
-		}
-		c.authHealth = p.foodTalksAuth
-		return c, nil
+	p.foodTalks = func() (foodTalksAPI, error) { return asSiteAPI[foodTalksAPI](p.sites().client(foodTalksMain)) }
+	p.testFoodTalks = func() (foodTalksAPI, error) { return asSiteAPI[foodTalksAPI](p.sites().client(foodTalksTest)) }
+	p.homeBanners = func() (foodTalksBannerAPI, error) {
+		return asSiteAPI[foodTalksBannerAPI](p.sites().client(foodTalksMain))
 	}
 	p.watchFoodTalksCredential()
 	p.reviewMemberName = p.lookupReviewMemberName
-	p.testFoodTalks = func() (foodTalksAPI, error) {
-		c, err := foodTalksClientForSite(foodTalksSiteTest)
-		if err != nil {
-			return nil, err
-		}
-		return c, nil
-	}
-	p.homeBanners = func() (foodTalksBannerAPI, error) {
-		c, err := newFoodTalksClientFromEnv()
-		if err != nil {
-			return nil, err
-		}
-		c.authHealth = p.foodTalksAuth
-		return c, nil
-	}
 	if store != nil {
 		p.repostSources = newPublishRepostSourceStore(publishRepostSourcesPath(store.path))
 		// 任务状态推给资讯订阅：挂在任务库上，写盘即排队；由 main 在非暂停态启动发送。
@@ -432,7 +414,7 @@ func newPublishPipeline(deps publishPipelineDeps) *publishPipeline {
 	// 客户投稿（contrib_line.go）：测试线、正式线各自中台下发了口令和回调钥匙才装，投稿系统专用入口各听本机一个端口。
 	p.contrib = installContribLines(p, store.path)
 	connectSiteCatalog(p)
-	p.spotchecks = newSpotcheckWorker(p)
+	p.spotchecks = newSpotcheckWorker(p, intervals.spotcheck)
 	p.enableBoundedWorkers(4, 128)
 	return p
 }
@@ -644,6 +626,10 @@ func (p *publishPipeline) runJob(jobID int64) {
 					j.Stage = publishStageFailed
 					j.FailedStage = job.Stage
 					j.Error = stageErr.Error()
+					if foodTalksRejectedBeforeWrite(stageErr) {
+						j.Error = publishAwaitingCredentialMessage(stageErr)
+						j.WaitingFoodTalksCredential = true
+					}
 					enqueuePublishNotification(j, kind)
 				})
 				if persistErr != nil {
@@ -1145,17 +1131,11 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 	}
 
 	intentKey := fmt.Sprintf("foodtalks-create:job-%d", job.ID)
-	intentAt := p.now().UTC().Format(time.RFC3339)
-	intentJob, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
-		return current.Stage == publishStageStaging && current.FoodTalksNewsID == 0 && current.StagingIntentKey == "" &&
-			current.ContentVersion == job.ContentVersion && current.ContentFrozenVersion == job.ContentVersion
-	}, func(j *publishJob) {
-		j.Stage = publishStageStagingCreating
-		j.StagingIntentKey = intentKey
-		j.StagingIntentAt = intentAt
-		j.FailedStage = ""
-		j.Error = ""
-	})
+	intentJob, swapped, err := p.claimSiteIntent(siteIntentCreate, job.ID, intentKey, p.now().UTC().Format(time.RFC3339),
+		func(current publishJob) bool {
+			return current.Stage == publishStageStaging && current.FoodTalksNewsID == 0 && current.StagingIntentKey == "" &&
+				current.ContentVersion == job.ContentVersion && current.ContentFrozenVersion == job.ContentVersion
+		}, func(j *publishJob) { j.FailedStage = "" })
 	if err != nil {
 		return err
 	}
@@ -1166,54 +1146,37 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 		return fmt.Errorf("%w：任务当前阶段 %s，已存在 intent %q", errStagingOutcomeUncertain, intentJob.Stage, intentJob.StagingIntentKey)
 	}
 
-	newsID, err = ft.CreateNews(ctx, news)
-	if err != nil && foodTalksRejectedBeforeWrite(err) {
-		return p.releaseStagingIntent(job.ID, intentKey, err)
-	}
-	if err != nil {
-		msg := fmt.Sprintf("CreateNews 请求结果不确定，禁止自动重试；请在 FoodTalks 后台按标题核对后人工对账（intent=%s）：%v", intentKey, err)
-		_, _, markErr := p.store.updateIf(job.ID, func(current publishJob) bool {
-			return current.Stage == publishStageStagingCreating && current.StagingIntentKey == intentKey
-		}, func(j *publishJob) {
-			j.Stage = publishStageReconciliationRequired
-			j.Error = msg
-		})
-		if markErr != nil {
-			log.Printf("publish: job %d 无法落 reconciliation 状态，保留 staging_creating intent: %v", job.ID, markErr)
-		}
-		return fmt.Errorf("%w：%s", errStagingOutcomeUncertain, msg)
-	}
-	if newsID <= 0 {
-		msg := fmt.Sprintf("CreateNews 返回非正资讯 id=%d，无法建立幂等锚点；请在 FoodTalks 后台人工核对（intent=%s）", newsID, intentKey)
-		_, _, markErr := p.store.updateIf(job.ID, func(current publishJob) bool {
-			return current.Stage == publishStageStagingCreating && current.StagingIntentKey == intentKey
-		}, func(j *publishJob) {
-			j.Stage = publishStageReconciliationRequired
-			j.Error = msg
-		})
-		if markErr != nil {
-			log.Printf("publish: job %d 无法落无效 id reconciliation 状态，保留 staging_creating intent: %v", job.ID, markErr)
-		}
-		return fmt.Errorf("%w：%s", errStagingOutcomeUncertain, msg)
-	}
 	createdTarget := foodTalksSiteTarget(job.FoodTalksSite)
-	updated, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
-		return current.Stage == publishStageStagingCreating && current.StagingIntentKey == intentKey && current.FoodTalksNewsID == 0
-	}, func(j *publishJob) {
-		j.FoodTalksNewsID = newsID
-		j.StagingTarget = createdTarget
-		j.DraftContentHash = publishRenderOutputHash(news.Content)
-		j.gradeAtEntry(evidence, pipelineNow(p))
-		j.Stage = publishStageAwaitingReview
-		j.FailedStage = ""
-		j.Error = ""
-		p.enqueueReviewNotification(j)
+	updated, settled, err := p.writeSite(siteWrite{
+		in: siteIntentCreate, jobID: job.ID, key: intentKey,
+		still: func(current publishJob) bool { return current.FoodTalksNewsID == 0 },
+		call: func() error {
+			newsID, err = ft.CreateNews(ctx, news)
+			if err == nil && newsID <= 0 {
+				return siteWriteUnsure(fmt.Sprintf("CreateNews 返回非正资讯 id=%d，无法建立幂等锚点；请在 FoodTalks 后台人工核对（intent=%s）", newsID, intentKey))
+			}
+			return err
+		},
+		unsure: func(err error) string {
+			return fmt.Sprintf("CreateNews 请求结果不确定，禁止自动重试；请在 FoodTalks 后台按标题核对后人工对账（intent=%s）：%v", intentKey, err)
+		},
+		lost: func() string {
+			return fmt.Sprintf("FoodTalks 已返回资讯 id=%d，但本地锚点落盘失败（intent=%s）", newsID, intentKey)
+		},
+		settle: func(j *publishJob) {
+			j.FoodTalksNewsID = newsID
+			j.StagingTarget = createdTarget
+			j.DraftContentHash = publishRenderOutputHash(news.Content)
+			j.gradeAtEntry(evidence, pipelineNow(p))
+			j.Stage = publishStageAwaitingReview
+			j.FailedStage = ""
+			j.Error = ""
+			p.enqueueReviewNotification(j)
+		},
+		done: func(publishJob) bool { return false }, // 锚点没落上就等人对账，不猜别处落没落
 	})
-	if err != nil {
-		return fmt.Errorf("%w：FoodTalks 已返回资讯 id=%d，但本地锚点落盘失败（intent=%s）：%v", errStagingOutcomeUncertain, newsID, intentKey, err)
-	}
-	if !swapped {
-		return fmt.Errorf("%w：FoodTalks 已返回资讯 id=%d，但任务状态已变为 %s（intent=%s）", errStagingOutcomeUncertain, newsID, updated.Stage, intentKey)
+	if err != nil || !settled {
+		return err
 	}
 	p.firstReviewCard(updated)
 	return nil
@@ -1261,7 +1224,7 @@ func (p *publishPipeline) stagePublicize(ctx context.Context, job publishJob) er
 	// 同题防重硬闸（2026-08-14 用户裁定）：手工发布优先，站上已有同名已发布稿时
 	// 绝不重复公开；查询失败同样 fail closed。此时尚未持久化公开意图，纯失败可重试。
 	// 同题稿排队到这篇翻公开有结果，后一篇查重才看得见这一篇。
-	unlockTitle := lockSiteWrite(job.FoodTalksSite)
+	unlockTitle := siteForDisplay(job.FoodTalksSite).lockWrite()
 	defer unlockTitle()
 	if autoReprint {
 		reprintAutoRelease.Lock()
@@ -1313,23 +1276,20 @@ func (p *publishPipeline) stagePublicize(ctx context.Context, job publishJob) er
 		return err
 	}
 	intentKey := fmt.Sprintf("foodtalks-publicize:job-%d:%s", job.ID, job.ApprovedRiskVersion)
-	claimed, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
-		return job.publicizeAttempt().matches(current) && validPersistedPublishApproval(current) &&
-			publishStagingTargetMismatch(current) == nil
-	}, func(j *publishJob) {
-		j.Stage = publishStagePublicizingUpdating
-		j.PublicizeIntentKey = intentKey
-		j.PublicizeIntentAt = p.now().UTC().Format(time.RFC3339)
-		j.UnpublishWindowHours = hours
-		if autoReprint {
-			j.UnpublishWindowHours = autoReprintUnpublishHours
-		}
-		j.UnpublishPolicySet = true
-		j.PublicationAction = publishPublicationActionPublish
-		j.PublicationActor = strings.TrimSpace(j.ReviewedBy)
-		j.PublicationActionAt = j.ReviewedAt
-		j.Error = ""
-	})
+	claimed, swapped, err := p.claimSiteIntent(siteIntentPublicize, job.ID, intentKey, p.now().UTC().Format(time.RFC3339),
+		func(current publishJob) bool {
+			return job.publicizeAttempt().matches(current) && validPersistedPublishApproval(current) &&
+				publishStagingTargetMismatch(current) == nil
+		}, func(j *publishJob) {
+			j.UnpublishWindowHours = hours
+			if autoReprint {
+				j.UnpublishWindowHours = autoReprintUnpublishHours
+			}
+			j.UnpublishPolicySet = true
+			j.PublicationAction = publishPublicationActionPublish
+			j.PublicationActor = strings.TrimSpace(j.ReviewedBy)
+			j.PublicationActionAt = j.ReviewedAt
+		})
 	if err != nil {
 		// writeLocked 可能已 rename 成功但在目录 fsync 返错；不能把“可能已落意图”
 		// 当成普通 failed 覆写。此时尚未外调，重启后 publicizing 可安全再 claim，
@@ -1345,40 +1305,39 @@ func (p *publishPipeline) stagePublicize(ctx context.Context, job publishJob) er
 			errPublicizeOutcomeUncertain, claimed.Stage, claimed.PublicizeIntentKey)
 	}
 
-	if err := ft.UpdateNews(ctx, news); err != nil && foodTalksRejectedBeforeWrite(err) {
-		return p.releasePublicizeIntent(job, intentKey, err)
-	} else if err != nil {
-		msg := fmt.Sprintf("UpdateNews 请求结果不确定，不得盲目重试；请在 FoodTalks 前台/后台核对文章是否已公开后人工对账（intent=%s）：%v", intentKey, err)
-		p.markPublicizeReconciliation(job.ID, intentKey, msg)
-		return fmt.Errorf("%w：%s", errPublicizeOutcomeUncertain, msg)
-	}
 	publishedAt := pipelineNow(p)
 	articleURL := publishJobFrontURL(job) + "/news/" + strconv.FormatInt(job.FoodTalksNewsID, 10)
-	updated, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
-		return current.Stage == publishStagePublicizingUpdating && current.PublicizeIntentKey == intentKey
-	}, func(j *publishJob) {
-		j.ArticleURL = articleURL
-		j.Stage = publishStagePublished
-		j.FailedStage = ""
-		j.Error = ""
-		j.PublishedAt = publishedAt.Format(time.RFC3339)
-		j.UnpublishWindowUntil = publishWindowUntil(publishedAt, j.UnpublishWindowHours)
-		enqueuePublishNotification(j, publishNotificationPublished)
-		markPublishedFollowUps(j, publishedAt)
+	updated, settled, err := p.writeSite(siteWrite{
+		in: siteIntentPublicize, jobID: job.ID, key: intentKey,
+		call: func() error { return ft.UpdateNews(ctx, news) },
+		unsure: func(err error) string {
+			return fmt.Sprintf("UpdateNews 请求结果不确定，不得盲目重试；请在 FoodTalks 前台/后台核对文章是否已公开后人工对账（intent=%s）：%v", intentKey, err)
+		},
+		lost: func() string {
+			return fmt.Sprintf("FoodTalks 已返回公开成功，但本地终态落盘不确定；请人工核对（intent=%s）", intentKey)
+		},
+		settle: func(j *publishJob) {
+			j.ArticleURL = articleURL
+			j.Stage = publishStagePublished
+			j.FailedStage = ""
+			j.Error = ""
+			j.PublishedAt = publishedAt.Format(time.RFC3339)
+			j.UnpublishWindowUntil = publishWindowUntil(publishedAt, j.UnpublishWindowHours)
+			enqueuePublishNotification(j, publishNotificationPublished)
+			markPublishedFollowUps(j, publishedAt)
+		},
+		done: func(latest publishJob) bool { return latest.Stage == publishStagePublished },
+		// 审核卡照常显示公开没成：认领时改的下线窗口、发布动作退回认领前。
+		release: func(j *publishJob) {
+			j.UnpublishWindowHours = job.UnpublishWindowHours
+			j.UnpublishPolicySet = job.UnpublishPolicySet
+			j.PublicationAction = job.PublicationAction
+			j.PublicationActor = job.PublicationActor
+			j.PublicationActionAt = job.PublicationActionAt
+		},
 	})
-	if err != nil || !swapped {
-		if latest, loadErr := p.store.byID(job.ID); loadErr == nil && latest.Stage == publishStagePublished {
-			p.schedulePublishNotification(latest.ID)
-			return nil
-		}
-		msg := fmt.Sprintf("FoodTalks 已返回公开成功，但本地终态落盘不确定；请人工核对（intent=%s）", intentKey)
-		if err != nil {
-			msg += "：" + err.Error()
-		} else {
-			msg += fmt.Sprintf("：任务已变为 %s", updated.Stage)
-		}
-		p.markPublicizeReconciliation(job.ID, intentKey, msg)
-		return fmt.Errorf("%w：%s", errPublicizeOutcomeUncertain, msg)
+	if err != nil || !settled {
+		return err
 	}
 	p.schedulePublishNotification(job.ID)
 	p.recordPublishedRepost(ctx, updated)
@@ -1400,23 +1359,6 @@ func validPersistedPublishApproval(job publishJob) bool {
 	current := publishReviewCardVersion(job)
 	return len(current) == len(job.ApprovedRiskVersion) &&
 		subtle.ConstantTimeCompare([]byte(current), []byte(job.ApprovedRiskVersion)) == 1
-}
-
-func (p *publishPipeline) markPublicizeReconciliation(jobID int64, intentKey, reason string) {
-	updated, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
-		return current.Stage == publishStagePublicizingUpdating && current.PublicizeIntentKey == intentKey
-	}, func(j *publishJob) {
-		j.Stage = publishStagePublicizeReconciliationRequired
-		j.Error = reason
-		enqueuePublishNotification(j, publishNotificationPublicizeUncertain)
-	})
-	if err != nil {
-		log.Printf("publish: job %d 记录公开结果不确定状态失败: %v", jobID, err)
-		return
-	}
-	if swapped {
-		p.schedulePublishNotification(updated.ID)
-	}
 }
 
 // reviewWithRiskVersion 人审动作核心：HTTP 端点（登录角色门）、飞书卡片回调（token+
@@ -1468,7 +1410,7 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 					}
 				}
 			}
-			if reviewedBy == publishAutoPublishActor && !current.AutoPublishEligible {
+			if reviewedBy == publishAutoPublishActor && !current.systemMayApprove() {
 				return false // 系统只批这一次进审核时就有资格的稿；之间重排过、再进审核的等人点
 			}
 			riskAllows := publishRiskAllowsManualApprove(current.RiskLevel) ||
@@ -1693,21 +1635,21 @@ func (p *publishPipeline) recoverJobs() {
 				log.Printf("publish: job %d 记录不安全 publicizing 状态失败: %v", job.ID, updateErr)
 			}
 		case publishStagePublicizingUpdating:
-			p.markPublicizeReconciliation(job.ID, job.PublicizeIntentKey,
+			p.markSiteReconciliation(siteIntentPublicize, job.ID, job.PublicizeIntentKey,
 				"进程在不可逆 UpdateNews 调用窗口中断，外部结果不确定，启动时禁止自动重放")
 		case publishStageUnpublishing:
 			if publishUnpublishWindowOpen(job, pipelineNow(p)) && job.UnpublishIntentKey == "" {
 				p.spawn(func() { p.runJob(job.ID) })
 			}
 		case publishStageUnpublishingUpdating:
-			p.markUnpublishReconciliation(job.ID, job.UnpublishIntentKey,
+			p.markSiteReconciliation(siteIntentUnpublish, job.ID, job.UnpublishIntentKey,
 				"进程在下线 UpdateNews 调用窗口中断，外部结果不确定，启动时禁止自动重放")
 		case publishStageRepublishing:
 			if validPersistedPublishApproval(job) && job.RepublishIntentKey == "" {
 				p.spawn(func() { p.runJob(job.ID) })
 			}
 		case publishStageRepublishingUpdating:
-			p.markRepublishReconciliation(job.ID, job.RepublishIntentKey,
+			p.markSiteReconciliation(siteIntentRepublish, job.ID, job.RepublishIntentKey,
 				"进程在重新发布 UpdateNews 调用窗口中断，外部结果不确定，启动时禁止自动重放")
 		}
 	}
@@ -2001,7 +1943,7 @@ func (p *publishPipeline) buildSiteNews(ctx context.Context, job publishJob, pub
 	// 在公司链接注入之后计算，锚点基于最终正文。Mote 文章二级标题也进目录（2026-09-29）。
 	content, toc := publishSiteTocForContent(enriched, publishSiteIsMoteArticle(job))
 	if publishJobIsAutoReprint(job) {
-		content = withReprintEditorLine(content, job.ReviewedByName) // 第十五条：编辑真实姓名（公开前才有）
+		content = withReprintEditorLine(content, job.reprintEditor()) // 第十五条：编辑真实姓名（公开前才有）
 	}
 	news := foodTalksNewsDefaults(job.Title)
 	news.CoverImg = job.CoverURL // mirroring 后已是转存 OSS URL；enriching 可能换成 AI 选中图

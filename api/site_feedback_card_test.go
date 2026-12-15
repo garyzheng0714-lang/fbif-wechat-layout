@@ -28,9 +28,9 @@ func TestFlashFeedbackVersionEligibility(t *testing.T) {
 		{"测试站人工发布不加反馈", func(j *flashJob) { j.Stage = flashStagePublished; j.AutoPublished = false }, ""},
 		{"非自动来源待审核", func(j *flashJob) { j.AutoIntake = false }, ""},
 		{"非自动来源且标已自动发布", func(j *flashJob) { j.AutoIntake = false; j.Stage = flashStagePublished; j.AutoPublished = true }, ""},
-		{"正式站待审核", func(j *flashJob) { j.FoodTalksSite = flashProduction }, ""},
+		{"正式站待审核", func(j *flashJob) { j.FoodTalksSite = foodTalksMain.name }, ""},
 		{"正式站自动发布", func(j *flashJob) {
-			j.FoodTalksSite = flashProduction
+			j.FoodTalksSite = foodTalksMain.name
 			j.Stage = flashStagePublished
 			j.AutoPublished = true
 		}, ""},
@@ -224,10 +224,10 @@ func TestFlashCardFeedbackStatesAndIsolation(t *testing.T) {
 		"检查中":  buildFlashCard(makeFlash(48, flashStageChecking, true, false), now, "FoodTalks 测试站"),
 	}
 	prod := makeFlash(49, flashStageAwaitingReview, true, false)
-	prod.FoodTalksSite = flashProduction
+	prod.FoodTalksSite = foodTalksMain.name
 	excluded["正式站待审核"] = buildFlashCard(prod, now, "FoodTalks")
 	prodAuto := makeFlash(50, flashStagePublished, true, true)
-	prodAuto.FoodTalksSite = flashProduction
+	prodAuto.FoodTalksSite = foodTalksMain.name
 	excluded["正式站自动发布"] = buildFlashCard(prodAuto, now, "FoodTalks")
 	noVer := makeFlash(51, flashStageAwaitingReview, true, false)
 	noVer.Version = 0
@@ -328,7 +328,7 @@ func TestReprintCardFeedbackStatesMultiArticleAndCompact(t *testing.T) {
 		ID: 1, Version: 1, Stage: contribStageAwaitingReview,
 		Content: contribContent{Title: "客户投稿测试"},
 		Risk:    &publishRiskAssessment{Level: publishRiskPass},
-	}, contribLine{name: "test", label: "FoodTalks 测试站", cardTemplate: "wathet", site: foodTalksSiteTest}, "https://example.com/preview")
+	}, contribLine{name: "test", site: foodTalksTest}, "https://example.com/preview")
 
 	for name, card := range map[string]map[string]any{
 		"正式站转载":  buildReviewBatchCard([]publishJob{prodReprint}),

@@ -15,26 +15,6 @@ import (
 	"time"
 )
 
-// 每次只等下一个北京时间或失败重试时间。缺少时刻就是停用，不设系统 cron。
-func spotcheckTimes(raw string) []int {
-	if raw == "" {
-		return nil
-	}
-	var times []int
-	for _, part := range strings.Split(raw, ",") {
-		t, err := time.Parse("15:04", part)
-		if err != nil || t.Format("15:04") != part {
-			return nil
-		}
-		times = append(times, t.Hour()*60+t.Minute())
-	}
-	slices.Sort(times)
-	if len(times) != 2 || times[0] == times[1] {
-		return nil
-	}
-	return times
-}
-
 func spotcheckBounds(now time.Time, times []int) (time.Time, time.Time) {
 	local := now.In(beijing)
 	day := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, beijing)
@@ -80,20 +60,17 @@ type spotcheckWorker struct {
 	failures atomic.Int64
 }
 
-func newSpotcheckWorker(p *publishPipeline) *spotcheckWorker {
-	raw := foodTalksSpotcheckTimes()
-	times := spotcheckTimes(raw)
-	if len(times) == 0 {
-		if raw != "" {
-			log.Printf("spotcheck: 抽查时刻格式错误，暂停发送")
-		}
+// newSpotcheckWorker 时刻来自总账本（job_intervals.go 的 FOODTALKS_SPOTCHECK_TIMES）。每次只等下一个北京时间
+// 或失败重试时间；没下发或看不懂就停用（启动日志 schedule: 那行写明），不设系统 cron。
+func newSpotcheckWorker(p *publishPipeline, times twiceDaily) *spotcheckWorker {
+	if !times.on() {
 		return nil
 	}
-	w := &spotcheckWorker{times: times, path: filepath.Join(filepath.Dir(p.store.path), "foodtalks-spotchecks.json"), collect: p.spotcheckItems, send: p.sendSpotcheck}
+	w := &spotcheckWorker{times: times[:], path: filepath.Join(filepath.Dir(p.store.path), "foodtalks-spotchecks.json"), collect: p.spotcheckItems, send: p.sendSpotcheck}
 	if state, err := w.read(); err == nil {
 		w.failures.Store(int64(state.Failures))
 	}
-	log.Printf("spotcheck: 抽查清单按北京时间 %s 执行", raw)
+	log.Printf("spotcheck: 抽查清单按北京时间 %s 执行", times)
 	return w
 }
 func (w *spotcheckWorker) read() (spotcheckLedger, error) {

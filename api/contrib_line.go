@@ -24,28 +24,26 @@ import (
 )
 
 type contribLine struct {
-	name              string // test / prod：按钮、预览签名、管理接口路径、日志里认是哪条线
-	label             string // 卡片、提示里说发到哪
-	cardTemplate      string // 卡片头的颜色：正式站醒目，点通过就真公开了
-	site              string // FoodTalks 哪个站（foodtalks_site.go）
-	listenAddr        string // 投稿系统专用入口，只听本机
-	tokenEnv          string // 投稿系统调入口带的口令（X-Contrib-Token）
-	webhookEnv        string // 状态推回投稿系统的签名钥匙（whsec_ 写法）
-	callbackURL       string // 投稿系统收状态的地址（本机，框架方案 9.4：收件方写死在 L，不由请求带）
-	callbackIDPrefix  string // 推送的 webhook-id 前缀
-	reviewImagePrefix string // 投稿系统审稿图的路径前缀
-	jobsFile          string // 任务库文件名，放在文章任务库旁边
+	name              string        // test / prod：按钮、预览签名、管理接口路径、日志里认是哪条线
+	site              foodTalksSite // FoodTalks 哪个站；卡片、提示里的站名和卡片头颜色也跟站走（foodtalks_site.go）
+	listenAddr        string        // 投稿系统专用入口，只听本机
+	tokenEnv          string        // 投稿系统调入口带的口令（X-Contrib-Token）
+	webhookEnv        string        // 状态推回投稿系统的签名钥匙（whsec_ 写法）
+	callbackURL       string        // 投稿系统收状态的地址（本机，框架方案 9.4：收件方写死在 L，不由请求带）
+	callbackIDPrefix  string        // 推送的 webhook-id 前缀
+	reviewImagePrefix string        // 投稿系统审稿图的路径前缀
+	jobsFile          string        // 任务库文件名，放在文章任务库旁边
 }
 
 var (
 	contribLineTest = contribLine{
-		name: "test", label: foodTalksSiteLabel(foodTalksSiteTest), cardTemplate: "wathet", site: foodTalksSiteTest,
+		name: "test", site: foodTalksTest,
 		listenAddr: "127.0.0.1:9011", tokenEnv: "CONTRIB_L_TOKEN", webhookEnv: "CONTRIB_WEBHOOK_SECRET",
 		callbackURL: "http://127.0.0.1:18230/internal/contrib/status", callbackIDPrefix: "layout-contrib",
 		reviewImagePrefix: "/test/files/review/", jobsFile: "contrib-jobs.json",
 	}
 	contribLineProd = contribLine{
-		name: "prod", label: "FoodTalks 正式站", cardTemplate: "orange", site: foodTalksSiteMain,
+		name: "prod", site: foodTalksMain,
 		listenAddr: "127.0.0.1:9012", tokenEnv: "CONTRIB_PROD_L_TOKEN", webhookEnv: "CONTRIB_PROD_WEBHOOK_SECRET",
 		callbackURL: "http://127.0.0.1:18232/internal/contrib/status", callbackIDPrefix: "layout-contrib-prod",
 		reviewImagePrefix: "/files/review/", jobsFile: "contrib-prod-jobs.json",
@@ -79,20 +77,19 @@ func (l contribLine) webhookKey() ([]byte, error) {
 	return key, nil
 }
 
+// label 卡片、提示里说发到哪；cardTemplate 卡片头的颜色：正式站醒目，点通过就真公开了。
+func (l contribLine) label() string        { return l.site.fullLabel }
+func (l contribLine) cardTemplate() string { return l.site.cardColor }
+
 // siteClient 这条线写的 FoodTalks。投稿取 FoodTalks 客户端只走这里（有源码测试守着）。
-func (l contribLine) siteClient() (contribSiteAPI, error) {
-	if l.site == foodTalksSiteMain {
-		if target := currentFoodTalksTarget(); target != "production" {
-			return nil, fmt.Errorf("排版工具连的 FoodTalks 不是正式站（%s），%s这条线不写", target, l.label)
+func (l contribLine) siteClient(sites foodTalksClients) func() (contribSiteAPI, error) {
+	return func() (contribSiteAPI, error) {
+		c, err := sites.lineClient(l.site.key)
+		if errors.Is(err, errFoodTalksNotProduction) {
+			return nil, fmt.Errorf("排版工具连的 FoodTalks 不是正式站（%s），%s这条线不写", currentFoodTalksTarget(), l.label())
 		}
-	} else if l.site != foodTalksSiteTest {
-		return nil, errors.New("投稿线的 FoodTalks 站点不认识：" + l.site)
+		return asSiteAPI[contribSiteAPI](c, err)
 	}
-	c, err := foodTalksClientForSite(l.site)
-	if err != nil {
-		return nil, err
-	}
-	return c, nil
 }
 
 // reviewImageURLAllowed 交稿时的图只许是这条线那个投稿站的审稿图。
@@ -150,7 +147,7 @@ func installContribLines(p *publishPipeline, publishPath string) contribLines {
 	var lines contribLines
 	for _, line := range contribAllLines {
 		if why := contribLineMissing(line, lines); why != "" {
-			log.Printf("contrib %s: %s，%s这条线不装", line.name, why, line.label)
+			log.Printf("contrib %s: %s，%s这条线不装", line.name, why, line.label())
 			continue
 		}
 		lines = append(lines, newContribPipelineFromEnv(p, line, publishPath))

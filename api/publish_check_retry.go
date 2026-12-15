@@ -37,7 +37,7 @@ func (a publicizeAttempt) matches(current publishJob) bool {
 
 func (p *publishPipeline) checkRecoveryAllowed(job publishJob) bool {
 	if job.ReviewedBy == publishAutoPublishActor {
-		return publishJobOnMainSite(job) && !publishJobIsAutoReprint(job) && job.AutoPublishEligible &&
+		return !job.reviewedInOpsChat() && job.systemMayApprove() &&
 			p.autoPublishEnabled() && withinAutoPublishAge(job.CreatedAt, pipelineNow(p))
 	}
 	// 人审的时效从本人点通过开始，不能因为多试了几次而一直延期。

@@ -46,11 +46,6 @@ const (
 	contribTableMaxCols     = 20
 )
 
-var contribSubtypes = map[string]bool{"industry_trend": true, "exclusive": true, "hot_take": true, "deep_dive": true, "other": true}
-
-// contribFlashSubtypes 客户快讯的子类型：食品新品、快闪活动、门店开拓、企业动向、其他。
-var contribFlashSubtypes = map[string]bool{"new_product": true, "pop_up": true, "store_opening": true, "company_news": true, "other": true}
-
 var contribImageIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // contribContent 一篇投稿的全部内容；字段、JSON 名、哪些省掉和投稿系统 blocks.Content 一字不差（算哈希要一样）。
@@ -161,7 +156,7 @@ func parseContribContent(raw json.RawMessage, ref contribImageRef) (contribConte
 	default:
 		return bad("kind", "没有这种稿件类型")
 	}
-	if c.Subtype != "" && !c.subtypes()[c.Subtype] {
+	if _, ok := c.subtypes()[c.Subtype]; c.Subtype != "" && !ok {
 		return bad("subtype", "没有这个子类型（资讯、快讯的子类型不能混用）")
 	}
 	if c.CoverImageID != "" && !contribImageIDRe.MatchString(c.CoverImageID) {
@@ -440,7 +435,7 @@ func (c contribContent) mediaIDs() (images, videos []string) {
 func (c contribContent) flash() bool { return c.Kind == contribKindFlash }
 
 // subtypes 这一类稿件能选的子类型。
-func (c contribContent) subtypes() map[string]bool {
+func (c contribContent) subtypes() map[string]contribSubtype {
 	if c.flash() {
 		return contribFlashSubtypes
 	}

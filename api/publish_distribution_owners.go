@@ -159,10 +159,7 @@ func normalizePublishDistributionOwnersAll(owners []publishDistributionOwner) []
 }
 
 func registerPublishDistributionOwnerRoutes(mux *http.ServeMux, p *publishPipeline, auth *authService) {
-	mux.HandleFunc("GET /api/publish/delivery-settings/distribution-owners", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("GET /api/publish/delivery-settings/distribution-owners", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 		defer cancel()
 		candidates, settings, err := p.publishDistributionOwnerCandidates(ctx)
@@ -182,19 +179,16 @@ func registerPublishDistributionOwnerRoutes(mux *http.ServeMux, p *publishPipeli
 			view["candidates_error"] = err.Error()
 		}
 		writeJSON(w, http.StatusOK, view)
-	})
+	}))
 
-	mux.HandleFunc("PUT /api/publish/delivery-settings/distribution-owners", putPublishOwners(p, auth, publishOwnerRoleDistribution, "分发负责人"))
-	mux.HandleFunc("PUT /api/publish/delivery-settings/proofread-owners", putPublishOwners(p, auth, publishOwnerRoleProofread, "校对负责人"))
-	mux.HandleFunc("PUT /api/publish/delivery-settings/edit-report-owners", putPublishOwners(p, auth, publishOwnerRoleEditReport, "手改周报接收人"))
+	mux.HandleFunc("PUT /api/publish/delivery-settings/distribution-owners", withPublishAdmin(auth, putPublishOwners(p, auth, publishOwnerRoleDistribution, "分发负责人")))
+	mux.HandleFunc("PUT /api/publish/delivery-settings/proofread-owners", withPublishAdmin(auth, putPublishOwners(p, auth, publishOwnerRoleProofread, "校对负责人")))
+	mux.HandleFunc("PUT /api/publish/delivery-settings/edit-report-owners", withPublishAdmin(auth, putPublishOwners(p, auth, publishOwnerRoleEditReport, "手改周报接收人")))
 }
 
 // putPublishOwners 保存某类负责人：只收审核群成员的 open_id，服务端按当前成员目录校验。
 func putPublishOwners(p *publishPipeline, auth *authService, role, label string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
 		if !requireDeploymentWritesActive(w) {
 			return
 		}
@@ -239,7 +233,7 @@ func putPublishOwners(p *publishPipeline, auth *authService, role, label string)
 			return
 		}
 		setPublishOwners(&current, role, owners, current.AppProfileID)
-		current.UpdatedBy = publishDeliveryActor(r, auth)
+		current.UpdatedBy = requestActor(r, auth).id()
 		current.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 		if err := p.deliverySettings.write(current); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())

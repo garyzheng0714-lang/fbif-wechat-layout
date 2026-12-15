@@ -7,7 +7,7 @@ import (
 )
 
 func TestFlashAINoteByReviewerOnBothSites(t *testing.T) {
-	for _, site := range []string{"", foodTalksSiteTest, flashProduction} {
+	for _, site := range []string{"", foodTalksSiteTest, foodTalksMain.name} {
 		for actor, want := range map[string]string{"ou_editor": flashAINote, publishAutoPublishActor: flashAutoAINote} {
 			j := flashJob{FoodTalksSite: site, ReviewedBy: actor, Draft: &flashDraft{Body: []string{"甲", "乙", flashAINote, flashAutoAINote}}}
 			for range 2 {
@@ -36,7 +36,7 @@ func TestFlashSitePinSurvivesChangeRetryAndLegacyCards(t *testing.T) {
 		t.Fatal(again.FoodTalksSite, err)
 	}
 	site := &fakeFlashSite{failGet: true}
-	p := newFlashPipeline(store)
+	p := newFlashPipeline(store, foodTalksClients{})
 	defer p.stop()
 	production := &fakeFlashSite{}
 	p.site = func(key string) (foodTalksFlashAPI, error) {
@@ -80,7 +80,7 @@ func TestFlashSitePinSurvivesChangeRetryAndLegacyCards(t *testing.T) {
 		j.Draft = &flashDraft{Title: "新稿", Body: []string{"另一段"}}
 		j.Stage = flashStagePublishing
 	})
-	if fresh.FoodTalksSite != flashProduction || strings.Contains(fresh.siteName(), "测试") {
+	if fresh.FoodTalksSite != foodTalksMain.name || strings.Contains(fresh.siteName(), "测试") {
 		t.Fatal("新稿没记正式站")
 	}
 	if err = p.stepPublish(fresh); err != nil {

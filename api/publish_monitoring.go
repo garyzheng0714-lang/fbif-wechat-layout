@@ -161,7 +161,7 @@ func currentPublishMonitoring(store *publishJobStore, credentialInvalid bool, li
 		FoodTalksCredentialInvalid: credentialInvalid,
 		FlashFailed:                lines.Flash,
 		spotcheckFailures:          lines.SpotcheckFailures,
-		AutoPublish:                [2]opsLineStatus{opsStatus(opsFlash, (flashJob{FoodTalksSite: flashSiteFromEnv()}).siteKey(), lines.FlashSafety), opsStatus(opsReprint, publishFlowSite(publishFlowAutoReprint), opsSafety{})},
+		AutoPublish:                [2]opsLineStatus{opsStatus(opsFlash, flashSiteFromEnv().key, lines.FlashSafety), opsStatus(opsReprint, publishFlowSite(publishFlowAutoReprint), opsSafety{})},
 		ContribFailed:              lines.Contrib,
 	}
 	jobs, err := store.all()
@@ -342,7 +342,7 @@ func updatePublishMonitoringFailures(status *publishMonitoringStatus, job publis
 	}{
 		{jobFailed && !waitingCredential, job.UpdatedAt},
 		{externalFailed, externalFailedWhen},
-		{resyncFailed, firstNonEmpty(job.SourceResyncCompletedAt, job.UpdatedAt)},
+		{resyncFailed && !waitingCredential, firstNonEmpty(job.SourceResyncCompletedAt, job.UpdatedAt)},
 	} {
 		if failure.failed && publishMonitoringIsRecent(now, failure.at) {
 			status.FailedRecent++

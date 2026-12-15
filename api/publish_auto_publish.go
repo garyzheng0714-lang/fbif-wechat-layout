@@ -34,7 +34,7 @@ func publishFirstReviewEntry(j *publishJob) bool {
 // FoodTalks，靠一天这条拦；中途失败过、一天内补好的照常自动发（2026-12-01 用户定）。
 // 这里只管普通文章。自动转载按独立开关走 gradeAtEntry 和 firstReviewCard。
 func publishAutoPublishEligible(j *publishJob, now time.Time) bool {
-	if !publishFirstReviewEntry(j) || !publishJobOnMainSite(*j) || publishJobIsAutoReprint(*j) {
+	if !publishFirstReviewEntry(j) || j.reviewedInOpsChat() {
 		return false
 	}
 	return withinAutoPublishAge(j.CreatedAt, now)
@@ -67,7 +67,7 @@ func (p *publishPipeline) maybeAutoPublish(jobID int64) {
 	if publishJobIsAutoReprint(job) || job.Stage != publishStageAwaitingReview {
 		return
 	}
-	if !job.AutoPublishEligible {
+	if !job.systemMayApprove() {
 		// 2026-10-08 事故：7 月的待审稿 #19 被回源重排后再次暂存，被当成新稿自动公开。
 		log.Printf("publish: 自动发布跳过（任务 #%d）：不是新同步稿第一次进审核，或离建单超过 %s，须人工处理", job.ID, publishAutoPublishMaxAge)
 		return

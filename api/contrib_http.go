@@ -17,7 +17,6 @@ package main
 import (
 	"context"
 	"crypto/hmac"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"html"
@@ -38,7 +37,7 @@ var contribDraftIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // newContribPipelineFromEnv 装一条线（口令、回调钥匙由 installContribLines 先核过）。
 func newContribPipelineFromEnv(p *publishPipeline, line contribLine, publishPath string) *contribPipeline {
-	cp := newContribPipeline(line, newContribJobStore(line, line.jobsPath(publishPath)))
+	cp := newContribPipeline(line, newContribJobStore(line, line.jobsPath(publishPath)), p.sites())
 	if chat := foodTalksAutoOpsChatID(); chat != "" {
 		cp.cards = flashCardSender{chat: chat, notifier: func() (*feishuNotifier, error) {
 			settings, apps, err := p.deliverySettings.resolve()
@@ -53,7 +52,7 @@ func newContribPipelineFromEnv(p *publishPipeline, line contribLine, publishPath
 	if _, err := cp.site(); err != nil {
 		cp.logf("%v；收稿、排版照做，到写草稿那步会失败", err)
 	}
-	cp.logf("客户投稿这条线已开，发到 %s，任务库 %s，投稿系统入口 %s", line.label, cp.store.path, line.listenAddr)
+	cp.logf("客户投稿这条线已开，发到 %s，任务库 %s，投稿系统入口 %s", line.label(), cp.store.path, line.listenAddr)
 	return cp
 }
 
@@ -70,9 +69,7 @@ func contribHandler(cp *contribPipeline) http.Handler {
 	mux := http.NewServeMux()
 	auth := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			want := cp.line.token()
-			got := strings.TrimSpace(r.Header.Get(contribTokenHeader))
-			if want == "" || len(got) != len(want) || subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
+			if !constantTimeCredentialMatch(strings.TrimSpace(r.Header.Get(contribTokenHeader)), cp.line.token()) {
 				contribError(w, http.StatusUnauthorized, "unauthorized", "")
 				return
 			}
@@ -332,10 +329,7 @@ func registerContribRoutes(mux *http.ServeMux, p *publishPipeline, auth *authSer
 			html.EscapeString(job.Content.Title)+`</title></head><body style="margin:0;background:#fff"><main style="max-width:680px;margin:0 auto;padding:24px 16px"><h1 style="font-size:24px;line-height:1.4">`+
 			html.EscapeString(job.Content.Title)+`</h1>`+body+`</main></body></html>`)
 	})
-	mux.HandleFunc("GET /api/publish/contrib-jobs/{line}/{id}", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) {
-			return
-		}
+	mux.HandleFunc("GET /api/publish/contrib-jobs/{line}/{id}", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		cp, id, ok := contribAdminTarget(w, r, p)
 		if !ok {
 			return
@@ -346,9 +340,9 @@ func registerContribRoutes(mux *http.ServeMux, p *publishPipeline, auth *authSer
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"job": job})
-	})
-	mux.HandleFunc("POST /api/publish/contrib-jobs/{line}/{id}/retry", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublishAdmin(w, r, auth) || !requireDeploymentWritesActive(w) {
+	}))
+	mux.HandleFunc("POST /api/publish/contrib-jobs/{line}/{id}/retry", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
+		if !requireDeploymentWritesActive(w) {
 			return
 		}
 		cp, id, ok := contribAdminTarget(w, r, p)
@@ -361,7 +355,7 @@ func registerContribRoutes(mux *http.ServeMux, p *publishPipeline, auth *authSer
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"job": job})
-	})
+	}))
 }
 
 func contribAdminTarget(w http.ResponseWriter, r *http.Request, p *publishPipeline) (*contribPipeline, int64, bool) {

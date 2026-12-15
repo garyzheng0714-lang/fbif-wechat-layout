@@ -29,7 +29,7 @@ func requireRenderToken(next http.HandlerFunc) http.HandlerFunc {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "RENDER_TOKEN 未配置：渲染 API 拒绝无鉴权提供服务"})
 			return
 		}
-		if r.Header.Get("Authorization") != "Bearer "+token {
+		if !constantTimeCredentialMatch(r.Header.Get("Authorization"), "Bearer "+token) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 			return
 		}

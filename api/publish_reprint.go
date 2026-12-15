@@ -40,18 +40,42 @@ func publishFlowSite(flow string) string {
 	if flow != publishFlowAutoReprint {
 		return foodTalksSiteMain
 	}
-	if reprintFoodTalksTarget() == "production" {
-		return foodTalksSiteMain
-	}
-	return foodTalksSiteTest
+	return foodTalksSiteNamed(reprintFoodTalksTarget()).key
 }
 
 func publishJobIsAutoReprint(job publishJob) bool { return job.Flow == publishFlowAutoReprint }
 
+// reviewedInOpsChat 审核卡发网站自动运营群、按运营群的规矩审：测试站的稿和自动转载都是，主站普通文章不是。
+func (j publishJob) reviewedInOpsChat() bool {
+	return !publishJobOnMainSite(j) || publishJobIsAutoReprint(j)
+}
+
+// AutoPublishEligible 一个字段按时刻有不同意思，读的地方用下面两个名字：
+//   - systemMayApprove 待审核时系统能不能替人点通过。普通文章是第一次进审核、离建单不到一天
+//     （publishAutoPublishEligible）；自动转载是自动来的稿、机器审过、本站开关开着（gradeAtEntry）。
+//   - reprintSystemApproved 自动转载点了通过以后：是系统批的，不是人点的（reviewWithRiskVersion 改写）。
+func (j publishJob) systemMayApprove() bool { return j.AutoPublishEligible }
+
+func (j publishJob) reprintSystemApproved() bool {
+	return publishJobIsAutoReprint(j) && j.AutoPublishEligible
+}
+
+// ReviewedByName 也是两种意思：人点通过的是这个人在审核群里的真名（reprintEditorName 读来记下），
+// 系统批的是本站配置的系统署名（点通过时记下）。正文「责任编辑：」两种都署（reprintEditor）。
+func (j publishJob) reprintEditor() string { return j.ReviewedByName }
+
+// systemEditor 系统批的转载记下的本站系统署名；人点的空。
+func (j publishJob) systemEditor() string {
+	if j.reprintSystemApproved() {
+		return j.ReviewedByName
+	}
+	return ""
+}
+
 // reprintEditorName 自动转载稿已经记下本站系统署名就复用，否则取点通过的人在审核群里的名字。公开前调一次，读到就记在任务上，
 // 下线、重新发布、重同步都用同一个名字。读不到就报错、不公开：第十五条要写编辑真实姓名。
 func (p *publishPipeline) reprintEditorName(ctx context.Context, job publishJob) (string, error) {
-	if name := strings.TrimSpace(job.ReviewedByName); name != "" {
+	if name := strings.TrimSpace(job.reprintEditor()); name != "" {
 		return name, nil
 	}
 	openID := strings.TrimSpace(job.ReviewedBy)
@@ -128,8 +152,15 @@ func reprintAwaitingButtonRow(job publishJob) map[string]any {
 	return reviewBatchInlineButtons(buttons...)
 }
 
-// reprintTipParagraphRe 网站模板文末「提示：」那一段（public/js/templates/foodtalks-site.js 的 tip）。
-var reprintTipParagraphRe = regexp.MustCompile(`<p style="text-align: justify;"><strong><span style="color: [^"]*;"><em><span style="font-size: \d+px;">提示：</span></em></span></strong></p>`)
+// 正文里这几行由这里写、siteBody 跨线查重时去掉，改字两边一起跟着变。
+const (
+	siteTipTitle        = "提示："   // 网站模板文末提示段的标题（public/js/templates/foodtalks-site.js 的 tip，规则默认值）
+	reprintEditorPrefix = "责任编辑：" // 自动转载公开时写进正文的那一行
+)
+
+// reprintTipParagraphRe 网站模板文末「提示：」那一段。
+var reprintTipParagraphRe = regexp.MustCompile(`<p style="text-align: justify;"><strong><span style="color: [^"]*;"><em><span style="font-size: \d+px;">` +
+	regexp.QuoteMeta(siteTipTitle) + `</span></em></span></strong></p>`)
 
 const reprintBlankLine = `<p style="text-align: justify;"><br></p>` // 网站模板的 BLANK_LINE
 
@@ -139,7 +170,7 @@ func withReprintEditorLine(content, editor string) string {
 	if editor == "" {
 		return content
 	}
-	line := `<p style="text-align: justify;"><span style="color: #7f7f7f; font-size: 14px;">责任编辑：` + html.EscapeString(editor) + `</span></p>`
+	line := `<p style="text-align: justify;"><span style="color: #7f7f7f; font-size: 14px;">` + reprintEditorPrefix + html.EscapeString(editor) + `</span></p>`
 	if loc := reprintTipParagraphRe.FindStringIndex(content); loc != nil {
 		at := loc[0]
 		if strings.HasSuffix(content[:at], reprintBlankLine) {

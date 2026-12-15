@@ -69,7 +69,8 @@ func TestSitePublishDuplicateGateFailsClosed(t *testing.T) {
 // 旧稿的详情可能超过 1 MiB。把关键内容放在末尾，防止截断正文或跳过大稿后误发。
 func TestPublishChecksLargeNewsDetail(t *testing.T) {
 	for _, tc := range []struct {
-		name, tail, duplicate string
+		name, tail string
+		duplicate  siteMatchKind
 	}{
 		{"不同稿", "<p>另一篇文章</p>", ""},
 		{"同正文", testPublishRenderedHTML, "相同正文"},
