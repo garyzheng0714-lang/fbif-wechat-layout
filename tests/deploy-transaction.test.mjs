@@ -405,7 +405,7 @@ test('P0 quality gate runs before every deploy, on Chrome only with a cached bro
   assert.match(workflow, /~\/\.cache\/ms-playwright/,
     'Chrome 必须按 lockfile 缓存，不能每次重下');
   assert.match(workflow, /npm run test:e2e:ci/);
-  assert.match(workflow, /uses: actions\/upload-artifact@v4/);
+  assert.match(workflow, /uses: actions\/upload-artifact@v\d+/);
   assert.match(workflow, /test-results\/e2e/);
 });
 

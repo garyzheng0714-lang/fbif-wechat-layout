@@ -35,7 +35,7 @@ jobs:
 
       # 界面在 p0 的 ui 任务里打包一次（构建号已写进页面），考过的就是上线的这份。
       - name: Download UI build
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ui-build
           path: public
