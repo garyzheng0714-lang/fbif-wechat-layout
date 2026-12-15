@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"fbif-wechat-layout/api/internal/durable"
 )
 
 // testdata/stores 里的样例是改成共用任务库之前的代码写出来的：读出来原样写回，盘上一字不差。
@@ -14,16 +16,16 @@ func TestStoreFilesRoundTripByteIdentical(t *testing.T) {
 		file string
 		save func(path string) error
 	}{
-		{"publish-jobs.json", func(path string) error { return roundTrip(&newPublishJobStore(path).durableDoc) }},
-		{"flash-jobs.json", func(path string) error { return roundTrip(&newFlashJobStore(path).durableDoc) }},
+		{"publish-jobs.json", func(path string) error { return roundTrip(&newPublishJobStore(path).Doc) }},
+		{"flash-jobs.json", func(path string) error { return roundTrip(&newFlashJobStore(path).Doc) }},
 		{"contrib-jobs-test.json", func(path string) error {
-			return roundTrip(&newContribJobStore(contribLine{name: "test"}, path).durableDoc)
+			return roundTrip(&newContribJobStore(contribLine{name: "test"}, path).Doc)
 		}},
-		{"publish-repost-sources.json", func(path string) error { return roundTrip(&newPublishRepostSourceStore(path).durableDoc) }},
-		{"publish-edit-reports.json", func(path string) error { return roundTrip(&newPublishEditReportStore(path).durableDoc) }},
+		{"publish-repost-sources.json", func(path string) error { return roundTrip(&newPublishRepostSourceStore(path).Doc) }},
+		{"publish-edit-reports.json", func(path string) error { return roundTrip(&newPublishEditReportStore(path).Doc) }},
 		{"publish-delivery.json", func(path string) error {
 			s := newPublishDeliverySettingsStore(path)
-			settings, err := s.read()
+			settings, err := s.Read()
 			if err != nil {
 				return err
 			}
@@ -54,14 +56,14 @@ func TestStoreFilesRoundTripByteIdentical(t *testing.T) {
 	}
 }
 
-func roundTrip[D any](d *durableDoc[D]) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	doc, err := d.readLocked()
+func roundTrip[D any](d *durable.Doc[D]) error {
+	d.Mu.Lock()
+	defer d.Mu.Unlock()
+	doc, err := d.ReadLocked()
 	if err != nil {
 		return err
 	}
-	return d.writeLocked(doc)
+	return d.WriteLocked(doc)
 }
 
 // 旧版代码写下的样子（云梭旧 lane 没走完、过期卡进了死信）打开任务库时改一遍并写回，之后每次读不再重跑。
@@ -74,9 +76,9 @@ func TestPublishJobStoreMigratesOnOpen(t *testing.T) {
 	}
 	store := newPublishJobStore(path)
 	writes := 0
-	store.onWrite(func() { writes++ })
+	store.OnWrite(func() { writes++ })
 	for range 2 {
-		job, err := store.byID(1)
+		job, err := store.ByID(1)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -19,7 +19,7 @@ func waitingForPublishCheck(t *testing.T) (*publishTestEnv, publishJob, *[]captu
 	if err != nil {
 		t.Fatal(err)
 	}
-	waiting, err := env.store.byID(first.ID)
+	waiting, err := env.store.ByID(first.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestPublishCheckRecoversOnTimerOrRestart(t *testing.T) {
 			if status := currentPublishMonitoring(env.store, false, publishLineFailures{}, time.Now()); status.checksRetrying != 0 {
 				t.Fatal("恢复后告警应解除")
 			}
-			got, err := env.store.byID(waiting.ID)
+			got, err := env.store.ByID(waiting.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -98,7 +98,7 @@ func TestPublishCheckManualApprovalSurvivesIncompleteTitleSearch(t *testing.T) {
 	}
 	env.ft.forbidPublish = false
 	(*scheduled)[1].run()
-	got, err := env.store.byID(job.ID)
+	got, err := env.store.ByID(job.ID)
 	if c, u := env.ft.counts(); err != nil || c != 1 || u != 1 || got.Stage != publishStagePublished || got.ReviewedBy != "ou_editor" || got.ReviewedAt != approved.ReviewedAt || got.ApprovedRiskVersion != approved.ApprovedRiskVersion {
 		t.Fatalf("应沿用人工审核，stage=%s writes=%d/%d err=%v %s", got.Stage, c, u, err, got.Error)
 	}
@@ -117,7 +117,7 @@ func TestPublishCheckConcurrentWakeup(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	got, err := env.store.byID(waiting.ID)
+	got, err := env.store.ByID(waiting.ID)
 	if c, u := env.ft.counts(); err != nil || c != 1 || u != 1 || got.Stage != publishStagePublished {
 		t.Fatalf("同时唤醒只能公开一次，stage=%s writes=%d/%d err=%v", got.Stage, c, u, err)
 	}
@@ -147,7 +147,7 @@ func TestPublishCheckRecoveryRespectsChanges(t *testing.T) {
 			case "关自动发布":
 				env.pipeline.deliverySettings = nil
 			default:
-				_, err := env.store.update(waiting.ID, func(j *publishJob) {
+				_, err := env.store.Update(waiting.ID, func(j *publishJob) {
 					switch what {
 					case "审批失效":
 						j.RiskNotes += "已修改"
@@ -164,7 +164,7 @@ func TestPublishCheckRecoveryRespectsChanges(t *testing.T) {
 			}
 			env.ft.newsByID[draft.ID] = draft
 			(*scheduled)[0].run()
-			latest, err := env.store.byID(waiting.ID)
+			latest, err := env.store.ByID(waiting.ID)
 			if err != nil {
 				t.Fatal(err)
 			}

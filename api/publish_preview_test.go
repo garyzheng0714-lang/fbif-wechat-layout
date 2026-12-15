@@ -170,7 +170,7 @@ func TestPublishPreviewRedirectsToOfficial(t *testing.T) {
 	if rec.Code != http.StatusFound {
 		t.Fatalf("应 302 到官方预览，实际 %d body=%s", rec.Code, rec.Body.String())
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	wantLoc := "https://test.foodtalks.cn/preview/news/" + itoa64(got.FoodTalksNewsID) + "?token=tok%2Bfresh%26123"
 	if loc := rec.Header().Get("Location"); loc != wantLoc {
 		t.Fatalf("Location=%q，应为 %q", loc, wantLoc)

@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/feishu"
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 // 测试用的「平台账号」record_id。
@@ -66,7 +69,7 @@ func createPublishedDistributionJobWithKey(t *testing.T, env *publishTestEnv, so
 	if err != nil {
 		t.Fatal(err)
 	}
-	job, err = env.store.update(job.ID, func(current *publishJob) {
+	job, err = env.store.Update(job.ID, func(current *publishJob) {
 		current.Stage = publishStagePublished
 		current.Title = "中国食品品牌如何用产品创新打开新市场"
 		current.SourceName = sourceName
@@ -82,7 +85,7 @@ func createPublishedDistributionJobWithKey(t *testing.T, env *publishTestEnv, so
 		current.ContentVersion = 1
 		current.ContentFrozenVersion = 1
 		current.ContentFrozenAt = "2026-08-11T08:00:00Z"
-		current.RiskLevel = publishRiskPass
+		current.RiskLevel = riskcheck.LevelPass
 		current.ReviewAction = publishReviewApprove
 		current.ReviewedAt = "2026-08-11T08:10:00Z"
 		current.ReviewedBy = "ou_reviewer_1"
@@ -109,7 +112,7 @@ func TestExternalDistributionUsesLivePublishedNewsNotJobSnapshot(t *testing.T) {
 	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "ou_reviewer_1")
 	env := newPublishTestEnv(t)
 	job := createPublishedDistributionJob(t, env, "FBIF食品饮料创新")
-	job, err := env.store.update(job.ID, func(current *publishJob) {
+	job, err := env.store.Update(job.ID, func(current *publishJob) {
 		current.BlocksJSON = `[{"k":"p","text":"这是历史错误正文，绝对不能发到外部平台。"},{"k":"img","src":"https://mmbiz.qpic.cn/a.jpg"}]`
 		current.Title = "历史错误标题不该发出去"
 		current.ApprovedRiskVersion = publishReviewCardVersion(*current)
@@ -180,7 +183,7 @@ func TestExternalDistributionManualCMSUsesLiveNewsWithoutPipelineApprove(t *test
 	setTestDistributionAccounts(t)
 	env := newPublishTestEnv(t)
 	job := createPublishedDistributionJob(t, env, "FBIF食品饮料创新")
-	job, err := env.store.update(job.ID, func(current *publishJob) {
+	job, err := env.store.Update(job.ID, func(current *publishJob) {
 		current.ReviewAction = ""
 		current.ReviewedAt = ""
 		current.ReviewedBy = ""
@@ -234,7 +237,7 @@ func TestExternalDistributionCardAndWorkerPublishOriginalOnly(t *testing.T) {
 	if out.toastType != "success" || !strings.Contains(out.toastContent, "同步分发") {
 		t.Fatalf("卡片动作应立即受理：%+v", out)
 	}
-	got, err := env.store.byID(job.ID)
+	got, err := env.store.ByID(job.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +294,7 @@ func TestExternalDistributionSkipsWeeklyReport(t *testing.T) {
 	setTestDistributionAccounts(t)
 	env := newPublishTestEnv(t)
 	job := createPublishedDistributionJob(t, env, "FBIF食品饮料创新")
-	job, _ = env.store.update(job.ID, func(current *publishJob) {
+	job, _ = env.store.Update(job.ID, func(current *publishJob) {
 		current.Title = "盒马推出酸奶；叮咚买菜上新香蕉 | 创新周报"
 		current.ApprovedRiskVersion = publishReviewCardVersion(*current)
 	})
@@ -328,7 +331,7 @@ func TestExternalDistributionFailsClosedOnExplicitAttribution(t *testing.T) {
 	setTestDistributionAccounts(t)
 	env := newPublishTestEnv(t)
 	job := createPublishedDistributionJob(t, env, "FBIF食品饮料创新")
-	job, _ = env.store.update(job.ID, func(current *publishJob) {
+	job, _ = env.store.Update(job.ID, func(current *publishJob) {
 		current.BlocksJSON = `[{"k":"p","text":"转载自：小食代"},{"k":"p","text":"正文"}]`
 		current.ApprovedRiskVersion = publishReviewCardVersion(*current)
 	})
@@ -345,7 +348,7 @@ func TestExternalDistributionFailsClosedOnExplicitAttribution(t *testing.T) {
 	if _, err := env.pipeline.requestExternalDistribution(job.ID, "ou_reviewer_1", publishExternalDistributionCardVersion(job)); err == nil || !strings.Contains(err.Error(), "转载文章") {
 		t.Fatalf("服务端必须拒绝显式外部出处：%v", err)
 	}
-	job, _ = env.store.update(job.ID, func(current *publishJob) {
+	job, _ = env.store.Update(job.ID, func(current *publishJob) {
 		current.BlocksJSON = `[{"k":"p","text":"本文经小食代授权转载"},{"k":"p","text":"正文"}]`
 		current.ApprovedRiskVersion = publishReviewCardVersion(*current)
 	})
@@ -364,15 +367,15 @@ func TestExternalDistributionOwnAccountDoesNotWaitForArk(t *testing.T) {
 	setTestDistributionAccounts(t)
 	env := newPublishTestEnv(t)
 	job := createPublishedDistributionJob(t, env, "FBIF食品饮料创新")
-	job, _ = env.store.update(job.ID, func(current *publishJob) {
+	job, _ = env.store.Update(job.ID, func(current *publishJob) {
 		current.Author = "FBIF"
 		current.BlocksJSON = `[{"k":"p","text":"这是一篇自有号原创正文。"}]`
 		current.AINotes = "AI 预填未执行（上游不可用）"
-		current.RiskLevel = publishRiskWarning
-		current.RiskItems = []publishRiskItem{{
-			Category:  publishRiskCategorySystem,
-			Level:     publishRiskWarning,
-			Certainty: publishRiskCertaintyUnverified,
+		current.RiskLevel = riskcheck.LevelWarning
+		current.RiskItems = []riskcheck.Item{{
+			Category:  riskcheck.CategorySystem,
+			Level:     riskcheck.LevelWarning,
+			Certainty: riskcheck.CertaintyUnverified,
 			Evidence:  "风险模型未能产出可验证的结构化结果",
 			Reason:    "模型不可达",
 		}}
@@ -415,7 +418,7 @@ func TestExternalDistributionUncertainSaveNeverRepeats(t *testing.T) {
 	if _, err := env.pipeline.requestExternalDistribution(job.ID, "ou_reviewer_1", publishExternalDistributionCardVersion(job)); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if externalDistributionSummaryState(got) != publishExternalDistributionReconciliationRequired || len(robot.saves) != 2 {
 		t.Fatalf("不确定结果必须进入待核对：lanes=%+v saves=%d", got.ExternalDistributionLanes, len(robot.saves))
 	}
@@ -430,7 +433,7 @@ func TestReviewCardOutboxesSerializeAndLatestLifecycleWins(t *testing.T) {
 	setTestDistributionAccounts(t)
 	env := newPublishTestEnv(t)
 	job := createPublishedDistributionJob(t, env, "FBIF食品饮料创新")
-	job, _ = env.store.update(job.ID, func(current *publishJob) {
+	job, _ = env.store.Update(job.ID, func(current *publishJob) {
 		current.ReviewCardMsgID = "om_review_card"
 		current.ExternalDistributionLanes = []publishExternalLane{
 			testLane(testToutiaoAccountID, "头条号", publishExternalDistributionSucceeded),
@@ -459,7 +462,7 @@ func TestReviewCardOutboxesSerializeAndLatestLifecycleWins(t *testing.T) {
 		close(externalDone)
 	}()
 	<-firstSendEntered
-	offline, err := env.store.update(job.ID, func(current *publishJob) {
+	offline, err := env.store.Update(job.ID, func(current *publishJob) {
 		current.Stage = publishStageOffline
 		current.UnpublishedAt = "2026-08-11T09:00:00Z"
 		current.PublicationAction = publishPublicationActionUnpublish
@@ -598,7 +601,7 @@ func TestExternalCardExpiredIsTerminal(t *testing.T) {
 	setTestDistributionAccounts(t)
 	env := newPublishTestEnv(t)
 	job := createPublishedDistributionJob(t, env, "FBIF食品饮料创新")
-	job, _ = env.store.update(job.ID, func(current *publishJob) {
+	job, _ = env.store.Update(job.ID, func(current *publishJob) {
 		current.ReviewCardMsgID = "om_old_card"
 		current.ExternalDistributionLanes = []publishExternalLane{testLane(testToutiaoAccountID, "头条号", publishExternalDistributionSucceeded)}
 		enqueueExternalDistributionCardUpdate(current)
@@ -606,7 +609,7 @@ func TestExternalCardExpiredIsTerminal(t *testing.T) {
 	calls, newCards, retried := 0, 0, false
 	env.pipeline.updateCard = func(context.Context, string, map[string]any) error {
 		calls++
-		return fmt.Errorf("飞书更新卡片失败 code=230031 msg=Message has expired: %w", errFeishuMessageExpired)
+		return fmt.Errorf("飞书更新卡片失败 code=230031 msg=Message has expired: %w", feishu.ErrMessageExpired)
 	}
 	env.pipeline.notifyCard = func(context.Context, map[string]any) error { newCards++; return nil }
 	env.pipeline.retryNotification = func(time.Duration, func()) { retried = true }
@@ -726,7 +729,7 @@ func TestReviewCardRedrawSettlesExternalCardDeadLetter(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		job, err = env.store.update(job.ID, mutate)
+		job, err = env.store.Update(job.ID, mutate)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -746,7 +749,7 @@ func TestReviewCardRedrawSettlesExternalCardDeadLetter(t *testing.T) {
 	requeued := create("dead-c", dead(5))
 	batch := []publishJob{delivered, requeued}
 	// 换卡之后、收死信之前又排了一次新更新：交给 outbox，不收。
-	if _, err := env.store.update(requeued.ID, func(j *publishJob) {
+	if _, err := env.store.Update(requeued.ID, func(j *publishJob) {
 		j.ExternalDistributionCardState, j.ExternalDistributionCardSeq = publishExternalCardPending, 6
 	}); err != nil {
 		t.Fatal(err)

@@ -27,6 +27,8 @@ import (
 
 	_ "image/jpeg"
 	_ "image/png"
+
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 const maxExternalCoverUploadBytes = 10 << 20
@@ -130,7 +132,7 @@ func externalEditView(job publishJob, cfg externalTargets) map[string]any {
 		state := externalPlatformStatus(job, target)
 		min, max := profile.titleLimits()
 		view := externalEditPlatform{
-			Account: target.ID, Name: target.label(), Icon: externalPlatformIconPath(profile), Status: state.Status, Tone: state.Tone, Reason: firstNonEmpty(state.Reason, state.Fidelity),
+			Account: target.ID, Name: target.label(), Icon: externalPlatformIconPath(profile), Status: state.Status, Tone: state.Tone, Reason: plaintext.FirstNonEmpty(state.Reason, state.Fidelity),
 			URL: state.URL, ManageURL: state.ManageURL, DraftURL: state.DraftURL, Action: profile.syncAction(target.label()),
 			Editable: state.Editable, NeedsFix: state.NeedsFix, Busy: state.Busy, Auto: target.Auto,
 			Title: externalEffectiveTitle(job, draft), TitleMin: min, TitleMax: max,
@@ -283,7 +285,7 @@ func registerExternalDistributionEditRoutes(mux *http.ServeMux, p *publishPipeli
 		if _, ok := requireExternalEditAccess(w, r, auth, jobID); !ok {
 			return
 		}
-		job, err := p.store.byID(jobID)
+		job, err := p.store.ByID(jobID)
 		if err != nil {
 			writeError(w, http.StatusNotFound, "文章不存在")
 			return
@@ -329,7 +331,7 @@ func registerExternalDistributionEditRoutes(mux *http.ServeMux, p *publishPipeli
 		edit := externalDraftEdit{Title: body.Title, Summary: body.Summary, CoverURL: body.CoverURL}
 		if body.CoverURL != nil {
 			// 正文里的图：在服务端重新量尺寸，作为可选封面带进去（不信浏览器给的尺寸）。
-			job, err := p.store.byID(jobID)
+			job, err := p.store.ByID(jobID)
 			if err != nil {
 				writeError(w, http.StatusNotFound, "文章不存在")
 				return
@@ -426,7 +428,7 @@ func (p *publishPipeline) uploadExternalCover(ctx context.Context, jobID int64, 
 	if err != nil {
 		return publishJob{}, publishExternalCoverCandidate{}, err
 	}
-	job, err := p.store.byID(jobID)
+	job, err := p.store.ByID(jobID)
 	if err != nil {
 		return publishJob{}, publishExternalCoverCandidate{}, err
 	}

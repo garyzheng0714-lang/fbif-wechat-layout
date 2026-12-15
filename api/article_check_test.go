@@ -10,11 +10,13 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 // 网页校对的假模型：assess、verify 各回一份，可以卡住等放行。
 type articleCheckFake struct {
-	risk        publishRiskAssessment
+	risk        riskcheck.Assessment
 	riskErr     error
 	verifyRaw   string
 	verifyErr   error
@@ -31,7 +33,7 @@ func newArticleCheckFake(t *testing.T, fake *articleCheckFake) *articleChecker {
 	checker := newArticleChecker()
 	checker.wait = 2 * time.Second
 	checker.available = func(context.Context) bool { return true }
-	checker.assess = func(_ context.Context, title, body string) (publishRiskAssessment, error) {
+	checker.assess = func(_ context.Context, title, body string) (riskcheck.Assessment, error) {
 		fake.assessCalls.Add(1)
 		fake.seenTitle, fake.seenBody = title, body
 		if fake.holdAssess != nil {
@@ -39,7 +41,7 @@ func newArticleCheckFake(t *testing.T, fake *articleCheckFake) *articleChecker {
 		}
 		return fake.risk, fake.riskErr
 	}
-	checker.verify = func(_ context.Context, _, _ string, _ []publishRiskItem) (string, error) {
+	checker.verify = func(_ context.Context, _, _ string, _ []riskcheck.Item) (string, error) {
 		fake.verifyCalls.Add(1)
 		if fake.holdVerify != nil {
 			<-fake.holdVerify
@@ -51,15 +53,15 @@ func newArticleCheckFake(t *testing.T, fake *articleCheckFake) *articleChecker {
 
 const articleCheckBody = "如今中产买酸奶，仿佛重回重回高中生物课堂。\n有些菌种转为健身牛马打造、有些益生菌适合抗炎的时候喝。\n前面写市占率 77%，后面又写 80%。"
 
-func articleCheckRisk() publishRiskAssessment {
-	return publishRiskAssessment{Level: publishRiskWarning, Items: []publishRiskItem{
-		{Category: publishRiskCategoryIntegrity, Level: publishRiskWarning, Certainty: publishRiskCertaintyConfirmed,
+func articleCheckRisk() riskcheck.Assessment {
+	return riskcheck.Assessment{Level: riskcheck.LevelWarning, Items: []riskcheck.Item{
+		{Category: riskcheck.CategoryIntegrity, Level: riskcheck.LevelWarning, Certainty: riskcheck.CertaintyConfirmed,
 			Evidence: "仿佛重回重回高中生物课堂", Reason: "「重回」叠字。"},
-		{Category: publishRiskCategoryNumber, Level: publishRiskWarning, Certainty: publishRiskCertaintyConfirmed,
+		{Category: riskcheck.CategoryNumber, Level: riskcheck.LevelWarning, Certainty: riskcheck.CertaintyConfirmed,
 			Evidence: "前面写市占率 77%，后面又写 80%。", Reason: "同一个市占率前后两个数，必须二选一。"},
-		{Category: publishRiskCategoryNaming, Level: publishRiskWarning, Certainty: publishRiskCertaintyUnverified,
+		{Category: riskcheck.CategoryNaming, Level: riskcheck.LevelWarning, Certainty: riskcheck.CertaintyUnverified,
 			Evidence: "有些菌种转为健身牛马打造", Reason: "按我了解的情况可能另有所指，请核实。"},
-		{Category: publishRiskCategoryCompliance, Level: publishRiskBlock, Certainty: publishRiskCertaintyUnverified,
+		{Category: riskcheck.CategoryCompliance, Level: riskcheck.LevelBlock, Certainty: riskcheck.CertaintyUnverified,
 			Evidence: "有些益生菌适合抗炎的时候喝", Reason: "普通食品写「抗炎」，《食品安全法》第七十三条。"},
 	}}
 }
@@ -86,7 +88,7 @@ func TestArticleCheckRunsRiskThenProofread(t *testing.T) {
 		t.Fatalf("fixes = %+v", view.Fixes)
 	}
 	// 阻断级排最前；已经给出改法的那条不再列在要核对里。
-	if len(view.Issues) != 2 || view.Issues[0].Level != publishRiskBlock || view.Issues[0].Label != "合规提示" ||
+	if len(view.Issues) != 2 || view.Issues[0].Level != riskcheck.LevelBlock || view.Issues[0].Label != "合规提示" ||
 		view.Issues[1].Label != "数字与口径" {
 		t.Fatalf("issues = %+v", view.Issues)
 	}
@@ -97,7 +99,7 @@ func TestArticleCheckRunsRiskThenProofread(t *testing.T) {
 
 // 没有确定条目就不复核：一次模型调用就完。
 func TestArticleCheckSkipsVerifyWithoutCandidates(t *testing.T) {
-	fake := &articleCheckFake{risk: publishRiskAssessment{Level: publishRiskPass}}
+	fake := &articleCheckFake{risk: riskcheck.Assessment{Level: riskcheck.LevelPass}}
 	checker := newArticleCheckFake(t, fake)
 	view, err := checker.check(context.Background(), "u1", "", "一篇没毛病的稿子。", "", false)
 	if err != nil || view.Status != articleCheckDone {
@@ -117,7 +119,7 @@ func TestArticleCheckSkipsVerifyWithoutCandidates(t *testing.T) {
 
 // 同一份内容只查一次：再交接上同一个结果，谁交都一样。
 func TestArticleCheckSameContentChecksOnce(t *testing.T) {
-	fake := &articleCheckFake{risk: publishRiskAssessment{Level: publishRiskPass}}
+	fake := &articleCheckFake{risk: riskcheck.Assessment{Level: riskcheck.LevelPass}}
 	checker := newArticleCheckFake(t, fake)
 	for _, user := range []string{"u1", "u2", "u1"} {
 		view, err := checker.check(context.Background(), user, "标题", "同一篇。", "", false)
@@ -215,7 +217,7 @@ func TestArticleCheckVerifyFailureFailsWholeCheck(t *testing.T) {
 
 // 每人新开检查有频率上限；再交同一份不算。
 func TestArticleCheckLimitsNewChecksPerUser(t *testing.T) {
-	fake := &articleCheckFake{risk: publishRiskAssessment{Level: publishRiskPass}}
+	fake := &articleCheckFake{risk: riskcheck.Assessment{Level: riskcheck.LevelPass}}
 	checker := newArticleCheckFake(t, fake)
 	checker.starts = newRequestCostGuard(2, time.Minute, 8)
 	for i, text := range []string{"第一篇。", "第二篇。", "第一篇。"} {
@@ -233,7 +235,7 @@ func TestArticleCheckLimitsNewChecksPerUser(t *testing.T) {
 
 // 结果留 2 小时，过了重查；没查成的只留一分钟。
 func TestArticleCheckDropsExpiredResults(t *testing.T) {
-	fake := &articleCheckFake{risk: publishRiskAssessment{Level: publishRiskPass}}
+	fake := &articleCheckFake{risk: riskcheck.Assessment{Level: riskcheck.LevelPass}}
 	checker := newArticleCheckFake(t, fake)
 	now := time.Unix(1_800_000_000, 0)
 	checker.now = func() time.Time { return now }
@@ -260,7 +262,7 @@ func TestArticleCheckDropsExpiredResults(t *testing.T) {
 func TestArticleCheckUnavailableWithoutModel(t *testing.T) {
 	auth := newTestAuthService(t, nil)
 	userID := mustSessionForUser(t, auth, authUser{ID: "account:editor", Name: "编辑", Status: authUserActive})
-	fake := &articleCheckFake{risk: publishRiskAssessment{Level: publishRiskPass}}
+	fake := &articleCheckFake{risk: riskcheck.Assessment{Level: riskcheck.LevelPass}}
 	checker := newArticleCheckFake(t, fake)
 	checker.available = func(context.Context) bool { return false }
 	mux := http.NewServeMux()
@@ -300,7 +302,7 @@ func articleCheckRequest(userID, body string) *http.Request {
 func TestArticleCheckRouteRequiresSessionAndBody(t *testing.T) {
 	auth := newTestAuthService(t, nil)
 	userID := mustSessionForUser(t, auth, authUser{ID: "account:editor", Name: "编辑", Status: authUserActive})
-	fake := &articleCheckFake{risk: publishRiskAssessment{Level: publishRiskPass}}
+	fake := &articleCheckFake{risk: riskcheck.Assessment{Level: riskcheck.LevelPass}}
 	mux := http.NewServeMux()
 	registerArticleCheckRoute(mux, auth, newArticleCheckFake(t, fake))
 	serve := func(req *http.Request) *httptest.ResponseRecorder {
@@ -348,12 +350,12 @@ func TestArticleCheckRouteRequiresSessionAndBody(t *testing.T) {
 func TestArticleCheckSharesRiskInputWithPipeline(t *testing.T) {
 	now := time.Date(2026, 11, 17, 3, 0, 0, 0, time.UTC)
 	job := publishJob{Title: "标题", ContentHTML: "<p>第一段</p><p>第二段</p>"}
-	body := riskBodyText(job.ContentHTML) // 发布流水线 aiAssessPublishRisk 的取法
-	viaJob := riskUserInput(job.Title, body, now)
+	body := riskcheck.BodyText(job.ContentHTML) // 发布流水线 aiAssessPublishRisk 的取法
+	viaJob := riskcheck.UserInput(job.Title, body, now)
 	if body != "第一段\n第二段" {
 		t.Fatalf("body = %q", body)
 	}
-	if viaText := riskUserInput("标题", "第一段\n第二段", now); viaText != viaJob {
+	if viaText := riskcheck.UserInput("标题", "第一段\n第二段", now); viaText != viaJob {
 		t.Fatalf("两个入口拼出的输入不一样：\n%s\n---\n%s", viaJob, viaText)
 	}
 }

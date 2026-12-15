@@ -1,7 +1,7 @@
 package main
 
 // flash_jobs.go — 快讯任务库：一篇资讯订阅文章（article_id）一条，永久去重。和文章任务分开存（flash-jobs.json，
-// 在文章任务库旁边），读写同一个任务库（line_store.go）。
+// 在文章任务库旁边），读写同一个任务库（internal/jobline）。
 // 状态推给资讯订阅走同一个发送器，事件类型 publish.flash.status（docs/publish-status-callback.md）。
 
 import (
@@ -10,6 +10,10 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"time"
+
+	"fbif-wechat-layout/api/internal/jobline"
+	"fbif-wechat-layout/api/internal/riskcheck"
+	"fbif-wechat-layout/api/internal/statuscallback"
 )
 
 const (
@@ -45,11 +49,11 @@ type flashDraftSource struct {
 
 // flashChecks 对某一版（Version）查出的问题。
 type flashChecks struct {
-	Version     int                   `json:"version"`
-	Risk        publishRiskAssessment `json:"risk"`
-	Unsupported []string              `json:"unsupported,omitempty"` // 原文里找不到依据的说法
-	Avoid       []string              `json:"avoid,omitempty"`       // 规范表格里不推荐的说法
-	CheckedAt   string                `json:"checked_at"`
+	Version     int                  `json:"version"`
+	Risk        riskcheck.Assessment `json:"risk"`
+	Unsupported []string             `json:"unsupported,omitempty"` // 原文里找不到依据的说法
+	Avoid       []string             `json:"avoid,omitempty"`       // 规范表格里不推荐的说法
+	CheckedAt   string               `json:"checked_at"`
 }
 
 type flashJob struct {
@@ -104,7 +108,7 @@ type flashJob struct {
 	FlashURL        string `json:"flash_url,omitempty"`
 	PublishedAt     string `json:"published_at,omitempty"`
 
-	StatusCallback publishStatusCallback `json:"status_callback,omitempty"`
+	StatusCallback statuscallback.Record `json:"status_callback,omitempty"`
 }
 
 func (j *flashJob) clearFailure() {
@@ -162,26 +166,26 @@ func stampFlashStatusCallback(j *flashJob) bool {
 	fpSource.UpdatedAt = ""
 	b, _ := json.Marshal(fpSource)
 	sum := sha256.Sum256(b)
-	return stampStatusCallback(&j.StatusCallback, summary, hex.EncodeToString(sum[:16]), j.UpdatedAt)
+	return statuscallback.Stamp(&j.StatusCallback, summary, hex.EncodeToString(sum[:16]), j.UpdatedAt)
 }
 
-type flashJobDocument = lineDoc[flashJob]
+type flashJobDocument = jobline.Doc[flashJob]
 
 type flashJobStore struct {
-	lineStore[flashJob]
+	jobline.Store[flashJob]
 }
 
 func newFlashJobStore(path string) *flashJobStore {
 	s := &flashJobStore{}
-	s.setup(path, lineSpec[flashJob]{
-		what: "快讯任务", tmp: ".flash-jobs-*.json",
-		id:       func(j flashJob) int64 { return j.ID },
-		callback: func(j *flashJob) *publishStatusCallback { return &j.StatusCallback },
-		stamp:    stampFlashStatusCallback,
-		changed:  flashJobChanged,
+	s.Setup(path, jobline.Spec[flashJob]{
+		What: "快讯任务", Tmp: ".flash-jobs-*.json",
+		ID:       func(j flashJob) int64 { return j.ID },
+		Callback: func(j *flashJob) *statuscallback.Record { return &j.StatusCallback },
+		Stamp:    stampFlashStatusCallback,
+		Changed:  flashJobChanged,
 	})
-	s.callbacks = newStatusCallbackSender(flashStatusCallbackEventType, "layout-flash")
-	s.callbacks.ledger = s
+	s.Callbacks = newStatusCallbackSender(flashStatusCallbackEventType, "layout-flash")
+	s.Callbacks.Ledger = s
 	return s
 }
 
@@ -205,14 +209,14 @@ func flashJobsPath(publishJobsPath string) string {
 	return filepath.Join(filepath.Dir(publishJobsPath), "flash-jobs.json")
 }
 
-func (s *flashJobStore) stamp() string { return s.now().UTC().Format(time.RFC3339) }
+func (s *flashJobStore) stamp() string { return s.Now().UTC().Format(time.RFC3339) }
 
 // create 按 article_id 去重：有就原样返回（existing=true），没有就建一条排队。
 func (s *flashJobStore) create(articleID, sourceURL, callbackURL string) (flashJob, bool, error) {
-	s.mu.Lock()
-	doc, err := s.readLocked()
+	s.Mu.Lock()
+	doc, err := s.ReadLocked()
 	if err != nil {
-		s.mu.Unlock()
+		s.Mu.Unlock()
 		return flashJob{}, false, err
 	}
 	at, existing := -1, false
@@ -227,7 +231,7 @@ func (s *flashJobStore) create(articleID, sourceURL, callbackURL string) (flashJ
 		// 同一个地址重复登记不动，除非上次已放弃或对方回过 410；版本号接着往上加，不清零。
 		cb := doc.Jobs[at].StatusCallback
 		if callbackURL == "" || (cb.URL == callbackURL && cb.State == "") {
-			s.mu.Unlock()
+			s.Mu.Unlock()
 			return doc.Jobs[at], true, nil
 		}
 		cb.URL, cb.State, cb.StateAt, cb.Error, cb.Fingerprint = callbackURL, "", "", "", ""
@@ -242,11 +246,11 @@ func (s *flashJobStore) create(articleID, sourceURL, callbackURL string) (flashJ
 		doc.Jobs = append(doc.Jobs, job)
 		at = len(doc.Jobs) - 1
 	}
-	job, queued, err := s.commitLocked(doc, at)
-	s.mu.Unlock()
+	job, queued, err := s.CommitLocked(doc, at)
+	s.Mu.Unlock()
 	if err != nil {
 		return flashJob{}, false, err
 	}
-	s.push(job, queued)
+	s.Push(job, queued)
 	return job, existing, nil
 }

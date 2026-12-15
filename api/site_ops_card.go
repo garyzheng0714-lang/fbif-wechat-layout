@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"fbif-wechat-layout/api/internal/feishu"
+	"fbif-wechat-layout/api/internal/feishucard"
 )
 
 var opsReasons = []struct{ code, label string }{
@@ -37,12 +40,12 @@ func opsReasonForm(id int64, button map[string]any, required bool) map[string]an
 	}
 	options := make([]any, 0, len(opsReasons))
 	for _, r := range opsReasons {
-		options = append(options, map[string]any{"text": feishuPlainText(r.label), "value": r.code})
+		options = append(options, map[string]any{"text": feishucard.PlainText(r.label), "value": r.code})
 	}
 	button["name"] = fmt.Sprintf("ops_submit_%d", id)
 	button["form_action_type"] = "submit"
 	return map[string]any{"tag": "form", "name": fmt.Sprintf("ops_form_%d", id), "elements": []any{
-		map[string]any{"tag": "select_static", "name": opsReasonField(id), "required": required, "placeholder": feishuPlainText(label), "options": options}, button,
+		map[string]any{"tag": "select_static", "name": opsReasonField(id), "required": required, "placeholder": feishucard.PlainText(label), "options": options}, button,
 	}}
 }
 
@@ -56,7 +59,7 @@ func appendOpsPause(elements []any, line opsLine, id int64, pausedAt string) []a
 	}
 	label := line.info().label
 	b := reviewBatchButton("恢复"+label+"自动发布", "default", "")
-	b["confirm"] = map[string]any{"title": feishuPlainText("确认已核对下线原因？"), "text": feishuPlainText("恢复后只处理符合条件的新稿，旧卡仍等人审核。")}
+	b["confirm"] = map[string]any{"title": feishucard.PlainText("确认已核对下线原因？"), "text": feishucard.PlainText("恢复后只处理符合条件的新稿，旧卡仍等人审核。")}
 	b["behaviors"] = []any{map[string]any{"type": "callback", "value": map[string]any{"action": opsResumeAction, "line": line.info().name, "job_id": id, "paused_at": pausedAt}}}
 	return append(elements, map[string]any{"tag": "markdown", "content": "**" + label + "已暂停自动发布**。24 小时内两篇自动稿被下线，请审核人查明原因后再恢复。"}, b)
 }
@@ -86,10 +89,10 @@ func (p *flashPipeline) requestFlashUnpublish(id int64, version int, actor, reas
 	if publishWorkersPaused() {
 		return flashJob{}, errPublishWorkersPaused
 	}
-	if !feishuOpenIDSafe(actor) || reasonLabel(reason) == "" {
+	if !feishu.OpenIDSafe(actor) || reasonLabel(reason) == "" {
 		return flashJob{}, errors.New("请选择下线原因")
 	}
-	j, changed, err := p.store.updateIf(id, func(j flashJob) bool {
+	j, changed, err := p.store.UpdateIf(id, func(j flashJob) bool {
 		return j.Version == version && j.AutoPublished && j.Stage == flashStagePublished && j.FlashID > 0
 	}, func(j *flashJob) {
 		j.Stage = flashStageUnpublishing
@@ -102,13 +105,13 @@ func (p *flashPipeline) requestFlashUnpublish(id int64, version int, actor, reas
 	if !changed {
 		return j, errors.New("只有仍在发布的自动快讯可以下线，请看最新卡片")
 	}
-	p.kick(id)
+	p.Kick(id)
 	return j, nil
 }
 
 // BanFlash 是设为下架。每次重试先读状态，已经生效就直接认回，不切换、不删除。
 func (p *flashPipeline) stepUnpublish(j flashJob) error {
-	if j.FlashID <= 0 || !j.AutoPublished || reasonLabel(j.PendingReason) == "" || !feishuOpenIDSafe(j.UnpublishActor) || j.UnpublishIntentAt == "" {
+	if j.FlashID <= 0 || !j.AutoPublished || reasonLabel(j.PendingReason) == "" || !feishu.OpenIDSafe(j.UnpublishActor) || j.UnpublishIntentAt == "" {
 		return errors.New("快讯下线记录不完整")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -136,7 +139,7 @@ func (p *flashPipeline) stepUnpublish(j flashJob) error {
 			return errors.New("快讯还没有确认下架")
 		}
 	}
-	updated, changed, err := p.store.updateIf(j.ID, func(cur flashJob) bool {
+	updated, changed, err := p.store.UpdateIf(j.ID, func(cur flashJob) bool {
 		return cur.Stage == flashStageUnpublishing && cur.UnpublishIntentAt == j.UnpublishIntentAt && cur.FlashID == j.FlashID
 	}, func(cur *flashJob) {
 		cur.Stage = flashStageOffline

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 // 阻断级风险的强制发布（2026-08-07 用户裁定：阻断只当警示不当锁，
@@ -13,8 +15,8 @@ import (
 
 func setJobRiskBlock(t *testing.T, env *publishTestEnv, jobID int64) publishJob {
 	t.Helper()
-	job, _, err := env.store.updateIf(jobID, func(publishJob) bool { return true }, func(j *publishJob) {
-		j.RiskLevel = publishRiskBlock
+	job, _, err := env.store.UpdateIf(jobID, func(publishJob) bool { return true }, func(j *publishJob) {
+		j.RiskLevel = riskcheck.LevelBlock
 	})
 	if err != nil {
 		t.Fatalf("置 block 风险: %v", err)
@@ -60,7 +62,7 @@ func TestForceApprovePublishesBlockJobWithAuditTrail(t *testing.T) {
 	if !accepted.ReviewForced {
 		t.Fatalf("强制发布必须落 review_forced 留痕")
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStagePublished {
 		t.Fatalf("强制发布后 stage = %q，应为 published", got.Stage)
 	}
@@ -84,7 +86,7 @@ func TestPlainApproveStillDeniedOnBlock(t *testing.T) {
 		!strings.Contains(err.Error(), "强制发布") {
 		t.Fatalf("block 上普通 approve 仍应拒绝并指路强制发布，实际 err=%v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview || got.ReviewForced {
 		t.Fatalf("普通 approve 不得改状态（stage=%q forced=%v）", got.Stage, got.ReviewForced)
 	}
@@ -96,7 +98,7 @@ func TestForceApproveDeniedWhenRiskUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	if _, _, err := env.store.updateIf(job.ID, func(publishJob) bool { return true }, func(j *publishJob) {
+	if _, _, err := env.store.UpdateIf(job.ID, func(publishJob) bool { return true }, func(j *publishJob) {
 		j.RiskLevel = "" // 检查未完成：强制发布也不放行（fail closed 不变）
 	}); err != nil {
 		t.Fatalf("清空风险: %v", err)
@@ -104,7 +106,7 @@ func TestForceApproveDeniedWhenRiskUnknown(t *testing.T) {
 	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewForceApprove, "ou_boss", ""); err == nil {
 		t.Fatalf("风险未知时强制发布也必须拒绝")
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview {
 		t.Fatalf("被拒后应停在 awaiting_review，实际 %q", got.Stage)
 	}
@@ -127,7 +129,7 @@ func TestForceApproveViaCardCallback(t *testing.T) {
 	if out.toastType != "success" || !strings.Contains(out.toastContent, "强制发布") {
 		t.Fatalf("卡片强制发布应受理并明说强制，实际 %+v", out)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStagePublished || !got.ReviewForced || got.ReviewedBy != "ou_boss" {
 		t.Fatalf("强制发布应完成并留痕（stage=%q forced=%v by=%q）", got.Stage, got.ReviewForced, got.ReviewedBy)
 	}
@@ -140,7 +142,7 @@ func TestRefreshReviewCardResendRecallsAndSendsNew(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	if _, _, err := env.store.updateIf(job.ID, func(publishJob) bool { return true }, func(j *publishJob) {
+	if _, _, err := env.store.UpdateIf(job.ID, func(publishJob) bool { return true }, func(j *publishJob) {
 		j.ReviewCardMsgID = "om_old_card"
 	}); err != nil {
 		t.Fatalf("预置旧卡 id: %v", err)
@@ -164,7 +166,7 @@ func TestRefreshReviewCardResendRecallsAndSendsNew(t *testing.T) {
 	if sentCards != 1 {
 		t.Fatalf("应发出 1 张新卡，实际 %d", sentCards)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.ReviewCardMsgID != "om_new_card" {
 		t.Fatalf("新卡 message_id 应登记为 om_new_card，实际 %q", got.ReviewCardMsgID)
 	}

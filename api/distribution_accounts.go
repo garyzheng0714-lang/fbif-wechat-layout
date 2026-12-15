@@ -11,6 +11,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"fbif-wechat-layout/api/internal/durable"
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 // 外发账号只在多维表格「平台账号」里，平台限制只在分发服务的平台文件里（2026-10-24 分发框架，
@@ -54,7 +57,7 @@ type externalAccount struct {
 
 // label 卡片、改稿页、提醒里的叫法。
 func (a externalAccount) label() string {
-	return firstNonEmpty(strings.TrimSpace(a.Label), platformForAccount(a).Name, strings.TrimSpace(a.Name))
+	return plaintext.FirstNonEmpty(strings.TrimSpace(a.Label), platformForAccount(a).Name, strings.TrimSpace(a.Name))
 }
 
 // distributionCache 一份清单（账号、平台限制）：先读本地那份，之后换上中台送来的（账号）或向分发服务取的（平台限制）；
@@ -191,7 +194,7 @@ func (d *distributionCache[T]) store(items []T) error {
 	now := time.Now().UTC()
 	if d.path != "" {
 		doc, _ := json.MarshalIndent(map[string]any{"refreshed_at": now.Format(time.RFC3339), d.key: items}, "", "  ")
-		if writeErr := writeDurableFile(d.path, "."+filepath.Base(d.path)+"-*.tmp", append(doc, '\n'), 0o700); writeErr != nil {
+		if writeErr := durable.WriteFile(d.path, "."+filepath.Base(d.path)+"-*.tmp", append(doc, '\n'), 0o700); writeErr != nil {
 			log.Printf("publish: %s写不进本地（%s）：%v", d.what, d.path, writeErr)
 		}
 	}

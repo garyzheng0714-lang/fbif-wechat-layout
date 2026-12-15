@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 func reviewCardTestJob(stage string) publishJob {
@@ -25,7 +27,7 @@ func reviewCardTestJob(stage string) publishJob {
 		Tags:                      []string{"能量饮料", "女性消费"},
 		SourceURL:                 "https://mp.weixin.qq.com/s?__biz=MzA5&mid=1&idx=1&sn=abc",
 		ArticleURL:                "https://test.foodtalks.cn/news/7318",
-		RiskLevel:                 publishRiskWarning,
+		RiskLevel:                 riskcheck.LevelWarning,
 		UpdatedAt:                 "2026-08-06T00:57:00Z",
 		publishJobReviewCardCover: publishJobReviewCardCover{ReviewCoverImgKey: "img_v3_cover_key"},
 	}
@@ -205,14 +207,14 @@ func TestReviewBatchCardKeepsOneResponsiveCardAndPerArticleActions(t *testing.T)
 	pending.CreatedAt = "2026-08-20T01:00:00Z"
 	pending.ContentHash = "pending"
 	pending.ContentVersion = 1
-	pending.RiskLevel = publishRiskPass
-	pending.RiskItems = []publishRiskItem{{Category: "authorization", Reason: "需人工确认转载授权", Certainty: publishRiskCertaintyUnverified}}
+	pending.RiskLevel = riskcheck.LevelPass
+	pending.RiskItems = []riskcheck.Item{{Category: "authorization", Reason: "需人工确认转载授权", Certainty: riskcheck.CertaintyUnverified}}
 	quietBody := cardJSON(t, buildReviewBatchCard([]publishJob{pending}))
 	if strings.Contains(quietBody, "风险核查") || strings.Contains(quietBody, "需人工确认转载授权") {
 		t.Fatalf("正常、待核或检查失败不得作为内容告警打扰审核人: %s", quietBody)
 	}
-	pending.RiskItems = append(pending.RiskItems, publishRiskItem{
-		Category: "factual", Reason: "已确认的事实错误", Certainty: publishRiskCertaintyConfirmed,
+	pending.RiskItems = append(pending.RiskItems, riskcheck.Item{
+		Category: "factual", Reason: "已确认的事实错误", Certainty: riskcheck.CertaintyConfirmed,
 	})
 	published := reviewCardTestJob(publishStagePublished)
 	published.ID = 117
@@ -264,7 +266,7 @@ func TestReviewBatchCardKeepsOneLeftEdge(t *testing.T) {
 	job := reviewCardTestJob(publishStagePublished)
 	job.FoodTalksNewsID = 7318
 	job.PublicationAction = publishPublicationActionPublish
-	job.RiskItems = []publishRiskItem{{Category: "factual", Reason: "已确认的事实错误", Certainty: publishRiskCertaintyConfirmed}}
+	job.RiskItems = []riskcheck.Item{{Category: "factual", Reason: "已确认的事实错误", Certainty: riskcheck.CertaintyConfirmed}}
 	card := buildReviewBatchCard([]publishJob{job})
 	if _, hasIcon := card["header"].(map[string]any)["icon"]; hasIcon {
 		t.Fatalf("没有图标 img_key 时头部不带图标: %#v", card["header"])
@@ -686,7 +688,7 @@ func TestReviewBatchCardButtonOrderAndSubtitle(t *testing.T) {
 	now := time.Now().UTC()
 	pending := reviewCardTestJob(publishStageAwaitingReview)
 	pending.CreatedAt = "2026-08-20T01:00:00Z"
-	pending.RiskLevel = publishRiskPass
+	pending.RiskLevel = riskcheck.LevelPass
 	body := cardJSON(t, buildReviewBatchCard([]publishJob{pending}))
 	if !strings.Contains(body, "8月20日 · 待审核1篇") || strings.Contains(body, "1篇文章") {
 		t.Fatalf("全批待审核时副标题不应重复总数: %s", body)

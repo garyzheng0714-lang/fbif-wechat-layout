@@ -63,9 +63,9 @@ func publishFeatures() []publishFeature {
 					newPublishStatusCallbacks(deps.store)
 				}
 			},
-			start: func(p *publishPipeline) { p.store.callbacks.startSending() },
+			start: func(p *publishPipeline) { p.store.Callbacks.StartSending() },
 			recoverJob: func(p *publishPipeline, job publishJob) bool {
-				p.store.callbacks.queued(job) // 没送达的那一版补推
+				p.store.Callbacks.Enqueue(job.ID, job.StatusCallback) // 没送达的那一版补推
 				return true
 			},
 			monitorJob: monitorStatusCallbackJob,

@@ -27,7 +27,7 @@ func TestRewriteMoteSeriesLinksFromPublishedJobStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.update(sibling.ID, func(j *publishJob) {
+	if _, err := store.Update(sibling.ID, func(j *publishJob) {
 		j.Stage = publishStagePublished
 		j.FoodTalksNewsID = 62236
 		j.Title = "茶叶巫师创建的品牌Tazo"
@@ -70,7 +70,7 @@ func TestRewriteMoteSeriesLinksMatchesShortHrefViaAlias(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.update(sibling.ID, func(j *publishJob) {
+	if _, err := store.Update(sibling.ID, func(j *publishJob) {
 		j.Stage = publishStagePublished
 		j.FoodTalksNewsID = 62001
 		j.SourceAliases = []string{shortKey}
@@ -157,7 +157,7 @@ func TestRewriteMoteSeriesLinksSkipsNonMoteAndSelfAndUnpublished(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.update(draft.ID, func(j *publishJob) {
+	if _, err := store.Update(draft.ID, func(j *publishJob) {
 		j.Stage = publishStageAwaitingReview
 		j.FoodTalksNewsID = 70001
 	}); err != nil {
@@ -224,7 +224,7 @@ func TestRewriteMoteSeriesLinksUnescapesLongWechatHref(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.update(sibling.ID, func(j *publishJob) {
+	if _, err := store.Update(sibling.ID, func(j *publishJob) {
 		j.Stage = publishStagePublished
 		j.FoodTalksNewsID = 61500
 	}); err != nil {
@@ -249,7 +249,7 @@ func TestRewriteMoteSeriesLinksIgnoresDataHref(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.update(sibling.ID, func(j *publishJob) {
+	if _, err := store.Update(sibling.ID, func(j *publishJob) {
 		j.Stage = publishStagePublished
 		j.FoodTalksNewsID = 62236
 	}); err != nil {
@@ -280,7 +280,7 @@ func TestRewriteMoteSeriesLinksGold62285TazoParagraph(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.update(sibling.ID, func(j *publishJob) {
+	if _, err := store.Update(sibling.ID, func(j *publishJob) {
 		j.Stage = publishStagePublished
 		j.FoodTalksNewsID = 62236
 	}); err != nil {
@@ -302,7 +302,7 @@ func TestBuildSiteNewsRewritesMoteSeriesLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.update(sibling.ID, func(j *publishJob) {
+	if _, err := store.Update(sibling.ID, func(j *publishJob) {
 		j.Stage = publishStagePublished
 		j.FoodTalksNewsID = 62236
 	}); err != nil {

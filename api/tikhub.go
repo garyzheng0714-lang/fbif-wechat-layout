@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/outbound"
 )
 
 // TikHub（api.tikhub.dev）：公众号广域搜、读公众号文章详情。钥匙 TIKHUB_API_KEY，地址可用 TIKHUB_API_BASE_URL 换。
@@ -52,7 +54,7 @@ func tikhubRequest(ctx context.Context, method, path string, reqBody io.Reader) 
 		return nil, err
 	}
 	defer resp.Body.Close()
-	body, err := readBoundedBody(resp.Body, maxArticlePageBytes)
+	body, err := outbound.ReadBounded(resp.Body, outbound.MaxPageBytes)
 	if err != nil {
 		return nil, err
 	}

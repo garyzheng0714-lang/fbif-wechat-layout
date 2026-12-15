@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 func enableAutoPublish(t *testing.T, env *publishTestEnv) {
@@ -34,7 +36,7 @@ func TestAutoPublishPublishesWithoutHumanApprove(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	got, err := env.store.byID(job.ID)
+	got, err := env.store.ByID(job.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,14 +66,14 @@ func TestAutoPublishPublishesWithoutHumanApprove(t *testing.T) {
 func TestAutoPublishSkipsBlockRisk(t *testing.T) {
 	env := newPublishTestEnv(t)
 	enableAutoPublish(t, env)
-	env.pipeline.assessRisk = func(_ context.Context, _ publishJob) (publishRiskAssessment, error) {
-		return publishRiskAssessment{
-			Level:    publishRiskBlock,
+	env.pipeline.assessRisk = func(_ context.Context, _ publishJob) (riskcheck.Assessment, error) {
+		return riskcheck.Assessment{
+			Level:    riskcheck.LevelBlock,
 			Headline: "有已证实的实质性错误",
-			Items: []publishRiskItem{{
-				Category:  publishRiskCategoryFactual,
-				Level:     publishRiskBlock,
-				Certainty: publishRiskCertaintyConfirmed,
+			Items: []riskcheck.Item{{
+				Category:  riskcheck.CategoryFactual,
+				Level:     riskcheck.LevelBlock,
+				Certainty: riskcheck.CertaintyConfirmed,
 				Evidence:  "原文写了与公开财报冲突的营收",
 				Reason:    "营收数字与可核验来源不一致",
 			}},
@@ -82,7 +84,7 @@ func TestAutoPublishSkipsBlockRisk(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview {
 		t.Fatalf("阻断级风险应停在待审核等人强制发布，实际 %s", got.Stage)
 	}
@@ -104,7 +106,7 @@ func TestAutoPublishSkipsDuplicateTitle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview {
 		t.Fatalf("同题已发布稿应停在待审核，实际 %s error=%q", got.Stage, got.Error)
 	}
@@ -132,7 +134,7 @@ func TestAutoPublishOffStillStopsForReview(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview {
 		t.Fatalf("开关关闭应停在待审核，实际 %s", got.Stage)
 	}
@@ -149,7 +151,7 @@ func TestAutoPublishSkipsRestagedLegacyReview(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	if _, err := env.store.update(job.ID, func(j *publishJob) {
+	if _, err := env.store.Update(job.ID, func(j *publishJob) {
 		j.ReviewCardMsgIDs = map[string]string{"oc_review": "om_legacy_card"}
 		j.NotificationSentAt = "2026-07-17T08:00:00Z"
 	}); err != nil {
@@ -163,7 +165,7 @@ func TestAutoPublishSkipsRestagedLegacyReview(t *testing.T) {
 	if _, err := env.pipeline.refetchLatestWithRulePack(context.Background(), job.ID, ""); err != nil {
 		t.Fatalf("refetch: %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview || got.ReviewedBy != "" || got.AutoPublishEligible {
 		t.Fatalf("老待审稿重排后必须停在待审核：stage=%s reviewed_by=%q eligible=%v", got.Stage, got.ReviewedBy, got.AutoPublishEligible)
 	}
@@ -178,7 +180,7 @@ func TestAutoPublishSkipsRestageBeforeCardSent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview || got.NotificationSentAt != "" || got.ReviewCardMsgID != "" || len(got.ReviewCardMsgIDs) != 0 {
 		t.Fatalf("前提：进了待审核、卡没发出去；stage=%s sent=%q", got.Stage, got.NotificationSentAt)
 	}
@@ -190,7 +192,7 @@ func TestAutoPublishSkipsRestageBeforeCardSent(t *testing.T) {
 	if _, err := env.pipeline.refetchLatestWithRulePack(context.Background(), job.ID, ""); err != nil {
 		t.Fatalf("refetch: %v", err)
 	}
-	got, _ = env.store.byID(job.ID)
+	got, _ = env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview || got.ReviewedBy != "" || got.AutoPublishEligible {
 		t.Fatalf("进过待审核的稿重排后必须停在待审核：stage=%s reviewed_by=%q eligible=%v", got.Stage, got.ReviewedBy, got.AutoPublishEligible)
 	}
@@ -229,13 +231,13 @@ func TestSystemApproveRequiresEligibility(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	if _, err := env.store.update(job.ID, func(j *publishJob) { j.AutoPublishEligible = false }); err != nil {
+	if _, err := env.store.Update(job.ID, func(j *publishJob) { j.AutoPublishEligible = false }); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, publishAutoPublishActor, ""); err == nil {
 		t.Fatalf("没有自动发布资格的稿，系统身份批准必须被拒")
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview || got.ReviewedBy != "" {
 		t.Fatalf("应留在待审核：stage=%s reviewed_by=%q", got.Stage, got.ReviewedBy)
 	}

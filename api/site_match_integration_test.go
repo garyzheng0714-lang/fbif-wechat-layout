@@ -103,10 +103,10 @@ func TestSiteCatalogReadsPublishedHistoryOnlyAndHoldsCustomerOnOriginalCard(t *t
 		{ID: 2, Stage: publishStagePublished, Title: "转载", Flow: publishFlowAutoReprint, FoodTalksSite: foodTalksSiteTest, FoodTalksNewsID: 11, SourceURL: "https://mp.weixin.qq.com/s/reprint"},
 		{ID: 3, Stage: publishStageAwaitingReview, Title: "不公开", FoodTalksSite: foodTalksSiteTest, FoodTalksNewsID: 12},
 	}}
-	if err := p.store.writeLocked(env); err != nil {
+	if err := p.store.WriteLocked(env); err != nil {
 		t.Fatal(err)
 	}
-	if err := fp.p.store.writeLocked(flashJobDocument{Jobs: []flashJob{{ID: 1, FlashID: 11, Stage: flashStagePublished, Draft: &flashDraft{Title: "快讯"}, EventID: "ev"}}}); err != nil {
+	if err := fp.p.store.WriteLocked(flashJobDocument{Jobs: []flashJob{{ID: 1, FlashID: 11, Stage: flashStagePublished, Draft: &flashDraft{Title: "快讯"}, EventID: "ev"}}}); err != nil {
 		t.Fatal(err)
 	}
 	job, _, err := cp.p.submit(cp.sub(t, 1, "新标题"))
@@ -142,7 +142,7 @@ func TestSiteCatalogReadsPublishedHistoryOnlyAndHoldsCustomerOnOriginalCard(t *t
 	}
 	// 已落公开意图，上一轮返回时丢了确认，只能读回原编号。
 	old := len(cp.site.snapshot())
-	interrupted, err := cp.p.store.update(job.ID, func(j *contribJob) { j.Stage = contribStagePublishing })
+	interrupted, err := cp.p.store.Update(job.ID, func(j *contribJob) { j.Stage = contribStagePublishing })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,13 +160,13 @@ func TestOpsTwoNewFlashesWithOneOriginalPublishOnlyOnce(t *testing.T) {
 	one, _, _ := env.p.submit("a1", "https://example.com/a1", "")
 	two, _, _ := env.p.submit("a2", "https://example.com/a1", "")
 	deadline := time.Now().Add(5 * time.Second)
-	for env.p.busy(one.ID) || env.p.busy(two.ID) {
+	for env.p.Busy(one.ID) || env.p.Busy(two.ID) {
 		if time.Now().After(deadline) {
 			t.Fatal("快讯没结束")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	jobs, _ := env.p.store.list()
+	jobs, _ := env.p.store.List()
 	got := map[string]int{}
 	for _, j := range jobs {
 		got[j.MachineReview]++

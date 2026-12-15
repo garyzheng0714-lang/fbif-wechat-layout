@@ -1064,7 +1064,7 @@ func TestRobotLaneOldFormatPayloadFailsBeforeSubmit(t *testing.T) {
 	job := createPublishedDistributionJob(t, env, "FBIF食品饮料创新")
 	old := publishExternalLane{AccountID: testBaijiaAccountID, Name: "百家号", Driver: externalDriverRobot, State: publishExternalDistributionQueued,
 		PayloadJSON: `{"platform":"baijiahao","title":"旧稿","html":"<p>正文</p>","cover_url":"https://cdn.example/a.jpg"}`, PayloadHash: "sha256:old"}
-	job, err := env.store.update(job.ID, func(current *publishJob) { current.ExternalDistributionLanes = []publishExternalLane{old} })
+	job, err := env.store.Update(job.ID, func(current *publishJob) { current.ExternalDistributionLanes = []publishExternalLane{old} })
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -99,7 +99,7 @@ func TestPutDeliverySettingsAutoPublishWithoutListingChats(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("只改自动发布应保存成功，status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	got, err := store.read()
+	got, err := store.Read()
 	if err != nil || !got.AutoPublish || got.ChatIDs[0] != "oc_review" {
 		t.Fatalf("got=%+v err=%v", got, err)
 	}
@@ -149,7 +149,7 @@ func TestPublishLifecycleHTTPAcceptsEmptyRequestBody(t *testing.T) {
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("empty lifecycle body status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	current, err := env.store.byID(job.ID)
+	current, err := env.store.ByID(job.ID)
 	if err != nil || current.Stage != publishStageOffline {
 		t.Fatalf("empty lifecycle body did not run request: job=%+v err=%v", current, err)
 	}
@@ -217,7 +217,7 @@ func TestPublishMachineSiteSyncAcceptsURLOnlyAndFetchesInsideLayoutPipeline(t *t
 	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
 		t.Fatal(err)
 	}
-	job, err := env.store.byID(response.Job.ID)
+	job, err := env.store.ByID(response.Job.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +252,7 @@ func TestPublishSiteSyncPersistsAndUsesSelectedRulePack(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
 		t.Fatal(err)
 	}
-	job, err := env.store.byID(response.Job.ID)
+	job, err := env.store.ByID(response.Job.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +270,7 @@ func TestPublishSiteSyncRejectsUnknownRulePack(t *testing.T) {
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "规则包") {
 		t.Fatalf("非网站规则包必须在建单前拒绝：status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	if jobs, err := env.store.all(); err != nil || len(jobs) != 0 {
+	if jobs, err := env.store.All(); err != nil || len(jobs) != 0 {
 		t.Fatalf("非法规则包不得创建任务：jobs=%d err=%v", len(jobs), err)
 	}
 }
@@ -303,7 +303,7 @@ func TestPublishSiteSyncRerenderCanSwitchExplicitRulePack(t *testing.T) {
 	if second.Code != http.StatusOK {
 		t.Fatalf("切换规则重排失败：%d %s", second.Code, second.Body.String())
 	}
-	job, err := env.store.byID(firstResponse.Job.ID)
+	job, err := env.store.ByID(firstResponse.Job.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +321,7 @@ func TestPublishMachineSiteSyncFailsClosedWithoutOrdinaryEvidence(t *testing.T) 
 	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "ordinary") {
 		t.Fatalf("missing positive type evidence must be held: status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	if jobs, err := env.store.all(); err != nil || len(jobs) != 0 {
+	if jobs, err := env.store.All(); err != nil || len(jobs) != 0 {
 		t.Fatalf("fail-closed request must not create a job: jobs=%d err=%v", len(jobs), err)
 	}
 }
@@ -356,7 +356,7 @@ func TestPublishSiteSyncRejectsCallerSuppliedContent(t *testing.T) {
 			t.Fatalf("字段 %s 应被显式拒绝: status=%d body=%s", field.name, rec.Code, rec.Body.String())
 		}
 	}
-	if jobs, err := env.store.all(); err != nil || len(jobs) != 0 {
+	if jobs, err := env.store.All(); err != nil || len(jobs) != 0 {
 		t.Fatalf("被拒请求不得建任务: jobs=%d err=%v", len(jobs), err)
 	}
 }
@@ -369,7 +369,7 @@ func TestPublishMachineOfficialSyncFailsClosedWithoutOrdinaryEvidence(t *testing
 	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "ordinary") {
 		t.Fatalf("official machine request without type evidence must be held: status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	if jobs, err := env.store.all(); err != nil || len(jobs) != 0 {
+	if jobs, err := env.store.All(); err != nil || len(jobs) != 0 {
 		t.Fatalf("fail-closed official request must not create a job: jobs=%d err=%v", len(jobs), err)
 	}
 }
@@ -404,7 +404,7 @@ func TestPublishMachineSyncRejectsActiveHTMLAtTheDoor(t *testing.T) {
 			}
 		}
 	}
-	if jobs, err := env.store.all(); err != nil || len(jobs) != 0 {
+	if jobs, err := env.store.All(); err != nil || len(jobs) != 0 {
 		t.Fatalf("被拒请求不得建任务: jobs=%d err=%v", len(jobs), err)
 	}
 }
@@ -421,7 +421,7 @@ func TestPublishHTTPReviewDisabledByDefault(t *testing.T) {
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("HTTP 审核默认应关闭并返回 404，实际 %d body=%s", rec.Code, rec.Body.String())
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview || got.ReviewAction != "" {
 		t.Fatalf("关闭的 HTTP 审核不得改变任务：stage=%q action=%q", got.Stage, got.ReviewAction)
 	}
@@ -451,7 +451,7 @@ func TestPublishOfficialSyncFetchesFromURL(t *testing.T) {
 	if env.fetchCalls != 1 {
 		t.Fatalf("official-sync 必须自己抓原文，实际 fetch=%d", env.fetchCalls)
 	}
-	job, err := env.store.byID(response.Job.ID)
+	job, err := env.store.ByID(response.Job.ID)
 	if err != nil {
 		t.Fatalf("byID: %v", err)
 	}
@@ -499,7 +499,7 @@ func TestPublishOfficialSyncKeepsSubmittedContentSourceURLWhenPageEmpty(t *testi
 	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	job, err := env.store.byID(response.Job.ID)
+	job, err := env.store.ByID(response.Job.ID)
 	if err != nil {
 		t.Fatalf("byID: %v", err)
 	}
@@ -539,7 +539,7 @@ func TestPublishOfficialSyncRejectsCallerSuppliedContent(t *testing.T) {
 	if env.fetchCalls != 0 {
 		t.Fatalf("被拒请求不得触发抓取: fetch=%d", env.fetchCalls)
 	}
-	if jobs, err := env.store.all(); err != nil || len(jobs) != 0 {
+	if jobs, err := env.store.All(); err != nil || len(jobs) != 0 {
 		t.Fatalf("被拒请求不得建任务: jobs=%d err=%v", len(jobs), err)
 	}
 }
@@ -599,7 +599,7 @@ func TestPublishJobRestageCurrentDetachesForeignDraft(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	if _, _, err := env.store.updateIf(job.ID, func(publishJob) bool { return true }, func(j *publishJob) {
+	if _, _, err := env.store.UpdateIf(job.ID, func(publishJob) bool { return true }, func(j *publishJob) {
 		j.FoodTalksNewsID = 7250
 		j.StagingTarget = ""
 		j.ArticleURL = "https://www.foodtalks.cn/news/7250"
@@ -612,7 +612,7 @@ func TestPublishJobRestageCurrentDetachesForeignDraft(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("摘锚重暂存应 200，实际 %d body=%s", rec.Code, rec.Body.String())
 	}
-	after, err := env.store.byID(job.ID)
+	after, err := env.store.ByID(job.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -634,7 +634,7 @@ func TestPublishJobAbandonFailedClearsAlert(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.store.update(job.ID, func(current *publishJob) {
+	if _, err := env.store.Update(job.ID, func(current *publishJob) {
 		current.Stage = publishStageFailed
 		current.FailedStage = publishStageFetching
 		current.Error = "未能从文章解析出标题"
@@ -646,7 +646,7 @@ func TestPublishJobAbandonFailedClearsAlert(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("结案应 200，实际 %d body=%s", rec.Code, rec.Body.String())
 	}
-	after, err := env.store.byID(job.ID)
+	after, err := env.store.ByID(job.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -665,7 +665,7 @@ func TestPublishJobRerenderLatestByIDSkipsSourceFetch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	before, err := env.store.byID(job.ID)
+	before, err := env.store.ByID(job.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -681,7 +681,7 @@ func TestPublishJobRerenderLatestByIDSkipsSourceFetch(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatal(err)
 	}
-	after, err := env.store.byID(job.ID)
+	after, err := env.store.ByID(job.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -727,7 +727,7 @@ func TestPublishSiteSyncRerenderLatestReusesExistingDraft(t *testing.T) {
 	if err := json.Unmarshal(first.Body.Bytes(), &firstResp); err != nil {
 		t.Fatal(err)
 	}
-	before, err := env.store.byID(firstResp.Job.ID)
+	before, err := env.store.ByID(firstResp.Job.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -745,7 +745,7 @@ func TestPublishSiteSyncRerenderLatestReusesExistingDraft(t *testing.T) {
 	if err := json.Unmarshal(second.Body.Bytes(), &secondResp); err != nil {
 		t.Fatal(err)
 	}
-	after, err := env.store.byID(firstResp.Job.ID)
+	after, err := env.store.ByID(firstResp.Job.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -760,7 +760,7 @@ func TestPublishSiteSyncRerenderLatestReusesExistingDraft(t *testing.T) {
 		t.Fatalf("必须 Create 一次、更新同一草稿一次，实际 create=%d update=%d", createN, updateN)
 	}
 
-	if _, err := env.store.update(after.ID, func(current *publishJob) {
+	if _, err := env.store.Update(after.ID, func(current *publishJob) {
 		current.Stage = publishStageRendering
 	}); err != nil {
 		t.Fatal(err)
@@ -788,7 +788,7 @@ func TestPublishSiteSyncRefetchLatestReplacesSupplierContentFromOriginalURL(t *t
 	if err := json.Unmarshal(first.Body.Bytes(), &firstResp); err != nil {
 		t.Fatal(err)
 	}
-	before, err := env.store.byID(firstResp.Job.ID)
+	before, err := env.store.ByID(firstResp.Job.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -811,7 +811,7 @@ func TestPublishSiteSyncRefetchLatestReplacesSupplierContentFromOriginalURL(t *t
 	if err := json.Unmarshal(second.Body.Bytes(), &secondResp); err != nil {
 		t.Fatal(err)
 	}
-	after, err := env.store.byID(firstResp.Job.ID)
+	after, err := env.store.ByID(firstResp.Job.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1059,7 +1059,7 @@ func TestPublishIntakeEntriesKeepTheirOwnRequestReading(t *testing.T) {
 			t.Fatalf("%s %s: status=%d body=%s，想要 %d 含 %q", tc.path, tc.body, rec.Code, rec.Body.String(), tc.code, tc.message)
 		}
 	}
-	if jobs, err := env.store.all(); err != nil || len(jobs) != 0 {
+	if jobs, err := env.store.All(); err != nil || len(jobs) != 0 {
 		t.Fatalf("被拒请求不得建任务: jobs=%d err=%v", len(jobs), err)
 	}
 }

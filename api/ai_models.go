@@ -24,6 +24,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"fbif-wechat-layout/api/internal/outbound"
 )
 
 const (
@@ -39,6 +41,9 @@ const (
 	// aiTierVision 看图任务的档位，当前指向 Flash；Pro 看图恢复且用户改定时只改这里。
 	aiTierVision = aiTierFlash
 )
+
+// aiModel 这一档现在用哪个模型（MIMO_PRO_MODEL、MIMO_FLASH_MODEL 可改，runtime_config.go）。
+func aiModel(tier aiTier) string { return aiModelSetting(tier == aiTierFlash) }
 
 var errAIKeyMissing = errors.New(mimoAPIKeyEnv + " 未配置")
 
@@ -186,7 +191,7 @@ func aiPostOnce(ctx context.Context, apiKey, url string, payload []byte, extract
 	if resp.StatusCode == http.StatusOK && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		respBody, err = aiReadStream(body)
 	} else {
-		respBody, err = readBoundedBody(body, 4<<20)
+		respBody, err = outbound.ReadBounded(body, 4<<20)
 	}
 	if err != nil {
 		return "", fail("读 MiMo 响应失败", err)

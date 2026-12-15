@@ -11,18 +11,21 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/beijing"
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 const cardGoldenDir = "testdata/cards"
 
-func cardGoldenRisk() publishRiskAssessment {
-	r := publishRiskAssessment{Level: publishRiskWarning, Headline: "有几处数字和原文对不上"}
+func cardGoldenRisk() riskcheck.Assessment {
+	r := riskcheck.Assessment{Level: riskcheck.LevelWarning, Headline: "有几处数字和原文对不上"}
 	for i := 1; i <= 5; i++ {
-		r.Items = append(r.Items, publishRiskItem{Category: publishRiskCategoryNumber, Level: publishRiskWarning, Certainty: publishRiskCertaintyConfirmed,
+		r.Items = append(r.Items, riskcheck.Item{Category: riskcheck.CategoryNumber, Level: riskcheck.LevelWarning, Certainty: riskcheck.CertaintyConfirmed,
 			Evidence: "原句第 " + itoa(int64(i)) + " 处", Reason: "第 " + itoa(int64(i)) + " 个数字写错"})
 	}
 	for i := 1; i <= 8; i++ {
-		r.Items = append(r.Items, publishRiskItem{Category: publishRiskCategoryDataSource, Level: publishRiskWarning,
+		r.Items = append(r.Items, riskcheck.Item{Category: riskcheck.CategoryDataSource, Level: riskcheck.LevelWarning,
 			Evidence: "存疑句 " + itoa(int64(i)), Reason: "第 " + itoa(int64(i)) + " 条数据来源没写"})
 	}
 	return r
@@ -139,7 +142,7 @@ func cardGoldenCases() map[string]any {
 	flashContrib.Content.Kind, flashContrib.Content.Subtype = contribKindFlash, "new_product"
 	cases["contrib-flash-awaiting"] = buildContribCard(flashContrib, contribLineTest, preview)
 
-	batch := spotcheckBatch{Slot: time.Date(2026, 12, 14, 10, 0, 0, 0, beijing), Items: []spotcheckItem{
+	batch := spotcheckBatch{Slot: time.Date(2026, 12, 14, 10, 0, 0, 0, beijing.Zone), Items: []spotcheckItem{
 		{Line: opsFlash, ID: 41, Title: "快讯一", Link: "https://test.foodtalks.cn/flash/9", Version: "1"},
 		{Line: opsFlash, ID: 42, Title: "快讯二", Link: "https://test.foodtalks.cn/flash/10", Version: "1"},
 		{Line: opsReprint, ID: 104, Title: "转载一", Link: "https://test.foodtalks.cn/news/88", Version: "review-v3:104:aa"},

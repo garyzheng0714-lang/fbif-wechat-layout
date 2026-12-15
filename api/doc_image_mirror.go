@@ -15,6 +15,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"fbif-wechat-layout/api/internal/outbound"
 )
 
 const (
@@ -41,7 +43,7 @@ func readDocxImageURLMap(docxBytes []byte) (map[string]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("open image URL map: %w", err)
 		}
-		data, readErr := readBoundedBody(rc, 1<<20)
+		data, readErr := outbound.ReadBounded(rc, 1<<20)
 		closeErr := rc.Close()
 		if readErr != nil {
 			return nil, fmt.Errorf("read image URL map: %w", readErr)

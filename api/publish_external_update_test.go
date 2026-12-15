@@ -409,7 +409,7 @@ func TestExternalUpdateAdminEndpoint(t *testing.T) {
 // TestExternalUpdatesRecoverQueuedOnRestart 排上了还没调分发服务就退出的：重启接着调；调过的（updating）由跟进去查、不再调。
 func TestExternalUpdatesRecoverQueuedOnRestart(t *testing.T) {
 	env, robot, job := publishedWithPlatformsJob(t)
-	queued, swapped, err := env.store.updateIf(job.ID, func(publishJob) bool { return true }, func(current *publishJob) {
+	queued, swapped, err := env.store.UpdateIf(job.ID, func(publishJob) bool { return true }, func(current *publishJob) {
 		queueExternalUpdates(current, "ou_reviewer_1", "2026-11-30T02:00:00Z")
 		for i := range current.ExternalDistributionLanes {
 			if current.ExternalDistributionLanes[i].AccountID == testToutiaoAccountID {

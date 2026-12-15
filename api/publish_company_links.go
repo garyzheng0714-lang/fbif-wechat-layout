@@ -27,6 +27,8 @@ import (
 	"log"
 	"regexp"
 	"strings"
+
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 // siteCompanyMatch 一个确认命中的公司与其在正文中的锚文本（即候选词本身）。
@@ -288,7 +290,7 @@ func injectOneCompanyLink(contentHTML, frontURL string, m siteCompanyMatch) stri
 				break
 			}
 			tag := contentHTML[i : i+end+1]
-			name, closing := parseTagName(tag)
+			name, closing := plaintext.ParseTagName(tag)
 			if name != "" && publishSiteCompanyLinkForbiddenTags[name] {
 				if closing {
 					if forbidden[name] > 0 {

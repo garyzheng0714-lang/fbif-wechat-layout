@@ -23,6 +23,9 @@ import (
 	"log"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 const (
@@ -171,7 +174,7 @@ func (p *publishPipeline) dispatchExternalReminder(jobID int64) {
 func (p *publishPipeline) dispatchExternalReminderLocked(jobID int64) func() {
 	p.externalReminderMu.Lock()
 	defer p.externalReminderMu.Unlock()
-	claimed, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
+	claimed, swapped, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		return current.ExternalDistributionReminder.State == cardThreadPending
 	}, func(current *publishJob) {
 		current.ExternalDistributionReminder.outbox().claim()
@@ -184,7 +187,7 @@ func (p *publishPipeline) dispatchExternalReminderLocked(jobID int64) func() {
 	result, sendErr := p.sendExternalReminder(ctx, claimed)
 	skipped := result.skipped
 	claimedReminder := claimed.ExternalDistributionReminder
-	failed, restored, persistErr := p.store.updateIf(jobID, func(current publishJob) bool {
+	failed, restored, persistErr := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		return current.ExternalDistributionReminder.Round == claimedReminder.Round
 	}, func(current *publishJob) {
 		r := &current.ExternalDistributionReminder
@@ -361,7 +364,7 @@ func (p *publishPipeline) externalDistributionOwners(appProfileID string) []publ
 	if p == nil || p.deliverySettings == nil {
 		return nil
 	}
-	settings, err := p.deliverySettings.read()
+	settings, err := p.deliverySettings.Read()
 	if err != nil {
 		return nil
 	}
@@ -393,7 +396,7 @@ func buildExternalReminderOpening(job publishJob, cfg externalTargets, owners []
 		total += len(draft.Issues)
 	}
 	head := append(cardThreadMentions(owners), postText(fmt.Sprintf("#%d《%s》同步到%s前，还差 %d 处要改：",
-		job.ID, reviewCardSafeOrDash(job.Title, 80), strings.Join(names, "、"), total), false))
+		job.ID, feishucard.SafeOrDash(job.Title, 80), strings.Join(names, "、"), total), false))
 	lines := [][]any{head}
 	link := externalDistributionSidebarLink(job.ID)
 	place := "卡片"
@@ -439,7 +442,7 @@ func buildExternalReminderOpening(job publishJob, cfg externalTargets, owners []
 					}
 					options = append(options, postText(fmt.Sprintf("%s补到至少 %d 字", where, issue.Min), false))
 				} else if suggested != "" {
-					options = append(options, postText(fmt.Sprintf("%s里已填好建议「%s」，可以直接用，也可以改成自己的", place, reviewCardSafeText(suggested, 120)), false))
+					options = append(options, postText(fmt.Sprintf("%s里已填好建议「%s」，可以直接用，也可以改成自己的", place, feishucard.SafeText(suggested, 120)), false))
 				} else if inCard {
 					options = append(options, postText(fmt.Sprintf("在卡片输入框里改到 %d 字以内", issue.Max), false))
 				} else {
@@ -496,7 +499,7 @@ func buildExternalReminderClosing(job publishJob, cfg externalTargets) map[strin
 // prepareExternalDraftAssets 待修改的平台：用 AI 缩写出更好的建议标题/摘要（不可用就保留
 // 标点处截短），并把封面候选图传到审核应用，卡片里才能直接点选。只在后台跑，同一次检查只跑一回。
 func (p *publishPipeline) prepareExternalDraftAssets(jobID int64) {
-	job, err := p.store.byID(jobID)
+	job, err := p.store.ByID(jobID)
 	if err != nil {
 		return
 	}
@@ -554,7 +557,7 @@ func (p *publishPipeline) prepareExternalDraftAssets(jobID int64) {
 	if len(results) == 0 {
 		return
 	}
-	_, swapped, err := p.store.updateIf(jobID, func(publishJob) bool { return true }, func(current *publishJob) {
+	_, swapped, err := p.store.UpdateIf(jobID, func(publishJob) bool { return true }, func(current *publishJob) {
 		for accountID, out := range results {
 			draft, ok := externalDraftFor(*current, accountID)
 			if !ok || draft.CheckedAt != out.checkedAt {
@@ -606,7 +609,7 @@ func (p *publishPipeline) suggestExternalText(ctx context.Context, kind, current
 func validExternalSuggestion(text string, min, max int) (string, error) {
 	text = strings.TrimSpace(strings.Split(strings.TrimSpace(text), "\n")[0])
 	text = strings.Trim(text, "\"“”'‘’「」")
-	text = compactSpaces(text)
+	text = plaintext.CompactSpaces(text)
 	switch n := runeLen(text); {
 	case text == "":
 		return "", errors.New("AI 没有给出结果")

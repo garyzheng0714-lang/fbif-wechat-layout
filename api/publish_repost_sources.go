@@ -10,6 +10,10 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/durable"
+	"fbif-wechat-layout/api/internal/outbound"
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 // 自家号转发外部公众号：先查 Feed 订阅源，没有再走 TikHub 广域搜。
@@ -62,7 +66,7 @@ type publishRepostSourcesDoc struct {
 }
 
 type publishRepostSourceStore struct {
-	durableDoc[publishRepostSourcesDoc]
+	durable.Doc[publishRepostSourcesDoc]
 }
 
 func publishRepostSourcesPath(jobsPath string) string {
@@ -77,11 +81,11 @@ func publishRepostSourcesPath(jobsPath string) string {
 
 func newPublishRepostSourceStore(path string) *publishRepostSourceStore {
 	s := &publishRepostSourceStore{}
-	s.path = strings.TrimSpace(path)
-	s.spec = durableSpec[publishRepostSourcesDoc]{
-		tmp: ".publish-repost-sources-*.json", dirPerm: 0755,
-		fresh: func() publishRepostSourcesDoc { return publishRepostSourcesDoc{} },
-		fail:  durableCorrupt("转载公众号记录"),
+	s.Path = strings.TrimSpace(path)
+	s.Spec = durable.Spec[publishRepostSourcesDoc]{
+		Tmp: ".publish-repost-sources-*.json", DirPerm: 0755,
+		Fresh: func() publishRepostSourcesDoc { return publishRepostSourcesDoc{} },
+		Fail:  durable.Corrupt("转载公众号记录"),
 	}
 	return s
 }
@@ -97,9 +101,9 @@ func (s *publishRepostSourceStore) record(name, articleURL, title string, jobID 
 		return publishRepostSource{}, false, nil
 	}
 	urlKey := canonicalOriginalURLKey(articleURL)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	doc, err := s.readLocked()
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	doc, err := s.ReadLocked()
 	if err != nil {
 		return publishRepostSource{}, false, err
 	}
@@ -145,9 +149,9 @@ func (s *publishRepostSourceStore) markSubscribe(key, state, fastState, articleU
 	if s == nil || key == "" {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	doc, err := s.readLocked()
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	doc, err := s.ReadLocked()
 	if err != nil {
 		return err
 	}
@@ -176,9 +180,9 @@ func (s *publishRepostSourceStore) byKey(name string) (publishRepostSource, bool
 	if s == nil || key == "" {
 		return publishRepostSource{}, false, nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	doc, err := s.readLocked()
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	doc, err := s.ReadLocked()
 	if err != nil {
 		return publishRepostSource{}, false, err
 	}
@@ -194,9 +198,9 @@ func (s *publishRepostSourceStore) pendingSubscribe() []publishRepostSource {
 	if s == nil {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	doc, err := s.readLocked()
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	doc, err := s.ReadLocked()
 	if err != nil {
 		return nil
 	}
@@ -258,10 +262,10 @@ func (src publishRepostSource) subscribeURL() string {
 
 // save 没配路径（测试装配）就不落盘。
 func (s *publishRepostSourceStore) save(doc publishRepostSourcesDoc) error {
-	if s.path == "" {
+	if s.Path == "" {
 		return nil
 	}
-	return s.writeLocked(doc)
+	return s.WriteLocked(doc)
 }
 
 func defaultSubscribeFeedWechatArticle(ctx context.Context, sourceName, articleURL string) error {
@@ -286,7 +290,7 @@ func defaultSubscribeFeedWechatArticle(ctx context.Context, sourceName, articleU
 		return fmt.Errorf("订阅接口不可达: %w", err)
 	}
 	defer resp.Body.Close()
-	body, readErr := readBoundedBody(resp.Body, 1<<20)
+	body, readErr := outbound.ReadBounded(resp.Body, 1<<20)
 	if readErr != nil {
 		return fmt.Errorf("订阅响应读取失败: %w", readErr)
 	}
@@ -301,11 +305,11 @@ func defaultSubscribeFeedWechatArticle(ctx context.Context, sourceName, articleU
 		if failure.Fast {
 			return nil
 		}
-		return fmt.Errorf("%w：%s", errFeedFastPending, firstNonEmpty(strings.TrimSpace(failure.FastError), "Feed 没回快速订阅结果"))
+		return fmt.Errorf("%w：%s", errFeedFastPending, plaintext.FirstNonEmpty(strings.TrimSpace(failure.FastError), "Feed 没回快速订阅结果"))
 	}
-	detail := firstNonEmpty(strings.TrimSpace(failure.Message), strings.TrimSpace(failure.Error))
+	detail := plaintext.FirstNonEmpty(strings.TrimSpace(failure.Message), strings.TrimSpace(failure.Error))
 	if resp.StatusCode == http.StatusAccepted {
-		return fmt.Errorf("%w：%s", errFeedSubscribeAccepted, firstNonEmpty(detail, "等今天看啥确认"))
+		return fmt.Errorf("%w：%s", errFeedSubscribeAccepted, plaintext.FirstNonEmpty(detail, "等今天看啥确认"))
 	}
 	if detail != "" {
 		return fmt.Errorf("订阅失败（HTTP %d）：%s", resp.StatusCode, detail)
@@ -368,7 +372,7 @@ func (p *publishPipeline) completeRepostSourceSubscribe(sourceName string) {
 	fastState := repostSubscribeSuccess
 	errText := ""
 	if subscribeErr != nil {
-		errText = truncateRunes(strings.Join(strings.Fields(subscribeErr.Error()), " "), 300)
+		errText = plaintext.TruncateRunes(strings.Join(strings.Fields(subscribeErr.Error()), " "), 300)
 		fastState = repostSubscribeFailed
 		if errors.Is(subscribeErr, errFeedFastPending) {
 			log.Printf("publish: 转载满 %d 次，已订阅 Feed（%s），快速订阅没开成：%s", repostSubscribeThreshold, src.Name, errText)
@@ -410,6 +414,6 @@ type publishRepostSourceState struct {
 func installRepostSources(p *publishPipeline, deps publishPipelineDeps) {
 	p.subscribeFeedWechatArticle = defaultSubscribeFeedWechatArticle
 	if deps.store != nil {
-		p.repostSources = newPublishRepostSourceStore(publishRepostSourcesPath(deps.store.path))
+		p.repostSources = newPublishRepostSourceStore(publishRepostSourcesPath(deps.store.Path))
 	}
 }

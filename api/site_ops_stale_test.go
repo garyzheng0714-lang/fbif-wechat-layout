@@ -11,6 +11,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/feishu"
+	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/riskcheck"
+	"fbif-wechat-layout/api/internal/statuscallback"
 )
 
 const (
@@ -25,11 +30,11 @@ func oldFlash(id int64) flashJob {
 	return flashJob{ID: id, ArticleID: fmt.Sprintf("article-%d", id), Version: 1, Stage: flashStageAwaitingReview,
 		CreatedAt: staleOld, ReviewEnteredAt: "2026-12-13T10:03:59Z", FoodTalksSite: foodTalksSiteTest,
 		CardChatID: "oc_flash_test", CardMessageID: fmt.Sprintf("om_flash_%d", id),
-		Draft: &flashDraft{Title: "测试快讯"}, Checks: &flashChecks{Version: 1, Risk: opsTestRisk(publishRiskPass)}}
+		Draft: &flashDraft{Title: "测试快讯"}, Checks: &flashChecks{Version: 1, Risk: opsTestRisk(riskcheck.LevelPass)}}
 }
 
 func oldReprint(id int64) publishJob {
-	return publishJob{ID: id, Flow: publishFlowAutoReprint, Stage: publishStageAwaitingReview, RiskLevel: publishRiskPass,
+	return publishJob{ID: id, Flow: publishFlowAutoReprint, Stage: publishStageAwaitingReview, RiskLevel: riskcheck.LevelPass,
 		SourceKey: fmt.Sprintf("example-%d", id), SourceURL: "https://example.com/article", Title: "测试转载",
 		CreatedAt: staleOld, ReviewEnteredAt: "2026-12-13T18:03:59.999+08:00", FoodTalksSite: foodTalksSiteTest,
 		StagingTarget: "test", FoodTalksNewsID: id, publishJobReviewCard: publishJobReviewCard{ReviewCardMsgID: fmt.Sprintf("om_reprint_%d", id)}}
@@ -56,10 +61,10 @@ func newStaleReviewTest(t *testing.T, flashes []flashJob, jobs []publishJob) *st
 		t.Error("清理不能查审核人的名字")
 		return "", errors.New("没有审核人")
 	}
-	if err := p.flash.store.writeLocked(flashJobDocument{Jobs: flashes}); err != nil {
+	if err := p.flash.store.WriteLocked(flashJobDocument{Jobs: flashes}); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.store.writeLocked(publishJobDocument{Jobs: jobs}); err != nil {
+	if err := p.store.WriteLocked(publishJobDocument{Jobs: jobs}); err != nil {
 		t.Fatal(err)
 	}
 	auth := newTestAuthService(t, &fakeFeishuProvider{})
@@ -115,8 +120,8 @@ func TestStaleReviewScopeAndGuards(t *testing.T) {
 	}
 	flashes[0].FoodTalksSite, flashes[0].ReviewEnteredAt, jobs[0].ReviewEnteredAt = "", "", ""
 	flashes[0].StatusCallback.URL, jobs[0].StatusCallback.URL = "", ""
-	flashes[1].StatusCallback.State, jobs[1].StatusCallback.State = publishStatusCallbackGone, publishStatusCallbackGone
-	flashes[2].StatusCallback.State, jobs[2].StatusCallback.State = publishStatusCallbackDeadLetter, publishStatusCallbackDeadLetter
+	flashes[1].StatusCallback.State, jobs[1].StatusCallback.State = statuscallback.Gone, statuscallback.Gone
+	flashes[2].StatusCallback.State, jobs[2].StatusCallback.State = statuscallback.DeadLetter, statuscallback.DeadLetter
 	for i, at := range []string{staleBefore, "2026-12-13T19:00:00+08:00", "时间不明"} {
 		f, j := oldFlash(int64(621+i)), oldReprint(int64(621+i))
 		f.ReviewEnteredAt, j.ReviewEnteredAt = at, at
@@ -156,7 +161,7 @@ func TestStaleReviewScopeAndGuards(t *testing.T) {
 	}
 	// 包括重新写一遍相同数据在内，空跑、条件不符和部署暂停都不得写盘。
 	written := func() { t.Error("不该写任务库") }
-	p.store.written, p.flash.store.written = written, written
+	p.store.Written, p.flash.store.Written = written, written
 	for _, body := range []string{
 		strings.Replace(staleDry, "test", "production", 1), strings.Replace(staleRun, "test", "production", 1),
 		strings.Replace(staleDry, staleBefore, "2026-12-13T10:04:01Z", 1),
@@ -207,7 +212,7 @@ func TestStaleReviewCloseAndReceipts(t *testing.T) {
 	e := newStaleReviewTest(t, []flashJob{f}, []publishJob{j, ordinary})
 	p := e.env.pipeline
 	cc := newContribJobStore(contribLineTest, t.TempDir()+"/submissions.json")
-	if err := cc.writeLocked(contribJobDocument{Jobs: []contribJob{{ID: 1, Stage: contribStageAwaitingReview, CreatedAt: staleOld}}}); err != nil {
+	if err := cc.WriteLocked(contribJobDocument{Jobs: []contribJob{{ID: 1, Stage: contribStageAwaitingReview, CreatedAt: staleOld}}}); err != nil {
 		t.Fatal(err)
 	}
 	p.contrib = contribLines{&contribPipeline{store: cc}}
@@ -246,8 +251,8 @@ func TestStaleReviewCloseAndReceipts(t *testing.T) {
 		}
 	}
 	ctx := context.Background()
-	p.flash.store.callbacks.drain(ctx)
-	cb.drain(ctx)
+	p.flash.store.Callbacks.Drain(ctx)
+	cb.Drain(ctx)
 	hits := receiver.received()
 	if len(hits) != 2 {
 		t.Fatalf("收到 %d 份回执", len(hits))
@@ -322,10 +327,10 @@ func TestStaleReviewChecksAgainAtWrite(t *testing.T) {
 		case "暂停":
 			t.Setenv(deploymentWritesPausedEnv, "1")
 		}
-		if _, err := p.flash.store.update(1, func(cur *flashJob) { *cur = f }); err != nil {
+		if _, err := p.flash.store.Update(1, func(cur *flashJob) { *cur = f }); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := p.store.update(1, func(cur *publishJob) { *cur = j }); err != nil {
+		if _, err := p.store.Update(1, func(cur *publishJob) { *cur = j }); err != nil {
 			t.Fatal(err)
 		}
 		for _, task := range plan.tasks {
@@ -359,10 +364,10 @@ func TestStaleReviewFailureContinuesAndCanResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 让第一条读不到任务库，第二条转载仍能处理。恢复后只剩一条快讯。
-	path := p.flash.store.path
-	p.flash.store.path = t.TempDir()
+	path := p.flash.store.Path
+	p.flash.store.Path = t.TempDir()
 	p.closeStaleReviews(staleReviewCutoff, plan.tasks)
-	p.flash.store.path = path
+	p.flash.store.Path = path
 	result := p.staleReviews.snapshot()
 	if result.State != "done" || result.Flash.Failed != 1 || result.Reprint.Closed != 1 || len(result.Errors) != 1 || result.Errors[0].ID != 1 ||
 		result.Errors[0].Line != opsFlash || result.Errors[0].Error == "" {
@@ -379,8 +384,8 @@ type failingCleanupCards struct {
 	err error
 }
 
-func (c *failingCleanupCards) update(ctx context.Context, id string, card map[string]any) error {
-	_ = c.fakeFlashCards.update(ctx, id, card)
+func (c *failingCleanupCards) Update(ctx context.Context, id string, card map[string]any) error {
+	_ = c.fakeFlashCards.Update(ctx, id, card)
 	return c.err
 }
 
@@ -395,13 +400,13 @@ func TestStaleReviewRestartAndExpiredCards(t *testing.T) {
 	if _, ok, err := p.rejectIf(1, publishReviewCardVersion(j), publishStaleCleanupActor, staleBefore, "", staleReviewCutoff); !ok || err != nil {
 		t.Fatal(err)
 	}
-	p.store = newPublishJobStore(p.store.path)
+	p.store = newPublishJobStore(p.store.Path)
 	e.env.store = p.store
-	p.flash = newFlashPipeline(newFlashJobStore(p.flash.store.path), foodTalksClients{})
-	t.Cleanup(p.flash.stop)
-	p.flash.cards = &failingCleanupCards{e.flash.cards, errFeishuMessageExpired}
+	p.flash = newFlashPipeline(newFlashJobStore(p.flash.store.Path), foodTalksClients{})
+	t.Cleanup(p.flash.Stop)
+	p.flash.cards = &failingCleanupCards{e.flash.cards, feishu.ErrMessageExpired}
 	calls := 0
-	p.updateCard = func(context.Context, string, map[string]any) error { calls++; return errFeishuMessageExpired }
+	p.updateCard = func(context.Context, string, map[string]any) error { calls++; return feishu.ErrMessageExpired }
 	p.flash.recover()
 	p.recoverPublishNotification(mustJob(t, e.env, 1))
 	flash := waitFlashStage(t, p.flash, 1, flashStageRejected)
@@ -431,7 +436,7 @@ func TestStaleReviewCardFailureRetriesOnlyTheCard(t *testing.T) {
 	}
 	p.flash.cards = e.flash.cards
 	p.updateCard = func(context.Context, string, map[string]any) error { return nil }
-	p.flash.advance(1)
+	p.flash.Advance(1)
 	p.dispatchPublishNotification(1)
 	f = waitFlashStage(t, p.flash, 1, flashStageRejected)
 	j = mustJob(t, e.env, 1)
@@ -446,13 +451,13 @@ type delayedFlashCard struct {
 	release chan struct{}
 }
 
-func (c *delayedFlashCard) send(ctx context.Context, card map[string]any) (string, error) {
+func (c *delayedFlashCard) Send(ctx context.Context, card map[string]any) (string, error) {
 	close(c.started)
 	select {
 	case <-ctx.Done():
 		return "", ctx.Err()
 	case <-c.release:
-		return c.fakeFlashCards.send(ctx, card)
+		return c.fakeFlashCards.Send(ctx, card)
 	}
 }
 
@@ -463,7 +468,7 @@ func TestStaleReviewWhileOriginalCardIsOnTheWay(t *testing.T) {
 	p := e.env.pipeline
 	cards := &delayedFlashCard{e.flash.cards, make(chan struct{}), make(chan struct{})}
 	p.flash.cards = cards
-	p.flash.kick(f.ID)
+	p.flash.Kick(f.ID)
 	select {
 	case <-cards.started:
 	case <-time.After(3 * time.Second):
@@ -476,7 +481,7 @@ func TestStaleReviewWhileOriginalCardIsOnTheWay(t *testing.T) {
 	}
 	j := waitFlashStage(t, p.flash, 1, flashStageRejected)
 	if cards.sentCount() != 1 || len(cards.updated) != 1 || !strings.Contains(fmt.Sprint(cards.updated), "系统清理") ||
-		j.CardHash != reviewCardFingerprint(p.flash.card(j)) || j.pendingCleanupCard() {
+		j.CardHash != feishucard.Fingerprint(p.flash.card(j)) || j.pendingCleanupCard() {
 		t.Fatal("晚到的旧卡盖掉了系统清理结果")
 	}
 }
@@ -486,7 +491,7 @@ func TestStaleReviewNoNewMessages(t *testing.T) {
 	f.CardMessageID, j.ReviewCardMsgID = "", ""
 	expired.NotificationState = publishNotificationStateExpired
 	expired.NotificationKind = publishNotificationReviewPending
-	expired.StatusCallback = publishStatusCallback{URL: "https://example.com/job", State: publishStatusCallbackGone}
+	expired.StatusCallback = statuscallback.Record{URL: "https://example.com/job", State: statuscallback.Gone}
 	e := newStaleReviewTest(t, []flashJob{f}, []publishJob{j, expired})
 	p := e.env.pipeline
 	sender := newPublishStatusCallbacks(p.store)
@@ -503,7 +508,7 @@ func TestStaleReviewNoNewMessages(t *testing.T) {
 			t.Fatalf("回执推不到也照常关单：%v", err)
 		}
 	}
-	if len(sender.due) != 0 || len(p.flash.store.callbacks.due) != 0 || len(e.env.notified) != 0 || e.flash.cards.sentCount() != 0 ||
+	if sender.Queued() != 0 || p.flash.store.Callbacks.Queued() != 0 || len(e.env.notified) != 0 || e.flash.cards.sentCount() != 0 ||
 		len(e.flash.cards.updated) != 0 || mustJob(t, e.env, 2).NotificationState != publishNotificationStateExpired {
 		t.Fatal("不该补卡或推回执")
 	}
@@ -516,7 +521,7 @@ func TestStaleReviewCannotStartWithoutBothStores(t *testing.T) {
 	p.flash = nil
 	e.request(t, "POST", e.super, staleDry, 503, nil)
 	p.flash = flash
-	for _, path := range []*string{&p.store.path, &p.flash.store.path} {
+	for _, path := range []*string{&p.store.Path, &p.flash.store.Path} {
 		original := *path
 		*path = t.TempDir()
 		e.request(t, "POST", e.super, staleRun, 500, nil)

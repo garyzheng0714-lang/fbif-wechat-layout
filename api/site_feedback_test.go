@@ -17,6 +17,9 @@ import (
 
 	larkevent "github.com/larksuite/oapi-sdk-go/v3/event"
 	"github.com/larksuite/oapi-sdk-go/v3/event/dispatcher/callback"
+
+	"fbif-wechat-layout/api/internal/outbound"
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 const feedbackTestSecret = "whsec-feedback-test"
@@ -53,7 +56,7 @@ func newFakeSiteFeedback(t *testing.T) *fakeSiteFeedback {
 			return
 		}
 		ts, _ := strconv.ParseInt(h.ts, 10, 64)
-		if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/json" || h.sig != signWebhook([]byte(feedbackTestSecret), h.id, ts, raw) {
+		if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/json" || h.sig != outbound.SignWebhook([]byte(feedbackTestSecret), h.id, ts, raw) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -144,7 +147,7 @@ func feedbackEnv(t *testing.T) *feedbackTestEnv {
 		if err != nil {
 			t.Fatal(err)
 		}
-		j, _, err = flashes.updateIf(j.ID, func(flashJob) bool { return true }, func(j *flashJob) {
+		j, _, err = flashes.UpdateIf(j.ID, func(flashJob) bool { return true }, func(j *flashJob) {
 			j.FoodTalksSite, j.Stage, j.Version, j.CardChatID, j.CardMessageID, j.AutoIntake = seed.site, seed.stage, 1, seed.chat, "om_flash", true
 			j.Draft = &flashDraft{Title: "快讯" + seed.name, Body: []string{"正文"}}
 			if seed.stage == flashStagePublished || seed.stage == flashStageOffline {
@@ -170,7 +173,7 @@ func feedbackEnv(t *testing.T) *feedbackTestEnv {
 	} {
 		j, _, err := jobs.createSeeded("wx:feedback-"+seed.name, "https://mp.weixin.qq.com/s/"+seed.name, func(j *publishJob) {
 			j.Flow, j.FoodTalksSite, j.Stage, j.Title = seed.flow, seed.site, seed.stage, "转载"+seed.name
-			j.RiskLevel, j.ReviewDeliveryChatIDs, j.ReviewCardMsgID = publishRiskPass, []string{"oc_ops"}, "om_reprint"
+			j.RiskLevel, j.ReviewDeliveryChatIDs, j.ReviewCardMsgID = riskcheck.LevelPass, []string{"oc_ops"}, "om_reprint"
 			if seed.auto {
 				j.AutoApprovedAt, j.AutoPublished, j.AutoPublishedAt, j.ReviewedBy = stamp, true, stamp, publishAutoPublishActor
 				j.ArticleURL = "https://test.foodtalks.cn/news/1"
@@ -180,7 +183,7 @@ func feedbackEnv(t *testing.T) *feedbackTestEnv {
 			t.Fatal(err)
 		}
 		// 建单时自动发布开关开着（AutoIntake），才是测试站自动来源的稿。
-		if j, _, err = jobs.updateIf(j.ID, func(publishJob) bool { return true }, func(j *publishJob) { j.AutoIntake = true }); err != nil {
+		if j, _, err = jobs.UpdateIf(j.ID, func(publishJob) bool { return true }, func(j *publishJob) { j.AutoIntake = true }); err != nil {
 			t.Fatal(err)
 		}
 		env.reprints[seed.name] = j

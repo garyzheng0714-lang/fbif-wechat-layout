@@ -11,6 +11,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/outbound"
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 func handleFetchArticleWithStore(store *rulePresetStore) http.HandlerFunc {
@@ -25,7 +28,7 @@ func handleFetchArticleWithStore(store *rulePresetStore) http.HandlerFunc {
 			return
 		}
 
-		validatedURL, err := parsePublicWebURL(req.URL)
+		validatedURL, err := outbound.ParsePublicWebURL(req.URL)
 		if err != nil {
 			writeError(w, 400, "invalid or unsafe public URL")
 			return
@@ -33,7 +36,7 @@ func handleFetchArticleWithStore(store *rulePresetStore) http.HandlerFunc {
 		req.URL = validatedURL.String()
 
 		imp := importArticleURL(r.Context(), liveArticleFetcher{}, req.URL,
-			articleBlockOptionsForAccount(store, firstNonEmpty(req.AccountID, req.Account)))
+			articleBlockOptionsForAccount(store, plaintext.FirstNonEmpty(req.AccountID, req.Account)))
 		switch {
 		case imp.Failure == articleImportOK && imp.FromReader:
 			writeJSON(w, 200, map[string]interface{}{"title": imp.ReaderTitle, "content": imp.ReaderMarkdown, "source": req.URL})
@@ -231,13 +234,9 @@ func behaviorParamInt(params map[string]any, key string, fallback int) int {
 	return fallback
 }
 
-var articleFetchHTTPClient = newOutboundHTTPClient(20*time.Second, publicWebURLPolicy)
+var articleFetchHTTPClient = outbound.NewClient(20*time.Second, outbound.PublicWebURLPolicy)
 
-// 公众号文章页光内联脚本就约 4.8 MB（2026-10-10 实测），正文稍长整页就过 5 MB
-// （hAjWhCtac9CLCgpeLx84-g 冰雪时光对话稿 5.9 MB）。正文抓取与「更多文章」元数据共用此上限。
-const maxArticlePageBytes = 16 << 20
-
-var errArticlePageTooLarge = fmt.Errorf("文章抓取失败：页面超过 %d MB", maxArticlePageBytes>>20)
+var errArticlePageTooLarge = fmt.Errorf("文章抓取失败：页面超过 %d MB", outbound.MaxPageBytes>>20)
 
 const (
 	desktopArticleUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -295,7 +294,7 @@ func fetchArticlePage(ctx context.Context, rawURL string, opts articlePageOption
 	if opts.accept != "" {
 		req.Header.Set("Accept", opts.accept)
 	}
-	resp, err := doOutboundRequest(articleFetchHTTPClient, req, publicWebURLPolicy)
+	resp, err := outbound.Do(articleFetchHTTPClient, req, outbound.PublicWebURLPolicy)
 	if err != nil {
 		return nil, "", err
 	}
@@ -304,8 +303,8 @@ func fetchArticlePage(ctx context.Context, rawURL string, opts articlePageOption
 	if resp.StatusCode != 200 {
 		return nil, finalURL, fmt.Errorf(opts.statusText, resp.StatusCode)
 	}
-	body, err := readBoundedBody(resp.Body, maxArticlePageBytes)
-	if errors.Is(err, errOutboundResponseTooLarge) {
+	body, err := outbound.ReadBounded(resp.Body, outbound.MaxPageBytes)
+	if errors.Is(err, outbound.ErrResponseTooLarge) {
 		return nil, finalURL, errArticlePageTooLarge
 	}
 	if err != nil {
@@ -325,7 +324,7 @@ func handleFetchArticleMeta(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.URL = strings.Join(strings.Fields(req.URL), "")
-	validatedURL, err := parsePublicWebURL(req.URL)
+	validatedURL, err := outbound.ParsePublicWebURL(req.URL)
 	if err != nil {
 		writeError(w, 400, "invalid or unsafe public URL")
 		return

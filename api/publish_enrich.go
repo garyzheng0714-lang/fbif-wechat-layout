@@ -21,6 +21,8 @@ import (
 	"html"
 	"strings"
 	"unicode"
+
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 // 正文、候选图一律全送（2026-10-30 用户裁定：原先正文只送前 6000 字；2026-10-31 候选图原先只送前 8 张，按「没经同意不许加上限」去掉）。
@@ -50,7 +52,7 @@ func aiEnrichArticle(ctx context.Context, job publishJob) (publishEnrichment, er
 	if strings.TrimSpace(job.SourceCoverURL) == "" {
 		images = enrichCandidateImages(job) // 有公众号原封面时封面已定，不再花多模态 token 选图
 	}
-	bodyText := htmlToPlainText(job.ContentHTML)
+	bodyText := plaintext.HTMLToPlain(job.ContentHTML)
 	evidence := job.Title + "\n" + bodyText
 
 	userText := "文章标题：" + job.Title + "\n\n正文（纯文本）：\n" + bodyText
@@ -85,7 +87,7 @@ func aiEnrichArticle(ctx context.Context, job publishJob) (publishEnrichment, er
 // 截取首尾大括号之间的 JSON。cover_url 必须原样命中候选列表，否则弃用（防模型幻觉
 // URL 混进发布参数——封面维持 mirroring 已定值）。
 func parseEnrichmentJSON(text string, candidates []string) (publishEnrichment, error) {
-	cleaned := modelJSONObject(text)
+	cleaned := plaintext.ModelJSONObject(text)
 	var parsed struct {
 		CoverURL   string   `json:"cover_url"`
 		Summary    string   `json:"summary"`
@@ -163,7 +165,7 @@ func enforceEnrichmentEvidence(result publishEnrichment, sourceText string) publ
 			result.Notes = strings.TrimSpace(result.Notes) + " " + note
 		}
 	}
-	result.Notes = truncateRunes(strings.TrimSpace(result.Notes), 600)
+	result.Notes = plaintext.TruncateRunes(strings.TrimSpace(result.Notes), 600)
 	return result
 }
 
@@ -184,11 +186,11 @@ func normalizeEnrichmentEvidence(value string) string {
 func fallbackEnrichment(job publishJob, cause error) publishEnrichment {
 	reason := "未知原因"
 	if cause != nil {
-		reason = truncateRunes(strings.Join(strings.Fields(cause.Error()), " "), 120)
+		reason = plaintext.TruncateRunes(strings.Join(strings.Fields(cause.Error()), " "), 120)
 	}
 	return publishEnrichment{
 		CoverURL: "", // 空 = 维持 job.CoverURL 现值
-		Summary:  truncateRunes(htmlToPlainText(job.ContentHTML), 40),
+		Summary:  plaintext.TruncateRunes(plaintext.HTMLToPlain(job.ContentHTML), 40),
 		Notes:    "AI 预填未执行（" + reason + "）",
 	}
 }

@@ -21,6 +21,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/feishu"
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 const maxPublishDistributionOwners = 10
@@ -67,7 +70,7 @@ func normalizePublishDistributionOwners(owners []publishDistributionOwner) []pub
 			continue
 		}
 		seen[id] = true
-		out = append(out, publishDistributionOwner{OpenID: id, Name: truncateRunes(strings.TrimSpace(owner.Name), 64)})
+		out = append(out, publishDistributionOwner{OpenID: id, Name: plaintext.TruncateRunes(strings.TrimSpace(owner.Name), 64)})
 	}
 	return out
 }
@@ -89,9 +92,9 @@ func publishOwnersView(settings publishDeliverySettings, role string) map[string
 }
 
 // listChatMembers 审核应用读取一个群的成员（open_id + 名字；机器人不在其中）。
-func (c *feishuTenantClient) listChatMembers(ctx context.Context, chatID string) ([]publishDistributionOwner, error) {
+func (c *feishuNotifier) listChatMembers(ctx context.Context, chatID string) ([]publishDistributionOwner, error) {
 	// 凭证取不到原样报，不套「读取群成员失败」。
-	if _, err := c.tenantAccessToken(ctx); err != nil {
+	if _, err := c.TenantAccessToken(ctx); err != nil {
 		return nil, err
 	}
 	type member struct {
@@ -153,7 +156,7 @@ func normalizePublishDistributionOwnersAll(owners []publishDistributionOwner) []
 			continue
 		}
 		seen[id] = true
-		out = append(out, publishDistributionOwner{OpenID: id, Name: truncateRunes(strings.TrimSpace(owner.Name), 64)})
+		out = append(out, publishDistributionOwner{OpenID: id, Name: plaintext.TruncateRunes(strings.TrimSpace(owner.Name), 64)})
 	}
 	return out
 }
@@ -239,7 +242,7 @@ func putPublishOwners(p *publishPipeline, auth *authService, role, label string)
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		written, _ := p.deliverySettings.read()
+		written, _ := p.deliverySettings.Read()
 		writeJSON(w, http.StatusOK, publishDeliverySettingsView(written, apps))
 	}
 }
@@ -301,8 +304,8 @@ func (p *publishPipeline) publishOwnerProfiles(ctx context.Context, settings pub
 
 // userProfiles 按 open_id 一批 50 人读飞书通讯录（contact/v3/users/batch）：头像 avatar_72、职务、第一个部门的名字。
 // 后台打开发布链路页时读一次：成员数 ÷ 50 次读人，加上不重复的部门数次读部门名；部门名读不到只少部门。
-func (c *feishuTenantClient) userProfiles(ctx context.Context, openIDs []string) (map[string]publishOwnerProfile, error) {
-	if _, err := c.tenantAccessToken(ctx); err != nil {
+func (c *feishuNotifier) userProfiles(ctx context.Context, openIDs []string) (map[string]publishOwnerProfile, error) {
+	if _, err := c.TenantAccessToken(ctx); err != nil {
 		return nil, err
 	}
 	out := map[string]publishOwnerProfile{}
@@ -323,7 +326,7 @@ func (c *feishuTenantClient) userProfiles(ctx context.Context, openIDs []string)
 			return out, fmt.Errorf("读取飞书用户资料失败: %w", err)
 		}
 		for _, item := range data.Items {
-			out[item.OpenID] = publishOwnerProfile{Avatar: strings.TrimSpace(item.Avatar.Avatar72), JobTitle: truncateRunes(strings.TrimSpace(item.JobTitle), 64)}
+			out[item.OpenID] = publishOwnerProfile{Avatar: strings.TrimSpace(item.Avatar.Avatar72), JobTitle: plaintext.TruncateRunes(strings.TrimSpace(item.JobTitle), 64)}
 			if len(item.DepartmentIDs) > 0 {
 				firstDept[item.OpenID] = item.DepartmentIDs[0]
 			}
@@ -341,7 +344,7 @@ func (c *feishuTenantClient) userProfiles(ctx context.Context, openIDs []string)
 			if err := c.tenantGet(ctx, "/open-apis/contact/v3/departments/"+url.PathEscape(deptID), url.Values{"department_id_type": {"open_department_id"}}, &data); err != nil {
 				log.Printf("后台选人：读不到部门 %s 的名字：%v", deptID, err)
 			}
-			name = truncateRunes(strings.TrimSpace(data.Department.Name), 64)
+			name = plaintext.TruncateRunes(strings.TrimSpace(data.Department.Name), 64)
 			names[deptID] = name
 		}
 		profile := out[openID]
@@ -352,11 +355,11 @@ func (c *feishuTenantClient) userProfiles(ctx context.Context, openIDs []string)
 }
 
 // tenantGet 用审核应用的租户凭证读取群成员和通讯录。
-func (c *feishuTenantClient) tenantGet(ctx context.Context, path string, values url.Values, into any) error {
-	return c.do(ctx, feishuCall{method: http.MethodGet, path: path, query: values, limit: 2 << 20, words: feishuWords{
-		unreachable: "飞书接口不可达: %w",
-		read:        "%w",
-		decode:      "飞书响应异常（HTTP %[1]d）: %[2]w",
-		failed:      "code=%d msg=%s",
+func (c *feishuNotifier) tenantGet(ctx context.Context, path string, values url.Values, into any) error {
+	return c.Do(ctx, feishu.Call{Method: http.MethodGet, Path: path, Query: values, Limit: 2 << 20, Words: feishu.Words{
+		Unreachable: "飞书接口不可达: %w",
+		Read:        "%w",
+		Decode:      "飞书响应异常（HTTP %[1]d）: %[2]w",
+		Failed:      "code=%d msg=%s",
 	}}, into)
 }

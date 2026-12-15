@@ -23,7 +23,7 @@ func TestPublishCreateRejectedByCredentialResumesOnRestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage == publishStageReconciliationRequired || got.StagingIntentKey != "" {
 		t.Fatalf("FoodTalks 回 401 站上一定没建稿，不该转人工对账：stage=%q intent=%q error=%q", got.Stage, got.StagingIntentKey, got.Error)
 	}
@@ -36,7 +36,7 @@ func TestPublishCreateRejectedByCredentialResumesOnRestart(t *testing.T) {
 
 	env.ft.setWriteAuthFail(false) // 中台换好凭证，排版工具重启
 	env.pipeline.recoverJobs()
-	got, _ = env.store.byID(job.ID)
+	got, _ = env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview || got.FoodTalksNewsID <= 0 {
 		t.Fatalf("换好凭证重启后应自己建稿进待审核，实际 stage=%q news=%d error=%q", got.Stage, got.FoodTalksNewsID, got.Error)
 	}
@@ -59,7 +59,7 @@ func TestPublishCreateRejectedByCredentialStillDeadStaysWaiting(t *testing.T) {
 	rejected := env.ft.authRejectedWrites
 	env.ft.mu.Unlock()
 	env.pipeline.recoverJobs()
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageFailed || !got.WaitingFoodTalksCredential || got.StagingIntentKey != "" {
 		t.Fatalf("凭证还不行应接着等，实际 stage=%q waiting=%v intent=%q", got.Stage, got.WaitingFoodTalksCredential, got.StagingIntentKey)
 	}
@@ -102,7 +102,7 @@ func TestPublishCreateRejectedByCredentialResumesWhenCredentialRecovers(t *testi
 	}
 	env.ft.setWriteAuthFail(false)
 	auth.record(true) // 后台对账这一轮 FoodTalks 认了
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview || got.FoodTalksNewsID <= 0 {
 		t.Fatalf("凭证翻回有效后应自己建稿，实际 stage=%q error=%q", got.Stage, got.Error)
 	}
@@ -126,7 +126,7 @@ func TestPublishPublicizeRejectedByCredentialResumes(t *testing.T) {
 	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "admin", ""); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageFailed || got.FailedStage != publishStagePublicizing || got.PublicizeIntentKey != "" || !got.WaitingFoodTalksCredential {
 		t.Fatalf("公开回 401 应撤回意图、落 failed 等凭证，实际 stage=%q failed_stage=%q intent=%q waiting=%v error=%q",
 			got.Stage, got.FailedStage, got.PublicizeIntentKey, got.WaitingFoodTalksCredential, got.Error)
@@ -137,7 +137,7 @@ func TestPublishPublicizeRejectedByCredentialResumes(t *testing.T) {
 
 	env.ft.setWriteAuthFail(false)
 	env.pipeline.recoverJobs()
-	got, _ = env.store.byID(job.ID)
+	got, _ = env.store.ByID(job.ID)
 	if got.Stage != publishStagePublished {
 		t.Fatalf("凭证好了应接着公开，实际 stage=%q error=%q", got.Stage, got.Error)
 	}
@@ -170,7 +170,7 @@ func TestPublishCredentialWaitersResumeOffStartupPath(t *testing.T) {
 	searches := env.ft.searchCalls
 	env.ft.mu.Unlock()
 	env.pipeline.recoverJobs()
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	env.ft.mu.Lock()
 	asked := env.ft.searchCalls - searches
 	env.ft.mu.Unlock()
@@ -183,7 +183,7 @@ func TestPublishCredentialWaitersResumeOffStartupPath(t *testing.T) {
 	for _, f := range later {
 		f()
 	}
-	got, _ = env.store.byID(job.ID)
+	got, _ = env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview || got.FoodTalksNewsID <= 0 {
 		t.Fatalf("后台问过凭证认了应接着建稿，实际 stage=%q error=%q", got.Stage, got.Error)
 	}
@@ -220,7 +220,7 @@ func TestPublishLifecycleRejectedByCredentialResumes(t *testing.T) {
 		}, publishStageRepublishing, publishStagePublished, foodTalksPublishStatusPublished},
 	} {
 		clock = clock.Add(time.Hour)
-		before, _ := env.store.byID(job.ID)
+		before, _ := env.store.ByID(job.ID)
 		env.ft.mu.Lock()
 		env.ft.forbidPublish = false
 		puts := len(env.ft.updateStatuses)
@@ -229,7 +229,7 @@ func TestPublishLifecycleRejectedByCredentialResumes(t *testing.T) {
 		if _, err := step.request(before); err != nil {
 			t.Fatalf("%s：%v", step.name, err)
 		}
-		got, _ := env.store.byID(job.ID)
+		got, _ := env.store.ByID(job.ID)
 		if got.Stage != publishStageFailed || got.FailedStage != step.from || !got.WaitingFoodTalksCredential ||
 			got.UnpublishIntentKey != "" || got.RepublishIntentKey != "" {
 			t.Fatalf("%s回 401 应撤回意图、落 failed 等凭证，不转人工对账：stage=%q failed_stage=%q waiting=%v error=%q",
@@ -237,7 +237,7 @@ func TestPublishLifecycleRejectedByCredentialResumes(t *testing.T) {
 		}
 		env.ft.setWriteAuthFail(false) // 换好凭证重启
 		env.pipeline.recoverJobs()
-		got, _ = env.store.byID(job.ID)
+		got, _ = env.store.ByID(job.ID)
 		env.ft.mu.Lock()
 		statuses := slices.Clone(env.ft.updateStatuses[puts:])
 		env.ft.mu.Unlock()
@@ -264,7 +264,7 @@ func TestPublishSourceResyncRejectedByCredentialResumes(t *testing.T) {
 	if _, err := env.pipeline.requestSourceResync(published.ID, "ou_resync_editor", publishUpdateLatestCardVersion(published)); err != nil {
 		t.Fatalf("request source resync: %v", err)
 	}
-	got, _ := env.store.byID(published.ID)
+	got, _ := env.store.ByID(published.ID)
 	if got.SourceResyncState != publishSourceResyncFailed || !got.WaitingFoodTalksCredential || got.SourceResyncIntentKey != "" {
 		t.Fatalf("更新到最新回 401 应落失败等凭证，不转人工对账：state=%q waiting=%v intent=%q error=%q",
 			got.SourceResyncState, got.WaitingFoodTalksCredential, got.SourceResyncIntentKey, got.SourceResyncError)
@@ -274,7 +274,7 @@ func TestPublishSourceResyncRejectedByCredentialResumes(t *testing.T) {
 	}
 	env.ft.setWriteAuthFail(false)
 	env.pipeline.recoverJobs()
-	got, _ = env.store.byID(published.ID)
+	got, _ = env.store.ByID(published.ID)
 	if got.SourceResyncState != publishSourceResyncSucceeded || got.WaitingFoodTalksCredential {
 		t.Fatalf("凭证好了应自己接着更新，实际 state=%q waiting=%v error=%q", got.SourceResyncState, got.WaitingFoodTalksCredential, got.SourceResyncError)
 	}

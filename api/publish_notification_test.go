@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 func seedPendingReviewNotification(t *testing.T, env *publishTestEnv, state string) publishJob {
@@ -17,14 +19,14 @@ func seedPendingReviewNotification(t *testing.T, env *publishTestEnv, state stri
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	job, err = env.store.update(job.ID, func(j *publishJob) {
+	job, err = env.store.Update(job.ID, func(j *publishJob) {
 		j.Stage = publishStageAwaitingReview
 		j.Title = "通知恢复测试"
 		j.SourceName = "测试公众号"
 		j.ContentHTML = "<p>正文</p>"
 		j.CoverURL = "https://oss.example.com/a.jpg"
 		j.FoodTalksNewsID = 7240
-		j.RiskLevel = publishRiskWarning
+		j.RiskLevel = riskcheck.LevelWarning
 		enqueuePublishNotification(j, publishNotificationReviewPending)
 		j.NotificationState = state
 	})
@@ -47,7 +49,7 @@ func TestPublishTerminalNotificationsPreferDoneCardAndFallbackText(t *testing.T)
 			if err != nil {
 				t.Fatalf("create: %v", err)
 			}
-			job, err = env.store.update(job.ID, func(j *publishJob) {
+			job, err = env.store.Update(job.ID, func(j *publishJob) {
 				j.Stage = tc.stage
 				j.NotificationKind = tc.kind
 				j.Title = "终态通知测试"
@@ -101,7 +103,7 @@ func TestPublishTerminalNotificationBackfillsCoverAfterPendingWasCanceled(t *tes
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	job, err = env.store.update(job.ID, func(j *publishJob) {
+	job, err = env.store.Update(job.ID, func(j *publishJob) {
 		j.Stage = publishStagePublished
 		j.NotificationKind = publishNotificationPublished
 		j.Title = "自动发布封面回补测试"
@@ -130,7 +132,7 @@ func TestPublishTerminalNotificationBackfillsCoverAfterPendingWasCanceled(t *tes
 	if err := env.pipeline.sendPublishNotification(context.Background(), job); err != nil {
 		t.Fatalf("send terminal card: %v", err)
 	}
-	stored, err := env.store.byID(job.ID)
+	stored, err := env.store.ByID(job.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +148,7 @@ func TestPublishTerminalNotificationsUpdateExistingCardInPlace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	job, err = env.store.update(job.ID, func(j *publishJob) {
+	job, err = env.store.Update(job.ID, func(j *publishJob) {
 		j.Stage = publishStagePublished
 		j.NotificationKind = publishNotificationPublished
 		j.ReviewCardMsgID = "om_review_8"
@@ -189,12 +191,12 @@ func TestPublishPendingNotificationStoresAndReusesCardMessageID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	job, err = env.store.update(job.ID, func(j *publishJob) {
+	job, err = env.store.Update(job.ID, func(j *publishJob) {
 		j.Stage = publishStageAwaitingReview
 		j.Title = "审核卡原位更新测试"
 		j.SourceName = "测试公众号"
 		j.FoodTalksNewsID = 7240
-		j.RiskLevel = publishRiskPass
+		j.RiskLevel = riskcheck.LevelPass
 		enqueuePublishNotification(j, publishNotificationReviewPending)
 	})
 	if err != nil {
@@ -208,7 +210,7 @@ func TestPublishPendingNotificationStoresAndReusesCardMessageID(t *testing.T) {
 	if err := env.pipeline.sendReviewPendingNotification(context.Background(), job); err != nil {
 		t.Fatalf("send pending card: %v", err)
 	}
-	stored, err := env.store.byID(job.ID)
+	stored, err := env.store.ByID(job.ID)
 	if err != nil || stored.ReviewCardMsgID != "om_review_same_card" {
 		t.Fatalf("审核卡 message_id 必须持久化：job=%+v err=%v", stored, err)
 	}
@@ -218,7 +220,7 @@ func TestPublishPendingNotificationStoresAndReusesCardMessageID(t *testing.T) {
 		updatedID = messageID
 		return nil
 	}
-	current, _ := env.store.byID(job.ID)
+	current, _ := env.store.ByID(job.ID)
 	if err := env.pipeline.sendReviewPendingNotification(context.Background(), current); err != nil {
 		t.Fatalf("reuse pending card: %v", err)
 	}
@@ -235,7 +237,7 @@ func TestPublishNotificationRecoverySendsPendingAndAbandonedSending(t *testing.T
 			env.notified = nil
 			env.pipeline.retryNotification = func(time.Duration, func()) {}
 			env.pipeline.recoverJobs()
-			got, _ := env.store.byID(job.ID)
+			got, _ := env.store.ByID(job.ID)
 			if got.NotificationKind != "" || got.NotificationState != "" {
 				t.Fatalf("恢复发送成功后 outbox 应清空：kind=%q state=%q error=%q", got.NotificationKind, got.NotificationState, got.NotificationError)
 			}
@@ -290,12 +292,12 @@ func TestPublishNotificationFailurePersistsAndRetries(t *testing.T) {
 	var retry func()
 	env.pipeline.retryNotification = func(_ time.Duration, f func()) { retry = f }
 	env.pipeline.dispatchPublishNotification(job.ID)
-	failed, _ := env.store.byID(job.ID)
+	failed, _ := env.store.ByID(job.ID)
 	if failed.NotificationState != publishNotificationStatePending || failed.NotificationError == "" || retry == nil {
 		t.Fatalf("失败后必须持久 pending+error 并排队重试：%+v retry=%v", failed, retry != nil)
 	}
 	retry()
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if calls.Load() != 2 || got.NotificationKind != "" || got.NotificationState != "" {
 		t.Fatalf("重试成功应清 outbox：calls=%d kind=%q state=%q", calls.Load(), got.NotificationKind, got.NotificationState)
 	}
@@ -304,7 +306,7 @@ func TestPublishNotificationFailurePersistsAndRetries(t *testing.T) {
 func TestPublishNotificationMovesToDeadLetterAfterMaxAttempts(t *testing.T) {
 	env := newPublishTestEnv(t)
 	job := seedPendingReviewNotification(t, env, publishNotificationStatePending)
-	if _, err := env.store.update(job.ID, func(j *publishJob) {
+	if _, err := env.store.Update(job.ID, func(j *publishJob) {
 		j.NotificationAttempts = publishNotificationMaxAttempts - 1
 	}); err != nil {
 		t.Fatal(err)
@@ -315,7 +317,7 @@ func TestPublishNotificationMovesToDeadLetterAfterMaxAttempts(t *testing.T) {
 
 	env.pipeline.dispatchPublishNotification(job.ID)
 
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.NotificationState != publishNotificationStateDeadLetter || got.NotificationAttempts != publishNotificationMaxAttempts {
 		t.Fatalf("dead letter state = %+v", got)
 	}
@@ -327,7 +329,7 @@ func TestPublishNotificationMovesToDeadLetterAfterMaxAttempts(t *testing.T) {
 func TestPublishNotificationDeadLetterRequiresExplicitReplay(t *testing.T) {
 	env := newPublishTestEnv(t)
 	job := seedPendingReviewNotification(t, env, publishNotificationStateDeadLetter)
-	if _, err := env.store.update(job.ID, func(j *publishJob) {
+	if _, err := env.store.Update(job.ID, func(j *publishJob) {
 		j.NotificationAttempts = publishNotificationMaxAttempts
 		j.NotificationError = "configuration missing"
 	}); err != nil {
@@ -346,7 +348,7 @@ func TestPublishNotificationDeadLetterRequiresExplicitReplay(t *testing.T) {
 	if replayed.NotificationState != publishNotificationStatePending || replayed.NotificationAttempts != 0 {
 		t.Fatalf("replayed notification = %+v", replayed)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.NotificationKind != "" || len(env.notified) != 1 {
 		t.Fatalf("explicit replay should deliver and clear outbox: job=%+v notified=%v", got, env.notified)
 	}
@@ -381,13 +383,13 @@ func TestPublishTerminalStateAndNotificationAreAtomic(t *testing.T) {
 	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "admin", ""); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStagePublished || got.NotificationKind != publishNotificationPublished || got.NotificationState != publishNotificationStatePending {
 		t.Fatalf("published 与终态通知必须同存：stage=%q kind=%q state=%q", got.Stage, got.NotificationKind, got.NotificationState)
 	}
 	env.pipeline.notify = func(context.Context, string) error { return nil }
 	env.pipeline.dispatchPublishNotification(job.ID)
-	got, _ = env.store.byID(job.ID)
+	got, _ = env.store.ByID(job.ID)
 	if got.Stage != publishStagePublished || got.NotificationKind != "" {
 		t.Fatalf("补发只清 outbox，不得回退终态：stage=%q kind=%q", got.Stage, got.NotificationKind)
 	}

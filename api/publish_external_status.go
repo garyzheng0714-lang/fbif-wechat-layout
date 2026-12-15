@@ -3,7 +3,12 @@ package main
 // publish_external_status.go — 外发每个平台现在怎样了：卡片、侧边栏（及其网页）、回调提示和监控都从这里取，
 // lane 走到哪一步、状态字、颜色和「还在跑」「上次失败」只在这里定。
 
-import "strings"
+import (
+	"strings"
+
+	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/plaintext"
+)
 
 // externalLanePhase 一条 lane 走到哪一步。lane 上存的状态字只在 externalLanePhaseOf 认。
 type externalLanePhase int
@@ -87,7 +92,7 @@ func externalPlatformStatus(job publishJob, target externalAccount) externalPlat
 	if ok {
 		switch {
 		case lane.State == publishExternalLaneManual:
-			return externalPlatformState{URL: reviewCardSafeURL(lane.URL), Title: strings.TrimSpace(lane.Title), Status: "人工已发", Tone: "green"}
+			return externalPlatformState{URL: feishucard.SafeURL(lane.URL), Title: strings.TrimSpace(lane.Title), Status: "人工已发", Tone: "green"}
 		case lane.Driver == externalDriverRobot:
 			state := robotLaneStatus(lane, platformForAccount(target))
 			if at, ok := externalLaneNextAutoRetry(lane, target, externalCardNow()); ok {
@@ -109,7 +114,7 @@ func externalPlatformStatus(job publishJob, target externalAccount) externalPlat
 
 // robotLaneStatus 经分发服务的平台现在的状态。
 func robotLaneStatus(lane publishExternalLane, profile distributionPlatform) externalPlatformState {
-	state := externalPlatformState{URL: reviewCardSafeURL(lane.URL), Title: strings.TrimSpace(lane.Title)}
+	state := externalPlatformState{URL: feishucard.SafeURL(lane.URL), Title: strings.TrimSpace(lane.Title)}
 	switch externalLanePhaseOf(lane.State) {
 	case lanePhaseSucceeded:
 		state.Status, state.Tone = "已发布", "green"
@@ -132,28 +137,28 @@ func robotLaneStatus(lane publishExternalLane, profile distributionPlatform) ext
 		state.ManageURL = profile.ManageURL
 	case lanePhaseRejected:
 		state.Status, state.Tone = "未通过", "red"
-		state.Reason = firstNonEmpty(lane.Error, "平台没给原因")
+		state.Reason = plaintext.FirstNonEmpty(lane.Error, "平台没给原因")
 		state.ManageURL = profile.ManageURL
 	case lanePhaseDraftSaved:
 		state.Status, state.Tone = "未发布", "orange"
-		state.Reason = firstNonEmpty(lane.Error, "只存了草稿，没有发布")
-		state.DraftURL = reviewCardSafeURL(lane.DraftURL)
+		state.Reason = plaintext.FirstNonEmpty(lane.Error, "只存了草稿，没有发布")
+		state.DraftURL = feishucard.SafeURL(lane.DraftURL)
 		if state.DraftURL == "" {
 			state.ManageURL = profile.ManageURL
 		}
 	case lanePhaseReconcile:
 		state.Status, state.Tone = "待核对", "orange"
-		state.Reason = firstNonEmpty(lane.Error, "结果未确认，系统按同一个幂等键向分发工具核对，不会重复存稿")
+		state.Reason = plaintext.FirstNonEmpty(lane.Error, "结果未确认，系统按同一个幂等键向分发工具核对，不会重复存稿")
 		if externalLaneDraftSaved(lane) && state.URL == "" {
 			state.ManageURL = profile.ManageURL
 		}
 	default:
 		state.Status, state.Tone, state.Failed = "失败", "red", true
-		state.Reason = firstNonEmpty(externalLaneFailureReason(lane), "分发工具没同步成")
+		state.Reason = plaintext.FirstNonEmpty(externalLaneFailureReason(lane), "分发工具没同步成")
 		state.Syncable = externalLaneCanSafeRetry(lane)
 		state.Editable = externalLaneEditable(lane)
 		if externalLaneDraftSaved(lane) {
-			state.DraftURL = reviewCardSafeURL(lane.DraftURL)
+			state.DraftURL = feishucard.SafeURL(lane.DraftURL)
 		}
 	}
 	return state
@@ -161,7 +166,7 @@ func robotLaneStatus(lane publishExternalLane, profile distributionPlatform) ext
 
 // legacyLaneStatus 云梭（2026-10-24 下线）留下的旧 lane，只显示；失败的可以重新同步。
 func legacyLaneStatus(lane publishExternalLane, profile distributionPlatform) externalPlatformState {
-	state := externalPlatformState{URL: reviewCardSafeURL(lane.URL), Title: strings.TrimSpace(lane.Title)}
+	state := externalPlatformState{URL: feishucard.SafeURL(lane.URL), Title: strings.TrimSpace(lane.Title)}
 	switch externalLanePhaseOf(lane.State) {
 	case lanePhaseSucceeded:
 		state.Status, state.Tone = "已发布", "green"

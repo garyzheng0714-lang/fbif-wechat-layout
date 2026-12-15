@@ -10,6 +10,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 func opsEnv(t *testing.T) {
@@ -39,7 +42,7 @@ func opsReprintEnv(t *testing.T, level string) *publishTestEnv {
 	env.pipeline.enrich = func(context.Context, publishJob) (publishEnrichment, error) {
 		return parseEnrichmentJSON(`{"source_name":""}`, nil)
 	}
-	env.pipeline.assessRisk = func(context.Context, publishJob) (publishRiskAssessment, error) {
+	env.pipeline.assessRisk = func(context.Context, publishJob) (riskcheck.Assessment, error) {
 		return opsTestRisk(level), nil
 	}
 	env.pipeline.notifyCardWithID = func(context.Context, map[string]any) (string, error) { return "om_test", nil }
@@ -73,7 +76,7 @@ func TestOpsReprintSourceAtReview(t *testing.T) {
 			if tc.name != "同时缺责任编辑" {
 				t.Setenv("REPRINT_AUTO_EDITOR_TEST", "测试编辑")
 			}
-			env := opsReprintEnv(t, publishRiskPass)
+			env := opsReprintEnv(t, riskcheck.LevelPass)
 			env.ft.forbidPublish = tc.problem != ""
 			env.pipeline.fetch = func(_ context.Context, url string) (publishFetchedArticle, error) {
 				return publishFetchedArticle{Title: "报道", SourceName: "示例周刊", RepostedFrom: tc.repost,
@@ -121,7 +124,7 @@ func TestOpsReprintSourceAtReview(t *testing.T) {
 
 func TestOpsReprintSourceOnBothSitesAndBeforeRelease(t *testing.T) {
 	opsEnv(t)
-	env := opsReprintEnv(t, publishRiskPass)
+	env := opsReprintEnv(t, riskcheck.LevelPass)
 	for _, site := range []string{foodTalksSiteMain, foodTalksSiteTest} {
 		suffix := "_TEST"
 		if site == foodTalksSiteMain {
@@ -133,7 +136,7 @@ func TestOpsReprintSourceOnBothSitesAndBeforeRelease(t *testing.T) {
 		stamp := now.UTC().Format(time.RFC3339)
 		j, _, err := env.store.createSeeded("example", "https://example.com/news", func(cur *publishJob) {
 			cur.Flow, cur.FoodTalksSite, cur.SourceName = publishFlowAutoReprint, site, "示例报"
-			cur.RiskLevel, cur.Stage, cur.ContentSource = publishRiskPass, publishStageEnriching, publishContentWebFetch
+			cur.RiskLevel, cur.Stage, cur.ContentSource = riskcheck.LevelPass, publishStageEnriching, publishContentWebFetch
 			cur.CreatedAt = stamp
 		})
 		if err != nil {
@@ -177,7 +180,7 @@ func TestOpsReprintSourceReset(t *testing.T) {
 		t.Run(action, func(t *testing.T) {
 			opsEnv(t)
 			t.Setenv("REPRINT_AUTO_EDITOR_TEST", "测试编辑")
-			env := opsReprintEnv(t, publishRiskPass)
+			env := opsReprintEnv(t, riskcheck.LevelPass)
 			j := opsSubmitReprint(t, env)
 			if !j.ReprintSourceChecked || j.Stage != publishStageAwaitingReview {
 				t.Fatal("测试稿没有记下出处确认")
@@ -196,7 +199,7 @@ func TestOpsReprintSourceReset(t *testing.T) {
 				applyPublishContentSeed(&j, newPublishContentSeed(publishContentWebFetch, "新稿", "示例报", "", testPublishBlocksJSON, ""))
 			case "规则兜底":
 				env.pipeline.enrich = nil
-				j, err = env.store.update(j.ID, func(j *publishJob) { j.Stage = publishStageEnriching; j.FailedStage = ""; j.Error = "" })
+				j, err = env.store.Update(j.ID, func(j *publishJob) { j.Stage = publishStageEnriching; j.FailedStage = ""; j.Error = "" })
 				if err == nil {
 					err = env.pipeline.stageEnrich(ctx, j)
 					j = mustJob(t, env, j.ID)
@@ -209,7 +212,7 @@ func TestOpsReprintSourceReset(t *testing.T) {
 				j = mustJob(t, env, j.ID)
 				seedSourceResyncLiveNews(t, env, j, "")
 				// 取已记过站上正文指纹的稿。站上的稿子多了责任编辑，和排版时的正文不同。
-				j, err = env.store.update(j.ID, func(cur *publishJob) {
+				j, err = env.store.Update(j.ID, func(cur *publishJob) {
 					cur.SiteContentHash = publishRenderOutputHash(env.ft.lastPut.Content)
 				})
 				if err != nil {
@@ -233,7 +236,7 @@ func opsSubmitReprint(t *testing.T, env *publishTestEnv) publishJob {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("建单失败 %s", rec.Body.String())
 	}
-	j, err := env.store.byID(decodeSiteSyncJob(t, rec.Body.Bytes()).ID)
+	j, err := env.store.ByID(decodeSiteSyncJob(t, rec.Body.Bytes()).ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +298,7 @@ func TestOpsReprintAutomaticToFakeTestSite(t *testing.T) {
 	opsEnv(t)
 	t.Setenv("REPRINT_AUTO_PUBLISH_TEST", "1")
 	t.Setenv("REPRINT_AUTO_EDITOR_TEST", "FBIF 媒体部")
-	env := opsReprintEnv(t, publishRiskPass)
+	env := opsReprintEnv(t, riskcheck.LevelPass)
 	env.ft.forbidPublish = false
 	j := opsSubmitReprint(t, env)
 	if !j.AutoPublished || j.Stage != publishStagePublished || j.ReviewedBy != publishAutoPublishActor || j.ReviewedByName != "FBIF 媒体部" || len(j.History) != 1 || j.History[0].By != publishAutoPublishActor || !strings.Contains(env.ft.lastPut.Content, "责任编辑：FBIF 媒体部") {
@@ -313,7 +316,7 @@ func TestOpsReprintAutomaticToFakeTestSite(t *testing.T) {
 	if _, err := env.pipeline.requestUnpublish(j.ID, "ou_reviewer", publishLifecycleCardVersion(j), "other"); err != nil {
 		t.Fatal(err)
 	}
-	off, _ := env.store.byID(j.ID)
+	off, _ := env.store.ByID(j.ID)
 	if off.Stage != publishStageOffline || off.UnpublishReason != "other" || off.UnpublishedBy != "ou_reviewer" || off.UnpublishedAt == "" {
 		t.Fatalf("转载下线失败 %s %s %+v", off.Stage, off.Error, off.opsRecord)
 	}
@@ -325,7 +328,7 @@ func TestOpsReprintUnpublishWithoutDeadline(t *testing.T) {
 			opsEnv(t)
 			t.Setenv("REPRINT_AUTO_PUBLISH_TEST", "1")
 			t.Setenv("REPRINT_AUTO_EDITOR_TEST", "FBIF 媒体部")
-			env := opsReprintEnv(t, publishRiskPass)
+			env := opsReprintEnv(t, riskcheck.LevelPass)
 			env.ft.forbidPublish = false
 			j := opsSubmitReprint(t, env)
 			if !j.AutoPublished || !j.UnpublishPolicySet || j.UnpublishWindowHours != -1 || j.UnpublishWindowUntil != "" {
@@ -362,7 +365,7 @@ func TestOpsReprintUnpublishWithoutDeadline(t *testing.T) {
 			if out := click("fact_error"); out.toastType != "success" {
 				t.Fatalf("有效下线被拒绝：%+v", out)
 			}
-			off, err := env.store.byID(j.ID)
+			off, err := env.store.ByID(j.ID)
 			if err != nil || off.Stage != publishStageOffline || off.UnpublishReason != "fact_error" || off.UnpublishedBy != "ou_reviewer" || off.UnpublishedAt == "" || len(env.ft.updateStatuses) != 2 || env.ft.updateStatuses[1] != foodTalksPublishStatusOffline {
 				t.Fatalf("实际下线或审计不对：%v %s %+v %v", err, off.Stage, off.opsRecord, env.ft.updateStatuses)
 			}
@@ -373,7 +376,7 @@ func TestOpsReprintUnpublishWithoutDeadline(t *testing.T) {
 func agePublishedJob(t *testing.T, env *publishTestEnv, id int64, age time.Duration) publishJob {
 	t.Helper()
 	published := time.Now().UTC().Add(-age)
-	job, err := env.store.update(id, func(j *publishJob) {
+	job, err := env.store.Update(id, func(j *publishJob) {
 		j.PublishedAt = published.Format(time.RFC3339)
 		j.UnpublishWindowUntil = publishWindowUntil(published, j.UnpublishWindowHours)
 	})
@@ -390,7 +393,7 @@ func TestOpsHumanReprintAndArticleStillExpire(t *testing.T) {
 			var env *publishTestEnv
 			var j publishJob
 			if kind == "人工转载" {
-				env = opsReprintEnv(t, publishRiskPass)
+				env = opsReprintEnv(t, riskcheck.LevelPass)
 				j = opsSubmitReprint(t, env)
 			} else {
 				env = newPublishTestEnv(t)
@@ -439,14 +442,14 @@ func TestOpsMissingEnvironmentKeepsHumanReview(t *testing.T) {
 	j := opsSubmitFlash(t, env, flashStageAwaitingReview)
 	j0 := j
 	j0.opsRecord = opsRecord{}
-	if j.AutoIntake || len(env.site.created) != 0 || j.ReviewedBy != "" || reviewCardFingerprint(env.p.card(j)) != reviewCardFingerprint(env.p.card(j0)) {
+	if j.AutoIntake || len(env.site.created) != 0 || j.ReviewedBy != "" || feishucard.Fingerprint(env.p.card(j)) != feishucard.Fingerprint(env.p.card(j0)) {
 		t.Fatal("开关关着改变了快讯")
 	}
-	penv := opsReprintEnv(t, publishRiskPass)
+	penv := opsReprintEnv(t, riskcheck.LevelPass)
 	p := opsSubmitReprint(t, penv)
 	p0 := p
 	p0.opsRecord = opsRecord{}
-	if p.Stage != publishStageAwaitingReview || p.AutoIntake || p.AutoPublishEligible || p.ReviewedBy != "" || reviewCardFingerprint(buildReviewBatchCard([]publishJob{p})) != reviewCardFingerprint(buildReviewBatchCard([]publishJob{p0})) {
+	if p.Stage != publishStageAwaitingReview || p.AutoIntake || p.AutoPublishEligible || p.ReviewedBy != "" || feishucard.Fingerprint(buildReviewBatchCard([]publishJob{p})) != feishucard.Fingerprint(buildReviewBatchCard([]publishJob{p0})) {
 		t.Fatal("开关关着改变了转载")
 	}
 }
@@ -487,12 +490,12 @@ func TestOpsReviewAndConfiguration(t *testing.T) {
 	}{
 		{reviewPass, func(e *reviewEvidence) {}}, {reviewHold, func(e *reviewEvidence) { e.created = now.Add(-24*time.Hour - time.Second).Format(time.RFC3339) }},
 		{reviewHold, func(e *reviewEvidence) { e.created = "bad" }}, {reviewHold, func(e *reviewEvidence) { e.created = now.Add(time.Second).Format(time.RFC3339) }},
-		{reviewHold, func(e *reviewEvidence) { e.retried = true }}, {reviewHold, func(e *reviewEvidence) { e.risk = publishRiskWarning }},
-		{reviewHold, func(e *reviewEvidence) { e.risk = "" }}, {reviewBlock, func(e *reviewEvidence) { e.risk = publishRiskBlock }},
+		{reviewHold, func(e *reviewEvidence) { e.retried = true }}, {reviewHold, func(e *reviewEvidence) { e.risk = riskcheck.LevelWarning }},
+		{reviewHold, func(e *reviewEvidence) { e.risk = "" }}, {reviewBlock, func(e *reviewEvidence) { e.risk = riskcheck.LevelBlock }},
 		{reviewHold, func(e *reviewEvidence) { e.first = false }}, {reviewHold, func(e *reviewEvidence) { e.lookupErr = errors.New("down") }},
 		{reviewBlock, func(e *reviewEvidence) { e.duplicate = siteMatch{"同一事件", "https://example.com/1"} }},
 	} {
-		ev := reviewEvidence{first: true, risk: publishRiskPass, created: now.Add(-24 * time.Hour).Format(time.RFC3339)}
+		ev := reviewEvidence{first: true, risk: riskcheck.LevelPass, created: now.Add(-24 * time.Hour).Format(time.RFC3339)}
 		tc.mod(&ev)
 		got := ev.grade(now)
 		if got.MachineReview != tc.grade || got.MachineReviewReason == "" {
@@ -501,10 +504,10 @@ func TestOpsReviewAndConfiguration(t *testing.T) {
 	}
 }
 
-func opsTestRisk(level string) publishRiskAssessment {
-	r := publishRiskAssessment{Level: level, Headline: "检查完成"}
-	if level != publishRiskPass {
-		r.Items = []publishRiskItem{{Level: level, Category: publishRiskCategoryCompliance, Evidence: "证据", Reason: "有风险"}}
+func opsTestRisk(level string) riskcheck.Assessment {
+	r := riskcheck.Assessment{Level: level, Headline: "检查完成"}
+	if level != riskcheck.LevelPass {
+		r.Items = []riskcheck.Item{{Level: level, Category: riskcheck.CategoryCompliance, Evidence: "证据", Reason: "有风险"}}
 	}
 	return r
 }

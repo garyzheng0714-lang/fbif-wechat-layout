@@ -1,4 +1,6 @@
-package main
+// Package outbound 对外发请求的安全边界：只连公网地址、每跳重定向重查、回包限大小，
+// 以及 Standard Webhooks 签名的 POST。
+package outbound
 
 import (
 	"context"
@@ -14,11 +16,13 @@ import (
 )
 
 var (
-	errUnsafeOutboundTarget     = errors.New("unsafe outbound target")
-	errOutboundResponseTooLarge = errors.New("outbound response too large")
+	errUnsafeOutboundTarget = errors.New("unsafe outbound target")
+	// ErrResponseTooLarge 回包超过 ReadBounded 给的上限。
+	ErrResponseTooLarge = errors.New("outbound response too large")
 )
 
-type outboundURLPolicyFunc func(*url.URL) error
+// URLPolicy 判断一个地址能不能连，每一跳重定向都要再判一次。
+type URLPolicy func(*url.URL) error
 
 type outboundIPResolver interface {
 	LookupNetIP(context.Context, string, string) ([]netip.Addr, error)
@@ -29,6 +33,11 @@ type outboundDialer interface {
 }
 
 const maxOutboundRedirects = 3
+
+// MaxPageBytes 一个网页或一份接口回包最多读多少（文章抓取、「更多文章」元数据、FoodTalks、渲染服务共用）。
+// 公众号文章页光内联脚本就约 4.8 MB（2026-10-10 实测），正文稍长整页就过 5 MB
+// （hAjWhCtac9CLCgpeLx84-g 冰雪时光对话稿 5.9 MB）。
+const MaxPageBytes = 16 << 20
 
 var blockedOutboundPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
@@ -57,27 +66,29 @@ var blockedOutboundPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("ff00::/8"),
 }
 
-func parsePublicWebURL(raw string) (*url.URL, error) {
+// ParsePublicWebURL 解析并核验公网 http(s) 地址，不安全的报错。
+func ParsePublicWebURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
 		return nil, fmt.Errorf("%w: invalid URL", errUnsafeOutboundTarget)
 	}
-	if err := publicWebURLPolicy(u); err != nil {
+	if err := PublicWebURLPolicy(u); err != nil {
 		return nil, err
 	}
 	return u, nil
 }
 
-// publicMediaURL 规范化后的公网 http(s) 地址；解析不了或不安全返回空串。
-func publicMediaURL(raw string) string {
-	u, err := parsePublicWebURL(raw)
+// PublicMediaURL 规范化后的公网 http(s) 地址；解析不了或不安全返回空串。
+func PublicMediaURL(raw string) string {
+	u, err := ParsePublicWebURL(raw)
 	if err != nil {
 		return ""
 	}
 	return u.String()
 }
 
-func publicWebURLPolicy(u *url.URL) error {
+// PublicWebURLPolicy 只放行 http(s) 公网主机，内网、回环、保留地址一律拒。
+func PublicWebURLPolicy(u *url.URL) error {
 	if u == nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.Opaque != "" {
 		return fmt.Errorf("%w: only absolute HTTP(S) URLs are allowed", errUnsafeOutboundTarget)
 	}
@@ -135,8 +146,9 @@ var hostAllowlistCDN = []string{
 	"mp.weixin.qq.com",
 }
 
-func imageProxyURLPolicy(u *url.URL) error {
-	if err := publicWebURLPolicy(u); err != nil {
+// ImageProxyURLPolicy 在公网规则之上只放行公众号图床。
+func ImageProxyURLPolicy(u *url.URL) error {
+	if err := PublicWebURLPolicy(u); err != nil {
 		return err
 	}
 	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
@@ -185,7 +197,7 @@ func safeDialContext(resolver outboundIPResolver, dialer outboundDialer) func(co
 	}
 }
 
-func outboundRedirectPolicy(policy outboundURLPolicyFunc) func(*http.Request, []*http.Request) error {
+func outboundRedirectPolicy(policy URLPolicy) func(*http.Request, []*http.Request) error {
 	return func(req *http.Request, via []*http.Request) error {
 		if len(via) >= maxOutboundRedirects {
 			return errors.New("too many redirects")
@@ -197,7 +209,8 @@ func outboundRedirectPolicy(policy outboundURLPolicyFunc) func(*http.Request, []
 	}
 }
 
-func newOutboundHTTPClient(timeout time.Duration, policy outboundURLPolicyFunc) *http.Client {
+// NewClient 连接时再查一次 IP 的 HTTP 客户端，不走进程代理，重定向按 policy 逐跳核验。
+func NewClient(timeout time.Duration, policy URLPolicy) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	// A process-wide HTTP proxy would resolve the attacker-controlled target
 	// outside this transport and bypass the connect-time IP check.
@@ -216,21 +229,23 @@ func newOutboundHTTPClient(timeout time.Duration, policy outboundURLPolicyFunc) 
 	}
 }
 
-func doOutboundRequest(client *http.Client, req *http.Request, policy outboundURLPolicyFunc) (*http.Response, error) {
+// Do 先按 policy 核验请求地址再发。
+func Do(client *http.Client, req *http.Request, policy URLPolicy) (*http.Response, error) {
 	if err := policy(req.URL); err != nil {
 		return nil, err
 	}
 	return client.Do(req)
 }
 
-func readBoundedBody(r io.Reader, maxBytes int64) ([]byte, error) {
+// ReadBounded 最多读 maxBytes，超了返回 ErrResponseTooLarge。
+func ReadBounded(r io.Reader, maxBytes int64) ([]byte, error) {
 	limited := &io.LimitedReader{R: r, N: maxBytes + 1}
 	body, err := io.ReadAll(limited)
 	if err != nil {
 		return nil, err
 	}
 	if int64(len(body)) > maxBytes {
-		return nil, errOutboundResponseTooLarge
+		return nil, ErrResponseTooLarge
 	}
 	return body, nil
 }

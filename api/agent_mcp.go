@@ -29,7 +29,9 @@ import (
 	"sync"
 	"time"
 
+	"fbif-wechat-layout/api/internal/durable"
 	"fbif-wechat-layout/api/internal/mcpauth"
+	"fbif-wechat-layout/api/internal/plaintext"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -615,7 +617,7 @@ func (h *agentHub) toolCheck(ctx context.Context, req *mcp.CallToolRequest, in a
 	case articleCheckDone:
 		out.Next = "把 fixes、issues 告诉用户；用户打开 editor_url，在左边「AI 校对」卡上点「改正」，预览和复制都跟着改"
 	case articleCheckFailed:
-		out.Error = firstNonEmpty(view.Error, "校对没完成")
+		out.Error = plaintext.FirstNonEmpty(view.Error, "校对没完成")
 		out.Next = "过一会儿再调 check_article 重查"
 	case articleCheckOff:
 		out.Next = "这个环境没接校对模型，查不了"
@@ -929,7 +931,7 @@ func (s *agentRecordStore) save(rec agentRecord, file []byte) error {
 	defer s.mu.Unlock()
 	s.gcLocked()
 	if rec.Kind == agentKindWord {
-		if err := writeFileAtomic(s.filePath(rec.ID), file); err != nil {
+		if err := durable.WriteFileAtomic(s.filePath(rec.ID), file); err != nil {
 			return err
 		}
 	}
@@ -937,7 +939,7 @@ func (s *agentRecordStore) save(rec agentRecord, file []byte) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(s.jsonPath(rec.ID), raw)
+	return durable.WriteFileAtomic(s.jsonPath(rec.ID), raw)
 }
 
 func (s *agentRecordStore) update(id string, fn func(*agentRecord)) error {
@@ -955,7 +957,7 @@ func (s *agentRecordStore) update(id string, fn func(*agentRecord)) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(s.jsonPath(id), raw)
+	return durable.WriteFileAtomic(s.jsonPath(id), raw)
 }
 
 func (s *agentRecordStore) load(id string) (agentRecord, bool, error) {

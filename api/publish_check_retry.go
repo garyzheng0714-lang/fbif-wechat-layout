@@ -7,6 +7,8 @@ import (
 	"log"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 // 只在查重、回读草稿的只读调用处标记。重复命中、审核不通过和写入结果不确定均不带这个标记。
@@ -59,12 +61,12 @@ func (p *publishPipeline) schedulePublishCheck(job publishJob, cause error) bool
 	}
 	delay := publishStageRetryDelays[min(job.StageRetries, len(publishStageRetryDelays)-1)]
 	at := pipelineNow(p).Add(delay).UTC().Format(time.RFC3339Nano)
-	waiting, swapped, err := p.store.updateIf(job.ID, func(cur publishJob) bool {
+	waiting, swapped, err := p.store.UpdateIf(job.ID, func(cur publishJob) bool {
 		return job.publicizeAttempt().matches(cur) && validPersistedPublishApproval(cur) && publishStagingTargetMismatch(cur) == nil
 	}, func(cur *publishJob) {
 		cur.StageRetries++
 		cur.CheckRetryAt = at
-		cur.Error = fmt.Sprintf("发布前核对没完成，%s后自动再试（第 %d 次）：%s", publishRetryDelayText(delay), cur.StageRetries, truncateRunes(cause.Error(), 320))
+		cur.Error = fmt.Sprintf("发布前核对没完成，%s后自动再试（第 %d 次）：%s", publishRetryDelayText(delay), cur.StageRetries, plaintext.TruncateRunes(cause.Error(), 320))
 	})
 	if err != nil {
 		log.Printf("publish: job %d 保存查重重试失败: %v", job.ID, err)
@@ -86,7 +88,7 @@ func (p *publishPipeline) resumePublishCheck(waiting publicizeAttempt) {
 		if publishWorkersPaused() {
 			return
 		}
-		_, ok, err := p.store.updateIf(waiting.id, waiting.matches, func(cur *publishJob) { cur.CheckRetryAt = "" })
+		_, ok, err := p.store.UpdateIf(waiting.id, waiting.matches, func(cur *publishJob) { cur.CheckRetryAt = "" })
 		if err != nil {
 			log.Printf("publish: job %d 认领查重重试失败: %v", waiting.id, err)
 			return

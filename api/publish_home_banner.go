@@ -23,6 +23,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"fbif-wechat-layout/api/internal/beijing"
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 const (
@@ -90,12 +93,12 @@ func homeBannerHeadlineDay(job publishJob) (string, bool) {
 }
 
 func homeBannerDayOf(t time.Time) string {
-	return t.In(beijing).Format("2006-01-02")
+	return t.In(beijing.Zone).Format("2006-01-02")
 }
 
 // homeBannerDayEnd 北京时间那天的 24 点。
 func homeBannerDayEnd(day string) time.Time {
-	start, err := time.ParseInLocation("2006-01-02", day, beijing)
+	start, err := time.ParseInLocation("2006-01-02", day, beijing.Zone)
 	if err != nil {
 		return time.Time{}
 	}
@@ -143,7 +146,7 @@ func (p *publishPipeline) requestHomeBanner(jobID int64) (publishJob, error) {
 	}
 	now := pipelineNow(p)
 	var reason error
-	job, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
+	job, swapped, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		reason = nil
 		if _, ok := homeBannerHeadlineDay(current); !ok {
 			reason = errHomeBannerNotHeadline
@@ -181,7 +184,7 @@ func (p *publishPipeline) runHomeBanners() {
 	}
 	p.homeBannerMu.Lock()
 	defer p.homeBannerMu.Unlock()
-	jobs, err := p.store.all()
+	jobs, err := p.store.All()
 	if err != nil {
 		log.Printf("publish: 首页轮播图读取任务失败：%v", err)
 		return
@@ -201,7 +204,7 @@ func (p *publishPipeline) runHomeBanners() {
 		retryAt := p.advanceHomeBanner(ctx, job, jobs, now)
 		cancel()
 		wake = homeBannerEarlier(wake, retryAt)
-		if latest, err := p.store.all(); err == nil {
+		if latest, err := p.store.All(); err == nil {
 			jobs = latest
 			sort.SliceStable(jobs, func(i, j int) bool { return jobs[i].ID < jobs[j].ID })
 		}
@@ -374,7 +377,7 @@ func keepHomeBannersAt(ctx context.Context, ft foodTalksBannerAPI, bannerID int6
 
 // saveHomeBanner 改这篇还没结案的轮播图记录；交回改没改上。
 func (p *publishPipeline) saveHomeBanner(jobID int64, mutate func(*publishHomeBanner)) bool {
-	_, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
+	_, swapped, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		return current.HomeBanner.open()
 	}, func(j *publishJob) { mutate(&j.HomeBanner) })
 	if err != nil {
@@ -387,7 +390,7 @@ func (p *publishPipeline) saveHomeBanner(jobID int64, mutate func(*publishHomeBa
 func (p *publishPipeline) finishHomeBanner(jobID int64, state, note string, now time.Time) {
 	p.saveHomeBanner(jobID, func(b *publishHomeBanner) {
 		b.State = state
-		b.Note = firstNonEmpty(note, b.Note)
+		b.Note = plaintext.FirstNonEmpty(note, b.Note)
 		b.NextAt = ""
 		b.FinishedAt = now.UTC().Format(time.RFC3339)
 		if state == homeBannerDone || state == homeBannerSkipped {
@@ -406,7 +409,7 @@ func (p *publishPipeline) failHomeBanner(jobID int64, cause error, now time.Time
 	p.saveHomeBanner(jobID, func(b *publishHomeBanner) {
 		b.Failures++
 		b.Error = cause.Error()
-		delay := lineBackoff.homeBanner.after(b.Failures - 1) // 最后一档一直用到期限
+		delay := lineBackoff.homeBanner.After(b.Failures - 1) // 最后一档一直用到期限
 		next = now.Add(delay)
 		b.NextAt = next.UTC().Format(time.RFC3339)
 	})

@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"fbif-wechat-layout/api/internal/outbound"
 )
 
 type docCacheEntry struct {
@@ -314,7 +316,7 @@ func stripImagesFromDocxWithProgress(ctx context.Context, docxBytes []byte) ([]b
 			if err != nil {
 				return nil, fmt.Errorf("read %s: %w", f.Name, err)
 			}
-			data, err := readBoundedBody(docxContextReader{ctx: ctx, reader: rc}, maxDocImageBytes)
+			data, err := outbound.ReadBounded(docxContextReader{ctx: ctx, reader: rc}, maxDocImageBytes)
 			closeErr := rc.Close()
 			if err != nil {
 				return nil, fmt.Errorf("read %s: %w", f.Name, err)
@@ -399,7 +401,7 @@ func suspiciousZipExpansion(f *zip.File, maxRatio uint64) bool {
 
 func copyBounded(dst io.Writer, src io.Reader, maxBytes int64) (int64, error) {
 	if maxBytes < 0 {
-		return 0, errOutboundResponseTooLarge
+		return 0, outbound.ErrResponseTooLarge
 	}
 	limited := &io.LimitedReader{R: src, N: maxBytes + 1}
 	written, err := io.Copy(dst, limited)
@@ -407,7 +409,7 @@ func copyBounded(dst io.Writer, src io.Reader, maxBytes int64) (int64, error) {
 		return written, err
 	}
 	if written > maxBytes {
-		return written, errOutboundResponseTooLarge
+		return written, outbound.ErrResponseTooLarge
 	}
 	return written, nil
 }

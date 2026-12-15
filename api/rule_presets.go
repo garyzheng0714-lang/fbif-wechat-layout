@@ -14,6 +14,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"fbif-wechat-layout/api/internal/durable"
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 const defaultRulePresetID = "default"
@@ -362,7 +365,7 @@ func normalizeRuleStoreDocument(doc ruleStoreDocumentV2) ruleStoreDocumentV2 {
 	}
 	normalizedRules := make(map[string]ruleDefinition, len(doc.Rules)+1)
 	for id, rule := range doc.Rules {
-		rule.ID = sanitizeRulePresetID(firstNonEmpty(rule.ID, id))
+		rule.ID = sanitizeRulePresetID(plaintext.FirstNonEmpty(rule.ID, id))
 		if rule.ID == "" {
 			continue
 		}
@@ -614,7 +617,7 @@ func (s *rulePresetStore) writeStoreLocked(doc ruleStoreDocumentV2) error {
 	shadow := legacyDocumentFromStore(doc)
 	doc.ActiveID = shadow.ActiveID
 	doc.Presets = shadow.Presets
-	return writeDurableJSON(s.path, ".rule-presets-*.json", doc)
+	return durable.WriteJSON(s.path, ".rule-presets-*.json", doc)
 }
 
 func (s *rulePresetStore) list() (rulePresetDocument, error) {
@@ -1086,7 +1089,7 @@ func migrateLegacyRuleBaselines(doc *ruleStoreDocumentV2) {
 	// 绑定修订号，不能把损坏的 v3 文档重新当成可推断的旧库。
 	if doc.SchemaVersion < 3 {
 		for id, rule := range doc.Rules {
-			ruleID := sanitizeRulePresetID(firstNonEmpty(rule.ID, id))
+			ruleID := sanitizeRulePresetID(plaintext.FirstNonEmpty(rule.ID, id))
 			baselineID := sanitizeRulePresetID(rule.BaselineID)
 			if baselineID == "" {
 				if isProtectedDefaultPreset(ruleID) {
@@ -1119,7 +1122,7 @@ func validateRuleBaselineID(baselineID string) error {
 
 func validateRuleStoreBaselines(doc ruleStoreDocumentV2) error {
 	for key, rule := range doc.Rules {
-		ruleID := sanitizeRulePresetID(firstNonEmpty(rule.ID, key))
+		ruleID := sanitizeRulePresetID(plaintext.FirstNonEmpty(rule.ID, key))
 		if err := validateRuleBaselineID(rule.BaselineID); err != nil {
 			return fmt.Errorf("规则 %q 的基线无效：%w", ruleID, err)
 		}

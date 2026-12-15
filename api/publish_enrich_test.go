@@ -108,7 +108,7 @@ func TestPublishEnrichingInjectsMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview {
 		t.Fatalf("stage = %q（error=%q），应停在 awaiting_review", got.Stage, got.Error)
 	}
@@ -202,7 +202,7 @@ func TestPublishRenderAlwaysStripsWechatTrailerForOwnAccount(t *testing.T) {
 	if gotRepost == nil || !*gotRepost {
 		t.Fatal("自家公众号进网站也必须按转载切尾（isRepost=true），原创只影响 CMS 来源类型")
 	}
-	got, err := env.store.byID(job.ID)
+	got, err := env.store.ByID(job.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestPublishRenderRejectsWechatTrailerLeak(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := env.store.byID(job.ID)
+	got, err := env.store.ByID(job.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +245,7 @@ func TestPublishEnrichFallbackOnAIFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview {
 		t.Fatalf("AI 失败不得 fail job，实际 stage=%q error=%q", got.Stage, got.Error)
 	}
@@ -282,7 +282,7 @@ func TestPublishEnrichKeyMissingFallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview {
 		t.Fatalf("缺 MIMO_API_KEY 不得 fail job，实际 stage=%q", got.Stage)
 	}
@@ -525,19 +525,6 @@ func TestBuildSiteNewsCreatesMissingSourceID(t *testing.T) {
 	}
 }
 
-// TestHTMLToPlainText 剥标签内核：块级标签转换行、实体解码、行首尾空白清理——
-// 它决定摘要兜底与模型输入的质量。
-func TestHTMLToPlainText(t *testing.T) {
-	in := `<p>第一段&amp;文字</p><div> 第二段 </div><img src="x"><h2>小标题</h2>`
-	want := "第一段&文字\n第二段\n小标题"
-	if got := htmlToPlainText(in); got != want {
-		t.Fatalf("htmlToPlainText = %q，应为 %q", got, want)
-	}
-	if got := truncateRunes("一二三四五", 3); got != "一二三" {
-		t.Fatalf("truncateRunes 按字符截断错误：%q", got)
-	}
-}
-
 // TestEnrichKeepsStructuredByline 结构化署名优先（M7 用户裁定「作者从公众号页面
 // 直接提取更准」）：fetching 从页面 meta/var author 直取的署名落在 job.Author，
 // enriching 的 AI 识别值**不得覆盖**它；只有页面未署名（byline 空）时 AI 才兜底。
@@ -553,7 +540,7 @@ func TestEnrichKeepsStructuredByline(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Author != "Mote莫特" {
 		t.Fatalf("结构化署名被 AI 覆盖：%q", got.Author)
 	}
@@ -813,7 +800,7 @@ func TestPublishFetchSeedsWechatCoverAsDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview {
 		t.Fatalf("stage = %q（error=%q）", got.Stage, got.Error)
 	}
@@ -836,7 +823,7 @@ func TestPublishMirrorNeverDefaultsCoverToFooterImage(t *testing.T) {
 			testPublishResolvedRule()), nil
 	}
 	job, _, _ := env.pipeline.submit(testPublishSourceURL)
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageFailed || got.FailedStage != publishStageMirroring {
 		t.Fatalf("只有页脚图时应在 mirroring 显式失败，实际 stage=%q failed=%q cover=%q", got.Stage, got.FailedStage, got.CoverURL)
 	}
@@ -857,7 +844,7 @@ func TestPublishMirrorDefaultCoverSkipsFooterImage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.CoverURL != ossURLFor("https://mmbiz.qpic.cn/a.jpg") {
 		t.Fatalf("默认封面应为原文第一张图，实际 %q（stage=%q error=%q）", got.CoverURL, got.Stage, got.Error)
 	}
@@ -879,7 +866,7 @@ func TestLegacyFooterCoverIsDiscarded(t *testing.T) {
 		t.Fatalf("submit: %v", err)
 	}
 	// 模拟旧任务回到 mirroring：成品带页脚名片，封面字段停在名片上。
-	legacy, err := env.store.update(submitted.ID, func(j *publishJob) {
+	legacy, err := env.store.Update(submitted.ID, func(j *publishJob) {
 		j.Stage = publishStageMirroring
 		j.ContentHTML = testPublishRenderedHTML + `<img src="https://mmbiz.qpic.cn/bobo-card.webp">`
 		j.CoverURL = "https://mmbiz.qpic.cn/bobo-card.webp"
@@ -891,7 +878,7 @@ func TestLegacyFooterCoverIsDiscarded(t *testing.T) {
 	if err := env.pipeline.stageMirror(context.Background(), legacy); err != nil {
 		t.Fatalf("stageMirror: %v", err)
 	}
-	mirrored, _ := env.store.byID(submitted.ID)
+	mirrored, _ := env.store.ByID(submitted.ID)
 	if mirrored.CoverURL != ossURLFor("https://mmbiz.qpic.cn/a.jpg") {
 		t.Fatalf("mirroring 应作废页脚名片封面并取原文首图，实际 %q", mirrored.CoverURL)
 	}

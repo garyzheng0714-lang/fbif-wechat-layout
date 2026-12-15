@@ -36,6 +36,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/plaintext"
+	"fbif-wechat-layout/api/internal/riskcheck"
+	"fbif-wechat-layout/api/internal/workerpool"
 )
 
 // sitePublishRulePackID 网站渠道默认排版规则包（registry 的 ft-default）。
@@ -186,8 +191,8 @@ type publishPipeline struct {
 	publicDir string
 	// workerPool 仅在生产入口显式启用。单元测试默认保留可注入的同步/异步
 	// spawn，避免每个测试 pipeline 都创建常驻 goroutine。
-	workerPool         *boundedWorkerPool
-	externalWorkerPool *boundedWorkerPool
+	workerPool         *workerpool.Pool
+	externalWorkerPool *workerpool.Pool
 	// 快讯这条线（flash_pipeline.go）：没开（FLASH_ENABLED）时 nil，入口回 503。
 	flash        *flashPipeline
 	staleReviews staleReviewCleanup
@@ -215,7 +220,7 @@ type publishPipeline struct {
 	enrich func(ctx context.Context, job publishJob) (publishEnrichment, error)
 	// assessRisk 发布前红线风险检查；失败降级 warning 并留痕，绝不把未检查当 pass，
 	// 也绝不修改 ContentHTML。
-	assessRisk func(ctx context.Context, job publishJob) (publishRiskAssessment, error)
+	assessRisk func(ctx context.Context, job publishJob) (riskcheck.Assessment, error)
 	// foodTalks 每次任务执行现构造（凭证 env-only 运行期可变；缺配置的错误落到具体任务上）
 	foodTalks func() (foodTalksAPI, error) // 正式站；按任务取用 p.siteAPI(job)
 	// testFoodTalks FoodTalks 测试站（foodtalks_site.go）。
@@ -258,17 +263,17 @@ type publishPipeline struct {
 // 队列满时 submit 会形成背压；任务本身已经持久化，进程退出期间未执行的任务
 // 会在下一次启动时由 recoverJobs 恢复。
 func (p *publishPipeline) enableBoundedWorkers(workerCount, queueCapacity int) {
-	pool := newBoundedWorkerPool(workerCount, queueCapacity)
-	externalPool := newBoundedWorkerPool(2, 32)
+	pool := workerpool.New(workerCount, queueCapacity)
+	externalPool := workerpool.New(2, 32)
 	p.workerPool = pool
 	p.externalWorkerPool = externalPool
 	p.spawn = func(f func()) {
-		if !pool.submit(f) {
+		if !pool.Submit(f) {
 			log.Printf("publish: worker pool 已停止，拒绝新的异步任务")
 		}
 	}
 	p.externalSpawn = func(f func()) {
-		if !externalPool.submit(f) {
+		if !externalPool.Submit(f) {
 			log.Printf("publish: external worker pool 已停止，拒绝新的外发任务")
 		}
 	}
@@ -276,12 +281,12 @@ func (p *publishPipeline) enableBoundedWorkers(workerCount, queueCapacity int) {
 
 func (p *publishPipeline) shutdownWorkers(ctx context.Context) error {
 	if p.externalWorkerPool != nil {
-		if err := p.externalWorkerPool.shutdown(ctx); err != nil {
+		if err := p.externalWorkerPool.Shutdown(ctx); err != nil {
 			return err
 		}
 	}
 	if p.workerPool != nil {
-		return p.workerPool.shutdown(ctx)
+		return p.workerPool.Shutdown(ctx)
 	}
 	return nil
 }
@@ -359,9 +364,9 @@ func newPublishPipeline(deps publishPipelineDeps) *publishPipeline {
 		return p
 	}
 	// 快讯（flash_pipeline.go）：中台 FLASH_ENABLED 开了才装，没开时入口回 503。
-	p.flash = newFlashPipelineFromEnv(p, deps.auth, store.path)
+	p.flash = newFlashPipelineFromEnv(p, deps.auth, store.Path)
 	// 客户投稿（contrib_line.go）：测试线、正式线各自中台下发了口令和回调钥匙才装，投稿系统专用入口各听本机一个端口。
-	p.contrib = installContribLines(p, store.path)
+	p.contrib = installContribLines(p, store.Path)
 	connectSiteCatalog(p)
 	p.spotchecks = newSpotcheckWorker(p, intervals.spotcheck)
 	p.enableBoundedWorkers(4, 128)
@@ -469,7 +474,7 @@ func fetchSiteArticleWithContext(ctx context.Context, rules *rulePresetStore, ar
 func (p *publishPipeline) runJob(jobID int64) {
 	ctx := context.Background()
 	for {
-		job, err := p.store.byID(jobID)
+		job, err := p.store.ByID(jobID)
 		if err != nil {
 			log.Printf("publish: load job %d failed: %v", jobID, err)
 			return
@@ -484,7 +489,7 @@ func (p *publishPipeline) runJob(jobID int64) {
 		var stageErr error
 		switch job.Stage {
 		case publishStageCreated:
-			_, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
+			_, swapped, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 				return current.Stage == publishStageCreated && current.ContentVersion == job.ContentVersion
 			}, func(current *publishJob) {
 				current.Stage = publishStageFetching
@@ -541,7 +546,7 @@ func (p *publishPipeline) runJob(jobID int64) {
 				if p.schedulePublishCheck(job, stageErr) {
 					return
 				}
-				failed, swapped, persistErr := p.store.updateIf(jobID, job.publicizeAttempt().matches, func(j *publishJob) {
+				failed, swapped, persistErr := p.store.UpdateIf(jobID, job.publicizeAttempt().matches, func(j *publishJob) {
 					j.Stage = publishStageFailed
 					j.FailedStage = publishStagePublicizing
 					j.Error = stageErr.Error()
@@ -568,7 +573,7 @@ func (p *publishPipeline) runJob(jobID int64) {
 				if job.Stage == publishStageRepublishing {
 					kind = publishNotificationRepublishFailed
 				}
-				failed, swapped, persistErr := p.store.updateIf(jobID, func(current publishJob) bool {
+				failed, swapped, persistErr := p.store.UpdateIf(jobID, func(current publishJob) bool {
 					return current.Stage == job.Stage &&
 						current.UnpublishIntentKey == "" && current.RepublishIntentKey == ""
 				}, func(j *publishJob) {
@@ -637,7 +642,7 @@ func (p *publishPipeline) stageFetch(ctx context.Context, job publishJob) error 
 				return fmt.Errorf("持久化文章规范身份失败: %w", claimErr)
 			}
 			if conflictingID > 0 {
-				_, swapped, markErr := p.store.updateIf(job.ID, func(current publishJob) bool {
+				_, swapped, markErr := p.store.UpdateIf(job.ID, func(current publishJob) bool {
 					return current.Stage == publishStageFetching && current.FoodTalksNewsID == 0
 				}, func(current *publishJob) {
 					current.Stage = publishStageSupersededDuplicate
@@ -659,8 +664,8 @@ func (p *publishPipeline) stageFetch(ctx context.Context, job publishJob) error 
 		return errors.New("未能从文章解析出标题：请确认链接是公众号文章页，或稍后重试")
 	}
 	seed := newPublishContentSeed(publishContentWebFetch, title, fetched.SourceName, fetched.Byline, fetched.BlocksJSON,
-		firstNonEmpty(job.CoverURL, fetched.CoverURL))
-	_, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
+		plaintext.FirstNonEmpty(job.CoverURL, fetched.CoverURL))
+	_, swapped, err := p.store.UpdateIf(job.ID, func(current publishJob) bool {
 		return current.Stage == publishStageFetching && current.ContentVersion == job.ContentVersion
 	}, func(current *publishJob) {
 		applyPublishContentSeed(current, seed)
@@ -744,7 +749,7 @@ func (p *publishPipeline) stageRender(ctx context.Context, job publishJob) error
 	if err != nil {
 		return err
 	}
-	_, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
+	_, swapped, err := p.store.UpdateIf(job.ID, func(current publishJob) bool {
 		return current.Stage == publishStageRendering && current.ContentVersion == job.ContentVersion
 	}, func(j *publishJob) {
 		j.ContentHTML = result.HTML
@@ -801,7 +806,7 @@ func (p *publishPipeline) stageMirror(ctx context.Context, job publishJob) error
 		// 成功的先落库（幂等锚点：即使后续失败，重试也不重传这批）。
 		saved: func(imageMap map[string]string) error {
 			mapJSON, _ := json.Marshal(imageMap)
-			_, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
+			_, swapped, err := p.store.UpdateIf(job.ID, func(current publishJob) bool {
 				return current.Stage == publishStageMirroring && current.ContentVersion == job.ContentVersion
 			}, func(j *publishJob) { j.ImageMap = string(mapJSON) })
 			if err != nil {
@@ -825,7 +830,7 @@ func (p *publishPipeline) stageMirror(ctx context.Context, job publishJob) error
 	if ossCover == "" {
 		return publishMirrorTransient("封面图转存结果缺失（%s）", cover)
 	}
-	_, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
+	_, swapped, err := p.store.UpdateIf(job.ID, func(current publishJob) bool {
 		return current.Stage == publishStageMirroring && current.ContentVersion == job.ContentVersion
 	}, func(j *publishJob) {
 		j.ContentHTML = finalHTML
@@ -861,7 +866,7 @@ func (p *publishPipeline) stageEnrich(ctx context.Context, job publishJob) error
 	tagged := job
 	tagged.Tags = result.Tags
 	linkedHTML, _ := p.applySiteCompanyLinks(ctx, tagged)
-	_, swapped, uerr := p.store.updateIf(job.ID, func(current publishJob) bool {
+	_, swapped, uerr := p.store.UpdateIf(job.ID, func(current publishJob) bool {
 		return current.Stage == publishStageEnriching && current.ContentVersion == job.ContentVersion
 	}, func(j *publishJob) {
 		// 与公众号保持一致（2026-10-07 用户裁定）：有公众号原封面就不让 AI 改选；
@@ -895,12 +900,19 @@ func (p *publishPipeline) stageEnrich(ctx context.Context, job publishJob) error
 	return uerr
 }
 
-// checkRisk 文章线查一篇的风险，查不成怎么办同快讯、投稿（riskOrFallback）。
-func (p *publishPipeline) checkRisk(ctx context.Context, job publishJob) publishRiskAssessment {
+// aiAssessPublishRisk 风险检查走 MiMo Pro（ai_models.go）：不看图，但它是公开前的
+// 高价值把关（2026-10-07 用户裁定 Pro 承担高价值任务）。返回的 Raw 仅在解析失败时供
+// fallback 留痕，成功结果不保存整段模型响应。
+func aiAssessPublishRisk(ctx context.Context, job publishJob) (riskcheck.Assessment, error) {
+	return aiAssessRiskText(ctx, job.Title, riskcheck.BodyText(job.ContentHTML), fmt.Sprintf("job %d", job.ID))
+}
+
+// checkRisk 文章线查一篇的风险，查不成怎么办同快讯、投稿（riskcheck.OrFallback）。
+func (p *publishPipeline) checkRisk(ctx context.Context, job publishJob) riskcheck.Assessment {
 	if p.assessRisk == nil {
-		return fallbackPublishRisk("", errors.New("风险审核未装配"))
+		return riskcheck.Fallback("", errors.New("风险审核未装配"))
 	}
-	return riskOrFallback(p.assessRisk(ctx, job))
+	return riskcheck.OrFallback(p.assessRisk(ctx, job))
 }
 
 // stageAssessRisk 产出发布风险提示并持久化。模型/解析失败统一 fallback warning，
@@ -912,11 +924,11 @@ func (p *publishPipeline) stageAssessRisk(ctx context.Context, job publishJob) e
 		nextStage = publishStageAwaitingReview
 	}
 	proofread := false
-	updated, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
+	updated, swapped, err := p.store.UpdateIf(job.ID, func(current publishJob) bool {
 		return current.Stage == job.Stage && current.ContentVersion == job.ContentVersion
 	}, func(j *publishJob) {
 		j.RiskLevel = result.Level
-		j.RiskItems = append([]publishRiskItem(nil), result.Items...)
+		j.RiskItems = append([]riskcheck.Item(nil), result.Items...)
 		j.RiskHeadline = result.Headline
 		j.RiskNotes = result.Notes
 		j.RiskRaw = result.Raw
@@ -954,7 +966,7 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 	if err := p.closeRecentSiteDuplicate(ctx, job); err != nil {
 		return err
 	}
-	frozen, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
+	frozen, swapped, err := p.store.UpdateIf(job.ID, func(current publishJob) bool {
 		return current.Stage == publishStageStaging && current.ContentVersion == job.ContentVersion
 	}, func(current *publishJob) {
 		freezePublishContent(current, p.now())
@@ -972,7 +984,7 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 	}
 	evidence, reject := job.flow().stageEvidence(ctx, p, job, ft)
 	if reject {
-		_, swapped, err := p.store.updateIf(job.ID, func(cur publishJob) bool {
+		_, swapped, err := p.store.UpdateIf(job.ID, func(cur publishJob) bool {
 			return cur.Stage == publishStageStaging && cur.ContentVersion == job.ContentVersion && cur.ContentFrozenVersion == job.ContentVersion && cur.FoodTalksNewsID == 0 && cur.RiskLevel == job.RiskLevel
 		}, func(cur *publishJob) {
 			cur.flow().gradeAtEntry(cur, evidence, pipelineNow(p))
@@ -1016,7 +1028,7 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 			return err
 		}
 		stagedTarget := foodTalksSiteTarget(job.FoodTalksSite)
-		updated, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
+		updated, swapped, err := p.store.UpdateIf(job.ID, func(current publishJob) bool {
 			return current.Stage == publishStageStaging && current.ContentVersion == job.ContentVersion &&
 				current.ContentFrozenVersion == job.ContentVersion
 		}, func(j *publishJob) {
@@ -1187,7 +1199,7 @@ func (p *publishPipeline) stagePublicize(ctx context.Context, job publishJob) er
 			j.PublicationActionAt = j.ReviewedAt
 		})
 	if err != nil {
-		// writeLocked 可能已 rename 成功但在目录 fsync 返错；不能把“可能已落意图”
+		// WriteLocked 可能已 rename 成功但在目录 fsync 返错；不能把“可能已落意图”
 		// 当成普通 failed 覆写。此时尚未外调，重启后 publicizing 可安全再 claim，
 		// publicizing_updating 则按不确定态人工核对。
 		return fmt.Errorf("%w：公开意图持久化结果不确定: %v", errPublicizeOutcomeUncertain, err)
@@ -1245,15 +1257,15 @@ func validPersistedPublishApproval(job publishJob) bool {
 	if validPublishedSourceResyncApproval(job) {
 		return true
 	}
-	riskAllows := publishRiskAllowsManualApprove(job.RiskLevel) ||
-		(job.ReviewForced && job.RiskLevel == publishRiskBlock)
+	riskAllows := riskcheck.AllowsManualApprove(job.RiskLevel) ||
+		(job.ReviewForced && job.RiskLevel == riskcheck.LevelBlock)
 	if job.ReviewAction != publishReviewApprove || strings.TrimSpace(job.ReviewedAt) == "" ||
 		!riskAllows || strings.TrimSpace(job.ApprovedRiskVersion) == "" ||
 		!publishContentVersionReadyForReview(job) {
 		return false
 	}
 	current := publishReviewCardVersion(job)
-	return cardTokenMatches(current, job.ApprovedRiskVersion)
+	return feishucard.TokenMatches(current, job.ApprovedRiskVersion)
 }
 
 // publishJobReview 审核结论（publishJob 内嵌，JSON 平铺），reviewWithRiskVersion 写。
@@ -1277,11 +1289,11 @@ type publishJobReview struct {
 // 为空表示后台人工操作管理端明确审批 CAS 当刻的最新风险快照；两条路径都会持久化该版本。
 func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, action, reviewedBy, expectedRiskVersion string, reasons ...string) (publishJob, error) {
 	if publishWorkersPaused() {
-		job, _ := p.store.byID(jobID)
+		job, _ := p.store.ByID(jobID)
 		return job, errPublishWorkersPaused
 	}
 	if action != publishReviewApprove && action != publishReviewReject && action != publishReviewForceApprove {
-		job, err := p.store.byID(jobID)
+		job, err := p.store.ByID(jobID)
 		if err != nil {
 			return publishJob{}, err
 		}
@@ -1297,9 +1309,9 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 	switch action {
 	case publishReviewApprove:
 		versionMismatch := false
-		job, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
+		job, swapped, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 			currentVersion := publishReviewCardVersion(current)
-			if expectedRiskVersion != "" && !cardTokenMatches(expectedRiskVersion, currentVersion) {
+			if expectedRiskVersion != "" && !feishucard.TokenMatches(expectedRiskVersion, currentVersion) {
 				versionMismatch = true
 				return false
 			}
@@ -1309,8 +1321,8 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 			if reviewedBy == publishAutoPublishActor && !current.systemMayApprove() {
 				return false // 系统只批这一次进审核时就有资格的稿；之间重排过、再进审核的等人点
 			}
-			riskAllows := publishRiskAllowsManualApprove(current.RiskLevel) ||
-				(force && current.RiskLevel == publishRiskBlock)
+			riskAllows := riskcheck.AllowsManualApprove(current.RiskLevel) ||
+				(force && current.RiskLevel == riskcheck.LevelBlock)
 			return current.Stage == publishStageAwaitingReview && current.FoodTalksNewsID > 0 &&
 				publishStagingTargetMismatch(current) == nil &&
 				riskAllows && currentVersion != "" &&
@@ -1323,7 +1335,7 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 			j.ReviewedAt = reviewedAt
 			j.ReviewAction = publishReviewApprove
 			j.flow().onApprove(j, reviewedBy, reviewedAt)
-			j.ReviewForced = force && j.RiskLevel == publishRiskBlock
+			j.ReviewForced = force && j.RiskLevel == riskcheck.LevelBlock
 			j.ApprovedRiskVersion = publishReviewCardVersion(*j)
 			j.PublicizeIntentKey = ""
 			j.PublicizeIntentAt = ""
@@ -1339,10 +1351,10 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 			if guardErr := publishStagingTargetMismatch(job); guardErr != nil {
 				return job, guardErr
 			}
-			if !publishRiskLevelKnown(job.RiskLevel) {
+			if !riskcheck.LevelKnown(job.RiskLevel) {
 				return job, fmt.Errorf("任务尚无有效风险结论（risk_level=%q），为防止漏审已禁止发布；请先完成风险检查", job.RiskLevel)
 			}
-			if job.RiskLevel == publishRiskBlock {
+			if job.RiskLevel == riskcheck.LevelBlock {
 				return job, errors.New("任务风险级别为 block，普通「通过」不可用；确需发布请使用卡片上的「强制发布」，或驳回后人工处理风险")
 			}
 			if !publishContentVersionReadyForReview(job) {
@@ -1364,12 +1376,12 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 		}
 		p.schedulePublishNotification(job.ID)
 	}
-	return p.store.byID(jobID)
+	return p.store.ByID(jobID)
 }
 
 // 人点不发和系统清理共用一次落盘。清理还要在锁内复核这张卡是否仍在范围内。
 func (p *publishPipeline) rejectIf(id int64, version, by, at, reason string, before time.Time) (publishJob, bool, error) {
-	return p.store.updateIf(id, func(j publishJob) bool {
+	return p.store.UpdateIf(id, func(j publishJob) bool {
 		if by == publishStaleCleanupActor {
 			return !publishWorkersPaused() && j.staleReview(before) && version == publishReviewCardVersion(j)
 		}
@@ -1396,14 +1408,14 @@ func (p *publishPipeline) rejectIf(id int64, version, by, at, reason string, bef
 // publicizing_updating / reconciliation 的任务不经本入口。
 func (p *publishPipeline) retry(jobID int64) (publishJob, error) {
 	if publishWorkersPaused() {
-		job, _ := p.store.byID(jobID)
+		job, _ := p.store.ByID(jobID)
 		return job, errPublishWorkersPaused
 	}
-	if current, loadErr := p.store.byID(jobID); loadErr == nil && publishRetryRestages(current) {
+	if current, loadErr := p.store.ByID(jobID); loadErr == nil && publishRetryRestages(current) {
 		return p.restageCurrentAndRerender(jobID)
 	}
 	var target string
-	job, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
+	job, swapped, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		next, blocked := publishRetryTarget(current, pipelineNow(p))
 		target = next
 		return blocked == ""
@@ -1433,7 +1445,7 @@ func (p *publishPipeline) recoverJobs() {
 		log.Printf("publish: workers paused，跳过启动恢复扫描")
 		return
 	}
-	jobs, err := p.store.all()
+	jobs, err := p.store.All()
 	if err != nil {
 		log.Printf("publish: 启动恢复扫描失败: %v", err)
 		return
@@ -1457,13 +1469,13 @@ func (p *publishPipeline) recoverJobs() {
 				p.markStagingReconciliation(job.ID, "任务在 staging 留有 CreateNews intent，无法确认外部结果，启动时禁止自动重发")
 				continue
 			}
-			if !publishRiskLevelKnown(job.RiskLevel) {
+			if !riskcheck.LevelKnown(job.RiskLevel) {
 				p.queueRiskBackfill(job.ID, publishStageStaging)
 				continue
 			}
 			p.spawn(func() { p.runJob(job.ID) })
 		case publishStageAwaitingReview:
-			if !publishRiskLevelKnown(job.RiskLevel) {
+			if !riskcheck.LevelKnown(job.RiskLevel) {
 				p.queueRiskBackfill(job.ID, publishStageAwaitingReview)
 			}
 		case publishStageStagingCreating:
@@ -1481,7 +1493,7 @@ func (p *publishPipeline) recoverJobs() {
 				}
 				continue
 			}
-			_, _, updateErr := p.store.updateIf(job.ID, func(current publishJob) bool {
+			_, _, updateErr := p.store.UpdateIf(job.ID, func(current publishJob) bool {
 				return current.Stage == publishStagePublicizing &&
 					(!validPersistedPublishApproval(current) || current.PublicizeIntentKey != "")
 			}, func(j *publishJob) {
@@ -1530,8 +1542,8 @@ func (p *publishPipeline) queueRiskBackfill(jobID int64, expectedStage string) {
 	if expectedStage == publishStageAwaitingReview {
 		targetStage = publishStageAssessingReview
 	}
-	_, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
-		return current.Stage == expectedStage && !publishRiskLevelKnown(current.RiskLevel) &&
+	_, swapped, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
+		return current.Stage == expectedStage && !riskcheck.LevelKnown(current.RiskLevel) &&
 			(current.StagingIntentKey == "" || current.FoodTalksNewsID > 0)
 	}, func(j *publishJob) {
 		j.Stage = targetStage
@@ -1548,7 +1560,7 @@ func (p *publishPipeline) queueRiskBackfill(jobID int64, expectedStage string) {
 }
 
 func (p *publishPipeline) markStagingReconciliation(jobID int64, reason string) {
-	_, _, err := p.store.updateIf(jobID, func(current publishJob) bool {
+	_, _, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		return (current.Stage == publishStageStagingCreating || current.Stage == publishStageStaging ||
 			(current.Stage == publishStageFailed && current.FailedStage == publishStageStaging)) &&
 			current.StagingIntentKey != "" && current.FoodTalksNewsID == 0
@@ -1568,20 +1580,20 @@ func (p *publishPipeline) markStagingReconciliation(jobID int64, reason string) 
 // 两种选择都走存储 CAS，重复/并发处理只有一个胜出。
 func (p *publishPipeline) reconcileStaging(jobID, newsID int64, confirmNotCreated bool) (publishJob, error) {
 	if publishWorkersPaused() {
-		job, _ := p.store.byID(jobID)
+		job, _ := p.store.ByID(jobID)
 		return job, errPublishWorkersPaused
 	}
 	if (newsID > 0) == confirmNotCreated {
 		return publishJob{}, errors.New("必须且只能选择 foodtalks_news_id 或 confirm_not_created")
 	}
-	job, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
+	job, swapped, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		return current.Stage == publishStageStagingCreating || current.Stage == publishStageReconciliationRequired
 	}, func(j *publishJob) {
 		j.Error = ""
 		j.FailedStage = ""
 		if newsID > 0 {
 			j.FoodTalksNewsID = newsID
-			if publishRiskLevelKnown(j.RiskLevel) {
+			if riskcheck.LevelKnown(j.RiskLevel) {
 				j.Stage = publishStageAwaitingReview
 				p.enqueueReviewNotification(j)
 			} else {
@@ -1591,7 +1603,7 @@ func (p *publishPipeline) reconcileStaging(jobID, newsID int64, confirmNotCreate
 		}
 		j.StagingIntentKey = ""
 		j.StagingIntentAt = ""
-		if publishRiskLevelKnown(j.RiskLevel) {
+		if riskcheck.LevelKnown(j.RiskLevel) {
 			j.Stage = publishStageStaging
 		} else {
 			j.Stage = publishStageAssessing
@@ -1605,7 +1617,7 @@ func (p *publishPipeline) reconcileStaging(jobID, newsID int64, confirmNotCreate
 	}
 	if job.Stage == publishStageAssessing || job.Stage == publishStageAssessingReview {
 		p.spawn(func() { p.runJob(jobID) })
-		if latest, loadErr := p.store.byID(jobID); loadErr == nil {
+		if latest, loadErr := p.store.ByID(jobID); loadErr == nil {
 			job = latest
 		}
 	} else if newsID > 0 {
@@ -1621,13 +1633,13 @@ func (p *publishPipeline) reconcileStaging(jobID, newsID int64, confirmNotCreate
 // 未公开才允许清掉旧 intent 并发起一次新 PUT。
 func (p *publishPipeline) reconcilePublicize(jobID int64, confirmPublished, confirmNotPublished bool) (publishJob, error) {
 	if publishWorkersPaused() {
-		job, _ := p.store.byID(jobID)
+		job, _ := p.store.ByID(jobID)
 		return job, errPublishWorkersPaused
 	}
 	if confirmPublished == confirmNotPublished {
 		return publishJob{}, errors.New("必须且只能选择 confirm_published 或 confirm_not_published")
 	}
-	job, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
+	job, swapped, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		return current.Stage == publishStagePublicizeReconciliationRequired &&
 			current.PublicizeIntentKey != "" && validPersistedPublishApproval(current)
 	}, func(j *publishJob) {
@@ -1657,7 +1669,7 @@ func (p *publishPipeline) reconcilePublicize(jobID int64, confirmPublished, conf
 		return job, nil
 	}
 	p.spawn(func() { p.runJob(jobID) })
-	if latest, loadErr := p.store.byID(jobID); loadErr == nil {
+	if latest, loadErr := p.store.ByID(jobID); loadErr == nil {
 		job = latest
 	}
 	return job, nil
@@ -1736,7 +1748,7 @@ func (p *publishPipeline) submitWithRulePackAndMetadataContext(
 		return publishJob{}, false, err
 	}
 	if !created && submittedOriginal != "" && !isHTTPURL(job.OriginalSourceURL) {
-		updated, updateErr := p.store.update(job.ID, func(current *publishJob) {
+		updated, updateErr := p.store.Update(job.ID, func(current *publishJob) {
 			if !isHTTPURL(current.OriginalSourceURL) {
 				current.OriginalSourceURL = submittedOriginal
 			}

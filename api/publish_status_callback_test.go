@@ -16,6 +16,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/outbound"
+	"fbif-wechat-layout/api/internal/statuscallback"
 )
 
 type statusCallbackHit struct {
@@ -137,11 +140,11 @@ func (c *statusCallbackClock) set(t time.Time) {
 	c.mu.Unlock()
 }
 
-func newTestStatusCallbacks(store *publishJobStore) (*publishStatusCallbacks, *statusCallbackClock) {
+func newTestStatusCallbacks(store *publishJobStore) (*statuscallback.Sender, *statusCallbackClock) {
 	clock := &statusCallbackClock{now: time.Date(2026, 11, 8, 10, 0, 0, 0, time.UTC)}
 	cb := newPublishStatusCallbacks(store)
-	cb.now = clock.get
-	cb.jitter = nil
+	cb.Now = clock.get
+	cb.Jitter = nil
 	return cb, clock
 }
 
@@ -161,7 +164,7 @@ func TestStatusCallbackSignatureMatchesStandardWebhooks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := signWebhook(key, "msg_p5jXN8AQM9LWM0D4loKWxJek", 1614265330, []byte(`{"test": 2432232314}`))
+	got := outbound.SignWebhook(key, "msg_p5jXN8AQM9LWM0D4loKWxJek", 1614265330, []byte(`{"test": 2432232314}`))
 	if want := "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="; got != want {
 		t.Fatalf("签名 = %s，官方库给 %s", got, want)
 	}
@@ -185,11 +188,11 @@ func TestStatusCallbackAbsentKeepsOldBehavior(t *testing.T) {
 	if len(response) != 3 || response["job"] == nil || response["existing"] == nil || response["rerendered"] == nil {
 		t.Fatalf("没带回调时响应只应有 job/existing/rerendered：%s", rec.Body.String())
 	}
-	jobs, _ := env.store.all()
+	jobs, _ := env.store.All()
 	if len(jobs) != 1 || jobs[0].StatusCallback.URL != "" || jobs[0].StatusCallback.Seq != 0 {
 		t.Fatalf("没带回调不应登记：%+v", jobs[0].StatusCallback)
 	}
-	if next := cb.drain(context.Background()); !next.IsZero() || len(receiver.received()) != 0 {
+	if next := cb.Drain(context.Background()); !next.IsZero() || len(receiver.received()) != 0 {
 		t.Fatalf("没带回调不应推送：%d 条", len(receiver.received()))
 	}
 }
@@ -211,7 +214,7 @@ func TestStatusCallbackRejectsForeignTarget(t *testing.T) {
 			t.Fatalf("%s 应 400，实际 %d %s", target, rec.Code, rec.Body.String())
 		}
 	}
-	if jobs, _ := env.store.all(); len(jobs) != 0 {
+	if jobs, _ := env.store.All(); len(jobs) != 0 {
 		t.Fatalf("回调地址不合格不应建任务：%d", len(jobs))
 	}
 }
@@ -240,7 +243,7 @@ func TestStatusCallbackPushesEachStatusChangeSigned(t *testing.T) {
 	}
 	id := response.Job.ID
 
-	cb.drain(ctx)
+	cb.Drain(ctx)
 	hits := receiver.received()
 	if len(hits) != 1 {
 		t.Fatalf("登记后应先推一次当前状态，实际 %d 次", len(hits))
@@ -268,13 +271,13 @@ func TestStatusCallbackPushesEachStatusChangeSigned(t *testing.T) {
 		t.Fatalf("推送内容应与 sync-status 一致：\npush=%s\npoll=%s", a, b)
 	}
 
-	if _, err := env.store.update(id, func(j *publishJob) {
+	if _, err := env.store.Update(id, func(j *publishJob) {
 		j.Stage = publishStageRejected
 		j.ReviewAction = "reject"
 	}); err != nil {
 		t.Fatal(err)
 	}
-	cb.drain(ctx)
+	cb.Drain(ctx)
 	hits = receiver.received()
 	if len(hits) != 2 {
 		t.Fatalf("状态变了应再推一次，实际 %d 次", len(hits))
@@ -285,17 +288,17 @@ func TestStatusCallbackPushesEachStatusChangeSigned(t *testing.T) {
 	}
 
 	// 摘要以外的字段（卡片封面）变了、同一地址再登记一次：都不推。
-	if _, err := env.store.update(id, func(j *publishJob) { j.ReviewCoverImgKey = "img_cover" }); err != nil {
+	if _, err := env.store.Update(id, func(j *publishJob) { j.ReviewCoverImgKey = "img_cover" }); err != nil {
 		t.Fatal(err)
 	}
 	if rec := doPublishServiceReq(mux, http.MethodPost, "/api/publish/site-sync", siteSyncBody(receiver.url)); rec.Code != http.StatusOK {
 		t.Fatalf("重复提交 %d %s", rec.Code, rec.Body.String())
 	}
-	cb.drain(ctx)
+	cb.Drain(ctx)
 	if n := len(receiver.received()); n != 2 {
 		t.Fatalf("摘要没变不应推送，实际共 %d 次", n)
 	}
-	job, _ := env.store.byID(id)
+	job, _ := env.store.ByID(id)
 	if job.StatusCallback.DeliveredSeq != 2 || job.StatusCallback.State != "" {
 		t.Fatalf("送达应记在任务上：%+v", job.StatusCallback)
 	}
@@ -315,11 +318,11 @@ func TestStatusCallbackCoalescesUnsentVersions(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, stage := range []string{publishStagePublicizing, publishStagePublished} {
-		if _, err := env.store.update(job.ID, func(j *publishJob) { j.Stage = stage }); err != nil {
+		if _, err := env.store.Update(job.ID, func(j *publishJob) { j.Stage = stage }); err != nil {
 			t.Fatal(err)
 		}
 	}
-	cb.drain(context.Background())
+	cb.Drain(context.Background())
 	hits := receiver.received()
 	if len(hits) != 1 {
 		t.Fatalf("没发出去的几版应合成最新一次，实际 %d 次", len(hits))
@@ -349,7 +352,7 @@ func TestStatusCallbackBacksOffThenGivesUp(t *testing.T) {
 	start := clock.get()
 	wantGaps := []time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute, 10 * time.Minute, 30 * time.Minute, time.Hour, 2 * time.Hour}
 	for i := 0; i < 8; i++ {
-		next := cb.drain(ctx)
+		next := cb.Drain(ctx)
 		if i < 7 {
 			if gap := next.Sub(clock.get()); gap != wantGaps[i] {
 				t.Fatalf("第 %d 次失败后应隔 %v，实际 %v", i+1, wantGaps[i], gap)
@@ -372,8 +375,8 @@ func TestStatusCallbackBacksOffThenGivesUp(t *testing.T) {
 	if clock.get().Sub(start) != 3*time.Hour+42*time.Minute+35*time.Second {
 		t.Fatalf("8 次应跨 3 小时 42 分 35 秒，实际 %v", clock.get().Sub(start))
 	}
-	stored, _ := env.store.byID(job.ID)
-	if stored.StatusCallback.State != publishStatusCallbackDeadLetter || !strings.Contains(stored.StatusCallback.Error, "HTTP 500") {
+	stored, _ := env.store.ByID(job.ID)
+	if stored.StatusCallback.State != statuscallback.DeadLetter || !strings.Contains(stored.StatusCallback.Error, "HTTP 500") {
 		t.Fatalf("应记放弃：%+v", stored.StatusCallback)
 	}
 	monitoring := currentPublishMonitoring(env.store, false, publishLineFailures{}, clock.get())
@@ -383,15 +386,15 @@ func TestStatusCallbackBacksOffThenGivesUp(t *testing.T) {
 	}
 
 	// 状态再变：新的一版从头推，送达后 warning 消失。
-	if _, err := env.store.update(job.ID, func(j *publishJob) { j.Stage = publishStageRejected }); err != nil {
+	if _, err := env.store.Update(job.ID, func(j *publishJob) { j.Stage = publishStageRejected }); err != nil {
 		t.Fatal(err)
 	}
-	cb.drain(ctx)
+	cb.Drain(ctx)
 	hits = receiver.received()
 	if len(hits) != 9 || verifyStatusCallbackHit(t, hits[8]).Data.Seq != 2 {
 		t.Fatalf("状态变了应重新推：%d 次", len(hits))
 	}
-	stored, _ = env.store.byID(job.ID)
+	stored, _ = env.store.ByID(job.ID)
 	if stored.StatusCallback.State != "" || stored.StatusCallback.DeliveredSeq != 2 {
 		t.Fatalf("新的一版送达后应清掉放弃标记：%+v", stored.StatusCallback)
 	}
@@ -416,7 +419,7 @@ func TestStatusCallbackHonorsRetryAfter(t *testing.T) {
 	if _, err := env.store.registerStatusCallback(job.ID, receiver.url); err != nil {
 		t.Fatal(err)
 	}
-	if gap := cb.drain(context.Background()).Sub(clock.get()); gap != 2*time.Minute {
+	if gap := cb.Drain(context.Background()).Sub(clock.get()); gap != 2*time.Minute {
 		t.Fatalf("应照 Retry-After 等 2 分钟，实际 %v", gap)
 	}
 }
@@ -433,23 +436,23 @@ func TestStatusCallbackStopsOnGone(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("site-sync %d %s", rec.Code, rec.Body.String())
 	}
-	cb.drain(ctx)
-	jobs, _ := env.store.all()
+	cb.Drain(ctx)
+	jobs, _ := env.store.All()
 	id := jobs[0].ID
-	if jobs[0].StatusCallback.State != publishStatusCallbackGone {
+	if jobs[0].StatusCallback.State != statuscallback.Gone {
 		t.Fatalf("410 后应记 gone：%+v", jobs[0].StatusCallback)
 	}
-	if _, err := env.store.update(id, func(j *publishJob) { j.Stage = publishStageRejected }); err != nil {
+	if _, err := env.store.Update(id, func(j *publishJob) { j.Stage = publishStageRejected }); err != nil {
 		t.Fatal(err)
 	}
-	cb.drain(ctx)
+	cb.Drain(ctx)
 	if n := len(receiver.received()); n != 1 {
 		t.Fatalf("410 后不应再推，实际共 %d 次", n)
 	}
 	if rec := doPublishServiceReq(mux, http.MethodPost, "/api/publish/site-sync", siteSyncBody(receiver.url)); rec.Code != http.StatusOK {
 		t.Fatalf("重新登记 %d %s", rec.Code, rec.Body.String())
 	}
-	cb.drain(ctx)
+	cb.Drain(ctx)
 	hits := receiver.received()
 	if len(hits) != 2 || pushedJob(t, verifyStatusCallbackHit(t, hits[1])).Stage != publishStageRejected {
 		t.Fatalf("重新登记后应推一次当前状态：%d 次", len(hits))
@@ -469,28 +472,28 @@ func TestStatusCallbackResumesAfterRestart(t *testing.T) {
 	if _, err := env.store.registerStatusCallback(job.ID, receiver.url); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.store.update(job.ID, func(j *publishJob) { j.Stage = publishStageRejected }); err != nil {
+	if _, err := env.store.Update(job.ID, func(j *publishJob) { j.Stage = publishStageRejected }); err != nil {
 		t.Fatal(err)
 	}
 	receiver.reply(http.StatusBadGateway)
-	old.drain(context.Background())
+	old.Drain(context.Background())
 	if n := len(receiver.received()); n != 1 {
 		t.Fatalf("旧进程应试过一次，实际 %d", n)
 	}
 
-	restart := func() *publishStatusCallbacks {
-		store := newPublishJobStore(env.store.path)
+	restart := func() *statuscallback.Sender {
+		store := newPublishJobStore(env.store.Path)
 		cb, _ := newTestStatusCallbacks(store)
-		jobs, err := store.all()
+		jobs, err := store.All()
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, j := range jobs {
-			cb.queued(j)
+			cb.Enqueue(j.ID, j.StatusCallback)
 		}
 		return cb
 	}
-	restart().drain(context.Background())
+	restart().Drain(context.Background())
 	hits := receiver.received()
 	if len(hits) != 2 {
 		t.Fatalf("重启后应补推没送达的那一版，实际共 %d 次", len(hits))
@@ -501,7 +504,7 @@ func TestStatusCallbackResumesAfterRestart(t *testing.T) {
 	if string(hits[1].body) != string(hits[0].body) || hits[1].header.Get("webhook-id") != hits[0].header.Get("webhook-id") {
 		t.Fatalf("重启前后同一版的请求体与 webhook-id 应一字不差：\n%s\n%s", hits[0].body, hits[1].body)
 	}
-	restart().drain(context.Background())
+	restart().Drain(context.Background())
 	if n := len(receiver.received()); n != 2 {
 		t.Fatalf("送达过的不应重推，实际共 %d 次", n)
 	}
@@ -517,7 +520,7 @@ func TestStatusCallbackOfficialSyncAcceptsField(t *testing.T) {
 	if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"status_callback_url"`) {
 		t.Fatalf("official-sync %d %s", rec.Code, rec.Body.String())
 	}
-	cb.drain(context.Background())
+	cb.Drain(context.Background())
 	if n := len(receiver.received()); n != 1 {
 		t.Fatalf("official-sync 登记后也应推当前状态，实际 %d 次", n)
 	}
@@ -529,7 +532,7 @@ func TestStatusCallbackSenderWakesOnStoreWrite(t *testing.T) {
 	t.Setenv("PUBLISH_SYNC_SERVICE_TOKEN", testPublishSyncServiceToken)
 	env := newPublishTestEnv(t)
 	cb := newPublishStatusCallbacks(env.store)
-	cb.startSending()
+	cb.StartSending()
 	job, _, err := env.pipeline.submit(testPublishSourceURL)
 	if err != nil {
 		t.Fatal(err)
@@ -549,7 +552,7 @@ func TestStatusCallbackSenderWakesOnStoreWrite(t *testing.T) {
 		return nil
 	}
 	waitHits(1)
-	if _, err := env.store.update(job.ID, func(j *publishJob) { j.Stage = publishStageRejected }); err != nil {
+	if _, err := env.store.Update(job.ID, func(j *publishJob) { j.Stage = publishStageRejected }); err != nil {
 		t.Fatal(err)
 	}
 	hits := waitHits(2)
@@ -559,7 +562,7 @@ func TestStatusCallbackSenderWakesOnStoreWrite(t *testing.T) {
 	// 对方收到后发送器还要记一笔「已送达」写盘；等它写完再收尾，不然和临时目录清理撞上。
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		got, err := env.store.byID(job.ID)
+		got, err := env.store.ByID(job.ID)
 		if err != nil {
 			t.Fatal(err)
 		}

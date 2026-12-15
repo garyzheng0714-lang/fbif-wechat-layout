@@ -178,7 +178,7 @@ func TestPublishWorkersPausedBlocksHTTPRecoveryAndReview(t *testing.T) {
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "暂停") {
 		t.Fatalf("暂停态官方正文提交应 503，实际 %d body=%s", rec.Code, rec.Body.String())
 	}
-	if jobs, err := env.store.all(); err != nil || len(jobs) != 0 {
+	if jobs, err := env.store.All(); err != nil || len(jobs) != 0 {
 		t.Fatalf("暂停态不得建单：jobs=%d err=%v", len(jobs), err)
 	}
 
@@ -187,7 +187,7 @@ func TestPublishWorkersPausedBlocksHTTPRecoveryAndReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	env.pipeline.recoverJobs()
-	after, err := env.store.byID(job.ID)
+	after, err := env.store.ByID(job.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestPublishWorkersPausedBlocksHTTPRecoveryAndReview(t *testing.T) {
 	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "", ""); !errors.Is(err, errPublishWorkersPaused) {
 		t.Fatalf("暂停态业务核心也必须拒绝审核，实际 err=%v", err)
 	}
-	if got, err := env.store.byID(job.ID); err != nil || got.Stage != publishStageCreated {
+	if got, err := env.store.ByID(job.ID); err != nil || got.Stage != publishStageCreated {
 		t.Fatalf("暂停审核不得写任务：job=%+v err=%v", got, err)
 	}
 }
@@ -300,7 +300,7 @@ func TestPublishReadinessRejectsMixedTargetsAndCorruptStore(t *testing.T) {
 		t.Fatalf("混用测试/正式地址必须 fail closed：%+v", got)
 	}
 
-	if err := os.WriteFile(env.store.path, []byte("{broken"), 0600); err != nil {
+	if err := os.WriteFile(env.store.Path, []byte("{broken"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	got = currentPublishReadiness(env.pipeline)

@@ -10,6 +10,8 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 // authFailures 登录服务核对不了这个人回 503，不当没登录（auth_service.go errLoginUnavailable）。
@@ -194,19 +196,19 @@ func (a authActor) id() string {
 	if !a.ok {
 		return ""
 	}
-	return firstNonEmpty(a.feishuOpenID(), strings.TrimSpace(a.user.ID))
+	return plaintext.FirstNonEmpty(a.feishuOpenID(), strings.TrimSpace(a.user.ID))
 }
 
 // openIDOr 下线、重新发布、更新到最新记 open_id；CI 令牌或非飞书登录记 fallback。
 func (a authActor) openIDOr(fallback string) string {
-	return firstNonEmpty(a.feishuOpenID(), fallback)
+	return plaintext.FirstNonEmpty(a.feishuOpenID(), fallback)
 }
 
 // label 外发改稿给人看的「名字（open_id）」，没有 open_id 就只记名字或账号 id。
 func (a authActor) label() string {
 	name := strings.TrimSpace(a.user.Name)
 	if id := strings.TrimSpace(a.user.FeishuOpenID); id != "" {
-		return firstNonEmpty(name, "飞书用户") + "（" + id + "）"
+		return plaintext.FirstNonEmpty(name, "飞书用户") + "（" + id + "）"
 	}
-	return firstNonEmpty(name, a.user.ID)
+	return plaintext.FirstNonEmpty(name, a.user.ID)
 }

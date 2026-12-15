@@ -118,7 +118,7 @@ func siteMarkedRepostButDeclaredOriginal(job publishJob, live foodTalksNewsDetai
 // 只有网站作者，Mote 判定靠它（流水线稿网站作者常是「FBIF」，所以先查任务库）。
 func (p *publishPipeline) newsLinkRepairJob(newsID int64, live foodTalksNewsDetail) publishJob {
 	if p.store != nil {
-		if jobs, err := p.store.all(); err == nil {
+		if jobs, err := p.store.All(); err == nil {
 			for _, j := range jobs {
 				if j.FoodTalksNewsID == newsID && j.Stage == publishStagePublished && publishJobOnMainSite(j) {
 					return j

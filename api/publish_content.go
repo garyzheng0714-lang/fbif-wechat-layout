@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 const publishContentWebFetch = "web_fetch"
@@ -112,14 +114,14 @@ func (p *publishPipeline) rerenderLatest(jobID int64) (publishJob, error) {
 // 避免同一张死单每被碰一次就重新点亮 24 小时监控。
 func (p *publishPipeline) abandonFailedJob(jobID int64, reason string) (publishJob, error) {
 	if publishWorkersPaused() {
-		job, _ := p.store.byID(jobID)
+		job, _ := p.store.ByID(jobID)
 		return job, errPublishWorkersPaused
 	}
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		reason = "无法继续处理，已结案"
 	}
-	job, swapped, err := p.store.updateIf(jobID, publishJobAbandonable, func(j *publishJob) {
+	job, swapped, err := p.store.UpdateIf(jobID, publishJobAbandonable, func(j *publishJob) {
 		j.Stage = publishStageAbandoned
 		j.FailedStage = ""
 		j.Error = reason
@@ -145,7 +147,7 @@ func publishJobAbandonable(job publishJob) bool {
 }
 
 func (p *publishPipeline) detachForeignStagingAnchor(jobID int64, current publishJob) (publishJob, error) {
-	detached, swapped, err := p.store.updateIf(jobID, func(latest publishJob) bool {
+	detached, swapped, err := p.store.UpdateIf(jobID, func(latest publishJob) bool {
 		return latest.ContentVersion == current.ContentVersion &&
 			publishContentRerenderable(latest) && !publishContentHasUncertainIntent(latest) &&
 			latest.FoodTalksNewsID > 0 && publishStagingTargetMismatch(latest) != nil
@@ -170,7 +172,7 @@ func (p *publishPipeline) detachForeignStagingAnchor(jobID int64, current publis
 // 在正式站上往往是另一篇文章，必须先摘锚再 CreateNews，禁止回填
 // staging_target 后去 UpdateNews。
 func (p *publishPipeline) restageCurrentAndRerender(jobID int64) (publishJob, error) {
-	current, err := p.store.byID(jobID)
+	current, err := p.store.ByID(jobID)
 	if err != nil {
 		return publishJob{}, err
 	}
@@ -193,7 +195,7 @@ func (p *publishPipeline) restageCurrentAndRerender(jobID int64) (publishJob, er
 // 一并切换网站规则包。没有传规则包时沿用任务原绑定，避免重复提交一个 ft-series
 // 任务时被可选参数的默认值误切回 ft-default。
 func (p *publishPipeline) rerenderLatestWithRulePack(jobID int64, requestedRulePackID string) (publishJob, error) {
-	current, err := p.store.byID(jobID)
+	current, err := p.store.ByID(jobID)
 	if err != nil {
 		return publishJob{}, err
 	}
@@ -232,7 +234,7 @@ func (p *publishPipeline) rerenderLatestWithRulePack(jobID int64, requestedRuleP
 		current.BlocksJSON,
 		current.CoverURL,
 	)
-	reset, swapped, err := p.store.updateIf(jobID, func(latest publishJob) bool {
+	reset, swapped, err := p.store.UpdateIf(jobID, func(latest publishJob) bool {
 		return latest.ContentVersion == current.ContentVersion && publishContentRerenderable(latest)
 	}, func(latest *publishJob) {
 		applyPublishContentSeed(latest, seed)
@@ -246,7 +248,7 @@ func (p *publishPipeline) rerenderLatestWithRulePack(jobID int64, requestedRuleP
 	}
 
 	p.spawn(func() { p.runJob(jobID) })
-	if latest, loadErr := p.store.byID(jobID); loadErr == nil {
+	if latest, loadErr := p.store.ByID(jobID); loadErr == nil {
 		return latest, nil
 	}
 	return reset, nil
@@ -256,7 +258,7 @@ func (p *publishPipeline) rerenderLatestWithRulePack(jobID int64, requestedRuleP
 // FoodTalks 草稿按最新规则排版。它与普通 rerender 分开，避免把“只换规则重排”误变成
 // 回源抓取；URL-only 监控重跑历史 supplier 任务时必须显式选择本动作。
 func (p *publishPipeline) refetchLatestWithRulePack(ctx context.Context, jobID int64, requestedRulePackID string) (publishJob, error) {
-	current, err := p.store.byID(jobID)
+	current, err := p.store.ByID(jobID)
 	if err != nil {
 		return publishJob{}, err
 	}
@@ -305,8 +307,8 @@ func (p *publishPipeline) refetchLatestWithRulePack(ctx context.Context, jobID i
 	// 回源重排整条流水线重跑（含 AI 重选封面），默认封面跟随最新公众号原封面；
 	// 旧封面可能是早期误选的页脚名片，只在原文没带封面时沿用。
 	seed := newPublishContentSeed(publishContentWebFetch, title, fetched.SourceName, fetched.Byline, blocksJSON,
-		firstNonEmpty(fetched.CoverURL, current.CoverURL))
-	reset, swapped, err := p.store.updateIf(jobID, func(latest publishJob) bool {
+		plaintext.FirstNonEmpty(fetched.CoverURL, current.CoverURL))
+	reset, swapped, err := p.store.UpdateIf(jobID, func(latest publishJob) bool {
 		return latest.ContentVersion == current.ContentVersion && publishContentRerenderable(latest)
 	}, func(latest *publishJob) {
 		applyPublishContentSeed(latest, seed)
@@ -322,7 +324,7 @@ func (p *publishPipeline) refetchLatestWithRulePack(ctx context.Context, jobID i
 	}
 
 	p.spawn(func() { p.runJob(jobID) })
-	if latest, loadErr := p.store.byID(jobID); loadErr == nil {
+	if latest, loadErr := p.store.ByID(jobID); loadErr == nil {
 		return latest, nil
 	}
 	return reset, nil

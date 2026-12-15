@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/riskcheck"
+	"fbif-wechat-layout/api/internal/statuscallback"
 )
 
 func TestOpsReprintHoldsWarningFullDayAndLostCard(t *testing.T) {
@@ -15,15 +18,15 @@ func TestOpsReprintHoldsWarningFullDayAndLostCard(t *testing.T) {
 			opsEnv(t)
 			t.Setenv("REPRINT_AUTO_PUBLISH_TEST", "1")
 			t.Setenv("REPRINT_AUTO_EDITOR_TEST", "FBIF 媒体部")
-			level := publishRiskPass
+			level := riskcheck.LevelPass
 			if tc.mode == "warning" {
-				level = publishRiskWarning
+				level = riskcheck.LevelWarning
 			}
 			env := opsReprintEnv(t, level)
 			switch tc.mode {
 			case "quota":
 				t.Setenv("REPRINT_AUTO_DAILY_LIMIT", "1")
-				if err := env.store.writeLocked(publishJobDocument{NextID: 2, Jobs: []publishJob{{ID: 1, Flow: publishFlowAutoReprint, Stage: publishStagePublished, opsRecord: opsPublished(time.Now())}}}); err != nil {
+				if err := env.store.WriteLocked(publishJobDocument{NextID: 2, Jobs: []publishJob{{ID: 1, Flow: publishFlowAutoReprint, Stage: publishStagePublished, opsRecord: opsPublished(time.Now())}}}); err != nil {
 					t.Fatal(err)
 				}
 			case "failed":
@@ -43,7 +46,7 @@ func TestOpsReprintHoldsWarningFullDayAndLostCard(t *testing.T) {
 			if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), j.ID, publishReviewReject, "ou_reviewer", ""); err != nil {
 				t.Fatal(err)
 			}
-			off, _ := env.store.byID(j.ID)
+			off, _ := env.store.ByID(j.ID)
 			if off.Stage != publishStageRejected || off.RejectReason != "" {
 				t.Fatal("原因必须可不选")
 			}
@@ -89,13 +92,13 @@ func TestOpsRecheckBeforePublishingAndNoCreditForHuman(t *testing.T) {
 	}
 	src := flashTestSource("a1")
 	stamp := f.CreatedAt
-	f, err = env.p.store.update(f.ID, func(j *flashJob) {
+	f, err = env.p.store.Update(f.ID, func(j *flashJob) {
 		j.Stage = flashStagePublishing
 		j.Draft = &flashDraft{Title: "最终复查", Body: []string{"第一段", "第二段"}}
-		j.Checks = &flashChecks{Version: 1, CheckedAt: stamp, Risk: publishRiskAssessment{Level: publishRiskPass}}
+		j.Checks = &flashChecks{Version: 1, CheckedAt: stamp, Risk: riskcheck.Assessment{Level: riskcheck.LevelPass}}
 		j.Version = 1
 		j.Source = &src
-		j.CardChatID = env.cards.chatID()
+		j.CardChatID = env.cards.ChatID()
 		j.CardMessageID = "om_1"
 		j.ReviewedAt = stamp
 		j.PublishIntentAt = stamp
@@ -110,7 +113,7 @@ func TestOpsRecheckBeforePublishingAndNoCreditForHuman(t *testing.T) {
 	if err = env.p.stepPublish(f); err != nil {
 		t.Fatal(err)
 	}
-	held, _ := env.p.store.byID(f.ID)
+	held, _ := env.p.store.ByID(f.ID)
 	if held.Stage != flashStageAwaitingReview || held.MachineReview != reviewHold || len(env.site.created) != 0 {
 		t.Fatal(held.opsRecord)
 	}
@@ -137,8 +140,8 @@ func TestOpsCallbackIsAdditiveAndOnlyNewFieldsChangeSequence(t *testing.T) {
 	if !stampFlashStatusCallback(&f) || !stampPublishStatusCallback(&p) || stampFlashStatusCallback(&f) || stampPublishStatusCallback(&p) {
 		t.Fatal("只改审核字段也应各推一次")
 	}
-	for event, cb := range map[string]publishStatusCallback{flashStatusCallbackEventType: f.StatusCallback, publishStatusCallbackEventType: p.StatusCallback} {
-		b, err := publishStatusCallbackBody(event, 1, cb.Seq, cb.QueuedAt, cb.Snapshot)
+	for event, cb := range map[string]statuscallback.Record{flashStatusCallbackEventType: f.StatusCallback, publishStatusCallbackEventType: p.StatusCallback} {
+		b, err := statuscallback.Body(event, 1, cb.Seq, cb.QueuedAt, cb.Snapshot)
 		if err != nil {
 			t.Fatal(err)
 		}

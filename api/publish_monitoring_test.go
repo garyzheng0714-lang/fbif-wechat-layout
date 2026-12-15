@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/feishu"
 )
 
 func publishMonitoringHasIssue(status publishMonitoringStatus, prefix string) bool {
@@ -31,7 +33,7 @@ func TestPublishMonitoringReportsOnlyOperationalMetrics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = store.update(job.ID, func(current *publishJob) {
+	_, err = store.Update(job.ID, func(current *publishJob) {
 		current.Stage = publishStageRendering
 		current.Title = "不得出现在监控响应中的标题"
 		current.ContentHTML = "<p>secret body</p>"
@@ -86,7 +88,7 @@ func TestPublishMonitoringSeparatesBusyDegradedAndUnhealthy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	job, err = store.update(job.ID, func(current *publishJob) {
+	job, err = store.Update(job.ID, func(current *publishJob) {
 		current.Stage = publishStageRendering
 	})
 	if err != nil {
@@ -161,7 +163,7 @@ func TestPublishMonitoringUsesExternalIntentAgeAcrossResultChecks(t *testing.T) 
 		t.Fatal(err)
 	}
 	startedAt := time.Now().UTC().Add(-11 * time.Minute).Truncate(time.Second)
-	if _, err := store.update(job.ID, func(current *publishJob) {
+	if _, err := store.Update(job.ID, func(current *publishJob) {
 		current.Stage = publishStagePublished
 		current.ExternalDistributionLanes = []publishExternalLane{{
 			AccountID: "acct-1", Name: "头条号", Driver: externalDriverRobot, State: publishExternalDistributionPushing,
@@ -192,7 +194,7 @@ func TestPublishMonitoringAlertsOnStaleQueueAndAgesReconciliation(t *testing.T) 
 		t.Fatalf("stale queue must alert: %+v", queueStatus)
 	}
 
-	reconciliation, err := store.update(queued.ID, func(current *publishJob) {
+	reconciliation, err := store.Update(queued.ID, func(current *publishJob) {
 		current.Stage = publishStageReconciliationRequired
 	})
 	if err != nil {
@@ -216,7 +218,7 @@ func TestPublishMonitoringGuardsReviewNotificationAndDeduplication(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.update(first.ID, func(job *publishJob) {
+	if _, err := store.Update(first.ID, func(job *publishJob) {
 		job.Stage = publishStageAwaitingReview
 		job.NotificationKind = publishNotificationReviewPending
 		job.NotificationState = publishNotificationStatePending
@@ -228,7 +230,7 @@ func TestPublishMonitoringGuardsReviewNotificationAndDeduplication(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.update(missing.ID, func(job *publishJob) {
+	if _, err := store.Update(missing.ID, func(job *publishJob) {
 		job.Stage = publishStageAwaitingReview
 	}); err != nil {
 		t.Fatal(err)
@@ -237,7 +239,7 @@ func TestPublishMonitoringGuardsReviewNotificationAndDeduplication(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.update(duplicate.ID, func(job *publishJob) {
+	if _, err := store.Update(duplicate.ID, func(job *publishJob) {
 		job.SourceKey = first.SourceKey
 	}); err != nil {
 		t.Fatal(err)
@@ -261,7 +263,7 @@ func TestPublishMonitoringReportsNotificationDeadLetters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.update(job.ID, func(current *publishJob) {
+	if _, err := store.Update(job.ID, func(current *publishJob) {
 		current.Stage = publishStageAwaitingReview
 		current.NotificationKind = publishNotificationReviewPending
 		current.NotificationState = publishNotificationStateDeadLetter
@@ -320,7 +322,7 @@ func TestPublishMonitoringUnresolvedFailureDoesNotAgeOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	job, err = store.update(job.ID, func(current *publishJob) {
+	job, err = store.Update(job.ID, func(current *publishJob) {
 		current.Stage = publishStageFailed
 		current.FailedStage = publishStageRendering
 	})
@@ -341,7 +343,7 @@ func TestPublishMonitoringUnresolvedFailureDoesNotAgeOut(t *testing.T) {
 		!publishMonitoringHasIssue(publishMonitoringStatus{Issues: old.AlertIssues}, "failed_jobs_unresolved:") {
 		t.Fatalf("unresolved publishing failure must keep alerting after 24 hours = %+v", old)
 	}
-	if _, err := store.update(job.ID, func(current *publishJob) {
+	if _, err := store.Update(job.ID, func(current *publishJob) {
 		current.Stage = publishStageAbandoned
 	}); err != nil {
 		t.Fatal(err)
@@ -361,7 +363,7 @@ func TestPublishMonitoringPublishedOldSubflowFailuresRemainMetricOnly(t *testing
 			if err != nil {
 				t.Fatal(err)
 			}
-			job, err = store.update(job.ID, func(current *publishJob) {
+			job, err = store.Update(job.ID, func(current *publishJob) {
 				current.Stage = publishStagePublished
 				if state == "source_resync" {
 					current.SourceResyncState = publishSourceResyncFailed
@@ -399,7 +401,7 @@ func TestPublishMonitoringExternalFailureRecencyUsesLaneFailureTime(t *testing.T
 		t.Fatal(err)
 	}
 	failedAt := time.Date(2026, 9, 3, 1, 38, 0, 0, time.UTC)
-	job, err = store.update(job.ID, func(current *publishJob) {
+	job, err = store.Update(job.ID, func(current *publishJob) {
 		current.Stage = publishStagePublished
 		current.ExternalDistributionLanes = []publishExternalLane{
 			{AccountID: "acct-1", State: publishExternalDistributionSucceeded, ContentPK: "pk", CompletedAt: failedAt.Format(time.RFC3339)},
@@ -431,7 +433,7 @@ func TestPublishMonitoringIncludesSourceResyncSubstate(t *testing.T) {
 		t.Fatal(err)
 	}
 	startedAt := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339)
-	if _, err := store.update(job.ID, func(current *publishJob) {
+	if _, err := store.Update(job.ID, func(current *publishJob) {
 		current.Stage = publishStagePublished
 		current.SourceResyncState = publishSourceResyncPreparing
 		current.SourceResyncRequestedAt = startedAt
@@ -442,7 +444,7 @@ func TestPublishMonitoringIncludesSourceResyncSubstate(t *testing.T) {
 	if processing.Ready || processing.Processing != 1 || !publishMonitoringHasIssue(processing, "business_processing:") {
 		t.Fatalf("重新同步进行中不得报绿：%+v", processing)
 	}
-	if _, err := store.update(job.ID, func(current *publishJob) {
+	if _, err := store.Update(job.ID, func(current *publishJob) {
 		current.SourceResyncState = publishSourceResyncReconciliationRequired
 	}); err != nil {
 		t.Fatal(err)
@@ -460,7 +462,7 @@ func TestAbandonFailedJobClearsRecentFailureAlert(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.store.update(job.ID, func(current *publishJob) {
+	if _, err := env.store.Update(job.ID, func(current *publishJob) {
 		current.Stage = publishStageFailed
 		current.FailedStage = publishStageFetching
 		current.Error = "未能从文章解析出标题"
@@ -470,7 +472,7 @@ func TestAbandonFailedJobClearsRecentFailureAlert(t *testing.T) {
 	if _, err := env.pipeline.abandonFailedJob(job.ID, "公众号原文已失效"); err != nil {
 		t.Fatalf("结案失败: %v", err)
 	}
-	got, err := env.store.byID(job.ID)
+	got, err := env.store.ByID(job.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -564,7 +566,7 @@ func TestPublishMonitoringExternalPublishingAndReviewing(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := store.update(job.ID, func(current *publishJob) {
+		if _, err := store.Update(job.ID, func(current *publishJob) {
 			current.Stage = publishStagePublished
 			current.ExternalDistributionLanes = []publishExternalLane{{
 				AccountID: "acct-1", Name: "百家号", Driver: externalDriverRobot, State: state, ContentPK: "pk",
@@ -684,7 +686,7 @@ func TestPublishMonitorAlertRelaySendsOversizedAlertAsAcceptedCard(t *testing.T)
 		}
 	}))
 	defer srv.Close()
-	notifier := &feishuNotifier{feishuTenantClient: &feishuTenantClient{baseURL: srv.URL, appID: "cli", appSecret: "secret", httpClient: &http.Client{Timeout: 5 * time.Second}}, receiveID: "monitor-user", receiveType: feishuReceiveIDTypeUser}
+	notifier := &feishuNotifier{Client: &feishu.Client{BaseURL: srv.URL, AppID: "cli", AppSecret: "secret", HTTPClient: &http.Client{Timeout: 5 * time.Second}}, receiveID: "monitor-user", receiveType: feishuReceiveIDTypeUser}
 	pipeline := &publishPipeline{store: newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json")), monitorNotify: notifier.sendCard}
 	mux := http.NewServeMux()
 	registerPublishRoutes(mux, pipeline)

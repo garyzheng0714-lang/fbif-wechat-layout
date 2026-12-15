@@ -39,7 +39,7 @@ func TestLateCanonicalDuplicateBecomesSupersededWinnerReference(t *testing.T) {
 	if err != nil || !created {
 		t.Fatalf("create loser: job=%+v created=%v err=%v", loser, created, err)
 	}
-	loser, err = store.update(loser.ID, func(j *publishJob) { j.Stage = publishStageFetching; j.FailedStage = ""; j.Error = "" })
+	loser, err = store.Update(loser.ID, func(j *publishJob) { j.Stage = publishStageFetching; j.FailedStage = ""; j.Error = "" })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestLateCanonicalDuplicateBecomesSupersededWinnerReference(t *testing.T) {
 	if !errors.Is(err, errPublishDuplicateSuperseded) {
 		t.Fatalf("stageFetch error=%v", err)
 	}
-	got, err := store.byID(loser.ID)
+	got, err := store.ByID(loser.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +350,7 @@ func TestPublishPipelineStopsAtAwaitingReview(t *testing.T) {
 	if !created {
 		t.Fatalf("首次提交应建新单")
 	}
-	job, err = env.store.byID(job.ID)
+	job, err = env.store.ByID(job.ID)
 	if err != nil {
 		t.Fatalf("byID: %v", err)
 	}
@@ -399,7 +399,7 @@ func TestPublishRenderRetryUsesLatestRuleAtRetryTime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	failed, _ := env.store.byID(job.ID)
+	failed, _ := env.store.ByID(job.ID)
 	if failed.Stage != publishStageFailed || failed.FailedStage != publishStageRendering || failed.RuleSnapshotJSON != "" {
 		t.Fatalf("首次渲染失败不得固化旧规则快照: %+v", failed)
 	}
@@ -414,7 +414,7 @@ func TestPublishRenderRetryUsesLatestRuleAtRetryTime(t *testing.T) {
 	if _, err := env.pipeline.retry(job.ID); err != nil {
 		t.Fatal(err)
 	}
-	done, _ := env.store.byID(job.ID)
+	done, _ := env.store.ByID(job.ID)
 	if done.Stage != publishStageAwaitingReview {
 		t.Fatalf("retry 后应完成到待审核，实际 %+v", done)
 	}
@@ -448,7 +448,7 @@ func TestPublishNoPublicizeWithoutApprove(t *testing.T) {
 	if _, created, err := env.pipeline.submit(testPublishSourceURL); err != nil || created {
 		t.Fatalf("同文重复提交应幂等返回既有任务（err=%v created=%v）", err, created)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview {
 		t.Fatalf("stage = %q，应仍停在 awaiting_review", got.Stage)
 	}
@@ -477,7 +477,7 @@ func TestPublishApprovePublicizes(t *testing.T) {
 	if accepted.Stage != publishStagePublicizing {
 		t.Fatalf("review 返回应是已持久化的 publicizing 接受态，实际 %q", accepted.Stage)
 	}
-	got, _ := env.store.byID(job.ID) // 测试 spawn 同步，后台 worker 此时已跑完。
+	got, _ := env.store.ByID(job.ID) // 测试 spawn 同步，后台 worker 此时已跑完。
 	if got.Stage != publishStagePublished {
 		t.Fatalf("worker 后 stage = %q，应为 published", got.Stage)
 	}
@@ -533,7 +533,7 @@ func TestPublishFailedRetryResumesIdempotently(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageFailed || got.FailedStage != publishStageMirroring {
 		t.Fatalf("应落 failed(mirroring)，实际 stage=%q failed_stage=%q", got.Stage, got.FailedStage)
 	}
@@ -548,7 +548,7 @@ func TestPublishFailedRetryResumesIdempotently(t *testing.T) {
 	if _, err := env.pipeline.retry(job.ID); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
-	got, _ = env.store.byID(job.ID)
+	got, _ = env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview {
 		t.Fatalf("retry 后应推进到 awaiting_review，实际 %q（error=%q）", got.Stage, got.Error)
 	}
@@ -574,7 +574,7 @@ func TestPublishNotifyFailureDoesNotFailJob(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview {
 		t.Fatalf("通知失败不应影响任务，实际 stage=%q error=%q", got.Stage, got.Error)
 	}
@@ -682,7 +682,7 @@ func TestPublishCanonicalAliasDedupesShortAndLongLinks(t *testing.T) {
 	if err != nil || created || third.ID != first.ID {
 		t.Fatalf("第二个短链必须在建单前解析 canonical 并命中主任务：first=%d third=%d created=%v err=%v", first.ID, third.ID, created, err)
 	}
-	jobs, err := env.store.all()
+	jobs, err := env.store.All()
 	if err != nil || len(jobs) != 1 {
 		t.Fatalf("不同短链同文不得留下临时失败任务：jobs=%d err=%v", len(jobs), err)
 	}
@@ -728,7 +728,7 @@ func TestPublishCanonicalAliasConcurrentShortLinksCreateOneJob(t *testing.T) {
 	if first.err != nil || second.err != nil || first.job.ID != second.job.ID || first.created == second.created {
 		t.Fatalf("并发短链应收敛为一个主任务：first=%+v second=%+v", first, second)
 	}
-	jobs, err := env.store.all()
+	jobs, err := env.store.All()
 	if err != nil || len(jobs) != 1 {
 		t.Fatalf("并发短链不得产生临时/失败输家：jobs=%d err=%v", len(jobs), err)
 	}

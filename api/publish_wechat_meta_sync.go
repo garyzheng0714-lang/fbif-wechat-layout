@@ -33,7 +33,7 @@ func (p *publishPipeline) syncPublishedWechatMeta(ctx context.Context, jobID int
 	if publishWorkersPaused() {
 		return res, errPublishWorkersPaused
 	}
-	job, err := p.store.byID(jobID)
+	job, err := p.store.ByID(jobID)
 	if err != nil {
 		return res, err
 	}
@@ -101,7 +101,7 @@ func (p *publishPipeline) syncPublishedWechatMeta(ctx context.Context, jobID int
 	}
 
 	storeCoverChanged := res.Cover != "" && res.Cover != job.CoverURL
-	_, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
+	_, swapped, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		return current.Stage == publishStagePublished && current.ContentVersion == job.ContentVersion
 	}, func(j *publishJob) {
 		applyWechatSourceMeta(j, fetched)

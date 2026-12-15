@@ -20,6 +20,8 @@ import (
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
+
+	"fbif-wechat-layout/api/internal/outbound"
 )
 
 const distributionGoldenDir = "testdata/distribution-golden"
@@ -288,11 +290,11 @@ func TestDistributionGoldenBuild(t *testing.T) {
 		for _, img := range distributionGoldenFind(root, "img") {
 			for _, a := range img.Attr {
 				if a.Key == "src" {
-					measure(publicMediaURL(a.Val))
+					measure(outbound.PublicMediaURL(a.Val))
 				}
 			}
 		}
-		measure(publicMediaURL(news.CoverImg))
+		measure(outbound.PublicMediaURL(news.CoverImg))
 		previous := distributionImageSize
 		distributionImageSize = func(src string) (int, int, bool) {
 			measure(src)

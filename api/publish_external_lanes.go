@@ -15,6 +15,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 // publishExternalLaneManual 系统之外已经发过（人工发的头条稿等），只登记链接；
@@ -344,7 +346,7 @@ func (s *publishMonitoringStatus) loginSignals() []publishMonitoringSignal {
 
 // publishExternalLaneEnteredAt lane 进入现在这个状态的时间（发布中、审核中按它算多久了）。
 func publishExternalLaneEnteredAt(lane publishExternalLane) string {
-	return firstNonEmpty(strings.TrimSpace(lane.CompletedAt), publishExternalLaneStartedAt(lane))
+	return plaintext.FirstNonEmpty(strings.TrimSpace(lane.CompletedAt), publishExternalLaneStartedAt(lane))
 }
 
 func publishExternalLaneStartedAt(lane publishExternalLane) string {

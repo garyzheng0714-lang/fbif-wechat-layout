@@ -70,7 +70,7 @@ func TestPublishDeliverySettingsStoreRoundTripsWithRestrictedFileMode(t *testing
 	if err := store.write(want); err != nil {
 		t.Fatalf("write settings: %v", err)
 	}
-	got, err := store.read()
+	got, err := store.Read()
 	if err != nil {
 		t.Fatalf("read settings: %v", err)
 	}
@@ -165,7 +165,7 @@ func TestPublishDeliveryConfigurationBranches(t *testing.T) {
 		t.Fatalf("legacy chat ids=%v", legacy)
 	}
 	missing := newPublishDeliverySettingsStore(filepath.Join(t.TempDir(), "missing.json"))
-	got, err := missing.read()
+	got, err := missing.Read()
 	if err != nil || len(got.ChatIDs) != 1 || got.ChatIDs[0] != "oc_legacy" {
 		t.Fatalf("missing settings fallback=%+v err=%v", got, err)
 	}
@@ -173,14 +173,14 @@ func TestPublishDeliveryConfigurationBranches(t *testing.T) {
 	if err := os.WriteFile(emptyPath, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := newPublishDeliverySettingsStore(emptyPath).read(); err != nil || got.SchemaVersion != publishDeliverySchema {
+	if got, err := newPublishDeliverySettingsStore(emptyPath).Read(); err != nil || got.SchemaVersion != publishDeliverySchema {
 		t.Fatalf("empty settings=%+v err=%v", got, err)
 	}
 	badPath := filepath.Join(t.TempDir(), "bad.json")
 	if err := os.WriteFile(badPath, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := newPublishDeliverySettingsStore(badPath).read(); err == nil {
+	if _, err := newPublishDeliverySettingsStore(badPath).Read(); err == nil {
 		t.Fatal("malformed settings accepted")
 	}
 
@@ -293,7 +293,7 @@ func TestPublishDeliveryJobTargetAndCardIDBranches(t *testing.T) {
 	if err := pipeline.rememberReviewCardMessageID(job, "msg-2"); err != nil {
 		t.Fatalf("stale duplicate card id should be harmless: %v", err)
 	}
-	stored, err := jobStore.byID(job.ID)
+	stored, err := jobStore.ByID(job.ID)
 	if err != nil || stored.ReviewCardMsgID != "msg-1" {
 		t.Fatalf("stored card id=%q err=%v", stored.ReviewCardMsgID, err)
 	}
@@ -348,7 +348,7 @@ func TestPublishDeliveryFallbackPaths(t *testing.T) {
 	if err := pipeline.rememberReviewCardMessageID(job, "legacy-message"); err != nil {
 		t.Fatalf("legacy message id path: %v", err)
 	}
-	stored, err := pipeline.store.byID(job.ID)
+	stored, err := pipeline.store.ByID(job.ID)
 	if err != nil || stored.ReviewCardMsgID != "legacy-message" {
 		t.Fatalf("legacy message id=%+v err=%v", stored, err)
 	}

@@ -15,15 +15,17 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/feishu"
 )
 
 type flashLiveCardFiles struct{ dir string }
 
-func (c flashLiveCardFiles) chatID() string { return "live-test" }
-func (c flashLiveCardFiles) send(_ context.Context, card map[string]any) (string, error) {
+func (c flashLiveCardFiles) ChatID() string { return "live-test" }
+func (c flashLiveCardFiles) Send(_ context.Context, card map[string]any) (string, error) {
 	return "om_live_" + strconv.FormatInt(time.Now().UnixNano(), 36), c.write("sent", card)
 }
-func (c flashLiveCardFiles) update(_ context.Context, id string, card map[string]any) error {
+func (c flashLiveCardFiles) Update(_ context.Context, id string, card map[string]any) error {
 	return c.write("updated-"+id, card)
 }
 func (c flashLiveCardFiles) write(name string, card map[string]any) error {
@@ -80,10 +82,10 @@ func TestFlashLiveTrialOnFoodTalksTest(t *testing.T) {
 
 	store := newFlashJobStore(filepath.Join(out, "flash-jobs.json"))
 	p := newFlashPipeline(store, foodTalksClients{})
-	defer p.stop()
-	app := newFeishuTenantClient(os.Getenv("FEISHU_LOGIN_APP_ID"), os.Getenv("FEISHU_LOGIN_APP_SECRET"), 15*time.Second)
+	defer p.Stop()
+	app := feishu.NewClient(os.Getenv("FEISHU_LOGIN_APP_ID"), os.Getenv("FEISHU_LOGIN_APP_SECRET"), 15*time.Second)
 	spec := &flashSpecSource{doc: os.Getenv(flashSpecDocEnv), feishu: app,
-		client: &http.Client{Timeout: 30 * time.Second}, cachePath: flashSpecCachePath(store.path), now: time.Now}
+		client: &http.Client{Timeout: 30 * time.Second}, cachePath: flashSpecCachePath(store.Path), now: time.Now}
 	first, err := spec.load(context.Background())
 	if err != nil {
 		t.Fatalf("排版工具应用读不了规范：%v", err)
@@ -101,8 +103,8 @@ func TestFlashLiveTrialOnFoodTalksTest(t *testing.T) {
 			t.Fatal(err)
 		}
 		start := time.Now()
-		p.advance(job.ID) // 一步步走到要等人为止，同步跑
-		job, _ = store.byID(job.ID)
+		p.Advance(job.ID) // 一步步走到要等人为止，同步跑
+		job, _ = store.ByID(job.ID)
 		r := flashLiveResult{ArticleID: c.ArticleID, JobID: job.ID, Stage: job.Stage, Seconds: time.Since(start).Seconds(),
 			Usage: job.Usage, SpecRevision: job.SpecRevision}
 		if job.Source != nil {
@@ -120,7 +122,7 @@ func TestFlashLiveTrialOnFoodTalksTest(t *testing.T) {
 		}
 		for i := range results {
 			r := &results[i]
-			job, _ := store.byID(r.JobID)
+			job, _ := store.ByID(r.JobID)
 			if job.Stage != flashStageAwaitingReview {
 				continue
 			}
@@ -129,7 +131,7 @@ func TestFlashLiveTrialOnFoodTalksTest(t *testing.T) {
 				r.Notes = append(r.Notes, "不能通过："+flashApproveBlocked(job, job.Version))
 				continue
 			}
-			if _, _, err := store.updateIf(job.ID, func(j flashJob) bool { return j.Stage == flashStageAwaitingReview }, func(j *flashJob) {
+			if _, _, err := store.UpdateIf(job.ID, func(j flashJob) bool { return j.Stage == flashStageAwaitingReview }, func(j *flashJob) {
 				j.Stage = flashStagePublishing
 				j.ReviewedBy = "live-test"
 				j.ReviewedAt = time.Now().UTC().Format(time.RFC3339)
@@ -137,17 +139,17 @@ func TestFlashLiveTrialOnFoodTalksTest(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			p.advance(job.ID)
-			job, _ = store.byID(job.ID)
+			p.Advance(job.ID)
+			job, _ = store.ByID(job.ID)
 			r.PublishSecs = time.Since(start).Seconds()
 			if job.FlashID == 0 {
 				r.Notes = append(r.Notes, "没发上："+job.Error)
 				continue
 			}
 			// 记录丢了再跑一遍发布：要认出已发的那条，不建第二条。
-			if _, err := store.update(job.ID, func(j *flashJob) { j.Stage = flashStagePublishing; j.FlashID = 0 }); err == nil {
-				p.advance(job.ID)
-				again, _ := store.byID(job.ID)
+			if _, err := store.Update(job.ID, func(j *flashJob) { j.Stage = flashStagePublishing; j.FlashID = 0 }); err == nil {
+				p.Advance(job.ID)
+				again, _ := store.ByID(job.ID)
 				if again.FlashID != job.FlashID {
 					r.Notes = append(r.Notes, fmt.Sprintf("重跑认成了另一条 %d（原来 %d）", again.FlashID, job.FlashID))
 				}
@@ -174,7 +176,7 @@ func TestFlashLiveTrialOnFoodTalksTest(t *testing.T) {
 		}
 	}
 	for i := range results {
-		job, _ := store.byID(results[i].JobID)
+		job, _ := store.ByID(results[i].JobID)
 		results[i].Job = job
 		results[i].Card = p.card(job)
 		results[i].Usage = job.Usage

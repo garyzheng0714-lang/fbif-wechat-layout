@@ -7,6 +7,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/beijing"
+	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 func TestFlashFeedbackVersionEligibility(t *testing.T) {
@@ -65,7 +69,7 @@ func TestReprintFeedbackVersionEligibility(t *testing.T) {
 		return publishJob{
 			ID: 72, Flow: publishFlowAutoReprint,
 			FoodTalksSite: foodTalksSiteTest, StagingTarget: foodTalksSiteTest,
-			Stage: publishStageAwaitingReview, RiskLevel: publishRiskPass,
+			Stage: publishStageAwaitingReview, RiskLevel: riskcheck.LevelPass,
 			ContentHash: "abc", ContentVersion: 1,
 			opsRecord: opsRecord{AutoIntake: true},
 		}
@@ -81,7 +85,7 @@ func TestReprintFeedbackVersionEligibility(t *testing.T) {
 	}{
 		{"测试站自动转载待审核", func(j *publishJob) {}, wantVer},
 		{"测试站空StagingTarget待审核", func(j *publishJob) { j.StagingTarget = "" }, wantVer},
-		{"测试站自动转载风险提醒待审核", func(j *publishJob) { j.RiskLevel = publishRiskWarning }, ""},
+		{"测试站自动转载风险提醒待审核", func(j *publishJob) { j.RiskLevel = riskcheck.LevelWarning }, ""},
 		{"测试站自动转载已自动发布", func(j *publishJob) { j.Stage = publishStagePublished; j.AutoPublished = true }, wantVer},
 		{"测试站自动转载人工发布不加反馈", func(j *publishJob) { j.Stage = publishStagePublished; j.AutoPublished = false }, ""},
 		{"非自动来源待审核", func(j *publishJob) { j.AutoIntake = false }, ""},
@@ -160,7 +164,7 @@ func TestSiteFeedbackCardOptionsMatchBackendSets(t *testing.T) {
 }
 
 func TestFlashCardFeedbackStatesAndIsolation(t *testing.T) {
-	now := time.Date(2026, 12, 14, 10, 0, 0, 0, beijing)
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, beijing.Zone)
 	makeFlash := func(id int64, stage string, autoIntake, autoPublished bool) flashJob {
 		return flashJob{
 			ID: id, FoodTalksSite: foodTalksSiteTest, Version: 2, Stage: stage,
@@ -187,7 +191,7 @@ func TestFlashCardFeedbackStatesAndIsolation(t *testing.T) {
 			j := makeFlash(42, tc.stage, true, tc.autoPublished)
 			card := buildFlashCard(j, now, foodTalksSiteLabel(foodTalksSiteTest))
 			assertCardFormsValidAndUnique(t, card)
-			if n := feishuCardElementCount(card); n > feishuCardElementLimit {
+			if n := feishucard.ElementCount(card); n > feishucard.ElementLimit {
 				t.Fatalf("快讯卡元素超上限：%d", n)
 			}
 			forms := cardRootForms(card)
@@ -247,11 +251,11 @@ func TestFlashCardFeedbackStatesAndIsolation(t *testing.T) {
 	for i := 0; i < 82; i++ {
 		huge.Draft.Body = append(huge.Draft.Body, fmt.Sprintf("第 %d 段", i))
 	}
-	if feishuCardElementCount(composeFlashCard(huge, false, "FoodTalks 测试站", false)) <= feishuCardElementLimit {
+	if feishucard.ElementCount(composeFlashCard(huge, false, "FoodTalks 测试站", false)) <= feishucard.ElementLimit {
 		t.Fatal("样本应先在常规态超出 200 元素以触发紧凑降级")
 	}
 	compactCard := buildFlashCard(huge, now, "FoodTalks 测试站")
-	if n := feishuCardElementCount(compactCard); n > feishuCardElementLimit {
+	if n := feishucard.ElementCount(compactCard); n > feishucard.ElementLimit {
 		t.Fatalf("超长快讯紧凑降级后仍超 200：%d", n)
 	}
 	compactBody := cardJSON(t, compactCard)
@@ -268,7 +272,7 @@ func TestReprintCardFeedbackStatesMultiArticleAndCompact(t *testing.T) {
 		j.Flow = publishFlowAutoReprint
 		j.FoodTalksSite = foodTalksSiteTest
 		j.StagingTarget = foodTalksSiteTest
-		j.RiskLevel = publishRiskPass
+		j.RiskLevel = riskcheck.LevelPass
 		j.ContentHash = fmt.Sprintf("hash-%d", id)
 		j.ContentVersion = 1
 		j.AutoIntake = autoIntake
@@ -295,7 +299,7 @@ func TestReprintCardFeedbackStatesMultiArticleAndCompact(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assertCardFormsValidAndUnique(t, tc.card)
-			if n := feishuCardElementCount(tc.card); n > feishuCardElementLimit {
+			if n := feishucard.ElementCount(tc.card); n > feishucard.ElementLimit {
 				t.Fatalf("元素超上限：%d", n)
 			}
 			var fbForm map[string]any
@@ -327,7 +331,7 @@ func TestReprintCardFeedbackStatesMultiArticleAndCompact(t *testing.T) {
 	contribCard := buildContribCard(contribJob{
 		ID: 1, Version: 1, Stage: contribStageAwaitingReview,
 		Content: contribContent{Title: "客户投稿测试"},
-		Risk:    &publishRiskAssessment{Level: publishRiskPass},
+		Risk:    &riskcheck.Assessment{Level: riskcheck.LevelPass},
 	}, contribLine{name: "test", site: foodTalksTest}, "https://example.com/preview")
 
 	for name, card := range map[string]map[string]any{
@@ -356,7 +360,7 @@ func TestReprintCardFeedbackStatesMultiArticleAndCompact(t *testing.T) {
 	}
 	multiCard := buildReviewBatchCard(multi)
 	assertCardFormsValidAndUnique(t, multiCard)
-	if n := feishuCardElementCount(multiCard); n > feishuCardElementLimit {
+	if n := feishucard.ElementCount(multiCard); n > feishucard.ElementLimit {
 		t.Fatalf("3 篇测试站转载卡超上限：%d", n)
 	}
 	rootForms := cardRootForms(multiCard)
@@ -382,12 +386,12 @@ func TestReprintCardFeedbackStatesMultiArticleAndCompact(t *testing.T) {
 		for i := 0; i < count; i++ {
 			crowd = append(crowd, makeReprint(int64(401+i), publishStageAwaitingReview, true, false))
 		}
-		if feishuCardElementCount(composeReviewBatchCard(crowd, nil, false)) <= feishuCardElementLimit || !reviewBatchCardCompact(crowd) {
+		if feishucard.ElementCount(composeReviewBatchCard(crowd, nil, false)) <= feishucard.ElementLimit || !reviewBatchCardCompact(crowd) {
 			t.Fatalf("%d 篇转载卡常规态应超过 200 才能测紧凑模式", count)
 		}
 		card := buildReviewBatchCardWithIcons(crowd, icons)
 		assertCardFormsValidAndUnique(t, card)
-		if n := feishuCardElementCount(card); n > feishuCardElementLimit {
+		if n := feishucard.ElementCount(card); n > feishucard.ElementLimit {
 			t.Fatalf("%d 篇紧凑转载卡仍超过 200：%d", count, n)
 		}
 		body := cardJSON(t, card)

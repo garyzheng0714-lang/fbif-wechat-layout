@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/durable"
 )
 
 const (
@@ -27,6 +29,56 @@ type feishuNotificationApp struct {
 	Name      string
 	AppID     string
 	AppSecret string
+}
+
+// defaultFeishuNotificationApp 审核应用（FEISHU_APP_ID、FEISHU_APP_SECRET）：没配 FEISHU_NOTIFICATION_APPS_JSON 时
+// 审核卡用它；P0 监控私聊和卡片回调长连接一直用它。缺一项回 false。
+func defaultFeishuNotificationApp() (feishuNotificationApp, bool) {
+	appID, appSecret := feishuReviewAppSetting()
+	if appID == "" || appSecret == "" {
+		return feishuNotificationApp{}, false
+	}
+	return feishuNotificationApp{ID: "default", Name: "FBIF文章排版工具", AppID: appID, AppSecret: appSecret}, true
+}
+
+// notificationAppsFromEnvironment 审核卡可选的飞书应用（FEISHU_NOTIFICATION_APPS_JSON）；没配就只有默认审核应用。
+func notificationAppsFromEnvironment() ([]feishuNotificationApp, error) {
+	raw := feishuNotificationAppsSetting()
+	if raw == "" {
+		if app, ok := defaultFeishuNotificationApp(); ok {
+			return []feishuNotificationApp{app}, nil
+		}
+		return []feishuNotificationApp{}, nil
+	}
+	var input []struct {
+		ID        string `json:"id"`
+		Name      string `json:"name"`
+		AppID     string `json:"app_id"`
+		AppSecret string `json:"app_secret"`
+	}
+	if err := json.Unmarshal([]byte(raw), &input); err != nil {
+		return nil, errors.New("FEISHU_NOTIFICATION_APPS_JSON 不是有效 JSON")
+	}
+	if len(input) == 0 || len(input) > 20 {
+		return nil, errors.New("FEISHU_NOTIFICATION_APPS_JSON 必须包含 1 到 20 个应用")
+	}
+	seen := make(map[string]struct{}, len(input))
+	apps := make([]feishuNotificationApp, 0, len(input))
+	for _, item := range input {
+		id := strings.TrimSpace(item.ID)
+		name := strings.TrimSpace(item.Name)
+		appID := strings.TrimSpace(item.AppID)
+		secret := strings.TrimSpace(item.AppSecret)
+		if !safePublishDeliveryID(id) || name == "" || len([]rune(name)) > 80 || appID == "" || secret == "" {
+			return nil, errors.New("FEISHU_NOTIFICATION_APPS_JSON 包含无效应用")
+		}
+		if _, ok := seen[id]; ok {
+			return nil, fmt.Errorf("FEISHU_NOTIFICATION_APPS_JSON 存在重复应用 %q", id)
+		}
+		seen[id] = struct{}{}
+		apps = append(apps, feishuNotificationApp{ID: id, Name: name, AppID: appID, AppSecret: secret})
+	}
+	return apps, nil
 }
 
 type publishDeliverySettings struct {
@@ -55,22 +107,22 @@ type publishDeliverySelectionRequest struct {
 }
 
 type publishDeliverySettingsStore struct {
-	durableDoc[publishDeliverySettings]
+	durable.Doc[publishDeliverySettings]
 }
 
 func newPublishDeliverySettingsStore(path string) *publishDeliverySettingsStore {
 	s := &publishDeliverySettingsStore{}
-	s.path = strings.TrimSpace(path)
-	s.spec = durableSpec[publishDeliverySettings]{
-		tmp: ".publish-delivery-*.tmp", dirPerm: 0o700, emptyOK: true,
-		fresh: func() publishDeliverySettings { return publishDeliverySettings{SchemaVersion: publishDeliverySchema} },
+	s.Path = strings.TrimSpace(path)
+	s.Spec = durable.Spec[publishDeliverySettings]{
+		Tmp: ".publish-delivery-*.tmp", DirPerm: 0o700, EmptyOK: true,
+		Fresh: func() publishDeliverySettings { return publishDeliverySettings{SchemaVersion: publishDeliverySchema} },
 		// 还没在后台存过：沿用旧的单个审核群配置。
-		missing: func() publishDeliverySettings {
+		Missing: func() publishDeliverySettings {
 			return publishDeliverySettings{SchemaVersion: publishDeliverySchema, ChatIDs: legacyPublishReviewChatIDs()}
 		},
-		loaded: normalizePublishDeliverySettings,
-		fail: func(op durableOp, _ string, err error) error {
-			return fmt.Errorf("%s发布通知配置失败: %w", [...]string{durableRead: "读取", durableDecode: "解析", durableEncode: "编码", durableWrite: "写"}[op], err)
+		Loaded: normalizePublishDeliverySettings,
+		Fail: func(op durable.Op, _ string, err error) error {
+			return fmt.Errorf("%s发布通知配置失败: %w", [...]string{durable.OpRead: "读取", durable.OpDecode: "解析", durable.OpEncode: "编码", durable.OpWrite: "写"}[op], err)
 		},
 	}
 	return s
@@ -162,16 +214,16 @@ func (s *publishDeliverySettingsStore) write(settings publishDeliverySettings) e
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if strings.TrimSpace(s.path) == "" {
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	if strings.TrimSpace(s.Path) == "" {
 		return errors.New("发布通知配置路径为空")
 	}
-	return s.writeLocked(settings)
+	return s.WriteLocked(settings)
 }
 
 func (s *publishDeliverySettingsStore) resolve() (publishDeliverySettings, []feishuNotificationApp, error) {
-	settings, err := s.read()
+	settings, err := s.Read()
 	if err != nil {
 		return publishDeliverySettings{}, nil, err
 	}
@@ -543,4 +595,60 @@ func registerPublishDeliverySettingsRoutes(mux *http.ServeMux, p *publishPipelin
 		}
 		writeJSON(w, http.StatusOK, publishDeliverySettingsView(settings, apps))
 	}))
+}
+
+// opsChatCards 用审核卡那个飞书应用往网站自动运营群发卡；应用每次现取，管理后台换了应用不用重启。
+type opsChatCards struct {
+	chat     string
+	notifier func() (*feishuNotifier, error)
+}
+
+// opsChatCards 往 chat 发卡的发卡器（快讯、客户投稿、每日抽查共用）。
+func (p *publishPipeline) opsChatCards(chat string) opsChatCards {
+	return opsChatCards{chat: chat, notifier: func() (*feishuNotifier, error) {
+		if chat == "" || p.deliverySettings == nil {
+			return nil, errors.New("未配置网站自动运营群或审核应用")
+		}
+		settings, apps, err := p.deliverySettings.resolve()
+		if err != nil {
+			return nil, err
+		}
+		return p.configuredReviewNotifier(settings, apps, chat)
+	}}
+}
+
+func (s opsChatCards) ChatID() string { return s.chat }
+
+func (s opsChatCards) Send(ctx context.Context, card map[string]any) (string, error) {
+	n, err := s.notifier()
+	if err != nil {
+		return "", err
+	}
+	return n.sendCardWithID(ctx, card)
+}
+
+func (s opsChatCards) Update(ctx context.Context, messageID string, card map[string]any) error {
+	n, err := s.notifier()
+	if err != nil {
+		return err
+	}
+	return n.updateCard(ctx, messageID, card)
+}
+
+// appID 现在往这个群发卡的飞书应用（img_key 跟着应用走）。
+func (s opsChatCards) appID() (string, error) {
+	n, err := s.notifier()
+	if err != nil {
+		return "", err
+	}
+	return n.AppID, nil
+}
+
+// uploadImage 把一张图传到发卡的飞书应用，回卡片 img 用的 img_key。
+func (s opsChatCards) uploadImage(ctx context.Context, data []byte) (string, error) {
+	n, err := s.notifier()
+	if err != nil {
+		return "", err
+	}
+	return n.uploadImageBytes(ctx, "cover.jpg", data)
 }

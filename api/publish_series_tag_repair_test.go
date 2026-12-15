@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/beijing"
 )
 
 type seriesRepairStub struct {
@@ -138,7 +140,7 @@ func TestFetchWechatTitleTikhub(t *testing.T) {
 // 编辑往标题里加了品牌名（Tea Forté）且 7 天内也算；超出 7 天或不知道发文时间就保留公众号链。
 func TestPickMoteSeriesNews(t *testing.T) {
 	at := func(s string) time.Time {
-		v, err := time.ParseInLocation("2006-01-02 15:04:05", s, beijing)
+		v, err := time.ParseInLocation("2006-01-02 15:04:05", s, beijing.Zone)
 		if err != nil {
 			t.Fatal(err)
 		}

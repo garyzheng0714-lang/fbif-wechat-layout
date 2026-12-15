@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 // rejectedPublishContentFields 返回请求里出现的、发布入口一律拒绝的内容类字段名。
@@ -117,7 +119,7 @@ func (p *publishPipeline) publishIntakeHandler(intake publishIntake) http.Handle
 			writeError(w, http.StatusBadRequest, flowErr.Error())
 			return
 		}
-		rulePackID, ruleErr := normalizeSitePublishRulePackID(firstNonEmpty(req.RulePackID, req.RuleID))
+		rulePackID, ruleErr := normalizeSitePublishRulePackID(plaintext.FirstNonEmpty(req.RulePackID, req.RuleID))
 		if ruleErr != nil {
 			writeError(w, http.StatusBadRequest, ruleErr.Error())
 			return
@@ -137,7 +139,7 @@ func (p *publishPipeline) publishIntakeHandler(intake publishIntake) http.Handle
 		}
 		job, created, err := p.submitWithRulePackAndMetadataContext(
 			r.Context(), req.URL, rulePackID, req.Classification, req.ClassifierVersion,
-			firstNonEmpty(req.ContentSourceURL, req.OriginalSourceURL), flow)
+			plaintext.FirstNonEmpty(req.ContentSourceURL, req.OriginalSourceURL), flow)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -180,8 +182,8 @@ func siteSyncIntake(p *publishPipeline) publishIntake {
 		},
 		settle: func(w http.ResponseWriter, r *http.Request, req publishIntakeRequest, job publishJob, created bool, rulePackID string) (publishJob, map[string]any, bool) {
 			explicitRulePack := strings.TrimSpace(req.RulePackID) != "" || strings.TrimSpace(req.RuleID) != ""
-			if !created && explicitRulePack && firstNonEmpty(job.RulePackID, sitePublishRulePackID) != rulePackID && !req.rerenderLatest {
-				writeError(w, http.StatusConflict, fmt.Sprintf("同一原文已绑定规则包 %q；如需切换规则，请同时设置 rerender_latest=true", firstNonEmpty(job.RulePackID, sitePublishRulePackID)))
+			if !created && explicitRulePack && plaintext.FirstNonEmpty(job.RulePackID, sitePublishRulePackID) != rulePackID && !req.rerenderLatest {
+				writeError(w, http.StatusConflict, fmt.Sprintf("同一原文已绑定规则包 %q；如需切换规则，请同时设置 rerender_latest=true", plaintext.FirstNonEmpty(job.RulePackID, sitePublishRulePackID)))
 				return job, nil, false
 			}
 			var err error
@@ -189,7 +191,7 @@ func siteSyncIntake(p *publishPipeline) publishIntake {
 			if (req.rerenderLatest || req.refetchLatest) && !created {
 				rerenderPackID := rulePackID
 				if !explicitRulePack {
-					rerenderPackID = firstNonEmpty(job.RulePackID, sitePublishRulePackID)
+					rerenderPackID = plaintext.FirstNonEmpty(job.RulePackID, sitePublishRulePackID)
 				}
 				if req.refetchLatest {
 					job, err = p.refetchLatestWithRulePack(r.Context(), job.ID, rerenderPackID)
@@ -205,7 +207,7 @@ func siteSyncIntake(p *publishPipeline) publishIntake {
 				rerendered = true
 			}
 			if req.Classification != "" {
-				job, err = p.store.update(job.ID, func(current *publishJob) {
+				job, err = p.store.Update(job.ID, func(current *publishJob) {
 					if current.Classification == "" || current.Classification == "unknown" {
 						current.Classification = req.Classification
 						current.Classifier = req.ClassifierVersion
@@ -242,7 +244,7 @@ func officialSyncIntake(p *publishPipeline) publishIntake {
 			if classifier == "" {
 				classifier = "wechat-official-api-v1"
 			}
-			job, err := p.store.update(job.ID, func(current *publishJob) {
+			job, err := p.store.Update(job.ID, func(current *publishJob) {
 				current.Classification = "ordinary_confirmed"
 				current.Classifier = classifier
 			})
@@ -310,7 +312,7 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			}
 			wanted[id] = struct{}{}
 		}
-		jobs, err := p.store.all()
+		jobs, err := p.store.All()
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -350,7 +352,7 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 
 	// 管理后台「失败任务」：列出所有停在 failed 的任务，供网页上点重试 / 放弃。
 	mux.HandleFunc("GET /api/publish/failed-jobs", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
-		jobs, err := p.store.all()
+		jobs, err := p.store.All()
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -373,7 +375,7 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 		if !ok {
 			return
 		}
-		job, err := p.store.byID(id)
+		job, err := p.store.ByID(id)
 		if err != nil {
 			writeError(w, http.StatusNotFound, err.Error())
 			return
@@ -567,7 +569,7 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 		}
 		var job publishJob
 		var err error
-		current, loadErr := p.store.byID(id)
+		current, loadErr := p.store.ByID(id)
 		if loadErr != nil {
 			writeError(w, http.StatusNotFound, loadErr.Error())
 			return
@@ -666,8 +668,8 @@ func newPublishSyncJobSummary(job publishJob) publishSyncJobSummary {
 	return publishSyncJobSummary{
 		OpsSummary: job.flow().opsSummary(job),
 		ID:         job.ID, SourceKey: job.SourceKey, SourceURL: job.SourceURL, Title: job.Title,
-		RulePackID: firstNonEmpty(job.RulePackID, sitePublishRulePackID),
-		Stage:      job.Stage, FailedStage: job.FailedStage, Error: truncateRunes(job.Error, 500),
+		RulePackID: plaintext.FirstNonEmpty(job.RulePackID, sitePublishRulePackID),
+		Stage:      job.Stage, FailedStage: job.FailedStage, Error: plaintext.TruncateRunes(job.Error, 500),
 		FoodTalksNewsID: job.FoodTalksNewsID, ArticleURL: job.ArticleURL,
 		PublishedAt: job.PublishedAt, UnpublishedAt: job.UnpublishedAt,
 		UnpublishWindowHours: job.UnpublishWindowHours, UnpublishWindowUntil: job.UnpublishWindowUntil,

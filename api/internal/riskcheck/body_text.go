@@ -1,7 +1,7 @@
-package main
+package riskcheck
 
-// riskBodyText 交给风险检查模型的正文：从排好的成品 HTML 照读者看到的样子摊成纯文字。
-// 文章线、投稿线都只用它（红线 35「正文全文送模型」；evidence 溯源也拿它比，见 groundPublishRiskEvidence）。
+// BodyText 交给风险检查模型的正文：从排好的成品 HTML 照读者看到的样子摊成纯文字。
+// 文章线、投稿线都只用它（红线 35「正文全文送模型」；evidence 溯源也拿它比，见 GroundEvidence）。
 //
 //   - 段落、标题、列表项、引用、图注各占一行，空行去掉。
 //   - 表格一行一行，格子之间用「 | 」隔开（原先按标签删字，同一行的格子挤成「北美10010」）。
@@ -19,6 +19,8 @@ import (
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
+
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 var riskTextBlocks = map[atom.Atom]bool{
@@ -29,10 +31,10 @@ var riskTextBlocks = map[atom.Atom]bool{
 	atom.Table: true, atom.Caption: true,
 }
 
-func riskBodyText(rawHTML string) string {
+func BodyText(rawHTML string) string {
 	doc, err := html.Parse(strings.NewReader(rawHTML))
 	if err != nil { // x/net/html 只在读不了输入时报错，字符串不会
-		return htmlToPlainText(rawHTML)
+		return plaintext.HTMLToPlain(rawHTML)
 	}
 	var sb strings.Builder
 	riskTextWalk(&sb, doc)
@@ -70,7 +72,7 @@ func riskTextWalk(sb *strings.Builder, n *html.Node) {
 			}
 			text := inner.String()
 			sb.WriteString(text)
-			if href := strings.TrimSpace(getAttr(n, "href")); riskLinkShown(href) && strings.TrimSpace(text) != "" && strings.TrimSpace(text) != href {
+			if href := strings.TrimSpace(plaintext.Attr(n, "href")); riskLinkShown(href) && strings.TrimSpace(text) != "" && strings.TrimSpace(text) != href {
 				sb.WriteString("（" + href + "）")
 			}
 			return
@@ -125,8 +127,8 @@ func riskTableLines(table *html.Node) []string {
 					}
 					row = append(row, cell{
 						text:    strings.Join(strings.Fields(inner.String()), " "),
-						colspan: riskSpan(getAttr(td, "colspan")),
-						rowspan: riskSpan(getAttr(td, "rowspan")),
+						colspan: riskSpan(plaintext.Attr(td, "colspan")),
+						rowspan: riskSpan(plaintext.Attr(td, "rowspan")),
 					})
 				}
 				rows = append(rows, row)

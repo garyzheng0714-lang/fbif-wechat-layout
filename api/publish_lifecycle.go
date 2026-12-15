@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/feishucard"
 )
 
 const (
@@ -153,9 +155,9 @@ func publishUnpublishWindowLabel(job publishJob, now time.Time) string {
 		return "发布后下线能力未开启"
 	}
 	if now.Before(deadline) {
-		return fmt.Sprintf("可下线至 %s", formatReviewCardTime(deadline.Format(time.RFC3339)))
+		return fmt.Sprintf("可下线至 %s", feishucard.FormatTime(deadline.Format(time.RFC3339)))
 	}
-	return fmt.Sprintf("下线窗口已结束（截至 %s）", formatReviewCardTime(deadline.Format(time.RFC3339)))
+	return fmt.Sprintf("下线窗口已结束（截至 %s）", feishucard.FormatTime(deadline.Format(time.RFC3339)))
 }
 
 func publishWindowUntil(now time.Time, hours int) string {
@@ -193,12 +195,12 @@ func lifecycleVersionMatches(expected string, job publishJob) bool {
 
 func (p *publishPipeline) requestUnpublish(jobID int64, actor, expectedVersion string, reasons ...string) (publishJob, error) {
 	if publishWorkersPaused() {
-		job, _ := p.store.byID(jobID)
+		job, _ := p.store.ByID(jobID)
 		return job, errPublishWorkersPaused
 	}
 	now := pipelineNow(p)
 	versionMismatch := false
-	job, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
+	job, swapped, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		if current.AutoPublished && (optionalReason(reasons) == "" || strings.TrimSpace(actor) == "") {
 			return false
 		}
@@ -259,12 +261,12 @@ func publishUnpublishRequestError(job publishJob, now time.Time, versionMismatch
 
 func (p *publishPipeline) requestRepublish(jobID int64, actor, expectedVersion string) (publishJob, error) {
 	if publishWorkersPaused() {
-		job, _ := p.store.byID(jobID)
+		job, _ := p.store.ByID(jobID)
 		return job, errPublishWorkersPaused
 	}
 	now := pipelineNow(p)
 	versionMismatch := false
-	job, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
+	job, swapped, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		if expectedVersion != "" && !lifecycleVersionMatches(expectedVersion, current) {
 			versionMismatch = true
 			return false
@@ -429,11 +431,11 @@ func (p *publishPipeline) stageRepublish(ctx context.Context, job publishJob) er
 
 func (p *publishPipeline) reconcileUnpublish(jobID int64, confirmOffline, confirmStillPublished bool) (publishJob, error) {
 	if confirmOffline == confirmStillPublished {
-		job, _ := p.store.byID(jobID)
+		job, _ := p.store.ByID(jobID)
 		return job, errors.New("下线对账必须且只能确认一个结果")
 	}
 	now := pipelineNow(p)
-	job, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
+	job, swapped, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		return current.Stage == publishStageUnpublishReconciliationRequired && current.UnpublishIntentKey != ""
 	}, func(current *publishJob) {
 		current.UnpublishIntentKey = ""
@@ -462,11 +464,11 @@ func (p *publishPipeline) reconcileUnpublish(jobID int64, confirmOffline, confir
 
 func (p *publishPipeline) reconcileRepublish(jobID int64, confirmPublished, confirmStillOffline bool) (publishJob, error) {
 	if confirmPublished == confirmStillOffline {
-		job, _ := p.store.byID(jobID)
+		job, _ := p.store.ByID(jobID)
 		return job, errors.New("重新发布对账必须且只能确认一个结果")
 	}
 	now := pipelineNow(p)
-	job, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
+	job, swapped, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		return current.Stage == publishStageRepublishReconciliationRequired && current.RepublishIntentKey != ""
 	}, func(current *publishJob) {
 		current.RepublishIntentKey = ""

@@ -15,6 +15,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"fbif-wechat-layout/api/internal/outbound"
 )
 
 func foodTalksHeaderProbe(t *testing.T, origin string) http.Header {
@@ -88,7 +90,7 @@ func TestFoodTalksGetNewsReadsPublishedDetail(t *testing.T) {
 func TestFoodTalksGetNewsResponseLimit(t *testing.T) {
 	// 开头已是完整 JSON，仍须核对整个响应的大小，不能截断后当作成功。
 	const payload = `{"code":0,"data":{"id":8042,"content":"正文"}}`
-	body := payload + strings.Repeat(" ", maxArticlePageBytes-len(payload)+1)
+	body := payload + strings.Repeat(" ", outbound.MaxPageBytes-len(payload)+1)
 	client := func(size int) *foodTalksClient {
 		return &foodTalksClient{baseURL: "https://example.com", httpClient: &http.Client{
 			Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
@@ -96,21 +98,21 @@ func TestFoodTalksGetNewsResponseLimit(t *testing.T) {
 			}),
 		}}
 	}
-	news, err := client(maxArticlePageBytes).GetNews(t.Context(), 8042)
+	news, err := client(outbound.MaxPageBytes).GetNews(t.Context(), 8042)
 	if err != nil || news.Content != "正文" {
 		t.Fatalf("刚好到上限的详情应完整读出，err=%v", err)
 	}
-	_, err = client(maxArticlePageBytes+1).GetNews(t.Context(), 8042)
-	if !errors.Is(err, errOutboundResponseTooLarge) || !strings.Contains(err.Error(), "8042") {
+	_, err = client(outbound.MaxPageBytes+1).GetNews(t.Context(), 8042)
+	if !errors.Is(err, outbound.ErrResponseTooLarge) || !strings.Contains(err.Error(), "8042") {
 		t.Fatalf("超过上限应报错并指出是哪篇资讯，err=%v", err)
 	}
-	if _, err := client(maxArticlePageBytes+1).SearchNewsByTitle(t.Context(), "标题"); !errors.Is(err, errOutboundResponseTooLarge) {
+	if _, err := client(outbound.MaxPageBytes+1).SearchNewsByTitle(t.Context(), "标题"); !errors.Is(err, outbound.ErrResponseTooLarge) {
 		t.Fatalf("超限的标题检索不能当作没有重复，err=%v", err)
 	}
-	if _, err := client(maxArticlePageBytes+1).GetFlash(t.Context(), 8042); !errors.Is(err, errOutboundResponseTooLarge) || !strings.Contains(err.Error(), "快讯 8042") {
+	if _, err := client(outbound.MaxPageBytes+1).GetFlash(t.Context(), 8042); !errors.Is(err, outbound.ErrResponseTooLarge) || !strings.Contains(err.Error(), "快讯 8042") {
 		t.Fatalf("超限的快讯详情也应报错并指出编号，err=%v", err)
 	}
-	if _, err := client(maxArticlePageBytes+1).SearchFlashes(t.Context(), "标题", 20); !errors.Is(err, errOutboundResponseTooLarge) {
+	if _, err := client(outbound.MaxPageBytes+1).SearchFlashes(t.Context(), "标题", 20); !errors.Is(err, outbound.ErrResponseTooLarge) {
 		t.Fatalf("超限的快讯列表不能截断后放行，err=%v", err)
 	}
 }

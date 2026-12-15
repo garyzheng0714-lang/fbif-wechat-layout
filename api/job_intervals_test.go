@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/beijing"
 )
 
 func envOf(values map[string]string) func(string) string {
@@ -76,7 +78,7 @@ func TestJobIntervalsIgnoreWhatTheyCannotRead(t *testing.T) {
 
 // TestDayWindowAcrossMidnightAndAllDay 时段可以跨零点，结束可以是 24:00；结束那一刻不算在里面；按北京时间算。
 func TestDayWindowAcrossMidnightAndAllDay(t *testing.T) {
-	at := func(hour, minute int) time.Time { return time.Date(2026, 11, 3, hour, minute, 0, 0, beijing) }
+	at := func(hour, minute int) time.Time { return time.Date(2026, 11, 3, hour, minute, 0, 0, beijing.Zone) }
 	cases := []struct {
 		window string
 		now    time.Time
@@ -98,10 +100,10 @@ func TestDayWindowAcrossMidnightAndAllDay(t *testing.T) {
 			t.Fatalf("%s 要认得：%v %s", c.window, ok, w)
 		}
 		if got := w.contains(c.now); got != c.inside {
-			t.Errorf("%s %s：在不在时段里 %v，要 %v", c.window, c.now.In(beijing).Format("15:04"), got, c.inside)
+			t.Errorf("%s %s：在不在时段里 %v，要 %v", c.window, c.now.In(beijing.Zone).Format("15:04"), got, c.inside)
 		}
 		if got := w.untilEdge(c.now); got != c.edge {
-			t.Errorf("%s %s：到下一次进出时段 %v，要 %v", c.window, c.now.In(beijing).Format("15:04"), got, c.edge)
+			t.Errorf("%s %s：到下一次进出时段 %v，要 %v", c.window, c.now.In(beijing.Zone).Format("15:04"), got, c.edge)
 		}
 	}
 }
@@ -111,7 +113,7 @@ func TestCMSWaitFollowsHubWindow(t *testing.T) {
 	s, _ := loadJobIntervals(envOf(map[string]string{
 		"CMS_RECONCILE_PEAK_WINDOW": "22:00-06:00", "CMS_RECONCILE_PEAK_SECONDS": "300", "CMS_RECONCILE_QUIET_SECONDS": "3600",
 	}))
-	at := func(hour, minute int) time.Time { return time.Date(2026, 11, 3, hour, minute, 0, 0, beijing) }
+	at := func(hour, minute int) time.Time { return time.Date(2026, 11, 3, hour, minute, 0, 0, beijing.Zone) }
 	for _, c := range []struct {
 		now  time.Time
 		want time.Duration
@@ -129,7 +131,7 @@ func TestCMSWaitFollowsHubWindow(t *testing.T) {
 
 // TestManualWaitSleepsOutsideWindow 人工发的号查链接：时段里按间隔，临近收工提前醒一次就停，时段外一觉睡到开工。
 func TestManualWaitSleepsOutsideWindow(t *testing.T) {
-	at := func(hour, minute int) time.Time { return time.Date(2026, 11, 21, hour, minute, 0, 0, beijing) }
+	at := func(hour, minute int) time.Time { return time.Date(2026, 11, 21, hour, minute, 0, 0, beijing.Zone) }
 	s := defaultJobIntervals // 09:00-21:00 每 30 分钟
 	for _, c := range []struct {
 		now  time.Time

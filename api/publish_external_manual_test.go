@@ -144,7 +144,7 @@ func TestPublishMonitoringSkipsManualAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	failedAt := time.Date(2026, 11, 20, 6, 43, 0, 0, time.UTC)
-	if _, err := store.update(job.ID, func(current *publishJob) {
+	if _, err := store.Update(job.ID, func(current *publishJob) {
 		current.Stage = publishStagePublished
 		current.SourceName = "FBIF食品饮料创新"
 		current.ExternalDistributionLanes = []publishExternalLane{{

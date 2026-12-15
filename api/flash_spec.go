@@ -23,6 +23,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"fbif-wechat-layout/api/internal/durable"
+	"fbif-wechat-layout/api/internal/feishu"
+	"fbif-wechat-layout/api/internal/outbound"
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 const (
@@ -48,7 +53,7 @@ type flashSpecPhrase struct {
 // flashSpecSource 从飞书取规范，用「排版工具」登录应用的身份；文档大，读文档用 client 另给的 30 秒。
 type flashSpecSource struct {
 	doc       string
-	feishu    *feishuTenantClient
+	feishu    *feishu.Client
 	client    *http.Client
 	cachePath string
 	now       func() time.Time
@@ -63,7 +68,7 @@ func newFlashSpecSourceFromEnv(auth *authService, cachePath string) *flashSpecSo
 	doc := flashSpecDoc()
 	s := &flashSpecSource{doc: doc, client: &http.Client{Timeout: 30 * time.Second}, cachePath: cachePath, now: time.Now}
 	if auth != nil && auth.config.FeishuAppID != "" && auth.config.FeishuSecret != "" {
-		s.feishu = newFeishuTenantClient(auth.config.FeishuAppID, auth.config.FeishuSecret, 15*time.Second)
+		s.feishu = feishu.NewClient(auth.config.FeishuAppID, auth.config.FeishuSecret, 15*time.Second)
 	}
 	return s
 }
@@ -89,7 +94,7 @@ func (s *flashSpecSource) load(ctx context.Context) (flashSpec, error) {
 		return flashSpec{}, fmt.Errorf("读不到快讯写法规范，也没有存下的旧版：%w", err)
 	}
 	out := *cached
-	out.Stale = "没取到最新版（" + truncateRunes(err.Error(), 120) + "），用的是 " + out.FetchedAt + " 取的第 " + strconv.FormatInt(out.Revision, 10) + " 版"
+	out.Stale = "没取到最新版（" + plaintext.TruncateRunes(err.Error(), 120) + "），用的是 " + out.FetchedAt + " 取的第 " + strconv.FormatInt(out.Revision, 10) + " 版"
 	return out, nil
 }
 
@@ -100,7 +105,7 @@ func (s *flashSpecSource) fetch(ctx context.Context) (flashSpec, error) {
 	if s.feishu == nil {
 		return flashSpec{}, errors.New("没配排版工具登录应用，读不了飞书文档")
 	}
-	token, err := s.feishu.tenantAccessToken(ctx)
+	token, err := s.feishu.TenantAccessToken(ctx)
 	if err != nil {
 		return flashSpec{}, fmt.Errorf("取飞书应用凭证：%w", err)
 	}
@@ -137,7 +142,7 @@ func (s *flashSpecSource) documentID(ctx context.Context, token string) (string,
 	}
 	if ref.Type == "wiki" {
 		provider := newHTTPFeishuProvider(s.client)
-		provider.apiBaseURL = s.feishu.baseURL
+		provider.apiBaseURL = s.feishu.BaseURL
 		resolved, err := provider.resolveWikiDocument(ctx, token, ref)
 		if err != nil {
 			return "", fmt.Errorf("知识库节点换不成文档（应用加进文档了吗）：%w", err)
@@ -302,11 +307,11 @@ func flashSpecAvoidRows(rows [][]string) []flashSpecPhrase {
 }
 
 func (s *flashSpecSource) call(ctx context.Context, method, path string, body []byte, into any) error {
-	return s.feishu.do(ctx, feishuCall{method: method, path: path, body: body, limit: maxArticlePageBytes, client: s.client, words: feishuWords{
-		unreachable: "%w",
-		read:        "%w",
-		decode:      "HTTP %[1]d，回复读不懂：%[3]s",
-		failed:      "飞书回 %d %s",
+	return s.feishu.Do(ctx, feishu.Call{Method: method, Path: path, Body: body, Limit: outbound.MaxPageBytes, Client: s.client, Words: feishu.Words{
+		Unreachable: "%w",
+		Read:        "%w",
+		Decode:      "HTTP %[1]d，回复读不懂：%[3]s",
+		Failed:      "飞书回 %d %s",
 	}}, into)
 }
 
@@ -314,7 +319,7 @@ func (s *flashSpecSource) save(spec flashSpec) {
 	if s.cachePath == "" {
 		return
 	}
-	_ = writeDurableJSON(s.cachePath, ".flash-spec-*.json", spec)
+	_ = durable.WriteJSON(s.cachePath, ".flash-spec-*.json", spec)
 }
 
 func (s *flashSpecSource) read() *flashSpec {

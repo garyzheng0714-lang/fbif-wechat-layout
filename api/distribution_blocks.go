@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"unicode"
+
+	"fbif-wechat-layout/api/internal/outbound"
 )
 
 // 外发通用版正文块（分发框架边界 1，docs/adr/2026-10-24-distribution-framework.md）：排版工具把第三方
@@ -49,7 +51,7 @@ func buildDistributionBase(job publishJob, platform distributionPlatform, coverU
 	if err != nil {
 		return distributionContent{}, err
 	}
-	chosen := publicMediaURL(strings.TrimSpace(coverURL))
+	chosen := outbound.PublicMediaURL(strings.TrimSpace(coverURL))
 	dist := prepareDistribution(decoded, imageMap, platform, wechatCoverURL(job, imageMap), chosen)
 	blocks, hasStatement := outgoingDistributionBlocks(dist.Blocks, imageMap)
 	if len(blocks) == 0 {
@@ -118,7 +120,7 @@ func outgoingDistributionBlocks(blocks []Block, imageMap map[string]string) ([]B
 			}
 			captions := blocks[i+1 : end]
 			i = end - 1
-			src := publicMediaURL(mapMirroredMedia(block.Src, imageMap))
+			src := outbound.PublicMediaURL(mapMirroredMedia(block.Src, imageMap))
 			if src == "" {
 				continue
 			}
@@ -127,8 +129,8 @@ func outgoingDistributionBlocks(blocks []Block, imageMap map[string]string) ([]B
 				out = append(out, Block{K: "cap", Text: caption})
 			}
 		case "video":
-			src := publicMediaURL(mapMirroredMedia(block.Src, imageMap))
-			poster := publicMediaURL(mapMirroredMedia(block.Poster, imageMap))
+			src := outbound.PublicMediaURL(mapMirroredMedia(block.Src, imageMap))
+			poster := outbound.PublicMediaURL(mapMirroredMedia(block.Poster, imageMap))
 			if src != "" {
 				out = append(out, Block{K: "video", Src: src, Poster: poster})
 			} else if poster != "" {
@@ -243,7 +245,7 @@ func publicIdentityImageMap(blocksJSON string, extras ...string) string {
 	}
 	mapped := map[string]string{}
 	add := func(raw string) {
-		if src := publicMediaURL(raw); src != "" {
+		if src := outbound.PublicMediaURL(raw); src != "" {
 			mapped[src] = src
 		}
 	}

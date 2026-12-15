@@ -9,6 +9,10 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/jobline"
+	"fbif-wechat-layout/api/internal/riskcheck"
+	"fbif-wechat-layout/api/internal/statuscallback"
 )
 
 // 状态机阶段全集（施工图 S2 + M5 的 enriching）：
@@ -142,15 +146,15 @@ type publishJob struct {
 	publishJobIntents
 	// M5 AI 预填发布参数（enriching 阶段落库；AI 失败时是规则兜底值，任务照常推进）。
 	// 口径见 docs/editorial-norms-foodtalks.md（M7 从编辑部历史文章倒推）。
-	Summary   string            `json:"summary,omitempty"`    // 摘要（一句话钩子 10~40 字；兜底=正文纯文本前 40 字）
-	Tags      []string          `json:"tags,omitempty"`       // 标签（1~3 个，词表优先；兜底为空）
-	Author    string            `json:"author,omitempty"`     // 正文识别的作者署名（宁空勿造；不回落 source_name）
-	AISource  string            `json:"ai_source,omitempty"`  // 正文声明的原始出处（自家号转发他人文章时命中；决定 sourceType/sourceName）
-	AINotes   string            `json:"ai_notes,omitempty"`   // AI 优化说明（人话 2-4 句；兜底="AI 预填未执行（原因）"）
-	RiskLevel string            `json:"risk_level,omitempty"` // pass / warning / block；block 禁止 approve
-	RiskItems []publishRiskItem `json:"risk_items,omitempty"` // 五类红线的证据与原因（含 certainty 分层）
+	Summary   string           `json:"summary,omitempty"`    // 摘要（一句话钩子 10~40 字；兜底=正文纯文本前 40 字）
+	Tags      []string         `json:"tags,omitempty"`       // 标签（1~3 个，词表优先；兜底为空）
+	Author    string           `json:"author,omitempty"`     // 正文识别的作者署名（宁空勿造；不回落 source_name）
+	AISource  string           `json:"ai_source,omitempty"`  // 正文声明的原始出处（自家号转发他人文章时命中；决定 sourceType/sourceName）
+	AINotes   string           `json:"ai_notes,omitempty"`   // AI 优化说明（人话 2-4 句；兜底="AI 预填未执行（原因）"）
+	RiskLevel string           `json:"risk_level,omitempty"` // pass / warning / block；block 禁止 approve
+	RiskItems []riskcheck.Item `json:"risk_items,omitempty"` // 五类红线的证据与原因（含 certainty 分层）
 	// RiskHeadline 审核卡首屏那句话（≤100 字）。旧任务为空时由
-	// publishRiskHeadlineOrFallback 现场合成，不需要数据迁移。
+	// riskcheck.HeadlineOrFallback 现场合成，不需要数据迁移。
 	RiskHeadline string `json:"risk_headline,omitempty"`
 	RiskNotes    string `json:"risk_notes,omitempty"`
 	RiskRaw      string `json:"risk_raw,omitempty"` // 模型解析失败时留痕，最多 2000 字
@@ -170,19 +174,24 @@ type publishJob struct {
 	// HomeBanner 这篇当 FoodTalks 官网首页轮播图的记录（只有 FBIF食品饮料创新的头条有，publish_home_banner.go）。
 	HomeBanner publishHomeBanner `json:"home_banner,omitzero"`
 	// StatusCallback 资讯订阅登记的回调：状态（sync-status 那份摘要）每变一次推一次（publish_status_callback.go）。
-	StatusCallback publishStatusCallback `json:"status_callback,omitzero"`
+	StatusCallback statuscallback.Record `json:"status_callback,omitzero"`
 	CreatedAt      string                `json:"created_at"`
 	UpdatedAt      string                `json:"updated_at"`
+}
+
+// risk 存在这一单上的风险结论（审核卡首屏、纯文本降级都按它）。
+func (j publishJob) risk() riskcheck.Assessment {
+	return riskcheck.Assessment{Level: j.RiskLevel, Headline: j.RiskHeadline, Items: j.RiskItems, Notes: j.RiskNotes, Raw: j.RiskRaw}
 }
 
 // terminal 终态判定：published / rejected / abandoned 之后任务盖棺；failed 不算终态（可 retry 续跑），
 // 因此同 source_key 再提交会幂等返回 failed 任务而不是建新单。
 func (j publishJob) terminal() bool { return publishStageClassOf(j.Stage) == publishStageClassDone }
 
-type publishJobDocument = lineDoc[publishJob]
+type publishJobDocument = jobline.Doc[publishJob]
 
 type publishJobStore struct {
-	lineStore[publishJob]
+	jobline.Store[publishJob]
 }
 
 // publishJobsPath 存储路径：env PUBLISH_JOBS_PATH 优先；否则跟随规则存储所在目录
@@ -202,13 +211,13 @@ func newPublishJobStore(path string) *publishJobStore {
 		path = filepath.Join(defaultDataDir, "publish-jobs.json")
 	}
 	s := &publishJobStore{}
-	s.setup(path, lineSpec[publishJob]{
-		what: "发布任务", tmp: ".publish-jobs-*.json",
-		id:       func(j publishJob) int64 { return j.ID },
-		callback: func(j *publishJob) *publishStatusCallback { return &j.StatusCallback },
-		stamp:    stampPublishStatusCallback,
-		changed:  publishJobChanged,
-		migrate:  migratePublishJob,
+	s.Setup(path, jobline.Spec[publishJob]{
+		What: "发布任务", Tmp: ".publish-jobs-*.json",
+		ID:       func(j publishJob) int64 { return j.ID },
+		Callback: func(j *publishJob) *statuscallback.Record { return &j.StatusCallback },
+		Stamp:    stampPublishStatusCallback,
+		Changed:  publishJobChanged,
+		Migrate:  migratePublishJob,
 	})
 	return s
 }
@@ -240,13 +249,13 @@ func migratePublishJob(j *publishJob) bool {
 // 去重按「站点 + 来源」：seed 定下 FoodTalksSite（不定就是正式站），同一篇在测试站发过不挡正式站，
 // 以后转到正式站不会被测试站的旧单拦住。seed 只改这份候选，查到重复就丢掉。
 func (s *publishJobStore) createSeeded(sourceKey, sourceURL string, seed func(*publishJob)) (publishJob, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	doc, err := s.readLocked()
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	doc, err := s.ReadLocked()
 	if err != nil {
 		return publishJob{}, false, err
 	}
-	now := s.now().UTC().Format(time.RFC3339)
+	now := s.Now().UTC().Format(time.RFC3339)
 	job := publishJob{
 		ID:        doc.NextID,
 		SourceKey: sourceKey,
@@ -265,7 +274,7 @@ func (s *publishJobStore) createSeeded(sourceKey, sourceURL string, seed func(*p
 	}
 	doc.NextID++
 	doc.Jobs = append(doc.Jobs, job)
-	if err := s.writeLocked(doc); err != nil {
+	if err := s.WriteLocked(doc); err != nil {
 		return publishJob{}, false, err
 	}
 	return job, true, nil
@@ -306,9 +315,9 @@ func canonicalPublishSourceKey(key string) string {
 // 规范文章身份。两个不同短链或短/长链同时抓取时，只有一个 job 能抢到
 // alias；输家在 CreateNews 之前显式停单，不会制造第二篇网站文章。
 func (s *publishJobStore) claimSourceAlias(id int64, sourceKey string) (job publishJob, conflictingID int64, err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	doc, err := s.readLocked()
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	doc, err := s.ReadLocked()
 	if err != nil {
 		return publishJob{}, 0, err
 	}
@@ -332,8 +341,8 @@ func (s *publishJobStore) claimSourceAlias(id int64, sourceKey string) (job publ
 		return doc.Jobs[idx], 0, nil
 	}
 	doc.Jobs[idx].SourceAliases = append(doc.Jobs[idx].SourceAliases, sourceKey)
-	doc.Jobs[idx].UpdatedAt = s.now().UTC().Format(time.RFC3339)
-	if err := s.writeLocked(doc); err != nil {
+	doc.Jobs[idx].UpdatedAt = s.Now().UTC().Format(time.RFC3339)
+	if err := s.WriteLocked(doc); err != nil {
 		return publishJob{}, 0, err
 	}
 	return doc.Jobs[idx], 0, nil
@@ -342,9 +351,9 @@ func (s *publishJobStore) claimSourceAlias(id int64, sourceKey string) (job publ
 // list 按 id 降序（新单在前）返回至多 limit 条摘要。大字段（blocks/content_html/image_map）
 // 清空——列表是管理面速览，全文走 GET /api/publish/jobs/{id}。
 func (s *publishJobStore) list(limit int) ([]publishJob, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	doc, err := s.readLocked()
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	doc, err := s.ReadLocked()
 	if err != nil {
 		return nil, err
 	}
@@ -369,7 +378,7 @@ func (s *publishJobStore) list(limit int) ([]publishJob, error) {
 
 // setFailed 显式落败：记录失败阶段与人话原因，retry 端点凭 FailedStage 续跑。
 func (s *publishJobStore) setFailed(id int64, failedStage, errMsg string) (publishJob, error) {
-	return s.update(id, func(j *publishJob) {
+	return s.Update(id, func(j *publishJob) {
 		j.Stage = publishStageFailed
 		j.FailedStage = failedStage
 		j.Error = errMsg

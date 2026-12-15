@@ -24,6 +24,10 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/plaintext"
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 const (
@@ -60,20 +64,20 @@ func buildContribCard(j contribJob, line contribLine, previewURL string) map[str
 }
 
 func contribCardShell(line contribLine, j contribJob, template, tag, color string, elements []any) map[string]any {
-	who := strings.TrimSpace(reviewCardSafeText(j.Member.Company, 40) + " " + reviewCardSafeText(j.Member.Name, 20))
-	header := feishuCardHeader(template, line.label()+" "+contribKindLabel(j.Content), who)
+	who := strings.TrimSpace(feishucard.SafeText(j.Member.Company, 40) + " " + feishucard.SafeText(j.Member.Name, 20))
+	header := feishucard.Header(template, line.label()+" "+contribKindLabel(j.Content), who)
 	tags := []any{contribCardTag(tag, color)}
 	if j.Version > 1 {
 		tags = append(tags, contribCardTag("第 "+strconv.Itoa(j.Version)+" 次提交", "blue"))
 	}
 	header["text_tag_list"] = tags
-	return feishuCard(header, map[string]any{
+	return feishucard.Card(header, map[string]any{
 		"direction": "vertical", "padding": "12px 12px 16px 12px", "vertical_spacing": "12px", "elements": elements,
 	})
 }
 
 func contribCardTag(text, color string) map[string]any {
-	return map[string]any{"tag": "text_tag", "text": feishuPlainText(text), "color": color}
+	return map[string]any{"tag": "text_tag", "text": feishucard.PlainText(text), "color": color}
 }
 
 func contribCardStageTag(stage string) (string, string) {
@@ -95,7 +99,7 @@ func contribCardStageTag(stage string) (string, string) {
 // buildContribVoidCard 换了版本或重发了卡，旧卡改成这样（改不动也不要紧：旧卡按钮过不了批次核对）。
 func buildContribVoidCard(j contribJob, line contribLine) map[string]any {
 	return contribCardShell(line, j, "grey", "已作废", "neutral", []any{
-		map[string]any{"tag": "markdown", "content": "**" + reviewCardSafeText(j.Content.Title, 100) + "**"},
+		map[string]any{"tag": "markdown", "content": "**" + feishucard.SafeText(j.Content.Title, 100) + "**"},
 		map[string]any{"tag": "markdown", "content": "<font color='grey'>这张卡已作废，请用最新那张</font>"},
 	})
 }
@@ -114,14 +118,14 @@ func contribSubtypeLabel(c contribContent) string {
 
 // contribCardHero 稿件：左边封面，右边标题、摘要、类型；署名、来源和投稿人、投稿公司不一样时才写出来。
 func contribCardHero(j contribJob, previewURL string) map[string]any {
-	title := "**" + reviewCardSafeOrDash(j.Content.Title, 100) + "**"
+	title := "**" + feishucard.SafeOrDash(j.Content.Title, 100) + "**"
 	if link := contribCardTitleURL(j, previewURL); link != "" {
-		title = "**[" + reviewCardSafeOrDash(j.Content.Title, 100) + "](" + link + ")**"
+		title = "**[" + feishucard.SafeOrDash(j.Content.Title, 100) + "](" + link + ")**"
 	}
 	text := []any{map[string]any{"tag": "div", "text": map[string]any{"tag": "lark_md", "content": title, "lines": 2}}}
 	if s := strings.TrimSpace(contribSummary(j)); s != "" && !j.flash() {
 		text = append(text, map[string]any{"tag": "div", "text": map[string]any{
-			"tag": "plain_text", "content": reviewCardSafeText(s, 200), "text_color": "grey", "lines": 2,
+			"tag": "plain_text", "content": feishucard.SafeText(s, 200), "text_color": "grey", "lines": 2,
 		}})
 	}
 	var meta []string
@@ -129,10 +133,10 @@ func contribCardHero(j contribJob, previewURL string) map[string]any {
 		meta = append(meta, "<text_tag color='blue'>"+label+"</text_tag>")
 	}
 	if src := strings.TrimSpace(j.Content.SourceName); src != "" && src != strings.TrimSpace(j.Member.Company) {
-		meta = append(meta, "<font color='grey'>来源 "+reviewCardSafeText(src, 40)+"</font>")
+		meta = append(meta, "<font color='grey'>来源 "+feishucard.SafeText(src, 40)+"</font>")
 	}
 	if a := strings.TrimSpace(j.Content.Author); a != "" && a != strings.TrimSpace(j.Member.Name) {
-		meta = append(meta, "<font color='grey'>署名 "+reviewCardSafeText(a, 40)+"</font>")
+		meta = append(meta, "<font color='grey'>署名 "+feishucard.SafeText(a, 40)+"</font>")
 	}
 	if len(meta) > 0 {
 		text = append(text, map[string]any{"tag": "markdown", "content": strings.Join(meta, "　")})
@@ -145,7 +149,7 @@ func contribCardHero(j contribJob, previewURL string) map[string]any {
 	if key := strings.TrimSpace(j.CardCover.Key); key != "" && !j.flash() {
 		columns = []any{map[string]any{
 			"tag": "column", "width": "weighted", "weight": 1, "vertical_align": "top", "elements": []any{map[string]any{
-				"tag": "img", "img_key": key, "alt": feishuPlainText("封面"), "scale_type": "fit_horizontal",
+				"tag": "img", "img_key": key, "alt": feishucard.PlainText("封面"), "scale_type": "fit_horizontal",
 				"corner_radius": "6px", "preview": true,
 			}},
 		}, textColumn}
@@ -157,9 +161,9 @@ func contribCardHero(j contribJob, previewURL string) map[string]any {
 func contribCardTitleURL(j contribJob, previewURL string) string {
 	switch j.Stage {
 	case contribStageAwaitingReview, contribStagePublishing:
-		return reviewCardSafeURL(previewURL)
+		return feishucard.SafeURL(previewURL)
 	case contribStagePublished:
-		return reviewCardSafeURL(j.ArticleURL)
+		return feishucard.SafeURL(j.ArticleURL)
 	}
 	return ""
 }
@@ -169,7 +173,7 @@ func contribCardEarlierReturns(j contribJob) map[string]any {
 	var lines []string
 	for _, r := range j.Returns {
 		if r.Version < j.Version {
-			lines = append(lines, fmt.Sprintf("第 %d 次：", r.Version)+reviewCardSafeText(r.Reason, 300))
+			lines = append(lines, fmt.Sprintf("第 %d 次：", r.Version)+feishucard.SafeText(r.Reason, 300))
 		}
 	}
 	if len(lines) == 0 {
@@ -195,45 +199,45 @@ func contribCardBlock(color string, elements []any) map[string]any {
 // contribCardRisk 风险结论一块底色：通过、要人核对、不能发三档。下面最多 3 条已证实的问题，
 // 没有就放检查的一句话结论；其余（待核、第 4 条起）折叠在这一块里（红线 35）。
 func contribCardRisk(j contribJob) map[string]any {
-	var r publishRiskAssessment
+	var r riskcheck.Assessment
 	if j.Risk != nil {
 		r = *j.Risk
 	}
 	label, color := "风险检查没做完", "red"
 	switch {
 	case j.Risk == nil:
-	case publishRiskHasSystemFailure(r.Items):
+	case riskcheck.HasSystemFailure(r.Items):
 		color = "orange"
-	case r.Level == publishRiskPass:
+	case r.Level == riskcheck.LevelPass:
 		label, color = "风险检查通过", "green"
-	case r.Level == publishRiskWarning:
+	case r.Level == riskcheck.LevelWarning:
 		label, color = "要人核对", "orange"
-	case r.Level == publishRiskBlock:
+	case r.Level == riskcheck.LevelBlock:
 		label, color = "不能发", "red"
 	}
 	elements := []any{map[string]any{"tag": "markdown", "content": "**<font color='" + color + "'>" + label + "</font>**"}}
-	shown, folded := riskCardSplit(r.Items)
+	shown, folded := feishucard.RiskSplit(r.Items)
 	var lines []string
 	for _, item := range shown {
-		lines = append(lines, "- "+reviewCardSafeText(firstNonEmpty(item.Reason, item.Evidence), 100))
+		lines = append(lines, "- "+feishucard.SafeText(plaintext.FirstNonEmpty(item.Reason, item.Evidence), 100))
 	}
-	if len(lines) == 0 && r.Level != publishRiskPass && strings.TrimSpace(r.Headline) != "" {
-		lines = append(lines, reviewCardSafeText(r.Headline, 100))
+	if len(lines) == 0 && r.Level != riskcheck.LevelPass && strings.TrimSpace(r.Headline) != "" {
+		lines = append(lines, feishucard.SafeText(r.Headline, 100))
 	}
 	if len(lines) > 0 {
 		elements = append(elements, map[string]any{"tag": "markdown", "content": strings.Join(lines, "\n")})
 	}
-	if fold := riskCardFold(folded); fold != nil {
+	if fold := feishucard.RiskFold(folded); fold != nil {
 		elements = append(elements, fold)
 	}
 	return contribCardBlock(color, elements)
 }
 
 func contribCardStatus(j contribJob, site string) string {
-	who := cardActor(j.ReviewedBy)
+	who := feishucard.Actor(j.ReviewedBy)
 	reason := ""
 	if r := strings.TrimSpace(j.Reason); r != "" {
-		reason = "：" + reviewCardSafeText(r, 200)
+		reason = "：" + feishucard.SafeText(r, 200)
 	}
 	switch j.Stage {
 	case contribStageAwaitingReview:
@@ -243,19 +247,19 @@ func contribCardStatus(j contribJob, site string) string {
 	case contribStageReceived, contribStageStaging:
 		return "<font color='grey'>排版、查风险中</font>"
 	case contribStagePublishing:
-		return cardPublishingStatus(who, site)
+		return feishucard.PublishingStatus(who, site)
 	case contribStagePublished:
-		return cardPublishedStatus(who+"发布了", site, j.ArticleURL)
+		return feishucard.PublishedStatus(who+"发布了", site, j.ArticleURL)
 	case contribStageReturned:
 		return "<font color='grey'>" + who + "拒绝了" + reason + "</font>"
 	case contribStageFailed:
-		return "<font color='red'>没成：" + reviewCardSafeText(j.Error, 200) + "</font>"
+		return "<font color='red'>没成：" + feishucard.SafeText(j.Error, 200) + "</font>"
 	}
 	return ""
 }
 
 func contribCardButton(label, kind, action string, line contribLine, j contribJob) map[string]any {
-	return feishuCardButton(label, kind, "medium", map[string]any{
+	return feishucard.Button(label, kind, "medium", map[string]any{
 		"action": action, "line": line.name, "contrib_id": j.ID, "version": j.Version, "batch": j.CardBatch,
 	})
 }
@@ -266,25 +270,25 @@ func contribCardButton(label, kind, action string, line contribLine, j contribJo
 // 输入框不设必填（设了会连审核通过一起拦），点拒绝时原因是空的由 cardAction 回提示。
 func contribCardDecisionForm(j contribJob, line contribLine) map[string]any {
 	var elements []any
-	if j.Risk != nil && j.Risk.Level != publishRiskBlock {
+	if j.Risk != nil && j.Risk.Level != riskcheck.LevelBlock {
 		approve := contribCardButton("审核通过", "primary_filled", contribCardActionApprove, line, j)
 		approve["name"] = fmt.Sprintf("contrib_approve_%d", j.ID)
 		approve["form_action_type"] = "submit"
 		approve["confirm"] = map[string]any{
-			"title": feishuPlainText("审核通过这篇投稿？"),
-			"text":  feishuPlainText("通过后会公开在 " + line.label() + " 上。"),
+			"title": feishucard.PlainText("审核通过这篇投稿？"),
+			"text":  feishucard.PlainText("通过后会公开在 " + line.label() + " 上。"),
 		}
 		if j.flash() {
 			approve["confirm"] = map[string]any{
-				"title": feishuPlainText("审核通过这条客户快讯？"),
-				"text":  feishuPlainText("通过后会作为快讯公开在 " + line.label() + " 上。"),
+				"title": feishucard.PlainText("审核通过这条客户快讯？"),
+				"text":  feishucard.PlainText("通过后会作为快讯公开在 " + line.label() + " 上。"),
 			}
 		}
 		elements = append(elements, approve)
 	}
 	elements = append(elements, map[string]any{
 		"tag": "input", "name": contribReasonField, "width": "fill",
-		"input_type": "multiline_text", "label": feishuPlainText("拒绝原因"), "label_position": "top",
+		"input_type": "multiline_text", "label": feishucard.PlainText("拒绝原因"), "label_position": "top",
 		"max_length": 500, "rows": 3, "auto_resize": true, "max_rows": 8,
 	})
 	reject := contribCardButton("拒绝", "default", contribCardActionReturn, line, j)

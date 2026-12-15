@@ -211,7 +211,7 @@ func (p *publishPipeline) readReviewChatMembers(ctx context.Context, job publish
 	out := make([]bylineMember, 0, len(list))
 	for _, member := range list {
 		names := []string{member.Name}
-		extra, err := notifier.userProfileNames(ctx, member.OpenID)
+		extra, err := notifier.UserProfileNames(ctx, member.OpenID)
 		if err != nil {
 			log.Printf("校对提醒：读不到审核群成员 %s 的飞书资料，只用真名：%v", member.Name, err)
 		}

@@ -6,7 +6,7 @@ package main
 // 错误，比如还有什么错别字之类的……我觉得是有必要在卡片的话题下，@对应的人来查看的。但是不耽误同步。
 // 但是需要提醒确认。注意，模棱两可的，这些可以不提醒」；同日「你可以先@郑梽煌」。
 //
-// 做法：风险检查（publish_risk.go）里标了 confirmed 的条目是候选——生产实测里它们大多是真错，但也混着
+// 做法：风险检查（internal/riskcheck）里标了 confirmed 的条目是候选——生产实测里它们大多是真错，但也混着
 // 「建议补年份」「建议改绝对日期」这类建议，直接拿来 @ 人不够准。所以审核卡发出后，再用 Pro 档逐条
 // 复核一次（editorial/proofread_prompt.md），只留下能写出「把 X 改成 Y」、确定无疑的错误；服务端再校验
 // X 逐字在正文里、Y 与 X 不同、不是只改标点。有这样的错误，就在审核卡的话题里回复一条富文本、
@@ -28,6 +28,10 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/plaintext"
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 // 一篇最多提醒几处：确定的错误本来就少，超过说明复核在凑数。
@@ -65,21 +69,21 @@ func (r *publishProofreadReminder) outbox() cardThreadOutbox {
 var publishProofreadPrompt string
 
 // publishProofreadCandidate 风险检查里可能是确定错误的条目：模型标了 confirmed（且 evidence
-// 逐字在正文里，groundPublishRiskEvidence 已降级编造的），类别是事实、名称、数字或成稿事故。
+// 逐字在正文里，riskcheck.GroundEvidence 已降级编造的），类别是事实、名称、数字或成稿事故。
 // 合规族与 system 不是校对问题。
-func publishProofreadCandidate(item publishRiskItem) bool {
-	if item.Certainty != publishRiskCertaintyConfirmed || publishRiskComplianceFamily(item.Category) {
+func publishProofreadCandidate(item riskcheck.Item) bool {
+	if item.Certainty != riskcheck.CertaintyConfirmed || riskcheck.ComplianceFamily(item.Category) {
 		return false
 	}
 	switch item.Category {
-	case publishRiskCategoryFactual, publishRiskCategoryNaming, publishRiskCategoryNumber, publishRiskCategoryIntegrity:
+	case riskcheck.CategoryFactual, riskcheck.CategoryNaming, riskcheck.CategoryNumber, riskcheck.CategoryIntegrity:
 		return strings.TrimSpace(item.Evidence) != ""
 	}
 	return false
 }
 
-func publishProofreadCandidates(items []publishRiskItem) []publishRiskItem {
-	var out []publishRiskItem
+func publishProofreadCandidates(items []riskcheck.Item) []riskcheck.Item {
+	var out []riskcheck.Item
 	for _, item := range items {
 		if publishProofreadCandidate(item) {
 			out = append(out, item)
@@ -95,8 +99,8 @@ func publishProofreadWant(job publishJob) string {
 		return ""
 	}
 	material, _ := json.Marshal(struct {
-		Version int64             `json:"v"`
-		Items   []publishRiskItem `json:"items"`
+		Version int64            `json:"v"`
+		Items   []riskcheck.Item `json:"items"`
 	}{job.ContentVersion, candidates})
 	digest := sha256.Sum256(material)
 	return fmt.Sprintf("%x", digest[:8])
@@ -165,12 +169,12 @@ func (p *publishPipeline) dispatchProofreadReminderLocked(jobID int64) func() {
 	}
 	p.proofreadReminderMu.Lock()
 	defer p.proofreadReminderMu.Unlock()
-	job, err := p.store.byID(jobID)
+	job, err := p.store.ByID(jobID)
 	if err != nil || job.ProofreadReminder.State != cardThreadPending {
 		return nil
 	}
 	if publishProofreadDropped(job) {
-		_, _, _ = p.store.updateIf(jobID, func(current publishJob) bool {
+		_, _, _ = p.store.UpdateIf(jobID, func(current publishJob) bool {
 			return current.ProofreadReminder.State == cardThreadPending
 		}, func(current *publishJob) {
 			current.ProofreadReminder.State = ""
@@ -184,7 +188,7 @@ func (p *publishPipeline) dispatchProofreadReminderLocked(jobID int64) func() {
 		return nil
 	}
 	want := job.ProofreadReminder.Want
-	claimed, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
+	claimed, swapped, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		return current.ProofreadReminder.State == cardThreadPending && current.ProofreadReminder.Want == want
 	}, func(current *publishJob) {
 		current.ProofreadReminder.outbox().claim()
@@ -196,7 +200,7 @@ func (p *publishPipeline) dispatchProofreadReminderLocked(jobID int64) func() {
 	defer cancel()
 	round, opened, skipped, sendErr := p.runProofreadReminder(ctx, claimed)
 
-	failed, restored, persistErr := p.store.updateIf(jobID, func(publishJob) bool { return true }, func(current *publishJob) {
+	failed, restored, persistErr := p.store.UpdateIf(jobID, func(publishJob) bool { return true }, func(current *publishJob) {
 		r := &current.ProofreadReminder
 		if len(opened) > 0 {
 			if r.Round != round {
@@ -256,7 +260,7 @@ func (p *publishPipeline) runProofreadReminder(ctx context.Context, claimed publ
 			return "", nil, "", err
 		}
 		want := r.Want
-		if _, swapped, err := p.store.updateIf(claimed.ID, func(current publishJob) bool {
+		if _, swapped, err := p.store.UpdateIf(claimed.ID, func(current publishJob) bool {
 			return current.ProofreadReminder.Want == want
 		}, func(current *publishJob) {
 			current.ProofreadReminder.Checked = want
@@ -319,7 +323,7 @@ func (p *publishPipeline) publishProofreadOwners(appProfileID string) []publishD
 	if p == nil || p.deliverySettings == nil {
 		return nil
 	}
-	settings, err := p.deliverySettings.read()
+	settings, err := p.deliverySettings.Read()
 	if err != nil || strings.TrimSpace(settings.ProofreadOwnersApp) != strings.TrimSpace(appProfileID) {
 		return nil
 	}
@@ -331,7 +335,7 @@ func (p *publishPipeline) publishProofreadOwners(appProfileID string) []publishD
 func buildProofreadReminder(job publishJob, owners []publishDistributionOwner, missing []string) map[string]any {
 	findings := job.ProofreadReminder.Findings
 	head := append(cardThreadMentions(owners), postText(fmt.Sprintf("#%d《%s》有 %d 处确定的错误，请核对：",
-		job.ID, reviewCardSafeOrDash(job.Title, 80), len(findings)), false))
+		job.ID, feishucard.SafeOrDash(job.Title, 80), len(findings)), false))
 	lines := [][]any{head}
 	for i, finding := range findings {
 		fix := fmt.Sprintf("%d. 「%s」应为「%s」", i+1, finding.Wrong, finding.Correct)
@@ -348,16 +352,16 @@ func buildProofreadReminder(job publishJob, owners []publishDistributionOwner, m
 }
 
 func proofreadPlain(value string, limit int) string {
-	return truncateRunes(strings.Join(strings.Fields(value), " "), limit)
+	return plaintext.TruncateRunes(strings.Join(strings.Fields(value), " "), limit)
 }
 
 // proofreadVerifyFunc 复核模型：对一份标题和纯文字正文复核初检挑出的候选，回模型原文。
-type proofreadVerifyFunc func(ctx context.Context, title, bodyText string, candidates []publishRiskItem) (string, error)
+type proofreadVerifyFunc func(ctx context.Context, title, bodyText string, candidates []riskcheck.Item) (string, error)
 
 // verifyProofreadItems 风险检查（初检）的条目 → 挑出候选（publishProofreadCandidates）→ 模型复核 → 只收确定无疑、
 // 改法唯一的（parsePublishProofreadIndexed）。发布流水线和网页校对都走这一处（红线 49）；from 是每处错误来自
 // 第几条候选。没有候选不调模型；verifying 在调模型之前调（网页先给看初检条目）。
-func verifyProofreadItems(ctx context.Context, title, bodyText string, items []publishRiskItem, verify proofreadVerifyFunc, verifying func()) (findings []publishProofreadFinding, from []int, err error) {
+func verifyProofreadItems(ctx context.Context, title, bodyText string, items []riskcheck.Item, verify proofreadVerifyFunc, verifying func()) (findings []publishProofreadFinding, from []int, err error) {
 	candidates := publishProofreadCandidates(items)
 	if len(candidates) == 0 {
 		return nil, nil, nil
@@ -372,24 +376,24 @@ func verifyProofreadItems(ctx context.Context, title, bodyText string, items []p
 	return parsePublishProofreadIndexed(raw, candidates, title+"\n"+bodyText)
 }
 
-// verifyProofread 复核这篇风险检查的候选。复核看的正文与风险检查同一份（riskBodyText）：
+// verifyProofread 复核这篇风险检查的候选。复核看的正文与风险检查同一份（riskcheck.BodyText）：
 // 候选的原句是风险检查从那份里摘的，wrong 也要逐字在那份里。
 func (p *publishPipeline) verifyProofread(ctx context.Context, job publishJob) ([]publishProofreadFinding, error) {
-	verify := func(ctx context.Context, title, bodyText string, candidates []publishRiskItem) (string, error) {
+	verify := func(ctx context.Context, title, bodyText string, candidates []riskcheck.Item) (string, error) {
 		if p.proofreadVerify != nil {
 			return p.proofreadVerify(ctx, job, bodyText, candidates)
 		}
 		return aiVerifyProofreadText(ctx, title, bodyText, candidates, pipelineNow(p))
 	}
-	findings, _, err := verifyProofreadItems(ctx, job.Title, riskBodyText(job.ContentHTML), job.RiskItems, verify, nil)
+	findings, _, err := verifyProofreadItems(ctx, job.Title, riskcheck.BodyText(job.ContentHTML), job.RiskItems, verify, nil)
 	return findings, err
 }
 
 // aiVerifyProofreadText 对一份标题和纯文字正文复核初检挑出的条目，返回模型原文；发布流水线和网页校对共用。
 // 复核走 MiMo Pro（ai_models.go）：结论会直接 @ 人，是高价值判断。now 定提示里的「今天」，和风险检查一样。
-func aiVerifyProofreadText(ctx context.Context, title, bodyText string, candidates []publishRiskItem, now time.Time) (string, error) {
+func aiVerifyProofreadText(ctx context.Context, title, bodyText string, candidates []riskcheck.Item, now time.Time) (string, error) {
 	var b strings.Builder
-	b.WriteString(riskUserInput(title, bodyText, now))
+	b.WriteString(riskcheck.UserInput(title, bodyText, now))
 	b.WriteString("\n\n初检列出的疑似错误：\n")
 	for i, item := range candidates {
 		fmt.Fprintf(&b, "%d. 原句：%s\n   初检说明：%s\n", i+1,
@@ -401,8 +405,8 @@ func aiVerifyProofreadText(ctx context.Context, title, bodyText string, candidat
 
 // parsePublishProofreadIndexed 只收 definite=true、wrong 逐字在正文和原句里、correct 与 wrong 不同且不只差标点、
 // 而且是小改动的条目（proofreadSmallEdit），另外说出每处错误来自第几条候选（从 0 数）。
-func parsePublishProofreadIndexed(text string, candidates []publishRiskItem, sourceText string) ([]publishProofreadFinding, []int, error) {
-	cleaned := modelJSONObject(text)
+func parsePublishProofreadIndexed(text string, candidates []riskcheck.Item, sourceText string) ([]publishProofreadFinding, []int, error) {
+	cleaned := plaintext.ModelJSONObject(text)
 	var out struct {
 		Items []struct {
 			Index    int    `json:"index"`
@@ -414,7 +418,7 @@ func parsePublishProofreadIndexed(text string, candidates []publishRiskItem, sou
 	if err := json.Unmarshal([]byte(cleaned), &out); err != nil {
 		return nil, nil, fmt.Errorf("校对复核输出不是合法 JSON: %w", err)
 	}
-	haystack := riskEvidenceNormalize(sourceText)
+	haystack := riskcheck.EvidenceNormalize(sourceText)
 	seen := map[string]bool{}
 	var findings []publishProofreadFinding
 	var from []int
@@ -430,8 +434,8 @@ func parsePublishProofreadIndexed(text string, candidates []publishRiskItem, sou
 			runeLen(wrong) > 30 || runeLen(correct) > 40,
 			strings.ContainsAny(wrong, "\n\r"),
 			!proofreadSmallEdit(wrong, correct),
-			!strings.Contains(haystack, riskEvidenceNormalize(wrong)),
-			!strings.Contains(riskEvidenceNormalize(evidence), riskEvidenceNormalize(wrong)),
+			!strings.Contains(haystack, riskcheck.EvidenceNormalize(wrong)),
+			!strings.Contains(riskcheck.EvidenceNormalize(evidence), riskcheck.EvidenceNormalize(wrong)),
 			proofreadOnlyPunctuation(wrong, correct),
 			seen[wrong+"→"+correct]:
 			continue
@@ -504,7 +508,7 @@ func registerPublishProofreadRoutes(mux *http.ServeMux, p *publishPipeline, auth
 		if !ok {
 			return
 		}
-		job, err := p.store.byID(id)
+		job, err := p.store.ByID(id)
 		if err != nil {
 			writeError(w, http.StatusNotFound, err.Error())
 			return
@@ -539,7 +543,7 @@ func registerPublishProofreadRoutes(mux *http.ServeMux, p *publishPipeline, auth
 			writeError(w, http.StatusBadRequest, "这篇没有可复核的确定条目，或文章没有发布")
 			return
 		}
-		if _, err := p.store.update(id, func(current *publishJob) {
+		if _, err := p.store.Update(id, func(current *publishJob) {
 			reminder := &current.ProofreadReminder
 			reminder.Want, reminder.Checked = publishProofreadWant(*current), ""
 			reminder.State, reminder.Attempts, reminder.Error, reminder.Skipped = cardThreadPending, 0, "", ""
@@ -548,7 +552,7 @@ func registerPublishProofreadRoutes(mux *http.ServeMux, p *publishPipeline, auth
 			return
 		}
 		p.dispatchProofreadReminder(id)
-		updated, err := p.store.byID(id)
+		updated, err := p.store.ByID(id)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -575,5 +579,5 @@ type publishProofreadState struct {
 	proofreadReminderMu sync.Mutex
 	// 以下两个仅测试注入：校对提醒的发送与复核（默认走审核应用与 MiMo Pro）。
 	proofreadReminderSender func(ctx context.Context, job publishJob, chatID string, post map[string]any) (string, error)
-	proofreadVerify         func(ctx context.Context, job publishJob, bodyText string, candidates []publishRiskItem) (string, error)
+	proofreadVerify         func(ctx context.Context, job publishJob, bodyText string, candidates []riskcheck.Item) (string, error)
 }

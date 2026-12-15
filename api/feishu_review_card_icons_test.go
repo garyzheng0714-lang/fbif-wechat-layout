@@ -14,6 +14,10 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/feishu"
+	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 // reviewCardTestIconKeys 每个内嵌图标都给一个假 img_key，用于检查按钮是否都能拿到图标。
@@ -71,8 +75,8 @@ func TestReviewBatchCardEveryButtonHasLucideIcon(t *testing.T) {
 		return job
 	}
 	jobs := []publishJob{
-		variant(publishStageAwaitingReview, func(j *publishJob) { j.RiskLevel = publishRiskPass }),
-		variant(publishStageAwaitingReview, func(j *publishJob) { j.RiskLevel = publishRiskBlock }),
+		variant(publishStageAwaitingReview, func(j *publishJob) { j.RiskLevel = riskcheck.LevelPass }),
+		variant(publishStageAwaitingReview, func(j *publishJob) { j.RiskLevel = riskcheck.LevelBlock }),
 		variant(publishStageAwaitingReview, func(j *publishJob) { j.RiskLevel = "" }),
 		open(variant(publishStagePublished, nil)),
 		variant(publishStagePublished, nil),
@@ -122,14 +126,14 @@ func TestReviewBatchCardEveryButtonHasLucideIcon(t *testing.T) {
 func TestReviewBatchCardIconColorFollowsButton(t *testing.T) {
 	icons := reviewCardTestIconKeys(t)
 	pending := reviewCardTestJob(publishStageAwaitingReview)
-	pending.RiskLevel = publishRiskPass
+	pending.RiskLevel = riskcheck.LevelPass
 	body := cardJSON(t, buildReviewBatchCardWithIcons([]publishJob{pending}, icons))
 	for _, want := range []string{"img_send-inverse", "img_wechat-favicon"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("待审核卡应有 %s（蓝底「发布」白色图标，原文用微信网站图标）: %s", want, body)
 		}
 	}
-	pending.RiskLevel = publishRiskBlock
+	pending.RiskLevel = riskcheck.LevelBlock
 	if body := cardJSON(t, buildReviewBatchCardWithIcons([]publishJob{pending}, icons)); !strings.Contains(body, "img_send-danger") {
 		t.Fatalf("强制发布是红色按钮，图标应为红色: %s", body)
 	}
@@ -176,7 +180,7 @@ func TestReviewCardIconCacheUploadsOncePerApp(t *testing.T) {
 	entries, _ := reviewCardIconFS.ReadDir("cardicons")
 
 	var cache reviewCardIconCache
-	notifier := &feishuNotifier{feishuTenantClient: &feishuTenantClient{baseURL: srv.URL, appID: "cli_a", appSecret: "s", httpClient: srv.Client()}}
+	notifier := &feishuNotifier{Client: &feishu.Client{BaseURL: srv.URL, AppID: "cli_a", AppSecret: "s", HTTPClient: srv.Client()}}
 	icons := cache.forNotifier(context.Background(), notifier)
 	if len(icons) != len(entries) || int(uploads.Load()) != len(entries) {
 		t.Fatalf("首次应上传全部 %d 个图标，实际 icons=%d uploads=%d", len(entries), len(icons), uploads.Load())
@@ -186,7 +190,7 @@ func TestReviewCardIconCacheUploadsOncePerApp(t *testing.T) {
 	}
 
 	failing.Store(1)
-	other := &feishuNotifier{feishuTenantClient: &feishuTenantClient{baseURL: srv.URL, appID: "cli_b", appSecret: "s", httpClient: srv.Client()}}
+	other := &feishuNotifier{Client: &feishu.Client{BaseURL: srv.URL, AppID: "cli_b", AppSecret: "s", HTTPClient: srv.Client()}}
 	if got := cache.forNotifier(context.Background(), other); len(got) != 0 {
 		t.Fatalf("上传失败时本卡不带图标，实际 %v", got)
 	}
@@ -271,7 +275,7 @@ func TestPrepareReviewThumbsUploadsOnceAndBacksOff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	job, err = env.store.update(job.ID, func(current *publishJob) { current.CoverURL = "https://img.example.com/cover.jpg" })
+	job, err = env.store.Update(job.ID, func(current *publishJob) { current.CoverURL = "https://img.example.com/cover.jpg" })
 	if err != nil {
 		t.Fatalf("set cover: %v", err)
 	}
@@ -295,7 +299,7 @@ func TestPrepareReviewThumbsUploadsOnceAndBacksOff(t *testing.T) {
 	}
 	env.pipeline.reviewThumbFailedAt = nil
 	got = env.pipeline.prepareReviewThumbs(context.Background(), []publishJob{job})
-	stored, _ := env.store.byID(job.ID)
+	stored, _ := env.store.ByID(job.ID)
 	if calls != 2 || got[0].ReviewThumbImgKey != "img_v3_thumb" || stored.ReviewThumbImgKey != "img_v3_thumb" {
 		t.Fatalf("应上传并落库小图，calls=%d got=%q stored=%q", calls, got[0].ReviewThumbImgKey, stored.ReviewThumbImgKey)
 	}
@@ -341,15 +345,15 @@ func TestReviewBatchCardStaysWithinFeishuElementLimit(t *testing.T) {
 		t.Fatalf("四个平台应各一行: %s", cardJSON(t, box))
 	}
 
-	for len(jobs) < 20 && feishuCardElementCount(composeReviewBatchCard(jobs, icons, false)) <= feishuCardElementLimit {
+	for len(jobs) < 20 && feishucard.ElementCount(composeReviewBatchCard(jobs, icons, false)) <= feishucard.ElementLimit {
 		jobs = append(jobs, original(int64(len(jobs)+1)))
 	}
-	if feishuCardElementCount(composeReviewBatchCard(jobs, nil, false)) > feishuCardElementLimit {
+	if feishucard.ElementCount(composeReviewBatchCard(jobs, nil, false)) > feishucard.ElementLimit {
 		t.Fatalf("造的卡不带图标也超了，测不到去图标这一步（%d 篇）", len(jobs))
 	}
 	card := buildReviewBatchCardWithIcons(jobs, icons)
 	body := cardJSON(t, card)
-	if n := feishuCardElementCount(card); n > feishuCardElementLimit || strings.Contains(body, "custom_icon") ||
+	if n := feishucard.ElementCount(card); n > feishucard.ElementLimit || strings.Contains(body, "custom_icon") ||
 		strings.Contains(body, `"img_key":"img_platform-`) || strings.Contains(body, reviewCardIconField) {
 		t.Fatalf("带图标超上限时整张去掉图标、不留标记（%d 篇，%d 个组件）: %s", len(jobs), n, body)
 	}
@@ -391,12 +395,12 @@ func TestReviewBatchCardCompactsDistributionWhenStillOverLimit(t *testing.T) {
 		ContentPK: "pk-1", IntentKey: "job-1.toutiao", DraftURL: "https://mp.toutiao.com/profile_v4/graphic/publish?pgc_id=1", Error: "发布按钮没点上",
 		IntentAt: "2026-11-10T01:00:00Z", CompletedAt: "2026-11-10T01:05:00Z",
 	}}
-	if feishuCardElementCount(composeReviewBatchCard(jobs, nil, false)) <= feishuCardElementLimit || !reviewBatchCardCompact(jobs) {
+	if feishucard.ElementCount(composeReviewBatchCard(jobs, nil, false)) <= feishucard.ElementLimit || !reviewBatchCardCompact(jobs) {
 		t.Fatalf("造的卡不带图标没超，测不到收成一行字这一步")
 	}
 	card := buildReviewBatchCardWithIcons(jobs, icons)
 	body := panelJSON(t, card)
-	if n := feishuCardElementCount(card); n > feishuCardElementLimit {
+	if n := feishucard.ElementCount(card); n > feishucard.ElementLimit {
 		t.Fatalf("收成一行字后仍有 %d 个组件", n)
 	}
 	if strings.Contains(body, `"tag":"form"`) || strings.Contains(body, `"tag":"input"`) {
@@ -424,7 +428,7 @@ func TestReviewBatchCardCompactsDistributionWhenStillOverLimit(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := env.store.update(created.ID, func(current *publishJob) {
+		if _, err := env.store.Update(created.ID, func(current *publishJob) {
 			id := current.ID
 			*current = job
 			current.ID = id
@@ -435,7 +439,7 @@ func TestReviewBatchCardCompactsDistributionWhenStillOverLimit(t *testing.T) {
 		}
 	}
 	env.pipeline.reviewCardSentAt = func(context.Context, publishJob, string, string) (time.Time, error) { return time.Now(), nil }
-	stored, _ := env.store.byID(1)
+	stored, _ := env.store.ByID(1)
 	if env.pipeline.externalReminderCardEditable(context.Background(), stored, "oc_review") {
 		t.Fatal("卡上收成了一行字，提醒不能叫人在卡片里改")
 	}

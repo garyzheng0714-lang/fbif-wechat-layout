@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"fbif-wechat-layout/api/internal/outbound"
 )
 
 type articlePageRoundTripper struct {
@@ -65,7 +67,7 @@ func TestFetchDirectBlocksAcceptsWeChatPageOver5MB(t *testing.T) {
 }
 
 func TestFetchDirectBlocksOversizePageFailsOnceWithAccurateMessage(t *testing.T) {
-	rt := stubArticlePage(t, maxArticlePageBytes+1)
+	rt := stubArticlePage(t, outbound.MaxPageBytes+1)
 	_, err := fetchDirectBlocksWithOptions("https://mp.weixin.qq.com/s/huge", defaultArticleBlockOptions())
 	if !errors.Is(err, errArticlePageTooLarge) {
 		t.Fatalf("err=%v, want errArticlePageTooLarge", err)

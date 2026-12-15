@@ -38,7 +38,7 @@ func TestPublishMirrorFailureRetriesLaterThenSucceeds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageMirroring || got.StageRetries != 1 {
 		t.Fatalf("搬图失败应留在 mirroring 等自动重试，实际 stage=%q attempts=%d error=%q", got.Stage, got.StageRetries, got.Error)
 	}
@@ -50,7 +50,7 @@ func TestPublishMirrorFailureRetriesLaterThenSucceeds(t *testing.T) {
 	}
 
 	(*scheduled)[0].run()
-	got, _ = env.store.byID(job.ID)
+	got, _ = env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview {
 		t.Fatalf("重试搬图成功后应照常进待审核，实际 %q error=%q", got.Stage, got.Error)
 	}
@@ -82,7 +82,7 @@ func TestPublishMirrorFailureGivesUpAfterRetries(t *testing.T) {
 		}
 		(*scheduled)[i].run()
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageFailed || got.FailedStage != publishStageMirroring {
 		t.Fatalf("重试用完应落 failed(mirroring)，实际 stage=%q failed=%q", got.Stage, got.FailedStage)
 	}
@@ -97,7 +97,7 @@ func TestPublishMirrorFailureGivesUpAfterRetries(t *testing.T) {
 	if _, err := env.pipeline.retry(job.ID); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
-	got, _ = env.store.byID(job.ID)
+	got, _ = env.store.ByID(job.ID)
 	if got.Stage != publishStageMirroring || got.StageRetries != 1 {
 		t.Fatalf("人工重试后应重新开始自动重试计数，实际 stage=%q attempts=%d", got.Stage, got.StageRetries)
 	}
@@ -112,7 +112,7 @@ func TestPublishMirrorRetryStepsAsideAfterManualAction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	if _, err := env.store.update(job.ID, func(j *publishJob) { j.Stage = publishStageFailed; j.FailedStage = publishStageMirroring }); err != nil {
+	if _, err := env.store.Update(job.ID, func(j *publishJob) { j.Stage = publishStageFailed; j.FailedStage = publishStageMirroring }); err != nil {
 		t.Fatal(err)
 	}
 	calls := len(env.ossCalls)
@@ -134,7 +134,7 @@ func TestPublishMirrorMissingCoverFailsAtOnce(t *testing.T) {
 		return successfulPublishRenderResult(`<p>正文没有配图</p>`, testPublishResolvedRule()), nil
 	}
 	job, _, _ := env.pipeline.submit(testPublishSourceURL)
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageFailed || len(*scheduled) != 0 {
 		t.Fatalf("没有封面应当场失败、不排重试，实际 stage=%q scheduled=%d", got.Stage, len(*scheduled))
 	}
@@ -154,14 +154,14 @@ func TestAutoPublishJobThatFailedBeforeWithinMaxAge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageFailed {
 		t.Fatalf("没装自动重试调度时搬图失败应落 failed，实际 %q", got.Stage)
 	}
 	if _, err := env.pipeline.retry(job.ID); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
-	got, _ = env.store.byID(job.ID)
+	got, _ = env.store.ByID(job.ID)
 	if !got.AutoPublishEligible || got.Stage != publishStagePublished || got.ReviewedBy != publishAutoPublishActor {
 		t.Fatalf("一天内补好的稿仍算新稿，应由系统自动公开；stage=%q reviewed_by=%q error=%q", got.Stage, got.ReviewedBy, got.Error)
 	}
@@ -190,7 +190,7 @@ func TestAutoPublishSkipsJobOlderThanMaxAge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview || got.AutoPublishEligible {
 		t.Fatalf("离建单超过 %s 的稿应停在待审核，实际 stage=%q eligible=%v", publishAutoPublishMaxAge, got.Stage, got.AutoPublishEligible)
 	}
@@ -204,13 +204,13 @@ func TestPublishFailedJobsEndpointListsRetryAndAbandon(t *testing.T) {
 	mirror, _, _ := env.store.createSeeded("site:https://mp.weixin.qq.com/s/a", "https://mp.weixin.qq.com/s/a", nil)
 	offline, _, _ := env.store.createSeeded("site:https://mp.weixin.qq.com/s/b", "https://mp.weixin.qq.com/s/b", nil)
 	waiting, _, _ := env.store.createSeeded("site:https://mp.weixin.qq.com/s/c", "https://mp.weixin.qq.com/s/c", nil)
-	env.store.update(mirror.ID, func(j *publishJob) {
+	env.store.Update(mirror.ID, func(j *publishJob) {
 		j.Stage, j.FailedStage, j.Title, j.Error = publishStageFailed, publishStageMirroring, "搬图失败稿", "图片转存失败"
 	})
-	env.store.update(offline.ID, func(j *publishJob) {
+	env.store.Update(offline.ID, func(j *publishJob) {
 		j.Stage, j.FailedStage, j.Title = publishStageFailed, publishStageUnpublishing, "下线失败稿"
 	})
-	env.store.update(waiting.ID, func(j *publishJob) { j.Stage = publishStageAwaitingReview })
+	env.store.Update(waiting.ID, func(j *publishJob) { j.Stage = publishStageAwaitingReview })
 
 	rec := doPublishReq(mux, http.MethodGet, "/api/publish/failed-jobs", "", true)
 	if rec.Code != http.StatusOK {
@@ -264,7 +264,7 @@ func TestPublishRenderUnavailableRetriesLater(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageRendering || got.StageRetries != 1 || !strings.Contains(got.Error, "排版没成功，1 分钟后自动再试（第 1/5 次）") {
 		t.Fatalf("排版服务 503 应留在 rendering 等自动重试：stage=%q retries=%d error=%q", got.Stage, got.StageRetries, got.Error)
 	}
@@ -272,7 +272,7 @@ func TestPublishRenderUnavailableRetriesLater(t *testing.T) {
 		t.Fatalf("应排一次重试，实际 %d", len(*scheduled))
 	}
 	(*scheduled)[0].run()
-	got, _ = env.store.byID(job.ID)
+	got, _ = env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview || got.StageRetries != 0 || got.Error != "" {
 		t.Fatalf("重试排好后应照常进待审核并清零：stage=%q retries=%d error=%q", got.Stage, got.StageRetries, got.Error)
 	}
@@ -284,7 +284,7 @@ func TestPublishRenderUnavailableRetriesLater(t *testing.T) {
 		return publishRenderResult{}, errors.New("渲染服务错误（HTTP 400）: blocks 不合法")
 	}
 	job2, _, _ := env2.pipeline.submit(testPublishSourceURL)
-	got2, _ := env2.store.byID(job2.ID)
+	got2, _ := env2.store.ByID(job2.ID)
 	if got2.Stage != publishStageFailed || len(*scheduled2) != 0 {
 		t.Fatalf("4xx 应当场落 failed、不排重试：stage=%q scheduled=%d", got2.Stage, len(*scheduled2))
 	}

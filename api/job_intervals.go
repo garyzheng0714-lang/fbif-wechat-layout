@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/beijing"
 )
 
 // dayWindow 北京时间每天的一个时段 [from, to)，记当天第几分钟：to 可以是 1440（24:00），from > to 是跨零点。
@@ -40,7 +42,7 @@ func (w dayWindow) String() string {
 }
 
 func (w dayWindow) contains(t time.Time) bool {
-	t = t.In(beijing)
+	t = t.In(beijing.Zone)
 	m := t.Hour()*60 + t.Minute()
 	if w.from < w.to {
 		return m >= w.from && m < w.to
@@ -50,9 +52,9 @@ func (w dayWindow) contains(t time.Time) bool {
 
 // untilEdge 到下一次进出这个时段还有多久。
 func (w dayWindow) untilEdge(t time.Time) time.Duration {
-	t = t.In(beijing)
+	t = t.In(beijing.Zone)
 	y, mo, d := t.Date()
-	midnight := time.Date(y, mo, d, 0, 0, 0, 0, beijing)
+	midnight := time.Date(y, mo, d, 0, 0, 0, 0, beijing.Zone)
 	var next time.Duration
 	for _, minute := range []int{w.from, w.to, w.from + 1440, w.to + 1440} {
 		if until := midnight.Add(time.Duration(minute) * time.Minute).Sub(t); until > 0 && (next == 0 || until < next) {
@@ -105,6 +107,13 @@ type jobIntervals struct {
 	spotcheck          twiceDaily    // FoodTalks 自动发布抽查清单（没有默认：没下发不发）
 	blocklistPull      time.Duration // 智能体停用名单拉取（agent_blocklist.go）
 }
+
+// 智能体停用名单多久拉一次：默认 6 小时，中台下发的按 10 分钟～24 小时算（agent_blocklist.go）。
+const (
+	blocklistDefaultEvery = 6 * time.Hour
+	blocklistMinEvery     = 10 * time.Minute
+	blocklistMaxEvery     = 24 * time.Hour
+)
 
 var defaultJobIntervals = jobIntervals{
 	cmsPeak:            2 * time.Minute,

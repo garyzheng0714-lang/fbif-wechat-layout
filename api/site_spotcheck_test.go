@@ -9,6 +9,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/beijing"
+	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 func TestSpotcheckMissingDisabledAndBeijingBoundaries(t *testing.T) {
@@ -37,7 +41,7 @@ func TestSpotcheckMissingDisabledAndBeijingBoundaries(t *testing.T) {
 		{9, 30, "12-13 09:30", "12-13 17:00"}, {16, 59, "12-13 09:30", "12-13 17:00"},
 		{17, 0, "12-13 17:00", "12-14 09:30"}, {23, 59, "12-13 17:00", "12-14 09:30"},
 	} {
-		a, b := spotcheckBounds(time.Date(2026, 12, 13, tc.hour, tc.minute, 0, 0, beijing).UTC(), times)
+		a, b := spotcheckBounds(time.Date(2026, 12, 13, tc.hour, tc.minute, 0, 0, beijing.Zone).UTC(), times)
 		if a.Format("01-02 15:04") != tc.prev || b.Format("01-02 15:04") != tc.next {
 			t.Fatal(tc, a, b)
 		}
@@ -69,12 +73,12 @@ func TestSpotcheckDurableRetryOneAlertAndNoEmptyOrRepeatedSend(t *testing.T) {
 	p := newReprintTestEnv(t).pipeline
 	f := newFlashTestEnv(t)
 	p.flash = f.p
-	at := time.Date(2026, 12, 13, 9, 30, 0, 0, beijing)
+	at := time.Date(2026, 12, 13, 9, 30, 0, 0, beijing.Zone)
 	doc := flashJobDocument{Jobs: []flashJob{
 		{ID: 1, opsRecord: opsPublished(at.Add(-time.Second)), Stage: flashStageOffline, Draft: &flashDraft{Title: "已下线也要列"}, FlashURL: "https://example.com/flash/1"},
 		{ID: 2, Stage: flashStagePublished, Draft: &flashDraft{Title: "人工稿不要列"}},
 	}}
-	if err := f.p.store.writeLocked(doc); err != nil {
+	if err := f.p.store.WriteLocked(doc); err != nil {
 		t.Fatal(err)
 	}
 	news := publishJobDocument{Jobs: []publishJob{
@@ -82,7 +86,7 @@ func TestSpotcheckDurableRetryOneAlertAndNoEmptyOrRepeatedSend(t *testing.T) {
 		{ID: 2, Flow: publishFlowAutoReprint, opsRecord: opsPublished(at.Add(time.Second)), Title: "下期转载", ArticleURL: "https://example.com/news/2", Stage: publishStagePublished},
 		{ID: 3, Title: "公众号不要列", Stage: publishStagePublished},
 	}}
-	if err := p.store.writeLocked(news); err != nil {
+	if err := p.store.WriteLocked(news); err != nil {
 		t.Fatal(err)
 	}
 	var attempts, wakes int
@@ -135,7 +139,7 @@ func TestSpotcheckDurableRetryOneAlertAndNoEmptyOrRepeatedSend(t *testing.T) {
 		}
 	}
 	evening := w.run(next)
-	if attempts != 5 || wakes != 2 || len(p.monitoringStatus(next).AlertIssues) != 0 || evening.In(beijing).Hour() != 17 {
+	if attempts != 5 || wakes != 2 || len(p.monitoringStatus(next).AlertIssues) != 0 || evening.In(beijing.Zone).Hour() != 17 {
 		t.Fatal(wakes, attempts, evening)
 	}
 	w = restart()
@@ -158,7 +162,7 @@ func TestSpotcheckTestSiteMissedFormAndProductionExclusion(t *testing.T) {
 	p := newReprintTestEnv(t).pipeline
 	f := newFlashTestEnv(t)
 	p.flash = f.p
-	slot := time.Date(2026, 12, 14, 9, 30, 0, 0, beijing)
+	slot := time.Date(2026, 12, 14, 9, 30, 0, 0, beijing.Zone)
 	pubAt := slot.Add(-time.Minute)
 
 	flashDoc := flashJobDocument{Jobs: []flashJob{
@@ -166,20 +170,20 @@ func TestSpotcheckTestSiteMissedFormAndProductionExclusion(t *testing.T) {
 		{ID: 12, FoodTalksSite: foodTalksSiteTest, Version: 1, Stage: flashStageOffline, opsRecord: opsPublished(pubAt), Draft: &flashDraft{Title: "测试站已下线快讯"}, FlashURL: "https://test.foodtalks.cn/flash/12"},
 		{ID: 13, FoodTalksSite: foodTalksMain.name, Version: 1, Stage: flashStagePublished, opsRecord: opsPublished(pubAt), Draft: &flashDraft{Title: "正式站快讯"}, FlashURL: "https://www.foodtalks.cn/flash/13"},
 	}}
-	if err := f.p.store.writeLocked(flashDoc); err != nil {
+	if err := f.p.store.WriteLocked(flashDoc); err != nil {
 		t.Fatal(err)
 	}
 	reprintJob := publishJob{
 		ID: 21, Flow: publishFlowAutoReprint, FoodTalksSite: foodTalksSiteTest, StagingTarget: foodTalksSiteTest,
-		Stage: publishStagePublished, RiskLevel: publishRiskPass, ContentHash: "h21", ContentVersion: 1,
+		Stage: publishStagePublished, RiskLevel: riskcheck.LevelPass, ContentHash: "h21", ContentVersion: 1,
 		opsRecord: opsPublished(pubAt), Title: "测试站转载", ArticleURL: "https://test.foodtalks.cn/news/21",
 	}
 	newsDoc := publishJobDocument{Jobs: []publishJob{
 		reprintJob,
-		{ID: 22, Flow: publishFlowAutoReprint, FoodTalksSite: foodTalksSiteMain, Stage: publishStagePublished, RiskLevel: publishRiskPass, opsRecord: opsPublished(pubAt), Title: "正式站转载", ArticleURL: "https://www.foodtalks.cn/news/22"},
-		{ID: 23, Flow: publishFlowAutoReprint, FoodTalksSite: foodTalksSiteTest, StagingTarget: foodTalksSiteTest, Stage: publishStageOffline, RiskLevel: publishRiskPass, opsRecord: opsPublished(pubAt), Title: "测试站已下线转载", ArticleURL: "https://test.foodtalks.cn/news/23"},
+		{ID: 22, Flow: publishFlowAutoReprint, FoodTalksSite: foodTalksSiteMain, Stage: publishStagePublished, RiskLevel: riskcheck.LevelPass, opsRecord: opsPublished(pubAt), Title: "正式站转载", ArticleURL: "https://www.foodtalks.cn/news/22"},
+		{ID: 23, Flow: publishFlowAutoReprint, FoodTalksSite: foodTalksSiteTest, StagingTarget: foodTalksSiteTest, Stage: publishStageOffline, RiskLevel: riskcheck.LevelPass, opsRecord: opsPublished(pubAt), Title: "测试站已下线转载", ArticleURL: "https://test.foodtalks.cn/news/23"},
 	}}
-	if err := p.store.writeLocked(newsDoc); err != nil {
+	if err := p.store.WriteLocked(newsDoc); err != nil {
 		t.Fatal(err)
 	}
 
@@ -239,7 +243,7 @@ func TestSpotcheckTestSiteMissedFormAndProductionExclusion(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertCardFormsValidAndUnique(t, card)
-	if n := feishuCardElementCount(card); n > feishuCardElementLimit {
+	if n := feishucard.ElementCount(card); n > feishucard.ElementLimit {
 		t.Fatalf("抽查卡元素超上限：%d", n)
 	}
 	if !strings.Contains(raw, "回对应原卡提交反馈") || strings.Count(raw, `"tag":"form"`) != 1 || strings.Count(raw, `"action":"`+siteFeedbackActionMissed+`"`) != 1 {

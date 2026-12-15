@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 // fakeMimoStream 假 MiMo Responses 接口：流式回，先每 tick 吐一段思考，吐满 think 再给回答；stall 为真时吐一段就不出声了。
@@ -70,7 +72,7 @@ func TestAIRiskCheckSlowButAliveCompletes(t *testing.T) {
 	fakeMimoStream(t, time.Second, 50*time.Millisecond, `{"level":"pass","headline":"未发现问题","items":[]}`, false)
 	usage := &aiUsage{}
 	got, err := aiAssessRiskText(withAIUsage(context.Background(), usage), "长文", strings.Repeat("一行表。", 3000), "test")
-	if err != nil || got.Level != publishRiskPass {
+	if err != nil || got.Level != riskcheck.LevelPass {
 		t.Fatalf("想得久但一直有动静，要等它查完：%+v %v", got, err)
 	}
 	if u := usage.snapshot(); u.Calls != 1 || u.InputTokens != 9000 || u.OutputTokens != 4000 {
@@ -79,7 +81,7 @@ func TestAIRiskCheckSlowButAliveCompletes(t *testing.T) {
 }
 
 // TestAIStalledCallFailsFastThenCardStillGoesOut 模型不出声了：过了「没动静」的时限就算没查成，不干等；
-// 投稿照样出卡、写明检查没做完（和文章、快讯同一道 riskOrFallback）。
+// 投稿照样出卡、写明检查没做完（和文章、快讯同一道 riskcheck.OrFallback）。
 func TestAIStalledCallFailsFastThenCardStillGoesOut(t *testing.T) {
 	shortAITimeouts(t, 200*time.Millisecond, 10*time.Second)
 	fakeMimoStream(t, 0, 0, "", true)
@@ -93,7 +95,7 @@ func TestAIStalledCallFailsFastThenCardStillGoesOut(t *testing.T) {
 	env.p.risk = aiAssessRiskText
 	job, _, _ := env.p.submit(env.sub(t, 1, ""))
 	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
-	if env.cards.sentCount() != 1 || job.Risk == nil || !publishRiskHasSystemFailure(job.Risk.Items) {
+	if env.cards.sentCount() != 1 || job.Risk == nil || !riskcheck.HasSystemFailure(job.Risk.Items) {
 		t.Fatalf("模型卡住也要出卡、写明检查没做完：%d 张 %+v", env.cards.sentCount(), job.Risk)
 	}
 }

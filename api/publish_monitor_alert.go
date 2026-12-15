@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+
+	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 type publishMonitorAlertRequest struct {
@@ -70,26 +73,26 @@ func publishMonitorAlertCardWith(label, color, sourceLabel, summary string, deta
 	if omitted > 0 {
 		lines = append(lines, fmt.Sprintf("还有 %d 条明细太长没放下", omitted))
 	}
-	elements := []any{map[string]any{"tag": "div", "text": feishuPlainText(summary)}}
+	elements := []any{map[string]any{"tag": "div", "text": feishucard.PlainText(summary)}}
 	if len(lines) > 0 {
 		elements = append(elements,
 			map[string]any{"tag": "hr"},
-			map[string]any{"tag": "div", "text": feishuPlainText(strings.Join(lines, "\n"))},
+			map[string]any{"tag": "div", "text": feishucard.PlainText(strings.Join(lines, "\n"))},
 		)
 	}
 	return map[string]any{
 		"schema": "2.0",
 		"header": map[string]any{
 			"template": color,
-			"title":    feishuPlainText("公众号监控" + label),
-			"subtitle": feishuPlainText(sourceLabel),
+			"title":    feishucard.PlainText("公众号监控" + label),
+			"subtitle": feishucard.PlainText(sourceLabel),
 		},
 		"body": map[string]any{"elements": elements},
 	}
 }
 
 func cleanPublishMonitorAlertField(value string, maxRunes int) string {
-	return truncateRunes(strings.Join(strings.Fields(value), " "), maxRunes)
+	return plaintext.TruncateRunes(strings.Join(strings.Fields(value), " "), maxRunes)
 }
 
 func registerPublishMonitorAlertRoutes(mux *http.ServeMux, p *publishPipeline) {

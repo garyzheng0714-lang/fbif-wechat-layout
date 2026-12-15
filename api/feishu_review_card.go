@@ -23,6 +23,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/beijing"
+	"fbif-wechat-layout/api/internal/feishu"
+	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/plaintext"
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 // feishuCardActionApprove / Reject 回调 value 的 action 取值（发送与回调两侧共用，
@@ -75,7 +81,7 @@ func buildReviewBatchCardWithIcons(jobs []publishJob, icons reviewCardIcons) map
 	for _, compact := range []bool{false, true} {
 		for _, withIcons := range []reviewCardIcons{icons, nil} {
 			card = composeReviewBatchCard(jobs, withIcons, compact)
-			if feishuCardElementCount(card) <= feishuCardElementLimit {
+			if feishucard.ElementCount(card) <= feishucard.ElementLimit {
 				return card
 			}
 			if len(icons) == 0 {
@@ -88,13 +94,13 @@ func buildReviewBatchCardWithIcons(jobs []publishJob, icons reviewCardIcons) map
 		ids = append(ids, "#"+strconv.FormatInt(job.ID, 10))
 	}
 	log.Printf("publish: WARN 审核卡 %s 收成一行字还有 %d 个组件，超过飞书上限 %d，发卡或更新会被拒",
-		strings.Join(ids, " "), feishuCardElementCount(card), feishuCardElementLimit)
+		strings.Join(ids, " "), feishucard.ElementCount(card), feishucard.ElementLimit)
 	return card
 }
 
 // reviewBatchCardCompact 这一批的卡分发区收成了一行字（卡上没有同步按钮和改稿表单，见上面第 3 级）。
 func reviewBatchCardCompact(jobs []publishJob) bool {
-	return feishuCardElementCount(composeReviewBatchCard(jobs, nil, false)) > feishuCardElementLimit
+	return feishucard.ElementCount(composeReviewBatchCard(jobs, nil, false)) > feishucard.ElementLimit
 }
 
 func composeReviewBatchCard(jobs []publishJob, icons reviewCardIcons, compact bool) map[string]any {
@@ -133,8 +139,8 @@ func composeReviewBatchCard(jobs []publishJob, icons reviewCardIcons, compact bo
 	// 浅蓝头部（用户 2026-10-10 先试绿色呼应微信，后在 6 种颜色的真机对比里选了浅蓝 wathet）。
 	// 标题说清这张卡是什么：FBIF 公众号文章自动同步到网站、头条号等多个平台（用户 2026-10-10
 	// 先嫌「FoodTalks 内容审核」「要突出自动化」，又嫌「FoodTalks 自动发布」不够准确，自定此名）。
-	card := feishuCard(
-		feishuCardHeader("wathet", reviewBatchCardTitleFor(jobs), reviewBatchSubtitle(jobs, pending, published)),
+	card := feishucard.Card(
+		feishucard.Header("wathet", reviewBatchCardTitleFor(jobs), reviewBatchSubtitle(jobs, pending, published)),
 		map[string]any{
 			"direction": "vertical", "padding": "12px 12px 16px 12px",
 			"vertical_spacing": "8px", "elements": elements,
@@ -178,7 +184,7 @@ func reviewBatchDateLabel(jobs []publishJob) string {
 	if err != nil {
 		return "今日"
 	}
-	return created.In(beijing).Format("1月2日")
+	return created.In(beijing.Zone).Format("1月2日")
 }
 
 // reviewBatchArticleBlock 一篇文章（2026-10-10 用户定下「S2」：「这个感觉对了」，并定「优先
@@ -198,11 +204,11 @@ func reviewBatchDateLabel(jobs []publishJob) string {
 // 宽度的一行，不是图片下的一行、也不是按钮下的一行」）。无封面的旧稿只有右栏。
 func reviewBatchArticleBlock(job publishJob) map[string]any {
 	status, color := reviewBatchStatus(job)
-	title := "**" + reviewCardSafeOrDash(job.Title, 200) + "**"
+	title := "**" + feishucard.SafeOrDash(job.Title, 200) + "**"
 	_, siteURL := reviewBatchSiteLink(job)
 	if siteURL != "" {
 		// 标题链到网站（已发布开正式页，其余开审核预览；用户 2026-10-10）。
-		title = fmt.Sprintf("**[%s](%s)**", reviewCardSafeOrDash(job.Title, 200), siteURL)
+		title = fmt.Sprintf("**[%s](%s)**", feishucard.SafeOrDash(job.Title, 200), siteURL)
 	}
 	titleRow := map[string]any{
 		"tag": "column_set", "flex_mode": "none", "horizontal_spacing": "6px",
@@ -216,14 +222,14 @@ func reviewBatchArticleBlock(job publishJob) map[string]any {
 		},
 	}
 	summaryRow := map[string]any{"tag": "div", "margin": reviewBatchSummaryMargin, "text": map[string]any{
-		"tag": "plain_text", "content": reviewCardSafeOrDash(job.Summary, 180), "text_size": "notation", "text_color": "grey", "lines": 1,
+		"tag": "plain_text", "content": feishucard.SafeOrDash(job.Summary, 180), "text_size": "notation", "text_color": "grey", "lines": 1,
 	}}
 	// 信息行用 markdown 才能渲染蓝色标签；标签最多 3 个，电脑上一行放得下。
 	metaRow := map[string]any{"tag": "markdown", "margin": reviewBatchMetaMargin, "text_size": "notation",
 		"content": reviewBatchMeta(job)}
 	text := []any{titleRow, summaryRow, metaRow}
 	if job.AutoIntake && job.Stage == publishStageAwaitingReview && job.MachineReview == reviewHold {
-		text = append(text, map[string]any{"tag": "markdown", "content": "等人看：" + reviewCardSafeText(job.MachineReviewReason, 160)})
+		text = append(text, map[string]any{"tag": "markdown", "content": "等人看：" + feishucard.SafeText(job.MachineReviewReason, 160)})
 	}
 	if job.CrossDuplicate != nil && job.Stage == publishStageAwaitingReview {
 		text = append(text, map[string]any{"tag": "markdown", "content": job.CrossDuplicate.cardText() + "。请核实后再决定。"})
@@ -275,7 +281,7 @@ func reviewBatchBlockURL(job publishJob, siteURL string) string {
 	if _, source := reviewBatchSourceLink(job); source != "" {
 		return source
 	}
-	return reviewCardSafeURL(publishJobFrontURL(job))
+	return feishucard.SafeURL(publishJobFrontURL(job))
 }
 
 const reviewBatchCardTitle = "FBIF文章多平台自动同步"
@@ -316,7 +322,7 @@ func reviewBatchCover(job publishJob) map[string]any {
 		return nil
 	}
 	return map[string]any{
-		"tag": "img", "img_key": key, "alt": feishuPlainText("文章封面图"), "preview": true,
+		"tag": "img", "img_key": key, "alt": feishucard.PlainText("文章封面图"), "preview": true,
 		"scale_type": "fit_horizontal", "corner_radius": fmt.Sprintf("%dpx", reviewBatchCoverRadius),
 	}
 }
@@ -353,7 +359,7 @@ func reviewBatchSourceButton(job publishJob) map[string]any {
 
 // reviewBatchSourceLink 来源原文：公众号链接叫「原文」，其他网页叫「原网页」；缺来源链接不出。
 func reviewBatchSourceLink(job publishJob) (string, string) {
-	sourceURL := reviewCardSafeURL(job.SourceURL)
+	sourceURL := feishucard.SafeURL(job.SourceURL)
 	if sourceURL == "" {
 		return "", ""
 	}
@@ -366,11 +372,11 @@ func reviewBatchSourceLink(job publishJob) (string, string) {
 // reviewBatchSiteLink 标题链接：已发布开网站正式页，其余开审核预览。
 func reviewBatchSiteLink(job publishJob) (string, string) {
 	if job.Stage == publishStagePublished {
-		if articleURL := reviewCardSafeURL(job.ArticleURL); articleURL != "" {
+		if articleURL := feishucard.SafeURL(job.ArticleURL); articleURL != "" {
 			return "网站", articleURL
 		}
 	}
-	return "预览", reviewCardSafeURL(publishPreviewURL(job.ID))
+	return "预览", feishucard.SafeURL(publishPreviewURL(job.ID))
 }
 
 // reviewBatchTagPills 文章标签用飞书原生蓝色标签（用户：「标签就用标签的样式」「标签不用
@@ -378,7 +384,7 @@ func reviewBatchSiteLink(job publishJob) (string, string) {
 func reviewBatchTagPills(tags []string) string {
 	items := make([]string, 0, len(tags))
 	for _, tag := range tags {
-		if safe := reviewCardSafeText(tag, 40); safe != "" {
+		if safe := feishucard.SafeText(tag, 40); safe != "" {
 			items = append(items, "<text_tag color='blue'>"+safe+"</text_tag>")
 		}
 	}
@@ -405,13 +411,13 @@ func reviewBatchRiskSection(jobs []publishJob) map[string]any {
 	elements := []any{}
 	for _, job := range jobs {
 		blocks := []any{map[string]any{
-			"tag": "markdown", "content": fmt.Sprintf("**#%d %s**", job.ID, reviewCardSafeOrDash(job.Title, 80)),
+			"tag": "markdown", "content": fmt.Sprintf("**#%d %s**", job.ID, feishucard.SafeOrDash(job.Title, 80)),
 		}}
 		if duplicate := reviewCardDuplicateBlock(job); duplicate != nil {
 			blocks = append(blocks, duplicate)
 		}
-		confirmed, _ := splitPublishRiskItems(job.RiskItems)
-		if len(confirmed) > 0 || job.RiskLevel == publishRiskBlock {
+		confirmed, _ := riskcheck.SplitItems(job.RiskItems)
+		if len(confirmed) > 0 || job.RiskLevel == riskcheck.LevelBlock {
 			if headline := reviewCardRiskHeadlineBlock(job); headline != nil {
 				blocks = append(blocks, headline)
 			}
@@ -433,7 +439,7 @@ func reviewBatchRiskSection(jobs []publishJob) map[string]any {
 	return map[string]any{
 		"tag": "collapsible_panel", "expanded": false,
 		"header": map[string]any{
-			"title":               feishuPlainText(fmt.Sprintf("风险核查（%d篇有提示）", len(elements))),
+			"title":               feishucard.PlainText(fmt.Sprintf("风险核查（%d篇有提示）", len(elements))),
 			"width":               "auto_when_fold",
 			"icon":                map[string]any{"tag": "standard_icon", "token": "down-small-ccm_outlined", "color": "grey"},
 			"icon_position":       "follow_text",
@@ -480,7 +486,7 @@ func reviewBatchButtonRow(job publishJob) map[string]any {
 }
 
 func reviewBatchButton(label, buttonType, icon string) map[string]any {
-	return withReviewIcon(feishuCardButton(label, buttonType, "tiny", nil), icon)
+	return withReviewIcon(feishucard.Button(label, buttonType, "tiny", nil), icon)
 }
 
 // reviewBatchActionButton 当前状态唯一的可点操作；没有就返回 nil。leading=true 表示它
@@ -499,8 +505,8 @@ func reviewBatchActionButton(job publishJob) (map[string]any, bool) {
 			confirm = "文章会从 FoodTalks 前台下线，所选原因会记在任务里。"
 		}
 		button["confirm"] = map[string]any{
-			"title": feishuPlainText("下线这篇文章？"),
-			"text":  feishuPlainText(confirm),
+			"title": feishucard.PlainText("下线这篇文章？"),
+			"text":  feishucard.PlainText(confirm),
 		}
 		button["behaviors"] = []any{map[string]any{"type": "callback", "value": map[string]any{
 			"action": feishuCardActionUnpublish, "job_id": job.ID, "lifecycle_version": publishLifecycleCardVersion(job),
@@ -509,8 +515,8 @@ func reviewBatchActionButton(job publishJob) (map[string]any, bool) {
 	case publishStageOffline:
 		button := reviewBatchButton("重新发布", "primary_filled", reviewIconPublish)
 		button["confirm"] = map[string]any{
-			"title": feishuPlainText("重新发布这篇文章？"),
-			"text":  feishuPlainText("将使用原审核通过的版本恢复为公开状态。"),
+			"title": feishucard.PlainText("重新发布这篇文章？"),
+			"text":  feishucard.PlainText("将使用原审核通过的版本恢复为公开状态。"),
 		}
 		button["behaviors"] = []any{map[string]any{"type": "callback", "value": map[string]any{
 			"action": feishuCardActionRepublish, "job_id": job.ID, "lifecycle_version": publishLifecycleCardVersion(job),
@@ -524,7 +530,7 @@ func reviewBatchActionButton(job publishJob) (map[string]any, bool) {
 // reviewBatchAwaitingActionButton 待审核稿的发布按钮。风险检查没跑完时不能发布，保留一枚
 // 置灰的「检查未完成」——这是卡上唯一说明「为什么没有发布按钮」的地方。
 func reviewBatchAwaitingActionButton(job publishJob) (map[string]any, bool) {
-	if !publishRiskAllowsManualApprove(job.RiskLevel) && job.RiskLevel != publishRiskBlock {
+	if !riskcheck.AllowsManualApprove(job.RiskLevel) && job.RiskLevel != riskcheck.LevelBlock {
 		button := reviewBatchButton("检查未完成", "default", reviewIconAttention)
 		button["disabled"] = true
 		return button, true
@@ -533,13 +539,13 @@ func reviewBatchAwaitingActionButton(job publishJob) (map[string]any, bool) {
 	label, buttonType := "发布", "primary_filled"
 	confirmTitle := "通过并发布？"
 	confirmText := "文章将在 FoodTalks 公开可见。"
-	if job.RiskLevel == publishRiskBlock {
+	if job.RiskLevel == riskcheck.LevelBlock {
 		action, label, buttonType = feishuCardActionForceApprove, "强制发布", "danger"
 		confirmTitle = "无视风险阻断，强制发布？"
 		confirmText = "风险检查已阻断本文，操作将以你的身份留痕。"
 	}
 	button := reviewBatchButton(label, buttonType, reviewIconPublish)
-	button["confirm"] = map[string]any{"title": feishuPlainText(confirmTitle), "text": feishuPlainText(confirmText)}
+	button["confirm"] = map[string]any{"title": feishucard.PlainText(confirmTitle), "text": feishucard.PlainText(confirmText)}
 	button["behaviors"] = []any{map[string]any{"type": "callback", "value": map[string]any{
 		"action": action, "job_id": job.ID, "review_version": publishReviewCardVersion(job),
 	}}}
@@ -558,8 +564,8 @@ func reviewCardUpdateLatestButton(job publishJob) map[string]any {
 	}
 	button := reviewBatchButton("更新到最新", "default", reviewIconUpdate)
 	button["confirm"] = map[string]any{
-		"title": feishuPlainText("更新到最新？"),
-		"text":  feishuPlainText("抓取公众号最新正文，更新 FoodTalks 和已发布的第三方平台上的这篇，链接不变，不新建文章。"),
+		"title": feishucard.PlainText("更新到最新？"),
+		"text":  feishucard.PlainText("抓取公众号最新正文，更新 FoodTalks 和已发布的第三方平台上的这篇，链接不变，不新建文章。"),
 	}
 	button["behaviors"] = []any{map[string]any{"type": "callback", "value": map[string]any{
 		"action": feishuCardActionUpdateLatest, "job_id": job.ID,
@@ -576,9 +582,9 @@ func reviewCardUpdateLatestStatus(job publishJob) map[string]any {
 	case publishSourceResyncQueued, publishSourceResyncPreparing, publishSourceResyncUpdating:
 		lines = append(lines, "<font color='grey'>FoodTalks 更新中</font>")
 	case publishSourceResyncSucceeded:
-		lines = append(lines, "<font color='green'>FoodTalks 已更新 "+reviewCardSafeText(formatReviewCardTime(job.SourceResyncCompletedAt), 60)+"</font>")
+		lines = append(lines, "<font color='green'>FoodTalks 已更新 "+feishucard.SafeText(feishucard.FormatTime(job.SourceResyncCompletedAt), 60)+"</font>")
 	case publishSourceResyncFailed:
-		lines = append(lines, "<font color='red'>FoodTalks 没更新上："+reviewCardSafeText(job.SourceResyncError, 180)+"</font>")
+		lines = append(lines, "<font color='red'>FoodTalks 没更新上："+feishucard.SafeText(job.SourceResyncError, 180)+"</font>")
 	case publishSourceResyncReconciliationRequired:
 		lines = append(lines, "<font color='orange'>FoodTalks 更新结果待核对，系统不会自动重试</font>")
 	}
@@ -596,7 +602,7 @@ func reviewCardTagsWithForced(job publishJob, tags ...any) []any {
 		return tags
 	}
 	return append(tags, map[string]any{
-		"tag": "text_tag", "text": feishuPlainText("强制发布"), "color": "red",
+		"tag": "text_tag", "text": feishucard.PlainText("强制发布"), "color": "red",
 	})
 }
 
@@ -611,49 +617,49 @@ func buildReviewPendingCard(job publishJob, coverImgKey string) map[string]any {
 	rejectValue := map[string]any{"action": feishuCardActionReject, "job_id": job.ID, "review_version": publishReviewCardVersion(job)}
 	approveButton := map[string]any{
 		"tag":   "button",
-		"text":  feishuPlainText("通过并发布"),
+		"text":  feishucard.PlainText("通过并发布"),
 		"type":  "primary_filled",
 		"size":  "medium",
 		"width": "fill",
 		"icon":  map[string]any{"tag": "standard_icon", "token": "done_outlined"},
 		"confirm": map[string]any{
-			"title": feishuPlainText("通过并发布？"),
-			"text":  feishuPlainText("发布公开动作不可逆；如需纠正内容，可在配置的窗口内下线，之后也能重新发布。"),
+			"title": feishucard.PlainText("通过并发布？"),
+			"text":  feishucard.PlainText("发布公开动作不可逆；如需纠正内容，可在配置的窗口内下线，之后也能重新发布。"),
 		},
 		"behaviors": []any{map[string]any{"type": "callback", "value": approveValue}},
 	}
 	rejectButton := map[string]any{
 		"tag":   "button",
-		"text":  feishuPlainText("驳回"),
+		"text":  feishucard.PlainText("驳回"),
 		"type":  "danger",
 		"size":  "medium",
 		"width": "fill",
 		"confirm": map[string]any{
-			"title": feishuPlainText("驳回该文章？"),
-			"text":  feishuPlainText("驳回后任务终止，文章保留在 FoodTalks 草稿态，不对外可见。"),
+			"title": feishucard.PlainText("驳回该文章？"),
+			"text":  feishucard.PlainText("驳回后任务终止，文章保留在 FoodTalks 草稿态，不对外可见。"),
 		},
 		"behaviors": []any{map[string]any{"type": "callback", "value": rejectValue}},
 	}
-	buttons := feishuButtonRow(approveButton, rejectButton)
-	if !publishRiskAllowsManualApprove(job.RiskLevel) {
+	buttons := feishucard.ButtonRow(approveButton, rejectButton)
+	if !riskcheck.AllowsManualApprove(job.RiskLevel) {
 		// 缺失/未知级别（检查没跑完）仍只呈现驳回；阻断级给「强制发布」显式出口
 		//（2026-08-07 用户裁定），确认文案明说是在无视阻断结论。
-		buttons = feishuButtonRow(rejectButton)
-		if job.RiskLevel == publishRiskBlock {
+		buttons = feishucard.ButtonRow(rejectButton)
+		if job.RiskLevel == riskcheck.LevelBlock {
 			forceValue := map[string]any{"action": feishuCardActionForceApprove, "job_id": job.ID, "review_version": publishReviewCardVersion(job)}
 			forceButton := map[string]any{
 				"tag":   "button",
-				"text":  feishuPlainText("强制发布"),
+				"text":  feishucard.PlainText("强制发布"),
 				"type":  "danger",
 				"size":  "medium",
 				"width": "fill",
 				"confirm": map[string]any{
-					"title": feishuPlainText("无视风险阻断，强制发布？"),
-					"text":  feishuPlainText("风险检查判定为阻断级。强制发布将忽略该结论，文章公开可见且不可逆，操作以你的名义留痕。"),
+					"title": feishucard.PlainText("无视风险阻断，强制发布？"),
+					"text":  feishucard.PlainText("风险检查判定为阻断级。强制发布将忽略该结论，文章公开可见且不可逆，操作以你的名义留痕。"),
 				},
 				"behaviors": []any{map[string]any{"type": "callback", "value": forceValue}},
 			}
-			buttons = feishuButtonRow(forceButton, rejectButton)
+			buttons = feishucard.ButtonRow(forceButton, rejectButton)
 		}
 	}
 	elements := []any{reviewCardHeroBlock(job, coverImgKey), reviewCardInfoBlock(job, true)}
@@ -673,11 +679,11 @@ func buildReviewPendingCard(job publishJob, coverImgKey string) map[string]any {
 	headerTemplate := "blue"
 	headerTagColor := "yellow"
 	headerTagText := reviewPendingStatusText(job)
-	if job.RiskLevel == publishRiskBlock {
+	if job.RiskLevel == riskcheck.LevelBlock {
 		headerTemplate = "red"
 		headerTagColor = "red"
 		headerTagText = "风险阻断"
-	} else if !publishRiskLevelKnown(job.RiskLevel) {
+	} else if !riskcheck.LevelKnown(job.RiskLevel) {
 		headerTemplate = "orange"
 		headerTagColor = "orange"
 		headerTagText = "风险未完成"
@@ -688,10 +694,10 @@ func buildReviewPendingCard(job publishJob, coverImgKey string) map[string]any {
 		"header": map[string]any{
 			"template": headerTemplate,
 			"icon":     map[string]any{"tag": "standard_icon", "token": "readinfo_outlined"},
-			"title":    feishuPlainText(reviewCardHeaderTitle),
-			"subtitle": feishuPlainText(fmt.Sprintf("%s · 任务 #%d", reviewCardEnvironmentLabel(job), job.ID)),
+			"title":    feishucard.PlainText(reviewCardHeaderTitle),
+			"subtitle": feishucard.PlainText(fmt.Sprintf("%s · 任务 #%d", reviewCardEnvironmentLabel(job), job.ID)),
 			"text_tag_list": []any{map[string]any{
-				"tag": "text_tag", "text": feishuPlainText(headerTagText), "color": headerTagColor,
+				"tag": "text_tag", "text": feishucard.PlainText(headerTagText), "color": headerTagColor,
 			}},
 		},
 		"body": map[string]any{
@@ -713,13 +719,13 @@ func buildReviewPublishingCard(job publishJob) map[string]any {
 		"text_size": "notation",
 		"content":   reviewCardAuditTrail(job, "已通过本文，后台正在发布"),
 	}}
-	return feishuCard(map[string]any{
+	return feishucard.Card(map[string]any{
 		"template": "blue",
 		"icon":     map[string]any{"tag": "standard_icon", "token": "readinfo_outlined"},
-		"title":    feishuPlainText(reviewCardHeaderTitle),
-		"subtitle": feishuPlainText("请求已受理，最终结果以随后终态卡为准"),
+		"title":    feishucard.PlainText(reviewCardHeaderTitle),
+		"subtitle": feishucard.PlainText("请求已受理，最终结果以随后终态卡为准"),
 		"text_tag_list": reviewCardTagsWithForced(job, map[string]any{
-			"tag": "text_tag", "text": feishuPlainText("发布中"), "color": "blue",
+			"tag": "text_tag", "text": feishucard.PlainText("发布中"), "color": "blue",
 		}),
 	}, map[string]any{
 		"direction": "vertical", "padding": "12px 12px 12px 12px",
@@ -745,13 +751,13 @@ func buildReviewLifecycleProgressCard(job publishJob, action string) map[string]
 		"content": content + "\n\n" + reviewCardAuditTrail(job, content),
 	}}
 	elements = append(elements, reviewCardExternalDistributionElements(job, false)...)
-	return feishuCard(map[string]any{
+	return feishucard.Card(map[string]any{
 		"template": "blue",
 		"icon":     map[string]any{"tag": "standard_icon", "token": "readinfo_outlined"},
-		"title":    feishuPlainText(reviewCardHeaderTitle),
-		"subtitle": feishuPlainText("请求已受理，最终结果以随后终态卡为准"),
+		"title":    feishucard.PlainText(reviewCardHeaderTitle),
+		"subtitle": feishucard.PlainText("请求已受理，最终结果以随后终态卡为准"),
 		"text_tag_list": []any{map[string]any{
-			"tag": "text_tag", "text": feishuPlainText(label), "color": "blue",
+			"tag": "text_tag", "text": feishucard.PlainText(label), "color": "blue",
 		}},
 	}, map[string]any{
 		"direction": "vertical", "padding": "12px 12px 12px 12px",
@@ -777,7 +783,7 @@ func buildReviewDoneCard(job publishJob) map[string]any {
 	}
 	offline := job.Stage == publishStageOffline
 	header := map[string]any{
-		"title": feishuPlainText(reviewCardHeaderTitle),
+		"title": feishucard.PlainText(reviewCardHeaderTitle),
 	}
 	var actionLabel string
 	elements := []any{
@@ -787,9 +793,9 @@ func buildReviewDoneCard(job publishJob) map[string]any {
 	if published {
 		header["template"] = "green"
 		header["icon"] = map[string]any{"tag": "standard_icon", "token": "succeed_filled"}
-		header["subtitle"] = feishuPlainText("文章已在 FoodTalks 公开可见 · " + publishUnpublishWindowLabel(job, time.Now().UTC()))
+		header["subtitle"] = feishucard.PlainText("文章已在 FoodTalks 公开可见 · " + publishUnpublishWindowLabel(job, time.Now().UTC()))
 		header["text_tag_list"] = reviewCardTagsWithForced(job, map[string]any{
-			"tag": "text_tag", "text": feishuPlainText("已发布"), "color": "green",
+			"tag": "text_tag", "text": feishucard.PlainText("已发布"), "color": "green",
 		})
 		actionLabel = "通过并发布了本文"
 		if job.ReviewedBy == publishAutoPublishActor {
@@ -811,9 +817,9 @@ func buildReviewDoneCard(job publishJob) map[string]any {
 			})
 		}
 		if job.ArticleURL != "" {
-			elements = append(elements, feishuButtonRow(map[string]any{
+			elements = append(elements, feishucard.ButtonRow(map[string]any{
 				"tag":   "button",
-				"text":  feishuPlainText("查看文章"),
+				"text":  feishucard.PlainText("查看文章"),
 				"type":  "default",
 				"size":  "medium",
 				"width": "fill",
@@ -830,12 +836,12 @@ func buildReviewDoneCard(job publishJob) map[string]any {
 				"action": feishuCardActionUnpublish, "job_id": job.ID,
 				"lifecycle_version": publishLifecycleCardVersion(job),
 			}
-			elements = append(elements, feishuButtonRow(map[string]any{
-				"tag": "button", "text": feishuPlainText("下线文章"), "type": "danger",
+			elements = append(elements, feishucard.ButtonRow(map[string]any{
+				"tag": "button", "text": feishucard.PlainText("下线文章"), "type": "danger",
 				"size": "medium", "width": "fill",
 				"confirm": map[string]any{
-					"title": feishuPlainText("下线这篇文章？"),
-					"text":  feishuPlainText("文章会暂时从 FoodTalks 前台下线，仍可在窗口内重新发布。"),
+					"title": feishucard.PlainText("下线这篇文章？"),
+					"text":  feishucard.PlainText("文章会暂时从 FoodTalks 前台下线，仍可在窗口内重新发布。"),
 				},
 				"behaviors": []any{map[string]any{"type": "callback", "value": unpublishValue}},
 			}))
@@ -843,21 +849,21 @@ func buildReviewDoneCard(job publishJob) map[string]any {
 	} else if offline {
 		header["template"] = "orange"
 		header["icon"] = map[string]any{"tag": "standard_icon", "token": "readinfo_outlined"}
-		header["subtitle"] = feishuPlainText("文章已下线，可重新发布")
+		header["subtitle"] = feishucard.PlainText("文章已下线，可重新发布")
 		header["text_tag_list"] = []any{map[string]any{
-			"tag": "text_tag", "text": feishuPlainText("已下线"), "color": "orange",
+			"tag": "text_tag", "text": feishucard.PlainText("已下线"), "color": "orange",
 		}}
 		actionLabel = "下线了本文"
 		republishValue := map[string]any{
 			"action": feishuCardActionRepublish, "job_id": job.ID,
 			"lifecycle_version": publishLifecycleCardVersion(job),
 		}
-		elements = append(elements, feishuButtonRow(map[string]any{
-			"tag": "button", "text": feishuPlainText("重新发布"), "type": "primary_filled",
+		elements = append(elements, feishucard.ButtonRow(map[string]any{
+			"tag": "button", "text": feishucard.PlainText("重新发布"), "type": "primary_filled",
 			"size": "medium", "width": "fill",
 			"confirm": map[string]any{
-				"title": feishuPlainText("重新发布这篇文章？"),
-				"text":  feishuPlainText("将使用原审核通过的版本恢复为公开状态。"),
+				"title": feishucard.PlainText("重新发布这篇文章？"),
+				"text":  feishucard.PlainText("将使用原审核通过的版本恢复为公开状态。"),
 			},
 			"behaviors": []any{map[string]any{"type": "callback", "value": republishValue}},
 		}))
@@ -866,9 +872,9 @@ func buildReviewDoneCard(job publishJob) map[string]any {
 		elements = append(elements, reviewCardExternalDistributionElements(job, false)...)
 	} else {
 		header["template"] = "red"
-		header["subtitle"] = feishuPlainText("任务终止，文章保留在 FoodTalks 草稿态")
+		header["subtitle"] = feishucard.PlainText("任务终止，文章保留在 FoodTalks 草稿态")
 		header["text_tag_list"] = []any{map[string]any{
-			"tag": "text_tag", "text": feishuPlainText("已驳回"), "color": "red",
+			"tag": "text_tag", "text": feishucard.PlainText("已驳回"), "color": "red",
 		}}
 		actionLabel = "驳回了本文"
 	}
@@ -878,7 +884,7 @@ func buildReviewDoneCard(job publishJob) map[string]any {
 		"content":   reviewCardAuditTrail(job, actionLabel),
 		"margin":    "4px 0px 0px 0px",
 	})
-	return feishuCard(header, map[string]any{
+	return feishucard.Card(header, map[string]any{
 		"direction":        "vertical",
 		"padding":          "12px 12px 12px 12px",
 		"vertical_spacing": "8px",
@@ -896,7 +902,7 @@ var (
 // 原样用。云梭（2026-10-24 下线）旧 lane 的回执说的是旧通道为什么没发出去（登录失效、超时），重新存草稿
 // 走的是分发服务，这些话只会误导，不写；只留重存时照样要改的封面尺寸。
 func externalLaneFailureReason(lane publishExternalLane) string {
-	raw := strings.TrimSpace(firstNonEmpty(lane.Remark, lane.Error))
+	raw := strings.TrimSpace(plaintext.FirstNonEmpty(lane.Remark, lane.Error))
 	if lane.Driver == externalDriverRobot {
 		return raw
 	}
@@ -917,7 +923,7 @@ func externalLaneFailureReason(lane publishExternalLane) string {
 // uncertain=true 表示外部 PUT 的结果无法确认，不能误报为失败，也不能自动重试。
 func buildReviewIssueCard(job publishJob, uncertain bool) map[string]any {
 	header := map[string]any{
-		"title":    feishuPlainText(reviewCardHeaderTitle),
+		"title":    feishucard.PlainText(reviewCardHeaderTitle),
 		"icon":     map[string]any{"tag": "standard_icon", "token": "readinfo_outlined"},
 		"template": "red",
 	}
@@ -941,9 +947,9 @@ func buildReviewIssueCard(job publishJob, uncertain bool) map[string]any {
 		actionLabel = "操作结果待核对"
 		color = "orange"
 	}
-	header["subtitle"] = feishuPlainText(subtitle)
+	header["subtitle"] = feishucard.PlainText(subtitle)
 	header["text_tag_list"] = []any{map[string]any{
-		"tag": "text_tag", "text": feishuPlainText(status), "color": color,
+		"tag": "text_tag", "text": feishucard.PlainText(status), "color": color,
 	}}
 	// 异常卡同样长期留在群里，且往往需要有人接手排查——不能只留一个任务号，
 	// 让人无从判断是哪篇文章出的问题（与终态卡同口径）。
@@ -953,7 +959,7 @@ func buildReviewIssueCard(job publishJob, uncertain bool) map[string]any {
 		map[string]any{
 			"tag":       "markdown",
 			"text_size": "notation",
-			"content":   "<font color='grey'>处理说明</font>\n" + reviewCardSafeOrDash(job.Error, 600),
+			"content":   "<font color='grey'>处理说明</font>\n" + feishucard.SafeOrDash(job.Error, 600),
 		}}
 	elements = append(elements, reviewCardExternalDistributionElements(job, false)...)
 	elements = append(elements, map[string]any{
@@ -962,7 +968,7 @@ func buildReviewIssueCard(job publishJob, uncertain bool) map[string]any {
 		"content":   reviewCardAuditTrail(job, actionLabel),
 		"margin":    "4px 0px 0px 0px",
 	})
-	return feishuCard(header, map[string]any{
+	return feishucard.Card(header, map[string]any{
 		"direction":        "vertical",
 		"padding":          "12px 12px 12px 12px",
 		"vertical_spacing": "8px",
@@ -986,14 +992,14 @@ func reviewCardHeroBlock(job publishJob, coverImgKey string) map[string]any {
 			"elements": []any{map[string]any{
 				"tag":           "img",
 				"img_key":       coverImgKey,
-				"alt":           feishuPlainText("文章封面图"),
+				"alt":           feishucard.PlainText("文章封面图"),
 				"scale_type":    "fit_horizontal",
 				"corner_radius": "8px",
 			}},
 		})
 	}
 	copyElements := []any{map[string]any{
-		"tag": "markdown", "content": fmt.Sprintf("**%s**", reviewCardSafeText(job.Title, 200)),
+		"tag": "markdown", "content": fmt.Sprintf("**%s**", feishucard.SafeText(job.Title, 200)),
 	}}
 	if tags := reviewCardTagMarkup(job.Tags); tags != "" {
 		copyElements = append(copyElements, map[string]any{"tag": "markdown", "content": tags})
@@ -1001,7 +1007,7 @@ func reviewCardHeroBlock(job publishJob, coverImgKey string) map[string]any {
 	copyElements = append(copyElements, map[string]any{
 		"tag": "div",
 		"text": map[string]any{
-			"tag": "plain_text", "content": reviewCardSafeOrDash(job.Summary, 500), "lines": 3,
+			"tag": "plain_text", "content": feishucard.SafeOrDash(job.Summary, 500), "lines": 3,
 		},
 	})
 	copyElements = append(copyElements, map[string]any{
@@ -1025,8 +1031,8 @@ func reviewCardHeroBlock(job publishJob, coverImgKey string) map[string]any {
 }
 
 func reviewCardArticleLinks(job publishJob) string {
-	links := []string{fmt.Sprintf("[预览效果](%s)", reviewCardSafeURL(publishPreviewURL(job.ID)))}
-	if sourceURL := reviewCardSafeURL(job.SourceURL); sourceURL != "" {
+	links := []string{fmt.Sprintf("[预览效果](%s)", feishucard.SafeURL(publishPreviewURL(job.ID)))}
+	if sourceURL := feishucard.SafeURL(job.SourceURL); sourceURL != "" {
 		links = append(links, fmt.Sprintf("[原文](%s)", sourceURL))
 	}
 	return strings.Join(links, "　·　")
@@ -1036,7 +1042,7 @@ func reviewCardArticleLinks(job publishJob) string {
 func reviewCardTagMarkup(tags []string) string {
 	items := make([]string, 0, len(tags))
 	for _, tag := range tags {
-		if safe := reviewCardSafeText(tag, 40); safe != "" {
+		if safe := feishucard.SafeText(tag, 40); safe != "" {
 			items = append(items, fmt.Sprintf("<text_tag color='blue'>%s</text_tag>", safe))
 		}
 	}
@@ -1057,9 +1063,9 @@ func reviewCardInfoBlock(job publishJob, compact bool) map[string]any {
 	}
 	content := fmt.Sprintf(
 		"<font color='grey'>来源</font> %s　·　<font color='grey'>作者</font> %s　·　<font color='grey'>进站</font> %s",
-		reviewCardSafeText(sourceName, 100),
-		reviewCardSafeOrDash(job.Author, 100),
-		formatReviewCardTime(job.UpdatedAt))
+		feishucard.SafeText(sourceName, 100),
+		feishucard.SafeOrDash(job.Author, 100),
+		feishucard.FormatTime(job.UpdatedAt))
 	if !compact {
 		content += fmt.Sprintf("\n<font color='grey'>%s　·　任务 #%d</font>　%s",
 			reviewCardEnvironmentLabel(job), job.ID, reviewCardRiskTag(job.RiskLevel))
@@ -1089,11 +1095,11 @@ func reviewCardEnvironmentLabel(job publishJob) string {
 
 func reviewCardRiskTag(level string) string {
 	switch level {
-	case publishRiskPass:
+	case riskcheck.LevelPass:
 		return "<text_tag color='neutral'>检查通过</text_tag>"
-	case publishRiskWarning:
+	case riskcheck.LevelWarning:
 		return "<text_tag color='yellow'>风险提醒</text_tag>"
-	case publishRiskBlock:
+	case riskcheck.LevelBlock:
 		return "<text_tag color='red'>风险阻断</text_tag>"
 	default:
 		return "<text_tag color='orange'>检查未完成</text_tag>"
@@ -1116,7 +1122,7 @@ func reviewCardDuplicateBlock(job publishJob) map[string]any {
 	if job.SiteDuplicateNewsID <= 0 {
 		return nil
 	}
-	link := reviewCardSafeURL(publishJobFrontURL(job) + "/news/" + strconv.FormatInt(job.SiteDuplicateNewsID, 10))
+	link := feishucard.SafeURL(publishJobFrontURL(job) + "/news/" + strconv.FormatInt(job.SiteDuplicateNewsID, 10))
 	return map[string]any{
 		"tag": "markdown",
 		"content": fmt.Sprintf(
@@ -1136,8 +1142,8 @@ func reviewCardRiskHeadlineBlock(job publishJob) map[string]any {
 	if strings.TrimSpace(job.RiskLevel) == "" && strings.TrimSpace(job.RiskHeadline) == "" {
 		return nil
 	}
-	confirmed, _ := splitPublishRiskItems(job.RiskItems)
-	headline := reviewCardSafeText(publishRiskHeadlineOrFallback(job), publishRiskHeadlineMaxRunes)
+	confirmed, _ := riskcheck.SplitItems(job.RiskItems)
+	headline := feishucard.SafeText(riskcheck.HeadlineOrFallback(job.risk()), riskcheck.HeadlineMaxRunes)
 	if len(confirmed) > 0 {
 		return reviewCardConfirmedRiskBlock(confirmed, headline)
 	}
@@ -1149,11 +1155,11 @@ func reviewCardRiskHeadlineBlock(job publishJob) map[string]any {
 	// 检查未完成这两种真正的异常——那时它才携带信息。
 	var content strings.Builder
 	switch {
-	case !publishRiskLevelKnown(job.RiskLevel) || publishRiskHasSystemFailure(job.RiskItems):
+	case !riskcheck.LevelKnown(job.RiskLevel) || riskcheck.HasSystemFailure(job.RiskItems):
 		// 检查跑失败的任务会被 fallback 降级成 warning（级别看着正常），但它没查过
 		// 任何东西。这种必须挂橙标，不能混进「正常态」那条安静的灰字里。
 		content.WriteString("<text_tag color='orange'>检查未完成</text_tag> ")
-	case job.RiskLevel == publishRiskBlock:
+	case job.RiskLevel == riskcheck.LevelBlock:
 		// 阻断级即使没有已证实条目也绝不能显示成绿色「无实质性错误」——
 		// header 是红的，首屏说没事，等于教审核人无视阻断结论。
 		content.WriteString("<text_tag color='red'>风险阻断</text_tag> ")
@@ -1185,8 +1191,8 @@ func reviewCardRiskHeadlineBlock(job publishJob) map[string]any {
 //     就是同一句话的两种写法，并排放着像复读。多条时 headline 才有概括价值，
 //     此时条目改用无序列表，让「概括 + 几条明细」的从属关系一眼可见。
 //   - **不重复折叠条已经说的话**：「另有 N 条待核提示」由折叠条标题承担，这里不再说。
-func reviewCardConfirmedRiskBlock(confirmed []publishRiskItem, headline string) map[string]any {
-	limit := min(len(confirmed), riskCardFirstScreen)
+func reviewCardConfirmedRiskBlock(confirmed []riskcheck.Item, headline string) map[string]any {
+	limit := min(len(confirmed), feishucard.RiskFirstScreen)
 	// 首行把「需要确认」和一句话总括合成一句（用户 2026-08-08 手写的格式）：
 	// 单条时下面那条本身就是结论，重复一遍等于复读，只留标签词。
 	lead := "**需要确认**"
@@ -1232,13 +1238,13 @@ func reviewCardConfirmedRiskBlock(confirmed []publishRiskItem, headline string) 
 //     忽略」，实测就是被忽略的（原句会粘到上一句尾巴上）。用 `<br>` 原句才留在
 //     列表项内部，自动跟着圆点缩进对齐，不需要手画点号或用空格凑缩进。
 //
-// `<br>` 由本函数拼接，外部文本仍先经 reviewCardSafeText 收敛（其中 `<` 会被换成
+// `<br>` 由本函数拼接，外部文本仍先经 feishucard.SafeText 收敛（其中 `<` 会被换成
 // 全角，注入不进标签）。
-func reviewCardRiskItemList(items []publishRiskItem, reasonLimit, evidenceLimit int) string {
+func reviewCardRiskItemList(items []riskcheck.Item, reasonLimit, evidenceLimit int) string {
 	lines := make([]string, 0, len(items))
 	for _, item := range items {
-		label := reviewCardSafeText(publishRiskCategoryLabel(item.Category), 40)
-		if item.Category == publishRiskCategorySystem {
+		label := feishucard.SafeText(riskcheck.CategoryLabel(item.Category), 40)
+		if item.Category == riskcheck.CategorySystem {
 			lines = append(lines, fmt.Sprintf(
 				"- **%s**：风险模型未返回可验证的结构化结果。<br><font color='grey'>请人工核对事实常识、功效表达、转载授权、竞品评价和数据来源后再决定。</font>",
 				label))
@@ -1246,8 +1252,8 @@ func reviewCardRiskItemList(items []publishRiskItem, reasonLimit, evidenceLimit 
 		}
 		lines = append(lines, fmt.Sprintf("- **%s**：%s<br><font color='grey'>原句：“%s”</font>",
 			label,
-			reviewCardSafeText(item.Reason, reasonLimit),
-			reviewCardSafeText(item.Evidence, evidenceLimit)))
+			feishucard.SafeText(item.Reason, reasonLimit),
+			feishucard.SafeText(item.Evidence, evidenceLimit)))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -1269,7 +1275,7 @@ func reviewCardDetailsPanel(job publishJob) map[string]any {
 		// 首屏只留一句话结论；转载说明、存疑项与排版说明由审核人主动展开。
 		"expanded": false,
 		"header": map[string]any{
-			"title":         feishuPlainText(reviewCardDetailsPanelTitle(job)),
+			"title":         feishucard.PlainText(reviewCardDetailsPanelTitle(job)),
 			"width":         "auto_when_fold",
 			"icon":          map[string]any{"tag": "standard_icon", "token": "info_outlined", "color": "grey"},
 			"icon_position": "left",
@@ -1281,9 +1287,9 @@ func reviewCardDetailsPanel(job publishJob) map[string]any {
 
 // reviewCardDetailsPanelTitle 折叠条自己说清里面有多少东西，否则审核人无从判断值不值得展开。
 func reviewCardDetailsPanelTitle(job publishJob) string {
-	confirmed, deferred := splitPublishRiskItems(job.RiskItems)
+	confirmed, deferred := riskcheck.SplitItems(job.RiskItems)
 	var parts []string
-	if rest := len(confirmed) - riskCardFirstScreen; rest > 0 {
+	if rest := len(confirmed) - feishucard.RiskFirstScreen; rest > 0 {
 		parts = append(parts, fmt.Sprintf("另有 %d 条已证实问题", rest))
 	}
 	if len(deferred) > 0 {
@@ -1316,7 +1322,7 @@ func reviewCardAINotesBlock(job publishJob) map[string]any {
 			content.WriteString(label)
 			content.WriteString("**：")
 		}
-		content.WriteString(reviewCardSafeText(detail, 180))
+		content.WriteString(feishucard.SafeText(detail, 180))
 	}
 	return map[string]any{
 		"tag": "markdown", "text_size": "notation",
@@ -1326,7 +1332,7 @@ func reviewCardAINotesBlock(job publishJob) map[string]any {
 
 // reviewCardAINoteParts 保留模型说明里的真实语义分组：模型状态单列，其余说明按
 // 显式换行和中文句末拆成最多 6 个检查项。拆分发生在安全转义之前，每一项最终仍由
-// reviewCardSafeText 收敛，旧任务无需迁移即可获得编号排版。
+// feishucard.SafeText 收敛，旧任务无需迁移即可获得编号排版。
 func reviewCardAINoteParts(notes string) (string, []string) {
 	var status string
 	items := make([]string, 0, 6)
@@ -1385,7 +1391,7 @@ func reviewCardModelStatus(raw string) (string, bool) {
 		return "<text_tag color='orange'>双模型降级</text_tag> 双模型判决本次未完成，已采用主模型结果。", true
 	case strings.HasPrefix(raw, "【双模型判决】"):
 		detail := strings.TrimSpace(strings.TrimPrefix(raw, "【双模型判决】"))
-		return "**双模型判决**：" + reviewCardSafeText(detail, 180), true
+		return "**双模型判决**：" + feishucard.SafeText(detail, 180), true
 	default:
 		return "", false
 	}
@@ -1426,18 +1432,18 @@ func reviewCardRiskDetailBlock(job publishJob) map[string]any {
 	if strings.TrimSpace(job.RiskLevel) == "" {
 		return nil
 	}
-	confirmed, deferred := splitPublishRiskItems(job.RiskItems)
+	confirmed, deferred := riskcheck.SplitItems(job.RiskItems)
 	var content strings.Builder
 	content.WriteString("<font color='grey'>检查结论</font>\n**")
-	content.WriteString(reviewCardSafeText(publishRiskLevelLabel(job.RiskLevel), 40))
+	content.WriteString(feishucard.SafeText(riskcheck.LevelLabel(job.RiskLevel), 40))
 	content.WriteString("**")
-	if job.RiskLevel == publishRiskBlock {
+	if job.RiskLevel == riskcheck.LevelBlock {
 		content.WriteString(" · 禁止一键发布")
 	}
-	rest := confirmed[min(len(confirmed), riskCardFirstScreen):]
+	rest := confirmed[min(len(confirmed), feishucard.RiskFirstScreen):]
 	switch {
 	case len(rest) > 0:
-		content.WriteString(fmt.Sprintf(" · <font color='grey'>前 %d 条已证实问题见上方</font>", riskCardFirstScreen))
+		content.WriteString(fmt.Sprintf(" · <font color='grey'>前 %d 条已证实问题见上方</font>", feishucard.RiskFirstScreen))
 	case len(confirmed) > 0:
 		content.WriteString(fmt.Sprintf(" · <font color='grey'>%d 条已证实问题见上方</font>", len(confirmed)))
 	}
@@ -1452,16 +1458,16 @@ func reviewCardRiskDetailBlock(job publishJob) map[string]any {
 		}
 	}
 	content.WriteString("\n\n<font color='grey'>以下是证明不了、但请你留意的提示：</font>")
-	limit := min(len(deferred), riskCardDeferredMax)
+	limit := min(len(deferred), feishucard.RiskDeferredMax)
 	// 与首屏红块同一套无序列表语法（条数由折叠条标题承担，这里不再编号）。
 	content.WriteString("\n\n")
 	content.WriteString(reviewCardRiskItemList(deferred[:limit], 140, 140))
 	if len(deferred) > limit {
 		content.WriteString(fmt.Sprintf("\n\n另有 %d 条，请在任务详情中查看。", len(deferred)-limit))
 	}
-	if strings.TrimSpace(job.RiskNotes) != "" && !publishRiskHasSystemFailure(job.RiskItems) {
+	if strings.TrimSpace(job.RiskNotes) != "" && !riskcheck.HasSystemFailure(job.RiskItems) {
 		content.WriteString("\n\n**补充说明**：")
-		content.WriteString(reviewCardSafeText(job.RiskNotes, 180))
+		content.WriteString(feishucard.SafeText(job.RiskNotes, 180))
 	}
 	return map[string]any{
 		"tag": "markdown", "content": content.String(), "text_size": "notation",
@@ -1479,8 +1485,8 @@ func reviewCardAuditTrail(job publishJob, actionLabel string) string {
 	if whenRaw == "" {
 		whenRaw = job.ReviewedAt
 	}
-	when := formatReviewCardTime(whenRaw)
-	if feishuOpenIDSafe(actor) {
+	when := feishucard.FormatTime(whenRaw)
+	if feishu.OpenIDSafe(actor) {
 		return fmt.Sprintf(
 			"<person id=\"%s\" show_avatar=\"true\" show_name=\"true\" style=\"capsule\"></person> %s <font color='grey'>%s</font>",
 			actor, actionLabel, when)

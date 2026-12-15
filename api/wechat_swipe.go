@@ -15,6 +15,8 @@ import (
 	"unicode"
 
 	"golang.org/x/net/html"
+
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 // isImageSwipeBox 这个元素是不是一组滑动图的外框：横向可滑、里面的格子排成一行、只有两张以上的图。
@@ -61,7 +63,7 @@ func isImageSwipeBox(n *html.Node) bool {
 // scrollsHorizontally 原文写明横向可滑（overflow-x: auto | scroll）。只写 overflow: auto 的多是
 // 定高的上下滑框（长图「上下滑动查看」），不算。
 func scrollsHorizontally(n *html.Node) bool {
-	for _, decl := range inlineStyleDecls(getAttr(n, "style")) {
+	for _, decl := range inlineStyleDecls(plaintext.Attr(n, "style")) {
 		prop, value, ok := cssDecl(decl)
 		if ok && prop == "overflow-x" && (value == "auto" || value == "scroll") {
 			return true
@@ -77,7 +79,7 @@ func laysOutInOneRow(n *html.Node, depth int) bool {
 		return false
 	}
 	flex, wraps := false, false
-	for _, decl := range inlineStyleDecls(getAttr(n, "style")) {
+	for _, decl := range inlineStyleDecls(plaintext.Attr(n, "style")) {
 		prop, value, ok := cssDecl(decl)
 		if !ok {
 			continue

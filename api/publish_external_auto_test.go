@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/beijing"
 )
 
 // setTestAutoAccounts 头条号勾了「自动外发」、百家号只走按钮（2026-10-10 用户裁定）。
@@ -20,7 +22,7 @@ func setTestAutoAccounts(t *testing.T) {
 type cstClock struct{ now time.Time }
 
 func newCSTClock(value string) *cstClock {
-	at, err := time.ParseInLocation("2006-01-02 15:04", value, beijing)
+	at, err := time.ParseInLocation("2006-01-02 15:04", value, beijing.Zone)
 	if err != nil {
 		panic(err)
 	}
@@ -28,7 +30,7 @@ func newCSTClock(value string) *cstClock {
 }
 
 func (c *cstClock) set(value string) {
-	at, err := time.ParseInLocation("2006-01-02 15:04", value, beijing)
+	at, err := time.ParseInLocation("2006-01-02 15:04", value, beijing.Zone)
 	if err != nil {
 		panic(err)
 	}
@@ -37,7 +39,7 @@ func (c *cstClock) set(value string) {
 
 func markAutoPending(t *testing.T, env *publishTestEnv, jobID int64, kind string) {
 	t.Helper()
-	if _, err := env.store.update(jobID, func(current *publishJob) {
+	if _, err := env.store.Update(jobID, func(current *publishJob) {
 		current.ExternalDistributionAutoPending = kind
 	}); err != nil {
 		t.Fatal(err)
@@ -66,7 +68,7 @@ func TestExternalAutoDistributionAfterAutoPublishPushesOnlyAutoTargets(t *testin
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	got, err := env.store.byID(job.ID)
+	got, err := env.store.ByID(job.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +104,7 @@ func TestExternalAutoDistributionSkipsRepost(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStagePublished {
 		t.Fatalf("转载稿仍应在网站公开，实际 %s", got.Stage)
 	}
@@ -134,7 +136,7 @@ func TestExternalAutoDistributionNeedsAutoAccount(t *testing.T) {
 // sentLane 某时刻（北京时间）由 by 给 accountID 存好草稿的一条 lane。
 func sentLane(t *testing.T, at, by, accountID string) publishExternalLane {
 	t.Helper()
-	requested, err := time.ParseInLocation("2006-01-02 15:04", at, beijing)
+	requested, err := time.ParseInLocation("2006-01-02 15:04", at, beijing.Zone)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,13 +249,13 @@ func TestExternalAutoBackfillPacesAcrossHoursAndDays(t *testing.T) {
 		job := createPublishedDistributionJobWithKey(t, env, fmt.Sprintf("site:backfill-%d", i), "FBIF食品饮料创新")
 		ids = append(ids, job.ID)
 	}
-	since := time.Date(2026, 8, 1, 0, 0, 0, 0, beijing)
+	since := time.Date(2026, 8, 1, 0, 0, 0, 0, beijing.Zone)
 
 	preview, err := env.pipeline.markExternalAutoBackfill(since, true)
 	if err != nil || len(preview) != 4 || len(robot.saves) != 0 {
 		t.Fatalf("dry run 应列出 4 篇且不推送：n=%d err=%v saves=%d", len(preview), err, len(robot.saves))
 	}
-	if got, _ := env.store.byID(ids[0]); got.ExternalDistributionAutoPending != "" {
+	if got, _ := env.store.ByID(ids[0]); got.ExternalDistributionAutoPending != "" {
 		t.Fatalf("dry run 不得落待办")
 	}
 
@@ -291,7 +293,7 @@ func TestExternalAutoBackfillPacesAcrossHoursAndDays(t *testing.T) {
 		t.Fatalf("次日应补完最后 1 篇，实际 %d", len(robot.saves))
 	}
 	for i, id := range ids {
-		got, _ := env.store.byID(id)
+		got, _ := env.store.ByID(id)
 		lane := mustLane(t, got, testToutiaoAccountID)
 		if lane.State != publishExternalDistributionSucceeded || got.ExternalDistributionAutoPending != "" || lane.RequestedBy != publishExternalAutoBackfillActor {
 			t.Fatalf("第 %d 篇补发未闭环：lane=%+v pending=%q", i, lane, got.ExternalDistributionAutoPending)
@@ -314,8 +316,8 @@ func TestExternalAutoDistributionNewPublishBeatsBackfill(t *testing.T) {
 	markAutoPending(t, env, fresh.ID, publishExternalAutoKindPublish)
 
 	env.pipeline.runExternalAutoDistribution()
-	gotFresh, _ := env.store.byID(fresh.ID)
-	gotOld, _ := env.store.byID(old.ID)
+	gotFresh, _ := env.store.ByID(fresh.ID)
+	gotOld, _ := env.store.ByID(old.ID)
 	if len(gotFresh.ExternalDistributionLanes) == 0 {
 		t.Fatalf("新公开稿应优先外发")
 	}
@@ -338,7 +340,7 @@ func TestExternalAutoDistributionIneligibleClearsPending(t *testing.T) {
 	env.pipeline.now = func() time.Time { return newCSTClock("2026-10-12 10:00").now }
 
 	env.pipeline.runExternalAutoDistribution()
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if len(robot.saves) != 0 || len(got.ExternalDistributionLanes) != 0 {
 		t.Fatalf("网站标为转载的稿不得外发：saves=%d lanes=%+v", len(robot.saves), got.ExternalDistributionLanes)
 	}
@@ -356,7 +358,7 @@ func TestExternalAutoDistributionTransientErrorKeepsPending(t *testing.T) {
 	markAutoPending(t, env, job.ID, publishExternalAutoKindPublish)
 
 	env.pipeline.runExternalAutoDistribution()
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if len(robot.saves) != 0 || got.ExternalDistributionAutoPending != publishExternalAutoKindPublish {
 		t.Fatalf("读网站失败应保留待办下轮再试：saves=%d pending=%q", len(robot.saves), got.ExternalDistributionAutoPending)
 	}
@@ -390,18 +392,18 @@ func TestExternalAutoDistributionWaitsForUnreadableAccounts(t *testing.T) {
 		Summary: job.Summary, SourceName: "FBIF食品饮料创新", PublishStatus: foodTalksPublishStatusPublished,
 	})
 	setTestExternalAccountsUnreadable(t)
-	if _, err := env.store.update(job.ID, markExternalAutoDistributionPending); err != nil {
+	if _, err := env.store.Update(job.ID, markExternalAutoDistributionPending); err != nil {
 		t.Fatal(err)
 	}
 	env.pipeline.runExternalAutoDistribution()
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.ExternalDistributionAutoPending != publishExternalAutoKindPublish || len(robot.saves) != 0 {
 		t.Fatalf("账号读不到时应记下待办、先不推：pending=%q saves=%d", got.ExternalDistributionAutoPending, len(robot.saves))
 	}
 
 	setTestAutoAccounts(t)
 	env.pipeline.runExternalAutoDistribution()
-	got, _ = env.store.byID(job.ID)
+	got, _ = env.store.ByID(job.ID)
 	if len(robot.saves) != 1 || robot.saves[0].Account != testToutiaoAccountID {
 		t.Fatalf("账号读得到以后应自己推给 auto 账号：saves=%+v", robot.saves)
 	}
@@ -418,7 +420,7 @@ func TestExternalAutoDistributionTurnedOffDropsPending(t *testing.T) {
 	markAutoPending(t, env, job.ID, publishExternalAutoKindBackfill)
 
 	env.pipeline.runExternalAutoDistribution()
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if len(robot.saves) != 0 || got.ExternalDistributionAutoPending != "" {
 		t.Fatalf("关闭自动外发后待办应作废：saves=%d pending=%q", len(robot.saves), got.ExternalDistributionAutoPending)
 	}
@@ -441,7 +443,7 @@ func TestExternalDistributionCardPushesRetryAndMissingSeparately(t *testing.T) {
 	if fmt.Sprint(robot.platforms) != "[toutiao baijiahao]" || len(robot.publishes) != 2 {
 		t.Fatalf("应按平台各同步一次（头条重新同步 + 百家号首次）：%v %v", robot.platforms, robot.publishes)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	for _, id := range []string{testToutiaoAccountID, testBaijiaAccountID} {
 		if lane := mustLane(t, got, id); lane.State != publishExternalDistributionSucceeded || lane.Driver != externalDriverRobot || lane.RequestedBy != "ou_reviewer_1" {
 			t.Fatalf("两个平台都应由审核人同步、发出去：%+v", lane)
@@ -509,7 +511,7 @@ func TestExternalDistributionLanesFailIndependently(t *testing.T) {
 
 func mustJob(t *testing.T, env *publishTestEnv, id int64) publishJob {
 	t.Helper()
-	job, err := env.store.byID(id)
+	job, err := env.store.ByID(id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -572,7 +574,7 @@ func TestExternalAutoSupplementAddsOnlyMissingAccount(t *testing.T) {
 	// 头条号失败、百家号没推过：各平台分开，百家号照补，头条号原样。
 	toutiaoFailed := createPublishedDistributionJobWithKey(t, env, "site:toutiao-failed", "FBIF食品饮料创新")
 	setTestLanes(t, env, toutiaoFailed.ID, doneLane(testToutiaoAccountID, "头条号", publishExternalDistributionFailed, "pk-failed"))
-	since := time.Date(2026, 8, 1, 0, 0, 0, 0, beijing)
+	since := time.Date(2026, 8, 1, 0, 0, 0, 0, beijing.Zone)
 
 	preview, err := env.pipeline.markExternalAutoBackfill(since, true)
 	if err != nil || len(preview) != 2 {

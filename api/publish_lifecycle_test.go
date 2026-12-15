@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 func TestPublishLifecycleCanUnpublishAndRepublishTheSameNews(t *testing.T) {
@@ -28,7 +30,7 @@ func TestPublishLifecycleCanUnpublishAndRepublishTheSameNews(t *testing.T) {
 	if approved.Stage != publishStagePublicizing {
 		t.Fatalf("approve should return publicizing, got %s", approved.Stage)
 	}
-	published, err := env.store.byID(job.ID)
+	published, err := env.store.ByID(job.ID)
 	if err != nil || published.Stage != publishStagePublished {
 		t.Fatalf("published job=%+v err=%v", published, err)
 	}
@@ -44,7 +46,7 @@ func TestPublishLifecycleCanUnpublishAndRepublishTheSameNews(t *testing.T) {
 	if offlineAccepted.Stage != publishStageUnpublishing {
 		t.Fatalf("unpublish should return accepted stage, got %s", offlineAccepted.Stage)
 	}
-	offline, err := env.store.byID(job.ID)
+	offline, err := env.store.ByID(job.ID)
 	if err != nil || offline.Stage != publishStageOffline {
 		t.Fatalf("offline job=%+v err=%v", offline, err)
 	}
@@ -60,7 +62,7 @@ func TestPublishLifecycleCanUnpublishAndRepublishTheSameNews(t *testing.T) {
 	if republishedAccepted.Stage != publishStageRepublishing {
 		t.Fatalf("republish should return accepted stage, got %s", republishedAccepted.Stage)
 	}
-	republished, err := env.store.byID(job.ID)
+	republished, err := env.store.ByID(job.ID)
 	if err != nil || republished.Stage != publishStagePublished {
 		t.Fatalf("republished job=%+v err=%v", republished, err)
 	}
@@ -91,7 +93,7 @@ func TestPublishLifecycleRejectsExpiredUnpublishWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := time.Now().UTC().Add(-9 * time.Hour)
-	job, err = env.store.update(job.ID, func(current *publishJob) {
+	job, err = env.store.Update(job.ID, func(current *publishJob) {
 		current.PublishedAt = old.Format(time.RFC3339)
 		current.UnpublishWindowUntil = old.Add(8 * time.Hour).Format(time.RFC3339)
 	})
@@ -101,7 +103,7 @@ func TestPublishLifecycleRejectsExpiredUnpublishWindow(t *testing.T) {
 	if _, err := env.pipeline.requestUnpublish(job.ID, "ou_reviewer", publishLifecycleCardVersion(job)); err == nil {
 		t.Fatal("expired unpublish window should be rejected")
 	}
-	current, _ := env.store.byID(job.ID)
+	current, _ := env.store.ByID(job.ID)
 	if current.Stage != publishStagePublished || len(env.ft.updateStatuses) != 1 {
 		t.Fatalf("expired request changed lifecycle: job=%+v updates=%v", current, env.ft.updateStatuses)
 	}
@@ -158,7 +160,7 @@ func TestPublishLifecyclePolicyHelpersAndReconciliation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	job, err = env.store.update(job.ID, func(current *publishJob) {
+	job, err = env.store.Update(job.ID, func(current *publishJob) {
 		current.Stage = publishStageUnpublishReconciliationRequired
 		current.UnpublishIntentKey = "unpublish-intent"
 		current.FoodTalksNewsID = 7001
@@ -174,7 +176,7 @@ func TestPublishLifecyclePolicyHelpersAndReconciliation(t *testing.T) {
 		t.Fatalf("offline reconciliation=%+v err=%v", resolved, err)
 	}
 
-	job, err = env.store.update(job.ID, func(current *publishJob) {
+	job, err = env.store.Update(job.ID, func(current *publishJob) {
 		current.Stage = publishStageRepublishReconciliationRequired
 		current.RepublishIntentKey = "republish-intent"
 		current.FoodTalksNewsID = 7001
@@ -192,7 +194,7 @@ func TestPublishLifecyclePolicyHelpersAndReconciliation(t *testing.T) {
 		t.Fatalf("published reconciliation=%+v err=%v", resolved, err)
 	}
 
-	job, err = env.store.update(job.ID, func(current *publishJob) {
+	job, err = env.store.Update(job.ID, func(current *publishJob) {
 		current.Stage = publishStageUnpublishingUpdating
 		current.UnpublishIntentKey = "mark-unpublish"
 	})
@@ -200,11 +202,11 @@ func TestPublishLifecyclePolicyHelpersAndReconciliation(t *testing.T) {
 		t.Fatal(err)
 	}
 	env.pipeline.markSiteReconciliation(siteIntentUnpublish, job.ID, "mark-unpublish", "核对下线")
-	job, err = env.store.byID(job.ID)
+	job, err = env.store.ByID(job.ID)
 	if err != nil || job.Stage != publishStageUnpublishReconciliationRequired {
 		t.Fatalf("marked unpublish reconciliation=%+v err=%v", job, err)
 	}
-	job, err = env.store.update(job.ID, func(current *publishJob) {
+	job, err = env.store.Update(job.ID, func(current *publishJob) {
 		current.Stage = publishStageRepublishingUpdating
 		current.RepublishIntentKey = "mark-republish"
 	})
@@ -212,7 +214,7 @@ func TestPublishLifecyclePolicyHelpersAndReconciliation(t *testing.T) {
 		t.Fatal(err)
 	}
 	env.pipeline.markSiteReconciliation(siteIntentRepublish, job.ID, "mark-republish", "核对重新发布")
-	job, err = env.store.byID(job.ID)
+	job, err = env.store.ByID(job.ID)
 	if err != nil || job.Stage != publishStageRepublishReconciliationRequired {
 		t.Fatalf("marked republish reconciliation=%+v err=%v", job, err)
 	}
@@ -239,7 +241,7 @@ func TestPublishLifecycleRequestGuards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	job, err = env.store.update(job.ID, func(current *publishJob) {
+	job, err = env.store.Update(job.ID, func(current *publishJob) {
 		current.Stage = publishStagePublished
 		current.FoodTalksNewsID = 7002
 		current.PublishedAt = time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
@@ -252,7 +254,7 @@ func TestPublishLifecycleRequestGuards(t *testing.T) {
 	if _, err := env.pipeline.requestUnpublish(job.ID, "actor", "stale-card-version"); err == nil || !strings.Contains(err.Error(), "过期") {
 		t.Fatalf("stale unpublish card accepted: %v", err)
 	}
-	job, err = env.store.update(job.ID, func(current *publishJob) { current.Stage = publishStageAwaitingReview })
+	job, err = env.store.Update(job.ID, func(current *publishJob) { current.Stage = publishStageAwaitingReview })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +262,7 @@ func TestPublishLifecycleRequestGuards(t *testing.T) {
 		t.Fatalf("wrong-stage unpublish accepted: %v", err)
 	}
 
-	job, err = env.store.update(job.ID, func(current *publishJob) {
+	job, err = env.store.Update(job.ID, func(current *publishJob) {
 		current.Stage = publishStageOffline
 		current.FoodTalksNewsID = 7002
 		current.ReviewAction = ""
@@ -273,17 +275,17 @@ func TestPublishLifecycleRequestGuards(t *testing.T) {
 	if _, err := env.pipeline.requestRepublish(job.ID, "actor", ""); err == nil || !strings.Contains(err.Error(), "风险结论") {
 		t.Fatalf("republish without approval accepted: %v", err)
 	}
-	job, err = env.store.update(job.ID, func(current *publishJob) {
+	job, err = env.store.Update(job.ID, func(current *publishJob) {
 		current.ReviewAction = publishReviewApprove
 		current.ReviewedAt = time.Now().UTC().Format(time.RFC3339)
-		current.RiskLevel = publishRiskPass
+		current.RiskLevel = riskcheck.LevelPass
 		current.ContentVersion = 1
 		current.ContentFrozenVersion = 1
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	job, err = env.store.update(job.ID, func(current *publishJob) {
+	job, err = env.store.Update(job.ID, func(current *publishJob) {
 		current.ApprovedRiskVersion = publishReviewCardVersion(*current)
 		current.Stage = publishStageOffline
 	})
@@ -293,7 +295,7 @@ func TestPublishLifecycleRequestGuards(t *testing.T) {
 	if _, err := env.pipeline.requestRepublish(job.ID, "actor", "stale-card-version"); err == nil || !strings.Contains(err.Error(), "过期") {
 		t.Fatalf("stale republish card accepted: %v", err)
 	}
-	job, err = env.store.update(job.ID, func(current *publishJob) { current.Stage = publishStagePublished })
+	job, err = env.store.Update(job.ID, func(current *publishJob) { current.Stage = publishStagePublished })
 	if err != nil {
 		t.Fatal(err)
 	}

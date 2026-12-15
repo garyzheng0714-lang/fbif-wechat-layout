@@ -20,6 +20,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/outbound"
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 const (
@@ -136,7 +139,7 @@ func searchToutiaoGroupIDs(ctx context.Context, keyword string) ([]string, error
 		return nil, fmt.Errorf("头条搜索失败：%w", err)
 	}
 	defer resp.Body.Close()
-	body, err := readBoundedBody(resp.Body, toutiaoSearchMaxBytes)
+	body, err := outbound.ReadBounded(resp.Body, toutiaoSearchMaxBytes)
 	if err != nil {
 		return nil, fmt.Errorf("头条搜索失败：%w", err)
 	}
@@ -284,7 +287,7 @@ func (p *publishPipeline) registerExternalDistributionManual(ctx context.Context
 	}
 	profile := platformForAccount(target)
 	result.Platform = target.label()
-	job, err := p.store.byID(jobID)
+	job, err := p.store.ByID(jobID)
 	if err != nil {
 		return result, err
 	}
@@ -304,12 +307,12 @@ func (p *publishPipeline) registerExternalDistributionManual(ctx context.Context
 		}
 	case req.Lookup:
 		from, to := externalLaneLookupWindow(job, existing, pipelineNow(p))
-		ref, err := p.lookupExternalArticle(ctx, target, firstNonEmpty(title, existing.Title, job.Title), from, to)
+		ref, err := p.lookupExternalArticle(ctx, target, plaintext.FirstNonEmpty(title, existing.Title, job.Title), from, to)
 		if err != nil {
 			return result, err
 		}
 		result.Found = &ref
-		articleURL, title = ref.URL, firstNonEmpty(ref.Title, title)
+		articleURL, title = ref.URL, plaintext.FirstNonEmpty(ref.Title, title)
 	}
 	settled := exists && externalLaneSettled(existing)
 	if settled && articleURL == "" {

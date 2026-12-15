@@ -34,6 +34,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/feishu"
+	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 const (
@@ -140,7 +144,7 @@ func feishuCallbackTokenOK(got string) bool {
 // 空白分隔；未配置、全部非法或 operator 不在清单内均 fail closed。
 func feishuReviewerAllowed(operatorOpenID string) bool {
 	operatorOpenID = strings.TrimSpace(operatorOpenID)
-	if !feishuOpenIDSafe(operatorOpenID) {
+	if !feishu.OpenIDSafe(operatorOpenID) {
 		return false
 	}
 	for _, candidate := range feishuReviewerOpenIDs() {
@@ -152,6 +156,9 @@ func feishuReviewerAllowed(operatorOpenID string) bool {
 }
 
 func feishuReviewerAllowlistConfigured() bool { return len(feishuReviewerOpenIDs()) > 0 }
+
+// feishuReviewerOpenIDs 审核人白名单。
+func feishuReviewerOpenIDs() []string { return feishu.ParseOpenIDList(feishuReviewerOpenIDsSetting()) }
 
 // reviewChatAllowed 判定卡片动作发生的群是否是配置过的审核群：FEISHU_REVIEW_CHAT_ID、
 // 规则后台投递设置里的任一群，或网站自动运营群（测试站的稿发那里）。只有这些群里才会出现审核卡；
@@ -190,7 +197,7 @@ func (p *publishPipeline) feishuReviewActionAllowed(operatorOpenID, actionChatID
 		return false
 	}
 	// 群成员模式仍要求 operator open_id 形态合法：审核留痕（reviewed_by）必须可信。
-	if !feishuOpenIDSafe(strings.TrimSpace(operatorOpenID)) {
+	if !feishu.OpenIDSafe(strings.TrimSpace(operatorOpenID)) {
 		return false
 	}
 	return p.reviewChatAllowed(actionChatID)
@@ -205,7 +212,7 @@ func opsReviewAllowed(site, actor, chat, sentTo string) bool {
 	if feishuReviewerAllowed(actor) {
 		return true
 	}
-	return site == foodTalksSiteTest && feishuReviewerChatModeEnabled() && feishuOpenIDSafe(actor) &&
+	return site == foodTalksSiteTest && feishuReviewerChatModeEnabled() && feishu.OpenIDSafe(actor) &&
 		chat != "" && chat == sentTo && (foodTalksAutoOpsChatID() == "" || chat == foodTalksAutoOpsChatID())
 }
 
@@ -283,7 +290,7 @@ func (p *publishPipeline) articleCardAction(ctx context.Context, ev cardEvent, m
 	if !p.feishuReviewActionAllowed(operatorOpenID, ev.chat) {
 		return reviewCardOutcome{toastType: "error", toastContent: "你没有发布操作权限：请在审核群内操作卡片，或联系管理员配置审核人白名单"}
 	}
-	job, err := p.store.byID(jobID)
+	job, err := p.store.ByID(jobID)
 	if err != nil {
 		return reviewCardOutcome{toastType: "error", toastContent: err.Error()}
 	}
@@ -349,7 +356,7 @@ func (p *publishPipeline) handleLifecycleCardAction(job publishJob, actor, actio
 		next, err = p.requestRepublish(job.ID, actor, version)
 	}
 	if err != nil {
-		if latest, loadErr := p.store.byID(job.ID); loadErr == nil {
+		if latest, loadErr := p.store.ByID(job.ID); loadErr == nil {
 			if outcome, handled := lifecycleCardStateOutcome(action, latest); handled {
 				return outcome
 			}
@@ -368,7 +375,7 @@ func (p *publishPipeline) handleLifecycleCardAction(job publishJob, actor, actio
 
 func reviewCardVersionMatches(expected string, job publishJob) bool {
 	want := publishReviewCardVersion(job)
-	return want == "" || cardTokenMatches(expected, want)
+	return want == "" || feishucard.TokenMatches(expected, want)
 }
 
 func (p *publishPipeline) handleReviewDecisionCardAction(ctx context.Context, job publishJob, actor string, value reviewCardActionValue) reviewCardOutcome {
@@ -479,27 +486,27 @@ func lifecycleCardStaleOutcome(action string, job publishJob) reviewCardOutcome 
 // 重评或高权威正文晚到都会使旧卡失效，避免审核人批准已过期内容。
 // HTTP admin 审核不使用卡片版本。
 func publishReviewCardVersion(job publishJob) string {
-	if !publishRiskLevelKnown(job.RiskLevel) {
+	if !riskcheck.LevelKnown(job.RiskLevel) {
 		return ""
 	}
 	// 上线前已经发出的待审卡仍携带 risk-v2。完全没有内容版本元数据的存量任务
 	// 保持旧摘要算法，避免部署后所有旧卡无替代卡可点；任何新任务或正文变更都走 v3。
 	if job.ContentVersion == 0 && job.ContentFrozenVersion == 0 && job.ContentHash == "" {
 		payload, _ := json.Marshal(struct {
-			Level string            `json:"level"`
-			Items []publishRiskItem `json:"items"`
-			Notes string            `json:"notes"`
+			Level string           `json:"level"`
+			Items []riskcheck.Item `json:"items"`
+			Notes string           `json:"notes"`
 		}{Level: job.RiskLevel, Items: job.RiskItems, Notes: job.RiskNotes})
 		digest := sha256.Sum256(payload)
 		return fmt.Sprintf("risk-v2:%d:%x", job.ID, digest[:8])
 	}
 	payload, _ := json.Marshal(struct {
-		Level         string            `json:"level"`
-		Items         []publishRiskItem `json:"items"`
-		Notes         string            `json:"notes"`
-		ContentHash   string            `json:"content_hash"`
-		Content       int64             `json:"content_version"`
-		FrozenContent int64             `json:"frozen_content_version"`
+		Level         string           `json:"level"`
+		Items         []riskcheck.Item `json:"items"`
+		Notes         string           `json:"notes"`
+		ContentHash   string           `json:"content_hash"`
+		Content       int64            `json:"content_version"`
+		FrozenContent int64            `json:"frozen_content_version"`
 	}{
 		Level: job.RiskLevel, Items: job.RiskItems, Notes: job.RiskNotes,
 		ContentHash: job.ContentHash, Content: job.ContentVersion,

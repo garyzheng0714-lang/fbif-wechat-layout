@@ -17,6 +17,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 const (
@@ -107,7 +109,7 @@ func (p *publishPipeline) askCaptionAI(ctx context.Context, desc string, max int
 		return "", err
 	}
 	text = strings.TrimSpace(strings.Split(strings.TrimSpace(text), "\n")[0])
-	text = strings.TrimRight(compactSpaces(strings.Trim(text, "\"“”'‘’「」")), "；;，, ")
+	text = strings.TrimRight(plaintext.CompactSpaces(strings.Trim(text, "\"“”'‘’「」")), "；;，, ")
 	switch {
 	case text == "":
 		return "", errors.New("AI 没有给出结果")

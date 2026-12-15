@@ -3,6 +3,8 @@ package main
 import (
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 const (
@@ -70,13 +72,13 @@ type reviewEvidence struct {
 
 func (ev reviewEvidence) grade(now time.Time) machineReview {
 	switch {
-	case ev.risk == publishRiskBlock:
+	case ev.risk == riskcheck.LevelBlock:
 		return machineReview{reviewBlock, "风险检查判定不能发"}
 	case ev.duplicate.found():
 		return machineReview{reviewBlock, ev.duplicate.reason()}
 	case ev.problem != "":
 		return machineReview{reviewHold, ev.problem}
-	case ev.risk != publishRiskPass:
+	case ev.risk != riskcheck.LevelPass:
 		return machineReview{reviewHold, "风险检查没有通过，请核对卡片上的提示"}
 	case ev.lookupErr != nil:
 		return machineReview{reviewHold, "FoodTalks 查重没完成，请核实后再发"}

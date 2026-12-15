@@ -70,10 +70,10 @@ func (p *publishPipeline) findOwnPublishedCMSNews(ctx context.Context, job publi
 
 func (p *publishPipeline) ackManualCMSPublication(ctx context.Context, jobID int64) (publishJob, error) {
 	if publishWorkersPaused() {
-		job, _ := p.store.byID(jobID)
+		job, _ := p.store.ByID(jobID)
 		return job, errPublishWorkersPaused
 	}
-	job, err := p.store.byID(jobID)
+	job, err := p.store.ByID(jobID)
 	if err != nil {
 		return publishJob{}, err
 	}
@@ -113,7 +113,7 @@ func (p *publishPipeline) ackManualCMSPublication(ctx context.Context, jobID int
 	}
 	publishedAt := pipelineNow(p)
 	articleURL := publishJobFrontURL(job) + "/news/" + strconv.FormatInt(job.FoodTalksNewsID, 10)
-	updated, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
+	updated, swapped, err := p.store.UpdateIf(job.ID, func(current publishJob) bool {
 		return current.FoodTalksNewsID == job.FoodTalksNewsID &&
 			publishJobCanAckManualCMS(current) &&
 			current.Stage != publishStagePublished
@@ -136,7 +136,7 @@ func (p *publishPipeline) ackManualCMSPublication(ctx context.Context, jobID int
 		return job, err
 	}
 	if !swapped {
-		latest, loadErr := p.store.byID(job.ID)
+		latest, loadErr := p.store.ByID(job.ID)
 		if loadErr != nil {
 			return job, fmt.Errorf("任务状态刚刚变化，请刷新后重试")
 		}
@@ -208,7 +208,7 @@ func (p *publishPipeline) syncManualCMSPublications(ctx context.Context) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	jobs, err := p.store.all()
+	jobs, err := p.store.All()
 	if err != nil {
 		log.Printf("publish: 读取后台发布对账任务失败：%v", err)
 		return

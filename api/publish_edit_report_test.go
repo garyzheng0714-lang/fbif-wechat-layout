@@ -13,6 +13,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/beijing"
+	"fbif-wechat-layout/api/internal/feishu"
 )
 
 // 每周手改清单（红线 45）：编辑在 FoodTalks 后台改了我们发出去的稿，按类数篇数，3 篇以上才私信列出。
@@ -250,7 +253,7 @@ func newEditReportTestEnv(t *testing.T, receivers ...publishDistributionOwner) *
 	t.Setenv(publishNotificationAppsEnv, `[{"id":"review-app","name":"审核应用","app_id":"cli_review","app_secret":"secret-review"}]`)
 	env.pipeline.deliverySettings = newPublishDeliverySettingsStore(filepath.Join(t.TempDir(), "delivery.json"))
 	setEditReportReceivers(t, env, receivers...)
-	env.now = time.Date(2026, 10, 12, 10, 1, 0, 0, beijing)
+	env.now = time.Date(2026, 10, 12, 10, 1, 0, 0, beijing.Zone)
 	env.pipeline.now = func() time.Time { return env.now }
 	env.pipeline.editReportSender = func(ctx context.Context, openID string, post map[string]any) (string, error) {
 		if env.fail[openID] {
@@ -267,7 +270,7 @@ func newEditReportTestEnv(t *testing.T, receivers ...publishDistributionOwner) *
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := env.store.update(job.ID, func(j *publishJob) {
+		if _, err := env.store.Update(job.ID, func(j *publishJob) {
 			j.Stage = publishStagePublished
 			j.Title = "稿件" + key
 			j.ContentHTML = ours
@@ -280,7 +283,7 @@ func newEditReportTestEnv(t *testing.T, receivers ...publishDistributionOwner) *
 		seedLivePublishedNews(t, env.publishTestEnv, foodTalksNewsDetail{ID: newsID, Title: "稿件" + key, Content: live, PublishStatus: status})
 	}
 	target := currentFoodTalksTarget()
-	week := time.Date(2026, 10, 5, 9, 0, 0, 0, beijing)
+	week := time.Date(2026, 10, 5, 9, 0, 0, 0, beijing.Zone)
 	seed("a", week, target, 70001, edited, foodTalksPublishStatusPublished)
 	seed("b", week.AddDate(0, 0, 2), target, 70002, edited, foodTalksPublishStatusPublished)
 	seed("c", week.AddDate(0, 0, 6).Add(14*time.Hour), target, 70003, edited, foodTalksPublishStatusPublished) // 周日 23:00
@@ -314,12 +317,12 @@ func editReportRecord(t *testing.T, env *editReportTestEnv) publishEditReportRec
 // TestEditReportScheduledOncePerWeek 周一 10 点前不发；之后发一次上周的，再跑不重发；只算上周发到当前环境、仍在线的稿。
 func TestEditReportScheduledOncePerWeek(t *testing.T) {
 	env := newEditReportTestEnv(t, publishDistributionOwner{OpenID: "ou_gary", Name: "郑梽煌"})
-	env.now = time.Date(2026, 10, 12, 9, 59, 0, 0, beijing)
+	env.now = time.Date(2026, 10, 12, 9, 59, 0, 0, beijing.Zone)
 	env.pipeline.runScheduledPublishEditReport(context.Background())
 	if len(env.sent) != 0 {
 		t.Fatalf("周一 10 点前不发：%v", env.sent)
 	}
-	env.now = time.Date(2026, 10, 12, 10, 1, 0, 0, beijing)
+	env.now = time.Date(2026, 10, 12, 10, 1, 0, 0, beijing.Zone)
 	env.pipeline.runScheduledPublishEditReport(context.Background())
 	if len(env.sent) != 1 || env.sent[0] != "ou_gary" {
 		t.Fatalf("应私信接收人一次：%v", env.sent)
@@ -379,7 +382,7 @@ func TestEditReportNeedsMessageIDAndDurableRecord(t *testing.T) {
 
 	blocked := newEditReportTestEnv(t, publishDistributionOwner{OpenID: "ou_gary"})
 	blocked.pipeline.editReports = newPublishEditReportStore(filepath.Join(t.TempDir(), "not-a-dir", "x.json"))
-	if err := os.WriteFile(filepath.Join(filepath.Dir(filepath.Dir(blocked.pipeline.editReports.path)), "not-a-dir"), []byte("x"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(filepath.Dir(filepath.Dir(blocked.pipeline.editReports.Path)), "not-a-dir"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	blocked.pipeline.runScheduledPublishEditReport(context.Background())
@@ -478,7 +481,7 @@ func TestEditReportOwnersSavedSeparately(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), `"edit_report":{"owners":[{"open_id":"ou_b","name":"乙"}],"stale":false}`) {
 		t.Fatalf("成员目录接口应带上周报接收人：%s", rec.Body.String())
 	}
-	settings, _ := env.pipeline.deliverySettings.read()
+	settings, _ := env.pipeline.deliverySettings.Read()
 	kept, err := publishDeliverySelectionFromRequest(publishDeliverySelectionRequest{AppProfileID: "review-app", ChatIDs: []string{"oc_review"}},
 		settings, []feishuNotificationApp{{ID: "review-app"}}, []feishuChat{{ChatID: "oc_review"}}, "admin")
 	if err != nil || len(kept.EditReportOwners) != 1 {
@@ -512,7 +515,7 @@ func TestFeishuNotifierSendsPostToOpenID(t *testing.T) {
 	if notifier == nil || newFeishuNotifierForOpenID(feishuNotificationApp{AppID: "cli", AppSecret: "secret"}, "ou bad") != nil {
 		t.Fatal("open_id 不合法时不构造")
 	}
-	notifier.baseURL = srv.URL
+	notifier.BaseURL = srv.URL
 	uuid := publishEditReportUUID("2026-10-05", 0, "ou_gary")
 	id, err := notifier.sendMessageWithUUID(context.Background(), "post", `{"zh_cn":{"title":"t","content":[]}}`, uuid)
 	if err != nil || id != "om_1" || gotType != "open_id" || !strings.Contains(gotBody, `"receive_id":"ou_gary"`) ||
@@ -532,9 +535,9 @@ func TestEditReportLastWeekBoundaries(t *testing.T) {
 		now  time.Time
 		want string
 	}{
-		{time.Date(2026, 10, 12, 0, 0, 0, 0, beijing), "2026-10-05"},
-		{time.Date(2026, 10, 15, 13, 0, 0, 0, beijing), "2026-10-05"},
-		{time.Date(2026, 10, 18, 23, 59, 0, 0, beijing), "2026-10-05"},
+		{time.Date(2026, 10, 12, 0, 0, 0, 0, beijing.Zone), "2026-10-05"},
+		{time.Date(2026, 10, 15, 13, 0, 0, 0, beijing.Zone), "2026-10-05"},
+		{time.Date(2026, 10, 18, 23, 59, 0, 0, beijing.Zone), "2026-10-05"},
 		{time.Date(2026, 10, 11, 16, 30, 0, 0, time.UTC), "2026-10-05"}, // 北京时间周一 00:30
 	} {
 		start, end := publishEditReportLastWeek(tc.now)
@@ -547,7 +550,7 @@ func TestEditReportLastWeekBoundaries(t *testing.T) {
 // TestEditReportStoreKeepsTwoYears 记录只留最近 104 周；换了审核应用后旧 open_id 作废，不拿新应用去发。
 func TestEditReportStoreKeepsTwoYears(t *testing.T) {
 	store := newPublishEditReportStore(filepath.Join(t.TempDir(), "edit-report.json"))
-	start := time.Date(2024, 1, 1, 0, 0, 0, 0, beijing)
+	start := time.Date(2024, 1, 1, 0, 0, 0, 0, beijing.Zone)
 	for i := 0; i < publishEditReportKeepRecords+3; i++ {
 		week := start.AddDate(0, 0, 7*i).Format("2006-01-02")
 		if err := store.put(publishEditReportRecord{Week: week, State: publishEditReportStateSent}); err != nil {
@@ -577,7 +580,7 @@ func TestEditReportStoreKeepsTwoYears(t *testing.T) {
 
 	env := newEditReportTestEnv(t, publishDistributionOwner{OpenID: "ou_gary"})
 	t.Setenv(publishNotificationAppsEnv, `[{"id":"review-app","name":"审核应用","app_id":"cli_review","app_secret":"s"},{"id":"other-app","name":"新应用","app_id":"cli_other","app_secret":"s"}]`)
-	settings, err := env.pipeline.deliverySettings.read()
+	settings, err := env.pipeline.deliverySettings.Read()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -597,7 +600,7 @@ func TestEditReportUnconfirmedSendStopsAfterDedupWindow(t *testing.T) {
 	calls := 0
 	env.pipeline.editReportSender = func(context.Context, string, map[string]any) (string, error) {
 		calls++
-		return "", &feishuUncertainError{errors.New("飞书接口不可达: timeout")}
+		return "", &feishu.UncertainError{Err: errors.New("飞书接口不可达: timeout")}
 	}
 	env.pipeline.runScheduledPublishEditReport(context.Background())
 	if rec := editReportRecord(t, env); rec.State != publishEditReportStateFailed || rec.Unconfirmed["ou_gary"] == "" || calls != 1 {
@@ -738,13 +741,13 @@ func TestEditReportSkipsEditsCurrentRulesAlreadyMake(t *testing.T) {
 		}
 		return publishRenderResult{}, errors.New("render-service 不可达")
 	}
-	jobs, err := env.store.all()
+	jobs, err := env.store.All()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, job := range jobs {
 		key := strings.TrimPrefix(job.SourceKey, "site:edit-report:")
-		if _, err := env.store.update(job.ID, func(j *publishJob) {
+		if _, err := env.store.Update(job.ID, func(j *publishJob) {
 			j.BlocksJSON = `"` + key + `"`
 			if key == "a" {
 				j.ImageMap = `{"https://mmbiz.qpic.cn/mmbiz_png/abc/640":"https://oss.example.com/wechat-layout/91222e0fda98.png"}`
@@ -797,7 +800,7 @@ func TestEditReportSkipsEditsCurrentRulesAlreadyMake(t *testing.T) {
 		t.Fatalf("要写明没核对的原因：%+v", report.Articles[0])
 	}
 	for _, job := range jobs {
-		got, err := env.store.byID(job.ID)
+		got, err := env.store.ByID(job.ID)
 		if err != nil || got.ContentHTML != ours {
 			t.Fatalf("重排只算不写：#%d %q", job.ID, got.ContentHTML)
 		}

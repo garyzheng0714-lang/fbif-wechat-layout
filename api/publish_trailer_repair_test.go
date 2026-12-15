@@ -14,7 +14,7 @@ import (
 // live 可改线上现稿（比如编辑在后台改过的）。
 func leakPublishedTrailer(t *testing.T, env *publishTestEnv, jobID int64, tail string, live func(*foodTalksNewsDetail)) publishJob {
 	t.Helper()
-	job, _, err := env.store.updateIf(jobID, func(publishJob) bool { return true }, func(j *publishJob) {
+	job, _, err := env.store.UpdateIf(jobID, func(publishJob) bool { return true }, func(j *publishJob) {
 		j.ContentHTML += tail
 	})
 	if err != nil {
@@ -50,7 +50,7 @@ func publishedForTrailerRepair(t *testing.T, env *publishTestEnv) publishJob {
 func TestRepairPublishedWechatTrailerRewritesLiveArticle(t *testing.T) {
 	env := newPublishTestEnv(t)
 	job := publishedForTrailerRepair(t, env)
-	published, err := env.store.byID(job.ID)
+	published, err := env.store.ByID(job.ID)
 	if err != nil || published.Stage != publishStagePublished {
 		t.Fatalf("应已发布：%+v err=%v", published, err)
 	}
@@ -126,7 +126,7 @@ func TestRepairPublishedWechatTrailerLeaksCoversMatchingJobs(t *testing.T) {
 	if report.Matched != 1 || report.Repaired != 1 || report.Failed != 0 {
 		t.Fatalf("批量修复应命中并修好泄漏稿：%+v", report)
 	}
-	got, err := env.store.byID(job.ID)
+	got, err := env.store.ByID(job.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestRepairPublishedWechatTrailerHTTPRequiresAdminAndRewrites(t *testing.T) 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("已发布泄漏稿应可修复，实际 %d body=%s", rec.Code, rec.Body.String())
 	}
-	got, err := env.store.byID(job.ID)
+	got, err := env.store.ByID(job.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestRepairPublishedWechatTrailerKeepsManualEdits(t *testing.T) {
 	if _, afterUpdate := env.ft.counts(); afterUpdate != beforeUpdate {
 		t.Fatalf("不覆盖就不能写 FoodTalks，PUT 多了 %d 次", afterUpdate-beforeUpdate)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.ContentHTML != leaked.ContentHTML || got.TrailerRepairIntentKey != "" {
 		t.Fatalf("没写就不改本地、不落意图：%+v", got.publishJobTrailerRepair)
 	}
@@ -203,7 +203,7 @@ func TestRepairPublishedWechatTrailerUncertainWriteNeedsReconciliation(t *testin
 	if err == nil || !strings.Contains(err.Error(), "结果不确定") {
 		t.Fatalf("UpdateNews 断线要报结果不确定，实际 %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.TrailerRepairState != trailerRepairReconciliationRequired || got.TrailerRepairIntentKey == "" {
 		t.Fatalf("结果不确定要转人工对账、留着意图：%+v", got.publishJobTrailerRepair)
 	}
@@ -247,7 +247,7 @@ func TestRepairPublishedWechatTrailerRejectedWriteIsNotUncertain(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "再点一次") {
 		t.Fatalf("凭证被拒要让人换好凭证再点，实际 %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.TrailerRepairState != "" || got.TrailerRepairIntentKey != "" || got.WaitingFoodTalksCredential || got.ContentHTML != leaked.ContentHTML {
 		t.Fatalf("当场拒收：撤回意图、本地不改、不记等凭证：%+v waiting=%v", got.publishJobTrailerRepair, got.WaitingFoodTalksCredential)
 	}
@@ -257,7 +257,7 @@ func TestRepairPublishedWechatTrailerRejectedWriteIsNotUncertain(t *testing.T) {
 func TestRecoverTrailerRepairInWriteWindow(t *testing.T) {
 	env := newPublishTestEnv(t)
 	job := publishedForTrailerRepair(t, env)
-	job, err := env.store.update(job.ID, func(j *publishJob) {
+	job, err := env.store.Update(job.ID, func(j *publishJob) {
 		j.TrailerRepairState = trailerRepairUpdating
 		j.TrailerRepairIntentKey = "foodtalks-trailer-repair:job-1:x"
 	})
@@ -266,7 +266,7 @@ func TestRecoverTrailerRepairInWriteWindow(t *testing.T) {
 	}
 	_, beforeUpdate := env.ft.counts()
 	env.pipeline.recoverTrailerRepair(job)
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.TrailerRepairState != trailerRepairReconciliationRequired {
 		t.Fatalf("中断在写窗口里要转人工对账，实际 %q", got.TrailerRepairState)
 	}

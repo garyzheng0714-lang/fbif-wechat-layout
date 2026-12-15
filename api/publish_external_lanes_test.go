@@ -14,7 +14,7 @@ func testLane(accountID, name, state string) publishExternalLane {
 
 func setTestLanes(t *testing.T, env *publishTestEnv, jobID int64, lanes ...publishExternalLane) publishJob {
 	t.Helper()
-	job, err := env.store.update(jobID, func(current *publishJob) {
+	job, err := env.store.Update(jobID, func(current *publishJob) {
 		current.ExternalDistributionLanes = append([]publishExternalLane(nil), lanes...)
 	})
 	if err != nil {

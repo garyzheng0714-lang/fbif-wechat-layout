@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/feishu"
 )
 
 func TestPublishedSourceResyncUpdatesSameFoodTalksArticle(t *testing.T) {
@@ -209,7 +211,7 @@ func publishedSourceResyncTestJob(t *testing.T) (*publishTestEnv, publishJob) {
 	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "ou_original_reviewer", ""); err != nil {
 		t.Fatalf("publish: %v", err)
 	}
-	published, err := env.store.byID(job.ID)
+	published, err := env.store.ByID(job.ID)
 	if err != nil || published.Stage != publishStagePublished {
 		t.Fatalf("准备已发布稿失败：%+v err=%v", published, err)
 	}
@@ -348,14 +350,14 @@ func TestSourceResyncAdminEndpoint(t *testing.T) {
 // 改之前进了死信的旧数据读盘即迁为 expired（2026-10-14 生产 30 条）。
 func TestPublishNotificationExpiredCardIsTerminal(t *testing.T) {
 	env, published := publishedSourceResyncTestJob(t)
-	job, _ := env.store.update(published.ID, func(current *publishJob) {
+	job, _ := env.store.Update(published.ID, func(current *publishJob) {
 		current.ReviewCardMsgID = "om_old_card"
 		enqueuePublishNotification(current, publishNotificationSourceResyncSucceeded)
 	})
 	calls, newCards, retried, texts := 0, 0, false, 0
 	env.pipeline.updateCard = func(context.Context, string, map[string]any) error {
 		calls++
-		return fmt.Errorf("飞书更新卡片失败 code=230031 msg=Message has expired: %w", errFeishuMessageExpired)
+		return fmt.Errorf("飞书更新卡片失败 code=230031 msg=Message has expired: %w", feishu.ErrMessageExpired)
 	}
 	env.pipeline.notifyCard = func(context.Context, map[string]any) error { newCards++; return nil }
 	env.pipeline.notify = func(context.Context, string) error { texts++; return nil }
@@ -459,7 +461,7 @@ func TestWechatOriginalMarkFlipFollowsLiveSiteSource(t *testing.T) {
 			if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "ou_original_reviewer", ""); err != nil {
 				t.Fatalf("%s publish: %v", name, err)
 			}
-			published, err := env.store.byID(job.ID)
+			published, err := env.store.ByID(job.ID)
 			if err != nil || published.Stage != publishStagePublished {
 				t.Fatalf("%s 准备已发布稿失败：%+v err=%v", name, published, err)
 			}
@@ -489,7 +491,7 @@ func TestWechatOriginalMarkFlipFollowsLiveSiteSource(t *testing.T) {
 					t.Fatalf("%s 同步结果：%+v err=%v", name, res, err)
 				}
 			}
-			got, _ := env.store.byID(published.ID)
+			got, _ := env.store.ByID(published.ID)
 			if !got.SourceDeclaredOriginal {
 				t.Fatalf("%s 公众号新标的原创要落库", name)
 			}

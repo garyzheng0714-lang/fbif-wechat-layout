@@ -733,13 +733,11 @@ func TestLayoutAPIRoutesRegistered(t *testing.T) {
 			t.Errorf("%s %s 不用钥匙：%d", route.Method, path, rec.Code)
 		}
 	}
-	main, err := os.ReadFile("main.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(main), "layoutAPI := newLayoutAPIFromEnv(ruleStore, authService)") ||
-		!strings.Contains(string(main), "registerLayoutAPIRoutes(mux, layoutAPI)") {
-		t.Fatal("main.go 要注册排版接口")
+	for _, main := range readModuleGoSource(t, "main.go") {
+		if !strings.Contains(string(main), "layoutAPI := newLayoutAPIFromEnv(ruleStore, authService)") ||
+			!strings.Contains(string(main), "registerLayoutAPIRoutes(mux, layoutAPI)") {
+			t.Fatal("main.go 要注册排版接口")
+		}
 	}
 }
 
@@ -752,9 +750,9 @@ func TestLayoutNeverCreatesPublishJobs(t *testing.T) {
 			t.Fatalf("layoutAPI 不许带发布依赖：%s %s", typ.Field(i).Name, typ.Field(i).Type)
 		}
 	}
-	files, err := filepathGlobLayoutSources()
-	if err != nil {
-		t.Fatal(err)
+	files := moduleGoSourcesMatching(t, "layout_*.go")
+	if len(files) < 9 {
+		t.Fatalf("layout_*.go 少了：%v", files)
 	}
 	forbidden := []string{"publishPipeline", "publishJobStore", "newPublishJobStore", ".create(sourceKey", "createSeeded",
 		"site-sync", "official-sync", "stagePublicize", "CreateNews", "cloudConvertDocToDocx", "CLOUDCONVERT"}
@@ -770,24 +768,6 @@ func TestLayoutNeverCreatesPublishJobs(t *testing.T) {
 			}
 		}
 	}
-}
-
-func filepathGlobLayoutSources() ([]string, error) {
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, entry := range entries {
-		name := entry.Name()
-		if strings.HasPrefix(name, "layout_") && strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") {
-			out = append(out, name)
-		}
-	}
-	if len(out) < 9 {
-		return nil, fmt.Errorf("layout_*.go 少了：%v", out)
-	}
-	return out, nil
 }
 
 func stripGoLineComments(source string) string {

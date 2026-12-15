@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"golang.org/x/net/html"
+
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 type CaptionProof uint8
@@ -41,7 +43,7 @@ func buildCaptionDOMIndex(root *html.Node) *captionDOMIndex {
 		if n.Type == html.ElementNode {
 			idx.nodeIDs[n] = nextNodeID
 			nextNodeID++
-			if elementID := strings.TrimSpace(getAttr(n, "id")); elementID != "" {
+			if elementID := strings.TrimSpace(plaintext.Attr(n, "id")); elementID != "" {
 				idx.elementIDCounts[elementID]++
 			}
 			if strings.EqualFold(n.Data, "figure") {
@@ -62,7 +64,7 @@ func buildCaptionDOMIndex(root *html.Node) *captionDOMIndex {
 	indexNodes(root, nil)
 
 	for node, mediaID := range idx.mediaIDs {
-		for _, targetID := range strings.Fields(getAttr(node, "aria-describedby")) {
+		for _, targetID := range strings.Fields(plaintext.Attr(node, "aria-describedby")) {
 			idx.describedByMedia[targetID] = appendUniqueInt(idx.describedByMedia[targetID], mediaID)
 		}
 	}
@@ -91,7 +93,7 @@ func (idx *captionDOMIndex) captionEvidenceForNode(n *html.Node) (proof CaptionP
 		if cur.Type != html.ElementNode {
 			continue
 		}
-		targetID := strings.TrimSpace(getAttr(cur, "id"))
+		targetID := strings.TrimSpace(plaintext.Attr(cur, "id"))
 		if targetID == "" || idx.elementIDCounts[targetID] != 1 {
 			continue
 		}
@@ -582,4 +584,9 @@ func classSignalsCaption(className string) bool {
 	return strings.Contains(lower, "caption") ||
 		strings.Contains(lower, "img_des") ||
 		strings.Contains(lower, "imgdesc")
+}
+
+// trimCreditLead 去掉首尾空白和行首的括号：署名、图片来源、图注常写成「（图片来源：X）」「【作者】」。
+func trimCreditLead(text string) string {
+	return strings.TrimLeft(strings.TrimSpace(text), "（([【 ")
 }

@@ -25,6 +25,9 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"fbif-wechat-layout/api/internal/outbound"
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 const (
@@ -73,7 +76,7 @@ type preparedDistribution struct {
 
 // blockPlainText 外发规则看的字：空白收成一个空格。
 func blockPlainText(block Block) string {
-	return compactSpaces(block.PlainText())
+	return plaintext.CompactSpaces(block.PlainText())
 }
 
 // prepareDistribution 按多平台规则整理正文块，顺序固定：
@@ -89,7 +92,7 @@ func prepareDistribution(blocks []Block, imageMap map[string]string, profile dis
 
 // wechatCoverURL 文章的公众号封面（FoodTalks 封面同一张），映射成可外发的公网地址。
 func wechatCoverURL(job publishJob, imageMap map[string]string) string {
-	return publicMediaURL(mapMirroredMedia(job.CoverURL, imageMap))
+	return outbound.PublicMediaURL(mapMirroredMedia(job.CoverURL, imageMap))
 }
 
 // chooseDistributionCover 定封面，正文不动：人换的封面 → 公众号封面 → 正文第一张够大的图。
@@ -104,7 +107,7 @@ func chooseDistributionCover(blocks []Block, imageMap map[string]string, profile
 		if canonicalBlockKind(block.K) != "img" {
 			continue
 		}
-		if src := publicMediaURL(mapMirroredMedia(block.Src, imageMap)); src != "" {
+		if src := outbound.PublicMediaURL(mapMirroredMedia(block.Src, imageMap)); src != "" {
 			if _, _, small := profile.coverTooSmall(src); !small {
 				return src
 			}
@@ -144,7 +147,7 @@ func distributionBodyImages(blocks []Block, imageMap map[string]string, scan int
 		if canonicalBlockKind(block.K) != "img" {
 			continue
 		}
-		src := publicMediaURL(mapMirroredMedia(block.Src, imageMap))
+		src := outbound.PublicMediaURL(mapMirroredMedia(block.Src, imageMap))
 		if src == "" || seen[src] {
 			continue
 		}
@@ -220,7 +223,7 @@ func parseByline(text string) ([]string, bool) {
 		if match == nil {
 			return nil, false
 		}
-		credits = append(credits, match[1]+"："+compactSpaces(match[2]))
+		credits = append(credits, match[1]+"："+plaintext.CompactSpaces(match[2]))
 	}
 	return credits, true
 }
@@ -295,7 +298,7 @@ func dropNameCards(blocks []Block, imageMap map[string]string) []Block {
 		}
 	} else {
 		for i := previousContentBlock(blocks, len(blocks)); i >= 0 && uncaptionedImage(blocks, i); i = previousContentBlock(blocks, i) {
-			src := publicMediaURL(mapMirroredMedia(blocks[i].Src, imageMap))
+			src := outbound.PublicMediaURL(mapMirroredMedia(blocks[i].Src, imageMap))
 			width, height, ok := distributionImageSize(src)
 			if !ok || height <= 0 || float64(width)/float64(height) < nameCardMinAspect {
 				break
@@ -364,7 +367,7 @@ func stripBareURLs(text string) string {
 }
 
 func distributionStatement(publisher string, credits []string) string {
-	publisher = compactSpaces(publisher)
+	publisher = plaintext.CompactSpaces(publisher)
 	if publisher == "" {
 		publisher = distributionStatementPublisher
 	}
@@ -385,7 +388,7 @@ func fetchImageSize(src string) (int, int, bool) {
 		return 0, 0, false
 	}
 	req.Header.Set("Range", "bytes=0-65535")
-	resp, err := doOutboundRequest(articleFetchHTTPClient, req, publicWebURLPolicy)
+	resp, err := outbound.Do(articleFetchHTTPClient, req, outbound.PublicWebURLPolicy)
 	if err != nil {
 		return 0, 0, false
 	}

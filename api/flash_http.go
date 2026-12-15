@@ -16,6 +16,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 // newFlashPipelineFromEnv 中台 FLASH_ENABLED 没开就不装（入口回 503）。卡片只发网站自动运营群（foodTalksAutoOpsChatID），没配就不发卡。
@@ -26,7 +28,7 @@ func newFlashPipelineFromEnv(p *publishPipeline, auth *authService, publishPath 
 	}
 	store := newFlashJobStore(flashJobsPath(publishPath))
 	fp := newFlashPipeline(store, p.sites())
-	fp.spec = newFlashSpecSourceFromEnv(auth, flashSpecCachePath(store.path)).load
+	fp.spec = newFlashSpecSourceFromEnv(auth, flashSpecCachePath(store.Path)).load
 	if chat := foodTalksAutoOpsChatID(); chat != "" {
 		fp.cards = p.opsChatCards(chat)
 	} else {
@@ -36,7 +38,7 @@ func newFlashPipelineFromEnv(p *publishPipeline, auth *authService, publishPath 
 	if _, err := fp.site(site.key); err != nil {
 		log.Printf("flash: %v；稿子照写，到发布那步会失败告警", err)
 	}
-	log.Printf("flash: 快讯这条线已开，发到 %s（%s），任务库 %s", site.label, site.frontURL(), store.path)
+	log.Printf("flash: 快讯这条线已开，发到 %s（%s），任务库 %s", site.label, site.frontURL(), store.Path)
 	return fp
 }
 
@@ -94,7 +96,7 @@ func registerFlashRoutes(mux *http.ServeMux, p *publishPipeline, auth *authServi
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		job, existing, err := p.flash.submit(req.ArticleID, truncateRunes(strings.TrimSpace(req.URL), 2000), callbackURL)
+		job, existing, err := p.flash.submit(req.ArticleID, plaintext.TruncateRunes(strings.TrimSpace(req.URL), 2000), callbackURL)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -120,7 +122,7 @@ func registerFlashRoutes(mux *http.ServeMux, p *publishPipeline, auth *authServi
 			writeError(w, http.StatusBadRequest, "编号不对")
 			return
 		}
-		job, err := p.flash.store.byID(id)
+		job, err := p.flash.store.ByID(id)
 		if err != nil {
 			writeError(w, http.StatusNotFound, err.Error())
 			return
@@ -141,7 +143,7 @@ func registerFlashRoutes(mux *http.ServeMux, p *publishPipeline, auth *authServi
 			writeError(w, http.StatusBadRequest, "编号不对")
 			return
 		}
-		job, err := p.flash.retry(id)
+		job, err := p.flash.Retry(id)
 		if err != nil {
 			writeError(w, http.StatusConflict, err.Error())
 			return

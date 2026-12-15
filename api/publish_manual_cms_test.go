@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/beijing"
 )
 
 func seedManualCMSJob(t *testing.T, env *publishTestEnv, stage string, newsID int64, title string) publishJob {
@@ -108,7 +110,7 @@ func TestStageStageAcksWhenCMSAlreadyPublished(t *testing.T) {
 	t.Setenv("FOODTALKS_FRONT_URL", "https://www.foodtalks.cn")
 	title := "从山姆30年里，看见长期主义"
 	job := seedManualCMSJob(t, env, publishStageStaging, 62846, title)
-	if _, err := env.store.update(job.ID, func(current *publishJob) {
+	if _, err := env.store.Update(job.ID, func(current *publishJob) {
 		current.ContentHTML = "<p>正文</p>"
 		current.ContentVersion = 1
 		current.StagingTarget = currentFoodTalksTarget()
@@ -121,14 +123,14 @@ func TestStageStageAcksWhenCMSAlreadyPublished(t *testing.T) {
 	}}
 	env.ft.mu.Unlock()
 
-	current, err := env.store.byID(job.ID)
+	current, err := env.store.ByID(job.ID)
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
 	if err := env.pipeline.stageStage(context.Background(), current); err != nil {
 		t.Fatalf("stageStage: %v", err)
 	}
-	got, err := env.store.byID(job.ID)
+	got, err := env.store.ByID(job.ID)
 	if err != nil {
 		t.Fatalf("reload: %v", err)
 	}
@@ -188,7 +190,7 @@ func TestSyncManualCMSPublicationsUpdatesAwaitingReviewCard(t *testing.T) {
 	env.ft.mu.Unlock()
 
 	env.pipeline.syncManualCMSPublications(context.Background())
-	got, err := env.store.byID(job.ID)
+	got, err := env.store.ByID(job.ID)
 	if err != nil {
 		t.Fatalf("reload: %v", err)
 	}
@@ -213,7 +215,7 @@ func TestSyncManualCMSPublicationsLeavesDraftJobsAlone(t *testing.T) {
 	env.ft.mu.Unlock()
 
 	env.pipeline.syncManualCMSPublications(context.Background())
-	got, err := env.store.byID(job.ID)
+	got, err := env.store.ByID(job.ID)
 	if err != nil {
 		t.Fatalf("reload: %v", err)
 	}
@@ -241,7 +243,7 @@ func TestSyncManualCMSPublicationsSkipsStaleJobs(t *testing.T) {
 		{stale.ID, now.Add(-80 * 24 * time.Hour), now.Add(-79 * 24 * time.Hour)},
 		{resent.ID, now.Add(-80 * 24 * time.Hour), now.Add(-time.Hour)},
 	} {
-		if _, err := env.store.update(tc.id, func(j *publishJob) {
+		if _, err := env.store.Update(tc.id, func(j *publishJob) {
 			j.CreatedAt = tc.createdAt.Format(time.RFC3339)
 			j.NotificationSentAt = tc.cardSentAt.Format(time.RFC3339)
 		}); err != nil {
@@ -273,7 +275,7 @@ func TestSyncManualCMSPublicationsSkipsStaleJobs(t *testing.T) {
 		{resent.ID, publishStagePublished},
 		{fresh.ID, publishStagePublished},
 	} {
-		got, err := env.store.byID(want.id)
+		got, err := env.store.ByID(want.id)
 		if err != nil {
 			t.Fatalf("reload #%d: %v", want.id, err)
 		}
@@ -290,13 +292,13 @@ func TestCMSPublicationSyncWaitFollowsTidalHours(t *testing.T) {
 		want time.Duration
 		busy bool
 	}{
-		{"上班前一分钟提前醒", time.Date(2026, 8, 19, 8, 29, 0, 0, beijing), time.Minute, false},
-		{"八点半整点开始两分钟", time.Date(2026, 8, 19, 8, 30, 0, 0, beijing), 2 * time.Minute, true},
-		{"中午仍是两分钟", time.Date(2026, 8, 19, 12, 0, 0, 0, beijing), 2 * time.Minute, true},
-		{"下班前一分钟提前醒", time.Date(2026, 8, 19, 17, 59, 0, 0, beijing), time.Minute, true},
-		{"十八点整改半小时", time.Date(2026, 8, 19, 18, 0, 0, 0, beijing), 30 * time.Minute, false},
-		{"夜里半小时", time.Date(2026, 8, 19, 22, 0, 0, 0, beijing), 30 * time.Minute, false},
-		{"凌晨半小时，不一次睡到上班", time.Date(2026, 8, 19, 0, 0, 0, 0, beijing), 30 * time.Minute, false},
+		{"上班前一分钟提前醒", time.Date(2026, 8, 19, 8, 29, 0, 0, beijing.Zone), time.Minute, false},
+		{"八点半整点开始两分钟", time.Date(2026, 8, 19, 8, 30, 0, 0, beijing.Zone), 2 * time.Minute, true},
+		{"中午仍是两分钟", time.Date(2026, 8, 19, 12, 0, 0, 0, beijing.Zone), 2 * time.Minute, true},
+		{"下班前一分钟提前醒", time.Date(2026, 8, 19, 17, 59, 0, 0, beijing.Zone), time.Minute, true},
+		{"十八点整改半小时", time.Date(2026, 8, 19, 18, 0, 0, 0, beijing.Zone), 30 * time.Minute, false},
+		{"夜里半小时", time.Date(2026, 8, 19, 22, 0, 0, 0, beijing.Zone), 30 * time.Minute, false},
+		{"凌晨半小时，不一次睡到上班", time.Date(2026, 8, 19, 0, 0, 0, 0, beijing.Zone), 30 * time.Minute, false},
 		{"UTC 零点半等于北京八点半", time.Date(2026, 8, 19, 0, 30, 0, 0, time.UTC), 2 * time.Minute, true},
 		{"UTC 十点等于北京十八点", time.Date(2026, 8, 19, 10, 0, 0, 0, time.UTC), 30 * time.Minute, false},
 	}
@@ -318,13 +320,13 @@ func TestCMSPublicationSyncIntervalHonorsOverride(t *testing.T) {
 		t.Fatalf("override=%s", got)
 	}
 	p = &publishPipeline{now: func() time.Time {
-		return time.Date(2026, 8, 19, 12, 0, 0, 0, beijing)
+		return time.Date(2026, 8, 19, 12, 0, 0, 0, beijing.Zone)
 	}}
 	if got := p.cmsPublicationSyncInterval(); got != 2*time.Minute {
 		t.Fatalf("白天潮汐=%s", got)
 	}
 	p.now = func() time.Time {
-		return time.Date(2026, 8, 19, 22, 0, 0, 0, beijing)
+		return time.Date(2026, 8, 19, 22, 0, 0, 0, beijing.Zone)
 	}
 	if got := p.cmsPublicationSyncInterval(); got != 30*time.Minute {
 		t.Fatalf("夜里潮汐=%s", got)
@@ -353,7 +355,7 @@ func TestSyncManualCMSPublicationsStopsRoundOnUnauthorized(t *testing.T) {
 		t.Fatalf("凭证失效后本轮应只检索 1 次，实际 %d 次", calls)
 	}
 	for _, job := range jobs {
-		got, err := env.store.byID(job.ID)
+		got, err := env.store.ByID(job.ID)
 		if err != nil {
 			t.Fatalf("reload #%d: %v", job.ID, err)
 		}

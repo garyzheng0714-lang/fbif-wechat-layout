@@ -6,6 +6,7 @@ package main
 
 import (
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -25,7 +26,23 @@ type opsLineInfo struct {
 
 func (i *opsLineInfo) info() *opsLineInfo { return i }
 
-func (i *opsLineInfo) policy(site string) opsPolicy { return i.env.policy(site) }
+// policy 这一站的开关只认逐字的 1，每天上限没配或不是正整数按 15；认不出的站一律关。
+func (i *opsLineInfo) policy(site string) opsPolicy {
+	var publish, editor, dailyLimit string
+	switch site {
+	case foodTalksSiteTest:
+		publish, editor, dailyLimit = i.env.setting(true)
+	case foodTalksSiteMain:
+		publish, editor, dailyLimit = i.env.setting(false)
+	default:
+		return opsPolicy{}
+	}
+	n, err := strconv.Atoi(dailyLimit)
+	if err != nil || n <= 0 {
+		n = 15
+	}
+	return opsPolicy{enabled: publish == "1", editor: strings.TrimSpace(editor), limit: n}
+}
 
 // lockRelease 写站前先锁这一站（同站同题排队），系统批准的稿再锁这条线的自动发布额度（同线跨站不超发）。
 // 先站后线，顺序只写在这里。
@@ -114,7 +131,7 @@ func (*flashOps) resume(p *publishPipeline, id int64, pausedAt, actor, chat stri
 	if p.flash == nil {
 		return nil, false
 	}
-	j, changed, err := p.flash.store.updateIf(id, func(j flashJob) bool { return j.CardChatID == chat && j.PausedAt == pausedAt },
+	j, changed, err := p.flash.store.UpdateIf(id, func(j flashJob) bool { return j.CardChatID == chat && j.PausedAt == pausedAt },
 		func(j *flashJob) { j.resume(actor, p.flash.now()) })
 	if err != nil || !changed {
 		return nil, false
@@ -126,7 +143,7 @@ func (*flashOps) feedbackTarget(p *publishPipeline, id int64, missed bool) (opsF
 	if p == nil || p.flash == nil {
 		return opsFeedbackTarget{}, "快讯这条线没开，意见没有保存"
 	}
-	j, err := p.flash.store.byID(id)
+	j, err := p.flash.store.ByID(id)
 	if err != nil {
 		return opsFeedbackTarget{}, "找不到这条快讯，请看最新卡片"
 	}
@@ -141,7 +158,7 @@ func (f *flashOps) spotcheckItems(p *publishPipeline, add func(opsRecord, spotch
 	if p.flash == nil {
 		return nil
 	}
-	jobs, err := p.flash.store.list()
+	jobs, err := p.flash.store.List()
 	if err != nil {
 		return err
 	}
@@ -176,8 +193,8 @@ func (*flashOps) staleCounts(progress *staleReviewProgress) *staleReviewCounts {
 func (*flashOps) closeStale(p *publishPipeline, task staleReviewTask, before time.Time) (bool, error) {
 	j, changed, err := p.flash.rejectIf(task.id, task.flashVersion, publishStaleCleanupActor, "", before)
 	if changed {
-		if p.flash.busy(j.ID) {
-			p.flash.kick(j.ID) // 等正在送的旧卡送完再改，不让旧样子盖回去。
+		if p.flash.Busy(j.ID) {
+			p.flash.Kick(j.ID) // 等正在送的旧卡送完再改，不让旧样子盖回去。
 		} else if j.pendingCleanupCard() {
 			p.flash.refreshCard(j)
 		}
@@ -195,7 +212,7 @@ type reprintOps struct{ opsLineInfo }
 func (r *reprintOps) owns(j publishJob) bool { return j.flow() == r }
 
 func (r *reprintOps) resume(p *publishPipeline, id int64, pausedAt, actor, chat string) (map[string]any, bool) {
-	_, changed, err := p.store.updateIf(id, func(j publishJob) bool {
+	_, changed, err := p.store.UpdateIf(id, func(j publishJob) bool {
 		return r.owns(j) && j.PausedAt == pausedAt && len(j.ReviewDeliveryChatIDs) == 1 && j.ReviewDeliveryChatIDs[0] == chat
 	}, func(j *publishJob) { j.resume(actor, pipelineNow(p)) })
 	if err != nil || !changed {
@@ -209,7 +226,7 @@ func (r *reprintOps) feedbackTarget(p *publishPipeline, id int64, missed bool) (
 	if p == nil || p.store == nil {
 		return opsFeedbackTarget{}, "找不到这篇转载，请看最新卡片"
 	}
-	j, err := p.store.byID(id)
+	j, err := p.store.ByID(id)
 	if err != nil {
 		return opsFeedbackTarget{}, "找不到这篇转载，请看最新卡片"
 	}
@@ -222,7 +239,7 @@ func (r *reprintOps) feedbackTarget(p *publishPipeline, id int64, missed bool) (
 }
 
 func (r *reprintOps) spotcheckItems(p *publishPipeline, add func(opsRecord, spotcheckItem) error) error {
-	jobs, err := p.store.all()
+	jobs, err := p.store.All()
 	if err != nil {
 		return err
 	}

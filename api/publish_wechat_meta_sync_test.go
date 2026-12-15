@@ -49,7 +49,7 @@ func TestPublishUsesWechatCoverAndDigest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview {
 		t.Fatalf("stage=%q error=%q", got.Stage, got.Error)
 	}
@@ -75,7 +75,7 @@ func publishedJobForMetaSync(t *testing.T, env *publishTestEnv, cover, summary s
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	job, err := env.store.update(submitted.ID, func(j *publishJob) {
+	job, err := env.store.Update(submitted.ID, func(j *publishJob) {
 		j.Stage = publishStagePublished
 		j.CoverURL = cover
 		j.Summary = summary
@@ -124,7 +124,7 @@ func TestSyncWechatMetaReplacesFooterCoverAndAISummary(t *testing.T) {
 	if put.Content != "<p>网站现稿正文</p>" || put.Title != "编辑改过的标题" || len(put.NewsTags) != 1 || put.PublishStatus != foodTalksPublishStatusPublished {
 		t.Fatalf("其余字段必须按网站现稿原样写回：%+v", put)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.CoverURL != put.CoverImg || got.Summary != "公众号摘要。" || got.SourceDigest != "公众号摘要。" || got.Stage != publishStagePublished {
 		t.Fatalf("本地任务应同步更新：cover=%q summary=%q digest=%q stage=%q", got.CoverURL, got.Summary, got.SourceDigest, got.Stage)
 	}
@@ -186,7 +186,7 @@ func TestRefetchClearsStaleDigest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	if _, err := env.store.update(job.ID, func(j *publishJob) { j.SourceDigest = "旧的错误全文摘要" }); err != nil {
+	if _, err := env.store.Update(job.ID, func(j *publishJob) { j.SourceDigest = "旧的错误全文摘要" }); err != nil {
 		t.Fatal(err)
 	}
 	env.pipeline.fetch = func(ctx context.Context, articleURL string) (publishFetchedArticle, error) {
@@ -195,7 +195,7 @@ func TestRefetchClearsStaleDigest(t *testing.T) {
 	if _, err := env.pipeline.refetchLatestWithRulePack(context.Background(), job.ID, ""); err != nil {
 		t.Fatalf("refetch: %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.SourceDigest != "" || got.Summary == "旧的错误全文摘要" {
 		t.Fatalf("旧摘要必须被清掉：digest=%q summary=%q", got.SourceDigest, got.Summary)
 	}

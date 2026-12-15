@@ -13,11 +13,16 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"fbif-wechat-layout/api/internal/beijing"
+	"fbif-wechat-layout/api/internal/durable"
+	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/jobline"
 )
 
 func spotcheckBounds(now time.Time, times []int) (time.Time, time.Time) {
-	local := now.In(beijing)
-	day := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, beijing)
+	local := now.In(beijing.Zone)
+	day := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, beijing.Zone)
 	prev := day.AddDate(0, 0, -1).Add(time.Duration(times[len(times)-1]) * time.Minute)
 	for _, m := range times {
 		at := day.Add(time.Duration(m) * time.Minute)
@@ -66,7 +71,7 @@ func newSpotcheckWorker(p *publishPipeline, times twiceDaily) *spotcheckWorker {
 	if !times.on() {
 		return nil
 	}
-	w := &spotcheckWorker{times: times[:], path: filepath.Join(filepath.Dir(p.store.path), "foodtalks-spotchecks.json"), collect: p.spotcheckItems, send: p.sendSpotcheck}
+	w := &spotcheckWorker{times: times[:], path: filepath.Join(filepath.Dir(p.store.Path), "foodtalks-spotchecks.json"), collect: p.spotcheckItems, send: p.sendSpotcheck}
 	if state, err := w.read(); err == nil {
 		w.failures.Store(int64(state.Failures))
 	}
@@ -88,7 +93,7 @@ func (w *spotcheckWorker) read() (spotcheckLedger, error) {
 	return state, nil
 }
 func (w *spotcheckWorker) save(state spotcheckLedger) error {
-	return writeDurableJSON(w.path, ".spotcheck-*.tmp", state)
+	return durable.WriteJSON(w.path, ".spotcheck-*.tmp", state)
 }
 func (p *publishPipeline) spotcheckItems(slot time.Time, sent map[string]string) ([]spotcheckItem, error) {
 	var items []spotcheckItem
@@ -97,7 +102,7 @@ func (p *publishPipeline) spotcheckItems(slot time.Time, sent map[string]string)
 			return nil
 		}
 		at, err := time.Parse(time.RFC3339, r.AutoPublishedAt)
-		if err != nil || reviewCardSafeURL(i.Link) == "" || i.Title == "" {
+		if err != nil || feishucard.SafeURL(i.Link) == "" || i.Title == "" {
 			return fmt.Errorf("自动发布记录不完整 %s", i.key())
 		}
 		if !at.After(slot) {
@@ -141,7 +146,7 @@ func (b spotcheckBatch) card() string {
 			if n < count {
 				prefix = "**通读** "
 			}
-			lines = append(lines, prefix+"["+reviewCardSafeText(i.Title, 200)+"]("+reviewCardSafeURL(i.Link)+")")
+			lines = append(lines, prefix+"["+feishucard.SafeText(i.Title, 200)+"]("+feishucard.SafeURL(i.Link)+")")
 		}
 		sections = append(sections, map[string]any{"tag": "markdown", "content": strings.Join(lines, "\n")})
 	}
@@ -149,7 +154,7 @@ func (b spotcheckBatch) card() string {
 	if anchor.Version != "" {
 		sections = append(sections, siteFeedbackMissedElements(anchor.Line, anchor.ID, anchor.Version)...)
 	}
-	data, _ := json.Marshal(map[string]any{"schema": "2.0", "header": map[string]any{"title": feishuPlainText("FoodTalks 自动发布抽查清单 · " + b.Slot.In(beijing).Format("01-02 15:04")), "template": "wathet"}, "body": map[string]any{"elements": sections}})
+	data, _ := json.Marshal(map[string]any{"schema": "2.0", "header": map[string]any{"title": feishucard.PlainText("FoodTalks 自动发布抽查清单 · " + b.Slot.In(beijing.Zone).Format("01-02 15:04")), "template": "wathet"}, "body": map[string]any{"elements": sections}})
 	return string(data)
 }
 func (p *publishPipeline) sendSpotcheck(ctx context.Context, uuid, content string) (string, error) {
@@ -175,7 +180,7 @@ func (w *spotcheckWorker) start() {
 
 func (w *spotcheckWorker) setFailures(n int) {
 	prev := w.failures.Swap(int64(n))
-	if (prev >= lineAlertAfterFailures) != (n >= lineAlertAfterFailures) && w.notify != nil {
+	if (prev >= jobline.AlertAfterFailures) != (n >= jobline.AlertAfterFailures) && w.notify != nil {
 		w.notify()
 	}
 }
@@ -244,8 +249,8 @@ func (w *spotcheckWorker) run(now time.Time) time.Time {
 
 func (w *spotcheckWorker) failed(now time.Time, state *spotcheckLedger, err error) time.Time {
 	n := int(w.failures.Load()) + 1
-	retry := now.Add(lineBackoff.spotcheck.after(n - 1))
-	log.Printf("spotcheck: 抽查清单第 %d 次失败，%s 重试，%v", n, retry.In(beijing).Format("15:04"), err)
+	retry := now.Add(lineBackoff.spotcheck.After(n - 1))
+	log.Printf("spotcheck: 抽查清单第 %d 次失败，%s 重试，%v", n, retry.In(beijing.Zone).Format("15:04"), err)
 	if state != nil {
 		state.Failures, state.RetryAt = n, retry
 		if err := w.save(*state); err != nil {

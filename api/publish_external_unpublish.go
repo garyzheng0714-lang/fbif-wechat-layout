@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 const (
@@ -28,7 +30,7 @@ var errExternalUnpublishPending = errors.New("分发工具还在下线，过一�
 
 // unpublishExternalAccount 把这篇在 accountID 那个号上下线；reason 写进卡片那一行。dryRun 只核对能不能下、不碰分发服务。
 func (p *publishPipeline) unpublishExternalAccount(ctx context.Context, jobID int64, accountID, reason, actor string, dryRun bool) (publishExternalLane, error) {
-	job, err := p.store.byID(jobID)
+	job, err := p.store.ByID(jobID)
 	if err != nil {
 		return publishExternalLane{}, err
 	}
@@ -63,7 +65,7 @@ func (p *publishPipeline) unpublishExternalAccount(ctx context.Context, jobID in
 	if record.State == nil || !robotStatesOffline[record.State.Value] {
 		now := "没查到"
 		if record.State != nil {
-			now = "「" + firstNonEmpty(safeActionText(record.State.Raw), record.State.Value) + "」"
+			now = "「" + plaintext.FirstNonEmpty(safeActionText(record.State.Raw), record.State.Value) + "」"
 		}
 		return lane, fmt.Errorf("分发工具说下线做成了，但%s上这篇现在是%s；请到%s后台核对", profile.Name, now, profile.Name)
 	}

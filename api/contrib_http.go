@@ -46,7 +46,7 @@ func newContribPipelineFromEnv(p *publishPipeline, line contribLine, publishPath
 	if _, err := cp.site(); err != nil {
 		cp.logf("%v；收稿、排版照做，到写草稿那步会失败", err)
 	}
-	cp.logf("客户投稿这条线已开，发到 %s，任务库 %s，投稿系统入口 %s", line.label(), cp.store.path, line.listenAddr)
+	cp.logf("客户投稿这条线已开，发到 %s，任务库 %s，投稿系统入口 %s", line.label(), cp.store.Path, line.listenAddr)
 	return cp
 }
 
@@ -343,7 +343,7 @@ func registerContribRoutes(mux *http.ServeMux, p *publishPipeline, auth *authSer
 		if !ok {
 			return
 		}
-		job, err := cp.retry(id)
+		job, err := cp.Retry(id)
 		if err != nil {
 			writeError(w, http.StatusConflict, err.Error())
 			return

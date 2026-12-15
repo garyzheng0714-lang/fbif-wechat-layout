@@ -8,12 +8,14 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/feishu"
 )
 
 func chatListClients(server *httptest.Server) (*httpFeishuProvider, *feishuNotifier) {
 	p := newHTTPFeishuProvider(server.Client())
 	p.apiBaseURL = server.URL
-	n := &feishuNotifier{feishuTenantClient: &feishuTenantClient{baseURL: server.URL, httpClient: server.Client(), token: "tenant-test", tokenExpire: time.Now().Add(time.Hour)}}
+	n := &feishuNotifier{Client: &feishu.Client{BaseURL: server.URL, HTTPClient: server.Client(), Token: "tenant-test", TokenExpire: time.Now().Add(time.Hour)}}
 	return p, n
 }
 

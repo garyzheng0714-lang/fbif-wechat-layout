@@ -16,6 +16,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/net/html"
+
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 // 浏览器给这些标签自带上下段距，原文没写 margin 时当有距。
@@ -30,7 +32,7 @@ func boxLeavesSpace(n *html.Node, tag string, top bool) bool {
 	marginZero := !tagsWithDefaultVerticalMargin[tag]
 	paddingZero := true
 	sized := false
-	for _, decl := range inlineStyleDecls(getAttr(n, "style")) {
+	for _, decl := range inlineStyleDecls(plaintext.Attr(n, "style")) {
 		prop, value := decl.Prop, decl.Value()
 		if decl.Malformed || value == "" {
 			continue
@@ -81,7 +83,7 @@ func shorthandEdgeIsZero(value string, top, block bool) bool {
 // isBoxElement 不在块标签里、但写了 display 自成一块的元素（<span style="display:block">）也算块，
 // 它的段距同样把两段隔开。
 func isBoxElement(n *html.Node) bool {
-	for _, decl := range inlineStyleDecls(getAttr(n, "style")) {
+	for _, decl := range inlineStyleDecls(plaintext.Attr(n, "style")) {
 		if !decl.Malformed && decl.Prop == "display" {
 			value := strings.ToLower(decl.Raw)
 			return value != "" && value != "inline" && !strings.HasPrefix(value, "inline ")
@@ -92,7 +94,7 @@ func isBoxElement(n *html.Node) bool {
 
 // laysOutSideBySide 子元素左右并排的容器（flex、grid、表格排布），里面的几段不是上下挨着。
 func laysOutSideBySide(n *html.Node) bool {
-	for _, decl := range inlineStyleDecls(getAttr(n, "style")) {
+	for _, decl := range inlineStyleDecls(plaintext.Attr(n, "style")) {
 		if !decl.Malformed && decl.Prop == "display" {
 			value := strings.ToLower(decl.Raw)
 			return strings.Contains(value, "flex") || strings.Contains(value, "grid") || strings.HasPrefix(value, "table") ||

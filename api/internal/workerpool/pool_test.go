@@ -1,4 +1,4 @@
-package main
+package workerpool
 
 import (
 	"context"
@@ -9,7 +9,7 @@ import (
 )
 
 func TestBoundedWorkerPoolCapsConcurrency(t *testing.T) {
-	pool := newBoundedWorkerPool(2, 8)
+	pool := New(2, 8)
 	var active atomic.Int32
 	var maximum atomic.Int32
 	release := make(chan struct{})
@@ -18,7 +18,7 @@ func TestBoundedWorkerPoolCapsConcurrency(t *testing.T) {
 	done.Add(6)
 
 	for range 6 {
-		if !pool.submit(func() {
+		if !pool.Submit(func() {
 			defer done.Done()
 			current := active.Add(1)
 			for {
@@ -44,18 +44,18 @@ func TestBoundedWorkerPoolCapsConcurrency(t *testing.T) {
 	done.Wait()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if err := pool.shutdown(ctx); err != nil {
+	if err := pool.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestBoundedWorkerPoolSurvivesTaskPanic(t *testing.T) {
-	pool := newBoundedWorkerPool(1, 2)
+	pool := New(1, 2)
 	done := make(chan struct{})
-	if !pool.submit(func() { panic("injected worker panic") }) {
+	if !pool.Submit(func() { panic("injected worker panic") }) {
 		t.Fatal("panic task submission failed")
 	}
-	if !pool.submit(func() { close(done) }) {
+	if !pool.Submit(func() { close(done) }) {
 		t.Fatal("follow-up task submission failed")
 	}
 	select {
@@ -65,19 +65,19 @@ func TestBoundedWorkerPoolSurvivesTaskPanic(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if err := pool.shutdown(ctx); err != nil {
+	if err := pool.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestBoundedWorkerPoolRejectsAfterShutdown(t *testing.T) {
-	pool := newBoundedWorkerPool(1, 1)
+	pool := New(1, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if err := pool.shutdown(ctx); err != nil {
+	if err := pool.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if pool.submit(func() {}) {
+	if pool.Submit(func() {}) {
 		t.Fatal("task accepted after shutdown")
 	}
 }

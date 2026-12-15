@@ -104,7 +104,7 @@ func (c *reviewCardIconCache) forNotifier(ctx context.Context, n *feishuNotifier
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	app := n.baseURL + "|" + n.appID
+	app := n.BaseURL + "|" + n.AppID
 	if c.keys == nil {
 		c.keys, c.failedAt = map[string]reviewCardIcons{}, map[string]time.Time{}
 	}

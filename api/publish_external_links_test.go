@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/beijing"
 )
 
 func TestToutiaoGroupIDsCarryPublishTime(t *testing.T) {
@@ -185,7 +187,7 @@ func TestExternalDistributionManualRegistration(t *testing.T) {
 	match := false
 	mismatched.Match = &match
 	robot.saveRecord = &mismatched
-	if marked, err := env.pipeline.markExternalAutoBackfill(time.Date(2026, 8, 1, 0, 0, 0, 0, beijing), false); err != nil || len(marked) != 1 {
+	if marked, err := env.pipeline.markExternalAutoBackfill(time.Date(2026, 8, 1, 0, 0, 0, 0, beijing.Zone), false); err != nil || len(marked) != 1 {
 		t.Fatalf("应只为百家号补发：n=%d err=%v", len(marked), err)
 	}
 	if fmt.Sprint(robot.platforms) != "[baijiahao]" {

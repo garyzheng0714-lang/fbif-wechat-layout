@@ -25,6 +25,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/outbound"
 )
 
 const (
@@ -97,7 +99,7 @@ func probeExternalImage(ctx context.Context, src string) (int64, string, error) 
 	if err != nil {
 		return 0, "", err
 	}
-	resp, err := doOutboundRequest(articleFetchHTTPClient, req, publicWebURLPolicy)
+	resp, err := outbound.Do(articleFetchHTTPClient, req, outbound.PublicWebURLPolicy)
 	if err != nil {
 		return 0, "", err
 	}
@@ -120,7 +122,7 @@ func fetchPublicImage(ctx context.Context, src string, limit int64, what string)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := doOutboundRequest(articleFetchHTTPClient, req, publicWebURLPolicy)
+	resp, err := outbound.Do(articleFetchHTTPClient, req, outbound.PublicWebURLPolicy)
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +130,7 @@ func fetchPublicImage(ctx context.Context, src string, limit int64, what string)
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("取%s失败（HTTP %d）", what, resp.StatusCode)
 	}
-	return readBoundedBody(resp.Body, limit)
+	return outbound.ReadBounded(resp.Body, limit)
 }
 
 // shrinkGIF 用 ffmpeg 把动图压到 limit 字节以内：先原尺寸，还超就按 externalGIFScales 缩小。帧按原来的时间走（passthrough），

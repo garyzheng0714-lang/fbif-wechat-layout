@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"fbif-wechat-layout/api/internal/outbound"
 )
 
 func TestPublishLargeRenderPayload(t *testing.T) {
@@ -22,7 +24,7 @@ func TestPublishLargeRenderPayload(t *testing.T) {
 	mux := http.NewServeMux()
 	registerRenderRoutes(mux)
 	for _, path := range []string{"/api/render", "/api/html-to-blocks"} {
-		for _, size := range []int{(8 << 20) + 1, maxArticlePageBytes + 1} {
+		for _, size := range []int{(8 << 20) + 1, outbound.MaxPageBytes + 1} {
 			// 用 JSON 内的空格把请求撑到准确字节数，不给解析器制造超长段落。
 			const payload = `{"html":"<p>正文</p>"}`
 			body := "{" + strings.Repeat(" ", size-len(payload)) + payload[1:]
@@ -31,7 +33,7 @@ func TestPublishLargeRenderPayload(t *testing.T) {
 			w := httptest.NewRecorder()
 			mux.ServeHTTP(w, req)
 			want := http.StatusOK
-			if size > maxArticlePageBytes {
+			if size > outbound.MaxPageBytes {
 				want = http.StatusRequestEntityTooLarge
 			}
 			if w.Code != want {

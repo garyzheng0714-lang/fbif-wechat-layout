@@ -162,11 +162,11 @@ func TestProductionLineClientsShareCredentialHealth(t *testing.T) {
 	dir := t.TempDir()
 	p := newPublishPipeline(publishPipelineDeps{store: newPublishJobStore(filepath.Join(dir, "jobs.json"))})
 	fp := newFlashPipelineFromEnv(p, nil, filepath.Join(dir, "publish-jobs.json"))
-	t.Cleanup(fp.stop)
+	t.Cleanup(fp.Stop)
 	cp := newContribPipelineFromEnv(p, contribLineProd, filepath.Join(dir, "publish-jobs.json"))
-	t.Cleanup(cp.stop)
+	t.Cleanup(cp.Stop)
 	cpTest := newContribPipelineFromEnv(p, contribLineTest, filepath.Join(dir, "publish-jobs.json"))
-	t.Cleanup(cpTest.stop)
+	t.Cleanup(cpTest.Stop)
 
 	at := func(api any, err error) *foodTalksClient {
 		t.Helper()

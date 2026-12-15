@@ -9,6 +9,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/net/html"
+
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 // computedStyle carries the CSS signals needed for classification as they
@@ -52,20 +54,20 @@ func mediaSourceForNode(n *html.Node) (kind, src string) {
 	}
 	switch strings.ToLower(n.Data) {
 	case "img":
-		src = getAttr(n, "data-src")
+		src = plaintext.Attr(n, "data-src")
 		if src == "" {
-			src = getAttr(n, "src")
+			src = plaintext.Attr(n, "src")
 		}
 		if src == "" || strings.Contains(src, "data:image") || isDecorativeImage(n) {
 			return "", ""
 		}
 		return "img", src
 	case "video":
-		src = getAttr(n, "src")
+		src = plaintext.Attr(n, "src")
 		if src == "" {
 			for c := n.FirstChild; c != nil; c = c.NextSibling {
 				if c.Type == html.ElementNode && strings.EqualFold(c.Data, "source") {
-					if candidate := getAttr(c, "src"); candidate != "" {
+					if candidate := plaintext.Attr(c, "src"); candidate != "" {
 						src = candidate
 						break
 					}
@@ -88,13 +90,13 @@ func isDecorativeImage(n *html.Node) bool {
 	if w := imageDisplayWidth(n); w > 0 {
 		return w <= decorativeImageMaxWidth
 	}
-	w := parsePositiveFloat(getAttr(n, "data-w"))
+	w := parsePositiveFloat(plaintext.Attr(n, "data-w"))
 	return w > 0 && w <= decorativeImageMaxWidth
 }
 
 // imageDisplayWidth 取原文写死的显示宽（style 的 width:Npx，其次 width 属性），百分比/auto 不算。
 func imageDisplayWidth(n *html.Node) float64 {
-	for _, decl := range inlineStyleDecls(getAttr(n, "style")) {
+	for _, decl := range inlineStyleDecls(plaintext.Attr(n, "style")) {
 		if decl.Malformed || decl.Prop != "width" {
 			continue
 		}
@@ -104,7 +106,7 @@ func imageDisplayWidth(n *html.Node) float64 {
 		}
 		return 0
 	}
-	return parsePositiveFloat(getAttr(n, "width"))
+	return parsePositiveFloat(plaintext.Attr(n, "width"))
 }
 
 func appendUniqueInt(values []int, value int) []int {
@@ -209,9 +211,9 @@ func (w *blockWalker) walk(n *html.Node, cur *blockCtx, inherited computedStyle)
 			w.appendImageBlock(n, Block{
 				K:         "img",
 				Src:       src,
-				DataW:     firstNonEmpty(getAttr(n, "data-w"), getAttr(n, "width")),
-				DataH:     firstNonEmpty(getAttr(n, "data-h"), getAttr(n, "height")),
-				DataRatio: getAttr(n, "data-ratio"),
+				DataW:     plaintext.FirstNonEmpty(plaintext.Attr(n, "data-w"), plaintext.Attr(n, "width")),
+				DataH:     plaintext.FirstNonEmpty(plaintext.Attr(n, "data-h"), plaintext.Attr(n, "height")),
+				DataRatio: plaintext.Attr(n, "data-ratio"),
 				Swipe:     w.swipe,
 			})
 			return
@@ -226,7 +228,7 @@ func (w *blockWalker) walk(n *html.Node, cur *blockCtx, inherited computedStyle)
 				cur.runs = nil
 				cur.textStyles = nil
 			}
-			w.appendImageBlock(n, Block{K: "video", Src: vsrc, Poster: getAttr(n, "poster")})
+			w.appendImageBlock(n, Block{K: "video", Src: vsrc, Poster: plaintext.Attr(n, "poster")})
 			return
 		case "table":
 			// 表格保结构：拦在通用 block 拍平之前。先冲掉未结块，再整表走 walkTable。
@@ -239,8 +241,8 @@ func (w *blockWalker) walk(n *html.Node, cur *blockCtx, inherited computedStyle)
 			return
 		case "a":
 			// 链接自己 style 上的加粗也算（公众号编辑器把链接存成 leaf 里带样式的 <a>，粗体就写在它上面）。
-			linkStyle := mergeStyle(inherited, parseInlineStyle(getAttr(n, "style")))
-			href := getAttr(n, "href")
+			linkStyle := mergeStyle(inherited, parseInlineStyle(plaintext.Attr(n, "style")))
+			href := plaintext.Attr(n, "href")
 			if cur != nil && href != "" && !strings.HasPrefix(href, "javascript:") {
 				cur.hrefStack = append(cur.hrefStack, href)
 				w.walkChildren(n, cur, linkStyle)
@@ -268,7 +270,7 @@ func (w *blockWalker) walk(n *html.Node, cur *blockCtx, inherited computedStyle)
 			defer func() { w.swipe = 0 }()
 		}
 
-		nodeStyle := parseInlineStyle(getAttr(n, "style"))
+		nodeStyle := parseInlineStyle(plaintext.Attr(n, "style"))
 		merged := mergeStyle(inherited, nodeStyle)
 
 		if tag == "hr" || tag == "svg" {
@@ -290,7 +292,7 @@ func (w *blockWalker) walk(n *html.Node, cur *blockCtx, inherited computedStyle)
 			child := &blockCtx{
 				node:    n,
 				tag:     tag,
-				classes: strings.Fields(getAttr(n, "class")),
+				classes: strings.Fields(plaintext.Attr(n, "class")),
 				style:   merged,
 			}
 			if cur != nil {
@@ -376,7 +378,7 @@ func (w *blockWalker) buildTableRow(tr *html.Node, inThead bool, inherited compu
 		if tag != "td" && tag != "th" {
 			continue
 		}
-		cell := &blockCtx{style: mergeStyle(inherited, parseInlineStyle(getAttr(c, "style")))}
+		cell := &blockCtx{style: mergeStyle(inherited, parseInlineStyle(plaintext.Attr(c, "style")))}
 		w.collectCellRuns(c, cell, cell.style)
 		cells = append(cells, TableCell{Runs: normalizeRuns(cell.runs), Header: inThead || tag == "th"})
 	}
@@ -403,9 +405,9 @@ func (w *blockWalker) collectCellRuns(n *html.Node, cur *blockCtx, inherited com
 			cur.runs = append(cur.runs, Run{Type: "txt", Text: " "})
 			return
 		case "a":
-			href := getAttr(n, "href")
+			href := plaintext.Attr(n, "href")
 			if href != "" && !strings.HasPrefix(href, "javascript:") {
-				linkStyle := mergeStyle(inherited, parseInlineStyle(getAttr(n, "style")))
+				linkStyle := mergeStyle(inherited, parseInlineStyle(plaintext.Attr(n, "style")))
 				cur.hrefStack = append(cur.hrefStack, href)
 				for c := n.FirstChild; c != nil; c = c.NextSibling {
 					w.collectCellRuns(c, cur, linkStyle)
@@ -429,7 +431,7 @@ func (w *blockWalker) collectCellRuns(n *html.Node, cur *blockCtx, inherited com
 			}
 			return
 		}
-		nodeStyle := parseInlineStyle(getAttr(n, "style"))
+		nodeStyle := parseInlineStyle(plaintext.Attr(n, "style"))
 		merged := mergeStyle(inherited, nodeStyle)
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
 			w.collectCellRuns(c, cur, merged)
@@ -656,7 +658,7 @@ func hasExplicitZeroMarginBottom(n *html.Node) bool {
 	if n == nil {
 		return false
 	}
-	for _, decl := range inlineStyleDecls(getAttr(n, "style")) {
+	for _, decl := range inlineStyleDecls(plaintext.Attr(n, "style")) {
 		if decl.Malformed {
 			continue
 		}

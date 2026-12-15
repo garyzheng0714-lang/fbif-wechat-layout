@@ -13,6 +13,9 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/outbound"
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 const flashSourcePath = "/api/internal/flash-source"
@@ -136,7 +139,7 @@ func fetchFlashSource(ctx context.Context, articleID string) (flashSourceDoc, er
 		return flashSourceDoc{}, fmt.Errorf("连不上资讯订阅：%w", err)
 	}
 	defer resp.Body.Close()
-	raw, err := readBoundedBody(resp.Body, maxArticlePageBytes)
+	raw, err := outbound.ReadBounded(resp.Body, outbound.MaxPageBytes)
 	if err != nil {
 		return flashSourceDoc{}, fmt.Errorf("读资讯订阅回复失败：%w", err)
 	}
@@ -145,7 +148,7 @@ func fetchFlashSource(ctx context.Context, articleID string) (flashSourceDoc, er
 	case http.StatusNotFound:
 		return flashSourceDoc{}, errFlashSourceNotFound
 	default:
-		return flashSourceDoc{}, fmt.Errorf("资讯订阅回 HTTP %d：%s", resp.StatusCode, truncateRunes(strings.TrimSpace(string(raw)), 200))
+		return flashSourceDoc{}, fmt.Errorf("资讯订阅回 HTTP %d：%s", resp.StatusCode, plaintext.TruncateRunes(strings.TrimSpace(string(raw)), 200))
 	}
 	var doc flashSourceDoc
 	if err := json.Unmarshal(raw, &doc); err != nil {

@@ -14,6 +14,12 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/beijing"
+	"fbif-wechat-layout/api/internal/feishu"
+	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/riskcheck"
+	"fbif-wechat-layout/api/internal/statuscallback"
 )
 
 // ---- 假的资讯订阅、模型、FoodTalks、卡片 ----
@@ -38,7 +44,7 @@ func (s *fakeFlashSite) CreateFlash(_ context.Context, f foodTalksNewFlash) (int
 		status = 1
 	}
 	s.flashes = append(s.flashes, foodTalksFlash{ID: id, Title: f.Title, Content: f.Content, SourceURL: f.SourceURL, PublishStatus: status,
-		PublishTime: time.Now().In(beijing).Format("2006-01-02 15:04:05")})
+		PublishTime: time.Now().In(beijing.Zone).Format("2006-01-02 15:04:05")})
 	return id, nil
 }
 
@@ -91,7 +97,7 @@ type fakeFlashCards struct {
 	updated []map[string]any
 }
 
-func (c *fakeFlashCards) chatID() string {
+func (c *fakeFlashCards) ChatID() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.chat == "" {
@@ -99,7 +105,7 @@ func (c *fakeFlashCards) chatID() string {
 	}
 	return c.chat
 }
-func (c *fakeFlashCards) send(_ context.Context, card map[string]any) (string, error) {
+func (c *fakeFlashCards) Send(_ context.Context, card map[string]any) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.sent = append(c.sent, card)
@@ -110,7 +116,7 @@ func (c *fakeFlashCards) sentCount() int {
 	defer c.mu.Unlock()
 	return len(c.sent)
 }
-func (c *fakeFlashCards) update(_ context.Context, _ string, card map[string]any) error {
+func (c *fakeFlashCards) Update(_ context.Context, _ string, card map[string]any) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.updated = append(c.updated, card)
@@ -167,12 +173,12 @@ func newFlashTestEnv(t *testing.T) *flashTestEnv {
 		env.mu.Unlock()
 		return env.ai(system, user)
 	}}
-	p.risk = func(context.Context, string, string, string) (publishRiskAssessment, error) {
-		return publishRiskAssessment{Level: publishRiskPass, Headline: "没发现问题"}, nil
+	p.risk = func(context.Context, string, string, string) (riskcheck.Assessment, error) {
+		return riskcheck.Assessment{Level: riskcheck.LevelPass, Headline: "没发现问题"}, nil
 	}
 	p.site = func(string) (foodTalksFlashAPI, error) { return env.site, nil }
 	p.cards = env.cards
-	t.Cleanup(p.stop)
+	t.Cleanup(p.Stop)
 	env.p = p
 	return env
 }
@@ -181,14 +187,12 @@ func waitFlashStage(t *testing.T, p *flashPipeline, id int64, stage string) flas
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		job, err := p.store.byID(id)
+		job, err := p.store.ByID(id)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if job.Stage == stage {
-			p.mu.Lock()
-			running := p.running[id]
-			p.mu.Unlock()
+			running := p.Busy(id)
 			if !running {
 				return job
 			}
@@ -216,7 +220,7 @@ func TestFlashPipelineWritesChecksCardsAndPublishesOnApprove(t *testing.T) {
 	if job.Draft.Source.Name != "界面新闻" || job.Draft.Source.PublishedAt != "2026-11-27 10:00" {
 		t.Fatalf("来源不对：%+v", job.Draft.Source)
 	}
-	if job.Checks == nil || job.Checks.Version != 1 || job.Checks.Risk.Level != publishRiskPass || job.SpecRevision != 1117 {
+	if job.Checks == nil || job.Checks.Version != 1 || job.Checks.Risk.Level != riskcheck.LevelPass || job.SpecRevision != 1117 {
 		t.Fatalf("检查不对：%+v spec=%d", job.Checks, job.SpecRevision)
 	}
 	if job.CardMessageID != "om_flash_card_1" || len(env.cards.sent) != 1 {
@@ -250,14 +254,14 @@ func TestFlashPublishAdoptsSameTitleAfterUncertainCreate(t *testing.T) {
 	store := env.p.store
 	draft := flashDraft{Title: "乐乐茶全线降价超30%", Body: []string{"甲", "乙"}}
 	intent := time.Now().Add(-time.Minute)
-	bj := func(t time.Time) string { return t.In(beijing).Format("2006-01-02 15:04:05") }
+	bj := func(t time.Time) string { return t.In(beijing.Zone).Format("2006-01-02 15:04:05") }
 	env.site.flashes = []foodTalksFlash{
 		{ID: 66, Title: draft.Title, PublishStatus: 1, IsBanned: 1, PublishTime: bj(intent.Add(-24 * time.Hour))},
 		{ID: 77, Title: draft.Title, PublishStatus: 1, PublishTime: bj(intent.Add(10 * time.Second))},
 	}
 	publishing := func(articleID string) flashJob {
 		job, _, _ := store.create(articleID, "", "")
-		job, _ = store.update(job.ID, func(j *flashJob) {
+		job, _ = store.Update(job.ID, func(j *flashJob) {
 			j.Draft = &draft
 			j.Version = 1
 			j.Stage = flashStagePublishing
@@ -270,7 +274,7 @@ func TestFlashPublishAdoptsSameTitleAfterUncertainCreate(t *testing.T) {
 	if err := env.p.stepPublish(job); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := store.byID(job.ID)
+	got, _ := store.ByID(job.ID)
 	if got.Stage != flashStagePublished || got.FlashID != 77 || len(env.site.created) != 0 {
 		t.Fatalf("应该认点通过后建的 77、不新建：%+v created=%d", got, len(env.site.created))
 	}
@@ -279,7 +283,7 @@ func TestFlashPublishAdoptsSameTitleAfterUncertainCreate(t *testing.T) {
 	if err := env.p.stepPublish(job); err != nil {
 		t.Fatal(err)
 	}
-	got, _ = store.byID(job.ID)
+	got, _ = store.ByID(job.ID)
 	if got.FlashID == 66 || len(env.site.created) != 1 {
 		t.Fatalf("早先的同题旧快讯不该认：%+v created=%d", got, len(env.site.created))
 	}
@@ -292,11 +296,11 @@ func TestFlashPublishSkipsWhenSiteAlreadyHasSameTitle(t *testing.T) {
 	job, _, _ := store.create("a3", "", "")
 	draft := flashDraft{Title: "乐乐茶全线降价超30%", Body: []string{"甲", "乙"}}
 	env.site.flashes = []foodTalksFlash{{ID: 88, Title: draft.Title, PublishStatus: 1}}
-	job, _ = store.update(job.ID, func(j *flashJob) { j.Draft = &draft; j.Version = 1; j.Stage = flashStagePublishing })
+	job, _ = store.Update(job.ID, func(j *flashJob) { j.Draft = &draft; j.Version = 1; j.Stage = flashStagePublishing })
 	if err := env.p.stepPublish(job); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := store.byID(job.ID)
+	got, _ := store.ByID(job.ID)
 	if got.Stage != flashStageSkipped || got.DuplicateOf != "https://test.foodtalks.cn/flash/88" || len(env.site.created) != 0 {
 		t.Fatalf("应该判重复不发：%+v", got)
 	}
@@ -308,12 +312,12 @@ func TestFlashPublishRecordsIDBeforeReadBack(t *testing.T) {
 	store := env.p.store
 	job, _, _ := store.create("a4", "", "")
 	draft := flashDraft{Title: "某某推出新品", Body: []string{"甲", "乙"}}
-	job, _ = store.update(job.ID, func(j *flashJob) { j.Draft = &draft; j.Version = 1; j.Stage = flashStagePublishing })
+	job, _ = store.Update(job.ID, func(j *flashJob) { j.Draft = &draft; j.Version = 1; j.Stage = flashStagePublishing })
 	env.site.failGet = true
 	if err := env.p.stepPublish(job); err == nil {
 		t.Fatal("读回失败应该报错")
 	}
-	got, _ := store.byID(job.ID)
+	got, _ := store.ByID(job.ID)
 	if got.FlashID == 0 || got.PublishAttempts != 1 {
 		t.Fatalf("编号和尝试次数要先记上：%+v", got)
 	}
@@ -321,7 +325,7 @@ func TestFlashPublishRecordsIDBeforeReadBack(t *testing.T) {
 	if err := env.p.stepPublish(got); err != nil {
 		t.Fatal(err)
 	}
-	got, _ = store.byID(job.ID)
+	got, _ = store.ByID(job.ID)
 	if got.Stage != flashStagePublished || len(env.site.created) != 1 {
 		t.Fatalf("第二次只读回不再建：%+v created=%d", got, len(env.site.created))
 	}
@@ -411,13 +415,13 @@ func TestFlashEditPublishesAfterCheckUnlessBlocked(t *testing.T) {
 	env := newFlashTestEnv(t)
 	env.src["r1"] = flashTestSource("r1")
 	var mu sync.Mutex
-	level := publishRiskBlock
-	env.p.risk = func(context.Context, string, string, string) (publishRiskAssessment, error) {
+	level := riskcheck.LevelBlock
+	env.p.risk = func(context.Context, string, string, string) (riskcheck.Assessment, error) {
 		mu.Lock()
 		defer mu.Unlock()
-		r := publishRiskAssessment{Level: level, Headline: "有疾病功效宣称"}
-		if level == publishRiskBlock { // 判不能发的都带证据，否则 riskOrFallback 当它没查成
-			r.Items = []publishRiskItem{{Category: publishRiskCategoryCompliance, Level: publishRiskBlock, Evidence: "治愈糖尿病", Reason: "疾病功效宣称"}}
+		r := riskcheck.Assessment{Level: level, Headline: "有疾病功效宣称"}
+		if level == riskcheck.LevelBlock { // 判不能发的都带证据，否则 riskcheck.OrFallback 当它没查成
+			r.Items = []riskcheck.Item{{Category: riskcheck.CategoryCompliance, Level: riskcheck.LevelBlock, Evidence: "治愈糖尿病", Reason: "疾病功效宣称"}}
 		}
 		return r, nil
 	}
@@ -445,7 +449,7 @@ func TestFlashEditPublishesAfterCheckUnlessBlocked(t *testing.T) {
 
 	// 改到能发：查完直接发，不用再点发布，记在改的人名下。
 	mu.Lock()
-	level = publishRiskPass
+	level = riskcheck.LevelPass
 	mu.Unlock()
 	if _, err := env.p.edit(job.ID, 2, "乐乐茶全线降价", "第一段\n\n第二段改过", "ou_editor2"); err != nil {
 		t.Fatal(err)
@@ -462,14 +466,14 @@ func TestFlashSourceErrorsRetryOrGiveUp(t *testing.T) {
 		return flashSourceDoc{}, errors.New("资讯订阅回 HTTP 503")
 	}
 	job, _, _ := env.p.store.create("t1", "", "")
-	env.p.advance(job.ID)
-	got, _ := env.p.store.byID(job.ID)
+	env.p.Advance(job.ID)
+	got, _ := env.p.store.ByID(job.ID)
 	if got.Stage != flashStageWriting || got.Failures != 1 || got.RetryAt == "" || got.FailedStage != flashStageWriting {
 		t.Fatalf("503 要排下一次：%+v", got)
 	}
 	env.p.source = func(context.Context, string) (flashSourceDoc, error) { return flashSourceDoc{}, errFlashSourceNotFound }
-	env.p.advance(job.ID)
-	got, _ = env.p.store.byID(job.ID)
+	env.p.Advance(job.ID)
+	got, _ = env.p.store.ByID(job.ID)
 	if got.Stage != flashStageFailed {
 		t.Fatalf("404 重试没用，直接失败：%+v", got)
 	}
@@ -500,8 +504,8 @@ func TestFlashStatusCallbackCarriesFlashEvent(t *testing.T) {
 	}))
 	defer srv.Close()
 	env := newFlashTestEnv(t)
-	env.p.store.callbacks.jitter = func(time.Duration) time.Duration { return 0 }
-	env.p.store.callbacks.startSending()
+	env.p.store.Callbacks.Jitter = func(time.Duration) time.Duration { return 0 }
+	env.p.store.Callbacks.StartSending()
 	env.src["c1"] = flashTestSource("c1")
 	job, _, _ := env.p.submit("c1", "", srv.URL+"/api/internal/flash-status")
 	job = waitFlashStage(t, env.p, job.ID, flashStageAwaitingReview)
@@ -530,7 +534,7 @@ func TestFlashStatusCallbackCarriesFlashEvent(t *testing.T) {
 				}
 				// 对方收到后发送器还要记一笔「已送达」写盘；等它写完再收尾，不然和临时目录清理撞上。
 				for {
-					got, err := env.p.store.byID(job.ID)
+					got, err := env.p.store.ByID(job.ID)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -565,13 +569,11 @@ func TestFlashResendsPendingCardWhenReviewChatChanges(t *testing.T) {
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
 		for {
-			got, err := env.p.store.byID(job.ID)
+			got, err := env.p.store.ByID(job.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			env.p.mu.Lock()
-			running := env.p.running[job.ID]
-			env.p.mu.Unlock()
+			running := env.p.Busy(job.ID)
 			if got.CardChatID == chat && env.cards.sentCount() == sent && !running {
 				if got.CardMessageID != fmt.Sprintf("om_flash_card_%d", sent) {
 					t.Fatalf("卡片编号该换成新发的这张：%q", got.CardMessageID)
@@ -596,7 +598,7 @@ func TestFlashResendsPendingCardWhenReviewChatChanges(t *testing.T) {
 	env.p.recover()
 	waitCard("oc_flash_new", 2)
 
-	if _, err := env.p.store.update(job.ID, func(j *flashJob) { j.CardChatID = "" }); err != nil {
+	if _, err := env.p.store.Update(job.ID, func(j *flashJob) { j.CardChatID = "" }); err != nil {
 		t.Fatal(err)
 	}
 	env.p.recover()
@@ -617,20 +619,20 @@ func TestFlashRefreshesPendingCardWhenCardChanges(t *testing.T) {
 	waitIdle := func() flashJob {
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
-		for env.p.busy(job.ID) {
+		for env.p.Busy(job.ID) {
 			if time.Now().After(deadline) {
 				t.Fatal("等不到这一条停下")
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		got, err := env.p.store.byID(job.ID)
+		got, err := env.p.store.ByID(job.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return got
 	}
 	got := waitIdle()
-	if got.CardHash == "" || got.CardHash != reviewCardFingerprint(env.p.card(got)) {
+	if got.CardHash == "" || got.CardHash != feishucard.Fingerprint(env.p.card(got)) {
 		t.Fatalf("发卡后要记下卡的样子：%q", got.CardHash)
 	}
 	before := updates()
@@ -641,7 +643,7 @@ func TestFlashRefreshesPendingCardWhenCardChanges(t *testing.T) {
 		t.Fatalf("样子没变不该动卡，改了 %d 次", n-before)
 	}
 
-	if _, err := env.p.store.update(job.ID, func(j *flashJob) { j.CardHash = "旧样子" }); err != nil {
+	if _, err := env.p.store.Update(job.ID, func(j *flashJob) { j.CardHash = "旧样子" }); err != nil {
 		t.Fatal(err)
 	}
 	env.p.recover()
@@ -656,7 +658,7 @@ func TestFlashRefreshesPendingCardWhenCardChanges(t *testing.T) {
 	if env.cards.sentCount() != 1 || got.CardMessageID != "om_flash_card_1" {
 		t.Fatalf("换新是原位改，不另发：发了 %d 张，卡 %q", env.cards.sentCount(), got.CardMessageID)
 	}
-	if got.CardHash != reviewCardFingerprint(env.p.card(got)) {
+	if got.CardHash != feishucard.Fingerprint(env.p.card(got)) {
 		t.Fatalf("换新后要记下新样子：%q", got.CardHash)
 	}
 }
@@ -723,7 +725,7 @@ func TestFlashCardShapeAndActions(t *testing.T) {
 	card := env.p.card(job)
 	raw, _ := json.Marshal(card)
 	text := string(raw)
-	if n := feishuCardElementCount(card); n > feishuCardElementLimit {
+	if n := feishucard.ElementCount(card); n > feishucard.ElementLimit {
 		t.Fatalf("组件 %d 个，超上限", n)
 	}
 	// 测试站阶段卡上写明发到测试站（标题和确认框），伙伴不会以为上了正式站。
@@ -780,7 +782,7 @@ func TestFlashCardShapeAndActions(t *testing.T) {
 	if out, _ := env.p.cardAction(cardEvent{actor: "ou_reviewer", value: rejectValue}, opsCardAllowed); out.toastType != "success" {
 		t.Fatalf("不发：%+v", out)
 	}
-	got, _ := env.p.store.byID(other.ID)
+	got, _ := env.p.store.ByID(other.ID)
 	if got.Stage != flashStageRejected || got.ReviewedBy != "ou_reviewer" {
 		t.Fatalf("不发没记上：%+v", got)
 	}
@@ -811,7 +813,7 @@ func TestFlashSpecDropsStrikeImagesAndInlinesSheet(t *testing.T) {
 	}))
 	defer srv.Close()
 	s := &flashSpecSource{doc: "WIKINODE", client: srv.Client(), now: time.Now,
-		feishu:    &feishuTenantClient{baseURL: srv.URL, token: "tenant-token", tokenExpire: time.Now().Add(time.Hour)},
+		feishu:    &feishu.Client{BaseURL: srv.URL, Token: "tenant-token", TokenExpire: time.Now().Add(time.Hour)},
 		cachePath: t.TempDir() + "/flash-spec-cache.json"}
 	spec, err := s.load(context.Background())
 	if err != nil {
@@ -838,7 +840,7 @@ func TestFlashSpecDropsStrikeImagesAndInlinesSheet(t *testing.T) {
 		t.Fatalf("一分钟内不该再取：%v %v", err, paths)
 	}
 	s2 := &flashSpecSource{doc: "WIKINODE", client: &http.Client{Timeout: time.Second}, now: time.Now,
-		feishu: &feishuTenantClient{baseURL: "http://127.0.0.1:1", token: "tenant-token", tokenExpire: time.Now().Add(time.Hour)}, cachePath: s.cachePath}
+		feishu: &feishu.Client{BaseURL: "http://127.0.0.1:1", Token: "tenant-token", TokenExpire: time.Now().Add(time.Hour)}, cachePath: s.cachePath}
 	stale, err := s2.load(context.Background())
 	if err != nil || stale.Revision != 1117 || stale.Stale == "" {
 		t.Fatalf("取不到要用存下的：%v %+v", err, stale.Stale)
@@ -948,7 +950,7 @@ func TestFlashCallbackReRegistrationKeepsSeq(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	job, _ = store.update(job.ID, func(j *flashJob) { j.Stage = flashStageWriting })
+	job, _ = store.Update(job.ID, func(j *flashJob) { j.Stage = flashStageWriting })
 	if job.StatusCallback.Seq != 2 {
 		t.Fatalf("登记一版、变一次又一版：%d", job.StatusCallback.Seq)
 	}
@@ -956,7 +958,7 @@ func TestFlashCallbackReRegistrationKeepsSeq(t *testing.T) {
 	if !existing || again.StatusCallback.Seq != 2 {
 		t.Fatalf("同地址重复登记不动：%+v", again.StatusCallback)
 	}
-	_ = store.updateStatusCallback(job.ID, func(publishStatusCallback) bool { return true }, func(cb *publishStatusCallback) { cb.State = publishStatusCallbackGone })
+	_ = store.UpdateStatusCallback(job.ID, func(statuscallback.Record) bool { return true }, func(cb *statuscallback.Record) { cb.State = statuscallback.Gone })
 	again, _, _ = store.create("a", "", "https://feed.example.com/api/internal/flash-status")
 	if again.StatusCallback.Seq != 3 || again.StatusCallback.State != "" {
 		t.Fatalf("回过 410 再登记要恢复、版本号接着加：%+v", again.StatusCallback)
@@ -1017,11 +1019,11 @@ func TestFlashSiteRecentOnlyCountsLiveItems(t *testing.T) {
 	store := env.p.store
 	job, _, _ := store.create("b1", "", "")
 	draft := flashDraft{Title: "下架的快讯", Body: []string{"甲", "乙"}}
-	job, _ = store.update(job.ID, func(j *flashJob) { j.Draft = &draft; j.Version = 1; j.Stage = flashStagePublishing })
+	job, _ = store.Update(job.ID, func(j *flashJob) { j.Draft = &draft; j.Version = 1; j.Stage = flashStagePublishing })
 	if err := env.p.stepPublish(job); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := store.byID(job.ID); got.Stage != flashStagePublished || len(env.site.created) != 1 {
+	if got, _ := store.ByID(job.ID); got.Stage != flashStagePublished || len(env.site.created) != 1 {
 		t.Fatalf("同题的下架了要照发：%+v", got)
 	}
 }

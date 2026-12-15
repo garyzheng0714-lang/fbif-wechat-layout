@@ -11,6 +11,8 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 const (
@@ -45,7 +47,7 @@ func (o cardThreadOutbox) settle(sendErr error) {
 	} else {
 		*o.state = cardThreadPending
 	}
-	*o.err = truncateRunes(strings.Join(strings.Fields(sendErr.Error()), " "), 500)
+	*o.err = plaintext.TruncateRunes(strings.Join(strings.Fields(sendErr.Error()), " "), 500)
 }
 
 // cardThreadNext 记完结果后要不要再发：还是 pending 时，发的期间又有变化就马上再发，否则按通知退避重试。
@@ -67,7 +69,7 @@ func (p *publishPipeline) cardThreadNext(state string, attempts int, changed boo
 func (p *publishPipeline) recoverCardThread(job publishJob, outbox func(*publishJob) cardThreadOutbox, schedule func(int64)) {
 	switch *outbox(&job).state {
 	case cardThreadSending:
-		reset, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
+		reset, swapped, err := p.store.UpdateIf(job.ID, func(current publishJob) bool {
 			return *outbox(&current).state == cardThreadSending
 		}, func(current *publishJob) {
 			*outbox(current).state = cardThreadPending

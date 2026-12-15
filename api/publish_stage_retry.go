@@ -65,7 +65,7 @@ func (p *publishPipeline) scheduleStageRetry(job publishJob, cause error) bool {
 	}
 	stage := job.Stage
 	var delay time.Duration
-	updated, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
+	updated, swapped, err := p.store.UpdateIf(job.ID, func(current publishJob) bool {
 		return current.Stage == stage && current.ContentVersion == job.ContentVersion &&
 			current.StageRetries < len(publishStageRetryDelays)
 	}, func(j *publishJob) {
@@ -88,7 +88,7 @@ func (p *publishPipeline) scheduleStageRetry(job publishJob, cause error) bool {
 			return
 		}
 		// 期间人工处理过、内容换过版本或已被别的 worker 续跑，就不再插手。
-		current, err := p.store.byID(jobID)
+		current, err := p.store.ByID(jobID)
 		if err != nil || current.Stage != stage || current.ContentVersion != version || current.StageRetries != attempt {
 			return
 		}

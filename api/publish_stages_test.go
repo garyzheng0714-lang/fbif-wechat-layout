@@ -23,7 +23,7 @@ func TestPublishMonitoringCountsLifecycleStages(t *testing.T) {
 		doc.Jobs = append(doc.Jobs, publishJob{ID: int64(i + 1), SourceKey: "site:lifecycle-" + stage, Stage: stage,
 			CreatedAt: stale, UpdatedAt: stale})
 	}
-	if err := store.writeLocked(doc); err != nil {
+	if err := store.WriteLocked(doc); err != nil {
 		t.Fatal(err)
 	}
 	status := currentPublishMonitoring(store, false, publishLineFailures{}, now)
@@ -63,7 +63,7 @@ func TestPublishSyncSummaryRetryableMatchesRetry(t *testing.T) {
 			if err != nil {
 				t.Fatalf("submit: %v", err)
 			}
-			if _, err := env.store.update(job.ID, func(j *publishJob) {
+			if _, err := env.store.Update(job.ID, func(j *publishJob) {
 				j.FoodTalksNewsID = tc.newsID
 				j.StagingTarget = "production"
 				j.Stage = publishStageFailed

@@ -4,6 +4,8 @@ import (
 	"context"
 	"log"
 	"time"
+
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 const (
@@ -44,7 +46,7 @@ func (p *publishPipeline) autoPublishEnabled() bool {
 	if p == nil || p.deliverySettings == nil {
 		return false
 	}
-	settings, err := p.deliverySettings.read()
+	settings, err := p.deliverySettings.Read()
 	if err != nil {
 		log.Printf("publish: 读取自动发布开关失败：%v", err)
 		return false
@@ -59,7 +61,7 @@ func (p *publishPipeline) maybeAutoPublish(jobID int64) {
 	if p == nil || !p.autoPublishEnabled() {
 		return
 	}
-	job, err := p.store.byID(jobID)
+	job, err := p.store.ByID(jobID)
 	if err != nil {
 		log.Printf("publish: 自动发布读任务 #%d 失败：%v", jobID, err)
 		return
@@ -77,7 +79,7 @@ func (p *publishPipeline) maybeAutoPublish(jobID int64) {
 		log.Printf("publish: 自动发布跳过（任务 #%d）：站上已有同名已发布稿 news/%d", job.ID, job.SiteDuplicateNewsID)
 		return
 	}
-	if !publishRiskAllowsManualApprove(job.RiskLevel) {
+	if !riskcheck.AllowsManualApprove(job.RiskLevel) {
 		log.Printf("publish: 自动发布跳过（任务 #%d）：风险级别 %s 仍需人工确认", job.ID, job.RiskLevel)
 		return
 	}

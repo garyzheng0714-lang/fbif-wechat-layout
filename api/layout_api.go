@@ -22,6 +22,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 // ---- 线上类型（只在这个文件解析与组装；doc 标签就是说明书和 OpenAPI 里的字段说明）----
@@ -281,8 +283,8 @@ func (l layoutRequestLog) write(now time.Time) {
 		code = "ok"
 	}
 	log.Printf("layout-api: request_id=%s caller=%s account=%s input=%s status=%d code=%s ms=%d images=%d rule=%s",
-		l.RequestID, firstNonEmpty(l.Caller, "-"), firstNonEmpty(l.Account, "-"), firstNonEmpty(l.Kind, "-"),
-		l.Status, code, now.Sub(l.Started).Milliseconds(), l.Images, firstNonEmpty(l.Rule, "-"))
+		l.RequestID, plaintext.FirstNonEmpty(l.Caller, "-"), plaintext.FirstNonEmpty(l.Account, "-"), plaintext.FirstNonEmpty(l.Kind, "-"),
+		l.Status, code, now.Sub(l.Started).Milliseconds(), l.Images, plaintext.FirstNonEmpty(l.Rule, "-"))
 }
 
 func (a *layoutAPI) reject(w http.ResponseWriter, entry layoutRequestLog, e *layoutError) {
@@ -477,7 +479,7 @@ func (a *layoutAPI) layout(ctx context.Context, op *layoutOperation, req layoutR
 	warnings := append([]layoutWarningJSON{}, prepared.Warnings...)
 	return layoutResultJSON{
 		Account:    layoutAccountView(req.Account),
-		Title:      firstNonEmpty(req.Title, strings.TrimSpace(out.Title), prepared.Input.Title),
+		Title:      plaintext.FirstNonEmpty(req.Title, strings.TrimSpace(out.Title), prepared.Input.Title),
 		Summary:    out.Summary,
 		HTML:       html,
 		Repost:     out.Repost,

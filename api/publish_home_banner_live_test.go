@@ -76,7 +76,7 @@ func TestHomeBannerLiveOnFoodTalksTest(t *testing.T) {
 		if _, err := p.requestHomeBanner(job.ID); err != nil {
 			t.Fatal(err)
 		}
-		got, _ := store.byID(job.ID)
+		got, _ := store.ByID(job.ID)
 		if got.HomeBanner.BannerID > 0 {
 			made = append(made, got.HomeBanner.BannerID)
 		}
@@ -86,13 +86,13 @@ func TestHomeBannerLiveOnFoodTalksTest(t *testing.T) {
 		t.Logf("第 %d 张建好：轮播图 %d，下架 %v", i+1, got.HomeBanner.BannerID, got.HomeBanner.RetiredIDs)
 
 		// 记录丢了再跑一遍：先按链接找到刚建的，不建第二张。
-		if _, err := store.update(job.ID, func(j *publishJob) {
+		if _, err := store.Update(job.ID, func(j *publishJob) {
 			j.HomeBanner = publishHomeBanner{State: homeBannerCreating, Day: j.HomeBanner.Day, Until: j.HomeBanner.Until, Manual: true}
 		}); err != nil {
 			t.Fatal(err)
 		}
 		p.runHomeBanners()
-		again, _ := store.byID(job.ID)
+		again, _ := store.ByID(job.ID)
 		if again.HomeBanner.State != homeBannerDone || again.HomeBanner.BannerID != got.HomeBanner.BannerID {
 			t.Fatalf("重跑应沿用 %d：%+v", got.HomeBanner.BannerID, again.HomeBanner)
 		}

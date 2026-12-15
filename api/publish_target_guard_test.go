@@ -59,7 +59,7 @@ func TestPublishStagingTargetRecordedAtStaging(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview {
 		t.Fatalf("stage = %q，应为 awaiting_review", got.Stage)
 	}
@@ -80,7 +80,7 @@ func TestPublishApproveBlockedByTargetGuard(t *testing.T) {
 		t.Fatalf("submit: %v", err)
 	}
 	// 模拟：任务在测试环境暂存，随后服务切到正式环境。
-	if _, _, err := env.store.updateIf(job.ID, func(publishJob) bool { return true }, func(j *publishJob) {
+	if _, _, err := env.store.UpdateIf(job.ID, func(publishJob) bool { return true }, func(j *publishJob) {
 		j.StagingTarget = "test"
 	}); err != nil {
 		t.Fatalf("回写 staging_target: %v", err)
@@ -93,7 +93,7 @@ func TestPublishApproveBlockedByTargetGuard(t *testing.T) {
 		!strings.Contains(err.Error(), "环境守卫") {
 		t.Fatalf("跨环境 approve 应报环境守卫错误，实际 err=%v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview {
 		t.Fatalf("被拦后任务应停在 awaiting_review，实际 %q", got.Stage)
 	}
@@ -110,7 +110,7 @@ func TestPublishStagingUpdateBlockedByTargetGuard(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	if _, _, err := env.store.updateIf(job.ID, func(publishJob) bool { return true }, func(j *publishJob) {
+	if _, _, err := env.store.UpdateIf(job.ID, func(publishJob) bool { return true }, func(j *publishJob) {
 		j.Stage = publishStageStaging
 		j.StagingTarget = "test"
 	}); err != nil {
@@ -118,7 +118,7 @@ func TestPublishStagingUpdateBlockedByTargetGuard(t *testing.T) {
 	}
 	t.Setenv("FOODTALKS_BASE_URL", "https://api-we.foodtalks.cn")
 	_, beforeUpdates := env.ft.counts()
-	current, _ := env.store.byID(job.ID)
+	current, _ := env.store.ByID(job.ID)
 	if err := env.pipeline.stageStage(context.Background(), current); err == nil ||
 		!strings.Contains(err.Error(), "环境守卫") {
 		t.Fatalf("跨环境草稿更新应报环境守卫错误，实际 err=%v", err)
@@ -136,7 +136,7 @@ func TestPublishRerenderLatestRestagesEnvironmentMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	if _, _, err := env.store.updateIf(job.ID, func(publishJob) bool { return true }, func(j *publishJob) {
+	if _, _, err := env.store.UpdateIf(job.ID, func(publishJob) bool { return true }, func(j *publishJob) {
 		j.FoodTalksNewsID = 7271
 		j.StagingTarget = ""
 		j.ArticleURL = "https://www.foodtalks.cn/news/7271"
@@ -169,7 +169,7 @@ func TestPublishRetryRestagesEnvironmentMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	if _, _, err := env.store.updateIf(job.ID, func(publishJob) bool { return true }, func(j *publishJob) {
+	if _, _, err := env.store.UpdateIf(job.ID, func(publishJob) bool { return true }, func(j *publishJob) {
 		j.FoodTalksNewsID = 7272
 		j.StagingTarget = ""
 		j.Stage = publishStageFailed

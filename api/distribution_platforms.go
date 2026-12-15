@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 // externalDriver lane 上记的送稿方式：robot 是自己的分发服务；空是 2026-10-24 下线的云梭留下的旧 lane，只显示。
@@ -211,7 +213,7 @@ func platformByKey(key string) distributionPlatform {
 	if p, ok := distributionPlatformsByKey()[key]; ok {
 		return p
 	}
-	return distributionPlatform{Key: key, Name: firstNonEmpty(strings.TrimSpace(key), "第三方平台")}
+	return distributionPlatform{Key: key, Name: plaintext.FirstNonEmpty(strings.TrimSpace(key), "第三方平台")}
 }
 
 // platformForAccount 这个号所在平台的限制：取账号目录时一并记下的那份（一次操作用同一份快照），没有再现查。
@@ -221,7 +223,7 @@ func platformForAccount(account externalAccount) distributionPlatform {
 	}
 	p := platformByKey(strings.TrimSpace(account.Platform))
 	if !p.Known {
-		p.Name = firstNonEmpty(strings.TrimSpace(account.Name), p.Name)
+		p.Name = plaintext.FirstNonEmpty(strings.TrimSpace(account.Name), p.Name)
 	}
 	return p
 }

@@ -21,6 +21,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 const testFeishuVerificationToken = "vt-secret"
@@ -94,7 +97,7 @@ func TestFeishuReviewerAllowlistFailClosed(t *testing.T) {
 			if out.toastType != "error" || !strings.Contains(out.toastContent, "权限") {
 				t.Fatalf("未授权审核应回 error 权限提示，实际 %+v", out)
 			}
-			got, _ := env.store.byID(job.ID)
+			got, _ := env.store.ByID(job.ID)
 			if got.Stage != publishStageAwaitingReview {
 				t.Fatalf("未授权审核不得改状态，实际 %q", got.Stage)
 			}
@@ -106,7 +109,7 @@ func TestFeishuReviewerAllowlistFailClosed(t *testing.T) {
 }
 
 func TestReviewVersionKeepsLegacyCardsCompatibleAndVersionsNewContent(t *testing.T) {
-	legacy := publishJob{ID: 7, RiskLevel: publishRiskPass}
+	legacy := publishJob{ID: 7, RiskLevel: riskcheck.LevelPass}
 	if got := publishReviewCardVersion(legacy); !strings.HasPrefix(got, "risk-v2:7:") {
 		t.Fatalf("legacy review version=%q", got)
 	}
@@ -190,7 +193,7 @@ func TestFeishuCallbackTokenMismatch401(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("token 不匹配应 401，实际 %d body=%s", rec.Code, rec.Body.String())
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview {
 		t.Fatalf("401 请求不得改任务状态，实际 %q", got.Stage)
 	}
@@ -215,13 +218,13 @@ func TestFeishuCallbackApprovePublishes(t *testing.T) {
 	env.ft.mu.Unlock()
 	var queued []func()
 	env.pipeline.spawn = func(f func()) { queued = append(queued, f) }
-	ready, _ := env.store.byID(job.ID)
+	ready, _ := env.store.ByID(job.ID)
 
 	rec := postCardCallback(mux, cardActionBody(testFeishuVerificationToken, feishuCardActionApprove, job.ID, publishReviewCardVersion(ready)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("approve 回调应 200，实际 %d body=%s", rec.Code, rec.Body.String())
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStagePublicizing || len(queued) == 0 {
 		t.Fatalf("回调返回时应 publicizing + 后台任务，实际 stage=%q queued=%d", got.Stage, len(queued))
 	}
@@ -254,7 +257,7 @@ func TestFeishuCallbackApprovePublishes(t *testing.T) {
 	for _, task := range queued {
 		task()
 	}
-	got, _ = env.store.byID(job.ID)
+	got, _ = env.store.ByID(job.ID)
 	if got.Stage != publishStagePublished {
 		t.Fatalf("后台 worker 后应 published，实际 stage=%q error=%q", got.Stage, got.Error)
 	}
@@ -275,17 +278,17 @@ func TestFeishuCallbackSLAReturnsToastWhenStoreBusy(t *testing.T) {
 	env.ft.mu.Lock()
 	env.ft.forbidPublish = false
 	env.ft.mu.Unlock()
-	ready, _ := env.store.byID(job.ID)
+	ready, _ := env.store.ByID(job.ID)
 
 	origSLA := feishuCardActionSLA
 	feishuCardActionSLA = 80 * time.Millisecond
 	t.Cleanup(func() { feishuCardActionSLA = origSLA })
 
-	env.store.mu.Lock()
+	env.store.Mu.Lock()
 	start := time.Now()
 	rec := postCardCallback(mux, cardActionBody(testFeishuVerificationToken, feishuCardActionApprove, job.ID, publishReviewCardVersion(ready)))
 	elapsed := time.Since(start)
-	env.store.mu.Unlock()
+	env.store.Mu.Unlock()
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("锁住任务库时仍应 200 toast，实际 %d body=%s", rec.Code, rec.Body.String())
@@ -304,7 +307,7 @@ func TestFeishuCallbackSLAReturnsToastWhenStoreBusy(t *testing.T) {
 	// 后台还在往临时目录写任务库，和测试收尾删目录撞上，约一成概率报 directory not empty（2026-11-29 压测 100 遍错 8–11 遍）。
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		got, err := env.store.byID(job.ID)
+		got, err := env.store.ByID(job.ID)
 		if err == nil && got.Stage == publishStagePublished && got.NotificationKind == "" && got.NotificationSentAt != "" {
 			return
 		}
@@ -324,12 +327,12 @@ func TestFeishuCallbackRejectTerminates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	ready, _ := env.store.byID(job.ID)
+	ready, _ := env.store.ByID(job.ID)
 	rec := postCardCallback(mux, cardActionBody(testFeishuVerificationToken, feishuCardActionReject, job.ID, publishReviewCardVersion(ready)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("reject 回调应 200，实际 %d", rec.Code)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageRejected || got.ReviewedBy != "ou_reviewer_1" {
 		t.Fatalf("应落 rejected + 审核留痕，实际 stage=%q reviewed_by=%q", got.Stage, got.ReviewedBy)
 	}
@@ -358,7 +361,7 @@ func TestFeishuCallbackRepeatedClickNoOp(t *testing.T) {
 	env.ft.mu.Lock()
 	env.ft.forbidPublish = false
 	env.ft.mu.Unlock()
-	ready, _ := env.store.byID(job.ID)
+	ready, _ := env.store.ByID(job.ID)
 	if rec := postCardCallback(mux, cardActionBody(testFeishuVerificationToken, feishuCardActionApprove, job.ID, publishReviewCardVersion(ready))); rec.Code != http.StatusOK {
 		t.Fatalf("首次 approve 应 200，实际 %d", rec.Code)
 	}
@@ -372,7 +375,7 @@ func TestFeishuCallbackRepeatedClickNoOp(t *testing.T) {
 			t.Fatalf("重复点击应提示已被处理，实际 %s", rec.Body.String())
 		}
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStagePublished {
 		t.Fatalf("重复点击不得改状态，实际 %q", got.Stage)
 	}
@@ -393,11 +396,11 @@ func TestReviewCardRiskChangeExpiresOldVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	oldJob, err := env.store.update(job.ID, func(j *publishJob) {
+	oldJob, err := env.store.Update(job.ID, func(j *publishJob) {
 		j.Stage = publishStageAwaitingReview
-		j.RiskLevel = publishRiskWarning
-		j.RiskItems = []publishRiskItem{{
-			Category: publishRiskCategoryDataSource, Level: publishRiskWarning,
+		j.RiskLevel = riskcheck.LevelWarning
+		j.RiskItems = []riskcheck.Item{{
+			Category: riskcheck.CategoryDataSource, Level: riskcheck.LevelWarning,
 			Evidence: "旧证据", Reason: "旧说明",
 		}}
 		j.RiskNotes = "旧风险结论"
@@ -406,10 +409,10 @@ func TestReviewCardRiskChangeExpiresOldVersion(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 	oldVersion := publishReviewCardVersion(oldJob)
-	if _, err := env.store.update(job.ID, func(j *publishJob) {
-		j.RiskLevel = publishRiskBlock
-		j.RiskItems = []publishRiskItem{{
-			Category: publishRiskCategoryRepublication, Level: publishRiskBlock,
+	if _, err := env.store.Update(job.ID, func(j *publishJob) {
+		j.RiskLevel = riskcheck.LevelBlock
+		j.RiskItems = []riskcheck.Item{{
+			Category: riskcheck.CategoryRepublication, Level: riskcheck.LevelBlock,
 			Evidence: "新证据", Reason: "授权硬缺口",
 		}}
 		j.RiskNotes = "新风险结论"
@@ -422,7 +425,7 @@ func TestReviewCardRiskChangeExpiresOldVersion(t *testing.T) {
 	if out.toastType != "error" || !strings.Contains(out.toastContent, "过期") {
 		t.Fatalf("风险变化后旧卡必须失效，实际 %+v", out)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview || got.ReviewAction != "" {
 		t.Fatalf("过期卡不得改变任务：stage=%q action=%q", got.Stage, got.ReviewAction)
 	}
@@ -435,14 +438,14 @@ func seedLifecyclePublishedJob(t *testing.T, env *publishTestEnv) (publishJob, s
 	if err != nil {
 		t.Fatalf("create lifecycle job: %v", err)
 	}
-	job, err = env.store.update(job.ID, func(current *publishJob) {
+	job, err = env.store.Update(job.ID, func(current *publishJob) {
 		current.Stage = publishStagePublished
 		current.FoodTalksNewsID = 7240
 		current.PublishedAt = now.Add(-time.Hour).Format(time.RFC3339)
 		current.UnpublishWindowHours = 8
 		current.UnpublishPolicySet = true
 		current.UnpublishWindowUntil = now.Add(7 * time.Hour).Format(time.RFC3339)
-		current.RiskLevel = publishRiskPass
+		current.RiskLevel = riskcheck.LevelPass
 		current.ReviewAction = publishReviewApprove
 		current.ReviewedBy = "ou_reviewer_1"
 		current.ReviewedAt = now.Add(-time.Hour).Format(time.RFC3339)
@@ -478,7 +481,7 @@ func TestReviewCardLifecycleCallbackReadsCurrentState(t *testing.T) {
 			t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "ou_reviewer_1")
 			env := newPublishTestEnv(t)
 			job, oldVersion := seedLifecyclePublishedJob(t, env)
-			_, err := env.store.update(job.ID, func(current *publishJob) {
+			_, err := env.store.Update(job.ID, func(current *publishJob) {
 				current.Stage = tc.stage
 				current.PublicationAction = publishPublicationActionUnpublish
 				if tc.stage == publishStageOffline {
@@ -502,7 +505,7 @@ func TestReviewCardLifecycleCallbackReadsCurrentState(t *testing.T) {
 			if _, updates := env.ft.counts(); updates != 0 {
 				t.Fatalf("重复/并发下线不得触发 FoodTalks PUT，实际 %d", updates)
 			}
-			got, err := env.store.byID(job.ID)
+			got, err := env.store.ByID(job.ID)
 			if err != nil || got.Stage != tc.stage {
 				t.Fatalf("回调不得再次推进状态：job=%+v err=%v", got, err)
 			}
@@ -514,7 +517,7 @@ func TestReviewCardLifecycleCallbackReadsCurrentRepublishState(t *testing.T) {
 	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "ou_reviewer_1")
 	env := newPublishTestEnv(t)
 	job, _ := seedLifecyclePublishedJob(t, env)
-	job, err := env.store.update(job.ID, func(current *publishJob) {
+	job, err := env.store.Update(job.ID, func(current *publishJob) {
 		current.Stage = publishStageOffline
 		current.PublicationAction = publishPublicationActionUnpublish
 		current.UnpublishedAt = time.Now().UTC().Format(time.RFC3339)
@@ -523,7 +526,7 @@ func TestReviewCardLifecycleCallbackReadsCurrentRepublishState(t *testing.T) {
 		t.Fatalf("seed offline lifecycle state: %v", err)
 	}
 	oldVersion := publishLifecycleCardVersion(job)
-	job, err = env.store.update(job.ID, func(current *publishJob) {
+	job, err = env.store.Update(job.ID, func(current *publishJob) {
 		current.Stage = publishStagePublished
 		current.PublicationAction = publishPublicationActionRepublish
 		current.PublishedAt = time.Now().UTC().Format(time.RFC3339)
@@ -543,7 +546,7 @@ func TestReviewCardLifecycleCallbackReadsCurrentRepublishState(t *testing.T) {
 	if _, updates := env.ft.counts(); updates != 0 {
 		t.Fatalf("重复重新发布不得触发 FoodTalks PUT，实际 %d", updates)
 	}
-	got, err := env.store.byID(job.ID)
+	got, err := env.store.ByID(job.ID)
 	if err != nil || got.Stage != publishStagePublished {
 		t.Fatalf("重复重新发布不得改变状态：job=%+v err=%v", got, err)
 	}
@@ -563,7 +566,7 @@ func TestReviewPendingCardContract(t *testing.T) {
 		SourceURL: "https://mp.weixin.qq.com/s/AbC", Stage: publishStageAwaitingReview,
 		FoodTalksNewsID: 7240, UpdatedAt: "2026-07-10T07:00:00Z",
 		Summary: "AI 摘要一段。", Tags: []string{"沃集鲜", "沃尔玛", "药食同源"}, Author: "Mote莫特",
-		AINotes: "封面选第一张图。正文格式规范。摘要取自导语。", RiskLevel: publishRiskPass,
+		AINotes: "封面选第一张图。正文格式规范。摘要取自导语。", RiskLevel: riskcheck.LevelPass,
 	}
 	card := buildReviewPendingCard(job, "img_v3_test_cover_key")
 	raw, err := json.Marshal(card)
@@ -667,7 +670,7 @@ func TestReviewPendingCardContract(t *testing.T) {
 		t.Fatalf("排版与风险说明应默认折叠：%s", s)
 	}
 	warningJob := job
-	warningJob.RiskLevel = publishRiskWarning
+	warningJob.RiskLevel = riskcheck.LevelWarning
 	warningRaw, _ := json.Marshal(buildReviewPendingCard(warningJob, "img_v3_test_cover_key"))
 	if !strings.Contains(string(warningRaw), `"tag":"collapsible_panel"`) || !strings.Contains(string(warningRaw), `"expanded":false`) {
 		t.Fatalf("有风险提醒时排版与风险说明也应默认折叠：%s", warningRaw)
@@ -692,11 +695,11 @@ func TestReviewCardEscapesExternalMarkdownFields(t *testing.T) {
 	malicious := `<at id=all></at> [恶链](https://evil.example) **粗体** # 标题`
 	job := publishJob{
 		ID: 9, Stage: publishStageAwaitingReview, FoodTalksNewsID: 7240,
-		SourceURL: "https://mp.weixin.qq.com/s/SafeSlug", RiskLevel: publishRiskWarning,
+		SourceURL: "https://mp.weixin.qq.com/s/SafeSlug", RiskLevel: riskcheck.LevelWarning,
 		Title: malicious, SourceName: malicious, Author: malicious, Summary: malicious,
 		Tags: []string{malicious}, AINotes: malicious, RiskNotes: malicious,
-		RiskItems: []publishRiskItem{{
-			Category: publishRiskCategoryDataSource, Level: publishRiskWarning,
+		RiskItems: []riskcheck.Item{{
+			Category: riskcheck.CategoryDataSource, Level: riskcheck.LevelWarning,
 			Evidence: malicious, Reason: malicious,
 		}},
 	}
@@ -735,10 +738,10 @@ func TestReviewCardFormatsAINotesAsNumberedChecks(t *testing.T) {
 
 func TestReviewCardHumanizesSystemRisk(t *testing.T) {
 	job := publishJob{
-		RiskLevel: publishRiskWarning,
-		RiskItems: []publishRiskItem{{
-			Category: publishRiskCategorySystem,
-			Level:    publishRiskWarning,
+		RiskLevel: riskcheck.LevelWarning,
+		RiskItems: []riskcheck.Item{{
+			Category: riskcheck.CategorySystem,
+			Level:    riskcheck.LevelWarning,
 			Evidence: "风险模型未能产出可验证的结构化结果",
 			Reason:   `风险审核接口不可达: Post "https://ark.example/api/v3/responses": context deadline exceeded (Client.Timeout exceeded while awaiting headers)`,
 		}},
@@ -763,7 +766,7 @@ func TestReviewCardHumanizesSystemRisk(t *testing.T) {
 
 func TestReviewCardEscapesSourceURLMarkdownTarget(t *testing.T) {
 	rawURL := "https://mp.weixin.qq.com/s/SafeSlug)[恶链](mailto:attacker@example.com)"
-	safeURL := reviewCardSafeURL(rawURL)
+	safeURL := feishucard.SafeURL(rawURL)
 	if safeURL == "" {
 		t.Fatalf("合法 HTTP URL 应可安全编码")
 	}
@@ -773,7 +776,7 @@ func TestReviewCardEscapesSourceURLMarkdownTarget(t *testing.T) {
 	}
 	job := publishJob{
 		ID: 10, Stage: publishStageAwaitingReview, FoodTalksNewsID: 7240,
-		SourceURL: rawURL, RiskLevel: publishRiskPass, Title: "URL 注入测试",
+		SourceURL: rawURL, RiskLevel: riskcheck.LevelPass, Title: "URL 注入测试",
 	}
 	card := fmt.Sprint(buildReviewPendingCard(job, ""))
 	if strings.Contains(card, ")[恶链](mailto:") || strings.Contains(card, rawURL) {
@@ -797,7 +800,7 @@ func TestNotifyPendingCardFallbackToText(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview {
 		t.Fatalf("卡片失败不得影响任务，实际 stage=%q", got.Stage)
 	}
@@ -835,13 +838,13 @@ func TestFeishuReviewerClosedWhenUnset(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	current, _ := env.store.byID(job.ID)
+	current, _ := env.store.ByID(job.ID)
 	raw := json.RawMessage(fmt.Sprintf(`{"action":"approve","job_id":%d,"review_version":%q}`, job.ID, publishReviewCardVersion(current)))
 	out := env.pipeline.routeCardAction(context.Background(), cardEvent{actor: "ou_any_group_member", value: raw})
 	if out.toastType != "error" || !strings.Contains(out.toastContent, "权限") {
 		t.Fatalf("未配置白名单时必须拒绝审核，实际 %+v", out)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview || got.ReviewedBy != "" {
 		t.Fatalf("空白名单不得改变任务：stage=%q by=%q", got.Stage, got.ReviewedBy)
 	}

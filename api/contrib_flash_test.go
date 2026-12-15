@@ -203,7 +203,7 @@ func (s *contribStatusSink) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // latest 把排着的状态都推出去，回最后收到的一份。
 func (s *contribStatusSink) latest(t *testing.T, env *contribTestEnv) contribState {
 	t.Helper()
-	env.p.store.callbacks.drain(context.Background())
+	env.p.store.Callbacks.Drain(context.Background())
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.errs) > 0 {
@@ -395,7 +395,7 @@ func TestContribFlashReviewPublishAndReceipts(t *testing.T) {
 	if code, out := post(v2); code != 200 || out["status"] != "published" {
 		t.Fatalf("发布后同版重送回原样 %d %v", code, out)
 	}
-	env.p.kick(job.ID)
+	env.p.Kick(job.ID)
 	waitContribStage(t, env.p, job.ID, contribStagePublished)
 	if _, creates = env.site.flashSnapshot(); len(creates) != 1 {
 		t.Fatalf("发布以后不该再建：%d 次", len(creates))
@@ -437,7 +437,7 @@ func waitContribFailures(t *testing.T, p *contribPipeline, id int64, n int) cont
 		if err != nil {
 			t.Fatal(err)
 		}
-		if job.Failures >= n && !p.busy(id) {
+		if job.Failures >= n && !p.Busy(id) {
 			return job
 		}
 		if time.Now().After(deadline) {
@@ -459,7 +459,7 @@ func TestContribFlashAmbiguousCreateNeverPublishesTwice(t *testing.T) {
 			!strings.Contains(job.Error, "结果不明") || contribStatus(job) != "publishing" {
 			t.Fatalf("结果不明要记着尝试、等重试：%+v", job)
 		}
-		env.p.kick(job.ID)
+		env.p.Kick(job.ID)
 		job = waitContribStage(t, env.p, job.ID, contribStagePublished)
 		flashes, creates := env.site.flashSnapshot()
 		if len(creates) != 1 || len(flashes) != 1 || job.FlashID != 1 || job.ArticleURL != foodTalksTestFrontURL+"/flash/1" {
@@ -474,17 +474,17 @@ func TestContribFlashAmbiguousCreateNeverPublishesTwice(t *testing.T) {
 		env.site.mu.Unlock()
 		job := approveContribFlash(t, env)
 		waitContribFailures(t, env.p, job.ID, 1)
-		env.p.kick(job.ID)
+		env.p.Kick(job.ID)
 		job = waitContribStage(t, env.p, job.ID, contribStageFailed)
 		if !strings.Contains(job.Error, "不会再建") || contribStatus(job) != "publishing" {
 			t.Fatalf("要停下等人：%+v", job)
 		}
-		env.p.kick(job.ID)
+		env.p.Kick(job.ID)
 		waitContribStage(t, env.p, job.ID, contribStageFailed)
 		if _, creates := env.site.flashSnapshot(); len(creates) != 1 {
 			t.Fatalf("停下以后再叫也不建：%d 次", len(creates))
 		}
-		if _, err := env.p.retry(job.ID); err != nil {
+		if _, err := env.p.Retry(job.ID); err != nil {
 			t.Fatal(err)
 		}
 		job = waitContribStage(t, env.p, job.ID, contribStagePublished)
@@ -504,7 +504,7 @@ func TestContribFlashAmbiguousCreateNeverPublishesTwice(t *testing.T) {
 		if job.PublishIntent == "" || job.FlashIntentAt == "" || job.FailedStage != contribStagePublishing || !strings.Contains(job.Error, "内容不合规") {
 			t.Fatalf("业务错要停下等人、留着尝试、原话带上：%+v", job)
 		}
-		if _, err := env.p.retry(job.ID); err != nil {
+		if _, err := env.p.Retry(job.ID); err != nil {
 			t.Fatal(err)
 		}
 		job = waitContribStage(t, env.p, job.ID, contribStagePublished)
@@ -523,7 +523,7 @@ func TestContribFlashAmbiguousCreateNeverPublishesTwice(t *testing.T) {
 		if job.FlashID != 1 || job.Stage != contribStagePublishing {
 			t.Fatalf("建好就要记下编号：%+v", job)
 		}
-		env.p.kick(job.ID)
+		env.p.Kick(job.ID)
 		job = waitContribStage(t, env.p, job.ID, contribStagePublished)
 		if _, creates := env.site.flashSnapshot(); len(creates) != 1 || job.ArticleURL != foodTalksTestFrontURL+"/flash/1" {
 			t.Fatalf("建 %d 次，链接 %s", len(creates), job.ArticleURL)
@@ -540,7 +540,7 @@ func TestContribFlashAmbiguousCreateNeverPublishesTwice(t *testing.T) {
 		env.site.mu.Lock()
 		env.site.flashes[0].IsBanned = 1
 		env.site.mu.Unlock()
-		env.p.kick(job.ID)
+		env.p.Kick(job.ID)
 		job = waitContribStage(t, env.p, job.ID, contribStageFailed)
 		if !strings.Contains(job.Error, "下架") {
 			t.Fatalf("被下架要停下：%+v", job)
@@ -587,7 +587,7 @@ func TestContribFlashCrossTypeDuplicateAndSameIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.p.store.update(newsJob.ID, func(j *contribJob) { j.Stage, j.NewsID = contribStagePublished, 1 }); err != nil {
+	if _, err := env.p.store.Update(newsJob.ID, func(j *contribJob) { j.Stage, j.NewsID = contribStagePublished, 1 }); err != nil {
 		t.Fatal(err)
 	}
 	pp := &publishPipeline{store: newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json")), contrib: contribLines{env.p}}
@@ -611,7 +611,7 @@ func TestContribFlashCrossTypeDuplicateAndSameIDs(t *testing.T) {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
-	for second.Duplicate == nil || env.p.busy(second.ID) {
+	for second.Duplicate == nil || env.p.Busy(second.ID) {
 		if time.Now().After(deadline) {
 			t.Fatalf("等不到查重结果：%+v", second)
 		}

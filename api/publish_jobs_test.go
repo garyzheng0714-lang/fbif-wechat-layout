@@ -18,9 +18,9 @@ func TestPublishJobEveryFieldOnDisk(t *testing.T) {
 	fillEveryJSONField(reflect.ValueOf(&job).Elem(), "job")
 	path := filepath.Join(t.TempDir(), "publish-jobs.json")
 	store := newPublishJobStore(path)
-	store.mu.Lock()
-	err := store.writeLocked(publishJobDocument{NextID: job.ID + 1, Jobs: []publishJob{job}})
-	store.mu.Unlock()
+	store.Mu.Lock()
+	err := store.WriteLocked(publishJobDocument{NextID: job.ID + 1, Jobs: []publishJob{job}})
+	store.Mu.Unlock()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestPublishJobEveryFieldOnDisk(t *testing.T) {
 	if err := os.WriteFile(path, want, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := roundTrip(&newPublishJobStore(path).durableDoc); err != nil {
+	if err := roundTrip(&newPublishJobStore(path).Doc); err != nil {
 		t.Fatal(err)
 	}
 	if again, _ := os.ReadFile(path); !bytes.Equal(again, want) {

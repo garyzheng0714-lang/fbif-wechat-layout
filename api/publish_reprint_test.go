@@ -12,6 +12,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 const testReprintBody = `{"url":%q,"content_kind":"article","classification":"ordinary_confirmed","classifier_version":"test-v1"%s}`
@@ -61,7 +64,7 @@ func TestSiteSyncAutoReprintGoesToTestSite(t *testing.T) {
 	if summary.Flow != publishFlowAutoReprint || summary.FoodTalksSite != foodTalksSiteTest {
 		t.Fatalf("回包要写明流程和站点：%+v", summary)
 	}
-	job, _ := env.store.byID(summary.ID)
+	job, _ := env.store.ByID(summary.ID)
 	if job.Stage != publishStageAwaitingReview || job.StagingTarget != "test" || job.FoodTalksNewsID <= 0 {
 		t.Fatalf("测试站草稿没建好：stage=%s target=%s err=%s", job.Stage, job.StagingTarget, job.Error)
 	}
@@ -127,7 +130,7 @@ func TestAutoReprintPublicizeSignsEditor(t *testing.T) {
 	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "ou_reviewer", ""); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStagePublished || got.ReviewedByName != "张三" {
 		t.Fatalf("应已公开并记下责任编辑：stage=%s name=%q err=%s", got.Stage, got.ReviewedByName, got.Error)
 	}
@@ -156,7 +159,7 @@ func TestAutoReprintPublicizeSignsEditor(t *testing.T) {
 	if _, err := env2.pipeline.reviewWithRiskVersion(context.Background(), job2.ID, publishReviewApprove, "ou_stranger", ""); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
-	failed, _ := env2.store.byID(job2.ID)
+	failed, _ := env2.store.ByID(job2.ID)
 	if failed.Stage == publishStagePublished || !strings.Contains(failed.Error, "责任编辑") {
 		t.Fatalf("读不到名字不能公开：stage=%s err=%s", failed.Stage, failed.Error)
 	}
@@ -261,13 +264,9 @@ func TestSourceKeyDedupIsPerSite(t *testing.T) {
 // TestPipelineReadsFoodTalksOnlyThroughSiteAPI 流水线取 FoodTalks 客户端只经 p.siteAPI(job)：直接调
 // p.foodTalks() 会让测试站的稿写到正式站。
 func TestPipelineReadsFoodTalksOnlyThroughSiteAPI(t *testing.T) {
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
 	direct := regexp.MustCompile(`\bp\.(foodTalks|testFoodTalks)\(\)`)
-	for _, file := range files {
-		if strings.HasSuffix(file, "_test.go") || file == "foodtalks_site.go" {
+	for _, file := range moduleGoSources(t) {
+		if file == "foodtalks_site.go" {
 			continue
 		}
 		raw, err := os.ReadFile(file)
@@ -339,7 +338,7 @@ func TestAutoReprintReviewCardIsOnePerArticle(t *testing.T) {
 		if err != nil || len(batch) != 1 || batch[0].ID != r.ID {
 			t.Fatalf("自动转载 #%d 应自己一张卡：%d 篇 %v", r.ID, len(batch), err)
 		}
-		if n := feishuCardElementCount(buildReviewBatchCard(batch)); n > feishuCardElementLimit {
+		if n := feishucard.ElementCount(buildReviewBatchCard(batch)); n > feishucard.ElementLimit {
 			t.Fatalf("一篇的卡也超了：%d", n)
 		}
 	}
@@ -358,7 +357,7 @@ func TestAutoReprintCardIsPublishSkipSource(t *testing.T) {
 			j.Stage = publishStageAwaitingReview
 			j.Flow = flow
 			j.Title = "转载稿"
-			j.RiskLevel = publishRiskPass
+			j.RiskLevel = riskcheck.LevelPass
 			j.ReviewDeliveryAppID = "default"
 			j.ReviewDeliveryChatIDs = []string{"oc_same_chat"}
 		})
@@ -386,7 +385,7 @@ func TestAutoReprintCardIsPublishSkipSource(t *testing.T) {
 	if out.toastType != "success" || out.toastContent != "不发了" {
 		t.Fatalf("点不发：%+v", out)
 	}
-	got, _ := env.store.byID(reprint.ID)
+	got, _ := env.store.ByID(reprint.ID)
 	if got.Stage != publishStageRejected {
 		t.Fatalf("不发要落 rejected：%s", got.Stage)
 	}

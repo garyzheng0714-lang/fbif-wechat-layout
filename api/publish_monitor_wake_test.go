@@ -183,21 +183,21 @@ func TestMonitorWakeFollowsStoreWritesAndCredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.update(job.ID, func(j *publishJob) { j.Stage = publishStageAwaitingReview; j.NotificationKind = "card" }); err != nil {
+	if _, err := store.Update(job.ID, func(j *publishJob) { j.Stage = publishStageAwaitingReview; j.NotificationKind = "card" }); err != nil {
 		t.Fatal(err)
 	}
 	w := testMonitorWake(t, server, func(now time.Time) publishMonitoringStatus {
 		return currentPublishMonitoring(store, auth.invalid(), publishLineFailures{}, now)
 	})
-	store.onWrite(w.notify)
+	store.OnWrite(w.notify)
 	auth.onFlip(w.notify)
 	server.waitCount(t, 0)
 
-	if _, err := store.update(job.ID, func(j *publishJob) { j.Stage = publishStageFailed; j.Error = "抓取失败" }); err != nil {
+	if _, err := store.Update(job.ID, func(j *publishJob) { j.Stage = publishStageFailed; j.Error = "抓取失败" }); err != nil {
 		t.Fatal(err)
 	}
 	server.waitCount(t, 1) // 多了「近期失败」「失败没闭环」
-	if _, err := store.update(job.ID, func(j *publishJob) { j.Error = "抓取又失败" }); err != nil {
+	if _, err := store.Update(job.ID, func(j *publishJob) { j.Error = "抓取又失败" }); err != nil {
 		t.Fatal(err)
 	}
 	server.waitCount(t, 1) // 告警类别没变
@@ -214,7 +214,7 @@ func TestMonitorWakeOnlyInProduction(t *testing.T) {
 	t.Setenv(foodTalksExpectedTargetEnv, "test")
 	p := &publishPipeline{store: newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json")), foodTalksAuth: &foodTalksAuthHealth{}}
 	p.startPublishMonitorWake()
-	if p.store.written != nil || p.foodTalksAuth.flipped != nil {
+	if p.store.Written != nil || p.foodTalksAuth.flipped != nil {
 		t.Fatal("测试站不叫醒正式的看门狗")
 	}
 }
@@ -246,10 +246,10 @@ func TestPublishMonitoringNextChangeIsWhenAlertsFlip(t *testing.T) {
 		t.Fatalf("下一刻是处理中满 20 分钟：%v，应为 %v", second.nextChange, want)
 	}
 
-	if _, err := store.update(queued.ID, func(j *publishJob) { j.Stage = publishStageFailed }); err != nil {
+	if _, err := store.Update(queued.ID, func(j *publishJob) { j.Stage = publishStageFailed }); err != nil {
 		t.Fatal(err)
 	}
-	failed, _ := store.byID(queued.ID)
+	failed, _ := store.ByID(queued.ID)
 	failedAt, _ := time.Parse(time.RFC3339, failed.UpdatedAt)
 	status := currentPublishMonitoring(store, false, publishLineFailures{}, failedAt.Add(time.Hour))
 	if want := failedAt.Add(publishRecentFailureWindow + time.Second); !status.nextChange.Equal(want) {
@@ -259,7 +259,7 @@ func TestPublishMonitoringNextChangeIsWhenAlertsFlip(t *testing.T) {
 		t.Fatalf("过了 24 小时少了「近期失败」一类：%v", got)
 	}
 
-	if _, err := store.update(queued.ID, func(j *publishJob) { j.Stage = publishStagePublished }); err != nil {
+	if _, err := store.Update(queued.ID, func(j *publishJob) { j.Stage = publishStagePublished }); err != nil {
 		t.Fatal(err)
 	}
 	if done := currentPublishMonitoring(store, false, publishLineFailures{}, time.Now()); !done.nextChange.IsZero() {

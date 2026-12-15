@@ -26,12 +26,23 @@ import (
 
 	xhtml "golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
+
+	"fbif-wechat-layout/api/internal/outbound"
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 // layoutDefaultOwnImageHosts FBIF 自己的图床，成品里可以直接留：上传服务（WECHAT_UPLOAD_ENDPOINT 的 /api/oss-upload）
 // 真实返回的桶（见 docs/foodtalks-api-contract.md）、规则素材库里页脚图所在的桶、FoodTalks 图床（网站页脚二维码、logo，
 // 网页复制也原样留着，见 rule_asset_library.go）。换桶时用 LAYOUT_IMAGE_HOSTS（逗号分隔，整张表替换）改，不改代码。
 const layoutDefaultOwnImageHosts = "fbif-gary-img-hz.oss-cn-hangzhou.aliyuncs.com,fbif-feishu-base.oss-cn-shanghai.aliyuncs.com,static.foodtalks.cn"
+
+// layoutImageHosts 排版接口认作自家图床的域名（逗号分隔）：LAYOUT_IMAGE_HOSTS 配了用它，没配用上面的默认。
+func layoutImageHosts() string {
+	if raw := layoutImageHostsSetting(); raw != "" {
+		return raw
+	}
+	return layoutDefaultOwnImageHosts
+}
 
 // layoutWechatImageHosts 微信图床。只有公众号账号能留：粘进公众号后台时微信自己认。
 var layoutWechatImageHosts = []string{"mmbiz.qpic.cn", "mmbiz.qlogo.cn"}
@@ -322,7 +333,7 @@ func mirrorLayoutImages(ctx context.Context, rawHTML string, policy layoutImageP
 			rewrite[src] = parsed.String()
 			continue
 		}
-		if _, err := parsePublicWebURL(verdict.normalized); err != nil {
+		if _, err := outbound.ParsePublicWebURL(verdict.normalized); err != nil {
 			// 内网、带账号密码的地址不交给上传服务去取。
 			return "", 0, newLayoutError(layoutErrImageNotAllowed,
 				"图片地址不是公开网址："+layoutImageLabel(src)).withCause(err)
@@ -425,7 +436,7 @@ func checkLayoutImages(rawHTML string, policy layoutImagePolicy) ([]layoutImageJ
 	}
 	checkCSS := func(where, css string) *layoutError {
 		for _, m := range layoutCSSURL.FindAllStringSubmatch(css, -1) {
-			if lerr := check(where, firstNonEmpty(m[1], m[2], m[3])); lerr != nil {
+			if lerr := check(where, plaintext.FirstNonEmpty(m[1], m[2], m[3])); lerr != nil {
 				return lerr
 			}
 		}

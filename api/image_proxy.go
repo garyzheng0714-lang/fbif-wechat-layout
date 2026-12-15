@@ -7,9 +7,11 @@ import (
 	"mime"
 	"net/http"
 	"time"
+
+	"fbif-wechat-layout/api/internal/outbound"
 )
 
-var imageProxyHTTPClient = newOutboundHTTPClient(20*time.Second, imageProxyURLPolicy)
+var imageProxyHTTPClient = outbound.NewClient(20*time.Second, outbound.ImageProxyURLPolicy)
 
 // handleImageProxy streams an allowlisted image URL so the frontend Canvas can
 // read its pixels without tainting. Only WeChat CDN hosts are allowed so this
@@ -25,12 +27,12 @@ func handleImageProxyWithClient(client *http.Client) http.HandlerFunc {
 			writeError(w, 400, "url query param required")
 			return
 		}
-		u, err := parsePublicWebURL(target)
+		u, err := outbound.ParsePublicWebURL(target)
 		if err != nil {
 			writeError(w, 400, "invalid or unsafe public URL")
 			return
 		}
-		if err := imageProxyURLPolicy(u); err != nil {
+		if err := outbound.ImageProxyURLPolicy(u); err != nil {
 			writeError(w, 403, "image host not allowed")
 			return
 		}
@@ -44,7 +46,7 @@ func handleImageProxyWithClient(client *http.Client) http.HandlerFunc {
 		}
 		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
 		req.Header.Set("Referer", "https://mp.weixin.qq.com/")
-		resp, err := doOutboundRequest(client, req, imageProxyURLPolicy)
+		resp, err := outbound.Do(client, req, outbound.ImageProxyURLPolicy)
 		if err != nil {
 			writeError(w, 502, "image fetch failed")
 			return
@@ -55,8 +57,8 @@ func handleImageProxyWithClient(client *http.Client) http.HandlerFunc {
 			return
 		}
 
-		body, err := readBoundedBody(resp.Body, 10*1024*1024)
-		if errors.Is(err, errOutboundResponseTooLarge) {
+		body, err := outbound.ReadBounded(resp.Body, 10*1024*1024)
+		if errors.Is(err, outbound.ErrResponseTooLarge) {
 			writeError(w, 413, "image exceeds 10 MB")
 			return
 		}

@@ -1,4 +1,4 @@
-package main
+package outbound
 
 import (
 	"context"
@@ -6,9 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/netip"
-	"net/url"
 	"strings"
 	"testing"
 )
@@ -30,12 +28,6 @@ type recordingDialer struct {
 func (d *recordingDialer) DialContext(_ context.Context, _, _ string) (net.Conn, error) {
 	d.called = true
 	return nil, errors.New("dial should not be reached")
-}
-
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (fn roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
-	return fn(req)
 }
 
 func TestValidatePublicWebURLRejectsUnsafeTargets(t *testing.T) {
@@ -63,8 +55,8 @@ func TestValidatePublicWebURLRejectsUnsafeTargets(t *testing.T) {
 		raw := raw
 		t.Run(raw, func(t *testing.T) {
 			t.Parallel()
-			if _, err := parsePublicWebURL(raw); err == nil {
-				t.Fatalf("parsePublicWebURL(%q) unexpectedly succeeded", raw)
+			if _, err := ParsePublicWebURL(raw); err == nil {
+				t.Fatalf("ParsePublicWebURL(%q) unexpectedly succeeded", raw)
 			}
 		})
 	}
@@ -90,7 +82,7 @@ func FuzzParsePublicWebURLPolicy(f *testing.F) {
 	}
 
 	f.Fuzz(func(t *testing.T, raw string) {
-		u, err := parsePublicWebURL(raw)
+		u, err := ParsePublicWebURL(raw)
 		if err != nil {
 			return
 		}
@@ -112,7 +104,7 @@ func FuzzParsePublicWebURLPolicy(f *testing.F) {
 		if addr, parseErr := netip.ParseAddr(host); parseErr == nil && !isPublicOutboundAddr(addr) {
 			t.Fatalf("accepted non-public IP %q from %q", addr, raw)
 		}
-		if err := publicWebURLPolicy(u); err != nil {
+		if err := PublicWebURLPolicy(u); err != nil {
 			t.Fatalf("accepted URL failed the same policy on recheck: %v", err)
 		}
 	})
@@ -139,7 +131,7 @@ func TestSafeDialContextRejectsDNSRebindingToPrivateAddress(t *testing.T) {
 func TestOutboundRedirectPolicyRevalidatesEveryHop(t *testing.T) {
 	t.Parallel()
 
-	check := outboundRedirectPolicy(publicWebURLPolicy)
+	check := outboundRedirectPolicy(PublicWebURLPolicy)
 	first, _ := http.NewRequest(http.MethodGet, "https://example.com/start", nil)
 	redirect, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1/admin", nil)
 	if err := check(redirect, []*http.Request{first}); err == nil || !errors.Is(err, errUnsafeOutboundTarget) {
@@ -150,7 +142,7 @@ func TestOutboundRedirectPolicyRevalidatesEveryHop(t *testing.T) {
 func TestOutboundRedirectPolicyCapsRedirectChain(t *testing.T) {
 	t.Parallel()
 
-	check := outboundRedirectPolicy(publicWebURLPolicy)
+	check := outboundRedirectPolicy(PublicWebURLPolicy)
 	redirect, _ := http.NewRequest(http.MethodGet, "https://example.com/final", nil)
 	via := make([]*http.Request, maxOutboundRedirects)
 	for i := range via {
@@ -164,7 +156,7 @@ func TestOutboundRedirectPolicyCapsRedirectChain(t *testing.T) {
 func TestImageProxyRedirectPolicyKeepsEveryHopOnAllowlist(t *testing.T) {
 	t.Parallel()
 
-	check := outboundRedirectPolicy(imageProxyURLPolicy)
+	check := outboundRedirectPolicy(ImageProxyURLPolicy)
 	first, _ := http.NewRequest(http.MethodGet, "https://mmbiz.qpic.cn/a.jpg", nil)
 	redirect, _ := http.NewRequest(http.MethodGet, "https://example.com/secret", nil)
 	if err := check(redirect, []*http.Request{first}); err == nil {
@@ -175,33 +167,8 @@ func TestImageProxyRedirectPolicyKeepsEveryHopOnAllowlist(t *testing.T) {
 func TestReadBoundedBodyRejectsOversizedResponse(t *testing.T) {
 	t.Parallel()
 
-	_, err := readBoundedBody(io.NopCloser(strings.NewReader("12345")), 4)
-	if err == nil || !errors.Is(err, errOutboundResponseTooLarge) {
-		t.Fatalf("readBoundedBody error = %v, want size error", err)
-	}
-}
-
-func TestHandleImageProxyRejectsForgedImageContentType(t *testing.T) {
-	t.Parallel()
-
-	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		return &http.Response{
-			StatusCode: http.StatusOK,
-			Header:     http.Header{"Content-Type": []string{"image/jpeg"}},
-			Body:       io.NopCloser(strings.NewReader("<html>internal secret</html>")),
-			Request:    req,
-		}, nil
-	})}
-	handler := handleImageProxyWithClient(client)
-	req := httptest.NewRequest(http.MethodGet, "/api/image-proxy?url="+url.QueryEscape("https://mmbiz.qpic.cn/a.jpg"), nil)
-	rec := httptest.NewRecorder()
-
-	handler(rec, req)
-
-	if rec.Code != http.StatusUnsupportedMediaType {
-		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
-	}
-	if strings.Contains(rec.Body.String(), "internal secret") {
-		t.Fatal("proxy leaked a non-image response body")
+	_, err := ReadBounded(io.NopCloser(strings.NewReader("12345")), 4)
+	if err == nil || !errors.Is(err, ErrResponseTooLarge) {
+		t.Fatalf("ReadBounded error = %v, want size error", err)
 	}
 }

@@ -20,6 +20,10 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/feishu"
+	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 const publishFlowAutoReprint = "auto_reprint"
@@ -56,7 +60,7 @@ func (*reprintOps) onRecover(p *publishPipeline, job publishJob) bool {
 		!((job.ReviewEnteredAt == "" && job.MachineReview == "") || job.Stage == publishStagePublicizing && job.ReviewedBy == publishAutoPublishActor) {
 		return true
 	}
-	if _, err := p.store.update(job.ID, func(j *publishJob) { j.Retried = true }); err != nil {
+	if _, err := p.store.Update(job.ID, func(j *publishJob) { j.Retried = true }); err != nil {
 		log.Printf("publish: 转载 #%d 重启后标记补跑失败，先不推进 %v", job.ID, err)
 		return false
 	}
@@ -113,7 +117,7 @@ func (p *publishPipeline) reprintEditorName(ctx context.Context, job publishJob)
 		return name, nil
 	}
 	openID := strings.TrimSpace(job.ReviewedBy)
-	if !feishuOpenIDSafe(openID) {
+	if !feishu.OpenIDSafe(openID) {
 		return "", errors.New("自动转载稿要在审核卡上点通过，才署得上责任编辑的真实姓名")
 	}
 	if p == nil || p.reviewMemberName == nil {
@@ -128,7 +132,7 @@ func (p *publishPipeline) reprintEditorName(ctx context.Context, job publishJob)
 	if name = strings.TrimSpace(name); name == "" {
 		return "", errors.New("审核群里找不到点通过的那个人，署不上责任编辑，先不公开")
 	}
-	updated, err := p.store.update(job.ID, func(current *publishJob) {
+	updated, err := p.store.Update(job.ID, func(current *publishJob) {
 		if current.ReviewedBy == openID {
 			current.ReviewedByName = name
 		}
@@ -183,7 +187,7 @@ func (*reprintOps) awaitingButtonRow(job publishJob) map[string]any {
 		source["type"] = "text"
 		buttons = append(buttons, source)
 	}
-	return feishuInlineButtons(buttons...)
+	return feishucard.InlineButtons(buttons...)
 }
 
 // 正文里这几行由这里写、siteBody 跨线查重时去掉，改字两边一起跟着变。
@@ -274,7 +278,7 @@ func (r *reprintOps) stageEvidence(ctx context.Context, p *publishPipeline, job 
 	cfg := r.policy(job.FoodTalksSite)
 	evidence := reprintReviewEvidence(job, cfg)
 	if job.AutoIntake && cfg.enabled && evidence.problem == "" {
-		if jobs, readErr := p.store.all(); readErr == nil {
+		if jobs, readErr := p.store.All(); readErr == nil {
 			evidence.problem = reprintSafety(jobs, pipelineNow(p)).hold(cfg)
 		} else {
 			evidence.problem = "读不到自动发布记录，请人工核实"
@@ -293,7 +297,7 @@ func (r *reprintOps) mayReview(p *publishPipeline, current publishJob, reviewedB
 	if reviewedBy == publishAutoPublishActor {
 		cfg := r.policy(current.FoodTalksSite)
 		if !current.AutoIntake || !cfg.enabled || cfg.editor == "" || current.Retried || current.ReviewedAt != "" || current.AutoApprovedAt != "" || current.NotificationAttempts != 1 ||
-			current.MachineReview != reviewPass || current.RiskLevel != publishRiskPass || current.ReviewCardMsgID == "" || current.NotificationSentAt == "" || expectedRiskVersion == "" || !withinAutoPublishAge(current.CreatedAt, pipelineNow(p)) {
+			current.MachineReview != reviewPass || current.RiskLevel != riskcheck.LevelPass || current.ReviewCardMsgID == "" || current.NotificationSentAt == "" || expectedRiskVersion == "" || !withinAutoPublishAge(current.CreatedAt, pipelineNow(p)) {
 			return false
 		}
 	}

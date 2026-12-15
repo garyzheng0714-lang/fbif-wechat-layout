@@ -22,14 +22,14 @@ func TestFeishuReviewChatMemberModeAllowsGroupAction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	current, _ := env.store.byID(job.ID)
+	current, _ := env.store.ByID(job.ID)
 	raw := json.RawMessage(fmt.Sprintf(`{"action":"reject","job_id":%d,"review_version":%q}`,
 		job.ID, publishReviewCardVersion(current)))
 	out := env.pipeline.routeCardAction(context.Background(), cardEvent{actor: "ou_group_member", chat: "oc_review_chat", value: raw})
 	if out.toastType != "success" {
 		t.Fatalf("群内成员操作应放行，实际 %+v", out)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageRejected || got.ReviewedBy != "ou_group_member" {
 		t.Fatalf("审核应生效并留痕（stage=%q reviewed_by=%q）", got.Stage, got.ReviewedBy)
 	}
@@ -54,7 +54,7 @@ func TestFeishuReviewChatMemberModeRejectsOtherChats(t *testing.T) {
 			t.Fatalf("%s：应拒绝并提示权限，实际 %+v", name, out)
 		}
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview {
 		t.Fatalf("被拒动作不得改状态，实际 %q", got.Stage)
 	}

@@ -25,6 +25,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 const (
@@ -85,7 +88,7 @@ func reviewCardDistributionGroup(job publishJob, targets, manual []externalAccou
 		}
 		return []any{map[string]any{
 			"tag": "markdown", "text_size": "notation",
-			"content": "<font color='grey'>" + reviewCardSafeText(message, 180) + "</font>",
+			"content": "<font color='grey'>" + feishucard.SafeText(message, 180) + "</font>",
 		}}
 	}
 	if !started && (!allowStart || len(targets)+len(manual) == 0) {
@@ -130,7 +133,7 @@ func reviewCardDistributionGroup(job publishJob, targets, manual []externalAccou
 	if heading {
 		rows = append([]any{reviewCardDistributionHeader(job)}, rows...)
 	}
-	link := firstNonEmpty(externalDistributionSidebarLink(job.ID), externalEditSiteURL(job), reviewCardSafeURL(siteFrontURL()))
+	link := plaintext.FirstNonEmpty(externalDistributionSidebarLink(job.ID), externalEditSiteURL(job), feishucard.SafeURL(siteFrontURL()))
 	box := map[string]any{
 		// 与上半部分文章块同一外框。飞书只有交互容器能画外框，它必须带点击行为：点块里空白处打开
 		// 侧边栏里这篇的分发页；块内链接、输入框与按钮优先响应自己的交互。
@@ -155,14 +158,14 @@ func reviewCardDistributionGroup(job publishJob, targets, manual []externalAccou
 func reviewCardDistributionHeader(job publishJob) map[string]any {
 	title := map[string]any{"tag": "div", "text": map[string]any{
 		"tag": "lark_md", "lines": 2,
-		"content": fmt.Sprintf("**#%d %s**", job.ID, reviewCardSafeOrDash(job.Title, 120)),
+		"content": fmt.Sprintf("**#%d %s**", job.ID, feishucard.SafeOrDash(job.Title, 120)),
 	}}
 	columns := []any{}
 	if key := strings.TrimSpace(job.ReviewCoverImgKey); key != "" {
 		columns = append(columns, map[string]any{
 			"tag": "column", "width": "auto", "vertical_align": "center",
 			"elements": []any{map[string]any{
-				"tag": "img", "img_key": key, "alt": feishuPlainText("封面"), "preview": false,
+				"tag": "img", "img_key": key, "alt": feishucard.PlainText("封面"), "preview": false,
 				"scale_type": "crop_center", "size": fmt.Sprintf("%[1]dpx %[1]dpx", reviewCardGroupCoverSize),
 				"corner_radius": fmt.Sprintf("%dpx", reviewBatchCoverRadius),
 			}},
@@ -178,7 +181,7 @@ func reviewCardDistributionHeader(job publishJob) map[string]any {
 // 改的，下面接着放表单字段，返回 fixing=true，由文章块包进根级 form。
 func reviewCardPlatformRow(job publishJob, target externalAccount, configured, canStart bool, icons reviewCardIcons) (map[string]any, bool) {
 	profile := platformForAccount(target)
-	name := reviewCardSafeText(target.label(), 20)
+	name := feishucard.SafeText(target.label(), 20)
 	if name == "" {
 		name = "未命名平台"
 	}
@@ -207,7 +210,7 @@ func reviewCardPlatformRow(job publishJob, target externalAccount, configured, c
 		columns = append(columns, map[string]any{
 			"tag": "column", "width": "auto", "vertical_align": "center",
 			"elements": []any{map[string]any{
-				"tag": "img", "img_key": key, "alt": feishuPlainText(name),
+				"tag": "img", "img_key": key, "alt": feishucard.PlainText(name),
 				"scale_type": "crop_center", "size": "16px 16px", "corner_radius": "3px",
 				"transparent": true, "preview": false,
 			}},
@@ -232,7 +235,7 @@ func reviewCardPlatformRow(job publishJob, target externalAccount, configured, c
 	}
 	if len(elements) == 1 {
 		// 只有名字这一行就不再包竖排分栏：外层只为行内间距比平台之间小，一行用不上，
-		// 还白占飞书一张卡 200 个组件里的 2 个（见 feishuCardElementLimit）。
+		// 还白占飞书一张卡 200 个组件里的 2 个（见 feishucard.ElementLimit）。
 		return elements[0].(map[string]any), fixing
 	}
 	return map[string]any{
@@ -256,7 +259,7 @@ func reviewCardPlatformLine(job publishJob, target externalAccount, configured, 
 		return reviewCardPlatformRow(job, target, configured, canStart, nil)
 	}
 	profile := platformForAccount(target)
-	name := reviewCardSafeText(target.label(), 20)
+	name := feishucard.SafeText(target.label(), 20)
 	if name == "" {
 		name = "未命名平台"
 	}
@@ -293,7 +296,7 @@ func reviewCardPlatformArticleLink(job publishJob, state externalPlatformState, 
 	}
 	label := "查看文章"
 	if state.Title != "" && normalizeSiteTitle(state.Title) != normalizeSiteTitle(job.Title) {
-		label = reviewCardSafeText(state.Title, 40)
+		label = feishucard.SafeText(state.Title, 40)
 	}
 	return "[" + label + "](" + state.URL + ")"
 }
@@ -302,13 +305,13 @@ func reviewCardPlatformArticleLink(job publishJob, state externalPlatformState, 
 // 已发布的写平台上正文与推出去的对不上的地方（外发保真核对）。
 // 右侧是重新同步按钮时状态字不显示，失败就写在这一行开头，免得只看到一句灰字原因。
 func reviewCardPlatformReason(state externalPlatformState, fixing, buttoned bool, editLink string) string {
-	if fidelity := reviewCardSafeText(state.Fidelity, 80); fidelity != "" {
+	if fidelity := feishucard.SafeText(state.Fidelity, 80); fidelity != "" {
 		return "<font color='grey'>" + fidelity + "</font>"
 	}
 	if state.URL != "" || fixing {
 		return "" // 有文章链接就不再写原因；表单里逐项写清楚
 	}
-	reason := reviewCardSafeText(state.Reason, 80)
+	reason := feishucard.SafeText(state.Reason, 80)
 	if buttoned && state.Failed {
 		failed := "<font color='red'>上次同步失败</font>"
 		if reason == "" {
@@ -335,9 +338,9 @@ func reviewCardPlatformSyncButton(job publishJob, accountID, name string, state 
 		confirm = "上次没有发到" + name + "，这次由分发工具重新同步、公开发布到" + name + "，不会重复存稿。请同时确认本文为原创文章。"
 	}
 	return map[string]any{
-		"tag": "button", "text": feishuPlainText(text), "type": "default",
+		"tag": "button", "text": feishucard.PlainText(text), "type": "default",
 		"size": "tiny", "width": "default",
-		"confirm": map[string]any{"title": feishuPlainText(text + "？"), "text": feishuPlainText(confirm)},
+		"confirm": map[string]any{"title": feishucard.PlainText(text + "？"), "text": feishucard.PlainText(confirm)},
 		"behaviors": []any{map[string]any{"type": "callback", "value": map[string]any{
 			"action":               feishuCardActionDistributeExternal,
 			"job_id":               job.ID,
@@ -361,16 +364,16 @@ func reviewCardFixFields(job publishJob, draft publishExternalDraft, profile dis
 		}
 		note(fmt.Sprintf("<font color='orange'>%s</font>：%s%s%s，现在 %d 字",
 			problem, name, limit, profile.titleCountParen(), issue.Length))
-		note("<font color='grey'>现在：" + reviewCardSafeText(issue.Current, 120) + "</font>")
+		note("<font color='grey'>现在：" + feishucard.SafeText(issue.Current, 120) + "</font>")
 		out = append(out, reviewCardFixInput(reviewCardFixFieldName("t", job.ID, accountID), "改成",
-			firstNonEmpty(draft.SuggestedTitle, issue.Current), issue.Max, max(issue.Max, profile.titleInputMax()), false))
+			plaintext.FirstNonEmpty(draft.SuggestedTitle, issue.Current), issue.Max, max(issue.Max, profile.titleInputMax()), false))
 	}
 	if issue, ok := fields[publishExternalIssueSummary]; ok {
 		note(fmt.Sprintf("<font color='orange'>摘要超出 %d 字</font>：%s最多 %d 字，现在 %d 字",
 			issue.Length-issue.Max, name, issue.Max, issue.Length))
-		note("<font color='grey'>现在：" + reviewCardSafeText(issue.Current, 200) + "</font>")
+		note("<font color='grey'>现在：" + feishucard.SafeText(issue.Current, 200) + "</font>")
 		out = append(out, reviewCardFixInput(reviewCardFixFieldName("s", job.ID, accountID), "改成",
-			firstNonEmpty(draft.SuggestedSummary, issue.Current), issue.Max, issue.Max, true))
+			plaintext.FirstNonEmpty(draft.SuggestedSummary, issue.Current), issue.Max, issue.Max, true))
 	}
 	if issue, ok := fields[publishExternalIssueCover]; ok {
 		if issue.Missing {
@@ -408,7 +411,7 @@ func reviewCardFixFields(job publishJob, draft publishExternalDraft, profile dis
 		}
 	}
 	buttons := []map[string]any{{
-		"tag": "button", "text": feishuPlainText("保存并" + profile.syncAction(name)), "type": "primary_filled",
+		"tag": "button", "text": feishucard.PlainText("保存并" + profile.syncAction(name)), "type": "primary_filled",
 		"size": "small", "width": "default",
 		"name": reviewCardFixFieldName("submit", job.ID, accountID), "form_action_type": "submit",
 		"behaviors": []any{map[string]any{"type": "callback", "value": map[string]any{
@@ -418,7 +421,7 @@ func reviewCardFixFields(job publishJob, draft publishExternalDraft, profile dis
 			"distribution_version": publishExternalDistributionCardVersion(job),
 		}}},
 	}}
-	row := feishuInlineButtons(buttons...)
+	row := feishucard.InlineButtons(buttons...)
 	if editLink != "" {
 		row["columns"] = append(row["columns"].([]any), map[string]any{
 			"tag": "column", "width": "auto", "vertical_align": "center",
@@ -432,10 +435,10 @@ func reviewCardFixFields(job publishJob, draft publishExternalDraft, profile dis
 func reviewCardFixInput(name, label, value string, max, inputMax int, multiline bool) map[string]any {
 	input := map[string]any{
 		"tag": "input", "name": name, "width": "fill", "required": false,
-		"label":          feishuPlainText(label),
+		"label":          feishucard.PlainText(label),
 		"label_position": "left",
 		"default_value":  value,
-		"placeholder":    feishuPlainText(fmt.Sprintf("%d 字以内", max)),
+		"placeholder":    feishucard.PlainText(fmt.Sprintf("%d 字以内", max)),
 		"max_length":     inputMax,
 	}
 	if multiline {
@@ -499,7 +502,7 @@ func (p *publishPipeline) handleExternalDistributionCardAction(job publishJob, a
 		if errors.Is(err, errExternalLanesNeedFix) {
 			return reviewCardOutcome{toastType: "info", toastContent: "要先改好再同步，卡片里已列出要改的地方"}
 		}
-		if latest, loadErr := p.store.byID(job.ID); loadErr == nil {
+		if latest, loadErr := p.store.ByID(job.ID); loadErr == nil {
 			if outcome, handled := stateOutcome(latest); handled {
 				return outcome
 			}

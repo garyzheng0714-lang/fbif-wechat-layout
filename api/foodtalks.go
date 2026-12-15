@@ -27,6 +27,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/beijing"
+	"fbif-wechat-layout/api/internal/outbound"
 )
 
 const (
@@ -276,7 +279,7 @@ func (c *foodTalksClient) ListTagsByType(ctx context.Context, tagTypeID int64, k
 		return nil, fmt.Errorf("FoodTalks 接口不可达（GET %s）: %w", path, err)
 	}
 	defer resp.Body.Close()
-	respBody, err := readBoundedBody(resp.Body, foodTalksResponseLimit(resp))
+	respBody, err := outbound.ReadBounded(resp.Body, foodTalksResponseLimit(resp))
 	if err != nil {
 		return nil, fmt.Errorf("foodtalks: 读标签列表响应: %w", err)
 	}
@@ -321,7 +324,7 @@ func (c *foodTalksClient) CreateTagByName(ctx context.Context, tagTypeID int64, 
 		return 0, fmt.Errorf("FoodTalks 接口不可达（POST %s）: %w", foodTalksTagByNamePath, err)
 	}
 	defer resp.Body.Close()
-	respBody, err := readBoundedBody(resp.Body, foodTalksResponseLimit(resp))
+	respBody, err := outbound.ReadBounded(resp.Body, foodTalksResponseLimit(resp))
 	if err != nil {
 		return 0, fmt.Errorf("foodtalks: 读创建标签响应: %w", err)
 	}
@@ -420,7 +423,7 @@ func (c *foodTalksClient) send(ctx context.Context, method string, body foodTalk
 		return nil, fmt.Errorf("FoodTalks 接口不可达（%s %s）: %w", method, foodTalksNewsPath, err)
 	}
 	defer resp.Body.Close()
-	respBody, err := readBoundedBody(resp.Body, foodTalksResponseLimit(resp))
+	respBody, err := outbound.ReadBounded(resp.Body, foodTalksResponseLimit(resp))
 	if err != nil {
 		return nil, fmt.Errorf("foodtalks: 读响应: %w", err)
 	}
@@ -533,7 +536,7 @@ type foodTalksRelatedFoodpedia struct {
 // 后台同一份长稿可能出现在详情、查重列表和写入回包里，成功时按完整文章读，错误页仍只读 1 MiB。
 func foodTalksResponseLimit(resp *http.Response) int64 {
 	if resp.StatusCode == http.StatusOK {
-		return maxArticlePageBytes
+		return outbound.MaxPageBytes
 	}
 	return 1 << 20
 }
@@ -568,8 +571,8 @@ func getFoodTalksDetail[T any](ctx context.Context, c *foodTalksClient, kind, ba
 	}
 	defer resp.Body.Close()
 	limit := foodTalksResponseLimit(resp)
-	respBody, err := readBoundedBody(resp.Body, limit)
-	if errors.Is(err, errOutboundResponseTooLarge) {
+	respBody, err := outbound.ReadBounded(resp.Body, limit)
+	if errors.Is(err, outbound.ErrResponseTooLarge) {
 		return zero, fmt.Errorf("FoodTalks %s %d 的详情响应超过 %d MiB：%w", kind, id, limit>>20, err)
 	}
 	if err != nil {
@@ -666,7 +669,7 @@ func (c *foodTalksClient) SearchCompanies(ctx context.Context, keyword string) (
 		return nil, fmt.Errorf("FoodTalks 接口不可达（GET %s）: %w", foodTalksCompanySearchPath, err)
 	}
 	defer resp.Body.Close()
-	respBody, err := readBoundedBody(resp.Body, foodTalksResponseLimit(resp))
+	respBody, err := outbound.ReadBounded(resp.Body, foodTalksResponseLimit(resp))
 	if err != nil {
 		return nil, fmt.Errorf("foodtalks: 读公司检索响应: %w", err)
 	}
@@ -711,7 +714,7 @@ func (c *foodTalksClient) PreviewToken(ctx context.Context, newsID int64) (strin
 		return "", fmt.Errorf("FoodTalks 接口不可达（POST %s）: %w", path, err)
 	}
 	defer resp.Body.Close()
-	respBody, err := readBoundedBody(resp.Body, foodTalksResponseLimit(resp))
+	respBody, err := outbound.ReadBounded(resp.Body, foodTalksResponseLimit(resp))
 	if err != nil {
 		return "", fmt.Errorf("foodtalks: 读预览 token 响应: %w", err)
 	}
@@ -791,7 +794,7 @@ func (c *foodTalksClient) adminCall(ctx context.Context, what, method, path stri
 		return nil, fmt.Errorf("FoodTalks 接口不可达（%s %s）: %w", method, strings.SplitN(path, "?", 2)[0], err)
 	}
 	defer resp.Body.Close()
-	respBody, err := readBoundedBody(resp.Body, foodTalksResponseLimit(resp))
+	respBody, err := outbound.ReadBounded(resp.Body, foodTalksResponseLimit(resp))
 	if err != nil {
 		return nil, fmt.Errorf("foodtalks: 读%s响应: %w", what, err)
 	}
@@ -823,5 +826,5 @@ func sitePublishTime(createdAt string, fallback time.Time) string {
 		t = fallback
 	}
 	// FoodTalks 是中文站，publishTime 无时区字段，按运营口径固定北京时间。
-	return t.In(beijing).Format("2006-01-02 15:04:05")
+	return t.In(beijing.Zone).Format("2006-01-02 15:04:05")
 }

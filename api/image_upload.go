@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/outbound"
 )
 
 const maxImageUploadBodyBytes = 50 << 20
@@ -44,8 +46,8 @@ func handleImageUpload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer resp.Body.Close()
-		respBody, readErr := readBoundedBody(resp.Body, maxArticlePageBytes)
-		if errors.Is(readErr, errOutboundResponseTooLarge) {
+		respBody, readErr := outbound.ReadBounded(resp.Body, outbound.MaxPageBytes)
+		if errors.Is(readErr, outbound.ErrResponseTooLarge) {
 			writeError(w, 502, "upload service response too large")
 			return
 		}
@@ -167,7 +169,7 @@ func ossUploadPayload(ctx context.Context, payload map[string]any) (map[string]s
 		return nil, fmt.Errorf("图片转存上游不可达: %w", err)
 	}
 	defer resp.Body.Close()
-	respBody, err := readBoundedBody(resp.Body, maxArticlePageBytes)
+	respBody, err := outbound.ReadBounded(resp.Body, outbound.MaxPageBytes)
 	if err != nil {
 		return nil, fmt.Errorf("读转存响应失败: %w", err)
 	}

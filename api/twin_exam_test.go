@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 // Go/网页各写一份的判定，两边读同一份考卷 testdata/twin-exams/*.json（网页那一半见 tests/twin-exam.test.mjs、
@@ -168,7 +170,7 @@ var goTwinImpls = map[string]map[string]twinExamImpl{
 			if err := json.Unmarshal(in, &c); err != nil {
 				t.Fatalf("字数考卷输入: %v", err)
 			}
-			return distributionPlatform{TitleHalfWidthASCII: c.Half}.titleLength(compactSpaces(c.Text))
+			return distributionPlatform{TitleHalfWidthASCII: c.Half}.titleLength(plaintext.CompactSpaces(c.Text))
 		},
 	},
 }

@@ -13,21 +13,24 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/feishu"
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 const testProofreadBody = "近期推出的“不使用西柚的西柚味100%果汁”，也是类似的出发点：农业水产省数据显示，西柚进口量持续下降。"
 
 // testProofreadRiskItems 生产 #280 的形状：一条确定的名称错误、一条「建议补年份」的 confirmed
 // （复核会否掉）、一条待核、一条合规——后两条根本不是候选。
-func testProofreadRiskItems() []publishRiskItem {
-	return []publishRiskItem{
-		{Category: publishRiskCategoryNaming, Level: publishRiskWarning, Certainty: publishRiskCertaintyConfirmed,
+func testProofreadRiskItems() []riskcheck.Item {
+	return []riskcheck.Item{
+		{Category: riskcheck.CategoryNaming, Level: riskcheck.LevelWarning, Certainty: riskcheck.CertaintyConfirmed,
 			Evidence: "也是类似的出发点：农业水产省数据显示", Reason: "前文写「日本农林水产省」，此处写「农业水产省」，应改为「农林水产省」。"},
-		{Category: publishRiskCategoryFactual, Level: publishRiskWarning, Certainty: publishRiskCertaintyConfirmed,
+		{Category: riskcheck.CategoryFactual, Level: riskcheck.LevelWarning, Certainty: riskcheck.CertaintyConfirmed,
 			Evidence: "西柚进口量持续下降", Reason: "未标注年份，需补充报告期。"},
-		{Category: publishRiskCategoryNumber, Level: publishRiskWarning, Certainty: publishRiskCertaintyUnverified,
+		{Category: riskcheck.CategoryNumber, Level: riskcheck.LevelWarning, Certainty: riskcheck.CertaintyUnverified,
 			Evidence: "西柚进口量持续下降", Reason: "按我了解到的情况可能已变化。"},
-		{Category: publishRiskCategoryCompliance, Level: publishRiskWarning, Certainty: publishRiskCertaintyUnverified,
+		{Category: riskcheck.CategoryCompliance, Level: riskcheck.LevelWarning, Certainty: riskcheck.CertaintyUnverified,
 			Evidence: "不使用西柚的西柚味100%果汁", Reason: "转载授权待核。"},
 	}
 }
@@ -51,7 +54,7 @@ func seedProofreadJob(t *testing.T, env *publishTestEnv, stage string, cardSent 
 	if err != nil {
 		t.Fatal(err)
 	}
-	job, err = env.store.update(job.ID, func(current *publishJob) {
+	job, err = env.store.Update(job.ID, func(current *publishJob) {
 		current.Stage = stage
 		current.Title = "西柚汁原料价格翻倍，可果美开始用胡萝卜做“西柚汁”了"
 		current.ContentHTML = "<p>" + testProofreadBody + "</p>"
@@ -61,7 +64,7 @@ func seedProofreadJob(t *testing.T, env *publishTestEnv, stage string, cardSent 
 		if cardSent {
 			current.ReviewCardMsgIDs = map[string]string{"oc_review": "om_review_card"}
 		}
-		current.RiskLevel = publishRiskWarning
+		current.RiskLevel = riskcheck.LevelWarning
 		current.RiskItems = testProofreadRiskItems()
 		notePublishProofread(current)
 	})
@@ -72,7 +75,7 @@ func seedProofreadJob(t *testing.T, env *publishTestEnv, stage string, cardSent 
 }
 
 type proofreadVerifyCall struct {
-	candidates []publishRiskItem
+	candidates []riskcheck.Item
 	cardMsgID  string
 }
 
@@ -80,8 +83,8 @@ type proofreadVerifyCall struct {
 func stubProofreadVerify(t *testing.T, env *publishTestEnv, outputs ...string) *[]proofreadVerifyCall {
 	t.Helper()
 	calls := &[]proofreadVerifyCall{}
-	env.pipeline.proofreadVerify = func(_ context.Context, job publishJob, _ string, candidates []publishRiskItem) (string, error) {
-		stored, _ := env.store.byID(job.ID)
+	env.pipeline.proofreadVerify = func(_ context.Context, job publishJob, _ string, candidates []riskcheck.Item) (string, error) {
+		stored, _ := env.store.ByID(job.ID)
 		*calls = append(*calls, proofreadVerifyCall{candidates: candidates, cardMsgID: reviewCardMessageID(stored, "oc_review")})
 		out := outputs[len(outputs)-1]
 		if n := len(*calls); n <= len(outputs) {
@@ -152,7 +155,7 @@ func TestProofreadReminderMentionsOwnerInCardThread(t *testing.T) {
 
 	// 同一组错误不再 @：重新调度什么都不做；风险结论重跑后措辞变了，复核出同样的错也不再提醒。
 	env.pipeline.dispatchProofreadReminder(job.ID)
-	if _, err := env.store.update(job.ID, func(current *publishJob) {
+	if _, err := env.store.Update(job.ID, func(current *publishJob) {
 		current.RiskItems[0].Reason += "（重跑）"
 		if !notePublishProofread(current) {
 			t.Fatal("风险结论变了应重新复核")
@@ -167,10 +170,10 @@ func TestProofreadReminderMentionsOwnerInCardThread(t *testing.T) {
 
 	// 新出现的错误才再提醒一次。
 	*calls = nil
-	env.pipeline.proofreadVerify = func(context.Context, publishJob, string, []publishRiskItem) (string, error) {
+	env.pipeline.proofreadVerify = func(context.Context, publishJob, string, []riskcheck.Item) (string, error) {
 		return `{"items":[{"index":1,"definite":true,"wrong":"农业水产省","correct":"农林水产省"},{"index":2,"definite":true,"wrong":"持续下降","correct":"持续下滑"}]}`, nil
 	}
-	if _, err := env.store.update(job.ID, func(current *publishJob) {
+	if _, err := env.store.Update(job.ID, func(current *publishJob) {
 		current.RiskItems[1].Reason = "另一处错误。"
 		notePublishProofread(current)
 	}); err != nil {
@@ -188,14 +191,14 @@ func TestProofreadReminderWaitsForReviewCard(t *testing.T) {
 	env := newPublishTestEnv(t)
 	calls := stubProofreadVerify(t, env, testProofreadDefinite)
 	captureProofreadReminders(t, env)
-	env.pipeline.assessRisk = func(context.Context, publishJob) (publishRiskAssessment, error) {
-		return publishRiskAssessment{Level: publishRiskWarning, Headline: "名称写错", Items: testProofreadRiskItems()}, nil
+	env.pipeline.assessRisk = func(context.Context, publishJob) (riskcheck.Assessment, error) {
+		return riskcheck.Assessment{Level: riskcheck.LevelWarning, Headline: "名称写错", Items: testProofreadRiskItems()}, nil
 	}
 	job, _, err := env.store.createSeeded("site:proofread-wait", "https://mp.weixin.qq.com/s/proofread-wait", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	job, err = env.store.update(job.ID, func(current *publishJob) {
+	job, err = env.store.Update(job.ID, func(current *publishJob) {
 		current.Stage = publishStageAssessing
 		current.Title = "西柚汁"
 		current.ContentHTML = "<p>" + testProofreadBody + "</p>"
@@ -224,7 +227,7 @@ func TestProofreadReminderWaitsForReviewCard(t *testing.T) {
 
 	// 审核卡发出：通知 outbox 确认成功后接着复核（没设校对负责人：只记不发）。
 	env.pipeline.notifyCardWithID = func(context.Context, map[string]any) (string, error) { return "om_review_card", nil }
-	if _, err := env.store.update(job.ID, func(current *publishJob) {
+	if _, err := env.store.Update(job.ID, func(current *publishJob) {
 		current.Stage = publishStageAwaitingReview
 		enqueuePublishNotification(current, publishNotificationReviewPending)
 	}); err != nil {
@@ -252,7 +255,7 @@ func TestProofreadReminderSkipsRejectedAndNoCandidates(t *testing.T) {
 		t.Fatalf("驳回的稿不复核、不提醒：%+v", mustJob(t, env, job.ID).ProofreadReminder)
 	}
 
-	plain := publishJob{RiskItems: []publishRiskItem{{Category: publishRiskCategoryNumber, Certainty: publishRiskCertaintyUnverified, Evidence: "x"}}}
+	plain := publishJob{RiskItems: []riskcheck.Item{{Category: riskcheck.CategoryNumber, Certainty: riskcheck.CertaintyUnverified, Evidence: "x"}}}
 	if notePublishProofread(&plain) || plain.ProofreadReminder.State != "" {
 		t.Fatalf("没有确定条目不排复核：%+v", plain.ProofreadReminder)
 	}
@@ -294,7 +297,7 @@ func TestProofreadReminderFailureRetriesAndCountsInMonitoring(t *testing.T) {
 // TestParsePublishProofreadKeepsOnlyDefiniteGroundedFixes 服务端只收：definite、wrong 逐字在正文与原句里、
 // correct 与 wrong 不同且不只差标点。
 func TestParsePublishProofreadKeepsOnlyDefiniteGroundedFixes(t *testing.T) {
-	candidates := []publishRiskItem{
+	candidates := []riskcheck.Item{
 		{Evidence: "也是类似的出发点：农业水产省数据显示"},
 		{Evidence: "螺蛳粉月饼、韭菜月饼、火鸡面月饼层不出穷"},
 		{Evidence: "门店选址、门店运营、出品标准化，供应链"},
@@ -356,7 +359,7 @@ func TestProofreadOwnersSavedSeparately(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"proofread":{"owners":[{"open_id":"ou_b","name":"乙"}],"stale":false}`) {
 		t.Fatalf("成员目录接口应带上校对负责人：%d %s", rec.Code, rec.Body.String())
 	}
-	settings, _ := env.pipeline.deliverySettings.read()
+	settings, _ := env.pipeline.deliverySettings.Read()
 	kept, err := publishDeliverySelectionFromRequest(publishDeliverySelectionRequest{AppProfileID: "review-app", ChatIDs: []string{"oc_review"}},
 		settings, []feishuNotificationApp{{ID: "review-app"}}, []feishuChat{{ChatID: "oc_review"}}, "admin")
 	if err != nil || len(kept.ProofreadOwners) != 1 {
@@ -424,7 +427,7 @@ func TestProofreadSmallEditMatchesProductionDryRun(t *testing.T) {
 		}
 	}
 	findings, _, err := parsePublishProofreadIndexed(`{"items":[{"index":1,"definite":true,"wrong":"提示：\n提示：","correct":"提示："}]}`,
-		[]publishRiskItem{{Evidence: "提示：\n提示：本文产品案例为概念作品"}}, "提示：\n提示：本文产品案例为概念作品")
+		[]riskcheck.Item{{Evidence: "提示：\n提示：本文产品案例为概念作品"}}, "提示：\n提示：本文产品案例为概念作品")
 	if err != nil || len(findings) != 0 {
 		t.Fatalf("跨行的排版残留不提醒：%+v %v", findings, err)
 	}
@@ -439,7 +442,7 @@ func testProofreadMembers(env *publishTestEnv, members ...bylineMember) {
 
 func setProofreadByline(t *testing.T, env *publishTestEnv, jobID int64, sourceName, byline string) {
 	t.Helper()
-	if _, err := env.store.update(jobID, func(current *publishJob) {
+	if _, err := env.store.Update(jobID, func(current *publishJob) {
 		current.SourceName = sourceName
 		current.SourceDeclaredOriginal = true // 公众号上标了原创；别家号的照样是转载
 		current.BlocksJSON = `[{"k":"txt","text":"` + byline + `"},{"k":"txt","text":"` + testProofreadBody + `"}]`
@@ -552,13 +555,13 @@ func TestFeishuUserProfileNamesReadsEnNameAndNickname(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	n := &feishuTenantClient{baseURL: srv.URL, appID: "cli_test", appSecret: "secret_test", httpClient: srv.Client()}
-	names, err := n.userProfileNames(context.Background(), "ou_mote")
+	n := &feishu.Client{BaseURL: srv.URL, AppID: "cli_test", AppSecret: "secret_test", HTTPClient: srv.Client()}
+	names, err := n.UserProfileNames(context.Background(), "ou_mote")
 	if err != nil || strings.Join(names, ",") != "Mote,Mote莫特" {
 		t.Fatalf("names=%v err=%v", names, err)
 	}
 	denied = true
-	if _, err := n.userProfileNames(context.Background(), "ou_mote"); err == nil || !strings.Contains(err.Error(), "99991672") {
+	if _, err := n.UserProfileNames(context.Background(), "ou_mote"); err == nil || !strings.Contains(err.Error(), "99991672") {
 		t.Fatalf("没权限应报错：%v", err)
 	}
 }
@@ -608,7 +611,7 @@ func TestProofreadVerifySeesRiskCheckText(t *testing.T) {
 		`{"items":[{"index":1,"definite":true,"wrong":"日本 | 农业水产省","correct":"日本 | 农林水产省"}]}`)
 	job := publishJob{ID: 7, Title: "各国主管部门",
 		ContentHTML: `<p>见<a href="https://www.maff.go.jp/">官网</a>。</p><table><tr><td>国家</td><td>部门</td></tr><tr><td>日本</td><td>农业水产省</td></tr></table>`,
-		RiskItems: []publishRiskItem{{Category: publishRiskCategoryNaming, Level: publishRiskWarning, Certainty: publishRiskCertaintyConfirmed,
+		RiskItems: []riskcheck.Item{{Category: riskcheck.CategoryNaming, Level: riskcheck.LevelWarning, Certainty: riskcheck.CertaintyConfirmed,
 			Evidence: "日本 | 农业水产省", Reason: "应为「农林水产省」。"}},
 	}
 	if _, err := aiAssessPublishRisk(context.Background(), job); err != nil {
@@ -622,7 +625,7 @@ func TestProofreadVerifySeesRiskCheckText(t *testing.T) {
 	if len(*inputs) != 2 {
 		t.Fatalf("应各请求一次模型：%d", len(*inputs))
 	}
-	body := riskBodyText(job.ContentHTML)
+	body := riskcheck.BodyText(job.ContentHTML)
 	for i, in := range *inputs {
 		if !strings.Contains(in, body) {
 			t.Fatalf("第 %d 次请求没拿风险检查那份正文 %q：\n%s", i+1, body, in)

@@ -85,7 +85,7 @@ func TestFeishuUserProfiles(t *testing.T) {
 	}))
 	defer srv.Close()
 	notifier := newFeishuNotifierForOpenID(feishuNotificationApp{ID: "review-app", AppID: "cli", AppSecret: "secret"}, "ou_x")
-	notifier.baseURL = srv.URL
+	notifier.BaseURL = srv.URL
 	ids := []string{"ou_ops"}
 	for i := 0; i < 59; i++ {
 		ids = append(ids, fmt.Sprintf("ou_%02d", i))

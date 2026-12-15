@@ -14,6 +14,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"fbif-wechat-layout/api/internal/beijing"
+	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 type siteRef struct {
@@ -50,7 +54,7 @@ func (m siteMatch) reason() string {
 	return "FoodTalks 已有" + m.Kind.label() + "的稿件，" + m.Link
 }
 func (m siteMatch) cardText() string {
-	return "FoodTalks 已有" + reviewCardSafeText(m.Kind.label(), 30) + "的稿件，[查看原稿](" + reviewCardSafeURL(m.Link) + ")"
+	return "FoodTalks 已有" + feishucard.SafeText(m.Kind.label(), 30) + "的稿件，[查看原稿](" + feishucard.SafeURL(m.Link) + ")"
 }
 func (m siteMatch) sameText() bool {
 	return m.Kind == siteMatchSameSource || m.Kind == siteMatchSameBody
@@ -130,7 +134,7 @@ func newsCandidate(j publishJob) siteCandidate {
 // 去掉版式与固定声明，避免只因共用页脚、品牌名或一个相似标题就判同文。
 func siteBody(raw string) string {
 	var lines []string
-	for _, s := range strings.Split(htmlToPlainText(raw), "\n") {
+	for _, s := range strings.Split(plaintext.HTMLToPlain(raw), "\n") {
 		if s == siteTipTitle || s == "提示:" {
 			break
 		}
@@ -195,7 +199,7 @@ type cachedSiteBody struct {
 }
 
 // siteLine 往 FoodTalks 写稿的一条线（文章、快讯、每条投稿线）：跨线查重共用一本目录（useCatalog），
-// 它已发表的稿进目录（publishedOn），任务库一写就告诉看门狗（onWrite，publish_monitor_wake.go）。加线只在 siteLines 加一行。
+// 它已发表的稿进目录（publishedOn），任务库一写就告诉看门狗（OnWrite，publish_monitor_wake.go）。加线只在 siteLines 加一行。
 type siteLine interface {
 	useCatalog(*siteCatalog)
 	publishedOn(site string, out map[siteRef]siteCandidate) error
@@ -234,9 +238,9 @@ func (p *publishPipeline) publishedCandidates(site string) (map[siteRef]siteCand
 type articleSiteLine struct{ p *publishPipeline }
 
 func (a articleSiteLine) useCatalog(c *siteCatalog) { a.p.catalog = c }
-func (a articleSiteLine) onWrite(fn func())         { a.p.store.onWrite(fn) }
+func (a articleSiteLine) onWrite(fn func())         { a.p.store.OnWrite(fn) }
 func (a articleSiteLine) publishedOn(site string, out map[siteRef]siteCandidate) error {
-	jobs, err := a.p.store.all()
+	jobs, err := a.p.store.All()
 	if err != nil {
 		return err
 	}
@@ -250,9 +254,9 @@ func (a articleSiteLine) publishedOn(site string, out map[siteRef]siteCandidate)
 }
 
 func (p *flashPipeline) useCatalog(c *siteCatalog) { p.catalog = c }
-func (p *flashPipeline) onWrite(fn func())         { p.store.onWrite(fn) }
+func (p *flashPipeline) onWrite(fn func())         { p.store.OnWrite(fn) }
 func (p *flashPipeline) publishedOn(site string, out map[siteRef]siteCandidate) error {
-	flashes, err := p.store.list()
+	flashes, err := p.store.List()
 	if err != nil {
 		return err
 	}
@@ -266,12 +270,12 @@ func (p *flashPipeline) publishedOn(site string, out map[siteRef]siteCandidate) 
 }
 
 func (cp *contribPipeline) useCatalog(c *siteCatalog) { cp.catalog = c }
-func (cp *contribPipeline) onWrite(fn func())         { cp.store.onWrite(fn) }
+func (cp *contribPipeline) onWrite(fn func())         { cp.store.OnWrite(fn) }
 func (cp *contribPipeline) publishedOn(site string, out map[siteRef]siteCandidate) error {
 	if cp.line.site.key != site {
 		return nil
 	}
-	entries, err := cp.store.list()
+	entries, err := cp.store.List()
 	if err != nil {
 		return err
 	}
@@ -411,7 +415,7 @@ func (c *foodTalksClient) liveRows(ctx context.Context, title string, now time.T
 						return nil, errors.New("FoodTalks 查重列表缺编号或翻页重复")
 					}
 					seen[item.ID] = true
-					if at, err := time.ParseInLocation("2006-01-02 15:04:05", item.PublishTime, beijing); filter == "" && err == nil && now.Sub(at) > siteDuplicateAutoCloseWindow {
+					if at, err := time.ParseInLocation("2006-01-02 15:04:05", item.PublishTime, beijing.Zone); filter == "" && err == nil && now.Sub(at) > siteDuplicateAutoCloseWindow {
 						older = true
 						continue
 					}

@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"reflect"
 	"regexp"
 	"strings"
@@ -460,15 +459,13 @@ func TestAgentNeverTouchesPlatforms(t *testing.T) {
 			}
 		}
 	}
-	raw, err := os.ReadFile("agent_mcp.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	code := stripGoLineComments(string(raw))
-	for _, word := range []string{"publish", "Publish", "distribution", "Distribution", "external", "External",
-		"site-sync", "official-sync", "CreateNews", "draft", "Draft", "freepublish"} {
-		if strings.Contains(code, word) {
-			t.Fatalf("agent_mcp.go 不许碰 %s", word)
+	for file, raw := range readModuleGoSource(t, "agent_mcp.go") {
+		code := stripGoLineComments(string(raw))
+		for _, word := range []string{"publish", "Publish", "distribution", "Distribution", "external", "External",
+			"site-sync", "official-sync", "CreateNews", "draft", "Draft", "freepublish"} {
+			if strings.Contains(code, word) {
+				t.Fatalf("%s 不许碰 %s", file, word)
+			}
 		}
 	}
 }

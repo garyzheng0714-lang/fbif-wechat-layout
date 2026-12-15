@@ -16,6 +16,8 @@ import (
 	"log"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/beijing"
 )
 
 func normalizeSiteTitle(s string) string {
@@ -70,11 +72,11 @@ func (p *publishPipeline) closeRecentSiteDuplicate(ctx context.Context, job publ
 	if !found {
 		return nil
 	}
-	publishedAt, err := time.ParseInLocation("2006-01-02 15:04:05", strings.TrimSpace(dup.PublishTime), beijing)
+	publishedAt, err := time.ParseInLocation("2006-01-02 15:04:05", strings.TrimSpace(dup.PublishTime), beijing.Zone)
 	if err != nil || p.now().Sub(publishedAt) > siteDuplicateAutoCloseWindow {
 		return nil
 	}
-	_, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
+	_, swapped, err := p.store.UpdateIf(job.ID, func(current publishJob) bool {
 		return current.Stage == publishStageStaging && current.ContentVersion == job.ContentVersion
 	}, func(current *publishJob) {
 		current.Stage = publishStageSupersededDuplicate
@@ -109,7 +111,7 @@ func (p *publishPipeline) refreshSiteDuplicateFlag(ctx context.Context, job publ
 	if job.SiteDuplicateNewsID == id {
 		return job
 	}
-	updated, updateErr := p.store.update(job.ID, func(current *publishJob) {
+	updated, updateErr := p.store.Update(job.ID, func(current *publishJob) {
 		current.SiteDuplicateNewsID = id
 	})
 	if updateErr != nil {
@@ -135,7 +137,7 @@ func (p *publishPipeline) sitePublishDuplicateGate(ctx context.Context, job publ
 
 // 同一事件或同名独立报道由人看过原稿再定。同源同文须先消除重复，不能靠重复点通过绕过。
 func (p *publishPipeline) holdDuplicate(job publishJob, match siteMatch) error {
-	_, swapped, err := p.store.updateIf(job.ID, job.publicizeAttempt().matches, func(j *publishJob) {
+	_, swapped, err := p.store.UpdateIf(job.ID, job.publicizeAttempt().matches, func(j *publishJob) {
 		j.Stage = publishStageAwaitingReview
 		j.Error = ""
 		j.CrossDuplicate = &match

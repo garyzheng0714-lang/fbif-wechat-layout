@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"log"
 	"time"
+
+	"fbif-wechat-layout/api/internal/beijing"
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 func opsToday(raw string, now time.Time) bool {
 	at, err := time.Parse(time.RFC3339, raw)
-	return err == nil && at.In(beijing).Format(time.DateOnly) == now.In(beijing).Format(time.DateOnly)
+	return err == nil && at.In(beijing.Zone).Format(time.DateOnly) == now.In(beijing.Zone).Format(time.DateOnly)
 }
 
 // 保险跟着任务一起写盘。第二次下线的那张卡记录暂停，重启或过一天都不能解除。
@@ -123,14 +126,14 @@ func (r *opsRecord) resume(by string, now time.Time) {
 func (p *flashPipeline) autoApproveFlash(job flashJob) error {
 	now := p.now()
 	cfg := flashOpsLine.policy(job.siteKey())
-	jobs, err := p.store.list()
+	jobs, err := p.store.List()
 	if err != nil {
 		return err
 	}
 	reason := flashSafety(jobs, now).hold(cfg)
-	_, _, err = p.store.updateIf(job.ID, func(j flashJob) bool {
+	_, _, err = p.store.UpdateIf(job.ID, func(j flashJob) bool {
 		return j.AutoIntake && j.MachineReview == reviewPass && j.Version == 1 && job.Version == j.Version && j.ReviewedBy == "" &&
-			flashApproveBlocked(j, job.Version) == "" && j.Checks.Risk.Level == publishRiskPass
+			flashApproveBlocked(j, job.Version) == "" && j.Checks.Risk.Level == riskcheck.LevelPass
 	}, func(j *flashJob) {
 		switch {
 		case !cfg.enabled || publishWorkersPaused():
@@ -165,7 +168,7 @@ func (p *flashPipeline) flashReleaseProblem(j flashJob) string {
 	if grade := ev.grade(p.now()); grade.MachineReview != reviewPass {
 		return grade.MachineReviewReason
 	}
-	jobs, err := p.store.list()
+	jobs, err := p.store.List()
 	if err != nil {
 		return "读不到自动发布记录，请人工核实"
 	}
@@ -173,7 +176,7 @@ func (p *flashPipeline) flashReleaseProblem(j flashJob) string {
 }
 
 func (p *flashPipeline) holdFlash(j flashJob, reason string) error {
-	_, _, err := p.store.updateIf(j.ID, func(cur flashJob) bool {
+	_, _, err := p.store.UpdateIf(j.ID, func(cur flashJob) bool {
 		return cur.Stage == flashStagePublishing && cur.Version == j.Version && cur.PublishAttempts == 0
 	}, func(cur *flashJob) {
 		cur.machineReview = machineReview{reviewHold, reason}
@@ -188,7 +191,7 @@ func (p *publishPipeline) reprintReleaseProblem(j publishJob) string {
 	switch {
 	case !cfg.enabled || !j.AutoIntake || publishWorkersPaused():
 		return "自动发布已关闭，需要人确认"
-	case j.AutoApprovedAt == "" || j.AutoApprovedAt != j.ReviewedAt || j.ReviewCardMsgID == "" || !j.reprintSystemApproved() || j.MachineReview != reviewPass || j.RiskLevel != publishRiskPass:
+	case j.AutoApprovedAt == "" || j.AutoApprovedAt != j.ReviewedAt || j.ReviewCardMsgID == "" || !j.reprintSystemApproved() || j.MachineReview != reviewPass || j.RiskLevel != riskcheck.LevelPass:
 		return "系统审核或送卡记录不完整，请人工核实"
 	case j.Retried || !withinAutoPublishAge(j.CreatedAt, pipelineNow(p)):
 		return "稿件重试过或已超过 24 小时，请人工确认"
@@ -198,7 +201,7 @@ func (p *publishPipeline) reprintReleaseProblem(j publishJob) string {
 	if why := reprintSourceProblem(j); why != "" {
 		return why
 	}
-	jobs, err := p.store.all()
+	jobs, err := p.store.All()
 	if err != nil {
 		return "读不到自动发布记录，请人工核实"
 	}
@@ -213,12 +216,12 @@ func (*reprintOps) firstReviewCard(p *publishPipeline, j publishJob) {
 	}
 	p.spawn(func() {
 		p.dispatchPublishNotification(j.ID)
-		sent, err := p.store.byID(j.ID)
+		sent, err := p.store.ByID(j.ID)
 		if err != nil || sent.Stage != publishStageAwaitingReview || sent.NotificationSeq != j.NotificationSeq {
 			return
 		}
 		if sent.NotificationAttempts != 1 || sent.NotificationSentAt == "" || sent.ReviewCardMsgID == "" || sent.NotificationState != "" || sent.SiteDuplicateNewsID > 0 {
-			_, _, saveErr := p.store.updateIf(j.ID, func(cur publishJob) bool {
+			_, _, saveErr := p.store.UpdateIf(j.ID, func(cur publishJob) bool {
 				return cur.Stage == publishStageAwaitingReview && cur.NotificationSeq == j.NotificationSeq && cur.systemMayApprove()
 			}, func(cur *publishJob) {
 				cur.AutoPublishEligible = false
@@ -239,7 +242,7 @@ func (*reprintOps) firstReviewCard(p *publishPipeline, j publishJob) {
 }
 
 func (p *publishPipeline) returnReprint(j publishJob, grade machineReview, match *siteMatch) error {
-	_, changed, err := p.store.updateIf(j.ID, func(cur publishJob) bool {
+	_, changed, err := p.store.UpdateIf(j.ID, func(cur publishJob) bool {
 		return cur.Stage == publishStagePublicizing && cur.PublicizeIntentKey == "" && cur.ApprovedRiskVersion == j.ApprovedRiskVersion
 	}, func(cur *publishJob) {
 		cur.machineReview = grade

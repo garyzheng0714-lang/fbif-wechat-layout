@@ -92,7 +92,7 @@ func (p *publishPipeline) repairPublishedWechatTrailer(ctx context.Context, jobI
 	if publishWorkersPaused() {
 		return publishJob{}, errPublishWorkersPaused
 	}
-	job, err := p.store.byID(jobID)
+	job, err := p.store.ByID(jobID)
 	if err != nil {
 		return publishJob{}, err
 	}
@@ -122,15 +122,15 @@ func (p *publishPipeline) repairPublishedWechatTrailer(ctx context.Context, jobI
 		write: func(news foodTalksNews) error { return p.writeTrailerRepair(ctx, ft, job, repair, news) },
 	})
 	if err != nil {
-		if latest, loadErr := p.store.byID(job.ID); loadErr == nil {
+		if latest, loadErr := p.store.ByID(job.ID); loadErr == nil {
 			return latest, err
 		}
 		return job, err
 	}
 	if wrote {
-		return p.store.byID(job.ID)
+		return p.store.ByID(job.ID)
 	}
-	updated, swapped, err := p.store.updateIf(job.ID, trailerRepairUnchanged(job), func(current *publishJob) {
+	updated, swapped, err := p.store.UpdateIf(job.ID, trailerRepairUnchanged(job), func(current *publishJob) {
 		repair.apply(current, news.Content)
 	})
 	if err != nil {
@@ -210,7 +210,7 @@ func (p *publishPipeline) prepareTrailerRepair(ctx context.Context, job publishJ
 func (p *publishPipeline) writeTrailerRepair(ctx context.Context, ft foodTalksAPI, job publishJob, repair trailerRepair, news foodTalksNews) error {
 	siteHash := publishRenderOutputHash(news.Content)
 	intentKey := fmt.Sprintf("foodtalks-trailer-repair:job-%d:%s", job.ID, siteHash)
-	_, swapped, err := p.store.updateIf(job.ID, trailerRepairUnchanged(job), func(current *publishJob) {
+	_, swapped, err := p.store.UpdateIf(job.ID, trailerRepairUnchanged(job), func(current *publishJob) {
 		current.TrailerRepairState = trailerRepairUpdating
 		current.TrailerRepairIntentKey = intentKey
 		current.TrailerRepairIntentAt = pipelineNow(p).Format(time.RFC3339Nano)
@@ -259,7 +259,7 @@ func monitorTrailerRepairJob(status *publishMonitoringStatus, _ *publishJobWatch
 
 func (p *publishPipeline) repairPublishedWechatTrailerLeaks(ctx context.Context, jobID int64) (wechatTrailerRepairReport, error) {
 	report := wechatTrailerRepairReport{}
-	jobs, err := p.store.all()
+	jobs, err := p.store.All()
 	if err != nil {
 		return report, err
 	}

@@ -15,6 +15,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/feishu"
+	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 const (
@@ -36,7 +40,7 @@ type flashCardActionValue struct {
 // site 是发到哪（FoodTalks 测试站 / FoodTalks），卡上的标题、确认框、状态都照它说。
 func buildFlashCard(job flashJob, now time.Time, site string) map[string]any {
 	card := composeFlashCard(job, false, site, false)
-	if feishuCardElementCount(card) > feishuCardElementLimit {
+	if feishucard.ElementCount(card) > feishucard.ElementLimit {
 		card = composeFlashCard(job, false, site, true)
 	}
 	return card
@@ -61,27 +65,27 @@ func composeFlashCard(job flashJob, editing bool, site string, compact bool) map
 	case draft == nil:
 		title := "#" + strconv.FormatInt(job.ID, 10)
 		if job.Source != nil {
-			title += " " + reviewCardSafeText(job.Source.Article.Title, 80)
+			title += " " + feishucard.SafeText(job.Source.Article.Title, 80)
 		}
 		md("**" + title + "**")
 	case editing:
 		elements = append(elements, flashEditForm(job, site))
 	default:
-		md("**" + reviewCardSafeText(draft.Title, 100) + "**")
+		md("**" + feishucard.SafeText(draft.Title, 100) + "**")
 		for _, p := range draft.Body {
 			plain(p)
 		}
 		src := draft.Source
-		line := "来源：" + reviewCardSafeOrDash(src.Name, 40)
+		line := "来源：" + feishucard.SafeOrDash(src.Name, 40)
 		if src.Title != "" {
-			label := "《" + reviewCardSafeText(src.Title, 80) + "》"
-			if link := reviewCardSafeURL(src.URL); link != "" {
+			label := "《" + feishucard.SafeText(src.Title, 80) + "》"
+			if link := feishucard.SafeURL(src.URL); link != "" {
 				label = "[" + label + "](" + link + ")"
 			}
 			line += " " + label
 		}
 		if src.PublishedAt != "" {
-			line += " " + reviewCardSafeText(src.PublishedAt, 20)
+			line += " " + feishucard.SafeText(src.PublishedAt, 20)
 		}
 		grey(line)
 	}
@@ -97,17 +101,17 @@ func composeFlashCard(job flashJob, editing bool, site string, compact bool) map
 			if len(c.Avoid) > 0 {
 				md("**规范里不推荐的说法**\n" + flashCardList(c.Avoid))
 			}
-			if c.Risk.Level != publishRiskPass {
-				shown, folded := riskCardSplit(c.Risk.Items)
+			if c.Risk.Level != riskcheck.LevelPass {
+				shown, folded := feishucard.RiskSplit(c.Risk.Items)
 				md(flashCardRisk(c.Risk, shown))
-				if fold := riskCardFold(folded); fold != nil {
+				if fold := feishucard.RiskFold(folded); fold != nil {
 					elements = append(elements, fold)
 				}
 			}
 		}
 	}
 	if job.SpecNote != "" {
-		grey(reviewCardSafeText(job.SpecNote, 160))
+		grey(feishucard.SafeText(job.SpecNote, 160))
 	}
 	if job.AutoIntake && job.Stage == flashStageAwaitingReview && job.MachineReview == reviewHold {
 		plain("等人看：" + job.MachineReviewReason)
@@ -133,47 +137,47 @@ func composeFlashCard(job flashJob, editing bool, site string, compact bool) map
 	if job.Version > 1 {
 		subtitle += " 第 " + strconv.Itoa(job.Version) + " 版"
 	}
-	return feishuCard(feishuCardHeader("wathet", site+" 快讯", subtitle), map[string]any{"elements": elements})
+	return feishucard.Card(feishucard.Header("wathet", site+" 快讯", subtitle), map[string]any{"elements": elements})
 }
 
 func flashCardList(items []string) string {
 	lines := make([]string, 0, len(items))
 	for _, item := range items {
-		lines = append(lines, "- "+reviewCardSafeText(item, 200))
+		lines = append(lines, "- "+feishucard.SafeText(item, 200))
 	}
 	return strings.Join(lines, "\n")
 }
 
-// flashCardRisk 风险一行结论，加上首屏那几条已证实的；其余折叠在下面（riskCardFold，红线 35）。
-func flashCardRisk(r publishRiskAssessment, shown []publishRiskItem) string {
-	head := "**风险检查** " + publishRiskLevelLabel(r.Level)
+// flashCardRisk 风险一行结论，加上首屏那几条已证实的；其余折叠在下面（feishucard.RiskFold，红线 35）。
+func flashCardRisk(r riskcheck.Assessment, shown []riskcheck.Item) string {
+	head := "**风险检查** " + riskcheck.LevelLabel(r.Level)
 	if r.Headline != "" {
-		head += "：" + reviewCardSafeText(r.Headline, 100)
+		head += "：" + feishucard.SafeText(r.Headline, 100)
 	}
 	for _, item := range shown {
-		head += "\n- " + riskCardItemLine(item)
+		head += "\n- " + feishucard.RiskItemLine(item)
 	}
 	return head
 }
 
 func flashCardStatus(job flashJob, site string) string {
-	who := cardActor(job.ReviewedBy)
+	who := feishucard.Actor(job.ReviewedBy)
 	switch job.Stage {
 	case flashStageWriting, flashStageQueued:
 		return "<font color='grey'>写稿中</font>"
 	case flashStageChecking:
-		if feishuOpenIDSafe(job.PublishAfterCheck) {
+		if feishu.OpenIDSafe(job.PublishAfterCheck) {
 			return "<font color='grey'><at id=" + job.PublishAfterCheck + "></at> 改好了，检查完就发</font>"
 		}
 		return "<font color='grey'>改过了，正在重新检查</font>"
 	case flashStagePublishing:
-		return cardPublishingStatus(who, site)
+		return feishucard.PublishingStatus(who, site)
 	case flashStagePublished:
 		lead := who + "发布了"
 		if job.AutoPublished {
 			lead = "已自动发布"
 		}
-		return cardPublishedStatus(lead, site, job.FlashURL)
+		return feishucard.PublishedStatus(lead, site, job.FlashURL)
 	case flashStageUnpublishing:
 		return "正在下线"
 	case flashStageOffline:
@@ -184,15 +188,15 @@ func flashCardStatus(job flashJob, site string) string {
 		}
 		return "<font color='grey'>" + who + "选了不发</font>"
 	case flashStageSkipped:
-		return "<font color='grey'>不写：" + reviewCardSafeText(job.SkipReason, 120) + "</font>"
+		return "<font color='grey'>不写：" + feishucard.SafeText(job.SkipReason, 120) + "</font>"
 	case flashStageFailed:
-		return "<font color='red'>没发成：" + reviewCardSafeText(job.Error, 160) + "</font>"
+		return "<font color='red'>没发成：" + feishucard.SafeText(job.Error, 160) + "</font>"
 	}
 	return ""
 }
 
 func flashCardButton(label, kind, action string, job flashJob) map[string]any {
-	return feishuCardButton(label, kind, "small", map[string]any{"action": action, "flash_id": job.ID, "version": job.Version})
+	return feishucard.Button(label, kind, "small", map[string]any{"action": action, "flash_id": job.ID, "version": job.Version})
 }
 
 func flashCardButtons(job flashJob, site string) map[string]any {
@@ -209,18 +213,18 @@ func flashCardButtons(job flashJob, site string) map[string]any {
 			buttons = append(buttons, flashCardButton("不发", "default", flashCardActionReject, job))
 		}
 		buttons = append(buttons, flashCardButton("修改", "text", flashCardActionEdit, job))
-		return feishuInlineButtons(buttons...)
+		return feishucard.InlineButtons(buttons...)
 	case flashStagePublished:
 		if job.AutoPublished {
 			b := flashCardButton("下线", "danger", flashCardActionUnpublish, job)
-			b["confirm"] = map[string]any{"title": feishuPlainText("下线这条快讯？"), "text": feishuPlainText("下线后快讯将从网站隐藏。")}
+			b["confirm"] = map[string]any{"title": feishucard.PlainText("下线这条快讯？"), "text": feishucard.PlainText("下线后快讯将从网站隐藏。")}
 			return opsReasonForm(job.ID, b, true)
 		}
 	case flashStageFailed:
 		if job.AutoPublished {
 			return nil
 		}
-		return feishuInlineButtons(flashCardButton("不发", "default", flashCardActionReject, job))
+		return feishucard.InlineButtons(flashCardButton("不发", "default", flashCardActionReject, job))
 	}
 	return nil
 }
@@ -229,8 +233,8 @@ func flashCardButtons(job flashJob, site string) map[string]any {
 func flashCardPublishButton(label, action string, job flashJob, site string) map[string]any {
 	b := flashCardButton(label, "primary_filled", action, job)
 	b["confirm"] = map[string]any{
-		"title": feishuPlainText("发布这条快讯？"),
-		"text":  feishuPlainText("会公开在 " + site + " 上。"),
+		"title": feishucard.PlainText("发布这条快讯？"),
+		"text":  feishucard.PlainText("会公开在 " + site + " 上。"),
 	}
 	return b
 }
@@ -239,12 +243,12 @@ func flashCardPublishButton(label, action string, job flashJob, site string) map
 func flashEditForm(job flashJob, site string) map[string]any {
 	title := map[string]any{
 		"tag": "input", "name": "flash_title", "width": "fill", "required": true,
-		"label": feishuPlainText("标题"), "label_position": "top",
+		"label": feishucard.PlainText("标题"), "label_position": "top",
 		"default_value": job.Draft.Title, "max_length": 100,
 	}
 	body := map[string]any{
 		"tag": "input", "name": "flash_body", "width": "fill", "required": true, "input_type": "multiline_text",
-		"label": feishuPlainText("正文，一行一段"), "label_position": "top",
+		"label": feishucard.PlainText("正文，一行一段"), "label_position": "top",
 		"default_value": strings.Join(job.Draft.Body, "\n"), "max_length": 1000,
 		"rows": 8, "auto_resize": true, "max_rows": 16,
 	}
@@ -255,7 +259,7 @@ func flashEditForm(job flashJob, site string) map[string]any {
 	cancel["name"] = fmt.Sprintf("flash_cancel_%d", job.ID)
 	return map[string]any{
 		"tag": "form", "name": fmt.Sprintf("flash_form_%d", job.ID),
-		"elements": []any{title, body, feishuInlineButtons(save, cancel)},
+		"elements": []any{title, body, feishucard.InlineButtons(save, cancel)},
 	}
 }
 
@@ -270,7 +274,7 @@ func (p *flashPipeline) cardAction(ev cardEvent, may cardPermission) (reviewCard
 	if id <= 0 {
 		return reviewCardOutcome{toastType: "error", toastContent: "按钮数据不完整，找不到是哪条快讯"}, true
 	}
-	saved, readErr := p.store.byID(id)
+	saved, readErr := p.store.ByID(id)
 	if readErr != nil || !may(ev, cardTarget{site: saved.siteKey(), sentTo: saved.CardChatID}) {
 		return reviewCardOutcome{toastType: "error", toastContent: "你没有快讯审核权限：请在快讯审核群里操作，或联系管理员把你加进审核人名单"}, true
 	}
@@ -291,7 +295,7 @@ func (p *flashPipeline) cardAction(ev cardEvent, may cardPermission) (reviewCard
 		job, err = p.reject(id, value.Version, operatorOpenID, reason)
 		ok = "不发了"
 	case flashCardActionEdit:
-		job, err = p.store.byID(id)
+		job, err = p.store.ByID(id)
 		if err == nil && (job.Stage != flashStageAwaitingReview || job.Version != value.Version || job.Draft == nil) {
 			return reviewCardOutcome{toastType: "info", toastContent: "卡片不是最新的", card: p.card(job)}, true
 		}
@@ -299,7 +303,7 @@ func (p *flashPipeline) cardAction(ev cardEvent, may cardPermission) (reviewCard
 			return reviewCardOutcome{toastType: "info", toastContent: "改好后点改好并发布", card: buildFlashEditCard(job, job.siteName())}, true
 		}
 	case flashCardActionCancel:
-		job, err = p.store.byID(id)
+		job, err = p.store.ByID(id)
 		ok = "没改"
 	case flashCardActionSave:
 		title, _ := formValue["flash_title"].(string)

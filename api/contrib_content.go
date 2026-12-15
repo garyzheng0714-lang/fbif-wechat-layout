@@ -584,7 +584,7 @@ func contribLayoutRuns(runs []contribRun) []Run {
 }
 
 // plainText 正文的纯文字，只给缺稿判断和摘要兜底用；表格一行一行，格子之间用竖线隔开。
-// 送风险检查的不是它，是排好的成品经 riskBodyText 摊开的字（合并格子、链接网址都在）。
+// 送风险检查的不是它，是排好的成品经 riskcheck.BodyText 摊开的字（合并格子、链接网址都在）。
 func (c contribContent) plainText() string { return c.text(true) }
 
 // summaryText 自动摘要取字的来源：和 plainText 一样，只是跳过图片、视频下面的说明（cap 块），

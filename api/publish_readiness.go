@@ -139,7 +139,7 @@ func currentPublishReadiness(p *publishPipeline) publishReadinessStatus {
 		out.GeneratedFiles = currentGeneratedArtifactsStatus(p.publicDir)
 	}
 	if out.StoreValid {
-		_, storeErr := p.store.all()
+		_, storeErr := p.store.All()
 		out.StoreValid = storeErr == nil
 	}
 	baseURL, frontURL, adminURL := foodTalksBaseURL(), foodTalksFrontURLSetting(), foodTalksAdminArticleURL()

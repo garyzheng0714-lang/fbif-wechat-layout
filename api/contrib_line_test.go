@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -65,13 +66,9 @@ func TestContribLinesSiteClientsIsolated(t *testing.T) {
 // 投稿取 FoodTalks 客户端只在 contrib_line.go 的 siteClient，流水线只经 p.site；投稿任务不进文章任务库，
 // 文章那边的外发、自动公开、首页轮播图、每周手改清单从结构上碰不到。
 func TestContribSiteClientOnlyThroughLine(t *testing.T) {
-	files, err := filepath.Glob("contrib_*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
 	banned := regexp.MustCompile(`foodTalksClientForSite\(|newFoodTalksClientFromEnv\(|\.client\(foodTalks|\.lineClient\(|foodTalksSiteMain|foodTalksSiteTest|\bfoodTalks(Main|Test)\b|p\.siteAPI\(|mainSiteAPI|testFoodTalks|publishJobStore|p\.store\.create|externalDistribution`)
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") || f == "contrib_line.go" {
+	for _, f := range moduleGoSourcesMatching(t, "contrib_*.go") {
+		if path.Base(f) == "contrib_line.go" {
 			continue
 		}
 		src, err := os.ReadFile(f)
@@ -82,9 +79,10 @@ func TestContribSiteClientOnlyThroughLine(t *testing.T) {
 			t.Errorf("%s 用到了 %s：投稿取 FoodTalks 客户端只走 contribLine.siteClient", f, m)
 		}
 	}
-	src, _ := os.ReadFile("contrib_pipeline.go")
-	if n := bytes.Count(src, []byte("site:")); n != 1 || !regexp.MustCompile(`site:\s+line\.siteClient\(sites\),`).Match(src) {
-		t.Fatal("流水线的站点客户端只能是这条线的 siteClient")
+	for _, src := range readModuleGoSource(t, "contrib_pipeline.go") {
+		if n := bytes.Count(src, []byte("site:")); n != 1 || !regexp.MustCompile(`site:\s+line\.siteClient\(sites\),`).Match(src) {
+			t.Fatal("流水线的站点客户端只能是这条线的 siteClient")
+		}
 	}
 }
 
@@ -100,7 +98,7 @@ func TestContribLinesInstallOnlyWithOwnVars(t *testing.T) {
 		lines := installContribLines(&publishPipeline{}, filepath.Join(t.TempDir(), "publish-jobs.json"))
 		var names []string
 		for _, cp := range lines {
-			t.Cleanup(cp.stop)
+			t.Cleanup(cp.Stop)
 			names = append(names, cp.line.name)
 		}
 		return names
@@ -137,11 +135,11 @@ func TestContribLinesInstallOnlyWithOwnVars(t *testing.T) {
 	dir := t.TempDir()
 	lines := installContribLines(&publishPipeline{}, filepath.Join(dir, "publish-jobs.json"))
 	for _, cp := range lines {
-		t.Cleanup(cp.stop)
+		t.Cleanup(cp.Stop)
 	}
 	test, prod := lines.byName("test"), lines.byName("prod")
-	if test.store.path == prod.store.path || filepath.Base(test.store.path) != "contrib-jobs.json" || filepath.Base(prod.store.path) != "contrib-prod-jobs.json" {
-		t.Fatalf("两条线各一个任务库：%s / %s", test.store.path, prod.store.path)
+	if test.store.Path == prod.store.Path || filepath.Base(test.store.Path) != "contrib-jobs.json" || filepath.Base(prod.store.Path) != "contrib-prod-jobs.json" {
+		t.Fatalf("两条线各一个任务库：%s / %s", test.store.Path, prod.store.Path)
 	}
 	if test.line.listenAddr != "127.0.0.1:9011" || prod.line.listenAddr != "127.0.0.1:9012" ||
 		test.store.callbackURL != "http://127.0.0.1:18230/internal/contrib/status" || prod.store.callbackURL != "http://127.0.0.1:18232/internal/contrib/status" {
@@ -208,7 +206,7 @@ func TestContribProdLineSubmitToPublish(t *testing.T) {
 	if job.ArticleURL != siteFrontURL()+"/news/1" {
 		t.Fatalf("文章链接要是正式站：%s", job.ArticleURL)
 	}
-	if testJobs, _ := testEnv.p.store.list(); len(testJobs) != 0 || len(testEnv.site.snapshot()) != 0 {
+	if testJobs, _ := testEnv.p.store.List(); len(testJobs) != 0 || len(testEnv.site.snapshot()) != 0 {
 		t.Fatal("正式线的稿不该进测试线")
 	}
 }
@@ -291,7 +289,7 @@ func TestContribPreviewRouteByLine(t *testing.T) {
 		job, _, _ := env.p.submit(env.sub(t, 1, ""))
 		waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
 		// 不走官方预览，回落本地预览页（只看签名认不认）
-		if _, err := env.p.store.update(job.ID, func(j *contribJob) { j.NewsID = 0 }); err != nil {
+		if _, err := env.p.store.Update(job.ID, func(j *contribJob) { j.NewsID = 0 }); err != nil {
 			t.Fatal(err)
 		}
 	}

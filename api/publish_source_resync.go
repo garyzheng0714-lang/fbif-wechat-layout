@@ -17,6 +17,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 const (
@@ -66,7 +69,7 @@ func publishUpdateLatestCardVersion(job publishJob) string {
 func publishUpdateLatestVersionMatches(expected string, job publishJob) bool {
 	expected = strings.TrimSpace(expected)
 	want := publishUpdateLatestCardVersion(job)
-	return expected != "" && cardTokenMatches(expected, want)
+	return expected != "" && feishucard.TokenMatches(expected, want)
 }
 
 func validPublishedSourceResyncApproval(job publishJob) bool {
@@ -78,7 +81,7 @@ func validPublishedSourceResyncApproval(job publishJob) bool {
 		return false
 	}
 	want := publishReviewCardVersion(job)
-	return cardTokenMatches(want, job.SourceResyncApprovedVersion)
+	return feishucard.TokenMatches(want, job.SourceResyncApprovedVersion)
 }
 
 func sourceResyncEligibility(job publishJob) error {
@@ -147,10 +150,10 @@ func (p *publishPipeline) handleUpdateLatestCardAction(job publishJob, actor, ve
 
 func (p *publishPipeline) requestSourceResync(jobID int64, actor, expectedVersion string) (publishJob, error) {
 	if publishWorkersPaused() {
-		job, _ := p.store.byID(jobID)
+		job, _ := p.store.ByID(jobID)
 		return job, errPublishWorkersPaused
 	}
-	job, err := p.store.byID(jobID)
+	job, err := p.store.ByID(jobID)
 	if err != nil {
 		return publishJob{}, err
 	}
@@ -164,7 +167,7 @@ func (p *publishPipeline) requestSourceResync(jobID int64, actor, expectedVersio
 		return job, errors.New("卡片已过期，请使用最新卡片")
 	}
 	requestedAt := pipelineNow(p).Format(time.RFC3339Nano)
-	updated, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
+	updated, swapped, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		return publishUpdateLatestVersionMatches(expectedVersion, current) && sourceResyncEligibility(current) == nil
 	}, func(current *publishJob) {
 		current.SourceResyncState = publishSourceResyncQueued
@@ -184,14 +187,14 @@ func (p *publishPipeline) requestSourceResync(jobID int64, actor, expectedVersio
 		return updated, errors.New("文章状态刚刚变化，请刷新卡片后重试")
 	}
 	p.spawn(func() { p.runSourceResync(jobID) })
-	if latest, loadErr := p.store.byID(jobID); loadErr == nil {
+	if latest, loadErr := p.store.ByID(jobID); loadErr == nil {
 		return latest, nil
 	}
 	return updated, nil
 }
 
 func (p *publishPipeline) runSourceResync(jobID int64) {
-	job, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
+	job, swapped, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		return current.Stage == publishStagePublished && current.SourceResyncState == publishSourceResyncQueued
 	}, func(current *publishJob) {
 		current.SourceResyncState = publishSourceResyncPreparing
@@ -344,7 +347,7 @@ func (p *publishPipeline) mirrorSourceResyncImages(ctx context.Context, rawHTML,
 
 func (p *publishPipeline) updateSourceResync(ctx context.Context, ft foodTalksAPI, job, candidate publishJob, news foodTalksNews) {
 	intentKey := fmt.Sprintf("foodtalks-source-resync:job-%d:%s", job.ID, candidate.ContentHash)
-	claimed, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
+	claimed, swapped, err := p.store.UpdateIf(job.ID, func(current publishJob) bool {
 		return current.Stage == publishStagePublished && current.SourceResyncState == publishSourceResyncPreparing &&
 			current.SourceResyncRequestedAt == job.SourceResyncRequestedAt && current.ContentVersion == job.ContentVersion
 	}, func(current *publishJob) {
@@ -387,7 +390,7 @@ func (p *publishPipeline) updateSourceResync(ctx context.Context, ft foodTalksAP
 func (p *publishPipeline) finishSourceResync(job, candidate publishJob, news foodTalksNews) {
 	now := pipelineNow(p)
 	queued := 0
-	updated, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
+	updated, swapped, err := p.store.UpdateIf(job.ID, func(current publishJob) bool {
 		return current.Stage == publishStagePublished && current.SourceResyncState == publishSourceResyncPreparing &&
 			current.SourceResyncRequestedAt == job.SourceResyncRequestedAt && current.SourceResyncIntentKey == ""
 	}, func(current *publishJob) { queued = applySourceResync(current, candidate, news, now) })
@@ -395,7 +398,7 @@ func (p *publishPipeline) finishSourceResync(job, candidate publishJob, news foo
 		p.sourceResyncSettled(updated, queued)
 		return
 	}
-	if latest, loadErr := p.store.byID(job.ID); loadErr == nil && validPublishedSourceResyncApproval(latest) {
+	if latest, loadErr := p.store.ByID(job.ID); loadErr == nil && validPublishedSourceResyncApproval(latest) {
 		p.schedulePublishNotification(latest.ID)
 		return
 	}
@@ -453,7 +456,7 @@ func (p *publishPipeline) markSourceResyncFailed(job publishJob, cause error) {
 	if waiting {
 		reason = sourceResyncReason(publishAwaitingCredentialMessage(cause))
 	}
-	updated, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
+	updated, swapped, err := p.store.UpdateIf(job.ID, func(current publishJob) bool {
 		return current.Stage == publishStagePublished && current.SourceResyncState == publishSourceResyncPreparing &&
 			current.SourceResyncRequestedAt == job.SourceResyncRequestedAt && current.SourceResyncIntentKey == ""
 	}, func(current *publishJob) {
@@ -475,12 +478,12 @@ func (p *publishPipeline) markSourceResyncFailed(job publishJob, cause error) {
 }
 
 func sourceResyncReason(msg string) string {
-	return truncateRunes(strings.Join(strings.Fields(msg), " "), 500)
+	return plaintext.TruncateRunes(strings.Join(strings.Fields(msg), " "), 500)
 }
 
 // retrySourceResync 更新到最新等到了凭证：照原来那次请求接着做（还是那位审核人点的，过同一道闸）。
 func (p *publishPipeline) retrySourceResync(jobID int64) (publishJob, error) {
-	updated, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
+	updated, swapped, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		return current.Stage == publishStagePublished && current.SourceResyncState == publishSourceResyncFailed &&
 			current.WaitingFoodTalksCredential && sourceResyncEligibility(current) == nil
 	}, func(current *publishJob) {
@@ -505,7 +508,7 @@ func (p *publishPipeline) recoverSourceResync(job publishJob) {
 	case publishSourceResyncQueued:
 		p.spawn(func() { p.runSourceResync(job.ID) })
 	case publishSourceResyncPreparing:
-		reset, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
+		reset, swapped, err := p.store.UpdateIf(job.ID, func(current publishJob) bool {
 			return current.Stage == publishStagePublished && current.SourceResyncState == publishSourceResyncPreparing &&
 				current.SourceResyncIntentKey == ""
 		}, func(current *publishJob) {
@@ -526,8 +529,8 @@ func foodTalksManualContentChanged(liveContent, storedContent, siteContentHash s
 	if strings.TrimSpace(siteContentHash) != "" {
 		return publishRenderOutputHash(liveContent) != siteContentHash
 	}
-	liveText := strings.Join(strings.Fields(htmlToPlainText(liveContent)), " ")
-	storedText := strings.Join(strings.Fields(htmlToPlainText(storedContent)), " ")
+	liveText := strings.Join(strings.Fields(plaintext.HTMLToPlain(liveContent)), " ")
+	storedText := strings.Join(strings.Fields(plaintext.HTMLToPlain(storedContent)), " ")
 	return liveText != storedText || !slices.Equal(extractImgSrcs(liveContent), extractImgSrcs(storedContent))
 }
 
@@ -595,7 +598,7 @@ func registerSourceResyncRoutes(mux *http.ServeMux, p *publishPipeline, auth *au
 		if !ok {
 			return
 		}
-		job, err := p.store.byID(id)
+		job, err := p.store.ByID(id)
 		if err != nil {
 			writeError(w, http.StatusNotFound, err.Error())
 			return
@@ -629,7 +632,7 @@ func monitorSourceResyncJob(status *publishMonitoringStatus, watch *publishJobWa
 	}
 	if job.SourceResyncState == publishSourceResyncFailed {
 		watch.failures = append(watch.failures, publishMonitoringFailure{
-			firstNonEmpty(job.SourceResyncCompletedAt, job.UpdatedAt), !status.waitingCredential(job)})
+			plaintext.FirstNonEmpty(job.SourceResyncCompletedAt, job.UpdatedAt), !status.waitingCredential(job)})
 	}
 	if job.SourceResyncState == publishSourceResyncReconciliationRequired {
 		status.noteReconciliation(now, startedAge)

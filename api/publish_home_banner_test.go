@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/beijing"
 )
 
 // 2026-11-28 正式任务 #410 的公众号链接（FBIF食品饮料创新当天头条）。
@@ -34,7 +36,7 @@ type fakeBannerSite struct {
 func newFakeBannerSite(t *testing.T) *fakeBannerSite {
 	t.Helper()
 	site := &fakeBannerSite{nextID: 5875, sorts: map[int64]int64{}, createOK: true,
-		clock: time.Date(2026, 11, 28, 9, 0, 0, 0, beijing)}
+		clock: time.Date(2026, 11, 28, 9, 0, 0, 0, beijing.Zone)}
 	// 正式首页 2026-11-28 上的 6 张人工图（编号、建的时间照抄）。
 	for i, created := range []string{"2026-11-17 11:04:28", "2026-11-18 09:01:36", "2026-11-19 09:23:04",
 		"2026-11-20 10:49:49", "2026-11-24 09:19:13", "2026-11-25 08:55:02"} {
@@ -134,7 +136,7 @@ func newHomeBannerTestEnv(t *testing.T) *homeBannerTestEnv {
 	env := &homeBannerTestEnv{
 		store: newPublishJobStore(filepath.Join(t.TempDir(), "publish-jobs.json")),
 		site:  newFakeBannerSite(t),
-		now:   time.Date(2026, 11, 28, 8, 50, 0, 0, beijing),
+		now:   time.Date(2026, 11, 28, 8, 50, 0, 0, beijing.Zone),
 	}
 	env.pipeline = &publishPipeline{
 		store:                  env.store,
@@ -172,7 +174,7 @@ func (env *homeBannerTestEnv) seedPublished(t *testing.T, sourceURL string, news
 // markOnPublish 模拟落为已发布的那次写入（三个发布出口都走 markPublishedFollowUps）。
 func (env *homeBannerTestEnv) markOnPublish(t *testing.T, id int64) publishJob {
 	t.Helper()
-	job, err := env.store.update(id, func(j *publishJob) { markPublishedFollowUps(j, env.now) })
+	job, err := env.store.Update(id, func(j *publishJob) { markPublishedFollowUps(j, env.now) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +183,7 @@ func (env *homeBannerTestEnv) markOnPublish(t *testing.T, id int64) publishJob {
 
 func (env *homeBannerTestEnv) job(t *testing.T, id int64) publishJob {
 	t.Helper()
-	job, err := env.store.byID(id)
+	job, err := env.store.ByID(id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +191,7 @@ func (env *homeBannerTestEnv) job(t *testing.T, id int64) publishJob {
 }
 
 func TestHomeBannerOnlyForTodaysFBIFHeadline(t *testing.T) {
-	morning := time.Date(2026, 11, 28, 8, 48, 27, 0, beijing)
+	morning := time.Date(2026, 11, 28, 8, 48, 27, 0, beijing.Zone)
 	cases := []struct {
 		name   string
 		job    publishJob
@@ -309,7 +311,7 @@ func TestHomeBannerManualRequestForEarlierHeadline(t *testing.T) {
 	env := newHomeBannerTestEnv(t)
 	// 上线前就发上去的头条：发布那一刻还没有这项功能，管理员手动补这一篇。
 	job := env.seedPublished(t, homeBannerTestHeadlineURL, 63487, env.now.Add(-2*time.Minute), nil)
-	env.now = time.Date(2026, 11, 29, 0, 20, 0, 0, beijing) // 拖过了零点
+	env.now = time.Date(2026, 11, 29, 0, 20, 0, 0, beijing.Zone) // 拖过了零点
 	got, err := env.pipeline.requestHomeBanner(job.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -343,7 +345,7 @@ func TestHomeBannerFailuresAlertAfterThreeAndGiveUpAtMidnight(t *testing.T) {
 	if hint := status.AlertHints["home_banner_failed:1"]; hint.Meaning == "" || hint.Action == "" {
 		t.Fatalf("告警要写清怎么办：%+v", hint)
 	}
-	env.now = time.Date(2026, 11, 29, 0, 1, 0, 0, beijing)
+	env.now = time.Date(2026, 11, 29, 0, 1, 0, 0, beijing.Zone)
 	env.pipeline.kickHomeBanners()
 	if hb := env.job(t, job.ID).HomeBanner; hb.State != homeBannerFailed || !strings.Contains(hb.Note, "HTTP 502") {
 		t.Fatalf("过了当天应放弃并留原因：%+v", hb)
@@ -360,7 +362,7 @@ func TestHomeBannerSkipsWhenArticleWentOffline(t *testing.T) {
 	env := newHomeBannerTestEnv(t)
 	job := env.seedPublished(t, homeBannerTestHeadlineURL, 63487, env.now.Add(-2*time.Minute), nil)
 	env.markOnPublish(t, job.ID)
-	if _, err := env.store.update(job.ID, func(j *publishJob) { j.Stage = publishStageOffline }); err != nil {
+	if _, err := env.store.Update(job.ID, func(j *publishJob) { j.Stage = publishStageOffline }); err != nil {
 		t.Fatal(err)
 	}
 	env.pipeline.kickHomeBanners()
@@ -374,7 +376,7 @@ func TestHomeBannerMarkedWhenManualCMSPublishAcked(t *testing.T) {
 	env := newPublishTestEnv(t)
 	t.Setenv("FOODTALKS_FRONT_URL", "https://www.foodtalks.cn")
 	job := seedManualCMSJob(t, env, publishStageFailed, 63487, "杨洋推着小车给打工人送可口可乐，这波操作为何刷屏？")
-	if _, err := env.store.update(job.ID, func(j *publishJob) { j.SourceURL = homeBannerTestHeadlineURL }); err != nil {
+	if _, err := env.store.Update(job.ID, func(j *publishJob) { j.SourceURL = homeBannerTestHeadlineURL }); err != nil {
 		t.Fatal(err)
 	}
 	env.ft.mu.Lock()

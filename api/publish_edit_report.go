@@ -21,6 +21,8 @@ import (
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
+
+	"fbif-wechat-layout/api/internal/feishucard"
 )
 
 // 同一类问题至少手改了几篇才列进清单（用户裁定：3 次以上）。
@@ -1027,7 +1029,7 @@ func buildPublishEditReportPost(report publishEditReport) map[string]any {
 		shown := map[int64]bool{}
 		for _, example := range cat.Examples {
 			shown[example.JobID] = true
-			label := fmt.Sprintf("#%d《%s》", example.JobID, reviewCardSafeOrDash(example.Title, 30))
+			label := fmt.Sprintf("#%d《%s》", example.JobID, feishucard.SafeOrDash(example.Title, 30))
 			line := []any{postText("· ", false)}
 			if strings.TrimSpace(example.URL) != "" {
 				line = append(line, postLink(label, example.URL))

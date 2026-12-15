@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"fbif-wechat-layout/api/internal/outbound"
 )
 
 // 非公众号网页直抓拿不到正文时（站点反爬，如和讯的腾讯云 EdgeOne 只回一段写 cookie
@@ -58,7 +60,7 @@ func fetchArticleMarkdownViaJina(ctx context.Context, articleURL string) (title,
 	if resp.StatusCode != http.StatusOK {
 		return "", "", fmt.Errorf("jina reader: HTTP %d", resp.StatusCode)
 	}
-	body, err := readBoundedBody(resp.Body, maxArticlePageBytes)
+	body, err := outbound.ReadBounded(resp.Body, outbound.MaxPageBytes)
 	if err != nil {
 		return "", "", err
 	}

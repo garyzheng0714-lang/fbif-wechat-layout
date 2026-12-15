@@ -26,6 +26,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 // ---- 目录（toc） ----
@@ -282,7 +284,7 @@ func publishSiteLinkSeriesTags(contentHTML, front string, tagIDFor func(name str
 			continue
 		}
 		b.WriteString(contentHTML[last:start])
-		fmt.Fprintf(&b, `<a href="%s" target="_blank" rel="noopener">%s</a>`, escapeHTMLAttr(href), text)
+		fmt.Fprintf(&b, `<a href="%s" target="_blank" rel="noopener">%s</a>`, plaintext.EscapeHTMLAttr(href), text)
 		last = end
 	}
 	if last > 0 {
@@ -308,7 +310,7 @@ func publishSiteLinkSeriesAlbums(contentHTML, front string, tagIDFor func(name s
 			return anchor
 		}
 		href := fmt.Sprintf("%s/news/tag/%d", front, tagID)
-		return m[1] + escapeHTMLAttr(href) + m[3] + m[4] + "</a>"
+		return m[1] + plaintext.EscapeHTMLAttr(href) + m[3] + m[4] + "</a>"
 	})
 }
 

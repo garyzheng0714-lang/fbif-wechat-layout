@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"golang.org/x/net/html"
+
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 type wechatPageOptions struct {
@@ -46,7 +48,9 @@ func parseWechatPage(raw string, opts wechatPageOptions) wechatPage {
 }
 
 // OriginalSourceURL 原文出处：转载功能记的原号原文优先，其次阅读原文。
-func (p wechatPage) OriginalSourceURL() string { return firstNonEmpty(p.RepostURL, p.MsgSourceURL) }
+func (p wechatPage) OriginalSourceURL() string {
+	return plaintext.FirstNonEmpty(p.RepostURL, p.MsgSourceURL)
+}
 
 // CanonicalURL 这篇文章自己的地址：og:url，其次验证页里的目标地址，其次跳转后的地址，最后是请求的地址。
 func (p wechatPage) CanonicalURL(requestURL, finalURL string) string {

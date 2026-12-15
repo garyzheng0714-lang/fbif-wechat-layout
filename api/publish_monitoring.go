@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"sort"
 	"time"
+
+	"fbif-wechat-layout/api/internal/jobline"
 )
 
 const (
@@ -126,23 +128,6 @@ type publishLineFailures struct {
 	Contrib           int
 }
 
-const (
-	// lineAlertAfterFailures 自己重试连着失败几次就找人（2026-12-03 用户定 3 次，不等 24 小时放弃）。
-	lineAlertAfterFailures = 3
-	// lineFailedAlertWindow 落了失败、等人看的，挂在告警里多久。
-	lineFailedAlertWindow = 7 * 24 * time.Hour
-)
-
-// lineNeedsPerson 快讯、投稿「要找人」的同一个口径：落了失败等人看的（7 天内），加上还在自己重试、
-// 已经连着失败 3 次的。告警里多出这一类，叫醒看门狗发卡片，只在变坏那一刻叫一次（publish_monitor_wake.go）。
-func lineNeedsPerson(failed, done bool, failures int, updatedAt string, now time.Time) bool {
-	if failed {
-		updated, err := time.Parse(time.RFC3339, updatedAt)
-		return err == nil && updated.After(now.Add(-lineFailedAlertWindow))
-	}
-	return !done && failures >= lineAlertAfterFailures
-}
-
 // credentialInvalid 来自最近一次 FoodTalks 鉴权结论：它不依赖任务积压，
 // 没有稿件在跑时凭证失效也要立刻告警。
 // lines 是快讯、投稿这几条线里要找人的篇数（各自任务库单独存，由 publishPipeline.monitoringStatus 数好传进来）。
@@ -164,7 +149,7 @@ func currentPublishMonitoring(store *publishJobStore, credentialInvalid bool, li
 		AutoPublish:                opsStatuses(lines, nil, now),
 		ContribFailed:              lines.Contrib,
 	}
-	jobs, err := store.all()
+	jobs, err := store.All()
 	if err != nil {
 		status.StoreValid = false
 		status.Issues = []string{"publish_store_invalid"}
@@ -450,7 +435,7 @@ func contribMonitoringSignals(status *publishMonitoringStatus) []publishMonitori
 
 func spotcheckMonitoringSignals(status *publishMonitoringStatus) []publishMonitoringSignal {
 	return []publishMonitoringSignal{
-		{status.spotcheckFailures >= lineAlertAfterFailures, "spotcheck_failed", publishMonitoringAlert, publishMonitoringHint{"自动发布抽查清单连续三次没有发到网站自动运营群", "查排版工具日志中的抽查清单报错，核对运营群和审核应用的发卡权限，修好后会自动重试"}},
+		{status.spotcheckFailures >= jobline.AlertAfterFailures, "spotcheck_failed", publishMonitoringAlert, publishMonitoringHint{"自动发布抽查清单连续三次没有发到网站自动运营群", "查排版工具日志中的抽查清单报错，核对运营群和审核应用的发卡权限，修好后会自动重试"}},
 	}
 }
 

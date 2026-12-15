@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"fbif-wechat-layout/api/internal/feishucard"
 )
 
 const siteFeedbackURLMaxLength = 1000 // 飞书卡片 input.max_length 上限为 1000
@@ -88,7 +90,7 @@ func siteFeedbackSelectOptions(items []siteFeedbackOption) []any {
 	options := make([]any, 0, len(items))
 	for _, item := range items {
 		options = append(options, map[string]any{
-			"text":  feishuPlainText(item.label),
+			"text":  feishucard.PlainText(item.label),
 			"value": item.code,
 		})
 	}
@@ -123,7 +125,7 @@ func siteFeedbackMissedSubmitName(line string, jobID int64) string {
 func siteFeedbackBasisButton(line string, jobID int64, version string) map[string]any {
 	return map[string]any{
 		"tag":   "button",
-		"text":  feishuPlainText("查看依据"),
+		"text":  feishucard.PlainText("查看依据"),
 		"type":  "default",
 		"size":  "tiny",
 		"width": "default",
@@ -183,7 +185,7 @@ func siteFeedbackCardElements(line string, jobID int64, version string, compact 
 		"type":        "default",
 		"width":       "fill",
 		"required":    true,
-		"placeholder": feishuPlainText("选择对这篇的判断"),
+		"placeholder": feishucard.PlainText("选择对这篇的判断"),
 		"options":     siteFeedbackSelectOptions(opts),
 	}
 	note := map[string]any{
@@ -192,13 +194,13 @@ func siteFeedbackCardElements(line string, jobID int64, version string, compact 
 		"width":       "fill",
 		"required":    false,
 		"max_length":  siteFeedbackNoteMaxRunes,
-		"placeholder": feishuPlainText("选填一句理由，最多 300 字"),
+		"placeholder": feishucard.PlainText("选填一句理由，最多 300 字"),
 	}
 	submit := map[string]any{
 		"tag":              "button",
 		"name":             siteFeedbackSubmitName(line, jobID),
 		"form_action_type": "submit",
-		"text":             feishuPlainText("提交反馈"),
+		"text":             feishucard.PlainText("提交反馈"),
 		"type":             "default",
 		"size":             "small",
 		"width":            "default",
@@ -254,7 +256,7 @@ func siteFeedbackMissedElements(line string, jobID int64, version string) []any 
 		"width":       "fill",
 		"required":    true,
 		"max_length":  siteFeedbackURLMaxLength,
-		"placeholder": feishuPlainText("粘贴漏选文章链接"),
+		"placeholder": feishucard.PlainText("粘贴漏选文章链接"),
 	}
 	kindSelect := map[string]any{
 		"tag":         "select_static",
@@ -262,7 +264,7 @@ func siteFeedbackMissedElements(line string, jobID int64, version string) []any 
 		"type":        "default",
 		"width":       "fill",
 		"required":    true,
-		"placeholder": feishuPlainText("选择适合类型"),
+		"placeholder": feishucard.PlainText("选择适合类型"),
 		"options":     siteFeedbackSelectOptions(siteFeedbackMissedCardOptions),
 	}
 	noteInput := map[string]any{
@@ -271,13 +273,13 @@ func siteFeedbackMissedElements(line string, jobID int64, version string) []any 
 		"width":       "fill",
 		"required":    false,
 		"max_length":  siteFeedbackNoteMaxRunes,
-		"placeholder": feishuPlainText("补充说明（选填，最多 300 字）"),
+		"placeholder": feishucard.PlainText("补充说明（选填，最多 300 字）"),
 	}
 	submit := map[string]any{
 		"tag":              "button",
 		"name":             siteFeedbackMissedSubmitName(line, jobID),
 		"form_action_type": "submit",
-		"text":             feishuPlainText("提交补报"),
+		"text":             feishucard.PlainText("提交补报"),
 		"type":             "default",
 		"size":             "small",
 		"width":            "default",

@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/beijing"
 )
 
 type dupSearchStub struct {
@@ -95,7 +97,7 @@ func TestPublishChecksLargeNewsDetail(t *testing.T) {
 			if _, err := env.pipeline.reviewWithRiskVersion(t.Context(), job.ID, publishReviewApprove, "", ""); err != nil {
 				t.Fatal(err)
 			}
-			failed, err := env.store.byID(job.ID)
+			failed, err := env.store.ByID(job.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -112,7 +114,7 @@ func TestPublishChecksLargeNewsDetail(t *testing.T) {
 			if _, err := env.pipeline.retry(job.ID); err != nil {
 				t.Fatal(err)
 			}
-			got, err := env.store.byID(job.ID)
+			got, err := env.store.ByID(job.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -176,7 +178,7 @@ func TestSendReviewPendingNotificationPersistsDuplicateFlag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	job, err = store.update(job.ID, func(current *publishJob) {
+	job, err = store.Update(job.ID, func(current *publishJob) {
 		current.Stage = publishStageAwaitingReview
 		current.Title = "喜茶海外走红，大家都误解了“拙趣”"
 		current.FoodTalksNewsID = 62760
@@ -202,7 +204,7 @@ func TestSendReviewPendingNotificationPersistsDuplicateFlag(t *testing.T) {
 	if err := p.sendReviewPendingNotification(context.Background(), job); err != nil {
 		t.Fatalf("send: %v", err)
 	}
-	stored, err := store.byID(job.ID)
+	stored, err := store.ByID(job.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +228,7 @@ func TestSameTitleJobsPublicizeOneAtATime(t *testing.T) {
 	if err != nil || second.ID == first.ID {
 		t.Fatalf("第二篇应另建一单：%v", err)
 	}
-	if _, err := env.store.update(second.ID, func(j *publishJob) { j.FoodTalksNewsID = 7241 }); err != nil {
+	if _, err := env.store.Update(second.ID, func(j *publishJob) { j.FoodTalksNewsID = 7241 }); err != nil {
 		t.Fatal(err)
 	}
 	env.ft.mu.Lock()
@@ -280,7 +282,7 @@ func TestStagingClosesRecentSiteDuplicate(t *testing.T) {
 	env.ft.mu.Lock()
 	env.ft.searchRecords = []foodTalksNewsListItem{{
 		ID: 88002, Title: "测试标题", PublishStatus: foodTalksPublishStatusPublished, SourceName: "手工后台",
-		PublishTime: time.Now().In(beijing).Add(-48 * time.Hour).Format("2006-01-02 15:04:05"),
+		PublishTime: time.Now().In(beijing.Zone).Add(-48 * time.Hour).Format("2006-01-02 15:04:05"),
 	}}
 	env.ft.mu.Unlock()
 
@@ -288,7 +290,7 @@ func TestStagingClosesRecentSiteDuplicate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageSupersededDuplicate || got.SiteDuplicateNewsID != 88002 {
 		t.Fatalf("近期同题已发布稿应自动关成重复终止，实际 stage=%s dup=%d error=%q", got.Stage, got.SiteDuplicateNewsID, got.Error)
 	}
@@ -306,7 +308,7 @@ func TestStagingClosesRecentSiteDuplicate(t *testing.T) {
 // 同名稿发布超过 30 天、或发布时间读不出，可能是隔了很久的同题新文：照旧进审核，由人定。
 func TestStagingKeepsOlderSiteDuplicateForReview(t *testing.T) {
 	for name, publishTime := range map[string]string{
-		"40 天前": time.Now().In(beijing).Add(-40 * 24 * time.Hour).Format("2006-01-02 15:04:05"),
+		"40 天前": time.Now().In(beijing.Zone).Add(-40 * 24 * time.Hour).Format("2006-01-02 15:04:05"),
 		"时间读不出": "",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -320,7 +322,7 @@ func TestStagingKeepsOlderSiteDuplicateForReview(t *testing.T) {
 			if err != nil {
 				t.Fatalf("submit: %v", err)
 			}
-			got, _ := env.store.byID(job.ID)
+			got, _ := env.store.ByID(job.ID)
 			if got.Stage != publishStageAwaitingReview {
 				t.Fatalf("应照旧进审核，实际 stage=%s error=%q", got.Stage, got.Error)
 			}

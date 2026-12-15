@@ -25,6 +25,8 @@ import (
 	"time"
 
 	xdraw "golang.org/x/image/draw"
+
+	"fbif-wechat-layout/api/internal/outbound"
 )
 
 // externalCoverUpscaleMax 自动放大的上限：超过就会明显发糊，交给人换图。
@@ -137,7 +139,7 @@ func (p *publishPipeline) storeExternalMedia(ctx context.Context, name, mime str
 	if err != nil {
 		return "", fmt.Errorf("图片转存失败：%w", err)
 	}
-	stored = publicMediaURL(strings.TrimSpace(stored))
+	stored = outbound.PublicMediaURL(strings.TrimSpace(stored))
 	if stored == "" {
 		return "", errors.New("图片转存失败，请重试")
 	}

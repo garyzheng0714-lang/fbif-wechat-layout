@@ -16,6 +16,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/feishu"
 )
 
 // layoutFeishuAppName 飞书里搜得到的应用名，说明书和 feishu_not_shared 的改法里都用它。
@@ -44,8 +46,8 @@ func newLayoutFeishuFromEnv(auth *authService) *layoutFeishu {
 	if auth == nil || auth.config.FeishuAppID == "" || auth.config.FeishuSecret == "" {
 		return nil
 	}
-	app := newFeishuTenantClient(auth.config.FeishuAppID, auth.config.FeishuSecret, layoutFeishuTokenTTL)
-	feishu := newLayoutFeishu(app.tenantAccessToken, auth.prepareFeishuDocumentExport)
+	app := feishu.NewClient(auth.config.FeishuAppID, auth.config.FeishuSecret, layoutFeishuTokenTTL)
+	feishu := newLayoutFeishu(app.TenantAccessToken, auth.prepareFeishuDocumentExport)
 	feishu.jobs.startGC(time.Minute)
 	return feishu
 }

@@ -13,6 +13,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/feishu"
+	"fbif-wechat-layout/api/internal/outbound"
 )
 
 var errFeishuInvalidDocument = errors.New("invalid Feishu document")
@@ -227,7 +230,7 @@ func newHTTPFeishuProvider(client *http.Client) *httpFeishuProvider {
 	}
 	return &httpFeishuProvider{
 		client:              client,
-		apiBaseURL:          feishuBaseURL,
+		apiBaseURL:          feishu.BaseURL,
 		exportPollAttempts:  30,
 		exportPollInterval:  250 * time.Millisecond,
 		exportStatusTimeout: 8 * time.Second,
@@ -285,7 +288,7 @@ func (p *httpFeishuProvider) doJSONMode(ctx context.Context, method, endpoint, a
 		return fmt.Errorf("feishu API request failed: %w", err)
 	}
 	defer resp.Body.Close()
-	responseBody, err := readBoundedBody(resp.Body, 4<<20)
+	responseBody, err := outbound.ReadBounded(resp.Body, 4<<20)
 	if err != nil {
 		return fmt.Errorf("feishu API response too large: %w", err)
 	}
@@ -391,7 +394,7 @@ func (p *httpFeishuProvider) SearchDocuments(ctx context.Context, accessToken, q
 	if limit > 20 {
 		limit = 20
 	}
-	var response feishuEnvelope[struct {
+	var response feishu.Envelope[struct {
 		DocsEntities []struct {
 			Token      string `json:"docs_token"`
 			Type       string `json:"docs_type"`
@@ -452,7 +455,7 @@ func parseFeishuTimestamp(raw string) time.Time {
 }
 
 func (p *httpFeishuProvider) resolveWikiDocument(ctx context.Context, accessToken string, ref feishuDocumentRef) (feishuDocumentRef, error) {
-	var response feishuEnvelope[struct {
+	var response feishu.Envelope[struct {
 		Node struct {
 			ObjToken string `json:"obj_token"`
 			ObjType  string `json:"obj_type"`
@@ -523,7 +526,7 @@ func (p *httpFeishuProvider) ExportDocument(ctx context.Context, accessToken str
 	}
 	metrics.ResolveDuration = time.Since(resolveStarted)
 	reportFeishuExportProgress(ctx, "resolve", 1, 1, "document")
-	var createResponse feishuEnvelope[struct {
+	var createResponse feishu.Envelope[struct {
 		Ticket string `json:"ticket"`
 	}]
 	phaseStarted := time.Now()
@@ -571,7 +574,7 @@ func (p *httpFeishuProvider) ExportDocument(ctx context.Context, accessToken str
 				}
 			}
 		}
-		var statusResponse feishuEnvelope[struct {
+		var statusResponse feishu.Envelope[struct {
 			Result struct {
 				FileName    string `json:"file_name"`
 				FileToken   string `json:"file_token"`
@@ -692,7 +695,7 @@ func readBoundedBodyWithProgress(
 	report func(done int64),
 ) ([]byte, error) {
 	if maxBytes < 0 {
-		return nil, errOutboundResponseTooLarge
+		return nil, outbound.ErrResponseTooLarge
 	}
 	limited := &io.LimitedReader{R: body, N: maxBytes + 1}
 	var out bytes.Buffer
@@ -709,7 +712,7 @@ func readBoundedBodyWithProgress(
 			}
 			done += int64(read)
 			if done > maxBytes {
-				return nil, errOutboundResponseTooLarge
+				return nil, outbound.ErrResponseTooLarge
 			}
 			if report != nil {
 				report(done)

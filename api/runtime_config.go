@@ -7,11 +7,8 @@ package main
 // 同一个变量两处读法本来就不一样的（WECHAT_UPLOAD_ENDPOINT、LIBREOFFICE_URL/TOKEN），照旧各读各的，函数名上写明。
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 )
 
@@ -126,55 +123,14 @@ const (
 	flashSpecDocEnv               = "FLASH_SPEC_DOC"
 )
 
-// defaultFeishuNotificationApp 审核应用（FEISHU_APP_ID、FEISHU_APP_SECRET）：没配 FEISHU_NOTIFICATION_APPS_JSON 时
-// 审核卡用它；P0 监控私聊和卡片回调长连接一直用它。缺一项回 false。
-func defaultFeishuNotificationApp() (feishuNotificationApp, bool) {
-	appID := strings.TrimSpace(os.Getenv("FEISHU_APP_ID"))
-	appSecret := strings.TrimSpace(os.Getenv("FEISHU_APP_SECRET"))
-	if appID == "" || appSecret == "" {
-		return feishuNotificationApp{}, false
-	}
-	return feishuNotificationApp{ID: "default", Name: "FBIF文章排版工具", AppID: appID, AppSecret: appSecret}, true
+// feishuReviewAppSetting 审核应用（FEISHU_APP_ID、FEISHU_APP_SECRET），去空白。
+func feishuReviewAppSetting() (appID, appSecret string) {
+	return strings.TrimSpace(os.Getenv("FEISHU_APP_ID")), strings.TrimSpace(os.Getenv("FEISHU_APP_SECRET"))
 }
 
-// notificationAppsFromEnvironment 审核卡可选的飞书应用（FEISHU_NOTIFICATION_APPS_JSON）；没配就只有默认审核应用。
-func notificationAppsFromEnvironment() ([]feishuNotificationApp, error) {
-	raw := strings.TrimSpace(os.Getenv(publishNotificationAppsEnv))
-	if raw == "" {
-		if app, ok := defaultFeishuNotificationApp(); ok {
-			return []feishuNotificationApp{app}, nil
-		}
-		return []feishuNotificationApp{}, nil
-	}
-	var input []struct {
-		ID        string `json:"id"`
-		Name      string `json:"name"`
-		AppID     string `json:"app_id"`
-		AppSecret string `json:"app_secret"`
-	}
-	if err := json.Unmarshal([]byte(raw), &input); err != nil {
-		return nil, errors.New("FEISHU_NOTIFICATION_APPS_JSON 不是有效 JSON")
-	}
-	if len(input) == 0 || len(input) > 20 {
-		return nil, errors.New("FEISHU_NOTIFICATION_APPS_JSON 必须包含 1 到 20 个应用")
-	}
-	seen := make(map[string]struct{}, len(input))
-	apps := make([]feishuNotificationApp, 0, len(input))
-	for _, item := range input {
-		id := strings.TrimSpace(item.ID)
-		name := strings.TrimSpace(item.Name)
-		appID := strings.TrimSpace(item.AppID)
-		secret := strings.TrimSpace(item.AppSecret)
-		if !safePublishDeliveryID(id) || name == "" || len([]rune(name)) > 80 || appID == "" || secret == "" {
-			return nil, errors.New("FEISHU_NOTIFICATION_APPS_JSON 包含无效应用")
-		}
-		if _, ok := seen[id]; ok {
-			return nil, fmt.Errorf("FEISHU_NOTIFICATION_APPS_JSON 存在重复应用 %q", id)
-		}
-		seen[id] = struct{}{}
-		apps = append(apps, feishuNotificationApp{ID: id, Name: name, AppID: appID, AppSecret: secret})
-	}
-	return apps, nil
+// feishuNotificationAppsSetting 审核卡可选的飞书应用（FEISHU_NOTIFICATION_APPS_JSON 原文，去空白）。
+func feishuNotificationAppsSetting() string {
+	return strings.TrimSpace(os.Getenv(publishNotificationAppsEnv))
 }
 
 // feishuReviewChatID 旧的单个审核群：规则后台没存投递设置时用它。
@@ -195,10 +151,8 @@ func feishuCallbackModeSetting() string {
 	return strings.ToLower(strings.TrimSpace(os.Getenv(feishuCallbackModeEnv)))
 }
 
-// feishuReviewerOpenIDs 审核人白名单。
-func feishuReviewerOpenIDs() []string {
-	return parseFeishuOpenIDList(os.Getenv("FEISHU_REVIEWER_OPEN_IDS"))
-}
+// feishuReviewerOpenIDsSetting 审核人白名单原文（open_id 单子，认法在 feishu.ParseOpenIDList）。
+func feishuReviewerOpenIDsSetting() string { return os.Getenv("FEISHU_REVIEWER_OPEN_IDS") }
 
 // feishuReviewerChatModeEnabled 群成员审核模式（2026-08-06 用户裁定：「只要在群里
 // 面，就有权限点这个卡片」）。显式 env 开关，默认关闭保持旧白名单行为。
@@ -206,27 +160,8 @@ func feishuReviewerChatModeEnabled() bool {
 	return envOn(os.Getenv("FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS"))
 }
 
-// ruleSuperAdminOpenIDs 规则后台的超级管理员。
-func ruleSuperAdminOpenIDs() map[string]struct{} {
-	ids := make(map[string]struct{})
-	for _, id := range parseFeishuOpenIDList(os.Getenv("RULE_SUPER_ADMIN_OPEN_IDS")) {
-		ids[id] = struct{}{}
-	}
-	return ids
-}
-
-// parseFeishuOpenIDList 逗号、分号或空白分隔的 open_id 单子；形态不对的不算。
-func parseFeishuOpenIDList(raw string) []string {
-	var ids []string
-	for _, item := range strings.FieldsFunc(raw, func(r rune) bool {
-		return r == ',' || r == ';' || r == '\n' || r == '\r' || r == '\t' || r == ' '
-	}) {
-		if id := strings.TrimSpace(item); feishuOpenIDSafe(id) {
-			ids = append(ids, id)
-		}
-	}
-	return ids
-}
+// ruleSuperAdminOpenIDsSetting 规则后台超级管理员原文（open_id 单子，认法在 feishu.ParseOpenIDList）。
+func ruleSuperAdminOpenIDsSetting() string { return os.Getenv("RULE_SUPER_ADMIN_OPEN_IDS") }
 
 // feishuLoginApp 「排版工具」登录应用：本人授权飞书、排版接口导飞书文档、读快讯规范都用它。
 func feishuLoginApp() (appID, appSecret string) {
@@ -343,16 +278,11 @@ var (
 		editorTest: reprintAutoEditorTestEnv, editorMain: reprintAutoEditorProductionEnv}
 )
 
-// policy 这一站的开关只认逐字的 1，每天上限没配或不是正整数按 15；认不出的站一律关。
-func (e opsLineEnv) policy(site string) opsPolicy {
-	var publish, editor string
-	switch site {
-	case foodTalksSiteTest:
-		publish, editor = e.publishTest, e.editorTest
-	case foodTalksSiteMain:
-		publish, editor = e.publishMain, e.editorMain
-	default:
-		return opsPolicy{}
+// setting 一站的开关、署名原值（test 为真读测试站那组）和两站共用的每天上限原值；认法在 opsLineInfo.policy。
+func (e opsLineEnv) setting(test bool) (publish, editor, dailyLimit string) {
+	publishName, editorName := e.publishMain, e.editorMain
+	if test {
+		publishName, editorName = e.publishTest, e.editorTest
 	}
 	read := func(name string) string {
 		if name == "" {
@@ -360,11 +290,7 @@ func (e opsLineEnv) policy(site string) opsPolicy {
 		}
 		return os.Getenv(name)
 	}
-	n, err := strconv.Atoi(read(e.dailyLimit))
-	if err != nil || n <= 0 {
-		n = 15
-	}
-	return opsPolicy{enabled: read(publish) == "1", editor: strings.TrimSpace(read(editor)), limit: n}
+	return read(publishName), read(editorName), read(e.dailyLimit)
 }
 
 const defaultFoodTalksFeedBase = "https://feed.foodtalks.cn"
@@ -423,8 +349,9 @@ const (
 
 func aiAPIKey() string { return strings.TrimSpace(os.Getenv(mimoAPIKeyEnv)) }
 
-func aiModel(tier aiTier) string {
-	if tier == aiTierFlash {
+// aiModelSetting 一档的模型名：flash 为真是 Flash 档，否则 Pro 档；没配用默认。档位怎么选在 ai_models.go 的 aiModel。
+func aiModelSetting(flash bool) string {
+	if flash {
 		if v := strings.TrimSpace(os.Getenv(mimoFlashModelEnv)); v != "" {
 			return v
 		}
@@ -479,13 +406,8 @@ func layoutRenderURL() string {
 	return "http://127.0.0.1:19098"
 }
 
-// layoutImageHosts 排版接口认作自家图床的域名（逗号分隔）。
-func layoutImageHosts() string {
-	if raw := strings.TrimSpace(os.Getenv("LAYOUT_IMAGE_HOSTS")); raw != "" {
-		return raw
-	}
-	return layoutDefaultOwnImageHosts
-}
+// layoutImageHostsSetting 排版接口认作自家图床的域名（逗号分隔，去空白；没配回空，默认在 layout_images.go）。
+func layoutImageHostsSetting() string { return strings.TrimSpace(os.Getenv("LAYOUT_IMAGE_HOSTS")) }
 
 // wechatUploadEndpoint 上传服务（图片转存、视频直传、文档拆图），去空白。
 func wechatUploadEndpoint() string { return strings.TrimSpace(os.Getenv("WECHAT_UPLOAD_ENDPOINT")) }

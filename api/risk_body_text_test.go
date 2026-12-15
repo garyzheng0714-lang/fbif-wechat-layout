@@ -5,6 +5,9 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"fbif-wechat-layout/api/internal/plaintext"
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 // 网站表格照 table-renderer 的样子写（td 上 align、style、表头 strong，合并格子 colspan/rowspan 写在最前）。
@@ -40,10 +43,10 @@ func TestRiskBodyTextSpreadsTablesAndLinks(t *testing.T) {
 		"表后",
 		"一段",
 	}, "\n")
-	if got := riskBodyText(riskSampleHTML); got != want {
+	if got := riskcheck.BodyText(riskSampleHTML); got != want {
 		t.Fatalf("送审正文\n%s\n应为\n%s", got, want)
 	}
-	if old := htmlToPlainText(riskSampleHTML); !strings.Contains(old, "欧洲808") {
+	if old := plaintext.HTMLToPlain(riskSampleHTML); !strings.Contains(old, "欧洲808") {
 		t.Fatalf("旧写法本来就把格子挤成一串，这条测试要守的就是它：%q", old)
 	}
 }
@@ -55,13 +58,13 @@ func TestRiskBodyTextPlainArticleUnchanged(t *testing.T) {
 		`<section><p style="a">一 <strong>加粗</strong> 段</p></section><h3>标题</h3><blockquote><p>引用</p></blockquote><p>A&amp;B &lt;x&gt;</p>`,
 		"<p>甲<br/>乙</p><figure><img src=x><figcaption>图注</figcaption></figure><div>尾</div>",
 	} {
-		if got, want := riskBodyText(h), htmlToPlainText(h); got != want {
+		if got, want := riskcheck.BodyText(h), plaintext.HTMLToPlain(h); got != want {
 			t.Fatalf("%s\n新 %q\n旧 %q", h, got, want)
 		}
 	}
 }
 
-// 文章线、投稿线送风险检查的都是 riskBodyText：文章线经 aiAssessPublishRisk，投稿线拿排好的成品。
+// 文章线、投稿线送风险检查的都是 riskcheck.BodyText：文章线经 aiAssessPublishRisk，投稿线拿排好的成品。
 func TestRiskBodyTextUsedByBothLines(t *testing.T) {
 	got := newAIStub(t, func() (int, string) { return http.StatusOK, "{}" })
 	_, _ = aiAssessPublishRisk(context.Background(), publishJob{Title: "标题", ContentHTML: riskSampleHTML})
@@ -71,7 +74,7 @@ func TestRiskBodyTextUsedByBothLines(t *testing.T) {
 			msg += c.Text
 		}
 	}
-	if !strings.Contains(msg, riskBodyText(riskSampleHTML)) || !strings.Contains(msg, "欧洲 | 60 | 6") {
+	if !strings.Contains(msg, riskcheck.BodyText(riskSampleHTML)) || !strings.Contains(msg, "欧洲 | 60 | 6") {
 		t.Fatalf("文章线送审正文不是 riskBodyText：%q", msg)
 	}
 
@@ -80,13 +83,13 @@ func TestRiskBodyTextUsedByBothLines(t *testing.T) {
 		return publishRenderResult{HTML: riskSampleHTML, OutputHash: publishRenderOutputHash(riskSampleHTML)}, nil
 	}
 	var seen string
-	env.p.risk = func(_ context.Context, _, text, _ string) (publishRiskAssessment, error) {
+	env.p.risk = func(_ context.Context, _, text, _ string) (riskcheck.Assessment, error) {
 		seen = text
-		return publishRiskAssessment{Level: publishRiskPass}, nil
+		return riskcheck.Assessment{Level: riskcheck.LevelPass}, nil
 	}
 	job, _, _ := env.p.submit(env.sub(t, 1, ""))
 	waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
-	if seen != riskBodyText(riskSampleHTML) {
+	if seen != riskcheck.BodyText(riskSampleHTML) {
 		t.Fatalf("投稿线送审正文应是排好的成品摊开：%q", seen)
 	}
 }

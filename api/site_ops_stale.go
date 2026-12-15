@@ -8,10 +8,13 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"fbif-wechat-layout/api/internal/beijing"
+	"fbif-wechat-layout/api/internal/statuscallback"
 )
 
 // 2026-12-13 北京时间 18:04 开了自动发布。即使把日期填错，也不能关掉之后留给人看的稿子。
-var staleReviewCutoff = time.Date(2026, 12, 13, 18, 4, 0, 0, beijing)
+var staleReviewCutoff = time.Date(2026, 12, 13, 18, 4, 0, 0, beijing.Zone)
 
 type staleReviewRequest struct {
 	Site     string    `json:"site"`
@@ -39,12 +42,12 @@ type staleReviewList struct {
 	GoneCallback    staleReviewIDs `json:"gone_callback"`
 }
 
-func (s *staleReviewList) addJob(id int64, cb publishStatusCallback) {
+func (s *staleReviewList) addJob(id int64, cb statuscallback.Record) {
 	s.add(id)
 	switch {
 	case strings.TrimSpace(cb.URL) == "":
 		s.MissingCallback.add(id)
-	case cb.State == publishStatusCallbackGone:
+	case cb.State == statuscallback.Gone:
 		s.GoneCallback.add(id)
 	}
 }
@@ -99,10 +102,10 @@ func (p *publishPipeline) staleReviewPlan(before time.Time) (staleReviewPlan, er
 // opsSnapshot 先锁较大的文章库，读完快讯库再放锁：两边条数来自同一时刻（先文章后快讯，只在这里两本一起读）。
 func (p *publishPipeline) opsSnapshot() (opsSnapshot, error) {
 	var s opsSnapshot
-	err := p.store.readWith(func(jobs []publishJob) error {
+	err := p.store.ReadWith(func(jobs []publishJob) error {
 		var err error
 		s.articles = jobs
-		s.flashes, err = p.flash.store.list()
+		s.flashes, err = p.flash.store.List()
 		return err
 	})
 	return s, err

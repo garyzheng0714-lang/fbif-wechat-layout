@@ -27,15 +27,14 @@ import (
 	"regexp"
 	"sync"
 	"time"
+
+	"fbif-wechat-layout/api/internal/durable"
 )
 
 const (
-	blocklistDefaultEvery = 6 * time.Hour
-	blocklistMinEvery     = 10 * time.Minute
-	blocklistMaxEvery     = 24 * time.Hour
-	blocklistAttempts     = 4
-	blocklistRetry        = 5 * time.Minute
-	blocklistMinGap       = 30 * time.Second
+	blocklistAttempts = 4
+	blocklistRetry    = 5 * time.Minute
+	blocklistMinGap   = 30 * time.Second
 	// 中台那头最多等 70 秒（全中台合并拉取，两次至少隔 30 秒），这一路给 90 秒。
 	blocklistTimeout = 90 * time.Second
 	maxSafeInteger   = 1<<53 - 1
@@ -293,7 +292,7 @@ func (b *agentBlocklist) save(next blocklistState) error {
 		return err
 	}
 	if b.path != "" {
-		if err := writeFileAtomic(b.path, data); err != nil {
+		if err := durable.WriteFileAtomic(b.path, data); err != nil {
 			return fmt.Errorf("save blocklist: %w", err)
 		}
 	}

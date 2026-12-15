@@ -5,18 +5,20 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 // TestFlashCardFoldsConfirmedRiskItemsFourToTen 快讯卡和客户投稿卡一样照红线 35 收风险：首屏 3 条已证实的，
 // 第 4 至 10 条已证实的和最多 6 条待核折叠起来（B4：原先第 4 条起的已证实问题直接丢了，只剩一句「另有 N 条待核」）。
 func TestFlashCardFoldsConfirmedRiskItemsFourToTen(t *testing.T) {
-	risk := publishRiskAssessment{Level: publishRiskWarning, Headline: "数字对不上"}
+	risk := riskcheck.Assessment{Level: riskcheck.LevelWarning, Headline: "数字对不上"}
 	for i := 1; i <= 12; i++ {
-		risk.Items = append(risk.Items, publishRiskItem{Category: publishRiskCategoryNumber, Level: publishRiskWarning,
-			Certainty: publishRiskCertaintyConfirmed, Evidence: "原句", Reason: "已证实问题" + itoa(int64(i)) + "号"})
+		risk.Items = append(risk.Items, riskcheck.Item{Category: riskcheck.CategoryNumber, Level: riskcheck.LevelWarning,
+			Certainty: riskcheck.CertaintyConfirmed, Evidence: "原句", Reason: "已证实问题" + itoa(int64(i)) + "号"})
 	}
 	for i := 1; i <= 8; i++ {
-		risk.Items = append(risk.Items, publishRiskItem{Category: publishRiskCategoryDataSource, Level: publishRiskWarning,
+		risk.Items = append(risk.Items, riskcheck.Item{Category: riskcheck.CategoryDataSource, Level: riskcheck.LevelWarning,
 			Evidence: "存疑句", Reason: "待核提示" + itoa(int64(i)) + "号"})
 	}
 	job := flashJob{ID: 3, Stage: flashStageAwaitingReview, Version: 1,

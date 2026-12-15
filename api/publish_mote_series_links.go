@@ -18,6 +18,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"fbif-wechat-layout/api/internal/beijing"
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 // 每篇最多查 60 个公众号链接的标题：Mote 系列文末常列出前面几十篇（2026-10-08，20 不够）。
@@ -72,7 +75,7 @@ func rewriteQuotedAnchorHrefs(contentHTML string, re *regexp.Regexp, replace fun
 		next, ok := replace(href)
 		b.WriteString(contentHTML[prev:hrefStart])
 		if ok && strings.TrimSpace(next) != "" && next != href {
-			b.WriteString(escapeHTMLAttr(next))
+			b.WriteString(plaintext.EscapeHTMLAttr(next))
 		} else {
 			b.WriteString(hrefRaw)
 		}
@@ -134,7 +137,7 @@ func (p *publishPipeline) moteSeriesPublishedIndex() map[string]int64 {
 	if p == nil || p.store == nil {
 		return out
 	}
-	jobs, err := p.store.all()
+	jobs, err := p.store.All()
 	if err != nil {
 		log.Printf("publish: Mote 系列链接任务库不可用：%v", err)
 		return out
@@ -252,7 +255,7 @@ func pickMoteSeriesNews(ref wechatArticleRef, items []foodTalksNewsListItem, sel
 	var best int64
 	var bestGap time.Duration
 	for _, item := range exact {
-		at, err := time.ParseInLocation("2006-01-02 15:04:05", strings.TrimSpace(item.PublishTime), beijing)
+		at, err := time.ParseInLocation("2006-01-02 15:04:05", strings.TrimSpace(item.PublishTime), beijing.Zone)
 		if err != nil {
 			continue
 		}
@@ -375,7 +378,7 @@ func fetchWechatTitleTikhub(ctx context.Context, articleURL string) (wechatArtic
 	ref := wechatArticleRef{Title: title}
 	if sec, ok := content["create_timestamp"].(float64); ok && sec > 0 {
 		ref.PublishedAt = time.Unix(int64(sec), 0)
-	} else if at, err := time.ParseInLocation("2006-01-02 15:04", tikhubString(content, "create_time"), beijing); err == nil {
+	} else if at, err := time.ParseInLocation("2006-01-02 15:04", tikhubString(content, "create_time"), beijing.Zone); err == nil {
 		ref.PublishedAt = at
 	}
 	return ref, nil

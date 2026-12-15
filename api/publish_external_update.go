@@ -21,6 +21,9 @@ import (
 	"maps"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 const (
@@ -99,7 +102,7 @@ func queueExternalUpdates(job *publishJob, actor, now string) int {
 		}
 		lane.Update = publishExternalUpdate{
 			State: externalUpdateQueued, RequestedBy: strings.TrimSpace(actor), RequestedAt: now,
-			PreviousActionID: firstNonEmpty(lane.Update.ActionID, lane.Update.PreviousActionID),
+			PreviousActionID: plaintext.FirstNonEmpty(lane.Update.ActionID, lane.Update.PreviousActionID),
 		}
 		queued++
 	}
@@ -109,7 +112,7 @@ func queueExternalUpdates(job *publishJob, actor, now string) int {
 // requestExternalUpdates 管理员只做「更新到最新」的第二步：不动 FoodTalks，按网站现在的稿把已发出去的平台在原文上更新，
 // 和卡片那一步同一段（queueExternalUpdates、runExternalUpdates）。
 func (p *publishPipeline) requestExternalUpdates(jobID int64, actor string) (publishJob, error) {
-	job, err := p.store.byID(jobID)
+	job, err := p.store.ByID(jobID)
 	if err != nil {
 		return publishJob{}, err
 	}
@@ -120,7 +123,7 @@ func (p *publishPipeline) requestExternalUpdates(jobID int64, actor string) (pub
 		return job, err
 	}
 	now := pipelineNow(p).Format(time.RFC3339)
-	updated, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
+	updated, swapped, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		return externalUpdatesBlocked(current) == nil
 	}, func(current *publishJob) {
 		queueExternalUpdates(current, actor, now)
@@ -134,7 +137,7 @@ func (p *publishPipeline) requestExternalUpdates(jobID int64, actor string) (pub
 	}
 	p.scheduleExternalDistributionCardUpdate(jobID)
 	p.spawnExternalWork(func() { p.runExternalUpdates(jobID) })
-	if latest, err := p.store.byID(jobID); err == nil {
+	if latest, err := p.store.ByID(jobID); err == nil {
 		return latest, nil
 	}
 	return updated, nil
@@ -188,7 +191,7 @@ func (p *publishPipeline) runExternalUpdates(jobID int64) {
 	if publishWorkersPaused() {
 		return
 	}
-	job, err := p.store.byID(jobID)
+	job, err := p.store.ByID(jobID)
 	if err != nil {
 		log.Printf("publish: 在原文上更新读取任务 #%d 失败：%v", jobID, err)
 		return
@@ -288,7 +291,7 @@ func robotUpdateResultOf(lane publishExternalLane, record robotDraftRecord, err 
 		}
 		return externalUpdateResult{State: externalUpdateUpdated, ActionID: action.ID}
 	case robotActionFailed:
-		return externalUpdateResult{State: externalUpdateFailed, Reason: firstNonEmpty(safeActionText(action.Error), "分发工具没说原因"), ActionID: action.ID}
+		return externalUpdateResult{State: externalUpdateFailed, Reason: plaintext.FirstNonEmpty(safeActionText(action.Error), "分发工具没说原因"), ActionID: action.ID}
 	default:
 		return externalUpdateResult{
 			State:    externalUpdateFailed,
@@ -422,7 +425,7 @@ type externalUpdatePreview struct {
 // previewExternalUpdates 试运行：每个能更新的平台按现在会送的标题和正文问分发服务一次 dry_run（只打开修改页比一比，
 // 不改、不点），什么也不记。
 func (p *publishPipeline) previewExternalUpdates(ctx context.Context, jobID int64) ([]externalUpdatePreview, error) {
-	job, err := p.store.byID(jobID)
+	job, err := p.store.ByID(jobID)
 	if err != nil {
 		return nil, err
 	}
@@ -478,7 +481,7 @@ func externalUpdateLines(job publishJob) []string {
 		if account, ok := cfg.account(lane.AccountID); ok {
 			name = account.label()
 		}
-		name = firstNonEmpty(reviewCardSafeText(name, 20), "未命名平台")
+		name = plaintext.FirstNonEmpty(feishucard.SafeText(name, 20), "未命名平台")
 		switch lane.Update.State {
 		case externalUpdateQueued, externalUpdateUpdating:
 			lines = append(lines, "<font color='grey'>"+name+" 更新中</font>")
@@ -487,7 +490,7 @@ func externalUpdateLines(job publishJob) []string {
 		case externalUpdateAlready:
 			lines = append(lines, "<font color='green'>"+name+" 已是最新</font>")
 		case externalUpdateFailed:
-			lines = append(lines, "<font color='red'>"+name+" 没更新上："+reviewCardSafeText(firstNonEmpty(lane.Update.Error, "分发工具没说原因"), 180)+"</font>")
+			lines = append(lines, "<font color='red'>"+name+" 没更新上："+feishucard.SafeText(plaintext.FirstNonEmpty(lane.Update.Error, "分发工具没说原因"), 180)+"</font>")
 		}
 	}
 	return lines

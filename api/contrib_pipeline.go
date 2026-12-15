@@ -31,6 +31,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/jobline"
+	"fbif-wechat-layout/api/internal/outbound"
+	"fbif-wechat-layout/api/internal/plaintext"
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 const (
@@ -56,7 +62,7 @@ type contribSiteAPI interface {
 
 // contribCards 往网站自动运营群发投稿卡；卡上的封面要先传到发卡的应用。
 type contribCards interface {
-	cardSender
+	feishucard.Sender
 	appID() (string, error)
 	uploadImage(ctx context.Context, data []byte) (string, error)
 }
@@ -66,7 +72,7 @@ type contribPipeline struct {
 	line       contribLine
 	store      *contribJobStore
 	render     func(ctx context.Context, c contribContent, member contribMember, ref contribImageRef) (publishRenderResult, error)
-	risk       func(ctx context.Context, title, body, who string) (publishRiskAssessment, error)
+	risk       func(ctx context.Context, title, body, who string) (riskcheck.Assessment, error)
 	site       func() (contribSiteAPI, error)
 	cards      contribCards
 	fetchImage func(ctx context.Context, rawURL string) ([]byte, error)
@@ -75,7 +81,7 @@ type contribPipeline struct {
 	mirrorVideo func(ctx context.Context, name string, v contribVideo) (string, error)
 	now         func() time.Time
 
-	*lineRunner[contribJob] // 恢复、推进、没成再试（line_runner.go）
+	*jobline.Runner[contribJob] // 恢复、推进、没成再试（internal/jobline）
 }
 
 func newContribPipeline(line contribLine, store *contribJobStore, sites foodTalksClients) *contribPipeline {
@@ -90,38 +96,38 @@ func newContribPipeline(line contribLine, store *contribJobStore, sites foodTalk
 		now:         time.Now,
 		site:        line.siteClient(sites),
 	}
-	p.lineRunner = newLineRunner(contribConcurrent, &store.lineStore, func() time.Time { return p.now() }, lineRules[contribJob]{
-		maxSteps:    6,
-		backoff:     lineBackoff.contrib,
-		giveUpAfter: contribGiveUpAfter,
+	p.Runner = jobline.NewRunner(contribConcurrent, &store.Store, func() time.Time { return p.now() }, jobline.Rules[contribJob]{
+		MaxSteps:    6,
+		Backoff:     lineBackoff.contrib,
+		GiveUpAfter: contribGiveUpAfter,
 		// 投稿的 24 小时从这一步第一次没成算起（上次清掉失败以后）。
-		giveUpFrom: func(j contribJob, now time.Time) time.Time {
+		GiveUpFrom: func(j contribJob, now time.Time) time.Time {
 			if t, err := time.Parse(time.RFC3339, j.FailingSince); err == nil {
 				return t
 			}
 			return now
 		},
-		needsPerson: errContribNeedsPerson,
-		view: func(j contribJob) lineJobView {
-			return lineJobView{id: j.ID, stage: j.Stage, failures: j.Failures, retryAt: j.RetryAt, updatedAt: j.UpdatedAt, terminal: j.terminal()}
+		NeedsPerson: errContribNeedsPerson,
+		View: func(j contribJob) jobline.View {
+			return jobline.View{ID: j.ID, Stage: j.Stage, Failures: j.Failures, RetryAt: j.RetryAt, UpdatedAt: j.UpdatedAt, Terminal: j.terminal()}
 		},
-		load:   func(id int64) (contribJob, error) { return p.store.byID(id) },
-		resume: p.resumeOnStart,
-		steps:  func() func(contribJob) (bool, error) { return p.step },
-		failed: func(j *contribJob, f lineFailure) {
+		Load:   func(id int64) (contribJob, error) { return p.store.byID(id) },
+		Resume: p.resumeOnStart,
+		Steps:  func() func(contribJob) (bool, error) { return p.step },
+		Failed: func(j *contribJob, f jobline.Failure) {
 			if j.Failures == 0 {
-				j.FailingSince = f.at.UTC().Format(time.RFC3339)
+				j.FailingSince = f.At.UTC().Format(time.RFC3339)
 			}
 			j.Failures++
-			j.Error, j.FailedStage, j.RetryAt = f.err, f.stage, f.retryAt
-			if f.retryAt == "" {
+			j.Error, j.FailedStage, j.RetryAt = f.Err, f.Stage, f.RetryAt
+			if f.RetryAt == "" {
 				j.Stage = contribStageFailed
 			}
 		},
-		gaveUp:    p.refreshCard,
-		restart:   restartContrib,
-		notFailed: func(j contribJob) string { return "只有失败的能重跑，这篇是" + contribStageLabel(j.Stage) },
-		logf:      p.logf,
+		GaveUp:    p.refreshCard,
+		Restart:   restartContrib,
+		NotFailed: func(j contribJob) string { return "只有失败的能重跑，这篇是" + contribStageLabel(j.Stage) },
+		Logf:      p.logf,
 	})
 	return p
 }
@@ -131,11 +137,13 @@ func (p *contribPipeline) logf(format string, args ...any) {
 }
 
 // delivery 往审核群发卡、改卡：发卡没成过 5 分钟再发，改卡没成不再试（下次状态变了照样改）。
-func (p *contribPipeline) delivery() cardDelivery {
-	return cardDelivery{cards: p.cards, logf: p.logf, retry: func(id int64) { p.scheduleAt(id, p.now().Add(cardRetryDelay)) }}
+func (p *contribPipeline) delivery() feishucard.Delivery {
+	return feishucard.Delivery{Cards: p.cards, Logf: p.logf, Retry: func(id int64) { p.ScheduleAt(id, p.now().Add(feishucard.RetryDelay)) }}
 }
 
-func (j contribJob) cardPost() cardPost { return cardPost{j.CardMessageID, j.CardChatID, j.CardHash} }
+func (j contribJob) cardPost() feishucard.Post {
+	return feishucard.Post{MessageID: j.CardMessageID, ChatID: j.CardChatID, Hash: j.CardHash}
+}
 
 // renderContribHTML 投稿正文排成 FoodTalks 网站的样子：默认规则包、不出页脚（开头、结尾都不加固定文字，不加署名、
 // 不加免责声明，2026-12-03 用户定，框架方案待确认第 9 条）、不算自家原创、出处写投稿公司。作者写的照原样排（asWritten）：
@@ -163,21 +171,21 @@ func contribRenderRequest(c contribContent, member contribMember, ref contribIma
 func (p *contribPipeline) submit(sub contribSubmission) (contribJob, bool, error) {
 	job, changed, err := p.store.submit(sub)
 	if err == nil && changed {
-		p.kick(job.ID)
+		p.Kick(job.ID)
 	}
 	return job, changed, err
 }
 
 // resumeOnStart 启动时这一条怎么办。
-func (p *contribPipeline) resumeOnStart(j contribJob) lineResume {
+func (p *contribPipeline) resumeOnStart(j contribJob) jobline.Resume {
 	switch {
 	case j.terminal(), j.Stage == contribStageFailed, j.Stage == contribStageReturned:
-		return lineSkip
+		return jobline.Skip
 	// 待审核的卡在现在的群里、样子也没变就不动；上线换了卡片样子的，原位换新（stepCard → refreshCard）。
-	case j.Stage == contribStageAwaitingReview && p.delivery().current(j.cardPost(), p.card(j)):
-		return lineSkip
+	case j.Stage == contribStageAwaitingReview && p.delivery().Current(j.cardPost(), p.card(j)):
+		return jobline.Skip
 	}
-	return lineResumeJob
+	return jobline.ResumeJob
 }
 
 // step 走一步；排版、写草稿、公开之后接着走，等人或到头就停。
@@ -200,7 +208,7 @@ func (p *contribPipeline) step(job contribJob) (bool, error) {
 // errContribNeedsPerson 自己重试没用、要人看的（建草稿结果不确定、后台有人改过）。
 var errContribNeedsPerson = errors.New("要人看")
 
-// stepPrepare 排版、查风险、组装整套待发内容并算指纹。查风险查不成也往下走、照样出卡（riskOrFallback），
+// stepPrepare 排版、查风险、组装整套待发内容并算指纹。查风险查不成也往下走、照样出卡（riskcheck.OrFallback），
 // 它等多久由模型调用自己管（aiCallMaxDuration），不和排版共用一个时限。
 func (p *contribPipeline) stepPrepare(job contribJob) error {
 	if reason := job.Content.missing(); reason != "" {
@@ -213,9 +221,9 @@ func (p *contribPipeline) stepPrepare(job contribJob) error {
 		return fmt.Errorf("排版：%w", err)
 	}
 	content, _ := publishSiteTocForContent(rendered.HTML, false)
-	risk := riskOrFallback(p.risk(context.Background(), job.Content.Title, riskBodyText(rendered.HTML), "contrib "+job.DraftID))
+	risk := riskcheck.OrFallback(p.risk(context.Background(), job.Content.Title, riskcheck.BodyText(rendered.HTML), "contrib "+job.DraftID))
 	version := job.Version
-	_, swapped, err := p.store.updateIf(job.ID, func(j contribJob) bool {
+	_, swapped, err := p.store.UpdateIf(job.ID, func(j contribJob) bool {
 		return j.Stage == contribStageReceived && j.Version == version
 	}, func(j *contribJob) {
 		j.HTML = content
@@ -262,7 +270,7 @@ func contribFinalHash(j contribJob) string {
 }
 
 func contribSourceName(j contribJob) string {
-	return strings.TrimSpace(firstNonEmpty(strings.TrimSpace(j.Content.SourceName), j.Member.Company))
+	return strings.TrimSpace(plaintext.FirstNonEmpty(strings.TrimSpace(j.Content.SourceName), j.Member.Company))
 }
 
 // contribSummary 客户写的摘要；没写取正文前 100 字（同文章的兜底），图片、视频的说明不算。
@@ -270,7 +278,7 @@ func contribSummary(j contribJob) string {
 	if s := strings.TrimSpace(j.Content.Summary); s != "" {
 		return s
 	}
-	return truncateRunes(strings.Join(strings.Fields(j.Content.summaryText()), " "), 100)
+	return plaintext.TruncateRunes(strings.Join(strings.Fields(j.Content.summaryText()), " "), 100)
 }
 
 // buildNews 写进 FoodTalks 的一整份；urls 是每张图、每段视频这次用的地址（草稿用审稿地址，公开用图床地址）。
@@ -339,7 +347,7 @@ func (p *contribPipeline) stepStage(job contribJob) error {
 	if job.flash() {
 		// 客户快讯待审期间不碰 FoodTalks：快讯接口的修改没实测过，审稿图地址也不该进 FoodTalks 后台；点通过以后才建（publishFlash）。
 		version := job.Version
-		_, _, err := p.store.updateIf(job.ID, func(j contribJob) bool { return j.Stage == contribStageStaging && j.Version == version },
+		_, _, err := p.store.UpdateIf(job.ID, func(j contribJob) bool { return j.Stage == contribStageStaging && j.Version == version },
 			func(j *contribJob) {
 				j.Duplicate = nil
 				j.Stage = contribStageAwaitingReview
@@ -360,20 +368,20 @@ func (p *contribPipeline) stepStage(job contribJob) error {
 	}
 	newsID := job.NewsID
 	if newsID == 0 {
-		if _, err := p.store.update(job.ID, func(j *contribJob) { j.StagingIntentAt = p.now().UTC().Format(time.RFC3339) }); err != nil {
+		if _, err := p.store.Update(job.ID, func(j *contribJob) { j.StagingIntentAt = p.now().UTC().Format(time.RFC3339) }); err != nil {
 			return err
 		}
 		newsID, err = site.CreateNews(ctx, news)
 		switch classifyFoodTalksWrite(err) {
 		case foodTalksRejected: // 站上没动：撤回意图，凭证好了重来
-			_, _ = p.store.update(job.ID, func(j *contribJob) { j.StagingIntentAt = "" })
+			_, _ = p.store.Update(job.ID, func(j *contribJob) { j.StagingIntentAt = "" })
 			return fmt.Errorf("建%s草稿：%w", p.line.label(), err)
 		case foodTalksBusinessError: // 2026-12-15 用户选「都停下等人核对」：和文章那条线一样不自己重来
 			return contribNeedsPerson{fmt.Errorf("建%s草稿：%w", p.line.label(), err)}
 		case foodTalksUncertain:
 			return fmt.Errorf("%w：建草稿结果不确定（%v）；去%s后台按标题「%s」找", errContribNeedsPerson, err, p.line.label(), job.Content.Title)
 		}
-		if _, err := p.store.update(job.ID, func(j *contribJob) { j.NewsID = newsID }); err != nil {
+		if _, err := p.store.Update(job.ID, func(j *contribJob) { j.NewsID = newsID }); err != nil {
 			return err
 		}
 	} else {
@@ -389,7 +397,7 @@ func (p *contribPipeline) stepStage(job contribJob) error {
 		return fmt.Errorf("读回%s草稿：%w", p.line.label(), err)
 	}
 	version := job.Version
-	_, _, err = p.store.updateIf(job.ID, func(j contribJob) bool { return j.Stage == contribStageStaging && j.Version == version },
+	_, _, err = p.store.UpdateIf(job.ID, func(j contribJob) bool { return j.Stage == contribStageStaging && j.Version == version },
 		func(j *contribJob) {
 			j.Duplicate = nil
 			j.PublishIntent = ""
@@ -408,7 +416,7 @@ func (e contribNeedsPerson) Error() string   { return e.err.Error() }
 func (e contribNeedsPerson) Unwrap() []error { return []error{e.err, errContribNeedsPerson} }
 
 func (p *contribPipeline) cardInReviewChat(j contribJob) bool {
-	return p.delivery().inChat(j.CardMessageID, j.CardChatID)
+	return p.delivery().InChat(j.CardMessageID, j.CardChatID)
 }
 
 // stepCard 这一版的卡还没发就发一张新的（批次加一）。同一版的旧卡（换了群、重发）原位改成作废；
@@ -427,17 +435,17 @@ func (p *contribPipeline) stepCard(job contribJob) {
 	old := job
 	next := job
 	next.CardBatch++
-	post, ok := p.delivery().send(ctx, job.ID, p.card(next))
+	post, ok := p.delivery().Send(ctx, job.ID, p.card(next))
 	if !ok {
 		return
 	}
-	if _, err := p.store.update(job.ID, func(j *contribJob) {
-		j.CardMessageID, j.CardChatID, j.CardBatch, j.CardVersion, j.CardHash = post.messageID, post.chatID, next.CardBatch, job.Version, post.hash
+	if _, err := p.store.Update(job.ID, func(j *contribJob) {
+		j.CardMessageID, j.CardChatID, j.CardBatch, j.CardVersion, j.CardHash = post.MessageID, post.ChatID, next.CardBatch, job.Version, post.Hash
 	}); err != nil {
 		p.logf("WARN #%d 卡发出去了但没记上：%v", job.ID, err)
 	}
-	if old.CardMessageID != "" && old.CardMessageID != post.messageID && old.CardVersion == job.Version {
-		if err := p.cards.update(ctx, old.CardMessageID, buildContribVoidCard(old, p.line)); err != nil {
+	if old.CardMessageID != "" && old.CardMessageID != post.MessageID && old.CardVersion == job.Version {
+		if err := p.cards.Update(ctx, old.CardMessageID, buildContribVoidCard(old, p.line)); err != nil {
 			p.logf("WARN #%d 旧卡改成作废没成（旧卡按钮照样点不动）：%v", job.ID, err)
 		}
 	}
@@ -470,7 +478,7 @@ func (p *contribPipeline) cardCover(ctx context.Context, job contribJob) contrib
 	if cover == job.CardCover {
 		return job
 	}
-	updated, err := p.store.update(job.ID, func(j *contribJob) { j.CardCover = cover })
+	updated, err := p.store.Update(job.ID, func(j *contribJob) { j.CardCover = cover })
 	if err != nil {
 		p.logf("WARN #%d 封面记不上：%v", job.ID, err)
 		job.CardCover = cover
@@ -504,8 +512,8 @@ func (p *contribPipeline) refreshCard(j contribJob) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if hash, err := p.delivery().update(ctx, j.ID, j.CardMessageID, p.card(j), false); err == nil {
-		_, _ = p.store.update(j.ID, func(cur *contribJob) { cur.CardHash = hash })
+	if hash, err := p.delivery().Update(ctx, j.ID, j.CardMessageID, p.card(j), false); err == nil {
+		_, _ = p.store.Update(j.ID, func(cur *contribJob) { cur.CardHash = hash })
 	}
 }
 
@@ -526,10 +534,10 @@ func contribDecisionBlocked(j contribJob, version, batch int) string {
 
 func (p *contribPipeline) approve(id int64, version, batch int, operator string) (contribJob, error) {
 	cond := func(j contribJob) bool {
-		return contribDecisionBlocked(j, version, batch) == "" && j.Risk != nil && j.Risk.Level != publishRiskBlock
+		return contribDecisionBlocked(j, version, batch) == "" && j.Risk != nil && j.Risk.Level != riskcheck.LevelBlock
 	}
 	now := p.now().UTC().Format(time.RFC3339)
-	updated, swapped, err := p.store.updateIf(id, cond, func(j *contribJob) {
+	updated, swapped, err := p.store.UpdateIf(id, cond, func(j *contribJob) {
 		j.Stage = contribStagePublishing
 		j.ReviewedBy, j.ReviewedAt = operator, now
 		j.clearFailure()
@@ -543,18 +551,18 @@ func (p *contribPipeline) approve(id int64, version, batch int, operator string)
 		}
 		return updated, errors.New("风险检查判了不能发，只能拒绝")
 	}
-	p.kick(id)
+	p.Kick(id)
 	return updated, nil
 }
 
 // returnForRevision 拒绝，必须写原因：推回投稿站给投稿人看，他改完交新版；原因记进 Returns，新卡上列出来。
 func (p *contribPipeline) returnForRevision(id int64, version, batch int, reason, operator string) (contribJob, error) {
-	reason = truncateRunes(strings.TrimSpace(reason), 500)
+	reason = plaintext.TruncateRunes(strings.TrimSpace(reason), 500)
 	if reason == "" {
 		return contribJob{}, errors.New("拒绝要写原因，投稿人会照着改")
 	}
 	now := p.now().UTC().Format(time.RFC3339)
-	updated, swapped, err := p.store.updateIf(id, func(j contribJob) bool { return contribDecisionBlocked(j, version, batch) == "" },
+	updated, swapped, err := p.store.UpdateIf(id, func(j contribJob) bool { return contribDecisionBlocked(j, version, batch) == "" },
 		func(j *contribJob) {
 			j.Stage = contribStageReturned
 			j.Reason = reason
@@ -591,7 +599,7 @@ func (p *contribPipeline) stepPublish(job contribJob) error {
 		if err != nil {
 			return err
 		}
-		if job, err = p.store.update(job.ID, func(j *contribJob) {
+		if job, err = p.store.Update(job.ID, func(j *contribJob) {
 			if j.Mirrored == nil {
 				j.Mirrored = map[string]string{}
 			}
@@ -612,7 +620,7 @@ func (p *contribPipeline) stepPublish(job contribJob) error {
 		if err != nil {
 			return fmt.Errorf("转存视频 %s：%w", id, err)
 		}
-		if job, err = p.store.update(job.ID, func(j *contribJob) {
+		if job, err = p.store.Update(job.ID, func(j *contribJob) {
 			if j.MirroredVideos == nil {
 				j.MirroredVideos = map[string]string{}
 			}
@@ -651,7 +659,7 @@ func (p *contribPipeline) stepPublish(job contribJob) error {
 	}
 	if match.found() && (job.Duplicate == nil || *job.Duplicate != match) {
 		// 仍由人判断，不退稿。作废旧批次，在原卡上标出核对链接。
-		_, _, err = p.store.updateIf(job.ID, func(j contribJob) bool { return j.Stage == contribStagePublishing && j.Version == job.Version }, func(j *contribJob) {
+		_, _, err = p.store.UpdateIf(job.ID, func(j contribJob) bool { return j.Stage == contribStagePublishing && j.Version == job.Version }, func(j *contribJob) {
 			j.Stage = contribStageAwaitingReview
 			j.CardBatch++
 			j.Duplicate = &match
@@ -663,7 +671,7 @@ func (p *contribPipeline) stepPublish(job contribJob) error {
 		return err
 	}
 	intent := contribNewsFingerprint(foodTalksNewsDetail{Title: news.Title, Content: news.Content, PublishStatus: foodTalksPublishStatusPublished})
-	_, claimed, err := p.store.updateIf(job.ID, func(j contribJob) bool {
+	_, claimed, err := p.store.UpdateIf(job.ID, func(j contribJob) bool {
 		return j.Stage == contribStagePublishing && j.Version == job.Version && j.PublishIntent == ""
 	}, func(j *contribJob) { j.PublishIntent = intent })
 	if err != nil || !claimed {
@@ -683,7 +691,7 @@ func (p *contribPipeline) stepPublish(job contribJob) error {
 }
 
 func (p *contribPipeline) confirmPublication(job contribJob, d foodTalksNewsDetail) error {
-	updated, err := p.store.update(job.ID, func(j *contribJob) {
+	updated, err := p.store.Update(job.ID, func(j *contribJob) {
 		j.Stage = contribStagePublished
 		j.ArticleURL = p.frontURL() + "/news/" + strconv.FormatInt(j.NewsID, 10)
 		j.PublishedAt = p.now().UTC().Format(time.RFC3339)
@@ -714,7 +722,7 @@ func (p *contribPipeline) publishFlash(ctx context.Context, site contribSiteAPI,
 		if err != nil {
 			return err
 		}
-		if job, err = p.store.update(job.ID, func(j *contribJob) { j.FlashID = id }); err != nil {
+		if job, err = p.store.Update(job.ID, func(j *contribJob) { j.FlashID = id }); err != nil {
 			return err
 		}
 	}
@@ -726,7 +734,7 @@ func (p *contribPipeline) publishFlash(ctx context.Context, site contribSiteAPI,
 		}
 		if match.found() && (job.Duplicate == nil || *job.Duplicate != match) {
 			// 和资讯一样仍由人判断，不退稿：作废旧批次，在原卡上标出核对链接。
-			_, _, err = p.store.updateIf(job.ID, func(j contribJob) bool { return j.Stage == contribStagePublishing && j.Version == job.Version }, func(j *contribJob) {
+			_, _, err = p.store.UpdateIf(job.ID, func(j contribJob) bool { return j.Stage == contribStagePublishing && j.Version == job.Version }, func(j *contribJob) {
 				j.Stage = contribStageAwaitingReview
 				j.CardBatch++
 				j.Duplicate = &match
@@ -735,7 +743,7 @@ func (p *contribPipeline) publishFlash(ctx context.Context, site contribSiteAPI,
 			return err
 		}
 		intent, at := contribFlashFingerprint(title, content), p.now().UTC().Format(time.RFC3339)
-		_, claimed, err := p.store.updateIf(job.ID, func(j contribJob) bool {
+		_, claimed, err := p.store.UpdateIf(job.ID, func(j contribJob) bool {
 			return j.Stage == contribStagePublishing && j.Version == job.Version && j.PublishIntent == "" && j.FlashID == 0
 		}, func(j *contribJob) { j.PublishIntent, j.FlashIntentAt = intent, at })
 		if err != nil || !claimed {
@@ -744,14 +752,14 @@ func (p *contribPipeline) publishFlash(ctx context.Context, site contribSiteAPI,
 		id, err := site.CreateFlash(ctx, foodTalksNewFlash{Title: title, Content: content, Publish: true})
 		switch classifyFoodTalksWrite(err) {
 		case foodTalksRejected:
-			_, _ = p.store.update(job.ID, func(j *contribJob) { j.PublishIntent, j.FlashIntentAt = "", "" })
+			_, _ = p.store.Update(job.ID, func(j *contribJob) { j.PublishIntent, j.FlashIntentAt = "", "" })
 			return fmt.Errorf("建%s快讯：%w", p.line.label(), err)
 		case foodTalksBusinessError:
 			return contribNeedsPerson{fmt.Errorf("建%s快讯：%w", p.line.label(), err)}
 		case foodTalksUncertain:
 			return fmt.Errorf("建%s快讯结果不明（%v），下次先按标题找回、不再新建", p.line.label(), err)
 		}
-		if job, err = p.store.update(job.ID, func(j *contribJob) { j.FlashID = id }); err != nil {
+		if job, err = p.store.Update(job.ID, func(j *contribJob) { j.FlashID = id }); err != nil {
 			return err
 		}
 	}
@@ -766,7 +774,7 @@ func (p *contribPipeline) publishFlash(ctx context.Context, site contribSiteAPI,
 	case got.PublishStatus != foodTalksPublishStatusPublished:
 		return fmt.Errorf("%s快讯 %d 读回还不是公开状态（%d）", p.line.label(), job.FlashID, got.PublishStatus)
 	}
-	updated, err := p.store.update(job.ID, func(j *contribJob) {
+	updated, err := p.store.Update(job.ID, func(j *contribJob) {
 		j.Stage = contribStagePublished
 		j.ArticleURL = p.frontURL() + "/flash/" + strconv.FormatInt(j.FlashID, 10)
 		j.PublishedAt = p.now().UTC().Format(time.RFC3339)
@@ -862,7 +870,7 @@ func fetchContribImage(ctx context.Context, rawURL string) ([]byte, error) {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	data, err := readBoundedBody(resp.Body, contribImageMaxBytes)
+	data, err := outbound.ReadBounded(resp.Body, contribImageMaxBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -874,7 +882,7 @@ func storeContribImage(ctx context.Context, name, mime string, data []byte) (str
 	if err != nil {
 		return "", err
 	}
-	stored := publicMediaURL(strings.TrimSpace(results[name]))
+	stored := outbound.PublicMediaURL(strings.TrimSpace(results[name]))
 	if stored == "" {
 		return "", errors.New("图床没回地址")
 	}

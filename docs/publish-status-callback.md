@@ -1,7 +1,7 @@
 # 任务状态推送约定（排版服务 → 资讯订阅）
 
 > 读者：`FoodTalks_Feed`（资讯订阅，feed.foodtalks.cn）的开发者或维护它的 agent。
-> 2026-11-08 起。代码在 `api/publish_status_callback.go`，测试 `api/publish_status_callback_test.go`；改了代码要同步改这份。
+> 2026-11-08 起。代码在 `api/publish_status_callback.go`（文章任务的摘要和事件）和 `api/internal/statuscallback`（发送器），测试 `api/publish_status_callback_test.go`；改了代码要同步改这份。
 > 文章怎么交进来见 [发布接入契约](publish-intake-contract.md)，这一份只讲「交进来以后，状态怎么推回去」。§1–§7 是文章任务；快讯任务（2026-11-29 起）见 §8，签名、重试、怎么回全都一样。
 
 ## 一句话
@@ -173,7 +173,7 @@ ok := hmac.Equal([]byte(sig), []byte(want))
 
 ## 8. 快讯任务的推送（2026-11-29 起）
 
-快讯从 `POST /api/publish/flash-sync` 交进来（[发布接入契约](publish-intake-contract.md) §10），带上 `status_callback_url` 就推。代码在 `api/flash_jobs.go`（摘要和事件类型）、`api/publish_status_callback.go`（发送器，和文章任务共用一个实现），测试 `api/flash_test.go`。
+快讯从 `POST /api/publish/flash-sync` 交进来（[发布接入契约](publish-intake-contract.md) §10），带上 `status_callback_url` 就推。代码在 `api/flash_jobs.go`（摘要和事件类型）、`api/internal/statuscallback`（发送器，和文章任务共用一个实现），测试 `api/flash_test.go`。
 
 ### 8.1 推到哪
 

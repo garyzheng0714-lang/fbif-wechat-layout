@@ -15,6 +15,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"fbif-wechat-layout/api/internal/beijing"
+	"fbif-wechat-layout/api/internal/feishu"
+	"fbif-wechat-layout/api/internal/plaintext"
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 const (
@@ -72,7 +77,7 @@ func (p *publishPipeline) scheduleReviewBatchCardRefresh(jobID int64) {
 		return
 	}
 	p.spawn(func() {
-		job, err := p.store.byID(jobID)
+		job, err := p.store.ByID(jobID)
 		if err != nil {
 			log.Printf("publish: 刷新审核卡前读任务 #%d 失败：%v", jobID, err)
 			return
@@ -85,7 +90,7 @@ func (p *publishPipeline) scheduleReviewBatchCardRefresh(jobID int64) {
 }
 
 func (p *publishPipeline) dispatchPublishNotification(jobID int64) {
-	claimed, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
+	claimed, swapped, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		return current.NotificationKind != "" && current.NotificationState == publishNotificationStatePending
 	}, func(j *publishJob) {
 		j.NotificationState = publishNotificationStateSending
@@ -102,7 +107,7 @@ func (p *publishPipeline) dispatchPublishNotification(jobID int64) {
 
 	sendErr := p.sendPublishNotification(context.Background(), claimed)
 	state := cardDeliveryState(sendErr, claimed.NotificationAttempts)
-	recorded, changed, persistErr := p.store.updateIf(jobID, func(current publishJob) bool {
+	recorded, changed, persistErr := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		return current.NotificationSeq == claimed.NotificationSeq &&
 			current.NotificationKind == claimed.NotificationKind &&
 			current.NotificationState == publishNotificationStateSending
@@ -114,7 +119,7 @@ func (p *publishPipeline) dispatchPublishNotification(jobID int64) {
 			j.NotificationKind = ""
 			j.NotificationSentAt = p.now().UTC().Format(time.RFC3339)
 		case publishNotificationStatePending, publishNotificationStateDeadLetter:
-			j.NotificationError = truncateRunes(strings.Join(strings.Fields(sendErr.Error()), " "), 500)
+			j.NotificationError = plaintext.TruncateRunes(strings.Join(strings.Fields(sendErr.Error()), " "), 500)
 		}
 	})
 	switch state {
@@ -155,6 +160,20 @@ func publishNotificationRetryDelay(attempt int) time.Duration {
 		return publishNotificationMaxDelay
 	}
 	return delay
+}
+
+// cardDeliveryState 发卡、改卡之后这条通知记成什么：成了清空；卡过了 14 天可改期限记 expired，不重试、不进死信、
+// 不补发新卡（红线 34）；第 attempts 次还没成且到了上限进死信；其余等着再试。
+func cardDeliveryState(err error, attempts int) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, feishu.ErrMessageExpired):
+		return publishNotificationStateExpired
+	case attempts >= publishNotificationMaxAttempts:
+		return publishNotificationStateDeadLetter
+	}
+	return publishNotificationStatePending
 }
 
 func randomNotificationJitter(max time.Duration) time.Duration {
@@ -266,7 +285,7 @@ func (p *publishPipeline) sendTerminalPublishNotification(ctx context.Context, j
 func (p *publishPipeline) sendTerminalCardNotification(ctx context.Context, job publishJob, fallbackText string) error {
 	p.reviewCardUpdateMu.Lock()
 	defer p.reviewCardUpdateMu.Unlock()
-	latest, err := p.store.byID(job.ID)
+	latest, err := p.store.ByID(job.ID)
 	if err != nil {
 		return fmt.Errorf("发送卡片前重读任务 #%d 失败: %w", job.ID, err)
 	}
@@ -298,7 +317,7 @@ func (p *publishPipeline) sendTerminalCardNotificationUnlocked(ctx context.Conte
 	if messageID := strings.TrimSpace(job.ReviewCardMsgID); messageID != "" && p.updateCard != nil {
 		if err := p.updateCard(ctx, messageID, card); err == nil {
 			return nil
-		} else if errors.Is(err, errFeishuMessageExpired) {
+		} else if errors.Is(err, feishu.ErrMessageExpired) {
 			return err // 过期的卡不再补发新卡，免得旧稿在群里刷屏
 		} else {
 			if job.AutoPublished || job.ReviewedBy == publishStaleCleanupActor {
@@ -371,7 +390,7 @@ func (p *publishPipeline) prepareReviewCoverImgKey(ctx context.Context, job publ
 		log.Printf("publish: WARN 封面转存飞书失败（卡片将不带图）: %v", err)
 		return job
 	}
-	updated, err := p.store.update(job.ID, func(current *publishJob) {
+	updated, err := p.store.Update(job.ID, func(current *publishJob) {
 		current.ReviewCoverImgKey = key
 	})
 	if err != nil {
@@ -385,7 +404,7 @@ func (p *publishPipeline) sendReviewPendingNotificationUnlocked(ctx context.Cont
 	job = p.prepareReviewCoverImgKey(ctx, job)
 	// 上传封面期间任务可能已经被审核并推进到发布/下线。发送前必须在同一张
 	// 卡的串行锁内重读；旧 review_pending 绝不能最后覆盖终态卡。
-	latest, err := p.store.byID(job.ID)
+	latest, err := p.store.ByID(job.ID)
 	if err != nil {
 		return fmt.Errorf("发送待审核卡前重读任务 #%d 失败: %w", job.ID, err)
 	}
@@ -439,12 +458,12 @@ func (p *publishPipeline) sendLegacyReviewPendingCard(ctx context.Context, job p
 
 func reviewPendingFallbackText(job publishJob) string {
 	instruction := fmt.Sprintf("请对发布任务 #%d 操作通过或驳回", job.ID)
-	if job.RiskLevel == publishRiskBlock {
+	if job.RiskLevel == riskcheck.LevelBlock {
 		instruction = fmt.Sprintf("发布任务 #%d 为阻断级，仅可驳回或人工处理风险后重新评估", job.ID)
 	}
 	return fmt.Sprintf(
 		"【网站同步】待审核\n标题：%s\n原文：%s\n%s\n草稿已进站（外界不可见），FoodTalks 资讯 ID：%d\n%s",
-		job.Title, job.SourceURL, formatPublishRiskText(job), job.FoodTalksNewsID, instruction)
+		job.Title, job.SourceURL, riskcheck.FormatText(job.risk()), job.FoodTalksNewsID, instruction)
 }
 
 // sendConfiguredReviewCardToTargets 是应用 + 多群配置的唯一卡片投递路径。
@@ -477,7 +496,7 @@ func (p *publishPipeline) sendConfiguredReviewCardToTargets(ctx context.Context,
 			}
 		}
 		if messageID != "" {
-			if err := p.updateConfiguredReviewCard(ctx, job, chatID, messageID, card); errors.Is(err, errFeishuMessageExpired) {
+			if err := p.updateConfiguredReviewCard(ctx, job, chatID, messageID, card); errors.Is(err, feishu.ErrMessageExpired) {
 				// 这个群的卡过了飞书可更新期限：不挡其他群，最后如实返回。
 				expired = fmt.Errorf("更新审核群 %s 的卡片失败：%w", chatID, err)
 				continue
@@ -497,7 +516,7 @@ func (p *publishPipeline) sendConfiguredReviewCardToTargets(ctx context.Context,
 			}
 		}
 		for _, candidate := range batch {
-			if _, bindErr := p.store.update(candidate.ID, func(current *publishJob) {
+			if _, bindErr := p.store.Update(candidate.ID, func(current *publishJob) {
 				if current.ReviewCardMsgIDs == nil {
 					current.ReviewCardMsgIDs = map[string]string{}
 				}
@@ -524,7 +543,7 @@ func (p *publishPipeline) settleExternalCardDeadLetters(batch []publishJob, expi
 			continue
 		}
 		seq := candidate.ExternalDistributionCardSeq
-		_, _, err := p.store.updateIf(candidate.ID, func(current publishJob) bool {
+		_, _, err := p.store.UpdateIf(candidate.ID, func(current publishJob) bool {
 			return current.ExternalDistributionCardState == publishExternalCardDeadLetter && current.ExternalDistributionCardSeq == seq
 		}, func(current *publishJob) {
 			current.ExternalDistributionCardError = ""
@@ -542,7 +561,7 @@ func (p *publishPipeline) settleExternalCardDeadLetters(batch []publishJob, expi
 }
 
 func (p *publishPipeline) buildReviewBatchCard(ctx context.Context, jobID int64) (map[string]any, error) {
-	job, err := p.store.byID(jobID)
+	job, err := p.store.ByID(jobID)
 	if err != nil {
 		return nil, err
 	}
@@ -579,7 +598,7 @@ func (p *publishPipeline) prepareReviewThumbs(ctx context.Context, jobs []publis
 			log.Printf("publish: WARN 任务 #%d 审核卡封面小图上传失败（本卡退回方形封面）: %v", job.ID, err)
 			continue
 		}
-		updated, err := p.store.update(job.ID, func(current *publishJob) {
+		updated, err := p.store.Update(job.ID, func(current *publishJob) {
 			current.ReviewThumbImgKey = key
 		})
 		if err != nil {
@@ -654,7 +673,7 @@ func (p *publishPipeline) reviewCardBatch(anchor publishJob) ([]publishJob, erro
 	if !anchor.flow().batchesReviewCards() {
 		return []publishJob{anchor}, nil
 	}
-	jobs, err := p.store.all()
+	jobs, err := p.store.All()
 	if err != nil {
 		return nil, err
 	}
@@ -677,7 +696,7 @@ func reviewCardBatchDay(raw string) string {
 	if err != nil {
 		return raw
 	}
-	return created.In(beijing).Format("2006-01-02")
+	return created.In(beijing.Zone).Format("2006-01-02")
 }
 
 func sameReviewDelivery(a, b publishJob) bool {
@@ -736,7 +755,7 @@ func (p *publishPipeline) rememberReviewCardMessageID(job publishJob, messageID 
 		return errors.New("飞书审核卡发送成功但没有 message_id")
 	}
 	expected := strings.TrimSpace(job.ReviewCardMsgID)
-	_, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
+	_, swapped, err := p.store.UpdateIf(job.ID, func(current publishJob) bool {
 		currentID := strings.TrimSpace(current.ReviewCardMsgID)
 		return currentID == "" || currentID == expected || currentID == messageID
 	}, func(current *publishJob) {
@@ -750,7 +769,7 @@ func (p *publishPipeline) rememberReviewCardMessageID(job publishJob, messageID 
 	}
 	// 另一个并发发送已经登记了 canonical 卡片 ID；不因重复通知把 outbox
 	// 重新打回失败，终态会更新已经登记的那一张。
-	current, loadErr := p.store.byID(job.ID)
+	current, loadErr := p.store.ByID(job.ID)
 	if loadErr != nil {
 		return fmt.Errorf("确认审核卡 message_id 失败: %w", loadErr)
 	}
@@ -825,7 +844,7 @@ func (p *publishPipeline) recoverPublishNotification(job publishJob) {
 		return
 	}
 	if job.NotificationState != publishNotificationStatePending {
-		updated, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
+		updated, swapped, err := p.store.UpdateIf(job.ID, func(current publishJob) bool {
 			return current.NotificationSeq == job.NotificationSeq && current.NotificationKind != ""
 		}, func(j *publishJob) {
 			j.NotificationState = publishNotificationStatePending
@@ -845,10 +864,10 @@ func (p *publishPipeline) recoverPublishNotification(job publishJob) {
 
 func (p *publishPipeline) replayPublishNotification(jobID int64) (publishJob, error) {
 	if publishWorkersPaused() {
-		job, _ := p.store.byID(jobID)
+		job, _ := p.store.ByID(jobID)
 		return job, errPublishWorkersPaused
 	}
-	job, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
+	job, swapped, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		return current.NotificationKind != "" && current.NotificationState == publishNotificationStateDeadLetter
 	}, func(j *publishJob) {
 		j.NotificationState = publishNotificationStatePending
@@ -878,7 +897,7 @@ func (p *publishPipeline) replayPublishNotification(jobID int64) (publishJob, er
 //   - 重跑必然改变 publishReviewCardVersion，旧卡上的按钮随之失效——这是**正确**的：
 //     风险结论变了，基于旧结论的审批意图本就该作废。任务尚未审批，不存在丢失授权。
 func (p *publishPipeline) recheckPublishRisk(ctx context.Context, jobID int64) (publishJob, error) {
-	job, err := p.store.byID(jobID)
+	job, err := p.store.ByID(jobID)
 	if err != nil {
 		return publishJob{}, err
 	}
@@ -889,21 +908,21 @@ func (p *publishPipeline) recheckPublishRisk(ctx context.Context, jobID int64) (
 	// 重跑失败**绝不能**覆盖已有结论。fallback 会产出一条 system「检查未完成」，
 	// 写进去等于用一次失败的重试，把这篇文章原本已经查出来的问题全部抹掉——
 	// 比不重跑糟得多。失败就保持原样并如实报错（2026-08-08 首次真机重跑踩到）。
-	if publishRiskHasSystemFailure(result.Items) {
+	if riskcheck.HasSystemFailure(result.Items) {
 		reason := strings.TrimSpace(result.Notes)
 		if reason == "" {
 			reason = "模型未产出可验证的结构化结果"
 		}
 		return job, fmt.Errorf("重跑未完成，已保留原有结论：%s", reason)
 	}
-	updated, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
+	updated, swapped, err := p.store.UpdateIf(job.ID, func(current publishJob) bool {
 		// 重跑期间任务被审批或正文被换掉，结论就作废——不能把旧正文的结论盖到新内容上。
 		return current.Stage == publishStageAwaitingReview &&
 			current.ContentVersion == job.ContentVersion &&
 			strings.TrimSpace(current.ReviewAction) == ""
 	}, func(j *publishJob) {
 		j.RiskLevel = result.Level
-		j.RiskItems = append([]publishRiskItem(nil), result.Items...)
+		j.RiskItems = append([]riskcheck.Item(nil), result.Items...)
 		j.RiskHeadline = result.Headline
 		j.RiskNotes = result.Notes
 		j.RiskRaw = result.Raw
@@ -932,7 +951,7 @@ func (p *publishPipeline) recheckPublishRisk(ctx context.Context, jobID int64) (
 // 通知状态机不参与：这是人工触发的一次性运维动作，不改 NotificationState，
 // 免得与正在跑的通知 worker 抢同一条记录。
 func (p *publishPipeline) refreshReviewCard(ctx context.Context, jobID int64, resend bool) (publishJob, error) {
-	job, err := p.store.byID(jobID)
+	job, err := p.store.ByID(jobID)
 	if err != nil {
 		return publishJob{}, err
 	}
@@ -940,7 +959,7 @@ func (p *publishPipeline) refreshReviewCard(ctx context.Context, jobID int64, re
 	// 全新卡（而不是原位更新）。撤回失败（超窗等）只记日志继续——新卡必须发出去。
 	if resend {
 		p.recallReviewCards(ctx, job)
-		cleared, clearErr := p.store.update(job.ID, func(current *publishJob) {
+		cleared, clearErr := p.store.Update(job.ID, func(current *publishJob) {
 			current.ReviewCardMsgIDs = nil
 			current.ReviewCardMsgID = ""
 		})
@@ -954,7 +973,7 @@ func (p *publishPipeline) refreshReviewCard(ctx context.Context, jobID int64, re
 	if strings.TrimSpace(job.ReviewCoverImgKey) == "" && strings.TrimSpace(job.CoverURL) != "" {
 		if key, upErr := p.uploadReviewCoverForJob(ctx, job); upErr != nil {
 			log.Printf("publish: WARN 刷新卡片时封面转存失败（卡片将不带图）: %v", upErr)
-		} else if updated, updErr := p.store.update(job.ID, func(current *publishJob) {
+		} else if updated, updErr := p.store.Update(job.ID, func(current *publishJob) {
 			current.ReviewCoverImgKey = key
 		}); updErr != nil {
 			log.Printf("publish: WARN 刷新卡片时保存封面 img_key 失败: %v", updErr)

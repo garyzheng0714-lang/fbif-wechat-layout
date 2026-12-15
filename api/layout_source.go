@@ -29,6 +29,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/outbound"
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 type layoutInputKind string
@@ -240,7 +243,7 @@ func layoutRequestForURL(req layoutRequest, raw string) (layoutRequest, *layoutE
 		req.Kind, req.URL, req.Feishu = layoutInputFeishuDoc, ref.URL, ref
 		return req, nil
 	}
-	parsed, err := parsePublicWebURL(raw)
+	parsed, err := outbound.ParsePublicWebURL(raw)
 	if err != nil {
 		return layoutRequest{}, layoutErr(layoutErrInvalidURL)
 	}
@@ -305,10 +308,10 @@ func parseLayoutFormRequest(w http.ResponseWriter, r *http.Request) (layoutReque
 				_ = part.Close()
 				return layoutRequest{}, newLayoutError(layoutErrTooManyInputs, "一次只能传一个 file")
 			}
-			data, err := readBoundedBody(part, layoutFileMaxBytes)
+			data, err := outbound.ReadBounded(part, layoutFileMaxBytes)
 			_ = part.Close()
 			var tooLarge *http.MaxBytesError
-			if errors.Is(err, errOutboundResponseTooLarge) || errors.As(err, &tooLarge) {
+			if errors.Is(err, outbound.ErrResponseTooLarge) || errors.As(err, &tooLarge) {
 				return layoutRequest{}, newLayoutError(layoutErrFileTooLarge,
 					fmt.Sprintf("上传的文件超过 %d MB", layoutFileMaxBytes>>20))
 			}
@@ -317,7 +320,7 @@ func parseLayoutFormRequest(w http.ResponseWriter, r *http.Request) (layoutReque
 			}
 			fileName, file = uploadFileName(part), data
 		case slices.Contains(layoutFormFields, name):
-			value, err := readBoundedBody(part, 4<<10)
+			value, err := outbound.ReadBounded(part, 4<<10)
 			_ = part.Close()
 			if err != nil {
 				return layoutRequest{}, newLayoutError(layoutErrBadRequest, "表单字段 "+name+" 太长或读不出来")
@@ -609,7 +612,7 @@ func (c *layoutNodeClient) Layout(ctx context.Context, req layoutNodeRequest) (l
 		return layoutNodeResult{}, layoutContextError(ctx, layoutErr(layoutErrRenderUnavailable).withCause(err))
 	}
 	defer resp.Body.Close()
-	raw, err := readBoundedBody(resp.Body, layoutNodeMaxResponse)
+	raw, err := outbound.ReadBounded(resp.Body, layoutNodeMaxResponse)
 	if err != nil {
 		return layoutNodeResult{}, layoutContextError(ctx, layoutErr(layoutErrRenderFailed).withCause(fmt.Errorf("读排版程序回答：%w", err)))
 	}
@@ -634,15 +637,15 @@ func (c *layoutNodeClient) Layout(ctx context.Context, req layoutNodeRequest) (l
 // layoutNodeError 排版程序的错误码翻成对外的。请求是 Go 组的，unsupported_input、bad_request、unknown_account
 // 都是两边对不上，对调用方一律说 render_failed；只有内容本身的问题（读不出、没正文）原话转告。
 func layoutNodeError(status int, code, message string) *layoutError {
-	cause := fmt.Errorf("排版程序 HTTP %d code=%s：%s", status, firstNonEmpty(code, "-"), message)
+	cause := fmt.Errorf("排版程序 HTTP %d code=%s：%s", status, plaintext.FirstNonEmpty(code, "-"), message)
 	message = strings.TrimSpace(message)
 	switch code {
 	case "rules_unavailable":
 		return layoutErr(layoutErrRulesUnavailable).withCause(cause)
 	case "word_unreadable":
-		return newLayoutError(layoutErrWordUnreadable, firstNonEmpty(message, layoutErrorSpecByCode[layoutErrWordUnreadable].Message)).withCause(cause)
+		return newLayoutError(layoutErrWordUnreadable, plaintext.FirstNonEmpty(message, layoutErrorSpecByCode[layoutErrWordUnreadable].Message)).withCause(cause)
 	case "empty_article":
-		return newLayoutError(layoutErrEmptyArticle, firstNonEmpty(message, layoutErrorSpecByCode[layoutErrEmptyArticle].Message)).withCause(cause)
+		return newLayoutError(layoutErrEmptyArticle, plaintext.FirstNonEmpty(message, layoutErrorSpecByCode[layoutErrEmptyArticle].Message)).withCause(cause)
 	case "render_failed", "unsupported_input", "bad_request", "unknown_account":
 		return layoutErr(layoutErrRenderFailed).withCause(cause)
 	}

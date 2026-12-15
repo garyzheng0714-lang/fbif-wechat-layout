@@ -34,7 +34,7 @@ func createLongTitleDistributionJob(t *testing.T, env *publishTestEnv, key strin
 func createTitledDistributionJob(t *testing.T, env *publishTestEnv, key, title string) publishJob {
 	t.Helper()
 	job := createPublishedDistributionJobWithKey(t, env, key, "FBIF食品饮料创新")
-	job, err := env.store.update(job.ID, func(current *publishJob) {
+	job, err := env.store.Update(job.ID, func(current *publishJob) {
 		current.Title = title
 		current.ApprovedRiskVersion = publishReviewCardVersion(*current)
 	})
@@ -206,7 +206,7 @@ func TestExternalAutoSkipsPlatformWaitingForFix(t *testing.T) {
 	clock := newCSTClock("2026-10-12 10:00")
 	env.pipeline.now = func() time.Time { return clock.now }
 	job := createLongTitleDistributionJob(t, env, "site:auto-long-title")
-	if _, err := env.store.update(job.ID, func(current *publishJob) {
+	if _, err := env.store.Update(job.ID, func(current *publishJob) {
 		current.ExternalDistributionAutoPending = publishExternalAutoKindPublish
 	}); err != nil {
 		t.Fatal(err)
@@ -252,7 +252,7 @@ func TestExternalAutoRechecksDraftWhenPlatformLimitChanges(t *testing.T) {
 	env.pipeline.now = func() time.Time { return clock.now }
 	title := "西柚汁原料价格翻倍，可果美开始用胡萝卜做“西柚汁”了"
 	job := createPublishedDistributionJobWithKey(t, env, "site:limit-change", "FBIF食品饮料创新")
-	job, err := env.store.update(job.ID, func(current *publishJob) {
+	job, err := env.store.Update(job.ID, func(current *publishJob) {
 		current.Title = title
 		current.ApprovedRiskVersion = publishReviewCardVersion(*current)
 		current.ExternalDistributionAutoPending = publishExternalAutoKindPublish
@@ -265,7 +265,7 @@ func TestExternalAutoRechecksDraftWhenPlatformLimitChanges(t *testing.T) {
 		Content: testDistributionLiveHTML, Summary: job.Summary, SourceName: "FBIF食品饮料创新",
 		PublishStatus: foodTalksPublishStatusPublished,
 	})
-	if _, err := env.store.update(job.ID, func(current *publishJob) {
+	if _, err := env.store.Update(job.ID, func(current *publishJob) {
 		setExternalDraft(current, publishExternalDraft{
 			AccountID: testToutiaoAccountID, CheckedMaterial: externalDraftMaterial(*current),
 			Issues: []publishExternalIssue{{Field: publishExternalIssueTitle, Current: title, Length: runeLen(title), Min: 8, Max: 20}},
@@ -352,7 +352,7 @@ func TestExternalReminderMentionsOwnersInThread(t *testing.T) {
 		return time.Time{}, errors.New("没有这条消息")
 	}
 	job := createLongTitleDistributionJob(t, env, "site:reminder")
-	if _, err := env.store.update(job.ID, func(current *publishJob) {
+	if _, err := env.store.Update(job.ID, func(current *publishJob) {
 		current.ReviewDeliveryAppID = "review-app"
 		current.ReviewDeliveryChatIDs = []string{"oc_review"}
 		current.ReviewCardMsgIDs = map[string]string{"oc_review": "om_review_card"}
@@ -406,7 +406,7 @@ func TestExternalReminderMentionsOwnersInThread(t *testing.T) {
 	}
 	before := len(sent)
 	other := createLongTitleDistributionJob(t, env, "site:reminder-no-owner")
-	if _, err := env.store.update(other.ID, func(current *publishJob) {
+	if _, err := env.store.Update(other.ID, func(current *publishJob) {
 		current.ReviewDeliveryAppID = "review-app"
 		current.ReviewDeliveryChatIDs = []string{"oc_review"}
 	}); err != nil {
@@ -470,7 +470,7 @@ func TestExternalReminderMentionsOriginalAuthors(t *testing.T) {
 				return pipelineNow(env.pipeline).Add(-time.Hour), nil
 			}
 			job := createLongTitleDistributionJob(t, env, fmt.Sprintf("site:reminder-author-%d", i))
-			if _, err := env.store.update(job.ID, func(current *publishJob) {
+			if _, err := env.store.Update(job.ID, func(current *publishJob) {
 				current.ReviewDeliveryAppID = "review-app"
 				current.ReviewDeliveryChatIDs = []string{"oc_review"}
 				current.ReviewCardMsgIDs = map[string]string{"oc_review": "om_review_card"}
@@ -576,7 +576,7 @@ func TestExternalReminderExpiredCardPointsToSidebar(t *testing.T) {
 	request := func(key string) publishJob {
 		t.Helper()
 		job := createLongTitleDistributionJob(t, env, key)
-		if _, err := env.store.update(job.ID, func(current *publishJob) {
+		if _, err := env.store.Update(job.ID, func(current *publishJob) {
 			current.ReviewDeliveryAppID = "review-app"
 			current.ReviewDeliveryChatIDs = []string{"oc_review"}
 			current.ReviewCardMsgIDs = map[string]string{"oc_review": "om_old_card"}
@@ -622,7 +622,7 @@ func TestExternalReminderExpiredCardPointsToSidebar(t *testing.T) {
 	// 已知卡片过期（更新时飞书回过 230031）：不必再问飞书。
 	cardErr = nil
 	expired := createLongTitleDistributionJob(t, env, "site:reminder-known-expired")
-	if _, err := env.store.update(expired.ID, func(current *publishJob) {
+	if _, err := env.store.Update(expired.ID, func(current *publishJob) {
 		current.NotificationState = publishNotificationStateExpired
 	}); err != nil {
 		t.Fatal(err)
@@ -931,7 +931,7 @@ func TestDistributionOwnersFromReviewChatMembers(t *testing.T) {
 		t.Fatalf("换了审核应用 open_id 就 @ 不到人，不能用：%+v", owners)
 	}
 	// 改审核群配置时，同一个应用下负责人保留。
-	settings, _ := env.pipeline.deliverySettings.read()
+	settings, _ := env.pipeline.deliverySettings.Read()
 	kept, err := publishDeliverySelectionFromRequest(publishDeliverySelectionRequest{AppProfileID: "review-app", ChatIDs: []string{"oc_review"}},
 		settings, []feishuNotificationApp{{ID: "review-app"}}, []feishuChat{{ChatID: "oc_review"}}, "admin")
 	if err != nil || len(kept.DistributionOwners) != 1 {
@@ -964,7 +964,7 @@ func TestFeishuMessageCreateTime(t *testing.T) {
 	}))
 	defer srv.Close()
 	notifier := newFeishuNotifierForOpenID(feishuNotificationApp{ID: "review-app", AppID: "cli", AppSecret: "secret"}, "ou_gary")
-	notifier.baseURL = srv.URL
+	notifier.BaseURL = srv.URL
 	at, err := notifier.messageCreateTime(context.Background(), "om_card")
 	if err != nil || !at.Equal(time.UnixMilli(1759395600000)) {
 		t.Fatalf("应读出发送时间：%v %v", at, err)

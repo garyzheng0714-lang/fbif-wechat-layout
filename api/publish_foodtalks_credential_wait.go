@@ -26,7 +26,7 @@ func publishAwaitingCredentialMessage(err error) string {
 
 // markWaitingCredential 一般步骤（还没落外调意图）因凭证失败：落 failed、记下在等凭证。
 func (p *publishPipeline) markWaitingCredential(jobID int64, stage string, cause error) (publishJob, error) {
-	return p.store.update(jobID, func(j *publishJob) {
+	return p.store.Update(jobID, func(j *publishJob) {
 		j.Stage = publishStageFailed
 		j.FailedStage = stage
 		j.Error = publishAwaitingCredentialMessage(cause)
@@ -37,7 +37,7 @@ func (p *publishPipeline) markWaitingCredential(jobID int64, stage string, cause
 // credentialWaiters 在等凭证、该自己接着做的任务（落了 failed 的，和已发布稿没做成的更新到最新）。
 // 系统自动发布授权的公开，建单超过一天就不自己接着公开（和自动发布只发一天内新稿同一条线），留给人点。
 func (p *publishPipeline) credentialWaiters() []publishJob {
-	jobs, err := p.store.all()
+	jobs, err := p.store.All()
 	if err != nil {
 		log.Printf("publish: 读任务库找等凭证的任务失败: %v", err)
 		return nil

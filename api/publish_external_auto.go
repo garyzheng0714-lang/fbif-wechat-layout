@@ -19,6 +19,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/beijing"
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 const (
@@ -105,7 +108,7 @@ func externalAutoQuotaFor(jobs []publishJob, autoTargets []externalAccount, now 
 	for _, target := range autoTargets {
 		quota.limits[strings.TrimSpace(target.ID)] = platformForAccount(target).dailyLimit()
 	}
-	today := now.In(beijing).Format("2006-01-02")
+	today := now.In(beijing.Zone).Format("2006-01-02")
 	for _, job := range jobs {
 		for _, lane := range job.ExternalDistributionLanes {
 			id := strings.TrimSpace(lane.AccountID)
@@ -123,7 +126,7 @@ func externalAutoQuotaFor(jobs []publishJob, autoTargets []externalAccount, now 
 			if requestedAt.After(quota.last[id]) {
 				quota.last[id] = requestedAt
 			}
-			if requestedAt.In(beijing).Format("2006-01-02") != today {
+			if requestedAt.In(beijing.Zone).Format("2006-01-02") != today {
 				continue
 			}
 			quota.today[id]++
@@ -146,7 +149,7 @@ func (q externalAutoQuota) allows(kind, accountID string, now time.Time) bool {
 	if q.backfill[accountID] >= publishExternalAutoBackfillDailyLimit {
 		return false
 	}
-	hour := now.In(beijing).Hour()
+	hour := now.In(beijing.Zone).Hour()
 	if hour < publishExternalAutoBackfillStartHour || hour >= publishExternalAutoBackfillEndHour {
 		return false
 	}
@@ -170,7 +173,7 @@ func (p *publishPipeline) runExternalAutoDistribution() {
 	}
 	p.externalAutoMu.Lock()
 	defer p.externalAutoMu.Unlock()
-	jobs, err := p.store.all()
+	jobs, err := p.store.All()
 	if err != nil {
 		log.Printf("publish: 自动外发读取任务失败：%v", err)
 		return
@@ -266,21 +269,21 @@ func (p *publishPipeline) runExternalAutoDistribution() {
 }
 
 func (p *publishPipeline) finishExternalAutoPending(jobID int64, reason string) {
-	if _, _, err := p.store.updateIf(jobID, func(current publishJob) bool {
+	if _, _, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		return current.ExternalDistributionAutoPending != ""
 	}, func(current *publishJob) {
 		current.ExternalDistributionAutoPending = ""
-		current.ExternalDistributionAutoError = truncateRunes(strings.Join(strings.Fields(reason), " "), 300)
+		current.ExternalDistributionAutoError = plaintext.TruncateRunes(strings.Join(strings.Fields(reason), " "), 300)
 	}); err != nil {
 		log.Printf("publish: 清除自动外发待办失败（任务 #%d）：%v", jobID, err)
 	}
 }
 
 func (p *publishPipeline) noteExternalAutoError(jobID int64, reason string) {
-	if _, _, err := p.store.updateIf(jobID, func(current publishJob) bool {
+	if _, _, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		return current.ExternalDistributionAutoPending != ""
 	}, func(current *publishJob) {
-		current.ExternalDistributionAutoError = truncateRunes(strings.Join(strings.Fields(reason), " "), 300)
+		current.ExternalDistributionAutoError = plaintext.TruncateRunes(strings.Join(strings.Fields(reason), " "), 300)
 	}); err != nil {
 		log.Printf("publish: 记录自动外发错误失败（任务 #%d）：%v", jobID, err)
 	}
@@ -311,7 +314,7 @@ func (p *publishPipeline) markExternalAutoBackfill(since time.Time, dryRun bool)
 	if len(cfg.autoTargets()) == 0 {
 		return nil, errors.New("没有勾了「自动外发」的号（多维表格「平台账号」）")
 	}
-	jobs, err := p.store.all()
+	jobs, err := p.store.All()
 	if err != nil {
 		return nil, err
 	}
@@ -324,7 +327,7 @@ func (p *publishPipeline) markExternalAutoBackfill(since time.Time, dryRun bool)
 			marked = append(marked, job)
 			continue
 		}
-		updated, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
+		updated, swapped, err := p.store.UpdateIf(job.ID, func(current publishJob) bool {
 			return externalAutoBackfillCandidate(current, cfg, since)
 		}, func(current *publishJob) {
 			current.ExternalDistributionAutoPending = publishExternalAutoKindBackfill

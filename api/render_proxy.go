@@ -16,9 +16,12 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/outbound"
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
-var errRenderBodyTooLarge = fmt.Sprintf("请求体过大（最大 %d MiB）", maxArticlePageBytes>>20)
+var errRenderBodyTooLarge = fmt.Sprintf("请求体过大（最大 %d MiB）", outbound.MaxPageBytes>>20)
 
 // requireRenderToken 校验 Bearer token；RENDER_TOKEN 未配置时拒绝服务而非裸奔
 // （同运行期服务凭证的缺配置哲学）。
@@ -63,7 +66,7 @@ func renderServiceHTTPClient() *http.Client {
 // handleRenderProxy 原样转发请求体到本机 Node 渲染服务。渲染服务未就绪时返回明确 502
 // （调用方据此把发布任务置为 failed，提示「排版服务未就绪」，不得挂起）。
 func handleRenderProxy(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxArticlePageBytes)
+	r.Body = http.MaxBytesReader(w, r.Body, outbound.MaxPageBytes)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		var tooLarge *http.MaxBytesError
@@ -85,7 +88,7 @@ func handleRenderProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer resp.Body.Close()
-	respBody, err := readBoundedBody(resp.Body, maxArticlePageBytes)
+	respBody, err := outbound.ReadBounded(resp.Body, outbound.MaxPageBytes)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "渲染服务响应过大或读取失败"})
 		return
@@ -101,7 +104,7 @@ func handleHTMLToBlocks(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		HTML string `json:"html"`
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxArticlePageBytes)
+	r.Body = http.MaxBytesReader(w, r.Body, outbound.MaxPageBytes)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
@@ -171,7 +174,7 @@ func callRenderService(ctx context.Context, request map[string]any) (publishRend
 		return publishRenderResult{}, publishRenderUnavailable("渲染服务未就绪（render-service 未启动或不可达）: %w", err)
 	}
 	defer resp.Body.Close()
-	body, err := readBoundedBody(resp.Body, maxArticlePageBytes)
+	body, err := outbound.ReadBounded(resp.Body, outbound.MaxPageBytes)
 	if err != nil {
 		return publishRenderResult{}, fmt.Errorf("读渲染服务响应失败: %w", err)
 	}
@@ -180,7 +183,7 @@ func callRenderService(ctx context.Context, request map[string]any) (publishRend
 	if resp.StatusCode >= 500 {
 		detail := out.Error
 		if jsonErr != nil || detail == "" {
-			detail = truncateRunes(strings.TrimSpace(string(body)), 200)
+			detail = plaintext.TruncateRunes(strings.TrimSpace(string(body)), 200)
 		}
 		return publishRenderResult{}, publishRenderUnavailable("渲染服务错误（HTTP %d）: %s", resp.StatusCode, detail)
 	}

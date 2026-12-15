@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"fbif-wechat-layout/api/internal/durable"
 )
 
 type authMode string
@@ -100,7 +102,7 @@ func (s *authUserStore) saveLocked(doc authUserDocument) error {
 	if err != nil {
 		return fmt.Errorf("encode auth users: %w", err)
 	}
-	if err := writeDurableFile(s.path, ".auth-users-*.tmp", body, 0o700); err != nil {
+	if err := durable.WriteFile(s.path, ".auth-users-*.tmp", body, 0o700); err != nil {
 		return fmt.Errorf("replace auth user store: %w", err)
 	}
 	return nil

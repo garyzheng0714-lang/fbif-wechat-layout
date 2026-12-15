@@ -19,6 +19,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/outbound"
 )
 
 const (
@@ -453,7 +455,7 @@ func (c *distributionRobotClient) do(ctx context.Context, method, path string, b
 		return 0, nil, errors.New("网络请求失败或超时")
 	}
 	defer resp.Body.Close()
-	raw, err := readBoundedBody(resp.Body, distributionRobotMaxResponse)
+	raw, err := outbound.ReadBounded(resp.Body, distributionRobotMaxResponse)
 	if err != nil {
 		return 0, nil, errors.New("响应读取失败")
 	}

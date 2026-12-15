@@ -24,6 +24,10 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"fbif-wechat-layout/api/internal/feishu"
+	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/outbound"
 )
 
 const (
@@ -152,7 +156,7 @@ func (p *publishPipeline) siteFeedbackCardAction(ctx context.Context, ev cardEve
 		return siteFeedbackFail("系统正在更新，意见没有保存，请稍后再点一次")
 	}
 	actor := strings.TrimSpace(ev.actor)
-	if !feishuOpenIDSafe(actor) {
+	if !feishu.OpenIDSafe(actor) {
 		return siteFeedbackFail("认不出是谁点的，意见没有保存")
 	}
 	msgID, ok := siteFeedbackMessageID(ev)
@@ -208,7 +212,7 @@ func (p *publishPipeline) siteFeedbackCheckTarget(line string, id int64, version
 	if t.version == "" {
 		return outOfScope
 	}
-	if !cardTokenMatches(version, t.version) {
+	if !feishucard.TokenMatches(version, t.version) {
 		return stale
 	}
 	return ""
@@ -406,7 +410,7 @@ func siteFeedbackStatusOutcome(status int, failText string) reviewCardOutcome {
 
 // postSiteFeedback 发一次。每次重新签时间戳；回包只读前 4KB，不回显给人。
 func postSiteFeedback(ctx context.Context, target, key, msgID string, body []byte) (int, []byte, error) {
-	req, err := newSignedWebhookRequest(ctx, target, "FBIF-layout-site-feedback/1", []byte(key), msgID, time.Now().Unix(), body)
+	req, err := outbound.NewSignedWebhookRequest(ctx, target, "FBIF-layout-site-feedback/1", []byte(key), msgID, time.Now().Unix(), body)
 	if err != nil {
 		return 0, nil, err
 	}

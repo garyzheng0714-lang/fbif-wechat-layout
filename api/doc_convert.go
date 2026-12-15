@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/outbound"
 )
 
 var ole2Magic = []byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}
@@ -154,13 +156,13 @@ func convertViaLibreOffice(ctx context.Context, baseURL, token string, docBytes 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		body, readErr := readBoundedBody(resp.Body, 4<<10)
+		body, readErr := outbound.ReadBounded(resp.Body, 4<<10)
 		if readErr != nil {
 			return nil, fmt.Errorf("libreoffice status %d（响应读取失败或超过 4 KB）", resp.StatusCode)
 		}
 		return nil, fmt.Errorf("libreoffice status %d: %s", resp.StatusCode, string(body))
 	}
-	body, err := readBoundedBody(resp.Body, 100<<20)
+	body, err := outbound.ReadBounded(resp.Body, 100<<20)
 	if err != nil {
 		return nil, fmt.Errorf("libreoffice 响应读取失败或超过 100 MB: %w", err)
 	}
@@ -192,7 +194,7 @@ func cloudConvertDocToDocx(ctx context.Context, apiKey string, docBytes []byte, 
 	if err != nil {
 		return nil, fmt.Errorf("create job: %w", err)
 	}
-	body, err := readBoundedBody(resp.Body, 1<<20)
+	body, err := outbound.ReadBounded(resp.Body, 1<<20)
 	resp.Body.Close()
 	if err != nil {
 		return nil, fmt.Errorf("create job response: %w", err)
@@ -264,7 +266,7 @@ func cloudConvertDocToDocx(ctx context.Context, apiKey string, docBytes []byte, 
 	if err != nil {
 		return nil, fmt.Errorf("upload: %w", err)
 	}
-	upBody, readErr := readBoundedBody(upResp.Body, 1<<20)
+	upBody, readErr := outbound.ReadBounded(upResp.Body, 1<<20)
 	upResp.Body.Close()
 	if readErr != nil {
 		return nil, fmt.Errorf("upload response: %w", readErr)
@@ -289,7 +291,7 @@ pollLoop:
 		if err != nil {
 			return nil, fmt.Errorf("poll: %w", err)
 		}
-		pollBody, readErr := readBoundedBody(pollResp.Body, 1<<20)
+		pollBody, readErr := outbound.ReadBounded(pollResp.Body, 1<<20)
 		pollResp.Body.Close()
 		if readErr != nil {
 			return nil, fmt.Errorf("poll response: %w", readErr)
@@ -361,7 +363,7 @@ pollLoop:
 	if dlResp.StatusCode >= 300 {
 		return nil, fmt.Errorf("download status %d", dlResp.StatusCode)
 	}
-	body, err = readBoundedBody(dlResp.Body, 100<<20)
+	body, err = outbound.ReadBounded(dlResp.Body, 100<<20)
 	if err != nil {
 		return nil, fmt.Errorf("download response: %w", err)
 	}

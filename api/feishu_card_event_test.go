@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/larksuite/oapi-sdk-go/v3/event/dispatcher/callback"
+
+	"fbif-wechat-layout/api/internal/feishu"
 )
 
 // cardRouteClaimed 这个 action 由 cardRoutes 的第几行接；都不认（文章审核卡）回 -1。
@@ -105,24 +107,22 @@ func TestFlashCardUpdateExpiredNotRetried(t *testing.T) {
 		err   error
 		retry bool
 	}{
-		"过期":   {errFeishuMessageExpired, false},
+		"过期":   {feishu.ErrMessageExpired, false},
 		"暂时没成": {errors.New("暂时没连上"), true},
 	} {
 		env := newFlashTestEnv(t)
 		job := oldFlash(1)
 		job.AutoIntake = true
-		if err := env.p.store.writeLocked(flashJobDocument{Jobs: []flashJob{job}}); err != nil {
+		if err := env.p.store.WriteLocked(flashJobDocument{Jobs: []flashJob{job}}); err != nil {
 			t.Fatal(err)
 		}
 		env.p.cards = &failingCleanupCards{env.cards, c.err}
 		env.p.stepCard(job)
-		env.p.mu.Lock()
-		scheduled := env.p.timers[job.ID] != nil
-		env.p.mu.Unlock()
+		scheduled := env.p.Scheduled(job.ID)
 		if scheduled != c.retry {
 			t.Errorf("%s：排了重试=%v，应是 %v", name, scheduled, c.retry)
 		}
-		if got, _ := env.p.store.byID(job.ID); got.CardMessageID != job.CardMessageID || env.cards.sentCount() != 0 {
+		if got, _ := env.p.store.ByID(job.ID); got.CardMessageID != job.CardMessageID || env.cards.sentCount() != 0 {
 			t.Errorf("%s：改卡没成不该补发新卡", name)
 		}
 	}

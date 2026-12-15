@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"fbif-wechat-layout/api/internal/feishu"
 	"fbif-wechat-layout/api/internal/feishugrant"
 	"fbif-wechat-layout/api/internal/login"
 )
@@ -303,4 +304,13 @@ func (s *authService) agentCheck(user authUser) error {
 		return errors.New("只有用飞书登录的 FBIF 同事能让智能体用排版工具")
 	}
 	return s.blocklist.Check(user.FeishuUnionID)
+}
+
+// ruleSuperAdminOpenIDs 规则后台的超级管理员。
+func ruleSuperAdminOpenIDs() map[string]struct{} {
+	ids := make(map[string]struct{})
+	for _, id := range feishu.ParseOpenIDList(ruleSuperAdminOpenIDsSetting()) {
+		ids[id] = struct{}{}
+	}
+	return ids
 }

@@ -4,7 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"path/filepath"
+	"path"
 	"strings"
 	"testing"
 )
@@ -22,14 +22,9 @@ func TestDistributionCodeNamesNoPlatform(t *testing.T) {
 	for _, p := range platforms {
 		terms = append(terms, p.ID, p.Name, strings.TrimSuffix(p.Name, "号"))
 	}
-	var files []string
-	for _, pattern := range []string{"distribution_*.go", "publish_external_*.go", "publish_distribution_*.go", "feishu_review_card_distribution.go"} {
-		matched, _ := filepath.Glob(pattern)
-		files = append(files, matched...)
-	}
 	checked := 0
-	for _, file := range files {
-		if strings.HasSuffix(file, "_test.go") || file == "publish_external_links.go" {
+	for _, file := range moduleGoSourcesMatching(t, "distribution_*.go", "publish_external_*.go", "publish_distribution_*.go", "feishu_review_card_distribution.go") {
+		if path.Base(file) == "publish_external_links.go" {
 			continue
 		}
 		checked++

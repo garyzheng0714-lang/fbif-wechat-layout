@@ -31,6 +31,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 // publishExternalDistributionDraftSaved 平台上存好了草稿、故意没发：分发服务读回与原文对不上，或是
@@ -73,7 +75,7 @@ func buildRobotOutgoing(job publishJob, profile distributionPlatform, draft publ
 	}
 	if over := captionsOverLimit(profile, content.Blocks); len(over) > 0 {
 		return "", distributionContent{}, fmt.Errorf("%s图注最多 %d 字，有 %d 条超了（第一条 %d 字：%s）", profile.Name, profile.CaptionMax, len(over),
-			profile.captionLength(over[0]), truncateRunes(over[0], 30))
+			profile.captionLength(over[0]), plaintext.TruncateRunes(over[0], 30))
 	}
 	return title, content, nil
 }
@@ -278,7 +280,7 @@ func robotSaveResultOf(record robotDraftRecord, err error, profile distributionP
 	case record.Status == robotDraftUnknown:
 		return robotLaneResult{State: publishExternalDistributionReconciliationRequired, Reason: robotRecordError(record, "草稿箱里的结果要人核对")}
 	default:
-		return robotLaneResult{Reason: "分发工具还在存草稿（" + firstNonEmpty(record.Status, "没有状态") + "）"}
+		return robotLaneResult{Reason: "分发工具还在存草稿（" + plaintext.FirstNonEmpty(record.Status, "没有状态") + "）"}
 	}
 }
 
@@ -331,7 +333,7 @@ func robotPublishResultOf(lane publishExternalLane, record robotDraftRecord, err
 	case robotActionFailed:
 		return robotLaneResult{
 			State:    publishExternalDistributionFailed,
-			Reason:   "分发工具没发出去：" + firstNonEmpty(safeActionText(action.Error), "没说原因") + "；可以重新同步",
+			Reason:   "分发工具没发出去：" + plaintext.FirstNonEmpty(safeActionText(action.Error), "没说原因") + "；可以重新同步",
 			ActionID: action.ID,
 		}
 	case robotActionDone:
@@ -362,7 +364,7 @@ func robotPlatformResultOf(record robotDraftRecord, profile distributionPlatform
 	}
 	switch state.Value {
 	case robotStatePublished:
-		raw := firstNonEmpty(record.ArticleURL, state.URL)
+		raw := plaintext.FirstNonEmpty(record.ArticleURL, state.URL)
 		if raw == "" {
 			return robotLaneResult{
 				State:    publishExternalDistributionReconciliationRequired,
@@ -386,7 +388,7 @@ func robotPlatformResultOf(record robotDraftRecord, profile distributionPlatform
 	case robotStateReviewing, robotStateScheduled:
 		return robotLaneResult{State: publishExternalDistributionReviewing, ActionID: actionID}
 	case robotStateRejected:
-		return robotLaneResult{State: publishExternalDistributionRejected, Reason: firstNonEmpty(safeActionText(state.Reason), "平台没给原因"), ActionID: actionID}
+		return robotLaneResult{State: publishExternalDistributionRejected, Reason: plaintext.FirstNonEmpty(safeActionText(state.Reason), "平台没给原因"), ActionID: actionID}
 	case "":
 		return robotLaneResult{
 			State:    publishExternalDistributionReconciliationRequired,
@@ -396,7 +398,7 @@ func robotPlatformResultOf(record robotDraftRecord, profile distributionPlatform
 	default:
 		return robotLaneResult{
 			State:    publishExternalDistributionReconciliationRequired,
-			Reason:   profile.Name + "上这篇现在是「" + firstNonEmpty(safeActionText(state.Raw), state.Value) + "」；请到" + profile.Name + "后台核对",
+			Reason:   profile.Name + "上这篇现在是「" + plaintext.FirstNonEmpty(safeActionText(state.Raw), state.Value) + "」；请到" + profile.Name + "后台核对",
 			ActionID: actionID,
 		}
 	}
@@ -490,7 +492,7 @@ func applyRobotLaneResult(l *publishExternalLane, result robotLaneResult, profil
 }
 
 func robotLaneReason(reason string) string {
-	return truncateRunes(strings.Join(strings.Fields(reason), " "), 500)
+	return plaintext.TruncateRunes(strings.Join(strings.Fields(reason), " "), 500)
 }
 
 // robotLaneResultSame 结论和 lane 上记的一样（发布中还在做、审核中还在审）：不写盘、不刷卡。
@@ -583,7 +585,7 @@ func robotLanePayload(lane publishExternalLane) (robotDraftPayload, distribution
 
 // resolveRobotLane 按同一个幂等键问分发服务这条 lane 的草稿存没存成。
 func (p *publishPipeline) resolveRobotLane(jobID int64, accountID string) {
-	job, err := p.store.byID(jobID)
+	job, err := p.store.ByID(jobID)
 	if err != nil {
 		return
 	}
@@ -675,7 +677,7 @@ func (p *publishPipeline) publishRobotLane(jobID int64, accountID string, client
 		return
 	}
 	defer p.robotPublishing.Delete(flight)
-	job, err := p.store.byID(jobID)
+	job, err := p.store.ByID(jobID)
 	if err != nil {
 		return
 	}
@@ -691,7 +693,7 @@ func (p *publishPipeline) publishRobotLane(jobID int64, accountID string, client
 	record, publishErr := client.Publish(context.Background(), payload.Platform, lane.IntentKey, robotActor(lane.RequestedBy))
 	result := robotLaneResultOf(lane, record, publishErr, profile)
 	if result.State == "" || result.Publish {
-		log.Printf("publish: 任务 #%d %s 发布的结果还没定，跟进时再查：%s", jobID, lane.Name, firstNonEmpty(result.Reason, "分发工具那边还没有这次发布"))
+		log.Printf("publish: 任务 #%d %s 发布的结果还没定，跟进时再查：%s", jobID, lane.Name, plaintext.FirstNonEmpty(result.Reason, "分发工具那边还没有这次发布"))
 		return
 	}
 	p.applyRobotFollowResult(jobID, lane, result, profile)
@@ -736,7 +738,7 @@ func (p *publishPipeline) followRobotLanes() {
 	if p == nil || p.store == nil || publishWorkersPaused() {
 		return
 	}
-	jobs, err := p.store.all()
+	jobs, err := p.store.All()
 	if err != nil {
 		log.Printf("publish: 跟进外发发布读取任务失败：%v", err)
 		return
@@ -769,7 +771,7 @@ func (p *publishPipeline) followRobotLanes() {
 
 // followRobotLaneNow 启动恢复时当场跟进一条（发布中而分发服务那边没有这次发布的，就调一次发布）。
 func (p *publishPipeline) followRobotLaneNow(jobID int64, accountID string) {
-	job, err := p.store.byID(jobID)
+	job, err := p.store.ByID(jobID)
 	if err != nil {
 		return
 	}

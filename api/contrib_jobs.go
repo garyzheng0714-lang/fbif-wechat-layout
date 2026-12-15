@@ -17,6 +17,10 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"fbif-wechat-layout/api/internal/jobline"
+	"fbif-wechat-layout/api/internal/riskcheck"
+	"fbif-wechat-layout/api/internal/statuscallback"
 )
 
 const (
@@ -53,10 +57,10 @@ type contribJob struct {
 	Videos  map[string]contribVideo `json:"videos,omitempty"`
 
 	// 这一版排出来、查过的
-	HTML       string                 `json:"html,omitempty"` // 图是占位地址
-	RenderHash string                 `json:"render_hash,omitempty"`
-	FinalHash  string                 `json:"final_hash,omitempty"` // 整套待发内容的指纹（contribFinalHash）
-	Risk       *publishRiskAssessment `json:"risk,omitempty"`
+	HTML       string                `json:"html,omitempty"` // 图是占位地址
+	RenderHash string                `json:"render_hash,omitempty"`
+	FinalHash  string                `json:"final_hash,omitempty"` // 整套待发内容的指纹（contribFinalHash）
+	Risk       *riskcheck.Assessment `json:"risk,omitempty"`
 
 	NewsID          int64  `json:"foodtalks_news_id,omitempty"` // 一篇投稿 FoodTalks 上只建一次，以后的版本都更新它
 	StagingIntentAt string `json:"staging_intent_at,omitempty"` // 调新建之前先记；断在中间不重建，转人工
@@ -85,7 +89,7 @@ type contribJob struct {
 	ArticleURL     string            `json:"article_url,omitempty"`
 	PublishedAt    string            `json:"published_at,omitempty"`
 
-	StatusCallback publishStatusCallback `json:"status_callback,omitempty"`
+	StatusCallback statuscallback.Record `json:"status_callback,omitempty"`
 }
 
 // contribCardCover 卡上的封面缩略图：发卡前传到发卡的飞书应用（卡片回调要当场回新卡，不能现传图）。
@@ -161,46 +165,46 @@ func stampContribStatusCallback(j *contribJob) bool {
 	state.Seq = 0
 	b, _ := json.Marshal(state)
 	sum := sha256.Sum256(b)
-	return stampStatusCallback(&j.StatusCallback, state, hex.EncodeToString(sum[:16]), j.UpdatedAt)
+	return statuscallback.Stamp(&j.StatusCallback, state, hex.EncodeToString(sum[:16]), j.UpdatedAt)
 }
 
 // contribStatusBody 推送的请求体：记下的那一版，序号填上发送时的那一版。
-func contribStatusBody(e publishStatusCallbackEntry) ([]byte, error) {
+func contribStatusBody(e statuscallback.Entry) ([]byte, error) {
 	var s contribState
-	if err := json.Unmarshal(e.snapshot, &s); err != nil {
+	if err := json.Unmarshal(e.Snapshot, &s); err != nil {
 		return nil, err
 	}
-	s.Seq = e.seq
+	s.Seq = e.Seq
 	return json.Marshal(s)
 }
 
-type contribJobDocument = lineDoc[contribJob]
+type contribJobDocument = jobline.Doc[contribJob]
 
 type contribJobStore struct {
-	lineStore[contribJob]
+	jobline.Store[contribJob]
 	callbackURL string // 这条线投稿系统收状态的地址，建单时记进任务
 }
 
 func newContribJobStore(line contribLine, path string) *contribJobStore {
 	s := &contribJobStore{callbackURL: line.callbackURL}
-	s.setup(path, lineSpec[contribJob]{
-		what: "投稿任务", tmp: ".contrib-jobs-*.json",
-		id:       func(j contribJob) int64 { return j.ID },
-		callback: func(j *contribJob) *publishStatusCallback { return &j.StatusCallback },
-		stamp:    stampContribStatusCallback,
-		changed: func(_ []contribJob, j *contribJob, _ contribJob, now time.Time) {
+	s.Setup(path, jobline.Spec[contribJob]{
+		What: "投稿任务", Tmp: ".contrib-jobs-*.json",
+		ID:       func(j contribJob) int64 { return j.ID },
+		Callback: func(j *contribJob) *statuscallback.Record { return &j.StatusCallback },
+		Stamp:    stampContribStatusCallback,
+		Changed: func(_ []contribJob, j *contribJob, _ contribJob, now time.Time) {
 			j.UpdatedAt = now.UTC().Format(time.RFC3339)
 		},
 	})
-	s.callbacks = newStatusCallbackSender("contrib.status", line.callbackIDPrefix)
-	s.callbacks.ledger = s
-	s.callbacks.encode = contribStatusBody
-	s.callbacks.key = line.webhookKey
-	s.callbacks.peer = "投稿系统（" + line.label() + "）"
+	s.Callbacks = newStatusCallbackSender("contrib.status", line.callbackIDPrefix)
+	s.Callbacks.Ledger = s
+	s.Callbacks.Encode = contribStatusBody
+	s.Callbacks.Key = line.webhookKey
+	s.Callbacks.Peer = "投稿系统（" + line.label() + "）"
 	return s
 }
 
-func (s *contribJobStore) stamp() string { return s.now().UTC().Format(time.RFC3339) }
+func (s *contribJobStore) stamp() string { return s.Now().UTC().Format(time.RFC3339) }
 
 // contribSubmission 投稿系统交来的一版（已核过哈希和图片清单）。
 type contribSubmission struct {
@@ -222,10 +226,10 @@ var (
 
 // submit 收一版：没有就建；同版同哈希回原样（changed=false）；拒绝以后收新版本、从排版重来。
 func (s *contribJobStore) submit(sub contribSubmission) (contribJob, bool, error) {
-	s.mu.Lock()
-	doc, err := s.readLocked()
+	s.Mu.Lock()
+	doc, err := s.ReadLocked()
 	if err != nil {
-		s.mu.Unlock()
+		s.Mu.Unlock()
 		return contribJob{}, false, err
 	}
 	idx := -1
@@ -240,19 +244,19 @@ func (s *contribJobStore) submit(sub contribSubmission) (contribJob, bool, error
 		cur := doc.Jobs[idx]
 		switch {
 		case sub.Version == cur.Version && sub.Hash == cur.Hash:
-			s.mu.Unlock()
+			s.Mu.Unlock()
 			return cur, false, nil
 		case sub.Version == cur.Version:
-			s.mu.Unlock()
+			s.Mu.Unlock()
 			return cur, false, errContribVersionConflict
 		case sub.Version < cur.Version:
-			s.mu.Unlock()
+			s.Mu.Unlock()
 			return cur, false, errContribStaleVersion
 		case cur.Stage != contribStageReturned:
-			s.mu.Unlock()
+			s.Mu.Unlock()
 			return cur, false, errContribNotReturned
 		case sub.Content.flash() != cur.flash():
-			s.mu.Unlock()
+			s.Mu.Unlock()
 			return cur, false, errContribKindChanged
 		}
 		j := &doc.Jobs[idx]
@@ -265,16 +269,16 @@ func (s *contribJobStore) submit(sub contribSubmission) (contribJob, bool, error
 	} else {
 		doc.Jobs = append(doc.Jobs, contribJob{ID: doc.NextID, DraftID: sub.DraftID, CreatedAt: now, UpdatedAt: now,
 			Stage: contribStageReceived, Version: sub.Version, Hash: sub.Hash, Member: sub.Member, Content: sub.Content,
-			Images: sub.Images, Videos: sub.Videos, StatusCallback: publishStatusCallback{URL: s.callbackURL}})
+			Images: sub.Images, Videos: sub.Videos, StatusCallback: statuscallback.Record{URL: s.callbackURL}})
 		doc.NextID++
 		idx = len(doc.Jobs) - 1
 	}
-	job, queued, err := s.commitLocked(doc, idx)
-	s.mu.Unlock()
+	job, queued, err := s.CommitLocked(doc, idx)
+	s.Mu.Unlock()
 	if err != nil {
 		return contribJob{}, false, err
 	}
-	s.push(job, queued)
+	s.Push(job, queued)
 	return job, true, nil
 }
 
@@ -289,7 +293,7 @@ func (s *contribJobStore) byDraft(draftID string) (contribJob, error) {
 var errContribNotFound = errors.New("not_found")
 
 func (s *contribJobStore) find(match func(contribJob) bool, msg string) (contribJob, error) {
-	doc, err := s.read()
+	doc, err := s.Read()
 	if err != nil {
 		return contribJob{}, err
 	}

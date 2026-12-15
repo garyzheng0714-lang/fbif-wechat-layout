@@ -5,7 +5,7 @@ package main
 // 2026-11-17 审核群里 Dudu：「可以在排版工具的页面加上这个错别字或者风险核查吗？这样在排版公众号的时候就可以
 // 直接先修改了。」用户：「prompt这些都用一样的，模型也是」。
 //
-// 与发布流水线同一套提示词、同一档模型：先做风险检查（publish_risk.go），挑出的确定条目再复核出唯一改法
+// 与发布流水线同一套提示词、同一档模型：先做风险检查（risk_assess.go、internal/riskcheck），挑出的确定条目再复核出唯一改法
 // （publish_proofread.go）。差别只在入口：这里吃网页排好的标题和纯文字，不建发布单、不发卡片、不 @ 人。
 //
 // 接口：POST /api/article-check {title, text, have, retry}（GET 同一个地址只答这个环境接没接模型，网页据此出不出校对卡）。同一份标题和正文只查一次（按内容指纹认，
@@ -25,6 +25,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 const (
@@ -87,7 +89,7 @@ type articleChecker struct {
 
 	// available 模型现在能不能用（没配密钥的环境不能）：不能就不开查，回 articleCheckOff。
 	available func(ctx context.Context) bool
-	assess    func(ctx context.Context, title, body string) (publishRiskAssessment, error)
+	assess    func(ctx context.Context, title, body string) (riskcheck.Assessment, error)
 	verify    proofreadVerifyFunc
 	now       func() time.Time
 	wait      time.Duration
@@ -102,13 +104,13 @@ func newArticleChecker() *articleChecker {
 			_, _, err := aiCredential(ctx)
 			return err == nil
 		},
-		assess: func(ctx context.Context, title, body string) (publishRiskAssessment, error) {
+		assess: func(ctx context.Context, title, body string) (riskcheck.Assessment, error) {
 			return aiAssessRiskText(ctx, title, body, "网页校对")
 		},
 		now:  time.Now,
 		wait: articleCheckWait,
 	}
-	c.verify = func(ctx context.Context, title, body string, candidates []publishRiskItem) (string, error) {
+	c.verify = func(ctx context.Context, title, body string, candidates []riskcheck.Item) (string, error) {
 		return aiVerifyProofreadText(ctx, title, body, candidates, c.now())
 	}
 	return c
@@ -259,7 +261,7 @@ func (c *articleChecker) dropExpiredLocked() {
 //
 // 要核对 = 模型确定有问题的条目（与校对提醒同一个候选口径 publishProofreadCandidate）里没能给出唯一改法的，
 // 加上阻断级的；阻断级排最前。其余都是待核。
-func articleCheckLayers(items []publishRiskItem, fixed []int) (issues, notes []articleCheckItem) {
+func articleCheckLayers(items []riskcheck.Item, fixed []int) (issues, notes []articleCheckItem) {
 	done := map[int]bool{}
 	for _, index := range fixed {
 		done[index] = true
@@ -269,7 +271,7 @@ func articleCheckLayers(items []publishRiskItem, fixed []int) (issues, notes []a
 	candidate := -1
 	for _, item := range items {
 		view := articleCheckItem{
-			Label:    publishRiskCategoryLabel(item.Category),
+			Label:    riskcheck.CategoryLabel(item.Category),
 			Level:    item.Level,
 			Evidence: strings.Join(strings.Fields(item.Evidence), " "),
 			Reason:   strings.Join(strings.Fields(item.Reason), " "),
@@ -282,7 +284,7 @@ func articleCheckLayers(items []publishRiskItem, fixed []int) (issues, notes []a
 			}
 		}
 		switch {
-		case item.Level == publishRiskBlock:
+		case item.Level == riskcheck.LevelBlock:
 			blocks = append(blocks, view)
 		case isCandidate:
 			issues = append(issues, view)

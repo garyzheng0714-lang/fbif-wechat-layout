@@ -19,6 +19,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 type foodTalksWriteOutcome int
@@ -101,11 +103,11 @@ var (
 		inWindow: func(current publishJob) bool { return current.TrailerRepairState == trailerRepairUpdating },
 		toFailed: func(j *publishJob, msg string) {
 			j.TrailerRepairState = ""
-			j.TrailerRepairError = truncateRunes(msg, 500)
+			j.TrailerRepairError = plaintext.TruncateRunes(msg, 500)
 		},
 		toReconcile: func(j *publishJob, reason string) {
 			j.TrailerRepairState = trailerRepairReconciliationRequired
-			j.TrailerRepairError = truncateRunes(reason, 500)
+			j.TrailerRepairError = plaintext.TruncateRunes(reason, 500)
 		}}
 )
 
@@ -141,7 +143,7 @@ func (in siteIntent) unsure(j *publishJob, reason string) {
 
 // claimSiteIntent 外调前落意图：只在 cond 认现状时改成外调窗口、记下意图（at 照各步原来的写法）。
 func (p *publishPipeline) claimSiteIntent(in siteIntent, jobID int64, key, at string, cond func(publishJob) bool, mutate func(*publishJob)) (publishJob, bool, error) {
-	return p.store.updateIf(jobID, cond, func(j *publishJob) {
+	return p.store.UpdateIf(jobID, cond, func(j *publishJob) {
 		j.Stage = in.writing
 		k, a := in.intent(j)
 		*k, *a = key, at
@@ -194,11 +196,11 @@ func (p *publishPipeline) writeSite(w siteWrite) (job publishJob, settled bool, 
 }
 
 func (p *publishPipeline) settleSiteWrite(w siteWrite) (publishJob, bool, error) {
-	updated, swapped, err := p.store.updateIf(w.jobID, w.held, w.settle)
+	updated, swapped, err := p.store.UpdateIf(w.jobID, w.held, w.settle)
 	if err == nil && swapped {
 		return updated, true, nil
 	}
-	if latest, loadErr := p.store.byID(w.jobID); loadErr == nil && w.done(latest) {
+	if latest, loadErr := p.store.ByID(w.jobID); loadErr == nil && w.done(latest) {
 		p.schedulePublishNotification(latest.ID)
 		return latest, false, nil
 	}
@@ -218,7 +220,7 @@ func (p *publishPipeline) releaseSiteIntent(w siteWrite, cause error) error {
 	if w.in.manual {
 		msg = fmt.Sprintf("FoodTalks 没认这次请求，站上没动；换好凭证后再点一次：%v", cause)
 	}
-	_, swapped, err := p.store.updateIf(w.jobID, w.held, func(j *publishJob) {
+	_, swapped, err := p.store.UpdateIf(w.jobID, w.held, func(j *publishJob) {
 		k, a := w.in.intent(j)
 		*k, *a = "", ""
 		if w.release != nil {
@@ -249,7 +251,7 @@ func (p *publishPipeline) releaseSiteIntent(w siteWrite, cause error) error {
 
 // markSiteReconciliation 结果不确定：转人工对账（任务还停在这一步的外调窗口才转）。
 func (p *publishPipeline) markSiteReconciliation(in siteIntent, jobID int64, key, reason string) {
-	updated, swapped, err := p.store.updateIf(jobID, in.held(key), func(j *publishJob) {
+	updated, swapped, err := p.store.UpdateIf(jobID, in.held(key), func(j *publishJob) {
 		in.unsure(j, reason)
 		if in.unsureNote != "" {
 			enqueuePublishNotification(j, in.unsureNote)

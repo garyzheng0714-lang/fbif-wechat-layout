@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 func touchRegularFile(path string) error {
@@ -132,7 +134,7 @@ func TestPublishApproveQueuesPublicizeBeforeExternalCall(t *testing.T) {
 		t.Fatalf("审核请求返回前不得同步调用 FoodTalks，实际 PUT=%d", updateN)
 	}
 	queued[0]()
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStagePublished {
 		t.Fatalf("后台 worker 应完成 published，实际 stage=%q error=%q", got.Stage, got.Error)
 	}
@@ -195,7 +197,7 @@ func TestPublishCreateResponseLossNeedsReconciliation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageReconciliationRequired || got.StagingIntentKey == "" {
 		t.Fatalf("响应丢失后应进入 reconciliation 且保留 intent，实际 stage=%q intent=%q error=%q", got.Stage, got.StagingIntentKey, got.Error)
 	}
@@ -217,7 +219,7 @@ func TestPublishCreateInvalidIDNeedsReconciliation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageReconciliationRequired || got.StagingIntentKey == "" {
 		t.Fatalf("CreateNews 非正 id 结果不可信，必须人工对账：stage=%q id=%d intent=%q", got.Stage, got.FoodTalksNewsID, got.StagingIntentKey)
 	}
@@ -227,7 +229,7 @@ func TestPublishCreateInvalidIDNeedsReconciliation(t *testing.T) {
 // 落盘失败。磁盘上必须已先有 staging intent；恢复后转人工核对，绝不能再次 CreateNews。
 func TestPublishCreateSucceededButAnchorWriteFailed(t *testing.T) {
 	env := newPublishTestEnv(t)
-	originalPath := env.store.path
+	originalPath := env.store.Path
 	badPath := filepath.Join(t.TempDir(), "not-a-directory", "publish-jobs.json")
 	if err := touchRegularFile(filepath.Dir(badPath)); err != nil {
 		t.Fatalf("准备坏路径: %v", err)
@@ -237,7 +239,7 @@ func TestPublishCreateSucceededButAnchorWriteFailed(t *testing.T) {
 		return directFoodTalksStub{create: func() (int64, error) {
 			creates.Add(1)
 			// intent 已落盘后才破坏后续写路径，精确命中「外部成功、本地锚点失败」窗口。
-			env.store.path = badPath
+			env.store.Path = badPath
 			return 9911, nil
 		}}, nil
 	}
@@ -245,8 +247,8 @@ func TestPublishCreateSucceededButAnchorWriteFailed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	env.store.path = originalPath
-	got, err := env.store.byID(job.ID)
+	env.store.Path = originalPath
+	got, err := env.store.ByID(job.ID)
 	if err != nil {
 		t.Fatalf("read durable intent: %v", err)
 	}
@@ -254,7 +256,7 @@ func TestPublishCreateSucceededButAnchorWriteFailed(t *testing.T) {
 		t.Fatalf("锚点落盘失败后磁盘应保留 creating intent，实际 stage=%q intent=%q", got.Stage, got.StagingIntentKey)
 	}
 	env.pipeline.recoverJobs()
-	got, _ = env.store.byID(job.ID)
+	got, _ = env.store.ByID(job.ID)
 	if got.Stage != publishStageReconciliationRequired {
 		t.Fatalf("重启扫描应把 creating 转人工核对，实际 %q", got.Stage)
 	}
@@ -269,7 +271,7 @@ func TestPublishStartupConvertsFailedStagingIntentToReconciliation(t *testing.T)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	_, err = env.store.update(job.ID, func(j *publishJob) {
+	_, err = env.store.Update(job.ID, func(j *publishJob) {
 		j.Stage = publishStageFailed
 		j.FailedStage = publishStageStaging
 		j.StagingIntentKey = "foodtalks-create:job-1"
@@ -279,7 +281,7 @@ func TestPublishStartupConvertsFailedStagingIntentToReconciliation(t *testing.T)
 		t.Fatalf("seed: %v", err)
 	}
 	env.pipeline.recoverJobs()
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageReconciliationRequired {
 		t.Fatalf("failed(staging)+intent 必须转人工对账，实际 %q", got.Stage)
 	}
@@ -306,7 +308,7 @@ func TestPublishStartupRecoverySafeStages(t *testing.T) {
 			if err != nil {
 				t.Fatalf("create: %v", err)
 			}
-			_, err = env.store.update(job.ID, func(j *publishJob) {
+			_, err = env.store.Update(job.ID, func(j *publishJob) {
 				j.Stage = stage
 				j.Title = "恢复测试"
 				j.SourceName = "测试公众号"
@@ -322,7 +324,7 @@ func TestPublishStartupRecoverySafeStages(t *testing.T) {
 				t.Fatalf("seed stage: %v", err)
 			}
 			env.pipeline.recoverJobs()
-			got, err := env.store.byID(job.ID)
+			got, err := env.store.ByID(job.ID)
 			if err != nil {
 				t.Fatalf("load: %v", err)
 			}
@@ -345,7 +347,7 @@ func TestPublishStartupRecoveryPublicizingRequiresApprovalIntent(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create: %v", err)
 		}
-		_, err = env.store.update(job.ID, func(j *publishJob) {
+		_, err = env.store.Update(job.ID, func(j *publishJob) {
 			j.Stage = publishStagePublicizing
 			j.Title = "已审核"
 			j.SourceName = "测试公众号"
@@ -354,7 +356,7 @@ func TestPublishStartupRecoveryPublicizingRequiresApprovalIntent(t *testing.T) {
 			j.FoodTalksNewsID = 7240
 			j.ReviewAction = publishReviewApprove
 			j.ReviewedAt = "2026-07-10T00:00:00Z"
-			j.RiskLevel = publishRiskPass
+			j.RiskLevel = riskcheck.LevelPass
 			j.ApprovedRiskVersion = publishReviewCardVersion(*j)
 		})
 		if err != nil {
@@ -364,7 +366,7 @@ func TestPublishStartupRecoveryPublicizingRequiresApprovalIntent(t *testing.T) {
 		env.ft.forbidPublish = false
 		env.ft.mu.Unlock()
 		env.pipeline.recoverJobs()
-		got, _ := env.store.byID(job.ID)
+		got, _ := env.store.ByID(job.ID)
 		if got.Stage != publishStagePublished {
 			t.Fatalf("合法 approve intent 应恢复 published，实际 %q error=%q", got.Stage, got.Error)
 		}
@@ -379,7 +381,7 @@ func TestPublishStartupRecoveryPublicizingRequiresApprovalIntent(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create: %v", err)
 		}
-		_, err = env.store.update(job.ID, func(j *publishJob) {
+		_, err = env.store.Update(job.ID, func(j *publishJob) {
 			j.Stage = publishStagePublicizing
 			j.Title = "未授权"
 			j.ContentHTML = "<p>正文</p>"
@@ -390,7 +392,7 @@ func TestPublishStartupRecoveryPublicizingRequiresApprovalIntent(t *testing.T) {
 			t.Fatalf("seed: %v", err)
 		}
 		env.pipeline.recoverJobs()
-		got, _ := env.store.byID(job.ID)
+		got, _ := env.store.ByID(job.ID)
 		if got.Stage != publishStagePublicizing || got.Error == "" {
 			t.Fatalf("无授权应冻结 publicizing 并写错误，实际 stage=%q error=%q", got.Stage, got.Error)
 		}
@@ -406,7 +408,7 @@ func TestPublishReconcileStaging(t *testing.T) {
 	t.Run("绑定已存在草稿", func(t *testing.T) {
 		env := newPublishTestEnv(t)
 		job, _, _ := env.store.createSeeded("site:reconcile-existing", testPublishSourceURL, nil)
-		_, _ = env.store.update(job.ID, func(j *publishJob) {
+		_, _ = env.store.Update(job.ID, func(j *publishJob) {
 			j.Stage = publishStageReconciliationRequired
 			j.StagingIntentKey = "foodtalks-create:job-1"
 			j.Title = "人工找到的草稿"
@@ -426,7 +428,7 @@ func TestPublishReconcileStaging(t *testing.T) {
 	t.Run("人工确认未创建后重试", func(t *testing.T) {
 		env := newPublishTestEnv(t)
 		job, _, _ := env.store.createSeeded("site:reconcile-absent", testPublishSourceURL, nil)
-		_, _ = env.store.update(job.ID, func(j *publishJob) {
+		_, _ = env.store.Update(job.ID, func(j *publishJob) {
 			j.Stage = publishStageReconciliationRequired
 			j.StagingIntentKey = "foodtalks-create:job-1"
 			j.Title = "确认不存在"
@@ -441,7 +443,7 @@ func TestPublishReconcileStaging(t *testing.T) {
 		if got.Stage != publishStageAwaitingReview {
 			t.Fatalf("同步测试中人工确认后应已续跑到 awaiting_review，实际 %q", got.Stage)
 		}
-		latest, _ := env.store.byID(job.ID)
+		latest, _ := env.store.ByID(job.ID)
 		if latest.Stage != publishStageAwaitingReview || latest.FoodTalksNewsID == 0 {
 			t.Fatalf("确认不存在后应重新创建并待审，实际 stage=%q id=%d error=%q", latest.Stage, latest.FoodTalksNewsID, latest.Error)
 		}
@@ -456,15 +458,15 @@ func TestPublishSinkRejectsMissingOrStaleApproval(t *testing.T) {
 		name   string
 		mutate func(*publishJob)
 	}{
-		{name: "无 approve", mutate: func(j *publishJob) { j.RiskLevel = publishRiskPass }},
+		{name: "无 approve", mutate: func(j *publishJob) { j.RiskLevel = riskcheck.LevelPass }},
 		{name: "block 风险", mutate: func(j *publishJob) {
-			j.RiskLevel = publishRiskBlock
+			j.RiskLevel = riskcheck.LevelBlock
 			j.ReviewAction = publishReviewApprove
 			j.ReviewedAt = "2026-07-10T00:00:00Z"
 			j.ApprovedRiskVersion = publishReviewCardVersion(*j)
 		}},
 		{name: "风险版本已变", mutate: func(j *publishJob) {
-			j.RiskLevel = publishRiskPass
+			j.RiskLevel = riskcheck.LevelPass
 			j.ReviewAction = publishReviewApprove
 			j.ReviewedAt = "2026-07-10T00:00:00Z"
 			j.ApprovedRiskVersion = publishReviewCardVersion(*j)
@@ -477,7 +479,7 @@ func TestPublishSinkRejectsMissingOrStaleApproval(t *testing.T) {
 			if err != nil {
 				t.Fatalf("create: %v", err)
 			}
-			job, err = env.store.update(job.ID, func(j *publishJob) {
+			job, err = env.store.Update(job.ID, func(j *publishJob) {
 				j.Stage = publishStagePublicizing
 				j.FoodTalksNewsID = 7240
 				j.Title = "sink 守卫"
@@ -504,7 +506,7 @@ func TestPublishApprovalBindsRiskVersionAndInvalidatesOnChange(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	ready, _ := env.store.byID(job.ID)
+	ready, _ := env.store.ByID(job.ID)
 	wantVersion := publishReviewCardVersion(ready)
 	var queued []func()
 	env.pipeline.spawn = func(f func()) { queued = append(queued, f) }
@@ -515,13 +517,13 @@ func TestPublishApprovalBindsRiskVersionAndInvalidatesOnChange(t *testing.T) {
 	if accepted.ApprovedRiskVersion != wantVersion || len(queued) != 1 {
 		t.Fatalf("审核必须持久绑定风险版本：job=%+v queued=%d", accepted, len(queued))
 	}
-	if _, err := env.store.update(job.ID, func(j *publishJob) {
+	if _, err := env.store.Update(job.ID, func(j *publishJob) {
 		j.RiskNotes = "approve 后风险证据发生变化"
 	}); err != nil {
 		t.Fatalf("mutate risk: %v", err)
 	}
 	queued[0]()
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageFailed || got.FailedStage != publishStagePublicizing {
 		t.Fatalf("旧 approve 必须在 sink 失效，实际 stage=%q failed_stage=%q", got.Stage, got.FailedStage)
 	}
@@ -550,7 +552,7 @@ func TestPublishPublicizeUncertainRequiresManualReconciliation(t *testing.T) {
 		if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "admin", ""); err != nil {
 			t.Fatalf("approve: %v", err)
 		}
-		got, _ := env.store.byID(job.ID)
+		got, _ := env.store.ByID(job.ID)
 		if got.Stage != publishStagePublicizeReconciliationRequired || got.PublicizeIntentKey == "" {
 			t.Fatalf("公开响应丢失必须进人工对账，实际 stage=%q intent=%q error=%q", got.Stage, got.PublicizeIntentKey, got.Error)
 		}
@@ -614,10 +616,10 @@ func TestPublishStartupConvertsInFlightPublicizeToReconciliation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	job, err = env.store.update(job.ID, func(j *publishJob) {
+	job, err = env.store.Update(job.ID, func(j *publishJob) {
 		j.Stage = publishStagePublicizingUpdating
 		j.FoodTalksNewsID = 7240
-		j.RiskLevel = publishRiskPass
+		j.RiskLevel = riskcheck.LevelPass
 		j.ReviewAction = publishReviewApprove
 		j.ReviewedAt = "2026-07-10T00:00:00Z"
 		j.ApprovedRiskVersion = publishReviewCardVersion(*j)
@@ -635,7 +637,7 @@ func TestPublishStartupConvertsInFlightPublicizeToReconciliation(t *testing.T) {
 		}}, nil
 	}
 	env.pipeline.recoverJobs()
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStagePublicizeReconciliationRequired || updates.Load() != 0 {
 		t.Fatalf("崩溃遗留公开意图必须人工对账且零重放：stage=%q updates=%d", got.Stage, updates.Load())
 	}
@@ -653,7 +655,7 @@ func TestPublishPublicizeDefiniteFailureNotifiesAndCanRetry(t *testing.T) {
 	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "admin", ""); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageFailed || got.FailedStage != publishStagePublicizing || got.PublicizeIntentKey != "" {
 		t.Fatalf("外调前确定失败应落 failed(publicizing) 且无 PUT intent：%+v", got)
 	}
@@ -674,7 +676,7 @@ func TestPublishPublicizeDefiniteFailureNotifiesAndCanRetry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("修复确定失败后应可安全 retry: %v", err)
 	}
-	got, _ = env.store.byID(job.ID)
+	got, _ = env.store.ByID(job.ID)
 	if got.Stage != publishStagePublished || updates.Load() != 1 {
 		t.Fatalf("安全 retry 应只 PUT 一次并发布成功：stage=%q updates=%d", got.Stage, updates.Load())
 	}

@@ -22,6 +22,10 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/beijing"
+	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 // 投稿系统 internal/blocks 算出来的样例（testdata/contrib-hash.json），两边规范 JSON 和哈希必须一字不差。
@@ -245,7 +249,7 @@ func (s *fakeContribSite) CreateFlash(_ context.Context, f foodTalksNewFlash) (i
 	}
 	id := int64(len(s.flashes) + 1)
 	s.flashes = append(s.flashes, foodTalksFlash{ID: id, Title: f.Title, Language: "ZH", Content: f.Content, SourceURL: f.SourceURL,
-		PublishStatus: status, PublishTime: time.Now().In(beijing).Format("2006-01-02 15:04:05")})
+		PublishStatus: status, PublishTime: time.Now().In(beijing.Zone).Format("2006-01-02 15:04:05")})
 	if fault == "created" {
 		return 0, errors.New("read tcp: i/o timeout")
 	}
@@ -403,8 +407,8 @@ func newContribTestEnvOn(t *testing.T, line contribLine) *contribTestEnv {
 		}
 		return publishRenderResult{HTML: b.String(), OutputHash: publishRenderOutputHash(b.String())}, nil
 	}
-	p.risk = func(context.Context, string, string, string) (publishRiskAssessment, error) {
-		return publishRiskAssessment{Level: publishRiskPass}, nil
+	p.risk = func(context.Context, string, string, string) (riskcheck.Assessment, error) {
+		return riskcheck.Assessment{Level: riskcheck.LevelPass}, nil
 	}
 	p.fetchImage = func(_ context.Context, u string) ([]byte, error) {
 		env.mu.Lock()
@@ -437,7 +441,7 @@ func newContribTestEnvOn(t *testing.T, line contribLine) *contribTestEnv {
 		return u, nil
 	}
 	env.p = p
-	t.Cleanup(p.stop)
+	t.Cleanup(p.Stop)
 	return env
 }
 
@@ -497,7 +501,7 @@ func waitContribStage(t *testing.T, p *contribPipeline, id int64, stage string) 
 		if err != nil {
 			t.Fatal(err)
 		}
-		if job.Stage == stage && !p.busy(id) {
+		if job.Stage == stage && !p.Busy(id) {
 			return job
 		}
 		if time.Now().After(deadline) {
@@ -750,7 +754,7 @@ func TestContribCreateBusinessErrorWaitsForPerson(t *testing.T) {
 	if s := contribSnapshotStatus(t, job); s.Status != "pending" {
 		t.Fatalf("客户仍看到待审核：%+v", s)
 	}
-	if _, err := env.p.retry(job.ID); err != nil {
+	if _, err := env.p.Retry(job.ID); err != nil {
 		t.Fatal(err)
 	}
 	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
@@ -782,19 +786,19 @@ func TestContribImageMustMatchSHA256(t *testing.T) {
 }
 
 // TestContribRiskTimeoutStillSendsCard 风险检查查不成不挡出卡（2026-12-03 测试站 #10：8600 字、100 行的表，
-// MiMo 三次都没在时限内答完，投稿线自己另写的「查不成整篇重试」让它一直没出卡）。和文章、快讯同一道 riskOrFallback：
+// MiMo 三次都没在时限内答完，投稿线自己另写的「查不成整篇重试」让它一直没出卡）。和文章、快讯同一道 riskcheck.OrFallback：
 // 卡照发、写明检查没做完，人照样能审。
 func TestContribRiskTimeoutStillSendsCard(t *testing.T) {
 	env := newContribTestEnv(t)
-	env.p.risk = func(context.Context, string, string, string) (publishRiskAssessment, error) {
-		return publishRiskAssessment{}, fmt.Errorf("读 MiMo 响应失败: %w", context.DeadlineExceeded)
+	env.p.risk = func(context.Context, string, string, string) (riskcheck.Assessment, error) {
+		return riskcheck.Assessment{}, fmt.Errorf("读 MiMo 响应失败: %w", context.DeadlineExceeded)
 	}
 	job, _, _ := env.p.submit(env.sub(t, 1, ""))
 	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
 	if env.cards.sentCount() != 1 || job.Failures != 0 {
 		t.Fatalf("查不成也要出一张卡、不算失败：%d 张，失败 %d 次（%s）", env.cards.sentCount(), job.Failures, job.Error)
 	}
-	if job.Risk == nil || !publishRiskHasSystemFailure(job.Risk.Items) {
+	if job.Risk == nil || !riskcheck.HasSystemFailure(job.Risk.Items) {
 		t.Fatalf("卡上要写明检查没做完：%+v", job.Risk)
 	}
 	if text := contribCardText(t, env.p.card(job)); !strings.Contains(text, "风险检查没做完") || !strings.Contains(text, "人工通读") {
@@ -814,7 +818,7 @@ func TestContribThreeFailuresAlert(t *testing.T) {
 		return publishRenderResult{}, errors.New("渲染服务连不上")
 	}
 	var writes atomic.Int32
-	env.p.store.written = func() { writes.Add(1) }
+	env.p.store.Written = func() { writes.Add(1) }
 	job, _, _ := env.p.submit(env.sub(t, 1, ""))
 	deadline := time.Now().Add(5 * time.Second)
 	for job.Failures < 1 {
@@ -829,7 +833,7 @@ func TestContribThreeFailuresAlert(t *testing.T) {
 		if n := lines.monitoringFailures(); n != 0 {
 			t.Fatalf("连着失败 %d 次还不该找人：%d", want-1, n)
 		}
-		env.p.fail(job, errors.New("渲染服务连不上"))
+		env.p.Fail(job, errors.New("渲染服务连不上"))
 		job, _ = env.p.store.byID(job.ID)
 	}
 	if job.Failures != 3 || job.Stage != contribStageReceived {
@@ -849,8 +853,8 @@ func TestContribThreeFailuresAlert(t *testing.T) {
 
 func TestContribRiskBlockCannotApprove(t *testing.T) {
 	env := newContribTestEnv(t)
-	env.p.risk = func(context.Context, string, string, string) (publishRiskAssessment, error) {
-		return publishRiskAssessment{Level: publishRiskBlock, Items: []publishRiskItem{{Category: publishRiskCategoryCompliance, Level: publishRiskBlock, Evidence: "治愈糖尿病", Reason: "疾病功效宣称"}}}, nil
+	env.p.risk = func(context.Context, string, string, string) (riskcheck.Assessment, error) {
+		return riskcheck.Assessment{Level: riskcheck.LevelBlock, Items: []riskcheck.Item{{Category: riskcheck.CategoryCompliance, Level: riskcheck.LevelBlock, Evidence: "治愈糖尿病", Reason: "疾病功效宣称"}}}, nil
 	}
 	job, _, _ := env.p.submit(env.sub(t, 1, ""))
 	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
@@ -933,7 +937,7 @@ func TestContribCardLayout(t *testing.T) {
 	if !strings.Contains(string(tags), "待审核") || strings.Contains(string(tags), "版") {
 		t.Fatalf("第一版只标待审核：%s", tags)
 	}
-	for _, want := range []string{"行业趋势", "署名 张三", "一句话摘要", "](" + reviewCardSafeURL(contribPreviewURL("test", job.ID, job.Version)) + ")", "风险检查通过"} {
+	for _, want := range []string{"行业趋势", "署名 张三", "一句话摘要", "](" + feishucard.SafeURL(contribPreviewURL("test", job.ID, job.Version)) + ")", "风险检查通过"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("投稿卡上缺 %s：%s", want, text)
 		}
@@ -990,15 +994,15 @@ func TestContribCardRiskTiers(t *testing.T) {
 	job := contribJob{ID: 7, Version: 2, Stage: contribStageAwaitingReview, CardBatch: 1,
 		Member:  contribMember{Name: "李四", Company: "示例食品有限公司"},
 		Content: contribContent{Title: "标题", Subtype: "deep_dive", Author: "李四", SourceName: "示例食品有限公司"}}
-	item := func(category, certainty, reason string) publishRiskItem {
-		return publishRiskItem{Category: category, Level: publishRiskWarning, Certainty: certainty, Reason: reason}
+	item := func(category, certainty, reason string) riskcheck.Item {
+		return riskcheck.Item{Category: category, Level: riskcheck.LevelWarning, Certainty: certainty, Reason: reason}
 	}
-	job.Risk = &publishRiskAssessment{Level: publishRiskWarning, Headline: "一句话结论", Items: []publishRiskItem{
-		item(publishRiskCategoryNumber, publishRiskCertaintyConfirmed, "第一条"),
-		item(publishRiskCategoryNumber, publishRiskCertaintyConfirmed, "第二条"),
-		item(publishRiskCategoryNumber, publishRiskCertaintyConfirmed, "第三条"),
-		item(publishRiskCategoryNumber, publishRiskCertaintyConfirmed, "第四条"),
-		item(publishRiskCategoryIntegrity, publishRiskCertaintyConfirmed, "成稿待核"),
+	job.Risk = &riskcheck.Assessment{Level: riskcheck.LevelWarning, Headline: "一句话结论", Items: []riskcheck.Item{
+		item(riskcheck.CategoryNumber, riskcheck.CertaintyConfirmed, "第一条"),
+		item(riskcheck.CategoryNumber, riskcheck.CertaintyConfirmed, "第二条"),
+		item(riskcheck.CategoryNumber, riskcheck.CertaintyConfirmed, "第三条"),
+		item(riskcheck.CategoryNumber, riskcheck.CertaintyConfirmed, "第四条"),
+		item(riskcheck.CategoryIntegrity, riskcheck.CertaintyConfirmed, "成稿待核"),
 	}}
 	card := buildContribCard(job, contribLineTest, "https://example.com/preview")
 	risk := contribCardFind(card["body"], func(m map[string]any) bool { return m["background_style"] != nil })
@@ -1029,7 +1033,7 @@ func TestContribCardRiskTiers(t *testing.T) {
 		t.Fatalf("署名、来源和投稿人、公司一样就不写，类型要写：%s", text)
 	}
 
-	job.Risk = &publishRiskAssessment{Level: publishRiskBlock, Headline: "名称写错了，不能发"}
+	job.Risk = &riskcheck.Assessment{Level: riskcheck.LevelBlock, Headline: "名称写错了，不能发"}
 	card = buildContribCard(job, contribLineTest, "https://example.com/preview")
 	risk = contribCardFind(card["body"], func(m map[string]any) bool { return m["background_style"] != nil })
 	if text := contribCardText(t, card); risk["background_style"] != "red-50" || !strings.Contains(text, "不能发") ||
@@ -1037,8 +1041,8 @@ func TestContribCardRiskTiers(t *testing.T) {
 		t.Fatalf("不能发是红底、写原因、没有发布按钮：%s", text)
 	}
 
-	job.Risk = &publishRiskAssessment{Level: publishRiskWarning, Headline: "风险检查未完成，请人工通读", Items: []publishRiskItem{
-		{Category: publishRiskCategorySystem, Level: publishRiskWarning, Certainty: publishRiskCertaintyUnverified, Evidence: "模型没回"},
+	job.Risk = &riskcheck.Assessment{Level: riskcheck.LevelWarning, Headline: "风险检查未完成，请人工通读", Items: []riskcheck.Item{
+		{Category: riskcheck.CategorySystem, Level: riskcheck.LevelWarning, Certainty: riskcheck.CertaintyUnverified, Evidence: "模型没回"},
 	}}
 	if text := contribCardText(t, buildContribCard(job, contribLineTest, "")); !strings.Contains(text, "风险检查没做完") {
 		t.Fatalf("没查成要说没做完：%s", text)
@@ -1101,7 +1105,7 @@ func TestContribRefreshesPendingCardWhenCardChanges(t *testing.T) {
 	idle := func() contribJob {
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
-		for env.p.busy(job.ID) {
+		for env.p.Busy(job.ID) {
 			if time.Now().After(deadline) {
 				t.Fatal("等不到这一条停下")
 			}
@@ -1114,20 +1118,20 @@ func TestContribRefreshesPendingCardWhenCardChanges(t *testing.T) {
 		return got
 	}
 	got := idle()
-	if got.CardHash == "" || got.CardHash != reviewCardFingerprint(env.p.card(got)) {
+	if got.CardHash == "" || got.CardHash != feishucard.Fingerprint(env.p.card(got)) {
 		t.Fatalf("发卡后要记下卡的样子：%q", got.CardHash)
 	}
 	before := updates()
-	env.p.recover()
+	env.p.Recover()
 	idle()
 	if n := updates(); n != before {
 		t.Fatalf("样子没变不该动卡，改了 %d 次", n-before)
 	}
 
-	if _, err := env.p.store.update(job.ID, func(j *contribJob) { j.CardHash = "旧样子" }); err != nil {
+	if _, err := env.p.store.Update(job.ID, func(j *contribJob) { j.CardHash = "旧样子" }); err != nil {
 		t.Fatal(err)
 	}
-	env.p.recover()
+	env.p.Recover()
 	deadline := time.Now().Add(5 * time.Second)
 	for updates() == before {
 		if time.Now().After(deadline) {
@@ -1136,7 +1140,7 @@ func TestContribRefreshesPendingCardWhenCardChanges(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	got = idle()
-	if env.cards.sentCount() != 1 || got.CardBatch != 1 || got.CardHash != reviewCardFingerprint(env.p.card(got)) {
+	if env.cards.sentCount() != 1 || got.CardBatch != 1 || got.CardHash != feishucard.Fingerprint(env.p.card(got)) {
 		t.Fatalf("换新是原位改、批次不变、记下新样子：发了 %d 张，批次 %d，%q", env.cards.sentCount(), got.CardBatch, got.CardHash)
 	}
 }
@@ -1265,7 +1269,7 @@ func TestContribHTTPEntry(t *testing.T) {
 		!strings.Contains(out["html"].(string), contribVideoPlaceholder+"vid_clip01") {
 		t.Fatalf("排版预览（视频也用占位地址）%d %v", code, out)
 	}
-	if jobs, _ := env.p.store.list(); len(jobs) != 1 {
+	if jobs, _ := env.p.store.List(); len(jobs) != 1 {
 		t.Fatalf("排版预览不该建单：%d 条", len(jobs))
 	}
 	if code, _ := call("POST", "/api/publish/site-sync", tok, map[string]any{"url": "https://example.com"}); code != 404 {
@@ -1303,7 +1307,7 @@ func TestContribStatusCallbackSignedWithWebhookKey(t *testing.T) {
 	if _, _, err := store.submit(env.sub(t, 1, "")); err != nil {
 		t.Fatal(err)
 	}
-	store.callbacks.drain(context.Background())
+	store.Callbacks.Drain(context.Background())
 	var g got
 	select {
 	case g = <-ch:

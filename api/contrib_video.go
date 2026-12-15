@@ -22,6 +22,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/outbound"
 )
 
 const (
@@ -69,7 +71,7 @@ func (m contribVideoMirror) mirror(ctx context.Context, name string, v contribVi
 	if err != nil {
 		return "", fmt.Errorf("要直传地址：%w", err)
 	}
-	stored := publicMediaURL(publicURL)
+	stored := outbound.PublicMediaURL(publicURL)
 	if stored == "" {
 		return "", fmt.Errorf("图床回的公开地址不对：%s", publicURL)
 	}
@@ -170,7 +172,7 @@ func ossPresignPut(ctx context.Context, key, contentType string) (putURL, public
 		return "", "", fmt.Errorf("上传服务不可达：%w", err)
 	}
 	defer resp.Body.Close()
-	raw, err := readBoundedBody(resp.Body, 1<<20)
+	raw, err := outbound.ReadBounded(resp.Body, 1<<20)
 	if err != nil {
 		return "", "", err
 	}

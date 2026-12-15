@@ -25,6 +25,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 // publishPreviewSig 预览签名（linkSignature）。规则后台不再有共享密码；未配置时返回空串，端点侧 503。
@@ -55,7 +57,7 @@ func registerPublishPreviewRoute(mux *http.ServeMux, store *publishJobStore) {
 			http.NotFound(w, r)
 			return
 		}
-		job, err := store.byID(id)
+		job, err := store.ByID(id)
 		if err != nil || !publishStageTable[job.Stage].previewable {
 			http.NotFound(w, r)
 			return
@@ -165,9 +167,9 @@ body { margin: 0; background: #ffffff; color: #333; font-family: -apple-system, 
 	}
 	writePreviewMetaLine(&b, "来源", sourceLabel+" · "+sourceName)
 	writePreviewMetaLine(&b, "优化说明", job.AINotes)
-	writePreviewMetaLine(&b, "风险审核", publishRiskLevelLabel(job.RiskLevel))
+	writePreviewMetaLine(&b, "风险审核", riskcheck.LevelLabel(job.RiskLevel))
 	for i, item := range job.RiskItems {
-		writePreviewMetaLine(&b, "风险 "+strconv.Itoa(i+1)+" · "+publishRiskCategoryLabel(item.Category), item.Evidence+"；原因："+item.Reason)
+		writePreviewMetaLine(&b, "风险 "+strconv.Itoa(i+1)+" · "+riskcheck.CategoryLabel(item.Category), item.Evidence+"；原因："+item.Reason)
 	}
 	writePreviewMetaLine(&b, "风险说明", job.RiskNotes)
 	b.WriteString(`</footer>

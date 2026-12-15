@@ -108,7 +108,7 @@ func (p *publishPipeline) followExternalManualLanes(ctx context.Context, now tim
 	if err != nil || len(cfg.Manual) == 0 {
 		return
 	}
-	jobs, err := p.store.all()
+	jobs, err := p.store.All()
 	if err != nil {
 		log.Printf("publish: 人工发的号查链接读取任务失败：%v", err)
 		return
@@ -171,7 +171,7 @@ func externalManualApply(settled bool, actor, stamp, articleURL, title string) f
 
 // saveExternalManualLane 按 apply 改这篇在这个号上的 lane（没有就建一条），读的时候到现在 lane 变了就不写，写了就刷新卡片。
 func (p *publishPipeline) saveExternalManualLane(jobID int64, cfg externalTargets, target externalAccount, existing publishExternalLane, exists bool, apply func(*publishExternalLane)) (publishJob, error) {
-	updated, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
+	updated, swapped, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		lane, ok := externalLaneFor(current, target.ID)
 		if ok != exists {
 			return false

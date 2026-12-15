@@ -122,7 +122,7 @@ func (ls contribLines) byName(name string) *contribPipeline {
 func (ls contribLines) monitoringFailures() int {
 	n := 0
 	for _, cp := range ls {
-		k, _ := cp.needsPerson(cp.now())
+		k, _ := cp.NeedsPerson(cp.now())
 		n += k
 	}
 	return n
@@ -130,7 +130,7 @@ func (ls contribLines) monitoringFailures() int {
 
 func (ls contribLines) recover() {
 	for _, cp := range ls {
-		cp.recover()
+		cp.Recover()
 	}
 }
 

@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"fbif-wechat-layout/api/internal/feishu"
 )
 
 // feishuChat 是管理后台展示用的最小群信息。chat_id 只作为服务端配置键
@@ -56,7 +58,7 @@ func listFeishuChatPages[T any](idType string, fetch func(url.Values, *feishuCha
 
 func (p *httpFeishuProvider) ListChats(ctx context.Context, accessToken string) ([]feishuChat, error) {
 	items, err := listFeishuChatPages("user_id_type", func(q url.Values, page *feishuChatPage[feishuChat]) error {
-		var response feishuEnvelope[feishuChatPage[feishuChat]]
+		var response feishu.Envelope[feishuChatPage[feishuChat]]
 		endpoint := p.apiBaseURL + "/open-apis/im/v1/chats?" + q.Encode()
 		if err := p.doJSON(ctx, http.MethodGet, endpoint, accessToken, nil, &response); err != nil {
 			return err

@@ -26,6 +26,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"fbif-wechat-layout/api/internal/beijing"
+	"fbif-wechat-layout/api/internal/durable"
+	"fbif-wechat-layout/api/internal/feishu"
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 const (
@@ -78,20 +83,20 @@ type publishEditReportDocument struct {
 }
 
 type publishEditReportStore struct {
-	durableDoc[publishEditReportDocument]
+	durable.Doc[publishEditReportDocument]
 }
 
 func newPublishEditReportStore(path string) *publishEditReportStore {
 	s := &publishEditReportStore{}
-	s.path = strings.TrimSpace(path)
-	s.spec = durableSpec[publishEditReportDocument]{
-		tmp: ".publish-edit-report-*.tmp", dirPerm: 0o700, emptyOK: true,
-		fresh: func() publishEditReportDocument { return publishEditReportDocument{} },
-		fail: func(op durableOp, _ string, err error) error {
+	s.Path = strings.TrimSpace(path)
+	s.Spec = durable.Spec[publishEditReportDocument]{
+		Tmp: ".publish-edit-report-*.tmp", DirPerm: 0o700, EmptyOK: true,
+		Fresh: func() publishEditReportDocument { return publishEditReportDocument{} },
+		Fail: func(op durable.Op, _ string, err error) error {
 			switch op {
-			case durableRead:
+			case durable.OpRead:
 				return fmt.Errorf("读取手改周报记录失败: %w", err)
-			case durableDecode:
+			case durable.OpDecode:
 				return fmt.Errorf("解析手改周报记录失败: %w", err)
 			}
 			return err
@@ -106,7 +111,7 @@ func publishEditReportPath(deliveryPath string) string {
 }
 
 func (s *publishEditReportStore) get(week string) (publishEditReportRecord, bool, error) {
-	doc, err := s.read()
+	doc, err := s.Read()
 	if err != nil {
 		return publishEditReportRecord{}, false, err
 	}
@@ -120,18 +125,18 @@ func (s *publishEditReportStore) get(week string) (publishEditReportRecord, bool
 
 // list 全部记录，按周倒序（监控与换周收尾用）。
 func (s *publishEditReportStore) list() ([]publishEditReportRecord, error) {
-	doc, err := s.read()
+	doc, err := s.Read()
 	return doc.Records, err
 }
 
 // put 写入一周的记录：按周倒序，只留最近 104 周；先写临时文件再改名。
 func (s *publishEditReportStore) put(rec publishEditReportRecord) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.path == "" {
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	if s.Path == "" {
 		return errors.New("手改周报记录路径为空")
 	}
-	doc, err := s.readLocked()
+	doc, err := s.ReadLocked()
 	if err != nil {
 		return err
 	}
@@ -148,20 +153,20 @@ func (s *publishEditReportStore) put(rec publishEditReportRecord) error {
 	}
 	records = append(records, rec)
 	sort.SliceStable(records, func(i, j int) bool { return records[i].Week > records[j].Week })
-	return s.writeLocked(publishEditReportDocument{Records: records})
+	return s.WriteLocked(publishEditReportDocument{Records: records})
 }
 
 // publishEditReportLastWeek now 之前的最后一整周：周一 0 点到下周一 0 点（北京时间）。
 func publishEditReportLastWeek(now time.Time) (time.Time, time.Time) {
-	local := now.In(beijing)
+	local := now.In(beijing.Zone)
 	offset := (int(local.Weekday()) + 6) % 7 // 周一 = 0
-	monday := time.Date(local.Year(), local.Month(), local.Day()-offset, 0, 0, 0, 0, beijing)
+	monday := time.Date(local.Year(), local.Month(), local.Day()-offset, 0, 0, 0, 0, beijing.Zone)
 	return monday.AddDate(0, 0, -7), monday
 }
 
 // publishEditReportWeekFromParam 接口里的 week=YYYY-MM-DD 必须是周一。
 func publishEditReportWeekFromParam(value string) (time.Time, time.Time, error) {
-	start, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(value), beijing)
+	start, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(value), beijing.Zone)
 	if err != nil {
 		return time.Time{}, time.Time{}, errors.New("week 要写成 YYYY-MM-DD")
 	}
@@ -190,10 +195,10 @@ func publishEditReportEligible(job publishJob, start, end time.Time) bool {
 // 个别读不到的记数跳过；已在 FoodTalks 下线的不算。
 func (p *publishPipeline) buildPublishEditReport(ctx context.Context, start, end time.Time) (publishEditReport, error) {
 	report := publishEditReport{
-		WeekStart: start.In(beijing).Format("2006-01-02"),
-		WeekEnd:   end.In(beijing).AddDate(0, 0, -1).Format("2006-01-02"),
+		WeekStart: start.In(beijing.Zone).Format("2006-01-02"),
+		WeekEnd:   end.In(beijing.Zone).AddDate(0, 0, -1).Format("2006-01-02"),
 	}
-	jobs, err := p.store.all()
+	jobs, err := p.store.All()
 	if err != nil {
 		return report, err
 	}
@@ -229,7 +234,7 @@ func (p *publishPipeline) buildPublishEditReport(ctx context.Context, start, end
 		article := publishEditReportArticle{
 			JobID:   job.ID,
 			NewsID:  job.FoodTalksNewsID,
-			Title:   firstNonEmpty(strings.TrimSpace(live.Title), job.Title),
+			Title:   plaintext.FirstNonEmpty(strings.TrimSpace(live.Title), job.Title),
 			URL:     fmt.Sprintf("%s/news/%d", siteFrontURL(), job.FoodTalksNewsID),
 			Changes: compareEditReport(job.ContentHTML, live.Content),
 		}
@@ -337,8 +342,8 @@ func (p *publishPipeline) sendPublishEditReport(ctx context.Context, target publ
 		return "", err
 	}
 	// 没拿到消息编号不能算送达（例如网关回了个空 JSON），下一轮带同一个去重键再发。
-	if !feishuMessageIDSafe(strings.TrimSpace(messageID)) {
-		return "", &feishuUncertainError{errors.New("飞书没有返回消息编号，未确认送达")}
+	if !feishu.MessageIDSafe(strings.TrimSpace(messageID)) {
+		return "", &feishu.UncertainError{Err: errors.New("飞书没有返回消息编号，未确认送达")}
 	}
 	return strings.TrimSpace(messageID), nil
 }
@@ -348,7 +353,7 @@ func (p *publishPipeline) sendPublishEditReport(ctx context.Context, target publ
 func (p *publishPipeline) deliverPublishEditReport(ctx context.Context, start, end time.Time, actor string, force bool) (publishEditReportRecord, publishEditReport, error) {
 	p.editReportMu.Lock()
 	defer p.editReportMu.Unlock()
-	week := start.In(beijing).Format("2006-01-02")
+	week := start.In(beijing.Zone).Format("2006-01-02")
 	nowT := pipelineNow(p)
 	if nowT.Before(end) {
 		// 提前发会把没过完的一周记成已发，到周一定时任务就跳过了，后半周的稿永远不统计。
@@ -421,7 +426,7 @@ func (p *publishPipeline) deliverPublishEditReport(ctx context.Context, start, e
 			if id == "" || rec.MessageIDs[id] != "" {
 				continue
 			}
-			name := firstNonEmpty(owner.Name, id)
+			name := plaintext.FirstNonEmpty(owner.Name, id)
 			// 上次发给他可能已经到了飞书却没拿到结果：去重期内带同一个 uuid 重发，飞书只会留一条；过了就不再盲发。
 			fresh := false
 			if since, ok := rec.Unconfirmed[id]; ok {
@@ -440,7 +445,7 @@ func (p *publishPipeline) deliverPublishEditReport(ctx context.Context, start, e
 			messageID, sendErr := p.sendPublishEditReport(ctx, target, id, publishEditReportUUID(week, rec.Generation, id), post)
 			if sendErr != nil {
 				// 飞书明确拒收（返回了错误码）就是没发出去；这次之前也没有不确定的，下一轮照常重试。
-				if fresh && !feishuUncertain(sendErr) {
+				if fresh && !feishu.Uncertain(sendErr) {
 					delete(rec.Unconfirmed, id)
 				}
 				failures = append(failures, name+"："+sendErr.Error())
@@ -520,7 +525,7 @@ func (p *publishPipeline) retirePublishEditReportLeftovers(current time.Time) {
 		log.Printf("publish: 读取手改周报记录失败：%v", err)
 		return
 	}
-	week := current.In(beijing).Format("2006-01-02")
+	week := current.In(beijing.Zone).Format("2006-01-02")
 	now := pipelineNow(p).Format(time.RFC3339)
 	target, targetErr := p.publishEditReportTargetNow()
 	for _, rec := range records {

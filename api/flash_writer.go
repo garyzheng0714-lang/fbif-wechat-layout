@@ -18,6 +18,9 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"fbif-wechat-layout/api/internal/beijing"
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 //go:embed editorial/flash_writer.md
@@ -85,7 +88,7 @@ func flashSystemPrompt(task string, spec flashSpec) string {
 
 func (w flashWriter) input(src flashSourceDoc, earliest *flashSourceDoc, siteRecent []string) flashWriteInput {
 	in := flashWriteInput{Article: src.Article, Translation: src.Translation, SiteRecent: siteRecent,
-		Today: w.now().In(beijing).Format("2006年1月2日")}
+		Today: w.now().In(beijing.Zone).Format("2006年1月2日")}
 	if src.Judgment != nil {
 		in.JudgmentFlags = src.Judgment.Flags
 	}
@@ -196,7 +199,7 @@ func (w flashWriter) verify(ctx context.Context, spec flashSpec, draft flashDraf
 		if quote == "" {
 			continue
 		}
-		// 引的话不在稿子里（模型自己编的）就不算，照发布线风险检查的同一个道理（groundPublishRiskEvidence）。
+		// 引的话不在稿子里（模型自己编的）就不算，照发布线风险检查的同一个道理（riskcheck.GroundEvidence）。
 		if !strings.Contains(text, quote) {
 			continue
 		}
@@ -235,7 +238,7 @@ func parseFlashWriteOutput(raw string) (flashWriteOutput, error) {
 
 // decodeFlashJSON 模型回复里取第一个 JSON 对象（可能包着 ``` 或前后有字）。
 func decodeFlashJSON(raw string, out any) error {
-	return json.Unmarshal([]byte(modelJSONObject(raw)), out)
+	return json.Unmarshal([]byte(plaintext.ModelJSONObject(raw)), out)
 }
 
 // flashBodyRunes 正文字数，照编辑平时的数法（Word 的“字数”）：汉字、标点一个算一个，
@@ -342,5 +345,5 @@ func formatFlashSourceTime(raw string) string {
 	if !ok {
 		return strings.TrimSpace(raw)
 	}
-	return t.In(beijing).Format("2006-01-02 15:04")
+	return t.In(beijing.Zone).Format("2006-01-02 15:04")
 }

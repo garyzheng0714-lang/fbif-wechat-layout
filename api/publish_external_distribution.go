@@ -21,6 +21,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"fbif-wechat-layout/api/internal/feishu"
+	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 const (
@@ -125,7 +129,7 @@ func publishExternalDistributionCardVersion(job publishJob) string {
 func externalDistributionVersionMatches(expected string, job publishJob) bool {
 	expected = strings.TrimSpace(expected)
 	want := publishExternalDistributionCardVersion(job)
-	return expected != "" && cardTokenMatches(expected, want)
+	return expected != "" && feishucard.TokenMatches(expected, want)
 }
 
 // externalDistributionNoTargets 这篇一个能发的号都没有：先说本来就不能外发的原因（如转载），再说表里没配。
@@ -134,7 +138,7 @@ func externalDistributionNoTargets(job publishJob) error {
 		return externalDistributionIneligible(err)
 	}
 	return externalDistributionIneligible(fmt.Errorf("多维表格「平台账号」里没有发「%s」文章的在用号",
-		firstNonEmpty(strings.TrimSpace(job.SourceName), "这个公众号")))
+		plaintext.FirstNonEmpty(strings.TrimSpace(job.SourceName), "这个公众号")))
 }
 
 func externalDistributionEligibility(job publishJob) error {
@@ -314,7 +318,7 @@ const publishExternalAdminSyncActor = "system:admin_sync"
 // 飞书卡片。和卡片按钮同一段受理（卡片模式、只推这一个号），已在平台上、正在同步的不重复同步。不带卡片，所以不核卡片版本：
 // 卡片版本含别的号的进度，别的号正在发时它一直在变（2026-11-03 #338 头条号在存草稿，接着补百家号被当成旧卡片拦下）。
 func (p *publishPipeline) syncExternalAccountAsAdmin(jobID int64, accountID string) (publishJob, error) {
-	job, err := p.store.byID(jobID)
+	job, err := p.store.ByID(jobID)
 	if err != nil {
 		return job, err
 	}
@@ -378,10 +382,10 @@ func externalDistributionLaneEligible(job publishJob, target externalAccount, cf
 // 改好后接着推、系统自动）传空、不核：卡片版本含别的号的进度，别的号正在发时它一直在变（2026-11-03 #338）。
 func (p *publishPipeline) queueExternalDistribution(jobID int64, actor, cardVersion string, mode externalDistributionQueueMode, only map[string]bool) (publishJob, error) {
 	if publishWorkersPaused() {
-		job, _ := p.store.byID(jobID)
+		job, _ := p.store.ByID(jobID)
 		return job, errPublishWorkersPaused
 	}
-	job, err := p.store.byID(jobID)
+	job, err := p.store.ByID(jobID)
 	if err != nil {
 		return publishJob{}, err
 	}
@@ -525,7 +529,7 @@ func (p *publishPipeline) queueExternalDistribution(jobID int64, actor, cardVers
 		payloadJSON, platformTitle, buildErr := buildExternalLanePayload(snapshot, target, draft, base)
 		if buildErr != nil {
 			lane.State = publishExternalDistributionFailed
-			lane.Error = truncateRunes(strings.Join(strings.Fields(buildErr.Error()), " "), 500)
+			lane.Error = plaintext.TruncateRunes(strings.Join(strings.Fields(buildErr.Error()), " "), 500)
 			lane.Remark = lane.Error
 			lane.CompletedAt = requestedAt
 			failures = append(failures, target.label()+"："+lane.Error)
@@ -538,7 +542,7 @@ func (p *publishPipeline) queueExternalDistribution(jobID int64, actor, cardVers
 		}
 		lanes = append(lanes, lane)
 	}
-	updated, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
+	updated, swapped, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		if current.Stage != publishStagePublished || !externalDistributionApprovalOK(current) ||
 			current.FoodTalksNewsID != job.FoodTalksNewsID || current.FoodTalksNewsID <= 0 {
 			return false
@@ -652,7 +656,7 @@ func (p *publishPipeline) runExternalLane(jobID int64, accountID string) {
 	if publishWorkersPaused() {
 		return
 	}
-	job, err := p.store.byID(jobID)
+	job, err := p.store.ByID(jobID)
 	if err != nil {
 		log.Printf("publish: load external distribution job %d failed: %v", jobID, err)
 		return
@@ -668,7 +672,7 @@ func (p *publishPipeline) runExternalLane(jobID int64, accountID string) {
 
 // updateExternalLane 锁内改一条 lane；cond 判这条 lane 此刻是否仍是预期状态。
 func (p *publishPipeline) updateExternalLane(jobID int64, accountID string, cond func(publishExternalLane) bool, mutate func(*publishJob, *publishExternalLane)) (publishJob, bool, error) {
-	return p.store.updateIf(jobID, func(current publishJob) bool {
+	return p.store.UpdateIf(jobID, func(current publishJob) bool {
 		lane, ok := externalLaneFor(current, accountID)
 		return ok && cond(lane)
 	}, func(current *publishJob) {
@@ -699,7 +703,7 @@ func (p *publishPipeline) failExternalLaneBeforePush(jobID int64, accountID, rea
 		return current.State == publishExternalDistributionQueued && current.IntentKey == ""
 	}, func(job *publishJob, current *publishExternalLane) {
 		current.State = publishExternalDistributionFailed
-		current.Error = truncateRunes(strings.Join(strings.Fields(reason), " "), 500)
+		current.Error = plaintext.TruncateRunes(strings.Join(strings.Fields(reason), " "), 500)
 		current.Remark = current.Error
 		current.CompletedAt = pipelineNow(p).Format(time.RFC3339)
 		enqueueExternalDistributionCardUpdate(job)
@@ -718,7 +722,7 @@ func (p *publishPipeline) finishExternalLanePushFailure(jobID int64, accountID, 
 		return current.State == publishExternalDistributionPushing && current.IntentKey == intentKey
 	}, func(job *publishJob, current *publishExternalLane) {
 		current.State = state
-		current.Error = truncateRunes(strings.Join(strings.Fields(reason), " "), 500)
+		current.Error = plaintext.TruncateRunes(strings.Join(strings.Fields(reason), " "), 500)
 		current.Remark = current.Error
 		current.CompletedAt = pipelineNow(p).Format(time.RFC3339)
 		enqueueExternalDistributionCardUpdate(job)
@@ -756,7 +760,7 @@ func (p *publishPipeline) scheduleExternalDistributionCardUpdate(jobID int64) {
 }
 
 func (p *publishPipeline) dispatchExternalDistributionCardUpdate(jobID int64) {
-	claimed, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
+	claimed, swapped, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		return current.ExternalDistributionCardState == publishExternalCardPending
 	}, func(current *publishJob) {
 		current.ExternalDistributionCardState = publishExternalCardSending
@@ -769,7 +773,7 @@ func (p *publishPipeline) dispatchExternalDistributionCardUpdate(jobID int64) {
 	err = p.sendTerminalCardNotification(context.Background(), claimed, fmt.Sprintf(
 		"【外部分发】任务 #%d 状态已更新\n标题：%s", claimed.ID, claimed.Title))
 	if err == nil {
-		_, _, ackErr := p.store.updateIf(jobID, func(current publishJob) bool {
+		_, _, ackErr := p.store.UpdateIf(jobID, func(current publishJob) bool {
 			return current.ExternalDistributionCardSeq == claimed.ExternalDistributionCardSeq &&
 				current.ExternalDistributionCardState == publishExternalCardSending
 		}, func(current *publishJob) {
@@ -782,8 +786,8 @@ func (p *publishPipeline) dispatchExternalDistributionCardUpdate(jobID int64) {
 		}
 		return
 	}
-	if errors.Is(err, errFeishuMessageExpired) {
-		if _, _, persistErr := p.store.updateIf(jobID, func(current publishJob) bool {
+	if errors.Is(err, feishu.ErrMessageExpired) {
+		if _, _, persistErr := p.store.UpdateIf(jobID, func(current publishJob) bool {
 			return current.ExternalDistributionCardSeq == claimed.ExternalDistributionCardSeq &&
 				current.ExternalDistributionCardState == publishExternalCardSending
 		}, func(current *publishJob) {
@@ -794,7 +798,7 @@ func (p *publishPipeline) dispatchExternalDistributionCardUpdate(jobID int64) {
 		}
 		return
 	}
-	failed, restored, persistErr := p.store.updateIf(jobID, func(current publishJob) bool {
+	failed, restored, persistErr := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		return current.ExternalDistributionCardSeq == claimed.ExternalDistributionCardSeq &&
 			current.ExternalDistributionCardState == publishExternalCardSending
 	}, func(current *publishJob) {
@@ -803,7 +807,7 @@ func (p *publishPipeline) dispatchExternalDistributionCardUpdate(jobID int64) {
 		} else {
 			current.ExternalDistributionCardState = publishExternalCardPending
 		}
-		current.ExternalDistributionCardError = truncateRunes(strings.Join(strings.Fields(err.Error()), " "), 500)
+		current.ExternalDistributionCardError = plaintext.TruncateRunes(strings.Join(strings.Fields(err.Error()), " "), 500)
 	})
 	if persistErr != nil {
 		return
@@ -818,7 +822,7 @@ func (p *publishPipeline) recoverExternalDistribution(job publishJob) {
 	p.recoverSourceResync(job)
 	p.recoverExternalReminder(job)
 	if job.ExternalDistributionCardState == publishExternalCardSending {
-		reset, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
+		reset, swapped, err := p.store.UpdateIf(job.ID, func(current publishJob) bool {
 			return current.ExternalDistributionCardState == publishExternalCardSending
 		}, func(current *publishJob) {
 			current.ExternalDistributionCardState = publishExternalCardPending
@@ -860,7 +864,7 @@ func (p *publishPipeline) refreshExternalDistributionResults() {
 	if p == nil || p.store == nil || publishWorkersPaused() {
 		return
 	}
-	jobs, err := p.store.all()
+	jobs, err := p.store.All()
 	if err != nil {
 		log.Printf("publish: 外发结果补查读取任务失败：%v", err)
 		return
@@ -902,7 +906,7 @@ func registerExternalDistributionRoutes(mux *http.ServeMux, p *publishPipeline, 
 			writeError(w, http.StatusBadRequest, "请求体必须是 JSON：{\"dry_run\":true}，或不带请求体")
 			return
 		}
-		job, err := p.store.byID(id)
+		job, err := p.store.ByID(id)
 		if err != nil {
 			writeError(w, http.StatusNotFound, err.Error())
 			return
@@ -1104,6 +1108,6 @@ type publishExternalState struct {
 func installExternalDistribution(p *publishPipeline, deps publishPipelineDeps) {
 	p.distributionRobot = newDistributionRobotClientFromEnv
 	if deps.server {
-		startDistributionDirectory(deps.store.path)
+		startDistributionDirectory(deps.store.Path)
 	}
 }

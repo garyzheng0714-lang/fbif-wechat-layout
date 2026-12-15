@@ -172,8 +172,8 @@ func TestPublishRecoveryOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	changed := env.store.line.changed
-	env.store.line.changed = func(jobs []publishJob, j *publishJob, was publishJob, now time.Time) {
+	changed := env.store.Line.Changed
+	env.store.Line.Changed = func(jobs []publishJob, j *publishJob, was publishJob, now time.Time) {
 		changed(jobs, j, was, now)
 		events = append(events, "write:"+publishJobChangedKeys(was, *j))
 	}

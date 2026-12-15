@@ -28,6 +28,8 @@ import (
 	"log"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/beijing"
 )
 
 const (
@@ -144,9 +146,9 @@ func externalLaneNextAutoRetry(lane publishExternalLane, target externalAccount,
 
 // externalAutoRetryDaytime 落在北京时间 9–21 点以外的挪到下一个 9 点。
 func externalAutoRetryDaytime(at time.Time) time.Time {
-	local := at.In(beijing)
-	start := time.Date(local.Year(), local.Month(), local.Day(), externalAutoRetryStartHour, 0, 0, 0, beijing)
-	end := time.Date(local.Year(), local.Month(), local.Day(), externalAutoRetryEndHour, 0, 0, 0, beijing)
+	local := at.In(beijing.Zone)
+	start := time.Date(local.Year(), local.Month(), local.Day(), externalAutoRetryStartHour, 0, 0, 0, beijing.Zone)
+	end := time.Date(local.Year(), local.Month(), local.Day(), externalAutoRetryEndHour, 0, 0, 0, beijing.Zone)
 	switch {
 	case local.Before(start):
 		return start.UTC()
@@ -192,10 +194,10 @@ var externalCardNow = func() time.Time { return time.Now().UTC() }
 
 // noteExternalAutoRetry 卡片上那一行写下一次几点自己重推（写在原因前面，原因长了被截也看得到）。
 func noteExternalAutoRetry(state *externalPlatformState, lane publishExternalLane, at time.Time) {
-	local := at.In(beijing)
+	local := at.In(beijing.Zone)
 	when := local.Format("15:04")
 	if stopped, err := time.Parse(time.RFC3339, lane.CompletedAt); err != nil ||
-		stopped.In(beijing).Format("2006-01-02") != local.Format("2006-01-02") {
+		stopped.In(beijing.Zone).Format("2006-01-02") != local.Format("2006-01-02") {
 		when = local.Format("01-02 15:04")
 	}
 	state.Reason = strings.TrimSpace(when + " 自动重试；" + state.Reason)
@@ -225,7 +227,7 @@ func (p *publishPipeline) retryExternalLanes() {
 	if p == nil || p.store == nil || publishWorkersPaused() {
 		return
 	}
-	jobs, err := p.store.all()
+	jobs, err := p.store.All()
 	if err != nil {
 		log.Printf("publish: 外发自动重试读取任务失败：%v", err)
 		return

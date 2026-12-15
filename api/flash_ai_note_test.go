@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 func TestFlashAINoteByReviewerOnBothSites(t *testing.T) {
@@ -30,14 +32,14 @@ func TestFlashSitePinSurvivesChangeRetryAndLegacyCards(t *testing.T) {
 		t.Fatal(j.FoodTalksSite, err)
 	}
 	t.Setenv(flashFoodTalksTargetEnv, "production")
-	store = newFlashJobStore(store.path)
+	store = newFlashJobStore(store.Path)
 	again, existing, err := store.create("first", "", "")
 	if err != nil || !existing || again.FoodTalksSite != "test" {
 		t.Fatal(again.FoodTalksSite, err)
 	}
 	site := &fakeFlashSite{failGet: true}
 	p := newFlashPipeline(store, foodTalksClients{})
-	defer p.stop()
+	defer p.Stop()
 	production := &fakeFlashSite{}
 	p.site = func(key string) (foodTalksFlashAPI, error) {
 		if key == foodTalksSiteTest {
@@ -45,11 +47,11 @@ func TestFlashSitePinSurvivesChangeRetryAndLegacyCards(t *testing.T) {
 		}
 		return production, nil
 	}
-	j, err = store.update(j.ID, func(j *flashJob) {
+	j, err = store.Update(j.ID, func(j *flashJob) {
 		j.FoodTalksSite = ""
 		j.Version = 1
 		j.Draft = &flashDraft{Title: "旧稿", Body: []string{"正文"}}
-		j.Checks = &flashChecks{Version: 1, Risk: publishRiskAssessment{Level: publishRiskPass}}
+		j.Checks = &flashChecks{Version: 1, Risk: riskcheck.Assessment{Level: riskcheck.LevelPass}}
 		j.Stage = flashStageAwaitingReview
 	})
 	if err != nil || newFlashJobSummary(j).FoodTalksSite != "test" || !strings.Contains(j.siteName(), "测试") {
@@ -58,10 +60,10 @@ func TestFlashSitePinSurvivesChangeRetryAndLegacyCards(t *testing.T) {
 	if _, err = p.approve(j.ID, 1, "ou_editor"); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(3 * time.Second); p.busy(j.ID) && time.Now().Before(deadline); {
+	for deadline := time.Now().Add(3 * time.Second); p.Busy(j.ID) && time.Now().Before(deadline); {
 		time.Sleep(time.Millisecond)
 	}
-	j, err = store.byID(j.ID)
+	j, err = store.ByID(j.ID)
 	if err != nil || j.FlashID <= 0 || j.RetryAt == "" {
 		t.Fatal("读回超时没有记下编号和重试", err)
 	}
@@ -71,12 +73,12 @@ func TestFlashSitePinSurvivesChangeRetryAndLegacyCards(t *testing.T) {
 	if err = p.stepPublish(j); err != nil {
 		t.Fatal(err)
 	}
-	j, err = store.byID(j.ID)
+	j, err = store.ByID(j.ID)
 	if err != nil || !strings.HasPrefix(j.FlashURL, foodTalksTestFrontURL) || len(production.created) != 0 || len(site.created) != 1 {
 		t.Fatal(j.FlashURL, err)
 	}
 	fresh, _, _ := store.create("new", "", "")
-	fresh, _ = store.update(fresh.ID, func(j *flashJob) {
+	fresh, _ = store.Update(fresh.ID, func(j *flashJob) {
 		j.Draft = &flashDraft{Title: "新稿", Body: []string{"另一段"}}
 		j.Stage = flashStagePublishing
 	})
@@ -86,7 +88,7 @@ func TestFlashSitePinSurvivesChangeRetryAndLegacyCards(t *testing.T) {
 	if err = p.stepPublish(fresh); err != nil {
 		t.Fatal(err)
 	}
-	fresh, _ = store.byID(fresh.ID)
+	fresh, _ = store.ByID(fresh.ID)
 	if !strings.HasPrefix(fresh.FlashURL, "https://www.foodtalks.cn/flash/") || len(production.created) != 1 {
 		t.Fatal(fresh.FlashURL)
 	}

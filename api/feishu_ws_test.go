@@ -105,7 +105,7 @@ func TestFeishuWSCardActionApprove(t *testing.T) {
 	env.ft.mu.Lock()
 	env.ft.forbidPublish = false // 本场景 approve 合法，解除红线守卫
 	env.ft.mu.Unlock()
-	ready, _ := env.store.byID(job.ID)
+	ready, _ := env.store.ByID(job.ID)
 	var queued []func()
 	env.pipeline.spawn = func(f func()) { queued = append(queued, f) }
 
@@ -116,7 +116,7 @@ func TestFeishuWSCardActionApprove(t *testing.T) {
 	if err != nil {
 		t.Fatalf("handler 不应返回 error（业务失败走 toast）：%v", err)
 	}
-	got, _ := env.store.byID(job.ID)
+	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStagePublicizing || len(queued) == 0 {
 		t.Fatalf("响应时应 publicizing + 后台任务，实际 stage=%q queued=%d", got.Stage, len(queued))
 	}
@@ -135,7 +135,7 @@ func TestFeishuWSCardActionApprove(t *testing.T) {
 	for _, task := range queued {
 		task()
 	}
-	got, _ = env.store.byID(job.ID)
+	got, _ = env.store.ByID(job.ID)
 	if got.Stage != publishStagePublished {
 		t.Fatalf("后台 worker 后应 published，实际 stage=%q error=%q", got.Stage, got.Error)
 	}

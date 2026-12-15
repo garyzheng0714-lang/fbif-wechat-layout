@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"fbif-wechat-layout/api/internal/outbound"
 )
 
 // 自家号转发别人、公众号又没填「阅读原文」时，转载声明《标题》不能链回自家转载页。
@@ -209,7 +211,7 @@ func isHTTPURL(raw string) bool {
 // normalizeSubmittedOriginalSourceURL 接收官方接口的 content_source_url /
 // 排版字段 original_source_url。只收可公网访问的 http(s)，不当正文旁路。
 func normalizeSubmittedOriginalSourceURL(raw string) string {
-	parsed, err := parsePublicWebURL(raw)
+	parsed, err := outbound.ParsePublicWebURL(raw)
 	if err != nil {
 		return ""
 	}
@@ -258,7 +260,7 @@ func (p *publishPipeline) ensureRepostOriginalURL(ctx context.Context, job *publ
 	if p.store == nil || job.ID <= 0 {
 		return
 	}
-	if _, _, err := p.store.updateIf(job.ID, func(current publishJob) bool {
+	if _, _, err := p.store.UpdateIf(job.ID, func(current publishJob) bool {
 		return !isHTTPURL(current.OriginalSourceURL) ||
 			canonicalOriginalURLKey(current.OriginalSourceURL) == canonicalOriginalURLKey(next.OriginalSourceURL)
 	}, setOriginal); err != nil {
@@ -432,7 +434,7 @@ func fetchSearchResultPage(ctx context.Context, rawURL string) ([]byte, string, 
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
 	req.Header.Set("Accept", "text/html,application/xhtml+xml")
 	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
-	resp, err := doOutboundRequest(articleFetchHTTPClient, req, publicWebURLPolicy)
+	resp, err := outbound.Do(articleFetchHTTPClient, req, outbound.PublicWebURLPolicy)
 	if err != nil {
 		return nil, "", err
 	}
@@ -440,7 +442,7 @@ func fetchSearchResultPage(ctx context.Context, rawURL string) ([]byte, string, 
 	if resp.StatusCode != 200 {
 		return nil, "", fmt.Errorf("search HTTP %d", resp.StatusCode)
 	}
-	body, err := readBoundedBody(resp.Body, 2*1024*1024)
+	body, err := outbound.ReadBounded(resp.Body, 2*1024*1024)
 	if err != nil {
 		return nil, "", err
 	}
@@ -491,7 +493,7 @@ func sanitizeOriginalURLCandidate(raw string) (string, bool) {
 		raw = raw[i:]
 	}
 	raw = strings.TrimRight(raw, `.,);]}>`)
-	parsed, err := parsePublicWebURL(raw)
+	parsed, err := outbound.ParsePublicWebURL(raw)
 	if err != nil {
 		return "", false
 	}

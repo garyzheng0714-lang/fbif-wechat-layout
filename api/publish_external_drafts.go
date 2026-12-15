@@ -21,6 +21,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/outbound"
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 const (
@@ -171,17 +174,17 @@ func runeLen(value string) int { return len([]rune(value)) }
 
 // externalEffectiveTitle 推给这个平台的标题（人改过的优先）。
 func externalEffectiveTitle(job publishJob, draft publishExternalDraft) string {
-	if title := compactSpaces(draft.Title); title != "" {
+	if title := plaintext.CompactSpaces(draft.Title); title != "" {
 		return title
 	}
-	return compactSpaces(job.Title)
+	return plaintext.CompactSpaces(job.Title)
 }
 
 func externalEffectiveSummary(job publishJob, draft publishExternalDraft) string {
-	if summary := compactSpaces(draft.Summary); summary != "" {
+	if summary := plaintext.CompactSpaces(draft.Summary); summary != "" {
 		return summary
 	}
-	return compactSpaces(job.Summary)
+	return plaintext.CompactSpaces(job.Summary)
 }
 
 // externalTextIssues 标题、摘要的字数检查（纯计算，卡片回调里也能当场重算）。
@@ -212,7 +215,7 @@ func externalCoverIssue(job publishJob, profile distributionPlatform, draft publ
 		return &publishExternalIssue{Field: publishExternalIssueCover, Current: src, Width: width, Height: height,
 			MinWidth: profile.CoverMinWidth, MinHeight: profile.CoverMinHeight}
 	}
-	if chosen := publicMediaURL(strings.TrimSpace(draft.CoverURL)); chosen != "" {
+	if chosen := outbound.PublicMediaURL(strings.TrimSpace(draft.CoverURL)); chosen != "" {
 		for _, candidate := range draft.Candidates {
 			if candidate.URL == chosen && profile.coverFits(candidate.Width, candidate.Height) {
 				return nil
@@ -383,7 +386,7 @@ func applyExternalDraftEdit(job publishJob, target externalAccount, edit externa
 	}
 	draft, _ := externalDraftFor(job, target.ID)
 	if edit.Title != nil {
-		title := compactSpaces(*edit.Title)
+		title := plaintext.CompactSpaces(*edit.Title)
 		if title == "" {
 			return draft, fmt.Errorf("%s标题不能为空", profile.Name)
 		}
@@ -392,18 +395,18 @@ func applyExternalDraftEdit(job publishJob, target externalAccount, edit externa
 		} else if issue != nil {
 			return draft, fmt.Errorf("%s标题最多 %d 字，现在 %d 字，还要删 %d 字", profile.Name, issue.Max, issue.Length, issue.Length-issue.Max)
 		}
-		if title == compactSpaces(job.Title) {
+		if title == plaintext.CompactSpaces(job.Title) {
 			title = ""
 		}
 		draft.Title = title
 	}
 	if edit.Summary != nil {
-		summary := compactSpaces(*edit.Summary)
+		summary := plaintext.CompactSpaces(*edit.Summary)
 		if profile.SummaryMax > 0 && runeLen(summary) > profile.SummaryMax {
 			n := runeLen(summary)
 			return draft, fmt.Errorf("%s摘要最多 %d 字，现在 %d 字，还要删 %d 字", profile.Name, profile.SummaryMax, n, n-profile.SummaryMax)
 		}
-		if summary == compactSpaces(job.Summary) {
+		if summary == plaintext.CompactSpaces(job.Summary) {
 			summary = ""
 		}
 		draft.Summary = summary
@@ -442,14 +445,14 @@ func applyExternalDraftEdit(job publishJob, target externalAccount, edit externa
 // 立即安排推送——auto 账号挂回自动外发待办（按配额推），其余账号直接按卡片发起推送。
 func (p *publishPipeline) submitExternalDraftEdit(jobID int64, accountID string, edit externalDraftEdit, actor string) (publishJob, error) {
 	if publishWorkersPaused() {
-		job, _ := p.store.byID(jobID)
+		job, _ := p.store.ByID(jobID)
 		return job, errPublishWorkersPaused
 	}
 	cfg, err := loadExternalTargets()
 	if err != nil {
 		return publishJob{}, err
 	}
-	job, err := p.store.byID(jobID)
+	job, err := p.store.ByID(jobID)
 	if err != nil {
 		return publishJob{}, err
 	}
@@ -462,7 +465,7 @@ func (p *publishPipeline) submitExternalDraftEdit(jobID int64, accountID string,
 	}
 	var editErr error
 	var saved publishExternalDraft
-	updated, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
+	updated, swapped, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		if eligibility := externalDistributionEligibility(current); eligibility != nil {
 			editErr = eligibility
 			return false
