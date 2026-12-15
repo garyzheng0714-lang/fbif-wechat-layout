@@ -483,7 +483,7 @@ func TestUpsertBuiltinVersionUsesPresetSpecificTarget(t *testing.T) {
 		ID:       wowFoodDefaultRulePresetID,
 		Name:     "WowFood默认规则",
 		Config:   defaultWowFoodRuleConfig(),
-		Behavior: defaultWowFoodRuleBehavior(),
+		Behavior: defaultRuleBehavior(),
 	}, nil); err != nil {
 		t.Fatalf("upsert wowfood default: %v", err)
 	}

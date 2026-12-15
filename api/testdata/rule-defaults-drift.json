@@ -1,0 +1,1269 @@
+{
+  "_说明": "Go 内置规则默认值和网页手写默认还不一样的地方（2026-12 用户裁定先不统一）。每条记两边今天的值：go 是 Go 的值，js 是网页那份的值，null 表示这一边没有。Go 测试（api/rule_defaults_drift_test.go）核 go，网页测试（tests/rule-defaults-drift.test.mjs、frontend/tests/rule-defaults-drift.test.ts）核 js，并核对把 go 套上去后两边再无别的差别。哪边改了值就改这里对应的一条；统一了就删掉那条。",
+  "items": [
+    {
+      "id": "asset_library",
+      "view": "assets_by_id",
+      "go_source": "api/rule_asset_library.go defaultAssetLibraryModule()（FBIF 等内置规则的 modules.asset_library，api/testdata/rule-presets/default.json）",
+      "js_source": "public/js/asset-library-defaults.js ASSET_LIBRARY_DEFAULT",
+      "used_by": "FoodTalks 页脚离线兜底取图（rule-behavior-foodtalks.js buildFooterHtml）；规则后台在规则没有素材库模块时的初始素材库和改动计数（frontend/src/admin/rule-data.ts defaultAssetLibraryData，什么是系列公众号的内置规则就没有素材库模块）",
+      "visible": "排版成品看不出：页脚兜底只用 ft_footer_* 几张图，两边一样。规则后台看得出：网页这份少 6 张 ftss_* 素材，什么是系列群二维码、名片多一个品类或人名标签，群二维码排序不同",
+      "diffs": [
+        {
+          "path": [
+            "asset_ids"
+          ],
+          "go": [
+            "ft_footer_banner",
+            "ft_footer_group_qr",
+            "ft_footer_account_qr",
+            "ft_footer_logo",
+            "ft_footer_bobo_card",
+            "fbif_bobo_card",
+            "fbif_promo_1000",
+            "ft_series_section_01",
+            "ft_series_section_02",
+            "ft_series_section_03",
+            "ft_series_section_04",
+            "ft_series_section_05",
+            "ft_series_section_06",
+            "ft_series_section_07",
+            "ft_series_section_08",
+            "ft_series_section_09",
+            "ft_series_section_10",
+            "ft_series_section_11",
+            "ft_series_section_12",
+            "ft_series_group_dairy",
+            "ft_series_group_oem",
+            "ft_series_group_icecream",
+            "ft_series_group_functional",
+            "ft_series_group_packaging",
+            "ft_series_group_cheese",
+            "ft_series_group_tea",
+            "ft_series_group_convenience",
+            "ft_series_group_channel",
+            "ft_series_group_bakery",
+            "ft_series_group_marketing",
+            "ft_series_group_seasoning",
+            "ft_series_group_ingredient",
+            "ft_series_group_alcohol",
+            "ft_series_group_snack",
+            "ft_series_group_supply_demand",
+            "ft_series_group_news",
+            "ft_series_group_beverage",
+            "ft_series_card_aimee",
+            "ft_series_card_charlie",
+            "ft_series_card_eileen",
+            "ft_series_card_erica",
+            "ft_series_card_estelle",
+            "ft_series_card_isaac",
+            "ft_series_card_justine",
+            "ft_series_card_kee",
+            "ft_series_card_lan",
+            "ft_series_card_rain",
+            "ft_series_card_renee",
+            "ft_series_card_soso",
+            "ft_series_card_tiki",
+            "ft_series_card_tina",
+            "ft_series_card_yisa",
+            "ftss_coop_card",
+            "ftss_group_qr",
+            "ftss_account_qr",
+            "ftss_bd_eileen",
+            "ftss_bd_soso",
+            "ftss_bd_tiki",
+            "ft_mp_section_01",
+            "ft_mp_section_02",
+            "ft_mp_section_03",
+            "ft_mp_section_04",
+            "ft_mp_section_05",
+            "ft_mp_section_06",
+            "ft_mp_section_07",
+            "ft_mp_section_08",
+            "ft_mp_section_09",
+            "ft_mp_section_10",
+            "ft_mp_section_11",
+            "ft_mp_bobo_card",
+            "ft_mp_group_assistant",
+            "ft_mp_group_dairy",
+            "ft_mp_group_oem",
+            "ft_mp_group_icecream",
+            "ft_mp_group_functional",
+            "ft_mp_group_packaging",
+            "ft_mp_group_cheese",
+            "ft_mp_group_tea",
+            "ft_mp_group_convenience",
+            "ft_mp_group_channel",
+            "ft_mp_group_bakery",
+            "ft_mp_group_marketing",
+            "ft_mp_group_seasoning",
+            "ft_mp_group_ingredient",
+            "ft_mp_group_alcohol",
+            "ft_mp_group_snack",
+            "ft_mp_group_supply_demand",
+            "ft_mp_group_news",
+            "ft_mp_group_beverage"
+          ],
+          "js": [
+            "ft_footer_banner",
+            "ft_footer_group_qr",
+            "ft_footer_account_qr",
+            "ft_footer_logo",
+            "ft_footer_bobo_card",
+            "fbif_bobo_card",
+            "fbif_promo_1000",
+            "ft_series_section_01",
+            "ft_series_section_02",
+            "ft_series_section_03",
+            "ft_series_section_04",
+            "ft_series_section_05",
+            "ft_series_section_06",
+            "ft_series_section_07",
+            "ft_series_section_08",
+            "ft_series_section_09",
+            "ft_series_section_10",
+            "ft_series_section_11",
+            "ft_series_section_12",
+            "ft_series_group_seasoning",
+            "ft_series_group_dairy",
+            "ft_series_group_snack",
+            "ft_series_group_beverage",
+            "ft_series_group_packaging",
+            "ft_series_group_cheese",
+            "ft_series_group_supply_demand",
+            "ft_series_group_bakery",
+            "ft_series_group_functional",
+            "ft_series_group_tea",
+            "ft_series_group_icecream",
+            "ft_series_group_ingredient",
+            "ft_series_group_marketing",
+            "ft_series_group_channel",
+            "ft_series_group_oem",
+            "ft_series_group_alcohol",
+            "ft_series_group_news",
+            "ft_series_group_convenience",
+            "ft_series_card_aimee",
+            "ft_series_card_charlie",
+            "ft_series_card_eileen",
+            "ft_series_card_erica",
+            "ft_series_card_estelle",
+            "ft_series_card_isaac",
+            "ft_series_card_justine",
+            "ft_series_card_kee",
+            "ft_series_card_lan",
+            "ft_series_card_rain",
+            "ft_series_card_renee",
+            "ft_series_card_soso",
+            "ft_series_card_tiki",
+            "ft_series_card_tina",
+            "ft_series_card_yisa",
+            "ft_mp_section_01",
+            "ft_mp_section_02",
+            "ft_mp_section_03",
+            "ft_mp_section_04",
+            "ft_mp_section_05",
+            "ft_mp_section_06",
+            "ft_mp_section_07",
+            "ft_mp_section_08",
+            "ft_mp_section_09",
+            "ft_mp_section_10",
+            "ft_mp_section_11",
+            "ft_mp_bobo_card",
+            "ft_mp_group_assistant",
+            "ft_mp_group_seasoning",
+            "ft_mp_group_dairy",
+            "ft_mp_group_snack",
+            "ft_mp_group_beverage",
+            "ft_mp_group_packaging",
+            "ft_mp_group_cheese",
+            "ft_mp_group_supply_demand",
+            "ft_mp_group_bakery",
+            "ft_mp_group_functional",
+            "ft_mp_group_tea",
+            "ft_mp_group_icecream",
+            "ft_mp_group_ingredient",
+            "ft_mp_group_marketing",
+            "ft_mp_group_channel",
+            "ft_mp_group_oem",
+            "ft_mp_group_alcohol",
+            "ft_mp_group_news",
+            "ft_mp_group_convenience"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_card_aimee",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "名片"
+          ],
+          "js": [
+            "什么是系列",
+            "名片",
+            "Aimee"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_card_charlie",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "名片"
+          ],
+          "js": [
+            "什么是系列",
+            "名片",
+            "Charlie"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_card_eileen",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "名片"
+          ],
+          "js": [
+            "什么是系列",
+            "名片",
+            "Eileen"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_card_erica",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "名片"
+          ],
+          "js": [
+            "什么是系列",
+            "名片",
+            "Erica"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_card_estelle",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "名片"
+          ],
+          "js": [
+            "什么是系列",
+            "名片",
+            "Estelle"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_card_isaac",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "名片"
+          ],
+          "js": [
+            "什么是系列",
+            "名片",
+            "Isaac"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_card_justine",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "名片"
+          ],
+          "js": [
+            "什么是系列",
+            "名片",
+            "Justine"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_card_kee",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "名片"
+          ],
+          "js": [
+            "什么是系列",
+            "名片",
+            "Kee"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_card_lan",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "名片"
+          ],
+          "js": [
+            "什么是系列",
+            "名片",
+            "Lan"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_card_rain",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "名片"
+          ],
+          "js": [
+            "什么是系列",
+            "名片",
+            "Rain"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_card_renee",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "名片"
+          ],
+          "js": [
+            "什么是系列",
+            "名片",
+            "Renee"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_card_soso",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "名片"
+          ],
+          "js": [
+            "什么是系列",
+            "名片",
+            "Soso"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_card_tiki",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "名片"
+          ],
+          "js": [
+            "什么是系列",
+            "名片",
+            "Tiki"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_card_tina",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "名片"
+          ],
+          "js": [
+            "什么是系列",
+            "名片",
+            "Tina"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_card_yisa",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "名片"
+          ],
+          "js": [
+            "什么是系列",
+            "名片",
+            "Yisa"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_group_alcohol",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "群二维码"
+          ],
+          "js": [
+            "什么是系列",
+            "群二维码",
+            "酒类"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_group_bakery",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "群二维码"
+          ],
+          "js": [
+            "什么是系列",
+            "群二维码",
+            "烘焙"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_group_beverage",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "群二维码"
+          ],
+          "js": [
+            "什么是系列",
+            "群二维码",
+            "饮料"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_group_channel",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "群二维码"
+          ],
+          "js": [
+            "什么是系列",
+            "群二维码",
+            "渠道"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_group_cheese",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "群二维码"
+          ],
+          "js": [
+            "什么是系列",
+            "群二维码",
+            "奶酪"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_group_convenience",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "群二维码"
+          ],
+          "js": [
+            "什么是系列",
+            "群二维码",
+            "方便速食"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_group_dairy",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "群二维码"
+          ],
+          "js": [
+            "什么是系列",
+            "群二维码",
+            "乳品"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_group_functional",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "群二维码"
+          ],
+          "js": [
+            "什么是系列",
+            "群二维码",
+            "功能性食品"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_group_icecream",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "群二维码"
+          ],
+          "js": [
+            "什么是系列",
+            "群二维码",
+            "冰淇淋"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_group_ingredient",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "群二维码"
+          ],
+          "js": [
+            "什么是系列",
+            "群二维码",
+            "配料"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_group_marketing",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "群二维码"
+          ],
+          "js": [
+            "什么是系列",
+            "群二维码",
+            "营销"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_group_news",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "群二维码"
+          ],
+          "js": [
+            "什么是系列",
+            "群二维码",
+            "食品资讯"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_group_oem",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "群二维码"
+          ],
+          "js": [
+            "什么是系列",
+            "群二维码",
+            "代工"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_group_packaging",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "群二维码"
+          ],
+          "js": [
+            "什么是系列",
+            "群二维码",
+            "包装"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_group_seasoning",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "群二维码"
+          ],
+          "js": [
+            "什么是系列",
+            "群二维码",
+            "调味品"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_group_snack",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "群二维码"
+          ],
+          "js": [
+            "什么是系列",
+            "群二维码",
+            "零食"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_group_supply_demand",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "群二维码"
+          ],
+          "js": [
+            "什么是系列",
+            "群二维码",
+            "食品供需对接"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ft_series_group_tea",
+            "tags"
+          ],
+          "go": [
+            "什么是系列",
+            "群二维码"
+          ],
+          "js": [
+            "什么是系列",
+            "群二维码",
+            "新茶饮"
+          ]
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ftss_account_qr"
+          ],
+          "go": {
+            "height": 180,
+            "id": "ftss_account_qr",
+            "label": "什么是系列公众号二维码",
+            "scope": "global",
+            "tags": [
+              "商务合作",
+              "二维码"
+            ],
+            "type": "image",
+            "url": "https://static.foodtalks.cn/image/post/c6ce3f375f1399792325ccd09105b8c52986.png",
+            "usage": "qr_account",
+            "width": 600
+          },
+          "js": null
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ftss_bd_eileen"
+          ],
+          "go": {
+            "id": "ftss_bd_eileen",
+            "label": "BD名片 Eileen",
+            "scope": "global",
+            "tags": [
+              "BD名片"
+            ],
+            "type": "image",
+            "url": "/assets/ft-series/bd/eileen.png",
+            "usage": "avatar",
+            "width": 600
+          },
+          "js": null
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ftss_bd_soso"
+          ],
+          "go": {
+            "height": 175,
+            "id": "ftss_bd_soso",
+            "label": "BD名片 Soso",
+            "scope": "global",
+            "tags": [
+              "BD名片"
+            ],
+            "type": "image",
+            "url": "https://static.foodtalks.cn/image/post/2d8a590984ffacfb87b448bb7f31441add1c.png",
+            "usage": "avatar",
+            "width": 600
+          },
+          "js": null
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ftss_bd_tiki"
+          ],
+          "go": {
+            "id": "ftss_bd_tiki",
+            "label": "BD名片 Tiki",
+            "scope": "global",
+            "tags": [
+              "BD名片"
+            ],
+            "type": "image",
+            "url": "/assets/ft-series/bd/tiki.png",
+            "usage": "avatar",
+            "width": 600
+          },
+          "js": null
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ftss_coop_card"
+          ],
+          "go": {
+            "id": "ftss_coop_card",
+            "label": "什么是系列创意名片图",
+            "scope": "global",
+            "tags": [
+              "商务合作"
+            ],
+            "type": "image",
+            "url": "https://static.foodtalks.cn/image/post/78cbc7b7c8bd705db8f43f057c548506d823.png",
+            "usage": "decor",
+            "width": 600
+          },
+          "js": null
+        },
+        {
+          "path": [
+            "assets_by_id",
+            "ftss_group_qr"
+          ],
+          "go": {
+            "height": 150,
+            "id": "ftss_group_qr",
+            "label": "饮料群二维码",
+            "scope": "global",
+            "tags": [
+              "商务合作",
+              "二维码"
+            ],
+            "type": "image",
+            "url": "https://static.foodtalks.cn/image/news/4ae6499ea33bf7bf68435dad193e9c01002c.png",
+            "usage": "qr_group",
+            "width": 150
+          },
+          "js": null
+        }
+      ]
+    },
+    {
+      "id": "fbif_behavior",
+      "view": "raw",
+      "go_source": "api/rule_defaults.go defaultRuleBehavior()（api/testdata/rule-presets/default.json 的 behavior）",
+      "js_source": "public/js/rule-behavior.js DEFAULT_BEHAVIOR",
+      "used_by": "公众号规则读不到时的离线兜底（rule-presets.js loadLocalRulePreset）；normalizeRuleBehavior 给服务端规则补缺的 params、conditions、actions、templates",
+      "visible": "在线时服务端规则带全了这些参数，看不出。离线兜底时网页这份缺 16 个参数，读这些参数的地方用各自写死的默认（没逐个核对是否与 Go 同值）；Mote 署名图动作网页带 id，Go 不带，网页无 id 时按动作内容推成同一个 mote_ref_author_card",
+      "diffs": [
+        {
+          "path": [
+            "actions",
+            0,
+            "id"
+          ],
+          "go": null,
+          "js": "mote_ref_author_card"
+        },
+        {
+          "path": [
+            "params",
+            "author_line_regex"
+          ],
+          "go": {
+            "default": "^(?:\\*\\*)?(?:作者|撰文|撰稿|文)(?:\\*\\*)?[\\s]*[：:/|｜]\\s*(.+)",
+            "type": "string"
+          },
+          "js": null
+        },
+        {
+          "path": [
+            "params",
+            "docx_author_line_regex"
+          ],
+          "go": {
+            "default": "^作者[：:]\\s*(.+)$",
+            "type": "string"
+          },
+          "js": null
+        },
+        {
+          "path": [
+            "params",
+            "docx_front_matter_marker_regex"
+          ],
+          "go": {
+            "default": "^(正文|标题|封面|推荐语|校对|引言)[：:]?$",
+            "type": "string"
+          },
+          "js": null
+        },
+        {
+          "path": [
+            "params",
+            "docx_front_matter_scan_limit"
+          ],
+          "go": {
+            "default": 25,
+            "type": "number"
+          },
+          "js": null
+        },
+        {
+          "path": [
+            "params",
+            "editor_line_regex"
+          ],
+          "go": {
+            "default": "^(?:\\*\\*)?(?:编辑|责编)(?:\\*\\*)?[\\s]*[：:/|｜]\\s*(.+)",
+            "type": "string"
+          },
+          "js": null
+        },
+        {
+          "path": [
+            "params",
+            "footer_prompt_detection_regex"
+          ],
+          "go": {
+            "default": "(?i)本文为.*转载|转载请|FBIF投稿|商务合作|fbifmedia1",
+            "type": "string"
+          },
+          "js": null
+        },
+        {
+          "path": [
+            "params",
+            "footer_prompt_marker"
+          ],
+          "go": {
+            "default": "^提示[：:]$",
+            "type": "string"
+          },
+          "js": null
+        },
+        {
+          "path": [
+            "params",
+            "footer_stock_original_text"
+          ],
+          "go": {
+            "default": "* 本文为FBIF原创，欢迎转发朋友圈；",
+            "type": "string"
+          },
+          "js": null
+        },
+        {
+          "path": [
+            "params",
+            "image_caption_center_max_chars"
+          ],
+          "go": {
+            "default": 40,
+            "type": "number"
+          },
+          "js": null
+        },
+        {
+          "path": [
+            "params",
+            "image_caption_max_chars"
+          ],
+          "go": {
+            "default": 80,
+            "type": "number"
+          },
+          "js": null
+        },
+        {
+          "path": [
+            "params",
+            "image_caption_strong_max_chars"
+          ],
+          "go": {
+            "default": 200,
+            "type": "number"
+          },
+          "js": null
+        },
+        {
+          "path": [
+            "params",
+            "md_metadata_skip_regex"
+          ],
+          "go": {
+            "default": "(?i)^Author:\\s|^Published:\\s|^Source:\\s",
+            "type": "string"
+          },
+          "js": null
+        },
+        {
+          "path": [
+            "params",
+            "ref_section_regex"
+          ],
+          "go": {
+            "default": "^(参考(来源|文献|资料|链接)|信息来源)[：:]?$",
+            "type": "string"
+          },
+          "js": null
+        },
+        {
+          "path": [
+            "params",
+            "source_line_regex"
+          ],
+          "go": {
+            "default": "^(?:\\*\\*)?(?:出品|来源|出处)(?:\\*\\*)?[\\s]*[：:/|｜]\\s*(.+)",
+            "type": "string"
+          },
+          "js": null
+        },
+        {
+          "path": [
+            "params",
+            "url_attribution_scan_limit"
+          ],
+          "go": {
+            "default": 12,
+            "type": "number"
+          },
+          "js": null
+        },
+        {
+          "path": [
+            "params",
+            "url_source_name_fallback_enabled"
+          ],
+          "go": {
+            "default": true,
+            "type": "boolean"
+          },
+          "js": null
+        }
+      ]
+    },
+    {
+      "id": "article_footer_defaults",
+      "view": "raw",
+      "go_source": "api/rule_defaults.go defaultArticleFooterDefaultsModule()（api/testdata/rule-presets/default.json 的 modules.article_footer_defaults）",
+      "js_source": "frontend/src/admin/rule-data.ts defaultArticleFooterDefaultsData()",
+      "used_by": "规则后台给 FBIF 新建规则时的作者默认方案（articleFooterDefaultsSeedForAccount），以及 normalizeArticleFooterDefaultsData 给开着的方案补缺字段",
+      "visible": "规则后台看得出：网页这份 Mote 方案默认关「名片」和「参考文献前署名图」，Go 内置规则（v18 起）默认开",
+      "diffs": [
+        {
+          "path": [
+            "profiles",
+            0,
+            "artifact_visibility",
+            "mote_ref_author_card"
+          ],
+          "go": true,
+          "js": false
+        },
+        {
+          "path": [
+            "profiles",
+            0,
+            "block_visibility",
+            "byline"
+          ],
+          "go": true,
+          "js": false
+        }
+      ]
+    },
+    {
+      "id": "rule_form",
+      "view": "rule_form",
+      "go_source": "api/rule_modules.go 平铺模块字段、api/rule_defaults.go defaultRuleConfig()、api/rule_config_validation.go ruleNumberFields",
+      "js_source": "public/js/rule-document.js RULE_MODULE_FIELDS、DEFAULT_RULE_CONFIG、RULE_SCHEMA 的 min/max",
+      "used_by": "规则后台公众号参数表单；网页 normalizeRuleConfig 按 RULE_SCHEMA 归一参数、按 RULE_MODULE_FIELDS 拆模块",
+      "visible": "规则后台看得出：表单没有提示标题色、提示正文色、作者字号、提示字号四项（服务端认）；「段落两端对齐」网页默认开，FBIF 内置规则没写这一项。其余取值范围与默认已从生成文件取",
+      "diffs": [
+        {
+          "path": [
+            "defaults",
+            "justify_paragraphs"
+          ],
+          "go": null,
+          "js": true
+        },
+        {
+          "path": [
+            "limits",
+            "author_font_size"
+          ],
+          "go": {
+            "max": 20,
+            "min": 10
+          },
+          "js": null
+        },
+        {
+          "path": [
+            "limits",
+            "footer_note_font_size"
+          ],
+          "go": {
+            "max": 20,
+            "min": 10
+          },
+          "js": null
+        },
+        {
+          "path": [
+            "limits",
+            "h1_font_size"
+          ],
+          "go": {
+            "max": 32,
+            "min": 14
+          },
+          "js": null
+        },
+        {
+          "path": [
+            "limits",
+            "h2_font_size"
+          ],
+          "go": {
+            "max": 24,
+            "min": 12
+          },
+          "js": null
+        },
+        {
+          "path": [
+            "limits",
+            "image_margin_x"
+          ],
+          "go": {
+            "max": 28,
+            "min": 0
+          },
+          "js": null
+        },
+        {
+          "path": [
+            "limits",
+            "tip_font_size"
+          ],
+          "go": {
+            "max": 20,
+            "min": 10
+          },
+          "js": null
+        },
+        {
+          "path": [
+            "limits",
+            "toc_title_size"
+          ],
+          "go": {
+            "max": 24,
+            "min": 12
+          },
+          "js": null
+        },
+        {
+          "path": [
+            "module_fields"
+          ],
+          "go": {
+            "theme": [
+              "font_size",
+              "heading_size",
+              "line_height",
+              "letter_spacing",
+              "paragraph_margin_x",
+              "paragraph_gap",
+              "font_family",
+              "text_color",
+              "link_color",
+              "muted_color",
+              "justify_paragraphs",
+              "tip_title_color",
+              "tip_body_color"
+            ],
+            "supporting": [
+              "caption_font_size",
+              "author_font_size",
+              "tip_font_size",
+              "attribution_font_size",
+              "blockquote_padding_left",
+              "blockquote_border_width",
+              "md_heading_max_chars",
+              "decorative_image_max_px"
+            ],
+            "more_articles": [
+              "more_articles_enabled",
+              "more_articles_slots",
+              "more_articles_default_cards",
+              "banner_overlay_alpha",
+              "banner_title_x",
+              "banner_title_y",
+              "banner_title_width",
+              "banner_title_box_height",
+              "banner_title_font_size",
+              "banner_title_line_height",
+              "banner_title_max_lines"
+            ],
+            "table": [
+              "table_header_bg",
+              "table_header_text_color",
+              "table_header_bold",
+              "table_border_color",
+              "table_font_size",
+              "table_cell_padding"
+            ],
+            "workflow": [
+              "footer_enabled",
+              "skip_upload",
+              "unpublish_window_hours"
+            ]
+          },
+          "js": {
+            "theme": [
+              "font_size",
+              "heading_size",
+              "line_height",
+              "letter_spacing",
+              "paragraph_margin_x",
+              "paragraph_gap",
+              "font_family",
+              "text_color",
+              "link_color",
+              "muted_color",
+              "justify_paragraphs"
+            ],
+            "supporting": [
+              "caption_font_size",
+              "attribution_font_size",
+              "blockquote_padding_left",
+              "blockquote_border_width",
+              "md_heading_max_chars",
+              "decorative_image_max_px"
+            ],
+            "more_articles": [
+              "more_articles_enabled",
+              "more_articles_slots",
+              "banner_overlay_alpha",
+              "banner_title_x",
+              "banner_title_y",
+              "banner_title_width",
+              "banner_title_box_height",
+              "banner_title_font_size",
+              "banner_title_line_height",
+              "banner_title_max_lines"
+            ],
+            "table": [
+              "table_header_bg",
+              "table_header_text_color",
+              "table_header_bold",
+              "table_border_color",
+              "table_font_size",
+              "table_cell_padding"
+            ],
+            "workflow": [
+              "footer_enabled",
+              "skip_upload",
+              "unpublish_window_hours"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

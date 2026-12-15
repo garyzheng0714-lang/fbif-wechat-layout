@@ -11,6 +11,7 @@ func writeGeneratedArtifacts(t *testing.T, publicDir string) {
 	t.Helper()
 	registryPath := filepath.Join(publicDir, "js", "rule-packs", "registry.js")
 	blockPath := filepath.Join(publicDir, "js", "blocks", "block-registry.gen.js")
+	ruleDefaultsPath := filepath.Join(publicDir, filepath.FromSlash(ruleDefaultsJSRelPath))
 	if err := os.MkdirAll(filepath.Dir(registryPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -21,6 +22,9 @@ func writeGeneratedArtifacts(t *testing.T, publicDir string) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(blockPath, []byte(renderBlockRegistryJS()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ruleDefaultsPath, []byte(renderRuleDefaultsJS()), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -49,6 +53,55 @@ func TestGeneratedArtifactsStatusCoversPresenceAndContent(t *testing.T) {
 	status = currentGeneratedArtifactsStatus(dir)
 	if !status.BlockRegistryPresent || status.BlockRegistryHashMatches || status.ready() {
 		t.Fatalf("drifted block registry status is wrong: %+v", status)
+	}
+
+	writeGeneratedArtifacts(t, dir)
+	ruleDefaultsPath := filepath.Join(dir, filepath.FromSlash(ruleDefaultsJSRelPath))
+	if err := os.WriteFile(ruleDefaultsPath, []byte("// drift"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	status = currentGeneratedArtifactsStatus(dir)
+	if !status.RuleDefaultsPresent || status.RuleDefaultsHashMatches || status.ready() {
+		t.Fatalf("drifted rule defaults status is wrong: %+v", status)
+	}
+	if err := os.Remove(ruleDefaultsPath); err != nil {
+		t.Fatal(err)
+	}
+	status = currentGeneratedArtifactsStatus(dir)
+	if status.RuleDefaultsPresent || status.RuleDefaultsHashMatches || status.ready() {
+		t.Fatalf("missing rule defaults status is wrong: %+v", status)
+	}
+}
+
+// 规则默认值生成文件和 registry.js 一样：仓库里的文件与 Go 内置默认值逐字节一致，
+// 不一致时启动期拒绝启动（开发环境也一样），缺文件只在生产拒绝。
+func TestGeneratedRuleDefaultsMatchesCommittedFile(t *testing.T) {
+	committed, err := os.ReadFile(filepath.Join("..", "public", filepath.FromSlash(ruleDefaultsJSRelPath)))
+	if err != nil {
+		t.Fatalf("read committed rule-defaults.gen.js: %v", err)
+	}
+	if string(committed) != renderRuleDefaultsJS() {
+		t.Fatal("生成的 rule-defaults.gen.js 与仓库文件不一致——改了内置规则默认值后请跑 `npm run gen:rule-defaults`")
+	}
+
+	drift := t.TempDir()
+	writeGeneratedArtifacts(t, drift)
+	if err := validateGeneratedArtifactsForStartup(drift, true); err != nil {
+		t.Fatalf("matching generated artifacts must start: %v", err)
+	}
+	ruleDefaultsPath := filepath.Join(drift, filepath.FromSlash(ruleDefaultsJSRelPath))
+	if err := os.WriteFile(ruleDefaultsPath, []byte(strings.Replace(renderRuleDefaultsJS(), "ft-default", "ft-drift", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err = validateGeneratedArtifactsForStartup(drift, false)
+	if err == nil || !strings.Contains(err.Error(), "gen:rule-defaults") {
+		t.Fatalf("drifted rule-defaults.gen.js must refuse to start, got: %v", err)
+	}
+	if err := os.Remove(ruleDefaultsPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateGeneratedArtifactsForStartup(drift, true); err == nil {
+		t.Fatal("production must refuse to start without rule-defaults.gen.js")
 	}
 }
 

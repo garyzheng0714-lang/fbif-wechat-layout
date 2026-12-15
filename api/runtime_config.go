@@ -252,11 +252,10 @@ func feishuGrantScopes() string {
 // ssoTokenKey 加密飞书授权 refresh_token 的钥匙，原样不去空白（变量名沿用登录模板时的叫法）。
 func ssoTokenKey() string { return os.Getenv("SSO_TOKEN_KEY") }
 
-// ssoHub 智能体停用名单问中台的地址和钥匙；ssoReconcileSeconds 多久问一次，原样交给 blocklistInterval 认。
+// ssoHub 智能体停用名单问中台的地址和钥匙；多久问一次是后台循环间隔（job_intervals.go SSO_RECONCILE_SECONDS）。
 func ssoHub() (url, key string) {
 	return strings.TrimSpace(os.Getenv("SSO_HUB_URL")), strings.TrimSpace(os.Getenv("SSO_HUB_KEY"))
 }
-func ssoReconcileSeconds() string { return os.Getenv("SSO_RECONCILE_SECONDS") }
 
 // flashSpecDoc 快讯写法规范的飞书文档地址（红线 53）。
 func flashSpecDoc() string { return strings.TrimSpace(os.Getenv(flashSpecDocEnv)) }

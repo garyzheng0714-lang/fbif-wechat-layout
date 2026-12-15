@@ -156,10 +156,7 @@ func mergeRuleDefaults(baselineID string, config map[string]any) map[string]any 
 	for k, v := range flattenRuleConfig(config) {
 		merged[k] = v
 	}
-	// 透传 flattenRuleConfig 不处理的结构化嵌套字段，否则会被丢弃：
-	//   - 顶层 image（网站渲染器图片配置）
-	//   - modules 下不在 ruleModuleOrder 的结构化 module（mctoc 目录、fbif_footer 页脚库）
-	// 这些是「规则数据」而非可展平的扁平参数，必须整体保留传给前端渲染器。
+	// 顶层 image（网站图宽）和结构化模块不展平，整块传给前端渲染器（模块见 rule_modules.go）。
 	if img, ok := config["image"]; ok {
 		merged["image"] = img
 	}
@@ -169,14 +166,7 @@ func mergeRuleDefaults(baselineID string, config map[string]any) map[string]any 
 			mergedMods = map[string]any{}
 		}
 		for mk, mv := range mods {
-			isFlatModule := false
-			for _, fm := range ruleModuleOrder {
-				if fm == mk {
-					isFlatModule = true
-					break
-				}
-			}
-			if !isFlatModule {
+			if spec, known := ruleModuleByName(mk); !known || !spec.flat() {
 				mergedMods[mk] = mv
 			}
 		}
@@ -186,8 +176,12 @@ func mergeRuleDefaults(baselineID string, config map[string]any) map[string]any 
 	}
 	mods, _ := merged["modules"].(map[string]any)
 	srcMods, _ := config["modules"].(map[string]any)
-	if mods != nil && (srcMods == nil || srcMods["article_footer_defaults"] == nil) {
-		mods["article_footer_defaults"] = disabledArticleFooterDefaultsModule()
+	if mods != nil {
+		for _, spec := range ruleModuleTable() {
+			if spec.whenNotStored != nil && (srcMods == nil || srcMods[spec.name] == nil) {
+				mods[spec.name] = spec.whenNotStored()
+			}
+		}
 	}
 	if mods != nil {
 		if afd, ok := mods["article_footer_defaults"].(map[string]any); ok {

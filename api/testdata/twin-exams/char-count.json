@@ -1,0 +1,30 @@
+{
+  "_说明": "分发编辑页数标题字数（frontend/src/distribute/rules.ts charCount）照抄服务端（api/distribution_platforms.go titleLength，标题先过 compactSpaces）；数得不一样，页面说没超、服务端会拒。half=true 是头条号那种英文字母、数字两个算一个字。",
+  "impls": {
+    "go.titleLength": "api/distribution_platforms.go titleLength(compactSpaces(标题))",
+    "js.charCount": "frontend/src/distribute/rules.ts charCount"
+  },
+  "pairs": [["go.titleLength","js.charCount"]],
+  "cases": [
+    {"in":{"text":"瑞幸的新品","half":false},"out":{"go.titleLength":5,"js.charCount":5}},
+    {"in":{"text":"瑞幸的新品","half":true},"out":{"go.titleLength":5,"js.charCount":5}},
+    {"in":{"text":"Luckin 新品 2026","half":false},"out":{"go.titleLength":14,"js.charCount":14}},
+    {"in":{"text":"Luckin 新品 2026","half":true},"out":{"go.titleLength":8,"js.charCount":8}},
+    {"in":{"text":"  前后 空格  ","half":false},"out":{"go.titleLength":5,"js.charCount":5}},
+    {"in":{"text":"多个   空格\t制表\n换行","half":false},"out":{"go.titleLength":11,"js.charCount":11}},
+    {"in":{"text":"多个   空格\t制表\n换行","half":true},"out":{"go.titleLength":9,"js.charCount":9}},
+    {"in":{"text":"ABC","half":true},"out":{"go.titleLength":1,"js.charCount":1}},
+    {"in":{"text":"ABCD","half":true},"out":{"go.titleLength":2,"js.charCount":2}},
+    {"in":{"text":"表情😀","half":false},"out":{"go.titleLength":3,"js.charCount":3}},
+    {"in":{"text":"表情😀","half":true},"out":{"go.titleLength":3,"js.charCount":3}},
+    {"in":{"text":"生僻𠀀字","half":false},"out":{"go.titleLength":4,"js.charCount":4}},
+    {"in":{"text":"全角　空格","half":false},"out":{"go.titleLength":5,"js.charCount":5}},
+    {"in":{"text":"不换行 空格","half":false},"out":{"go.titleLength":6,"js.charCount":6}},
+    {"in":{"text":"﻿零宽﻿﻿开头","half":false},"out":{"go.titleLength":7,"js.charCount":5},"drift":"空白：网页 \\s 认 U+FEFF（合并成空格、去头尾），Go compactSpaces 不认、照字数算。"},
+    {"in":{"text":"下一行符号","half":false},"out":{"go.titleLength":6,"js.charCount":6}},
+    {"in":{"text":"零宽​空格","half":false},"out":{"go.titleLength":5,"js.charCount":5}},
+    {"in":{"text":"","half":false},"out":{"go.titleLength":0,"js.charCount":0}},
+    {"in":{"text":"   ","half":false},"out":{"go.titleLength":0,"js.charCount":0}},
+    {"in":{"text":"&nbsp;实体","half":false},"out":{"go.titleLength":8,"js.charCount":8}}
+  ]
+}

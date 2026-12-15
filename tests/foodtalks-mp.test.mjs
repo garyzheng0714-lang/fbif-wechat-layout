@@ -1,6 +1,6 @@
 // 「FoodTalks食品资讯」公众号排 FoodTalks 网站稿（2026-10-27，《FoodTalks公众号排版规范（新）》）。
 // 样稿：api/testdata/foodtalks-mp/ 里 FoodTalks 网站上的 3 篇转载导入后的正文块（Go 生成），
-// 规则：同目录 rules.json（服务端给这个账号的默认规则，Go 生成）。对照的是编辑手排发出去的公众号：
+// 规则：api/testdata/rule-presets/foodtalks-mp-default.json（服务端给这个账号的默认规则快照，Go 生成）。对照的是编辑手排发出去的公众号：
 //   63296 懂经 = https://mp.weixin.qq.com/s/-JpQgfPwmtx1XQK1AEC7CA
 //   63278 零售圈 = https://mp.weixin.qq.com/s/gKM213ttsBUI30ZeeRnqzw
 //   63234 职业零售网 = https://mp.weixin.qq.com/s/DofmJbUqBJVJ3i3w5O-bWw
@@ -18,7 +18,7 @@ const template = (await import('../public/js/templates/foodtalks-series.js?test=
 const { createRenderContext } = await import('../public/js/render-context.js');
 
 const dir = new URL('../api/testdata/foodtalks-mp/', import.meta.url);
-const rules = JSON.parse(fs.readFileSync(new URL('rules.json', dir), 'utf8'));
+const rules = JSON.parse(fs.readFileSync(new URL('../api/testdata/rule-presets/foodtalks-mp-default.json', import.meta.url), 'utf8'));
 const config = { ...rules.config, behavior: rules.behavior };
 const context = createRenderContext({ engineConfig: config });
 const sample = (id) => JSON.parse(fs.readFileSync(new URL(`${id}.blocks.json`, dir), 'utf8'));

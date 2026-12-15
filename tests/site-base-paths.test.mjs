@@ -19,9 +19,10 @@ test('静态首页通过两种跳转方式和无脚本链接进入同一前缀�
 });
 
 // 有意留着的：规则素材的默认数据是 Go 默认规则的镜像，按站点根写（/assets/…），放进页面时经 siteURL 换成带 BASE 的。
+// rule-defaults.gen.js 由 Go 生成（go run ./api -emit-rule-defaults），系列素材的默认数据在这里。
 const ALLOWED = {
   'public/js/asset-library-defaults.js': ['assets'],
-  'public/js/foodtalks-series-defaults.js': ['assets'],
+  'public/js/rule-defaults.gen.js': ['assets'],
 };
 
 function walk(dir) {

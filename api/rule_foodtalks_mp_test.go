@@ -1,10 +1,10 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -80,50 +80,55 @@ func TestFoodTalksMpFooterAndSectionsResolveToFiles(t *testing.T) {
 	}
 }
 
-// 前端离线降级常量（foodtalks-series-defaults.js SITE_ARTICLE_*）须与这里的默认一字不差。
+// 前端离线降级常量（foodtalks-series-defaults.js SITE_ARTICLE_*）须与这里的默认一字不差：
+// 它从生成文件 rule-defaults.gen.js 的 FOODTALKS_MP_BEHAVIOR 取（生成文件逐字节等于 Go，
+// TestGeneratedRuleDefaultsMatchesCommittedFile），不再自己写一份；取值相等由 tests/rule-defaults-gen.test.mjs 核。
 func TestFoodTalksMpBehaviorMatchesFrontendDefaults(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "public", "js", "foodtalks-series-defaults.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	js := string(raw)
+	if !strings.Contains(js, "FOODTALKS_MP_BEHAVIOR") || !strings.Contains(js, "from './rule-defaults.gen.js'") {
+		t.Fatal("foodtalks-series-defaults.js 须从 rule-defaults.gen.js 的 FOODTALKS_MP_BEHAVIOR 取 SITE_ARTICLE_*")
+	}
+	generated := renderRuleDefaultsJS()
 	beh := defaultFoodTalksMpRuleBehavior()
 	params := beh["params"].(map[string]any)
 	for _, key := range []string{"credit_line_regex", "site_byline_regex", "site_footer_start_regex", "site_tip_source_regex", "own_source_regex"} {
-		want := fmt.Sprintf("%s: '%s'", key, strings.ReplaceAll(params[key].(map[string]any)["default"].(string), `\`, `\\`))
-		if !strings.Contains(js, want) {
-			t.Errorf("前端缺或不同：%s", want)
+		def := params[key].(map[string]any)["default"].(string)
+		if !strings.Contains(js, "'"+key+"'") {
+			t.Errorf("前端兜底没取 %s", key)
+		}
+		if strings.Contains(js, strings.ReplaceAll(def, `\`, `\\`)) {
+			t.Errorf("前端又手写了一份 %s", key)
+		}
+		if want, _ := marshalJSONNoEscape(def); !strings.Contains(generated, string(want)) {
+			t.Errorf("生成文件缺 %s", key)
 		}
 	}
 	templates := beh["templates"].(map[string]any)
 	for _, key := range []string{"source_credit", "repost_tip", "original_tip", "contact_tip"} {
-		want := fmt.Sprintf("%s: '%s'", key, templates[key])
-		if !strings.Contains(js, want) {
-			t.Errorf("前端缺或不同：%s", want)
+		if !strings.Contains(js, "'"+key+"'") {
+			t.Errorf("前端兜底没取 %s", key)
+		}
+		if want, _ := marshalJSONNoEscape(templates[key]); !strings.Contains(generated, string(want)) {
+			t.Errorf("生成文件缺 %s", key)
 		}
 	}
 }
 
-// testdata/foodtalks-mp/rules.json：服务端给这个账号的默认规则（合并基线后的 config + behavior），
-// 前端排版测试（tests/foodtalks-mp.test.mjs）照它排样稿。规则一变就失败，GOLDEN_UPDATE=1 重写。
+// 前端排版测试（tests/foodtalks-mp.test.mjs）照服务端给这个账号的默认规则（合并基线后的 config + behavior）排样稿，
+// 规则取内置规则快照 testdata/rule-presets/foodtalks-mp-default.json（TestBuiltinRulePresetSnapshots 守版本号）。
+// 合并基线后若与快照不同，样稿就不是照服务端规则排的，须另存一份合并后的规则给它。
 func TestFoodTalksMpRulesFixture(t *testing.T) {
-	got, err := json.MarshalIndent(map[string]any{
-		"config":   mergeRuleDefaults(foodTalksMpDefaultRulePresetID, defaultFoodTalksMpRuleConfig()),
-		"behavior": mergeRuleBehavior(foodTalksMpDefaultRulePresetID, defaultFoodTalksMpRuleBehavior()),
-	}, "", " ")
-	if err != nil {
-		t.Fatal(err)
+	snapshot := readRulePresetSnapshot(t, foodTalksMpDefaultRulePresetID)
+	merged := map[string]any{
+		"config":   jsonValue(t, mergeRuleDefaults(foodTalksMpDefaultRulePresetID, defaultFoodTalksMpRuleConfig())),
+		"behavior": jsonValue(t, mergeRuleBehavior(foodTalksMpDefaultRulePresetID, defaultFoodTalksMpRuleBehavior())),
 	}
-	got = append(got, '\n')
-	path := filepath.Join("testdata", "foodtalks-mp", "rules.json")
-	if os.Getenv("GOLDEN_UPDATE") != "" {
-		if err := os.WriteFile(path, got, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-	want, err := os.ReadFile(path)
-	if err != nil || string(got) != string(want) {
-		t.Fatalf("%s 和默认规则对不上：GOLDEN_UPDATE=1 go test -run TestFoodTalksMpRulesFixture 重写", path)
+	want := map[string]any{"config": jsonValue(t, snapshot.Config), "behavior": jsonValue(t, snapshot.Behavior)}
+	if !reflect.DeepEqual(merged, want) {
+		t.Fatal("FoodTalks食品资讯公众号合并基线后的默认规则与内置规则快照不同，tests/foodtalks-mp.test.mjs 不能再直接读快照")
 	}
 }

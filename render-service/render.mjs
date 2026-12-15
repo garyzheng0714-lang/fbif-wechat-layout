@@ -70,6 +70,7 @@ const {
   DEFAULT_RULE_CONFIG, normalizeRuleConfig, activeRuleState, normalizeRuleBehaviorForRule,
 } = await mod('rule-presets.js');
 const { normalizeRuleBehavior } = await mod('rule-behavior.js');
+const { FOODTALKS_SITE_ACCOUNT_ID, SITE_RULE_FALLBACK } = await mod('rule-defaults.gen.js');
 
 function cloneRuleValue(value) {
   if (!value || typeof value !== 'object') return value;
@@ -94,22 +95,7 @@ const FALLBACK_RULES = Object.freeze({
   'foodtalks-site': () => ({
     config: {
       ...normalizeRuleConfig(DEFAULT_RULE_CONFIG),
-      tip_title_color: '#01396a',
-      tip_body_color: '#7f7f7f',
-      author_font_size: '14',
-      tip_font_size: '14',
-      // 与 api/rule_defaults.go defaultFoodTalksSiteRuleConfig().image 同值
-      //（2026-08-14 62765 金标准；2026-08-17 v19 升版时同步此降级兜底）。
-      image: {
-        width: 600,
-        portrait_px: 375,
-        landscape_px: 600,
-        qr_px: 150,
-        qr_max_natural_px: 300,
-        long_px: 400,
-        long_min_ratio: 1.7,
-        portrait_min_px: 300,
-      },
+      ...SITE_RULE_FALLBACK[FOODTALKS_SITE_ACCOUNT_ID].config,
       modules: {
         mctoc: { enabled: false },
         bottom_blocks: { schema_version: 2, enabled: false, presets: [] },

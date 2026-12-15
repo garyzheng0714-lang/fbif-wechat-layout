@@ -103,6 +103,7 @@ type jobIntervals struct {
 	manualLookup       time.Duration // 人工发的号查链接
 	manualLookupWindow dayWindow     // 人工发的号查链接的时段
 	spotcheck          twiceDaily    // FoodTalks 自动发布抽查清单（没有默认：没下发不发）
+	blocklistPull      time.Duration // 智能体停用名单拉取（agent_blocklist.go）
 }
 
 var defaultJobIntervals = jobIntervals{
@@ -115,6 +116,7 @@ var defaultJobIntervals = jobIntervals{
 	platformsFallback:  6 * time.Hour,
 	manualLookup:       30 * time.Minute,
 	manualLookupWindow: dayWindow{9 * 60, 21 * 60},
+	blocklistPull:      blocklistDefaultEvery,
 }
 
 // intervals 进程里实际用的间隔：main 在起任何循环之前用 loadJobIntervals 换上一次，之后只读。
@@ -136,6 +138,25 @@ func secondsVar(env string, into *time.Duration) intervalVar {
 			return false
 		}
 		*into = time.Duration(n) * time.Second
+		return true
+	}, show: func() string { return strconv.Itoa(int(into.Seconds())) }}
+}
+
+// clampedSecondsVar 超出上下限按边界算、不换默认，只有不是正整数秒才算看不懂（智能体停用名单：值是人在表里改的，
+// 每轮可能让中台拉一次集成平台、按运行次数计费，所以有上下限）。
+func clampedSecondsVar(env string, into *time.Duration, lo, hi time.Duration) intervalVar {
+	return intervalVar{env: env, set: func(raw string) bool {
+		n, err := strconv.ParseUint(raw, 10, 64)
+		switch {
+		case err != nil || n == 0:
+			return false
+		case n < uint64(lo/time.Second):
+			*into = lo
+		case n > uint64(hi/time.Second):
+			*into = hi
+		default:
+			*into = time.Duration(n) * time.Second
+		}
 		return true
 	}, show: func() string { return strconv.Itoa(int(into.Seconds())) }}
 }
@@ -172,6 +193,7 @@ func (s *jobIntervals) vars() []intervalVar {
 		windowVar("MANUAL_LOOKUP_WINDOW", &s.manualLookupWindow),
 		secondsVar("MANUAL_LOOKUP_SECONDS", &s.manualLookup),
 		twiceDailyVar("FOODTALKS_SPOTCHECK_TIMES", &s.spotcheck),
+		clampedSecondsVar("SSO_RECONCILE_SECONDS", &s.blocklistPull, blocklistMinEvery, blocklistMaxEvery),
 	}
 }
 

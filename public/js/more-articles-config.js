@@ -1,22 +1,12 @@
+import { MORE_ARTICLES_DEFAULT_CARDS } from './rule-defaults.gen.js';
+
 const DEFAULT_CROP = Object.freeze({ x: 0.5, y: 0.5, scale: 1 });
 
-export const SYSTEM_DEFAULT_RECOMMENDED_CARDS = Object.freeze([
-  Object.freeze({
-    href: 'https://mp.weixin.qq.com/s?__biz=MzA3ODEzMjg5Mg==&mid=2652909589&idx=1&sn=d0bdeacee2b1ba7f03e48b38f91bbefa&scene=21',
-    imgurl: 'https://mmbiz.qpic.cn/sz_mmbiz_jpg/6JHhlvvjTRHibhuMnzJTuvhqr6Neq7ib00icPLXRyof5H9ARUnw9eWIshgyHibyfVXtgSRkWmOP2MWZjHLLbFec9VAFSYH6ZsarKf2LUC4ONEkE/0?wx_fmt=jpeg',
-    title: '没想到！英国人把豆腐做到英国第一，还像卖衣服一样出XXL超大号！',
-  }),
-  Object.freeze({
-    href: 'https://mp.weixin.qq.com/s?__biz=MzA3ODEzMjg5Mg==&mid=2652916388&idx=1&sn=b5605734c9c27ce2f8d54a6534b6543d&scene=21',
-    imgurl: 'https://mmbiz.qpic.cn/sz_mmbiz_jpg/6JHhlvvjTREtc1dUPY9VokWQTtQsdevBIcfoMMavrQNSVFoce8gDOtTqlWhciadMP6VJwzErl7HnzECBECMMILEXt653GCeub3nDZ8VrvTsM/0?wx_fmt=jpeg',
-    title: '做了20年糖，她把豆腐棒放在鸡胸肉旁边，5年卖出1亿根',
-  }),
-  Object.freeze({
-    href: 'https://mp.weixin.qq.com/s?__biz=MzA3ODEzMjg5Mg==&mid=2652906407&idx=1&sn=7ede62b74d3a5750c2c95ca40c216290&scene=21',
-    imgurl: 'https://mmbiz.qpic.cn/sz_mmbiz_jpg/6JHhlvvjTRGEHDwCvfSmEXO9VBXpibZHE3ZqLYicsIyhfiajfq9MNduKq03KbDeqU0iaj3WEQeBEY2j0mSCetzD1Jdic1iciaL7M1KZjHu8x5TLdmM/0?wx_fmt=jpeg',
-    title: '日本最牛包子铺，单店年销2329万，怎么做到的？',
-  }),
-]);
+export const SYSTEM_DEFAULT_RECOMMENDED_CARDS = Object.freeze(MORE_ARTICLES_DEFAULT_CARDS.map(card => Object.freeze({
+  href: card.href,
+  imgurl: card.imgurl,
+  title: card.title,
+})));
 
 function normalizeUrl(value) {
   if (typeof value !== 'string') return '';

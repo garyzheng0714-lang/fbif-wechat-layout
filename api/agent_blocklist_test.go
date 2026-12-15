@@ -36,7 +36,6 @@ func newTestBlocklist(t *testing.T, hubURL string) *agentBlocklist {
 	t.Helper()
 	t.Setenv("SSO_HUB_URL", hubURL+"/hub-auth/layout")
 	t.Setenv("SSO_HUB_KEY", "pqk_test_key_0123456789abcdef")
-	t.Setenv("SSO_RECONCILE_SECONDS", "")
 	return newAgentBlocklistFromEnv(filepath.Join(t.TempDir(), "agent-blocklist.json"))
 }
 
@@ -130,16 +129,6 @@ func TestAgentBlocklistStartRetriesUntilSynced(t *testing.T) {
 	unset.Start(ctx)
 	if err := unset.Check("on_a"); err == nil {
 		t.Fatal("中台没配，谁都不放")
-	}
-}
-
-func TestBlocklistIntervalBounds(t *testing.T) {
-	for raw, want := range map[string]time.Duration{
-		"": 6 * time.Hour, "abc": 6 * time.Hour, "60": 10 * time.Minute, "3600": time.Hour, "999999": 24 * time.Hour,
-	} {
-		if got, _ := blocklistInterval(raw); got != want {
-			t.Fatalf("%q → %v，要 %v", raw, got, want)
-		}
 	}
 }
 

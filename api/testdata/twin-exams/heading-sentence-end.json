@@ -1,0 +1,34 @@
+{
+  "_说明": "短句以什么标点收尾就不当小标题：Go 居中大字（api/wechat_blocks.go isCenteredLargeHeadingObservation → sentenceEndRe）与网页整段加粗（public/js/heading-detect.js isBoldHeading）各判各的；Go 注释说「与 DOCX 侧 isBoldHeading 判据一致」，实际不一致。true 是当小标题。",
+  "impls": {
+    "go.isCenteredLargeHeadingObservation": "api/wechat_blocks.go isCenteredLargeHeadingObservation（居中、不是图注）",
+    "js.isBoldHeading": "public/js/heading-detect.js isBoldHeading（整段加粗）"
+  },
+  "pairs": [["go.isCenteredLargeHeadingObservation","js.isBoldHeading"]],
+  "cases": [
+    {"in":"新品渠道策略拆解","out":{"go.isCenteredLargeHeadingObservation":true,"js.isBoldHeading":true}},
+    {"in":"新品渠道策略拆解。","out":{"go.isCenteredLargeHeadingObservation":false,"js.isBoldHeading":false}},
+    {"in":"新品渠道策略拆解.","out":{"go.isCenteredLargeHeadingObservation":false,"js.isBoldHeading":false}},
+    {"in":"新品渠道策略拆解．","out":{"go.isCenteredLargeHeadingObservation":false,"js.isBoldHeading":true},"drift":"全角句点「．」：Go 算正文收尾，网页不算。"},
+    {"in":"新品渠道策略拆解，","out":{"go.isCenteredLargeHeadingObservation":false,"js.isBoldHeading":false}},
+    {"in":"新品渠道策略拆解,","out":{"go.isCenteredLargeHeadingObservation":false,"js.isBoldHeading":false}},
+    {"in":"新品渠道策略拆解、","out":{"go.isCenteredLargeHeadingObservation":false,"js.isBoldHeading":true},"drift":"顿号收尾：Go 算正文收尾，网页不算。"},
+    {"in":"新品渠道策略拆解；","out":{"go.isCenteredLargeHeadingObservation":false,"js.isBoldHeading":false}},
+    {"in":"新品渠道策略拆解;","out":{"go.isCenteredLargeHeadingObservation":false,"js.isBoldHeading":false}},
+    {"in":"新品渠道策略拆解：","out":{"go.isCenteredLargeHeadingObservation":true,"js.isBoldHeading":false},"drift":"冒号收尾：网页当下文标签不升标题，Go 放行。"},
+    {"in":"新品渠道策略拆解:","out":{"go.isCenteredLargeHeadingObservation":true,"js.isBoldHeading":false},"drift":"冒号收尾：网页当下文标签不升标题，Go 放行。"},
+    {"in":"新品渠道策略拆解？","out":{"go.isCenteredLargeHeadingObservation":true,"js.isBoldHeading":true}},
+    {"in":"新品渠道策略拆解?","out":{"go.isCenteredLargeHeadingObservation":true,"js.isBoldHeading":true}},
+    {"in":"新品渠道策略拆解！","out":{"go.isCenteredLargeHeadingObservation":true,"js.isBoldHeading":true}},
+    {"in":"新品渠道策略拆解!","out":{"go.isCenteredLargeHeadingObservation":true,"js.isBoldHeading":true}},
+    {"in":"新品渠道策略拆解…","out":{"go.isCenteredLargeHeadingObservation":true,"js.isBoldHeading":true}},
+    {"in":"新品渠道策略拆解——","out":{"go.isCenteredLargeHeadingObservation":true,"js.isBoldHeading":true}},
+    {"in":"新品渠道策略拆解。”","out":{"go.isCenteredLargeHeadingObservation":false,"js.isBoldHeading":true},"drift":"句末标点后跟引号、括号：Go 越过引号括号再看，网页只看最后一个字。"},
+    {"in":"新品渠道策略拆解。）","out":{"go.isCenteredLargeHeadingObservation":false,"js.isBoldHeading":true},"drift":"句末标点后跟引号、括号：Go 越过引号括号再看，网页只看最后一个字。"},
+    {"in":"新品渠道策略拆解，”","out":{"go.isCenteredLargeHeadingObservation":false,"js.isBoldHeading":true},"drift":"句末标点后跟引号、括号：Go 越过引号括号再看，网页只看最后一个字。"},
+    {"in":"新品渠道策略拆解：”","out":{"go.isCenteredLargeHeadingObservation":true,"js.isBoldHeading":true}},
+    {"in":"新品渠道策略拆解）","out":{"go.isCenteredLargeHeadingObservation":true,"js.isBoldHeading":true}},
+    {"in":"“新品渠道策略拆解”","out":{"go.isCenteredLargeHeadingObservation":true,"js.isBoldHeading":false},"drift":"整句引语：网页（isQuoteOrExclamationLine）不当标题，Go 只看收尾标点。"},
+    {"in":"毕业20年的老粉凭什么“回坑”？","out":{"go.isCenteredLargeHeadingObservation":true,"js.isBoldHeading":true}}
+  ]
+}

@@ -77,16 +77,24 @@ test('v2 FBIF 转载预设：提示正文切转载文案（两条），其余块
 
 test('防漂移：Go defaultMpBottomBlocksModuleV2 关键结构与 JS fbifV2Module 同步（切生产前哨兵）', async () => {
   const { readFile } = await import('node:fs/promises');
-  const goSrc = await readFile(new URL('../api/rule_bottom_blocks.go', import.meta.url), 'utf8');
-  // order 完整同步——任一侧改顺序而另一侧没跟 → 失败。
-  assert.ok(goSrc.includes('"tip_title", "sp1", "tip_body", "sp2", "byline", "more_articles"'), 'order 同步');
+  // Go 内置 FBIF 规则的快照（api/rule_preset_snapshot_test.go 按 Go 生成并守版本号）。
+  const snapshot = JSON.parse(await readFile(new URL('../api/testdata/rule-presets/default.json', import.meta.url), 'utf8'));
+  const goModule = snapshot.config.modules.bottom_blocks;
+  const jsModule = fbifV2Module();
+  for (const jsPreset of jsModule.presets) {
+    const goPreset = goModule.presets.find(preset => preset.id === jsPreset.id);
+    assert.ok(goPreset, `Go 缺预设 ${jsPreset.id}`);
+    // order 完整同步——任一侧改顺序而另一侧没跟 → 失败。
+    assert.deepEqual(goPreset.order, jsPreset.order, 'order 同步');
+    // 图宽 661 精确（绑定 asset 引用）。
+    assert.deepEqual(goPreset.blocks.byline.fields, { image: '{{asset#fbif_bobo_card}}', width: 661 }, 'byline 图宽 661 同步');
+  }
+  const goText = JSON.stringify(goModule);
   // 关键文案同步（含 codex review #2 要求的原创第二条）。
-  assert.ok(goSrc.includes('本文为FBIF原创'), '原创文案同步');
-  assert.ok(goSrc.includes('转载请在后台回复'), '原创第二条同步');
-  // 图宽 661 精确（绑定 asset 引用，避免误匹配其它 661）。
-  assert.ok(goSrc.includes('"{{asset#fbif_bobo_card}}", 661'), 'byline 图宽 661 同步');
-  assert.ok(!goSrc.includes('promo_title'), 'Go 默认不应再声明 promo_title');
-  assert.ok(!goSrc.includes('fbif_promo_1000'), 'Go 默认不应再引用 1000 案例图片');
+  assert.ok(goText.includes('本文为FBIF原创'), '原创文案同步');
+  assert.ok(goText.includes('转载请在后台回复'), '原创第二条同步');
+  assert.ok(!goText.includes('promo_title'), 'Go 默认不应再声明 promo_title');
+  assert.ok(!goText.includes('fbif_promo_1000'), 'Go 默认不应再引用 1000 案例图片');
 });
 
 test('P2 富文本：text.html 渲染期转 mp inline-style（hex→rgb、补字体栈、粗体/居中、回落散字段）', () => {

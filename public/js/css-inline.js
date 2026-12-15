@@ -2,6 +2,7 @@
 // Resolves CSS variables and converts class attributes to inline styles.
 
 import { BASE } from './site-base.js';
+import { BODY_FALLBACK_FONTS } from './rule-defaults.gen.js';
 
 // 复制时把 class 换成行内样式全靠这份样式表。读回来的不是它（404、网关错误页、登录页）时，旧做法照样
 // 拿去复制：FBIF、WowFood 整篇字一个样式都没有，粘进公众号后台全变 17 号、加粗没了。所以读回来的
@@ -34,7 +35,7 @@ export function loadThemeCSS() {
   return _themeCSS;
 }
 
-const FALLBACK_FONTS = "system-ui, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', Arial, sans-serif";
+const FALLBACK_FONTS = BODY_FALLBACK_FONTS;
 const SAFE_FONT_FAMILY_RE = /^[A-Za-z0-9\u4e00-\u9fff -]{1,40}$/;
 
 function safeFontFamily(value) {

@@ -1,0 +1,22 @@
+{
+  "_说明": "这篇稿子靠空行还是段距分段（红线 18）：只看相邻长段（≥30 字），过半紧贴就不信原文的紧贴。Go 抓公众号原文（api/wechat_spacing.go keepSourceTightness）与网页粘贴/飞书（public/js/paragraph-breaks.js separatesWithBlankLines）各写一份。in 是段落，tight 是和上一段紧贴（网页 blankBefore=false），kind=h 是标题（打断相邻）。true 是信原文的紧贴/空行。",
+  "impls": {
+    "go.keepSourceTightness": "api/wechat_spacing.go keepSourceTightness（还留着紧贴）",
+    "js.separatesWithBlankLines": "public/js/paragraph-breaks.js separatesWithBlankLines"
+  },
+  "pairs": [["go.keepSourceTightness","js.separatesWithBlankLines"]],
+  "cases": [
+    {"in":[{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，再多写几个字。","tight":false},{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，再多写几个字。","tight":false},{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，再多写几个字。","tight":true},{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，再多写几个字。","tight":false}],"out":{"go.keepSourceTightness":true,"js.separatesWithBlankLines":true}},
+    {"in":[{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，再多写几个字。","tight":false},{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，再多写几个字。","tight":true},{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，再多写几个字。","tight":true},{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，再多写几个字。","tight":false}],"out":{"go.keepSourceTightness":false,"js.separatesWithBlankLines":false}},
+    {"in":[{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，再多写几个字。","tight":false},{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，再多写几个字。","tight":true},{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，再多写几个字。","tight":false}],"out":{"go.keepSourceTightness":true,"js.separatesWithBlankLines":true}},
+    {"in":[{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，再多写几个字。","tight":false},{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，再多写几个字。","tight":true},{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，再多写几个字。","tight":true}],"out":{"go.keepSourceTightness":false,"js.separatesWithBlankLines":false}},
+    {"in":[{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，再多写几个字。","tight":false},{"text":"短行一","tight":false},{"text":"短行二","tight":true},{"text":"短行三","tight":true},{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，再多写几个字。","tight":false},{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，再多写几个字。","tight":false}],"out":{"go.keepSourceTightness":true,"js.separatesWithBlankLines":true}},
+    {"in":[{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，再多写几个字。","tight":false},{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，再多写几个字。","tight":true},{"text":"小标题","tight":false,"kind":"h"},{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，再多写几个字。","tight":false},{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，再多写几个字。","tight":false}],"out":{"go.keepSourceTightness":true,"js.separatesWithBlankLines":true}},
+    {"in":[{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，😀","tight":false},{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，😀","tight":true}],"out":{"go.keepSourceTightness":true,"js.separatesWithBlankLines":false},"drift":"长段门槛 30 字：Go 数字符（这段 29），网页数 UTF-16 长度（表情算 2，这段 30）。"},
+    {"in":[{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，再😀","tight":false},{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，再😀","tight":true}],"out":{"go.keepSourceTightness":false,"js.separatesWithBlankLines":false}},
+    {"in":[{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，𠀀","tight":false},{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，𠀀","tight":true}],"out":{"go.keepSourceTightness":true,"js.separatesWithBlankLines":false},"drift":"长段门槛 30 字：Go 数字符（这段 29），网页数 UTF-16 长度（扩展区汉字算 2，这段 30）。"},
+    {"in":[{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，再","tight":false},{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，再","tight":true}],"out":{"go.keepSourceTightness":true,"js.separatesWithBlankLines":true}},
+    {"in":[{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，再多","tight":false},{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，再多","tight":true}],"out":{"go.keepSourceTightness":false,"js.separatesWithBlankLines":false}},
+    {"in":[{"text":"这是 一段 带 空格 的 正文，空格不算字数，看看 是否 达到 三十 个字 的门槛呀","tight":false},{"text":"这是一段足够长的正文，用来判断这篇稿子到底靠什么分段落，再多写几个字。","tight":true}],"out":{"go.keepSourceTightness":false,"js.separatesWithBlankLines":false}}
+  ]
+}

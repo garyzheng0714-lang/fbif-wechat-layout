@@ -79,62 +79,6 @@ var ruleStructuredFields = map[string]bool{
 	"more_articles_default_cards": true,
 }
 
-var ruleModuleOrder = []string{"theme", "supporting", "more_articles", "table", "workflow"}
-
-var ruleModuleFields = map[string]map[string]bool{
-	"theme": {
-		"font_size":          true,
-		"heading_size":       true,
-		"line_height":        true,
-		"letter_spacing":     true,
-		"paragraph_margin_x": true,
-		"paragraph_gap":      true,
-		"font_family":        true,
-		"text_color":         true,
-		"link_color":         true,
-		"muted_color":        true,
-		"justify_paragraphs": true,
-		"tip_title_color":    true,
-		"tip_body_color":     true,
-	},
-	"supporting": {
-		"caption_font_size":       true,
-		"author_font_size":        true,
-		"tip_font_size":           true,
-		"attribution_font_size":   true,
-		"blockquote_padding_left": true,
-		"blockquote_border_width": true,
-		"md_heading_max_chars":    true,
-		"decorative_image_max_px": true,
-	},
-	"more_articles": {
-		"more_articles_enabled":       true,
-		"more_articles_slots":         true,
-		"more_articles_default_cards": true,
-		"banner_overlay_alpha":        true,
-		"banner_title_x":              true,
-		"banner_title_y":              true,
-		"banner_title_width":          true,
-		"banner_title_box_height":     true,
-		"banner_title_font_size":      true,
-		"banner_title_line_height":    true,
-		"banner_title_max_lines":      true,
-	},
-	"table": {
-		"table_header_bg":         true,
-		"table_header_text_color": true,
-		"table_header_bold":       true,
-		"table_border_color":      true,
-		"table_font_size":         true,
-		"table_cell_padding":      true,
-	},
-	"workflow": {
-		"footer_enabled":         true,
-		"skip_upload":            true,
-		"unpublish_window_hours": true,
-	},
-}
-
 var ruleHexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 var ruleFontFamily = regexp.MustCompile(`^[A-Za-z0-9一-龥 -]{1,40}$`)
 var behaviorUnsafeTemplate = regexp.MustCompile(`(?i)<script|on\w+\s*=|javascript:`)
@@ -720,44 +664,21 @@ func validateRuleConfigKeys(config map[string]any) error {
 			return fmt.Errorf("modules must be an object")
 		}
 		for moduleName, rawModule := range modules {
-			// 结构化模块单独校验（不走扁平字段白名单）：
-			//   mctoc 仅 {enabled}；fbif_footer 是页脚库（segments/presets，规则数据）
-			if moduleName == "mctoc" {
-				continue
-			}
-			if moduleName == "fbif_footer" {
-				if err := validateFBIFFooterModule(rawModule); err != nil {
-					return err
-				}
-				continue
-			}
-			if moduleName == "ft_series_materials" {
-				if err := validateFtSeriesMaterialsModule(rawModule); err != nil {
-					return err
-				}
-				continue
-			}
-			if moduleName == "asset_library" {
-				if err := validateAssetLibraryModule(rawModule); err != nil {
-					return err
-				}
-				continue
-			}
-			if moduleName == "bottom_blocks" {
-				if err := validateBottomBlocksModule(rawModule); err != nil {
-					return err
-				}
-				continue
-			}
-			if moduleName == "article_footer_defaults" {
-				if err := validateArticleFooterDefaultsModule(rawModule); err != nil {
-					return err
-				}
-				continue
-			}
-			allowedFields, ok := ruleModuleFields[moduleName]
+			spec, ok := ruleModuleByName(moduleName)
 			if !ok {
 				return fmt.Errorf("unknown rule module: %s", moduleName)
+			}
+			if !spec.flat() {
+				if spec.validate != nil {
+					if err := spec.validate(rawModule); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			allowedFields := map[string]bool{}
+			for _, field := range spec.fields {
+				allowedFields[field] = true
 			}
 			module, ok := rawModule.(map[string]any)
 			if !ok {
@@ -779,7 +700,7 @@ func validateRuleConfigKeys(config map[string]any) error {
 			}
 		}
 		seenAcrossModules := map[string]bool{}
-		for _, moduleName := range ruleModuleOrder {
+		for _, moduleName := range flatRuleModuleNames() {
 			module, _ := modules[moduleName].(map[string]any)
 			for key := range module {
 				canonicalKey := canonicalRuleModuleField(moduleName, key)
@@ -824,7 +745,7 @@ func flattenRuleConfig(config map[string]any) map[string]any {
 		flat[k] = v
 	}
 	modules, _ := config["modules"].(map[string]any)
-	for _, moduleName := range ruleModuleOrder {
+	for _, moduleName := range flatRuleModuleNames() {
 		rawModule := modules[moduleName]
 		module, ok := rawModule.(map[string]any)
 		if !ok {

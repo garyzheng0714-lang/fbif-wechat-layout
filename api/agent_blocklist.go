@@ -3,7 +3,7 @@
 // 浏览器里的人由入口（登录中心）挡，本项目只读 X-FBIF-User；智能体拿的是本项目发的令牌（/mcp、/oauth/token），
 // 不经入口，所以停用名单要本项目自己拉、每次调用自己查。和换入口前登录模板里那一份同一个来源、同一套规矩：
 //   - 问中台 POST <SSO_HUB_URL>/sso/blocklist（Bearer SSO_HUB_KEY），中台代读集成平台、全中台合成一次；
-//   - 启动拉一次，之后每 SSO_RECONCILE_SECONDS 一轮（默认 6 小时，按 10 分钟～24 小时算）；一轮最多试 4 次、
+//   - 启动拉一次，之后每 SSO_RECONCILE_SECONDS 一轮（job_intervals.go：默认 6 小时，按 10 分钟～24 小时算）；一轮最多试 4 次、
 //     5 秒起翻倍退避，都没成 5 分钟后再来一轮，直到成功；这期间用上次落盘的名单；
 //   - 名单一变，集成平台给项目地址发 POST /internal/auth/blocklist-changed {revision}（只说变了、不带名单、不要钥匙）：
 //     比手上的新就马上排一轮，带上这个版本问中台（中台跳过它 10 分钟的缓存去拉）；和定时那轮是同一个后台循环，
@@ -25,8 +25,6 @@ import (
 	"net/http"
 	"os"
 	"regexp"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
@@ -101,10 +99,10 @@ func (w blocklistWant) body() []byte {
 	return []byte("{}")
 }
 
-// newAgentBlocklistFromEnv 读 SSO_HUB_URL、SSO_HUB_KEY、SSO_RECONCILE_SECONDS，读回上次落盘的名单。
+// newAgentBlocklistFromEnv 读 SSO_HUB_URL、SSO_HUB_KEY 和启动时定下的拉取间隔，读回上次落盘的名单。
 // 中台没配或配错不挡服务启动（浏览器那边不靠它），只是智能体谁都用不了，启动日志写明。
 func newAgentBlocklistFromEnv(path string) *agentBlocklist {
-	every, note := blocklistInterval(ssoReconcileSeconds())
+	every := intervals.blocklistPull
 	hubURL, hubKey := ssoHub()
 	b := &agentBlocklist{
 		path:   path,
@@ -133,7 +131,7 @@ func newAgentBlocklistFromEnv(path string) *agentBlocklist {
 		log.Printf("agent-blocklist: SSO_HUB_KEY 没配或不对，拉不到停用名单，智能体谁都用不了")
 		b.hubURL = ""
 	default:
-		log.Printf("agent-blocklist: 每 %ds 拉一次停用名单（SSO_RECONCILE_SECONDS%s）", every/time.Second, note)
+		log.Printf("agent-blocklist: 每 %ds 拉一次停用名单（SSO_RECONCILE_SECONDS）", every/time.Second)
 	}
 	return b
 }
@@ -349,25 +347,6 @@ func parseBlocklist(raw []byte) (blocklistState, error) {
 		next.Entries[sub] = blockEntry{Reason: reason, Since: since}
 	}
 	return next, nil
-}
-
-// blocklistInterval 把 SSO_RECONCILE_SECONDS 换成拉取间隔，note 接在启动日志的变量名后面。值是人在表里改的，
-// 写错不能让服务起不来：看不懂用默认，超出 10 分钟～24 小时按边界算（每轮可能让中台拉一次集成平台，按运行次数计费）。
-func blocklistInterval(raw string) (time.Duration, string) {
-	v := strings.TrimSpace(raw)
-	if v == "" {
-		return blocklistDefaultEvery, " not set, default"
-	}
-	n, err := strconv.ParseUint(v, 10, 64)
-	switch {
-	case err != nil || n == 0:
-		return blocklistDefaultEvery, " is not a whole number of seconds, default"
-	case n < uint64(blocklistMinEvery/time.Second):
-		return blocklistMinEvery, " is under 10m, raised to it"
-	case n > uint64(blocklistMaxEvery/time.Second):
-		return blocklistMaxEvery, " is over 24h, lowered to it"
-	}
-	return time.Duration(n) * time.Second, ""
 }
 
 func safeInt(v any) (int64, bool) {

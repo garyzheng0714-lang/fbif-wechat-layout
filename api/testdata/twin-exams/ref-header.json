@@ -1,0 +1,27 @@
+{
+  "_说明": "「参考来源」段头在各处各写一份，口径不同：抓公众号原文（api/wechat_blocks.go refSectionHeadRe）、Go 切尾守卫（api/wechat_trailer.go wechatTrailerRefHeadRe）、外发（api/distribution_rules.go referenceHeaderRe）、网站行为层（public/js/rule-behavior-foodtalks.js matchesRefHeader + 规则 ref_header_regex 缺省值）、Word 稿（public/js/docx-article-model.js DEFAULT_REF_SECTION）。公众号模板 templates/fbif.js、site-contact-layout.js 里还有几份，红线 19 不动、这里不考。true 是认成段头。",
+  "impls": {
+    "go.converterRefHead": "api/wechat_blocks.go refSectionHeadRe",
+    "go.trailerRefHead": "api/wechat_trailer.go wechatTrailerRefHeadRe",
+    "go.distributionRefHead": "api/distribution_rules.go referenceHeaderRe",
+    "js.siteRefHeader": "public/js/rule-behavior-foodtalks.js matchesRefHeader（规则 ref_header_regex 缺省值）",
+    "js.docxRefSection": "public/js/docx-article-model.js classifyDocxArticle 认出 refH（DEFAULT_REF_SECTION）"
+  },
+  "pairs": [],
+  "cases": [
+    {"in":"参考来源：","out":{"go.converterRefHead":true,"go.trailerRefHead":true,"go.distributionRefHead":true,"js.siteRefHeader":true,"js.docxRefSection":true}},
+    {"in":"参考来源","out":{"go.converterRefHead":true,"go.trailerRefHead":true,"go.distributionRefHead":true,"js.siteRefHeader":true,"js.docxRefSection":true}},
+    {"in":"参考来源:","out":{"go.converterRefHead":true,"go.trailerRefHead":true,"go.distributionRefHead":true,"js.siteRefHeader":true,"js.docxRefSection":true}},
+    {"in":"参考资料：","out":{"go.converterRefHead":true,"go.trailerRefHead":true,"go.distributionRefHead":true,"js.siteRefHeader":true,"js.docxRefSection":true}},
+    {"in":"参考文献：","out":{"go.converterRefHead":false,"go.trailerRefHead":false,"go.distributionRefHead":true,"js.siteRefHeader":false,"js.docxRefSection":true}},
+    {"in":"参考链接：","out":{"go.converterRefHead":false,"go.trailerRefHead":false,"go.distributionRefHead":true,"js.siteRefHeader":false,"js.docxRefSection":true}},
+    {"in":"资料来源：","out":{"go.converterRefHead":false,"go.trailerRefHead":false,"go.distributionRefHead":true,"js.siteRefHeader":false,"js.docxRefSection":false}},
+    {"in":"信息来源：","out":{"go.converterRefHead":false,"go.trailerRefHead":false,"go.distributionRefHead":false,"js.siteRefHeader":false,"js.docxRefSection":true}},
+    {"in":"七、参考来源","out":{"go.converterRefHead":false,"go.trailerRefHead":true,"go.distributionRefHead":false,"js.siteRefHeader":true,"js.docxRefSection":false}},
+    {"in":"（一）参考资料","out":{"go.converterRefHead":false,"go.trailerRefHead":true,"go.distributionRefHead":false,"js.siteRefHeader":false,"js.docxRefSection":false}},
+    {"in":"1. 参考来源","out":{"go.converterRefHead":false,"go.trailerRefHead":true,"go.distributionRefHead":false,"js.siteRefHeader":true,"js.docxRefSection":false}},
+    {"in":" 参考来源： ","out":{"go.converterRefHead":false,"go.trailerRefHead":true,"go.distributionRefHead":false,"js.siteRefHeader":true,"js.docxRefSection":true}},
+    {"in":"参考来源：[1] 某报告","out":{"go.converterRefHead":false,"go.trailerRefHead":false,"go.distributionRefHead":false,"js.siteRefHeader":false,"js.docxRefSection":false}},
+    {"in":"References","out":{"go.converterRefHead":false,"go.trailerRefHead":false,"go.distributionRefHead":false,"js.siteRefHeader":false,"js.docxRefSection":false}}
+  ]
+}

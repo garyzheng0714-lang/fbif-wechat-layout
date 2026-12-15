@@ -19,7 +19,8 @@ func TestJobIntervalsDefaultsWhenHubSendsNothing(t *testing.T) {
 	want := "间隔（总账本「定时任务和回调」）：CMS_RECONCILE_PEAK_WINDOW=08:30-18:00（默认） CMS_RECONCILE_PEAK_SECONDS=120（默认） " +
 		"CMS_RECONCILE_QUIET_SECONDS=1800（默认） AUTO_DISTRIBUTE_SECONDS=600（默认） DISTRIBUTION_FOLLOW_SECONDS=60（默认） " +
 		"EDIT_REPORT_CHECK_SECONDS=1800（默认） PLATFORMS_FALLBACK_SECONDS=21600（默认） " +
-		"MANUAL_LOOKUP_WINDOW=09:00-21:00（默认） MANUAL_LOOKUP_SECONDS=1800（默认） FOODTALKS_SPOTCHECK_TIMES=（没下发，不启动）"
+		"MANUAL_LOOKUP_WINDOW=09:00-21:00（默认） MANUAL_LOOKUP_SECONDS=1800（默认） FOODTALKS_SPOTCHECK_TIMES=（没下发，不启动） " +
+		"SSO_RECONCILE_SECONDS=21600（默认）"
 	if line != want {
 		t.Fatalf("启动日志：\n%s\n要\n%s", line, want)
 	}
@@ -37,11 +38,13 @@ func TestJobIntervalsReadHubValues(t *testing.T) {
 		"PLATFORMS_FALLBACK_SECONDS":  "43200",
 		"MANUAL_LOOKUP_WINDOW":        "08:00-22:00",
 		"MANUAL_LOOKUP_SECONDS":       "900",
+		"SSO_RECONCILE_SECONDS":       "7200",
 	}))
 	want := jobIntervals{
 		cmsPeak: 5 * time.Minute, cmsPeakWindow: dayWindow{7 * 60, 23 * 60}, cmsQuiet: time.Hour,
 		autoDistribute: 15 * time.Minute, distributionFollow: 2 * time.Minute, editReportCheck: time.Hour,
 		platformsFallback: 12 * time.Hour, manualLookup: 15 * time.Minute, manualLookupWindow: dayWindow{8 * 60, 22 * 60},
+		blocklistPull: 2 * time.Hour,
 	}
 	if got != want {
 		t.Fatalf("换上中台的值：%+v", got)
@@ -139,6 +142,17 @@ func TestManualWaitSleepsOutsideWindow(t *testing.T) {
 	} {
 		if got := s.manualWait(c.now); got != c.want {
 			t.Errorf("%s：%v，要 %v", c.now.Format("15:04"), got, c.want)
+		}
+	}
+}
+
+// TestBlocklistPullIntervalBounds 智能体停用名单多久拉一次：没下发、看不懂用默认 6 小时，超出 10 分钟～24 小时按边界算（不换默认）。
+func TestBlocklistPullIntervalBounds(t *testing.T) {
+	for raw, want := range map[string]time.Duration{
+		"": 6 * time.Hour, "abc": 6 * time.Hour, "0": 6 * time.Hour, "60": 10 * time.Minute, "3600": time.Hour, "999999": 24 * time.Hour,
+	} {
+		if got, _ := loadJobIntervals(envOf(map[string]string{"SSO_RECONCILE_SECONDS": raw})); got.blocklistPull != want {
+			t.Fatalf("%q → %v，要 %v", raw, got.blocklistPull, want)
 		}
 	}
 }

@@ -23,6 +23,7 @@ import {
 import { resolveAssetRefs } from './asset-library.js';
 import { LIKE_PROMPT_RE, isNearTail, hasLinkRun } from './heading-detect.js';
 import { filterSafeFooterHTMLLines } from './footer-html-policy.js';
+import { SITE_BEHAVIOR } from './rule-defaults.gen.js';
 
 // ── 规则读取助手：共享实现收敛到 rule-behavior-utils.js（架构体检 S6，勿再本地复制）──
 // behavior = config.behavior（服务端 raw 下发：{templates, params, lists, *_regex}）。
@@ -52,6 +53,12 @@ function behaviorRegex(behavior, key, fallback) {
   const src = behaviorParamStr(behavior, key, fallback);
   return tryCompileBehaviorRegex(src, `behavior.params.${key}.default`) || compileSiteRegex(fallback);
 }
+// Go 内置网站规则里的正则（开头 (?i) 表示不分大小写）编成普通 RegExp，规则缺这一列时兜底。
+function siteRegexList(sources) {
+  return sources.map(src => (src.startsWith('(?i)') ? new RegExp(src.slice(4), 'i') : new RegExp(src)));
+}
+const SITE_PARAM_DEFAULT = Object.fromEntries(Object.entries(SITE_BEHAVIOR.params).map(([key, param]) => [key, param.default]));
+const SITE_TEMPLATE_DEFAULT = SITE_BEHAVIOR.templates;
 function behaviorFieldRegex(behavior, key, fallback) {
   const src = typeof behavior[key] === 'string' && behavior[key] ? behavior[key] : fallback;
   return tryCompileBehaviorRegex(src, `behavior.${key}`) || compileSiteRegex(fallback);
@@ -82,16 +89,7 @@ function shouldGenerateSiteTip(config) {
 // 设计为「找最早出现的标记作为切点」而非「从某固定段切到末尾」，是为了通配：
 // 不同文章尾部模块的有无和顺序不同，公众号"提示："的措辞也可能不同（不一定是
 // "欢迎转发朋友圈"），但下列任一标记一旦出现，其后必是公众号导流尾，网站不要。
-const WECHAT_TRAILER_MARKERS = [
-  /\/\s*更多文章\s*\//,
-  /\/\s*1000\s*个食品创新案例\s*\//,
-  /预览时标签不可点/,
-  /加入微信群/,
-  /关注公众号/,
-  /点击获取更多/,
-  /长按.{0,4}识别.{0,2}二维码/,
-  /扫码.{0,4}(?:加群|关注|进群)/,
-];
+const WECHAT_TRAILER_MARKERS = siteRegexList(SITE_BEHAVIOR.lists.wechat_trailer_markers);
 
 // 外部媒体公众号的尾巴（矩阵、版权、商务合作等）。这类词在正文中偶尔也可能出现，
 // 所以只在靠近文章尾部且有尾部确认信号时触发。
@@ -115,13 +113,7 @@ const EXTERNAL_MEDIA_TAIL_CONFIRM_RE =
 
 // 公众号口径的"提示："页脚特征句 —— "提示："段其后相邻几段命中其一，即认定它是
 // 公众号原文自带的转载声明（而非正文里偶然出现的"提示："），应被网站口径页脚替换。
-const WECHAT_TIP_SIGNATURES = [
-  /欢迎转发朋友圈/,
-  /后台回复.{0,4}转载/,
-  /投稿与商务合作/,
-  /fbifmedia/i,
-  /微信[：:]\s*FBIF_/i,
-];
+const WECHAT_TIP_SIGNATURES = siteRegexList(SITE_BEHAVIOR.lists.wechat_tip_signatures);
 
 // 从 index i 起收集随后若干段文本，用于判断 i 处"提示："是否公众号页脚（其转载
 // 声明常分散在"提示："之后的相邻几段）。
@@ -140,7 +132,7 @@ function collectFollowingText(elems, i) {
 // 网站「什么是系列」包（behavior.params.site_variant=ft-series）：网站模板、联系区排版与这里共用这一个判断。
 export { isSeriesSiteConfig };
 
-function matchesRefHeader(text, refHeaderRe) {
+export function matchesRefHeader(text, refHeaderRe) {
   const raw = String(text || '').trim();
   if (!raw) return false;
   const stripped = stripSectionPrefix(raw);
@@ -191,7 +183,7 @@ function hasRefSectionAfter(elems, i, refHeaderRe) {
 
 // 从尾部裁掉公众号导流段。返回 { elems, cutWechatTip } ——cutWechatTip 表示是否
 // 切掉了公众号口径的"提示："页脚（决定后续是否要补一段网站口径页脚）。
-function stripWechatTrailer(elems, markers, signatures, externalMarkers, refHeaderRe) {
+export function stripWechatTrailer(elems, markers, signatures, externalMarkers, refHeaderRe) {
   const trailerMarkers = markers || WECHAT_TRAILER_MARKERS;
   const tipSignatures = signatures || WECHAT_TIP_SIGNATURES;
   const mediaMarkers = externalMarkers || EXTERNAL_MEDIA_TRAILER_MARKERS;
@@ -260,14 +252,14 @@ export function buildSiteFooterTipElem(title, opts = {}) {
   // 用默认全称。基石实测：转载文提示声明为「*本文为{来源}原创…」。
   // repost 且说不出来源（自家号明写「本文为转载文章」的稿子，#294）→「*本文为转载文章」。
   const source = String(opts.source || '').trim();
-  const fbifSourceRe = behaviorRegex(behavior, 'fbif_source_pattern', '(?i)FBIF|食品饮料创新|FoodInnovation');
+  const fbifSourceRe = behaviorRegex(behavior, 'fbif_source_pattern', SITE_PARAM_DEFAULT.fbif_source_pattern);
   const isFbif = !source || fbifSourceRe.test(source);
   const prefix = !isFbif
     ? `*本文为${source}原创`
     : opts.repost
-      ? behaviorTemplate(behavior, 'site_tip_prefix_repost', '*本文为转载文章')
-      : behaviorTemplate(behavior, 'site_tip_prefix_fbif', '*本文为FBIF食品饮料创新（ID：FoodInnovation）原创');
-  const suffix = behaviorTemplate(behavior, 'site_tip_suffix', '，不代表FoodTalks立场，转载请联系出处。');
+      ? behaviorTemplate(behavior, 'site_tip_prefix_repost', SITE_TEMPLATE_DEFAULT.site_tip_prefix_repost)
+      : behaviorTemplate(behavior, 'site_tip_prefix_fbif', SITE_TEMPLATE_DEFAULT.site_tip_prefix_fbif);
+  const suffix = behaviorTemplate(behavior, 'site_tip_suffix', SITE_TEMPLATE_DEFAULT.site_tip_suffix);
   const runs = [{ type: 'txt', text: prefix }];
   if (t) {
     const label = `《${t}》`;
@@ -281,7 +273,7 @@ export function buildSiteFooterTipElem(title, opts = {}) {
     }
   }
   runs.push({ type: 'txt', text: suffix });
-  return { k: 'tip', title: behaviorTemplate(behavior, 'tip_title_default', '提示：'), rest_runs: runs };
+  return { k: 'tip', title: behaviorTemplate(behavior, 'tip_title_default', SITE_TEMPLATE_DEFAULT.tip_title_default), rest_runs: runs };
 }
 
 // 从 elems 中提取转载来源机构名（用于提示声明 prefix）。扫描「来源：XX」整行段，
@@ -289,7 +281,7 @@ export function buildSiteFooterTipElem(title, opts = {}) {
 // 因为来源行常紧邻被切掉的导流段。无匹配返回空串。
 export function extractRepostSource(elems, behavior = {}) {
   if (!Array.isArray(elems)) return '';
-  const sourceRe = behaviorRegex(behavior, 'repost_source_regex', '^来源[：:]\\s*(.+)$');
+  const sourceRe = behaviorRegex(behavior, 'repost_source_regex', SITE_PARAM_DEFAULT.repost_source_regex);
   for (const e of elems) {
     if (!e || e.k !== 'p') continue;
     const text = runsToText(e.runs).trim();
@@ -367,7 +359,7 @@ function isDataCitationSource(name) {
 // fallbackSource：正文里没有「来源：X」时用的来源（转载稿的公众号名）。
 export function buildAuthorLineFromSource(elems, behavior = {}, fallbackSource = '') {
   if (!Array.isArray(elems)) return '';
-  const sourceRe = behaviorRegex(behavior, 'repost_source_regex', '^来源[：:]\\s*(.+)$');
+  const sourceRe = behaviorRegex(behavior, 'repost_source_regex', SITE_PARAM_DEFAULT.repost_source_regex);
   let source = '';
   for (const e of elems) {
     if (!e || e.k !== 'p') continue;
@@ -402,7 +394,7 @@ function openingAuthorLine(elems, source, behavior = {}, bar = null) {
 
 const COLON_AUTHOR_RE = /^作者\s*([：:])\s*/;
 // 开头署名组：前 5 段文字（图、图注不算），加上从那里起连着的署名行（#418 出品、作者、编辑排在头图后面）。
-const HEAD_CREDIT_SCAN = 5;
+export const HEAD_CREDIT_SCAN = 5;
 // 竖线、斜线写的作者（红线 17：作者、撰文、撰稿、文都算作者，「文｜范婷婷」「作者/甲」）。
 const HEAD_AUTHOR_BAR_RE = /^(?:作者|撰文|撰稿|文)\s*[｜|/／]\s*/;
 
@@ -465,8 +457,8 @@ function cleanLineText(e) {
 // 转载稿开头署名：「本文为{来源}原创，{作者：Y，编辑：Z}，转载请联系出处。」
 // （红线下放：{source} 占位，缺省降级同值 const）。
 function repostAuthorLine(source, authorSeg, behavior = {}) {
-  const prefixTpl = behaviorTemplate(behavior, 'author_line_repost_prefix', '本文为{source}原创');
-  const suffixTpl = behaviorTemplate(behavior, 'author_line_repost_suffix', '，转载请联系出处。');
+  const prefixTpl = behaviorTemplate(behavior, 'author_line_repost_prefix', SITE_TEMPLATE_DEFAULT.author_line_repost_prefix);
+  const suffixTpl = behaviorTemplate(behavior, 'author_line_repost_suffix', SITE_TEMPLATE_DEFAULT.author_line_repost_suffix);
   const seg = String(authorSeg || '').replace(/[，,。.\s]*$/, '');
   return prefixTpl.replace('{source}', source) + (seg ? '，' + seg : '') + suffixTpl;
 }
@@ -479,15 +471,13 @@ const CREDIT_LINE_RE = /^(编辑|编审|责编|主编|美编|翻译|编译|采�
 // 该行本身由阶段 4.5 删掉。
 const HEAD_SOURCE_LINE_RE = /^(?:来源|出处)\s*[：:｜|]\s*\S/;
 
-// 头尾裸署名行（与 api/rule_defaults.go tail_credit_regex 同值，规则缺省时兜底）。
+// 头尾裸署名行（Go 内置网站规则 tail_credit_regex，规则缺省时兜底）。
 // 两个角色可用「/」并列：「新视觉/创意：BOEN」（规则正则校验不允许带分支的重复组）。
-const TAIL_CREDIT_ROLES = '来源|出处|作者|编辑|编审|责编|主编|总编辑|新媒体编辑|中文编辑|英文来源|美编|视觉|新视觉|创意|出品|策划|监制|撰文|撰稿|排版|设计|校对|审校|审核|选题|翻译|编译|采访|文';
-const TAIL_CREDIT_REGEX_DEFAULT =
-  `^(?:${TAIL_CREDIT_ROLES})(?:\\s*[/／、]\\s*(?:${TAIL_CREDIT_ROLES}))?\\s*[：:｜|]\\s*\\S`;
+const TAIL_CREDIT_REGEX_DEFAULT = SITE_PARAM_DEFAULT.tail_credit_regex;
 const TRANSLATOR_CREDIT_RE = /^(?:翻译|编译)\s*[：:｜|]\s*\S/;
 
 function appendCreditToAuthorLine(text, credit, behavior = {}) {
-  const suffix = behaviorTemplate(behavior, 'author_line_repost_suffix', '，转载请联系出处。');
+  const suffix = behaviorTemplate(behavior, 'author_line_repost_suffix', SITE_TEMPLATE_DEFAULT.author_line_repost_suffix);
   if (hasCredit(text, credit)) return text;
   if (text.endsWith(suffix)) return text.slice(0, -suffix.length) + '，' + credit + suffix;
   return text.replace(/[，,。\s]*$/, '') + '，' + credit + '。';
@@ -525,7 +515,7 @@ function dropSourceCreditLine(out, authorIdx, source) {
 }
 
 // 一行是不是裸署名（「来源：X」「编辑｜Y」「文｜Z」，规则 tail_credit_regex），60 字以内。
-function creditLineTester(behavior = {}) {
+export function creditLineTester(behavior = {}) {
   const re = behaviorRegex(behavior, 'tail_credit_regex', TAIL_CREDIT_REGEX_DEFAULT);
   return e => {
     if (!e || e.k !== 'p' || e.tocEntry) return false;
@@ -577,14 +567,14 @@ export function applyFoodTalksBehavior(elems, config = {}, opts = {}) {
   const asWritten = !!opts.asWritten;
 
   const behavior = (config && config.behavior) || {};
-  const authorRe    = behaviorFieldRegex(behavior, 'author_regex', '^\\s*作者[：:]\\s*');
-  const tipRe       = behaviorFieldRegex(behavior, 'tip_regex', '^\\s*提示[：:]');
-  const refHeaderRe = behaviorFieldRegex(behavior, 'ref_header_regex', '^\\s*参考(?:来源|资料)[：:]?\\s*$');
-  const refItemRe   = behaviorFieldRegex(behavior, 'ref_item_regex', '^\\s*\\[\\d+\\]');
+  const authorRe    = behaviorFieldRegex(behavior, 'author_regex', SITE_BEHAVIOR.author_regex);
+  const tipRe       = behaviorFieldRegex(behavior, 'tip_regex', SITE_BEHAVIOR.tip_regex);
+  const refHeaderRe = behaviorFieldRegex(behavior, 'ref_header_regex', SITE_BEHAVIOR.ref_header_regex);
+  const refItemRe   = behaviorFieldRegex(behavior, 'ref_item_regex', SITE_BEHAVIOR.ref_item_regex);
   // 文末小字（14px 灰斜体）：图源/作者说明 + 正文「*注：…」补充注释（62303 实测同口径）。
-  const footerNoteRe = behaviorRegex(behavior, 'footer_note_regex', '^(?:本文(?:未标注来源|作者\\s*[：:]|图片来源)|图片均来自|[*＊]\\s*注[：:])');
+  const footerNoteRe = behaviorRegex(behavior, 'footer_note_regex', SITE_PARAM_DEFAULT.footer_note_regex);
   // 商务合作导联行（62139/62303 实测：14px 斜体、文本 #7f7f7f、链接保留）。
-  const coopLineRe = behaviorRegex(behavior, 'biz_coop_line_regex', '^\\s*(?:商务合作对接请点击|如有合作意向)');
+  const coopLineRe = behaviorRegex(behavior, 'biz_coop_line_regex', SITE_PARAM_DEFAULT.biz_coop_line_regex);
   const isSeriesSite = isSeriesSiteConfig(config);
   const relatedReadingRe = isSeriesSite
     ? behaviorRegex(behavior, 'recommended_reading_regex', '^\\s*(?:相关阅读|推荐阅读)\\s*[：:]?\\s*$')

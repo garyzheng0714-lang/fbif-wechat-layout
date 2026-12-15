@@ -100,7 +100,8 @@ func TestPublishReadinessFailsClosedWhenGeneratedArtifactsAreMissing(t *testing.
 	env.pipeline.publicDir = t.TempDir()
 	got := currentPublishReadiness(env.pipeline)
 	if got.GeneratedFiles.RegistryPresent || got.GeneratedFiles.RegistryHashMatches ||
-		got.GeneratedFiles.BlockRegistryPresent || got.GeneratedFiles.BlockRegistryHashMatches || got.Ready {
+		got.GeneratedFiles.BlockRegistryPresent || got.GeneratedFiles.BlockRegistryHashMatches ||
+		got.GeneratedFiles.RuleDefaultsPresent || got.GeneratedFiles.RuleDefaultsHashMatches || got.Ready {
 		t.Fatalf("missing generated artifacts must fail readiness: %+v", got)
 	}
 }

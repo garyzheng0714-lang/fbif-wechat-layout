@@ -1,5 +1,6 @@
 // asset-library-defaults.js — 前端离线素材库降级常量。
 // 真相以服务端 /api/rules 的 config.modules.asset_library 为准。
+import { FOODTALKS_SITE_ACCOUNT_ID } from './rule-defaults.gen.js';
 
 function asset(id, usage, label, url, scope, tags = [], size = {}) {
   const out = { id, type: 'image', usage, label, url, scope, tags };
@@ -124,7 +125,7 @@ export const ASSET_LIBRARY_DEFAULT = {
       'avatar',
       'FoodTalks Bobo 名片',
       '/assets/fbif/bobo-card.webp',
-      'ft-default',
+      FOODTALKS_SITE_ACCOUNT_ID,
       ['FoodTalks', '名片', '商务合作'],
       { width: 600 }
     ),

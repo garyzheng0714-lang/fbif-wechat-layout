@@ -10,6 +10,10 @@ import (
 	"time"
 )
 
+// ruleBodyFallbackFonts 正文字体栈里 mp-quote 和规则字体（font_family）后面的回退字体；
+// 网页内联（css-inline.js）、什么是系列和 wx-theme.css 都是这一串。
+const ruleBodyFallbackFonts = "system-ui, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', Arial, sans-serif"
+
 func defaultRuleConfig() map[string]any {
 	return map[string]any{
 		"font_size":               "15",
@@ -51,14 +55,7 @@ func defaultRuleConfig() map[string]any {
 		"banner_title_font_size":   "48",
 		"banner_title_line_height": "70",
 		"banner_title_max_lines":   "2",
-		"modules": map[string]any{
-			"asset_library": defaultAssetLibraryModule(),
-			// 公众号(FBIF)底部区块：4 原子 V2 双预设（原创/转载），enabled=true，经 template.renderBottomFooter
-			// 接管底部渲染。本地浏览器验证 V2 视觉 1:1 == footer.html（v6→v7 切生产）。复用此基线的账号若不要
-			// FBIF 底部需显式覆盖。
-			"bottom_blocks":           defaultMpBottomBlocksModuleV2(),
-			"article_footer_defaults": defaultArticleFooterDefaultsModule(),
-		},
+		"modules":                  builtinRuleModules(defaultRulePresetID),
 	}
 }
 
@@ -315,7 +312,7 @@ func defaultRuleDefinitions(now string) map[string]ruleDefinition {
 			Versions: []rulePresetVersion{{
 				Version:   1,
 				Config:    defaultWowFoodRuleConfig(),
-				Behavior:  defaultWowFoodRuleBehavior(),
+				Behavior:  defaultRuleBehavior(), // 作者/来源/Mote 署名规则与 FBIF 一致
 				CreatedAt: now,
 			}},
 			UpdatedAt: now,
@@ -341,20 +338,10 @@ func defaultWowFoodRuleConfig() map[string]any {
 	cfg["more_articles_enabled"] = false
 	cfg["more_articles_default_cards"] = []any{}
 	cfg["footer_enabled"] = false
-	// 关掉继承自 FBIF 基线的 bottom_blocks：WowFood 复用 templateId=fbif，其 renderBottomFooter
-	// 会读 bottom_blocks；不清空则 WowFood 文末会错渲 FBIF 的提示/名片/更多文章/1000案例，且
-	// fbif-scope 素材在 wowfood-scope 解析为破图。清空 = 与 footerUrl='' 一致的「底部无内容」。
-	if mods, ok := cfg["modules"].(map[string]any); ok {
-		mods["bottom_blocks"] = map[string]any{"schema_version": 2, "enabled": false, "presets": []any{}}
-		mods["article_footer_defaults"] = disabledArticleFooterDefaultsModule()
-	}
+	// 模块不随 FBIF：WowFood 复用 templateId=fbif，renderBottomFooter 读 bottom_blocks，带上 FBIF 的就会
+	// 错渲 FBIF 的提示/名片/更多文章，fbif 素材在 wowfood 下还是破图（rule_modules.go 里 WowFood 底部为空）。
+	cfg["modules"] = builtinRuleModules(wowFoodDefaultRulePresetID)
 	return cfg
-}
-
-// defaultWowFoodRuleBehavior 复用 FBIF 公众号行为基线（作者/来源/Mote 署名规则一致）；
-// 若 WowFood 需独立尾部文案/正则，可在此覆盖差异项或在规则后台配置。
-func defaultWowFoodRuleBehavior() map[string]any {
-	return defaultRuleBehavior()
 }
 
 // defaultFoodTalksSiteRuleConfig 返回 FoodTalks 网站排版的默认参数配置。
@@ -378,14 +365,7 @@ func defaultFoodTalksSiteRuleConfig() map[string]any {
 			"long_min_ratio":    1.7, // 高/宽比达到此值按长图处理（9:16≈1.78 手机截图曾被缩到 211px，阈值须盖住截图段）
 			"portrait_min_px":   300, // 竖图（比例 < long_min_ratio）按高 375 反推后的宽度下限（1.6 比例社交截图曾被缩到 232px）
 		},
-		"modules": map[string]any{
-			"mctoc":         map[string]any{"enabled": true},
-			"fbif_footer":   defaultFBIFFooterModule(),
-			"asset_library": defaultAssetLibraryModule(),
-			// 区块模块：由页脚库无损迁移而来（统一底部模型）。P3 渲染器接入前仅为数据，不改输出。
-			"bottom_blocks":           defaultBottomBlocksModule(),
-			"article_footer_defaults": disabledArticleFooterDefaultsModule(),
-		},
+		"modules":                builtinRuleModules(foodTalksSiteDefaultRulePresetID),
 		"unpublish_window_hours": "8",
 	}
 }
@@ -521,16 +501,9 @@ func defaultFoodTalksSeriesSiteRuleConfig() map[string]any {
 	cfg["table_border_color"] = "#7f7f7f"
 	cfg["table_font_size"] = "15"
 	cfg["justify_paragraphs"] = false // 系列正文/标题/参考裸标签（8 篇成品 justify=0，样式靠后台 CSS）
-	// 底部页脚库覆盖为「什么是系列商务合作」版块（默认开启）：公司内容策划文案/
-	// 相关合作表、BD名片(默认Soso)、群二维码、公众号二维码、logo/更多。素材见 defaultFtSeriesSiteCoopAssets。
-	if mods, ok := cfg["modules"].(map[string]any); ok {
-		mods["fbif_footer"] = defaultFtSeriesBizCoopFooterModule()
-		// 清空继承自网站基线的 bottom_blocks（rich_html site footer）：foodtalks-site.js render 底部
-		// 优先走 bottom_blocks 分支、会忽略 fbif_footer。清空 → 回退到 fbif_footer 商务合作版块
-		// （与 WowFood 同手法）。
-		mods["bottom_blocks"] = map[string]any{"schema_version": 2, "enabled": false, "presets": []any{}}
-		mods["article_footer_defaults"] = disabledArticleFooterDefaultsModule()
-	}
+	// 页脚是「什么是系列商务合作」版块（fbif_footer，素材见 defaultFtSeriesSiteCoopAssets）；bottom_blocks 为空，
+	// 因为 foodtalks-site.js 底部优先走 bottom_blocks、有了就不看 fbif_footer（rule_modules.go）。
+	cfg["modules"] = builtinRuleModules(foodTalksSeriesSiteDefaultRulePresetID)
 	return cfg
 }
 
@@ -588,20 +561,37 @@ func defaultFoodTalksSeriesRuleConfig() map[string]any {
 		"footer_enabled":        false,
 		"more_articles_enabled": false,
 		"more_articles_slots":   "0",
-		// 素材库（序号图 / 群二维码 / 名片 + 尾部默认组合）—— 结构化模块，规则后台可改 URL
-		"modules": map[string]any{
-			"ft_series_materials": defaultFtSeriesMaterialsModule(),
-			// 显式覆盖：系列与 FBIF 共用 bottom_blocks 结构但默认不同（名片/群二维码满宽图 + 可显隐更多文章）。
-			// 不覆盖则经 mergeRuleDefaults 继承 FBIF 基线 → renderBottomFooter 会错渲 FBIF 提示/波波/1000。
-			// 系列保持 v1（不切 V2）：系列 V2 的 spacer 间距是占位值、需 FoodTalks 后台视觉确认（无权限做），
-			// 且 foodtalks-series.js 无 spacer renderer（spacer 会被 block-render 静默跳过，间距由 v1 的
-			// gap=blank_line separator 承载，已 series-blocks-fidelity 验证）；系列原创/转载同内容、双预设零收益。
-			// v1 已是统一 image/more_articles 原子区块、走 mountBlockPanel，满足红线#22（统一结构≠强制 schema_version 2）。
-			"bottom_blocks":           defaultSeriesBottomBlocksModule(),
-			"article_footer_defaults": disabledArticleFooterDefaultsModule(),
-		},
+		// 素材库、底部区块见 rule_modules.go。系列底部保持 v1（不切 V2）：系列 V2 的 spacer 间距是占位值、需
+		// FoodTalks 后台视觉确认，且 foodtalks-series.js 无 spacer renderer（间距由 v1 的 gap=blank_line
+		// separator 承载，已 series-blocks-fidelity 验证）；v1 已是统一 image/more_articles 原子区块，满足红线 22。
+		"modules": builtinRuleModules(foodTalksDefaultRulePresetID),
 	}
 }
+
+// ftSeriesGroups 什么是系列尾部群二维码（品类中文短名 → 图名），侧栏选择器按这个顺序列。
+var ftSeriesGroups = []struct{ label, slug string }{
+	{"调味品", "seasoning"},
+	{"乳品", "dairy"},
+	{"零食", "snack"},
+	{"饮料", "beverage"},
+	{"包装", "packaging"},
+	{"奶酪", "cheese"},
+	{"食品供需对接", "supply-demand"},
+	{"烘焙", "bakery"},
+	{"功能性食品", "functional"},
+	{"新茶饮", "tea"},
+	{"冰淇淋", "icecream"},
+	{"配料", "ingredient"},
+	{"营销", "marketing"},
+	{"渠道", "channel"},
+	{"代工", "oem"},
+	{"酒类", "alcohol"},
+	{"食品资讯", "news"},
+	{"方便速食", "convenience"},
+}
+
+// ftSeriesCardNames 什么是系列作者名片（人名 → cards/<小写>.jpg）。
+var ftSeriesCardNames = []string{"Aimee", "Charlie", "Eileen", "Erica", "Estelle", "Isaac", "Justine", "Kee", "Lan", "Rain", "Renee", "Soso", "Tiki", "Tina", "Yisa"}
 
 // defaultFtSeriesMaterialsModule 返回「什么是」系列素材库默认（站内相对路径；
 // 前端渲染时按 origin 解析为绝对地址，复制时自动上传微信 CDN；规则后台可改成 CDN/mmbiz URL）。
@@ -610,29 +600,12 @@ func defaultFtSeriesMaterialsModule() map[string]any {
 	for i := 1; i <= 12; i++ {
 		sections[strconv.Itoa(i)] = fmt.Sprintf("/assets/foodtalks-series/sections/%02d.png", i)
 	}
-	groups := map[string]any{
-		"调味品":    "/assets/foodtalks-series/groups/seasoning.png",
-		"乳品":     "/assets/foodtalks-series/groups/dairy.png",
-		"零食":     "/assets/foodtalks-series/groups/snack.png",
-		"饮料":     "/assets/foodtalks-series/groups/beverage.png",
-		"包装":     "/assets/foodtalks-series/groups/packaging.png",
-		"奶酪":     "/assets/foodtalks-series/groups/cheese.png",
-		"食品供需对接": "/assets/foodtalks-series/groups/supply-demand.png",
-		"烘焙":     "/assets/foodtalks-series/groups/bakery.png",
-		"功能性食品":  "/assets/foodtalks-series/groups/functional.png",
-		"新茶饮":    "/assets/foodtalks-series/groups/tea.png",
-		"冰淇淋":    "/assets/foodtalks-series/groups/icecream.png",
-		"配料":     "/assets/foodtalks-series/groups/ingredient.png",
-		"营销":     "/assets/foodtalks-series/groups/marketing.png",
-		"渠道":     "/assets/foodtalks-series/groups/channel.png",
-		"代工":     "/assets/foodtalks-series/groups/oem.png",
-		"酒类":     "/assets/foodtalks-series/groups/alcohol.png",
-		"食品资讯":   "/assets/foodtalks-series/groups/news.png",
-		"方便速食":   "/assets/foodtalks-series/groups/convenience.png",
+	groups := map[string]any{}
+	for _, g := range ftSeriesGroups {
+		groups[g.label] = "/assets/foodtalks-series/groups/" + g.slug + ".png"
 	}
-	cardNames := []string{"Aimee", "Charlie", "Eileen", "Erica", "Estelle", "Isaac", "Justine", "Kee", "Lan", "Rain", "Renee", "Soso", "Tiki", "Tina", "Yisa"}
 	cards := map[string]any{}
-	for _, n := range cardNames {
+	for _, n := range ftSeriesCardNames {
 		cards[n] = "/assets/foodtalks-series/cards/" + strings.ToLower(n) + ".jpg"
 	}
 	return map[string]any{

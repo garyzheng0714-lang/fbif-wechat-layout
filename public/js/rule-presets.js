@@ -27,6 +27,11 @@ import {
   SAFE_FONT_FAMILY_RE,
 } from './rule-document.js';
 import { BASE } from './site-base.js';
+import {
+  FOODTALKS_SITE_ACCOUNT_ID,
+  SITE_RULE_FALLBACK,
+  STRUCTURED_RULE_MODULES as STRUCTURED_RULE_MODULE_LIST,
+} from './rule-defaults.gen.js';
 
 const LOCAL_CONFIG_KEY = 'config_fbif';
 const LOCAL_PRESET_KEY_PREFIX = 'active_rule_fallback_v1::';
@@ -35,14 +40,7 @@ const LEGACY_FOOTER_KEY = 'footer_enabled';
 const LEGACY_SKIP_UPLOAD_KEY = 'skip_upload';
 const BAD_SKIP_UPLOAD_MIGRATION_KEY = 'skip_upload_migrated_v2';
 const RESTORED_SKIP_UPLOAD_KEY = 'skip_upload_restored_v3';
-const STRUCTURED_RULE_MODULES = new Set([
-  'mctoc',
-  'fbif_footer',
-  'ft_series_materials',
-  'asset_library',
-  'bottom_blocks',
-  'article_footer_defaults',
-]);
+const STRUCTURED_RULE_MODULES = new Set(STRUCTURED_RULE_MODULE_LIST);
 
 function hasWindowStorage() {
   return typeof window !== 'undefined' && window.localStorage;
@@ -141,29 +139,27 @@ export function engineFlatConfig(channel, config, identity = {}) {
   return channel === 'ft' ? normalizeRuleConfigForRule(config, identity) : normalizeRuleConfig(config);
 }
 
+// FoodTalks 规则读不到时的离线兜底：网站字段取各账号 Go 内置规则（认不出的账号按 ft-default），
+// 目录、底部区块、作者默认方案离线一律关。
+function websiteRuleFallback(accountID) {
+  const fallback = SITE_RULE_FALLBACK[FOODTALKS_SITE_ACCOUNT_ID];
+  return Object.prototype.hasOwnProperty.call(SITE_RULE_FALLBACK, accountID) ? SITE_RULE_FALLBACK[accountID] : fallback;
+}
+
 function websiteRuleConfigFallback(accountID) {
   const config = {
-    tip_title_color: '#01396a',
-    tip_body_color: '#7f7f7f',
-    author_font_size: '14',
-    tip_font_size: '14',
-    // 与 api/rule_defaults.go defaultFoodTalksSiteRuleConfig().image 保持同值
-    //（2026-08-14 62765 金标准：长图比≥1.7 固定 400、竖图宽下限 300、二维码自然宽阈值 300）。
-    image: { width: 600, portrait_px: 375, landscape_px: 600, qr_px: 150, qr_max_natural_px: 300, long_px: 400, long_min_ratio: 1.7, portrait_min_px: 300 },
+    ...clonePlain(SITE_RULE_FALLBACK[FOODTALKS_SITE_ACCOUNT_ID].config),
     modules: {
       mctoc: { enabled: false },
       bottom_blocks: { schema_version: 2, enabled: false, presets: [] },
       article_footer_defaults: { schema_version: 1, enabled: false, author_aliases: {}, profiles: [] },
     },
   };
-  if (accountID === 'ft-series') Object.assign(config, { text_color: '#333333', muted_color: '#7f7f7f', footer_note_color: '#7f7f7f', table_border_color: '#7f7f7f' });
-  return config;
+  return Object.assign(config, clonePlain(websiteRuleFallback(accountID).config));
 }
 
 function websiteBehaviorFallback(accountID) {
-  return accountID === 'ft-series'
-    ? { params: { site_variant: { type: 'string', default: 'ft-series' } } }
-    : {};
+  return clonePlain(websiteRuleFallback(accountID).behavior);
 }
 
 function readableMoreArticlesKey(key) {

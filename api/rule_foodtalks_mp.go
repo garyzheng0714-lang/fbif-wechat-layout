@@ -24,15 +24,17 @@ func defaultFoodTalksMpRuleConfig() map[string]any {
 	cfg["footer_note_color"] = "#888888"
 	cfg["footer_note_font_size"] = "15"
 	cfg["image_margin_x"] = "8" // 图片与正文同一两端边距（编辑手排的已发稿都对齐，2026-10-28 用户：「图片页边距没有统一」）
-	mods := cfg["modules"].(map[string]any)
+	cfg["modules"] = builtinRuleModules(foodTalksMpDefaultRulePresetID)
+	return cfg
+}
+
+// foodTalksMpMaterialsModule 只有饼干序号图；群码、名片走素材库和底部区块。
+func foodTalksMpMaterialsModule() map[string]any {
 	sections := map[string]any{}
 	for i := 1; i <= foodTalksMpSectionCount; i++ {
 		sections[fmt.Sprint(i)] = foodTalksMpSectionURL(i)
 	}
-	mods["ft_series_materials"] = map[string]any{"sections": sections}
-	mods["bottom_blocks"] = defaultFoodTalksMpBottomBlocksModule()
-	mods["asset_library"] = defaultAssetLibraryModule()
-	return cfg
+	return map[string]any{"sections": sections}
 }
 
 func foodTalksMpSectionURL(n int) string {

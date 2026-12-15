@@ -16,11 +16,14 @@ type generatedArtifactsStatus struct {
 	RegistryHashMatches      bool `json:"registry_hash_matches"`
 	BlockRegistryPresent     bool `json:"block_registry_present"`
 	BlockRegistryHashMatches bool `json:"block_registry_hash_matches"`
+	RuleDefaultsPresent      bool `json:"rule_defaults_present"`
+	RuleDefaultsHashMatches  bool `json:"rule_defaults_hash_matches"`
 }
 
 func (s generatedArtifactsStatus) ready() bool {
 	return s.RegistryPresent && s.RegistryHashMatches &&
-		s.BlockRegistryPresent && s.BlockRegistryHashMatches
+		s.BlockRegistryPresent && s.BlockRegistryHashMatches &&
+		s.RuleDefaultsPresent && s.RuleDefaultsHashMatches
 }
 
 func inspectGeneratedArtifact(path, expected string) (present, matches bool) {
@@ -41,6 +44,10 @@ func currentGeneratedArtifactsStatus(publicDir string) generatedArtifactsStatus 
 		filepath.Join(publicDir, "js", "blocks", "block-registry.gen.js"),
 		renderBlockRegistryJS(),
 	)
+	out.RuleDefaultsPresent, out.RuleDefaultsHashMatches = inspectGeneratedArtifact(
+		filepath.Join(publicDir, filepath.FromSlash(ruleDefaultsJSRelPath)),
+		renderRuleDefaultsJS(),
+	)
 	return out
 }
 
@@ -54,6 +61,7 @@ func validateGeneratedArtifactsForStartup(publicDir string, production bool) err
 	}{
 		{label: "账号注册表", err: validateRegistryConsistency(publicDir)},
 		{label: "区块注册表", err: validateBlockRegistryConsistency(publicDir)},
+		{label: "规则默认值", err: validateRuleDefaultsConsistency(publicDir)},
 	}
 	var fatal []error
 	for _, check := range checks {

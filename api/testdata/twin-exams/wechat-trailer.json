@@ -1,0 +1,40 @@
+{
+  "_说明": "公众号导流尾：Go 切尾（api/wechat_trailer.go stripWechatTrailerBlocks，外发用）与网页切尾（public/js/rule-behavior-foodtalks.js stripWechatTrailer，FoodTalks 用；标记表读规则 behavior.lists，缺省用生成的同一份）各写一份，Go 另有发布前的漏尾闸门 publishWechatTrailerLeak（红线 38，网页没有）。in 是一篇稿的段落；切尾两列是切完还剩几段（没切就是原段数），闸门一列是整篇会不会被拦。闸门和切尾对不上的行（切了闸门不认、没切闸门却拦）就是三份词表各列各的。",
+  "impls": {
+    "go.stripWechatTrailerBlocks": "api/wechat_trailer.go stripWechatTrailerBlocks（剩几段）",
+    "js.stripWechatTrailer": "public/js/rule-behavior-foodtalks.js stripWechatTrailer（规则缺省，剩几段）",
+    "go.publishHTMLWechatTrailerLeak": "api/wechat_trailer.go publishHTMLWechatTrailerLeak（整篇会不会被拦，网页没有这道闸）"
+  },
+  "pairs": [["go.stripWechatTrailerBlocks","js.stripWechatTrailer"]],
+  "cases": [
+    {"in":["这是正文第一段，讲这款新品的来历。","正文第二段，讲它在渠道上的表现。","/ 更多文章 /","下期预告：某某品牌"],"out":{"go.stripWechatTrailerBlocks":2,"js.stripWechatTrailer":2,"go.publishHTMLWechatTrailerLeak":true}},
+    {"in":["这是正文第一段，讲这款新品的来历。","正文第二段，讲它在渠道上的表现。","/ 1000 个食品创新案例 /"],"out":{"go.stripWechatTrailerBlocks":2,"js.stripWechatTrailer":2,"go.publishHTMLWechatTrailerLeak":true}},
+    {"in":["这是正文第一段，讲这款新品的来历。","正文第二段，讲它在渠道上的表现。","预览时标签不可点"],"out":{"go.stripWechatTrailerBlocks":2,"js.stripWechatTrailer":2,"go.publishHTMLWechatTrailerLeak":true}},
+    {"in":["这是正文第一段，讲这款新品的来历。","正文第二段，讲它在渠道上的表现。","加入微信群，和同行交流"],"out":{"go.stripWechatTrailerBlocks":2,"js.stripWechatTrailer":2,"go.publishHTMLWechatTrailerLeak":false}},
+    {"in":["这是正文第一段，讲这款新品的来历。","正文第二段，讲它在渠道上的表现。","关注公众号，获取更多"],"out":{"go.stripWechatTrailerBlocks":2,"js.stripWechatTrailer":2,"go.publishHTMLWechatTrailerLeak":false}},
+    {"in":["这是正文第一段，讲这款新品的来历。","正文第二段，讲它在渠道上的表现。","点击获取更多案例"],"out":{"go.stripWechatTrailerBlocks":2,"js.stripWechatTrailer":2,"go.publishHTMLWechatTrailerLeak":false}},
+    {"in":["这是正文第一段，讲这款新品的来历。","正文第二段，讲它在渠道上的表现。","长按图片识别二维码"],"out":{"go.stripWechatTrailerBlocks":2,"js.stripWechatTrailer":2,"go.publishHTMLWechatTrailerLeak":false}},
+    {"in":["这是正文第一段，讲这款新品的来历。","正文第二段，讲它在渠道上的表现。","扫码进群"],"out":{"go.stripWechatTrailerBlocks":2,"js.stripWechatTrailer":2,"go.publishHTMLWechatTrailerLeak":false}},
+    {"in":["这是正文第一段，讲这款新品的来历。","正文第二段，讲它在渠道上的表现。","提示：","本文为FBIF原创，欢迎转发朋友圈。","尾部段落"],"out":{"go.stripWechatTrailerBlocks":2,"js.stripWechatTrailer":2,"go.publishHTMLWechatTrailerLeak":true}},
+    {"in":["这是正文第一段，讲这款新品的来历。","正文第二段，讲它在渠道上的表现。","提示：本文欢迎转发朋友圈","尾部段落"],"out":{"go.stripWechatTrailerBlocks":4,"js.stripWechatTrailer":2,"go.publishHTMLWechatTrailerLeak":true},"drift":"Go 的「提示：」要整行（^\\s*提示[：:]\\s*$），网页只看行首（^\\s*提示[：:]），同一行带着声明的网页切、外发不切。"},
+    {"in":["这是正文第一段，讲这款新品的来历。","正文第二段，讲它在渠道上的表现。","提示：","投稿与商务合作请在后台回复“商务合作”。"],"out":{"go.stripWechatTrailerBlocks":2,"js.stripWechatTrailer":2,"go.publishHTMLWechatTrailerLeak":true}},
+    {"in":["这是正文第一段，讲这款新品的来历。","正文第二段，讲它在渠道上的表现。","提示：","如需转载请后台回复转载"],"out":{"go.stripWechatTrailerBlocks":2,"js.stripWechatTrailer":2,"go.publishHTMLWechatTrailerLeak":true}},
+    {"in":["这是正文第一段，讲这款新品的来历。","正文第二段，讲它在渠道上的表现。","提示：","如需授权，请后台回复关键字获取转载方式"],"out":{"go.stripWechatTrailerBlocks":4,"js.stripWechatTrailer":4,"go.publishHTMLWechatTrailerLeak":true}},
+    {"in":["这是正文第一段，讲这款新品的来历。","正文第二段，讲它在渠道上的表现。","提示：","联系微信：FBIF_Lemon"],"out":{"go.stripWechatTrailerBlocks":2,"js.stripWechatTrailer":2,"go.publishHTMLWechatTrailerLeak":false}},
+    {"in":["这是正文第一段，讲这款新品的来历。","正文第二段，讲它在渠道上的表现。","提示：","联系微信：fbif_lemon"],"out":{"go.stripWechatTrailerBlocks":4,"js.stripWechatTrailer":2,"go.publishHTMLWechatTrailerLeak":false},"drift":"「微信：FBIF_」Go 分大小写，网页（规则 wechat_tip_signatures 带 (?i)）不分。"},
+    {"in":["这是正文第一段，讲这款新品的来历。","正文第二段，讲它在渠道上的表现。","提示：","本文为转载文章，版权归原作者所有。"],"out":{"go.stripWechatTrailerBlocks":2,"js.stripWechatTrailer":2,"go.publishHTMLWechatTrailerLeak":false}},
+    {"in":["这是正文第一段，讲这款新品的来历。","正文第二段，讲它在渠道上的表现。","提示：","这是一句普通的说明。"],"out":{"go.stripWechatTrailerBlocks":4,"js.stripWechatTrailer":4,"go.publishHTMLWechatTrailerLeak":false}},
+    {"in":["这是正文第一段，讲这款新品的来历。","正文第二段，讲它在渠道上的表现。","欢迎转发朋友圈"],"out":{"go.stripWechatTrailerBlocks":3,"js.stripWechatTrailer":3,"go.publishHTMLWechatTrailerLeak":true}},
+    {"in":["这是正文第一段，讲这款新品的来历。","正文第二段，讲它在渠道上的表现。","合作请邮件 fbifmedia@foodtalks.cn"],"out":{"go.stripWechatTrailerBlocks":3,"js.stripWechatTrailer":3,"go.publishHTMLWechatTrailerLeak":true}},
+    {"in":["这是正文第一段，讲这款新品的来历。","正文第二段，讲它在渠道上的表现。","如需转载，后台回复转载"],"out":{"go.stripWechatTrailerBlocks":3,"js.stripWechatTrailer":3,"go.publishHTMLWechatTrailerLeak":true}},
+    {"in":["这是正文第一段，讲这款新品的来历。","正文第二段，讲它在渠道上的表现。","扫码关注上海艾录","参考来源：","[1] 某规划纲要"],"out":{"go.stripWechatTrailerBlocks":5,"js.stripWechatTrailer":5,"go.publishHTMLWechatTrailerLeak":false}},
+    {"in":["这是正文第一段，讲这款新品的来历。","正文第二段，讲它在渠道上的表现。","扫码关注上海艾录","一、参考资料","[1] 某规划纲要"],"out":{"go.stripWechatTrailerBlocks":5,"js.stripWechatTrailer":5,"go.publishHTMLWechatTrailerLeak":false}},
+    {"in":["这是正文第一段，讲这款新品的来历。","正文第二段，讲它在渠道上的表现。","扫码关注上海艾录","参考文献：","[1] 某规划纲要"],"out":{"go.stripWechatTrailerBlocks":2,"js.stripWechatTrailer":2,"go.publishHTMLWechatTrailerLeak":false}},
+    {"in":["这是正文第一段，讲这款新品的来历。","正文第二段，讲它在渠道上的表现。","正文第三段。","END","来源：某某公众号"],"out":{"go.stripWechatTrailerBlocks":3,"js.stripWechatTrailer":3,"go.publishHTMLWechatTrailerLeak":false}},
+    {"in":["这是正文第一段，讲这款新品的来历。","正文第二段，讲它在渠道上的表现。","正文第三段。","END","谢谢阅读"],"out":{"go.stripWechatTrailerBlocks":5,"js.stripWechatTrailer":5,"go.publishHTMLWechatTrailerLeak":false}},
+    {"in":["这是正文第一段，讲这款新品的来历。","正文第二段，讲它在渠道上的表现。","正文第三段。","版权声明：","本文版权归原作者所有"],"out":{"go.stripWechatTrailerBlocks":3,"js.stripWechatTrailer":3,"go.publishHTMLWechatTrailerLeak":false}},
+    {"in":["这是正文第一段，讲这款新品的来历。","正文第二段，讲它在渠道上的表现。","喜欢文章点击“在看、点赞、分享”"],"out":{"go.stripWechatTrailerBlocks":2,"js.stripWechatTrailer":2,"go.publishHTMLWechatTrailerLeak":false}},
+    {"in":["这是正文第一段，讲这款新品的来历。","正文第二段，讲它在渠道上的表现。","本文经授权转载自Vista看天下，点击下方按钮立刻关注。"],"out":{"go.stripWechatTrailerBlocks":2,"js.stripWechatTrailer":2,"go.publishHTMLWechatTrailerLeak":false}},
+    {"in":["这是正文第一段，讲这款新品的来历。","正文第二段，讲它在渠道上的表现。","延伸阅读"],"out":{"go.stripWechatTrailerBlocks":2,"js.stripWechatTrailer":2,"go.publishHTMLWechatTrailerLeak":false}}
+  ]
+}
