@@ -42,19 +42,11 @@ func (p *publishPipeline) syncPublishedWechatMeta(ctx context.Context, jobID int
 	if err := publishStagingTargetMismatch(job); err != nil {
 		return res, err
 	}
-	if p.fetch == nil {
-		return res, errors.New("排版工具缺少公众号原文抓取内核")
-	}
-	rulePackID, err := publishRulePackIDForJob(job)
+	fetched, _, err := p.refetchPublishedWechat(ctx, job, wechatRefetch{
+		fetchFailed: "抓取公众号原文失败", titleChanged: "公众号标题已变为“%s”，为防链接错配未同步",
+	})
 	if err != nil {
 		return res, err
-	}
-	fetched, err := p.fetch(withPublishRulePackID(ctx, rulePackID), job.SourceURL)
-	if err != nil {
-		return res, fmt.Errorf("抓取公众号原文失败: %w", err)
-	}
-	if t := strings.TrimSpace(fetched.Title); t != "" && normalizeSiteTitle(t) != normalizeSiteTitle(job.Title) {
-		return res, fmt.Errorf("公众号标题已变为“%s”，为防链接错配未同步", t)
 	}
 
 	newCover := ""
@@ -71,38 +63,34 @@ func (p *publishPipeline) syncPublishedWechatMeta(ctx context.Context, jobID int
 	if err != nil {
 		return res, err
 	}
-	live, err := ft.GetNews(ctx, job.FoodTalksNewsID)
-	if err != nil {
-		return res, fmt.Errorf("读取网站现稿失败，未同步: %w", err)
-	}
-	news := foodTalksNews{ID: job.FoodTalksNewsID, Content: live.Content, TOC: live.TOC}
-	preserveFoodTalksLiveMetadata(&news, live)
-
 	coverTemplate := publishCoverIsTemplateImage(job.CoverURL, extractImgSrcs(job.ContentHTML), publishArticleImageSet(job))
-	switch {
-	case newCover == "":
-		res.CoverKept = "公众号原文没有封面"
-	case live.CoverImg == newCover:
-		res.Cover = newCover
-	case live.CoverImg == job.CoverURL || coverTemplate:
-		news.CoverImg, res.Cover, res.CoverChanged = newCover, newCover, true
-	default:
-		res.CoverKept = "网站封面已被人工修改"
-	}
-	switch {
-	case digest == "":
-		res.SummaryKept = "公众号原文没有摘要"
-	case live.Summary == digest:
-		res.Summary = digest
-	case live.Summary == job.Summary:
-		news.Summary, res.Summary, res.SummaryChanged = digest, digest, true
-	default:
-		res.SummaryKept = "网站摘要已被人工修改"
-	}
-	if res.CoverChanged || res.SummaryChanged {
-		if err := ft.UpdateNews(ctx, news); err != nil {
-			return res, fmt.Errorf("写回网站失败: %w", err)
-		}
+	if _, _, err := p.editLiveNews(ctx, ft, job.FoodTalksNewsID, liveNewsEdit{
+		readFailed: "读取网站现稿失败，未同步",
+		edit: func(news *foodTalksNews, live foodTalksNewsDetail) (bool, error) {
+			switch {
+			case newCover == "":
+				res.CoverKept = "公众号原文没有封面"
+			case live.CoverImg == newCover:
+				res.Cover = newCover
+			case live.CoverImg == job.CoverURL || coverTemplate:
+				news.CoverImg, res.Cover, res.CoverChanged = newCover, newCover, true
+			default:
+				res.CoverKept = "网站封面已被人工修改"
+			}
+			switch {
+			case digest == "":
+				res.SummaryKept = "公众号原文没有摘要"
+			case live.Summary == digest:
+				res.Summary = digest
+			case live.Summary == job.Summary:
+				news.Summary, res.Summary, res.SummaryChanged = digest, digest, true
+			default:
+				res.SummaryKept = "网站摘要已被人工修改"
+			}
+			return res.CoverChanged || res.SummaryChanged, nil
+		},
+	}); err != nil {
+		return res, err
 	}
 
 	storeCoverChanged := res.Cover != "" && res.Cover != job.CoverURL

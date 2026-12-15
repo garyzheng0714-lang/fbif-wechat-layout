@@ -212,34 +212,34 @@ func (p *publishPipeline) runSourceResync(jobID int64) {
 		p.markSourceResyncFailed(job, err)
 		return
 	}
-	live, err := ft.GetNews(ctx, job.FoodTalksNewsID)
-	if err != nil {
-		p.markSourceResyncFailed(job, fmt.Errorf("更新前读取 FoodTalks 现稿失败，未覆盖: %w", err))
-		return
-	}
-	if foodTalksManualContentChanged(live.Content, job.ContentHTML, job.SiteContentHash) {
-		p.markSourceResyncFailed(job, errors.New("检测到 FoodTalks 后台已有人工修改（正文），未覆盖"))
-		return
-	}
-	preserveFoodTalksLiveMetadata(&nextNews, live)
-	sourceCorrected, err := p.followSiteSourceJudgement(ctx, &nextNews, live, job, candidate)
+	news, wrote, err := p.editLiveNews(ctx, ft, job.FoodTalksNewsID, liveNewsEdit{
+		readFailed: "更新前读取 FoodTalks 现稿失败，未覆盖",
+		edit: func(news *foodTalksNews, live foodTalksNewsDetail) (bool, error) {
+			if foodTalksManualContentChanged(live.Content, job.ContentHTML, job.SiteContentHash) {
+				return false, errors.New("检测到 FoodTalks 后台已有人工修改（正文），未覆盖")
+			}
+			news.Content, news.TOC = nextNews.Content, nextNews.TOC
+			sourceCorrected, err := p.followSiteSourceJudgement(ctx, news, live, job, candidate)
+			return live.Content != news.Content || live.TOC != news.TOC || sourceCorrected, err
+		},
+		write: func(news foodTalksNews) error {
+			p.updateSourceResync(ctx, ft, job, candidate, news)
+			return nil
+		},
+	})
 	if err != nil {
 		p.markSourceResyncFailed(job, err)
 		return
 	}
-	if live.Content == nextNews.Content && live.TOC == nextNews.TOC && !sourceCorrected {
-		p.finishSourceResync(job, candidate, nextNews)
-		return
+	if !wrote {
+		p.finishSourceResync(job, candidate, news)
 	}
-	p.updateSourceResync(ctx, ft, job, candidate, nextNews)
 }
 
 func (p *publishPipeline) prepareSourceResync(ctx context.Context, job publishJob) (publishJob, foodTalksNews, error) {
-	rulePackID, err := publishRulePackIDForJob(job)
-	if err != nil {
-		return job, foodTalksNews{}, err
-	}
-	fetched, err := p.fetchSourceResyncBlocks(ctx, job, rulePackID)
+	fetched, rulePackID, err := p.refetchPublishedWechat(ctx, job, wechatRefetch{
+		fetchFailed: "从公众号原文重新抓取失败", titleChanged: "公众号标题已变为“%s”，为防止链接错配未覆盖网站稿", needBlocks: true,
+	})
 	if err != nil {
 		return job, foodTalksNews{}, err
 	}
@@ -249,15 +249,9 @@ func (p *publishPipeline) prepareSourceResync(ctx context.Context, job publishJo
 	candidate.SourceRepostedFrom = strings.TrimSpace(fetched.RepostedFrom)
 	candidate.OriginalSourceURL = preferOriginalSourceURL(fetched.OriginalSourceURL, job.OriginalSourceURL)
 	p.ensureRepostOriginalURL(ctx, &candidate)
-	result, err := p.render(publishRenderContext(ctx, rulePackID, candidate), candidate.Title, publishRenderSourceURL(candidate), candidate.BlocksJSON, true)
+	result, err := p.renderSiteBody(ctx, rulePackID, candidate, "排版结果仍含公众号导流尾（%s），未覆盖")
 	if err != nil {
 		return job, foodTalksNews{}, err
-	}
-	if err := validatePublishRenderResultForPack(result, rulePackID); err != nil {
-		return job, foodTalksNews{}, err
-	}
-	if leak := publishHTMLWechatTrailerLeak(result.HTML); leak != "" {
-		return job, foodTalksNews{}, fmt.Errorf("排版结果仍含公众号导流尾（%s），未覆盖", leak)
 	}
 	html, imageMap, err := p.mirrorSourceResyncImages(ctx, result.HTML, job.ImageMap, job.CoverURL)
 	if err != nil {
@@ -272,33 +266,11 @@ func (p *publishPipeline) prepareSourceResync(ctx context.Context, job publishJo
 	}
 	candidate.ContentHTML = html
 	candidate.ImageMap = imageMap
-	candidate.RulePresetID = result.ResolvedRule.PresetID
-	candidate.RuleRevision = result.ResolvedRule.Revision
-	candidate.RuleConfigHash = result.ResolvedRule.ConfigHash
+	recordSiteRender(&candidate, result, result.OutputHash)
 	candidate.RuleSnapshotJSON = ""
-	candidate.RendererBuildSHA = result.RendererBuildSHA
-	candidate.RenderOutputHash = result.OutputHash
 	freezePublishContent(&candidate, pipelineNow(p))
 	news, err := p.buildSiteNews(ctx, candidate, foodTalksPublishStatusPublished)
 	return candidate, news, err
-}
-
-func (p *publishPipeline) fetchSourceResyncBlocks(ctx context.Context, job publishJob, rulePackID string) (publishFetchedArticle, error) {
-	if p.fetch == nil {
-		return publishFetchedArticle{}, errors.New("排版工具缺少公众号原文抓取内核")
-	}
-	fetched, err := p.fetch(withPublishRulePackID(ctx, rulePackID), job.SourceURL)
-	if err != nil {
-		return publishFetchedArticle{}, fmt.Errorf("从公众号原文重新抓取失败: %w", err)
-	}
-	fetched.BlocksJSON = strings.TrimSpace(fetched.BlocksJSON)
-	if fetched.BlocksJSON == "" {
-		return publishFetchedArticle{}, errors.New("公众号原文未解析出可排版正文")
-	}
-	if title := strings.TrimSpace(fetched.Title); title != "" && normalizeSiteTitle(title) != normalizeSiteTitle(job.Title) {
-		return publishFetchedArticle{}, fmt.Errorf("公众号标题已变为“%s”，为防止链接错配未覆盖网站稿", title)
-	}
-	return fetched, nil
 }
 
 // followSiteSourceJudgement 网站上的来源类型、来源跟着这次重新抓到的判定走：现稿上还是我们按旧判定写的（没人手改），
@@ -306,23 +278,22 @@ func (p *publishPipeline) fetchSourceResyncBlocks(ctx context.Context, job publi
 // 旧判定把来源记成了自家号）。有人在后台改过来源的不动。回 true 是改了。
 func (p *publishPipeline) followSiteSourceJudgement(ctx context.Context, news *foodTalksNews, live foodTalksNewsDetail, before, after publishJob) (bool, error) {
 	oldType, oldName := siteSourceFor(before)
-	newType, newName := siteSourceFor(after)
+	next, err := siteSourceFields(after)
+	if err != nil {
+		return false, err
+	}
 	sameName := func(a, b string) bool { return normalizeFoodTalksSourceName(a) == normalizeFoodTalksSourceName(b) }
-	if oldType == newType && sameName(oldName, newName) {
+	if oldType == next.sourceType && sameName(oldName, next.sourceName) {
 		return false, nil
 	}
 	if live.SourceType != oldType || !sameName(live.SourceName, oldName) {
 		return false, nil
 	}
-	if newType != oldType {
-		primary, categories, err := siteCategoryIDsFor(newType)
-		if err != nil {
-			return false, err
-		}
-		news.PrimaryCategoryID, news.CategoryIDs = primary, categories
+	if next.sourceType != oldType {
+		news.PrimaryCategoryID, news.CategoryIDs = next.primary, next.categoryIDs
 	}
-	news.SourceType = newType
-	news.SourceName, news.SourceID = newName, p.articleSourceID(ctx, after, newName)
+	news.SourceType = next.sourceType
+	news.SourceName, news.SourceID = next.sourceName, p.articleSourceID(ctx, after, next.sourceName)
 	return true, nil
 }
 
@@ -578,32 +549,6 @@ func foodTalksManualContentChanged(liveContent, storedContent, siteContentHash s
 	liveText := strings.Join(strings.Fields(htmlToPlainText(liveContent)), " ")
 	storedText := strings.Join(strings.Fields(htmlToPlainText(storedContent)), " ")
 	return liveText != storedText || !slices.Equal(extractImgSrcs(liveContent), extractImgSrcs(storedContent))
-}
-
-func preserveFoodTalksLiveMetadata(news *foodTalksNews, live foodTalksNewsDetail) {
-	news.Title = live.Title
-	news.CoverImg = live.CoverImg
-	news.SourceType = live.SourceType
-	news.SourceID = live.SourceID
-	news.SourceName = live.SourceName
-	news.Author = live.Author
-	news.Summary = live.Summary
-	news.NewsTags = append([]foodTalksNewsTag{}, live.NewsTags...)
-	news.PublishStatus = live.PublishStatus
-	news.IsPublic = boolInt(live.IsPublic)
-	news.IsLatest = live.IsLatest
-	news.ImgPreviewEnable = live.ImgPreviewEnable
-	news.CommentEnable = live.CommentEnable
-	news.PublishTime = live.PublishTime
-	news.PrimaryCategoryID, news.CategoryIDs = foodTalksDetailCategoryIDs(live.NewsCategories)
-	news.SEOTitle = live.SEOTitle
-	news.SEOKeywords = live.SEOKeywords
-	news.SEODescription = live.SEODescription
-	news.NewsRelationIDs = foodTalksDetailNewsRelationIDs(live.NewsRelation)
-	news.TopicSectionIDList = append([]int64{}, live.TopicSectionIDList...)
-	news.RelatedCompanyIDs = foodTalksDetailCompanyIDs(live.RelatedCompanies)
-	news.RelatedFoodpediaIDs = foodTalksDetailFoodpediaIDs(live.RelatedFoodpedias)
-	news.Language = live.Language
 }
 
 func foodTalksDetailCategoryIDs(categories []foodTalksNewsCategoryDetail) (int64, []int64) {

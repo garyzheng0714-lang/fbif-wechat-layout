@@ -136,11 +136,25 @@ func publishSiteNormalizeAuthor(v string) string {
 
 var publishSiteAuthorLineRe = regexp.MustCompile(`^(?:作者|撰文|撰稿|文)\s*[:：]\s*(.+)$`)
 
-// publishSiteIsMoteArticle 判定 Mote 文章：任务作者字段或正文作者行（作者：Mote莫特）
-// 命中 mote/莫特。与公众号规则 13 的 is_mote_author 同口径（includes mote|莫特）。
+// publishMoteAuthorWords 作者名（去空白、转小写）里含这几个字就是 Mote 的稿。网页那边（公众号规则 13 的
+// is_mote_author）读规则里的作者别名组 mote 和署名正则，后台改了别名或署名写成「文｜Mote莫特」时两边会不一样；
+// Go 这边照旧用这份（2026-12 用户定「先不统一」）。
+var publishMoteAuthorWords = []string{"mote", "莫特"}
+
+func publishMoteAuthorName(name string) bool {
+	v := publishSiteNormalizeAuthor(name)
+	for _, word := range publishMoteAuthorWords {
+		if v != "" && strings.Contains(v, word) {
+			return true
+		}
+	}
+	return false
+}
+
+// publishSiteIsMoteArticle 判定 Mote 文章：任务作者字段或正文作者行（作者：Mote莫特）是 Mote。
+// Mote 才有的做法（目录收标题2、系列标签、系列链接改站内）都只问它。
 func publishSiteIsMoteArticle(job publishJob) bool {
-	if v := publishSiteNormalizeAuthor(job.Author); v != "" &&
-		(strings.Contains(v, "mote") || strings.Contains(v, "莫特")) {
+	if publishMoteAuthorName(job.Author) {
 		return true
 	}
 	var blocks []Block
@@ -148,16 +162,11 @@ func publishSiteIsMoteArticle(job publishJob) bool {
 		return false
 	}
 	for _, block := range blocks {
-		if block.K == "cap" || block.K == "img" || block.K == "video" || block.K == "table" {
+		if !articleTextBlock(block) {
 			continue
 		}
 		line := strings.TrimSpace(publishExternalDistributionBlockText(block))
-		m := publishSiteAuthorLineRe.FindStringSubmatch(line)
-		if m == nil {
-			continue
-		}
-		v := publishSiteNormalizeAuthor(m[1])
-		if strings.Contains(v, "mote") || strings.Contains(v, "莫特") {
+		if m := publishSiteAuthorLineRe.FindStringSubmatch(line); m != nil && publishMoteAuthorName(m[1]) {
 			return true
 		}
 	}
@@ -183,7 +192,7 @@ func publishSiteSeriesNames(blocksJSON string) []string {
 	seen := map[string]bool{}
 	var names []string
 	for _, block := range blocks {
-		if block.K == "cap" || block.K == "img" || block.K == "video" || block.K == "table" {
+		if !articleTextBlock(block) {
 			continue
 		}
 		text := publishExternalDistributionBlockText(block)

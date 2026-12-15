@@ -1,0 +1,70 @@
+{
+  "_说明": "FoodTalks 渲染器（render-service/render.mjs，ft-default，页脚开）真排出来、Go 又读回去的样稿，认法见 api/publish_site_readback.go。tests/site-readback.test.mjs 现排一遍逐字比，TestSiteReadbackParsesRendererOutput 用 Go 的认法去读。渲染器改了文末声明或图注、署名样式，先看 Go 还认不认，再用 GOLDEN_UPDATE=1 node --test tests/site-readback.test.mjs 重写 html。",
+  "title": "雀巢收购植物基品牌",
+  "source": "https://mp.weixin.qq.com/s/sample",
+  "blocks": [
+    {
+      "k": "txt",
+      "runs": [
+        {
+          "type": "txt",
+          "text": "作者：张三"
+        }
+      ]
+    },
+    {
+      "k": "txt",
+      "runs": [
+        {
+          "type": "txt",
+          "text": "雀巢宣布收购某植物基品牌。"
+        }
+      ]
+    },
+    {
+      "k": "img",
+      "src": "https://mmbiz.qpic.cn/mmbiz_jpg/fake/640.jpg",
+      "dataW": "640",
+      "dataRatio": "0.56"
+    },
+    {
+      "k": "cap",
+      "text": "雀巢新品"
+    },
+    {
+      "k": "txt",
+      "runs": [
+        {
+          "type": "txt",
+          "text": "交易金额未披露。"
+        }
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "name": "原创",
+      "provenance": {
+        "original": true,
+        "source": ""
+      },
+      "html": "<p style=\"text-align: justify;\"><em><span style=\"font-size: 14px; color: #888888;\">作者：张三</span></em></p>\n<p style=\"text-align: justify;\"><br></p>\n<p style=\"text-align: justify;\">雀巢宣布收购某植物基品牌。</p>\n<p style=\"text-align: justify;\"><br></p>\n<figure class=\"image\"><img style=\"display: block; margin-left: auto; margin-right: auto; max-width: 100%; height: auto;\" src=\"https://mmbiz.qpic.cn/mmbiz_jpg/fake/640.jpg\" alt=\"\" width=\"600\" class=\"mc-img\" referrerpolicy=\"no-referrer\"><figcaption><p style=\"text-align: center;\"><span style=\"font-size: 12px; color: #888888;\">雀巢新品</span></p></figcaption></figure>\n<p style=\"text-align: center;\"><br></p>\n<p style=\"text-align: justify;\">交易金额未披露。</p>\n<p style=\"text-align: justify;\"><br></p>\n<p style=\"text-align: justify;\"><strong><span style=\"color: #01396a;\"><em><span style=\"font-size: 14px;\">提示：</span></em></span></strong></p>\n<p style=\"text-align: justify;\"><em><span style=\"font-size: 14px; color: #7f7f7f;\">*本文为FBIF食品饮料创新（ID：FoodInnovation）原创<a href=\"https://mp.weixin.qq.com/s/sample\" target=\"_blank\" rel=\"noopener\">《雀巢收购植物基品牌》</a>，不代表FoodTalks立场，转载请联系出处。</span></em></p>\n<p style=\"text-align: left;\"><em><span style=\"color: #7f7f7f; font-size: 14px;\">*资讯投稿与商务合作，请查看&ldquo;<a style=\"text-decoration: underline; color: #105b89;\" href=\"https://www.foodtalks.cn/news/30752\" target=\"_blank\" rel=\"noopener\">FoodTalks商务合作方案</a>&rdquo;，并联系Bobo。</span></em></p>\n<p><img class=\"mc-img\" style=\"display: block; margin-left: auto; margin-right: auto; max-width: 100%; height: auto;\" src=\"https://fbifmp-layout.foodtalks.cn/assets/fbif/bobo-card.webp\" alt=\"Bobo二维码\" width=\"600\" /></p>\n<p style=\"color: #01396a; font-size: 20px;\"><strong>加入微信群</strong></p>\n<p><br /></p>\n<p><img class=\"mc-img\" style=\"display: block; margin-left: auto; margin-right: auto;\" src=\"https://static.foodtalks.cn/image/news/6e309987660da9af009b89be08c4aa74ed78.png\" alt=\"00\" width=\"600\" height=\"267\" /></p>\n<p style=\"text-align: left;\"><em><span style=\"color: #7f7f7f; font-size: 14px;\">*如遇二维码失效无法加群，请联系工作人员Lemon（微信号：FBIF_Lemon）。</span></em></p>\n<p style=\"color: #01396a; font-size: 20px;\"><strong>关注公众号</strong></p>\n<p><br /></p>\n<p><img class=\"mc-img\" style=\"display: block; margin-left: auto; margin-right: auto;\" src=\"https://static.foodtalks.cn/image/post/b5b448f324a538209eb53379bef8dea9a7bf.jpg\" alt=\"\" width=\"600\" height=\"221\" /></p>\n<p><img style=\"max-width: 100%; height: 27px; width: 126px;\" src=\"https://static.foodtalks.cn/uploads/images/202007/e155b7852c10a72f7b73157fdf9c4bf0.png\" alt=\"FoodTalks logo\" width=\"130\" height=\"27\" border=\"0\" /></p>\n<p>点击获取更多<a style=\"text-decoration: underline; color: #105b89;\" href=\"https://www.foodtalks.cn/\" target=\"_blank\" rel=\"noopener\">全球食品资讯</a></p>"
+    },
+    {
+      "name": "转载有来源",
+      "provenance": {
+        "original": false,
+        "source": "新周刊"
+      },
+      "html": "<p style=\"text-align: justify;\"><em><span style=\"font-size: 14px; color: #888888;\">本文为新周刊原创，作者：张三，转载请联系出处。</span></em></p>\n<p style=\"text-align: justify;\"><br></p>\n<p style=\"text-align: justify;\">雀巢宣布收购某植物基品牌。</p>\n<p style=\"text-align: justify;\"><br></p>\n<figure class=\"image\"><img style=\"display: block; margin-left: auto; margin-right: auto; max-width: 100%; height: auto;\" src=\"https://mmbiz.qpic.cn/mmbiz_jpg/fake/640.jpg\" alt=\"\" width=\"600\" class=\"mc-img\" referrerpolicy=\"no-referrer\"><figcaption><p style=\"text-align: center;\"><span style=\"font-size: 12px; color: #888888;\">雀巢新品</span></p></figcaption></figure>\n<p style=\"text-align: center;\"><br></p>\n<p style=\"text-align: justify;\">交易金额未披露。</p>\n<p style=\"text-align: justify;\"><br></p>\n<p style=\"text-align: justify;\"><strong><span style=\"color: #01396a;\"><em><span style=\"font-size: 14px;\">提示：</span></em></span></strong></p>\n<p style=\"text-align: justify;\"><em><span style=\"font-size: 14px; color: #7f7f7f;\">*本文为新周刊原创<a href=\"https://mp.weixin.qq.com/s/sample\" target=\"_blank\" rel=\"noopener\">《雀巢收购植物基品牌》</a>，不代表FoodTalks立场，转载请联系出处。</span></em></p>\n<p style=\"text-align: left;\"><em><span style=\"color: #7f7f7f; font-size: 14px;\">*资讯投稿与商务合作，请查看&ldquo;<a style=\"text-decoration: underline; color: #105b89;\" href=\"https://www.foodtalks.cn/news/30752\" target=\"_blank\" rel=\"noopener\">FoodTalks商务合作方案</a>&rdquo;，并联系Bobo。</span></em></p>\n<p><img class=\"mc-img\" style=\"display: block; margin-left: auto; margin-right: auto; max-width: 100%; height: auto;\" src=\"https://fbifmp-layout.foodtalks.cn/assets/fbif/bobo-card.webp\" alt=\"Bobo二维码\" width=\"600\" /></p>\n<p style=\"color: #01396a; font-size: 20px;\"><strong>加入微信群</strong></p>\n<p><br /></p>\n<p><img class=\"mc-img\" style=\"display: block; margin-left: auto; margin-right: auto;\" src=\"https://static.foodtalks.cn/image/news/6e309987660da9af009b89be08c4aa74ed78.png\" alt=\"00\" width=\"600\" height=\"267\" /></p>\n<p style=\"text-align: left;\"><em><span style=\"color: #7f7f7f; font-size: 14px;\">*如遇二维码失效无法加群，请联系工作人员Lemon（微信号：FBIF_Lemon）。</span></em></p>\n<p style=\"color: #01396a; font-size: 20px;\"><strong>关注公众号</strong></p>\n<p><br /></p>\n<p><img class=\"mc-img\" style=\"display: block; margin-left: auto; margin-right: auto;\" src=\"https://static.foodtalks.cn/image/post/b5b448f324a538209eb53379bef8dea9a7bf.jpg\" alt=\"\" width=\"600\" height=\"221\" /></p>\n<p><img style=\"max-width: 100%; height: 27px; width: 126px;\" src=\"https://static.foodtalks.cn/uploads/images/202007/e155b7852c10a72f7b73157fdf9c4bf0.png\" alt=\"FoodTalks logo\" width=\"130\" height=\"27\" border=\"0\" /></p>\n<p>点击获取更多<a style=\"text-decoration: underline; color: #105b89;\" href=\"https://www.foodtalks.cn/\" target=\"_blank\" rel=\"noopener\">全球食品资讯</a></p>"
+    },
+    {
+      "name": "转载说不出来源",
+      "provenance": {
+        "original": false,
+        "source": ""
+      },
+      "html": "<p style=\"text-align: justify;\"><em><span style=\"font-size: 14px; color: #888888;\">作者：张三</span></em></p>\n<p style=\"text-align: justify;\"><br></p>\n<p style=\"text-align: justify;\">雀巢宣布收购某植物基品牌。</p>\n<p style=\"text-align: justify;\"><br></p>\n<figure class=\"image\"><img style=\"display: block; margin-left: auto; margin-right: auto; max-width: 100%; height: auto;\" src=\"https://mmbiz.qpic.cn/mmbiz_jpg/fake/640.jpg\" alt=\"\" width=\"600\" class=\"mc-img\" referrerpolicy=\"no-referrer\"><figcaption><p style=\"text-align: center;\"><span style=\"font-size: 12px; color: #888888;\">雀巢新品</span></p></figcaption></figure>\n<p style=\"text-align: center;\"><br></p>\n<p style=\"text-align: justify;\">交易金额未披露。</p>\n<p style=\"text-align: justify;\"><br></p>\n<p style=\"text-align: justify;\"><strong><span style=\"color: #01396a;\"><em><span style=\"font-size: 14px;\">提示：</span></em></span></strong></p>\n<p style=\"text-align: justify;\"><em><span style=\"font-size: 14px; color: #7f7f7f;\">*本文为转载文章<a href=\"https://mp.weixin.qq.com/s/sample\" target=\"_blank\" rel=\"noopener\">《雀巢收购植物基品牌》</a>，不代表FoodTalks立场，转载请联系出处。</span></em></p>\n<p style=\"text-align: left;\"><em><span style=\"color: #7f7f7f; font-size: 14px;\">*资讯投稿与商务合作，请查看&ldquo;<a style=\"text-decoration: underline; color: #105b89;\" href=\"https://www.foodtalks.cn/news/30752\" target=\"_blank\" rel=\"noopener\">FoodTalks商务合作方案</a>&rdquo;，并联系Bobo。</span></em></p>\n<p><img class=\"mc-img\" style=\"display: block; margin-left: auto; margin-right: auto; max-width: 100%; height: auto;\" src=\"https://fbifmp-layout.foodtalks.cn/assets/fbif/bobo-card.webp\" alt=\"Bobo二维码\" width=\"600\" /></p>\n<p style=\"color: #01396a; font-size: 20px;\"><strong>加入微信群</strong></p>\n<p><br /></p>\n<p><img class=\"mc-img\" style=\"display: block; margin-left: auto; margin-right: auto;\" src=\"https://static.foodtalks.cn/image/news/6e309987660da9af009b89be08c4aa74ed78.png\" alt=\"00\" width=\"600\" height=\"267\" /></p>\n<p style=\"text-align: left;\"><em><span style=\"color: #7f7f7f; font-size: 14px;\">*如遇二维码失效无法加群，请联系工作人员Lemon（微信号：FBIF_Lemon）。</span></em></p>\n<p style=\"color: #01396a; font-size: 20px;\"><strong>关注公众号</strong></p>\n<p><br /></p>\n<p><img class=\"mc-img\" style=\"display: block; margin-left: auto; margin-right: auto;\" src=\"https://static.foodtalks.cn/image/post/b5b448f324a538209eb53379bef8dea9a7bf.jpg\" alt=\"\" width=\"600\" height=\"221\" /></p>\n<p><img style=\"max-width: 100%; height: 27px; width: 126px;\" src=\"https://static.foodtalks.cn/uploads/images/202007/e155b7852c10a72f7b73157fdf9c4bf0.png\" alt=\"FoodTalks logo\" width=\"130\" height=\"27\" border=\"0\" /></p>\n<p>点击获取更多<a style=\"text-decoration: underline; color: #105b89;\" href=\"https://www.foodtalks.cn/\" target=\"_blank\" rel=\"noopener\">全球食品资讯</a></p>"
+    }
+  ]
+}

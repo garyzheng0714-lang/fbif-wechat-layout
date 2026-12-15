@@ -13,7 +13,7 @@ package main
 // 真 @ 管理后台「发布链路 → 校对负责人」。
 //
 // 不挡任何东西：不改正文、不改风险结论与审核卡、不影响审核/发布/外发。同一组错误只提醒一次；
-// 重跑风险检查后错误变了才再提醒。持久 outbox：失败按通知退避重试，超过次数进死信（监控计数，红线 30）。
+// 重跑风险检查后错误变了才再提醒。发到哪、怎么回复、outbox 与外发待修改提醒共用（review_card_thread.go）。
 
 import (
 	"context"
@@ -50,11 +50,15 @@ type publishProofreadReminder struct {
 	Sent       string            `json:"sent,omitempty"`
 	Round      string            `json:"round,omitempty"`
 	MessageIDs map[string]string `json:"message_ids,omitempty"`
-	State      string            `json:"state,omitempty"` // pending / sending / dead_letter
+	State      string            `json:"state,omitempty"` // outbox，见 review_card_thread.go
 	Attempts   int               `json:"attempts,omitempty"`
 	Error      string            `json:"error,omitempty"`
 	SentAt     string            `json:"sent_at,omitempty"`
 	Skipped    string            `json:"skipped,omitempty"` // 没发的原因（如没设校对负责人）
+}
+
+func (r *publishProofreadReminder) outbox() cardThreadOutbox {
+	return cardThreadOutbox{state: &r.State, attempts: &r.Attempts, err: &r.Error}
 }
 
 //go:embed editorial/proofread_prompt.md
@@ -125,7 +129,7 @@ func notePublishProofread(job *publishJob) bool {
 		r.State, r.Checked, r.Findings = "", "", nil
 		return false
 	}
-	r.State = publishExternalCardPending
+	r.State = cardThreadPending
 	return true
 }
 
@@ -141,7 +145,7 @@ func publishProofreadDropped(job publishJob) bool {
 // publishProofreadAwaitingCard 提醒挂着、但审核卡还没发出：在等卡片，不算积压的通知（卡片自己的
 // outbox 另有计数）。
 func publishProofreadAwaitingCard(job publishJob) bool {
-	return job.ProofreadReminder.State == publishExternalCardPending &&
+	return job.ProofreadReminder.State == cardThreadPending &&
 		len(job.ReviewCardMsgIDs) == 0 && strings.TrimSpace(job.ReviewCardMsgID) == ""
 }
 
@@ -162,30 +166,28 @@ func (p *publishPipeline) dispatchProofreadReminderLocked(jobID int64) func() {
 	p.proofreadReminderMu.Lock()
 	defer p.proofreadReminderMu.Unlock()
 	job, err := p.store.byID(jobID)
-	if err != nil || job.ProofreadReminder.State != publishExternalCardPending {
+	if err != nil || job.ProofreadReminder.State != cardThreadPending {
 		return nil
 	}
 	if publishProofreadDropped(job) {
 		_, _, _ = p.store.updateIf(jobID, func(current publishJob) bool {
-			return current.ProofreadReminder.State == publishExternalCardPending
+			return current.ProofreadReminder.State == cardThreadPending
 		}, func(current *publishJob) {
 			current.ProofreadReminder.State = ""
 			current.ProofreadReminder.Skipped = "文章没有发布，不再提醒"
 		})
 		return nil
 	}
-	settings, err := p.externalReminderTargets(job)
+	settings, err := p.cardThreadTargets(job)
 	if err != nil || !p.proofreadCardSent(job, settings) {
 		// 审核卡还没发出：等卡片发出后（dispatchPublishNotification）再来。
 		return nil
 	}
 	want := job.ProofreadReminder.Want
 	claimed, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
-		return current.ProofreadReminder.State == publishExternalCardPending && current.ProofreadReminder.Want == want
+		return current.ProofreadReminder.State == cardThreadPending && current.ProofreadReminder.Want == want
 	}, func(current *publishJob) {
-		current.ProofreadReminder.State = publishExternalCardSending
-		current.ProofreadReminder.Attempts++
-		current.ProofreadReminder.Error = ""
+		current.ProofreadReminder.outbox().claim()
 	})
 	if err != nil || !swapped {
 		return nil
@@ -208,23 +210,17 @@ func (p *publishPipeline) dispatchProofreadReminderLocked(jobID int64) func() {
 			}
 			r.SentAt = pipelineNow(p).Format(time.RFC3339)
 		}
-		if r.Want != want || r.State != publishExternalCardSending {
+		if r.Want != want || r.State != cardThreadSending {
 			// 发送期间风险结论又变了：保持 pending，交给已安排的下一次。
 			return
 		}
+		r.outbox().settle(sendErr)
 		if sendErr == nil {
-			r.State, r.Error, r.Skipped = "", "", skipped
+			r.Skipped = skipped
 			if skipped == "" && round != "" {
 				r.Sent = round
 			}
-			return
 		}
-		if r.Attempts >= publishExternalCardMaxAttempts {
-			r.State = publishExternalCardDeadLetter
-		} else {
-			r.State = publishExternalCardPending
-		}
-		r.Error = truncateRunes(strings.Join(strings.Fields(sendErr.Error()), " "), 500)
 	})
 	if persistErr != nil {
 		log.Printf("publish: ack proofread reminder for job %d failed: %v", jobID, persistErr)
@@ -237,17 +233,7 @@ func (p *publishPipeline) dispatchProofreadReminderLocked(jobID int64) func() {
 		log.Printf("publish: proofread reminder for job %d failed: %v", jobID, sendErr)
 	}
 	r := failed.ProofreadReminder
-	if r.State != publishExternalCardPending {
-		return nil
-	}
-	if r.Want != want {
-		return func() { p.scheduleProofreadReminder(jobID) }
-	}
-	if p.retryNotification != nil {
-		delay := publishNotificationRetryDelay(r.Attempts)
-		return func() { p.retryNotification(delay, func() { p.scheduleProofreadReminder(jobID) }) }
-	}
-	return nil
+	return p.cardThreadNext(r.State, r.Attempts, r.Want != want, func() { p.scheduleProofreadReminder(jobID) })
 }
 
 // proofreadCardSent 这篇的审核卡至少在一个审核群里发出去了（提醒要回复在卡片话题下）。
@@ -286,7 +272,7 @@ func (p *publishPipeline) runProofreadReminder(ctx context.Context, claimed publ
 	if round == "" || round == r.Sent {
 		return "", nil, "", nil
 	}
-	settings, err := p.externalReminderTargets(claimed)
+	settings, err := p.cardThreadTargets(claimed)
 	if err != nil {
 		return round, nil, "", err
 	}
@@ -325,15 +311,7 @@ func (p *publishPipeline) sendProofreadReminderToChat(ctx context.Context, job p
 	if p.proofreadReminderSender != nil {
 		return p.proofreadReminderSender(ctx, job, chatID, post)
 	}
-	settings, apps, err := p.reviewDeliveryForJob(job)
-	if err != nil {
-		return "", err
-	}
-	notifier, err := p.configuredReviewNotifier(settings, apps, chatID)
-	if err != nil {
-		return "", err
-	}
-	return notifier.replyPostWithID(ctx, p.reviewCardMessageIDForChat(job, chatID), post, true)
+	return p.replyInCardThread(ctx, job, chatID, p.reviewCardMessageIDForChat(job, chatID), post)
 }
 
 // publishProofreadOwners 校对负责人：open_id 按审核应用区分，换了应用就 @ 不到原来的人。
@@ -352,13 +330,7 @@ func (p *publishPipeline) publishProofreadOwners(appProfileID string) []publishD
 // 原创稿署名没对上群里的人时说一句没找到谁；最后一句说不影响同步、请核对。
 func buildProofreadReminder(job publishJob, owners []publishDistributionOwner, missing []string) map[string]any {
 	findings := job.ProofreadReminder.Findings
-	var head []any
-	for _, owner := range owners {
-		if id := strings.TrimSpace(owner.OpenID); id != "" {
-			head = append(head, postAt(id), postText(" ", false))
-		}
-	}
-	head = append(head, postText(fmt.Sprintf("#%d《%s》有 %d 处确定的错误，请核对：",
+	head := append(cardThreadMentions(owners), postText(fmt.Sprintf("#%d《%s》有 %d 处确定的错误，请核对：",
 		job.ID, reviewCardSafeOrDash(job.Title, 80), len(findings)), false))
 	lines := [][]any{head}
 	for i, finding := range findings {
@@ -379,7 +351,8 @@ func proofreadPlain(value string, limit int) string {
 	return truncateRunes(strings.Join(strings.Fields(value), " "), limit)
 }
 
-// verifyProofread 复核候选条目，只留确定无疑、改法唯一的错误。
+// verifyProofread 复核候选条目，只留确定无疑、改法唯一的错误。复核看的正文与风险检查同一份（riskBodyText）：
+// 候选的原句是风险检查从那份里摘的，wrong 也要逐字在那份里。
 func (p *publishPipeline) verifyProofread(ctx context.Context, job publishJob) ([]publishProofreadFinding, error) {
 	candidates := publishProofreadCandidates(job.RiskItems)
 	if len(candidates) == 0 {
@@ -387,24 +360,20 @@ func (p *publishPipeline) verifyProofread(ctx context.Context, job publishJob) (
 	}
 	verify := p.proofreadVerify
 	if verify == nil {
-		verify = aiVerifyProofread
+		verify = func(ctx context.Context, job publishJob, bodyText string, candidates []publishRiskItem) (string, error) {
+			return aiVerifyProofreadText(ctx, job.Title, bodyText, candidates)
+		}
 	}
-	bodyText, raw, err := verify(ctx, job, candidates)
+	bodyText := riskBodyText(job.ContentHTML)
+	raw, err := verify(ctx, job, bodyText, candidates)
 	if err != nil {
 		return nil, err
 	}
 	return parsePublishProofread(raw, candidates, job.Title+"\n"+bodyText)
 }
 
-// aiVerifyProofread 复核走 MiMo Pro（ai_models.go）：结论会直接 @ 人，是高价值判断。
-// 返回模型实际看到的正文（服务端校验 wrong 用）与模型原文。
-func aiVerifyProofread(ctx context.Context, job publishJob, candidates []publishRiskItem) (string, string, error) {
-	bodyText := htmlToPlainText(job.ContentHTML)
-	text, err := aiVerifyProofreadText(ctx, job.Title, bodyText, candidates)
-	return bodyText, text, err
-}
-
 // aiVerifyProofreadText 对一份标题和纯文字正文复核初检挑出的条目，返回模型原文；发布流水线和网页校对共用。
+// 复核走 MiMo Pro（ai_models.go）：结论会直接 @ 人，是高价值判断。
 func aiVerifyProofreadText(ctx context.Context, title, bodyText string, candidates []publishRiskItem) (string, error) {
 	var b strings.Builder
 	b.WriteString(riskUserInput(title, bodyText, time.Now()))
@@ -545,7 +514,7 @@ func registerPublishProofreadRoutes(mux *http.ServeMux, p *publishPipeline, auth
 				writeError(w, http.StatusBadGateway, err.Error())
 				return
 			}
-			settings, err := p.externalReminderTargets(job)
+			settings, err := p.cardThreadTargets(job)
 			if err != nil {
 				writeError(w, http.StatusBadGateway, err.Error())
 				return
@@ -569,7 +538,7 @@ func registerPublishProofreadRoutes(mux *http.ServeMux, p *publishPipeline, auth
 		if _, err := p.store.update(id, func(current *publishJob) {
 			reminder := &current.ProofreadReminder
 			reminder.Want, reminder.Checked = publishProofreadWant(*current), ""
-			reminder.State, reminder.Attempts, reminder.Error, reminder.Skipped = publishExternalCardPending, 0, "", ""
+			reminder.State, reminder.Attempts, reminder.Error, reminder.Skipped = cardThreadPending, 0, "", ""
 		}); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -586,26 +555,14 @@ func registerPublishProofreadRoutes(mux *http.ServeMux, p *publishPipeline, auth
 
 // recoverProofreadReminder 启动时把中断的提醒接着做完。
 func (p *publishPipeline) recoverProofreadReminder(job publishJob) {
-	switch job.ProofreadReminder.State {
-	case publishExternalCardSending:
-		reset, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
-			return current.ProofreadReminder.State == publishExternalCardSending
-		}, func(current *publishJob) {
-			current.ProofreadReminder.State = publishExternalCardPending
-		})
-		if err == nil && swapped {
-			p.scheduleProofreadReminder(reset.ID)
-		}
-	case publishExternalCardPending:
-		p.scheduleProofreadReminder(job.ID)
-	}
+	p.recoverCardThread(job, func(j *publishJob) cardThreadOutbox { return j.ProofreadReminder.outbox() }, p.scheduleProofreadReminder)
 }
 
 // monitorProofreadJob 校对提醒（回复在审核卡下、@ 校对负责人）是持久通知；还在等审核卡发出的不算待发。
 func monitorProofreadJob(status *publishMonitoringStatus, watch *publishJobWatch, job publishJob, _ time.Time, _ int64) {
 	r := job.ProofreadReminder
-	status.noteOutbox(watch, (r.State == publishExternalCardPending && !publishProofreadAwaitingCard(job)) || r.State == publishExternalCardSending,
-		r.State == publishExternalCardDeadLetter, r.Error)
+	status.noteOutbox(watch, (r.State == cardThreadPending && !publishProofreadAwaitingCard(job)) || r.State == cardThreadSending,
+		r.State == cardThreadDeadLetter, r.Error)
 }
 
 // publishProofreadState 校对提醒自己的锁和测试接缝（publishPipeline 内嵌）。
@@ -614,7 +571,7 @@ type publishProofreadState struct {
 	proofreadReminderMu sync.Mutex
 	// 以下两个仅测试注入：校对提醒的发送与复核（默认走审核应用与 MiMo Pro）。
 	proofreadReminderSender func(ctx context.Context, job publishJob, chatID string, post map[string]any) (string, error)
-	proofreadVerify         func(ctx context.Context, job publishJob, candidates []publishRiskItem) (string, string, error)
+	proofreadVerify         func(ctx context.Context, job publishJob, bodyText string, candidates []publishRiskItem) (string, error)
 	// proofreadMemberLister 仅测试注入：审核群成员连同飞书资料里的笔名（默认用审核应用调飞书）。
 	proofreadMemberLister func(ctx context.Context, appProfileID, chatID string) ([]proofreadMember, error)
 }

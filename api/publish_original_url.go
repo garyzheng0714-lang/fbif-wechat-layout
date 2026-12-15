@@ -56,7 +56,7 @@ func publishJobBodyParagraphs(blocksJSON string) []string {
 	}
 	var out []string
 	for _, block := range blocks {
-		if block.K == "cap" || block.K == "img" || block.K == "video" || block.K == "table" {
+		if !articleTextBlock(block) {
 			continue
 		}
 		if text := publishExternalDistributionBlockText(block); text != "" {

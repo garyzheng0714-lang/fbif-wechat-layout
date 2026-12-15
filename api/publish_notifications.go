@@ -122,7 +122,7 @@ func (p *publishPipeline) dispatchPublishNotification(jobID int64) {
 		if persistErr != nil {
 			log.Printf("publish: ack job %d notification failed（启动恢复会重发）: %v", jobID, persistErr)
 		}
-		if claimed.ProofreadReminder.State == publishExternalCardPending {
+		if claimed.ProofreadReminder.State == cardThreadPending {
 			// 校对提醒回复在审核卡话题下：等卡片发出才发得了。
 			p.scheduleProofreadReminder(jobID)
 		}
@@ -915,7 +915,7 @@ func (p *publishPipeline) recheckPublishRisk(ctx context.Context, jobID int64) (
 	if !swapped {
 		return job, errors.New("任务在重跑期间已被审核或内容已变化，结论未写入")
 	}
-	if updated.ProofreadReminder.State == publishExternalCardPending {
+	if updated.ProofreadReminder.State == cardThreadPending {
 		p.scheduleProofreadReminder(updated.ID)
 	}
 	return updated, p.sendReviewPendingNotification(ctx, updated)

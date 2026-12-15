@@ -144,6 +144,21 @@ var goTwinImpls = map[string]map[string]twinExamImpl{
 		}),
 		"go.captionSourcePattern": twinRegexImpl(captionSourcePattern),
 	},
+	"provenance": {
+		"go.ownAccount": twinStringImpl(func(s string) any {
+			own := siteOwnAccounts()
+			return own[s] || publishExternalSourceIsOwn(s, own)
+		}),
+		"go.ownAccountExact":      twinStringImpl(func(s string) any { return siteOwnAccounts()[s] }),
+		"go.siteRepostDisclosure": twinStringImpl(func(s string) any { return siteRepostDisclosure(s) }),
+		"go.publishDeclaredSource": func(t *testing.T, in json.RawMessage) any {
+			blocks, err := json.Marshal(twinTextBlocks(twinStrings(t, in)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return publishDeclaredSource(string(blocks))
+		},
+	},
 	"char-count": {
 		"go.titleLength": func(t *testing.T, in json.RawMessage) any {
 			var c struct {

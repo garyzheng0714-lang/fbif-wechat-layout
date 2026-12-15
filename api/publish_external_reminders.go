@@ -41,7 +41,7 @@ type publishExternalReminder struct {
 	Signature  string            `json:"signature,omitempty"`
 	MessageIDs map[string]string `json:"message_ids,omitempty"` // 审核群 → 这一轮开场消息的 message_id
 	ClosedIDs  map[string]string `json:"closed_ids,omitempty"`  // 审核群 → 这一轮「都改好了」的 message_id
-	State      string            `json:"state,omitempty"`       // pending / sending / dead_letter
+	State      string            `json:"state,omitempty"`       // outbox，见 review_card_thread.go
 	Attempts   int               `json:"attempts,omitempty"`
 	Error      string            `json:"error,omitempty"`
 	Seq        int64             `json:"seq,omitempty"`
@@ -49,10 +49,17 @@ type publishExternalReminder struct {
 	Skipped    string            `json:"skipped,omitempty"` // 没发的原因（如没设负责人）
 }
 
+func (r *publishExternalReminder) outbox() cardThreadOutbox {
+	return cardThreadOutbox{state: &r.State, attempts: &r.Attempts, err: &r.Error}
+}
+
 // externalIssueShort 一句话说清是什么问题（卡片标题行、提醒、接口错误共用）。
 func externalIssueShort(issue publishExternalIssue) string {
 	switch issue.Field {
 	case publishExternalIssueTitle:
+		if issue.tooShort() {
+			return "标题太短"
+		}
 		return fmt.Sprintf("标题超出 %d 字", issue.Length-issue.Max)
 	case publishExternalIssueSummary:
 		return fmt.Sprintf("摘要超出 %d 字", issue.Length-issue.Max)
@@ -69,6 +76,9 @@ func externalIssueShort(issue publishExternalIssue) string {
 func externalIssueDetail(issue publishExternalIssue) string {
 	switch issue.Field {
 	case publishExternalIssueTitle, publishExternalIssueSummary:
+		if issue.tooShort() {
+			return fmt.Sprintf("标题太短（至少 %d 字，现在 %d 字）", issue.Min, issue.Length)
+		}
 		return fmt.Sprintf("%s（最多 %d 字，现在 %d 字）", externalIssueShort(issue), issue.Max, issue.Length)
 	case publishExternalIssueCover:
 		if issue.Missing {
@@ -141,7 +151,7 @@ func noteExternalReminderProgress(job *publishJob) {
 	if sig := externalReminderSignature(*job); sig != r.Signature {
 		r.Signature = sig
 		r.Seq++
-		r.State = publishExternalCardPending
+		r.State = cardThreadPending
 		r.Attempts = 0
 		r.Error = ""
 	}
@@ -162,11 +172,9 @@ func (p *publishPipeline) dispatchExternalReminderLocked(jobID int64) func() {
 	p.externalReminderMu.Lock()
 	defer p.externalReminderMu.Unlock()
 	claimed, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
-		return current.ExternalDistributionReminder.State == publishExternalCardPending
+		return current.ExternalDistributionReminder.State == cardThreadPending
 	}, func(current *publishJob) {
-		current.ExternalDistributionReminder.State = publishExternalCardSending
-		current.ExternalDistributionReminder.Attempts++
-		current.ExternalDistributionReminder.Error = ""
+		current.ExternalDistributionReminder.outbox().claim()
 	})
 	if err != nil || !swapped {
 		return nil
@@ -195,20 +203,14 @@ func (p *publishPipeline) dispatchExternalReminderLocked(jobID int64) func() {
 			}
 			r.ClosedIDs[chatID] = messageID
 		}
-		if r.Seq != claimedReminder.Seq || r.State != publishExternalCardSending {
+		if r.Seq != claimedReminder.Seq || r.State != cardThreadSending {
 			// 发送期间又有新变化：保持 pending，交给已安排的下一次发送。
 			return
 		}
+		r.outbox().settle(sendErr)
 		if sendErr == nil {
-			r.State, r.Error, r.Skipped = "", "", skipped
-			return
+			r.Skipped = skipped
 		}
-		if r.Attempts >= publishExternalCardMaxAttempts {
-			r.State = publishExternalCardDeadLetter
-		} else {
-			r.State = publishExternalCardPending
-		}
-		r.Error = truncateRunes(strings.Join(strings.Fields(sendErr.Error()), " "), 500)
 	})
 	if persistErr != nil {
 		log.Printf("publish: ack external reminder for job %d failed: %v", jobID, persistErr)
@@ -221,17 +223,7 @@ func (p *publishPipeline) dispatchExternalReminderLocked(jobID int64) func() {
 		log.Printf("publish: external reminder for job %d failed: %v", jobID, sendErr)
 	}
 	r := failed.ExternalDistributionReminder
-	if r.State != publishExternalCardPending {
-		return nil
-	}
-	if r.Seq != claimedReminder.Seq {
-		return func() { p.scheduleExternalReminder(jobID) }
-	}
-	if p.retryNotification != nil {
-		delay := publishNotificationRetryDelay(r.Attempts)
-		return func() { p.retryNotification(delay, func() { p.scheduleExternalReminder(jobID) }) }
-	}
-	return nil
+	return p.cardThreadNext(r.State, r.Attempts, r.Seq != claimedReminder.Seq, func() { p.scheduleExternalReminder(jobID) })
 }
 
 type externalReminderSendResult struct {
@@ -259,7 +251,7 @@ func (p *publishPipeline) sendExternalReminder(ctx context.Context, job publishJ
 	if err != nil {
 		return result, err
 	}
-	settings, err := p.externalReminderTargets(job)
+	settings, err := p.cardThreadTargets(job)
 	if err != nil {
 		return result, err
 	}
@@ -317,37 +309,12 @@ func (p *publishPipeline) sendExternalReminder(ctx context.Context, job publishJ
 	return result, nil
 }
 
-// externalReminderTargets 提醒发到哪个应用、哪些群：跟这篇审核卡走（卡发在哪就回复在哪）。
-func (p *publishPipeline) externalReminderTargets(job publishJob) (publishDeliverySettings, error) {
-	if app := strings.TrimSpace(job.ReviewDeliveryAppID); app != "" && len(job.ReviewDeliveryChatIDs) > 0 {
-		return publishDeliverySettings{AppProfileID: app, ChatIDs: append([]string(nil), job.ReviewDeliveryChatIDs...)}, nil
-	}
-	settings, _, err := p.reviewDeliveryForJob(job)
-	return settings, err
-}
-
 func (p *publishPipeline) sendExternalReminderToChat(ctx context.Context, job publishJob, chatID, kind string, post map[string]any) (string, error) {
 	if p.externalReminderSender != nil {
 		return p.externalReminderSender(ctx, job, chatID, kind, post)
 	}
-	settings, apps, err := p.reviewDeliveryForJob(job)
-	if err != nil {
-		return "", err
-	}
-	notifier, err := p.configuredReviewNotifier(settings, apps, chatID)
-	if err != nil {
-		return "", err
-	}
-	parent := p.reviewCardMessageIDForChat(job, chatID)
-	if parent == "" {
-		// 这个群里找不到审核卡（极旧的稿）：直接发到群里。
-		content, err := json.Marshal(post)
-		if err != nil {
-			return "", err
-		}
-		return notifier.sendMessageWithID(ctx, "post", string(content))
-	}
-	return notifier.replyPostWithID(ctx, parent, post, true)
+	// 这个群里找不到审核卡（极旧的稿）时直接发到群里。
+	return p.replyInCardThread(ctx, job, chatID, p.reviewCardMessageIDForChat(job, chatID), post)
 }
 
 // externalReminderCardEditable 这个群里的审核卡还能在卡片里改。#233：补发九月旧稿时卡片早已过期，
@@ -389,21 +356,6 @@ func (p *publishPipeline) reviewCardSentTime(ctx context.Context, job publishJob
 	return notifier.messageCreateTime(ctx, messageID)
 }
 
-// reviewCardMessageIDForChat 这篇文章在这个群里的审核卡（聚合卡里任一篇的都算同一张）。
-func (p *publishPipeline) reviewCardMessageIDForChat(job publishJob, chatID string) string {
-	if parent := reviewCardMessageID(job, chatID); parent != "" {
-		return parent
-	}
-	if batch, err := p.reviewCardBatch(job); err == nil {
-		for _, candidate := range batch {
-			if parent := reviewCardMessageID(candidate, chatID); parent != "" {
-				return parent
-			}
-		}
-	}
-	return ""
-}
-
 // externalDistributionOwners 分发负责人：open_id 按审核应用区分，换了应用就 @ 不到原来的人。
 func (p *publishPipeline) externalDistributionOwners(appProfileID string) []publishDistributionOwner {
 	if p == nil || p.deliverySettings == nil {
@@ -417,27 +369,6 @@ func (p *publishPipeline) externalDistributionOwners(appProfileID string) []publ
 		return nil
 	}
 	return settings.DistributionOwners
-}
-
-// 富文本（post）的几种元素。
-func postText(text string, bold bool) map[string]any {
-	el := map[string]any{"tag": "text", "text": text}
-	if bold {
-		el["style"] = []string{"bold"}
-	}
-	return el
-}
-
-func postLink(text, href string) map[string]any {
-	return map[string]any{"tag": "a", "text": text, "href": href}
-}
-
-func postAt(openID string) map[string]any {
-	return map[string]any{"tag": "at", "user_id": openID}
-}
-
-func postMessage(lines [][]any) map[string]any {
-	return map[string]any{"zh_cn": map[string]any{"title": "", "content": lines}}
 }
 
 // externalReminderPlatformNames 待修改的平台名，按表里的顺序。
@@ -461,13 +392,7 @@ func buildExternalReminderOpening(job publishJob, cfg externalTargets, owners []
 	for _, draft := range drafts {
 		total += len(draft.Issues)
 	}
-	var head []any
-	for _, owner := range owners {
-		if id := strings.TrimSpace(owner.OpenID); id != "" {
-			head = append(head, postAt(id), postText(" ", false))
-		}
-	}
-	head = append(head, postText(fmt.Sprintf("#%d《%s》同步到%s前，还差 %d 处要改：",
+	head := append(cardThreadMentions(owners), postText(fmt.Sprintf("#%d《%s》同步到%s前，还差 %d 处要改：",
 		job.ID, reviewCardSafeOrDash(job.Title, 80), strings.Join(names, "、"), total), false))
 	lines := [][]any{head}
 	link := externalDistributionSidebarLink(job.ID)
@@ -505,7 +430,15 @@ func buildExternalReminderOpening(job publishJob, cfg externalTargets, owners []
 					how = "，" + how
 				}
 				problem = fmt.Sprintf("%d. %s%s超了 %d 字（%s最多 %d 字%s）", n, prefix, what, issue.Length-issue.Max, name, issue.Max, how)
-				if suggested != "" {
+				if issue.tooShort() {
+					// 标题太短截不出建议（publish_external_drafts.go），只能人补。
+					problem = fmt.Sprintf("%d. %s标题太短（%s至少 %d 字%s，现在 %d 字）", n, prefix, name, issue.Min, how, issue.Length)
+					where := "在改稿页里"
+					if inCard {
+						where = "在卡片输入框里"
+					}
+					options = append(options, postText(fmt.Sprintf("%s补到至少 %d 字", where, issue.Min), false))
+				} else if suggested != "" {
 					options = append(options, postText(fmt.Sprintf("%s里已填好建议「%s」，可以直接用，也可以改成自己的", place, reviewCardSafeText(suggested, 120)), false))
 				} else if inCard {
 					options = append(options, postText(fmt.Sprintf("在卡片输入框里改到 %d 字以内", issue.Max), false))
@@ -705,19 +638,7 @@ func (p *publishPipeline) externalCoverImgKey(ctx context.Context, job publishJo
 
 // recoverExternalReminder 启动时把中断的提醒与未准备完的待修改项接着做完。
 func (p *publishPipeline) recoverExternalReminder(job publishJob) {
-	switch job.ExternalDistributionReminder.State {
-	case publishExternalCardSending:
-		reset, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
-			return current.ExternalDistributionReminder.State == publishExternalCardSending
-		}, func(current *publishJob) {
-			current.ExternalDistributionReminder.State = publishExternalCardPending
-		})
-		if err == nil && swapped {
-			p.scheduleExternalReminder(reset.ID)
-		}
-	case publishExternalCardPending:
-		p.scheduleExternalReminder(job.ID)
-	}
+	p.recoverCardThread(job, func(j *publishJob) cardThreadOutbox { return j.ExternalDistributionReminder.outbox() }, p.scheduleExternalReminder)
 	for _, draft := range job.ExternalDistributionDrafts {
 		if len(draft.Issues) > 0 && draft.PreparedFor != draft.CheckedAt {
 			if _, pushed := externalLaneFor(job, draft.AccountID); !pushed {

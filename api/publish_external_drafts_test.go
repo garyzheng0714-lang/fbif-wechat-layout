@@ -167,6 +167,23 @@ func TestExternalPreflightHoldsShortHalfWidthTitle(t *testing.T) {
 	if !strings.Contains(string(form), `标题太短\u003c/font\u003e：头条号至少 2 字（英文字母、数字两个算一个字），现在 1 字`) {
 		t.Fatalf("卡片表单应说至少几字：%s", form)
 	}
+	// 侧边栏原因、卡片提示、群里提醒也说「标题太短」，不说「超出 -1 字」。
+	if got, want := externalIssueSummaryText(draft.Issues), "标题太短"; got != want {
+		t.Fatalf("问题一句话 = %q, want %q", got, want)
+	}
+	if got, want := externalIssueDetail(issue), "标题太短（至少 2 字，现在 1 字）"; got != want {
+		t.Fatalf("问题详情 = %q, want %q", got, want)
+	}
+	cfg, err := loadExternalTargets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	opening, _ := json.Marshal(buildExternalReminderOpening(got, cfg, nil, nil, true))
+	for _, want := range []string{"1. 标题太短（头条号至少 2 字，英文字母、数字两个算一个字，现在 1 字）", "在卡片输入框里补到至少 2 字"} {
+		if !strings.Contains(string(opening), want) {
+			t.Fatalf("群里提醒缺少 %q: %s", want, opening)
+		}
+	}
 
 	out := env.pipeline.routeCardAction(context.Background(), cardEvent{actor: "ou_reviewer_1", value: fixActionValue(t, got, testToutiaoAccountID), form: map[string]any{reviewCardFixFieldName("t", got.ID, testToutiaoAccountID): "AB"}})
 	if out.toastType != "error" || !strings.Contains(out.toastContent, "头条号标题至少 2 字（英文字母、数字两个算一个字），现在 1 字") {

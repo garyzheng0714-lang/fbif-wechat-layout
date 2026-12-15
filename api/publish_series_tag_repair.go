@@ -53,9 +53,6 @@ func repairAbbreviationPeriods(content string) (string, int) {
 	return siteAbbreviationPeriodRe.ReplaceAllString(content, "${1}${2}."), n
 }
 
-// repostNoticeTitleRe 网站转载声明「*本文为{来源}原创《标题》」，《》可能已包在链接里。
-var repostNoticeTitleRe = regexp.MustCompile(`(\*本文为([^<《*]{1,60}?)原创)(?:<a\b[^>]*>)?《([^》<]{1,200})》(?:</a>)?`)
-
 func (p *publishPipeline) repairNewsLinks(ctx context.Context, newsID int64, dryRun bool) (newsLinkRepairResult, error) {
 	res := newsLinkRepairResult{FoodTalksNewsID: newsID, DryRun: dryRun}
 	if publishWorkersPaused() {
@@ -68,45 +65,43 @@ func (p *publishPipeline) repairNewsLinks(ctx context.Context, newsID int64, dry
 	if err != nil {
 		return res, err
 	}
-	live, err := ft.GetNews(ctx, newsID)
-	if err != nil {
-		return res, fmt.Errorf("读取网站现稿失败: %w", err)
-	}
-	// 存量稿只链到已有标签，不新建、不改文章标签。
-	content := publishSiteLinkSeriesTags(live.Content, siteFrontURL(), newSiteSeriesTags(ctx, ft, live.NewsTags, false).id)
-	job := p.newsLinkRepairJob(newsID, live)
-	if res.Mote = publishSiteIsMoteArticle(job); res.Mote {
-		content = p.rewriteMoteSeriesLinks(ctx, job, content)
-	}
-	content, res.RepostNoticeSource = repairRepostNoticeSource(job, content)
-	res.SourceTypeRepost = res.RepostNoticeSource != "" && live.SourceType == 0
-	res.SourceTypeOriginal = siteMarkedRepostButDeclaredOriginal(job, live)
-	content, res.RepostNoticeTitle = p.repairRepostNoticeTitle(ctx, job, content, dryRun)
-	content, res.AbbreviationPeriods = repairAbbreviationPeriods(content)
-	if content == live.Content && !res.SourceTypeOriginal {
-		return res, nil
-	}
-	res.Changed = true
-	if dryRun {
-		return res, nil
-	}
-	news := foodTalksNews{ID: newsID, Content: content, TOC: live.TOC}
-	preserveFoodTalksLiveMetadata(&news, live)
-	if res.SourceTypeRepost || res.SourceTypeOriginal {
-		sourceType, sourceName := siteSourceFor(job)
-		news.SourceType = sourceType
-		if sourceName != "" && normalizeFoodTalksSourceName(sourceName) != normalizeFoodTalksSourceName(live.SourceName) {
-			news.SourceName, news.SourceID = sourceName, p.articleSourceID(ctx, job, sourceName)
-		}
-		var err error
-		if news.PrimaryCategoryID, news.CategoryIDs, err = siteCategoryIDsFor(sourceType); err != nil {
-			return res, err
-		}
-	}
-	if err := ft.UpdateNews(ctx, news); err != nil {
-		return res, fmt.Errorf("写回网站失败: %w", err)
-	}
-	return res, nil
+	_, _, err = p.editLiveNews(ctx, ft, newsID, liveNewsEdit{
+		readFailed: "读取网站现稿失败",
+		edit: func(news *foodTalksNews, live foodTalksNewsDetail) (bool, error) {
+			// 存量稿只链到已有标签，不新建、不改文章标签。
+			content := publishSiteLinkSeriesTags(live.Content, siteFrontURL(), newSiteSeriesTags(ctx, ft, live.NewsTags, false).id)
+			job := p.newsLinkRepairJob(newsID, live)
+			if res.Mote = publishSiteIsMoteArticle(job); res.Mote {
+				content = p.rewriteMoteSeriesLinks(ctx, job, content)
+			}
+			content, res.RepostNoticeSource = repairRepostNoticeSource(job, content)
+			res.SourceTypeRepost = res.RepostNoticeSource != "" && live.SourceType == 0
+			res.SourceTypeOriginal = siteMarkedRepostButDeclaredOriginal(job, live)
+			content, res.RepostNoticeTitle = p.repairRepostNoticeTitle(ctx, job, content, dryRun)
+			content, res.AbbreviationPeriods = repairAbbreviationPeriods(content)
+			if content == live.Content && !res.SourceTypeOriginal {
+				return false, nil
+			}
+			res.Changed = true
+			if dryRun {
+				return false, nil
+			}
+			news.Content = content
+			if res.SourceTypeRepost || res.SourceTypeOriginal {
+				src, err := siteSourceFields(job)
+				if err != nil {
+					return false, err
+				}
+				news.SourceType = src.sourceType
+				if src.sourceName != "" && normalizeFoodTalksSourceName(src.sourceName) != normalizeFoodTalksSourceName(live.SourceName) {
+					news.SourceName, news.SourceID = src.sourceName, p.articleSourceID(ctx, job, src.sourceName)
+				}
+				news.PrimaryCategoryID, news.CategoryIDs = src.primary, src.categoryIDs
+			}
+			return true, nil
+		},
+	})
+	return res, err
 }
 
 // siteMarkedRepostButDeclaredOriginal 流水线稿判定是 FBIF 原创（公众号标了原创，或正文明写「本文为FBIF原创」），
@@ -135,11 +130,6 @@ func (p *publishPipeline) newsLinkRepairJob(newsID int64, live foodTalksNewsDeta
 	return publishJob{FoodTalksNewsID: newsID, Author: live.Author}
 }
 
-// ownRepostNoticeRe 网站文末声明写成 FBIF 原创（后面跟《标题》或包着标题的链接）。
-const ownRepostNoticePrefix = "*本文为FBIF食品饮料创新（ID：FoodInnovation）原创"
-
-var ownRepostNoticeRe = regexp.MustCompile(regexp.QuoteMeta(ownRepostNoticePrefix) + `(?:<a\b|《)`)
-
 // repairRepostNoticeSource 流水线稿按发布流程的判定（articleProvenanceFor）是转载、文末却写成 FBIF 原创时，
 // 只换这句的开头；判定是原创、编辑手工稿、声明不止一处都不动。
 func repairRepostNoticeSource(job publishJob, content string) (string, string) {
@@ -151,11 +141,11 @@ func repairRepostNoticeSource(job publishJob, content string) (string, string) {
 	if provenance.Original || len(m) != 1 {
 		return content, ""
 	}
-	prefix := "*本文为转载文章"
+	prefix := siteTipRepostPrefix
 	if provenance.Source != "" {
-		prefix = "*本文为" + html.EscapeString(provenance.Source) + "原创"
+		prefix = siteTipSourcePrefix(html.EscapeString(provenance.Source))
 	}
-	return content[:m[0][0]] + prefix + content[m[0][0]+len(ownRepostNoticePrefix):], prefix
+	return content[:m[0][0]] + prefix + content[m[0][0]+len(siteTipOwnPrefix):], prefix
 }
 
 // repairRepostNoticeTitle 流水线转载稿的转载声明还是本稿（FBIF 改过的）标题时，换成核验过的原文真标题

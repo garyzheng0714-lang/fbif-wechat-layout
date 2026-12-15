@@ -740,26 +740,16 @@ func (p *publishPipeline) stageRender(ctx context.Context, job publishJob) error
 	// 网站排版一律按转载切尾，与编辑器 URL 导入一致。publishArticleProvenance 只决定
 	// CMS 来源类型（原创/转载）和提示文案，不得再关掉切尾。
 	p.ensureRepostOriginalURL(ctx, &job)
-	result, err := p.render(publishRenderContext(ctx, rulePackID, job), job.Title, publishRenderSourceURL(job), job.BlocksJSON, true)
+	result, err := p.renderSiteBody(ctx, rulePackID, job, "排版结果仍含公众号导流尾（%s），禁止发布到网站")
 	if err != nil {
 		return err
-	}
-	if err := validatePublishRenderResultForPack(result, rulePackID); err != nil {
-		return err
-	}
-	if leak := publishHTMLWechatTrailerLeak(result.HTML); leak != "" {
-		return fmt.Errorf("排版结果仍含公众号导流尾（%s），禁止发布到网站", leak)
 	}
 	_, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
 		return current.Stage == publishStageRendering && current.ContentVersion == job.ContentVersion
 	}, func(j *publishJob) {
 		j.ContentHTML = result.HTML
-		j.RulePresetID = result.ResolvedRule.PresetID
-		j.RuleRevision = result.ResolvedRule.Revision
-		j.RuleConfigHash = result.ResolvedRule.ConfigHash
+		recordSiteRender(j, result, result.OutputHash)
 		j.RuleSnapshotJSON = ""
-		j.RendererBuildSHA = result.RendererBuildSHA
-		j.RenderOutputHash = result.OutputHash
 		j.Stage = publishStageMirroring
 		j.StageRetries = 0
 		j.FailedStage = ""
@@ -989,9 +979,6 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 		return errPublishContentSuperseded
 	}
 	job = frozen
-	if linked, _ := p.applySiteCompanyLinks(ctx, job); strings.TrimSpace(linked) != "" {
-		job.ContentHTML = linked
-	}
 	news, err := p.buildSiteNews(ctx, job, foodTalksPublishStatusDraft)
 	if err != nil {
 		return err
@@ -1050,7 +1037,6 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 			j.Stage = publishStageAwaitingReview
 			j.StagingTarget = stagedTarget
 			j.DraftContentHash = publishRenderOutputHash(news.Content)
-			j.ContentHTML = job.ContentHTML
 			j.FailedStage = ""
 			j.Error = ""
 			p.enqueueReviewNotification(j)
@@ -1785,28 +1771,17 @@ func publishSourceKeyIsShort(sourceKey string) bool {
 // 拿同一份全量字段——PUT 是全量覆盖语义（契约 §7），两处各自组装一旦漂移，公开时缺的
 // 字段会被覆盖成零值。可配项集中在此走 env，绝不散落多处硬编码。
 func (p *publishPipeline) buildSiteNews(ctx context.Context, job publishJob, publishStatus int) (foodTalksNews, error) {
-	// M7 来源判定（docs/editorial-norms-foodtalks.md §1/§2/§5，从库里 163 篇倒推）：
-	// sourceType 是确定性规则不交模型——自家号清单命中=0（原创），否则=1（转载）；
-	// 自家号转发他人文章时 AI 从正文声明抽出真实出处（job.AISource），此时按转载算。
-	// author 不再回落 source_name：编辑部 132/163 篇作者为空、来源归 sourceName 字段。
+	// 来源类型、来源、分类见 siteSourceFields（原创/转载只问 publishArticleProvenance，红线 37）。
+	// author 不回落 source_name：编辑部 132/163 篇作者为空、来源归 sourceName 字段。
 	if leak := publishHTMLWechatTrailerLeak(job.ContentHTML); leak != "" {
 		return foodTalksNews{}, fmt.Errorf("正文仍含公众号导流尾（%s），禁止写入 FoodTalks", leak)
 	}
-	sourceType, sourceName := siteSourceFor(job)
-	// 分类按原创/转载分派（2026-08-14 用户裁定）：原创=独家专栏，转载=食品新闻。
-	primary, categories, err := siteCategoryIDsFor(sourceType)
+	src, err := siteSourceFields(job)
 	if err != nil {
 		return foodTalksNews{}, err
 	}
-	// 公司库关联（2026-08-17 用户裁定，规范 step2-(5)）：AI 标签词精确匹配公司库后，
-	// 正文首次出现处注入 mc-company-link，relatedCompanyIds 同步写关联 id。
-	// 检索按词幂等，重复组装对同一标签集产出一致结果（同一公司库状态下确定性）。
-	companyMatches := p.siteCompanyMatchesFor(ctx, job)
-	enriched := injectCompanyLinks(job.ContentHTML, companyMatches)
-	relatedCompanyIDs := make([]int64, 0, len(companyMatches))
-	for _, m := range companyMatches {
-		relatedCompanyIDs = append(relatedCompanyIDs, m.Company.ID)
-	}
+	// 公司库关联（2026-08-17 用户裁定，规范 step2-(5)），见 applySiteCompanyLinks。
+	enriched, relatedCompanyIDs := p.applySiteCompanyLinks(ctx, job)
 	// Mote 系列互推链（2026-08-24 用户裁定，金标准 62285 Tazo→/news/62236）：
 	// 仅 Mote/莫特文，把正文里的公众号文章链改成已发布站内稿；找不到保留原链。
 	// 在公司链接之后、目录之前，锚点仍基于最终正文。
@@ -1814,9 +1789,10 @@ func (p *publishPipeline) buildSiteNews(ctx context.Context, job publishJob, pub
 	// 系列标签链：段首「这是我 XX系列（的）第 N 篇」声明与链到公众号合集的「XX系列」都链到系列标签页，
 	// 找标签的顺序见 siteSeriesTags；Mote 文的新系列按声明名新建，用到的系列标签补进文章标签。
 	newsTags := p.siteNewsTagsFor(ctx, job)
+	mote := publishSiteIsMoteArticle(job)
 	if p.hasSiteAPI(job) {
 		if ft, ftErr := p.siteAPI(job); ftErr == nil {
-			series := newSiteSeriesTags(ctx, ft, newsTags, publishSiteIsMoteArticle(job))
+			series := newSiteSeriesTags(ctx, ft, newsTags, mote)
 			enriched = publishSiteLinkSeriesTags(enriched, publishJobFrontURL(job), series.id)
 			newsTags = publishSiteMergeSeriesTags(newsTags, series.used)
 		}
@@ -1825,13 +1801,13 @@ func (p *publishPipeline) buildSiteNews(ctx context.Context, job publishJob, pub
 	// 是误解，历史转载没目录多为人工漏掉）：字数与标题数达标即注入 h2 锚点并写 toc
 	// 字段；锚点由内容哈希派生，重复组装字节一致。阈值见 publishSiteTocForContent。
 	// 在公司链接注入之后计算，锚点基于最终正文。Mote 文章二级标题也进目录（2026-09-29）。
-	content, toc := publishSiteTocForContent(enriched, publishSiteIsMoteArticle(job))
+	content, toc := publishSiteTocForContent(enriched, mote)
 	content = job.flow().siteContent(content, job)
 	news := foodTalksNewsDefaults(job.Title)
 	news.CoverImg = job.CoverURL // mirroring 后已是转存 OSS URL；enriching 可能换成 AI 选中图
-	news.SourceType = sourceType
-	news.SourceID = p.articleSourceID(ctx, job, sourceName)
-	news.SourceName = sourceName
+	news.SourceType = src.sourceType
+	news.SourceID = p.articleSourceID(ctx, job, src.sourceName)
+	news.SourceName = src.sourceName
 	news.PublishStatus = publishStatus
 	news.Author = strings.TrimSpace(job.Author)
 	news.Summary = job.Summary // M5 AI 摘要（兜底=正文前 100 字）
@@ -1844,8 +1820,8 @@ func (p *publishPipeline) buildSiteNews(ctx context.Context, job publishJob, pub
 	news.TOC = toc
 	news.RelatedCompanyIDs = relatedCompanyIDs
 	news.PublishTime = sitePublishTime(job.CreatedAt, p.now())
-	news.PrimaryCategoryID = primary
-	news.CategoryIDs = categories
+	news.PrimaryCategoryID = src.primary
+	news.CategoryIDs = src.categoryIDs
 	return news, nil
 }
 
@@ -1913,184 +1889,6 @@ func (p *publishPipeline) articleSourceID(ctx context.Context, job publishJob, s
 		p.sourceTagsMu.Unlock()
 	}
 	return id
-}
-
-// siteSourceFor 转载/原创判定（确定性规则，规范文档 §1：能用代码就不用模型）：
-//  1. AI 从正文抽到出处声明且不是自家账号 → 转载，来源=声明出处（自家号转发他人文章）；
-//  2. 公众号名在自家清单 → 原创，来源=公众号名；
-//  3. 其余 → 转载，来源=公众号名（直接监控外部公众号的场景）。
-//
-// source_type 语义 0=原创/自有、1=转载，来自 mc-fb 库近一月 163 篇实测分布（规范 §1）。
-func siteOwnAccounts() map[string]bool {
-	own := map[string]bool{}
-	raw := siteOwnAccountsSetting()
-	if raw == "" {
-		raw = defaultSiteOwnAccounts
-	}
-	for _, name := range strings.Split(raw, ",") {
-		if name = strings.TrimSpace(name); name != "" {
-			own[name] = true
-		}
-	}
-	return own
-}
-
-var explicitSiteRepostDisclosure = regexp.MustCompile(`^本文为转载文章(?:[，,：:].*)?[。.!！]?$`)
-
-// 确定性出处声明模式（2026-08-17 运营反馈：任务 #101 天下网商转载稿 AI 漏抽出处、
-// 被误判原创进独家专栏）。自家公众号转发他人文章时，正文头部/尾部惯例带这三类声明，
-// 用代码直取兜底，不再全靠模型（规范 §1：能用代码就不用模型）：
-//
-//	「来源：天下网商（ID：xxx）」「本文来自微信公众号：小食代」「本文为新零售原创，作者：…」
-var publishDeclaredSourcePatterns = []*regexp.Regexp{
-	// 分隔符兼容中英文冒号与竖线/斜杠（红线 17 公众号渠道同口径：来源｜天下网商）
-	regexp.MustCompile(`^(?:来源|出处|文章来源|本文来源)\s*[：:｜|/]\s*(.+)$`),
-	regexp.MustCompile(`本文(?:来自|转自|转载自|经授权转载自|首发于)\s*(?:微信)?(?:公众号)?\s*[：:「"“]?\s*([^\s，。、；：:（()）「」"”]{2,30})`),
-	regexp.MustCompile(`^本文(?:系|为)\s*([^\s，。、；：:（()）「」"”]{2,30}?)\s*(?:原创|首发|授权)`),
-	regexp.MustCompile(`^(?:转载自|转自)\s*[：:｜|/]\s*(.+)$`),
-	regexp.MustCompile(`^本文(?:经|获)\s*(?:微信)?(?:公众号)?\s*[「"“]?\s*([^\s，。、；：:（()）「」"”]{2,30}?)\s*[」"”]?\s*授权转载`),
-}
-
-var publishDeclaredSourceIDSuffixRe = regexp.MustCompile(`[（(]\s*(?i:ID)[：:][^）)]*[）)]?\s*$`)
-
-// publishDeclaredSource 从正文块里确定性抽取出处声明的机构名；抽不到返回空串。
-// 只扫头部前 12 个文本块与尾部 35% 区域——转载声明的惯例位置；不扫正文中段，
-// 避免把「来源：某数据库」之类的行内说明误当出处。图/图注/表格块跳过。
-func publishDeclaredSource(blocksJSON string) string {
-	var blocks []Block
-	if err := json.Unmarshal([]byte(blocksJSON), &blocks); err != nil {
-		return ""
-	}
-	tailFrom := int(float64(len(blocks)) * 0.65)
-	textSeen := 0
-	for i, block := range blocks {
-		if block.K == "img" || block.K == "cap" || block.K == "video" || block.K == "table" {
-			continue
-		}
-		textSeen++
-		if textSeen > 12 && i < tailFrom {
-			continue
-		}
-		line := strings.TrimSpace(publishExternalDistributionBlockText(block))
-		if line == "" || len([]rune(line)) > 80 {
-			continue
-		}
-		for _, re := range publishDeclaredSourcePatterns {
-			m := re.FindStringSubmatch(line)
-			if m == nil {
-				continue
-			}
-			name := strings.TrimSpace(publishDeclaredSourceIDSuffixRe.ReplaceAllString(m[1], ""))
-			name = strings.Trim(name, `「」"“”《》`)
-			// 声明行里常跟着「，作者：xxx」等后缀，截到第一个分隔符为止
-			if idx := strings.IndexAny(name, "，,。；;："); idx >= 0 {
-				name = name[:idx]
-			}
-			name = strings.TrimSpace(name)
-			if n := len([]rune(name)); n >= 2 && n <= 30 {
-				return name
-			}
-		}
-	}
-	return ""
-}
-
-// siteRepostDisclosure 这一行就是「本文为转载文章」声明（去掉星号和空白后整行比）。
-func siteRepostDisclosure(text string) bool {
-	text = strings.Map(func(r rune) rune {
-		if r == '*' || r == '＊' || r == ' ' || r == '\t' || r == '\r' || r == '\n' {
-			return -1
-		}
-		return r
-	}, text)
-	return explicitSiteRepostDisclosure.MatchString(text)
-}
-
-// publishArticleProvenance 所有渠道共用的「是不是 FBIF 原创、转载自谁、凭什么」：网站来源类型、排版开头署名与文末声明、
-// 审核卡上的原创/转载、外发第三方平台都只问它（2026-11-03 用户：「为什么我们的原创文章你标注成了转载？然后我们的转载你标注为原创？」）。
-//
-// 先看转载：明写「本文为转载文章」的、别家公众号的、出处是别家的（公众号「转载」功能记的原号 SourceRepostedFrom、
-// AI 读出的，或头尾声明「来源：X」「转载自：X」「本文经X授权转载」，publishDeclaredSource），压过原创声明。再看原创要有明说：自家公众号上标了「原创」
-// （SourceDeclaredOriginal），或正文里有一行「本文为<自家>原创」。自家号发了却什么都没声明的也是转载（#340 是读者投稿）——
-// 判成转载只是不外发，判成原创会把别人的稿子当 FBIF 原创发到第三方平台。
-// 只认整行的声明，不在正文里搜「转载」二字：#338 参考文献里一条「经济日报（人民政协网转载）」曾让原创判成转载、没外发。
-func publishArticleProvenance(job publishJob) (original bool, source, evidence string) {
-	own := siteOwnAccounts()
-	isOwn := func(name string) bool { return own[name] || publishExternalSourceIsOwn(name, own) }
-	name := strings.TrimSpace(job.SourceName)
-	aiSource := strings.TrimSpace(job.AISource)
-	// 转载自谁：AI 读出的出处、头尾声明的出处，先取别家的那个；都没有就是发这篇的公众号。
-	// 公众号「转载」功能转来的，页面自己记着原号，比正文里的说法准，排第一。
-	repostSource := name
-	for _, candidate := range []string{job.SourceRepostedFrom, aiSource, publishDeclaredSource(job.BlocksJSON)} {
-		if candidate != "" && !isOwn(candidate) {
-			repostSource = candidate
-			break
-		}
-	}
-	var blocks []Block
-	_ = json.Unmarshal([]byte(job.BlocksJSON), &blocks)
-	var ownOriginal string
-	for _, block := range blocks {
-		if block.K == "img" || block.K == "cap" || block.K == "video" || block.K == "table" {
-			continue
-		}
-		line := strings.TrimSpace(strings.Trim(publishExternalDistributionBlockText(block), "*＊ "))
-		if siteRepostDisclosure(line) {
-			return false, repostSource, "正文写着「" + line + "」"
-		}
-		if m := publishExternalOriginalLine.FindStringSubmatch(line); len(m) > 1 && ownOriginal == "" && isOwn(cleanPublishExternalSource(m[1])) {
-			ownOriginal = line
-		}
-	}
-	switch {
-	case job.flow().notOriginal() != "":
-		return false, repostSource, job.flow().notOriginal()
-	case !isOwn(name):
-		if name == "" {
-			return false, repostSource, "不知道是哪个公众号发的"
-		}
-		return false, repostSource, "公众号「" + name + "」不是自家的"
-	case repostSource != name:
-		return false, repostSource, "出处是「" + repostSource + "」"
-	case job.SourceDeclaredOriginal:
-		return true, name, "公众号上标了原创"
-	case ownOriginal != "":
-		return true, name, "正文写着「" + ownOriginal + "」"
-	}
-	return false, name, "自家公众号发的，但公众号没标原创、正文也没写「本文为…原创」"
-}
-
-// articleProvenanceFor 交给排版的原创/转载判定；来源是自家号时不给来源。
-func articleProvenanceFor(job publishJob) articleProvenance {
-	original, source, _ := publishArticleProvenance(job)
-	if original || publishExternalSourceIsOwn(source, siteOwnAccounts()) {
-		source = ""
-	}
-	return articleProvenance{Original: original, Source: source}
-}
-
-// articleBlocksProvenance 抓到的文章（网页导入、排版接口）用发布流程同一个判定；没有块不判。
-// declaredOriginal 是公众号上标了「原创」。
-func articleBlocksProvenance(sourceName string, blocks []Block, declaredOriginal bool, repostedFrom string) *articleProvenance {
-	if len(blocks) == 0 {
-		return nil
-	}
-	raw, err := json.Marshal(blocks)
-	if err != nil {
-		return nil
-	}
-	provenance := articleProvenanceFor(publishJob{SourceName: sourceName, BlocksJSON: string(raw), SourceDeclaredOriginal: declaredOriginal,
-		SourceRepostedFrom: repostedFrom})
-	return &provenance
-}
-
-func siteSourceFor(job publishJob) (int, string) {
-	original, source, _ := publishArticleProvenance(job)
-	if !original {
-		return 1, source
-	}
-	return 0, source
 }
 
 // siteFrontURL 前台地址（article_url 回填用），默认测试环境；生产切换只改 env。

@@ -1,0 +1,43 @@
+{
+  "_说明": "原创/转载判定里 Go 与网页各写一份的三处（红线 37、40）：认自家号、整行「本文为转载文章」、正文头尾的出处声明。Go 在 api/publish_provenance.go（publishArticleProvenance 用的认自家号是名单精确或 publishExternalSourceIsOwn 近似；publishRenderSourceURL、publish_original_url.go 只认名单精确，另列一列），网页在 public/js/rule-behavior-foodtalks.js（isOwnAccountName、REPOST_DISCLOSURE_RE、extractRepostSource，规则缺省）。有后台判定（opts.provenance）时网页照判定走，这几处只在没有判定的稿（Word、粘贴）和开头署名、文末声明的写法上起作用。认自家号、转载声明的 in 是一个名字或一行字，出处声明的 in 是一篇稿的段落。",
+  "impls": {
+    "go.ownAccount": "api/publish_provenance.go publishArticleProvenance 认自家号（名单精确或 publishExternalSourceIsOwn 近似，名单用缺省 defaultSiteOwnAccounts）",
+    "go.ownAccountExact": "api/publish_provenance.go siteOwnAccounts()[名字]（publishRenderSourceURL、publish_original_url.go 用，只认名单精确）",
+    "js.isOwnAccountName": "public/js/rule-behavior-foodtalks.js isOwnAccountName",
+    "go.siteRepostDisclosure": "api/publish_provenance.go siteRepostDisclosure",
+    "js.repostDisclosure": "public/js/rule-behavior-foodtalks.js REPOST_DISCLOSURE_RE（不导出，经 stripWechatTrailer 只留转载声明这一条判据去考：「提示：」后一行是转载声明才切）",
+    "go.publishDeclaredSource": "api/publish_provenance.go publishDeclaredSource",
+    "js.extractRepostSource": "public/js/rule-behavior-foodtalks.js extractRepostSource（规则缺省 repost_source_regex）"
+  },
+  "pairs": [["go.ownAccount","js.isOwnAccountName"],["go.siteRepostDisclosure","js.repostDisclosure"],["go.publishDeclaredSource","js.extractRepostSource"]],
+  "cases": [
+    {"in":"FBIF食品饮料创新","out":{"go.ownAccount":true,"go.ownAccountExact":true,"js.isOwnAccountName":true}},
+    {"in":"FBIF食品创新展","out":{"go.ownAccount":true,"go.ownAccountExact":true,"js.isOwnAccountName":true}},
+    {"in":"FoodTalks","out":{"go.ownAccount":true,"go.ownAccountExact":true,"js.isOwnAccountName":true}},
+    {"in":"foodtalks","out":{"go.ownAccount":true,"go.ownAccountExact":false,"js.isOwnAccountName":true}},
+    {"in":"FoodTalks食品资讯","out":{"go.ownAccount":true,"go.ownAccountExact":false,"js.isOwnAccountName":false},"drift":"Go 近似匹配（名字里含名单上的 FoodTalks 就算），网页只认整个名字就是 FoodTalks（^FoodTalks$）。"},
+    {"in":"食品饮料创新","out":{"go.ownAccount":true,"go.ownAccountExact":false,"js.isOwnAccountName":true}},
+    {"in":"FoodInnovation","out":{"go.ownAccount":false,"go.ownAccountExact":false,"js.isOwnAccountName":true},"drift":"公众号 ID FoodInnovation 不在 Go 名单上，网页的正则里有。"},
+    {"in":"FBIF会展服务号","out":{"go.ownAccount":false,"go.ownAccountExact":false,"js.isOwnAccountName":true},"drift":"网页见 FBIF 就算自家号；Go 只认名单上四个号（含近似），会展服务号不在名单上。"},
+    {"in":"FBIF","out":{"go.ownAccount":true,"go.ownAccountExact":false,"js.isOwnAccountName":true}},
+    {"in":"Mote莫特","out":{"go.ownAccount":false,"go.ownAccountExact":false,"js.isOwnAccountName":false}},
+    {"in":"小食代","out":{"go.ownAccount":false,"go.ownAccountExact":false,"js.isOwnAccountName":false}},
+    {"in":"FBIF食品饮料创新（ID：FoodInnovation）","out":{"go.ownAccount":true,"go.ownAccountExact":false,"js.isOwnAccountName":true}},
+    {"in":"本文为转载文章","out":{"go.siteRepostDisclosure":true,"js.repostDisclosure":true}},
+    {"in":"*本文为转载文章。","out":{"go.siteRepostDisclosure":true,"js.repostDisclosure":true}},
+    {"in":"本文为转载文章，原文标题为《某某》。","out":{"go.siteRepostDisclosure":true,"js.repostDisclosure":true}},
+    {"in":"本文为转载文章　","out":{"go.siteRepostDisclosure":false,"js.repostDisclosure":true},"drift":"行尾全角空格：网页去空白用 \\s（含全角空格），Go 只去半角空格、制表和换行。"},
+    {"in":"本文为转载文章，版权归原作者所有。","out":{"go.siteRepostDisclosure":true,"js.repostDisclosure":true}},
+    {"in":"本文为转载","out":{"go.siteRepostDisclosure":false,"js.repostDisclosure":false}},
+    {"in":"本文为FBIF原创","out":{"go.siteRepostDisclosure":false,"js.repostDisclosure":false}},
+    {"in":"（本文为转载文章）","out":{"go.siteRepostDisclosure":false,"js.repostDisclosure":false}},
+    {"in":["来源：天下网商（ID：txws）","正文。"],"out":{"go.publishDeclaredSource":"天下网商","js.extractRepostSource":"天下网商"}},
+    {"in":["来源｜天下网商","正文。"],"out":{"go.publishDeclaredSource":"天下网商","js.extractRepostSource":"天下网商"}},
+    {"in":["本文来自微信公众号：小食代","正文。"],"out":{"go.publishDeclaredSource":"小食代","js.extractRepostSource":""},"drift":"网页只认「来源：X」一种写法，Go 还认「本文来自/转自/转载自…X」。"},
+    {"in":["转载自：新周刊","正文。"],"out":{"go.publishDeclaredSource":"新周刊","js.extractRepostSource":""},"drift":"网页只认「来源：X」，Go 还认「转载自：X」。"},
+    {"in":["本文经新零售授权转载","正文。"],"out":{"go.publishDeclaredSource":"新零售","js.extractRepostSource":""},"drift":"网页只认「来源：X」，Go 还认「本文经X授权转载」。"},
+    {"in":["来源：英敏特报告《跨界饮料 – 中国》","正文。"],"out":{"go.publishDeclaredSource":"英敏特报告《跨界饮料 – 中国","js.extractRepostSource":""},"drift":"网页把带书名号、报告、数据这类出处当数据引用跳过；Go 照收，还只去掉了末尾的书名号。"},
+    {"in":["正文。","来源：FBIF食品饮料创新"],"out":{"go.publishDeclaredSource":"FBIF食品饮料创新","js.extractRepostSource":"FBIF食品饮料创新"}},
+    {"in":["正文没有出处。"],"out":{"go.publishDeclaredSource":"","js.extractRepostSource":""}}
+  ]
+}

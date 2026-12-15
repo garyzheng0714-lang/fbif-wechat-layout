@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -52,15 +53,9 @@ func (p *publishPipeline) repairPublishedWechatTrailer(ctx context.Context, jobI
 		return job, err
 	}
 	p.ensureRepostOriginalURL(ctx, &job)
-	result, err := p.render(publishRenderContext(ctx, rulePackID, job), job.Title, publishRenderSourceURL(job), job.BlocksJSON, true)
+	result, err := p.renderSiteBody(ctx, rulePackID, job, "重排结果仍含公众号导流尾（%s）")
 	if err != nil {
 		return job, err
-	}
-	if err := validatePublishRenderResultForPack(result, rulePackID); err != nil {
-		return job, err
-	}
-	if leak := publishHTMLWechatTrailerLeak(result.HTML); leak != "" {
-		return job, fmt.Errorf("重排结果仍含公众号导流尾（%s）", leak)
 	}
 
 	imageMap := map[string]string{}
@@ -121,11 +116,7 @@ func (p *publishPipeline) repairPublishedWechatTrailer(ctx context.Context, jobI
 	}, func(j *publishJob) {
 		j.ContentHTML = html
 		j.ImageMap = string(mapJSON)
-		j.RulePresetID = result.ResolvedRule.PresetID
-		j.RuleRevision = result.ResolvedRule.Revision
-		j.RuleConfigHash = result.ResolvedRule.ConfigHash
-		j.RendererBuildSHA = result.RendererBuildSHA
-		j.RenderOutputHash = publishRenderOutputHash(html)
+		recordSiteRender(j, result, publishRenderOutputHash(html))
 		j.Error = ""
 		j.FailedStage = ""
 	})
@@ -136,17 +127,16 @@ func (p *publishPipeline) repairPublishedWechatTrailer(ctx context.Context, jobI
 		return updated, fmt.Errorf("任务状态刚刚变化，请刷新后重试修复")
 	}
 
-	news, err := p.buildSiteNews(ctx, updated, foodTalksPublishStatusPublished)
-	if err != nil {
-		return updated, err
-	}
-	news.ID = updated.FoodTalksNewsID
 	ft, err := p.siteAPI(updated)
 	if err != nil {
 		return updated, err
 	}
-	if err := ft.UpdateNews(ctx, news); err != nil {
-		return updated, fmt.Errorf("本地正文已切尾，但 FoodTalks UpdateNews 失败，请重试本修复：%w", err)
+	if _, err := p.putAssembledNews(ctx, ft, updated); err != nil {
+		var put siteUpdateError
+		if errors.As(err, &put) {
+			return updated, fmt.Errorf("本地正文已切尾，但 FoodTalks UpdateNews 失败，请重试本修复：%w", put.err)
+		}
+		return updated, err
 	}
 	return updated, nil
 }

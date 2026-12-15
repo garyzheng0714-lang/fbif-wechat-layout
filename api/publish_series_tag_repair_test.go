@@ -299,7 +299,7 @@ func TestRepairNewsLinksRepostNoticeSource(t *testing.T) {
 		return res
 	}
 
-	live := body + notice(ownRepostNoticePrefix)
+	live := body + notice(siteTipOwnPrefix)
 	if res := run(63280, live, true); !res.Changed || res.RepostNoticeSource != "*本文为新周刊原创" || len(stub.puts) != 0 {
 		t.Fatalf("dry_run 报告要改成新周刊、不写：%+v puts=%d", res, len(stub.puts))
 	}
@@ -325,7 +325,7 @@ func TestRepairNewsLinksRepostNoticeSource(t *testing.T) {
 	}{
 		{"判定是自家原创", 63281, live},
 		{"编辑手工稿（任务库里没有）", 63999, live},
-		{"声明不止一处", 63280, live + notice(ownRepostNoticePrefix)},
+		{"声明不止一处", 63280, live + notice(siteTipOwnPrefix)},
 	} {
 		if res := run(c.newsID, c.content, false); res.Changed || len(stub.puts) != 2 {
 			t.Fatalf("%s 不得改：%+v", c.name, res)

@@ -79,15 +79,8 @@ func (p *publishPipeline) resyncPublishedCMS(ctx context.Context, job publishJob
 	if err != nil {
 		return 0, err
 	}
-	news, err := p.buildSiteNews(ctx, job, foodTalksPublishStatusPublished)
-	if err != nil {
-		return 0, err
-	}
-	news.ID = job.FoodTalksNewsID
-	if err := ft.UpdateNews(ctx, news); err != nil {
-		return news.SourceID, err
-	}
-	return news.SourceID, nil
+	news, err := p.putAssembledNews(ctx, ft, job)
+	return news.SourceID, err
 }
 
 func (p *publishPipeline) resyncPublishedCMSDay(ctx context.Context, dayCST time.Time) (cmsResyncReport, error) {

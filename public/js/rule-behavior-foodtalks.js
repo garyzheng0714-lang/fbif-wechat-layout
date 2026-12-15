@@ -296,7 +296,7 @@ export function extractRepostSource(elems, behavior = {}) {
 }
 
 // 正文明写「本文为转载文章」（公众号「提示：」页脚那句，可带「，原文标题为《…》」），
-// 与 api/publish_pipeline.go 的 explicitSiteRepostDisclosure 同值。
+// 与 api/publish_provenance.go 的 explicitSiteRepostDisclosure 同值（去空白的差别见 api/testdata/twin-exams/provenance.json）。
 const REPOST_DISCLOSURE_RE = /^本文为转载文章(?:[，,：:].*)?[。.!！]?$/;
 
 function isRepostDisclosure(e) {

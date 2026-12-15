@@ -1,0 +1,207 @@
+package main
+
+// publish_provenance.go — 一篇是不是 FBIF 原创、转载自谁、凭什么（红线 37「原创只认明说」、红线 40 出处顺序
+// 转载原号 > AI > 声明兜底）。网站来源类型、排版开头署名与文末声明、审核卡上的原创/转载、外发第三方平台都只问这里。
+// 网页那半边（rule-behavior-foodtalks.js 的 isOwnAccountName、REPOST_DISCLOSURE_RE）与这里的差别记在
+// testdata/twin-exams/provenance.json。
+
+import (
+	"encoding/json"
+	"regexp"
+	"strings"
+)
+
+// siteOwnAccounts 自家公众号名单：中台 SITE_OWN_ACCOUNTS（逗号分隔），没配用 defaultSiteOwnAccounts。
+func siteOwnAccounts() map[string]bool {
+	own := map[string]bool{}
+	raw := siteOwnAccountsSetting()
+	if raw == "" {
+		raw = defaultSiteOwnAccounts
+	}
+	for _, name := range strings.Split(raw, ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			own[name] = true
+		}
+	}
+	return own
+}
+
+var explicitSiteRepostDisclosure = regexp.MustCompile(`^本文为转载文章(?:[，,：:].*)?[。.!！]?$`)
+
+// 确定性出处声明模式（2026-08-17 运营反馈：任务 #101 天下网商转载稿 AI 漏抽出处、
+// 被误判原创进独家专栏）。自家公众号转发他人文章时，正文头部/尾部惯例带这三类声明，
+// 用代码直取兜底，不再全靠模型（规范 §1：能用代码就不用模型）：
+//
+//	「来源：天下网商（ID：xxx）」「本文来自微信公众号：小食代」「本文为新零售原创，作者：…」
+var publishDeclaredSourcePatterns = []*regexp.Regexp{
+	// 分隔符兼容中英文冒号与竖线/斜杠（红线 17 公众号渠道同口径：来源｜天下网商）
+	regexp.MustCompile(`^(?:来源|出处|文章来源|本文来源)\s*[：:｜|/]\s*(.+)$`),
+	regexp.MustCompile(`本文(?:来自|转自|转载自|经授权转载自|首发于)\s*(?:微信)?(?:公众号)?\s*[：:「"“]?\s*([^\s，。、；：:（()）「」"”]{2,30})`),
+	regexp.MustCompile(`^本文(?:系|为)\s*([^\s，。、；：:（()）「」"”]{2,30}?)\s*(?:原创|首发|授权)`),
+	regexp.MustCompile(`^(?:转载自|转自)\s*[：:｜|/]\s*(.+)$`),
+	regexp.MustCompile(`^本文(?:经|获)\s*(?:微信)?(?:公众号)?\s*[「"“]?\s*([^\s，。、；：:（()）「」"”]{2,30}?)\s*[」"”]?\s*授权转载`),
+}
+
+var publishDeclaredSourceIDSuffixRe = regexp.MustCompile(`[（(]\s*(?i:ID)[：:][^）)]*[）)]?\s*$`)
+
+// articleTextBlock 出处声明、署名行、系列声明只看文字块：图、图注、视频、表格里的字不算。
+func articleTextBlock(block Block) bool {
+	switch block.K {
+	case "img", "cap", "video", "table":
+		return false
+	}
+	return true
+}
+
+// publishDeclaredSource 从正文块里确定性抽取出处声明的机构名；抽不到返回空串。
+func publishDeclaredSource(blocksJSON string) string {
+	var blocks []Block
+	if err := json.Unmarshal([]byte(blocksJSON), &blocks); err != nil {
+		return ""
+	}
+	return declaredSourceIn(blocks)
+}
+
+// declaredSourceIn 只扫头部前 12 个文本块与尾部 35% 区域——转载声明的惯例位置；不扫正文中段，
+// 避免把「来源：某数据库」之类的行内说明误当出处。
+func declaredSourceIn(blocks []Block) string {
+	tailFrom := int(float64(len(blocks)) * 0.65)
+	textSeen := 0
+	for i, block := range blocks {
+		if !articleTextBlock(block) {
+			continue
+		}
+		textSeen++
+		if textSeen > 12 && i < tailFrom {
+			continue
+		}
+		line := strings.TrimSpace(publishExternalDistributionBlockText(block))
+		if line == "" || len([]rune(line)) > 80 {
+			continue
+		}
+		for _, re := range publishDeclaredSourcePatterns {
+			m := re.FindStringSubmatch(line)
+			if m == nil {
+				continue
+			}
+			name := strings.TrimSpace(publishDeclaredSourceIDSuffixRe.ReplaceAllString(m[1], ""))
+			name = strings.Trim(name, `「」"“”《》`)
+			// 声明行里常跟着「，作者：xxx」等后缀，截到第一个分隔符为止
+			if idx := strings.IndexAny(name, "，,。；;："); idx >= 0 {
+				name = name[:idx]
+			}
+			name = strings.TrimSpace(name)
+			if n := len([]rune(name)); n >= 2 && n <= 30 {
+				return name
+			}
+		}
+	}
+	return ""
+}
+
+// siteRepostDisclosure 这一行就是「本文为转载文章」声明（去掉星号和空白后整行比）。
+func siteRepostDisclosure(text string) bool {
+	text = strings.Map(func(r rune) rune {
+		if r == '*' || r == '＊' || r == ' ' || r == '\t' || r == '\r' || r == '\n' {
+			return -1
+		}
+		return r
+	}, text)
+	return explicitSiteRepostDisclosure.MatchString(text)
+}
+
+// publishArticleProvenance 所有渠道共用的「是不是 FBIF 原创、转载自谁、凭什么」（2026-11-03 用户：「为什么我们的原创文章
+// 你标注成了转载？然后我们的转载你标注为原创？」）。
+//
+// 先看转载：明写「本文为转载文章」的、别家公众号的、出处是别家的（公众号「转载」功能记的原号 SourceRepostedFrom、
+// AI 读出的，或头尾声明「来源：X」「转载自：X」「本文经X授权转载」，publishDeclaredSource），压过原创声明。再看原创要有明说：自家公众号上标了「原创」
+// （SourceDeclaredOriginal），或正文里有一行「本文为<自家>原创」。自家号发了却什么都没声明的也是转载（#340 是读者投稿）——
+// 判成转载只是不外发，判成原创会把别人的稿子当 FBIF 原创发到第三方平台。
+// 只认整行的声明，不在正文里搜「转载」二字：#338 参考文献里一条「经济日报（人民政协网转载）」曾让原创判成转载、没外发。
+func publishArticleProvenance(job publishJob) (original bool, source, evidence string) {
+	var blocks []Block
+	parsed := json.Unmarshal([]byte(job.BlocksJSON), &blocks) == nil
+	return articleProvenanceOf(job, blocks, parsed)
+}
+
+// articleProvenanceOf 同 publishArticleProvenance，正文块已经读好；块没读全（parsed=false）时不找头尾出处声明。
+func articleProvenanceOf(job publishJob, blocks []Block, parsed bool) (original bool, source, evidence string) {
+	declared := ""
+	if parsed {
+		declared = declaredSourceIn(blocks)
+	}
+	own := siteOwnAccounts()
+	isOwn := func(name string) bool { return own[name] || publishExternalSourceIsOwn(name, own) }
+	name := strings.TrimSpace(job.SourceName)
+	aiSource := strings.TrimSpace(job.AISource)
+	// 转载自谁：AI 读出的出处、头尾声明的出处，先取别家的那个；都没有就是发这篇的公众号。
+	// 公众号「转载」功能转来的，页面自己记着原号，比正文里的说法准，排第一。
+	repostSource := name
+	for _, candidate := range []string{job.SourceRepostedFrom, aiSource, declared} {
+		if candidate != "" && !isOwn(candidate) {
+			repostSource = candidate
+			break
+		}
+	}
+	var ownOriginal string
+	for _, block := range blocks {
+		if !articleTextBlock(block) {
+			continue
+		}
+		line := strings.TrimSpace(strings.Trim(publishExternalDistributionBlockText(block), "*＊ "))
+		if siteRepostDisclosure(line) {
+			return false, repostSource, "正文写着「" + line + "」"
+		}
+		if m := publishExternalOriginalLine.FindStringSubmatch(line); len(m) > 1 && ownOriginal == "" && isOwn(cleanPublishExternalSource(m[1])) {
+			ownOriginal = line
+		}
+	}
+	switch {
+	case job.flow().notOriginal() != "":
+		return false, repostSource, job.flow().notOriginal()
+	case !isOwn(name):
+		if name == "" {
+			return false, repostSource, "不知道是哪个公众号发的"
+		}
+		return false, repostSource, "公众号「" + name + "」不是自家的"
+	case repostSource != name:
+		return false, repostSource, "出处是「" + repostSource + "」"
+	case job.SourceDeclaredOriginal:
+		return true, name, "公众号上标了原创"
+	case ownOriginal != "":
+		return true, name, "正文写着「" + ownOriginal + "」"
+	}
+	return false, name, "自家公众号发的，但公众号没标原创、正文也没写「本文为…原创」"
+}
+
+// articleProvenanceFor 交给排版的原创/转载判定；来源是自家号时不给来源。
+func articleProvenanceFor(job publishJob) articleProvenance {
+	return renderProvenance(publishArticleProvenance(job))
+}
+
+func renderProvenance(original bool, source, _ string) articleProvenance {
+	if original || publishExternalSourceIsOwn(source, siteOwnAccounts()) {
+		source = ""
+	}
+	return articleProvenance{Original: original, Source: source}
+}
+
+// articleBlocksProvenance 抓到的文章（网页导入、排版接口）用发布流程同一个判定；没有块不判。
+// declaredOriginal 是公众号上标了「原创」。
+func articleBlocksProvenance(sourceName string, blocks []Block, declaredOriginal bool, repostedFrom string) *articleProvenance {
+	if len(blocks) == 0 {
+		return nil
+	}
+	provenance := renderProvenance(articleProvenanceOf(publishJob{SourceName: sourceName, SourceDeclaredOriginal: declaredOriginal,
+		SourceRepostedFrom: repostedFrom}, blocks, true))
+	return &provenance
+}
+
+// siteSourceFor FoodTalks 的 sourceType 与来源名：0=原创/自有、1=转载（mc-fb 库近一月 163 篇实测分布，规范 §1）。
+func siteSourceFor(job publishJob) (int, string) {
+	original, source, _ := publishArticleProvenance(job)
+	if !original {
+		return 1, source
+	}
+	return 0, source
+}

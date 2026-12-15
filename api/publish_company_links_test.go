@@ -71,7 +71,7 @@ func testMoutaiMatch() siteCompanyMatch {
 
 func TestInjectCompanyLinksFirstOccurrenceOnly(t *testing.T) {
 	html := `<p>第一段讲茅台的故事。</p><p>第二段又提到茅台。</p>`
-	out := injectCompanyLinks(html, []siteCompanyMatch{testMoutaiMatch()})
+	out := injectCompanyLinks(html, "https://www.foodtalks.cn", []siteCompanyMatch{testMoutaiMatch()})
 	want := `<a class="mc-company-link" title="茅台" href="https://www.foodtalks.cn/company/Kweichow_Moutai" target="_blank" rel="noopener" data-id="105" data-name="贵州茅台酒股份有限公司" data-code="Kweichow_Moutai" data-type="company">茅台</a>`
 	if strings.Count(out, "mc-company-link") != 1 {
 		t.Fatalf("每家公司只链首次出现，实际：%s", out)
@@ -88,7 +88,7 @@ func TestInjectCompanyLinksSkipsForbiddenRegions(t *testing.T) {
 	m := testMoutaiMatch()
 	// 标题里的公司名不加（规范：正文标题处不添加公司库）
 	html := `<h2>茅台七年来首登第一</h2><p>正文里茅台再次出现。</p>`
-	out := injectCompanyLinks(html, []siteCompanyMatch{m})
+	out := injectCompanyLinks(html, "https://www.foodtalks.cn", []siteCompanyMatch{m})
 	if !strings.Contains(out, `<h2>茅台七年来首登第一</h2>`) {
 		t.Fatalf("标题内不得注入：%s", out)
 	}
@@ -97,7 +97,7 @@ func TestInjectCompanyLinksSkipsForbiddenRegions(t *testing.T) {
 	}
 	// 图注与已有链接内不加
 	html = `<figure><figcaption>图片来源：茅台官网</figcaption></figure><p><a href="https://x.com">茅台官网</a>入口，正文茅台说明。</p>`
-	out = injectCompanyLinks(html, []siteCompanyMatch{m})
+	out = injectCompanyLinks(html, "https://www.foodtalks.cn", []siteCompanyMatch{m})
 	if !strings.Contains(out, `<figcaption>图片来源：茅台官网</figcaption>`) {
 		t.Fatalf("图注内不得注入：%s", out)
 	}
@@ -108,12 +108,12 @@ func TestInjectCompanyLinksSkipsForbiddenRegions(t *testing.T) {
 		t.Fatalf("应落在链接外的正文出现处：%s", out)
 	}
 	// 正文找不到该词 → 原样返回
-	if got := injectCompanyLinks(`<p>没有该词。</p>`, []siteCompanyMatch{m}); got != `<p>没有该词。</p>` {
+	if got := injectCompanyLinks(`<p>没有该词。</p>`, "https://www.foodtalks.cn", []siteCompanyMatch{m}); got != `<p>没有该词。</p>` {
 		t.Fatalf("找不到词应原样返回：%s", got)
 	}
 	// 属性值里的词不受影响（标签内部整体跳过）
 	html = `<p><img src="https://cdn/x.png" alt="茅台酒瓶">正文茅台。</p>`
-	out = injectCompanyLinks(html, []siteCompanyMatch{m})
+	out = injectCompanyLinks(html, "https://www.foodtalks.cn", []siteCompanyMatch{m})
 	if !strings.Contains(out, `alt="茅台酒瓶"`) {
 		t.Fatalf("属性值不得被改写：%s", out)
 	}
@@ -200,6 +200,79 @@ func TestSiteCompanyMatchesFor(t *testing.T) {
 }
 
 // ---- buildSiteNews 集成 ----
+
+// TestCompanyLinksOncePerCompanyAcrossAssemblyPasses 红线 41「正文首次出现处，每篇≤3 家」：预填时写进正文（预览用）、
+// 进站前再组装、公开时再组装，同一家公司全文只链一次。以前每过一遍就把下一处也链上，进站的草稿里同一家链了三次（B1）。
+func TestCompanyLinksOncePerCompanyAcrossAssemblyPasses(t *testing.T) {
+	t.Setenv("FOODTALKS_CATEGORY_IDS", "")
+	stub := &companySearchStub{byKeyword: map[string][]foodTalksCompany{
+		"茅台": {{ID: 105, CnName: "贵州茅台酒股份有限公司", ShortCnName: "茅台", URLCode: "Kweichow_Moutai"}},
+	}}
+	p := &publishPipeline{now: time.Now, foodTalks: func() (foodTalksAPI, error) { return stub, nil }}
+	job := publishJob{
+		Title: "标题", SourceName: "FBIF食品饮料创新", Tags: []string{"茅台"}, CreatedAt: "2026-08-17T00:00:00Z",
+		ContentHTML: `<p>茅台很好。</p><p>茅台不错。</p><p>茅台第三。</p>`,
+	}
+	ctx := context.Background()
+	// 预填、进站前各把公司链写进存着的正文一次（预览与草稿同一份）。
+	for range 2 {
+		linked, _ := p.applySiteCompanyLinks(ctx, job)
+		job.ContentHTML = linked
+	}
+	if n := strings.Count(job.ContentHTML, `data-id="105"`); n != 1 {
+		t.Fatalf("存着的正文里茅台应只链一次，实际 %d 次：%s", n, job.ContentHTML)
+	}
+	for _, status := range []int{foodTalksPublishStatusDraft, foodTalksPublishStatusPublished} {
+		news, err := p.buildSiteNews(ctx, job, status)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := strings.Count(news.Content, `data-id="105"`); n != 1 || !strings.Contains(news.Content, `<p><a class="mc-company-link"`) {
+			t.Fatalf("发到 FoodTalks 的正文里茅台应只在首次出现处链一次，实际 %d 次：%s", n, news.Content)
+		}
+		if len(news.RelatedCompanyIDs) != 1 || news.RelatedCompanyIDs[0] != 105 {
+			t.Fatalf("relatedCompanyIds 只记一次：%v", news.RelatedCompanyIDs)
+		}
+	}
+}
+
+// TestCompanyLinksPointAtTheJobsSite 测试站的稿链到测试站的公司页：公司是在测试站库里查的，urlCode 也是测试站的；
+// 以前写死正式站域名，测试站文章链到了正式站（B6）。正式站的稿照旧链正式站。
+func TestCompanyLinksPointAtTheJobsSite(t *testing.T) {
+	t.Setenv("FOODTALKS_CATEGORY_IDS", "")
+	t.Setenv("FOODTALKS_FRONT_URL", "https://www.foodtalks.cn")
+	testSite := &companySearchStub{byKeyword: map[string][]foodTalksCompany{
+		"茅台": {{ID: 205, CnName: "贵州茅台酒股份有限公司", ShortCnName: "茅台", URLCode: "test_moutai"}},
+	}}
+	mainSite := &companySearchStub{byKeyword: map[string][]foodTalksCompany{
+		"茅台": {{ID: 105, CnName: "贵州茅台酒股份有限公司", ShortCnName: "茅台", URLCode: "Kweichow_Moutai"}},
+	}}
+	p := &publishPipeline{now: time.Now,
+		foodTalks:     func() (foodTalksAPI, error) { return mainSite, nil },
+		testFoodTalks: func() (foodTalksAPI, error) { return testSite, nil },
+	}
+	job := publishJob{Title: "标题", SourceName: "FBIF食品饮料创新", Tags: []string{"茅台"}, CreatedAt: "2026-08-17T00:00:00Z",
+		ContentHTML: `<p>茅台发布业绩公告。</p>`, FoodTalksSite: foodTalksSiteTest}
+	news, err := p.buildSiteNews(context.Background(), job, foodTalksPublishStatusDraft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(news.Content, `href="https://test.foodtalks.cn/company/test_moutai"`) || strings.Contains(news.Content, "www.foodtalks.cn") {
+		t.Fatalf("测试站的稿应链测试站公司页：%s", news.Content)
+	}
+	linked, _ := p.applySiteCompanyLinks(context.Background(), job)
+	if !strings.Contains(linked, `href="https://test.foodtalks.cn/company/test_moutai"`) {
+		t.Fatalf("预览里的公司链也应指向测试站：%s", linked)
+	}
+	job.FoodTalksSite = foodTalksSiteMain
+	news, err = p.buildSiteNews(context.Background(), job, foodTalksPublishStatusDraft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(news.Content, `href="https://www.foodtalks.cn/company/Kweichow_Moutai"`) {
+		t.Fatalf("正式站的稿链正式站公司页：%s", news.Content)
+	}
+}
 
 func TestBuildSiteNewsInjectsCompanyLinksAndRelatedIDs(t *testing.T) {
 	t.Setenv("FOODTALKS_CATEGORY_IDS", "")

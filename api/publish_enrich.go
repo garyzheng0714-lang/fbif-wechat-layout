@@ -1,14 +1,8 @@
 package main
 
-// publish_enrich.go — M5「AI 预填发布参数」（施工图 WORKLOG-publish-pipeline-in-layout-
-// 2026-07-10.md M5 节）。enriching 阶段（mirroring 后 staging 前，此时正文图已 OSS 化，
-// 模型看到的封面候选就是最终 URL）调 MiMo 多模态（ai_models.go），产出：
-//
-//	cover_url（从候选图里选一张）/ summary（10-40 字一句话钩子）/ tags（1-3 个标签）
-//	/ author（从正文识别的作者名）/ notes（2-4 句人话优化说明）
-//
-// 🚨 边界（施工图钉死）：本文件只产**元数据**，绝不碰 job.ContentHTML——AI 没有正文
-// 篡改面；排版修补是另一条线（届时上三道铁闸）。
+// publish_enrich.go — AI 预填发布参数。enriching 阶段（图已转存，模型看到的封面候选就是最终地址）调 MiMo 看图档
+// （ai_models.go），产出封面（从候选图里选）、摘要、1-3 个标签、正文里的作者名和给人看的说明。
+// 模型只产元数据，不改正文；公司库链接是 stageEnrich 按标签另写的（applySiteCompanyLinks）。
 //
 // 封面要看图，模型必须真的收到图片（2026-10-07 用户裁定：看图用 Flash）。此前
 // 「豆包 A + 纯文本 DeepSeek B + 纯文本判决」已删除：看不见图的 B 与判决凭网址顺序
@@ -31,8 +25,7 @@ import (
 
 // 正文、候选图一律全送（2026-10-30 用户裁定：原先正文只送前 6000 字；2026-10-31 候选图原先只送前 8 张，按「没经同意不许加上限」去掉）。
 
-// system prompt 见 editorial_norms.go（M7：从编辑部历史文章倒推的规范 + 词表组装，
-// 语言强制约束「请用简体中文回复」已写在 norms_prompt.md 里）。
+// system prompt 见 editorial_norms.go。
 
 // publishEnrichment enriching 阶段的产出（AI 或规则兜底）。
 type publishEnrichment struct {
@@ -48,9 +41,7 @@ type publishEnrichment struct {
 // enrichMaxTags 编辑部口径每篇 1~3 个标签（规范文档 §4），模型超发时硬截断。
 const enrichMaxTags = 3
 
-// aiEnrichArticle 生产默认实现：多模态调 MiMo 看图档（aiTierVision，标题 + 纯文本
-// 正文 + 候选图 input_image），要求严格 JSON 输出并容错解析。失败返回 error，由
-// stageEnrich 统一走规则兜底——本函数自身不兜底，职责单一。
+// aiEnrichArticle 标题、纯文本正文和候选图送看图档，要严格 JSON。失败回 error，由 stageEnrich 走规则兜底。
 func aiEnrichArticle(ctx context.Context, job publishJob) (publishEnrichment, error) {
 	if _, _, err := aiCredential(ctx); err != nil {
 		return publishEnrichment{}, err

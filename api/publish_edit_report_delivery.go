@@ -265,7 +265,7 @@ func (p *publishPipeline) rerenderPublishEditReport(ctx context.Context, job pub
 	if err != nil {
 		return "", err
 	}
-	result, err := p.render(publishRenderContext(ctx, rulePackID, job), job.Title, publishRenderSourceURL(job), job.BlocksJSON, true)
+	result, err := p.renderSiteBody(ctx, rulePackID, job, "")
 	if err != nil {
 		return "", fmt.Errorf("用现在的规则重排失败: %w", err)
 	}

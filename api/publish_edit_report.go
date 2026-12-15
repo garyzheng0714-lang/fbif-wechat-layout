@@ -271,11 +271,7 @@ func editReportKind(owner *html.Node, caption bool, styles string) string {
 	if caption {
 		return "cap"
 	}
-	small := strings.Contains(styles, "font-size:12px") || strings.Contains(styles, "font-size:13px") ||
-		strings.Contains(styles, "font-size:14px")
-	gray := strings.Contains(styles, "#888") || strings.Contains(styles, "#999") ||
-		strings.Contains(styles, "rgb(136,136,136)") || strings.Contains(styles, "rgb(153,153,153)")
-	if small && gray {
+	if styleHasAny(styles, siteNoteFontSizes) && styleHasAny(styles, siteNoteGrays) {
 		if strings.Contains(styles, "text-align:center") {
 			return "cap"
 		}
@@ -362,11 +358,9 @@ func editReportLoose(s string) string {
 // 开头署名行：「本文为X原创…」或「作者/来源/编辑…：」。
 var editReportBylineRE = regexp.MustCompile(`^(?:\*?本文(?:为|来自)|(?:作者|来源|出处|编辑|责编|主编|撰文|撰稿|文|翻译|编译|采访|整理|口述|策划|出品|统筹|审校)\s*[：:｜|/])`)
 
-// 文末转载声明：「*本文为X原创《标题》，不代表FoodTalks立场…」。
-var editReportRepostNoticeRE = regexp.MustCompile(`^\*?本文为.{1,60}原创《|不代表FoodTalks立场`)
-
 func editReportBylineLine(text string) bool { return editReportBylineRE.MatchString(text) }
 
+// editReportRepostNoticeLine 文末转载声明「*本文为X原创《标题》，不代表FoodTalks立场…」。
 func editReportRepostNoticeLine(text string) bool {
 	return editReportRepostNoticeRE.MatchString(text)
 }

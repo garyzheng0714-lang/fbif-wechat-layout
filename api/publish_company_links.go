@@ -13,7 +13,8 @@ package main
 //	   仍歧义则放弃该词（宁缺勿错——规范要求无法判断时交人工确认）。
 //	4. 注入：正文中该词首次出现处包 mc-company-link（新窗口，形态对齐 CMS「小工具箱」
 //	   成品，见 news/48190 实测 DOM）；跳过标题、图注、已有链接内文本；每家公司只链
-//	   一次（规范：首次出现加链接；同一名称一屏 0-1 个）。
+//	   一次（规范：首次出现加链接；同一名称一屏 0-1 个）。预填和组装各链一遍，先摘旧链
+//	   再链，所以全文仍只一处。
 //	5. relatedCompanyIds 同步写入命中公司 id（CMS 公司页「相关资讯」依赖此关联，
 //	   规范明确普通超链接不产生关联，必须走关联字段）。
 //
@@ -24,6 +25,7 @@ import (
 	"fmt"
 	"html"
 	"log"
+	"regexp"
 	"strings"
 )
 
@@ -223,14 +225,30 @@ func (p *publishPipeline) siteCompanyMatchesFor(ctx context.Context, job publish
 	return out
 }
 
-// applySiteCompanyLinks 把公司链写进排版正文，预览和草稿同一份。
+// applySiteCompanyLinks 本篇的公司链：先摘掉正文里以前链上的，再按这次命中在首次出现处各链一次，
+// 链到这篇所在站的公司页。预填（预览）与组装（草稿、公开）都调它，跑几遍都是同一份。
+// 返回链好的正文与 relatedCompanyIds（正文找不到词的公司也记关联，见文件头第 5 条）。
 func (p *publishPipeline) applySiteCompanyLinks(ctx context.Context, job publishJob) (string, []int64) {
+	job.ContentHTML = stripCompanyLinks(job.ContentHTML)
 	matches := p.siteCompanyMatchesFor(ctx, job)
 	ids := make([]int64, 0, len(matches))
 	for _, m := range matches {
 		ids = append(ids, m.Company.ID)
 	}
-	return injectCompanyLinks(job.ContentHTML, matches), ids
+	return injectCompanyLinks(job.ContentHTML, publishJobFrontURL(job), matches), ids
+}
+
+// companyLinkRe 只认 companyLinkHTML 写出的链（类名打头），编辑在 CMS 里加的别的链不碰。
+var companyLinkRe = regexp.MustCompile(`<a class="mc-company-link" [^>]*>([^<]*)</a>`)
+
+// stripCompanyLinks 还原成没链过的正文：链里的字是 html.EscapeString(锚文字)，锚文字当初就是原文那几个字。
+func stripCompanyLinks(contentHTML string) string {
+	if !strings.Contains(contentHTML, "mc-company-link") {
+		return contentHTML
+	}
+	return companyLinkRe.ReplaceAllStringFunc(contentHTML, func(a string) string {
+		return html.UnescapeString(companyLinkRe.FindStringSubmatch(a)[1])
+	})
 }
 
 // publishSiteCompanyLinkForbiddenTags 注入禁区：这些元素内的文本不加公司链接
@@ -242,17 +260,15 @@ var publishSiteCompanyLinkForbiddenTags = map[string]bool{
 
 // injectCompanyLinks 在正文 HTML 中为每个命中公司包 mc-company-link（每家只链首次
 // 出现）。逐公司扫描：已注入的 <a> 自动成为下一轮禁区，词与词嵌套不会互相污染。
-// 返回改写后的 HTML 与实际注入成功的公司 id 列表（正文找不到词的公司仍保留关联 id——
-// CMS 关联与正文链接语义独立，规范里日报目录类正文不链但关联仍要建）。
-func injectCompanyLinks(contentHTML string, matches []siteCompanyMatch) string {
+func injectCompanyLinks(contentHTML, frontURL string, matches []siteCompanyMatch) string {
 	out := contentHTML
 	for _, m := range matches {
-		out = injectOneCompanyLink(out, m)
+		out = injectOneCompanyLink(out, frontURL, m)
 	}
 	return out
 }
 
-func injectOneCompanyLink(contentHTML string, m siteCompanyMatch) string {
+func injectOneCompanyLink(contentHTML, frontURL string, m siteCompanyMatch) string {
 	anchor := strings.TrimSpace(m.Anchor)
 	code := strings.TrimSpace(m.Company.URLCode)
 	if anchor == "" || code == "" {
@@ -300,7 +316,7 @@ func injectOneCompanyLink(contentHTML string, m siteCompanyMatch) string {
 		if !injected && forbiddenDepth == 0 {
 			if idx := strings.Index(text, anchor); idx >= 0 {
 				b.WriteString(text[:idx])
-				b.WriteString(companyLinkHTML(m))
+				b.WriteString(companyLinkHTML(frontURL, m))
 				b.WriteString(text[idx+len(anchor):])
 				injected = true
 				continue
@@ -313,10 +329,12 @@ func injectOneCompanyLink(contentHTML string, m siteCompanyMatch) string {
 
 // companyLinkHTML CMS「小工具箱」同款链接形态（news/48190 成品 DOM 逐属性对齐）：
 // class/data-* 供前台识别公司关联，target=_blank 满足规范「一定要新窗口打开」。
-func companyLinkHTML(m siteCompanyMatch) string {
+// 公司是在这篇所在站的库里查的，urlCode 只在那个站有效，所以链到那个站的前台。
+func companyLinkHTML(frontURL string, m siteCompanyMatch) string {
 	return fmt.Sprintf(
-		`<a class="mc-company-link" title="%s" href="https://www.foodtalks.cn/company/%s" target="_blank" rel="noopener" data-id="%d" data-name="%s" data-code="%s" data-type="company">%s</a>`,
+		`<a class="mc-company-link" title="%s" href="%s/company/%s" target="_blank" rel="noopener" data-id="%d" data-name="%s" data-code="%s" data-type="company">%s</a>`,
 		html.EscapeString(m.Anchor),
+		html.EscapeString(strings.TrimRight(frontURL, "/")),
 		html.EscapeString(strings.TrimSpace(m.Company.URLCode)),
 		m.Company.ID,
 		html.EscapeString(strings.TrimSpace(m.Company.CnName)),

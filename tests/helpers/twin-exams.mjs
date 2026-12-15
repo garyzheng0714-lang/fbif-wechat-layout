@@ -9,6 +9,8 @@ import {
   HEAD_CREDIT_SCAN,
   compileSiteRegex,
   creditLineTester,
+  extractRepostSource,
+  isOwnAccountName,
   matchesRefHeader,
   stripWechatTrailer,
 } from '../../public/js/rule-behavior-foodtalks.js';
@@ -78,6 +80,11 @@ export const JS_TWIN_IMPLS = {
     'js.siteRefHeader': text => matchesRefHeader(text, siteRefHeaderRe),
     'js.docxRefSection': text => classifyDocxArticle([docxPara('正文。'), docxPara(text), docxPara('[1] 某报告')], {}, {})
       .elems.some(e => e.k === 'refH'),
+  },
+  provenance: {
+    'js.isOwnAccountName': name => isOwnAccountName(name),
+    'js.repostDisclosure': text => stripWechatTrailer([p('正文。'), p('提示：'), p(text)], [], [], [], siteRefHeaderRe).elems.length === 1,
+    'js.extractRepostSource': lines => extractRepostSource(lines.map(p)),
   },
   'caption-credit': {
     'js.captionLead': text => isBoldHeading(bold(text), noCaptionLead) && !isBoldHeading(bold(text)),

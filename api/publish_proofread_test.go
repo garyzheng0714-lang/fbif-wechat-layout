@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -77,14 +80,14 @@ type proofreadVerifyCall struct {
 func stubProofreadVerify(t *testing.T, env *publishTestEnv, outputs ...string) *[]proofreadVerifyCall {
 	t.Helper()
 	calls := &[]proofreadVerifyCall{}
-	env.pipeline.proofreadVerify = func(_ context.Context, job publishJob, candidates []publishRiskItem) (string, string, error) {
+	env.pipeline.proofreadVerify = func(_ context.Context, job publishJob, _ string, candidates []publishRiskItem) (string, error) {
 		stored, _ := env.store.byID(job.ID)
 		*calls = append(*calls, proofreadVerifyCall{candidates: candidates, cardMsgID: reviewCardMessageID(stored, "oc_review")})
 		out := outputs[len(outputs)-1]
 		if n := len(*calls); n <= len(outputs) {
 			out = outputs[n-1]
 		}
-		return testProofreadBody, out, nil
+		return out, nil
 	}
 	return calls
 }
@@ -164,8 +167,8 @@ func TestProofreadReminderMentionsOwnerInCardThread(t *testing.T) {
 
 	// 新出现的错误才再提醒一次。
 	*calls = nil
-	env.pipeline.proofreadVerify = func(context.Context, publishJob, []publishRiskItem) (string, string, error) {
-		return testProofreadBody, `{"items":[{"index":1,"definite":true,"wrong":"农业水产省","correct":"农林水产省"},{"index":2,"definite":true,"wrong":"持续下降","correct":"持续下滑"}]}`, nil
+	env.pipeline.proofreadVerify = func(context.Context, publishJob, string, []publishRiskItem) (string, error) {
+		return `{"items":[{"index":1,"definite":true,"wrong":"农业水产省","correct":"农林水产省"},{"index":2,"definite":true,"wrong":"持续下降","correct":"持续下滑"}]}`, nil
 	}
 	if _, err := env.store.update(job.ID, func(current *publishJob) {
 		current.RiskItems[1].Reason = "另一处错误。"
@@ -207,7 +210,7 @@ func TestProofreadReminderWaitsForReviewCard(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := mustJob(t, env, job.ID)
-	if got.Stage != publishStageStaging || got.ProofreadReminder.State != publishExternalCardPending || got.ProofreadReminder.Want == "" {
+	if got.Stage != publishStageStaging || got.ProofreadReminder.State != cardThreadPending || got.ProofreadReminder.Want == "" {
 		t.Fatalf("风险检查照常推进，校对复核挂起等卡片：stage=%s %+v", got.Stage, got.ProofreadReminder)
 	}
 	if len(*calls) != 0 {
@@ -273,7 +276,7 @@ func TestProofreadReminderFailureRetriesAndCountsInMonitoring(t *testing.T) {
 	job := seedProofreadJob(t, env, publishStageAwaitingReview, true)
 	env.pipeline.dispatchProofreadReminder(job.ID)
 	got := mustJob(t, env, job.ID)
-	if r := got.ProofreadReminder; r.State != publishExternalCardPending || !strings.Contains(r.Error, "飞书 500") || r.Checked != r.Want {
+	if r := got.ProofreadReminder; r.State != cardThreadPending || !strings.Contains(r.Error, "飞书 500") || r.Checked != r.Want {
 		t.Fatalf("失败应保留 pending 并记错误（复核结果留着，重试不再调模型）：%+v", r)
 	}
 	var status publishMonitoringStatus
@@ -557,5 +560,75 @@ func TestFeishuUserProfileNamesReadsEnNameAndNickname(t *testing.T) {
 	denied = true
 	if _, err := n.userProfileNames(context.Background(), "ou_mote"); err == nil || !strings.Contains(err.Error(), "99991672") {
 		t.Fatalf("没权限应报错：%v", err)
+	}
+}
+
+// fakeMimoRecorder 按次序回答 MiMo 请求，记下每次请求里 user 那段文字。
+func fakeMimoRecorder(t *testing.T, answers ...string) *[]string {
+	t.Helper()
+	var mu sync.Mutex
+	inputs := &[]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Input []struct {
+				Role    string `json:"role"`
+				Content []struct {
+					Text string `json:"text"`
+				} `json:"content"`
+			} `json:"input"`
+		}
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &req)
+		mu.Lock()
+		for _, in := range req.Input {
+			if in.Role == "user" && len(in.Content) > 0 {
+				*inputs = append(*inputs, in.Content[0].Text)
+			}
+		}
+		answer := answers[min(len(*inputs), len(answers))-1]
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		done, _ := json.Marshal(map[string]any{"type": "response.completed", "response": map[string]any{
+			"output": []any{map[string]any{"type": "message", "content": []any{map[string]any{"type": "output_text", "text": answer}}}},
+		}})
+		fmt.Fprintf(w, "event: response.completed\ndata: %s\n\n", done)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("HUB_BUNDLE_URL", "")
+	t.Setenv(mimoAPIKeyEnv, "test-mimo-key")
+	t.Setenv(mimoBaseURLEnv, srv.URL)
+	return inputs
+}
+
+// TestProofreadVerifySeesRiskCheckText 复核与风险检查看同一份正文（红线 49「同一套提示词和模型」、35「正文全文送模型」）：
+// 表格一格一格用「 | 」隔开、外站链接带网址。以前复核拿的是格子挤成一串、不带网址的另一份，
+// 从表格行里挑出的确定错误在复核时对不上原文，被丢掉（B13）。
+func TestProofreadVerifySeesRiskCheckText(t *testing.T) {
+	inputs := fakeMimoRecorder(t, `{"level":"pass","headline":"未发现问题","items":[]}`,
+		`{"items":[{"index":1,"definite":true,"wrong":"日本 | 农业水产省","correct":"日本 | 农林水产省"}]}`)
+	job := publishJob{ID: 7, Title: "各国主管部门",
+		ContentHTML: `<p>见<a href="https://www.maff.go.jp/">官网</a>。</p><table><tr><td>国家</td><td>部门</td></tr><tr><td>日本</td><td>农业水产省</td></tr></table>`,
+		RiskItems: []publishRiskItem{{Category: publishRiskCategoryNaming, Level: publishRiskWarning, Certainty: publishRiskCertaintyConfirmed,
+			Evidence: "日本 | 农业水产省", Reason: "应为「农林水产省」。"}},
+	}
+	if _, err := aiAssessPublishRisk(context.Background(), job); err != nil {
+		t.Fatal(err)
+	}
+	p := &publishPipeline{now: time.Now}
+	findings, err := p.verifyProofread(context.Background(), job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(*inputs) != 2 {
+		t.Fatalf("应各请求一次模型：%d", len(*inputs))
+	}
+	body := riskBodyText(job.ContentHTML)
+	for i, in := range *inputs {
+		if !strings.Contains(in, body) {
+			t.Fatalf("第 %d 次请求没拿风险检查那份正文 %q：\n%s", i+1, body, in)
+		}
+	}
+	if len(findings) != 1 || findings[0].Wrong != "日本 | 农业水产省" {
+		t.Fatalf("表格行里的确定错误应留下：%+v", findings)
 	}
 }

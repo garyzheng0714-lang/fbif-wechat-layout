@@ -168,7 +168,7 @@ func TestPublishRecoveryOrder(t *testing.T) {
 		j.NotificationKind = publishNotificationReviewPending
 		j.NotificationState = publishNotificationStateSending
 		j.ExternalDistributionCardState = publishExternalCardSending
-		j.ProofreadReminder.State = publishExternalCardSending
+		j.ProofreadReminder.State = cardThreadSending
 	})
 	if err != nil {
 		t.Fatal(err)
