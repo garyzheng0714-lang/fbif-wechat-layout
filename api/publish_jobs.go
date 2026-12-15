@@ -5,12 +5,9 @@ package main
 // 全部读写 + 临时文件原子替换写，零新依赖；进程重启后 failed / awaiting_review 任务不丢。
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -252,31 +249,12 @@ type publishJob struct {
 
 // terminal 终态判定：published / rejected / abandoned 之后任务盖棺；failed 不算终态（可 retry 续跑），
 // 因此同 source_key 再提交会幂等返回 failed 任务而不是建新单。
-func (j publishJob) terminal() bool {
-	return j.Stage == publishStagePublished || j.Stage == publishStageOffline ||
-		j.Stage == publishStageRejected || j.Stage == publishStageSupersededDuplicate ||
-		j.Stage == publishStageAbandoned
-}
+func (j publishJob) terminal() bool { return publishStageClassOf(j.Stage) == publishStageClassDone }
 
-type publishJobDocument struct {
-	NextID int64        `json:"next_id"`
-	Jobs   []publishJob `json:"jobs"`
-}
+type publishJobDocument = lineDoc[publishJob]
 
 type publishJobStore struct {
-	mu   sync.Mutex
-	path string
-	// statusCallbacks 写盘后有新的一版状态要推就叫醒它（nil 时不推，测试装配默认如此）。
-	statusCallbacks *publishStatusCallbacks
-	// written 每次写盘成功后调一下（叫醒看门狗的告警重算，publish_monitor_wake.go）；在锁里调，不许堵。
-	written func()
-}
-
-// onWrite 登记写盘后的回调；锁里改，免得和正在写盘的 goroutine 抢。
-func (s *publishJobStore) onWrite(fn func()) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.written = fn
+	lineStore[publishJob]
 }
 
 // publishJobsPath 存储路径：env PUBLISH_JOBS_PATH 优先；否则跟随规则存储所在目录
@@ -295,45 +273,35 @@ func newPublishJobStore(path string) *publishJobStore {
 	if strings.TrimSpace(path) == "" {
 		path = filepath.Join(defaultDataDir, "publish-jobs.json")
 	}
-	return &publishJobStore{path: path}
+	s := &publishJobStore{}
+	s.setup(path, lineSpec[publishJob]{
+		what: "发布任务", tmp: ".publish-jobs-*.json",
+		id:       func(j publishJob) int64 { return j.ID },
+		callback: func(j *publishJob) *publishStatusCallback { return &j.StatusCallback },
+		stamp:    stampPublishStatusCallback,
+		changed:  publishJobChanged,
+		migrate:  migratePublishJob,
+	})
+	return s
 }
 
-func (s *publishJobStore) readLocked() (publishJobDocument, error) {
-	doc := publishJobDocument{NextID: 1}
-	b, err := os.ReadFile(s.path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return doc, nil
-		}
-		return doc, err
+// publishJobChanged 每次改任务、写盘前：各功能记自己的账，再盖更新时间和进待审核的时刻。
+func publishJobChanged(jobs []publishJob, j *publishJob, was publishJob, now time.Time) {
+	clearPublicizeRetries(j, was)
+	recordReprintOps(jobs, j, was)
+	stamp := now.UTC().Format(time.RFC3339)
+	j.UpdatedAt = stamp
+	if j.Stage == publishStageAwaitingReview && j.ReviewEnteredAt == "" {
+		j.ReviewEnteredAt = stamp
 	}
-	if err := json.Unmarshal(b, &doc); err != nil {
-		// 存储损坏必须 fail loud：静默重置会丢掉 awaiting_review / failed 任务。
-		return publishJobDocument{NextID: 1}, fmt.Errorf("发布任务存储损坏（%s）: %w", s.path, err)
-	}
-	if doc.NextID < 1 {
-		doc.NextID = 1
-	}
-	for i := range doc.Jobs {
-		if doc.Jobs[i].ID >= doc.NextID {
-			doc.NextID = doc.Jobs[i].ID + 1
-		}
-		retireYunsuoLanes(&doc.Jobs[i])
-		migrateExpiredExternalCard(&doc.Jobs[i])
-		migrateExpiredPublishNotification(&doc.Jobs[i])
-	}
-	return doc, nil
 }
 
-// writeLocked 临时文件 + rename 原子替换（同 rulePresetStore 模式），崩溃不会留半截文件。
-func (s *publishJobStore) writeLocked(doc publishJobDocument) error {
-	if err := writeDurableJSON(s.path, ".publish-jobs-*.json", doc); err != nil {
-		return err
-	}
-	if s.written != nil {
-		s.written()
-	}
-	return nil
+// migratePublishJob 旧版代码写下、现在不会再出现的样子，打开任务库时改一遍。
+func migratePublishJob(j *publishJob) bool {
+	retired := retireYunsuoLanes(j)
+	card := migrateExpiredExternalCard(j)
+	notice := migrateExpiredPublishNotification(j)
+	return retired || card || notice
 }
 
 // createSeeded 建单 + source_key 永久幂等收敛：同 key 只允许存在一条任务，包含 published /
@@ -350,7 +318,7 @@ func (s *publishJobStore) createSeeded(sourceKey, sourceURL string, seed func(*p
 	if err != nil {
 		return publishJob{}, false, err
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := s.now().UTC().Format(time.RFC3339)
 	job := publishJob{
 		ID:        doc.NextID,
 		SourceKey: sourceKey,
@@ -361,9 +329,6 @@ func (s *publishJobStore) createSeeded(sourceKey, sourceURL string, seed func(*p
 	}
 	if seed != nil {
 		seed(&job)
-	}
-	if publishJobIsAutoReprint(job) {
-		job.AutoIntake = loadOpsPolicy(opsReprint, job.FoodTalksSite).enabled
 	}
 	for _, j := range doc.Jobs {
 		if publishJobHasSourceKey(j, job.FoodTalksSite, sourceKey) {
@@ -439,39 +404,11 @@ func (s *publishJobStore) claimSourceAlias(id int64, sourceKey string) (job publ
 		return doc.Jobs[idx], 0, nil
 	}
 	doc.Jobs[idx].SourceAliases = append(doc.Jobs[idx].SourceAliases, sourceKey)
-	doc.Jobs[idx].UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	doc.Jobs[idx].UpdatedAt = s.now().UTC().Format(time.RFC3339)
 	if err := s.writeLocked(doc); err != nil {
 		return publishJob{}, 0, err
 	}
 	return doc.Jobs[idx], 0, nil
-}
-
-// all 返回存储中的完整任务快照，供进程启动恢复扫描。调用方不得修改返回值中的切片。
-func (s *publishJobStore) all() ([]publishJob, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	doc, err := s.readLocked()
-	if err != nil {
-		return nil, err
-	}
-	out := make([]publishJob, len(doc.Jobs))
-	copy(out, doc.Jobs)
-	return out, nil
-}
-
-func (s *publishJobStore) byID(id int64) (publishJob, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	doc, err := s.readLocked()
-	if err != nil {
-		return publishJob{}, err
-	}
-	for _, j := range doc.Jobs {
-		if j.ID == id {
-			return j, nil
-		}
-	}
-	return publishJob{}, fmt.Errorf("发布任务 #%d 不存在", id)
 }
 
 // list 按 id 降序（新单在前）返回至多 limit 条摘要。大字段（blocks/content_html/image_map）
@@ -500,73 +437,6 @@ func (s *publishJobStore) list(limit int) ([]publishJob, error) {
 		out = append(out, j)
 	}
 	return out, nil
-}
-
-// update 锁内 read-modify-write：所有阶段推进都经这一个入口，mutate 只改业务字段，
-// UpdatedAt 由存储统一盖章。
-func (s *publishJobStore) update(id int64, mutate func(*publishJob)) (publishJob, error) {
-	job, _, err := s.updateIf(id, func(publishJob) bool { return true }, mutate)
-	return job, err
-}
-
-// updateIf 是存储层原子 compare-and-swap：predicate 与 mutate 在同一把锁、同一份
-// 文档快照内执行。swapped=false 时返回当前任务且不写盘，供 review/retry 报冲突。
-//
-// 登记过状态回调的任务，摘要变了就在同一次写盘里排上新的一版（stampPublishStatusCallback），
-// 放锁后再叫醒发送器——调用方不用管推送。
-func (s *publishJobStore) updateIf(id int64, predicate func(publishJob) bool, mutate func(*publishJob)) (job publishJob, swapped bool, err error) {
-	job, swapped, queued, err := s.updateIfLocked(id, predicate, mutate)
-	if queued && s.statusCallbacks != nil {
-		s.statusCallbacks.queued(job)
-	}
-	return job, swapped, err
-}
-
-func (s *publishJobStore) updateIfLocked(id int64, predicate func(publishJob) bool, mutate func(*publishJob)) (job publishJob, swapped, queued bool, err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	doc, err := s.readLocked()
-	if err != nil {
-		return publishJob{}, false, false, err
-	}
-	for i := range doc.Jobs {
-		if doc.Jobs[i].ID != id {
-			continue
-		}
-		if !predicate(doc.Jobs[i]) {
-			return doc.Jobs[i], false, false, nil
-		}
-		was := doc.Jobs[i].Stage
-		mutate(&doc.Jobs[i])
-		j := &doc.Jobs[i]
-		if was == publishStagePublicizing && j.Stage != was {
-			j.StageRetries, j.CheckRetryAt = 0, ""
-		}
-		if publishJobIsAutoReprint(*j) {
-			if j.StageRetries > 0 || j.Stage == publishStageFailed || was == publishStageFailed {
-				j.Retried = true
-			}
-			if j.Stage == publishStagePublished && j.ReviewedBy == publishAutoPublishActor && j.PublishedAt != "" && j.PublicationAction != publishPublicationActionManualCMS {
-				j.published(j.PublishedAt)
-			}
-			if j.Stage == publishStageOffline && j.UnpublishedAt != "" && was != j.Stage && j.PublicationAction == publishPublicationActionUnpublish {
-				j.offline(j.PublicationActor, j.UnpublishedAt)
-				at, _ := time.Parse(time.RFC3339, j.UnpublishedAt)
-				reprintSafety(doc.Jobs, at).stopIfNeeded(&j.opsRecord, at)
-			}
-		}
-		now := time.Now().UTC().Format(time.RFC3339)
-		doc.Jobs[i].UpdatedAt = now
-		if doc.Jobs[i].Stage == publishStageAwaitingReview && doc.Jobs[i].ReviewEnteredAt == "" {
-			doc.Jobs[i].ReviewEnteredAt = now
-		}
-		queued := stampPublishStatusCallback(&doc.Jobs[i])
-		if err := s.writeLocked(doc); err != nil {
-			return publishJob{}, false, false, err
-		}
-		return doc.Jobs[i], true, queued, nil
-	}
-	return publishJob{}, false, false, fmt.Errorf("发布任务 #%d 不存在", id)
 }
 
 // setFailed 显式落败：记录失败阶段与人话原因，retry 端点凭 FailedStage 续跑。

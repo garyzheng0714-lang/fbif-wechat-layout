@@ -1,0 +1,60 @@
+{
+  "next_id": 2,
+  "jobs": [
+    {
+      "id": 1,
+      "draft_id": "draft-sample-1",
+      "created_at": "2026-12-01T08:30:00Z",
+      "updated_at": "2026-12-01T08:30:00Z",
+      "stage": "awaiting_review",
+      "version": 1,
+      "hash": "sha256:sample",
+      "member": {
+        "issuer": "sample",
+        "id": "m1",
+        "name": "样例投稿人",
+        "company": "样例公司"
+      },
+      "content": {
+        "title": "样例投稿",
+        "subtype": "news",
+        "summary": "摘要",
+        "sourceName": "样例公司",
+        "author": "作者",
+        "coverImageId": "img1",
+        "blocks": [
+          {
+            "k": "p",
+            "text": "正文"
+          }
+        ]
+      },
+      "images": {
+        "img1": {
+          "url": "http://127.0.0.1:9/review/img1.png",
+          "sha256": "abc",
+          "width": 800,
+          "height": 600
+        }
+      },
+      "html": "\u003cp\u003e正文\u003c/p\u003e",
+      "card_cover": {},
+      "status_callback": {
+        "url": "http://127.0.0.1:9/contrib/status",
+        "seq": 1,
+        "fingerprint": "e2ae382dd3fd9351b7135997e3241066",
+        "snapshot": {
+          "draftId": "draft-sample-1",
+          "version": 1,
+          "hash": "sha256:sample",
+          "seq": 0,
+          "status": "pending",
+          "reason": "",
+          "url": "",
+          "editedByEditor": false
+        },
+        "queued_at": "2026-12-01T08:30:00Z"
+      }
+    }
+  ]
+}

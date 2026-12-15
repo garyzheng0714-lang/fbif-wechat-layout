@@ -31,6 +31,13 @@ func (j publishJob) publicizeAttempt() publicizeAttempt {
 	}
 }
 
+// clearPublicizeRetries 离开 publicizing 就清掉发布前核对的重试次数和时刻，下次再进来从头算。
+func clearPublicizeRetries(j *publishJob, was publishJob) {
+	if was.Stage == publishStagePublicizing && j.Stage != was.Stage {
+		j.StageRetries, j.CheckRetryAt = 0, ""
+	}
+}
+
 func (a publicizeAttempt) matches(current publishJob) bool {
 	return current.Stage == publishStagePublicizing && current.PublicizeIntentKey == "" && a == current.publicizeAttempt()
 }

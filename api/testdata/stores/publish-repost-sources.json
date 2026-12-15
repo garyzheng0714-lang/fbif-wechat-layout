@@ -1,0 +1,25 @@
+{
+  "sources": [
+    {
+      "name": "样例转载号",
+      "key": "样例转载号",
+      "articles": [
+        {
+          "title": "样例原文标题",
+          "url": "https://mp.weixin.qq.com/s?__biz=SAMPLE\u0026mid=1\u0026idx=1",
+          "job_id": 1,
+          "at": "2026-12-01T08:30:00Z"
+        },
+        {
+          "title": "样例原文标题",
+          "url": "https://mp.weixin.qq.com/s?__biz=SAMPLE\u0026mid=2\u0026idx=1",
+          "job_id": 2,
+          "at": "2026-12-01T08:30:00Z"
+        }
+      ],
+      "subscribe_state": "failed",
+      "subscribe_error": "样例错误",
+      "subscribe_at": "2026-12-01T08:30:00Z"
+    }
+  ]
+}

@@ -8,13 +8,10 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -56,12 +53,25 @@ type publishDeliverySelectionRequest struct {
 }
 
 type publishDeliverySettingsStore struct {
-	path string
-	mu   sync.Mutex
+	durableDoc[publishDeliverySettings]
 }
 
 func newPublishDeliverySettingsStore(path string) *publishDeliverySettingsStore {
-	return &publishDeliverySettingsStore{path: strings.TrimSpace(path)}
+	s := &publishDeliverySettingsStore{}
+	s.path = strings.TrimSpace(path)
+	s.spec = durableSpec[publishDeliverySettings]{
+		tmp: ".publish-delivery-*.tmp", dirPerm: 0o700, emptyOK: true,
+		fresh: func() publishDeliverySettings { return publishDeliverySettings{SchemaVersion: publishDeliverySchema} },
+		// 还没在后台存过：沿用旧的单个审核群配置。
+		missing: func() publishDeliverySettings {
+			return publishDeliverySettings{SchemaVersion: publishDeliverySchema, ChatIDs: legacyPublishReviewChatIDs()}
+		},
+		loaded: normalizePublishDeliverySettings,
+		fail: func(op durableOp, _ string, err error) error {
+			return fmt.Errorf("%s发布通知配置失败: %w", [...]string{durableRead: "读取", durableDecode: "解析", durableEncode: "编码", durableWrite: "写"}[op], err)
+		},
+	}
+	return s
 }
 
 func publishDeliverySettingsPath(rulesPath string) string {
@@ -137,34 +147,6 @@ func normalizePublishDeliverySettings(settings publishDeliverySettings) (publish
 	return settings, nil
 }
 
-func (s *publishDeliverySettingsStore) read() (publishDeliverySettings, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.readLocked()
-}
-
-func (s *publishDeliverySettingsStore) readLocked() (publishDeliverySettings, error) {
-	settings := publishDeliverySettings{SchemaVersion: publishDeliverySchema}
-	if s == nil || strings.TrimSpace(s.path) == "" {
-		return settings, nil
-	}
-	body, err := os.ReadFile(s.path)
-	if errors.Is(err, os.ErrNotExist) {
-		settings.ChatIDs = legacyPublishReviewChatIDs()
-		return settings, nil
-	}
-	if err != nil {
-		return settings, fmt.Errorf("读取发布通知配置失败: %w", err)
-	}
-	if len(body) == 0 {
-		return settings, nil
-	}
-	if err := json.Unmarshal(body, &settings); err != nil {
-		return settings, fmt.Errorf("解析发布通知配置失败: %w", err)
-	}
-	return normalizePublishDeliverySettings(settings)
-}
-
 func legacyPublishReviewChatIDs() []string {
 	chatID := feishuReviewChatID()
 	if chatID == "" {
@@ -183,14 +165,7 @@ func (s *publishDeliverySettingsStore) write(settings publishDeliverySettings) e
 	if strings.TrimSpace(s.path) == "" {
 		return errors.New("发布通知配置路径为空")
 	}
-	body, err := json.MarshalIndent(settings, "", "  ")
-	if err != nil {
-		return fmt.Errorf("编码发布通知配置失败: %w", err)
-	}
-	if err := writeDurableFile(s.path, ".publish-delivery-*.tmp", append(body, '\n'), 0o700); err != nil {
-		return fmt.Errorf("写发布通知配置失败: %w", err)
-	}
-	return nil
+	return s.writeLocked(settings)
 }
 
 func (s *publishDeliverySettingsStore) resolve() (publishDeliverySettings, []feishuNotificationApp, error) {

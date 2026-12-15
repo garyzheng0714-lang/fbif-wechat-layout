@@ -196,13 +196,6 @@ type statusCallbackLedger interface {
 	updateStatusCallback(id int64, cond func(publishStatusCallback) bool, mutate func(*publishStatusCallback)) error
 }
 
-// updateStatusCallback 文章任务库的推送记账。
-func (s *publishJobStore) updateStatusCallback(id int64, cond func(publishStatusCallback) bool, mutate func(*publishStatusCallback)) error {
-	_, _, err := s.updateIf(id, func(current publishJob) bool { return cond(current.StatusCallback) },
-		func(j *publishJob) { mutate(&j.StatusCallback) })
-	return err
-}
-
 // publishStatusCallbacks 每个任务只留最新一版待推；一个 goroutine 串行发，失败按退避排下一次。
 // 文章任务和快讯任务各一个发送器，差别只在记账的库、事件类型和 webhook-id 前缀。
 type publishStatusCallbacks struct {
@@ -229,7 +222,7 @@ func newPublishStatusCallbacks(store *publishJobStore) *publishStatusCallbacks {
 	c := newStatusCallbackSender(publishStatusCallbackEventType, "layout-job")
 	if store != nil {
 		c.ledger = store
-		store.statusCallbacks = c
+		store.callbacks = c
 	}
 	return c
 }

@@ -42,8 +42,6 @@ const (
 	contribCategorySourceType = 1
 )
 
-var contribRetryDelays = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, 30 * time.Minute}
-
 // contribSiteAPI 投稿用到的 FoodTalks 接口（这条线那个站的客户端）：资讯用前四个，客户快讯用后三个（foodtalks_flash.go）。
 type contribSiteAPI interface {
 	siteReader
@@ -77,7 +75,7 @@ type contribPipeline struct {
 	mirrorVideo func(ctx context.Context, name string, v contribVideo) (string, error)
 	now         func() time.Time
 
-	*jobRunner
+	*lineRunner[contribJob] // 恢复、推进、没成再试（line_runner.go）
 }
 
 func newContribPipeline(line contribLine, store *contribJobStore, sites foodTalksClients) *contribPipeline {
@@ -92,7 +90,39 @@ func newContribPipeline(line contribLine, store *contribJobStore, sites foodTalk
 		now:         time.Now,
 		site:        line.siteClient(sites),
 	}
-	p.jobRunner = newJobRunner(contribConcurrent, p.advance)
+	p.lineRunner = newLineRunner(contribConcurrent, &store.lineStore, func() time.Time { return p.now() }, lineRules[contribJob]{
+		maxSteps:    6,
+		backoff:     lineBackoff.contrib,
+		giveUpAfter: contribGiveUpAfter,
+		// 投稿的 24 小时从这一步第一次没成算起（上次清掉失败以后）。
+		giveUpFrom: func(j contribJob, now time.Time) time.Time {
+			if t, err := time.Parse(time.RFC3339, j.FailingSince); err == nil {
+				return t
+			}
+			return now
+		},
+		needsPerson: errContribNeedsPerson,
+		view: func(j contribJob) lineJobView {
+			return lineJobView{id: j.ID, stage: j.Stage, failures: j.Failures, retryAt: j.RetryAt, updatedAt: j.UpdatedAt, terminal: j.terminal()}
+		},
+		load:   func(id int64) (contribJob, error) { return p.store.byID(id) },
+		resume: p.resumeOnStart,
+		steps:  func() func(contribJob) (bool, error) { return p.step },
+		failed: func(j *contribJob, f lineFailure) {
+			if j.Failures == 0 {
+				j.FailingSince = f.at.UTC().Format(time.RFC3339)
+			}
+			j.Failures++
+			j.Error, j.FailedStage, j.RetryAt = f.err, f.stage, f.retryAt
+			if f.retryAt == "" {
+				j.Stage = contribStageFailed
+			}
+		},
+		gaveUp:    p.refreshCard,
+		restart:   restartContrib,
+		notFailed: func(j contribJob) string { return "只有失败的能重跑，这篇是" + contribStageLabel(j.Stage) },
+		logf:      p.logf,
+	})
 	return p
 }
 
@@ -131,99 +161,37 @@ func (p *contribPipeline) submit(sub contribSubmission) (contribJob, bool, error
 	return job, changed, err
 }
 
-// recover 启动时接着做没做完的，没送达的状态补推。
-func (p *contribPipeline) recover() {
-	if p == nil {
-		return
+// resumeOnStart 启动时这一条怎么办。
+func (p *contribPipeline) resumeOnStart(j contribJob) lineResume {
+	switch {
+	case j.terminal(), j.Stage == contribStageFailed, j.Stage == contribStageReturned:
+		return lineSkip
+	// 待审核的卡在现在的群里、样子也没变就不动；上线换了卡片样子的，原位换新（stepCard → refreshCard）。
+	case j.Stage == contribStageAwaitingReview && (p.cards == nil || (p.cardInReviewChat(j) && j.CardHash == reviewCardFingerprint(p.card(j)))):
+		return lineSkip
 	}
-	p.store.requeueStatusCallbacks()
-	p.store.callbacks.startSending()
-	jobs, err := p.store.list()
-	if err != nil {
-		p.logf("WARN 读投稿任务失败：%v", err)
-		return
-	}
-	for _, j := range jobs {
-		switch {
-		case j.terminal(), j.Stage == contribStageFailed, j.Stage == contribStageReturned:
-			continue
-		// 待审核的卡在现在的群里、样子也没变就不动；上线换了卡片样子的，原位换新（stepCard → refreshCard）。
-		case j.Stage == contribStageAwaitingReview && (p.cards == nil || (p.cardInReviewChat(j) && j.CardHash == reviewCardFingerprint(p.card(j)))):
-			continue
-		}
-		if at, err := time.Parse(time.RFC3339, j.RetryAt); err == nil && at.After(p.now()) {
-			p.scheduleAt(j.ID, at)
-			continue
-		}
-		p.kick(j.ID)
-	}
+	return lineResumeJob
 }
 
-func (p *contribPipeline) advance(id int64) {
-	for i := 0; i < 6; i++ {
-		job, err := p.store.byID(id)
-		if err != nil {
-			p.logf("WARN #%d %v", id, err)
-			return
-		}
-		var stepErr error
-		switch job.Stage {
-		case contribStageReceived:
-			stepErr = p.stepPrepare(job)
-		case contribStageStaging:
-			stepErr = p.stepStage(job)
-		case contribStageAwaitingReview:
-			p.stepCard(job)
-			return
-		case contribStagePublishing:
-			stepErr = p.stepPublish(job)
-		default:
-			p.refreshCard(job)
-			return
-		}
-		if stepErr != nil {
-			p.fail(job, stepErr)
-			return
-		}
+// step 走一步；排版、写草稿、公开之后接着走，等人或到头就停。
+func (p *contribPipeline) step(job contribJob) (bool, error) {
+	switch job.Stage {
+	case contribStageReceived:
+		return true, p.stepPrepare(job)
+	case contribStageStaging:
+		return true, p.stepStage(job)
+	case contribStageAwaitingReview:
+		p.stepCard(job)
+		return false, nil
+	case contribStagePublishing:
+		return true, p.stepPublish(job)
 	}
+	p.refreshCard(job)
+	return false, nil
 }
 
 // errContribNeedsPerson 自己重试没用、要人看的（建草稿结果不确定、后台有人改过）。
 var errContribNeedsPerson = errors.New("要人看")
-
-func (p *contribPipeline) fail(job contribJob, cause error) {
-	now := p.now()
-	since := now
-	if t, err := time.Parse(time.RFC3339, job.FailingSince); err == nil {
-		since = t
-	}
-	giveUp := errors.Is(cause, errContribNeedsPerson) || now.Sub(since) >= contribGiveUpAfter
-	retryAt := now.Add(contribRetryDelays[min(job.Failures, len(contribRetryDelays)-1)])
-	updated, err := p.store.update(job.ID, func(j *contribJob) {
-		if j.Failures == 0 {
-			j.FailingSince = now.UTC().Format(time.RFC3339)
-		}
-		j.Failures++
-		j.Error = truncateRunes(cause.Error(), 500)
-		j.FailedStage = job.Stage
-		j.RetryAt = ""
-		if giveUp {
-			j.Stage = contribStageFailed
-		} else {
-			j.RetryAt = retryAt.UTC().Format(time.RFC3339)
-		}
-	})
-	if err != nil {
-		p.logf("WARN #%d 记失败也没记上：%v（原因：%v）", job.ID, err, cause)
-		return
-	}
-	p.logf("#%d %s 没成（第 %d 次）：%v", job.ID, job.Stage, updated.Failures, cause)
-	if giveUp {
-		p.refreshCard(updated)
-		return
-	}
-	p.scheduleAt(job.ID, retryAt)
-}
 
 // stepPrepare 排版、查风险、组装整套待发内容并算指纹。查风险查不成也往下走、照样出卡（riskOrFallback），
 // 它等多久由模型调用自己管（aiCallMaxDuration），不和排版共用一个时限。
@@ -914,33 +882,23 @@ func storeContribImage(ctx context.Context, name, mime string, data []byte) (str
 	return stored, nil
 }
 
-// retry 失败的从失败那一步接着做（管理员确认过后台的情况再点）。建草稿结果不确定的，确认后台没有才重跑。
-func (p *contribPipeline) retry(id int64) (contribJob, error) {
-	updated, swapped, err := p.store.updateIf(id, func(j contribJob) bool { return j.Stage == contribStageFailed }, func(j *contribJob) {
-		stage := j.FailedStage
-		if stage == "" {
-			stage = contribStageReceived
-		}
-		if stage == contribStageStaging && j.NewsID == 0 {
-			j.StagingIntentAt = "" // 管理员确认过后台没有这篇
-		}
-		if stage == contribStageStaging || stage == contribStagePublishing {
-			j.StagedFingerprint = "" // 管理员核对过后台，按现在的样子接着写
-		}
-		if stage == contribStagePublishing && j.flash() && j.FlashID == 0 {
-			j.PublishIntent, j.FlashIntentAt = "", "" // 管理员核对过后台没有这条快讯；重跑照样先查重
-		}
-		j.Stage = stage
-		j.clearFailure()
-	})
-	if err != nil {
-		return contribJob{}, err
+// restartContrib 人点重跑（管理员确认过后台的情况再点）：回到没成的那一步。建草稿结果不确定的，确认后台没有才重跑。
+func restartContrib(j *contribJob) {
+	stage := j.FailedStage
+	if stage == "" {
+		stage = contribStageReceived
 	}
-	if !swapped {
-		return updated, errors.New("只有失败的能重跑，这篇是" + contribStageLabel(updated.Stage))
+	if stage == contribStageStaging && j.NewsID == 0 {
+		j.StagingIntentAt = "" // 管理员确认过后台没有这篇
 	}
-	p.kick(id)
-	return updated, nil
+	if stage == contribStageStaging || stage == contribStagePublishing {
+		j.StagedFingerprint = "" // 管理员核对过后台，按现在的样子接着写
+	}
+	if stage == contribStagePublishing && j.flash() && j.FlashID == 0 {
+		j.PublishIntent, j.FlashIntentAt = "", "" // 管理员核对过后台没有这条快讯；重跑照样先查重
+	}
+	j.Stage = stage
+	j.clearFailure()
 }
 
 func contribStageLabel(stage string) string {

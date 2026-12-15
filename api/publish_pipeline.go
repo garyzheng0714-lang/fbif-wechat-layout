@@ -1512,43 +1512,14 @@ func (p *publishPipeline) retry(jobID int64) (publishJob, error) {
 		job, _ := p.store.byID(jobID)
 		return job, errPublishWorkersPaused
 	}
-	if current, loadErr := p.store.byID(jobID); loadErr == nil &&
-		current.Stage == publishStageFailed &&
-		current.FoodTalksNewsID > 0 &&
-		publishStagingTargetMismatch(current) != nil &&
-		publishContentRerenderable(current) {
+	if current, loadErr := p.store.byID(jobID); loadErr == nil && publishRetryRestages(current) {
 		return p.restageCurrentAndRerender(jobID)
 	}
 	var target string
 	job, swapped, err := p.store.updateIf(jobID, func(current publishJob) bool {
-		if current.Stage != publishStageFailed {
-			return false
-		}
-		target = current.FailedStage
-		if target == "" || target == publishStageCreated {
-			target = publishStageFetching
-		}
-		// publicizing 重试也是公开动作，必须存在已持久化 approve 授权凭据。
-		if target == publishStagePublicizing &&
-			(!validPersistedPublishApproval(current) || current.PublicizeIntentKey != "") {
-			return false
-		}
-		if (target == publishStageUnpublishing || target == publishStageRepublishing) &&
-			(current.UnpublishIntentKey != "" || current.RepublishIntentKey != "") {
-			return false
-		}
-		if target == publishStageUnpublishing &&
-			(!publishUnpublishWindowOpen(current, pipelineNow(p))) {
-			return false
-		}
-		if target == publishStageRepublishing && !validPersistedPublishApproval(current) {
-			return false
-		}
-		// 旧数据若在 staging failed 上已有 intent，也必须人工对账，不可重发 POST。
-		if target == publishStageStaging && current.StagingIntentKey != "" && current.FoodTalksNewsID == 0 {
-			return false
-		}
-		return true
+		next, blocked := publishRetryTarget(current, pipelineNow(p))
+		target = next
+		return blocked == ""
 	}, func(j *publishJob) {
 		j.Stage = target
 		j.FailedStage = ""
@@ -1582,7 +1553,7 @@ func (p *publishPipeline) recoverJobs() {
 	}
 	p.recoverRepostSourceSubscribe()
 	for _, job := range jobs {
-		p.store.statusCallbacks.queued(job) // 没送达的那一版补推
+		p.store.callbacks.queued(job) // 没送达的那一版补推
 		if job.AutoIntake && !job.Retried && publishJobIsAutoReprint(job) && ((job.ReviewEnteredAt == "" && job.MachineReview == "") || job.Stage == publishStagePublicizing && job.ReviewedBy == publishAutoPublishActor) {
 			if _, err := p.store.update(job.ID, func(j *publishJob) { j.Retried = true }); err != nil {
 				log.Printf("publish: 转载 #%d 重启后标记补跑失败，先不推进 %v", job.ID, err)
@@ -1845,6 +1816,7 @@ func (p *publishPipeline) submitWithRulePackAndMetadataContext(
 			applyPublishContentSeed(j, seed)
 			j.OriginalSourceURL = preferOriginalSourceURL(fetchedOriginalURL, submittedOriginalURL)
 			applyWechatSourceMeta(j, fetched)
+			seedReprintIntake(j)
 		})
 		if createErr != nil {
 			return publishJob{}, false, createErr
@@ -1863,6 +1835,7 @@ func (p *publishPipeline) submitWithRulePackAndMetadataContext(
 		if submittedOriginal != "" {
 			j.OriginalSourceURL = submittedOriginal
 		}
+		seedReprintIntake(j)
 	})
 	if err != nil {
 		return publishJob{}, false, err

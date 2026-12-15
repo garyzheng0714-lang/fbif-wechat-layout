@@ -766,14 +766,16 @@ func (p *publishPipeline) finishExternalLanePushFailure(jobID int64, accountID, 
 	}
 }
 
-// migrateExpiredExternalCard 读盘时把「卡片已过期」进的死信改记为 expired（幂等）：
+// migrateExpiredExternalCard 打开任务库时把「卡片已过期」进的死信改记为 expired（幂等，改了回 true）：
 // 改这个之前，过期卡会重试 10 次后进死信告警。
-func migrateExpiredExternalCard(j *publishJob) {
+func migrateExpiredExternalCard(j *publishJob) bool {
 	if j != nil && j.ExternalDistributionCardState == publishExternalCardDeadLetter &&
 		strings.Contains(j.ExternalDistributionCardError, fmt.Sprintf("code=%d", feishuCodeMessageExpired)) {
 		j.ExternalDistributionCardState = publishExternalCardExpired
 		j.ExternalDistributionCardError = ""
+		return true
 	}
+	return false
 }
 
 func enqueueExternalDistributionCardUpdate(job *publishJob) {

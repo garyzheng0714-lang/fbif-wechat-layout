@@ -175,7 +175,7 @@ func main() {
 		publishPipe.flash.recover()
 		publishPipe.contrib.recover()
 		publishPipe.recoverJobs()
-		publishStore.statusCallbacks.startSending()
+		publishStore.callbacks.startSending()
 		publishPipe.startCMSPublicationSync()
 		publishPipe.startExternalAutoDistribution()
 		publishPipe.startPublishEditReport()

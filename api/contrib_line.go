@@ -122,16 +122,8 @@ func (ls contribLines) byName(name string) *contribPipeline {
 func (ls contribLines) monitoringFailures() int {
 	n := 0
 	for _, cp := range ls {
-		jobs, err := cp.store.list()
-		if err != nil {
-			n++
-			continue
-		}
-		for _, j := range jobs {
-			if lineNeedsPerson(j.Stage == contribStageFailed, j.terminal(), j.Failures, j.UpdatedAt, cp.now()) {
-				n++
-			}
-		}
+		k, _ := cp.needsPerson(cp.now())
+		n += k
 	}
 	return n
 }

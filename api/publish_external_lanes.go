@@ -199,9 +199,10 @@ func externalDistributionSummaryState(job publishJob) string {
 // externalLegacyUnresolved 云梭旧 lane 待核对时卡片与侧边栏的说法（旧回执里可能写着云梭，不显示）。
 const externalLegacyUnresolved = "旧的送稿方式已停用，没拿到这条的结果；请到平台后台看有没有这篇，系统不会再推"
 
-// retireYunsuoLanes 读盘时把云梭旧 lane 里没走完的转待核对（2026-10-24 云梭下线时线上一条都没有，
-// 兜底）：不会再有人推、查它们，留在处理中会让 monitoring 一直报处理中。幂等。
-func retireYunsuoLanes(j *publishJob) {
+// retireYunsuoLanes 打开任务库时把云梭旧 lane 里没走完的转待核对（2026-10-24 云梭下线时线上一条都没有，
+// 兜底）：不会再有人推、查它们，留在处理中会让 monitoring 一直报处理中。幂等，改了回 true。
+func retireYunsuoLanes(j *publishJob) bool {
+	changed := false
 	for i := range j.ExternalDistributionLanes {
 		lane := &j.ExternalDistributionLanes[i]
 		if lane.Driver == externalDriverRobot || !publishExternalDistributionProcessing(lane.State) {
@@ -210,7 +211,9 @@ func retireYunsuoLanes(j *publishJob) {
 		lane.State = publishExternalDistributionReconciliationRequired
 		lane.Error = externalLegacyUnresolved
 		lane.Remark = lane.Error
+		changed = true
 	}
+	return changed
 }
 
 // externalDistributionLaneSignature 卡片版本里各平台的状态，平台状态一变旧卡按钮即失效。

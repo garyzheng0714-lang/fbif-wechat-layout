@@ -276,8 +276,7 @@ func (w *spotcheckWorker) run(now time.Time) time.Time {
 
 func (w *spotcheckWorker) failed(now time.Time, state *spotcheckLedger, err error) time.Time {
 	n := int(w.failures.Load()) + 1
-	delays := []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, 30 * time.Minute}
-	retry := now.Add(delays[min(n, len(delays))-1])
+	retry := now.Add(lineBackoff.spotcheck.after(n - 1))
 	log.Printf("spotcheck: 抽查清单第 %d 次失败，%s 重试，%v", n, retry.In(beijing).Format("15:04"), err)
 	if state != nil {
 		state.Failures, state.RetryAt = n, retry

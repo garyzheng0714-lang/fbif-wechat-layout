@@ -1,0 +1,63 @@
+{
+  "next_id": 3,
+  "jobs": [
+    {
+      "id": 1,
+      "source_key": "site:mp.weixin.qq.com/s?__biz=TESTBIZ\u0026mid=1\u0026idx=1",
+      "source_url": "https://mp.weixin.qq.com/s?__biz=TESTBIZ\u0026mid=1\u0026idx=1",
+      "stage": "awaiting_review",
+      "title": "样例：一款新饮料上市",
+      "source_name": "样例公众号",
+      "blocks_json": "[{\"type\":\"p\",\"text\":\"正文第一段 \u003cb\u003e加粗\u003c/b\u003e \u0026 引号\\\"\u2028\"}]",
+      "unpublish_window_hours": 0,
+      "external_distribution_lanes": [
+        {
+          "account_id": "recSampleAccount1",
+          "name": "头条号",
+          "driver": "robot",
+          "state": "queued"
+        }
+      ],
+      "risk_level": "pass",
+      "review_entered_at": "2026-12-15T05:16:49Z",
+      "status_callback": {
+        "url": "https://feed.example.test/api/internal/layout-status",
+        "seq": 1,
+        "fingerprint": "f68ab3fa828353948aee224f76b3163c",
+        "snapshot": {
+          "id": 1,
+          "source_key": "site:mp.weixin.qq.com/s?__biz=TESTBIZ\u0026mid=1\u0026idx=1",
+          "source_url": "https://mp.weixin.qq.com/s?__biz=TESTBIZ\u0026mid=1\u0026idx=1",
+          "title": "样例：一款新饮料上市",
+          "rule_pack_id": "ft-default",
+          "stage": "awaiting_review",
+          "created_at": "2026-12-15T05:16:49Z",
+          "updated_at": "2026-12-15T05:16:49Z",
+          "retryable": false,
+          "retry_block_reason": "job is not in failed stage",
+          "reconcile_required": false,
+          "available_actions": [
+            "review_in_feishu"
+          ]
+        },
+        "queued_at": "2026-12-15T05:16:49Z"
+      },
+      "created_at": "2026-12-15T05:16:49Z",
+      "updated_at": "2026-12-15T05:16:49Z"
+    },
+    {
+      "ops_retried": true,
+      "id": 2,
+      "source_key": "site:mp.weixin.qq.com/s?__biz=TESTBIZ\u0026mid=2\u0026idx=1",
+      "source_url": "https://mp.weixin.qq.com/s?__biz=TESTBIZ\u0026mid=2\u0026idx=1",
+      "stage": "failed",
+      "failed_stage": "fetching",
+      "error": "取原文失败：样例",
+      "foodtalks_site": "test",
+      "flow": "auto_reprint",
+      "unpublish_window_hours": 0,
+      "created_at": "2026-12-15T05:16:49Z",
+      "updated_at": "2026-12-15T05:16:49Z"
+    }
+  ]
+}

@@ -1,18 +1,14 @@
 package main
 
 // flash_jobs.go — 快讯任务库：一篇资讯订阅文章（article_id）一条，永久去重。和文章任务分开存（flash-jobs.json，
-// 在文章任务库旁边），写法一样：整份读、改、临时文件替换再同步目录（writeDurableJSON）。
+// 在文章任务库旁边），读写同一个任务库（line_store.go）。
 // 状态推给资讯订阅走同一个发送器，事件类型 publish.flash.status（docs/publish-status-callback.md）。
 
 import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
-	"os"
 	"path/filepath"
-	"sort"
-	"sync"
 	"time"
 )
 
@@ -111,6 +107,10 @@ type flashJob struct {
 	StatusCallback publishStatusCallback `json:"status_callback,omitempty"`
 }
 
+func (j *flashJob) clearFailure() {
+	j.Failures, j.Error, j.FailedStage, j.RetryAt = 0, "", "", ""
+}
+
 func (j flashJob) terminal() bool {
 	switch j.Stage {
 	case flashStagePublished, flashStageRejected, flashStageSkipped, flashStageOffline:
@@ -165,24 +165,36 @@ func stampFlashStatusCallback(j *flashJob) bool {
 	return stampStatusCallback(&j.StatusCallback, summary, hex.EncodeToString(sum[:16]), j.UpdatedAt)
 }
 
-type flashJobDocument struct {
-	NextID int64      `json:"next_id"`
-	Jobs   []flashJob `json:"jobs"`
-}
+type flashJobDocument = lineDoc[flashJob]
 
 type flashJobStore struct {
-	path      string
-	mu        sync.Mutex
-	callbacks *publishStatusCallbacks
-	now       func() time.Time
-	written   func() // 写完盘叫一下（监控告警重算），在启动时装好
+	lineStore[flashJob]
 }
 
 func newFlashJobStore(path string) *flashJobStore {
-	s := &flashJobStore{path: path, now: time.Now}
+	s := &flashJobStore{}
+	s.setup(path, lineSpec[flashJob]{
+		what: "快讯任务", tmp: ".flash-jobs-*.json",
+		id:       func(j flashJob) int64 { return j.ID },
+		callback: func(j *flashJob) *publishStatusCallback { return &j.StatusCallback },
+		stamp:    stampFlashStatusCallback,
+		changed:  flashJobChanged,
+	})
 	s.callbacks = newStatusCallbackSender(flashStatusCallbackEventType, "layout-flash")
 	s.callbacks.ledger = s
 	return s
+}
+
+// flashJobChanged 每次改完、写盘前：下线的记一笔运营账（24 小时两篇自动稿被下线就暂停），进待审核记时刻，盖更新时间。
+func flashJobChanged(jobs []flashJob, j *flashJob, was flashJob, now time.Time) {
+	if j.Stage == flashStageOffline && was.Stage != j.Stage {
+		flashSafety(jobs, now).stopIfNeeded(&j.opsRecord, now)
+	}
+	stamp := now.UTC().Format(time.RFC3339)
+	if j.Stage == flashStageAwaitingReview && j.ReviewEnteredAt == "" {
+		j.ReviewEnteredAt = stamp
+	}
+	j.UpdatedAt = stamp
 }
 
 // flashJobsPath 在文章任务库旁边。
@@ -191,39 +203,6 @@ func flashJobsPath(publishJobsPath string) string {
 		return v
 	}
 	return filepath.Join(filepath.Dir(publishJobsPath), "flash-jobs.json")
-}
-
-func (s *flashJobStore) readLocked() (flashJobDocument, error) {
-	doc := flashJobDocument{NextID: 1}
-	b, err := os.ReadFile(s.path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return doc, nil
-		}
-		return doc, err
-	}
-	if err := json.Unmarshal(b, &doc); err != nil {
-		return flashJobDocument{NextID: 1}, fmt.Errorf("快讯任务存储损坏（%s）: %w", s.path, err)
-	}
-	for _, j := range doc.Jobs {
-		if j.ID >= doc.NextID {
-			doc.NextID = j.ID + 1
-		}
-	}
-	if doc.NextID < 1 {
-		doc.NextID = 1
-	}
-	return doc, nil
-}
-
-func (s *flashJobStore) writeLocked(doc flashJobDocument) error {
-	if err := writeDurableJSON(s.path, ".flash-jobs-*.json", doc); err != nil {
-		return err
-	}
-	if s.written != nil {
-		s.written()
-	}
-	return nil
 }
 
 func (s *flashJobStore) stamp() string { return s.now().UTC().Format(time.RFC3339) }
@@ -236,139 +215,38 @@ func (s *flashJobStore) create(articleID, sourceURL, callbackURL string) (flashJ
 		s.mu.Unlock()
 		return flashJob{}, false, err
 	}
+	at, existing := -1, false
 	for i := range doc.Jobs {
-		if doc.Jobs[i].ArticleID != articleID {
-			continue
+		if doc.Jobs[i].ArticleID == articleID {
+			at, existing = i, true
+			break
 		}
-		job := doc.Jobs[i]
+	}
+	if existing {
 		// 后来交的带了回调地址：登记上并马上推一次当前状态。规矩同文章任务（registerStatusCallback）：
 		// 同一个地址重复登记不动，除非上次已放弃或对方回过 410；版本号接着往上加，不清零。
-		if cb := job.StatusCallback; callbackURL != "" && (cb.URL != callbackURL || cb.State != "") {
-			cb.URL, cb.State, cb.StateAt, cb.Error, cb.Fingerprint = callbackURL, "", "", "", ""
-			doc.Jobs[i].StatusCallback = cb
-			doc.Jobs[i].UpdatedAt = s.stamp()
-			queued := stampFlashStatusCallback(&doc.Jobs[i])
-			if err := s.writeLocked(doc); err != nil {
-				s.mu.Unlock()
-				return flashJob{}, false, err
-			}
-			job = doc.Jobs[i]
+		cb := doc.Jobs[at].StatusCallback
+		if callbackURL == "" || (cb.URL == callbackURL && cb.State == "") {
 			s.mu.Unlock()
-			if queued {
-				s.callbacks.enqueue(job.ID, job.StatusCallback)
-			}
-			return job, true, nil
+			return doc.Jobs[at], true, nil
 		}
-		s.mu.Unlock()
-		return job, true, nil
+		cb.URL, cb.State, cb.StateAt, cb.Error, cb.Fingerprint = callbackURL, "", "", "", ""
+		doc.Jobs[at].StatusCallback = cb
+		doc.Jobs[at].UpdatedAt = s.stamp()
+	} else {
+		now := s.stamp()
+		job := flashJob{FoodTalksSite: flashSiteFromEnv().name, ID: doc.NextID, ArticleID: articleID, SourceURL: sourceURL, Stage: flashStageQueued, CreatedAt: now, UpdatedAt: now}
+		job.AutoIntake = loadOpsPolicy(opsFlash, job.siteKey()).enabled
+		job.StatusCallback.URL = callbackURL
+		doc.NextID++
+		doc.Jobs = append(doc.Jobs, job)
+		at = len(doc.Jobs) - 1
 	}
-	now := s.stamp()
-	job := flashJob{FoodTalksSite: flashSiteFromEnv().name, ID: doc.NextID, ArticleID: articleID, SourceURL: sourceURL, Stage: flashStageQueued, CreatedAt: now, UpdatedAt: now}
-	job.AutoIntake = loadOpsPolicy(opsFlash, job.siteKey()).enabled
-	job.StatusCallback.URL = callbackURL
-	queued := stampFlashStatusCallback(&job)
-	doc.NextID++
-	doc.Jobs = append(doc.Jobs, job)
-	if err := s.writeLocked(doc); err != nil {
-		s.mu.Unlock()
+	job, queued, err := s.commitLocked(doc, at)
+	s.mu.Unlock()
+	if err != nil {
 		return flashJob{}, false, err
 	}
-	s.mu.Unlock()
-	if queued {
-		s.callbacks.enqueue(job.ID, job.StatusCallback)
-	}
-	return job, false, nil
-}
-
-func (s *flashJobStore) byID(id int64) (flashJob, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	doc, err := s.readLocked()
-	if err != nil {
-		return flashJob{}, err
-	}
-	for _, j := range doc.Jobs {
-		if j.ID == id {
-			return j, nil
-		}
-	}
-	return flashJob{}, fmt.Errorf("快讯任务 #%d 不存在", id)
-}
-
-// list 从新到旧。
-func (s *flashJobStore) list() ([]flashJob, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	doc, err := s.readLocked()
-	if err != nil {
-		return nil, err
-	}
-	jobs := append([]flashJob(nil), doc.Jobs...)
-	sort.Slice(jobs, func(a, b int) bool { return jobs[a].ID > jobs[b].ID })
-	return jobs, nil
-}
-
-// updateIf cond 成立才改；改完写盘，状态摘要变了就排上推送。
-func (s *flashJobStore) updateIf(id int64, cond func(flashJob) bool, mutate func(*flashJob)) (flashJob, bool, error) {
-	s.mu.Lock()
-	doc, err := s.readLocked()
-	if err != nil {
-		s.mu.Unlock()
-		return flashJob{}, false, err
-	}
-	for i := range doc.Jobs {
-		if doc.Jobs[i].ID != id {
-			continue
-		}
-		if cond != nil && !cond(doc.Jobs[i]) {
-			job := doc.Jobs[i]
-			s.mu.Unlock()
-			return job, false, nil
-		}
-		oldStage := doc.Jobs[i].Stage
-		mutate(&doc.Jobs[i])
-		if j := &doc.Jobs[i]; j.Stage == flashStageOffline && oldStage != j.Stage {
-			now := s.now()
-			flashSafety(doc.Jobs, now).stopIfNeeded(&j.opsRecord, now)
-		}
-		if doc.Jobs[i].Stage == flashStageAwaitingReview && doc.Jobs[i].ReviewEnteredAt == "" {
-			doc.Jobs[i].ReviewEnteredAt = s.stamp()
-		}
-		doc.Jobs[i].UpdatedAt = s.stamp()
-		queued := stampFlashStatusCallback(&doc.Jobs[i])
-		if err := s.writeLocked(doc); err != nil {
-			s.mu.Unlock()
-			return flashJob{}, false, err
-		}
-		job := doc.Jobs[i]
-		s.mu.Unlock()
-		if queued {
-			s.callbacks.enqueue(job.ID, job.StatusCallback)
-		}
-		return job, true, nil
-	}
-	s.mu.Unlock()
-	return flashJob{}, false, fmt.Errorf("快讯任务 #%d 不存在", id)
-}
-
-func (s *flashJobStore) update(id int64, mutate func(*flashJob)) (flashJob, error) {
-	job, _, err := s.updateIf(id, nil, mutate)
-	return job, err
-}
-
-// updateStatusCallback 推送发送器记账（statusCallbackLedger）。
-func (s *flashJobStore) updateStatusCallback(id int64, cond func(publishStatusCallback) bool, mutate func(*publishStatusCallback)) error {
-	_, _, err := s.updateIf(id, func(j flashJob) bool { return cond(j.StatusCallback) }, func(j *flashJob) { mutate(&j.StatusCallback) })
-	return err
-}
-
-// requeueStatusCallbacks 启动时把没送达的排回去。
-func (s *flashJobStore) requeueStatusCallbacks() {
-	jobs, err := s.list()
-	if err != nil {
-		return
-	}
-	for _, j := range jobs {
-		s.callbacks.enqueue(j.ID, j.StatusCallback)
-	}
+	s.push(job, queued)
+	return job, existing, nil
 }

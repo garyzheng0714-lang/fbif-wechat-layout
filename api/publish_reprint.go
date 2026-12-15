@@ -45,6 +45,32 @@ func publishFlowSite(flow string) string {
 
 func publishJobIsAutoReprint(job publishJob) bool { return job.Flow == publishFlowAutoReprint }
 
+// seedReprintIntake 建单那一刻按本站开关记下要不要自动接手，之后改开关不影响已建的单。放在建单的 seed 最后。
+func seedReprintIntake(j *publishJob) {
+	if publishJobIsAutoReprint(*j) {
+		j.AutoIntake = loadOpsPolicy(opsReprint, j.FoodTalksSite).enabled
+	}
+}
+
+// recordReprintOps 自动转载的运营账，每次改任务写盘前记：重试过；系统批准的发出去了；
+// 人点下线（24 小时内两篇自动稿被下线就暂停这条线）。
+func recordReprintOps(jobs []publishJob, j *publishJob, was publishJob) {
+	if !publishJobIsAutoReprint(*j) {
+		return
+	}
+	if j.StageRetries > 0 || j.Stage == publishStageFailed || was.Stage == publishStageFailed {
+		j.Retried = true
+	}
+	if j.Stage == publishStagePublished && j.ReviewedBy == publishAutoPublishActor && j.PublishedAt != "" && j.PublicationAction != publishPublicationActionManualCMS {
+		j.published(j.PublishedAt)
+	}
+	if j.Stage == publishStageOffline && j.UnpublishedAt != "" && was.Stage != j.Stage && j.PublicationAction == publishPublicationActionUnpublish {
+		j.offline(j.PublicationActor, j.UnpublishedAt)
+		at, _ := time.Parse(time.RFC3339, j.UnpublishedAt)
+		reprintSafety(jobs, at).stopIfNeeded(&j.opsRecord, at)
+	}
+}
+
 // reviewedInOpsChat 审核卡发网站自动运营群、按运营群的规矩审：测试站的稿和自动转载都是，主站普通文章不是。
 func (j publishJob) reviewedInOpsChat() bool {
 	return !publishJobOnMainSite(j) || publishJobIsAutoReprint(j)

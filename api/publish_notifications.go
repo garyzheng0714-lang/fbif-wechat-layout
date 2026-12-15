@@ -818,14 +818,16 @@ func (p *publishPipeline) recallReviewCards(ctx context.Context, job publishJob)
 	}
 }
 
-// migrateExpiredPublishNotification 读盘时把「卡片已过期」进的死信改记为 expired（幂等）：
+// migrateExpiredPublishNotification 打开任务库时把「卡片已过期」进的死信改记为 expired（幂等，改了回 true）：
 // 改这个之前，过期卡会重试 10 次后进死信告警（2026-10-14 生产 30 条，全是 230031）。
-func migrateExpiredPublishNotification(j *publishJob) {
+func migrateExpiredPublishNotification(j *publishJob) bool {
 	if j != nil && j.NotificationState == publishNotificationStateDeadLetter &&
 		strings.Contains(j.NotificationError, fmt.Sprintf("code=%d", feishuCodeMessageExpired)) {
 		j.NotificationState = publishNotificationStateExpired
 		j.NotificationError = ""
+		return true
 	}
+	return false
 }
 
 // recoverPublishNotification 将崩溃遗留 sending 重新置 pending，再调度 drain。

@@ -7,10 +7,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -64,8 +62,7 @@ type publishRepostSourcesDoc struct {
 }
 
 type publishRepostSourceStore struct {
-	mu   sync.Mutex
-	path string
+	durableDoc[publishRepostSourcesDoc]
 }
 
 func publishRepostSourcesPath(jobsPath string) string {
@@ -79,7 +76,14 @@ func publishRepostSourcesPath(jobsPath string) string {
 }
 
 func newPublishRepostSourceStore(path string) *publishRepostSourceStore {
-	return &publishRepostSourceStore{path: strings.TrimSpace(path)}
+	s := &publishRepostSourceStore{}
+	s.path = strings.TrimSpace(path)
+	s.spec = durableSpec[publishRepostSourcesDoc]{
+		tmp: ".publish-repost-sources-*.json", dirPerm: 0755,
+		fresh: func() publishRepostSourcesDoc { return publishRepostSourcesDoc{} },
+		fail:  durableCorrupt("转载公众号记录"),
+	}
+	return s
 }
 
 func (s *publishRepostSourceStore) record(name, articleURL, title string, jobID int64, at time.Time) (publishRepostSource, bool, error) {
@@ -129,7 +133,7 @@ func (s *publishRepostSourceStore) record(name, articleURL, title string, jobID 
 		src.Name = name
 	}
 	doc.Sources[idx] = src
-	if err := s.writeLocked(doc); err != nil {
+	if err := s.save(doc); err != nil {
 		return publishRepostSource{}, false, err
 	}
 	return src, true, nil
@@ -162,7 +166,7 @@ func (s *publishRepostSourceStore) markSubscribe(key, state, fastState, articleU
 		if state == repostSubscribeSuccess || state == repostSubscribeFailed || state == repostSubscribeSubscribing {
 			doc.Sources[i].SubscribeAt = at.UTC().Format(time.RFC3339)
 		}
-		return s.writeLocked(doc)
+		return s.save(doc)
 	}
 	return nil
 }
@@ -252,29 +256,12 @@ func (src publishRepostSource) subscribeURL() string {
 	return ""
 }
 
-func (s *publishRepostSourceStore) readLocked() (publishRepostSourcesDoc, error) {
-	doc := publishRepostSourcesDoc{}
-	if s.path == "" {
-		return doc, nil
-	}
-	raw, err := os.ReadFile(s.path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return doc, nil
-		}
-		return doc, err
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return publishRepostSourcesDoc{}, fmt.Errorf("转载公众号记录损坏（%s）: %w", s.path, err)
-	}
-	return doc, nil
-}
-
-func (s *publishRepostSourceStore) writeLocked(doc publishRepostSourcesDoc) error {
+// save 没配路径（测试装配）就不落盘。
+func (s *publishRepostSourceStore) save(doc publishRepostSourcesDoc) error {
 	if s.path == "" {
 		return nil
 	}
-	return writeDurableJSON(s.path, ".publish-repost-sources-*.json", doc)
+	return s.writeLocked(doc)
 }
 
 func defaultSubscribeFeedWechatArticle(ctx context.Context, sourceName, articleURL string) error {

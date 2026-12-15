@@ -21,11 +21,9 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -79,12 +77,26 @@ type publishEditReportDocument struct {
 }
 
 type publishEditReportStore struct {
-	path string
-	mu   sync.Mutex
+	durableDoc[publishEditReportDocument]
 }
 
 func newPublishEditReportStore(path string) *publishEditReportStore {
-	return &publishEditReportStore{path: strings.TrimSpace(path)}
+	s := &publishEditReportStore{}
+	s.path = strings.TrimSpace(path)
+	s.spec = durableSpec[publishEditReportDocument]{
+		tmp: ".publish-edit-report-*.tmp", dirPerm: 0o700, emptyOK: true,
+		fresh: func() publishEditReportDocument { return publishEditReportDocument{} },
+		fail: func(op durableOp, _ string, err error) error {
+			switch op {
+			case durableRead:
+				return fmt.Errorf("读取手改周报记录失败: %w", err)
+			case durableDecode:
+				return fmt.Errorf("解析手改周报记录失败: %w", err)
+			}
+			return err
+		},
+	}
+	return s
 }
 
 // publishEditReportPath 与发布通知配置放在同一目录。
@@ -92,25 +104,8 @@ func publishEditReportPath(deliveryPath string) string {
 	return filepath.Join(filepath.Dir(deliveryPath), publishEditReportFile)
 }
 
-func (s *publishEditReportStore) readLocked() (publishEditReportDocument, error) {
-	var doc publishEditReportDocument
-	body, err := os.ReadFile(s.path)
-	if errors.Is(err, os.ErrNotExist) || (err == nil && len(body) == 0) {
-		return doc, nil
-	}
-	if err != nil {
-		return doc, fmt.Errorf("读取手改周报记录失败: %w", err)
-	}
-	if err := json.Unmarshal(body, &doc); err != nil {
-		return doc, fmt.Errorf("解析手改周报记录失败: %w", err)
-	}
-	return doc, nil
-}
-
 func (s *publishEditReportStore) get(week string) (publishEditReportRecord, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	doc, err := s.readLocked()
+	doc, err := s.read()
 	if err != nil {
 		return publishEditReportRecord{}, false, err
 	}
@@ -124,9 +119,7 @@ func (s *publishEditReportStore) get(week string) (publishEditReportRecord, bool
 
 // list 全部记录，按周倒序（监控与换周收尾用）。
 func (s *publishEditReportStore) list() ([]publishEditReportRecord, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	doc, err := s.readLocked()
+	doc, err := s.read()
 	return doc.Records, err
 }
 
@@ -154,11 +147,7 @@ func (s *publishEditReportStore) put(rec publishEditReportRecord) error {
 	}
 	records = append(records, rec)
 	sort.SliceStable(records, func(i, j int) bool { return records[i].Week > records[j].Week })
-	body, err := json.MarshalIndent(publishEditReportDocument{Records: records}, "", "  ")
-	if err != nil {
-		return err
-	}
-	return writeDurableFile(s.path, ".publish-edit-report-*.tmp", append(body, '\n'), 0o700)
+	return s.writeLocked(publishEditReportDocument{Records: records})
 }
 
 // publishEditReportLastWeek now 之前的最后一整周：周一 0 点到下周一 0 点（北京时间）。

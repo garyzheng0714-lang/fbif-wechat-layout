@@ -76,10 +76,10 @@ func (p *publishPipeline) startPublishMonitorWake() {
 		p.spotchecks.notify = w.notify
 	}
 	if p.flash != nil {
-		p.flash.store.written = w.notify
+		p.flash.store.onWrite(w.notify)
 	}
 	for _, cp := range p.contrib {
-		cp.store.written = w.notify
+		cp.store.onWrite(w.notify)
 	}
 	p.foodTalksAuth.onFlip(w.notify)
 	log.Printf("monitor-wake: 要找人的告警多一类或少一类就 POST %s", w.url)

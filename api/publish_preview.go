@@ -37,16 +37,6 @@ func publishPreviewURL(jobID int64) string {
 	return publishPreviewBaseURL() + "/preview/publish/" + strconv.FormatInt(jobID, 10) + "?t=" + publishPreviewSig(jobID)
 }
 
-// publishPreviewAllowed 仅 awaiting_review 及之后阶段可预览（content_html 已定型）。
-// failed 不在序列里：failed_stage 可能停在 fetching/rendering 半成品，不给看。
-func publishPreviewAllowed(stage string) bool {
-	switch stage {
-	case publishStageAwaitingReview, publishStagePublicizing, publishStagePublished, publishStageRejected:
-		return true
-	}
-	return false
-}
-
 func registerPublishPreviewRoute(mux *http.ServeMux, store *publishJobStore) {
 	mux.HandleFunc("GET /preview/publish/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if publishPreviewSig(0) == "" {
@@ -66,7 +56,7 @@ func registerPublishPreviewRoute(mux *http.ServeMux, store *publishJobStore) {
 			return
 		}
 		job, err := store.byID(id)
-		if err != nil || !publishPreviewAllowed(job.Stage) {
+		if err != nil || !publishStageTable[job.Stage].previewable {
 			http.NotFound(w, r)
 			return
 		}

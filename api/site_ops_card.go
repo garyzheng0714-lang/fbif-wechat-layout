@@ -154,7 +154,7 @@ func (p *flashPipeline) stepUnpublish(j flashJob) error {
 		cur.Stage = flashStageOffline
 		cur.UnpublishedAt = p.now().UTC().Format(time.RFC3339)
 		cur.offline(cur.UnpublishActor, cur.UnpublishedAt)
-		cur.Failures, cur.Error, cur.FailedStage, cur.RetryAt = 0, "", "", ""
+		cur.clearFailure()
 	})
 	if err == nil && changed {
 		p.refreshCard(updated)

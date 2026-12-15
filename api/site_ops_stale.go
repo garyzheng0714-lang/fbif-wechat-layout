@@ -87,14 +87,14 @@ func (p *publishPipeline) staleReviewPlan(before time.Time) (staleReviewPlan, er
 	list := staleReviewList{staleReviewIDs: empty, MissingCallback: empty, GoneCallback: empty}
 	plan := staleReviewPlan{Flash: list, Reprint: list}
 	// 先读较大的文章库，读完快讯库再放锁。两边条数来自同一时刻，读完就能继续人审。
-	p.store.mu.Lock()
-	articles, err := p.store.readLocked()
-	if err != nil {
-		p.store.mu.Unlock()
-		return plan, err
-	}
-	flashes, err := p.flash.store.list()
-	p.store.mu.Unlock()
+	var articles []publishJob
+	var flashes []flashJob
+	err := p.store.readWith(func(jobs []publishJob) error {
+		var err error
+		articles = jobs
+		flashes, err = p.flash.store.list()
+		return err
+	})
 	if err != nil {
 		return plan, err
 	}
@@ -104,7 +104,7 @@ func (p *publishPipeline) staleReviewPlan(before time.Time) (staleReviewPlan, er
 			plan.tasks = append(plan.tasks, staleReviewTask{line: opsFlash, id: j.ID, flashVersion: j.Version})
 		}
 	}
-	for _, j := range articles.Jobs {
+	for _, j := range articles {
 		if j.staleReview(before) {
 			plan.Reprint.addJob(j.ID, j.StatusCallback)
 			plan.tasks = append(plan.tasks, staleReviewTask{line: opsReprint, id: j.ID, reprintVersion: publishReviewCardVersion(j)})

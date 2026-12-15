@@ -1171,12 +1171,9 @@ type publishFailedJobSummary struct {
 }
 
 func newPublishSyncJobSummary(job publishJob) publishSyncJobSummary {
-	retryable, retryBlockReason := publishJobRetryability(job)
-	reconcileRequired := job.Stage == publishStageReconciliationRequired ||
-		job.Stage == publishStagePublicizeReconciliationRequired ||
-		job.Stage == publishStageStagingCreating || job.Stage == publishStagePublicizingUpdating ||
-		job.Stage == publishStageUnpublishReconciliationRequired || job.Stage == publishStageRepublishReconciliationRequired ||
-		job.Stage == publishStageUnpublishingUpdating || job.Stage == publishStageRepublishingUpdating
+	now := time.Now().UTC()
+	retryable, retryBlockReason := publishJobRetryability(job, now)
+	reconcileRequired := publishStageClassOf(job.Stage).needsReconcile()
 	actions := make([]string, 0, 1)
 	switch {
 	case retryable:
@@ -1185,7 +1182,7 @@ func newPublishSyncJobSummary(job publishJob) publishSyncJobSummary {
 		actions = append(actions, "reconcile")
 	case job.Stage == publishStageAwaitingReview:
 		actions = append(actions, "review_in_feishu")
-	case job.Stage == publishStagePublished && publishUnpublishWindowOpen(job, time.Now().UTC()):
+	case job.Stage == publishStagePublished && publishUnpublishWindowOpen(job, now):
 		actions = append(actions, "unpublish")
 	case job.Stage == publishStageOffline && validPersistedPublishApproval(job):
 		actions = append(actions, "republish")
@@ -1213,37 +1210,6 @@ func newPublishSyncJobSummary(job publishJob) publishSyncJobSummary {
 		RetryBlockReason: retryBlockReason, ReconcileRequired: reconcileRequired,
 		AvailableActions: actions,
 	}
-}
-
-func publishJobRetryability(job publishJob) (bool, string) {
-	if job.Stage != publishStageFailed {
-		return false, "job is not in failed stage"
-	}
-	target := job.FailedStage
-	if target == "" || target == publishStageCreated {
-		target = publishStageFetching
-	}
-	if target == publishStagePublicizing &&
-		(!validPersistedPublishApproval(job) || job.PublicizeIntentKey != "") {
-		return false, "publicize approval is missing, stale, or already entered the external-call window"
-	}
-	if target == publishStageUnpublishing {
-		if job.UnpublishIntentKey != "" || job.RepublishIntentKey != "" {
-			return false, "unpublish intent is already in the external-call window"
-		}
-		if !publishUnpublishWindowOpen(job, time.Now().UTC()) {
-			return false, "unpublish window has expired"
-		}
-	}
-	if target == publishStageRepublishing {
-		if job.UnpublishIntentKey != "" || job.RepublishIntentKey != "" || !validPersistedPublishApproval(job) {
-			return false, "republish approval is missing, stale, or already entered the external-call window"
-		}
-	}
-	if target == publishStageStaging && job.StagingIntentKey != "" && job.FoodTalksNewsID == 0 {
-		return false, "CreateNews may already have been executed; reconciliation is required"
-	}
-	return true, ""
 }
 
 func publishJobIDFromPath(w http.ResponseWriter, r *http.Request) (int64, bool) {

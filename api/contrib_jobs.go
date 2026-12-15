@@ -16,9 +16,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"sort"
-	"sync"
 	"time"
 )
 
@@ -177,48 +174,30 @@ func contribStatusBody(e publishStatusCallbackEntry) ([]byte, error) {
 	return json.Marshal(s)
 }
 
-type contribJobDocument struct {
-	NextID int64        `json:"next_id"`
-	Jobs   []contribJob `json:"jobs"`
-}
+type contribJobDocument = lineDoc[contribJob]
 
 type contribJobStore struct {
-	path        string
+	lineStore[contribJob]
 	callbackURL string // 这条线投稿系统收状态的地址，建单时记进任务
-	mu          sync.Mutex
-	callbacks   *publishStatusCallbacks
-	now         func() time.Time
-	written     func() // 写完盘叫一下（监控告警重算），在启动时装好
 }
 
 func newContribJobStore(line contribLine, path string) *contribJobStore {
-	s := &contribJobStore{path: path, callbackURL: line.callbackURL, now: time.Now}
+	s := &contribJobStore{callbackURL: line.callbackURL}
+	s.setup(path, lineSpec[contribJob]{
+		what: "投稿任务", tmp: ".contrib-jobs-*.json",
+		id:       func(j contribJob) int64 { return j.ID },
+		callback: func(j *contribJob) *publishStatusCallback { return &j.StatusCallback },
+		stamp:    stampContribStatusCallback,
+		changed: func(_ []contribJob, j *contribJob, _ contribJob, now time.Time) {
+			j.UpdatedAt = now.UTC().Format(time.RFC3339)
+		},
+	})
 	s.callbacks = newStatusCallbackSender("contrib.status", line.callbackIDPrefix)
 	s.callbacks.ledger = s
 	s.callbacks.encode = contribStatusBody
 	s.callbacks.key = line.webhookKey
 	s.callbacks.peer = "投稿系统（" + line.label() + "）"
 	return s
-}
-
-func (s *contribJobStore) readLocked() (contribJobDocument, error) {
-	doc := contribJobDocument{NextID: 1}
-	b, err := os.ReadFile(s.path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return doc, nil
-		}
-		return doc, err
-	}
-	if err := json.Unmarshal(b, &doc); err != nil {
-		return contribJobDocument{NextID: 1}, fmt.Errorf("投稿任务存储损坏（%s）: %w", s.path, err)
-	}
-	for _, j := range doc.Jobs {
-		if j.ID >= doc.NextID {
-			doc.NextID = j.ID + 1
-		}
-	}
-	return doc, nil
 }
 
 func (s *contribJobStore) stamp() string { return s.now().UTC().Format(time.RFC3339) }
@@ -290,27 +269,13 @@ func (s *contribJobStore) submit(sub contribSubmission) (contribJob, bool, error
 		doc.NextID++
 		idx = len(doc.Jobs) - 1
 	}
-	queued := stampContribStatusCallback(&doc.Jobs[idx])
-	if err := s.writeLocked(doc); err != nil {
-		s.mu.Unlock()
+	job, queued, err := s.commitLocked(doc, idx)
+	s.mu.Unlock()
+	if err != nil {
 		return contribJob{}, false, err
 	}
-	job := doc.Jobs[idx]
-	s.mu.Unlock()
-	if queued {
-		s.callbacks.enqueue(job.ID, job.StatusCallback)
-	}
+	s.push(job, queued)
 	return job, true, nil
-}
-
-func (s *contribJobStore) writeLocked(doc contribJobDocument) error {
-	if err := writeDurableJSON(s.path, ".contrib-jobs-*.json", doc); err != nil {
-		return err
-	}
-	if s.written != nil {
-		s.written()
-	}
-	return nil
 }
 
 func (s *contribJobStore) byID(id int64) (contribJob, error) {
@@ -324,9 +289,7 @@ func (s *contribJobStore) byDraft(draftID string) (contribJob, error) {
 var errContribNotFound = errors.New("not_found")
 
 func (s *contribJobStore) find(match func(contribJob) bool, msg string) (contribJob, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	doc, err := s.readLocked()
+	doc, err := s.read()
 	if err != nil {
 		return contribJob{}, err
 	}
@@ -336,71 +299,4 @@ func (s *contribJobStore) find(match func(contribJob) bool, msg string) (contrib
 		}
 	}
 	return contribJob{}, fmt.Errorf("%w：%s", errContribNotFound, msg)
-}
-
-func (s *contribJobStore) list() ([]contribJob, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	doc, err := s.readLocked()
-	if err != nil {
-		return nil, err
-	}
-	jobs := append([]contribJob(nil), doc.Jobs...)
-	sort.Slice(jobs, func(a, b int) bool { return jobs[a].ID > jobs[b].ID })
-	return jobs, nil
-}
-
-// updateIf cond 成立才改；改完写盘，客户看得到的变了就排上推送。
-func (s *contribJobStore) updateIf(id int64, cond func(contribJob) bool, mutate func(*contribJob)) (contribJob, bool, error) {
-	s.mu.Lock()
-	doc, err := s.readLocked()
-	if err != nil {
-		s.mu.Unlock()
-		return contribJob{}, false, err
-	}
-	for i := range doc.Jobs {
-		if doc.Jobs[i].ID != id {
-			continue
-		}
-		if cond != nil && !cond(doc.Jobs[i]) {
-			job := doc.Jobs[i]
-			s.mu.Unlock()
-			return job, false, nil
-		}
-		mutate(&doc.Jobs[i])
-		doc.Jobs[i].UpdatedAt = s.stamp()
-		queued := stampContribStatusCallback(&doc.Jobs[i])
-		if err := s.writeLocked(doc); err != nil {
-			s.mu.Unlock()
-			return contribJob{}, false, err
-		}
-		job := doc.Jobs[i]
-		s.mu.Unlock()
-		if queued {
-			s.callbacks.enqueue(job.ID, job.StatusCallback)
-		}
-		return job, true, nil
-	}
-	s.mu.Unlock()
-	return contribJob{}, false, fmt.Errorf("投稿任务 #%d 不存在", id)
-}
-
-func (s *contribJobStore) update(id int64, mutate func(*contribJob)) (contribJob, error) {
-	job, _, err := s.updateIf(id, nil, mutate)
-	return job, err
-}
-
-func (s *contribJobStore) updateStatusCallback(id int64, cond func(publishStatusCallback) bool, mutate func(*publishStatusCallback)) error {
-	_, _, err := s.updateIf(id, func(j contribJob) bool { return cond(j.StatusCallback) }, func(j *contribJob) { mutate(&j.StatusCallback) })
-	return err
-}
-
-func (s *contribJobStore) requeueStatusCallbacks() {
-	jobs, err := s.list()
-	if err != nil {
-		return
-	}
-	for _, j := range jobs {
-		s.callbacks.enqueue(j.ID, j.StatusCallback)
-	}
 }

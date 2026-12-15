@@ -406,42 +406,23 @@ func reviewBatchTagPills(tags []string) string {
 	return strings.Join(items, " ")
 }
 
-// reviewBatchStatus 状态文字与标签颜色：橙=要人处理，蓝=进行中，绿=已发布，灰=已下线，
-// 红=驳回或失败。
+// reviewBatchStatus 状态文字与标签颜色：各阶段的写法在阶段表（publish_stages.go），这里只管跟着任务变的几种。
 func reviewBatchStatus(job publishJob) (string, string) {
-	switch job.Stage {
-	case publishStageAwaitingReview:
+	switch {
+	case job.Stage == publishStageAwaitingReview:
 		return reviewPendingStatusText(job), "orange"
-	case publishStagePublicizing, publishStagePublicizingUpdating:
-		return "发布中", "blue"
-	case publishStagePublished:
-		if job.AutoPublished {
-			return "已自动发布", "green"
+	case job.Stage == publishStagePublished && job.AutoPublished:
+		return "已自动发布", "green"
+	case job.Stage == publishStageRejected && publishJobIsAutoReprint(job):
+		if job.ReviewedBy == publishStaleCleanupActor {
+			return "不发 · 系统清理", "neutral"
 		}
-		return "已发布", "green"
-	case publishStageUnpublishing, publishStageUnpublishingUpdating:
-		return "下线中", "blue"
-	case publishStageOffline:
-		return "已下线", "neutral"
-	case publishStageRepublishing, publishStageRepublishingUpdating:
-		return "重新发布中", "blue"
-	case publishStageRejected:
-		if publishJobIsAutoReprint(job) {
-			if job.ReviewedBy == publishStaleCleanupActor {
-				return "不发 · 系统清理", "neutral"
-			}
-			return "不发", "neutral"
-		}
-		return "已驳回", "red"
-	case publishStageReconciliationRequired, publishStagePublicizeReconciliationRequired,
-		publishStageUnpublishReconciliationRequired, publishStageRepublishReconciliationRequired,
-		publishStageStagingCreating:
-		return "待人工核对", "orange"
-	case publishStageSupersededDuplicate:
-		return "重复终止", "red"
-	default:
-		return "处理失败", "red"
+		return "不发", "neutral"
 	}
+	if info := publishStageTable[job.Stage]; info.label != "" {
+		return info.label, info.color
+	}
+	return "处理失败", "red"
 }
 
 func reviewBatchRiskSection(jobs []publishJob) map[string]any {

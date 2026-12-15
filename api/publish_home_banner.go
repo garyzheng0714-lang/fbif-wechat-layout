@@ -38,9 +38,6 @@ const (
 	homeBannerFailed   = "failed"  // 过了期限还没建成，放弃
 )
 
-// homeBannerBackoff 第 n 次失败后隔多久再试，最后一档一直用到期限。
-var homeBannerBackoff = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, 30 * time.Minute}
-
 // publishHomeBanner 一篇头条的首页轮播图记录，存在任务上。
 type publishHomeBanner struct {
 	State string `json:"state,omitempty"`
@@ -411,7 +408,7 @@ func (p *publishPipeline) failHomeBanner(jobID int64, cause error, now time.Time
 	p.saveHomeBanner(jobID, func(b *publishHomeBanner) {
 		b.Failures++
 		b.Error = cause.Error()
-		delay := homeBannerBackoff[min(b.Failures, len(homeBannerBackoff))-1]
+		delay := lineBackoff.homeBanner.after(b.Failures - 1) // 最后一档一直用到期限
 		next = now.Add(delay)
 		b.NextAt = next.UTC().Format(time.RFC3339)
 	})

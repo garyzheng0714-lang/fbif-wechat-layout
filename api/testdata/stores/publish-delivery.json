@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "app_profile_id": "review",
+  "chat_ids": [
+    "oc_sample_1",
+    "oc_sample_2"
+  ],
+  "auto_publish": true,
+  "distribution_owners": [
+    {
+      "open_id": "ou_sample_1",
+      "name": "样例负责人"
+    }
+  ],
+  "distribution_owners_app": "review",
+  "updated_by": "ou_sample_admin",
+  "updated_at": "2026-12-01T08:30:00Z"
+}

@@ -205,8 +205,9 @@ func currentPublishMonitoring(store *publishJobStore, credentialInvalid bool, li
 }
 
 func updatePublishMonitoringWork(status *publishMonitoringStatus, job publishJob, now time.Time, age int64) {
+	class := publishStageClassOf(job.Stage)
 	processingAge := int64(-1)
-	if publishMonitoringProcessingStage(job.Stage) {
+	if class.processing() {
 		processingAge = age
 	}
 	publishing := false
@@ -236,7 +237,7 @@ func updatePublishMonitoringWork(status *publishMonitoringStatus, job publishJob
 		}
 	}
 	if processingAge >= 0 {
-		status.changesWhenOlderThan(now, processingAge, publishProcessingCriticalAfter)
+		status.changesWhenOlderThan(now, processingAge, publishStageClassWorking.stuckAfter())
 	}
 	if processingAge >= 0 || publishing {
 		status.Processing++
@@ -244,8 +245,8 @@ func updatePublishMonitoringWork(status *publishMonitoringStatus, job publishJob
 			status.OldestProcessingAgeSeconds = processingAge
 		}
 	}
-	if job.Stage == publishStageCreated {
-		status.changesWhenOlderThan(now, age, publishQueueCriticalAfter)
+	if class == publishStageClassQueued {
+		status.changesWhenOlderThan(now, age, class.stuckAfter())
 		status.Queued++
 		if age > status.OldestQueueAgeSeconds {
 			status.OldestQueueAgeSeconds = age
@@ -353,7 +354,8 @@ func updatePublishMonitoringFailures(status *publishMonitoringStatus, job publis
 }
 
 func updatePublishMonitoringReconciliation(status *publishMonitoringStatus, job publishJob, now time.Time, age int64) {
-	stageRequired := publishMonitoringReconciliationStage(job.Stage)
+	stageClass := publishStageClassOf(job.Stage)
+	stageRequired := stageClass.needsReconcile()
 	externalRequired := false
 	for _, lane := range job.ExternalDistributionLanes {
 		externalRequired = externalRequired || lane.State == publishExternalDistributionReconciliationRequired
@@ -361,7 +363,7 @@ func updatePublishMonitoringReconciliation(status *publishMonitoringStatus, job 
 	resyncRequired := job.SourceResyncState == publishSourceResyncReconciliationRequired
 	status.ReconciliationRequired += boolInt(stageRequired) + boolInt(externalRequired) + boolInt(resyncRequired)
 	if stageRequired || externalRequired {
-		status.changesWhenOlderThan(now, age, publishReconciliationCriticalAfter)
+		status.changesWhenOlderThan(now, age, publishStageClassReconcile.stuckAfter())
 	}
 	if stageRequired && age > status.OldestReconciliationAgeSeconds {
 		status.OldestReconciliationAgeSeconds = age
@@ -375,16 +377,6 @@ func updatePublishMonitoringReconciliation(status *publishMonitoringStatus, job 
 		if resyncAge > status.OldestReconciliationAgeSeconds {
 			status.OldestReconciliationAgeSeconds = resyncAge
 		}
-	}
-}
-
-func publishMonitoringReconciliationStage(stage string) bool {
-	switch stage {
-	case publishStageReconciliationRequired, publishStagePublicizeReconciliationRequired,
-		publishStageStagingCreating, publishStagePublicizingUpdating:
-		return true
-	default:
-		return false
 	}
 }
 
@@ -588,17 +580,6 @@ func publishMonitoringIsRecent(now time.Time, value string) bool {
 		return true
 	}
 	return now.Sub(parsed) <= publishRecentFailureWindow
-}
-
-func publishMonitoringProcessingStage(stage string) bool {
-	switch stage {
-	case publishStageCreated, publishStageFetching, publishStageRendering,
-		publishStageMirroring, publishStageEnriching, publishStageAssessing,
-		publishStageAssessingReview, publishStageStaging, publishStagePublicizing:
-		return true
-	default:
-		return false
-	}
 }
 
 func publishMonitoringAge(now time.Time, value string) int64 {

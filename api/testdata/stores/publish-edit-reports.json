@@ -1,0 +1,19 @@
+{
+  "records": [
+    {
+      "week": "2026-11-30",
+      "state": "skipped",
+      "skipped": "没有同类手改达到 3 篇"
+    },
+    {
+      "week": "2026-11-23",
+      "state": "sent",
+      "compared": 12,
+      "edited": 3,
+      "listed": 1,
+      "message_ids": {
+        "ou_sample_1": "om_sample_1"
+      }
+    }
+  ]
+}

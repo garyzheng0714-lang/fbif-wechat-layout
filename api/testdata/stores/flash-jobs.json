@@ -1,0 +1,73 @@
+{
+  "next_id": 3,
+  "jobs": [
+    {
+      "review_entered_at": "2026-12-01T08:30:00Z",
+      "foodtalks_site": "test",
+      "id": 1,
+      "article_id": "sample-article-1",
+      "source_url": "https://news.example.test/a/1",
+      "created_at": "2026-12-01T08:30:00Z",
+      "updated_at": "2026-12-01T08:30:00Z",
+      "stage": "awaiting_review",
+      "version": 1,
+      "draft": {
+        "title": "样例快讯标题",
+        "body": [
+          "第一段。",
+          "第二段 \u003ctag\u003e \u0026 符号。"
+        ],
+        "source": {
+          "name": "样例媒体",
+          "title": "",
+          "url": "https://news.example.test/a/1",
+          "published_at": ""
+        }
+      },
+      "checks": {
+        "version": 1,
+        "risk": {
+          "level": "pass",
+          "items": null
+        },
+        "checked_at": "2026-12-01T08:30:00Z"
+      },
+      "usage": {
+        "calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "status_callback": {
+        "url": "https://feed.example.test/api/internal/flash-status",
+        "seq": 2,
+        "fingerprint": "f292ea3da7371e5c19bc884a250f1a1e",
+        "snapshot": {
+          "auto_published": false,
+          "foodtalks_site": "test",
+          "id": 1,
+          "article_id": "sample-article-1",
+          "source_url": "https://news.example.test/a/1",
+          "stage": "awaiting_review",
+          "title": "样例快讯标题",
+          "created_at": "2026-12-01T08:30:00Z",
+          "updated_at": "2026-12-01T08:30:00Z"
+        },
+        "queued_at": "2026-12-01T08:30:00Z"
+      }
+    },
+    {
+      "foodtalks_site": "test",
+      "id": 2,
+      "article_id": "sample-article-2",
+      "created_at": "2026-12-01T08:30:00Z",
+      "updated_at": "2026-12-01T08:30:00Z",
+      "stage": "queued",
+      "usage": {
+        "calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "status_callback": {}
+    }
+  ]
+}
