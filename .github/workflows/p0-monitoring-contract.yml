@@ -1,7 +1,6 @@
 name: P0 WeChat Monitoring Contract
 
 on:
-  pull_request:
   workflow_dispatch:
   # 只有 main 一个分支（2026-10-08 用户裁定），改动直接推 main：deploy.yml 先调用本
   # 工作流跑完全部考试，通过才上线。
@@ -10,10 +9,10 @@ on:
 permissions:
   contents: read
 
-# 同一个 PR 连推只跑最新一次；main 上每个提交都要完整跑完，不取消。
+# main 上每个提交都要完整跑完，不取消。
 concurrency:
   group: p0-monitoring-layout-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: false
 
 jobs:
   # 外检看门狗已于 2026-08-06 迁往监控端 FoodTalks_Feed（fbif-link-watchdog），
@@ -28,7 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6
 
       - uses: actions/setup-go@v6
         with:
@@ -64,21 +63,18 @@ jobs:
           awk -v actual="$coverage" 'BEGIN { if (actual + 0 < 73) exit 1 }'
           go run golang.org/x/vuln/cmd/govulncheck@v1.6.0 ./...
 
-      - name: Shell, Python and env schema
+      # env 示例照服务器上 preflight 的调用方式校验，在 frontend-contracts 跑的 tests/deploy-config.test.mjs 里。
+      - name: Shell and Python
         run: |
-          shellcheck deploy/scripts/*.sh
+          shellcheck deploy/scripts/*.sh deploy/contrib-tunnel-up.sh
           bash -n deploy/scripts/deploy-transaction.sh
           python3 -m py_compile deploy/scripts/validate-env.py
-          # 中台下发的变量只在中台文件里，示例同样叠上中台文件的示例再校验（和服务器上 preflight 一样）。
-          python3 deploy/scripts/validate-env.py --overlay deploy/config/hub-layout.env.example deploy/config/env-schema.json api_managed deploy/config/api.env.example
-          python3 deploy/scripts/validate-env.py --overlay deploy/config/hub-layout.env.example deploy/config/env-schema.json api_publish deploy/config/publish.env.example
-          python3 deploy/scripts/validate-env.py --overlay deploy/config/hub-render.env.example deploy/config/env-schema.json render deploy/config/render.env.example
 
   frontend-contracts:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
@@ -92,6 +88,8 @@ jobs:
       - run: npm run audit:deps
 
   # 新界面（frontend/，React + 飞书组件库）：类型、单测、组件库规范检查、打包，任何一项失败都不上线。
+  # 只在这里打包一次：先把构建号写进 version.json（frontend/scripts/kernel-graph.mjs 照它写进页面），
+  # browser-contracts 和 deploy.yml 上线用的都是这份产物。
   ui:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -99,31 +97,46 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+      # 构建号写进页面（kernel-graph 照 version.json 写 <meta name="fbif-build">），version.json 随打包一起交给
+      # 端到端测试和部署：页面和它问的 version.json 构建号一致，切回标签页时才不会当成发了新版去刷新。
+      - name: Stamp build number
+        working-directory: ${{ github.workspace }}
+        run: printf '{"build":"%s","commit":"%s"}\n' "$GITHUB_SHA" "$GITHUB_SHA" > public/version.json
       - run: npm ci
       - run: npm run check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ui-build
+          path: |
+            public/app.html
+            public/distribute.html
+            public/version.json
+            public/ui-assets/
+          if-no-files-found: error
+          retention-days: 7
 
   browser-contracts:
+    needs: [ui]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            frontend/package-lock.json
       - run: npm ci
-      # 页面是 frontend/ 打包进 public/ 的，打包产物不入库，先打包再起服务。
-      - run: npm ci && npm run build
-        working-directory: frontend
+      # 页面是 frontend/ 打包进 public/ 的，打包产物不入库：用 ui 打好的那份，和上线的一样。
+      - uses: actions/download-artifact@v4
+        with:
+          name: ui-build
+          path: public
       # 门禁里的 webServer 用 go run 起 API：先装好带缓存的 Go，免得每次现场下载工具链、从零编译。
       - uses: actions/setup-go@v6
         with:

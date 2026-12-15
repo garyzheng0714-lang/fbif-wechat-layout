@@ -48,7 +48,7 @@ Node 不是另写一套排版，是**把网页编辑器的代码原样跑一遍*
 ## 部署
 
 - Node 进程：`deploy/systemd/fbif-render-layout.service`，`127.0.0.1:19098`（19097 被服务器上的 OnlyOffice 占了），`MemoryMax=512M`，和 `fbif-render` 同一份 `/var/www/render-service` 代码、同一个 `render-service.env` 和中台文件 `render.env`。`PartOf=fbif-render`：中台代理换 `RENDER_TOKEN` 只重启 `fbif-render`，这里跟着重启。
-- 部署事务（`deploy/scripts/deploy-transaction.sh`）装单元、`enable`、重启、查 `19098/healthz` 的 `config_schema_version`，都在回滚窗口里；第一次装上的单元回滚时先停掉再删。公网验收查 `/api/layout/v1/openapi.json`。看守：`tests/deploy-transaction.test.mjs`。
+- 部署事务（`deploy/scripts/deploy-transaction.sh`）装单元、`enable`、重启、查 `19098/healthz` 的 `config_schema_version`，都在回滚窗口里；线上还没有这个单元时它接不了端口，部署在碰线上之前就停。公网验收查 `/api/layout/v1/openapi.json`。看守：`tests/deploy-transaction.test.mjs`、`tests/deploy-transaction-run.test.mjs`（场景 `layout-unit-missing`）。
 - Go 这边的配置都有默认值，不用填：`LAYOUT_RENDER_URL`（默认 `http://127.0.0.1:19098`）、`LAYOUT_IMAGE_HOSTS`（FBIF 自己图床，默认两个 OSS 桶加 `static.foodtalks.cn`，整张替换）。图片转存用 `WECHAT_UPLOAD_ENDPOINT`（和发布流水线同一个上传服务）。
 
 ## 坏了去哪看

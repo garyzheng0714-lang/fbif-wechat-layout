@@ -15,50 +15,75 @@ die() {
   exit 1
 }
 
-[[ ${EUID:-$(id -u)} -eq 0 ]] || die "must run as root"
+# 主机、端口、线上路径只在 topology.sh（deploy.yml 把它和本脚本一起传进 release）。
+# shellcheck source=deploy/scripts/topology.sh
+. "$(dirname -- "${BASH_SOURCE[0]}")/topology.sh" || die "topology.sh must sit next to this script"
+
+# DEPLOY_TEST_ROOT 只给 tests/deploy-transaction-run.test.mjs 用：把下面的绝对路径挪进临时目录；生产（sudo 清掉环境变量）为空。
+ROOT=${DEPLOY_TEST_ROOT:-}
+[[ -n $ROOT || ${EUID:-$(id -u)} -eq 0 ]] || die "must run as root"
 [[ "$DEPLOY_ID" =~ ^[A-Za-z0-9._-]+$ ]] || die "invalid deploy id"
 command -v realpath >/dev/null || die "missing remote command: realpath"
 [[ "$RELEASE_DIR" != *"/../"* && "$RELEASE_DIR" != */.. ]] || die "release dir contains parent traversal"
 [[ "$PUBLIC_TARGET" != *"/../"* && "$PUBLIC_TARGET" != */.. ]] || die "public target contains parent traversal"
 RELEASE_DIR=$(realpath -m -- "$RELEASE_DIR")
 PUBLIC_TARGET=$(realpath -m -- "$PUBLIC_TARGET")
-[[ "$RELEASE_DIR" == "/var/www/.fbif-layout-releases/$DEPLOY_ID" ]] || die "unsafe or symlinked release dir"
-[[ "$PUBLIC_TARGET" == "/var/www/wechat-layout" ]] || die "public target must be /var/www/wechat-layout and must not resolve through a symlink"
+[[ "$RELEASE_DIR" == "$ROOT$RELEASES_DIR/$DEPLOY_ID" ]] || die "unsafe or symlinked release dir"
+[[ "$PUBLIC_TARGET" == "$ROOT$PUBLIC_DIR" ]] || die "public target must be $PUBLIC_DIR and must not resolve through a symlink"
 
-API_DIR=$(dirname "$PUBLIC_TARGET")/api
-API_TARGET=$API_DIR/fbif-api
-ENV_TARGET=$API_DIR/.env
-RENDER_TARGET=/var/www/render-service
-RENDER_ENV_TARGET=/var/www/render-service.env
+API_TARGET=$ROOT$API_DIR/fbif-api
+ENV_TARGET=$ROOT$API_DIR/.env
+PUBLISH_ENV_TARGET=$ROOT$PUBLISH_ENV
+RENDER_TARGET=$ROOT$RENDER_DIR
+RENDER_ENV_TARGET=$ROOT$RENDER_ENV
 # FBIF 中台下发的变量（2026-10-26 起）：本机代理（hub-agent）把它们整份写成下面两个文件
 # （root:root 0600），systemd drop-in zz-fbif-hub.conf 让服务最后读、同名为准。CI 和 publish.env
 # 不再放这些值；本脚本只读不写。换值在内部工具服务器上 hubctl put <编号>，
 # 见 FBIF-One-Api 的 docs/hub/公共变量和密钥.md。
-HUB_LAYOUT_ENV=/etc/fbif-hub/env/layout.env
-HUB_RENDER_ENV=/etc/fbif-hub/env/render.env
-API_READINESS_URL=http://127.0.0.1:9001/api/publish/readiness
-API_UPLOAD_URL=http://127.0.0.1:9001/api/oss-upload
+HUB_LAYOUT_ENV=$ROOT$HUB_LAYOUT_ENV
+HUB_RENDER_ENV=$ROOT$HUB_RENDER_ENV
+API_HEALTH_URL=http://127.0.0.1:$API_PORT/api/health
+API_READINESS_URL=http://127.0.0.1:$API_PORT/api/publish/readiness
+API_UPLOAD_URL=http://127.0.0.1:$API_PORT/api/oss-upload
+RENDER_HEALTH_URL=http://127.0.0.1:$RENDER_PORT/healthz
+LAYOUT_RENDER_HEALTH_URL=http://127.0.0.1:$LAYOUT_RENDER_PORT/healthz
 # 老域名 fbifmp-layout.foodtalks.cn 的 nginx 站点：只留别的程序调的路径和公开的静态文件，其余 308 到人用的界面。
-NGINX_SITE_TARGET=/etc/nginx/sites-available/fbifmp-layout.foodtalks.cn
-NGINX_SITE_LINK=/etc/nginx/sites-enabled/fbifmp-layout.foodtalks.cn
-# 人用的界面 https://work.fbif.com/layout/：那段 nginx 归 FBIF-工作台（deploy/work.fbif.com.nginx，用它的 deploy/site.sh 装），
-# 去掉 /layout 转给本机 Go 9001、带 X-Forwarded-Prefix: /layout。本项目只查它在不在，不改它。
-WORKBENCH_SITE=/etc/nginx/sites-available/work.fbif.com
-WORKBENCH_LOGIN_GATE=/etc/nginx/snippets/fbif-login-gate.conf
-API_SERVICE_TARGET=/etc/systemd/system/fbif-api.service
-RENDER_SERVICE_TARGET=/etc/systemd/system/fbif-render.service
-# 排版接口（/api/layout/v1）的排版程序：同一份 render-service 代码的另一个进程（layout-server.mjs，19098），
+NGINX_SITE_TARGET=$ROOT/etc/nginx/sites-available/fbifmp-layout.foodtalks.cn
+NGINX_SITE_LINK=$ROOT/etc/nginx/sites-enabled/fbifmp-layout.foodtalks.cn
+# 人用的界面（SITE_URL）：那段 nginx 归 FBIF-工作台（deploy/work.fbif.com.nginx，用它的 deploy/site.sh 装），
+# 去掉 /layout 转给本机 Go、带 X-Forwarded-Prefix: /layout。本项目只查它在不在，不改它。
+WORKBENCH_SITE=$ROOT/etc/nginx/sites-available/work.fbif.com
+WORKBENCH_LOGIN_GATE=$ROOT/etc/nginx/snippets/fbif-login-gate.conf
+API_SERVICE_TARGET=$ROOT/etc/systemd/system/fbif-api.service
+RENDER_SERVICE_TARGET=$ROOT/etc/systemd/system/fbif-render.service
+# 排版接口（/api/layout/v1）的排版程序：同一份 render-service 代码的另一个进程（layout-server.mjs），
 # 三个进程各自交接，部署前逐一检查。
-RENDER_LAYOUT_SERVICE_TARGET=/etc/systemd/system/fbif-render-layout.service
-CONFIG_SCHEMA_TARGET=/etc/fbif-layout/env-schema.json
+RENDER_LAYOUT_SERVICE_TARGET=$ROOT/etc/systemd/system/fbif-render-layout.service
+CONFIG_SCHEMA_TARGET=$ROOT/etc/fbif-layout/env-schema.json
 # 监控 watchdog 已于 2026-08-06 迁往监控端 FoodTalks_Feed（服务名 fbif-link-watchdog）。
 # 本项目只提供被探的健康端点 GET /api/publish/monitoring，不再安装、验收或回滚任何探针
 # ——它探的三个服务里有两个是上游，配错了也没人看得见（曾连续失败 715 次）。见 CLAUDE.md
 # 「三系统边界」第 3 条。旧的 /opt/fbif-monitor-watchdog 与两个 systemd 单元由本次部署的
 # cleanup_legacy_watchdog 从生产摘除。
-BACKUP_ROOT=/var/www/.fbif-layout-backups/$DEPLOY_ID
-HISTORY_ROOT=/var/www/.fbif-layout-history
+BACKUP_ROOT=$ROOT$BACKUPS_DIR/$DEPLOY_ID
+HISTORY_ROOT=$ROOT$HISTORY_DIR
 HISTORY_RETENTION=5
+
+# 线上产物表，一行一样：activate 按这个顺序装，rollback 倒着恢复，preflight 查候选都在，finalize 把有历史位置的拷进快照。
+# 列：备份名|release 里的候选（link 写它指向哪）|线上位置|装法 file、unit、link、dir|权限|历史快照里的位置（- 不进历史：env 带明文密钥）
+ARTIFACTS=(
+  "nginx_site|nginx/fbifmp-layout.foodtalks.cn.nginx|$NGINX_SITE_TARGET|file|0644|nginx/fbifmp-layout.foodtalks.cn.nginx"
+  "nginx_link|$NGINX_SITE_TARGET|$NGINX_SITE_LINK|link|-|-"
+  "api_service|systemd/fbif-api.service|$API_SERVICE_TARGET|unit|0644|systemd/fbif-api.service"
+  "render_service|systemd/fbif-render.service|$RENDER_SERVICE_TARGET|unit|0644|systemd/fbif-render.service"
+  "render_layout_service|systemd/fbif-render-layout.service|$RENDER_LAYOUT_SERVICE_TARGET|unit|0644|systemd/fbif-render-layout.service"
+  "render_env|render.env|$RENDER_ENV_TARGET|file|0600|-"
+  "config_schema|config/env-schema.json|$CONFIG_SCHEMA_TARGET|file|0644|config/env-schema.json"
+  "api|api/fbif-api|$API_TARGET|file|0755|api/fbif-api"
+  "env|api.env|$ENV_TARGET|file|0600|-"
+  "render|render|$RENDER_TARGET|dir|-|render"
+  "public|public|$PUBLIC_TARGET|dir|-|public"
+)
 
 marker() {
   printf '%s/%s' "$BACKUP_ROOT" "$1"
@@ -86,8 +111,8 @@ wait_runtime_config_ok() {
   for ((i = 1; i <= attempts; i++)); do
     if payload=$(curl --silent --show-error --fail --max-time 3 "$url") &&
       printf '%s' "$payload" | python3 -c \
-        'import json,sys; value=json.load(sys.stdin); raise SystemExit(0 if str(value.get(sys.argv[1], "")) == "1" else 1)' \
-        "$field"; then
+        'import json,sys; value=json.load(sys.stdin); raise SystemExit(0 if str(value.get(sys.argv[1], "")) == sys.argv[2] else 1)' \
+        "$field" "$CONFIG_SCHEMA_VERSION"; then
       return 0
     fi
     sleep 1
@@ -139,7 +164,7 @@ publish_readiness() {
 # 文件、不攒图。原先只发非法 URL、不碰 OSS，2026-12-01 服务搬到上海后上传服务连不上杭州内网地址，
 # 部署照样通过、文章搬图卡了一上午（12 篇）。公网这条路要登录
 # （2026-11-09 安全审计），所以带中台下发的 RENDER_TOKEN 从本机调；令牌同 readiness 一样经标准输入
-# 交给 curl，不进命令行、不打印。带上同事打开页面的地址（work.fbif.com）：探针原先不带，Go 拿本站地址
+# 交给 curl，不进命令行、不打印。带上同事打开页面的地址（SITE_URL）：探针原先不带，Go 拿本站地址
 # 去调、过了，同事的浏览器带新地址、被上传服务全拒，网站排版复制传图失败（2026-11-30 搬家后）。
 upload_probe() {
   local token
@@ -148,23 +173,23 @@ upload_probe() {
   [[ -n "$token" ]] || die "中台文件 $HUB_LAYOUT_ENV 里没有 RENDER_TOKEN"
   printf 'Authorization: Bearer %s\n' "$token" |
     curl --silent --show-error --fail --max-time 30 --header @- \
-      --header 'Origin: https://work.fbif.com' --header 'Referer: https://work.fbif.com/layout/ft/ft-default' \
+      --header "Origin: ${SITE_URL%/*}" --header "Referer: $SITE_URL/ft/ft-default" \
       --header 'Content-Type: application/json' --data '{"base64_images":{"deploy-probe.png":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="}}' "$API_UPLOAD_URL"
 }
 
 # require_workbench_layout 确认人用的界面那段 nginx 已经装好：work.fbif.com 的站点里有 location /layout/，
-# 转给 http://127.0.0.1:9001/（结尾的 / 去掉 /layout）、带 X-Forwarded-Prefix /layout。没装好这版上去人打不开界面，直接停。
+# 转给本机 Go（结尾的 / 去掉 /layout）、带 X-Forwarded-Prefix /layout。没装好这版上去人打不开界面，直接停。
 # 这段还得走登录入口片段，片段要把 Host 和 X-Forwarded-Proto 转过来：Go 拿它们对页面地址认同源，
 # 少了同事在工作台里传图、存规则都当跨站拒掉，而上线探针用服务钥匙、不查同源，测不出来（2026-12-01 Codex 复审）。
 require_workbench_layout() {
   local block
   [[ -f "$WORKBENCH_SITE" ]] ||
-    die "缺 ${WORKBENCH_SITE}：人用的界面 https://work.fbif.com/layout/ 还没装。先在 FBIF-工作台 跑 deploy/site.sh，再部署"
+    die "缺 ${WORKBENCH_SITE}：人用的界面 $SITE_URL/ 还没装。先在 FBIF-工作台 跑 deploy/site.sh，再部署"
   block=$(awk '/^[[:space:]]*location \/layout\/[[:space:]]/ { inside = 1 } inside { print } inside && /^[[:space:]]*}[[:space:]]*$/ { exit }' "$WORKBENCH_SITE")
-  if ! grep -Eq '^[[:space:]]*proxy_pass http://127\.0\.0\.1:9001/;' <<<"$block" ||
+  if ! grep -Eq "^[[:space:]]*proxy_pass http://127\\.0\\.0\\.1:$API_PORT/;" <<<"$block" ||
     ! grep -Eq '^[[:space:]]*proxy_set_header X-Forwarded-Prefix /layout;' <<<"$block" ||
     ! grep -Eq '^[[:space:]]*include snippets/fbif-login-gate\.conf;' <<<"$block"; then
-    die "$WORKBENCH_SITE 里没有把 location /layout/ 走登录入口、转给 http://127.0.0.1:9001/（带 X-Forwarded-Prefix /layout）的那段，人用的界面会打不开。先在 FBIF-工作台 跑 deploy/site.sh，再部署"
+    die "$WORKBENCH_SITE 里没有把 location /layout/ 走登录入口、转给 http://127.0.0.1:$API_PORT/（带 X-Forwarded-Prefix /layout）的那段，人用的界面会打不开。先在 FBIF-工作台 跑 deploy/site.sh，再部署"
   fi
   if [[ ! -f "$WORKBENCH_LOGIN_GATE" ]] ||
     ! grep -Eq '^[[:space:]]*proxy_set_header Host [$]host;' "$WORKBENCH_LOGIN_GATE" ||
@@ -183,25 +208,15 @@ require_handover() {
 }
 
 validate_release() {
-  local required
-  for required in \
-    "$RELEASE_DIR/public/version.json" \
-    "$RELEASE_DIR/api/fbif-api" \
-    "$RELEASE_DIR/api.env" \
-    "$RELEASE_DIR/render.env" \
-    "$RELEASE_DIR/render/server.mjs" \
-    "$RELEASE_DIR/render/layout-server.mjs" \
-    "$RELEASE_DIR/render/node_modules" \
-    "$RELEASE_DIR/nginx/fbifmp-layout.foodtalks.cn.nginx" \
-    "$RELEASE_DIR/systemd/fbif-api.service" \
-    "$RELEASE_DIR/systemd/fbif-render.service" \
-    "$RELEASE_DIR/systemd/fbif-render-layout.service" \
-    "$RELEASE_DIR/config/env-schema.json" \
-    "$RELEASE_DIR/config/api.env.example" \
-    "$RELEASE_DIR/config/publish.env.example" \
-    "$RELEASE_DIR/config/render.env.example" \
-    "$RELEASE_DIR/validate-env.py"; do
-    [[ -e "$required" ]] || die "missing staged artifact: $required"
+  local row name staged target kind mode history required units=()
+  local staged_files=(public/version.json render/server.mjs render/layout-server.mjs render/node_modules validate-env.py)
+  for row in "${ARTIFACTS[@]}"; do
+    IFS='|' read -r name staged target kind mode history <<<"$row"
+    [[ $kind == link ]] || staged_files+=("$staged")
+    [[ $kind != unit ]] || units+=("$RELEASE_DIR/$staged")
+  done
+  for required in "${staged_files[@]}"; do
+    [[ -e "$RELEASE_DIR/$required" ]] || die "missing staged artifact: $RELEASE_DIR/$required"
   done
   [[ -x "$RELEASE_DIR/api/fbif-api" ]] || die "staged API binary is not executable"
 
@@ -217,17 +232,14 @@ validate_release() {
   systemctl is-active --quiet nginx || die "nginx is not active before deploy"
   systemctl is-enabled --quiet fbif-api || die "fbif-api is not enabled before deploy"
   systemctl is-enabled --quiet fbif-render || die "fbif-render is not enabled before deploy"
-  [[ -x /usr/bin/node ]] || die "missing /usr/bin/node required by fbif-render.service"
+  [[ -x $ROOT/usr/bin/node ]] || die "missing /usr/bin/node required by fbif-render.service"
   # 线上的 nginx 配置先得是好的，不然最后 reload 不生效；候选站点文件再单独校验一遍（这时还没碰线上）。
   nginx -t -q
   printf 'events {}\nhttp {\n    include /etc/nginx/mime.types;\n    include %s;\n}\n' \
     "$RELEASE_DIR/nginx/fbifmp-layout.foodtalks.cn.nginx" >"$RELEASE_DIR/nginx/validate.conf"
   nginx -t -q -c "$RELEASE_DIR/nginx/validate.conf"
   require_workbench_layout
-  systemd-analyze verify \
-    "$RELEASE_DIR/systemd/fbif-api.service" \
-    "$RELEASE_DIR/systemd/fbif-render.service" \
-    "$RELEASE_DIR/systemd/fbif-render-layout.service"
+  systemd-analyze verify "${units[@]}"
   # 中台下发的变量不在 api.env、render.env 里：校验时把中台文件叠在后面，和服务实际读到的一样。
   require_hub_env fbif-api "$HUB_LAYOUT_ENV"
   require_hub_env fbif-render "$HUB_RENDER_ENV"
@@ -237,15 +249,15 @@ validate_release() {
   python3 "$RELEASE_DIR/validate-env.py" --overlay "$HUB_LAYOUT_ENV" \
     "$RELEASE_DIR/config/env-schema.json" api_managed "$RELEASE_DIR/api.env"
   python3 "$RELEASE_DIR/validate-env.py" --overlay "$HUB_LAYOUT_ENV" \
-    "$RELEASE_DIR/config/env-schema.json" api_publish /var/www/api/publish.env
+    "$RELEASE_DIR/config/env-schema.json" api_publish "$PUBLISH_ENV_TARGET"
   python3 "$RELEASE_DIR/validate-env.py" --overlay "$HUB_RENDER_ENV" \
     "$RELEASE_DIR/config/env-schema.json" render "$RELEASE_DIR/render.env"
   grep -qx 'ENV=production' "$RELEASE_DIR/api.env" ||
     die "staged API env must declare ENV=production"
   grep -qx 'DEPLOYMENT_WRITES_PAUSED=1' "$RELEASE_DIR/api.env" ||
     die "staged API env must start with DEPLOYMENT_WRITES_PAUSED=1"
-  wait_http_ok http://127.0.0.1:9001/api/health 5
-  wait_http_ok http://127.0.0.1:19096/healthz 5
+  wait_http_ok "$API_HEALTH_URL" 5
+  wait_http_ok "$RENDER_HEALTH_URL" 5
 }
 
 # cleanup_legacy_watchdog 把已迁出的 fbif-monitor-watchdog 从生产彻底摘除。
@@ -263,9 +275,9 @@ cleanup_legacy_watchdog() {
   systemctl stop fbif-monitor-watchdog.service >/dev/null 2>&1 || true
   systemctl disable fbif-monitor-watchdog.timer >/dev/null 2>&1 || true
   systemctl reset-failed fbif-monitor-watchdog.service >/dev/null 2>&1 || true
-  rm -f -- /etc/systemd/system/fbif-monitor-watchdog.service
-  rm -f -- /etc/systemd/system/fbif-monitor-watchdog.timer
-  rm -rf -- /opt/fbif-monitor-watchdog
+  rm -f -- "$ROOT/etc/systemd/system/fbif-monitor-watchdog.service"
+  rm -f -- "$ROOT/etc/systemd/system/fbif-monitor-watchdog.timer"
+  rm -rf -- "$ROOT/opt/fbif-monitor-watchdog"
   systemctl daemon-reload
 
   # 摘干净才算数：残留的 unit 会让后来者以为探针还在守着。
@@ -293,8 +305,8 @@ cleanup_group_broadcast() {
   systemctl stop fbif-monitoring-report.service >/dev/null 2>&1 || true
   systemctl disable fbif-monitoring-report.timer >/dev/null 2>&1 || true
   systemctl reset-failed fbif-monitoring-report.service >/dev/null 2>&1 || true
-  rm -f -- /etc/systemd/system/fbif-monitoring-report.service
-  rm -f -- /etc/systemd/system/fbif-monitoring-report.timer
+  rm -f -- "$ROOT/etc/systemd/system/fbif-monitoring-report.service"
+  rm -f -- "$ROOT/etc/systemd/system/fbif-monitoring-report.timer"
   systemctl daemon-reload
 
   ! systemctl is-enabled --quiet fbif-monitoring-report.timer ||
@@ -329,40 +341,25 @@ restore_path() {
 
 rollback_impl() {
   set +e
-  local failed=0
+  local failed=0 i row name staged target kind mode history
 
   # 监控已迁往监控端，回滚不恢复 watchdog（见 cleanup_legacy_watchdog）。
-  # 这次部署才第一次装上排版程序单元：回滚前先停掉、取消开机启动，再删单元文件。
-  if [[ -e "$(marker render_layout_service.activated)" && ! -e "$(marker render_layout_service.had)" ]]; then
-    systemctl disable --now fbif-render-layout >/dev/null 2>&1 || failed=1
-  fi
-  restore_path api_service "$API_SERVICE_TARGET" || failed=1
-  restore_path render_service "$RENDER_SERVICE_TARGET" || failed=1
-  restore_path render_layout_service "$RENDER_LAYOUT_SERVICE_TARGET" || failed=1
-  restore_path render_env "$RENDER_ENV_TARGET" || failed=1
-  restore_path config_schema "$CONFIG_SCHEMA_TARGET" || failed=1
-  restore_path public "$PUBLIC_TARGET" || failed=1
-  restore_path render "$RENDER_TARGET" || failed=1
-  restore_path api "$API_TARGET" || failed=1
-  restore_path env "$ENV_TARGET" || failed=1
-  restore_path nginx_site "$NGINX_SITE_TARGET" || failed=1
-  restore_path nginx_link "$NGINX_SITE_LINK" || failed=1
+  # 原来没有的产物（站点文件、软链接），restore_path 只删掉失败候选、不恢复任何文件。
+  for ((i = ${#ARTIFACTS[@]} - 1; i >= 0; i--)); do
+    IFS='|' read -r name staged target kind mode history <<<"${ARTIFACTS[i]}"
+    restore_path "$name" "$target" || failed=1
+  done
 
   systemctl daemon-reload || failed=1
 
-  # 首次部署原本没有站点文件、软链接时，restore_path 会删掉失败候选而不恢复任何文件。
   nginx -t -q || failed=1
   systemctl reload fbif-render || failed=1
-  if [[ -e "$RENDER_LAYOUT_SERVICE_TARGET" ]]; then
-    systemctl reload fbif-render-layout || failed=1
-  fi
+  systemctl reload fbif-render-layout || failed=1
   systemctl reload fbif-api || failed=1
   systemctl reload nginx || failed=1
-  wait_http_ok http://127.0.0.1:19096/healthz 20 || failed=1
-  if [[ -e "$RENDER_LAYOUT_SERVICE_TARGET" ]]; then
-    wait_http_ok http://127.0.0.1:19098/healthz 20 || failed=1
-  fi
-  wait_http_ok http://127.0.0.1:9001/api/health 20 || failed=1
+  wait_http_ok "$RENDER_HEALTH_URL" 20 || failed=1
+  wait_http_ok "$LAYOUT_RENDER_HEALTH_URL" 20 || failed=1
+  wait_http_ok "$API_HEALTH_URL" 20 || failed=1
 
   if [[ $failed -ne 0 ]]; then
     echo "deploy transaction: rollback incomplete; backup kept at $BACKUP_ROOT" >&2
@@ -392,14 +389,14 @@ install_file() {
   mv -f -- "$target.new.$DEPLOY_ID" "$target"
 }
 
-# install_nginx_site 装老域名的候选站点文件、确保 sites-enabled 里有指向它的软链接，再拿整份配置 nginx -t。
-# 软链接和站点文件一样先备份，回滚照原样恢复（原来没有就删掉）。不在这里 reload，等服务和静态文件都就绪。
-install_nginx_site() {
-  install_file nginx_site "$RELEASE_DIR/nginx/fbifmp-layout.foodtalks.cn.nginx" "$NGINX_SITE_TARGET" 0644
-  backup_file nginx_link "$NGINX_SITE_LINK"
-  touch "$(marker nginx_link.activated)"
-  ln -sfn -- "$NGINX_SITE_TARGET" "$NGINX_SITE_LINK"
-  nginx -t -q
+# install_link 和文件一样先备份软链接，回滚照原样恢复（原来没有就删掉）。
+install_link() {
+  local name=$1
+  local points_to=$2
+  local target=$3
+  backup_file "$name" "$target"
+  touch "$(marker "$name.activated")"
+  ln -sfn -- "$points_to" "$target"
 }
 
 swap_directory() {
@@ -434,35 +431,37 @@ activate_release() {
   trap 'on_activate_error 143' TERM
   activated=1
 
-  # 老域名的站点文件先进入事务并 nginx -t，但在服务和静态资源全部就绪前不 reload。
-  install_nginx_site
-
-  install_file api_service "$RELEASE_DIR/systemd/fbif-api.service" "$API_SERVICE_TARGET" 0644
-  install_file render_service "$RELEASE_DIR/systemd/fbif-render.service" "$RENDER_SERVICE_TARGET" 0644
-  install_file render_layout_service "$RELEASE_DIR/systemd/fbif-render-layout.service" "$RENDER_LAYOUT_SERVICE_TARGET" 0644
-  install_file render_env "$RELEASE_DIR/render.env" "$RENDER_ENV_TARGET" 0600
-  install_file config_schema "$RELEASE_DIR/config/env-schema.json" "$CONFIG_SCHEMA_TARGET" 0644
-  install_file api "$RELEASE_DIR/api/fbif-api" "$API_TARGET" 0755
-  install_file env "$RELEASE_DIR/api.env" "$ENV_TARGET" 0600
-  swap_directory render "$RELEASE_DIR/render" "$RENDER_TARGET"
-  swap_directory public "$RELEASE_DIR/public" "$PUBLIC_TARGET"
-  ln -snf "$PUBLIC_TARGET" /var/www/public
+  local row name staged target kind mode history unit
+  for row in "${ARTIFACTS[@]}"; do
+    IFS='|' read -r name staged target kind mode history <<<"$row"
+    case $kind in
+      file | unit) install_file "$name" "$RELEASE_DIR/$staged" "$target" "$mode" ;;
+      dir) swap_directory "$name" "$RELEASE_DIR/$staged" "$target" ;;
+      link)
+        install_link "$name" "$staged" "$target"
+        # 老域名的站点文件和软链接先进入事务并 nginx -t，但在服务和静态资源全部就绪前不 reload。
+        nginx -t -q
+        ;;
+    esac
+  done
 
   systemctl daemon-reload
-  [[ "$(systemctl show --property=FragmentPath --value fbif-api)" == "$API_SERVICE_TARGET" ]] ||
-    die "fbif-api is not using the versioned unit"
-  [[ "$(systemctl show --property=FragmentPath --value fbif-render)" == "$RENDER_SERVICE_TARGET" ]] ||
-    die "fbif-render is not using the versioned unit"
-  [[ "$(systemctl show --property=FragmentPath --value fbif-render-layout)" == "$RENDER_LAYOUT_SERVICE_TARGET" ]] ||
-    die "fbif-render-layout is not using the versioned unit"
+  for row in "${ARTIFACTS[@]}"; do
+    IFS='|' read -r name staged target kind mode history <<<"$row"
+    [[ $kind == unit ]] || continue
+    unit=${target##*/}
+    unit=${unit%.service}
+    [[ "$(systemctl show --property=FragmentPath --value "$unit")" == "$target" ]] ||
+      die "$unit is not using the versioned unit"
+  done
   require_hub_env fbif-render-layout "$HUB_RENDER_ENV"
   systemctl reload fbif-render
-  wait_runtime_config_ok http://127.0.0.1:19096/healthz config_schema_version
+  wait_runtime_config_ok "$RENDER_HEALTH_URL" config_schema_version
   systemctl enable fbif-render-layout >/dev/null
   systemctl reload fbif-render-layout
-  wait_runtime_config_ok http://127.0.0.1:19098/healthz config_schema_version
+  wait_runtime_config_ok "$LAYOUT_RENDER_HEALTH_URL" config_schema_version
   systemctl reload fbif-api
-  wait_runtime_config_ok http://127.0.0.1:9001/api/health config_schema_version
+  wait_runtime_config_ok "$API_HEALTH_URL" config_schema_version
   systemctl reload nginx
 
   trap - ERR HUP INT TERM
@@ -480,7 +479,7 @@ unpause_release() {
   # 从这里开始任务恢复和外部副作用可能发生；调用方必须先完成候选 release 验收，
   # 且此后不得自动 rollback 到旧二进制/旧 env。
   systemctl reload fbif-api
-  wait_runtime_config_ok http://127.0.0.1:9001/api/health config_schema_version
+  wait_runtime_config_ok "$API_HEALTH_URL" config_schema_version
 }
 
 finalize_release() {
@@ -506,22 +505,22 @@ finalize_release() {
       die "existing history entry does not match deploy id"
   else
     rm -rf -- "$history_pending"
-    install -d -m 0700 \
-      "$history_pending/api" \
-      "$history_pending/nginx" \
-      "$history_pending/config" \
-      "$history_pending/systemd"
+    local i row name staged target kind mode history dir dirs=() snapshot=()
+    for row in "${ARTIFACTS[@]}"; do
+      IFS='|' read -r name staged target kind mode history <<<"$row"
+      [[ $history != - ]] || continue
+      snapshot+=("$target" "$history_pending/$history")
+      [[ $history == */* ]] || continue
+      dir=$history_pending/${history%/*}
+      [[ " ${dirs[*]-} " == *" $dir "* ]] || dirs+=("$dir")
+    done
+    install -d -m 0700 "${dirs[@]}"
 
     # 只复制已验收的当前 live 产物。.env、publish.env 和任何其他
     # 明文密钥都不进历史目录。reflink 可用时使用 CoW，不可用时正常复制。
-    cp -a --reflink=auto -- "$PUBLIC_TARGET" "$history_pending/public"
-    cp -a --reflink=auto -- "$RENDER_TARGET" "$history_pending/render"
-    cp -a --reflink=auto -- "$API_TARGET" "$history_pending/api/fbif-api"
-    cp -a --reflink=auto -- "$NGINX_SITE_TARGET" "$history_pending/nginx/fbifmp-layout.foodtalks.cn.nginx"
-    cp -a --reflink=auto -- "$CONFIG_SCHEMA_TARGET" "$history_pending/config/env-schema.json"
-    cp -a --reflink=auto -- "$API_SERVICE_TARGET" "$history_pending/systemd/fbif-api.service"
-    cp -a --reflink=auto -- "$RENDER_SERVICE_TARGET" "$history_pending/systemd/fbif-render.service"
-    cp -a --reflink=auto -- "$RENDER_LAYOUT_SERVICE_TARGET" "$history_pending/systemd/fbif-render-layout.service"
+    for ((i = 0; i < ${#snapshot[@]}; i += 2)); do
+      cp -a --reflink=auto -- "${snapshot[i]}" "${snapshot[i + 1]}"
+    done
     printf 'deploy_id=%s\nfinalized_at=%s\n' "$DEPLOY_ID" "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" \
       > "$history_pending/release.meta"
 

@@ -1,0 +1,133 @@
+# 排版工具三个进程读的环境变量总表：一个变量在哪个文件里一行（同名在两个文件里就两行）。
+# env-schema.json 由它生成（npm run gen:env-schema）；五个 *.env.example、deploy.yml 生成 api.env / render.env 的 printf 和
+# 必需 Secret 清单、部署测试里的中台变量单子都由 tests/deploy-config.test.mjs 对着它查；那个测试还双向查代码：
+# 这里每个名字都有进程在读，进程读的每个名字都在这里。
+#
+# consumer  谁读：api（Go）、render（渲染服务 server.mjs）、layout（排版程序 layout-server.mjs），多个用逗号
+# source    写在哪：ci-api.env / ci-render.env（deploy.yml 每次部署生成，装成 /var/www/api/.env、/var/www/render-service.env）、
+#           publish.env（服务器上手工维护的 /var/www/api/publish.env）、
+#           hub（FBIF 中台下发：api 读 /etc/fbif-hub/env/layout.env，render、layout 读 /etc/fbif-hub/env/render.env；只许在中台文件里）、
+#           systemd-unit（单元里的 Environment=，或 systemd 和本机交接器给进程的）
+# required  yes 必须有值，部署前校验
+# default   部署写进去的值：ci-*.env 是 printf 写的，systemd-unit 是单元里写的；${NAME} 指 deploy/scripts/topology.sh
+#           或 deploy.yml 里同名的 Secret、变量。- 表示部署不写（手工文件、中台下发、由 systemd 给）。
+#
+# name                              consumer             source         required  default
+
+# deploy.yml 生成 api.env
+ENV                                 api                  ci-api.env     yes       production
+FBIF_CONFIG_SCHEMA_VERSION          api                  ci-api.env     yes       ${CONFIG_SCHEMA_VERSION}
+LIBREOFFICE_URL                     api                  ci-api.env     no        ${LIBREOFFICE_URL}
+LIBREOFFICE_TOKEN                   api                  ci-api.env     no        ${LIBREOFFICE_TOKEN}
+RULE_SUPER_ADMIN_OPEN_IDS           api                  ci-api.env     yes       ${RULE_SUPER_ADMIN_OPEN_IDS}
+AUTH_SESSION_SECRET                 api                  ci-api.env     yes       ${AUTH_SESSION_SECRET}
+AUTH_USERS_PATH                     api                  ci-api.env     yes       ${API_DIR}/data/auth-users.json
+SSO_HUB_URL                         api                  ci-api.env     yes       http://127.0.0.1:${HUB_PORT}/hub-auth/layout
+FEISHU_LOGIN_APP_ID                 api                  ci-api.env     yes       ${FEISHU_LOGIN_APP_ID}
+FEISHU_LOGIN_REDIRECT_URI           api                  ci-api.env     yes       ${PROGRAM_ORIGIN}/auth/feishu/fbif/qr-callback
+SITE_URL                            api                  ci-api.env     yes       ${SITE_URL}
+PUBLIC_DIR                          api                  ci-api.env     yes       ${PUBLIC_DIR}
+WECHAT_UPLOAD_ORIGIN                api                  ci-api.env     yes       ${PROGRAM_ORIGIN}
+RENDER_SERVICE_URL                  api                  ci-api.env     yes       http://127.0.0.1:${RENDER_PORT}
+DEPLOYMENT_WRITES_PAUSED            api                  ci-api.env     yes       1
+
+# 手工维护的 publish.env
+FOODTALKS_BASE_URL                  api                  publish.env    yes       -
+FOODTALKS_ORIGIN                    api                  publish.env    no        -
+FOODTALKS_FRONT_URL                 api                  publish.env    yes       -
+FOODTALKS_ADMIN_ARTICLE_URL         api                  publish.env    yes       -
+FOODTALKS_CATEGORY_IDS              api                  publish.env    yes       -
+FOODTALKS_REPOST_CATEGORY_IDS       api                  publish.env    no        -
+FOODTALKS_EXPECTED_TARGET           api                  publish.env    yes       -
+FOODTALKS_FEED_BASE_URL             api                  publish.env    no        -
+SITE_OWN_ACCOUNTS                   api                  publish.env    no        -
+WECHAT_UPLOAD_ENDPOINT              api                  publish.env    yes       -
+FEISHU_LOGIN_SCOPES                 api                  publish.env    no        -
+LAYOUT_RENDER_URL                   api                  publish.env    no        -
+LAYOUT_IMAGE_HOSTS                  api                  publish.env    no        -
+RULES_STORE_PATH                    api                  publish.env    no        -
+PUBLISH_JOBS_PATH                   api                  publish.env    no        -
+PUBLISH_DELIVERY_SETTINGS_PATH      api                  publish.env    no        -
+PUBLISH_REPOST_SOURCES_PATH         api                  publish.env    no        -
+FLASH_JOBS_PATH                     api                  publish.env    no        -
+PUBLISH_HTTP_REVIEW_ENABLED         api                  publish.env    no        -
+PUBLISH_HTTP_REVIEWER_OPEN_ID       api                  publish.env    no        -
+EXPENSIVE_API_TOKEN                 api                  publish.env    no        -
+TIKHUB_API_BASE_URL                 api                  publish.env    no        -
+JINA_OUTBOUND_PROXY                 api                  publish.env    no        -
+DISTRIBUTION_API_URL                api                  publish.env    yes       -
+HUB_BUNDLE_URL                      api                  publish.env    yes       -
+FEISHU_APP_ID                       api                  publish.env    yes       -
+FEISHU_NOTIFICATION_APPS_JSON       api                  publish.env    no        -
+FEISHU_REVIEW_CHAT_ID               api                  publish.env    yes       -
+PUBLISH_MONITOR_FEISHU_USER_ID      api                  publish.env    yes       -
+FEISHU_CALLBACK_MODE                api                  publish.env    yes       -
+FEISHU_VERIFICATION_TOKEN           api                  publish.env    no        -
+FEISHU_REVIEWER_OPEN_IDS            api                  publish.env    yes       -
+FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS  api                  publish.env    no        -
+MIMO_API_KEY                        api                  publish.env    no        -
+MIMO_BASE_URL                       api                  publish.env    no        -
+MIMO_PRO_MODEL                      api                  publish.env    no        -
+MIMO_FLASH_MODEL                    api                  publish.env    no        -
+
+# FBIF 中台下发：fbif-api 读 /etc/fbif-hub/env/layout.env；RENDER_TOKEN 两边都要，渲染服务读 /etc/fbif-hub/env/render.env
+PUBLISH_ADMIN_SERVICE_TOKEN         api                  hub            yes       -
+PUBLISH_SYNC_SERVICE_TOKEN          api                  hub            yes       -
+SSO_TOKEN_KEY                       api                  hub            yes       -
+SSO_HUB_KEY                         api                  hub            yes       -
+FEISHU_LOGIN_APP_SECRET             api                  hub            yes       -
+FEISHU_APP_SECRET                   api                  hub            yes       -
+RENDER_TOKEN                        api,render,layout    hub            yes       -
+FOODTALKS_TOKEN                     api                  hub            yes       -
+FOODTALKS_TEST_TOKEN                api                  hub            no        -
+DISTRIBUTION_API_TOKEN              api                  hub            yes       -
+HUB_KEY                             api                  hub            yes       -
+CLOUDCONVERT_API_KEY                api                  hub            no        -
+TIKHUB_API_KEY                      api                  hub            no        -
+CONTRIB_L_TOKEN                     api                  hub            no        -
+CONTRIB_WEBHOOK_SECRET              api                  hub            no        -
+CONTRIB_PROD_L_TOKEN                api                  hub            no        -
+CONTRIB_PROD_WEBHOOK_SECRET         api                  hub            no        -
+FOODTALKS_AUTO_OPS_CHAT_ID          api                  hub            no        -
+FLASH_ENABLED                       api                  hub            no        -
+FLASH_SPEC_DOC                      api                  hub            no        -
+FLASH_FOODTALKS_TARGET              api                  hub            no        -
+FLASH_AUTO_PUBLISH_TEST             api                  hub            no        -
+FLASH_AUTO_PUBLISH_PRODUCTION       api                  hub            no        -
+FLASH_AUTO_DAILY_LIMIT              api                  hub            no        -
+REPRINT_FOODTALKS_TARGET            api                  hub            no        -
+REPRINT_AUTO_PUBLISH_TEST           api                  hub            no        -
+REPRINT_AUTO_PUBLISH_PRODUCTION     api                  hub            no        -
+REPRINT_AUTO_DAILY_LIMIT            api                  hub            no        -
+REPRINT_AUTO_EDITOR_TEST            api                  hub            no        -
+REPRINT_AUTO_EDITOR_PRODUCTION      api                  hub            no        -
+# 后台循环多久跑一次（api/job_intervals.go；FBIF 中台总账本「定时任务和回调」）
+CMS_RECONCILE_PEAK_WINDOW           api                  hub            no        -
+CMS_RECONCILE_PEAK_SECONDS          api                  hub            no        -
+CMS_RECONCILE_QUIET_SECONDS         api                  hub            no        -
+AUTO_DISTRIBUTE_SECONDS             api                  hub            no        -
+DISTRIBUTION_FOLLOW_SECONDS         api                  hub            no        -
+EDIT_REPORT_CHECK_SECONDS           api                  hub            no        -
+PLATFORMS_FALLBACK_SECONDS          api                  hub            no        -
+MANUAL_LOOKUP_WINDOW                api                  hub            no        -
+MANUAL_LOOKUP_SECONDS               api                  hub            no        -
+FOODTALKS_SPOTCHECK_TIMES           api                  hub            no        -
+SSO_RECONCILE_SECONDS               api                  hub            no        -
+
+# deploy.yml 生成 render.env（fbif-render、fbif-render-layout 共用）
+FBIF_CONFIG_SCHEMA_VERSION          render,layout        ci-render.env  yes       ${CONFIG_SCHEMA_VERSION}
+NODE_ENV                            render,layout        ci-render.env  yes       production
+RENDER_PORT                         render               ci-render.env  yes       ${RENDER_PORT}
+PUBLIC_DIR                          render,layout        ci-render.env  yes       ${PUBLIC_DIR}
+RULES_API_ORIGIN                    render,layout        ci-render.env  yes       http://127.0.0.1:${API_PORT}
+ASSET_ORIGIN                        render,layout        ci-render.env  yes       ${PROGRAM_ORIGIN}
+RENDER_BUILD_SHA                    render,layout        ci-render.env  yes       ${GITHUB_SHA}
+
+# systemd 单元里写的，和 systemd、本机交接器（api/socket_activation.go、render-service/socket-activation.mjs）给进程的
+FBIF_CONFIG_SCHEMA_VERSION          api,render,layout    systemd-unit   yes       ${CONFIG_SCHEMA_VERSION}
+LAYOUT_PORT                         layout               systemd-unit   yes       ${LAYOUT_RENDER_PORT}
+LISTEN_PID                          api,render,layout    systemd-unit   no        -
+LISTEN_FDS                          api,render,layout    systemd-unit   no        -
+LISTEN_FDNAMES                      render,layout        systemd-unit   no        -
+FBIF_HANDOVER_READY                 api,render,layout    systemd-unit   no        -
+FBIF_HANDOVER_JOBS                  api,render,layout    systemd-unit   no        -

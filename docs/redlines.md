@@ -188,7 +188,9 @@ FBIF、WowFood 的字形靠复制时读 `css/wx-theme.css` 内联进去：读不
 
 - 26：`api/publish_foodtalks_credential_wait_test.go`（建稿、公开、下线、重新发布、更新到最新回 401 不转人工、换凭证后自己接着做且只做一次）、`api/publish_duplicate_guard_test.go`（近期同题进站前自动关 `TestStagingClosesRecentSiteDuplicate`、超 30 天或时间读不出照旧进审核 `TestStagingKeepsOlderSiteDuplicateForReview`）、`api/publish_auto_publish_test.go`、`api/publish_stage_retry_test.go`（搬图、排版服务暂时不可用自动重试 `TestPublishRenderUnavailableRetriesLater`、一天内补好的照常自动发、超 24 小时不自动发布、失败任务列表）、发卡失败后重排不自动发 `TestAutoPublishSkipsRestageBeforeCardSent`、同题两篇只公开一篇 `TestSameTitleJobsPublicizeOneAtATime`、`frontend/tests/admin-failed-jobs.test.tsx`；27/36：`tests/deploy-transaction.test.mjs`。
 
-- 30：`.github/workflows/p0-monitoring-contract.yml`。
+- 27：`tests/deploy-transaction-run.test.mjs`（试跑台走一遍上线、验收不符回滚、取消、回滚重试，考卷在 `tests/golden/deploy-transaction/`）、`tests/deploy-transaction.test.mjs`、`tests/deploy-config.test.mjs`、`tests/deploy-topology.test.mjs`。
+
+- 30：`.github/workflows/p0-monitoring-contract.yml`；部署摘旧看门狗、群播报（含 36）由 `tests/deploy-transaction-run.test.mjs` 的 `deploy-ok`、`monitoring-cleanup-then-rollback` 验。
 
 - 三系统边界 5（叫醒看门狗）：`api/publish_monitor_wake_test.go`（告警多一类少一类才叫、数量变了与启动不叫、5xx 退避 4 次后放弃、403 与别的 4xx 不重发、新变化顶掉重发、到点重算、写盘与凭证翻转触发、只在正式环境开、下一刻算得对）。
 
@@ -216,7 +218,7 @@ FBIF、WowFood 的字形靠复制时读 `css/wx-theme.css` 内联进去：读不
 
 - 45：`api/publish_edit_report_test.go`（规则已改好的手改不列 `TestEditReportSkipsEditsCurrentRulesAlreadyMake`、各类手改归类含局部加粗/改字配对后不算重排/超长稿、只列 3 篇以上、每周一次、重试与死信、空回执与先落盘、没拿到结果过去重期不盲发、中断恢复查次数、换周收尾、没设接收人与换应用、留 104 周且不裁正在写的、接口与没过完的周、按 open_id 私信带 uuid）、`frontend/tests/admin-delivery.test.tsx`（手改周报接收人单独保存）。
 
-- 46：`tests/layout-parity.test.mjs`（6 账号 × 5 输入与网页逐字一样）、`tests/layout-server.test.mjs`、`api/layout_*_test.go`（`TestLayoutNeverCreatesPublishJobs`、`TestLayoutAuthStaleDirectoryFailsClosed`、`TestLayoutKeysAndRenderTokenOpenOnlyTheirOwnRoutes`、`TestLayoutImageGateRejectsEveryUnsafeAddress`、`TestLayoutAPIDocIsGenerated`）、`tests/deploy-transaction.test.mjs`（排版程序单元装、验、回滚）。
+- 46：`tests/layout-parity.test.mjs`（6 账号 × 5 输入与网页逐字一样）、`tests/layout-server.test.mjs`、`api/layout_*_test.go`（`TestLayoutNeverCreatesPublishJobs`、`TestLayoutAuthStaleDirectoryFailsClosed`、`TestLayoutKeysAndRenderTokenOpenOnlyTheirOwnRoutes`、`TestLayoutImageGateRejectsEveryUnsafeAddress`、`TestLayoutAPIDocIsGenerated`）、`tests/deploy-transaction.test.mjs`、`tests/deploy-transaction-run.test.mjs`（排版程序单元装、验、回滚）。
 
 - 47：`tests/foodtalks-mp.test.mjs`（网站稿署名挪文末、网站文末换本号页脚、饼干序号图与标题 18px、图片缩进读本账号规则、贴公众号链接时小标题与网站同一套判定、「1」「02」章节号、公司库链接只留字、什么是系列不受影响）、`api/rule_foodtalks_mp_test.go`（账号与规则登记、页脚与序号图文件都在、前后端默认一致）、`api/foodtalks_news_import_test.go`（只认当前环境前台链接、网页与排版接口都走管理接口、读不到报错）；排版接口与网页逐字一样含本账号：`tests/layout-parity.test.mjs`。
 

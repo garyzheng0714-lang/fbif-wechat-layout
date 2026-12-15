@@ -4,9 +4,10 @@
 import fs from 'fs';
 import path from 'path';
 
-const BASE = `http://127.0.0.1:${Number(process.env.E2E_PORT || 19090)}`;
+import { BASE, E2E_DATA_DIR } from './e2e-env.mjs';
+
 // playwright.config.mjs 的 webServer 每次从空库起，用户库落在这里。
-const AUTH_USERS_PATH = path.resolve('test-results/e2e-data/auth-users.json');
+const AUTH_USERS_PATH = path.resolve(E2E_DATA_DIR, 'auth-users.json');
 
 export const RULE_ADMIN = { username: 'e2e-admin', name: 'E2E 管理员' };
 

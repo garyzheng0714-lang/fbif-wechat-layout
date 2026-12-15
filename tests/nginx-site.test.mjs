@@ -10,10 +10,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { readTopology } from '../deploy/scripts/env-manifest.mjs';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
-const NEW_HOME = 'https://work.fbif.com/layout';
-const GO = 'http://127.0.0.1:9001';
+const { SITE_URL: NEW_HOME, API_PORT, PUBLIC_DIR } = readTopology();
+const GO = `http://127.0.0.1:${API_PORT}`;
 
 const site = await readFile(join(repo, 'deploy', 'nginx', 'fbifmp-layout.foodtalks.cn.nginx'), 'utf8');
 // 去掉注释（这份文件的指令值里没有 #）
@@ -109,7 +110,7 @@ test('老域名不过登录的路径和 Go 的 programPathPrefixes 是同一张�
   assert.deepEqual(nginxProgram.filter(p => p.startsWith('/internal/')), ['/internal/auth/blocklist-changed']);
 });
 
-test('老域名只转给 Go 9001，冒充的 X-FBIF-User、X-Forwarded-Prefix 在 server 一级删掉，location 里不另设请求头', () => {
+test(`老域名只转给 Go ${API_PORT}，冒充的 X-FBIF-User、X-Forwarded-Prefix 在 server 一级删掉，location 里不另设请求头`, () => {
   assert.match(serverLevel, /^\s+proxy_set_header X-FBIF-User "";$/m);
   assert.match(serverLevel, /^\s+proxy_set_header X-Forwarded-Prefix "";$/m);
   for (const loc of locations) {
@@ -117,7 +118,7 @@ test('老域名只转给 Go 9001，冒充的 X-FBIF-User、X-Forwarded-Prefix �
     assert.doesNotMatch(loc.body, /proxy_set_header/, `${loc.pattern} 里不得另设 proxy_set_header`);
   }
   const proxies = [...directives.matchAll(/proxy_pass\s+(\S+);/g)].map(m => m[1]);
-  assert.ok(proxies.length >= 4 && proxies.every(target => target === GO), '只转给 Go 9001，不带路径');
+  assert.ok(proxies.length >= 4 && proxies.every(target => target === GO), `只转给 Go ${API_PORT}，不带路径`);
   assert.doesNotMatch(directives, /:9000\b|wechat-draft|oss-presign/, '公网不得再直通 9000 的旧程序');
 
   const proxied = locations.filter(l => /proxy_pass/.test(l.body)).map(l => `${l.modifier} ${l.pattern}`.trim());
@@ -127,16 +128,16 @@ test('老域名只转给 Go 9001，冒充的 X-FBIF-User、X-Forwarded-Prefix �
   // 人和程序都调的接口：没带程序钥匙的是人，去新地址
   for (const pattern of ['/api/publish/', '^/api/(oss-upload|doc-to-docx)$']) {
     const body = locations.find(l => l.pattern === pattern).body;
-    assert.match(body, /if \(\$layout_\w+_key = ""\) \{ return 308 https:\/\/work\.fbif\.com\/layout\$request_uri; \}\s+proxy_pass/);
+    assert.match(body, new RegExp(String.raw`if \(\$layout_\w+_key = ""\) \{ return 308 ${NEW_HOME.replace(/[.\/]/g, '\\$&')}\$request_uri; \}\s+proxy_pass`));
   }
   assert.match(directives, /map \$http_x_publish_sync_token\$http_x_publish_admin_token \$layout_publish_key/);
   assert.match(directives, /map \$http_authorization\$http_x_expensive_api_token \$layout_expensive_key/);
 
   // 其余全去新地址，路径照带
   const returns = [...httpsServer.matchAll(/return (\d+) (\S+);/g)].map(m => `${m[1]} ${m[2]}`);
-  assert.ok(returns.every(r => r === '308 https://work.fbif.com/layout$request_uri' || r === '308 https://work.fbif.com/layout/'), returns.join('\n'));
+  assert.ok(returns.every(r => r === `308 ${NEW_HOME}$request_uri` || r === `308 ${NEW_HOME}/`), returns.join('\n'));
   const fallback = locations.find(l => l.modifier === '' && l.pattern === '/').body;
-  assert.match(fallback, /root \/var\/www\/wechat-layout;/);
+  assert.ok(fallback.includes(`root ${PUBLIC_DIR};`));
   assert.match(fallback, /try_files \$uri @layout_moved;/, '没有这个文件的都是人用的路径');
 });
 
@@ -230,7 +231,7 @@ test('真跑 nginx：程序路径到 Go 且收不到冒充的头，人用的路�
     ['    include /etc/letsencrypt/options-ssl-nginx.conf;\n', ''],
     ['    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;\n', ''],
     [GO, `http://127.0.0.1:${app.address().port}`],
-    ['/var/www/wechat-layout', www],
+    [PUBLIC_DIR, www],
     ['/var/www/html', www],
   ]);
   const temp = name => join(dir, 'tmp', name);

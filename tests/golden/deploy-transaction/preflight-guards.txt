@@ -1,0 +1,227 @@
+== api.env 没以写暂停启动: preflight -> exit 1
+systemctl show --property=CanReload --value fbif-api
+systemctl is-active --quiet fbif-api.socket
+systemctl show --property=CanReload --value fbif-render
+systemctl is-active --quiet fbif-render.socket
+systemctl show --property=CanReload --value fbif-render-layout
+systemctl is-active --quiet fbif-render-layout.socket
+systemctl is-active --quiet fbif-api
+systemctl is-active --quiet fbif-render
+systemctl is-active --quiet nginx
+systemctl is-enabled --quiet fbif-api
+systemctl is-enabled --quiet fbif-render
+nginx -t -q
+nginx -t -q -c /var/www/.fbif-layout-releases/harness-0001/nginx/validate.conf
+systemd-analyze verify /var/www/.fbif-layout-releases/harness-0001/systemd/fbif-api.service /var/www/.fbif-layout-releases/harness-0001/systemd/fbif-render.service /var/www/.fbif-layout-releases/harness-0001/systemd/fbif-render-layout.service
+stat -c '%u %a' -- /etc/fbif-hub/env/layout.env
+systemctl show --property=EnvironmentFiles --value fbif-api
+stat -c '%u %a' -- /etc/fbif-hub/env/render.env
+systemctl show --property=EnvironmentFiles --value fbif-render
+python3 /var/www/.fbif-layout-releases/harness-0001/validate-env.py --overlay /etc/fbif-hub/env/layout.env /var/www/.fbif-layout-releases/harness-0001/config/env-schema.json api_managed /var/www/.fbif-layout-releases/harness-0001/api.env
+python3 /var/www/.fbif-layout-releases/harness-0001/validate-env.py --overlay /etc/fbif-hub/env/layout.env /var/www/.fbif-layout-releases/harness-0001/config/env-schema.json api_publish /var/www/api/publish.env
+python3 /var/www/.fbif-layout-releases/harness-0001/validate-env.py --overlay /etc/fbif-hub/env/render.env /var/www/.fbif-layout-releases/harness-0001/config/env-schema.json render /var/www/.fbif-layout-releases/harness-0001/render.env
+-- stdout
+env validation ok [api_managed]: 15 variables, overlay /etc/fbif-hub/env/layout.env: 38 variables
+env validation ok [api_publish]: 17 variables, overlay /etc/fbif-hub/env/layout.env: 38 variables
+env validation ok [render]: 7 variables, overlay /etc/fbif-hub/env/render.env: 1 variables
+-- stderr
+deploy transaction: staged API env must start with DEPLOYMENT_WRITES_PAUSED=1
+== api.env 不是 ENV=production: preflight -> exit 1
+systemctl show --property=CanReload --value fbif-api
+systemctl is-active --quiet fbif-api.socket
+systemctl show --property=CanReload --value fbif-render
+systemctl is-active --quiet fbif-render.socket
+systemctl show --property=CanReload --value fbif-render-layout
+systemctl is-active --quiet fbif-render-layout.socket
+systemctl is-active --quiet fbif-api
+systemctl is-active --quiet fbif-render
+systemctl is-active --quiet nginx
+systemctl is-enabled --quiet fbif-api
+systemctl is-enabled --quiet fbif-render
+nginx -t -q
+nginx -t -q -c /var/www/.fbif-layout-releases/harness-0001/nginx/validate.conf
+systemd-analyze verify /var/www/.fbif-layout-releases/harness-0001/systemd/fbif-api.service /var/www/.fbif-layout-releases/harness-0001/systemd/fbif-render.service /var/www/.fbif-layout-releases/harness-0001/systemd/fbif-render-layout.service
+stat -c '%u %a' -- /etc/fbif-hub/env/layout.env
+systemctl show --property=EnvironmentFiles --value fbif-api
+stat -c '%u %a' -- /etc/fbif-hub/env/render.env
+systemctl show --property=EnvironmentFiles --value fbif-render
+python3 /var/www/.fbif-layout-releases/harness-0001/validate-env.py --overlay /etc/fbif-hub/env/layout.env /var/www/.fbif-layout-releases/harness-0001/config/env-schema.json api_managed /var/www/.fbif-layout-releases/harness-0001/api.env
+python3 /var/www/.fbif-layout-releases/harness-0001/validate-env.py --overlay /etc/fbif-hub/env/layout.env /var/www/.fbif-layout-releases/harness-0001/config/env-schema.json api_publish /var/www/api/publish.env
+python3 /var/www/.fbif-layout-releases/harness-0001/validate-env.py --overlay /etc/fbif-hub/env/render.env /var/www/.fbif-layout-releases/harness-0001/config/env-schema.json render /var/www/.fbif-layout-releases/harness-0001/render.env
+-- stdout
+env validation ok [api_managed]: 15 variables, overlay /etc/fbif-hub/env/layout.env: 38 variables
+env validation ok [api_publish]: 17 variables, overlay /etc/fbif-hub/env/layout.env: 38 variables
+env validation ok [render]: 7 variables, overlay /etc/fbif-hub/env/render.env: 1 variables
+-- stderr
+deploy transaction: staged API env must declare ENV=production
+== 候选缺排版程序入口: preflight -> exit 1
+-- stderr
+deploy transaction: missing staged artifact: /var/www/.fbif-layout-releases/harness-0001/render/layout-server.mjs
+== 候选 API 不可执行: preflight -> exit 1
+-- stderr
+deploy transaction: staged API binary is not executable
+== 中台文件权限不是 600: preflight -> exit 1
+systemctl show --property=CanReload --value fbif-api
+systemctl is-active --quiet fbif-api.socket
+systemctl show --property=CanReload --value fbif-render
+systemctl is-active --quiet fbif-render.socket
+systemctl show --property=CanReload --value fbif-render-layout
+systemctl is-active --quiet fbif-render-layout.socket
+systemctl is-active --quiet fbif-api
+systemctl is-active --quiet fbif-render
+systemctl is-active --quiet nginx
+systemctl is-enabled --quiet fbif-api
+systemctl is-enabled --quiet fbif-render
+nginx -t -q
+nginx -t -q -c /var/www/.fbif-layout-releases/harness-0001/nginx/validate.conf
+systemd-analyze verify /var/www/.fbif-layout-releases/harness-0001/systemd/fbif-api.service /var/www/.fbif-layout-releases/harness-0001/systemd/fbif-render.service /var/www/.fbif-layout-releases/harness-0001/systemd/fbif-render-layout.service
+stat -c '%u %a' -- /etc/fbif-hub/env/layout.env
+-- stderr
+deploy transaction: 中台文件 /etc/fbif-hub/env/layout.env 必须归 root、权限 600（现在 uid 和权限是 0 644）；它由中台代理写，别手改，查 hub-agent
+== 中台文件缺: preflight -> exit 1
+systemctl show --property=CanReload --value fbif-api
+systemctl is-active --quiet fbif-api.socket
+systemctl show --property=CanReload --value fbif-render
+systemctl is-active --quiet fbif-render.socket
+systemctl show --property=CanReload --value fbif-render-layout
+systemctl is-active --quiet fbif-render-layout.socket
+systemctl is-active --quiet fbif-api
+systemctl is-active --quiet fbif-render
+systemctl is-active --quiet nginx
+systemctl is-enabled --quiet fbif-api
+systemctl is-enabled --quiet fbif-render
+nginx -t -q
+nginx -t -q -c /var/www/.fbif-layout-releases/harness-0001/nginx/validate.conf
+systemd-analyze verify /var/www/.fbif-layout-releases/harness-0001/systemd/fbif-api.service /var/www/.fbif-layout-releases/harness-0001/systemd/fbif-render.service /var/www/.fbif-layout-releases/harness-0001/systemd/fbif-render-layout.service
+stat -c '%u %a' -- /etc/fbif-hub/env/layout.env
+systemctl show --property=EnvironmentFiles --value fbif-api
+-- stderr
+deploy transaction: 缺中台文件 /etc/fbif-hub/env/render.env：它由 FBIF 中台的本机代理（hub-agent）写，先在中台给 fbif-render 配好变量、等代理写出来再部署
+== 两份中台文件 RENDER_TOKEN 不一致: preflight -> exit 1
+systemctl show --property=CanReload --value fbif-api
+systemctl is-active --quiet fbif-api.socket
+systemctl show --property=CanReload --value fbif-render
+systemctl is-active --quiet fbif-render.socket
+systemctl show --property=CanReload --value fbif-render-layout
+systemctl is-active --quiet fbif-render-layout.socket
+systemctl is-active --quiet fbif-api
+systemctl is-active --quiet fbif-render
+systemctl is-active --quiet nginx
+systemctl is-enabled --quiet fbif-api
+systemctl is-enabled --quiet fbif-render
+nginx -t -q
+nginx -t -q -c /var/www/.fbif-layout-releases/harness-0001/nginx/validate.conf
+systemd-analyze verify /var/www/.fbif-layout-releases/harness-0001/systemd/fbif-api.service /var/www/.fbif-layout-releases/harness-0001/systemd/fbif-render.service /var/www/.fbif-layout-releases/harness-0001/systemd/fbif-render-layout.service
+stat -c '%u %a' -- /etc/fbif-hub/env/layout.env
+systemctl show --property=EnvironmentFiles --value fbif-api
+stat -c '%u %a' -- /etc/fbif-hub/env/render.env
+systemctl show --property=EnvironmentFiles --value fbif-render
+-- stderr
+deploy transaction: 中台文件 /etc/fbif-hub/env/layout.env 与 /etc/fbif-hub/env/render.env 的 RENDER_TOKEN 不一致：API 调渲染服务会 401，先在中台对齐
+== publish.env 缺必填变量: preflight -> exit 1
+systemctl show --property=CanReload --value fbif-api
+systemctl is-active --quiet fbif-api.socket
+systemctl show --property=CanReload --value fbif-render
+systemctl is-active --quiet fbif-render.socket
+systemctl show --property=CanReload --value fbif-render-layout
+systemctl is-active --quiet fbif-render-layout.socket
+systemctl is-active --quiet fbif-api
+systemctl is-active --quiet fbif-render
+systemctl is-active --quiet nginx
+systemctl is-enabled --quiet fbif-api
+systemctl is-enabled --quiet fbif-render
+nginx -t -q
+nginx -t -q -c /var/www/.fbif-layout-releases/harness-0001/nginx/validate.conf
+systemd-analyze verify /var/www/.fbif-layout-releases/harness-0001/systemd/fbif-api.service /var/www/.fbif-layout-releases/harness-0001/systemd/fbif-render.service /var/www/.fbif-layout-releases/harness-0001/systemd/fbif-render-layout.service
+stat -c '%u %a' -- /etc/fbif-hub/env/layout.env
+systemctl show --property=EnvironmentFiles --value fbif-api
+stat -c '%u %a' -- /etc/fbif-hub/env/render.env
+systemctl show --property=EnvironmentFiles --value fbif-render
+python3 /var/www/.fbif-layout-releases/harness-0001/validate-env.py --overlay /etc/fbif-hub/env/layout.env /var/www/.fbif-layout-releases/harness-0001/config/env-schema.json api_managed /var/www/.fbif-layout-releases/harness-0001/api.env
+python3 /var/www/.fbif-layout-releases/harness-0001/validate-env.py --overlay /etc/fbif-hub/env/layout.env /var/www/.fbif-layout-releases/harness-0001/config/env-schema.json api_publish /var/www/api/publish.env
+-- stdout
+env validation ok [api_managed]: 15 variables, overlay /etc/fbif-hub/env/layout.env: 38 variables
+-- stderr
+env validation failed [api_publish]: missing or empty required variables: DISTRIBUTION_API_URL, FEISHU_APP_ID, FEISHU_CALLBACK_MODE, FEISHU_REVIEWER_OPEN_IDS, FEISHU_REVIEW_CHAT_ID, FOODTALKS_ADMIN_ARTICLE_URL, FOODTALKS_CATEGORY_IDS, FOODTALKS_EXPECTED_TARGET, FOODTALKS_FRONT_URL, HUB_BUNDLE_URL, PUBLISH_MONITOR_FEISHU_USER_ID, WECHAT_UPLOAD_ENDPOINT
+== 人用界面那段 nginx 没装: preflight -> exit 1
+systemctl show --property=CanReload --value fbif-api
+systemctl is-active --quiet fbif-api.socket
+systemctl show --property=CanReload --value fbif-render
+systemctl is-active --quiet fbif-render.socket
+systemctl show --property=CanReload --value fbif-render-layout
+systemctl is-active --quiet fbif-render-layout.socket
+systemctl is-active --quiet fbif-api
+systemctl is-active --quiet fbif-render
+systemctl is-active --quiet nginx
+systemctl is-enabled --quiet fbif-api
+systemctl is-enabled --quiet fbif-render
+nginx -t -q
+nginx -t -q -c /var/www/.fbif-layout-releases/harness-0001/nginx/validate.conf
+-- stderr
+deploy transaction: 缺 /etc/nginx/sites-available/work.fbif.com：人用的界面 https://work.fbif.com/layout/ 还没装。先在 FBIF-工作台 跑 deploy/site.sh，再部署
+== 登录入口片段不转 Host: preflight -> exit 1
+systemctl show --property=CanReload --value fbif-api
+systemctl is-active --quiet fbif-api.socket
+systemctl show --property=CanReload --value fbif-render
+systemctl is-active --quiet fbif-render.socket
+systemctl show --property=CanReload --value fbif-render-layout
+systemctl is-active --quiet fbif-render-layout.socket
+systemctl is-active --quiet fbif-api
+systemctl is-active --quiet fbif-render
+systemctl is-active --quiet nginx
+systemctl is-enabled --quiet fbif-api
+systemctl is-enabled --quiet fbif-render
+nginx -t -q
+nginx -t -q -c /var/www/.fbif-layout-releases/harness-0001/nginx/validate.conf
+-- stderr
+deploy transaction: /etc/nginx/snippets/fbif-login-gate.conf 没把 Host 和 X-Forwarded-Proto 转给排版工具，同事在工作台里传图会被当跨站拒掉。先在 FBIF-登录中心 装好登录入口片段，再部署
+== fbif-render-layout 还没接管端口: preflight -> exit 1
+systemctl show --property=CanReload --value fbif-api
+systemctl is-active --quiet fbif-api.socket
+systemctl show --property=CanReload --value fbif-render
+systemctl is-active --quiet fbif-render.socket
+systemctl show --property=CanReload --value fbif-render-layout   <- injected failure
+-- stderr
+deploy transaction: fbif-render-layout 还没有接管端口，未切换版本
+== fbif-api.socket 没起: preflight -> exit 1
+systemctl show --property=CanReload --value fbif-api
+systemctl is-active --quiet fbif-api.socket   <- injected failure
+-- stderr
+deploy transaction: fbif-api.socket 未就绪，未切换版本
+== 候选 nginx 站点文件 nginx -t 不过: preflight -> exit 1
+systemctl show --property=CanReload --value fbif-api
+systemctl is-active --quiet fbif-api.socket
+systemctl show --property=CanReload --value fbif-render
+systemctl is-active --quiet fbif-render.socket
+systemctl show --property=CanReload --value fbif-render-layout
+systemctl is-active --quiet fbif-render-layout.socket
+systemctl is-active --quiet fbif-api
+systemctl is-active --quiet fbif-render
+systemctl is-active --quiet nginx
+systemctl is-enabled --quiet fbif-api
+systemctl is-enabled --quiet fbif-render
+nginx -t -q
+nginx -t -q -c /var/www/.fbif-layout-releases/harness-0001/nginx/validate.conf   <- injected failure
+== /usr/bin/node 不在: preflight -> exit 1
+systemctl show --property=CanReload --value fbif-api
+systemctl is-active --quiet fbif-api.socket
+systemctl show --property=CanReload --value fbif-render
+systemctl is-active --quiet fbif-render.socket
+systemctl show --property=CanReload --value fbif-render-layout
+systemctl is-active --quiet fbif-render-layout.socket
+systemctl is-active --quiet fbif-api
+systemctl is-active --quiet fbif-render
+systemctl is-active --quiet nginx
+systemctl is-enabled --quiet fbif-api
+systemctl is-enabled --quiet fbif-render
+-- stderr
+deploy transaction: missing /usr/bin/node required by fbif-render.service
+== release 目录不在允许的位置: preflight -> exit 1
+-- stderr
+deploy transaction: unsafe or symlinked release dir
+== release 目录带 ..: preflight -> exit 1
+-- stderr
+deploy transaction: release dir contains parent traversal
+== 静态目录不是 /var/www/wechat-layout: preflight -> exit 1
+-- stderr
+deploy transaction: public target must be /var/www/wechat-layout and must not resolve through a symlink

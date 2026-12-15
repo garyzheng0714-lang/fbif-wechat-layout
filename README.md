@@ -217,8 +217,8 @@ FBIF 内容排版与发布工具，用于把 DOCX、Markdown、剪贴板正文�
 ├── deploy/
 │   ├── nginx/                       # 老域名的 nginx 站点文件（人用的界面那段在 FBIF-工作台）
 │   ├── systemd/                     # API / renderer 可版本化服务单元
-│   ├── config/                      # env-schema.json 与无密钥示例
-│   └── scripts/                     # 事务部署与 env schema 验证器
+│   ├── config/                      # env-manifest.txt 变量清单，由它生成的 env-schema.json 与无密钥示例
+│   └── scripts/                     # 事务部署、部署拓扑 topology.sh 与 env 验证器
 ├── tests/                          # 前端模块测试
 ├── DESIGN.md                       # 设计系统和交互约束
 ├── package.json
@@ -400,7 +400,7 @@ curl http://127.0.0.1:9000/api/health
 | `DISTRIBUTION_API_URL` / `DISTRIBUTION_API_TOKEN` | 自己的分发服务（内部工具服务器，经 SSH 通道在主力服务器本机访问）：平台限制从它读，头条号、百家号经它存草稿、发布 |
 | `HUB_BUNDLE_URL` / `HUB_KEY` | FBIF 中台（和本服务同在内部工具服务器的 One-Api 第二实例，本机 `127.0.0.1:3199`，One-Api `docs/hub/`）：外发账号从它的配置包读，MiMo 密钥从它的密钥端点取；钥匙授 `config.bundle.layout`、`config.secrets.layout` |
 
-FBIF 中台下发（2026-10-26 起）：`CLOUDCONVERT_API_KEY`、`FEISHU_LOGIN_APP_SECRET`、`PUBLISH_ADMIN_SERVICE_TOKEN`、`RENDER_TOKEN`、`DISTRIBUTION_API_TOKEN`、`FEISHU_APP_SECRET`、`FOODTALKS_TOKEN`、`HUB_KEY`、`PUBLISH_SYNC_SERVICE_TOKEN`、`TIKHUB_API_KEY` 这 10 个由中台本机代理写进 `/etc/fbif-hub/env/layout.env`，渲染服务的 `RENDER_TOKEN` 写进 `/etc/fbif-hub/env/render.env`（都是 root 0600）；systemd drop-in `zz-fbif-hub.conf` 让服务最后读它、同名为准。它们不写在 CI 和 `publish.env` 里；换值在内部工具服务器上 `hubctl put <编号>`，详见 FBIF-One-Api 的 `docs/hub/公共变量和密钥.md`。
+FBIF 中台下发（2026-10-26 起）：`deploy/config/env-manifest.txt` 里来源是 `hub` 的变量由中台本机代理写进 `/etc/fbif-hub/env/layout.env`，渲染服务的 `RENDER_TOKEN` 写进 `/etc/fbif-hub/env/render.env`（都是 root 0600）；systemd drop-in `zz-fbif-hub.conf` 让服务最后读它、同名为准。它们不写在 CI 和 `publish.env` 里；换值在内部工具服务器上 `hubctl put <编号>`，详见 FBIF-One-Api 的 `docs/hub/公共变量和密钥.md`。
 
 后台循环的间隔也由中台下发进同一个文件（2026-11-03 起），值来自总账本「定时任务和回调」，人在表里改「多久一次」，本机代理在重启时段（03:00–05:00）重启本服务后生效；没下发、看不懂都用默认，启动日志 `schedule:` 一行写现在按多少跑（`api/job_intervals.go`）：
 
@@ -416,9 +416,9 @@ FBIF 中台下发（2026-10-26 起）：`CLOUDCONVERT_API_KEY`、`FEISHU_LOGIN_A
 
 秒数在 60 到 2592000 之间。
 
-环境变量的完整机器可读合同在 `deploy/config/env-schema.json`，无密钥示例分别对应流水线 API env、服务器 `publish.env`、renderer env 和两份中台文件（`hub-layout.env.example`、`hub-render.env.example`）。部署会在改写 live 路径前确认中台文件在、归 root、权限 600、是服务最后读的那份，两边 `RENDER_TOKEN` 一致；校验时把中台文件叠在后面（同名以它为准）查必填空值和 schema 版本，未知键、重复键只查主文件；验证器只输出变量名，不输出值。
+环境变量只在 `deploy/config/env-manifest.txt` 登记，一行一个：谁读、放哪份文件、必填与否、默认值。`deploy/config/env-schema.json` 由它生成（`npm run gen:env-schema`）；无密钥示例（流水线 API env、服务器 `publish.env`、renderer env 和两份中台文件 `hub-layout.env.example`、`hub-render.env.example`）、deploy.yml 写的两份 env 和代码里实际读的变量都由 `tests/deploy-config.test.mjs` 对着它查。主机、地址、端口、线上路径和配置版本只在 `deploy/scripts/topology.sh`，systemd 单元、nginx 站点和 Go、渲染服务的默认值由 `tests/deploy-topology.test.mjs` 对着它查。部署会在改写 live 路径前确认中台文件在、归 root、权限 600、是服务最后读的那份，两边 `RENDER_TOKEN` 一致；校验时把中台文件叠在后面（同名以它为准）查必填空值和 schema 版本，未知键、重复键只查主文件；验证器只输出变量名，不输出值。
 
-部署工作流还会使用 `SERVER_SSH_KEY`、`SERVER_KNOWN_HOSTS`、`SERVER_HOST`、`SERVER_USER`、`DEPLOY_PATH`、`RULE_SUPER_ADMIN_OPEN_IDS` 等 GitHub Secrets。`SERVER_KNOWN_HOSTS` 必须通过可信渠道取得并人工核验服务器公钥，内容采用 OpenSSH `known_hosts` 格式；工作流不会再用 `ssh-keyscan` 临时信任首次看到的主机。生产 `/var/www/api/publish.env` 还必须显式设置 `FEISHU_CALLBACK_MODE=websocket`（如确需 Webhook 才改为 `webhook`）。网页规则后台不再使用共享密码；不要把飞书、发布服务令牌、LibreOffice、CloudConvert 或服务器密钥提交到仓库。
+部署工作流还会使用 `SERVER_SSH_KEY`、`SERVER_KNOWN_HOSTS`、`SERVER_HOST`、`SERVER_USER`、`DEPLOY_PATH`（必须等于 topology.sh 的 `PUBLIC_DIR`）、`RULE_SUPER_ADMIN_OPEN_IDS` 等 GitHub Secrets。`SERVER_KNOWN_HOSTS` 必须通过可信渠道取得并人工核验服务器公钥，内容采用 OpenSSH `known_hosts` 格式；工作流不会再用 `ssh-keyscan` 临时信任首次看到的主机。生产 `/var/www/api/publish.env` 还必须显式设置 `FEISHU_CALLBACK_MODE=websocket`（如确需 Webhook 才改为 `webhook`）。网页规则后台不再使用共享密码；不要把飞书、发布服务令牌、LibreOffice、CloudConvert 或服务器密钥提交到仓库。
 
 发布任务当前采用 JSON 文件 + 进程内互斥锁，部署约束是同一 `PUBLISH_JOBS_PATH` 只能由一个 API 进程写入；如扩为多实例，必须先迁移到带唯一约束和事务的共享数据库，不能让多个进程直接共写该文件。
 

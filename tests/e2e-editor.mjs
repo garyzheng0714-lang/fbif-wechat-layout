@@ -3,9 +3,10 @@
 // （frontend/src/editor/Preview.tsx 交给 editor-session.js 的 host.contentArea），页面没给它角色和名字。
 import { expect } from '@playwright/test';
 import JSZip from 'jszip';
+import { BASE } from './e2e-env.mjs';
 import { loginAs } from './e2e-login.mjs';
 
-export const BASE = `http://127.0.0.1:${Number(process.env.E2E_PORT || 19090)}`;
+export { BASE };
 export const E2E_USER = { username: 'e2e', name: 'E2E 测试账号' };
 
 // 复制键的字跟着复制结果变（editor-session.js setCopyFeedback）：按这些字认同一个键。

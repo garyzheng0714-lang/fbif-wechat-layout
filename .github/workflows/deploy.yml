@@ -33,14 +33,13 @@ jobs:
           go-version-file: api/go.mod
           cache-dependency-path: api/go.sum
 
-      - name: Set up Node
-        uses: actions/setup-node@v6
+      # 界面在 p0 的 ui 任务里打包一次（构建号已写进页面），考过的就是上线的这份。
+      - name: Download UI build
+        uses: actions/download-artifact@v4
         with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          name: ui-build
+          path: public
 
-      # 版本号先写好：打包界面时照它把构建号写进页面，开机不用再去问一次（frontend/scripts/kernel-graph.mjs）。
       - name: Generate deploy version file
         run: |
           cat > public/version.json <<EOF
@@ -50,11 +49,6 @@ jobs:
             "deployed_at": "$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
           }
           EOF
-
-      # 页面是 frontend/ 打包进 public/ 的（app.html、distribute.html、ui-assets/），打包产物不入库。
-      - name: Build UI
-        working-directory: frontend
-        run: npm ci && npm run build
 
       - name: Build API server
         run: |
@@ -75,10 +69,12 @@ jobs:
           FEISHU_LOGIN_APP_ID: ${{ secrets.FEISHU_LOGIN_APP_ID }}
         run: |
           set -Eeuo pipefail
+          # 主机、地址、端口、线上路径和配置版本只在这个文件。
+          # shellcheck source=deploy/scripts/topology.sh
+          . deploy/scripts/topology.sh
 
           # 所有必需配置必须在任何远端 live 写入前 fail loud。只打印变量名，绝不打印值。
-          # CLOUDCONVERT_API_KEY、FEISHU_LOGIN_APP_SECRET、PUBLISH_ADMIN_SERVICE_TOKEN、RENDER_TOKEN、SSO_TOKEN_KEY（飞书授权封存钥匙）、SSO_HUB_KEY（智能体停用名单）
-          # 由 FBIF 中台下发到服务器的 /etc/fbif-hub/env/layout.env、render.env，CI 不持有也不写；
+          # 中台下发的变量（deploy/config/env-manifest.txt 里 source 是 hub 的）CI 不持有也不写，
           # 事务脚本 preflight 时查中台文件。
           for required in SSH_KEY KNOWN_HOSTS HOST USER DEPLOY_PATH RULE_SUPER_ADMIN_OPEN_IDS AUTH_SESSION_SECRET FEISHU_LOGIN_APP_ID; do
             if [ -z "${!required:-}" ]; then
@@ -86,8 +82,8 @@ jobs:
               exit 1
             fi
           done
-          if [ "$DEPLOY_PATH" != "/var/www/wechat-layout" ]; then
-            echo "DEPLOY_PATH must be exactly /var/www/wechat-layout" >&2
+          if [ "$DEPLOY_PATH" != "$PUBLIC_DIR" ]; then
+            echo "DEPLOY_PATH must be exactly $PUBLIC_DIR" >&2
             exit 1
           fi
 
@@ -102,15 +98,15 @@ jobs:
           fi
           # GitHub-hosted Runner 到生产机的 SSH 偶发卡在握手/半开连接。所有 ssh/rsync
           # 统一 fail-fast，防止尚未激活的 staging 无限占住串行部署队列。
-          # 上海内部工具服务器的安全组只放行少数地址：先登杭州的中转账号 fbif-layout-jump（只能转到上海的登录口），
+          # 上海内部工具服务器的安全组只放行少数地址：先登杭州的中转账号（只能转到上海的登录口），
           # 两段用同一把钥匙；SERVER_KNOWN_HOSTS 里两台的主机公钥都有。
-          cat > ~/.ssh/config <<'EOF'
-          Host 121.40.214.5
-            User fbif-layout-jump
+          cat > ~/.ssh/config <<EOF
+          Host ${JUMP_HOST}
+            User ${JUMP_USER}
             IdentityFile ~/.ssh/deploy_key
             IdentitiesOnly yes
-          Host 101.133.154.40
-            ProxyJump 121.40.214.5
+          Host ${LAYOUT_HOST}
+            ProxyJump ${JUMP_HOST}
           Host *
             BatchMode yes
             ConnectTimeout 15
@@ -128,11 +124,7 @@ jobs:
           chmod 600 ~/.ssh/config
 
           DEPLOY_ID="${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          RELEASE_DIR="/var/www/.fbif-layout-releases/${DEPLOY_ID}"
-          # 老域名只留别的程序调的路径和公开的静态文件（deploy/nginx/fbifmp-layout.foodtalks.cn.nginx），其余 308 到人用的界面。
-          PROGRAM_ORIGIN="https://fbifmp-layout.foodtalks.cn"
-          # 人用的界面（FBIF-工作台 的 work.fbif.com 站点先问登录中心，去掉 /layout 转给 Go 9001）；Go 的 SITE_URL 就写它。
-          SITE_URL="https://work.fbif.com/layout"
+          RELEASE_DIR="${RELEASES_DIR}/${DEPLOY_ID}"
 
           remote_transaction() {
             local action=$1
@@ -161,13 +153,13 @@ jobs:
             trap - ERR HUP INT TERM
             if [ "$release_accepted" -eq 1 ]; then
               echo "Release already accepted; refusing automatic rollback after workers may have resumed." >&2
-              echo "Candidate and backup kept for forward recovery: /var/www/.fbif-layout-backups/${DEPLOY_ID}" >&2
+              echo "Candidate and backup kept for forward recovery: ${BACKUPS_DIR}/${DEPLOY_ID}" >&2
               exit "$rc"
             fi
             if [ "$transaction_started" -eq 1 ]; then
               echo "Deployment verification failed; restoring previous release" >&2
               if ! remote_transaction rollback; then
-                echo "ROLLBACK FAILED — inspect /var/www/.fbif-layout-backups/${DEPLOY_ID}" >&2
+                echo "ROLLBACK FAILED — inspect ${BACKUPS_DIR}/${DEPLOY_ID}" >&2
                 rollback_failed=1
               fi
             fi
@@ -185,6 +177,7 @@ jobs:
 
           # SSH / sudo / current-service preflight. Creating an isolated staging directory is
           # allowed here; no live static, binary, env, render or nginx path has been touched.
+          # shellcheck disable=SC2016 # 在远端展开
           remote_setup_command='uid=$(id -u); gid=$(id -g); sudo rm -rf -- "$1"; sudo install -d -m 755 -o "$uid" -g "$gid" "$1" "$1/public" "$1/api" "$1/render" "$1/nginx" "$1/config" "$1/systemd"'
           ssh -i ~/.ssh/deploy_key "${USER}@${HOST}" bash -s -- "$RELEASE_DIR" <<<"$remote_setup_command"
 
@@ -215,7 +208,7 @@ jobs:
 
           rsync -avz \
             -e "ssh -i ~/.ssh/deploy_key" \
-            deploy/config/ \
+            deploy/config/env-schema.json \
             "${USER}@${HOST}:${RELEASE_DIR}/config/"
 
           rsync -avz \
@@ -226,19 +219,41 @@ jobs:
           rsync -avz \
             -e "ssh -i ~/.ssh/deploy_key" \
             deploy/scripts/deploy-transaction.sh \
+            deploy/scripts/topology.sh \
             deploy/scripts/validate-env.py \
             "${USER}@${HOST}:${RELEASE_DIR}/"
 
           ssh -i ~/.ssh/deploy_key "${USER}@${HOST}" \
             "cd '$RELEASE_DIR/render' && npm ci --omit=dev --no-audit --no-fund"
 
-          # publish.env 是手工维护的独立 EnvironmentFile，不在这里覆盖。中台下发的变量（上面 4 个和
-          # publish.env 里原来的 6 个）只在中台文件里，systemd drop-in 让服务最后读它、同名为准。
-          ENV_CONTENT=$(printf 'ENV=production\nFBIF_CONFIG_SCHEMA_VERSION=1\nLIBREOFFICE_URL=%s\nLIBREOFFICE_TOKEN=%s\nRULE_SUPER_ADMIN_OPEN_IDS=%s\nAUTH_SESSION_SECRET=%s\nAUTH_USERS_PATH=/var/www/api/data/auth-users.json\nSSO_HUB_URL=http://127.0.0.1:3199/hub-auth/layout\nFEISHU_LOGIN_APP_ID=%s\nFEISHU_LOGIN_REDIRECT_URI=https://fbifmp-layout.foodtalks.cn/auth/feishu/fbif/qr-callback\nSITE_URL=%s\nPUBLIC_DIR=%s\nWECHAT_UPLOAD_ORIGIN=%s\nWECHAT_UPLOAD_ENDPOINT=http://127.0.0.1:9000/api/wechat-upload\nRENDER_SERVICE_URL=%s\nDEPLOYMENT_WRITES_PAUSED=1\n' "$LIBREOFFICE_URL" "$LIBREOFFICE_TOKEN" "$RULE_SUPER_ADMIN_OPEN_IDS" "$AUTH_SESSION_SECRET" "$FEISHU_LOGIN_APP_ID" "$SITE_URL" "${DEPLOY_PATH}" "https://fbifmp-layout.foodtalks.cn" "http://127.0.0.1:19096" | base64 -w 0)
+          # 两份 env 写哪些变量、值是什么以 deploy/config/env-manifest.txt 为准（tests/deploy-config.test.mjs 对着查）。
+          # publish.env 手工维护，不在这里覆盖；中台下发的变量只在中台文件里，systemd drop-in 让服务最后读它、同名为准。
+          ENV_CONTENT=$(printf '%s\n' \
+            "ENV=production" \
+            "FBIF_CONFIG_SCHEMA_VERSION=${CONFIG_SCHEMA_VERSION}" \
+            "LIBREOFFICE_URL=${LIBREOFFICE_URL}" \
+            "LIBREOFFICE_TOKEN=${LIBREOFFICE_TOKEN}" \
+            "RULE_SUPER_ADMIN_OPEN_IDS=${RULE_SUPER_ADMIN_OPEN_IDS}" \
+            "AUTH_SESSION_SECRET=${AUTH_SESSION_SECRET}" \
+            "AUTH_USERS_PATH=${API_DIR}/data/auth-users.json" \
+            "SSO_HUB_URL=http://127.0.0.1:${HUB_PORT}/hub-auth/layout" \
+            "FEISHU_LOGIN_APP_ID=${FEISHU_LOGIN_APP_ID}" \
+            "FEISHU_LOGIN_REDIRECT_URI=${PROGRAM_ORIGIN}/auth/feishu/fbif/qr-callback" \
+            "SITE_URL=${SITE_URL}" \
+            "PUBLIC_DIR=${PUBLIC_DIR}" \
+            "WECHAT_UPLOAD_ORIGIN=${PROGRAM_ORIGIN}" \
+            "RENDER_SERVICE_URL=http://127.0.0.1:${RENDER_PORT}" \
+            "DEPLOYMENT_WRITES_PAUSED=1" | base64 -w 0)
           printf -v env_stage_command 'umask 077; base64 -d > %q' "$RELEASE_DIR/api.env"
           printf '%s' "$ENV_CONTENT" | ssh -i ~/.ssh/deploy_key "${USER}@${HOST}" "$env_stage_command"
-          # 渲染服务的 RENDER_TOKEN 由中台下发到 /etc/fbif-hub/env/render.env，这里不写。
-          RENDER_ENV_CONTENT=$(printf 'FBIF_CONFIG_SCHEMA_VERSION=1\nNODE_ENV=production\nRENDER_PORT=19096\nPUBLIC_DIR=%s\nRULES_API_ORIGIN=http://127.0.0.1:9001\nASSET_ORIGIN=%s\nRENDER_BUILD_SHA=%s\n' "${DEPLOY_PATH}" "$PROGRAM_ORIGIN" "$GITHUB_SHA" | base64 -w 0)
+          RENDER_ENV_CONTENT=$(printf '%s\n' \
+            "FBIF_CONFIG_SCHEMA_VERSION=${CONFIG_SCHEMA_VERSION}" \
+            "NODE_ENV=production" \
+            "RENDER_PORT=${RENDER_PORT}" \
+            "PUBLIC_DIR=${PUBLIC_DIR}" \
+            "RULES_API_ORIGIN=http://127.0.0.1:${API_PORT}" \
+            "ASSET_ORIGIN=${PROGRAM_ORIGIN}" \
+            "RENDER_BUILD_SHA=${GITHUB_SHA}" | base64 -w 0)
           printf -v render_env_stage_command 'umask 077; base64 -d > %q' "$RELEASE_DIR/render.env"
           printf '%s' "$RENDER_ENV_CONTENT" | ssh -i ~/.ssh/deploy_key "${USER}@${HOST}" "$render_env_stage_command"
 
@@ -293,42 +308,20 @@ jobs:
             --header 'Content-Type: application/json' --data '{}' \
             "${PROGRAM_ORIGIN}/api/feishu/card-callback")
           [ "$feishu_status" = "404" ]
-          # 排版接口的说明书和 OpenAPI 不用钥匙：验收新版 Go 路由经老域名的 nginx 通到公网（排版程序 19098 的健康在事务里查过）。
+          # 排版接口的说明书和 OpenAPI 不用钥匙：验收新版 Go 路由经老域名的 nginx 通到公网（排版程序的健康在事务里查过）。
           layout_openapi_json=$(curl --silent --show-error --fail --retry 3 --retry-delay 1 --retry-all-errors \
             "${PROGRAM_ORIGIN}/api/layout/v1/openapi.json")
           echo "$layout_openapi_json" | jq -e '.openapi == "3.1.0" and (.paths | has("/api/layout/v1/render"))' >/dev/null
 
           # 管理员 readiness 要的服务令牌只在服务器的中台文件里：经 SSH 让事务脚本在本机读令牌、
-          # 调 127.0.0.1:9001，标准输出只有响应 JSON。
+          # 调本机 Go，标准输出只有响应 JSON。各项配置齐不齐 Go 已经并进 .ready（api/publish_readiness.go），
+          # 这里只加查 .ready 管不到的：Go 认的配置版本是不是这次部署的、写暂停还在、飞书回调走长连接。
           readiness_json=$(remote_transaction readiness)
-          echo "$readiness_json" | jq -e '
+          echo "$readiness_json" | jq -e --arg version "$CONFIG_SCHEMA_VERSION" '
             .ready == true and
-            .config_schema.expected == "1" and
-            .config_schema.actual == "1" and
-            .config_schema.matches == true and
+            .config_schema.expected == $version and
             .workers_paused == true and
-            .store_valid == true and
-            .generated_files.registry_present == true and
-            .generated_files.registry_hash_matches == true and
-            .generated_files.block_registry_present == true and
-            .generated_files.block_registry_hash_matches == true and
-            .service_auth.configured == true and
-            .image_upload.configured == true and
-            .http_review_enabled == false and
-            .foodtalks.configured == true and
-            .foodtalks.target_matches_expected == true and
-            .foodtalks.front_explicit == true and
-            .foodtalks.admin_explicit == true and
-            .foodtalks.categories_explicit == true and
-            .foodtalks.categories_valid == true and
-            .render.configured == true and
-            .feishu.notify_configured == true and
-            .feishu.monitor_notify_configured == true and
-            .feishu.callback_mode == "websocket" and
-            .feishu.callback_mode_explicit == true and
-            .feishu.callback_configured == true and
-            .feishu.reviewer_allowlist_configured == true and
-            .enrich_mode == "mimo"
+            .feishu.callback_mode == "websocket"
           ' >/dev/null
           echo "Publish target: $(echo "$readiness_json" | jq -r '.foodtalks.target')"
 
@@ -346,21 +339,7 @@ jobs:
             "${PROGRAM_ORIGIN}/api/health")
           echo "$unpaused_health" | jq -e '.status == "ok"' >/dev/null
           unpaused_readiness=$(remote_transaction readiness)
-          echo "$unpaused_readiness" | jq -e '
-            .ready == true and
-            .config_schema.matches == true and
-            .workers_paused == false and
-            .store_valid == true and
-            .generated_files.registry_present == true and
-            .generated_files.registry_hash_matches == true and
-            .generated_files.block_registry_present == true and
-            .generated_files.block_registry_hash_matches == true and
-            .service_auth.configured == true and
-            .http_review_enabled == false and
-            .feishu.monitor_notify_configured == true and
-            .feishu.reviewer_allowlist_configured == true and
-            .enrich_mode == "mimo"
-          ' >/dev/null
+          echo "$unpaused_readiness" | jq -e '.ready == true and .workers_paused == false' >/dev/null
 
           remote_transaction finalize
           release_accepted=0

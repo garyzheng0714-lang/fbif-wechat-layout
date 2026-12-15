@@ -1,0 +1,216 @@
+# 线上原来没有老域名站点文件和软链接时 activate 失败：回滚把两样都删掉
+== initial live
+nginx_site=-
+nginx_link=-
+api_service=old:fbif-api.service
+render_service=old:fbif-render.service
+render_layout_service=old:fbif-render-layout.service
+render_env=old:render.env
+config_schema=old:env-schema.json
+api=old:fbif-api
+env=old:api.env
+render=dir:old-render
+public=dir:old-public
+public_link=-> /var/www/wechat-layout
+== activate (inject: systemctl reload fbif-api x1) -> exit 1
+systemctl show --property=CanReload --value fbif-api
+systemctl is-active --quiet fbif-api.socket
+systemctl show --property=CanReload --value fbif-render
+systemctl is-active --quiet fbif-render.socket
+systemctl show --property=CanReload --value fbif-render-layout
+systemctl is-active --quiet fbif-render-layout.socket
+systemctl is-active --quiet fbif-api
+systemctl is-active --quiet fbif-render
+systemctl is-active --quiet nginx
+systemctl is-enabled --quiet fbif-api
+systemctl is-enabled --quiet fbif-render
+nginx -t -q
+nginx -t -q -c /var/www/.fbif-layout-releases/harness-0001/nginx/validate.conf
+systemd-analyze verify /var/www/.fbif-layout-releases/harness-0001/systemd/fbif-api.service /var/www/.fbif-layout-releases/harness-0001/systemd/fbif-render.service /var/www/.fbif-layout-releases/harness-0001/systemd/fbif-render-layout.service
+stat -c '%u %a' -- /etc/fbif-hub/env/layout.env
+systemctl show --property=EnvironmentFiles --value fbif-api
+stat -c '%u %a' -- /etc/fbif-hub/env/render.env
+systemctl show --property=EnvironmentFiles --value fbif-render
+python3 /var/www/.fbif-layout-releases/harness-0001/validate-env.py --overlay /etc/fbif-hub/env/layout.env /var/www/.fbif-layout-releases/harness-0001/config/env-schema.json api_managed /var/www/.fbif-layout-releases/harness-0001/api.env
+python3 /var/www/.fbif-layout-releases/harness-0001/validate-env.py --overlay /etc/fbif-hub/env/layout.env /var/www/.fbif-layout-releases/harness-0001/config/env-schema.json api_publish /var/www/api/publish.env
+python3 /var/www/.fbif-layout-releases/harness-0001/validate-env.py --overlay /etc/fbif-hub/env/render.env /var/www/.fbif-layout-releases/harness-0001/config/env-schema.json render /var/www/.fbif-layout-releases/harness-0001/render.env
+curl --silent --show-error --fail --max-time 3 http://127.0.0.1:9001/api/health
+curl --silent --show-error --fail --max-time 3 http://127.0.0.1:19096/healthz
+install -d -m 700 /var/www/.fbif-layout-backups/harness-0001
+touch /var/www/.fbif-layout-backups/harness-0001/nginx_site.activated
+install -D -m 0644 -- /var/www/.fbif-layout-releases/harness-0001/nginx/fbifmp-layout.foodtalks.cn.nginx /etc/nginx/sites-available/fbifmp-layout.foodtalks.cn.new.harness-0001
+mv -f -- /etc/nginx/sites-available/fbifmp-layout.foodtalks.cn.new.harness-0001 /etc/nginx/sites-available/fbifmp-layout.foodtalks.cn
+touch /var/www/.fbif-layout-backups/harness-0001/nginx_link.activated
+ln -sfn -- /etc/nginx/sites-available/fbifmp-layout.foodtalks.cn /etc/nginx/sites-enabled/fbifmp-layout.foodtalks.cn
+nginx -t -q
+    live: nginx_site=repo:deploy/nginx/fbifmp-layout.foodtalks.cn.nginx nginx_link=-> /etc/nginx/sites-available/fbifmp-layout.foodtalks.cn
+cp -a -- /etc/systemd/system/fbif-api.service /var/www/.fbif-layout-backups/harness-0001/api_service
+touch /var/www/.fbif-layout-backups/harness-0001/api_service.had
+touch /var/www/.fbif-layout-backups/harness-0001/api_service.activated
+install -D -m 0644 -- /var/www/.fbif-layout-releases/harness-0001/systemd/fbif-api.service /etc/systemd/system/fbif-api.service.new.harness-0001
+mv -f -- /etc/systemd/system/fbif-api.service.new.harness-0001 /etc/systemd/system/fbif-api.service
+cp -a -- /etc/systemd/system/fbif-render.service /var/www/.fbif-layout-backups/harness-0001/render_service
+touch /var/www/.fbif-layout-backups/harness-0001/render_service.had
+touch /var/www/.fbif-layout-backups/harness-0001/render_service.activated
+install -D -m 0644 -- /var/www/.fbif-layout-releases/harness-0001/systemd/fbif-render.service /etc/systemd/system/fbif-render.service.new.harness-0001
+mv -f -- /etc/systemd/system/fbif-render.service.new.harness-0001 /etc/systemd/system/fbif-render.service
+cp -a -- /etc/systemd/system/fbif-render-layout.service /var/www/.fbif-layout-backups/harness-0001/render_layout_service
+touch /var/www/.fbif-layout-backups/harness-0001/render_layout_service.had
+touch /var/www/.fbif-layout-backups/harness-0001/render_layout_service.activated
+install -D -m 0644 -- /var/www/.fbif-layout-releases/harness-0001/systemd/fbif-render-layout.service /etc/systemd/system/fbif-render-layout.service.new.harness-0001
+mv -f -- /etc/systemd/system/fbif-render-layout.service.new.harness-0001 /etc/systemd/system/fbif-render-layout.service
+cp -a -- /var/www/render-service.env /var/www/.fbif-layout-backups/harness-0001/render_env
+touch /var/www/.fbif-layout-backups/harness-0001/render_env.had
+touch /var/www/.fbif-layout-backups/harness-0001/render_env.activated
+install -D -m 0600 -- /var/www/.fbif-layout-releases/harness-0001/render.env /var/www/render-service.env.new.harness-0001
+mv -f -- /var/www/render-service.env.new.harness-0001 /var/www/render-service.env
+cp -a -- /etc/fbif-layout/env-schema.json /var/www/.fbif-layout-backups/harness-0001/config_schema
+touch /var/www/.fbif-layout-backups/harness-0001/config_schema.had
+touch /var/www/.fbif-layout-backups/harness-0001/config_schema.activated
+install -D -m 0644 -- /var/www/.fbif-layout-releases/harness-0001/config/env-schema.json /etc/fbif-layout/env-schema.json.new.harness-0001
+mv -f -- /etc/fbif-layout/env-schema.json.new.harness-0001 /etc/fbif-layout/env-schema.json
+cp -a -- /var/www/api/fbif-api /var/www/.fbif-layout-backups/harness-0001/api
+touch /var/www/.fbif-layout-backups/harness-0001/api.had
+touch /var/www/.fbif-layout-backups/harness-0001/api.activated
+install -D -m 0755 -- /var/www/.fbif-layout-releases/harness-0001/api/fbif-api /var/www/api/fbif-api.new.harness-0001
+mv -f -- /var/www/api/fbif-api.new.harness-0001 /var/www/api/fbif-api
+cp -a -- /var/www/api/.env /var/www/.fbif-layout-backups/harness-0001/env
+touch /var/www/.fbif-layout-backups/harness-0001/env.had
+touch /var/www/.fbif-layout-backups/harness-0001/env.activated
+install -D -m 0600 -- /var/www/.fbif-layout-releases/harness-0001/api.env /var/www/api/.env.new.harness-0001
+mv -f -- /var/www/api/.env.new.harness-0001 /var/www/api/.env
+touch /var/www/.fbif-layout-backups/harness-0001/render.had
+mv -- /var/www/render-service /var/www/.fbif-layout-backups/harness-0001/render
+touch /var/www/.fbif-layout-backups/harness-0001/render.activated
+mv -- /var/www/.fbif-layout-releases/harness-0001/render /var/www/render-service
+touch /var/www/.fbif-layout-backups/harness-0001/public.had
+mv -- /var/www/wechat-layout /var/www/.fbif-layout-backups/harness-0001/public
+touch /var/www/.fbif-layout-backups/harness-0001/public.activated
+mv -- /var/www/.fbif-layout-releases/harness-0001/public /var/www/wechat-layout
+systemctl daemon-reload
+    live: api_service=repo:deploy/systemd/fbif-api.service render_service=repo:deploy/systemd/fbif-render.service render_layout_service=repo:deploy/systemd/fbif-render-layout.service render_env=new:render.env config_schema=repo:deploy/config/env-schema.json api=new:fbif-api env=new:api.env render=dir:new-render public=dir:new-public
+systemctl show --property=FragmentPath --value fbif-api
+systemctl show --property=FragmentPath --value fbif-render
+systemctl show --property=FragmentPath --value fbif-render-layout
+stat -c '%u %a' -- /etc/fbif-hub/env/render.env
+systemctl show --property=EnvironmentFiles --value fbif-render-layout
+systemctl reload fbif-render
+curl --silent --show-error --fail --max-time 3 http://127.0.0.1:19096/healthz
+python3 -c '<code:dc80b257>' config_schema_version 1
+systemctl enable fbif-render-layout
+systemctl reload fbif-render-layout
+curl --silent --show-error --fail --max-time 3 http://127.0.0.1:19098/healthz
+python3 -c '<code:dc80b257>' config_schema_version 1
+systemctl reload fbif-api   <- injected failure
+rm -rf -- /var/www/wechat-layout.new.harness-0001
+rm -rf -- /var/www/wechat-layout
+cp -a -- /var/www/.fbif-layout-backups/harness-0001/public /var/www/wechat-layout
+rm -f -- /var/www/.fbif-layout-backups/harness-0001/public.activated /var/www/.fbif-layout-backups/harness-0001/public.had
+rm -rf -- /var/www/render-service.new.harness-0001
+rm -rf -- /var/www/render-service
+cp -a -- /var/www/.fbif-layout-backups/harness-0001/render /var/www/render-service
+rm -f -- /var/www/.fbif-layout-backups/harness-0001/render.activated /var/www/.fbif-layout-backups/harness-0001/render.had
+rm -rf -- /var/www/api/.env.new.harness-0001
+rm -rf -- /var/www/api/.env
+cp -a -- /var/www/.fbif-layout-backups/harness-0001/env /var/www/api/.env
+rm -f -- /var/www/.fbif-layout-backups/harness-0001/env.activated /var/www/.fbif-layout-backups/harness-0001/env.had
+rm -rf -- /var/www/api/fbif-api.new.harness-0001
+rm -rf -- /var/www/api/fbif-api
+cp -a -- /var/www/.fbif-layout-backups/harness-0001/api /var/www/api/fbif-api
+rm -f -- /var/www/.fbif-layout-backups/harness-0001/api.activated /var/www/.fbif-layout-backups/harness-0001/api.had
+rm -rf -- /etc/fbif-layout/env-schema.json.new.harness-0001
+rm -rf -- /etc/fbif-layout/env-schema.json
+cp -a -- /var/www/.fbif-layout-backups/harness-0001/config_schema /etc/fbif-layout/env-schema.json
+rm -f -- /var/www/.fbif-layout-backups/harness-0001/config_schema.activated /var/www/.fbif-layout-backups/harness-0001/config_schema.had
+rm -rf -- /var/www/render-service.env.new.harness-0001
+rm -rf -- /var/www/render-service.env
+cp -a -- /var/www/.fbif-layout-backups/harness-0001/render_env /var/www/render-service.env
+rm -f -- /var/www/.fbif-layout-backups/harness-0001/render_env.activated /var/www/.fbif-layout-backups/harness-0001/render_env.had
+rm -rf -- /etc/systemd/system/fbif-render-layout.service.new.harness-0001
+rm -rf -- /etc/systemd/system/fbif-render-layout.service
+cp -a -- /var/www/.fbif-layout-backups/harness-0001/render_layout_service /etc/systemd/system/fbif-render-layout.service
+rm -f -- /var/www/.fbif-layout-backups/harness-0001/render_layout_service.activated /var/www/.fbif-layout-backups/harness-0001/render_layout_service.had
+rm -rf -- /etc/systemd/system/fbif-render.service.new.harness-0001
+rm -rf -- /etc/systemd/system/fbif-render.service
+cp -a -- /var/www/.fbif-layout-backups/harness-0001/render_service /etc/systemd/system/fbif-render.service
+rm -f -- /var/www/.fbif-layout-backups/harness-0001/render_service.activated /var/www/.fbif-layout-backups/harness-0001/render_service.had
+rm -rf -- /etc/systemd/system/fbif-api.service.new.harness-0001
+rm -rf -- /etc/systemd/system/fbif-api.service
+cp -a -- /var/www/.fbif-layout-backups/harness-0001/api_service /etc/systemd/system/fbif-api.service
+rm -f -- /var/www/.fbif-layout-backups/harness-0001/api_service.activated /var/www/.fbif-layout-backups/harness-0001/api_service.had
+rm -rf -- /etc/nginx/sites-enabled/fbifmp-layout.foodtalks.cn.new.harness-0001
+rm -rf -- /etc/nginx/sites-enabled/fbifmp-layout.foodtalks.cn
+rm -f -- /var/www/.fbif-layout-backups/harness-0001/nginx_link.activated /var/www/.fbif-layout-backups/harness-0001/nginx_link.had
+rm -rf -- /etc/nginx/sites-available/fbifmp-layout.foodtalks.cn.new.harness-0001
+rm -rf -- /etc/nginx/sites-available/fbifmp-layout.foodtalks.cn
+rm -f -- /var/www/.fbif-layout-backups/harness-0001/nginx_site.activated /var/www/.fbif-layout-backups/harness-0001/nginx_site.had
+systemctl daemon-reload
+    live: nginx_site=- nginx_link=- api_service=old:fbif-api.service render_service=old:fbif-render.service render_layout_service=old:fbif-render-layout.service render_env=old:render.env config_schema=old:env-schema.json api=old:fbif-api env=old:api.env render=dir:old-render public=dir:old-public
+nginx -t -q
+systemctl reload fbif-render
+systemctl reload fbif-render-layout
+systemctl reload fbif-api
+systemctl reload nginx
+curl --silent --show-error --fail --max-time 3 http://127.0.0.1:19096/healthz
+curl --silent --show-error --fail --max-time 3 http://127.0.0.1:19098/healthz
+curl --silent --show-error --fail --max-time 3 http://127.0.0.1:9001/api/health
+rm -rf -- /var/www/.fbif-layout-backups/harness-0001
+-- stdout
+env validation ok [api_managed]: 15 variables, overlay /etc/fbif-hub/env/layout.env: 38 variables
+env validation ok [api_publish]: 17 variables, overlay /etc/fbif-hub/env/layout.env: 38 variables
+env validation ok [render]: 7 variables, overlay /etc/fbif-hub/env/render.env: 1 variables
+== tree
+/etc/  0755
+/etc/fbif-hub/  0755
+/etc/fbif-hub/env/  0755
+/etc/fbif-hub/env/layout.env  0600 hub:layout.env
+/etc/fbif-hub/env/render.env  0600 hub:render.env
+/etc/fbif-layout/  0755
+/etc/fbif-layout/env-schema.json  0644 old:env-schema.json
+/etc/nginx/  0755
+/etc/nginx/sites-available/  0755
+/etc/nginx/sites-available/work.fbif.com  0644 workbench-site
+/etc/nginx/sites-enabled/  0755
+/etc/nginx/snippets/  0755
+/etc/nginx/snippets/fbif-login-gate.conf  0644 login-gate
+/etc/systemd/  0755
+/etc/systemd/system/  0755
+/etc/systemd/system/fbif-api.service  0644 old:fbif-api.service
+/etc/systemd/system/fbif-render-layout.service  0644 old:fbif-render-layout.service
+/etc/systemd/system/fbif-render.service  0644 old:fbif-render.service
+/usr/  0755
+/usr/bin/  0755
+/usr/bin/node  0755 node
+/var/  0755
+/var/www/  0755
+/var/www/.fbif-layout-backups/  0755
+/var/www/.fbif-layout-releases/  0755
+/var/www/.fbif-layout-releases/harness-0001/  0755
+/var/www/.fbif-layout-releases/harness-0001/api/  0755
+/var/www/.fbif-layout-releases/harness-0001/api/fbif-api  0755 new:fbif-api
+/var/www/.fbif-layout-releases/harness-0001/api.env  0600 new:api.env
+/var/www/.fbif-layout-releases/harness-0001/config/  0755
+/var/www/.fbif-layout-releases/harness-0001/config/env-schema.json  0644 repo:deploy/config/env-schema.json
+/var/www/.fbif-layout-releases/harness-0001/deploy-transaction.sh  0755 repo:deploy/scripts/deploy-transaction.sh
+/var/www/.fbif-layout-releases/harness-0001/nginx/  0755
+/var/www/.fbif-layout-releases/harness-0001/nginx/fbifmp-layout.foodtalks.cn.nginx  0644 repo:deploy/nginx/fbifmp-layout.foodtalks.cn.nginx
+/var/www/.fbif-layout-releases/harness-0001/nginx/validate.conf  0644 "events {}\nhttp {\n    include /etc/nginx/mime.types;\n    include /var/www/.fbif-layout-releases/harness-0001/nginx/fbifmp-layout.foodtalks.cn.nginx;\n}\n"
+/var/www/.fbif-layout-releases/harness-0001/render.env  0600 new:render.env
+/var/www/.fbif-layout-releases/harness-0001/systemd/  0755
+/var/www/.fbif-layout-releases/harness-0001/systemd/fbif-api.service  0644 repo:deploy/systemd/fbif-api.service
+/var/www/.fbif-layout-releases/harness-0001/systemd/fbif-render-layout.service  0644 repo:deploy/systemd/fbif-render-layout.service
+/var/www/.fbif-layout-releases/harness-0001/systemd/fbif-render.service  0644 repo:deploy/systemd/fbif-render.service
+/var/www/.fbif-layout-releases/harness-0001/topology.sh  0644 repo:deploy/scripts/topology.sh
+/var/www/.fbif-layout-releases/harness-0001/validate-env.py  0755 repo:deploy/scripts/validate-env.py
+/var/www/api/  0755
+/var/www/api/.env  0600 old:api.env
+/var/www/api/fbif-api  0755 old:fbif-api
+/var/www/api/publish.env  0600 live:publish.env
+/var/www/public  -> /var/www/wechat-layout
+/var/www/render-service/  0755
+/var/www/render-service/STAMP  0644 "old-render\n"
+/var/www/render-service/index.html  0644 "<!-- old-render -->\n"
+/var/www/render-service.env  0600 old:render.env
+/var/www/wechat-layout/  0755
+/var/www/wechat-layout/STAMP  0644 "old-public\n"
+/var/www/wechat-layout/index.html  0644 "<!-- old-public -->\n"

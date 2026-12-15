@@ -13,7 +13,8 @@
     "test:e2e:baseline": "E2E_UPDATE_BASELINE=1 playwright test --update-snapshots",
     "gen:registry": "cd api && go run . -emit-registry > ../public/js/rule-packs/registry.js",
     "gen:blocks": "cd api && go run . -emit-blocks > ../public/js/blocks/block-registry.gen.js",
-    "gen:rule-defaults": "cd api && go run . -emit-rule-defaults > ../public/js/rule-defaults.gen.js"
+    "gen:rule-defaults": "cd api && go run . -emit-rule-defaults > ../public/js/rule-defaults.gen.js",
+    "gen:env-schema": "node deploy/scripts/env-manifest.mjs --write"
   },
   "license": "UNLICENSED",
   "private": true,

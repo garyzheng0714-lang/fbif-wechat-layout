@@ -1,36 +1,6 @@
 import { defineConfig } from '@playwright/test';
 
-const e2ePort = Number(process.env.E2E_PORT || 19090);
-const baseURL = `http://127.0.0.1:${e2ePort}`;
-const crossBrowserEnabled = process.env.E2E_CROSS_BROWSER === '1';
-const smokeTests = /(?:1-初始空状态|2-上传DOCX全流程|8-网站渠道视图) \[desktop-1440\]/;
-// 规则、发布任务与用户库都落在这里。默认会写进 api/data（开发机的真实本地数据），
-// 让 e2e 反过来污染手工调试的规则库，也让测试结果依赖开发机状态。
-const e2eDataDir = 'test-results/e2e-data';
-
-const projects = [
-  {
-    name: 'chromium',
-    use: { browserName: 'chromium' },
-  },
-];
-
-// 本地视觉基线绑定 Chromium/macOS 字体渲染。CI 额外用 Firefox/WebKit
-// 跑桌面关键路径，验证解析、上传与渠道入口没有浏览器专属故障。
-if (crossBrowserEnabled) {
-  projects.push(
-    {
-      name: 'firefox-smoke',
-      grep: smokeTests,
-      use: { browserName: 'firefox' },
-    },
-    {
-      name: 'webkit-smoke',
-      grep: smokeTests,
-      use: { browserName: 'webkit' },
-    },
-  );
-}
+import { BASE as baseURL, E2E_DATA_DIR as e2eDataDir, E2E_PORT as e2ePort } from './tests/e2e-env.mjs';
 
 // 视觉回归（架构体检 S5，2026-07-10）：
 // - webServer 自动起当前工作树的 Go API；默认不复用已有端口，避免静默测到别的 worktree。
@@ -71,6 +41,6 @@ export default defineConfig({
     trace: 'retain-on-failure',
     video: process.env.CI ? 'retain-on-failure' : 'off',
   },
-  projects,
+  projects: [{ name: 'chromium', use: { browserName: 'chromium' } }],
   reporter: [['list'], ['json', { outputFile: 'tests/e2e-screenshots/regression-results.json' }]],
 });

@@ -1,0 +1,81 @@
+# 没有进行中的事务时 rollback 什么都不做
+== initial live
+nginx_site=old:nginx-site
+nginx_link=-> /etc/nginx/sites-available/fbifmp-layout.foodtalks.cn
+api_service=old:fbif-api.service
+render_service=old:fbif-render.service
+render_layout_service=old:fbif-render-layout.service
+render_env=old:render.env
+config_schema=old:env-schema.json
+api=old:fbif-api
+env=old:api.env
+render=dir:old-render
+public=dir:old-public
+public_link=-> /var/www/wechat-layout
+== rollback -> exit 0
+== tree
+/etc/  0755
+/etc/fbif-hub/  0755
+/etc/fbif-hub/env/  0755
+/etc/fbif-hub/env/layout.env  0600 hub:layout.env
+/etc/fbif-hub/env/render.env  0600 hub:render.env
+/etc/fbif-layout/  0755
+/etc/fbif-layout/env-schema.json  0644 old:env-schema.json
+/etc/nginx/  0755
+/etc/nginx/sites-available/  0755
+/etc/nginx/sites-available/fbifmp-layout.foodtalks.cn  0644 old:nginx-site
+/etc/nginx/sites-available/work.fbif.com  0644 workbench-site
+/etc/nginx/sites-enabled/  0755
+/etc/nginx/sites-enabled/fbifmp-layout.foodtalks.cn  -> /etc/nginx/sites-available/fbifmp-layout.foodtalks.cn
+/etc/nginx/snippets/  0755
+/etc/nginx/snippets/fbif-login-gate.conf  0644 login-gate
+/etc/systemd/  0755
+/etc/systemd/system/  0755
+/etc/systemd/system/fbif-api.service  0644 old:fbif-api.service
+/etc/systemd/system/fbif-render-layout.service  0644 old:fbif-render-layout.service
+/etc/systemd/system/fbif-render.service  0644 old:fbif-render.service
+/usr/  0755
+/usr/bin/  0755
+/usr/bin/node  0755 node
+/var/  0755
+/var/www/  0755
+/var/www/.fbif-layout-releases/  0755
+/var/www/.fbif-layout-releases/harness-0001/  0755
+/var/www/.fbif-layout-releases/harness-0001/api/  0755
+/var/www/.fbif-layout-releases/harness-0001/api/fbif-api  0755 new:fbif-api
+/var/www/.fbif-layout-releases/harness-0001/api.env  0600 new:api.env
+/var/www/.fbif-layout-releases/harness-0001/config/  0755
+/var/www/.fbif-layout-releases/harness-0001/config/env-schema.json  0644 repo:deploy/config/env-schema.json
+/var/www/.fbif-layout-releases/harness-0001/deploy-transaction.sh  0755 repo:deploy/scripts/deploy-transaction.sh
+/var/www/.fbif-layout-releases/harness-0001/nginx/  0755
+/var/www/.fbif-layout-releases/harness-0001/nginx/fbifmp-layout.foodtalks.cn.nginx  0644 repo:deploy/nginx/fbifmp-layout.foodtalks.cn.nginx
+/var/www/.fbif-layout-releases/harness-0001/public/  0755
+/var/www/.fbif-layout-releases/harness-0001/public/STAMP  0644 "new-public\n"
+/var/www/.fbif-layout-releases/harness-0001/public/index.html  0644 "<!-- new-public -->\n"
+/var/www/.fbif-layout-releases/harness-0001/public/version.json  0644 "{\"commit\":\"harness-sha\",\"build\":\"harness-sha\"}\n"
+/var/www/.fbif-layout-releases/harness-0001/render/  0755
+/var/www/.fbif-layout-releases/harness-0001/render/STAMP  0644 "new-render\n"
+/var/www/.fbif-layout-releases/harness-0001/render/index.html  0644 "<!-- new-render -->\n"
+/var/www/.fbif-layout-releases/harness-0001/render/layout-server.mjs  0644 "// candidate layout-server.mjs\n"
+/var/www/.fbif-layout-releases/harness-0001/render/node_modules/  0755
+/var/www/.fbif-layout-releases/harness-0001/render/node_modules/.package-lock.json  0644 "{}\n"
+/var/www/.fbif-layout-releases/harness-0001/render/server.mjs  0644 "// candidate server.mjs\n"
+/var/www/.fbif-layout-releases/harness-0001/render.env  0600 new:render.env
+/var/www/.fbif-layout-releases/harness-0001/systemd/  0755
+/var/www/.fbif-layout-releases/harness-0001/systemd/fbif-api.service  0644 repo:deploy/systemd/fbif-api.service
+/var/www/.fbif-layout-releases/harness-0001/systemd/fbif-render-layout.service  0644 repo:deploy/systemd/fbif-render-layout.service
+/var/www/.fbif-layout-releases/harness-0001/systemd/fbif-render.service  0644 repo:deploy/systemd/fbif-render.service
+/var/www/.fbif-layout-releases/harness-0001/topology.sh  0644 repo:deploy/scripts/topology.sh
+/var/www/.fbif-layout-releases/harness-0001/validate-env.py  0755 repo:deploy/scripts/validate-env.py
+/var/www/api/  0755
+/var/www/api/.env  0600 old:api.env
+/var/www/api/fbif-api  0755 old:fbif-api
+/var/www/api/publish.env  0600 live:publish.env
+/var/www/public  -> /var/www/wechat-layout
+/var/www/render-service/  0755
+/var/www/render-service/STAMP  0644 "old-render\n"
+/var/www/render-service/index.html  0644 "<!-- old-render -->\n"
+/var/www/render-service.env  0600 old:render.env
+/var/www/wechat-layout/  0755
+/var/www/wechat-layout/STAMP  0644 "old-public\n"
+/var/www/wechat-layout/index.html  0644 "<!-- old-public -->\n"

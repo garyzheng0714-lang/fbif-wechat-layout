@@ -3,9 +3,12 @@
 
 Only variable names are ever printed; values may contain production secrets.
 
+schema 由 deploy/config/env-manifest.txt 生成（deploy/scripts/env-manifest.mjs）。
+
 叠加文件（--overlay，可重复）：服务在主文件之后还读的文件，比如 FBIF 中台下发的
 /etc/fbif-hub/env/layout.env。语义和 systemd 一样，后读的同名为准：必填和 schema 版本按
 「主文件 + 叠加文件」合并后的值查；未知变量、重复变量只查主文件（叠加文件里有别组的变量是正常的）。
+overlay_variables 是只许写在叠加文件里的变量（中台下发的），出现在主文件里就失败。
 叠加文件不存在直接失败，不静默跳过。
 """
 
@@ -75,11 +78,17 @@ def validate(
     if not isinstance(group, dict) or not isinstance(group.get("variables"), dict):
         fail(f"unknown schema group: {group_name}")
     variables = group["variables"]
+    overlay_only = group.get("overlay_variables", {})
+    if not isinstance(overlay_only, dict):
+        fail(f"invalid overlay_variables in schema group: {group_name}")
+    misplaced = sorted(set(values) & set(overlay_only))
+    if misplaced:
+        fail("variables only allowed in overlay files: " + ", ".join(misplaced))
     unknown = sorted(set(values) - set(variables))
     if unknown and not group.get("allow_unknown", False):
         fail("unknown variables: " + ", ".join(unknown))
     missing = sorted(
-        key for key, contract in variables.items()
+        key for key, contract in {**variables, **overlay_only}.items()
         if isinstance(contract, dict) and contract.get("required") and not effective.get(key, "")
     )
     if missing:
