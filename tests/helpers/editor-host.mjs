@@ -458,15 +458,9 @@ export async function makeDocx(name, text, { image = false } = {}) {
   return new File([bytes], name, { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
 }
 
-// 引擎每一步都往控制台打排版日志；测试只看结果，用 test.before(muteConsole) 关掉。
-const consoleMethods = ['log', 'info', 'warn', 'error'];
-const savedConsole = Object.fromEntries(consoleMethods.map(name => [name, console[name]]));
-export function muteConsole() {
-  for (const name of consoleMethods) console[name] = () => {};
-}
-export function restoreConsole() {
-  Object.assign(console, savedConsole);
-}
+// 引擎每一步都往控制台打排版日志，测试结束后后台的活（更多文章拼图上传等）还会接着打。
+// 一载入就关掉整个进程的控制台、不再打开：测试只看结果，标准输出留给测试运行器（见 tools/check-js-quality.mjs）。
+for (const name of ['log', 'info', 'warn', 'error']) console[name] = () => {};
 
 // 每个测试开头调一次：清掉存储、网络路由、剪贴板、图片和规则相关的全局。
 export function resetWorld() {

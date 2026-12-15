@@ -9,7 +9,6 @@ const SAMPLE = '“这是啥？”\n\n“马冬莓。”\n\n……行了，别�
 const STICKER_HTML = '<p>“这是啥？”<br><br>“马冬莓。”<br><br>……行了，别问了。<br><br>大九酿造展位：3C馆 K30（3楼，「马冬莓」等你！）</p>';
 const fbif = await loadTemplate('fbif');
 const sticker = await loadTemplate('sticker');
-const quiet = console.log;
 
 // 粘贴不等排完就返回；等这篇上屏（article-session-activated），别按固定毫秒猜，机器忙时会没排完就往下查。
 async function pasteArticle(editor) {
@@ -26,9 +25,6 @@ async function copy(editor) {
   assert.equal(clipboard.writes.length, before + 1);
   return clipboard.writes.at(-1);
 }
-
-test.before(() => { console.log = () => {}; });
-test.after(() => { console.log = quiet; });
 
 test('切到贴图：按缓存原文重排成一个 <p>，复制原样写它；切回文章与原来逐字一样', async () => {
   const page = openEditor(fbif);

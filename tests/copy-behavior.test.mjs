@@ -8,14 +8,12 @@ import { normalizeWechatRichHtml } from '../public/js/wechat-normalize.js';
 import { sitePath } from '../public/js/site-base.js';
 import {
   openEditor, fakeTemplate, loadTemplate, network, clipboard, images, deferred, settle, waitFor,
-  muteConsole, restoreConsole, resetWorld, PASTE_TAIL,
+  resetWorld, PASTE_TAIL,
 } from './helpers/editor-host.mjs';
 import { loadCards, saveCards } from '../public/js/more-articles.js';
 
 // 复制的行为在真引擎上跑（tests/helpers/editor-host.mjs）：网络、剪贴板、图片解码可控，
 // 断言只看编辑器拿到的界面状态（copy.tone / copy.label / error）、剪贴板里写了什么、api 的返回值。
-test.before(muteConsole);
-test.after(restoreConsole);
 test.beforeEach(resetWorld);
 
 const IMG = 'data:image/png;base64,QUFBQQ==';

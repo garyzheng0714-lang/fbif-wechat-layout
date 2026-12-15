@@ -59,7 +59,7 @@ test('public/ 不写以 / 开头的站内地址（根上和 /layout/ 下都要�
 test('没有 <base> 时按在根上算（不经 Go 的静态页、Node 里的排版服务）', () => {
   const run = (setup) => execFileSync(process.execPath, ['--input-type=module', '-e', `${setup}
     const m = await import(${JSON.stringify(path.join(publicDir, 'js/site-base.js'))});
-    console.log(JSON.stringify([m.BASE, m.siteURL('/assets/a.png'), m.sitePath('/api/doc-cache/x')]));`], { encoding: 'utf8' }).trim();
+    process.stdout.write(JSON.stringify([m.BASE, m.siteURL('/assets/a.png'), m.sitePath('/api/doc-cache/x')]));`], { encoding: 'utf8' }).trim();
   assert.equal(run(''), JSON.stringify(['/', '/assets/a.png', '/api/doc-cache/x']));
   for (const bad of ['https://evil.example/', 'layout/', '/layout', '']) {
     const setup = `globalThis.document = { querySelector: () => ({ getAttribute: () => ${JSON.stringify(bad)} }) };`;

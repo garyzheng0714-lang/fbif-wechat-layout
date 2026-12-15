@@ -133,18 +133,13 @@ test('粘贴那条路的 submit：文字当正文排、不带上次粘贴记下�
 
 test('上传走引擎同一个入口：交来的 Markdown 经 uploadFiles 排进编辑器，和人自己上传一样', async () => {
   const host = await import('./helpers/editor-host.mjs');
-  host.muteConsole();
   host.resetWorld();
-  try {
-    const editor = host.openEditor(host.fakeTemplate());
-    const md = page(`https://x.test/mp/fbif?agent=${ID}`, {
-      [`/api/agent/results/${ID}`]: json(200, { kind: 'markdown', text: '茶的故事正文', file_name: '茶的故事.md' }),
-    });
-    assert.equal(await md.run({ uploadFile: file => editor.api.uploadFiles([file]) }), 'imported');
-    await host.waitFor(() => editor.events.some(event => event.name === 'fbif:article-session-activated'), { message: '交来的稿没上屏' });
-    assert.match(editor.previewText(), /茶的故事正文/);
-    assert.equal(editor.state().error, '');
-  } finally {
-    host.restoreConsole();
-  }
+  const editor = host.openEditor(host.fakeTemplate());
+  const md = page(`https://x.test/mp/fbif?agent=${ID}`, {
+    [`/api/agent/results/${ID}`]: json(200, { kind: 'markdown', text: '茶的故事正文', file_name: '茶的故事.md' }),
+  });
+  assert.equal(await md.run({ uploadFile: file => editor.api.uploadFiles([file]) }), 'imported');
+  await host.waitFor(() => editor.events.some(event => event.name === 'fbif:article-session-activated'), { message: '交来的稿没上屏' });
+  assert.match(editor.previewText(), /茶的故事正文/);
+  assert.equal(editor.state().error, '');
 });

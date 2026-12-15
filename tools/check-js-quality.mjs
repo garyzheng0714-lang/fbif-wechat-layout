@@ -43,6 +43,23 @@ if (syntaxErrors.length) {
   process.exit(1);
 }
 
+// node:test 的测试文件不往标准输出打字：子进程的标准输出夹在测试结果中间、第三个字节是汉字时，
+// Node 22 的测试运行器把它当结果去解，整个文件报 Unable to deserialize（2026-12-15 发版被拦）。
+// 要留话用 t.diagnostic；editor-host.mjs 一载入就关掉控制台，不再恢复。
+const stdoutWrite = /\bconsole\.(?:log|info)\s*\(|\bconsole\.(?:log|info)\s*=(?!\s*\(\)\s*=>\s*\{\s*\})|Object\.assign\(\s*console\b/;
+const stdoutWrites = [];
+for (const filename of [...syntaxFiles].sort()) {
+  const rel = path.relative(root, filename);
+  if (!/^tests\/(?:helpers\/.+|[^/]+\.test)\.mjs$/.test(rel)) continue;
+  readFileSync(filename, 'utf8').split('\n').forEach((line, index) => {
+    if (stdoutWrite.test(line)) stdoutWrites.push(`${rel}:${index + 1}: ${line.trim()}`);
+  });
+}
+if (stdoutWrites.length) {
+  process.stderr.write(`测试文件别往标准输出打字（改用 t.diagnostic）：\n${stdoutWrites.join('\n')}\n`);
+  process.exit(1);
+}
+
 function resolveImport(from, specifier) {
   if (!specifier.startsWith('.')) return '';
   const raw = path.resolve(path.dirname(from), specifier);

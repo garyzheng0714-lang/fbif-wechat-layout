@@ -128,37 +128,32 @@ test('engine.js: 本篇隐藏底部区域时不得 fallback 到旧 footer.html',
 test('engine.js: 更多文章刷新必须沿用当前文章的底部可见性状态', async () => {
   // WHY：编辑更多文章只是更新卡片，不能偷偷恢复用户已经隐藏的底部区域。
   const host = await import('./helpers/editor-host.mjs');
-  host.muteConsole();
   host.resetWorld();
-  try {
-    const articleMeta = { author: '本篇作者' };
-    const template = host.fakeTemplate({
-      render: (kind, payload) => ({
-        lines: ['<section class="wx-p">正文</section>'],
-        imgN: 0,
-        headingN: 0,
-        title: payload.title || '',
-        articleMeta,
-      }),
-    });
-    const editor = await host.openEditor(template);
-    assert.equal(await editor.api.handleBlocks({ title: '本篇', lines: [] }), true);
-    await host.waitFor(() => editor.events.some(event => event.name === 'fbif:article-session-activated'), { message: '文章没上屏' });
+  const articleMeta = { author: '本篇作者' };
+  const template = host.fakeTemplate({
+    render: (kind, payload) => ({
+      lines: ['<section class="wx-p">正文</section>'],
+      imgN: 0,
+      headingN: 0,
+      title: payload.title || '',
+      articleMeta,
+    }),
+  });
+  const editor = await host.openEditor(template);
+  assert.equal(await editor.api.handleBlocks({ title: '本篇', lines: [] }), true);
+  await host.waitFor(() => editor.events.some(event => event.name === 'fbif:article-session-activated'), { message: '文章没上屏' });
 
-    const hidden = { blocks: { more_info: 'hide' } };
-    await editor.api.setFooterVisibilityOverride(hidden);
-    template.footerCalls.length = 0;
-    assert.equal(await editor.api.updateMoreArticles([]), true);
+  const hidden = { blocks: { more_info: 'hide' } };
+  await editor.api.setFooterVisibilityOverride(hidden);
+  template.footerCalls.length = 0;
+  assert.equal(await editor.api.updateMoreArticles([]), true);
 
-    assert.ok(template.footerCalls.length > 0, '刷新更多文章应重新取本篇底部');
-    const call = template.footerCalls.at(-1);
-    assert.deepEqual(call.footerVisibilityOverride, hidden, '刷新更多文章应带本篇 footerVisibilityOverride');
-    assert.deepEqual(call.articleMeta, articleMeta, '刷新更多文章应带本篇 articleMeta');
-    assert.ok(Object.prototype.hasOwnProperty.call(call, 'bottomBlocksOverride'), '刷新更多文章应带本篇 bottomBlocksOverride');
-    assert.deepEqual(call.bottomBlocksOverride, editor.api.getArticleSession().bottomBlocksOverride);
-  } finally {
-    host.restoreConsole();
-  }
+  assert.ok(template.footerCalls.length > 0, '刷新更多文章应重新取本篇底部');
+  const call = template.footerCalls.at(-1);
+  assert.deepEqual(call.footerVisibilityOverride, hidden, '刷新更多文章应带本篇 footerVisibilityOverride');
+  assert.deepEqual(call.articleMeta, articleMeta, '刷新更多文章应带本篇 articleMeta');
+  assert.ok(Object.prototype.hasOwnProperty.call(call, 'bottomBlocksOverride'), '刷新更多文章应带本篇 bottomBlocksOverride');
+  assert.deepEqual(call.bottomBlocksOverride, editor.api.getArticleSession().bottomBlocksOverride);
 });
 
 test('engine.js: 读取本地底部覆盖时必须迁移旧结构覆盖', async () => {

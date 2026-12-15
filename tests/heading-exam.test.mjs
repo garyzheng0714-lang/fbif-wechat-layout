@@ -140,7 +140,7 @@ test('标题考卷：每篇都有答案', async () => {
   }
 });
 
-test.after(() => {
+test.after((t) => {
   const clean = results.filter(r => r.gap === 0).length;
-  console.log(`标题考卷：${results.length} 篇里 ${clean} 篇网站上的小标题和答案完全一样`);
+  t.diagnostic(`标题考卷：${results.length} 篇里 ${clean} 篇网站上的小标题和答案完全一样`);
 });

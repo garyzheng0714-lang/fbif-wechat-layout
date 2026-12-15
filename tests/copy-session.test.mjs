@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import {
   openEditor, fakeTemplate, network, clipboard, images, deferred, settle, flush, waitFor,
-  makeDocx, muteConsole, restoreConsole, resetWorld, loadModule,
+  makeDocx, resetWorld, loadModule,
 } from './helpers/editor-host.mjs';
 
 const { createVersionGate, createCopySession } = await import('../public/js/copy-session.js');
@@ -65,8 +65,6 @@ async function settledLog(editor) {
 }
 const article = (title, ...lines) => ({ title, lines: [`<section class="wx-p">article-${title}</section>`, ...lines] });
 
-test.before(muteConsole);
-test.after(restoreConsole);
 test.beforeEach(resetWorld);
 
 test('capture 后未失效 → 不 stale；invalidate 后 → 所有在途 capture 变 stale', () => {

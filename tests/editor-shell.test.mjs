@@ -17,47 +17,37 @@ test('single-article product has no unreachable batch UI or documentation promis
 
   // 一次拖进、选中或粘贴几个文件，只排第一个能排的，文件条也只显示它。
   const host = await import('./helpers/editor-host.mjs');
-  host.muteConsole();
   host.resetWorld();
-  try {
-    const template = host.fakeTemplate();
-    const editor = host.openEditor(template);
-    const file = (name, text) => new File([text], name, { type: 'text/markdown' });
-    editor.api.uploadFiles([file('说明.pdf', 'x'), file('第一篇.md', '第一篇'), file('第二篇.md', '第二篇')]);
-    await host.waitFor(() => editor.events.some(event => event.name === 'fbif:article-session-activated'), { message: '第一篇没上屏' });
-    assert.equal(editor.state().file.name, '第一篇.md');
-    assert.match(editor.previewText(), /第一篇/);
-    assert.equal(template.rendersOf('第二篇'), 0, '第二个文件不排');
-    editor.api.uploadFiles([file('说明.pdf', 'x')]);
-    assert.match(editor.state().error, /请上传 \.md/, '全是排不了的文件就说要什么格式');
-  } finally {
-    host.restoreConsole();
-  }
+  const template = host.fakeTemplate();
+  const editor = host.openEditor(template);
+  const file = (name, text) => new File([text], name, { type: 'text/markdown' });
+  editor.api.uploadFiles([file('说明.pdf', 'x'), file('第一篇.md', '第一篇'), file('第二篇.md', '第二篇')]);
+  await host.waitFor(() => editor.events.some(event => event.name === 'fbif:article-session-activated'), { message: '第一篇没上屏' });
+  assert.equal(editor.state().file.name, '第一篇.md');
+  assert.match(editor.previewText(), /第一篇/);
+  assert.equal(template.rendersOf('第二篇'), 0, '第二个文件不排');
+  editor.api.uploadFiles([file('说明.pdf', 'x')]);
+  assert.match(editor.state().error, /请上传 \.md/, '全是排不了的文件就说要什么格式');
 });
 
 test('粘贴的正文：没图走正文排版（不加头尾），带图的走 Markdown 但不拿内部文件名当标题、不出文件条', async () => {
   const host = await import('./helpers/editor-host.mjs');
-  host.muteConsole();
   host.resetWorld();
-  try {
-    const plain = host.openEditor(host.fakeTemplate());
-    plain.api.handleText('这是一段正文，需要直接排版。');
-    await host.waitFor(() => plain.events.some(event => event.name === 'fbif:article-session-activated'), { message: '正文没上屏' });
-    assert.equal(plain.state().bodyOnly, true, '没图的正文只排正文');
-    assert.equal(plain.state().file, null);
+  const plain = host.openEditor(host.fakeTemplate());
+  plain.api.handleText('这是一段正文，需要直接排版。');
+  await host.waitFor(() => plain.events.some(event => event.name === 'fbif:article-session-activated'), { message: '正文没上屏' });
+  assert.equal(plain.state().bodyOnly, true, '没图的正文只排正文');
+  assert.equal(plain.state().file, null);
 
-    const template = host.fakeTemplate();
-    const withImage = host.openEditor(template);
-    withImage.api.handleText('第一段\n\n![](https://mmbiz.qpic.cn/mmbiz_png/abc/0?wx_fmt=png)');
-    await host.waitFor(() => withImage.events.some(event => event.name === 'fbif:article-session-activated'), { message: '带图正文没上屏' });
-    assert.equal(template.renders[0].kind, 'md', '带图的正文按 Markdown 排');
-    assert.equal(withImage.state().bodyOnly, false);
-    assert.equal(withImage.state().title, '', '不拿 clipboard.md 当标题');
-    assert.equal(withImage.state().file, null, '粘贴的正文不出文件条');
-    assert.equal(withImage.api.getArticleSession().displayName, '剪贴板正文');
-  } finally {
-    host.restoreConsole();
-  }
+  const template = host.fakeTemplate();
+  const withImage = host.openEditor(template);
+  withImage.api.handleText('第一段\n\n![](https://mmbiz.qpic.cn/mmbiz_png/abc/0?wx_fmt=png)');
+  await host.waitFor(() => withImage.events.some(event => event.name === 'fbif:article-session-activated'), { message: '带图正文没上屏' });
+  assert.equal(template.renders[0].kind, 'md', '带图的正文按 Markdown 排');
+  assert.equal(withImage.state().bodyOnly, false);
+  assert.equal(withImage.state().title, '', '不拿 clipboard.md 当标题');
+  assert.equal(withImage.state().file, null, '粘贴的正文不出文件条');
+  assert.equal(withImage.api.getArticleSession().displayName, '剪贴板正文');
 });
 
 test('公众号和 FoodTalks 共用的编辑器入口不等外部字体', async () => {

@@ -8,11 +8,9 @@ import { readFile } from 'node:fs/promises';
 import { parseHTML } from 'linkedom';
 import {
   openEditor, loadTemplate, loadModule, clipboard, waitFor,
-  muteConsole, restoreConsole, resetWorld,
+  resetWorld,
 } from './helpers/editor-host.mjs';
 
-test.before(muteConsole);
-test.after(restoreConsole);
 test.beforeEach(resetWorld);
 
 const swipe = await loadModule('templates/shared/image-swipe.js');
