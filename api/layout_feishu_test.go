@@ -83,13 +83,13 @@ func TestLayoutFeishuErrorsAreClassified(t *testing.T) {
 	}{
 		{"没加应用（任务 109）", &feishuExportTaskError{JobStatus: 109}, 403, layoutErrFeishuNotShared},
 		{"文档删了（任务 123）", &feishuExportTaskError{JobStatus: 123}, 403, layoutErrFeishuNotShared},
-		{"建任务被拒 403", errors.New("feishu API status 403 (code=1069902)"), 403, layoutErrFeishuNotShared},
-		{"建任务 400", errors.New("feishu API status 400 (code=99991672)"), 403, layoutErrFeishuNotShared},
+		{"建任务被拒 403", &feishuAPIStatusError{Status: 403, Code: 1069902}, 403, layoutErrFeishuNotShared},
+		{"建任务 400", &feishuAPIStatusError{Status: 400, Code: 99991672}, 403, layoutErrFeishuNotShared},
 		{"知识库看不到", &feishuWikiAccessError{code: 131006, msg: "x"}, 403, layoutErrFeishuNotShared},
 		{"不是文档", errFeishuWikiNotDocument, 400, layoutErrFeishuNotDocument},
 		{"太大", &feishuExportTaskError{JobStatus: 6000}, 413, layoutErrFeishuTooLarge},
 		{"飞书导出超时", errFeishuExportTimeout, 504, layoutErrTimeout},
-		{"飞书 500", errors.New("feishu API status 500"), 502, layoutErrFeishuUnavailable},
+		{"飞书 500", &feishuAPIStatusError{Status: 500}, 502, layoutErrFeishuUnavailable},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -107,6 +107,24 @@ func TestLayoutFeishuErrorsAreClassified(t *testing.T) {
 		},
 	)
 	expectLayoutError(t, env.postJSON(env.keys.active, map[string]any{"account": "fbif", "url": layoutTestFeishuURL}), 502, layoutErrFeishuUnavailable)
+}
+
+// TestLayoutFeishuResultTooBigToKeep 导出成功但队列存不下：单篇超过上限说太大，否则说暂时存不下、过会儿再试。
+func TestLayoutFeishuResultTooBigToKeep(t *testing.T) {
+	env := newLayoutTestEnv(t)
+	env.api.feishu = layoutFeishuReturning(preparedFeishuDocument{Filename: "a.docx", Content: make([]byte, layoutFeishuResultBytes+1)}, nil)
+	body := expectLayoutError(t, env.postJSON(env.keys.active, map[string]any{"account": "fbif", "url": layoutTestFeishuURL}), 413, layoutErrFeishuTooLarge)
+	if !strings.Contains(body.Error.Message, "64 MB") {
+		t.Fatalf("说清导出的 Word 多大：%s", body.Error.Message)
+	}
+	waitLayoutIdle(t, env.api, "c1")
+	env.api.feishu = layoutFeishuReturning(preparedFeishuDocument{Filename: "a.docx", Content: layoutTestDocx(t, false)}, nil)
+	env.api.feishu.jobs.maxResultBytes = 1
+	rec := env.postJSON(env.keys.active, map[string]any{"account": "fbif", "url": layoutTestFeishuURL})
+	body = expectLayoutError(t, rec, 502, layoutErrFeishuUnavailable)
+	if !strings.Contains(body.Error.Message, "feishu_export_result_unavailable") || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("存不下就让过会儿再试：%s %q", body.Error.Message, rec.Header().Get("Retry-After"))
+	}
 }
 
 func TestLayoutFeishuImagesMustBeMirrored(t *testing.T) {

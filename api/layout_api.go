@@ -134,11 +134,8 @@ type layoutWarningSpec struct {
 	Message string
 }
 
-const layoutWarningRenderNote = "render_note"
-
 var layoutWarningSpecs = []layoutWarningSpec{
 	{"reader_fallback", "这个网页直接抓不到正文，改用阅读模式取回的 Markdown 排的：小标题、加粗、图注可能不如直接抓准，请过目"},
-	{layoutWarningRenderNote, "排版程序排的时候留意到的事，message 里写了具体是什么"},
 }
 
 func layoutWarning(code string) layoutWarningJSON {
@@ -153,27 +150,39 @@ func layoutWarning(code string) layoutWarningJSON {
 // ---- 路由 ----
 
 type layoutRoute struct {
+	ID      string // OpenAPI 的 operationId，也是 registerLayoutAPIRoutes 找处理函数的键
 	Method  string
 	Path    string
 	Auth    bool
 	Summary string
 }
 
-// layoutAPIRoutes 说明书「接口一览」和 OpenAPI 读它；registerLayoutAPIRoutes 里的字面量和它由 TestLayoutAPIRoutesRegistered 对账。
+// layoutAPIRoutes 说明书「接口一览」、OpenAPI 和 registerLayoutAPIRoutes 都照这张表走。
 var layoutAPIRoutes = []layoutRoute{
-	{http.MethodPost, "/api/layout/v1/render", true, "交一篇文章，拿回排好的 HTML（或 202 + poll_url）"},
-	{http.MethodGet, "/api/layout/v1/operations/{id}", true, "取还没排好的那篇（202 里的 poll_url）"},
-	{http.MethodGet, "/api/layout/v1/docs", false, "这份说明书（Markdown），不用钥匙"},
-	{http.MethodGet, "/api/layout/v1/openapi.json", false, "OpenAPI 3.1 描述，给程序和 AI 助手生成调用代码，不用钥匙"},
+	{"layoutRender", http.MethodPost, "/api/layout/v1/render", true, "交一篇文章，拿回排好的 HTML（或 202 + poll_url）"},
+	{"layoutOperation", http.MethodGet, "/api/layout/v1/operations/{id}", true, "取还没排好的那篇（202 里的 poll_url）"},
+	{"layoutDocs", http.MethodGet, "/api/layout/v1/docs", false, "这份说明书（Markdown），不用钥匙"},
+	{"layoutOpenAPI", http.MethodGet, "/api/layout/v1/openapi.json", false, "OpenAPI 3.1 描述，给程序和 AI 助手生成调用代码，不用钥匙"},
 }
 
-const layoutAPIPublicBase = "https://fbifmp-layout.foodtalks.cn"
+// layoutAPIPublicBase 说明书和 OpenAPI 写的对外地址，就是站点默认地址。
+const layoutAPIPublicBase = defaultSiteURL
 
 func registerLayoutAPIRoutes(mux *http.ServeMux, api *layoutAPI) {
-	mux.HandleFunc("POST /api/layout/v1/render", api.handleRender)
-	mux.HandleFunc("GET /api/layout/v1/operations/{id}", api.handleOperation)
-	mux.HandleFunc("GET /api/layout/v1/docs", handleLayoutAPIDocs)
-	mux.HandleFunc("GET /api/layout/v1/openapi.json", handleLayoutAPIOpenAPI)
+	// 处理函数不能写进 layoutAPIRoutes：说明书由它生成，表里引用说明书的处理函数会成初始化环。
+	handlers := map[string]http.HandlerFunc{
+		"layoutRender":    api.handleRender,
+		"layoutOperation": api.handleOperation,
+		"layoutDocs":      handleLayoutAPIDocs,
+		"layoutOpenAPI":   handleLayoutAPIOpenAPI,
+	}
+	for _, route := range layoutAPIRoutes {
+		handler, ok := handlers[route.ID]
+		if !ok {
+			panic("排版接口路由没有处理函数：" + route.ID)
+		}
+		mux.HandleFunc(route.Method+" "+route.Path, handler)
+	}
 }
 
 // ---- 装配 ----
@@ -182,7 +191,7 @@ func registerLayoutAPIRoutes(mux *http.ServeMux, api *layoutAPI) {
 type layoutAPI struct {
 	callers  *layoutCallerDirectory
 	rules    *rulePresetStore // 只读：按账号取图注长度阈值，和 /api/fetch-article 一样
-	fetcher  layoutFetcher
+	fetcher  articleFetcher
 	feishu   *layoutFeishu
 	node     layoutRenderer
 	images   layoutImageMirror
@@ -198,7 +207,7 @@ func newLayoutAPIFromEnv(rules *rulePresetStore, auth *authService) *layoutAPI {
 	api := newLayoutAPI(layoutAPIDeps{
 		callers: newLayoutCallerDirectory(hubLayoutCallerSource{}, time.Now),
 		rules:   rules,
-		fetcher: articleLayoutFetcher{},
+		fetcher: liveArticleFetcher{},
 		feishu:  newLayoutFeishuFromEnv(auth),
 		node:    newLayoutNodeClientFromEnv(),
 		images:  newLayoutImageMirrorFromEnv(),
@@ -211,7 +220,7 @@ func newLayoutAPIFromEnv(rules *rulePresetStore, auth *authService) *layoutAPI {
 type layoutAPIDeps struct {
 	callers *layoutCallerDirectory
 	rules   *rulePresetStore
-	fetcher layoutFetcher
+	fetcher articleFetcher
 	feishu  *layoutFeishu
 	node    layoutRenderer
 	images  layoutImageMirror
@@ -304,35 +313,46 @@ func (a *layoutAPI) handleRender(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req, lerr := parseLayoutRenderRequest(w, r)
-	if lerr == nil && req.Kind == layoutInputWechatURL {
-		lerr = a.limits.allowWechatFetch()
-	}
 	if lerr != nil {
 		release()
 		a.reject(w, entry, lerr)
 		return
 	}
 	req.RequestID, req.Caller = entry.RequestID, caller
-	entry.Account, entry.Kind = req.Account.ID, string(req.Kind)
-
-	op, err := a.ops.create(caller.Code, entry.RequestID)
-	if err != nil {
-		release()
-		a.reject(w, entry, layoutErr(layoutErrRenderFailed).withCause(err))
+	op, lerr := a.submit(req, release, "")
+	if lerr != nil {
+		a.reject(w, entry, lerr)
 		return
 	}
-	a.launch(op, entry, req, release, func(result layoutResultJSON, lerr *layoutError) {
-		a.ops.finish(op, layoutStoredFor(req.RequestID, result, lerr))
-	})
+	entry.Account, entry.Kind = req.Account.ID, string(req.Kind)
+	a.launch(op, entry, req, release, nil)
 	if !a.respond(w, r, op, req.Wait, entry.RequestID) {
 		// 调用方在拿到编号之前就断开了：没人能取这篇，停掉省资源。
 		op.cancel()
 	}
 }
 
-// launch 后台排一篇，排完交给 deliver、记一行日志。排版接口（handleRender）和智能体入口（agent_mcp.go）共用这一段：
+// submit 认完输入、拿到并发名额（release）之后，排版接口（handleRender）和智能体入口（agent_mcp.go）都走这两步：
+// 公众号链接再过全站抓取限额，建操作。出错时放掉 release。agentID 空就发 op_ 编号；智能体入口带自己的 ag_ 编号。
+// 两边先后不同的只有拿名额：接口在读请求体之前拿（acquireRender 会占这把钥匙一分钟的篇数），智能体入口认完输入再拿。
+func (a *layoutAPI) submit(req layoutRequest, release func(), agentID string) (*layoutOperation, *layoutError) {
+	if req.Kind == layoutInputWechatURL {
+		if lerr := a.limits.allowWechatFetch(); lerr != nil {
+			release()
+			return nil, lerr
+		}
+	}
+	op, err := a.ops.create(req.Caller.Code, req.RequestID, agentID, req.Account)
+	if err != nil {
+		release()
+		return nil, layoutErr(layoutErrRenderFailed).withCause(err)
+	}
+	return op, nil
+}
+
+// launch 后台排一篇，排完先交给 after（智能体入口记交接记录、开查），再存进操作库，记一行日志。
 // 限额由调用方先拿到，release 在排完时放；所有输入最后都走 layout，所以成品只有一种排法。
-func (a *layoutAPI) launch(op *layoutOperation, entry layoutRequestLog, req layoutRequest, release func(), deliver func(layoutResultJSON, *layoutError)) {
+func (a *layoutAPI) launch(op *layoutOperation, entry layoutRequestLog, req layoutRequest, release func(), after func(layoutResultJSON, *layoutError)) {
 	ctx, cancel := context.WithTimeout(context.Background(), layoutOperationTimeout)
 	op.cancel = cancel
 	go func() {
@@ -349,7 +369,10 @@ func (a *layoutAPI) launch(op *layoutOperation, entry layoutRequestLog, req layo
 		} else {
 			done.Images, done.Rule = len(result.Images), fmt.Sprintf("%s@%d", result.Rule.PresetID, result.Rule.Revision)
 		}
-		deliver(result, lerr)
+		if after != nil {
+			after(result, lerr)
+		}
+		a.ops.deliver(op, result, lerr)
 		done.write(a.now())
 	}()
 }
@@ -451,7 +474,7 @@ func (a *layoutAPI) layout(ctx context.Context, op *layoutOperation, req layoutR
 		return layoutResultJSON{}, lerr
 	}
 	sum := sha256.Sum256([]byte(html))
-	warnings := append(append([]layoutWarningJSON{}, prepared.Warnings...), normalizeLayoutNodeWarnings(out.Warnings)...)
+	warnings := append([]layoutWarningJSON{}, prepared.Warnings...)
 	return layoutResultJSON{
 		Account:    layoutAccountView(req.Account),
 		Title:      firstNonEmpty(req.Title, strings.TrimSpace(out.Title), prepared.Input.Title),

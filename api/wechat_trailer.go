@@ -68,22 +68,9 @@ var (
 	wechatExternalTailConfirmRe = regexp.MustCompile(`(?:来源[：:]|作者[：:]|版权声明|红餐网已同步入驻|内容交流\s*[\/／]\s*采访\s*[\/／]\s*转载|品牌几何资讯矩阵|商务合作\s*[|｜]\s*(?:电话|微信))`)
 )
 
-func wechatTrailerBlockText(block Block) string {
-	if len(block.Runs) == 0 {
-		return strings.TrimSpace(block.Text)
-	}
-	var b strings.Builder
-	for _, run := range block.Runs {
-		if run.Type != "img" && run.Type != "br" {
-			b.WriteString(run.Text)
-		}
-	}
-	return strings.TrimSpace(b.String())
-}
-
 func wechatTrailerIsTextKind(k string) bool {
-	switch strings.ToLower(strings.TrimSpace(k)) {
-	case "p", "txt", "h", "cap":
+	switch canonicalBlockKind(k) {
+	case "txt", "h", "cap":
 		return true
 	default:
 		return false
@@ -92,13 +79,13 @@ func wechatTrailerIsTextKind(k string) bool {
 
 func wechatTrailerCollectFollowing(blocks []Block, i int) string {
 	var b strings.Builder
-	b.WriteString(wechatTrailerBlockText(blocks[i]))
+	b.WriteString(strings.TrimSpace(blocks[i].PlainText()))
 	for j := i + 1; j < len(blocks) && j < i+5; j++ {
 		if !wechatTrailerIsTextKind(blocks[j].K) {
 			continue
 		}
 		b.WriteByte('\n')
-		b.WriteString(wechatTrailerBlockText(blocks[j]))
+		b.WriteString(strings.TrimSpace(blocks[j].PlainText()))
 	}
 	return b.String()
 }
@@ -107,7 +94,7 @@ func wechatTrailerCollectFollowing(blocks []Block, i int) string {
 // 只认联系 Bobo 那行认不全，#294 重新同步时重抓回来这行没了（2026-10-30）。
 func wechatTrailerRepostTipFollows(blocks []Block, i int) bool {
 	for j := i + 1; j < len(blocks) && j < i+5; j++ {
-		if wechatTrailerIsTextKind(blocks[j].K) && siteRepostDisclosure(wechatTrailerBlockText(blocks[j])) {
+		if wechatTrailerIsTextKind(blocks[j].K) && siteRepostDisclosure(strings.TrimSpace(blocks[j].PlainText())) {
 			return true
 		}
 	}
@@ -116,11 +103,11 @@ func wechatTrailerRepostTipFollows(blocks []Block, i int) bool {
 
 func wechatTrailerHasRefAfter(blocks []Block, i int) bool {
 	for j := i + 1; j < len(blocks); j++ {
-		k := strings.ToLower(strings.TrimSpace(blocks[j].K))
-		if k != "p" && k != "txt" && k != "h" {
+		k := canonicalBlockKind(blocks[j].K)
+		if k != "txt" && k != "h" {
 			continue
 		}
-		if wechatTrailerRefHeadRe.MatchString(wechatTrailerBlockText(blocks[j])) {
+		if wechatTrailerRefHeadRe.MatchString(strings.TrimSpace(blocks[j].PlainText())) {
 			return true
 		}
 	}
@@ -168,7 +155,7 @@ func stripWechatTrailerBlocks(blocks []Block) []Block {
 		if !wechatTrailerIsTextKind(block.K) {
 			continue
 		}
-		text := wechatTrailerBlockText(block)
+		text := strings.TrimSpace(block.PlainText())
 		if wechatTrailerTipLineRe.MatchString(text) &&
 			(anyWechatTrailerRegexp(wechatTrailerCollectFollowing(blocks, i), wechatTrailerTipSigs) || wechatTrailerRepostTipFollows(blocks, i)) {
 			if wechatTrailerHasRefAfter(blocks, i) {

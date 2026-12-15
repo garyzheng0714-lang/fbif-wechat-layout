@@ -400,7 +400,8 @@ func TestHTTPFeishuProviderStatusErrorKeepsFeishuCode(t *testing.T) {
 	provider := newHTTPFeishuProvider(server.Client())
 	provider.apiBaseURL = server.URL
 	_, err := provider.ExportDocument(context.Background(), "u-user-token", feishuDocumentRef{Token: "doccn_test", Type: "docx"})
-	if err == nil || !strings.Contains(err.Error(), "code=1069914") {
+	var statusErr *feishuAPIStatusError
+	if err == nil || !strings.Contains(err.Error(), "feishu API status 400 (code=1069914)") || !errors.As(err, &statusErr) || statusErr.Status != http.StatusBadRequest {
 		t.Fatalf("err=%v", err)
 	}
 }

@@ -565,15 +565,6 @@ func legacyDocumentFromStore(doc ruleStoreDocumentV2) rulePresetDocument {
 	}
 }
 
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if strings.TrimSpace(value) != "" {
-			return value
-		}
-	}
-	return ""
-}
-
 func latestRuleVersion(rule ruleDefinition) rulePresetVersion {
 	if len(rule.Versions) == 0 {
 		return rulePresetVersion{Version: 1, Config: defaultRuleConfig(), Behavior: defaultRuleBehavior(), CreatedAt: time.Now().UTC().Format(time.RFC3339)}

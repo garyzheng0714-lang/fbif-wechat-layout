@@ -132,6 +132,9 @@ type feishuExportJobStatus struct {
 	Error     string `json:"error,omitempty"`
 	StatusURL string `json:"status_url,omitempty"`
 	ResultURL string `json:"result_url,omitempty"`
+	// 不回给浏览器，排版接口按它换自己的说法（layoutFeishuFailureError）。
+	failure       feishuExportFailure
+	unstoredBytes int64
 }
 
 // forRequest 把进度、结果地址换成这次请求里浏览器看到的（挂在 /layout/ 下就带上它），回给浏览器前都经它。
@@ -153,6 +156,8 @@ type feishuExportJob struct {
 	version        int64
 	code           string
 	message        string
+	failure        feishuExportFailure // failed、canceled 时出的错，code/message 是网页那份说法
+	unstoredBytes  int64               // 导出成功但存不下（feishu_export_result_unavailable）时结果多大
 	result         *preparedFeishuDocument
 	resultConsumed bool
 	createdAt      time.Time
@@ -179,6 +184,9 @@ func (j *feishuExportJob) status() feishuExportJobStatus {
 		Error:     j.message,
 		StatusURL: base,
 		ResultURL: base + "/result",
+
+		failure:       j.failure,
+		unstoredBytes: j.unstoredBytes,
 	}
 }
 
@@ -219,11 +227,31 @@ type feishuExportJobManager struct {
 	gcDone                 chan struct{}
 }
 
-func newFeishuExportJobManager(now func() time.Time) *feishuExportJobManager {
+// feishuExportJobOption 构造时改默认额度；默认是编辑器那份（排版接口另开一份，见 layout_feishu.go）。
+type feishuExportJobOption func(*feishuExportJobManager)
+
+// withFeishuExportCapacity 同时导几篇、最多留几条任务、结果合计多少字节。
+func withFeishuExportCapacity(concurrent, maxJobs int, maxResultBytes int64) feishuExportJobOption {
+	return func(m *feishuExportJobManager) {
+		m.slots = make(chan struct{}, concurrent)
+		m.maxJobs = maxJobs
+		m.maxResultBytes = maxResultBytes
+	}
+}
+
+// withFeishuExportRetention 任务结束后留多久、结果取走后再留多久。
+func withFeishuExportRetention(ttl, consumedTTL time.Duration) feishuExportJobOption {
+	return func(m *feishuExportJobManager) {
+		m.ttl = ttl
+		m.consumedTTL = consumedTTL
+	}
+}
+
+func newFeishuExportJobManager(now func() time.Time, opts ...feishuExportJobOption) *feishuExportJobManager {
 	if now == nil {
 		now = time.Now
 	}
-	return &feishuExportJobManager{
+	m := &feishuExportJobManager{
 		jobs:                   make(map[string]*feishuExportJob),
 		latestByUser:           make(map[string]string),
 		createWindows:          make(map[string]feishuExportRateWindow),
@@ -252,6 +280,10 @@ func newFeishuExportJobManager(now func() time.Time) *feishuExportJobManager {
 		maxWaitersPerJob:       maxFeishuStatusWaitersPerJob,
 		now:                    now,
 	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
 }
 
 func randomFeishuExportJobID() (string, error) {
@@ -275,6 +307,7 @@ func (m *feishuExportJobManager) cancelLocked(job *feishuExportJob) {
 	job.progress = feishuExportProgress{Phase: "canceled", Done: 0, Total: 0, Unit: ""}
 	job.code = "feishu_export_canceled"
 	job.message = "导出已取消"
+	job.failure = feishuExportFailure{Kind: feishuFailedCanceled, Err: context.Canceled}
 	job.result = nil
 	job.version++
 	job.expiresAt = m.now().UTC().Add(m.ttl)
@@ -537,6 +570,7 @@ func (m *feishuExportJobManager) finish(jobID string, result preparedFeishuDocum
 			job.result = nil
 			job.code = "feishu_export_result_unavailable"
 			job.message = "导出结果暂时无法保存，请稍后重试"
+			job.unstoredBytes = resultBytes
 		} else {
 			job.state = "completed"
 			job.progress = feishuExportProgress{Phase: "finalize", Done: 1, Total: 1, Unit: "document"}
@@ -549,7 +583,8 @@ func (m *feishuExportJobManager) finish(jobID string, result preparedFeishuDocum
 		m.cancelLocked(job)
 		return
 	} else {
-		code, message := feishuExportPublicError(err)
+		job.failure = feishuExportFailureOf(err)
+		_, code, message := job.failure.webResponse()
 		// 内部错误串只含飞书状态码/业务码，不含令牌；对外只展示 message，
 		// 真实原因必须落日志，否则线上失败无从排查（2026-08-07 wiki 事故）。
 		log.Printf("feishu export job %s failed (%s): %v", job.id, code, err)

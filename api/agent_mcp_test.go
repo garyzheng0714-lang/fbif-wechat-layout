@@ -246,6 +246,10 @@ func TestAgentLayoutsMarkdownAndHandsOffToEditor(t *testing.T) {
 	if full.HTML != `<section><p>排好的正文</p></section>` {
 		t.Fatalf("include_html 没带上成品：%+v", full)
 	}
+	// 成品和排版接口的存在同一个操作库，算进同一个内存上限。
+	if op, ok := env.layout.api.ops.get(agentCaller(agentTestPerson), out.ResultID); !ok || !op.keep || env.layout.api.ops.storedBytes() == 0 {
+		t.Fatal("智能体排好的成品要进排版接口的操作库")
+	}
 }
 
 // 校对：和编辑器「AI 校对」卡同一个检查器、同一份标题正文；同一篇只查一次（智能体问两遍、编辑器再问，都接上同一次）。
@@ -353,7 +357,7 @@ func TestAgentWordUploadThenLayout(t *testing.T) {
 // 框里只粘一个链接就是抓链接（和编辑器一样）；FoodTalks 账号的编辑器链接在 /ft/ 下。
 func TestAgentTextThatIsALinkFetchesIt(t *testing.T) {
 	env := newAgentTestEnv(t)
-	env.layout.fetcher.article = layoutFetchedArticle{Title: "标题", Blocks: []Block{{K: "txt", Text: "正文"}}}
+	env.layout.fetcher.article = directArticle{Title: "标题", Blocks: []Block{{K: "txt", Text: "正文"}}}
 	cs := env.session(agentTestPerson)
 	out, errText := call[agentLayoutOutput](t, cs, "layout_article", map[string]any{"account": "ft-default", "text": " https://mp.weixin.qq.com/s/abc \n"})
 	if errText != "" || out.Status != "done" || out.EditorURL != env.site+"/ft/ft-default?agent="+out.ResultID {

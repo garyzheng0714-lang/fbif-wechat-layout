@@ -139,7 +139,7 @@ func TestLayoutFetcherReadsFoodTalksNewsThroughAdminAPI(t *testing.T) {
 		}
 		return news, nil
 	})
-	got, err := articleLayoutFetcher{}.FetchArticle(context.Background(), "https://www.foodtalks.cn/news/63278", articleBlockOptions{})
+	got, err := liveArticleFetcher{}.FetchArticle(context.Background(), "https://www.foodtalks.cn/news/63278", articleBlockOptions{})
 	if err != nil || got.Title != strings.TrimSpace(news.Title) || got.SourceName != "零售圈" || len(got.Blocks) == 0 {
 		t.Fatalf("err=%v title=%q source=%q blocks=%d", err, got.Title, got.SourceName, len(got.Blocks))
 	}

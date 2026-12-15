@@ -61,7 +61,7 @@ func isImageSwipeBox(n *html.Node) bool {
 // scrollsHorizontally 原文写明横向可滑（overflow-x: auto | scroll）。只写 overflow: auto 的多是
 // 定高的上下滑框（长图「上下滑动查看」），不算。
 func scrollsHorizontally(n *html.Node) bool {
-	for _, decl := range strings.Split(getAttr(n, "style"), ";") {
+	for _, decl := range inlineStyleDecls(getAttr(n, "style")) {
 		prop, value, ok := cssDecl(decl)
 		if ok && prop == "overflow-x" && (value == "auto" || value == "scroll") {
 			return true
@@ -77,7 +77,7 @@ func laysOutInOneRow(n *html.Node, depth int) bool {
 		return false
 	}
 	flex, wraps := false, false
-	for _, decl := range strings.Split(getAttr(n, "style"), ";") {
+	for _, decl := range inlineStyleDecls(getAttr(n, "style")) {
 		prop, value, ok := cssDecl(decl)
 		if !ok {
 			continue
@@ -112,16 +112,10 @@ func laysOutInOneRow(n *html.Node, depth int) bool {
 	return false
 }
 
-// cssDecl 拆一条行内样式：属性名小写，值去掉 !important、小写。
-func cssDecl(decl string) (prop, value string, ok bool) {
-	kv := strings.SplitN(decl, ":", 2)
-	if len(kv) != 2 {
-		return "", "", false
-	}
-	prop = strings.ToLower(strings.TrimSpace(kv[0]))
-	value = strings.ToLower(strings.TrimSpace(kv[1]))
-	value = strings.TrimSpace(strings.TrimSuffix(value, "!important"))
-	return prop, value, prop != "" && value != ""
+// cssDecl 属性名和小写、去掉 !important 的值，两样都有才算。
+func cssDecl(decl inlineStyleDecl) (prop, value string, ok bool) {
+	prop, value = decl.Prop, decl.Value()
+	return prop, value, !decl.Malformed && prop != "" && value != ""
 }
 
 // isBlankRune 空格、不间断空格、全角空格、零宽字符都不算字。

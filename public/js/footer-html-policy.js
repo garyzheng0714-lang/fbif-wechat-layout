@@ -1,6 +1,6 @@
 // footer-html-policy.js — 页脚高级 HTML 的浏览器端防御层。
 //
-// 服务端 api/rich_text_sanitize.go 是持久化真相；这里使用同一白名单保护两条尚未
+// 服务端 api/rule_rich_text_sanitize.go 是持久化真相；这里使用同一白名单保护两条尚未
 // 到达服务端的路径：后台即时预览，以及被篡改的本地规则快照。验证只决定“允许/拒绝”，
 // 不改写合法 HTML，因此默认页脚与历史 golden 字节保持不变。
 

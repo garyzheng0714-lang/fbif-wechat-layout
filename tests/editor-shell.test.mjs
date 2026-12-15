@@ -121,7 +121,7 @@ test('createUrlImportHandler 抓回的是 Markdown 正文时交给引擎的文�
   assert.deepEqual(files[0].options, { isRepost: true, source: 'url-import' });
 });
 
-test('createUrlImportHandler lets the website channel classify an owned WeChat source as original', async () => {
+test('createUrlImportHandler 链接导入一律按转载排，原创与否交给 provenance', async () => {
   const calls = [];
   const { handler } = urlImport({
     fetchImpl: async () => ({
@@ -136,19 +136,18 @@ test('createUrlImportHandler lets the website channel classify an owned WeChat s
     }),
     getAccountID: () => 'ft-default',
     handleBlocks: (payload, options) => calls.push({ payload, options }),
-    resolveIsRepost: payload => payload.source_name !== 'FBIF食品饮料创新',
     onArticleUrl: (url, meta) => calls.push({ url, meta }),
   });
 
   await handler('https://mp.weixin.qq.com/s/fbif-original');
 
-  assert.equal(calls[0].options.isRepost, false);
+  assert.equal(calls[0].options.isRepost, true);
   assert.equal(calls[0].payload.source_name, 'FBIF食品饮料创新');
   assert.equal(calls[0].payload.sourceName, undefined, '结构化渲染载荷必须保留 API 的 source_name 字段契约');
   assert.equal(calls[0].payload.byline, 'Sage');
   assert.deepEqual(calls[0].payload.provenance, { original: true }, '后台的原创/转载判定交给排版');
   assert.deepEqual(calls[1].meta, {
-    isRepost: false,
+    isRepost: true,
     sourceName: 'FBIF食品饮料创新',
     byline: 'Sage',
   });

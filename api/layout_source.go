@@ -23,8 +23,10 @@ import (
 	"io"
 	"log"
 	"mime"
+	"mime/multipart"
 	"net/http"
 	"path"
+	"slices"
 	"strings"
 	"time"
 )
@@ -79,6 +81,20 @@ var layoutInputSpecs = []layoutInputSpec{
 		"没有图片链接时逐行排正文，页脚和网页上粘贴文字一样（FBIF食品饮料创新、Wow Food、什么是系列不加）；有图片链接时按 Markdown 排"},
 }
 
+// layoutBodyFields 正文放在 JSON 的哪几个字段里，正好给一个；Word 走表单的 layoutFileField。
+// JSON 解析、表单解析、出错提示（layoutErrTooManyInputs）和说明书的字段表都读这两样。
+var layoutBodyFields = []string{"url", "html", "markdown", "text"}
+
+const layoutFileField = "file"
+
+// layoutFormFields 表单上传收的字段，说明书和出错提示按这个顺序列。
+var layoutFormFields = []string{"account", layoutFileField, "title", "repost", "wait_seconds"}
+
+// layoutInputFieldList「url、html、markdown、text、file」。
+func layoutInputFieldList() string {
+	return strings.Join(append(append([]string{}, layoutBodyFields...), layoutFileField), "、")
+}
+
 func layoutInputSpecFor(kind layoutInputKind) layoutInputSpec {
 	for _, spec := range layoutInputSpecs {
 		if spec.Kind == kind {
@@ -97,14 +113,11 @@ type layoutNodeRequest struct {
 	Input   layoutNodeInput `json:"input"`
 }
 
-// layoutFetchMeta /api/fetch-article 回给网页的块外字段，原样带给排版程序，它用网页同一个函数判原创/转载。
+// layoutFetchMeta /api/fetch-article 回给网页的块外字段里排版程序要读的两样：有 source 才算导入的链接，
+// provenance 用网页同一个函数判原创/转载。标题、来源名、署名在载体顶层。
 type layoutFetchMeta struct {
-	Title             string             `json:"title,omitempty"`
-	Source            string             `json:"source,omitempty"`
-	SourceName        string             `json:"source_name,omitempty"`
-	Byline            string             `json:"byline,omitempty"`
-	OriginalSourceURL string             `json:"original_source_url,omitempty"`
-	Provenance        *articleProvenance `json:"provenance,omitempty"`
+	Source     string             `json:"source,omitempty"`
+	Provenance *articleProvenance `json:"provenance,omitempty"`
 }
 
 // layoutNodeInput 载体。字段一律都写出来（没有就是空），排版程序按 kind 读。
@@ -180,40 +193,32 @@ func parseLayoutJSONRequest(w http.ResponseWriter, r *http.Request) (layoutReque
 	}
 	req.Wait = wait
 
-	given := map[string]string{}
-	for name, value := range map[string]string{"url": body.URL, "html": body.HTML, "markdown": body.Markdown, "text": body.Text} {
-		if strings.TrimSpace(value) != "" {
-			given[name] = value
+	values := map[string]string{"url": body.URL, "html": body.HTML, "markdown": body.Markdown, "text": body.Text}
+	var given []string
+	for _, name := range layoutBodyFields {
+		if strings.TrimSpace(values[name]) != "" {
+			given = append(given, name)
 		}
 	}
 	if len(given) > 1 {
 		return layoutRequest{}, newLayoutError(layoutErrTooManyInputs,
-			"url、html、markdown、text、file 只能给一个，这次给了 "+layoutJoinKeys(given))
+			layoutInputFieldList()+" 只能给一个，这次给了 "+strings.Join(given, "、"))
 	}
-	switch {
-	case given["url"] != "":
-		return layoutRequestForURL(req, given["url"])
-	case given["html"] != "":
-		req.Kind, req.Body = layoutInputHTML, body.HTML
-	case given["markdown"] != "":
-		req.Kind, req.Body = layoutInputMarkdown, body.Markdown
-	case given["text"] != "":
-		req.Kind, req.Body = layoutInputText, body.Text
-	default:
+	if len(given) == 0 {
 		return layoutRequest{}, newLayoutError(layoutErrBadRequest,
-			"没给要排的内容：url、html、markdown、text 给一个；Word 用 multipart/form-data 上传 file")
+			"没给要排的内容："+strings.Join(layoutBodyFields, "、")+" 给一个；Word 用 multipart/form-data 上传 "+layoutFileField)
+	}
+	switch given[0] {
+	case "url":
+		return layoutRequestForURL(req, body.URL)
+	case "html":
+		req.Kind, req.Body = layoutInputHTML, body.HTML
+	case "markdown":
+		req.Kind, req.Body = layoutInputMarkdown, body.Markdown
+	case "text":
+		req.Kind, req.Body = layoutInputText, body.Text
 	}
 	return req, nil
-}
-
-func layoutJoinKeys(given map[string]string) string {
-	var names []string
-	for _, name := range []string{"url", "html", "markdown", "text", "file"} {
-		if _, ok := given[name]; ok {
-			names = append(names, name)
-		}
-	}
-	return strings.Join(names, "、")
 }
 
 func layoutRequestBase(account, title string, repost *bool) (layoutRequest, *layoutError) {
@@ -250,19 +255,29 @@ func layoutRequestForURL(req layoutRequest, raw string) (layoutRequest, *layoutE
 	return req, nil
 }
 
-// parseLayoutFormRequest 上传 Word。只放宽这一个请求的读超时（全局 ReadTimeout 30 秒不动），边读边限大小，不落临时文件。
-func parseLayoutFormRequest(w http.ResponseWriter, r *http.Request) (layoutRequest, *layoutError) {
+// openUploadForm 放宽这一个上传请求的读写超时（全局 ReadTimeout 30 秒不动）、限住整张表单的大小，
+// 排版接口和智能体上传共用。写超时从读完请求头起算（全局 150 秒），慢上传会把它吃掉，所以给读和
+// 之后的等待（writeSlack）各留够时间。整张表单最多比文件上限多 1 MB（放其余字段和分隔行）。
+func openUploadForm(w http.ResponseWriter, r *http.Request, logPrefix string, writeSlack time.Duration) (*multipart.Reader, error) {
 	controller := http.NewResponseController(w)
 	if err := controller.SetReadDeadline(time.Now().Add(layoutUploadReadTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
-		log.Printf("layout-api: 放宽上传读超时失败：%v", err)
+		log.Printf("%s: 放宽上传读超时失败：%v", logPrefix, err)
 	}
-	// 写超时从读完请求头起算（全局 150 秒），慢上传会把它吃掉：给读和等各留够时间。
-	if err := controller.SetWriteDeadline(time.Now().Add(layoutUploadReadTimeout + layoutMaxWait + 30*time.Second)); err != nil && !errors.Is(err, http.ErrNotSupported) {
-		log.Printf("layout-api: 放宽上传写超时失败：%v", err)
+	if err := controller.SetWriteDeadline(time.Now().Add(layoutUploadReadTimeout + writeSlack)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		log.Printf("%s: 放宽上传写超时失败：%v", logPrefix, err)
 	}
-	// 整个表单最多比文件上限多 1 MB（放其余字段和分隔行）。
 	r.Body = http.MaxBytesReader(w, r.Body, layoutFileMaxBytes+1<<20)
-	reader, err := r.MultipartReader()
+	return r.MultipartReader()
+}
+
+// uploadFileName 只留文件名本身（Windows 浏览器会带整条路径）。
+func uploadFileName(part *multipart.Part) string {
+	return path.Base(strings.ReplaceAll(part.FileName(), "\\", "/"))
+}
+
+// parseLayoutFormRequest 上传 Word：边读边限大小，不落临时文件。
+func parseLayoutFormRequest(w http.ResponseWriter, r *http.Request) (layoutRequest, *layoutError) {
+	reader, err := openUploadForm(w, r, "layout-api", layoutMaxWait+30*time.Second)
 	if err != nil {
 		return layoutRequest{}, newLayoutError(layoutErrBadRequest, "multipart/form-data 读不出来："+err.Error())
 	}
@@ -284,8 +299,8 @@ func parseLayoutFormRequest(w http.ResponseWriter, r *http.Request) (layoutReque
 			return layoutRequest{}, newLayoutError(layoutErrBadRequest, "上传中断或表单格式不对："+err.Error())
 		}
 		name := part.FormName()
-		switch name {
-		case "file":
+		switch {
+		case name == layoutFileField:
 			if file != nil {
 				_ = part.Close()
 				return layoutRequest{}, newLayoutError(layoutErrTooManyInputs, "一次只能传一个 file")
@@ -300,8 +315,8 @@ func parseLayoutFormRequest(w http.ResponseWriter, r *http.Request) (layoutReque
 			if err != nil {
 				return layoutRequest{}, newLayoutError(layoutErrBadRequest, "上传中断："+err.Error())
 			}
-			fileName, file = path.Base(strings.ReplaceAll(part.FileName(), "\\", "/")), data
-		case "account", "title", "repost", "wait_seconds":
+			fileName, file = uploadFileName(part), data
+		case slices.Contains(layoutFormFields, name):
 			value, err := readBoundedBody(part, 4<<10)
 			_ = part.Close()
 			if err != nil {
@@ -315,16 +330,15 @@ func parseLayoutFormRequest(w http.ResponseWriter, r *http.Request) (layoutReque
 	}
 	if len(extra) > 0 {
 		name := extra[0]
-		switch name {
-		case "url", "html", "markdown", "text":
+		if slices.Contains(layoutBodyFields, name) {
 			if file != nil {
 				return layoutRequest{}, newLayoutError(layoutErrTooManyInputs,
-					"url、html、markdown、text、file 只能给一个，这次表单里还带了 "+name)
+					layoutInputFieldList()+" 只能给一个，这次表单里还带了 "+name)
 			}
 			return layoutRequest{}, newLayoutError(layoutErrBadRequest,
 				"表单上传只收 Word 文件；"+name+" 请用 application/json 发")
 		}
-		return layoutRequest{}, newLayoutError(layoutErrBadRequest, "不认识的表单字段 "+name+"；只收 account、file、title、repost、wait_seconds")
+		return layoutRequest{}, newLayoutError(layoutErrBadRequest, "不认识的表单字段 "+name+"；只收 "+strings.Join(layoutFormFields, "、"))
 	}
 	var repost *bool
 	switch strings.ToLower(strings.TrimSpace(fields["repost"])) {
@@ -355,46 +369,13 @@ func parseLayoutFormRequest(w http.ResponseWriter, r *http.Request) (layoutReque
 	}
 	req.Kind, req.FileName, req.File = layoutInputWord, fileName, file
 	// 读完了：接下来最多等 wait，写超时照这个重算。
-	if err := controller.SetWriteDeadline(time.Now().Add(wait + 30*time.Second)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(wait + 30*time.Second)); err != nil && !errors.Is(err, http.ErrNotSupported) {
 		log.Printf("layout-api: 重设上传写超时失败：%v", err)
 	}
 	return req, nil
 }
 
 // ---- 准备载体 ----
-
-// layoutFetcher 抓链接，和 /api/fetch-article 是同一套；单独成口子好在测试里换假的。
-type layoutFetcher interface {
-	FetchArticle(ctx context.Context, url string, opts articleBlockOptions) (layoutFetchedArticle, error)
-	FetchReader(ctx context.Context, url string) (title, markdown string, err error)
-}
-
-type layoutFetchedArticle struct {
-	Title             string
-	Blocks            []Block
-	SourceName        string
-	Byline            string
-	OriginalSourceURL string
-	DeclaredOriginal  bool   // 公众号标了「原创」
-	RepostedFrom      string // 用公众号「转载」功能转的：原号名
-}
-
-// articleLayoutFetcher 生产用：直抓（最多 3 次）+ Jina 阅读模式，与网页导入链接一致；
-// FoodTalks 文章链接和网页一样走管理接口取正文（foodtalks_news_import.go）。
-type articleLayoutFetcher struct{}
-
-func (articleLayoutFetcher) FetchArticle(ctx context.Context, url string, opts articleBlockOptions) (layoutFetchedArticle, error) {
-	if news, handled, err := foodTalksNewsArticleBlocks(ctx, url, opts); handled {
-		return layoutFetchedArticle{Title: news.Title, Blocks: news.Blocks, SourceName: news.SourceName, Byline: news.Byline}, err
-	}
-	direct, err := fetchDirectBlocksWithOptions(url, opts)
-	return layoutFetchedArticle{Title: direct.Title, Blocks: direct.Blocks, SourceName: direct.SourceName, Byline: direct.Byline,
-		OriginalSourceURL: direct.OriginalSourceURL, DeclaredOriginal: direct.DeclaredOriginal, RepostedFrom: direct.RepostedFrom}, err
-}
-
-func (articleLayoutFetcher) FetchReader(ctx context.Context, url string) (string, string, error) {
-	return fetchArticleMarkdownViaJina(ctx, url)
-}
 
 func emptyLayoutNodeInput(kind layoutCarrierKind) layoutNodeInput {
 	return layoutNodeInput{Kind: kind, Blocks: []Block{}}
@@ -431,14 +412,13 @@ func (a *layoutAPI) prepare(ctx context.Context, op *layoutOperation, req layout
 		input.DocxBase64 = base64.StdEncoding.EncodeToString(docx)
 		return layoutPrepared{Input: input, View: view, ImagesMirrored: mirrored}, nil
 	case layoutInputHTML:
-		title, blocks, _ := extractArticleBlocksWithOptions(req.Body, articleBlockOptionsForAccount(a.rules, req.Account.ID))
-		if len(blocks) == 0 {
+		page := parseWechatPage(req.Body, wechatPageOptions{Blocks: articleBlockOptionsForAccount(a.rules, req.Account.ID)})
+		if len(page.Blocks) == 0 {
 			return layoutPrepared{}, newLayoutError(layoutErrEmptyArticle, "html 里没认出正文段落")
 		}
-		sourceName, byline, _ := extractWechatArticleMeta(req.Body)
 		input := emptyLayoutNodeInput(layoutCarrierBlocks)
-		input.Title, input.SourceName, input.Byline, input.Blocks = title, sourceName, byline, blocks
-		view.SourceName = sourceName
+		input.Title, input.SourceName, input.Byline, input.Blocks = page.Title, page.SourceName, page.Byline, page.Blocks
+		view.SourceName = page.SourceName
 		return layoutPrepared{Input: input, View: view}, nil
 	case layoutInputMarkdown:
 		input := emptyLayoutNodeInput(layoutCarrierMarkdown)
@@ -453,54 +433,49 @@ func (a *layoutAPI) prepare(ctx context.Context, op *layoutOperation, req layout
 	return layoutPrepared{}, newLayoutError(layoutErrBadRequest, "不认识的输入种类")
 }
 
-// prepareURL 和 /api/fetch-article 同样的判断：有块就交块；公众号没块说验证页；普通网页没块退到 Jina 阅读模式。
+// prepareURL 和 /api/fetch-article 同一套导入（importArticleURL），这里只把没导成的原因翻成接口的错误码。
 func (a *layoutAPI) prepareURL(ctx context.Context, req layoutRequest, view layoutInputJSON) (layoutPrepared, *layoutError) {
 	if a.fetcher == nil {
 		return layoutPrepared{}, newLayoutError(layoutErrFetchFailed, "抓取没有接上")
 	}
-	article, err := a.fetcher.FetchArticle(ctx, req.URL, articleBlockOptionsForAccount(a.rules, req.Account.ID))
-	if errors.Is(err, errArticlePageTooLarge) {
-		return layoutPrepared{}, layoutErr(layoutErrPageTooLarge).withCause(err)
-	}
-	if err == nil && len(article.Blocks) > 0 {
+	imp := importArticleURL(ctx, a.fetcher, req.URL, articleBlockOptionsForAccount(a.rules, req.Account.ID))
+	switch imp.Failure {
+	case articleImportOK:
+		if imp.FromReader {
+			input := emptyLayoutNodeInput(layoutCarrierMarkdown)
+			input.Title, input.Source, input.Text = imp.ReaderTitle, req.URL, imp.ReaderMarkdown
+			input.FetchMeta = layoutFetchMeta{Source: req.URL}
+			return layoutPrepared{Input: input, View: view, Warnings: []layoutWarningJSON{layoutWarning("reader_fallback")}}, nil
+		}
+		article := imp.Article
 		input := emptyLayoutNodeInput(layoutCarrierBlocks)
 		input.Title, input.Source, input.SourceName, input.Byline = article.Title, req.URL, article.SourceName, article.Byline
 		input.Blocks = article.Blocks
-		input.FetchMeta = layoutFetchMeta{Title: article.Title, Source: req.URL, SourceName: article.SourceName,
-			Byline: article.Byline, OriginalSourceURL: article.OriginalSourceURL,
-			Provenance: articleBlocksProvenance(article.SourceName, article.Blocks, article.DeclaredOriginal, article.RepostedFrom)}
+		input.FetchMeta = layoutFetchMeta{Source: req.URL, Provenance: article.provenance()}
 		view.SourceName = article.SourceName
 		return layoutPrepared{Input: input, View: view}, nil
-	}
-	if req.Kind == layoutInputWechatURL {
+	case articleImportPageTooLarge:
+		return layoutPrepared{}, layoutErr(layoutErrPageTooLarge).withCause(imp.Err)
+	case articleImportMessagePage:
 		// 公众号回的是提示页（参数错误、文章被删）：和验证页一样拿不到正文，不当成网络问题叫人等着重发
-		if stub := (*weChatMessagePageError)(nil); errors.As(err, &stub) {
-			return layoutPrepared{}, layoutErr(layoutErrWechatVerifyPage).withCause(err)
-		}
-		if err != nil {
-			return layoutPrepared{}, layoutErr(layoutErrFetchFailed).withCause(err)
+		return layoutPrepared{}, layoutErr(layoutErrWechatVerifyPage).withCause(imp.Err)
+	case articleImportWechatNoBody:
+		if imp.Err != nil {
+			return layoutPrepared{}, layoutErr(layoutErrFetchFailed).withCause(imp.Err)
 		}
 		return layoutPrepared{}, layoutErr(layoutErrWechatVerifyPage)
-	}
-	// FoodTalks 文章和网页导入一样只走管理接口：读不到就报错，不退到阅读模式（前端渲染的页面读出来是导航和页脚）。
-	if _, ok := foodTalksNewsIDFromURL(req.URL); ok {
+	case articleImportFoodTalksFailed:
+		err := imp.Err
 		if err == nil {
 			err = errors.New("FoodTalks 文章没有正文")
 		}
 		return layoutPrepared{}, layoutErr(layoutErrFetchFailed).withCause(err)
 	}
-	// 不把调用方的网址交给外部阅读服务以外的进程；Jina 走自己的出口代理，和网页一致。
-	title, markdown, jerr := a.fetcher.FetchReader(ctx, req.URL)
-	if jerr != nil {
-		if err != nil {
-			return layoutPrepared{}, layoutErr(layoutErrFetchFailed).withCause(fmt.Errorf("直抓：%v；阅读模式：%w", err, jerr))
-		}
-		return layoutPrepared{}, layoutErr(layoutErrPageHasNoBody).withCause(jerr)
+	// articleImportReaderFailed
+	if imp.Err != nil {
+		return layoutPrepared{}, layoutErr(layoutErrFetchFailed).withCause(fmt.Errorf("直抓：%v；阅读模式：%w", imp.Err, imp.ReaderErr))
 	}
-	input := emptyLayoutNodeInput(layoutCarrierMarkdown)
-	input.Title, input.Source, input.Text = title, req.URL, markdown
-	input.FetchMeta = layoutFetchMeta{Title: title, Source: req.URL}
-	return layoutPrepared{Input: input, View: view, Warnings: []layoutWarningJSON{layoutWarning("reader_fallback")}}, nil
+	return layoutPrepared{}, layoutErr(layoutErrPageHasNoBody).withCause(imp.ReaderErr)
 }
 
 // prepareLayoutWord .doc 先转 .docx，再拆图转存。返回去掉图片、图片表已指向 OSS 的 docx 和转存张数。
@@ -584,18 +559,17 @@ type layoutNodeStats struct {
 	Headings int `json:"headings"`
 }
 
-// layoutNodeResult 排版程序 200 的回答。images 是 html 里 src 属性的原文，只作参考，图片以 Go 自己扫的为准。
+// layoutNodeResult 排版程序 200 的回答里 Go 要用的部分。它还回 images（html 里 src 的原文，样稿考卷核对用），
+// Go 不读：图片以自己扫的为准；output_hash 也由 Go 在换完图片地址后自己算。
 type layoutNodeResult struct {
-	HTML     string          `json:"html"`
-	Title    string          `json:"title"`
-	Summary  string          `json:"summary"`
-	Repost   bool            `json:"repost"`
-	Footer   bool            `json:"footer"`
-	Images   []string        `json:"images"`
-	Stats    layoutNodeStats `json:"stats"`
-	Rule     layoutRuleJSON  `json:"rule"`
-	Build    string          `json:"build"`
-	Warnings json.RawMessage `json:"warnings"`
+	HTML    string          `json:"html"`
+	Title   string          `json:"title"`
+	Summary string          `json:"summary"`
+	Repost  bool            `json:"repost"`
+	Footer  bool            `json:"footer"`
+	Stats   layoutNodeStats `json:"stats"`
+	Rule    layoutRuleJSON  `json:"rule"`
+	Build   string          `json:"build"`
 	// Check 校对看的标题和正文纯文字（engine.js layoutArticleForCopy 的 checkTitle、checkText）。
 	Check articleCheckSource `json:"check"`
 }
@@ -676,32 +650,4 @@ func layoutNodeError(status int, code, message string) *layoutError {
 		return layoutErr(layoutErrRenderUnavailable).withCause(cause)
 	}
 	return layoutErr(layoutErrRenderFailed).withCause(cause)
-}
-
-// normalizeLayoutNodeWarnings 排版程序的提醒可以是字符串，也可以是 {code,message}；统一成 {code,message}。
-func normalizeLayoutNodeWarnings(raw json.RawMessage) []layoutWarningJSON {
-	out := []layoutWarningJSON{}
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return out
-	}
-	var items []json.RawMessage
-	if err := json.Unmarshal(raw, &items); err != nil {
-		return out
-	}
-	for _, item := range items {
-		var text string
-		if json.Unmarshal(item, &text) == nil {
-			if text = strings.TrimSpace(text); text != "" {
-				out = append(out, layoutWarningJSON{Code: layoutWarningRenderNote, Message: text})
-			}
-			continue
-		}
-		var obj layoutWarningJSON
-		if json.Unmarshal(item, &obj) == nil && strings.TrimSpace(obj.Message+obj.Code) != "" {
-			obj.Code = firstNonEmpty(strings.TrimSpace(obj.Code), layoutWarningRenderNote)
-			obj.Message = firstNonEmpty(strings.TrimSpace(obj.Message), obj.Code)
-			out = append(out, obj)
-		}
-	}
-	return out
 }

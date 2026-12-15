@@ -205,7 +205,7 @@ func TestExplicitFigcaptionSurvivesStyleAndWrapperMutation(t *testing.T) {
 	}
 
 	for _, body := range variants {
-		decisions := extractArticleRoleDecisionsForTest(jsContentWrap(body))
+		decisions := articleRoleDecisions(jsContentWrap(body), defaultArticleBlockOptions())
 		d := findDecisionByText(decisions, "图源：Neuro")
 		if d == nil || d.Role != "cap" || d.CaptionProof != CaptionProofFigcaption ||
 			d.Reason != "figcaption" || d.MediaID <= 0 || d.CaptionScope <= 0 {
@@ -218,13 +218,13 @@ func TestObservationLayerDoesNotEmitFinalHeadingOrCaptionRoles(t *testing.T) {
 	html := jsContentWrap(
 		`<figure><img data-src="https://mmbiz.qpic.cn/a.jpg"><figcaption>结构图注</figcaption></figure>` +
 			`<h2>结构标题</h2><p>普通正文</p>`)
-	for _, obs := range extractObservedBlocksForTest(html) {
+	for _, obs := range observeArticleHTML(html) {
 		if obs.RawKind == "text" && (obs.BaseBlock.K == "h" || obs.BaseBlock.K == "cap") {
 			t.Fatalf("observation layer emitted final role %q for %q", obs.BaseBlock.K, obs.Text)
 		}
 	}
 
-	decisions := extractArticleRoleDecisionsForTest(html)
+	decisions := articleRoleDecisions(html, defaultArticleBlockOptions())
 	if d := findDecisionByText(decisions, "结构图注"); d == nil || d.Role != "cap" {
 		t.Fatalf("resolver must emit structurally proven caption, got %+v", d)
 	}
@@ -241,7 +241,7 @@ func TestEveryCaptionDecisionCarriesBoundedMediaAssociation(t *testing.T) {
 			`<img data-src="https://mmbiz.qpic.cn/c.jpg">` +
 			`<p class="caption" style="font-size:12px;color:#888888;text-align:center">未绑定说明</p>`)
 	captionCount := 0
-	for _, decision := range extractArticleRoleDecisionsForTest(html) {
+	for _, decision := range articleRoleDecisions(html, defaultArticleBlockOptions()) {
 		if decision.Role != "cap" {
 			continue
 		}
@@ -267,7 +267,7 @@ func TestAriaDescribedByCreatesExplicitCaptionBinding(t *testing.T) {
 	if b := findBlockByText(blocks, "未绑定的后续正文"); b == nil || b.K != "txt" {
 		t.Fatalf("caption binding must not escape the IDREF target, got %v; kinds=%v", b, findKinds(blocks))
 	}
-	d := findDecisionByText(extractArticleRoleDecisionsForTest(html), "结构化说明")
+	d := findDecisionByText(articleRoleDecisions(html, defaultArticleBlockOptions()), "结构化说明")
 	if d == nil || d.CaptionProof != CaptionProofAriaDescribedBy || d.Reason != "aria-describedby" {
 		t.Fatalf("aria-describedby caption must expose structural proof, got %+v", d)
 	}
@@ -278,7 +278,7 @@ func TestLegacyCompatibilityCannotOverwriteExplicitCaptionBinding(t *testing.T) 
 		`<img data-src="https://mmbiz.qpic.cn/a.jpg" aria-describedby="caption-a">` +
 			`<img data-src="https://mmbiz.qpic.cn/b.jpg">` +
 			`<p id="caption-a" style="font-size:12px;color:#888888;text-align:center;">图片 A 的明确说明</p>`)
-	decision := findDecisionByText(extractArticleRoleDecisionsForTest(html), "明确说明")
+	decision := findDecisionByText(articleRoleDecisions(html, defaultArticleBlockOptions()), "明确说明")
 	if decision == nil || decision.Role != "cap" || decision.CaptionProof != CaptionProofAriaDescribedBy ||
 		decision.Reason != "aria-describedby" {
 		t.Fatalf("legacy compatibility must not overwrite an explicit binding, got %+v", decision)
@@ -316,7 +316,7 @@ func TestAmbiguousCaptionRelationshipFailsClosed(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, blocks, _ := extractArticleBlocks(jsContentWrap(tc.html))
 			for _, b := range blocks {
-				if (strings.Contains(b.Text, tc.text) || strings.Contains(textFromRuns(b.Runs), tc.text)) && b.K == "cap" {
+				if strings.Contains(b.PlainText(), tc.text) && b.K == "cap" {
 					t.Fatalf("ambiguous relationship must fail closed to txt; block=%+v kinds=%v", b, findKinds(blocks))
 				}
 			}
@@ -787,7 +787,7 @@ func TestReported62915LongStyledSentenceCaptionStaysCaption(t *testing.T) {
 		`<p><img data-src="https://mmbiz.qpic.cn/uji.jpg" data-w="1080" data-h="720" data-ratio="0.667" /></p>` +
 			`<p style="text-align: center;"><span style="font-size: 12px; color: #7f7f7f;">` + caption + `</span></p>` +
 			`<p>日本茶叶甜品三部曲写到第三篇，可以做个横向比较了。</p>`)
-	decisions := extractArticleRoleDecisionsForTest(html)
+	decisions := articleRoleDecisions(html, defaultArticleBlockOptions())
 
 	d := findDecisionByText(decisions, "宇治川与两岸")
 	if d == nil || d.Role != "cap" || d.CaptionProof != CaptionProofLegacyAssociation ||
@@ -1374,7 +1374,7 @@ func TestReportedKatP22CaptionAndLaterSectionTitleCoexist(t *testing.T) {
 }
 
 func TestRoleDecisionReasonsExposeStructureForReportedFixtures(t *testing.T) {
-	katDecisions := extractArticleRoleDecisionsForTest(reportedKatP22Fixture("重生之泰奶又又又火了"))
+	katDecisions := articleRoleDecisions(reportedKatP22Fixture("重生之泰奶又又又火了"), defaultArticleBlockOptions())
 	caption := findDecisionByText(katDecisions, "图源大众点评")
 	if caption == nil || caption.Role != "cap" || caption.Group != "MediaGroup" ||
 		caption.Reason != "source-prefix-after-content-image" ||
@@ -1390,9 +1390,9 @@ func TestRoleDecisionReasonsExposeStructureForReportedFixtures(t *testing.T) {
 		t.Fatalf("body flow decision = %+v", body)
 	}
 
-	prefaceDecisions := extractArticleRoleDecisionsForTest(jsContentWrap(
-		`<h1 style="font-size:18px;">来源：FoodTalks</h1>` +
-			`<p>开篇导语说明文章背景。</p>`))
+	prefaceDecisions := articleRoleDecisions(jsContentWrap(
+		`<h1 style="font-size:18px;">来源：FoodTalks</h1>`+
+			`<p>开篇导语说明文章背景。</p>`), defaultArticleBlockOptions())
 	preface := findDecisionByText(prefaceDecisions, "来源：FoodTalks")
 	if preface == nil || preface.Role != "txt" || preface.Group != "MetadataPreface" || preface.Reason != "preface-metadata" {
 		t.Fatalf("preface source decision = %+v", preface)
@@ -1476,7 +1476,7 @@ func TestMarkerAndContentImageNegativeRoleBoundaries(t *testing.T) {
 
 	var matches []Block
 	for _, b := range blocks {
-		if strings.Contains(b.Text, "品牌门店实拍") || strings.Contains(textFromRuns(b.Runs), "品牌门店实拍") {
+		if strings.Contains(b.PlainText(), "品牌门店实拍") {
 			matches = append(matches, b)
 		}
 	}
@@ -1923,7 +1923,7 @@ func TestNestedSectionDoesNotDoubleEmit(t *testing.T) {
 	_, blocks, _ := extractArticleBlocks(html)
 	count := 0
 	for _, b := range blocks {
-		if b.K == "txt" && strings.Contains(textFromRuns(b.Runs), "真正的正文") {
+		if b.K == "txt" && strings.Contains(b.PlainText(), "真正的正文") {
 			count++
 		}
 	}
@@ -2141,7 +2141,7 @@ func TestWechatSectionNumberLineMarksNextLineAsTitle(t *testing.T) {
 	_, blocks, _ := extractArticleBlocks(page)
 	var got []string
 	for _, b := range blocks {
-		got = append(got, b.K+":"+strings.TrimSpace(b.Text+textFromRuns(b.Runs)))
+		got = append(got, b.K+":"+strings.TrimSpace(b.PlainText()))
 	}
 	want := []string{
 		"txt:不止山姆。盒马、奥乐齐、7-ELEVEN、麦德龙等国内外零售品牌，正在以不同业态、不同节奏向县级市场渗透。",
@@ -2183,10 +2183,10 @@ func TestHeadImageCreditBindsToFirstImage(t *testing.T) {
 			if len(blocks) < 3 || blocks[0].K != "img" {
 				t.Fatalf("开头应是头图，got kinds=%v", findKinds(blocks))
 			}
-			if blocks[1].K != "cap" || !strings.Contains(blocks[1].Text+textFromRuns(blocks[1].Runs), tc.credit) {
+			if blocks[1].K != "cap" || !strings.Contains(blocks[1].PlainText(), tc.credit) {
 				t.Fatalf("题图来源应紧跟头图、是图注，got %+v; kinds=%v", blocks[1], findKinds(blocks))
 			}
-			if !strings.Contains(blocks[2].Text+textFromRuns(blocks[2].Runs), tc.after) {
+			if !strings.Contains(blocks[2].PlainText(), tc.after) {
 				t.Fatalf("题图挪走后原来的顺序不变，第三块应是 %q，got %+v", tc.after, blocks[2])
 			}
 			if n := strings.Count(strings.Join(findKinds(blocks), " "), "cap"); n != 1 {
@@ -2265,7 +2265,7 @@ func TestHeadImageCreditGroupMovesTogether(t *testing.T) {
 		}
 		for n, text := range want {
 			b := blocks[n+1]
-			if b.K != "cap" || !strings.Contains(b.Text+textFromRuns(b.Runs), text) {
+			if b.K != "cap" || !strings.Contains(b.PlainText(), text) {
 				t.Fatalf("头图下第 %d 条图注应是 %q，got %+v; kinds=%v", n+1, text, b, findKinds(blocks))
 			}
 		}
@@ -2284,7 +2284,7 @@ func TestHeadImageCreditGroupMovesTogether(t *testing.T) {
 	_, blocks, _ = extractArticleBlocks(jsContentWrap(head + lead + grey("作者：甲") +
 		grey("题图：两代包装对比") + grey("图片来源：品牌档案馆") + body))
 	capsAfterHead(t, blocks, "题图：两代包装对比", "图片来源：品牌档案馆")
-	if b := blocks[3]; !strings.Contains(textFromRuns(b.Runs)+b.Text, "两代包装放在一起看") {
+	if b := blocks[3]; !strings.Contains(b.PlainText(), "两代包装放在一起看") {
 		t.Fatalf("两行图注挪走后导语接在后面，got %+v; kinds=%v", b, findKinds(blocks))
 	}
 

@@ -592,3 +592,8 @@ func TestDistributionCaptionDropsSwipeHint(t *testing.T) {
 		}
 	}
 }
+
+// inlinePlainText 给 contrib_test.go 拼投稿块的字用，同 blockPlainText。
+func inlinePlainText(text string, runs []Run) string {
+	return blockPlainText(Block{Text: text, Runs: runs})
+}

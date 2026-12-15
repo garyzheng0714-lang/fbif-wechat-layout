@@ -674,5 +674,5 @@ func defaultRuleStoreDocumentV2() ruleStoreDocumentV2 {
 }
 
 // tailCreditRegexDefault 裸署名行（来源、作者、编辑、出品…，冒号竖线都认）。网站那份在
-// public/js/rule-behavior-foodtalks.js TAIL_CREDIT_REGEX_DEFAULT；解析认开头署名组也用它（wechat_blocks.go）。
+// public/js/rule-behavior-foodtalks.js TAIL_CREDIT_REGEX_DEFAULT；解析认开头署名组也用它（wechat_captions.go）。
 const tailCreditRegexDefault = `^(?:来源|出处|作者|编辑|编审|责编|主编|总编辑|新媒体编辑|中文编辑|英文来源|美编|视觉|新视觉|创意|出品|策划|监制|撰文|撰稿|排版|设计|校对|审校|审核|选题|翻译|编译|采访|文)(?:\s*[/／、]\s*(?:来源|出处|作者|编辑|编审|责编|主编|总编辑|新媒体编辑|中文编辑|英文来源|美编|视觉|新视觉|创意|出品|策划|监制|撰文|撰稿|排版|设计|校对|审校|审核|选题|翻译|编译|采访|文))?\s*[：:｜|]\s*\S`

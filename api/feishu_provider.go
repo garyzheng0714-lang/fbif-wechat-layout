@@ -30,6 +30,105 @@ func (e *feishuWikiAccessError) Error() string {
 	return fmt.Sprintf("feishu wiki node access denied (code %d): %s", e.code, e.msg)
 }
 
+// feishuAPIStatusError 飞书接口回了非 2xx。只带飞书业务码，不带 msg/正文：日志里能分清是哪类拒绝（2026-10-15
+// 导入失败只剩 "status 400"，查不出是授权过期还是导出被拒）。
+type feishuAPIStatusError struct {
+	Status int // HTTP 状态
+	Code   int // 飞书业务码，体里没有就是 0
+}
+
+func (e *feishuAPIStatusError) Error() string {
+	if e.Code != 0 {
+		return fmt.Sprintf("feishu API status %d (code=%d)", e.Status, e.Code)
+	}
+	return fmt.Sprintf("feishu API status %d", e.Status)
+}
+
+// feishuExportFailureKind 飞书导出（连同找文档、读知识库节点）出的错归哪一类。只在 feishuExportFailureOf 认一次，
+// 网页（feishuExportErrorResponse）、日志标签（feishuExportErrorLabel）、排版接口（layoutFeishuFailureError）
+// 各把类换成自己的说法和状态码。一条错误链只有一个底（都是单个 %w），各类互不重叠。
+type feishuExportFailureKind int
+
+const (
+	feishuFailedNone            feishuExportFailureKind = iota
+	feishuFailedUpstream                                // 以下都不是：连不上、解析不了…
+	feishuFailedAuth                                    // 登录、授权（authFailures 认得的），看 AuthCode
+	feishuFailedWikiAccess                              // 知识库节点读不到，看 WikiCode（131005 是找不到）
+	feishuFailedWikiNotDocument                         // 知识库节点不是文档
+	feishuFailedExportTimeout                           // errFeishuExportTimeout：飞书一直没生成好 Word
+	feishuFailedDeadline                                // 到点（context.DeadlineExceeded）
+	feishuFailedCanceled                                // 取消了（context.Canceled）
+	feishuFailedTask                                    // 导出任务失败，看 JobStatus
+	feishuFailedAPIStatus                               // 飞书接口回了非 2xx，看 HTTPStatus
+)
+
+type feishuExportFailure struct {
+	Kind       feishuExportFailureKind
+	Err        error
+	AuthStatus int
+	AuthCode   string
+	WikiCode   int
+	JobStatus  int
+	HTTPStatus int
+}
+
+func feishuExportFailureOf(err error) feishuExportFailure {
+	f := feishuExportFailure{Err: err}
+	var wikiErr *feishuWikiAccessError
+	var taskErr *feishuExportTaskError
+	var apiErr *feishuAPIStatusError
+	authStatus, authCode, authErr := authErrorStatus(err)
+	switch {
+	case err == nil:
+		f.Kind = feishuFailedNone
+	case errors.As(err, &wikiErr):
+		f.Kind, f.WikiCode = feishuFailedWikiAccess, wikiErr.code
+	case errors.Is(err, errFeishuWikiNotDocument):
+		f.Kind = feishuFailedWikiNotDocument
+	case authErr:
+		f.Kind, f.AuthStatus, f.AuthCode = feishuFailedAuth, authStatus, authCode
+	case errors.Is(err, errFeishuExportTimeout):
+		f.Kind = feishuFailedExportTimeout
+	case errors.Is(err, context.DeadlineExceeded):
+		f.Kind = feishuFailedDeadline
+	case errors.Is(err, context.Canceled):
+		f.Kind = feishuFailedCanceled
+	case errors.As(err, &taskErr):
+		f.Kind, f.JobStatus = feishuFailedTask, taskErr.JobStatus
+	case errors.As(err, &apiErr):
+		f.Kind, f.HTTPStatus = feishuFailedAPIStatus, apiErr.Status
+	default:
+		f.Kind = feishuFailedUpstream
+	}
+	return f
+}
+
+// feishuExportTaskGroup 导出任务状态码归哪类，网页和排版接口都按它分（日志标签另按 feishuExportStatusLabel 逐个写）。
+type feishuExportTaskGroup int
+
+const (
+	feishuTaskOther    feishuExportTaskGroup = iota
+	feishuTaskTooLarge                       // 107 超过导出上限、6000 图太多
+	feishuTaskDenied                         // 109 有块不许导、110 没权限、122 禁止复制
+	feishuTaskGone                           // 111 删了、123 找不到
+	feishuTaskTimeout                        // 108
+)
+
+func feishuExportTaskGroupOf(jobStatus int) feishuExportTaskGroup {
+	switch jobStatus {
+	case 107, 6000:
+		return feishuTaskTooLarge
+	case 109, 110, 122:
+		return feishuTaskDenied
+	case 111, 123:
+		return feishuTaskGone
+	case 108:
+		return feishuTaskTimeout
+	default:
+		return feishuTaskOther
+	}
+}
+
 type feishuExportTaskError struct {
 	JobStatus int
 	Message   string
@@ -194,15 +293,14 @@ func (p *httpFeishuProvider) doJSONMode(ctx context.Context, method, endpoint, a
 		if tolerantStatus && json.Unmarshal(responseBody, target) == nil {
 			return nil
 		}
-		// 只带飞书业务码，不带 msg/正文：日志里能分清是哪类拒绝（2026-10-15
-		// 导入失败只剩 "status 400"，查不出是授权过期还是导出被拒）。
 		var envelope struct {
 			Code int `json:"code"`
 		}
-		if json.Unmarshal(responseBody, &envelope) == nil && envelope.Code != 0 {
-			return fmt.Errorf("feishu API status %d (code=%d)", resp.StatusCode, envelope.Code)
+		statusErr := &feishuAPIStatusError{Status: resp.StatusCode}
+		if json.Unmarshal(responseBody, &envelope) == nil {
+			statusErr.Code = envelope.Code
 		}
-		return fmt.Errorf("feishu API status %d", resp.StatusCode)
+		return statusErr
 	}
 	if err := json.Unmarshal(responseBody, target); err != nil {
 		return fmt.Errorf("decode feishu API response: %w", err)

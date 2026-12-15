@@ -430,7 +430,6 @@ curl -sS --max-time 40 -H "Authorization: Bearer $FLK" \
 | code | 意思 |
 | --- | --- |
 | `reader_fallback` | 这个网页直接抓不到正文，改用阅读模式取回的 Markdown 排的：小标题、加粗、图注可能不如直接抓准，请过目 |
-| `render_note` | 排版程序排的时候留意到的事，message 里写了具体是什么 |
 
 ## 限额
 

@@ -5,6 +5,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 )
@@ -21,6 +22,7 @@ const (
 	layoutPollMaxWait       = maxFeishuStatusLongPollWait // 25 秒，和编辑器的飞书长轮询同一个上限
 	layoutPendingRetryAfter = 2 * time.Second
 	layoutClientTimeout     = 130 * time.Second // 说明书里建议调用方设的 HTTP 超时：大于 wait_seconds 上限加余量
+	layoutPollClientTimeout = 40 * time.Second  // 说明书里轮询的 HTTP 超时：大于一次轮询最多等的时间加余量
 
 	layoutOperationTimeout  = 5 * time.Minute // 一篇从收下到排完的总时限
 	layoutResultTTL         = 15 * time.Minute
@@ -66,6 +68,19 @@ func layoutDurationLabel(d time.Duration) string {
 
 func layoutBytesLabel(n int64) string { return fmt.Sprintf("%d MB", n>>20) }
 
+// layoutLostRetryWaits 排版工具重启丢了稿（operation_lost）时调用方重提前依次等多久：错误说明、说明书正文和
+// 示例客户端都照这一份写。
+var layoutLostRetryWaits = []time.Duration{10 * time.Second, 30 * time.Second, 60 * time.Second}
+
+// layoutLostRetryWaitsLabel 「10 秒、30 秒、60 秒」：一律按秒说。
+func layoutLostRetryWaitsLabel() string {
+	parts := make([]string, len(layoutLostRetryWaits))
+	for i, wait := range layoutLostRetryWaits {
+		parts[i] = fmt.Sprintf("%d 秒", wait/time.Second)
+	}
+	return strings.Join(parts, "、")
+}
+
 var layoutLimits = []layoutLimit{
 	{"每把钥匙同时在排", fmt.Sprint(layoutPerKeyConcurrent), "从提交算到排完（拿到 202 之后后台还在排的也算），超了回 503 busy"},
 	{"每把钥匙每分钟提交", fmt.Sprint(layoutPerKeyPerMinute), "超了回 429 rate_limited，retry_after_seconds 写着还要等几秒"},
@@ -79,7 +94,7 @@ var layoutLimits = []layoutLimit{
 	{"上传的 Word", layoutBytesLabel(layoutFileMaxBytes), fmt.Sprintf("超了回 413 file_too_large；上传本身最多可以传 %s", layoutDurationLabel(layoutUploadReadTimeout))},
 	{"Word 去掉图片后", layoutBytesLabel(layoutDocxMaxBytes), "图片单独转存不算在内；超了多半是嵌了附件或对象，回 413 file_too_large"},
 	{"标题", fmt.Sprintf("%d 字", layoutTitleMaxRunes), "超了回 400 bad_request"},
-	{"建议的客户端超时", layoutDurationLabel(layoutClientTimeout), "比 wait_seconds 上限多留余量，curl 用 --max-time 130"},
+	{"建议的客户端超时", layoutDurationLabel(layoutClientTimeout), fmt.Sprintf("比 wait_seconds 上限多留余量，curl 用 --max-time %d", int(layoutClientTimeout/time.Second))},
 }
 
 // layoutWindow 一个固定 1 分钟的计数窗口。

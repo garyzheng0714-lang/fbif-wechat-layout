@@ -115,11 +115,12 @@ func handleHTMLToBlocks(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "html 不能为空"})
 		return
 	}
-	title, blocks, author := extractArticleBlocks(req.HTML)
+	title, blocks, _ := extractArticleBlocks(req.HTML)
+	// author 一直是空串（转换器不认作者），键留着：FoodTalks_Feed 读它。
 	writeJSON(w, http.StatusOK, map[string]any{
 		"title":  title,
 		"blocks": blocks,
-		"author": author,
+		"author": "",
 	})
 }
 

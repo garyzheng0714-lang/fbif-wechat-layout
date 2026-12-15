@@ -107,3 +107,15 @@ func canonicalBlockKind(k string) string {
 	}
 	return k
 }
+
+// PlainText 这一块的字：有 runs 就把各片的字接起来，没有就是 Text。空白原样留着，怎么收由调用方定。
+func (b Block) PlainText() string {
+	if len(b.Runs) == 0 {
+		return b.Text
+	}
+	var out strings.Builder
+	for _, run := range b.Runs {
+		out.WriteString(run.Text)
+	}
+	return out.String()
+}

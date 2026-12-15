@@ -134,7 +134,7 @@ func TestStripWechatTrailerBlocksCutsMoreArticlesAndExternalTail(t *testing.T) {
 		{K: "img", Src: "https://mmbiz.qpic.cn/card.png"},
 	}
 	got := stripWechatTrailerBlocks(more)
-	if len(got) != 1 || wechatTrailerBlockText(got[0]) != "正文保留。" {
+	if len(got) != 1 || strings.TrimSpace(got[0].PlainText()) != "正文保留。" {
 		t.Fatalf("应从更多文章切开：%#v", got)
 	}
 
@@ -173,7 +173,7 @@ func TestStripWechatTrailerBlocksCutsSourceFollowPrompt(t *testing.T) {
 	if len(got) != len(blocks)-2 {
 		t.Fatalf("应切在关注引导处，保留 %d 块，实际 %d 块", len(blocks)-2, len(got))
 	}
-	if wechatTrailerBlockText(got[0]) != "点击上方蓝字关注我们" || wechatTrailerBlockText(got[len(got)-1]) != "谁就能在无糖红海之外，切出一块新大陆。" {
+	if strings.TrimSpace(got[0].PlainText()) != "点击上方蓝字关注我们" || strings.TrimSpace(got[len(got)-1].PlainText()) != "谁就能在无糖红海之外，切出一块新大陆。" {
 		t.Fatalf("开头与正文结尾应保留：%+v", got)
 	}
 }
@@ -189,7 +189,7 @@ func TestStripWechatTrailerBlocksCutsLikePrompt(t *testing.T) {
 		Block{K: "txt", Runs: []Run{{Type: "txt", Text: `喜欢文章点击"在看、点赞、分享"`, Bold: true}}},
 	)
 	got := stripWechatTrailerBlocks(blocks)
-	if len(got) != len(blocks)-1 || wechatTrailerBlockText(got[len(got)-1]) != "这些都在提醒后面想入局的后来者，得谨慎一点。" {
+	if len(got) != len(blocks)-1 || strings.TrimSpace(got[len(got)-1].PlainText()) != "这些都在提醒后面想入局的后来者，得谨慎一点。" {
 		t.Fatalf("应只切掉文末的在看引导：%+v", got)
 	}
 }

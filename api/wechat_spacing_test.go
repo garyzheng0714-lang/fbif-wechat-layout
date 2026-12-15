@@ -17,7 +17,7 @@ func tightTexts(blocks []Block) []string {
 	var out []string
 	for _, b := range blocks {
 		if b.TightBefore {
-			out = append(out, strings.TrimSpace(textFromRuns(b.Runs)+b.Text))
+			out = append(out, strings.TrimSpace(b.PlainText()))
 		}
 	}
 	return out

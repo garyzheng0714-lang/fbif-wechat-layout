@@ -71,8 +71,9 @@ type preparedDistribution struct {
 	Credits []string // 署名（「作者：Sage」「编辑：Bobo」），写进文末声明
 }
 
+// blockPlainText 外发规则看的字：空白收成一个空格。
 func blockPlainText(block Block) string {
-	return inlinePlainText(block.Text, block.Runs)
+	return compactSpaces(block.PlainText())
 }
 
 // prepareDistribution 按多平台规则整理正文块，顺序固定：

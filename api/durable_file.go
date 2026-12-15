@@ -163,3 +163,13 @@ func (d *durableDoc[D]) onWrite(fn func()) {
 	defer d.mu.Unlock()
 	d.written = fn
 }
+
+// writeFileAtomic 先写同目录的「名字.tmp」再改名换上：读的人只看到旧的或新的整份。不 fsync，
+// 比 writeDurableFile 弱；智能体入口的记录和屏蔽名单用它（重启丢了最多让人重排一次）。
+func writeFileAtomic(name string, data []byte) error {
+	tmp := name + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, name)
+}

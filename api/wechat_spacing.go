@@ -30,14 +30,9 @@ func boxLeavesSpace(n *html.Node, tag string, top bool) bool {
 	marginZero := !tagsWithDefaultVerticalMargin[tag]
 	paddingZero := true
 	sized := false
-	for _, decl := range strings.Split(getAttr(n, "style"), ";") {
-		kv := strings.SplitN(decl, ":", 2)
-		if len(kv) != 2 {
-			continue
-		}
-		prop := strings.ToLower(strings.TrimSpace(kv[0]))
-		value := strings.TrimSpace(strings.TrimSuffix(strings.ToLower(strings.TrimSpace(kv[1])), "!important"))
-		if value == "" {
+	for _, decl := range inlineStyleDecls(getAttr(n, "style")) {
+		prop, value := decl.Prop, decl.Value()
+		if decl.Malformed || value == "" {
 			continue
 		}
 		edge := "margin-bottom"
@@ -86,10 +81,9 @@ func shorthandEdgeIsZero(value string, top, block bool) bool {
 // isBoxElement 不在块标签里、但写了 display 自成一块的元素（<span style="display:block">）也算块，
 // 它的段距同样把两段隔开。
 func isBoxElement(n *html.Node) bool {
-	for _, decl := range strings.Split(getAttr(n, "style"), ";") {
-		kv := strings.SplitN(decl, ":", 2)
-		if len(kv) == 2 && strings.ToLower(strings.TrimSpace(kv[0])) == "display" {
-			value := strings.ToLower(strings.TrimSpace(kv[1]))
+	for _, decl := range inlineStyleDecls(getAttr(n, "style")) {
+		if !decl.Malformed && decl.Prop == "display" {
+			value := strings.ToLower(decl.Raw)
 			return value != "" && value != "inline" && !strings.HasPrefix(value, "inline ")
 		}
 	}
@@ -98,10 +92,9 @@ func isBoxElement(n *html.Node) bool {
 
 // laysOutSideBySide 子元素左右并排的容器（flex、grid、表格排布），里面的几段不是上下挨着。
 func laysOutSideBySide(n *html.Node) bool {
-	for _, decl := range strings.Split(getAttr(n, "style"), ";") {
-		kv := strings.SplitN(decl, ":", 2)
-		if len(kv) == 2 && strings.ToLower(strings.TrimSpace(kv[0])) == "display" {
-			value := strings.ToLower(strings.TrimSpace(kv[1]))
+	for _, decl := range inlineStyleDecls(getAttr(n, "style")) {
+		if !decl.Malformed && decl.Prop == "display" {
+			value := strings.ToLower(decl.Raw)
 			return strings.Contains(value, "flex") || strings.Contains(value, "grid") || strings.HasPrefix(value, "table") ||
 				strings.HasPrefix(value, "inline-table")
 		}
@@ -132,7 +125,7 @@ func keepSourceTightness(decisions []RoleDecision) {
 			b.TightBefore = prev >= 0 && decisions[prev].Index == decisions[i].Index-1 &&
 				isTightTextKind(decisions[prev].Block.K) && isTightTextKind(b.K)
 		}
-		prose := b.K == "txt" && utf8.RuneCountInString(strings.Join(strings.Fields(textFromRuns(b.Runs)+b.Text), "")) >= 30
+		prose := b.K == "txt" && utf8.RuneCountInString(strings.Join(strings.Fields(b.PlainText()), "")) >= 30
 		if prose && prevProse {
 			pairs++
 			if b.TightBefore {

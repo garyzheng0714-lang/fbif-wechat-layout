@@ -173,7 +173,7 @@ func (d *layoutCallerDirectory) noteStale(stale bool, checkedAt time.Time) {
 	defer d.mu.Unlock()
 	if stale != d.stale {
 		if stale {
-			log.Printf("layout-api: 调用方名单离来源上次确认（%s）超过 10 分钟，排版接口一律 auth_unavailable", checkedAt.Format(time.RFC3339))
+			log.Printf("layout-api: 调用方名单离来源上次确认（%s）超过 %s，排版接口一律 auth_unavailable", checkedAt.Format(time.RFC3339), layoutDurationLabel(layoutCallersMaxStale))
 		} else {
 			log.Printf("layout-api: 调用方名单又和来源对上了，排版接口照常认钥匙")
 		}

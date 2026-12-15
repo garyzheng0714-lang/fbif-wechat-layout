@@ -14,10 +14,7 @@ import (
 	"fmt"
 	"net/http"
 	"path"
-	"regexp"
-	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -57,34 +54,17 @@ func newLayoutFeishu(
 	token func(ctx context.Context) (string, error),
 	prepare func(ctx context.Context, accessToken string, ref feishuDocumentRef, requestID string) (preparedFeishuDocument, error),
 ) *layoutFeishu {
-	jobs := newFeishuExportJobManager(nil)
-	jobs.slots = make(chan struct{}, layoutFeishuConcurrent)
-	jobs.maxJobs = layoutFeishuMaxJobs
-	jobs.maxResultBytes = layoutFeishuResultBytes
-	jobs.ttl = layoutFeishuJobTTL
-	jobs.consumedTTL = 0
+	jobs := newFeishuExportJobManager(nil,
+		withFeishuExportCapacity(layoutFeishuConcurrent, layoutFeishuMaxJobs, layoutFeishuResultBytes),
+		withFeishuExportRetention(layoutFeishuJobTTL, 0))
 	return &layoutFeishu{jobs: jobs, token: token, prepare: prepare}
 }
 
-// layoutFeishuOutcome 导出任务里真正出的错。任务管理器对外只留通用错误码，这里留原错误好分清「没加应用」还是「太大」。
-type layoutFeishuOutcome struct {
-	mu        sync.Mutex
-	tokenErr  error
-	exportErr error
-	size      int
-}
+// layoutFeishuTokenError 应用拿不到访问凭证，和读文档出的错分开说。报错文字照旧是原错误。
+type layoutFeishuTokenError struct{ err error }
 
-func (o *layoutFeishuOutcome) set(tokenErr, exportErr error, size int) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	o.tokenErr, o.exportErr, o.size = tokenErr, exportErr, size
-}
-
-func (o *layoutFeishuOutcome) get() (size int, tokenErr, exportErr error) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	return o.size, o.tokenErr, o.exportErr
-}
+func (e *layoutFeishuTokenError) Error() string { return e.err.Error() }
+func (e *layoutFeishuTokenError) Unwrap() error { return e.err }
 
 // exportAs 智能体替人排时先用这个人自己的飞书授权读（他读得到的文档都行，不用加应用）；
 // 他没授权、读不到，再用应用身份读，这时出的错和排版接口一样（没加应用就说加应用）。person 为 nil 只用应用身份。
@@ -101,16 +81,12 @@ func (f *layoutFeishu) exportAs(ctx context.Context, opID, requestID string, ref
 // exportWith 导出一篇，等到导完或 ctx 到点；每篇用自己的任务主人（layout-api:操作编号），不会顶掉别的导出。
 func (f *layoutFeishu) exportWith(ctx context.Context, opID, requestID string, ref feishuDocumentRef, tokenFor func(context.Context) (string, error)) (layoutFeishuDoc, *layoutError) {
 	owner := "layout-api:" + opID
-	outcome := &layoutFeishuOutcome{}
 	job, err := f.jobs.create(owner, func(jobCtx context.Context, _ feishuExportProgressReporter) (preparedFeishuDocument, error) {
 		token, err := tokenFor(jobCtx)
 		if err != nil {
-			outcome.set(err, nil, 0)
-			return preparedFeishuDocument{}, err
+			return preparedFeishuDocument{}, &layoutFeishuTokenError{err: err}
 		}
-		doc, err := f.prepare(jobCtx, token, ref, requestID)
-		outcome.set(nil, err, len(doc.Content))
-		return doc, err
+		return f.prepare(jobCtx, token, ref, requestID)
 	})
 	if err != nil {
 		return layoutFeishuDoc{}, newLayoutError(layoutErrFeishuUnavailable, "同时在导的飞书文档太多").
@@ -125,8 +101,7 @@ func (f *layoutFeishu) exportWith(ctx context.Context, opID, requestID string, r
 		case "completed":
 			return f.collect(owner, job.id)
 		case "failed", "canceled":
-			size, tokenErr, exportErr := outcome.get()
-			return layoutFeishuDoc{}, classifyLayoutFeishuError(tokenErr, exportErr, size, status.Code)
+			return layoutFeishuDoc{}, layoutFeishuFailureError(status)
 		}
 		select {
 		case <-changed:
@@ -155,47 +130,42 @@ func (f *layoutFeishu) collect(owner, jobID string) (layoutFeishuDoc, *layoutErr
 	return layoutFeishuDoc{Title: title, FileName: fileName, Docx: result.Content, ImagesMirrored: result.ImageCount}, nil
 }
 
-var layoutFeishuHTTPStatus = regexp.MustCompile(`feishu API status (\d{3})`)
-
-// classifyLayoutFeishuError 应用身份读文档，被拒、找不到基本都是没加应用（也可能删了、链接错），统一说 feishu_not_shared。
-func classifyLayoutFeishuError(tokenErr, exportErr error, size int, jobCode string) *layoutError {
-	if tokenErr != nil {
-		return newLayoutError(layoutErrFeishuUnavailable, "排版工具的飞书应用拿不到访问凭证").withCause(tokenErr)
+// layoutFeishuFailureError 应用身份读文档，被拒、找不到基本都是没加应用（也可能删了、链接错），统一说 feishu_not_shared；
+// 网页按登录的人读，删了（111、123）说找不到，和这里不同（feishuExportFailure.webResponse）。
+func layoutFeishuFailureError(status feishuExportJobStatus) *layoutError {
+	f := status.failure
+	var tokenErr *layoutFeishuTokenError
+	if errors.As(f.Err, &tokenErr) {
+		return newLayoutError(layoutErrFeishuUnavailable, "排版工具的飞书应用拿不到访问凭证").withCause(tokenErr.err)
 	}
-	if exportErr == nil {
+	if f.Kind == feishuFailedNone {
 		// 导出成功但任务管理器没收下：单篇超过结果上限就是太大，否则是同时导的结果太多。
-		if size > layoutFeishuResultBytes {
+		if status.unstoredBytes > layoutFeishuResultBytes {
 			return newLayoutError(layoutErrFeishuTooLarge,
-				fmt.Sprintf("飞书导出的 Word 有 %d MB", size>>20))
+				fmt.Sprintf("飞书导出的 Word 有 %d MB", status.unstoredBytes>>20))
 		}
-		return newLayoutError(layoutErrFeishuUnavailable, "飞书导出结果暂时存不下（"+jobCode+"）").withRetryAfter(5 * time.Second)
+		return newLayoutError(layoutErrFeishuUnavailable, "飞书导出结果暂时存不下（"+status.Code+"）").withRetryAfter(5 * time.Second)
 	}
-	var taskErr *feishuExportTaskError
-	var wikiErr *feishuWikiAccessError
-	switch {
-	case errors.Is(exportErr, context.DeadlineExceeded), errors.Is(exportErr, errFeishuExportTimeout):
-		return layoutErr(layoutErrTimeout).withCause(exportErr)
-	case errors.Is(exportErr, context.Canceled):
-		return layoutErr(layoutErrTimeout).withCause(exportErr)
-	case errors.Is(exportErr, errFeishuWikiNotDocument):
-		return layoutErr(layoutErrFeishuNotDocument).withCause(exportErr)
-	case errors.As(exportErr, &wikiErr):
-		return layoutErr(layoutErrFeishuNotShared).withCause(exportErr)
-	case errors.As(exportErr, &taskErr):
-		switch taskErr.JobStatus {
-		case 107, 6000:
-			return layoutErr(layoutErrFeishuTooLarge).withCause(exportErr)
-		case 109, 110, 111, 122, 123:
-			return layoutErr(layoutErrFeishuNotShared).withCause(exportErr)
-		case 108:
-			return layoutErr(layoutErrTimeout).withCause(exportErr)
+	switch f.Kind {
+	case feishuFailedDeadline, feishuFailedExportTimeout, feishuFailedCanceled:
+		return layoutErr(layoutErrTimeout).withCause(f.Err)
+	case feishuFailedWikiNotDocument:
+		return layoutErr(layoutErrFeishuNotDocument).withCause(f.Err)
+	case feishuFailedWikiAccess:
+		return layoutErr(layoutErrFeishuNotShared).withCause(f.Err)
+	case feishuFailedTask:
+		switch feishuExportTaskGroupOf(f.JobStatus) {
+		case feishuTaskTooLarge:
+			return layoutErr(layoutErrFeishuTooLarge).withCause(f.Err)
+		case feishuTaskDenied, feishuTaskGone:
+			return layoutErr(layoutErrFeishuNotShared).withCause(f.Err)
+		case feishuTaskTimeout:
+			return layoutErr(layoutErrTimeout).withCause(f.Err)
 		}
-	}
-	if match := layoutFeishuHTTPStatus.FindStringSubmatch(exportErr.Error()); match != nil {
-		status, _ := strconv.Atoi(match[1])
-		if status == http.StatusBadRequest || status == http.StatusForbidden || status == http.StatusNotFound {
-			return layoutErr(layoutErrFeishuNotShared).withCause(exportErr)
+	case feishuFailedAPIStatus:
+		if f.HTTPStatus == http.StatusBadRequest || f.HTTPStatus == http.StatusForbidden || f.HTTPStatus == http.StatusNotFound {
+			return layoutErr(layoutErrFeishuNotShared).withCause(f.Err)
 		}
 	}
-	return layoutErr(layoutErrFeishuUnavailable).withCause(exportErr)
+	return layoutErr(layoutErrFeishuUnavailable).withCause(f.Err)
 }

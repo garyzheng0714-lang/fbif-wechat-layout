@@ -14,7 +14,7 @@ import (
 // font-size 只允许数字 + 安全单位（防 vw/vh/calc(...) 等注入；codex P2 review）。
 var richTextFontSizeRe = regexp.MustCompile(`^\d+(\.\d+)?(px|em|rem|%|pt)$`)
 
-// rich_text_sanitize.go — 富文本（text 块 html 字段）的白名单安全校验（codex review c1）。
+// rule_rich_text_sanitize.go — 富文本（text 块 html 字段）的白名单安全校验（codex review c1）。
 //
 // P2 富文本：text 块从「散字段(content/font_size/...)」升级为单一中性 HTML 字段 html。
 // wangEditor 产出 / 迁移写入的中性 HTML 必须只含白名单标签/属性/style，禁 XSS
@@ -289,22 +289,14 @@ func validateAllowedInlineStyle(context, style string, allowed map[string]bool, 
 	if utf8.RuneCountInString(style) > 2000 || richTextStyleHasCommentOrEscape(style) {
 		return fmt.Errorf("%s style contains comment/escape or is too long", context)
 	}
-	declCount := 0
-	for _, decl := range strings.Split(style, ";") {
-		decl = strings.TrimSpace(decl)
-		if decl == "" {
-			continue
-		}
-		declCount++
-		if declCount > 40 {
+	for i, decl := range inlineStyleDecls(style) {
+		if i >= 40 {
 			return fmt.Errorf("%s style has too many declarations", context)
 		}
-		idx := strings.Index(decl, ":")
-		if idx < 0 {
-			return fmt.Errorf("%s style decl invalid: %q", context, decl)
+		if decl.Malformed {
+			return fmt.Errorf("%s style decl invalid: %q", context, decl.Text)
 		}
-		prop := strings.TrimSpace(strings.ToLower(decl[:idx]))
-		val := strings.TrimSpace(decl[idx+1:])
+		prop, val := decl.Prop, decl.Raw
 		valLower := strings.ToLower(val)
 		if !allowed[prop] {
 			return fmt.Errorf("%s style prop %q not allowed", context, prop)

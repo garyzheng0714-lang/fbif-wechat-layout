@@ -23,7 +23,7 @@ import (
 func TestLayoutWechatURLBecomesBlocksCarrier(t *testing.T) {
 	env := newLayoutTestEnv(t)
 	blocks := []Block{{K: "h", Level: 2, Text: "小标题"}, {K: "txt", Text: "正文第一段"}}
-	env.fetcher.article = layoutFetchedArticle{Title: "原文标题", Blocks: blocks, SourceName: "来源号", Byline: "作者甲",
+	env.fetcher.article = directArticle{Title: "原文标题", Blocks: blocks, SourceName: "来源号", Byline: "作者甲",
 		OriginalSourceURL: "https://example.com/original"}
 	url := "https://mp.weixin.qq.com/s/abcdefg"
 	result := decodeLayoutResultBody(t, env.postJSON(env.keys.active, map[string]any{"account": "ft-default", "url": url}))
@@ -38,8 +38,8 @@ func TestLayoutWechatURLBecomesBlocksCarrier(t *testing.T) {
 	}
 	provenance := in.FetchMeta.Provenance
 	in.FetchMeta.Provenance = nil
-	if in.FetchMeta != (layoutFetchMeta{Title: "原文标题", Source: url, SourceName: "来源号", Byline: "作者甲", OriginalSourceURL: "https://example.com/original"}) {
-		t.Fatalf("fetch-article 的块外字段原样带上：%+v", in.FetchMeta)
+	if in.FetchMeta != (layoutFetchMeta{Source: url}) {
+		t.Fatalf("排版程序认导入链接看 fetch_meta.source：%+v", in.FetchMeta)
 	}
 	if provenance == nil || *provenance != (articleProvenance{Original: false, Source: "来源号"}) {
 		t.Fatalf("和发布流程同一个原创/转载判定：%+v", provenance)
@@ -76,7 +76,6 @@ func TestLayoutWechatURLWithoutBodyIsVerifyPage(t *testing.T) {
 func TestLayoutWebURLFallsBackToReaderMarkdown(t *testing.T) {
 	env := newLayoutTestEnv(t)
 	env.fetcher.readerTitle, env.fetcher.readerText = "网页标题", "# 网页标题\n\n正文"
-	env.node.warnings = `["表格太宽，已缩小", {"code":"heading_guess","message":"小标题是猜的"}]`
 	url := "https://www.example.com/news/1.html"
 	result := decodeLayoutResultBody(t, env.postJSON(env.keys.active, map[string]any{"account": "ft-default", "url": url}))
 	in := env.node.lastRequest(t).Input
@@ -87,7 +86,7 @@ func TestLayoutWebURLFallsBackToReaderMarkdown(t *testing.T) {
 	for _, w := range result.Warnings {
 		codes = append(codes, w.Code+":"+w.Message)
 	}
-	want := []string{"reader_fallback:" + layoutWarning("reader_fallback").Message, "render_note:表格太宽，已缩小", "heading_guess:小标题是猜的"}
+	want := []string{"reader_fallback:" + layoutWarning("reader_fallback").Message}
 	if strings.Join(codes, "|") != strings.Join(want, "|") {
 		t.Fatalf("提醒：%v", codes)
 	}
@@ -520,8 +519,7 @@ func TestLayoutNodeClientContract(t *testing.T) {
 	if got.path != "/layout" || got.auth != "Bearer tok" || got.body["account"] != "fbif" {
 		t.Fatalf("合同：%+v", got)
 	}
-	if out.HTML != "<p>x</p>" || out.Summary != "S" || out.Repost || !out.Footer || out.Stats.Headings != 3 || out.Rule.Revision != 4 ||
-		len(normalizeLayoutNodeWarnings(out.Warnings)) != 1 {
+	if out.HTML != "<p>x</p>" || out.Summary != "S" || out.Repost || !out.Footer || out.Stats.Headings != 3 || out.Rule.Revision != 4 {
 		t.Fatalf("回答：%+v", out)
 	}
 
@@ -572,20 +570,6 @@ func TestLayoutNodeErrorsMapToPublicCodes(t *testing.T) {
 	}
 	if lerr := layoutNodeError(422, "empty_article", "这篇只有图片"); lerr.message() != "这篇只有图片" {
 		t.Fatalf("内容本身的问题原话转告：%q", lerr.message())
-	}
-}
-
-func TestNormalizeLayoutNodeWarnings(t *testing.T) {
-	got := normalizeLayoutNodeWarnings(json.RawMessage(`["  ", "a", {"code":"","message":"b"}, {"code":"c"}, 3, {}]`))
-	want := []layoutWarningJSON{{Code: layoutWarningRenderNote, Message: "a"}, {Code: layoutWarningRenderNote, Message: "b"}, {Code: "c", Message: "c"}}
-	if fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Fatalf("%+v", got)
-	}
-	if out := normalizeLayoutNodeWarnings(nil); out == nil || len(out) != 0 {
-		t.Fatal("没有提醒是空数组")
-	}
-	if out := normalizeLayoutNodeWarnings(json.RawMessage(`{"x":1}`)); len(out) != 0 {
-		t.Fatal("不是数组就当没有")
 	}
 }
 

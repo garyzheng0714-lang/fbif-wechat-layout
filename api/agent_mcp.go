@@ -37,10 +37,9 @@ import (
 
 const (
 	// agentToolWait 一次工具调用最多等多久：Codex 默认一次调用 60 秒超时，留出余量，没完就给编号让它再来取。
+	// 排好的成品和排版接口的一起存在操作库里（layoutResultTTL、layoutResultMaxBytes，重启就没了；编辑器链接不受影响，
+	// 它按记下的输入重新导入）。
 	agentToolWait = 40 * time.Second
-	// agentJobKeep 排好的成品在内存里留多久（重启就没了；编辑器链接不受影响，它按记下的输入重新导入）。
-	agentJobKeep = 15 * time.Minute
-	agentMaxJobs = 500
 	// agentRecordKeep 交接记录（编辑器打开要用的输入）留多久；agentRecordsMaxBytes 全部记录合计上限，满了先丢最早的。
 	agentRecordKeep      = 7 * 24 * time.Hour
 	agentRecordsMaxBytes = 2 << 30
@@ -117,7 +116,6 @@ func registerAgentEntry(mux *http.ServeMux, deps agentDeps) error {
 		site:    strings.TrimRight(deps.site, "/"),
 		now:     deps.now,
 		wait:    deps.wait,
-		jobs:    map[string]*agentJob{},
 		uploads: map[string]*agentUpload{},
 	}
 	guard.Register(mux)
@@ -153,22 +151,7 @@ type agentHub struct {
 	wait    time.Duration
 
 	mu      sync.Mutex
-	jobs    map[string]*agentJob
 	uploads map[string]*agentUpload
-}
-
-// agentJob 一篇正在排或刚排好的。
-type agentJob struct {
-	id       string
-	personID string
-	account  accountMeta
-	created  time.Time
-	done     chan struct{}
-
-	// 下面两个在 done 关上之后才读。
-	result   layoutResultJSON
-	err      *layoutError
-	finished time.Time
 }
 
 // agentUpload 一个传 Word 的一次性地址。busy 正在传，ready 传好了。
@@ -186,15 +169,6 @@ func (h *agentHub) editorURL(account accountMeta, id string) string {
 
 func (h *agentHub) dropExpiredLocked() {
 	now := h.now()
-	for id, job := range h.jobs {
-		select {
-		case <-job.done:
-			if now.Sub(job.finished) > agentJobKeep {
-				delete(h.jobs, id)
-			}
-		default:
-		}
-	}
 	for id, up := range h.uploads {
 		if now.After(up.expires) {
 			delete(h.uploads, id)
@@ -215,14 +189,14 @@ func (h *agentHub) mcpHandler() http.Handler {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "layout_article",
 		Title:       "排版",
-		Description: "按某个账号的样式排一篇文章。url、markdown、text、upload_id 只给一个。最多等 40 秒，排好给 editor_url；没排完给 result_id，用 get_layout_result 接着等。",
+		Description: "按某个账号的样式排一篇文章。url、markdown、text、upload_id 只给一个。最多等 " + layoutDurationLabel(agentToolWait) + "，排好给 editor_url；没排完给 result_id，用 get_layout_result 接着等。",
 		InputSchema: agentLayoutInputSchema(),
 		Annotations: &mcp.ToolAnnotations{OpenWorldHint: ptrBool(true), DestructiveHint: ptrBool(false)},
 	}, h.toolLayout)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "get_layout_result",
 		Title:       "取排版结果",
-		Description: "取 layout_article 没排完的那一篇，最多等 40 秒。include_html=true 时带上成品 HTML（很长，一般不用：给用户 editor_url 就行）。",
+		Description: "取 layout_article 没排完的那一篇，最多等 " + layoutDurationLabel(agentToolWait) + "。include_html=true 时带上成品 HTML（很长，一般不用：给用户 editor_url 就行）。",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true},
 	}, h.toolResult)
 	mcp.AddTool(server, &mcp.Tool{
@@ -234,7 +208,7 @@ func (h *agentHub) mcpHandler() http.Handler {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "prepare_upload",
 		Title:       "传 Word",
-		Description: "要排 Word（.docx、.doc）时先调这个，拿一个 10 分钟内有效、只能用一次的上传地址，在终端里运行返回的 command（把 <本地文件路径> 换成文件路径），传完把 upload_id 交给 layout_article。",
+		Description: "要排 Word（.docx、.doc）时先调这个，拿一个 " + layoutDurationLabel(agentUploadTTL) + "内有效、只能用一次的上传地址，在终端里运行返回的 command（把 <本地文件路径> 换成文件路径），传完把 upload_id 交给 layout_article。",
 		Annotations: &mcp.ToolAnnotations{IdempotentHint: false, DestructiveHint: ptrBool(false), OpenWorldHint: ptrBool(false)},
 	}, h.toolPrepareUpload)
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
@@ -357,43 +331,30 @@ func (h *agentHub) toolLayout(ctx context.Context, req *mcp.CallToolRequest, in 
 	}
 	caller := agentCaller(person.ID)
 	release, lerr := h.layout.limits.acquireRender(caller)
-	if lerr == nil && lreq.Kind == layoutInputWechatURL {
-		if lerr = h.layout.limits.allowWechatFetch(); lerr != nil {
-			release()
-		}
-	}
 	if lerr != nil {
 		return nil, agentLayoutOutput{}, errors.New(agentLimitMessage(lerr))
 	}
 	id := newAgentID()
 	rec.ID, lreq.RequestID = id, id
 	lreq.Caller = layoutCaller{Code: caller, Name: person.Name}
+	op, lerr := h.layout.submit(lreq, release, id)
+	if lerr != nil {
+		return nil, agentLayoutOutput{}, errors.New(agentLimitMessage(lerr))
+	}
 	if lreq.Kind == layoutInputFeishuDoc {
 		lreq.FeishuAsPerson = h.feishuTokenFor(person.ID)
 	}
 	if err := h.records.save(rec, lreq.File); err != nil {
 		release()
+		h.layout.ops.deliver(op, layoutResultJSON{}, layoutErr(layoutErrRenderFailed).withCause(err))
 		log.Printf("agent-mcp: %s 交接记录没存下来：%v", id, err)
 		return nil, agentLayoutOutput{}, errors.New("排版工具这边没存下来，再试一次")
 	}
-
-	job := &agentJob{id: id, personID: person.ID, account: lreq.Account, created: h.now(), done: make(chan struct{})}
-	h.mu.Lock()
-	h.dropExpiredLocked()
-	if len(h.jobs) >= agentMaxJobs {
-		h.mu.Unlock()
-		release()
-		return nil, agentLayoutOutput{}, errors.New("排版工具这会儿太忙，过几分钟再试")
-	}
-	h.jobs[id] = job
-	h.mu.Unlock()
-
-	op := &layoutOperation{id: id, caller: caller, requestID: id, created: job.created, done: make(chan struct{}), state: layoutStateRunning}
-	entry := layoutRequestLog{RequestID: id, Caller: caller, Account: lreq.Account.ID, Kind: string(lreq.Kind), Started: job.created}
+	entry := layoutRequestLog{RequestID: id, Caller: caller, Account: lreq.Account.ID, Kind: string(lreq.Kind), Started: op.created}
 	h.layout.launch(op, entry, lreq, release, func(result layoutResultJSON, lerr *layoutError) {
-		h.finish(job, result, lerr)
+		h.finish(id, person.ID, result, lerr)
 	})
-	return nil, h.waitLayout(ctx, job, false), nil
+	return nil, h.waitLayout(ctx, op, false), nil
 }
 
 // parseLayoutInput 认输入，同时写好交接记录（编辑器按它重新导入）。输入种类和编辑器上的操作一一对应：
@@ -504,48 +465,43 @@ func agentLimitMessage(lerr *layoutError) string {
 	return lerr.message()
 }
 
-func (h *agentHub) finish(job *agentJob, result layoutResultJSON, lerr *layoutError) {
+// finish 排完、存进操作库之前：记下校对原文，排好就开查。
+func (h *agentHub) finish(id, personID string, result layoutResultJSON, lerr *layoutError) {
 	if lerr == nil {
 		title := result.Title
-		if err := h.records.update(job.id, func(rec *agentRecord) {
+		if err := h.records.update(id, func(rec *agentRecord) {
 			rec.Title, rec.CheckTitle, rec.CheckText = title, result.check.Title, result.check.Text
 		}); err != nil {
-			log.Printf("agent-mcp: %s 校对原文没记下：%v", job.id, err)
+			log.Printf("agent-mcp: %s 校对原文没记下：%v", id, err)
 		}
 		// 和编辑器一样，一排好就开查：智能体再来问、人打开编辑器，接上的都是这一次。
 		if result.check.Text != "" {
 			go func(personID string, source articleCheckSource) {
 				_, _ = h.checker.check(context.Background(), personID, source.Title, source.Text, "", false)
-			}(job.personID, result.check)
+			}(personID, result.check)
 		}
 	}
-	h.mu.Lock()
-	job.result, job.err, job.finished = result, lerr, h.now()
-	h.mu.Unlock()
-	close(job.done)
 }
 
 // waitLayout 等到排完或 agentToolWait 到点、调用方断开。
-func (h *agentHub) waitLayout(ctx context.Context, job *agentJob, includeHTML bool) agentLayoutOutput {
+func (h *agentHub) waitLayout(ctx context.Context, op *layoutOperation, includeHTML bool) agentLayoutOutput {
 	timer := time.NewTimer(h.wait)
 	defer timer.Stop()
 	select {
-	case <-job.done:
+	case <-op.done:
 	case <-timer.C:
 	case <-ctx.Done():
 	}
-	view := layoutAccountView(job.account)
-	out := agentLayoutOutput{ResultID: job.id, Account: view.Name, PasteInto: view.PasteInto}
+	view := layoutAccountView(op.account)
+	out := agentLayoutOutput{ResultID: op.id, Account: view.Name, PasteInto: view.PasteInto}
 	select {
-	case <-job.done:
+	case <-op.done:
 	default:
 		out.Status = "running"
 		out.Next = "还在排：用这个 result_id 调 get_layout_result 接着等"
 		return out
 	}
-	h.mu.Lock()
-	result, lerr := job.result, job.err
-	h.mu.Unlock()
+	result, lerr := op.outcome()
 	if lerr != nil {
 		out.Status, out.Error = "failed", agentLayoutErrorMessage(lerr)
 		out.Next = "没排成：按 error 说的改了再调 layout_article"
@@ -553,7 +509,7 @@ func (h *agentHub) waitLayout(ctx context.Context, job *agentJob, includeHTML bo
 	}
 	repost := result.Repost
 	out.Status = "done"
-	out.EditorURL = h.editorURL(job.account, job.id)
+	out.EditorURL = h.editorURL(op.account, op.id)
 	out.Title, out.Summary, out.Repost = result.Title, result.Summary, &repost
 	out.Images, out.Headings = result.Stats.Images, result.Stats.Headings
 	for _, w := range result.Warnings {
@@ -573,15 +529,9 @@ func agentLayoutErrorMessage(lerr *layoutError) string {
 	return lerr.message()
 }
 
-func (h *agentHub) lookupJob(personID, id string) (*agentJob, bool) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.dropExpiredLocked()
-	job := h.jobs[id]
-	if job == nil || job.personID != personID {
-		return nil, false
-	}
-	return job, true
+// lookupJob 这个人刚交的那篇（还在操作库里的）。
+func (h *agentHub) lookupJob(personID, id string) (*layoutOperation, bool) {
+	return h.layout.ops.get(agentCaller(personID), id)
 }
 
 func (h *agentHub) toolResult(ctx context.Context, req *mcp.CallToolRequest, in agentResultInput) (*mcp.CallToolResult, agentLayoutOutput, error) {
@@ -590,8 +540,8 @@ func (h *agentHub) toolResult(ctx context.Context, req *mcp.CallToolRequest, in 
 		return nil, agentLayoutOutput{}, err
 	}
 	id := strings.TrimSpace(in.ResultID)
-	if job, ok := h.lookupJob(person.ID, id); ok {
-		return nil, h.waitLayout(ctx, job, in.IncludeHTML), nil
+	if op, ok := h.lookupJob(person.ID, id); ok {
+		return nil, h.waitLayout(ctx, op, in.IncludeHTML), nil
 	}
 	// 内存里没了（过了 15 分钟或重启过），编辑器链接还能用：它按记下的输入重新导入。
 	rec, ok, err := h.records.load(id)
@@ -675,23 +625,21 @@ func (h *agentHub) toolCheck(ctx context.Context, req *mcp.CallToolRequest, in a
 
 // checkSource 送去校对的标题和正文：刚排好的在内存里，过了 15 分钟从交接记录取。
 func (h *agentHub) checkSource(ctx context.Context, personID, id string) (articleCheckSource, string, error) {
-	if job, ok := h.lookupJob(personID, id); ok {
+	if op, ok := h.lookupJob(personID, id); ok {
 		timer := time.NewTimer(h.wait)
 		defer timer.Stop()
 		select {
-		case <-job.done:
+		case <-op.done:
 		case <-timer.C:
 			return articleCheckSource{}, "", errors.New("还没排完：先用 get_layout_result 等排好")
 		case <-ctx.Done():
 			return articleCheckSource{}, "", ctx.Err()
 		}
-		h.mu.Lock()
-		result, lerr := job.result, job.err
-		h.mu.Unlock()
+		result, lerr := op.outcome()
 		if lerr != nil {
 			return articleCheckSource{}, "", errors.New("这一篇没排成，没法校对")
 		}
-		return result.check, job.account.ID, nil
+		return result.check, op.account.ID, nil
 	}
 	rec, ok, err := h.records.load(id)
 	if err != nil || !ok || rec.PersonID != personID {
@@ -719,7 +667,7 @@ func (h *agentHub) toolPrepareUpload(_ context.Context, req *mcp.CallToolRequest
 	}
 	if len(h.uploads) >= agentMaxUploads || mine >= agentUploadsPerPerson {
 		h.mu.Unlock()
-		return nil, agentUploadOutput{}, errors.New("等着传的 Word 太多了，先把拿到的地址用掉或等 10 分钟")
+		return nil, agentUploadOutput{}, errors.New("等着传的 Word 太多了，先把拿到的地址用掉或等 " + layoutDurationLabel(agentUploadTTL))
 	}
 	h.uploads[id] = &agentUpload{personID: person.ID, expires: h.now().Add(agentUploadTTL)}
 	h.mu.Unlock()
@@ -811,15 +759,7 @@ func (e agentUploadError) Error() string { return e.message }
 
 // receiveUpload 和排版接口传 Word 一样：只放宽这一个请求的读写超时，边读边限大小。
 func (h *agentHub) receiveUpload(w http.ResponseWriter, r *http.Request, id string) (string, int64, error) {
-	controller := http.NewResponseController(w)
-	if err := controller.SetReadDeadline(time.Now().Add(layoutUploadReadTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
-		log.Printf("agent-mcp: 放宽上传读超时失败：%v", err)
-	}
-	if err := controller.SetWriteDeadline(time.Now().Add(layoutUploadReadTimeout + 30*time.Second)); err != nil && !errors.Is(err, http.ErrNotSupported) {
-		log.Printf("agent-mcp: 放宽上传写超时失败：%v", err)
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, layoutFileMaxBytes+1<<20)
-	reader, err := r.MultipartReader()
+	reader, err := openUploadForm(w, r, "agent-mcp", 30*time.Second)
 	if err != nil {
 		return "", 0, agentUploadError{http.StatusBadRequest, "要用 multipart/form-data 传，文件放在 file 字段：curl -F 'file=@文件路径' 地址"}
 	}
@@ -836,11 +776,12 @@ func (h *agentHub) receiveUpload(w http.ResponseWriter, r *http.Request, id stri
 			}
 			return "", 0, agentUploadError{http.StatusBadRequest, "上传中断，再传一次"}
 		}
-		if part.FormName() != "file" {
+		if part.FormName() != layoutFileField {
 			_ = part.Close()
 			continue
 		}
-		name := path.Base(strings.ReplaceAll(part.FileName(), "\\", "/"))
+		// 这里按扩展名挡，排版接口按文件头认；真不是 Word 的，排版时 prepareLayoutWord 照样按文件头挡下。
+		name := uploadFileName(part)
 		ext := strings.ToLower(path.Ext(name))
 		if ext != ".docx" && ext != ".doc" {
 			_ = part.Close()
@@ -982,14 +923,6 @@ func openAgentRecords(dir string, now func() time.Time) (*agentRecordStore, erro
 func (s *agentRecordStore) jsonPath(id string) string   { return filepath.Join(s.dir, id+".json") }
 func (s *agentRecordStore) filePath(id string) string   { return filepath.Join(s.dir, id+".file") }
 func (s *agentRecordStore) uploadPath(id string) string { return filepath.Join(s.dir, "uploads", id) }
-
-func writeFileAtomic(name string, data []byte) error {
-	tmp := name + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, name)
-}
 
 func (s *agentRecordStore) save(rec agentRecord, file []byte) error {
 	s.mu.Lock()

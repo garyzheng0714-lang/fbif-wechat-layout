@@ -265,17 +265,6 @@ func mapMirroredMedia(raw string, imageMap map[string]string) string {
 	return ""
 }
 
-func inlinePlainText(text string, runs []Run) string {
-	if len(runs) == 0 {
-		return compactSpaces(text)
-	}
-	var out strings.Builder
-	for _, run := range runs {
-		out.WriteString(run.Text)
-	}
-	return compactSpaces(out.String())
-}
-
 // truncateTitleAtPause 超长时在标点处断开，不截在半个词上。2026-10-12：头条号用的是
 // short_title（≤20 字），硬截出了「三得利卖出100亿瓶绿茶，背后藏着一家2」。
 // 取不短于 minRunes、引号括号配平的最长断点；找不到才硬截。

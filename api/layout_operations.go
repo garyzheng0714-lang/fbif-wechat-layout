@@ -35,9 +35,15 @@ type layoutOperation struct {
 	done      chan struct{}
 	cancel    func()
 
+	// account、keep 建的时候定：keep 的操作（智能体入口）排完另留结构体 value、err，它要标题、摘要、校对原文，不读 JSON。
+	account accountMeta
+	keep    bool
+
 	mu       sync.Mutex
 	state    string
 	resp     layoutStoredResponse
+	value    layoutResultJSON
+	err      *layoutError
 	finished time.Time
 }
 
@@ -58,6 +64,13 @@ func (op *layoutOperation) result() layoutStoredResponse {
 	op.mu.Lock()
 	defer op.mu.Unlock()
 	return op.resp
+}
+
+// outcome keep 的操作排完的结构体，只在 done 关闭之后调用。
+func (op *layoutOperation) outcome() (layoutResultJSON, *layoutError) {
+	op.mu.Lock()
+	defer op.mu.Unlock()
+	return op.value, op.err
 }
 
 type layoutTombstone struct {
@@ -118,26 +131,44 @@ func parseLayoutOperationID(id string) (boot string, ok bool) {
 	return boot, true
 }
 
-func (s *layoutOperationStore) create(caller, requestID string) (*layoutOperation, error) {
+// create 建一个操作。id 空就发一个 op_ 编号（排版接口）；智能体入口带自己的 ag_ 编号来，结果留结构体（keep）。
+func (s *layoutOperationStore) create(caller, requestID, id string, account accountMeta) (*layoutOperation, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sweepLocked(s.now())
+	keep := id != ""
 	for attempt := 0; attempt < 4; attempt++ {
-		id, err := s.newID()
-		if err != nil {
-			return nil, err
+		if !keep {
+			generated, err := s.newID()
+			if err != nil {
+				return nil, err
+			}
+			id = generated
 		}
 		if s.ops[id] != nil {
+			if keep {
+				return nil, errors.New("排版编号已经有了：" + id)
+			}
 			continue
 		}
 		op := &layoutOperation{
 			id: id, caller: caller, requestID: requestID, created: s.now(),
-			done: make(chan struct{}), state: layoutStateRunning,
+			done: make(chan struct{}), state: layoutStateRunning, account: account, keep: keep,
 		}
 		s.ops[id] = op
 		return op, nil
 	}
 	return nil, errors.New("排版编号撞了四次")
+}
+
+// deliver 排完存下：接口回给调用方的那份（keep 的另留结构体），再交给 finish。
+func (s *layoutOperationStore) deliver(op *layoutOperation, result layoutResultJSON, lerr *layoutError) {
+	if op.keep {
+		op.mu.Lock()
+		op.value, op.err = result, lerr
+		op.mu.Unlock()
+	}
+	s.finish(op, layoutStoredFor(op.requestID, result, lerr))
 }
 
 // finish 存下最终回答并唤醒等着的请求；然后按总量挤掉最早排好的。
@@ -242,6 +273,15 @@ func (s *layoutOperationStore) startGC(every time.Duration) {
 			s.sweep()
 		}
 	}()
+}
+
+// get 取这个调用方自己的操作（智能体入口按 ag_ 编号取，不认 op_ 编号的长相）。
+func (s *layoutOperationStore) get(caller, id string) (*layoutOperation, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sweepLocked(s.now())
+	op := s.ops[id]
+	return op, op != nil && op.caller == caller
 }
 
 // lookup 只认这把钥匙自己的编号；别家的一律说找不到，不暴露别家在排什么。

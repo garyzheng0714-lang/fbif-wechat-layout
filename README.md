@@ -194,7 +194,8 @@ FBIF 内容排版与发布工具，用于把 DOCX、Markdown、剪贴板正文�
 │   └── version.json                # 部署版本信息
 ├── api/
 │   ├── main.go                     # 启动接线；静态文件与渠道路由在 static_files.go
-│   ├── article_html.go             # 取正文 HTML 与 meta
+│   ├── article_html.go             # 取正文 HTML（js_content）
+│   ├── wechat_page.go              # 公众号页面上的标题、署名、来源、转载、摘要、封面（parseWechatPage 只解析一遍）
 │   ├── article_blocks.go           # 正文块格式（说明书 docs/article-blocks.md 由它生成）
 │   ├── article_check.go            # 网页校对接口 POST /api/article-check（风险检查 + 校对复核，只查不建单）
 │   ├── account_catalog.go          # 账号目录（accountCatalog()，registry.js 的 -emit-registry 源）
@@ -205,7 +206,7 @@ FBIF 内容排版与发布工具，用于把 DOCX、Markdown、剪贴板正文�
 │   ├── rule_asset_library.go       # 素材库服务端存储
 │   ├── rule_behavior.go            # 默认行为规则和服务端合并逻辑
 │   ├── rule_config_validation.go   # 规则字段、模块、行为和取值校验
-│   ├── wechat_blocks.go            # 微信文章块提取
+│   ├── wechat_blocks.go            # 微信文章块提取（入口与段落归类；遍历、图注、强调拆在 wechat_dom/captions/emphasis.go）
 │   ├── publish_*.go                # FoodTalks 发布任务、状态机、审核、预览与 AI 元数据
 │   ├── foodtalks.go                # FoodTalks API 客户端与环境差异合同
 │   ├── feishu_docs_http.go         # 飞书云文档搜索与异步导出作业路由

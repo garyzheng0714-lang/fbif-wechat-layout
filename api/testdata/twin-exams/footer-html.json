@@ -1,7 +1,7 @@
 {
-  "_说明": "页脚高级 HTML 白名单：服务端（api/rich_text_sanitize.go validateFooterHTML，保存时校验，持久化真相）与网页（public/js/footer-html-policy.js validateFooterHTML，后台即时预览与本地快照）各写一份。true 是放行。网页这边测试用 linkedom 解析，线上是浏览器 DOMParser。",
+  "_说明": "页脚高级 HTML 白名单：服务端（api/rule_rich_text_sanitize.go validateFooterHTML，保存时校验，持久化真相）与网页（public/js/footer-html-policy.js validateFooterHTML，后台即时预览与本地快照）各写一份。true 是放行。网页这边测试用 linkedom 解析，线上是浏览器 DOMParser。",
   "impls": {
-    "go.validateFooterHTML": "api/rich_text_sanitize.go validateFooterHTML",
+    "go.validateFooterHTML": "api/rule_rich_text_sanitize.go validateFooterHTML",
     "js.validateFooterHTML": "public/js/footer-html-policy.js validateFooterHTML（linkedom 解析）"
   },
   "pairs": [["go.validateFooterHTML","js.validateFooterHTML"]],

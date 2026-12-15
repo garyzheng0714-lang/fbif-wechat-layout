@@ -14,7 +14,6 @@
 // 和旧的 render.mjs（/render，发布流水线与 Feed 在用）是两个进程，互不 import、全局互不影响。
 // 全局状态（规则、模板、localStorage）按篇重置，所以一次只排一篇：layout() 自己排队。
 import { readFile } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { BrowserLikeDOMParser } from './dom-parser.mjs';
@@ -135,7 +134,7 @@ export async function loadLayoutEngine({ publicDir, fetchRules, origin, build = 
   const { getRulePack, RULE_PACKS } = await mod('rule-packs/registry.js');
   const { mpEngineConfig, siteEngineConfig, ruleModulesOf } = await mod('engine-config.js');
   const { readFooterPanelState } = await mod('site-footer-state.js');
-  const { extractSiteSummary } = await mod('editor-shell.js');
+  const { extractSiteSummary, fetchedArticlePayload } = await mod('editor-shell.js');
   const templates = new Map();
   async function templateFor(id) {
     if (!templates.has(id)) templates.set(id, (await mod('templates/' + id + '.js')).default);
@@ -184,12 +183,14 @@ export async function loadLayoutEngine({ publicDir, fetchRules, origin, build = 
       const blocks = Array.isArray(carrier.blocks) ? carrier.blocks.map(block => ({ ...block })) : [];
       if (!blocks.length) throw new LayoutError('empty_article', '没有正文段落');
       const summary = channel.consumeSummary ? extractSiteSummary(blocks, { consume: true }) : '';
-      const data = { title: hasText(title) ? title : String(carrier.title || ''), blocks };
-      if (hasText(carrier.source)) data.source = carrier.source;
-      if (hasText(carrier.source_name)) data.source_name = carrier.source_name.trim();
-      if (hasText(carrier.byline)) data.byline = carrier.byline.trim();
-      const provenance = carrier.fetch_meta && carrier.fetch_meta.provenance;
-      if (provenance && typeof provenance === 'object') data.provenance = provenance;
+      const data = fetchedArticlePayload({
+        title: hasText(title) ? title : String(carrier.title || ''),
+        blocks,
+        source: carrier.source,
+        source_name: carrier.source_name,
+        byline: carrier.byline,
+        provenance: carrier.fetch_meta && carrier.fetch_meta.provenance,
+      });
       const isRepost = repost == null ? linkImport : !!repost;
       return { input: { kind: 'blocks', payload: data, isRepost, title: data.title, bodyOnly: false }, summary };
     }
@@ -265,8 +266,6 @@ export async function loadLayoutEngine({ publicDir, fetchRules, origin, build = 
         config_hash: String(preset.config_hash || ''),
       },
       build,
-      output_hash: 'sha256:' + createHash('sha256').update(out.html).digest('hex'),
-      warnings: [],
       check: { title: out.checkTitle, text: out.checkText },
     };
   }

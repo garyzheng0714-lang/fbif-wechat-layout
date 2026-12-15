@@ -67,6 +67,20 @@ export function hasExplicitRepostDisclosure(blocks) {
 //   onBusy(true|false)  正在抓（顶栏进度条、导入框暂停）；交给引擎后由引擎自己报进度
 //   onError(text)       抓不到，写在导入卡的错误条
 // 每次调用取新版本门，账号变了或又来一次就不提交旧结果（红线 25）。
+// /api/fetch-article 回的块和块外字段 → 交给 handleBlocks 的载荷；排版接口（render-service/layout.mjs）用同一个。
+// source_name 保留接口的字段名：渲染模板拿它当正文没写来源时的公众号名兜底；provenance 是后台的原创/转载判定
+// （和发布流程同一个函数），网站开头署名和文末声明照它写。
+export function fetchedArticlePayload({ title, blocks, source, source_name: sourceName, byline, provenance }) {
+  const payload = { title, blocks };
+  if (typeof source === 'string' && source.trim() !== '') payload.source = source;
+  const name = String(sourceName || '').trim();
+  if (name) payload.source_name = name;
+  const by = String(byline || '').trim();
+  if (by) payload.byline = by;
+  if (provenance && typeof provenance === 'object') payload.provenance = provenance;
+  return payload;
+}
+
 export function createUrlImportHandler({
   fetchImpl = globalThis.fetch,
   FileCtor = globalThis.File,
@@ -78,7 +92,6 @@ export function createUrlImportHandler({
   onBlocks = () => {},
   onBusy = () => {},
   onError = () => {},
-  resolveIsRepost = () => true,
   importText = null,
   errorMessage = defaultFetchErrorMessage,
 } = {}) {
@@ -120,25 +133,13 @@ export function createUrlImportHandler({
       const { title, blocks, content } = payload;
       const sourceName = String(payload.source_name || '').trim();
       const byline = String(payload.byline || '').trim();
-      let isRepost = true;
-      try {
-        isRepost = resolveIsRepost(payload) !== false;
-      } catch {
-        // 来源识别异常时保持 fail-closed：未知来源按转载处理。
-        isRepost = true;
-      }
+      // 链接导入一律按转载排；原创与否由 provenance 交给模板写署名和声明。
+      const isRepost = true;
       if (Array.isArray(blocks) && blocks.length > 0) {
         try { onBlocks(blocks, { title, url }); } catch { /* 摘要等附加填充失败不阻断导入 */ }
         if (stale()) return false;
-        const articlePayload = { title, blocks, source: url };
-        // 保留 /api/fetch-article 的字段契约。渲染模板直接消费
-        // source_name 作为“正文无显式来源”时的公众号名称兜底。
-        if (sourceName) articlePayload.source_name = sourceName;
-        if (byline) articlePayload.byline = byline;
-        // 后台的原创/转载判定（和发布流程同一个函数），网站开头署名和文末声明照它写。
-        if (payload.provenance && typeof payload.provenance === 'object') articlePayload.provenance = payload.provenance;
         onBusy(false);
-        handleBlocks(articlePayload, { isRepost, source: 'url-import' });
+        handleBlocks(fetchedArticlePayload({ ...payload, source: url }), { isRepost, source: 'url-import' });
       } else if (content) {
         const file = new FileCtor([content], (title || 'article') + '.md', { type: 'text/markdown' });
         if (stale()) return false;

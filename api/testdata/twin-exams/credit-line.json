@@ -1,9 +1,9 @@
 {
   "_说明": "裸署名行（「来源：X」「编辑｜Y」「文｜Z」）：两边用同一条规则正则 tail_credit_regex（Go 写死编译的默认值 tailCreditRegexDefault，网页读规则、缺省用生成的同一值），但 Go 先去掉开头括号、网页不去且只看 60 字以内，两个正则引擎的 \\s 也不同。开头署名组只看前几段，两边各写一个常数。",
   "impls": {
-    "go.isHeadCreditLine": "api/wechat_blocks.go isHeadCreditLine（开头署名组、题图行挪图注）",
+    "go.isHeadCreditLine": "api/wechat_captions.go isHeadCreditLine（开头署名组、题图行挪图注）",
     "js.creditLineTester": "public/js/rule-behavior-foodtalks.js creditLineTester({})（网站头尾裸署名行）",
-    "go.headCreditScanBlocks": "api/wechat_blocks.go headCreditScanBlocks",
+    "go.headCreditScanBlocks": "api/wechat_captions.go headCreditScanBlocks",
     "js.HEAD_CREDIT_SCAN": "public/js/rule-behavior-foodtalks.js HEAD_CREDIT_SCAN"
   },
   "pairs": [["go.isHeadCreditLine","js.creditLineTester"], ["go.headCreditScanBlocks","js.HEAD_CREDIT_SCAN"]],

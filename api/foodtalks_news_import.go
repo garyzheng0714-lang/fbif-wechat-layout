@@ -63,7 +63,7 @@ func foodTalksNewsArticleBlocks(ctx context.Context, rawURL string, opts article
 	if err != nil {
 		return articleBlocksResponse{}, true, err
 	}
-	_, blocks, _ := extractArticleBlocksWithOptions(news.Content, normalizeArticleBlockOptions(opts))
+	blocks := articleBlocks(news.Content, opts)
 	return articleBlocksResponse{
 		Title:      strings.TrimSpace(news.Title),
 		Blocks:     blocks,

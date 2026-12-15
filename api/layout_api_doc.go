@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io/fs"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -173,8 +174,7 @@ func writeLayoutFieldTable(b *strings.Builder, typ reflect.Type, request bool) {
 			if f.Optional {
 				must = "可不填"
 			}
-			switch f.Path {
-			case "url", "html", "markdown", "text":
+			if slices.Contains(layoutBodyFields, f.Path) {
 				must = "四选一"
 			}
 			fmt.Fprintf(b, "| `%s` | %s | %s | %s |\n", f.Path, f.Type, must, doc)
@@ -211,7 +211,7 @@ func layoutChannelAccounts(channel string) string {
 
 func renderLayoutCurl(example layoutInputExample) string {
 	var b strings.Builder
-	b.WriteString("curl -sS --max-time 130 \\\n")
+	fmt.Fprintf(&b, "curl -sS --max-time %d \\\n", int(layoutClientTimeout/time.Second))
 	b.WriteString("  -H \"Authorization: Bearer $FLK\" \\\n")
 	if example.Kind != layoutInputWord {
 		b.WriteString("  -H 'Content-Type: application/json' \\\n")
@@ -356,7 +356,8 @@ func renderLayoutAPIDoc() (string, error) {
 	w("2. 用**同一把钥匙** `GET %s<poll_url>?wait_seconds=%d`：服务器最多陪你等 %d 秒，排好了立刻回。\n", base, int(layoutPollMaxWait/time.Second), int(layoutPollMaxWait/time.Second))
 	w("3. 还是 202 就再取一次（不用自己 sleep，`wait_seconds` 已经在等了）；回 200 或错误就结束。\n")
 	w("4. 别家钥匙取不到你的稿子（回 404 `operation_not_found`）；排好的结果留 %s，过期回 404 `operation_expired`。\n\n", layoutDurationLabel(layoutResultTTL))
-	w("```bash\ncurl -sS --max-time 40 -H \"Authorization: Bearer $FLK\" \\\n  \"%s/api/layout/v1/operations/op_…?wait_seconds=%d\"\n```\n\n", base, int(layoutPollMaxWait/time.Second))
+	w("```bash\ncurl -sS --max-time %d -H \"Authorization: Bearer $FLK\" \\\n  \"%s/api/layout/v1/operations/op_…?wait_seconds=%d\"\n```\n\n",
+		int(layoutPollClientTimeout/time.Second), base, int(layoutPollMaxWait/time.Second))
 	w("一篇从提交起最长排 %s，超了回 504 `timeout`。轮询本身也计次（见「限额」），请带 `wait_seconds` 长等，不要连着发。\n\n", layoutDurationLabel(layoutOperationTimeout))
 
 	w("## 出错\n\n程序按 `error.code` 分支；`error.fix` 写给人看，AI 助手原话转告即可。`retryable` 为 true 的，等 `retry_after_seconds` 秒（没有就等 30 秒）原样重发。\n\n")
@@ -372,9 +373,10 @@ func renderLayoutAPIDoc() (string, error) {
 		w("| `%s` | %d | %s | %s | %s |\n", spec.Code, spec.Status, retry, layoutDocCell(spec.Message), layoutDocCell(spec.Fix))
 	}
 	w("\n### 排版工具重启了（`operation_lost`）\n\n")
-	w("排版中的稿子只在服务器内存里，排版工具更新上线会重启，正在排的和排好没取走的都会丢，" +
-		"拿着旧的 `poll_url` 去取回 404 `operation_lost`。这时**原样重新提交一次**；重提最多 3 次，依次等 10 秒、30 秒、60 秒；3 次都不行把 `request_id` 发给排版工具维护者。" +
-		"上线那一两分钟里新提交会回 503 `service_restarting`，同样等一会儿重发。\n\n")
+	w("排版中的稿子只在服务器内存里，排版工具更新上线会重启，正在排的和排好没取走的都会丢，"+
+		"拿着旧的 `poll_url` 去取回 404 `operation_lost`。这时**原样重新提交一次**；重提最多 %d 次，依次等 %s；%d 次都不行把 `request_id` 发给排版工具维护者。"+
+		"上线那一两分钟里新提交会回 503 `service_restarting`，同样等一会儿重发。\n\n",
+		len(layoutLostRetryWaits), layoutLostRetryWaitsLabel(), len(layoutLostRetryWaits))
 
 	w("## 图片\n\n`images` 列出 `html` 里的每一张图和它在哪个图床：\n\n")
 	w("- `fbif`：FBIF 自己的图床（OSS，和 FoodTalks 图床 `static.foodtalks.cn`），长期有效，公众号后台和 FoodTalks 后台都能用。\n")
@@ -448,7 +450,7 @@ func layoutPythonClient() string {
 BASE = %q
 KEY = os.environ["FLK"]  # flk_ 开头的钥匙
 HEADERS = {"Authorization": "Bearer " + KEY}
-LOST_RETRY_WAITS = [10, 30, 60]  # operation_lost：最多重提 3 次
+LOST_RETRY_WAITS = %s  # operation_lost：最多重提 %d 次
 
 
 def _submit(payload, file_path=None):
@@ -464,7 +466,7 @@ def _wait(resp):
     # 202 就按 poll_url 长等，直到 200 或出错。
     while resp.status_code == 202:
         poll_url = resp.json()["operation"]["poll_url"]
-        resp = requests.get(BASE + poll_url, headers=HEADERS, params={"wait_seconds": %d}, timeout=40)
+        resp = requests.get(BASE + poll_url, headers=HEADERS, params={"wait_seconds": %d}, timeout=%d)
     return resp
 
 
@@ -486,8 +488,18 @@ def layout(payload, file_path=None):
         raise RuntimeError(f"{error['code']}：{error['message']}。{error['fix']}（request_id={body['request_id']}）")
 
 
-%s`, layoutAPIPublicBase, int(layoutClientTimeout/time.Second), int(layoutClientTimeout/time.Second),
-		int(layoutPollMaxWait/time.Second), calls.String())
+%s`, layoutAPIPublicBase, layoutLostRetryWaitsPython(), len(layoutLostRetryWaits),
+		int(layoutClientTimeout/time.Second), int(layoutClientTimeout/time.Second),
+		int(layoutPollMaxWait/time.Second), int(layoutPollClientTimeout/time.Second), calls.String())
+}
+
+// layoutLostRetryWaitsPython 示例客户端里的 [10, 30, 60]。
+func layoutLostRetryWaitsPython() string {
+	parts := make([]string, len(layoutLostRetryWaits))
+	for i, wait := range layoutLostRetryWaits {
+		parts[i] = fmt.Sprint(int(wait / time.Second))
+	}
+	return "[" + strings.Join(parts, ", ") + "]"
 }
 
 // ---- OpenAPI ----
@@ -574,6 +586,47 @@ func renderLayoutAPIOpenAPI() string {
 		"description": fmt.Sprintf("最多等几秒，0 到 %d，默认 %d", int(layoutPollMaxWait/time.Second), int(layoutPollDefaultWait/time.Second)),
 		"schema":      map[string]any{"type": "integer", "minimum": 0, "maximum": int(layoutPollMaxWait / time.Second)},
 	}
+	// 每条路由的细节按 layoutAPIRoutes 的 ID 找；路径、方法、摘要、要不要钥匙都从表里来。
+	operations := map[string]map[string]any{
+		"layoutRender": {
+			"requestBody": map[string]any{
+				"required": true,
+				"content": map[string]any{
+					"application/json":    map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/RenderRequest"}},
+					"multipart/form-data": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/RenderForm"}},
+				},
+			},
+			"responses": renderResponses,
+		},
+		"layoutOperation": {
+			"parameters": []any{
+				map[string]any{"name": "id", "in": "path", "required": true, "schema": map[string]any{"type": "string"}},
+				pollWait,
+			},
+			"responses": renderResponses,
+		},
+		"layoutDocs": {
+			"responses": map[string]any{"200": map[string]any{
+				"description": "说明书",
+				"content":     map[string]any{"text/markdown": map[string]any{"schema": map[string]any{"type": "string"}}},
+			}},
+		},
+		"layoutOpenAPI": {
+			"responses": map[string]any{"200": map[string]any{"description": "这份 OpenAPI"}},
+		},
+	}
+	paths := map[string]any{}
+	for _, route := range layoutAPIRoutes {
+		op, ok := operations[route.ID]
+		if !ok {
+			panic("OpenAPI 缺这条路由的细节：" + route.ID)
+		}
+		op["operationId"], op["summary"] = route.ID, route.Summary
+		if !route.Auth {
+			op["security"] = []any{}
+		}
+		paths[route.Path] = map[string]any{strings.ToLower(route.Method): op}
+	}
 	doc := map[string]any{
 		"openapi": "3.1.0",
 		"info": map[string]any{
@@ -583,52 +636,7 @@ func renderLayoutAPIOpenAPI() string {
 		},
 		"servers":  []any{map[string]any{"url": layoutAPIPublicBase}},
 		"security": []any{map[string]any{"layoutKey": []string{}}},
-		"paths": map[string]any{
-			"/api/layout/v1/render": map[string]any{
-				"post": map[string]any{
-					"operationId": "layoutRender",
-					"summary":     layoutAPIRoutes[0].Summary,
-					"requestBody": map[string]any{
-						"required": true,
-						"content": map[string]any{
-							"application/json":    map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/RenderRequest"}},
-							"multipart/form-data": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/RenderForm"}},
-						},
-					},
-					"responses": renderResponses,
-				},
-			},
-			"/api/layout/v1/operations/{id}": map[string]any{
-				"get": map[string]any{
-					"operationId": "layoutOperation",
-					"summary":     layoutAPIRoutes[1].Summary,
-					"parameters": []any{
-						map[string]any{"name": "id", "in": "path", "required": true, "schema": map[string]any{"type": "string"}},
-						pollWait,
-					},
-					"responses": renderResponses,
-				},
-			},
-			"/api/layout/v1/docs": map[string]any{
-				"get": map[string]any{
-					"operationId": "layoutDocs",
-					"summary":     layoutAPIRoutes[2].Summary,
-					"security":    []any{},
-					"responses": map[string]any{"200": map[string]any{
-						"description": "说明书",
-						"content":     map[string]any{"text/markdown": map[string]any{"schema": map[string]any{"type": "string"}}},
-					}},
-				},
-			},
-			"/api/layout/v1/openapi.json": map[string]any{
-				"get": map[string]any{
-					"operationId": "layoutOpenAPI",
-					"summary":     layoutAPIRoutes[3].Summary,
-					"security":    []any{},
-					"responses":   map[string]any{"200": map[string]any{"description": "这份 OpenAPI"}},
-				},
-			},
-		},
+		"paths":    paths,
 		"components": map[string]any{
 			"securitySchemes": map[string]any{
 				"layoutKey": map[string]any{"type": "http", "scheme": "bearer", "description": "flk_ 开头的钥匙，找排版工具管理员要"},

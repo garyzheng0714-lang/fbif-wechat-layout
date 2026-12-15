@@ -10,8 +10,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
-	"regexp"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -77,14 +75,13 @@ type fakeLayoutNode struct {
 	started  chan struct{}
 	html     func(req layoutNodeRequest) string
 	err      *layoutError
-	warnings string
 	check    articleCheckSource // 排版程序给的校对原文
 }
 
 func (n *fakeLayoutNode) Layout(ctx context.Context, req layoutNodeRequest) (layoutNodeResult, *layoutError) {
 	n.mu.Lock()
 	n.requests = append(n.requests, req)
-	block, started, makeHTML, failure, warnings, check := n.block, n.started, n.html, n.err, n.warnings, n.check
+	block, started, makeHTML, failure, check := n.block, n.started, n.html, n.err, n.check
 	n.mu.Unlock()
 	if started != nil {
 		started <- struct{}{}
@@ -104,14 +101,11 @@ func (n *fakeLayoutNode) Layout(ctx context.Context, req layoutNodeRequest) (lay
 		html = makeHTML(req)
 	}
 	repost := req.Repost == nil || *req.Repost
-	if warnings == "" {
-		warnings = `[]`
-	}
 	return layoutNodeResult{
 		HTML: html, Title: "排版程序给的标题", Summary: "", Repost: repost, Footer: true,
 		Stats: layoutNodeStats{Images: 0, Headings: 2},
 		Rule:  layoutRuleJSON{PresetID: req.Account + "-preset", Revision: 7, ConfigHash: "cfg"},
-		Build: "build-sha", Warnings: json.RawMessage(warnings), Check: check,
+		Build: "build-sha", Check: check,
 	}, nil
 }
 
@@ -133,7 +127,7 @@ func (n *fakeLayoutNode) count() int {
 
 type fakeLayoutFetcher struct {
 	mu          sync.Mutex
-	article     layoutFetchedArticle
+	article     directArticle
 	err         error
 	readerTitle string
 	readerText  string
@@ -142,7 +136,7 @@ type fakeLayoutFetcher struct {
 	readerCalls int
 }
 
-func (f *fakeLayoutFetcher) FetchArticle(_ context.Context, _ string, _ articleBlockOptions) (layoutFetchedArticle, error) {
+func (f *fakeLayoutFetcher) FetchArticle(_ context.Context, _ string, _ articleBlockOptions) (directArticle, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
@@ -509,7 +503,7 @@ func TestLayoutRateLimitPerKeyPerMinute(t *testing.T) {
 
 func TestLayoutWechatFetchLimitIsGlobal(t *testing.T) {
 	env := newLayoutTestEnv(t)
-	env.fetcher.article = layoutFetchedArticle{Title: "标题", Blocks: []Block{{K: "txt", Text: "正文"}}}
+	env.fetcher.article = directArticle{Title: "标题", Blocks: []Block{{K: "txt", Text: "正文"}}}
 	body := map[string]any{"account": "fbif", "url": "https://mp.weixin.qq.com/s/abcdef"}
 	for i := 0; i < layoutWechatFetchPerMinute; i++ {
 		key, caller := env.keys.active, "c1"
@@ -622,7 +616,7 @@ func TestLayoutOperationStoreEvictsOldestOverBudget(t *testing.T) {
 	store.maxBytes = 25
 	var ops []*layoutOperation
 	for i := 0; i < 3; i++ {
-		op, err := store.create("c1", "lr_x")
+		op, err := store.create("c1", "lr_x", "", accountMeta{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -712,23 +706,20 @@ func (s *syncBuffer) String() string {
 
 // TestLayoutAPIRoutesRegistered 路由写成字面量（部署检查靠正则扫 mux.HandleFunc），并和路由表一一对上。
 func TestLayoutAPIRoutesRegistered(t *testing.T) {
-	source, err := os.ReadFile("layout_api.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	pattern := regexp.MustCompile(`mux\.HandleFunc\("((?:GET|POST) /api/layout/v1/[^"]+)"`)
-	var registered []string
-	for _, m := range pattern.FindAllStringSubmatch(string(source), -1) {
-		registered = append(registered, m[1])
-	}
-	var want []string
+	mux := http.NewServeMux()
+	registerLayoutAPIRoutes(mux, &layoutAPI{})
 	for _, route := range layoutAPIRoutes {
-		want = append(want, route.Method+" "+route.Path)
+		path := strings.Replace(route.Path, "{id}", "op_x", 1)
+		if _, pattern := mux.Handler(httptest.NewRequest(route.Method, path, nil)); pattern != route.Method+" "+route.Path {
+			t.Errorf("%s %s 没按路由表注册：%q", route.Method, route.Path, pattern)
+		}
 	}
-	sort.Strings(registered)
-	sort.Strings(want)
-	if !reflect.DeepEqual(registered, want) {
-		t.Fatalf("注册的路由 %v 和路由表 %v 对不上", registered, want)
+	ids := map[string]bool{}
+	for _, route := range layoutAPIRoutes {
+		if route.ID == "" || ids[route.ID] {
+			t.Errorf("路由的 ID 要有且不重复：%+v", route)
+		}
+		ids[route.ID] = true
 	}
 
 	env := newLayoutTestEnv(t)
