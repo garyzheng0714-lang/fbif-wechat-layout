@@ -40,6 +40,19 @@ const (
 
 const reviewCardHeaderTitle = "网站发布审核"
 
+// publishJobReviewCardCover 审核卡上的封面图（publishJob 内嵌，JSON 平铺；在任务里排在进审核时刻之后，所以和
+// publishJobReviewCard 分开两段）。
+type publishJobReviewCardCover struct {
+	// ReviewCoverImgKey 待审核卡上传封面时拿到的飞书 img_key。终态卡复用它，
+	// 才能在审核通过后仍然展示封面——卡片回调必须同步返回新卡，不能在那里
+	// 现走一次图片上传。旧任务没有这个值时终态卡自动退化为无封面单列。
+	ReviewCoverImgKey string `json:"review_cover_img_key,omitempty"`
+	// ReviewThumbImgKey 审核聚合卡的方形封面（公众号编辑选的 1:1 封面，没有时由横版封面
+	// 居中裁出，thumbFeishuCoverJPEG）。由建聚合卡前的 prepareReviewThumbs 按需补传，
+	// 失败时聚合卡退回 ReviewCoverImgKey（补成正方形的横版封面）。
+	ReviewThumbImgKey string `json:"review_thumb_img_key,omitempty"`
+}
+
 // buildReviewBatchCard 把同一投递批次的文章收进一张卡：每篇一个浅灰块（版式见
 // reviewBatchArticleBlock），篇与篇之间靠 8px 间距分开，最后是折叠的风险核查。
 // 头部不放图标，标题与正文共用左边线（用户：「极其极其讨厌对不齐」）。
@@ -138,7 +151,7 @@ func composeReviewBatchCard(jobs []publishJob, icons reviewCardIcons, compact bo
 // reviewBatchSubtitle 全批同一状态时只说一次（「3篇文章 · 已发布3篇」是同一个数说两遍）。
 func reviewBatchSubtitle(jobs []publishJob, pending, published int) string {
 	date := reviewBatchDateLabel(jobs)
-	if len(jobs) == 1 && published == 1 && autoReprintUnpublishUnlimited(jobs[0]) {
+	if len(jobs) == 1 && published == 1 && jobs[0].flow().unpublishUnlimited(jobs[0]) {
 		return date + " · 已自动发布 · " + publishUnpublishWindowLabel(jobs[0], time.Now().UTC())
 	}
 	switch len(jobs) {
@@ -379,11 +392,8 @@ func reviewBatchStatus(job publishJob) (string, string) {
 		return reviewPendingStatusText(job), "orange"
 	case job.Stage == publishStagePublished && job.AutoPublished:
 		return "已自动发布", "green"
-	case job.Stage == publishStageRejected && publishJobIsAutoReprint(job):
-		if job.ReviewedBy == publishStaleCleanupActor {
-			return "不发 · 系统清理", "neutral"
-		}
-		return "不发", "neutral"
+	case job.Stage == publishStageRejected && job.flow().rejectedStatus(job) != "":
+		return job.flow().rejectedStatus(job), "neutral"
 	}
 	if info := publishStageTable[job.Stage]; info.label != "" {
 		return info.label, info.color
@@ -440,7 +450,7 @@ func reviewBatchRiskSection(jobs []publishJob) map[string]any {
 // 更新到最新的结果不在这一行，在文章块底部单独一块（见 reviewBatchArticleBlock）。
 // 只表示状态、点不了的按钮（不可下线、发布中、已驳回等）不出，状态标签已经说明。
 func reviewBatchButtonRow(job publishJob) map[string]any {
-	if row := reprintAwaitingButtonRow(job); row != nil {
+	if row := job.flow().awaitingButtonRow(job); row != nil {
 		return row
 	}
 	action, leading := reviewBatchActionButton(job)
@@ -485,7 +495,7 @@ func reviewBatchActionButton(job publishJob) (map[string]any, bool) {
 		}
 		button := reviewBatchButton("下线", "danger", reviewIconUnpublish)
 		confirm := "文章会从 FoodTalks 前台下线，在规则窗口内可重新发布。"
-		if autoReprintUnpublishUnlimited(job) {
+		if job.flow().unpublishUnlimited(job) {
 			confirm = "文章会从 FoodTalks 前台下线，所选原因会记在任务里。"
 		}
 		button["confirm"] = map[string]any{
@@ -761,7 +771,7 @@ func buildReviewDoneCard(job publishJob) map[string]any {
 		return buildReviewBatchCard([]publishJob{job})
 	}
 	published := job.Stage == publishStagePublished
-	if published && (autoReprintUnpublishUnlimited(job) || reprintFeedbackVersion(job) != "") {
+	if published && (job.flow().unpublishUnlimited(job) || reprintFeedbackVersion(job) != "") {
 		// 重复点击回传终态时也保留原卡的必选下线原因和反馈表单。
 		return buildReviewBatchCard([]publishJob{job})
 	}

@@ -609,7 +609,7 @@ func registerPublishEditReportRoutes(mux *http.ServeMux, p *publishPipeline, aut
 			return
 		}
 		query := r.URL.Query()
-		dryRun := query.Get("dry_run") == "1"
+		dryRun := adminDryRun(r)
 		if !dryRun && !requireDeploymentWritesActive(w) {
 			return
 		}

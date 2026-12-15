@@ -351,32 +351,45 @@ func proofreadPlain(value string, limit int) string {
 	return truncateRunes(strings.Join(strings.Fields(value), " "), limit)
 }
 
-// verifyProofread 复核候选条目，只留确定无疑、改法唯一的错误。复核看的正文与风险检查同一份（riskBodyText）：
+// proofreadVerifyFunc 复核模型：对一份标题和纯文字正文复核初检挑出的候选，回模型原文。
+type proofreadVerifyFunc func(ctx context.Context, title, bodyText string, candidates []publishRiskItem) (string, error)
+
+// verifyProofreadItems 风险检查（初检）的条目 → 挑出候选（publishProofreadCandidates）→ 模型复核 → 只收确定无疑、
+// 改法唯一的（parsePublishProofreadIndexed）。发布流水线和网页校对都走这一处（红线 49）；from 是每处错误来自
+// 第几条候选。没有候选不调模型；verifying 在调模型之前调（网页先给看初检条目）。
+func verifyProofreadItems(ctx context.Context, title, bodyText string, items []publishRiskItem, verify proofreadVerifyFunc, verifying func()) (findings []publishProofreadFinding, from []int, err error) {
+	candidates := publishProofreadCandidates(items)
+	if len(candidates) == 0 {
+		return nil, nil, nil
+	}
+	if verifying != nil {
+		verifying()
+	}
+	raw, err := verify(ctx, title, bodyText, candidates)
+	if err != nil {
+		return nil, nil, err
+	}
+	return parsePublishProofreadIndexed(raw, candidates, title+"\n"+bodyText)
+}
+
+// verifyProofread 复核这篇风险检查的候选。复核看的正文与风险检查同一份（riskBodyText）：
 // 候选的原句是风险检查从那份里摘的，wrong 也要逐字在那份里。
 func (p *publishPipeline) verifyProofread(ctx context.Context, job publishJob) ([]publishProofreadFinding, error) {
-	candidates := publishProofreadCandidates(job.RiskItems)
-	if len(candidates) == 0 {
-		return nil, nil
-	}
-	verify := p.proofreadVerify
-	if verify == nil {
-		verify = func(ctx context.Context, job publishJob, bodyText string, candidates []publishRiskItem) (string, error) {
-			return aiVerifyProofreadText(ctx, job.Title, bodyText, candidates)
+	verify := func(ctx context.Context, title, bodyText string, candidates []publishRiskItem) (string, error) {
+		if p.proofreadVerify != nil {
+			return p.proofreadVerify(ctx, job, bodyText, candidates)
 		}
+		return aiVerifyProofreadText(ctx, title, bodyText, candidates, pipelineNow(p))
 	}
-	bodyText := riskBodyText(job.ContentHTML)
-	raw, err := verify(ctx, job, bodyText, candidates)
-	if err != nil {
-		return nil, err
-	}
-	return parsePublishProofread(raw, candidates, job.Title+"\n"+bodyText)
+	findings, _, err := verifyProofreadItems(ctx, job.Title, riskBodyText(job.ContentHTML), job.RiskItems, verify, nil)
+	return findings, err
 }
 
 // aiVerifyProofreadText 对一份标题和纯文字正文复核初检挑出的条目，返回模型原文；发布流水线和网页校对共用。
-// 复核走 MiMo Pro（ai_models.go）：结论会直接 @ 人，是高价值判断。
-func aiVerifyProofreadText(ctx context.Context, title, bodyText string, candidates []publishRiskItem) (string, error) {
+// 复核走 MiMo Pro（ai_models.go）：结论会直接 @ 人，是高价值判断。now 定提示里的「今天」，和风险检查一样。
+func aiVerifyProofreadText(ctx context.Context, title, bodyText string, candidates []publishRiskItem, now time.Time) (string, error) {
 	var b strings.Builder
-	b.WriteString(riskUserInput(title, bodyText, time.Now()))
+	b.WriteString(riskUserInput(title, bodyText, now))
 	b.WriteString("\n\n初检列出的疑似错误：\n")
 	for i, item := range candidates {
 		fmt.Fprintf(&b, "%d. 原句：%s\n   初检说明：%s\n", i+1,
@@ -386,14 +399,8 @@ func aiVerifyProofreadText(ctx context.Context, title, bodyText string, candidat
 		[]map[string]any{{"type": "input_text", "text": b.String()}})
 }
 
-// parsePublishProofread 只收 definite=true、wrong 逐字在正文和原句里、correct 与 wrong 不同且不只差标点、
-// 而且是小改动的条目（proofreadSmallEdit）。
-func parsePublishProofread(text string, candidates []publishRiskItem, sourceText string) ([]publishProofreadFinding, error) {
-	findings, _, err := parsePublishProofreadIndexed(text, candidates, sourceText)
-	return findings, err
-}
-
-// parsePublishProofreadIndexed 同 parsePublishProofread，另外说出每处错误来自第几条候选（从 0 数）。
+// parsePublishProofreadIndexed 只收 definite=true、wrong 逐字在正文和原句里、correct 与 wrong 不同且不只差标点、
+// 而且是小改动的条目（proofreadSmallEdit），另外说出每处错误来自第几条候选（从 0 数）。
 func parsePublishProofreadIndexed(text string, candidates []publishRiskItem, sourceText string) ([]publishProofreadFinding, []int, error) {
 	cleaned := modelJSONObject(text)
 	var out struct {
@@ -492,11 +499,8 @@ func proofreadOnlyPunctuation(wrong, correct string) bool {
 // 已经提醒过的不再发）。只在风险检查写入时自动触发，存量稿不会自己补发，需要时走这里。
 func registerPublishProofreadRoutes(mux *http.ServeMux, p *publishPipeline, auth *authService) {
 	mux.HandleFunc("POST /api/publish/jobs/{id}/proofread-reminder", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
-		dryRun := r.URL.Query().Get("dry_run") == "1"
-		if !dryRun && !requireDeploymentWritesActive(w) {
-			return
-		}
-		id, ok := publishJobIDFromPath(w, r)
+		dryRun := adminDryRun(r)
+		id, ok := adminPathID(w, r, !dryRun, "任务")
 		if !ok {
 			return
 		}
@@ -527,7 +531,7 @@ func registerPublishProofreadRoutes(mux *http.ServeMux, p *publishPipeline, auth
 			writeJSON(w, http.StatusOK, map[string]any{
 				"job_id": job.ID, "dry_run": true,
 				"candidates": publishProofreadCandidates(job.RiskItems), "findings": findings,
-				"bylines": proofreadBylineNames(job), "mentions": mentions, "missing_bylines": missing,
+				"bylines": bylineNames(job), "mentions": mentions, "missing_bylines": missing,
 			})
 			return
 		}
@@ -572,6 +576,4 @@ type publishProofreadState struct {
 	// 以下两个仅测试注入：校对提醒的发送与复核（默认走审核应用与 MiMo Pro）。
 	proofreadReminderSender func(ctx context.Context, job publishJob, chatID string, post map[string]any) (string, error)
 	proofreadVerify         func(ctx context.Context, job publishJob, bodyText string, candidates []publishRiskItem) (string, error)
-	// proofreadMemberLister 仅测试注入：审核群成员连同飞书资料里的笔名（默认用审核应用调飞书）。
-	proofreadMemberLister func(ctx context.Context, appProfileID, chatID string) ([]proofreadMember, error)
 }

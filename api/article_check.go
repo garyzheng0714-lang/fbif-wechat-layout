@@ -88,13 +88,13 @@ type articleChecker struct {
 	// available 模型现在能不能用（没配密钥的环境不能）：不能就不开查，回 articleCheckOff。
 	available func(ctx context.Context) bool
 	assess    func(ctx context.Context, title, body string) (publishRiskAssessment, error)
-	verify    func(ctx context.Context, title, body string, candidates []publishRiskItem) (string, error)
+	verify    proofreadVerifyFunc
 	now       func() time.Time
 	wait      time.Duration
 }
 
 func newArticleChecker() *articleChecker {
-	return &articleChecker{
+	c := &articleChecker{
 		jobs:   map[string]*articleCheckJob{},
 		slots:  make(chan struct{}, articleCheckParallel),
 		starts: newRequestCostGuard(40, 10*time.Minute, 64),
@@ -105,10 +105,13 @@ func newArticleChecker() *articleChecker {
 		assess: func(ctx context.Context, title, body string) (publishRiskAssessment, error) {
 			return aiAssessRiskText(ctx, title, body, "网页校对")
 		},
-		verify: aiVerifyProofreadText,
-		now:    time.Now,
-		wait:   articleCheckWait,
+		now:  time.Now,
+		wait: articleCheckWait,
 	}
+	c.verify = func(ctx context.Context, title, body string, candidates []publishRiskItem) (string, error) {
+		return aiVerifyProofreadText(ctx, title, body, candidates, c.now())
+	}
+	return c
 }
 
 var errArticleCheckTooFrequent = errors.New("校对太频繁，请稍后再试")
@@ -187,25 +190,17 @@ func (c *articleChecker) run(job *articleCheckJob, key, title, text string) {
 		fail("初检", err)
 		return
 	}
-	candidates := publishProofreadCandidates(risk.Items)
-	view := articleCheckView{Status: articleCheckDone}
-	view.Issues, view.Notes = articleCheckLayers(risk.Items, nil)
-	if len(candidates) > 0 {
-		view.Status = articleCheckVerifying
+	fixes, from, err := verifyProofreadItems(ctx, title, text, risk.Items, c.verify, func() {
+		view := articleCheckView{Status: articleCheckVerifying}
+		view.Issues, view.Notes = articleCheckLayers(risk.Items, nil)
 		c.advance(job, view)
-		raw, err := c.verify(ctx, title, text, candidates)
-		if err != nil {
-			fail("复核", err)
-			return
-		}
-		fixes, from, err := parsePublishProofreadIndexed(raw, candidates, title+"\n"+text)
-		if err != nil {
-			fail("复核", err)
-			return
-		}
-		view = articleCheckView{Status: articleCheckDone, Fixes: fixes}
-		view.Issues, view.Notes = articleCheckLayers(risk.Items, from)
+	})
+	if err != nil {
+		fail("复核", err)
+		return
 	}
+	view := articleCheckView{Status: articleCheckDone, Fixes: fixes}
+	view.Issues, view.Notes = articleCheckLayers(risk.Items, from)
 	log.Printf("article-check: %s 查完（%s）：%d 处确定错误、%d 条要核对、%d 条待核",
 		key[:12], c.now().Sub(started).Round(time.Second), len(view.Fixes), len(view.Issues), len(view.Notes))
 	c.advance(job, view)

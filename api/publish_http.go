@@ -683,10 +683,30 @@ func newPublishSyncJobSummary(job publishJob) publishSyncJobSummary {
 }
 
 func publishJobIDFromPath(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	return adminPathID(w, r, false, "任务")
+}
+
+// 修复、重同步一类管理接口（同步公众号封面摘要、重抓原文、更新第三方平台、补链接、补记后台已发、修导流尾、CMS 重推、
+// 校对提醒、手改周报）共用下面三步。各接口先查什么、做不成回什么状态码、dry_run 在查询串还是请求体、暂停时让不让 dry run
+// 仍各写各的，整理前的样子钉在 publish_admin_endpoints_test.go 那张表上。
+
+// adminDryRun ?dry_run=1：只看不做。
+func adminDryRun(r *http.Request) bool { return r.URL.Query().Get("dry_run") == "1" }
+
+// adminPathID 要写的接口（writes）先看写入有没有暂停，再取路径里的 {id}；what 是报错里的叫法（任务、资讯）。
+func adminPathID(w http.ResponseWriter, r *http.Request, writes bool, what string) (int64, bool) {
+	if writes && !requireDeploymentWritesActive(w) {
+		return 0, false
+	}
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
-		writeError(w, http.StatusBadRequest, "任务 id 必须是正整数")
+		writeError(w, http.StatusBadRequest, what+" id 必须是正整数")
 		return 0, false
 	}
 	return id, true
+}
+
+// writeAdminRefused 做不成：回 refused 和 {"error": 原因, key: value}。
+func writeAdminRefused(w http.ResponseWriter, refused int, err error, key string, value any) {
+	writeJSON(w, refused, map[string]any{"error": err.Error(), key: value})
 }

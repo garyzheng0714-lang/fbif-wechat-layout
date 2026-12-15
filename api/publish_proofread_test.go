@@ -310,7 +310,7 @@ func TestParsePublishProofreadKeepsOnlyDefiniteGroundedFixes(t *testing.T) {
 		{"index":1,"definite":true,"wrong":"农业水产省","correct":"农林水产省"},
 		{"index":9,"definite":true,"wrong":"农业","correct":"农林"}
 	]}` + "\n```"
-	findings, err := parsePublishProofread(raw, candidates, source)
+	findings, _, err := parsePublishProofreadIndexed(raw, candidates, source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +321,7 @@ func TestParsePublishProofreadKeepsOnlyDefiniteGroundedFixes(t *testing.T) {
 	if strings.Join(got, " ") != "农业水产省→农林水产省 层不出穷→层出不穷" {
 		t.Fatalf("只留确定、有据、不只是标点的改法（去重、越界丢弃）：%v", got)
 	}
-	if _, err := parsePublishProofread("不是 JSON", candidates, source); err == nil {
+	if _, _, err := parsePublishProofreadIndexed("不是 JSON", candidates, source); err == nil {
 		t.Fatal("模型输出不可解析要报错重试，不能当作没有错误")
 	}
 }
@@ -423,7 +423,7 @@ func TestProofreadSmallEditMatchesProductionDryRun(t *testing.T) {
 			t.Errorf("「%s」→「%s」是在猜原本该写什么，不应提醒", pair[0], pair[1])
 		}
 	}
-	findings, err := parsePublishProofread(`{"items":[{"index":1,"definite":true,"wrong":"提示：\n提示：","correct":"提示："}]}`,
+	findings, _, err := parsePublishProofreadIndexed(`{"items":[{"index":1,"definite":true,"wrong":"提示：\n提示：","correct":"提示："}]}`,
 		[]publishRiskItem{{Evidence: "提示：\n提示：本文产品案例为概念作品"}}, "提示：\n提示：本文产品案例为概念作品")
 	if err != nil || len(findings) != 0 {
 		t.Fatalf("跨行的排版残留不提醒：%+v %v", findings, err)
@@ -431,8 +431,8 @@ func TestProofreadSmallEditMatchesProductionDryRun(t *testing.T) {
 }
 
 // testProofreadMembers 审核群：真名来自群成员接口，笔名来自各人的飞书资料（英文名或别名）。
-func testProofreadMembers(env *publishTestEnv, members ...proofreadMember) {
-	env.pipeline.proofreadMemberLister = func(context.Context, string, string) ([]proofreadMember, error) {
+func testProofreadMembers(env *publishTestEnv, members ...bylineMember) {
+	env.pipeline.reviewChatMemberLister = func(context.Context, string, string) ([]bylineMember, error) {
 		return members, nil
 	}
 }
@@ -451,7 +451,7 @@ func setProofreadByline(t *testing.T, env *publishTestEnv, jobID int64, sourceNa
 // 2026-10-30 用户裁定：「这篇文章如果是我们的原创文章（作者是编辑的，或者说是我们自己的），有错误的地方你就
 // 直接在底下@他，别@我」。原创稿按署名的笔名对上群里的人去 @，不 @ 校对负责人；对不上照旧 @ 校对负责人。
 func TestProofreadReminderMentionsOriginalAuthorsByPenName(t *testing.T) {
-	members := []proofreadMember{
+	members := []bylineMember{
 		{OpenID: "ou_sage", Names: []string{"冷思真", "Sage"}},
 		{OpenID: "ou_bobo", Names: []string{"朱未", "Bobo"}},
 		{OpenID: "ou_mote", Names: []string{"陈实", "Mote"}},
@@ -505,7 +505,7 @@ func TestProofreadReminderMentionsOriginalAuthorsByPenName(t *testing.T) {
 func TestProofreadReminderRetriesWhenMembersUnavailable(t *testing.T) {
 	env := newPublishTestEnv(t)
 	setTestProofreadOwners(t, env, publishDistributionOwner{OpenID: "ou_proof", Name: "郑梽煌"})
-	env.pipeline.proofreadMemberLister = func(context.Context, string, string) ([]proofreadMember, error) {
+	env.pipeline.reviewChatMemberLister = func(context.Context, string, string) ([]bylineMember, error) {
 		return nil, errors.New("飞书群成员接口不可达")
 	}
 	stubProofreadVerify(t, env, testProofreadDefinite)
@@ -524,12 +524,12 @@ func TestProofreadReminderRetriesWhenMembersUnavailable(t *testing.T) {
 
 // 同一个笔名对上不止一个人就当没找到：宁可 @ 校对负责人，也不 @ 错人。
 func TestMatchProofreadMembersRefusesAmbiguousPenName(t *testing.T) {
-	members := []proofreadMember{
+	members := []bylineMember{
 		{OpenID: "ou_a", Names: []string{"杜青", "Kiki"}},
 		{OpenID: "ou_b", Names: []string{"李琪", "kiki"}},
 		{OpenID: "ou_c", Names: []string{"甘甜", "Riri"}},
 	}
-	matched, missing := matchProofreadMembers([]string{"kiki", "Riri"}, members)
+	matched, missing := matchBylineMembers([]string{"kiki", "Riri"}, members)
 	if len(matched) != 1 || matched[0].OpenID != "ou_c" || len(missing) != 1 || missing[0] != "kiki" {
 		t.Fatalf("matched=%+v missing=%v", matched, missing)
 	}

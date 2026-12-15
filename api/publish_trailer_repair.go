@@ -66,36 +66,20 @@ func (p *publishPipeline) repairPublishedWechatTrailer(ctx context.Context, jobI
 	}
 	html := rewriteImgSrcs(result.HTML, imageMap)
 	cover := strings.TrimSpace(job.CoverURL)
-	var pending []string
-	seen := map[string]bool{}
-	for _, src := range extractImgSrcs(html) {
-		if src == "" || strings.HasPrefix(src, "data:") || seen[src] {
-			continue
-		}
-		if _, done := imageMap[src]; done {
-			continue
-		}
-		if cover != "" && src == cover {
-			continue
-		}
-		seen[src] = true
-		pending = append(pending, src)
-	}
+	pending := pendingImageSources(extractImgSrcs(html), func(src string) bool {
+		_, done := imageMap[src]
+		return done || (cover != "" && src == cover)
+	})
 	if len(pending) > 0 {
 		if p.ossUpload == nil {
 			return job, fmt.Errorf("重排后仍有未转存图片，且当前没有转存通道：%s", strings.Join(pending, "、"))
 		}
-		results, err := p.ossUpload(ctx, pending)
+		missing, err := imageMirror{
+			upload: p.ossUpload, attempts: 1,
+			failed: func(err error) error { return fmt.Errorf("修复转存图片失败：%w", err) },
+		}.run(ctx, pending, imageMap)
 		if err != nil {
-			return job, fmt.Errorf("修复转存图片失败：%w", err)
-		}
-		var missing []string
-		for _, src := range pending {
-			if oss := strings.TrimSpace(results[src]); oss != "" {
-				imageMap[src] = oss
-			} else {
-				missing = append(missing, src)
-			}
+			return job, err
 		}
 		if len(missing) > 0 {
 			return job, fmt.Errorf("以下图片转存失败，拒绝用缺图正文覆盖已发布稿：%s", strings.Join(missing, "、"))
@@ -187,16 +171,13 @@ func (p *publishPipeline) repairPublishedWechatTrailerLeaks(ctx context.Context,
 func registerTrailerRepairRoutes(mux *http.ServeMux, p *publishPipeline, auth *authService) {
 	// 已公开稿若带着微信导流尾，按当前规则重排后覆盖 FoodTalks。不改审核状态。
 	mux.HandleFunc("POST /api/publish/jobs/{id}/repair-wechat-trailer", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
-		if !requireDeploymentWritesActive(w) {
-			return
-		}
-		id, ok := publishJobIDFromPath(w, r)
+		id, ok := adminPathID(w, r, true, "任务")
 		if !ok {
 			return
 		}
 		job, err := p.repairPublishedWechatTrailer(r.Context(), id)
 		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "job": newPublishSyncJobSummary(job)})
+			writeAdminRefused(w, http.StatusBadRequest, err, "job", newPublishSyncJobSummary(job))
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"job": newPublishSyncJobSummary(job), "repaired": true})
@@ -208,7 +189,7 @@ func registerTrailerRepairRoutes(mux *http.ServeMux, p *publishPipeline, auth *a
 		}
 		report, err := p.repairPublishedWechatTrailerLeaks(r.Context(), 0)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error(), "report": report})
+			writeAdminRefused(w, http.StatusInternalServerError, err, "report", report)
 			return
 		}
 		writeJSON(w, http.StatusOK, report)

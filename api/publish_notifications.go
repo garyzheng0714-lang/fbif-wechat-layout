@@ -1078,6 +1078,19 @@ type publishReviewCardState struct {
 	reviewThumbMu       sync.Mutex
 	reviewThumbFailedAt map[int64]time.Time
 	reviewThumbUploader func(ctx context.Context, job publishJob) (string, error)
+	// reviewChatMemberLister 仅测试注入：审核群成员连同飞书资料里的笔名，话题提醒按署名 @ 人用
+	// （review_card_thread_byline.go；默认用审核应用调飞书）。
+	reviewChatMemberLister func(ctx context.Context, appProfileID, chatID string) ([]bylineMember, error)
+}
+
+// publishJobReviewCard 审核卡发在哪几个群、各群的消息 id（publishJob 内嵌，JSON 平铺）。
+type publishJobReviewCard struct {
+	ReviewCardMsgID string `json:"review_card_msg_id,omitempty"` // 旧任务单卡片兼容
+	// 新配置支持同一张审核卡投递到多个群；map 的 key 是 chat_id，value 是
+	// 对应群里的 message_id。ReviewCardMsgID 保留给旧任务兼容。
+	ReviewDeliveryAppID   string            `json:"review_delivery_app_id,omitempty"`
+	ReviewDeliveryChatIDs []string          `json:"review_delivery_chat_ids,omitempty"`
+	ReviewCardMsgIDs      map[string]string `json:"review_card_msg_ids,omitempty"`
 }
 
 // publishJobNotification 审核卡的持久通知 outbox（publishJob 内嵌，JSON 平铺）。

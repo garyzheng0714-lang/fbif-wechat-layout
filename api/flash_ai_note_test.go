@@ -97,7 +97,7 @@ func TestOpsReviewPermissionsBoundToSite(t *testing.T) {
 	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "ou_formal")
 	t.Setenv(foodTalksAutoOpsChatEnv, "oc_ops")
 	p := &publishPipeline{}
-	test := publishJob{FoodTalksSite: foodTalksSiteTest, Flow: publishFlowAutoReprint, ReviewDeliveryChatIDs: []string{"oc_ops"}}
+	test := publishJob{FoodTalksSite: foodTalksSiteTest, Flow: publishFlowAutoReprint, publishJobReviewCard: publishJobReviewCard{ReviewDeliveryChatIDs: []string{"oc_ops"}}}
 	formal := test
 	formal.FoodTalksSite = foodTalksSiteMain
 	allowed := func(job publishJob, actor, chat string) bool {

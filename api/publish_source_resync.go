@@ -246,7 +246,8 @@ func (p *publishPipeline) prepareSourceResync(ctx context.Context, job publishJo
 	candidate := job
 	candidate.BlocksJSON = fetched.BlocksJSON
 	candidate.ReprintSourceChecked = false // 已发稿重新同步不跑 AI 预填，不能沿用上一版的回答。
-	candidate.SourceRepostedFrom = strings.TrimSpace(fetched.RepostedFrom)
+	// 公众号上的「原创」标记、「转载」原号、封面、摘要和抓原文时一样整组换新，原创还是转载按这一版判（followSiteSourceJudgement）。
+	applyWechatSourceMeta(&candidate, fetched)
 	candidate.OriginalSourceURL = preferOriginalSourceURL(fetched.OriginalSourceURL, job.OriginalSourceURL)
 	p.ensureRepostOriginalURL(ctx, &candidate)
 	result, err := p.renderSiteBody(ctx, rulePackID, candidate, "排版结果仍含公众号导流尾（%s），未覆盖")
@@ -309,9 +310,23 @@ func (p *publishPipeline) mirrorSourceResyncImages(ctx context.Context, rawHTML,
 		known[strings.TrimSpace(source)] = true
 		known[strings.TrimSpace(target)] = true
 	}
-	pending := unpublishedImageSources(rawHTML, known)
-	if err := p.uploadSourceResyncImages(ctx, pending, imageMap); err != nil {
+	srcs := extractImgSrcs(rawHTML)
+	for i := range srcs {
+		srcs[i] = strings.TrimSpace(srcs[i])
+	}
+	pending := pendingImageSources(srcs, func(src string) bool { return known[src] })
+	if len(pending) > 0 && p.ossUpload == nil {
+		return "", "", errors.New("最新正文含未转存图片，但当前没有 OSS 转存通道")
+	}
+	pending, err := imageMirror{
+		upload: p.ossUpload, attempts: 2,
+		failed: func(err error) error { return fmt.Errorf("最新正文图片转存失败: %w", err) },
+	}.run(ctx, pending, imageMap)
+	if err != nil {
 		return "", "", err
+	}
+	if len(pending) > 0 {
+		return "", "", fmt.Errorf("以下图片转存失败，拒绝用缺图正文覆盖已发布稿：%s", strings.Join(pending, "、"))
 	}
 	html := rewriteImgSrcs(rawHTML, imageMap)
 	if leak := publishHTMLWechatTrailerLeak(html); leak != "" {
@@ -322,45 +337,6 @@ func (p *publishPipeline) mirrorSourceResyncImages(ctx context.Context, rawHTML,
 		return "", "", err
 	}
 	return html, string(mapJSON), nil
-}
-
-func (p *publishPipeline) uploadSourceResyncImages(ctx context.Context, pending []string, imageMap map[string]string) error {
-	if len(pending) > 0 && p.ossUpload == nil {
-		return errors.New("最新正文含未转存图片，但当前没有 OSS 转存通道")
-	}
-	for attempt := 0; len(pending) > 0 && attempt < 2; attempt++ {
-		results, err := p.ossUpload(ctx, pending)
-		if err != nil {
-			return fmt.Errorf("最新正文图片转存失败: %w", err)
-		}
-		missing := pending[:0]
-		for _, source := range pending {
-			if target := strings.TrimSpace(results[source]); target != "" {
-				imageMap[source] = target
-			} else {
-				missing = append(missing, source)
-			}
-		}
-		pending = missing
-	}
-	if len(pending) > 0 {
-		return fmt.Errorf("以下图片转存失败，拒绝用缺图正文覆盖已发布稿：%s", strings.Join(pending, "、"))
-	}
-	return nil
-}
-
-func unpublishedImageSources(rawHTML string, known map[string]bool) []string {
-	pending := []string{}
-	seen := map[string]bool{}
-	for _, source := range extractImgSrcs(rawHTML) {
-		source = strings.TrimSpace(source)
-		if source == "" || strings.HasPrefix(source, "data:") || known[source] || seen[source] {
-			continue
-		}
-		seen[source] = true
-		pending = append(pending, source)
-	}
-	return pending
 }
 
 func (p *publishPipeline) updateSourceResync(ctx context.Context, ft foodTalksAPI, job, candidate publishJob, news foodTalksNews) {
@@ -427,7 +403,8 @@ func (p *publishPipeline) finishSourceResync(job, candidate publishJob, news foo
 func applySourceResync(current *publishJob, candidate publishJob, news foodTalksNews, now time.Time) int {
 	completedAt := now.Format(time.RFC3339Nano)
 	current.OriginalSourceURL = candidate.OriginalSourceURL
-	current.SourceRepostedFrom = candidate.SourceRepostedFrom
+	current.SourceDeclaredOriginal, current.SourceRepostedFrom = candidate.SourceDeclaredOriginal, candidate.SourceRepostedFrom
+	current.SourceCoverURL, current.SourceDigest = candidate.SourceCoverURL, candidate.SourceDigest
 	current.OriginalSourceTitle = candidate.OriginalSourceTitle
 	current.OriginalSourceTitleURL = candidate.OriginalSourceTitleURL
 	current.BlocksJSON = candidate.BlocksJSON
@@ -620,7 +597,7 @@ func registerSourceResyncRoutes(mux *http.ServeMux, p *publishPipeline, auth *au
 			writeError(w, http.StatusNotFound, err.Error())
 			return
 		}
-		if r.URL.Query().Get("dry_run") == "1" {
+		if adminDryRun(r) {
 			res := map[string]any{"job": newPublishSyncJobSummary(job), "source_resync_state": job.SourceResyncState, "eligible": true, "dry_run": true}
 			if err := sourceResyncEligibility(job); err != nil {
 				res["eligible"], res["reason"] = false, err.Error()
@@ -633,7 +610,7 @@ func registerSourceResyncRoutes(mux *http.ServeMux, p *publishPipeline, auth *au
 		}
 		job, err = p.requestSourceResync(id, requestActor(r, auth).openIDOr("admin"), publishUpdateLatestCardVersion(job))
 		if err != nil {
-			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "job": newPublishSyncJobSummary(job)})
+			writeAdminRefused(w, http.StatusConflict, err, "job", newPublishSyncJobSummary(job))
 			return
 		}
 		writeJSON(w, http.StatusAccepted, map[string]any{"job": newPublishSyncJobSummary(job),

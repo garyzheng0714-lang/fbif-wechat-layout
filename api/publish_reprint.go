@@ -44,8 +44,6 @@ func publishFlowSite(flow string) string {
 	return foodTalksSiteNamed(reprintFoodTalksTarget()).key
 }
 
-func publishJobIsAutoReprint(job publishJob) bool { return job.Flow == publishFlowAutoReprint }
-
 // seedIntake 建单那一刻按本站开关记下要不要自动接手，之后改开关不影响已建的单。
 func (r *reprintOps) seedIntake(j *publishJob) {
 	j.AutoIntake = r.policy(j.FoodTalksSite).enabled
@@ -93,7 +91,7 @@ func (j publishJob) reviewedInOpsChat() bool {
 func (j publishJob) systemMayApprove() bool { return j.AutoPublishEligible }
 
 func (j publishJob) reprintSystemApproved() bool {
-	return publishJobIsAutoReprint(j) && j.AutoPublishEligible
+	return reprintOpsLine.owns(j) && j.AutoPublishEligible
 }
 
 // ReviewedByName 也是两种意思：人点通过的是这个人在审核群里的真名（reprintEditorName 读来记下），
@@ -168,10 +166,10 @@ func (p *publishPipeline) lookupReviewMemberName(ctx context.Context, job publis
 	return "", nil
 }
 
-// reprintAwaitingButtonRow 自动转载待审核的按钮：发布（风险判了不能发时是强制发布、检查没跑完时置灰）、不发，
-// 旁边一个原文；不是自动转载或不在待审核回 nil，照文章卡的按钮走。不发就是驳回：任务终止，测试站草稿不公开。
-func reprintAwaitingButtonRow(job publishJob) map[string]any {
-	if !publishJobIsAutoReprint(job) || job.Stage != publishStageAwaitingReview {
+// awaitingButtonRow 自动转载待审核的按钮：发布（风险判了不能发时是强制发布、检查没跑完时置灰）、不发，
+// 旁边一个原文；不在待审核回 nil，照文章卡的按钮走。不发就是驳回：任务终止，测试站草稿不公开。
+func (*reprintOps) awaitingButtonRow(job publishJob) map[string]any {
+	if job.Stage != publishStageAwaitingReview {
 		return nil
 	}
 	buttons := []map[string]any{}
@@ -234,6 +232,16 @@ func (*reprintOps) batchesReviewCards() bool { return false }
 func (*reprintOps) articleAutoPublish() bool { return false }
 
 func (*reprintOps) notOriginal() string { return "资讯订阅的自动转载" }
+
+// 驳回在这条线上叫「不发」（卡上的按钮也是）。
+func (*reprintOps) rejectedToast() string { return "不发了" }
+
+func (*reprintOps) rejectedStatus(job publishJob) string {
+	if job.ReviewedBy == publishStaleCleanupActor {
+		return "不发 · 系统清理"
+	}
+	return "不发"
+}
 
 func (*reprintOps) opsSummary(job publishJob) *OpsSummary { return job.summary() }
 

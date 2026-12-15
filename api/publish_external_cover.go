@@ -21,7 +21,6 @@ import (
 	"image/jpeg"
 	"log"
 	"math"
-	"net/http"
 	"strings"
 	"time"
 
@@ -41,19 +40,7 @@ const externalAutoCoverTimeout = 8 * time.Second
 var externalCoverFetch = fetchExternalCoverBytes
 
 func fetchExternalCoverBytes(ctx context.Context, src string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, src, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := doOutboundRequest(articleFetchHTTPClient, req, publicWebURLPolicy)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("取封面原图失败（HTTP %d）", resp.StatusCode)
-	}
-	return readBoundedBody(resp.Body, maxExternalCoverUploadBytes)
+	return fetchPublicImage(ctx, src, maxExternalCoverUploadBytes, "封面原图")
 }
 
 // externalCoverUpscaleFactor 放大多少倍刚好够下限；已经够、读不到尺寸或要放大太多时返回 0。

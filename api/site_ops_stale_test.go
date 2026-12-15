@@ -32,7 +32,7 @@ func oldReprint(id int64) publishJob {
 	return publishJob{ID: id, Flow: publishFlowAutoReprint, Stage: publishStageAwaitingReview, RiskLevel: publishRiskPass,
 		SourceKey: fmt.Sprintf("example-%d", id), SourceURL: "https://example.com/article", Title: "测试转载",
 		CreatedAt: staleOld, ReviewEnteredAt: "2026-12-13T18:03:59.999+08:00", FoodTalksSite: foodTalksSiteTest,
-		StagingTarget: "test", FoodTalksNewsID: id, ReviewCardMsgID: fmt.Sprintf("om_reprint_%d", id)}
+		StagingTarget: "test", FoodTalksNewsID: id, publishJobReviewCard: publishJobReviewCard{ReviewCardMsgID: fmt.Sprintf("om_reprint_%d", id)}}
 }
 
 type staleReviewTest struct {

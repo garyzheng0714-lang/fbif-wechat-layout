@@ -1,0 +1,2541 @@
+{
+  "card-dead_letter": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": false,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "unhealthy",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 1,
+    "notification_dead_letters": 1,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "issues": [
+      "notification_dead_letters:1",
+      "notification_errors:1"
+    ],
+    "warnings": [
+      "notification_errors:1"
+    ],
+    "alert_issues": [
+      "notification_dead_letters:1"
+    ],
+    "alert_hints": {
+      "notification_dead_letters:1": {
+        "meaning": "有审核卡或提醒发了多次都没发出去，已不再重试",
+        "action": "查排版工具日志里发飞书消息失败的原因，修好后在管理后台重发"
+      }
+    }
+  },
+  "card-expired": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": false,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "degraded",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 1,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "issues": [
+      "notification_errors:1"
+    ],
+    "warnings": [
+      "notification_errors:1"
+    ],
+    "alert_issues": [],
+    "alert_hints": {}
+  },
+  "card-pending": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": false,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "unhealthy",
+    "busy": true,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 1,
+    "oldest_notification_age_seconds": 1800,
+    "notification_errors": 1,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "issues": [
+      "notification_errors:1",
+      "notification_outbox_stale:1800s",
+      "review_notification_pending:1"
+    ],
+    "warnings": [
+      "notification_errors:1"
+    ],
+    "alert_issues": [
+      "notification_outbox_stale:1800s"
+    ],
+    "alert_hints": {
+      "notification_outbox_stale:1800s": {
+        "meaning": "有审核卡或提醒 10 分钟还没发出去",
+        "action": "查排版工具日志里发飞书消息的报错"
+      }
+    }
+  },
+  "card-sending": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": false,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "unhealthy",
+    "busy": true,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 1,
+    "oldest_notification_age_seconds": 1800,
+    "notification_errors": 1,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "issues": [
+      "notification_errors:1",
+      "notification_outbox_stale:1800s",
+      "review_notification_pending:1"
+    ],
+    "warnings": [
+      "notification_errors:1"
+    ],
+    "alert_issues": [
+      "notification_outbox_stale:1800s"
+    ],
+    "alert_hints": {
+      "notification_outbox_stale:1800s": {
+        "meaning": "有审核卡或提醒 10 分钟还没发出去",
+        "action": "查排版工具日志里发飞书消息的报错"
+      }
+    }
+  },
+  "draft-saved-retries-used-up": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": false,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "unhealthy",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 1,
+    "failed_recent": 1,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "issues": [
+      "failed_jobs_recent:1"
+    ],
+    "alert_issues": [
+      "failed_jobs_recent:1"
+    ],
+    "alert_hints": {
+      "failed_jobs_recent:1": {
+        "meaning": "最近 24 小时有 1 篇没做成（排版、发布、重抓原文，或同步第三方平台自己重推 3 次都没成、草稿读回 3 次都对不上）",
+        "action": "在管理后台看失败原因；第三方平台的看审核卡上那一行"
+      }
+    }
+  },
+  "failed-past-retry-window": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": true,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "healthy",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 1,
+    "failed_recent": 0,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "alert_issues": [],
+    "alert_hints": {}
+  },
+  "failed-retries-used-up": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": false,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "unhealthy",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 1,
+    "failed_recent": 1,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "issues": [
+      "failed_jobs_recent:1"
+    ],
+    "alert_issues": [
+      "failed_jobs_recent:1"
+    ],
+    "alert_hints": {
+      "failed_jobs_recent:1": {
+        "meaning": "最近 24 小时有 1 篇没做成（排版、发布、重抓原文，或同步第三方平台自己重推 3 次都没成、草稿读回 3 次都对不上）",
+        "action": "在管理后台看失败原因；第三方平台的看审核卡上那一行"
+      }
+    }
+  },
+  "fidelity": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": true,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "degraded",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 1,
+    "external_fidelity_unavailable": 1,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "warnings": [
+      "external_fidelity_mismatch:1",
+      "external_fidelity_unavailable:1"
+    ],
+    "alert_issues": [],
+    "alert_hints": {}
+  },
+  "legacy-draft_saved": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": true,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "healthy",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "alert_issues": [],
+    "alert_hints": {}
+  },
+  "legacy-failed": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": false,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "unhealthy",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 1,
+    "failed_recent": 1,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "issues": [
+      "failed_jobs_recent:1"
+    ],
+    "alert_issues": [
+      "failed_jobs_recent:1"
+    ],
+    "alert_hints": {
+      "failed_jobs_recent:1": {
+        "meaning": "最近 24 小时有 1 篇没做成（排版、发布、重抓原文，或同步第三方平台自己重推 3 次都没成、草稿读回 3 次都对不上）",
+        "action": "在管理后台看失败原因；第三方平台的看审核卡上那一行"
+      }
+    }
+  },
+  "legacy-partial_failed": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": true,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "healthy",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "alert_issues": [],
+    "alert_hints": {}
+  },
+  "legacy-polling": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": false,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "degraded",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 1,
+    "oldest_reconciliation_age_seconds": 1800,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "issues": [
+      "reconciliation_backlog:1"
+    ],
+    "warnings": [
+      "reconciliation_backlog:1"
+    ],
+    "alert_issues": [],
+    "alert_hints": {}
+  },
+  "legacy-publishing": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": false,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "degraded",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 1,
+    "oldest_reconciliation_age_seconds": 1800,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "issues": [
+      "reconciliation_backlog:1"
+    ],
+    "warnings": [
+      "reconciliation_backlog:1"
+    ],
+    "alert_issues": [],
+    "alert_hints": {}
+  },
+  "legacy-pushing": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": false,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "degraded",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 1,
+    "oldest_reconciliation_age_seconds": 1800,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "issues": [
+      "reconciliation_backlog:1"
+    ],
+    "warnings": [
+      "reconciliation_backlog:1"
+    ],
+    "alert_issues": [],
+    "alert_hints": {}
+  },
+  "legacy-queued": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": false,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "degraded",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 1,
+    "oldest_reconciliation_age_seconds": 1800,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "issues": [
+      "reconciliation_backlog:1"
+    ],
+    "warnings": [
+      "reconciliation_backlog:1"
+    ],
+    "alert_issues": [],
+    "alert_hints": {}
+  },
+  "legacy-reconciliation_required": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": false,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "degraded",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 1,
+    "oldest_reconciliation_age_seconds": 1800,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "issues": [
+      "reconciliation_backlog:1"
+    ],
+    "warnings": [
+      "reconciliation_backlog:1"
+    ],
+    "alert_issues": [],
+    "alert_hints": {}
+  },
+  "legacy-rejected": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": false,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "unhealthy",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 1,
+    "failed_recent": 1,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "issues": [
+      "failed_jobs_recent:1"
+    ],
+    "alert_issues": [
+      "failed_jobs_recent:1"
+    ],
+    "alert_hints": {
+      "failed_jobs_recent:1": {
+        "meaning": "最近 24 小时有 1 篇没做成（排版、发布、重抓原文，或同步第三方平台自己重推 3 次都没成、草稿读回 3 次都对不上）",
+        "action": "在管理后台看失败原因；第三方平台的看审核卡上那一行"
+      }
+    }
+  },
+  "legacy-reviewing": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": true,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "healthy",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 7200,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "alert_issues": [],
+    "alert_hints": {}
+  },
+  "legacy-succeeded": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": true,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "healthy",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "alert_issues": [],
+    "alert_hints": {}
+  },
+  "legacy-unpublished": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": true,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "healthy",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "alert_issues": [],
+    "alert_hints": {}
+  },
+  "legacy-weird": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": true,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "healthy",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "alert_issues": [],
+    "alert_hints": {}
+  },
+  "login-waiting": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": false,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "unhealthy",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "issues": [
+      "external_login_required:baijiahao:2"
+    ],
+    "alert_issues": [
+      "external_login_required:baijiahao:2"
+    ],
+    "alert_hints": {
+      "external_login_required:baijiahao:2": {
+        "meaning": "百家号在分发服务器上没登录，2 篇原创停着没同步（#1、#2）",
+        "action": "在内部工具服务器上跑 docker exec fbif-distribution-browser node service/cli.mjs login recAuto，把打出的远程画面链接发给能扫码的人登录；登好后这几篇系统自己重新同步，不用点卡片"
+      }
+    },
+    "external_login_required": [
+      {
+        "account_id": "recAuto",
+        "platform": "baijiahao",
+        "label": "百家号",
+        "jobs": [
+          1,
+          2
+        ]
+      }
+    ]
+  },
+  "manual-account-failed": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": true,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "healthy",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "alert_issues": [],
+    "alert_hints": {}
+  },
+  "mixed-reconcile-and-pushing": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": false,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "unhealthy",
+    "busy": true,
+    "processing": 1,
+    "oldest_processing_age_seconds": 169200,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 1,
+    "oldest_reconciliation_age_seconds": 10800,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "issues": [
+      "business_processing:1",
+      "reconciliation_backlog:1"
+    ],
+    "warnings": [
+      "processing_slow:169200s",
+      "reconciliation_backlog:1"
+    ],
+    "alert_issues": [
+      "processing_stale:169200s",
+      "reconciliation_stale:10800s"
+    ],
+    "alert_hints": {
+      "processing_stale:169200s": {
+        "meaning": "有文章处理了 20 分钟还没完（排版、发 FoodTalks、同步第三方平台或重抓原文）",
+        "action": "在管理后台找处理中的那篇，看排版工具日志卡在哪一步"
+      },
+      "reconciliation_stale:10800s": {
+        "meaning": "有任务「待核对」超过 30 分钟",
+        "action": "看审核卡上写「待核对」的地方，到平台后台核对后处理"
+      }
+    }
+  },
+  "publishing-stale-and-reviewing-slow": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": false,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "unhealthy",
+    "busy": true,
+    "processing": 1,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 169200,
+    "oldest_external_reviewing_age_seconds": 108000,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "issues": [
+      "business_processing:1"
+    ],
+    "warnings": [
+      "external_reviewing_slow:108000s"
+    ],
+    "alert_issues": [
+      "external_publishing_stale:169200s"
+    ],
+    "alert_hints": {
+      "external_publishing_stale:169200s": {
+        "meaning": "有文章在第三方平台「发布中」30 分钟还没出结果",
+        "action": "看审核卡上那个平台的状态和分发工具日志"
+      }
+    }
+  },
+  "reminder-dead_letter": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": false,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "unhealthy",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 1,
+    "notification_dead_letters": 1,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "issues": [
+      "notification_dead_letters:1",
+      "notification_errors:1"
+    ],
+    "warnings": [
+      "notification_errors:1"
+    ],
+    "alert_issues": [
+      "notification_dead_letters:1"
+    ],
+    "alert_hints": {
+      "notification_dead_letters:1": {
+        "meaning": "有审核卡或提醒发了多次都没发出去，已不再重试",
+        "action": "查排版工具日志里发飞书消息失败的原因，修好后在管理后台重发"
+      }
+    }
+  },
+  "reminder-expired": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": false,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "degraded",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 1,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "issues": [
+      "notification_errors:1"
+    ],
+    "warnings": [
+      "notification_errors:1"
+    ],
+    "alert_issues": [],
+    "alert_hints": {}
+  },
+  "reminder-pending": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": false,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "unhealthy",
+    "busy": true,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 1,
+    "oldest_notification_age_seconds": 1800,
+    "notification_errors": 1,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "issues": [
+      "notification_errors:1",
+      "notification_outbox_stale:1800s",
+      "review_notification_pending:1"
+    ],
+    "warnings": [
+      "notification_errors:1"
+    ],
+    "alert_issues": [
+      "notification_outbox_stale:1800s"
+    ],
+    "alert_hints": {
+      "notification_outbox_stale:1800s": {
+        "meaning": "有审核卡或提醒 10 分钟还没发出去",
+        "action": "查排版工具日志里发飞书消息的报错"
+      }
+    }
+  },
+  "reminder-sending": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": false,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "unhealthy",
+    "busy": true,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 1,
+    "oldest_notification_age_seconds": 1800,
+    "notification_errors": 1,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "issues": [
+      "notification_errors:1",
+      "notification_outbox_stale:1800s",
+      "review_notification_pending:1"
+    ],
+    "warnings": [
+      "notification_errors:1"
+    ],
+    "alert_issues": [
+      "notification_outbox_stale:1800s"
+    ],
+    "alert_hints": {
+      "notification_outbox_stale:1800s": {
+        "meaning": "有审核卡或提醒 10 分钟还没发出去",
+        "action": "查排版工具日志里发飞书消息的报错"
+      }
+    }
+  },
+  "robot-draft_saved": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": true,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "healthy",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "alert_issues": [],
+    "alert_hints": {}
+  },
+  "robot-failed": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": true,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "healthy",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "alert_issues": [],
+    "alert_hints": {}
+  },
+  "robot-partial_failed": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": true,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "healthy",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "alert_issues": [],
+    "alert_hints": {}
+  },
+  "robot-polling": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": false,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "unhealthy",
+    "busy": true,
+    "processing": 1,
+    "oldest_processing_age_seconds": 169200,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "issues": [
+      "business_processing:1"
+    ],
+    "warnings": [
+      "processing_slow:169200s"
+    ],
+    "alert_issues": [
+      "processing_stale:169200s"
+    ],
+    "alert_hints": {
+      "processing_stale:169200s": {
+        "meaning": "有文章处理了 20 分钟还没完（排版、发 FoodTalks、同步第三方平台或重抓原文）",
+        "action": "在管理后台找处理中的那篇，看排版工具日志卡在哪一步"
+      }
+    }
+  },
+  "robot-publishing": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": false,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "unhealthy",
+    "busy": true,
+    "processing": 1,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 7200,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "issues": [
+      "business_processing:1"
+    ],
+    "alert_issues": [
+      "external_publishing_stale:7200s"
+    ],
+    "alert_hints": {
+      "external_publishing_stale:7200s": {
+        "meaning": "有文章在第三方平台「发布中」30 分钟还没出结果",
+        "action": "看审核卡上那个平台的状态和分发工具日志"
+      }
+    }
+  },
+  "robot-pushing": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": false,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "unhealthy",
+    "busy": true,
+    "processing": 1,
+    "oldest_processing_age_seconds": 169200,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "issues": [
+      "business_processing:1"
+    ],
+    "warnings": [
+      "processing_slow:169200s"
+    ],
+    "alert_issues": [
+      "processing_stale:169200s"
+    ],
+    "alert_hints": {
+      "processing_stale:169200s": {
+        "meaning": "有文章处理了 20 分钟还没完（排版、发 FoodTalks、同步第三方平台或重抓原文）",
+        "action": "在管理后台找处理中的那篇，看排版工具日志卡在哪一步"
+      }
+    }
+  },
+  "robot-queued": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": false,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "unhealthy",
+    "busy": true,
+    "processing": 1,
+    "oldest_processing_age_seconds": 169200,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "issues": [
+      "business_processing:1"
+    ],
+    "warnings": [
+      "processing_slow:169200s"
+    ],
+    "alert_issues": [
+      "processing_stale:169200s"
+    ],
+    "alert_hints": {
+      "processing_stale:169200s": {
+        "meaning": "有文章处理了 20 分钟还没完（排版、发 FoodTalks、同步第三方平台或重抓原文）",
+        "action": "在管理后台找处理中的那篇，看排版工具日志卡在哪一步"
+      }
+    }
+  },
+  "robot-reconciliation_required": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": false,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "degraded",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 1,
+    "oldest_reconciliation_age_seconds": 1800,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "issues": [
+      "reconciliation_backlog:1"
+    ],
+    "warnings": [
+      "reconciliation_backlog:1"
+    ],
+    "alert_issues": [],
+    "alert_hints": {}
+  },
+  "robot-rejected": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": false,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "unhealthy",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 1,
+    "failed_recent": 1,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "issues": [
+      "failed_jobs_recent:1"
+    ],
+    "alert_issues": [
+      "failed_jobs_recent:1"
+    ],
+    "alert_hints": {
+      "failed_jobs_recent:1": {
+        "meaning": "最近 24 小时有 1 篇没做成（排版、发布、重抓原文，或同步第三方平台自己重推 3 次都没成、草稿读回 3 次都对不上）",
+        "action": "在管理后台看失败原因；第三方平台的看审核卡上那一行"
+      }
+    }
+  },
+  "robot-reviewing": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": true,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "healthy",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 7200,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "alert_issues": [],
+    "alert_hints": {}
+  },
+  "robot-succeeded": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": true,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "healthy",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "alert_issues": [],
+    "alert_hints": {}
+  },
+  "robot-unpublished": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": true,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "healthy",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "alert_issues": [],
+    "alert_hints": {}
+  },
+  "robot-weird": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": true,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "healthy",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 0,
+    "failed_recent": 0,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "alert_issues": [],
+    "alert_hints": {}
+  },
+  "unknown-account-failed": {
+    "auto_publish": [
+      {
+        "line": "flash",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      },
+      {
+        "line": "reprint",
+        "site": "test",
+        "enabled": false,
+        "paused": false,
+        "daily_limit": 15,
+        "published_today": 0
+      }
+    ],
+    "ready": false,
+    "checked_at": "2026-11-20T02:00:00Z",
+    "store_valid": true,
+    "workers_paused": false,
+    "health": "unhealthy",
+    "busy": false,
+    "processing": 0,
+    "oldest_processing_age_seconds": 0,
+    "oldest_external_publishing_age_seconds": 0,
+    "oldest_external_reviewing_age_seconds": 0,
+    "queued": 0,
+    "oldest_queue_age_seconds": 0,
+    "notification_pending": 0,
+    "oldest_notification_age_seconds": 0,
+    "notification_errors": 0,
+    "notification_dead_letters": 0,
+    "review_cards_missing": 0,
+    "duplicate_source_keys": 0,
+    "failed": 1,
+    "failed_recent": 1,
+    "reconciliation_required": 0,
+    "oldest_reconciliation_age_seconds": 0,
+    "content_conflicts": 0,
+    "foodtalks_credential_invalid": false,
+    "external_fidelity_mismatches": 0,
+    "external_fidelity_unavailable": 0,
+    "status_callback_dead_letters": 0,
+    "home_banner_failed": 0,
+    "flash_failed": 0,
+    "contrib_failed": 0,
+    "issues": [
+      "failed_jobs_recent:1"
+    ],
+    "alert_issues": [
+      "failed_jobs_recent:1"
+    ],
+    "alert_hints": {
+      "failed_jobs_recent:1": {
+        "meaning": "最近 24 小时有 1 篇没做成（排版、发布、重抓原文，或同步第三方平台自己重推 3 次都没成、草稿读回 3 次都对不上）",
+        "action": "在管理后台看失败原因；第三方平台的看审核卡上那一行"
+      }
+    }
+  }
+}

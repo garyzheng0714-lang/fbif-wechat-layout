@@ -59,7 +59,7 @@ func publishJobBodyParagraphs(blocksJSON string) []string {
 		if !articleTextBlock(block) {
 			continue
 		}
-		if text := publishExternalDistributionBlockText(block); text != "" {
+		if text := articleBlockLine(block); text != "" {
 			out = append(out, text)
 		}
 	}

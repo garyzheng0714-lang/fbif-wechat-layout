@@ -165,7 +165,7 @@ func publishSiteIsMoteArticle(job publishJob) bool {
 		if !articleTextBlock(block) {
 			continue
 		}
-		line := strings.TrimSpace(publishExternalDistributionBlockText(block))
+		line := strings.TrimSpace(articleBlockLine(block))
 		if m := publishSiteAuthorLineRe.FindStringSubmatch(line); m != nil && publishMoteAuthorName(m[1]) {
 			return true
 		}
@@ -195,7 +195,7 @@ func publishSiteSeriesNames(blocksJSON string) []string {
 		if !articleTextBlock(block) {
 			continue
 		}
-		text := publishExternalDistributionBlockText(block)
+		text := articleBlockLine(block)
 		if text == "" || !strings.Contains(text, "系列") {
 			continue
 		}

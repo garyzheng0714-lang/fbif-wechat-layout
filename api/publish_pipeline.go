@@ -789,45 +789,32 @@ func (p *publishPipeline) stageMirror(ctx context.Context, job publishJob) error
 	}
 
 	// 待转存集合 = 正文外链图 + 封面；跳过 data: 内联图与已有锚点的（重试不重传）。
-	var pending []string
-	seen := map[string]bool{}
-	for _, src := range append(append([]string{}, srcs...), cover) {
-		if src == "" || strings.HasPrefix(src, "data:") || seen[src] {
-			continue
-		}
-		if _, done := imageMap[src]; done {
-			continue
-		}
-		seen[src] = true
-		pending = append(pending, src)
-	}
+	pending := pendingImageSources(append(append([]string{}, srcs...), cover), func(src string) bool {
+		_, done := imageMap[src]
+		return done
+	})
 
 	// 一次整批（上游服务器内网并发）；响应缺失的 URL 重试一批一次；仍缺 → 显式失败。
-	for attempt := 0; len(pending) > 0 && attempt < 2; attempt++ {
-		results, err := p.ossUpload(ctx, pending)
-		if err != nil {
-			return publishMirrorTransient("图片批量转存失败: %w", err)
-		}
-		var missing []string
-		for _, src := range pending {
-			if oss := strings.TrimSpace(results[src]); oss != "" {
-				imageMap[src] = oss
-			} else {
-				missing = append(missing, src)
-			}
-		}
+	pending, err := imageMirror{
+		upload: p.ossUpload, attempts: 2,
+		failed: func(err error) error { return publishMirrorTransient("图片批量转存失败: %w", err) },
 		// 成功的先落库（幂等锚点：即使后续失败，重试也不重传这批）。
-		mapJSON, _ := json.Marshal(imageMap)
-		_, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
-			return current.Stage == publishStageMirroring && current.ContentVersion == job.ContentVersion
-		}, func(j *publishJob) { j.ImageMap = string(mapJSON) })
-		if err != nil {
-			return err
-		}
-		if !swapped {
-			return errPublishContentSuperseded
-		}
-		pending = missing
+		saved: func(imageMap map[string]string) error {
+			mapJSON, _ := json.Marshal(imageMap)
+			_, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
+				return current.Stage == publishStageMirroring && current.ContentVersion == job.ContentVersion
+			}, func(j *publishJob) { j.ImageMap = string(mapJSON) })
+			if err != nil {
+				return err
+			}
+			if !swapped {
+				return errPublishContentSuperseded
+			}
+			return nil
+		},
+	}.run(ctx, pending, imageMap)
+	if err != nil {
+		return err
 	}
 	if len(pending) > 0 {
 		return publishMirrorTransient("以下图片重试后仍转存失败，不允许外链图裸奔进站：%s", strings.Join(pending, "、"))
@@ -988,7 +975,7 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 		_, swapped, err := p.store.updateIf(job.ID, func(cur publishJob) bool {
 			return cur.Stage == publishStageStaging && cur.ContentVersion == job.ContentVersion && cur.ContentFrozenVersion == job.ContentVersion && cur.FoodTalksNewsID == 0 && cur.RiskLevel == job.RiskLevel
 		}, func(cur *publishJob) {
-			cur.gradeAtEntry(evidence, pipelineNow(p))
+			cur.flow().gradeAtEntry(cur, evidence, pipelineNow(p))
 			cur.Stage = publishStageRejected
 			if cur.CrossDuplicate != nil {
 				cur.Stage = publishStageSupersededDuplicate
@@ -1033,7 +1020,7 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 			return current.Stage == publishStageStaging && current.ContentVersion == job.ContentVersion &&
 				current.ContentFrozenVersion == job.ContentVersion
 		}, func(j *publishJob) {
-			j.gradeAtEntry(evidence, pipelineNow(p))
+			j.flow().gradeAtEntry(j, evidence, pipelineNow(p))
 			j.Stage = publishStageAwaitingReview
 			j.StagingTarget = stagedTarget
 			j.DraftContentHash = publishRenderOutputHash(news.Content)
@@ -1047,7 +1034,7 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 		if !swapped {
 			return errPublishContentSuperseded
 		}
-		p.firstReviewCard(updated)
+		updated.flow().firstReviewCard(p, updated)
 		return nil
 	}
 
@@ -1088,7 +1075,7 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 			j.FoodTalksNewsID = newsID
 			j.StagingTarget = createdTarget
 			j.DraftContentHash = publishRenderOutputHash(news.Content)
-			j.gradeAtEntry(evidence, pipelineNow(p))
+			j.flow().gradeAtEntry(j, evidence, pipelineNow(p))
 			j.Stage = publishStageAwaitingReview
 			j.FailedStage = ""
 			j.Error = ""
@@ -1099,7 +1086,7 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 	if err != nil || !settled {
 		return err
 	}
-	p.firstReviewCard(updated)
+	updated.flow().firstReviewCard(p, updated)
 	return nil
 }
 
@@ -1267,6 +1254,17 @@ func validPersistedPublishApproval(job publishJob) bool {
 	}
 	current := publishReviewCardVersion(job)
 	return cardTokenMatches(current, job.ApprovedRiskVersion)
+}
+
+// publishJobReview 审核结论（publishJob 内嵌，JSON 平铺），reviewWithRiskVersion 写。
+type publishJobReview struct {
+	ReviewedBy string `json:"reviewed_by,omitempty"` // 审核人 open_id（飞书卡片回调 operator；HTTP 审核为空）
+	// ReviewedByName 自动转载稿公开前读到的审核人真名，正文「责任编辑：」用它（publish_reprint.go）。
+	ReviewedByName      string `json:"reviewed_by_name,omitempty"`
+	ReviewedAt          string `json:"reviewed_at,omitempty"`           // 审核时刻（RFC3339 UTC）
+	ReviewAction        string `json:"review_action,omitempty"`         // approve / reject；publicizing 恢复的授权凭据
+	ReviewForced        bool   `json:"review_forced,omitempty"`         // 阻断级风险下的强制发布（2026-08-07 用户裁定），终态卡与留痕据此标注
+	ApprovedRiskVersion string `json:"approved_risk_version,omitempty"` // approve 当刻与风险快照绑定的摘要
 }
 
 // reviewWithRiskVersion 人审动作核心：HTTP 端点（登录角色门）、飞书卡片回调（token+

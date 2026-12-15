@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 )
@@ -219,3 +220,30 @@ func feishuIDSafe(id string, maxLen int) bool {
 
 func feishuOpenIDSafe(openID string) bool       { return feishuIDSafe(openID, 128) }
 func feishuMessageIDSafe(messageID string) bool { return feishuIDSafe(messageID, 256) }
+
+// userProfileNames 一个人飞书资料里的英文名与别名（笔名填在这里）；要审核应用开通读通讯录的权限。
+func (c *feishuTenantClient) userProfileNames(ctx context.Context, openID string) ([]string, error) {
+	var data struct {
+		User struct {
+			EnName   string `json:"en_name"`
+			Nickname string `json:"nickname"`
+		} `json:"user"`
+	}
+	err := c.do(ctx, feishuCall{method: http.MethodGet, path: "/open-apis/contact/v3/users/" + url.PathEscape(openID),
+		query: url.Values{"user_id_type": {"open_id"}}, words: feishuWords{
+			unreachable: "飞书用户资料接口不可达: %w",
+			read:        "飞书用户资料响应读取失败: %w",
+			decode:      "飞书用户资料响应异常（HTTP %[1]d）: %[2]w",
+			failed:      "读取飞书用户资料失败 code=%d msg=%s",
+		}}, &data)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, name := range []string{data.User.EnName, data.User.Nickname} {
+		if name = strings.TrimSpace(name); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names, nil
+}

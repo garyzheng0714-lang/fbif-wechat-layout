@@ -3,7 +3,10 @@ package main
 // publish_flow.go — 建单时定下的流程（publishJob.Flow）在核心几处的不同做法，核心只问 job.flow()，不判断是哪种流程。
 // 普通稿什么也不多做；资讯订阅的自动转载由它那条运营线 reprintOps（site_ops_lines.go）回答，做法见 publish_reprint.go（红线 54）。
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 type publishFlowPolicy interface {
 	// seedIntake 建单那一刻记下的（自动转载：本站开关开着就自动接手）。放在建单的 seed 最后。
@@ -43,6 +46,17 @@ type publishFlowPolicy interface {
 	recordOps(jobs []publishJob, j *publishJob, was publishJob)
 	// onRecover 启动恢复扫描到这篇；回 false 这次先不推进。
 	onRecover(p *publishPipeline, job publishJob) bool
+	// gradeAtEntry 进待审核那一刻定系统能不能替人点通过（AutoPublishEligible）。
+	gradeAtEntry(j *publishJob, ev reviewEvidence, now time.Time)
+	// firstReviewCard 第一次进待审核、写好盘之后送卡（只有暂存那一次调）。
+	firstReviewCard(p *publishPipeline, j publishJob)
+	// awaitingButtonRow 待审核卡上的按钮行；nil 照文章卡的按钮。
+	awaitingButtonRow(job publishJob) map[string]any
+	// rejectedToast / rejectedStatus 驳回后卡片回调的提示、卡上的状态字（空照阶段表）。
+	rejectedToast() string
+	rejectedStatus(job publishJob) string
+	// unpublishUnlimited 下线不限时。
+	unpublishUnlimited(job publishJob) bool
 }
 
 func publishFlowFor(flow string) publishFlowPolicy {
@@ -82,3 +96,17 @@ func (publishOrdinaryFlow) articleAutoPublish() bool                        { re
 func (publishOrdinaryFlow) opsSummary(publishJob) *OpsSummary               { return nil }
 func (publishOrdinaryFlow) recordOps([]publishJob, *publishJob, publishJob) {}
 func (publishOrdinaryFlow) onRecover(*publishPipeline, publishJob) bool     { return true }
+func (publishOrdinaryFlow) awaitingButtonRow(publishJob) map[string]any     { return nil }
+func (publishOrdinaryFlow) rejectedToast() string                           { return "已驳回" }
+func (publishOrdinaryFlow) rejectedStatus(publishJob) string                { return "" }
+func (publishOrdinaryFlow) unpublishUnlimited(publishJob) bool              { return false }
+
+// gradeAtEntry 普通文章：第一次进审核、离建单不到一天（文章那条线的「自动发布」开关，publish_auto_publish.go）。
+func (publishOrdinaryFlow) gradeAtEntry(j *publishJob, _ reviewEvidence, now time.Time) {
+	j.AutoPublishEligible = publishAutoPublishEligible(j, now)
+}
+
+func (publishOrdinaryFlow) firstReviewCard(p *publishPipeline, j publishJob) {
+	p.schedulePublishNotification(j.ID)
+	p.maybeAutoPublish(j.ID)
+}

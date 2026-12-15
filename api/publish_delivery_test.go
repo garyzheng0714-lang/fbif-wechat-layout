@@ -254,30 +254,30 @@ func TestPublishDeliveryJobTargetAndCardIDBranches(t *testing.T) {
 	if err != nil || settings.ChatIDs[0] != "oc_explicit" || len(apps) != 1 {
 		t.Fatalf("explicit delivery=%+v apps=%+v err=%v", settings, apps, err)
 	}
-	if _, _, err := pipeline.reviewDeliveryForJob(publishJob{ReviewDeliveryAppID: "missing", ReviewDeliveryChatIDs: []string{"oc"}}); err == nil {
+	if _, _, err := pipeline.reviewDeliveryForJob(publishJob{publishJobReviewCard: publishJobReviewCard{ReviewDeliveryAppID: "missing", ReviewDeliveryChatIDs: []string{"oc"}}}); err == nil {
 		t.Fatal("unknown job delivery app accepted")
 	}
 	if _, _, err := (&publishPipeline{}).reviewDeliveryForJob(job); err == nil {
 		t.Fatal("pipeline without delivery settings accepted")
 	}
 
-	withIDs := publishJob{ReviewCardMsgID: "legacy", ReviewDeliveryChatIDs: []string{"oc_a", "oc_b"}, ReviewCardMsgIDs: map[string]string{"oc_b": "new-b"}}
+	withIDs := publishJob{publishJobReviewCard: publishJobReviewCard{ReviewCardMsgID: "legacy", ReviewDeliveryChatIDs: []string{"oc_a", "oc_b"}, ReviewCardMsgIDs: map[string]string{"oc_b": "new-b"}}}
 	if got := reviewCardMessageID(withIDs, "oc_b"); got != "new-b" {
 		t.Fatalf("per-chat card id=%q", got)
 	}
 	if got := reviewCardMessageID(withIDs, "oc_a"); got != "" {
 		t.Fatalf("multi-chat legacy fallback=%q", got)
 	}
-	if got := reviewCardMessageID(publishJob{ReviewCardMsgID: "legacy"}, ""); got != "legacy" {
+	if got := reviewCardMessageID(publishJob{publishJobReviewCard: publishJobReviewCard{ReviewCardMsgID: "legacy"}}, ""); got != "legacy" {
 		t.Fatalf("legacy card id=%q", got)
 	}
 	// 切换审核群事故（2026-08-14 #78/#80）：map 时代任务的旧卡记录在旧群名下，
 	// 目标切到新群后必须发新卡；不得回落旧单值字段把「更新旧群旧卡」当成已送达。
-	switched := publishJob{
+	switched := publishJob{publishJobReviewCard: publishJobReviewCard{
 		ReviewCardMsgID:       "om_old_card",
 		ReviewDeliveryChatIDs: []string{"oc_new_group"},
 		ReviewCardMsgIDs:      map[string]string{"oc_old_group": "om_old_card"},
-	}
+	}}
 	if got := reviewCardMessageID(switched, "oc_new_group"); got != "" {
 		t.Fatalf("切群后新群必须视为未发过卡（应发新卡），实际返回 %q", got)
 	}

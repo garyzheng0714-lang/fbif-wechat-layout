@@ -46,9 +46,6 @@ const (
 	publishExternalCardMaxAttempts = 10
 )
 
-// publishExternalOriginalLine 「本文为<谁>原创」那一行（publishArticleProvenance 只认<谁>是自家的）。
-var publishExternalOriginalLine = regexp.MustCompile(`(?i)^本文为(.{1,80}?)原创(?:[《，,。.!！]|$)`)
-
 // publishExternalDistributionProcessing 系统正在送稿、点发布的 lane（平台审核中不算：那是在等平台）。
 func publishExternalDistributionProcessing(state string) bool {
 	switch strings.TrimSpace(state) {
@@ -70,51 +67,6 @@ func publishExternalDistributionCanReplaceReconcile(job publishJob) bool {
 	}
 	for _, lane := range job.ExternalDistributionLanes {
 		if lane.State == publishExternalDistributionReconciliationRequired {
-			return true
-		}
-	}
-	return false
-}
-
-func publishExternalDistributionBlockText(block Block) string {
-	if len(block.Runs) == 0 {
-		return strings.Join(strings.Fields(block.Text), " ")
-	}
-	var value strings.Builder
-	for _, run := range block.Runs {
-		if run.Type != "img" && run.Type != "br" {
-			value.WriteString(run.Text)
-		}
-	}
-	return strings.Join(strings.Fields(value.String()), " ")
-}
-
-func cleanPublishExternalSource(value string) string {
-	value = strings.TrimSpace(value)
-	if cut := strings.IndexAny(value, "，,。；;|｜\n\r"); cut >= 0 {
-		value = value[:cut]
-	}
-	return strings.Trim(strings.TrimSpace(value), "《》【】()（）:：")
-}
-
-func publishExternalSourceIsOwn(value string, own map[string]bool) bool {
-	normalize := func(raw string) string {
-		return strings.ToLower(strings.Map(func(r rune) rune {
-			switch r {
-			case ' ', '\t', '\r', '\n', '（', '）', '(', ')', '：', ':', '，', ',', '。', '《', '》':
-				return -1
-			default:
-				return r
-			}
-		}, raw))
-	}
-	want := normalize(value)
-	if len([]rune(want)) < 4 {
-		return false
-	}
-	for candidate := range own {
-		got := normalize(candidate)
-		if want == got || strings.Contains(want, got) || strings.Contains(got, want) {
 			return true
 		}
 	}
@@ -960,7 +912,7 @@ func registerExternalDistributionRoutes(mux *http.ServeMux, p *publishPipeline, 
 			defer cancel()
 			lanes, err := p.previewExternalUpdates(ctx, id)
 			if err != nil {
-				writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "job": newPublishSyncJobSummary(job)})
+				writeAdminRefused(w, http.StatusConflict, err, "job", newPublishSyncJobSummary(job))
 				return
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"job": newPublishSyncJobSummary(job), "dry_run": true, "lanes": lanes})
@@ -971,7 +923,7 @@ func registerExternalDistributionRoutes(mux *http.ServeMux, p *publishPipeline, 
 		}
 		job, err = p.requestExternalUpdates(id, requestActor(r, auth).openIDOr("admin"))
 		if err != nil {
-			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "job": newPublishSyncJobSummary(job)})
+			writeAdminRefused(w, http.StatusConflict, err, "job", newPublishSyncJobSummary(job))
 			return
 		}
 		lanes := []map[string]any{}

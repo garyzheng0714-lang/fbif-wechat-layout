@@ -395,11 +395,7 @@ func (p *publishPipeline) handleReviewDecisionCardAction(ctx context.Context, jo
 	}[value.Action]; approved {
 		return reviewCardOutcome{toastType: "success", toastContent: toast, card: buildReviewPublishingCard(reviewed)}
 	}
-	toast := "已驳回"
-	if publishJobIsAutoReprint(reviewed) {
-		toast = "不发了"
-	}
-	return reviewCardOutcome{toastType: "success", toastContent: toast, card: buildReviewDoneCard(reviewed)}
+	return reviewCardOutcome{toastType: "success", toastContent: reviewed.flow().rejectedToast(), card: buildReviewDoneCard(reviewed)}
 }
 
 // lifecycleCardStateOutcome 在卡片回调调用外部 FoodTalks 之前读取的本地持久状态。

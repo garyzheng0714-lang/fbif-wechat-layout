@@ -147,7 +147,7 @@ var goTwinImpls = map[string]map[string]twinExamImpl{
 	"provenance": {
 		"go.ownAccount": twinStringImpl(func(s string) any {
 			own := siteOwnAccounts()
-			return own[s] || publishExternalSourceIsOwn(s, own)
+			return own[s] || sourceIsOwnAccount(s, own)
 		}),
 		"go.ownAccountExact":      twinStringImpl(func(s string) any { return siteOwnAccounts()[s] }),
 		"go.siteRepostDisclosure": twinStringImpl(func(s string) any { return siteRepostDisclosure(s) }),

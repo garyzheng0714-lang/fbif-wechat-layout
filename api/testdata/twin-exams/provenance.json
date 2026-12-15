@@ -1,7 +1,7 @@
 {
-  "_说明": "原创/转载判定里 Go 与网页各写一份的三处（红线 37、40）：认自家号、整行「本文为转载文章」、正文头尾的出处声明。Go 在 api/publish_provenance.go（publishArticleProvenance 用的认自家号是名单精确或 publishExternalSourceIsOwn 近似；publishRenderSourceURL、publish_original_url.go 只认名单精确，另列一列），网页在 public/js/rule-behavior-foodtalks.js（isOwnAccountName、REPOST_DISCLOSURE_RE、extractRepostSource，规则缺省）。有后台判定（opts.provenance）时网页照判定走，这几处只在没有判定的稿（Word、粘贴）和开头署名、文末声明的写法上起作用。认自家号、转载声明的 in 是一个名字或一行字，出处声明的 in 是一篇稿的段落。",
+  "_说明": "原创/转载判定里 Go 与网页各写一份的三处（红线 37、40）：认自家号、整行「本文为转载文章」、正文头尾的出处声明。Go 在 api/publish_provenance.go（publishArticleProvenance 用的认自家号是名单精确或 sourceIsOwnAccount 近似；publishRenderSourceURL、publish_original_url.go 只认名单精确，另列一列），网页在 public/js/rule-behavior-foodtalks.js（isOwnAccountName、REPOST_DISCLOSURE_RE、extractRepostSource，规则缺省）。有后台判定（opts.provenance）时网页照判定走，这几处只在没有判定的稿（Word、粘贴）和开头署名、文末声明的写法上起作用。认自家号、转载声明的 in 是一个名字或一行字，出处声明的 in 是一篇稿的段落。",
   "impls": {
-    "go.ownAccount": "api/publish_provenance.go publishArticleProvenance 认自家号（名单精确或 publishExternalSourceIsOwn 近似，名单用缺省 defaultSiteOwnAccounts）",
+    "go.ownAccount": "api/publish_provenance.go publishArticleProvenance 认自家号（名单精确或 sourceIsOwnAccount 近似，名单用缺省 defaultSiteOwnAccounts）",
     "go.ownAccountExact": "api/publish_provenance.go siteOwnAccounts()[名字]（publishRenderSourceURL、publish_original_url.go 用，只认名单精确）",
     "js.isOwnAccountName": "public/js/rule-behavior-foodtalks.js isOwnAccountName",
     "go.siteRepostDisclosure": "api/publish_provenance.go siteRepostDisclosure",

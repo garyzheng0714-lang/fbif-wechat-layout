@@ -3,8 +3,8 @@ package main
 // publish_wechat_meta_sync.go — 已发布稿的封面/摘要与公众号对齐（2026-10-07 用户裁定：
 // 网站摘要要跟公众号文章保持一致；#263 页脚名片封面事故后补修存量）。
 //
-// 只改两个字段，且只改没人手工动过的：网站现值仍等于流水线当初写的值（或现值本身就是
-// 页脚模板图）才替换；正文、标题、标签等全部按 CMS 现稿原样写回（CMS 手工稿为准）。
+// 只改封面、摘要，公众号「原创」「转载」标记变了时连带来源（followSiteSourceJudgement），且只改没人手工动过的：
+// 网站现值仍等于流水线当初写的值（或现值本身就是页脚模板图）才替换；正文、标题、标签等全部按 CMS 现稿原样写回（CMS 手工稿为准）。
 
 import (
 	"context"
@@ -16,14 +16,16 @@ import (
 )
 
 type wechatMetaSyncResult struct {
-	JobID           int64  `json:"job_id"`
-	FoodTalksNewsID int64  `json:"foodtalks_news_id"`
-	CoverChanged    bool   `json:"cover_changed"`
-	SummaryChanged  bool   `json:"summary_changed"`
-	CoverKept       string `json:"cover_kept,omitempty"`   // 未替换原因
-	SummaryKept     string `json:"summary_kept,omitempty"` // 未替换原因
-	Cover           string `json:"cover,omitempty"`
-	Summary         string `json:"summary,omitempty"`
+	JobID           int64 `json:"job_id"`
+	FoodTalksNewsID int64 `json:"foodtalks_news_id"`
+	CoverChanged    bool  `json:"cover_changed"`
+	SummaryChanged  bool  `json:"summary_changed"`
+	// SourceChanged 公众号上「原创」「转载」标记变了，网站来源跟着新判定改了（现稿上有人改过来源的不动）。
+	SourceChanged bool   `json:"source_changed,omitempty"`
+	CoverKept     string `json:"cover_kept,omitempty"`   // 未替换原因
+	SummaryKept   string `json:"summary_kept,omitempty"` // 未替换原因
+	Cover         string `json:"cover,omitempty"`
+	Summary       string `json:"summary,omitempty"`
 }
 
 func (p *publishPipeline) syncPublishedWechatMeta(ctx context.Context, jobID int64) (wechatMetaSyncResult, error) {
@@ -58,6 +60,9 @@ func (p *publishPipeline) syncPublishedWechatMeta(ctx context.Context, jobID int
 		newCover = mapped[src]
 	}
 	digest := strings.TrimSpace(fetched.Digest)
+	// 「原创」「转载」标记也跟着这次抓到的走：网站上的来源还是按旧判定写的才改（2026-11-03 #337，同「更新到最新」）。
+	refreshed := job
+	applyWechatSourceMeta(&refreshed, fetched)
 
 	ft, err := p.siteAPI(job)
 	if err != nil {
@@ -87,7 +92,9 @@ func (p *publishPipeline) syncPublishedWechatMeta(ctx context.Context, jobID int
 			default:
 				res.SummaryKept = "网站摘要已被人工修改"
 			}
-			return res.CoverChanged || res.SummaryChanged, nil
+			sourceChanged, err := p.followSiteSourceJudgement(ctx, news, live, job, refreshed)
+			res.SourceChanged = sourceChanged
+			return res.CoverChanged || res.SummaryChanged || sourceChanged, err
 		},
 	}); err != nil {
 		return res, err
@@ -124,16 +131,13 @@ func registerPublishWechatMetaRoutes(mux *http.ServeMux, p *publishPipeline, aut
 	// 网站上这篇已经是公开稿：不覆盖正文，只把本地任务记为已发布，并原位更新群卡片。
 	// 已发布稿的封面/摘要与公众号对齐：只替换没人手工改过的字段，其余按网站现稿原样写回。
 	mux.HandleFunc("POST /api/publish/jobs/{id}/sync-wechat-meta", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
-		if !requireDeploymentWritesActive(w) {
-			return
-		}
-		id, ok := publishJobIDFromPath(w, r)
+		id, ok := adminPathID(w, r, true, "任务")
 		if !ok {
 			return
 		}
 		res, err := p.syncPublishedWechatMeta(r.Context(), id)
 		if err != nil {
-			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "result": res})
+			writeAdminRefused(w, http.StatusConflict, err, "result", res)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"result": res})

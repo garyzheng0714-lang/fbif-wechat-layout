@@ -425,7 +425,7 @@ func TestExternalReminderMentionsOwnersInThread(t *testing.T) {
 // 「原创文章艾特当篇作者，如果是非原创的话还是艾特你」。外发待修改的提醒照校对提醒的办法：署名的笔名对上群里的人就
 // @ 他们、不 @ 分发负责人；对不上照旧 @ 分发负责人并说没找到谁；读不到群成员不 @ 错人，记失败等重试。
 func TestExternalReminderMentionsOriginalAuthors(t *testing.T) {
-	members := []proofreadMember{
+	members := []bylineMember{
 		{OpenID: "ou_riri", Names: []string{"甘甜", "Riri"}},
 		{OpenID: "ou_sage", Names: []string{"冷思真", "Sage"}},
 		{OpenID: "ou_owner_1", Names: []string{"朱未", "Bobo"}},
@@ -458,7 +458,7 @@ func TestExternalReminderMentionsOriginalAuthors(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			env.pipeline.proofreadMemberLister = func(context.Context, string, string) ([]proofreadMember, error) {
+			env.pipeline.reviewChatMemberLister = func(context.Context, string, string) ([]bylineMember, error) {
 				return members, tc.membersErr
 			}
 			var sent []sentReminder

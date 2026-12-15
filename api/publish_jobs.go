@@ -128,20 +128,11 @@ type publishJob struct {
 	// 建单时定下、永不改；读写 FoodTalks 一律经 p.siteAPI(job)（foodtalks_site.go）。
 	FoodTalksSite string `json:"foodtalks_site,omitempty"`
 	// Flow 机器入口带来的流程：空=普通稿，auto_reprint=资讯订阅的自动转载（publish_reprint.go）。建单时定下。
-	Flow          string `json:"flow,omitempty"`
-	ArticleURL    string `json:"article_url,omitempty"`
-	PublishedAt   string `json:"published_at,omitempty"`
-	UnpublishedAt string `json:"unpublished_at,omitempty"`
-	// 首次公开时固化的下线窗口。0 关闭下线，只有系统自动发出的转载用 -1 表示不限时。
-	// 不跟随之后的规则修改，避免历史文章的可操作边界漂移。
-	UnpublishWindowHours int    `json:"unpublish_window_hours"`
-	UnpublishPolicySet   bool   `json:"unpublish_policy_set,omitempty"`
-	UnpublishWindowUntil string `json:"unpublish_window_until,omitempty"`
-	// 最近一次公开生命周期动作，用于同一张飞书卡片上的操作留痕。
-	PublicationAction   string `json:"publication_action,omitempty"` // publish / unpublish / republish / manual_cms
-	PublicationActor    string `json:"publication_actor,omitempty"`
-	PublicationActionAt string `json:"publication_action_at,omitempty"`
+	Flow        string `json:"flow,omitempty"`
+	ArticleURL  string `json:"article_url,omitempty"`
+	PublishedAt string `json:"published_at,omitempty"`
 	// 内嵌的几组字段各在自己的功能文件里定义，JSON 照旧平铺、键序不变（TestPublishJobEveryFieldOnDisk 守着），别挪位置。
+	publishJobPublication
 	publishJobExternalLanes
 	// 风险检查里确定无疑的错误：复核后在审核卡话题里 @ 校对负责人（publish_proofread.go），不挡同步。
 	ProofreadReminder publishProofreadReminder `json:"proofread_reminder,omitzero"`
@@ -163,37 +154,18 @@ type publishJob struct {
 	RiskNotes    string `json:"risk_notes,omitempty"`
 	RiskRaw      string `json:"risk_raw,omitempty"` // 模型解析失败时留痕，最多 2000 字
 	publishJobNotification
-	ReviewedBy string `json:"reviewed_by,omitempty"` // 审核人 open_id（飞书卡片回调 operator；HTTP 审核为空）
-	// ReviewedByName 自动转载稿公开前读到的审核人真名，正文「责任编辑：」用它（publish_reprint.go）。
-	ReviewedByName      string `json:"reviewed_by_name,omitempty"`
-	ReviewedAt          string `json:"reviewed_at,omitempty"`           // 审核时刻（RFC3339 UTC）
-	ReviewAction        string `json:"review_action,omitempty"`         // approve / reject；publicizing 恢复的授权凭据
-	ReviewForced        bool   `json:"review_forced,omitempty"`         // 阻断级风险下的强制发布（2026-08-07 用户裁定），终态卡与留痕据此标注
-	ApprovedRiskVersion string `json:"approved_risk_version,omitempty"` // approve 当刻与风险快照绑定的摘要
+	publishJobReview
 	// SiteDuplicateNewsID 同题防重标记：CMS 上与本任务同题且已发布的另一篇资讯 id
 	//（多为运营手工发布），发卡/刷卡时 best effort 更新，卡片据此标红提醒。
 	SiteDuplicateNewsID int64 `json:"site_duplicate_news_id,omitempty"`
-
-	ReviewCardMsgID string `json:"review_card_msg_id,omitempty"` // 旧任务单卡片兼容
-	// 新配置支持同一张审核卡投递到多个群；map 的 key 是 chat_id，value 是
-	// 对应群里的 message_id。ReviewCardMsgID 保留给旧任务兼容。
-	ReviewDeliveryAppID   string            `json:"review_delivery_app_id,omitempty"`
-	ReviewDeliveryChatIDs []string          `json:"review_delivery_chat_ids,omitempty"`
-	ReviewCardMsgIDs      map[string]string `json:"review_card_msg_ids,omitempty"`
+	publishJobReviewCard
 	// AutoPublishEligible 本次进入待审核是否为该稿第一次进审核（从未发过审核卡、从未被审核）。
 	// 自动发布只作用于新同步稿（红线 26）；老稿回源重排/重新暂存再进审核一律 false。
 	AutoPublishEligible bool `json:"auto_publish_eligible,omitempty"`
 	// ReviewEnteredAt 第一次进待审核的时间，存储层写盘时盖章、之后不改（updateIfLocked），哪条路进的都算。
 	// 卡片发没发出去都算进过审核，之后重排、重新暂存再进审核都不是新稿，不自动公开。
 	ReviewEnteredAt string `json:"review_entered_at,omitempty"`
-	// ReviewCoverImgKey 待审核卡上传封面时拿到的飞书 img_key。终态卡复用它，
-	// 才能在审核通过后仍然展示封面——卡片回调必须同步返回新卡，不能在那里
-	// 现走一次图片上传。旧任务没有这个值时终态卡自动退化为无封面单列。
-	ReviewCoverImgKey string `json:"review_cover_img_key,omitempty"`
-	// ReviewThumbImgKey 审核聚合卡的方形封面（公众号编辑选的 1:1 封面，没有时由横版封面
-	// 居中裁出，thumbFeishuCoverJPEG）。由建聚合卡前的 prepareReviewThumbs 按需补传，
-	// 失败时聚合卡退回 ReviewCoverImgKey（补成正方形的横版封面）。
-	ReviewThumbImgKey string `json:"review_thumb_img_key,omitempty"`
+	publishJobReviewCardCover
 	// HomeBanner 这篇当 FoodTalks 官网首页轮播图的记录（只有 FBIF食品饮料创新的头条有，publish_home_banner.go）。
 	HomeBanner publishHomeBanner `json:"home_banner,omitzero"`
 	// StatusCallback 资讯订阅登记的回调：状态（sync-status 那份摘要）每变一次推一次（publish_status_callback.go）。

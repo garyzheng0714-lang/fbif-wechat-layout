@@ -17,7 +17,6 @@ import (
 	"html"
 	"net/http"
 	"regexp"
-	"strconv"
 	"strings"
 )
 
@@ -161,7 +160,7 @@ func (p *publishPipeline) repairRepostNoticeTitle(ctx context.Context, job publi
 	}
 	title := publishOriginalTitleForRender(job)
 	m := repostNoticeTitleRe.FindStringSubmatchIndex(content)
-	if title == "" || m == nil || publishExternalSourceIsOwn(html.UnescapeString(content[m[4]:m[5]]), siteOwnAccounts()) {
+	if title == "" || m == nil || sourceIsOwnAccount(html.UnescapeString(content[m[4]:m[5]]), siteOwnAccounts()) {
 		return content, ""
 	}
 	if normalizeOriginalTitle(html.UnescapeString(content[m[6]:m[7]])) != normalizeOriginalTitle(job.Title) {
@@ -175,17 +174,14 @@ func (p *publishPipeline) repairRepostNoticeTitle(ctx context.Context, job publi
 func registerRepairLinksRoutes(mux *http.ServeMux, p *publishPipeline, auth *authService) {
 	// 网站稿（按资讯 id，流水线稿与编辑手工稿都行）补链接：系列声明段→同名标签页，Mote 的公众号文章链→站内稿；?dry_run=1 只报告。
 	mux.HandleFunc("POST /api/publish/news/{id}/repair-links", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
-		if !requireDeploymentWritesActive(w) {
+		// dry run 也要读网站现稿，暂停时一样不做（repairNewsLinks 自己也这样查）。
+		id, ok := adminPathID(w, r, true, "资讯")
+		if !ok {
 			return
 		}
-		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-		if err != nil || id <= 0 {
-			writeError(w, http.StatusBadRequest, "资讯 id 必须是正整数")
-			return
-		}
-		res, err := p.repairNewsLinks(r.Context(), id, r.URL.Query().Get("dry_run") == "1")
+		res, err := p.repairNewsLinks(r.Context(), id, adminDryRun(r))
 		if err != nil {
-			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "result": res})
+			writeAdminRefused(w, http.StatusConflict, err, "result", res)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"result": res})

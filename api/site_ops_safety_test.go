@@ -25,7 +25,7 @@ func TestOpsOld308CardsCannotRunOnEnable(t *testing.T) {
 		flashes.Jobs = append(flashes.Jobs, j)
 	}
 	for i := int64(1); i <= 160; i++ {
-		j := publishJob{ID: i, Flow: publishFlowAutoReprint, Stage: publishStageAwaitingReview, FoodTalksSite: foodTalksSiteTest, StagingTarget: "test", FoodTalksNewsID: i, CreatedAt: stamp, RiskLevel: publishRiskPass, ReviewCardMsgID: fmt.Sprintf("om_reprint_%d", i)}
+		j := publishJob{ID: i, Flow: publishFlowAutoReprint, Stage: publishStageAwaitingReview, FoodTalksSite: foodTalksSiteTest, StagingTarget: "test", FoodTalksNewsID: i, CreatedAt: stamp, RiskLevel: publishRiskPass, publishJobReviewCard: publishJobReviewCard{ReviewCardMsgID: fmt.Sprintf("om_reprint_%d", i)}}
 		articles.Jobs = append(articles.Jobs, j)
 	}
 	if err := f.p.store.writeLocked(flashes); err != nil {
@@ -253,7 +253,7 @@ func TestOpsMonitoringNewSiteAndReprintPause(t *testing.T) {
 	now := time.Now().UTC()
 	var doc publishJobDocument
 	for id := int64(1); id <= 2; id++ {
-		doc.Jobs = append(doc.Jobs, publishJob{ID: id, Flow: publishFlowAutoReprint, Stage: publishStagePublished, FoodTalksSite: foodTalksSiteTest, ReviewDeliveryChatIDs: []string{"oc_flash_test"}, opsRecord: opsPublished(now)})
+		doc.Jobs = append(doc.Jobs, publishJob{ID: id, Flow: publishFlowAutoReprint, Stage: publishStagePublished, FoodTalksSite: foodTalksSiteTest, opsRecord: opsPublished(now), publishJobReviewCard: publishJobReviewCard{ReviewDeliveryChatIDs: []string{"oc_flash_test"}}})
 	}
 	if err := env.store.writeLocked(doc); err != nil {
 		t.Fatal(err)

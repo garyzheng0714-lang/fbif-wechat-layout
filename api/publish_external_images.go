@@ -111,6 +111,11 @@ func probeExternalImage(ctx context.Context, src string) (int64, string, error) 
 }
 
 func fetchExternalImage(ctx context.Context, src string) ([]byte, error) {
+	return fetchPublicImage(ctx, src, externalImageFetchMax, "原图")
+}
+
+// fetchPublicImage 下载一张公网图片（外发正文图、封面原图），最多读 limit 字节；没取到回「取<what>失败（HTTP n）」。
+func fetchPublicImage(ctx context.Context, src string, limit int64, what string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, src, nil)
 	if err != nil {
 		return nil, err
@@ -121,9 +126,9 @@ func fetchExternalImage(ctx context.Context, src string) ([]byte, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("取原图失败（HTTP %d）", resp.StatusCode)
+		return nil, fmt.Errorf("取%s失败（HTTP %d）", what, resp.StatusCode)
 	}
-	return readBoundedBody(resp.Body, externalImageFetchMax)
+	return readBoundedBody(resp.Body, limit)
 }
 
 // shrinkGIF 用 ffmpeg 把动图压到 limit 字节以内：先原尺寸，还超就按 externalGIFScales 缩小。帧按原来的时间走（passthrough），

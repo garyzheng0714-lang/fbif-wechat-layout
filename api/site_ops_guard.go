@@ -90,7 +90,7 @@ func (s *opsSafety) count(r opsRecord, reviewedBy, intentAt string, now time.Tim
 func reprintSafety(jobs []publishJob, now time.Time) opsSafety {
 	var state opsSafety
 	for _, j := range jobs {
-		if !publishJobIsAutoReprint(j) {
+		if !reprintOpsLine.owns(j) {
 			continue
 		}
 		intent := ""
@@ -206,12 +206,7 @@ func (p *publishPipeline) reprintReleaseProblem(j publishJob) string {
 }
 
 // 只有这一次暂存的调用栈能申请系统批准，恢复、补卡和旧待审卡不会进入此函数。
-func (p *publishPipeline) firstReviewCard(j publishJob) {
-	if !publishJobIsAutoReprint(j) {
-		p.schedulePublishNotification(j.ID)
-		p.maybeAutoPublish(j.ID)
-		return
-	}
+func (*reprintOps) firstReviewCard(p *publishPipeline, j publishJob) {
 	if !j.systemMayApprove() {
 		p.schedulePublishNotification(j.ID)
 		return
@@ -265,11 +260,8 @@ func (p *publishPipeline) returnReprint(j publishJob, grade machineReview, match
 	return err
 }
 
-func (j *publishJob) gradeAtEntry(ev reviewEvidence, now time.Time) {
-	if !publishJobIsAutoReprint(*j) {
-		j.AutoPublishEligible = publishAutoPublishEligible(j, now)
-		return
-	}
+// gradeAtEntry 按本站开关机审：自动接手的、机审过了、开关开着，系统才能替人点通过。
+func (r *reprintOps) gradeAtEntry(j *publishJob, ev reviewEvidence, now time.Time) {
 	ev.first = ev.first && publishFirstReviewEntry(j)
 	ev.retried = ev.retried || j.Retried
 	ev.risk = j.RiskLevel
@@ -277,5 +269,5 @@ func (j *publishJob) gradeAtEntry(ev reviewEvidence, now time.Time) {
 	if ev.duplicate.found() {
 		j.CrossDuplicate = &ev.duplicate
 	}
-	j.AutoPublishEligible = j.AutoIntake && j.MachineReview == reviewPass && reprintOpsLine.policy(j.FoodTalksSite).enabled
+	j.AutoPublishEligible = j.AutoIntake && j.MachineReview == reviewPass && r.policy(j.FoodTalksSite).enabled
 }

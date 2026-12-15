@@ -125,7 +125,7 @@ func reprintReviewEvidence(j publishJob, cfg opsPolicy) reviewEvidence {
 
 // 白名单认的是来稿公众号。原号、AI、正文声明的优先级和自家号判断都沿用排版时的出处。
 func reprintSourceProblem(j publishJob) string {
-	if !publishJobIsAutoReprint(j) {
+	if !reprintOpsLine.owns(j) {
 		return ""
 	}
 	_, source, _ := publishArticleProvenance(j)
@@ -174,8 +174,9 @@ func (r *opsRecord) reject(by, at, reason string) {
 // 仅任务内部使用 -1 表示自动转载下线不限时。网站规则仍只接受 0 到 720 小时。
 const autoReprintUnpublishHours = -1
 
-func autoReprintUnpublishUnlimited(job publishJob) bool {
-	return publishJobIsAutoReprint(job) && job.AutoPublished &&
+// unpublishUnlimited 系统自动发出的转载下线不限时（2026-12-13 用户定：机器自动发出的随时可以下线）。
+func (*reprintOps) unpublishUnlimited(job publishJob) bool {
+	return job.AutoPublished &&
 		job.UnpublishPolicySet && job.UnpublishWindowHours == autoReprintUnpublishHours
 }
 

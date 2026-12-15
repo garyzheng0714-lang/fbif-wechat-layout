@@ -77,7 +77,7 @@ func (j flashJob) staleReview(before time.Time) bool {
 }
 
 func (j publishJob) staleReview(before time.Time) bool {
-	return publishJobIsAutoReprint(j) && j.FoodTalksSite == foodTalksSiteTest &&
+	return reprintOpsLine.owns(j) && j.FoodTalksSite == foodTalksSiteTest &&
 		j.draftOnTestSite() && j.Stage == publishStageAwaitingReview &&
 		enteredBefore(j.ReviewEnteredAt, j.CreatedAt, before)
 }

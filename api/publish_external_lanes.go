@@ -205,28 +205,29 @@ func monitorExternalDistributionJob(status *publishMonitoringStatus, watch *publ
 	card := job.ExternalDistributionCardState
 	status.noteOutbox(watch, card == publishExternalCardPending || card == publishExternalCardSending,
 		card == publishExternalCardDeadLetter, job.ExternalDistributionCardError)
-	// 外发待修改提醒（回复在审核卡下、@ 作者或分发负责人）同样是持久通知。
+	// 外发待修改提醒（回复在审核卡下、@ 作者或分发负责人）同样是持久通知，outbox 见 review_card_thread.go。
 	reminder := job.ExternalDistributionReminder
-	status.noteOutbox(watch, reminder.State == publishExternalCardPending || reminder.State == publishExternalCardSending,
-		reminder.State == publishExternalCardDeadLetter, reminder.Error)
+	status.noteOutbox(watch, reminder.State == cardThreadPending || reminder.State == cardThreadSending,
+		reminder.State == cardThreadDeadLetter, reminder.Error)
 	reconcile := false
 	for _, lane := range job.ExternalDistributionLanes {
-		switch {
-		case lane.State == publishExternalDistributionPublishing:
+		switch phase := externalLanePhaseOf(lane.State); phase {
+		case lanePhasePublishing:
 			watch.publishing = true
 			age := publishMonitoringAge(now, publishExternalLaneEnteredAt(lane))
 			status.changesWhenOlderThan(now, age, publishExternalPublishingCriticalAfter)
 			if age > status.OldestExternalPublishingAgeSeconds {
 				status.OldestExternalPublishingAgeSeconds = age
 			}
-		case lane.State == publishExternalDistributionReviewing:
+		case lanePhaseReviewing:
 			if age := publishMonitoringAge(now, publishExternalLaneEnteredAt(lane)); age > status.OldestExternalReviewingAgeSeconds {
 				status.OldestExternalReviewingAgeSeconds = age
 			}
-		case publishExternalDistributionProcessing(lane.State):
+		case lanePhaseProcessing:
 			watch.noteProcessing(publishMonitoringAge(now, publishExternalLaneStartedAt(lane)))
+		case lanePhaseReconcile:
+			reconcile = true
 		}
-		reconcile = reconcile || lane.State == publishExternalDistributionReconciliationRequired
 	}
 	if reconcile {
 		status.noteReconciliation(now, age)
@@ -248,8 +249,9 @@ func monitorExternalDistributionJob(status *publishMonitoringStatus, watch *publ
 func externalLanesFailure(status *publishMonitoringStatus, job publishJob, now time.Time) (bool, string) {
 	externalFailed, externalFailedAt := false, time.Time{}
 	for _, lane := range job.ExternalDistributionLanes {
-		held := lane.State == publishExternalDistributionDraftSaved && externalLaneAutoRetryState(lane)
-		if lane.State != publishExternalDistributionFailed && lane.State != publishExternalDistributionRejected && !held {
+		phase := externalLanePhaseOf(lane.State)
+		held := phase == lanePhaseDraftSaved && externalLaneAutoRetryState(lane)
+		if phase != lanePhaseFailed && phase != lanePhaseRejected && !held {
 			continue
 		}
 		outlook := externalLaneOutlookOf(job, lane, now)

@@ -34,6 +34,20 @@ var (
 	errRepublishOutcomeUncertain = errors.New("FoodTalks UpdateNews 重新发布结果不确定")
 )
 
+// publishJobPublication 公开以后的下线、重新发布（publishJob 内嵌，JSON 平铺）。
+type publishJobPublication struct {
+	UnpublishedAt string `json:"unpublished_at,omitempty"`
+	// 首次公开时固化的下线窗口。0 关闭下线，只有系统自动发出的转载用 -1 表示不限时。
+	// 不跟随之后的规则修改，避免历史文章的可操作边界漂移。
+	UnpublishWindowHours int    `json:"unpublish_window_hours"`
+	UnpublishPolicySet   bool   `json:"unpublish_policy_set,omitempty"`
+	UnpublishWindowUntil string `json:"unpublish_window_until,omitempty"`
+	// 最近一次公开生命周期动作，用于同一张飞书卡片上的操作留痕。
+	PublicationAction   string `json:"publication_action,omitempty"` // publish / unpublish / republish / manual_cms
+	PublicationActor    string `json:"publication_actor,omitempty"`
+	PublicationActionAt string `json:"publication_action_at,omitempty"`
+}
+
 func pipelineNow(p *publishPipeline) time.Time {
 	if p != nil && p.now != nil {
 		return p.now().UTC()
@@ -123,7 +137,7 @@ func publishUnpublishWindowDeadline(job publishJob) (time.Time, bool) {
 }
 
 func publishUnpublishWindowOpen(job publishJob, now time.Time) bool {
-	if autoReprintUnpublishUnlimited(job) {
+	if job.flow().unpublishUnlimited(job) {
 		return true
 	}
 	deadline, ok := publishUnpublishWindowDeadline(job)
@@ -131,7 +145,7 @@ func publishUnpublishWindowOpen(job publishJob, now time.Time) bool {
 }
 
 func publishUnpublishWindowLabel(job publishJob, now time.Time) string {
-	if autoReprintUnpublishUnlimited(job) {
+	if job.flow().unpublishUnlimited(job) {
 		return "下线不限时间"
 	}
 	deadline, ok := publishUnpublishWindowDeadline(job)

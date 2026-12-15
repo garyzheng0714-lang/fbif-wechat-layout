@@ -191,9 +191,12 @@ func (*flashOps) safety(lines publishLineFailures, _ []publishJob, _ time.Time) 
 
 type reprintOps struct{ opsLineInfo }
 
-func (*reprintOps) resume(p *publishPipeline, id int64, pausedAt, actor, chat string) (map[string]any, bool) {
+// owns 这篇是不是这条线的（建单时定下的流程是自动转载）。
+func (r *reprintOps) owns(j publishJob) bool { return j.flow() == r }
+
+func (r *reprintOps) resume(p *publishPipeline, id int64, pausedAt, actor, chat string) (map[string]any, bool) {
 	_, changed, err := p.store.updateIf(id, func(j publishJob) bool {
-		return publishJobIsAutoReprint(j) && j.PausedAt == pausedAt && len(j.ReviewDeliveryChatIDs) == 1 && j.ReviewDeliveryChatIDs[0] == chat
+		return r.owns(j) && j.PausedAt == pausedAt && len(j.ReviewDeliveryChatIDs) == 1 && j.ReviewDeliveryChatIDs[0] == chat
 	}, func(j *publishJob) { j.resume(actor, pipelineNow(p)) })
 	if err != nil || !changed {
 		return nil, false
@@ -202,7 +205,7 @@ func (*reprintOps) resume(p *publishPipeline, id int64, pausedAt, actor, chat st
 	return nil, true
 }
 
-func (*reprintOps) feedbackTarget(p *publishPipeline, id int64, missed bool) (opsFeedbackTarget, string) {
+func (r *reprintOps) feedbackTarget(p *publishPipeline, id int64, missed bool) (opsFeedbackTarget, string) {
 	if p == nil || p.store == nil {
 		return opsFeedbackTarget{}, "找不到这篇转载，请看最新卡片"
 	}
@@ -211,7 +214,7 @@ func (*reprintOps) feedbackTarget(p *publishPipeline, id int64, missed bool) (op
 		return opsFeedbackTarget{}, "找不到这篇转载，请看最新卡片"
 	}
 	t := opsFeedbackTarget{site: j.FoodTalksSite, sentTo: j.cardTarget().sentTo, version: reprintFeedbackVersion(j),
-		auto: publishJobIsAutoReprint(j) && j.AutoIntake && j.draftOnTestSite(), published: j.AutoPublished}
+		auto: r.owns(j) && j.AutoIntake && j.draftOnTestSite(), published: j.AutoPublished}
 	if missed && j.Stage == publishStageOffline {
 		t.version = publishReviewCardVersion(j)
 	}
@@ -224,7 +227,7 @@ func (r *reprintOps) spotcheckItems(p *publishPipeline, add func(opsRecord, spot
 		return err
 	}
 	for _, j := range jobs {
-		if publishJobIsAutoReprint(j) {
+		if r.owns(j) {
 			if err = add(j.opsRecord, spotcheckItem{Line: r.name, ID: j.ID, Title: j.Title, Link: j.ArticleURL, Version: reprintFeedbackVersion(j)}); err != nil {
 				return err
 			}

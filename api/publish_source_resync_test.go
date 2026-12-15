@@ -437,3 +437,77 @@ func TestSourceResyncFollowsRepostCardSource(t *testing.T) {
 		}
 	}
 }
+
+// B14：公众号上的「原创」标记变了（这里是发的时候没标、后来标上）。「更新到最新」和同步封面摘要都照这次抓到的标记重新判：
+// 网站来源还是按旧判定写的（没人手改）就跟着改成原创、分类一起换；有人在后台改过来源的不动。
+func TestWechatOriginalMarkFlipFollowsLiveSiteSource(t *testing.T) {
+	const own = "FBIF食品饮料创新"
+	for _, via := range []string{"source-resync", "sync-wechat-meta"} {
+		for _, edited := range []bool{false, true} {
+			name := fmt.Sprintf("%s/edited=%v", via, edited)
+			env := newPublishTestEnv(t)
+			env.ft.forbidPublish = false
+			declared := false
+			env.pipeline.fetch = func(context.Context, string) (publishFetchedArticle, error) {
+				return publishFetchedArticle{Title: "测试标题", SourceName: own, CanonicalURL: testPublishSourceURL,
+					BlocksJSON: testPublishBlocksJSON, DeclaredOriginal: declared}, nil
+			}
+			job, _, err := env.pipeline.submit(testPublishSourceURL)
+			if err != nil {
+				t.Fatalf("%s submit: %v", name, err)
+			}
+			if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "ou_original_reviewer", ""); err != nil {
+				t.Fatalf("%s publish: %v", name, err)
+			}
+			published, err := env.store.byID(job.ID)
+			if err != nil || published.Stage != publishStagePublished {
+				t.Fatalf("%s 准备已发布稿失败：%+v err=%v", name, published, err)
+			}
+			if sourceType, _ := siteSourceFor(published); sourceType != 1 || published.SourceDeclaredOriginal {
+				t.Fatalf("%s 没标原创时网站应记转载：type=%d declared=%v", name, sourceType, published.SourceDeclaredOriginal)
+			}
+			seedSourceResyncLiveNews(t, env, published, "")
+			if edited {
+				env.ft.mu.Lock()
+				live := env.ft.newsByID[published.FoodTalksNewsID]
+				live.SourceName, live.SourceID = "编辑手填的来源", 999
+				env.ft.newsByID[published.FoodTalksNewsID] = live
+				env.ft.mu.Unlock()
+			}
+			_, updatesBefore := env.ft.counts()
+
+			declared = true
+			switch via {
+			case "source-resync":
+				updated, err := env.pipeline.requestSourceResync(published.ID, "ou_resync_editor", publishUpdateLatestCardVersion(published))
+				if err != nil || updated.SourceResyncState != publishSourceResyncSucceeded {
+					t.Fatalf("%s 重新同步应完成：%+v err=%v", name, updated, err)
+				}
+			case "sync-wechat-meta":
+				res, err := env.pipeline.syncPublishedWechatMeta(context.Background(), published.ID)
+				if err != nil || res.SourceChanged == edited {
+					t.Fatalf("%s 同步结果：%+v err=%v", name, res, err)
+				}
+			}
+			got, _ := env.store.byID(published.ID)
+			if !got.SourceDeclaredOriginal {
+				t.Fatalf("%s 公众号新标的原创要落库", name)
+			}
+			env.ft.mu.Lock()
+			put, live := env.ft.lastPut, env.ft.newsByID[published.FoodTalksNewsID]
+			env.ft.mu.Unlock()
+			_, updatesAfter := env.ft.counts()
+			if edited {
+				if updatesAfter != updatesBefore && (put.SourceType != live.SourceType || put.SourceName != "编辑手填的来源") {
+					t.Fatalf("%s 后台改过来源的不动：%d %q", name, put.SourceType, put.SourceName)
+				}
+				continue
+			}
+			wantPrimary, _, _ := siteCategoryIDsFor(0)
+			if updatesAfter == updatesBefore || put.SourceType != 0 || put.SourceName != own || put.PrimaryCategoryID != wantPrimary {
+				t.Fatalf("%s 网站来源要跟着改成原创：updates %d→%d type=%d name=%q primary=%d", name, updatesBefore, updatesAfter,
+					put.SourceType, put.SourceName, put.PrimaryCategoryID)
+			}
+		}
+	}
+}

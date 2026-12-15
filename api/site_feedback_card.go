@@ -60,7 +60,7 @@ func flashFeedbackVersion(j flashJob) string {
 // reprintFeedbackVersion 判断文章任务是否满足测试站自动转载的反馈条件（待审核或已自动发布、有有效审核卡版本）。
 // 满足时返回 publishReviewCardVersion(j)，否则返回空串；后端回调校验直接复用本函数。
 func reprintFeedbackVersion(j publishJob) string {
-	if !publishJobIsAutoReprint(j) || j.FoodTalksSite != foodTalksSiteTest || !j.AutoIntake {
+	if !reprintOpsLine.owns(j) || j.FoodTalksSite != foodTalksSiteTest || !j.AutoIntake {
 		return ""
 	}
 	if !j.draftOnTestSite() {

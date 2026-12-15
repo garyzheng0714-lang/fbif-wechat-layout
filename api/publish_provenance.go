@@ -53,6 +53,57 @@ func articleTextBlock(block Block) bool {
 	return true
 }
 
+// articleBlockLine 一个块的字连成一行：图和换行不算，空白收成一个空格。出处声明、署名行按它整行比。
+func articleBlockLine(block Block) string {
+	if len(block.Runs) == 0 {
+		return strings.Join(strings.Fields(block.Text), " ")
+	}
+	var value strings.Builder
+	for _, run := range block.Runs {
+		if run.Type != "img" && run.Type != "br" {
+			value.WriteString(run.Text)
+		}
+	}
+	return strings.Join(strings.Fields(value.String()), " ")
+}
+
+// originalDeclarationLine 「本文为<谁>原创」那一行（publishArticleProvenance 只认<谁>是自家的）。
+var originalDeclarationLine = regexp.MustCompile(`(?i)^本文为(.{1,80}?)原创(?:[《，,。.!！]|$)`)
+
+// cleanDeclaredSource 声明里的<谁>截到第一个分隔符，去掉两边的括号书名号。
+func cleanDeclaredSource(value string) string {
+	value = strings.TrimSpace(value)
+	if cut := strings.IndexAny(value, "，,。；;|｜\n\r"); cut >= 0 {
+		value = value[:cut]
+	}
+	return strings.Trim(strings.TrimSpace(value), "《》【】()（）:：")
+}
+
+// sourceIsOwnAccount 名字和自家号近似（去掉空白和标点后互相包含，至少 4 个字）。
+func sourceIsOwnAccount(value string, own map[string]bool) bool {
+	normalize := func(raw string) string {
+		return strings.ToLower(strings.Map(func(r rune) rune {
+			switch r {
+			case ' ', '\t', '\r', '\n', '（', '）', '(', ')', '：', ':', '，', ',', '。', '《', '》':
+				return -1
+			default:
+				return r
+			}
+		}, raw))
+	}
+	want := normalize(value)
+	if len([]rune(want)) < 4 {
+		return false
+	}
+	for candidate := range own {
+		got := normalize(candidate)
+		if want == got || strings.Contains(want, got) || strings.Contains(got, want) {
+			return true
+		}
+	}
+	return false
+}
+
 // publishDeclaredSource 从正文块里确定性抽取出处声明的机构名；抽不到返回空串。
 func publishDeclaredSource(blocksJSON string) string {
 	var blocks []Block
@@ -75,7 +126,7 @@ func declaredSourceIn(blocks []Block) string {
 		if textSeen > 12 && i < tailFrom {
 			continue
 		}
-		line := strings.TrimSpace(publishExternalDistributionBlockText(block))
+		line := strings.TrimSpace(articleBlockLine(block))
 		if line == "" || len([]rune(line)) > 80 {
 			continue
 		}
@@ -131,7 +182,7 @@ func articleProvenanceOf(job publishJob, blocks []Block, parsed bool) (original 
 		declared = declaredSourceIn(blocks)
 	}
 	own := siteOwnAccounts()
-	isOwn := func(name string) bool { return own[name] || publishExternalSourceIsOwn(name, own) }
+	isOwn := func(name string) bool { return own[name] || sourceIsOwnAccount(name, own) }
 	name := strings.TrimSpace(job.SourceName)
 	aiSource := strings.TrimSpace(job.AISource)
 	// 转载自谁：AI 读出的出处、头尾声明的出处，先取别家的那个；都没有就是发这篇的公众号。
@@ -148,11 +199,11 @@ func articleProvenanceOf(job publishJob, blocks []Block, parsed bool) (original 
 		if !articleTextBlock(block) {
 			continue
 		}
-		line := strings.TrimSpace(strings.Trim(publishExternalDistributionBlockText(block), "*＊ "))
+		line := strings.TrimSpace(strings.Trim(articleBlockLine(block), "*＊ "))
 		if siteRepostDisclosure(line) {
 			return false, repostSource, "正文写着「" + line + "」"
 		}
-		if m := publishExternalOriginalLine.FindStringSubmatch(line); len(m) > 1 && ownOriginal == "" && isOwn(cleanPublishExternalSource(m[1])) {
+		if m := originalDeclarationLine.FindStringSubmatch(line); len(m) > 1 && ownOriginal == "" && isOwn(cleanDeclaredSource(m[1])) {
 			ownOriginal = line
 		}
 	}
@@ -180,7 +231,7 @@ func articleProvenanceFor(job publishJob) articleProvenance {
 }
 
 func renderProvenance(original bool, source, _ string) articleProvenance {
-	if original || publishExternalSourceIsOwn(source, siteOwnAccounts()) {
+	if original || sourceIsOwnAccount(source, siteOwnAccounts()) {
 		source = ""
 	}
 	return articleProvenance{Original: original, Source: source}

@@ -32,7 +32,7 @@ func publishFirstReviewEntry(j *publishJob) bool {
 // publishAutoPublishEligible 本次进待审核能否自动公开：主站的普通稿第一次进审核、离建单不超过
 // publishAutoPublishMaxAge。2026-11-01 #296：10-18 搬图失败挂了两周，重试成功会把旧闻直接发到
 // FoodTalks，靠一天这条拦；中途失败过、一天内补好的照常自动发（2026-12-01 用户定）。
-// 这里只管普通文章。自动转载按独立开关走 gradeAtEntry 和 firstReviewCard。
+// 这里只管普通文章。自动转载按独立开关走它那条流程的 gradeAtEntry 和 firstReviewCard（publish_flow.go）。
 func publishAutoPublishEligible(j *publishJob, now time.Time) bool {
 	if !publishFirstReviewEntry(j) || j.reviewedInOpsChat() {
 		return false

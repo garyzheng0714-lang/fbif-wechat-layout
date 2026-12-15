@@ -1,9 +1,58 @@
 package main
 
-// publish_external_status.go — 外发每个平台现在怎样了：卡片、侧边栏（及其网页）、回调提示都从这里取，
-// 状态字、颜色和「还在跑」「上次失败」只在这里定。
+// publish_external_status.go — 外发每个平台现在怎样了：卡片、侧边栏（及其网页）、回调提示和监控都从这里取，
+// lane 走到哪一步、状态字、颜色和「还在跑」「上次失败」只在这里定。
 
 import "strings"
+
+// externalLanePhase 一条 lane 走到哪一步。lane 上存的状态字只在 externalLanePhaseOf 认。
+type externalLanePhase int
+
+const (
+	lanePhaseOther       externalLanePhase = iota // 认不出的（partial_failed 等）：显示成失败，监控不算这篇失败
+	lanePhaseProcessing                           // 排队、推送中（云梭旧 lane 的 polling 也算）：分发工具还在处理
+	lanePhasePublishing                           // 草稿存好了，分发服务在点发布：也算还在处理
+	lanePhaseReviewing                            // 点完了，平台在审核
+	lanePhaseSucceeded                            // 已发布
+	lanePhaseManual                               // 人工已发（publish_external_manual.go）
+	lanePhaseRejected                             // 平台审核没通过
+	lanePhaseUnpublished                          // 发出去后又从平台下线了
+	lanePhaseDraftSaved                           // 只存了草稿：读回对不上没发
+	lanePhaseReconcile                            // 结果没确认，待核对
+	lanePhaseFailed                               // 没同步成
+)
+
+func externalLanePhaseOf(state string) externalLanePhase {
+	switch state {
+	case publishExternalDistributionPublishing:
+		return lanePhasePublishing
+	case publishExternalDistributionReviewing:
+		return lanePhaseReviewing
+	case publishExternalDistributionSucceeded:
+		return lanePhaseSucceeded
+	case publishExternalLaneManual:
+		return lanePhaseManual
+	case publishExternalDistributionRejected:
+		return lanePhaseRejected
+	case publishExternalDistributionUnpublished:
+		return lanePhaseUnpublished
+	case publishExternalDistributionDraftSaved:
+		return lanePhaseDraftSaved
+	case publishExternalDistributionReconciliationRequired:
+		return lanePhaseReconcile
+	case publishExternalDistributionFailed:
+		return lanePhaseFailed
+	}
+	if publishExternalDistributionProcessing(state) {
+		return lanePhaseProcessing
+	}
+	return lanePhaseOther
+}
+
+// busy 分发工具还在处理：排队、推送、发布中。
+func (ph externalLanePhase) busy() bool {
+	return ph == lanePhaseProcessing || ph == lanePhasePublishing
+}
 
 // externalPlatformState 一个平台现在的状态。tone：green/blue/orange/red/grey。
 type externalPlatformState struct {
@@ -61,38 +110,38 @@ func externalPlatformStatus(job publishJob, target externalAccount) externalPlat
 // robotLaneStatus 经分发服务的平台现在的状态。
 func robotLaneStatus(lane publishExternalLane, profile distributionPlatform) externalPlatformState {
 	state := externalPlatformState{URL: reviewCardSafeURL(lane.URL), Title: strings.TrimSpace(lane.Title)}
-	switch {
-	case lane.State == publishExternalDistributionSucceeded:
+	switch externalLanePhaseOf(lane.State) {
+	case lanePhaseSucceeded:
 		state.Status, state.Tone = "已发布", "green"
 		state.Fidelity = lane.Fidelity.Note
 		if state.URL == "" {
 			state.ManageURL = profile.ManageURL
 		}
-	case lane.State == publishExternalDistributionReviewing:
+	case lanePhaseReviewing:
 		state.Status, state.Tone, state.Busy = "平台审核中", "blue", true
 		state.Fidelity = lane.Fidelity.Note
-	case lane.State == publishExternalDistributionPublishing:
+	case lanePhasePublishing:
 		state.Status, state.Tone, state.Busy = "发布中", "blue", true
 		state.Fidelity = lane.Fidelity.Note
-	case publishExternalDistributionProcessing(lane.State):
+	case lanePhaseProcessing:
 		state.Status, state.Tone, state.Busy = "同步中", "blue", true
-	case lane.State == publishExternalDistributionUnpublished:
+	case lanePhaseUnpublished:
 		// 文章已不公开：不给文章链接，要看去平台后台。
 		state.Status, state.Tone, state.URL = "已下线", "grey", ""
 		state.Reason = lane.Error
 		state.ManageURL = profile.ManageURL
-	case lane.State == publishExternalDistributionRejected:
+	case lanePhaseRejected:
 		state.Status, state.Tone = "未通过", "red"
 		state.Reason = firstNonEmpty(lane.Error, "平台没给原因")
 		state.ManageURL = profile.ManageURL
-	case lane.State == publishExternalDistributionDraftSaved:
+	case lanePhaseDraftSaved:
 		state.Status, state.Tone = "未发布", "orange"
 		state.Reason = firstNonEmpty(lane.Error, "只存了草稿，没有发布")
 		state.DraftURL = reviewCardSafeURL(lane.DraftURL)
 		if state.DraftURL == "" {
 			state.ManageURL = profile.ManageURL
 		}
-	case lane.State == publishExternalDistributionReconciliationRequired:
+	case lanePhaseReconcile:
 		state.Status, state.Tone = "待核对", "orange"
 		state.Reason = firstNonEmpty(lane.Error, "结果未确认，系统按同一个幂等键向分发工具核对，不会重复存稿")
 		if externalLaneDraftSaved(lane) && state.URL == "" {
@@ -113,14 +162,14 @@ func robotLaneStatus(lane publishExternalLane, profile distributionPlatform) ext
 // legacyLaneStatus 云梭（2026-10-24 下线）留下的旧 lane，只显示；失败的可以重新同步。
 func legacyLaneStatus(lane publishExternalLane, profile distributionPlatform) externalPlatformState {
 	state := externalPlatformState{URL: reviewCardSafeURL(lane.URL), Title: strings.TrimSpace(lane.Title)}
-	switch lane.State {
-	case publishExternalDistributionSucceeded:
+	switch externalLanePhaseOf(lane.State) {
+	case lanePhaseSucceeded:
 		state.Status, state.Tone = "已发布", "green"
 		state.Fidelity = externalLaneFidelityNote(lane)
 		if state.URL == "" {
 			state.ManageURL = profile.ManageURL
 		}
-	case publishExternalDistributionReconciliationRequired:
+	case lanePhaseReconcile:
 		state.Status, state.Tone = "待核对", "orange"
 		state.Reason = externalLegacyUnresolved
 	default:
@@ -142,12 +191,12 @@ func externalDistributionSummaryState(job publishJob) string {
 	}
 	settled, reconcile := 0, 0
 	for _, lane := range lanes {
-		switch {
-		case publishExternalDistributionProcessing(lane.State) || lane.State == publishExternalDistributionReviewing:
+		switch phase := externalLanePhaseOf(lane.State); {
+		case phase.busy() || phase == lanePhaseReviewing:
 			return publishExternalDistributionPolling
-		case externalLaneSettled(lane) || lane.State == publishExternalDistributionDraftSaved || lane.State == publishExternalDistributionUnpublished:
+		case phase == lanePhaseSucceeded || phase == lanePhaseManual || phase == lanePhaseDraftSaved || phase == lanePhaseUnpublished:
 			settled++
-		case lane.State == publishExternalDistributionReconciliationRequired:
+		case phase == lanePhaseReconcile:
 			reconcile++
 		}
 	}

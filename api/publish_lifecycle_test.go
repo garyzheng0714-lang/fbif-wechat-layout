@@ -123,7 +123,7 @@ func TestPublishLifecyclePolicyHelpersAndReconciliation(t *testing.T) {
 			t.Fatalf("window config %#v=%d want %d", tc.raw, got, tc.want)
 		}
 	}
-	job := publishJob{PublishedAt: "2026-08-04T04:00:00Z", UnpublishWindowHours: 2, UnpublishPolicySet: true}
+	job := publishJob{PublishedAt: "2026-08-04T04:00:00Z", publishJobPublication: publishJobPublication{UnpublishWindowHours: 2, UnpublishPolicySet: true}}
 	deadline, ok := publishUnpublishWindowDeadline(job)
 	if !ok || !deadline.Equal(time.Date(2026, 8, 4, 6, 0, 0, 0, time.UTC)) {
 		t.Fatalf("deadline=%v ok=%v", deadline, ok)
@@ -132,9 +132,9 @@ func TestPublishLifecyclePolicyHelpersAndReconciliation(t *testing.T) {
 		t.Fatalf("deadline boundary did not close window")
 	}
 	for _, invalid := range []publishJob{
-		{UnpublishWindowHours: 0, UnpublishPolicySet: true, PublishedAt: job.PublishedAt},
-		{UnpublishWindowHours: 2, PublishedAt: "not-a-time"},
-		{UnpublishWindowHours: 2},
+		{PublishedAt: job.PublishedAt, publishJobPublication: publishJobPublication{UnpublishWindowHours: 0, UnpublishPolicySet: true}},
+		{PublishedAt: "not-a-time", publishJobPublication: publishJobPublication{UnpublishWindowHours: 2}},
+		{publishJobPublication: publishJobPublication{UnpublishWindowHours: 2}},
 	} {
 		if _, ok := publishUnpublishWindowDeadline(invalid); ok || publishUnpublishWindowOpen(invalid, time.Now()) {
 			t.Fatalf("invalid deadline opened: %+v", invalid)
@@ -143,7 +143,7 @@ func TestPublishLifecyclePolicyHelpersAndReconciliation(t *testing.T) {
 			t.Fatalf("invalid deadline label=%q", publishUnpublishWindowLabel(invalid, time.Now()))
 		}
 	}
-	legacy := publishJob{ReviewedAt: "2026-08-04T04:00:00Z", UnpublishWindowHours: 2}
+	legacy := publishJob{publishJobReview: publishJobReview{ReviewedAt: "2026-08-04T04:00:00Z"}, publishJobPublication: publishJobPublication{UnpublishWindowHours: 2}}
 	if deadline, ok := publishUnpublishWindowDeadline(legacy); !ok || !deadline.Equal(time.Date(2026, 8, 4, 12, 0, 0, 0, time.UTC)) {
 		t.Fatalf("legacy reviewed deadline=%v ok=%v", deadline, ok)
 	}
