@@ -18,6 +18,8 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 type newsLinkRepairResult struct {
@@ -64,12 +66,19 @@ func (p *publishPipeline) repairNewsLinks(ctx context.Context, newsID int64, dry
 	if err != nil {
 		return res, err
 	}
-	_, _, err = p.editLiveNews(ctx, ft, newsID, liveNewsEdit{
+	job, err := p.newsLinkRepairJob(newsID)
+	if err != nil {
+		return res, err
+	}
+	_, _, err = p.editLiveNews(ctx, ft, job, liveNewsEdit{
 		readFailed: "读取网站现稿失败",
-		edit: func(news *foodTalksNews, live foodTalksNewsDetail) (bool, error) {
+		dryRun:     dryRun,
+		edit: func(news *foodtalks.News, live foodtalks.NewsDetail) (bool, error) {
 			// 存量稿只链到已有标签，不新建、不改文章标签。
 			content := publishSiteLinkSeriesTags(live.Content, siteFrontURL(), newSiteSeriesTags(ctx, ft, live.NewsTags, false).id)
-			job := p.newsLinkRepairJob(newsID, live)
+			if job.ID == 0 {
+				job.Author = live.Author
+			}
 			if res.Mote = publishSiteIsMoteArticle(job); res.Mote {
 				content = p.rewriteMoteSeriesLinks(ctx, job, content)
 			}
@@ -92,7 +101,7 @@ func (p *publishPipeline) repairNewsLinks(ctx context.Context, newsID int64, dry
 					return false, err
 				}
 				news.SourceType = src.sourceType
-				if src.sourceName != "" && normalizeFoodTalksSourceName(src.sourceName) != normalizeFoodTalksSourceName(live.SourceName) {
+				if src.sourceName != "" && foodtalks.NormalizeSourceName(src.sourceName) != foodtalks.NormalizeSourceName(live.SourceName) {
 					news.SourceName, news.SourceID = src.sourceName, p.articleSourceID(ctx, job, src.sourceName)
 				}
 				news.PrimaryCategoryID, news.CategoryIDs = src.primary, src.categoryIDs
@@ -106,7 +115,7 @@ func (p *publishPipeline) repairNewsLinks(ctx context.Context, newsID int64, dry
 // siteMarkedRepostButDeclaredOriginal 流水线稿判定是 FBIF 原创（公众号标了原创，或正文明写「本文为FBIF原创」），
 // 网站却标着转载（2026-11-03 #76/#89/#155：旧判定不认「本文为FBIF原创」里的「FBIF」是自家，来源类型写成了转载）。
 // 编辑手工稿没有任务库记录，不判。
-func siteMarkedRepostButDeclaredOriginal(job publishJob, live foodTalksNewsDetail) bool {
+func siteMarkedRepostButDeclaredOriginal(job publishJob, live foodtalks.NewsDetail) bool {
 	if job.ID <= 0 || live.SourceType == 0 {
 		return false
 	}
@@ -116,17 +125,23 @@ func siteMarkedRepostButDeclaredOriginal(job publishJob, live foodTalksNewsDetai
 
 // newsLinkRepairJob 流水线发过的稿用任务库里那单（作者、正文块、公众号身份都在）；编辑手工稿
 // 只有网站作者，Mote 判定靠它（流水线稿网站作者常是「FBIF」，所以先查任务库）。
-func (p *publishPipeline) newsLinkRepairJob(newsID int64, live foodTalksNewsDetail) publishJob {
+func (p *publishPipeline) newsLinkRepairJob(newsID int64) (publishJob, error) {
+	job := publishJob{FoodTalksNewsID: newsID}
 	if p.store != nil {
-		if jobs, err := p.store.All(); err == nil {
-			for _, j := range jobs {
-				if j.FoodTalksNewsID == newsID && j.Stage == publishStagePublished && publishJobOnMainSite(j) {
-					return j
+		jobs, err := p.store.All()
+		if err != nil {
+			return publishJob{}, err
+		}
+		for _, j := range jobs {
+			if j.FoodTalksNewsID == newsID && publishJobOnMainSite(j) {
+				job = j
+				if j.Stage == publishStagePublished {
+					break
 				}
 			}
 		}
 	}
-	return publishJob{FoodTalksNewsID: newsID, Author: live.Author}
+	return job, nil
 }
 
 // repairRepostNoticeSource 流水线稿按发布流程的判定（articleProvenanceFor）是转载、文末却写成 FBIF 原创时，

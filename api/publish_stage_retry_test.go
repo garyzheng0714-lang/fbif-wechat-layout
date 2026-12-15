@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 type capturedStageRetry struct {
@@ -168,7 +170,7 @@ func TestAutoPublishJobThatFailedBeforeWithinMaxAge(t *testing.T) {
 	env.ft.mu.Lock()
 	published := 0
 	for _, status := range env.ft.updateStatuses {
-		if status == foodTalksPublishStatusPublished {
+		if status == foodtalks.PublishStatusPublished {
 			published++
 		}
 	}

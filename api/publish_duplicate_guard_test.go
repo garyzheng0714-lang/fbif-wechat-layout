@@ -10,26 +10,27 @@ import (
 	"time"
 
 	"fbif-wechat-layout/api/internal/beijing"
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 type dupSearchStub struct {
 	newsTagStub
-	items []foodTalksNewsListItem
+	items []foodtalks.NewsListItem
 	err   error
 }
 
-func (s *dupSearchStub) SearchNewsByTitle(context.Context, string) ([]foodTalksNewsListItem, error) {
+func (s *dupSearchStub) SearchNewsByTitle(context.Context, string) ([]foodtalks.NewsListItem, error) {
 	return s.items, s.err
 }
 
-func (s *dupSearchStub) SearchCompanies(context.Context, string) ([]foodTalksCompany, error) {
+func (s *dupSearchStub) SearchCompanies(context.Context, string) ([]foodtalks.Company, error) {
 	return nil, nil
 }
 
 // 2026-08-14 实案：#78 的草稿（62760）与运营手工发布的 62773 同题并存，
 // 流水线 source_key 幂等看不见手工稿，审核一点通过就会出现两篇重复文章。
 func TestFindPublishedSiteDuplicate(t *testing.T) {
-	stub := &dupSearchStub{items: []foodTalksNewsListItem{
+	stub := &dupSearchStub{items: []foodtalks.NewsListItem{
 		{ID: 62760, Title: "喜茶海外走红，大家都误解了“拙趣”", PublishStatus: 0},                     // 自己的草稿
 		{ID: 62773, Title: " 喜茶海外走红，大家都误解了“拙趣” ", PublishStatus: 1, SourceName: "数英"}, // 手工发布（含空白差异）
 		{ID: 62659, Title: "喜茶海外社媒设计，原来还能这样玩！", PublishStatus: 1},                     // 同关键词不同题
@@ -48,7 +49,7 @@ func TestFindPublishedSiteDuplicate(t *testing.T) {
 }
 
 func TestSitePublishDuplicateGateFailsClosed(t *testing.T) {
-	hit := &dupSearchStub{items: []foodTalksNewsListItem{{ID: 62773, Title: "T", PublishStatus: 1, SourceName: "数英"}}}
+	hit := &dupSearchStub{items: []foodtalks.NewsListItem{{ID: 62773, Title: "T", PublishStatus: 1, SourceName: "数英"}}}
 	p := &publishPipeline{now: time.Now, foodTalks: func() (foodTalksAPI, error) { return hit, nil }}
 	err := p.sitePublishDuplicateGate(context.Background(), publishJob{Title: "T", FoodTalksNewsID: 62760})
 	if err == nil || !strings.Contains(err.Error(), "62773") || !strings.Contains(err.Error(), "手工发布优先") {
@@ -60,7 +61,7 @@ func TestSitePublishDuplicateGateFailsClosed(t *testing.T) {
 	if err := p2.sitePublishDuplicateGate(context.Background(), publishJob{Title: "T"}); err == nil {
 		t.Fatalf("同题检查失败必须 fail closed")
 	}
-	// 无重复放行
+
 	clean := &dupSearchStub{}
 	p3 := &publishPipeline{now: time.Now, foodTalks: func() (foodTalksAPI, error) { return clean, nil }}
 	if err := p3.sitePublishDuplicateGate(context.Background(), publishJob{Title: "T", FoodTalksNewsID: 62760}); err != nil {
@@ -85,12 +86,12 @@ func TestPublishChecksLargeNewsDetail(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			old := foodTalksNewsDetail{
-				ID: 8042, Title: "旧标题", PublishStatus: foodTalksPublishStatusPublished,
+			old := foodtalks.NewsDetail{
+				ID: 8042, Title: "旧标题", PublishStatus: foodtalks.PublishStatusPublished,
 				Content: strings.Repeat(" ", 1<<20) + tc.tail,
 			}
 			env.ft.mu.Lock()
-			env.ft.searchRecords = []foodTalksNewsListItem{{ID: old.ID, Title: old.Title, PublishStatus: old.PublishStatus}}
+			env.ft.searchRecords = []foodtalks.NewsListItem{{ID: old.ID, Title: old.Title, PublishStatus: old.PublishStatus}}
 			env.ft.mu.Unlock()
 
 			// 列表有这篇文章，但详情暂时无法读取，必须在写入公开意图前停下。
@@ -108,7 +109,7 @@ func TestPublishChecksLargeNewsDetail(t *testing.T) {
 
 			// 重试必须重新查完整详情，沿用审核过的草稿。
 			env.ft.mu.Lock()
-			env.ft.newsByID = map[int64]foodTalksNewsDetail{old.ID: old}
+			env.ft.newsByID = map[int64]foodtalks.NewsDetail{old.ID: old}
 			env.ft.forbidPublish = tc.duplicate != ""
 			env.ft.mu.Unlock()
 			if _, err := env.pipeline.retry(job.ID); err != nil {
@@ -121,7 +122,7 @@ func TestPublishChecksLargeNewsDetail(t *testing.T) {
 			creates, updates := env.ft.counts()
 			if tc.duplicate == "" {
 				if got.Stage != publishStagePublished || creates != 1 || updates != 1 ||
-					env.ft.updateStatuses[0] != foodTalksPublishStatusPublished || env.ft.updateIDs[0] != failed.FoodTalksNewsID {
+					env.ft.updateStatuses[0] != foodtalks.PublishStatusPublished || env.ft.updateIDs[0] != failed.FoodTalksNewsID {
 					t.Fatalf("审核通过后应只公开原草稿一次，stage=%s create=%d update=%d err=%s", got.Stage, creates, updates, got.Error)
 				}
 				return
@@ -186,7 +187,7 @@ func TestSendReviewPendingNotificationPersistsDuplicateFlag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stub := &dupSearchStub{items: []foodTalksNewsListItem{{ID: 62773, Title: "喜茶海外走红，大家都误解了“拙趣”", PublishStatus: 1, SourceName: "数英"}}}
+	stub := &dupSearchStub{items: []foodtalks.NewsListItem{{ID: 62773, Title: "喜茶海外走红，大家都误解了“拙趣”", PublishStatus: 1, SourceName: "数英"}}}
 	sentCards := 0
 	p := &publishPipeline{
 		store:     store,
@@ -280,8 +281,8 @@ func TestSameTitleJobsPublicizeOneAtATime(t *testing.T) {
 func TestStagingClosesRecentSiteDuplicate(t *testing.T) {
 	env := newPublishTestEnv(t)
 	env.ft.mu.Lock()
-	env.ft.searchRecords = []foodTalksNewsListItem{{
-		ID: 88002, Title: "测试标题", PublishStatus: foodTalksPublishStatusPublished, SourceName: "手工后台",
+	env.ft.searchRecords = []foodtalks.NewsListItem{{
+		ID: 88002, Title: "测试标题", PublishStatus: foodtalks.PublishStatusPublished, SourceName: "手工后台",
 		PublishTime: time.Now().In(beijing.Zone).Add(-48 * time.Hour).Format("2006-01-02 15:04:05"),
 	}}
 	env.ft.mu.Unlock()
@@ -314,8 +315,8 @@ func TestStagingKeepsOlderSiteDuplicateForReview(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			env := newPublishTestEnv(t)
 			env.ft.mu.Lock()
-			env.ft.searchRecords = []foodTalksNewsListItem{{
-				ID: 88003, Title: "测试标题", PublishStatus: foodTalksPublishStatusPublished, PublishTime: publishTime,
+			env.ft.searchRecords = []foodtalks.NewsListItem{{
+				ID: 88003, Title: "测试标题", PublishStatus: foodtalks.PublishStatusPublished, PublishTime: publishTime,
 			}}
 			env.ft.mu.Unlock()
 			job, _, err := env.pipeline.submit(testPublishSourceURL)

@@ -16,26 +16,74 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
-// liveNewsEdit editLiveNews 的做法。readFailed 是读现稿失败时报错的开头；edit 在现稿上改，回 false 不写；
-// write 是怎么写回，nil 就直接 UpdateNews（不落 intent），失败报「写回网站失败」。
-type liveNewsEdit struct {
-	readFailed string
-	edit       func(news *foodTalksNews, live foodTalksNewsDetail) (bool, error)
-	write      func(news foodTalksNews) error
+// FoodTalks 整稿写回也会带上公开状态。下线与更新正文必须互斥，直到写入结果确定。
+// 切尾修复自己负责核对上一次写入，核对入口只排除其它写入和仍在途的请求。
+func publishedEditConflict(job publishJob) error {
+	switch {
+	case publishSourceResyncBlocksOtherActions(job):
+		return errors.New("这篇文章正在重新同步，或上次结果待人工核对")
+	case job.TrailerRepairState == trailerRepairUpdating:
+		return errors.New("这篇文章正在切导流尾，请等修复完成")
+	case job.TrailerRepairState != "":
+		return errors.New("切导流尾修复结果待核对，请在管理后台再点一次切尾修复")
+	}
+	return nil
 }
 
-// editLiveNews 读网站现稿，没改到的字段一律按现稿写回。回改完的稿和要不要写。
-func (p *publishPipeline) editLiveNews(ctx context.Context, ft foodTalksAPI, newsID int64, how liveNewsEdit) (foodTalksNews, bool, error) {
+type liveNewsKey struct {
+	site string
+	id   int64
+}
+
+func (p *publishPipeline) editingNews(job publishJob) bool {
+	_, busy := p.liveNewsEdits.Load(liveNewsKey{job.FoodTalksSite, job.FoodTalksNewsID})
+	return busy
+}
+
+var errLiveNewsBusy = errors.New("这篇 FoodTalks 文章正在修改，请等本次修改完成")
+
+type liveNewsEdit struct {
+	readFailed string
+	dryRun     bool
+	edit       func(news *foodtalks.News, live foodtalks.NewsDetail) (bool, error)
+	write      func(news foodtalks.News) error
+}
+
+// 四种修改都要独占同站同一篇的读写过程，否则后写的会连同旧的公开状态一起覆盖回去。
+// 两种直接写回的操作没有持久化意图，拿到位置后再读任务。另两种在落意图时自行比对。
+func (p *publishPipeline) editLiveNews(ctx context.Context, ft foodTalksAPI, job publishJob, how liveNewsEdit) (foodtalks.News, bool, error) {
+	newsID := job.FoodTalksNewsID
+	if !how.dryRun {
+		key := liveNewsKey{job.FoodTalksSite, newsID}
+		if _, busy := p.liveNewsEdits.LoadOrStore(key, struct{}{}); busy {
+			return foodtalks.News{}, false, errLiveNewsBusy
+		}
+		defer p.liveNewsEdits.Delete(key)
+		if how.write == nil && job.ID > 0 {
+			current, err := p.store.ByID(job.ID)
+			if err != nil {
+				return foodtalks.News{}, false, err
+			}
+			if current.Stage != publishStagePublished || current.FoodTalksNewsID != newsID || current.FoodTalksSite != job.FoodTalksSite || current.ContentVersion != job.ContentVersion {
+				return foodtalks.News{}, false, errors.New("任务状态已变化，未写入 FoodTalks")
+			}
+			if err := publishedEditConflict(current); err != nil {
+				return foodtalks.News{}, false, err
+			}
+		}
+	}
 	live, err := ft.GetNews(ctx, newsID)
 	if err != nil {
-		return foodTalksNews{}, false, fmt.Errorf("%s: %w", how.readFailed, err)
+		return foodtalks.News{}, false, fmt.Errorf("%s: %w", how.readFailed, err)
 	}
-	news := foodTalksNews{ID: newsID, Content: live.Content, TOC: live.TOC}
+	news := foodtalks.News{ID: newsID, Content: live.Content, TOC: live.TOC}
 	preserveFoodTalksLiveMetadata(&news, live)
 	write, err := how.edit(&news, live)
-	if err != nil || !write {
+	if err != nil || !write || how.dryRun {
 		return news, false, err
 	}
 	if how.write != nil {
@@ -97,7 +145,7 @@ func siteSourceFields(job publishJob) (siteSource, error) {
 	return siteSource{sourceType: sourceType, sourceName: sourceName, primary: primary, categoryIDs: categories}, nil
 }
 
-func preserveFoodTalksLiveMetadata(news *foodTalksNews, live foodTalksNewsDetail) {
+func preserveFoodTalksLiveMetadata(news *foodtalks.News, live foodtalks.NewsDetail) {
 	news.Title = live.Title
 	news.CoverImg = live.CoverImg
 	news.SourceType = live.SourceType
@@ -105,7 +153,7 @@ func preserveFoodTalksLiveMetadata(news *foodTalksNews, live foodTalksNewsDetail
 	news.SourceName = live.SourceName
 	news.Author = live.Author
 	news.Summary = live.Summary
-	news.NewsTags = append([]foodTalksNewsTag{}, live.NewsTags...)
+	news.NewsTags = append([]foodtalks.NewsTag{}, live.NewsTags...)
 	news.PublishStatus = live.PublishStatus
 	news.IsPublic = boolInt(live.IsPublic)
 	news.IsLatest = live.IsLatest

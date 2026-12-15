@@ -153,8 +153,7 @@ FBIF 内容排版与发布工具，用于把 DOCX、Markdown、剪贴板正文�
 - 前端界面使用 React、TypeScript 和飞书组件库，由 Vite 构建。排版内核为网页与排版服务共用的 JavaScript 模块。
 - 后端：Go 1.26，标准库 `net/http`
 - 测试：Node.js `node --test`、Playwright、Go test，并设 JavaScript/Go 覆盖率棘轮门槛
-- 质量门禁（PR 的 P0 工作流）：JS 语法与 import cycle、Go fmt/vet/staticcheck/race/govulncheck、npm audit、ShellCheck、Python 编译与 env schema；浏览器只考 Chrome，安装结果按 lockfile 缓存
-- 部署：推 `main` 只构建并事务上线，不再重考、不再装浏览器
+- 每次发版前，P0 工作流都会检查 JS 语法和循环依赖，跑 Go 格式检查、vet、staticcheck、并发测试、覆盖率和 govulncheck，核对 npm 依赖、Shell 脚本、Python 编译和环境配置。浏览器测试用 Chromium，按 lockfile 缓存浏览器。
 
 ## 项目结构
 
@@ -208,7 +207,7 @@ FBIF 内容排版与发布工具，用于把 DOCX、Markdown、剪贴板正文�
 │   ├── rule_config_validation.go   # 规则字段、模块、行为和取值校验
 │   ├── wechat_blocks.go            # 微信文章块提取（入口与段落归类；遍历、图注、强调拆在 wechat_dom/captions/emphasis.go）
 │   ├── publish_*.go                # FoodTalks 发布任务、状态机、审核、预览与 AI 元数据
-│   ├── foodtalks.go                # FoodTalks API 客户端与环境差异合同
+│   ├── internal/foodtalks/         # FoodTalks 后台接口客户端（资讯、快讯、轮播图、凭证健康）与环境差异合同
 │   ├── feishu_docs_http.go         # 飞书云文档搜索与异步导出作业路由
 │   ├── feishu_export_jobs.go       # 导出作业管理器：阶段进度、long-poll、限流与过期回收
 │   ├── doc_image_mirror.go         # 剥离图批量镜像到 OSS 并重写 DOCX 图片 URL
@@ -447,7 +446,7 @@ go test ./...
 
 ## 部署
 
-合并进 `main` 前，PR 必须过 `.github/workflows/p0-monitoring-contract.yml`（无路径过滤）。推送到 `main` 只触发 `.github/workflows/deploy.yml` 发版，不再重跑考试、不装浏览器：
+推送到 `main` 触发 `.github/workflows/deploy.yml`。它先调用 `.github/workflows/p0-monitoring-contract.yml`，所有路径都跑后端、前端、界面构建和浏览器检查。全部通过后，部署任务复用通过检查的界面产物，再执行以下步骤。
 
 1. 使用 `api/go.mod` 指定的 Go 补丁版本构建 `api/fbif-api`，与发布前测试保持一致，并写入 `public/version.json`。
 2. 把 `public/`、API、render service、nginx 站点文件、systemd 单元、env schema 与候选 env 同步进隔离 release；候选 API env 强制 `DEPLOYMENT_WRITES_PAUSED=1`，不会消费任务或接收写操作。

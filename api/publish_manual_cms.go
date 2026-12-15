@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 // 定时对账只看最近有动静的稿：生产上 24 次后台手工发布全在建单/发卡后 51 小时内，
@@ -24,7 +26,7 @@ func foodTalksAlreadyPublishedDraftError(err error) bool {
 	if err == nil {
 		return false
 	}
-	var apiErr *foodTalksAPIError
+	var apiErr *foodtalks.APIError
 	if errors.As(err, &apiErr) {
 		return strings.Contains(apiErr.Msg, "不允许将已发布的资讯改为草稿状态")
 	}
@@ -48,24 +50,24 @@ func publishJobCanAckManualCMS(job publishJob) bool {
 	}
 }
 
-func (p *publishPipeline) findOwnPublishedCMSNews(ctx context.Context, job publishJob) (foodTalksNewsListItem, bool, error) {
+func (p *publishPipeline) findOwnPublishedCMSNews(ctx context.Context, job publishJob) (foodtalks.NewsListItem, bool, error) {
 	if job.FoodTalksNewsID <= 0 || !p.hasSiteAPI(job) {
-		return foodTalksNewsListItem{}, false, nil
+		return foodtalks.NewsListItem{}, false, nil
 	}
 	ft, err := p.siteAPI(job)
 	if err != nil {
-		return foodTalksNewsListItem{}, false, err
+		return foodtalks.NewsListItem{}, false, err
 	}
 	items, err := ft.SearchNewsByTitle(ctx, job.Title)
 	if err != nil {
-		return foodTalksNewsListItem{}, false, err
+		return foodtalks.NewsListItem{}, false, err
 	}
 	for _, item := range items {
-		if item.ID == job.FoodTalksNewsID && item.PublishStatus == foodTalksPublishStatusPublished {
+		if item.ID == job.FoodTalksNewsID && item.PublishStatus == foodtalks.PublishStatusPublished {
 			return item, true, nil
 		}
 	}
-	return foodTalksNewsListItem{}, false, nil
+	return foodtalks.NewsListItem{}, false, nil
 }
 
 func (p *publishPipeline) ackManualCMSPublication(ctx context.Context, jobID int64) (publishJob, error) {
@@ -220,7 +222,7 @@ func (p *publishPipeline) syncManualCMSPublications(ctx context.Context) {
 			continue
 		}
 		if _, published, checkErr := p.findOwnPublishedCMSNews(ctx, job); checkErr != nil {
-			if errors.Is(checkErr, errFoodTalksUnauthorized) {
+			if errors.Is(checkErr, foodtalks.ErrUnauthorized) {
 				// 凭证失效对每个任务都一样，逐个再查只会按任务数刷屏；本轮停下等下一轮。
 				log.Printf("publish: 后台发布对账本轮中止（任务 #%d 起）：%v", job.ID, checkErr)
 				return

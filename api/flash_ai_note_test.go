@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
@@ -13,7 +14,7 @@ func TestFlashAINoteByReviewerOnBothSites(t *testing.T) {
 		for actor, want := range map[string]string{"ou_editor": flashAINote, publishAutoPublishActor: flashAutoAINote} {
 			j := flashJob{FoodTalksSite: site, ReviewedBy: actor, Draft: &flashDraft{Body: []string{"甲", "乙", flashAINote, flashAutoAINote}}}
 			for range 2 {
-				html := foodTalksFlashHTML(j.publishedBody())
+				html := foodtalks.FlashHTML(j.publishedBody())
 				if !strings.HasSuffix(html, "<p>"+want+"</p>") || strings.Count(html, "本文由 AI") != 1 || len(j.Draft.Body) != 4 {
 					t.Fatalf("%s %s: %s", site, actor, html)
 				}
@@ -37,7 +38,7 @@ func TestFlashSitePinSurvivesChangeRetryAndLegacyCards(t *testing.T) {
 	if err != nil || !existing || again.FoodTalksSite != "test" {
 		t.Fatal(again.FoodTalksSite, err)
 	}
-	site := &fakeFlashSite{failGet: true}
+	site := &fakeFlashSite{fakeFlashStore: fakeFlashStore{flashGetFails: -1}}
 	p := newFlashPipeline(store, foodTalksClients{})
 	defer p.Stop()
 	production := &fakeFlashSite{}
@@ -68,7 +69,7 @@ func TestFlashSitePinSurvivesChangeRetryAndLegacyCards(t *testing.T) {
 		t.Fatal("读回超时没有记下编号和重试", err)
 	}
 	site.mu.Lock()
-	site.failGet = false
+	site.flashGetFails = 0
 	site.mu.Unlock()
 	if err = p.stepPublish(j); err != nil {
 		t.Fatal(err)

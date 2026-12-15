@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"fbif-wechat-layout/api/internal/beijing"
+	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/plaintext"
 )
 
@@ -227,12 +228,12 @@ const publishMoteSeriesDateWindow = 7 * 24 * time.Hour
 //     7 天内，取最近的一篇。
 //
 // 不知道公众号发文时间时只认第一种。
-func pickMoteSeriesNews(ref wechatArticleRef, items []foodTalksNewsListItem, selfID int64) int64 {
+func pickMoteSeriesNews(ref wechatArticleRef, items []foodtalks.NewsListItem, selfID int64) int64 {
 	want := normalizeSiteTitle(ref.Title)
-	var exact []foodTalksNewsListItem
-	var near []foodTalksNewsListItem
+	var exact []foodtalks.NewsListItem
+	var near []foodtalks.NewsListItem
 	for _, item := range items {
-		if item.PublishStatus != foodTalksPublishStatusPublished || item.ID <= 0 || item.ID == selfID {
+		if item.PublishStatus != foodtalks.PublishStatusPublished || item.ID <= 0 || item.ID == selfID {
 			continue
 		}
 		got := normalizeSiteTitle(item.Title)

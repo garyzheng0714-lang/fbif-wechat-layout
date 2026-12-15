@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fbif-wechat-layout/api/internal/beijing"
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 func TestFoodTalksTitleSearchSeesWritesAtOnce(t *testing.T) {
@@ -25,9 +26,9 @@ func TestFoodTalksTitleSearchSeesWritesAtOnce(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().In(beijing.Zone)
 	title := "排版工具自测草稿可删 同题查重 " + now.Format("20060102150405")
-	news := foodTalksNews{
+	news := foodtalks.News{
 		Title: title, Summary: "排版工具自测草稿，可删", Author: "排版工具", Content: "<p>排版工具自测草稿，可删。</p>",
-		PublishStatus: foodTalksPublishStatusDraft, IsPublic: 1, IsLatest: 0, CommentEnable: 0, Language: "ZH",
+		PublishStatus: foodtalks.PublishStatusDraft, IsPublic: 1, IsLatest: 0, CommentEnable: 0, Language: "ZH",
 		PublishTime: now.Format("2006-01-02 15:04:05"), PrimaryCategoryID: 53, CategoryIDs: []int64{53}, // 53 综合，两个站同一个编号
 	}
 	id, err := ft.CreateNews(ctx, news)
@@ -35,7 +36,7 @@ func TestFoodTalksTitleSearchSeesWritesAtOnce(t *testing.T) {
 		t.Fatalf("测试站建草稿：%v", err)
 	}
 	t.Logf("测试站草稿 news/%d：%s", id, title)
-	found := func(want string) (foodTalksNewsListItem, bool) {
+	found := func(want string) (foodtalks.NewsListItem, bool) {
 		items, err := ft.SearchNewsByTitle(ctx, want)
 		if err != nil {
 			t.Fatalf("标题检索：%v", err)
@@ -45,9 +46,9 @@ func TestFoodTalksTitleSearchSeesWritesAtOnce(t *testing.T) {
 				return item, true
 			}
 		}
-		return foodTalksNewsListItem{}, false
+		return foodtalks.NewsListItem{}, false
 	}
-	if item, ok := found(title); !ok || item.PublishStatus != foodTalksPublishStatusDraft {
+	if item, ok := found(title); !ok || item.PublishStatus != foodtalks.PublishStatusDraft {
 		t.Fatalf("建完马上按标题搜不到草稿 news/%d：%+v", id, item)
 	}
 	news.ID = id

@@ -189,6 +189,6 @@ func TestFlashLiveTrialOnFoodTalksTest(t *testing.T) {
 
 // flashLivePublicVisible 前台接口能不能读到这条（测试环境前台接口和后台同一个网关）。
 func flashLivePublicVisible(c *foodTalksClient, id int64) bool {
-	data, err := c.adminCall(context.Background(), "前台快讯", http.MethodGet, "/news/short/news/"+strconv.FormatInt(id, 10), nil)
+	data, err := c.AdminCall(context.Background(), "前台快讯", http.MethodGet, "/news/short/news/"+strconv.FormatInt(id, 10), nil)
 	return err == nil && len(data) > 0 && !strings.EqualFold(strings.TrimSpace(string(data)), "null")
 }

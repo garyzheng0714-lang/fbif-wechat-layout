@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -23,8 +21,8 @@ import (
 	"testing"
 	"time"
 
-	"fbif-wechat-layout/api/internal/beijing"
 	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
@@ -214,136 +212,9 @@ func TestContribReviewImageURLAllowed(t *testing.T) {
 	}
 }
 
-// ---------- 流水线 ----------
-
-type fakeContribSite struct {
-	mu     sync.Mutex
-	news   map[int64]foodTalksNewsDetail
-	writes []foodTalksNews
-	nextID int64
-
-	// 客户快讯：编号和资讯各数各的（真站是两张表），同号的资讯和快讯都从 1 起。
-	flashes      []foodTalksFlash
-	flashCreates []foodTalksNewFlash // 每一次调新建都记，没建成的也记
-	// flashFault 下一次新建出什么事：lost 没建成也没回音，created 建成了但没回音，rejected 后台明确拒了。
-	flashFault    string
-	flashGetFails int  // 接下来几次读快讯失败
-	newsRejected  bool // 下一次建资讯后台回业务错
-}
-
-func (s *fakeContribSite) CreateFlash(_ context.Context, f foodTalksNewFlash) (int64, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.flashCreates = append(s.flashCreates, f)
-	fault := s.flashFault
-	s.flashFault = ""
-	switch fault {
-	case "rejected":
-		return 0, &foodTalksAPIError{Code: 500, Msg: "内容不合规"}
-	case "lost":
-		return 0, errors.New("read tcp: i/o timeout")
-	}
-	status := 0
-	if f.Publish {
-		status = 1
-	}
-	id := int64(len(s.flashes) + 1)
-	s.flashes = append(s.flashes, foodTalksFlash{ID: id, Title: f.Title, Language: "ZH", Content: f.Content, SourceURL: f.SourceURL,
-		PublishStatus: status, PublishTime: time.Now().In(beijing.Zone).Format("2006-01-02 15:04:05")})
-	if fault == "created" {
-		return 0, errors.New("read tcp: i/o timeout")
-	}
-	return id, nil
-}
-
-func (s *fakeContribSite) GetFlash(_ context.Context, id int64) (foodTalksFlash, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.flashGetFails > 0 {
-		s.flashGetFails--
-		return foodTalksFlash{}, errors.New("读回超时")
-	}
-	for _, f := range s.flashes {
-		if f.ID == id {
-			return f, nil
-		}
-	}
-	return foodTalksFlash{}, &foodTalksAPIError{Code: 500, Msg: "快讯不存在"}
-}
-
-func (s *fakeContribSite) SearchFlashes(_ context.Context, title string, _ int) ([]foodTalksFlash, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out []foodTalksFlash
-	for i := len(s.flashes) - 1; i >= 0; i-- { // 和真接口一样新的在前、标题模糊匹配
-		if f := s.flashes[i]; title == "" || strings.Contains(f.Title, title) {
-			out = append(out, f)
-		}
-	}
-	return out, nil
-}
-
-func (s *fakeContribSite) flashSnapshot() ([]foodTalksFlash, []foodTalksNewFlash) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]foodTalksFlash(nil), s.flashes...), append([]foodTalksNewFlash(nil), s.flashCreates...)
-}
-
-func (s *fakeContribSite) CreateNews(_ context.Context, n foodTalksNews) (int64, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if n.ID != 0 {
-		return 0, errors.New("新建不能带编号")
-	}
-	if s.newsRejected {
-		s.newsRejected = false
-		return 0, &foodTalksAPIError{Code: 500, Msg: "内容不合规"}
-	}
-	s.nextID++
-	n.ID = s.nextID
-	s.save(n)
-	return n.ID, nil
-}
-
-func (s *fakeContribSite) UpdateNews(_ context.Context, n foodTalksNews) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, ok := s.news[n.ID]; !ok {
-		return fmt.Errorf("没有 %d", n.ID)
-	}
-	s.save(n)
-	return nil
-}
-
-func (s *fakeContribSite) save(n foodTalksNews) {
-	if s.news == nil {
-		s.news = map[int64]foodTalksNewsDetail{}
-	}
-	s.writes = append(s.writes, n)
-	s.news[n.ID] = foodTalksNewsDetail{ID: n.ID, Title: n.Title, Content: n.Content, PublishStatus: n.PublishStatus, CoverImg: n.CoverImg}
-}
-
-func (s *fakeContribSite) GetNews(_ context.Context, id int64) (foodTalksNewsDetail, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	d, ok := s.news[id]
-	if !ok {
-		return d, fmt.Errorf("没有 %d", id)
-	}
-	return d, nil
-}
-
-func (s *fakeContribSite) PreviewToken(context.Context, int64) (string, error) { return "tok", nil }
-
-func (s *fakeContribSite) snapshot() []foodTalksNews {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]foodTalksNews(nil), s.writes...)
-}
-
 // fakeContribCards 投稿卡的群：发卡、改卡同快讯，另记往发卡应用传了几张图。
 type fakeContribCards struct {
-	*fakeFlashCards
+	*fakeReviewCards
 	app     string
 	uploads [][]byte
 }
@@ -387,7 +258,7 @@ func newContribTestEnv(t *testing.T) *contribTestEnv {
 func newContribTestEnvOn(t *testing.T, line contribLine) *contribTestEnv {
 	t.Helper()
 	line.callbackURL = "http://127.0.0.1:1/internal/contrib/status" // 测试里不真推
-	env := &contribTestEnv{line: line, site: &fakeContribSite{}, cards: &fakeContribCards{fakeFlashCards: &fakeFlashCards{chat: "oc_contrib_test"}}, files: map[string][]byte{}}
+	env := &contribTestEnv{line: line, site: &fakeContribSite{}, cards: &fakeContribCards{fakeReviewCards: &fakeReviewCards{chat: "oc_contrib_test"}}, files: map[string][]byte{}}
 	p := newContribPipeline(line, newContribJobStore(line, filepath.Join(t.TempDir(), line.jobsFile)), foodTalksClients{})
 	p.site = func() (contribSiteAPI, error) { return env.site, nil }
 	p.cards = env.cards
@@ -528,7 +399,7 @@ func TestContribSubmitToPublishOnTestSite(t *testing.T) {
 	}
 	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
 	writes := env.site.snapshot()
-	if len(writes) != 1 || writes[0].PublishStatus != foodTalksPublishStatusDraft || writes[0].ID != 1 {
+	if len(writes) != 1 || writes[0].PublishStatus != foodtalks.PublishStatusDraft || writes[0].ID != 1 {
 		t.Fatalf("应该在测试站建一篇隐藏草稿：%+v", writes)
 	}
 	draft := writes[0]
@@ -562,7 +433,7 @@ func TestContribSubmitToPublishOnTestSite(t *testing.T) {
 	job = waitContribStage(t, env.p, job.ID, contribStagePublished)
 	writes = env.site.snapshot()
 	last := writes[len(writes)-1]
-	if last.PublishStatus != foodTalksPublishStatusPublished || last.ID != 1 {
+	if last.PublishStatus != foodtalks.PublishStatusPublished || last.ID != 1 {
 		t.Fatalf("应该公开同一篇：%+v", last)
 	}
 	if strings.Contains(last.Content, "mp.foodtalks.cn") || strings.Contains(last.Content, contribImagePlaceholder) ||
@@ -614,7 +485,7 @@ func TestContribReturnThenNewVersionUpdatesSameDraft(t *testing.T) {
 	}
 	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
 	writes := env.site.snapshot()
-	if len(writes) != 2 || writes[1].ID != 1 || writes[1].Title != "改过的标题" || writes[1].PublishStatus != foodTalksPublishStatusDraft {
+	if len(writes) != 2 || writes[1].ID != 1 || writes[1].Title != "改过的标题" || writes[1].PublishStatus != foodtalks.PublishStatusDraft {
 		t.Fatalf("第二版应该更新同一篇草稿：%+v", writes)
 	}
 	if job.CardBatch != 2 || env.cards.sentCount() != 2 {
@@ -726,7 +597,7 @@ func TestContribStopsWhenDraftTouchedInAdmin(t *testing.T) {
 		t.Fatalf("应该停下等人核对：%s", job.Error)
 	}
 	for _, w := range env.site.snapshot() {
-		if w.PublishStatus == foodTalksPublishStatusPublished {
+		if w.PublishStatus == foodtalks.PublishStatusPublished {
 			t.Fatal("后台改过的不该覆盖公开")
 		}
 	}
@@ -779,7 +650,7 @@ func TestContribImageMustMatchSHA256(t *testing.T) {
 		t.Fatalf("图换了应该停下：%s", job.Error)
 	}
 	for _, w := range env.site.snapshot() {
-		if w.PublishStatus == foodTalksPublishStatusPublished {
+		if w.PublishStatus == foodtalks.PublishStatusPublished {
 			t.Fatal("图对不上不该公开")
 		}
 	}
@@ -1174,8 +1045,6 @@ func TestContribCardActionChecksChatAndBatch(t *testing.T) {
 	}
 }
 
-// ---------- 接口 ----------
-
 func TestContribHTTPEntry(t *testing.T) {
 	t.Setenv(contribLineTest.tokenEnv, "contrib-test-token-0123456789")
 	env := newContribTestEnv(t)
@@ -1320,11 +1189,8 @@ func TestContribStatusCallbackSignedWithWebhookKey(t *testing.T) {
 	if err := dec.Decode(&s); err != nil || s.DraftID != "d_test" || s.Seq != 1 || s.Status != "pending" || s.Version != 1 {
 		t.Fatalf("请求体 %s（%v）", g.body, err)
 	}
-	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte(g.h.Get("webhook-id") + "." + g.h.Get("webhook-timestamp") + "."))
-	mac.Write(g.body)
-	if want := "v1," + base64.StdEncoding.EncodeToString(mac.Sum(nil)); g.h.Get("webhook-signature") != want {
-		t.Fatalf("签名 %s，应为 %s", g.h.Get("webhook-signature"), want)
+	if !validTestWebhook(key, g.h, g.body) {
+		t.Fatal("投稿系统收到的推送未通过验签")
 	}
 	job, _ := store.byDraft("d_test")
 	if job.StatusCallback.DeliveredSeq != 1 {

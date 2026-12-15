@@ -18,8 +18,6 @@ import (
 	"testing"
 )
 
-// ---- 链接 ----
-
 func TestLayoutWechatURLBecomesBlocksCarrier(t *testing.T) {
 	env := newLayoutTestEnv(t)
 	blocks := []Block{{K: "h", Level: 2, Text: "小标题"}, {K: "txt", Text: "正文第一段"}}
@@ -135,8 +133,6 @@ func TestLayoutURLClassification(t *testing.T) {
 	}
 }
 
-// ---- HTML、Markdown、文字 ----
-
 func TestLayoutHTMLBecomesBlocksCarrier(t *testing.T) {
 	env := newLayoutTestEnv(t)
 	html := `<html><head><title>网页标题</title></head><body><div id="js_content"><p>第一段正文，写得足够长一些。</p><p>第二段正文。</p></div></body></html>`
@@ -227,8 +223,6 @@ func TestLayoutRequestValidation(t *testing.T) {
 		t.Fatal("请求不对不许排，也不许占着并发位")
 	}
 }
-
-// ---- Word ----
 
 const layoutTestOSSHost = "fbif-gary-img-hz.oss-cn-hangzhou.aliyuncs.com"
 
@@ -496,8 +490,6 @@ func TestLayoutDocxCarrierLimits(t *testing.T) {
 		t.Fatal(lerr)
 	}
 }
-
-// ---- 排版程序（Node）----
 
 func TestLayoutNodeClientContract(t *testing.T) {
 	var got struct {

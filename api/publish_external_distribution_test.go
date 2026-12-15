@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fbif-wechat-layout/api/internal/feishu"
+	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
@@ -45,14 +46,14 @@ const (
 	testDistributionLiveHTML       = `<p>这是一篇用于验证外部分发流程的原创文章正文。</p><p><img src="https://cdn.example.com/a.jpg" alt=""></p>`
 )
 
-func seedLivePublishedNews(t *testing.T, env *publishTestEnv, news foodTalksNewsDetail) {
+func seedLivePublishedNews(t *testing.T, env *publishTestEnv, news foodtalks.NewsDetail) {
 	t.Helper()
 	if news.ID == 0 {
 		news.ID = testDistributionNewsID
 	}
 	env.ft.mu.Lock()
 	if env.ft.newsByID == nil {
-		env.ft.newsByID = map[int64]foodTalksNewsDetail{}
+		env.ft.newsByID = map[int64]foodtalks.NewsDetail{}
 	}
 	env.ft.newsByID[news.ID] = news
 	env.ft.mu.Unlock()
@@ -95,14 +96,14 @@ func createPublishedDistributionJobWithKey(t *testing.T, env *publishTestEnv, so
 	if err != nil {
 		t.Fatal(err)
 	}
-	seedLivePublishedNews(t, env, foodTalksNewsDetail{
+	seedLivePublishedNews(t, env, foodtalks.NewsDetail{
 		ID:            testDistributionNewsID,
 		Title:         job.Title,
 		CoverImg:      job.CoverURL,
 		Content:       testDistributionLiveHTML,
 		Summary:       job.Summary,
 		SourceName:    sourceName,
-		PublishStatus: foodTalksPublishStatusPublished,
+		PublishStatus: foodtalks.PublishStatusPublished,
 	})
 	return job
 }
@@ -120,7 +121,7 @@ func TestExternalDistributionUsesLivePublishedNewsNotJobSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seedLivePublishedNews(t, env, foodTalksNewsDetail{
+	seedLivePublishedNews(t, env, foodtalks.NewsDetail{
 		ID:            testDistributionNewsID,
 		Title:         "把茶做成零食，这家老茶铺年营收1.4亿",
 		CoverImg:      "https://cdn.example.com/a.jpg",
@@ -128,7 +129,7 @@ func TestExternalDistributionUsesLivePublishedNewsNotJobSnapshot(t *testing.T) {
 		Summary:       "祇园辻利把茶做成零食。",
 		Author:        "FBIF",
 		SourceName:    "FBIF食品饮料创新",
-		PublishStatus: foodTalksPublishStatusPublished,
+		PublishStatus: foodtalks.PublishStatusPublished,
 	})
 	robot := useFakeRobot(env)
 	if _, err := env.pipeline.requestExternalDistribution(job.ID, "ou_reviewer_1", publishExternalDistributionCardVersion(job)); err != nil {
@@ -149,9 +150,9 @@ func TestExternalDistributionFailsClosedIfCMSNotPublished(t *testing.T) {
 	setTestDistributionAccounts(t)
 	env := newPublishTestEnv(t)
 	job := createPublishedDistributionJob(t, env, "FBIF食品饮料创新")
-	seedLivePublishedNews(t, env, foodTalksNewsDetail{
+	seedLivePublishedNews(t, env, foodtalks.NewsDetail{
 		ID: testDistributionNewsID, Title: job.Title, CoverImg: job.CoverURL,
-		Content: testDistributionLiveHTML, PublishStatus: foodTalksPublishStatusDraft,
+		Content: testDistributionLiveHTML, PublishStatus: foodtalks.PublishStatusDraft,
 		SourceName: "FBIF食品饮料创新",
 	})
 	robot := useFakeRobot(env)
@@ -168,7 +169,7 @@ func TestExternalDistributionFailsClosedIfLiveNewsMissing(t *testing.T) {
 	env := newPublishTestEnv(t)
 	job := createPublishedDistributionJob(t, env, "FBIF食品饮料创新")
 	env.ft.mu.Lock()
-	env.ft.newsByID = map[int64]foodTalksNewsDetail{}
+	env.ft.newsByID = map[int64]foodtalks.NewsDetail{}
 	env.ft.mu.Unlock()
 	robot := useFakeRobot(env)
 	if _, err := env.pipeline.requestExternalDistribution(job.ID, "ou_reviewer_1", publishExternalDistributionCardVersion(job)); err == nil {
@@ -194,7 +195,7 @@ func TestExternalDistributionManualCMSUsesLiveNewsWithoutPipelineApprove(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	seedLivePublishedNews(t, env, foodTalksNewsDetail{
+	seedLivePublishedNews(t, env, foodtalks.NewsDetail{
 		ID:            testDistributionNewsID,
 		Title:         "把茶做成零食，这家老茶铺年营收1.4亿",
 		CoverImg:      "https://cdn.example.com/a.jpg",
@@ -202,7 +203,7 @@ func TestExternalDistributionManualCMSUsesLiveNewsWithoutPipelineApprove(t *test
 		Summary:       "祇园辻利把茶做成零食。",
 		Author:        "FBIF",
 		SourceName:    "FBIF食品饮料创新",
-		PublishStatus: foodTalksPublishStatusPublished,
+		PublishStatus: foodtalks.PublishStatusPublished,
 	})
 	robot := useFakeRobot(env)
 	if _, err := env.pipeline.requestExternalDistribution(job.ID, "ou_reviewer_1", publishExternalDistributionCardVersion(job)); err != nil {
@@ -298,10 +299,10 @@ func TestExternalDistributionSkipsWeeklyReport(t *testing.T) {
 		current.Title = "盒马推出酸奶；叮咚买菜上新香蕉 | 创新周报"
 		current.ApprovedRiskVersion = publishReviewCardVersion(*current)
 	})
-	seedLivePublishedNews(t, env, foodTalksNewsDetail{
+	seedLivePublishedNews(t, env, foodtalks.NewsDetail{
 		ID: testDistributionNewsID, Title: job.Title, CoverImg: job.CoverURL,
 		Content: testDistributionLiveHTML, Summary: job.Summary, SourceName: "FBIF食品饮料创新",
-		PublishStatus: foodTalksPublishStatusPublished,
+		PublishStatus: foodtalks.PublishStatusPublished,
 	})
 	robot := useFakeRobot(env)
 
@@ -335,11 +336,11 @@ func TestExternalDistributionFailsClosedOnExplicitAttribution(t *testing.T) {
 		current.BlocksJSON = `[{"k":"p","text":"转载自：小食代"},{"k":"p","text":"正文"}]`
 		current.ApprovedRiskVersion = publishReviewCardVersion(*current)
 	})
-	seedLivePublishedNews(t, env, foodTalksNewsDetail{
+	seedLivePublishedNews(t, env, foodtalks.NewsDetail{
 		ID: testDistributionNewsID, Title: job.Title, CoverImg: job.CoverURL,
 		Content: `<p>转载自：小食代</p><p>正文</p><p><img src="https://cdn.example.com/a.jpg"></p>`,
 		Summary: job.Summary, SourceName: "FBIF食品饮料创新",
-		PublishStatus: foodTalksPublishStatusPublished,
+		PublishStatus: foodtalks.PublishStatusPublished,
 	})
 	card := cardJSON(t, buildReviewDoneCard(job))
 	if strings.Contains(card, feishuCardActionDistributeExternal) || !strings.Contains(card, "转载文章仅发布至 FoodTalks") {
@@ -352,11 +353,11 @@ func TestExternalDistributionFailsClosedOnExplicitAttribution(t *testing.T) {
 		current.BlocksJSON = `[{"k":"p","text":"本文经小食代授权转载"},{"k":"p","text":"正文"}]`
 		current.ApprovedRiskVersion = publishReviewCardVersion(*current)
 	})
-	seedLivePublishedNews(t, env, foodTalksNewsDetail{
+	seedLivePublishedNews(t, env, foodtalks.NewsDetail{
 		ID: testDistributionNewsID, Title: job.Title, CoverImg: job.CoverURL,
 		Content: `<p>本文经小食代授权转载</p><p>正文</p>`,
 		Summary: job.Summary, SourceName: "FBIF食品饮料创新",
-		PublishStatus: foodTalksPublishStatusPublished,
+		PublishStatus: foodtalks.PublishStatusPublished,
 	})
 	if card = cardJSON(t, buildReviewDoneCard(job)); strings.Contains(card, feishuCardActionDistributeExternal) {
 		t.Fatalf("授权转载同样不得开放外部分发：%s", card)

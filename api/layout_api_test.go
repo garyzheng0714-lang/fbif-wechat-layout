@@ -17,8 +17,6 @@ import (
 	"time"
 )
 
-// ---- 测试用的假东西 ----
-
 type layoutTestClock struct {
 	mu  sync.Mutex
 	now time.Time
@@ -179,8 +177,6 @@ func (m *fakeLayoutImageMirror) callCount() int {
 	defer m.mu.Unlock()
 	return len(m.calls)
 }
-
-// ---- 测试环境 ----
 
 type layoutTestKeys struct {
 	active, other, disabled string

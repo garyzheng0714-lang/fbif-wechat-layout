@@ -93,7 +93,7 @@ func TestDefaultLookupFeedOriginalArticle(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	t.Setenv("FOODTALKS_FEED_BASE_URL", srv.URL)
-	t.Setenv("PUBLISH_SYNC_SERVICE_TOKEN", "sync-secret")
+	t.Setenv(publishSyncServiceTokenEnv, "sync-secret")
 	got := defaultLookupFeedOriginalArticleDetail(context.Background(), "餐饮零食化，火了猪油渣", "惊蛰研究所").URL
 	if gotTitle != "餐饮零食化，火了猪油渣" || gotSource != "惊蛰研究所" || gotToken != "sync-secret" {
 		t.Fatalf("request title=%q source=%q token=%q", gotTitle, gotSource, gotToken)

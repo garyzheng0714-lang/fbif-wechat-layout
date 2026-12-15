@@ -182,7 +182,7 @@ func TestRecoverRepostSubscribeSkipsSourcesFeedAlreadyAnswered(t *testing.T) {
 // TestRepostSubscribeSendsHTTPSToFeed 阅读原文记下的是 http:// 链接，Feed 只收 https://mp.weixin.qq.com，
 // 2026-10-19 起联商网、咖门、中国企业家杂志每次都 400「source_name and wechat article url are required」。
 func TestRepostSubscribeSendsHTTPSToFeed(t *testing.T) {
-	t.Setenv("PUBLISH_SYNC_SERVICE_TOKEN", "sync-secret")
+	t.Setenv(publishSyncServiceTokenEnv, "sync-secret")
 	var got map[string]string
 	feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != feedOriginalArticleSubscribePath || r.Header.Get("X-Publish-Sync-Token") != "sync-secret" {
@@ -240,7 +240,7 @@ func TestRepostSubscribeSendsHTTPSToFeed(t *testing.T) {
 // TestRepostSubscribeFastPendingKeepsSubscribedAndRetries Feed 订上了但快速订阅没开成（积分不够等）：
 // 订阅记成功、快速订阅记失败，下回再交；早先已订上的号补开失败也不把订阅改成失败。
 func TestRepostSubscribeFastPendingKeepsSubscribedAndRetries(t *testing.T) {
-	t.Setenv("PUBLISH_SYNC_SERVICE_TOKEN", "sync-secret")
+	t.Setenv(publishSyncServiceTokenEnv, "sync-secret")
 	feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"subscribed","source_name":"投资界","fast":false,"fast_error":"供应商没有开通极速订阅：积分不足"}`))
@@ -280,7 +280,7 @@ func TestRepostSubscribeFastPendingKeepsSubscribedAndRetries(t *testing.T) {
 
 // TestRepostSubscribeAcceptedIsNotFailure Feed 回 202（今天看啥还没确认）不算失败，下回照样再提交，回 200 才算订上。
 func TestRepostSubscribeAcceptedIsNotFailure(t *testing.T) {
-	t.Setenv("PUBLISH_SYNC_SERVICE_TOKEN", "sync-secret")
+	t.Setenv(publishSyncServiceTokenEnv, "sync-secret")
 	feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusAccepted)

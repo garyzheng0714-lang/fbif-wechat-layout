@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 
+	"fbif-wechat-layout/api/internal/foodtalks"
+
 	"github.com/larksuite/oapi-sdk-go/v3/event/dispatcher/callback"
 )
 
@@ -96,7 +98,7 @@ func TestCardEventFromWSEmpty(t *testing.T) {
 // 后台 worker 再执行 UpdateNews。
 func TestFeishuWSCardActionApprove(t *testing.T) {
 	env := newPublishTestEnv(t)
-	t.Setenv("FOODTALKS_FRONT_URL", "")
+	t.Setenv(siteFrontURLEnv, "")
 	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "ou_ws_reviewer")
 	job, _, err := env.pipeline.submit(testPublishSourceURL)
 	if err != nil {
@@ -139,7 +141,7 @@ func TestFeishuWSCardActionApprove(t *testing.T) {
 	if got.Stage != publishStagePublished {
 		t.Fatalf("后台 worker 后应 published，实际 stage=%q error=%q", got.Stage, got.Error)
 	}
-	if _, updateN := env.ft.counts(); updateN != 1 || env.ft.updateStatuses[0] != foodTalksPublishStatusPublished {
+	if _, updateN := env.ft.counts(); updateN != 1 || env.ft.updateStatuses[0] != foodtalks.PublishStatusPublished {
 		t.Fatalf("后台 UpdateNews 应恰一次 publishStatus=1，实际 statuses=%v", env.ft.updateStatuses)
 	}
 }

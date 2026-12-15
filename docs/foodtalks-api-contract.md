@@ -13,7 +13,7 @@
 | **测试**（api-we-test） | 要求 `Origin`+`Referer`+浏览器形 UA，缺任一 → nginx 403（HTML 错误页非 JSON）；无 IP 白名单概念 | 带三头（浏览器头模式） |
 | **正式**（api-we） | IP 白名单 + **禁止伪装浏览器**：白名单 IP 发纯 token 请求 → 放行直达应用层；同一 IP 带浏览器伪装头 → WAF 429 持续拦截（curl 的 TLS 指纹 + 浏览器 UA = 伪装特征） | 纯 token，**不带** Origin/Referer/UA（显式空 UA 压掉语言默认值） |
 
-两环境通用：应用层无/错 token → 401（data 回显所传 token）。客户端实现：`FOODTALKS_ORIGIN` env 配置与否即为两模式开关（api/foodtalks.go，契约测试防回退）。
+两环境通用：应用层无/错 token → 401（data 回显所传 token）。客户端实现：`FOODTALKS_ORIGIN` env 配置与否即为两模式开关（api/internal/foodtalks/client.go，契约测试防回退）。
 
 ## 2. 响应契约
 

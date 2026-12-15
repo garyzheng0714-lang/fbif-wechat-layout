@@ -28,12 +28,13 @@ import (
 	"regexp"
 	"strings"
 
+	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 // siteCompanyMatch 一个确认命中的公司与其在正文中的锚文本（即候选词本身）。
 type siteCompanyMatch struct {
-	Company foodTalksCompany
+	Company foodtalks.Company
 	Anchor  string
 }
 
@@ -60,7 +61,7 @@ func splitFoodTalksShortNames(raw string) []string {
 
 // companyDisplayNames 可用于正文锚点的官方名字：标签词、全称、简称表。
 // 正文里常写「山姆」而标签是「山姆会员店」，必须用出现过的官方简称落链。
-func companyDisplayNames(word string, c foodTalksCompany) []string {
+func companyDisplayNames(word string, c foodtalks.Company) []string {
 	seen := map[string]bool{}
 	var out []string
 	add := func(s string) {
@@ -94,7 +95,7 @@ func htmlContainsPlainText(contentHTML, needle string) bool {
 	return strings.Contains(publishSiteTagStripRe.ReplaceAllString(contentHTML, ""), needle)
 }
 
-func pickCompanyAnchor(contentHTML, word string, c foodTalksCompany) string {
+func pickCompanyAnchor(contentHTML, word string, c foodtalks.Company) string {
 	for _, name := range companyDisplayNames(word, c) {
 		if htmlContainsPlainText(contentHTML, name) {
 			return name
@@ -105,12 +106,12 @@ func pickCompanyAnchor(contentHTML, word string, c foodTalksCompany) string {
 
 // matchFoodTalksCompany 在检索结果中找候选词的精确归属：全称或官方简称规范化等值。
 // 多条命中时优先境内主体（cnName 含「中国」）；仍多条则返回 nil（歧义交人工）。
-func matchFoodTalksCompany(records []foodTalksCompany, word string) *foodTalksCompany {
-	norm := normalizeFoodTalksSourceName(word)
+func matchFoodTalksCompany(records []foodtalks.Company, word string) *foodtalks.Company {
+	norm := foodtalks.NormalizeSourceName(word)
 	if norm == "" {
 		return nil
 	}
-	var hits []foodTalksCompany
+	var hits []foodtalks.Company
 	for _, r := range records {
 		if strings.TrimSpace(r.URLCode) == "" || r.ID <= 0 {
 			continue // 没有前台地址段的记录构不成链接，跳过
@@ -126,16 +127,16 @@ func matchFoodTalksCompany(records []foodTalksCompany, word string) *foodTalksCo
 			if strings.TrimSpace(r.URLCode) == "" || r.ID <= 0 {
 				continue
 			}
-			cn := normalizeFoodTalksSourceName(r.CnName)
+			cn := foodtalks.NormalizeSourceName(r.CnName)
 			if cn == norm || strings.HasPrefix(cn, norm) {
 				hits = append(hits, r)
 			}
 		}
 		if len(hits) > 1 {
-			var prefixed []foodTalksCompany
+			var prefixed []foodtalks.Company
 			for _, h := range hits {
-				if strings.HasPrefix(normalizeFoodTalksSourceName(h.CnName), norm) &&
-					normalizeFoodTalksSourceName(h.CnName) != norm {
+				if strings.HasPrefix(foodtalks.NormalizeSourceName(h.CnName), norm) &&
+					foodtalks.NormalizeSourceName(h.CnName) != norm {
 					prefixed = append(prefixed, h)
 				}
 			}
@@ -147,24 +148,24 @@ func matchFoodTalksCompany(records []foodTalksCompany, word string) *foodTalksCo
 	return pickUniqueCompanyHit(hits)
 }
 
-func companyNameEqualsWord(r foodTalksCompany, norm string) bool {
-	if normalizeFoodTalksSourceName(r.CnName) == norm {
+func companyNameEqualsWord(r foodtalks.Company, norm string) bool {
+	if foodtalks.NormalizeSourceName(r.CnName) == norm {
 		return true
 	}
 	for _, s := range splitFoodTalksShortNames(r.ShortCnName) {
-		if normalizeFoodTalksSourceName(s) == norm {
+		if foodtalks.NormalizeSourceName(s) == norm {
 			return true
 		}
 	}
 	return false
 }
 
-func pickUniqueCompanyHit(hits []foodTalksCompany) *foodTalksCompany {
+func pickUniqueCompanyHit(hits []foodtalks.Company) *foodtalks.Company {
 	if len(hits) == 1 {
 		return &hits[0]
 	}
 	if len(hits) > 1 {
-		var domestic []foodTalksCompany
+		var domestic []foodtalks.Company
 		for _, h := range hits {
 			if strings.Contains(h.CnName, "中国") {
 				domestic = append(domestic, h)

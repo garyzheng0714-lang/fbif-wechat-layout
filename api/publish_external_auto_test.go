@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fbif-wechat-layout/api/internal/beijing"
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 // setTestAutoAccounts 头条号勾了「自动外发」、百家号只走按钮（2026-10-10 用户裁定）。
@@ -57,10 +58,10 @@ func TestExternalAutoDistributionAfterAutoPublishPushesOnlyAutoTargets(t *testin
 		return publishFetchedArticle{Title: "测试原创标题：一家食品品牌的产品创新", SourceName: "FBIF食品饮料创新", CanonicalURL: articleURL, BlocksJSON: testPublishBlocksJSON, DeclaredOriginal: true}, nil
 	}
 	// 草稿进站后的网站 id 固定为 7240（桩），预置成已公开的网站稿供外发读取。
-	seedLivePublishedNews(t, env, foodTalksNewsDetail{
+	seedLivePublishedNews(t, env, foodtalks.NewsDetail{
 		ID: 7240, Title: "测试原创标题：一家食品品牌的产品创新", CoverImg: "https://cdn.example.com/a.jpg",
 		Content: testDistributionLiveHTML, Summary: "食品品牌的产品创新。", SourceName: "FBIF食品饮料创新",
-		PublishStatus: foodTalksPublishStatusPublished,
+		PublishStatus: foodtalks.PublishStatusPublished,
 	})
 	robot := useFakeRobot(env)
 
@@ -332,9 +333,9 @@ func TestExternalAutoDistributionIneligibleClearsPending(t *testing.T) {
 	robot := useFakeRobot(env)
 	job := createPublishedDistributionJob(t, env, "FBIF食品饮料创新")
 	// 网站上这篇已改成转载：本地口径说原创也不能外发，待办作废并留原因。
-	seedLivePublishedNews(t, env, foodTalksNewsDetail{
+	seedLivePublishedNews(t, env, foodtalks.NewsDetail{
 		ID: testDistributionNewsID, Title: job.Title, CoverImg: job.CoverURL, Content: testDistributionLiveHTML,
-		SourceName: "FBIF食品饮料创新", SourceType: 1, PublishStatus: foodTalksPublishStatusPublished,
+		SourceName: "FBIF食品饮料创新", SourceType: 1, PublishStatus: foodtalks.PublishStatusPublished,
 	})
 	markAutoPending(t, env, job.ID, publishExternalAutoKindBackfill)
 	env.pipeline.now = func() time.Time { return newCSTClock("2026-10-12 10:00").now }
@@ -387,9 +388,9 @@ func TestExternalAutoDistributionWaitsForUnreadableAccounts(t *testing.T) {
 	env := newPublishTestEnv(t)
 	robot := useFakeRobot(env)
 	job := createPublishedDistributionJob(t, env, "FBIF食品饮料创新")
-	seedLivePublishedNews(t, env, foodTalksNewsDetail{
+	seedLivePublishedNews(t, env, foodtalks.NewsDetail{
 		ID: testDistributionNewsID, Title: job.Title, CoverImg: job.CoverURL, Content: testDistributionLiveHTML,
-		Summary: job.Summary, SourceName: "FBIF食品饮料创新", PublishStatus: foodTalksPublishStatusPublished,
+		Summary: job.Summary, SourceName: "FBIF食品饮料创新", PublishStatus: foodtalks.PublishStatusPublished,
 	})
 	setTestExternalAccountsUnreadable(t)
 	if _, err := env.store.Update(job.ID, markExternalAutoDistributionPending); err != nil {

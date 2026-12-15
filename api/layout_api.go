@@ -149,8 +149,6 @@ func layoutWarning(code string) layoutWarningJSON {
 	panic("排版接口提醒不在 layoutWarningSpecs 表里：" + code)
 }
 
-// ---- 路由 ----
-
 type layoutRoute struct {
 	ID      string // OpenAPI 的 operationId，也是 registerLayoutAPIRoutes 找处理函数的键
 	Method  string
@@ -186,8 +184,6 @@ func registerLayoutAPIRoutes(mux *http.ServeMux, api *layoutAPI) {
 		mux.HandleFunc(route.Method+" "+route.Path, handler)
 	}
 }
-
-// ---- 装配 ----
 
 // layoutAPI 排版接口用到的东西。故意没有 publishPipeline、发布任务库：这条路建不了发布单（红线 33，TestLayoutNeverCreatesPublishJobs）。
 type layoutAPI struct {
@@ -253,8 +249,6 @@ func newLayoutAPI(deps layoutAPIDeps) *layoutAPI {
 		nodeSlot: make(chan struct{}, layoutNodeConcurrent),
 	}
 }
-
-// ---- 处理 ----
 
 func newLayoutRequestID() string {
 	raw := make([]byte, 9)
@@ -529,8 +523,6 @@ func layoutContextError(ctx context.Context, lerr *layoutError) *layoutError {
 	}
 	return layoutErr(layoutErrTimeout)
 }
-
-// ---- 请求解析 ----
 
 // layoutRequest 解析完的请求，处理链只认它。
 type layoutRequest struct {

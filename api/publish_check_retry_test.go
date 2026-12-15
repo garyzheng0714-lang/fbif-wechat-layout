@@ -5,6 +5,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 // 两次查重都会先读列表。列表有旧稿、详情暂时读不到，不能漏掉它或重新建稿。
@@ -14,7 +16,7 @@ func waitingForPublishCheck(t *testing.T) (*publishTestEnv, publishJob, *[]captu
 	enableAutoPublish(t, env)
 	connectSiteCatalog(env.pipeline)
 	scheduled := captureStageRetries(env)
-	env.ft.searchRecords = []foodTalksNewsListItem{{ID: 8042, Title: "旧标题", PublishStatus: 1}}
+	env.ft.searchRecords = []foodtalks.NewsListItem{{ID: 8042, Title: "旧标题", PublishStatus: 1}}
 	first, _, err := env.pipeline.submit(testPublishSourceURL)
 	if err != nil {
 		t.Fatal(err)
@@ -26,7 +28,7 @@ func waitingForPublishCheck(t *testing.T) (*publishTestEnv, publishJob, *[]captu
 	if c, u := env.ft.counts(); c != 1 || u != 0 || len(*scheduled) != 1 || (*scheduled)[0].delay != time.Minute || waiting.Stage != publishStagePublicizing || waiting.StageRetries != 1 || waiting.PublicizeIntentKey != "" || waiting.NotificationKind == publishNotificationPublicizeFailed {
 		t.Fatalf("首次失败应等 1 分钟，无公开操作或失败通知。stage=%s retries=%d scheduled=%d writes=%d/%d err=%s", waiting.Stage, waiting.StageRetries, len(*scheduled), c, u, waiting.Error)
 	}
-	env.ft.newsByID = map[int64]foodTalksNewsDetail{
+	env.ft.newsByID = map[int64]foodtalks.NewsDetail{
 		waiting.FoodTalksNewsID: {ID: waiting.FoodTalksNewsID, Title: waiting.Title, Content: waiting.ContentHTML, CoverImg: waiting.CoverURL, Author: waiting.Author, Summary: waiting.Summary},
 		8042:                    {ID: 8042, Title: "旧标题", PublishStatus: 1, Content: "<p>另外一篇</p>"},
 	}
@@ -83,7 +85,7 @@ func TestPublishCheckManualApprovalSurvivesIncompleteTitleSearch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.ft.searchRecords = []foodTalksNewsListItem{{Title: "查重结果缺失编号"}}
+	env.ft.searchRecords = []foodtalks.NewsListItem{{Title: "查重结果缺失编号"}}
 	approved, err := env.pipeline.reviewWithRiskVersion(t.Context(), job.ID, publishReviewApprove, "ou_editor", "")
 	if err != nil || len(*scheduled) != 1 {
 		t.Fatalf("人审后检索不完整应暂缓公开，err=%v scheduled=%d", err, len(*scheduled))
@@ -93,7 +95,7 @@ func TestPublishCheckManualApprovalSurvivesIncompleteTitleSearch(t *testing.T) {
 	if c, u := env.ft.counts(); c != 1 || u != 0 || len(*scheduled) != 2 {
 		t.Fatalf("尚未读回原草稿，应继续等待，writes=%d/%d scheduled=%d", c, u, len(*scheduled))
 	}
-	env.ft.newsByID = map[int64]foodTalksNewsDetail{
+	env.ft.newsByID = map[int64]foodtalks.NewsDetail{
 		approved.FoodTalksNewsID: {ID: approved.FoodTalksNewsID, Title: approved.Title, Content: approved.ContentHTML, CoverImg: approved.CoverURL, Author: approved.Author, Summary: approved.Summary},
 	}
 	env.ft.forbidPublish = false
@@ -131,7 +133,7 @@ func TestPublishCheckRecoveryRespectsChanges(t *testing.T) {
 			switch what {
 			case "已由后台发布":
 				draft.PublishStatus = 1
-				env.ft.searchRecords = append(env.ft.searchRecords, foodTalksNewsListItem{ID: draft.ID, Title: draft.Title, PublishStatus: 1})
+				env.ft.searchRecords = append(env.ft.searchRecords, foodtalks.NewsListItem{ID: draft.ID, Title: draft.Title, PublishStatus: 1})
 			case "手改正文":
 				draft.Content += "编辑的新内容"
 			case "下架":

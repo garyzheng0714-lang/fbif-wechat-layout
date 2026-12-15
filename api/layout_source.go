@@ -145,8 +145,6 @@ type layoutPrepared struct {
 	ImagesMirrored int
 }
 
-// ---- 解析请求 ----
-
 func parseLayoutRenderRequest(w http.ResponseWriter, r *http.Request) (layoutRequest, *layoutError) {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil {
@@ -378,8 +376,6 @@ func parseLayoutFormRequest(w http.ResponseWriter, r *http.Request) (layoutReque
 	return req, nil
 }
 
-// ---- 准备载体 ----
-
 func emptyLayoutNodeInput(kind layoutCarrierKind) layoutNodeInput {
 	return layoutNodeInput{Kind: kind, Blocks: []Block{}}
 }
@@ -549,8 +545,6 @@ func layoutDocxHasMedia(docx []byte) bool {
 	}
 	return false
 }
-
-// ---- 排版程序（Node）----
 
 // layoutRenderer 把载体交给排版程序排。单独成口子好在测试里换假的。
 type layoutRenderer interface {

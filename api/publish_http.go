@@ -658,7 +658,7 @@ func newPublishSyncJobSummary(job publishJob) publishSyncJobSummary {
 		actions = append(actions, "reconcile")
 	case job.Stage == publishStageAwaitingReview:
 		actions = append(actions, "review_in_feishu")
-	case job.Stage == publishStagePublished && publishUnpublishWindowOpen(job, now):
+	case publishUnpublishAvailable(job, now):
 		actions = append(actions, "unpublish")
 	case job.Stage == publishStageOffline && validPersistedPublishApproval(job):
 		actions = append(actions, "republish")

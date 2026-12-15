@@ -4,8 +4,6 @@ package main
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -90,10 +88,8 @@ func verifyStatusCallbackHit(t *testing.T, hit statusCallbackHit) statusCallback
 	if id == "" || ts == "" || sig == "" {
 		t.Fatalf("推送缺签名头：%v", hit.header)
 	}
-	mac := hmac.New(sha256.New, []byte(testPublishSyncServiceToken))
-	mac.Write([]byte(id + "." + ts + "." + string(hit.body)))
-	if want := "v1," + base64.StdEncoding.EncodeToString(mac.Sum(nil)); !hmac.Equal([]byte(sig), []byte(want)) {
-		t.Fatalf("签名对不上：got %s want %s", sig, want)
+	if !validTestWebhook([]byte(testPublishSyncServiceToken), hit.header, hit.body) {
+		t.Fatal("资讯订阅收到的推送未通过验签")
 	}
 	if strings.Contains(fmt.Sprint(hit.header), testPublishSyncServiceToken) {
 		t.Fatalf("共享密钥不能随推送发出去：%v", hit.header)
@@ -307,7 +303,7 @@ func TestStatusCallbackPushesEachStatusChangeSigned(t *testing.T) {
 // 还没发出去又变了：只推最新的一版。
 func TestStatusCallbackCoalescesUnsentVersions(t *testing.T) {
 	receiver := newStatusCallbackReceiver(t)
-	t.Setenv("PUBLISH_SYNC_SERVICE_TOKEN", testPublishSyncServiceToken)
+	t.Setenv(publishSyncServiceTokenEnv, testPublishSyncServiceToken)
 	env := newPublishTestEnv(t)
 	cb, _ := newTestStatusCallbacks(env.store)
 	job, _, err := env.pipeline.submit(testPublishSourceURL)
@@ -337,7 +333,7 @@ func TestStatusCallbackCoalescesUnsentVersions(t *testing.T) {
 // monitoring 给 warning；状态再变重新开始推。同一版每次重试请求体一字不差。
 func TestStatusCallbackBacksOffThenGivesUp(t *testing.T) {
 	receiver := newStatusCallbackReceiver(t)
-	t.Setenv("PUBLISH_SYNC_SERVICE_TOKEN", testPublishSyncServiceToken)
+	t.Setenv(publishSyncServiceTokenEnv, testPublishSyncServiceToken)
 	env := newPublishTestEnv(t)
 	cb, clock := newTestStatusCallbacks(env.store)
 	ctx := context.Background()
@@ -407,7 +403,7 @@ func TestStatusCallbackBacksOffThenGivesUp(t *testing.T) {
 // 对方回 Retry-After：比退避长就照它等。
 func TestStatusCallbackHonorsRetryAfter(t *testing.T) {
 	receiver := newStatusCallbackReceiver(t)
-	t.Setenv("PUBLISH_SYNC_SERVICE_TOKEN", testPublishSyncServiceToken)
+	t.Setenv(publishSyncServiceTokenEnv, testPublishSyncServiceToken)
 	env := newPublishTestEnv(t)
 	cb, clock := newTestStatusCallbacks(env.store)
 	job, _, err := env.pipeline.submit(testPublishSourceURL)
@@ -462,7 +458,7 @@ func TestStatusCallbackStopsOnGone(t *testing.T) {
 // 进程重启：没送达的那一版按盘上记录补推，送达过的不重推。
 func TestStatusCallbackResumesAfterRestart(t *testing.T) {
 	receiver := newStatusCallbackReceiver(t)
-	t.Setenv("PUBLISH_SYNC_SERVICE_TOKEN", testPublishSyncServiceToken)
+	t.Setenv(publishSyncServiceTokenEnv, testPublishSyncServiceToken)
 	env := newPublishTestEnv(t)
 	old, _ := newTestStatusCallbacks(env.store) // 旧进程：试了一次没推出去，就退出了
 	job, _, err := env.pipeline.submit(testPublishSourceURL)
@@ -529,7 +525,7 @@ func TestStatusCallbackOfficialSyncAcceptsField(t *testing.T) {
 // 生产里的发送 goroutine：任务库写盘就叫醒它，不用定时去扫。
 func TestStatusCallbackSenderWakesOnStoreWrite(t *testing.T) {
 	receiver := newStatusCallbackReceiver(t)
-	t.Setenv("PUBLISH_SYNC_SERVICE_TOKEN", testPublishSyncServiceToken)
+	t.Setenv(publishSyncServiceTokenEnv, testPublishSyncServiceToken)
 	env := newPublishTestEnv(t)
 	cb := newPublishStatusCallbacks(env.store)
 	cb.StartSending()

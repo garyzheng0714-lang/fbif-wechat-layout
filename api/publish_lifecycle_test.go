@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
@@ -69,8 +70,8 @@ func TestPublishLifecycleCanUnpublishAndRepublishTheSameNews(t *testing.T) {
 	if republished.PublishedAt == published.PublishedAt || republished.UnpublishWindowUntil == published.UnpublishWindowUntil {
 		t.Fatalf("republish should start a fresh window: before=%+v after=%+v", published, republished)
 	}
-	if len(env.ft.updateStatuses) != 3 || env.ft.updateStatuses[0] != foodTalksPublishStatusPublished ||
-		env.ft.updateStatuses[1] != foodTalksPublishStatusOffline || env.ft.updateStatuses[2] != foodTalksPublishStatusPublished {
+	if len(env.ft.updateStatuses) != 3 || env.ft.updateStatuses[0] != foodtalks.PublishStatusPublished ||
+		env.ft.updateStatuses[1] != foodtalks.PublishStatusOffline || env.ft.updateStatuses[2] != foodtalks.PublishStatusPublished {
 		t.Fatalf("same news id did not follow publish/offline/republish statuses: %v", env.ft.updateStatuses)
 	}
 	for _, id := range env.ft.updateIDs {
@@ -219,7 +220,7 @@ func TestPublishLifecyclePolicyHelpersAndReconciliation(t *testing.T) {
 		t.Fatalf("marked republish reconciliation=%+v err=%v", job, err)
 	}
 
-	t.Setenv("DEPLOYMENT_WRITES_PAUSED", "1")
+	t.Setenv(deploymentWritesPausedEnv, "1")
 	if _, err := env.pipeline.requestUnpublish(job.ID, "actor", ""); !errors.Is(err, errPublishWorkersPaused) {
 		t.Fatalf("paused unpublish err=%v", err)
 	}

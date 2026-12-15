@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/plaintext"
 )
 
@@ -108,13 +109,13 @@ func (p *publishPipeline) verifyRecoveryDraft(ctx context.Context, ft foodTalksA
 	if live.ID != job.FoodTalksNewsID || live.IsBanned != 0 {
 		return errors.New("FoodTalks 草稿编号不符或已下架，未自动发布")
 	}
-	if live.PublishStatus == foodTalksPublishStatusPublished {
+	if live.PublishStatus == foodtalks.PublishStatusPublished {
 		if _, err := p.ackManualCMSPublication(ctx, job.ID); err != nil {
 			return publishCheckUnavailable("核对后台已发布稿失败：%w", err)
 		}
 		return errPublishContentSuperseded
 	}
-	if live.PublishStatus != foodTalksPublishStatusDraft || live.Title != job.Title || live.CoverImg != job.CoverURL ||
+	if live.PublishStatus != foodtalks.PublishStatusDraft || live.Title != job.Title || live.CoverImg != job.CoverURL ||
 		live.Author != strings.TrimSpace(job.Author) || live.Summary != job.Summary ||
 		foodTalksManualContentChanged(live.Content, job.ContentHTML, job.DraftContentHash) {
 		return errors.New("FoodTalks 的草稿已变化，未自动覆盖，请人工核对")

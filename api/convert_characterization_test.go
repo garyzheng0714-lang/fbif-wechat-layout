@@ -24,6 +24,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 const convertCharacterizationPath = "testdata/convert-characterization.json"
@@ -350,11 +352,11 @@ func TestConvertCharacterization(t *testing.T) {
 	fetchURLs["wechat/unreachable"] = "https://mp.weixin.qq.com/s/unreachable"
 	fetchURLs["foodtalks/63296"] = "https://www.foodtalks.cn/news/63296"
 	fetchURLs["foodtalks/missing"] = "https://www.foodtalks.cn/news/1"
-	stubFoodTalksNews(t, func(_ context.Context, id int64) (foodTalksNewsDetail, error) {
+	stubFoodTalksNews(t, func(_ context.Context, id int64) (foodtalks.NewsDetail, error) {
 		if id == 63296 {
 			return loadFoodTalksMpSample(t, "63296"), nil
 		}
-		return foodTalksNewsDetail{}, errors.New("not found")
+		return foodtalks.NewsDetail{}, errors.New("not found")
 	})
 	prevClient, prevJina := articleFetchHTTPClient, jinaReaderHTTPClient
 	articleFetchHTTPClient = &http.Client{Transport: server}

@@ -13,6 +13,8 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 func init() {
@@ -64,9 +66,9 @@ func TestExternalImagesShrunkBeforePush(t *testing.T) {
 		return stored, nil
 	}
 	job := createPublishedDistributionJobWithKey(t, env, "site:big-gif", "FBIF食品饮料创新")
-	seedLivePublishedNews(t, env, foodTalksNewsDetail{
+	seedLivePublishedNews(t, env, foodtalks.NewsDetail{
 		ID: testDistributionNewsID, Title: job.Title, CoverImg: job.CoverURL, Content: testImagesHTML(),
-		Summary: job.Summary, SourceName: "FBIF食品饮料创新", PublishStatus: foodTalksPublishStatusPublished,
+		Summary: job.Summary, SourceName: "FBIF食品饮料创新", PublishStatus: foodtalks.PublishStatusPublished,
 	})
 	if _, err := env.pipeline.requestExternalDistribution(job.ID, "ou_reviewer_1", publishExternalDistributionCardVersion(job)); err != nil {
 		t.Fatal(err)
@@ -110,9 +112,9 @@ func TestExternalImagesKeepOriginalWhenShrinkFails(t *testing.T) {
 	stubDistributionImageSize(t, map[string][2]int{})
 	env := newPublishTestEnv(t)
 	job := createPublishedDistributionJobWithKey(t, env, "site:big-gif-fail", "FBIF食品饮料创新")
-	seedLivePublishedNews(t, env, foodTalksNewsDetail{
+	seedLivePublishedNews(t, env, foodtalks.NewsDetail{
 		ID: testDistributionNewsID, Title: job.Title, CoverImg: job.CoverURL, Content: testImagesHTML(),
-		Summary: job.Summary, SourceName: "FBIF食品饮料创新", PublishStatus: foodTalksPublishStatusPublished,
+		Summary: job.Summary, SourceName: "FBIF食品饮料创新", PublishStatus: foodtalks.PublishStatusPublished,
 	})
 	snapshot, err := env.pipeline.publishedNewsSnapshotForDistribution(context.Background(), job)
 	if err != nil {

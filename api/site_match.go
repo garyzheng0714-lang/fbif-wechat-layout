@@ -17,6 +17,7 @@ import (
 
 	"fbif-wechat-layout/api/internal/beijing"
 	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/plaintext"
 )
 
@@ -95,7 +96,7 @@ func flashCandidate(j flashJob) siteCandidate {
 	q.addSource(j.SourceURL)
 	if j.Draft != nil {
 		q.title = j.Draft.Title
-		q.body = siteBody(foodTalksFlashHTML(j.Draft.Body))
+		q.body = siteBody(foodtalks.FlashHTML(j.Draft.Body))
 		q.addSource(j.Draft.Source.URL)
 	}
 	if j.Source != nil {
@@ -387,9 +388,9 @@ func (c *siteCatalog) detail(ctx context.Context, client siteReader, row siteCan
 func (c *foodTalksClient) liveRows(ctx context.Context, title string, now time.Time) ([]siteCandidate, error) {
 	var out []siteCandidate
 	for _, flash := range []bool{false, true} {
-		path := foodTalksNewsPath + "/page"
+		path := foodtalks.NewsPath + "/page"
 		if flash {
-			path = foodTalksFlashPagePath
+			path = foodtalks.FlashPagePath
 		}
 		for _, filter := range []string{title, ""} {
 			seen := make(map[int64]bool)
@@ -398,13 +399,13 @@ func (c *foodTalksClient) liveRows(ctx context.Context, title string, now time.T
 				if filter != "" {
 					params.Set("title", filter)
 				}
-				data, err := c.adminCall(ctx, "查重", http.MethodGet, path+"?"+params.Encode(), nil)
+				data, err := c.AdminCall(ctx, "查重", http.MethodGet, path+"?"+params.Encode(), nil)
 				if err != nil {
 					return nil, err
 				}
 				var result struct {
-					Records []foodTalksFlash `json:"records"`
-					Total   int              `json:"total"`
+					Records []foodtalks.Flash `json:"records"`
+					Total   int               `json:"total"`
 				}
 				if err = json.Unmarshal(data, &result); err != nil || result.Records == nil {
 					return nil, errors.New("FoodTalks 查重列表不完整")
@@ -419,7 +420,7 @@ func (c *foodTalksClient) liveRows(ctx context.Context, title string, now time.T
 						older = true
 						continue
 					}
-					if !item.live() {
+					if !item.Live() {
 						continue
 					}
 					q := siteCandidate{siteRef: siteRef{flash, item.ID}, title: item.Title, body: siteBody(item.Content)}
@@ -452,7 +453,7 @@ func (c *foodTalksClient) readLive(ctx context.Context, ref siteRef) (siteCandid
 		}
 		q.title, q.body = f.Title, siteBody(f.Content)
 		q.addSource(f.SourceURL)
-		return q, f.live(), nil
+		return q, f.Live(), nil
 	}
 	n, err := c.GetNews(ctx, ref.ID)
 	if err != nil {
@@ -465,5 +466,5 @@ func (c *foodTalksClient) readLive(ctx context.Context, ref siteRef) (siteCandid
 	if match := originalLinkPattern.FindStringSubmatch(n.Content); match != nil {
 		q.addSource(html.UnescapeString(match[1]))
 	}
-	return q, n.PublishStatus == foodTalksPublishStatusPublished && n.IsBanned == 0, nil
+	return q, n.PublishStatus == foodtalks.PublishStatusPublished && n.IsBanned == 0, nil
 }

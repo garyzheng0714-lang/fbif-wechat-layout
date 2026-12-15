@@ -3,14 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
-)
 
-// ---- 目录注入 ----
+	"fbif-wechat-layout/api/internal/foodtalks"
+)
 
 // siteTocLongPara 长正文段：目录触发有 3000 字门槛（排版规范），fixture 每段 ~800 字，
 // 5 段起总字数即过线，字数条件不干扰标题数条件的断言。
@@ -138,7 +137,7 @@ func TestBuildSiteNewsTocIncludesSecondaryForMote(t *testing.T) {
 		t.Helper()
 		p := &publishPipeline{now: time.Now, foodTalks: func() (foodTalksAPI, error) { return &newsTagStub{}, nil }}
 		job := publishJob{Title: "小罐茶", Author: author, SourceName: "FBIF食品饮料创新", BlocksJSON: `[]`, ContentHTML: content, CreatedAt: "2026-09-29T00:00:00Z"}
-		news, err := p.buildSiteNews(context.Background(), job, foodTalksPublishStatusDraft)
+		news, err := p.buildSiteNews(context.Background(), job, foodtalks.PublishStatusDraft)
 		if err != nil {
 			t.Fatalf("buildSiteNews: %v", err)
 		}
@@ -185,8 +184,6 @@ func TestPublishSiteTocUnescapesTitle(t *testing.T) {
 	}
 }
 
-// ---- Mote / 系列识别 ----
-
 func TestPublishSiteIsMoteArticle(t *testing.T) {
 	if !publishSiteIsMoteArticle(publishJob{Author: "Mote 莫特"}) {
 		t.Fatalf("任务作者 Mote 莫特 应判 Mote 文章")
@@ -219,40 +216,8 @@ func TestPublishSiteSeriesNames(t *testing.T) {
 	}
 }
 
-// ---- 新闻标签解析 ----
-
-type newsTagStub struct {
-	byKeyword map[string][]foodTalksTag
-	created   []string
-}
-
-func (s *newsTagStub) CreateNews(context.Context, foodTalksNews) (int64, error) { return 0, nil }
-func (s *newsTagStub) UpdateNews(context.Context, foodTalksNews) error          { return nil }
-func (s *newsTagStub) ListTagsByType(_ context.Context, tagTypeID int64, keywords string) ([]foodTalksTag, error) {
-	if tagTypeID != foodTalksTagTypeNews {
-		return nil, nil
-	}
-	return s.byKeyword[keywords], nil
-}
-func (s *newsTagStub) CreateTagByName(_ context.Context, _ int64, name string) (int64, error) {
-	s.created = append(s.created, name)
-	return 999, nil
-}
-
-func (s *newsTagStub) SearchNewsByTitle(context.Context, string) ([]foodTalksNewsListItem, error) {
-	return nil, nil
-}
-
-func (s *newsTagStub) SearchCompanies(context.Context, string) ([]foodTalksCompany, error) {
-	return nil, nil
-}
-
-func (s *newsTagStub) GetNews(context.Context, int64) (foodTalksNewsDetail, error) {
-	return foodTalksNewsDetail{}, errors.New("测试桩未提供资讯详情")
-}
-
 func TestSiteNewsTagsForMoteArticle(t *testing.T) {
-	stub := &newsTagStub{byKeyword: map[string][]foodTalksTag{
+	stub := &newsTagStub{byKeyword: map[string][]foodtalks.Tag{
 		"Mote莫特": {{ID: 99913, Name: "Mote莫特", TagTypeID: 6}},
 		"茶叶系列":   {{ID: 114000, Name: "茶叶系列", TagTypeID: 6}},
 	}}
@@ -269,7 +234,7 @@ func TestSiteNewsTagsForMoteArticle(t *testing.T) {
 		t.Fatalf("新闻标签只解析不创建，实际创建了 %v", stub.created)
 	}
 	// 库里没有对应标签 → 跳过且不创建
-	stub2 := &newsTagStub{byKeyword: map[string][]foodTalksTag{}}
+	stub2 := &newsTagStub{byKeyword: map[string][]foodtalks.Tag{}}
 	p2 := &publishPipeline{now: time.Now, foodTalks: func() (foodTalksAPI, error) { return stub2, nil }}
 	if tags := p2.siteNewsTagsFor(context.Background(), job); len(tags) != 0 {
 		t.Fatalf("标签库缺失时应跳过：%+v", tags)
@@ -286,7 +251,7 @@ func TestSiteNewsTagsForMoteArticle(t *testing.T) {
 
 func TestBuildSiteNewsLinksSeriesDeclarations(t *testing.T) {
 	t.Setenv("FOODTALKS_CATEGORY_IDS", "")
-	t.Setenv("FOODTALKS_FRONT_URL", "https://www.foodtalks.cn")
+	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
 	tests := []struct {
 		name        string
 		series      string
@@ -299,7 +264,7 @@ func TestBuildSiteNewsLinksSeriesDeclarations(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			stub := &newsTagStub{byKeyword: map[string][]foodTalksTag{
+			stub := &newsTagStub{byKeyword: map[string][]foodtalks.Tag{
 				"Mote莫特":  {{ID: 99913, Name: "Mote莫特", TagTypeID: 6}},
 				tc.series: {{ID: tc.tagID, Name: tc.series, TagTypeID: 6}},
 			}}
@@ -312,7 +277,7 @@ func TestBuildSiteNewsLinksSeriesDeclarations(t *testing.T) {
 				ContentHTML: `<p>作者：Mote莫特</p><figure><img><figcaption><p>` + tc.series + `封面</p></figcaption></figure><p>` + tc.declaration + `</p><p>后文提到` + tc.series + `，再提` + tc.series + `。</p>`,
 				CreatedAt:   "2026-09-03T00:00:00Z",
 			}
-			news, err := p.buildSiteNews(context.Background(), job, foodTalksPublishStatusDraft)
+			news, err := p.buildSiteNews(context.Background(), job, foodtalks.PublishStatusDraft)
 			if err != nil {
 				t.Fatalf("buildSiteNews: %v", err)
 			}
@@ -328,7 +293,7 @@ func TestBuildSiteNewsLinksSeriesDeclarations(t *testing.T) {
 		})
 	}
 
-	stub := &newsTagStub{byKeyword: map[string][]foodTalksTag{
+	stub := &newsTagStub{byKeyword: map[string][]foodtalks.Tag{
 		"Mote莫特": {{ID: 99913, Name: "Mote莫特", TagTypeID: 6}},
 		"茶叶系列":   {{ID: 114000, Name: "茶叶系列", TagTypeID: 6}},
 	}}
@@ -341,7 +306,7 @@ func TestBuildSiteNewsLinksSeriesDeclarations(t *testing.T) {
 		ContentHTML: `<p>正文已经开始</p><p>这是我茶叶系列第33篇。</p>`,
 		CreatedAt:   "2026-09-03T00:00:00Z",
 	}
-	news, err := p.buildSiteNews(context.Background(), late, foodTalksPublishStatusDraft)
+	news, err := p.buildSiteNews(context.Background(), late, foodtalks.PublishStatusDraft)
 	if err != nil {
 		t.Fatalf("buildSiteNews late declaration: %v", err)
 	}
@@ -360,7 +325,7 @@ func TestBuildSiteNewsLinksSeriesDeclarations(t *testing.T) {
 		ContentHTML: `<p>作者：Mote莫特</p><figure><img></figure><p style="text-align: justify;">这是我<a href="` + albumHref + `" target="_blank" rel="noopener">茶叶系列</a>的第37篇。</p><p>后文<a href="` + albumHref + `" target="_blank" rel="noopener">全球茶叶品牌</a></p>`,
 		CreatedAt:   "2026-09-29T00:00:00Z",
 	}
-	news, err = p.buildSiteNews(context.Background(), linked, foodTalksPublishStatusDraft)
+	news, err = p.buildSiteNews(context.Background(), linked, foodtalks.PublishStatusDraft)
 	if err != nil {
 		t.Fatalf("buildSiteNews linked declaration: %v", err)
 	}
@@ -376,7 +341,7 @@ func TestBuildSiteNewsLinksSeriesDeclarations(t *testing.T) {
 	// 正文句子里的合集链仍不动。
 	closing := linked
 	closing.ContentHTML = linked.ContentHTML + `<p style="text-align: justify;">这是我<a href="` + albumHref + `" target="_blank" rel="noopener">茶叶系列</a>的第37篇。</p>`
-	news, err = p.buildSiteNews(context.Background(), closing, foodTalksPublishStatusDraft)
+	news, err = p.buildSiteNews(context.Background(), closing, foodtalks.PublishStatusDraft)
 	if err != nil {
 		t.Fatalf("buildSiteNews closing declaration: %v", err)
 	}
@@ -389,7 +354,7 @@ func TestBuildSiteNewsLinksSeriesDeclarations(t *testing.T) {
 }
 
 func TestSiteNewsTagsResolvesAITagsForAllArticles(t *testing.T) {
-	stub := &newsTagStub{byKeyword: map[string][]foodTalksTag{
+	stub := &newsTagStub{byKeyword: map[string][]foodtalks.Tag{
 		"瑞幸咖啡":   {{ID: 111, Name: "瑞幸咖啡", TagTypeID: 6}},
 		"新茶饮":    {{ID: 112, Name: "新茶饮", TagTypeID: 6}},
 		"Mote莫特": {{ID: 99913, Name: "Mote莫特", TagTypeID: 6}},
@@ -425,7 +390,7 @@ func TestSiteNewsTagsResolvesAITagsForAllArticles(t *testing.T) {
 }
 
 func TestSiteNewsTagsBlocksColumnAndEventTags(t *testing.T) {
-	stub := &newsTagStub{byKeyword: map[string][]foodTalksTag{
+	stub := &newsTagStub{byKeyword: map[string][]foodtalks.Tag{
 		"瑞幸咖啡":         {{ID: 111, Name: "瑞幸咖啡", TagTypeID: 6}},
 		"创新周报":         {{ID: 200, Name: "创新周报", TagTypeID: 6}},
 		"FBIF2026会后报告": {{ID: 201, Name: "FBIF2026会后报告", TagTypeID: 6}},
@@ -575,7 +540,7 @@ func TestBuildSiteNewsCategoryBySourceType(t *testing.T) {
 	orig := base
 	orig.SourceName = "FBIF食品饮料创新"
 	orig.SourceDeclaredOriginal = true
-	news, err := p.buildSiteNews(context.Background(), orig, foodTalksPublishStatusDraft)
+	news, err := p.buildSiteNews(context.Background(), orig, foodtalks.PublishStatusDraft)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -585,7 +550,7 @@ func TestBuildSiteNewsCategoryBySourceType(t *testing.T) {
 	// 转载 → 食品新闻(53)（2026-08-14 用户裁定：独家专栏是原创专属；7 月转载 108/120 挂食品新闻）
 	repost := base
 	repost.SourceName = "PackHorizon"
-	news, err = p.buildSiteNews(context.Background(), repost, foodTalksPublishStatusDraft)
+	news, err = p.buildSiteNews(context.Background(), repost, foodtalks.PublishStatusDraft)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -593,8 +558,6 @@ func TestBuildSiteNewsCategoryBySourceType(t *testing.T) {
 		t.Fatalf("转载主分类应为食品新闻(53)，实际 primary=%d cats=%v", news.PrimaryCategoryID, news.CategoryIDs)
 	}
 }
-
-// ---- buildSiteNews 集成 ----
 
 func TestBuildSiteNewsInjectsTocForOriginalLongArticle(t *testing.T) {
 	t.Setenv("FOODTALKS_CATEGORY_IDS", "")
@@ -605,7 +568,7 @@ func TestBuildSiteNewsInjectsTocForOriginalLongArticle(t *testing.T) {
 		ContentHTML: siteTocTestContent(6),
 		CreatedAt:   "2026-08-14T00:00:00Z",
 	}
-	news, err := p.buildSiteNews(context.Background(), job, foodTalksPublishStatusDraft)
+	news, err := p.buildSiteNews(context.Background(), job, foodtalks.PublishStatusDraft)
 	if err != nil {
 		t.Fatalf("buildSiteNews: %v", err)
 	}
@@ -615,7 +578,7 @@ func TestBuildSiteNewsInjectsTocForOriginalLongArticle(t *testing.T) {
 	// 转载同样生成目录（2026-08-17 用户裁定：所有文章一视同仁，历史没加多为人工漏掉）
 	repost := job
 	repost.SourceName = "外部公众号"
-	news, err = p.buildSiteNews(context.Background(), repost, foodTalksPublishStatusDraft)
+	news, err = p.buildSiteNews(context.Background(), repost, foodtalks.PublishStatusDraft)
 	if err != nil {
 		t.Fatalf("buildSiteNews: %v", err)
 	}
@@ -625,7 +588,7 @@ func TestBuildSiteNewsInjectsTocForOriginalLongArticle(t *testing.T) {
 	// 标题少（<5）不生成
 	short := job
 	short.ContentHTML = siteTocTestContent(4)
-	news, _ = p.buildSiteNews(context.Background(), short, foodTalksPublishStatusDraft)
+	news, _ = p.buildSiteNews(context.Background(), short, foodtalks.PublishStatusDraft)
 	if news.TOC != "" {
 		t.Fatalf("h2 不足不得生成目录：toc=%q", news.TOC)
 	}
@@ -635,7 +598,7 @@ func TestBuildSiteNewsInjectsTocForOriginalLongArticle(t *testing.T) {
 // 段首声明（任意系列名、带不带「我/的」、引号、后面接别的话）都加链；正文中途提到的不加链；
 // 标签库没有同名标签不加链；已链到同一标签的不动。
 func TestPublishSiteLinkSeriesTagsRealForms(t *testing.T) {
-	t.Setenv("FOODTALKS_FRONT_URL", "https://www.foodtalks.cn")
+	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
 	ids := map[string]int64{"茶叶系列": 114000, "豆腐系列": 114002, "北海道伴手礼系列": 114003, "男人味系列": 114013}
 	resolve := func(name string, _ bool) int64 { return ids[name] }
 	link := func(name string) string {
@@ -677,7 +640,7 @@ func TestPublishSiteLinkSeriesTagsRealForms(t *testing.T) {
 // TestPublishSiteLinkSeriesAlbums 63149 正文中途的「茶叶系列」链到公众号合集：网站有同名标签就换成
 // 标签页；「伴手礼系列」没有同名标签、「全球茶叶品牌」不是系列名，都保留合集链。
 func TestPublishSiteLinkSeriesAlbums(t *testing.T) {
-	t.Setenv("FOODTALKS_FRONT_URL", "https://www.foodtalks.cn")
+	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
 	resolve := func(name string, _ bool) int64 { return map[string]int64{"茶叶系列": 114000}[name] }
 	album := `https://mp.weixin.qq.com/mp/appmsgalbum?__biz=MzA3ODEzMjg5Mg==&amp;action=getalbum&amp;album_id=4500314305401487362#wechat_redirect`
 	in := `<p>我写<a href="` + album + `" target="_blank" rel="noopener">茶叶系列</a>时，也写过<a href="` + album + `">伴手礼系列</a>和<a href="` + album + `">全球茶叶品牌</a>。</p>`
@@ -691,7 +654,7 @@ func TestPublishSiteLinkSeriesAlbums(t *testing.T) {
 // （61483 文中「北海道伴手礼系列」实挂「日本伴手礼系列」）；以系列名结尾的唯一标签（63149「伴手礼系列」）；
 // Mote 文段首声明的新系列按声明名新建。正文提到/合集锚文字不新建，查询出错不新建。
 func TestSiteSeriesTags(t *testing.T) {
-	stub := &newsTagStub{byKeyword: map[string][]foodTalksTag{
+	stub := &newsTagStub{byKeyword: map[string][]foodtalks.Tag{
 		"茶叶系列":  {{ID: 114000, Name: "茶叶系列", TagTypeID: 6}},
 		"伴手礼系列": {{ID: 114091, Name: "日本伴手礼系列", TagTypeID: 6}},
 	}}
@@ -704,12 +667,12 @@ func TestSiteSeriesTags(t *testing.T) {
 	if got := s.id("伴手礼系列", false); got != 114091 {
 		t.Errorf("以系列名结尾的唯一标签：got %d", got)
 	}
-	own := []foodTalksNewsTag{{TagID: 24035, TagName: "薯条"}, {TagID: 99913, TagName: "Mote莫特"}, {TagID: 114091, TagName: "日本伴手礼系列"}}
+	own := []foodtalks.NewsTag{{TagID: 24035, TagName: "薯条"}, {TagID: 99913, TagName: "Mote莫特"}, {TagID: 114091, TagName: "日本伴手礼系列"}}
 	if got := newSiteSeriesTags(ctx, stub, own, false).id("北海道伴手礼系列", true); got != 114091 {
 		t.Errorf("本文已挂的系列标签：got %d", got)
 	}
 	// 63149：本文挂着「茶叶系列」，合集链接「伴手礼系列」不得套用本文标签
-	teaOwn := []foodTalksNewsTag{{TagID: 99913, TagName: "Mote莫特"}, {TagID: 114000, TagName: "茶叶系列"}}
+	teaOwn := []foodtalks.NewsTag{{TagID: 99913, TagName: "Mote莫特"}, {TagID: 114000, TagName: "茶叶系列"}}
 	if got := newSiteSeriesTags(ctx, stub, teaOwn, false).id("伴手礼系列", false); got != 114091 {
 		t.Errorf("合集链接按以系列名结尾的唯一标签找，不套本文标签：got %d", got)
 	}
@@ -735,7 +698,7 @@ func TestSiteSeriesTags(t *testing.T) {
 	}
 
 	merged := publishSiteMergeSeriesTags(
-		[]foodTalksNewsTag{{TagID: 99913, TagName: publishSiteMoteTagName}, {TagID: 1, TagName: "AI词1"}, {TagID: 2, TagName: "AI词2"}},
+		[]foodtalks.NewsTag{{TagID: 99913, TagName: publishSiteMoteTagName}, {TagID: 1, TagName: "AI词1"}, {TagID: 2, TagName: "AI词2"}},
 		mote.used)
 	if len(merged) != 3 || merged[0].TagID != 99913 || merged[1].TagID != 999 || merged[2].TagID != 1 {
 		t.Errorf("系列标签紧跟 Mote、总数 3、AI 词让位：%+v", merged)
@@ -746,16 +709,16 @@ func TestSiteSeriesTags(t *testing.T) {
 // 链上并挂到文章标签；非 Mote 文同样的声明不建。
 func TestBuildSiteNewsCreatesNewSeriesTag(t *testing.T) {
 	t.Setenv("FOODTALKS_CATEGORY_IDS", "")
-	t.Setenv("FOODTALKS_FRONT_URL", "https://www.foodtalks.cn")
+	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
 	job := publishJob{
 		Title: "新系列第一篇", Author: "Mote莫特", SourceName: "FBIF食品饮料创新",
 		BlocksJSON:  `[{"k":"txt","text":"作者：Mote莫特"},{"k":"txt","text":"这是我咖啡系列的第1篇。"}]`,
 		ContentHTML: `<p>作者：Mote莫特</p><p>这是我咖啡系列的第1篇。</p>`,
 		CreatedAt:   "2026-10-08T00:00:00Z",
 	}
-	stub := &newsTagStub{byKeyword: map[string][]foodTalksTag{"Mote莫特": {{ID: 99913, Name: "Mote莫特", TagTypeID: 6}}}}
+	stub := &newsTagStub{byKeyword: map[string][]foodtalks.Tag{"Mote莫特": {{ID: 99913, Name: "Mote莫特", TagTypeID: 6}}}}
 	p := &publishPipeline{now: time.Now, foodTalks: func() (foodTalksAPI, error) { return stub, nil }}
-	news, err := p.buildSiteNews(context.Background(), job, foodTalksPublishStatusDraft)
+	news, err := p.buildSiteNews(context.Background(), job, foodtalks.PublishStatusDraft)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -773,9 +736,9 @@ func TestBuildSiteNewsCreatesNewSeriesTag(t *testing.T) {
 	other.Author = "张三"
 	other.BlocksJSON = `[{"k":"txt","text":"这是我咖啡系列的第1篇。"}]`
 	other.ContentHTML = `<p>这是我咖啡系列的第1篇。</p>`
-	stub2 := &newsTagStub{byKeyword: map[string][]foodTalksTag{}}
+	stub2 := &newsTagStub{byKeyword: map[string][]foodtalks.Tag{}}
 	p2 := &publishPipeline{now: time.Now, foodTalks: func() (foodTalksAPI, error) { return stub2, nil }}
-	if _, err := p2.buildSiteNews(context.Background(), other, foodTalksPublishStatusDraft); err != nil {
+	if _, err := p2.buildSiteNews(context.Background(), other, foodtalks.PublishStatusDraft); err != nil {
 		t.Fatal(err)
 	}
 	if countString(stub2.created, "咖啡系列") != 0 {

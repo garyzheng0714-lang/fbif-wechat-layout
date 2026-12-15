@@ -2,65 +2,11 @@ package main
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
-)
 
-func (s *fakeFlashSite) liveRows(ctx context.Context, _ string, _ time.Time) ([]siteCandidate, error) {
-	fs, err := s.SearchFlashes(ctx, "", 0)
-	if err != nil {
-		return nil, err
-	}
-	var out []siteCandidate
-	for _, f := range fs {
-		if f.live() {
-			q := siteCandidate{siteRef: siteRef{true, f.ID}, title: f.Title, body: siteBody(f.Content)}
-			q.addSource(f.SourceURL)
-			out = append(out, q)
-		}
-	}
-	for _, n := range s.news {
-		if n.PublishStatus == 1 && n.IsBanned == 0 {
-			out = append(out, siteCandidate{siteRef: siteRef{ID: n.ID}, title: n.Title})
-		}
-	}
-	return out, nil
-}
-func (s *fakeFlashSite) readLive(_ context.Context, ref siteRef) (siteCandidate, bool, error) {
-	return siteCandidate{siteRef: ref}, true, nil
-}
-func (s *fakeContribSite) liveRows(context.Context, string, time.Time) ([]siteCandidate, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out []siteCandidate
-	for _, n := range s.news {
-		if n.PublishStatus == 1 {
-			out = append(out, siteCandidate{siteRef: siteRef{ID: n.ID}, title: n.Title, body: siteBody(n.Content)})
-		}
-	}
-	for _, f := range s.flashes {
-		if f.live() {
-			out = append(out, siteCandidate{siteRef: siteRef{Flash: true, ID: f.ID}, title: f.Title, body: siteBody(f.Content)})
-		}
-	}
-	return out, nil
-}
-func (s *fakeContribSite) readLive(_ context.Context, ref siteRef) (siteCandidate, bool, error) {
-	return siteCandidate{siteRef: ref}, true, nil
-}
-func (s *newsTagStub) liveRows(context.Context, string, time.Time) ([]siteCandidate, error) {
-	return nil, nil
-}
-func (s *newsTagStub) readLive(context.Context, siteRef) (siteCandidate, bool, error) {
-	return siteCandidate{}, false, errors.New("不应查详情")
-}
-func (s directFoodTalksStub) liveRows(context.Context, string, time.Time) ([]siteCandidate, error) {
-	return nil, nil
-}
-func (s directFoodTalksStub) readLive(context.Context, siteRef) (siteCandidate, bool, error) {
-	return siteCandidate{}, false, errors.New("不应查详情")
-}
+	"fbif-wechat-layout/api/internal/foodtalks"
+)
 
 func TestCrossLineSiteEvidence(t *testing.T) {
 	a := newsCandidate(publishJob{Title: "甲公司融资", ContentHTML: "<p>投资计划在明年启动。</p>", SourceURL: "https://mp.weixin.qq.com/s/one?from=a", FoodTalksNewsID: 1})
@@ -95,7 +41,8 @@ func TestCrossLineSiteEvidence(t *testing.T) {
 }
 
 func TestSiteMatcherExcludesOfflineAndSelf(t *testing.T) {
-	s := &fakeFlashSite{flashes: []foodTalksFlash{{ID: 1, Title: "甲", PublishStatus: 1, IsBanned: 1}, {ID: 2, Title: "甲"}}, news: []foodTalksNewsListItem{{ID: 5, Title: "甲", PublishStatus: 1}}}
+	s := &fakeFlashSite{news: []foodtalks.NewsListItem{{ID: 5, Title: "甲", PublishStatus: 1}}}
+	s.flashes = []foodtalks.Flash{{ID: 1, Title: "甲", PublishStatus: 1, IsBanned: 1}, {ID: 2, Title: "甲"}}
 	q := siteCandidate{siteRef: siteRef{ID: 5}, title: "甲"}
 	c := &siteCatalog{}
 	if m, err := c.lookup(context.Background(), foodTalksSiteTest, s, q, time.Now()); err != nil || m.found() {

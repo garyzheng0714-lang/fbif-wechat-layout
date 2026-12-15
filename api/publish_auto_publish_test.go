@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
@@ -47,7 +48,7 @@ func TestAutoPublishPublishesWithoutHumanApprove(t *testing.T) {
 		t.Fatalf("应留下系统自动发布授权：reviewed_by=%q action=%q", got.ReviewedBy, got.ReviewAction)
 	}
 	_, updateN := env.ft.counts()
-	if updateN == 0 || env.ft.updateStatuses[len(env.ft.updateStatuses)-1] != foodTalksPublishStatusPublished {
+	if updateN == 0 || env.ft.updateStatuses[len(env.ft.updateStatuses)-1] != foodtalks.PublishStatusPublished {
 		t.Fatalf("应把 publishStatus=1 写进 FoodTalks，statuses=%v", env.ft.updateStatuses)
 	}
 	card := buildReviewDoneCard(got)
@@ -97,8 +98,8 @@ func TestAutoPublishSkipsDuplicateTitle(t *testing.T) {
 	env := newPublishTestEnv(t)
 	enableAutoPublish(t, env)
 	env.ft.mu.Lock()
-	env.ft.searchRecords = []foodTalksNewsListItem{{
-		ID: 88001, Title: "测试标题", PublishStatus: foodTalksPublishStatusPublished, SourceName: "手工后台",
+	env.ft.searchRecords = []foodtalks.NewsListItem{{
+		ID: 88001, Title: "测试标题", PublishStatus: foodtalks.PublishStatusPublished, SourceName: "手工后台",
 	}}
 	env.ft.mu.Unlock()
 

@@ -164,7 +164,7 @@ func TestPublishPreviewRedirectsToOfficial(t *testing.T) {
 	t.Cleanup(ft.Close)
 	t.Setenv("FOODTALKS_BASE_URL", ft.URL)
 	t.Setenv("FOODTALKS_TOKEN", "svc-token")
-	t.Setenv("FOODTALKS_FRONT_URL", "https://test.foodtalks.cn")
+	t.Setenv(siteFrontURLEnv, "https://test.foodtalks.cn")
 
 	rec := getPreview(mux, "/preview/publish/"+itoa64(job.ID)+"?t="+publishPreviewSig(job.ID))
 	if rec.Code != http.StatusFound {

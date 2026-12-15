@@ -2,7 +2,7 @@
 
 2026-11-28 用户在 FoodTalks-资讯订阅的会话里拍板，规矩来自 11-23 网站自动化会议的纪要。放在排版工具做：文章在公众号里排第几条、封面、发到 FoodTalks 后的文章编号都在这里，FoodTalks 程序账号的凭证也是这里在用。
 
-代码：`api/publish_home_banner.go`（什么时候建、建哪张、下哪张），`api/foodtalks_banner.go`（FoodTalks 轮播图接口）。测试：`api/publish_home_banner_test.go`，测试环境真跑一遍是 `api/publish_home_banner_live_test.go`（平时跳过）。
+代码：`api/publish_home_banner.go`（什么时候建、建哪张、下哪张），`api/internal/foodtalks/banner.go`（FoodTalks 轮播图接口）。测试：`api/publish_home_banner_test.go`，测试环境真跑一遍是 `api/publish_home_banner_live_test.go`（平时跳过）。
 
 ## 规矩
 

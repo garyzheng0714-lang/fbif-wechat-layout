@@ -79,7 +79,7 @@ func externalUpdatesBlocked(job publishJob) error {
 	switch {
 	case job.Stage != publishStagePublished:
 		return fmt.Errorf("只有已在 FoodTalks 发布的文章才能更新第三方平台，当前阶段为 %s", job.Stage)
-	case publishSourceResyncBlocksOtherActions(job):
+	case publishedEditConflict(job) != nil:
 		return errors.New("FoodTalks 正在更新，或上次结果待核对")
 	case externalUpdatesInFlight(job):
 		return errors.New("有平台还在更新，等它更新完")

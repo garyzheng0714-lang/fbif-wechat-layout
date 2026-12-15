@@ -24,6 +24,7 @@ import (
 
 	"fbif-wechat-layout/api/internal/feishu"
 	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/plaintext"
 )
 
@@ -145,8 +146,8 @@ func externalDistributionEligibility(job publishJob) error {
 	if job.Stage != publishStagePublished {
 		return fmt.Errorf("只有已在 FoodTalks 发布的文章才能同步外部平台，当前阶段为 %s", job.Stage)
 	}
-	if publishSourceResyncBlocksOtherActions(job) {
-		return errors.New("文章正在重新同步到 FoodTalks，或更新结果待核对，暂时不能外发")
+	if err := publishedEditConflict(job); err != nil {
+		return fmt.Errorf("%w，暂时不能外发", err)
 	}
 	if !externalDistributionApprovalOK(job) {
 		return errors.New("文章缺少与当前内容版本匹配的审核通过记录，不能同步外部平台")
@@ -219,7 +220,7 @@ func (p *publishPipeline) publishedNewsSnapshotForDistribution(ctx context.Conte
 	if news.ID != job.FoodTalksNewsID {
 		return job, externalDistributionIneligible(fmt.Errorf("网站返回的文章不是本任务对应的已发布稿（期望 #%d，实际 #%d）", job.FoodTalksNewsID, news.ID))
 	}
-	if news.PublishStatus != foodTalksPublishStatusPublished {
+	if news.PublishStatus != foodtalks.PublishStatusPublished {
 		return job, externalDistributionIneligible(errors.New("网站上这篇还不是已发布状态，不能同步外部平台"))
 	}
 	if news.SourceType == 1 {
@@ -232,7 +233,7 @@ func (p *publishPipeline) publishedNewsSnapshotForDistribution(ctx context.Conte
 	return overlaid, nil
 }
 
-func overlayPublishJobWithPublishedNews(job publishJob, news foodTalksNewsDetail) (publishJob, error) {
+func overlayPublishJobWithPublishedNews(job publishJob, news foodtalks.NewsDetail) (publishJob, error) {
 	if strings.TrimSpace(news.Content) == "" {
 		return job, errors.New("网站已发布文章没有正文，不能同步外部平台")
 	}

@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 // #340 头条号没发出去的两条图注之一（头条数法 58 字），说明以句号收尾、来源直接接在后面。
@@ -124,9 +126,9 @@ func TestExternalCaptionsShortenedBeforePush(t *testing.T) {
 		return "奥地利New Originals Company把豆腐和天贝做成精致Tapas，拓展了餐饮渠道的吃法。", nil
 	}
 	job := createPublishedDistributionJobWithKey(t, env, "site:long-caption", "FBIF食品饮料创新")
-	seedLivePublishedNews(t, env, foodTalksNewsDetail{
+	seedLivePublishedNews(t, env, foodtalks.NewsDetail{
 		ID: testDistributionNewsID, Title: job.Title, CoverImg: job.CoverURL, Content: testCaptionHTML(testLongCaptionDesc),
-		Summary: job.Summary, SourceName: "FBIF食品饮料创新", PublishStatus: foodTalksPublishStatusPublished,
+		Summary: job.Summary, SourceName: "FBIF食品饮料创新", PublishStatus: foodtalks.PublishStatusPublished,
 	})
 	if _, err := env.pipeline.requestExternalDistribution(job.ID, "ou_reviewer_1", publishExternalDistributionCardVersion(job)); err != nil {
 		t.Fatal(err)
@@ -214,9 +216,9 @@ func TestCardRetryRebuildsDraftWhoseCaptionsPlatformBlocks(t *testing.T) {
 				return "奥地利New Originals Company把豆腐和天贝做成精致Tapas，拓展了餐饮渠道的吃法。", nil
 			}
 			job := createPublishedDistributionJobWithKey(t, env, "site:340", "FBIF食品饮料创新")
-			seedLivePublishedNews(t, env, foodTalksNewsDetail{
+			seedLivePublishedNews(t, env, foodtalks.NewsDetail{
 				ID: testDistributionNewsID, Title: job.Title, CoverImg: job.CoverURL, Content: testCaptionHTML(testLongCaptionDesc),
-				Summary: job.Summary, SourceName: "FBIF食品饮料创新", PublishStatus: foodTalksPublishStatusPublished,
+				Summary: job.Summary, SourceName: "FBIF食品饮料创新", PublishStatus: foodtalks.PublishStatusPublished,
 			})
 			if _, err := env.pipeline.requestExternalDistribution(job.ID, "ou_reviewer_1", publishExternalDistributionCardVersion(job)); err != nil {
 				t.Fatal(err)

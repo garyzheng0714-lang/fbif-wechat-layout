@@ -18,16 +18,15 @@ import (
 	larkevent "github.com/larksuite/oapi-sdk-go/v3/event"
 	"github.com/larksuite/oapi-sdk-go/v3/event/dispatcher/callback"
 
-	"fbif-wechat-layout/api/internal/outbound"
 	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 const feedbackTestSecret = "whsec-feedback-test"
 
 type feedbackHit struct {
-	path, id, ts, sig string
-	raw               []byte
-	body              map[string]any
+	path, id string
+	raw      []byte
+	body     map[string]any
 }
 
 // fakeSiteFeedback 资讯订阅那一头：验签、按 webhook-id 去重，同一人同一稿只留最新意见，不同人各记各的。
@@ -45,7 +44,7 @@ func newFakeSiteFeedback(t *testing.T) *fakeSiteFeedback {
 	f := &fakeSiteFeedback{t: t, seen: map[string]bool{}, votes: map[string]string{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
-		h := feedbackHit{path: r.URL.Path, id: r.Header.Get("webhook-id"), ts: r.Header.Get("webhook-timestamp"), sig: r.Header.Get("webhook-signature"), raw: raw}
+		h := feedbackHit{path: r.URL.Path, id: r.Header.Get("webhook-id"), raw: raw}
 		_ = json.Unmarshal(raw, &h.body)
 		f.mu.Lock()
 		f.hits = append(f.hits, h)
@@ -55,8 +54,7 @@ func newFakeSiteFeedback(t *testing.T) *fakeSiteFeedback {
 			w.WriteHeader(http.StatusTeapot)
 			return
 		}
-		ts, _ := strconv.ParseInt(h.ts, 10, 64)
-		if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/json" || h.sig != outbound.SignWebhook([]byte(feedbackTestSecret), h.id, ts, raw) {
+		if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/json" || !validTestWebhook([]byte(feedbackTestSecret), r.Header, raw) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}

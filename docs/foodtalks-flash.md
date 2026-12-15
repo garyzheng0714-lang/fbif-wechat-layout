@@ -4,7 +4,7 @@
 
 资讯订阅挑选题、给事实；排版工具写稿、查、出审核卡、发 FoodTalks；规范只有飞书上的《FoodTalks网站快讯 AI编辑规范》一份。
 
-代码在 `api/flash_*.go`、`api/foodtalks_flash.go` 和 `api/editorial/flash_*.md`，测试 `api/flash_test.go`。测试环境真跑一遍用 `api/flash_live_test.go`，平时跳过。和资讯订阅的约定：交活见 [发布接入契约](publish-intake-contract.md) §10，状态推送见 [任务状态推送约定](publish-status-callback.md) §8。
+代码在 `api/flash_*.go`、`api/internal/foodtalks/flash.go` 和 `api/editorial/flash_*.md`，测试 `api/flash_test.go`。测试环境真跑一遍用 `api/flash_live_test.go`，平时跳过。和资讯订阅的约定：交活见 [发布接入契约](publish-intake-contract.md) §10，状态推送见 [任务状态推送约定](publish-status-callback.md) §8。
 
 ## 测试站自动发布与事后抽查（2026-12-13 用户决定）
 

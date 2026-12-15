@@ -873,8 +873,6 @@ func TestNonImageAdjacentGreyIsNotCaption(t *testing.T) {
 	}
 }
 
-// ---- Heading paths ----
-
 func TestExplicitH2IsHeading(t *testing.T) {
 	html := jsContentWrap(`<h2>第一节 奶茶排队现象</h2><p>正文开始</p>`)
 	_, blocks, _ := extractArticleBlocks(html)
@@ -1702,8 +1700,6 @@ func TestFullSentenceAfterMarkerIsNotHeadingByItself(t *testing.T) {
 	}
 }
 
-// ---- Blockquote / list ----
-
 func TestBlockquote(t *testing.T) {
 	html := jsContentWrap(`<blockquote>引言内容</blockquote>`)
 	_, blocks, _ := extractArticleBlocks(html)
@@ -1738,8 +1734,6 @@ func TestListItemsKnowOrdered(t *testing.T) {
 		}
 	}
 }
-
-// ---- Inline formatting preservation ----
 
 func TestInlineBoldInsideTxt(t *testing.T) {
 	html := jsContentWrap(`<p>前面<strong>加粗部分</strong>后面</p>`)
@@ -1808,8 +1802,6 @@ func TestLinkRunBoldFromOwnStyle(t *testing.T) {
 	}
 }
 
-// ---- Image handling ----
-
 func TestImagePreservesDataW(t *testing.T) {
 	html := jsContentWrap(`<p><img data-src="https://mmbiz.qpic.cn/a.jpg" data-w="280" /></p>`)
 	_, blocks, _ := extractArticleBlocks(html)
@@ -1840,8 +1832,6 @@ func TestImageIgnoresDataUrl(t *testing.T) {
 	}
 }
 
-// ---- Title ----
-
 func TestTitleFromOgMeta(t *testing.T) {
 	html := jsContentWrap(`<p>body</p>`)
 	title, _, _ := extractArticleBlocks(html)
@@ -1849,8 +1839,6 @@ func TestTitleFromOgMeta(t *testing.T) {
 		t.Errorf("title mismatch: %q", title)
 	}
 }
-
-// ---- Style primitives ----
 
 func TestIsGreyHex(t *testing.T) {
 	cases := []struct {
@@ -1915,8 +1903,6 @@ func TestParseInlineStyleColor(t *testing.T) {
 		}
 	}
 }
-
-// ---- Regression guards ----
 
 func TestNestedSectionDoesNotDoubleEmit(t *testing.T) {
 	html := jsContentWrap(`<section><section><section><p>真正的正文</p></section></section></section>`)

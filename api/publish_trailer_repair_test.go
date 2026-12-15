@@ -5,14 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 // leakPublishedTrailer 造一篇导流尾漏上了 FoodTalks 的已发布稿：本地正文和线上现稿都带着这段尾巴。
 // live 可改线上现稿（比如编辑在后台改过的）。
-func leakPublishedTrailer(t *testing.T, env *publishTestEnv, jobID int64, tail string, live func(*foodTalksNewsDetail)) publishJob {
+func leakPublishedTrailer(t *testing.T, env *publishTestEnv, jobID int64, tail string, live func(*foodtalks.NewsDetail)) publishJob {
 	t.Helper()
 	job, _, err := env.store.UpdateIf(jobID, func(publishJob) bool { return true }, func(j *publishJob) {
 		j.ContentHTML += tail
@@ -20,42 +23,23 @@ func leakPublishedTrailer(t *testing.T, env *publishTestEnv, jobID int64, tail s
 	if err != nil {
 		t.Fatal(err)
 	}
-	detail := foodTalksNewsDetail{ID: job.FoodTalksNewsID, Title: job.Title, Content: job.ContentHTML}
+	detail := foodtalks.NewsDetail{ID: job.FoodTalksNewsID, Title: job.Title, Content: job.ContentHTML}
 	if live != nil {
 		live(&detail)
 	}
 	env.ft.mu.Lock()
 	if env.ft.newsByID == nil {
-		env.ft.newsByID = map[int64]foodTalksNewsDetail{}
+		env.ft.newsByID = map[int64]foodtalks.NewsDetail{}
 	}
 	env.ft.newsByID[job.FoodTalksNewsID] = detail
 	env.ft.mu.Unlock()
 	return job
 }
 
-// publishedForTrailerRepair 走完审核、已发布的一篇。
-func publishedForTrailerRepair(t *testing.T, env *publishTestEnv) publishJob {
-	t.Helper()
-	env.ft.forbidPublish = false
-	job, _, err := env.pipeline.submit(testPublishSourceURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "ou_reviewer", ""); err != nil {
-		t.Fatal(err)
-	}
-	return job
-}
-
 func TestRepairPublishedWechatTrailerRewritesLiveArticle(t *testing.T) {
-	env := newPublishTestEnv(t)
-	job := publishedForTrailerRepair(t, env)
-	published, err := env.store.ByID(job.ID)
-	if err != nil || published.Stage != publishStagePublished {
-		t.Fatalf("应已发布：%+v err=%v", published, err)
-	}
+	env, job := newPublishedTestJob(t)
 	leakPublishedTrailer(t, env, job.ID, `<p>* 本文为FBIF原创，欢迎转发朋友圈；</p><p>/ 更多文章 /</p><p>预览时标签不可点</p>`,
-		func(live *foodTalksNewsDetail) { live.Title = "编辑在后台改过的标题" })
+		func(live *foodtalks.NewsDetail) { live.Title = "编辑在后台改过的标题" })
 	env.pipeline.render = func(ctx context.Context, title, source, blocksJSON string, isRepost bool) (publishRenderResult, error) {
 		if !isRepost {
 			t.Fatal("已发布稿修复也必须按切尾渲染")
@@ -71,8 +55,8 @@ func TestRepairPublishedWechatTrailerRewritesLiveArticle(t *testing.T) {
 	if got.Stage != publishStagePublished {
 		t.Fatalf("修复不得改变生命周期，实际 %s", got.Stage)
 	}
-	if got.ContentVersion != published.ContentVersion {
-		t.Fatalf("修复不得改 content_version：%d → %d", published.ContentVersion, got.ContentVersion)
+	if got.ContentVersion != job.ContentVersion {
+		t.Fatalf("修复不得改 content_version：%d → %d", job.ContentVersion, got.ContentVersion)
 	}
 	if leak := publishHTMLWechatTrailerLeak(got.ContentHTML); leak != "" {
 		t.Fatalf("本地正文仍含导流尾 %s", leak)
@@ -104,8 +88,7 @@ func TestRepairPublishedWechatTrailerRewritesLiveArticle(t *testing.T) {
 }
 
 func TestRepairPublishedWechatTrailerRejectsUnstrippedRender(t *testing.T) {
-	env := newPublishTestEnv(t)
-	job := publishedForTrailerRepair(t, env)
+	env, job := newPublishedTestJob(t)
 	env.pipeline.render = func(ctx context.Context, title, source, blocksJSON string, isRepost bool) (publishRenderResult, error) {
 		leaked := testPublishRenderedHTML + `<p>欢迎转发朋友圈</p>`
 		return successfulPublishRenderResult(leaked, testPublishResolvedRule()), nil
@@ -116,8 +99,7 @@ func TestRepairPublishedWechatTrailerRejectsUnstrippedRender(t *testing.T) {
 }
 
 func TestRepairPublishedWechatTrailerLeaksCoversMatchingJobs(t *testing.T) {
-	env := newPublishTestEnv(t)
-	job := publishedForTrailerRepair(t, env)
+	env, job := newPublishedTestJob(t)
 	leakPublishedTrailer(t, env, job.ID, `<p>欢迎转发朋友圈</p><p>/ 更多文章 /</p>`, nil)
 	report, err := env.pipeline.repairPublishedWechatTrailerLeaks(context.Background(), 0)
 	if err != nil {
@@ -165,9 +147,8 @@ func TestRepairPublishedWechatTrailerHTTPRequiresAdminAndRewrites(t *testing.T) 
 
 // TestRepairPublishedWechatTrailerKeepsManualEdits 编辑在 FoodTalks 后台改过正文的，不拿重排的稿盖掉，说清为什么。
 func TestRepairPublishedWechatTrailerKeepsManualEdits(t *testing.T) {
-	env := newPublishTestEnv(t)
-	job := publishedForTrailerRepair(t, env)
-	leaked := leakPublishedTrailer(t, env, job.ID, `<p>欢迎转发朋友圈</p>`, func(live *foodTalksNewsDetail) {
+	env, job := newPublishedTestJob(t)
+	leaked := leakPublishedTrailer(t, env, job.ID, `<p>欢迎转发朋友圈</p>`, func(live *foodtalks.NewsDetail) {
 		live.Content += `<p>编辑在后台补的一段</p>`
 	})
 	_, beforeUpdate := env.ft.counts()
@@ -187,16 +168,15 @@ func TestRepairPublishedWechatTrailerKeepsManualEdits(t *testing.T) {
 // TestRepairPublishedWechatTrailerUncertainWriteNeedsReconciliation 写之前落意图；UpdateNews 结果不确定转人工对账、本地不改，
 // 监控记一条待核对。人再点一次：线上已经是切好的，只记到本地、不再写。
 func TestRepairPublishedWechatTrailerUncertainWriteNeedsReconciliation(t *testing.T) {
-	env := newPublishTestEnv(t)
-	job := publishedForTrailerRepair(t, env)
+	env, job := newPublishedTestJob(t)
 	leaked := leakPublishedTrailer(t, env, job.ID, `<p>欢迎转发朋友圈</p>`, nil)
-	live := foodTalksNewsDetail{ID: leaked.FoodTalksNewsID, Title: leaked.Title, Content: leaked.ContentHTML}
-	var written []foodTalksNews
+	live := foodtalks.NewsDetail{ID: leaked.FoodTalksNewsID, Title: leaked.Title, Content: leaked.ContentHTML}
+	var written []foodtalks.News
 	updateErr := errors.New("connection reset after request sent")
 	env.pipeline.foodTalks = func() (foodTalksAPI, error) {
 		return trailerSiteStub{directFoodTalksStub: directFoodTalksStub{
-			getNews: func(int64) (foodTalksNewsDetail, error) { return live, nil },
-		}, update: func(news foodTalksNews) error { written = append(written, news); return updateErr }}, nil
+			getNews: func(int64) (foodtalks.NewsDetail, error) { return live, nil },
+		}, update: func(news foodtalks.News) error { written = append(written, news); return updateErr }}, nil
 	}
 
 	_, err := env.pipeline.repairPublishedWechatTrailer(context.Background(), job.ID)
@@ -234,11 +214,130 @@ func TestRepairPublishedWechatTrailerUncertainWriteNeedsReconciliation(t *testin
 	}
 }
 
+// FoodTalks 的整稿更新会把读现稿时的公开状态一并写回。模拟修复请求已经发出、下线请求先到。
+func TestRepairPublishedWechatTrailerExcludesConcurrentActions(t *testing.T) {
+	env, job := newPublishedTestJob(t)
+	leaked := leakPublishedTrailer(t, env, job.ID, "<p>旧版文末内容</p>", nil)
+	version := publishLifecycleCardVersion(leaked)
+	live := foodtalks.NewsDetail{ID: leaked.FoodTalksNewsID, Title: leaked.Title, Content: leaked.ContentHTML, PublishStatus: foodtalks.PublishStatusPublished}
+	check := func(state string) {
+		t.Helper()
+		current := mustJob(t, env, job.ID)
+		if current.TrailerRepairState != state {
+			t.Fatalf("修复状态 = %q，应为 %q", current.TrailerRepairState, state)
+		}
+		if action, _ := reviewBatchActionButton(current); action != nil || reviewCardUpdateLatestButton(current) != nil {
+			t.Errorf("%s 时仍展示下线或更新按钮", state)
+		}
+		if slices.Contains(newPublishSyncJobSummary(current).AvailableActions, "unpublish") {
+			t.Errorf("%s 时仍通知资讯订阅可以下线", state)
+		}
+		if _, err := env.pipeline.requestUnpublish(job.ID, "ou_reviewer", version); err == nil {
+			t.Errorf("%s 时旧卡仍可下线", state)
+		}
+	}
+	writes := 0
+	env.pipeline.foodTalks = func() (foodTalksAPI, error) {
+		return trailerSiteStub{directFoodTalksStub: directFoodTalksStub{
+			getNews: func(int64) (foodtalks.NewsDetail, error) { return live, nil },
+		}, update: func(news foodtalks.News) error {
+			writes++
+			if news.PublishStatus == foodtalks.PublishStatusOffline {
+				live.PublishStatus = news.PublishStatus
+				return nil
+			}
+			check(trailerRepairUpdating)
+			live.Content, live.TOC, live.PublishStatus = news.Content, news.TOC, news.PublishStatus
+			return errors.New("写完后断线")
+		}}, nil
+	}
+	ctx := context.Background()
+	if _, err := env.pipeline.repairPublishedWechatTrailer(ctx, job.ID); err == nil {
+		t.Fatal("断线后必须先核对")
+	}
+	check(trailerRepairReconciliationRequired)
+	if writes != 1 || mustJob(t, env, job.ID).Stage != publishStagePublished {
+		t.Fatalf("修复期间写了 %d 次，线上公开状态=%d，本地阶段=%s", writes, live.PublishStatus, mustJob(t, env, job.ID).Stage)
+	}
+	confirmed, err := env.pipeline.repairPublishedWechatTrailer(ctx, job.ID)
+	if err != nil || writes != 1 || reviewCardUpdateLatestButton(confirmed) == nil {
+		t.Fatalf("核对已有结果应恢复操作且不重写，写了 %d 次，错误 %v", writes, err)
+	}
+	if _, err := env.pipeline.requestUnpublish(job.ID, "ou_reviewer", publishLifecycleCardVersion(confirmed)); err != nil {
+		t.Fatal(err)
+	}
+	if writes != 2 || live.PublishStatus != foodtalks.PublishStatusOffline || mustJob(t, env, job.ID).Stage != publishStageOffline {
+		t.Fatal("核对后应能正常下线，线上和本地一致")
+	}
+}
+
+func TestPublishedEditsExcludeWritesOnlyOnSameSiteAndArticle(t *testing.T) {
+	env, job := newPublishedTestJob(t)
+	ctx := context.Background()
+	p := env.pipeline
+	ft := &seriesRepairStub{}
+	second := liveNewsEdit{edit: func(*foodtalks.News, foodtalks.NewsDetail) (bool, error) { return false, nil }}
+	_, wrote, err := p.editLiveNews(ctx, ft, job, liveNewsEdit{
+		edit: func(*foodtalks.News, foodtalks.NewsDetail) (bool, error) {
+			if _, err := p.requestUnpublish(job.ID, "ou_reviewer", publishLifecycleCardVersion(job)); !errors.Is(err, errLiveNewsBusy) {
+				t.Errorf("整稿写回时允许下线或报错不明：%v", err)
+			}
+			if _, err := p.requestSourceResync(job.ID, "ou_reviewer", publishUpdateLatestCardVersion(job)); err == nil {
+				t.Error("整稿写回时仍可更新到最新")
+			}
+			if _, err := p.repairNewsLinks(ctx, job.FoodTalksNewsID, false); !errors.Is(err, errLiveNewsBusy) {
+				t.Errorf("补链接未拒绝同一篇稿的并发修改：%v", err)
+			}
+			for _, other := range []publishJob{
+				{FoodTalksNewsID: job.FoodTalksNewsID, FoodTalksSite: foodTalksSiteTest},
+				{FoodTalksNewsID: job.FoodTalksNewsID + 1, FoodTalksSite: job.FoodTalksSite},
+			} {
+				if _, _, err := p.editLiveNews(ctx, ft, other, second); err != nil {
+					t.Errorf("误挡了另一站或另一篇稿：%v", err)
+				}
+			}
+			return true, nil
+		},
+	})
+	if err != nil || !wrote || len(ft.puts) != 1 {
+		t.Fatalf("应只有原操作写回一次，实际 %d 次，错误 %v", len(ft.puts), err)
+	}
+	if _, _, err := p.editLiveNews(ctx, ft, job, second); err != nil {
+		t.Fatalf("完成后没有恢复操作：%v", err)
+	}
+}
+
+func TestPublishedEditsWaitForConfirmedContent(t *testing.T) {
+	env, job := newPublishedTestJob(t)
+	ctx := context.Background()
+	seedSourceResyncLiveNews(t, env, job, "<p>Acme Inc。食品</p>")
+	env.pipeline.fetch = func(context.Context, string) (publishFetchedArticle, error) {
+		return publishFetchedArticle{Title: job.Title, Digest: "更新后的摘要"}, nil
+	}
+	_, before := env.ft.counts()
+	for _, state := range []string{trailerRepairUpdating, trailerRepairReconciliationRequired} {
+		if _, err := env.store.Update(job.ID, func(j *publishJob) { j.TrailerRepairState = state }); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := env.pipeline.syncPublishedWechatMeta(ctx, job.ID); err == nil || !strings.Contains(err.Error(), "切导流尾") {
+			t.Errorf("%s 时同步封面摘要：%v", state, err)
+		}
+		if _, err := env.pipeline.repairNewsLinks(ctx, job.FoodTalksNewsID, false); err == nil || !strings.Contains(err.Error(), "切导流尾") {
+			t.Errorf("%s 时补链接：%v", state, err)
+		}
+		if _, err := env.pipeline.repairNewsLinks(ctx, job.FoodTalksNewsID, true); err != nil {
+			t.Errorf("只预览不用等：%v", err)
+		}
+	}
+	if _, after := env.ft.counts(); after != before {
+		t.Errorf("修复结果未确认，又覆盖了 %d 次", after-before)
+	}
+}
+
 // TestRepairPublishedWechatTrailerRejectedWriteIsNotUncertain FoodTalks 当场不认凭证：站上没动，不进对账，
 // 也不记等凭证（这是人当场点的，原因回给他、换好凭证再点一次）。
 func TestRepairPublishedWechatTrailerRejectedWriteIsNotUncertain(t *testing.T) {
-	env := newPublishTestEnv(t)
-	job := publishedForTrailerRepair(t, env)
+	env, job := newPublishedTestJob(t)
 	leaked := leakPublishedTrailer(t, env, job.ID, `<p>欢迎转发朋友圈</p>`, nil)
 	env.ft.mu.Lock()
 	env.ft.writeAuthFail = true
@@ -255,8 +354,7 @@ func TestRepairPublishedWechatTrailerRejectedWriteIsNotUncertain(t *testing.T) {
 
 // TestRecoverTrailerRepairInWriteWindow 进程在 UpdateNews 中途断了：启动时转人工对账，不自动重放。
 func TestRecoverTrailerRepairInWriteWindow(t *testing.T) {
-	env := newPublishTestEnv(t)
-	job := publishedForTrailerRepair(t, env)
+	env, job := newPublishedTestJob(t)
 	job, err := env.store.Update(job.ID, func(j *publishJob) {
 		j.TrailerRepairState = trailerRepairUpdating
 		j.TrailerRepairIntentKey = "foodtalks-trailer-repair:job-1:x"
@@ -278,9 +376,9 @@ func TestRecoverTrailerRepairInWriteWindow(t *testing.T) {
 // trailerSiteStub 读现稿照 directFoodTalksStub，UpdateNews 记下写了什么。
 type trailerSiteStub struct {
 	directFoodTalksStub
-	update func(foodTalksNews) error
+	update func(foodtalks.News) error
 }
 
-func (s trailerSiteStub) UpdateNews(_ context.Context, news foodTalksNews) error {
+func (s trailerSiteStub) UpdateNews(_ context.Context, news foodtalks.News) error {
 	return s.update(news)
 }

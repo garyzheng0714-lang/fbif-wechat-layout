@@ -11,19 +11,20 @@ import (
 	"time"
 
 	"fbif-wechat-layout/api/internal/feishu"
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 func TestPublishedSourceResyncUpdatesSameFoodTalksArticle(t *testing.T) {
-	env, published := publishedSourceResyncTestJob(t)
+	env, published := newPublishedTestJob(t)
 	seedSourceResyncLiveNews(t, env, published, "")
 	env.ft.mu.Lock()
 	live := env.ft.newsByID[published.FoodTalksNewsID]
 	live.CoverImg = "https://oss.example.com/cms-cover.png"
 	live.Summary = "运营在 CMS 保留的摘要"
-	live.NewsTags = []foodTalksNewsTag{{TagID: 114000, TagName: "茶叶系列"}}
-	live.NewsCategories = []foodTalksNewsCategoryDetail{{
+	live.NewsTags = []foodtalks.NewsTag{{TagID: 114000, TagName: "茶叶系列"}}
+	live.NewsCategories = []foodtalks.NewsCategoryDetail{{
 		CategoryTagID:   54,
-		ChildCategories: []foodTalksNewsCategoryDetail{{IsPrimary: 1, CategoryTagID: 76}},
+		ChildCategories: []foodtalks.NewsCategoryDetail{{IsPrimary: 1, CategoryTagID: 76}},
 	}}
 	env.ft.newsByID[published.FoodTalksNewsID] = live
 	env.ft.mu.Unlock()
@@ -87,7 +88,7 @@ func assertSingleFoodTalksUpdate(t *testing.T, ft *ftStub, beforeUpdate int, wan
 }
 
 func TestPublishedSourceResyncStopsBeforePUTWhenCMSWasEdited(t *testing.T) {
-	env, published := publishedSourceResyncTestJob(t)
+	env, published := newPublishedTestJob(t)
 	seedSourceResyncLiveNews(t, env, published, `<p>运营在 CMS 手工修改的正文</p>`)
 	env.pipeline.fetch = func(context.Context, string) (publishFetchedArticle, error) {
 		return publishFetchedArticle{Title: published.Title, SourceName: published.SourceName, Byline: published.Author, CanonicalURL: published.SourceURL, BlocksJSON: `[{"k":"p","text":"公众号新正文"}]`}, nil
@@ -117,7 +118,7 @@ func TestPublishedSourceResyncStopsBeforePUTWhenCMSWasEdited(t *testing.T) {
 }
 
 func TestUpdateLatestCardActionUsesVersionedButton(t *testing.T) {
-	env, published := publishedSourceResyncTestJob(t)
+	env, published := newPublishedTestJob(t)
 	seedSourceResyncLiveNews(t, env, published, "")
 	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "ou_resync_editor")
 	env.pipeline.fetch = func(context.Context, string) (publishFetchedArticle, error) {
@@ -165,21 +166,21 @@ func TestSourceResyncLegacyGuardAcceptsEquivalentCMSMarkup(t *testing.T) {
 }
 
 func TestSourceResyncPreservesCurrentCMSMetadata(t *testing.T) {
-	next := foodTalksNews{Content: "<p>公众号新正文</p>", TOC: `[{"id":"new"}]`}
-	live := foodTalksNewsDetail{
+	next := foodtalks.News{Content: "<p>公众号新正文</p>", TOC: `[{"id":"new"}]`}
+	live := foodtalks.NewsDetail{
 		Title: "网站标题", CoverImg: "https://oss.example.com/cms-cover.png",
 		SourceType: 0, SourceID: 7632, SourceName: "FBIF食品饮料创新", Author: "Mote莫特",
 		Summary: "网站摘要", PublishStatus: 1, IsPublic: true, IsLatest: 1,
 		ImgPreviewEnable: true, CommentEnable: 1, PublishTime: "2026-09-01 08:43:55",
-		NewsCategories: []foodTalksNewsCategoryDetail{{
+		NewsCategories: []foodtalks.NewsCategoryDetail{{
 			CategoryTagID:   54,
-			ChildCategories: []foodTalksNewsCategoryDetail{{IsPrimary: 1, CategoryTagID: 76}},
+			ChildCategories: []foodtalks.NewsCategoryDetail{{IsPrimary: 1, CategoryTagID: 76}},
 		}},
-		NewsTags:           []foodTalksNewsTag{{TagID: 114000, TagName: "茶叶系列"}},
-		NewsRelation:       []foodTalksNewsRelationDetail{{RelatedNewsID: 20}},
+		NewsTags:           []foodtalks.NewsTag{{TagID: 114000, TagName: "茶叶系列"}},
+		NewsRelation:       []foodtalks.NewsRelationDetail{{RelatedNewsID: 20}},
 		TopicSectionIDList: []int64{11},
-		RelatedCompanies:   []foodTalksRelatedCompanyDetail{{CompanyID: 30}},
-		RelatedFoodpedias:  []foodTalksRelatedFoodpedia{{FoodpediaID: 40}},
+		RelatedCompanies:   []foodtalks.RelatedCompanyDetail{{CompanyID: 30}},
+		RelatedFoodpedias:  []foodtalks.RelatedFoodpedia{{FoodpediaID: 40}},
 		Language:           "ZH", SEOTitle: "网站 SEO", SEOKeywords: "茶叶", SEODescription: "网站 SEO 摘要",
 	}
 	preserveFoodTalksLiveMetadata(&next, live)
@@ -200,27 +201,9 @@ func TestSourceResyncPreservesCurrentCMSMetadata(t *testing.T) {
 	}
 }
 
-func publishedSourceResyncTestJob(t *testing.T) (*publishTestEnv, publishJob) {
-	t.Helper()
-	env := newPublishTestEnv(t)
-	env.ft.forbidPublish = false
-	job, _, err := env.pipeline.submit(testPublishSourceURL)
-	if err != nil {
-		t.Fatalf("submit: %v", err)
-	}
-	if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), job.ID, publishReviewApprove, "ou_original_reviewer", ""); err != nil {
-		t.Fatalf("publish: %v", err)
-	}
-	published, err := env.store.ByID(job.ID)
-	if err != nil || published.Stage != publishStagePublished {
-		t.Fatalf("准备已发布稿失败：%+v err=%v", published, err)
-	}
-	return env, published
-}
-
 func seedSourceResyncLiveNews(t *testing.T, env *publishTestEnv, job publishJob, contentOverride string) {
 	t.Helper()
-	expected, err := env.pipeline.buildSiteNews(context.Background(), job, foodTalksPublishStatusPublished)
+	expected, err := env.pipeline.buildSiteNews(context.Background(), job, foodtalks.PublishStatusPublished)
 	if err != nil {
 		t.Fatalf("build current news: %v", err)
 	}
@@ -230,38 +213,38 @@ func seedSourceResyncLiveNews(t *testing.T, env *publishTestEnv, job publishJob,
 	detail := foodTalksDetailFromExpected(job.FoodTalksNewsID, expected)
 	env.ft.mu.Lock()
 	if env.ft.newsByID == nil {
-		env.ft.newsByID = map[int64]foodTalksNewsDetail{}
+		env.ft.newsByID = map[int64]foodtalks.NewsDetail{}
 	}
 	env.ft.newsByID[job.FoodTalksNewsID] = detail
 	env.ft.mu.Unlock()
 }
 
-func foodTalksDetailFromExpected(id int64, news foodTalksNews) foodTalksNewsDetail {
-	categories := make([]foodTalksNewsCategoryDetail, 0, len(news.CategoryIDs))
+func foodTalksDetailFromExpected(id int64, news foodtalks.News) foodtalks.NewsDetail {
+	categories := make([]foodtalks.NewsCategoryDetail, 0, len(news.CategoryIDs))
 	for _, categoryID := range news.CategoryIDs {
 		primary := 0
 		if categoryID == news.PrimaryCategoryID {
 			primary = 1
 		}
-		categories = append(categories, foodTalksNewsCategoryDetail{IsPrimary: primary, CategoryTagID: categoryID})
+		categories = append(categories, foodtalks.NewsCategoryDetail{IsPrimary: primary, CategoryTagID: categoryID})
 	}
-	companies := make([]foodTalksRelatedCompanyDetail, 0, len(news.RelatedCompanyIDs))
+	companies := make([]foodtalks.RelatedCompanyDetail, 0, len(news.RelatedCompanyIDs))
 	for _, companyID := range news.RelatedCompanyIDs {
-		companies = append(companies, foodTalksRelatedCompanyDetail{CompanyID: companyID})
+		companies = append(companies, foodtalks.RelatedCompanyDetail{CompanyID: companyID})
 	}
-	foodpedias := make([]foodTalksRelatedFoodpedia, 0, len(news.RelatedFoodpediaIDs))
+	foodpedias := make([]foodtalks.RelatedFoodpedia, 0, len(news.RelatedFoodpediaIDs))
 	for _, foodpediaID := range news.RelatedFoodpediaIDs {
-		foodpedias = append(foodpedias, foodTalksRelatedFoodpedia{FoodpediaID: foodpediaID})
+		foodpedias = append(foodpedias, foodtalks.RelatedFoodpedia{FoodpediaID: foodpediaID})
 	}
-	relations := make([]foodTalksNewsRelationDetail, 0, len(news.NewsRelationIDs))
+	relations := make([]foodtalks.NewsRelationDetail, 0, len(news.NewsRelationIDs))
 	for _, relationID := range news.NewsRelationIDs {
-		relations = append(relations, foodTalksNewsRelationDetail{RelatedNewsID: relationID})
+		relations = append(relations, foodtalks.NewsRelationDetail{RelatedNewsID: relationID})
 	}
-	return foodTalksNewsDetail{
+	return foodtalks.NewsDetail{
 		ID: id, Title: news.Title, Language: news.Language, CoverImg: news.CoverImg,
 		SourceType: news.SourceType, SourceID: news.SourceID, SourceName: news.SourceName,
 		Author: news.Author, Summary: news.Summary, Content: news.Content, TOC: news.TOC,
-		NewsCategories: categories, NewsTags: append([]foodTalksNewsTag{}, news.NewsTags...),
+		NewsCategories: categories, NewsTags: append([]foodtalks.NewsTag{}, news.NewsTags...),
 		NewsRelation: relations, RelatedCompanies: companies, RelatedFoodpedias: foodpedias,
 		TopicSectionIDList: append([]int64{}, news.TopicSectionIDList...),
 		PublishStatus:      news.PublishStatus, IsPublic: news.IsPublic == 1, IsLatest: news.IsLatest,
@@ -274,7 +257,7 @@ func foodTalksDetailFromExpected(id int64, news foodTalksNews) foodTalksNewsDeta
 // TestFoodTalksNewsRelationIDsUsesRelatedNewsID 生产详情的相关文章用 relatedNewsId；读错字段会
 // 回落成本稿 id，把 43083 的三篇相关文章写成了自己（2026-10-08）。
 func TestFoodTalksNewsRelationIDsUsesRelatedNewsID(t *testing.T) {
-	var live foodTalksNewsDetail
+	var live foodtalks.NewsDetail
 	raw := `{"id":43083,"newsRelation":[
 		{"id":329654,"newsId":43083,"relatedNewsId":43102,"title":"a"},
 		{"id":329655,"newsId":43083,"relatedNewsId":42674,"title":"b"},
@@ -291,7 +274,7 @@ func TestFoodTalksNewsRelationIDsUsesRelatedNewsID(t *testing.T) {
 // TestSourceResyncAdminEndpoint 卡片过了 14 天点不了的旧稿，管理员用接口补同步：与卡片同一条路径，
 // 只认管理员；dry_run 只报告不动稿；不能同步的稿（未发布等）如实拒绝。
 func TestSourceResyncAdminEndpoint(t *testing.T) {
-	env, published := publishedSourceResyncTestJob(t)
+	env, published := newPublishedTestJob(t)
 	seedSourceResyncLiveNews(t, env, published, "")
 	latestBlocks := `[{"k":"p","text":"本文为某媒体原创，作者：张三，转载请联系出处。"}]`
 	env.pipeline.fetch = func(context.Context, string) (publishFetchedArticle, error) {
@@ -349,7 +332,7 @@ func TestSourceResyncAdminEndpoint(t *testing.T) {
 // 生命周期通知一次就停，记 expired，不重试、不补发新卡、不算监控告警；启动恢复也不重排；
 // 改之前进了死信的旧数据读盘即迁为 expired（2026-10-14 生产 30 条）。
 func TestPublishNotificationExpiredCardIsTerminal(t *testing.T) {
-	env, published := publishedSourceResyncTestJob(t)
+	env, published := newPublishedTestJob(t)
 	job, _ := env.store.Update(published.ID, func(current *publishJob) {
 		current.ReviewCardMsgID = "om_old_card"
 		enqueuePublishNotification(current, publishNotificationSourceResyncSucceeded)
@@ -397,7 +380,7 @@ func TestPublishNotificationExpiredCardIsTerminal(t *testing.T) {
 // 正文开头和文末跟着新判定排；有人在后台改过来源的不动。
 func TestSourceResyncFollowsRepostCardSource(t *testing.T) {
 	for _, edited := range []bool{false, true} {
-		env, published := publishedSourceResyncTestJob(t)
+		env, published := newPublishedTestJob(t)
 		seedSourceResyncLiveNews(t, env, published, "")
 		if edited {
 			env.ft.mu.Lock()

@@ -16,6 +16,7 @@ import (
 
 	"fbif-wechat-layout/api/internal/beijing"
 	"fbif-wechat-layout/api/internal/feishu"
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 // 每周手改清单（红线 45）：编辑在 FoodTalks 后台改了我们发出去的稿，按类数篇数，3 篇以上才私信列出。
@@ -280,17 +281,17 @@ func newEditReportTestEnv(t *testing.T, receivers ...publishDistributionOwner) *
 		}); err != nil {
 			t.Fatal(err)
 		}
-		seedLivePublishedNews(t, env.publishTestEnv, foodTalksNewsDetail{ID: newsID, Title: "稿件" + key, Content: live, PublishStatus: status})
+		seedLivePublishedNews(t, env.publishTestEnv, foodtalks.NewsDetail{ID: newsID, Title: "稿件" + key, Content: live, PublishStatus: status})
 	}
 	target := currentFoodTalksTarget()
 	week := time.Date(2026, 10, 5, 9, 0, 0, 0, beijing.Zone)
-	seed("a", week, target, 70001, edited, foodTalksPublishStatusPublished)
-	seed("b", week.AddDate(0, 0, 2), target, 70002, edited, foodTalksPublishStatusPublished)
-	seed("c", week.AddDate(0, 0, 6).Add(14*time.Hour), target, 70003, edited, foodTalksPublishStatusPublished) // 周日 23:00
-	seed("d", week.AddDate(0, 0, 3), target, 70004, ours, foodTalksPublishStatusPublished)
-	seed("this-week", week.AddDate(0, 0, 7), target, 70005, edited, foodTalksPublishStatusPublished)
-	seed("test-site", week.AddDate(0, 0, 1), "test-site-other", 70006, edited, foodTalksPublishStatusPublished)
-	seed("offline", week.AddDate(0, 0, 1), target, 70007, edited, foodTalksPublishStatusDraft)
+	seed("a", week, target, 70001, edited, foodtalks.PublishStatusPublished)
+	seed("b", week.AddDate(0, 0, 2), target, 70002, edited, foodtalks.PublishStatusPublished)
+	seed("c", week.AddDate(0, 0, 6).Add(14*time.Hour), target, 70003, edited, foodtalks.PublishStatusPublished) // 周日 23:00
+	seed("d", week.AddDate(0, 0, 3), target, 70004, ours, foodtalks.PublishStatusPublished)
+	seed("this-week", week.AddDate(0, 0, 7), target, 70005, edited, foodtalks.PublishStatusPublished)
+	seed("test-site", week.AddDate(0, 0, 1), "test-site-other", 70006, edited, foodtalks.PublishStatusPublished)
+	seed("offline", week.AddDate(0, 0, 1), target, 70007, edited, foodtalks.PublishStatusDraft)
 	return env
 }
 

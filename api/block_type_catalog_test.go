@@ -1,7 +1,6 @@
 package main
 
 import (
-	"strings"
 	"testing"
 )
 
@@ -94,9 +93,6 @@ func TestImageBlockIsFieldBased(t *testing.T) {
 // WHY：与启动期 fail-loud 校验同源——改了 catalog 不跑 npm run gen:blocks，前端就会读到旧 schema。
 func TestBlockRegistryGeneratedFileInSync(t *testing.T) {
 	if err := validateBlockRegistryConsistency("../public"); err != nil {
-		if strings.HasPrefix(err.Error(), "warn:") {
-			t.Skipf("skip (generated file not found): %v", err)
-		}
 		t.Fatalf("block-registry.gen.js out of sync — run `npm run gen:blocks`: %v", err)
 	}
 }

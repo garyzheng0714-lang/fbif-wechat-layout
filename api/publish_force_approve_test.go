@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
@@ -46,7 +47,7 @@ func TestBlockCardOffersForcePublishButton(t *testing.T) {
 
 func TestForceApprovePublishesBlockJobWithAuditTrail(t *testing.T) {
 	env := newPublishTestEnv(t)
-	t.Setenv("FOODTALKS_FRONT_URL", "")
+	t.Setenv(siteFrontURLEnv, "")
 	job, _, err := env.pipeline.submit(testPublishSourceURL)
 	if err != nil {
 		t.Fatalf("submit: %v", err)
@@ -66,7 +67,7 @@ func TestForceApprovePublishesBlockJobWithAuditTrail(t *testing.T) {
 	if got.Stage != publishStagePublished {
 		t.Fatalf("强制发布后 stage = %q，应为 published", got.Stage)
 	}
-	if _, updateN := env.ft.counts(); updateN != 1 || env.ft.updateStatuses[0] != foodTalksPublishStatusPublished {
+	if _, updateN := env.ft.counts(); updateN != 1 || env.ft.updateStatuses[0] != foodtalks.PublishStatusPublished {
 		t.Fatalf("应恰一次 publishStatus=1 的 UpdateNews，实际 %v", env.ft.updateStatuses)
 	}
 	doneCard, _ := json.Marshal(buildReviewDoneCard(got))

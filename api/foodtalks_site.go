@@ -13,9 +13,9 @@ package main
 import (
 	"errors"
 	"fmt"
-	"net/http"
 	"sync"
-	"time"
+
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 const (
@@ -108,7 +108,7 @@ var (
 // foodTalksClients 现建 FoodTalks 客户端只走这里。正式站的客户端都挂同一份凭证健康（auth）：哪条线先收到 401，
 // 监控都报凭证失效（以前只有文章那条线挂了，快讯、投稿正式线收到 401 监控照样全绿）。测试站的 401 不算正式凭证的证据。
 type foodTalksClients struct {
-	auth *foodTalksAuthHealth // 可空：测试装配、流水线外的零星读取不报
+	auth *foodtalks.AuthHealth // 可空：测试装配、流水线外的零星读取不报
 }
 
 func (c foodTalksClients) client(s foodTalksSite) (*foodTalksClient, error) {
@@ -118,16 +118,35 @@ func (c foodTalksClients) client(s foodTalksSite) (*foodTalksClient, error) {
 		if token == "" {
 			return nil, errFoodTalksTestNotConfigured
 		}
-		return &foodTalksClient{httpClient: &http.Client{Timeout: 30 * time.Second}, baseURL: foodTalksTestBaseURL,
-			token: token, origin: foodTalksTestFrontURL}, nil
+		return wrapFoodTalksClient(foodtalks.New(foodTalksTestBaseURL, token, foodTalksTestFrontURL, nil))
 	}
-	cl, err := newFoodTalksClientFromEnv()
+	return wrapFoodTalksClient(foodtalks.New(foodTalksBaseURL(), foodTalksToken(), foodTalksOrigin(), c.auth))
+}
+
+// foodTalksClient 一个站的 FoodTalks 客户端（internal/foodtalks），加上同站查重读在架稿的两样（liveRows、readLive，在 site_match.go）。
+type foodTalksClient struct{ *foodtalks.Client }
+
+func wrapFoodTalksClient(c *foodtalks.Client, err error) (*foodTalksClient, error) {
 	if err != nil {
 		return nil, err
 	}
-	cl.authHealth = c.auth
-	return cl, nil
+	return &foodTalksClient{c}, nil
 }
+
+// newFoodTalksClientFromEnv 正式站客户端，从中台下发的 env 构造；任一凭证缺失返回 foodtalks.ErrNotConfigured
+// （fail loud）。不留默认 Base URL：测试/正式环境域名不同，写死任何一个都会让缺配置静默打错环境。不挂凭证健康。
+func newFoodTalksClientFromEnv() (*foodTalksClient, error) {
+	return foodTalksClients{}.client(foodTalksMain)
+}
+
+// 各线要的接口都由同一个客户端满足。
+var (
+	_ siteReader         = (*foodTalksClient)(nil)
+	_ foodTalksAPI       = (*foodTalksClient)(nil)
+	_ foodTalksFlashAPI  = (*foodTalksClient)(nil)
+	_ foodTalksBannerAPI = (*foodTalksClient)(nil)
+	_ contribSiteAPI     = (*foodTalksClient)(nil)
+)
 
 // lineClient 快讯、客户投稿这种自己定发哪个站的线写的客户端：只给认识的站；正式站只在排版工具连的就是正式环境时给
 // （临时测试实例连着测试环境，不能冒称正式站写，红线 53、55）。两种拒绝由线自己说成人话。
@@ -175,7 +194,7 @@ func (p *publishPipeline) sites() foodTalksClients { return foodTalksClients{aut
 // siteAPI 这篇稿该读写的那个 FoodTalks。流水线里取 FoodTalks 客户端只走这里（有源码测试守着）。
 func (p *publishPipeline) siteAPI(job publishJob) (foodTalksAPI, error) {
 	if p == nil {
-		return nil, errFoodTalksNotConfigured
+		return nil, foodtalks.ErrNotConfigured
 	}
 	if job.FoodTalksSite == foodTalksSiteTest {
 		if p.testFoodTalks == nil {
@@ -187,7 +206,7 @@ func (p *publishPipeline) siteAPI(job publishJob) (foodTalksAPI, error) {
 		return nil, errors.New("任务记的 FoodTalks 站点不认识：" + job.FoodTalksSite)
 	}
 	if p.foodTalks == nil {
-		return nil, errFoodTalksNotConfigured
+		return nil, foodtalks.ErrNotConfigured
 	}
 	return p.foodTalks()
 }

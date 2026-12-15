@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 // 发布后台的接口哪条由哪道门守着：不带凭证、带服务令牌、带 CI 操作令牌各敲一次，看是被门挡下（记门回的错）还是进了接口（ok）。
@@ -158,7 +160,7 @@ func TestPublishRecoveryOrder(t *testing.T) {
 	var events []string
 	env.pipeline.spawn = func(func()) { events = append(events, "spawn") }
 	env.pipeline.externalSpawn = func(func()) { events = append(events, "external") }
-	env.pipeline.homeBanners = func() (foodTalksBannerAPI, error) { return nil, errFoodTalksNotConfigured }
+	env.pipeline.homeBanners = func() (foodTalksBannerAPI, error) { return nil, foodtalks.ErrNotConfigured }
 	job, _, err := env.store.createSeeded("site:recover-order", testPublishSourceURL, func(j *publishJob) {
 		j.Stage = publishStageCreated
 		j.Flow = publishFlowAutoReprint

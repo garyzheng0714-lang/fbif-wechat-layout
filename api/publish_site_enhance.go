@@ -27,10 +27,9 @@ import (
 	"strings"
 	"unicode"
 
+	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/plaintext"
 )
-
-// ---- 目录（toc） ----
 
 // 触发口径对齐网站排版规范（2026-08-17，飞书《FoodTalks 网站排版规范（新）》step2-3）：
 // 「文章字数超 3000 且一二级标题 5 个及以上」→ 正文纯文本 ≥ 3000 字 且 h2+h3 合计 ≥ 5。
@@ -122,8 +121,6 @@ func publishSiteTocForContent(contentHTML string, withSecondary bool) (string, s
 	}
 	return out.String(), string(tocJSON)
 }
-
-// ---- Mote / 内容系列识别 ----
 
 func publishSiteNormalizeAuthor(v string) string {
 	v = strings.ToLower(v)
@@ -326,18 +323,18 @@ func publishSiteLinkSeriesAlbums(contentHTML, front string, tagIDFor func(name s
 type siteSeriesTags struct {
 	ctx    context.Context
 	ft     foodTalksAPI
-	own    []foodTalksNewsTag
+	own    []foodtalks.NewsTag
 	create bool
 	cache  map[string]int64
-	used   []foodTalksNewsTag
+	used   []foodtalks.NewsTag
 }
 
-func newSiteSeriesTags(ctx context.Context, ft foodTalksAPI, own []foodTalksNewsTag, create bool) *siteSeriesTags {
+func newSiteSeriesTags(ctx context.Context, ft foodTalksAPI, own []foodtalks.NewsTag, create bool) *siteSeriesTags {
 	return &siteSeriesTags{ctx: ctx, ft: ft, own: own, create: create, cache: map[string]int64{}}
 }
 
 func (s *siteSeriesTags) id(name string, declared bool) int64 {
-	want := normalizeFoodTalksSourceName(name)
+	want := foodtalks.NormalizeSourceName(name)
 	if id := s.cache[want]; id > 0 {
 		return id
 	}
@@ -346,15 +343,15 @@ func (s *siteSeriesTags) id(name string, declared bool) int64 {
 		log.Printf("publish: 查询系列标签 %q 失败：%v", name, err)
 		return 0
 	}
-	id, tagName := matchFoodTalksSourceID(tags, name), name
+	id, tagName := foodtalks.MatchSourceID(tags, name), name
 	if id == 0 && declared {
 		// 只有段首声明说的是本文自己的系列；合集链接指向的是别的系列（63149 的「伴手礼系列」），不能套本文标签。
 		id, tagName = uniqueSeriesTag(s.own, func(n string) bool { return strings.HasSuffix(n, "系列") })
 	}
 	if id == 0 {
-		var candidates []foodTalksNewsTag
+		var candidates []foodtalks.NewsTag
 		for _, t := range tags {
-			candidates = append(candidates, foodTalksNewsTag{TagID: t.ID, TagName: t.Name})
+			candidates = append(candidates, foodtalks.NewsTag{TagID: t.ID, TagName: t.Name})
 		}
 		id, tagName = uniqueSeriesTag(candidates, func(n string) bool { return strings.HasSuffix(n, want) })
 	}
@@ -376,15 +373,15 @@ func (s *siteSeriesTags) id(name string, declared bool) int64 {
 			return id
 		}
 	}
-	s.used = append(s.used, foodTalksNewsTag{TagID: id, TagName: tagName})
+	s.used = append(s.used, foodtalks.NewsTag{TagID: id, TagName: tagName})
 	return id
 }
 
 // uniqueSeriesTag 返回唯一满足条件（按规范化名判断）的标签；零个或多个都返回 0。
-func uniqueSeriesTag(tags []foodTalksNewsTag, ok func(normalizedName string) bool) (int64, string) {
-	var hit foodTalksNewsTag
+func uniqueSeriesTag(tags []foodtalks.NewsTag, ok func(normalizedName string) bool) (int64, string) {
+	var hit foodtalks.NewsTag
 	for _, t := range tags {
-		if t.TagID <= 0 || !ok(normalizeFoodTalksSourceName(t.TagName)) || t.TagID == hit.TagID {
+		if t.TagID <= 0 || !ok(foodtalks.NormalizeSourceName(t.TagName)) || t.TagID == hit.TagID {
 			continue
 		}
 		if hit.TagID > 0 {
@@ -397,12 +394,12 @@ func uniqueSeriesTag(tags []foodTalksNewsTag, ok func(normalizedName string) boo
 
 // publishSiteMergeSeriesTags 把本稿用到的系列标签补进文章标签：紧跟 Mote 标签之后，总数仍最多 3 个
 // （Mote/系列优先，超出的 AI 标签让位）。
-func publishSiteMergeSeriesTags(tags, series []foodTalksNewsTag) []foodTalksNewsTag {
+func publishSiteMergeSeriesTags(tags, series []foodtalks.NewsTag) []foodtalks.NewsTag {
 	have := map[int64]bool{}
 	for _, t := range tags {
 		have[t.TagID] = true
 	}
-	var add []foodTalksNewsTag
+	var add []foodtalks.NewsTag
 	for _, t := range series {
 		if !have[t.TagID] {
 			have[t.TagID] = true
@@ -416,7 +413,7 @@ func publishSiteMergeSeriesTags(tags, series []foodTalksNewsTag) []foodTalksNews
 	if len(tags) > 0 && tags[0].TagName == publishSiteMoteTagName {
 		at = 1
 	}
-	out := append(append(append([]foodTalksNewsTag{}, tags[:at]...), add...), tags[at:]...)
+	out := append(append(append([]foodtalks.NewsTag{}, tags[:at]...), add...), tags[at:]...)
 	if len(out) > publishSiteMaxNewsTags {
 		out = out[:publishSiteMaxNewsTags]
 	}
@@ -472,7 +469,7 @@ const publishSiteMaxNewsTags = 3 // 7 月 256 篇实证：编辑习惯每篇 1-2
 // 品类关键词，与 7 月高频标签「瑞幸咖啡/零食/新茶饮」同型）。
 // 只按规范化名称在新闻标签库（tag_type_id=6）等值解析，解析不到就跳过；不自动创建，
 // 避免把模型输出/正则抽取物写进全局标签库。总数上限 3。
-func (p *publishPipeline) siteNewsTagsFor(ctx context.Context, job publishJob) []foodTalksNewsTag {
+func (p *publishPipeline) siteNewsTagsFor(ctx context.Context, job publishJob) []foodtalks.NewsTag {
 	if !p.hasSiteAPI(job) {
 		return nil
 	}
@@ -500,14 +497,14 @@ func (p *publishPipeline) siteNewsTagsFor(ctx context.Context, job publishJob) [
 		log.Printf("publish: 新闻标签解析不可用（任务 #%d）：%v", job.ID, err)
 		return nil
 	}
-	var out []foodTalksNewsTag
+	var out []foodtalks.NewsTag
 	seen := map[int64]bool{}
 	seenName := map[string]bool{}
 	for _, name := range wanted {
 		if len(out) >= publishSiteMaxNewsTags {
 			break
 		}
-		norm := normalizeFoodTalksSourceName(name)
+		norm := foodtalks.NormalizeSourceName(name)
 		if seenName[norm] {
 			continue
 		}
@@ -517,7 +514,7 @@ func (p *publishPipeline) siteNewsTagsFor(ctx context.Context, job publishJob) [
 			log.Printf("publish: 查询新闻标签 %q 失败（任务 #%d）：%v", name, job.ID, err)
 			continue
 		}
-		id := matchFoodTalksSourceID(tags, name)
+		id := foodtalks.MatchSourceID(tags, name)
 		if id == 0 {
 			log.Printf("publish: 新闻标签 %q 不在 CMS 标签库（任务 #%d），跳过不自动创建", name, job.ID)
 			continue
@@ -526,7 +523,7 @@ func (p *publishPipeline) siteNewsTagsFor(ctx context.Context, job publishJob) [
 			continue
 		}
 		seen[id] = true
-		out = append(out, foodTalksNewsTag{TagID: id, TagName: name})
+		out = append(out, foodtalks.NewsTag{TagID: id, TagName: name})
 	}
 	return out
 }

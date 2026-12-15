@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 func TestExtractArticleDigest(t *testing.T) {
@@ -101,10 +103,10 @@ func TestSyncWechatMetaReplacesFooterCoverAndAISummary(t *testing.T) {
 	env := newPublishTestEnv(t)
 	job := publishedJobForMetaSync(t, env, "https://mmbiz.qpic.cn/bobo-card.webp", "AI 摘要。")
 	env.ft.mu.Lock()
-	env.ft.newsByID = map[int64]foodTalksNewsDetail{job.FoodTalksNewsID: {
+	env.ft.newsByID = map[int64]foodtalks.NewsDetail{job.FoodTalksNewsID: {
 		ID: job.FoodTalksNewsID, Title: "编辑改过的标题", CoverImg: "https://mmbiz.qpic.cn/bobo-card.webp", Summary: "AI 摘要。",
-		Content: "<p>网站现稿正文</p>", PublishStatus: foodTalksPublishStatusPublished, Language: "ZH",
-		NewsTags: []foodTalksNewsTag{{TagID: 1}},
+		Content: "<p>网站现稿正文</p>", PublishStatus: foodtalks.PublishStatusPublished, Language: "ZH",
+		NewsTags: []foodtalks.NewsTag{{TagID: 1}},
 	}}
 	env.ft.mu.Unlock()
 
@@ -121,7 +123,7 @@ func TestSyncWechatMetaReplacesFooterCoverAndAISummary(t *testing.T) {
 	if put.CoverImg != ossURLFor("https://mmbiz.qpic.cn/wechat-cover.jpg") || put.Summary != "公众号摘要。" {
 		t.Fatalf("写回的封面/摘要不对：cover=%q summary=%q", put.CoverImg, put.Summary)
 	}
-	if put.Content != "<p>网站现稿正文</p>" || put.Title != "编辑改过的标题" || len(put.NewsTags) != 1 || put.PublishStatus != foodTalksPublishStatusPublished {
+	if put.Content != "<p>网站现稿正文</p>" || put.Title != "编辑改过的标题" || len(put.NewsTags) != 1 || put.PublishStatus != foodtalks.PublishStatusPublished {
 		t.Fatalf("其余字段必须按网站现稿原样写回：%+v", put)
 	}
 	got, _ := env.store.ByID(job.ID)
@@ -135,9 +137,9 @@ func TestSyncWechatMetaKeepsManualEdits(t *testing.T) {
 	env := newPublishTestEnv(t)
 	job := publishedJobForMetaSync(t, env, ossURLFor("https://mmbiz.qpic.cn/a.jpg"), "AI 摘要。")
 	env.ft.mu.Lock()
-	env.ft.newsByID = map[int64]foodTalksNewsDetail{job.FoodTalksNewsID: {
+	env.ft.newsByID = map[int64]foodtalks.NewsDetail{job.FoodTalksNewsID: {
 		ID: job.FoodTalksNewsID, Title: job.Title, CoverImg: "https://oss.example.com/manual.jpg", Summary: "编辑手改的摘要",
-		Content: "<p>正文</p>", PublishStatus: foodTalksPublishStatusPublished,
+		Content: "<p>正文</p>", PublishStatus: foodtalks.PublishStatusPublished,
 	}}
 	_, updatesBefore := len(env.ft.createStatuses), len(env.ft.updateStatuses)
 	env.ft.mu.Unlock()
@@ -158,7 +160,7 @@ func TestSyncWechatMetaHTTPRequiresAdmin(t *testing.T) {
 	env := newPublishTestEnv(t)
 	job := publishedJobForMetaSync(t, env, "https://mmbiz.qpic.cn/bobo-card.webp", "AI 摘要。")
 	env.ft.mu.Lock()
-	env.ft.newsByID = map[int64]foodTalksNewsDetail{job.FoodTalksNewsID: {
+	env.ft.newsByID = map[int64]foodtalks.NewsDetail{job.FoodTalksNewsID: {
 		ID: job.FoodTalksNewsID, Title: job.Title, CoverImg: "https://mmbiz.qpic.cn/bobo-card.webp", Summary: "AI 摘要。", Content: "<p>正文</p>", PublishStatus: 1,
 	}}
 	env.ft.mu.Unlock()

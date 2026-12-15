@@ -2,12 +2,8 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -15,6 +11,7 @@ import (
 	"time"
 
 	"fbif-wechat-layout/api/internal/beijing"
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 // 2026-11-28 正式任务 #410 的公众号链接（FBIF食品饮料创新当天头条）。
@@ -23,9 +20,9 @@ const homeBannerTestHeadlineURL = "http://mp.weixin.qq.com/s?__biz=MzA3ODEzMjg5M
 // fakeBannerSite 内存里的官网轮播图后台：建好立刻上线、sort 默认等于 id、没有删除。
 type fakeBannerSite struct {
 	mu       sync.Mutex
-	banners  []foodTalksBanner
+	banners  []foodtalks.Banner
 	nextID   int64
-	creates  []foodTalksNewBanner
+	creates  []foodtalks.NewBanner
 	bans     []int64
 	sorts    map[int64]int64
 	clock    time.Time
@@ -41,25 +38,25 @@ func newFakeBannerSite(t *testing.T) *fakeBannerSite {
 	for i, created := range []string{"2026-11-17 11:04:28", "2026-11-18 09:01:36", "2026-11-19 09:23:04",
 		"2026-11-20 10:49:49", "2026-11-24 09:19:13", "2026-11-25 08:55:02"} {
 		id := int64(5869 + i)
-		site.banners = append(site.banners, foodTalksBanner{
+		site.banners = append(site.banners, foodtalks.Banner{
 			ID: id, Title: fmt.Sprintf("人工 %d", id), URL: fmt.Sprintf("https://www.foodtalks.cn/news/%d", 63400+i),
 			Position: "home", Sort: id, IsActive: 1, CreatedTime: created,
 		})
 	}
 	// 早就下架的一张，考列表只看在架的。
-	site.banners = append(site.banners, foodTalksBanner{ID: 5868, Title: "旧的", URL: "https://www.foodtalks.cn/news/63392",
+	site.banners = append(site.banners, foodtalks.Banner{ID: 5868, Title: "旧的", URL: "https://www.foodtalks.cn/news/63392",
 		Position: "home", Sort: 5868, IsBanned: 1, IsActive: 1, CreatedTime: "2026-11-12 13:48:35"})
 	return site
 }
 
-func (s *fakeBannerSite) CreateBanner(_ context.Context, b foodTalksNewBanner) (int64, error) {
+func (s *fakeBannerSite) CreateBanner(_ context.Context, b foodtalks.NewBanner) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.creates = append(s.creates, b)
 	id := s.nextID
 	s.nextID++
 	s.clock = s.clock.Add(time.Minute)
-	s.banners = append(s.banners, foodTalksBanner{ID: id, Title: b.Title, Img: b.Img, ImgMobile: b.ImgMobile, URL: b.URL,
+	s.banners = append(s.banners, foodtalks.Banner{ID: id, Title: b.Title, Img: b.Img, ImgMobile: b.ImgMobile, URL: b.URL,
 		Position: b.Position, Sort: id, IsActive: 1, CreatedTime: s.clock.Format("2006-01-02 15:04:05")})
 	if !s.createOK {
 		return 0, errors.New("FoodTalks 接口不可达（POST /basic/admin/advertisement）: context deadline exceeded")
@@ -67,16 +64,16 @@ func (s *fakeBannerSite) CreateBanner(_ context.Context, b foodTalksNewBanner) (
 	return id, nil
 }
 
-func (s *fakeBannerSite) ListBanners(_ context.Context, q foodTalksBannerQuery) ([]foodTalksBanner, error) {
+func (s *fakeBannerSite) ListBanners(_ context.Context, q foodtalks.BannerQuery) ([]foodtalks.Banner, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.listErr != nil {
 		return nil, s.listErr
 	}
-	var out []foodTalksBanner
+	var out []foodtalks.Banner
 	for i := len(s.banners) - 1; i >= 0; i-- {
 		b := s.banners[i]
-		if (q.Position != "" && b.Position != q.Position) || (q.OnlyLive && !b.live()) ||
+		if (q.Position != "" && b.Position != q.Position) || (q.OnlyLive && !b.Live()) ||
 			(q.Title != "" && !strings.Contains(b.Title, q.Title)) {
 			continue
 		}
@@ -95,7 +92,7 @@ func (s *fakeBannerSite) BanBanner(_ context.Context, id int64) error {
 			return nil
 		}
 	}
-	return &foodTalksAPIError{Code: 1, Msg: "广告不存在"}
+	return &foodtalks.APIError{Code: 1, Msg: "广告不存在"}
 }
 
 func (s *fakeBannerSite) SortBanner(_ context.Context, id, sort int64) error {
@@ -108,12 +105,12 @@ func (s *fakeBannerSite) SortBanner(_ context.Context, id, sort int64) error {
 			return nil
 		}
 	}
-	return &foodTalksAPIError{Code: 1, Msg: "广告不存在"}
+	return &foodtalks.APIError{Code: 1, Msg: "广告不存在"}
 }
 
 // homepage 前台首页看到的：在架的，sort 大的在前。
-func (s *fakeBannerSite) homepage() []foodTalksBanner {
-	live, _ := s.ListBanners(context.Background(), foodTalksBannerQuery{Position: "home", OnlyLive: true})
+func (s *fakeBannerSite) homepage() []foodtalks.Banner {
+	live, _ := s.ListBanners(context.Background(), foodtalks.BannerQuery{Position: "home", OnlyLive: true})
 	for i := 1; i < len(live); i++ {
 		for j := i; j > 0 && live[j].Sort > live[j-1].Sort; j-- {
 			live[j], live[j-1] = live[j-1], live[j]
@@ -131,7 +128,7 @@ type homeBannerTestEnv struct {
 
 func newHomeBannerTestEnv(t *testing.T) *homeBannerTestEnv {
 	t.Helper()
-	t.Setenv("FOODTALKS_FRONT_URL", "https://www.foodtalks.cn")
+	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
 	t.Setenv(deploymentWritesPausedEnv, "")
 	env := &homeBannerTestEnv{
 		store: newPublishJobStore(filepath.Join(t.TempDir(), "publish-jobs.json")),
@@ -240,7 +237,7 @@ func TestHomeBannerCreatesNewestAndRetiresOldest(t *testing.T) {
 	if len(env.site.creates) != 1 {
 		t.Fatalf("应只建一张，实际 %d", len(env.site.creates))
 	}
-	want := foodTalksNewBanner{Img: job.CoverURL, ImgMobile: job.CoverURL, Position: "home", Title: job.Title, URL: "https://www.foodtalks.cn/news/63487"}
+	want := foodtalks.NewBanner{Img: job.CoverURL, ImgMobile: job.CoverURL, Position: "home", Title: job.Title, URL: "https://www.foodtalks.cn/news/63487"}
 	if env.site.creates[0] != want {
 		t.Fatalf("新建的字段不对：\n got %+v\nwant %+v", env.site.creates[0], want)
 	}
@@ -374,13 +371,13 @@ func TestHomeBannerSkipsWhenArticleWentOffline(t *testing.T) {
 // 三个发布出口之一（后台已发布对账）真的会记待办：别的出口同走 markPublishedFollowUps。
 func TestHomeBannerMarkedWhenManualCMSPublishAcked(t *testing.T) {
 	env := newPublishTestEnv(t)
-	t.Setenv("FOODTALKS_FRONT_URL", "https://www.foodtalks.cn")
+	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
 	job := seedManualCMSJob(t, env, publishStageFailed, 63487, "杨洋推着小车给打工人送可口可乐，这波操作为何刷屏？")
 	if _, err := env.store.Update(job.ID, func(j *publishJob) { j.SourceURL = homeBannerTestHeadlineURL }); err != nil {
 		t.Fatal(err)
 	}
 	env.ft.mu.Lock()
-	env.ft.searchRecords = []foodTalksNewsListItem{{ID: 63487, Title: job.Title, PublishStatus: foodTalksPublishStatusPublished}}
+	env.ft.searchRecords = []foodtalks.NewsListItem{{ID: 63487, Title: job.Title, PublishStatus: foodtalks.PublishStatusPublished}}
 	env.ft.mu.Unlock()
 	got, err := env.pipeline.ackManualCMSPublication(context.Background(), job.ID)
 	if err != nil {
@@ -388,67 +385,5 @@ func TestHomeBannerMarkedWhenManualCMSPublishAcked(t *testing.T) {
 	}
 	if got.HomeBanner.State != homeBannerPending {
 		t.Fatalf("当天头条记为已发布时应记首页轮播图待办：%+v", got.HomeBanner)
-	}
-}
-
-// 客户端：参数都在网址里（放请求体会回参数错误），正式环境不带浏览器头。
-func TestFoodTalksBannerClientRequests(t *testing.T) {
-	type call struct{ method, path, query, body string }
-	var calls []call
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		calls = append(calls, call{r.Method, r.URL.Path, r.URL.RawQuery, string(body)})
-		if r.Header.Get("Origin") != "" || r.Header.Get("User-Agent") != "" || r.Header.Get("Authorization") != "Bearer tok" {
-			t.Errorf("正式环境只带凭证：Origin=%q UA=%q", r.Header.Get("Origin"), r.Header.Get("User-Agent"))
-		}
-		switch {
-		case r.Method == http.MethodPost:
-			fmt.Fprint(w, `{"code":0,"msg":"success","data":5875}`)
-		case strings.HasSuffix(r.URL.Path, "/page"):
-			json.NewEncoder(w).Encode(map[string]any{"code": 0, "msg": "success", "data": map[string]any{"records": []map[string]any{
-				{"id": 5875, "position": "home", "isBanned": 0, "isActive": 1, "url": "https://www.foodtalks.cn/news/63487"},
-				{"id": 5868, "position": "home", "isBanned": 1, "isActive": 1},
-				{"id": 99, "position": "news", "isBanned": 0, "isActive": 1},
-			}}})
-		default:
-			fmt.Fprint(w, `{"code":0,"msg":"success","data":true}`)
-		}
-	}))
-	defer srv.Close()
-	t.Setenv("FOODTALKS_BASE_URL", srv.URL)
-	t.Setenv("FOODTALKS_TOKEN", "tok")
-	t.Setenv("FOODTALKS_ORIGIN", "")
-	cli, err := newFoodTalksClientFromEnv()
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	id, err := cli.CreateBanner(ctx, foodTalksNewBanner{Img: "i", ImgMobile: "i", Position: "home", Title: "t", URL: "u"})
-	if err != nil || id != 5875 {
-		t.Fatalf("CreateBanner: %d %v", id, err)
-	}
-	live, err := cli.ListBanners(ctx, foodTalksBannerQuery{Position: "home", OnlyLive: true})
-	if err != nil || len(live) != 1 || live[0].ID != 5875 {
-		t.Fatalf("列表应只留首页在架的：%+v %v", live, err)
-	}
-	if err := cli.BanBanner(ctx, 5869); err != nil {
-		t.Fatal(err)
-	}
-	if err := cli.SortBanner(ctx, 5875, 5880); err != nil {
-		t.Fatal(err)
-	}
-	want := []call{
-		{"POST", "/basic/admin/advertisement", "", `{"img":"i","imgMobile":"i","position":"home","title":"t","url":"u"}`},
-		{"GET", "/basic/admin/advertisement/page", "current=1&isBanned=0&position=home&size=50", ""},
-		{"PUT", "/basic/admin/advertisement/banned", "bannedStatus=1&id=5869", ""},
-		{"PUT", "/basic/admin/advertisement/sort", "id=5875&sort=5880", ""},
-	}
-	if len(calls) != len(want) {
-		t.Fatalf("calls=%+v", calls)
-	}
-	for i := range want {
-		if calls[i] != want[i] {
-			t.Errorf("第 %d 个请求：\n got %+v\nwant %+v", i+1, calls[i], want[i])
-		}
 	}
 }

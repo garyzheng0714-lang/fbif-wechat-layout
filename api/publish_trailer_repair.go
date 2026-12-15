@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 type wechatTrailerRepairItem struct {
@@ -71,7 +73,7 @@ type trailerRepair struct {
 	html     string
 	imageMap string
 	render   publishRenderResult
-	site     foodTalksNews
+	site     foodtalks.News
 }
 
 // apply 落到任务上；siteContent 是 FoodTalks 上现在的正文。
@@ -107,9 +109,9 @@ func (p *publishPipeline) repairPublishedWechatTrailer(ctx context.Context, jobI
 	if err != nil {
 		return job, err
 	}
-	news, wrote, err := p.editLiveNews(ctx, ft, job.FoodTalksNewsID, liveNewsEdit{
+	news, wrote, err := p.editLiveNews(ctx, ft, job, liveNewsEdit{
 		readFailed: "切尾前读取 FoodTalks 现稿失败，未覆盖",
-		edit: func(news *foodTalksNews, live foodTalksNewsDetail) (bool, error) {
+		edit: func(news *foodtalks.News, live foodtalks.NewsDetail) (bool, error) {
 			news.Content, news.TOC = repair.site.Content, repair.site.TOC
 			if live.Content == news.Content && live.TOC == news.TOC {
 				return false, nil // 线上已经是切好的（上次写成了、本地没记上）：只记到本地。
@@ -119,7 +121,7 @@ func (p *publishPipeline) repairPublishedWechatTrailer(ctx context.Context, jobI
 			}
 			return true, nil
 		},
-		write: func(news foodTalksNews) error { return p.writeTrailerRepair(ctx, ft, job, repair, news) },
+		write: func(news foodtalks.News) error { return p.writeTrailerRepair(ctx, ft, job, repair, news) },
 	})
 	if err != nil {
 		if latest, loadErr := p.store.ByID(job.ID); loadErr == nil {
@@ -202,12 +204,12 @@ func (p *publishPipeline) prepareTrailerRepair(ctx context.Context, job publishJ
 	repair := trailerRepair{html: html, imageMap: string(mapJSON), render: result}
 	assembled := job
 	assembled.ContentHTML = html
-	repair.site, err = p.buildSiteNews(ctx, assembled, foodTalksPublishStatusPublished)
+	repair.site, err = p.buildSiteNews(ctx, assembled, foodtalks.PublishStatusPublished)
 	return repair, err
 }
 
 // writeTrailerRepair 落意图、改 FoodTalks、认结果（writeSite）；写成了才把切好的正文记到本地。
-func (p *publishPipeline) writeTrailerRepair(ctx context.Context, ft foodTalksAPI, job publishJob, repair trailerRepair, news foodTalksNews) error {
+func (p *publishPipeline) writeTrailerRepair(ctx context.Context, ft foodTalksAPI, job publishJob, repair trailerRepair, news foodtalks.News) error {
 	siteHash := publishRenderOutputHash(news.Content)
 	intentKey := fmt.Sprintf("foodtalks-trailer-repair:job-%d:%s", job.ID, siteHash)
 	_, swapped, err := p.store.UpdateIf(job.ID, trailerRepairUnchanged(job), func(current *publishJob) {

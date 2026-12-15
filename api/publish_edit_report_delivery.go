@@ -30,6 +30,7 @@ import (
 	"fbif-wechat-layout/api/internal/beijing"
 	"fbif-wechat-layout/api/internal/durable"
 	"fbif-wechat-layout/api/internal/feishu"
+	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/plaintext"
 )
 
@@ -220,14 +221,14 @@ func (p *publishPipeline) buildPublishEditReport(ctx context.Context, start, end
 	for _, job := range eligible {
 		live, err := ft.GetNews(ctx, job.FoodTalksNewsID)
 		if err != nil {
-			if errors.Is(err, errFoodTalksUnauthorized) || ctx.Err() != nil {
+			if errors.Is(err, foodtalks.ErrUnauthorized) || ctx.Err() != nil {
 				return report, err
 			}
 			log.Printf("publish: 手改周报读取 FoodTalks 资讯 %d（任务 #%d）失败：%v", job.FoodTalksNewsID, job.ID, err)
 			report.Unreadable++
 			continue
 		}
-		if live.PublishStatus != foodTalksPublishStatusPublished {
+		if live.PublishStatus != foodtalks.PublishStatusPublished {
 			continue
 		}
 		report.Compared++

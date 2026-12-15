@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 const (
@@ -146,6 +147,10 @@ func publishUnpublishWindowOpen(job publishJob, now time.Time) bool {
 	return ok && now.Before(deadline)
 }
 
+func publishUnpublishAvailable(job publishJob, now time.Time) bool {
+	return job.Stage == publishStagePublished && publishedEditConflict(job) == nil && publishUnpublishWindowOpen(job, now)
+}
+
 func publishUnpublishWindowLabel(job publishJob, now time.Time) string {
 	if job.flow().unpublishUnlimited(job) {
 		return "下线不限时间"
@@ -200,11 +205,13 @@ func (p *publishPipeline) requestUnpublish(jobID int64, actor, expectedVersion s
 	}
 	now := pipelineNow(p)
 	versionMismatch := false
+	busy := false
 	job, swapped, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		if current.AutoPublished && (optionalReason(reasons) == "" || strings.TrimSpace(actor) == "") {
 			return false
 		}
-		return publishUnpublishRequestEligible(current, expectedVersion, now, &versionMismatch)
+		busy = p.editingNews(current)
+		return !busy && publishUnpublishRequestEligible(current, expectedVersion, now, &versionMismatch)
 	}, func(current *publishJob) {
 		current.flow().onUnpublishRequest(current, reasons)
 		current.Stage = publishStageUnpublishing
@@ -224,6 +231,9 @@ func (p *publishPipeline) requestUnpublish(jobID int64, actor, expectedVersion s
 		if job.AutoPublished && optionalReason(reasons) == "" {
 			return job, fmt.Errorf("请选择下线原因")
 		}
+		if busy {
+			return job, errLiveNewsBusy
+		}
 		return job, publishUnpublishRequestError(job, now, versionMismatch)
 	}
 	if p.spawn != nil {
@@ -237,9 +247,8 @@ func publishUnpublishRequestEligible(job publishJob, expectedVersion string, now
 		*versionMismatch = true
 		return false
 	}
-	return job.Stage == publishStagePublished && job.FoodTalksNewsID > 0 &&
+	return publishUnpublishAvailable(job, now) && job.FoodTalksNewsID > 0 &&
 		publishStagingTargetMismatch(job) == nil &&
-		!publishSourceResyncBlocksOtherActions(job) && publishUnpublishWindowOpen(job, now) &&
 		job.UnpublishIntentKey == "" && job.RepublishIntentKey == ""
 }
 
@@ -253,8 +262,10 @@ func publishUnpublishRequestError(job publishJob, now time.Time, versionMismatch
 	if job.Stage == publishStagePublished && !publishUnpublishWindowOpen(job, now) {
 		return fmt.Errorf("文章已超过下线窗口：%s", publishUnpublishWindowLabel(job, now))
 	}
-	if job.Stage == publishStagePublished && publishSourceResyncBlocksOtherActions(job) {
-		return errors.New("文章正在重新同步或结果待核对，暂时不能下线")
+	if job.Stage == publishStagePublished {
+		if err := publishedEditConflict(job); err != nil {
+			return fmt.Errorf("%w，暂时不能下线", err)
+		}
 	}
 	return fmt.Errorf("任务当前阶段（%s）无法下线", job.Stage)
 }
@@ -319,7 +330,7 @@ func (p *publishPipeline) stageUnpublish(ctx context.Context, job publishJob) er
 	if err != nil {
 		return err
 	}
-	news, err := p.buildSiteNews(ctx, job, foodTalksPublishStatusOffline)
+	news, err := p.buildSiteNews(ctx, job, foodtalks.PublishStatusOffline)
 	if err != nil {
 		return err
 	}
@@ -379,7 +390,7 @@ func (p *publishPipeline) stageRepublish(ctx context.Context, job publishJob) er
 	if err != nil {
 		return err
 	}
-	news, err := p.buildSiteNews(ctx, job, foodTalksPublishStatusPublished)
+	news, err := p.buildSiteNews(ctx, job, foodtalks.PublishStatusPublished)
 	if err != nil {
 		return err
 	}

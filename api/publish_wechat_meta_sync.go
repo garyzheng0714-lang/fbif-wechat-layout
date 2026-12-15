@@ -13,6 +13,8 @@ import (
 	"log"
 	"net/http"
 	"strings"
+
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 type wechatMetaSyncResult struct {
@@ -44,6 +46,9 @@ func (p *publishPipeline) syncPublishedWechatMeta(ctx context.Context, jobID int
 	if err := publishStagingTargetMismatch(job); err != nil {
 		return res, err
 	}
+	if err := publishedEditConflict(job); err != nil {
+		return res, err
+	}
 	fetched, _, err := p.refetchPublishedWechat(ctx, job, wechatRefetch{
 		fetchFailed: "抓取公众号原文失败", titleChanged: "公众号标题已变为“%s”，为防链接错配未同步",
 	})
@@ -69,9 +74,9 @@ func (p *publishPipeline) syncPublishedWechatMeta(ctx context.Context, jobID int
 		return res, err
 	}
 	coverTemplate := publishCoverIsTemplateImage(job.CoverURL, extractImgSrcs(job.ContentHTML), publishArticleImageSet(job))
-	if _, _, err := p.editLiveNews(ctx, ft, job.FoodTalksNewsID, liveNewsEdit{
+	if _, _, err := p.editLiveNews(ctx, ft, job, liveNewsEdit{
 		readFailed: "读取网站现稿失败，未同步",
-		edit: func(news *foodTalksNews, live foodTalksNewsDetail) (bool, error) {
+		edit: func(news *foodtalks.News, live foodtalks.NewsDetail) (bool, error) {
 			switch {
 			case newCover == "":
 				res.CoverKept = "公众号原文没有封面"
@@ -128,7 +133,6 @@ func (p *publishPipeline) syncPublishedWechatMeta(ctx context.Context, jobID int
 }
 
 func registerPublishWechatMetaRoutes(mux *http.ServeMux, p *publishPipeline, auth *authService) {
-	// 网站上这篇已经是公开稿：不覆盖正文，只把本地任务记为已发布，并原位更新群卡片。
 	// 已发布稿的封面/摘要与公众号对齐：只替换没人手工改过的字段，其余按网站现稿原样写回。
 	mux.HandleFunc("POST /api/publish/jobs/{id}/sync-wechat-meta", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		id, ok := adminPathID(w, r, true, "任务")

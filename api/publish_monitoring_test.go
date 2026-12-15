@@ -26,7 +26,7 @@ func publishMonitoringHasIssue(status publishMonitoringStatus, prefix string) bo
 
 func TestPublishMonitoringReportsOnlyOperationalMetrics(t *testing.T) {
 	t.Setenv(publishSyncServiceTokenEnv, "monitor-secret")
-	t.Setenv("PUBLISH_ADMIN_SERVICE_TOKEN", "admin-service-token")
+	t.Setenv(publishAdminServiceTokenEnv, "admin-service-token")
 	t.Setenv(deploymentWritesPausedEnv, "0")
 	store := newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json"))
 	job, _, err := store.createSeeded("site:https://mp.weixin.qq.com/s/a", "https://mp.weixin.qq.com/s/a", nil)
@@ -487,7 +487,7 @@ func TestAbandonFailedJobClearsRecentFailureAlert(t *testing.T) {
 
 func TestPublishMonitorAlertRequiresMachineTokenAndDelivers(t *testing.T) {
 	t.Setenv(publishSyncServiceTokenEnv, "monitor-secret")
-	t.Setenv("PUBLISH_ADMIN_SERVICE_TOKEN", "admin-service-token")
+	t.Setenv(publishAdminServiceTokenEnv, "admin-service-token")
 	var delivered map[string]any
 	pipeline := &publishPipeline{
 		store: newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json")),

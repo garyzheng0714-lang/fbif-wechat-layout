@@ -7,7 +7,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -22,6 +21,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 // 投稿系统 internal/blocks/testdata/customer-flash.json 那份规范 JSON 抄在这里（测试不读别的仓库的文件），
@@ -146,8 +147,6 @@ func TestContribFlashContentRules(t *testing.T) {
 	}
 }
 
-// ---------- 全流程 ----------
-
 // flashSub 一版客户快讯：一段正文、一张正文图带图注，没有封面、没有视频；图在投稿系统的审稿图地址上。
 func (env *contribTestEnv) flashSub(t *testing.T, version int, subtype string) contribSubmission {
 	t.Helper()
@@ -178,12 +177,9 @@ type contribStatusSink struct {
 
 func (s *contribStatusSink) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	b, _ := io.ReadAll(r.Body)
-	mac := hmac.New(sha256.New, s.key)
-	mac.Write([]byte(r.Header.Get("webhook-id") + "." + r.Header.Get("webhook-timestamp") + "."))
-	mac.Write(b)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if want := "v1," + base64.StdEncoding.EncodeToString(mac.Sum(nil)); r.Header.Get("webhook-signature") != want {
+	if !validTestWebhook(s.key, r.Header, b) {
 		s.errs = append(s.errs, "签名不对："+string(b))
 		w.WriteHeader(http.StatusUnauthorized)
 		return
@@ -551,14 +547,12 @@ func TestContribFlashAmbiguousCreateNeverPublishesTwice(t *testing.T) {
 	})
 }
 
-// ---------- 查重 ----------
-
 // 站上已有同题资讯：点通过后先回待审、卡上标出资讯链接，人再点一次才建快讯；资讯 1 号和快讯 1 号两边认得开。
 func TestContribFlashCrossTypeDuplicateAndSameIDs(t *testing.T) {
 	env := newContribTestEnv(t)
 	env.site.mu.Lock()
 	env.site.nextID = 1
-	env.site.news = map[int64]foodTalksNewsDetail{1: {ID: 1, Title: "示例食品推出燕麦饮品", Content: "<p>别家写的同一件事。</p>", PublishStatus: 1}}
+	env.site.news = map[int64]foodtalks.NewsDetail{1: {ID: 1, Title: "示例食品推出燕麦饮品", Content: "<p>别家写的同一件事。</p>", PublishStatus: 1}}
 	env.site.mu.Unlock()
 	job := approveContribFlash(t, env)
 	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)

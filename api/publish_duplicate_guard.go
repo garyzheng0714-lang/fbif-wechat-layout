@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"fbif-wechat-layout/api/internal/beijing"
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 func normalizeSiteTitle(s string) string {
@@ -27,22 +28,22 @@ func normalizeSiteTitle(s string) string {
 
 // findPublishedSiteDuplicate 在 CMS 中查找与任务同题、已发布、且不是本任务锚点
 // 资讯的文章。命中返回该条列表项。
-func (p *publishPipeline) findPublishedSiteDuplicate(ctx context.Context, job publishJob) (foodTalksNewsListItem, bool, error) {
+func (p *publishPipeline) findPublishedSiteDuplicate(ctx context.Context, job publishJob) (foodtalks.NewsListItem, bool, error) {
 	title := strings.TrimSpace(job.Title)
 	if title == "" || !p.hasSiteAPI(job) {
-		return foodTalksNewsListItem{}, false, nil
+		return foodtalks.NewsListItem{}, false, nil
 	}
 	ft, err := p.siteAPI(job)
 	if err != nil {
-		return foodTalksNewsListItem{}, false, err
+		return foodtalks.NewsListItem{}, false, err
 	}
 	items, err := ft.SearchNewsByTitle(ctx, title)
 	if err != nil {
-		return foodTalksNewsListItem{}, false, err
+		return foodtalks.NewsListItem{}, false, err
 	}
 	want := normalizeSiteTitle(title)
 	for _, item := range items {
-		if item.PublishStatus != foodTalksPublishStatusPublished || item.IsBanned != 0 {
+		if item.PublishStatus != foodtalks.PublishStatusPublished || item.IsBanned != 0 {
 			continue
 		}
 		if item.ID == job.FoodTalksNewsID {
@@ -53,7 +54,7 @@ func (p *publishPipeline) findPublishedSiteDuplicate(ctx context.Context, job pu
 		}
 		return item, true, nil
 	}
-	return foodTalksNewsListItem{}, false, nil
+	return foodtalks.NewsListItem{}, false, nil
 }
 
 // siteDuplicateAutoCloseWindow 站上同名稿在这段时间内发布的，才认定是同一篇、进站前自动关；更早的同名稿

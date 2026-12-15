@@ -775,7 +775,7 @@ func TestRulePresetRejectsInvalidBehavior(t *testing.T) {
 }
 
 func TestRuleActiveCanBeSelectedPerAccount(t *testing.T) {
-	t.Setenv("PUBLISH_ADMIN_SERVICE_TOKEN", "secret")
+	t.Setenv(publishAdminServiceTokenEnv, "secret")
 	store := newRulePresetStore(filepath.Join(t.TempDir(), "rules.json"))
 	mux := http.NewServeMux()
 	registerRulePresetHandlers(mux, store)
@@ -882,7 +882,7 @@ func TestRulePresetPublicCatalogOmitsRuleBodies(t *testing.T) {
 }
 
 func TestRulePresetAdminHandlersRequireRole(t *testing.T) {
-	t.Setenv("PUBLISH_ADMIN_SERVICE_TOKEN", "secret")
+	t.Setenv(publishAdminServiceTokenEnv, "secret")
 	mux := http.NewServeMux()
 	registerRulePresetHandlers(mux, newRulePresetStore(filepath.Join(t.TempDir(), "rules.json")))
 
@@ -919,7 +919,7 @@ func TestRulePresetPasswordLoginEndpointRemoved(t *testing.T) {
 }
 
 func TestRuleAdminDoesNotDependOnPasswordConfiguration(t *testing.T) {
-	t.Setenv("PUBLISH_ADMIN_SERVICE_TOKEN", "secret")
+	t.Setenv(publishAdminServiceTokenEnv, "secret")
 	mux := http.NewServeMux()
 	registerRulePresetHandlers(mux, newRulePresetStore(filepath.Join(t.TempDir(), "rules.json")))
 
@@ -1052,7 +1052,7 @@ func TestRulePresetStoreWritesRollbackReadableLegacyShadowFields(t *testing.T) {
 }
 
 func TestRulePresetHandlersKeepLegacyResponseShapeOnV2Store(t *testing.T) {
-	t.Setenv("PUBLISH_ADMIN_SERVICE_TOKEN", "secret")
+	t.Setenv(publishAdminServiceTokenEnv, "secret")
 	path := filepath.Join(t.TempDir(), "rules.json")
 	store := newRulePresetStore(path)
 	if _, err := store.upsertWithExpectedRevision(rulePreset{
@@ -1114,7 +1114,7 @@ func TestRulePresetHandlersKeepLegacyResponseShapeOnV2Store(t *testing.T) {
 }
 
 func TestRulePresetAdminRejectsInvalidConfig(t *testing.T) {
-	t.Setenv("PUBLISH_ADMIN_SERVICE_TOKEN", "secret")
+	t.Setenv(publishAdminServiceTokenEnv, "secret")
 	mux := http.NewServeMux()
 	registerRulePresetHandlers(mux, newRulePresetStore(filepath.Join(t.TempDir(), "rules.json")))
 
@@ -1323,7 +1323,7 @@ func TestRulePresetAdminRejectsInvalidConfig(t *testing.T) {
 }
 
 func TestRulePresetAdminAcceptsThemeJustifyParagraphs(t *testing.T) {
-	t.Setenv("PUBLISH_ADMIN_SERVICE_TOKEN", "secret")
+	t.Setenv(publishAdminServiceTokenEnv, "secret")
 	mux := http.NewServeMux()
 	registerRulePresetHandlers(mux, newRulePresetStore(filepath.Join(t.TempDir(), "rules.json")))
 
@@ -1353,7 +1353,7 @@ func TestRulePresetAdminAcceptsThemeJustifyParagraphs(t *testing.T) {
 }
 
 func TestRulePresetAcceptsMoreArticlesDefaultCards(t *testing.T) {
-	t.Setenv("PUBLISH_ADMIN_SERVICE_TOKEN", "secret")
+	t.Setenv(publishAdminServiceTokenEnv, "secret")
 	path := filepath.Join(t.TempDir(), "rules.json")
 	store := newRulePresetStore(path)
 	mux := http.NewServeMux()
@@ -1516,7 +1516,7 @@ func TestDefaultRuleStoreDocumentIncludesFoodTalksSite(t *testing.T) {
 }
 
 func TestRulePresetAdminAcceptsModularConfigAndProjectsFlatLegacyPreset(t *testing.T) {
-	t.Setenv("PUBLISH_ADMIN_SERVICE_TOKEN", "secret")
+	t.Setenv(publishAdminServiceTokenEnv, "secret")
 	store := newRulePresetStore(filepath.Join(t.TempDir(), "rules.json"))
 	mux := http.NewServeMux()
 	registerRulePresetHandlers(mux, store)

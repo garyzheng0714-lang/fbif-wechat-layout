@@ -24,6 +24,7 @@ import (
 
 	"fbif-wechat-layout/api/internal/beijing"
 	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/jobline"
 	"fbif-wechat-layout/api/internal/riskcheck"
 )
@@ -66,6 +67,16 @@ func (j flashJob) siteKey() string {
 func (j flashJob) siteName() string { return foodTalksSiteLabel(j.siteKey()) }
 func (j flashJob) flashURL(id int64) string {
 	return foodTalksSiteFrontURL(j.siteKey()) + "/flash/" + strconv.FormatInt(id, 10)
+}
+
+// foodTalksFlashAPI 快讯要用的几件事；生产是 *foodTalksClient，测试换成内存里的假后台。
+type foodTalksFlashAPI interface {
+	siteReader
+	CreateFlash(ctx context.Context, f foodtalks.NewFlash) (int64, error)
+	GetFlash(ctx context.Context, id int64) (foodtalks.Flash, error)
+	SearchFlashes(ctx context.Context, title string, size int) ([]foodtalks.Flash, error)
+	BanFlash(ctx context.Context, id int64) error
+	RecentNewsTitles(ctx context.Context, size int) ([]foodtalks.NewsListItem, error)
 }
 
 // flashSiteClient 快讯写的客户端（正式站的挂流水线的凭证健康，见 foodTalksClients）。
@@ -406,7 +417,7 @@ func (p *flashPipeline) siteRecent(ctx context.Context, job flashJob) []string {
 	if flashes, err := site.SearchFlashes(ctx, "", 2*flashSiteRecent); err == nil {
 		n := 0
 		for _, f := range flashes {
-			if f.live() && n < flashSiteRecent {
+			if f.Live() && n < flashSiteRecent {
 				out = append(out, "快讯 "+flashDay(f.PublishTime)+" "+f.Title)
 				n++
 			}
@@ -417,7 +428,7 @@ func (p *flashPipeline) siteRecent(ctx context.Context, job flashJob) []string {
 	if news, err := site.RecentNewsTitles(ctx, 2*flashSiteRecent); err == nil {
 		n := 0
 		for _, item := range news {
-			if item.PublishStatus == foodTalksPublishStatusPublished && item.IsBanned == 0 && n < flashSiteRecent {
+			if item.PublishStatus == foodtalks.PublishStatusPublished && item.IsBanned == 0 && n < flashSiteRecent {
 				out = append(out, "资讯 "+flashDay(item.PublishTime)+" "+item.Title)
 				n++
 			}
@@ -727,13 +738,13 @@ func splitFlashParagraphs(body string) []string {
 // flashesCreatedSince 建过但没记上编号时认回用：按标题找记下尝试那一刻（since）之后才建出来的同题快讯
 // （别的任务早先发过的同题旧快讯不认），列表新的在前。快讯、客户快讯两条线共用；认哪一条由各线再核。
 func flashesCreatedSince(ctx context.Context, site interface {
-	SearchFlashes(context.Context, string, int) ([]foodTalksFlash, error)
-}, title, since string) ([]foodTalksFlash, error) {
+	SearchFlashes(context.Context, string, int) ([]foodtalks.Flash, error)
+}, title, since string) ([]foodtalks.Flash, error) {
 	found, err := site.SearchFlashes(ctx, title, 20)
 	if err != nil {
 		return nil, err
 	}
-	var out []foodTalksFlash
+	var out []foodtalks.Flash
 	for _, f := range found {
 		if strings.TrimSpace(f.Title) == strings.TrimSpace(title) && flashCreatedSince(f, since) {
 			out = append(out, f)
@@ -742,7 +753,7 @@ func flashesCreatedSince(ctx context.Context, site interface {
 	return out, nil
 }
 
-func flashCreatedSince(f foodTalksFlash, intent string) bool {
+func flashCreatedSince(f foodtalks.Flash, intent string) bool {
 	at, err := time.ParseInLocation("2006-01-02 15:04:05", strings.TrimSpace(f.PublishTime), beijing.Zone)
 	if err != nil {
 		return false
@@ -779,7 +790,7 @@ func (p *flashPipeline) stepPublish(job flashJob) error {
 				if err != nil {
 					return err
 				}
-				if detail.ID != f.ID || siteBody(detail.Content) != siteBody(foodTalksFlashHTML(job.publishedBody())) || !strings.Contains(detail.Content, flashAutoAINote) || detail.SourceURL != job.Draft.Source.URL {
+				if detail.ID != f.ID || siteBody(detail.Content) != siteBody(foodtalks.FlashHTML(job.publishedBody())) || !strings.Contains(detail.Content, flashAutoAINote) || detail.SourceURL != job.Draft.Source.URL {
 					continue
 				}
 			}
@@ -821,9 +832,9 @@ func (p *flashPipeline) stepPublish(job flashJob) error {
 		if err != nil || !claimed {
 			return err
 		}
-		created, err := site.CreateFlash(ctx, foodTalksNewFlash{
+		created, err := site.CreateFlash(ctx, foodtalks.NewFlash{
 			Title:     job.Draft.Title,
-			Content:   foodTalksFlashHTML(job.publishedBody()),
+			Content:   foodtalks.FlashHTML(job.publishedBody()),
 			SourceURL: job.Draft.Source.URL,
 			Publish:   true,
 		})
@@ -845,7 +856,7 @@ func (p *flashPipeline) stepPublish(job flashJob) error {
 	if got.ID != id {
 		return errors.New("快讯读回编号不符")
 	}
-	if !got.live() {
+	if !got.Live() {
 		return fmt.Errorf("FoodTalks 快讯 %d 读回不是公开状态（发布 %d、下架 %d）", id, got.PublishStatus, got.IsBanned)
 	}
 	published, err := p.store.Update(job.ID, func(j *flashJob) {

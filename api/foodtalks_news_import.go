@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 // FoodTalks 网站文章导入（2026-10-27）：「FoodTalks食品资讯」公众号按 FoodTalks 网站上的稿子排版
@@ -16,10 +18,10 @@ import (
 var foodTalksNewsPathRe = regexp.MustCompile(`^/news/(\d{1,12})/?$`)
 
 // fetchFoodTalksNews 取一篇 FoodTalks 资讯；测试替换。
-var fetchFoodTalksNews = func(ctx context.Context, id int64) (foodTalksNewsDetail, error) {
+var fetchFoodTalksNews = func(ctx context.Context, id int64) (foodtalks.NewsDetail, error) {
 	c, err := newFoodTalksClientFromEnv()
 	if err != nil {
-		return foodTalksNewsDetail{}, err
+		return foodtalks.NewsDetail{}, err
 	}
 	return c.GetNews(ctx, id)
 }

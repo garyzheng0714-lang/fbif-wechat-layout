@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 // wakeServer 记下收到的叫醒；回什么码由 code 定。
@@ -178,7 +180,7 @@ func TestMonitorWakeFollowsStoreWritesAndCredential(t *testing.T) {
 	t.Setenv(deploymentWritesPausedEnv, "0")
 	server := newWakeServer(t, http.StatusAccepted)
 	store := newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json"))
-	auth := &foodTalksAuthHealth{}
+	auth := &foodtalks.AuthHealth{}
 	job, _, err := store.createSeeded("site:https://mp.weixin.qq.com/s/wake", "https://mp.weixin.qq.com/s/wake", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -187,10 +189,10 @@ func TestMonitorWakeFollowsStoreWritesAndCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := testMonitorWake(t, server, func(now time.Time) publishMonitoringStatus {
-		return currentPublishMonitoring(store, auth.invalid(), publishLineFailures{}, now)
+		return currentPublishMonitoring(store, auth.Invalid(), publishLineFailures{}, now)
 	})
 	store.OnWrite(w.notify)
-	auth.onFlip(w.notify)
+	auth.OnFlip(w.notify)
 	server.waitCount(t, 0)
 
 	if _, err := store.Update(job.ID, func(j *publishJob) { j.Stage = publishStageFailed; j.Error = "抓取失败" }); err != nil {
@@ -202,19 +204,19 @@ func TestMonitorWakeFollowsStoreWritesAndCredential(t *testing.T) {
 	}
 	server.waitCount(t, 1) // 告警类别没变
 
-	auth.record(false)
+	auth.Record(false)
 	server.waitCount(t, 2) // 凭证失效
-	auth.record(false)
+	auth.Record(false)
 	server.waitCount(t, 2)
-	auth.record(true)
+	auth.Record(true)
 	server.waitCount(t, 3)
 }
 
 func TestMonitorWakeOnlyInProduction(t *testing.T) {
 	t.Setenv(foodTalksExpectedTargetEnv, "test")
-	p := &publishPipeline{store: newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json")), foodTalksAuth: &foodTalksAuthHealth{}}
+	p := &publishPipeline{store: newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json")), foodTalksAuth: &foodtalks.AuthHealth{}}
 	p.startPublishMonitorWake()
-	if p.store.Written != nil || p.foodTalksAuth.flipped != nil {
+	if p.store.Written != nil || p.foodTalksAuth.Watched() {
 		t.Fatal("测试站不叫醒正式的看门狗")
 	}
 }

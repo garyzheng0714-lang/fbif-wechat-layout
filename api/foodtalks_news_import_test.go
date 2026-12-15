@@ -16,24 +16,26 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 var foodTalksMpSampleIDs = []string{"63296", "63278", "63234"}
 
-func loadFoodTalksMpSample(t *testing.T, id string) foodTalksNewsDetail {
+func loadFoodTalksMpSample(t *testing.T, id string) foodtalks.NewsDetail {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("testdata", "foodtalks-mp", id+".json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var news foodTalksNewsDetail
+	var news foodtalks.NewsDetail
 	if err := json.Unmarshal(raw, &news); err != nil {
 		t.Fatal(err)
 	}
 	return news
 }
 
-func stubFoodTalksNews(t *testing.T, fn func(context.Context, int64) (foodTalksNewsDetail, error)) {
+func stubFoodTalksNews(t *testing.T, fn func(context.Context, int64) (foodtalks.NewsDetail, error)) {
 	t.Helper()
 	prev := fetchFoodTalksNews
 	fetchFoodTalksNews = fn
@@ -64,7 +66,7 @@ func TestFetchArticleReadsFoodTalksNewsThroughAdminAPI(t *testing.T) {
 	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
 	news := loadFoodTalksMpSample(t, "63296")
 	var asked int64
-	stubFoodTalksNews(t, func(_ context.Context, id int64) (foodTalksNewsDetail, error) {
+	stubFoodTalksNews(t, func(_ context.Context, id int64) (foodtalks.NewsDetail, error) {
 		asked = id
 		return news, nil
 	})
@@ -88,8 +90,8 @@ func TestFetchArticleReadsFoodTalksNewsThroughAdminAPI(t *testing.T) {
 
 func TestFetchArticleFoodTalksNewsFailureIsLoud(t *testing.T) {
 	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
-	stubFoodTalksNews(t, func(context.Context, int64) (foodTalksNewsDetail, error) {
-		return foodTalksNewsDetail{}, errors.New("FoodTalks 接口不可达")
+	stubFoodTalksNews(t, func(context.Context, int64) (foodtalks.NewsDetail, error) {
+		return foodtalks.NewsDetail{}, errors.New("FoodTalks 接口不可达")
 	})
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/fetch-article", strings.NewReader(`{"url":"https://www.foodtalks.cn/news/63296"}`))
@@ -133,7 +135,7 @@ func TestFoodTalksMpSampleBlocksGolden(t *testing.T) {
 func TestLayoutFetcherReadsFoodTalksNewsThroughAdminAPI(t *testing.T) {
 	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
 	news := loadFoodTalksMpSample(t, "63278")
-	stubFoodTalksNews(t, func(_ context.Context, id int64) (foodTalksNewsDetail, error) {
+	stubFoodTalksNews(t, func(_ context.Context, id int64) (foodtalks.NewsDetail, error) {
 		if id != 63278 {
 			t.Fatalf("asked %d", id)
 		}

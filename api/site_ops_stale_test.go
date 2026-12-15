@@ -380,12 +380,12 @@ func TestStaleReviewFailureContinuesAndCanResume(t *testing.T) {
 }
 
 type failingCleanupCards struct {
-	*fakeFlashCards
+	*fakeReviewCards
 	err error
 }
 
 func (c *failingCleanupCards) Update(ctx context.Context, id string, card map[string]any) error {
-	_ = c.fakeFlashCards.Update(ctx, id, card)
+	_ = c.fakeReviewCards.Update(ctx, id, card)
 	return c.err
 }
 
@@ -446,7 +446,7 @@ func TestStaleReviewCardFailureRetriesOnlyTheCard(t *testing.T) {
 }
 
 type delayedFlashCard struct {
-	*fakeFlashCards
+	*fakeReviewCards
 	started chan struct{}
 	release chan struct{}
 }
@@ -457,7 +457,7 @@ func (c *delayedFlashCard) Send(ctx context.Context, card map[string]any) (strin
 	case <-ctx.Done():
 		return "", ctx.Err()
 	case <-c.release:
-		return c.fakeFlashCards.Send(ctx, card)
+		return c.fakeReviewCards.Send(ctx, card)
 	}
 }
 

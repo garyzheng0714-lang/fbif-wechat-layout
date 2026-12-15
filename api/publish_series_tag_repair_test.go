@@ -14,25 +14,26 @@ import (
 	"time"
 
 	"fbif-wechat-layout/api/internal/beijing"
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 type seriesRepairStub struct {
 	newsTagStub
-	live    foodTalksNewsDetail
-	puts    []foodTalksNews
-	byTitle map[string][]foodTalksNewsListItem
+	live    foodtalks.NewsDetail
+	puts    []foodtalks.News
+	byTitle map[string][]foodtalks.NewsListItem
 }
 
-func (s *seriesRepairStub) GetNews(context.Context, int64) (foodTalksNewsDetail, error) {
+func (s *seriesRepairStub) GetNews(context.Context, int64) (foodtalks.NewsDetail, error) {
 	return s.live, nil
 }
 
-func (s *seriesRepairStub) UpdateNews(_ context.Context, n foodTalksNews) error {
+func (s *seriesRepairStub) UpdateNews(_ context.Context, n foodtalks.News) error {
 	s.puts = append(s.puts, n)
 	return nil
 }
 
-func (s *seriesRepairStub) SearchNewsByTitle(_ context.Context, title string) ([]foodTalksNewsListItem, error) {
+func (s *seriesRepairStub) SearchNewsByTitle(_ context.Context, title string) ([]foodtalks.NewsListItem, error) {
 	return s.byTitle[title], nil
 }
 
@@ -40,7 +41,7 @@ func (s *seriesRepairStub) SearchNewsByTitle(_ context.Context, title string) ([
 // 按资讯 id 直接改网站现稿（编辑手工稿也一样）：只换这两类链接，找不到站内稿的公众号链保留；
 // 其他正文与字段原样写回；dry_run 不写；重复执行不再写。
 func TestRepairNewsLinks(t *testing.T) {
-	t.Setenv("FOODTALKS_FRONT_URL", "https://www.foodtalks.cn")
+	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
 	album := `https://mp.weixin.qq.com/mp/appmsgalbum?album_id=4500314305401487362`
 	twg := `https://mp.weixin.qq.com/s?__biz=MzA3ODEzMjg5Mg==&amp;mid=2652931174&amp;idx=1&amp;sn=e2949c&amp;scene=21#wechat_redirect`
 	lost := `https://mp.weixin.qq.com/s?__biz=MzA3ODEzMjg5Mg==&amp;mid=2650000001&amp;idx=1&amp;sn=zzz`
@@ -49,13 +50,13 @@ func TestRepairNewsLinks(t *testing.T) {
 		`<p>海外品牌可以与T9竞争的应是<a href="` + twg + `" target="_blank" rel="noopener">TWG</a>和<a href="` + lost + `">某品牌</a>。</p>` +
 		`<p>这是我<a href="` + album + `" target="_blank" rel="noopener">茶叶系列</a>的第38篇。</p>`
 	stub := &seriesRepairStub{
-		newsTagStub: newsTagStub{byKeyword: map[string][]foodTalksTag{
+		newsTagStub: newsTagStub{byKeyword: map[string][]foodtalks.Tag{
 			"茶叶系列": {{ID: 114000, Name: "茶叶系列", TagTypeID: 6}},
 		}},
-		live: foodTalksNewsDetail{ID: 63149, Title: "编辑改过的标题", Author: "Mote莫特", Content: liveContent,
-			PublishStatus: foodTalksPublishStatusPublished, Language: "ZH", NewsTags: []foodTalksNewsTag{{TagID: 114000}}},
-		byTitle: map[string][]foodTalksNewsListItem{
-			"新加坡TWG，如何打造出全球最大的奢侈品茶叶连锁？": {{ID: 62980, Title: "新加坡TWG，如何打造出全球最大的奢侈品茶叶连锁？", PublishStatus: foodTalksPublishStatusPublished}},
+		live: foodtalks.NewsDetail{ID: 63149, Title: "编辑改过的标题", Author: "Mote莫特", Content: liveContent,
+			PublishStatus: foodtalks.PublishStatusPublished, Language: "ZH", NewsTags: []foodtalks.NewsTag{{TagID: 114000}}},
+		byTitle: map[string][]foodtalks.NewsListItem{
+			"新加坡TWG，如何打造出全球最大的奢侈品茶叶连锁？": {{ID: 62980, Title: "新加坡TWG，如何打造出全球最大的奢侈品茶叶连锁？", PublishStatus: foodtalks.PublishStatusPublished}},
 		},
 	}
 	p := &publishPipeline{now: time.Now, foodTalks: func() (foodTalksAPI, error) { return stub, nil },
@@ -81,7 +82,7 @@ func TestRepairNewsLinks(t *testing.T) {
 	if put.Content != want {
 		t.Fatalf("只应换系列声明链和找得到的公众号链：\n got %s\nwant %s", put.Content, want)
 	}
-	if put.ID != 63149 || put.Title != "编辑改过的标题" || put.PublishStatus != foodTalksPublishStatusPublished || len(put.NewsTags) != 1 {
+	if put.ID != 63149 || put.Title != "编辑改过的标题" || put.PublishStatus != foodtalks.PublishStatusPublished || len(put.NewsTags) != 1 {
 		t.Fatalf("其余字段必须按网站现稿原样写回：%+v", put)
 	}
 
@@ -146,16 +147,16 @@ func TestPickMoteSeriesNews(t *testing.T) {
 		}
 		return v
 	}
-	pub := foodTalksPublishStatusPublished
-	unique := []foodTalksNewsListItem{{ID: 1419, Title: "老文章", PublishStatus: pub, PublishTime: "2021-01-01 08:00:00"}}
+	pub := foodtalks.PublishStatusPublished
+	unique := []foodtalks.NewsListItem{{ID: 1419, Title: "老文章", PublishStatus: pub, PublishTime: "2021-01-01 08:00:00"}}
 	if got := pickMoteSeriesNews(wechatArticleRef{Title: "老文章", PublishedAt: at("2019-06-01 08:00:00")}, unique, 0); got != 1419 {
 		t.Errorf("唯一同题不看日期：got %d", got)
 	}
-	dups := []foodTalksNewsListItem{
+	dups := []foodtalks.NewsListItem{
 		{ID: 54237, Title: "FBIF 航海书发布", PublishStatus: pub, PublishTime: "2024-10-25 00:00:00"},
 		{ID: 54254, Title: "FBIF 航海书发布", PublishStatus: pub, PublishTime: "2024-11-05 17:36:39"},
 		{ID: 54252, Title: "FBIF 航海书发布", PublishStatus: pub, PublishTime: "2024-11-05 17:37:28"},
-		{ID: 54242, Title: "FBIF 航海书发布", PublishStatus: foodTalksPublishStatusDraft},
+		{ID: 54242, Title: "FBIF 航海书发布", PublishStatus: foodtalks.PublishStatusDraft},
 	}
 	if got := pickMoteSeriesNews(wechatArticleRef{Title: "FBIF 航海书发布", PublishedAt: at("2024-11-05 12:00:00")}, dups, 0); got != 54254 {
 		t.Errorf("重复稿取发布时间最近的一篇：got %d", got)
@@ -166,7 +167,7 @@ func TestPickMoteSeriesNews(t *testing.T) {
 	if got := pickMoteSeriesNews(wechatArticleRef{Title: "FBIF 航海书发布", PublishedAt: at("2025-03-01 12:00:00")}, dups, 0); got != 0 {
 		t.Errorf("重复稿都超出 7 天应放弃：got %d", got)
 	}
-	edited := []foodTalksNewsListItem{{ID: 62231, Title: "把茶包做成金字塔，Tea Forté进入35个国家高端酒店，年收1540万美元", PublishStatus: pub, PublishTime: "2026-05-25 11:30:04"}}
+	edited := []foodtalks.NewsListItem{{ID: 62231, Title: "把茶包做成金字塔，Tea Forté进入35个国家高端酒店，年收1540万美元", PublishStatus: pub, PublishTime: "2026-05-25 11:30:04"}}
 	ref := wechatArticleRef{Title: "把茶包做成金字塔，进入35个国家高端酒店，年收1540万美元", PublishedAt: time.Unix(1779496200, 0)}
 	if got := pickMoteSeriesNews(ref, edited, 0); got != 62231 {
 		t.Errorf("编辑加了品牌名、7 天内应命中：got %d", got)
@@ -212,8 +213,8 @@ func TestRepairNewsLinksRepostNoticeOriginalTitle(t *testing.T) {
 	})
 	other := `<p>正文里<a href="https://mp.weixin.qq.com/s/other">别的链接</a>不动。</p>`
 	notice := `<p style="text-align: justify;"><em><span style="font-size: 14px; color: #7f7f7f;">*本文为窄播原创《3年开出300家门店，社区烘焙第一品牌是怎么跑出来的》，不代表FoodTalks立场，转载请联系出处。</span></em></p>`
-	stub := &seriesRepairStub{live: foodTalksNewsDetail{ID: 63177, Title: job.Title, Author: "FBIF", Content: other + notice,
-		PublishStatus: foodTalksPublishStatusPublished, Language: "ZH"}}
+	stub := &seriesRepairStub{live: foodtalks.NewsDetail{ID: 63177, Title: job.Title, Author: "FBIF", Content: other + notice,
+		PublishStatus: foodtalks.PublishStatusPublished, Language: "ZH"}}
 	p := env.pipeline
 	p.foodTalks = func() (foodTalksAPI, error) { return stub, nil }
 
@@ -293,7 +294,7 @@ func TestRepairNewsLinksRepostNoticeSource(t *testing.T) {
 	p.foodTalks = func() (foodTalksAPI, error) { return stub, nil }
 	run := func(newsID int64, content string, dryRun bool) newsLinkRepairResult {
 		t.Helper()
-		stub.live = foodTalksNewsDetail{ID: newsID, Author: "FBIF", Content: content, PublishStatus: foodTalksPublishStatusPublished, Language: "ZH"}
+		stub.live = foodtalks.NewsDetail{ID: newsID, Author: "FBIF", Content: content, PublishStatus: foodtalks.PublishStatusPublished, Language: "ZH"}
 		res, err := p.repairNewsLinks(context.Background(), newsID, dryRun)
 		if err != nil {
 			t.Fatal(err)
@@ -337,7 +338,7 @@ func TestRepairNewsLinksRepostNoticeSource(t *testing.T) {
 	// 反过来（2026-11-03 #76/#89/#155）：明说了 FBIF 原创、网站却标着转载的，正文不动，来源类型、来源、分类改回原创。
 	runAs := func(newsID int64, sourceType int, sourceName string) newsLinkRepairResult {
 		t.Helper()
-		stub.live = foodTalksNewsDetail{ID: newsID, Author: "FBIF", Content: live, PublishStatus: foodTalksPublishStatusPublished,
+		stub.live = foodtalks.NewsDetail{ID: newsID, Author: "FBIF", Content: live, PublishStatus: foodtalks.PublishStatusPublished,
 			Language: "ZH", SourceType: sourceType, SourceName: sourceName}
 		res, err := p.repairNewsLinks(context.Background(), newsID, false)
 		if err != nil {
@@ -366,7 +367,7 @@ func TestRepairNewsLinksRepostNoticeSource(t *testing.T) {
 
 // 2026-10-23 #289：旧排版把「Salt Co.和」改成「Salt Co。和」。存量稿只把缩写后的「。」改回半角，句末不动。
 func TestRepairNewsLinksAbbreviationPeriods(t *testing.T) {
-	stub := &seriesRepairStub{live: foodTalksNewsDetail{ID: 63225, Author: "FBIF", PublishStatus: foodTalksPublishStatusPublished,
+	stub := &seriesRepairStub{live: foodtalks.NewsDetail{ID: 63225, Author: "FBIF", PublishStatus: foodtalks.PublishStatusPublished,
 		Content: `<p>Jacobsen Salt Co。和Counter Culture Coffee等品牌，而Row 7 Seed Co。的罐装农产品；现制茶 vs。 包装茶，U.S。，并联系Bobo。</p>`}}
 	p := &publishPipeline{now: time.Now, foodTalks: func() (foodTalksAPI, error) { return stub, nil }}
 	res, err := p.repairNewsLinks(context.Background(), 63225, false)

@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"fbif-wechat-layout/api/internal/beijing"
+	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/plaintext"
 )
 
@@ -284,7 +285,7 @@ func (p *publishPipeline) advanceHomeBanner(ctx context.Context, job publishJob,
 		if !p.saveHomeBanner(job.ID, func(b *publishHomeBanner) { b.State = homeBannerCreating }) {
 			return time.Time{}
 		}
-		id, err := ft.CreateBanner(ctx, foodTalksNewBanner{
+		id, err := ft.CreateBanner(ctx, foodtalks.NewBanner{
 			Img: cover, ImgMobile: cover, Position: homeBannerPosition, Title: strings.TrimSpace(job.Title), URL: articleURL,
 		})
 		if err != nil {
@@ -308,13 +309,21 @@ func (p *publishPipeline) advanceHomeBanner(ctx context.Context, job publishJob,
 	return time.Time{}
 }
 
+// foodTalksBannerAPI 首页轮播图要用的四件事；生产是 *foodTalksClient，测试换成内存里的假官网。
+type foodTalksBannerAPI interface {
+	CreateBanner(ctx context.Context, b foodtalks.NewBanner) (int64, error)
+	ListBanners(ctx context.Context, q foodtalks.BannerQuery) ([]foodtalks.Banner, error)
+	BanBanner(ctx context.Context, id int64) error
+	SortBanner(ctx context.Context, id, sort int64) error
+}
+
 // findHomeBanner 官网后台里点进去就是这篇的首页轮播图（不管下没下架）；没有交回 0。
 func findHomeBanner(ctx context.Context, ft foodTalksBannerAPI, title, articleURL string) (int64, error) {
-	live, err := ft.ListBanners(ctx, foodTalksBannerQuery{Position: homeBannerPosition, OnlyLive: true})
+	live, err := ft.ListBanners(ctx, foodtalks.BannerQuery{Position: homeBannerPosition, OnlyLive: true})
 	if err != nil {
 		return 0, err
 	}
-	same, err := ft.ListBanners(ctx, foodTalksBannerQuery{Position: homeBannerPosition, Title: title, Size: 20})
+	same, err := ft.ListBanners(ctx, foodtalks.BannerQuery{Position: homeBannerPosition, Title: title, Size: 20})
 	if err != nil {
 		return 0, err
 	}
@@ -335,12 +344,12 @@ func homeBannerLink(raw string) string {
 
 // keepHomeBannersAt 让这张排最前，首页上多出 keep 的从最旧的开始下架。交回下架了哪些。
 func keepHomeBannersAt(ctx context.Context, ft foodTalksBannerAPI, bannerID int64, keep int) ([]int64, string, error) {
-	live, err := ft.ListBanners(ctx, foodTalksBannerQuery{Position: homeBannerPosition, OnlyLive: true})
+	live, err := ft.ListBanners(ctx, foodtalks.BannerQuery{Position: homeBannerPosition, OnlyLive: true})
 	if err != nil {
 		return nil, "", err
 	}
-	var mine *foodTalksBanner
-	var others []foodTalksBanner
+	var mine *foodtalks.Banner
+	var others []foodtalks.Banner
 	var topSort int64
 	for i := range live {
 		if live[i].ID == bannerID {

@@ -15,6 +15,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 const (
@@ -30,7 +32,8 @@ func TestContribLinesSiteClientsIsolated(t *testing.T) {
 		if err != nil {
 			return "", err
 		}
-		return api.(*foodTalksClient).baseURL, nil
+		req := probeSiteRequest(t, api)
+		return req.URL.Scheme + "://" + req.URL.Host, nil
 	}
 	setSites := func(t *testing.T, mainBase, mainToken, testToken string) {
 		t.Setenv(foodTalksBaseURLEnv, mainBase)
@@ -193,7 +196,7 @@ func TestContribProdLineSubmitToPublish(t *testing.T) {
 	}
 	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
 	draft := env.site.snapshot()[0]
-	if draft.PublishStatus != foodTalksPublishStatusDraft || draft.IsLatest != 1 || !strings.HasPrefix(draft.CoverImg, "https://mp.foodtalks.cn/files/review/") {
+	if draft.PublishStatus != foodtalks.PublishStatusDraft || draft.IsLatest != 1 || !strings.HasPrefix(draft.CoverImg, "https://mp.foodtalks.cn/files/review/") {
 		t.Fatalf("正式站隐藏草稿、进首页最新资讯、图用正式投稿站的审稿图：%+v", draft)
 	}
 	if req := contribRenderRequest(job.Content, job.Member, contribRefStored); req["withFooter"] != false {

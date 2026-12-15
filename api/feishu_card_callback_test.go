@@ -1,14 +1,7 @@
 package main
 
-// feishu_card_callback_test.go — 飞书卡片审核交互测试（施工图 M4）。
-// 复用 publish_pipeline_test.go 的 publishTestEnv（FoodTalks httptest 桩 + fake 注入），
-// 不触真实飞书 / FoodTalks。
-//
-// 🚨 锁死两条红线：
-//   1. 卡片回调与 HTTP review 共用同一个 review 核心——仅 awaiting_review 可操作，
-//      approve 仍是翻公开的唯一路径（ftStub forbidPublish 守卫全程在场）；
-//   2. 卡片 JSON 遵守 cardkit 红线：无 emoji、必带 confirm 二次确认、schema 2.0
-//      不用 action/note 容器。
+// 飞书卡片和管理接口遵守相同的审批规则。卡片还须符合飞书 schema 2.0，
+// 操作前要求二次确认，不用旧版 action、note 容器。
 
 import (
 	"bytes"
@@ -23,6 +16,7 @@ import (
 	"time"
 
 	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
@@ -208,7 +202,7 @@ func TestFeishuCallbackTokenMismatch401(t *testing.T) {
 func TestFeishuCallbackApprovePublishes(t *testing.T) {
 	env := newPublishTestEnv(t)
 	mux := newCardCallbackMux(t, env)
-	t.Setenv("FOODTALKS_FRONT_URL", "")
+	t.Setenv(siteFrontURLEnv, "")
 	job, _, err := env.pipeline.submit(testPublishSourceURL)
 	if err != nil {
 		t.Fatalf("submit: %v", err)
@@ -261,7 +255,7 @@ func TestFeishuCallbackApprovePublishes(t *testing.T) {
 	if got.Stage != publishStagePublished {
 		t.Fatalf("后台 worker 后应 published，实际 stage=%q error=%q", got.Stage, got.Error)
 	}
-	if _, updateN := env.ft.counts(); updateN != 1 || env.ft.updateStatuses[0] != foodTalksPublishStatusPublished {
+	if _, updateN := env.ft.counts(); updateN != 1 || env.ft.updateStatuses[0] != foodtalks.PublishStatusPublished {
 		t.Fatalf("后台 UpdateNews 应恰一次 publishStatus=1，实际 statuses=%v", env.ft.updateStatuses)
 	}
 }

@@ -1,8 +1,5 @@
 package main
 
-// publish_http_test.go — 发布流水线 HTTP 端点、JSON 存储并发安全、以及
-// rendering / mirroring 默认实现对既有内核的进程内复用（httptest 桩，施工图 S6）。
-
 import (
 	"bytes"
 	"context"
@@ -23,8 +20,8 @@ const testPublishSyncServiceToken = "test-publish-sync-service-token"
 
 func newPublishTestMux(t *testing.T, env *publishTestEnv) *http.ServeMux {
 	t.Helper()
-	t.Setenv("PUBLISH_ADMIN_SERVICE_TOKEN", testPublishAdminToken)
-	t.Setenv("PUBLISH_SYNC_SERVICE_TOKEN", testPublishSyncServiceToken)
+	t.Setenv(publishAdminServiceTokenEnv, testPublishAdminToken)
+	t.Setenv(publishSyncServiceTokenEnv, testPublishSyncServiceToken)
 	mux := http.NewServeMux()
 	registerPublishRoutes(mux, env.pipeline)
 	return mux
@@ -585,7 +582,7 @@ func TestPublishSiteSyncIdempotentHTTP(t *testing.T) {
 	if createN, _ := env.ft.counts(); createN != 1 {
 		t.Fatalf("CreateNews 应恰一次，实际 %d", createN)
 	}
-	// 非公众号链接显式拒绝。
+
 	if rec := doPublishReq(mux, http.MethodPost, "/api/publish/site-sync", `{"url":"https://example.com/a"}`, true); rec.Code != http.StatusBadRequest {
 		t.Fatalf("非公众号链接应 400，实际 %d", rec.Code)
 	}

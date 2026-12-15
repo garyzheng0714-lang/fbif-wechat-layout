@@ -18,6 +18,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 // mirroredPublishHTML 是 mirroring 完成后的成品正文（testPublishRenderedHTML 的
@@ -363,7 +365,7 @@ func TestBuildSiteNewsConsumesAIFields(t *testing.T) {
 		Author:      "Mote莫特",
 		CreatedAt:   "2026-07-10T00:00:00Z",
 	}
-	news, err := p.buildSiteNews(context.Background(), job, foodTalksPublishStatusDraft)
+	news, err := p.buildSiteNews(context.Background(), job, foodtalks.PublishStatusDraft)
 	if err != nil {
 		t.Fatalf("buildSiteNews: %v", err)
 	}
@@ -375,7 +377,7 @@ func TestBuildSiteNewsConsumesAIFields(t *testing.T) {
 	if news.IsLatest != 1 || !news.ImgPreviewEnable || news.CommentEnable != 1 {
 		t.Fatalf("首页/必填默认值不对：isLatest=%d imgPreview=%v comment=%d", news.IsLatest, news.ImgPreviewEnable, news.CommentEnable)
 	}
-	raw, err := json.Marshal(buildFoodTalksNewsBody(json.RawMessage(`""`), news))
+	raw, err := json.Marshal(news)
 	if err != nil {
 		t.Fatalf("marshal site news: %v", err)
 	}
@@ -399,7 +401,7 @@ func TestBuildSiteNewsConsumesAIFields(t *testing.T) {
 		t.Fatalf("未加载来源目录时 sourceId 必须为 0，实际 %d", news.SourceID)
 	}
 	job.Author = ""
-	news, err = p.buildSiteNews(context.Background(), job, foodTalksPublishStatusDraft)
+	news, err = p.buildSiteNews(context.Background(), job, foodtalks.PublishStatusDraft)
 	if err != nil {
 		t.Fatalf("buildSiteNews: %v", err)
 	}
@@ -409,20 +411,20 @@ func TestBuildSiteNewsConsumesAIFields(t *testing.T) {
 	// 自家号、公众号标了原创 → 原创（source_type=0）。
 	job.SourceName = "FBIF食品饮料创新"
 	job.SourceDeclaredOriginal = true
-	news, _ = p.buildSiteNews(context.Background(), job, foodTalksPublishStatusDraft)
+	news, _ = p.buildSiteNews(context.Background(), job, foodtalks.PublishStatusDraft)
 	if news.SourceType != 0 || news.SourceName != "FBIF食品饮料创新" {
 		t.Fatalf("自家号应判原创：type=%d name=%q", news.SourceType, news.SourceName)
 	}
 	// 自家号转发他人文章：AI 从正文声明抽到出处 → 按转载算，来源名=声明出处。
 	job.AISource = "小食代"
-	news, _ = p.buildSiteNews(context.Background(), job, foodTalksPublishStatusDraft)
+	news, _ = p.buildSiteNews(context.Background(), job, foodtalks.PublishStatusDraft)
 	if news.SourceType != 1 || news.SourceName != "小食代" {
 		t.Fatalf("声明出处应判转载：type=%d name=%q", news.SourceType, news.SourceName)
 	}
 	// 即使 AI 未抽到外部来源，自家号正文明确声明转载时，CMS 与排版仍必须一致按转载。
 	job.AISource = ""
 	job.BlocksJSON = `[{"k":"txt","runs":[{"type":"txt","text":"本文为转载文章。"}]}]`
-	news, _ = p.buildSiteNews(context.Background(), job, foodTalksPublishStatusDraft)
+	news, _ = p.buildSiteNews(context.Background(), job, foodtalks.PublishStatusDraft)
 	if news.SourceType != 1 {
 		t.Fatalf("正文明确转载时 CMS sourceType 必须与排版一致：type=%d", news.SourceType)
 	}
@@ -433,16 +435,16 @@ func TestBuildSiteNewsConsumesAIFields(t *testing.T) {
 func TestBuildSiteNewsResolvesSourceID(t *testing.T) {
 	t.Setenv("FOODTALKS_CATEGORY_IDS", "")
 	p := &publishPipeline{now: time.Now}
-	p.sourceTags = []foodTalksTag{
-		{ID: 8801, Name: "窄播", TagTypeID: foodTalksTagTypeArticleSource},
-		{ID: 12, Name: "FBIF食品饮料创新", TagTypeID: foodTalksTagTypeArticleSource},
+	p.sourceTags = []foodtalks.Tag{
+		{ID: 8801, Name: "窄播", TagTypeID: foodtalks.TagTypeArticleSource},
+		{ID: 12, Name: "FBIF食品饮料创新", TagTypeID: foodtalks.TagTypeArticleSource},
 	}
 	p.sourceTagsLoaded = time.Now()
 	job := publishJob{
 		Title: "标题", SourceName: "窄播", ContentHTML: "<p>正文</p>",
 		CreatedAt: "2026-07-10T00:00:00Z",
 	}
-	news, err := p.buildSiteNews(context.Background(), job, foodTalksPublishStatusDraft)
+	news, err := p.buildSiteNews(context.Background(), job, foodtalks.PublishStatusDraft)
 	if err != nil {
 		t.Fatalf("buildSiteNews: %v", err)
 	}
@@ -450,12 +452,12 @@ func TestBuildSiteNewsResolvesSourceID(t *testing.T) {
 		t.Fatalf("应按名称选中来源出处：id=%d name=%q", news.SourceID, news.SourceName)
 	}
 	job.SourceName = "FBIF 食品饮料创新"
-	news, _ = p.buildSiteNews(context.Background(), job, foodTalksPublishStatusDraft)
+	news, _ = p.buildSiteNews(context.Background(), job, foodtalks.PublishStatusDraft)
 	if news.SourceID != 12 {
 		t.Fatalf("来源名去空格后应命中自家号目录：id=%d", news.SourceID)
 	}
 	job.SourceName = "不存在的媒体"
-	news, _ = p.buildSiteNews(context.Background(), job, foodTalksPublishStatusDraft)
+	news, _ = p.buildSiteNews(context.Background(), job, foodtalks.PublishStatusDraft)
 	if news.SourceID != 0 {
 		t.Fatalf("测试预置目录未命中不得编造 sourceId，实际 %d", news.SourceID)
 	}
@@ -463,21 +465,21 @@ func TestBuildSiteNewsResolvesSourceID(t *testing.T) {
 
 type recordingSourceTagStub struct {
 	directFoodTalksStub
-	listed    []foodTalksTag
+	listed    []foodtalks.Tag
 	created   []string
 	createID  int64
 	createErr error
 }
 
-func (s *recordingSourceTagStub) ListTagsByType(context.Context, int64, string) ([]foodTalksTag, error) {
+func (s *recordingSourceTagStub) ListTagsByType(context.Context, int64, string) ([]foodtalks.Tag, error) {
 	return s.listed, nil
 }
 
-func (s *recordingSourceTagStub) SearchNewsByTitle(context.Context, string) ([]foodTalksNewsListItem, error) {
+func (s *recordingSourceTagStub) SearchNewsByTitle(context.Context, string) ([]foodtalks.NewsListItem, error) {
 	return nil, nil
 }
 
-func (s *recordingSourceTagStub) SearchCompanies(context.Context, string) ([]foodTalksCompany, error) {
+func (s *recordingSourceTagStub) SearchCompanies(context.Context, string) ([]foodtalks.Company, error) {
 	return nil, nil
 }
 
@@ -500,7 +502,7 @@ func TestBuildSiteNewsCreatesMissingSourceID(t *testing.T) {
 		Title: "标题", SourceName: "凤凰网《风暴眼》", ContentHTML: "<p>正文</p>",
 		CreatedAt: "2026-07-10T00:00:00Z",
 	}
-	news, err := p.buildSiteNews(context.Background(), job, foodTalksPublishStatusDraft)
+	news, err := p.buildSiteNews(context.Background(), job, foodtalks.PublishStatusDraft)
 	if err != nil {
 		t.Fatalf("buildSiteNews: %v", err)
 	}
@@ -510,13 +512,13 @@ func TestBuildSiteNewsCreatesMissingSourceID(t *testing.T) {
 	if len(stub.created) != 1 || stub.created[0] != "凤凰网《风暴眼》" {
 		t.Fatalf("应创建一次来源标签，实际 %v", stub.created)
 	}
-	news, _ = p.buildSiteNews(context.Background(), job, foodTalksPublishStatusDraft)
+	news, _ = p.buildSiteNews(context.Background(), job, foodtalks.PublishStatusDraft)
 	if len(stub.created) != 1 {
 		t.Fatalf("同名应走缓存，不得再创建，实际 %v", stub.created)
 	}
-	stub.listed = []foodTalksTag{{ID: 14176, Name: "窄播"}}
+	stub.listed = []foodtalks.Tag{{ID: 14176, Name: "窄播"}}
 	job.SourceName = "窄播"
-	news, _ = p.buildSiteNews(context.Background(), job, foodTalksPublishStatusDraft)
+	news, _ = p.buildSiteNews(context.Background(), job, foodtalks.PublishStatusDraft)
 	if news.SourceID != 14176 {
 		t.Fatalf("目录已有应直接用原 id，实际 %d", news.SourceID)
 	}

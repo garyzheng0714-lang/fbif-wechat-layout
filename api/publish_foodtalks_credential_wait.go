@@ -116,8 +116,8 @@ func (p *publishPipeline) resumeCredentialWaitersOnStart() {
 // watchFoodTalksCredential 鉴权结论从失效翻回有效时，接着做等凭证的任务。
 func (p *publishPipeline) watchFoodTalksCredential() {
 	auth := p.foodTalksAuth
-	auth.onFlip(func() {
-		if !auth.invalid() {
+	auth.OnFlip(func() {
+		if !auth.Invalid() {
 			p.spawnExternalWork(func() { p.resumeCredentialWaiters(false) })
 		}
 	})

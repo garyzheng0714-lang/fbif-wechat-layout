@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/jobline"
 	"fbif-wechat-layout/api/internal/outbound"
 	"fbif-wechat-layout/api/internal/plaintext"
@@ -48,16 +49,16 @@ const (
 	contribCategorySourceType = 1
 )
 
-// contribSiteAPI 投稿用到的 FoodTalks 接口（这条线那个站的客户端）：资讯用前四个，客户快讯用后三个（foodtalks_flash.go）。
+// contribSiteAPI 投稿用到的 FoodTalks 接口（这条线那个站的客户端）：资讯用前四个，客户快讯用后三个（internal/foodtalks/flash.go）。
 type contribSiteAPI interface {
 	siteReader
-	CreateNews(ctx context.Context, n foodTalksNews) (int64, error)
-	UpdateNews(ctx context.Context, n foodTalksNews) error
-	GetNews(ctx context.Context, newsID int64) (foodTalksNewsDetail, error)
+	CreateNews(ctx context.Context, n foodtalks.News) (int64, error)
+	UpdateNews(ctx context.Context, n foodtalks.News) error
+	GetNews(ctx context.Context, newsID int64) (foodtalks.NewsDetail, error)
 	PreviewToken(ctx context.Context, newsID int64) (string, error)
-	CreateFlash(ctx context.Context, f foodTalksNewFlash) (int64, error)
-	GetFlash(ctx context.Context, id int64) (foodTalksFlash, error)
-	SearchFlashes(ctx context.Context, title string, size int) ([]foodTalksFlash, error)
+	CreateFlash(ctx context.Context, f foodtalks.NewFlash) (int64, error)
+	GetFlash(ctx context.Context, id int64) (foodtalks.Flash, error)
+	SearchFlashes(ctx context.Context, title string, size int) ([]foodtalks.Flash, error)
 }
 
 // contribCards 往网站自动运营群发投稿卡；卡上的封面要先传到发卡的应用。
@@ -282,17 +283,17 @@ func contribSummary(j contribJob) string {
 }
 
 // buildNews 写进 FoodTalks 的一整份；urls 是每张图、每段视频这次用的地址（草稿用审稿地址，公开用图床地址）。
-func (p *contribPipeline) buildNews(j contribJob, status int, urls contribMediaURLs) (foodTalksNews, error) {
+func (p *contribPipeline) buildNews(j contribJob, status int, urls contribMediaURLs) (foodtalks.News, error) {
 	html, err := withContribMediaURLs(j.HTML, urls)
 	if err != nil {
-		return foodTalksNews{}, err
+		return foodtalks.News{}, err
 	}
 	content, toc := publishSiteTocForContent(html, false)
 	primary, categories, err := contribCategoryIDsFor(j.Content.Subtype)
 	if err != nil {
-		return foodTalksNews{}, err
+		return foodtalks.News{}, err
 	}
-	news := foodTalksNewsDefaults(strings.TrimSpace(j.Content.Title))
+	news := foodtalks.NewsDefaults(strings.TrimSpace(j.Content.Title))
 	news.ID = j.NewsID
 	news.CoverImg = urls.images[j.Content.CoverImageID]
 	news.SourceType = contribCategorySourceType
@@ -302,7 +303,7 @@ func (p *contribPipeline) buildNews(j contribJob, status int, urls contribMediaU
 	news.PublishStatus = status
 	news.Content = content
 	news.TOC = toc
-	news.PublishTime = sitePublishTime(j.CreatedAt, p.now())
+	news.PublishTime = foodtalks.PublishTime(j.CreatedAt, p.now())
 	news.PrimaryCategoryID = primary
 	news.CategoryIDs = categories
 	return news, nil
@@ -320,7 +321,7 @@ func contribReviewURLs(j contribJob) contribMediaURLs {
 }
 
 // contribNewsFingerprint 后台这篇现在的样子（读回来的状态、标题、正文），用来认「有没有人在后台动过」。
-func contribNewsFingerprint(d foodTalksNewsDetail) string {
+func contribNewsFingerprint(d foodtalks.NewsDetail) string {
 	sum := sha256.Sum256([]byte(strconv.Itoa(d.PublishStatus) + "\x00" + d.Title + "\x00" + d.Content))
 	return hex.EncodeToString(sum[:])
 }
@@ -334,7 +335,7 @@ func (p *contribPipeline) checkUntouched(ctx context.Context, site contribSiteAP
 	if j.StagedFingerprint != "" && contribNewsFingerprint(d) != j.StagedFingerprint {
 		return fmt.Errorf("%w：%s后台这篇（%d）和上次写进去的不一样了，有人改过或发过，先去后台核对", errContribNeedsPerson, p.line.label(), j.NewsID)
 	}
-	if d.PublishStatus == foodTalksPublishStatusPublished {
+	if d.PublishStatus == foodtalks.PublishStatusPublished {
 		return fmt.Errorf("%w：%s后台这篇（%d）已经公开了", errContribNeedsPerson, p.line.label(), j.NewsID)
 	}
 	return nil
@@ -362,7 +363,7 @@ func (p *contribPipeline) stepStage(job contribJob) error {
 	if job.NewsID == 0 && job.StagingIntentAt != "" {
 		return fmt.Errorf("%w：上次建草稿没等到结果，不知道建没建成；去%s后台按标题「%s」找，确认没有再重跑", errContribNeedsPerson, p.line.label(), job.Content.Title)
 	}
-	news, err := p.buildNews(job, foodTalksPublishStatusDraft, contribReviewURLs(job))
+	news, err := p.buildNews(job, foodtalks.PublishStatusDraft, contribReviewURLs(job))
 	if err != nil {
 		return err
 	}
@@ -635,7 +636,7 @@ func (p *contribPipeline) stepPublish(job contribJob) error {
 	if job.StagedFingerprint == "" || job.NewsID == 0 {
 		return fmt.Errorf("%w：这一版还没写进%s草稿", errContribNeedsPerson, p.line.label())
 	}
-	news, err := p.buildNews(job, foodTalksPublishStatusPublished, contribMediaURLs{images: job.Mirrored, videos: job.MirroredVideos})
+	news, err := p.buildNews(job, foodtalks.PublishStatusPublished, contribMediaURLs{images: job.Mirrored, videos: job.MirroredVideos})
 	if err != nil {
 		return err
 	}
@@ -647,7 +648,7 @@ func (p *contribPipeline) stepPublish(job contribJob) error {
 		if err != nil {
 			return fmt.Errorf("公开后读回：%w", err)
 		}
-		if d.ID == job.NewsID && d.PublishStatus == foodTalksPublishStatusPublished && contribNewsFingerprint(d) == job.PublishIntent {
+		if d.ID == job.NewsID && d.PublishStatus == foodtalks.PublishStatusPublished && contribNewsFingerprint(d) == job.PublishIntent {
 			return p.confirmPublication(job, d)
 		}
 		return fmt.Errorf("%w：上次公开结果不明，请核对本站原稿", errContribNeedsPerson)
@@ -670,7 +671,7 @@ func (p *contribPipeline) stepPublish(job contribJob) error {
 	if err := p.checkUntouched(ctx, site, job); err != nil {
 		return err
 	}
-	intent := contribNewsFingerprint(foodTalksNewsDetail{Title: news.Title, Content: news.Content, PublishStatus: foodTalksPublishStatusPublished})
+	intent := contribNewsFingerprint(foodtalks.NewsDetail{Title: news.Title, Content: news.Content, PublishStatus: foodtalks.PublishStatusPublished})
 	_, claimed, err := p.store.UpdateIf(job.ID, func(j contribJob) bool {
 		return j.Stage == contribStagePublishing && j.Version == job.Version && j.PublishIntent == ""
 	}, func(j *contribJob) { j.PublishIntent = intent })
@@ -684,13 +685,13 @@ func (p *contribPipeline) stepPublish(job contribJob) error {
 	if err != nil {
 		return fmt.Errorf("公开后读回：%w", err)
 	}
-	if d.ID != job.NewsID || d.PublishStatus != foodTalksPublishStatusPublished {
+	if d.ID != job.NewsID || d.PublishStatus != foodtalks.PublishStatusPublished {
 		return fmt.Errorf("公开后读回还不是公开状态（%d）", d.PublishStatus)
 	}
 	return p.confirmPublication(job, d)
 }
 
-func (p *contribPipeline) confirmPublication(job contribJob, d foodTalksNewsDetail) error {
+func (p *contribPipeline) confirmPublication(job contribJob, d foodtalks.NewsDetail) error {
 	updated, err := p.store.Update(job.ID, func(j *contribJob) {
 		j.Stage = contribStagePublished
 		j.ArticleURL = p.frontURL() + "/news/" + strconv.FormatInt(j.NewsID, 10)
@@ -749,7 +750,7 @@ func (p *contribPipeline) publishFlash(ctx context.Context, site contribSiteAPI,
 		if err != nil || !claimed {
 			return err
 		}
-		id, err := site.CreateFlash(ctx, foodTalksNewFlash{Title: title, Content: content, Publish: true})
+		id, err := site.CreateFlash(ctx, foodtalks.NewFlash{Title: title, Content: content, Publish: true})
 		switch classifyFoodTalksWrite(err) {
 		case foodTalksRejected:
 			_, _ = p.store.Update(job.ID, func(j *contribJob) { j.PublishIntent, j.FlashIntentAt = "", "" })
@@ -771,7 +772,7 @@ func (p *contribPipeline) publishFlash(ctx context.Context, site contribSiteAPI,
 		return fmt.Errorf("%w：%s快讯 %d 读回编号不符（%d）", errContribNeedsPerson, p.line.label(), job.FlashID, got.ID)
 	case got.IsBanned != 0:
 		return fmt.Errorf("%w：%s快讯 %d 已被下架，先去后台核对", errContribNeedsPerson, p.line.label(), job.FlashID)
-	case got.PublishStatus != foodTalksPublishStatusPublished:
+	case got.PublishStatus != foodtalks.PublishStatusPublished:
 		return fmt.Errorf("%s快讯 %d 读回还不是公开状态（%d）", p.line.label(), job.FlashID, got.PublishStatus)
 	}
 	updated, err := p.store.Update(job.ID, func(j *contribJob) {

@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 const testLongToutiaoTitle = "这家166年的京都老字号把抹茶做成零食，只开6家店，年营收就做到了1.4亿"
@@ -41,10 +43,10 @@ func createTitledDistributionJob(t *testing.T, env *publishTestEnv, key, title s
 	if err != nil {
 		t.Fatal(err)
 	}
-	seedLivePublishedNews(t, env, foodTalksNewsDetail{
+	seedLivePublishedNews(t, env, foodtalks.NewsDetail{
 		ID: testDistributionNewsID, Title: title, CoverImg: job.CoverURL,
 		Content: testDistributionLiveHTML, Summary: job.Summary, SourceName: "FBIF食品饮料创新",
-		PublishStatus: foodTalksPublishStatusPublished,
+		PublishStatus: foodtalks.PublishStatusPublished,
 	})
 	return job
 }
@@ -260,10 +262,10 @@ func TestExternalAutoRechecksDraftWhenPlatformLimitChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seedLivePublishedNews(t, env, foodTalksNewsDetail{
+	seedLivePublishedNews(t, env, foodtalks.NewsDetail{
 		ID: testDistributionNewsID, Title: title, CoverImg: job.CoverURL,
 		Content: testDistributionLiveHTML, Summary: job.Summary, SourceName: "FBIF食品饮料创新",
-		PublishStatus: foodTalksPublishStatusPublished,
+		PublishStatus: foodtalks.PublishStatusPublished,
 	})
 	if _, err := env.store.Update(job.ID, func(current *publishJob) {
 		setExternalDraft(current, publishExternalDraft{

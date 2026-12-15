@@ -18,51 +18,6 @@ func touchRegularFile(path string) error {
 	return os.WriteFile(path, []byte("block mkdir"), 0600)
 }
 
-// directFoodTalksStub 不走 HTTP，用于精确模拟 CreateNews 已被对端执行但响应/本地落盘失败。
-type directFoodTalksStub struct {
-	create  func() (int64, error)
-	update  func() error
-	search  func() ([]foodTalksNewsListItem, error)
-	getNews func(int64) (foodTalksNewsDetail, error)
-}
-
-func (s directFoodTalksStub) SearchNewsByTitle(context.Context, string) ([]foodTalksNewsListItem, error) {
-	if s.search != nil {
-		return s.search()
-	}
-	return nil, nil
-}
-
-func (s directFoodTalksStub) SearchCompanies(context.Context, string) ([]foodTalksCompany, error) {
-	return nil, nil
-}
-
-func (s directFoodTalksStub) CreateNews(context.Context, foodTalksNews) (int64, error) {
-	return s.create()
-}
-
-func (s directFoodTalksStub) UpdateNews(context.Context, foodTalksNews) error {
-	if s.update != nil {
-		return s.update()
-	}
-	return nil
-}
-
-func (s directFoodTalksStub) ListTagsByType(context.Context, int64, string) ([]foodTalksTag, error) {
-	return nil, nil
-}
-
-func (s directFoodTalksStub) CreateTagByName(context.Context, int64, string) (int64, error) {
-	return 0, nil
-}
-
-func (s directFoodTalksStub) GetNews(_ context.Context, id int64) (foodTalksNewsDetail, error) {
-	if s.getNews != nil {
-		return s.getNews(id)
-	}
-	return foodTalksNewsDetail{}, errors.New("测试桩未提供资讯详情")
-}
-
 // TestPublishReviewCASConcurrentApprovals 两个审核请求必须只有一个能从 awaiting_review
 // 抢到 publicizing；旧实现的「先读再 update」会让两边都成功并发出两次不可逆 PUT。
 func TestPublishReviewCASConcurrentApprovals(t *testing.T) {

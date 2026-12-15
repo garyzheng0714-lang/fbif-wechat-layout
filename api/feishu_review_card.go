@@ -496,7 +496,7 @@ func reviewBatchActionButton(job publishJob) (map[string]any, bool) {
 	case publishStageAwaitingReview:
 		return reviewBatchAwaitingActionButton(job)
 	case publishStagePublished:
-		if !publishUnpublishWindowOpen(job, time.Now().UTC()) {
+		if !publishUnpublishAvailable(job, time.Now().UTC()) {
 			return nil, false
 		}
 		button := reviewBatchButton("下线", "danger", reviewIconUnpublish)
@@ -559,7 +559,7 @@ func reviewBatchAwaitingActionButton(job publishJob) (map[string]any, bool) {
 func reviewCardUpdateLatestButton(job publishJob) map[string]any {
 	if job.Stage != publishStagePublished || job.PublicationAction == publishPublicationActionManualCMS ||
 		job.FoodTalksNewsID <= 0 || strings.TrimSpace(job.SourceURL) == "" ||
-		publishSourceResyncBlocksOtherActions(job) || externalUpdatesInFlight(job) {
+		publishedEditConflict(job) != nil || externalUpdatesInFlight(job) {
 		return nil
 	}
 	button := reviewBatchButton("更新到最新", "default", reviewIconUpdate)
@@ -831,7 +831,7 @@ func buildReviewDoneCard(job publishJob) map[string]any {
 			}))
 		}
 		elements = append(elements, reviewCardExternalDistributionElements(job, true)...)
-		if publishUnpublishWindowOpen(job, time.Now().UTC()) {
+		if publishUnpublishAvailable(job, time.Now().UTC()) {
 			unpublishValue := map[string]any{
 				"action": feishuCardActionUnpublish, "job_id": job.ID,
 				"lifecycle_version": publishLifecycleCardVersion(job),

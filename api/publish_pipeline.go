@@ -1,27 +1,8 @@
 package main
 
-// publish_pipeline.go — 「公众号 → FoodTalks 网站」发布状态机（施工图 S2，
-// WORKLOG-publish-pipeline-in-layout-2026-07-10.md；状态机语义照抄 FBIF资讯订阅仓
-// internal/publishing/site.go，阶段执行进程内化——这是架构反转的最大红利）：
-//
-//	created → fetching（进程内抓文章存 blocks）→ rendering（render ft-default）
-//	        → mirroring（图片批量转存 OSS + 重写）→ enriching（AI 预填发布参数，M5）
-//	        → assessing（发布红线风险提示，失败降级 warning）
-//	        → staging（CreateNews 草稿进站）
-//	        → awaiting_review（人审闸门；管理后台「自动发布」打开时，pass/warning 会立刻持久化 approve 并继续公开）
-//	        → [人 approve] → publicizing（已授权）→ publicizing_updating（已落 PUT intent）→ published
-//	                                                        └→ publicize_reconciliation_required（结果不确定）
-//	        → [人 reject]  → rejected（终态；文章留在 FoodTalks 草稿态，本就不可见）
-//
-// 🚨 用户红线（最高优先）：翻公开（UpdateNews publishStatus=1）是唯一不可逆动作
-//（单向门 1↛0，契约 §3），只能由 review approve 端点触发；任何自动路径（site-sync、
-// retry 与进程重启）都不得越过持久化审批版本；已进入 PUT 窗口的任务只能
-// 人工对账——tests/publish_pipeline_test.go
-// 的「无 approve 则 UpdateNews 永不被调」测试锁死这条。
-//
-// 依赖注入哲学：fetch/render/ossUpload 的默认实现**进程内复用**既有内核（不复制第二份，
-// ADR 四层模型 L1）；FoodTalks 客户端与飞书通知每次现构造（凭证 env-only 运行期可变）；
-// 测试注入 fake / httptest 桩。
+// 公众号文章发布到 FoodTalks。状态转换和恢复边界见 docs/redlines.md 第 26 条。
+// FoodTalks 不允许从公开退回草稿（契约第 3 节）。无论人审还是自动审批，
+// 必须先保存与当前内容匹配的批准记录。公开结果不明时只核对，重启也不能重发。
 
 import (
 	"context"
@@ -38,6 +19,7 @@ import (
 	"time"
 
 	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/plaintext"
 	"fbif-wechat-layout/api/internal/riskcheck"
 	"fbif-wechat-layout/api/internal/workerpool"
@@ -112,7 +94,6 @@ const (
 	defaultSiteOwnAccounts = "FBIF食品饮料创新,FBIF食品饮料创新论坛,FoodTalks,FBIF食品创新展"
 )
 
-// 人审动作。
 const (
 	publishReviewApprove = "approve"
 	publishReviewReject  = "reject"
@@ -139,13 +120,13 @@ var errPublishDuplicateSuperseded = errors.New("publish job superseded by canoni
 // foodTalksAPI FoodTalks 发布客户端能力面（*foodTalksClient 满足；测试可注入 fake）。
 type foodTalksAPI interface {
 	siteReader
-	CreateNews(ctx context.Context, n foodTalksNews) (int64, error)
-	UpdateNews(ctx context.Context, n foodTalksNews) error
-	GetNews(ctx context.Context, newsID int64) (foodTalksNewsDetail, error)
-	ListTagsByType(ctx context.Context, tagTypeID int64, keywords string) ([]foodTalksTag, error)
+	CreateNews(ctx context.Context, n foodtalks.News) (int64, error)
+	UpdateNews(ctx context.Context, n foodtalks.News) error
+	GetNews(ctx context.Context, newsID int64) (foodtalks.NewsDetail, error)
+	ListTagsByType(ctx context.Context, tagTypeID int64, keywords string) ([]foodtalks.Tag, error)
 	CreateTagByName(ctx context.Context, tagTypeID int64, name string) (int64, error)
-	SearchNewsByTitle(ctx context.Context, title string) ([]foodTalksNewsListItem, error)
-	SearchCompanies(ctx context.Context, keyword string) ([]foodTalksCompany, error)
+	SearchNewsByTitle(ctx context.Context, title string) ([]foodtalks.NewsListItem, error)
+	SearchCompanies(ctx context.Context, keyword string) ([]foodtalks.Company, error)
 }
 
 type publishResolvedRule struct {
@@ -179,6 +160,7 @@ type publishPipeline struct {
 	publishHomeBannerState
 	publishEditReportState
 	publishRepostSourceState
+	liveNewsEdits sync.Map // liveNewsKey → struct{}，仅在读取现稿到写回期间保留
 
 	catalog    *siteCatalog
 	spotchecks *spotcheckWorker
@@ -200,7 +182,7 @@ type publishPipeline struct {
 	contrib contribLines
 	// 来源出处按名称检索（type=10）的进程内短缓存。测试可预置 sourceTags。
 	sourceTagsMu     sync.Mutex
-	sourceTags       []foodTalksTag
+	sourceTags       []foodtalks.Tag
 	sourceTagsLoaded time.Time
 	sourceIDByName   map[string]int64
 	sourceIDCacheAt  time.Time
@@ -228,7 +210,7 @@ type publishPipeline struct {
 	// reviewMemberName 按 open_id 读审核群里这个人的名字（自动转载署责任编辑用）；测试里换成假的。
 	reviewMemberName func(ctx context.Context, job publishJob, openID string) (string, error)
 	// foodTalksAuth 汇总所有现建客户端的鉴权结论；nil 时监控不报凭证信号（测试装配）。
-	foodTalksAuth   *foodTalksAuthHealth
+	foodTalksAuth   *foodtalks.AuthHealth
 	cmsSyncInterval time.Duration
 	// notify 人审群通知；nil 或返回错误都不阻断流水线——人可以查任务列表，通知只是加速器
 	notify func(ctx context.Context, text string) error
@@ -325,7 +307,7 @@ func newPublishPipeline(deps publishPipelineDeps) *publishPipeline {
 		ossUpload:         ossUploadByURLs,
 		enrich:            aiEnrichArticle,
 		assessRisk:        aiAssessPublishRisk,
-		foodTalksAuth:     &foodTalksAuthHealth{},
+		foodTalksAuth:     &foodtalks.AuthHealth{},
 		spawn:             func(f func()) { go f() },
 		externalSpawn:     func(f func()) { go f() },
 		retryNotification: func(delay time.Duration, f func()) { time.AfterFunc(delay, f) },
@@ -425,8 +407,6 @@ func normalizeSiteSourceKey(rawURL string) (string, error) {
 	return "site:" + u.String(), nil
 }
 
-// ---- 默认阶段实现（进程内复用既有内核，不复制第二份）----
-
 // publishFetchedArticle 原文抓取结果。Byline 是发布者填的结构化署名，比 AI 从正文猜
 // 准确——AI 只在它为空时兜底（M7）；OriginalSourceURL 是转载稿「阅读原文」地址，网站
 // 转载声明超链接优先用它；CoverURL/Digest 是公众号原封面与摘要，网站直接沿用
@@ -465,8 +445,6 @@ func fetchSiteArticleWithContext(ctx context.Context, rules *rulePresetStore, ar
 		DeclaredOriginal: direct.DeclaredOriginal, RepostedFrom: direct.RepostedFrom,
 	}, nil
 }
-
-// ---- 状态机推进 ----
 
 // runJob 从当前阶段推进任务直至 awaiting_review / 终态 / failed。一般阶段出错落
 // failed + failed_stage 供 retry；CreateNews 和公开 PUT 一旦进入持久 intent 窗口，结果
@@ -978,7 +956,7 @@ func (p *publishPipeline) stageStage(ctx context.Context, job publishJob) error 
 		return errPublishContentSuperseded
 	}
 	job = frozen
-	news, err := p.buildSiteNews(ctx, job, foodTalksPublishStatusDraft)
+	news, err := p.buildSiteNews(ctx, job, foodtalks.PublishStatusDraft)
 	if err != nil {
 		return err
 	}
@@ -1128,7 +1106,7 @@ func (p *publishPipeline) stagePublicize(ctx context.Context, job publishJob) er
 	if stop {
 		return err
 	}
-	news, err := p.buildSiteNews(ctx, job, foodTalksPublishStatusPublished)
+	news, err := p.buildSiteNews(ctx, job, foodtalks.PublishStatusPublished)
 	if err != nil {
 		return err
 	}
@@ -1775,20 +1753,18 @@ func publishSourceKeyIsShort(sourceKey string) bool {
 	return strings.HasPrefix(path, "/s/") && len(path) > len("/s/")
 }
 
-// ---- News 组装与可配项 ----
-
 // buildSiteNews News 组装唯一入口：staging（草稿）与 publicizing（公开）都从这一个函数
 // 拿同一份全量字段——PUT 是全量覆盖语义（契约 §7），两处各自组装一旦漂移，公开时缺的
 // 字段会被覆盖成零值。可配项集中在此走 env，绝不散落多处硬编码。
-func (p *publishPipeline) buildSiteNews(ctx context.Context, job publishJob, publishStatus int) (foodTalksNews, error) {
+func (p *publishPipeline) buildSiteNews(ctx context.Context, job publishJob, publishStatus int) (foodtalks.News, error) {
 	// 来源类型、来源、分类见 siteSourceFields（原创/转载只问 publishArticleProvenance，红线 37）。
 	// author 不回落 source_name：编辑部 132/163 篇作者为空、来源归 sourceName 字段。
 	if leak := publishHTMLWechatTrailerLeak(job.ContentHTML); leak != "" {
-		return foodTalksNews{}, fmt.Errorf("正文仍含公众号导流尾（%s），禁止写入 FoodTalks", leak)
+		return foodtalks.News{}, fmt.Errorf("正文仍含公众号导流尾（%s），禁止写入 FoodTalks", leak)
 	}
 	src, err := siteSourceFields(job)
 	if err != nil {
-		return foodTalksNews{}, err
+		return foodtalks.News{}, err
 	}
 	// 公司库关联（2026-08-17 用户裁定，规范 step2-(5)），见 applySiteCompanyLinks。
 	enriched, relatedCompanyIDs := p.applySiteCompanyLinks(ctx, job)
@@ -1813,7 +1789,7 @@ func (p *publishPipeline) buildSiteNews(ctx context.Context, job publishJob, pub
 	// 在公司链接注入之后计算，锚点基于最终正文。Mote 文章二级标题也进目录（2026-09-29）。
 	content, toc := publishSiteTocForContent(enriched, mote)
 	content = job.flow().siteContent(content, job)
-	news := foodTalksNewsDefaults(job.Title)
+	news := foodtalks.NewsDefaults(job.Title)
 	news.CoverImg = job.CoverURL // mirroring 后已是转存 OSS URL；enriching 可能换成 AI 选中图
 	news.SourceType = src.sourceType
 	news.SourceID = p.articleSourceID(ctx, job, src.sourceName)
@@ -1829,7 +1805,7 @@ func (p *publishPipeline) buildSiteNews(ctx context.Context, job publishJob, pub
 	news.Content = content // mirroring 后成品（图片已全部 OSS 化）；组装层再注入公司链接、Mote 系列站内链与 h2 锚点 id
 	news.TOC = toc
 	news.RelatedCompanyIDs = relatedCompanyIDs
-	news.PublishTime = sitePublishTime(job.CreatedAt, p.now())
+	news.PublishTime = foodtalks.PublishTime(job.CreatedAt, p.now())
 	news.PrimaryCategoryID = src.primary
 	news.CategoryIDs = src.categoryIDs
 	return news, nil
@@ -1848,7 +1824,7 @@ func (p *publishPipeline) articleSourceID(ctx context.Context, job publishJob, s
 	if p != nil && p.now != nil {
 		now = p.now()
 	}
-	norm := normalizeFoodTalksSourceName(sourceName)
+	norm := foodtalks.NormalizeSourceName(sourceName)
 	// 缓存只记正式站的来源标签；测试站的稿少，每次现查，免得两站的编号混在一起。
 	cacheable := publishJobOnMainSite(job)
 	if p != nil && cacheable {
@@ -1856,7 +1832,7 @@ func (p *publishPipeline) articleSourceID(ctx context.Context, job publishJob, s
 		if !p.sourceTagsLoaded.IsZero() && now.Sub(p.sourceTagsLoaded) < foodTalksSourceTagCacheTTL {
 			tags := p.sourceTags
 			p.sourceTagsMu.Unlock()
-			return matchFoodTalksSourceID(tags, sourceName)
+			return foodtalks.MatchSourceID(tags, sourceName)
 		}
 		if !p.sourceIDCacheAt.IsZero() && now.Sub(p.sourceIDCacheAt) < foodTalksSourceTagCacheTTL {
 			if id, ok := p.sourceIDByName[norm]; ok {
@@ -1874,14 +1850,14 @@ func (p *publishPipeline) articleSourceID(ctx context.Context, job publishJob, s
 		log.Printf("publish: 拉取来源出处列表失败，CMS 下来源无法自动选中（%s）：%v", sourceName, err)
 		return 0
 	}
-	tags, err := ft.ListTagsByType(ctx, foodTalksTagTypeArticleSource, sourceName)
+	tags, err := ft.ListTagsByType(ctx, foodtalks.TagTypeArticleSource, sourceName)
 	if err != nil {
 		log.Printf("publish: 拉取来源出处列表失败，CMS 下来源无法自动选中（%s）：%v", sourceName, err)
 		return 0
 	}
-	id := matchFoodTalksSourceID(tags, sourceName)
+	id := foodtalks.MatchSourceID(tags, sourceName)
 	if id == 0 {
-		created, err := ft.CreateTagByName(ctx, foodTalksTagTypeArticleSource, strings.TrimSpace(sourceName))
+		created, err := ft.CreateTagByName(ctx, foodtalks.TagTypeArticleSource, strings.TrimSpace(sourceName))
 		if err != nil {
 			log.Printf("publish: 来源出处 %q 不在 CMS 标签库，自动创建失败：%v", sourceName, err)
 		} else {

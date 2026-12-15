@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 // 自家号转发缺「阅读原文」、Feed 又还没订这个公众号时，用 TikHub 广域搜补微信原文链接。
@@ -39,7 +41,7 @@ func defaultLookupWechatOriginalArticle(ctx context.Context, title, sourceName s
 		ctx = context.Background()
 	}
 	wantTitle := normalizeOriginalTitle(title)
-	wantSource := normalizeFoodTalksSourceName(sourceName)
+	wantSource := foodtalks.NormalizeSourceName(sourceName)
 	if wantTitle == "" || wantSource == "" {
 		return repostOriginalArticle{}
 	}
@@ -104,9 +106,9 @@ func verifyRetitledWechatOriginal(ctx context.Context, items []wechatWorkItem, s
 	if len(probes) < repostBodyMinProbes {
 		return repostOriginalArticle{}
 	}
-	wantSource := normalizeFoodTalksSourceName(sourceName)
+	wantSource := foodtalks.NormalizeSourceName(sourceName)
 	for _, item := range items {
-		if normalizeFoodTalksSourceName(item.Author) != wantSource {
+		if foodtalks.NormalizeSourceName(item.Author) != wantSource {
 			continue
 		}
 		articleURL, ok := normalizeWechatWorkURL(item.URL)
@@ -253,7 +255,7 @@ func pickWechatWorkURL(items []wechatWorkItem, wantTitle, wantSource string) str
 		if normalizeOriginalTitle(item.Title) != wantTitle {
 			continue
 		}
-		if normalizeFoodTalksSourceName(item.Author) != wantSource {
+		if foodtalks.NormalizeSourceName(item.Author) != wantSource {
 			continue
 		}
 		articleURL, ok := normalizeWechatWorkURL(item.URL)

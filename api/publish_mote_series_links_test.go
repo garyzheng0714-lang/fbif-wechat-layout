@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 const moteSeriesTazoWechat = "https://mp.weixin.qq.com/s/tazoGold"
@@ -17,7 +19,7 @@ func moteSeriesLinkHTML(href, text string) string {
 }
 
 func TestRewriteMoteSeriesLinksFromPublishedJobStore(t *testing.T) {
-	t.Setenv("FOODTALKS_FRONT_URL", "https://www.foodtalks.cn")
+	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
 	store := newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json"))
 	tazoKey, err := normalizeSiteSourceKey(moteSeriesTazoWechat)
 	if err != nil {
@@ -54,7 +56,7 @@ func TestRewriteMoteSeriesLinksFromPublishedJobStore(t *testing.T) {
 }
 
 func TestRewriteMoteSeriesLinksMatchesShortHrefViaAlias(t *testing.T) {
-	t.Setenv("FOODTALKS_FRONT_URL", "https://www.foodtalks.cn")
+	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
 	shortURL := "https://mp.weixin.qq.com/s/AbCdEf123"
 	longURL := "https://mp.weixin.qq.com/s?__biz=MzA3ODEzMjg5Mg==&mid=2247483700&idx=1&sn=deadbeef"
 	shortKey, err := normalizeSiteSourceKey(shortURL)
@@ -86,10 +88,10 @@ func TestRewriteMoteSeriesLinksMatchesShortHrefViaAlias(t *testing.T) {
 }
 
 func TestRewriteMoteSeriesLinksByWechatTitle(t *testing.T) {
-	t.Setenv("FOODTALKS_FRONT_URL", "https://www.foodtalks.cn")
-	stub := &moteSeriesSearchStub{items: []foodTalksNewsListItem{
-		{ID: 61880, Title: "伊藤园把茶卖成了国民饮料", PublishStatus: foodTalksPublishStatusPublished},
-		{ID: 1, Title: "伊藤园把茶卖成了国民饮料（草稿）", PublishStatus: foodTalksPublishStatusDraft},
+	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
+	stub := &moteSeriesSearchStub{items: []foodtalks.NewsListItem{
+		{ID: 61880, Title: "伊藤园把茶卖成了国民饮料", PublishStatus: foodtalks.PublishStatusPublished},
+		{ID: 1, Title: "伊藤园把茶卖成了国民饮料（草稿）", PublishStatus: foodtalks.PublishStatusDraft},
 	}}
 	var fetched []string
 	p := &publishPipeline{
@@ -118,7 +120,7 @@ func TestRewriteMoteSeriesLinksByWechatTitle(t *testing.T) {
 }
 
 func TestRewriteMoteSeriesLinksKeepsOriginalOnMissOrError(t *testing.T) {
-	t.Setenv("FOODTALKS_FRONT_URL", "https://www.foodtalks.cn")
+	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
 	html := moteSeriesLinkHTML("https://mp.weixin.qq.com/s/notOnSite", "原田制茶")
 	job := publishJob{Author: "Mote莫特", ContentHTML: html}
 
@@ -143,14 +145,14 @@ func TestRewriteMoteSeriesLinksKeepsOriginalOnMissOrError(t *testing.T) {
 	p.fetchWechatTitle = func(context.Context, string) (wechatArticleRef, error) {
 		return wechatArticleRef{Title: "限流后的标题"}, nil
 	}
-	p.foodTalks = func() (foodTalksAPI, error) { return nil, errFoodTalksNotConfigured }
+	p.foodTalks = func() (foodTalksAPI, error) { return nil, foodtalks.ErrNotConfigured }
 	if got := p.rewriteMoteSeriesLinks(context.Background(), job, html); got != html {
 		t.Fatalf("CMS 不可用应保留原链：%s", got)
 	}
 }
 
 func TestRewriteMoteSeriesLinksSkipsNonMoteAndSelfAndUnpublished(t *testing.T) {
-	t.Setenv("FOODTALKS_FRONT_URL", "https://www.foodtalks.cn")
+	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
 	store := newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json"))
 	draftKey, _ := normalizeSiteSourceKey("https://mp.weixin.qq.com/s/draftOnly")
 	draft, _, err := store.createSeeded(draftKey, "https://mp.weixin.qq.com/s/draftOnly", nil)
@@ -197,9 +199,9 @@ func TestRewriteMoteSeriesLinksAmbiguousTitleKeepsOriginal(t *testing.T) {
 	p := &publishPipeline{
 		now: time.Now,
 		foodTalks: func() (foodTalksAPI, error) {
-			return &moteSeriesSearchStub{items: []foodTalksNewsListItem{
-				{ID: 11, Title: "同题", PublishStatus: foodTalksPublishStatusPublished},
-				{ID: 12, Title: "同题", PublishStatus: foodTalksPublishStatusPublished},
+			return &moteSeriesSearchStub{items: []foodtalks.NewsListItem{
+				{ID: 11, Title: "同题", PublishStatus: foodtalks.PublishStatusPublished},
+				{ID: 12, Title: "同题", PublishStatus: foodtalks.PublishStatusPublished},
 			}}, nil
 		},
 		fetchWechatTitle: func(context.Context, string) (wechatArticleRef, error) { return wechatArticleRef{Title: "同题"}, nil },
@@ -211,7 +213,7 @@ func TestRewriteMoteSeriesLinksAmbiguousTitleKeepsOriginal(t *testing.T) {
 }
 
 func TestRewriteMoteSeriesLinksUnescapesLongWechatHref(t *testing.T) {
-	t.Setenv("FOODTALKS_FRONT_URL", "https://www.foodtalks.cn")
+	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
 	raw := "https://mp.weixin.qq.com/s?__biz=MzA3ODEzMjg5Mg==&mid=2247483700&idx=1&sn=abc"
 	escaped := strings.ReplaceAll(raw, "&", "&amp;")
 	htmlBody := moteSeriesLinkHTML(escaped, "绿碧茶园")
@@ -238,7 +240,7 @@ func TestRewriteMoteSeriesLinksUnescapesLongWechatHref(t *testing.T) {
 }
 
 func TestRewriteMoteSeriesLinksIgnoresDataHref(t *testing.T) {
-	t.Setenv("FOODTALKS_FRONT_URL", "https://www.foodtalks.cn")
+	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
 	wechat := "https://mp.weixin.qq.com/s/tazoGold"
 	key, err := normalizeSiteSourceKey(wechat)
 	if err != nil {
@@ -267,7 +269,7 @@ func TestRewriteMoteSeriesLinksIgnoresDataHref(t *testing.T) {
 }
 
 func TestRewriteMoteSeriesLinksGold62285TazoParagraph(t *testing.T) {
-	t.Setenv("FOODTALKS_FRONT_URL", "https://www.foodtalks.cn")
+	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
 	wechat := "https://mp.weixin.qq.com/s/tazoFromWechat"
 	gold := `<p style="text-align: justify;">我上一篇写茶叶巫师创建的品牌<a href="https://www.foodtalks.cn/news/62236" target="_blank" rel="noopener">Tazo</a>，星巴克1999年花810万美元`
 	input := strings.Replace(gold, "https://www.foodtalks.cn/news/62236", wechat, 1)
@@ -295,7 +297,7 @@ func TestRewriteMoteSeriesLinksGold62285TazoParagraph(t *testing.T) {
 
 func TestBuildSiteNewsRewritesMoteSeriesLinks(t *testing.T) {
 	t.Setenv("FOODTALKS_CATEGORY_IDS", "")
-	t.Setenv("FOODTALKS_FRONT_URL", "https://www.foodtalks.cn")
+	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
 	store := newPublishJobStore(filepath.Join(t.TempDir(), "jobs.json"))
 	tazoKey, _ := normalizeSiteSourceKey(moteSeriesTazoWechat)
 	sibling, _, err := store.createSeeded(tazoKey, moteSeriesTazoWechat, nil)
@@ -316,7 +318,7 @@ func TestBuildSiteNewsRewritesMoteSeriesLinks(t *testing.T) {
 		ContentHTML: moteSeriesLinkHTML(moteSeriesTazoWechat, "Tazo"),
 		CreatedAt:   "2026-08-19T00:00:00Z",
 	}
-	news, err := p.buildSiteNews(context.Background(), job, foodTalksPublishStatusDraft)
+	news, err := p.buildSiteNews(context.Background(), job, foodtalks.PublishStatusDraft)
 	if err != nil {
 		t.Fatalf("buildSiteNews: %v", err)
 	}
@@ -328,11 +330,11 @@ func TestBuildSiteNewsRewritesMoteSeriesLinks(t *testing.T) {
 
 type moteSeriesSearchStub struct {
 	newsTagStub
-	items   []foodTalksNewsListItem
+	items   []foodtalks.NewsListItem
 	searchN int
 }
 
-func (s *moteSeriesSearchStub) SearchNewsByTitle(context.Context, string) ([]foodTalksNewsListItem, error) {
+func (s *moteSeriesSearchStub) SearchNewsByTitle(context.Context, string) ([]foodtalks.NewsListItem, error) {
 	s.searchN++
 	return s.items, nil
 }

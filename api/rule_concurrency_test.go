@@ -74,7 +74,7 @@ func TestRulePresetConcurrentCASAllowsExactlyOneWriter(t *testing.T) {
 }
 
 func TestRulePresetHTTPRejectsStaleSaveWithFieldDiff(t *testing.T) {
-	t.Setenv("PUBLISH_ADMIN_SERVICE_TOKEN", "secret")
+	t.Setenv(publishAdminServiceTokenEnv, "secret")
 	store := newRulePresetStore(filepath.Join(t.TempDir(), "rules.json"))
 	mux := http.NewServeMux()
 	registerRulePresetHandlers(mux, store)
@@ -140,7 +140,7 @@ func TestRulePresetHTTPRejectsStaleSaveWithFieldDiff(t *testing.T) {
 }
 
 func TestRuleBindingHTTPRejectsStaleRevision(t *testing.T) {
-	t.Setenv("PUBLISH_ADMIN_SERVICE_TOKEN", "secret")
+	t.Setenv(publishAdminServiceTokenEnv, "secret")
 	store := newRulePresetStore(filepath.Join(t.TempDir(), "rules.json"))
 	mux := http.NewServeMux()
 	registerRulePresetHandlers(mux, store)
@@ -221,7 +221,7 @@ func TestSavingActiveRuleAdvancesBindingRevision(t *testing.T) {
 }
 
 func TestRuleWriteHandlersRequireRevisionPrecondition(t *testing.T) {
-	t.Setenv("PUBLISH_ADMIN_SERVICE_TOKEN", "secret")
+	t.Setenv(publishAdminServiceTokenEnv, "secret")
 	mux := http.NewServeMux()
 	registerRulePresetHandlers(mux, newRulePresetStore(filepath.Join(t.TempDir(), "rules.json")))
 

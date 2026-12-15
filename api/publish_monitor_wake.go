@@ -86,7 +86,7 @@ func (p *publishPipeline) monitoringStatus(now time.Time) publishMonitoringStatu
 			f.monitorLine(p, &lines, now)
 		}
 	}
-	return currentPublishMonitoring(p.store, p.foodTalksAuth.invalid(), lines, now)
+	return currentPublishMonitoring(p.store, p.foodTalksAuth.Invalid(), lines, now)
 }
 
 // begin 取基线、起后台 goroutine；只起一次。

@@ -1,13 +1,13 @@
-package main
+package foodtalks
 
-// foodtalks_banner.go — FoodTalks 官网轮播图的后台接口（群硕 2026-11-23 文档，2026-11-27 测试环境实测）。
+// banner.go — FoodTalks 官网轮播图的后台接口（群硕 2026-11-23 文档，2026-11-27 测试环境实测）。
 // 用法和坑见 docs/foodtalks-home-banner.md，要点：
 //   - 新建 POST /basic/admin/advertisement，建好立刻上线，没有草稿，也没有幂等键；
 //   - 上下架 PUT /basic/admin/advertisement/banned?id=&bannedStatus=（1 下架），参数只认网址里的；
 //   - 排序 PUT /basic/admin/advertisement/sort?id=&sort=，sort 大的排前面（文档写反了），默认 sort 等于 id；
 //   - 没有删除接口（DELETE 回 500），不要的只能下架；
 //   - 后台列表 GET /basic/admin/advertisement/page 的 title 是模糊查，position、isBanned 是精确筛。
-// 请求头、凭证、出错分类与发资讯同一个客户端（foodtalks.go）。
+// 请求头、凭证、出错分类与发资讯同一个客户端（client.go）。
 
 import (
 	"bytes"
@@ -21,14 +21,14 @@ import (
 )
 
 const (
-	foodTalksBannerPath       = "/basic/admin/advertisement"
-	foodTalksBannerPagePath   = "/basic/admin/advertisement/page"
-	foodTalksBannerBannedPath = "/basic/admin/advertisement/banned"
-	foodTalksBannerSortPath   = "/basic/admin/advertisement/sort"
+	bannerPath       = "/basic/admin/advertisement"
+	bannerPagePath   = "/basic/admin/advertisement/page"
+	bannerBannedPath = "/basic/admin/advertisement/banned"
+	bannerSortPath   = "/basic/admin/advertisement/sort"
 )
 
-// foodTalksBanner 后台列表、详情里的一张轮播图（2026-11-28 正式环境 5874 的字段）。
-type foodTalksBanner struct {
+// Banner 后台列表、详情里的一张轮播图（2026-11-28 正式环境 5874 的字段）。
+type Banner struct {
 	ID          int64  `json:"id"`
 	Title       string `json:"title"`
 	Img         string `json:"img"`
@@ -41,13 +41,13 @@ type foodTalksBanner struct {
 	CreatedTime string `json:"createdTime"` // 2026-11-25 08:55:02，北京时间
 }
 
-// live 在首页上看得见：没下架、启用着。
-func (b foodTalksBanner) live() bool {
+// Live 在首页上看得见：没下架、启用着。
+func (b Banner) Live() bool {
 	return b.IsBanned == 0 && b.IsActive == 1
 }
 
-// foodTalksNewBanner 新建一张轮播图要填的。人工放的那几张 tagId 都是空，这里不传。
-type foodTalksNewBanner struct {
+// NewBanner 新建一张轮播图要填的。人工放的那几张 tagId 都是空，这里不传。
+type NewBanner struct {
 	Img       string `json:"img"`
 	ImgMobile string `json:"imgMobile"`
 	Position  string `json:"position"`
@@ -55,28 +55,20 @@ type foodTalksNewBanner struct {
 	URL       string `json:"url"`
 }
 
-// foodTalksBannerQuery 后台列表的筛选。Title 是模糊查；OnlyLive 只要没下架的。
-type foodTalksBannerQuery struct {
+// BannerQuery 后台列表的筛选。Title 是模糊查；OnlyLive 只要没下架的。
+type BannerQuery struct {
 	Position string
 	Title    string
 	OnlyLive bool
 	Size     int
 }
 
-// foodTalksBannerAPI 首页轮播图要用的四件事；生产是 *foodTalksClient，测试换成内存里的假官网。
-type foodTalksBannerAPI interface {
-	CreateBanner(ctx context.Context, b foodTalksNewBanner) (int64, error)
-	ListBanners(ctx context.Context, q foodTalksBannerQuery) ([]foodTalksBanner, error)
-	BanBanner(ctx context.Context, id int64) error
-	SortBanner(ctx context.Context, id, sort int64) error
-}
-
-func (c *foodTalksClient) CreateBanner(ctx context.Context, b foodTalksNewBanner) (int64, error) {
+func (c *Client) CreateBanner(ctx context.Context, b NewBanner) (int64, error) {
 	raw, err := json.Marshal(b)
 	if err != nil {
 		return 0, fmt.Errorf("foodtalks: 序列化轮播图: %w", err)
 	}
-	data, err := c.adminCall(ctx, "轮播图", http.MethodPost, foodTalksBannerPath, bytes.NewReader(raw))
+	data, err := c.AdminCall(ctx, "轮播图", http.MethodPost, bannerPath, bytes.NewReader(raw))
 	if err != nil {
 		return 0, err
 	}
@@ -87,7 +79,7 @@ func (c *foodTalksClient) CreateBanner(ctx context.Context, b foodTalksNewBanner
 	return id, nil
 }
 
-func (c *foodTalksClient) ListBanners(ctx context.Context, q foodTalksBannerQuery) ([]foodTalksBanner, error) {
+func (c *Client) ListBanners(ctx context.Context, q BannerQuery) ([]Banner, error) {
 	query := url.Values{}
 	query.Set("current", "1")
 	size := q.Size
@@ -104,23 +96,23 @@ func (c *foodTalksClient) ListBanners(ctx context.Context, q foodTalksBannerQuer
 	if q.OnlyLive {
 		query.Set("isBanned", "0")
 	}
-	data, err := c.adminCall(ctx, "轮播图", http.MethodGet, foodTalksBannerPagePath+"?"+query.Encode(), nil)
+	data, err := c.AdminCall(ctx, "轮播图", http.MethodGet, bannerPagePath+"?"+query.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}
 	var page struct {
-		Records []foodTalksBanner `json:"records"`
+		Records []Banner `json:"records"`
 	}
 	if err := json.Unmarshal(data, &page); err != nil {
 		return nil, fmt.Errorf("FoodTalks 轮播图列表读不懂（响应片段：%s）: %w", c.snippet(data), err)
 	}
 	// 网址里的筛选万一被后台忽略，这里再筛一遍，免得把不相干的图当成首页上的。
-	out := make([]foodTalksBanner, 0, len(page.Records))
+	out := make([]Banner, 0, len(page.Records))
 	for _, b := range page.Records {
 		if q.Position != "" && b.Position != q.Position {
 			continue
 		}
-		if q.OnlyLive && !b.live() {
+		if q.OnlyLive && !b.Live() {
 			continue
 		}
 		out = append(out, b)
@@ -128,20 +120,20 @@ func (c *foodTalksClient) ListBanners(ctx context.Context, q foodTalksBannerQuer
 	return out, nil
 }
 
-func (c *foodTalksClient) BanBanner(ctx context.Context, id int64) error {
+func (c *Client) BanBanner(ctx context.Context, id int64) error {
 	if id <= 0 {
 		return fmt.Errorf("下架轮播图要编号，收到 %d", id)
 	}
 	query := url.Values{"id": {strconv.FormatInt(id, 10)}, "bannedStatus": {"1"}}
-	_, err := c.adminCall(ctx, "轮播图", http.MethodPut, foodTalksBannerBannedPath+"?"+query.Encode(), nil)
+	_, err := c.AdminCall(ctx, "轮播图", http.MethodPut, bannerBannedPath+"?"+query.Encode(), nil)
 	return err
 }
 
-func (c *foodTalksClient) SortBanner(ctx context.Context, id, sort int64) error {
+func (c *Client) SortBanner(ctx context.Context, id, sort int64) error {
 	if id <= 0 {
 		return fmt.Errorf("轮播图排序要编号，收到 %d", id)
 	}
 	query := url.Values{"id": {strconv.FormatInt(id, 10)}, "sort": {strconv.FormatInt(sort, 10)}}
-	_, err := c.adminCall(ctx, "轮播图", http.MethodPut, foodTalksBannerSortPath+"?"+query.Encode(), nil)
+	_, err := c.AdminCall(ctx, "轮播图", http.MethodPut, bannerSortPath+"?"+query.Encode(), nil)
 	return err
 }

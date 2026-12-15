@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
@@ -134,7 +135,7 @@ func reprintSourceProblem(j publishJob) string {
 	// 只去掉名称外的书名号，不能截到第一个标点就把两个号当成同一个。
 	source = strings.Trim(strings.TrimSpace(source), "《》")
 	account := strings.Trim(strings.TrimSpace(j.SourceName), "《》")
-	sourceKey, accountKey := normalizeFoodTalksSourceName(source), normalizeFoodTalksSourceName(account)
+	sourceKey, accountKey := foodtalks.NormalizeSourceName(source), foodtalks.NormalizeSourceName(account)
 	if sourceKey == "" || accountKey == "" {
 		return "没认出来稿公众号或出处，请人工确认"
 	}

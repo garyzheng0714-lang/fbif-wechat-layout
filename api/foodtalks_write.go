@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"log"
 
+	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/plaintext"
 )
 
@@ -33,11 +34,11 @@ const (
 )
 
 func classifyFoodTalksWrite(err error) foodTalksWriteOutcome {
-	var apiErr *foodTalksAPIError
+	var apiErr *foodtalks.APIError
 	switch {
 	case err == nil:
 		return foodTalksWritten
-	case errors.Is(err, errFoodTalksUnauthorized), errors.Is(err, errFoodTalksGatewayBlocked):
+	case errors.Is(err, foodtalks.ErrUnauthorized), errors.Is(err, foodtalks.ErrGatewayBlocked):
 		return foodTalksRejected
 	case errors.As(err, &apiErr):
 		return foodTalksBusinessError
@@ -99,8 +100,10 @@ var (
 		failedNote: publishNotificationRepublishFailed, unsureNote: publishNotificationRepublishUncertain,
 		intent: func(j *publishJob) (*string, *string) { return &j.RepublishIntentKey, &j.RepublishIntentAt }}
 	siteIntentTrailerRepair = siteIntent{verb: "切导流尾", sentinel: errors.New("切导流尾结果不确定"), manual: true,
-		intent:   func(j *publishJob) (*string, *string) { return &j.TrailerRepairIntentKey, &j.TrailerRepairIntentAt },
-		inWindow: func(current publishJob) bool { return current.TrailerRepairState == trailerRepairUpdating },
+		intent: func(j *publishJob) (*string, *string) { return &j.TrailerRepairIntentKey, &j.TrailerRepairIntentAt },
+		inWindow: func(current publishJob) bool {
+			return current.Stage == publishStagePublished && current.TrailerRepairState == trailerRepairUpdating
+		},
 		toFailed: func(j *publishJob, msg string) {
 			j.TrailerRepairState = ""
 			j.TrailerRepairError = plaintext.TruncateRunes(msg, 500)

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/plaintext"
 )
 
@@ -97,11 +98,8 @@ func sourceResyncEligibility(job publishJob) error {
 	if err := publishStagingTargetMismatch(job); err != nil {
 		return err
 	}
-	if publishSourceResyncBlocksOtherActions(job) {
-		return errors.New("这篇文章正在重新同步，或上次结果待人工核对")
-	}
-	if job.TrailerRepairState != "" {
-		return errors.New("这篇的切导流尾修复还没确认写没写成，先在管理后台再点一次切尾修复")
+	if err := publishedEditConflict(job); err != nil {
+		return err
 	}
 	if externalUpdatesInFlight(job) {
 		return errors.New("有第三方平台还在更新，等它更新完")
@@ -168,7 +166,7 @@ func (p *publishPipeline) requestSourceResync(jobID int64, actor, expectedVersio
 	}
 	requestedAt := pipelineNow(p).Format(time.RFC3339Nano)
 	updated, swapped, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
-		return publishUpdateLatestVersionMatches(expectedVersion, current) && sourceResyncEligibility(current) == nil
+		return !p.editingNews(current) && publishUpdateLatestVersionMatches(expectedVersion, current) && sourceResyncEligibility(current) == nil
 	}, func(current *publishJob) {
 		current.SourceResyncState = publishSourceResyncQueued
 		current.SourceResyncRequestedBy = strings.TrimSpace(actor)
@@ -218,9 +216,9 @@ func (p *publishPipeline) runSourceResync(jobID int64) {
 		p.markSourceResyncFailed(job, err)
 		return
 	}
-	news, wrote, err := p.editLiveNews(ctx, ft, job.FoodTalksNewsID, liveNewsEdit{
+	news, wrote, err := p.editLiveNews(ctx, ft, job, liveNewsEdit{
 		readFailed: "更新前读取 FoodTalks 现稿失败，未覆盖",
-		edit: func(news *foodTalksNews, live foodTalksNewsDetail) (bool, error) {
+		edit: func(news *foodtalks.News, live foodtalks.NewsDetail) (bool, error) {
 			if foodTalksManualContentChanged(live.Content, job.ContentHTML, job.SiteContentHash) {
 				return false, errors.New("检测到 FoodTalks 后台已有人工修改（正文），未覆盖")
 			}
@@ -228,7 +226,7 @@ func (p *publishPipeline) runSourceResync(jobID int64) {
 			sourceCorrected, err := p.followSiteSourceJudgement(ctx, news, live, job, candidate)
 			return live.Content != news.Content || live.TOC != news.TOC || sourceCorrected, err
 		},
-		write: func(news foodTalksNews) error {
+		write: func(news foodtalks.News) error {
 			p.updateSourceResync(ctx, ft, job, candidate, news)
 			return nil
 		},
@@ -242,12 +240,12 @@ func (p *publishPipeline) runSourceResync(jobID int64) {
 	}
 }
 
-func (p *publishPipeline) prepareSourceResync(ctx context.Context, job publishJob) (publishJob, foodTalksNews, error) {
+func (p *publishPipeline) prepareSourceResync(ctx context.Context, job publishJob) (publishJob, foodtalks.News, error) {
 	fetched, rulePackID, err := p.refetchPublishedWechat(ctx, job, wechatRefetch{
 		fetchFailed: "从公众号原文重新抓取失败", titleChanged: "公众号标题已变为“%s”，为防止链接错配未覆盖网站稿", needBlocks: true,
 	})
 	if err != nil {
-		return job, foodTalksNews{}, err
+		return job, foodtalks.News{}, err
 	}
 	candidate := job
 	candidate.BlocksJSON = fetched.BlocksJSON
@@ -258,11 +256,11 @@ func (p *publishPipeline) prepareSourceResync(ctx context.Context, job publishJo
 	p.ensureRepostOriginalURL(ctx, &candidate)
 	result, err := p.renderSiteBody(ctx, rulePackID, candidate, "排版结果仍含公众号导流尾（%s），未覆盖")
 	if err != nil {
-		return job, foodTalksNews{}, err
+		return job, foodtalks.News{}, err
 	}
 	html, imageMap, err := p.mirrorSourceResyncImages(ctx, result.HTML, job.ImageMap, job.CoverURL)
 	if err != nil {
-		return job, foodTalksNews{}, err
+		return job, foodtalks.News{}, err
 	}
 	seed := newPublishContentSeed(publishContentWebFetch, job.Title, job.SourceName, job.Author, candidate.BlocksJSON, job.CoverURL)
 	candidate.ContentSource = publishContentWebFetch
@@ -276,20 +274,20 @@ func (p *publishPipeline) prepareSourceResync(ctx context.Context, job publishJo
 	recordSiteRender(&candidate, result, result.OutputHash)
 	candidate.RuleSnapshotJSON = ""
 	freezePublishContent(&candidate, pipelineNow(p))
-	news, err := p.buildSiteNews(ctx, candidate, foodTalksPublishStatusPublished)
+	news, err := p.buildSiteNews(ctx, candidate, foodtalks.PublishStatusPublished)
 	return candidate, news, err
 }
 
 // followSiteSourceJudgement 网站上的来源类型、来源跟着这次重新抓到的判定走：现稿上还是我们按旧判定写的（没人手改），
 // 新判定又不一样，就照新判定改，来源类型变了分类一起改（2026-11-03 #337：公众号「转载」功能转来的轻食online，
 // 旧判定把来源记成了自家号）。有人在后台改过来源的不动。回 true 是改了。
-func (p *publishPipeline) followSiteSourceJudgement(ctx context.Context, news *foodTalksNews, live foodTalksNewsDetail, before, after publishJob) (bool, error) {
+func (p *publishPipeline) followSiteSourceJudgement(ctx context.Context, news *foodtalks.News, live foodtalks.NewsDetail, before, after publishJob) (bool, error) {
 	oldType, oldName := siteSourceFor(before)
 	next, err := siteSourceFields(after)
 	if err != nil {
 		return false, err
 	}
-	sameName := func(a, b string) bool { return normalizeFoodTalksSourceName(a) == normalizeFoodTalksSourceName(b) }
+	sameName := func(a, b string) bool { return foodtalks.NormalizeSourceName(a) == foodtalks.NormalizeSourceName(b) }
 	if oldType == next.sourceType && sameName(oldName, next.sourceName) {
 		return false, nil
 	}
@@ -345,7 +343,7 @@ func (p *publishPipeline) mirrorSourceResyncImages(ctx context.Context, rawHTML,
 	return html, string(mapJSON), nil
 }
 
-func (p *publishPipeline) updateSourceResync(ctx context.Context, ft foodTalksAPI, job, candidate publishJob, news foodTalksNews) {
+func (p *publishPipeline) updateSourceResync(ctx context.Context, ft foodTalksAPI, job, candidate publishJob, news foodtalks.News) {
 	intentKey := fmt.Sprintf("foodtalks-source-resync:job-%d:%s", job.ID, candidate.ContentHash)
 	claimed, swapped, err := p.store.UpdateIf(job.ID, func(current publishJob) bool {
 		return current.Stage == publishStagePublished && current.SourceResyncState == publishSourceResyncPreparing &&
@@ -387,7 +385,7 @@ func (p *publishPipeline) updateSourceResync(ctx context.Context, ft foodTalksAP
 }
 
 // finishSourceResync FoodTalks 上本来就是最新的：不外调，直接落成。
-func (p *publishPipeline) finishSourceResync(job, candidate publishJob, news foodTalksNews) {
+func (p *publishPipeline) finishSourceResync(job, candidate publishJob, news foodtalks.News) {
 	now := pipelineNow(p)
 	queued := 0
 	updated, swapped, err := p.store.UpdateIf(job.ID, func(current publishJob) bool {
@@ -406,7 +404,7 @@ func (p *publishPipeline) finishSourceResync(job, candidate publishJob, news foo
 }
 
 // applySourceResync 更新到最新落成：换上新版内容、记审核人，已发出去的第三方平台同一次写入排上；返回排上几个。
-func applySourceResync(current *publishJob, candidate publishJob, news foodTalksNews, now time.Time) int {
+func applySourceResync(current *publishJob, candidate publishJob, news foodtalks.News, now time.Time) int {
 	completedAt := now.Format(time.RFC3339Nano)
 	current.OriginalSourceURL = candidate.OriginalSourceURL
 	current.SourceDeclaredOriginal, current.SourceRepostedFrom = candidate.SourceDeclaredOriginal, candidate.SourceRepostedFrom
@@ -485,7 +483,7 @@ func sourceResyncReason(msg string) string {
 func (p *publishPipeline) retrySourceResync(jobID int64) (publishJob, error) {
 	updated, swapped, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		return current.Stage == publishStagePublished && current.SourceResyncState == publishSourceResyncFailed &&
-			current.WaitingFoodTalksCredential && sourceResyncEligibility(current) == nil
+			current.WaitingFoodTalksCredential && !p.editingNews(current) && sourceResyncEligibility(current) == nil
 	}, func(current *publishJob) {
 		current.SourceResyncState = publishSourceResyncQueued
 		current.SourceResyncCompletedAt = ""
@@ -534,11 +532,11 @@ func foodTalksManualContentChanged(liveContent, storedContent, siteContentHash s
 	return liveText != storedText || !slices.Equal(extractImgSrcs(liveContent), extractImgSrcs(storedContent))
 }
 
-func foodTalksDetailCategoryIDs(categories []foodTalksNewsCategoryDetail) (int64, []int64) {
+func foodTalksDetailCategoryIDs(categories []foodtalks.NewsCategoryDetail) (int64, []int64) {
 	var primary int64
 	ids := []int64{}
-	var walk func([]foodTalksNewsCategoryDetail)
-	walk = func(items []foodTalksNewsCategoryDetail) {
+	var walk func([]foodtalks.NewsCategoryDetail)
+	walk = func(items []foodtalks.NewsCategoryDetail) {
 		for _, item := range items {
 			if item.CategoryTagID > 0 {
 				ids = append(ids, item.CategoryTagID)
@@ -555,7 +553,7 @@ func foodTalksDetailCategoryIDs(categories []foodTalksNewsCategoryDetail) (int64
 
 // foodTalksDetailNewsRelationIDs 只取 relatedNewsId。旧版读错字段名后回落到 newsId，
 // 写回时把相关文章全改成了本稿自己（2026-10-08 43083）；自引用一律丢弃。
-func foodTalksDetailNewsRelationIDs(items []foodTalksNewsRelationDetail) []int64 {
+func foodTalksDetailNewsRelationIDs(items []foodtalks.NewsRelationDetail) []int64 {
 	ids := make([]int64, 0, len(items))
 	for _, item := range items {
 		if item.RelatedNewsID > 0 && item.RelatedNewsID != item.NewsID {
@@ -565,7 +563,7 @@ func foodTalksDetailNewsRelationIDs(items []foodTalksNewsRelationDetail) []int64
 	return ids
 }
 
-func foodTalksDetailCompanyIDs(items []foodTalksRelatedCompanyDetail) []int64 {
+func foodTalksDetailCompanyIDs(items []foodtalks.RelatedCompanyDetail) []int64 {
 	ids := make([]int64, 0, len(items))
 	for _, item := range items {
 		id := item.CompanyID
@@ -577,7 +575,7 @@ func foodTalksDetailCompanyIDs(items []foodTalksRelatedCompanyDetail) []int64 {
 	return ids
 }
 
-func foodTalksDetailFoodpediaIDs(items []foodTalksRelatedFoodpedia) []int64 {
+func foodTalksDetailFoodpediaIDs(items []foodtalks.RelatedFoodpedia) []int64 {
 	ids := make([]int64, 0, len(items))
 	for _, item := range items {
 		id := item.FoodpediaID

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 func TestHomeBannerLiveOnFoodTalksTest(t *testing.T) {
@@ -42,7 +44,7 @@ func TestHomeBannerLiveOnFoodTalksTest(t *testing.T) {
 		spawn:                  func(f func()) { f() },
 		now:                    func() time.Time { return now },
 	}
-	before, err := ft.ListBanners(ctx, foodTalksBannerQuery{Position: homeBannerPosition, OnlyLive: true})
+	before, err := ft.ListBanners(ctx, foodtalks.BannerQuery{Position: homeBannerPosition, OnlyLive: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,11 +99,11 @@ func TestHomeBannerLiveOnFoodTalksTest(t *testing.T) {
 			t.Fatalf("重跑应沿用 %d：%+v", got.HomeBanner.BannerID, again.HomeBanner)
 		}
 	}
-	live, err := ft.ListBanners(ctx, foodTalksBannerQuery{Position: homeBannerPosition, OnlyLive: true})
+	live, err := ft.ListBanners(ctx, foodtalks.BannerQuery{Position: homeBannerPosition, OnlyLive: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var top foodTalksBanner
+	var top foodtalks.Banner
 	for _, b := range live {
 		if b.Sort > top.Sort {
 			top = b
@@ -116,7 +118,7 @@ func TestHomeBannerLiveOnFoodTalksTest(t *testing.T) {
 	t.Logf("首页现在 %d 张，最前是 %d「%s」→ %s", len(live), top.ID, top.Title, top.URL)
 }
 
-func homeBannerIDs(list []foodTalksBanner) []int64 {
+func homeBannerIDs(list []foodtalks.Banner) []int64 {
 	out := make([]int64, 0, len(list))
 	for _, b := range list {
 		out = append(out, b.ID)

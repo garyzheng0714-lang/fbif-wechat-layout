@@ -119,7 +119,7 @@ func publishFeatures() []publishFeature {
 			monitorJob: monitorHomeBannerJob,
 			signals:    homeBannerMonitoringSignals},
 		{name: "credential-wait", recoverEnd: (*publishPipeline).resumeCredentialWaitersOnStart,
-			watch: func(p *publishPipeline, notify func()) { p.foodTalksAuth.onFlip(notify) }},
+			watch: func(p *publishPipeline, notify func()) { p.foodTalksAuth.OnFlip(notify) }},
 		{name: "wechat-meta", routes: registerPublishWechatMetaRoutes},
 		{name: "repair-links", routes: registerRepairLinksRoutes},
 		{name: "trailer-repair",

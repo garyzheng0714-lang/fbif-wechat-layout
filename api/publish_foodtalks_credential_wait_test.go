@@ -5,6 +5,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 func (s *ftStub) setWriteAuthFail(fail bool) {
@@ -81,15 +83,10 @@ func TestPublishCreateRejectedByCredentialStillDeadStaysWaiting(t *testing.T) {
 // TestPublishCreateRejectedByCredentialResumesWhenCredentialRecovers 不重启、鉴权结论从失效翻回有效时也接着做。
 func TestPublishCreateRejectedByCredentialResumesWhenCredentialRecovers(t *testing.T) {
 	env := newPublishTestEnv(t)
-	auth := &foodTalksAuthHealth{}
+	auth := &foodtalks.AuthHealth{}
 	env.pipeline.foodTalksAuth = auth
 	env.pipeline.foodTalks = func() (foodTalksAPI, error) {
-		c, err := newFoodTalksClientFromEnv()
-		if err != nil {
-			return nil, err
-		}
-		c.authHealth = auth
-		return c, nil
+		return env.pipeline.sites().client(foodTalksMain)
 	}
 	env.pipeline.watchFoodTalksCredential()
 	env.ft.setWriteAuthFail(true)
@@ -97,11 +94,11 @@ func TestPublishCreateRejectedByCredentialResumesWhenCredentialRecovers(t *testi
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
-	if !auth.invalid() {
+	if !auth.Invalid() {
 		t.Fatal("建稿回 401 应记成凭证失效")
 	}
 	env.ft.setWriteAuthFail(false)
-	auth.record(true) // 后台对账这一轮 FoodTalks 认了
+	auth.Record(true) // 后台对账这一轮 FoodTalks 认了
 	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStageAwaitingReview || got.FoodTalksNewsID <= 0 {
 		t.Fatalf("凭证翻回有效后应自己建稿，实际 stage=%q error=%q", got.Stage, got.Error)
@@ -144,7 +141,7 @@ func TestPublishPublicizeRejectedByCredentialResumes(t *testing.T) {
 	env.ft.mu.Lock()
 	published := 0
 	for _, status := range env.ft.updateStatuses {
-		if status == foodTalksPublishStatusPublished {
+		if status == foodtalks.PublishStatusPublished {
 			published++
 		}
 	}
@@ -214,10 +211,10 @@ func TestPublishLifecycleRejectedByCredentialResumes(t *testing.T) {
 	}{
 		{"下线", func(j publishJob) (publishJob, error) {
 			return env.pipeline.requestUnpublish(j.ID, "ou_reviewer", publishLifecycleCardVersion(j))
-		}, publishStageUnpublishing, publishStageOffline, foodTalksPublishStatusOffline},
+		}, publishStageUnpublishing, publishStageOffline, foodtalks.PublishStatusOffline},
 		{"重新发布", func(j publishJob) (publishJob, error) {
 			return env.pipeline.requestRepublish(j.ID, "ou_reviewer", publishLifecycleCardVersion(j))
-		}, publishStageRepublishing, publishStagePublished, foodTalksPublishStatusPublished},
+		}, publishStageRepublishing, publishStagePublished, foodtalks.PublishStatusPublished},
 	} {
 		clock = clock.Add(time.Hour)
 		before, _ := env.store.ByID(job.ID)
@@ -250,7 +247,7 @@ func TestPublishLifecycleRejectedByCredentialResumes(t *testing.T) {
 
 // 更新到最新的 PUT 回 401：同上，落失败记在等凭证，凭证好了照原来那次请求接着更新，只更新一次。
 func TestPublishSourceResyncRejectedByCredentialResumes(t *testing.T) {
-	env, published := publishedSourceResyncTestJob(t)
+	env, published := newPublishedTestJob(t)
 	seedSourceResyncLiveNews(t, env, published, "")
 	latestBlocks := `[{"k":"p","text":"公众号刚刚更新的正文"}]`
 	env.pipeline.fetch = func(context.Context, string) (publishFetchedArticle, error) {

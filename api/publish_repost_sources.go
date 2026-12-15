@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fbif-wechat-layout/api/internal/durable"
+	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/outbound"
 	"fbif-wechat-layout/api/internal/plaintext"
 )
@@ -96,7 +97,7 @@ func (s *publishRepostSourceStore) record(name, articleURL, title string, jobID 
 	if s == nil || name == "" || !isWechatArticleURL(articleURL) {
 		return publishRepostSource{}, false, nil
 	}
-	key := normalizeFoodTalksSourceName(name)
+	key := foodtalks.NormalizeSourceName(name)
 	if key == "" {
 		return publishRepostSource{}, false, nil
 	}
@@ -145,7 +146,7 @@ func (s *publishRepostSourceStore) record(name, articleURL, title string, jobID 
 
 // markSubscribe 记订阅状态；fastState 为空表示快速订阅状态不变。
 func (s *publishRepostSourceStore) markSubscribe(key, state, fastState, articleURL, errText string, at time.Time) error {
-	key = normalizeFoodTalksSourceName(key)
+	key = foodtalks.NormalizeSourceName(key)
 	if s == nil || key == "" {
 		return nil
 	}
@@ -176,7 +177,7 @@ func (s *publishRepostSourceStore) markSubscribe(key, state, fastState, articleU
 }
 
 func (s *publishRepostSourceStore) byKey(name string) (publishRepostSource, bool, error) {
-	key := normalizeFoodTalksSourceName(name)
+	key := foodtalks.NormalizeSourceName(name)
 	if s == nil || key == "" {
 		return publishRepostSource{}, false, nil
 	}

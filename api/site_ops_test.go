@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
@@ -366,7 +367,7 @@ func TestOpsReprintUnpublishWithoutDeadline(t *testing.T) {
 				t.Fatalf("有效下线被拒绝：%+v", out)
 			}
 			off, err := env.store.ByID(j.ID)
-			if err != nil || off.Stage != publishStageOffline || off.UnpublishReason != "fact_error" || off.UnpublishedBy != "ou_reviewer" || off.UnpublishedAt == "" || len(env.ft.updateStatuses) != 2 || env.ft.updateStatuses[1] != foodTalksPublishStatusOffline {
+			if err != nil || off.Stage != publishStageOffline || off.UnpublishReason != "fact_error" || off.UnpublishedBy != "ou_reviewer" || off.UnpublishedAt == "" || len(env.ft.updateStatuses) != 2 || env.ft.updateStatuses[1] != foodtalks.PublishStatusOffline {
 				t.Fatalf("实际下线或审计不对：%v %s %+v %v", err, off.Stage, off.opsRecord, env.ft.updateStatuses)
 			}
 		})

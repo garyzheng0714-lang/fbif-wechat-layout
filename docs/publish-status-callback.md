@@ -273,7 +273,7 @@ ok := hmac.Equal([]byte(sig), []byte(want))
 | `foodtalks_site` | 字符串 | 快讯明确为 `test` 或 `production`，没存站点的旧快讯按测试站。转载仍是 test 为测试，省略为正式 |
 | `edited_by` | 字符串 | 快讯最后改稿人的 open_id，没人改过省略，转载不加 |
 
-2026-12-13 用户决定，自动发出的转载和快讯均可随时下线，仍须选原因。转载回执原有的整数 `unpublish_window_hours` 在系统自动公开前记录为 `-1`，不返回 `unpublish_window_until`。只有 `auto_published=true` 才表示实际自动发出，能否下线看 `stage=published` 和 `available_actions` 里的 `unpublish`。人工通过的转载和普通文章仍按网站规则，默认 8 小时，关闭时为 0（回执省略），最多 720 小时。快讯不传这两个窗口字段。
+2026-12-13 用户决定，自动发出的转载和快讯均可随时下线，仍须选原因。转载回执原有的整数 `unpublish_window_hours` 在系统自动公开前记录为 `-1`，不返回 `unpublish_window_until`。只有 `auto_published=true` 才表示实际自动发出，能否下线看 `stage=published` 和 `available_actions` 里的 `unpublish`。更新到最新或切尾修复正在进行、结果待核对时，暂不返回 `unpublish`，确认后再按原窗口判断。人工通过的转载和普通文章仍按网站规则，默认 8 小时，关闭时为 0（回执省略），最多 720 小时。快讯不传这两个窗口字段。
 
 2026-12-13 用户决定，测试站开启自动发布前积压的快讯和自动转载统一清理。两种事件收到 `stage=rejected` 且 `reviewed_by=system:stale_cleanup` 时，显示测试期旧卡清理，不计入各来源的不发统计。沿用 `reviewed_at`，不带 `reject_reason`，不增加第五种原因。
 

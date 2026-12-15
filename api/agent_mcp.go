@@ -63,8 +63,6 @@ func newAgentID() string {
 	return "ag_" + base64.RawURLEncoding.EncodeToString(raw)[:22]
 }
 
-// ---- 装配 ----
-
 type agentDeps struct {
 	auth     *authService
 	layout   *layoutAPI

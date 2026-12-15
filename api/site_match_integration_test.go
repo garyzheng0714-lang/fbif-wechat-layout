@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 func TestSiteCatalogChecksBothKindsPagesDetailsAndSite(t *testing.T) {
@@ -26,35 +28,38 @@ func TestSiteCatalogChecksBothKindsPagesDetailsAndSite(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		var data any
 		switch r.URL.Path {
-		case foodTalksNewsPath + "/page":
+		case foodtalks.NewsPath + "/page":
 			if broken.Load() {
 				fmt.Fprint(w, `{"code":0,"data":{}}`)
 				return
 			}
 			q := r.URL.Query()
-			records := []foodTalksFlash{{ID: 11, Title: "新闻旧题", PublishStatus: 1}}
+			records := []foodtalks.Flash{{ID: 11, Title: "新闻旧题", PublishStatus: 1}}
 			if q.Get("current") == "2" {
-				records = []foodTalksFlash{{ID: 12, Title: "新闻二", PublishStatus: 1}, {ID: 13, Title: "已下线", PublishStatus: 1, IsBanned: 1}}
+				records = []foodtalks.Flash{{ID: 12, Title: "新闻二", PublishStatus: 1}, {ID: 13, Title: "已下线", PublishStatus: 1, IsBanned: 1}}
 			}
 			data = map[string]any{"records": records, "total": 3}
-		case foodTalksFlashPagePath:
-			data = map[string]any{"records": []foodTalksFlash{{ID: 11, Title: "快讯旧题", PublishStatus: 1}, {ID: 14, Title: "草稿"}}, "total": 2}
-		case foodTalksNewsPath + "/11":
+		case foodtalks.FlashPagePath:
+			data = map[string]any{"records": []foodtalks.Flash{{ID: 11, Title: "快讯旧题", PublishStatus: 1}, {ID: 14, Title: "草稿"}}, "total": 2}
+		case foodtalks.NewsPath + "/11":
 			detailCalls.Add(1)
-			data = foodTalksNewsDetail{ID: 11, Title: "新闻旧题", Content: padding + "<p>同一篇文章</p><p>提示：</p><p>页尾</p>", PublishStatus: 1}
-		case foodTalksNewsPath + "/12":
+			data = foodtalks.NewsDetail{ID: 11, Title: "新闻旧题", Content: padding + "<p>同一篇文章</p><p>提示：</p><p>页尾</p>", PublishStatus: 1}
+		case foodtalks.NewsPath + "/12":
 			detailCalls.Add(1)
-			data = foodTalksNewsDetail{ID: 12, Title: "新闻二", Content: `<p>另外的内容</p><a href="https://mp.weixin.qq.com/s/report?from=old">《原题》</a>`, PublishStatus: 1}
-		case foodTalksFlashPath + "/11":
+			data = foodtalks.NewsDetail{ID: 12, Title: "新闻二", Content: `<p>另外的内容</p><a href="https://mp.weixin.qq.com/s/report?from=old">《原题》</a>`, PublishStatus: 1}
+		case foodtalks.FlashPath + "/11":
 			detailCalls.Add(1)
-			data = foodTalksFlash{ID: 11, Title: "快讯旧题", SourceURL: "http://example.com/flash?utm_source=old", Content: padding + "快讯正文", PublishStatus: 1}
+			data = foodtalks.Flash{ID: 11, Title: "快讯旧题", SourceURL: "http://example.com/flash?utm_source=old", Content: padding + "快讯正文", PublishStatus: 1}
 		default:
 			t.Errorf("不该读 %s", r.URL.Path)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": data})
 	}))
 	defer server.Close()
-	client := &foodTalksClient{httpClient: server.Client(), baseURL: server.URL, token: "fake"}
+	client, err := wrapFoodTalksClient(foodtalks.New(server.URL, "fake", "", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
 	c := &siteCatalog{cache: map[string]cachedSiteBody{}}
 	lookup := func(site string, q siteCandidate, kind siteMatchKind, suffix string) {
 		t.Helper()
@@ -116,7 +121,7 @@ func TestSiteCatalogReadsPublishedHistoryOnlyAndHoldsCustomerOnOriginalCard(t *t
 	job = waitContribStage(t, cp.p, job.ID, contribStageAwaitingReview)
 	draft, _ := cp.site.GetNews(context.Background(), job.NewsID)
 	cp.site.mu.Lock()
-	cp.site.news[17] = foodTalksNewsDetail{ID: 17, Title: "原来的标题", Content: draft.Content, PublishStatus: 1}
+	cp.site.news[17] = foodtalks.NewsDetail{ID: 17, Title: "原来的标题", Content: draft.Content, PublishStatus: 1}
 	cp.site.mu.Unlock()
 	if _, err := cp.p.approve(job.ID, job.Version, job.CardBatch, "ou_reviewer"); err != nil {
 		t.Fatal(err)

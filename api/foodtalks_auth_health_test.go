@@ -8,14 +8,27 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 )
+
+// redactionProbeToken 假 token（不是真凭证）；internal/foodtalks 的脱敏测试用同一个值。
+const redactionProbeToken = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
+
+// assertNoTokenFragment 任意 8 字符以上的 token 片段都算泄露（防截断切在 token 中间漏出前半截）。
+func assertNoTokenFragment(t *testing.T, msg string) {
+	t.Helper()
+	for i := 0; i+8 <= len(redactionProbeToken); i++ {
+		if frag := redactionProbeToken[i : i+8]; strings.Contains(msg, frag) {
+			t.Fatalf("错误信息泄露 token 片段 %q：%s", frag, msg)
+		}
+	}
+}
 
 type foodTalksAuthStub struct {
 	status atomic.Int32
@@ -40,49 +53,6 @@ func newFoodTalksAuthStub(t *testing.T) *foodTalksAuthStub {
 func (s *foodTalksAuthStub) set(status int, body string) {
 	s.status.Store(int32(status))
 	s.body.Store(body)
-}
-
-func TestFoodTalksCredentialSignalFollowsLatestAuthResult(t *testing.T) {
-	stub := newFoodTalksAuthStub(t)
-	health := &foodTalksAuthHealth{}
-	cli, err := newFoodTalksClientFromEnv()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cli.authHealth = health
-	search := func() { _, _ = cli.SearchNewsByTitle(context.Background(), "标题") }
-
-	if health.invalid() {
-		t.Fatal("启动后尚未调用 FoodTalks，不得判凭证失效")
-	}
-	steps := []struct {
-		name    string
-		status  int
-		body    string
-		invalid bool
-	}{
-		{"5xx 不是鉴权证据", http.StatusBadGateway, `bad gateway`, false},
-		{"401 置位", http.StatusUnauthorized, `{"code":401,"msg":"error","data":"` + redactionProbeToken + `"}`, true},
-		{"失效后 5xx 不清除", http.StatusInternalServerError, `oops`, true},
-		{"业务错 code!=0 说明凭证有效", http.StatusOK, `{"code":1,"msg":"参数错误"}`, false},
-		{"JSON 403 同样置位", http.StatusForbidden, `{"code":403,"msg":"forbidden"}`, true},
-		{"换好 token 后 200 清除", http.StatusOK, `{"code":0,"msg":"success","data":{"records":[]}}`, false},
-	}
-	for _, step := range steps {
-		stub.set(step.status, step.body)
-		search()
-		if got := health.invalid(); got != step.invalid {
-			t.Fatalf("%s：invalid=%v，期望 %v", step.name, got, step.invalid)
-		}
-	}
-}
-
-func TestFoodTalksAuthHealthNilSafe(t *testing.T) {
-	var health *foodTalksAuthHealth
-	health.record(false)
-	if health.invalid() {
-		t.Fatal("未装配凭证状态时不得报失效")
-	}
 }
 
 func TestPublishMonitoringAlertsOnFoodTalksCredentialInvalid(t *testing.T) {
@@ -152,8 +122,8 @@ func publishMonitoringWireHas(list any, want string) bool {
 // 快讯、客户投稿正式线写正式站收到 401，监控和文章那条线一样报凭证失效（以前这两条线的客户端没挂凭证状态，
 // 正式站凭证坏了只有文章那条线报）；测试站的 401 不算正式凭证的证据。
 func TestProductionLineClientsShareCredentialHealth(t *testing.T) {
-	stub := newFoodTalksAuthStub(t)
-	stubURL := os.Getenv("FOODTALKS_BASE_URL")
+	stub := &foodTalksAuthStub{}
+	t.Setenv(foodTalksTokenEnv, redactionProbeToken)
 	t.Setenv("FOODTALKS_BASE_URL", "https://api-we.foodtalks.cn") // 正式线只在连正式环境时给客户端
 	t.Setenv(foodTalksTestTokenEnv, "test-token")
 	t.Setenv(flashEnabledEnv, "1")
@@ -174,7 +144,9 @@ func TestProductionLineClientsShareCredentialHealth(t *testing.T) {
 		if err != nil || c == nil {
 			t.Fatalf("取不到客户端：%v", err)
 		}
-		c.baseURL = stubURL
+		c.HTTPClient.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: int(stub.status.Load()), Body: io.NopCloser(strings.NewReader(stub.body.Load().(string)))}, nil
+		})
 		return c
 	}
 	flashAPI, flashErr := fp.site(foodTalksSiteMain)
@@ -191,12 +163,12 @@ func TestProductionLineClientsShareCredentialHealth(t *testing.T) {
 	} {
 		stub.set(http.StatusUnauthorized, `{"code":401,"msg":"error"}`)
 		_, _ = c.cli.SearchNewsByTitle(context.Background(), "标题")
-		if got := p.foodTalksAuth.invalid(); got != c.counted {
+		if got := p.foodTalksAuth.Invalid(); got != c.counted {
 			t.Fatalf("%s 收到 401：凭证失效=%v，期望 %v", c.name, got, c.counted)
 		}
 		stub.set(http.StatusOK, `{"code":0,"msg":"success","data":{"records":[]}}`)
 		_, _ = c.cli.SearchNewsByTitle(context.Background(), "标题")
-		if c.counted && p.foodTalksAuth.invalid() {
+		if c.counted && p.foodTalksAuth.Invalid() {
 			t.Fatalf("%s 换好凭证后要清掉", c.name)
 		}
 	}

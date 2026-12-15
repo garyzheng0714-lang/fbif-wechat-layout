@@ -21,6 +21,7 @@ import (
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 
+	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/outbound"
 )
 
@@ -30,9 +31,9 @@ const distributionGoldenDir = "testdata/distribution-golden"
 var distributionContactRe = regexp.MustCompile(`商务合作|后台回复|联系Bobo|(?i:fbifmedia|FBIF_)|微信号?\s*[：:]`)
 
 type distributionGoldenSample struct {
-	Job        int64               `json:"job"`
-	News       foodTalksNewsDetail `json:"news"`
-	ImageSizes map[string][2]int   `json:"image_sizes"`
+	Job        int64                `json:"job"`
+	News       foodtalks.NewsDetail `json:"news"`
+	ImageSizes map[string][2]int    `json:"image_sizes"`
 }
 
 // distributionGoldenBlocks 考卷前一半的答案，也是后一半的输入（分发服务 test/golden/<编号>.blocks.json）。
@@ -214,7 +215,7 @@ func TestDistributionGoldenBuild(t *testing.T) {
 	}
 	for _, source := range sources {
 		id := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(source), "ft-"), ".json")
-		var news foodTalksNewsDetail
+		var news foodtalks.NewsDetail
 		data, err := os.ReadFile(source)
 		if err != nil {
 			t.Fatal(err)

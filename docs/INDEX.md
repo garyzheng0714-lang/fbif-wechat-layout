@@ -49,7 +49,7 @@
 - 飞书多维表格自动同步在审计完成并经用户确认前保持关闭；已发布轮询必须独立于草稿接口执行，小绿书 / 图集无法可靠判成普通文章时必须 fail closed。
 - P0 监控契约以 [CLAUDE](../CLAUDE.md) 的红线 #28–#30、#33–#36、无 paths 过滤的 `.github/workflows/p0-monitoring-contract.yml` 和当前代码为准。旧的 [历史文章库 WORKLOG](worklogs/WORKLOG-wechat-mp-archive-2026-07-12.md) 已明确撤销“接口计数就是全量”的旧结论。
 - **外检看门狗不在本仓库**（2026-08-06 迁往 `FoodTalks_Feed`，服务名 `fbif-link-watchdog`）。本仓库只提供被探端点 `GET /api/publish/monitoring`；部署链路里 `cleanup_legacy_watchdog` 只负责摘干净生产上的残留单元，回滚不恢复。不要在本仓库重建任何外检探针。
-- P0 workflow 的 job 名 `backend-and-watchdog` 是 `main` 分支保护的必需检查且 `enforce_admins=true`，名字里的 watchdog 已是历史。**改名会让 PR 永久 BLOCKED**，必须同步改分支保护配置。
+- `main` 的分支保护要求 `backend-and-watchdog`、`frontend-contracts` 和 `browser-contracts` 三项检查，改名时须同步更新分支保护。管理员直接推送后，部署流程仍须等 P0 全部通过才上线。任务名里的 watchdog 是历史名称。
 
 ### Agent 协作
 

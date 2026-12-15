@@ -1,25 +1,15 @@
 package main
 
-// publish_pipeline_test.go — 发布流水线状态机测试（施工图 S6）。
-// 所有外部调用走 httptest 桩 / fake 注入，绝不触真实 API。
-// 🚨 本文件锁死用户红线：翻公开（UpdateNews publishStatus=1）只能由 review approve
-// 触发——FoodTalks 桩默认 forbidPublish=true，任何非 approve 路径若发出 publishStatus=1
-// 立即测试失败（这条断言存在的意义：一旦翻公开，单向门 1↛0 永远回不去，自动路径误触
-// 等于把未审核内容直接公开给全网）。
-
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
-	"time"
+
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 func TestLateCanonicalDuplicateBecomesSupersededWinnerReference(t *testing.T) {
@@ -66,278 +56,6 @@ func TestLateCanonicalDuplicateBecomesSupersededWinnerReference(t *testing.T) {
 	}
 }
 
-const testPublishSourceURL = "https://mp.weixin.qq.com/s?__biz=MzTest&mid=123&idx=1&sn=test-signature"
-
-// 测试用中立 Block[]：一段正文 + 两张 mmbiz 图（第一张兼任封面兜底）。
-const testPublishBlocksJSON = `[{"k":"p","text":"正文"},{"k":"img","src":"https://mmbiz.qpic.cn/a.jpg"},{"k":"img","src":"https://mmbiz.qpic.cn/b.jpg"}]`
-
-// 渲染 fake 的输出：正文两张 mmbiz 外链图，mirroring 必须全部转存重写。
-const testPublishRenderedHTML = `<p>正文</p><img src="https://mmbiz.qpic.cn/a.jpg"><img src="https://mmbiz.qpic.cn/b.jpg">`
-
-// ftStub FoodTalks API 的 httptest 桩：记录收到的 POST/PUT 与 publishStatus，
-// 按契约返回 {"code":0,"msg":"success","data":<id>}。
-type ftStub struct {
-	mu                 sync.Mutex
-	createStatuses     []int // 每次 POST 收到的 publishStatus
-	updateStatuses     []int // 每次 PUT 收到的 publishStatus
-	updateIDs          []int64
-	lastIsLatest       int
-	lastSourceID       int64
-	lastPut            foodTalksNews // 最近一次 PUT 的完整业务字段
-	forbidPublish      bool          // true 时收到 publishStatus=1 直接判失败（红线守卫）
-	searchRecords      []foodTalksNewsListItem
-	searchCalls        int
-	searchAuthFail     bool // true 时标题检索按生产形态回 401 并回显 token
-	writeAuthFail      bool // true 时建稿、改稿按生产形态回 401（凭证被 FoodTalks 作废），不记这次写
-	authRejectedWrites int  // writeAuthFail 时被 401 拒掉的建稿、改稿次数
-	newsByID           map[int64]foodTalksNewsDetail
-	// putDelay 每次 PUT 先等这么久再应答；searchSeesPublished 时，翻公开成功的稿会出现在标题检索里
-	// （同题并发测试用，默认都关）。
-	putDelay            time.Duration
-	searchSeesPublished bool
-	published           []foodTalksNewsListItem
-	t                   *testing.T
-}
-
-func (s *ftStub) counts() (create, update int) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(s.createStatuses), len(s.updateStatuses)
-}
-
-// newFTStub 起 FoodTalks 桩并把凭证 env 指向它（newFoodTalksClientFromEnv 走真实客户端
-// 代码，顺带验证 S3 搬入的请求构造 / 响应解析逐行保真）。
-func newFTStub(t *testing.T) *ftStub {
-	t.Helper()
-	stub := &ftStub{forbidPublish: true, t: t}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/basic/tag/page" {
-			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprint(w, `{"code":0,"msg":"success","data":{"records":[]}}`)
-			return
-		}
-		if r.URL.Path == "/basic/admin/tag/by-name" {
-			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprint(w, `{"code":0,"msg":"success","data":99001}`)
-			return
-		}
-		if r.URL.Path == foodTalksFlashPagePath {
-			fmt.Fprint(w, `{"code":0,"data":{"records":[],"total":0}}`)
-			return
-		}
-		if r.URL.Path == "/news/admin/news/page" {
-			// 同题防重 / 后台已发布对账：默认无同名已发布稿，测试可注入 searchRecords。
-			stub.mu.Lock()
-			stub.searchCalls++
-			if stub.searchAuthFail {
-				stub.mu.Unlock()
-				w.WriteHeader(http.StatusUnauthorized)
-				fmt.Fprint(w, `{"code":401,"msg":"error","data":"`+r.Header.Get("Authorization")+`"}`)
-				return
-			}
-			records := append([]foodTalksNewsListItem{}, stub.searchRecords...)
-			if stub.searchSeesPublished {
-				records = append(records, stub.published...)
-			}
-			payload, err := json.Marshal(map[string]any{
-				"code": 0, "msg": "success",
-				"data": map[string]any{"records": records},
-			})
-			stub.mu.Unlock()
-			if err != nil {
-				t.Errorf("FoodTalks 桩序列化标题检索失败: %v", err)
-				http.Error(w, "marshal", http.StatusInternalServerError)
-				return
-			}
-			w.Header().Set("Content-Type", "application/json")
-			w.Write(payload)
-			return
-		}
-		if r.URL.Path == "/company/companies/search" {
-			// 公司库关联检索（2026-08-17）：默认无命中，不影响主链路断言
-			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprint(w, `{"code":0,"msg":"success","data":{"records":[]}}`)
-			return
-		}
-		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/news/admin/news/") {
-			id, err := strconv.ParseInt(strings.TrimPrefix(r.URL.Path, "/news/admin/news/"), 10, 64)
-			stub.mu.Lock()
-			news, ok := stub.newsByID[id]
-			stub.mu.Unlock()
-			w.Header().Set("Content-Type", "application/json")
-			if err != nil || !ok || news.ID == 0 {
-				fmt.Fprint(w, `{"code":1,"msg":"不存在该资讯","data":null}`)
-				return
-			}
-			payload, marshalErr := json.Marshal(map[string]any{"code": 0, "msg": "success", "data": news})
-			if marshalErr != nil {
-				t.Errorf("FoodTalks 桩序列化资讯详情失败: %v", marshalErr)
-				http.Error(w, "marshal", http.StatusInternalServerError)
-				return
-			}
-			w.Write(payload)
-			return
-		}
-		if r.URL.Path != "/news/admin/news" {
-			t.Errorf("FoodTalks 桩收到意外路径 %s", r.URL.Path)
-			http.NotFound(w, r)
-			return
-		}
-		// 契约 §1 固定头必须在场（缺任一真实网关直接 403）。
-		if r.Header.Get("Origin") == "" || r.Header.Get("Referer") == "" || r.Header.Get("Authorization") == "" {
-			t.Errorf("FoodTalks 桩收到缺头请求 Origin=%q Referer=%q", r.Header.Get("Origin"), r.Header.Get("Referer"))
-		}
-		var body struct {
-			ID json.RawMessage `json:"id"`
-			foodTalksNews
-		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			t.Errorf("FoodTalks 桩解析请求体失败: %v", err)
-		}
-		stub.mu.Lock()
-		if stub.writeAuthFail {
-			stub.authRejectedWrites++
-			stub.mu.Unlock()
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusUnauthorized)
-			fmt.Fprint(w, `{"code":401,"msg":"error","data":"`+r.Header.Get("Authorization")+`"}`)
-			return
-		}
-		if stub.forbidPublish && body.PublishStatus == foodTalksPublishStatusPublished {
-			// 🚨 红线守卫：无 approve 的路径发出了翻公开请求。
-			stub.t.Errorf("红线违规：收到 publishStatus=1（%s），但本测试场景没有 review approve", r.Method)
-		}
-		var respID int64 = 7240
-		switch r.Method {
-		case http.MethodPost:
-			if string(body.ID) != `""` {
-				stub.t.Errorf("CreateNews 的 id 字面形态应为 \"\"，收到 %s", string(body.ID))
-			}
-			stub.createStatuses = append(stub.createStatuses, body.PublishStatus)
-		case http.MethodPut:
-			var id int64
-			if err := json.Unmarshal(body.ID, &id); err != nil || id <= 0 {
-				stub.t.Errorf("UpdateNews 的 id 应为正整数字面量，收到 %s", string(body.ID))
-			}
-			stub.updateStatuses = append(stub.updateStatuses, body.PublishStatus)
-			stub.updateIDs = append(stub.updateIDs, id)
-			stub.lastIsLatest = body.IsLatest
-			stub.lastSourceID = body.SourceID
-			stub.lastPut = body.foodTalksNews
-			respID = id
-			if delay := stub.putDelay; delay > 0 {
-				stub.mu.Unlock()
-				time.Sleep(delay)
-				stub.mu.Lock()
-			}
-			if body.PublishStatus == foodTalksPublishStatusPublished {
-				stub.published = append(stub.published, foodTalksNewsListItem{ID: id, Title: body.Title, PublishStatus: foodTalksPublishStatusPublished})
-			}
-		default:
-			stub.t.Errorf("FoodTalks 桩收到意外方法 %s", r.Method)
-		}
-		stub.mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"code":0,"msg":"success","data":%d}`, respID)
-	}))
-	t.Cleanup(srv.Close)
-	t.Setenv("FOODTALKS_BASE_URL", srv.URL)
-	t.Setenv("FOODTALKS_TOKEN", "test-token")
-	t.Setenv("FOODTALKS_ORIGIN", "https://layout.test")
-	return stub
-}
-
-// publishTestEnv 状态机测试装配：fetch/render/oss 用 fake（记录调用），FoodTalks 走
-// httptest 桩 + 真实客户端，spawn 同步执行保证确定性。
-type publishTestEnv struct {
-	pipeline   *publishPipeline
-	store      *publishJobStore
-	ft         *ftStub
-	fetchCalls int
-	ossCalls   [][]string
-	// ossResults 每次 ossUpload 的应答（按调用序消费，耗尽后全量成功）。
-	ossResults []map[string]string
-	notified   []string
-	notifyErr  error
-}
-
-func ossURLFor(src string) string {
-	return "https://oss.example.com/" + strings.TrimPrefix(src, "https://mmbiz.qpic.cn/")
-}
-
-func testPublishResolvedRule() publishResolvedRule {
-	return publishResolvedRule{
-		AccountID:  foodTalksSiteRuleAccountID,
-		PresetID:   foodTalksSiteDefaultRulePresetID,
-		Revision:   7,
-		ConfigHash: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		Source:     "server",
-	}
-}
-
-func successfulPublishRenderResult(html string, rule publishResolvedRule) publishRenderResult {
-	return publishRenderResult{
-		HTML:             html,
-		ResolvedRule:     rule,
-		RendererBuildSHA: "test-render-build",
-		OutputHash:       publishRenderOutputHash(html),
-	}
-}
-
-// submit 按 site-sync 的默认参数（网站规则包、无分类元数据）建单，测试里代替 HTTP 入口。
-func (p *publishPipeline) submit(sourceURL string) (publishJob, bool, error) {
-	return p.submitWithRulePackAndMetadataContext(context.Background(), sourceURL, sitePublishRulePackID, "", "", "", "")
-}
-
-func newPublishTestEnv(t *testing.T) *publishTestEnv {
-	t.Helper()
-	t.Setenv(runtimeConfigSchemaEnv, runtimeConfigSchemaVersion)
-	// 本机若开着到分发服务的通道，测试也不能连过去。
-	t.Setenv(distributionAPIURLEnv, "")
-	t.Setenv(distributionAPITokenEnv, "")
-	env := &publishTestEnv{
-		store: newPublishJobStore(filepath.Join(t.TempDir(), "publish-jobs.json")),
-		ft:    newFTStub(t),
-	}
-	env.pipeline = &publishPipeline{
-		store:     env.store,
-		publicDir: "../public",
-		fetch: func(ctx context.Context, articleURL string) (publishFetchedArticle, error) {
-			env.fetchCalls++
-			return publishFetchedArticle{Title: "测试标题", SourceName: "测试公众号", CanonicalURL: articleURL, BlocksJSON: testPublishBlocksJSON}, nil
-		},
-		render: func(ctx context.Context, title, source, blocksJSON string, isRepost bool) (publishRenderResult, error) {
-			return successfulPublishRenderResult(testPublishRenderedHTML, testPublishResolvedRule()), nil
-		},
-		ossUpload: func(ctx context.Context, urls []string) (map[string]string, error) {
-			env.ossCalls = append(env.ossCalls, append([]string{}, urls...))
-			if len(env.ossResults) > 0 {
-				out := env.ossResults[0]
-				env.ossResults = env.ossResults[1:]
-				return out, nil
-			}
-			out := map[string]string{}
-			for _, u := range urls {
-				out[u] = ossURLFor(u)
-			}
-			return out, nil
-		},
-		foodTalks: func() (foodTalksAPI, error) { return newFoodTalksClientFromEnv() },
-		notify: func(ctx context.Context, text string) error {
-			env.notified = append(env.notified, text)
-			return env.notifyErr
-		},
-		spawn:             func(f func()) { f() }, // 同步推进：测试断言无竞态
-		retryNotification: func(time.Duration, func()) {},
-		now:               time.Now,
-		// 后台选人读头像、部门不连真飞书。
-		publishExternalState: publishExternalState{
-			distributionOwnerProfiler: func(context.Context, string, []string) (map[string]publishOwnerProfile, error) { return nil, nil },
-		},
-	}
-	return env
-}
-
 // TestPublishPipelineStopsAtAwaitingReview 自动推进的尽头是 awaiting_review：
 // 草稿以 publishStatus=0 进站（外界不可见）、封面用正文第一图兜底且已 OSS 化、
 // 正文外链图全部重写、发一条待审核通知。这是「先隐藏进站，人审后才见光」的产品承诺。
@@ -358,7 +76,7 @@ func TestPublishPipelineStopsAtAwaitingReview(t *testing.T) {
 		t.Fatalf("stage = %q（error=%q），应停在 awaiting_review", job.Stage, job.Error)
 	}
 	createN, updateN := env.ft.counts()
-	if createN != 1 || env.ft.createStatuses[0] != foodTalksPublishStatusDraft {
+	if createN != 1 || env.ft.createStatuses[0] != foodtalks.PublishStatusDraft {
 		t.Fatalf("CreateNews 应恰一次且 publishStatus=0，实际 create=%d statuses=%v", createN, env.ft.createStatuses)
 	}
 	if updateN != 0 {
@@ -462,7 +180,7 @@ func TestPublishNoPublicizeWithoutApprove(t *testing.T) {
 // 且 id 是 staging 回填的锚点，任务落 published 并回填前台链接、发已发布通知。
 func TestPublishApprovePublicizes(t *testing.T) {
 	env := newPublishTestEnv(t)
-	t.Setenv("FOODTALKS_FRONT_URL", "") // 用默认测试环境前台
+	t.Setenv(siteFrontURLEnv, "") // 用默认测试环境前台
 	job, _, err := env.pipeline.submit(testPublishSourceURL)
 	if err != nil {
 		t.Fatalf("submit: %v", err)
@@ -484,7 +202,7 @@ func TestPublishApprovePublicizes(t *testing.T) {
 	if got.ArticleURL != "https://test.foodtalks.cn/news/7240" {
 		t.Fatalf("article_url = %q", got.ArticleURL)
 	}
-	if _, updateN := env.ft.counts(); updateN != 1 || env.ft.updateStatuses[0] != foodTalksPublishStatusPublished || env.ft.updateIDs[0] != 7240 {
+	if _, updateN := env.ft.counts(); updateN != 1 || env.ft.updateStatuses[0] != foodtalks.PublishStatusPublished || env.ft.updateIDs[0] != 7240 {
 		t.Fatalf("UpdateNews 应恰一次 publishStatus=1 id=7240，实际 statuses=%v ids=%v", env.ft.updateStatuses, env.ft.updateIDs)
 	}
 	if len(env.notified) != 2 || !strings.Contains(env.notified[1], "已发布") {

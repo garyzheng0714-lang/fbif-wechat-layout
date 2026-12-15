@@ -15,7 +15,7 @@ import (
 
 func TestPublishReadinessReportsBooleanStateWithoutSecrets(t *testing.T) {
 	env := newPublishTestEnv(t)
-	t.Setenv("DEPLOYMENT_WRITES_PAUSED", "1")
+	t.Setenv(deploymentWritesPausedEnv, "1")
 	t.Setenv("RENDER_SERVICE_URL", "http://127.0.0.1:19096")
 	t.Setenv("RENDER_TOKEN", "secret-render-token")
 	t.Setenv("WECHAT_UPLOAD_ENDPOINT", "http://127.0.0.1:9000/api/wechat-upload")
@@ -28,7 +28,7 @@ func TestPublishReadinessReportsBooleanStateWithoutSecrets(t *testing.T) {
 	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "ou_secret_reviewer")
 	t.Setenv("MIMO_API_KEY", "secret-mimo-key")
 	t.Setenv("FOODTALKS_BASE_URL", "https://api-we-test.foodtalks.cn")
-	t.Setenv("FOODTALKS_FRONT_URL", "https://test.foodtalks.cn")
+	t.Setenv(siteFrontURLEnv, "https://test.foodtalks.cn")
 	t.Setenv("FOODTALKS_ADMIN_ARTICLE_URL", "https://admin-we-test.foodtalks.cn/#/")
 	t.Setenv("FOODTALKS_CATEGORY_IDS", "52,58")
 	t.Setenv("FOODTALKS_EXPECTED_TARGET", "test")
@@ -127,15 +127,15 @@ func TestPublishReadinessRequiresExplicitFeishuCallbackMode(t *testing.T) {
 
 func TestPublishReadinessFailsClosedWithoutReviewerAllowlistOrServiceToken(t *testing.T) {
 	env := newPublishTestEnv(t)
-	t.Setenv("PUBLISH_ADMIN_SERVICE_TOKEN", testPublishAdminToken)
-	t.Setenv("PUBLISH_SYNC_SERVICE_TOKEN", testPublishSyncServiceToken)
+	t.Setenv(publishAdminServiceTokenEnv, testPublishAdminToken)
+	t.Setenv(publishSyncServiceTokenEnv, testPublishSyncServiceToken)
 	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "")
 	got := currentPublishReadiness(env.pipeline)
 	if got.Feishu.ReviewerAllowlistConfigured || got.Ready {
 		t.Fatalf("空审核白名单必须使 readiness=false：%+v", got)
 	}
 	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "ou_reviewer")
-	t.Setenv("PUBLISH_SYNC_SERVICE_TOKEN", "")
+	t.Setenv(publishSyncServiceTokenEnv, "")
 	got = currentPublishReadiness(env.pipeline)
 	if got.ServiceAuth.Configured || got.Ready {
 		t.Fatalf("缺同步服务凭证必须使 readiness=false：%+v", got)
@@ -165,7 +165,7 @@ func TestFoodTalksTargetClassificationIsTokenBasedAndHTTPSOnly(t *testing.T) {
 
 func TestPublishWorkersPausedBlocksHTTPRecoveryAndReview(t *testing.T) {
 	env := newPublishTestEnv(t)
-	t.Setenv("DEPLOYMENT_WRITES_PAUSED", "true")
+	t.Setenv(deploymentWritesPausedEnv, "true")
 	mux := newPublishTestMux(t, env)
 
 	rec := doPublishReq(mux, http.MethodPost, "/api/publish/site-sync",
@@ -203,8 +203,8 @@ func TestPublishWorkersPausedBlocksHTTPRecoveryAndReview(t *testing.T) {
 }
 
 func TestDeploymentPauseBlocksRuleWritesButAllowsReadinessReads(t *testing.T) {
-	t.Setenv("PUBLISH_ADMIN_SERVICE_TOKEN", testPublishAdminToken)
-	t.Setenv("DEPLOYMENT_WRITES_PAUSED", "1")
+	t.Setenv(publishAdminServiceTokenEnv, testPublishAdminToken)
+	t.Setenv(deploymentWritesPausedEnv, "1")
 	store := newRulePresetStore(filepath.Join(t.TempDir(), "rules.json"))
 	mux := http.NewServeMux()
 	registerRulePresetHandlers(mux, store)
@@ -251,10 +251,10 @@ func TestPublishReadinessDistinguishesMimoAndFallbackEnrichment(t *testing.T) {
 
 func TestPublishReadinessOverallFlagIncludesRuntimeDependencies(t *testing.T) {
 	env := newPublishTestEnv(t)
-	t.Setenv("PUBLISH_ADMIN_SERVICE_TOKEN", testPublishAdminToken)
+	t.Setenv(publishAdminServiceTokenEnv, testPublishAdminToken)
 	t.Setenv("FOODTALKS_BASE_URL", "https://api-we-test.foodtalks.cn")
 	t.Setenv("FOODTALKS_TOKEN", "token")
-	t.Setenv("FOODTALKS_FRONT_URL", "https://test.foodtalks.cn")
+	t.Setenv(siteFrontURLEnv, "https://test.foodtalks.cn")
 	t.Setenv("FOODTALKS_ADMIN_ARTICLE_URL", "https://admin-we-test.foodtalks.cn/#/")
 	t.Setenv("FOODTALKS_CATEGORY_IDS", "52,58")
 	t.Setenv("FOODTALKS_EXPECTED_TARGET", "test")
@@ -286,10 +286,10 @@ func TestPublishReadinessOverallFlagIncludesRuntimeDependencies(t *testing.T) {
 
 func TestPublishReadinessRejectsMixedTargetsAndCorruptStore(t *testing.T) {
 	env := newPublishTestEnv(t)
-	t.Setenv("PUBLISH_ADMIN_SERVICE_TOKEN", testPublishAdminToken)
+	t.Setenv(publishAdminServiceTokenEnv, testPublishAdminToken)
 	t.Setenv("FOODTALKS_BASE_URL", "https://api-we-test.foodtalks.cn")
 	t.Setenv("FOODTALKS_TOKEN", "token")
-	t.Setenv("FOODTALKS_FRONT_URL", "https://www.foodtalks.cn")
+	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
 	t.Setenv("FOODTALKS_ADMIN_ARTICLE_URL", "https://admin-we-test.foodtalks.cn/#/")
 	t.Setenv("FOODTALKS_CATEGORY_IDS", "52,58")
 	t.Setenv("FOODTALKS_EXPECTED_TARGET", "test")

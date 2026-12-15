@@ -18,110 +18,10 @@ import (
 	"fbif-wechat-layout/api/internal/beijing"
 	"fbif-wechat-layout/api/internal/feishu"
 	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/riskcheck"
 	"fbif-wechat-layout/api/internal/statuscallback"
 )
-
-// ---- 假的资讯订阅、模型、FoodTalks、卡片 ----
-
-type fakeFlashSite struct {
-	mu      sync.Mutex
-	flashes []foodTalksFlash
-	created []foodTalksNewFlash
-	nextID  int64
-	news    []foodTalksNewsListItem
-	failGet bool
-}
-
-func (s *fakeFlashSite) CreateFlash(_ context.Context, f foodTalksNewFlash) (int64, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.nextID++
-	id := 1000 + s.nextID
-	s.created = append(s.created, f)
-	status := 0
-	if f.Publish {
-		status = 1
-	}
-	s.flashes = append(s.flashes, foodTalksFlash{ID: id, Title: f.Title, Content: f.Content, SourceURL: f.SourceURL, PublishStatus: status,
-		PublishTime: time.Now().In(beijing.Zone).Format("2006-01-02 15:04:05")})
-	return id, nil
-}
-
-func (s *fakeFlashSite) GetFlash(_ context.Context, id int64) (foodTalksFlash, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.failGet {
-		return foodTalksFlash{}, errors.New("读回超时")
-	}
-	for _, f := range s.flashes {
-		if f.ID == id {
-			return f, nil
-		}
-	}
-	return foodTalksFlash{}, errors.New("没有")
-}
-
-func (s *fakeFlashSite) SearchFlashes(_ context.Context, title string, _ int) ([]foodTalksFlash, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out []foodTalksFlash
-	for i := len(s.flashes) - 1; i >= 0; i-- { // 和真接口一样新的在前
-		if f := s.flashes[i]; title == "" || strings.Contains(f.Title, title) {
-			out = append(out, f)
-		}
-	}
-	return out, nil
-}
-
-func (s *fakeFlashSite) BanFlash(_ context.Context, id int64) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for i := range s.flashes {
-		if s.flashes[i].ID == id {
-			s.flashes[i].IsBanned = 1
-			return nil
-		}
-	}
-	return errors.New("快讯不存在")
-}
-
-func (s *fakeFlashSite) RecentNewsTitles(context.Context, int) ([]foodTalksNewsListItem, error) {
-	return s.news, nil
-}
-
-type fakeFlashCards struct {
-	mu      sync.Mutex
-	chat    string // 空就是 oc_flash_test
-	sent    []map[string]any
-	updated []map[string]any
-}
-
-func (c *fakeFlashCards) ChatID() string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.chat == "" {
-		return "oc_flash_test"
-	}
-	return c.chat
-}
-func (c *fakeFlashCards) Send(_ context.Context, card map[string]any) (string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.sent = append(c.sent, card)
-	return fmt.Sprintf("om_flash_card_%d", len(c.sent)), nil
-}
-func (c *fakeFlashCards) sentCount() int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return len(c.sent)
-}
-func (c *fakeFlashCards) Update(_ context.Context, _ string, card map[string]any) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.updated = append(c.updated, card)
-	return nil
-}
 
 const flashTestDraftJSON = `{"skip":"","duplicate_of":"","title":"乐乐茶全线降价超30%","body":["11月27日，据界面新闻报道，乐乐茶宣布全线产品降价，平均降幅超过30%，调整后多数饮品价格在10元至15元之间。这是乐乐茶今年以来规模最大的一次价格调整，涉及门店菜单上的全部现制茶饮。","据了解，此次调价覆盖乐乐茶全国门店，包括招牌芝士茶、鲜果茶等系列产品。乐乐茶方面表示，调价后将同步上线小程序点单优惠，会员可叠加使用积分抵扣。","乐乐茶成立于2016年，总部位于上海，目前在全国拥有门店一百余家。"],"source":{"name":"界面新闻","title":"开打价格战？乐乐茶全线降价超30%","url":"https://example.com/a1","published_at":"2026-11-27T10:00:00+08:00"},"hints":[]}`
 
@@ -137,7 +37,7 @@ func flashTestSource(id string) flashSourceDoc {
 type flashTestEnv struct {
 	p     *flashPipeline
 	site  *fakeFlashSite
-	cards *fakeFlashCards
+	cards *fakeReviewCards
 	ai    func(system, user string) (string, error)
 	calls int
 	mu    sync.Mutex
@@ -146,7 +46,7 @@ type flashTestEnv struct {
 
 func newFlashTestEnv(t *testing.T) *flashTestEnv {
 	t.Helper()
-	env := &flashTestEnv{site: &fakeFlashSite{}, cards: &fakeFlashCards{}, src: map[string]flashSourceDoc{}}
+	env := &flashTestEnv{site: &fakeFlashSite{fakeFlashStore: fakeFlashStore{nextFlashID: 1000}}, cards: &fakeReviewCards{}, src: map[string]flashSourceDoc{}}
 	store := newFlashJobStore(t.TempDir() + "/flash-jobs.json")
 	p := newFlashPipeline(store, foodTalksClients{})
 	p.source = func(_ context.Context, id string) (flashSourceDoc, error) {
@@ -255,7 +155,7 @@ func TestFlashPublishAdoptsSameTitleAfterUncertainCreate(t *testing.T) {
 	draft := flashDraft{Title: "乐乐茶全线降价超30%", Body: []string{"甲", "乙"}}
 	intent := time.Now().Add(-time.Minute)
 	bj := func(t time.Time) string { return t.In(beijing.Zone).Format("2006-01-02 15:04:05") }
-	env.site.flashes = []foodTalksFlash{
+	env.site.flashes = []foodtalks.Flash{
 		{ID: 66, Title: draft.Title, PublishStatus: 1, IsBanned: 1, PublishTime: bj(intent.Add(-24 * time.Hour))},
 		{ID: 77, Title: draft.Title, PublishStatus: 1, PublishTime: bj(intent.Add(10 * time.Second))},
 	}
@@ -295,7 +195,7 @@ func TestFlashPublishSkipsWhenSiteAlreadyHasSameTitle(t *testing.T) {
 	store := env.p.store
 	job, _, _ := store.create("a3", "", "")
 	draft := flashDraft{Title: "乐乐茶全线降价超30%", Body: []string{"甲", "乙"}}
-	env.site.flashes = []foodTalksFlash{{ID: 88, Title: draft.Title, PublishStatus: 1}}
+	env.site.flashes = []foodtalks.Flash{{ID: 88, Title: draft.Title, PublishStatus: 1}}
 	job, _ = store.Update(job.ID, func(j *flashJob) { j.Draft = &draft; j.Version = 1; j.Stage = flashStagePublishing })
 	if err := env.p.stepPublish(job); err != nil {
 		t.Fatal(err)
@@ -313,7 +213,7 @@ func TestFlashPublishRecordsIDBeforeReadBack(t *testing.T) {
 	job, _, _ := store.create("a4", "", "")
 	draft := flashDraft{Title: "某某推出新品", Body: []string{"甲", "乙"}}
 	job, _ = store.Update(job.ID, func(j *flashJob) { j.Draft = &draft; j.Version = 1; j.Stage = flashStagePublishing })
-	env.site.failGet = true
+	env.site.flashGetFails = 1
 	if err := env.p.stepPublish(job); err == nil {
 		t.Fatal("读回失败应该报错")
 	}
@@ -321,7 +221,6 @@ func TestFlashPublishRecordsIDBeforeReadBack(t *testing.T) {
 	if got.FlashID == 0 || got.PublishAttempts != 1 {
 		t.Fatalf("编号和尝试次数要先记上：%+v", got)
 	}
-	env.site.failGet = false
 	if err := env.p.stepPublish(got); err != nil {
 		t.Fatal(err)
 	}
@@ -488,7 +387,7 @@ func TestFlashSourceErrorsRetryOrGiveUp(t *testing.T) {
 
 // 状态推给资讯订阅：事件类型是快讯的，发布后带 FoodTalks 编号和网址，签名同文章那套。
 func TestFlashStatusCallbackCarriesFlashEvent(t *testing.T) {
-	t.Setenv("PUBLISH_SYNC_SERVICE_TOKEN", "test-secret")
+	t.Setenv(publishSyncServiceTokenEnv, "test-secret")
 	var mu sync.Mutex
 	var bodies []map[string]any
 	var headers []http.Header
@@ -666,7 +565,7 @@ func TestFlashRefreshesPendingCardWhenCardChanges(t *testing.T) {
 // ---- 入口 ----
 
 func TestFlashSyncIntake(t *testing.T) {
-	t.Setenv("PUBLISH_SYNC_SERVICE_TOKEN", "test-token")
+	t.Setenv(publishSyncServiceTokenEnv, "test-token")
 	t.Setenv("FOODTALKS_FEED_BASE_URL", "https://feed.example.com")
 	pipe := &publishPipeline{}
 	mux := http.NewServeMux()
@@ -849,71 +748,6 @@ func TestFlashSpecDropsStrikeImagesAndInlinesSheet(t *testing.T) {
 
 // ---- FoodTalks 快讯接口 ----
 
-func TestFoodTalksFlashClientRequests(t *testing.T) {
-	var got []string
-	var createBody map[string]any
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got = append(got, r.Method+" "+r.URL.RequestURI())
-		if r.Header.Get("Authorization") != "Bearer tok" {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		switch {
-		case r.Method == http.MethodPost && r.URL.Path == foodTalksFlashPath:
-			raw, _ := io.ReadAll(r.Body)
-			_ = json.Unmarshal(raw, &createBody)
-			_, _ = w.Write([]byte(`{"code":0,"data":1541}`))
-		case r.Method == http.MethodGet && r.URL.Path == foodTalksFlashPath+"/1541":
-			_, _ = w.Write([]byte(`{"code":0,"data":{"id":1541,"title":"T","publishStatus":1,"isBanned":0}}`))
-		case r.URL.Path == foodTalksFlashPagePath:
-			_, _ = w.Write([]byte(`{"code":0,"data":{"records":[{"id":1541,"title":"T","publishStatus":1,"isBanned":0}]}}`))
-		case r.URL.Path == foodTalksFlashBannedPath:
-			_, _ = w.Write([]byte(`{"code":0,"data":true}`))
-		case r.URL.Path == foodTalksNewsPath+"/page":
-			_, _ = w.Write([]byte(`{"code":0,"data":{"records":[{"id":9,"title":"资讯标题","publishTime":"2026-11-28 10:00:00"}]}}`))
-		default:
-			_, _ = w.Write([]byte(`{"code":500,"msg":"参数错误"}`))
-		}
-	}))
-	defer srv.Close()
-	c := &foodTalksClient{httpClient: srv.Client(), baseURL: srv.URL, token: "tok"}
-	ctx := context.Background()
-	id, err := c.CreateFlash(ctx, foodTalksNewFlash{Title: "T", Content: foodTalksFlashHTML([]string{"甲<", "乙"}), SourceURL: "https://s", Publish: true})
-	if err != nil || id != 1541 {
-		t.Fatalf("create: %v %d", err, id)
-	}
-	if createBody["publishStatus"] != float64(1) || createBody["seoTitle"] != "T-FoodTalks全球食品资讯" || createBody["id"] != "" ||
-		createBody["content"] != "<p>甲&lt;</p>\n<p>&nbsp;</p>\n<p>乙</p>" || createBody["language"] != "ZH" {
-		t.Fatalf("新建请求体不对：%v", createBody)
-	}
-	f, err := c.GetFlash(ctx, 1541)
-	if err != nil || !f.live() {
-		t.Fatalf("get: %v %+v", err, f)
-	}
-	list, err := c.SearchFlashes(ctx, "T", 5)
-	if err != nil || len(list) != 1 {
-		t.Fatalf("search: %v", err)
-	}
-	if err := c.BanFlash(ctx, 1541); err != nil {
-		t.Fatal(err)
-	}
-	news, err := c.RecentNewsTitles(ctx, 3)
-	if err != nil || len(news) != 1 {
-		t.Fatalf("news: %v", err)
-	}
-	want := []string{"PUT /news/admin/short/news/banned?bannedStatus=1&id=1541", "GET /news/admin/short/news/page?current=1&size=5&title=T"}
-	joined := strings.Join(got, "\n")
-	for _, w := range want {
-		if !strings.Contains(joined, w) {
-			t.Fatalf("缺请求 %s：\n%s", w, joined)
-		}
-	}
-	c.token = "bad"
-	if _, err := c.CreateFlash(ctx, foodTalksNewFlash{Title: "T"}); !errors.Is(err, errFoodTalksUnauthorized) {
-		t.Fatalf("401 要归成凭证失效：%v", err)
-	}
-}
-
 func TestFlashSourceFetch(t *testing.T) {
 	var gotBody []byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -929,7 +763,7 @@ func TestFlashSourceFetch(t *testing.T) {
 		_, _ = w.Write([]byte(`{"article":{"id":"a1","url":"https://e/1","title":"T","published_at":"2026-11-28T09:00:00+08:00","source_name":"甲","text":"正文"},"event":{"id":"ev","title":"事","source_count":2,"reports":[{"article_id":"b0","source_name":"乙","published_at":"2026-11-28T08:00:00+08:00"},{"article_id":"b1","source_name":"丙","published_at":"2026-11-28T10:00:00+08:00"}]}}`))
 	}))
 	defer srv.Close()
-	t.Setenv("PUBLISH_SYNC_SERVICE_TOKEN", "tok")
+	t.Setenv(publishSyncServiceTokenEnv, "tok")
 	t.Setenv("FOODTALKS_FEED_BASE_URL", srv.URL)
 	doc, err := fetchFlashSource(context.Background(), "a1")
 	if err != nil || doc.Article.Title != "T" || string(gotBody) != `{"article_id":"a1"}` {
@@ -997,12 +831,12 @@ func TestFlashBodyLengthCountsLikeEditorsAndCleansWechatLinks(t *testing.T) {
 // 2026-11-29 试跑第二遍：第一遍发过又下架的 10 条被当成“网站已发过”，全判重复。下架的快讯、没公开的资讯草稿不算。
 func TestFlashSiteRecentOnlyCountsLiveItems(t *testing.T) {
 	env := newFlashTestEnv(t)
-	env.site.flashes = []foodTalksFlash{
+	env.site.flashes = []foodtalks.Flash{
 		{ID: 1, Title: "在架的快讯", PublishStatus: 1, PublishTime: "2026-11-28 10:00:00"},
 		{ID: 2, Title: "下架的快讯", PublishStatus: 1, IsBanned: 1},
 	}
-	env.site.news = []foodTalksNewsListItem{
-		{ID: 3, Title: "公开的资讯", PublishStatus: foodTalksPublishStatusPublished},
+	env.site.news = []foodtalks.NewsListItem{
+		{ID: 3, Title: "公开的资讯", PublishStatus: foodtalks.PublishStatusPublished},
 		{ID: 4, Title: "隐藏草稿", PublishStatus: 0},
 		{ID: 5, Title: "下线的资讯", PublishStatus: 2},
 	}
@@ -1046,17 +880,23 @@ func TestFlashSiteTargetDefaultsToTestSite(t *testing.T) {
 		}
 		t.Setenv(foodTalksTestTokenEnv, "Bearer test-token")
 		api, err := flashSiteClient(foodTalksClients{})(target.siteKey())
-		c, _ := api.(*foodTalksClient)
-		if err != nil || c == nil || c.baseURL != "https://api-we-test.foodtalks.cn" || c.token != "test-token" || c.origin != "https://test.foodtalks.cn" {
-			t.Fatalf("%q 测试站客户端不对：%+v %v", v, c, err)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := probeSiteRequest(t, api)
+		if req.URL.Scheme != "https" || req.URL.Host != "api-we-test.foodtalks.cn" || req.Header.Get("Authorization") != "Bearer test-token" || req.Header.Get("Origin") != "https://test.foodtalks.cn" {
+			t.Fatalf("%q 测试站地址、凭证或来源不对", v)
 		}
 	}
 	t.Setenv(flashFoodTalksTargetEnv, "production")
 	target := flashJob{FoodTalksSite: flashSiteFromEnv().name}
 	api, err := flashSiteClient(foodTalksClients{})(target.siteKey())
-	c, _ := api.(*foodTalksClient)
-	if err != nil || c == nil || c.baseURL != "https://api-we.foodtalks.cn" || c.token != "prod-token" || foodTalksSiteFrontURL(target.siteKey()) != "https://www.foodtalks.cn" || target.siteName() != "FoodTalks" {
-		t.Fatalf("production 应发正式站：%+v %+v %v", target, c, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := probeSiteRequest(t, api)
+	if req.URL.Scheme != "https" || req.URL.Host != "api-we.foodtalks.cn" || req.Header.Get("Authorization") != "Bearer prod-token" || foodTalksSiteFrontURL(target.siteKey()) != "https://www.foodtalks.cn" || target.siteName() != "FoodTalks" {
+		t.Fatal("production 应发正式站，且只用正式凭证")
 	}
 	if j, _, err := newFlashJobStore(filepath.Join(t.TempDir(), "f.json")).create("new", "", ""); err != nil || j.siteName() != "FoodTalks" || j.flashURL(1) != "https://www.foodtalks.cn/flash/1" {
 		t.Fatalf("任务线要用同一个目标：%q %q", j.siteName(), j.flashURL(1))

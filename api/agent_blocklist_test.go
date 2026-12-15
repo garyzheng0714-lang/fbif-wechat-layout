@@ -91,7 +91,6 @@ func TestAgentBlocklistPullsFromHubAndPersists(t *testing.T) {
 		}
 	}
 
-	// 重启：读回落盘的名单。
 	again := newAgentBlocklistFromEnv(b.path)
 	if err := again.Check("on_gone"); err == nil {
 		t.Fatal("重启后要照用落盘的名单")

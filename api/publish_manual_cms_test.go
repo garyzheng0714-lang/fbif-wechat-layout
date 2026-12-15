@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fbif-wechat-layout/api/internal/beijing"
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 func seedManualCMSJob(t *testing.T, env *publishTestEnv, stage string, newsID int64, title string) publishJob {
@@ -54,12 +55,12 @@ func TestReviewDoneCardNotesManualCMSPublish(t *testing.T) {
 
 func TestAckManualCMSPublicationDoesNotUpdateNews(t *testing.T) {
 	env := newPublishTestEnv(t)
-	t.Setenv("FOODTALKS_FRONT_URL", "https://www.foodtalks.cn")
+	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
 	title := "餐饮零食化，火了猪油渣"
 	job := seedManualCMSJob(t, env, publishStageFailed, 62848, title)
 	env.ft.mu.Lock()
-	env.ft.searchRecords = []foodTalksNewsListItem{{
-		ID: 62848, Title: title, PublishStatus: foodTalksPublishStatusPublished, SourceName: "惊蛰研究所",
+	env.ft.searchRecords = []foodtalks.NewsListItem{{
+		ID: 62848, Title: title, PublishStatus: foodtalks.PublishStatusPublished, SourceName: "惊蛰研究所",
 	}}
 	env.ft.mu.Unlock()
 
@@ -88,8 +89,8 @@ func TestAckManualCMSPublicationRejectsWhenCMSNotPublished(t *testing.T) {
 	env := newPublishTestEnv(t)
 	job := seedManualCMSJob(t, env, publishStageFailed, 62847, "蛋白质焦虑，带来了多少新生意")
 	env.ft.mu.Lock()
-	env.ft.searchRecords = []foodTalksNewsListItem{{
-		ID: 62847, Title: job.Title, PublishStatus: foodTalksPublishStatusDraft,
+	env.ft.searchRecords = []foodtalks.NewsListItem{{
+		ID: 62847, Title: job.Title, PublishStatus: foodtalks.PublishStatusDraft,
 	}}
 	env.ft.mu.Unlock()
 
@@ -107,7 +108,7 @@ func TestAckManualCMSPublicationRejectsWhenCMSNotPublished(t *testing.T) {
 
 func TestStageStageAcksWhenCMSAlreadyPublished(t *testing.T) {
 	env := newPublishTestEnv(t)
-	t.Setenv("FOODTALKS_FRONT_URL", "https://www.foodtalks.cn")
+	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
 	title := "从山姆30年里，看见长期主义"
 	job := seedManualCMSJob(t, env, publishStageStaging, 62846, title)
 	if _, err := env.store.Update(job.ID, func(current *publishJob) {
@@ -118,8 +119,8 @@ func TestStageStageAcksWhenCMSAlreadyPublished(t *testing.T) {
 		t.Fatalf("prepare staging job: %v", err)
 	}
 	env.ft.mu.Lock()
-	env.ft.searchRecords = []foodTalksNewsListItem{{
-		ID: 62846, Title: title, PublishStatus: foodTalksPublishStatusPublished,
+	env.ft.searchRecords = []foodtalks.NewsListItem{{
+		ID: 62846, Title: title, PublishStatus: foodtalks.PublishStatusPublished,
 	}}
 	env.ft.mu.Unlock()
 
@@ -148,8 +149,8 @@ func TestAckCMSPublishedHTTP(t *testing.T) {
 	title := "蛋白质焦虑，带来了多少新生意"
 	job := seedManualCMSJob(t, env, publishStageAssessing, 62847, title)
 	env.ft.mu.Lock()
-	env.ft.searchRecords = []foodTalksNewsListItem{{
-		ID: 62847, Title: title, PublishStatus: foodTalksPublishStatusPublished,
+	env.ft.searchRecords = []foodtalks.NewsListItem{{
+		ID: 62847, Title: title, PublishStatus: foodtalks.PublishStatusPublished,
 	}}
 	env.ft.mu.Unlock()
 
@@ -180,12 +181,12 @@ func TestAckCMSPublishedHTTP(t *testing.T) {
 
 func TestSyncManualCMSPublicationsUpdatesAwaitingReviewCard(t *testing.T) {
 	env := newPublishTestEnv(t)
-	t.Setenv("FOODTALKS_FRONT_URL", "https://www.foodtalks.cn")
+	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
 	title := "餐饮零食化，火了猪油渣"
 	job := seedManualCMSJob(t, env, publishStageAwaitingReview, 62848, title)
 	env.ft.mu.Lock()
-	env.ft.searchRecords = []foodTalksNewsListItem{{
-		ID: 62848, Title: title, PublishStatus: foodTalksPublishStatusPublished, SourceName: "惊蛰研究所",
+	env.ft.searchRecords = []foodtalks.NewsListItem{{
+		ID: 62848, Title: title, PublishStatus: foodtalks.PublishStatusPublished, SourceName: "惊蛰研究所",
 	}}
 	env.ft.mu.Unlock()
 
@@ -209,8 +210,8 @@ func TestSyncManualCMSPublicationsLeavesDraftJobsAlone(t *testing.T) {
 	env := newPublishTestEnv(t)
 	job := seedManualCMSJob(t, env, publishStageAwaitingReview, 62847, "蛋白质焦虑，带来了多少新生意")
 	env.ft.mu.Lock()
-	env.ft.searchRecords = []foodTalksNewsListItem{{
-		ID: 62847, Title: job.Title, PublishStatus: foodTalksPublishStatusDraft,
+	env.ft.searchRecords = []foodtalks.NewsListItem{{
+		ID: 62847, Title: job.Title, PublishStatus: foodtalks.PublishStatusDraft,
 	}}
 	env.ft.mu.Unlock()
 
@@ -251,10 +252,10 @@ func TestSyncManualCMSPublicationsSkipsStaleJobs(t *testing.T) {
 		}
 	}
 	env.ft.mu.Lock()
-	env.ft.searchRecords = []foodTalksNewsListItem{
-		{ID: 63101, Title: stale.Title, PublishStatus: foodTalksPublishStatusPublished},
-		{ID: 63102, Title: resent.Title, PublishStatus: foodTalksPublishStatusPublished},
-		{ID: 63103, Title: fresh.Title, PublishStatus: foodTalksPublishStatusPublished},
+	env.ft.searchRecords = []foodtalks.NewsListItem{
+		{ID: 63101, Title: stale.Title, PublishStatus: foodtalks.PublishStatusPublished},
+		{ID: 63102, Title: resent.Title, PublishStatus: foodtalks.PublishStatusPublished},
+		{ID: 63103, Title: fresh.Title, PublishStatus: foodtalks.PublishStatusPublished},
 	}
 	env.ft.mu.Unlock()
 
