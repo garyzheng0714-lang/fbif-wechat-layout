@@ -4,6 +4,7 @@
 // 点选写回 {{asset#id}}（按 id 引用，替换全局生效）；运营永远看不到内部语法。
 
 import { siteURL } from '../site-base.js';
+import { escapeHtml } from './rich-text-render.js';
 
 function isObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
 function assetsOf(lib) {
@@ -15,9 +16,6 @@ function inScope(a, scope) {
   if (!scope) return true; // 无 scope（后台管理员视图）：列出全部素材
   const s = (a && a.scope) || 'global';
   return s === 'global' || s === scope;
-}
-function esc(s) {
-  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 const STYLE_ID = 'ap-style';
@@ -68,7 +66,7 @@ export function openAssetPicker({ assetLibrary, scope = 'global', doc = document
     const grid = doc.createElement('div'); grid.className = 'ap-grid';
     for (const a of all) {
       const item = doc.createElement('div'); item.className = 'ap-item';
-      item.innerHTML = `<img src="${esc(siteURL(a.url))}" alt="" loading="lazy"><div class="ap-label" title="${esc(a.label || a.id)}">${esc(a.label || a.id)}</div>`;
+      item.innerHTML = `<img src="${escapeHtml(siteURL(a.url))}" alt="" loading="lazy"><div class="ap-label" title="${escapeHtml(a.label || a.id)}">${escapeHtml(a.label || a.id)}</div>`;
       item.onclick = () => { if (onPick) onPick(a.id); mask.remove(); };
       grid.appendChild(item);
     }

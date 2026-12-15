@@ -26,7 +26,7 @@ import { filterSafeFooterHTMLLines } from './footer-html-policy.js';
 // ── 规则读取助手：共享实现收敛到 rule-behavior-utils.js（架构体检 S6，勿再本地复制）──
 // behavior = config.behavior（服务端 raw 下发：{templates, params, lists, *_regex}）。
 import {
-  behaviorTemplate, behaviorParamStr, behaviorListRaw,
+  behaviorTemplate, behaviorParamStr, behaviorListRaw, isSeriesSiteConfig,
   compileBehaviorRegex, tryCompileBehaviorRegex,
   runsToText, elemText, stripSectionPrefix, hasSectionPrefix,
 } from './rule-behavior-utils.js';
@@ -136,10 +136,8 @@ function collectFollowingText(elems, i) {
 
 // elemText / stripSectionPrefix / hasSectionPrefix 已收敛到 rule-behavior-utils.js（见顶部 import）。
 
-function isSeriesSiteConfig(config = {}) {
-  const behavior = (config && config.behavior) || {};
-  return behaviorParamStr(behavior, 'site_variant', '') === 'ft-series';
-}
+// 网站「什么是系列」包（behavior.params.site_variant=ft-series）：网站模板、联系区排版与这里共用这一个判断。
+export { isSeriesSiteConfig };
 
 function matchesRefHeader(text, refHeaderRe) {
   const raw = String(text || '').trim();
@@ -273,7 +271,7 @@ export function buildSiteFooterTipElem(title, opts = {}) {
   if (t) {
     const label = `《${t}》`;
     // 原文链接优先用显式传入的 sourceUrl（processBlocks 从 data.source 传入），
-    // 其次回退到全局变量（site.html fetchArticle 设置的 window._currentArticleUrl）。
+    // 其次回退到全局变量 window._currentArticleUrl（编辑器 frontend/src/editor/controller.ts 导入链接时设置）。
     // 显式传入空串表示「这篇转载没有可核验的原文」，不得再回退到提交的公众号链接。
     const sourceUrl = Object.prototype.hasOwnProperty.call(opts, 'sourceUrl')
       ? String(opts.sourceUrl || '').trim()
@@ -873,4 +871,3 @@ export function buildFooterHtml(enabledSegments, library, assetLibrary, scope = 
 
 // 兼容旧导出名（降级默认值，真相以服务端为准）。
 export const FOOTER_PRESETS = FOOTER_PRESETS_DEFAULT;
-export const FOOTER_SEGMENT_ORDER = FOOTER_SEGMENT_ORDER_DEFAULT;

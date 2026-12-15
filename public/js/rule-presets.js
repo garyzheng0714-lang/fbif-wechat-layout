@@ -618,14 +618,6 @@ function adminRequest(url, options = {}) {
   });
 }
 
-export async function listRulePresets() {
-  const resp = await adminRequest(BASE + 'api/rules/admin/presets', {
-    headers: { 'Content-Type': 'application/json' },
-    cache: 'no-store',
-  });
-  return parseJSONResponse(resp);
-}
-
 export async function saveRulePreset(preset) {
   const requestedRevision = Number(preset && preset.base_revision);
   const presetRevision = Number(preset && preset.version);
@@ -655,14 +647,6 @@ export async function setActiveRulePreset(id, accountID = DEFAULT_RULE_ACCOUNT_I
       account_id: normalizeAccountID(accountID),
       base_revision: Number.isInteger(revision) && revision >= 0 ? revision : 0,
     }),
-  });
-  return parseJSONResponse(resp);
-}
-
-export async function deleteRulePreset(id) {
-  const resp = await adminRequest(BASE + 'api/rules/admin/presets/' + encodeURIComponent(id), {
-    method: 'DELETE',
-    headers: { 'Content-Type': 'application/json' },
   });
   return parseJSONResponse(resp);
 }

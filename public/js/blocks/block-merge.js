@@ -72,7 +72,7 @@ function resolveOneBlock(id, base, ov) {
 }
 
 // pickActivePreset 选 v2 模块的生效预设：按 presetId → active_preset_id → 首个预设。
-// 渲染（activeLayer）、网站底部识别（foodtalks-site.js）、前端 footer override 映射（site.html）
+// 渲染（activeLayer）、网站底部识别（foodtalks-site.js）、前端 footer override 映射（engine-config.js siteEngineConfig）
 // 共用此选择，避免各处重写「找 active 预设」逻辑。空/非法模块或无预设时返回 {}。
 export function pickActivePreset(mod, presetId) {
   const m = isObj(mod) ? mod : {};

@@ -373,6 +373,7 @@ export function fakeTemplate({
   id = 'fbif',
   formats = ['.md', '.markdown', '.txt', '.docx'],
   footer = '<section class="fake-footer">页脚</section>',
+  copyTarget,
   transferMmbiz,
   bodyOnly,
   render,
@@ -428,6 +429,7 @@ export function fakeTemplate({
       return footer === null ? null : { html: footer, isV2: false };
     },
   };
+  if (copyTarget != null) template.copyTarget = copyTarget;
   if (transferMmbiz != null) template.transferMmbiz = transferMmbiz;
   if (bodyOnly != null) template.bodyOnly = bodyOnly;
   return template;

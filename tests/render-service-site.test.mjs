@@ -45,6 +45,7 @@ globalThis.fetch = async (url) => {
   }
   if (account === 'ft-default') return { ok: true, json: async () => liveFtRules };
   if (account === 'ft-series') return { ok: true, json: async () => liveFtSeriesRules };
+  if (account === 'wowfood') return { ok: true, json: async () => fbifRules };
   return { ok: false, json: async () => ({}) };
 };
 
@@ -104,7 +105,7 @@ test('ft-default：输出网站口径特征（署名 #888888、h2 无 mctoc 锚�
     '作者行必须走网站署名口径');
   assert.doesNotMatch(siteHtml, /#396FBC/i, '公众号 Mote 蓝不得泄漏进网站输出');
   assert.match(siteHtml, /<h2 style="text-align: justify;">交易细节<\/h2>/, '标题走网站 h2 口径');
-  // mctoc 锚点 id 强制关（与 site.html 同口径；genMctocId 随机，开了输出不可复现）。
+  // mctoc 锚点 id 强制关（用户 2026-05-30 确认 FoodTalks 后台自己生成目录锚点；genMctocId 随机，开了输出不可复现）。
   assert.doesNotMatch(siteHtml, /id="mctoc_/, 'FoodTalks 后台自己生成目录锚点，本工具不输出');
   assert.equal(siteResult.imgN, 1);
   assert.ok(siteResult.headingN >= 1);
@@ -384,7 +385,7 @@ test('ft-default：外链保留、不做微信归一化（粘贴目标是 CMS �
   assert.match(siteHtml, /<a href="https:\/\/example\.com\/news\/1" target="_blank" rel="noopener">外部报道<\/a>/,
     '网站渠道外链必须原样保留');
   // normalizeWechatRichHtml 会给所有 <img> 强制 max-width:100% !important 并误居中网站
-  // 内联 logo（engine.js isWebsiteTemplate 因此整体跳过）；API 路径必须同语义。
+  // 内联 logo（engine.js 对 copyTarget=foodtalks-cms 的模板因此整体跳过）；API 路径必须同语义。
   assert.doesNotMatch(siteHtml, /!important/, '出现 !important = 微信归一化泄漏进网站渠道');
   assert.match(siteHtml, /<img style="display: block; margin-left: auto; margin-right: auto; max-width: 100%; height: auto;" src="https:\/\/mmbiz\.qpic\.cn/,
     '正文图保持网站渲染器原样输出');
@@ -542,12 +543,22 @@ test('fbif ↔ ft-default 交错渲染互不污染，且每次请求都重新读
 });
 
 test('未知 packId 显式 400 失败（不静默降级到公众号模板）', async () => {
-  assert.deepEqual([...SUPPORTED_PACK_IDS].sort(), ['fbif', 'ft-default', 'ft-series']);
+  const { RULE_PACKS } = await import('../public/js/rule-packs/registry.js');
+  assert.deepEqual([...SUPPORTED_PACK_IDS].sort(), Object.keys(RULE_PACKS).sort(), '能渲染的账号就是 registry 里的账号');
   await assert.rejects(
     () => renderArticle({ ...SAMPLE_ARTICLE, packId: 'not-a-real-pack' }),
     (err) => err.status === 400 && /暂只支持 packId=/.test(err.message),
     '未接入的渠道必须显式报错——静默 fallback 到 fbif 会把网站文章排成公众号版式',
   );
+});
+
+test('registry 里的账号不用改 render-service 就能渲染：渲染器按 templateId、规则按账号读', async () => {
+  const before = fetchedAccounts.length;
+  const result = await renderArticle({ ...SAMPLE_ARTICLE, packId: 'wowfood' });
+  assert.deepEqual(fetchedAccounts.slice(before), ['wowfood']);
+  assert.equal(result.resolved_rule.account_id, 'wowfood');
+  assert.match(result.html, /双方已达成一致/);
+  assert.doesNotMatch(result.html, /<a href="https:\/\/example\.com/, '公众号渲染器的账号照公众号口径降级外链');
 });
 
 test('ft-series：规则包 ID 映射到网站渲染器与 ft-series 规则账号', async () => {

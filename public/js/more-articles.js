@@ -5,7 +5,7 @@
 // card group.
 //
 // Used by: public/js/engine.js (injects into footer before render + copy)
-//          public/app.html (sidebar editor UI)
+//          public/js/more-articles-editor.js (editor card panel)
 
 import { getActiveRuleConfig, getRuleNumber } from './rule-presets.js';
 import {

@@ -12,7 +12,10 @@
 
 const assetQuery = new URL(import.meta.url).search;
 const engineModule = await import('../engine.js' + assetQuery);
-const { esc, escAttr, parseMdRuns, parseMdFrontmatter, markdownLineBody, convertRuns, convertText } = engineModule;
+const {
+  esc, escAttr, parseMdRuns, parseMdFrontmatter, markdownLineBody, markdownImageLine, stripMarkdownImages,
+  convertRuns, convertText,
+} = engineModule;
 const docxModelModule = await import('../docx-article-model.js' + assetQuery);
 const { classifyDocxArticle } = docxModelModule;
 
@@ -152,17 +155,14 @@ function elemsFromBlocks(blocks) {
   });
 }
 
-const MD_IMAGE_LINE = /^!\[[^\]]*\]\([^)]*\)$/;
-const MD_INLINE_IMAGE = /!\[[^\]]*\]\([^)]*\)/g;
-
 // Markdown 一行一段：空行与分隔线跳过，整行图片丢掉，# 标题、> 引用去掉记号，- 列表换成「•」。
 function elemsFromMarkdown(text) {
   const { content } = parseMdFrontmatter(String(text || '').replace(/\r\n?/g, '\n'));
   const elems = [];
   for (const raw of content.split('\n')) {
     const line = raw.trim();
-    if (!line || /^([-*_]\s*){3,}$/.test(line) || MD_IMAGE_LINE.test(line)) continue;
-    const body = markdownLineBody(line).replace(MD_INLINE_IMAGE, '');
+    if (!line || /^([-*_]\s*){3,}$/.test(line) || markdownImageLine(line)) continue;
+    const body = stripMarkdownImages(markdownLineBody(line));
     elems.push({ k: 'txt', runs: parseMdRuns(body) });
   }
   return elems;
@@ -183,6 +183,7 @@ export default {
   name: '贴图',
   description: '排成公众号贴图文字：一段字，段间空一行',
   formats: ['.docx', '.doc', '.md', '.txt'],
+  copyTarget: 'wechat',
   // 载体能力：只排正文（engine 不出标题、页脚、更多文章、底部区块），复制交 result.clipboard。
   bodyOnly: true,
   // 导入框只把这里留下的链接画蓝（import-links.js）。

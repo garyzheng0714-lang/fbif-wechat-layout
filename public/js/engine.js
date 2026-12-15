@@ -11,14 +11,14 @@ const assetQuery = new URL(import.meta.url).search;
 const parserModule = await import('./parser.js' + assetQuery);
 const {
   esc, escAttr, parseMdRuns, parseMdFrontmatter, markdownLineBody, markdownFileBlocks, markdownFileTitle, markdownPlainText,
-  normalizeClipboardTextForMarkdown,
+  markdownImageLine, stripMarkdownImages, normalizeClipboardTextForMarkdown,
   hasImageLikeLink, formatPlainTextForCopy, looksLikeArticleClipboardText,
   buildClipboardArticleBlocks, parseDocx, extractParagraph,
   W, R, WP, A, findAll, findOne, findDeep, wattr, rattr
 } = parserModule;
 export {
   esc, escAttr, parseMdRuns, parseMdFrontmatter, markdownLineBody, markdownFileBlocks, markdownFileTitle, markdownPlainText,
-  normalizeClipboardTextForMarkdown,
+  markdownImageLine, stripMarkdownImages, normalizeClipboardTextForMarkdown,
   hasImageLikeLink, formatPlainTextForCopy, looksLikeArticleClipboardText,
   buildClipboardArticleBlocks, parseDocx, extractParagraph,
   W, R, WP, A, findAll, findOne, findDeep, wattr, rattr
@@ -29,7 +29,7 @@ export {
 // from the Go backend and bypass parseMdRuns). convertText covers the
 // plain-string elems (headings, captions) that carry no runs at all.
 const punctuationModule = await import('./punctuation.js' + assetQuery);
-export const { convertRuns, convertText, endsWithEnglishAbbreviation } = punctuationModule;
+export const { convertRuns, convertText } = punctuationModule;
 
 import { copyByClipboardApi, copyByClipboardEvent } from './clipboard.js';
 import { createCopySession } from './copy-session.js';
@@ -212,17 +212,17 @@ function stockFooterReady() {
 // engine 渠道共用、不可 import 公众号渲染器，故通过模板回调接管底部渲染（红线 #19）。
 let _activeTemplate = null;
 
-// 网站渲染器（foodtalks-site）输出已是完整 inline-style 的干净 HTML：正文图自带
-// display:block + margin:0 auto 居中、内联 logo 故意左对齐。公众号导向的
-// normalizeWechatRichHtml 会给所有 <img> 强制套 margin:0 auto，把网站页脚的内联 logo
-// 误居中（预览与复制路径都中招）。网站渠道整体跳过归一化（红线#19/#20：与公众号物理
-// 隔离、页脚字节保真），其余渠道照常归一化。
-function isWebsiteTemplate() {
-  return !!(_activeTemplate && (_activeTemplate.transferMmbiz || _activeTemplate.id === 'foodtalks-site'));
+// 复制目标由模板声明（copyTarget：'wechat' | 'foodtalks-cms'，没写的是公众号）。FoodTalks
+// 渲染器输出已是完整 inline-style 的干净 HTML：正文图自带 display:block + margin:0 auto 居中、
+// 内联 logo 故意左对齐。公众号导向的 normalizeWechatRichHtml 会给所有 <img> 强制套
+// margin:0 auto，把网站页脚的内联 logo 误居中（预览与复制路径都中招）。复制到 FoodTalks 后台的
+// 整体跳过归一化（红线#19/#20：与公众号物理隔离、页脚字节保真），其余照常归一化。
+function copiesToFoodTalksCms() {
+  return !!(_activeTemplate && _activeTemplate.copyTarget === 'foodtalks-cms');
 }
 
 function normalizeRich(html) {
-  if (isWebsiteTemplate()) return html;
+  if (copiesToFoodTalksCms()) return html;
   return normalizeWechatRichHtml(html);
 }
 
@@ -268,7 +268,7 @@ async function loadBaseFooterHtml(opts = {}) {
 // at every footer-rebuild site.
 let _isRepost = false;
 
-// 渲染调度层活跃配置 —— site.html / app.html 启动时通过 setActiveConfig 注入
+// 渲染调度层活跃配置 —— 编辑器（frontend/src/editor/controller.ts）与 render-service/layout.mjs 通过 setActiveConfig 注入
 let _activeConfig = {};
 export function setActiveConfig(cfg) {
   _activeConfig = cfg || {};
@@ -402,18 +402,6 @@ function migrateStoredBottomBlocksOverride(accountId, override) {
     }
   } catch {}
   return next;
-}
-
-async function waitForActiveRuleConfigReady(reason) {
-  const p = typeof window !== 'undefined' && window._activeRuleReadyPromise;
-  if (p && typeof p.then === 'function' && window._activeRuleReady !== true) {
-    await p;
-  }
-  const state = typeof window !== 'undefined' && window._activeRuleState;
-  if (state && state !== 'resolved') {
-    logConv('error', '规则尚未由服务端确认，已停止生成最终排版', { reason, state });
-    throw new Error('排版规则尚未加载成功，请点击顶部“重试加载”后再导入。');
-  }
 }
 
 function resolveAuthorCardOverrideForArticle(result) {
@@ -605,7 +593,7 @@ function inlineCopyHtml(sourceArtifact, themeCSS, config) {
     sourceArtifact,
     themeCSS,
     config,
-    { preserveClasses: isWebsiteTemplate() },
+    { preserveClasses: copiesToFoodTalksCms() },
   ));
 }
 
@@ -614,7 +602,7 @@ function inlineCopyHtml(sourceArtifact, themeCSS, config) {
 // 都要手动删的"二维码图下方空行"。在这里附一个零高度 <p>，让编辑器认
 // 为尾部已有可定位段，不再追加可见空段。
 function withPasteTail(html) {
-  if (isWebsiteTemplate()) return html;
+  if (copiesToFoodTalksCms()) return html;
   return html + '<p style="margin:0;padding:0;line-height:0;font-size:0;min-height:0;height:0;"><br/></p>';
 }
 
@@ -1501,9 +1489,7 @@ export function initApp(initialTemplate, host) {
         // 不在导入时同步等上传，避免把 .doc 导入拖慢。
         const needsCopyTransfer = isFeishuDocument && !(window._skipUpload && input.sourceIsDocx);
         if (needsCopyTransfer) {
-          const transferMmbiz = template.transferMmbiz != null
-            ? !!template.transferMmbiz
-            : template.id === 'foodtalks-site';
+          const transferMmbiz = !!template.transferMmbiz;
           requiresWechatTransfer = transferMmbiz;
           const copyReady = await uploadNonCdnImages(session.articleCopy, session.footerCopy, {
             transferMmbiz,
@@ -1790,7 +1776,7 @@ export function initApp(initialTemplate, host) {
   }
 
   function copySafeFooterAfterImagePreparation(footerCopy) {
-    if (isWebsiteTemplate()) return footerCopy;
+    if (copiesToFoodTalksCms()) return footerCopy;
     const cards = loadMoreArticlesCards();
     if (!cards || cards.length === 0) return footerCopy;
     const copySafeCards = cards.map(copySafeMoreArticleCard);
@@ -1810,7 +1796,7 @@ export function initApp(initialTemplate, host) {
   }
 
   function prepareMoreArticlesForCopy(reason) {
-    if (isWebsiteTemplate()) return Promise.resolve(false);
+    if (copiesToFoodTalksCms()) return Promise.resolve(false);
     if (_moreArticlesCopyJob) return _moreArticlesCopyJob;
     const cards = loadMoreArticlesCards();
     if (!cardsNeedComposite(cards)) return Promise.resolve(false);
@@ -2031,11 +2017,8 @@ export function initApp(initialTemplate, host) {
 
     // 网站渠道（foodtalks-site）：mmbiz 图必须转存到自有 CDN，否则粘进
     // foodtalks.cn 会触发微信防盗链占位图。公众号渠道保持 mmbiz 直用。
-    // 渠道能力由模板声明 transferMmbiz 标志（红线下放：不再比对硬编码 id 字符串；
-    // 旧模板未声明时降级到原 id 判断兜底）。
-    const transferMmbiz = template.transferMmbiz != null
-      ? !!template.transferMmbiz
-      : template.id === 'foodtalks-site';
+    // 渠道能力由模板声明 transferMmbiz 标志，不比对模板 id。
+    const transferMmbiz = !!template.transferMmbiz;
     _copyRequiresWechatImageTransfer = transferMmbiz;
     const footerWriteGate = footerCopyGate.capture();
     _uploadPromise = uploadNonCdnImages(_articleCopy, _footerCopy, {
@@ -2132,6 +2115,18 @@ export function initApp(initialTemplate, host) {
     console.log('[排版日志] ' + prefix + ' ' + msg, detail || '');
   }
 
+  async function waitForActiveRuleConfigReady(reason) {
+    const p = typeof window !== 'undefined' && window._activeRuleReadyPromise;
+    if (p && typeof p.then === 'function' && window._activeRuleReady !== true) {
+      await p;
+    }
+    const state = typeof window !== 'undefined' && window._activeRuleState;
+    if (state && state !== 'resolved') {
+      logConv('error', '规则尚未由服务端确认，已停止生成最终排版', { reason, state });
+      throw new Error('排版规则尚未加载成功，请点击顶部“重试加载”后再导入。');
+    }
+  }
+
   // ---- Copy (with CSS inlining) ----
   // 复制按钮的反馈只写界面状态：tone 定颜色（idle/success/warning/danger/pending），label 是按钮上的字，
   // missing 是粘贴后可能缺的图数，at 让页面知道又复制了一次。状态保持到下一次动作才复位。
@@ -2166,7 +2161,7 @@ export function initApp(initialTemplate, host) {
     return copyArtifactFingerprint([
       sourceArtifact,
       JSON.stringify(config || {}),
-      isWebsiteTemplate() ? 'website' : 'wechat',
+      copiesToFoodTalksCms() ? 'website' : 'wechat',
     ].join('\n'));
   }
 
@@ -2331,13 +2326,7 @@ export function initApp(initialTemplate, host) {
         resetCopyFeedback();
         return false;
       }
-      html = processForCopy(html, themeCSS, config, { preserveClasses: isWebsiteTemplate() });
-      html = normalizeRich(html);
-
-      // 零高度光标段：见 withPasteTail。
-      if (!isWebsiteTemplate()) {
-        html += '<p style="margin:0;padding:0;line-height:0;font-size:0;min-height:0;height:0;"><br/></p>';
-      }
+      html = withPasteTail(inlineCopyHtml(html, themeCSS, config));
     }
     const unsafeCopyRefs = findUnsafeCopyImageRefs(html, _copyRequiresWechatImageTransfer);
 
@@ -2389,7 +2378,7 @@ export function initApp(initialTemplate, host) {
     copyActionGate.invalidate();
     const copyAction = copyActionGate.capture();
 
-    if (!isWebsiteTemplate()) {
+    if (!copiesToFoodTalksCms()) {
       showError('复制 HTML 仅用于网站排版。');
       return false;
     }

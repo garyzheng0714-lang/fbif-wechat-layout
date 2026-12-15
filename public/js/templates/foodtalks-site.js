@@ -12,43 +12,29 @@
 
 const assetQuery = new URL(import.meta.url).search;
 const engineModule = await import('../engine.js' + assetQuery);
-const { esc, escAttr, parseMdRuns, parseMdFrontmatter, markdownFileBlocks, markdownFileTitle, endsWithEnglishAbbreviation } = engineModule;
+const { esc, escAttr, parseMdRuns, parseMdFrontmatter, markdownFileBlocks, markdownFileTitle, markdownImageLine } = engineModule;
+// 逐字标点口径（挨着中文才转、括号成对转）在中性的 punctuation.js，与公众号的整段口径同一份行首序号、缩写定义。
+const { normalizeChinesePunctuation, pairedParens } = await import('../punctuation.js' + assetQuery);
 // 等价于: import { applyFoodTalksBehavior, FBIF_FOOTER_HTML } from '../rule-behavior-foodtalks.js'
 // 用动态 import 是为了配合浏览器端的 cache-busting assetQuery
 const behaviorModule = await import('../rule-behavior-foodtalks.js' + assetQuery);
-const { applyFoodTalksBehavior, buildFooterHtml, compileSiteRegex, pickSiteTipSourceUrl } = behaviorModule;
+const { applyFoodTalksBehavior, buildFooterHtml, compileSiteRegex, pickSiteTipSourceUrl, isSeriesSiteConfig } = behaviorModule;
 
 // ── 规则读取助手（红线下放：优先服务端 config / config.behavior，缺省/非法降级 const）──
 // behOf/behTemplate/behParamStr/behList 共享实现收敛到 rule-behavior-utils.js（架构体检 S6）。
 const behaviorUtilsModule = await import('../rule-behavior-utils.js' + assetQuery);
-const { behOf, behTemplate, behParamStr, behList, headingOptsFromConfig } = behaviorUtilsModule;
+const {
+  behOf, behTemplate, behParamStr, behParamYesNo, behList, headingOptsFromConfig,
+  cfgNum, cfgColor, runsToText, stripSectionPrefix, hasSectionPrefix,
+} = behaviorUtilsModule;
 // 图注里的「左右滑动查看」：网站上图竖着排，去掉（红线 50；中性共享模块，公众号模板用它排滑动图）。
 const imageSwipeModule = await import('./shared/image-swipe.js' + assetQuery);
 const { withoutSwipeHints } = imageSwipeModule;
-function cfgNum(config, key, fallback) {
-  const n = Number(config && config[key]);
-  return Number.isFinite(n) && n > 0 ? n : fallback;
-}
-function cfgColor(config, key, fallback) {
-  // 颜色进 style，做 hex 白名单防 XSS；非法/缺省降级 const。
-  const v = config && config[key];
-  return (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(String(v).trim())) ? String(v).trim() : fallback;
-}
 function behParamNum(config, key, fallback) {
   const p = behOf(config).params;
   const raw = p && p[key] && p[key].default;
   const n = Number(raw);
   return Number.isFinite(n) ? n : fallback;
-}
-function behParamBool(config, key, fallback) {
-  const p = behOf(config).params;
-  const raw = p && p[key] && p[key].default;
-  if (typeof raw === 'boolean') return raw;
-  if (typeof raw === 'string') {
-    if (/^(true|1|yes)$/i.test(raw.trim())) return true;
-    if (/^(false|0|no)$/i.test(raw.trim())) return false;
-  }
-  return fallback;
 }
 // 标题识别（detectHeadingLevel / isBoldHeading / promoteHeuristicHeadings）抽到无依赖
 // 的 heading-detect.js，便于真实单元测试（见 tests/heading-detect.test.mjs）。
@@ -116,91 +102,6 @@ function stripHtml(text) {
   return String(text || '').replace(/<[^>]+>/g, '');
 }
 
-function isCjk(ch) {
-  if (!ch) return false;
-  const c = ch.charCodeAt(0);
-  return (c >= 0x4e00 && c <= 0x9fff) ||
-    (c >= 0x3400 && c <= 0x4dbf) ||
-    (c >= 0x3000 && c <= 0x303f) ||
-    (c >= 0xff00 && c <= 0xffef);
-}
-function isAsciiLetter(ch) { return !!ch && /[a-zA-Z]/.test(ch); }
-function isDigit(ch) { return !!ch && /[0-9]/.test(ch); }
-
-// 行首阿拉伯序号（`1.`、`12.`）是列表/标题标记，不是句末，保留半角点
-// （公众号原文 `1. 金骏眉` 不得变 `1。 金骏眉`；与 punctuation.js 规则 2c 同口径）。
-// 只认行首 1–3 位数字，句中 `达到100.下一步`、四位年份 `2024.` 仍转换。
-// leading 是同段此前各 run 的文本，序号可能单独成 run（如加粗）。
-const LEADING_ORDINAL_TAIL_RE = /(?:^|\n)[ \t\u3000\u00a0]*\d{1,3}$/;
-
-// 第 i 个字左右（跳过空白）挨着的字有没有中文。
-function neighborChar(chars, i, step) {
-  let j = i + step;
-  while (j >= 0 && j < chars.length && /\s/.test(chars[j])) j += step;
-  return j >= 0 && j < chars.length ? chars[j] : '';
-}
-function touchesChineseAt(chars, i) {
-  return isCjk(neighborChar(chars, i, -1)) || isCjk(neighborChar(chars, i, +1));
-}
-
-// 成对的半角括号一起转或都不转：左右哪一半挨着中文，两半都换全角；都不挨就都留半角。
-// 以前一个字一个字判断，「“必胜”(Kitto Katsu)谐音」只把右半边换了，成了「(Kitto Katsu）谐音」
-// （2026-12-03 投稿复刻 news/7401）。按整段（跨加粗、链接片段）配对，返回 位置 → 该写的括号；没配上的不在里面。
-function pairedParens(text) {
-  const chars = String(text || '').split('');
-  const out = new Map();
-  const open = [];
-  chars.forEach((ch, i) => {
-    if (ch === '(') open.push(i);
-    else if (ch === ')' && open.length) {
-      const o = open.pop();
-      const full = touchesChineseAt(chars, o) || touchesChineseAt(chars, i);
-      out.set(o, full ? '（' : '(');
-      out.set(i, full ? '）' : ')');
-    }
-  });
-  return out;
-}
-
-// parens/offset：整段的括号配对（pairedParens）和这一片在整段里从第几个字开始；不给就只在这一片里配对。
-function normalizeChinesePunctuation(text, leading = '', parens = null, offset = 0) {
-  const chars = String(text || '').split('');
-  const pairs = parens || pairedParens(text);
-  const findTextChar = (i, step) => neighborChar(chars, i, step);
-  const touchesChinese = (i) => touchesChineseAt(chars, i);
-  return chars.map((ch, i) => {
-    const prev = findTextChar(i, -1);
-    const next = findTextChar(i, +1);
-    // 词中撇号（`tea’stone`、`Peet’s`）统一成英文 `'`：中文字体里 U+2019 是全角，
-    // 读起来像中文引号（2026-10-15 用户反馈；与 punctuation.js 规则 3 同口径）。
-    if ((ch === '’' || ch === '‘') && /[A-Za-z0-9_]/.test(prev) && /[A-Za-z0-9_]/.test(next)) {
-      return "'";
-    }
-    if ((ch === '(' || ch === ')') && pairs.has(offset + i)) return pairs.get(offset + i);
-    if (!touchesChinese(i)) return ch;
-    if (ch === ',') return '，';
-    if (ch === ':') return '：';
-    if (ch === ';') return '；';
-    if (ch === '?') return '？';
-    if (ch === '!') return '！';
-    if (ch === '(') return '（';
-    if (ch === ')') return '）';
-    if (ch === '.') {
-      if ((isDigit(prev) && isDigit(next)) || (isAsciiLetter(prev) && isAsciiLetter(next))) {
-        return ch;
-      }
-      const before = leading + chars.slice(0, i).join('');
-      if (!isDigit(chars[i + 1]) && LEADING_ORDINAL_TAIL_RE.test(before)) {
-        return ch;
-      }
-      // 英文缩写的点（`Salt Co.和`、`U.S.市场`）不是句末（2026-10-23 #289；与 punctuation.js 规则 2d 同表）。
-      if (endsWithEnglishAbbreviation(before)) return ch;
-      return '。';
-    }
-    return ch;
-  }).join('');
-}
-
 function isImageCaption(text, capOpts) {
   const opts = capOpts || {};
   const prefixRe = opts.prefixRe || IMAGE_CAPTION_PREFIX_RE;
@@ -222,16 +123,8 @@ const BLANK_LINE = '<p style="text-align: justify;"><br></p>';
 // 图注后的空行与图注同为 center 对齐（基石规律：图注块后空行是 text-align:center）
 const CENTER_BLANK_LINE = '<p style="text-align: center;"><br></p>';
 
-function isSeriesSiteConfig(config = {}) {
-  return behParamStr(config, 'site_variant', '') === 'ft-series';
-}
-
 function chineseSectionNumber(n) {
   return ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'][n - 1] || String(n);
-}
-
-function stripSectionNumber(text) {
-  return String(text || '').replace(/^\s*(?:[一二三四五六七八九十]+|[0-9]+)\s*[、.．]\s*/, '').trim();
 }
 
 function sectionNumberPrefix(text) {
@@ -239,12 +132,8 @@ function sectionNumberPrefix(text) {
   return m ? m[1] + '、' : '';
 }
 
-function hasSectionNumber(text) {
-  return stripSectionNumber(text) !== String(text || '').trim();
-}
-
 function normalizeSectionTitleKey(text) {
-  return stripSectionNumber(stripHtml(text || '')).replace(/\s+/g, '').trim();
+  return stripSectionPrefix(stripHtml(text || '')).replace(/\s+/g, '').trim();
 }
 
 function collectSeriesTocSections(elems) {
@@ -252,7 +141,7 @@ function collectSeriesTocSections(elems) {
   let inToc = false;
   for (const e of elems || []) {
     if (!e) continue;
-    const text = e.runs ? runsToPlain(e.runs) : (e.text || '');
+    const text = e.runs ? runsToText(e.runs) : (e.text || '');
     const key = normalizeSectionTitleKey(text);
     if (!inToc && e.k === 'h' && key === '目录') {
       inToc = true;
@@ -311,7 +200,7 @@ function isWideSectionDivider(e) {
 function isImageTitleCaption(text) {
   const plain = stripHtml(text || '').trim();
   if (!plain || plain.length > 42) return false;
-  if (hasSectionNumber(plain)) return false;
+  if (hasSectionPrefix(plain)) return false;
   if (/^[（(]?\s*(?:[一二三四五六七八九十]+|[0-9]+)\s*[)）、.．]/.test(plain)) return false;
   return true;
 }
@@ -329,7 +218,7 @@ function normalizeWhatIsSeriesElems(elems, config = {}) {
   for (let i = 0; i < elems.length; i++) {
     const e = elems[i];
     const next = elems[i + 1];
-    const text = e && e.runs ? runsToPlain(e.runs) : (e && e.text) || '';
+    const text = e && e.runs ? runsToText(e.runs) : (e && e.text) || '';
     const key = normalizeSectionTitleKey(text);
     if (!inToc && e && e.k === 'h' && key === '目录') {
       inToc = true;
@@ -353,17 +242,17 @@ function normalizeWhatIsSeriesElems(elems, config = {}) {
         if (tocItemCount > 0) inToc = false;
       }
     }
-    const nextText = next && next.k === 'h' ? runsToPlain(next.runs) : '';
+    const nextText = next && next.k === 'h' ? runsToText(next.runs) : '';
     const tocPrefix = nextText ? lookupTocPrefix(tocSections, normalizeSectionTitleKey(nextText)) : '';
     const isSectionDivider = hasTocSections ? !!tocPrefix : isWideSectionDivider(e);
     if (isSectionDivider && next && next.k === 'h') {
       sectionNo += 1;
-      const prefix = hasSectionNumber(nextText) ? '' : (tocPrefix || chineseSectionNumber(sectionNo) + '、');
+      const prefix = hasSectionPrefix(nextText) ? '' : (tocPrefix || chineseSectionNumber(sectionNo) + '、');
       out.push({ ...next, runs: prefix ? prefixHeadingRuns(next.runs, prefix) : next.runs });
       i += 1;
       continue;
     }
-    if (e && e.k === 'img' && next && next.k === 'h' && isImageTitleCaption(runsToPlain(next.runs))) {
+    if (e && e.k === 'img' && next && next.k === 'h' && isImageTitleCaption(runsToText(next.runs))) {
       out.push(e);
       out.push({ k: 'cap', runs: next.runs });
       i += 1;
@@ -385,7 +274,7 @@ function markTocEntries(elems) {
   for (let i = 0; i < out.length; i++) {
     const e = out[i];
     if (!e || (e.k !== 'h' && e.k !== 'p')) continue;
-    const text = e.runs ? runsToPlain(e.runs) : (e.text || '');
+    const text = e.runs ? runsToText(e.runs) : (e.text || '');
     if (text.trim() === '目录') { tocIdx = i; break; }
   }
   if (tocIdx < 0) return out;
@@ -394,7 +283,7 @@ function markTocEntries(elems) {
     // 仅普通段落可为目录条目；遇 h（如 series 归一化已升级的正文编号标题）/img 即正文开始
     if (!e || e.k !== 'p') break;
     if (e.blankBefore) break;
-    const text = (e.runs ? runsToPlain(e.runs) : (e.text || '')).trim();
+    const text = (e.runs ? runsToText(e.runs) : (e.text || '')).trim();
     if (!text) continue; // 目录条目之间的空段不结束目录区
     if (!sectionNumberPrefix(text)) break;
     out[i] = { ...e, tocEntry: true, skipHeadingPromote: true };
@@ -520,7 +409,7 @@ function renderedImageWidth(naturalWidth, naturalHeight, config = {}, elem = {})
 
   // DOCX 本地上传没有原图尺寸，但 parser 已有显示宽高比 aspect。该路径只在系列行为
   // 显式开启时使用，避免改变 ft-default/公众号既有输出。
-  if (isSeriesSiteConfig(config) && behParamBool(config, 'docx_use_image_aspect_width', false)) {
+  if (isSeriesSiteConfig(config) && behParamYesNo(config, 'docx_use_image_aspect_width', false)) {
     const aspect = Number(elem && elem.aspect);
     if (aspect > 0) {
       const displayPct = parsePercent(elem.w);
@@ -582,7 +471,7 @@ function renderImageCaption(text, config = {}) {
 }
 
 function renderFigureCaption(captionElems, config = {}) {
-  const captions = (captionElems || []).map(e => renderImageCaption(runsToPlain(e.runs), config)).join('');
+  const captions = (captionElems || []).map(e => renderImageCaption(runsToText(e.runs), config)).join('');
   return captions ? `<figcaption>${captions}</figcaption>` : '';
 }
 
@@ -692,7 +581,7 @@ function markSeriesAboutLogoImages(elems, config = {}) {
     const e = out[i];
     if (!e) continue;
     if (e.k === 'h') {
-      const title = stripSectionNumber(runsToPlain(e.runs)).trim();
+      const title = stripSectionPrefix(runsToText(e.runs)).trim();
       aboutRe.lastIndex = 0;
       inAbout = aboutRe.test(title);
       continue;
@@ -700,7 +589,7 @@ function markSeriesAboutLogoImages(elems, config = {}) {
     if (!inAbout || e.k !== 'img') continue;
     const next = out[i + 1];
     const captionText = next && (next.k === 'cap' || next.k === 'p' || next.k === 'h')
-      ? runsToPlain(next.runs || [])
+      ? runsToText(next.runs || [])
       : '';
     logoRe.lastIndex = 0;
     if (logoRe.test(captionText)) out[i] = { ...e, renderWidth: width };
@@ -722,7 +611,7 @@ function render(rawElems, config = {}) {
     const e = elems[i];
     endedWithTip = false;
     if (e.k === 'h') {
-      const headingText = runsToPlain(e.runs);
+      const headingText = runsToText(e.runs);
       // 一级标题前 1 个空行；二级标题（标题2：1、2、3 / (一)…）紧贴上文
       // （规范：段前、段后均不空行；62303 后台源码 h3 前无空行）。
       const lv = e.exactLevel ? e.level : (e.topLevel ? 2 : resolveSiteHeadingLevel(headingText, e.level));
@@ -872,7 +761,7 @@ function render(rawElems, config = {}) {
       continue;
     }
     if (e.k === 'cap') {
-      lines.push(renderImageCaption(runsToPlain(e.runs), config));
+      lines.push(renderImageCaption(runsToText(e.runs), config));
       // 连续图注（图注 + 图片来源）之间不插空行；最后一个图注后用 center 对齐空行
       if (!elems[i + 1] || elems[i + 1].k !== 'cap') {
         lines.push(CENTER_BLANK_LINE);
@@ -890,8 +779,7 @@ function render(rawElems, config = {}) {
       continue;
     }
     if (e.k === 'ref-item') {
-      // 用 renderRuns 而不是 runsToPlain：参考条目可能含超链接（如 [1] 论文标题 https://...），
-      // runsToPlain 仅保留 txt 类型 run，会把 link 文本吃掉。
+      // 用 renderRuns 而不是纯文本：参考条目可能含超链接（如 [1] 论文标题 https://...），要保留链接。
       const inner = renderRuns(e.runs, config);
       const refColor = (config && config.muted_color) || '#888888';
       lines.push(
@@ -961,7 +849,7 @@ function render(rawElems, config = {}) {
   const bbActiveBlocks = (_ap && typeof _ap.blocks === 'object') ? _ap.blocks : null;
   const bbIsSiteFooter = bbActiveBlocks && Object.keys(bbActiveBlocks).some(k => bbActiveBlocks[k] && bbActiveBlocks[k].type === 'rich_html');
   if (bottomBlocks && typeof bottomBlocks === 'object' && bbIsSiteFooter) {
-    // 单篇覆盖由 site.html syncEngineConfig 从 localStorage 映射进来（开关/排序/字段）。
+    // 单篇覆盖由 engine-config.js siteEngineConfig 从 localStorage 映射进来（开关/排序/字段）。
     const override = config._bottomBlocksOverride || {};
     const footerHtml = renderBottomBlocksHtml(bottomBlocks, override, siteBlockRenderers(mods.asset_library, 'ft-default'));
     if (footerHtml) {
@@ -997,10 +885,6 @@ function render(rawElems, config = {}) {
   return lines;
 }
 
-function runsToPlain(runs) {
-  return (runs || []).filter(r => r.type === 'txt' || r.type === 'link').map(r => r.text).join('');
-}
-
 // 判断段是不是"独立链接段"：runs 里只有 1 个 link、其他没有可见内容（image 也算 hidden）
 function isStandaloneLinkParagraph(runs) {
   if (!Array.isArray(runs)) return false;
@@ -1031,7 +915,7 @@ function buildDocxOpts(config) {
     classifyReferences: false,
     extractVideo: true,
     sameParagraphImageTextAsCaption: isSeriesSiteConfig(config) &&
-      behParamBool(config, 'docx_same_paragraph_image_caption', false),
+      behParamYesNo(config, 'docx_same_paragraph_image_caption', false),
   };
 }
 
@@ -1079,14 +963,14 @@ function extractDocxSummary(elems, config = {}) {
     if (!e) continue;
     if (e.k === 'img' || e.k === 'video' || e.k === 'h' || e.k === 'table') break;
     if (e.k !== 'p') continue;
-    const text = runsToPlain(e.runs).trim();
+    const text = runsToText(e.runs).trim();
     if (!text) continue;
     if (text === '目录' || sectionNumberPrefix(text)) return { elems, summary: '' };
     if (/^(?:作者|来源|参考(?:来源|资料))[：:]/.test(text)) return { elems, summary: '' };
     if (text.length > maxLen) return { elems, summary: '' };
     const hasMediaAfter = elems.slice(i + 1).some(x => x && (x.k === 'img' || x.k === 'video'));
     if (!hasMediaAfter) return { elems, summary: '' };
-    const consume = behParamBool(config, 'docx_summary_consume', true);
+    const consume = behParamYesNo(config, 'docx_summary_consume', true);
     return {
       elems: consume ? elems.filter((_, idx) => idx !== i) : elems,
       summary: text,
@@ -1113,9 +997,9 @@ async function classifyMd(text) {
       continue;
     }
     for (const line of block.text.split('\n')) {
-      let m;
-      if (block.k === 'p' && (m = line.match(/^!\[([^\]]*)\]\(([^)]+)\)\s*$/))) {
-        elems.push({ k: 'img', src: m[2], alt: m[1] });
+      const image = block.k === 'p' && markdownImageLine(line);
+      if (image && image.src) {
+        elems.push({ k: 'img', src: image.src, alt: image.alt });
         imgN += 1;
         continue;
       }
@@ -1202,6 +1086,21 @@ function classifyBlocks(data, opts = {}) {
   return { elems, imgN, title: (data && data.title) || '' };
 }
 
+// 三个入口分好段后走同一条网站流水线。
+//   behaviorOpts     交给 applyFoodTalksBehavior（转载与否、标题、转载声明的来源…）
+//   decideHeadings   把加粗段等猜成标题
+//   promoteCaptions  图下短段升图注
+function layoutSiteElems(elems, config, { behaviorOpts, decideHeadings = true, promoteCaptions = true }) {
+  const normalized = applySeriesContactLayout(markTocEntries(normalizeWhatIsSeriesElems(elems, config)), config);
+  const behaved = markInterviewSpeakerPrefixes(applyFoodTalksBehavior(normalized, config, behaviorOpts));
+  // 先做标题升级，render 与 headingN 都基于升级后的 elems —— 否则加粗段升级的
+  // h2 不计入侧栏「标题」统计，会显示 0 误导用户（实际已正确输出）。
+  const headed = decideHeadings ? decideSiteHeadings(behaved, headingOptsFromConfig(config)) : behaved;
+  const promoted = promoteCaptions ? promoteImageCaptions(headed, buildCaptionOpts(config)) : headed;
+  const finalElems = markSeriesAboutLogoImages(promoted, config);
+  return { lines: render(finalElems, config), headingN: finalElems.filter(e => e.k === 'h').length };
+}
+
 // ---- Template export ----
 
 export default {
@@ -1209,39 +1108,25 @@ export default {
   name: 'FoodTalks 网站排版',
   description: '按 FoodTalks 网站后台规范输出 inline-style HTML',
   formats: ['.docx', '.doc', '.md', '.txt'],
-  // 渠道能力声明：网站渠道 mmbiz 图需转存自有 CDN（engine.js 读此标志，替代硬编码 id 判断）。
+  // 渠道能力声明（engine.js、render-service 读这两项，不比对模板 id）：复制进 FoodTalks 后台，
+  // mmbiz 图需转存自有 CDN。
+  copyTarget: 'foodtalks-cms',
   transferMmbiz: true,
 
   processDocx({ paragraphs, imgCache, config = {}, isRepost = false }) {
     const { elems, imgN } = classifyDocx(paragraphs, imgCache, config);
     const docxSummary = extractDocxSummary(elems, config);
-    const normalized = applySeriesContactLayout(markTocEntries(normalizeWhatIsSeriesElems(docxSummary.elems, config)), config);
-    const behaved = markInterviewSpeakerPrefixes(applyFoodTalksBehavior(normalized, config, { isRepost }));
-    // 先做标题升级，render 与 headingN 都基于升级后的 elems —— 否则加粗段升级的
-    // h2 不计入侧栏「标题」统计，会显示 0 误导用户（实际已正确输出）。
-    const promoted = promoteImageCaptions(decideSiteHeadings(behaved, headingOptsFromConfig(config)), buildCaptionOpts(config));
-    const finalElems = markSeriesAboutLogoImages(promoted, config);
-    return {
-      lines: render(finalElems, config),
-      imgN,
-      headingN: finalElems.filter(e => e.k === 'h').length,
-      summary: docxSummary.summary,
-    };
+    const { lines, headingN } = layoutSiteElems(docxSummary.elems, config, { behaviorOpts: { isRepost } });
+    return { lines, imgN, headingN, summary: docxSummary.summary };
   },
 
   async processMd(text, opts) {
     const config = (opts && opts.config) || {};
     const { elems, imgN, title } = await classifyMd(text);
-    const normalized = applySeriesContactLayout(markTocEntries(normalizeWhatIsSeriesElems(elems, config)), config);
-    const behaved = markInterviewSpeakerPrefixes(applyFoodTalksBehavior(normalized, config, { isRepost: !!(opts && opts.isRepost), title }));
-    const promoted = promoteImageCaptions(decideSiteHeadings(behaved, headingOptsFromConfig(config)), buildCaptionOpts(config));
-    const finalElems = markSeriesAboutLogoImages(promoted, config);
-    return {
-      lines: render(finalElems, config),
-      imgN,
-      headingN: finalElems.filter(e => e.k === 'h').length,
-      title,
-    };
+    const { lines, headingN } = layoutSiteElems(elems, config, {
+      behaviorOpts: { isRepost: !!(opts && opts.isRepost), title },
+    });
+    return { lines, imgN, headingN, title };
   },
 
   processBlocks(data, opts) {
@@ -1250,26 +1135,22 @@ export default {
     const { elems, imgN, title } = classifyBlocks(data, { asWritten });
     // 转载声明《标题》链接：有阅读原文用阅读原文；自家号转发且没有原文时不链回
     // 提交的公众号转载页。自动发布路径会把已解析的原文 URL 放进 data.source。
-    const normalized = applySeriesContactLayout(markTocEntries(normalizeWhatIsSeriesElems(elems, config)), config);
-    const behaved = markInterviewSpeakerPrefixes(applyFoodTalksBehavior(normalized, config, {
-      isRepost: !!(opts && opts.isRepost),
-      title,
-      // 转载声明《》里的标题：服务端找到改过标题的原文时带回原文真标题，否则用本稿标题。
-      tipTitle: String(data.original_title || '').trim() || title,
-      sourceUrl: pickSiteTipSourceUrl(data, elems),
-      sourceName: data.source_name,
-      provenance: data.provenance,
-      asWritten,
-    }));
-    // URL Blocks 已由服务端完成媒体绑定、正文屏障和字数限制，cap/txt 是最终角色。
-    // 投稿（asWritten）的标题是作者自己标的：不把加粗段猜成标题、不删「01」这类章节号标题。
-    const promoted = asWritten ? behaved : decideSiteHeadings(behaved, headingOptsFromConfig(config));
-    const finalElems = markSeriesAboutLogoImages(promoted, config);
-    return {
-      lines: render(finalElems, config),
-      imgN,
-      headingN: finalElems.filter(e => e.k === 'h').length,
-      title,
-    };
+    const { lines, headingN } = layoutSiteElems(elems, config, {
+      behaviorOpts: {
+        isRepost: !!(opts && opts.isRepost),
+        title,
+        // 转载声明《》里的标题：服务端找到改过标题的原文时带回原文真标题，否则用本稿标题。
+        tipTitle: String(data.original_title || '').trim() || title,
+        sourceUrl: pickSiteTipSourceUrl(data, elems),
+        sourceName: data.source_name,
+        provenance: data.provenance,
+        asWritten,
+      },
+      // 投稿（asWritten）的标题是作者自己标的：不把加粗段猜成标题、不删「01」这类章节号标题。
+      decideHeadings: !asWritten,
+      // URL Blocks 已由服务端完成媒体绑定、正文屏障和字数限制，cap/txt 是最终角色。
+      promoteCaptions: false,
+    });
+    return { lines, imgN, headingN, title };
   },
 };

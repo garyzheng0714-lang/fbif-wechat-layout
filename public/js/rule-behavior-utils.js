@@ -260,6 +260,17 @@ export function behaviorListRaw(behavior, key) {
   return (Array.isArray(v) && v.length) ? v : null;
 }
 
+// ── 扁平 config 键（缺省/非法降级 fallback）──
+export function cfgNum(config, key, fallback) {
+  const n = Number(config && config[key]);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+// 颜色进 style，做 hex 白名单防 XSS。
+export function cfgColor(config, key, fallback) {
+  const v = config && config[key];
+  return (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(String(v).trim())) ? String(v).trim() : fallback;
+}
+
 // ── config 派签名（以完整 config 为参；series / site-contact / foodtalks-site 口径）──
 export function behOf(config) { return (config && config.behavior) || {}; }
 export function behTemplate(config, key, fallback) {
@@ -268,9 +279,30 @@ export function behTemplate(config, key, fallback) {
 export function behParamStr(config, key, fallback) {
   return behaviorParamStr(behOf(config), key, fallback);
 }
+export function isSeriesSiteConfig(config = {}) {
+  return behParamStr(config, 'site_variant', '') === 'ft-series';
+}
 export function behList(config, key, fallback) {
   const v = behaviorListRaw(behOf(config), key);
   return v !== null ? v : fallback;
+}
+// boolean 型 behavior.params.<key>.default 有两种读法，名字写明各认哪些值（同一个字符串 "1" 两种读法结果不同）：
+//   behParamYesNo  true/false，或字符串 true|1|yes / false|0|no（不分大小写、去首尾空白）；别的给 fallback
+//   behParamIsTrue 只有 true 和字符串 'true' 算开
+export function behParamYesNo(config, key, fallback) {
+  const p = behOf(config).params;
+  const raw = p && p[key] && p[key].default;
+  if (typeof raw === 'boolean') return raw;
+  if (typeof raw === 'string') {
+    if (/^(true|1|yes)$/i.test(raw.trim())) return true;
+    if (/^(false|0|no)$/i.test(raw.trim())) return false;
+  }
+  return fallback;
+}
+export function behParamIsTrue(config, key) {
+  const p = behOf(config).params;
+  const spec = p && p[key];
+  return !!spec && (spec.default === true || spec.default === 'true');
 }
 // 单条正则：优先 behavior.params.<key>.default，非法/缺省降级编译 fallback 字符串。
 export function behaviorRegex(config, key, fallbackStr) {

@@ -87,7 +87,7 @@ function makeFetch({ publicDir, fetchRules, origin }) {
 
 // 各渠道只在这张表里不同（四层边界：差异参数化）。
 //   hideMoreArticles  公众号底部的「更多文章」整块关掉（卡片要编辑挑、要画布合成）
-//   consumeSummary    粘贴链接时先把开头导语摘成摘要、从正文拿掉（site.html onBlocks）
+//   consumeSummary    粘贴链接时先把开头导语摘成摘要、从正文拿掉
 const CHANNELS = {
   mp: { hideMoreArticles: true, consumeSummary: false },
   ft: { hideMoreArticles: false, consumeSummary: true },

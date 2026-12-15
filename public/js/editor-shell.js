@@ -7,7 +7,7 @@ import { BASE } from './site-base.js';
 
 export const DEFAULT_ACCOUNT_STORAGE_KEY = 'active_rule_pack';
 
-export function readStoredRulePackID(storage, key = DEFAULT_ACCOUNT_STORAGE_KEY) {
+function readStoredRulePackID(storage, key = DEFAULT_ACCOUNT_STORAGE_KEY) {
   try {
     return (storage && storage.getItem(key)) || '';
   } catch {

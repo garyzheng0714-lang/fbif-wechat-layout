@@ -82,6 +82,19 @@ test('排版规则没由服务端确认（读取中、只有本地缓存）时�
   }
 });
 
+test('排版规则没由服务端确认时导入停下，提示规则未加载成功并记进排版日志', async () => {
+  for (const ruleState of ['loading', 'cache-only']) {
+    const editor = openEditor(fakeTemplate());
+    editor.window._activeRuleState = ruleState;
+    assert.equal(await editor.api.handleBlocks({ title: 'A', lines: ['<section class="wx-p">正文A</section>'] }), false, ruleState);
+    assert.match(editor.state().error, /排版规则尚未加载成功/, ruleState);
+    assert.ok(
+      editor.api.getConvLog().some(entry => entry.level === 'error' && entry.msg === '规则尚未由服务端确认，已停止生成最终排版'),
+      ruleState,
+    );
+  }
+});
+
 
 test('网站渠道跳过公众号导向的图片归一化（内联 logo 不被强制居中）', async () => {
   // 红线#19/#20：normalizeWechatRichHtml 给所有 <img> 强制 display:block + margin:0 auto，
@@ -89,16 +102,17 @@ test('网站渠道跳过公众号导向的图片归一化（内联 logo 不被�
   // inline-style（正文图自带居中、logo 故意左对齐），须经渠道感知的 normalizeRich 跳过。
   const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
   assert.match(engine, /function normalizeRich\(html\)/, '必须有渠道感知的 normalizeRich 包装器');
-  assert.match(engine, /function isWebsiteTemplate\(\)/, '必须有网站模板能力判断');
+  assert.match(engine, /function copiesToFoodTalksCms\(\)/, '必须有按模板复制目标的判断');
   assert.match(
     engine,
-    /if \(isWebsiteTemplate\(\)\) return html/,
-    'normalizeRich 必须对 foodtalks-site 渠道跳过归一化'
+    /if \(copiesToFoodTalksCms\(\)\) return html/,
+    'normalizeRich 必须对复制进 FoodTalks 后台的模板跳过归一化'
   );
   // 预览/页脚更新/复制三条内容路径都须走 normalizeRich，而非裸 normalizeWechatRichHtml。
   assert.match(engine, /_articleHtml = normalizeRich\(articleContent\)/);
   assert.match(engine, /_footerHtml = bodyOnly \? '' : normalizeRich\(footerContent\)/);
-  assert.match(engine, /html = normalizeRich\(html\)/, '复制路径必须走 normalizeRich');
+  assert.match(extractFunction(engine, 'inlineCopyHtml'), /return normalizeRich\(processForCopy\(/);
+  assert.match(engine, /html = withPasteTail\(inlineCopyHtml\(html, themeCSS, config\)\)/, '复制路径必须走 normalizeRich');
 });
 
 test('点复制不等后台图片上传、也不等更多文章封面合成：先把当前能粘贴的版本写进剪贴板', async () => {
@@ -205,7 +219,7 @@ test('正文复制产物为空（只剩页脚）时不写剪贴板', async () =>
 
 
 test('网站复制 HTML 成功后按钮报已复制 HTML，写失败报复制失败', async () => {
-  const editor = openEditor(fakeTemplate({ id: 'foodtalks-site', transferMmbiz: true }));
+  const editor = openEditor(fakeTemplate({ id: 'foodtalks-site', copyTarget: 'foodtalks-cms', transferMmbiz: true }));
   await showArticle(editor, 'A', []);
   assert.equal(await editor.api.copyHTMLSource(), true);
   assert.match(clipboard.writes.at(-1).text, /正文A/);
@@ -247,14 +261,15 @@ test('more articles prepared footer copy is projected through copy-safe cards be
 
 test('background image preparation re-projects MP footer copy through copy-safe more-article cards before writeback', async () => {
   const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
-  assert.match(engine, /function isWebsiteTemplate\(\)/);
+  assert.match(engine, /function copiesToFoodTalksCms\(\)/);
   assert.match(engine, /function copySafeFooterAfterImagePreparation\(footerCopy\)/);
-  const websiteHelper = extractFunction(engine, 'isWebsiteTemplate');
-  assert.match(websiteHelper, /_activeTemplate\.transferMmbiz/);
-  assert.match(websiteHelper, /_activeTemplate\.id === 'foodtalks-site'/);
+  // 渠道只认模板声明的复制目标，不比对模板 id。
+  const websiteHelper = extractFunction(engine, 'copiesToFoodTalksCms');
+  assert.match(websiteHelper, /_activeTemplate\.copyTarget === 'foodtalks-cms'/);
+  assert.doesNotMatch(engine, /\.id === 'foodtalks-site'/);
   assert.doesNotMatch(websiteHelper, /_activeTemplate\.channel === 'site'/);
   const helper = extractFunction(engine, 'copySafeFooterAfterImagePreparation');
-  assert.match(helper, /if \(isWebsiteTemplate\(\)\) return footerCopy/);
+  assert.match(helper, /if \(copiesToFoodTalksCms\(\)\) return footerCopy/);
   assert.match(helper, /const cards = loadMoreArticlesCards\(\)/);
   assert.match(helper, /cards\.map\(copySafeMoreArticleCard\)/);
   assert.match(helper, /mergeMoreArticlesIntoFooter\(footerCopy, copySafeCards\)/);
@@ -566,7 +581,7 @@ test('更多文章连着改两次卡片：只有最后一次回写预览、复�
 
 
 test('网站渠道还有微信图床图没转存时挡住复制：转存中报图片准备中，转存失败报图片需重试', async () => {
-  const editor = openEditor(fakeTemplate({ id: 'foodtalks-site', transferMmbiz: true }));
+  const editor = openEditor(fakeTemplate({ id: 'foodtalks-site', copyTarget: 'foodtalks-cms', transferMmbiz: true }));
   const transfer = deferred();
   network.route(isTransfer, () => transfer.promise.then(() => new Response(JSON.stringify({ results: {} }))));
   await showArticle(editor, 'A', [`<section><img src="${MMBIZ}"></section>`]);
@@ -588,7 +603,7 @@ test('复制末尾的零高度光标段只给公众号，网站不加', async ()
   assert.equal(await wechat.api.copyContent(), true);
   assert.ok(clipboard.writes.at(-1).html.endsWith(PASTE_TAIL));
 
-  const site = openEditor(fakeTemplate({ id: 'foodtalks-site', transferMmbiz: true }));
+  const site = openEditor(fakeTemplate({ id: 'foodtalks-site', copyTarget: 'foodtalks-cms', transferMmbiz: true }));
   await showArticle(site, 'B', []);
   assert.equal(await site.api.copyContent(), true);
   assert.match(clipboard.writes.at(-1).html, /正文B/);

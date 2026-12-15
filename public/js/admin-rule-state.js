@@ -1,7 +1,5 @@
 // 规则后台账号/基线选择的纯状态助手。服务端响应中的 rule_family 是绑定兼容性的真值。
 
-import { rulePreviewSavedMessage } from './rule-preview-sync.js';
-
 function clientRuleID(name) {
   const id = String(name || '').trim().toLowerCase()
     .replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
@@ -39,36 +37,6 @@ export function uniqueClientRuleName(name, doc) {
   let suffix = 2;
   while (used.has(copy + ' ' + suffix)) suffix++;
   return copy + ' ' + suffix;
-}
-
-export async function applyPersistedRuleConfig(applyConfig, config, preset, meta = {}) {
-  try {
-    const applied = await Promise.resolve(applyConfig(config, preset, meta));
-    const previewSync = applied && applied.previewSync;
-    if (!previewSync) return '';
-    const message = rulePreviewSavedMessage(previewSync);
-    return message === '已保存' ? '' : message;
-  } catch {
-    return '规则已保存，但当前预览刷新失败；请重试刷新或重新导入文章';
-  }
-}
-
-export function createAdminOperationGate(getAccountID, getOverlay) {
-  let generation = 0;
-  const current = operation => !!operation && operation.generation === generation &&
-    operation.accountID === getAccountID() && operation.overlay === getOverlay();
-  return {
-    invalidate() { generation++; },
-    capture() { return { generation: ++generation, accountID: getAccountID(), overlay: getOverlay() }; },
-    current,
-    commit(operation, value, persistedMessage = '') {
-      if (current(operation)) return value;
-      const err = new Error(persistedMessage || '操作已取消：规则后台已关闭或当前账号已变化');
-      err.adminOperationStale = true;
-      err.adminOperationPersisted = !!persistedMessage;
-      throw err;
-    },
-  };
 }
 
 export function migrationBaselinePresets(presets, ruleFamily) {

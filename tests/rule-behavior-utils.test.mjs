@@ -12,6 +12,7 @@ const {
   compileBehaviorRegex, validateBehaviorRegexDocument, validateBehaviorRegexSource,
   MAX_BEHAVIOR_REGEX_INPUT,
   runsToText, elemText, stripSectionPrefix, hasSectionPrefix,
+  cfgNum, cfgColor, behParamYesNo, behParamIsTrue,
 } = await import('../public/js/rule-behavior-utils.js');
 
 test('compileBehaviorRegex: (?i) 内联 flag 转构造函数 flag（服务端 RE2 口径）', () => {
@@ -123,4 +124,29 @@ test('stripSectionPrefix/hasSectionPrefix: 中文序号与阿拉伯序号 + 顿�
   assert.ok(hasSectionPrefix('一、x'));
   assert.ok(!hasSectionPrefix('x'));
   assert.ok(!hasSectionPrefix(''));
+});
+
+test('cfgNum/cfgColor：正数、六位 hex 才用，其余回落默认', () => {
+  assert.equal(cfgNum({ size: '16' }, 'size', 15), 16);
+  assert.equal(cfgNum({ size: 0 }, 'size', 15), 15);
+  assert.equal(cfgNum({ size: 'abc' }, 'size', 15), 15);
+  assert.equal(cfgNum(null, 'size', 15), 15);
+  assert.equal(cfgColor({ c: ' #A1b2C3 ' }, 'c', '#000000'), '#A1b2C3');
+  assert.equal(cfgColor({ c: '#abc' }, 'c', '#000000'), '#000000');
+  assert.equal(cfgColor({ c: 'red;x:1' }, 'c', '#000000'), '#000000');
+});
+
+test('behParamYesNo 认 yes/no 各种写法，没写或写错回落默认；behParamIsTrue 只认 true', () => {
+  const cfg = (v) => ({ behavior: { params: { flag: { default: v } } } });
+  assert.equal(behParamYesNo(cfg(true), 'flag', false), true);
+  assert.equal(behParamYesNo(cfg(' YES '), 'flag', false), true);
+  assert.equal(behParamYesNo(cfg('1'), 'flag', false), true);
+  assert.equal(behParamYesNo(cfg('no'), 'flag', true), false);
+  assert.equal(behParamYesNo(cfg('maybe'), 'flag', true), true);
+  assert.equal(behParamYesNo({}, 'flag', true), true);
+  assert.equal(behParamIsTrue(cfg(true), 'flag'), true);
+  assert.equal(behParamIsTrue(cfg('true'), 'flag'), true);
+  assert.equal(behParamIsTrue(cfg('yes'), 'flag'), false);
+  assert.equal(behParamIsTrue(cfg('TRUE'), 'flag'), false);
+  assert.equal(behParamIsTrue({ behavior: { params: null } }, 'flag'), false);
 });

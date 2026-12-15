@@ -10,7 +10,7 @@
 //     more-articles.js 复制链路委托填充（红线 #9/#14，不在此重复造卡）。
 
 import { resolveAssetRefs } from '../asset-library.js';
-import { richTextToInline, richFontSize, browserParseDoc } from '../blocks/rich-text-render.js';
+import { richTextToInline, richFontSize, browserParseDoc, escapeHtml, intOr, alignOr } from '../blocks/rich-text-render.js';
 import { wechatText, wechatRichChannel } from './shared/wechat-text.js';
 
 // footer.html 标题/正文统一字体栈（mp-quote 优先 + 微信端字体回退）。&quot; 是 footer 原始转义形态，保留。
@@ -19,30 +19,12 @@ const FONT_FAMILY = 'mp-quote, &quot;PingFang SC&quot;, system-ui, -apple-system
 // more-articles.js 合成卡片时把它落到卡片 section，避免外层/内层双缩进。
 const CARDS_WRAPPER_OPEN = '<section style="text-align: center;" data-card-inset="8">';
 
-
-function esc(s) {
-  return String(s == null ? '' : s)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
 // hex 颜色 → rgb(r, g, b)（footer.html 口径）。非 hex（已是 rgb()/具名色）原样返回。
 function colorToRgb(v) {
   const m = /^#?([0-9a-fA-F]{6})$/.exec(String(v == null ? '' : v).trim());
   if (!m) return String(v == null ? '' : v);
   const n = parseInt(m[1], 16);
   return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`;
-}
-
-function intOr(v, fallback) {
-  const n = Number(v);
-  return Number.isFinite(n) && n > 0 ? Math.round(n) : fallback;
-}
-
-function alignOr(v, fallback = 'left') {
-  return ['left', 'center', 'right'].includes(v) ? v : fallback;
 }
 
 // 栏目标题 span 样式（声明标题 / 更多文章共用，color/size 可配）。
@@ -108,7 +90,7 @@ export function mpBlockRenderers(assetLibrary, scope = 'global', opts = {}) {
       if (!lines.length) return '';
       const align = alignOr(f.align);
       const style = textBlockSpanStyle(f);
-      return lines.map(line => `<p style="margin:0 8px;padding:0;text-align:${align};">${wechatText(esc(line), style)}</p>`).join('\n');
+      return lines.map(line => `<p style="margin:0 8px;padding:0;text-align:${align};">${wechatText(escapeHtml(line), style)}</p>`).join('\n');
     },
 
     // 自定义内容（原样 HTML）只开给 FoodTalks 网站（block_type_catalog.go 的 Channels），公众号不出：原样的字不套
@@ -121,7 +103,7 @@ export function mpBlockRenderers(assetLibrary, scope = 'global', opts = {}) {
       const title = String(f.title == null ? '' : f.title).trim();
       const parts = ['<section data-role="paragraph">'];
       if (title) {
-        parts.push(`<section style="margin:20px 8px 20px;padding:0;${centerCss(f.center)}">${wechatText(esc(title), titleSpanStyle(f.title_color || '#544545', intOr(f.title_size, 17)).replace('font-weight:normal;', 'font-weight:bold;'))}</section>`);
+        parts.push(`<section style="margin:20px 8px 20px;padding:0;${centerCss(f.center)}">${wechatText(escapeHtml(title), titleSpanStyle(f.title_color || '#544545', intOr(f.title_size, 17)).replace('font-weight:normal;', 'font-weight:bold;'))}</section>`);
       }
       parts.push(CARDS_WRAPPER_OPEN + '</section>');
       parts.push('</section>');

@@ -3,12 +3,8 @@
 
 // 规则读取/正则/文本助手共享实现收敛到 rule-behavior-utils.js（架构体检 S6，勿再本地复制）。
 import {
-  behParamStr, behaviorRegex, elemText, stripSectionPrefix, hasSectionPrefix,
+  behaviorRegex, elemText, stripSectionPrefix, hasSectionPrefix, isSeriesSiteConfig,
 } from './rule-behavior-utils.js';
-
-function isSeriesSiteConfig(config = {}) {
-  return behParamStr(config, 'site_variant', '') === 'ft-series';
-}
 
 function allVisibleRunsBold(runs) {
   const visible = (runs || []).filter(r => r && (r.type === 'txt' || r.type === 'link') && String(r.text || '').trim());

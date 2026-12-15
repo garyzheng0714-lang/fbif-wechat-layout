@@ -90,11 +90,16 @@ test('foodtalks-site renderHeading outputs text-align: justify and conditional m
   assert.match(templateSource, /mctocEnabled\s*\?\s*` id="\$\{genMctocId\(\)\}"`/);
 });
 
-test('foodtalks-site has normalizeChinesePunctuation with CJK-adjacent rule', () => {
-  assert.match(templateSource, /normalizeChinesePunctuation/);
-  assert.match(templateSource, /isCjk/);
-  assert.match(templateSource, /isDigit/);
-  assert.match(templateSource, /isAsciiLetter/);
+test('foodtalks-site has normalizeChinesePunctuation with CJK-adjacent rule', async () => {
+  // 网站的逐字口径放在 punctuation.js，模板从那里取。
+  assert.match(templateSource, /\{ normalizeChinesePunctuation, pairedParens \} = await import\('\.\.\/punctuation\.js'/);
+  const { normalizeChinesePunctuation } = await import('../public/js/punctuation.js');
+  assert.equal(normalizeChinesePunctuation('中文,English'), '中文，English');
+  assert.equal(normalizeChinesePunctuation('Hello, world'), 'Hello, world');
+  assert.equal(normalizeChinesePunctuation('1. 金骏眉'), '1. 金骏眉');
+  assert.equal(normalizeChinesePunctuation('达到100.下一步'), '达到100。下一步');
+  assert.equal(normalizeChinesePunctuation('“必胜”(Kitto Katsu)谐音'), '“必胜”（Kitto Katsu）谐音');
+  assert.equal(normalizeChinesePunctuation('tea’stone'), "tea'stone");
 });
 
 test('foodtalks-site only applies CJK punctuation conversion to txt runs (not href / alt)', () => {

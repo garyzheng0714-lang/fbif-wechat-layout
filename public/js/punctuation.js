@@ -244,16 +244,18 @@ function convertBasicPunct(text, protectedIndexes = new Set()) {
 }
 
 // Rule 2d (2026-10-23: #289 shipped `Salt Co。和`). `before` is the text up to
-// the `.`. Exported so the FoodTalks renderer applies the same list.
+// the `.`. normalizeChinesePunctuation (FoodTalks renderer) applies the same list.
 const ABBREVIATION_TAIL_RE = /(?:^|[^A-Za-z0-9.])(?:(?:Co|Corp|Inc|Ltd|Ltda|Bros|Mfg|Intl|Pty|Mr|Mrs|Ms|Dr|Prof|Jr|Sr|St|Mt|vs|etc|approx)|(?:[A-Za-z]\.)+[A-Za-z])$/i;
 
-export function endsWithEnglishAbbreviation(before) {
+function endsWithEnglishAbbreviation(before) {
   return ABBREVIATION_TAIL_RE.test(before);
 }
 
-// Rule 2c: index of the `.` in each line-start ordinal. `(?!\d)` leaves
+// Rule 2c: a line-start ordinal is 1–3 digits after optional spaces.
+// LEADING_ORDINAL_RE finds the index of the `.` after each one; `(?!\d)` leaves
 // decimals like `1.5亿` to the both-sides-ASCII rule.
-const LEADING_ORDINAL_RE = /(^|\n)[ \t　 ]*\d{1,3}(?=\.(?!\d))/g;
+const LEADING_ORDINAL = String.raw`(?:^|\n)[ \t\u3000\u00a0]*\d{1,3}`;
+const LEADING_ORDINAL_RE = new RegExp(LEADING_ORDINAL + String.raw`(?=\.(?!\d))`, 'g');
 
 function leadingOrdinalPeriodIndexes(text) {
   const indexes = new Set();
@@ -427,4 +429,79 @@ function neighborArr(chars, i, dir) {
 // construct; CJK + ASCII apostrophe pairs via plain alternation instead.
 function isWordChar(ch) {
   return /[A-Za-z0-9_]/.test(ch);
+}
+
+// ---- 逐字口径（FoodTalks 网站渲染器）----
+// 与上面的整段口径（convertText/convertRuns）分开：不看整段中英文比例，一个半角标点挨着中文
+// （左右跳过空白后）才换全角；括号成对换（pairedParens）。行首序号（规则 2c）、英文缩写（规则 2d）、
+// 词中撇号（规则 3）与整段口径用同一份定义。
+const LEADING_ORDINAL_TAIL_RE = new RegExp(LEADING_ORDINAL + '$');
+
+function isAsciiLetter(ch) { return !!ch && /[a-zA-Z]/.test(ch); }
+function isDigit(ch) { return !!ch && /[0-9]/.test(ch); }
+
+// 第 i 个字左右（跳过任何空白 \s，比 NEIGHBOR_SKIP 宽）挨着的字。chars 是逐个 UTF-16 码元。
+function neighborChar(chars, i, step) {
+  let j = i + step;
+  while (j >= 0 && j < chars.length && /\s/.test(chars[j])) j += step;
+  return j >= 0 && j < chars.length ? chars[j] : '';
+}
+function touchesChineseAt(chars, i) {
+  return isCJK(neighborChar(chars, i, -1)) || isCJK(neighborChar(chars, i, +1));
+}
+
+// 成对的半角括号一起转或都不转：左右哪一半挨着中文，两半都换全角；都不挨就都留半角。
+// 以前一个字一个字判断，「“必胜”(Kitto Katsu)谐音」只把右半边换了，成了「(Kitto Katsu）谐音」
+// （2026-12-03 投稿复刻 news/7401）。按整段（跨加粗、链接片段）配对，返回 位置 → 该写的括号；没配上的不在里面。
+export function pairedParens(text) {
+  const chars = String(text || '').split('');
+  const out = new Map();
+  const open = [];
+  chars.forEach((ch, i) => {
+    if (ch === '(') open.push(i);
+    else if (ch === ')' && open.length) {
+      const o = open.pop();
+      const full = touchesChineseAt(chars, o) || touchesChineseAt(chars, i);
+      out.set(o, full ? '（' : '(');
+      out.set(i, full ? '）' : ')');
+    }
+  });
+  return out;
+}
+
+// leading 是同段此前各片的文本（序号可能单独成片，如加粗）。
+// parens/offset：整段的括号配对（pairedParens）和这一片在整段里从第几个字开始；不给就只在这一片里配对。
+export function normalizeChinesePunctuation(text, leading = '', parens = null, offset = 0) {
+  const chars = String(text || '').split('');
+  const pairs = parens || pairedParens(text);
+  return chars.map((ch, i) => {
+    const prev = neighborChar(chars, i, -1);
+    const next = neighborChar(chars, i, +1);
+    // 词中撇号（`tea’stone`、`Peet’s`）统一成英文 `'`：中文字体里 U+2019 是全角，
+    // 读起来像中文引号（2026-10-15 用户反馈；规则 3）。
+    if ((ch === '’' || ch === '‘') && isWordChar(prev) && isWordChar(next)) {
+      return "'";
+    }
+    if ((ch === '(' || ch === ')') && pairs.has(offset + i)) return pairs.get(offset + i);
+    if (!touchesChineseAt(chars, i)) return ch;
+    if (ch === ',') return '，';
+    if (ch === ':') return '：';
+    if (ch === ';') return '；';
+    if (ch === '?') return '？';
+    if (ch === '!') return '！';
+    if (ch === '(') return '（';
+    if (ch === ')') return '）';
+    if (ch === '.') {
+      if ((isDigit(prev) && isDigit(next)) || (isAsciiLetter(prev) && isAsciiLetter(next))) {
+        return ch;
+      }
+      const before = leading + chars.slice(0, i).join('');
+      if (!isDigit(chars[i + 1]) && LEADING_ORDINAL_TAIL_RE.test(before)) {
+        return ch;
+      }
+      if (endsWithEnglishAbbreviation(before)) return ch;
+      return '。';
+    }
+    return ch;
+  }).join('');
 }

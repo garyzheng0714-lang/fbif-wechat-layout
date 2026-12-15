@@ -54,7 +54,7 @@ export function footerPanelSignature(footerLib = {}, fallbackPresets = FOOTER_PR
   });
 }
 
-// WHY: An empty object means site.html has not finished hydrating server rules.
+// WHY: An empty object means the editor has not finished hydrating server rules.
 // Treating that window as a real footer library would recalculate fallback
 // signatures and delete legacy keys, burning the one-time migration chance for
 // customized footer segment switches/order.
@@ -222,7 +222,7 @@ export function readFooterPanelState({
   const footerLibReady = isFooterLibReady(footerLib);
   const defaults = defaultParts(footerLib, fallbackPresets, fallbackOrder);
   if (!footerLibReady) {
-    // WHY: Real-browser timing verification on 2026-07-02 found that site.html
+    // WHY: Real-browser timing verification on 2026-07-02 found that the editor
     // can call this during the empty-library loading window. Deleting legacy
     // user data against a fallback signature here would burn the one-time
     // migration before readiness is confirmed.

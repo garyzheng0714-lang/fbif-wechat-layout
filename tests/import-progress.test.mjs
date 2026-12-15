@@ -157,7 +157,8 @@ test('tracked Feishu copy uses a precomputed clipboard artifact instead of proce
   const source = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
   assert.match(source, /const preparedArtifact = \([\s\S]{0,260}_preparedClipboardArtifact\.sourceHash === artifactHash/);
   assert.match(source, /let html = preparedArtifact\?\.html \|\| sourceArtifact/);
-  assert.match(source, /if \(!preparedArtifact\) \{[\s\S]*?processForCopy/);
+  assert.match(source, /if \(!preparedArtifact\) \{[\s\S]*?inlineCopyHtml\(/);
+  assert.match(source, /function inlineCopyHtml\([^)]*\) \{\s*return normalizeRich\(processForCopy\(/);
 });
 
 test('optional CDN enhancement failure does not reject safe bitmap copy fallback before final validation', async () => {

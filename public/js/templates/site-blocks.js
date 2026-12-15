@@ -9,29 +9,13 @@
 // 供网站后续按语义化布局使用；图字段经选图器写 {{asset#id}}，由 resolveAssetRefs 解析。
 
 import { resolveAssetRefs } from '../asset-library.js';
-import { richTextToInline } from '../blocks/rich-text-render.js';
+import { richTextToInline, richFontSize, browserParseDoc, escapeHtml, intOr, alignOr } from '../blocks/rich-text-render.js';
 import { filterSafeFooterHTMLLines } from '../footer-html-policy.js';
 
 function asLines(v) {
   if (Array.isArray(v)) return v;
   if (v == null || v === '') return [];
   return [String(v)];
-}
-
-function esc(s) {
-  return String(s == null ? '' : s)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-function intOr(v, fallback) {
-  const n = Number(v);
-  return Number.isFinite(n) && n > 0 ? Math.round(n) : fallback;
-}
-function alignOr(v, fallback = 'left') {
-  return ['left', 'center', 'right'].includes(v) ? v : fallback;
 }
 
 // 网站口径满宽图段。
@@ -44,29 +28,19 @@ function siteImage(url, extra = '') {
 export function siteBlockRenderers(assetLibrary, scope = 'ft-default', opts = {}) {
   const resolve = (lines) => resolveAssetRefs(lines, assetLibrary, scope).join('\n');
   // P2 富文本：parseDoc 注入；siteCh 网站口径（hex 直出、无 mp-quote 字体栈）。
-  const parseDoc = opts.parseDoc || ((html) => {
-    if (typeof DOMParser === 'undefined') return null;
-    const d = new DOMParser().parseFromString(html, 'text/html');
-    return d.body || d; // 内容容器（childNodes 语义对齐测试侧 linkedom document）
-  });
-  const fsOk = (v) => {
-    const m = /^(\d+(?:\.\d+)?)(px|em|rem|%|pt)$/.exec(String(v || ''));
-    if (!m) return false;
-    if (m[2] === 'px') { const n = Number(m[1]); return n >= 6 && n <= 100; } // px 范围防滥用（codex P2 review #3）
-    return true;
-  };
+  const parseDoc = opts.parseDoc || browserParseDoc;
   const siteSpan = (s) => {
-    const parts = [`color: ${esc(s.color || '#544545')}`];
-    if (fsOk(s['font-size'])) parts.push(`font-size: ${s['font-size']}`);
+    const parts = [`color: ${escapeHtml(s.color || '#544545')}`];
+    if (richFontSize(s['font-size'])) parts.push(`font-size: ${s['font-size']}`);
     if (s['font-style'] === 'italic') parts.push('font-style: italic');
     if (s['font-weight'] === 'bold') parts.push('font-weight: bold');
     if (s['text-decoration'] === 'underline') parts.push('text-decoration: underline');
-    if (s['background-color']) parts.push(`background-color: ${esc(s['background-color'])}`);
+    if (s['background-color']) parts.push(`background-color: ${escapeHtml(s['background-color'])}`);
     return parts.join('; ');
   };
   const siteCh = {
     span: (s, inner) => `<span style="${siteSpan(s)};">${inner}</span>`,
-    link: (href, s, inner) => `<a href="${esc(href)}" style="${siteSpan(s)};">${inner}</a>`,
+    link: (href, s, inner) => `<a href="${escapeHtml(href)}" style="${siteSpan(s)};">${inner}</a>`,
     pWrap: (align, inner) => `<p style="text-align: ${align};">${inner}</p>`,
   };
   return {
@@ -92,13 +66,13 @@ export function siteBlockRenderers(assetLibrary, scope = 'ft-default', opts = {}
       const style = [
         `text-align: ${alignOr(f.align)}`,
         `font-size: ${intOr(f.font_size, 15)}px`,
-        `color: ${esc(f.text_color || '#544545')}`,
+        `color: ${escapeHtml(f.text_color || '#544545')}`,
         f.italic ? 'font-style: italic' : '',
         f.bold ? 'font-weight: bold' : '',
         f.underline ? 'text-decoration: underline' : '',
-        bg ? `background-color: ${esc(bg)}` : '',
+        bg ? `background-color: ${escapeHtml(bg)}` : '',
       ].filter(Boolean).join('; ');
-      return lines.map(line => `<p style="${style};">${esc(line)}</p>`).join('\n');
+      return lines.map(line => `<p style="${style};">${escapeHtml(line)}</p>`).join('\n');
     },
 
     // 自定义内容：原样输出（网站默认页脚段即此型，字节一致）。
@@ -109,7 +83,7 @@ export function siteBlockRenderers(assetLibrary, scope = 'ft-default', opts = {}
       const title = String(f.title == null ? '' : f.title).trim();
       if (!title) return '';
       const ta = f.center === false ? 'left' : 'center';
-      return `<p style="text-align: ${ta}; font-size: ${intOr(f.title_size, 17)}px; color: ${esc(f.title_color || '#544545')}; font-weight: bold;">${esc(title)}</p>`;
+      return `<p style="text-align: ${ta}; font-size: ${intOr(f.title_size, 17)}px; color: ${escapeHtml(f.title_color || '#544545')}; font-weight: bold;">${escapeHtml(title)}</p>`;
     },
 
     // 单图：满宽图（宽度/居中可配）。

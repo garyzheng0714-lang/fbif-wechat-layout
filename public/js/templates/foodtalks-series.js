@@ -4,13 +4,16 @@
 //
 // 与 FBIF（fbif.js / wx-theme.css）和 FoodTalks 网站（foodtalks-site.js）物理隔离（红线 #19）：
 // 本模板不 import 那两侧，也不复用 wx-* class；全部内联样式，颜色/字号读 config（缺省降级
-// foodtalks-series-defaults.js 常量）。共享层仅 import docx-article-model.js（中性结构分类）。
+// foodtalks-series-defaults.js 常量）。共享的只有中性层（结构分类、区块、规则读取、templates/shared/*）。
 //
 // 排版规范：飞书《策划文公众号排版标准》。核心差异——一级标题用「序号图 + 居中文字」呈现。
 
 const assetQuery = new URL(import.meta.url).search;
 const engineModule = await import('../engine.js' + assetQuery);
-const { esc, escAttr, parseMdRuns, parseMdFrontmatter, markdownFileBlocks, markdownFileTitle, markdownPlainText, convertRuns, looksLikeGifSource } = engineModule;
+const {
+  esc, escAttr, parseMdRuns, parseMdFrontmatter, markdownFileBlocks, markdownFileTitle, markdownPlainText, markdownImageLine,
+  convertRuns, looksLikeGifSource,
+} = engineModule;
 const behaviorModule = await import('../rule-behavior-foodtalks-series.js' + assetQuery);
 const {
   classifySeries, extractSeriesAuthorName, sectionImageUrl, isSiteArticleLayout, adaptSiteArticle,
@@ -32,7 +35,8 @@ const { wechatText, wechatLink, wechatCellText, wechatRichChannel } = wechatText
 const blockRenderModule = await import('../blocks/block-render.js' + assetQuery);
 const { renderBottomBlocksHtml } = blockRenderModule;
 const richTextModule = await import('../blocks/rich-text-render.js' + assetQuery);
-const { richTextToInline, richFontSize, browserParseDoc } = richTextModule;
+const { richTextToInline, richFontSize, browserParseDoc, alignOr } = richTextModule;
+const { cfgNum, cfgColor, runsToText } = await import('../rule-behavior-utils.js' + assetQuery);
 const assetLibModule = await import('../asset-library.js' + assetQuery);
 const { resolveAssetRefs } = assetLibModule;
 const engineConfigModule = await import('../engine-config.js' + assetQuery);
@@ -54,15 +58,6 @@ function withRuleConfig(config) {
   return merged;
 }
 
-// ── config 读取（优先扁平 config 键，缺省降级系列常量）──
-function cfgNum(config, key, fallback) {
-  const n = Number(config && config[key]);
-  return Number.isFinite(n) && n > 0 ? n : fallback;
-}
-function cfgColor(config, key, fallback) {
-  const v = config && config[key];
-  return (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(String(v).trim())) ? String(v).trim() : fallback;
-}
 // 绝对 http(s) 链接判定（热路径：表格/正文/图片每次渲染都用，提到模块级避免逐元素重编译）。
 const HTTP_RE = /^https?:\/\//i;
 
@@ -131,10 +126,6 @@ const MORE_CARDS_WRAPPER_OPEN = '<section style="text-align: center;" data-card-
 
 function centerCss(center) {
   return center === false ? '' : 'text-align:center;';
-}
-
-function alignOr(v, fallback = 'left') {
-  return ['left', 'center', 'right'].includes(v) ? v : fallback;
 }
 
 function moreArticlesTitle(f, sp) {
@@ -247,10 +238,6 @@ function renderRuns(runs, { size, color, sp }) {
     }
     return '';
   }).join('');
-}
-
-function runsToPlain(runs) {
-  return (runs || []).filter(r => r.type === 'txt' || r.type === 'link').map(r => r.text || '').join('');
 }
 
 // ── 表格（统一表格样式，内联；表头底色读 table_header_bg，系列默认 #02396b）──
@@ -394,7 +381,7 @@ function render(rawElems, config = {}, { swipeByCaption = false } = {}) {
         break;
       case 'cap':
         lines.push(section(
-          span(e.text || runsToPlain(e.runs), { size: sp.capSize, color: sp.muted, sp }),
+          span(e.text || runsToText(e.runs), { size: sp.capSize, color: sp.muted, sp }),
           { align: 'center', gap, sp }));
         break;
       case 'rec-title':
@@ -404,7 +391,7 @@ function render(rawElems, config = {}, { swipeByCaption = false } = {}) {
         break;
       case 'rec-item': {
         // 空心圆项目符号 + 灰色、无超链接（stripLinks 已在分类层处理）
-        const inner = '○ ' + runsToPlain(e.runs);
+        const inner = '○ ' + runsToText(e.runs);
         lines.push(section(
           span(inner, { size: sp.bodySize, color: sp.muted, sp }),
           { align: 'left', gap, sp }));
@@ -424,7 +411,7 @@ function render(rawElems, config = {}, { swipeByCaption = false } = {}) {
       case 'footer-note':
         // 文末署名 / 图源说明：12px #7f7f7f 斜体小字（成品实测口径）。
         lines.push(section(
-          span(e.text || runsToPlain(e.runs), { size: sp.noteSize, color: sp.noteColor, italic: true, sp }),
+          span(e.text || runsToText(e.runs), { size: sp.noteSize, color: sp.noteColor, italic: true, sp }),
           { align: 'left', gap, sp }));
         break;
       case 'tip-title':
@@ -447,7 +434,7 @@ function render(rawElems, config = {}, { swipeByCaption = false } = {}) {
       case 'tip-item':
         // 文末「* …」原创/转载声明条目：15px #888888 斜体左对齐。
         lines.push(section(
-          span(e.text || runsToPlain(e.runs), { size: sp.bodySize, color: sp.muted, italic: true, sp }),
+          span(e.text || runsToText(e.runs), { size: sp.bodySize, color: sp.muted, italic: true, sp }),
           { align: 'left', gap, sp }));
         break;
       case 'footer-img':
@@ -496,6 +483,7 @@ export default {
   name: 'FoodTalks「什么是」系列排版',
   description: '按 FoodTalks「什么是」系列规范：序号图标题、深蓝主色、目录、推荐阅读、参考来源、尾部名片',
   formats: ['.docx', '.doc', '.md', '.txt'],
+  copyTarget: 'wechat',
 
   processDocx({ paragraphs, imgCache, config: rawConfig = {} }) {
     const config = withRuleConfig(rawConfig);
@@ -516,8 +504,9 @@ export default {
         const text = markdownPlainText(block.text);
         return text ? [{ k: 'h', text, level: Math.min(Math.max(block.level, 2), 4), runs: [{ type: 'txt', text }] }] : [];
       }
-      const image = block.k === 'p' && block.text.match(/^!\[[^\]]*\]\(([^)\s]+)[^)]*\)$/);
-      if (image) return [{ k: 'img', src: image[1], w: '100%' }];
+      const image = block.k === 'p' && markdownImageLine(block.text);
+      const src = image && (image.src.match(/^\S+/) || [])[0];
+      if (src) return [{ k: 'img', src, w: '100%' }];
       return [{ k: 'txt', runs: parseMdRuns(block.text), text: block.text }];
     });
     const elems = classifySeries(neutral, config);

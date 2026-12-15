@@ -1,5 +1,5 @@
 // 把当前规则（扁平参数 + 行为 + 模块开关）拼成排版引擎的渲染配置（engine.js setActiveConfig）。
-// app.html / site.html 拿页面上的现状调；接口排版（render-service/layout.mjs）拿「新导入、没手改过」的状态调，
+// 编辑器（frontend/src/editor/controller.ts）拿页面上的现状调；接口排版（render-service/layout.mjs）拿「新导入、没手改过」的状态调，
 // 两边因此逐字一样。
 import { pickActivePreset } from './blocks/block-merge.js';
 

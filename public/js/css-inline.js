@@ -47,7 +47,7 @@ function cssPx(value, fallback) {
   return (Number.isFinite(n) ? n : fallback) + 'px';
 }
 
-export function resolveVars(css, config) {
+function resolveVars(css, config) {
   const family = safeFontFamily(config.font_family);
   const fontStack = "mp-quote, '" + family + "', " + FALLBACK_FONTS;
 
@@ -110,7 +110,7 @@ function mergeStyles(styles) {
   return order.map(name => name + ': ' + values.get(name) + ';').join(' ');
 }
 
-export function inlineCSS(html, resolvedCSS, options = {}) {
+function inlineCSS(html, resolvedCSS, options = {}) {
   const rules = parseRules(resolvedCSS);
   const preserveClasses = options.preserveClasses === true;
   return html.replace(/<([A-Za-z][\w:-]*)([^<>]*?)>/g, (tag) => {

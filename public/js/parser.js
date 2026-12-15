@@ -30,7 +30,7 @@ export const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 export const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 export const WP = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
 export const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
-export const MC = 'http://schemas.openxmlformats.org/markup-compatibility/2006';
+const MC = 'http://schemas.openxmlformats.org/markup-compatibility/2006';
 
 // ---- XML Helpers ----
 export function findAll(el, ns, tag) {
@@ -215,7 +215,7 @@ export function parseDocxStyles(stylesDom) {
   return out;
 }
 
-export function resolveDocxStyle(styleSheet, styleId) {
+function resolveDocxStyle(styleSheet, styleId) {
   const sheet = styleSheet || { docDefaults: { spacing: {} }, styles: {} };
   const seen = new Set();
   const chain = [];
@@ -581,7 +581,7 @@ export async function parseDocx(file) {
 // Walk block-level content collecting paragraphs. Descends into tables
 // (flattening cells row-by-row), sdt wrappers, and mc:AlternateContent
 // so table text and SDT-wrapped paragraphs aren't silently dropped.
-export function collectBlockParagraphs(container, ridToFile, ridToUrl, out, styleSheet = null, listMarkerFor = null) {
+function collectBlockParagraphs(container, ridToFile, ridToUrl, out, styleSheet = null, listMarkerFor = null) {
   for (const child of elementChildren(container)) {
     if (child.namespaceURI === W) {
       const tag = child.localName;
@@ -753,7 +753,20 @@ const MD_FILE_RULE_RE = /^([-*_])(?:\s*\1){2,}$/;
 const MD_FILE_BULLET_RE = /^[-*+]\s+(.+)$/;
 const MD_FILE_ORDERED_RE = /^\d{1,3}[.)]\s+\S/;
 const MD_FILE_QUOTE_RE = /^>\s?(.*)$/;
-const MD_FILE_IMAGE_RE = /^!\[[^\]]*\]\([^)]+\)$/;
+// Markdown 图片 `![说明](地址)`：.md 切块和各模板认图都用这一个（地址可以是空的，要不要空地址由调用方定）。
+const MD_IMAGE_SOURCE = String.raw`!\[([^\]]*)\]\(([^)]*)\)`;
+const MD_IMAGE_LINE_RE = new RegExp('^' + MD_IMAGE_SOURCE + '$');
+const MD_INLINE_IMAGE_RE = new RegExp(MD_IMAGE_SOURCE, 'g');
+
+// 整段就是一张图时返回 { alt, src }，否则 null。
+export function markdownImageLine(text) {
+  const m = MD_IMAGE_LINE_RE.exec(String(text || ''));
+  return m ? { alt: m[1], src: m[2] } : null;
+}
+
+export function stripMarkdownImages(text) {
+  return String(text || '').replace(MD_INLINE_IMAGE_RE, '');
+}
 
 export function markdownFileBlocks(text) {
   const blocks = [];
@@ -775,7 +788,7 @@ export function markdownFileBlocks(text) {
       blocks.push(quote);
       continue;
     }
-    if (MD_FILE_RULE_RE.test(line) || MD_FILE_IMAGE_RE.test(line)) {
+    if (MD_FILE_RULE_RE.test(line) || markdownImageLine(line)?.src) {
       flush();
       blocks.push({ k: 'p', text: line });
       continue;

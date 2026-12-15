@@ -115,7 +115,7 @@ FBIF 内容排版与发布工具，用于把 DOCX、Markdown、剪贴板正文�
 - **FoodTalks CMS 存活保护**：网站表格同时输出 HTML 属性、内容层和 inline style，保证 TinyMCE 清洗样式后仍保留边框、对齐、表头和 Word 图片尺寸。
 - **飞书云文档导入走异步作业**：导出、剥图与图片镜像在服务端作业里完成，前端用 long-poll 拿真实阶段进度；正文图一次性批量镜像到 OSS。预览在离屏 staging 备齐并解码后整帧提交，导入期间旧文章保持可见。真实 10MB 级多图文档的生产耗时仍是未排期验收项，触发条件是下一次生产多图导入验收。
 - **排版接口**：`/api/layout/v1/*` 给公司内部系统和同事用，交链接、飞书文档、Word、HTML、Markdown 或文字加一个账号（6 个都行），拿回与网页点「复制」逐字一样的成品 HTML；每家一把 `flk_` 钥匙，名单在 FBIF 中台。只排版、不建发布单。说明书见 [docs/layout-api.md](docs/layout-api.md)，维护见 [docs/layout-api-maintenance.md](docs/layout-api-maintenance.md)。
-- **程序化渲染（旧）**：Bearer 鉴权的 `/api/render` 和 `/api/html-to-blocks` 给 Feed 用，支持 `fbif`、`ft-default`、`ft-series`，字节不动。
+- **程序化渲染（旧）**：Bearer 鉴权的 `/api/render` 和 `/api/html-to-blocks` 给 Feed 用，账号认 `public/js/rule-packs/registry.js` 登记的全部账号，原有账号输出字节不动。
 - **受控发布流水线**：提交公众号文章 URL 后，系统依次抓取、渲染、转存图片、AI 预填与风险检查、写入 FoodTalks 隐藏草稿，并停在 `awaiting_review`。默认只有飞书卡片或管理员审核的 `approve` 能翻公开；管理后台「发布链路」打开自动发布后，新同步且风险为 `pass|warning` 的稿会由系统持久化 approve 后直接上线，群卡和下线按钮仍保留。审核请求只持久化 `publicizing` 决策并立即返回，FoodTalks 请求由可恢复后台 worker 执行。
 - **上游只交链接**：`site-sync` 与 `official-sync` 只接收链接、规则包和分类证据；正文、标题、来源、作者或封面一旦出现就显式 400。详细字段、状态码与幂等见 [发布接入契约](docs/publish-intake-contract.md)。
 - **审核卡与风险分层**：待审、已发布、已驳回、异常卡都保留封面、标题、标签、摘要和预览/原文入口。只有显式 `confirmed` 的实质性问题进首屏，其余待核提示收进完整报告；审核群只发卡片。`card-refresh` 可原位重建历史卡；任务已经使用 `ReviewCardMsgIDs` 多群映射时，切群后新群没有自己的 message id 就发新卡。只带 legacy `ReviewCardMsgID` 的旧任务仍可能回退更新旧群，是待修兼容风险。
@@ -193,7 +193,7 @@ FBIF 内容排版与发布工具，用于把 DOCX、Markdown、剪贴板正文�
 │   ├── fonts/                      # Noto Sans Hans 字体文件和许可证
 │   └── version.json                # 部署版本信息
 ├── api/
-│   ├── main.go                     # API + 静态文件服务 + 渠道路由
+│   ├── main.go                     # 启动接线；静态文件与渠道路由在 static_files.go
 │   ├── article_html.go             # 取正文 HTML 与 meta
 │   ├── article_blocks.go           # 正文块格式（说明书 docs/article-blocks.md 由它生成）
 │   ├── article_check.go            # 网页校对接口 POST /api/article-check（风险检查 + 校对复核，只查不建单）
@@ -479,7 +479,7 @@ go test ./...
 - 账号包入口集中在 `public/js/rule-packs/registry.js`（由 `go run . -emit-registry` 从 `api/account_catalog.go` 生成，勿手改）；新增账号必须先进入 `account_catalog.go` 并在 `api/rule_defaults.go` 成对登记账号 / preset（id 字节一致，红线#2）。`FoodTalks什么是系列` 走独立 `foodtalks-series` 渲染器与独立 `bottom_blocks` 默认（满宽，作者 / BD / 群二维码为 image 块），**不复用 FBIF 模板或页脚**；`api/rule_defaults.go` 必须显式覆盖其 `modules.bottom_blocks`，否则继承 FBIF 基线会错渲 FBIF 页脚（红线#22）。
 - 复制到微信前的兼容处理集中在 `engine.js`、`clipboard.js`、`css-inline.js`、`uploader.js` 和 `more-articles.js`。`copyContent()` 不应等待图片上传或“更多文章”合成；后台准备完成后刷新复制层，下一次复制自然使用新结果。
 - 默认“更多文章”列表由规则配置驱动：`public/js/rule-presets.js` 负责 JSON 读写，`public/js/more-articles-config.js` 负责卡片归一化，`frontend/src/admin/RuleParams.tsx` 负责规则后台的推荐卡编辑，`public/js/more-articles.js` 在新文章导入时按当前规则生成默认卡片。
-- “更多文章”选图链路由 `api/main.go` 的 `/api/fetch-article-meta` 返回 `image_urls`，`public/js/more-articles.js` 持久化到卡片状态，`public/js/more-articles-ui.js` 合并为选图候选并处理 URL 输入自动抓取。候选顺序为自定义封面、抓取头图、当前卡片正文媒体图、主文章图片兜底；旧卡片缺少 `image_urls` 时，点击替换会按卡片链接补抓一次。
+- “更多文章”选图链路由 `api/article_fetch.go` 的 `/api/fetch-article-meta` 返回 `image_urls`，`public/js/more-articles.js` 持久化到卡片状态，`public/js/more-articles-ui.js` 合并为选图候选并处理 URL 输入自动抓取。候选顺序为自定义封面、抓取头图、当前卡片正文媒体图、主文章图片兜底；旧卡片缺少 `image_urls` 时，点击替换会按卡片链接补抓一次。
 - DOCX 作者规则集中在 `public/js/templates/fbif.js`：首个 `作者：` 行之前内容默认隐藏；`Mote莫特` / `Mote 莫特` 会触发参考来源上方的固定署名图片。
 - DOCX 段距规则（红线 18）：整篇靠空行还是靠段距分段只在 `public/js/paragraph-breaks.js` 判定，`templates/fbif.js` 与 `templates/foodtalks-series.js` 各自的 `isCompactDocxPair` 照它排。用空行分段的稿连续正文在 Word 段距较小时保持紧凑，中间出现空段则下一段前恢复标准 `wx-gap`；靠段距分段的稿每段都留 `wx-gap`。
 - URL 导入结构化块由 `api/wechat_blocks.go` 输出，`public/js/editor-shell.js` 必须把 API 的 `source_name` 原字段名传给 `public/js/templates/fbif.js`。图片说明组必须保留为 `cap`；文章级署名别名和分隔符按“功能”一节归一，显式来源优先，缺失时才用公众号名称兜底；来源、作者、编辑在转载正文开头、原创标准页脚前只渲染一次。正文尾段即使没有后续正文块，也必须带 `wx-gap`，给标准 `提示：` 页脚留出段落间距。

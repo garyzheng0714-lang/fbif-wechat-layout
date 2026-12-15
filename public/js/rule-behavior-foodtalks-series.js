@@ -1,8 +1,8 @@
 // rule-behavior-foodtalks-series.js — FoodTalks「什么是」系列专属行为 / 分类层。
 //
 // 与 rule-behavior.js（FBIF 公众号）、rule-behavior-foodtalks.js（FoodTalks 网站）平行，
-// 三者互不 import（红线 #19：规则物理隔离）。纯函数模块，不依赖 engine.js / 浏览器全局
-// （除尾部选择读 window._ftSeriesFooter，已做 typeof 守卫），可在 Node 直接单测。
+// 三者互不 import（红线 #19：规则物理隔离）。纯函数模块，不依赖 engine.js / 浏览器全局，
+// 可在 Node 直接单测。
 //
 // 输入：classifyDocxArticle 产出的中性 elem 序列（k:'h'|'txt'|'img'|'cap'|'table'，
 //       带 docxMeta：blankBefore/styleName/...）+ config（含 behavior / modules）。
@@ -24,7 +24,7 @@ import {
 
 // ── 规则读取助手：共享实现收敛到 rule-behavior-utils.js（架构体检 S6，勿再本地复制）──
 import {
-  behList, behTemplate, compileBehaviorRegex, behaviorRegex, elemText, headingOptsFromConfig,
+  behList, behTemplate, behParamIsTrue, compileBehaviorRegex, behaviorRegex, elemText, headingOptsFromConfig,
 } from './rule-behavior-utils.js';
 import { decideSiteHeadings, resolveSiteHeadingLevel } from './heading-detect.js';
 
@@ -33,16 +33,10 @@ export const compileSeriesRegex = compileBehaviorRegex;
 // 从 config 取单条正则（behavior.params.<key>.default），非法/缺省降级 fallback 字符串。
 const seriesRegex = behaviorRegex;
 
-// boolean 型 behavior 参数（规则后台存 true/'true'）。
-function behParamOn(config, key) {
-  const p = config && config.behavior && config.behavior.params && config.behavior.params[key];
-  return !!p && (p.default === true || p.default === 'true');
-}
-
 // 账号排的是 FoodTalks 网站稿（「FoodTalks食品资讯」公众号，2026-10-27）：小标题按块级别定级、
 // 网站署名与文末挪成公众号的写法（adaptSiteArticle）。什么是系列不开，输出不变。
 export function isSiteArticleLayout(config) {
-  return behParamOn(config, 'site_article_layout');
+  return behParamIsTrue(config, 'site_article_layout');
 }
 
 // 半角括号转中文括号（规范《二·五·二级标题》：需注意调整为中文括号）。

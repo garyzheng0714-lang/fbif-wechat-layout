@@ -23,10 +23,3 @@ export function adminDirtyCount(state) {
   if (state.isFtDefault && !sameJSON(state.workingFooter || defaultFooterData(), footerFromPreset(selected))) n++;
   return n;
 }
-
-export function updateDirtyChip(overlay, count) {
-  const el = overlay && overlay.querySelector('[data-role="dirty-chip"]');
-  if (!el) return;
-  el.textContent = count ? count + ' 项未保存' : '无未保存改动';
-  el.classList.toggle('dirty', count > 0);
-}

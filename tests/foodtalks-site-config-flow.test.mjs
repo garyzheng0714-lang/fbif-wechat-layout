@@ -63,7 +63,9 @@ test('engine.js: 上传前等待当前规则加载，避免 FoodTalks 底部区�
     /if \(!bodyOnly\) await waitForActiveRuleConfigReady\('blocks-upload'\)/,
     '粘贴纯文本只排正文，不能被规则加载挡住'
   );
-  const waitFn = src.slice(src.indexOf('async function waitForActiveRuleConfigReady'), src.indexOf('function resolveAuthorCardOverrideForArticle'));
+  // 函数在 initApp 里（要用同一作用域的 logConv），取到它自己的收尾 `  }`。
+  const waitStart = src.indexOf('async function waitForActiveRuleConfigReady');
+  const waitFn = src.slice(waitStart, src.indexOf('\n  }\n', waitStart));
   assert.doesNotMatch(waitFn, /Promise\.race|3000/, '规则加载不得三秒后静默使用旧配置继续');
   assert.match(waitFn, /state !== 'resolved'/, '只有服务端确认的规则才能生成最终排版');
   assert.match(src, /addEventListener\('fbif:rules-ready'/, '规则晚到时必须触发补渲染');

@@ -6,9 +6,18 @@
 // parseDoc 注入：生产 = 浏览器 DOMParser（new DOMParser().parseFromString）；测试 = linkedom parseHTML。
 // 两者都返回一个有 querySelectorAll / childNodes 的 document。
 
-function esc(s) {
+// 区块渲染器共用的小工具（公众号、网站、系列、选图器各用各的口径拼 HTML，这几样一样）。
+// escapeHtml 连双引号一起转，能放进属性值；parser.js 的 esc 不转双引号，只能用在正文。
+export function escapeHtml(s) {
   return String(s == null ? '' : s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+export function intOr(v, fallback) {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : fallback;
+}
+export function alignOr(v, fallback = 'left') {
+  return ['left', 'center', 'right'].includes(v) ? v : fallback;
 }
 
 const STYLE_KEYS = ['color', 'background-color', 'font-size', 'font-style', 'font-weight', 'text-decoration', 'text-align'];
@@ -88,8 +97,8 @@ export function browserParseDoc(html) {
 // renderInlineNode 递归把 inline 节点转渠道 HTML（合并嵌套样式：子继承父）。
 function renderInlineNode(node, ch, inherited, href = '') {
   if (node.nodeType === 3) { // 文本节点
-    if (ch.text) return node.textContent ? ch.text(inherited, esc(node.textContent), href) : '';
-    return esc(node.textContent);
+    if (ch.text) return node.textContent ? ch.text(inherited, escapeHtml(node.textContent), href) : '';
+    return escapeHtml(node.textContent);
   }
   if (node.nodeType !== 1) return '';
   const tag = (node.tagName || '').toLowerCase();
@@ -132,7 +141,7 @@ export function richTextToInline(html, parseDoc, ch) {
   Array.from(root.childNodes).forEach((node) => {
     if (node.nodeType === 3) { // 顶层文本（非空白才成段）
       const t = node.textContent;
-      if (t && t.trim()) inlineBuf.push(ch.text ? ch.text({}, esc(t), '') : esc(t));
+      if (t && t.trim()) inlineBuf.push(ch.text ? ch.text({}, escapeHtml(t), '') : escapeHtml(t));
       return;
     }
     if (node.nodeType !== 1) return;
@@ -207,7 +216,7 @@ function styleObjToStr(s) {
 const NEUTRAL_CH = {
   ownStyle: true,
   span: (s, inner) => { const st = styleObjToStr(s); return st ? `<span style="${st};">${inner}</span>` : inner; },
-  link: (href, s, inner) => { const st = styleObjToStr(s); return `<a href="${esc(href)}"${st ? ` style="${st};"` : ''}>${inner}</a>`; },
+  link: (href, s, inner) => { const st = styleObjToStr(s); return `<a href="${escapeHtml(href)}"${st ? ` style="${st};"` : ''}>${inner}</a>`; },
   pWrap: (align, inner) => `<p style="text-align: ${align};">${inner}</p>`,
 };
 
