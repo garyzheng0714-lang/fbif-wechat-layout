@@ -32,7 +32,11 @@ export interface AuthSession {
 let session: Promise<AuthSession> | null = null
 
 export function authSession(): Promise<AuthSession> {
-  session ??= kernel<AuthSession>(AUTH_KERNEL)
+  session ??= kernel<AuthSession>(AUTH_KERNEL).catch(error => {
+    // 没取到不记住这次失败，下次再取
+    session = null
+    throw error
+  })
   return session
 }
 

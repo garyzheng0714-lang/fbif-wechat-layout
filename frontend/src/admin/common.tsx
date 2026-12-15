@@ -1,20 +1,58 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Avatar, Button, Empty, Input, Loading, Notice, Select, Textarea, openConfirm } from 'lark-design'
-import { RotateCw } from 'lucide-react'
-import { ApiError } from '../lib/api'
+import { Avatar, Button, Empty, Input, Loading, Notice, Select, Space, Tag, Textarea, openConfirm, openToast } from 'lark-design'
+import { RotateCcw, RotateCw, Save } from 'lucide-react'
+import { errorText, type ErrorTexts } from '../lib/api'
 import { sitePath } from '../lib/kernel'
 import { setLeaveGuard } from '../lib/route'
 import type { RulePack } from './kernel'
 
-/** 接口出错时给人看的一句话。 */
-export function errorText(error: unknown, forbidden = '当前账号没有权限'): string {
-  if (error instanceof ApiError) {
-    if (error.status === 401) return '登录状态已失效，请重新登录'
-    if (error.status === 403) return forbidden
-    return error.message
+/** 后台接口出错时的说法：登录失效、没权限（forbidden 说清缺哪种权限）。 */
+export const adminErrors = (forbidden = '当前账号没有权限'): ErrorTexts => ({ status: { 401: '登录状态已失效，请重新登录', 403: forbidden } })
+
+export const ADMIN_ERRORS = adminErrors()
+
+/** 规则、素材库、账号分配、审核卡设置这些配置页。 */
+export const CONFIG_ERRORS = adminErrors('当前账号没有配置权限')
+
+/** 跑一个保存类操作：成功弹一句，失败说原因。 */
+export async function attempt(action: () => Promise<unknown>, success: string, errors: ErrorTexts = CONFIG_ERRORS) {
+  try {
+    await action()
+    openToast(success, { type: 'success' })
+  } catch (e) {
+    openToast(errorText(e, errors), { type: 'error' })
   }
-  if (error instanceof TypeError) return '连不上服务，稍后再试'
-  return (error as Error)?.message || '没成功'
+}
+
+/** 页头右边的保存条：几处没保存、撤销改动（给了 onDiscard 才有）、保存键。 */
+export function SaveBar({
+  dirty,
+  busy,
+  disabled,
+  label,
+  onSave,
+  onDiscard,
+}: {
+  dirty: number
+  busy: boolean
+  disabled: boolean
+  label: string
+  onSave: () => void
+  onDiscard?: () => void
+}) {
+  return (
+    <Space size={8} align="center">
+      {dirty > 0 && <Tag color="warning">{dirty} 处没保存</Tag>}
+      {dirty > 0 && onDiscard && (
+        <Button icon={<RotateCcw />} disabled={busy} onClick={onDiscard}>
+          撤销改动
+        </Button>
+      )}
+      <Button variant="filled" color="primary" icon={<Save />} loading={busy} disabled={disabled} onClick={onSave}>
+        {label}
+      </Button>
+    </Space>
+  )
 }
 
 /** 有没存的改动时问一句再走；回 true 才继续。 */
@@ -73,12 +111,7 @@ export function NumberField({
   allowEmpty?: boolean
   placeholder?: string
 }) {
-  const shown = value == null ? '' : String(value)
-  const [text, setText] = useState(shown)
-  const focused = useRef(false)
-  useEffect(() => {
-    if (!focused.current) setText(shown)
-  }, [shown])
+  const draft = useDraftText(value == null ? '' : String(value))
   const accept = (next: string) => {
     if (next.trim() === '') return allowEmpty
     const n = Number(next)
@@ -91,19 +124,14 @@ export function NumberField({
       inputMode="decimal"
       aria-label={label}
       placeholder={placeholder}
-      value={text}
+      value={draft.text}
       min={min}
       max={max}
       step={step}
-      onFocus={() => {
-        focused.current = true
-      }}
-      onBlur={() => {
-        focused.current = false
-        setText(shown)
-      }}
+      onFocus={draft.onFocus}
+      onBlur={draft.onBlur}
       onChange={next => {
-        setText(next)
+        draft.setText(next)
         if (accept(next)) onChange(next.trim())
       }}
     />
@@ -143,18 +171,6 @@ export function EmptyState({ description }: { description: ReactNode }) {
       <Empty description={description} />
     </div>
   )
-}
-
-/** 地址里的 ?account=：规则页、素材库页记住正在看哪个账号，刷新不丢。 */
-export function readAccountParam(fallback: string, valid: (id: string) => boolean): string {
-  const id = new URLSearchParams(location.search).get('account') || ''
-  return id && valid(id) ? id : fallback
-}
-
-export function writeAccountParam(id: string) {
-  const url = new URL(location.href)
-  url.searchParams.set('account', id)
-  history.replaceState(history.state, '', url)
 }
 
 /** 头像：有图用图，没图显示名字第一个字。 */

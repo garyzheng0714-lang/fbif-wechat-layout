@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Button, Select, Table, Tag, openToast } from 'lark-design'
 import { AdminShellPage } from './AdminShellPage'
 import { RotateCw } from 'lucide-react'
-import { api } from '../lib/api'
-import { EmptyState, NameAvatar, PageState, errorText } from './common'
+import { api, errorText, useApiResource } from '../lib/api'
+import { ADMIN_ERRORS, EmptyState, NameAvatar, PageState } from './common'
 
 // 权限管理：登录过本工具的账号，超级管理员给别人开或收回管理员。
 
@@ -20,28 +20,20 @@ const ROLE_OPTIONS = [
   { value: 'admin', label: '管理员' },
 ]
 
+async function readUsers(): Promise<AccessUser[]> {
+  const payload = await api<{ users?: AccessUser[] }>('api/rules/admin/access-users', { cache: 'no-store' })
+  return Array.isArray(payload?.users) ? payload.users : []
+}
+
 export function AccessPage() {
-  const [users, setUsers] = useState<AccessUser[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
+  const {
+    data: users,
+    setData: setUsers,
+    loading,
+    error,
+    reload: load,
+  } = useApiResource(readUsers, { initial: [] as AccessUser[], describe: e => errorText(e, ADMIN_ERRORS) })
   const [savingID, setSavingID] = useState('')
-
-  const load = useCallback(async () => {
-    setLoading(true)
-    try {
-      const payload = await api<{ users?: AccessUser[] }>('api/rules/admin/access-users', { cache: 'no-store' })
-      setUsers(Array.isArray(payload?.users) ? payload.users : [])
-      setError('')
-    } catch (e) {
-      setError(errorText(e))
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    void load()
-  }, [load])
 
   const updateRole = async (user: AccessUser, role: string) => {
     setSavingID(user.id)
@@ -50,7 +42,7 @@ export function AccessPage() {
       setUsers(prev => prev.map(u => (u.id === user.id ? payload?.user || { ...u, role } : u)))
       openToast(`${user.name || '这个账号'}现在是${role === 'admin' ? '管理员' : '普通成员'}`, { type: 'success' })
     } catch (e) {
-      openToast(errorText(e), { type: 'error' })
+      openToast(errorText(e, ADMIN_ERRORS), { type: 'error' })
     } finally {
       setSavingID('')
     }

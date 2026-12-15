@@ -8,10 +8,12 @@
 // 改了哪几处记在引擎的 input.textFixes，新导入一篇自然清空。预览里的线用 CSS Custom Highlight 画，不动预览的
 // DOM，所以不会进复制的内容：红波浪线是还没改的确定错误，橙波浪线是要核对的，灰虚线是待核的（展开那一栏才画）。
 
+import { authFetch } from './auth-session.js';
 import { BASE } from './site-base.js';
 
 const assetQuery = new URL(import.meta.url).search;
 const { articleText, fixHtmlLines, fixPlainText, locate, sameFix } = await import('./text-fixes.js' + assetQuery);
+const { EDITOR_EVENTS } = await import('./events.js' + assetQuery);
 
 const ENDPOINT = BASE + 'api/article-check';
 // 几个等待（毫秒）。start：导入后紧跟着的规则重排、连着粘贴，只查最后一次；retries：断网、发版重启自己再试两次；
@@ -70,7 +72,7 @@ export function createArticleCheck({
   getSession,
   setTextFixes,
   onChange = () => {},
-  fetchImpl = (...args) => fetch(...args),
+  fetchImpl = authFetch,
   windowRef = window,
   timing = {},
 }) {
@@ -304,7 +306,7 @@ export function createArticleCheck({
     },
   };
 
-  const SYNC_EVENTS = ['fbif:article-session-activated', 'fbif:article-restored', 'fbif:article-text-ready'];
+  const SYNC_EVENTS = [EDITOR_EVENTS.sessionActivated, EDITOR_EVENTS.restored, EDITOR_EVENTS.textReady];
   let destroyed = false;
 
   // 先问一句这个环境接没接模型：没接就整个不出卡（本地、端到端测试）；问不到当接了，开查时服务端还会再答一次。
@@ -315,7 +317,7 @@ export function createArticleCheck({
     .then(answer => {
       if (destroyed || (answer && answer.enabled === false)) return false;
       for (const name of SYNC_EVENTS) windowRef.addEventListener(name, sync);
-      windowRef.addEventListener('fbif:article-cleared', clear);
+      windowRef.addEventListener(EDITOR_EVENTS.cleared, clear);
       sync();
       return true;
     });
@@ -324,7 +326,7 @@ export function createArticleCheck({
   actions.destroy = () => {
     destroyed = true;
     for (const name of SYNC_EVENTS) windowRef.removeEventListener(name, sync);
-    windowRef.removeEventListener('fbif:article-cleared', clear);
+    windowRef.removeEventListener(EDITOR_EVENTS.cleared, clear);
     stop();
     windowRef.clearTimeout(focusTimer);
     job = null;

@@ -1,4 +1,4 @@
-import { ApiError, api } from '../lib/api'
+import { api } from '../lib/api'
 import type { DistributeView, SaveBody } from './types'
 
 /** 审核卡链接上带的：哪篇（job）和这篇的签名（t）。 */
@@ -31,18 +31,5 @@ export function uploadCover(link: DistributeLink, form: FormData): Promise<Distr
   return api<DistributeView>(endpoint(link, 'cover'), { method: 'POST', body: form })
 }
 
-/** 没连上服务：网断了，或网关、服务挂了回来的不是服务自己的话。 */
-export function isOffline(error: unknown): boolean {
-  if (!(error instanceof ApiError)) return true
-  const payload = error.payload as { error?: unknown } | null
-  return error.status >= 500 && !(payload && typeof payload === 'object' && typeof payload.error === 'string' && payload.error)
-}
-
-/** 出错时给人看的话；offline 是连不上服务时说的。 */
-export function errorText(error: unknown, offline: string): string {
-  if (isOffline(error)) return offline
-  const status = (error as ApiError).status
-  if (status === 403) return '请从审核卡里的链接打开'
-  if (status === 404) return '文章不存在'
-  return (error as ApiError).message
-}
+/** 分发页出错时按状态码说的话：链接不对、文章没了。 */
+export const LINK_ERRORS: Record<number, string> = { 403: '请从审核卡里的链接打开', 404: '文章不存在' }

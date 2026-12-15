@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Button, Drawer, Form, FormItem, Input, Notice, Popconfirm, Select, Space, Table, Tag, Tooltip, Upload, openToast, type TableColumn } from 'lark-design'
+import { Button, Drawer, Form, FormItem, Input, Notice, Select, Table, Tag, Tooltip, Upload, openToast, type TableColumn } from 'lark-design'
+import { clone } from '../lib/json'
+import { ConfirmIconButton } from '../lib/overlay-trigger'
+import { AccountScopedPage, type AccountScope } from './AccountScopedPage'
 import { AdminShellPage } from './AdminShellPage'
-import { ImagePlus, ImageUp, Link2, Pencil, RotateCcw, Save, Search, Trash2 } from 'lucide-react'
+import { ImagePlus, ImageUp, Link2, Pencil, Search, Trash2 } from 'lucide-react'
 import { navigate } from '../lib/route'
-import { AccountSelect, EmptyState, NumberField, PageState, TextField, confirmDiscard, errorText, readAccountParam, useLeaveGuard, writeAccountParam } from './common'
-import { useAdminKernel, type AdminKernel, type AssetRef, type Json, type RulesDoc } from './kernel'
-import { useRuleSession, useRulesDoc } from './rules'
+import { AccountSelect, EmptyState, NumberField, SaveBar, TextField, attempt } from './common'
+import type { AdminKernel, AssetRef, Json } from './kernel'
+import { defaultAssetLibraryData } from './rule-data'
 
 // 素材库：二维码、logo、横幅这些图，底部区块和页脚按 {{asset#id}} 引用。素材库存在账号正在用的规则里。
 
@@ -30,7 +33,6 @@ interface Library {
   assets: Asset[]
 }
 
-const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v))
 const nowISO = () => new Date().toISOString()
 const positive = (v: unknown) => (Number(v) > 0 ? Math.round(Number(v)) : undefined)
 
@@ -60,7 +62,7 @@ function isSafeURL(value: string) {
 }
 
 function normalizeLibrary(k: AdminKernel, input: Json, scopes: string[]): Library {
-  const raw = input && typeof input === 'object' ? input : k.defaultAssetLibraryData()
+  const raw = input && typeof input === 'object' ? input : defaultAssetLibraryData(k)
   const assets: Json[] = Array.isArray(raw.assets) ? raw.assets : []
   return {
     schema_version: 1,
@@ -97,26 +99,13 @@ const parseTags = (text: string) =>
     .slice(0, 20)
 
 export function AssetsPage() {
-  const { k, error: kernelError } = useAdminKernel()
-  const { doc, setDoc, error, loading, reload } = useRulesDoc()
-  if (!k || !doc) {
-    return (
-      <AdminShellPage>
-        <PageState loading={!k || loading} error={kernelError || error} onRetry={reload} />
-      </AdminShellPage>
-    )
-  }
-  return <AssetLibrary k={k} doc={doc} setDoc={setDoc} />
+  return <AccountScopedPage page={AssetLibrary} />
 }
 
-function AssetLibrary({ k, doc, setDoc }: { k: AdminKernel; doc: RulesDoc; setDoc: (doc: RulesDoc) => void }) {
+function AssetLibrary({ k, doc, accountID, accountName, s, switchAccount: switchScope }: AccountScope) {
   const packs = useMemo(() => k.listRulePacks(), [k])
   const scopes = useMemo(() => ['global', ...packs.map(p => p.id)], [packs])
   const scopeLabel = (scope: string) => (scope === 'global' ? '共用素材' : k.RULE_PACKS[scope]?.accountName || scope)
-  const [accountID, setAccountID] = useState(() => readAccountParam(packs[0]?.id ?? 'fbif', id => !!k.RULE_PACKS[id]))
-  const s = useRuleSession(k, doc, setDoc, accountID)
-  useLeaveGuard(s.dirty)
-  const accountName = s.pack?.accountName ?? accountID
 
   // 框里显示的是整理过的素材表；有问题（ID 重复、链接不对）的改动只留在这里，不进规则。
   const [library, setLibrary] = useState(() => normalizeLibrary(k, s.working.assets, scopes))
@@ -182,20 +171,10 @@ function AssetLibrary({ k, doc, setDoc }: { k: AdminKernel; doc: RulesDoc; setDo
     setEditing(id)
   }
 
-  const save = async () => {
-    try {
-      await s.saveAndApply()
-      openToast(`素材库已保存到「${accountName}」`, { type: 'success' })
-    } catch (e) {
-      openToast(errorText(e, '当前账号没有配置权限'), { type: 'error' })
-    }
-  }
+  const save = () => attempt(s.saveAndApply, `素材库已保存到「${accountName}」`)
 
   const switchAccount = async (id: string) => {
-    if (id === accountID || !(await confirmDiscard(s.dirty))) return
-    setAccountID(id)
-    writeAccountParam(id)
-    setEditing('')
+    if (await switchScope(id)) setEditing('')
   }
 
   const columns: TableColumn<Asset>[] = [
@@ -247,14 +226,7 @@ function AssetLibrary({ k, doc, setDoc }: { k: AdminKernel; doc: RulesDoc; setDo
                 </span>
               </Tooltip>
             ) : (
-              // 弹层在外、提示在里：弹层开着时组件库自己收起提示，不盖住弹层（真用检查 2026-12-10）
-              <Popconfirm title={`删除素材「${a.label}」？`} okType="danger" okText="删除" onConfirm={() => commit({ ...library, assets: library.assets.filter(x => x.id !== a.id) })}>
-                <span className="admin-tip-anchor">
-                  <Tooltip title="删除">
-                    <Button variant="icon" size="sm" icon={<Trash2 />} aria-label={`删除${a.label}`} />
-                  </Tooltip>
-                </span>
-              </Popconfirm>
+              <ConfirmIconButton title={`删除素材「${a.label}」？`} label={`删除${a.label}`} onConfirm={() => commit({ ...library, assets: library.assets.filter(x => x.id !== a.id) })} />
             )}
           </span>
         )
@@ -267,17 +239,7 @@ function AssetLibrary({ k, doc, setDoc }: { k: AdminKernel; doc: RulesDoc; setDo
   return (
     <AdminShellPage
       extra={
-        <Space size={8} align="center">
-          {s.dirty > 0 && <Tag color="warning">{s.dirty} 处没保存</Tag>}
-          {s.dirty > 0 && (
-            <Button icon={<RotateCcw />} disabled={s.busy} onClick={s.discard}>
-              撤销改动
-            </Button>
-          )}
-          <Button variant="filled" color="primary" icon={<Save />} loading={s.busy} disabled={!s.dirty || !!problem || s.migration} onClick={() => void save()}>
-            保存素材库
-          </Button>
-        </Space>
+        <SaveBar dirty={s.dirty} busy={s.busy} disabled={!s.dirty || !!problem || s.migration} label="保存素材库" onSave={() => void save()} onDiscard={s.discard} />
       }
     >
       <div className="admin-stack">

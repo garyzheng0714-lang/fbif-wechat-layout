@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ExternalLink } from 'lucide-react'
 import { Button, Empty, Illustration, Loading, ShellPage, openToast, type IllustrationScene } from 'lark-design'
-import type { ApiError } from '../lib/api'
+import { errorText, isOffline, type ApiError } from '../lib/api'
 import { PlatformSection } from './PlatformSection'
-import { errorText, isOffline, loadView, readLink, saveDraft, uploadCover } from './request'
+import { LINK_ERRORS, loadView, readLink, saveDraft, uploadCover } from './request'
 import { outcomeText, showsSummary, stillWorking, typedText } from './rules'
 import type { Draft, DistributeView, Platform, SaveBody } from './types'
 import './distribute.css'
@@ -17,8 +17,8 @@ type Failure = { scene: IllustrationScene; title: string; description?: string; 
 function failureOf(error: unknown): Failure {
   if (isOffline(error)) return { scene: 'error', title: '连不上服务', description: '请稍后再试', retry: true }
   const { status, message } = error as ApiError
-  if (status === 403) return { scene: 'noPermission', title: '请从审核卡里的链接打开' }
-  if (status === 404) return { scene: 'notFound', title: '文章不存在' }
+  if (status === 403) return { scene: 'noPermission', title: LINK_ERRORS[403] }
+  if (status === 404) return { scene: 'notFound', title: LINK_ERRORS[404] }
   // 稿子本身的原因（创新周报、不是原创……）点重试也没用，只有服务出错才给重试
   return { scene: 'error', title: message, retry: status >= 500 }
 }
@@ -97,7 +97,7 @@ export function DistributePage({ search }: { search: string }) {
         settle(next)
         openToast(outcomeText('已保存', now), { type: now?.needs_fix ? 'warning' : 'success', duration: now?.needs_fix ? 6000 : 3000 })
       } catch (error) {
-        patchDraft(account, { saving: false, error: errorText(error, '连不上服务，没有保存，请稍后再试') })
+        patchDraft(account, { saving: false, error: errorText(error, { offline: '连不上服务，没有保存，请稍后再试', status: LINK_ERRORS }) })
       }
     },
     [link, patchDraft, settle],
@@ -131,7 +131,7 @@ export function DistributePage({ search }: { search: string }) {
         settle(next)
         openToast(outcomeText('封面已换上', now), { type: now?.needs_fix ? 'warning' : 'success', duration: now?.needs_fix ? 6000 : 3000 })
       } catch (error) {
-        patchDraft(account, { uploading: false, coverError: errorText(error, '连不上服务，图片没有上传') })
+        patchDraft(account, { uploading: false, coverError: errorText(error, { offline: '连不上服务，图片没有上传', status: LINK_ERRORS }) })
       }
     },
     [link, patchDraft, settle],

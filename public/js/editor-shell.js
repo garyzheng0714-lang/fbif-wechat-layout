@@ -1,60 +1,11 @@
-// editor-shell.js — 两个编辑器共用的导入与账号逻辑，不碰界面：链接抓取、粘贴算全文、提交导入框、
-// 账号从地址和本机记录里取、网站摘要与转载声明判定、复制后去哪个后台粘贴。
+// editor-shell.js — 编辑器的导入，不碰界面：链接抓取、提交导入框（网址、飞书文档、正文怎么分）、
+// 网站摘要与转载声明判定（排版接口 render-service/layout.mjs 也用）。
 import { fetchWithTimeout } from './fetch-timeout.js';
 import { isBoldHeading } from './heading-detect.js';
-import { extractClipboardLinks, extractClipboardListItems, withListMarkers } from './clipboard-links.js';
 import { BASE } from './site-base.js';
-
-export const DEFAULT_ACCOUNT_STORAGE_KEY = 'active_rule_pack';
-
-function readStoredRulePackID(storage, key = DEFAULT_ACCOUNT_STORAGE_KEY) {
-  try {
-    return (storage && storage.getItem(key)) || '';
-  } catch {
-    return '';
-  }
-}
-
-export function resolveInitialRulePackID({
-  locationLike,
-  storage,
-  storageKey = DEFAULT_ACCOUNT_STORAGE_KEY,
-  rulePackModule,
-  rulePackUrlModule,
-  useChannelDefaultPath = false,
-}) {
-  const loc = locationLike || globalThis.location || { pathname: '', search: '' };
-  const parsed = rulePackUrlModule.parsePath(loc.pathname || '');
-  if (parsed && parsed.packId) {
-    return useChannelDefaultPath
-      ? rulePackModule.getRulePackByPath(loc.pathname || '').id
-      : parsed.packId;
-  }
-  if (parsed && parsed.channel && useChannelDefaultPath) {
-    return rulePackModule.getRulePackByPath(loc.pathname || '').id;
-  }
-  const storedID = readStoredRulePackID(storage, storageKey);
-  return rulePackModule.getRulePackIDFromLocation({
-    search: loc.search || (storedID ? '?account=' + storedID : ''),
-  });
-}
-
-// 账号不属于本页渠道时（如 /mp/ft-default）返回它自己的编辑器地址：公众号页挂网站
-// 账号没有网站样式、顶部信息和提示声明，看起来就是网站排版失效。
-export function foreignChannelEditorPath(pack, pageChannel, rulePackUrlModule) {
-  if (pack.channel === pageChannel) return '';
-  return rulePackUrlModule.buildPath(pack.channel, pack.id);
-}
 
 function defaultFetchErrorMessage(err) {
   return '提取失败: ' + ((err && err.message) || '抓取失败');
-}
-
-export function foodTalksFetchErrorMessage(err) {
-  const raw = String((err && err.message) || '');
-  return /失败|重试|为空|限流/.test(raw) && !/HTTP|exec|PATH|undefined|\$/.test(raw)
-    ? raw
-    : '文章抓取失败，请稍后重试';
 }
 
 function isSingleHttpUrl(text) {
@@ -211,35 +162,6 @@ export function createUrlImportHandler({
   return fetchArticleFromUrl;
 }
 
-// 粘贴即排版（红线 32）：剪贴板里的字和链接。纯文字里补回列表的圆点、序号（浏览器只把它们留在 text/html 的 <li> 里）；
-// 链接只从 text/html 的 <a> 取。
-export function clipboardImport(clipboardData) {
-  if (!clipboardData || typeof clipboardData.getData !== 'function') return { text: '', links: [] };
-  const text = clipboardData.getData('text') || clipboardData.getData('text/plain') || '';
-  const html = clipboardData.getData('text/html') || '';
-  return {
-    text: text && /<li\b/i.test(html) ? withListMarkers(text, extractClipboardListItems(html)) : text,
-    links: /<a\b/i.test(html) ? extractClipboardLinks(html) : [],
-  };
-}
-
-// paste 事件触发时框里还是粘贴前的字：按光标选区算出粘完的全文，按它提交，不等浏览器插完。
-export function valueAfterPaste(current, selectionStart, selectionEnd, pasted) {
-  const text = String(current || '');
-  const insert = String(pasted || '');
-  if (!Number.isInteger(selectionStart) || !Number.isInteger(selectionEnd)) return text + insert;
-  const start = Math.max(0, Math.min(selectionStart, text.length));
-  const end = Math.max(start, Math.min(selectionEnd, text.length));
-  return text.slice(0, start) + insert + text.slice(end);
-}
-
-// 框里的链接：整框换掉就重记，追加粘贴接在后面。
-export function linksAfterPaste(next, pasted, previousLinks, pastedLinks) {
-  return String(next || '').trim() === String(pasted || '').trim()
-    ? pastedLinks.slice()
-    : (previousLinks || []).concat(pastedLinks);
-}
-
 // 提交导入框里的字：`@` 开头交给飞书文档搜索、不提交；飞书文档链接走飞书导入；单个网址抓原文；别的当正文排。
 export function submitImportValue(value, { tryImportValue, fetchArticle, importText, links = [] }) {
   const text = String(value || '').trim();
@@ -251,20 +173,4 @@ export function submitImportValue(value, { tryImportValue, fetchArticle, importT
   }
   importText(text, { links });
   return true;
-}
-
-// 复制后的「去后台粘贴」入口：复制成功后顶栏复制键旁出现。
-// 两个后台是「粘贴目标入口」——应用基础设施地址、几乎不变，按用户 2026-06-02 裁定写死，
-// 不进规则后台（区别于页脚/正则/颜色等排版规则数据）。
-const PASTE_BACKENDS = {
-  weixin: { label: '公众号后台', url: 'https://mp.weixin.qq.com/' },
-  foodtalks: { label: '管理后台', url: 'https://admin-we.foodtalks.cn/#/wel/index' },
-};
-
-// 渠道 → [主目标, 次目标]。主目标 = 该渠道文章应粘贴去的后台（公众号渠道→公众号后台，
-// 网站渠道→管理后台）；次目标作一条轻文字链一并给出，满足「两个地址都给到」。
-export function pasteTargetsForChannel(channel) {
-  return channel === 'ft'
-    ? [PASTE_BACKENDS.foodtalks, PASTE_BACKENDS.weixin]
-    : [PASTE_BACKENDS.weixin, PASTE_BACKENDS.foodtalks];
 }

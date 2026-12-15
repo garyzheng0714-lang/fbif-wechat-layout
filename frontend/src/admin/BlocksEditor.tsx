@@ -21,6 +21,7 @@ import { ArrowDown, ArrowUp, ImageUp, Plus, Trash2 } from 'lucide-react'
 import { AssetSelect } from '../app/AssetSelect'
 import { assetIdOf } from '../lib/assets'
 import { hasSegmentLabel, segmentLabel } from '../lib/footer-segments'
+import { clone, isObj } from '../lib/json'
 import { EmptyState, NumberField, TextAreaField, TextField } from './common'
 import type { AdminKernel, BlockFieldDef, BlockTypeDef, Json } from './kernel'
 
@@ -30,8 +31,6 @@ import type { AdminKernel, BlockFieldDef, BlockTypeDef, Json } from './kernel'
 const KIND_LABEL: Record<string, string> = { text: '文字', image: '图片', recommendations: '推荐文章', spacer: '间距' }
 const KIND_ORDER = ['text', 'image', 'recommendations', 'spacer']
 
-const isObj = (v: unknown): v is Record<string, Json> => !!v && typeof v === 'object' && !Array.isArray(v)
-const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v ?? null))
 const isV2 = (m: Json) => Number(m?.schema_version) >= 2 && Array.isArray(m?.presets)
 
 function assetsOf(lib: Json): Json[] {

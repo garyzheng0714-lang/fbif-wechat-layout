@@ -5,6 +5,7 @@
 // from another account or an older renderer can never be restored silently.
 
 import { parsePath } from './rule-packs/url.js';
+import { EDITOR_EVENTS } from './events.js';
 
 const DRAFT_KEY_PREFIX = 'fbif_draft:';
 const INDEX_KEY_PREFIX = 'fbif_draft_index:';
@@ -384,13 +385,13 @@ export function bindChannelSwitcher() {
     const channel = currentChannel();
     if (channel) captureChannel(channel);
   });
-  win.addEventListener('fbif:article-input-started', () => {
+  win.addEventListener(EDITOR_EVENTS.inputStarted, () => {
     activeDocumentID = newDocumentID();
     activeDocumentCreatedAt = new Date().toISOString();
     pendingRestore = null;
     removeRestoreNotice();
   });
-  win.addEventListener('fbif:article-cleared', () => {
+  win.addEventListener(EDITOR_EVENTS.cleared, () => {
     clearCurrentChannel();
   });
 }

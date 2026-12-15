@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Crop as CropIcon, Image as ImageIcon, ImagePlus, ImageUp, Plus, RotateCcw, Trash2 } from 'lucide-react'
-import { Button, Card, Empty, Input, Modal, Popconfirm, RadioCardGroup, Slider, Tag, Tooltip, Upload } from 'lark-design'
+import { Crop as CropIcon, Image as ImageIcon, ImagePlus, ImageUp, Plus, RotateCcw } from 'lucide-react'
+import { Button, Card, Empty, Input, Modal, Popconfirm, RadioCardGroup, Slider, Tag, Upload } from 'lark-design'
+import { ConfirmIconButton } from '../lib/overlay-trigger'
 import type { EditorController } from './controller'
 import type { Crop, MoreArticleCardView, MoreArticlesEditor } from './kernel'
 import { DragGrip, followPointer, useDragSort } from './drag'
@@ -115,14 +116,7 @@ function CardEditor({
         <DragGrip onPointerDown={onGrip} />
         <span className="ed-ma-num">第 {card.index + 1} 篇</span>
         {card.status && <StatusTag status={card.status} />}
-        {/* 弹层在外、提示在里：弹层开着时组件库自己收起提示，不盖住弹层（真用检查 2026-12-10） */}
-        <Popconfirm title={`删除第 ${card.index + 1} 张卡片？`} okType="danger" okText="删除" onConfirm={() => editor.remove(card.key)}>
-          <span className="ed-ma-remove">
-            <Tooltip title="删除">
-              <Button size="sm" variant="icon" icon={<Trash2 />} aria-label="删除这张卡片" />
-            </Tooltip>
-          </span>
-        </Popconfirm>
+        <ConfirmIconButton title={`删除第 ${card.index + 1} 张卡片？`} label="删除这张卡片" anchor="ed-ma-remove" onConfirm={() => editor.remove(card.key)} />
       </div>
       <Input
         value={card.url}

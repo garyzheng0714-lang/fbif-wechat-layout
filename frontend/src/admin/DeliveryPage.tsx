@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Button, EntityPicker, Form, FormItem, Notice, PageSection, Select, Space, Switch, Tag, openToast, type EntityItem } from 'lark-design'
+import { Button, EntityPicker, Form, FormItem, Notice, PageSection, Select, Switch, openToast, type EntityItem } from 'lark-design'
 import { AdminShellPage } from './AdminShellPage'
-import { RefreshCw, RotateCw, Save } from 'lucide-react'
-import { api, ApiError } from '../lib/api'
-import { PageState, errorText, useLeaveGuard } from './common'
+import { RefreshCw, RotateCw } from 'lucide-react'
+import { api, errorText } from '../lib/api'
+import { CONFIG_ERRORS, PageState, SaveBar, useLeaveGuard } from './common'
 
 // 发布链路：新任务的审核卡用哪个飞书应用发、发到哪些群、是否自动上线，以及三类负责人（都从审核群成员里选）。
 
@@ -60,10 +60,8 @@ const sameIDs = (a: string[], b: string[]) => a.length === b.length && a.every(i
 const sameSettings = (a: Settings, b: Settings) => a.app_profile_id === b.app_profile_id && a.auto_publish === b.auto_publish && sameIDs(a.chat_ids, b.chat_ids)
 const ownerIDs = (list: unknown): string[] => [...new Set((Array.isArray(list) ? list : []).map(o => String(o?.open_id || o || '').trim()).filter(Boolean))]
 
-function chatsError(error: unknown) {
-  if (error instanceof ApiError && error.status === 403) return '要用飞书账号登录才能读群列表'
-  return errorText(error, '当前账号没有配置权限')
-}
+/** 读群列表要飞书身份：403 说的是这个，不是没配置权限。 */
+const CHATS_ERRORS = { status: { ...CONFIG_ERRORS.status, 403: '要用飞书账号登录才能读群列表' } }
 
 export function DeliveryPage() {
   const [loading, setLoading] = useState(true)
@@ -92,11 +90,11 @@ export function DeliveryPage() {
       setSettings(normalizeSettings(delivery.value?.settings))
       setSavedSettings(normalizeSettings(delivery.value?.settings))
       setSettingsIssue('')
-    } else setSettingsIssue(errorText(delivery.reason, '当前账号没有配置权限'))
+    } else setSettingsIssue(errorText(delivery.reason, CONFIG_ERRORS))
     if (chatList.status === 'fulfilled') {
       setChats(chatList.value?.chats ?? [])
       setChatsIssue('')
-    } else setChatsIssue(chatsError(chatList.reason))
+    } else setChatsIssue(errorText(chatList.reason, CHATS_ERRORS))
     if (ownerPayload.status === 'fulfilled') {
       const p = ownerPayload.value ?? {}
       const nextSaved = emptyOwners()
@@ -111,7 +109,7 @@ export function DeliveryPage() {
       setSavedOwners(nextSaved)
       setOwners(nextSaved)
       setOwnersIssue(p.candidates_error ? `读不到审核群成员：${p.candidates_error}` : '')
-    } else setOwnersIssue(errorText(ownerPayload.reason, '当前账号没有配置权限'))
+    } else setOwnersIssue(errorText(ownerPayload.reason, CONFIG_ERRORS))
     setLoading(false)
   }, [])
 
@@ -150,7 +148,7 @@ export function DeliveryPage() {
       }
       openToast('已保存，新任务按现在的设置走', { type: 'success' })
     } catch (e) {
-      openToast(errorText(e, '当前账号没有配置权限'), { type: 'error' })
+      openToast(errorText(e, CONFIG_ERRORS), { type: 'error' })
     } finally {
       setSaving(false)
     }
@@ -186,12 +184,7 @@ export function DeliveryPage() {
   return (
     <AdminShellPage
       extra={
-        <Space size={8} align="center">
-          {dirtyCount > 0 && <Tag color="warning">{dirtyCount} 处没保存</Tag>}
-          <Button variant="filled" color="primary" icon={<Save />} loading={saving} disabled={!canSave} onClick={() => void save()}>
-            保存
-          </Button>
-        </Space>
+        <SaveBar dirty={dirtyCount} busy={saving} disabled={!canSave} label="保存" onSave={() => void save()} />
       }
     >
       <PageState loading={loading && !apps.length && !settingsIssue} error={settingsIssue} onRetry={() => void load()}>

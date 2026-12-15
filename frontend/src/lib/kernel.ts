@@ -1,6 +1,6 @@
 // 排版内核（public/js 下的解析、渲染、复制、规则）不进打包：网页运行时按 <base href> 去取，带构建号防缓存。
 // 引擎再按同一个构建号取它依赖的模块，所以同一个模块在页面里只有一份，新界面和引擎看到的是同一个对象。
-// 内核的类型在 kernel-types.ts，照着 public/js 里的导出手写。
+// 各页怎么取内核、用到哪些导出见 kernel-bridge.ts。
 import kernelGraph from 'virtual:kernel-graph'
 import { editorStyles } from './kernel-roots'
 import type { Route } from './route'

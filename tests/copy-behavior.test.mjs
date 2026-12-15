@@ -140,8 +140,8 @@ test('点复制不等后台图片上传、也不等更多文章封面合成：�
 
 
 test('HTML 源码复制先走同步 selection copy，现代剪贴板挂起也有超时', async () => {
-  const session = await readFile(new URL('../public/js/editor-session.js', import.meta.url), 'utf8');
-  const helper = extractFunction(session, 'copyPlainTextToClipboard');
+  const clipboard = await readFile(new URL('../public/js/clipboard.js', import.meta.url), 'utf8');
+  const helper = extractFunction(clipboard, 'copyText');
   const legacyIndex = helper.indexOf("document.execCommand('copy')");
   const modernIndex = helper.indexOf('navigator.clipboard.writeText(text)');
 

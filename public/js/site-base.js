@@ -35,3 +35,15 @@ export function sitePath(src) {
   if (url.origin !== origin || !url.pathname.startsWith(BASE)) return '';
   return '/' + url.pathname.slice(BASE.length) + url.search;
 }
+
+// 构建号（?v=）只给内核文件防缓存，不留在页面地址里：拼回到这一页的地址、整理地址栏时都先去掉它，别的参数原样留着。
+export function stripBuildVersionSearch(search) {
+  const raw = String(search || '');
+  const params = new URLSearchParams(raw.startsWith('?') ? raw.slice(1) : raw);
+  if (!params.has('v')) {
+    return { changed: false, search: raw.startsWith('?') || raw === '' ? raw : `?${raw}` };
+  }
+  params.delete('v');
+  const next = params.toString();
+  return { changed: true, search: next ? `?${next}` : '' };
+}

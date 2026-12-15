@@ -8,7 +8,7 @@ vi.mock('../src/lib/kernel', async () => ({
 }))
 
 function serveResource(resource: unknown) {
-  vi.stubGlobal('fetch', async () => ({ ok: true, status: 200, json: async () => ({ resource }) }) as Response)
+  vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ resource }), { status: 200 }))
 }
 
 afterEach(() => {

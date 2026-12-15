@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react'
-import { Button, Checkbox, Collapse, Form, FormItem, Input, Notice, PageSection, Popconfirm, Switch, Table, Tag, Tooltip, type TableColumn } from 'lark-design'
-import { ArrowDown, ArrowUp, Plus, RotateCcw, Trash2 } from 'lucide-react'
+import { Button, Checkbox, Collapse, Form, FormItem, Input, Notice, PageSection, Popconfirm, Switch, Table, Tag, type TableColumn } from 'lark-design'
+import { ArrowDown, ArrowUp, Plus, RotateCcw } from 'lucide-react'
 import { AssetSelect } from '../app/AssetSelect'
 import type { AssetOption } from '../lib/assets'
 import { segmentLabel } from '../lib/footer-segments'
+import { clone } from '../lib/json'
+import { ConfirmIconButton } from '../lib/overlay-trigger'
 import { RawJSON } from './BlocksEditor'
 import { TextAreaField } from './common'
 import type { AdminKernel, Json } from './kernel'
@@ -11,7 +13,6 @@ import type { AdminKernel, Json } from './kernel'
 // 页脚内容库（只有 FoodTalks 网站账号）：旧版页脚兼容内容。片段的 HTML、顺序、哪些预设带哪些片段、默认用哪个预设。
 
 const BASE_SEG_KEYS = ['biz_coop', 'join_group', 'follow_account', 'logo', 'more_info']
-const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v))
 const extractImgSrc = (lines: string[]) => lines.join('\n').match(/<img[^>]+src\s*=\s*["']([^"']+)["']/i)?.[1] ?? null
 const replaceImgSrc = (lines: string[], src: string) => lines.map(l => l.replace(/(<img[^>]+src\s*=\s*["'])([^"']+)(["'])/i, `$1${src}$3`))
 
@@ -111,24 +112,16 @@ export function FooterLibrary({ k, footer, original, assetLibrary, onChange }: {
       width: 56,
       align: 'right',
       render: (_, p, i) => (
-        // 弹层在外、提示在里：弹层开着时组件库自己收起提示，不盖住弹层（真用检查 2026-12-10）
-        <Popconfirm
+        <ConfirmIconButton
           title={`删除预设「${p.name}」？`}
-          okType="danger"
-          okText="删除"
+          label={`删除预设${p.name}`}
           onConfirm={() =>
             emit(next => {
               next.presets = next.presets.filter((_: Json, j: number) => j !== i)
               if (next.active_preset_id === p.id && next.presets.length) next.active_preset_id = next.presets[0].id
             })
           }
-        >
-          <span className="admin-tip-anchor">
-            <Tooltip title="删除">
-              <Button variant="icon" size="sm" icon={<Trash2 />} aria-label={`删除预设${p.name}`} />
-            </Tooltip>
-          </span>
-        </Popconfirm>
+        />
       ),
     },
   ]

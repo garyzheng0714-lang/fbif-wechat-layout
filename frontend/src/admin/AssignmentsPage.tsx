@@ -4,8 +4,10 @@ import { AdminShellPage } from './AdminShellPage'
 import { SlidersHorizontal } from 'lucide-react'
 import { navigate } from '../lib/route'
 import { emitRulesChanged } from '../lib/rule-events'
-import { PackAvatar, PageState, errorText } from './common'
+import { errorText } from '../lib/api'
+import { CONFIG_ERRORS, PackAvatar, PageState } from './common'
 import { useAdminKernel, type AdminKernel, type RulePack, type RulesDoc } from './kernel'
+import { compatibleRulePresets } from './rule-data'
 import { accountBindings, bindRule, useRulesDoc } from './rules'
 
 const CHANNEL_LABEL = { mp: '公众号', ft: 'FoodTalks' } as const
@@ -36,11 +38,11 @@ function AssignmentsTable({ k, doc, setDoc }: { k: AdminKernel; doc: RulesDoc; s
     if (ruleID === row.activeID || pending) return
     setPending(row.pack.id)
     try {
-      setDoc(await bindRule(k, doc, ruleID, row.pack.id))
+      setDoc(await bindRule(doc, ruleID, row.pack.id))
       emitRulesChanged({ accountID: row.pack.id })
       openToast(`已更新「${row.pack.accountName}」使用的规则`, { type: 'success' })
     } catch (e) {
-      openToast(errorText(e, '当前账号没有配置权限'), { type: 'error' })
+      openToast(errorText(e, CONFIG_ERRORS), { type: 'error' })
     } finally {
       setPending('')
     }
@@ -67,7 +69,7 @@ function AssignmentsTable({ k, doc, setDoc }: { k: AdminKernel; doc: RulesDoc; s
           value={row.activeID}
           disabled={pending === row.pack.id}
           onChange={id => void change(row, id)}
-          options={k.compatibleRulePresets(doc.presets, row.pack.templateId).map(preset => ({
+          options={compatibleRulePresets(doc.presets, row.pack.templateId).map(preset => ({
             value: preset.id,
             label: preset.name || preset.id,
             disabled: preset.migration_required === true,

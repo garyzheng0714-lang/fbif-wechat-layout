@@ -1,53 +1,28 @@
 import { useState } from 'react'
-import { Button, Form, FormItem, Notice, Popconfirm, Select, Space, Tabs, Tag, openToast } from 'lark-design'
+import { Button, Form, FormItem, Notice, Popconfirm, Select, Space, Tabs, Tag } from 'lark-design'
+import { AccountScopedPage, type AccountScope } from './AccountScopedPage'
 import { AdminShellPage } from './AdminShellPage'
-import { Check, Copy, Plus, RotateCcw, Save, Trash2 } from 'lucide-react'
-import { AccountSelect, PageState, TextField, confirmDiscard, errorText, readAccountParam, useLeaveGuard, writeAccountParam } from './common'
+import { Check, Copy, Plus, Trash2 } from 'lucide-react'
+import { AccountSelect, SaveBar, TextField, attempt, confirmDiscard } from './common'
 import { AuthorProfiles } from './AuthorProfiles'
 import { BlocksEditor } from './BlocksEditor'
 import { FooterLibrary } from './FooterLibrary'
-import { useAdminKernel, type AdminKernel, type Json, type RulesDoc } from './kernel'
+import type { AdminKernel, Json, RulesDoc } from './kernel'
 import { RuleParams } from './RuleParams'
-import { isSiteAccount, useRuleSession, useRulesDoc, type RuleSession } from './rules'
+import { footerFromPreset, isSiteAccount, migrationBaselinePresets } from './rule-data'
+import type { RuleSession } from './rules'
 
 /** 排版规则：选账号、选规则，改排版参数和底部区块，存了就应用到这个账号。 */
 export function RulesPage() {
-  const { k, error: kernelError } = useAdminKernel()
-  const { doc, setDoc, error, loading, reload } = useRulesDoc()
-  if (!k || !doc) {
-    return (
-      <AdminShellPage>
-        <PageState loading={!k || loading} error={kernelError || error} onRetry={reload} />
-      </AdminShellPage>
-    )
-  }
-  return <RulesEditor k={k} doc={doc} setDoc={setDoc} />
+  return <AccountScopedPage page={RulesEditor} />
 }
 
-/** 跑一个规则操作：成功弹一句，失败说原因。 */
-async function attempt(action: () => Promise<void>, success: string) {
-  try {
-    await action()
-    openToast(success, { type: 'success' })
-  } catch (e) {
-    openToast(errorText(e, '当前账号没有配置权限'), { type: 'error' })
-  }
-}
-
-function RulesEditor({ k, doc, setDoc }: { k: AdminKernel; doc: RulesDoc; setDoc: (doc: RulesDoc) => void }) {
-  const packs = k.listRulePacks()
-  const [accountID, setAccountID] = useState(() => readAccountParam(packs[0]?.id ?? 'fbif', id => !!k.RULE_PACKS[id]))
+function RulesEditor({ k, doc, accountID, accountName, s, switchAccount: switchScope }: AccountScope) {
   const [tab, setTab] = useState('params')
-  const s = useRuleSession(k, doc, setDoc, accountID)
-  useLeaveGuard(s.dirty)
-  const accountName = s.pack?.accountName ?? accountID
   const site = isSiteAccount(k, accountID)
 
   const switchAccount = async (id: string) => {
-    if (id === accountID || !(await confirmDiscard(s.dirty))) return
-    setAccountID(id)
-    writeAccountParam(id)
-    setTab('params')
+    if (await switchScope(id)) setTab('params')
   }
   const switchRule = async (id: string) => {
     if (id === s.selectedID || !(await confirmDiscard(s.dirty))) return
@@ -82,7 +57,7 @@ function RulesEditor({ k, doc, setDoc }: { k: AdminKernel; doc: RulesDoc; setDoc
             <FooterLibrary
               k={k}
               footer={s.working.footer}
-              original={k.footerFromPreset(s.selected)}
+              original={footerFromPreset(k, s.selected)}
               assetLibrary={s.working.assets}
               onChange={footer => s.update({ footer })}
             />
@@ -93,7 +68,6 @@ function RulesEditor({ k, doc, setDoc }: { k: AdminKernel; doc: RulesDoc; setDoc
           label: '文章默认方案',
           children: (
             <AuthorProfiles
-              k={k}
               module={s.working.articleFooterDefaults}
               bottomBlocks={s.working.bottomBlocks}
               onChange={articleFooterDefaults => s.update({ articleFooterDefaults })}
@@ -105,30 +79,20 @@ function RulesEditor({ k, doc, setDoc }: { k: AdminKernel; doc: RulesDoc; setDoc
   return (
     <AdminShellPage
       extra={
-        <Space size={8} align="center">
-          {s.dirty > 0 && <Tag color="warning">{s.dirty} 处没保存</Tag>}
-          {s.dirty > 0 && (
-            <Button icon={<RotateCcw />} disabled={s.busy} onClick={s.discard}>
-              撤销改动
-            </Button>
-          )}
-          <Button
-            variant="filled"
-            color="primary"
-            icon={<Save />}
-            loading={s.busy}
-            disabled={!s.dirty || s.migration}
-            onClick={() => void attempt(s.saveAndApply, `已保存并应用到「${accountName}」`)}
-          >
-            保存并应用
-          </Button>
-        </Space>
+        <SaveBar
+          dirty={s.dirty}
+          busy={s.busy}
+          disabled={!s.dirty || s.migration}
+          label="保存并应用"
+          onSave={() => void attempt(s.saveAndApply, `已保存并应用到「${accountName}」`)}
+          onDiscard={s.discard}
+        />
       }
     >
       <div className="admin-stack">
         <RuleToolbar k={k} s={s} doc={doc} accountID={accountID} accountName={accountName} onAccount={switchAccount} onRule={switchRule} onNew={newRule} />
         {/* 换一条历史规则就重新选：key 跟着规则走 */}
-        {s.migration && <MigrationNotice key={s.selectedID} k={k} s={s} doc={doc} />}
+        {s.migration && <MigrationNotice key={s.selectedID} s={s} doc={doc} />}
         {/* 标签列宽 = 折叠面板里各表单的 200 + 面板内边距 8：整页输入框左边对成一条线 */}
         {/* 没确认基线的历史规则先锁住：改了也存不了，免得白改 */}
         <div className={s.migration ? 'admin-locked' : undefined} inert={s.migration}>
@@ -241,8 +205,8 @@ function AppliedTags({ s }: { s: RuleSession }) {
   )
 }
 
-function MigrationNotice({ k, s, doc }: { k: AdminKernel; s: RuleSession; doc: RulesDoc }) {
-  const options = k.migrationBaselinePresets(doc.presets, s.pack?.templateId)
+function MigrationNotice({ s, doc }: { s: RuleSession; doc: RulesDoc }) {
+  const options = migrationBaselinePresets(doc.presets, s.pack?.templateId)
   // 基线要人亲手从列表里选一次才能确认，不替人预选
   const [baseline, setBaseline] = useState('')
   return (

@@ -1,13 +1,14 @@
 import JSZip from 'jszip'
 import type { CurrentUser } from '../lib/auth'
 import { BASE, buildInfo, kernelStyle, loadVersionInfo } from '../lib/kernel'
+import { kernelGlobals as win, type Json } from '../lib/kernel-bridge'
 import { editorStyles } from '../lib/kernel-roots'
 import { navigate } from '../lib/route'
 import { onRulesChanged } from '../lib/rule-events'
 import { createStore, type Store } from '../lib/store'
+import { ACCOUNT_STORAGE_KEY, WECHAT_MP_PATH, buildAccountGroups, foreignChannelEditorPath, resolveInitialRulePackID, type AccountGroup } from './accounts'
 import {
   loadEditorKernel,
-  type AccountGroup,
   type ArticleCheck,
   type Channel,
   type CheckState,
@@ -25,33 +26,12 @@ import {
   type RulePack,
   type Template,
 } from './kernel'
-import { createSiteEditor, type SiteEditor, type SiteView } from './site'
+import { clipboardImport, linksAfterPaste, pasteTargetsForChannel, valueAfterPaste } from './paste'
+import { createSiteEditor, foodTalksFetchErrorMessage, type SiteEditor, type SiteView } from './site'
+import { createVersionRefreshController, stripBuildVersionFromLocation } from './version-refresh'
 
 // 编辑器的控制层：把排版内核（导入、排版、复制、规则、草稿、飞书导入、校对）接到页面状态上。
 // 启动顺序、账号切换的回滚、规则就绪门都照原来两个编辑器页面的做法（红线 25 先来后到），页面只照 store 画。
-
-/* eslint-disable @typescript-eslint/no-explicit-any */
-type Json = any
-
-/** 内核约定的全局（引擎、模板、规则模块读写它们）。 */
-interface KernelWindow {
-  _activeRulePack?: RulePack
-  _activeConfig?: Json
-  _skipUpload?: boolean
-  _bottomBlocksOverride?: Json
-  _footerVisibilityOverride?: Json
-  _articleArtifactOverride?: Json
-  _articleFooterProfileOverride?: string
-  _articleMeta?: Json
-  _activeRuleReady?: boolean
-  _activeRuleReadyPromise?: Promise<unknown>
-  _currentArticleUrl?: string
-  __APP_BUILD_INFO?: Json
-  JSZip?: unknown
-}
-
-const win = window as unknown as KernelWindow
-const ACCOUNT_STORAGE_KEY = 'active_rule_pack'
 
 export interface RuleView {
   state: string
@@ -163,7 +143,7 @@ export function createEditorController({
   let fetchArticle: ReturnType<EditorKernel['createUrlImportHandler']> | null = null
   let feishu: FeishuImport | null = null
   let check: ArticleCheck | null = null
-  let version: ReturnType<EditorKernel['createVersionRefreshController']> | null = null
+  let version: ReturnType<typeof createVersionRefreshController> | null = null
   let moreArticles: MoreArticlesEditor | null = null
   let site: SiteEditor | null = null
   /** 预览里是一篇文章（不是只排正文、贴图）：这时左栏才有底部区域和更多文章。 */
@@ -253,7 +233,7 @@ export function createEditorController({
           win._activeRuleReady = true
           const state = loaded?.source === 'server' ? 'resolved' : 'stale-cache'
           setRule(state, loaded?.error)
-          window.dispatchEvent(new CustomEvent('fbif:rules-ready', { detail: { accountId: accountID, state } }))
+          window.dispatchEvent(new CustomEvent(k.EDITOR_EVENTS.rulesReady, { detail: { accountId: accountID, state } }))
         }
         return value
       },
@@ -261,7 +241,7 @@ export function createEditorController({
         if (seq === hydrationSeq && accountID === pack.id && !disposed) {
           win._activeRuleReady = true
           setRule('failed', error?.message)
-          window.dispatchEvent(new CustomEvent('fbif:rules-ready', { detail: { accountId: accountID, state: 'failed', failed: true } }))
+          window.dispatchEvent(new CustomEvent(k.EDITOR_EVENTS.rulesReady, { detail: { accountId: accountID, state: 'failed', failed: true } }))
         }
         throw error
       },
@@ -397,7 +377,7 @@ export function createEditorController({
   }
 
   function commitAccountChrome(target: RulePack) {
-    store.set({ account: target, accounts: k.buildAccountGroups(k.listRulePacks(), target.id) })
+    store.set({ account: target, accounts: buildAccountGroups(k.listRulePacks(), target.id) })
     if (articleShown) moreArticles?.reload()
     refreshBottom()
   }
@@ -558,7 +538,7 @@ export function createEditorController({
       const build = await buildInfo()
       if (disposed) return
       win.__APP_BUILD_INFO = { ...build.info, asset_version: build.buildId }
-      k.stripBuildVersionFromLocation()
+      stripBuildVersionFromLocation(k.stripBuildVersionSearch)
 
       host = {
         contentArea: refs.contentArea,
@@ -572,22 +552,15 @@ export function createEditorController({
       }
       store.set({
         chrome: { ...k.initialChromeState(), date: channel === 'ft' ? siteDate() : previewDate() },
-        pasteTargets: k.pasteTargetsForChannel(channel),
+        pasteTargets: pasteTargetsForChannel(channel),
       })
       setRule('unresolved')
 
-      const initialID = k.resolveInitialRulePackID({
-        locationLike: location,
-        storage: localStorage,
-        storageKey: ACCOUNT_STORAGE_KEY,
-        rulePackModule: k,
-        rulePackUrlModule: k.urlModule,
-        useChannelDefaultPath: channel === 'ft',
-      })
+      const initialID = resolveInitialRulePackID({ k, locationLike: location, storage: localStorage, useChannelDefaultPath: channel === 'ft' })
       pack = k.getRulePack(initialID)
       // 老地址 /site.html 带不出账号、本机记的又是公众号账号：用 FoodTalks 默认账号，不跳去公众号编辑器（红线 21）。
       if (channel === 'ft' && pack.channel !== 'ft') pack = k.getRulePackByPath(BASE + 'ft/')
-      const ownPath = k.foreignChannelEditorPath(pack, channel, k.urlModule)
+      const ownPath = foreignChannelEditorPath(k, pack, channel)
       if (ownPath) {
         navigate(ownPath.slice(BASE.length), { replace: true })
         return
@@ -682,9 +655,9 @@ export function createEditorController({
       onBusy: (busy: boolean) => store.set({ urlBusy: busy }),
       onError: (message: string) => host.set({ error: message }),
       // FoodTalks：抓不到时说人话；链接导入的稿开头导语拿去当摘要。
-      ...(site ? { errorMessage: k.foodTalksFetchErrorMessage, onBlocks: (blocks: Json) => site?.articleBlocks(blocks) } : {}),
+      ...(site ? { errorMessage: foodTalksFetchErrorMessage, onBlocks: (blocks: Json) => site?.articleBlocks(blocks) } : {}),
     })
-    listen('fbif:article-input-started', event => {
+    listen(k.EDITOR_EVENTS.inputStarted, event => {
       if ((event as CustomEvent).detail?.origin === 'url-import') return
       fetchArticle?.invalidate()
     })
@@ -726,28 +699,27 @@ export function createEditorController({
     })
     cleanups.push(() => moreArticles?.destroy())
     // 每排一次（含改底部开关、换作者规则后的重排）都重算底部区域；只排正文、清空时收起。
-    listen('fbif:article-previewed', () => setArticleShown(true))
-    listen('fbif:article-restored', () => setArticleShown(true))
-    listen('fbif:article-cleared', () => setArticleShown(false))
-    listen('fbif:article-text-ready', () => setArticleShown(false))
-    listen('fbif:plain-text-ready', () => setArticleShown(false))
-    listen('fbif:more-articles-reset', () => {
+    listen(k.EDITOR_EVENTS.previewed, () => setArticleShown(true))
+    listen(k.EDITOR_EVENTS.restored, () => setArticleShown(true))
+    listen(k.EDITOR_EVENTS.cleared, () => setArticleShown(false))
+    listen(k.EDITOR_EVENTS.textReady, () => setArticleShown(false))
+    listen(k.EDITOR_EVENTS.moreArticlesReset, () => {
       if (articleShown) moreArticles?.reload()
     })
   }
 
   // FoodTalks：每篇新稿重置文章信息、原创/转载，清掉上一篇的拖尾换图；规则就绪了拖尾面板才能改。
   function wireSite(editor: SiteEditor) {
-    listen('fbif:article-input-started', event => editor.inputStarted((event as CustomEvent).detail))
-    listen('fbif:article-session-activated', event => editor.sessionActivated((event as CustomEvent).detail?.session))
+    listen(k.EDITOR_EVENTS.inputStarted, event => editor.inputStarted((event as CustomEvent).detail))
+    listen(k.EDITOR_EVENTS.sessionActivated, event => editor.sessionActivated((event as CustomEvent).detail?.session))
     // 草稿放回来：整篇稿走 restored，只有正文的稿（粘贴的文字）走 text-ready，两种都带快照。
     const restored = (event: Event) => {
       const snapshot = (event as CustomEvent).detail?.snapshot
       if (snapshot) editor.restored(snapshot)
     }
-    listen('fbif:article-restored', restored)
-    listen('fbif:article-text-ready', restored)
-    listen('fbif:rules-ready', () => editor.rulesReady())
+    listen(k.EDITOR_EVENTS.restored, restored)
+    listen(k.EDITOR_EVENTS.textReady, restored)
+    listen(k.EDITOR_EVENTS.rulesReady, () => editor.rulesReady())
   }
 
   // 预览标题节点（校对要在标题里找错字）：页面画在内容区旁边，带 data-preview-title。
@@ -770,7 +742,7 @@ export function createEditorController({
   }
 
   function wireVersion(currentBuildId: string, isDevBuild: boolean) {
-    version = k.createVersionRefreshController({
+    version = createVersionRefreshController({
       currentBuildId,
       isDevBuild,
       loadVersionInfo,
@@ -801,7 +773,7 @@ export function createEditorController({
     /** 框里哪几段画成链接（与排版挂链接同一个认法，当前排法不留的画成普通字）。 */
     linkSegments: (text: string, links: ImportLink[]) => k.linkSegments(text, links, store.get().keepsLink),
     /** 公众号账号头像：微信绿标。 */
-    wechatIconPath: () => k.WECHAT_MP_PATH,
+    wechatIconPath: () => WECHAT_MP_PATH,
     input(text: string) {
       const links = text.trim() ? host.get().input.links : []
       setInput(text, links)
@@ -809,10 +781,10 @@ export function createEditorController({
       if (!text.trim()) clearRenderedImport()
     },
     paste(current: string, start: number, end: number, data: DataTransfer): boolean {
-      const pasted = k.clipboardImport(data)
+      const pasted = clipboardImport(k, data)
       if (!pasted.text) return false
-      const next = k.valueAfterPaste(current, start, end, pasted.text)
-      const links = k.linksAfterPaste(next, pasted.text, host.get().input.links, pasted.links)
+      const next = valueAfterPaste(current, start, end, pasted.text)
+      const links = linksAfterPaste(next, pasted.text, host.get().input.links, pasted.links)
       setInput(next, links)
       feishu?.input(next)
       submit(next, links)
@@ -820,7 +792,7 @@ export function createEditorController({
     },
     /** 页面别处粘贴（焦点不在输入框里）：整框换成这段并提交。 */
     pasteAnywhere(data: DataTransfer): boolean {
-      const pasted = k.clipboardImport(data)
+      const pasted = clipboardImport(k, data)
       const text = pasted.text.trim()
       if (!text || text.startsWith('@')) return false
       setInput(text, pasted.links)
@@ -873,6 +845,8 @@ export function createEditorController({
     site: () => site,
     moreArticles: () => moreArticles,
     cropTitleOverlay: (title: string, stageWidth: number) => k.cropTitleOverlay(title, stageWidth),
+    /** 复制一段纯文字（FoodTalks 预览的分享链接），和复制 HTML 源码同一个办法。 */
+    copyText: (text: string) => k.copyText(text),
     // 草稿
     restorePending: (useCurrentRules: boolean) => void k.restorePending(useCurrentRules),
     dismissRestore: () => store.set({ restore: null }),

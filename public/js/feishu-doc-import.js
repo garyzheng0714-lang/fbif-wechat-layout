@@ -1,7 +1,7 @@
 import { authFetch, feishuGrantURL } from './auth-session.js';
 import { createImportProgressTracker } from './import-progress.js';
-import { stripBuildVersionSearch } from './version-refresh.js';
-import { BASE } from './site-base.js';
+import { BASE, stripBuildVersionSearch } from './site-base.js';
+import { EDITOR_EVENTS } from './events.js';
 
 const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const FEISHU_DOCUMENT_HOST_SUFFIXES = ['feishu.cn', 'larkoffice.com', 'larksuite.com'];
@@ -604,7 +604,7 @@ export function createFeishuDocumentImport({
     close();
   }
 
-  windowRef?.addEventListener?.('fbif:article-input-started', onExternalArticleInput);
+  windowRef?.addEventListener?.(EDITOR_EVENTS.inputStarted, onExternalArticleInput);
 
   return {
     state: () => state,
@@ -620,7 +620,7 @@ export function createFeishuDocumentImport({
     destroy() {
       destroyed = true;
       invalidate();
-      windowRef?.removeEventListener?.('fbif:article-input-started', onExternalArticleInput);
+      windowRef?.removeEventListener?.(EDITOR_EVENTS.inputStarted, onExternalArticleInput);
       set({ panel: null, selection: null });
     },
   };

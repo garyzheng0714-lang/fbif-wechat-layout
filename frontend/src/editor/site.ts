@@ -1,12 +1,11 @@
 import { assetIdOf, assetRef, type AssetOption } from '../lib/assets'
 import { segmentLabel } from '../lib/footer-segments'
+import type { Json } from '../lib/kernel-bridge'
+import { isObj } from '../lib/json'
 import type { EditorKernel, EngineApi, RulePack } from './kernel'
 
 // FoodTalks 编辑器自己的那部分：文章信息（只给预览头用）、原创/转载、导入后收起、页脚拖尾。
 // 拖尾的本篇手改只经 site-footer-state.js 存（红线 20）：规则没就绪、页脚库没到时不往本机写；换图写进 fields、留着 {{asset#id}}。
-
-/* eslint-disable @typescript-eslint/no-explicit-any */
-type Json = any
 
 export const SITE_AUTHOR_MAX = 20
 export const SITE_SUMMARY_MAX = 200
@@ -20,6 +19,12 @@ const ASSET_TOKEN = /\{\{asset(?:#|:)[a-z0-9_-]+\}\}/i
 const BD_CARD_ID = /^ftss_bd_[a-z0-9_-]+$/i
 
 export type SiteStrategy = 'original' | 'repost'
+
+/** 链接抓不到时说人话：抓取服务给的原因本身是中文提示就照用，带技术细节的换成一句通用的。 */
+export function foodTalksFetchErrorMessage(error: Json): string {
+  const raw = String((error && error.message) || '')
+  return /失败|重试|为空|限流/.test(raw) && !/HTTP|exec|PATH|undefined|\$/.test(raw) ? raw : '文章抓取失败，请稍后重试'
+}
 
 export interface SiteMeta {
   title: string
@@ -74,7 +79,6 @@ interface Panel {
   footerLib: Json
 }
 
-const isObj = (v: unknown): v is Record<string, Json> => !!v && typeof v === 'object' && !Array.isArray(v)
 
 /** 标签整理：去空白、去空、最多 12 个。 */
 export function normalizeSiteTags(tags: string[]): string[] {

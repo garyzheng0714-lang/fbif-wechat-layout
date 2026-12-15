@@ -14,7 +14,6 @@
     "resolveJsonModule": true,
     "types": ["vite/client", "node"],
     "paths": {
-      "@/*": ["./src/*"],
       "lark-design": ["./src/lark-design/index.ts"]
     }
   },

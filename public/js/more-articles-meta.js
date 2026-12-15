@@ -1,4 +1,5 @@
 import { fetchWithTimeout } from './fetch-timeout.js';
+import { authFetch } from './auth-session.js';
 import { BASE } from './site-base.js';
 
 export function isValidMoreArticleUrl(value) {
@@ -30,7 +31,7 @@ export async function fetchMoreArticleMetaCached(url) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url: normalized }),
-    }, { timeoutMs: 15000, timeoutMessage: '获取文章信息超时，请重试' });
+    }, { timeoutMs: 15000, timeoutMessage: '获取文章信息超时，请重试', fetchImpl: authFetch });
     if (!resp.ok) {
       const err = await resp.json().catch(() => ({}));
       throw new Error(err.error || ('HTTP ' + resp.status));

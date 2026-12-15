@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { Button, Checkbox, Form, FormItem, Select, Switch } from 'lark-design'
 import { Plus } from 'lucide-react'
+import { isObj } from '../lib/json'
 import { EmptyState, NumberField, TextField } from './common'
-import type { AdminKernel, Json } from './kernel'
+import type { Json } from './kernel'
+import { normalizeArticleFooterDefaultsData } from './rule-data'
 
 // 文章默认方案（只有公众号）：作者命中某组名字时，新文章默认显示哪些底部区块、二级标题多大。
 
-const isObj = (v: unknown): v is Record<string, Json> => !!v && typeof v === 'object' && !Array.isArray(v)
 
 function uniqueProfileID(module: Json, base = 'author_default') {
   const used = new Set(Object.keys(isObj(module.author_aliases) ? module.author_aliases : {}))
@@ -17,8 +18,8 @@ function uniqueProfileID(module: Json, base = 'author_default') {
 }
 
 /** 照旧版 ensureEditableProfiles：至少有一个方案，每个方案都有自己的别名组。 */
-function editable(k: AdminKernel, raw: Json): Json {
-  const m = k.normalizeArticleFooterDefaultsData(raw)
+function editable(raw: Json): Json {
+  const m = normalizeArticleFooterDefaultsData(raw)
   if (!isObj(m.author_aliases)) m.author_aliases = {}
   if (!Array.isArray(m.profiles)) m.profiles = []
   if (!m.profiles.length) {
@@ -61,16 +62,16 @@ const parseAliases = (text: string) =>
     .filter(Boolean)
     .slice(0, 20)
 
-export function AuthorProfiles({ k, module, bottomBlocks, onChange }: { k: AdminKernel; module: Json; bottomBlocks: Json; onChange: (module: Json) => void }) {
+export function AuthorProfiles({ module, bottomBlocks, onChange }: { module: Json; bottomBlocks: Json; onChange: (module: Json) => void }) {
   const [selectedID, setSelectedID] = useState('')
-  const view = editable(k, module)
+  const view = editable(module)
   const profile = view.profiles.find((p: Json) => p?.id === selectedID) || view.profiles[0]
   const group = profile.match.author_alias_group
   const visibility = profile.block_visibility
 
   /** 改当前方案：在整理过的副本上改，改完交出去。 */
   const update = (mutate: (m: Json, p: Json, group: string) => void) => {
-    const next = editable(k, module)
+    const next = editable(module)
     const p = next.profiles.find((x: Json) => x?.id === profile.id) || next.profiles[0]
     mutate(next, p, p.match.author_alias_group)
     onChange(next)

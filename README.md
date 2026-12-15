@@ -173,12 +173,12 @@ FBIF 内容排版与发布工具，用于把 DOCX、Markdown、剪贴板正文�
 │   ├── css/wx-theme.css            # 微信内容样式
 │   ├── js/
 │   │   ├── engine.js               # 单篇导入、预览、页脚与复制
-│   │   ├── editor-shell.js         # 导入内容与初始账号的解析
-│   │   ├── account-menu.js         # 导入卡账号菜单的分组数据
+│   │   ├── editor-shell.js         # 导入内容的分流与网站摘要
 │   │   ├── session-restore.js      # 跨渠道编辑器快照保存与恢复
 │   │   ├── parser.js               # DOCX / Markdown 解析
 │   │   ├── uploader.js             # 图片上传与重试
-│   │   ├── clipboard.js            # 剪贴板复制
+│   │   ├── clipboard.js            # 剪贴板复制（网页和内核共用的 copyText）
+│   │   ├── events.js               # 编辑器事件名（内核和网页共用）
 │   │   ├── css-inline.js           # 复制前 CSS 内联
 │   │   ├── article-check.js        # 左栏「AI 校对」卡：排好自动查、预览里标出错处、改正 / 撤销（红线 49）
 │   │   ├── text-fixes.js           # 校对用的文字工具：HTML → 纯文字、找到一处错、改掉它

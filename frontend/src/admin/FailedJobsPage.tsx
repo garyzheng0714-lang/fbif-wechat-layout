@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Button, Popconfirm, Space, Table, Tag, openToast } from 'lark-design'
 import { AdminShellPage } from './AdminShellPage'
 import { ExternalLink, RotateCcw, RotateCw, X } from 'lucide-react'
-import { api } from '../lib/api'
-import { EmptyState, PageState, errorText } from './common'
+import { api, errorText, useApiResource } from '../lib/api'
+import { EmptyState, PageState, adminErrors } from './common'
 
 // 失败任务：停在 failed 的发布任务，能不能重试、能不能放弃由服务端判定，这里只照着给按钮。
 
@@ -46,30 +46,16 @@ function formatTime(value?: string) {
   return `${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`
 }
 
-const FORBIDDEN = '当前账号没有发布管理权限'
+const ERRORS = adminErrors('当前账号没有发布管理权限')
+
+async function readJobs(): Promise<FailedJob[]> {
+  const payload = await api<{ jobs?: FailedJob[] }>('api/publish/failed-jobs', { cache: 'no-store' })
+  return Array.isArray(payload?.jobs) ? payload.jobs : []
+}
 
 export function FailedJobsPage() {
-  const [jobs, setJobs] = useState<FailedJob[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
+  const { data: jobs, loading, error, reload: load } = useApiResource(readJobs, { initial: [] as FailedJob[], describe: e => errorText(e, ERRORS) })
   const [pendingID, setPendingID] = useState(0)
-
-  const load = useCallback(async () => {
-    setLoading(true)
-    try {
-      const payload = await api<{ jobs?: FailedJob[] }>('api/publish/failed-jobs', { cache: 'no-store' })
-      setJobs(Array.isArray(payload?.jobs) ? payload.jobs : [])
-      setError('')
-    } catch (e) {
-      setError(errorText(e, FORBIDDEN))
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    void load()
-  }, [load])
 
   const act = async (job: FailedJob, action: 'retry' | 'abandon') => {
     setPendingID(job.id)
@@ -77,7 +63,7 @@ export function FailedJobsPage() {
       await api(`api/publish/jobs/${job.id}/${action}`, { method: 'POST', json: action === 'abandon' ? { reason: '在管理后台放弃' } : {} })
       openToast(action === 'retry' ? `#${job.id} 已重新开始处理` : `#${job.id} 已放弃`, { type: 'success' })
     } catch (e) {
-      openToast(`#${job.id} ${action === 'retry' ? '重试' : '放弃'}没成功：${errorText(e, FORBIDDEN)}`, { type: 'error' })
+      openToast(`#${job.id} ${action === 'retry' ? '重试' : '放弃'}没成功：${errorText(e, ERRORS)}`, { type: 'error' })
     } finally {
       setPendingID(0)
       void load()

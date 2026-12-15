@@ -1,6 +1,5 @@
 // 编辑页、后台开机要取的内核模块（相对 public/js）。
 // 两处读它：editor/kernel.ts、admin/kernel.ts 按它取；构建时 vite.config.ts 从它顺着 import 算出整张模块图，页面一打开就一次全取（lib/kernel.ts preloadKernel）。
-// 编辑页的顺序别动：editor/kernel.ts 按位置取 rule-presets.js、rule-packs/url.js。
 
 export const EDITOR_KERNEL = [
   'engine.js',
@@ -13,9 +12,10 @@ export const EDITOR_KERNEL = [
   'active-rule.js',
   'carrier.js',
   'editor-shell.js',
-  'account-menu.js',
+  'clipboard-links.js',
+  'clipboard.js',
+  'events.js',
   'session-restore.js',
-  'version-refresh.js',
   'feishu-doc-import.js',
   'article-check.js',
   'agent-handoff.js',
@@ -31,15 +31,7 @@ export const EDITOR_KERNEL = [
 ] as const
 
 export const ADMIN_KERNEL = [
-  'rule-document.js',
   'rule-presets.js',
-  'admin-rule-state.js',
-  'admin-rule-payload.js',
-  'admin-dirty-state.js',
-  'admin-footer-data.js',
-  'admin-asset-data.js',
-  'admin-block-data.js',
-  'admin-article-footer-defaults.js',
   'rule-packs/registry.js',
   'blocks/block-registry.gen.js',
   'blocks/asset-picker.js',

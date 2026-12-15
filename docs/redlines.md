@@ -170,9 +170,9 @@ FBIF、WowFood 的字形靠复制时读 `css/wx-theme.css` 内联进去：读不
 
 - 18：靠段距分段每段留空 `tests/{docx-article-model,fbif-template,foodtalks-series-render,parser}.test.mjs`（`整篇靠什么分段`、`docx 靠段距分段`、`靠段距分段的稿`、`飞书、Word 复制的纯文字`）。原文紧挨着的 FoodTalks 也排紧：`api/wechat_spacing_test.go`、`tests/render-service-site.test.mjs`（`原文紧挨着的一列短句照原文排紧`）。
 
-- 2/32：`frontend/tests/editor-controller.test.tsx`（账号和载体在导入框前、追加粘贴立即排版、复制在顶栏、飞书导入分母未知时不报百分比）、`tests/import-progress.test.mjs`（本机图片准备、解码与进度读数）、`tests/e2e-progress-component.spec.mjs`、`tests/e2e-paste-autoformat.spec.mjs`；粘贴文字认 Markdown `tests/parser.test.mjs`（`buildClipboardArticleBlocks 认 Markdown`），补回列表记号 `tests/editor-shell.test.mjs`（`选中复制网页列表`）。
+- 2/32：`frontend/tests/editor-controller.test.tsx`（账号和载体在导入框前、追加粘贴立即排版、复制在顶栏、飞书导入分母未知时不报百分比）、`tests/import-progress.test.mjs`（本机图片准备、解码与进度读数）、`tests/e2e-progress-component.spec.mjs`、`tests/e2e-paste-autoformat.spec.mjs`；粘贴文字认 Markdown `tests/parser.test.mjs`（`buildClipboardArticleBlocks 认 Markdown`），补回列表记号 `frontend/tests/editor-paste.test.ts`（`选中复制网页列表`）。
 
-- 13：Mote 二级标题 16px `tests/fbif-template.test.mjs`（`Mote 二级标题…`）、`api/rule_presets_test.go`（`subheading_size`）、`tests/admin-article-footer-defaults.test.mjs`、`frontend/tests/admin-rules.test.tsx`（作者默认方案按账号启用）。
+- 13：Mote 二级标题 16px `tests/fbif-template.test.mjs`（`Mote 二级标题…`）、`api/rule_presets_test.go`（`subheading_size`）、`frontend/tests/admin-rule-data.test.ts`、`frontend/tests/admin-rules.test.tsx`（作者默认方案按账号启用）。
 
 - 14/15：`tests/footer-panel.test.mjs`（底部开关与本篇例外）、`tests/more-articles-editor.test.mjs`（选图顺序、换稿与裁剪）、`frontend/tests/admin-rules.test.tsx`（抓取默认推荐时保留后续手改）。
 
@@ -220,7 +220,7 @@ FBIF、WowFood 的字形靠复制时读 `css/wx-theme.css` 内联进去：读不
 
 - 47：`tests/foodtalks-mp.test.mjs`（网站稿署名挪文末、网站文末换本号页脚、饼干序号图与标题 18px、图片缩进读本账号规则、贴公众号链接时小标题与网站同一套判定、「1」「02」章节号、公司库链接只留字、什么是系列不受影响）、`api/rule_foodtalks_mp_test.go`（账号与规则登记、页脚与序号图文件都在、前后端默认一致）、`api/foodtalks_news_import_test.go`（只认当前环境前台链接、网页与排版接口都走管理接口、读不到报错）；排版接口与网页逐字一样含本账号：`tests/layout-parity.test.mjs`。
 
-- 48：`frontend/tests/editor-controller.test.tsx`（换账号与切载体同时发生时只提交最新模板）、`tests/{sticker-template,carrier,carrier-engine}.test.mjs`（时间、地点两行连着不空行、AI 答复点复制与选中复制排出来一样、贴图下框里画蓝的就是排出来带链接的）、`tests/copy-behavior.test.mjs`（贴图复制只写一个 `<p>`）、`tests/{editor-shell,parser}.test.mjs`（粘贴时记下链接、按锚文字挂回去）、`tests/import-links.test.mjs`（框里画成链接的字就是排出来带链接的字）、`tests/carrier-engine.test.mjs`（框里的链接随草稿恢复）、`tests/e2e-carrier.spec.mjs`（胶囊位置、切换不重新导入、切回文章逐字一样、刷新与切账号留在贴图）。
+- 48：`frontend/tests/editor-controller.test.tsx`（换账号与切载体同时发生时只提交最新模板）、`tests/{sticker-template,carrier,carrier-engine}.test.mjs`（时间、地点两行连着不空行、AI 答复点复制与选中复制排出来一样、贴图下框里画蓝的就是排出来带链接的）、`tests/copy-behavior.test.mjs`（贴图复制只写一个 `<p>`）、`tests/{editor-shell,parser}.test.mjs`、`frontend/tests/editor-paste.test.ts`（粘贴时记下链接、按锚文字挂回去）、`tests/import-links.test.mjs`（框里画成链接的字就是排出来带链接的字）、`tests/carrier-engine.test.mjs`（框里的链接随草稿恢复）、`tests/e2e-carrier.spec.mjs`（胶囊位置、切换不重新导入、切回文章逐字一样、刷新与切账号留在贴图）。
 
 - 49：`api/article_check_test.go`（先初检再复核、改法/要核对/待核分层、同一份内容只查一次、长等待按步回、没查成要点重试、复核没成整次算没成、每人频率上限、结果留 2 小时、只给登录的同事且不截断、没接模型回 off、与流水线同一份提示词输入）、`tests/text-fixes.test.mjs`（只认原句里那一处、只换不一样的字、标签不动）、`tests/article-check.test.mjs`（自动查、同一篇不重查、改正撤销走引擎、换一篇旧的作废、重试、断网自己再试）、`tests/carrier-engine.test.mjs`（`校对改正…`：预览和复制都改、贴图那份也改、撤销后逐字一样、跟着草稿走、新导入清空）。
 

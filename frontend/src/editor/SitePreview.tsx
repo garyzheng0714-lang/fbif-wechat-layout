@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, Copy } from 'lucide-react'
-import { Button, Popover, Tooltip } from 'lark-design'
-import { copyText } from '../lib/clipboard'
+import { Button, Popover } from 'lark-design'
+import { overlayTrigger } from '../lib/overlay-trigger'
 import type { EditorController } from './controller'
 import { SITE_DEFAULT_TAGS, type SiteMeta } from './site'
 
@@ -61,7 +61,7 @@ function Share({ ctl }: { ctl: EditorController }) {
   useEffect(() => () => window.clearTimeout(timer.current), [])
   const copy = async () => {
     const url = ctl.site()?.shareUrl()
-    if (!url || !(await copyText(url))) return
+    if (!url || !(await ctl.copyText(url))) return
     setCopied(true)
     window.clearTimeout(timer.current)
     timer.current = window.setTimeout(() => setCopied(false), 1200)
@@ -84,24 +84,23 @@ function Share({ ctl }: { ctl: EditorController }) {
     </div>
   )
   return (
-    // 弹层在外、提示在里：弹层开着时组件库自己收起提示，不盖住弹层（真用检查 2026-12-10）
     <Popover trigger="click" placement="bottomRight" mode="loose" content={content}>
-      <span className="ft-share-trigger">
-        <Tooltip title="分享">
-          <Button variant="icon" aria-label="分享">
-            <svg width="59" height="24" viewBox="0 0 59 24" aria-hidden="true">
-              <path d="M10,2 L49,2 L41,5 L37,12 L41,19.5 L49,22 L10,22 C4.48,22 0,17.52 0,12 C0,6.48 4.48,2 10,2 Z" fill="#F5F8FA" />
-              <path
-                d="M47,2 C41.48,2 37,6.48 37,12 C37,17.52 41.48,22 47,22 C52.52,22 57,17.52 57,12 C57,6.48 52.52,2 47,2 Z M53.1,12.11 L47.8,16.06 C47.71,16.13 47.59,16.17 47.47,16.17 C47.17,16.17 46.93,15.94 46.91,15.66 L46.91,13.71 L45.43,13.71 C43.6,13.71 41.94,14.42 40.71,15.58 C40.67,15.61 40.62,15.63 40.57,15.63 C40.44,15.63 40.33,15.53 40.33,15.4 C40.33,15.39 40.34,15.38 40.34,15.37 C40.95,12.33 43.69,10.02 46.91,9.9 L46.91,7.93 C46.93,7.65 47.17,7.42 47.47,7.42 C47.59,7.42 47.7,7.46 47.79,7.53 L53.1,11.48 C53.19,11.56 53.25,11.67 53.25,11.79 C53.25,11.92 53.19,12.04 53.1,12.11 Z"
-                fill="#CACCCD"
-              />
-              <text x="9" y="17" fontSize="12" fill="#CACCCD">
-                分享
-              </text>
-            </svg>
-          </Button>
-        </Tooltip>
-      </span>
+      {overlayTrigger(
+        'ft-share-trigger',
+        '分享',
+        <Button variant="icon" aria-label="分享">
+          <svg width="59" height="24" viewBox="0 0 59 24" aria-hidden="true">
+            <path d="M10,2 L49,2 L41,5 L37,12 L41,19.5 L49,22 L10,22 C4.48,22 0,17.52 0,12 C0,6.48 4.48,2 10,2 Z" fill="#F5F8FA" />
+            <path
+              d="M47,2 C41.48,2 37,6.48 37,12 C37,17.52 41.48,22 47,22 C52.52,22 57,17.52 57,12 C57,6.48 52.52,2 47,2 Z M53.1,12.11 L47.8,16.06 C47.71,16.13 47.59,16.17 47.47,16.17 C47.17,16.17 46.93,15.94 46.91,15.66 L46.91,13.71 L45.43,13.71 C43.6,13.71 41.94,14.42 40.71,15.58 C40.67,15.61 40.62,15.63 40.57,15.63 C40.44,15.63 40.33,15.53 40.33,15.4 C40.33,15.39 40.34,15.38 40.34,15.37 C40.95,12.33 43.69,10.02 46.91,9.9 L46.91,7.93 C46.93,7.65 47.17,7.42 47.47,7.42 C47.59,7.42 47.7,7.46 47.79,7.53 L53.1,11.48 C53.19,11.56 53.25,11.67 53.25,11.79 C53.25,11.92 53.19,12.04 53.1,12.11 Z"
+              fill="#CACCCD"
+            />
+            <text x="9" y="17" fontSize="12" fill="#CACCCD">
+              分享
+            </text>
+          </svg>
+        </Button>,
+      )}
     </Popover>
   )
 }

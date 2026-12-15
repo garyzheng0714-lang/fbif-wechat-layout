@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
-import { Button, Collapse, ColorPicker, Form, FormItem, Notice, PageSection, Popconfirm, Switch, Tooltip } from 'lark-design'
-import { ArrowDown, ArrowUp, Download, Plus, Trash2 } from 'lucide-react'
+import { Button, Collapse, ColorPicker, Form, FormItem, Notice, PageSection, Switch, Tooltip } from 'lark-design'
+import { ArrowDown, ArrowUp, Download, Plus } from 'lucide-react'
+import { ConfirmIconButton } from '../lib/overlay-trigger'
 import { EmptyState, NumberField, TextAreaField, TextField } from './common'
 import type { AdminKernel, Json, RuleField } from './kernel'
 
@@ -169,14 +170,7 @@ function MoreArticleCards({ k, cards, onChange }: { k: AdminKernel; cards: Card[
                   <Tooltip title="下移">
                     <Button variant="icon" size="sm" icon={<ArrowDown />} aria-label="下移" disabled={index === cards.length - 1} onClick={() => onChange(k.moveMoreArticleDefaultCard(cards, index, 1))} />
                   </Tooltip>
-                  {/* 弹层在外、提示在里：弹层开着时组件库自己收起提示，不盖住弹层（真用检查 2026-12-10） */}
-                  <Popconfirm title="删除这篇默认文章？" okType="danger" okText="删除" onConfirm={() => onChange(cards.filter((_, i) => i !== index))}>
-                    <span className="admin-tip-anchor">
-                      <Tooltip title="删除">
-                        <Button variant="icon" size="sm" icon={<Trash2 />} aria-label="删除这篇" />
-                      </Tooltip>
-                    </span>
-                  </Popconfirm>
+                  <ConfirmIconButton title="删除这篇默认文章？" label="删除这篇" onConfirm={() => onChange(cards.filter((_, i) => i !== index))} />
                 </span>
               </div>
               {/* 卡片比外面的表单往里缩了 37（小节 20、卡片边框 1、内边距 16），标签列 200 - 37：输入框和整页对在一条线上 */}

@@ -4,18 +4,9 @@ import { readFile } from 'node:fs/promises';
 
 import { extractClipboardLinks } from '../public/js/clipboard-links.js';
 import {
-  clipboardImport,
   createUrlImportHandler,
-  foodTalksFetchErrorMessage,
-  foreignChannelEditorPath,
   hasExplicitRepostDisclosure,
-  linksAfterPaste,
-  resolveInitialRulePackID,
-  submitImportValue,
-  valueAfterPaste,
 } from '../public/js/editor-shell.js';
-import * as rulePackModule from '../public/js/rule-packs/registry.js';
-import * as rulePackUrlModule from '../public/js/rule-packs/url.js';
 
 test('single-article product has no unreachable batch UI or documentation promise', async () => {
   const engine = await readFile(new URL('../public/js/engine.js', import.meta.url), 'utf8');
@@ -72,38 +63,6 @@ test('粘贴的正文：没图走正文排版（不加头尾），带图的走 M
 test('公众号和 FoodTalks 共用的编辑器入口不等外部字体', async () => {
   const html = await readFile(new URL('../frontend/app.html', import.meta.url), 'utf8');
   assert.doesNotMatch(html, /fontsource|cdn\.jsdelivr\.net/);
-});
-
-test('resolveInitialRulePackID preserves app path behavior', () => {
-  const id = resolveInitialRulePackID({
-    locationLike: { pathname: '/mp/foodtalks-series', search: '?account=fbif' },
-    storage: null,
-    rulePackModule,
-    rulePackUrlModule,
-  });
-
-  assert.equal(id, 'foodtalks-series');
-});
-
-test('resolveInitialRulePackID falls back by channel for website shell', () => {
-  const id = resolveInitialRulePackID({
-    locationLike: { pathname: '/ft/default', search: '?account=fbif' },
-    storage: null,
-    rulePackModule,
-    rulePackUrlModule,
-    useChannelDefaultPath: true,
-  });
-
-  assert.equal(id, 'ft-default');
-});
-
-test('foreignChannelEditorPath sends an account opened in the other channel to its own editor', () => {
-  const website = rulePackModule.getRulePack('ft-default');
-  const seriesWechat = rulePackModule.getRulePack('foodtalks-series');
-
-  assert.equal(foreignChannelEditorPath(website, 'mp', rulePackUrlModule), '/ft/ft-default');
-  assert.equal(foreignChannelEditorPath(seriesWechat, 'mp', rulePackUrlModule), '');
-  assert.equal(foreignChannelEditorPath(website, 'ft', rulePackUrlModule), '');
 });
 
 // 链接导入的界面状态（正在抓、错误条）经回调交给编辑器，这里记下来看。
@@ -327,86 +286,6 @@ test('createUrlImportHandler treats non-URL input as pasted text', async () => {
   assert.equal(fetched, false);
 });
 
-// 「粘贴即排版」（2026-08-06 用户裁定）：链接和正文一视同仁，没有「导入排版」按钮。
-// 编辑器粘贴时依次调内核这四个函数：clipboardImport 读剪贴板 → valueAfterPaste 算粘完的全文 →
-// linksAfterPaste 算框里的链接 → submitImportValue 提交。这里照同一个顺序拼一个导入框。
-function importBox(initialValue = '') {
-  const calls = { fetched: [], imported: [], importOpts: [], tried: [] };
-  const box = { value: initialValue, links: [], calls };
-  const deps = {
-    fetchArticle: url => calls.fetched.push(url),
-    importText: (text, opts) => { calls.imported.push(text); calls.importOpts.push(opts); },
-    tryImportValue: value => {
-      if (!/feishu\.cn\/(docx|wiki)\//.test(value)) return false;
-      calls.tried.push(value);
-      return true;
-    },
-  };
-  box.paste = (clipboardData, { start = box.value.length, end = box.value.length } = {}) => {
-    const pasted = clipboardImport(clipboardData);
-    if (!pasted.text) return false;
-    box.value = valueAfterPaste(box.value, start, end, pasted.text);
-    box.links = linksAfterPaste(box.value, pasted.text, box.links, pasted.links);
-    return submitImportValue(box.value, { ...deps, links: box.links });
-  };
-  box.clear = () => { box.value = ''; box.links = []; };
-  box.submit = () => submitImportValue(box.value, { ...deps, links: box.links });
-  return box;
-}
-
-test('粘贴即排版：单条链接去抓、飞书文档链接走飞书导入、正文直接排，都不用点按钮', () => {
-  const link = importBox();
-  assert.equal(link.paste(clipboard({ text: 'https://mp.weixin.qq.com/s/abcdef' })), true);
-  assert.deepEqual(link.calls.fetched, ['https://mp.weixin.qq.com/s/abcdef']);
-  assert.deepEqual(link.calls.imported, []);
-
-  const feishu = importBox();
-  assert.equal(feishu.paste(clipboard({ text: 'https://xxx.feishu.cn/docx/AbCdEf123' })), true);
-  assert.deepEqual(feishu.calls.tried, ['https://xxx.feishu.cn/docx/AbCdEf123']);
-  assert.deepEqual(feishu.calls.fetched, []);
-
-  const text = importBox();
-  assert.equal(text.paste(clipboard({ text: '这是一段粘进来的正文。\n第二段。' })), true);
-  assert.deepEqual(text.calls.imported, ['这是一段粘进来的正文。\n第二段。']);
-  assert.equal(text.value, '这是一段粘进来的正文。\n第二段。', '框里回填粘进来的字');
-  assert.deepEqual(text.calls.fetched, []);
-});
-
-test('输入框粘贴时框里还是粘贴前的字：按选区拼出粘完的全文提交', () => {
-  assert.equal(valueAfterPaste('', 0, 0, '先回答第一个问题：它是怎样做出不同等级的抹茶？'), '先回答第一个问题：它是怎样做出不同等级的抹茶？');
-  assert.equal(valueAfterPaste('开头写了几句', 6, 6, '\n又粘进来一段。'), '开头写了几句\n又粘进来一段。');
-  assert.equal(valueAfterPaste('开头旧字结尾', 2, 4, '新字'), '开头新字结尾', '选中的字被替换');
-  assert.equal(valueAfterPaste('开头', undefined, undefined, '接上'), '开头接上', '拿不到选区就接在后面');
-  assert.equal(valueAfterPaste('开头', 99, 120, '接上'), '开头接上', '选区越界按末尾算');
-
-  const box = importBox('开头写了几句');
-  box.paste(clipboard({ text: '\n又粘进来一段。' }));
-  assert.deepEqual(box.calls.imported, ['开头写了几句\n又粘进来一段。'], '追加粘贴按框里的最终全文重排');
-});
-
-test('只把 @ 开头留给飞书文档搜索：粘贴和 Cmd+Enter 都不提交', () => {
-  const mention = importBox();
-  assert.equal(mention.paste(clipboard({ text: '@https://mp.weixin.qq.com/s/abcdef' })), false);
-  assert.deepEqual(mention.calls.fetched, []);
-  assert.deepEqual(mention.calls.imported, []);
-
-  const typed = importBox('@新品趋势');
-  assert.equal(typed.submit(), false);
-  assert.deepEqual(typed.calls.imported, []);
-  assert.equal(importBox('   ').submit(), false, '空框不提交');
-});
-
-test('foodTalksFetchErrorMessage keeps internal details out of the UI', () => {
-  assert.equal(
-    foodTalksFetchErrorMessage(new Error('exec /usr/bin/tool: PATH not found')),
-    '文章抓取失败，请稍后重试',
-  );
-  assert.equal(
-    foodTalksFetchErrorMessage(new Error('文章内容为空')),
-    '文章内容为空',
-  );
-});
-
 // ── 摘要自动提取（2026-06-11 飞书反馈问题七，成品 news/62139 实测）──
 test('extractSiteSummary：开头短导语 → 摘要（62139 橙宝文实测）', async () => {
   const { extractSiteSummary } = await import('../public/js/editor-shell.js');
@@ -475,40 +354,6 @@ test('extractClipboardLinks 从剪贴板 HTML 取锚文字与地址，只认 htt
     '<a href=\'mailto:a@b.c\'>邮件</a><a href="https://x.test/"></a></p>'
   ), [{ text: '免费报名观展', href: 'https://mp.weixin.qq.com/s/abc?x=1&y=2' }]);
   assert.deepEqual(extractClipboardLinks('纯文字'), []);
-});
-
-function clipboard({ text, html = '' }) {
-  return { getData: type => (type === 'text/html' ? html : text) };
-}
-
-test('选中复制网页列表：纯文字里没有的圆点、序号从 text/html 的 <li> 补回框里，已带记号的不重复补', () => {
-  const box = importBox();
-  box.paste(clipboard({
-    text: '示例：\n\nAnthropic 官网\n• Claude 文档\n\n步骤\n打开\n粘贴',
-    html: '<meta charset="utf-8"><p>示例：</p><ul><li><a href="https://www.anthropic.com">Anthropic 官网</a></li>' +
-      '<li><p>Claude&nbsp;文档</p></li></ul><p>步骤</p><ol start="3"><li>打开<ul><li>二级</li></ul></li><li>粘贴</li></ol>',
-  }), { start: 0, end: 0 });
-  assert.equal(box.value, '示例：\n\n• Anthropic 官网\n• Claude 文档\n\n步骤\n3. 打开\n4. 粘贴');
-  assert.deepEqual(box.calls.imported, [box.value]);
-});
-
-test('输入框粘贴带链接的正文：链接随正文交给排版；追加粘贴接上，清空后不再带旧链接', () => {
-  const box = importBox();
-  box.paste(clipboard({ text: '欢迎报名观展！', html: '<p>欢迎<a href="https://mp.weixin.qq.com/s/a">报名观展</a>！</p>' }), { start: 0, end: 0 });
-  box.paste(clipboard({ text: '\n看官网。', html: '<p>看<a href="https://www.foodtalks.cn/">官网</a>。</p>' }));
-  box.clear();
-  box.paste(clipboard({ text: '没有链接。' }), { start: 0, end: 0 });
-
-  assert.deepEqual(box.calls.importOpts.map(opts => opts.links), [
-    [{ text: '报名观展', href: 'https://mp.weixin.qq.com/s/a' }],
-    [{ text: '报名观展', href: 'https://mp.weixin.qq.com/s/a' }, { text: '官网', href: 'https://www.foodtalks.cn/' }],
-    [],
-  ]);
-  // 整框换成新粘的一段：旧链接不跟着。
-  const replaced = importBox();
-  replaced.paste(clipboard({ text: '旧的。', html: '<p><a href="https://a.test/">旧的</a>。</p>' }));
-  replaced.paste(clipboard({ text: '新的。' }), { start: 0, end: replaced.value.length });
-  assert.deepEqual(replaced.calls.importOpts.at(-1).links, []);
 });
 
 test('extractSiteSummary：开头竖线署名（「出品｜X」「作者 | koko」）同冒号署名，不当摘要、不从正文删掉（#418/#427）', async () => {

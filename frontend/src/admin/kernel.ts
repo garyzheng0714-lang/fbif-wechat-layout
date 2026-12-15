@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react'
-import { kernel } from '../lib/kernel'
+import { flatExports, kernelLoader, type Json, type RulePack } from '../lib/kernel-bridge'
 import { ADMIN_KERNEL } from '../lib/kernel-roots'
 
-// 规则后台用到的内核纯逻辑（规则归一、存法、素材引用、区块注册表、页脚拼装……）都在 public/js，
-// 这里一次取齐、补上类型，页面只管界面。网络请求走 lib/api，不走内核里的那几个请求函数。
+// 规则后台用到的内核（规则归一、素材引用、区块注册表、页脚拼装、取更多文章信息、传图……）都在 public/js，
+// 这里一次取齐、补上类型，页面只管界面。后台自己的接口走 lib/api；内核里取更多文章信息、传图也走登录的 authFetch。
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
-export type Json = any
+export type { Json, RulePack }
 
 export interface RuleField {
   key: string
@@ -46,15 +45,6 @@ export interface RulesDoc {
   updated_at?: string
 }
 
-export interface RulePack {
-  id: string
-  templateId: string
-  defaultPresetId?: string
-  accountName: string
-  avatarUrl?: string
-  channel: 'mp' | 'ft'
-}
-
 export interface BlockFieldDef {
   key: string
   label: string
@@ -86,24 +76,6 @@ export interface AdminKernel {
   normalizeRuleBehaviorForRule(raw: Json, identity: Json): Json
   buildRuleConfigDocument(config: Json, meta: { name: string; description: string }): Json
   validateRuleConfig(config: Json): string[]
-  uniqueClientRuleID(name: string, doc: RulesDoc): string
-  uniqueClientRuleName(name: string, doc: RulesDoc): string
-  compatibleRulePresets(presets: RulePreset[], ruleFamily?: string): RulePreset[]
-  migrationBaselinePresets(presets: RulePreset[], ruleFamily?: string): RulePreset[]
-  presetForAccount(doc: RulesDoc, accountID: string): RulePreset | null
-  accountBindingRevision(doc: RulesDoc, accountID: string): number
-  baselinePresetForNewRule(doc: RulesDoc, selected: RulePreset | null): RulePreset | null
-  serverRuleConfigDocument(configDoc: Json): Json
-  preserveUneditableRuleConfig(configDoc: Json, originalConfig: Json): Json
-  adminDirtyCount(state: Json): number
-  defaultFooterData(): Json
-  footerFromPreset(preset: RulePreset | null): Json
-  defaultAssetLibraryData(): Json
-  assetLibraryFromPreset(preset: RulePreset | null): Json
-  bottomBlocksFromPreset(preset: RulePreset | null): Json
-  articleFooterDefaultsSeedForAccount(accountID: string): Json
-  articleFooterDefaultsFromPreset(preset: RulePreset | null): Json
-  normalizeArticleFooterDefaultsData(raw: Json): Json
   listRulePacks(): RulePack[]
   RULE_PACKS: Record<string, RulePack>
   getBlockType(type: string): BlockTypeDef | null
@@ -122,24 +94,12 @@ export interface AdminKernel {
   FOOTER_SEGMENTS_DEFAULT: Record<string, { html_lines: string[] }>
   FOOTER_SEGMENT_ORDER_DEFAULT: string[]
   FOOTER_PRESETS_DEFAULT: Json[]
+  ASSET_LIBRARY_DEFAULT: Json
   buildFooterHtml(enabledSegments: Json, library: Json, assetLibrary: Json, scope?: string): string
   siteURL(ref: string): string
 }
 
-const MODULES = ADMIN_KERNEL
-
-let loading: Promise<AdminKernel> | null = null
-
-export function loadAdminKernel(): Promise<AdminKernel> {
-  loading ??= Promise.all(MODULES.map(path => kernel<Record<string, unknown>>(path))).then(
-    mods => Object.assign({}, ...mods) as AdminKernel,
-    error => {
-      loading = null
-      throw error
-    },
-  )
-  return loading
-}
+export const loadAdminKernel = kernelLoader(ADMIN_KERNEL, mods => flatExports(mods) as unknown as AdminKernel)
 
 /** 内核取到前是 null；取不到给出错原因。 */
 export function useAdminKernel(): { k: AdminKernel | null; error: string } {

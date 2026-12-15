@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/clean-ui-assets.mjs && vite build",
+    "build": "vite build",
     "sync:lark": "node scripts/sync-lark-design.mjs",
     "typecheck": "tsc --noEmit",
     "inspect": "node scripts/inspect.mjs",

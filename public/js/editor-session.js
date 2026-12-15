@@ -21,7 +21,8 @@ const {
 const {
   parseDocx, normalizeClipboardTextForMarkdown, hasImageLikeLink, buildClipboardArticleBlocks,
 } = await import('./parser.js' + assetQuery);
-const { copyByClipboardApi, copyByClipboardEvent } = await import('./clipboard.js' + assetQuery);
+const { copyByClipboardApi, copyByClipboardEvent, copyText } = await import('./clipboard.js' + assetQuery);
+const { EDITOR_EVENTS } = await import('./events.js' + assetQuery);
 const { createCopySession } = await import('./copy-session.js' + assetQuery);
 const { loadThemeCSS, applyThemeVars } = await import('./css-inline.js' + assetQuery);
 const { normalizeWechatRichHtml } = await import('./wechat-normalize.js' + assetQuery);
@@ -512,7 +513,7 @@ export function initApp(initialTemplate, host) {
       requiresWechatTransfer: options.requiresWechatTransfer,
     });
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
-      window.dispatchEvent(new CustomEvent('fbif:article-session-activated', { detail: { session } }));
+      window.dispatchEvent(new CustomEvent(EDITOR_EVENTS.sessionActivated, { detail: { session } }));
     }
     flushRerenderAfterInput();
   }
@@ -535,39 +536,6 @@ export function initApp(initialTemplate, host) {
     if (opts && opts.isRepost) clearUploadVisual();
     if (opts && opts.source === 'feishu-doc-import') showUploadFile(file);
     return handleFile(file, opts);
-  }
-
-  function copyPlainTextToClipboard(text) {
-    return (async () => {
-      // HTML 源码可能很长。部分 WebView 的 navigator.clipboard.writeText()
-      // 会一直 pending，导致菜单不收起且没有反馈。先使用用户点击手势内可同步
-      // 完成的 selection copy；只有浏览器拒绝该路径时才调用现代 API，并给它
-      // 明确超时，避免复制入口永久卡住。
-      const previousFocus = document.activeElement;
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.setAttribute('readonly', '');
-      ta.style.position = 'fixed';
-      ta.style.left = '-9999px';
-      document.body.appendChild(ta);
-      ta.focus();
-      ta.select();
-      let ok = false;
-      try { ok = document.execCommand('copy'); } catch {}
-      ta.remove();
-      if (previousFocus && typeof previousFocus.focus === 'function') previousFocus.focus();
-      if (ok) return true;
-
-      try {
-        if (navigator.clipboard) {
-          return await Promise.race([
-            navigator.clipboard.writeText(text).then(() => true, () => false),
-            new Promise(resolve => setTimeout(() => resolve(false), 1200)),
-          ]);
-        }
-      } catch {}
-      return false;
-    })();
   }
 
   function handleText(text, { links, ...opts } = {}) {
@@ -600,7 +568,7 @@ export function initApp(initialTemplate, host) {
     _isRepost = isRepost;
     _convLog.length = 0;
     clearUploadVisual();
-    dispatchArticleEvent('fbif:article-input-started', {
+    dispatchArticleEvent(EDITOR_EVENTS.inputStarted, {
       source: 'blocks',
       origin: opts && opts.source || '',
       title: data && data.title || '',
@@ -752,7 +720,7 @@ export function initApp(initialTemplate, host) {
       _engineRerender({ autofillAuthorCard: true });
     }
   }
-  window.addEventListener('fbif:rules-ready', onRulesReady);
+  window.addEventListener(EDITOR_EVENTS.rulesReady, onRulesReady);
   function invalidatePendingArticleWork() {
     copySession.resetForNewArticle();
     if (_articlePreparationController) _articlePreparationController.abort();
@@ -864,7 +832,7 @@ export function initApp(initialTemplate, host) {
     const isRepost = !!(opts && opts.isRepost);
     _isRepost = isRepost;
     _convLog.length = 0;
-    dispatchArticleEvent('fbif:article-input-started', {
+    dispatchArticleEvent(EDITOR_EVENTS.inputStarted, {
       source: 'file',
       origin: opts && opts.source || '',
       file: file && file.name || '',
@@ -1349,7 +1317,7 @@ export function initApp(initialTemplate, host) {
     moreArticlesGate.invalidate();
     _moreArticlesCopyJob = null;
     _preparedClipboardArtifact = null;
-    dispatchArticleEvent('fbif:more-articles-reset');
+    dispatchArticleEvent(EDITOR_EVENTS.moreArticlesReset);
   }
 
   function prepareMoreArticlesForCopy(reason) {
@@ -1522,7 +1490,7 @@ export function initApp(initialTemplate, host) {
       return true;
     };
 
-    dispatchArticleEvent(bodyOnly ? 'fbif:article-text-ready' : 'fbif:article-previewed', { title, stats });
+    dispatchArticleEvent(bodyOnly ? EDITOR_EVENTS.textReady : EDITOR_EVENTS.previewed, { title, stats });
 
     // Background: upload non-mmbiz images to WeChat CDN for the copy layer
     _uploadDone = false;
@@ -1989,7 +1957,7 @@ export function initApp(initialTemplate, host) {
     }
 
     const html = inlineCopyHtml(sourceArtifact, themeCSS, config);
-    const ok = await copyPlainTextToClipboard(html);
+    const ok = await copyText(html);
     if (copyAction.stale()) return false;
     _lastCopiedHtml = ok ? html : '';
     logConv(ok ? 'info' : 'error', ok ? 'HTML 源码复制完成' : 'HTML 源码复制失败', {
@@ -2050,7 +2018,7 @@ export function initApp(initialTemplate, host) {
     resetCopyFeedback();
     if (contentArea) contentArea.innerHTML = '';
     setChrome({ view: 'empty', bodyOnly: false, title: '', status: '', error: '' });
-    dispatchArticleEvent('fbif:article-cleared');
+    dispatchArticleEvent(EDITOR_EVENTS.cleared);
   }
 
   // ---- Real-time theme updates ----
@@ -2188,9 +2156,9 @@ export function initApp(initialTemplate, host) {
     });
     if (host.previewScroll) host.previewScroll.scrollTop = dom.preview_scroll_top || 0;
     if (dom.article_text_preview) {
-      dispatchArticleEvent('fbif:article-text-ready', { snapshot: snap });
+      dispatchArticleEvent(EDITOR_EVENTS.textReady, { snapshot: snap });
     } else {
-      dispatchArticleEvent('fbif:article-restored', { snapshot: snap });
+      dispatchArticleEvent(EDITOR_EVENTS.restored, { snapshot: snap });
     }
     if (_copyArtifactUnavailableReason) showError(_copyArtifactUnavailableReason);
     // 草稿是别的模板排的（例如另一个标签页把载体切成了贴图）：按现在的模板从原文重排，预览、复制与载体一致。
@@ -2236,7 +2204,7 @@ export function initApp(initialTemplate, host) {
     restoreSnapshot,
     // 离开编辑器：作废在途工作、不再听规则就绪
     destroy() {
-      window.removeEventListener('fbif:rules-ready', onRulesReady);
+      window.removeEventListener(EDITOR_EVENTS.rulesReady, onRulesReady);
       invalidatePendingArticleWork();
     },
   };

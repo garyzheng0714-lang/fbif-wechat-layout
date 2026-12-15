@@ -68,7 +68,7 @@ test('editor-session.js: 上传前等待当前规则加载，避免 FoodTalks �
   const waitFn = src.slice(waitStart, src.indexOf('\n  }\n', waitStart));
   assert.doesNotMatch(waitFn, /Promise\.race|3000/, '规则加载不得三秒后静默使用旧配置继续');
   assert.match(waitFn, /state !== 'resolved'/, '只有服务端确认的规则才能生成最终排版');
-  assert.match(src, /addEventListener\('fbif:rules-ready'/, '规则晚到时必须触发补渲染');
+  assert.match(src, /addEventListener\(EDITOR_EVENTS\.rulesReady,/, '规则晚到时必须触发补渲染');
   const rerender = src.slice(src.indexOf('async function _engineRerender'));
   assert.match(rerender, /autofillAuthorCard: !!options\.autofillAuthorCard/, '普通重排不得默认覆盖用户手动替换的作者名片');
   assert.match(src, /_engineRerender\(\{ autofillAuthorCard: true \}\)/, '规则晚到补渲才允许重新自动补作者名片');
@@ -289,6 +289,6 @@ test('editor-session.js: 新文件和 URL blocks 导入都会通知站点清理�
     new URL('../public/js/editor-session.js', import.meta.url),
     'utf8'
   );
-  assert.match(src, /dispatchArticleEvent\('fbif:article-input-started',\s*\{\s*source:\s*'file'/, '文件上传路径应通知新输入开始');
-  assert.match(src, /dispatchArticleEvent\('fbif:article-input-started',\s*\{\s*source:\s*'blocks'/, 'URL blocks 路径应通知新输入开始');
+  assert.match(src, /dispatchArticleEvent\(EDITOR_EVENTS\.inputStarted,\s*\{\s*source:\s*'file'/, '文件上传路径应通知新输入开始');
+  assert.match(src, /dispatchArticleEvent\(EDITOR_EVENTS\.inputStarted,\s*\{\s*source:\s*'blocks'/, 'URL blocks 路径应通知新输入开始');
 });

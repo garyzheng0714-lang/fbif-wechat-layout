@@ -1,30 +1,13 @@
 import { kernel } from '../lib/kernel'
+import { flatExports, kernelLoader, type Json, type RulePack } from '../lib/kernel-bridge'
 import { EDITOR_KERNEL } from '../lib/kernel-roots'
 
 // 编辑器用到的排版内核（public/js）：导入、排版、复制、规则、草稿、飞书导入、校对都在内核，
 // 这里一次取齐、补上类型，控制层（controller.ts）把它们接到页面状态上。
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
-type Json = any
+export type { RulePack }
 
 export type Channel = 'mp' | 'ft'
-
-export interface RulePack {
-  id: string
-  channel: Channel
-  templateId: string
-  accountName: string
-  previewAccountName?: string
-  behaviorAccountName?: string
-  avatarUrl?: string
-  location?: string
-}
-
-export interface AccountGroup {
-  channel: Channel
-  label: string
-  items: { id: string; name: string; avatarUrl: string; active: boolean }[]
-}
 
 export interface ProgressState {
   visible: boolean
@@ -273,9 +256,10 @@ export interface EditorKernel {
   saveLocalRuleConfig(config: Json, accountID: string): void
   applyActiveRuleConfig(config: Json, preset: Json): void
   engineFlatConfig(channel: Channel, config: Json, identity: Json): Json
-  // rule-packs
+  // rule-packs/registry.js、rule-packs/url.js
   getRulePack(id?: string): RulePack
   getRulePackByPath(pathname: string): RulePack
+  getRulePackIDFromLocation(locationLike: { search?: string }): string
   listRulePacks(): RulePack[]
   parsePath(pathname: string): { channel: Channel; packId: string } | null
   buildPath(channel: Channel, packId: string): string
@@ -306,19 +290,18 @@ export interface EditorKernel {
   }
   CARRIER_OPTIONS: { value: string; label: string }[]
   // editor-shell.js
-  DEFAULT_ACCOUNT_STORAGE_KEY: string
-  resolveInitialRulePackID(args: Json): string
-  foreignChannelEditorPath(pack: RulePack, pageChannel: Channel, urlModule: Json): string
   createUrlImportHandler(args: Json): ((value: string) => Promise<unknown>) & { invalidate(): void }
-  clipboardImport(data: DataTransfer): { text: string; links: ImportLink[] }
-  valueAfterPaste(current: string, start: number, end: number, pasted: string): string
-  linksAfterPaste(next: string, pasted: string, previous: ImportLink[], pastedLinks: ImportLink[]): ImportLink[]
   submitImportValue(value: string, args: Json): boolean
-  pasteTargetsForChannel(channel: Channel): { label: string; url: string }[]
-  // account-menu.js
-  buildAccountGroups(packs: RulePack[], activeId: string): AccountGroup[]
-  /** 公众号渠道账号头像用的微信绿标（1024 见方的 path）。 */
-  WECHAT_MP_PATH: string
+  extractSiteSummary(blocks: Json, opts?: { consume?: boolean; maxLen?: number }): string
+  // clipboard-links.js
+  extractClipboardLinks(html: string): ImportLink[]
+  extractClipboardListItems(html: string): Json
+  withListMarkers(text: string, items: Json): string
+  // clipboard.js
+  /** 复制一段纯文字：先在点击里同步选中复制，不成再用剪贴板接口并限时（部分 WebView 会一直挂着）。 */
+  copyText(text: string): Promise<boolean>
+  // events.js
+  EDITOR_EVENTS: EditorEvents
   // session-restore.js
   connectSessionRestore(args: { capture: () => Json; restore: (snap: Json) => boolean; rerender: (opts: Json) => unknown; onNotice: (notice: { mismatches: string[] } | null) => void }): void
   restoreCurrentChannel(): Promise<boolean>
@@ -326,9 +309,6 @@ export interface EditorKernel {
   clearCurrentChannel(): boolean
   captureChannel(channel: Channel): unknown
   restorePending(useCurrentRules: boolean): Promise<boolean>
-  // version-refresh.js
-  createVersionRefreshController(args: Json): { checkNow(): Promise<string>; start(): unknown; stop(): void }
-  stripBuildVersionFromLocation(): void
   // feishu-doc-import.js
   createFeishuDocumentImport(args: Json): FeishuImport
   createFeishuImportProgressTracker(args: { onChange: (snap: ProgressSnapshot) => void }): Json
@@ -349,36 +329,43 @@ export interface EditorKernel {
   withBlockEnabled(view: FooterPanelView, id: string, checked: boolean): Json
   withArtifactEnabled(view: FooterPanelView, id: string, checked: boolean): Json
   withImageField(override: Json, blockId: string, key: string, value: string, isDefault: boolean): Json
-  // FoodTalks 拖尾：site-footer-state.js、blocks/block-merge.js、blocks/asset-picker.js、site-base.js、editor-shell.js
+  // FoodTalks 拖尾：site-footer-state.js、blocks/block-merge.js、blocks/asset-picker.js、site-base.js
   readFooterPanelState(args: { storage: Storage; accountId: string; footerLib: Json }): Json
   saveFooterPanelState(args: { storage: Storage; accountId: string; footerLib: Json; enabled: boolean; segments: Json; order: string[]; fields: Json }): void
   activeFooterPreset(footerLib: Json): Json
   pickActivePreset(module: Json, presetId?: string): Json
   resolveAssetThumb(value: string, assetLibrary: Json, scope?: string): string
   siteURL(ref: string): string
-  extractSiteSummary(blocks: Json, opts?: { consume?: boolean; maxLen?: number }): string
-  foodTalksFetchErrorMessage(error: Json): string
+  stripBuildVersionSearch(search: string): { changed: boolean; search: string }
   // more-articles-editor.js
   createMoreArticlesEditor(args: { pushPreview: (cards: Json) => unknown; getArticleImageSrcs: () => string[] }): MoreArticlesEditor
   cropTitleOverlay(title: string, stageWidth: number): TitleOverlay
   /** rule-presets.js 整个模块，交给 active-rule.js。 */
   ruleModule: Json
-  urlModule: Json
   importTemplate(id: string): Promise<Template>
 }
 
-const MODULES = EDITOR_KERNEL
-
-let loading: Promise<EditorKernel> | null = null
-
-export function loadEditorKernel(): Promise<EditorKernel> {
-  loading ??= Promise.all(MODULES.map(path => kernel<Record<string, unknown>>(path))).then(mods => {
-    const [, , ruleModule, , urlModule] = mods
-    return Object.assign({}, ...mods, {
-      ruleModule,
-      urlModule,
-      importTemplate: async (id: string) => (await kernel<{ default: Template }>(`templates/${id}.js`)).default,
-    }) as EditorKernel
-  })
-  return loading
+/** 内核派发的编辑页事件名（public/js/events.js）。 */
+export interface EditorEvents {
+  inputStarted: string
+  sessionActivated: string
+  previewed: string
+  textReady: string
+  restored: string
+  cleared: string
+  rulesReady: string
+  moreArticlesReset: string
 }
+
+/** 不是哪个内核模块的导出、是取齐时拼上的（kernel-bridge 测试按名字跳过它们）。 */
+export const EDITOR_ASSEMBLED = ['ruleModule', 'importTemplate'] as const
+
+export const loadEditorKernel = kernelLoader(
+  EDITOR_KERNEL,
+  mods =>
+    ({
+      ...flatExports(mods),
+      ruleModule: mods['rule-presets.js'],
+      importTemplate: async (id: string) => (await kernel<{ default: Template }>(`templates/${id}.js`)).default,
+    }) as EditorKernel,
+)
