@@ -9,7 +9,7 @@ package main
 //     - 写成了：落终态；终态落不上时，任务已经到了终态就算成，否则转人工对账（站上已经改了，不能当没写）；
 //     - 当场拒收（凭证 401、带 JSON 的 403、网关 403 网页）：请求没进到业务，站上一定没动，不算不确定。
 //       撤回意图、落 failed 记在等凭证，凭证好了自己接着做（publish_foodtalks_credential_wait.go）；
-//       撤回没落盘时意图还在，照旧转人工对账；
+//       管理员当场点的修复（切导流尾）不记等凭证，原因回给点的人；撤回没落盘时意图还在，照旧转人工对账；
 //     - 业务错（HTTP 200、code≠0）和其余的错（超时、断线、5xx……）：一律当结果不确定，转人工对账，绝不盲重试。
 //
 // 快讯、客户投稿两条线的任务各存各的，用同一个分类；客户投稿建稿回业务错也停下等人（2026-12-15 用户选「都停下等人核对」），
@@ -62,6 +62,8 @@ type siteIntent struct {
 	inWindow    func(publishJob) bool
 	toFailed    func(j *publishJob, msg string)
 	toReconcile func(j *publishJob, reason string)
+	// manual 管理员当场点的修复：当场拒收只把原因回给点的人、再点一次，不记等凭证、不自己接着做。
+	manual bool
 }
 
 var (
@@ -94,6 +96,17 @@ var (
 		reconcile: publishStageRepublishReconciliationRequired, sentinel: errRepublishOutcomeUncertain,
 		failedNote: publishNotificationRepublishFailed, unsureNote: publishNotificationRepublishUncertain,
 		intent: func(j *publishJob) (*string, *string) { return &j.RepublishIntentKey, &j.RepublishIntentAt }}
+	siteIntentTrailerRepair = siteIntent{verb: "切导流尾", sentinel: errors.New("切导流尾结果不确定"), manual: true,
+		intent:   func(j *publishJob) (*string, *string) { return &j.TrailerRepairIntentKey, &j.TrailerRepairIntentAt },
+		inWindow: func(current publishJob) bool { return current.TrailerRepairState == trailerRepairUpdating },
+		toFailed: func(j *publishJob, msg string) {
+			j.TrailerRepairState = ""
+			j.TrailerRepairError = truncateRunes(msg, 500)
+		},
+		toReconcile: func(j *publishJob, reason string) {
+			j.TrailerRepairState = trailerRepairReconciliationRequired
+			j.TrailerRepairError = truncateRunes(reason, 500)
+		}}
 )
 
 // held 任务还停在这一步的外调窗口、意图还是这一把。
@@ -202,6 +215,9 @@ func (p *publishPipeline) settleSiteWrite(w siteWrite) (publishJob, bool, error)
 // releaseSiteIntent 外调被 FoodTalks 当场拒了：站上没动，撤掉意图、退回认领前的样子，落 failed 等凭证。
 func (p *publishPipeline) releaseSiteIntent(w siteWrite, cause error) error {
 	msg := publishAwaitingCredentialMessage(cause)
+	if w.in.manual {
+		msg = fmt.Sprintf("FoodTalks 没认这次请求，站上没动；换好凭证后再点一次：%v", cause)
+	}
 	_, swapped, err := p.store.updateIf(w.jobID, w.held, func(j *publishJob) {
 		k, a := w.in.intent(j)
 		*k, *a = "", ""
@@ -209,7 +225,9 @@ func (p *publishPipeline) releaseSiteIntent(w siteWrite, cause error) error {
 			w.release(j)
 		}
 		w.in.fail(j, msg)
-		j.WaitingFoodTalksCredential = true
+		if !w.in.manual {
+			j.WaitingFoodTalksCredential = true
+		}
 		if w.in.failedNote != "" {
 			enqueuePublishNotification(j, w.in.failedNote)
 		}
@@ -218,6 +236,9 @@ func (p *publishPipeline) releaseSiteIntent(w siteWrite, cause error) error {
 		reason := fmt.Sprintf("FoodTalks 拒了%s请求，但撤回%s意图没落盘；请人工核对（intent=%s）：%v", w.in.verb, w.in.verb, w.key, cause)
 		p.markSiteReconciliation(w.in, w.jobID, w.key, reason)
 		return fmt.Errorf("%w：%s", w.in.sentinel, reason)
+	}
+	if w.in.manual {
+		return errors.New(msg)
 	}
 	log.Printf("publish: job %d %s被 FoodTalks 当场拒绝，等凭证: %v", w.jobID, w.in.verb, cause)
 	if w.in.failedNote != "" {

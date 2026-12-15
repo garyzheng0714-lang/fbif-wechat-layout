@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 )
 
 type wechatTrailerRepairItem struct {
@@ -25,7 +26,67 @@ type wechatTrailerRepairReport struct {
 	Results  []wechatTrailerRepairItem `json:"results"`
 }
 
-// repairPublishedWechatTrailer 对已公开任务按当前规则重排并覆盖 FoodTalks。
+const (
+	trailerRepairUpdating               = "updating"
+	trailerRepairReconciliationRequired = "reconciliation_required"
+)
+
+// publishJobTrailerRepair 切导流尾写 FoodTalks 那一步（publishJob 内嵌，JSON 平铺），不改主 Stage。
+// updating 是可能已发出 UpdateNews，之后断了只能对账；reconciliation_required 是结果不确定，等人再点一次修复：
+// 先读线上稿，已经切好的只记到本地，还是旧稿的才再写。
+type publishJobTrailerRepair struct {
+	TrailerRepairState     string `json:"trailer_repair_state,omitempty"`
+	TrailerRepairIntentKey string `json:"trailer_repair_intent_key,omitempty"`
+	TrailerRepairIntentAt  string `json:"trailer_repair_intent_at,omitempty"`
+	TrailerRepairError     string `json:"trailer_repair_error,omitempty"`
+}
+
+func trailerRepairEligibility(job publishJob) error {
+	if job.Stage != publishStagePublished {
+		return fmt.Errorf("任务阶段 %s 不是已发布，不能覆盖线上正文", job.Stage)
+	}
+	if job.PublicationAction == publishPublicationActionManualCMS {
+		return errors.New("这篇是后台人工发布稿，流水线不能覆盖")
+	}
+	if job.FoodTalksNewsID <= 0 {
+		return fmt.Errorf("任务 #%d 没有 FoodTalks 资讯 id", job.ID)
+	}
+	if err := publishStagingTargetMismatch(job); err != nil {
+		return err
+	}
+	if strings.TrimSpace(job.BlocksJSON) == "" {
+		return fmt.Errorf("任务 #%d 缺少可重放的结构化正文", job.ID)
+	}
+	if publishSourceResyncBlocksOtherActions(job) {
+		return errors.New("这篇正在更新到最新，或上次更新结果待人工核对，先等它")
+	}
+	if job.TrailerRepairState == trailerRepairUpdating {
+		return errors.New("上一次切尾修复还在写 FoodTalks，等它回来")
+	}
+	return nil
+}
+
+// trailerRepair 一次切尾修复备好的：切好尾、图已转存的正文，和写进 FoodTalks 的正文、目录。
+type trailerRepair struct {
+	html     string
+	imageMap string
+	render   publishRenderResult
+	site     foodTalksNews
+}
+
+// apply 落到任务上；siteContent 是 FoodTalks 上现在的正文。
+func (r trailerRepair) apply(j *publishJob, siteContent string) {
+	j.ContentHTML = r.html
+	j.ImageMap = r.imageMap
+	recordSiteRender(j, r.render, publishRenderOutputHash(r.html))
+	j.SiteContentHash = publishRenderOutputHash(siteContent)
+	j.Error = ""
+	j.FailedStage = ""
+	j.publishJobTrailerRepair = publishJobTrailerRepair{}
+}
+
+// repairPublishedWechatTrailer 对已公开任务按当前规则重排，切掉导流尾后改 FoodTalks 上的正文和目录（红线 38）。
+// 和更新到最新一样先读线上稿：正文有人在 FoodTalks 后台改过就不覆盖；写前落意图，结果不确定转人工对账。
 // 不改 stage、不改 content_version、不重开审核：这是排版事故修复，不是新发布。
 func (p *publishPipeline) repairPublishedWechatTrailer(ctx context.Context, jobID int64) (publishJob, error) {
 	if publishWorkersPaused() {
@@ -35,33 +96,78 @@ func (p *publishPipeline) repairPublishedWechatTrailer(ctx context.Context, jobI
 	if err != nil {
 		return publishJob{}, err
 	}
-	if job.Stage != publishStagePublished {
-		return job, fmt.Errorf("任务阶段 %s 不是已发布，不能覆盖线上正文", job.Stage)
-	}
-	if job.FoodTalksNewsID <= 0 {
-		return job, fmt.Errorf("任务 #%d 没有 FoodTalks 资讯 id", job.ID)
-	}
-	if err := publishStagingTargetMismatch(job); err != nil {
+	if err := trailerRepairEligibility(job); err != nil {
 		return job, err
 	}
-	if strings.TrimSpace(job.BlocksJSON) == "" {
-		return job, fmt.Errorf("任务 #%d 缺少可重放的结构化正文", job.ID)
-	}
-
-	rulePackID, err := publishRulePackIDForJob(job)
+	repair, err := p.prepareTrailerRepair(ctx, job)
 	if err != nil {
 		return job, err
+	}
+	ft, err := p.siteAPI(job)
+	if err != nil {
+		return job, err
+	}
+	news, wrote, err := p.editLiveNews(ctx, ft, job.FoodTalksNewsID, liveNewsEdit{
+		readFailed: "切尾前读取 FoodTalks 现稿失败，未覆盖",
+		edit: func(news *foodTalksNews, live foodTalksNewsDetail) (bool, error) {
+			news.Content, news.TOC = repair.site.Content, repair.site.TOC
+			if live.Content == news.Content && live.TOC == news.TOC {
+				return false, nil // 线上已经是切好的（上次写成了、本地没记上）：只记到本地。
+			}
+			if foodTalksManualContentChanged(live.Content, job.ContentHTML, job.SiteContentHash) {
+				return false, errors.New("检测到 FoodTalks 后台已有人工修改（正文），未覆盖；导流尾请在 FoodTalks 后台手动删")
+			}
+			return true, nil
+		},
+		write: func(news foodTalksNews) error { return p.writeTrailerRepair(ctx, ft, job, repair, news) },
+	})
+	if err != nil {
+		if latest, loadErr := p.store.byID(job.ID); loadErr == nil {
+			return latest, err
+		}
+		return job, err
+	}
+	if wrote {
+		return p.store.byID(job.ID)
+	}
+	updated, swapped, err := p.store.updateIf(job.ID, trailerRepairUnchanged(job), func(current *publishJob) {
+		repair.apply(current, news.Content)
+	})
+	if err != nil {
+		return job, err
+	}
+	if !swapped {
+		return updated, errors.New("任务状态刚刚变化，请刷新后重试修复")
+	}
+	return updated, nil
+}
+
+// trailerRepairUnchanged 从读任务到落意图（或落本地）之间，这篇没被别处动过。
+func trailerRepairUnchanged(job publishJob) func(publishJob) bool {
+	return func(current publishJob) bool {
+		return current.Stage == publishStagePublished && current.ContentVersion == job.ContentVersion &&
+			current.FoodTalksNewsID == job.FoodTalksNewsID && current.ContentHTML == job.ContentHTML &&
+			current.SiteContentHash == job.SiteContentHash && current.TrailerRepairState == job.TrailerRepairState &&
+			!publishSourceResyncBlocksOtherActions(current)
+	}
+}
+
+// prepareTrailerRepair 按当前规则重排（固定切尾）、转存新出现的图，组装出要写进 FoodTalks 的正文。
+func (p *publishPipeline) prepareTrailerRepair(ctx context.Context, job publishJob) (trailerRepair, error) {
+	rulePackID, err := publishRulePackIDForJob(job)
+	if err != nil {
+		return trailerRepair{}, err
 	}
 	p.ensureRepostOriginalURL(ctx, &job)
 	result, err := p.renderSiteBody(ctx, rulePackID, job, "重排结果仍含公众号导流尾（%s）")
 	if err != nil {
-		return job, err
+		return trailerRepair{}, err
 	}
 
 	imageMap := map[string]string{}
 	if strings.TrimSpace(job.ImageMap) != "" {
 		if err := json.Unmarshal([]byte(job.ImageMap), &imageMap); err != nil {
-			return job, fmt.Errorf("任务 #%d 的图片映射无效：%w", job.ID, err)
+			return trailerRepair{}, fmt.Errorf("任务 #%d 的图片映射无效：%w", job.ID, err)
 		}
 	}
 	html := rewriteImgSrcs(result.HTML, imageMap)
@@ -72,57 +178,83 @@ func (p *publishPipeline) repairPublishedWechatTrailer(ctx context.Context, jobI
 	})
 	if len(pending) > 0 {
 		if p.ossUpload == nil {
-			return job, fmt.Errorf("重排后仍有未转存图片，且当前没有转存通道：%s", strings.Join(pending, "、"))
+			return trailerRepair{}, fmt.Errorf("重排后仍有未转存图片，且当前没有转存通道：%s", strings.Join(pending, "、"))
 		}
 		missing, err := imageMirror{
 			upload: p.ossUpload, attempts: 1,
 			failed: func(err error) error { return fmt.Errorf("修复转存图片失败：%w", err) },
 		}.run(ctx, pending, imageMap)
 		if err != nil {
-			return job, err
+			return trailerRepair{}, err
 		}
 		if len(missing) > 0 {
-			return job, fmt.Errorf("以下图片转存失败，拒绝用缺图正文覆盖已发布稿：%s", strings.Join(missing, "、"))
+			return trailerRepair{}, fmt.Errorf("以下图片转存失败，拒绝用缺图正文覆盖已发布稿：%s", strings.Join(missing, "、"))
 		}
 		html = rewriteImgSrcs(html, imageMap)
 	}
 	if leak := publishHTMLWechatTrailerLeak(html); leak != "" {
-		return job, fmt.Errorf("转存后正文仍含公众号导流尾（%s）", leak)
+		return trailerRepair{}, fmt.Errorf("转存后正文仍含公众号导流尾（%s）", leak)
 	}
-
 	mapJSON, err := json.Marshal(imageMap)
 	if err != nil {
-		return job, err
+		return trailerRepair{}, err
 	}
-	updated, swapped, err := p.store.updateIf(job.ID, func(current publishJob) bool {
-		return current.Stage == publishStagePublished && current.ContentVersion == job.ContentVersion &&
-			current.FoodTalksNewsID == job.FoodTalksNewsID
-	}, func(j *publishJob) {
-		j.ContentHTML = html
-		j.ImageMap = string(mapJSON)
-		recordSiteRender(j, result, publishRenderOutputHash(html))
-		j.Error = ""
-		j.FailedStage = ""
+	repair := trailerRepair{html: html, imageMap: string(mapJSON), render: result}
+	assembled := job
+	assembled.ContentHTML = html
+	repair.site, err = p.buildSiteNews(ctx, assembled, foodTalksPublishStatusPublished)
+	return repair, err
+}
+
+// writeTrailerRepair 落意图、改 FoodTalks、认结果（writeSite）；写成了才把切好的正文记到本地。
+func (p *publishPipeline) writeTrailerRepair(ctx context.Context, ft foodTalksAPI, job publishJob, repair trailerRepair, news foodTalksNews) error {
+	siteHash := publishRenderOutputHash(news.Content)
+	intentKey := fmt.Sprintf("foodtalks-trailer-repair:job-%d:%s", job.ID, siteHash)
+	_, swapped, err := p.store.updateIf(job.ID, trailerRepairUnchanged(job), func(current *publishJob) {
+		current.TrailerRepairState = trailerRepairUpdating
+		current.TrailerRepairIntentKey = intentKey
+		current.TrailerRepairIntentAt = pipelineNow(p).Format(time.RFC3339Nano)
+		current.TrailerRepairError = ""
 	})
 	if err != nil {
-		return job, err
+		return fmt.Errorf("落切尾意图失败，未覆盖：%w", err)
 	}
 	if !swapped {
-		return updated, fmt.Errorf("任务状态刚刚变化，请刷新后重试修复")
+		return errors.New("任务状态刚刚变化，请刷新后重试修复")
 	}
+	news.ID = job.FoodTalksNewsID
+	_, _, err = p.writeSite(siteWrite{
+		in: siteIntentTrailerRepair, jobID: job.ID, key: intentKey,
+		call: func() error { return ft.UpdateNews(ctx, news) },
+		unsure: func(err error) string {
+			return fmt.Sprintf("UpdateNews 结果不确定，系统不会自动重试（intent=%s）；%s：%v", intentKey, trailerRepairReconcileHint, err)
+		},
+		lost: func() string {
+			return fmt.Sprintf("FoodTalks 已返回改好，但本地落盘不确定（intent=%s）；%s", intentKey, trailerRepairReconcileHint)
+		},
+		settle: func(current *publishJob) { repair.apply(current, news.Content) },
+		done: func(current publishJob) bool {
+			return current.TrailerRepairState == "" && current.SiteContentHash == siteHash
+		},
+	})
+	return err
+}
 
-	ft, err := p.siteAPI(updated)
-	if err != nil {
-		return updated, err
+const trailerRepairReconcileHint = "先到 FoodTalks 后台看这篇，再点一次修复：线上已切好的只记到本地，还是旧稿的才再写"
+
+// recoverTrailerRepair 启动时还停在外调窗口的：进程在 UpdateNews 中途断了，结果不确定，转人工对账、不自动重放。
+func (p *publishPipeline) recoverTrailerRepair(job publishJob) {
+	if job.TrailerRepairState == trailerRepairUpdating {
+		p.markSiteReconciliation(siteIntentTrailerRepair, job.ID, job.TrailerRepairIntentKey,
+			"进程在 FoodTalks UpdateNews 调用窗口中断，结果不确定；"+trailerRepairReconcileHint)
 	}
-	if _, err := p.putAssembledNews(ctx, ft, updated); err != nil {
-		var put siteUpdateError
-		if errors.As(err, &put) {
-			return updated, fmt.Errorf("本地正文已切尾，但 FoodTalks UpdateNews 失败，请重试本修复：%w", put.err)
-		}
-		return updated, err
+}
+
+// monitorTrailerRepairJob 切尾修复结果不确定、等人核对的，记进待核对。
+func monitorTrailerRepairJob(status *publishMonitoringStatus, _ *publishJobWatch, job publishJob, now time.Time, _ int64) {
+	if job.TrailerRepairState == trailerRepairReconciliationRequired {
+		status.noteReconciliation(now, publishMonitoringAge(now, job.TrailerRepairIntentAt))
 	}
-	return updated, nil
 }
 
 func (p *publishPipeline) repairPublishedWechatTrailerLeaks(ctx context.Context, jobID int64) (wechatTrailerRepairReport, error) {

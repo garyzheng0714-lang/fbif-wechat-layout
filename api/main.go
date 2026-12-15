@@ -12,7 +12,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 )
@@ -31,7 +30,6 @@ func main() {
 	emitRegistry := flag.Bool("emit-registry", false, "print generated public/js/rule-packs/registry.js from accountCatalog and exit")
 	emitBlocks := flag.Bool("emit-blocks", false, "print generated public/js/blocks/block-registry.gen.js from blockTypeCatalog and exit")
 	emitRuleDefaults := flag.Bool("emit-rule-defaults", false, "print generated public/js/rule-defaults.gen.js from the built-in rule defaults and exit")
-	cmsResyncDay := flag.String("cms-resync-day", "", "one-off: re-PUT published FoodTalks homepage/source fields for this CST day (YYYY-MM-DD) and exit")
 	newLayoutKeyFlag := flag.Bool("new-layout-key", false, "发一把排版接口钥匙：打印钥匙（只这一次）和填进中台「接口调用方」表的指纹，然后退出")
 	flag.Parse()
 
@@ -57,10 +55,6 @@ func main() {
 	// codegen：从内置规则默认值生成 rule-defaults.gen.js（`npm run gen:rule-defaults`）。
 	if *emitRuleDefaults {
 		fmt.Print(renderRuleDefaultsJS())
-		return
-	}
-	if day := strings.TrimSpace(*cmsResyncDay); day != "" {
-		runCMSResyncAndExit(day, *rulesPath)
 		return
 	}
 

@@ -97,6 +97,9 @@ func sourceResyncEligibility(job publishJob) error {
 	if publishSourceResyncBlocksOtherActions(job) {
 		return errors.New("这篇文章正在重新同步，或上次结果待人工核对")
 	}
+	if job.TrailerRepairState != "" {
+		return errors.New("这篇的切导流尾修复还没确认写没写成，先在管理后台再点一次切尾修复")
+	}
 	if externalUpdatesInFlight(job) {
 		return errors.New("有第三方平台还在更新，等它更新完")
 	}
@@ -629,11 +632,7 @@ func monitorSourceResyncJob(status *publishMonitoringStatus, watch *publishJobWa
 			firstNonEmpty(job.SourceResyncCompletedAt, job.UpdatedAt), !status.waitingCredential(job)})
 	}
 	if job.SourceResyncState == publishSourceResyncReconciliationRequired {
-		status.ReconciliationRequired++
-		status.changesWhenOlderThan(now, startedAge, publishReconciliationCriticalAfter)
-		if startedAge > status.OldestReconciliationAgeSeconds {
-			status.OldestReconciliationAgeSeconds = startedAge
-		}
+		status.noteReconciliation(now, startedAge)
 	}
 }
 

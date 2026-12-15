@@ -50,7 +50,6 @@ var publishRouteGates = map[string]string{
 	"POST /api/publish/jobs/{id}/external/update":                 gateAdmin,
 	"POST /api/publish/news/{id}/repair-links":                    gateAdmin,
 	"POST /api/publish/jobs/{id}/ack-cms-published":               gateAdmin,
-	"POST /api/publish/cms-resync":                                gateAdmin,
 	"POST /api/publish/jobs/{id}/repair-wechat-trailer":           gateAdmin,
 	"POST /api/publish/repair-wechat-trailer":                     gateAdmin,
 	"POST /api/publish/jobs/{id}/retry-external-distribution":     gateAdmin,
@@ -237,7 +236,7 @@ func TestPublishFeatureOrder(t *testing.T) {
 		"credential-wait: recoverEnd watch",
 		"wechat-meta: routes",
 		"repair-links: routes",
-		"trailer-repair: routes",
+		"trailer-repair: recoverJob routes monitorJob",
 	}
 	var got []string
 	for _, f := range publishFeatures() {

@@ -334,8 +334,7 @@ curl http://127.0.0.1:9000/api/health
 | `POST` | `/api/publish/jobs/{id}/card-refresh` | 用当前代码重出审核卡。任务已有 `ReviewCardMsgIDs` 映射时，当前群有 id 就原位更新、没有就发新卡；只带 legacy `ReviewCardMsgID` 的旧任务仍可能回退更新旧群。需管理员或部署专用令牌 |
 | `POST` | `/api/publish/jobs/{id}/risk-recheck` | 对待审任务用当前 prompt 真正重跑风险检查并更新卡片；不等同于只换样式的 `card-refresh` |
 | `POST` | `/api/publish/jobs/{id}/notification-replay` | 重放失败通知 outbox；只救通知投递，不重跑业务阶段 |
-| `POST` | `/api/publish/cms-resync` | 按北京日期补写已公开稿的 `isLatest` 与来源 ID；不改本地状态机 |
-| `POST` | `/api/publish/jobs/{id}/repair-wechat-trailer` | 对单篇已公开稿按当前规则切除微信导流尾并覆盖 FoodTalks，不重开审核 |
+| `POST` | `/api/publish/jobs/{id}/repair-wechat-trailer` | 对单篇已公开稿按当前规则切除微信导流尾、改 FoodTalks 上的正文和目录，不重开审核；先读线上稿，正文在后台被人改过就不覆盖，写前落意图，结果不确定转人工对账（看过 FoodTalks 后台再点一次：线上已切好的只记到本地） |
 | `POST` | `/api/publish/repair-wechat-trailer` | 扫描并修复流水线可安全覆盖的已公开泄漏稿；CMS 人工稿优先 |
 | `POST` | `/api/publish/jobs/{id}/sync-wechat-meta` | 已公开稿的封面/摘要与公众号对齐，只替换没人手改过的字段；公众号「原创」「转载」标记变了时，网站上没人手改过的来源类型、来源一起改，回包 `source_changed` |
 | `POST` | `/api/publish/jobs/{id}/home-banner` | FBIF食品饮料创新的头条补建 FoodTalks 官网首页轮播图（不看是不是当天，建过的不建第二张），见 [docs/foodtalks-home-banner.md](docs/foodtalks-home-banner.md) |

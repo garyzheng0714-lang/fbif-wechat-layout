@@ -74,7 +74,6 @@ func publishFeatures() []publishFeature {
 		{name: "cms-sync", start: (*publishPipeline).startCMSPublicationSync,
 			routes: func(mux *http.ServeMux, p *publishPipeline, auth *authService) {
 				registerManualCMSRoutes(mux, p, auth)
-				registerCMSResyncRoutes(mux, p, auth)
 			}},
 		{name: "notifications",
 			recoverJob: func(p *publishPipeline, job publishJob) bool { p.recoverPublishNotification(job); return true },
@@ -123,7 +122,10 @@ func publishFeatures() []publishFeature {
 			watch: func(p *publishPipeline, notify func()) { p.foodTalksAuth.onFlip(notify) }},
 		{name: "wechat-meta", routes: registerPublishWechatMetaRoutes},
 		{name: "repair-links", routes: registerRepairLinksRoutes},
-		{name: "trailer-repair", routes: registerTrailerRepairRoutes},
+		{name: "trailer-repair",
+			recoverJob: func(p *publishPipeline, job publishJob) bool { p.recoverTrailerRepair(job); return true },
+			routes:     registerTrailerRepairRoutes,
+			monitorJob: monitorTrailerRepairJob},
 	}
 }
 

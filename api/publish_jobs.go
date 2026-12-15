@@ -138,6 +138,7 @@ type publishJob struct {
 	ProofreadReminder publishProofreadReminder `json:"proofread_reminder,omitzero"`
 	publishJobExternalOutbox
 	publishJobSourceResync
+	publishJobTrailerRepair
 	publishJobIntents
 	// M5 AI 预填发布参数（enriching 阶段落库；AI 失败时是规则兜底值，任务照常推进）。
 	// 口径见 docs/editorial-norms-foodtalks.md（M7 从编辑部历史文章倒推）。

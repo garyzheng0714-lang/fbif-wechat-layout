@@ -2,15 +2,14 @@ package main
 
 // publish_published_update.go — 改已经公开的 FoodTalks 稿，各处的做法都在这张表里（红线 26：CMS 手工稿为准）：
 //
-//	谁                               读现稿  人工改过的                         外调前落 intent  改什么
-//	更新到最新（source-resync）       读      正文被人改过就不覆盖，其余按现稿   落，不确定进核对  正文、目录；来源判定变了且没人改过，来源跟着改
-//	封面摘要对齐（sync-wechat-meta）  读      只换没人改过的封面、摘要           不落              封面、摘要
-//	补链接（repair-links）            读      在现稿上改几处                     不落              正文几处；来源类型、来源、分类
-//	切导流尾（repair-wechat-trailer） 不读    按任务整篇重新组装后覆盖           不落              全部字段
-//	补 CMS 字段（cms-resync）         不读    同上                               不落              全部字段
+//	谁                               人工改过的                         外调前落 intent  改什么
+//	更新到最新（source-resync）       正文被人改过就不覆盖，其余按现稿   落，不确定进核对  正文、目录；来源判定变了且没人改过，来源跟着改
+//	切导流尾（repair-wechat-trailer） 正文被人改过就不覆盖，其余按现稿   落，不确定进核对  正文、目录
+//	封面摘要对齐（sync-wechat-meta）  只换没人改过的封面、摘要           不落              封面、摘要
+//	补链接（repair-links）            在现稿上改几处                     不落              正文几处；来源类型、来源、分类
 //
-// 读现稿的三处走 editLiveNews，不读的两处走 putAssembledNews；回公众号重抓走 refetchPublishedWechat。
-// 后两处不读现稿、几处不落 intent 是现状，改不改等用户定。
+// 都先读现稿（editLiveNews），没改到的字段一律按现稿写回；回公众号重抓走 refetchPublishedWechat。
+// 切导流尾 2026-12-15 起先读现稿、写前落意图（用户选「改成先读线上稿」）；按天整篇覆盖的补 CMS 字段工具同日删掉。
 
 import (
 	"context"
@@ -46,25 +45,6 @@ func (p *publishPipeline) editLiveNews(ctx context.Context, ft foodTalksAPI, new
 		return news, true, fmt.Errorf("写回网站失败: %w", err)
 	}
 	return news, true, nil
-}
-
-// siteUpdateError 网站稿已组装好，UpdateNews 这一步失败（调用方各自说清本地改到了哪）。
-type siteUpdateError struct{ err error }
-
-func (e siteUpdateError) Error() string { return e.err.Error() }
-func (e siteUpdateError) Unwrap() error { return e.err }
-
-// putAssembledNews 按任务整篇重新组装、覆盖网站稿，不读现稿。组装失败回零值。
-func (p *publishPipeline) putAssembledNews(ctx context.Context, ft foodTalksAPI, job publishJob) (foodTalksNews, error) {
-	news, err := p.buildSiteNews(ctx, job, foodTalksPublishStatusPublished)
-	if err != nil {
-		return foodTalksNews{}, err
-	}
-	news.ID = job.FoodTalksNewsID
-	if err := ft.UpdateNews(ctx, news); err != nil {
-		return news, siteUpdateError{err}
-	}
-	return news, nil
 }
 
 // wechatRefetch 两处报错原文不同（卡片和管理接口原样显示），各自传。needBlocks：要重排正文的，没解析出正文块就停。

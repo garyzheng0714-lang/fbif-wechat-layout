@@ -269,7 +269,7 @@ func (w *publishJobWatch) noteProcessing(age int64) {
 	}
 }
 
-// noteReconciliation 主流程或第三方平台有一项结果不确定、待人核对，已经 age 秒。
+// noteReconciliation 主流程、第三方平台、更新到最新或切导流尾有一项结果不确定、待人核对，已经 age 秒。
 func (s *publishMonitoringStatus) noteReconciliation(now time.Time, age int64) {
 	s.ReconciliationRequired++
 	s.changesWhenOlderThan(now, age, publishStageClassReconcile.stuckAfter())
