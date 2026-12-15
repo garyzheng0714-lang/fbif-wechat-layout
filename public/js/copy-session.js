@@ -65,7 +65,7 @@ export function createCopySession() {
       copyActionGate.invalidate();
       retryGate.invalidate();
     },
-    // 文章级重置（新文章导入 / goBack / 快照恢复 / 纯文字重置）唯一入口：
+    // 文章级重置（新文章导入 / 清空文章 / 快照恢复 / 纯文字重置）唯一入口：
     // 所有在途异步回写全部作废。新增 gate 时在此登记，调用方零改动。
     resetForNewArticle() {
       articleInputGate.invalidate();

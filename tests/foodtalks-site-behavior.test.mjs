@@ -667,12 +667,9 @@ test('尾部清理：公众号"提示："页脚起全切，并补网站口径页
   assert.doesNotMatch(joined, /预览时标签不可点/, '"预览时标签不可点"应被切除');
   assert.doesNotMatch(joined, /欢迎转发朋友圈/, '公众号页脚应被切除');
   assert.doesNotMatch(joined, /fbifmedia/, '公众号商务合作微信号应被切除');
-  // 二维码图（mmbiz）也随尾部切除
   assert.equal(out.filter(e => e.k === 'img').length, 0, '尾部二维码图应被切除');
-  // 参考来源保留
   assert.ok(out.some(e => e.k === 'ref-header'), '参考来源段头保留');
   assert.ok(out.some(e => e.k === 'ref-item'), '参考来源条目保留');
-  // 末尾补了网站口径提示页脚
   const last = out[out.length - 1];
   assert.equal(last.k, 'tip', '末尾应是网站口径提示页脚');
   assert.equal(last.title, '提示：', 'tip 应有 title 字段');

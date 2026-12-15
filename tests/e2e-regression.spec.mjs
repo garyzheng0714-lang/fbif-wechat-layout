@@ -55,8 +55,6 @@ const BREAKPOINTS = [
 
 const RESULTS = [];
 
-// ============ Helpers ============
-
 function watchConsoleErrors(page) {
   const errors = [];
   page.on('console', msg => {
@@ -98,8 +96,6 @@ async function submitLink(page, url) {
   await importBox(page).fill(url);
   await importBox(page).press('ControlOrMeta+Enter');
 }
-
-// ============ Test Suite ============
 
 test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
   // ---- Scenario 1: 初始空状态 ----
@@ -746,7 +742,6 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
   });
 });
 
-// ---- Generate report after all tests ----
 test.afterAll(async () => {
   const reportPath = path.join(SCREENSHOT_DIR, 'regression-report.json');
   fs.writeFileSync(reportPath, JSON.stringify(RESULTS, null, 2), 'utf-8');

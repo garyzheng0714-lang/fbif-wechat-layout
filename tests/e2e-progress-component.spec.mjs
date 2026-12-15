@@ -4,7 +4,7 @@
 // 2026-12-10 改成点新编辑器（frontend/src/editor）：进度行是飞书组件库的 Progress（名字「导入进度」），
 // 不再直接改进度条的 DOM 摆状态，改成真导入一篇、把正文图片的请求拦住不放，让进度停在「正在准备正文图片」
 // 那一步再量。导入链路本身由 e2e-preview-speed / e2e-feishu-import-progress 覆盖。
-// 原来「分母未知时隐藏百分比」那条删了：新进度条没有不确定态，一直显示百分比（报告里记为界面问题）。
+// 「分母未知时隐藏百分比」不在这里考：分母未知时左栏只写阶段、不画进度条（frontend/src/editor/ImportPanel.tsx）。
 import { test, expect } from '@playwright/test';
 import {
   DOCX_MIME,

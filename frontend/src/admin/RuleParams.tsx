@@ -66,7 +66,7 @@ function FieldControl({ field, value, onChange }: { field: RuleField; value: Jso
   return <NumberField label={field.label} value={value} min={field.min} max={field.max} step={field.step} onChange={onChange} />
 }
 
-/** 样张：只读排版参数，和旧版后台的样例一样。 */
+/** 样张：只读排版参数。 */
 function SamplePaper({ config: c }: { config: Json }) {
   const paragraph = {
     fontSize: `${c.font_size}px`,

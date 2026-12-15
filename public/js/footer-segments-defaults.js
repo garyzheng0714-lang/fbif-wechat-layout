@@ -30,7 +30,6 @@ export function segmentLabel(key) {
   return hasSegmentLabel(key) ? SEGMENT_LABELS[key] : key;
 }
 
-/** 表里有这个段的中文名。 */
 export function hasSegmentLabel(key) {
   return typeof key === 'string' && key in SEGMENT_LABELS;
 }

@@ -42,7 +42,7 @@ function footerSegmentEnabledForBlock(id, block, effectiveSegments, footerEnable
 }
 
 // FoodTalks：命门是扁平参数（muted_color 等）必须并进去，否则网站模板读不到，
-// 后台改颜色不生效（见 specs/2026-05-28-unified-rule-engine-design.md §3）。
+// 后台改颜色不生效。
 //   footerState     site-footer-state.js readFooterPanelState 的结果（页脚开关、逐段开关、顺序、页脚库）
 //   segmentFields   本篇换过的页脚图/文字（{段: fields}），没换过传 {}
 //   applyArticleOverrides  把本篇手改（换图、换 BD 名片）套进页脚库；没手改时原样返回

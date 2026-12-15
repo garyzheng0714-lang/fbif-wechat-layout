@@ -303,7 +303,6 @@ export function createMoreArticlesEditor({ pushPreview, getArticleImageSrcs = ()
       cards = cards.filter(c => c !== card);
       persist();
     },
-    /** 拖拽排序：把这张卡挪到第 toIndex 位。 */
     move(key, toIndex) {
       const from = cards.findIndex(c => info(c).key === key);
       const to = Math.max(0, Math.min(cards.length - 1, toIndex));

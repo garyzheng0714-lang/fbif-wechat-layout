@@ -332,7 +332,7 @@ test('API and render units keep service hardening', async () => {
 });
 
 test('high-severity vulnerable dependencies are rejected before every deploy', async () => {
-  // dependency-review-action 需要 GitHub Advanced Security 依赖图，本私有仓库不支持，
+  // dependency-review-action 要 GitHub Advanced Security 依赖图，仓库当时是私有的、用不了，
   // 每次都假红（2026-10-08 删除）。漏洞依赖由 deploy 前必跑的 P0 考试拦截。
   const p0 = await text('.github/workflows/p0-monitoring-contract.yml');
   const pkg = JSON.parse(await text('package.json'));

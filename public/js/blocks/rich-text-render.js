@@ -122,7 +122,7 @@ function renderInlineNode(node, ch, inherited, href = '') {
 // richTextToInline 把中性富文本 html 转成渠道 inline-style HTML。
 //   parseDoc(html) → document（querySelectorAll/childNodes）
 //   ch: { span(styleObj, inner), link(href, styleObj, inner), pWrap(align, inner) }
-//       可选 text(styleObj, textHtml, href) + baseFontSize：给了就每段字自己出（见 renderInlineNode 上的说明）
+//       可选 text(styleObj, textHtml, href) + baseFontSize：给了就每段字自己出（见 linkHref 上面那段说明）
 export function richTextToInline(html, parseDoc, ch) {
   if (!html || !String(html).trim()) return '';
   // parseDoc 返回「内容容器」：生产 = DOMParser 的 body（浏览器自动补 html/body）；测试 = linkedom

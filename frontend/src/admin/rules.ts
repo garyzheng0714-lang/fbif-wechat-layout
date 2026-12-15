@@ -23,7 +23,7 @@ import {
 } from './rule-data'
 
 // 规则后台的数据层：读规则总表、换账号用的规则、存规则、删规则。
-// 存规则的拼法照旧版后台 savePresetWithFooter：可视化表单只覆盖公共字段，账号专属字段和模块原样往返。
+// 存规则时可视化表单只覆盖公共字段，账号专属字段和模块原样往返。
 
 export function fetchRulesDoc(): Promise<RulesDoc> {
   return api<RulesDoc>('api/rules/admin/presets', { cache: 'no-store' })

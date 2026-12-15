@@ -9,7 +9,6 @@ function isImmediateSafeCardSrc(url) {
   return isMmbizUrl(url) || isBitmapDataImageUrl(url);
 }
 
-// ---- HTML generation ----
 function escAttr(s) {
   return String(s == null ? '' : s)
     .replace(/&/g, '&amp;')
@@ -17,11 +16,6 @@ function escAttr(s) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
 }
-
-// PNG placeholder for empty card slots (imported constant; see the module
-// comment for why it must be a bitmap, not SVG). Rendered as the <img src> so
-// the empty card has the same DOM shape as a real card — copy the HTML to
-// WeChat, then swap each placeholder image via WeChat's "替换图片" UI.
 
 const DEFAULT_CARD_INSET_PX = 8;
 const CARD_SECTION_BASE_STYLE = 'margin:0;';
@@ -62,9 +56,9 @@ function cardHTML(card, index, insetPx) {
   const marginTop = index === 0 ? 'margin-top:0px;' : 'margin-top:12px;';
   const sectionStyle = cardSectionStyle(insetPx);
 
-  // Empty card (no URL pasted yet): render the same block image shape as a real
-  // card, with a neutral-gray SVG as the src. The <img> stays in place for
-  // direct replacement in WeChat's editor.
+  // Empty card (no URL pasted yet): same block image shape as a real card, with the
+  // PNG placeholder as the src (must be a bitmap, see more-articles-placeholder.js).
+  // The <img> stays in place for direct replacement via WeChat's "替换图片" UI.
   if (!rawImgurl) {
     return (
       `<section style="${sectionStyle}${marginTop}"><p style="${CARD_P_STYLE}">` +

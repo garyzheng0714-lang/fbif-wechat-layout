@@ -227,8 +227,9 @@ function siteEngineConfig(flat, entry, { withFooter }) {
   return { ...flat, behavior: entry.behavior || {}, modules };
 }
 
-// renderArticle({packId, title, source, blocks, isRepost, withFooter, originalTitle, provenance}) → { html, imgN, headingN }
-// blocks 契约 = api/wechat_blocks.go 的 Block JSON（/api/fetch-article、/api/html-to-blocks 的输出）。
+// renderArticle({packId, title, source, blocks, isRepost, withFooter, ruleMode, ruleSnapshot, originalTitle, provenance, asWritten})
+//   → { html, imgN, headingN, resolved_rule, renderer_build_sha, output_hash }
+// blocks 契约 = api/article_blocks.go 的 Block JSON（/api/fetch-article、/api/html-to-blocks 的输出）。
 // packId（默认 fbif）：registry 里的账号，按 CHANNELS 表选渲染器与渠道参数；未知 packId 显式 400。
 // withFooter（默认开）：按生产规则 bottom_blocks 渲染整段页脚——与网页版人工排版同一数据源、
 // 同一渲染器（公众号转载走 repost 预设：提示声明 + Bobo 名片等）。

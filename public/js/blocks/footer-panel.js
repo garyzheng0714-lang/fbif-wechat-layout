@@ -64,7 +64,6 @@ export function withImageField(override, blockId, key, value, isDefault) {
   return next;
 }
 
-// ---- 显隐覆盖的清洗 ----
 function cleanVisibility(value) {
   if (!isObj(value)) return {};
   const out = {};
@@ -262,7 +261,6 @@ export function withFooterEnabled(view, checked) {
   return finishVisibility(next);
 }
 
-// 改某个模块的显隐：返回新的显隐覆盖。
 export function withBlockEnabled(view, id, checked) {
   const next = cleanVisibility(view._ctx.visibility);
   const blocks = { ...(next.blocks || {}) };

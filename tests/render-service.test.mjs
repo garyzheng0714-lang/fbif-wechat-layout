@@ -21,7 +21,7 @@ const { stripExternalAnchors } = await import('../public/js/engine.js');
 
 const sampleBlocks = [
   { k: 'txt', runs: [{ type: 'txt', text: '雀巢宣布收购某植物基品牌，交易金额未披露。' }] },
-  // Block 契约（api/wechat_blocks.go / fbif.js classifyBlocks）：h、cap 读 text；txt、bq、li 读 runs。
+  // Block 契约（api/article_blocks.go / fbif.js classifyBlocks）：h、cap 读 text；txt、bq、li 读 runs。
   { k: 'h', text: '交易细节' },
   {
     k: 'txt',

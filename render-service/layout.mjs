@@ -6,10 +6,10 @@
 // （卡片要编辑挑、要画布合成，同网页上把这一块关掉）。
 //
 // 网页上哪一步对应这里哪一行：
-//   粘贴链接   editor-shell.js createUrlImportHandler → _handleBlocks(isRepost=true)；FoodTalks 先 extractSiteSummary 摘走导语
+//   粘贴链接   editor-shell.js createUrlImportHandler → handleBlocks(isRepost=true)；FoodTalks 先 extractSiteSummary 摘走导语
 //   上传 Word  handleFile → parseDocx → processDocx（isRepost=false）
 //   上传 .md   handleFile → processMd；阅读模式抓回的 Markdown 也走这里（isRepost=true）
-//   粘贴文字   _handleText：没有图片链接逐行排正文（页脚看账号；行首记号与行内链接、加粗照 Markdown 认），有图片链接按 Markdown 排
+//   粘贴文字   handleText：没有图片链接逐行排正文（页脚看账号；行首记号与行内链接、加粗照 Markdown 认），有图片链接按 Markdown 排
 //
 // 和旧的 render.mjs（/render，发布流水线与 Feed 在用）是两个进程，互不 import、全局互不影响。
 // 全局状态（规则、模板、localStorage）按篇重置，所以一次只排一篇：layout() 自己排队。
@@ -21,7 +21,7 @@ import JSZip from 'jszip';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-// 出错时回给 Go 的 code（Go 那边 layoutNodeErrorCodes 一一对应）。
+// 出错时回给 Go 的 code（Go 那边 layoutNodeError 翻成对外的错误码）。
 export class LayoutError extends Error {
   constructor(code, message, status = 422) {
     super(message);
@@ -141,7 +141,7 @@ export async function loadLayoutEngine({ publicDir, fetchRules, origin, build = 
     return templates.get(id);
   }
 
-  // 等于页面打开这个账号：拉规则（只认服务端的）→ 规则原样 → syncWorkflowControls/syncEngineConfig，
+  // 等于页面打开这个账号：拉规则（只认服务端的）→ 规则原样 → 排版配置（siteEngineConfig / mpEngineConfig），
   // 建这一篇的 RenderContext（新开一篇：本机没存过底部区块覆盖，即 {}）。
   async function openAccount(pack, { hideMoreArticles }) {
     storage = memoryStorage();

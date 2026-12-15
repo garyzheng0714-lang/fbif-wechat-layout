@@ -1,6 +1,5 @@
 // FoodTalks 网站排版模板 — 输出 inline-style HTML，给 FoodTalks 网站后台编辑器粘贴用
-// 输出契约（M2，基于 8 篇真实 foodtalks.cn 文章采样对齐，参见
-// docs/superpowers/specs/2026-05-27-foodtalks-site-layout-design.md）：
+// 输出契约（M2，基于 8 篇真实 foodtalks.cn 文章采样对齐）：
 //   - <h2>/<h3>/<h4> 按原稿层级输出；config.modules.mctoc.enabled 开启时带锚点 ID
 //   - <p style="text-align: justify;"> 所有段落两端对齐
 //   - 空行：<p style="text-align: justify;"><br></p>（显式标签）
@@ -14,7 +13,7 @@ const assetQuery = new URL(import.meta.url).search;
 const { esc, escAttr, parseMdRuns, parseMdFrontmatter, markdownFileBlocks, markdownFileTitle, markdownImageLine } = await import('../parser.js' + assetQuery);
 // 逐字标点口径（挨着中文才转、括号成对转）在中性的 punctuation.js，与公众号的整段口径同一份行首序号、缩写定义。
 const { normalizeChinesePunctuation, pairedParens } = await import('../punctuation.js' + assetQuery);
-// 等价于: import { applyFoodTalksBehavior, FBIF_FOOTER_HTML } from '../rule-behavior-foodtalks.js'
+// 等价于: import { applyFoodTalksBehavior, buildFooterHtml, ... } from '../rule-behavior-foodtalks.js'
 // 用动态 import 是为了配合浏览器端的 cache-busting assetQuery
 const behaviorModule = await import('../rule-behavior-foodtalks.js' + assetQuery);
 const { applyFoodTalksBehavior, buildFooterHtml, compileSiteRegex, pickSiteTipSourceUrl, isSeriesSiteConfig } = behaviorModule;
@@ -61,16 +60,11 @@ const { siteBlockRenderers } = siteBlocksModule;
 
 // ---- 图片注释智能识别 ----
 
-// 图片注释关键词（参考 /tmp/foodtalks-research/FoodtalksArticleLayout/layout-tool.html:1061-1074）
 const IMAGE_CAPTION_KEYWORDS = [
   '图片来源', '资料来源', '数据来源', '来源',
   '制图', '截图', '图注', '注：',
   'Source', 'Photo', 'Image', 'Credit',
 ];
-
-// ---- 标题启发式识别 ----
-// detectHeadingLevel / isBoldHeading / promoteHeuristicHeadings 已抽到 heading-detect.js
-// （顶部 import）。这里只保留图注识别等模板本地逻辑。
 
 function hasImageCaptionKeyword(text, keywords) {
   if (!text) return false;
@@ -372,9 +366,6 @@ function renderParagraph(runs, elem = {}, config = {}) {
   }
   return `<p style="text-align: justify;">${inner}</p>`;
 }
-
-// adaptiveImageWidth（横图600/长图400/普通竖图高375且宽不低于300）已抽到
-// image-width.js（顶部 import），可独立单测。
 
 function imageWidthOptions(config = {}) {
   const imgCfg = (config && config.image) || {};
@@ -814,7 +805,6 @@ function render(rawElems, config = {}) {
       prevWasStandaloneLink = false;
       continue;
     }
-    // p
     const standalone = isStandaloneLinkParagraph(e.runs);
     lines.push(renderParagraph(e.runs || [], e, config));
     const next = elems[i + 1];
@@ -842,8 +832,7 @@ function render(rawElems, config = {}) {
   // 网站 v2 底部识别（统一打包）：取 active preset 的 blocks（复用 block-merge 的 pickActivePreset）。
   // 仅含 rich_html 区块才认作「网站底部」——rich_html 是网站特有的页脚段类型，公众号 v2
   // presets 是 text/image/spacer 原子、不含 rich_html，故据此区分「网站自己的底部」与
-  // 「mergeRuleDefaults 泄漏进来的公众号 bottom_blocks」（rich_html 特征解决了旧 schema_version
-  // 无法区分公众号 v2 泄漏的问题——前任推迟的 templateId 标记不再必需）。
+  // 「mergeRuleDefaults 泄漏进来的公众号 bottom_blocks」。
   const _ap = (bottomBlocks && typeof bottomBlocks === 'object') ? pickActivePreset(bottomBlocks) : {};
   const bbActiveBlocks = (_ap && typeof _ap.blocks === 'object') ? _ap.blocks : null;
   const bbIsSiteFooter = bbActiveBlocks && Object.keys(bbActiveBlocks).some(k => bbActiveBlocks[k] && bbActiveBlocks[k].type === 'rich_html');
@@ -1009,7 +998,7 @@ async function classifyMd(text) {
 }
 
 // ---- Blocks 分类（从后端 /api/fetch-article 来的结构化块） ----
-
+// 服务端 /api/fetch-article 返回的 block 字段契约见 api/article_blocks.go：
 // 服务端 /api/fetch-article 返回的 block 字段契约见 api/wechat_blocks.go：
 // 类型在 `b.k`（img/h/cap/txt/bq/li），图片地址 `b.src`、宽度 `b.dataW`（字符串），
 // 文本在 `b.runs` 或 `b.text`。产出的 elem 结构与 classifyDocx 一致，下游 render
@@ -1104,8 +1093,6 @@ function layoutSiteElems(elems, config, { behaviorOpts, decideHeadings = true, p
 function engineConfigOf(opts) {
   return (opts && opts.context && opts.context.engineConfig) || {};
 }
-
-// ---- Template export ----
 
 export default {
   id: 'foodtalks-site',

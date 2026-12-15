@@ -222,7 +222,6 @@ export function createArticleCheck({
     };
     set('proof-error', view ? ranges.fixes.filter((_, i) => !isApplied(view.fixes[i])) : []);
     set('proof-issue', ranges.issues);
-    // 待核的平时不画，展开那一栏才画（灰色虚线）。
     set('proof-note', notesOpen ? ranges.notes : []);
   }
 

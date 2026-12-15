@@ -25,7 +25,7 @@ const assetLibrary = {
 const OUTER_OPEN = '<section style="text-align: center;" data-card-inset="8">';
 
 // v2 双预设 FBIF 默认（对应 api/rule_bottom_blocks.go: defaultMpBottomBlocksModuleV2）渲染断言。
-// 视觉关键属性 golden；像素级 1:1 由公众号后台复制最终确认（CLAUDE.md UI 协议）。
+// 视觉关键属性 golden；像素级 1:1 由公众号后台复制最终确认。
 function fbifV2Module() {
   const textB = (content, bold, size, color, align) => ({ type: 'text', enabled: true, fields: { content, bold, font_size: size, text_color: color, align } });
   const sp = (h) => ({ type: 'spacer', enabled: true, fields: { height: h } });

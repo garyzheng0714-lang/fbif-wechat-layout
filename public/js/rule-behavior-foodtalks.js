@@ -10,8 +10,6 @@
 //   - k:'ref-header'  参考来源段头
 //   - k:'ref-item'    参考来源条目（[1] [2] 等，遇非 [n] 段则停止）
 //   - k:'footer-note' 文末图源/作者小字（网站「什么是系列」口径）
-//
-// 规则来源：docs/superpowers/specs/2026-05-27-foodtalks-site-layout-design.md §4
 
 import {
   ASSET_LIBRARY_DEFAULT,
@@ -127,8 +125,6 @@ function collectFollowingText(elems, i) {
   return s;
 }
 
-// elemText / stripSectionPrefix / hasSectionPrefix 已收敛到 rule-behavior-utils.js（见顶部 import）。
-
 // 网站「什么是系列」包（behavior.params.site_variant=ft-series）：网站模板、联系区排版与这里共用这一个判断。
 export { isSeriesSiteConfig };
 
@@ -217,13 +213,6 @@ export function stripWechatTrailer(elems, markers, signatures, externalMarkers, 
   return { elems, cutWechatTip: false };
 }
 
-// 网站口径提示页脚（替换公众号页脚）。格式对齐 foodtalks.cn 发布版：
-//   提示：
-//   *本文为FBIF食品饮料创新（ID：FoodInnovation）原创《标题》，不代表FoodTalks
-//   立场，转载请联系出处。
-// 标题缺失时省略书名号段，保持声明仍可读。
-// 返回值拆为 title（"提示："）+ rest_runs（正文 runs 数组，保留链接），
-// 供 foodtalks-site.js 的 tip 分支渲染为两段式。
 const OWN_ACCOUNT_NAME_RE = /FBIF|食品饮料创新|FoodInnovation|^FoodTalks$/i;
 
 export function isOwnAccountName(name) {
@@ -245,6 +234,13 @@ export function pickSiteTipSourceUrl(data = {}, elems = []) {
   return submitted;
 }
 
+// 网站口径提示页脚（替换公众号页脚）。格式对齐 foodtalks.cn 发布版：
+//   提示：
+//   *本文为FBIF食品饮料创新（ID：FoodInnovation）原创《标题》，不代表FoodTalks
+//   立场，转载请联系出处。
+// 标题缺失时省略书名号段，保持声明仍可读。
+// 返回值拆为 title（"提示："）+ rest_runs（正文 runs 数组，保留链接），
+// 供 foodtalks-site.js 的 tip 分支渲染为两段式。
 export function buildSiteFooterTipElem(title, opts = {}) {
   const t = String(title || '').trim();
   const behavior = opts.behavior || {};

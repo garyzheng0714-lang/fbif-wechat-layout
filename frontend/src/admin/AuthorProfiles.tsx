@@ -17,7 +17,7 @@ function uniqueProfileID(module: Json, base = 'author_default') {
   return id
 }
 
-/** 照旧版 ensureEditableProfiles：至少有一个方案，每个方案都有自己的别名组。 */
+/** 至少有一个方案，每个方案都有自己的别名组。 */
 function editable(raw: Json): Json {
   const m = normalizeArticleFooterDefaultsData(raw)
   if (!isObj(m.author_aliases)) m.author_aliases = {}

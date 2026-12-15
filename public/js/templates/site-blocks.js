@@ -2,7 +2,7 @@
 //
 // 红线 #19：网站渲染器与公众号渲染器物理隔离——本文件不 import fbif.js / mp-blocks.js，
 // 只 import 中性的 asset-library（占位符解析）。网站口径与公众号不同：颜色用 hex 直出（不转 rgb）、
-// 无 mp-quote 字体栈、署名走 #888888（见 docs/superpowers/specs/2026-05-28-unified-rule-engine-design.md §1.2）。
+// 无 mp-quote 字体栈、署名走 #888888。
 //
 // rich_html：原样输出 html_lines（复刻现有页脚段，字节一致，网站默认仍走此型）。
 // 语义化块（name_card/qr_card/titled_media/image/declaration）：字段化，网站口径样式，

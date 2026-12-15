@@ -9,7 +9,6 @@ import { assetAllowedInScope, normalizeAssets } from '../asset-library.js';
 // 无 scope（后台管理员视图）：列出全部素材
 const inScope = (a, scope) => !scope || assetAllowedInScope(a, scope);
 
-// resolveAssetThumb 把字段值（{{asset#id}} / {{asset:usage}} / 直接 url）解析成可显示的缩略图 url。
 export function resolveAssetThumb(value, assetLibrary, scope = 'global') {
   const v = String(value == null ? '' : value).trim();
   if (!v) return '';

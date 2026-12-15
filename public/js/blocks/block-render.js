@@ -10,7 +10,7 @@ import { resolveBlocks, flattenFields } from './block-merge.js';
 //   module:   config.modules.bottom_blocks（后台默认）
 //   override: 单篇覆盖 { enabled?, order?, overrides:{ id:{enabled?,fields?} } }
 //   renderers: { <type>: (fields, ctx) => htmlStringOrEmpty }；缺该 type 的渲染器则跳过该块（该渠道不支持）。
-//   ctx: 透传给渲染器（含 block 元信息）；ctx.presetId 在 v2 双预设下选 active 预设（v1 忽略）。
+//   ctx: 透传给渲染器（含 block 元信息）；ctx.presetId 选 active 预设。
 export function renderBottomBlocksHtml(module, override, renderers, ctx = {}) {
   const resolved = resolveBlocks(module, override, { presetId: ctx && ctx.presetId });
   if (!resolved.enabled) return '';
@@ -18,7 +18,7 @@ export function renderBottomBlocksHtml(module, override, renderers, ctx = {}) {
   for (const block of resolved.blocks) {
     if (!block.enabled) continue;
     const render = renderers && renderers[block.type];
-    if (typeof render !== 'function') continue; // 该渠道未实现此区块类型 → 跳过（不报错，保持鲁棒）
+    if (typeof render !== 'function') continue;
     const html = render(flattenFields(block), { ...ctx, block });
     if (html) parts.push(html);
   }

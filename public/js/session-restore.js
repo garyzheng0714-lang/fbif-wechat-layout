@@ -1,5 +1,3 @@
-// session-restore.js
-//
 // Cross-channel editor draft preservation. Drafts are scoped to the exact
 // channel/account/document and carry rule/build fingerprints, so a snapshot
 // from another account or an older renderer can never be restored silently.

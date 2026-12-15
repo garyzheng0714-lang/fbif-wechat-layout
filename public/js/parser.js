@@ -1,5 +1,5 @@
 // DOCX/Markdown parsing — pure functions, no browser dependencies
-// (except DOMParser which is available in Node 20+ via jsdom if needed)
+// (except DOMParser: the browser's, or the one render-service/dom-parser.mjs installs)
 
 import { convertRuns, convertText } from './punctuation.js';
 import { createListMarkers, NO_LIST_MARKER } from './docx-list-markers.js';
@@ -25,7 +25,6 @@ const WECHAT_IMAGE_CDN_RE = /\bhttps?:\/\/[^\s"'<>)]*(?:mmbiz\.qpic\.cn|mmbiz\.q
 const MARKDOWN_IMAGE_RE = /!\[[^\]]*]\(\s*<?https?:\/\/[^)\s>]+/i;
 const HTML_IMAGE_RE = /<img\b[^>]*\bsrc\s*=\s*["']?https?:\/\//i;
 
-// ---- XML Namespaces ----
 export const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 export const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 export const WP = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
@@ -484,9 +483,8 @@ export function extractParagraph(p, ridToFile, ridToUrl, styleSheet = null, list
 }
 
 // ---- DOCX Infrastructure ----
-// Note: parseDocx depends on JSZip (global) and DOMParser (browser).
-// It stays here for co-location with extractParagraph, but is only
-// callable in a browser environment.
+// Note: parseDocx depends on JSZip (global) and DOMParser: the browser's, or the
+// ones render-service/layout.mjs installs (globalThis.JSZip, dom-parser.mjs).
 export async function parseDocx(file) {
   const zip = await JSZip.loadAsync(file);
 

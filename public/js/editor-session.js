@@ -214,7 +214,6 @@ async function buildFooterWithMoreArticles(ctx, baseFooterHtml, opts = {}) {
   return mergeMoreArticleCards(transformed, cardsForFooter);
 }
 
-// ---- App Initialization ----
 // 编辑器页面把界面交给 host：引擎只改 host 的界面状态（host.set），预览正文仍写进 host.contentArea，
 // 界面怎么画由页面决定。返回编辑器要用的全部操作（导入、重排、复制、清空、存取草稿）。
 //   host.contentArea   预览正文容器（引擎写 innerHTML，页面不渲染它里面）
@@ -406,10 +405,10 @@ export function initApp(initialTemplate, host) {
 
   // Cache the latest parsed inputs so rerender() can re-run template.process*
   // with the new config without re-parsing the source file.
-  let _lastRenderInput = null;
   // shape: { kind: 'docx'|'md'|'blocks', payload: <data>, isRepost, title? }
-  let _articleSession = null;
+  let _lastRenderInput = null;
   // shape: { input, title, articleHtml, footerHtml, stats, articleMeta, articleFooterProfile, bottomBlocksOverride, bottomBlocksAccountId, sourceIsDocx, bodyOnly }
+  let _articleSession = null;
 
   async function parseFileToArticleInput(file, isRepost, opts = {}) {
     const sourceIsDocx = file.name.toLowerCase().endsWith('.docx');
@@ -595,7 +594,7 @@ export function initApp(initialTemplate, host) {
 
   // URL-import structured-blocks entry point. Used when the server responds
   // to /api/fetch-article with {title, blocks} (preferred path — preserves
-  // visual signals). Falls back to _handleFile with a synthetic .md File
+  // visual signals). Falls back to handleFile with a synthetic .md File
   // when the server returns {title, content} (Jina Reader fallback for
   // non-WeChat pages whose direct fetch has no body).
   async function handleBlocks(data, opts) {
@@ -625,9 +624,6 @@ export function initApp(initialTemplate, host) {
       if (typeof template.processBlocks !== 'function') {
         throw new Error('当前模板不支持 blocks 路径');
       }
-      // await: processBlocks is synchronous today but we're inside an
-      // async context anyway, and future work (e.g. image pre-fetch)
-      // might make it async. The await has zero cost on plain returns.
       const bodyOnly = !!((opts && opts.bodyOnly) || (data && data.bodyOnly));
       // 粘贴纯文本只排正文、不生成页脚。规则服务还没确认时也必须立刻出预览，
       // 不能卡在 waitForActiveRuleConfigReady 上变成「框里有字、右侧空白」。
@@ -726,7 +722,7 @@ export function initApp(initialTemplate, host) {
       ? { ...cached, articleArtifactOverride, articleFooterProfileOverride }
       : cached;
     // Use a local repost flag so we don't pollute the module-level _isRepost,
-    // which handleFile / _handleBlocks set per upload and other code paths read.
+    // which handleFile / handleBlocks set per upload and other code paths read.
     try {
       const t0 = performance.now();
       const result = await renderArticleInput(renderInput);
@@ -894,8 +890,7 @@ export function initApp(initialTemplate, host) {
       importProgress?.cancel?.('superseded');
       return false;
     };
-    // 本地上传的图片准备进度：把真实 done/total 写进进度条，占准备阶段
-    // 98%→99.5% 这一小段，进度只前进、不倒退。
+    // 本地上传的图片准备进度：把真实 done/total 写进进度条，进度只前进、不倒退。
     // 图片准备（回填 40→75%）与像素确认（解码 75→95%）是导入的主要耗时，
     // 因此占进度条的主段；文案里的 done/total 与这里的百分比必须互相自洽。
     const LOCAL_PHASE_RANGE = { materialize: [40, 75], decode: [75, 95] };
@@ -1352,7 +1347,7 @@ export function initApp(initialTemplate, host) {
 
   // 新文章导入：把「更多文章」卡片重置为规则默认列表 + 作废上一篇在途的预热 job——两步必须原子。
   // 只清卡片不作废 job，旧 job 会在卡片重置之后、showPreview 之前的窗口（两个 await + setTimeout）
-  // 里 resolve，此时 seq 未变 → 通过 742 校验 → saveMoreArticlesCards 把上一篇卡片写回存储，
+  // 里 resolve，此时 moreArticlesGate 未作废 → 回写校验照样通过 → saveMoreArticlesCards 把上一篇卡片写回存储，
   // 下一篇 loadMoreArticlesCards 读到旧卡片（跨文章污染；codex re-review #3）。
   function resetMoreArticlesForNewArticle() {
     saveMoreArticlesCards(makeFreshUploadCards());
@@ -1436,7 +1431,6 @@ export function initApp(initialTemplate, host) {
 
     setChrome({ view: 'article', bodyOnly, title: bodyOnly ? '' : title });
 
-    // Apply theme CSS variables to contentArea for preview
     if (window._activeConfig) applyThemeVars(contentArea, window._activeConfig.config);
     const renderedImages = opts?.preparedPreview
       ? commitPreparedPreviewContent(contentArea, opts.preparedPreview)
@@ -1676,7 +1670,6 @@ export function initApp(initialTemplate, host) {
     }
   }
 
-  // ---- Conversion Log ----
   const _convLog = [];
   function logConv(level, msg, detail) {
     const entry = { time: new Date().toISOString(), level, msg };
@@ -2042,7 +2035,6 @@ export function initApp(initialTemplate, host) {
     );
   }
 
-  // ---- 清空当前文章 ----
   function clearArticle() {
     copySession.resetForNewArticle();
     _articleInputPending = false;
@@ -2067,7 +2059,6 @@ export function initApp(initialTemplate, host) {
     dispatchArticleEvent(EDITOR_EVENTS.cleared);
   }
 
-  // ---- Real-time theme updates ----
   function updateThemePreview(config) {
     if (contentArea) applyThemeVars(contentArea, config);
   }

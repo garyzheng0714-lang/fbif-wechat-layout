@@ -19,7 +19,7 @@ test('公众号和网站入口地址栏不带构建号，旧收藏打开后也�
   await context.close();
 });
 
-// FoodTalks 编辑页认得出来：左栏有「文章顶部信息」（旧页面是那张卡里的标题框 #siteArticleTitleInput）。
+// FoodTalks 编辑页认得出来：左栏有「文章顶部信息」。
 test('公众号入口打开网站账号，跳到网站排版页', async ({ browser }) => {
   const context = await newEditorContext(browser);
   const page = await context.newPage();

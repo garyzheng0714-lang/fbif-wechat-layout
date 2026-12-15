@@ -28,7 +28,7 @@ import { createSiteEditor, foodTalksFetchErrorMessage, type SiteEditor, type Sit
 import { createVersionRefreshController, stripBuildVersionFromLocation } from './version-refresh'
 
 // 编辑器的控制层：把排版内核（导入、排版、复制、规则、草稿、飞书导入、校对）接到页面状态上。
-// 启动顺序、账号切换的回滚、规则就绪门都照原来两个编辑器页面的做法（红线 25 先来后到），页面只照 store 画。
+// 启动顺序、账号切换的回滚、规则就绪门都守红线 25（先来后到），页面只照 store 画。
 
 export interface RuleView {
   state: string
@@ -665,7 +665,7 @@ export function createEditorController({
     },
     submit: () => submit(host.get().input.text, host.get().input.links),
     uploadFiles: (files: File[]) => void engine?.uploadFiles(files),
-    /** 只收起导入框下面那张文件卡，预览不动（和原来的叉一样）。 */
+    /** 只收起导入框下面那张文件卡，预览不动。 */
     removeFile() {
       host.set({ file: null })
       site?.importCleared()

@@ -79,7 +79,6 @@ function carryDocxMeta(e) {
   };
 }
 
-// ── 主分类：中性 elem → 系列 elem ──
 export function classifySeries(neutralElems, config = {}) {
   const elems = Array.isArray(neutralElems) ? neutralElems : [];
   const level1Re = seriesRegex(config, 'level1_regex', SERIES_REGEX.level1_regex);
@@ -121,7 +120,6 @@ export function classifySeries(neutralElems, config = {}) {
     if (e.k === 'img') { refMode = false; out.push({ k: 'img', src: e.src || '', w: e.w, aspect: e.aspect, blankBefore: e.blankBefore, ...(e.swipe ? { swipe: e.swipe } : {}) }); continue; }
     // 共享层已配对的图注
     if (e.k === 'cap') { out.push({ k: 'cap', text: e.text || '', runs: e.runs }); continue; }
-    // 表格透传
     if (e.k === 'table') { refMode = false; out.push({ k: 'table', rows: e.rows || [], colWidths: e.colWidths || [] }); continue; }
 
     // 目录：标题 + 其后连续的一级序号行（遇 blankBefore 视为正文起点，停止收集）
@@ -202,7 +200,6 @@ export function classifySeries(neutralElems, config = {}) {
       continue;
     }
 
-    // 标题分级
     if (isHeadingLike(e)) {
       if (!e.skipHeadingPromote && level1Re.test(plain)) {
         const stripped = plain.replace(level1Re, '').trim();

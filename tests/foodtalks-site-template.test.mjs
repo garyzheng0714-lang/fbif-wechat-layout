@@ -2,8 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-// 该模板用 dynamic import 取内核模块，无法在 Node 里完整加载。
-// 第一版用源码 grep 校验关键输出形态契约；M2 之后用 jsdom 跑真实渲染。
+// 这里按源码查模板的输出形态契约；在 Node 里真实加载模板跑渲染的见 tests/foodtalks-site-docx.test.mjs。
 
 let templateSource;
 test.before(async () => {
@@ -20,25 +19,6 @@ test('foodtalks-site template declares correct id and formats', () => {
   assert.match(templateSource, /processMd\s*\(/);
   assert.match(templateSource, /processBlocks\s*\(/);
 });
-
-// 旧 M1 契约「h2/h3 无 inline 样式」+「BLANK_LINE = '<p><br /></p>'」已被 M2 契约取代：
-// 标题现在带 mctoc_ id（由 config.modules.mctoc.enabled 开关，参见后文 M2 case），
-// BLANK_LINE 现在含 text-align: justify（参见后文 M2 case）。
-// 规则七：显式择一，不折中——M2 即为当前 spec 目标。
-
-// 旧 M1 契约「图片 600px centered」已被 M2 契约取代：
-// 图片现在用 display:block + margin:auto + class="mc-img"，
-// 宽度走 adaptiveImageWidth 自适应，不再硬编码 600px style 字符串
-// （参见后文 M2 case「图片 wrapper display:block + margin:auto + mc-img」）。
-
-// 旧 M1 契约「图注 12px #7f7f7f」+「参考来源 16px #7f7f7f」已被 M2 契约取代：
-// 图注现在用 #888888（参见后文 M2 case「图注颜色 #888888」），
-// 参考来源改为 14px #888888 走 ref-header / ref-item 分支。
-// 文件头注释也同步更新到 M2，避免 ghost-pass。
-
-// 旧 M1 契约「auto-numbers references with [1] [2] [3]」已被 M2 契约取代：
-// 自动编号 ensureReferenceNumber 函数已删除，改为保留作者原始 [n] 标记
-// 由行为模板 applyFoodTalksBehavior 识别 ref-header / ref-item（参见后文 M2 case）。
 
 // 图宽规则（用户 2026-05-30 确认，依据基石 news/62285）：竖图(高>宽)400，横图600。
 // adaptiveImageWidth 抽到 image-width.js，真实行为单测见 tests/image-width.test.mjs。
@@ -129,9 +109,8 @@ test('正文以 tip 提示声明收尾时，底部页脚前不插分隔空行（
 });
 
 test('foodtalks-site DOCX 分类委托共享模块 docx-article-model（与公众号共用结构层）', () => {
-  // 旧契约「源码含 stripDocxPreambleBeforeAuthor」已过时：前置剥离等结构分类已下沉到
-  // 共享模块 docx-article-model.js（公众号与网站共用一套）。前置剥离/图片取图等行为
-  // 改由真实端到端测试 tests/foodtalks-site-docx.test.mjs 覆盖（规则九：测意图非实现）。
+  // 前置剥离等结构分类在共享模块 docx-article-model.js（公众号与网站共用一套），
+  // 行为由 tests/foodtalks-site-docx.test.mjs 端到端覆盖（规则九：测意图非实现）。
   assert.match(templateSource, /classifyDocxArticle/, '必须 import 共享分类函数');
   assert.match(templateSource, /docx-article-model/, '必须 import 自共享数据模块（红线#19：不互相 import 渲染器）');
   const classifyDocxMatch = templateSource.match(/function\s+classifyDocx[\s\S]*?\n\}/);
@@ -153,10 +132,8 @@ test('foodtalks-site detects 作者 / Author with colon', () => {
 });
 
 // ========== 改造目标契约（M2，2026-05-27） ==========
-// 这些 case 在改造完成前会 FAIL，改造进行中逐步变绿。
 
 test('M2: renderParagraph outputs justify-aligned <p>', () => {
-  // 改造后 renderParagraph 必须输出 <p style="text-align: justify;">...
   assert.match(
     templateSource,
     /text-align:\s*justify/,
@@ -173,7 +150,6 @@ test('M2: BLANK_LINE 是 <p style="text-align: justify;"><br></p>', () => {
 });
 
 test('M2: 图注颜色是 #888888（不再是 #7f7f7f）', () => {
-  // renderImageCaption 必须用 #888888
   const captionFnMatch = templateSource.match(
     /function\s+renderImageCaption\s*\([\s\S]+?\n\}/
   );

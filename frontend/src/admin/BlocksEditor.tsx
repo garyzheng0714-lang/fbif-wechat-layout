@@ -32,7 +32,7 @@ const KIND_ORDER = ['text', 'image', 'recommendations', 'spacer']
 
 const isV2 = (m: Json) => Number(m?.schema_version) >= 2 && Array.isArray(m?.presets)
 
-/** 整理成能编辑的样子（照旧版 normalizeModuleShape）。 */
+/** 整理成能编辑的样子。 */
 function shape(raw: Json): Json {
   const mod = isObj(raw) ? clone(raw) : { schema_version: 2, enabled: false, presets: [] }
   const fix = (p: Json, i: number) => {
