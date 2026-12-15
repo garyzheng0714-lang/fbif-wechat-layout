@@ -265,7 +265,7 @@ func serveContribListener(cp *contribPipeline) *http.Server {
 	go func() {
 		// 端口一时被占（上一个进程还没退干净）就退避再试，不让入口一直不开；关服务后 ErrServerClosed 退出。
 		for delay := time.Second; ; delay = min(delay*2, time.Minute) {
-			err := srv.ListenAndServe()
+			err := serveHTTP(srv)
 			if err == nil || errors.Is(err, http.ErrServerClosed) {
 				return
 			}

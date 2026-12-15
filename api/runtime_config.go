@@ -531,3 +531,13 @@ func tikhubAPIKey() string { return strings.TrimSpace(os.Getenv("TIKHUB_API_KEY"
 
 // jinaOutboundProxy Jina Reader 出国的代理（socks5，与 Feed 同一出口），原样交给 newJinaReaderHTTPClient 认。
 func jinaOutboundProxy() string { return os.Getenv("JINA_OUTBOUND_PROXY") }
+
+// handoverEnv 只读 systemd 和本机交接器下发的进程信息。
+func handoverEnv(key string) string {
+	switch key {
+	case "LISTEN_PID", "LISTEN_FDS", "FBIF_HANDOVER_READY", "FBIF_HANDOVER_JOBS":
+		return os.Getenv(key)
+	default:
+		panic("unknown handover variable")
+	}
+}

@@ -608,9 +608,9 @@ test('layout renderer unit is installed, health-checked, rolled back and snapsho
   const reloadAt = activate.indexOf('systemctl daemon-reload');
   const hubAt = activate.indexOf('require_hub_env fbif-render-layout "$HUB_RENDER_ENV"');
   const enableAt = activate.indexOf('systemctl enable fbif-render-layout');
-  const restartAt = activate.indexOf('systemctl restart fbif-render-layout');
+  const restartAt = activate.indexOf('systemctl reload fbif-render-layout');
   const healthAt = activate.indexOf('wait_runtime_config_ok http://127.0.0.1:19098/healthz config_schema_version');
-  const apiRestartAt = activate.indexOf('systemctl restart fbif-api');
+  const apiRestartAt = activate.indexOf('systemctl reload fbif-api');
   assert.ok(installAt > 0 && installAt < reloadAt && reloadAt < hubAt && hubAt < enableAt && enableAt < restartAt &&
     restartAt < healthAt && healthAt < apiRestartAt,
     '装单元 → daemon-reload → 核对读中台文件 → enable → 重启 → 健康检查，都在 API 重启之前（在回滚窗口里）');
@@ -685,7 +685,7 @@ test('nginx site file and its sites-enabled link are installed, nginx -t checked
     const installAt = activate.indexOf('install_nginx_site');
     const firstServiceAt = activate.indexOf('install_file api_service');
     const reloadAt = activate.indexOf('systemctl reload nginx');
-    assert.ok(installAt > 0 && installAt < firstServiceAt && reloadAt > activate.indexOf('systemctl restart fbif-api'),
+    assert.ok(installAt > 0 && installAt < firstServiceAt && reloadAt > activate.indexOf('systemctl reload fbif-api'),
       '站点文件先装、先 nginx -t，服务都起好了才 reload');
     const rollbackImpl = shellFunction(script, 'rollback_impl');
     assert.match(rollbackImpl, /nginx -t -q \|\| failed=1/);
@@ -807,4 +807,21 @@ test('preflight stops loudly until FBIF-工作台 routes /layout/ to Go 9001 wit
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test('deployment requires the API and both render processes to be managed before replacing files', async () => {
+  const source = await projectFile('deploy/scripts/deploy-transaction.sh');
+  const gate = shellFunction(source, 'require_handover');
+  assert.match(shellFunction(source, 'validate_release'), /\n  require_handover\n/);
+  const command = [
+    'set -eu',
+    'die() { exit 9; }',
+    'systemctl() { case "$*" in *"$1"*" $BAD") echo no;; *) echo yes;; esac; }',
+    gate,
+    'require_handover',
+  ].join('\n');
+  for (const BAD of ['fbif-api', 'fbif-render', 'fbif-render-layout']) {
+    await assert.rejects(execFileAsync('bash', ['-c', command], { env: { ...process.env, BAD } }), { code: 9 });
+  }
+  await execFileAsync('bash', ['-c', command], { env: { ...process.env, BAD: 'unrelated' } });
 });

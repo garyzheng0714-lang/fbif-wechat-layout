@@ -21,6 +21,8 @@ import (
 const defaultDataDir = "data"
 
 func main() {
+	shutdownSignal, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
 	host := flag.String("host", "127.0.0.1", "API server listen address; production stays on loopback behind nginx")
 	port := flag.Int("port", 9000, "API server port")
 	_ = flag.String("db", "", "legacy ignored SQLite database path")
@@ -95,8 +97,12 @@ func main() {
 		log.Fatalf("规则库校验失败：%v", err)
 	}
 
-	// 谁在用只读入口给的 X-FBIF-User、调飞书用本人授权（auth_login.go）；飞书授权的后台续期只支持单实例，部署是原地重启。
-	authService, err := newRuntimeAuthService(context.Background(), *rulesPath)
+	addr := net.JoinHostPort(*host, strconv.Itoa(*port))
+	if err := waitForLayoutOwner(addr); err != nil {
+		log.Fatalf("排版服务交接失败：%v", err)
+	}
+	// 飞书授权的后台续期和任务文件都只能由当前进程持有。
+	authService, err := newRuntimeAuthService(shutdownSignal, *rulesPath)
 	if err != nil {
 		log.Fatalf("登录服务启动失败：%v", err)
 	}
@@ -218,14 +224,12 @@ func main() {
 	registerChannelRoutes(mux, publicDir)
 	mux.Handle("/", cacheStatic(http.FileServer(http.Dir(publicDir))))
 
-	addr := net.JoinHostPort(*host, strconv.Itoa(*port))
 	log.Printf("FBIF server listening on %s (API + static from %s)", addr, publicDir)
 	srv := newHTTPServer(addr, authService.Wrap(withSecurityHeaders(mux)))
-	shutdownSignal, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stopSignals()
+
 	shutdownHook := func(ctx context.Context) error {
 		for _, contribSrv := range contribSrvs {
-			_ = contribSrv.Shutdown(ctx)
+			_ = drainHTTP(ctx, contribSrv)
 		}
 		return publishPipe.shutdownWorkers(ctx)
 	}
@@ -250,7 +254,7 @@ func newHTTPServer(addr string, handler http.Handler) *http.Server {
 
 func serveUntilShutdown(shutdownSignal context.Context, srv *http.Server, shutdownHook func(context.Context) error) error {
 	errCh := make(chan error, 1)
-	go func() { errCh <- srv.ListenAndServe() }()
+	go func() { errCh <- serveHTTP(srv) }()
 
 	select {
 	case err := <-errCh:
@@ -269,7 +273,7 @@ func serveUntilShutdown(shutdownSignal context.Context, srv *http.Server, shutdo
 		log.Printf("FBIF server shutting down gracefully")
 		ctx, cancel := context.WithTimeout(context.Background(), gracefulShutdownTimeout)
 		defer cancel()
-		shutdownErr := srv.Shutdown(ctx)
+		shutdownErr := drainHTTP(ctx, srv)
 		if shutdownHook != nil {
 			shutdownErr = errors.Join(shutdownErr, shutdownHook(ctx))
 		}

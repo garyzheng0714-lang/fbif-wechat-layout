@@ -1,3 +1,4 @@
+import { listenOptions, ready } from './socket-activation.mjs';
 // render-service/server.mjs — 渲染服务 HTTP 壳。
 // 只监听 127.0.0.1（对外由 Go API 的 /api/render 代理），双层 Bearer 校验。
 // 端点：POST /render（渲染）、GET /healthz（存活，无鉴权）。
@@ -83,6 +84,8 @@ const server = createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, '127.0.0.1', () => {
+process.once('SIGTERM', () => server.close(() => process.exit(0)));
+server.listen(listenOptions('127.0.0.1', PORT), async () => {
+  await ready();
   console.log(`[render] listening on 127.0.0.1:${PORT} (token ${TOKEN ? '已配置' : '缺失——请求将被拒'})`);
 });

@@ -48,7 +48,7 @@ WORKBENCH_LOGIN_GATE=/etc/nginx/snippets/fbif-login-gate.conf
 API_SERVICE_TARGET=/etc/systemd/system/fbif-api.service
 RENDER_SERVICE_TARGET=/etc/systemd/system/fbif-render.service
 # 排版接口（/api/layout/v1）的排版程序：同一份 render-service 代码的另一个进程（layout-server.mjs，19098），
-# PartOf=fbif-render，跟着它重启。第一次部署时还没有这个单元，所以部署前不要求它在跑。
+# 三个进程各自交接，部署前逐一检查。
 RENDER_LAYOUT_SERVICE_TARGET=/etc/systemd/system/fbif-render-layout.service
 CONFIG_SCHEMA_TARGET=/etc/fbif-layout/env-schema.json
 # 监控 watchdog 已于 2026-08-06 迁往监控端 FoodTalks_Feed（服务名 fbif-link-watchdog）。
@@ -173,6 +173,15 @@ require_workbench_layout() {
   fi
 }
 
+require_handover() {
+  local unit
+  for unit in fbif-api fbif-render fbif-render-layout; do
+    [[ "$(systemctl show --property=CanReload --value "$unit")" == yes ]] ||
+      die "$unit 还没有接管端口，未切换版本"
+    systemctl is-active --quiet "$unit.socket" || die "$unit.socket 未就绪，未切换版本"
+  done
+}
+
 validate_release() {
   local required
   for required in \
@@ -202,6 +211,7 @@ validate_release() {
     command -v "$command_name" >/dev/null || die "missing remote command: $command_name"
   done
 
+  require_handover
   systemctl is-active --quiet fbif-api || die "fbif-api is not active before deploy"
   systemctl is-active --quiet fbif-render || die "fbif-render is not active before deploy"
   systemctl is-active --quiet nginx || die "nginx is not active before deploy"
@@ -342,11 +352,11 @@ rollback_impl() {
 
   # 首次部署原本没有站点文件、软链接时，restore_path 会删掉失败候选而不恢复任何文件。
   nginx -t -q || failed=1
-  systemctl restart fbif-render || failed=1
+  systemctl reload fbif-render || failed=1
   if [[ -e "$RENDER_LAYOUT_SERVICE_TARGET" ]]; then
-    systemctl restart fbif-render-layout || failed=1
+    systemctl reload fbif-render-layout || failed=1
   fi
-  systemctl restart fbif-api || failed=1
+  systemctl reload fbif-api || failed=1
   systemctl reload nginx || failed=1
   wait_http_ok http://127.0.0.1:19096/healthz 20 || failed=1
   if [[ -e "$RENDER_LAYOUT_SERVICE_TARGET" ]]; then
@@ -446,12 +456,12 @@ activate_release() {
   [[ "$(systemctl show --property=FragmentPath --value fbif-render-layout)" == "$RENDER_LAYOUT_SERVICE_TARGET" ]] ||
     die "fbif-render-layout is not using the versioned unit"
   require_hub_env fbif-render-layout "$HUB_RENDER_ENV"
-  systemctl restart fbif-render
+  systemctl reload fbif-render
   wait_runtime_config_ok http://127.0.0.1:19096/healthz config_schema_version
   systemctl enable fbif-render-layout >/dev/null
-  systemctl restart fbif-render-layout
+  systemctl reload fbif-render-layout
   wait_runtime_config_ok http://127.0.0.1:19098/healthz config_schema_version
-  systemctl restart fbif-api
+  systemctl reload fbif-api
   wait_runtime_config_ok http://127.0.0.1:9001/api/health config_schema_version
   systemctl reload nginx
 
@@ -469,7 +479,7 @@ unpause_release() {
   mv -f -- "$next_env" "$ENV_TARGET"
   # 从这里开始任务恢复和外部副作用可能发生；调用方必须先完成候选 release 验收，
   # 且此后不得自动 rollback 到旧二进制/旧 env。
-  systemctl restart fbif-api
+  systemctl reload fbif-api
   wait_runtime_config_ok http://127.0.0.1:9001/api/health config_schema_version
 }
 

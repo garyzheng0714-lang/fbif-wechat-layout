@@ -1,3 +1,4 @@
+import { listenOptions, ready } from './socket-activation.mjs';
 // render-service/layout-server.mjs — 排版接口的 Node 排版进程（HTTP 壳）。
 // 只监听 127.0.0.1，只给本机 Go 调（POST /api/v1/layout 的排版一步，见 api/layout_api.go）；Bearer RENDER_TOKEN。
 // 端点：POST /layout（排一篇，载体与回包见 layout.mjs）、GET /healthz（存活，无鉴权）。
@@ -77,7 +78,9 @@ async function main() {
   });
   const server = createServer(createLayoutHandler({ layout: engine.layout, token, configSchemaVersion, build }));
   server.requestTimeout = 0; // 长稿可能排一两分钟，超时由 Go 那边管
-  server.listen(port, '127.0.0.1', () => {
+  process.once('SIGTERM', () => server.close(() => process.exit(0)));
+  server.listen(listenOptions('127.0.0.1', port), async () => {
+    await ready();
     console.log(`[layout] listening on 127.0.0.1:${port} build=${build} (token ${token ? '已配置' : '缺失——请求将被拒'})`);
   });
 }
