@@ -205,11 +205,12 @@ func defaultRuleAccounts(now string) map[string]ruleAccount {
 // v19→v20（2026-10-15）：tail_credit_regex 补齐编辑在 FoodTalks 后台手删/手挪的文末人员行
 // （新媒体编辑/视觉/新视觉/创意/总编辑/审核/翻译/编译/采访/英文来源/中文编辑，两个角色可用「/」并列）；
 // 仅覆盖 ft-default-v1。
-const currentBuiltinRuleVersion = 20
+// ft-default v21、foodtalks-mp v18：FoodTalks 投稿单独加链接，转公众号时识别新的页脚起点。
+const currentBuiltinRuleVersion = 21
 const defaultBuiltinRuleVersion = 16
 const fbifBuiltinRuleVersion = 21
 const ftSeriesSiteBuiltinRuleVersion = 16
-const foodTalksMpBuiltinRuleVersion = 17
+const foodTalksMpBuiltinRuleVersion = 18
 
 func builtinVersionForDefaultRule(id string) int {
 	switch id {
@@ -389,7 +390,7 @@ func defaultFBIFFooterModule() map[string]any {
 		"segment_order":    []any{"biz_coop", "join_group", "follow_account", "logo", "more_info"},
 		"segments": map[string]any{
 			"biz_coop": seg(
-				`<p style="text-align: left;"><em><span style="color: #7f7f7f; font-size: 14px;">*资讯投稿与商务合作，请查看&ldquo;<a style="text-decoration: underline; color: #105b89;" href="https://www.foodtalks.cn/news/30752" target="_blank" rel="noopener">FoodTalks商务合作方案</a>&rdquo;，并联系Bobo。</span></em></p>`,
+				`<p style="text-align: left;"><em><span style="color: #7f7f7f; font-size: 14px;"><a style="text-decoration: underline; color: #105b89;" href="https://mp.foodtalks.cn/" target="_blank" rel="noopener">资讯投稿</a>欢迎点击提交，商务合作请查看&ldquo;<a style="text-decoration: underline; color: #105b89;" href="https://www.foodtalks.cn/news/30752" target="_blank" rel="noopener">FoodTalks商务合作方案</a>&rdquo;，并联系Bobo。</span></em></p>`,
 				`<p><img class="mc-img" style="display: block; margin-left: auto; margin-right: auto; max-width: 100%; height: auto;" src="`+assetRefID("ft_footer_bobo_card")+`" alt="Bobo二维码" width="600" /></p>`,
 			),
 			"join_group": seg(

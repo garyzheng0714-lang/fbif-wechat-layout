@@ -1,8 +1,11 @@
 package main
 
 import (
+	"regexp"
 	"strings"
 	"testing"
+
+	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 func anyStringSlice(raw any) []string {
@@ -37,6 +40,37 @@ func TestValidateFooterLibraryAndRegex(t *testing.T) {
 	}
 	if strings.Contains(group, "bobo-card") || strings.Contains(group, assetRefID("ft_footer_bobo_card")) || strings.Contains(group, assetRefID("ft_footer_banner")) {
 		t.Fatalf("网站默认加群段只应包含群二维码，不应混入 Bobo 二维码，实际: %s", group)
+	}
+}
+
+func TestFoodTalksSubmissionFooter(t *testing.T) {
+	modules := defaultFoodTalksSiteRuleConfig()["modules"].(map[string]any)
+	segments := modules["fbif_footer"].(map[string]any)["segments"].(map[string]any)
+	preset := modules["bottom_blocks"].(map[string]any)["presets"].([]any)[0].(map[string]any)
+	block := preset["blocks"].(map[string]any)["biz_coop"].(map[string]any)
+	lines := anyStringSlice(block["fields"].(map[string]any)["html_lines"])
+	fallback := anyStringSlice(segments["biz_coop"].(map[string]any)["html_lines"])
+	if len(lines) != 2 || strings.Join(lines, "\n") != strings.Join(fallback, "\n") || !strings.Contains(lines[1], assetRefID("ft_footer_bobo_card")) {
+		t.Fatalf("两条路径都应输出相同的投稿行和 Bobo 名片，实际为 %v 和 %v", lines, fallback)
+	}
+	text := plaintext.HTMLToPlain(lines[0])
+	if text != "资讯投稿欢迎点击提交，商务合作请查看“FoodTalks商务合作方案”，并联系Bobo。" ||
+		strings.Count(lines[0], "<a ") != 2 ||
+		!strings.Contains(lines[0], `href="https://mp.foodtalks.cn/" target="_blank" rel="noopener">资讯投稿</a>`) ||
+		!strings.Contains(lines[0], `href="https://www.foodtalks.cn/news/30752" target="_blank" rel="noopener">FoodTalks商务合作方案</a>`) {
+		t.Errorf("投稿和商务合作应分别链接到投稿入口和原方案，实际为 %s", lines[0])
+	}
+
+	// 单篇关掉提示声明后，转成公众号稿仍须从投稿行起去掉 FoodTalks 页脚。
+	params := defaultFoodTalksMpRuleBehavior()["params"].(map[string]any)
+	start := regexp.MustCompile(params["site_footer_start_regex"].(map[string]any)["default"].(string))
+	for _, line := range []string{text, "*资讯投稿与商务合作，请查看“FoodTalks商务合作方案”，并联系Bobo。"} {
+		if !start.MatchString(line) {
+			t.Errorf("未识别 FoodTalks 页脚 %q", line)
+		}
+	}
+	if start.MatchString("资讯投稿欢迎点击提交按钮查看审核进度。") {
+		t.Error("正文提到资讯投稿不能截断后文")
 	}
 }
 

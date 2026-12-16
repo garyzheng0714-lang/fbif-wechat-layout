@@ -1,5 +1,5 @@
 {
-  "builtin_version": 17,
+  "builtin_version": 18,
   "config": {
     "attribution_font_size": "14",
     "caption_font_size": "12",
@@ -1338,7 +1338,7 @@
         "type": "string"
       },
       "site_footer_start_regex": {
-        "default": "^(提示\\s*[：:]\\s*$|[*＊]\\s*资讯投稿与商务合作|加入微信群\\s*$|关注公众号\\s*$|点击获取更多全球食品资讯)",
+        "default": "^(提示\\s*[：:]\\s*$|[*＊]\\s*资讯投稿与商务合作|资讯投稿\\s*欢迎点击提交，商务合作请查看|加入微信群\\s*$|关注公众号\\s*$|点击获取更多全球食品资讯)",
         "type": "string"
       },
       "site_tip_source_regex": {
