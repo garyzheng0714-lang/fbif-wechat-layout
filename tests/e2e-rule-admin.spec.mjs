@@ -14,7 +14,7 @@
  */
 
 import { test, expect } from '@playwright/test';
-import { BASE, E2E_USER, avatarButton, chooseAccount, openAdminSection, openEditor } from './e2e-editor.mjs';
+import { BASE, E2E_USER, avatarButton, chooseAccount, openAdminSection, openEditor, pasteIntoImportBox, previewBody, TINY_PNG, copyButton, readClipboard } from './e2e-editor.mjs';
 import { loginAs, loginAsRuleAdmin } from './e2e-login.mjs';
 
 const SANDBOX_ACCOUNT = 'FoodTalks什么是系列';
@@ -175,6 +175,65 @@ test.describe('规则后台 — 端到端覆盖', () => {
 
   // 旧后台是 FoodTalks 编辑页里弹出的对话框，打开就落在当前网站账号上；新后台是独立的几页，
   // 进去默认是账号列表第一个（不认得从哪个编辑页来），这里改测：从 FoodTalks 编辑页进得去、切到网站账号看到的是网站规则。
+  test('转载识别从试排、保存、刷新到手动导入使用同一份规则，提醒不进文章', async ({ browser }) => {
+    const { context, page, problems } = await adminPage(browser);
+    await openEditor(page, '/ft/ft-default');
+    await openAdminSection(page, '排版规则');
+    await chooseAccount(page, SITE_ACCOUNT);
+    const tab = page.getByText('转载识别', { exact: true });
+    await tab.click();
+    const field = page.getByRole('textbox', { name: '关注或加入的对象' });
+    const before = await field.inputValue();
+    await expect(page.getByText('暂无排版提醒')).toBeVisible();
+    const input = ['开头。', '正文。', '欢迎加入品鉴小组！', '原文作者：小林'];
+    await page.getByRole('textbox', { name: '转载试排原文' }).fill(input.join('\n'));
+    const sample = page.getByLabel('识别后保留的文字');
+    await expect(sample).toContainText('欢迎加入品鉴小组');
+    await field.fill(before + '\n品鉴小组');
+    await expect(sample).not.toContainText('欢迎加入品鉴小组');
+    await expect(sample).toContainText('作者：小林');
+    await saveAndApply(page).click();
+    await expect(saveAndApply(page)).toBeDisabled();
+    await reloadRules(page);
+    await tab.click();
+    await expect(field).toHaveValue(before + '\n品鉴小组');
+
+    await context.grantPermissions(['clipboard-write', 'clipboard-read']);
+    const editor = await context.newPage();
+    await editor.route('**/api/image-proxy?**', route => route.fulfill({ contentType: 'image/png', body: TINY_PNG }));
+    await editor.route('https://static.foodtalks.cn/**', route => route.fulfill({ contentType: 'image/png', body: TINY_PNG }));
+    await editor.route(url => url.pathname === '/api/oss-upload', route => {
+      const { urls = [], base64_images = {} } = route.request().postDataJSON();
+      const results = Object.fromEntries([...urls, ...Object.keys(base64_images)].map((key, i) => [key, 'https://static.foodtalks.cn/e2e/image' + i + '.png']));
+      return route.fulfill({ json: { results } });
+    });
+    await editor.route(url => url.pathname === '/api/fetch-article', route => route.fulfill({ json: {
+      source_name: '示例媒体', title: '转载试排', provenance: { original: false, source: '示例媒体' },
+      blocks: [{ k: 'h', text: '“' }, ...input.map(text => ({ k: 'txt', runs: [{ type: 'txt', text }] }))],
+    } }));
+    await openEditor(editor, '/ft/ft-default');
+    await pasteIntoImportBox(editor, 'https://mp.weixin.qq.com/s/repost-example');
+    await expect(previewBody(editor)).toContainText('作者：小林', { timeout: 15000 });
+    await expect(previewBody(editor)).not.toContainText('欢迎加入品鉴小组');
+    await expect(editor.getByText('请核对排版', { exact: true })).toBeVisible();
+    await expect(editor.getByText(/引号单独成行/)).toBeVisible();
+    await expect(previewBody(editor)).not.toContainText('请核对排版');
+    await copyButton(editor).click();
+    await expect(copyButton(editor)).toHaveText('已复制', { timeout: 15000 });
+    const copied = await readClipboard(editor);
+    expect(copied.html).toContain('作者：小林');
+    expect(copied.html + copied.text).not.toMatch(/引号单独成行|核对排版|品鉴小组/);
+    await editor.close();
+
+    await field.fill(before);
+    await saveAndApply(page).click();
+    await expect(saveAndApply(page)).toBeDisabled();
+    await chooseAccount(page, SANDBOX_ACCOUNT);
+    await expect(tab).toHaveCount(0);
+    expect(problems).toEqual([]);
+    await context.close();
+  });
+
   test('网站渠道后台可打开，切到网站账号看到网站规则', async ({ browser }) => {
     const { context, page, problems } = await adminPage(browser);
 

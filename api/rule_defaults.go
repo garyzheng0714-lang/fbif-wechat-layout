@@ -206,7 +206,8 @@ func defaultRuleAccounts(now string) map[string]ruleAccount {
 // （新媒体编辑/视觉/新视觉/创意/总编辑/审核/翻译/编译/采访/英文来源/中文编辑，两个角色可用「/」并列）；
 // 仅覆盖 ft-default-v1。
 // ft-default v21、foodtalks-mp v18：FoodTalks 投稿单独加链接，转公众号时识别新的页脚起点。
-const currentBuiltinRuleVersion = 21
+// ft-default v22：转载识别词表，手工导入和自动转载共用。
+const currentBuiltinRuleVersion = 22
 const defaultBuiltinRuleVersion = 16
 const fbifBuiltinRuleVersion = 21
 const ftSeriesSiteBuiltinRuleVersion = 16
@@ -423,6 +424,22 @@ func defaultFBIFFooterModule() map[string]any {
 // defaultFoodTalksSiteRuleBehavior 返回 FoodTalks 网站行为模板的默认配置。
 // 识别正则：作者署名、提示行、参考来源段、文末图源/作者说明。
 func defaultFoodTalksSiteRuleBehavior() map[string]any {
+	behavior := foodTalksSiteBaseBehavior()
+	lists := behavior["lists"].(map[string]any)
+	// 这些是按字面匹配的提示词。段落位置、前后关系和链接由排版内核判断。
+	lists["repost_quote_pairs"] = []any{"“”", "「」", "『』", "‘’", `""`}
+	lists["repost_decorations"] = []any{"★", "☆", "▼", "▲", "◆", "●", "✦"}
+	lists["repost_actions"] = []any{"星标", "关注", "扫码", "扫描", "长按", "订阅", "添加", "加入", "进群", "加群"}
+	lists["repost_targets"] = []any{"公众号", "视频号", "本号", "二维码", "社群", "读者群", "交流群", "微信群", "小助理", "小助手", "客服微信"}
+	lists["repost_captions"] = []any{"获取最新行业资讯", "获取更多资讯", "获取最新资讯", "获取更多内容", "领取资料", "点击下方图片，可直接阅读"}
+	lists["repost_recommendations"] = []any{"视频号推荐内容", "视频号推荐", "往期推荐", "更多精彩内容", "推荐阅读", "往期好文", "每日热文推荐"}
+	lists["repost_credits"] = []any{"作者", "撰文", "撰稿", "本文作者为", "本文作者", "原文作者", "文"}
+	lists["repost_sources"] = []any{"资料来源", "数据来源", "参考文献", "参考资料", "参考来源"}
+	lists["repost_rights"] = []any{"版权声明", "版权所有", "未经授权", "未经许可", "如有侵权", "侵权请联系", "不得转载", "图片来源于网络"}
+	return behavior
+}
+
+func foodTalksSiteBaseBehavior() map[string]any {
 	return map[string]any{
 		"author_regex":     `^\s*作者[：:]\s*`,
 		"tip_regex":        `^\s*提示[：:]`,
@@ -510,7 +527,7 @@ func defaultFoodTalksSeriesSiteRuleConfig() map[string]any {
 
 // defaultFoodTalksSeriesSiteRuleBehavior 网站「什么是系列」行为：在网站基线上只打开系列 DOCX 兼容项。
 func defaultFoodTalksSeriesSiteRuleBehavior() map[string]any {
-	beh := defaultFoodTalksSiteRuleBehavior()
+	beh := foodTalksSiteBaseBehavior()
 	params, _ := beh["params"].(map[string]any)
 	if params == nil {
 		params = map[string]any{}

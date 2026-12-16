@@ -6,17 +6,17 @@
 //   - 图片与图注：<figure class="image"><img ... class="mc-img"><figcaption>...</figcaption></figure>
 //   - 参考来源：ref-header / ref-item 分支，14px #888888 段落，保留作者原始 [n] 编号（不再自动补）
 //   - 链接：a 标签补 target="_blank" rel="noopener"
-//   - 作者署名 / 提示行：由 applyFoodTalksBehavior 行为模板从文档中提升识别
+//   - 作者署名 / 提示行：由 applyFoodTalksBehaviorWithReview 行为模板从文档中提升识别
 //   - 可选 FBIF 公众号原创页脚：config.modules.fbif_footer.enabled 开启时在文末追加
 
 const assetQuery = new URL(import.meta.url).search;
 const { esc, escAttr, parseMdRuns, parseMdFrontmatter, markdownFileBlocks, markdownFileTitle, markdownImageLine } = await import('../parser.js' + assetQuery);
 // 逐字标点口径（挨着中文才转、括号成对转）在中性的 punctuation.js，与公众号的整段口径同一份行首序号、缩写定义。
 const { normalizeChinesePunctuation, pairedParens } = await import('../punctuation.js' + assetQuery);
-// 等价于: import { applyFoodTalksBehavior, buildFooterHtml, ... } from '../rule-behavior-foodtalks.js'
+// 等价于: import { applyFoodTalksBehaviorWithReview, buildFooterHtml, ... } from '../rule-behavior-foodtalks.js'
 // 用动态 import 是为了配合浏览器端的 cache-busting assetQuery
 const behaviorModule = await import('../rule-behavior-foodtalks.js' + assetQuery);
-const { applyFoodTalksBehavior, buildFooterHtml, compileSiteRegex, pickSiteTipSourceUrl, isSeriesSiteConfig } = behaviorModule;
+const { applyFoodTalksBehaviorWithReview, buildFooterHtml, compileSiteRegex, pickSiteTipSourceUrl, isSeriesSiteConfig } = behaviorModule;
 
 // ── 规则读取助手（红线下放：优先服务端 config / config.behavior，缺省/非法降级 const）──
 // behOf/behTemplate/behParamStr/behList 共享实现收敛到 rule-behavior-utils.js（架构体检 S6）。
@@ -589,7 +589,7 @@ function markSeriesAboutLogoImages(elems, config = {}) {
 
 // ---- 渲染主入口：把分类后的 elems 拼装成 HTML 行数组 ----
 
-function render(rawElems, config = {}) {
+function render(rawElems, config = {}, review) {
   const elems = withoutSwipeHints(rawElems);
   const lines = [];
   let prevWasHeading = false;
@@ -648,7 +648,7 @@ function render(rawElems, config = {}) {
       lines.push(
         '<p style="text-align: justify;"><em>' +
         `<span style="font-size: ${authorFs}px; color: ${authorColor};">` +
-        esc(e.text) +
+        (e.runs ? renderRuns(e.runs, config) : esc(e.text)) +
         '</span></em></p>'
       );
       lines.push(BLANK_LINE);
@@ -688,7 +688,7 @@ function render(rawElems, config = {}) {
         continue;
       }
       // 提示段前补 1 个空行（基石：参考来源末项 / 正文 与「提示：」之间有空行）
-      if (lines.length > 0 && lines[lines.length - 1] !== BLANK_LINE) {
+      if (lines.length > 0 && lines.at(-1) !== BLANK_LINE && (!review || lines.at(-1) !== CENTER_BLANK_LINE)) {
         lines.push(BLANK_LINE);
       }
       // 两段式：第一段 "提示：" 独占一行（蓝色加粗斜体），第二段正文（灰色斜体）。
@@ -822,6 +822,7 @@ function render(rawElems, config = {}) {
     prevWasStandaloneLink = standalone;
     prevWasHeading = false;
   }
+  const layoutNotice = review?.(elems, lines);
   // 底部：统一区块模型（config.modules.bottom_blocks）优先；缺省回退历史页脚库（fbif_footer）。
   // tip 提示声明不在此处——它走正文流（参考来源之后），由 behavior 提升为 tip elem 渲染。
   const mods = config.modules || {};
@@ -865,12 +866,12 @@ function render(rawElems, config = {}) {
   // 是裸标签（样式靠后台 CSS，8 篇成品 justify=0），去掉 ft-default 的 text-align: justify。
   // ft-default 默认 justify=true → 不走此清理，输出字节不变（红线#19：网站内部共用渲染器，config 区分）。
   if (config && config.justify_paragraphs === false) {
-    return lines.map(l => l
+    return { layoutNotice, lines: lines.map(l => l
       .replace(/<p style="text-align: justify;">/g, '<p>')
       .replace(/(<h[1-6][^>]*?) style="text-align: justify;"/g, '$1')
-      .replace(/ ?text-align: justify;/g, ''));
+      .replace(/ ?text-align: justify;/g, '')) };
   }
-  return lines;
+  return { lines, layoutNotice };
 }
 
 // 判断段是不是"独立链接段"：runs 里只有 1 个 link、其他没有可见内容（image 也算 hidden）
@@ -887,9 +888,9 @@ function isStandaloneLinkParagraph(runs) {
 // 取图（根治旧版 imgCache[imgRun.id] 导致 src 恒空的 bug）、图注 look-ahead。
 //
 // 网站口径保留（用户 2026-06-01 裁定「结构共用 + 网站口径保留」）：
-//   - consumeAuthorLine=false —— 作者行留在正文流，交给 applyFoodTalksBehavior 渲成
+//   - consumeAuthorLine=false —— 作者行留在正文流，交给 applyFoodTalksBehaviorWithReview 渲成
 //     #888 14px 斜体署名（网站口径，非公众号 #396FBC）。
-//   - classifyReferences=false —— 参考来源不在共享层分类，仍由 applyFoodTalksBehavior
+//   - classifyReferences=false —— 参考来源不在共享层分类，仍由 applyFoodTalksBehaviorWithReview
 //     按网站更保守的 [n]/— 口径识别（对 8 篇基石调过）。
 
 // 从 config 解析共享分类所需的注入项（规则源无关边界：共享模块只接已编译 RegExp）。
@@ -1075,18 +1076,19 @@ function classifyBlocks(data, opts = {}) {
 }
 
 // 三个入口分好段后走同一条网站流水线。
-//   behaviorOpts     交给 applyFoodTalksBehavior（转载与否、标题、转载声明的来源…）
+//   behaviorOpts     交给 applyFoodTalksBehaviorWithReview（转载与否、标题、转载声明的来源…）
 //   decideHeadings   把加粗段等猜成标题
 //   promoteCaptions  图下短段升图注
 function layoutSiteElems(elems, config, { behaviorOpts, decideHeadings = true, promoteCaptions = true }) {
   const normalized = applySeriesContactLayout(markTocEntries(normalizeWhatIsSeriesElems(elems, config)), config);
-  const behaved = markInterviewSpeakerPrefixes(applyFoodTalksBehavior(normalized, config, behaviorOpts));
+  const { elems: prepared, review } = applyFoodTalksBehaviorWithReview(normalized, config, behaviorOpts);
+  const behaved = markInterviewSpeakerPrefixes(prepared);
   // 先做标题升级，render 与 headingN 都基于升级后的 elems —— 否则加粗段升级的
   // h2 不计入侧栏「标题」统计，会显示 0 误导用户（实际已正确输出）。
   const headed = decideHeadings ? decideSiteHeadings(behaved, headingOptsFromConfig(config)) : behaved;
   const promoted = promoteCaptions ? promoteImageCaptions(headed, buildCaptionOpts(config)) : headed;
   const finalElems = markSeriesAboutLogoImages(promoted, config);
-  return { lines: render(finalElems, config), headingN: finalElems.filter(e => e.k === 'h').length };
+  return { ...render(finalElems, config, review), headingN: finalElems.filter(e => e.k === 'h').length };
 }
 
 // 排版配置（engine-config.js siteEngineConfig）在调用方建的 RenderContext 里（render-context.js）。
@@ -1108,17 +1110,17 @@ export default {
     const config = engineConfigOf(opts);
     const { elems, imgN } = classifyDocx(paragraphs, imgCache, config);
     const docxSummary = extractDocxSummary(elems, config);
-    const { lines, headingN } = layoutSiteElems(docxSummary.elems, config, { behaviorOpts: { isRepost } });
-    return { lines, imgN, headingN, summary: docxSummary.summary };
+    const result = layoutSiteElems(docxSummary.elems, config, { behaviorOpts: { isRepost } });
+    return { ...result, imgN, summary: docxSummary.summary };
   },
 
   async processMd(text, opts) {
     const config = engineConfigOf(opts);
     const { elems, imgN, title } = await classifyMd(text);
-    const { lines, headingN } = layoutSiteElems(elems, config, {
+    const result = layoutSiteElems(elems, config, {
       behaviorOpts: { isRepost: !!(opts && opts.isRepost), title },
     });
-    return { lines, imgN, headingN, title };
+    return { ...result, imgN, title };
   },
 
   processBlocks(data, opts) {
@@ -1127,7 +1129,7 @@ export default {
     const { elems, imgN, title } = classifyBlocks(data, { asWritten });
     // 转载声明《标题》链接：有阅读原文用阅读原文；自家号转发且没有原文时不链回
     // 提交的公众号转载页。自动发布路径会把已解析的原文 URL 放进 data.source。
-    const { lines, headingN } = layoutSiteElems(elems, config, {
+    const result = layoutSiteElems(elems, config, {
       behaviorOpts: {
         isRepost: !!(opts && opts.isRepost),
         title,
@@ -1143,6 +1145,6 @@ export default {
       // URL Blocks 已由服务端完成媒体绑定、正文屏障和字数限制，cap/txt 是最终角色。
       promoteCaptions: false,
     });
-    return { lines, imgN, headingN, title };
+    return { ...result, imgN, title };
   },
 };

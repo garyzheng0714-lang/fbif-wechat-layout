@@ -282,6 +282,7 @@ export async function renderArticle({
     html,
     imgN: result.imgN,
     headingN: result.headingN,
+    ...(result.layoutNotice ? { layout_notice: result.layoutNotice } : {}),
     resolved_rule: {
       account_id: channel.rulesAccount,
       preset_id: entry.preset?.id || 'builtin-fallback',

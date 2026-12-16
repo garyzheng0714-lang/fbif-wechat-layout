@@ -8,6 +8,7 @@ import { AuthorProfiles } from './AuthorProfiles'
 import { BlocksEditor } from './BlocksEditor'
 import { FooterLibrary } from './FooterLibrary'
 import type { AdminKernel, Json, RulesDoc } from './kernel'
+import { RepostRules } from './RepostRules'
 import { RuleParams } from './RuleParams'
 import { footerFromPreset, isSiteAccount, migrationBaselinePresets } from './rule-data'
 import type { RuleSession } from './rules'
@@ -34,6 +35,11 @@ function RulesEditor({ k, doc, accountID, accountName, s, switchAccount: switchS
 
   const tabs = [
     { key: 'params', label: '排版参数', children: <RuleParams k={k} config={s.working.config} onChange={config => s.update({ config })} /> },
+    ...(site && s.working.behavior.lists?.repost_actions ? [{
+      key: 'repost',
+      label: '转载识别',
+      children: <RepostRules k={k} behavior={s.working.behavior} onChange={behavior => s.update({ behavior })} />,
+    }] : []),
     {
       key: 'blocks',
       label: '页脚默认结构',

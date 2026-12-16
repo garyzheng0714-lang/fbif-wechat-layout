@@ -68,6 +68,7 @@ func applyPublishContentSeed(job *publishJob, seed publishContentSeed) {
 	job.RuleSnapshotJSON = ""
 	job.RendererBuildSHA = ""
 	job.RenderOutputHash = ""
+	job.LayoutNotice = ""
 	job.ImageMap = ""
 	job.Summary = ""
 	job.Tags = nil

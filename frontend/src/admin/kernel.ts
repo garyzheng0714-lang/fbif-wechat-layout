@@ -72,6 +72,7 @@ export interface AssetRef {
 
 export interface AdminKernel {
   RULE_SCHEMA: RuleGroup[]
+  previewRepostWords(text: string, behavior: Json): string[]
   normalizeRuleConfig(raw: Json): Json
   normalizeRuleBehaviorForRule(raw: Json, identity: Json): Json
   buildRuleConfigDocument(config: Json, meta: { name: string; description: string }): Json

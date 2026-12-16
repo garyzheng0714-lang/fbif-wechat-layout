@@ -83,6 +83,7 @@ export function ImportPanel({ ctl, state, channel }: Props) {
           }
         />
       )}
+      {site && chrome.layoutNotice && <Notice type="warning" title="请核对排版">{chrome.layoutNotice}</Notice>}
       {chrome.status && !uploadFailed && <div className="ed-status">{chrome.status}</div>}
       {mp && state.mp?.bottom && <BottomPanel mp={mp} view={state.mp.bottom} />}
       {mp && state.mp?.check && <CheckCard mp={mp} check={state.mp.check} />}

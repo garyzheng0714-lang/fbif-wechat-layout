@@ -27,6 +27,7 @@ export interface ChromeState {
   title: string
   date: string
   status: string
+  layoutNotice?: string
   error: string
   processing: boolean
   progress: ProgressState

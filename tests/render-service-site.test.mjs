@@ -653,3 +653,142 @@ test('ft-series：规则包 ID 映射到网站渲染器与 ft-series 规则账�
   assert.equal(result.resolved_rule.account_id, 'ft-series');
   assert.match(result.html, /color: #888888|color: rgb\(136, 136, 136\)/i);
 });
+
+async function withRepostLists(blocks, lists = {}, options = {}) {
+  const { config, behavior } = JSON.parse(await readFile(new URL('../api/testdata/rule-presets/ft-default-v1.json', import.meta.url)));
+  Object.assign(behavior.lists, lists);
+  const ruleSnapshot = {
+    account_id: 'ft-default', preset_id: 'ft-default-v1', revision: 1,
+    config, behavior, config_hash: renderRuleConfigHash(config, behavior),
+  };
+  return reprint(blocks, { ruleMode: 'exact', ruleSnapshot, ...options });
+}
+
+test('转载分段清理推广，原号改说法、推广和声明交错也要保留所有署名与版权', async () => {
+  const blocks = [
+    ...Array.from({ length: 9 }, () => paragraph('正文。')),
+    paragraph('请关注公众号，及时了解新动态'),
+    { k: 'img', src: 'https://example.org/qr.jpg' },
+    paragraph('原文作者｜小夏', { bold: true }), paragraph('版权声明：'),
+    paragraph('未经许可不得复制。'), paragraph('欢迎加入读者群！'),
+  ];
+  const { html, layout_notice } = await withRepostLists(blocks);
+  assert.match(html, /作者：小夏/);
+  assert.match(html, /版权声明/);
+  assert.match(html, /未经许可不得复制/);
+  assert.doesNotMatch(html, /关注公众号|qr\.jpg|读者群/);
+  assert.equal(layout_notice, undefined);
+});
+
+test('转载不能因正文提及导流用语而删后文、图表、文献或出处链接', async () => {
+  const blocks = [
+    paragraph('开头。'), paragraph('调研发现，消费者关注公众号的原因很不一样。'),
+    paragraph('第一组调查结果。'), paragraph('第二组调查结果。'),
+    paragraph('扫码关注是品牌的常用营销手段。'), paragraph('具体情况如下。'),
+    { k: 'img', src: 'https://example.org/data.jpg' },
+    { k: 'cap', text: '资料来源：行业协会' },
+    paragraph('原文作者：小吴'), paragraph('版权声明：版权所有。'),
+  ];
+  const { html } = await withRepostLists(blocks);
+  for (const expected of ['消费者关注公众号', '第二组调查结果', '扫码关注是', 'data.jpg', '行业协会', '小吴', '版权所有']) assert.ok(html.includes(expected), expected);
+});
+
+test('转载词表改动只对当前规则生效，普通词按字面匹配，清空后不再匹配', async () => {
+  const blocks = [paragraph('开头。'), paragraph('正文。'), paragraph('欢迎收藏研究社！'), paragraph('记者署名：小林')];
+  const rules = { repost_actions: ['收藏'], repost_targets: ['研究社'], repost_credits: ['记者署名'] };
+  const custom = await withRepostLists(blocks, rules);
+  assert.doesNotMatch(custom.html, /收藏研究社/);
+  assert.match(custom.html, /作者：小林/);
+  for (const lists of [{}, { ...rules, repost_targets: ['研究.'] }, { ...rules, repost_targets: [] }]) {
+    assert.match((await withRepostLists(blocks, lists)).html, /收藏研究社/);
+  }
+});
+
+test('转载检查只作提醒，保留存疑引文、未知推广与正文，不给原创或客户投稿加提示', async () => {
+  const blocks = [paragraph('「'), paragraph('导语。'), paragraph('」'), paragraph('正文。'),
+    { k: 'h', text: '“' }, paragraph('还有一段。'), paragraph('想获取更新？不妨关注我们的公众号。')];
+  const result = await withRepostLists(blocks, {}, { withFooter: true });
+  assert.match(result.html, /「导语。」/);
+  assert.match(result.html, /想获取更新/);
+  assert.match(result.layout_notice, /引号/);
+  assert.match(result.layout_notice, /推广/);
+  assert.ok(!result.html.includes(result.layout_notice));
+  for (const opts of [{ asWritten: true }, { provenance: { original: true } }]) {
+    assert.equal((await withRepostLists(blocks, {}, opts)).layout_notice, undefined);
+  }
+});
+
+test('公开转载样稿重排，作者只出现一次，保留末段和图注，原号推广与自有页脚分开检查', async () => {
+  for (const id of [63234, 63278, 63296]) {
+    const { blocks, title } = JSON.parse(await readFile(new URL(`../api/testdata/foodtalks-mp/${id}.blocks.json`, import.meta.url)));
+    const text = block => (block.runs?.map(run => run.text).join('') || block.text || '').trim();
+    const author = text(blocks[0]).match(/作者：([^，]+)/)[1];
+    const end = blocks.findIndex(block => text(block) === '提示：');
+    assert.ok(end > 0);
+    const body = blocks.slice(0, end);
+    const { html, layout_notice } = await withRepostLists([
+      ...body, paragraph('欢迎关注我们的公众号！'), paragraph('版权声明：请联系原作者授权。'),
+    ], {}, { title, withFooter: true });
+    assert.equal(html.split('作者：' + author).length, 2);
+    assert.ok(html.includes(text(body.at(-1)).slice(2, 10)), title);
+    assert.ok(html.includes('版权声明：请联系原作者授权。'));
+    assert.ok(html.includes('资讯投稿'));
+    assert.doesNotMatch(html, /欢迎关注我们的公众号/);
+    assert.equal(layout_notice, undefined, title);
+  }
+});
+
+test('图后声明前只空一行，标题形式的作者只进一次署名，装饰符号不进目录', async () => {
+  const { html, headingN, layout_notice } = await withRepostLists([
+    { k: 'h', text: '文｜小林' }, paragraph('正文。'), { k: 'h', text: '★' },
+    { k: 'img', src: 'https://example.org/data.jpg' },
+  ], {}, { withFooter: true });
+  assert.equal(headingN, 0);
+  assert.equal(html.split('小林').length, 2);
+  assert.match(html, /作者：小林/);
+  assert.match(html, /★/);
+  assert.doesNotMatch(html, /<br><\/p>\s*<p[^>]*><br>/);
+  assert.equal(layout_notice, undefined);
+});
+
+test('截去公众号尾栏时保留后置作者、拆行的版权正文、链接与不同署名', async () => {
+  const { html } = await withRepostLists([
+    paragraph('作者：小林'), paragraph('正文。'), paragraph('正文。'), paragraph('正文。'),
+    paragraph('关注公众号'), { k: 'img', src: 'https://example.org/qr.jpg' },
+    paragraph('原文作者：小吴'), paragraph('版权声明：'), paragraph('本稿仅供个人阅读。'),
+    paragraph('图片来源于网络，如有侵权请联系我们。'),
+  ]);
+  assert.doesNotMatch(html, /关注公众号|qr\.jpg/);
+  for (const text of ['小林', '小吴', '版权声明', '本稿仅供个人阅读', '图片来源于网络']) assert.ok(html.includes(text), text);
+  const link = { type: 'link', href: 'https://example.org/by', text: '小杨' };
+  const linked = await withRepostLists([
+    { k: 'txt', runs: [{ type: 'txt', text: '作者：' }, link] }, paragraph('正文。'), paragraph('正文。'),
+  ]);
+  assert.match(linked.html, /href="https:\/\/example.org\/by"/);
+  assert.equal(linked.html.split('小杨').length, 2);
+});
+
+test('导语配对和装饰符号由规则控制，允许清空词表，不把非成对标点合并', async () => {
+  const blocks = [paragraph('《'), paragraph('导语'), paragraph('》'), { k: 'h', text: '◇' }, paragraph('正文。')];
+  const { html, headingN } = await withRepostLists(blocks, { repost_quote_pairs: ['《》'], repost_decorations: ['◇'] });
+  assert.match(html, /《导语》/);
+  assert.equal(headingN, 0);
+  const unpaired = await withRepostLists(blocks, { repost_quote_pairs: [], repost_decorations: [] });
+  assert.doesNotMatch(unpaired.html, /《导语》/);
+  assert.match(unpaired.layout_notice, /小标题/);
+});
+
+test('推荐栏目按成组卡片识别，保留交错的版权，单张图或后续正文不足以确定推广', async () => {
+  const before = [...Array.from({ length: 15 }, () => paragraph('正文。')), paragraph('推荐阅读')];
+  const cards = [paragraph('报道甲'), { k: 'img', src: 'https://example.org/one.jpg' },
+    paragraph('报道乙'), { k: 'img', src: 'https://example.org/two.jpg' }];
+  const known = await withRepostLists([...before, ...cards, paragraph('版权所有，请勿转载。')]);
+  assert.match(known.html, /版权所有/);
+  assert.doesNotMatch(known.html, /推荐阅读|报道甲|报道乙|one\.jpg|two\.jpg/);
+  for (const tail of [cards.slice(0, 2), [...cards, paragraph('具体研究方法如下。')], [...cards, paragraph('参考资料：'), paragraph('[1] 期刊')]]) {
+    const result = await withRepostLists([...before, ...tail]);
+    assert.match(result.html, /报道甲/);
+    assert.match(result.html, /one\.jpg/);
+    assert.match(result.layout_notice, /推广/);
+  }
+});

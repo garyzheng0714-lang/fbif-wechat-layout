@@ -35,4 +35,5 @@ func recordSiteRender(j *publishJob, result publishRenderResult, outputHash stri
 	j.RuleConfigHash = result.ResolvedRule.ConfigHash
 	j.RendererBuildSHA = result.RendererBuildSHA
 	j.RenderOutputHash = outputHash
+	j.LayoutNotice = result.LayoutNotice
 }

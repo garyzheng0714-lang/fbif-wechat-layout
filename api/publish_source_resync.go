@@ -426,6 +426,7 @@ func applySourceResync(current *publishJob, candidate publishJob, news foodtalks
 	current.RuleSnapshotJSON = ""
 	current.RendererBuildSHA = candidate.RendererBuildSHA
 	current.RenderOutputHash = candidate.RenderOutputHash
+	current.LayoutNotice = candidate.LayoutNotice
 	current.SiteContentHash = publishRenderOutputHash(news.Content)
 	current.SourceResyncState = publishSourceResyncSucceeded
 	current.SourceResyncCompletedAt = completedAt

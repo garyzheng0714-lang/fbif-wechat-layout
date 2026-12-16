@@ -21,6 +21,7 @@ import {
 import { resolveAssetRefs } from './asset-library.js';
 import { LIKE_PROMPT_RE, isNearTail, hasLinkRun } from './heading-detect.js';
 import { filterSafeFooterHTMLLines } from './footer-html-policy.js';
+import { cleanRepostPromos, joinRepostLeadQuotes, repostRules, reviewRepost } from './foodtalks-repost.js';
 import { SITE_BEHAVIOR } from './rule-defaults.gen.js';
 
 // ── 规则读取助手：共享实现收敛到 rule-behavior-utils.js（架构体检 S6，勿再本地复制）──
@@ -167,11 +168,12 @@ function isExternalMediaTrailer(elems, i, text, markers) {
 // 板块里的「扫码关注XX」「微信公众号」等字样会撞上导流标记——上海艾录文实测：
 // 联系区图注「（扫码关注上海艾录）」后面还有完整的参考来源/文末署名，绝不能切）。
 // 真正的公众号导流尾固定在参考来源之后，所以「后方还有参考来源 → 跳过该候选切点」。
-function hasRefSectionAfter(elems, i, refHeaderRe) {
+function hasRefSectionAfter(elems, i, refHeaderRe, rules) {
   if (!refHeaderRe) return false;
   const patterns = Array.isArray(refHeaderRe) ? refHeaderRe : [refHeaderRe];
   for (let j = i + 1; j < elems.length; j++) {
     const e = elems[j];
+    if (rules?.source(elemText(e).trim())) return true;
     if (!e || (e.k !== 'p' && e.k !== 'h')) continue;
     if (patterns.some(re => matchesRefHeader(elemText(e), re))) return true;
   }
@@ -180,10 +182,12 @@ function hasRefSectionAfter(elems, i, refHeaderRe) {
 
 // 从尾部裁掉公众号导流段。返回 { elems, cutWechatTip } ——cutWechatTip 表示是否
 // 切掉了公众号口径的"提示："页脚（决定后续是否要补一段网站口径页脚）。
-export function stripWechatTrailer(elems, markers, signatures, externalMarkers, refHeaderRe) {
+export function stripWechatTrailer(elems, markers, signatures, externalMarkers, refHeaderRe, rules) {
   const trailerMarkers = markers || WECHAT_TRAILER_MARKERS;
   const tipSignatures = signatures || WECHAT_TIP_SIGNATURES;
   const mediaMarkers = externalMarkers || EXTERNAL_MEDIA_TRAILER_MARKERS;
+  const referenceAfter = i => hasRefSectionAfter(elems, i, refHeaderRe, rules);
+  if (rules) elems = cleanRepostPromos(elems, rules, referenceAfter);
   const textAt = i => {
     const e = elems[i];
     // 导流标记可能落在正文段(p)或图注(cap，如 "/ 更多文章 /")里，两者都要检查；
@@ -198,17 +202,44 @@ export function stripWechatTrailer(elems, markers, signatures, externalMarkers, 
     for (let j = from; j < elems.length; j++) if (isWechatTip(j, textAt(j))) return true;
     return false;
   };
+  const cut = (i, cutWechatTip) => {
+    const kept = elems.slice(0, i);
+    if (rules) {
+      // 只在推荐栏目之前收本篇署名。版权标题和下一段声明有时被拆开。
+      let recommendations = false;
+      for (let j = i; j < elems.length; j++) {
+        const value = textAt(j).trim();
+        if (rules.recommendation(value) || /^\/?\s*更多文章/.test(value)) recommendations = true;
+        if (rules.rightsHeading(value)) {
+          const next = textAt(j + 1).trim();
+          if (next && !mediaMarkers.some(re => re.test(next)) && !trailerMarkers.some(re => re.test(next)) &&
+              !rules.directive(next) && !rules.recommendation(next)) {
+            kept.push(elems[j], elems[++j]);
+          }
+        } else if (rules.notice(value) || (!recommendations && rules.credit(value))) {
+          kept.push(elems[j]);
+        }
+      }
+    }
+    return { elems: kept, cutWechatTip };
+  };
   for (let i = 0; i < elems.length; i++) {
     const text = textAt(i);
     if (isWechatTip(i, text)) {
-      if (hasRefSectionAfter(elems, i, refHeaderRe)) continue;
-      return { elems: elems.slice(0, i), cutWechatTip: true };
+      if (referenceAfter(i)) continue;
+      return cut(i, true);
     }
-    // 其余导流标记：命中即从此切除；只有切掉的部分里有公众号「提示：」页脚才补网站声明。
-    if ((text && trailerMarkers.some(re => re.test(text))) ||
-        isExternalMediaTrailer(elems, i, text, mediaMarkers)) {
-      if (hasRefSectionAfter(elems, i, refHeaderRe)) continue;
-      return { elems: elems.slice(0, i), cutWechatTip: tipCutAfter(i + 1) };
+    // 正文提及引导语不能触发截断。整行的固定栏目名和文末的明确指令才是切点。
+    const marker = text && trailerMarkers.find(re => re.test(text));
+    if (rules && (rules.source(text) || rules.notice(text))) continue;
+    if (rules && marker && marker.exec(text.trim())?.[0] !== text.trim()) {
+      const callToAction = rules.directive(text) ||
+        /^(?:请|欢迎)?(?:扫码|长按|扫描).{0,8}(?:关注|加群|进群)(?:[“「【]|$)/.test(text.trim());
+      if (!callToAction || !isNearTail(elems, i)) continue;
+    }
+    if (marker || isExternalMediaTrailer(elems, i, text, mediaMarkers)) {
+      if (referenceAfter(i)) continue;
+      return cut(i, tipCutAfter(i + 1));
     }
   }
   return { elems, cutWechatTip: false };
@@ -555,67 +586,61 @@ function firstNonEmptyPIndex(elems) {
   return -1;
 }
 
-// 转载导语有时把两边的装饰引号各排成一个大字。只合并开头夹着一个正文段的那一对。
-function joinRepostLeadQuotes(out) {
-  const i = out.findIndex(e => e.k !== 'author' && e.k !== 'img' && !isEmptyP(e));
-  if (i < 0) return;
-  const [left, lead, right] = out.slice(i, i + 3);
-  const quote = (e, mark) => e && (e.k === 'h' || e.k === 'p') && !hasLinkRun(e.runs) && elemText(e).trim() === mark;
-  if (!quote(left, '“') || !quote(right, '”') || lead.k !== 'p' || isEmptyP(lead)) return;
-  out.splice(i, 3, {
-    ...lead, skipHeadingPromote: true,
-    runs: [{ type: 'txt', text: '“' }, ...lead.runs, { type: 'txt', text: '”' }],
-  });
-}
-
-// 原号把作者和图片声明排在入群二维码之后。只移除连在一起的推广，不从星标提示处截断。
-function removeRepostGroupPromo(out, refHeaderRe) {
-  const start = out.findIndex((e, i) => isNearTail(out, i) && e.k === 'p' &&
-    /^(?:亲爱的读者.{0,12})?(?:记得|请|别忘了|欢迎)星标.{1,32}公众号/.test(cleanLineText(e)));
-  if (start < 0 || hasRefSectionAfter(out, start, refHeaderRe)) return;
-  let end = start + 1;
-  while (out[end]?.k === 'img') end++;
-  if (end === start + 1) return;
-  const atCaption = re => ['cap', 'p'].includes(out[end]?.k) && re.test(elemText(out[end]).trim());
-  if (!atCaption(/^(?:添加小助理|进.{1,24}社群)$/)) return;
-  while (atCaption(/^(?:添加小助理|进.{1,24}社群|获取最新行业资讯)$/)) end++;
-  out.splice(start, end - start);
-  for (let i = out.length - 1; i >= start; i--) {
-    const e = out[i];
-    if (e.k !== 'p' || hasLinkRun(e.runs)) continue;
-    const text = cleanLineText(e);
-    if (/^[|｜]\s*(?:编辑|审核)\s*[：:]\s*.{1,32}$/.test(text) ||
-        /^若需转载文章，请在下方留言或私信，期待关注[！!]?$/.test(text) ||
-        (i === out.length - 1 && /^END$/i.test(text))) out.splice(i, 1);
-  }
-  return out[start];
-}
-
-function tidyRepostTail(out, source, behavior, refHeaderRe) {
-  const afterPromo = removeRepostGroupPromo(out, refHeaderRe);
+function tidyRepostTail(out, source, behavior, rules, consumed) {
   const last = out.at(-1);
   if (last && (last.k === 'p' || last.k === 'h') && !hasLinkRun(last.runs) &&
-      /^视频号推荐内容\s*[：:]?$/.test(elemText(last).trim())) {
+      rules.recommendation(elemText(last).trim())) {
     out.pop();
-    // 只认紧跟版权声明、名称和原号一致的主页，保留正文中的资料链接。
     const home = elemText(out.at(-1)).trim().match(/^(.+?)\s+https?:\/\/[\w.-]+\/?$/i);
-    if (home && home[1] === source && /^版权声明\s*[：:]/.test(elemText(out.at(-2)).trim())) out.pop();
+    if (home && home[1] === source && rules.notice(elemText(out.at(-2)))) out.pop();
   }
-  const i = out.findIndex((e, index) => e.k === 'p' && !hasLinkRun(e.runs) && (
-    (e === afterPromo && /^[|｜]\s*作者\s*[：:]\s*\S/.test(cleanLineText(e))) ||
-    (isNearTail(out, index) && /^本文作者为\s*\S.{0,58}$/.test(cleanLineText(e)) &&
-      /^版权声明\s*[：:]/.test(elemText(out[index + 1]).trim()))
-  ));
-  if (i < 0) return;
-  const credit = cleanLineText(out[i]).replace(/^(?:[|｜]\s*作者\s*[：:]|本文作者为)\s*/, '作者：');
+  for (let i = 0; i < out.length; i++) {
+    const e = out[i];
+    if (consumed.has(e) || !['p', 'h'].includes(e.k)) continue;
+    const text = cleanLineText(e);
+    const name = rules.credit(text);
+    if (rules.notice(text) || rules.source(text) || name || rules.decorations.has(text)) {
+      e.k = 'p';
+      e.skipHeadingPromote = true;
+    }
+    if (!name || (i > HEAD_CREDIT_SCAN && !isNearTail(out, i))) continue;
+    const credit = '作者：' + name;
+    const head = out.find(item => item.k === 'author');
+    if (head && credit.split(/[，,]/).every(item => hasCredit(head.text, item))) {
+      out.splice(i--, 1);
+      continue;
+    }
+    if (head && /作者\s*[：:]/.test(head.text)) {
+      if (hasLinkRun(e.runs)) continue;
+      out[i] = { k: 'footer-note', lines: [credit] };
+      continue;
+    }
+    out.splice(i--, 1);
+    if (head) head.text = appendCreditToAuthorLine(head.text, credit, behavior);
+    else out.unshift({ k: 'author', text: credit });
+  }
+}
+
+// 署名归一后文字可能加了来源和后缀。按作者名对应回原署名里的链接，避免把同名来源加上作者链接。
+function restoreAuthorLinks(out, original, rules) {
   const head = out.find(e => e.k === 'author');
-  if (head && /作者\s*[：:]/.test(head.text) && !hasCredit(head.text, credit)) {
-    out[i] = { k: 'footer-note', lines: [credit] };
-    return;
+  if (!head) return;
+  const marker = head.text.match(/作者\s*[：:]\s*/);
+  if (!marker) return;
+  const offset = marker.index + marker[0].length;
+  for (const e of original) {
+    if (!hasLinkRun(e.runs)) continue;
+    const name = rules.credit(elemText(e).trim());
+    if (!name || !head.text.startsWith(name, offset)) continue;
+    const runs = dropLeadingChars(e.runs, runsToText(e.runs).indexOf(name));
+    if (runsToText(runs).trim() !== name) continue;
+    head.runs = [
+      { type: 'txt', text: head.text.slice(0, offset) },
+      ...runs,
+      { type: 'txt', text: head.text.slice(offset + name.length) },
+    ];
+    break;
   }
-  out.splice(i, 1);
-  if (head) head.text = appendCreditToAuthorLine(head.text, credit, behavior);
-  else out.unshift({ k: 'author', text: credit });
 }
 
 // opts.asWritten：客户投稿照作者写的排（2026-12-03 用户：测试站复刻稿文末「本文为中国企业家杂志…原创」被改成
@@ -624,6 +649,10 @@ function tidyRepostTail(out, source, behavior, refHeaderRe) {
 // 照普通段落排，免得丢链接。
 export function applyFoodTalksBehavior(elems, config = {}, opts = {}) {
   if (!Array.isArray(elems)) return elems;
+  return applyFoodTalksBehaviorWithReview(elems, config, opts).elems;
+}
+
+export function applyFoodTalksBehaviorWithReview(elems, config, opts) {
   const asWritten = !!opts.asWritten;
 
   const behavior = (config && config.behavior) || {};
@@ -649,15 +678,15 @@ export function applyFoodTalksBehavior(elems, config = {}, opts = {}) {
   // CMS 来源类型和提示文案，不决定是否切尾。DOCX 没有这些标记时切点找不到，原文不动。
   const provenance = siteProvenance(elems, opts, behavior);
   const tidyRepost = !asWritten && !isSeriesSite && provenance.repost;
-  // 「资料来源」也保护后面的资料条目，但不改变正文对图源和参考文献的分类。
-  const protectedHeaders = tidyRepost ? [refHeaderRe, /^资料来源\s*[：:]?$/] : refHeaderRe;
+  const rules = tidyRepost ? repostRules(behavior) : null;
   const trimmed = asWritten
     ? { elems, cutWechatTip: false }
-    : stripWechatTrailer(elems, trailerMarkers, tipSignatures, externalMarkers, protectedHeaders);
+    : stripWechatTrailer(elems, trailerMarkers, tipSignatures, externalMarkers, refHeaderRe, rules);
 
   // 浅拷贝每个元素（runs 数组本身也新建），保证不原地修改输入
   const out = trimmed.elems.map(e => ({
     ...e,
+    ...(rules && e.k === 'h' && rules.credit(elemText(e).trim()) ? { k: 'p' } : {}),
     runs: Array.isArray(e.runs) ? e.runs.slice() : e.runs,
   }));
 
@@ -708,8 +737,8 @@ export function applyFoodTalksBehavior(elems, config = {}, opts = {}) {
   }
 
   if (tidyRepost) {
-    joinRepostLeadQuotes(out);
-    tidyRepostTail(out, provenance.source, behavior, protectedHeaders);
+    joinRepostLeadQuotes(out, rules);
+    tidyRepostTail(out, provenance.source, behavior, rules, consumed);
   }
 
   // 阶段 2：提示行识别（任意 k:'p'）。标题行照规则的 tip_title_default 写，原文开头的「提示：」不再进正文
@@ -820,7 +849,7 @@ export function applyFoodTalksBehavior(elems, config = {}, opts = {}) {
     const e = out[i];
     if (!e || e.k !== 'p') continue;
     const text = runsToText(e.runs).trim();
-    if (!text || !footerNoteRe.test(text)) continue;
+    if (!text || !footerNoteRe.test(text) || (rules && hasLinkRun(e.runs))) continue;
     const lines = splitFooterNoteLines(text);
     if (lines.length) out[i] = { k: 'footer-note', lines };
   }
@@ -861,6 +890,7 @@ export function applyFoodTalksBehavior(elems, config = {}, opts = {}) {
     if (!text || text.length > 60) continue;
     tailCreditRe.lastIndex = 0;
     if (!tailCreditRe.test(text)) continue;
+    if (rules && (rules.source(text) || rules.notice(text) || (rules.credit(text) && hasLinkRun(e.runs)))) continue;
     if (authorIdx < 0 || asWritten) {
       out[i] = { k: 'footer-note', lines: [text] };
       continue;
@@ -871,6 +901,7 @@ export function applyFoodTalksBehavior(elems, config = {}, opts = {}) {
     }
     out.splice(i, 1);
   }
+  if (rules) restoreAuthorLinks(out, trimmed.elems, rules);
   const hasOpeningAuthor = authorIdx >= 0;
   if (hasOpeningAuthor) {
     while (out.length && isEmptyP(out[out.length - 1])) out.pop();
@@ -887,7 +918,10 @@ export function applyFoodTalksBehavior(elems, config = {}, opts = {}) {
     }));
   }
 
-  return out;
+  return {
+    elems: out,
+    review: rules ? (result, lines) => reviewRepost(elems, result, lines, rules) : null,
+  };
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -927,3 +961,13 @@ export function buildFooterHtml(enabledSegments, library, assetLibrary, scope = 
 
 // 兼容旧导出名（降级默认值，真相以服务端为准）。
 export const FOOTER_PRESETS = FOOTER_PRESETS_DEFAULT;
+
+// 后台词表试排只在浏览器中处理纯文字。未经过服务端校验的正则不能在输入时执行。
+export function previewRepostWords(text, behavior) {
+  const lists = Object.fromEntries(Object.entries(behavior.lists).filter(([key]) => key.startsWith('repost_')));
+  const paragraphs = text.split('\n').map(line => ({ k: 'p', runs: [{ type: 'txt', text: line }] }));
+  const result = applyFoodTalksBehavior(paragraphs, { behavior: { lists } }, {
+    isRepost: true, provenance: { original: false, source: '示例媒体' },
+  });
+  return result.filter(e => e.k !== 'tip').map(e => e.lines?.join('') || elemText(e)).filter(Boolean);
+}

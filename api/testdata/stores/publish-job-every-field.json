@@ -61,6 +61,7 @@
       "rule_snapshot_json": "rule_snapshot_json",
       "renderer_build_sha": "renderer_build_sha",
       "render_output_hash": "render_output_hash",
+      "layout_notice": "layout_notice",
       "cover_url": "cover_url",
       "image_map": "image_map",
       "stage_retries": 13,

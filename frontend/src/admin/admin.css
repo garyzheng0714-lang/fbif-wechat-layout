@@ -192,6 +192,10 @@
   max-width: 720px;
 }
 
+.admin-repost-text {
+  overflow-wrap: anywhere;
+}
+
 .admin-rule-meta {
   max-width: 720px;
 }

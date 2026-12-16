@@ -139,6 +139,7 @@ type publishResolvedRule struct {
 
 type publishRenderResult struct {
 	HTML             string              `json:"html"`
+	LayoutNotice     string              `json:"layout_notice,omitempty"`
 	ResolvedRule     publishResolvedRule `json:"resolved_rule"`
 	RendererBuildSHA string              `json:"renderer_build_sha"`
 	OutputHash       string              `json:"output_hash"`

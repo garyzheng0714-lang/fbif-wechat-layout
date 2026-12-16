@@ -1,0 +1,189 @@
+// 原号排版在不同来源间差别很大。词表只提供线索，删改还要看位置、相邻内容和链接。
+import { hasLinkRun, isNearTail } from './heading-detect.js';
+import { elemText } from './rule-behavior-utils.js';
+import { SITE_BEHAVIOR } from './rule-defaults.gen.js';
+
+const plain = e => elemText(e).replace(/[\u200b-\u200f\u2060\ufeff]/g, '').trim();
+const textBlock = e => ['p', 'h', 'cap'].includes(e?.k);
+const empty = e => e?.k === 'p' && !plain(e);
+const label = text => text.replace(/[：:！!\s]+$/, '');
+const compact = text => text.replace(/[\s，,：:。.|｜]/g, '');
+
+export function joinRepostLeadQuotes(out, { quotePairs, quoteMarks }) {
+  const first = out.findIndex(e => e.k !== 'author' && e.k !== 'img' && !empty(e));
+  if (first < 0) return;
+  const left = out[first];
+  const mark = plain(left);
+  if (!quotePairs.has(mark) || !['p', 'h'].includes(left.k) || hasLinkRun(left.runs)) return;
+  let i = first + 1;
+  while (empty(out[i])) i++;
+  const lead = out[i++];
+  if (lead?.k !== 'p' || !plain(lead) || quoteMarks.has(plain(lead))) return;
+  while (empty(out[i])) i++;
+  const right = out[i];
+  if (!['p', 'h'].includes(right?.k) || plain(right) !== quotePairs.get(mark) || hasLinkRun(right.runs)) return;
+  out.splice(first, i - first + 1, {
+    ...lead, skipHeadingPromote: true,
+    runs: [{ type: 'txt', text: mark }, ...lead.runs, { type: 'txt', text: plain(right) }],
+  });
+}
+
+export function repostRules(behavior = {}) {
+  function words(key) {
+    const list = behavior.lists?.[key];
+    return (Array.isArray(list) ? list : SITE_BEHAVIOR.lists[key]).map(s => s.trim()).filter(Boolean);
+  }
+  const pairs = words('repost_quote_pairs').map(pair => Array.from(pair)).filter(pair => pair.length === 2);
+  const quotePairs = new Map(pairs);
+  const quoteMarks = new Set(pairs.flat());
+  const decorations = new Set(words('repost_decorations'));
+  const actions = words('repost_actions');
+  const targets = words('repost_targets');
+  const captions = words('repost_captions');
+  const recommendations = words('repost_recommendations');
+  const credits = words('repost_credits');
+  const sources = words('repost_sources');
+  const rights = words('repost_rights');
+  const has = (text, list) => list.some(word => text.includes(word));
+  const source = text => sources.some(word => label(text) === word ||
+    (text.startsWith(word) && /^\s*[：:]/.test(text.slice(word.length))));
+  const notice = text => has(text, rights);
+  const rightsHeading = text => rights.includes(label(text));
+  const recommendation = text => recommendations.includes(label(text).replace(/^[「【\[]\s*|\s*[」】\]]$/g, ''));
+  const possiblePromo = text => actions.some(action => {
+    const start = text.indexOf(action);
+    return start >= 0 && has(text.slice(start + action.length, start + action.length + 32), targets);
+  });
+  function credit(text) {
+    const line = text.replace(/^[|｜]\s*/, '');
+    if (line.length > 68) return '';
+    for (const word of credits) {
+      if (!line.startsWith(word)) continue;
+      const suffix = line.slice(word.length).trim();
+      if (!word.endsWith('为') && !/^[：:｜|/／]/.test(suffix)) continue;
+      const name = suffix.replace(/^[：:｜|/／]\s*/, '').replace(/[。.]$/, '');
+      if (name && !/[。！？]/.test(name)) return name;
+    }
+    return '';
+  }
+  function directive(text) {
+    if (!possiblePromo(text) || text.length > 100 || notice(text) || source(text) || credit(text)) return false;
+    const line = text.replace(/^(?:亲爱的读者.{0,10}?[，,！!]\s*)?(?:请您|请|欢迎|记得|别忘了|快来|立即|点击|识别|敬请|赶快|快|诚邀|实名)?\s*/, '');
+    const action = actions.find(word => line.startsWith(word));
+    if (!action) return false;
+    const narrative = /^(?:是|的|后|时|成为|意味着|并非|可以|能够)/;
+    return !narrative.test(line.slice(action.length)) && !targets.some(word =>
+      line.includes(word) && narrative.test(line.split(word)[1]));
+  }
+  const caption = text => !notice(text) && !source(text) && !credit(text) && (captions.includes(label(text)) || directive(text) ||
+    (/^(?:进|入|加|进入).{0,24}$/.test(text) && targets.some(word => label(text).endsWith(word))));
+  return { quotePairs, quoteMarks, decorations, source, notice, rightsHeading, credit, recommendation, directive, caption, possiblePromo };
+}
+
+// 独立的推荐卡片区：只有配图、卡片图注、成组的导航链接或连续的推荐清单。
+// 后面有普通段落、作者、图源或声明，就保留整段交给检查。
+function removeRecommendationCards(elems, rules, referenceAfter) {
+  const i = elems.findIndex((e, index) => isNearTail(elems, index) && textBlock(e) &&
+    !hasLinkRun(e.runs) && rules.recommendation(plain(e)));
+  if (i < 0 || referenceAfter(i)) return elems;
+  const cards = elems.slice(i + 1);
+  const titleList = /^点击.{0,6}标题.{0,6}阅读/.test(plain(cards[0]));
+  const protectedLines = [];
+  let images = 0;
+  let entries = 0;
+  for (const [index, e] of cards.entries()) {
+    if (e.k === 'img') {
+      images++;
+      continue;
+    }
+    const t = plain(e);
+    if (!textBlock(e) || rules.source(t) || rules.credit(t) || rules.rightsHeading(t)) return elems;
+    if (rules.notice(t)) {
+      protectedLines.push(e);
+      continue;
+    }
+    if (empty(e) || rules.decorations.has(t) || rules.caption(t)) continue;
+    // 推荐卡片的标题有时在图片前，有时被抓为普通段落。连续的完整句子不算卡片。
+    const nextToImage = cards[index + 1]?.k === 'img' || cards[index - 1]?.k === 'img';
+    const navigation = /^✎/.test(t) || /[|｜]/.test(t);
+    if (t.length <= 72 && (navigation || ((titleList || nextToImage) && !/[。；]/.test(t)))) entries++;
+    else if (e.k !== 'cap' || t.length > 90) return elems;
+  }
+  if (!(images >= 2 || (titleList && entries >= 3))) return elems;
+  let start = i;
+  if (elems[i - 1]?.k === 'cap' && plain(elems[i - 1]) === '关注我们' &&
+      elems[i - 2]?.k === 'img' && /^END$/i.test(plain(elems[i - 3]))) start -= 3;
+  return [...elems.slice(0, start), ...protectedLines];
+}
+
+// 有资料或正文接在后面时不能整段截断。推广图片须有引导语，且后面有对应图注或已到文末、署名区。
+export function cleanRepostPromos(elems, rules, referenceAfter) {
+  elems = removeRecommendationCards(elems, rules, referenceAfter);
+  const kept = [];
+  let removed = false;
+  for (let i = 0; i < elems.length; i++) {
+    const e = elems[i];
+    const text = plain(e);
+    // 单独的行动号召紧接结束符时，双方印证；正文中谈营销、标题里提到账号都不够。
+    const afterEnd = /^END$/i.test(plain(kept.at(-1))) && !hasLinkRun(kept.at(-1)?.runs) &&
+      i === elems.length - 1 && text.length <= 32 && rules.possiblePromo(text) && !rules.notice(text);
+    if (e.k === 'p' && isNearTail(elems, i) && !hasLinkRun(e.runs) && rules.directive(text) &&
+        text.length <= 40 && rules.source(plain(elems[i + 1])) && elems[i - 1]?.k !== 'img') continue;
+    if (textBlock(e) && !hasLinkRun(e.runs) && (rules.directive(text) || afterEnd) &&
+        (isNearTail(elems, i) || (i > 0 && i >= elems.length - 7 && elems[i + 1]?.k === 'img')) &&
+        !referenceAfter(i)) {
+      let end = i + 1;
+      while (elems[end]?.k === 'img' || empty(elems[end])) end++;
+      // 两个明确的关注、订阅指令之间，常夹着一句“看更多…”的宣传语。
+      if (/^(?:看|获取|了解)更多.{1,24}$/.test(plain(elems[end])) && !hasLinkRun(elems[end].runs) &&
+          !rules.notice(plain(elems[end])) && rules.directive(plain(elems[end + 1]))) {
+        removed = true;
+        i = end;
+        continue;
+      }
+      const captions = end;
+      while (textBlock(elems[end]) && !hasLinkRun(elems[end].runs) && rules.caption(plain(elems[end]))) end++;
+      const next = plain(elems[end]);
+      if (end === elems.length || end > captions || rules.credit(next) || rules.notice(next) || rules.recommendation(next)) {
+        // 图片在提示上面时，只连带去掉带有明确扫码图注的那一张。
+        if (afterEnd) kept.pop();
+        if (e.k === 'cap' && kept.at(-1)?.k === 'img' && /二维码|扫码|扫描/.test(text)) kept.pop();
+        removed = true;
+        i = end - 1;
+        continue;
+      }
+    }
+    if (removed && e.k === 'p' && !hasLinkRun(e.runs) && !rules.notice(text) &&
+        (/^[|｜]\s*(?:编辑|审核)\s*[：:]\s*.{1,32}$/.test(text) ||
+         (/^若需转载/.test(text) && /(?:留言|私信)/.test(text) && /关注/.test(text)) ||
+         (i === elems.length - 1 && /^END$/i.test(text)))) continue;
+    kept.push(e);
+  }
+  return kept;
+}
+
+// 检查实际成品正文。页脚由 FoodTalks 自己添加，不参加原号推广识别，提示绝不写进成品。
+export function reviewRepost(original, finalElems, lines, rules) {
+  const issues = new Set();
+  const body = finalElems.filter(e => e.k !== 'tip');
+  const text = compact(body.map(e => e.lines?.join('') || plain(e)).join(''));
+  const hasRefHeader = body.some(e => e.k === 'ref-header');
+  for (const [i, e] of original.entries()) {
+    if (!textBlock(e)) continue;
+    const value = plain(e);
+    const author = rules.credit(value);
+    if (author && (i < 5 || isNearTail(original, i)) && !text.includes(compact(author))) issues.add('原作者可能遗漏');
+    if (rules.notice(value) && !rules.rightsHeading(value) && !text.includes(compact(value))) issues.add('版权声明可能遗漏');
+    if (rules.source(value) && !text.includes(compact(value)) && !(hasRefHeader && /^(参考来源|参考资料)$/.test(label(value)))) issues.add('资料来源可能遗漏');
+  }
+  for (const [i, e] of body.entries()) {
+    const value = plain(e);
+    if (rules.quoteMarks.has(value)) issues.add('引号单独成行');
+    if (e.k === 'h' && (!/[\p{L}\p{N}]/u.test(value) || rules.credit(value) || rules.notice(value))) issues.add('小标题异常');
+    if (isNearTail(body, i) && value.length <= 100 && textBlock(e) && !rules.notice(value) && !rules.source(value) &&
+        (rules.possiblePromo(value) || rules.recommendation(value))) issues.add('可能残留原号推广');
+  }
+  const blank = line => /^<p(?:\s[^>]*)?>\s*(?:<br\s*\/?>|&nbsp;|\s)*<\/p>$/i.test(line);
+  if (lines.some((line, i) => blank(line) && (!i || blank(lines[i - 1])))) issues.add('开头或段间有多余空行');
+  return [...issues].join('、');
+}

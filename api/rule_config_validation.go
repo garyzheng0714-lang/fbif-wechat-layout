@@ -1116,6 +1116,9 @@ func validateRuleBehaviorLists(raw any) error {
 			if !ok {
 				return fmt.Errorf("behavior list %q items must be strings", key)
 			}
+			if key == "repost_quote_pairs" && len([]rune(strings.TrimSpace(s))) != 2 {
+				return fmt.Errorf("导语引号每行填一对，请检查第 %d 行", index+1)
+			}
 			if len([]rune(s)) > 300 {
 				return fmt.Errorf("behavior list %q item too long", key)
 			}

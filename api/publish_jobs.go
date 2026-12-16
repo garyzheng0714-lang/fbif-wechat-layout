@@ -104,6 +104,7 @@ type publishJob struct {
 	RuleSnapshotJSON   string `json:"rule_snapshot_json,omitempty"` // 历史兼容字段；最新规则模式不再写入
 	RendererBuildSHA   string `json:"renderer_build_sha,omitempty"`
 	RenderOutputHash   string `json:"render_output_hash,omitempty"`
+	LayoutNotice       string `json:"layout_notice,omitempty"`
 	CoverURL           string `json:"cover_url,omitempty"`
 	ImageMap           string `json:"image_map,omitempty"` // {原图url: OSS url}，转存幂等锚点
 	// StageRetries 当前这一步（搬图、排版或发布前查重）已排了几次重试。

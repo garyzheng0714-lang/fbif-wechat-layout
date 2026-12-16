@@ -62,16 +62,17 @@ var (
 
 // publishEditReportRecord 一周清单的投递记录。
 type publishEditReportRecord struct {
-	Week       string            `json:"week"`                 // 被统计那周的周一（北京时间）
-	Generation int               `json:"generation,omitempty"` // force 重发一次加一，进飞书去重键
-	State      string            `json:"state"`
-	Attempts   int               `json:"attempts,omitempty"`
-	Error      string            `json:"error,omitempty"`
-	Skipped    string            `json:"skipped,omitempty"`
-	Compared   int               `json:"compared,omitempty"`
-	Edited     int               `json:"edited,omitempty"`
-	Listed     int               `json:"listed,omitempty"`
-	MessageIDs map[string]string `json:"message_ids,omitempty"` // 接收人 open_id → message_id
+	Week       string              `json:"week"`                 // 被统计那周的周一（北京时间）
+	Generation int                 `json:"generation,omitempty"` // force 重发一次加一，进飞书去重键
+	State      string              `json:"state"`
+	Attempts   int                 `json:"attempts,omitempty"`
+	Error      string              `json:"error,omitempty"`
+	Skipped    string              `json:"skipped,omitempty"`
+	Compared   int                 `json:"compared,omitempty"`
+	Edited     int                 `json:"edited,omitempty"`
+	Listed     int                 `json:"listed,omitempty"`
+	Findings   []layoutEditFinding `json:"findings,omitempty"`
+	MessageIDs map[string]string   `json:"message_ids,omitempty"` // 接收人 open_id → message_id
 	// Unconfirmed 接收人 open_id → 最早一次「可能已到飞书、却没拿到结果」的发送时间（发之前先落，拿到回执或飞书明确拒收才清）。
 	Unconfirmed map[string]string `json:"unconfirmed,omitempty"`
 	SentAt      string            `json:"sent_at,omitempty"`
@@ -414,6 +415,7 @@ func (p *publishPipeline) deliverPublishEditReport(ctx context.Context, start, e
 	}
 	if err == nil {
 		rec.Compared, rec.Edited, rec.Listed = report.Compared, report.Edited, len(report.Listed)
+		rec.Findings = layoutEditFindings(report.Listed)
 		post := buildPublishEditReportPost(report)
 		if rec.MessageIDs == nil {
 			rec.MessageIDs = map[string]string{}
@@ -607,6 +609,7 @@ func (p *publishPipeline) applyPublishEditReportMonitoring(status *publishMonito
 }
 
 func registerPublishEditReportRoutes(mux *http.ServeMux, p *publishPipeline, auth *authService) {
+	mux.HandleFunc("GET /api/publish/layout-review", withRuleAdmin(auth, p.layoutReview))
 	// POST /api/publish/edit-report?dry_run=1&week=YYYY-MM-DD&force=1
 	// dry_run 只生成清单（含每篇的手改明细与私信预览），不发、不记；不带 week 是上一整周。
 	mux.HandleFunc("POST /api/publish/edit-report", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {

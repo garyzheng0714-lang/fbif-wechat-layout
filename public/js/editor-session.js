@@ -226,6 +226,7 @@ export function initialChromeState() {
     title: '',
     date: '',
     status: '',             // 图片准备、上传进度和失败数
+    layoutNotice: '',       // 与上传状态独立，切稿时跟着正文一起换
     error: '',
     processing: false,
     progress: { visible: false, percent: 0, text: '正在排版...', complete: false },
@@ -1429,7 +1430,7 @@ export function initApp(initialTemplate, host) {
     copySession.resetForPreviewCommit();
     _moreArticlesCopyJob = null;
 
-    setChrome({ view: 'article', bodyOnly, title: bodyOnly ? '' : title });
+    setChrome({ view: 'article', layoutNotice: _articleSession?.result?.layoutNotice || '', bodyOnly, title: bodyOnly ? '' : title });
 
     if (window._activeConfig) applyThemeVars(contentArea, window._activeConfig.config);
     const renderedImages = opts?.preparedPreview
@@ -2055,7 +2056,7 @@ export function initApp(initialTemplate, host) {
     resetImportEntry();
     resetCopyFeedback();
     if (contentArea) contentArea.innerHTML = '';
-    setChrome({ view: 'empty', bodyOnly: false, title: '', status: '', error: '' });
+    setChrome({ view: 'empty', bodyOnly: false, title: '', status: '', layoutNotice: '', error: '' });
     dispatchArticleEvent(EDITOR_EVENTS.cleared);
   }
 
@@ -2185,6 +2186,7 @@ export function initApp(initialTemplate, host) {
       title: dom.article_title_text || dom.title_input_value || '',
       ...(restoredDate ? { date: restoredDate } : {}),
       status: settledSidebarStatus(dom.stats_text || ''),
+      layoutNotice: _articleSession?.result?.layoutNotice || '',
       error: '',
       input: {
         text: restoredImportInputValue(dom, cs),
