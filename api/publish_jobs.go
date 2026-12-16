@@ -112,6 +112,7 @@ type publishJob struct {
 	CheckRetryAt string `json:"check_retry_at,omitempty"`
 	// 最新一次草稿进站写入的正文（含站内链接和目录），恢复前据此识别后台手改。
 	DraftContentHash string `json:"draft_content_hash,omitempty"`
+	ReprintCMSEdited bool   `json:"reprint_cms_edited,omitempty"`
 	// WaitingFoodTalksCredential 这次落 failed 是 FoodTalks 不认凭证（请求没进到业务，站上没动）：
 	// 凭证好了（重启或鉴权结论翻回有效）自己接着做，不等人点重试（publish_foodtalks_credential_wait.go）。
 	WaitingFoodTalksCredential bool `json:"waiting_foodtalks_credential,omitempty"`

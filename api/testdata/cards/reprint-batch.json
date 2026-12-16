@@ -111,7 +111,7 @@
                             ],
                             "confirm": {
                               "text": {
-                                "content": "文章将在 FoodTalks 公开可见。",
+                                "content": "文章只会发布到 FoodTalks 测试站，不会同步到其他平台。",
                                 "tag": "plain_text"
                               },
                               "title": {
@@ -126,6 +126,33 @@
                               "tag": "plain_text"
                             },
                             "type": "primary_filled",
+                            "width": "default"
+                          }
+                        ],
+                        "tag": "column",
+                        "vertical_align": "center",
+                        "width": "auto"
+                      },
+                      {
+                        "elements": [
+                          {
+                            "behaviors": [
+                              {
+                                "type": "callback",
+                                "value": {
+                                  "action": "recheck_reprint",
+                                  "job_id": 103,
+                                  "review_version": "review-v3:103:2dbf6f38ebeae57c"
+                                }
+                              }
+                            ],
+                            "size": "tiny",
+                            "tag": "button",
+                            "text": {
+                              "content": "改好重审",
+                              "tag": "plain_text"
+                            },
+                            "type": "default",
                             "width": "default"
                           }
                         ],
@@ -184,6 +211,11 @@
         "width": "fill"
       },
       {
+        "content": "点标题预览。要改稿，请到测试站后台保存草稿，回这里点改好重审。[FoodTalks 测试站后台](https://admin-we-test.foodtalks.cn/)  资讯编号 88",
+        "tag": "markdown",
+        "text_size": "notation"
+      },
+      {
         "elements": [
           {
             "name": "ops_reason_103",
@@ -218,11 +250,22 @@
               }
             ],
             "placeholder": {
-              "content": "不发原因（可不选）",
+              "content": "不发原因分类（可不选）",
               "tag": "plain_text"
             },
             "required": false,
             "tag": "select_static"
+          },
+          {
+            "max_length": 300,
+            "name": "ops_reject_note_103",
+            "placeholder": {
+              "content": "具体不发原因（必填），例如只介绍促销折扣，没有行业信息",
+              "tag": "plain_text"
+            },
+            "required": true,
+            "tag": "input",
+            "width": "fill"
           },
           {
             "behaviors": [
@@ -255,7 +298,7 @@
           {
             "elements": [
               {
-                "content": "\u003cfont color='grey'\u003e测试期选稿反馈，帮助调准自动判断\u003c/font\u003e",
+                "content": "\u003cfont color='grey'\u003e提交反馈只记录意见，不改变发布状态。\u003c/font\u003e",
                 "tag": "markdown",
                 "text_size": "notation"
               }
@@ -547,7 +590,7 @@
                             ],
                             "confirm": {
                               "text": {
-                                "content": "抓取公众号最新正文，更新 FoodTalks 和已发布的第三方平台上的这篇，链接不变，不新建文章。",
+                                "content": "用公众号最新正文更新 FoodTalks 测试站 上的这篇文章，链接不变，不新建文章。",
                                 "tag": "plain_text"
                               },
                               "title": {
@@ -592,6 +635,11 @@
         "padding": "10px 10px 10px 10px",
         "tag": "interactive_container",
         "width": "fill"
+      },
+      {
+        "content": "点标题查看已发布文章。[FoodTalks 测试站后台](https://admin-we-test.foodtalks.cn/)  资讯编号 88",
+        "tag": "markdown",
+        "text_size": "notation"
       },
       {
         "elements": [
@@ -647,7 +695,7 @@
             ],
             "confirm": {
               "text": {
-                "content": "文章会从 FoodTalks 前台下线，在规则窗口内可重新发布。",
+                "content": "文章会从 FoodTalks 测试站 前台下线，在规则窗口内可重新发布。",
                 "tag": "plain_text"
               },
               "title": {
@@ -675,7 +723,7 @@
           {
             "elements": [
               {
-                "content": "\u003cfont color='grey'\u003e测试期选稿反馈，帮助调准自动判断\u003c/font\u003e",
+                "content": "\u003cfont color='grey'\u003e提交反馈只记录意见，不改变发布状态。\u003c/font\u003e",
                 "tag": "markdown",
                 "text_size": "notation"
               }
@@ -980,7 +1028,7 @@
                                 "tag": "plain_text"
                               },
                               "title": {
-                                "content": "重新发布这篇文章？",
+                                "content": "重新发布到 FoodTalks 测试站？",
                                 "tag": "plain_text"
                               }
                             },
@@ -1047,6 +1095,11 @@
         "padding": "10px 10px 10px 10px",
         "tag": "interactive_container",
         "width": "fill"
+      },
+      {
+        "content": "[FoodTalks 测试站后台](https://admin-we-test.foodtalks.cn/)  资讯编号 88",
+        "tag": "markdown",
+        "text_size": "notation"
       },
       {
         "content": "下线原因：事实错误",

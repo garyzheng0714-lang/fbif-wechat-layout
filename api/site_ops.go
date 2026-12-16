@@ -25,6 +25,7 @@ type machineReview struct {
 type opsDecision struct {
 	machineReview
 	RejectReason    string `json:"reject_reason,omitempty"`
+	RejectNote      string `json:"reject_note,omitempty"`
 	UnpublishReason string `json:"unpublish_reason,omitempty"`
 	UnpublishedBy   string `json:"unpublished_by,omitempty"`
 }

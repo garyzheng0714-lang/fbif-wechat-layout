@@ -155,6 +155,10 @@ func siteFeedbackCardElements(line string, jobID int64, version string, compact 
 			basis,
 		}
 	}
+	hint := "测试期选稿反馈，帮助调准自动判断"
+	if line == opsReprint {
+		hint = "提交反馈只记录意见，不改变发布状态。"
+	}
 	headerRow := map[string]any{
 		"tag":                "column_set",
 		"flex_mode":          "none",
@@ -168,7 +172,7 @@ func siteFeedbackCardElements(line string, jobID int64, version string, compact 
 				"elements": []any{map[string]any{
 					"tag":       "markdown",
 					"text_size": "notation",
-					"content":   "<font color='grey'>测试期选稿反馈，帮助调准自动判断</font>",
+					"content":   "<font color='grey'>" + hint + "</font>",
 				}},
 			},
 			map[string]any{

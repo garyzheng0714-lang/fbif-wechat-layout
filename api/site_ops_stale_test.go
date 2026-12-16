@@ -343,7 +343,7 @@ func TestStaleReviewChecksAgainAtWrite(t *testing.T) {
 	if _, err := p.flash.reject(1, 1, "ou_reviewer", "duplicate"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.reviewWithRiskVersion(context.Background(), 1, publishReviewReject, "ou_reviewer", "", "unsuitable"); err != nil {
+	if _, err := p.reviewWithRiskVersion(context.Background(), 1, publishReviewReject, "ou_reviewer", "", reviewRefusal{"unsuitable", "仅介绍门店促销"}); err != nil {
 		t.Fatal(err)
 	}
 	p.closeStaleReviews(staleReviewCutoff, plan.tasks)
@@ -397,7 +397,7 @@ func TestStaleReviewRestartAndExpiredCards(t *testing.T) {
 	if _, ok, err := p.flash.rejectIf(1, 1, publishStaleCleanupActor, "", staleReviewCutoff); !ok || err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, err := p.rejectIf(1, publishReviewCardVersion(j), publishStaleCleanupActor, staleBefore, "", staleReviewCutoff); !ok || err != nil {
+	if _, ok, err := p.rejectIf(1, publishReviewCardVersion(j), publishStaleCleanupActor, staleBefore, reviewRefusal{}, staleReviewCutoff); !ok || err != nil {
 		t.Fatal(err)
 	}
 	p.store = newPublishJobStore(p.store.Path)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -43,8 +44,18 @@ type publishJobTrailerRepair struct {
 	TrailerRepairError     string `json:"trailer_repair_error,omitempty"`
 }
 
-func trailerRepairEligibility(job publishJob) error {
-	if job.Stage != publishStagePublished {
+func (j publishJob) repairableTestDraft() bool {
+	return j.editableTestReprint() && j.Stage == publishStageAwaitingReview && !j.AutoPublishEligible && j.PublicizeIntentKey == "" && j.ReviewedBy == "" && j.ApprovedRiskVersion == ""
+}
+func trailerRepairEligibility(job publishJob, testNewsID int64, expectedStage string) error {
+	if job.ReprintCMSEdited {
+		return errors.New("后台已改稿，不能按原文重排覆盖")
+	}
+	if testNewsID != 0 || expectedStage != "" {
+		if !job.editableTestReprint() || job.FoodTalksNewsID != testNewsID || expectedStage != job.Stage || (!job.repairableTestDraft() && job.Stage != publishStagePublished) {
+			return errors.New("指定的测试站转载稿编号或状态不符，未修改")
+		}
+	} else if job.Stage != publishStagePublished {
 		return fmt.Errorf("任务阶段 %s 不是已发布，不能覆盖线上正文", job.Stage)
 	}
 	if job.PublicationAction == publishPublicationActionManualCMS {
@@ -81,7 +92,17 @@ func (r trailerRepair) apply(j *publishJob, siteContent string) {
 	j.ContentHTML = r.html
 	j.ImageMap = r.imageMap
 	recordSiteRender(j, r.render, publishRenderOutputHash(r.html))
-	j.SiteContentHash = publishRenderOutputHash(siteContent)
+	if j.repairableTestDraft() {
+		h := publishRenderOutputHash(siteContent)
+		if j.DraftContentHash != h {
+			j.ContentVersion++
+			j.ContentFrozenVersion = j.ContentVersion
+			j.machineReview = machineReview{reviewHold, "排版已修正，请重新预览并人工确认"}
+		}
+		j.DraftContentHash = h
+	} else {
+		j.SiteContentHash = publishRenderOutputHash(siteContent)
+	}
 	j.Error = ""
 	j.FailedStage = ""
 	j.publishJobTrailerRepair = publishJobTrailerRepair{}
@@ -91,6 +112,10 @@ func (r trailerRepair) apply(j *publishJob, siteContent string) {
 // 和更新到最新一样先读线上稿：正文有人在 FoodTalks 后台改过就不覆盖；写前落意图，结果不确定转人工对账。
 // 不改 stage、不改 content_version、不重开审核：这是排版事故修复，不是新发布。
 func (p *publishPipeline) repairPublishedWechatTrailer(ctx context.Context, jobID int64) (publishJob, error) {
+	return p.repairWechatTrailer(ctx, jobID, 0, "")
+}
+
+func (p *publishPipeline) repairWechatTrailer(ctx context.Context, jobID, testNewsID int64, expectedStage string) (publishJob, error) {
 	if publishWorkersPaused() {
 		return publishJob{}, errPublishWorkersPaused
 	}
@@ -98,7 +123,7 @@ func (p *publishPipeline) repairPublishedWechatTrailer(ctx context.Context, jobI
 	if err != nil {
 		return publishJob{}, err
 	}
-	if err := trailerRepairEligibility(job); err != nil {
+	if err := trailerRepairEligibility(job, testNewsID, expectedStage); err != nil {
 		return job, err
 	}
 	repair, err := p.prepareTrailerRepair(ctx, job)
@@ -112,9 +137,31 @@ func (p *publishPipeline) repairPublishedWechatTrailer(ctx context.Context, jobI
 	news, wrote, err := p.editLiveNews(ctx, ft, job, liveNewsEdit{
 		readFailed: "切尾前读取 FoodTalks 现稿失败，未覆盖",
 		edit: func(news *foodtalks.News, live foodtalks.NewsDetail) (bool, error) {
+			if testNewsID > 0 {
+				status := foodtalks.PublishStatusPublished
+				if job.repairableTestDraft() {
+					status = foodtalks.PublishStatusDraft
+				}
+				if live.ID != testNewsID || live.IsBanned != 0 || live.PublishStatus != status || !reprintFieldsMatch(job, live) {
+					return false, errors.New("测试站现稿字段、编号或状态已变化，未覆盖")
+				}
+			}
 			news.Content, news.TOC = repair.site.Content, repair.site.TOC
 			if live.Content == news.Content && live.TOC == news.TOC {
 				return false, nil // 线上已经是切好的（上次写成了、本地没记上）：只记到本地。
+			}
+			if testNewsID > 0 {
+				expected := job.SiteContentHash
+				if job.repairableTestDraft() {
+					expected = job.DraftContentHash
+				} else if expected == "" && job.ReviewedByName != "" && publishRenderOutputHash(job.ContentHTML) == job.DraftContentHash {
+					// 旧的已发稿只记了草稿摘要，只还原发布时实际插入的那一行署名。
+					expected = publishRenderOutputHash(withReprintEditorLine(job.ContentHTML, job.reprintEditor()))
+				}
+				if expected == "" || publishRenderOutputHash(live.Content) != expected {
+					return false, errors.New("无法确认测试站正文未经人工修改，未覆盖")
+				}
+				return true, nil
 			}
 			if foodTalksManualContentChanged(live.Content, job.ContentHTML, job.SiteContentHash) {
 				return false, errors.New("检测到 FoodTalks 后台已有人工修改（正文），未覆盖；导流尾请在 FoodTalks 后台手动删")
@@ -147,7 +194,7 @@ func (p *publishPipeline) repairPublishedWechatTrailer(ctx context.Context, jobI
 // trailerRepairUnchanged 从读任务到落意图（或落本地）之间，这篇没被别处动过。
 func trailerRepairUnchanged(job publishJob) func(publishJob) bool {
 	return func(current publishJob) bool {
-		return current.Stage == publishStagePublished && current.ContentVersion == job.ContentVersion &&
+		return current.Stage == job.Stage && (current.Stage == publishStagePublished || current.repairableTestDraft()) && current.FoodTalksSite == job.FoodTalksSite && current.DraftContentHash == job.DraftContentHash && current.ContentVersion == job.ContentVersion &&
 			current.FoodTalksNewsID == job.FoodTalksNewsID && current.ContentHTML == job.ContentHTML &&
 			current.SiteContentHash == job.SiteContentHash && current.TrailerRepairState == job.TrailerRepairState &&
 			!publishSourceResyncBlocksOtherActions(current)
@@ -160,7 +207,9 @@ func (p *publishPipeline) prepareTrailerRepair(ctx context.Context, job publishJ
 	if err != nil {
 		return trailerRepair{}, err
 	}
-	p.ensureRepostOriginalURL(ctx, &job)
+	if !job.editableTestReprint() {
+		p.ensureRepostOriginalURL(ctx, &job)
+	}
 	result, err := p.renderSiteBody(ctx, rulePackID, job, "重排结果仍含公众号导流尾（%s）")
 	if err != nil {
 		return trailerRepair{}, err
@@ -204,7 +253,11 @@ func (p *publishPipeline) prepareTrailerRepair(ctx context.Context, job publishJ
 	repair := trailerRepair{html: html, imageMap: string(mapJSON), render: result}
 	assembled := job
 	assembled.ContentHTML = html
-	repair.site, err = p.buildSiteNews(ctx, assembled, foodtalks.PublishStatusPublished)
+	status := foodtalks.PublishStatusPublished
+	if job.repairableTestDraft() {
+		status = foodtalks.PublishStatusDraft
+	}
+	repair.site, err = p.buildSiteNews(ctx, assembled, status)
 	return repair, err
 }
 
@@ -236,6 +289,9 @@ func (p *publishPipeline) writeTrailerRepair(ctx context.Context, ft foodTalksAP
 		},
 		settle: func(current *publishJob) { repair.apply(current, news.Content) },
 		done: func(current publishJob) bool {
+			if current.repairableTestDraft() {
+				return current.TrailerRepairState == "" && current.DraftContentHash == siteHash
+			}
 			return current.TrailerRepairState == "" && current.SiteContentHash == siteHash
 		},
 	})
@@ -309,7 +365,17 @@ func registerTrailerRepairRoutes(mux *http.ServeMux, p *publishPipeline, auth *a
 		if !ok {
 			return
 		}
-		job, err := p.repairPublishedWechatTrailer(r.Context(), id)
+		q := r.URL.Query()
+		var testID int64
+		if q.Has("test_reprint_id") || q.Has("expected_stage") {
+			v, err := strconv.ParseInt(q.Get("test_reprint_id"), 10, 64)
+			if err != nil || v <= 0 || q.Get("expected_stage") == "" {
+				writeError(w, http.StatusBadRequest, "请同时指定测试站资讯编号与预期状态")
+				return
+			}
+			testID = v
+		}
+		job, err := p.repairWechatTrailer(r.Context(), id, testID, q.Get("expected_stage"))
 		if err != nil {
 			writeAdminRefused(w, http.StatusBadRequest, err, "job", newPublishSyncJobSummary(job))
 			return

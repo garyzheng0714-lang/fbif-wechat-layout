@@ -81,7 +81,7 @@ func (j flashJob) staleReview(before time.Time) bool {
 
 func (j publishJob) staleReview(before time.Time) bool {
 	return reprintOpsLine.owns(j) && j.FoodTalksSite == foodTalksSiteTest &&
-		j.draftOnTestSite() && j.Stage == publishStageAwaitingReview &&
+		j.draftOnTestSite() && j.Stage == publishStageAwaitingReview && j.TrailerRepairState == "" &&
 		enteredBefore(j.ReviewEnteredAt, j.CreatedAt, before)
 }
 

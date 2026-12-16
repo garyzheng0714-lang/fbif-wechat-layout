@@ -170,8 +170,7 @@ func (p *publishPipeline) lookupReviewMemberName(ctx context.Context, job publis
 	return "", nil
 }
 
-// awaitingButtonRow 自动转载待审核的按钮：发布（风险判了不能发时是强制发布、检查没跑完时置灰）、不发，
-// 旁边一个原文；不在待审核回 nil，照文章卡的按钮走。不发就是驳回：任务终止，测试站草稿不公开。
+// awaitingButtonRow 自动转载待审核的按钮：发布（风险判了不能发时是强制发布、检查没跑完时置灰）和原文，不发在独立表单中填写具体理由；不在待审核回 nil，照文章卡的按钮走。不发就是驳回：任务终止，测试站草稿不公开。
 func (*reprintOps) awaitingButtonRow(job publishJob) map[string]any {
 	if job.Stage != publishStageAwaitingReview {
 		return nil
@@ -180,8 +179,10 @@ func (*reprintOps) awaitingButtonRow(job publishJob) map[string]any {
 	if publish, _ := reviewBatchAwaitingActionButton(job); publish != nil {
 		buttons = append(buttons, publish)
 	}
-	if !job.AutoIntake {
-		buttons = append(buttons, reprintRejectButton(job))
+	if job.editableTestReprint() {
+		b := reviewBatchButton("改好重审", "default", "")
+		b["behaviors"] = []any{map[string]any{"type": "callback", "value": map[string]any{"action": recheckReprint, "job_id": job.ID, "review_version": publishReviewCardVersion(job)}}}
+		buttons = append(buttons, b)
 	}
 	if source := reviewBatchSourceButton(job); source != nil {
 		source["type"] = "text"
@@ -291,7 +292,7 @@ func (r *reprintOps) stageEvidence(ctx context.Context, p *publishPipeline, job 
 
 // mayReview 机审挡下的自动稿不能点通过；系统批准只给自动接手、机审和风险都过、卡发出过一次、没补跑过、没过期的。
 func (r *reprintOps) mayReview(p *publishPipeline, current publishJob, reviewedBy, expectedRiskVersion string) bool {
-	if current.AutoIntake && current.MachineReview == reviewBlock {
+	if current.TrailerRepairState != "" || current.AutoIntake && current.MachineReview == reviewBlock {
 		return false
 	}
 	if reviewedBy == publishAutoPublishActor {
@@ -316,7 +317,7 @@ func (r *reprintOps) onApprove(j *publishJob, reviewedBy, reviewedAt string) {
 
 // rejectVersionOK 不发也要对得上卡片版本（没带版本的是后台清理）。
 func (*reprintOps) rejectVersionOK(j publishJob, version string) bool {
-	return version == "" || version == publishReviewCardVersion(j)
+	return j.TrailerRepairState == "" && (version == "" || version == publishReviewCardVersion(j))
 }
 
 func (*reprintOps) onReject(j *publishJob, by, at, reason string) {

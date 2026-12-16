@@ -267,6 +267,7 @@ ok := hmac.Equal([]byte(sig), []byte(want))
 | `reviewed_by` | 字符串 | 自动通过用 `system:auto_publish`，一次性清理测试站旧卡用 `system:stale_cleanup`，人工通过或不发用飞书 open_id。未决省略 |
 | `reviewed_at` | 时间字符串 | 与 reviewed_by 一起出现，快讯补此字段，未决省略 |
 | `reject_reason` | 字符串 | 人点不发时可选，取下文四值之一。未选、系统拦截、其他状态均省略 |
+| `reject_note` | 字符串 | 自动转载人工不发的具体理由，最多 300 字。历史记录、系统清理、快讯及其他状态省略。 |
 | `unpublish_reason` | 字符串 | 下线成功才有，自动稿必填四值之一，无记录省略 |
 | `unpublished_by` | 字符串 | 下线成功才有，飞书操作者 open_id 或原管理入口记录的身份，无记录省略 |
 | `unpublished_at` | 时间字符串 | 下线成功才有，实际完成时刻，沿用转载现有字段。未下线省略 |

@@ -24,6 +24,7 @@ func newReprintTestEnv(t *testing.T) *publishTestEnv {
 	t.Helper()
 	t.Setenv(reprintFoodTalksTargetEnv, "")
 	env := newPublishTestEnv(t)
+	env.ft.keepTestDraft = true
 	env.pipeline.testFoodTalks = func() (foodTalksAPI, error) { return newFoodTalksClientFromEnv() }
 	env.pipeline.foodTalks = func() (foodTalksAPI, error) {
 		t.Errorf("自动转载的稿碰了正式站")
@@ -381,7 +382,7 @@ func TestAutoReprintCardIsPublishSkipSource(t *testing.T) {
 	}
 
 	out := env.pipeline.handleReviewDecisionCardAction(context.Background(), reprint, "ou_reviewer",
-		reviewCardActionValue{Action: feishuCardActionReject, ReviewVersion: publishReviewCardVersion(reprint)})
+		reviewCardActionValue{Action: feishuCardActionReject, ReviewVersion: publishReviewCardVersion(reprint), Note: "没有食品行业相关信息"})
 	if out.toastType != "success" || out.toastContent != "不发了" {
 		t.Fatalf("点不发：%+v", out)
 	}

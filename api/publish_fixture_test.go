@@ -40,6 +40,7 @@ type ftStub struct {
 	writeAuthFail      bool // true 时建稿、改稿按生产形态回 401（凭证被 FoodTalks 作废），不记这次写
 	authRejectedWrites int  // writeAuthFail 时被 401 拒掉的建稿、改稿次数
 	newsByID           map[int64]foodtalks.NewsDetail
+	keepTestDraft      bool
 	// putDelay 每次 PUT 先等这么久再应答；searchSeesPublished 时，翻公开成功的稿会出现在标题检索里
 	// （同题并发测试用，默认都关）。
 	putDelay            time.Duration
@@ -163,6 +164,12 @@ func newFTStub(t *testing.T) *ftStub {
 				stub.t.Errorf("CreateNews 的 id 字面形态应为 \"\"，收到 %s", string(body.ID))
 			}
 			stub.createStatuses = append(stub.createStatuses, body.PublishStatus)
+			if stub.keepTestDraft {
+				if stub.newsByID == nil {
+					stub.newsByID = map[int64]foodtalks.NewsDetail{}
+				}
+				stub.newsByID[respID] = foodtalks.NewsDetail{ID: respID, Title: body.Title, Content: body.Content, CoverImg: body.CoverImg, Author: body.Author, Summary: body.Summary, SourceType: body.SourceType, SourceName: body.SourceName, PublishStatus: body.PublishStatus, TOC: body.TOC}
+			}
 		case http.MethodPut:
 			var id int64
 			if err := json.Unmarshal(body.ID, &id); err != nil || id <= 0 {

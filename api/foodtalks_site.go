@@ -32,15 +32,16 @@ type foodTalksSite struct {
 	name      string // production / test：快讯任务上记的值、监控里报的站名
 	label     string // 卡片、提示里说发到哪
 	fullLabel string // 带「正式站」的全称：客户投稿正式线点通过就真公开了，卡片、提示一眼分清（红线 55）
+	adminHome string
 	cardColor string // 客户投稿卡片头的颜色：正式站醒目（红线 55）；快讯卡两站都用 wathet（flash_card.go）
 	writes    *sync.Mutex
 }
 
 var (
 	foodTalksMain = foodTalksSite{key: foodTalksSiteMain, name: "production", label: "FoodTalks", fullLabel: "FoodTalks 正式站",
-		cardColor: "orange", writes: &sync.Mutex{}}
+		adminHome: "https://admin-we.foodtalks.cn/", cardColor: "orange", writes: &sync.Mutex{}}
 	foodTalksTest = foodTalksSite{key: foodTalksSiteTest, name: "test", label: "FoodTalks 测试站", fullLabel: "FoodTalks 测试站",
-		cardColor: "wathet", writes: &sync.Mutex{}}
+		adminHome: "https://admin-we-test.foodtalks.cn/", cardColor: "wathet", writes: &sync.Mutex{}}
 )
 
 // foodTalksSiteByKey 任务上记的站点键认是哪个站；不认识的回 false，调用方不写（fail closed）。

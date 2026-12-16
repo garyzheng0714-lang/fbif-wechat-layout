@@ -102,7 +102,7 @@ var (
 	siteIntentTrailerRepair = siteIntent{verb: "切导流尾", sentinel: errors.New("切导流尾结果不确定"), manual: true,
 		intent: func(j *publishJob) (*string, *string) { return &j.TrailerRepairIntentKey, &j.TrailerRepairIntentAt },
 		inWindow: func(current publishJob) bool {
-			return current.Stage == publishStagePublished && current.TrailerRepairState == trailerRepairUpdating
+			return (current.Stage == publishStagePublished || current.repairableTestDraft()) && current.TrailerRepairState == trailerRepairUpdating
 		},
 		toFailed: func(j *publishJob, msg string) {
 			j.TrailerRepairState = ""

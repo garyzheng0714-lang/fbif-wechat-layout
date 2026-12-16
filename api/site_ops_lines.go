@@ -271,7 +271,7 @@ func (*reprintOps) staleCounts(progress *staleReviewProgress) *staleReviewCounts
 
 func (*reprintOps) closeStale(p *publishPipeline, task staleReviewTask, before time.Time) (bool, error) {
 	at := pipelineNow(p).Format(time.RFC3339)
-	_, changed, err := p.rejectIf(task.id, task.reprintVersion, publishStaleCleanupActor, at, "", before)
+	_, changed, err := p.rejectIf(task.id, task.reprintVersion, publishStaleCleanupActor, at, reviewRefusal{}, before)
 	if changed {
 		p.dispatchPublishNotification(task.id)
 	}

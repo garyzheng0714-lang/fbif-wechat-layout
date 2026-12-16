@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"fbif-wechat-layout/api/internal/feishu"
 	"fbif-wechat-layout/api/internal/feishucard"
@@ -33,8 +36,34 @@ func optionalReason(reasons []string) string {
 
 func opsReasonField(id int64) string { return fmt.Sprintf("ops_reason_%d", id) }
 
-func opsReasonForm(id int64, button map[string]any, required bool) map[string]any {
+func reprintNoteField(id int64) string { return fmt.Sprintf("ops_reject_note_%d", id) }
+
+type reviewRefusal struct{ code, note string }
+
+var errReprintNote = errors.New("请写明具体不发原因，最多 300 字，例如数据已过期或哪篇稿件已报道")
+
+func (r reviewRefusal) validNote() bool {
+	if !utf8.ValidString(r.note) || strings.IndexFunc(r.note, unicode.IsControl) >= 0 || utf8.RuneCountInString(r.note) > siteFeedbackNoteMaxRunes {
+		return false
+	}
+	words := strings.Map(func(ch rune) rune {
+		if unicode.IsLetter(ch) || unicode.IsNumber(ch) {
+			return ch
+		}
+		return -1
+	}, r.note)
+	switch words {
+	case "", "不发", "不合适", "不适合", "不适合发", "其他", "事实错误", "内容重复", "重复":
+		return false
+	}
+	return true
+}
+
+func opsReasonForm(id int64, button map[string]any, required bool, extra ...any) map[string]any {
 	label := "不发原因（可不选）"
+	if len(extra) > 0 {
+		label = "不发原因分类（可不选）"
+	}
 	if required {
 		label = "请选择下线原因"
 	}
@@ -44,9 +73,16 @@ func opsReasonForm(id int64, button map[string]any, required bool) map[string]an
 	}
 	button["name"] = fmt.Sprintf("ops_submit_%d", id)
 	button["form_action_type"] = "submit"
-	return map[string]any{"tag": "form", "name": fmt.Sprintf("ops_form_%d", id), "elements": []any{
-		map[string]any{"tag": "select_static", "name": opsReasonField(id), "required": required, "placeholder": feishucard.PlainText(label), "options": options}, button,
-	}}
+	elements := []any{map[string]any{"tag": "select_static", "name": opsReasonField(id), "required": required, "placeholder": feishucard.PlainText(label), "options": options}}
+	elements = append(elements, extra...)
+	return map[string]any{"tag": "form", "name": fmt.Sprintf("ops_form_%d", id), "elements": append(elements, button)}
+}
+
+func reprintReasonForm(j publishJob) map[string]any {
+	return opsReasonForm(j.ID, reprintRejectButton(j), false, map[string]any{
+		"tag": "input", "name": reprintNoteField(j.ID), "width": "fill", "required": true, "max_length": siteFeedbackNoteMaxRunes,
+		"placeholder": feishucard.PlainText("具体不发原因（必填），例如只介绍促销折扣，没有行业信息"),
+	})
 }
 
 // opsResumeAction 原卡上「恢复X自动发布」按钮。

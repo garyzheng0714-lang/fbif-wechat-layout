@@ -1139,10 +1139,21 @@ func (p *publishPipeline) stagePublicize(ctx context.Context, job publishJob) er
 			return p.holdDuplicate(job, match)
 		}
 	}
-	if job.StageRetries > 0 {
+	if job.editableTestReprint() {
+		live, changed, readErr := p.syncReprintDraft(ctx, ft, job)
+		if readErr != nil || changed {
+			return readErr
+		}
+		preserveFoodTalksLiveMetadata(&news, live)
+		news.Content = withReprintEditorLine(live.Content, job.reprintEditor())
+		news.TOC = live.TOC
+		news.PublishStatus = foodtalks.PublishStatusPublished
+	} else if job.StageRetries > 0 {
 		if err := p.verifyRecoveryDraft(ctx, ft, job); err != nil {
 			return err
 		}
+	}
+	if job.StageRetries > 0 {
 		if publishWorkersPaused() || !p.checkRecoveryAllowed(job) {
 			return errors.New("恢复期间发布已暂停或授权过期，请人工核对")
 		}
@@ -1205,6 +1216,9 @@ func (p *publishPipeline) stagePublicize(ctx context.Context, job publishJob) er
 		},
 		settle: func(j *publishJob) {
 			j.ArticleURL = articleURL
+			if job.editableTestReprint() {
+				j.SiteContentHash = publishRenderOutputHash(news.Content)
+			}
 			j.Stage = publishStagePublished
 			j.FailedStage = ""
 			j.Error = ""
@@ -1266,7 +1280,7 @@ type publishJobReview struct {
 // 且终态校验保证 reject 后不可再 approve。
 // 卡片上看到的风险版本纳入同一次存储 CAS，消除“先读版本、后审核”的 TOCTOU。expectedRiskVersion
 // 为空表示后台人工操作管理端明确审批 CAS 当刻的最新风险快照；两条路径都会持久化该版本。
-func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, action, reviewedBy, expectedRiskVersion string, reasons ...string) (publishJob, error) {
+func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, action, reviewedBy, expectedRiskVersion string, refusal ...reviewRefusal) (publishJob, error) {
 	if publishWorkersPaused() {
 		job, _ := p.store.ByID(jobID)
 		return job, errPublishWorkersPaused
@@ -1346,11 +1360,19 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 		p.spawn(func() { p.runJob(jobID) })
 		return job, nil
 	case publishReviewReject:
-		job, swapped, err := p.rejectIf(jobID, expectedRiskVersion, reviewedBy, reviewedAt, optionalReason(reasons), time.Time{})
+		var r reviewRefusal
+		if len(refusal) == 1 {
+			r = refusal[0]
+			r.note = strings.Join(strings.Fields(r.note), " ")
+		}
+		job, swapped, err := p.rejectIf(jobID, expectedRiskVersion, reviewedBy, reviewedAt, r, time.Time{})
 		if err != nil {
 			return publishJob{}, err
 		}
 		if !swapped {
+			if job.Stage == publishStageAwaitingReview && reprintOpsLine.owns(job) && !r.validNote() {
+				return job, errReprintNote
+			}
 			return job, fmt.Errorf("任务当前阶段（%s）无法驳回：仅待审核任务可驳回", job.Stage)
 		}
 		p.schedulePublishNotification(job.ID)
@@ -1359,15 +1381,18 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 }
 
 // 人点不发和系统清理共用一次落盘。清理还要在锁内复核这张卡是否仍在范围内。
-func (p *publishPipeline) rejectIf(id int64, version, by, at, reason string, before time.Time) (publishJob, bool, error) {
+func (p *publishPipeline) rejectIf(id int64, version, by, at string, refusal reviewRefusal, before time.Time) (publishJob, bool, error) {
 	return p.store.UpdateIf(id, func(j publishJob) bool {
 		if by == publishStaleCleanupActor {
 			return !publishWorkersPaused() && j.staleReview(before) && version == publishReviewCardVersion(j)
 		}
 		return j.Stage == publishStageAwaitingReview &&
-			j.flow().rejectVersionOK(j, version)
+			j.flow().rejectVersionOK(j, version) && (!reprintOpsLine.owns(j) || refusal.validNote())
 	}, func(j *publishJob) {
-		j.flow().onReject(j, by, at, reason)
+		j.flow().onReject(j, by, at, optionalReason([]string{refusal.code}))
+		if reprintOpsLine.owns(*j) && by != publishStaleCleanupActor {
+			j.RejectNote = refusal.note
+		}
 		j.Stage = publishStageRejected
 		j.FailedStage = ""
 		j.Error = ""

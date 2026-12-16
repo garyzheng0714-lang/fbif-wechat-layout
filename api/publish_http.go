@@ -396,6 +396,7 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 		var req struct {
 			Action string `json:"action"`
 			Reason string `json:"reason"`
+			Note   string `json:"reject_note"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid JSON")
@@ -406,7 +407,7 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 			writeError(w, http.StatusServiceUnavailable, "HTTP review reviewer is not configured in the reviewer allowlist")
 			return
 		}
-		job, err := p.reviewWithRiskVersion(r.Context(), id, req.Action, reviewer, "", req.Reason)
+		job, err := p.reviewWithRiskVersion(r.Context(), id, req.Action, reviewer, "", reviewRefusal{req.Reason, req.Note})
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "job": job})
 			return

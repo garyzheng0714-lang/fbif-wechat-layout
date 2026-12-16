@@ -261,6 +261,7 @@ func (o reviewCardOutcome) replyCard() map[string]any {
 
 type reviewCardActionValue struct {
 	Reason string `json:"-"`
+	Note   string `json:"-"`
 	Action string `json:"action"`
 	JobID  any    `json:"job_id"`
 	// Account 外发按钮推哪个号（多维表格「平台账号」的 record_id），服务端只在这篇能发的号里认；
@@ -298,6 +299,7 @@ func (p *publishPipeline) articleCardAction(ctx context.Context, ev cardEvent, m
 		return reviewCardOutcome{toastType: "error", toastContent: "这篇稿的站点不在你的审核权限内"}
 	}
 	value.Reason, _ = feishuFormText(formValue, opsReasonField(job.ID))
+	value.Note, _ = feishuFormText(formValue, reprintNoteField(job.ID))
 	switch value.Action {
 	case feishuCardActionUpdateLatest:
 		return p.handleUpdateLatestCardAction(job, operatorOpenID, value.UpdateLatestVersion)
@@ -332,7 +334,7 @@ func parseReviewCardActionValue(rawValue json.RawMessage) (reviewCardActionValue
 
 func reviewCardActionSupported(action string) bool {
 	switch action {
-	case feishuCardActionApprove, feishuCardActionForceApprove, feishuCardActionReject,
+	case recheckReprint, feishuCardActionApprove, feishuCardActionForceApprove, feishuCardActionReject,
 		feishuCardActionUnpublish, feishuCardActionRepublish,
 		feishuCardActionDistributeExternal, feishuCardActionDistributeFix, feishuCardActionUpdateLatest:
 		return true
@@ -385,14 +387,23 @@ func (p *publishPipeline) handleReviewDecisionCardAction(ctx context.Context, jo
 		return reviewCardOutcome{toastType: "info", toastContent: "该任务已被处理", card: buildReviewDoneCard(job)}
 	}
 	if !reviewCardVersionMatches(value.ReviewVersion, job) {
+		if job.editableTestReprint() && job.Stage == publishStageAwaitingReview {
+			return reviewCardOutcome{toastType: "error", toastContent: "稿件已更新，请重新预览后再确认", card: buildReviewCardForCurrentState(job)}
+		}
 		return reviewCardOutcome{toastType: "error", toastContent: "审核卡已过期，请使用最新一张包含风险结论的卡片"}
 	}
 	if job.Stage != publishStageAwaitingReview {
 		// 非终态也非待审（failed / publicizing 半途）：不动卡片，指路管理后台。
 		return reviewCardOutcome{toastType: "info", toastContent: fmt.Sprintf("任务当前阶段（%s）无法在卡片上操作，请到管理后台处理", job.Stage)}
 	}
+	if value.Action == recheckReprint {
+		return p.recheckEditedReprint(ctx, job)
+	}
 	// 审核人身份唯一可信来源是 operator.open_id（cardkit 规范 04），不信 value 自带字段。
-	reviewed, err := p.reviewWithRiskVersion(ctx, job.ID, value.Action, actor, value.ReviewVersion, value.Reason)
+	reviewed, err := p.reviewWithRiskVersion(ctx, job.ID, value.Action, actor, value.ReviewVersion, reviewRefusal{value.Reason, value.Note})
+	if err == errReprintNote {
+		return reviewCardOutcome{toastType: "error", toastContent: err.Error(), card: buildReviewCardForCurrentState(job)}
+	}
 	if err != nil {
 		return reviewCardOutcome{toastType: "error", toastContent: err.Error()}
 	}
@@ -400,6 +411,9 @@ func (p *publishPipeline) handleReviewDecisionCardAction(ctx context.Context, jo
 		feishuCardActionApprove:      "已受理，正在发布",
 		feishuCardActionForceApprove: "已受理，正在强制发布",
 	}[value.Action]; approved {
+		if job.editableTestReprint() {
+			toast = "正在核对测试站现稿，有改动会退回重审"
+		}
 		return reviewCardOutcome{toastType: "success", toastContent: toast, card: buildReviewPublishingCard(reviewed)}
 	}
 	return reviewCardOutcome{toastType: "success", toastContent: reviewed.flow().rejectedToast(), card: buildReviewDoneCard(reviewed)}

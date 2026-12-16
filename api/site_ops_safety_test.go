@@ -116,7 +116,7 @@ func TestOpsHoldBlockAndOptionalReason(t *testing.T) {
 				if j.Stage != publishStageAwaitingReview || j.MachineReview != reviewHold || j.ReviewedBy != "" || j.AutoPublishEligible || !strings.Contains(j.MachineReviewReason, "责任编辑") {
 					t.Fatalf("测试站借用了正式站姓名 %+v", j.opsRecord)
 				}
-				if _, err := penv.pipeline.reviewWithRiskVersion(context.Background(), j.ID, publishReviewReject, "ou_reviewer", publishReviewCardVersion(j), "duplicate"); err != nil {
+				if _, err := penv.pipeline.reviewWithRiskVersion(context.Background(), j.ID, publishReviewReject, "ou_reviewer", publishReviewCardVersion(j), reviewRefusal{"duplicate", "与昨日财报稿件重复"}); err != nil {
 					t.Fatal(err)
 				}
 				off, _ := penv.store.ByID(j.ID)
