@@ -515,6 +515,93 @@ test('ft-default：成对的半角括号一起换全角或都不换，跨加粗�
   assert.match(split.html, /品牌（<strong>Kitto Katsu<\/strong>）/);
 });
 
+const paragraph = (text, style) => ({ k: 'txt', runs: [{ type: 'txt', text, ...style }] });
+const reprint = (blocks, options = {}) => renderArticle({
+  title: '试排', packId: 'ft-default', isRepost: true, withFooter: false,
+  provenance: { original: false, source: '示例媒体' }, blocks, ...options,
+});
+
+test('食品资讯公众号转排时，FoodTalks 仅有投稿行也要换成公众号自己的提示', async () => {
+  const { config, behavior } = JSON.parse(await readFile(new URL('../api/testdata/rule-presets/foodtalks-mp-default.json', import.meta.url)));
+  const ruleSnapshot = {
+    account_id: 'foodtalks-mp', preset_id: 'foodtalks-mp-default', revision: 1,
+    config, behavior, config_hash: renderRuleConfigHash(config, behavior),
+  };
+  const { html } = await renderArticle({
+    packId: 'foodtalks-mp', ruleMode: 'exact', ruleSnapshot,
+    blocks: [
+      paragraph('这是正文。'),
+      { k: 'txt', runs: [
+        { type: 'link', text: '资讯投稿', href: 'https://mp.foodtalks.cn/' },
+        { type: 'txt', text: '欢迎点击提交，商务合作请查看“FoodTalks商务合作方案”，并联系Bobo。' },
+      ] },
+      paragraph('后续推广'),
+    ],
+  });
+  assert.doesNotMatch(html, /欢迎点击提交|后续推广/);
+  assert.match(html, /这是正文。/);
+  assert.match(html, /投稿与商务合作请在后台回复/);
+});
+
+test('FoodTalks 转载：导语两侧的装饰引号合入原段，保留加粗和链接，标题计数只算真标题', async () => {
+  const blocks = [
+    { k: 'img', src: 'https://example.org/cover.jpg' },
+    { k: 'h', text: '“' },
+    { k: 'txt', runs: [{ type: 'txt', text: '这款新品，', bold: true }, { type: 'link', href: 'https://example.org/item', text: '你尝过吗？' }] },
+    paragraph('”', { fontSize: 45 }), { k: 'h', text: '风味的由来' }, paragraph('产品介绍。'),
+  ];
+  const original = structuredClone(blocks);
+  const { html, headingN } = await reprint(blocks);
+  assert.match(html, /“<strong>这款新品，<\/strong><a href="https:\/\/example.org\/item"[^>]*>你尝过吗？<\/a>”<\/p>/);
+  assert.doesNotMatch(html, /45px/);
+  assert.equal(headingN, 1);
+  assert.deepEqual(blocks, original);
+  const other = await reprint([blocks[1], blocks[2], paragraph('第二段。'), blocks[3]]);
+  assert.match(other.html, /“<\/h2>/, '多段引文不合并');
+});
+
+test('FoodTalks 转载：星标、加群和配图去掉，后面的署名与版权保留，前面的资料来源不动', async () => {
+  const blocks = [
+    ...Array.from({ length: 16 }, () => paragraph('正文。')),
+    paragraph('资料来源：'), paragraph('1. 行业报告'), paragraph('2. 年度公告'),
+    paragraph('亲爱的读者朋友，记得星标“示例媒体”公众号，及时接收文章！'),
+    { k: 'img', src: 'https://example.org/follow.jpg' }, { k: 'img', src: 'https://example.org/qr.jpg' },
+    { k: 'cap', text: '添加小助理' }, { k: 'cap', text: '进示例媒体社群' }, { k: 'cap', text: '获取最新行业资讯' },
+    paragraph('| 作者：小周'), paragraph('| 审核：小王'), paragraph('版权声明：保留全部权利。'), paragraph('END'),
+  ];
+  const { html } = await reprint(blocks);
+  assert.match(html, /本文为示例媒体原创，作者：小周，转载请联系出处/);
+  assert.equal(html.split('小周').length, 2);
+  for (const part of ['资料来源', '行业报告', '年度公告', '版权声明：保留全部权利。']) assert.ok(html.includes(part), part);
+  assert.doesNotMatch(html, /星标|小助理|社群|最新行业资讯|follow\.jpg|qr\.jpg|小王|END/);
+  const submitted = await reprint(blocks, { asWritten: true, isRepost: false });
+  assert.match(submitted.html, /星标/);
+  assert.match(submitted.html, /qr\.jpg/);
+  const continued = await reprint([...blocks, paragraph('资料来源：'), paragraph('另有来源。')]);
+  assert.match(continued.html, /qr\.jpg/);
+  assert.match(continued.html, /另有来源/);
+});
+
+test('FoodTalks 转载：末尾作者移到署名，保留版权声明，只去掉来源主页和空视频号推荐', async () => {
+  const blocks = [
+    paragraph('正文。'), paragraph('第一段。'), paragraph('第二段。'), paragraph('第三段。'),
+    paragraph('本文作者为示例通讯社 张三 北京', { bold: true }),
+    paragraph('版权声明：示例通讯社版权所有，未经授权不得转载。', { bold: true }),
+    paragraph('示例媒体 https://example.org'), paragraph('视频号推荐内容：'),
+  ];
+  const { html, headingN } = await reprint(blocks);
+  assert.match(html, /作者：示例通讯社 张三 北京，转载请联系出处/);
+  assert.equal(html.split('张三').length, 2);
+  assert.match(html, /版权声明：示例通讯社版权所有，未经授权不得转载。/);
+  assert.doesNotMatch(html, /视频号推荐|example\.org/);
+  assert.equal(headingN, 0);
+  const continued = await reprint([...blocks, paragraph('具体内容。')]);
+  assert.match(continued.html, /视频号推荐内容/);
+  assert.match(continued.html, /具体内容/);
+  const citation = await reprint([...blocks.slice(0, -2), paragraph('行业报告 https://example.org/report'), blocks.at(-1)]);
+  assert.match(citation.html, /example\.org\/report/);
+});
+
 test('fbif：网站渠道接入不影响当前公众号 golden（红线 #19）', async () => {
   // golden 由当前 render.mjs + 同一 fixture + 同一样例生成（生成方式见文件头）。
   // 任何 fbif 字节漂移（哪怕空格）都意味着渠道参数化渗漏进了公众号路径——直接打回。

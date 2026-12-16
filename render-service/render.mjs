@@ -65,6 +65,7 @@ const CHANNELS = Object.freeze(Object.fromEntries(Object.entries(RULE_PACKS).map
 export const SUPPORTED_PACK_IDS = Object.freeze(Object.keys(CHANNELS));
 
 const { draftApiCopyHtml } = await mod('engine.js');
+const { mpEngineConfig } = await mod('engine-config.js');
 const { createRenderContext } = await mod('render-context.js');
 const {
   DEFAULT_RULE_CONFIG, normalizeRuleConfig, activeRuleState, normalizeRuleBehaviorForRule,
@@ -257,7 +258,9 @@ export async function renderArticle({
   const { template } = channel;
   const rawRule = channelRawRule(entry);
   const flat = rawRule ? rawRule.config : entry.config;
-  const engineConfig = channel.siteEngine ? siteEngineConfig(flat, entry, { withFooter }) : {};
+  const engineConfig = channel.siteEngine
+    ? siteEngineConfig(flat, entry, { withFooter })
+    : mpEngineConfig({ flat, behavior: entry.behavior });
   const context = createRenderContext({ pack: channel.pack, rawRule, engineConfig });
   const result = template.processBlocks(
     { title: title || '', source: source || '', blocks, original_title: originalTitle || '', provenance },

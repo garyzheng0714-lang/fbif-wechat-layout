@@ -169,10 +169,11 @@ function isExternalMediaTrailer(elems, i, text, markers) {
 // 真正的公众号导流尾固定在参考来源之后，所以「后方还有参考来源 → 跳过该候选切点」。
 function hasRefSectionAfter(elems, i, refHeaderRe) {
   if (!refHeaderRe) return false;
+  const patterns = Array.isArray(refHeaderRe) ? refHeaderRe : [refHeaderRe];
   for (let j = i + 1; j < elems.length; j++) {
     const e = elems[j];
     if (!e || (e.k !== 'p' && e.k !== 'h')) continue;
-    if (matchesRefHeader(elemText(e).trim(), refHeaderRe)) return true;
+    if (patterns.some(re => matchesRefHeader(elemText(e), re))) return true;
   }
   return false;
 }
@@ -554,6 +555,69 @@ function firstNonEmptyPIndex(elems) {
   return -1;
 }
 
+// 转载导语有时把两边的装饰引号各排成一个大字。只合并开头夹着一个正文段的那一对。
+function joinRepostLeadQuotes(out) {
+  const i = out.findIndex(e => e.k !== 'author' && e.k !== 'img' && !isEmptyP(e));
+  if (i < 0) return;
+  const [left, lead, right] = out.slice(i, i + 3);
+  const quote = (e, mark) => e && (e.k === 'h' || e.k === 'p') && !hasLinkRun(e.runs) && elemText(e).trim() === mark;
+  if (!quote(left, '“') || !quote(right, '”') || lead.k !== 'p' || isEmptyP(lead)) return;
+  out.splice(i, 3, {
+    ...lead, skipHeadingPromote: true,
+    runs: [{ type: 'txt', text: '“' }, ...lead.runs, { type: 'txt', text: '”' }],
+  });
+}
+
+// 原号把作者和图片声明排在入群二维码之后。只移除连在一起的推广，不从星标提示处截断。
+function removeRepostGroupPromo(out, refHeaderRe) {
+  const start = out.findIndex((e, i) => isNearTail(out, i) && e.k === 'p' &&
+    /^(?:亲爱的读者.{0,12})?(?:记得|请|别忘了|欢迎)星标.{1,32}公众号/.test(cleanLineText(e)));
+  if (start < 0 || hasRefSectionAfter(out, start, refHeaderRe)) return;
+  let end = start + 1;
+  while (out[end]?.k === 'img') end++;
+  if (end === start + 1) return;
+  const atCaption = re => ['cap', 'p'].includes(out[end]?.k) && re.test(elemText(out[end]).trim());
+  if (!atCaption(/^(?:添加小助理|进.{1,24}社群)$/)) return;
+  while (atCaption(/^(?:添加小助理|进.{1,24}社群|获取最新行业资讯)$/)) end++;
+  out.splice(start, end - start);
+  for (let i = out.length - 1; i >= start; i--) {
+    const e = out[i];
+    if (e.k !== 'p' || hasLinkRun(e.runs)) continue;
+    const text = cleanLineText(e);
+    if (/^[|｜]\s*(?:编辑|审核)\s*[：:]\s*.{1,32}$/.test(text) ||
+        /^若需转载文章，请在下方留言或私信，期待关注[！!]?$/.test(text) ||
+        (i === out.length - 1 && /^END$/i.test(text))) out.splice(i, 1);
+  }
+  return out[start];
+}
+
+function tidyRepostTail(out, source, behavior, refHeaderRe) {
+  const afterPromo = removeRepostGroupPromo(out, refHeaderRe);
+  const last = out.at(-1);
+  if (last && (last.k === 'p' || last.k === 'h') && !hasLinkRun(last.runs) &&
+      /^视频号推荐内容\s*[：:]?$/.test(elemText(last).trim())) {
+    out.pop();
+    // 只认紧跟版权声明、名称和原号一致的主页，保留正文中的资料链接。
+    const home = elemText(out.at(-1)).trim().match(/^(.+?)\s+https?:\/\/[\w.-]+\/?$/i);
+    if (home && home[1] === source && /^版权声明\s*[：:]/.test(elemText(out.at(-2)).trim())) out.pop();
+  }
+  const i = out.findIndex((e, index) => e.k === 'p' && !hasLinkRun(e.runs) && (
+    (e === afterPromo && /^[|｜]\s*作者\s*[：:]\s*\S/.test(cleanLineText(e))) ||
+    (isNearTail(out, index) && /^本文作者为\s*\S.{0,58}$/.test(cleanLineText(e)) &&
+      /^版权声明\s*[：:]/.test(elemText(out[index + 1]).trim()))
+  ));
+  if (i < 0) return;
+  const credit = cleanLineText(out[i]).replace(/^(?:[|｜]\s*作者\s*[：:]|本文作者为)\s*/, '作者：');
+  const head = out.find(e => e.k === 'author');
+  if (head && /作者\s*[：:]/.test(head.text) && !hasCredit(head.text, credit)) {
+    out[i] = { k: 'footer-note', lines: [credit] };
+    return;
+  }
+  out.splice(i, 1);
+  if (head) head.text = appendCreditToAuthorLine(head.text, credit, behavior);
+  else out.unshift({ k: 'author', text: credit });
+}
+
 // opts.asWritten：客户投稿照作者写的排（2026-12-03 用户：测试站复刻稿文末「本文为中国企业家杂志…原创」被改成
 // FBIF 原创、链接丢了，后面的商务合作、加群、二维码全被切掉，「这些毛病全部都要改」）。只换样式，不动内容：
 // 不切公众号导流尾、不并署名行、不删文末署名行（只套小字样式）、不补也不改写文末声明；有链接或加粗的开头署名行
@@ -583,9 +647,13 @@ export function applyFoodTalksBehavior(elems, config = {}, opts = {}) {
   // 阶段 0：切掉公众号原文尾部导流段（更多文章 / 作者名片 / 案例库 / 加群 /
   // 公众号"提示："页脚 / 二维码）。进 FoodTalks 网站一律切除——原创/转载只决定
   // CMS 来源类型和提示文案，不决定是否切尾。DOCX 没有这些标记时切点找不到，原文不动。
+  const provenance = siteProvenance(elems, opts, behavior);
+  const tidyRepost = !asWritten && !isSeriesSite && provenance.repost;
+  // 「资料来源」也保护后面的资料条目，但不改变正文对图源和参考文献的分类。
+  const protectedHeaders = tidyRepost ? [refHeaderRe, /^资料来源\s*[：:]?$/] : refHeaderRe;
   const trimmed = asWritten
     ? { elems, cutWechatTip: false }
-    : stripWechatTrailer(elems, trailerMarkers, tipSignatures, externalMarkers, refHeaderRe);
+    : stripWechatTrailer(elems, trailerMarkers, tipSignatures, externalMarkers, protectedHeaders);
 
   // 浅拷贝每个元素（runs 数组本身也新建），保证不原地修改输入
   const out = trimmed.elems.map(e => ({
@@ -618,7 +686,6 @@ export function applyFoodTalksBehavior(elems, config = {}, opts = {}) {
   //   - 开头已写「本文转载自X」之类 → 不补来源
   const isCreditLine = creditLineTester(behavior);
   const consumed = new Set(); // 并进开头署名的那几行（headBarAuthor），阶段 4.5 删
-  const provenance = siteProvenance(elems, opts, behavior);
   const headSource = openingDeclaresSource(out) ? '' : provenance.source;
   if (opts.isRepost) {
     const headIsAuthor = firstIdx >= 0 && out[firstIdx] && out[firstIdx].k === 'author';
@@ -638,6 +705,11 @@ export function applyFoodTalksBehavior(elems, config = {}, opts = {}) {
         if (headSource) dropSourceCreditLine(out, 0, headSource);
       }
     }
+  }
+
+  if (tidyRepost) {
+    joinRepostLeadQuotes(out);
+    tidyRepostTail(out, provenance.source, behavior, protectedHeaders);
   }
 
   // 阶段 2：提示行识别（任意 k:'p'）。标题行照规则的 tip_title_default 写，原文开头的「提示：」不再进正文
