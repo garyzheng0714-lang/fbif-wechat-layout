@@ -390,6 +390,14 @@ func (p *publishPipeline) stageRepublish(ctx context.Context, job publishJob) er
 	if err != nil {
 		return err
 	}
+	if reprintOpsLine.owns(job) {
+		unlock := reprintOpsLine.lockRelease(job.FoodTalksSite, false)
+		defer unlock()
+		ev := p.reprintEvidence(ctx, job, ft, true)
+		if ev.unavailable != "" || ev.prohibited != "" || ev.lookupErr != nil || ev.manual != "" || ev.duplicate.found() {
+			return errors.New("重新发布须重新通过转载来源和已发、待发稿核对")
+		}
+	}
 	news, err := p.buildSiteNews(ctx, job, foodtalks.PublishStatusPublished)
 	if err != nil {
 		return err

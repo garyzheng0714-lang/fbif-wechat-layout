@@ -264,3 +264,11 @@ Content-Type: application/json
 | `published_today` | 非负整数，按北京时间当天首次自动发出过的稿件数，两站合计。下线不退额度，人工重新发布不多算 |
 
 沿用 `alert_issues` 和 `alert_hints`。快讯暂停为 `flash_auto_paused`，转载暂停为 `reprint_auto_paused`，清单连续三次未发出为 `spotcheck_failed`。这三项不影响就绪，持续故障不因次数变化重复提醒。
+
+### 自动转载核对接口（2026-12-16）
+
+排版工具在建站点草稿前、翻公开前向资讯订阅发 `POST /api/internal/reprint-check`，沿用 `X-Publish-Sync-Token`。请求字段 `account` 为来稿公众号，`origin` 为稿件实际出处，`url` 为来稿文章链接，`fresh` 在公开前为 true。返回 `action`（allow、review、block）、`reason`、`aliases`（品牌别名到标准名）、可选 `event_id`、`relation` 和 `genre`。不传正文，不改变原交稿接口。
+
+禁转优先于白名单。灰名单需人工复核，需单篇授权或有特殊条件而无法确认的稿件不能由自动转载通道公开。公开前重新读取名单，无法核对或查重未完成时保留待审，人工点击通过也须复查。待发及已发资讯、快讯不限日期。正文去掉固定声明后，以连续四字片段的重合数计算 Dice 相似度，不低于 85% 拦截，70% 至不足 85% 转人工。来源网址相同或规范化后的标题相同直接拦截，媒体网站首页不作为文章身份。优先核对事件编号，再对照日期、主体、动作、对象。官方回应按新进展核对，分析类补充稿须经人工确认且同一事件最多补一篇。
+
+资讯订阅从运行环境读取 `REPRINT_WHITELIST_SHEET`、`REPRINT_RESTRICTIONS_SHEET`、`REPRINT_RESTRICTIONS_TAB`、`REPRINT_BRAND_BASE`、`REPRINT_BRAND_TABLE`。使用现有飞书应用只读访问。先配置并部署资讯订阅，再部署排版工具，保持自动发布暂停。

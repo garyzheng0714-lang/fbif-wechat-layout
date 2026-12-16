@@ -276,7 +276,7 @@ func (*reprintOps) onUnpublishRequest(j *publishJob, reasons []string) {
 // stageEvidence 进站前按本站开关机审：出处、跨线查重、这条线的自动发布记录；自动接手的、第一次进站的判了挡下就不建草稿、直接退回。
 func (r *reprintOps) stageEvidence(ctx context.Context, p *publishPipeline, job publishJob, ft foodTalksAPI) (reviewEvidence, bool) {
 	cfg := r.policy(job.FoodTalksSite)
-	evidence := reprintReviewEvidence(job, cfg)
+	evidence := p.reprintEvidence(ctx, job, ft, false)
 	if job.AutoIntake && cfg.enabled && evidence.problem == "" {
 		if jobs, readErr := p.store.All(); readErr == nil {
 			evidence.problem = reprintSafety(jobs, pipelineNow(p)).hold(cfg)
@@ -284,8 +284,8 @@ func (r *reprintOps) stageEvidence(ctx context.Context, p *publishPipeline, job 
 			evidence.problem = "读不到自动发布记录，请人工核实"
 		}
 	}
-	evidence.duplicate, evidence.lookupErr = p.catalog.lookup(ctx, job.FoodTalksSite, ft, newsCandidate(job), pipelineNow(p))
-	reject := job.AutoIntake && job.FoodTalksNewsID == 0 && evidence.first && cfg.enabled && evidence.grade(pipelineNow(p)).MachineReview == reviewBlock
+
+	reject := job.FoodTalksNewsID == 0 && (evidence.prohibited != "" || (evidence.duplicate.found() && !evidence.duplicate.Kind.needsReview()) || (job.AutoIntake && evidence.first && cfg.enabled && evidence.grade(pipelineNow(p)).MachineReview == reviewBlock))
 	return evidence, reject
 }
 

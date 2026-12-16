@@ -90,7 +90,7 @@ func newFTStub(t *testing.T) *ftStub {
 			}
 			payload, err := json.Marshal(map[string]any{
 				"code": 0, "msg": "success",
-				"data": map[string]any{"records": records},
+				"data": map[string]any{"records": records, "total": len(records)},
 			})
 			stub.mu.Unlock()
 			if err != nil {
@@ -249,6 +249,9 @@ func newPublishTestEnv(t *testing.T) *publishTestEnv {
 		ft:    newFTStub(t),
 	}
 	env.pipeline = &publishPipeline{
+		checkReprint: func(context.Context, reprintPolicyRequest) (reprintPermission, error) {
+			return reprintPermission{Action: "allow", Reason: "测试放行", Aliases: map[string]string{"样例": "样例"}}, nil
+		},
 		store:     env.store,
 		publicDir: "../public",
 		fetch: func(ctx context.Context, articleURL string) (publishFetchedArticle, error) {

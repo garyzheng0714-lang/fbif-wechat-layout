@@ -1,0 +1,108 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+)
+
+type reprintPolicyRequest struct {
+	Account string `json:"account"`
+	Origin  string `json:"origin"`
+	URL     string `json:"url"`
+	Fresh   bool   `json:"fresh"`
+}
+
+type reprintPermission struct {
+	Genre    string            `json:"genre,omitempty"`
+	Action   string            `json:"action"`
+	Reason   string            `json:"reason"`
+	Aliases  map[string]string `json:"aliases"`
+	Event    string            `json:"event_id"`
+	Relation string            `json:"relation"`
+}
+
+func fetchReprintPermission(ctx context.Context, input reprintPolicyRequest) (reprintPermission, error) {
+	// 飞书品牌表需要逐页读取，预留多页的请求时间。上层取消仍立即生效。
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	var result reprintPermission
+	req, err := newFeedRequest(ctx, "/api/internal/reprint-check", input)
+	if err != nil {
+		return result, err
+	}
+	resp, err := (&http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
+	if err != nil {
+		return result, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return result, errors.New("转载核对服务不可用")
+	}
+	err = json.NewDecoder(resp.Body).Decode(&result)
+	return result, err
+}
+
+func (p *publishPipeline) reprintEvidence(ctx context.Context, j publishJob, ft foodTalksAPI, fresh bool) reviewEvidence {
+	ev := reprintReviewEvidence(j, reprintOpsLine.policy(j.FoodTalksSite))
+	check := p.checkReprint
+	if check == nil {
+		check = fetchReprintPermission
+	}
+	_, source, _ := publishArticleProvenance(j)
+	input := reprintPolicyRequest{strings.TrimSpace(j.SourceName), strings.TrimSpace(source), j.SourceURL, fresh}
+	perm, err := check(ctx, input)
+	if err != nil || perm.Reason == "" || (perm.Action != "allow" && perm.Action != "review" && perm.Action != "block") || len(perm.Aliases) == 0 {
+		ev.unavailable = "转载名单或实际出处核对未完成，暂不公开"
+		return ev
+	}
+	switch perm.Action {
+	case "block":
+		ev.prohibited = perm.Reason
+		return ev
+	case "review":
+		ev.manual = perm.Reason
+	}
+	q := newsCandidate(j)
+	q.strict = newReprintMatcher(perm.Aliases)
+	q.event = perm.Event
+	q.followup = perm.Relation == "followup" && officialResponse.MatchString(q.title+"\n"+q.lead)
+	q.strict.analysis = perm.Genre == "analysis" || perm.Genre == "interview" || perm.Genre == "report"
+	q.strict.prepare(q)
+	ev.event, ev.followup = q.event, q.followup
+	ev.duplicate, ev.lookupErr = p.matchReprint(ctx, j, ft, q)
+	return ev
+}
+
+func (p *publishPipeline) checkReprintRelease(ctx context.Context, job publishJob, ft foodTalksAPI) (bool, error) {
+	ev := p.reprintEvidence(ctx, job, ft, true)
+	hold := func(reason string) (bool, error) {
+		return true, p.returnReprint(job, machineReview{reviewHold, reason}, nil)
+	}
+	if ev.unavailable != "" {
+		return hold(ev.unavailable)
+	}
+	if ev.prohibited != "" {
+		return true, p.returnReprint(job, machineReview{reviewBlock, ev.prohibited}, nil)
+	}
+	if ev.lookupErr != nil {
+		return hold("FoodTalks 已发布和待发稿查重未完成，暂不公开")
+	}
+	manual := job.ReviewedBy != "" && job.ReviewedBy != publishAutoPublishActor
+	if match := ev.duplicate; match.found() {
+		if !match.Kind.needsReview() {
+			return true, p.returnReprint(job, machineReview{reviewBlock, match.reason()}, &match)
+		}
+		if !manual || job.CrossDuplicate == nil || *job.CrossDuplicate != match {
+			return true, p.returnReprint(job, machineReview{reviewHold, match.reason()}, &match)
+		}
+	}
+	if ev.manual != "" && (!manual || job.ReprintReviewReason != ev.manual) {
+		job.ReprintReviewReason = ev.manual
+		return true, p.returnReprint(job, machineReview{reviewHold, ev.manual}, nil)
+	}
+	return false, nil
+}

@@ -64,19 +64,29 @@ type opsPolicy struct {
 }
 
 type reviewEvidence struct {
-	risk, created  string
-	first, retried bool
-	problem        string
-	duplicate      siteMatch
-	lookupErr      error
+	prohibited, unavailable, manual, event string
+	followup                               bool
+	risk, created                          string
+	first, retried                         bool
+	problem                                string
+	duplicate                              siteMatch
+	lookupErr                              error
 }
 
 func (ev reviewEvidence) grade(now time.Time) machineReview {
 	switch {
 	case ev.risk == riskcheck.LevelBlock:
 		return machineReview{reviewBlock, "风险检查判定不能发"}
+	case ev.prohibited != "":
+		return machineReview{reviewBlock, ev.prohibited}
+	case ev.unavailable != "":
+		return machineReview{reviewHold, ev.unavailable}
+	case ev.duplicate.Kind.needsReview():
+		return machineReview{reviewHold, ev.duplicate.reason()}
 	case ev.duplicate.found():
 		return machineReview{reviewBlock, ev.duplicate.reason()}
+	case ev.manual != "":
+		return machineReview{reviewHold, ev.manual}
 	case ev.problem != "":
 		return machineReview{reviewHold, ev.problem}
 	case ev.risk != riskcheck.LevelPass:

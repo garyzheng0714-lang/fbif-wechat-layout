@@ -246,13 +246,17 @@ func (p *publishPipeline) returnReprint(j publishJob, grade machineReview, match
 		return cur.Stage == publishStagePublicizing && cur.PublicizeIntentKey == "" && cur.ApprovedRiskVersion == j.ApprovedRiskVersion
 	}, func(cur *publishJob) {
 		cur.machineReview = grade
+		cur.ReprintReviewReason = j.ReprintReviewReason
 		cur.Stage = publishStageAwaitingReview
 		cur.CrossDuplicate = match
 		cur.AutoPublishEligible = false
 		cur.ReviewedBy, cur.ReviewedByName, cur.ReviewedAt, cur.ApprovedRiskVersion, cur.ReviewAction = "", "", "", "", ""
 		kind := publishNotificationReviewPending
 		if grade.MachineReview == reviewBlock {
-			cur.Stage = publishStageSupersededDuplicate
+			cur.Stage = publishStageRejected
+			if match != nil {
+				cur.Stage = publishStageSupersededDuplicate
+			}
 			kind = publishNotificationRejected
 		}
 		enqueuePublishNotification(cur, kind)
@@ -269,6 +273,9 @@ func (r *reprintOps) gradeAtEntry(j *publishJob, ev reviewEvidence, now time.Tim
 	ev.retried = ev.retried || j.Retried
 	ev.risk = j.RiskLevel
 	j.machineReview = ev.grade(now)
+	j.ReprintReviewReason = ev.manual
+	j.ReprintEvent, j.ReprintFollowup = ev.event, ev.followup
+	j.CrossDuplicate = nil
 	if ev.duplicate.found() {
 		j.CrossDuplicate = &ev.duplicate
 	}

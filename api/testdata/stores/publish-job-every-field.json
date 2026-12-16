@@ -22,6 +22,9 @@
           "reason": "reason"
         }
       ],
+      "reprint_review_reason": "reprint_review_reason",
+      "reprint_event": "reprint_event",
+      "reprint_followup": true,
       "cross_duplicate": {
         "kind": "kind",
         "link": "link"

@@ -27,8 +27,11 @@ type siteRef struct {
 }
 
 type siteCandidate struct {
+	revision string
 	siteRef
-	title, body, event             string
+	title, body, event, lead       string
+	strict                         *reprintMatcher
+	followup, pending              bool
 	sources, reports, reportTitles []string
 }
 
@@ -55,6 +58,9 @@ func (m siteMatch) reason() string {
 	return "FoodTalks 已有" + m.Kind.label() + "的稿件，" + m.Link
 }
 func (m siteMatch) cardText() string {
+	if strings.HasPrefix(m.Link, "待发") {
+		return feishucard.SafeText(m.reason(), 120)
+	}
 	return "FoodTalks 已有" + feishucard.SafeText(m.Kind.label(), 30) + "的稿件，[查看原稿](" + feishucard.SafeURL(m.Link) + ")"
 }
 func (m siteMatch) sameText() bool {
@@ -78,6 +84,9 @@ func siteSourceID(raw string) string {
 		if strings.HasPrefix(strings.ToLower(k), "utm_") {
 			q.Del(k)
 		}
+	}
+	if strings.Trim(u.Path, "/") == "" && q.Get("id") == "" && q.Get("articleId") == "" && q.Get("article_id") == "" && q.Get("newsId") == "" && q.Get("p") == "" {
+		return ""
 	}
 	u.RawQuery = q.Encode()
 	return u.String()
@@ -127,9 +136,16 @@ func contribCandidate(j contribJob) siteCandidate {
 
 func newsCandidate(j publishJob) siteCandidate {
 	q := siteCandidate{siteRef: siteRef{ID: j.FoodTalksNewsID}, title: j.Title, body: siteBody(j.ContentHTML)}
+	q.event, q.followup = j.ReprintEvent, j.ReprintFollowup
+	q.lead = reprintLead(j.ContentHTML)
 	q.addSource(j.SourceKey, j.SourceURL, j.OriginalSourceURL)
 	q.addSource(j.SourceAliases...)
 	return q
+}
+
+func reprintLead(raw string) string {
+	lines := []rune(plaintext.HTMLToPlain(raw))
+	return string(lines[:min(600, len(lines))])
 }
 
 // 去掉版式与固定声明，避免只因共用页脚、品牌名或一个相似标题就判同文。
@@ -160,6 +176,9 @@ func (q siteCandidate) match(other siteCandidate) siteMatchKind {
 	if q.body != "" && q.body == other.body {
 		return siteMatchSameBody
 	}
+	if q.strict != nil {
+		return q.strictMatch(other, (q.event != "" && q.event == other.event) || q.sameReport(other) || other.sameReport(q))
+	}
 	if title := normalizeSiteTitle(q.title); title != "" && title == normalizeSiteTitle(other.title) {
 		return siteMatchSameTitle
 	}
@@ -187,6 +206,7 @@ type siteReader interface {
 }
 
 type siteCatalog struct {
+	reprintCache map[string]siteCandidate
 	// 只合并已发表稿的线索，不向其他流程暴露客户待审稿。
 	local func(string) (map[siteRef]siteCandidate, error)
 	mu    sync.Mutex
@@ -386,16 +406,34 @@ func (c *siteCatalog) detail(ctx context.Context, client siteReader, row siteCan
 
 // 只取本站后台。从第 1 页读到 30 天边界（与同题规则一致），同标题再不限日期查一次。
 func (c *foodTalksClient) liveRows(ctx context.Context, title string, now time.Time) ([]siteCandidate, error) {
+	return c.listSiteRows(ctx, []string{title, ""}, now, foodtalks.PublishStatusPublished)
+}
+
+// reprintRows 不用标题筛选或时间窗口，分别读完整的已发布和待发布列表。
+func (c *foodTalksClient) reprintRows(ctx context.Context) ([]siteCandidate, error) {
+	var all []siteCandidate
+	for _, status := range []int{foodtalks.PublishStatusPublished, foodtalks.PublishStatusDraft} {
+		rows, err := c.listSiteRows(ctx, []string{""}, time.Time{}, status)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, rows...)
+	}
+	return all, nil
+}
+
+func (c *foodTalksClient) listSiteRows(ctx context.Context, filters []string, now time.Time, status int) ([]siteCandidate, error) {
 	var out []siteCandidate
 	for _, flash := range []bool{false, true} {
 		path := foodtalks.NewsPath + "/page"
 		if flash {
 			path = foodtalks.FlashPagePath
 		}
-		for _, filter := range []string{title, ""} {
+		for _, filter := range filters {
 			seen := make(map[int64]bool)
+			expected := -1
 			for page := 1; ; page++ {
-				params := url.Values{"current": {strconv.Itoa(page)}, "size": {"100"}, "publishStatus": {"1"}}
+				params := url.Values{"current": {strconv.Itoa(page)}, "size": {"100"}, "publishStatus": {strconv.Itoa(status)}}
 				if filter != "" {
 					params.Set("title", filter)
 				}
@@ -404,11 +442,20 @@ func (c *foodTalksClient) liveRows(ctx context.Context, title string, now time.T
 					return nil, err
 				}
 				var result struct {
-					Records []foodtalks.Flash `json:"records"`
-					Total   int               `json:"total"`
+					Records []struct {
+						foodtalks.Flash
+						UpdateTime json.RawMessage `json:"updateTime"`
+					} `json:"records"`
+					Total *int `json:"total"`
 				}
 				if err = json.Unmarshal(data, &result); err != nil || result.Records == nil {
 					return nil, errors.New("FoodTalks 查重列表不完整")
+				}
+				if now.IsZero() && (result.Total == nil || *result.Total < 0 || (expected >= 0 && expected != *result.Total)) {
+					return nil, errors.New("FoodTalks 转载查重缺少总数或翻页期间有变化")
+				}
+				if result.Total != nil {
+					expected = *result.Total
 				}
 				older := false
 				for _, item := range result.Records {
@@ -416,18 +463,29 @@ func (c *foodTalksClient) liveRows(ctx context.Context, title string, now time.T
 						return nil, errors.New("FoodTalks 查重列表缺编号或翻页重复")
 					}
 					seen[item.ID] = true
-					if at, err := time.ParseInLocation("2006-01-02 15:04:05", item.PublishTime, beijing.Zone); filter == "" && err == nil && now.Sub(at) > siteDuplicateAutoCloseWindow {
+					if at, err := time.ParseInLocation("2006-01-02 15:04:05", item.PublishTime, beijing.Zone); !now.IsZero() && filter == "" && err == nil && now.Sub(at) > siteDuplicateAutoCloseWindow {
 						older = true
 						continue
 					}
-					if !item.Live() {
+					if item.PublishStatus != status || item.IsBanned != 0 {
 						continue
 					}
 					q := siteCandidate{siteRef: siteRef{flash, item.ID}, title: item.Title, body: siteBody(item.Content)}
+					q.pending = status == foodtalks.PublishStatusDraft
+					if now.IsZero() {
+						if v := string(item.UpdateTime); v != "null" && v != "0" && v != `""` {
+							q.revision = v
+						}
+						q.lead = reprintLead(item.Content)
+						q.addOriginalLink(item.Content)
+					}
 					q.addSource(item.SourceURL)
 					out = append(out, q)
 				}
-				if older || len(seen) >= result.Total {
+				if now.IsZero() && len(seen) > expected {
+					return nil, errors.New("FoodTalks 查重总数与列表不符")
+				}
+				if older || len(seen) >= expected {
 					break
 				}
 				if len(result.Records) == 0 {
@@ -441,7 +499,17 @@ func (c *foodTalksClient) liveRows(ctx context.Context, title string, now time.T
 
 var originalLinkPattern = regexp.MustCompile(`(?i)<a\b[^>]*?href=["']([^"']+)["'][^>]*>[^<]*《[^<]*》`)
 
+func (q *siteCandidate) addOriginalLink(raw string) {
+	if match := originalLinkPattern.FindStringSubmatch(raw); match != nil {
+		q.addSource(html.UnescapeString(match[1]))
+	}
+}
+
 func (c *foodTalksClient) readLive(ctx context.Context, ref siteRef) (siteCandidate, bool, error) {
+	return c.readSiteRow(ctx, ref, foodtalks.PublishStatusPublished)
+}
+
+func (c *foodTalksClient) readSiteRow(ctx context.Context, ref siteRef, status int) (siteCandidate, bool, error) {
 	q := siteCandidate{siteRef: ref}
 	if ref.Flash {
 		f, err := c.GetFlash(ctx, ref.ID)
@@ -453,7 +521,8 @@ func (c *foodTalksClient) readLive(ctx context.Context, ref siteRef) (siteCandid
 		}
 		q.title, q.body = f.Title, siteBody(f.Content)
 		q.addSource(f.SourceURL)
-		return q, f.Live(), nil
+		q.lead = reprintLead(f.Content)
+		return q, f.PublishStatus == status && f.IsBanned == 0, nil
 	}
 	n, err := c.GetNews(ctx, ref.ID)
 	if err != nil {
@@ -463,8 +532,7 @@ func (c *foodTalksClient) readLive(ctx context.Context, ref siteRef) (siteCandid
 		return q, false, fmt.Errorf("资讯 %d 读回编号不符", ref.ID)
 	}
 	q.title, q.body = n.Title, siteBody(n.Content)
-	if match := originalLinkPattern.FindStringSubmatch(n.Content); match != nil {
-		q.addSource(html.UnescapeString(match[1]))
-	}
-	return q, n.PublishStatus == foodtalks.PublishStatusPublished && n.IsBanned == 0, nil
+	q.lead = reprintLead(n.Content)
+	q.addOriginalLink(n.Content)
+	return q, n.PublishStatus == status && n.IsBanned == 0, nil
 }

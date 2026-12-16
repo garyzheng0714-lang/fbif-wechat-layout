@@ -153,6 +153,7 @@ func publishRenderOutputHash(html string) string {
 // publishPipeline 状态机执行器。函数字段的默认值在 newPublishPipeline 装配为
 // 进程内复用实现，测试逐项替换。
 type publishPipeline struct {
+	checkReprint func(context.Context, reprintPolicyRequest) (reprintPermission, error)
 	// 各项功能自己的锁、缓存和测试接缝，各在自己的文件里定义（登记表见 publish_features.go）。
 	publishReviewCardState
 	publishExternalState
@@ -1120,23 +1121,23 @@ func (p *publishPipeline) stagePublicize(ctx context.Context, job publishJob) er
 			return err
 		}
 	}
-	match, err := p.catalog.lookup(ctx, job.FoodTalksSite, ft, newsCandidate(job), pipelineNow(p))
-	if autoReprint {
+	if reprintOpsLine.owns(job) {
+		if stop, err := p.checkReprintRelease(ctx, job, ft); stop {
+			return err
+		}
+		if autoReprint {
+			if why := p.reprintReleaseProblem(job); why != "" {
+				return p.returnReprint(job, machineReview{reviewHold, why}, nil)
+			}
+		}
+	} else {
+		match, err := p.catalog.lookup(ctx, job.FoodTalksSite, ft, newsCandidate(job), pipelineNow(p))
 		if err != nil {
-			return p.returnReprint(job, machineReview{reviewHold, "FoodTalks 查重没完成，请人工确认"}, nil)
+			return publishCheckUnavailable("FoodTalks 查重没完成，暂不公开：%w", err)
 		}
-		if match.found() {
-			return p.returnReprint(job, machineReview{reviewBlock, match.reason()}, &match)
+		if match.found() && (job.CrossDuplicate == nil || *job.CrossDuplicate != match || match.sameText() || job.ReviewedBy == publishAutoPublishActor) {
+			return p.holdDuplicate(job, match)
 		}
-		if why := p.reprintReleaseProblem(job); why != "" {
-			return p.returnReprint(job, machineReview{reviewHold, why}, nil)
-		}
-	}
-	if err != nil {
-		return publishCheckUnavailable("FoodTalks 查重没完成，暂不公开：%w", err)
-	}
-	if match.found() && (job.CrossDuplicate == nil || *job.CrossDuplicate != match || match.sameText() || job.ReviewedBy == publishAutoPublishActor) {
-		return p.holdDuplicate(job, match)
 	}
 	if job.StageRetries > 0 {
 		if err := p.verifyRecoveryDraft(ctx, ft, job); err != nil {
