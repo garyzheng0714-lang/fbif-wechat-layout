@@ -266,7 +266,9 @@ curl http://127.0.0.1:9000/api/health
 
 普通文章已经通过审核，且还没向网站发出公开请求时，如果同名检索、跨渠道查重或恢复时读取草稿失败，系统会保留原稿和审批记录。前四次分别等 1、5、10、15 分钟再试，此后每次等 15 分钟。连续失败 3 次会告警，恢复后告警自动解除。服务重启时立即接着核对，无需再次点发布。
 
-恢复前重新查重并核对站点、审批版本和网站草稿。网站已发布的只同步结果。草稿改过、已下架、命中重复或自动审批对应的开关关闭，都不会自动公开。系统审批从建单算，人工审批从点通过算，超过 24 小时不再自动恢复。已经发出公开请求但结果未明的仍按原流程核对，历史失败任务不会批量补发。自动转载和快讯原有的人审条件保持不变。
+恢复前重新查重并核对站点、审批版本和网站草稿。网站已发布的只同步结果。草稿改过、已下架、命中重复或自动审批对应的开关关闭，都不会自动公开。系统审批从建单算，人工审批从点通过算，超过 24 小时不再自动恢复。已经发出公开请求但结果未明的仍按原流程核对，历史失败任务不会批量补发。
+
+**网站自动化运营群（2026-12-17 用户决定）**。自动转载和快讯只发正式站，自动发布保持关闭。`REPRINT_AUTO_PUBLISH_PRODUCTION` 和 `FLASH_AUTO_PUBLISH_PRODUCTION` 均默认关，沿用各自每日上限。`FLASH_ENABLED` 控制收稿。审核卡只投 `FOODTALKS_AUTO_OPS_CHAT_ID`，开启 `FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS` 后原群成员可操作这两条线，卡片和跟帖不艾特人。待审时官网没有稿。转载在本地预览，人工确认后建隐藏稿再翻公开，快讯确认后直接公开。历史测试站任务只读。交稿、推送和回查对照[接入契约第 11 节](docs/publish-intake-contract.md)。部署守卫 `FOODTALKS_EXPECTED_TARGET` 和客户投稿两套凭证保持原样。
 
 同名检索按网站返回的总数查完各页，缺页或重复页会报错。网站正常响应、查重列表、排版请求和排版结果按每份 16 MiB 读取，超过上限会明确报错，不截断稿件继续发。
 
@@ -317,7 +319,7 @@ curl http://127.0.0.1:9000/api/health
 | `GET` | `/api/publish/monitoring` | 跨系统监控摘要；服务令牌或管理员鉴权。任一任务仍在 processing、审核通知仍 pending/sending、审核卡缺失或失败/对账积压时均 `ready=false`；最近一次 FoodTalks 调用被 401 拒绝时报 `foodtalks_credential_invalid`（进 `alert_issues`，换 token 后下一次成功调用即清除）；外发保真核对 7 天内对不上或取不到线上正文的只进 `warnings`（`external_fidelity_mismatch` / `external_fidelity_unavailable`，不影响 `ready`）；任务状态推送 7 天内连续 8 次推不出去、已放弃的也只进 `warnings`（`status_callback_dead_letters`）；进程存活不等于业务完成 |
 | `POST` | `/api/publish/monitor-alert` | 监控端用同步服务令牌提交结构化告警，本服务排成飞书卡片（按状态分颜色）转发到独立飞书私聊；不主动外检 |
 | `GET` | `/api/publish/jobs` | 查询发布任务摘要，需管理员/超级管理员登录，或部署专用 `PUBLISH_ADMIN_SERVICE_TOKEN` |
-| `POST` / `GET` | `/api/publish/ops/close-stale-reviews` | 仅登录的超级管理员可按任务号演练、关闭测试站待审卡和查看进度。自动转载用 `job_ids`，快讯用 `flash_job_ids`。满 30 小时自动关闭仅适用于转载。见[接入契约第 11.3 节](docs/publish-intake-contract.md#113-测试站转载和快讯审核卡关闭2026-12-17) |
+| `POST` / `GET` | `/api/publish/ops/close-stale-reviews` | 仅登录的超级管理员可按任务号演练、关闭正式站待审卡和查看进度。自动转载用 `job_ids`，快讯用 `flash_job_ids`。满 30 小时自动关闭仅适用于转载。见[接入契约第 11.3 节](docs/publish-intake-contract.md#113-正式站转载和快讯审核卡关闭2026-12-17) |
 | `GET` | `/api/publish/readiness` | 部署/运维只读验收：生成物存在/一致性、存储、目标环境、分类、渲染、飞书、AI 与 worker 暂停状态；需管理员角色或部署专用服务令牌，且只返回布尔/模式信息 |
 | `GET` / `PUT` | `/api/publish/delivery-settings` | 读取/更新审核卡的飞书应用与目标群；管理员权限，写入还需飞书登录与当前群可见性 |
 | `GET` / `PUT` | `/api/publish/delivery-settings/distribution-owners` | 分发负责人：GET 返回已选的人与审核群成员候选（换了推送应用会标 `stale`）；PUT `{open_ids}` 只收审核群成员，最多 10 人。外发前检查不过、署名里的作者没对上群里的人时，以普通消息在审核卡的话题里 @ 他们 |
@@ -330,7 +332,7 @@ curl http://127.0.0.1:9000/api/health
 | `POST` | `/api/publish/jobs/{id}/republish` | 按当前生命周期版本请求重新公开已下线稿 |
 | `POST` | `/api/publish/jobs/{id}/reconcile` | 人工处理 CreateNews / UpdateNews 结果不确定态：绑定已有草稿、确认未创建，或确认公开结果；需管理员角色或部署专用服务令牌 |
 | `POST` | `/api/publish/jobs/{id}/rerender-latest` | 按任务编号用已存正文块走最新规则重排，不回源抓微信。短链过期时 `site-sync?rerender_latest` 会 400，存量待审单走这里。需管理员或部署专用令牌 |
-| `POST` | `/api/publish/jobs/{id}/restage-current` | 丢掉不属于当前环境的旧草稿编号，再重排并在当前环境新建隐藏草稿。切正式站前的存量待审单必须走这里，禁止把测试站 id 写到正式站。需管理员或部署专用令牌 |
+| `POST` | `/api/publish/jobs/{id}/restage-current` | 丢掉不属于当前环境的旧草稿编号，再重排并在当前环境新建隐藏草稿。只适用于普通稿，自动转载和快讯的旧测试单只读，禁止把测试站 id 写到正式站。需管理员或部署专用令牌 |
 | `POST` | `/api/publish/jobs/{id}/card-refresh` | 用当前代码重出审核卡。任务已有 `ReviewCardMsgIDs` 映射时，当前群有 id 就原位更新、没有就发新卡；只带 legacy `ReviewCardMsgID` 的旧任务仍可能回退更新旧群。需管理员或部署专用令牌 |
 | `POST` | `/api/publish/jobs/{id}/risk-recheck` | 对待审任务用当前 prompt 真正重跑风险检查并更新卡片；不等同于只换样式的 `card-refresh` |
 | `POST` | `/api/publish/jobs/{id}/notification-replay` | 重放失败通知 outbox；只救通知投递，不重跑业务阶段 |

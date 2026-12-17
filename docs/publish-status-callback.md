@@ -72,6 +72,16 @@ webhook-signature: v1,K5oZfzN95Z9UVu1EsfQmfVNQhnkZ2pj9o9NDN/H/pI4=
 
 拿 `data.job` 这份摘要比，除了 `updated_at` 以外任何一个字段变了就算变了：阶段、失败阶段、错误、标题、FoodTalks 资讯 id、文章链接、发布/下线时间、审核人与动作、可做的动作等。只改了摘要里没有的东西（比如飞书卡片的封面、外发记录）不推。
 
+**2026-12-17 用户决定**。交稿的 `job`、推送的 `data.job` 和按任务号回查的每份摘要同口径。转载用 `POST /api/publish/sync-status` 的 `jobs`，快讯用 `GET /api/publish/flash-jobs/{id}` 的 `job`。
+
+| 任务 | `flow` | `foodtalks_site` |
+| --- | --- | --- |
+| 自动转载 | `auto_reprint` | 正式站 `production`，历史测试单 `test` |
+| 快讯 | 省略 | 正式站 `production`，历史测试单 `test` |
+| 不带流程的普通文章，含 `official-sync` | 省略 | 省略 |
+
+运营两线均不接受空值或缺字段作为正式站标志。历史测试单只读，不再恢复或补推。正式站转载在首次成功发布前不带 `foodtalks_news_id`，即使已经建好隐藏稿、暂未翻公开也不带。
+
 **还没推出去又变了，只推最新的一版**：几步连着走得很快时，中间状态可能合成一次。所以 `seq` 可能跳号（比如收到 3 接着收到 5），这是正常的。终态一定会推到。
 
 ### `stage` 的取值
@@ -80,10 +90,10 @@ webhook-signature: v1,K5oZfzN95Z9UVu1EsfQmfVNQhnkZ2pj9o9NDN/H/pI4=
 
 | stage | 意思 |
 | --- | --- |
-| `created` → `fetching` → `rendering` → `mirroring` → `enriching` → `assessing` → `staging` → `staging_creating` | 排版、转存图、AI 预填、风险检查、写 FoodTalks 隐藏草稿，都是排版服务自己在跑 |
-| `awaiting_review` | 草稿已在 FoodTalks，等飞书审核 |
-| `publicizing` → `publicizing_updating` → `published` | 审核通过（人点或自动发布），正在公开 → 已公开 |
-| `rejected` | 审核驳回（终态）。测试站自动转载也可能是系统超时关闭或按任务号关闭，此时 `reviewed_by` 为 `system:stale_cleanup`，不带 `reject_reason` 和 `reject_note` |
+| `created` → `fetching` → `rendering` → `mirroring` → `enriching` → `assessing` → `staging` | 排版、转存图、AI 预填、风险检查、冻结正文。普通文章再经 `staging_creating` 建官网隐藏草稿 |
+| `awaiting_review` | 等飞书审核。普通文章已在官网建隐藏稿，自动转载只有本地定稿 |
+| `publicizing` → `publicizing_updating` → `published` | 审核通过后翻公开。转载在首次公开前先经 `staging_creating` 建隐藏稿、记编号，回到 `publicizing` 再翻公开 |
+| `rejected` | 审核驳回（终态）。正式站自动转载也可能是系统超时关闭或按任务号关闭，此时 `reviewed_by` 为 `system:stale_cleanup`，不带 `reject_reason` 和 `reject_note` |
 | `superseded_duplicate` | 同一篇已有别的任务在发（终态），`superseded_by_job_id` 是赢的那条 |
 | `failed` | 某一步失败，`failed_stage` 是从哪步续跑，`retryable` 表示能不能重试；**不是终态**，人重试后会继续变 |
 | `abandoned` | 失败单结案（终态） |
@@ -202,6 +212,7 @@ ok := hmac.Equal([]byte(sig), []byte(want))
     "job": {
       "id": 12,
       "article_id": "0e6a6bf3-…",
+      "foodtalks_site": "production",
       "source_url": "https://www.example.com/news/123",
       "stage": "published",
       "title": "乐乐茶全线降价超30%",
@@ -220,11 +231,12 @@ ok := hmac.Equal([]byte(sig), []byte(want))
 | --- | --- | --- |
 | `id` | 一直 | 快讯任务编号 |
 | `article_id` | 一直 | 你交进来的资讯编号，原样 |
+| `foodtalks_site` | 一直 | 新快讯为 `production`，历史测试单为 `test` |
 | `source_url` | 交的时候带了才有 | 你交进来的 `url` |
 | `stage` | 一直 | 见 §8.4 |
 | `title` | 稿子写出来以后 | 快讯标题；编辑在卡上改了字，这里跟着变（也会推一版） |
 | `foodtalks_flash_id` | **`published` 时一定有** | FoodTalks 快讯编号 |
-| `flash_url` | **`published` 时一定有** | FoodTalks 前台网址 `<前台>/flash/<编号>`。2026-11-29 起快讯先发测试站（用户定，伙伴审核看效果），这段时间是 `https://test.foodtalks.cn/flash/<编号>`、`foodtalks_flash_id` 也是测试站的编号；用户说上正式站后才是 `https://www.foodtalks.cn/flash/<编号>`。看网址的域名就知道是哪个站 |
+| `flash_url` | **`published` 时一定有** | 正式站 `https://www.foodtalks.cn/flash/<编号>`，历史测试单保留原链接 |
 | `published_at` | `published` 时有 | 发上去的时刻（UTC） |
 | `reviewed_by` | `published`、`rejected` 时有 | 审核人的飞书 open_id 或系统身份，见第 9 节 |
 | `skip_reason` | `skipped` 时有 | 为什么不写 |
@@ -244,7 +256,7 @@ ok := hmac.Equal([]byte(sig), []byte(want))
 | `awaiting_review` | 等待人工或首次自动审核 | → `publishing`、`rejected`，或改好并发布后回 `checking` |
 | `publishing` | 系统批准或人工批准，正在发到 FoodTalks | → `published`，或发布前查到同题的一条 → `skipped` |
 | `published` | **已发到 FoodTalks 快讯，前台看得到**（发完读回核对过才算） | 自动发布的可以下线，见第 9 节 |
-| `rejected` | 人在卡上点了不发，或超级管理员按快讯任务号关闭测试站待审卡 | 终态。人点可带 `reject_reason`，系统关闭的 `reviewed_by` 为 `system:stale_cleanup`，不带 `reject_reason`。快讯不自动超时关闭 |
+| `rejected` | 人在卡上点了不发，或超级管理员按快讯任务号关闭正式站待审卡 | 终态。人点可带 `reject_reason`，系统关闭的 `reviewed_by` 为 `system:stale_cleanup`，不带 `reject_reason`。快讯不自动超时关闭 |
 | `skipped` | 不写或不发，原因在 `skip_reason`（§8.3、接入契约 §10.4） | 终态 |
 | `failed` | 某一步出错放弃了，`failed_stage` 是哪一步 | 管理员重试后回到那一步 |
 
@@ -264,23 +276,23 @@ ok := hmac.Equal([]byte(sig), []byte(want))
 | `machine_review` | 字符串 | 检查完成后为 `pass` 可发、`hold` 等人看或 `block` 不发。未检查和历史无记录省略，模型判不写的快讯记 block |
 | `machine_review_reason` | 字符串 | 与档位一起出现，给人看的原因，尚未判定省略 |
 | `auto_published` | 布尔值 | 系统实际发出为 true，下线后也保留。未发、人工发布为 false，旧版缺省按 false |
-| `reviewed_by` | 字符串 | 自动通过用 `system:auto_publish`，系统关闭测试站审核卡用 `system:stale_cleanup`，人工通过或不发用飞书 open_id。未决省略 |
+| `reviewed_by` | 字符串 | 自动通过用 `system:auto_publish`，系统关闭正式站审核卡用 `system:stale_cleanup`，人工通过或不发用飞书 open_id。未决省略 |
 | `reviewed_at` | 时间字符串 | 与 reviewed_by 一起出现，快讯补此字段，未决省略 |
 | `reject_reason` | 字符串 | 人点不发时可选，取下文四值之一。未选、系统拦截、其他状态均省略 |
 | `reject_note` | 字符串 | 自动转载人工不发的具体理由，最多 300 字。历史记录、系统清理、快讯及其他状态省略。 |
 | `unpublish_reason` | 字符串 | 下线成功才有，自动稿必填四值之一，无记录省略 |
 | `unpublished_by` | 字符串 | 下线成功才有，飞书操作者 open_id 或原管理入口记录的身份，无记录省略 |
 | `unpublished_at` | 时间字符串 | 下线成功才有，实际完成时刻，沿用转载现有字段。未下线省略 |
-| `foodtalks_site` | 字符串 | 快讯明确为 `test` 或 `production`，没存站点的旧快讯按测试站。转载仍是 test 为测试，省略为正式 |
+| `foodtalks_site` | 字符串 | 快讯和自动转载必填，明确为 `production` 或历史测试单的 `test`。旧快讯缺站点按测试站。普通稿省略 |
 | `edited_by` | 字符串 | 快讯最后改稿人的 open_id，没人改过省略，转载不加 |
 
 2026-12-13 用户决定，自动发出的转载和快讯均可随时下线，仍须选原因。转载回执原有的整数 `unpublish_window_hours` 在系统自动公开前记录为 `-1`，不返回 `unpublish_window_until`。只有 `auto_published=true` 才表示实际自动发出，能否下线看 `stage=published` 和 `available_actions` 里的 `unpublish`。更新到最新或切尾修复正在进行、结果待核对时，暂不返回 `unpublish`，确认后再按原窗口判断。人工通过的转载和普通文章仍按网站规则，默认 8 小时，关闭时为 0（回执省略），最多 720 小时。快讯不传这两个窗口字段。
 
-2026-12-17 起，[测试站自动转载和快讯按任务号关闭](publish-intake-contract.md#113-测试站转载和快讯审核卡关闭2026-12-17)时，沿用系统清理身份。测试站自动转载满 30 小时关闭也用这个身份。快讯照旧用 `publish.flash.status` 推到 `/api/internal/flash-status`。两条线收到 `stage=rejected` 且 `reviewed_by=system:stale_cleanup` 时，按系统关闭处理，不计入编辑意见和各来源的不发统计。沿用 `reviewed_at`，不带 `reject_reason`、`reject_note`。
+2026-12-17 起，[正式站自动转载和快讯按任务号关闭](publish-intake-contract.md#113-正式站转载和快讯审核卡关闭2026-12-17)时，沿用系统清理身份。正式站自动转载满 30 小时关闭也用这个身份。快讯照旧用 `publish.flash.status` 推到 `/api/internal/flash-status`。两条线收到 `stage=rejected` 且 `reviewed_by=system:stale_cleanup` 时，按系统关闭处理，不计入编辑意见和各来源的不发统计。沿用 `reviewed_at`，不带 `reject_reason`、`reject_note`。
 
 不发和下线共用四个原因值。`fact_error` 事实错误，`unsuitable` 不适合发，`duplicate` 重复，`other` 其他。时间均为 RFC3339 UTC。两条线确认下线后均为 `stage=offline`，原稿编号、链接与发布时间保留，快讯下线处理中为 `unpublishing`。转载沿用原有 `unpublishing`、`unpublishing_updating` 和结果待核对的阶段。按任务及序号幂等，事实错误只在确认下线后计入来源记录。来源连续两次事实错误后的停用与恢复归 FoodTalks-资讯订阅。
 
-## 10. 测试站飞书选稿反馈（2026-12-14）
+## 10. 运营群选稿反馈（2026-12-17 用户决定）
 
 FBIF-排版工具 将编辑的主动操作单独发到 FoodTalks-资讯订阅 的 `POST /api/internal/site-feedback`。地址取现有资讯订阅服务，使用第 3 节的签名。每次飞书操作对应一个稳定的 `webhook-id`，重送沿用原编号。反馈与状态推送分开，不能合并为最新一条任务状态，不能触发发布、下线、暂停、模型调用或新的群消息。
 
@@ -288,16 +300,16 @@ FBIF-排版工具 将编辑的主动操作单独发到 FoodTalks-资讯订阅 �
 
 ```json
 {
-  "action": "ops_feedback", "site": "test", "line": "flash", "job_id": 31,
+  "action": "ops_feedback", "site": "production", "line": "flash", "job_id": 31,
   "version": "1", "actor": "ou_example", "opinion": "ordinary",
   "note": "月度例行披露，没有新变化", "occurred_at": "2026-12-14T01:00:00Z"
 }
 ```
 
-- 仅处理建单时已启用自动运营的测试站稿件（`AutoIntake`）。快讯和自动转载处于待审或已自动发布时才在原卡收意见。审核人必须在当前运营群操作，并且群与该篇实际投递群相同。快讯的 `version` 是稿件版号字符串，转载用原审核卡版本。FoodTalks-资讯订阅 按类型和任务号核对最新测试站回执。每条反馈单独保留，同一事件重送只收一次。
+- 正式站快讯和自动转载处于待审或已发布时可在原卡提意见，无需开启自动发布。审核名单或已开启群成员审核的合法成员须在原投递群操作，且该群仍为已配置的运营群。历史测试站稿仅允许 `ops_basis` 只读查看，沿用 `site=test`。快讯的 `version` 是稿件版号字符串，转载用审核卡版本。资讯订阅按类型和任务号核对对应站点的最新回执。同一事件重送只收一次。
 - `ops_basis` 只查依据，不填意见、说明和链接。成功回 200 和 `{"basis":"入选依据"}`，最多 100 字。只用留存的判稿结果，找不到依据时如实说明。
 - `ops_feedback` 的意见 `opinion` 两种稿件共用 `right`、`edit`、`other`。快讯还可选 `ordinary`、`digest`、`not_flash`，转载还可选 `not_reprint`、`weak`、`advert`。不接收外传的原文链接。
-- `ops_missed` 用抽查清单中的一篇已自动发布的测试稿校验操作资格。该稿后来下线，仍能用清单补报其他稿件。意见为 `hot`、`flash` 或 `reprint`，另传 `url` 指向漏选原文。飞书输入框最多 1000 个字符，服务只接受 2048 字节内的公开 HTTP 或 HTTPS 链接。只记链接，不访问，不把意见算给清单中的稿件。
+- `ops_missed` 用抽查清单中的一篇已自动发布的正式稿校验操作资格。该稿后来下线，仍能用清单补报其他稿件。意见为 `hot`、`flash` 或 `reprint`，另传 `url` 指向漏选原文。飞书输入框最多 1000 个字符，服务只接受 2048 字节内的公开 HTTP 或 HTTPS 链接。只记链接，不访问，不把意见算给清单中的稿件。
 - 写意见时 `note` 可省略，最多 300 字。操作时间用 RFC3339，缺失取接收时间。成功或同一次重送均回 204。请求错误回 400，验签失败回 401，未找到对应任务回 404，站点、状态或同一事件内容冲突回 409，服务暂不可用回 503。只有确认成功才向编辑提示已记录。失败在原卡重试，不更改原稿状态。
 - 转发遇到短暂故障在本次操作的 2.2 秒内最多发送三次。网络超时时提示无法确认保存结果。编辑重试时，同一编辑对同一版稿件或同一漏选链接只统计最新意见。
 - 私聊样卡使用独立的演示按钮，不带真实稿件编号。查看依据只展示样卡所附的文字，提交只校验表单并提示演示结果。两种操作都不读取稿件、不向 FoodTalks-资讯订阅 提交数据，不改变运营群验权规则。

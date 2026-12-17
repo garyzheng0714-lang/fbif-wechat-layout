@@ -6,7 +6,7 @@
 
 ## 0. 先理解边界：你交链接，我抓正文
 
-FBIF 内容链路是**三个互相独立的系统**，只通过 HTTP 通信，不共享任何存储。排版服务（本仓库）**只做加工**：抓原文 → 解析 → 排版 → 转存图 → 风险检查 → 写 FoodTalks 隐藏草稿 → 停在 `awaiting_review` 等飞书人审。
+FBIF 内容链路是**三个互相独立的系统**，只通过 HTTP 通信，不共享任何存储。排版服务（本仓库）**只做加工**：抓原文 → 解析 → 排版 → 转存图 → 风险检查。普通文章先写隐藏草稿再等飞书审核。自动转载和快讯在排版工具内待审，官网没有稿件。
 
 **发现文章是你的职责，获取和排版是我的职责。** 你告诉我"哪篇文章值得发"，我自己去把它读回来。
 
@@ -90,13 +90,13 @@ X-Publish-Sync-Token: <本服务的 PUBLISH_SYNC_SERVICE_TOKEN>
 | `200` | **同一原文已存在任务**（`existing: true`） | 正常幂等命中，不是错误，不要重投 |
 | `400` | 传了被拒字段 / 缺 `url` / body 超 64KB / 规则包不存在 | 读响应里的中文说明，它会点名是哪几个字段 |
 | `401` | token 缺失或错误 | 检查是不是还在发 `X-Admin-Password` |
-| `409` | 同一原文已绑定别的规则包 | 要换规则包必须同时带 `rerender_latest=true` |
+| `409` | 同一原文已绑定别的规则包，或普通文章和自动转载跨流程重投 | 同流程换规则包须同时带 `rerender_latest=true`。跨流程冲突不换单，见 §11 |
 | `422` | 类型证据不合格 | `content_kind`/`classification` 不对，或 `classifier_version` 不合格式 |
 | `503` | 部署候选实例写入暂停中（`DEPLOYMENT_WRITES_PAUSED=1`） | 稍后重试；这是部署事务的正常中间态 |
 
 ## 6. 幂等
 
-`source_key` 由链接归一得到并**永久去重**。你的重试逻辑可以放心"宁可多投一次"，不需要自己维护去重表；**两条线先后投同一篇也安全**——同一篇公众号文章走 feed 的 RSS 当天就到，走官方 API 要等第二天，两次会命中同一个 key。
+`source_key` 由链接归一得到并**永久去重**。你的重试逻辑可以放心"宁可多投一次"，不需要自己维护去重表；**两个普通文章入口先后投同一篇也安全**——同一篇公众号文章走 feed 的 RSS 当天就到，走官方 API 要等第二天，两次会命中同一个 key。
 
 但**长链和短链的去重时机不同**，这会影响你看到的响应：
 
@@ -137,7 +137,7 @@ X-Publish-Sync-Token: <本服务的 PUBLISH_SYNC_SERVICE_TOKEN>
 
 资讯订阅挑出值得写快讯的资讯，把它在资讯订阅里的编号交过来；排版服务回资讯订阅取事实，照飞书上的《FoodTalks网站快讯 AI编辑规范》最新版写稿、对原文、查风险，发审核卡，按第 12 节批准后发到 FoodTalks 快讯。设计和试跑见 [FoodTalks 快讯](foodtalks-flash.md)。
 
-**收稿开关**：中台 `FLASH_ENABLED` 没开时入口一律 **503**（`快讯这条线还没开`）。资讯订阅 2026-11-29 起已在交，收到 503 隔一小时再问；开关开了，下一次问就交得进来。开了以后先发 FoodTalks 测试站（用户定，伙伴审核看效果），推回去的快讯网址、编号都是测试站的，用户说上正式站才换。
+**收稿开关**：中台 `FLASH_ENABLED` 没开时入口一律 **503**（`快讯这条线还没开`）。资讯订阅 2026-11-29 起已在交，收到 503 隔一小时再问；开关开了，下一次问就交得进来。2026-12-17 用户决定，快讯只发正式站，人在运营群确认后才写官网。交稿应答 `job`、推送 `data.job` 和 `GET /api/publish/flash-jobs/{id}` 返回的 `job` 均明确带 `"foodtalks_site":"production"`。只读历史测试单为 `"test"`，旧快讯没存站点也按测试站。
 
 ### 10.1 请求
 
@@ -167,7 +167,7 @@ Content-Type: application/json
 
 ```json
 { "existing": false,
-  "job": { "id": 12, "article_id": "0e6a6bf3-…", "stage": "queued", "created_at": "…", "updated_at": "…" },
+  "job": { "id": 12, "article_id": "0e6a6bf3-…", "foodtalks_site": "production", "stage": "queued", "created_at": "…", "updated_at": "…" },
   "status_callback_url": "https://feed.foodtalks.cn/api/internal/flash-status" }
 ```
 
@@ -183,7 +183,7 @@ Content-Type: application/json
 
 ### 10.3 同一篇重复交
 
-- **同一个 `article_id` 永远只有一条快讯任务**，不管它现在是待审、已发、驳回、不写还是失败。重复交回 **200 + `existing: true`** + 现在的状态，不会再写一遍，也不会再发一张卡。
+- **正式站同一个 `article_id` 永远只有一条快讯任务**（测试站旧任务只读，不占正式站的编号），不管它现在是待审、已发、驳回、不写还是失败。重复交回 **200 + `existing: true`** + 现在的状态，不会再写一遍，也不会再发一张卡。
 - 重复交时带上回调地址，会登记到那一条上并马上推一次当前状态；同一个地址重复登记不动，除非上次已放弃或你回过 410（规矩同文章任务）。版本号 `seq` 接着往上加，不会清零。
 - 被驳回、判了不写的，不会因为重交就重来；要重写找排版服务这边。管理员的 `POST /api/publish/flash-jobs/{id}/retry` 只对 `failed` 的有用，从失败那一步接着做。
 
@@ -218,34 +218,38 @@ Content-Type: application/json
 | 字段 | 值 |
 | --- | --- |
 | `job.flow` | `"auto_reprint"` |
-| `job.foodtalks_site` | `"test"` 表示发 FoodTalks 测试站；以后上正式站时这一项不出现（空就是正式站） |
+| `job.foodtalks_site` | 新转载明确写 `"production"`，历史测试单写 `"test"`。空值、缺字段和其他值都不代表正式站 |
 
-不带 `flow` 的请求，回包里没有这两项，和以前一样。
+同站同一原文仍只受理一次。普通文章和自动转载跨流程重复提交返回 `409`，不返回另一条流程的 `job`，不改原任务或回调地址。同流程重复提交照常返回原任务。历史测试站任务不挡正式站建单。
+
+2026-12-17 用户决定。以下三处用同一份任务摘要。转载必须同时有 `flow` 和 `foodtalks_site`，普通稿在 `site-sync` 和 `official-sync` 都省略这两项。
+
+| 接口 | 核对位置 | 正式转载 | 历史测试转载 |
+| --- | --- | --- | --- |
+| `POST /api/publish/site-sync` | `job` | `auto_reprint` 和 `production` | `auto_reprint` 和 `test` |
+| `status_callback_url` 状态推送 | `data.job` | 同上 | 同上 |
+| `POST /api/publish/sync-status` | `jobs` 每个元素 | 同上 | 同上 |
+
+待审和首次公开前不回传 `foodtalks_news_id`，成功发布后才有。历史测试站单只读，保留原站点和原有记录，不补发回调。
 
 ### 11.2 排版服务这边怎么做
 
-1. **发哪个站**：建单那一刻定下、记在任务上。中台 `REPRINT_FOODTALKS_TARGET` 只有写 `production` 才发正式站，没写、写错都发测试站；测试站凭证缺了就报错，不拿正式站的顶。现在是测试站，用户说上正式站才改。
-2. **去重按站点分开**：同一篇在测试站发过，不挡以后发正式站；同一个站里照旧永久去重（§6）。同一篇带 `flow` 和不带 `flow` 是两单，一个发测试站，一个发正式站。
-3. **一律算转载**，进转载分类（测试站也是第 53 号「食事新闻」）；不外发头条号、百家号，按第 12 节审核后公开，不建首页轮播图，不进每周手改清单。
-4. **审核卡**发「FoodTalks 网站自动化运营」群（中台 `FOODTALKS_AUTO_OPS_CHAT_ID`，和快讯同一个群），卡片标题「FoodTalks 测试站自动转载」，每篇写明发到 FoodTalks 测试站。没配这个群就不发卡，绝不退回文章审核群。
-   - 测试站先在后台按资讯编号找到稿件，改好只保存草稿，回原卡点改好重审。点发布时核对网站现稿，发现改动先更新预览、重查风险，等人再确认。读取失败不覆盖现稿。
-   - 自动转载人工不发必须填具体理由（最多 300 字），原因分类选填。后台审核接口点不发同样要传 `reject_note`，分类用 `reason`。选稿反馈和下线保持独立。
-   - 管理员原地修测试站转载排版，单篇 `POST /api/publish/jobs/{id}/repair-wechat-trailer` 同时带查询参数 `test_reprint_id`（测试站资讯编号）与 `expected_stage`（awaiting_review 或 published）。任务、站点、编号、草稿或已发布状态、原稿内容均匹配时才原地更新，不触发发布或新建。原有批处理不接收待审稿。
-5. **《互联网新闻信息服务管理规定》第十五条**要求的几项：
-   - 来源、原作者：正文开头署名「本文为{来源}原创，作者：…，编辑：…，转载请联系出处。」（原文写了作者、编辑才有）；FoodTalks 的「来源出处」字段也写来源。
-   - 原标题：标题用原文标题，不改；文末「本文为{来源}原创《原标题》」，原标题链回原文。
-   - 编辑真实姓名：人工审核取点通过的那个人在审核群里的名字，自动审核按第 12 节取本站署名，公开那一刻写进正文最后一段「责任编辑：X」（在文末提示之前）。人工审核读不到名字就不公开，任务停在失败、写明原因。系统署名没配就停在待审核。
-6. **状态推送**：带了 `status_callback_url` 的照 [任务状态推送约定](publish-status-callback.md) 推，`job` 里同样带 `flow`、`foodtalks_site`。
+1. 2026-12-17 用户决定，自动转载只发正式站。按站点和来源永久去重。测试站发过不挡正式站建单。历史测试站的转载、快讯只读，原卡可查看依据。其余操作提示测试站已下线，不迁移、不恢复、不写官网、不转发意见。
+2. 来稿一律算转载，转载分类默认 53。两条线都不进第三方外发、首页轮播图、每周手改清单、人工后台发布对账或系列标签。
+3. 每篇一张审核卡，只发 `FOODTALKS_AUTO_OPS_CHAT_ID`，未配置就留在待审。审核名单照旧。群成员模式须开启 `FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS`，只放行合法 open_id，回调中飞书注入的 `open_chat_id`、原投递群和非空运营群配置必须一致。普通文章和客户投稿的正式站卡在该群仍只认审核名单。两条线卡片及跟帖不艾特任何人。
+4. 先改后审已取消。在排版工具完成抓取、排版、图片转存、授权和重复核对、风险检查与校对，冻结进站正文，确认错字放在卡内。点标题打开 `GET /preview/publish/{id}` 的签名页，直接用这份正文。发卡前和预览时不向官网写入，包括来源标签和隐藏稿。
+5. 人点发布，核对版本、授权、重复和点击人的群内真名。写入时加责任编辑，缺真名就停。按需建来源标签，持久记录意图，建 `publishStatus=0` 的隐藏稿，记资讯编号，再记录公开意图并翻成 `1`。明确拒收在原卡显示原因，安全重试会复用已记编号。结果不明先人工核对，不给重试按钮。
+6. 人工不发须填具体理由，最多 300 字。后台字段 `reject_note`，分类 `reason` 选填。选稿反馈、查看依据和下线是独立操作。人工通过的转载按规则窗口下线，默认 8 小时。
 
-### 11.3 测试站转载和快讯审核卡关闭（2026-12-17）
+### 11.3 正式站转载和快讯审核卡关闭（2026-12-17）
 
-**只有测试站自动转载会超时关闭。** `foodtalks_site=test`、`flow=auto_reprint` 的文章首次进入审核满 30 小时仍在等审核，系统关闭原卡。按 `review_entered_at` 计时，仅缺值时用 `created_at`，无法解析或零值不自动关。重审、重启都不重新计时。快讯没有超时关卡。
+**只有正式站自动转载会超时关闭。** `foodtalks_site=production`、`flow=auto_reprint` 的文章首次进入审核满 30 小时仍在等审核，系统关闭原卡。按 `review_entered_at` 计时，仅缺值时用 `created_at`，无法解析或零值不自动关。重启不重新计时。快讯没有超时关卡。
 
-**按任务号关闭**支持测试站自动转载和快讯，只处理仍在 `awaiting_review` 且没有审核决定的任务。旧快讯没存站点时按测试站处理。正式站、站点不明、投稿和普通文章都不关。仅登录的超级管理员可调用 `POST /api/publish/ops/close-stale-reviews` 和同路径 `GET`，普通管理员和服务令牌都无权调用。
+**按任务号关闭**支持正式站自动转载和快讯，只处理仍在 `awaiting_review` 且没有审核决定的任务。旧快讯没存站点时按测试站处理。测试站、站点不明、投稿和普通文章都不关。仅登录的超级管理员可调用 `POST /api/publish/ops/close-stale-reviews` 和同路径 `GET`，普通管理员和服务令牌都无权调用。
 
-请求必须写 `"site":"test"` 和布尔值 `dry_run`。文章任务号放 `job_ids`，快讯任务号放 `flash_job_ids`，至少一组非空。使用排版工具的任务号，勿填 FoodTalks 资讯编号。两组独立编号，同号互不影响，组内重复只处理一次。只交 `job_ids` 时请求和返回格式不变。
+请求必须写 `"site":"production"` 和布尔值 `dry_run`。文章任务号放 `job_ids`，快讯任务号放 `flash_job_ids`，至少一组非空。使用排版工具的任务号，勿填 FoodTalks 资讯编号。两组独立编号，同号互不影响，组内重复只处理一次。只交 `job_ids` 时请求和返回格式不变。
 
-1. 先演练。提交 `{"site":"test","job_ids":[101,102],"flash_job_ids":[101,102],"dry_run":true}`，返回 200。示例里有两张 101 号卡可关。未登记回调的任务列在 `missing_callback`，回调已返回 410 的列在 `gone_callback`，两类都计入可关张数。提交了快讯任务号时，跳过项和失败项用 `line` 区分 `reprint` 和 `flash`。
+1. 先演练。提交 `{"site":"production","job_ids":[101,102],"flash_job_ids":[101,102],"dry_run":true}`，返回 200。示例里有两张 101 号卡可关。未登记回调的任务列在 `missing_callback`，回调已返回 410 的列在 `gone_callback`，两类都计入可关张数。提交了快讯任务号时，跳过项和失败项用 `line` 区分 `reprint` 和 `flash`。
 
 ```json
 {
@@ -261,12 +265,12 @@ Content-Type: application/json
   },
   "skipped": [
     {"line": "reprint", "id": 102, "reason": "已不在待审核状态"},
-    {"line": "flash", "id": 102, "reason": "不属于测试站"}
+    {"line": "flash", "id": 102, "reason": "不属于正式站"}
   ]
 }
 ```
 
-2. 确认名单后，用相同的任务号提交 `{"site":"test","job_ids":[101,102],"flash_job_ids":[101,102],"dry_run":false,"expected":{"reprint":1,"flash":1}}`。每组非空的任务号都要带对应的演练张数，即使可关张数为 0。只关快讯可提交 `{"site":"test","flash_job_ids":[101,102],"dry_run":false,"expected":{"flash":1}}`。缺少张数或张数与最新计划不符，返回 409 和最新的 `actual`，整批不执行。已有一批在跑也返回 409。部署暂停写入时返回 503。
+2. 确认名单后，用相同的任务号提交 `{"site":"production","job_ids":[101,102],"flash_job_ids":[101,102],"dry_run":false,"expected":{"reprint":1,"flash":1}}`。每组非空的任务号都要带对应的演练张数，即使可关张数为 0。只关快讯可提交 `{"site":"production","flash_job_ids":[101,102],"dry_run":false,"expected":{"flash":1}}`。缺少张数或张数与最新计划不符，返回 409 和最新的 `actual`，整批不执行。已有一批在跑也返回 409。部署暂停写入时返回 503。
 3. 受理返回 202 和 `state=running` 的进度。用同一路径 `GET` 查看下例中的完成结果。两组 `total` 均含跳过项。`closed_ids` 只列已关文章，`flash_closed_ids` 只列已关快讯，空列表省略。`skipped` 逐项给出 `reason`，`errors` 逐项给出 `error`。写入前再次核对站点、流程、审核状态与版本。服务重启后进度回到 `idle`，重新演练只会选出剩下的待审任务。
 
 ```json
@@ -278,16 +282,16 @@ Content-Type: application/json
   "flash_closed_ids": [101],
   "skipped": [
     {"line": "reprint", "id": 102, "reason": "已不在待审核状态"},
-    {"line": "flash", "id": 102, "reason": "不属于测试站"}
+    {"line": "flash", "id": 102, "reason": "不属于正式站"}
   ]
 }
 ```
 
-关闭以审核决定落盘计数。原卡只更新、不补发，暂时失败会重试改卡，过期不再重试。FoodTalks 草稿保持原样。已登记且有效的回调会收到[系统关卡回执](publish-status-callback.md#9-自动运营回执2026-12-13)，处理人 `system:stale_cleanup`，不计入编辑意见。
+关闭以审核决定落盘计数。原卡只更新、不补发，暂时失败会重试改卡，过期不再重试。不向 FoodTalks 写入。已登记且有效的回调会收到[系统关卡回执](publish-status-callback.md#9-自动运营回执2026-12-13)，处理人 `system:stale_cleanup`，不计入编辑意见。
 
 ## 12. 自动运营审核（2026-12-13）
 
-两个入口请求字段不变。快讯第一次收下就存明确的站点，旧单没写站点的一律留在测试站。重复交、换配置、重启都不换站。两条线按站分别开关，默认全关，正式站仍由人点。测试站开放后只有建单和首次审核时都已启用、24 小时内的合格新稿可自动发布。重试、重排、旧待审、风险提醒、查重没完成、达到每日上限或已暂停都要人看。风险阻断或确认重复不自动发。具体见 [快讯与自动运营](foodtalks-flash.md)。
+2026-12-17 用户决定，自动转载和快讯只发正式站，收稿和发稿各有独立条件。`FLASH_AUTO_PUBLISH_PRODUCTION`、`REPRINT_AUTO_PUBLISH_PRODUCTION` 均默认关闭，保持关闭，由人点发布。保留每日上限和 24 小时内两篇自动稿下线即暂停的保护，测试站单不占额度、不参与恢复。详见[快讯与自动运营](foodtalks-flash.md)。
 
 机器批准记 `system:auto_publish`。转载的系统署名从本站中台配置取，未配置等人点。人工仍取审核人本人姓名。状态和原因见 [回执第 9 节](publish-status-callback.md)。两条线不接受调用方指定站点、署名、审核结果或自动发布开关。
 
@@ -298,8 +302,8 @@ Content-Type: application/json
 ```json
 {
   "auto_publish": [
-    {"line":"flash","site":"test","enabled":false,"paused":false,"daily_limit":15,"published_today":0},
-    {"line":"reprint","site":"test","enabled":false,"paused":false,"daily_limit":15,"published_today":0}
+    {"line":"flash","site":"production","enabled":false,"paused":false,"daily_limit":15,"published_today":0},
+    {"line":"reprint","site":"production","enabled":false,"paused":false,"daily_limit":15,"published_today":0}
   ]
 }
 ```
@@ -307,18 +311,18 @@ Content-Type: application/json
 | 字段 | 类型与含义 |
 | --- | --- |
 | `line` | 字符串，`flash` 快讯或 `reprint` 自动转载 |
-| `site` | 字符串，按现在的配置新建任务会去的 `test` 测试站或 `production` 正式站，旧单仍用原站 |
+| `site` | 字符串，两个条目都只报 `production` |
 | `enabled` | 布尔值，这条线在上述站点的开关是否开着。暂停、达到上限、无署名都不改开关 |
 | `paused` | 布尔值，这条线是否因 24 小时内两篇自动稿被下线而暂停，只有人确认恢复才清除 |
-| `daily_limit` | 正整数，整条线每天的自动发布上限，默认 15，两站合计 |
-| `published_today` | 非负整数，按北京时间当天首次自动发出过的稿件数，两站合计。下线不退额度，人工重新发布不多算 |
+| `daily_limit` | 正整数，整条线每天的自动发布上限，默认 15 |
+| `published_today` | 非负整数，按北京时间当天首次自动发出过的稿件数。下线不退额度，人工重新发布不多算 |
 
-沿用 `alert_issues` 和 `alert_hints`。快讯暂停为 `flash_auto_paused`，转载暂停为 `reprint_auto_paused`，清单连续三次未发出为 `spotcheck_failed`，测试站转载超时关卡连续三次失败为 `reprint_review_expiry_failed`。这四项不影响就绪，持续故障不因次数变化重复提醒。
+沿用 `alert_issues` 和 `alert_hints`。快讯暂停为 `flash_auto_paused`，转载暂停为 `reprint_auto_paused`，清单连续三次未发出为 `spotcheck_failed`，正式站转载超时关卡连续三次失败为 `reprint_review_expiry_failed`。这四项不影响就绪，持续故障不因次数变化重复提醒。
 
 ### 自动转载核对接口（2026-12-16）
 
 排版工具在建站点草稿前、翻公开前向资讯订阅发 `POST /api/internal/reprint-check`，沿用 `X-Publish-Sync-Token`。请求字段 `account` 为来稿公众号，`origin` 为稿件实际出处，`url` 为来稿文章链接，`fresh` 在公开前为 true。返回 `action`（allow、review、block）、`reason`、`aliases`（品牌别名到标准名）、可选 `event_id`、`relation` 和 `genre`。不传正文，不改变原交稿接口。
 
-禁转优先于白名单。灰名单需人工复核，需单篇授权或有特殊条件而无法确认的稿件不能由自动转载通道公开。公开前重新读取名单，无法核对或查重未完成时保留待审，人工点击通过也须复查。待发及已发资讯、快讯不限日期。正文去掉固定声明后，以连续四字片段的重合数计算 Dice 相似度，不低于 85% 拦截，70% 至不足 85% 转人工。来源网址相同或规范化后的标题相同直接拦截，媒体网站首页不作为文章身份。优先核对事件编号，再对照日期、主体、动作、对象。官方回应按新进展核对，分析类补充稿须经人工确认且同一事件最多补一篇。
+禁转优先于白名单。灰名单需人工复核，需单篇授权或有特殊条件而无法确认的稿件不能由自动转载通道公开。公开前重新读取名单，无法核对或查重未完成时保留待审，人工点击通过也须复查。两条线共用官网已发布资讯和快讯全量列表，发卡前缓存 60 秒（`opsPublishedTTL`），公开前在同站写锁内重新读取。只核对本地任务库里的待审稿，不读官网待发布列表。正文去掉固定声明后，以连续四字片段的重合数计算 Dice 相似度，不低于 85% 拦截，70% 至不足 85% 转人工。来源网址相同或规范化后的标题相同直接拦截，媒体网站首页不作为文章身份。优先核对事件编号，再对照日期、主体、动作、对象。官方回应按新进展核对，分析类补充稿须经人工确认且同一事件最多补一篇。
 
 资讯订阅从运行环境读取 `REPRINT_WHITELIST_SHEET`、`REPRINT_RESTRICTIONS_SHEET`、`REPRINT_RESTRICTIONS_TAB`、`REPRINT_BRAND_BASE`、`REPRINT_BRAND_TABLE`。使用现有飞书应用只读访问。先配置并部署资讯订阅，再部署排版工具，保持自动发布暂停。
