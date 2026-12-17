@@ -42,12 +42,12 @@ func (p *publishPipeline) findPublishedSiteDuplicate(ctx context.Context, job pu
 		if !ok {
 			return foodtalks.NewsListItem{}, false, fmt.Errorf("无法读取已发布列表")
 		}
-		rows, err := p.catalog.opsRows(ctx, reader, pipelineNow(p), false)
+		list, err := p.catalog.opsRows(ctx, reader, pipelineNow(p), false)
 		if err != nil {
 			return foodtalks.NewsListItem{}, false, err
 		}
 		want := normalizeSiteTitle(title)
-		for _, row := range rows {
+		for _, row := range list.rows {
 			if !row.Flash && row.ID != job.FoodTalksNewsID && normalizeSiteTitle(row.title) == want {
 				return foodtalks.NewsListItem{ID: row.ID, Title: row.title, PublishTime: row.publishedAt, PublishStatus: foodtalks.PublishStatusPublished}, true, nil
 			}

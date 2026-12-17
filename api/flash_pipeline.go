@@ -420,7 +420,7 @@ func (p *flashPipeline) siteRecent(ctx context.Context, job flashJob) []string {
 	if err != nil {
 		return nil
 	}
-	rows, err := p.catalog.opsRows(ctx, site, p.now(), false)
+	list, err := p.catalog.opsRows(ctx, site, p.now(), false)
 	if err != nil {
 		log.Printf("flash: 读网站最近标题没成：%v", err)
 		return nil
@@ -432,7 +432,7 @@ func (p *flashPipeline) siteRecent(ctx context.Context, job flashJob) []string {
 			label = "快讯 "
 		}
 		count := 0
-		for _, r := range rows {
+		for _, r := range list.rows {
 			if r.Flash != flash {
 				continue
 			}

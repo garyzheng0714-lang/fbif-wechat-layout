@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/riskcheck"
@@ -153,7 +154,7 @@ func TestReprintAngleAndFollowup(t *testing.T) {
 	}
 }
 
-func TestReprintReadsAllPublishedPagesOnly(t *testing.T) {
+func TestReprintReadsRecentPublishedPagesOnly(t *testing.T) {
 	calls := map[string]int{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		params := r.URL.Query()
@@ -178,9 +179,9 @@ func TestReprintReadsAllPublishedPagesOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows, err := client.reprintRows(context.Background())
-	if err != nil || len(rows) != 4 || len(calls) != 2 {
-		t.Fatal(err, len(rows), calls)
+	list, err := client.reprintRows(t.Context(), "", time.Date(2009, 1, 2, 0, 0, 0, 0, time.UTC))
+	if err != nil || len(list.rows) != 4 || len(calls) != 2 {
+		t.Fatal(err, len(list.rows), calls)
 	}
 	for _, path := range []string{foodtalks.NewsPath + "/page", foodtalks.FlashPagePath} {
 		if calls[path+"0"] != 0 || calls[path+"1"] != 2 {
@@ -233,8 +234,8 @@ type reprintRevisionReader struct {
 	calls int
 }
 
-func (r *reprintRevisionReader) reprintRows(context.Context) ([]siteCandidate, error) {
-	return nil, nil
+func (r *reprintRevisionReader) reprintRows(context.Context, string, time.Time) (siteListing, error) {
+	return siteListing{}, nil
 }
 func (r *reprintRevisionReader) readSiteRow(_ context.Context, ref siteRef, _ int) (siteCandidate, bool, error) {
 	r.calls++

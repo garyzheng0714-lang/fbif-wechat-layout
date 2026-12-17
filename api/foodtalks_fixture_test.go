@@ -109,8 +109,9 @@ type fakeFlashSite struct {
 	news []foodtalks.NewsListItem
 }
 
-func (s *fakeFlashSite) reprintRows(ctx context.Context) ([]siteCandidate, error) {
-	return s.liveRows(ctx, "", time.Time{})
+func (s *fakeFlashSite) reprintRows(ctx context.Context, title string, now time.Time) (siteListing, error) {
+	rows, err := s.liveRows(ctx, title, now)
+	return siteListing{rows: rows}, err
 }
 func (s *fakeFlashSite) readSiteRow(ctx context.Context, ref siteRef, status int) (siteCandidate, bool, error) {
 	if status != foodtalks.PublishStatusPublished {

@@ -12,13 +12,17 @@ import (
 )
 
 type reprintReader interface {
-	reprintRows(context.Context) ([]siteCandidate, error)
+	reprintRows(context.Context, string, time.Time) (siteListing, error)
 	readSiteRow(context.Context, siteRef, int) (siteCandidate, bool, error)
 }
 
 type reprintMatches struct {
 	best       siteMatch
 	eventCount int
+}
+
+func (m reprintMatches) blocked() bool {
+	return m.best.found() && !m.best.Kind.needsReview()
 }
 
 func (m *reprintMatches) add(kind siteMatchKind, link string) {
@@ -36,26 +40,30 @@ func (m *reprintMatches) add(kind siteMatchKind, link string) {
 	}
 }
 
-const opsPublishedTTL = time.Minute
+const (
+	opsPublishedTTL     = time.Minute
+	opsDetailLimit      = 12
+	opsDetailCacheLimit = 256
+)
 
 // 缓存仅供正式站运营稿进卡使用。串行填充，失败不缓存，发布锁内每次强制刷新。
 // 调用者只读快照，把本地来源并入行时须另开切片。
-func (c *siteCatalog) opsRows(ctx context.Context, reader reprintReader, now time.Time, fresh bool) ([]siteCandidate, error) {
+func (c *siteCatalog) opsRows(ctx context.Context, reader reprintReader, now time.Time, fresh bool) (siteListing, error) {
 	if c == nil {
-		return reader.reprintRows(ctx)
+		return reader.reprintRows(ctx, "", now)
 	}
 	c.opsMu.Lock()
 	defer c.opsMu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return siteListing{}, err
 	}
 	if age := now.Sub(c.opsLoaded); !fresh && !c.opsLoaded.IsZero() && age >= 0 && age < opsPublishedTTL {
 		return c.opsPublished, nil
 	}
-	rows, err := reader.reprintRows(ctx)
+	rows, err := reader.reprintRows(ctx, "", now)
 	if err != nil {
 		c.opsLoaded = time.Time{}
-		return nil, err
+		return siteListing{}, err
 	}
 	c.opsPublished, c.opsLoaded = rows, now
 	return rows, nil
@@ -125,11 +133,67 @@ func (p *publishPipeline) matchPendingOps(q siteCandidate, id int64, m *reprintM
 	return nil
 }
 
+func (r siteRef) opsLink() string {
+	path := "/news/"
+	if r.Flash {
+		path = "/flash/"
+	}
+	return foodTalksSiteFrontURL(foodTalksSiteMain) + path + strconv.FormatInt(r.ID, 10)
+}
+
+// 站点提供在架状态，本地补足原文、事件及跟进关系。两种缓存的切片均不可原地修改。
+func (row siteCandidate) withOpsClues(known siteCandidate) siteCandidate {
+	row.event, row.followup, row.reports, row.reportTitles = known.event, known.followup, known.reports, known.reportTitles
+	if len(known.sources) > 0 {
+		row.sources = append(slices.Clone(row.sources), known.sources...)
+	}
+	return row
+}
+
+// 有具体线索但缺正文的候选必须核实。其余名额从两类最新稿交替补查，
+// 先扫完所有列表字段，不能让排在前面的无关稿占掉老稿查证的名额。
+type opsDetails struct {
+	required, news, flashes []siteCandidate
+}
+
+func (d *opsDetails) add(row siteCandidate, required bool) {
+	if required {
+		// 多留一条标记溢出，仍继续从列表找能直接判重的稿件。
+		if len(d.required) <= opsDetailLimit {
+			d.required = append(d.required, row)
+		}
+		return
+	}
+	recent := &d.news
+	if row.Flash {
+		recent = &d.flashes
+	}
+	if len(*recent) < opsDetailLimit/2 {
+		*recent = append(*recent, row)
+	}
+}
+
+func (d opsDetails) selectRows() ([]siteCandidate, error) {
+	if len(d.required) > opsDetailLimit {
+		return nil, errors.New("需核对的官网稿件超出详情上限，暂不公开")
+	}
+	rows := d.required
+	for i := 0; i < opsDetailLimit/2 && len(rows) < opsDetailLimit; i++ {
+		if i < len(d.news) {
+			rows = append(rows, d.news[i])
+		}
+		if i < len(d.flashes) && len(rows) < opsDetailLimit {
+			rows = append(rows, d.flashes[i])
+		}
+	}
+	return rows, nil
+}
+
 func (c *siteCatalog) matchOps(ctx context.Context, reader reprintReader, q siteCandidate, id int64, now time.Time, fresh bool) (siteMatch, error) {
 	if reader == nil || normalizeSiteTitle(q.title) == "" {
 		return siteMatch{}, errors.New("没有可核对的稿件或站点")
 	}
-	rows, err := c.opsRows(ctx, reader, now, fresh)
+	list, err := c.opsRows(ctx, reader, now, fresh)
 	if err != nil {
 		return siteMatch{}, err
 	}
@@ -146,44 +210,87 @@ func (c *siteCatalog) matchOps(ctx context.Context, reader reprintReader, q site
 			return siteMatch{}, err
 		}
 	}
-	seen := map[siteRef]bool{}
+	seen := make(map[siteRef]bool, len(list.rows))
+	var details opsDetails
+	title := normalizeOriginalTitle(q.title)
+	// 跨查询重复是正常的，同一次分页内的重复由读取端处理。
+	scan := func(rows []siteCandidate) error {
+		for _, row := range rows {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if row.siteRef == q.siteRef || seen[row.siteRef] {
+				continue
+			}
+			seen[row.siteRef] = true
+			local := known[row.siteRef]
+			row = row.withOpsClues(local)
+			kind := q.match(row)
+			if row.body == "" && (kind == "" || kind.needsReview()) {
+				required := kind != "" || row.title == "" || local.ID > 0 && q.match(local) != "" ||
+					bodyOverlap(title, normalizeOriginalTitle(row.title)) != ""
+				details.add(row, required)
+				continue
+			}
+			if kind == "" {
+				continue
+			}
+			matches.add(kind, row.opsLink())
+			if matches.blocked() {
+				break
+			}
+		}
+		return nil
+	}
+	if err := scan(list.rows); err != nil {
+		return siteMatch{}, err
+	}
+	if matches.blocked() {
+		return matches.best, nil
+	}
+	if list.hasHistory {
+		history, err := reader.reprintRows(ctx, q.title, now)
+		if err != nil {
+			return siteMatch{}, err
+		}
+		if err := scan(history.rows); err != nil {
+			return siteMatch{}, err
+		}
+		if matches.blocked() {
+			return matches.best, nil
+		}
+	}
+	// 本地旧单可能早已在官网下线。只按线索取对应编号核实，不能凭本地状态直接判重。
+	for ref, local := range known {
+		if ref != q.siteRef && !seen[ref] && q.match(local) != "" {
+			details.add(siteCandidate{siteRef: ref}, true)
+		}
+	}
+	rows, err := details.selectRows()
+	if err != nil {
+		return siteMatch{}, err
+	}
 	for _, row := range rows {
 		if err := ctx.Err(); err != nil {
 			return siteMatch{}, err
 		}
-		if row.siteRef == q.siteRef {
-			continue
+		detail, current, err := c.reprintDetail(ctx, reader, row, foodtalks.PublishStatusPublished, foodTalksSiteMain)
+		if err != nil {
+			return siteMatch{}, err
 		}
-		if seen[row.siteRef] {
-			return siteMatch{}, errors.New("查重期间稿件状态发生变化")
-		}
-		seen[row.siteRef] = true
-		stored := known[row.siteRef]
-		row.event, row.followup, row.reports, row.reportTitles = stored.event, stored.followup, stored.reports, stored.reportTitles
-		row.sources = append(slices.Clone(row.sources), stored.sources...)
-		path := "/news/"
-		if row.Flash {
-			path = "/flash/"
-		}
-		link := foodTalksSiteFrontURL(foodTalksSiteMain) + path + strconv.FormatInt(row.ID, 10)
-		kind := q.match(row)
-		if kind == siteMatchSameTitle || kind == siteMatchSameSource || kind == siteMatchSameBody {
-			return siteMatch{kind, link}, nil
-		}
-		if row.body == "" {
-			detail, current, err := c.reprintDetail(ctx, reader, row, foodtalks.PublishStatusPublished, foodTalksSiteMain)
-			if err != nil {
-				return siteMatch{}, err
-			}
-			if !current {
+		if !current {
+			if seen[row.siteRef] {
 				return siteMatch{}, errors.New("核对期间站点状态发生变化")
 			}
-			row.title, row.body, row.lead = detail.title, detail.body, detail.lead
-			row.sources = append(row.sources, detail.sources...)
-			kind = q.match(row)
+			continue
 		}
-		matches.add(kind, link)
-		if matches.best.found() && !matches.best.Kind.needsReview() {
+		row.title, row.body, row.lead = detail.title, detail.body, detail.lead
+		row.sources = append(slices.Clone(row.sources), detail.sources...)
+		if !seen[row.siteRef] {
+			row = row.withOpsClues(known[row.siteRef])
+		}
+		matches.add(q.match(row), row.opsLink())
+		if matches.blocked() {
 			return matches.best, nil
 		}
 	}
@@ -208,6 +315,13 @@ func (c *siteCatalog) reprintDetail(ctx context.Context, client reprintReader, r
 		c.mu.Lock()
 		if c.reprintCache == nil {
 			c.reprintCache = make(map[string]siteCandidate)
+		}
+		if _, exists := c.reprintCache[key]; !exists {
+			if len(c.reprintKeys) == opsDetailCacheLimit {
+				delete(c.reprintCache, c.reprintKeys[0])
+				c.reprintKeys = c.reprintKeys[1:]
+			}
+			c.reprintKeys = append(c.reprintKeys, key)
 		}
 		c.reprintCache[key] = detail
 		c.mu.Unlock()

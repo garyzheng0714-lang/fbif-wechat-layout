@@ -207,9 +207,10 @@ type siteReader interface {
 
 type siteCatalog struct {
 	reprintCache map[string]siteCandidate
+	reprintKeys  []string // 详情缓存按首次加入的顺序淘汰
 	opsMu        sync.Mutex
 	opsLoaded    time.Time
-	opsPublished []siteCandidate
+	opsPublished siteListing
 	pending      func(siteCandidate, int64, *reprintMatches) error
 	// 只合并已发表稿的线索，不向其他流程暴露客户待审稿。
 	local func(string) (map[siteRef]siteCandidate, error)
@@ -408,18 +409,41 @@ func (c *siteCatalog) detail(ctx context.Context, client siteReader, row siteCan
 	return detail, live, err
 }
 
-// 只取本站后台。从第 1 页读到 30 天边界（与同题规则一致），同标题再不限日期查一次。
+// 文章和客户投稿仍按原标题检索，然后读取近 30 天列表。
 func (c *foodTalksClient) liveRows(ctx context.Context, title string, now time.Time) ([]siteCandidate, error) {
-	return c.listSiteRows(ctx, []string{title, ""}, now, foodtalks.PublishStatusPublished)
+	list, err := c.listSiteRows(ctx, []string{title, ""}, now, false)
+	return list.rows, err
 }
 
-// 两条运营线共享完整的已发布列表，待审只查本地任务。
-func (c *foodTalksClient) reprintRows(ctx context.Context) ([]siteCandidate, error) {
-	return c.listSiteRows(ctx, []string{""}, time.Time{}, foodtalks.PublishStatusPublished)
+type siteListing struct {
+	rows       []siteCandidate
+	hasHistory bool // 时间窗口截掉了旧稿，需要另按标题查
 }
 
-func (c *foodTalksClient) listSiteRows(ctx context.Context, filters []string, now time.Time, status int) ([]siteCandidate, error) {
-	var out []siteCandidate
+// 仅运营两线。每页 100 条；日期缺失、标题筛选失效也不能退回全站扫描。
+const (
+	opsRecentMaxPages = 40
+	opsTitleMaxPages  = 2
+)
+
+var errOpsPageShift = errors.New("FoodTalks 查重翻页期间总数或编号有变化")
+
+// 首页插入新稿会把后续页整体推移。整批重读一次，不拼接前后两个时刻的页。
+func (c *foodTalksClient) reprintRows(ctx context.Context, title string, now time.Time) (siteListing, error) {
+	if now.IsZero() {
+		return siteListing{}, errors.New("运营查重缺少当前时间")
+	}
+	list, err := c.listSiteRows(ctx, []string{title}, now, true)
+	if errors.Is(err, errOpsPageShift) {
+		return c.listSiteRows(ctx, []string{title}, now, true)
+	}
+	return list, err
+}
+
+func (c *foodTalksClient) listSiteRows(ctx context.Context, filters []string, now time.Time, ops bool) (siteListing, error) {
+	const status = foodtalks.PublishStatusPublished
+	strict := ops || now.IsZero()
+	var out siteListing
 	for _, flash := range []bool{false, true} {
 		path := foodtalks.NewsPath + "/page"
 		if flash {
@@ -429,13 +453,16 @@ func (c *foodTalksClient) listSiteRows(ctx context.Context, filters []string, no
 			seen := make(map[int64]bool)
 			expected := -1
 			for page := 1; ; page++ {
+				if ops && (page > opsRecentMaxPages || filter != "" && page > opsTitleMaxPages) {
+					return siteListing{}, errors.New("FoodTalks 运营查重超出列表页数上限，未能核对全部候选")
+				}
 				params := url.Values{"current": {strconv.Itoa(page)}, "size": {"100"}, "publishStatus": {strconv.Itoa(status)}}
 				if filter != "" {
 					params.Set("title", filter)
 				}
 				data, err := c.AdminCall(ctx, "查重", http.MethodGet, path+"?"+params.Encode(), nil)
 				if err != nil {
-					return nil, err
+					return siteListing{}, err
 				}
 				var result struct {
 					Records []struct {
@@ -445,29 +472,37 @@ func (c *foodTalksClient) listSiteRows(ctx context.Context, filters []string, no
 					Total *int `json:"total"`
 				}
 				if err = json.Unmarshal(data, &result); err != nil || result.Records == nil {
-					return nil, errors.New("FoodTalks 查重列表不完整")
+					return siteListing{}, errors.New("FoodTalks 查重列表不完整")
 				}
-				if now.IsZero() && (result.Total == nil || *result.Total < 0 || (expected >= 0 && expected != *result.Total)) {
-					return nil, errors.New("FoodTalks 转载查重缺少总数或翻页期间有变化")
+				if strict {
+					if result.Total == nil || *result.Total < 0 {
+						return siteListing{}, errors.New("FoodTalks 运营查重缺少总数")
+					}
+					if expected >= 0 && expected != *result.Total {
+						return siteListing{}, errOpsPageShift
+					}
 				}
 				if result.Total != nil {
 					expected = *result.Total
 				}
 				older := false
 				for _, item := range result.Records {
+					if ops && seen[item.ID] {
+						return siteListing{}, errOpsPageShift
+					}
 					if item.ID <= 0 || seen[item.ID] {
-						return nil, errors.New("FoodTalks 查重列表缺编号或翻页重复")
+						return siteListing{}, errors.New("FoodTalks 查重列表缺编号或翻页重复")
 					}
 					seen[item.ID] = true
 					if at, err := time.ParseInLocation("2006-01-02 15:04:05", item.PublishTime, beijing.Zone); !now.IsZero() && filter == "" && err == nil && now.Sub(at) > siteDuplicateAutoCloseWindow {
-						older = true
+						older, out.hasHistory = true, true
 						continue
 					}
 					if item.PublishStatus != status || item.IsBanned != 0 {
 						continue
 					}
 					q := siteCandidate{siteRef: siteRef{flash, item.ID}, title: item.Title, body: siteBody(item.Content), publishedAt: item.PublishTime}
-					if now.IsZero() {
+					if strict {
 						if v := string(item.UpdateTime); v != "null" && v != "0" && v != `""` {
 							q.revision = v
 						}
@@ -475,16 +510,16 @@ func (c *foodTalksClient) listSiteRows(ctx context.Context, filters []string, no
 						q.addOriginalLink(item.Content)
 					}
 					q.addSource(item.SourceURL)
-					out = append(out, q)
+					out.rows = append(out.rows, q)
 				}
-				if now.IsZero() && len(seen) > expected {
-					return nil, errors.New("FoodTalks 查重总数与列表不符")
+				if strict && len(seen) > expected {
+					return siteListing{}, errors.New("FoodTalks 查重总数与列表不符")
 				}
 				if older || len(seen) >= expected {
 					break
 				}
 				if len(result.Records) == 0 {
-					return nil, errors.New("FoodTalks 查重列表缺页")
+					return siteListing{}, errors.New("FoodTalks 查重列表缺页")
 				}
 			}
 		}
