@@ -297,6 +297,17 @@ func newPublishTestEnv(t *testing.T) *publishTestEnv {
 	return env
 }
 
+// 环境守卫看正式站域名，所有实际请求仍交给本机桩。
+func (env *publishTestEnv) simulateProduction(t *testing.T) {
+	t.Helper()
+	local, err := newFoodTalksClientFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.pipeline.foodTalks = func() (foodTalksAPI, error) { return local, nil }
+	t.Setenv("FOODTALKS_BASE_URL", "https://api-we.foodtalks.cn")
+}
+
 func newPublishedTestJob(t *testing.T) (*publishTestEnv, publishJob) {
 	t.Helper()
 	env := newPublishTestEnv(t)

@@ -89,12 +89,19 @@ func TestFetchArticleReadsFoodTalksNewsThroughAdminAPI(t *testing.T) {
 }
 
 func TestFetchArticleFoodTalksNewsFailureIsLoud(t *testing.T) {
-	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
-	stubFoodTalksNews(t, func(context.Context, int64) (foodtalks.NewsDetail, error) {
-		return foodtalks.NewsDetail{}, errors.New("FoodTalks 接口不可达")
-	})
+	const front = "https://news.example.org"
+	t.Setenv(siteFrontURLEnv, front)
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/news/admin/news/63296" {
+			t.Errorf("读错资讯：%s", r.URL.Path)
+		}
+		http.Error(w, "FoodTalks 接口不可达", http.StatusBadGateway)
+	}))
+	defer api.Close()
+	t.Setenv("FOODTALKS_BASE_URL", api.URL)
+	t.Setenv("FOODTALKS_TOKEN", "test-token")
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/fetch-article", strings.NewReader(`{"url":"https://www.foodtalks.cn/news/63296"}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/fetch-article", strings.NewReader(`{"url":"`+front+`/news/63296"}`))
 	handleFetchArticleWithStore(nil)(rec, req)
 	if rec.Code != 502 || !strings.Contains(rec.Body.String(), "FoodTalks 文章读取失败") {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())

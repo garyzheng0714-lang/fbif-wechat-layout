@@ -85,7 +85,7 @@ func TestPublishApproveBlockedByTargetGuard(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("回写 staging_target: %v", err)
 	}
-	t.Setenv("FOODTALKS_BASE_URL", "https://api-we.foodtalks.cn")
+	env.simulateProduction(t)
 	env.ft.mu.Lock()
 	env.ft.forbidPublish = false // 若守卫失效，桩不替本测试兜底
 	env.ft.mu.Unlock()
@@ -116,7 +116,7 @@ func TestPublishStagingUpdateBlockedByTargetGuard(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("回写任务状态: %v", err)
 	}
-	t.Setenv("FOODTALKS_BASE_URL", "https://api-we.foodtalks.cn")
+	env.simulateProduction(t)
 	_, beforeUpdates := env.ft.counts()
 	current, _ := env.store.ByID(job.ID)
 	if err := env.pipeline.stageStage(context.Background(), current); err == nil ||
@@ -144,7 +144,7 @@ func TestPublishRerenderLatestRestagesEnvironmentMismatch(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("回写任务状态: %v", err)
 	}
-	t.Setenv("FOODTALKS_BASE_URL", "https://api-we.foodtalks.cn")
+	env.simulateProduction(t)
 	_, beforeUpdates := env.ft.counts()
 	got, err := env.pipeline.rerenderLatest(job.ID)
 	if err != nil {
@@ -178,7 +178,7 @@ func TestPublishRetryRestagesEnvironmentMismatch(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("回写任务状态: %v", err)
 	}
-	t.Setenv("FOODTALKS_BASE_URL", "https://api-we.foodtalks.cn")
+	env.simulateProduction(t)
 	got, err := env.pipeline.retry(job.ID)
 	if err != nil {
 		t.Fatalf("重试跨环境失败单应自动摘锚，实际 err=%v", err)

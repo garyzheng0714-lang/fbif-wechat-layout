@@ -590,7 +590,9 @@ func TestPublishSiteSyncIdempotentHTTP(t *testing.T) {
 
 func TestPublishJobRestageCurrentDetachesForeignDraft(t *testing.T) {
 	env := newPublishTestEnv(t)
-	t.Setenv("FOODTALKS_BASE_URL", "https://api-we.foodtalks.cn")
+	env.simulateProduction(t)
+	// 模拟摘锚后暂时无法重建，观察旧锚点确实已清空。
+	env.ft.writeAuthFail = true
 	mux := newPublishTestMux(t, env)
 	job, _, err := env.pipeline.submit(testPublishSourceURL)
 	if err != nil {
