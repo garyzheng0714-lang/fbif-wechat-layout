@@ -490,9 +490,13 @@ func reviewBatchActionButtonAt(job publishJob, now time.Time) (map[string]any, b
 			return nil, false
 		}
 		button := reviewBatchButton("下线", "danger", reviewIconUnpublish)
-		confirm := "文章会从 " + reviewDestination(job) + " 前台下线，在规则窗口内可重新发布。"
+		destination := reviewDestination(job)
+		if !reprintOpsLine.owns(job) {
+			destination += " "
+		}
+		confirm := "文章会从 " + destination + "前台下线，在规则窗口内可重新发布。"
 		if job.flow().unpublishUnlimited(job) {
-			confirm = "文章会从 " + reviewDestination(job) + " 前台下线，所选原因会记在任务里。"
+			confirm = "文章会从 " + destination + "前台下线，所选原因会记在任务里。"
 		}
 		button["confirm"] = map[string]any{
 			"title": feishucard.PlainText("下线这篇文章？"),
@@ -565,7 +569,7 @@ func reviewCardUpdateLatestButton(job publishJob) map[string]any {
 	button := reviewBatchButton("更新到最新", "default", reviewIconUpdate)
 	prompt := "抓取公众号最新正文，更新 FoodTalks 和已发布的第三方平台上的这篇，链接不变，不新建文章。"
 	if reprintOpsLine.owns(job) {
-		prompt = "用公众号最新正文更新 " + reviewDestination(job) + " 上的这篇文章，链接不变，不新建文章。"
+		prompt = "用公众号最新正文更新 " + reviewDestination(job) + "上的这篇文章，链接不变，不新建文章。"
 	}
 	button["confirm"] = map[string]any{
 		"title": feishucard.PlainText("更新到最新？"),
@@ -588,7 +592,11 @@ func reviewCardUpdateLatestStatus(job publishJob) map[string]any {
 	case publishSourceResyncSucceeded:
 		lines = append(lines, "<font color='green'>FoodTalks 已更新 "+feishucard.SafeText(feishucard.FormatTime(job.SourceResyncCompletedAt), 60)+"</font>")
 	case publishSourceResyncFailed:
-		lines = append(lines, "<font color='red'>FoodTalks 没更新上："+feishucard.SafeText(job.SourceResyncError, 180)+"</font>")
+		reason := feishucard.SafeText(job.SourceResyncError, 180)
+		if reprintOpsLine.owns(job) {
+			reason = opsText(opsReadError(job.SourceResyncError))
+		}
+		lines = append(lines, "<font color='red'>FoodTalks 没更新上："+reason+"</font>")
 	case publishSourceResyncReconciliationRequired:
 		lines = append(lines, "<font color='orange'>FoodTalks 更新结果待核对，系统不会自动重试</font>")
 	}
@@ -1155,9 +1163,17 @@ func reviewCardRiskHeadlineBlock(job publishJob) map[string]any {
 		return nil
 	}
 	confirmed, _ := riskcheck.SplitItems(job.RiskItems)
-	headline := feishucard.SafeText(riskcheck.HeadlineOrFallback(job.risk()), riskcheck.HeadlineMaxRunes)
+	headline := riskcheck.HeadlineOrFallback(job.risk())
+	format := feishucard.SafeText
+	if reprintOpsLine.owns(job) {
+		if job.RiskHeadline != "" {
+			headline = job.RiskHeadline
+		}
+		format = func(s string, _ int) string { return opsText(s) }
+	}
+	headline = format(headline, riskcheck.HeadlineMaxRunes)
 	if len(confirmed) > 0 {
-		return reviewCardConfirmedRiskBlock(confirmed, headline)
+		return reviewCardConfirmedRiskBlock(confirmed, headline, format)
 	}
 	// 无已证实问题：一行小字，不与标题摘要争视觉焦点。
 	//
@@ -1203,7 +1219,7 @@ func reviewCardRiskHeadlineBlock(job publishJob) map[string]any {
 //     就是同一句话的两种写法，并排放着像复读。多条时 headline 才有概括价值，
 //     此时条目改用无序列表，让「概括 + 几条明细」的从属关系一眼可见。
 //   - **不重复折叠条已经说的话**：「另有 N 条待核提示」由折叠条标题承担，这里不再说。
-func reviewCardConfirmedRiskBlock(confirmed []riskcheck.Item, headline string) map[string]any {
+func reviewCardConfirmedRiskBlock(confirmed []riskcheck.Item, headline string, format func(string, int) string) map[string]any {
 	limit := min(len(confirmed), feishucard.RiskFirstScreen)
 	// 首行把「需要确认」和一句话总括合成一句（用户 2026-08-08 手写的格式）：
 	// 单条时下面那条本身就是结论，重复一遍等于复读，只留标签词。
@@ -1214,7 +1230,7 @@ func reviewCardConfirmedRiskBlock(confirmed []riskcheck.Item, headline string) m
 	elements := []any{map[string]any{"tag": "markdown", "content": lead}}
 	elements = append(elements, map[string]any{
 		"tag":     "markdown",
-		"content": reviewCardRiskItemList(confirmed[:limit], 120, 100),
+		"content": reviewCardRiskItemListWith(confirmed[:limit], 120, 100, format),
 	})
 	if len(confirmed) > limit {
 		elements = append(elements, map[string]any{
@@ -1253,6 +1269,10 @@ func reviewCardConfirmedRiskBlock(confirmed []riskcheck.Item, headline string) m
 // `<br>` 由本函数拼接，外部文本仍先经 feishucard.SafeText 收敛（其中 `<` 会被换成
 // 全角，注入不进标签）。
 func reviewCardRiskItemList(items []riskcheck.Item, reasonLimit, evidenceLimit int) string {
+	return reviewCardRiskItemListWith(items, reasonLimit, evidenceLimit, feishucard.SafeText)
+}
+
+func reviewCardRiskItemListWith(items []riskcheck.Item, reasonLimit, evidenceLimit int, format func(string, int) string) string {
 	lines := make([]string, 0, len(items))
 	for _, item := range items {
 		label := feishucard.SafeText(riskcheck.CategoryLabel(item.Category), 40)
@@ -1264,8 +1284,8 @@ func reviewCardRiskItemList(items []riskcheck.Item, reasonLimit, evidenceLimit i
 		}
 		lines = append(lines, fmt.Sprintf("- **%s**：%s<br><font color='grey'>原句：“%s”</font>",
 			label,
-			feishucard.SafeText(item.Reason, reasonLimit),
-			feishucard.SafeText(item.Evidence, evidenceLimit)))
+			format(item.Reason, reasonLimit),
+			format(item.Evidence, evidenceLimit)))
 	}
 	return strings.Join(lines, "\n")
 }

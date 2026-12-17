@@ -110,7 +110,7 @@
       {
         "tag": "div",
         "text": {
-          "content": "发布",
+          "content": "已发布",
           "tag": "plain_text",
           "text_color": "grey",
           "text_size": "notation"

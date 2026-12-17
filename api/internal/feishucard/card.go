@@ -165,12 +165,17 @@ func RiskSplit(items []riskcheck.Item) (shown, folded []riskcheck.Item) {
 
 // RiskFold 折叠起来的风险条目，标题写条数；没有就不出。
 func RiskFold(items []riskcheck.Item) map[string]any {
+	return RiskFoldWith(items, RiskItemLine)
+}
+
+// RiskFoldWith 共用折叠结构，调用方决定每条引文如何排版和转义。
+func RiskFoldWith(items []riskcheck.Item, line func(riskcheck.Item) string) map[string]any {
 	if len(items) == 0 {
 		return nil
 	}
 	lines := make([]string, 0, len(items))
 	for _, item := range items {
-		lines = append(lines, "- "+RiskItemLine(item))
+		lines = append(lines, "- "+line(item))
 	}
 	return map[string]any{
 		"tag": "collapsible_panel", "expanded": false,

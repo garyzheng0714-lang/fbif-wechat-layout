@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -105,25 +106,42 @@ func opsExampleFlash(stage string) flashJob {
 type opsExample struct {
 	file, title, color string
 	card               map[string]any
+	ids                []string
 }
 
 func opsExamples(t *testing.T) []opsExample {
+	t.Helper()
+	return opsExamplesWithNames(t, true)
+}
+
+func opsExamplesWithNames(t *testing.T, names bool) []opsExample {
 	t.Helper()
 	t.Setenv("AUTH_SESSION_SECRET", "ops-card-example-only")
 	t.Setenv("WECHAT_UPLOAD_ORIGIN", "https://fbifmp-layout.foodtalks.cn")
 	now := opsExampleNow()
 	p := &publishPipeline{now: opsExampleNow}
-	p.opsMembers.current.Store(&opsCardMembers{chat: "oc_ops", at: now, names: map[string]string{
-		"ou_reviewer": opsExampleName, "ou_editor": opsExampleName,
-	}})
+	if names {
+		p.opsMembers.current.Store(&opsCardMembers{chat: "oc_ops", at: now, names: map[string]string{
+			"ou_reviewer": opsExampleName, "ou_editor": opsExampleName,
+		}})
+	}
 	fp := &flashPipeline{now: opsExampleNow, cards: p.opsChatCards("oc_ops")}
 	var examples []opsExample
 	reprint := func(file, title, color string, j publishJob) {
+		if !names {
+			j.ReviewedByName = ""
+		}
 		state := j.reprintCardState()
 		if file == "2-填写不发原因" {
 			state = opsRejectForm
 		}
-		examples = append(examples, opsExample{"转载-" + file, title, color, p.reprintCard(j, state)})
+		ids := []string{itoa(j.ID), itoa(j.FoodTalksNewsID), itoa(j.SiteDuplicateNewsID)}
+		if j.CrossDuplicate != nil {
+			if _, id, ok := strings.Cut(j.CrossDuplicate.Link, "#"); ok {
+				ids = append(ids, id)
+			}
+		}
+		examples = append(examples, opsExample{"转载-" + file, title, color, p.reprintCard(j, state), ids})
 	}
 	flash := func(file, title, color string, j flashJob) {
 		j.CardChatID = "oc_ops"
@@ -136,7 +154,7 @@ func opsExamples(t *testing.T) []opsExample {
 		default:
 			card = fp.card(j)
 		}
-		examples = append(examples, opsExample{"快讯-" + file, title, color, card})
+		examples = append(examples, opsExample{"快讯-" + file, title, color, card, []string{itoa(j.ID), itoa(j.FlashID)}})
 	}
 
 	pending := opsExampleReprint(publishStageAwaitingReview)
@@ -230,7 +248,7 @@ func opsExamples(t *testing.T) []opsExample {
 	j = pending
 	j.CrossDuplicate = &siteMatch{Kind: siteMatchSameSource, Link: "待发快讯任务 #893"}
 	j.SiteDuplicateNewsID = 121
-	j.MachineReview, j.MachineReviewReason, j.AutoIntake = reviewHold, "待发资讯任务 #883 也有同题报道", true
+	j.MachineReview, j.MachineReviewReason, j.AutoIntake = reviewHold, j.CrossDuplicate.reason(), true
 	reprint("补-待审重复提示", "待审转载", "default", j)
 	j = pending
 	for range 200 {
@@ -306,6 +324,20 @@ func opsExamples(t *testing.T) []opsExample {
 		f.Draft.Body = append(f.Draft.Body, "检查长正文能否完整收进一张卡。")
 	}
 	flash("补-收缩版", "待审快讯", "default", f)
+
+	// 模拟群成员缓存和任务里都没有可用姓名。
+	p.opsMembers.current.Store(nil)
+	for _, tc := range []struct{ caption, color, article, flash string }{
+		{"发布中", "blue", publishStagePublicizing, flashStagePublishing},
+		{"已发布", "green", publishStagePublished, flashStagePublished},
+		{"已不发", "grey", publishStageRejected, flashStageRejected},
+		{"没发成", "red", publishStageFailed, flashStageFailed},
+	} {
+		j := opsExampleReprint(tc.article)
+		j.ReviewedByName = ""
+		reprint("补-无姓名-"+tc.caption, "转载"+tc.caption, tc.color, j)
+		flash("补-无姓名-"+tc.caption, "快讯"+tc.caption, tc.color, opsExampleFlash(tc.flash))
+	}
 	return examples
 }
 
@@ -324,8 +356,9 @@ func TestOpsCardsAllStates(t *testing.T) {
 	at := regexp.MustCompile(`(?i)<\s*/?at(?:\s|/?>)`)
 	tags := regexp.MustCompile(`(?i)</?font\b[^>]*>|<br\s*/?>`)
 	links := regexp.MustCompile(`url='[^']*'|\]\(https?://[^)]*\)`)
-	flashID := regexp.MustCompile(`(?:^|\D)41(?:\D|$)`)
-	internal := regexp.MustCompile(`(?i)[#＃]\s*\d+|任务(?:号|编号)?\s*\d|资讯编号|(?:^|\D)(?:764|893|883|7659|902)(?:\D|$)|(?:ou|om|oc)_|system:|(?:review|lifecycle)-v\d|auto_reprint|flash_(?:id|retry)|job_id`)
+	numbers := regexp.MustCompile(`[0-9]+`)
+	// 只查任务样例里使用的标识。标题里的排名、销售任务和产品名不属于内部编号。
+	internal := regexp.MustCompile(`ou_reviewer|ou_editor`)
 	for _, sample := range opsExamples(t) {
 		t.Run(sample.file, func(t *testing.T) {
 			card := sample.card
@@ -373,8 +406,13 @@ func TestOpsCardsAllStates(t *testing.T) {
 					}
 					if k == "content" || k == "default_value" {
 						visible := links.ReplaceAllString(s, "")
-						if internal.MatchString(visible) || strings.HasPrefix(sample.file, "快讯-") && flashID.MatchString(visible) {
-							t.Errorf("卡面泄露内部编号 %s", s)
+						if internal.MatchString(visible) {
+							t.Errorf("卡面泄露内部身份 %q", visible)
+						}
+						for _, id := range numbers.FindAllString(visible, -1) {
+							if id != "0" && slices.Contains(sample.ids, id) {
+								t.Errorf("卡面泄露内部编号 %s", id)
+							}
 						}
 					}
 				}

@@ -76,7 +76,7 @@
               {
                 "tag": "div",
                 "text": {
-                  "content": "下线，原因是事实错误",
+                  "content": "已下线，原因是事实错误",
                   "tag": "plain_text",
                   "text_color": "grey",
                   "text_size": "notation"

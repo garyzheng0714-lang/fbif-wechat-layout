@@ -39,6 +39,7 @@ func buildFlashEditCard(job flashJob, site string) map[string]any {
 }
 
 func renderFlashCard(job flashJob, state opsCardState, now time.Time, site, name string) map[string]any {
+	name = strings.TrimSpace(name)
 	card := composeFlashCard(job, state, now, site, name, false)
 	if feishucard.ElementCount(card) > feishucard.ElementLimit {
 		card = composeFlashCard(job, state, now, site, name, true)
@@ -51,7 +52,7 @@ func composeFlashCard(job flashJob, state opsCardState, now time.Time, site, nam
 	var text []any
 	if d := job.Draft; d != nil {
 		title, source = d.Title, d.Source.URL
-		meta = strings.TrimSpace(d.Source.Name + "　" + flashDay(d.Source.PublishedAt))
+		meta = flashCardSource(d.Source.Name, d.Source.PublishedAt)
 		muted := state == opsRejected || state == opsOffline || state == opsClosed
 		body := d.Body
 		if compact {
@@ -63,12 +64,12 @@ func composeFlashCard(job flashJob, state opsCardState, now time.Time, site, nam
 	} else if job.Source != nil {
 		src := job.Source.Article
 		title, source = src.Title, src.URL
-		meta = strings.TrimSpace(src.SourceName + "　" + flashDay(src.PublishedAt))
+		meta = flashCardSource(src.SourceName, src.PublishedAt)
 	}
 	if source == "" {
 		source = job.SourceURL
 	}
-	if title = opsVisible(title); title == "" {
+	if title == "" {
 		title = "快讯"
 	}
 	if state == opsCardPublished {
@@ -122,13 +123,13 @@ func composeFlashCard(job flashJob, state opsCardState, now time.Time, site, nam
 			}
 		}
 	case opsFailed, opsUncertain:
-		msg := job.Error
+		msg := flashCardError(job)
 		trail := ""
 		if job.ReviewedAt != "" && job.ReviewedBy != publishAutoPublishActor {
-			trail = opsActionText(name, job.ReviewedAt, "点了发布")
+			trail = opsRequestText(name, job.ReviewedAt, "发布")
 		}
 		if job.FailedStage == flashStageUnpublishing {
-			trail = opsActionText(name, job.UnpublishIntentAt, "点了下线")
+			trail = opsRequestText(name, job.UnpublishIntentAt, "下线")
 		}
 		if state == opsUncertain {
 			msg = "官网还没确认发布结果，请先去官网核对是否已经发上去，不要重复发布。"
@@ -164,15 +165,27 @@ func composeFlashCard(job flashJob, state opsCardState, now time.Time, site, nam
 	return opsCard("快讯", title, state, elements)
 }
 
+func flashCardSource(name, publishedAt string) string {
+	day := flashDay(publishedAt)
+	if name == "" || day == "" {
+		return name + day
+	}
+	return name + "　" + day
+}
+
 // 校对记录由 flashWriter.verify 和 flashAvoidHits 将引用和说明写在同一串里。没有说明时只呈现原话。
 func flashProofNote(label, item string) string {
-	quote, why, _ := strings.Cut(item, "」：")
-	if why == "" {
-		if before, after, ok := strings.Cut(item, "」（规范的改法："); ok {
+	quote, why := item, ""
+	if inner, ok := strings.CutPrefix(item, "「"); ok {
+		if before, after, ok := strings.Cut(inner, "」："); ok {
+			quote, why = before, after
+		} else if before, after, ok := strings.Cut(inner, "」（规范的改法："); ok {
 			quote, why = before, strings.TrimSuffix(after, "）")
+		} else if only, ok := strings.CutSuffix(inner, "」"); ok {
+			quote = only
 		}
 	}
-	note := "**" + label + "**　<font color='red'>" + opsText(strings.Trim(quote, "「」")) + "</font>"
+	note := "**" + label + "**　<font color='red'>" + opsText(quote) + "</font>"
 	if why != "" {
 		note += "<br><font color='grey'>" + opsText(why) + "</font>"
 	}
@@ -193,9 +206,9 @@ func flashCardChecks(elements []any, job flashJob, compact bool) []any {
 				notes = append(notes, flashProofNote("不推荐说法", item))
 			}
 			if c.Risk.Level != riskcheck.LevelPass {
-				shown, folded := feishucard.RiskSplit(opsRiskItems(c.Risk.Items))
+				shown, folded := feishucard.RiskSplit(c.Risk.Items)
 				elements = append(elements, map[string]any{"tag": "div", "text": map[string]any{"tag": "lark_md", "content": flashCardRisk(c.Risk, shown)}})
-				if fold := feishucard.RiskFold(folded); fold != nil {
+				if fold := feishucard.RiskFoldWith(folded, opsRiskLine); fold != nil {
 					elements = append(elements, fold)
 				}
 			}
@@ -205,7 +218,7 @@ func flashCardChecks(elements []any, job flashJob, compact bool) []any {
 		elements = append(elements, opsNote(job.SpecNote))
 	}
 	if job.AutoIntake && job.MachineReview == reviewHold {
-		elements = append(elements, opsNote("等人看："+job.MachineReviewReason))
+		elements = append(elements, opsHoldNote(job.MachineReviewReason))
 	}
 	return opsProofread(elements, notes, true, compact)
 }
@@ -214,10 +227,10 @@ func flashCardChecks(elements []any, job flashJob, compact bool) []any {
 func flashCardRisk(r riskcheck.Assessment, shown []riskcheck.Item) string {
 	head := "**风险检查** " + riskcheck.LevelLabel(r.Level)
 	if r.Headline != "" {
-		head += "：" + feishucard.SafeText(opsVisible(r.Headline), 100)
+		head += "：" + opsText(r.Headline)
 	}
 	for _, item := range shown {
-		head += "\n- " + feishucard.RiskItemLine(item)
+		head += "\n- " + opsRiskLine(item)
 	}
 	return head
 }
@@ -228,6 +241,9 @@ func flashCardStatus(job flashJob, name string, available bool) string {
 		return "写稿中"
 	case flashStageChecking:
 		if feishu.OpenIDSafe(job.PublishAfterCheck) {
+			if name == "" {
+				return "修改已提交，检查完就发"
+			}
 			return name + "改好了，检查完就发"
 		}
 		return "改过了，正在重新检查"
@@ -235,7 +251,7 @@ func flashCardStatus(job flashJob, name string, available bool) string {
 		if job.ReviewedBy == publishAutoPublishActor {
 			return "正在自动发布到 FoodTalks"
 		}
-		return name + "点了发布，正在发到 FoodTalks"
+		return opsPublishingText(name, "发布")
 	case flashStagePublished:
 		if job.AutoPublished {
 			return opsPublishedText("", job.PublishedAt, "已自动发布", available, 0)
@@ -253,9 +269,12 @@ func flashCardStatus(job flashJob, name string, available bool) string {
 		if job.ReviewedBy == publishStaleCleanupActor {
 			return staleReviewReason
 		}
+		if name == "" {
+			return opsActionText("", job.ReviewedAt, "已不发")
+		}
 		return opsActionText(name, job.ReviewedAt, "选了不发")
 	case flashStageSkipped:
-		return "不写：" + job.SkipReason
+		return "不写：" + opsDecisionReason(job.SkipReason)
 	default:
 		return "正在处理快讯"
 	}

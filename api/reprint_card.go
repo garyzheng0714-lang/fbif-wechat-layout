@@ -33,8 +33,9 @@ func (p *publishPipeline) reprintCard(j publishJob, state opsCardState) map[stri
 }
 
 func renderReprintCard(j publishJob, state opsCardState, now time.Time, name string) map[string]any {
+	name = strings.TrimSpace(name)
 	if name == "" && j.ReviewedBy != "" && j.reprintCardActor() == j.ReviewedBy && j.ReviewedBy != publishAutoPublishActor {
-		name = j.ReviewedByName
+		name = strings.TrimSpace(j.ReviewedByName)
 	}
 	card := composeReprintCard(j, state, now, name, false)
 	if feishucard.ElementCount(card) > feishucard.ElementLimit {
@@ -44,7 +45,7 @@ func renderReprintCard(j publishJob, state opsCardState, now time.Time, name str
 }
 
 func composeReprintCard(j publishJob, state opsCardState, now time.Time, name string, compact bool) map[string]any {
-	title := opsVisible(j.Title)
+	title := j.Title
 	if title == "" {
 		title = "转载稿"
 	}
@@ -82,7 +83,6 @@ func composeReprintCard(j publishJob, state opsCardState, now time.Time, name st
 		}
 		elements = opsLinks(elements, destination, label, j.SourceURL, "8px", buttons...)
 	}
-	j.SourceResyncError = opsVisible(j.SourceResyncError)
 	if status := reviewCardUpdateLatestStatus(j); status != nil {
 		elements = append(elements, status)
 	}
@@ -117,28 +117,24 @@ func composeReprintCard(j publishJob, state opsCardState, now time.Time, name st
 }
 
 func reprintChecks(elements []any, j publishJob, state opsCardState, compact bool) []any {
-	if (j.AutoIntake || j.ReviewEnteredAt != "") && j.MachineReview == reviewHold {
-		elements = append(elements, opsNote("等人看："+j.MachineReviewReason))
+	if (j.AutoIntake || j.ReviewEnteredAt != "") && j.MachineReview == reviewHold &&
+		(j.CrossDuplicate == nil || j.MachineReviewReason != j.CrossDuplicate.reason()) {
+		elements = append(elements, opsHoldNote(j.MachineReviewReason))
 	}
 	if j.CrossDuplicate != nil {
-		match := *j.CrossDuplicate
-		if strings.HasPrefix(match.Link, "待发") {
-			match.Link = "待发稿件"
-		}
-		elements = append(elements, opsMarkdown(match.cardText()+"。请核实后再决定。"))
+		elements = append(elements, opsDuplicateNote(*j.CrossDuplicate))
 	}
 	if j.SiteDuplicateNewsID > 0 {
 		url := feishucard.SafeURL(fmt.Sprintf("%s/news/%d", publishJobFrontURL(j), j.SiteDuplicateNewsID))
 		elements = append(elements, opsMarkdown("<font color='red'>站上已有同名已发布文章</font>　[查看原稿]("+url+")"))
 	}
-	j.RiskHeadline, j.RiskItems = opsVisible(j.RiskHeadline), opsRiskItems(j.RiskItems)
 	shown, folded := feishucard.RiskSplit(j.RiskItems)
 	if len(shown) > 0 || j.RiskLevel == riskcheck.LevelBlock || riskcheck.HasSystemFailure(j.RiskItems) {
 		if headline := reviewCardRiskHeadlineBlock(j); headline != nil {
 			elements = append(elements, headline)
 		}
 	}
-	if fold := feishucard.RiskFold(folded); fold != nil {
+	if fold := feishucard.RiskFoldWith(folded, opsRiskLine); fold != nil {
 		elements = append(elements, fold)
 	}
 	var notes []string
@@ -164,14 +160,14 @@ func reprintReasonForm(j publishJob) map[string]any {
 func reprintFailureTrail(j publishJob, name string) string {
 	switch j.PublicationAction {
 	case publishPublicationActionUnpublish:
-		return opsActionText(name, j.PublicationActionAt, "点了下线")
+		return opsRequestText(name, j.PublicationActionAt, "下线")
 	case publishPublicationActionRepublish:
-		return opsActionText(name, j.PublicationActionAt, "点了重新发布")
+		return opsRequestText(name, j.PublicationActionAt, "重新发布")
 	}
 	if j.ReviewedBy == publishAutoPublishActor || j.ReviewedAt == "" {
 		return ""
 	}
-	return opsActionText(name, j.ReviewedAt, "点了发布")
+	return opsRequestText(name, j.ReviewedAt, "发布")
 }
 
 func appendReprintStatus(elements []any, j publishJob, state opsCardState, now time.Time, name string) []any {
@@ -183,9 +179,16 @@ func appendReprintStatus(elements []any, j publishJob, state opsCardState, now t
 			button["size"] = "small"
 		}
 		if state == opsOffline {
-			line := opsActionText(name, j.UnpublishedAt, "下线")
+			action := "下线"
+			if name == "" {
+				action = "已下线"
+			}
+			line := opsActionText(name, j.UnpublishedAt, action)
 			if reason := reasonLabel(j.UnpublishReason); reason != "" {
 				line += "，原因是" + reason
+			}
+			if button == nil {
+				return append(elements, opsNote(line))
 			}
 			button["type"] = "default"
 			return append(elements, opsRow("12px", opsNote(line), button))
@@ -210,16 +213,19 @@ func appendReprintStatus(elements []any, j publishJob, state opsCardState, now t
 		return append(elements, opsRow("12px", line, button))
 	case opsRejected:
 		parts := []string{opsText(name) + "选了不发"}
+		if name == "" {
+			parts[0] = opsActionText("", j.ReviewedAt, "已不发")
+		}
 		if reason := reasonLabel(j.RejectReason); reason != "" {
 			parts = append(parts, reason)
 		}
-		if j.ReviewedAt != "" {
+		if name != "" && j.ReviewedAt != "" {
 			parts = append(parts, feishucard.FormatTime(j.ReviewedAt))
 		}
 		rows := []any{opsMarkdown("<font color='grey'>" + strings.Join(parts, "　") + "</font>")}
 		note := j.RejectNote
 		if note == "" && j.MachineReview == reviewBlock {
-			note = j.MachineReviewReason
+			note = opsDecisionReason(j.MachineReviewReason)
 		}
 		if note != "" {
 			rows = append(rows, opsPlain(note, "normal", true, 0))
@@ -232,12 +238,12 @@ func appendReprintStatus(elements []any, j publishJob, state opsCardState, now t
 	case opsUnpublishing:
 		return append(elements, opsNote(name+"正在下线"))
 	default:
-		line := name + "点了发布，正在发到 FoodTalks"
+		line := opsPublishingText(name, "发布")
 		if j.ReviewedBy == publishAutoPublishActor {
 			line = "正在自动发布到 FoodTalks"
 		}
 		if j.Stage == publishStageRepublishing || j.Stage == publishStageRepublishingUpdating {
-			line = name + "点了重新发布，正在发到 FoodTalks"
+			line = opsPublishingText(name, "重新发布")
 		}
 		if j.ReviewedBy == "" && j.PublicationActor == "" {
 			line = "正在处理转载稿"

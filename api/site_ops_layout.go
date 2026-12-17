@@ -3,11 +3,10 @@ package main
 // 两条运营线共用卡头、图文、链接行、校对和表单布局。动作和可用性仍由各条线决定。
 import (
 	"fmt"
-	"regexp"
-	"slices"
 	"strings"
 
 	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/plaintext"
 	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
@@ -54,32 +53,21 @@ func opsCard(line, title string, state opsCardState, elements []any) map[string]
 	return card
 }
 
-// 只清理展示文字。任务号仍由回调和签名链接携带，不改任务中的原文和审核记录。
-var opsInternalRef = regexp.MustCompile(`(?i)(?:(?:待发)?(?:快讯|资讯|投稿|转载)?任务(?:编号|号)?|资讯编号|快讯编号|job[_ -]?id|flash[_ -]?id)[\s:：#＃]*\d+|[#＃]\s*\d+|(?:news|flash)/\d+|\b(?:ou|oc|om)_[a-z0-9_]+`)
-var opsAtTag = regexp.MustCompile(`(?i)<\s*/?at(?:\s[^>]*)?/?>`)
+// 纯文本和摘要直接用原文。只有插入飞书 Markdown 的片段才转义语法字符。
+// 排名、链接、产品名和数字都可能是稿件内容，不能用编号模式过滤。
+var opsMarkdownEscapes = strings.NewReplacer(
+	"\\", "\\\\", "<", "&lt;", ">", "&gt;", "[", "\\[", "]", "\\]",
+	"*", "\\*", "`", "\\`", "~", "\\~", "|", "\\|",
+)
 
-func opsVisible(s string) string {
-	s = opsAtTag.ReplaceAllString(s, "")
-	return strings.TrimSpace(opsInternalRef.ReplaceAllString(s, ""))
-}
+func opsText(s string) string { return opsMarkdownEscapes.Replace(s) }
 
-// 风险引文和错误消息也可能引用另一篇待发任务。只清理出卡的副本。
-func opsRiskItems(items []riskcheck.Item) []riskcheck.Item {
-	items = slices.Clone(items)
-	for i := range items {
-		items[i].Reason = opsVisible(items[i].Reason)
-		items[i].Evidence = opsVisible(items[i].Evidence)
-	}
-	return items
-}
-
-func opsText(s string) string {
-	s = opsVisible(s)
-	return feishucard.SafeText(s, len(s))
+func opsRiskLine(item riskcheck.Item) string {
+	return riskcheck.CategoryLabel(item.Category) + "：" + opsText(plaintext.FirstNonEmpty(item.Reason, item.Evidence))
 }
 
 func opsPlain(content, size string, grey bool, lines int) map[string]any {
-	text := feishucard.PlainText(opsVisible(content))
+	text := feishucard.PlainText(content)
 	text["text_size"] = size
 	if grey {
 		text["text_color"] = "grey"
@@ -215,7 +203,7 @@ func opsProofread(elements []any, notes []string, expanded, compact bool) []any 
 
 func opsActionText(name, at, action string) string {
 	parts := []string{}
-	if name = opsVisible(name); name != "" {
+	if name != "" {
 		parts = append(parts, name)
 	}
 	if at != "" {
@@ -224,7 +212,27 @@ func opsActionText(name, at, action string) string {
 	return strings.Join(append(parts, action), " ")
 }
 
+func opsRequestText(name, at, action string) string {
+	if name == "" {
+		return opsActionText("", at, "已提交"+action+"请求")
+	}
+	return opsActionText(name, at, "点了"+action)
+}
+
+func opsPublishingText(name, action string) string {
+	if name == "" {
+		if action == "重新发布" {
+			return "正在重新发布到 FoodTalks"
+		}
+		return "正在发到 FoodTalks"
+	}
+	return name + "点了" + action + "，正在发到 FoodTalks"
+}
+
 func opsPublishedText(name, at, action string, available bool, hours int) string {
+	if name == "" && action != "已自动发布" {
+		action = "已" + action
+	}
 	line := opsActionText(name, at, action)
 	if !available {
 		return line

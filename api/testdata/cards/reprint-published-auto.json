@@ -96,7 +96,7 @@
                 ],
                 "confirm": {
                   "text": {
-                    "content": "用公众号最新正文更新 FoodTalks 正式站 上的这篇文章，链接不变，不新建文章。",
+                    "content": "用公众号最新正文更新 FoodTalks 正式站上的这篇文章，链接不变，不新建文章。",
                     "tag": "plain_text"
                   },
                   "title": {
@@ -235,7 +235,7 @@
                     ],
                     "confirm": {
                       "text": {
-                        "content": "文章会从 FoodTalks 正式站 前台下线，在规则窗口内可重新发布。",
+                        "content": "文章会从 FoodTalks 正式站前台下线，在规则窗口内可重新发布。",
                         "tag": "plain_text"
                       },
                       "title": {

@@ -279,7 +279,10 @@ func reprintFailureText(j publishJob) string {
 		case strings.HasPrefix(j.Error, "FoodTalks 退回："):
 			message := "官网没收下：" + strings.TrimPrefix(j.Error, "FoodTalks 退回：")
 			if reprintCardRetryable(j) {
-				message = strings.TrimRight(message, "。") + "。改好后点下面重试。"
+				if !strings.HasSuffix(message, "。") {
+					message += "。"
+				}
+				message += "改好后点下面重试。"
 			}
 			return message
 		case strings.Contains(j.Error, "姓名") || strings.Contains(j.Error, "审核人") || strings.Contains(j.Error, "责任编辑"):
