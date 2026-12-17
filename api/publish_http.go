@@ -141,7 +141,7 @@ func (p *publishPipeline) publishIntakeHandler(intake publishIntake) http.Handle
 			r.Context(), req.URL, rulePackID, req.Classification, req.ClassifierVersion,
 			plaintext.FirstNonEmpty(req.ContentSourceURL, req.OriginalSourceURL), flow)
 		if errors.Is(err, errPublishFlowConflict) {
-			writeError(w, http.StatusConflict, err.Error())
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "flow_conflict"})
 			return
 		}
 		if err != nil {

@@ -90,7 +90,8 @@ X-Publish-Sync-Token: <本服务的 PUBLISH_SYNC_SERVICE_TOKEN>
 | `200` | **同一原文已存在任务**（`existing: true`） | 正常幂等命中，不是错误，不要重投 |
 | `400` | 传了被拒字段 / 缺 `url` / body 超 64KB / 规则包不存在 | 读响应里的中文说明，它会点名是哪几个字段 |
 | `401` | token 缺失或错误 | 检查是不是还在发 `X-Admin-Password` |
-| `409` | 同一原文已绑定别的规则包，或普通文章和自动转载跨流程重投 | 同流程换规则包须同时带 `rerender_latest=true`。跨流程冲突不换单，见 §11 |
+| `409` | 同一原文已绑定别的规则包，响应只带 `error` | 同流程换规则包须同时带 `rerender_latest=true` |
+| `409` | 普通文章和自动转载跨流程重投，响应带 `"code":"flow_conflict"` 和 `error` | 不再交这篇，见 §11 |
 | `422` | 类型证据不合格 | `content_kind`/`classification` 不对，或 `classifier_version` 不合格式 |
 | `503` | 部署候选实例写入暂停中（`DEPLOYMENT_WRITES_PAUSED=1`） | 稍后重试；这是部署事务的正常中间态 |
 
@@ -220,7 +221,7 @@ Content-Type: application/json
 | `job.flow` | `"auto_reprint"` |
 | `job.foodtalks_site` | 新转载明确写 `"production"`，历史测试单写 `"test"`。空值、缺字段和其他值都不代表正式站 |
 
-同站同一原文仍只受理一次。普通文章和自动转载跨流程重复提交返回 `409`，不返回另一条流程的 `job`，不改原任务或回调地址。同流程重复提交照常返回原任务。历史测试站任务不挡正式站建单。
+同站同一原文只受理一次。普通文章和自动转载跨流程重复提交返回 HTTP 409，响应为 `{"error":"这篇原文已由另一条流程受理，不能改走其他流程","code":"flow_conflict"}`。没有 `job`，不改原任务或回调地址。资讯订阅仅在 HTTP 409 且 `code` 为 `flow_conflict` 时将该原文记为不再交稿，不比对中文提示。规则包冲突的 409 不带 `code`。同流程同规则包重复提交照常返回原任务。历史测试站任务不挡正式站建单。
 
 2026-12-17 用户决定。以下三处用同一份任务摘要。转载必须同时有 `flow` 和 `foodtalks_site`，普通稿在 `site-sync` 和 `official-sync` 都省略这两项。
 

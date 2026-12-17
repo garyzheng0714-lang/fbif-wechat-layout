@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -105,18 +106,28 @@ func TestOpsSameSourceCannotSwitchFlow(t *testing.T) {
 			submit := func(extra string) *httptest.ResponseRecorder {
 				return doPublishServiceReq(mux, "POST", "/api/publish/site-sync", fmt.Sprintf(testReprintBody, testPublishSourceURL, extra))
 			}
-			if rec := submit(first); rec.Code != 201 {
+			originalURL := newStatusCallbackReceiver(t).url
+			if rec := submit(first + fmt.Sprintf(`,"status_callback_url":%q`, originalURL)); rec.Code != http.StatusCreated {
 				t.Fatal(rec.Code, rec.Body.String())
 			}
+			before := mustJob(t, env, 1)
 			second := ""
 			if first == "" {
 				second = `,"flow":"auto_reprint"`
 			}
-			if rec := submit(second + fmt.Sprintf(`,"status_callback_url":%q`, newStatusCallbackReceiver(t).url)); rec.Code != 409 || bytes.Contains(rec.Body.Bytes(), []byte(`"job"`)) {
-				t.Fatalf("不应返回另一条线的回执 %d %s", rec.Code, rec.Body.String())
+			rec := submit(second + fmt.Sprintf(`,"status_callback_url":%q`, newStatusCallbackReceiver(t).url))
+			var conflict map[string]string
+			if rec.Code != http.StatusConflict || json.Unmarshal(rec.Body.Bytes(), &conflict) != nil || len(conflict) != 2 ||
+				conflict["code"] != "flow_conflict" || conflict["error"] != errPublishFlowConflict.Error() {
+				t.Fatalf("跨流程冲突只应返回固定代号和原提示 %d %s", rec.Code, rec.Body.String())
+			}
+			rec = submit(first + `,"rule_pack_id":"ft-series"`)
+			var pack map[string]string
+			if rec.Code != http.StatusConflict || json.Unmarshal(rec.Body.Bytes(), &pack) != nil || len(pack) != 1 || !strings.Contains(pack["error"], "已绑定规则包") {
+				t.Fatalf("规则包冲突只应返回原提示 %d %s", rec.Code, rec.Body.String())
 			}
 			jobs, err := env.store.All()
-			if err != nil || len(jobs) != 1 || jobs[0].StatusCallback.URL != "" {
+			if err != nil || len(jobs) != 1 || jobs[0].StatusCallback.URL != originalURL || !reflect.DeepEqual(before, jobs[0]) {
 				t.Fatal("跨线重交后多建或改写了旧单", err)
 			}
 			if rec := submit(first); rec.Code != 200 {
