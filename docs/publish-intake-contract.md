@@ -237,13 +237,15 @@ Content-Type: application/json
    - 编辑真实姓名：人工审核取点通过的那个人在审核群里的名字，自动审核按第 12 节取本站署名，公开那一刻写进正文最后一段「责任编辑：X」（在文末提示之前）。人工审核读不到名字就不公开，任务停在失败、写明原因。系统署名没配就停在待审核。
 6. **状态推送**：带了 `status_callback_url` 的照 [任务状态推送约定](publish-status-callback.md) 推，`job` 里同样带 `flow`、`foodtalks_site`。
 
-### 11.3 测试站转载审核卡关闭（2026-12-17）
+### 11.3 测试站转载和快讯审核卡关闭（2026-12-17）
 
-只有 `foodtalks_site=test`、`flow=auto_reprint` 且仍在等审核的文章适用。首次进入审核满 30 小时，系统关闭原卡。按 `review_entered_at` 计时，仅缺值时用 `created_at`，无法解析或零值不自动关。重审、重启都不重新计时。正式站、快讯、投稿和普通稿不参与。
+**只有测试站自动转载会超时关闭。** `foodtalks_site=test`、`flow=auto_reprint` 的文章首次进入审核满 30 小时仍在等审核，系统关闭原卡。按 `review_entered_at` 计时，仅缺值时用 `created_at`，无法解析或零值不自动关。重审、重启都不重新计时。快讯没有超时关卡。
 
-超级管理员登录排版工具后，可向 `POST /api/publish/ops/close-stale-reviews` 提交文章任务号，提前关闭指定的卡。普通管理员和服务令牌都无权调用。只收测试站，必须明确写布尔值 `dry_run`。使用排版任务号，勿填 FoodTalks 资讯编号。
+**按任务号关闭**支持测试站自动转载和快讯，只处理仍在 `awaiting_review` 且没有审核决定的任务。旧快讯没存站点时按测试站处理。正式站、站点不明、投稿和普通文章都不关。仅登录的超级管理员可调用 `POST /api/publish/ops/close-stale-reviews` 和同路径 `GET`，普通管理员和服务令牌都无权调用。
 
-1. 先演练。提交 `{"site":"test","job_ids":[101,102,103],"dry_run":true}`，返回 200。以下示例中只有 101 会关。未登记回调、回调已返回 410 的任务也会关，另外列出便于核对。
+请求必须写 `"site":"test"` 和布尔值 `dry_run`。文章任务号放 `job_ids`，快讯任务号放 `flash_job_ids`，至少一组非空。使用排版工具的任务号，勿填 FoodTalks 资讯编号。两组独立编号，同号互不影响，组内重复只处理一次。只交 `job_ids` 时请求和返回格式不变。
+
+1. 先演练。提交 `{"site":"test","job_ids":[101,102],"flash_job_ids":[101,102],"dry_run":true}`，返回 200。示例里有两张 101 号卡可关。未登记回调的任务列在 `missing_callback`，回调已返回 410 的列在 `gone_callback`，两类都计入可关张数。提交了快讯任务号时，跳过项和失败项用 `line` 区分 `reprint` 和 `flash`。
 
 ```json
 {
@@ -252,23 +254,36 @@ Content-Type: application/json
     "missing_callback": {"count": 0, "ids": []},
     "gone_callback": {"count": 0, "ids": []}
   },
-  "skipped": [{"id": 102, "reason": "已不在待审核状态"}, {"id": 103, "reason": "未找到文章任务"}]
+  "flash": {
+    "count": 1, "ids": [101],
+    "missing_callback": {"count": 1, "ids": [101]},
+    "gone_callback": {"count": 0, "ids": []}
+  },
+  "skipped": [
+    {"line": "reprint", "id": 102, "reason": "已不在待审核状态"},
+    {"line": "flash", "id": 102, "reason": "不属于测试站"}
+  ]
 }
 ```
 
-2. 确认名单后，用相同的任务号提交 `{"site":"test","job_ids":[101,102,103],"dry_run":false,"expected":{"reprint":1}}`。预计条数取演练的 `reprint.count`。缺少条数或重新核对时条数变化，返回 409 和最新的 `actual`，整批未执行。已有一批在跑也返回 409。部署暂停写入时返回 503。重复编号只处理一次。
-3. 受理返回 202，`GET` 同一路径查看本次进度。`reprint.total` 包含跳过项，每个跳过项有原因，每个失败项有错误。写入前再次核对站点、流程、审核状态与版本。服务重启后进度回到 `idle`，重新演练只会选出剩下的待审任务。
+2. 确认名单后，用相同的任务号提交 `{"site":"test","job_ids":[101,102],"flash_job_ids":[101,102],"dry_run":false,"expected":{"reprint":1,"flash":1}}`。每组非空的任务号都要带对应的演练张数，即使可关张数为 0。只关快讯可提交 `{"site":"test","flash_job_ids":[101,102],"dry_run":false,"expected":{"flash":1}}`。缺少张数或张数与最新计划不符，返回 409 和最新的 `actual`，整批不执行。已有一批在跑也返回 409。部署暂停写入时返回 503。
+3. 受理返回 202 和 `state=running` 的进度。用同一路径 `GET` 查看下例中的完成结果。两组 `total` 均含跳过项。`closed_ids` 只列已关文章，`flash_closed_ids` 只列已关快讯，空列表省略。`skipped` 逐项给出 `reason`，`errors` 逐项给出 `error`。写入前再次核对站点、流程、审核状态与版本。服务重启后进度回到 `idle`，重新演练只会选出剩下的待审任务。
 
 ```json
 {
   "state": "done", "started_at": "2026-12-17T08:00:00Z", "finished_at": "2026-12-17T08:00:01Z",
-  "reprint": {"total": 3, "closed": 1, "skipped": 2, "failed": 0},
+  "reprint": {"total": 2, "closed": 1, "skipped": 1, "failed": 0},
   "closed_ids": [101],
-  "skipped": [{"id": 102, "reason": "已不在待审核状态"}, {"id": 103, "reason": "未找到文章任务"}]
+  "flash": {"total": 2, "closed": 1, "skipped": 1, "failed": 0},
+  "flash_closed_ids": [101],
+  "skipped": [
+    {"line": "reprint", "id": 102, "reason": "已不在待审核状态"},
+    {"line": "flash", "id": 102, "reason": "不属于测试站"}
+  ]
 }
 ```
 
-两种关闭都按决定落盘计数。原卡只更新、不补发，FoodTalks 草稿保持原样。资讯订阅收到的是[系统关卡回执](publish-status-callback.md#9-自动运营回执2026-12-13)，不计入编辑意见。
+关闭以审核决定落盘计数。原卡只更新、不补发，暂时失败会重试改卡，过期不再重试。FoodTalks 草稿保持原样。已登记且有效的回调会收到[系统关卡回执](publish-status-callback.md#9-自动运营回执2026-12-13)，处理人 `system:stale_cleanup`，不计入编辑意见。
 
 ## 12. 自动运营审核（2026-12-13）
 

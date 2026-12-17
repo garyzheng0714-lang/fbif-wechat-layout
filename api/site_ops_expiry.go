@@ -79,7 +79,7 @@ func (p *publishPipeline) expireReviews(ctx context.Context) (time.Time, error) 
 			case at.IsZero():
 				continue
 			case !at.After(now):
-				due = append(due, staleReviewTask{j.ID, publishReviewCardVersion(j)})
+				due = append(due, j.reviewCloseTask())
 			case next.IsZero() || at.Before(next):
 				next = at
 			}

@@ -665,11 +665,7 @@ func (p *flashPipeline) reject(id int64, version int, operator string, reasons .
 		return operator != publishStaleCleanupActor && j.Version == version &&
 			(j.Stage == flashStageAwaitingReview || j.Stage == flashStageChecking || j.Stage == flashStageFailed && !j.AutoPublished)
 	}, func(j *flashJob) {
-		j.Stage = flashStageRejected
-		j.opsRecord.reject(operator, now, optionalReason(reasons))
-		j.ReviewedBy = operator
-		j.ReviewedAt = now
-		j.RetryAt = ""
+		j.rejectReview(operator, now, optionalReason(reasons))
 	})
 	if err != nil {
 		return flashJob{}, err
@@ -678,6 +674,19 @@ func (p *flashPipeline) reject(id int64, version int, operator string, reasons .
 		return updated, errors.New("这条已经处理过了（" + flashStageLabel(updated.Stage) + "）")
 	}
 	return updated, nil
+}
+
+// 人工不发由按钮回调带回新卡，系统关卡要把原卡更新和审核决定一起记下。
+func (j *flashJob) rejectReview(by, at, reason string) {
+	j.Stage = flashStageRejected
+	j.opsRecord.reject(by, at, reason)
+	j.ReviewedBy, j.ReviewedAt, j.RetryAt = by, at, ""
+	if by == publishStaleCleanupActor {
+		j.RejectNote = ""
+		if j.CardMessageID != "" && j.CardUpdateState != publishNotificationStateExpired {
+			j.CardUpdateState = publishNotificationStatePending
+		}
+	}
 }
 
 // edit 人在卡上改好标题、正文点了改好并发布：版本加一、重新查，查完能发就直接发（stepCheck），不用再点一次。

@@ -167,6 +167,11 @@ func (d *Doc[D]) Read() (D, error) {
 func (d *Doc[D]) Snapshot() (D, error) {
 	d.Mu.Lock()
 	defer d.Mu.Unlock()
+	return d.SnapshotLocked()
+}
+
+// SnapshotLocked 调用方持锁，供需要同时核对两本任务库的演练使用。
+func (d *Doc[D]) SnapshotLocked() (D, error) {
 	view := Doc[D]{Path: d.Path, Spec: d.Spec, opened: true}
 	return view.ReadLocked()
 }

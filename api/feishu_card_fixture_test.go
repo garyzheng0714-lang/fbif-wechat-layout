@@ -7,10 +7,11 @@ import (
 )
 
 type fakeReviewCards struct {
-	mu      sync.Mutex
-	chat    string // 空就是 oc_flash_test
-	sent    []map[string]any
-	updated []map[string]any
+	mu         sync.Mutex
+	chat       string // 空就是 oc_flash_test
+	sent       []map[string]any
+	updated    []map[string]any
+	updatedIDs []string
 }
 
 func (c *fakeReviewCards) ChatID() string {
@@ -32,9 +33,10 @@ func (c *fakeReviewCards) sentCount() int {
 	defer c.mu.Unlock()
 	return len(c.sent)
 }
-func (c *fakeReviewCards) Update(_ context.Context, _ string, card map[string]any) error {
+func (c *fakeReviewCards) Update(_ context.Context, id string, card map[string]any) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.updated = append(c.updated, card)
+	c.updatedIDs = append(c.updatedIDs, id)
 	return nil
 }

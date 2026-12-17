@@ -25,6 +25,7 @@ const (
 	staleOld  = "2026-11-29T02:00:00Z"
 	staleDry  = `{"site":"test","job_ids":[1,2],"dry_run":true}`
 	staleRun  = `{"site":"test","job_ids":[1,2],"dry_run":false,"expected":{"reprint":1}}`
+	flashRun  = `{"site":"test","flash_job_ids":[1],"dry_run":false,"expected":{"flash":1}}`
 )
 
 var staleNow = time.Date(2026, 12, 17, 8, 0, 0, 0, time.UTC)
@@ -131,6 +132,7 @@ func TestStaleReviewScopeAndGuards(t *testing.T) {
 	p.store.Written = func() { t.Error("被拒的请求不该写任务库") }
 	for _, body := range []string{
 		strings.Replace(staleDry, "test", "production", 1), strings.Replace(staleRun, "test", "production", 1),
+		strings.Replace(flashRun, "test", "production", 1), `{"site":"test","job_ids":[],"flash_job_ids":[],"dry_run":true}`,
 		`{"site":"test","dry_run":true}`, `{"site":"test","job_ids":[],"dry_run":false}`,
 		`{"site":"test","job_ids":[1]}`, `{"site":"test","job_ids":[1],"before":"2026-12-13T10:04:00Z","dry_run":true}`,
 		strings.Replace(staleDry, "true", "null", 1), staleDry + staleRun,
@@ -140,6 +142,7 @@ func TestStaleReviewScopeAndGuards(t *testing.T) {
 	t.Setenv(deploymentWritesPausedEnv, "1")
 	e.request(t, "POST", e.super, staleDry, 503, nil)
 	e.request(t, "POST", e.super, staleRun, 503, nil)
+	e.request(t, "POST", e.super, flashRun, 503, nil)
 	p.startReviewExpiry()
 	if p.staleReviews.expiry.stop != nil {
 		t.Fatal("部署暂停时不应启动关卡")
@@ -200,6 +203,153 @@ func TestStaleReviewDryRunDoesNotWrite(t *testing.T) {
 	}
 }
 
+func TestStaleReviewFlashPlanOnlyIncludesUndecidedTestJobs(t *testing.T) {
+	var jobs []flashJob
+	for id := int64(1); id <= 8; id++ {
+		jobs = append(jobs, oldFlash(id))
+	}
+	jobs[0].ReviewEnteredAt = staleNow.Format(time.RFC3339) // 按号关不用等 30 小时
+	jobs[1].FoodTalksSite = ""                              // 旧单固定属于测试站
+	jobs[1].StatusCallback = statuscallback.Record{URL: "https://example.com/flash", State: statuscallback.Gone}
+	jobs[2].FoodTalksSite = "production"
+	jobs[3].FoodTalksSite = "unknown"
+	jobs[4].Stage = flashStageRejected
+	jobs[5].Stage = flashStageChecking
+	jobs[6].ReviewedBy = "ou_reviewer"
+	jobs[7].ReviewedAt = staleOld
+	e := newStaleReviewTest(t, jobs, nil)
+	p := e.env.pipeline
+	p.store = nil
+	p.flash.store.Written = func() { t.Error("演练不该写快讯库") }
+	p.flash.store.Spec.Migrate = func(*flashJobDocument) bool { t.Fatal("演练不该触发迁移"); return true }
+	var plan staleReviewPlan
+	e.request(t, "POST", e.super, `{"site":"test","flash_job_ids":[1,2,3,4,5,6,7,8,99,2,0],"dry_run":true}`, 200, &plan)
+	want := []staleReviewSkip{
+		{3, "不属于测试站", opsFlash}, {4, "不属于测试站", opsFlash},
+		{5, "已不在待审核状态", opsFlash}, {6, "已不在待审核状态", opsFlash},
+		{7, "已有审核决定", opsFlash}, {8, "已有审核决定", opsFlash},
+		{99, "未找到快讯任务", opsFlash}, {2, "任务号重复", opsFlash}, {0, "任务号必须是正整数", opsFlash},
+	}
+	f := plan.Flash
+	if f.Count != 2 || !slices.Equal(f.IDs, []int64{1, 2}) || f.MissingCallback.Count != 1 || !slices.Equal(f.MissingCallback.IDs, []int64{1}) ||
+		f.GoneCallback.Count != 1 || !slices.Equal(f.GoneCallback.IDs, []int64{2}) || !slices.Equal(plan.Skipped, want) || plan.Reprint.Count != 0 {
+		t.Fatalf("快讯演练范围或回执不对：%+v", plan)
+	}
+	if p.staleReviews.snapshot().State != "idle" || p.flash.store.Callbacks.Queued() != 0 || len(e.flash.cards.updated) != 0 || e.flash.cards.sentCount() != 0 {
+		t.Fatal("快讯演练产生了副作用")
+	}
+}
+
+func TestStaleReviewFlashExpectedGuardsWholeBatch(t *testing.T) {
+	e := newStaleReviewTest(t, []flashJob{oldFlash(1)}, []publishJob{oldReprint(1)})
+	p := e.env.pipeline
+	noWrite := func() { t.Error("核对失败不应写任何任务库") }
+	p.store.Written, p.flash.store.Written = noWrite, noWrite
+	for _, expected := range []string{`{"reprint":1}`, `{"reprint":1,"flash":0}`, `{"flash":1}`, `{"reprint":2,"flash":1}`} {
+		body := `{"site":"test","job_ids":[1],"flash_job_ids":[1],"dry_run":false,"expected":` + expected + `}`
+		var result struct{ Actual staleReviewPlan }
+		e.request(t, "POST", e.super, body, 409, &result)
+		if !slices.Equal(result.Actual.Flash.IDs, []int64{1}) || !slices.Equal(result.Actual.Reprint.IDs, []int64{1}) {
+			t.Fatalf("没有返回两条线的最新计划：%+v", result)
+		}
+	}
+	e.request(t, "POST", e.super, `{"site":"test","flash_job_ids":[99],"dry_run":false}`, 409, nil)
+	if p.staleReviews.snapshot().State != "idle" {
+		t.Fatal("没有通过核对却启动了关卡")
+	}
+	p.flash = nil
+	e.request(t, "POST", e.super, flashRun, 503, nil)
+}
+
+func TestStaleReviewMixedIDsAreIndependent(t *testing.T) {
+	production := oldFlash(2)
+	production.FoodTalksSite = "production"
+	e := newStaleReviewTest(t, []flashJob{oldFlash(1), production}, []publishJob{oldReprint(1)})
+	body := `{"site":"test","job_ids":[1,2],"flash_job_ids":[1,2],"dry_run":false,"expected":{"reprint":1,"flash":1}}`
+	var start staleReviewProgress
+	e.request(t, "POST", e.super, body, 202, &start)
+	want := staleReviewCounts{Total: 2, Skipped: 1}
+	skips := []staleReviewSkip{{2, "未找到文章任务", opsReprint}, {2, "不属于测试站", opsFlash}}
+	if start.State != "running" || start.Flash != want || start.Reprint != want || !slices.Equal(start.Skipped, skips) {
+		t.Fatalf("受理时混淆了同号任务：%+v", start)
+	}
+	done := e.wait(t)
+	want.Closed = 1
+	if done.Flash != want || done.Reprint != want || !slices.Equal(done.Skipped, skips) ||
+		!slices.Equal(done.ClosedIDs, []int64{1}) || !slices.Equal(done.FlashClosedIDs, []int64{1}) || len(done.Errors) != 0 {
+		t.Fatalf("两条线的进度不对：%+v", done)
+	}
+	if mustJob(t, e.env, 1).Stage != publishStageRejected || waitFlashStage(t, e.flash.p, 1, flashStageRejected).ReviewedBy != publishStaleCleanupActor {
+		t.Fatal("同号的两张卡都要关")
+	}
+	if f, err := e.flash.p.store.ByID(2); err != nil || f.Stage != flashStageAwaitingReview || len(f.History) != 0 {
+		t.Fatal("不能动正式站快讯")
+	}
+}
+
+func TestStaleReviewReprintOnlyKeepsResponse(t *testing.T) {
+	e := newStaleReviewTest(t, nil, []publishJob{oldReprint(1)})
+	e.env.pipeline.flash = nil
+	var plan, progress map[string]json.RawMessage
+	e.request(t, "POST", e.super, staleDry, 200, &plan)
+	e.request(t, "POST", e.super, staleRun, 202, nil)
+	e.wait(t)
+	e.request(t, "GET", e.super, "", 200, &progress)
+	for _, data := range []map[string]json.RawMessage{plan, progress} {
+		var skipped []map[string]any
+		if err := json.Unmarshal(data["skipped"], &skipped); err != nil || len(skipped) != 1 || len(skipped[0]) != 2 ||
+			skipped[0]["id"] != float64(2) || skipped[0]["reason"] != "未找到文章任务" ||
+			data["flash"] != nil || data["flash_closed_ids"] != nil || data["reprint"] == nil {
+			t.Fatal("只传 job_ids 的回包字段变了")
+		}
+	}
+	if string(progress["closed_ids"]) != "[1]" {
+		t.Fatalf("转载已关任务号不对：%s", progress["closed_ids"])
+	}
+}
+
+func TestStaleReviewFlashCloseAndReceipt(t *testing.T) {
+	receiver := newStatusCallbackReceiver(t)
+	f := oldFlash(1)
+	f.StatusCallback.URL = receiver.server.URL + "/api/internal/flash-status"
+	f.History = []opsAction{{Action: "之前的操作"}}
+	e := newStaleReviewTest(t, []flashJob{f}, []publishJob{oldReprint(1)})
+	p := e.env.pipeline
+	p.store.Written = func() { t.Error("快讯任务号不能关同号转载") }
+	p.flash.now = func() time.Time { return staleNow }
+	cards := e.flash.cards
+	e.request(t, "POST", e.super, flashRun, 202, nil)
+	e.wait(t)
+	j := waitFlashStage(t, p.flash, 1, flashStageRejected)
+	want := opsAction{"reject", "system:stale_cleanup", staleNow.Format(time.RFC3339), "编辑部统一清理，系统已关闭"}
+	if j.ReviewedBy != want.By || j.ReviewedAt != want.At || j.RejectReason != "" || j.RejectNote != "" ||
+		!slices.Equal(j.History, []opsAction{f.History[0], want}) {
+		t.Fatalf("系统清理的审核记录不对：%+v", j.opsRecord)
+	}
+	if cards.sentCount() != 0 || !slices.Equal(cards.updatedIDs, []string{f.CardMessageID}) || j.CardUpdateState != "" ||
+		j.CardUpdateAttempts != 1 || j.CardHash == "" || !strings.Contains(fmt.Sprint(cards.updated), "不发 · 系统清理") {
+		t.Fatal("快讯应只改一次原卡，写明系统清理")
+	}
+	p.flash.store.Callbacks.Drain(t.Context())
+	hits := receiver.received()
+	if len(hits) != 1 || !validTestWebhook([]byte(testPublishSyncServiceToken), hits[0].header, hits[0].body) {
+		t.Fatalf("应只收到一份签名正确的快讯回执，实际 %d 份", len(hits))
+	}
+	var push statusCallbackPush
+	if err := json.Unmarshal(hits[0].body, &push); err != nil || push.Type != "publish.flash.status" || push.Data.JobID != f.ID || push.Data.Seq != 1 {
+		t.Fatalf("回执事件不对：%s", hits[0].body)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(push.Data.Job, &fields); err != nil || fields["reviewed_by"] != want.By || fields["reviewed_at"] != want.At ||
+		fields["stage"] != "rejected" || fields["foodtalks_site"] != "test" || fields["reject_reason"] != nil || fields["reject_note"] != nil {
+		t.Fatalf("快讯回执不能算作编辑退回：%s", push.Data.Job)
+	}
+	e.request(t, "POST", e.super, flashRun, 409, nil)
+	if _, err := p.flash.approve(1, f.Version, "ou_reviewer"); err == nil {
+		t.Fatal("已经关掉的快讯不能再从旧卡发布")
+	}
+}
+
 func TestStaleReviewJobIDsSkipWithReasons(t *testing.T) {
 	var jobs []publishJob
 	for id := int64(1); id <= 8; id++ {
@@ -217,8 +367,8 @@ func TestStaleReviewJobIDsSkipWithReasons(t *testing.T) {
 	body := strings.Replace(staleDry, "[1,2]", "[1,2,3,4,5,6,7,99,1,-1]", 1)
 	var plan staleReviewPlan
 	e.request(t, "POST", e.super, body, 200, &plan)
-	want := []staleReviewSkip{{2, "不属于测试站"}, {3, "不是自动转载"}, {4, "已不在待审核状态"},
-		{5, "不属于测试站"}, {6, "排版修复尚未完成"}, {7, "已有审核决定"}, {99, "未找到文章任务"}, {1, "任务号重复"}, {-1, "任务号必须是正整数"}}
+	want := []staleReviewSkip{{2, "不属于测试站", ""}, {3, "不是自动转载", ""}, {4, "已不在待审核状态", ""},
+		{5, "不属于测试站", ""}, {6, "排版修复尚未完成", ""}, {7, "已有审核决定", ""}, {99, "未找到文章任务", ""}, {1, "任务号重复", ""}, {-1, "任务号必须是正整数", ""}}
 	if !slices.Equal(plan.Reprint.IDs, []int64{1}) || !slices.Equal(plan.Skipped, want) {
 		t.Fatalf("演练名单或跳过原因不对：%+v", plan)
 	}
@@ -320,7 +470,7 @@ func TestStaleReviewSkipsFlashAndContribEvenWithSameID(t *testing.T) {
 	cc.Written = func() { t.Error("不可改投稿") }
 	var plan staleReviewPlan
 	e.request(t, "POST", e.super, staleDry, 200, &plan)
-	if !slices.Equal(plan.Reprint.IDs, []int64{1}) || !slices.Equal(plan.Skipped, []staleReviewSkip{{2, "未找到文章任务"}}) {
+	if !slices.Equal(plan.Reprint.IDs, []int64{1}) || !slices.Equal(plan.Skipped, []staleReviewSkip{{2, "未找到文章任务", ""}}) {
 		t.Fatal(plan)
 	}
 	if _, err := p.expireReviews(t.Context()); err != nil {
@@ -416,7 +566,7 @@ func assertStaleButtonsBlocked(t *testing.T, e *staleReviewTest, j publishJob) {
 func TestStaleReviewChecksAgainAtWrite(t *testing.T) {
 	e := newStaleReviewTest(t, nil, []publishJob{oldReprint(1)})
 	p := e.env.pipeline
-	plan, err := p.staleReviewPlan([]int64{1})
+	plan, err := p.staleReviewPlan([]int64{1}, nil)
 	if err != nil || len(plan.tasks) != 1 {
 		t.Fatalf("清理前读任务：%v", err)
 	}
@@ -459,6 +609,68 @@ func TestStaleReviewChecksAgainAtWrite(t *testing.T) {
 	}
 }
 
+func TestStaleReviewFlashChecksAgainAtWrite(t *testing.T) {
+	e := newStaleReviewTest(t, []flashJob{oldFlash(1)}, nil)
+	p := e.env.pipeline
+	plan, err := p.staleReviewPlan(nil, []int64{1})
+	if err != nil || len(plan.tasks) != 1 {
+		t.Fatalf("没有取到待审快讯：%v", err)
+	}
+	task := plan.tasks[0]
+	if why, err := p.closeStaleReview(task, true); why == "" || err != nil {
+		t.Fatal("快讯不能按时间自动关闭")
+	}
+	for field, change := range map[string]func(*flashJob){
+		"正式站":  func(j *flashJob) { j.FoodTalksSite = "production" },
+		"改稿":   func(j *flashJob) { j.Version++ },
+		"通过":   func(j *flashJob) { j.Stage = flashStagePublishing },
+		"已决定":  func(j *flashJob) { j.ReviewedBy = "ou_reviewer" },
+		"部署暂停": func(*flashJob) { t.Setenv(deploymentWritesPausedEnv, "1") },
+	} {
+		f := oldFlash(1)
+		change(&f)
+		if _, err := p.flash.store.Update(1, func(cur *flashJob) { *cur = f }); err != nil {
+			t.Fatal(err)
+		}
+		if why, err := p.closeStaleReview(task, false); why == "" || err != nil {
+			t.Fatalf("%s 后应跳过，实际 %q %v", field, why, err)
+		}
+		t.Setenv(deploymentWritesPausedEnv, "")
+	}
+	if _, err := p.flash.store.Update(1, func(cur *flashJob) { *cur = oldFlash(1) }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.flash.reject(1, 1, publishStaleCleanupActor); err == nil {
+		t.Fatal("点不发不能冒用清理处理人")
+	}
+	if _, err := p.flash.reject(1, 1, "ou_reviewer", "duplicate"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.closeStaleReviews(t.Context(), plan.tasks, false); err != nil {
+		t.Fatal(err)
+	}
+	got := p.staleReviews.snapshot()
+	j := waitFlashStage(t, p.flash, 1, flashStageRejected)
+	if got.Flash.Skipped != 1 || !slices.Equal(got.Skipped, []staleReviewSkip{{1, "已不在待审核状态", opsFlash}}) ||
+		j.ReviewedBy != "ou_reviewer" || j.RejectReason != "duplicate" || len(j.History) != 1 || len(e.flash.cards.updated) != 0 {
+		t.Fatal("排队期间不能覆盖编辑的不发决定或改卡")
+	}
+}
+
+func TestStaleReviewFlashFailureNamesTheLine(t *testing.T) {
+	e := newStaleReviewTest(t, []flashJob{oldFlash(1)}, nil)
+	p := e.env.pipeline
+	p.flash.store.Path = t.TempDir()
+	e.request(t, "POST", e.super, flashRun, 500, nil)
+	if err := p.closeStaleReviews(t.Context(), []staleReviewTask{oldFlash(1).reviewCloseTask()}, false); err == nil {
+		t.Fatal("没有报告快讯写入失败")
+	}
+	got := p.staleReviews.snapshot()
+	if got.Flash.Failed != 1 || got.Reprint.Failed != 0 || len(got.Errors) != 1 || got.Errors[0].Line != opsFlash || got.Errors[0].ID != 1 {
+		t.Fatalf("快讯失败记错了任务：%+v", got)
+	}
+}
+
 func TestStaleReviewRateLimitAndSingleBatch(t *testing.T) {
 	e := newStaleReviewTest(t, nil, []publishJob{oldReprint(1), oldReprint(2)})
 	body := strings.Replace(staleRun, `"reprint":1`, `"reprint":2`, 1)
@@ -477,7 +689,7 @@ func TestStaleReviewRateLimitAndSingleBatch(t *testing.T) {
 func TestStaleReviewFailureContinuesAndCanResume(t *testing.T) {
 	e := newStaleReviewTest(t, nil, []publishJob{oldReprint(1), oldReprint(2)})
 	p := e.env.pipeline
-	plan, err := p.staleReviewPlan([]int64{1, 2})
+	plan, err := p.staleReviewPlan([]int64{1, 2}, nil)
 	if err != nil || len(plan.tasks) != 2 {
 		t.Fatal(err)
 	}
@@ -529,7 +741,7 @@ func TestStaleReviewRestartDoesNotRepeatDecisionOrReceipt(t *testing.T) {
 }
 
 func TestStaleReviewRestartAndExpiredCards(t *testing.T) {
-	// 历史快讯清理决定已落盘的，仍须能补送原卡，但不再允许新关快讯。
+	// 系统关卡决定已落盘，重启后补改原卡。
 	f, j := oldFlash(1), oldReprint(1)
 	f.Stage, f.ReviewedBy, f.CardUpdateState = flashStageRejected, publishStaleCleanupActor, publishNotificationStatePending
 	j.rejectReview(publishStaleCleanupActor, staleNow.Format(time.RFC3339), "系统已关闭", "")
@@ -578,6 +790,65 @@ func TestStaleReviewCardFailureRetriesOnlyTheCard(t *testing.T) {
 	j = mustJob(t, e.env, 1)
 	if j.NotificationState != "" || j.NotificationAttempts != 2 || j.NotificationSentAt == "" || len(j.History) != 1 {
 		t.Fatal("重试改卡不应重新做决定")
+	}
+}
+
+func TestStaleReviewFlashRetriesOnlyTheCard(t *testing.T) {
+	e := newStaleReviewTest(t, []flashJob{oldFlash(1)}, nil)
+	p := e.flash.p
+	p.cards = &failingCleanupCards{e.flash.cards, errors.New("暂时没连上")}
+	e.request(t, "POST", e.super, flashRun, 202, nil)
+	e.wait(t)
+	j := waitFlashStage(t, p, 1, flashStageRejected)
+	if !j.pendingCleanupCard() || !p.Scheduled(1) || j.CardUpdateAttempts != 1 {
+		t.Fatal("飞书未收到应安排重试改原卡")
+	}
+	p.cards = e.flash.cards
+	p.Advance(1)
+	j = waitFlashStage(t, p, 1, flashStageRejected)
+	if j.CardUpdateState != "" || j.CardUpdateAttempts != 2 || j.CardHash == "" || len(j.History) != 1 || e.flash.cards.sentCount() != 0 {
+		t.Fatal("重试改卡不能补发或重新做决定")
+	}
+}
+
+type delayedFlashCard struct {
+	*fakeReviewCards
+	started chan struct{}
+	release chan struct{}
+}
+
+func (c *delayedFlashCard) Send(ctx context.Context, card map[string]any) (string, error) {
+	close(c.started)
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-c.release:
+		return c.fakeReviewCards.Send(ctx, card)
+	}
+}
+
+func TestStaleReviewFlashWhileOriginalCardIsOnTheWay(t *testing.T) {
+	f := oldFlash(1)
+	f.CardMessageID = ""
+	e := newStaleReviewTest(t, []flashJob{f}, nil)
+	p := e.flash.p
+	cards := &delayedFlashCard{e.flash.cards, make(chan struct{}), make(chan struct{})}
+	p.cards = cards
+	p.Kick(f.ID)
+	release := sync.OnceFunc(func() { close(cards.release) })
+	defer release()
+	select {
+	case <-cards.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("没有开始送原卡")
+	}
+	e.request(t, "POST", e.super, flashRun, 202, nil)
+	e.wait(t)
+	release()
+	j := waitFlashStage(t, p, 1, flashStageRejected)
+	if cards.sentCount() != 1 || len(cards.updated) != 1 || !strings.Contains(fmt.Sprint(cards.updated), "系统清理") ||
+		j.CardHash == "" || j.pendingCleanupCard() {
+		t.Fatal("晚到的原卡盖掉了系统清理结果")
 	}
 }
 
