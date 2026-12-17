@@ -1143,16 +1143,7 @@ func (p *publishPipeline) stagePublicize(ctx context.Context, job publishJob) er
 			return p.holdDuplicate(job, match)
 		}
 	}
-	if job.editableTestReprint() {
-		live, changed, readErr := p.syncReprintDraft(ctx, ft, job)
-		if readErr != nil || changed {
-			return readErr
-		}
-		preserveFoodTalksLiveMetadata(&news, live)
-		news.Content = withReprintEditorLine(live.Content, job.reprintEditor())
-		news.TOC = live.TOC
-		news.PublishStatus = foodtalks.PublishStatusPublished
-	} else if job.StageRetries > 0 {
+	if job.StageRetries > 0 {
 		if err := p.verifyRecoveryDraft(ctx, ft, job); err != nil {
 			return err
 		}
@@ -1220,7 +1211,7 @@ func (p *publishPipeline) stagePublicize(ctx context.Context, job publishJob) er
 		},
 		settle: func(j *publishJob) {
 			j.ArticleURL = articleURL
-			if job.editableTestReprint() {
+			if reprintOpsLine.owns(job) {
 				j.SiteContentHash = publishRenderOutputHash(news.Content)
 			}
 			j.Stage = publishStagePublished

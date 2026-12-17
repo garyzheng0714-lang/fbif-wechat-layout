@@ -67,7 +67,6 @@
       "stage_retries": 13,
       "check_retry_at": "check_retry_at",
       "draft_content_hash": "draft_content_hash",
-      "reprint_cms_edited": true,
       "waiting_foodtalks_credential": true,
       "content_source": "content_source",
       "content_hash": "content_hash",

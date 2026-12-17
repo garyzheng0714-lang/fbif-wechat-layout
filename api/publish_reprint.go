@@ -179,11 +179,6 @@ func (*reprintOps) awaitingButtonRow(job publishJob) map[string]any {
 	if publish, _ := reviewBatchAwaitingActionButton(job); publish != nil {
 		buttons = append(buttons, publish)
 	}
-	if job.editableTestReprint() {
-		b := reviewBatchButton("改好重审", "default", "")
-		b["behaviors"] = []any{map[string]any{"type": "callback", "value": map[string]any{"action": recheckReprint, "job_id": job.ID, "review_version": publishReviewCardVersion(job)}}}
-		buttons = append(buttons, b)
-	}
 	if source := reviewBatchSourceButton(job); source != nil {
 		source["type"] = "text"
 		buttons = append(buttons, source)

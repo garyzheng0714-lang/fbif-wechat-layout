@@ -138,33 +138,6 @@
                           {
                             "behaviors": [
                               {
-                                "type": "callback",
-                                "value": {
-                                  "action": "recheck_reprint",
-                                  "job_id": 103,
-                                  "review_version": "review-v3:103:2dbf6f38ebeae57c"
-                                }
-                              }
-                            ],
-                            "size": "tiny",
-                            "tag": "button",
-                            "text": {
-                              "content": "改好重审",
-                              "tag": "plain_text"
-                            },
-                            "type": "default",
-                            "width": "default"
-                          }
-                        ],
-                        "tag": "column",
-                        "vertical_align": "center",
-                        "width": "auto"
-                      },
-                      {
-                        "elements": [
-                          {
-                            "behaviors": [
-                              {
                                 "android_url": "",
                                 "default_url": "https://mp.weixin.qq.com/s?__biz=MzA5\u0026mid=1\u0026idx=1\u0026sn=abc",
                                 "ios_url": "",
@@ -211,7 +184,7 @@
         "width": "fill"
       },
       {
-        "content": "点标题预览。要改稿，请到测试站后台保存草稿，回这里点改好重审。[FoodTalks 测试站后台](https://admin-we-test.foodtalks.cn/)  资讯编号 88",
+        "content": "点标题预览，确认后再发布。[FoodTalks 测试站后台](https://admin-we-test.foodtalks.cn/)  资讯编号 88",
         "tag": "markdown",
         "text_size": "notation"
       },

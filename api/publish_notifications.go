@@ -639,9 +639,6 @@ func (p *publishPipeline) uploadReviewThumbForJob(ctx context.Context, job publi
 // 对了」）；原文页取不到时退回横版封面（随后居中裁成方图）。公众号旧链接存的是 http，
 // 而 http 只回「未知错误」页（2026-10-10 实测），统一按 https 取。
 func reviewSquareCoverURL(ctx context.Context, job publishJob, fetchPage func(context.Context, string, articlePageOptions) ([]byte, string, error)) string {
-	if job.ReprintCMSEdited {
-		return strings.TrimSpace(job.CoverURL)
-	}
 	if sourceURL := strings.TrimSpace(job.SourceURL); isSafeWeChatArticleURL(sourceURL) {
 		if strings.HasPrefix(sourceURL, "http://") {
 			sourceURL = "https://" + strings.TrimPrefix(sourceURL, "http://")

@@ -235,7 +235,7 @@ func reviewBatchArticleBlock(job publishJob) map[string]any {
 	metaRow := map[string]any{"tag": "markdown", "margin": reviewBatchMetaMargin, "text_size": "notation",
 		"content": reviewBatchMeta(job)}
 	text := []any{titleRow, summaryRow, metaRow}
-	if (job.AutoIntake || job.ReprintCMSEdited) && job.Stage == publishStageAwaitingReview && job.MachineReview == reviewHold {
+	if job.AutoIntake && job.Stage == publishStageAwaitingReview && job.MachineReview == reviewHold {
 		text = append(text, map[string]any{"tag": "markdown", "content": "等人看：" + feishucard.SafeText(job.MachineReviewReason, 160)})
 	}
 	if job.CrossDuplicate != nil && job.Stage == publishStageAwaitingReview {
@@ -344,9 +344,6 @@ func reprintCardLocation(job publishJob) string {
 	switch job.Stage {
 	case publishStageAwaitingReview:
 		prefix = "点标题预览，确认后再发布。"
-		if job.editableTestReprint() {
-			prefix = "点标题预览。要改稿，请到测试站后台保存草稿，回这里点改好重审。"
-		}
 	case publishStagePublished:
 		prefix = "点标题查看已发布文章。"
 	}
