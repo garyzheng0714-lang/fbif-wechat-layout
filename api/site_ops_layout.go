@@ -21,10 +21,16 @@ func opsCard(line, title string, state opsCardState, elements []any) map[string]
 		caption, color, icon = line+"已不发", "grey", "close_outlined"
 	case opsClosed:
 		caption, color, icon = line+"已关闭", "grey", "time_outlined"
-	case opsFailed:
-		caption, color, icon = line+"没发成", "red", "warning_outlined"
+	case opsFailed, opsUnpublishFailed, opsRepublishFailed, opsPrepareFailed, opsReadFailed, opsWriteFailed, opsCheckFailed:
+		caption, color, icon = line+string(state), "red", "warning_outlined"
 	case opsUncertain:
 		caption, color, icon = line+"待核对", "orange", "warning_outlined"
+	case opsPreparing:
+		caption, color, icon = line+"准备中", "blue", "time_outlined"
+	case opsWriting:
+		caption, color, icon = line+"写稿中", "blue", "time_outlined"
+	case opsChecking:
+		caption, color, icon = line+"检查中", "blue", "time_outlined"
 	case opsProgress:
 		caption, color, icon = line+"发布中", "blue", "time_outlined"
 	case opsUnpublishing:
@@ -49,7 +55,10 @@ func opsCard(line, title string, state opsCardState, elements []any) map[string]
 	})
 	config := card["config"].(map[string]any)
 	config["width_mode"] = "default"
-	config["summary"] = map[string]any{"content": summary + "：" + title}
+	if strings.TrimSpace(title) != "" {
+		summary += "：" + title
+	}
+	config["summary"] = map[string]any{"content": summary}
 	return card
 }
 
@@ -122,24 +131,30 @@ func opsPair(first, second map[string]any) map[string]any {
 	return opsColumns("8px", opsColumn("center", true, opsWide(first)), opsColumn("center", true, opsWide(second)))
 }
 
-func opsHero(title, publishedURL, meta, cover, spacing string, text []any) map[string]any {
-	label := opsText(title)
-	if link := feishucard.SafeURL(publishedURL); link != "" {
-		label = "[" + label + "](" + link + ")"
+func opsHero(title, publishedURL, meta, cover, spacing string, text []any) []any {
+	body := text
+	if strings.TrimSpace(title) != "" {
+		label := opsText(title)
+		if link := feishucard.SafeURL(publishedURL); link != "" {
+			label = "[" + label + "](" + link + ")"
+		}
+		heading := map[string]any{"tag": "div", "text": map[string]any{"tag": "lark_md", "content": "**" + label + "**", "text_size": "heading-3"}}
+		body = append([]any{heading}, text...)
 	}
-	heading := map[string]any{"tag": "div", "text": map[string]any{"tag": "lark_md", "content": "**" + label + "**", "text_size": "heading-3"}}
-	body := append([]any{heading}, text...)
 	if meta != "" {
 		body = append(body, opsPlain(meta, "notation", true, 1))
+	}
+	if len(body) == 0 {
+		return nil
 	}
 	column := opsColumn("top", true, body...)
 	column["direction"], column["vertical_spacing"] = "vertical", spacing
 	if cover == "" {
-		return opsColumns("", column)
+		return []any{opsColumns("", column)}
 	}
 	image := map[string]any{"tag": "img", "img_key": cover, "alt": feishucard.PlainText("文章封面"), "preview": true,
 		"scale_type": "crop_center", "size": "80px 80px", "corner_radius": "8px"}
-	return opsColumns("12px", column, opsColumn("top", false, image))
+	return []any{opsColumns("12px", column, opsColumn("top", false, image))}
 }
 
 // 依据和修改在表单外，避免点击时被必填校验拦下。
@@ -177,30 +192,6 @@ func opsPanel(title string, expanded bool, elements []any) map[string]any {
 		},
 		"padding": "8px 0px 0px 0px", "vertical_spacing": "8px", "elements": elements,
 	}
-}
-
-func opsProofread(elements []any, notes []string, expanded, compact bool) []any {
-	if len(notes) == 0 {
-		return elements
-	}
-	title := fmt.Sprintf("**<font color='orange'>校对提示</font>**　<font color='grey'>共 %d 处</font>", len(notes))
-	var rows []any
-	for i, note := range notes {
-		line := fmt.Sprintf("%d. %s", i+1, note)
-		if compact {
-			notes[i] = line
-		} else {
-			rows = append(rows, opsMarkdown(line))
-		}
-	}
-	if compact {
-		rows = []any{opsMarkdown(strings.Join(notes, "\n"))}
-	}
-	panel := opsPanel(title, expanded, rows)
-	panel["header"].(map[string]any)["padding"] = "8px 12px 8px 12px"
-	panel["padding"] = "0px 12px 12px 12px"
-	panel["border"] = map[string]any{"color": "grey-200", "corner_radius": "8px"}
-	return append(elements, panel)
 }
 
 func opsActionText(name, at, action string) string {

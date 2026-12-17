@@ -215,11 +215,17 @@ func opsExamplesWithNames(t *testing.T, names bool) []opsExample {
 		"重新发布中": publishStageRepublishing, "重新发布写入中": publishStageRepublishingUpdating,
 	} {
 		j := opsExampleReprint(stage)
+		title := "转载发布中"
 		if stage != publishStageStagingCreating && stage != publishStagePublicizingUpdating && j.PublicationAction == "" {
 			j.ReviewedBy, j.ReviewedAt, j.ReviewedByName = "", "", ""
+			title = "转载准备中"
 		}
-		reprint("补-"+label, "转载发布中", "blue", j)
+		reprint("补-"+label, title, "blue", j)
 	}
+	preparing := opsExampleReprint(publishStageFailed)
+	preparing.FailedStage, preparing.ReviewedBy, preparing.ReviewedAt, preparing.ReviewAction = publishStageFetching, "", "", ""
+	preparing.Error, preparing.ApprovedRiskVersion = "取原文失败", ""
+	reprint("补-准备失败", "转载准备没成功", "red", preparing)
 	reprint("补-下线中", "转载下线中", "blue", opsExampleReprint(publishStageUnpublishing))
 	reprint("补-下线写入中", "转载下线中", "blue", opsExampleReprint(publishStageUnpublishingUpdating))
 	reprint("补-重复关闭", "转载已关闭", "grey", opsExampleReprint(publishStageSupersededDuplicate))
@@ -254,7 +260,11 @@ func opsExamplesWithNames(t *testing.T, names bool) []opsExample {
 	for label, stage := range map[string]string{"下线失败": publishStageUnpublishing, "重新发布失败": publishStageRepublishing} {
 		j := opsExampleReprint(stage)
 		j.Stage, j.FailedStage = publishStageFailed, stage
-		reprint("补-"+label, "转载没发成", "red", j)
+		title := "转载重新发布没成功"
+		if stage == publishStageUnpublishing {
+			title = "转载下线没成功"
+		}
+		reprint("补-"+label, title, "red", j)
 	}
 	for label, reason := range map[string]string{"姓名读取失败": "审核人姓名", "来源未确认": "来源", "凭证失效": "凭证", "发布前核对失败": "核对未完成"} {
 		j := failed
@@ -282,6 +292,10 @@ func opsExamplesWithNames(t *testing.T, names bool) []opsExample {
 		j.ProofreadReminder.Findings = append(j.ProofreadReminder.Findings, publishProofreadFinding{Wrong: "旧字", Correct: "新字", Evidence: "超长校对清单"})
 	}
 	reprint("补-收缩版", "待审转载", "default", j)
+	j.ProofreadReminder.Findings = j.ProofreadReminder.Findings[:11]
+	reprint("补-校对十一处", "待审转载", "default", j)
+	long, _ := opsProofExamples(202, strings.Repeat("文", 191))
+	reprint("补-校对超长", "待审转载", "default", long)
 
 	f := opsExampleFlash(flashStageAwaitingReview)
 	flash("1-待审", "待审快讯", "default", f)
@@ -312,6 +326,8 @@ func opsExamplesWithNames(t *testing.T, names bool) []opsExample {
 	flash("补-自动稿风险阻断", "待审快讯", "default", f)
 	f.Checks = nil
 	flash("补-检查未完成", "待审快讯", "default", f)
+	f.AutoIntake = false
+	flash("补-人工稿检查未完成", "待审快讯", "default", f)
 	f = opsExampleFlash(flashStagePublished)
 	f.PublishedAt = "2026-12-16T01:00:00Z"
 	flash("补-下线窗口已过", "快讯已发布", "green", f)
@@ -323,26 +339,31 @@ func opsExamplesWithNames(t *testing.T, names bool) []opsExample {
 	flash("补-下线中", "快讯下线中", "blue", opsExampleFlash(flashStageUnpublishing))
 	f = opsExampleFlash(flashStageUnpublishing)
 	f.Stage, f.FailedStage, f.Error, f.UnpublishIntentAt = flashStageFailed, flashStageUnpublishing, "下线没有成功，请核对官网状态。", opsExampleOffline
-	flash("补-下线失败", "快讯没发成", "red", f)
+	flash("补-下线失败", "快讯下线没成功", "red", f)
 	f.AutoPublished = true
-	flash("补-自动稿下线失败不可重试", "快讯没发成", "red", f)
+	flash("补-自动稿下线失败不可重试", "快讯下线没成功", "red", f)
+	f = opsExampleFlash(flashStageFailed)
+	f.FlashID, f.PublishAttempts, f.Error = 902, 1, "建好了 902，读回没成：连接超时"
+	flash("补-建好后读回失败", "快讯没发成", "red", f)
 	f = opsExampleFlash(flashStageFailed)
 	f.FailedStage, f.Error, f.ReviewedBy, f.ReviewedAt = flashStageChecking, "检查未能完成，请稍后重试。", "", ""
-	flash("补-重新检查失败", "快讯没发成", "red", f)
+	flash("补-重新检查失败", "快讯检查没成功", "red", f)
 	f = opsExampleFlash(flashStageSkipped)
 	f.SkipReason = "已有同题报道"
 	flash("补-跳过", "快讯已关闭", "grey", f)
 	f = opsExampleFlash(flashStageChecking)
-	flash("补-重新检查", "快讯发布中", "blue", f)
+	flash("补-重新检查", "快讯检查中", "blue", f)
 	f.PublishAfterCheck = "ou_editor"
 	flash("补-改好后检查", "快讯发布中", "blue", f)
 	f = flashJob{ID: 41, FoodTalksSite: foodTalksMain.name, Stage: flashStageQueued}
-	flash("补-排队无草稿", "快讯发布中", "blue", f)
+	flash("补-排队无草稿", "快讯写稿中", "blue", f)
 	f.Stage = flashStageWriting
 	f.Source = &flashSourceDoc{Article: flashSourceArticle{Title: "元气森林宣布投建新生产基地", SourceName: "36氪"}}
-	flash("补-写稿无草稿", "快讯发布中", "blue", f)
-	f.Stage, f.Error = flashStageFailed, "原稿暂时无法读取"
-	flash("补-无草稿不可重试", "快讯没发成", "red", f)
+	flash("补-写稿无草稿", "快讯写稿中", "blue", f)
+	f.Stage, f.FailedStage, f.Error, f.Source = flashStageFailed, flashStageWriting, "取原文：原稿暂时无法读取", nil
+	flash("补-无草稿不可重试", "快讯原稿读不到", "red", f)
+	f.Error = "写稿模型返回空结果"
+	flash("补-写稿失败", "快讯写稿没成功", "red", f)
 	f = opsExampleFlash(flashStageAwaitingReview)
 	f.FoodTalksSite = foodTalksSiteTest
 	flash("补-旧测试站只读", "待审快讯", "default", f)
@@ -350,7 +371,13 @@ func opsExamplesWithNames(t *testing.T, names bool) []opsExample {
 	for range 100 {
 		f.Draft.Body = append(f.Draft.Body, "检查长正文能否完整收进一张卡。")
 	}
+	_, many := opsProofExamples(202, "请核对原文中的说法")
+	f.ID = 941 // 避免校对提示的自然序号与样例任务号重合。
+	f.Draft.Hints = many.Draft.Hints[:200]
 	flash("补-收缩版", "待审快讯", "default", f)
+	f = opsExampleFlash(flashStageAwaitingReview)
+	f.Draft.Hints = many.Draft.Hints[:9]
+	flash("补-校对十一处", "待审快讯", "default", f)
 
 	specialArticle, specialFlash := opsSpecialExamples()
 	reprint("补-特殊符号", "待审转载", "default", specialArticle)
@@ -402,6 +429,12 @@ func TestOpsCardsAllStates(t *testing.T) {
 			if title != sample.title || header["template"] != sample.color {
 				t.Fatalf("卡头 %v 应为 %s %s", header, sample.title, sample.color)
 			}
+			if sample.color != "default" {
+				summary := card["config"].(map[string]any)["summary"].(map[string]any)["content"].(string)
+				if summary != sample.title && !strings.HasPrefix(summary, sample.title+"：") {
+					t.Errorf("摘要与状态不一致 %q", summary)
+				}
+			}
 			icon := header["icon"].(map[string]any)
 			if sample.color != "default" && icon["color"] != sample.color || sample.color == "default" && icon["token"] != "approval_colorful" {
 				t.Fatal("图标颜色不对", icon)
@@ -452,6 +485,9 @@ func TestOpsCardsAllStates(t *testing.T) {
 				}
 			})
 			raw := cardJSON(t, card)
+			if len(raw) > 28*1024 {
+				t.Errorf("实际发送的 JSON 超限，共 %d 字节", len(raw))
+			}
 			if strings.Contains(raw, reviewCardIconField) {
 				t.Error("卡面残留内部图标标记")
 			}
@@ -493,7 +529,7 @@ func TestOpsCardNamesFollowActorAndDeliveryChat(t *testing.T) {
 	f.CardChatID, f.Stage, f.FailedStage = "oc_ops", flashStageRejected, flashStageUnpublishing
 	raw := cardJSON(t, flash.card(f))
 	if !strings.Contains(raw, "张编辑") || strings.Contains(raw, "李运营") {
-		t.Error("下线失败后再点不发，应显示点不发的人")
+		t.Error("历史已不发记录应显示点不发的人")
 	}
 }
 

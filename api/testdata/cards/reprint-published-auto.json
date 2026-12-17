@@ -235,7 +235,7 @@
                     ],
                     "confirm": {
                       "text": {
-                        "content": "文章会从 FoodTalks 正式站前台下线，在规则窗口内可重新发布。",
+                        "content": "文章会从 FoodTalks 正式站前台下线。",
                         "tag": "plain_text"
                       },
                       "title": {

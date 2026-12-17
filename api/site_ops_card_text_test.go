@@ -331,6 +331,8 @@ func TestOpsCardGeneratedReadErrors(t *testing.T) {
 		f := opsExampleFlash(flashStageFailed)
 		f.FlashID, f.Error = 453702, tc.raw
 		s := opsCardBodyText(buildFlashCard(f, opsExampleNow(), f.siteName()))
+		// 建稿读回失败时，官网编号只允许出现在标题和链接行的目标地址中。
+		s = strings.ReplaceAll(s, f.flashURL(f.FlashID), "")
 		if !strings.Contains(s, tc.want) || strings.Contains(s, "45370") {
 			t.Errorf("%q 应显示 %q", tc.raw, tc.want)
 		}
@@ -352,7 +354,11 @@ func TestOpsCardConfirmationSpacing(t *testing.T) {
 			j.UnpublishWindowHours = autoReprintUnpublishHours
 		}
 		s := opsCardBodyText(renderReprintCard(j, opsCardPublished, opsExampleNow(), ""))
-		for _, want := range []string{"文章会从 FoodTalks 正式站前台下线", "用公众号最新正文更新 FoodTalks 正式站上的这篇文章"} {
+		confirm := "文章会从 FoodTalks 正式站前台下线。"
+		if automatic {
+			confirm = "文章会从 FoodTalks 正式站前台下线，所选原因会记在任务里。"
+		}
+		for _, want := range []string{confirm, "用公众号最新正文更新 FoodTalks 正式站上的这篇文章"} {
 			if !strings.Contains(s, want) {
 				t.Errorf("缺少 %q", want)
 			}
@@ -360,7 +366,7 @@ func TestOpsCardConfirmationSpacing(t *testing.T) {
 	}
 	j.Flow, j.AutoPublished, j.UnpublishWindowHours = "", false, defaultPublishUnpublishWindowHours
 	button, _ := reviewBatchActionButtonAt(j, opsExampleNow())
-	if !strings.Contains(cardJSON(t, button), "文章会从 FoodTalks 前台下线") {
+	if !strings.Contains(cardJSON(t, button), "文章会从 FoodTalks 前台下线，在规则窗口内可重新发布。") {
 		t.Fatal("普通文章中英文之间的空格应保留")
 	}
 }

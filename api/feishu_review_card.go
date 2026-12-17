@@ -497,6 +497,8 @@ func reviewBatchActionButtonAt(job publishJob, now time.Time) (map[string]any, b
 		confirm := "文章会从 " + destination + "前台下线，在规则窗口内可重新发布。"
 		if job.flow().unpublishUnlimited(job) {
 			confirm = "文章会从 " + destination + "前台下线，所选原因会记在任务里。"
+		} else if reprintOpsLine.owns(job) {
+			confirm = "文章会从 " + destination + "前台下线。"
 		}
 		button["confirm"] = map[string]any{
 			"title": feishucard.PlainText("下线这篇文章？"),
@@ -1169,6 +1171,7 @@ func reviewCardRiskHeadlineBlock(job publishJob) map[string]any {
 		if job.RiskHeadline != "" {
 			headline = job.RiskHeadline
 		}
+		headline = opsRiskHeadline(headline)
 		format = func(s string, _ int) string { return opsText(s) }
 	}
 	headline = format(headline, riskcheck.HeadlineMaxRunes)

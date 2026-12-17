@@ -289,6 +289,8 @@ func flashGiveUpFrom(job flashJob, now time.Time) time.Time {
 	return started
 }
 
+const flashSourceErrorPrefix = "取原文："
+
 // stepWrite 取原文 → 判该不该写 → 照规范写。
 func (p *flashPipeline) stepWrite(job flashJob) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
@@ -300,7 +302,7 @@ func (p *flashPipeline) stepWrite(job flashJob) error {
 	}
 	src, err := p.source(ctx, job.ArticleID)
 	if err != nil {
-		return fmt.Errorf("取原文：%w", err)
+		return fmt.Errorf(flashSourceErrorPrefix+"%w", err)
 	}
 	eventID := ""
 	if src.Event != nil {
@@ -658,6 +660,11 @@ func (p *flashPipeline) approve(id int64, version int, operator string) (flashJo
 	return updated, nil
 }
 
+const (
+	flashCheckPending = "这一版还没查完"
+	flashRiskBlocked  = "风险检查判了不能发，先修改"
+)
+
 func flashApproveBlocked(j flashJob, version int) string {
 	switch {
 	case j.Stage == flashStagePublishing || j.Stage == flashStagePublished:
@@ -667,18 +674,23 @@ func flashApproveBlocked(j flashJob, version int) string {
 	case j.Version != version:
 		return "稿子改过了，请看最新一版再点"
 	case j.Checks == nil || j.Checks.Version != j.Version:
-		return "这一版还没查完"
+		return flashCheckPending
 	case j.Checks.Risk.Level == riskcheck.LevelBlock:
-		return "风险检查判了不能发，先修改"
+		return flashRiskBlocked
 	}
 	return ""
+}
+
+// 建快讯时已经要求官网公开。即使读回或下线失败，也不能只把本地任务记成不发。
+func (j flashJob) failedAfterCreation() bool {
+	return j.Stage == flashStageFailed && j.FlashID > 0
 }
 
 func (p *flashPipeline) reject(id int64, version int, operator string, reasons ...string) (flashJob, error) {
 	now := p.now().UTC().Format(time.RFC3339)
 	updated, swapped, err := p.store.UpdateIf(id, func(j flashJob) bool {
 		return operator != publishStaleCleanupActor && j.Version == version &&
-			(j.Stage == flashStageAwaitingReview || j.Stage == flashStageChecking || j.Stage == flashStageFailed && !j.AutoPublished)
+			(j.Stage == flashStageAwaitingReview || j.Stage == flashStageChecking || j.Stage == flashStageFailed && !j.AutoPublished && !j.failedAfterCreation())
 	}, func(j *flashJob) {
 		j.rejectReview(operator, now, optionalReason(reasons))
 	})
@@ -686,6 +698,9 @@ func (p *flashPipeline) reject(id int64, version int, operator string, reasons .
 		return flashJob{}, err
 	}
 	if !swapped {
+		if updated.failedAfterCreation() {
+			return updated, errors.New("这条快讯已经传到官网，不能选不发，请核对官网状态")
+		}
 		return updated, errors.New("这条已经处理过了（" + flashStageLabel(updated.Stage) + "）")
 	}
 	return updated, nil

@@ -127,7 +127,23 @@ func opsReadError(message string) string {
 	return message
 }
 
+// 只识别共用兜底的完整原句，保留模型写的其他结论。
+func opsRiskHeadline(headline string) string {
+	if headline == "判定为阻断级，0 条提示需人工处理后再决定。" {
+		return "判定为阻断级，需人工处理后再决定。"
+	}
+	return headline
+}
+
+// 读回明确说未公开时，不给官网前台链接，也不写“可能已经在官网上”。
+func (j flashJob) mayBePublicAfterFailure() bool {
+	return j.failedAfterCreation() && !flashNotPublic.MatchString(j.Error)
+}
+
 func flashCardError(j flashJob) string {
+	if j.Error == "快讯读回编号不符" {
+		return "官网返回的快讯与待核对的稿件不符。"
+	}
 	if cause, ok := strings.CutPrefix(j.Error, fmt.Sprintf("建好了 %d，读回没成：", j.FlashID)); ok {
 		return "快讯已创建，未能读回确认：" + opsReadError(cause)
 	}

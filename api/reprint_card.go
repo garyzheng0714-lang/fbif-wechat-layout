@@ -37,18 +37,20 @@ func renderReprintCard(j publishJob, state opsCardState, now time.Time, name str
 	if name == "" && j.ReviewedBy != "" && j.reprintCardActor() == j.ReviewedBy && j.ReviewedBy != publishAutoPublishActor {
 		name = strings.TrimSpace(j.ReviewedByName)
 	}
-	card := composeReprintCard(j, state, now, name, false)
-	if feishucard.ElementCount(card) > feishucard.ElementLimit {
-		card = composeReprintCard(j, state, now, name, true)
+	var layout opsLayout
+	if (state == opsAwaiting || state == opsRejectForm) && !j.retiredOps() {
+		findings := j.ProofreadReminder.Findings
+		layout = opsProofLines(len(findings), func(i int) string {
+			f := findings[i]
+			return fmt.Sprintf("<font color='red'>%s</font> → **%s**<br><font color='grey'>原文：%s</font>", opsText(f.Wrong), opsText(f.Correct), opsText(f.Evidence))
+		})
 	}
-	return card
+	return fitOpsCard("转载", j.Title, state, layout, func(layout opsLayout) []any {
+		return reprintCardElements(j, state, now, name, layout)
+	})
 }
 
-func composeReprintCard(j publishJob, state opsCardState, now time.Time, name string, compact bool) map[string]any {
-	title := j.Title
-	if title == "" {
-		title = "转载稿"
-	}
+func reprintCardElements(j publishJob, state opsCardState, now time.Time, name string, layout opsLayout) []any {
 	var text []any
 	if j.Summary != "" {
 		text = append(text, opsPlain(j.Summary, "normal", true, 2))
@@ -58,16 +60,20 @@ func composeReprintCard(j publishJob, state opsCardState, now time.Time, name st
 		cover = strings.TrimSpace(j.ReviewCoverImgKey)
 	}
 	article := ""
-	if state == opsCardPublished {
+	// 已经公开后才会走到下线。下线失败或待核对时，给审核人官网地址核实。
+	linkArticle := state == opsCardPublished || state == opsUnpublishFailed || j.Stage == publishStageUnpublishReconciliationRequired
+	if linkArticle {
 		article = j.ArticleURL
+		if article == "" && j.FoodTalksNewsID > 0 {
+			article = fmt.Sprintf("%s/news/%d", publishJobFrontURL(j), j.FoodTalksNewsID)
+		}
 	}
-	elements := []any{opsHero(title, article, j.SourceName, cover, "4px", text)}
+	elements := opsHero(j.Title, article, j.SourceName, cover, "4px", text)
 	if j.retiredOps() {
-		return opsCard("转载", title, state, append(elements, opsNote(retiredOpsMessage)))
+		return append(elements, opsNote(retiredOpsMessage))
 	}
 	version := reprintFeedbackVersion(j)
-	switch state {
-	case opsAwaiting, opsRejectForm, opsCardPublished, opsFailed, opsUncertain:
+	if j.Stage == publishStageAwaitingReview || j.Stage == publishStagePublished || j.Stage == publishStageFailed || state == opsUncertain {
 		var buttons []map[string]any
 		if update := reviewCardUpdateLatestButton(j); update != nil {
 			delete(update, reviewCardIconField)
@@ -78,7 +84,7 @@ func composeReprintCard(j publishJob, state opsCardState, now time.Time, name st
 			buttons = append(buttons, siteFeedbackBasisButton(opsReprint, j.ID, version))
 		}
 		destination, label := publishPreviewURL(j.ID), "预览成稿"
-		if article != "" {
+		if linkArticle {
 			destination, label = article, "打开官网文章"
 		}
 		elements = opsLinks(elements, destination, label, j.SourceURL, "8px", buttons...)
@@ -88,7 +94,7 @@ func composeReprintCard(j publishJob, state opsCardState, now time.Time, name st
 	}
 	switch state {
 	case opsAwaiting, opsRejectForm:
-		elements = reprintChecks(elements, j, state, compact)
+		elements = layout.proofread(reprintChecks(elements, j), state == opsAwaiting)
 		if state == opsRejectForm {
 			elements = append(elements, reprintReasonForm(j))
 		} else {
@@ -96,27 +102,30 @@ func composeReprintCard(j publishJob, state opsCardState, now time.Time, name st
 			delete(publish, reviewCardIconField)
 			elements = append(elements, opsPair(publish, reprintCardButton(j, "不发", opsRejectOpen)))
 		}
-	case opsFailed, opsUncertain:
-		elements = append(elements, opsFailure(state, reprintFailureText(j), reprintFailureTrail(j, name)))
-		if reprintCardRetryable(j) {
+	case opsFailed, opsUncertain, opsUnpublishFailed, opsRepublishFailed, opsPrepareFailed:
+		retryable := reprintCardRetryable(j)
+		elements = append(elements, opsFailure(state, reprintFailureText(j, state, retryable), reprintFailureTrail(j, name)))
+		if retryable {
 			retry := reprintCardButton(j, "重试发布", opsRetry)
 			retry["type"] = "primary_filled"
 			elements = append(elements, opsWide(retry))
 		}
 	default:
-		elements = append(elements, map[string]any{"tag": "hr"})
+		if len(elements) > 0 {
+			elements = append(elements, map[string]any{"tag": "hr"})
+		}
 		elements = appendReprintStatus(elements, j, state, now, name)
 	}
 	if state == opsAwaiting || state == opsCardPublished {
-		elements = appendOpsFeedback(elements, opsReprint, j.ID, version, compact)
+		elements = appendOpsFeedback(elements, opsReprint, j.ID, version, layout.compact)
 	}
-	if j.Stage != publishStageAwaitingReview {
+	if j.Stage != publishStageAwaitingReview && state != opsUnpublishFailed {
 		elements = appendOpsPause(elements, reprintOpsLine, j.ID, j.PausedAt)
 	}
-	return opsCard("转载", title, state, elements)
+	return elements
 }
 
-func reprintChecks(elements []any, j publishJob, state opsCardState, compact bool) []any {
+func reprintChecks(elements []any, j publishJob) []any {
 	if (j.AutoIntake || j.ReviewEnteredAt != "") && j.MachineReview == reviewHold &&
 		(j.CrossDuplicate == nil || j.MachineReviewReason != j.CrossDuplicate.reason()) {
 		elements = append(elements, opsHoldNote(j.MachineReviewReason))
@@ -137,11 +146,7 @@ func reprintChecks(elements []any, j publishJob, state opsCardState, compact boo
 	if fold := feishucard.RiskFoldWith(folded, opsRiskLine); fold != nil {
 		elements = append(elements, fold)
 	}
-	var notes []string
-	for _, f := range j.ProofreadReminder.Findings {
-		notes = append(notes, fmt.Sprintf("<font color='red'>%s</font> → **%s**<br><font color='grey'>原文：%s</font>", opsText(f.Wrong), opsText(f.Correct), opsText(f.Evidence)))
-	}
-	return opsProofread(elements, notes, state == opsAwaiting, compact)
+	return elements
 }
 
 func reprintReasonForm(j publishJob) map[string]any {
@@ -237,6 +242,8 @@ func appendReprintStatus(elements []any, j publishJob, state opsCardState, now t
 		return append(elements, opsNote(reprintClosedText(j)))
 	case opsUnpublishing:
 		return append(elements, opsNote(name+"正在下线"))
+	case opsPreparing:
+		return append(elements, opsNote("正在处理转载稿"))
 	default:
 		line := opsPublishingText(name, "发布")
 		if j.ReviewedBy == publishAutoPublishActor {
@@ -244,9 +251,6 @@ func appendReprintStatus(elements []any, j publishJob, state opsCardState, now t
 		}
 		if j.Stage == publishStageRepublishing || j.Stage == publishStageRepublishingUpdating {
 			line = opsPublishingText(name, "重新发布")
-		}
-		if j.ReviewedBy == "" && j.PublicationActor == "" {
-			line = "正在处理转载稿"
 		}
 		return append(elements, opsNote(line))
 	}

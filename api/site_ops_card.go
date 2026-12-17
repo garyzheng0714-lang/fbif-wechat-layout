@@ -193,21 +193,60 @@ func (p *flashPipeline) stepUnpublish(j flashJob) error {
 type opsCardState string
 
 const (
-	opsAwaiting      opsCardState = "awaiting"
-	opsRejectForm    opsCardState = "reject-form"
-	opsEditing       opsCardState = "editing"
-	opsCardPublished opsCardState = "published"
-	opsFailed        opsCardState = "failed"
-	opsUncertain     opsCardState = "reconciliation"
-	opsRejected      opsCardState = "rejected"
-	opsClosed        opsCardState = "closed"
-	opsOffline       opsCardState = "offline"
-	opsProgress      opsCardState = "progress"
-	opsUnpublishing  opsCardState = "unpublishing"
-	opsRejectOpen                 = "reject_open"
-	opsRejectCancel               = "reject_cancel"
-	opsRetry                      = "retry"
+	opsAwaiting        opsCardState = "awaiting"
+	opsRejectForm      opsCardState = "reject-form"
+	opsEditing         opsCardState = "editing"
+	opsCardPublished   opsCardState = "published"
+	opsFailed          opsCardState = "没发成"
+	opsUnpublishFailed opsCardState = "下线没成功"
+	opsRepublishFailed opsCardState = "重新发布没成功"
+	opsPrepareFailed   opsCardState = "准备没成功"
+	opsCheckFailed     opsCardState = "检查没成功"
+	opsReadFailed      opsCardState = "原稿读不到"
+	opsWriteFailed     opsCardState = "写稿没成功"
+	opsPreparing       opsCardState = "preparing"
+	opsWriting         opsCardState = "writing"
+	opsChecking        opsCardState = "checking"
+	opsUncertain       opsCardState = "reconciliation"
+	opsRejected        opsCardState = "rejected"
+	opsClosed          opsCardState = "closed"
+	opsOffline         opsCardState = "offline"
+	opsProgress        opsCardState = "progress"
+	opsUnpublishing    opsCardState = "unpublishing"
+	opsRejectOpen                   = "reject_open"
+	opsRejectCancel                 = "reject_cancel"
+	opsRetry                        = "retry"
 )
+
+// 失败标题先看具体操作，只有已接受发布意图的任务才叫没发成。
+// 两条线的下线阶段同名。快讯取原文错误有 stepWrite 写入的固定前缀。
+func opsFailureState(line, stage, cause string, publishStarted bool) opsCardState {
+	if line == opsReprint {
+		switch stage {
+		case publishStageUnpublishing, publishStageUnpublishingUpdating:
+			return opsUnpublishFailed
+		case publishStageRepublishing, publishStageRepublishingUpdating:
+			return opsRepublishFailed
+		}
+		if !publishStarted {
+			return opsPrepareFailed
+		}
+	} else {
+		switch stage {
+		case flashStageUnpublishing:
+			return opsUnpublishFailed
+		case flashStageChecking:
+			return opsCheckFailed
+		}
+		if !publishStarted || stage == flashStageWriting || stage == flashStageQueued {
+			if strings.HasPrefix(cause, flashSourceErrorPrefix) {
+				return opsReadFailed
+			}
+			return opsWriteFailed
+		}
+	}
+	return opsFailed
+}
 
 func (j publishJob) reprintCardState() opsCardState {
 	switch j.Stage {
@@ -216,7 +255,8 @@ func (j publishJob) reprintCardState() opsCardState {
 	case publishStagePublished:
 		return opsCardPublished
 	case publishStageFailed:
-		return opsFailed
+		started := j.ReviewedBy == publishAutoPublishActor || j.ReviewAction == publishReviewApprove && j.ReviewedAt != "" || j.PublicizeIntentKey != ""
+		return opsFailureState(opsReprint, j.FailedStage, j.Error, started)
 	case publishStageOffline:
 		return opsOffline
 	case publishStageUnpublishing, publishStageUnpublishingUpdating:
@@ -232,6 +272,9 @@ func (j publishJob) reprintCardState() opsCardState {
 	if publishStageClassOf(j.Stage) == publishStageClassReconcile {
 		return opsUncertain
 	}
+	if j.ReviewedBy == "" && j.PublicationActor == "" {
+		return opsPreparing
+	}
 	return opsProgress
 }
 
@@ -241,11 +284,18 @@ func (j flashJob) flashCardState() opsCardState {
 		return opsAwaiting
 	case flashStagePublished:
 		return opsCardPublished
+	case flashStageQueued, flashStageWriting:
+		return opsWriting
+	case flashStageChecking:
+		if !feishu.OpenIDSafe(j.PublishAfterCheck) {
+			return opsChecking
+		}
 	case flashStageFailed:
-		if j.PublishAttempts > 0 && j.FlashID == 0 {
+		if j.publishOutcomeUnknown() && j.FailedStage != flashStageUnpublishing {
 			return opsUncertain
 		}
-		return opsFailed
+		started := j.ReviewedBy != "" || j.PublishIntentAt != "" || j.PublishAttempts > 0 || j.FlashID > 0 || j.AutoPublished
+		return opsFailureState(opsFlash, j.FailedStage, j.Error, started)
 	case flashStageOffline:
 		return opsOffline
 	case flashStageUnpublishing:
@@ -261,6 +311,14 @@ func (j flashJob) flashCardState() opsCardState {
 	return opsProgress
 }
 
+func (j flashJob) publishOutcomeUnknown() bool {
+	return j.PublishAttempts > 0 && j.FlashID == 0
+}
+
+func (j flashJob) cardRetryable() bool {
+	return j.Stage == flashStageFailed && !j.publishOutcomeUnknown() && !j.AutoPublished && j.Draft != nil
+}
+
 func reprintCardRetryable(j publishJob) bool {
 	return reprintOpsLine.owns(j) && !j.retiredOps() && j.Stage == publishStageFailed && j.FailedStage == publishStagePublicizing &&
 		publishPublicizeRetryBlocked(j, time.Now()) == "" && publishReviewCardVersion(j) != ""
@@ -270,38 +328,61 @@ func reprintCardButton(j publishJob, label, action string) map[string]any {
 	return feishucard.Button(label, "default", "small", map[string]any{"action": action, "job_id": j.ID, "review_version": publishReviewCardVersion(j)})
 }
 
-func reprintFailureText(j publishJob) string {
-	switch j.reprintCardState() {
+func opsUnpublishFailureText(retry bool) string {
+	const warning = "下线没成功，稿子可能还在官网上。"
+	if retry {
+		return warning
+	}
+	return warning + "请联系管理员处理。"
+}
+
+func reprintFailureText(j publishJob, state opsCardState, retry bool) string {
+	switch state {
 	case opsUncertain:
 		return "官网还没有确认操作结果，正在核对。请不要重复操作。"
-	case opsFailed:
-		switch {
-		case strings.HasPrefix(j.Error, "FoodTalks 退回："):
-			message := "官网没收下：" + strings.TrimPrefix(j.Error, "FoodTalks 退回：")
-			if reprintCardRetryable(j) {
-				if !strings.HasSuffix(message, "。") {
-					message += "。"
-				}
-				message += "改好后点下面重试。"
-			}
-			return message
-		case strings.Contains(j.Error, "姓名") || strings.Contains(j.Error, "审核人") || strings.Contains(j.Error, "责任编辑"):
-			return "没发成，没能读到点发布的人的群内真名。请确认审核应用能读取群成员后重试。"
-		case j.WaitingFoodTalksCredential:
-			return "没发成，官网没有接受当前登录凭证，请联系管理员更新后重试。"
-		case strings.Contains(j.Error, "来源"):
-			return "没发成，官网没有确认转载来源，请核实来源后重试。"
-		case j.FailedStage == publishStageUnpublishing:
-			return "下线没成功，请联系管理员核实官网状态。"
-		case j.FailedStage == publishStageRepublishing:
-			return "重新发布没成功，请联系管理员核实官网状态。"
-		case j.FoodTalksNewsID > 0:
-			return "没发成，请核实官网隐藏稿和审核版本是否一致。重试会沿用原编号。"
-		default:
-			return "没发成，未能完成发布前的核对，请检查正式站连接和稿件后重试。"
+	case opsUnpublishFailed:
+		// 正常的 failed 在写入前失败或请求明确被拒。结果不明另走待核对。
+		if j.FailedStage == publishStageUnpublishing && j.UnpublishIntentKey == "" && j.FoodTalksNewsID > 0 {
+			return "下线没成功，稿子还在官网上。请联系管理员处理。"
 		}
+		return opsUnpublishFailureText(false)
+	case opsRepublishFailed:
+		if j.FailedStage == publishStageRepublishing && j.RepublishIntentKey == "" && j.FoodTalksNewsID > 0 {
+			return "重新发布没成功，稿子现在不在官网上，请联系管理员处理。"
+		}
+		return "重新发布没成功，稿子可能还没回到官网上，请联系管理员处理。"
+	case opsPrepareFailed:
+		return "准备转载稿没成功，请联系管理员处理。"
 	}
-	return ""
+	if strings.HasPrefix(j.Error, "FoodTalks 退回：") {
+		message := "官网没收下：" + strings.TrimPrefix(j.Error, "FoodTalks 退回：")
+		if retry {
+			if !strings.HasSuffix(message, "。") {
+				message += "。"
+			}
+			message += "改好后点下面重试。"
+		}
+		return message
+	}
+	// 只有能在当前卡上重新发布的稿件才提示重试。
+	instructions := func(reason, action string) string {
+		if retry {
+			return reason + action
+		}
+		return reason + "请联系管理员处理。"
+	}
+	switch {
+	case strings.Contains(j.Error, "姓名") || strings.Contains(j.Error, "审核人") || strings.Contains(j.Error, "责任编辑"):
+		return instructions("没发成，没能读到点发布的人的群内真名。", "请确认审核应用能读取群成员后重试。")
+	case j.WaitingFoodTalksCredential:
+		return instructions("没发成，官网没有接受当前登录凭证，", "请联系管理员更新后重试。")
+	case strings.Contains(j.Error, "来源"):
+		return instructions("没发成，官网没有确认转载来源，", "请核实来源后重试。")
+	case j.FoodTalksNewsID > 0:
+		return instructions("没发成，稿子已经传到官网但还没公开，", "点下面重试发布。")
+	default:
+		return instructions("没发成，未能完成发布前的核对，", "请检查正式站连接和稿件后重试。")
+	}
 }
 
 // 人工通过的快讯沿用人工稿默认下线窗口，系统发布的仍可随时下线。

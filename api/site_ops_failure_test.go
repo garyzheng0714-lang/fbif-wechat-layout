@@ -1,0 +1,314 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"fbif-wechat-layout/api/internal/riskcheck"
+)
+
+func TestOpsUnpublishFailureAndLiveLinks(t *testing.T) {
+	const uncertain = "下线没成功，稿子可能还在官网上。"
+	const contact = "请联系管理员处理。"
+	check := func(card map[string]any, line, link, url, failed string, retry bool) {
+		t.Helper()
+		raw, text := cardJSON(t, card), opsCardBodyText(card)
+		summary := card["config"].(map[string]any)["summary"].(map[string]any)["content"].(string)
+		if !strings.HasPrefix(summary, line+"下线没成功：") || !strings.Contains(text, failed) ||
+			strings.Contains(text, contact) == retry || strings.Count(text, url) != 2 ||
+			!strings.Contains(text, link) || strings.Contains(text, "预览成稿") {
+			t.Fatalf("下线失败状态或链接不对 %s %s", summary, text)
+		}
+		buttons := strings.Count(raw, `"tag":"button"`)
+		if retry {
+			if buttons != 1 || !strings.Contains(raw, "重试下线") || !strings.Contains(raw, `"action":"flash_retry","flash_id":41,"version":1`) {
+				t.Fatalf("人工快讯应只允许重试下线 %s", raw)
+			}
+		} else if buttons != 0 {
+			t.Fatalf("不可重试时仍有按钮 %s", raw)
+		}
+	}
+	for _, stage := range []string{publishStageUnpublishing, publishStageUnpublishingUpdating} {
+		j := opsExampleReprint(stage)
+		j.Stage, j.FailedStage, j.Error = publishStageFailed, stage, "FoodTalks 退回：下线失败"
+		warning := "下线没成功，稿子还在官网上。"
+		if stage == publishStageUnpublishingUpdating {
+			warning = uncertain
+		}
+		check(buildReviewCardForCurrentState(j), "转载", "打开官网文章", j.ArticleURL, warning, false)
+	}
+	f := opsExampleFlash(flashStageUnpublishing)
+	f.Stage, f.FailedStage = flashStageFailed, flashStageUnpublishing
+	for _, auto := range []bool{false, true} {
+		f.AutoPublished = auto
+		check(buildFlashCard(f, opsExampleNow(), f.siteName()), "快讯", "打开官网快讯", f.FlashURL, uncertain, !auto)
+	}
+	for _, stage := range []string{publishStageUnpublishReconciliationRequired, publishStageRepublishReconciliationRequired, publishStageRepublishing} {
+		j := opsExampleReprint(stage)
+		if stage == publishStageRepublishing {
+			j.Stage, j.FailedStage = publishStageFailed, stage
+		}
+		public := stage == publishStageUnpublishReconciliationRequired
+		j.ArticleURL = ""
+		text := opsCardBodyText(buildReviewCardForCurrentState(j))
+		if strings.Contains(text, "打开官网文章") != public || strings.Contains(text, "预览成稿") == public {
+			t.Errorf("%s 链接与发布记录不符 %s", stage, text)
+		}
+	}
+}
+
+func TestFlashRejectAfterCreation(t *testing.T) {
+	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "")
+	t.Setenv("FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS", "true")
+	t.Setenv("FOODTALKS_AUTO_OPS_CHAT_ID", "oc_ops")
+	p := newFlashTestEnv(t).p
+	pipe := &publishPipeline{flash: p}
+	for i, tc := range []struct {
+		stage, failed string
+		id            int64
+	}{
+		{flashStageFailed, flashStageUnpublishing, 902},
+		{flashStageFailed, flashStagePublishing, 902},
+		{flashStageFailed, flashStageChecking, 902},
+		{flashStageFailed, flashStagePublishing, 0},
+		{flashStageAwaitingReview, "", 0},
+		{flashStageChecking, "", 0},
+	} {
+		j, _, err := p.store.create(fmt.Sprint(i), "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		j, err = p.store.Update(j.ID, func(f *flashJob) {
+			f.Stage, f.FailedStage, f.FlashID, f.Version = tc.stage, tc.failed, tc.id, 1
+			f.CardChatID = "oc_ops"
+			f.Draft = &flashDraft{Title: "待核对"}
+			f.Error = "建好了 902，读回没成：连接超时"
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		value, _ := json.Marshal(flashCardActionValue{Action: flashCardActionReject, FlashID: j.ID, Version: j.Version})
+		out, feedback := pipe.cardClick(t.Context(), cardEvent{actor: "ou_reviewer", chat: "oc_ops", value: value})
+		got, err := p.store.ByID(j.ID)
+		if feedback || err != nil || out.replyCard() == nil {
+			t.Fatalf("未处理旧卡 %v", err)
+		}
+		if tc.id == 0 {
+			if out.toastType != "success" || got.Stage != flashStageRejected {
+				t.Errorf("不发被误拦 %+v %s", tc, out.toastContent)
+			}
+			continue
+		}
+		raw := cardJSON(t, out.replyCard())
+		if raw != cardJSON(t, p.card(got)) {
+			t.Error("旧卡回调没有返回最新状态的卡")
+		}
+		if out.toastType != "error" || out.toastContent != "这条快讯已经传到官网，不能选不发，请核对官网状态" || got.Stage != j.Stage || got.ReviewedBy != j.ReviewedBy ||
+			strings.Contains(raw, flashCardActionReject) {
+			t.Errorf("旧卡不能将已建稿记为不发 %+v %s", tc, out.toastContent)
+		}
+		if tc.failed == flashStagePublishing {
+			if !strings.Contains(raw, "稿子可能已经在官网上") || !strings.Contains(raw, "重试发布") || strings.Count(raw, j.flashURL(tc.id)) != 2 ||
+				!strings.Contains(raw, "打开官网快讯") || strings.Count(raw, `"tag":"button"`) != 1 {
+				t.Fatalf("建好后读回失败只应重试发布 %s", raw)
+			}
+			j.Error = "FoodTalks 快讯 902 读回不是公开状态（发布 0、下架 1）"
+			text := opsCardBodyText(p.card(j))
+			if !strings.Contains(text, "还没有公开") || strings.Contains(text, "可能已经在官网上") || strings.Contains(text, "打开官网快讯") {
+				t.Errorf("确认未公开时不能称为已发布 %s", text)
+			}
+		}
+	}
+}
+
+func TestOpsFailureInstructionsMatchButtons(t *testing.T) {
+	for _, retry := range []bool{true, false} {
+		for _, reason := range []string{"姓名", "凭证", "来源", "核对未完成", "官网稿件读取失败", "FoodTalks 退回：不合规"} {
+			j := opsExampleReprint(publishStageFailed)
+			j.Error, j.WaitingFoodTalksCredential = reason, reason == "凭证"
+			if reason == "官网稿件读取失败" {
+				j.FoodTalksNewsID = 7659
+			}
+			if !retry {
+				j.ApprovedRiskVersion = ""
+			}
+			card := buildReviewCardForCurrentState(j)
+			raw, text := cardJSON(t, card), opsCardBodyText(card)
+			if strings.Contains(raw, `"action":"retry"`) != retry || strings.Contains(text, "重试") != retry ||
+				strings.Contains(text, "隐藏稿") || strings.Contains(text, "编号") {
+				t.Errorf("%s 可重试=%v，%s", reason, retry, text)
+			}
+			if j.FoodTalksNewsID > 0 {
+				end := "请联系管理员处理。"
+				if retry {
+					end = "点下面重试发布。"
+				}
+				if !strings.Contains(text, "没发成，稿子已经传到官网但还没公开，"+end) {
+					t.Error(text)
+				}
+			}
+		}
+	}
+}
+
+func TestOpsRiskZeroHeadline(t *testing.T) {
+	const old = "判定为阻断级，0 条提示需人工处理后再决定。"
+	const fixed = "判定为阻断级，需人工处理后再决定。"
+	if riskcheck.HeadlineOrFallback(riskcheck.Assessment{Level: riskcheck.LevelBlock}) != old {
+		t.Fatal("共用风险兜底不能改")
+	}
+	for _, headline := range []string{"", old, "原话：" + old, "判定为阻断级，10 条提示需人工处理后再决定。"} {
+		want := headline
+		if headline == "" || headline == old {
+			want = fixed
+		}
+		j := opsExampleReprint(publishStageAwaitingReview)
+		j.RiskLevel, j.RiskHeadline = riskcheck.LevelBlock, headline
+		if text := opsCardBodyText(buildReviewCardForCurrentState(j)); !strings.Contains(text, want) {
+			t.Error(text)
+		}
+		f := opsExampleFlash(flashStageAwaitingReview)
+		f.Checks.Risk = riskcheck.Assessment{Level: riskcheck.LevelBlock, Headline: headline}
+		if headline != "" && !strings.Contains(opsCardBodyText(buildFlashCard(f, opsExampleNow(), f.siteName())), want) {
+			t.Errorf("快讯结论被改写 %q", headline)
+		}
+	}
+}
+
+func TestOpsMissingTitle(t *testing.T) {
+	j := opsExampleReprint(publishStageFetching)
+	j.Title, j.SourceName, j.Summary, j.ReviewedBy, j.PublicationActor = "", "", "", "", ""
+	f := flashJob{Stage: flashStageQueued, FoodTalksSite: foodTalksMain.name}
+	for want, card := range map[string]map[string]any{"转载准备中": buildReviewCardForCurrentState(j), "快讯写稿中": buildFlashCard(f, opsExampleNow(), f.siteName())} {
+		raw := cardJSON(t, card)
+		if strings.Contains(raw, "heading-3") || !strings.Contains(raw, `"summary":{"content":"`+want+`"}`) || opsCardBodyText(card) == "" || strings.Contains(raw, `"tag":"hr"`) {
+			t.Error(raw)
+		}
+	}
+}
+
+func TestFlashReviewDisabledButton(t *testing.T) {
+	for _, auto := range []bool{true, false} {
+		f := opsExampleFlash(flashStageAwaitingReview)
+		f.AutoIntake = auto
+		for _, checks := range []*flashChecks{nil, {Version: 0}, {Version: 1, Risk: riskcheck.Assessment{Level: riskcheck.LevelBlock}}} {
+			f.Checks = checks
+			card := buildFlashCard(f, opsExampleNow(), f.siteName())
+			raw := cardJSON(t, card)
+			label := "检查未完成"
+			if checks != nil && checks.Version == f.Version {
+				label = "不能发布"
+			}
+			t.Run(fmt.Sprintf("%s-自动来稿%v", label, auto), func(t *testing.T) {
+				found := false
+				walkCardNodes(card, func(m map[string]any) {
+					if m["tag"] == "button" && m["text"].(map[string]any)["content"] == label {
+						found = true
+						if m["disabled"] != true || m["behaviors"] != nil || m["confirm"] != nil {
+							t.Error("置灰按钮不应有动作")
+						}
+					}
+				})
+				if !found || strings.Contains(raw, flashCardActionApprove) || !strings.Contains(raw, flashCardActionReject) ||
+					strings.Contains(raw, "ops_reason_") != auto {
+					t.Errorf("自动来稿=%v，检查=%+v，发布位不对", auto, checks)
+				}
+			})
+		}
+	}
+}
+
+func TestOpsRepublishFailureCertainty(t *testing.T) {
+	for _, known := range []bool{true, false} {
+		j := opsExampleReprint(publishStageRepublishing)
+		j.Stage, j.FailedStage, j.Error = publishStageFailed, publishStageRepublishing, "重新发布须重新通过转载来源和已发、待发稿核对"
+		want := "重新发布没成功，稿子现在不在官网上，请联系管理员处理。"
+		if !known {
+			j.RepublishIntentKey = "unknown"
+			want = "重新发布没成功，稿子可能还没回到官网上，请联系管理员处理。"
+		}
+		card := buildReviewCardForCurrentState(j)
+		if !strings.Contains(cardJSON(t, card), "转载重新发布没成功") || !strings.Contains(opsCardBodyText(card), want) {
+			t.Error(opsCardBodyText(card))
+		}
+	}
+}
+
+func TestOpsFailureBeforePublication(t *testing.T) {
+	check := func(card map[string]any, title, reason string) {
+		t.Helper()
+		raw := cardJSON(t, card)
+		if strings.Contains(raw, "没发成") || !strings.Contains(raw, `"content":"`+title+`"`) || !strings.Contains(raw, reason) {
+			t.Errorf("发布前的错误应说明实际步骤 %s %s", title, opsCardBodyText(card))
+		}
+	}
+	for _, stage := range []string{publishStageCreated, publishStageFetching, publishStageRendering, publishStageMirroring, publishStageEnriching, publishStageAssessing, publishStageAssessingReview, publishStageStaging, publishStagePublicizing} {
+		j := opsExampleReprint(publishStageFailed)
+		j.FailedStage, j.Error, j.ReviewedBy, j.ReviewedAt, j.ReviewAction, j.ApprovedRiskVersion = stage, "", "", "", "", ""
+		check(buildReviewCardForCurrentState(j), "转载准备没成功", "准备转载稿没成功")
+	}
+	for _, tc := range []struct{ stage, err, title, reason string }{
+		{flashStageChecking, "检查服务未响应", "快讯检查没成功", "检查服务未响应"},
+		{flashStageWriting, "取原文：超时", "快讯原稿读不到", "原稿暂时读不到，请联系管理员处理。"},
+		{flashStageWriting, "模型报错", "快讯写稿没成功", "写稿没成功，请联系管理员处理。"},
+		{flashStageQueued, "写稿规范读不到", "快讯写稿没成功", "写稿没成功，请联系管理员处理。"},
+		{"", "", "快讯写稿没成功", "写稿没成功，请联系管理员处理。"},
+	} {
+		f := flashJob{FoodTalksSite: foodTalksMain.name, Stage: flashStageFailed, FailedStage: tc.stage, Error: tc.err, Version: 1}
+		if tc.stage == flashStageChecking {
+			f.Draft = &flashDraft{Title: "新稿"}
+		}
+		card := buildFlashCard(f, opsExampleNow(), f.siteName())
+		check(card, tc.title, tc.reason)
+		raw := cardJSON(t, card)
+		if f.Draft == nil {
+			if strings.Contains(raw, `"tag":"button"`) {
+				t.Error("无草稿不能重试或不发")
+			}
+		} else if !strings.Contains(raw, "重新检查") || !strings.Contains(raw, flashCardRetry) || !strings.Contains(raw, flashCardActionReject) {
+			t.Error("检查失败应允许重新检查或不发")
+		}
+	}
+	for _, actor := range []string{"ou_reviewer", publishAutoPublishActor} {
+		j, f := opsExampleReprint(publishStageFailed), opsExampleFlash(flashStageFailed)
+		j.ReviewedBy, f.ReviewedBy = actor, actor
+		if !strings.Contains(cardJSON(t, buildReviewCardForCurrentState(j)), "转载没发成") || !strings.Contains(cardJSON(t, buildFlashCard(f, opsExampleNow(), f.siteName())), "快讯没发成") {
+			t.Error("点了发布或自动发布动手后才是没发成")
+		}
+	}
+}
+
+func TestFlashNoDraftFailureDelivery(t *testing.T) {
+	for _, stage := range []string{"原稿读不到", "写稿没成功"} {
+		t.Run(stage, func(t *testing.T) {
+			env := newFlashTestEnv(t)
+			if stage == "写稿没成功" {
+				env.src["source"] = flashTestSource("source")
+				env.ai = func(string, string) (string, error) { return "", errors.New("写稿模型超时") }
+			}
+			job, _, err := env.p.store.create("source", "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = env.p.store.Update(job.ID, func(j *flashJob) { j.CreatedAt = env.p.now().Add(-48 * time.Hour).UTC().Format(time.RFC3339) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			env.p.Advance(job.ID)
+			got, err := env.p.store.ByID(job.ID)
+			if err != nil || got.Stage != flashStageFailed || got.FailedStage != flashStageWriting || got.Draft != nil {
+				t.Fatalf("未复现写稿前失败 %s %s %s %v", got.Stage, got.FailedStage, got.Error, err)
+			}
+			if !strings.Contains(cardJSON(t, env.p.card(got)), "快讯"+stage) {
+				t.Errorf("显示错误 %s", got.Error)
+			}
+			if env.cards.sentCount() != 0 || len(env.cards.updated) != 0 {
+				t.Error("首张卡之前失败不应下发或改卡")
+			}
+		})
+	}
+}

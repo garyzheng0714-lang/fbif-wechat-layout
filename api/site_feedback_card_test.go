@@ -253,7 +253,8 @@ func TestFlashCardFeedbackStatesAndIsolation(t *testing.T) {
 	for i := 0; i < 82; i++ {
 		huge.Draft.Body = append(huge.Draft.Body, fmt.Sprintf("第 %d 段", i))
 	}
-	if feishucard.ElementCount(composeFlashCard(huge, opsAwaiting, now, "FoodTalks", "", false)) <= feishucard.ElementLimit {
+	normal := flashCardElements(huge, opsAwaiting, now, "FoodTalks", "", huge.Draft.Title, opsLayout{})
+	if feishucard.ElementCount(opsCard("快讯", huge.Draft.Title, opsAwaiting, normal)) <= feishucard.ElementLimit {
 		t.Fatal("样本应先在常规态超出 200 元素以触发紧凑降级")
 	}
 	compactCard := buildFlashCard(huge, now, "FoodTalks")
@@ -266,7 +267,7 @@ func TestFlashCardFeedbackStatesAndIsolation(t *testing.T) {
 	}
 }
 
-func TestReprintCardFeedbackStatesAndCompact(t *testing.T) {
+func TestReprintCardFeedbackStatesAndProofLimit(t *testing.T) {
 	t.Setenv("AUTH_SESSION_SECRET", "feedback-card-test-secret")
 	makeReprint := func(id int64, stage string, autoIntake, autoPublished bool) publishJob {
 		j := reviewCardTestJob(stage)
@@ -361,16 +362,13 @@ func TestReprintCardFeedbackStatesAndCompact(t *testing.T) {
 	for i := range 200 {
 		huge.ProofreadReminder.Findings = append(huge.ProofreadReminder.Findings, publishProofreadFinding{Wrong: "错", Correct: "对", Evidence: fmt.Sprintf("第 %d 条", i)})
 	}
-	if feishucard.ElementCount(composeReprintCard(huge, opsAwaiting, time.Now(), "", false)) <= feishucard.ElementLimit {
-		t.Fatal("样本未超限")
-	}
 	compact := buildReviewBatchCard([]publishJob{huge})
 	assertCardFormsValidAndUnique(t, compact)
 	body := cardJSON(t, compact)
-	if feishucard.ElementCount(compact) > feishucard.ElementLimit || strings.Contains(body, "ops_feedback_form_") || strings.Contains(body, reviewCardIconField) {
-		t.Fatal("紧凑卡未收起反馈或仍然超限")
+	if feishucard.ElementCount(compact) > feishucard.ElementLimit || len(body) > 24*1024 || !strings.Contains(body, "ops_feedback_form_") || strings.Contains(body, reviewCardIconField) {
+		t.Fatal("校对折叠后应保留反馈且整卡不超限")
 	}
-	for _, want := range []string{siteFeedbackActionBasis, "第 199 条", opsRejectOpen, feishuCardActionApprove} {
+	for _, want := range []string{siteFeedbackActionBasis, "第 0 条", "处在成稿里看", opsRejectOpen, feishuCardActionApprove} {
 		if !strings.Contains(body, want) {
 			t.Error("紧凑卡缺少", want)
 		}
