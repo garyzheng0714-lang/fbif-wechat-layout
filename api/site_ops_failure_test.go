@@ -435,7 +435,7 @@ func TestFlashConfirmationAfterCreation(t *testing.T) {
 		retry     bool
 	}{
 		{"人工批准", "ou_reviewer", false, true},
-		{"系统批准尚未确认", publishAutoPublishActor, false, false},
+		{"系统批准尚未确认", publishAutoPublishActor, false, true},
 		{"已记自动发布", publishAutoPublishActor, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -464,12 +464,12 @@ func TestFlashConfirmationAfterCreation(t *testing.T) {
 			buttons := reviewCardActionButtons(card)
 			if !tc.retry {
 				if len(buttons) != 0 {
-					t.Error("系统自动发布待核对时不应有操作按钮")
+					t.Error("已记自动发布的任务不应有操作按钮")
 				}
 				return
 			}
 			if len(buttons) != 1 || buttons[0]["width"] != "fill" || buttons[0]["text"].(map[string]any)["content"] != "重新核对" || strings.Contains(body, "请联系管理员") {
-				t.Error("人工发布只应有一个通栏的重新核对按钮")
+				t.Error("尚未确认公开时只应有一个通栏的重新核对按钮，且不提示联系管理员")
 			}
 		})
 	}
@@ -486,10 +486,34 @@ func (s *flashConfirmationSite) GetFlash(ctx context.Context, id int64) (foodtal
 }
 
 func TestFlashRecheckButtonOnlyReadsRecordedID(t *testing.T) {
+	recheckRecordedFlash(t, opsExampleFlash(flashStageFailed))
+}
+
+func TestFlashRecheckKeepsAutomaticPublisher(t *testing.T) {
+	j := opsExampleFlash(flashStageFailed)
+	j.ReviewedBy, j.PublishIntentAt = publishAutoPublishActor, j.ReviewedAt
+	j.opsRecord.approve(j.ReviewedAt)
+	got, updated := recheckRecordedFlash(t, j)
+	if !got.AutoPublished || got.AutoPublishedAt == "" || got.AutoPublishedAt != got.PublishedAt ||
+		got.ReviewedBy != publishAutoPublishActor || got.ReviewedAt != j.ReviewedAt || got.AutoApprovedAt != j.AutoApprovedAt {
+		t.Fatalf("重新核对后应保留系统批准记录并记为自动发布，批准人 %q，记录 %+v", got.ReviewedBy, got.opsRecord)
+	}
+	// 即使原群能查到点核对的人，也不能把他当成发布人。
+	pipe := &publishPipeline{}
+	pipe.opsMembers.current.Store(&opsCardMembers{chat: got.CardChatID, names: map[string]string{"ou_reviewer": "李运营"}})
+	flash := &flashPipeline{now: opsExampleNow, cards: pipe.opsChatCards(got.CardChatID)}
+	raw := cardJSON(t, updated)
+	if !strings.Contains(raw, `"content":"快讯已发布"`) || !strings.Contains(raw, "已自动发布") ||
+		strings.Contains(raw, "李运营") || strings.Contains(raw, "ou_reviewer") || raw != cardJSON(t, flash.card(got)) {
+		t.Fatalf("原卡应显示已自动发布，不署核对人的姓名，实际 %s", opsCardBodyText(updated))
+	}
+}
+
+func recheckRecordedFlash(t *testing.T, j flashJob) (flashJob, map[string]any) {
+	t.Helper()
 	opsEnv(t)
 	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
 	env := newFlashTestEnv(t)
-	j := opsExampleFlash(flashStageFailed)
 	j.FlashID, j.PublishAttempts, j.Error = 902, 1, "建好了 902，读回没成：连接超时"
 	j.CardChatID, j.CardMessageID = "oc_flash_test", "om_flash_card_1"
 	if err := env.p.store.WriteLocked(flashJobDocument{NextID: j.ID + 1, Jobs: []flashJob{j}}); err != nil {
@@ -526,4 +550,8 @@ func TestFlashRecheckButtonOnlyReadsRecordedID(t *testing.T) {
 		t.Fatalf("重新核对应只查询原快讯，实际查询 %v，建稿 %d 次", site.reads, len(created))
 	}
 	t.Logf("官网查询 %v，建稿 %d 次", site.reads, len(created))
+	if !reflect.DeepEqual(env.cards.updatedIDs, []string{j.CardMessageID}) || len(env.cards.sent) != 0 {
+		t.Fatalf("核对后应只更新原卡，实际更新 %v，新发 %d 张", env.cards.updatedIDs, len(env.cards.sent))
+	}
+	return got, env.cards.updated[0]
 }

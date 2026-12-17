@@ -194,8 +194,7 @@ func appendFlashFailure(elements []any, job flashJob, state opsCardState, name s
 		}
 		switch {
 		case state == opsUncertain && job.FlashID > 0:
-			// 系统批准后，只有确认公开才会记 AutoPublished。此时也要看实际批准人。
-			retryable = retryable && job.ReviewedBy != publishAutoPublishActor && job.FailedStage == flashStagePublishing
+			retryable = retryable && job.FailedStage == flashStagePublishing
 			label, msg = "重新核对", flashConfirmationText(job, retryable)
 		case state == opsUncertain:
 			msg = "官网还没确认发布结果，请先去官网核对是否已经发上去，不要重复发布。"
