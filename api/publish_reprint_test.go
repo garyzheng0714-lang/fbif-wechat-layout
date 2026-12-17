@@ -356,7 +356,7 @@ func TestAutoReprintCardIsPublishSkipSource(t *testing.T) {
 	reprint := seed("simple-reprint", publishFlowAutoReprint)
 	raw, _ := json.Marshal(buildReviewBatchCard([]publishJob{reprint}))
 	text := string(raw)
-	for _, want := range []string{`"发布"`, `"不发"`, `"原文"`, `"type":"text"`, `"action":"` + feishuCardActionReject + `"`} {
+	for _, want := range []string{`"发布"`, `"不发"`, "查看原文", "预览成稿", `"action":"` + opsRejectOpen + `"`} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("自动转载卡上缺 %s：%s", want, text)
 		}
@@ -376,7 +376,7 @@ func TestAutoReprintCardIsPublishSkipSource(t *testing.T) {
 	if got.Stage != publishStageRejected {
 		t.Fatalf("不发要落 rejected：%s", got.Stage)
 	}
-	if label, _ := reviewBatchStatus(got); label != "不发" {
-		t.Fatalf("卡上状态要写不发：%s", label)
+	if label := buildReviewCardForCurrentState(got)["header"].(map[string]any)["title"].(map[string]any)["content"]; label != "转载已不发" {
+		t.Fatalf("卡上状态要写转载已不发：%v", label)
 	}
 }

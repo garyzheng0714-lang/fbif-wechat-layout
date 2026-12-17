@@ -409,7 +409,15 @@ func TestOpsHumanReprintAndArticleStillExpire(t *testing.T) {
 			if j.AutoPublished || j.UnpublishWindowHours != 8 || !j.UnpublishPolicySet || j.UnpublishWindowUntil == "" {
 				t.Fatal("人工通过稿的下线时限变了")
 			}
-			if action, _ := reviewBatchActionButton(j); action != nil || !strings.Contains(cardJSON(t, buildReviewDoneCard(j)), "下线窗口已结束") {
+			raw := cardJSON(t, buildReviewDoneCard(j))
+			if kind == "人工转载" {
+				if strings.Contains(raw, "小时内可下线") || strings.Contains(raw, `"action":"unpublish"`) {
+					t.Fatal("已过期转载仍显示下线时限或按钮")
+				}
+			} else if !strings.Contains(raw, "下线窗口已结束") {
+				t.Fatal("普通文章缺少过期说明")
+			}
+			if action, _ := reviewBatchActionButton(j); action != nil {
 				t.Fatal("已过期的稿还在显示下线按钮")
 			}
 			if _, err := env.pipeline.requestUnpublish(j.ID, "ou_reviewer", publishLifecycleCardVersion(j), "other"); err == nil || !strings.Contains(err.Error(), "超过下线窗口") || len(env.ft.updateStatuses) != 1 {

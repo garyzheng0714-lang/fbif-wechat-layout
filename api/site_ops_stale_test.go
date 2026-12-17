@@ -327,7 +327,7 @@ func TestStaleReviewFlashCloseAndReceipt(t *testing.T) {
 		t.Fatalf("系统清理的审核记录不对：%+v", j.opsRecord)
 	}
 	if cards.sentCount() != 0 || !slices.Equal(cards.updatedIDs, []string{f.CardMessageID}) || j.CardUpdateState != "" ||
-		j.CardUpdateAttempts != 1 || j.CardHash == "" || !strings.Contains(fmt.Sprint(cards.updated), "不发 · 系统清理") {
+		j.CardUpdateAttempts != 1 || j.CardHash == "" || !strings.Contains(fmt.Sprint(cards.updated), staleReviewReason) {
 		t.Fatal("快讯应只改一次原卡，写明系统清理")
 	}
 	p.flash.store.Callbacks.Drain(t.Context())
@@ -515,7 +515,11 @@ func TestStaleReviewCloseAndReceipts(t *testing.T) {
 				e.request(t, "POST", e.super, staleRun, 202, nil)
 				e.wait(t)
 			}
-			if message != j.ReviewCardMsgID || !strings.Contains(content, want) || strings.Contains(content, "system:") || strings.Contains(content, "上一版备注") {
+			visible := want
+			if timedOut {
+				visible = "满 30 小时无人处理，系统已自动关闭"
+			}
+			if message != j.ReviewCardMsgID || !strings.Contains(content, visible) || strings.Contains(content, "system:") || strings.Contains(content, "上一版备注") {
 				t.Fatalf("原卡未写清关闭原因或带了代号：%s", content)
 			}
 			closed := mustJob(t, e.env, 1)
@@ -846,7 +850,7 @@ func TestStaleReviewFlashWhileOriginalCardIsOnTheWay(t *testing.T) {
 	e.wait(t)
 	release()
 	j := waitFlashStage(t, p, 1, flashStageRejected)
-	if cards.sentCount() != 1 || len(cards.updated) != 1 || !strings.Contains(fmt.Sprint(cards.updated), "系统清理") ||
+	if cards.sentCount() != 1 || len(cards.updated) != 1 || !strings.Contains(fmt.Sprint(cards.updated), staleReviewReason) ||
 		j.CardHash == "" || j.pendingCleanupCard() {
 		t.Fatal("晚到的原卡盖掉了系统清理结果")
 	}
@@ -960,7 +964,7 @@ func TestStaleReviewWhileOriginalCardIsOnTheWay(t *testing.T) {
 	p.store.OnWrite(sync.OnceFunc(func() { close(written) }))
 	var messages []string
 	p.updateCard = func(_ context.Context, id string, card map[string]any) error {
-		if !strings.Contains(fmt.Sprint(card), "系统已关闭") {
+		if !strings.Contains(fmt.Sprint(card), "系统已自动关闭") {
 			t.Error("晚到的原卡没有改成已关闭")
 		}
 		messages = append(messages, id)

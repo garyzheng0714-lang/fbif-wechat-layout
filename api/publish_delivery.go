@@ -600,12 +600,13 @@ func registerPublishDeliverySettingsRoutes(mux *http.ServeMux, p *publishPipelin
 // opsChatCards 用审核卡那个飞书应用往网站自动运营群发卡；应用每次现取，管理后台换了应用不用重启。
 type opsChatCards struct {
 	chat     string
+	members  *opsMemberCache
 	notifier func() (*feishuNotifier, error)
 }
 
 // opsChatCards 往 chat 发卡的发卡器（快讯、客户投稿、每日抽查共用）。
 func (p *publishPipeline) opsChatCards(chat string) opsChatCards {
-	return opsChatCards{chat: chat, notifier: func() (*feishuNotifier, error) {
+	return opsChatCards{chat: chat, members: &p.opsMembers, notifier: func() (*feishuNotifier, error) {
 		if chat == "" || p.deliverySettings == nil {
 			return nil, errors.New("未配置网站自动运营群或审核应用")
 		}

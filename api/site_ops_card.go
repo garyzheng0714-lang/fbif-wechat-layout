@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -59,30 +61,22 @@ func (r reviewRefusal) validNote() bool {
 	return true
 }
 
-func opsReasonForm(id int64, button map[string]any, required bool, extra ...any) map[string]any {
-	label := "不发原因（可不选）"
-	if len(extra) > 0 {
-		label = "不发原因分类（可不选）"
-	}
-	if required {
-		label = "请选择下线原因"
-	}
+func opsReasonSelect(id int64, label string, required bool) map[string]any {
 	options := make([]any, 0, len(opsReasons))
 	for _, r := range opsReasons {
 		options = append(options, map[string]any{"text": feishucard.PlainText(r.label), "value": r.code})
 	}
-	button["name"] = fmt.Sprintf("ops_submit_%d", id)
-	button["form_action_type"] = "submit"
-	elements := []any{map[string]any{"tag": "select_static", "name": opsReasonField(id), "required": required, "placeholder": feishucard.PlainText(label), "options": options}}
-	elements = append(elements, extra...)
-	return map[string]any{"tag": "form", "name": fmt.Sprintf("ops_form_%d", id), "elements": append(elements, button)}
+	return map[string]any{"tag": "select_static", "name": opsReasonField(id), "type": "default", "width": "fill", "required": required, "placeholder": feishucard.PlainText(label), "options": options}
 }
 
-func reprintReasonForm(j publishJob) map[string]any {
-	return opsReasonForm(j.ID, reprintRejectButton(j), false, map[string]any{
-		"tag": "input", "name": reprintNoteField(j.ID), "width": "fill", "required": true, "max_length": siteFeedbackNoteMaxRunes,
-		"placeholder": feishucard.PlainText("具体不发原因（必填），例如只介绍促销折扣，没有行业信息"),
-	})
+func opsReasonForm(id int64, button map[string]any, required bool) map[string]any {
+	label := "不发原因（可不选）"
+	if required {
+		label = "请选择下线原因"
+	}
+	field := opsReasonSelect(id, label, required)
+	button["name"], button["form_action_type"] = fmt.Sprintf("ops_submit_%d", id), "submit"
+	return map[string]any{"tag": "form", "name": fmt.Sprintf("ops_form_%d", id), "vertical_spacing": "8px", "elements": []any{opsRow("8px", field, button)}}
 }
 
 // opsResumeAction 原卡上「恢复X自动发布」按钮。
@@ -94,10 +88,10 @@ func appendOpsPause(elements []any, line opsLine, id int64, pausedAt string) []a
 		return elements
 	}
 	label := line.info().label
-	b := reviewBatchButton("恢复"+label+"自动发布", "default", "")
+	b := feishucard.Button("恢复"+label+"自动发布", "default", "small", nil)
 	b["confirm"] = map[string]any{"title": feishucard.PlainText("确认已核对下线原因？"), "text": feishucard.PlainText("恢复后只处理符合条件的新稿，旧卡仍等人审核。")}
 	b["behaviors"] = []any{map[string]any{"type": "callback", "value": map[string]any{"action": opsResumeAction, "line": line.info().name, "job_id": id, "paused_at": pausedAt}}}
-	return append(elements, map[string]any{"tag": "markdown", "content": "**" + label + "已暂停自动发布**。24 小时内两篇自动稿被下线，请审核人查明原因后再恢复。"}, b)
+	return append(elements, opsNote(label+"已暂停自动发布。24 小时内两篇自动稿被下线，请审核人查明原因后再恢复。"), b)
 }
 
 // resumeOps 原卡上点了恢复自动发布（may 谁能点）；按钮数据读不懂回 handled=false。
@@ -209,6 +203,7 @@ const (
 	opsClosed        opsCardState = "closed"
 	opsOffline       opsCardState = "offline"
 	opsProgress      opsCardState = "progress"
+	opsUnpublishing  opsCardState = "unpublishing"
 	opsRejectOpen                 = "reject_open"
 	opsRejectCancel               = "reject_cancel"
 	opsRetry                      = "retry"
@@ -224,12 +219,14 @@ func (j publishJob) reprintCardState() opsCardState {
 		return opsFailed
 	case publishStageOffline:
 		return opsOffline
+	case publishStageUnpublishing, publishStageUnpublishingUpdating:
+		return opsUnpublishing
 	case publishStageRejected:
 		if j.ReviewedBy == publishStaleCleanupActor {
 			return opsClosed
 		}
 		return opsRejected
-	case publishStageSupersededDuplicate:
+	case publishStageSupersededDuplicate, publishStageAbandoned:
 		return opsClosed
 	}
 	if publishStageClassOf(j.Stage) == publishStageClassReconcile {
@@ -251,6 +248,8 @@ func (j flashJob) flashCardState() opsCardState {
 		return opsFailed
 	case flashStageOffline:
 		return opsOffline
+	case flashStageUnpublishing:
+		return opsUnpublishing
 	case flashStageRejected:
 		if j.ReviewedBy == publishStaleCleanupActor {
 			return opsClosed
@@ -278,7 +277,11 @@ func reprintFailureText(j publishJob) string {
 	case opsFailed:
 		switch {
 		case strings.HasPrefix(j.Error, "FoodTalks 退回："):
-			return "没发成，" + feishucard.SafeText(j.Error, 420)
+			message := "官网没收下：" + strings.TrimPrefix(j.Error, "FoodTalks 退回：")
+			if reprintCardRetryable(j) {
+				message = strings.TrimRight(message, "。") + "。改好后点下面重试。"
+			}
+			return message
 		case strings.Contains(j.Error, "姓名") || strings.Contains(j.Error, "审核人") || strings.Contains(j.Error, "责任编辑"):
 			return "没发成，没能读到点发布的人的群内真名。请确认审核应用能读取群成员后重试。"
 		case j.WaitingFoodTalksCredential:
@@ -308,4 +311,50 @@ func (j flashJob) flashUnpublishAvailable(now time.Time) bool {
 	}
 	at, err := time.Parse(time.RFC3339, j.PublishedAt)
 	return err == nil && now.Before(at.Add(defaultPublishUnpublishWindowHours*time.Hour))
+}
+
+type opsMemberCache struct {
+	current atomic.Pointer[opsCardMembers]
+}
+
+// 两条运营线共用同一个群的姓名缓存。只按原投递群和本次操作人取名，不把发布人当成下线人。
+func (c *opsMemberCache) name(chat, id string) string {
+	if c != nil && chat != "" && id != "" {
+		if members := c.current.Load(); members != nil && members.chat == chat {
+			return members.names[id]
+		}
+	}
+	return ""
+}
+
+// 仅用于显示姓名。发卡时读群成员，回调只查内存，权限始终以回调和任务的原群为准。
+type opsCardMembers struct {
+	chat  string
+	at    time.Time
+	names map[string]string
+}
+
+func (sender opsChatCards) prepareCardNames(ctx context.Context, now time.Time) {
+	if sender.members == nil || sender.chat == "" {
+		return
+	}
+	if old := sender.members.current.Load(); old != nil && old.chat == sender.chat && now.Sub(old.at) < 5*time.Minute {
+		return
+	}
+	notifier, err := sender.notifier()
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	members, err := notifier.listChatMembers(ctx, sender.chat)
+	if err != nil {
+		log.Printf("运营卡：暂时读不到群成员姓名：%v", err)
+		return
+	}
+	names := map[string]string{}
+	for _, m := range members {
+		names[m.OpenID] = m.Name
+	}
+	sender.members.current.Store(&opsCardMembers{sender.chat, now, names})
 }

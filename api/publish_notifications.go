@@ -579,6 +579,12 @@ func (p *publishPipeline) buildReviewBatchCard(ctx context.Context, jobID int64)
 		return nil, err
 	}
 	jobs = p.prepareReviewThumbs(ctx, jobs)
+	if len(jobs) == 1 && reprintOpsLine.owns(jobs[0]) {
+		if chat := jobs[0].cardTarget().sentTo; chat != "" && chat == foodTalksAutoOpsChatID() && !jobs[0].retiredOps() {
+			p.opsChatCards(chat).prepareCardNames(ctx, pipelineNow(p))
+		}
+		return p.reprintCard(jobs[0], jobs[0].reprintCardState()), nil
+	}
 	return buildReviewBatchCardWithIcons(jobs, p.reviewCardIconsForJob(ctx, job)), nil
 }
 

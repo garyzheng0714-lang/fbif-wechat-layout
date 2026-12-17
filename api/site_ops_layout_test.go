@@ -1,0 +1,521 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/riskcheck"
+)
+
+const (
+	opsExampleName      = "郑梽煌"
+	opsExamplePublished = "2026-12-17T09:02:00Z"
+	opsExampleReviewed  = "2026-12-17T09:03:00Z"
+	opsExampleRejected  = "2026-12-17T09:04:00Z"
+	opsExampleOffline   = "2026-12-17T09:18:00Z"
+)
+
+func opsExampleNow() time.Time { return time.Date(2026, 12, 17, 9, 20, 0, 0, time.UTC) }
+
+// 只造任务数据，布局、时间、链接、确认框、回调和表单均由线上同一套函数生成。
+func opsExampleReprint(stage string) publishJob {
+	j := cardGoldenReprint(764, stage)
+	j.Title = "行业观察｜零售业“山姆化”，美团们越变越“重”"
+	j.Summary, j.SourceName = "外卖起家的美团，正变得越来越像一家实体零售公司", "财经杂志"
+	j.SourceURL = "https://mp.weixin.qq.com/s/foodtalks-reprint-example"
+	j.ReviewCoverImgKey = "img_v3_0218f_8273ca45-c856-429b-a2fa-7e4268d5015g"
+	j.RiskLevel, j.RiskItems, j.RiskHeadline, j.RiskNotes = riskcheck.LevelPass, nil, "", ""
+	j.machineReview = machineReview{}
+	j.ProofreadReminder.Findings = []publishProofreadFinding{
+		{Wrong: "品牌可能商给不了", Correct: "品牌商可能给不了", Evidence: "现在是“消费者想买的东西，品牌可能商给不了”。"},
+		{Wrong: "先上线融合", Correct: "线上线下融合", Evidence: "还是美团们开始把关注点放在先上线融合，试图激活更多本地实体消费。"},
+	}
+	j.ContentFrozenVersion = j.ContentVersion
+	j.FoodTalksNewsID, j.ArticleURL, j.PublishedAt = 0, "", ""
+	j.UnpublishWindowHours = defaultPublishUnpublishWindowHours
+	j.UnpublishWindowUntil = ""
+	j.ReviewAction, j.ReviewedAt, j.ReviewedByName = publishReviewApprove, opsExampleReviewed, opsExampleName
+	j.ApprovedRiskVersion = publishReviewCardVersion(j)
+	switch stage {
+	case publishStageAwaitingReview:
+		j.ReviewedBy, j.ReviewedByName, j.ReviewedAt, j.ReviewAction, j.ApprovedRiskVersion = "", "", "", "", ""
+	case publishStagePublished, publishStageOffline, publishStageUnpublishing, publishStageUnpublishingUpdating, publishStageUnpublishReconciliationRequired, publishStageRepublishing, publishStageRepublishingUpdating, publishStageRepublishReconciliationRequired:
+		j.FoodTalksNewsID, j.ArticleURL, j.PublishedAt = 7659, "https://www.foodtalks.cn/news/7659", opsExamplePublished
+		j.ReviewedAt = opsExamplePublished
+		j.PublicationActor, j.PublicationActionAt = j.ReviewedBy, opsExampleOffline
+		switch stage {
+		case publishStagePublished:
+			j.PublicationAction, j.PublicationActionAt = publishPublicationActionPublish, opsExamplePublished
+		case publishStageRepublishing, publishStageRepublishingUpdating, publishStageRepublishReconciliationRequired:
+			j.PublicationAction = publishPublicationActionRepublish
+		default:
+			j.PublicationAction = publishPublicationActionUnpublish
+		}
+		if stage == publishStageOffline {
+			j.UnpublishedAt = opsExampleOffline
+		}
+	case publishStageRejected:
+		j.ReviewedAt, j.ReviewAction = opsExampleRejected, publishReviewReject
+		j.RejectReason, j.RejectNote = "unsuitable", "偏财经行业综述，缺少食品饮料具体案例和供应链数据，暂不适合转载。"
+	case publishStageFailed:
+		j.FailedStage, j.Error = publishStagePublicizing, "FoodTalks 退回：封面图尺寸不合要求（需要横图且宽度不少于 600 像素），分类和标签也没通过核验。"
+	}
+	return j
+}
+
+func opsExampleFlash(stage string) flashJob {
+	j := flashJob{ID: 41, Version: 1, Stage: stage, FoodTalksSite: foodTalksMain.name,
+		Draft: &flashDraft{
+			Title:  "元气森林宣布在湖北咸宁投建新生产基地，预计明年下半年投产",
+			Body:   []string{"12 月 17 日，元气森林宣布与湖北咸宁高新区签约，计划投资 6 亿元建设华中地区第二座自建工厂，主要规划无菌碳酸饮料及即饮茶产线，设计年产能约 4.5 亿瓶。", "元气森林方面表示，新基地预计于 2027 年下半年陆续投产，建成后将覆盖华中及华南部分区域配送，进一步缩短旺季补货周期并降低跨省运输成本。"},
+			Source: flashDraftSource{Name: "36氪", PublishedAt: "2026-12-17", URL: "https://36kr.com/p/foodtalks-flash-example"},
+			Hints:  []string{"6 亿元投资额是否包含二期用地，原文未作区分。"},
+		},
+		Checks: &flashChecks{Version: 1, Risk: riskcheck.Assessment{Level: riskcheck.LevelPass},
+			Unsupported: []string{"「设计年产能约 4.5 亿瓶」：原文只提到规划 4 条无菌产线，未写明具体年产能。"},
+			Avoid:       []string{"「华中地区第二座」（规范的改法：涉及排序表述，建议核对披露口径或改写。）"}},
+		ReviewedBy: "ou_reviewer", ReviewedAt: opsExampleReviewed,
+	}
+	j.AutoIntake = true
+	switch stage {
+	case flashStagePublished, flashStageOffline, flashStageUnpublishing:
+		j.FlashURL, j.FlashID, j.PublishedAt = "https://www.foodtalks.cn/flash/902", 902, opsExamplePublished
+		j.ReviewedAt = opsExamplePublished
+		if stage != flashStagePublished {
+			j.UnpublishActor = "ou_editor"
+		}
+		if stage == flashStageOffline {
+			j.UnpublishedAt, j.UnpublishReason = opsExampleOffline, "duplicate"
+		}
+	case flashStageAwaitingReview:
+		j.ReviewedBy, j.ReviewedAt = "", ""
+	case flashStageFailed:
+		j.Error, j.FailedStage = "官网暂时没收下这条快讯，请稍等几秒后点下面重试。", flashStagePublishing
+	case flashStageRejected:
+		j.ReviewedAt = opsExampleRejected
+	}
+	return j
+}
+
+type opsExample struct {
+	file, title, color string
+	card               map[string]any
+}
+
+func opsExamples(t *testing.T) []opsExample {
+	t.Helper()
+	t.Setenv("AUTH_SESSION_SECRET", "ops-card-example-only")
+	t.Setenv("WECHAT_UPLOAD_ORIGIN", "https://fbifmp-layout.foodtalks.cn")
+	now := opsExampleNow()
+	p := &publishPipeline{now: opsExampleNow}
+	p.opsMembers.current.Store(&opsCardMembers{chat: "oc_ops", at: now, names: map[string]string{
+		"ou_reviewer": opsExampleName, "ou_editor": opsExampleName,
+	}})
+	fp := &flashPipeline{now: opsExampleNow, cards: p.opsChatCards("oc_ops")}
+	var examples []opsExample
+	reprint := func(file, title, color string, j publishJob) {
+		state := j.reprintCardState()
+		if file == "2-填写不发原因" {
+			state = opsRejectForm
+		}
+		examples = append(examples, opsExample{"转载-" + file, title, color, p.reprintCard(j, state)})
+	}
+	flash := func(file, title, color string, j flashJob) {
+		j.CardChatID = "oc_ops"
+		var card map[string]any
+		switch file {
+		case "9-修改":
+			card = buildFlashEditCard(j, j.siteName())
+		case "补-填写不发原因":
+			card = renderFlashCard(j, opsRejectForm, now, j.siteName(), "")
+		default:
+			card = fp.card(j)
+		}
+		examples = append(examples, opsExample{"快讯-" + file, title, color, card})
+	}
+
+	pending := opsExampleReprint(publishStageAwaitingReview)
+	published := opsExampleReprint(publishStagePublished)
+	failed := opsExampleReprint(publishStageFailed)
+	closed := opsExampleReprint(publishStageRejected)
+	closed.ReviewedBy = publishStaleCleanupActor
+	closed.History = []opsAction{{Action: publishReviewReject, By: publishStaleCleanupActor, Reason: "满 30 小时无人处理，系统已关闭"}}
+	reprint("1-待审", "待审转载", "default", pending)
+	reprint("2-填写不发原因", "待审转载", "default", pending)
+	reprint("3-已发布", "转载已发布", "green", published)
+	reprint("4-没发成", "转载没发成", "red", failed)
+	reprint("5-已不发", "转载已不发", "grey", opsExampleReprint(publishStageRejected))
+	reprint("6-超时关闭", "转载已关闭", "grey", closed)
+	reprint("7-已下线", "转载已下线", "grey", opsExampleReprint(publishStageOffline))
+	reprint("8-发布中", "转载发布中", "blue", opsExampleReprint(publishStagePublicizing))
+	auto := opsExampleReprint(publishStagePublicizing)
+	auto.ReviewedBy, auto.ReviewedByName = publishAutoPublishActor, ""
+	reprint("补-自动发布中", "转载发布中", "blue", auto)
+
+	for label, stage := range map[string]string{
+		"建隐藏稿": publishStageReconciliationRequired, "翻公开": publishStagePublicizeReconciliationRequired,
+		"下线": publishStageUnpublishReconciliationRequired, "重新发布": publishStageRepublishReconciliationRequired,
+	} {
+		reprint("补-待核对-"+label, "转载待核对", "orange", opsExampleReprint(stage))
+	}
+	for label, stage := range map[string]string{
+		"收稿": publishStageCreated, "抓取": publishStageFetching, "排版": publishStageRendering, "搬图": publishStageMirroring,
+		"预填": publishStageEnriching, "查风险": publishStageAssessing, "复核": publishStageAssessingReview, "准备成稿": publishStageStaging,
+		"建隐藏稿中": publishStageStagingCreating, "翻公开中": publishStagePublicizingUpdating,
+		"重新发布中": publishStageRepublishing, "重新发布写入中": publishStageRepublishingUpdating,
+	} {
+		j := opsExampleReprint(stage)
+		if stage != publishStageStagingCreating && stage != publishStagePublicizingUpdating && j.PublicationAction == "" {
+			j.ReviewedBy, j.ReviewedAt, j.ReviewedByName = "", "", ""
+		}
+		reprint("补-"+label, "转载发布中", "blue", j)
+	}
+	reprint("补-下线中", "转载下线中", "blue", opsExampleReprint(publishStageUnpublishing))
+	reprint("补-下线写入中", "转载下线中", "blue", opsExampleReprint(publishStageUnpublishingUpdating))
+	reprint("补-重复关闭", "转载已关闭", "grey", opsExampleReprint(publishStageSupersededDuplicate))
+	reprint("补-已终止", "转载已关闭", "grey", opsExampleReprint(publishStageAbandoned))
+	closed.History[0].Reason = staleReviewReason
+	reprint("补-系统清理关闭", "转载已关闭", "grey", closed)
+	j := published
+	j.SourceURL = ""
+	reprint("补-已发布-无更新入口", "转载已发布", "green", j)
+	for label, state := range map[string]string{"更新排队": publishSourceResyncQueued, "准备更新": publishSourceResyncPreparing, "更新中": publishSourceResyncUpdating, "更新成功": publishSourceResyncSucceeded, "更新失败": publishSourceResyncFailed, "更新待核对": publishSourceResyncReconciliationRequired} {
+		j := published
+		j.SourceResyncState, j.SourceResyncCompletedAt, j.SourceResyncError = state, opsExampleOffline, "原文暂时无法读取"
+		reprint("补-"+label, "转载已发布", "green", j)
+	}
+	j = published
+	j.UnpublishWindowUntil = "2026-12-17T09:15:00Z"
+	reprint("补-下线窗口已过", "转载已发布", "green", j)
+	j = published
+	j.AutoPublished, j.UnpublishWindowHours = true, autoReprintUnpublishHours
+	reprint("补-自动发布下线表单", "转载已发布", "green", j)
+	j.PublicationAction, j.PublicationActor = publishPublicationActionRepublish, "ou_editor"
+	j.ReviewedBy = publishAutoPublishActor
+	reprint("补-自动稿重新发布成功", "转载已发布", "green", j)
+	j = opsExampleReprint(publishStageOffline)
+	j.AutoPublished, j.UnpublishReason, j.PausedAt = true, "duplicate", opsExampleOffline
+	reprint("补-自动发布暂停", "转载已下线", "grey", j)
+	j = failed
+	j.FoodTalksNewsID = 7659
+	reprint("补-已有隐藏稿可重试", "转载没发成", "red", j)
+	j.ApprovedRiskVersion, j.Error = "", "版本不一致"
+	reprint("补-不可重试", "转载没发成", "red", j)
+	for label, stage := range map[string]string{"下线失败": publishStageUnpublishing, "重新发布失败": publishStageRepublishing} {
+		j := opsExampleReprint(stage)
+		j.Stage, j.FailedStage = publishStageFailed, stage
+		reprint("补-"+label, "转载没发成", "red", j)
+	}
+	for label, reason := range map[string]string{"姓名读取失败": "审核人姓名", "来源未确认": "来源", "凭证失效": "凭证", "发布前核对失败": "核对未完成"} {
+		j := failed
+		j.Error, j.WaitingFoodTalksCredential = reason, label == "凭证失效"
+		reprint("补-"+label, "转载没发成", "red", j)
+	}
+	j = pending
+	j.RiskLevel = riskcheck.LevelBlock
+	reprint("补-风险阻断", "待审转载", "default", j)
+	j.RiskLevel = ""
+	reprint("补-检查未完成", "待审转载", "default", j)
+	j = pending
+	j.ReviewCoverImgKey, j.ProofreadReminder.Findings = "", nil
+	reprint("补-无封面无校对", "待审转载", "default", j)
+	j = pending
+	j.FoodTalksSite = foodTalksSiteTest
+	reprint("补-旧测试站只读", "待审转载", "default", j)
+	j = pending
+	j.CrossDuplicate = &siteMatch{Kind: siteMatchSameSource, Link: "待发快讯任务 #893"}
+	j.SiteDuplicateNewsID = 121
+	j.MachineReview, j.MachineReviewReason, j.AutoIntake = reviewHold, "待发资讯任务 #883 也有同题报道", true
+	reprint("补-待审重复提示", "待审转载", "default", j)
+	j = pending
+	for range 200 {
+		j.ProofreadReminder.Findings = append(j.ProofreadReminder.Findings, publishProofreadFinding{Wrong: "旧字", Correct: "新字", Evidence: "超长校对清单"})
+	}
+	reprint("补-收缩版", "待审转载", "default", j)
+
+	f := opsExampleFlash(flashStageAwaitingReview)
+	flash("1-待审", "待审快讯", "default", f)
+	flash("2-已发布", "快讯已发布", "green", opsExampleFlash(flashStagePublished))
+	flash("3-已下线", "快讯已下线", "grey", opsExampleFlash(flashStageOffline))
+	flash("4-没发成", "快讯没发成", "red", opsExampleFlash(flashStageFailed))
+	uncertain := opsExampleFlash(flashStageFailed)
+	uncertain.PublishAttempts = 1
+	flash("5-结果待核对", "快讯待核对", "orange", uncertain)
+	rejected := opsExampleFlash(flashStageRejected)
+	flash("6-已不发", "快讯已不发", "grey", rejected)
+	rejected.ReviewedBy = publishStaleCleanupActor
+	flash("7-系统清理关闭", "快讯已关闭", "grey", rejected)
+	flash("8-发布中", "快讯发布中", "blue", opsExampleFlash(flashStagePublishing))
+	retry := opsExampleFlash(flashStagePublishing)
+	retry.Retried, retry.FailedStage = true, flashStagePublishing
+	flash("补-重新发布中", "快讯发布中", "blue", retry)
+	autoFlash := opsExampleFlash(flashStagePublishing)
+	autoFlash.ReviewedBy = publishAutoPublishActor
+	flash("补-自动发布中", "快讯发布中", "blue", autoFlash)
+	flash("9-修改", "待审快讯", "default", f)
+	f.AutoIntake = false
+	flash("补-人工来稿", "待审快讯", "default", f)
+	flash("补-填写不发原因", "待审快讯", "default", f)
+	f.Checks.Risk.Level = riskcheck.LevelBlock
+	flash("补-人工稿风险阻断", "待审快讯", "default", f)
+	f.AutoIntake = true
+	flash("补-自动稿风险阻断", "待审快讯", "default", f)
+	f.Checks = nil
+	flash("补-检查未完成", "待审快讯", "default", f)
+	f = opsExampleFlash(flashStagePublished)
+	f.PublishedAt = "2026-12-16T01:00:00Z"
+	flash("补-下线窗口已过", "快讯已发布", "green", f)
+	f.AutoPublished = true
+	flash("补-自动发布下线表单", "快讯已发布", "green", f)
+	f = opsExampleFlash(flashStageOffline)
+	f.AutoPublished, f.PausedAt = true, opsExampleOffline
+	flash("补-自动发布暂停", "快讯已下线", "grey", f)
+	flash("补-下线中", "快讯下线中", "blue", opsExampleFlash(flashStageUnpublishing))
+	f = opsExampleFlash(flashStageUnpublishing)
+	f.Stage, f.FailedStage, f.Error, f.UnpublishIntentAt = flashStageFailed, flashStageUnpublishing, "下线没有成功，请核对官网状态。", opsExampleOffline
+	flash("补-下线失败", "快讯没发成", "red", f)
+	f.AutoPublished = true
+	flash("补-自动稿下线失败不可重试", "快讯没发成", "red", f)
+	f = opsExampleFlash(flashStageFailed)
+	f.FailedStage, f.Error, f.ReviewedBy, f.ReviewedAt = flashStageChecking, "检查未能完成，请稍后重试。", "", ""
+	flash("补-重新检查失败", "快讯没发成", "red", f)
+	f = opsExampleFlash(flashStageSkipped)
+	f.SkipReason = "已有同题报道"
+	flash("补-跳过", "快讯已关闭", "grey", f)
+	f = opsExampleFlash(flashStageChecking)
+	flash("补-重新检查", "快讯发布中", "blue", f)
+	f.PublishAfterCheck = "ou_editor"
+	flash("补-改好后检查", "快讯发布中", "blue", f)
+	f = flashJob{ID: 41, FoodTalksSite: foodTalksMain.name, Stage: flashStageQueued}
+	flash("补-排队无草稿", "快讯发布中", "blue", f)
+	f.Stage = flashStageWriting
+	f.Source = &flashSourceDoc{Article: flashSourceArticle{Title: "元气森林宣布投建新生产基地", SourceName: "36氪"}}
+	flash("补-写稿无草稿", "快讯发布中", "blue", f)
+	f.Stage, f.Error = flashStageFailed, "原稿暂时无法读取"
+	flash("补-无草稿不可重试", "快讯没发成", "red", f)
+	f = opsExampleFlash(flashStageAwaitingReview)
+	f.FoodTalksSite = foodTalksSiteTest
+	flash("补-旧测试站只读", "待审快讯", "default", f)
+	f = opsExampleFlash(flashStageAwaitingReview)
+	for range 100 {
+		f.Draft.Body = append(f.Draft.Body, "检查长正文能否完整收进一张卡。")
+	}
+	flash("补-收缩版", "待审快讯", "default", f)
+	return examples
+}
+
+// OPS_CARD_EXPORT_DIR 指定目录才落盘。只生成本地 JSON，不读样卡、不发消息。
+func TestExportOpsCards(t *testing.T) {
+	dir := os.Getenv("OPS_CARD_EXPORT_DIR")
+	if dir == "" {
+		t.Skip("未指定导出目录")
+	}
+	for _, sample := range opsExamples(t) {
+		exportCardFixture(t, dir, sample.file, sample.card)
+	}
+}
+
+func TestOpsCardsAllStates(t *testing.T) {
+	at := regexp.MustCompile(`(?i)<\s*/?at(?:\s|/?>)`)
+	tags := regexp.MustCompile(`(?i)</?font\b[^>]*>|<br\s*/?>`)
+	links := regexp.MustCompile(`url='[^']*'|\]\(https?://[^)]*\)`)
+	flashID := regexp.MustCompile(`(?:^|\D)41(?:\D|$)`)
+	internal := regexp.MustCompile(`(?i)[#＃]\s*\d+|任务(?:号|编号)?\s*\d|资讯编号|(?:^|\D)(?:764|893|883|7659|902)(?:\D|$)|(?:ou|om|oc)_|system:|(?:review|lifecycle)-v\d|auto_reprint|flash_(?:id|retry)|job_id`)
+	for _, sample := range opsExamples(t) {
+		t.Run(sample.file, func(t *testing.T) {
+			card := sample.card
+			if n := feishucard.ElementCount(card); n > feishucard.ElementLimit {
+				t.Fatalf("组件超限 %d", n)
+			}
+			assertCardFormsValidAndUnique(t, card)
+			header := card["header"].(map[string]any)
+			title := header["title"].(map[string]any)["content"]
+			if title != sample.title || header["template"] != sample.color {
+				t.Fatalf("卡头 %v 应为 %s %s", header, sample.title, sample.color)
+			}
+			icon := header["icon"].(map[string]any)
+			if sample.color != "default" && icon["color"] != sample.color || sample.color == "default" && icon["token"] != "approval_colorful" {
+				t.Fatal("图标颜色不对", icon)
+			}
+			walkCardNodes(card, func(m map[string]any) {
+				if m["tag"] == "at" {
+					t.Error("卡片不能艾特人")
+				}
+				if m["tag"] == "column" && m["corner_radius"] != nil {
+					t.Error("列不能写圆角")
+				}
+				for k, v := range m {
+					s, ok := v.(string)
+					if !ok {
+						continue
+					}
+					if at.MatchString(s) {
+						t.Fatalf("出现艾特标签 %s", s)
+					}
+					depth := 0
+					for _, tag := range tags.FindAllString(strings.ToLower(s), -1) {
+						switch {
+						case strings.HasPrefix(tag, "<font"):
+							depth++
+						case tag == "</font>":
+							depth--
+						case depth > 0:
+							t.Fatalf("font 里不能放 br %s", s)
+						}
+					}
+					if depth != 0 {
+						t.Errorf("font 没有成对出现 %s", s)
+					}
+					if k == "content" || k == "default_value" {
+						visible := links.ReplaceAllString(s, "")
+						if internal.MatchString(visible) || strings.HasPrefix(sample.file, "快讯-") && flashID.MatchString(visible) {
+							t.Errorf("卡面泄露内部编号 %s", s)
+						}
+					}
+				}
+				if strings.Contains(sample.file, "旧测试站") && (m["tag"] == "button" || m["tag"] == "form") {
+					t.Error("旧测试站只能看")
+				}
+			})
+			raw := cardJSON(t, card)
+			if strings.Contains(raw, reviewCardIconField) {
+				t.Error("卡面残留内部图标标记")
+			}
+			if strings.Contains(raw, "ops_feedback_form_") && !(strings.HasSuffix(sample.title, "已发布") || strings.HasPrefix(sample.title, "待审") && !strings.Contains(sample.file, "修改") && !strings.Contains(sample.file, "填写不发")) {
+				t.Error("不该有反馈表单")
+			}
+			if sample.color == "orange" && strings.Contains(raw, "retry") {
+				t.Error("待核对不能重试")
+			}
+		})
+	}
+}
+
+func TestOpsCardNamesFollowActorAndDeliveryChat(t *testing.T) {
+	p := &publishPipeline{now: opsExampleNow}
+	p.opsMembers.current.Store(&opsCardMembers{chat: "oc_ops", at: opsExampleNow(), names: map[string]string{
+		"ou_reviewer": "张编辑", "ou_editor": "李运营",
+	}})
+	flash := &flashPipeline{now: opsExampleNow, cards: p.opsChatCards("oc_ops")}
+	j := opsExampleReprint(publishStageOffline)
+	j.PublicationActor = "ou_editor"
+	f := opsExampleFlash(flashStageOffline)
+	f.CardChatID = "oc_ops"
+	check := func(card map[string]any, want bool) {
+		t.Helper()
+		raw := cardJSON(t, card)
+		if strings.Contains(raw, "李运营") != want || strings.Contains(raw, "张编辑") || strings.Contains(raw, opsExampleName) || strings.Contains(raw, "ou_editor") {
+			t.Fatalf("下线人或重发人错误，卡头 %v", card["header"])
+		}
+	}
+	check(p.reprintCard(j, j.reprintCardState()), true)
+	check(flash.card(f), true)
+	j.Stage, j.PublicationAction = publishStagePublished, publishPublicationActionRepublish
+	j.AutoPublished, j.UnpublishWindowHours = true, autoReprintUnpublishHours
+	check(p.reprintCard(j, j.reprintCardState()), true)
+	j.ReviewDeliveryChatIDs, f.CardChatID = []string{"oc_other"}, "oc_other"
+	check(p.reprintCard(j, j.reprintCardState()), false)
+	check(flash.card(f), false)
+	f.CardChatID, f.Stage, f.FailedStage = "oc_ops", flashStageRejected, flashStageUnpublishing
+	raw := cardJSON(t, flash.card(f))
+	if !strings.Contains(raw, "张编辑") || strings.Contains(raw, "李运营") {
+		t.Error("下线失败后再点不发，应显示点不发的人")
+	}
+}
+
+func TestOpsCardWindowsAndButtons(t *testing.T) {
+	j := opsExampleReprint(publishStagePublished)
+	f := opsExampleFlash(flashStagePublished)
+	published, err := time.Parse(time.RFC3339, opsExamplePublished)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(card map[string]any, action, hint string) {
+		t.Helper()
+		raw := cardJSON(t, card)
+		if strings.Contains(raw, `"action":"`+action+`"`) != (hint != "") || !strings.Contains(raw, hint) || strings.Contains(raw, "小时内可下线") != strings.Contains(hint, "小时内可下线") {
+			t.Fatalf("%v 下线按钮与实际窗口不符，应为 %q", card["header"], hint)
+		}
+	}
+	for _, hours := range []int{defaultPublishUnpublishWindowHours, 12} {
+		j.UnpublishWindowHours = hours
+		end := published.Add(time.Duration(hours) * time.Hour)
+		check(renderReprintCard(j, opsCardPublished, end.Add(-time.Second), ""), feishuCardActionUnpublish, fmt.Sprintf("%d 小时内可下线", hours))
+		check(renderReprintCard(j, opsCardPublished, end, ""), feishuCardActionUnpublish, "")
+	}
+	end := published.Add(defaultPublishUnpublishWindowHours * time.Hour)
+	check(buildFlashCard(f, end.Add(-time.Second), f.siteName()), flashCardActionUnpublish, fmt.Sprintf("%d 小时内可下线", defaultPublishUnpublishWindowHours))
+	check(buildFlashCard(f, end, f.siteName()), flashCardActionUnpublish, "")
+	j.AutoPublished, j.UnpublishWindowHours, f.AutoPublished = true, autoReprintUnpublishHours, true
+	check(renderReprintCard(j, opsCardPublished, end.Add(24*time.Hour), ""), feishuCardActionUnpublish, "下线不限时间")
+	check(buildFlashCard(f, end.Add(24*time.Hour), f.siteName()), flashCardActionUnpublish, "下线不限时间")
+}
+
+func TestOpsCardControls(t *testing.T) {
+	want := map[string][]string{
+		"转载-1-待审":       {`"action":"approve"`, `"action":"reject_open"`, "review_version", "校对提示", "ops_feedback_form_reprint_764", "opinion_reprint_764", "note_reprint_764", "ops_feedback_submit_reprint_764", "ops_basis", "ops_feedback"},
+		"转载-2-填写不发原因":   {"ops_form_764", "ops_reason_764", "ops_reject_note_764", "ops_submit_764", `"action":"reject"`, `"action":"reject_cancel"`, `"max_length":300`, "review_version"},
+		"转载-3-已发布":      {`"action":"update_latest"`, "update_latest_version", "更新到最新？", "lifecycle_version", "ops_basis"},
+		"转载-4-没发成":      {`"action":"retry"`, "封面图尺寸不合要求"},
+		"转载-7-已下线":      {`"action":"republish"`, "lifecycle_version"},
+		"转载-补-已有隐藏稿可重试": {`"action":"retry"`},
+		"转载-补-风险阻断":     {"force_approve", "无视风险阻断，强制发布？"},
+		"快讯-1-待审":       {"flash_approve", "flash_edit", "ops_reason_41", "flash_reject", "ops_basis", "ops_feedback"},
+		"快讯-2-已发布":      {"flash_unpublish", "https://www.foodtalks.cn/flash/902"},
+		"快讯-4-没发成":      {"flash_retry", "flash_reject"},
+		"快讯-9-修改":       {"flash_title", "flash_body", "flash_form_41", "flash_save_41", "flash_cancel_41"},
+		"快讯-补-改好后检查":    {opsExampleName, "改好了"},
+	}
+	for _, sample := range opsExamples(t) {
+		raw := cardJSON(t, sample.card)
+		for _, part := range want[sample.file] {
+			if !strings.Contains(raw, part) {
+				t.Errorf("%s 缺少 %s", sample.file, part)
+			}
+		}
+		delete(want, sample.file)
+		switch sample.file {
+		case "转载-1-待审":
+			if !strings.Contains(raw, publishPreviewURL(764)) || strings.Contains(raw, "ops_reject_note_") {
+				t.Error("待审应显示签名预览，点不发后才填原因")
+			}
+		case "转载-补-已发布-无更新入口":
+			if strings.Contains(raw, "update_latest") {
+				t.Error("无原文不应有更新入口")
+			}
+		case "快讯-补-下线失败", "快讯-补-重新检查失败":
+			if !strings.Contains(raw, "flash_retry") || strings.Contains(raw, "重试发布") {
+				t.Error("非发布步骤失败要显示原有的重试操作")
+			}
+		case "快讯-补-人工来稿":
+			if strings.Contains(raw, "ops_reason_") || !strings.Contains(raw, "flash_reject") || !strings.Contains(raw, "flash_approve") {
+				t.Error("人工稿直接显示发布和不发")
+			}
+		}
+	}
+	if len(want) != 0 {
+		t.Fatalf("少了应核对控件的卡片 %v", want)
+	}
+}
+
+func TestOpsCardFullTitleAndCover(t *testing.T) {
+	j := opsExampleReprint(publishStageAwaitingReview)
+	j.Title = strings.Repeat("长标题", 60) + "完整的末尾"
+	for _, cover := range []string{"", "img_v3_cover"} {
+		j.ReviewCoverImgKey = cover
+		card := buildReprintCard(j, opsAwaiting)
+		row := card["body"].(map[string]any)["elements"].([]any)[0].(map[string]any)
+		cols := row["columns"].([]any)
+		if !strings.Contains(cardJSON(t, row), j.Title) {
+			t.Fatal("标题被截短")
+		}
+		if cover == "" && len(cols) != 1 || cover != "" && (len(cols) != 2 || !strings.Contains(cardJSON(t, row), "80px 80px")) {
+			t.Fatal("封面尺寸或占位不对")
+		}
+	}
+}

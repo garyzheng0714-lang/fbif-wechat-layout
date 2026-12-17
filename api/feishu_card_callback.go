@@ -319,10 +319,10 @@ func (p *publishPipeline) articleCardAction(ctx context.Context, ev cardEvent, m
 			out.inPlace = true
 			if latest, err := p.store.ByID(job.ID); err == nil {
 				state := latest.reprintCardState()
-				if value.Action == opsRejectOpen && state == opsAwaiting {
+				if state == opsAwaiting && (value.Action == opsRejectOpen || value.Action == feishuCardActionReject && out.toastType == "error") {
 					state = opsRejectForm
 				}
-				out.card = buildReprintCard(latest, state)
+				out.card = p.reprintCard(latest, state)
 			}
 		}()
 	} else {
@@ -452,7 +452,7 @@ func (p *publishPipeline) handleReviewDecisionCardAction(ctx context.Context, jo
 	// 审核人身份唯一可信来源是 operator.open_id（cardkit 规范 04），不信 value 自带字段。
 	reviewed, err := p.reviewWithRiskVersion(ctx, job.ID, value.Action, actor, value.ReviewVersion, reviewRefusal{value.Reason, value.Note})
 	if err == errReprintNote {
-		return reviewCardOutcome{toastType: "error", toastContent: err.Error(), card: buildReviewCardForCurrentState(job)}
+		return reviewCardOutcome{toastType: "error", toastContent: err.Error(), card: p.reprintCard(job, opsRejectForm)}
 	}
 	if err != nil {
 		return reviewCardOutcome{toastType: "error", toastContent: err.Error()}

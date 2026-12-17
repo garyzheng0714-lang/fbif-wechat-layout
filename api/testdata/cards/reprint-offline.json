@@ -1,0 +1,159 @@
+{
+  "body": {
+    "direction": "vertical",
+    "elements": [
+      {
+        "columns": [
+          {
+            "direction": "vertical",
+            "elements": [
+              {
+                "tag": "div",
+                "text": {
+                  "content": "**首年销量破亿，冲进沃尔玛前五！这个女性能量饮料，靠青汁粉走红了**",
+                  "tag": "lark_md",
+                  "text_size": "heading-3"
+                }
+              },
+              {
+                "tag": "div",
+                "text": {
+                  "content": "靠青汁粉走红的女性能量饮料，凭什么首年销售额破亿冲进沃尔玛前五？",
+                  "lines": 2,
+                  "tag": "plain_text",
+                  "text_color": "grey",
+                  "text_size": "normal"
+                }
+              },
+              {
+                "tag": "div",
+                "text": {
+                  "content": "某某食品公众号",
+                  "lines": 1,
+                  "tag": "plain_text",
+                  "text_color": "grey",
+                  "text_size": "notation"
+                }
+              }
+            ],
+            "tag": "column",
+            "vertical_align": "top",
+            "vertical_spacing": "4px",
+            "weight": 1,
+            "width": "weighted"
+          },
+          {
+            "elements": [
+              {
+                "alt": {
+                  "content": "文章封面",
+                  "tag": "plain_text"
+                },
+                "corner_radius": "8px",
+                "img_key": "img_v3_cover_key",
+                "preview": true,
+                "scale_type": "crop_center",
+                "size": "80px 80px",
+                "tag": "img"
+              }
+            ],
+            "tag": "column",
+            "vertical_align": "top",
+            "width": "auto"
+          }
+        ],
+        "flex_mode": "none",
+        "horizontal_spacing": "12px",
+        "tag": "column_set"
+      },
+      {
+        "tag": "hr"
+      },
+      {
+        "columns": [
+          {
+            "elements": [
+              {
+                "tag": "div",
+                "text": {
+                  "content": "下线，原因是事实错误",
+                  "tag": "plain_text",
+                  "text_color": "grey",
+                  "text_size": "notation"
+                }
+              }
+            ],
+            "tag": "column",
+            "vertical_align": "center",
+            "weight": 1,
+            "width": "weighted"
+          },
+          {
+            "elements": [
+              {
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "action": "republish",
+                      "job_id": 105,
+                      "lifecycle_version": "lifecycle-v1:105:4b9ce8cd57b075dd"
+                    }
+                  }
+                ],
+                "confirm": {
+                  "text": {
+                    "content": "将使用原审核通过的版本恢复为公开状态。",
+                    "tag": "plain_text"
+                  },
+                  "title": {
+                    "content": "重新发布到 FoodTalks 正式站？",
+                    "tag": "plain_text"
+                  }
+                },
+                "size": "small",
+                "tag": "button",
+                "text": {
+                  "content": "重新发布",
+                  "tag": "plain_text"
+                },
+                "type": "default",
+                "width": "default"
+              }
+            ],
+            "tag": "column",
+            "vertical_align": "center",
+            "width": "auto"
+          }
+        ],
+        "flex_mode": "none",
+        "horizontal_spacing": "12px",
+        "tag": "column_set"
+      }
+    ],
+    "horizontal_align": "left",
+    "padding": "12px 16px 16px 16px",
+    "vertical_align": "top",
+    "vertical_spacing": "12px"
+  },
+  "config": {
+    "summary": {
+      "content": "转载已下线：首年销量破亿，冲进沃尔玛前五！这个女性能量饮料，靠青汁粉走红了"
+    },
+    "update_multi": true,
+    "width_mode": "default"
+  },
+  "header": {
+    "icon": {
+      "color": "grey",
+      "tag": "standard_icon",
+      "token": "close_outlined"
+    },
+    "template": "grey",
+    "title": {
+      "content": "转载已下线",
+      "tag": "plain_text"
+    }
+  },
+  "schema": "2.0"
+}

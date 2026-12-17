@@ -464,7 +464,7 @@ func TestOpsReprintProofreadOnOriginalCard(t *testing.T) {
 	if len(*calls) != 1 || len(j.ProofreadReminder.Findings) != 1 || len(*sent) != 0 || j.ProofreadReminder.State != "" {
 		t.Fatal(j.Stage, j.ProofreadReminder, len(*calls), len(*sent))
 	}
-	for _, want := range []string{"风险核查", "原句：", "错处：农业水产省", "改为：农林水产省"} {
+	for _, want := range []string{"校对提示", "原文：", "农业水产省", "→ **农林水产省**"} {
 		if !strings.Contains(raw, want) {
 			t.Fatal("首张卡缺少", want)
 		}

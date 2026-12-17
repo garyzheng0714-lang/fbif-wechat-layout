@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"fbif-wechat-layout/api/internal/beijing"
-	"fbif-wechat-layout/api/internal/feishucard"
 	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
@@ -117,7 +116,9 @@ func cardGoldenCases() map[string]any {
 	cases["article-batch"] = buildReviewBatchCard([]publishJob{pending, published})
 	cases["article-pending"] = buildReviewPendingCard(pending, pending.ReviewCoverImgKey)
 	cases["article-done"] = buildReviewDoneCard(published)
-	cases["reprint-batch"] = buildReviewBatchCard([]publishJob{reprintPending, reprintAuto, reprintOffline})
+	cases["reprint-awaiting"] = buildReviewBatchCard([]publishJob{reprintPending})
+	cases["reprint-published-auto"] = buildReviewCardForCurrentState(reprintAuto)
+	cases["reprint-offline"] = buildReviewCardForCurrentState(reprintOffline)
 
 	flashAwaiting := cardGoldenFlash(flashStageAwaitingReview)
 	cases["flash-awaiting"] = buildFlashCard(flashAwaiting, time.Time{}, "FoodTalks")
@@ -208,144 +209,4 @@ func firstDiffLine(want, got string) string {
 		}
 	}
 	return ""
-}
-
-func opsCardSamples() map[string]map[string]any {
-	cards := map[string]map[string]any{}
-	now := time.Date(2026, 12, 17, 2, 0, 0, 0, time.UTC)
-	for _, stage := range []string{publishStageAwaitingReview, publishStagePublicizing, publishStagePublished, publishStageRejected, publishStageOffline, publishStageFailed, publishStageReconciliationRequired} {
-		j := cardGoldenReprint(103, stage)
-		j.ContentFrozenVersion = j.ContentVersion
-		j.ReviewAction = publishReviewApprove
-		j.ApprovedRiskVersion = publishReviewCardVersion(j)
-		j.ProofreadReminder.Findings = []publishProofreadFinding{{Wrong: "每公升升", Correct: "每公升", Evidence: "每公升升的成本下降了。"}}
-		if stage != publishStagePublished && stage != publishStageOffline {
-			j.ArticleURL = ""
-			j.FoodTalksNewsID = 0
-			j.PublishedAt = ""
-		}
-		switch stage {
-		case publishStageRejected:
-			j.RejectReason, j.RejectNote = "duplicate", "同一件事昨天已报道。"
-		case publishStageFailed:
-			j.FailedStage, j.Error = publishStagePublicizing, "FoodTalks 退回：封面尺寸不合规"
-		}
-		state := j.reprintCardState()
-		cards["reprint-"+string(state)] = buildReprintCard(j, state)
-		switch state {
-		case opsAwaiting:
-			cards["reprint-reject-form"] = buildReprintCard(j, opsRejectForm)
-			j.RiskLevel = riskcheck.LevelBlock
-			cards["reprint-blocked"] = buildReprintCard(j, state)
-		case opsRejected:
-			j.ReviewedBy = publishStaleCleanupActor
-			j.History = []opsAction{{Action: publishReviewReject, By: publishStaleCleanupActor, Reason: "满 30 小时无人处理，系统已关闭"}}
-			cards["reprint-closed"] = buildReprintCard(j, j.reprintCardState())
-		case opsFailed:
-			j.FoodTalksNewsID = 88
-			cards["reprint-failed-after-create"] = buildReprintCard(j, state)
-		}
-	}
-	for _, stage := range []string{flashStageAwaitingReview, flashStageChecking, flashStagePublishing, flashStagePublished, flashStageOffline, flashStageFailed, flashStageRejected, flashStageSkipped} {
-		f := cardGoldenFlash(stage)
-		f.PublishedAt = now.Format(time.RFC3339)
-		if stage != flashStagePublished && stage != flashStageOffline {
-			f.FlashID = 0
-			f.FlashURL = ""
-			f.PublishedAt = ""
-		}
-		f.UnpublishReason = "duplicate"
-		f.Error = "封面校验未通过"
-		f.SkipReason = "网站已有同一件事的报道"
-		if stage == flashStageChecking {
-			f.PublishAfterCheck = "ou_editor"
-		}
-		render := func(state opsCardState) map[string]any { return renderFlashCard(f, state, now, "FoodTalks", "小王") }
-		state := f.flashCardState()
-		key := "flash-" + string(state)
-		if stage == flashStageChecking {
-			key = "flash-checking"
-		}
-		if stage == flashStageSkipped {
-			key = "flash-skipped"
-		}
-		cards[key] = render(state)
-		switch stage {
-		case flashStageAwaitingReview:
-			cards["flash-reject-form"] = render(opsRejectForm)
-			cards["flash-editing"] = render(opsEditing)
-		case flashStageRejected:
-			f.ReviewedBy = publishStaleCleanupActor
-			cards["flash-closed"] = render(f.flashCardState())
-		case flashStageFailed:
-			f.PublishAttempts = 1
-			cards["flash-reconciliation"] = render(f.flashCardState())
-		}
-	}
-	return cards
-}
-
-func TestOpsCardsAllStates(t *testing.T) {
-	t.Setenv("AUTH_SESSION_SECRET", "sample-only-preview-secret")
-	for name, card := range opsCardSamples() {
-		t.Run(name, func(t *testing.T) {
-			raw := cardJSON(t, card)
-			if count := feishucard.ElementCount(card); count > feishucard.ElementLimit {
-				t.Fatalf("组件超限 %d", count)
-			}
-			assertCardFormsValidAndUnique(t, card)
-			for _, blocked := range []string{"<at ", `\u003cat `, `"tag":"at"`, "测试站", "已暂停自动发布", "ou_reviewer", "ou_editor"} {
-				if strings.Contains(raw, blocked) {
-					t.Error("不应出现", blocked)
-				}
-			}
-			if strings.HasPrefix(name, "reprint-") {
-				for _, required := range []string{"img_v3_cover_key", "能量饮料", "凭什么", "风险核查", "每公升"} {
-					if !strings.Contains(raw, required) {
-						t.Error("缺少", required)
-					}
-				}
-				if name != "reprint-published" && !strings.Contains(raw, publishPreviewURL(103)) {
-					t.Error("缺少签名预览")
-				}
-			}
-			var need []string
-			switch name {
-			case "reprint-awaiting", "reprint-reject-form":
-				need = []string{"ops_form_103", "ops_reason_103", "ops_reject_note_103", "ops_submit_103", `"action":"reject"`, `"action":"approve"`, `"max_length":300`, "review_version", "ops_feedback_form_reprint_103", "opinion_reprint_103", "note_reprint_103", "ops_feedback_submit_reprint_103", "ops_feedback", "ops_basis"}
-			case "reprint-blocked":
-				need = []string{"force_approve"}
-			case "reprint-published":
-				need = []string{`"action":"unpublish"`, "lifecycle_version", "confirm", "https://www.foodtalks.cn/news/88"}
-			case "reprint-failed", "reprint-failed-after-create":
-				need = []string{`"action":"retry"`, "封面尺寸不合规"}
-			case "flash-failed":
-				need = []string{"flash_retry"}
-			case "flash-checking":
-				need = []string{"小王", "改好了"}
-			case "flash-published":
-				need = []string{"flash_unpublish", "https://www.foodtalks.cn/flash/9"}
-			case "reprint-reconciliation", "flash-reconciliation":
-				if strings.Contains(raw, "retry") {
-					t.Error("待核对不应出重试")
-				}
-			}
-			for _, want := range need {
-				if !strings.Contains(raw, want) {
-					t.Error("缺少", want)
-				}
-			}
-		})
-	}
-	j := cardGoldenReprint(103, publishStagePublished)
-	j.RiskLevel, j.RiskItems, j.RiskHeadline = riskcheck.LevelPass, nil, ""
-	j.UnpublishWindowUntil = "2020-01-01T00:00:00Z"
-	if raw := cardJSON(t, buildReviewCardForCurrentState(j)); strings.Contains(raw, "风险核查") || strings.Contains(raw, `"action":"unpublish"`) {
-		t.Fatal("空风险栏或过期下线按钮")
-	}
-	f := cardGoldenFlash(flashStagePublished)
-	f.PublishedAt = "2020-01-01T00:00:00Z"
-	if strings.Contains(cardJSON(t, buildFlashCard(f, time.Now(), f.siteName())), "flash_unpublish") {
-		t.Fatal("快讯下线窗口已过")
-	}
 }

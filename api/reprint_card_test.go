@@ -8,35 +8,34 @@ import (
 	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
-func TestReprintCardIdentifiesDestinationAndNewsID(t *testing.T) {
+func TestReprintCardLinksAndConfirmations(t *testing.T) {
 	t.Setenv("AUTH_SESSION_SECRET", "card-test-key")
 	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
-	for _, tc := range []struct{ site, label, admin, other string }{
-		{foodTalksSiteTest, "测试站", "https://admin-we-test.foodtalks.cn/", "https://admin-we.foodtalks.cn/"},
-		{foodTalksSiteMain, "正式站", "https://admin-we.foodtalks.cn/", "https://admin-we-test.foodtalks.cn/"},
-	} {
+	for _, tc := range []struct{ site, label string }{{foodTalksSiteTest, "测试站"}, {foodTalksSiteMain, "正式站"}} {
 		t.Run(tc.label, func(t *testing.T) {
 			j := reviewCardTestJob(publishStageAwaitingReview)
 			j.Flow, j.FoodTalksSite, j.FoodTalksNewsID = publishFlowAutoReprint, tc.site, 7318
 			j.ArticleURL = publishJobFrontURL(j) + "/news/7318"
 			for _, stage := range []string{publishStageAwaitingReview, publishStagePublished, publishStageOffline, publishStageRejected} {
 				j.Stage = stage
-				cards := []map[string]any{buildReviewBatchCard([]publishJob{j}), buildReviewCardForCurrentState(j)}
-				for _, card := range cards {
+				for _, card := range []map[string]any{buildReviewBatchCard([]publishJob{j}), buildReviewCardForCurrentState(j)} {
 					raw := cardJSON(t, card)
-					for _, want := range []string{"FoodTalks " + tc.label + "自动转载", "资讯编号 7318", tc.admin, "#72"} {
-						if !strings.Contains(raw, want) {
-							t.Errorf("%s 缺 %s", stage, want)
+					for _, hidden := range []string{"资讯编号", "admin-we", "#72", "FBIF文章多平台自动同步"} {
+						if strings.Contains(raw, hidden) {
+							t.Errorf("%s 卡面不应出现 %s", stage, hidden)
 						}
 					}
-					if strings.Contains(raw, tc.other) || strings.Contains(raw, "FBIF文章多平台自动同步") {
-						t.Errorf("%s 串站或误称多平台同步", stage)
+					if tc.site == foodTalksSiteTest {
+						if strings.Contains(raw, `"tag":"button"`) {
+							t.Error("旧测试站卡只读")
+						}
+						continue
 					}
 					if stage == publishStagePublished && !strings.Contains(raw, j.ArticleURL) {
 						t.Error("已发布缺访问链接")
 					}
-					if stage == publishStageAwaitingReview && !strings.Contains(raw, "点标题预览") {
-						t.Error("未指明预览入口")
+					if stage == publishStageAwaitingReview && (!strings.Contains(raw, publishPreviewURL(j.ID)) || !strings.Contains(raw, "预览成稿")) {
+						t.Error("缺少签名预览入口")
 					}
 				}
 			}
@@ -61,7 +60,7 @@ func TestReprintCardNoMisleadingStationOrEmptyID(t *testing.T) {
 	if strings.Contains(raw, "资讯编号 0") || strings.Contains(raw, "admin-we-") {
 		t.Error("未建草稿不该有管理入口")
 	}
-	if !strings.Contains(raw, "不改变发布状态") {
+	if !strings.Contains(raw, "选稿反馈") || !strings.Contains(raw, siteFeedbackActionOpinion) {
 		t.Error("选稿反馈与发布操作没有区分")
 	}
 	j.Flow, j.FoodTalksSite, j.AutoIntake = "", foodTalksSiteMain, false

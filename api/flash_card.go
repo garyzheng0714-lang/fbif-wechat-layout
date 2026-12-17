@@ -1,18 +1,9 @@
 package main
 
-// flash_card.go — 快讯审核卡（飞书卡片 JSON 2.0，和文章审核卡同一套规矩：不用 emoji、通过按钮要二次确认、
-// update_multi 让群里所有人看到同一张）。只发网站自动运营群（foodTalksAutoOpsChatID）。
-//
-// 卡上照规范的交付格式摆：标题、正文、来源、要核实的；再往下是机器查出的问题（对原文、不推荐说法），
-// 风险检查只在没通过时显示（用户 2026-11-30 嫌卡片太复杂，选了「两个按钮，改完直接发」）。
-// 待审核时按钮：发布、不发，旁边一个修改。点修改整张卡换成编辑框（同一张卡原位换），点改好并发布后版本加一、
-// 重新查，查完能发就直接发，不用再点一次；查出不能发的回到待审核。
-// 按钮里带 flash_id 和 version，卡片不是最新一版就不认。
-
+// 快讯审核卡。修改只切换临时视图，提交和取消仍走原回调。
 import (
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -56,72 +47,154 @@ func renderFlashCard(job flashJob, state opsCardState, now time.Time, site, name
 }
 
 func composeFlashCard(job flashJob, state opsCardState, now time.Time, site, name string, compact bool) map[string]any {
-	editing := state == opsEditing
-	var elements []any
-	md := func(content string) {
-		elements = append(elements, map[string]any{"tag": "div", "text": map[string]any{"tag": "lark_md", "content": content}})
-	}
-	plain := func(content string) {
-		elements = append(elements, map[string]any{"tag": "div", "text": map[string]any{"tag": "plain_text", "content": content}})
-	}
-	grey := func(content string) { md("<font color='grey'>" + content + "</font>") }
-
-	draft := job.Draft
-	switch {
-	case draft == nil:
-		title := "#" + strconv.FormatInt(job.ID, 10)
-		if job.Source != nil {
-			title += " " + feishucard.SafeText(job.Source.Article.Title, 80)
-		}
-		md("**" + title + "**")
-	case editing:
-		elements = append(elements, flashEditForm(job, site))
-	default:
-		title := feishucard.SafeText(draft.Title, 100)
-		link := draft.Source.URL
-		if job.Stage == flashStagePublished {
-			link = job.FlashURL
-		}
-		if url := feishucard.SafeURL(link); url != "" {
-			title = "[" + title + "](" + url + ")"
-		}
-		md("**" + title + "**")
+	var title, meta, source, published string
+	var text []any
+	if d := job.Draft; d != nil {
+		title, source = d.Title, d.Source.URL
+		meta = strings.TrimSpace(d.Source.Name + "　" + flashDay(d.Source.PublishedAt))
+		muted := state == opsRejected || state == opsOffline || state == opsClosed
+		body := d.Body
 		if compact {
-			plain(strings.Join(draft.Body, "\n\n"))
-		} else {
-			for _, p := range draft.Body {
-				plain(p)
-			}
+			body = []string{strings.Join(body, "\n\n")}
 		}
-		src := draft.Source
-		line := "来源：" + feishucard.SafeOrDash(src.Name, 40)
-		if src.Title != "" {
-			label := "《" + feishucard.SafeText(src.Title, 80) + "》"
-			if link := feishucard.SafeURL(src.URL); link != "" {
-				label = "[" + label + "](" + link + ")"
-			}
-			line += " " + label
+		for _, p := range body {
+			text = append(text, opsPlain(p, "normal", muted, 0))
 		}
-		if src.PublishedAt != "" {
-			line += " " + feishucard.SafeText(src.PublishedAt, 20)
-		}
-		grey(line)
+	} else if job.Source != nil {
+		src := job.Source.Article
+		title, source = src.Title, src.URL
+		meta = strings.TrimSpace(src.SourceName + "　" + flashDay(src.PublishedAt))
 	}
+	if source == "" {
+		source = job.SourceURL
+	}
+	if title = opsVisible(title); title == "" {
+		title = "快讯"
+	}
+	if state == opsCardPublished {
+		published = job.FlashURL
+	}
+	if state == opsEditing && job.Draft != nil && !job.retiredOps() {
+		return opsCard("快讯", title, state, []any{flashEditForm(job, site, source, compact)})
+	}
+	elements := []any{opsHero(title, published, meta, "", "8px", text)}
+	if job.retiredOps() {
+		return opsCard("快讯", title, state, append(elements, opsNote(retiredOpsMessage)))
+	}
+	version := flashFeedbackVersion(job)
+	switch state {
+	case opsAwaiting, opsRejectForm, opsCardPublished, opsFailed, opsUncertain:
+		var buttons []map[string]any
+		if job.Stage == flashStageAwaitingReview && job.Draft != nil {
+			edit := flashCardButton("修改", "primary_text", flashCardActionEdit, job)
+			edit["size"] = "tiny"
+			edit["icon"] = map[string]any{"tag": "standard_icon", "token": "edit_outlined"}
+			buttons = append(buttons, edit)
+		}
+		if version != "" {
+			buttons = append(buttons, siteFeedbackBasisButton(opsFlash, job.ID, version))
+		}
+		elements = opsLinks(elements, published, "打开官网快讯", source, "12px", buttons...)
+	}
+	switch state {
+	case opsAwaiting, opsRejectForm:
+		elements = flashCardChecks(elements, job, compact)
+		if job.Draft != nil {
+			reject := flashCardButton("不发", "default", flashCardActionReject, job)
+			reject["size"] = "medium"
+			var publish map[string]any
+			if flashApproveBlocked(job, job.Version) == "" {
+				publish = opsWide(flashCardPublishButton("发布", flashCardActionApprove, job, site))
+			}
+			switch {
+			case job.AutoIntake || state == opsRejectForm:
+				if publish != nil {
+					elements = append(elements, publish)
+				}
+				elements = append(elements, opsReasonForm(job.ID, reject, false))
+				if state == opsRejectForm {
+					elements = append(elements, flashCardButton("返回", "default", flashRejectCancel, job))
+				}
+			case publish != nil:
+				elements = append(elements, opsPair(publish, reject))
+			default:
+				elements = append(elements, opsWide(reject))
+			}
+		}
+	case opsFailed, opsUncertain:
+		msg := job.Error
+		trail := ""
+		if job.ReviewedAt != "" && job.ReviewedBy != publishAutoPublishActor {
+			trail = opsActionText(name, job.ReviewedAt, "点了发布")
+		}
+		if job.FailedStage == flashStageUnpublishing {
+			trail = opsActionText(name, job.UnpublishIntentAt, "点了下线")
+		}
+		if state == opsUncertain {
+			msg = "官网还没确认发布结果，请先去官网核对是否已经发上去，不要重复发布。"
+		}
+		if msg == "" {
+			msg = "没发成，请核对稿件和官网状态。"
+		}
+		elements = append(elements, opsFailure(state, msg, trail))
+		if state == opsFailed && !job.AutoPublished && job.Draft != nil {
+			// 重试从失败的那一步继续，下线或重新检查失败时不能写成再次发布。
+			label := "重试"
+			if job.FailedStage == flashStagePublishing {
+				label = "重试发布"
+			}
+			retry := flashCardButton(label, "primary_filled", flashCardRetry, job)
+			elements = append(elements, opsPair(retry, flashCardButton("不发", "default", flashCardActionReject, job)))
+		}
+	default:
+		available := job.Draft != nil && job.flashUnpublishAvailable(now)
+		elements = append(elements, map[string]any{"tag": "hr"}, opsNote(flashCardStatus(job, name, available)))
+		if available {
+			b := flashCardButton("下线", "danger", flashCardActionUnpublish, job)
+			b["confirm"] = map[string]any{"title": feishucard.PlainText("下线这条快讯？"), "text": feishucard.PlainText("下线后快讯将从网站隐藏。")}
+			elements = append(elements, opsReasonForm(job.ID, b, true))
+		}
+	}
+	if state == opsAwaiting || state == opsCardPublished {
+		elements = appendOpsFeedback(elements, opsFlash, job.ID, version, compact)
+	}
+	if job.Stage != flashStageAwaitingReview {
+		elements = appendOpsPause(elements, flashOpsLine, job.ID, job.PausedAt)
+	}
+	return opsCard("快讯", title, state, elements)
+}
 
-	if draft != nil && !editing {
-		if len(draft.Hints) > 0 {
-			md("**要核实**\n" + flashCardList(draft.Hints))
+// 校对记录由 flashWriter.verify 和 flashAvoidHits 将引用和说明写在同一串里。没有说明时只呈现原话。
+func flashProofNote(label, item string) string {
+	quote, why, _ := strings.Cut(item, "」：")
+	if why == "" {
+		if before, after, ok := strings.Cut(item, "」（规范的改法："); ok {
+			quote, why = before, strings.TrimSuffix(after, "）")
+		}
+	}
+	note := "**" + label + "**　<font color='red'>" + opsText(strings.Trim(quote, "「」")) + "</font>"
+	if why != "" {
+		note += "<br><font color='grey'>" + opsText(why) + "</font>"
+	}
+	return note
+}
+
+func flashCardChecks(elements []any, job flashJob, compact bool) []any {
+	var notes []string
+	if job.Draft != nil {
+		for _, h := range job.Draft.Hints {
+			notes = append(notes, "**要核实**　"+opsText(h))
 		}
 		if c := job.Checks; c != nil && c.Version == job.Version {
-			if len(c.Unsupported) > 0 {
-				md("**对原文没对上**\n" + flashCardList(c.Unsupported))
+			for _, item := range c.Unsupported {
+				notes = append(notes, flashProofNote("对原文没对上", item))
 			}
-			if len(c.Avoid) > 0 {
-				md("**规范里不推荐的说法**\n" + flashCardList(c.Avoid))
+			for _, item := range c.Avoid {
+				notes = append(notes, flashProofNote("不推荐说法", item))
 			}
 			if c.Risk.Level != riskcheck.LevelPass {
-				shown, folded := feishucard.RiskSplit(c.Risk.Items)
-				md(flashCardRisk(c.Risk, shown))
+				shown, folded := feishucard.RiskSplit(opsRiskItems(c.Risk.Items))
+				elements = append(elements, map[string]any{"tag": "div", "text": map[string]any{"tag": "lark_md", "content": flashCardRisk(c.Risk, shown)}})
 				if fold := feishucard.RiskFold(folded); fold != nil {
 					elements = append(elements, fold)
 				}
@@ -129,53 +202,19 @@ func composeFlashCard(job flashJob, state opsCardState, now time.Time, site, nam
 		}
 	}
 	if job.SpecNote != "" {
-		grey(feishucard.SafeText(job.SpecNote, 160))
+		elements = append(elements, opsNote(job.SpecNote))
 	}
-	if job.AutoIntake && job.Stage == flashStageAwaitingReview && job.MachineReview == reviewHold {
-		plain("等人看：" + job.MachineReviewReason)
+	if job.AutoIntake && job.MachineReview == reviewHold {
+		elements = append(elements, opsNote("等人看："+job.MachineReviewReason))
 	}
-	if status := flashCardStatus(job, site, name); status != "" {
-		md(status)
-	}
-	if !editing {
-		if row := flashCardButtons(job, site, now, state); row != nil {
-			elements = append(elements, row)
-		}
-	}
-	if !editing && (job.AutoIntake || state == opsRejectForm) && job.Stage == flashStageAwaitingReview {
-		elements = append(elements, opsReasonForm(job.ID, flashCardButton("不发", "default", flashCardActionReject, job), false))
-	}
-	if !editing {
-		if version := flashFeedbackVersion(job); version != "" {
-			elements = append(elements, siteFeedbackCardElements(opsFlash, job.ID, version, compact)...)
-		}
-	}
-	if state == opsRejectForm {
-		elements = append(elements, feishucard.InlineButtons(flashCardButton("返回", "default", flashRejectCancel, job)))
-	}
-	if job.Stage != flashStageAwaitingReview {
-		elements = appendOpsPause(elements, flashOpsLine, job.ID, job.PausedAt)
-	}
-	subtitle := flashStageLabel(job.Stage) + " #" + strconv.FormatInt(job.ID, 10)
-	if job.Version > 1 {
-		subtitle += " 第 " + strconv.Itoa(job.Version) + " 版"
-	}
-	return feishucard.Card(feishucard.Header("wathet", site+" 快讯", subtitle), map[string]any{"elements": elements})
-}
-
-func flashCardList(items []string) string {
-	lines := make([]string, 0, len(items))
-	for _, item := range items {
-		lines = append(lines, "- "+feishucard.SafeText(item, 200))
-	}
-	return strings.Join(lines, "\n")
+	return opsProofread(elements, notes, true, compact)
 }
 
 // flashCardRisk 风险一行结论，加上首屏那几条已证实的；其余折叠在下面（feishucard.RiskFold，红线 35）。
 func flashCardRisk(r riskcheck.Assessment, shown []riskcheck.Item) string {
 	head := "**风险检查** " + riskcheck.LevelLabel(r.Level)
 	if r.Headline != "" {
-		head += "：" + feishucard.SafeText(r.Headline, 100)
+		head += "：" + feishucard.SafeText(opsVisible(r.Headline), 100)
 	}
 	for _, item := range shown {
 		head += "\n- " + feishucard.RiskItemLine(item)
@@ -183,79 +222,47 @@ func flashCardRisk(r riskcheck.Assessment, shown []riskcheck.Item) string {
 	return head
 }
 
-func flashCardStatus(job flashJob, site, name string) string {
-	who := feishucard.SafeText(name, 60)
-	if who != "" {
-		who += " "
-	}
+func flashCardStatus(job flashJob, name string, available bool) string {
 	switch job.Stage {
 	case flashStageWriting, flashStageQueued:
-		return "<font color='grey'>写稿中</font>"
+		return "写稿中"
 	case flashStageChecking:
 		if feishu.OpenIDSafe(job.PublishAfterCheck) {
-			return "<font color='grey'>" + who + "改好了，检查完就发</font>"
+			return name + "改好了，检查完就发"
 		}
-		return "<font color='grey'>改过了，正在重新检查</font>"
+		return "改过了，正在重新检查"
 	case flashStagePublishing:
-		return feishucard.PublishingStatus(who, site)
-	case flashStagePublished:
-		lead := who + "发布了"
-		if job.AutoPublished {
-			lead = "已自动发布"
+		if job.ReviewedBy == publishAutoPublishActor {
+			return "正在自动发布到 FoodTalks"
 		}
-		return feishucard.PublishedStatus(lead, site, job.FlashURL)
+		return name + "点了发布，正在发到 FoodTalks"
+	case flashStagePublished:
+		if job.AutoPublished {
+			return opsPublishedText("", job.PublishedAt, "已自动发布", available, 0)
+		}
+		return opsPublishedText(name, job.PublishedAt, "发布", available, defaultPublishUnpublishWindowHours)
 	case flashStageUnpublishing:
-		return "正在下线"
+		return name + "正在下线"
 	case flashStageOffline:
-		return "已下线，原因是" + reasonLabel(job.UnpublishReason)
+		text := opsActionText(name, job.UnpublishedAt, "已下线")
+		if reason := reasonLabel(job.UnpublishReason); reason != "" {
+			text += "，原因是" + reason
+		}
+		return text
 	case flashStageRejected:
 		if job.ReviewedBy == publishStaleCleanupActor {
-			return "<font color='grey'>不发 · 系统清理</font>"
+			return staleReviewReason
 		}
-		return "<font color='grey'>" + who + "选了不发</font>"
+		return opsActionText(name, job.ReviewedAt, "选了不发")
 	case flashStageSkipped:
-		return "<font color='grey'>不写：" + feishucard.SafeText(job.SkipReason, 120) + "</font>"
-	case flashStageFailed:
-		if job.flashCardState() == opsUncertain {
-			return "官网还没确认发布结果，请先核对，不要重复发布。"
-		}
-		return "<font color='red'>没发成：" + feishucard.SafeText(job.Error, 160) + "</font>"
+		return "不写：" + job.SkipReason
+	default:
+		return "正在处理快讯"
 	}
-	return ""
 }
 
 func flashCardButton(label, kind, action string, job flashJob) map[string]any {
 	return feishucard.Button(label, kind, "small", map[string]any{"action": action, "flash_id": job.ID, "version": job.Version})
-}
-
-func flashCardButtons(job flashJob, site string, now time.Time, state opsCardState) map[string]any {
-	if job.Draft == nil {
-		return nil
-	}
-	switch job.Stage {
-	case flashStageAwaitingReview:
-		var buttons []map[string]any
-		if flashApproveBlocked(job, job.Version) == "" {
-			buttons = append(buttons, flashCardPublishButton("发布", flashCardActionApprove, job, site))
-		}
-		if !job.AutoIntake && state != opsRejectForm {
-			buttons = append(buttons, flashCardButton("不发", "default", flashCardActionReject, job))
-		}
-		buttons = append(buttons, flashCardButton("修改", "text", flashCardActionEdit, job))
-		return feishucard.InlineButtons(buttons...)
-	case flashStagePublished:
-		if job.flashUnpublishAvailable(now) {
-			b := flashCardButton("下线", "danger", flashCardActionUnpublish, job)
-			b["confirm"] = map[string]any{"title": feishucard.PlainText("下线这条快讯？"), "text": feishucard.PlainText("下线后快讯将从网站隐藏。")}
-			return opsReasonForm(job.ID, b, true)
-		}
-	case flashStageFailed:
-		if job.AutoPublished || job.flashCardState() == opsUncertain {
-			return nil
-		}
-		return feishucard.InlineButtons(flashCardButton("重试", "primary", flashCardRetry, job), flashCardButton("不发", "default", flashCardActionReject, job))
-	}
-	return nil
 }
 
 // flashCardPublishButton 会立刻公开的按钮（发布、改好并发布）都要再确认一次。
@@ -269,7 +276,7 @@ func flashCardPublishButton(label, action string, job flashJob, site string) map
 }
 
 // flashEditForm 编辑框：标题一行、正文一段一行，点改好并发布后版本加一、重新查，查完能发就直接发。
-func flashEditForm(job flashJob, site string) map[string]any {
+func flashEditForm(job flashJob, site, source string, compact bool) map[string]any {
 	title := map[string]any{
 		"tag": "input", "name": "flash_title", "width": "fill", "required": true,
 		"label": feishucard.PlainText("标题"), "label_position": "top",
@@ -279,17 +286,17 @@ func flashEditForm(job flashJob, site string) map[string]any {
 		"tag": "input", "name": "flash_body", "width": "fill", "required": true, "input_type": "multiline_text",
 		"label": feishucard.PlainText("正文，一行一段"), "label_position": "top",
 		"default_value": strings.Join(job.Draft.Body, "\n"), "max_length": 1000,
-		"rows": 8, "auto_resize": true, "max_rows": 16,
+		"rows": 6, "auto_resize": true, "max_rows": 16,
 	}
 	save := flashCardPublishButton("改好并发布", flashCardActionSave, job, site)
 	save["name"] = fmt.Sprintf("flash_save_%d", job.ID)
 	save["form_action_type"] = "submit"
 	cancel := flashCardButton("不改了", "default", flashCardActionCancel, job)
 	cancel["name"] = fmt.Sprintf("flash_cancel_%d", job.ID)
-	return map[string]any{
-		"tag": "form", "name": fmt.Sprintf("flash_form_%d", job.ID),
-		"elements": []any{title, body, feishucard.InlineButtons(save, cancel)},
-	}
+	fields := opsLinks([]any{title, body}, "", "", source, "")
+	fields = flashCardChecks(fields, job, compact)
+	buttons := opsColumns("8px", opsColumn("", true, opsWide(save)), opsColumn("", true, opsWide(cancel)))
+	return map[string]any{"tag": "form", "name": fmt.Sprintf("flash_form_%d", job.ID), "vertical_spacing": "12px", "elements": append(fields, buttons)}
 }
 
 // cardAction 快讯卡上的按钮（may 谁能点）；这条线没开、按钮数据读不懂回 handled=false，交给文章审核卡。

@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"fbif-wechat-layout/api/internal/feishu"
-	"fbif-wechat-layout/api/internal/feishucard"
 	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
@@ -153,22 +152,6 @@ func (p *publishPipeline) lookupReviewMemberName(ctx context.Context, job publis
 	return "", nil
 }
 
-// awaitingButtonRow 自动转载待审核的按钮：发布（风险判了不能发时是强制发布、检查没跑完时置灰）和原文，不发在独立表单中填写具体理由；不在待审核回 nil，照文章卡的按钮走。不发就是驳回：任务终止。
-func (*reprintOps) awaitingButtonRow(job publishJob) map[string]any {
-	if job.Stage != publishStageAwaitingReview {
-		return nil
-	}
-	buttons := []map[string]any{}
-	if publish, _ := reviewBatchAwaitingActionButton(job); publish != nil {
-		buttons = append(buttons, publish)
-	}
-	if source := reviewBatchSourceButton(job); source != nil {
-		source["type"] = "text"
-		buttons = append(buttons, source)
-	}
-	return feishucard.InlineButtons(buttons...)
-}
-
 // 正文里这几行由这里写、siteBody 跨线查重时去掉，改字两边一起跟着变。
 const (
 	siteTipTitle        = "提示："   // 网站模板文末提示段的标题（public/js/templates/foodtalks-site.js 的 tip，规则默认值）
@@ -198,14 +181,6 @@ func withReprintEditorLine(content, editor string) string {
 	return content + line
 }
 
-func reprintRejectButton(job publishJob) map[string]any {
-	skip := reviewBatchButton("不发", "default", "")
-	skip["behaviors"] = []any{map[string]any{"type": "callback", "value": map[string]any{
-		"action": feishuCardActionReject, "job_id": job.ID, "review_version": publishReviewCardVersion(job),
-	}}}
-	return skip
-}
-
 // 以下是自动转载在核心几处的做法（publishFlowPolicy，publish_flow.go）。
 
 func (*reprintOps) opsChat() bool            { return true }
@@ -218,13 +193,6 @@ func (*reprintOps) notOriginal() string { return "资讯订阅的自动转载" }
 
 // 驳回在这条线上叫「不发」（卡上的按钮也是）。
 func (*reprintOps) rejectedToast() string { return "不发了" }
-
-func (*reprintOps) rejectedStatus(job publishJob) string {
-	if job.ReviewedBy == publishStaleCleanupActor {
-		return "已关闭"
-	}
-	return "不发"
-}
 
 func (*reprintOps) opsSummary(job publishJob) *OpsSummary { return job.summary() }
 

@@ -179,6 +179,7 @@ type publishPipeline struct {
 	externalWorkerPool *workerpool.Pool
 	// 快讯这条线（flash_pipeline.go）：没开（FLASH_ENABLED）时 nil，入口回 503。
 	flash        *flashPipeline
+	opsMembers   opsMemberCache
 	staleReviews staleReviewCleanup
 	// 客户投稿装上的几条线（contrib_line.go）：中台没下发哪条线的口令和回调钥匙，哪条就不在里面、本机入口不开。
 	contrib contribLines

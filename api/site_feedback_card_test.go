@@ -266,7 +266,7 @@ func TestFlashCardFeedbackStatesAndIsolation(t *testing.T) {
 	}
 }
 
-func TestReprintCardFeedbackStatesMultiArticleAndCompact(t *testing.T) {
+func TestReprintCardFeedbackStatesAndCompact(t *testing.T) {
 	t.Setenv("AUTH_SESSION_SECRET", "feedback-card-test-secret")
 	makeReprint := func(id int64, stage string, autoIntake, autoPublished bool) publishJob {
 		j := reviewCardTestJob(stage)
@@ -356,56 +356,23 @@ func TestReprintCardFeedbackStatesMultiArticleAndCompact(t *testing.T) {
 		}
 	}
 
-	// 多篇转载卡按稿件隔离：2 篇和 3 篇各有独立 form，name 全局唯一，不超 200 元素。
-	multi := []publishJob{
-		makeReprint(301, publishStageAwaitingReview, true, false),
-		makeReprint(302, publishStagePublished, true, true),
-		makeReprint(303, publishStageAwaitingReview, true, false),
+	// 转载一篇一卡。校对数据异常膨胀时也要留下依据和审批入口。
+	huge := awaiting
+	for i := range 200 {
+		huge.ProofreadReminder.Findings = append(huge.ProofreadReminder.Findings, publishProofreadFinding{Wrong: "错", Correct: "对", Evidence: fmt.Sprintf("第 %d 条", i)})
 	}
-	multiCard := buildReviewBatchCard(multi)
-	assertCardFormsValidAndUnique(t, multiCard)
-	if n := feishucard.ElementCount(multiCard); n > feishucard.ElementLimit {
-		t.Fatalf("3 篇正式站转载卡超上限：%d", n)
+	if feishucard.ElementCount(composeReprintCard(huge, opsAwaiting, time.Now(), "", false)) <= feishucard.ElementLimit {
+		t.Fatal("样本未超限")
 	}
-	rootForms := cardRootForms(multiCard)
-	if len(rootForms) != 6 {
-		t.Fatalf("3 篇应各有 1 个原因表单 + 1 个反馈表单共 6 个，实际 %d 个", len(rootForms))
+	compact := buildReviewBatchCard([]publishJob{huge})
+	assertCardFormsValidAndUnique(t, compact)
+	body := cardJSON(t, compact)
+	if feishucard.ElementCount(compact) > feishucard.ElementLimit || strings.Contains(body, "ops_feedback_form_") || strings.Contains(body, reviewCardIconField) {
+		t.Fatal("紧凑卡未收起反馈或仍然超限")
 	}
-	byName := map[string]map[string]any{}
-	for _, f := range rootForms {
-		byName[fmt.Sprint(f["name"])] = f
-	}
-	for _, j := range multi {
-		fbForm := byName[siteFeedbackFormName(opsReprint, j.ID)]
-		if fbForm == nil {
-			t.Fatalf("多篇卡缺少 #%d 的独立反馈表单", j.ID)
-		}
-		assertFeedbackFormContract(t, multiCard, fbForm, opsReprint, j.ID, reprintFeedbackVersion(j))
-	}
-
-	// 4 篇和 5 篇正式站转载卡常规态超 200 元素 -> 自动进紧凑模式并守住 200 上限。
-	icons := reviewCardTestIconKeys(t)
-	for _, count := range []int{4, 5} {
-		var crowd []publishJob
-		for i := 0; i < count; i++ {
-			crowd = append(crowd, makeReprint(int64(401+i), publishStageAwaitingReview, true, false))
-		}
-		if feishucard.ElementCount(composeReviewBatchCard(crowd, nil, false)) <= feishucard.ElementLimit || !reviewBatchCardCompact(crowd) {
-			t.Fatalf("%d 篇转载卡常规态应超过 200 才能测紧凑模式", count)
-		}
-		card := buildReviewBatchCardWithIcons(crowd, icons)
-		assertCardFormsValidAndUnique(t, card)
-		if n := feishucard.ElementCount(card); n > feishucard.ElementLimit {
-			t.Fatalf("%d 篇紧凑转载卡仍超过 200：%d", count, n)
-		}
-		body := cardJSON(t, card)
-		if strings.Contains(body, "ops_feedback_form_") || strings.Contains(body, reviewCardIconField) {
-			t.Fatalf("%d 篇紧凑卡应收起反馈表单且不留图标标记：%s", count, body)
-		}
-		for _, j := range crowd {
-			if !strings.Contains(body, fmt.Sprintf(`"action":"%s","job_id":%d,"line":"reprint","version":"%s"`, siteFeedbackActionBasis, j.ID, reprintFeedbackVersion(j))) {
-				t.Fatalf("%d 篇紧凑卡缺少 #%d 的查看依据按钮：%s", count, j.ID, body)
-			}
+	for _, want := range []string{siteFeedbackActionBasis, "第 199 条", opsRejectOpen, feishuCardActionApprove} {
+		if !strings.Contains(body, want) {
+			t.Error("紧凑卡缺少", want)
 		}
 	}
 }

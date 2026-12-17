@@ -21,7 +21,7 @@ func TestFlashCardFoldsConfirmedRiskItemsFourToTen(t *testing.T) {
 		risk.Items = append(risk.Items, riskcheck.Item{Category: riskcheck.CategoryDataSource, Level: riskcheck.LevelWarning,
 			Evidence: "存疑句", Reason: "待核提示" + itoa(int64(i)) + "号"})
 	}
-	job := flashJob{ID: 3, Stage: flashStageAwaitingReview, Version: 1,
+	job := flashJob{ID: 3, FoodTalksSite: foodTalksMain.name, Stage: flashStageAwaitingReview, Version: 1,
 		Draft:  &flashDraft{Title: "标题", Body: []string{"正文"}},
 		Checks: &flashChecks{Version: 1, Risk: risk}}
 	card := buildFlashCard(job, time.Now(), "FoodTalks 测试站")

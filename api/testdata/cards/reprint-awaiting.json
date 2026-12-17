@@ -1,0 +1,393 @@
+{
+  "body": {
+    "direction": "vertical",
+    "elements": [
+      {
+        "columns": [
+          {
+            "direction": "vertical",
+            "elements": [
+              {
+                "tag": "div",
+                "text": {
+                  "content": "**首年销量破亿，冲进沃尔玛前五！这个女性能量饮料，靠青汁粉走红了**",
+                  "tag": "lark_md",
+                  "text_size": "heading-3"
+                }
+              },
+              {
+                "tag": "div",
+                "text": {
+                  "content": "靠青汁粉走红的女性能量饮料，凭什么首年销售额破亿冲进沃尔玛前五？",
+                  "lines": 2,
+                  "tag": "plain_text",
+                  "text_color": "grey",
+                  "text_size": "normal"
+                }
+              },
+              {
+                "tag": "div",
+                "text": {
+                  "content": "某某食品公众号",
+                  "lines": 1,
+                  "tag": "plain_text",
+                  "text_color": "grey",
+                  "text_size": "notation"
+                }
+              }
+            ],
+            "tag": "column",
+            "vertical_align": "top",
+            "vertical_spacing": "4px",
+            "weight": 1,
+            "width": "weighted"
+          },
+          {
+            "elements": [
+              {
+                "alt": {
+                  "content": "文章封面",
+                  "tag": "plain_text"
+                },
+                "corner_radius": "8px",
+                "img_key": "img_v3_cover_key",
+                "preview": true,
+                "scale_type": "crop_center",
+                "size": "80px 80px",
+                "tag": "img"
+              }
+            ],
+            "tag": "column",
+            "vertical_align": "top",
+            "width": "auto"
+          }
+        ],
+        "flex_mode": "none",
+        "horizontal_spacing": "12px",
+        "tag": "column_set"
+      },
+      {
+        "columns": [
+          {
+            "elements": [
+              {
+                "content": "\u003clink icon='readinfo_outlined' url='https://fbifmp-layout.foodtalks.cn/preview/publish/103?t='\u003e预览成稿\u003c/link\u003e　\u003clink icon='link-copy_outlined' url='https://mp.weixin.qq.com/s?__biz=MzA5\u0026mid=1\u0026idx=1\u0026sn=abc'\u003e查看原文\u003c/link\u003e",
+                "tag": "markdown",
+                "text_size": "notation"
+              }
+            ],
+            "tag": "column",
+            "vertical_align": "center",
+            "weight": 1,
+            "width": "weighted"
+          },
+          {
+            "elements": [
+              {
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "action": "ops_basis",
+                      "job_id": 103,
+                      "line": "reprint",
+                      "version": "review-v3:103:2dbf6f38ebeae57c"
+                    }
+                  }
+                ],
+                "icon": {
+                  "tag": "standard_icon",
+                  "token": "info_outlined"
+                },
+                "size": "tiny",
+                "tag": "button",
+                "text": {
+                  "content": "查看依据",
+                  "tag": "plain_text"
+                },
+                "type": "primary_text",
+                "width": "default"
+              }
+            ],
+            "tag": "column",
+            "vertical_align": "center",
+            "width": "auto"
+          }
+        ],
+        "flex_mode": "none",
+        "horizontal_spacing": "8px",
+        "tag": "column_set"
+      },
+      {
+        "columns": [
+          {
+            "background_style": "red-100",
+            "direction": "vertical",
+            "elements": [
+              {
+                "content": "**需要确认**：有几处数字和原文对不上",
+                "tag": "markdown"
+              },
+              {
+                "content": "- **数字与口径**：第 1 个数字写错\u003cbr\u003e\u003cfont color='grey'\u003e原句：“原句第 1 处”\u003c/font\u003e\n- **数字与口径**：第 2 个数字写错\u003cbr\u003e\u003cfont color='grey'\u003e原句：“原句第 2 处”\u003c/font\u003e\n- **数字与口径**：第 3 个数字写错\u003cbr\u003e\u003cfont color='grey'\u003e原句：“原句第 3 处”\u003c/font\u003e",
+                "tag": "markdown"
+              },
+              {
+                "content": "\u003cfont color='grey'\u003e另有 2 条已证实问题，见下方完整检查报告。\u003c/font\u003e",
+                "tag": "markdown",
+                "text_size": "notation"
+              }
+            ],
+            "padding": "12px 12px 12px 12px",
+            "tag": "column",
+            "vertical_spacing": "8px",
+            "weight": 1,
+            "width": "weighted"
+          }
+        ],
+        "flex_mode": "none",
+        "tag": "column_set"
+      },
+      {
+        "elements": [
+          {
+            "content": "- 数字与口径：第 4 个数字写错\n- 数字与口径：第 5 个数字写错\n- 数据来源：第 1 条数据来源没写\n- 数据来源：第 2 条数据来源没写\n- 数据来源：第 3 条数据来源没写\n- 数据来源：第 4 条数据来源没写\n- 数据来源：第 5 条数据来源没写\n- 数据来源：第 6 条数据来源没写",
+            "tag": "markdown"
+          }
+        ],
+        "expanded": false,
+        "header": {
+          "icon": {
+            "color": "grey",
+            "tag": "standard_icon",
+            "token": "down-small-ccm_outlined"
+          },
+          "icon_expanded_angle": -180,
+          "icon_position": "follow_text",
+          "title": {
+            "content": "\u003cfont color='grey'\u003e另有 8 条待核\u003c/font\u003e",
+            "tag": "markdown"
+          },
+          "width": "auto_when_fold"
+        },
+        "tag": "collapsible_panel"
+      },
+      {
+        "columns": [
+          {
+            "elements": [
+              {
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "action": "approve",
+                      "job_id": 103,
+                      "review_version": "review-v3:103:2dbf6f38ebeae57c"
+                    }
+                  }
+                ],
+                "confirm": {
+                  "text": {
+                    "content": "文章只会发布到 FoodTalks 正式站，不会同步到其他平台。",
+                    "tag": "plain_text"
+                  },
+                  "title": {
+                    "content": "通过并发布？",
+                    "tag": "plain_text"
+                  }
+                },
+                "size": "medium",
+                "tag": "button",
+                "text": {
+                  "content": "发布",
+                  "tag": "plain_text"
+                },
+                "type": "primary_filled",
+                "width": "fill"
+              }
+            ],
+            "tag": "column",
+            "vertical_align": "center",
+            "weight": 1,
+            "width": "weighted"
+          },
+          {
+            "elements": [
+              {
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "action": "reject_open",
+                      "job_id": 103,
+                      "review_version": "review-v3:103:2dbf6f38ebeae57c"
+                    }
+                  }
+                ],
+                "size": "medium",
+                "tag": "button",
+                "text": {
+                  "content": "不发",
+                  "tag": "plain_text"
+                },
+                "type": "default",
+                "width": "fill"
+              }
+            ],
+            "tag": "column",
+            "vertical_align": "center",
+            "weight": 1,
+            "width": "weighted"
+          }
+        ],
+        "flex_mode": "none",
+        "horizontal_spacing": "8px",
+        "tag": "column_set"
+      },
+      {
+        "elements": [
+          {
+            "elements": [
+              {
+                "name": "opinion_reprint_103",
+                "options": [
+                  {
+                    "text": {
+                      "content": "选得准",
+                      "tag": "plain_text"
+                    },
+                    "value": "right"
+                  },
+                  {
+                    "text": {
+                      "content": "不适合转载",
+                      "tag": "plain_text"
+                    },
+                    "value": "not_reprint"
+                  },
+                  {
+                    "text": {
+                      "content": "内容太水",
+                      "tag": "plain_text"
+                    },
+                    "value": "weak"
+                  },
+                  {
+                    "text": {
+                      "content": "广告味重",
+                      "tag": "plain_text"
+                    },
+                    "value": "advert"
+                  },
+                  {
+                    "text": {
+                      "content": "成稿要改",
+                      "tag": "plain_text"
+                    },
+                    "value": "edit"
+                  },
+                  {
+                    "text": {
+                      "content": "其他",
+                      "tag": "plain_text"
+                    },
+                    "value": "other"
+                  }
+                ],
+                "placeholder": {
+                  "content": "选择对这篇的判断",
+                  "tag": "plain_text"
+                },
+                "required": true,
+                "tag": "select_static",
+                "type": "default",
+                "width": "fill"
+              },
+              {
+                "max_length": 300,
+                "name": "note_reprint_103",
+                "placeholder": {
+                  "content": "补充一句理由，最多 300 字",
+                  "tag": "plain_text"
+                },
+                "required": false,
+                "tag": "input",
+                "width": "fill"
+              },
+              {
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "action": "ops_feedback",
+                      "job_id": 103,
+                      "line": "reprint",
+                      "version": "review-v3:103:2dbf6f38ebeae57c"
+                    }
+                  }
+                ],
+                "form_action_type": "submit",
+                "name": "ops_feedback_submit_reprint_103",
+                "size": "small",
+                "tag": "button",
+                "text": {
+                  "content": "提交反馈",
+                  "tag": "plain_text"
+                },
+                "type": "default",
+                "width": "fill"
+              }
+            ],
+            "expanded": false,
+            "header": {
+              "icon": {
+                "color": "grey",
+                "tag": "standard_icon",
+                "token": "down-small-ccm_outlined"
+              },
+              "icon_expanded_angle": -180,
+              "icon_position": "right",
+              "padding": "0px 0px 0px 0px",
+              "title": {
+                "content": "\u003cfont color='grey'\u003e选稿反馈\u003c/font\u003e",
+                "tag": "markdown"
+              },
+              "vertical_align": "center",
+              "width": "fill"
+            },
+            "padding": "8px 0px 0px 0px",
+            "tag": "collapsible_panel",
+            "vertical_spacing": "8px"
+          }
+        ],
+        "name": "ops_feedback_form_reprint_103",
+        "tag": "form",
+        "vertical_spacing": "8px"
+      }
+    ],
+    "horizontal_align": "left",
+    "padding": "12px 16px 16px 16px",
+    "vertical_align": "top",
+    "vertical_spacing": "12px"
+  },
+  "config": {
+    "summary": {
+      "content": "待审转载：首年销量破亿，冲进沃尔玛前五！这个女性能量饮料，靠青汁粉走红了"
+    },
+    "update_multi": true,
+    "width_mode": "default"
+  },
+  "header": {
+    "icon": {
+      "tag": "standard_icon",
+      "token": "approval_colorful"
+    },
+    "template": "default",
+    "title": {
+      "content": "待审转载",
+      "tag": "plain_text"
+    }
+  },
+  "schema": "2.0"
+}

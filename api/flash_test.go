@@ -627,10 +627,10 @@ func TestFlashCardShapeAndActions(t *testing.T) {
 	if n := feishucard.ElementCount(card); n > feishucard.ElementLimit {
 		t.Fatalf("组件 %d 个，超上限", n)
 	}
-	// 标题和确认框都要写明发布到哪里。
+	// 标题栏写状态，确认框仍写明发布到哪里。
 	// 用户 2026-11-30 嫌太复杂：按钮只留发布、不发、修改；风险检查没问题不显示。
 	for _, want := range []string{`"schema":"2.0"`, `"update_multi":true`, `"发布"`, `"不发"`, `"修改"`, `"confirm"`, "界面新闻",
-		"FoodTalks 快讯", "会公开在 FoodTalks 上。"} {
+		"待审快讯", "会公开在 FoodTalks 上。"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("卡上缺 %s：%s", want, text)
 		}

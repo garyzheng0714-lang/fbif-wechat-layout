@@ -80,18 +80,10 @@ func buildReviewBatchCardWithIcons(jobs []publishJob, icons reviewCardIcons) map
 	if len(jobs) == 1 && reprintOpsLine.owns(jobs[0]) {
 		return buildReprintCard(jobs[0], jobs[0].reprintCardState())
 	}
-	return renderReviewBatch(jobs, icons, "")
-}
-
-func buildReprintCard(job publishJob, state opsCardState) map[string]any {
-	return renderReviewBatch([]publishJob{job}, nil, state)
-}
-
-func renderReviewBatch(jobs []publishJob, icons reviewCardIcons, state opsCardState) map[string]any {
 	var card map[string]any
 	for _, compact := range []bool{false, true} {
 		for _, withIcons := range []reviewCardIcons{icons, nil} {
-			card = composeReviewBatchState(jobs, withIcons, compact, state)
+			card = composeReviewBatchCard(jobs, withIcons, compact)
 			if feishucard.ElementCount(card) <= feishucard.ElementLimit {
 				return card
 			}
@@ -115,10 +107,6 @@ func reviewBatchCardCompact(jobs []publishJob) bool {
 }
 
 func composeReviewBatchCard(jobs []publishJob, icons reviewCardIcons, compact bool) map[string]any {
-	return composeReviewBatchState(jobs, icons, compact, "")
-}
-
-func composeReviewBatchState(jobs []publishJob, icons reviewCardIcons, compact bool, state opsCardState) map[string]any {
 	elements := make([]any, 0, len(jobs)+1)
 	pending, published := 0, 0
 	for _, job := range jobs {
@@ -129,38 +117,6 @@ func composeReviewBatchState(jobs []publishJob, icons reviewCardIcons, compact b
 			published++
 		}
 		elements = append(elements, reviewBatchArticleBlock(job))
-		if info := reprintCardLocation(job); info != "" {
-			elements = append(elements, map[string]any{"tag": "markdown", "text_size": "notation", "content": info})
-		}
-		// 原卡的原因表单放在交互容器外，选择原因不会打开文章。
-		if reprintOpsLine.owns(job) && job.Stage == publishStageAwaitingReview {
-			elements = append(elements, reprintReasonForm(job))
-			if state == opsRejectForm {
-				elements = append(elements, feishucard.InlineButtons(reprintCardButton(job, "返回", opsRejectCancel)))
-			}
-		}
-		if job.AutoPublished && job.Stage == publishStagePublished {
-			if action, _ := reviewBatchActionButton(job); action != nil {
-				elements = append(elements, opsReasonForm(job.ID, action, true))
-			}
-		}
-		if version := reprintFeedbackVersion(job); version != "" {
-			elements = append(elements, siteFeedbackCardElements(opsReprint, job.ID, version, compact)...)
-		}
-		if info := reprintRejectionText(job); info != "" {
-			elements = append(elements, map[string]any{"tag": "markdown", "content": info})
-		}
-		if job.AutoPublished && job.Stage == publishStageOffline {
-			elements = append(elements, map[string]any{"tag": "markdown", "content": "下线原因：" + reasonLabel(job.UnpublishReason)})
-		}
-		if job.Stage != publishStageAwaitingReview {
-			elements = appendOpsPause(elements, reprintOpsLine, job.ID, job.PausedAt)
-		}
-		if reprintOpsLine.owns(job) {
-			if msg := reprintFailureText(job); msg != "" {
-				elements = append(elements, map[string]any{"tag": "markdown", "content": msg})
-			}
-		}
 	}
 	if risk := reviewBatchRiskSection(jobs); risk != nil {
 		elements = append(elements, risk)
@@ -188,10 +144,6 @@ func composeReviewBatchState(jobs []publishJob, icons reviewCardIcons, compact b
 // reviewBatchSubtitle 全批同一状态时只说一次（「3篇文章 · 已发布3篇」是同一个数说两遍）。
 func reviewBatchSubtitle(jobs []publishJob, pending, published int) string {
 	date := reviewBatchDateLabel(jobs)
-	if len(jobs) == 1 && published == 1 && reprintOpsLine.owns(jobs[0]) {
-		label, _ := reviewBatchStatus(jobs[0])
-		return date + " · " + label + " · " + publishUnpublishWindowLabel(jobs[0], time.Now().UTC())
-	}
 	switch len(jobs) {
 	case pending:
 		return fmt.Sprintf("%s · 待审核%d篇", date, pending)
@@ -260,7 +212,7 @@ func reviewBatchArticleBlock(job publishJob) map[string]any {
 	metaRow := map[string]any{"tag": "markdown", "margin": reviewBatchMetaMargin, "text_size": "notation",
 		"content": reviewBatchMeta(job)}
 	text := []any{titleRow, summaryRow, metaRow}
-	if (job.AutoIntake || reprintOpsLine.owns(job) && job.ReviewEnteredAt != "") && job.Stage == publishStageAwaitingReview && job.MachineReview == reviewHold {
+	if job.AutoIntake && job.Stage == publishStageAwaitingReview && job.MachineReview == reviewHold {
 		text = append(text, map[string]any{"tag": "markdown", "content": "等人看：" + feishucard.SafeText(job.MachineReviewReason, 160)})
 	}
 	if job.CrossDuplicate != nil && job.Stage == publishStageAwaitingReview {
@@ -320,59 +272,10 @@ const reviewBatchCardTitle = "FBIF文章多平台自动同步"
 
 // reviewBatchCardTitleFor 测试站的稿另起一张卡、发网站自动运营群（同一批的稿投递一样，站点也一样）。
 func reviewBatchCardTitleFor(jobs []publishJob) string {
-	if len(jobs) > 0 && reprintOpsLine.owns(jobs[0]) {
-		return siteForDisplay(jobs[0].FoodTalksSite).fullLabel + "自动转载"
-	}
 	if len(jobs) > 0 && jobs[0].FoodTalksSite == foodTalksSiteTest {
 		return "FoodTalks 测试站自动转载"
 	}
 	return reviewBatchCardTitle
-}
-
-// 系统关卡只展示操作记录里的说明，不能把它写成编辑的不发理由。
-func reprintRejectionText(job publishJob) string {
-	if job.Stage != publishStageRejected || !reprintOpsLine.owns(job) {
-		return ""
-	}
-	if job.ReviewedBy == publishStaleCleanupActor {
-		if n := len(job.History); n > 0 {
-			last := job.History[n-1]
-			if last.By == publishStaleCleanupActor && last.Action == publishReviewReject {
-				return feishucard.SafeText(last.Reason, 160)
-			}
-		}
-		return ""
-	}
-	reason := reasonLabel(job.RejectReason)
-	if job.RejectNote != "" {
-		if reason != "" {
-			reason += "，"
-		}
-		reason += feishucard.SafeText(job.RejectNote, siteFeedbackNoteMaxRunes)
-	}
-	if job.MachineReview == reviewBlock && reason == "" {
-		reason = feishucard.SafeText(job.MachineReviewReason, 160)
-	}
-	if reason != "" {
-		return "不发原因：" + reason
-	}
-	return ""
-}
-
-// 后台入口独立于整块预览热区。任务号和资讯编号属于不同系统。
-func reprintCardLocation(job publishJob) string {
-	site, ok := foodTalksSiteByKey(job.FoodTalksSite)
-	if !ok || !reprintOpsLine.owns(job) || job.FoodTalksNewsID <= 0 {
-		return ""
-	}
-	prefix := ""
-	switch job.Stage {
-	case publishStageAwaitingReview:
-		prefix = "点标题预览，确认后再发布。"
-	case publishStagePublished:
-		prefix = "点标题查看已发布文章。"
-	}
-	return fmt.Sprintf("%s[%s后台](%s)  资讯编号 %d", prefix, site.fullLabel, site.adminHome, job.FoodTalksNewsID)
 }
 
 func reviewDestination(job publishJob) string {
@@ -486,8 +389,6 @@ func reviewBatchStatus(job publishJob) (string, string) {
 		return reviewPendingStatusText(job), "orange"
 	case job.Stage == publishStagePublished && job.AutoPublished:
 		return "已自动发布", "green"
-	case job.Stage == publishStageRejected && job.flow().rejectedStatus(job) != "":
-		return job.flow().rejectedStatus(job), "neutral"
 	}
 	if info := publishStageTable[job.Stage]; info.label != "" {
 		return info.label, info.color
@@ -508,19 +409,6 @@ func reviewBatchRiskSection(jobs []publishJob) map[string]any {
 		if len(confirmed) > 0 || job.RiskLevel == riskcheck.LevelBlock {
 			if headline := reviewCardRiskHeadlineBlock(job); headline != nil {
 				blocks = append(blocks, headline)
-			}
-		}
-		if reprintOpsLine.owns(job) {
-			var notes []string
-			_, pending := riskcheck.SplitItems(job.RiskItems)
-			if len(pending) > 0 {
-				notes = append(notes, reviewCardRiskItemList(pending, 160, 160))
-			}
-			for _, f := range job.ProofreadReminder.Findings {
-				notes = append(notes, fmt.Sprintf("原句：%s\n错处：%s\n改为：%s", feishucard.SafeText(f.Evidence, 300), feishucard.SafeText(f.Wrong, 100), feishucard.SafeText(f.Correct, 100)))
-			}
-			if len(notes) > 0 {
-				blocks = append(blocks, map[string]any{"tag": "markdown", "content": strings.Join(notes, "\n\n")})
 			}
 		}
 		if len(blocks) == 1 {
@@ -557,9 +445,6 @@ func reviewBatchRiskSection(jobs []publishJob) map[string]any {
 // 更新到最新的结果不在这一行，在文章块底部单独一块（见 reviewBatchArticleBlock）。
 // 只表示状态、点不了的按钮（不可下线、发布中、已驳回等）不出，状态标签已经说明。
 func reviewBatchButtonRow(job publishJob) map[string]any {
-	if row := job.flow().awaitingButtonRow(job); row != nil {
-		return row
-	}
 	action, leading := reviewBatchActionButton(job)
 	buttons := make([]map[string]any, 0, 5)
 	if action != nil && leading {
@@ -593,14 +478,15 @@ func reviewBatchButton(label, buttonType, icon string) map[string]any {
 // reviewBatchActionButton 当前状态唯一的可点操作；没有就返回 nil。leading=true 表示它
 // 推进流程，排在按钮行最前。
 func reviewBatchActionButton(job publishJob) (map[string]any, bool) {
-	if reprintCardRetryable(job) {
-		return reprintCardButton(job, "重试", opsRetry), true
-	}
+	return reviewBatchActionButtonAt(job, time.Now().UTC())
+}
+
+func reviewBatchActionButtonAt(job publishJob, now time.Time) (map[string]any, bool) {
 	switch job.Stage {
 	case publishStageAwaitingReview:
 		return reviewBatchAwaitingActionButton(job)
 	case publishStagePublished:
-		if !publishUnpublishAvailable(job, time.Now().UTC()) {
+		if !publishUnpublishAvailable(job, now) {
 			return nil, false
 		}
 		button := reviewBatchButton("下线", "danger", reviewIconUnpublish)
@@ -860,6 +746,9 @@ func buildReviewPublishingCard(job publishJob) map[string]any {
 // buildReviewLifecycleProgressCard 保留发布、下线、重新发布的“已受理”中间态，
 // 但始终由同一张卡片更新到最终状态。
 func buildReviewLifecycleProgressCard(job publishJob, action string) map[string]any {
+	if reprintOpsLine.owns(job) {
+		return buildReprintCard(job, job.reprintCardState())
+	}
 	label := "处理中"
 	content := "后台正在处理这篇文章，最终结果会更新到同一张卡片。"
 	switch action {
@@ -1042,6 +931,9 @@ func externalLaneFailureReason(lane publishExternalLane) string {
 // buildReviewIssueCard 是发布窗口的异常终态：仍更新原审核卡，不另起一张通知卡。
 // uncertain=true 表示外部 PUT 的结果无法确认，不能误报为失败，也不能自动重试。
 func buildReviewIssueCard(job publishJob, uncertain bool) map[string]any {
+	if reprintOpsLine.owns(job) {
+		return buildReprintCard(job, job.reprintCardState())
+	}
 	header := map[string]any{
 		"title":    feishucard.PlainText(reviewCardHeaderTitle),
 		"icon":     map[string]any{"tag": "standard_icon", "token": "readinfo_outlined"},

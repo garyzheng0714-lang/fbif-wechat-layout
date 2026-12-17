@@ -20,7 +20,6 @@ import (
 	"net"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"fbif-wechat-layout/api/internal/beijing"
@@ -91,7 +90,6 @@ func flashSiteClient(sites foodTalksClients) func(string) (foodTalksFlashAPI, er
 
 type flashPipeline struct {
 	catalog *siteCatalog
-	members atomic.Pointer[flashCardMembers]
 	store   *flashJobStore
 	source  func(ctx context.Context, articleID string) (flashSourceDoc, error)
 	spec    func(ctx context.Context) (flashSpec, error)
@@ -153,11 +151,14 @@ func (p *flashPipeline) card(job flashJob) map[string]any {
 	if job.Stage == flashStageChecking {
 		id = job.PublishAfterCheck
 	}
-	var name string
-	if members := p.members.Load(); members != nil && members.chat == job.CardChatID {
-		name = members.names[id]
+	if job.Stage == flashStageUnpublishing || job.Stage == flashStageOffline || (job.Stage == flashStageFailed && job.FailedStage == flashStageUnpublishing) {
+		id = job.UnpublishActor
+		if id == "" {
+			id = job.UnpublishedBy
+		}
 	}
-	return renderFlashCard(job, job.flashCardState(), p.now(), job.siteName(), name)
+	sender, _ := p.cards.(opsChatCards)
+	return renderFlashCard(job, job.flashCardState(), p.now(), job.siteName(), sender.members.name(job.CardChatID, id))
 }
 
 // delivery 往审核群发卡、改卡：没成过 5 分钟再试（改卡只有自动来源的才再试）。
@@ -553,7 +554,9 @@ func (p *flashPipeline) stepCard(job flashJob) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	p.prepareCardNames(ctx)
+	if sender, ok := p.cards.(opsChatCards); ok {
+		sender.prepareCardNames(ctx, p.now())
+	}
 	card := p.card(job)
 	if d.InChat(job.CardMessageID, job.CardChatID) {
 		if hash, err := d.Update(ctx, job.ID, job.CardMessageID, card, job.AutoIntake); err == nil {
@@ -586,6 +589,10 @@ func (p *flashPipeline) refreshCard(job flashJob) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	// 重启后可能直接收到下线等动作，未经过本进程的待审发卡。只在后台改卡时读原群。
+	if sender, ok := p.cards.(opsChatCards); ok && sender.chat == job.CardChatID && !job.retiredOps() && !job.pendingCleanupCard() {
+		sender.prepareCardNames(ctx, p.now())
+	}
 	card := p.card(job)
 	if job.pendingCleanupCard() {
 		p.finishCleanupCard(job, card, d.Cards.Update(ctx, job.CardMessageID, card))
@@ -966,38 +973,4 @@ func (p *flashPipeline) monitorFlash(now time.Time) (int, opsSafety) {
 	}
 	n, jobs := p.NeedsPerson(now)
 	return n, flashSafety(jobs, now)
-}
-
-// 仅用于显示姓名。发卡时读群成员，回调只查内存，权限始终以回调和任务的原群为准。
-type flashCardMembers struct {
-	chat  string
-	at    time.Time
-	names map[string]string
-}
-
-func (p *flashPipeline) prepareCardNames(ctx context.Context) {
-	sender, ok := p.cards.(opsChatCards)
-	if !ok {
-		return
-	}
-	now := p.now()
-	if old := p.members.Load(); old != nil && old.chat == sender.chat && now.Sub(old.at) < 5*time.Minute {
-		return
-	}
-	notifier, err := sender.notifier()
-	if err != nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	members, err := notifier.listChatMembers(ctx, sender.chat)
-	if err != nil {
-		log.Printf("flash: 暂时读不到群成员姓名：%v", err)
-		return
-	}
-	names := map[string]string{}
-	for _, m := range members {
-		names[m.OpenID] = m.Name
-	}
-	p.members.Store(&flashCardMembers{sender.chat, now, names})
 }
