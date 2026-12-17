@@ -60,12 +60,12 @@
       {
         "columns": [
           {
-            "background_style": "red-50",
+            "background_style": "orange-50",
             "elements": [
               {
                 "tag": "div",
                 "text": {
-                  "content": "稿子可能已经在官网上。FoodTalks 回 500",
+                  "content": "稿子可能已经在官网上，还没确认到。FoodTalks 回 500。请联系管理员处理。",
                   "tag": "plain_text",
                   "text_size": "normal"
                 }
@@ -80,26 +80,6 @@
         ],
         "flex_mode": "none",
         "tag": "column_set"
-      },
-      {
-        "behaviors": [
-          {
-            "type": "callback",
-            "value": {
-              "action": "flash_retry",
-              "flash_id": 41,
-              "version": 1
-            }
-          }
-        ],
-        "size": "medium",
-        "tag": "button",
-        "text": {
-          "content": "重试",
-          "tag": "plain_text"
-        },
-        "type": "primary_filled",
-        "width": "fill"
       }
     ],
     "horizontal_align": "left",
@@ -109,20 +89,20 @@
   },
   "config": {
     "summary": {
-      "content": "快讯没发成：某品牌推出新品"
+      "content": "快讯待核对：某品牌推出新品"
     },
     "update_multi": true,
     "width_mode": "default"
   },
   "header": {
     "icon": {
-      "color": "red",
+      "color": "orange",
       "tag": "standard_icon",
       "token": "warning_outlined"
     },
-    "template": "red",
+    "template": "orange",
     "title": {
-      "content": "快讯没发成",
+      "content": "快讯待核对",
       "tag": "plain_text"
     }
   },

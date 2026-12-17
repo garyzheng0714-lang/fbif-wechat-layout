@@ -140,15 +140,38 @@ func (j flashJob) mayBePublicAfterFailure() bool {
 	return j.failedAfterCreation() && !flashNotPublic.MatchString(j.Error)
 }
 
-func flashCardError(j flashJob) string {
-	if j.Error == "快讯读回编号不符" {
+// restart 保留失败步骤和官网编号。核对期间流水线仍在 publishing，但不会再建稿。
+func (j flashJob) recheckingPublication() bool {
+	return j.Stage == flashStagePublishing && j.FailedStage == flashStagePublishing && j.FlashID > 0 && !flashNotPublic.MatchString(j.Error)
+}
+
+func flashCardError(message string) string {
+	if message == "快讯读回编号不符" {
 		return "官网返回的快讯与待核对的稿件不符。"
 	}
-	if cause, ok := strings.CutPrefix(j.Error, fmt.Sprintf("建好了 %d，读回没成：", j.FlashID)); ok {
-		return "快讯已创建，未能读回确认：" + opsReadError(cause)
-	}
-	if flashNotPublic.MatchString(j.Error) {
+	if flashNotPublic.MatchString(message) {
 		return "官网读回的快讯还没有公开，请核对发布和下架状态。"
 	}
-	return opsReadError(j.Error)
+	return opsReadError(message)
+}
+
+func flashConfirmationText(j flashJob, retryable bool) string {
+	text := "稿子可能已经在官网上，还没确认到。"
+	cause := strings.TrimPrefix(j.Error, fmt.Sprintf("建好了 %d，读回没成：", j.FlashID))
+	switch {
+	case opsDetailTooLarge.MatchString(cause):
+		text += "官网返回的快讯详情过大。"
+	case cause == "读回超时":
+		text += "连接官网超时。"
+	case cause != "":
+		reason := flashCardError(cause)
+		// 原因是可选补充。遇到未识别的内部说法，保留整句状态，不拼接残句。
+		if !strings.Contains(reason, "读回") && !strings.Contains(reason, "已创建") {
+			text += strings.TrimSuffix(reason, "。") + "。"
+		}
+	}
+	if !retryable {
+		text += "请联系管理员处理。"
+	}
+	return text
 }

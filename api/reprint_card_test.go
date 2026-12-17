@@ -2,9 +2,12 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 
+	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
@@ -118,4 +121,73 @@ func TestReprintRejectFormWritesDetailedReceipt(t *testing.T) {
 	if json.Unmarshal(b, &status) != nil || status.Note != note {
 		t.Fatal("未回传具体原因")
 	}
+}
+
+// 用卡片实际携带的地址和出卡时的那一份任务走签名及预览路由，不向官网发请求。
+func reprintPreviewStatus(t *testing.T, j publishJob, target string) int {
+	t.Helper()
+	store := newPublishJobStore(t.TempDir() + "/jobs.json")
+	if err := store.WriteLocked(publishJobDocument{NextID: j.ID + 1, Jobs: []publishJob{j}}); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	registerPublishPreviewRoute(mux, store)
+	rec := getPreview(mux, target)
+	if rec.Code == http.StatusOK && j.ReprintNews != nil && !strings.Contains(rec.Body.String(), j.ReprintNews.Content) {
+		t.Error("预览没有展示这份成稿")
+	}
+	return rec.Code
+}
+
+func TestReprintPreparationFailurePreview(t *testing.T) {
+	t.Setenv("AUTH_SESSION_SECRET", "reprint-preview-test")
+	for _, hasNews := range []bool{true, false} {
+		j := opsExampleReprint(publishStageFetching)
+		j.Stage, j.FailedStage, j.ReviewedBy, j.ReviewedAt, j.ReviewAction = publishStageFailed, publishStageFetching, "", "", ""
+		if hasNews {
+			j.ReprintNews = &foodtalks.News{Content: "<p>已经保存的转载成稿</p>"}
+		}
+		card := buildReviewCardForCurrentState(j)
+		body := opsCardBodyText(card)
+		target := publishPreviewURL(j.ID)
+		if !strings.Contains(body, "url='"+j.SourceURL+"'>查看原文") || !strings.Contains(cardJSON(t, card), "转载准备没成功") {
+			t.Fatal("准备失败应保留原文入口")
+		}
+		status := reprintPreviewStatus(t, j, target)
+		if hasNews {
+			if !strings.Contains(body, "url='"+target+"'>预览成稿") || status != http.StatusOK {
+				t.Errorf("已有成稿应能从卡上预览，返回 %d", status)
+			}
+		} else if strings.Contains(body, "预览成稿") || strings.Count(body, "<link ") != 1 || status != http.StatusNotFound {
+			t.Errorf("没成稿时只应显示查看原文，预览返回 %d", status)
+		}
+	}
+}
+
+func TestOpsReprintSamplePreviewRoutes(t *testing.T) {
+	link := regexp.MustCompile(`<link [^>]*url='([^']+)'[^>]*>预览成稿</link>`)
+	checked := 0
+	for _, sample := range opsExamples(t) {
+		if !strings.HasPrefix(sample.file, "转载-") {
+			continue
+		}
+		if sample.reprint == nil {
+			t.Fatalf("%s 未提供对应的转载任务", sample.file)
+		}
+		body := opsCardBodyText(sample.card)
+		links := link.FindAllStringSubmatch(body, -1)
+		if len(links) != strings.Count(body, "预览成稿") {
+			t.Errorf("%s 的预览入口没有可用的地址", sample.file)
+		}
+		for _, item := range links {
+			checked++
+			if code := reprintPreviewStatus(t, *sample.reprint, item[1]); code != http.StatusOK {
+				t.Errorf("%s 的预览返回 %d", sample.file, code)
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("没有检查到预览链接")
+	}
+	t.Logf("逐张检查了 %d 个预览入口", checked)
 }

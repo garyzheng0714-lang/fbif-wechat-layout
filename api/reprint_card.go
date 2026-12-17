@@ -83,9 +83,12 @@ func reprintCardElements(j publishJob, state opsCardState, now time.Time, name s
 		if version != "" {
 			buttons = append(buttons, siteFeedbackBasisButton(opsReprint, j.ID, version))
 		}
-		destination, label := publishPreviewURL(j.ID), "预览成稿"
-		if linkArticle {
+		var destination, label string
+		switch {
+		case linkArticle:
 			destination, label = article, "打开官网文章"
+		case publishStageTable[j.Stage].previewable || j.ReprintNews != nil:
+			destination, label = publishPreviewURL(j.ID), "预览成稿"
 		}
 		elements = opsLinks(elements, destination, label, j.SourceURL, "8px", buttons...)
 	}

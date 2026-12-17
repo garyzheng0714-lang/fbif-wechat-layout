@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
@@ -115,13 +117,14 @@ func TestFlashRejectAfterCreation(t *testing.T) {
 			t.Errorf("旧卡不能将已建稿记为不发 %+v %s", tc, out.toastContent)
 		}
 		if tc.failed == flashStagePublishing {
-			if !strings.Contains(raw, "稿子可能已经在官网上") || !strings.Contains(raw, "重试发布") || strings.Count(raw, "https://www.foodtalks.cn/flash/902") != 2 ||
+			if !strings.Contains(raw, "稿子可能已经在官网上，还没确认到。") || !strings.Contains(raw, "重新核对") || strings.Count(raw, "https://www.foodtalks.cn/flash/902") != 2 ||
 				!strings.Contains(raw, "打开官网快讯") || strings.Count(raw, `"tag":"button"`) != 1 {
-				t.Fatalf("建好后读回失败只应重试发布 %s", raw)
+				t.Error("建好后未能确认只应允许重新核对，保留两个官网入口")
 			}
 			j.Error = "FoodTalks 快讯 902 读回不是公开状态（发布 0、下架 1）"
-			text := opsCardBodyText(p.card(j))
-			if !strings.Contains(text, "还没有公开") || strings.Contains(text, "可能已经在官网上") || strings.Contains(text, "打开官网快讯") {
+			card := p.card(j)
+			text := opsCardBodyText(card)
+			if !strings.Contains(cardJSON(t, card), `"content":"快讯没发成"`) || !strings.Contains(text, "还没有公开") || strings.Contains(text, "可能已经在官网上") || strings.Contains(text, "打开官网快讯") {
 				t.Errorf("确认未公开时不能称为已发布 %s", text)
 			}
 		}
@@ -421,4 +424,106 @@ func TestFlashCheckFailureInstructions(t *testing.T) {
 			t.Errorf("可重试=%v %s", canRetry, opsCardBodyText(card))
 		}
 	}
+}
+
+func TestFlashConfirmationAfterCreation(t *testing.T) {
+	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
+	for _, tc := range []struct {
+		name      string
+		actor     string
+		published bool
+		retry     bool
+	}{
+		{"人工批准", "ou_reviewer", false, true},
+		{"系统批准尚未确认", publishAutoPublishActor, false, false},
+		{"已记自动发布", publishAutoPublishActor, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			j := opsExampleFlash(flashStageFailed)
+			j.FlashID, j.PublishAttempts, j.Error = 902, 1, "建好了 902，读回没成：连接超时"
+			j.ReviewedBy, j.AutoPublished = tc.actor, tc.published
+			if tc.actor == publishAutoPublishActor {
+				j.opsRecord.approve(j.ReviewedAt)
+			}
+			card := buildFlashCard(j, opsExampleNow(), j.siteName())
+			body := opsCardBodyText(card)
+			header := card["header"].(map[string]any)
+			icon := header["icon"].(map[string]any)
+			if header["template"] != "orange" || header["title"].(map[string]any)["content"] != "快讯待核对" ||
+				icon["color"] != "orange" || icon["token"] != "warning_outlined" {
+				t.Error("官网还没确认时，标题和图标应为橙色待核对")
+			}
+			want := "稿子可能已经在官网上，还没确认到。连接超时。"
+			if !tc.retry {
+				want += "请联系管理员处理。"
+			}
+			if !strings.Contains(body, want) || strings.Contains(body, "读回") || strings.Contains(body, "已创建") ||
+				strings.Count(body, "https://www.foodtalks.cn/flash/902") != 2 || !strings.Contains(body, "打开官网快讯") {
+				t.Errorf("说明或官网链接不符 %s", body)
+			}
+			buttons := reviewCardActionButtons(card)
+			if !tc.retry {
+				if len(buttons) != 0 {
+					t.Error("系统自动发布待核对时不应有操作按钮")
+				}
+				return
+			}
+			if len(buttons) != 1 || buttons[0]["width"] != "fill" || buttons[0]["text"].(map[string]any)["content"] != "重新核对" || strings.Contains(body, "请联系管理员") {
+				t.Error("人工发布只应有一个通栏的重新核对按钮")
+			}
+		})
+	}
+}
+
+type flashConfirmationSite struct {
+	*fakeFlashSite
+	reads []int64
+}
+
+func (s *flashConfirmationSite) GetFlash(ctx context.Context, id int64) (foodtalks.Flash, error) {
+	s.reads = append(s.reads, id)
+	return s.fakeFlashSite.GetFlash(ctx, id)
+}
+
+func TestFlashRecheckButtonOnlyReadsRecordedID(t *testing.T) {
+	opsEnv(t)
+	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
+	env := newFlashTestEnv(t)
+	j := opsExampleFlash(flashStageFailed)
+	j.FlashID, j.PublishAttempts, j.Error = 902, 1, "建好了 902，读回没成：连接超时"
+	j.CardChatID, j.CardMessageID = "oc_flash_test", "om_flash_card_1"
+	if err := env.p.store.WriteLocked(flashJobDocument{NextID: j.ID + 1, Jobs: []flashJob{j}}); err != nil {
+		t.Fatal(err)
+	}
+	site := &flashConfirmationSite{fakeFlashSite: env.site}
+	site.flashes = []foodtalks.Flash{{ID: j.FlashID, Title: j.Draft.Title, PublishStatus: 1}}
+	env.p.site = func(string) (foodTalksFlashAPI, error) { return site, nil }
+	buttons := reviewCardActionButtons(env.p.card(j))
+	if len(buttons) != 1 {
+		t.Fatalf("应只有重新核对，实际 %d 个按钮", len(buttons))
+	}
+	value := callbackValueMap(t, buttons[0])
+	if !reflect.DeepEqual(value, map[string]any{"action": "flash_retry", "flash_id": float64(j.ID), "version": float64(j.Version)}) {
+		t.Fatalf("回调值变化 %v", value)
+	}
+	raw, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pipe := &publishPipeline{flash: env.p}
+	out, _ := pipe.cardClick(t.Context(), cardEvent{actor: "ou_reviewer", chat: j.CardChatID, value: raw})
+	if out.toastType != "success" || out.toastContent != "正在重新核对官网状态" {
+		t.Errorf("重新核对提示不符 %q", out.toastContent)
+	}
+	next := cardJSON(t, out.replyCard())
+	if !strings.Contains(next, "正在重新核对官网状态") || strings.Contains(next, "发布中") || strings.Contains(next, "正在发到") ||
+		!strings.Contains(next, "快讯检查中") || !strings.Contains(next, `"template":"blue"`) || strings.Count(next, "https://www.foodtalks.cn/flash/902") != 2 {
+		t.Error("核对时应保留官网链接，显示蓝色检查中，不称为重新发布")
+	}
+	got := waitFlashStage(t, env.p, j.ID, flashStagePublished)
+	_, created := site.flashSnapshot()
+	if len(created) != 0 || !reflect.DeepEqual(site.reads, []int64{j.FlashID}) || got.FlashID != j.FlashID || got.PublishAttempts != j.PublishAttempts {
+		t.Fatalf("重新核对应只查询原快讯，实际查询 %v，建稿 %d 次", site.reads, len(created))
+	}
+	t.Logf("官网查询 %v，建稿 %d 次", site.reads, len(created))
 }

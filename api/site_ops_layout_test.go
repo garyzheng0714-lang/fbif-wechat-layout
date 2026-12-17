@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
@@ -41,6 +42,12 @@ func opsExampleReprint(stage string) publishJob {
 	j.UnpublishWindowHours = defaultPublishUnpublishWindowHours
 	j.UnpublishWindowUntil = ""
 	j.ReviewAction, j.ReviewedAt, j.ReviewedByName = publishReviewApprove, opsExampleReviewed, opsExampleName
+	// 这些样例已经过审核，发布出错或待核对时仍有 stageReprint 当时保存的成稿。
+	switch stage {
+	case publishStageFailed, publishStageReconciliationRequired, publishStagePublicizeReconciliationRequired,
+		publishStageRepublishing, publishStageRepublishReconciliationRequired:
+		j.ReprintNews = &foodtalks.News{Title: j.Title, Content: "<p>" + j.Summary + "</p>"}
+	}
 	j.ApprovedRiskVersion = publishReviewCardVersion(j)
 	switch stage {
 	case publishStageAwaitingReview:
@@ -134,6 +141,7 @@ type opsExample struct {
 	file, title, color string
 	card               map[string]any
 	ids                []string
+	reprint            *publishJob
 }
 
 func opsExamples(t *testing.T) []opsExample {
@@ -169,7 +177,9 @@ func opsExamplesWithNames(t *testing.T, names bool) []opsExample {
 				ids = append(ids, id)
 			}
 		}
-		examples = append(examples, opsExample{"转载-" + file, title, color, p.reprintCard(j, state), ids})
+		examples = append(examples, opsExample{
+			file: "转载-" + file, title: title, color: color, card: p.reprintCard(j, state), ids: ids, reprint: &j,
+		})
 	}
 	flash := func(file, title, color string, j flashJob) {
 		j.CardChatID = "oc_ops"
@@ -182,7 +192,9 @@ func opsExamplesWithNames(t *testing.T, names bool) []opsExample {
 		default:
 			card = fp.card(j)
 		}
-		examples = append(examples, opsExample{"快讯-" + file, title, color, card, []string{itoa(j.ID), itoa(j.FlashID)}})
+		examples = append(examples, opsExample{
+			file: "快讯-" + file, title: title, color: color, card: card, ids: []string{itoa(j.ID), itoa(j.FlashID)},
+		})
 	}
 
 	pending := opsExampleReprint(publishStageAwaitingReview)
@@ -223,8 +235,9 @@ func opsExamplesWithNames(t *testing.T, names bool) []opsExample {
 		}
 		reprint("补-"+label, title, "blue", j)
 	}
-	preparing := opsExampleReprint(publishStageFailed)
-	preparing.FailedStage, preparing.ReviewedBy, preparing.ReviewedAt, preparing.ReviewAction = publishStageFetching, "", "", ""
+	preparing := opsExampleReprint(publishStageFetching)
+	preparing.Stage, preparing.FailedStage = publishStageFailed, publishStageFetching
+	preparing.ReviewedBy, preparing.ReviewedAt, preparing.ReviewAction = "", "", ""
 	preparing.Error, preparing.ApprovedRiskVersion = "取原文失败", ""
 	reprint("补-准备失败", "转载准备没成功", "red", preparing)
 	reprint("补-下线中", "转载下线中", "blue", opsExampleReprint(publishStageUnpublishing))
@@ -345,7 +358,7 @@ func opsExamplesWithNames(t *testing.T, names bool) []opsExample {
 	flash("补-自动稿下线失败不可重试", "快讯下线没成功", "red", f)
 	f = opsExampleFlash(flashStageFailed)
 	f.FlashID, f.PublishAttempts, f.Error = 902, 1, "建好了 902，读回没成：连接超时"
-	flash("补-建好后读回失败", "快讯没发成", "red", f)
+	flash("补-建好后读回失败", "快讯待核对", "orange", f)
 	f = opsExampleFlash(flashStageFailed)
 	f.FailedStage, f.Error, f.ReviewedBy, f.ReviewedAt = flashStageChecking, "检查未能完成，请稍后重试。", "", ""
 	flash("补-重新检查失败", "快讯检查没成功", "red", f)
@@ -449,7 +462,10 @@ func TestOpsCardsAllStates(t *testing.T) {
 			}
 			assertCardFormsValidAndUnique(t, card)
 			header := card["header"].(map[string]any)
-			title := header["title"].(map[string]any)["content"]
+			title := header["title"].(map[string]any)["content"].(string)
+			if strings.Contains(title, "没发成") && strings.Contains(opsCardBodyText(card), "可能已经在官网") {
+				t.Error("正文提示可能已经公开，卡头不能写没发成")
+			}
 			if title != sample.title || header["template"] != sample.color {
 				t.Fatalf("卡头 %v 应为 %s %s", header, sample.title, sample.color)
 			}
@@ -516,8 +532,11 @@ func TestOpsCardsAllStates(t *testing.T) {
 			if strings.Contains(raw, "ops_feedback_form_") && !(strings.HasSuffix(sample.title, "已发布") || strings.HasPrefix(sample.title, "待审") && !strings.Contains(sample.file, "修改") && !strings.Contains(sample.file, "填写不发")) {
 				t.Error("不该有反馈表单")
 			}
-			if sample.color == "orange" && strings.Contains(raw, "retry") {
-				t.Error("待核对不能重试")
+			if sample.color == "orange" {
+				recheck := sample.file == "快讯-补-建好后读回失败"
+				if strings.Contains(raw, "retry") != recheck || strings.Contains(raw, "重新核对") != recheck {
+					t.Error("待核对卡只有能按已记编号查询的快讯才可重新核对")
+				}
 			}
 		})
 	}

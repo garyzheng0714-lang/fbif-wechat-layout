@@ -47,7 +47,7 @@ func (layout opsLayout) proofread(elements []any, expanded bool) []any {
 		rows = append(rows, opsMarkdown(line))
 	}
 	missing := layout.total - len(layout.lines)
-	notice := fmt.Sprintf("其余 %d 处在成稿里看", missing)
+	notice := fmt.Sprintf("其余 %d 处卡片里放不下，没有列出。", missing)
 	if n == 0 {
 		rows = append(rows, opsNote(notice))
 	}

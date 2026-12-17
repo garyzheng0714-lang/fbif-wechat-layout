@@ -320,19 +320,25 @@ func TestOpsCardPublishedDuplicateAndIndependentHold(t *testing.T) {
 
 func TestOpsCardGeneratedReadErrors(t *testing.T) {
 	for _, tc := range []struct{ raw, want string }{
-		{"建好了 453702，读回没成：连接超时", "快讯已创建，未能读回确认：连接超时"},
+		{"建好了 453702，读回没成：快讯已创建，读回失败", "稿子可能已经在官网上，还没确认到。"},
+		{"建好了 453702，读回没成：读回超时", "稿子可能已经在官网上，还没确认到。连接官网超时。"},
+		{"快讯读回编号不符", "稿子可能已经在官网上，还没确认到。官网返回的快讯与待核对的稿件不符。"},
+		{"建好了 453702，读回没成：连接超时", "稿子可能已经在官网上，还没确认到。连接超时。"},
 		{"FoodTalks 快讯 453702 读回不是公开状态（发布 0、下架 1）", "官网读回的快讯还没有公开，请核对发布和下架状态。"},
 		{"FoodTalks 查重没完成：资讯 453701 读回编号不符", "FoodTalks 查重没完成：官网返回的资讯与待核对的稿件不符。"},
 		{"FoodTalks 查重没完成：快讯 453702 读回编号不符", "FoodTalks 查重没完成：官网返回的快讯与待核对的稿件不符。"},
 		{"快讯任务 #453702 不存在", "找不到这条快讯任务。"},
 		{"FoodTalks 接口不可达（PUT /news/admin/short/news/banned）: Put \"https://example.invalid/news/admin/short/news/banned?bannedStatus=1&id=453702\": 连接失败", "无法连接官网。"},
-		{"建好了 453702，读回没成：FoodTalks 快讯 453702 的详情响应超过 2 MiB：读取中断", "快讯已创建，未能读回确认：官网返回的快讯详情过大，未能读回。"},
+		{"建好了 453702，读回没成：FoodTalks 快讯 453702 的详情响应超过 2 MiB：读取中断", "稿子可能已经在官网上，还没确认到。官网返回的快讯详情过大。"},
 	} {
 		f := opsExampleFlash(flashStageFailed)
 		f.FlashID, f.Error = 453702, tc.raw
 		s := opsCardBodyText(buildFlashCard(f, opsExampleNow(), f.siteName()))
 		// 建稿读回失败时，官网编号只允许出现在标题和链接行的目标地址中。
 		s = strings.ReplaceAll(s, f.flashURL(f.FlashID), "")
+		if f.mayBePublicAfterFailure() && (strings.Contains(s, "读回") || strings.Contains(s, "已创建")) {
+			t.Errorf("待核对说明中仍有内部说法 %q", tc.raw)
+		}
 		if !strings.Contains(s, tc.want) || strings.Contains(s, "45370") {
 			t.Errorf("%q 应显示 %q", tc.raw, tc.want)
 		}

@@ -286,6 +286,10 @@ func (j flashJob) flashCardState() opsCardState {
 		return opsCardPublished
 	case flashStageQueued, flashStageWriting:
 		return opsWriting
+	case flashStagePublishing:
+		if j.recheckingPublication() {
+			return opsChecking
+		}
 	case flashStageChecking:
 		if !feishu.OpenIDSafe(j.PublishAfterCheck) {
 			return opsChecking
@@ -295,7 +299,11 @@ func (j flashJob) flashCardState() opsCardState {
 			return opsUncertain
 		}
 		started := j.ReviewedBy != "" || j.PublishIntentAt != "" || j.PublishAttempts > 0 || j.FlashID > 0 || j.AutoPublished
-		return opsFailureState(opsFlash, j.FailedStage, j.Error, started)
+		state := opsFailureState(opsFlash, j.FailedStage, j.Error, started)
+		if state == opsFailed && j.mayBePublicAfterFailure() {
+			return opsUncertain
+		}
+		return state
 	case flashStageOffline:
 		return opsOffline
 	case flashStageUnpublishing:

@@ -114,10 +114,12 @@ func TestOpsProofreadPanelsAndBytes(t *testing.T) {
 					}
 				}
 				if tc.trim {
-					if !strings.Contains(text, fmt.Sprintf("其余 %d 处在成稿里看", tc.n-kept)) {
+					notice := fmt.Sprintf("其余 %d 处卡片里放不下，没有列出。", tc.n-kept)
+					panel := nodes[first].(map[string]any)
+					if strings.Count(text, notice) != 1 || strings.Contains(cardJSON(t, panel), notice) != (kept == 0) {
 						t.Fatalf("遗漏数应为 %d", tc.n-kept)
 					}
-				} else if strings.Contains(text, "在成稿里看") {
+				} else if strings.Contains(text, "卡片里放不下") {
 					t.Fatal("未超限不应省略")
 				}
 				t.Logf("总共 %d，展开 %d，折叠 %d，省略 %d，%d 字节", tc.n, visible, folded, tc.n-kept, len(raw))
@@ -150,7 +152,7 @@ func TestOpsProofreadExactByteBoundary(t *testing.T) {
 		t.Errorf("恰好 24 KiB 时不应省略，实测 %d", len(raw))
 	}
 	j.Summary += "b"
-	if raw := size(); len(raw) > 24*1024 || strings.Contains(raw, "引文011/") || !strings.Contains(raw, "引文010/") || !strings.Contains(raw, "其余 1 处在成稿里看") {
+	if raw := size(); len(raw) > 24*1024 || strings.Contains(raw, "引文011/") || !strings.Contains(raw, "引文010/") || !strings.Contains(raw, "其余 1 处卡片里放不下，没有列出。") {
 		t.Errorf("多 1 字节时应从折叠末条开始，实测 %d", len(raw))
 	}
 	j.ProofreadReminder.Findings = nil

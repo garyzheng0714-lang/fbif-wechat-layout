@@ -78,7 +78,8 @@ func flashCardElements(job flashJob, state opsCardState, now time.Time, site, na
 		source = job.SourceURL
 	}
 	// CreateFlash 要求立即公开。读回前还没保存 FlashURL，可以按已落库的官网编号生成。
-	if state == opsCardPublished || job.mayBePublicAfterFailure() {
+	rechecking := job.recheckingPublication()
+	if state == opsCardPublished || job.mayBePublicAfterFailure() || rechecking {
 		published = job.FlashURL
 		if published == "" && job.FlashID > 0 {
 			published = job.flashURL(job.FlashID)
@@ -92,7 +93,7 @@ func flashCardElements(job flashJob, state opsCardState, now time.Time, site, na
 		return append(elements, opsNote(retiredOpsMessage))
 	}
 	version := flashFeedbackVersion(job)
-	if job.Stage == flashStageAwaitingReview || job.Stage == flashStagePublished || job.Stage == flashStageFailed {
+	if job.Stage == flashStageAwaitingReview || job.Stage == flashStagePublished || job.Stage == flashStageFailed || rechecking {
 		var buttons []map[string]any
 		if job.Stage == flashStageAwaitingReview && job.Draft != nil {
 			edit := flashCardButton("修改", "primary_text", flashCardActionEdit, job)
@@ -177,7 +178,7 @@ func appendFlashFailure(elements []any, job flashJob, state opsCardState, name s
 	case opsReadFailed:
 		msg = "原稿暂时读不到，请联系管理员处理。"
 	case opsWriteFailed:
-		msg = flashCardError(job)
+		msg = flashCardError(job.Error)
 		if job.Draft == nil || msg == "" {
 			msg = "写稿没成功，请联系管理员处理。"
 		}
@@ -188,20 +189,24 @@ func appendFlashFailure(elements []any, job flashJob, state opsCardState, name s
 			msg = "检查没成功，可以点下面重新检查。"
 		}
 	case opsFailed, opsUncertain:
-		msg = flashCardError(job)
 		if job.ReviewedAt != "" && job.ReviewedBy != publishAutoPublishActor {
 			trail = opsRequestText(name, job.ReviewedAt, "发布")
 		}
-		if job.FailedStage == flashStagePublishing {
-			label = "重试发布"
-		}
 		switch {
+		case state == opsUncertain && job.FlashID > 0:
+			// 系统批准后，只有确认公开才会记 AutoPublished。此时也要看实际批准人。
+			retryable = retryable && job.ReviewedBy != publishAutoPublishActor && job.FailedStage == flashStagePublishing
+			label, msg = "重新核对", flashConfirmationText(job, retryable)
 		case state == opsUncertain:
 			msg = "官网还没确认发布结果，请先去官网核对是否已经发上去，不要重复发布。"
-		case job.mayBePublicAfterFailure():
-			msg = "稿子可能已经在官网上。" + msg
-		case msg == "":
-			msg = "没发成，请核对稿件和官网状态。"
+		default:
+			if job.FailedStage == flashStagePublishing {
+				label = "重试发布"
+			}
+			msg = flashCardError(job.Error)
+			if msg == "" {
+				msg = "没发成，请核对稿件和官网状态。"
+			}
 		}
 	}
 	elements = append(elements, opsFailure(state, msg, trail))
@@ -289,6 +294,8 @@ func flashCardRisk(r riskcheck.Assessment, shown []riskcheck.Item) string {
 	return head
 }
 
+const flashRecheckStatus = "正在重新核对官网状态"
+
 func flashCardStatus(job flashJob, name string, available bool) string {
 	switch job.Stage {
 	case flashStageWriting, flashStageQueued:
@@ -302,6 +309,9 @@ func flashCardStatus(job flashJob, name string, available bool) string {
 		}
 		return "改过了，正在重新检查"
 	case flashStagePublishing:
+		if job.recheckingPublication() {
+			return flashRecheckStatus
+		}
 		if job.ReviewedBy == publishAutoPublishActor {
 			return "正在自动发布到 FoodTalks"
 		}
@@ -419,6 +429,9 @@ func (p *flashPipeline) cardAction(ev cardEvent, may cardPermission) (reviewCard
 		}
 		p.Kick(id)
 		ok = "正在重试"
+		if job.recheckingPublication() {
+			ok = flashRecheckStatus
+		}
 	case flashCardActionUnpublish:
 		job, err = p.requestFlashUnpublish(id, value.Version, operatorOpenID, reason)
 		ok = "正在下线"
