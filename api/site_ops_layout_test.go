@@ -103,6 +103,33 @@ func opsExampleFlash(stage string) flashJob {
 	return j
 }
 
+// 让粗体标题、红字校对、风险区和纯文本用同一段原文，方便在飞书里直接对照。
+const opsExampleSymbols = "独家 | 可口可乐*新品*[首发] R&D <b>尖</b> a_b_c ~~波~~ :DONE: C:\\path &lt; `码` \\* (US) $5 A+B !"
+
+func opsSpecialExamples() (publishJob, flashJob) {
+	const s = opsExampleSymbols
+	risk := riskcheck.Assessment{
+		Level: riskcheck.LevelWarning, Headline: "请核对 " + s,
+		Items: []riskcheck.Item{
+			{Category: riskcheck.CategoryNaming, Level: riskcheck.LevelWarning, Certainty: riskcheck.CertaintyConfirmed, Reason: "产品名 " + s, Evidence: s},
+			{Category: riskcheck.CategoryNumber, Level: riskcheck.LevelWarning, Certainty: riskcheck.CertaintyConfirmed, Reason: "请核对标价", Evidence: "$5"},
+			{Category: riskcheck.CategoryDataSource, Level: riskcheck.LevelWarning, Evidence: "来源引文 " + s},
+		},
+	}
+	j := opsExampleReprint(publishStageAwaitingReview)
+	j.Title, j.Summary = s, s
+	j.ProofreadReminder.Findings = []publishProofreadFinding{{Wrong: s, Correct: "请保留原文中的 * 和 _", Evidence: s}}
+	j.RiskLevel, j.RiskHeadline, j.RiskItems = risk.Level, risk.Headline, risk.Items
+
+	f := opsExampleFlash(flashStageAwaitingReview)
+	f.Draft.Title, f.Draft.Body = s, []string{s}
+	f.Draft.Hints = []string{s}
+	f.Checks.Unsupported = []string{"「" + s + "」：请核实 R&D 的名称"}
+	f.Checks.Avoid = []string{"「" + s + "」（规范的改法：保留原文中的 :DONE:）"}
+	f.Checks.Risk = risk
+	return j, f
+}
+
 type opsExample struct {
 	file, title, color string
 	card               map[string]any
@@ -325,6 +352,10 @@ func opsExamplesWithNames(t *testing.T, names bool) []opsExample {
 	}
 	flash("补-收缩版", "待审快讯", "default", f)
 
+	specialArticle, specialFlash := opsSpecialExamples()
+	reprint("补-特殊符号", "待审转载", "default", specialArticle)
+	flash("补-特殊符号", "待审快讯", "default", specialFlash)
+
 	// 模拟群成员缓存和任务里都没有可用姓名。
 	p.opsMembers.current.Store(nil)
 	for _, tc := range []struct{ caption, color, article, flash string }{
@@ -405,7 +436,7 @@ func TestOpsCardsAllStates(t *testing.T) {
 						t.Errorf("font 没有成对出现 %s", s)
 					}
 					if k == "content" || k == "default_value" {
-						visible := links.ReplaceAllString(s, "")
+						visible := opsDecodedText(m["tag"], links.ReplaceAllString(s, ""))
 						if internal.MatchString(visible) {
 							t.Errorf("卡面泄露内部身份 %q", visible)
 						}

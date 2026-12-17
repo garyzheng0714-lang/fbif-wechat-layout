@@ -53,11 +53,13 @@ func opsCard(line, title string, state opsCardState, elements []any) map[string]
 	return card
 }
 
-// 纯文本和摘要直接用原文。只有插入飞书 Markdown 的片段才转义语法字符。
-// 排名、链接、产品名和数字都可能是稿件内容，不能用编号模式过滤。
+// 只转义插入 markdown 和 lark_md 的外部文字。一次替换，原稿里的 &lt; 也能按字面显示。
+// 换行也用数字实体，避免在行首触发标题、列表或引用，或在 font 内插入 br。
 var opsMarkdownEscapes = strings.NewReplacer(
-	"\\", "\\\\", "<", "&lt;", ">", "&gt;", "[", "\\[", "]", "\\]",
-	"*", "\\*", "`", "\\`", "~", "\\~", "|", "\\|",
+	"\\", "&#92;", "&", "&#38;", "<", "&#60;", ">", "&#62;",
+	"*", "&#42;", "_", "&#95;", "~", "&#126;", "`", "&#96;",
+	"[", "&#91;", "]", "&#93;", ":", "&#58;",
+	"\r", "&#13;", "\n", "&#10;", "\u2028", "&#8232;", "\u2029", "&#8233;",
 )
 
 func opsText(s string) string { return opsMarkdownEscapes.Replace(s) }

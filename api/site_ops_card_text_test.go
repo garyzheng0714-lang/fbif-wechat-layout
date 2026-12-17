@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"html"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -11,10 +13,131 @@ func opsCardBodyText(card map[string]any) string {
 	var parts []string
 	walkCardNodes(card["body"], func(m map[string]any) {
 		if s, ok := m["content"].(string); ok {
-			parts = append(parts, s)
+			parts = append(parts, opsDecodedText(m["tag"], s))
 		}
 	})
 	return strings.Join(parts, "\n")
+}
+
+// 飞书只在这两种富文本节点里解一层实体。稿件自己写的 &lt; 解码后仍应是 &lt;。
+func opsDecodedText(tag any, text string) string {
+	if tag == "markdown" || tag == "lark_md" {
+		return html.UnescapeString(text)
+	}
+	return text
+}
+
+func TestOpsCardNumericEntities(t *testing.T) {
+	const encoded = "独家 | 可口可乐&#42;新品&#42;&#91;首发&#93; R&#38;D &#60;b&#62;尖&#60;/b&#62; a&#95;b&#95;c &#126;&#126;波&#126;&#126; &#58;DONE&#58; C&#58;&#92;path &#38;lt; &#96;码&#96; &#92;&#42; (US) $5 A+B !"
+	// 从实际节点取出模板前后缀之间的外部文字，分别检查出卡源码和解码后的全文。
+	check := func(card map[string]any, tag, before, after string) {
+		t.Helper()
+		var fragments []string
+		walkCardNodes(card["body"], func(m map[string]any) {
+			s, ok := m["content"].(string)
+			if !ok || m["tag"] != tag {
+				return
+			}
+			_, field, ok := strings.Cut(s, before)
+			if !ok {
+				return
+			}
+			if after != "" {
+				field, _, ok = strings.Cut(field, after)
+			}
+			if ok {
+				fragments = append(fragments, field)
+			}
+		})
+		if !slices.Contains(fragments, encoded) {
+			t.Errorf("%s %q 的转义不符，实际 %q", tag, before, fragments)
+		}
+		if !slices.ContainsFunc(fragments, func(s string) bool { return html.UnescapeString(s) == opsExampleSymbols }) {
+			t.Errorf("%s %q 解码后与原文不一致", tag, before)
+		}
+	}
+
+	j, f := opsSpecialExamples()
+	reprint := buildReprintCard(j, opsAwaiting)
+	flash := buildFlashCard(f, opsExampleNow(), f.siteName())
+	for _, card := range []map[string]any{reprint, flash} {
+		check(card, "lark_md", "**", "**")
+		check(card, "markdown", "来源引文 ", "")
+	}
+	check(reprint, "markdown", "<font color='red'>", "</font>")
+	check(reprint, "markdown", "原文：", "</font>")
+	check(reprint, "markdown", "**需要确认**：请核对 ", "")
+	check(reprint, "markdown", "产品名 ", "<br>")
+	check(reprint, "markdown", "原句：“", "”")
+	check(flash, "markdown", "**要核实**　", "")
+	check(flash, "markdown", "**对原文没对上**　<font color='red'>", "</font>")
+	check(flash, "markdown", "**不推荐说法**　<font color='red'>", "</font>")
+	check(flash, "lark_md", "请核对 ", "\n")
+	check(flash, "lark_md", "产品名 ", "\n")
+	j = opsExampleReprint(publishStageRejected)
+	check(renderReprintCard(j, opsRejected, opsExampleNow(), opsExampleSymbols), "markdown", "<font color='grey'>", "选了不发")
+}
+
+func TestOpsCardPlainTextUnescaped(t *testing.T) {
+	j, f := opsSpecialExamples()
+	for caption, card := range map[string]map[string]any{
+		"待审转载": buildReprintCard(j, opsAwaiting),
+		"待审快讯": buildFlashCard(f, opsExampleNow(), f.siteName()),
+	} {
+		if card["config"].(map[string]any)["summary"].(map[string]any)["content"] != caption+"："+opsExampleSymbols {
+			t.Errorf("%s 消息摘要被转义", caption)
+		}
+		found := false
+		walkCardNodes(card["body"], func(m map[string]any) {
+			if m["tag"] == "plain_text" && m["content"] == opsExampleSymbols {
+				found = true
+			}
+		})
+		if !found {
+			t.Errorf("%s 摘要或正文应是原文", caption)
+		}
+	}
+	f.Draft.Body = append(f.Draft.Body, "第二段 *保留* &#42;")
+	fields := map[string]any{}
+	walkCardNodes(buildFlashEditCard(f, f.siteName()), func(m map[string]any) {
+		if m["tag"] == "input" {
+			fields[m["name"].(string)] = m["default_value"]
+		}
+	})
+	if fields["flash_title"] != opsExampleSymbols || fields["flash_body"] != strings.Join(f.Draft.Body, "\n") {
+		t.Errorf("修改框默认值改变了原文 %v", fields)
+	}
+}
+
+func TestOpsCardMultilineAndAtInjection(t *testing.T) {
+	const raw = "首行\r\n# 标题\n- 列表\n+ 另一条\r1. 编号\n> 引用\u2028# 标题\u2029- 列表\n</font><br><at id=all></at> &#42;"
+	escaped := opsText(raw)
+	if strings.ContainsAny(escaped, "<>\r\n\u2028\u2029") || html.UnescapeString(escaped) != raw {
+		t.Fatalf("外部文字不能换行拆标签或改动原文 %q", escaped)
+	}
+	j, f := opsSpecialExamples()
+	j.Title, j.ProofreadReminder.Findings[0].Wrong = raw, raw
+	f.Draft.Title, f.Checks.Unsupported = raw, []string{"「" + raw + "」：请核实"}
+	for _, card := range []map[string]any{buildReprintCard(j, opsAwaiting), buildFlashCard(f, opsExampleNow(), f.siteName())} {
+		var title, quote bool
+		walkCardNodes(card["body"], func(m map[string]any) {
+			if m["tag"] == "at" {
+				t.Error("外部文字生成了艾特组件")
+			}
+			s, ok := m["content"].(string)
+			if !ok || (m["tag"] != "markdown" && m["tag"] != "lark_md") {
+				return
+			}
+			if strings.Contains(s, "<at ") || strings.Contains(s, "</at>") {
+				t.Error("外部文字生成了艾特标签")
+			}
+			title = title || s == "**"+escaped+"**"
+			quote = quote || strings.Contains(s, "<font color='red'>"+escaped+"</font>")
+		})
+		if !title || !quote {
+			t.Error("标题与校对引文应原样留在各自的格式内")
+		}
+	}
 }
 
 func TestOpsCardTextKeepsManuscriptAndReview(t *testing.T) {
