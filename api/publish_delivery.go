@@ -319,7 +319,7 @@ func validatePublishDeliveryChatSelection(ids []string, chats []feishuChat) erro
 // enqueueReviewNotification 在待审核事件第一次落库时固化投递目标。后续即使
 // 管理后台切换应用或群，已生成的审核卡仍会由原应用更新原群中的原消息。
 //
-// 测试站的稿用同一个审核应用，群换成网站自动运营群（foodTalksAutoOpsChatID），不进文章审核群；没配那个群就不发卡。
+// 运营稿用同一个审核应用，群换成网站自动运营群（foodTalksAutoOpsChatID），不进文章审核群；没配那个群就不发卡。
 func (p *publishPipeline) enqueueReviewNotification(job *publishJob) {
 	if p != nil && p.deliverySettings != nil {
 		if settings, err := p.deliverySettings.snapshot(); err == nil {
@@ -339,16 +339,16 @@ func (p *publishPipeline) enqueueReviewNotification(job *publishJob) {
 	}
 	enqueuePublishNotification(job, publishNotificationReviewPending)
 	if job.reviewedInOpsChat() && len(job.ReviewDeliveryChatIDs) == 0 {
-		job.NotificationError = errTestSiteNoReviewChat.Error()
+		job.NotificationError = errOpsNoReviewChat.Error()
 	}
 }
 
-var errTestSiteNoReviewChat = errors.New("没配网站自动运营群（中台 " + foodTalksAutoOpsChatEnv + "），测试站的稿不发卡")
+var errOpsNoReviewChat = errors.New("没配网站自动运营群（中台 " + foodTalksAutoOpsChatEnv + "），运营稿不发卡")
 
 func (p *publishPipeline) reviewDeliveryForJob(job publishJob) (publishDeliverySettings, []feishuNotificationApp, error) {
-	// 测试站的稿只发网站自动运营群：任务上没记群就报错，绝不退回文章审核群。
+	// 运营稿只发网站自动运营群：任务上没记群就报错，绝不退回文章审核群。
 	if job.reviewedInOpsChat() && len(job.ReviewDeliveryChatIDs) == 0 {
-		return publishDeliverySettings{}, nil, errTestSiteNoReviewChat
+		return publishDeliverySettings{}, nil, errOpsNoReviewChat
 	}
 	if p != nil && p.deliverySettings != nil {
 		if strings.TrimSpace(job.ReviewDeliveryAppID) != "" && len(job.ReviewDeliveryChatIDs) > 0 {

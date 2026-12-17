@@ -90,9 +90,14 @@ func publishFeatures() []publishFeature {
 			signals: reviewExpiryMonitoringSignals,
 			watch:   func(p *publishPipeline, notify func()) { p.staleReviews.expiry.notify = notify }},
 		{name: "external-distribution",
-			install:    installExternalDistribution,
-			start:      (*publishPipeline).startExternalAutoDistribution,
-			recoverJob: func(p *publishPipeline, job publishJob) bool { p.recoverExternalDistribution(job); return true },
+			install: installExternalDistribution,
+			start:   (*publishPipeline).startExternalAutoDistribution,
+			recoverJob: func(p *publishPipeline, job publishJob) bool {
+				if !reprintOpsLine.owns(job) {
+					p.recoverExternalDistribution(job)
+				}
+				return true
+			},
 			published:  (*publishPipeline).kickExternalAutoDistribution,
 			routes:     registerExternalDistributionRoutes,
 			monitorJob: monitorExternalDistributionJob,

@@ -166,7 +166,9 @@ func currentPublishMonitoring(store *publishJobStore, credentialInvalid bool, li
 	status.AutoPublish = opsStatuses(lines, jobs, now)
 	status.DuplicateSourceKeys = countDuplicatePublishSourceKeys(jobs)
 	for _, job := range jobs {
-		monitorPublishJob(&status, job, now)
+		if !job.retiredOps() {
+			monitorPublishJob(&status, job, now)
+		}
 	}
 	finalizePublishMonitoring(&status)
 	return status
@@ -445,7 +447,7 @@ func spotcheckMonitoringSignals(status *publishMonitoringStatus) []publishMonito
 func reviewExpiryMonitoringSignals(status *publishMonitoringStatus) []publishMonitoringSignal {
 	return []publishMonitoringSignal{
 		{status.reviewExpiryFailures >= jobline.AlertAfterFailures, "reprint_review_expiry_failed", publishMonitoringAlert,
-			publishMonitoringHint{"测试站转载审核卡连续三次未能按时关闭", "查排版工具日志中的转载关卡错误和任务库读写情况，修好后会自动重试"}},
+			publishMonitoringHint{"正式站转载审核卡连续三次未能按时关闭", "查排版工具日志中的转载关卡错误和任务库读写情况，修好后会自动重试"}},
 	}
 }
 

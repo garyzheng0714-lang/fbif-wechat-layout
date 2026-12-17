@@ -627,10 +627,10 @@ func TestFlashCardShapeAndActions(t *testing.T) {
 	if n := feishucard.ElementCount(card); n > feishucard.ElementLimit {
 		t.Fatalf("组件 %d 个，超上限", n)
 	}
-	// 测试站阶段卡上写明发到测试站（标题和确认框），伙伴不会以为上了正式站。
+	// 标题和确认框都要写明发布到哪里。
 	// 用户 2026-11-30 嫌太复杂：按钮只留发布、不发、修改；风险检查没问题不显示。
 	for _, want := range []string{`"schema":"2.0"`, `"update_multi":true`, `"发布"`, `"不发"`, `"修改"`, `"confirm"`, "界面新闻",
-		"FoodTalks 测试站 快讯", "会公开在 FoodTalks 测试站 上。"} {
+		"FoodTalks 快讯", "会公开在 FoodTalks 上。"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("卡上缺 %s：%s", want, text)
 		}
@@ -862,34 +862,21 @@ func TestFlashSiteRecentOnlyCountsLiveItems(t *testing.T) {
 	}
 }
 
-// 2026-11-29 用户定：新流程先发 FoodTalks 测试站，用户说上正式站才切。只有明写 production 才发正式站；
-// 测试站凭证缺了报错，不拿正式站凭证顶上。
-func TestFlashSiteTargetDefaultsToTestSite(t *testing.T) {
+func TestFlashSiteAlwaysProduction(t *testing.T) {
 	t.Setenv(foodTalksBaseURLEnv, "https://api-we.foodtalks.cn")
 	t.Setenv(foodTalksTokenEnv, "prod-token")
 	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
 	for _, v := range []string{"", "test", "prod", "Production"} {
-		t.Setenv(flashFoodTalksTargetEnv, v)
-		t.Setenv(foodTalksTestTokenEnv, "")
-		target := flashJob{FoodTalksSite: flashSiteFromEnv().name}
-		if foodTalksSiteFrontURL(target.siteKey()) != "https://test.foodtalks.cn" || target.siteName() != "FoodTalks 测试站" {
-			t.Fatalf("%q 应发测试站：%+v", v, target)
-		}
-		if _, err := flashSiteClient(foodTalksClients{})(target.siteKey()); err == nil || !strings.Contains(err.Error(), foodTalksTestTokenEnv) {
-			t.Fatalf("%q 测试站凭证缺了要报错，不能拿正式站的：%v", v, err)
-		}
-		t.Setenv(foodTalksTestTokenEnv, "Bearer test-token")
-		api, err := flashSiteClient(foodTalksClients{})(target.siteKey())
-		if err != nil {
-			t.Fatal(err)
-		}
-		req := probeSiteRequest(t, api)
-		if req.URL.Scheme != "https" || req.URL.Host != "api-we-test.foodtalks.cn" || req.Header.Get("Authorization") != "Bearer test-token" || req.Header.Get("Origin") != "https://test.foodtalks.cn" {
-			t.Fatalf("%q 测试站地址、凭证或来源不对", v)
+		t.Setenv("FLASH_FOODTALKS_TARGET", v)
+		job, _, err := newFlashJobStore(filepath.Join(t.TempDir(), "new.json")).create("new", "", "")
+		if err != nil || job.target() != "production" {
+			t.Fatal(v, err, job.target())
 		}
 	}
-	t.Setenv(flashFoodTalksTargetEnv, "production")
-	target := flashJob{FoodTalksSite: flashSiteFromEnv().name}
+	if _, err := flashSiteClient(foodTalksClients{})(foodTalksSiteTest); err == nil {
+		t.Fatal("不能写测试站")
+	}
+	target := flashJob{FoodTalksSite: foodTalksMain.name}
 	api, err := flashSiteClient(foodTalksClients{})(target.siteKey())
 	if err != nil {
 		t.Fatal(err)

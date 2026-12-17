@@ -320,8 +320,8 @@ func (c externalTargets) manualForJob(job publishJob) []externalAccount {
 }
 
 func accountsForJob(accounts []externalAccount, job publishJob) []externalAccount {
-	if !publishJobOnMainSite(job) {
-		return nil // 测试站的稿不外发
+	if !job.mainArticle() {
+		return nil // 只外发正式站的普通文章
 	}
 	source := strings.TrimSpace(job.SourceName)
 	var out []externalAccount

@@ -19,8 +19,9 @@ type Doc[J any] struct {
 }
 
 type Spec[J any] struct {
-	What     string // 报错里的叫法：「快讯任务」
-	Tmp      string // 临时文件名样式
+	ReadOnly func(J) bool // 历史只读任务不参与迁移、推送、恢复及任何写入。
+	What     string       // 报错里的叫法：「快讯任务」
+	Tmp      string       // 临时文件名样式
 	ID       func(J) int64
 	Callback func(*J) *statuscallback.Record
 	Stamp    func(*J) bool // 摘要变了就记成新的一版，返回要不要叫醒发送器
@@ -35,6 +36,8 @@ type Store[J any] struct {
 	Callbacks *statuscallback.Sender // nil 时不推（测试装配默认如此）
 	Now       func() time.Time
 }
+
+func (s *Store[J]) readOnly(j J) bool { return s.Line.ReadOnly != nil && s.Line.ReadOnly(j) }
 
 func (s *Store[J]) Setup(path string, spec Spec[J]) {
 	s.Path, s.Line, s.Now = path, spec, time.Now
@@ -59,6 +62,9 @@ func (s *Store[J]) Setup(path string, spec Spec[J]) {
 		s.Spec.Migrate = func(doc *Doc[J]) bool {
 			changed := false
 			for i := range doc.Jobs {
+				if s.readOnly(doc.Jobs[i]) {
+					continue
+				}
 				changed = spec.Migrate(&doc.Jobs[i]) || changed
 			}
 			return changed
@@ -156,6 +162,9 @@ func (s *Store[J]) updateIfLocked(id int64, cond func(J) bool, mutate func(*J)) 
 		if cond != nil && !cond(doc.Jobs[i]) {
 			return doc.Jobs[i], false, false, nil
 		}
+		if s.readOnly(doc.Jobs[i]) {
+			return doc.Jobs[i], false, false, fmt.Errorf("%s #%d 仅供查看", s.Line.What, id)
+		}
 		was := doc.Jobs[i]
 		mutate(&doc.Jobs[i])
 		s.Line.Changed(doc.Jobs, &doc.Jobs[i], was, s.Now())
@@ -184,6 +193,9 @@ func (s *Store[J]) requeueStatusCallbacks() {
 		return
 	}
 	for _, j := range jobs {
+		if s.readOnly(j) {
+			continue
+		}
 		s.Callbacks.Enqueue(s.Line.ID(j), *s.Line.Callback(&j))
 	}
 }

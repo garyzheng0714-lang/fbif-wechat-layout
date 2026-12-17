@@ -56,6 +56,9 @@ func TestFoodTalksFlashClientRequests(t *testing.T) {
 	if err != nil || len(list) != 1 {
 		t.Fatalf("search: %v", err)
 	}
+	if published, err := c.SearchPublishedFlashes(ctx, "T", 5); err != nil || len(published) != 1 {
+		t.Fatalf("search published: %v", err)
+	}
 	if err := c.BanFlash(ctx, 1541); err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +66,7 @@ func TestFoodTalksFlashClientRequests(t *testing.T) {
 	if err != nil || len(news) != 1 {
 		t.Fatalf("news: %v", err)
 	}
-	want := []string{"PUT /news/admin/short/news/banned?bannedStatus=1&id=1541", "GET /news/admin/short/news/page?current=1&size=5&title=T"}
+	want := []string{"PUT /news/admin/short/news/banned?bannedStatus=1&id=1541", "GET /news/admin/short/news/page?current=1&size=5&title=T", "GET /news/admin/short/news/page?current=1&publishStatus=1&size=5&title=T"}
 	joined := strings.Join(got, "\n")
 	for _, w := range want {
 		if !strings.Contains(joined, w) {

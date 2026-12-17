@@ -3,7 +3,6 @@ package main
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/riskcheck"
@@ -24,18 +23,18 @@ func TestFlashAINoteByReviewerOnBothSites(t *testing.T) {
 }
 
 func TestFlashSitePinSurvivesChangeRetryAndLegacyCards(t *testing.T) {
-	t.Setenv(flashFoodTalksTargetEnv, "test")
+	t.Setenv("FLASH_FOODTALKS_TARGET", "test")
 	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
 	env := newFlashTestEnv(t)
 	store := env.p.store
 	j, _, err := store.create("first", "", "")
-	if err != nil || j.FoodTalksSite != "test" {
+	if err != nil || j.FoodTalksSite != "production" {
 		t.Fatal(j.FoodTalksSite, err)
 	}
-	t.Setenv(flashFoodTalksTargetEnv, "production")
+	t.Setenv("FLASH_FOODTALKS_TARGET", "production")
 	store = newFlashJobStore(store.Path)
 	again, existing, err := store.create("first", "", "")
-	if err != nil || !existing || again.FoodTalksSite != "test" {
+	if err != nil || !existing || again.FoodTalksSite != "production" {
 		t.Fatal(again.FoodTalksSite, err)
 	}
 	site := &fakeFlashSite{fakeFlashStore: fakeFlashStore{flashGetFails: -1}}
@@ -58,25 +57,16 @@ func TestFlashSitePinSurvivesChangeRetryAndLegacyCards(t *testing.T) {
 	if err != nil || newFlashJobSummary(j).FoodTalksSite != "test" || !strings.Contains(j.siteName(), "测试") {
 		t.Fatal(err)
 	}
-	if _, err = p.approve(j.ID, 1, "ou_editor"); err != nil {
-		t.Fatal(err)
+	if _, err = p.approve(j.ID, 1, "ou_editor"); err == nil {
+		t.Fatal("旧单不许发布")
 	}
-	for deadline := time.Now().Add(3 * time.Second); p.Busy(j.ID) && time.Now().Before(deadline); {
-		time.Sleep(time.Millisecond)
+	p.recover()
+	if p.Busy(j.ID) || len(site.created) != 0 || len(production.created) != 0 {
+		t.Fatal("恢复碰了旧单")
 	}
-	j, err = store.ByID(j.ID)
-	if err != nil || j.FlashID <= 0 || j.RetryAt == "" {
-		t.Fatal("读回超时没有记下编号和重试", err)
-	}
-	site.mu.Lock()
-	site.flashGetFails = 0
-	site.mu.Unlock()
-	if err = p.stepPublish(j); err != nil {
-		t.Fatal(err)
-	}
-	j, err = store.ByID(j.ID)
-	if err != nil || !strings.HasPrefix(j.FlashURL, foodTalksTestFrontURL) || len(production.created) != 0 || len(site.created) != 1 {
-		t.Fatal(j.FlashURL, err)
+	same, existing, err := store.create("first", "", "")
+	if err != nil || existing || same.ID == j.ID || same.target() != "production" {
+		t.Fatal("历史测试单挡住正式站")
 	}
 	fresh, _, _ := store.create("new", "", "")
 	fresh, _ = store.Update(fresh.ID, func(j *flashJob) {
@@ -106,7 +96,7 @@ func TestOpsReviewPermissionsBoundToSite(t *testing.T) {
 	allowed := func(job publishJob, actor, chat string) bool {
 		return p.articleCardAllowed(cardEvent{actor: actor, chat: chat}, job.cardTarget())
 	}
-	if !allowed(test, "ou_trial", "oc_ops") || allowed(formal, "ou_trial", "oc_ops") || !allowed(formal, "ou_formal", "oc_ops") || allowed(publishJob{}, "ou_trial", "oc_ops") || allowed(test, "ou_trial", "oc_forward") {
+	if !allowed(test, "ou_trial", "oc_ops") || !allowed(formal, "ou_trial", "oc_ops") || !allowed(formal, "ou_formal", "oc_ops") || allowed(publishJob{}, "ou_trial", "oc_ops") || allowed(test, "ou_trial", "oc_forward") {
 		t.Fatal("混合群审核权限未按任务隔离")
 	}
 }

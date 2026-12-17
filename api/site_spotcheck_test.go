@@ -75,7 +75,7 @@ func TestSpotcheckDurableRetryOneAlertAndNoEmptyOrRepeatedSend(t *testing.T) {
 	p.flash = f.p
 	at := time.Date(2026, 12, 13, 9, 30, 0, 0, beijing.Zone)
 	doc := flashJobDocument{Jobs: []flashJob{
-		{ID: 1, opsRecord: opsPublished(at.Add(-time.Second)), Stage: flashStageOffline, Draft: &flashDraft{Title: "已下线也要列"}, FlashURL: "https://example.com/flash/1"},
+		{ID: 1, FoodTalksSite: foodTalksMain.name, opsRecord: opsPublished(at.Add(-time.Second)), Stage: flashStageOffline, Draft: &flashDraft{Title: "已下线也要列"}, FlashURL: "https://example.com/flash/1"},
 		{ID: 2, Stage: flashStagePublished, Draft: &flashDraft{Title: "人工稿不要列"}},
 	}}
 	if err := f.p.store.WriteLocked(doc); err != nil {
@@ -157,7 +157,7 @@ func TestSpotcheckDurableRetryOneAlertAndNoEmptyOrRepeatedSend(t *testing.T) {
 	}
 }
 
-func TestSpotcheckTestSiteMissedFormAndProductionExclusion(t *testing.T) {
+func TestSpotcheckProductionMissedFormAndTestSiteExclusion(t *testing.T) {
 	opsEnv(t)
 	p := newReprintTestEnv(t).pipeline
 	f := newFlashTestEnv(t)
@@ -166,22 +166,22 @@ func TestSpotcheckTestSiteMissedFormAndProductionExclusion(t *testing.T) {
 	pubAt := slot.Add(-time.Minute)
 
 	flashDoc := flashJobDocument{Jobs: []flashJob{
-		{ID: 11, FoodTalksSite: foodTalksSiteTest, Version: 2, Stage: flashStagePublished, opsRecord: opsPublished(pubAt), Draft: &flashDraft{Title: "测试站快讯"}, FlashURL: "https://test.foodtalks.cn/flash/11"},
-		{ID: 12, FoodTalksSite: foodTalksSiteTest, Version: 1, Stage: flashStageOffline, opsRecord: opsPublished(pubAt), Draft: &flashDraft{Title: "测试站已下线快讯"}, FlashURL: "https://test.foodtalks.cn/flash/12"},
-		{ID: 13, FoodTalksSite: foodTalksMain.name, Version: 1, Stage: flashStagePublished, opsRecord: opsPublished(pubAt), Draft: &flashDraft{Title: "正式站快讯"}, FlashURL: "https://www.foodtalks.cn/flash/13"},
+		{ID: 11, FoodTalksSite: foodTalksMain.name, Version: 2, Stage: flashStagePublished, opsRecord: opsPublished(pubAt), Draft: &flashDraft{Title: "正式站快讯"}, FlashURL: "https://www.foodtalks.cn/flash/11"},
+		{ID: 12, FoodTalksSite: foodTalksMain.name, Version: 1, Stage: flashStageOffline, opsRecord: opsPublished(pubAt), Draft: &flashDraft{Title: "正式站已下线快讯"}, FlashURL: "https://www.foodtalks.cn/flash/12"},
+		{ID: 13, FoodTalksSite: foodTalksSiteTest, Version: 1, Stage: flashStagePublished, opsRecord: opsPublished(pubAt), Draft: &flashDraft{Title: "测试站快讯"}, FlashURL: "https://test.foodtalks.cn/flash/13"},
 	}}
 	if err := f.p.store.WriteLocked(flashDoc); err != nil {
 		t.Fatal(err)
 	}
 	reprintJob := publishJob{
-		ID: 21, Flow: publishFlowAutoReprint, FoodTalksSite: foodTalksSiteTest, StagingTarget: foodTalksSiteTest,
+		ID: 21, Flow: publishFlowAutoReprint, FoodTalksSite: foodTalksSiteMain, StagingTarget: foodTalksSiteMain,
 		Stage: publishStagePublished, RiskLevel: riskcheck.LevelPass, ContentHash: "h21", ContentVersion: 1,
-		opsRecord: opsPublished(pubAt), Title: "测试站转载", ArticleURL: "https://test.foodtalks.cn/news/21",
+		opsRecord: opsPublished(pubAt), Title: "正式站转载", ArticleURL: "https://www.foodtalks.cn/news/21",
 	}
 	newsDoc := publishJobDocument{Jobs: []publishJob{
 		reprintJob,
-		{ID: 22, Flow: publishFlowAutoReprint, FoodTalksSite: foodTalksSiteMain, Stage: publishStagePublished, RiskLevel: riskcheck.LevelPass, opsRecord: opsPublished(pubAt), Title: "正式站转载", ArticleURL: "https://www.foodtalks.cn/news/22"},
-		{ID: 23, Flow: publishFlowAutoReprint, FoodTalksSite: foodTalksSiteTest, StagingTarget: foodTalksSiteTest, Stage: publishStageOffline, RiskLevel: riskcheck.LevelPass, opsRecord: opsPublished(pubAt), Title: "测试站已下线转载", ArticleURL: "https://test.foodtalks.cn/news/23"},
+		{ID: 22, Flow: publishFlowAutoReprint, FoodTalksSite: foodTalksSiteTest, Stage: publishStagePublished, RiskLevel: riskcheck.LevelPass, opsRecord: opsPublished(pubAt), Title: "测试站转载", ArticleURL: "https://test.foodtalks.cn/news/22"},
+		{ID: 23, Flow: publishFlowAutoReprint, FoodTalksSite: foodTalksSiteMain, StagingTarget: foodTalksSiteMain, Stage: publishStageOffline, RiskLevel: riskcheck.LevelPass, opsRecord: opsPublished(pubAt), Title: "正式站已下线转载", ArticleURL: "https://www.foodtalks.cn/news/23"},
 	}}
 	if err := p.store.WriteLocked(newsDoc); err != nil {
 		t.Fatal(err)
@@ -196,20 +196,20 @@ func TestSpotcheckTestSiteMissedFormAndProductionExclusion(t *testing.T) {
 		versions[it.key()] = it.Version
 	}
 	wantReprintVer := reprintFeedbackVersion(reprintJob)
-	if len(items) != 6 || versions["flash:11"] != "2" || versions["flash:12"] != "" || versions["flash:13"] != "" ||
+	if len(items) != 4 || versions["flash:11"] != "2" || versions["flash:12"] != "" || versions["flash:13"] != "" ||
 		versions["reprint:21"] != wantReprintVer || versions["reprint:22"] != "" || versions["reprint:23"] != "" {
 		t.Fatalf("抽查项版本归属不对：%#v", versions)
 	}
 
-	// 纯正式站清单：不带测试期回原卡反馈提示和补报漏选表单。
+	// 纯测试站清单：不带运营群回原卡反馈提示和补报漏选表单。
 	prodOnly := spotcheckBatch{Slot: slot, Items: []spotcheckItem{
-		{Line: opsFlash, ID: 13, Title: "正式站快讯", Link: "https://www.foodtalks.cn/flash/13"},
-		{Line: opsReprint, ID: 22, Title: "正式站转载", Link: "https://www.foodtalks.cn/news/22"},
+		{Line: opsFlash, ID: 13, Title: "测试站快讯", Link: "https://test.foodtalks.cn/flash/13"},
+		{Line: opsReprint, ID: 22, Title: "测试站转载", Link: "https://test.foodtalks.cn/news/22"},
 	}}
 	prodCard := prodOnly.card()
 	for _, forbidden := range []string{siteFeedbackActionMissed, `"tag":"form"`, "补报", "原卡提交反馈"} {
 		if strings.Contains(prodCard, forbidden) {
-			t.Fatalf("纯正式站清单不应含 %q：%s", forbidden, prodCard)
+			t.Fatalf("纯测试站清单不应含 %q：%s", forbidden, prodCard)
 		}
 	}
 
@@ -222,16 +222,16 @@ func TestSpotcheckTestSiteMissedFormAndProductionExclusion(t *testing.T) {
 		t.Fatalf("旧记录 version 应保持空且不挂补报表单：%+v %s", legacy, legacy.card())
 	}
 
-	// 全是已下线测试稿（没有合资格版本）也不出失效的补报入口。
+	// 全是已下线正式稿（没有合资格版本）也不出失效的补报入口。
 	offlineOnly := spotcheckBatch{Slot: slot, Items: []spotcheckItem{
-		{Line: opsFlash, ID: 12, Title: "测试站已下线快讯", Link: "https://test.foodtalks.cn/flash/12"},
-		{Line: opsReprint, ID: 23, Title: "测试站已下线转载", Link: "https://test.foodtalks.cn/news/23"},
+		{Line: opsFlash, ID: 12, Title: "正式站已下线快讯", Link: "https://www.foodtalks.cn/flash/12"},
+		{Line: opsReprint, ID: 23, Title: "正式站已下线转载", Link: "https://www.foodtalks.cn/news/23"},
 	}}
 	if strings.Contains(offlineOnly.card(), siteFeedbackActionMissed) {
-		t.Fatalf("无合资格测试稿不应出补报表单：%s", offlineOnly.card())
+		t.Fatalf("无合资格正式稿不应出补报表单：%s", offlineOnly.card())
 	}
 
-	// 混合清单（含测试站合资格稿 + 正式站稿 + 下线稿）：带回原卡提示和唯一补报表单，且顺序反转卡片字节不变。
+	// 混合清单（含正式站合资格稿 + 测试站稿 + 下线稿）：带回原卡提示和唯一补报表单，且顺序反转卡片字节不变。
 	mixed := spotcheckBatch{Slot: slot, Items: items}
 	raw := mixed.card()
 	slices.Reverse(mixed.Items)
@@ -247,14 +247,14 @@ func TestSpotcheckTestSiteMissedFormAndProductionExclusion(t *testing.T) {
 		t.Fatalf("抽查卡元素超上限：%d", n)
 	}
 	if !strings.Contains(raw, "回对应原卡提交反馈") || strings.Count(raw, `"tag":"form"`) != 1 || strings.Count(raw, `"action":"`+siteFeedbackActionMissed+`"`) != 1 {
-		t.Fatalf("测试站抽查卡缺少反馈提示或唯一补报表单：%s", raw)
+		t.Fatalf("正式站抽查卡缺少反馈提示或唯一补报表单：%s", raw)
 	}
-	// 仅绑定到清单中一篇合资格测试稿（flash:11），绝不绑到正式站或下线稿。
+	// 仅绑定到清单中一篇合资格正式稿（flash:11），绝不绑到测试站或下线稿。
 	if !strings.Contains(raw, `"line":"flash"`) || !strings.Contains(raw, `"job_id":11`) || !strings.Contains(raw, `"version":"2"`) ||
 		!strings.Contains(raw, `"name":"url_flash_11"`) || !strings.Contains(raw, `"name":"opinion_flash_11"`) || !strings.Contains(raw, `"name":"note_flash_11"`) {
 		t.Fatalf("补报绑定或控件命名不对：%s", raw)
 	}
-	for _, want := range []string{`"value":"flash"`, `"value":"reprint"`, `"value":"hot"`, `"max_length":300`, "**通读**", "https://test.foodtalks.cn/flash/11", "https://test.foodtalks.cn/news/21"} {
+	for _, want := range []string{`"value":"flash"`, `"value":"reprint"`, `"value":"hot"`, `"max_length":300`, "**通读**", "https://www.foodtalks.cn/flash/11", "https://www.foodtalks.cn/news/21"} {
 		if !strings.Contains(raw, want) {
 			t.Fatalf("补报或原抽查内容缺少 %q：%s", want, raw)
 		}
@@ -270,14 +270,36 @@ func TestSpotcheckTestSiteMissedFormAndProductionExclusion(t *testing.T) {
 		}
 	}
 
-	// 只有转载测试稿合资格时，补报绑定到该转载测试稿。
+	// 只有转载正式稿合资格时，补报绑定到该转载正式稿。
 	reprintOnly := spotcheckBatch{Slot: slot, Items: []spotcheckItem{
-		{Line: opsFlash, ID: 13, Title: "正式站快讯", Link: "https://www.foodtalks.cn/flash/13"},
-		{Line: opsReprint, ID: 21, Title: "测试站转载", Link: "https://test.foodtalks.cn/news/21", Version: wantReprintVer},
+		{Line: opsFlash, ID: 13, Title: "测试站快讯", Link: "https://test.foodtalks.cn/flash/13"},
+		{Line: opsReprint, ID: 21, Title: "正式站转载", Link: "https://www.foodtalks.cn/news/21", Version: wantReprintVer},
 	}}
 	reprintCard := reprintOnly.card()
 	if !strings.Contains(reprintCard, `"line":"reprint"`) || !strings.Contains(reprintCard, `"job_id":21`) || !strings.Contains(reprintCard, `"version":"`+wantReprintVer+`"`) ||
 		!strings.Contains(reprintCard, `"name":"url_reprint_21"`) || !strings.Contains(reprintCard, `"name":"opinion_reprint_21"`) || !strings.Contains(reprintCard, `"name":"note_reprint_21"`) {
-		t.Fatalf("转载测试稿补报绑定不对：%s", reprintCard)
+		t.Fatalf("转载正式稿补报绑定不对：%s", reprintCard)
+	}
+}
+
+func TestSpotcheckIgnoresRetiredBatchOnRestart(t *testing.T) {
+	opsEnv(t)
+	p := newReprintTestEnv(t).pipeline
+	times, _ := parseTwiceDaily("09:30,17:00")
+	w := newSpotcheckWorker(p, times)
+	at := time.Date(2026, 12, 17, 9, 30, 0, 0, beijing.Zone)
+	old := oldReprint(1)
+	old.FoodTalksSite, old.opsRecord = foodTalksSiteTest, opsPublished(at.Add(-time.Hour))
+	if err := p.store.WriteLocked(publishJobDocument{Jobs: []publishJob{old}}); err != nil {
+		t.Fatal(err)
+	}
+	state := spotcheckLedger{Sent: map[string]string{}, Pending: &spotcheckBatch{Slot: at, Items: []spotcheckItem{{Line: opsReprint, ID: 1, Title: "旧转载", Link: foodTalksTestFrontURL + "/news/9"}}}}
+	if err := w.save(state); err != nil {
+		t.Fatal(err)
+	}
+	w.send = func(context.Context, string, string) (string, error) { t.Fatal("重发了旧卡"); return "", nil }
+	w.run(at)
+	if got, err := w.read(); err != nil || got.Pending != nil || len(got.Sent) != 0 || !got.Through.Equal(at) {
+		t.Fatal(got, err)
 	}
 }

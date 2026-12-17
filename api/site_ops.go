@@ -128,7 +128,7 @@ func flashReviewEvidence(j flashJob) reviewEvidence {
 func reprintReviewEvidence(j publishJob, cfg opsPolicy) reviewEvidence {
 	ev := reviewEvidence{first: publishFirstReviewEntry(&j), created: j.CreatedAt, risk: j.RiskLevel, retried: j.Retried || j.StageRetries != 0}
 	ev.problem = reprintSourceProblem(j)
-	if cfg.editor == "" {
+	if cfg.enabled && cfg.editor == "" {
 		if ev.problem != "" {
 			ev.problem += "。"
 		}

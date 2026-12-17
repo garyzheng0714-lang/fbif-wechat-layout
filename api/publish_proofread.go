@@ -121,6 +121,10 @@ func publishProofreadSignature(findings []publishProofreadFinding) string {
 
 // notePublishProofread 在写入风险结论的同一次写入里调用：结论变了就排一次复核。返回要不要调度。
 func notePublishProofread(job *publishJob) bool {
+	if reprintOpsLine.owns(*job) {
+		job.ProofreadReminder = publishProofreadReminder{}
+		return false
+	}
 	want := publishProofreadWant(*job)
 	r := &job.ProofreadReminder
 	if want == r.Want {
@@ -253,6 +257,9 @@ func (p *publishPipeline) proofreadCardSent(job publishJob, settings publishDeli
 // runProofreadReminder 没复核过就先复核（结果写回任务），再把确定的错误发到各审核群的卡片话题里。
 // 返回这组错误的指纹（一轮）、本次发出的回复（审核群 → message_id）与没发的原因。
 func (p *publishPipeline) runProofreadReminder(ctx context.Context, claimed publishJob) (string, map[string]string, string, error) {
+	if reprintOpsLine.owns(claimed) {
+		return "", nil, "自动转载只在原卡展示校对结果", nil
+	}
 	r := &claimed.ProofreadReminder
 	if r.Checked != r.Want {
 		findings, err := p.verifyProofread(ctx, claimed)
@@ -563,6 +570,9 @@ func registerPublishProofreadRoutes(mux *http.ServeMux, p *publishPipeline, auth
 
 // recoverProofreadReminder 启动时把中断的提醒接着做完。
 func (p *publishPipeline) recoverProofreadReminder(job publishJob) {
+	if reprintOpsLine.owns(job) {
+		return
+	}
 	p.recoverCardThread(job, func(j *publishJob) cardThreadOutbox { return j.ProofreadReminder.outbox() }, p.scheduleProofreadReminder)
 }
 

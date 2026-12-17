@@ -91,10 +91,6 @@
                     "text_size": "notation"
                   },
                   {
-                    "content": "等人看：风险检查没有通过，请核对卡片上的提示",
-                    "tag": "markdown"
-                  },
-                  {
                     "columns": [
                       {
                         "elements": [
@@ -111,7 +107,7 @@
                             ],
                             "confirm": {
                               "text": {
-                                "content": "文章只会发布到 FoodTalks 测试站，不会同步到其他平台。",
+                                "content": "文章只会发布到 FoodTalks 正式站，不会同步到其他平台。",
                                 "tag": "plain_text"
                               },
                               "title": {
@@ -182,11 +178,6 @@
         "padding": "10px 10px 10px 10px",
         "tag": "interactive_container",
         "width": "fill"
-      },
-      {
-        "content": "点标题预览，确认后再发布。[FoodTalks 测试站后台](https://admin-we-test.foodtalks.cn/)  资讯编号 88",
-        "tag": "markdown",
-        "text_size": "notation"
       },
       {
         "elements": [
@@ -436,7 +427,7 @@
         "behaviors": [
           {
             "android_url": "",
-            "default_url": "https://test.foodtalks.cn/news/88",
+            "default_url": "https://www.foodtalks.cn/news/88",
             "ios_url": "",
             "pc_url": "",
             "type": "open_url"
@@ -487,7 +478,7 @@
                           {
                             "tag": "div",
                             "text": {
-                              "content": "**[首年销量破亿，冲进沃尔玛前五！这个女性能量饮料，靠青汁粉走红了](https://test.foodtalks.cn/news/88)**",
+                              "content": "**[首年销量破亿，冲进沃尔玛前五！这个女性能量饮料，靠青汁粉走红了](https://www.foodtalks.cn/news/88)**",
                               "lines": 1,
                               "tag": "lark_md"
                             }
@@ -563,7 +554,7 @@
                             ],
                             "confirm": {
                               "text": {
-                                "content": "用公众号最新正文更新 FoodTalks 测试站 上的这篇文章，链接不变，不新建文章。",
+                                "content": "用公众号最新正文更新 FoodTalks 正式站 上的这篇文章，链接不变，不新建文章。",
                                 "tag": "plain_text"
                               },
                               "title": {
@@ -610,7 +601,7 @@
         "width": "fill"
       },
       {
-        "content": "点标题查看已发布文章。[FoodTalks 测试站后台](https://admin-we-test.foodtalks.cn/)  资讯编号 88",
+        "content": "点标题查看已发布文章。[FoodTalks 正式站后台](https://admin-we.foodtalks.cn/)  资讯编号 88",
         "tag": "markdown",
         "text_size": "notation"
       },
@@ -668,7 +659,7 @@
             ],
             "confirm": {
               "text": {
-                "content": "文章会从 FoodTalks 测试站 前台下线，在规则窗口内可重新发布。",
+                "content": "文章会从 FoodTalks 正式站 前台下线，在规则窗口内可重新发布。",
                 "tag": "plain_text"
               },
               "title": {
@@ -1001,7 +992,7 @@
                                 "tag": "plain_text"
                               },
                               "title": {
-                                "content": "重新发布到 FoodTalks 测试站？",
+                                "content": "重新发布到 FoodTalks 正式站？",
                                 "tag": "plain_text"
                               }
                             },
@@ -1070,7 +1061,7 @@
         "width": "fill"
       },
       {
-        "content": "[FoodTalks 测试站后台](https://admin-we-test.foodtalks.cn/)  资讯编号 88",
+        "content": "[FoodTalks 正式站后台](https://admin-we.foodtalks.cn/)  资讯编号 88",
         "tag": "markdown",
         "text_size": "notation"
       },
@@ -1118,6 +1109,10 @@
                     ],
                     "flex_mode": "none",
                     "tag": "column_set"
+                  },
+                  {
+                    "content": "- **数据来源**：第 1 条数据来源没写\u003cbr\u003e\u003cfont color='grey'\u003e原句：“存疑句 1”\u003c/font\u003e\n- **数据来源**：第 2 条数据来源没写\u003cbr\u003e\u003cfont color='grey'\u003e原句：“存疑句 2”\u003c/font\u003e\n- **数据来源**：第 3 条数据来源没写\u003cbr\u003e\u003cfont color='grey'\u003e原句：“存疑句 3”\u003c/font\u003e\n- **数据来源**：第 4 条数据来源没写\u003cbr\u003e\u003cfont color='grey'\u003e原句：“存疑句 4”\u003c/font\u003e\n- **数据来源**：第 5 条数据来源没写\u003cbr\u003e\u003cfont color='grey'\u003e原句：“存疑句 5”\u003c/font\u003e\n- **数据来源**：第 6 条数据来源没写\u003cbr\u003e\u003cfont color='grey'\u003e原句：“存疑句 6”\u003c/font\u003e\n- **数据来源**：第 7 条数据来源没写\u003cbr\u003e\u003cfont color='grey'\u003e原句：“存疑句 7”\u003c/font\u003e\n- **数据来源**：第 8 条数据来源没写\u003cbr\u003e\u003cfont color='grey'\u003e原句：“存疑句 8”\u003c/font\u003e",
+                    "tag": "markdown"
                   }
                 ],
                 "tag": "column",
@@ -1167,6 +1162,10 @@
                     ],
                     "flex_mode": "none",
                     "tag": "column_set"
+                  },
+                  {
+                    "content": "- **数据来源**：第 1 条数据来源没写\u003cbr\u003e\u003cfont color='grey'\u003e原句：“存疑句 1”\u003c/font\u003e\n- **数据来源**：第 2 条数据来源没写\u003cbr\u003e\u003cfont color='grey'\u003e原句：“存疑句 2”\u003c/font\u003e\n- **数据来源**：第 3 条数据来源没写\u003cbr\u003e\u003cfont color='grey'\u003e原句：“存疑句 3”\u003c/font\u003e\n- **数据来源**：第 4 条数据来源没写\u003cbr\u003e\u003cfont color='grey'\u003e原句：“存疑句 4”\u003c/font\u003e\n- **数据来源**：第 5 条数据来源没写\u003cbr\u003e\u003cfont color='grey'\u003e原句：“存疑句 5”\u003c/font\u003e\n- **数据来源**：第 6 条数据来源没写\u003cbr\u003e\u003cfont color='grey'\u003e原句：“存疑句 6”\u003c/font\u003e\n- **数据来源**：第 7 条数据来源没写\u003cbr\u003e\u003cfont color='grey'\u003e原句：“存疑句 7”\u003c/font\u003e\n- **数据来源**：第 8 条数据来源没写\u003cbr\u003e\u003cfont color='grey'\u003e原句：“存疑句 8”\u003c/font\u003e",
+                    "tag": "markdown"
                   }
                 ],
                 "tag": "column",
@@ -1216,6 +1215,10 @@
                     ],
                     "flex_mode": "none",
                     "tag": "column_set"
+                  },
+                  {
+                    "content": "- **数据来源**：第 1 条数据来源没写\u003cbr\u003e\u003cfont color='grey'\u003e原句：“存疑句 1”\u003c/font\u003e\n- **数据来源**：第 2 条数据来源没写\u003cbr\u003e\u003cfont color='grey'\u003e原句：“存疑句 2”\u003c/font\u003e\n- **数据来源**：第 3 条数据来源没写\u003cbr\u003e\u003cfont color='grey'\u003e原句：“存疑句 3”\u003c/font\u003e\n- **数据来源**：第 4 条数据来源没写\u003cbr\u003e\u003cfont color='grey'\u003e原句：“存疑句 4”\u003c/font\u003e\n- **数据来源**：第 5 条数据来源没写\u003cbr\u003e\u003cfont color='grey'\u003e原句：“存疑句 5”\u003c/font\u003e\n- **数据来源**：第 6 条数据来源没写\u003cbr\u003e\u003cfont color='grey'\u003e原句：“存疑句 6”\u003c/font\u003e\n- **数据来源**：第 7 条数据来源没写\u003cbr\u003e\u003cfont color='grey'\u003e原句：“存疑句 7”\u003c/font\u003e\n- **数据来源**：第 8 条数据来源没写\u003cbr\u003e\u003cfont color='grey'\u003e原句：“存疑句 8”\u003c/font\u003e",
+                    "tag": "markdown"
                   }
                 ],
                 "tag": "column",
@@ -1260,7 +1263,7 @@
     },
     "template": "wathet",
     "title": {
-      "content": "FoodTalks 测试站自动转载",
+      "content": "FoodTalks 正式站自动转载",
       "tag": "plain_text"
     }
   },

@@ -91,15 +91,10 @@ CONTRIB_PROD_WEBHOOK_SECRET         api                  hub            no      
 FOODTALKS_AUTO_OPS_CHAT_ID          api                  hub            no        -
 FLASH_ENABLED                       api                  hub            no        -
 FLASH_SPEC_DOC                      api                  hub            no        -
-FLASH_FOODTALKS_TARGET              api                  hub            no        -
-FLASH_AUTO_PUBLISH_TEST             api                  hub            no        -
 FLASH_AUTO_PUBLISH_PRODUCTION       api                  hub            no        -
 FLASH_AUTO_DAILY_LIMIT              api                  hub            no        -
-REPRINT_FOODTALKS_TARGET            api                  hub            no        -
-REPRINT_AUTO_PUBLISH_TEST           api                  hub            no        -
 REPRINT_AUTO_PUBLISH_PRODUCTION     api                  hub            no        -
 REPRINT_AUTO_DAILY_LIMIT            api                  hub            no        -
-REPRINT_AUTO_EDITOR_TEST            api                  hub            no        -
 REPRINT_AUTO_EDITOR_PRODUCTION      api                  hub            no        -
 # 后台循环多久跑一次（api/job_intervals.go；FBIF 中台总账本「定时任务和回调」）
 CMS_RECONCILE_PEAK_WINDOW           api                  hub            no        -

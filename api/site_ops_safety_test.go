@@ -46,9 +46,9 @@ func TestOpsOld308CardsCannotRunOnEnable(t *testing.T) {
 		return b
 	}
 	beforeF, beforeP := read(f.p.store.Path), read(p.store.Path)
-	t.Setenv("FLASH_AUTO_PUBLISH_TEST", "1")
-	t.Setenv("REPRINT_AUTO_PUBLISH_TEST", "1")
-	t.Setenv("REPRINT_AUTO_EDITOR_TEST", "FBIF 媒体部")
+	t.Setenv("FLASH_AUTO_PUBLISH_PRODUCTION", "1")
+	t.Setenv("REPRINT_AUTO_PUBLISH_PRODUCTION", "1")
+	t.Setenv("REPRINT_AUTO_EDITOR_PRODUCTION", "FBIF 媒体部")
 	f.p.recover()
 	p.pipeline.recoverJobs()
 	for _, j := range flashes.Jobs {
@@ -103,9 +103,9 @@ func TestOpsHoldBlockAndOptionalReason(t *testing.T) {
 	for _, level := range []string{riskcheck.LevelWarning, riskcheck.LevelBlock, riskcheck.LevelPass} {
 		t.Run(level, func(t *testing.T) {
 			opsEnv(t)
-			t.Setenv("FLASH_AUTO_PUBLISH_TEST", "1")
-			t.Setenv("REPRINT_AUTO_PUBLISH_TEST", "1")
-			t.Setenv("REPRINT_AUTO_EDITOR_PRODUCTION", "仅正式站")
+			t.Setenv("FLASH_AUTO_PUBLISH_PRODUCTION", "1")
+			t.Setenv("REPRINT_AUTO_PUBLISH_PRODUCTION", "1")
+			t.Setenv("REPRINT_AUTO_EDITOR_TEST", "仅测试站")
 			penv := opsReprintEnv(t, level)
 			j := opsSubmitReprint(t, penv)
 			if level == riskcheck.LevelBlock {
@@ -114,7 +114,7 @@ func TestOpsHoldBlockAndOptionalReason(t *testing.T) {
 				}
 			} else {
 				if j.Stage != publishStageAwaitingReview || j.MachineReview != reviewHold || j.ReviewedBy != "" || j.AutoPublishEligible || !strings.Contains(j.MachineReviewReason, "责任编辑") {
-					t.Fatalf("测试站借用了正式站姓名 %+v", j.opsRecord)
+					t.Fatalf("正式站借用了测试站姓名 %+v", j.opsRecord)
 				}
 				if _, err := penv.pipeline.reviewWithRiskVersion(context.Background(), j.ID, publishReviewReject, "ou_reviewer", publishReviewCardVersion(j), reviewRefusal{"duplicate", "与昨日财报稿件重复"}); err != nil {
 					t.Fatal(err)
@@ -198,7 +198,7 @@ func TestOpsSafetyPausesOnlyAfterTwoDistinctAutomaticArticles(t *testing.T) {
 
 func TestOpsPauseMonitorResumeAndDailyCap(t *testing.T) {
 	opsEnv(t)
-	t.Setenv("FLASH_AUTO_PUBLISH_TEST", "1")
+	t.Setenv("FLASH_AUTO_PUBLISH_PRODUCTION", "1")
 	t.Setenv("FLASH_AUTO_DAILY_LIMIT", "2")
 	env := newFlashTestEnv(t)
 	p := newReprintTestEnv(t).pipeline
@@ -206,7 +206,7 @@ func TestOpsPauseMonitorResumeAndDailyCap(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	var doc flashJobDocument
 	for id := int64(1); id <= 2; id++ {
-		doc.Jobs = append(doc.Jobs, flashJob{ID: id, ArticleID: fmt.Sprint(id), Stage: flashStagePublished, CardChatID: "oc_flash_test", CardMessageID: fmt.Sprint(id), Version: 1, opsRecord: opsPublished(now)})
+		doc.Jobs = append(doc.Jobs, flashJob{FoodTalksSite: foodTalksMain.name, ID: id, ArticleID: fmt.Sprint(id), Stage: flashStagePublished, CardChatID: "oc_flash_test", CardMessageID: fmt.Sprint(id), Version: 1, opsRecord: opsPublished(now)})
 	}
 	if err := env.p.store.WriteLocked(doc); err != nil {
 		t.Fatal(err)
@@ -230,11 +230,11 @@ func TestOpsPauseMonitorResumeAndDailyCap(t *testing.T) {
 		t.Fatal("原卡上没有恢复按钮")
 	}
 	status := p.monitoringStatus(now)
-	if !status.Ready || !slices.Contains(status.AlertIssues, "flash_auto_paused") || !slices.Equal(status.AutoPublish, []opsLineStatus{{"flash", "test", true, true, 2, 2}, {"reprint", "test", false, false, 15, 0}}) {
+	if !status.Ready || !slices.Contains(status.AlertIssues, "flash_auto_paused") || !slices.Equal(status.AutoPublish, []opsLineStatus{{"flash", "production", true, true, 2, 2}, {"reprint", "production", false, false, 15, 0}}) {
 		t.Fatalf("监控不对 %+v %+v", status.AutoPublish, status.AlertIssues)
 	}
 	data, _ := json.Marshal(status)
-	if !strings.Contains(string(data), `"auto_publish":[{"line":"flash","site":"test","enabled":true,"paused":true,"daily_limit":2,"published_today":2},{"line":"reprint","site":"test","enabled":false,"paused":false,"daily_limit":15,"published_today":0}]`) {
+	if !strings.Contains(string(data), `"auto_publish":[{"line":"flash","site":"production","enabled":true,"paused":true,"daily_limit":2,"published_today":2},{"line":"reprint","site":"production","enabled":false,"paused":false,"daily_limit":15,"published_today":0}]`) {
 		t.Fatal("看板字段变了")
 	}
 	raw, _ := json.Marshal(map[string]any{"action": "ops_resume", "job_id": 2, "line": "flash", "paused_at": j.PausedAt})
@@ -252,12 +252,12 @@ func TestOpsPauseMonitorResumeAndDailyCap(t *testing.T) {
 func TestOpsMonitoringNewSiteAndReprintPause(t *testing.T) {
 	opsEnv(t)
 	env := newReprintTestEnv(t)
-	t.Setenv(reprintFoodTalksTargetEnv, "production")
+
 	t.Setenv("REPRINT_AUTO_PUBLISH_PRODUCTION", "1")
 	now := time.Now().UTC()
 	var doc publishJobDocument
 	for id := int64(1); id <= 2; id++ {
-		doc.Jobs = append(doc.Jobs, publishJob{ID: id, Flow: publishFlowAutoReprint, Stage: publishStagePublished, FoodTalksSite: foodTalksSiteTest, opsRecord: opsPublished(now), publishJobReviewCard: publishJobReviewCard{ReviewDeliveryChatIDs: []string{"oc_flash_test"}}})
+		doc.Jobs = append(doc.Jobs, publishJob{ID: id, Flow: publishFlowAutoReprint, Stage: publishStagePublished, FoodTalksSite: foodTalksSiteMain, opsRecord: opsPublished(now), publishJobReviewCard: publishJobReviewCard{ReviewDeliveryChatIDs: []string{"oc_flash_test"}}})
 	}
 	if err := env.store.WriteLocked(doc); err != nil {
 		t.Fatal(err)

@@ -58,7 +58,7 @@ func registerPublishPreviewRoute(mux *http.ServeMux, store *publishJobStore) {
 			return
 		}
 		job, err := store.ByID(id)
-		if err != nil || !publishStageTable[job.Stage].previewable {
+		if err != nil || (!publishStageTable[job.Stage].previewable && !(reprintOpsLine.owns(job) && job.ReprintNews != nil)) {
 			http.NotFound(w, r)
 			return
 		}
@@ -66,7 +66,7 @@ func registerPublishPreviewRoute(mux *http.ServeMux, store *publishJobStore) {
 		// 短期 token（每次点击都新铸，避免复用已过期 token）302 到 FoodTalks 官方预览页——网站
 		// 真实渲染，视觉保真度最高。铸造失败 / 草稿未进站 / ?local=1 → 本地预览页兜底
 		//（本地页仍展示 AI 参数全量，且不依赖 FoodTalks 可用性）。
-		if job.FoodTalksNewsID > 0 && r.URL.Query().Get("local") != "1" &&
+		if !reprintOpsLine.owns(job) && job.FoodTalksNewsID > 0 && r.URL.Query().Get("local") != "1" &&
 			publishStagingTargetMismatch(job) == nil {
 			if ft, ferr := foodTalksClientForSite(job.FoodTalksSite); ferr == nil {
 				if tok, terr := ft.PreviewToken(r.Context(), job.FoodTalksNewsID); terr == nil {
@@ -113,6 +113,13 @@ func officialPublishPreviewURL(front string, newsID int64, token string) (string
 	return base.String(), nil
 }
 
+func (job publishJob) previewContent() string {
+	if job.ReprintNews != nil {
+		return job.ReprintNews.Content
+	}
+	return job.ContentHTML
+}
+
 // renderPublishPreviewHTML 纯服务端拼页面。content_html 是流水线自产可信字节原样嵌入；
 // 其余文本字段全部转义。
 func renderPublishPreviewHTML(job publishJob) string {
@@ -145,7 +152,7 @@ body { margin: 0; background: #ffffff; color: #333; font-family: -apple-system, 
 	b.WriteString(title)
 	b.WriteString(`</h1>
 <div class="preview-content">`)
-	b.WriteString(job.ContentHTML) // 自产可信字节，原样 = 将要发布的正文
+	b.WriteString(job.previewContent()) // 自产可信字节，原样 = 将要发布的正文
 	b.WriteString(`</div>
 <footer class="preview-meta">
 <h2>AI 预填参数（仅供审核参考）</h2>

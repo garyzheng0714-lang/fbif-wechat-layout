@@ -4,7 +4,7 @@
       {
         "tag": "div",
         "text": {
-          "content": "**某品牌推出新品**",
+          "content": "**[某品牌推出新品](https://example.com/a)**",
           "tag": "lark_md"
         }
       },
@@ -74,7 +74,7 @@
                 ],
                 "confirm": {
                   "text": {
-                    "content": "会公开在 FoodTalks 测试站 上。",
+                    "content": "会公开在 FoodTalks 上。",
                     "tag": "plain_text"
                   },
                   "title": {
@@ -89,6 +89,33 @@
                   "tag": "plain_text"
                 },
                 "type": "primary_filled",
+                "width": "default"
+              }
+            ],
+            "tag": "column",
+            "vertical_align": "center",
+            "width": "auto"
+          },
+          {
+            "elements": [
+              {
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "action": "flash_reject",
+                      "flash_id": 41,
+                      "version": 1
+                    }
+                  }
+                ],
+                "size": "small",
+                "tag": "button",
+                "text": {
+                  "content": "不发",
+                  "tag": "plain_text"
+                },
+                "type": "default",
                 "width": "default"
               }
             ],
@@ -127,73 +154,6 @@
         "flex_mode": "flow",
         "horizontal_spacing": "8px",
         "tag": "column_set"
-      },
-      {
-        "elements": [
-          {
-            "name": "ops_reason_41",
-            "options": [
-              {
-                "text": {
-                  "content": "事实错误",
-                  "tag": "plain_text"
-                },
-                "value": "fact_error"
-              },
-              {
-                "text": {
-                  "content": "不适合发",
-                  "tag": "plain_text"
-                },
-                "value": "unsuitable"
-              },
-              {
-                "text": {
-                  "content": "内容重复",
-                  "tag": "plain_text"
-                },
-                "value": "duplicate"
-              },
-              {
-                "text": {
-                  "content": "其他",
-                  "tag": "plain_text"
-                },
-                "value": "other"
-              }
-            ],
-            "placeholder": {
-              "content": "不发原因（可不选）",
-              "tag": "plain_text"
-            },
-            "required": false,
-            "tag": "select_static"
-          },
-          {
-            "behaviors": [
-              {
-                "type": "callback",
-                "value": {
-                  "action": "flash_reject",
-                  "flash_id": 41,
-                  "version": 1
-                }
-              }
-            ],
-            "form_action_type": "submit",
-            "name": "ops_submit_41",
-            "size": "small",
-            "tag": "button",
-            "text": {
-              "content": "不发",
-              "tag": "plain_text"
-            },
-            "type": "default",
-            "width": "default"
-          }
-        ],
-        "name": "ops_form_41",
-        "tag": "form"
       },
       {
         "columns": [
@@ -373,7 +333,7 @@
     },
     "template": "wathet",
     "title": {
-      "content": "FoodTalks 测试站 快讯",
+      "content": "FoodTalks 快讯",
       "tag": "plain_text"
     }
   },

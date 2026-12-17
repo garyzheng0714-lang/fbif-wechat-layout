@@ -196,6 +196,22 @@ func (w *spotcheckWorker) run(now time.Time) time.Time {
 	if state.RetryAt.After(now) {
 		return state.RetryAt
 	}
+	// 重启时一批待重发的清单可能来自已停用的测试站。只认当前仍可抽查的任务，
+	// 保留原批次的顺序、标题、链接和时刻，不把新稿补进这次重试。
+	if state.Pending != nil {
+		current, err := w.collect(state.Pending.Slot, state.Sent)
+		if err != nil {
+			return w.failed(now, &state, err)
+		}
+		active := make(map[string]bool, len(current))
+		for _, item := range current {
+			active[item.key()] = true
+		}
+		state.Pending.Items = slices.DeleteFunc(state.Pending.Items, func(i spotcheckItem) bool { return !active[i.key()] })
+		if len(state.Pending.Items) == 0 {
+			state.Pending = nil
+		}
+	}
 	if state.Pending == nil {
 		if !state.Through.Before(slot) {
 			return next

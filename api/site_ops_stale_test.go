@@ -23,16 +23,16 @@ import (
 const (
 	stalePath = "/api/publish/ops/close-stale-reviews"
 	staleOld  = "2026-11-29T02:00:00Z"
-	staleDry  = `{"site":"test","job_ids":[1,2],"dry_run":true}`
-	staleRun  = `{"site":"test","job_ids":[1,2],"dry_run":false,"expected":{"reprint":1}}`
-	flashRun  = `{"site":"test","flash_job_ids":[1],"dry_run":false,"expected":{"flash":1}}`
+	staleDry  = `{"site":"production","job_ids":[1,2],"dry_run":true}`
+	staleRun  = `{"site":"production","job_ids":[1,2],"dry_run":false,"expected":{"reprint":1}}`
+	flashRun  = `{"site":"production","flash_job_ids":[1],"dry_run":false,"expected":{"flash":1}}`
 )
 
 var staleNow = time.Date(2026, 12, 17, 8, 0, 0, 0, time.UTC)
 
 func oldFlash(id int64) flashJob {
 	return flashJob{ID: id, ArticleID: fmt.Sprintf("article-%d", id), Version: 1, Stage: flashStageAwaitingReview,
-		CreatedAt: staleOld, ReviewEnteredAt: "2026-12-13T10:03:59Z", FoodTalksSite: foodTalksSiteTest,
+		CreatedAt: staleOld, ReviewEnteredAt: "2026-12-13T10:03:59Z", FoodTalksSite: foodTalksMain.name,
 		CardChatID: "oc_flash_test", CardMessageID: fmt.Sprintf("om_flash_%d", id),
 		Draft: &flashDraft{Title: "测试快讯"}, Checks: &flashChecks{Version: 1, Risk: opsTestRisk(riskcheck.LevelPass)}}
 }
@@ -40,8 +40,8 @@ func oldFlash(id int64) flashJob {
 func oldReprint(id int64) publishJob {
 	return publishJob{ID: id, Flow: publishFlowAutoReprint, Stage: publishStageAwaitingReview, RiskLevel: riskcheck.LevelPass,
 		SourceKey: fmt.Sprintf("example-%d", id), SourceURL: "https://example.com/article", Title: "测试转载",
-		CreatedAt: staleOld, ReviewEnteredAt: staleNow.Add(-30 * time.Hour).Format(time.RFC3339), FoodTalksSite: foodTalksSiteTest,
-		StagingTarget: "test", FoodTalksNewsID: id, publishJobReviewCard: publishJobReviewCard{ReviewCardMsgID: fmt.Sprintf("om_reprint_%d", id)}}
+		CreatedAt: staleOld, ReviewEnteredAt: staleNow.Add(-30 * time.Hour).Format(time.RFC3339), FoodTalksSite: foodTalksSiteMain,
+		publishJobReviewCard: publishJobReviewCard{ReviewCardMsgID: fmt.Sprintf("om_reprint_%d", id)}}
 }
 
 type staleReviewTest struct {
@@ -131,10 +131,10 @@ func TestStaleReviewScopeAndGuards(t *testing.T) {
 	}
 	p.store.Written = func() { t.Error("被拒的请求不该写任务库") }
 	for _, body := range []string{
-		strings.Replace(staleDry, "test", "production", 1), strings.Replace(staleRun, "test", "production", 1),
-		strings.Replace(flashRun, "test", "production", 1), `{"site":"test","job_ids":[],"flash_job_ids":[],"dry_run":true}`,
-		`{"site":"test","dry_run":true}`, `{"site":"test","job_ids":[],"dry_run":false}`,
-		`{"site":"test","job_ids":[1]}`, `{"site":"test","job_ids":[1],"before":"2026-12-13T10:04:00Z","dry_run":true}`,
+		strings.Replace(staleDry, "production", "test", 1), strings.Replace(staleRun, "production", "test", 1),
+		strings.Replace(flashRun, "production", "test", 1), `{"site":"production","job_ids":[],"flash_job_ids":[],"dry_run":true}`,
+		`{"site":"production","dry_run":true}`, `{"site":"production","job_ids":[],"dry_run":false}`,
+		`{"site":"production","job_ids":[1]}`, `{"site":"production","job_ids":[1],"before":"2026-12-13T10:04:00Z","dry_run":true}`,
 		strings.Replace(staleDry, "true", "null", 1), staleDry + staleRun,
 	} {
 		e.request(t, "POST", e.super, body, 400, nil)
@@ -203,15 +203,15 @@ func TestStaleReviewDryRunDoesNotWrite(t *testing.T) {
 	}
 }
 
-func TestStaleReviewFlashPlanOnlyIncludesUndecidedTestJobs(t *testing.T) {
+func TestStaleReviewFlashPlanOnlyIncludesUndecidedProductionJobs(t *testing.T) {
 	var jobs []flashJob
 	for id := int64(1); id <= 8; id++ {
 		jobs = append(jobs, oldFlash(id))
 	}
 	jobs[0].ReviewEnteredAt = staleNow.Format(time.RFC3339) // 按号关不用等 30 小时
-	jobs[1].FoodTalksSite = ""                              // 旧单固定属于测试站
+
 	jobs[1].StatusCallback = statuscallback.Record{URL: "https://example.com/flash", State: statuscallback.Gone}
-	jobs[2].FoodTalksSite = "production"
+	jobs[2].FoodTalksSite = ""
 	jobs[3].FoodTalksSite = "unknown"
 	jobs[4].Stage = flashStageRejected
 	jobs[5].Stage = flashStageChecking
@@ -223,9 +223,9 @@ func TestStaleReviewFlashPlanOnlyIncludesUndecidedTestJobs(t *testing.T) {
 	p.flash.store.Written = func() { t.Error("演练不该写快讯库") }
 	p.flash.store.Spec.Migrate = func(*flashJobDocument) bool { t.Fatal("演练不该触发迁移"); return true }
 	var plan staleReviewPlan
-	e.request(t, "POST", e.super, `{"site":"test","flash_job_ids":[1,2,3,4,5,6,7,8,99,2,0],"dry_run":true}`, 200, &plan)
+	e.request(t, "POST", e.super, `{"site":"production","flash_job_ids":[1,2,3,4,5,6,7,8,99,2,0],"dry_run":true}`, 200, &plan)
 	want := []staleReviewSkip{
-		{3, "不属于测试站", opsFlash}, {4, "不属于测试站", opsFlash},
+		{3, "不属于正式站", opsFlash}, {4, "不属于正式站", opsFlash},
 		{5, "已不在待审核状态", opsFlash}, {6, "已不在待审核状态", opsFlash},
 		{7, "已有审核决定", opsFlash}, {8, "已有审核决定", opsFlash},
 		{99, "未找到快讯任务", opsFlash}, {2, "任务号重复", opsFlash}, {0, "任务号必须是正整数", opsFlash},
@@ -246,14 +246,14 @@ func TestStaleReviewFlashExpectedGuardsWholeBatch(t *testing.T) {
 	noWrite := func() { t.Error("核对失败不应写任何任务库") }
 	p.store.Written, p.flash.store.Written = noWrite, noWrite
 	for _, expected := range []string{`{"reprint":1}`, `{"reprint":1,"flash":0}`, `{"flash":1}`, `{"reprint":2,"flash":1}`} {
-		body := `{"site":"test","job_ids":[1],"flash_job_ids":[1],"dry_run":false,"expected":` + expected + `}`
+		body := `{"site":"production","job_ids":[1],"flash_job_ids":[1],"dry_run":false,"expected":` + expected + `}`
 		var result struct{ Actual staleReviewPlan }
 		e.request(t, "POST", e.super, body, 409, &result)
 		if !slices.Equal(result.Actual.Flash.IDs, []int64{1}) || !slices.Equal(result.Actual.Reprint.IDs, []int64{1}) {
 			t.Fatalf("没有返回两条线的最新计划：%+v", result)
 		}
 	}
-	e.request(t, "POST", e.super, `{"site":"test","flash_job_ids":[99],"dry_run":false}`, 409, nil)
+	e.request(t, "POST", e.super, `{"site":"production","flash_job_ids":[99],"dry_run":false}`, 409, nil)
 	if p.staleReviews.snapshot().State != "idle" {
 		t.Fatal("没有通过核对却启动了关卡")
 	}
@@ -262,14 +262,14 @@ func TestStaleReviewFlashExpectedGuardsWholeBatch(t *testing.T) {
 }
 
 func TestStaleReviewMixedIDsAreIndependent(t *testing.T) {
-	production := oldFlash(2)
-	production.FoodTalksSite = "production"
-	e := newStaleReviewTest(t, []flashJob{oldFlash(1), production}, []publishJob{oldReprint(1)})
-	body := `{"site":"test","job_ids":[1,2],"flash_job_ids":[1,2],"dry_run":false,"expected":{"reprint":1,"flash":1}}`
+	historical := oldFlash(2)
+	historical.FoodTalksSite = "test"
+	e := newStaleReviewTest(t, []flashJob{oldFlash(1), historical}, []publishJob{oldReprint(1)})
+	body := `{"site":"production","job_ids":[1,2],"flash_job_ids":[1,2],"dry_run":false,"expected":{"reprint":1,"flash":1}}`
 	var start staleReviewProgress
 	e.request(t, "POST", e.super, body, 202, &start)
 	want := staleReviewCounts{Total: 2, Skipped: 1}
-	skips := []staleReviewSkip{{2, "未找到文章任务", opsReprint}, {2, "不属于测试站", opsFlash}}
+	skips := []staleReviewSkip{{2, "未找到文章任务", opsReprint}, {2, "不属于正式站", opsFlash}}
 	if start.State != "running" || start.Flash != want || start.Reprint != want || !slices.Equal(start.Skipped, skips) {
 		t.Fatalf("受理时混淆了同号任务：%+v", start)
 	}
@@ -283,7 +283,7 @@ func TestStaleReviewMixedIDsAreIndependent(t *testing.T) {
 		t.Fatal("同号的两张卡都要关")
 	}
 	if f, err := e.flash.p.store.ByID(2); err != nil || f.Stage != flashStageAwaitingReview || len(f.History) != 0 {
-		t.Fatal("不能动正式站快讯")
+		t.Fatal("不能动测试站快讯")
 	}
 }
 
@@ -341,7 +341,7 @@ func TestStaleReviewFlashCloseAndReceipt(t *testing.T) {
 	}
 	var fields map[string]any
 	if err := json.Unmarshal(push.Data.Job, &fields); err != nil || fields["reviewed_by"] != want.By || fields["reviewed_at"] != want.At ||
-		fields["stage"] != "rejected" || fields["foodtalks_site"] != "test" || fields["reject_reason"] != nil || fields["reject_note"] != nil {
+		fields["stage"] != "rejected" || fields["foodtalks_site"] != "production" || fields["reject_reason"] != nil || fields["reject_note"] != nil {
 		t.Fatalf("快讯回执不能算作编辑退回：%s", push.Data.Job)
 	}
 	e.request(t, "POST", e.super, flashRun, 409, nil)
@@ -357,18 +357,18 @@ func TestStaleReviewJobIDsSkipWithReasons(t *testing.T) {
 		j.ReviewEnteredAt = staleNow.Add(-time.Hour).Format(time.RFC3339)
 		jobs = append(jobs, j)
 	}
-	jobs[1].FoodTalksSite = ""
+	jobs[1].FoodTalksSite = "test"
 	jobs[2].Flow = ""
 	jobs[3].Stage = publishStagePublished
-	jobs[4].StagingTarget = "production"
+	jobs[4].StagingTarget = "test"
 	jobs[5].TrailerRepairState = "pending"
 	jobs[6].ReviewedBy = "ou_reviewer"
 	e := newStaleReviewTest(t, nil, jobs)
 	body := strings.Replace(staleDry, "[1,2]", "[1,2,3,4,5,6,7,99,1,-1]", 1)
 	var plan staleReviewPlan
 	e.request(t, "POST", e.super, body, 200, &plan)
-	want := []staleReviewSkip{{2, "不属于测试站", ""}, {3, "不是自动转载", ""}, {4, "已不在待审核状态", ""},
-		{5, "不属于测试站", ""}, {6, "排版修复尚未完成", ""}, {7, "已有审核决定", ""}, {99, "未找到文章任务", ""}, {1, "任务号重复", ""}, {-1, "任务号必须是正整数", ""}}
+	want := []staleReviewSkip{{2, "不属于正式站", ""}, {3, "不是自动转载", ""}, {4, "已不在待审核状态", ""},
+		{5, "不属于正式站", ""}, {6, "排版修复尚未完成", ""}, {7, "已有审核决定", ""}, {99, "未找到文章任务", ""}, {1, "任务号重复", ""}, {-1, "任务号必须是正整数", ""}}
 	if !slices.Equal(plan.Reprint.IDs, []int64{1}) || !slices.Equal(plan.Skipped, want) {
 		t.Fatalf("演练名单或跳过原因不对：%+v", plan)
 	}
@@ -432,16 +432,16 @@ func TestStaleReviewTimeFallbackAndInvalidDates(t *testing.T) {
 	}
 }
 
-func TestStaleReviewSkipsProductionOrdinaryAndEditorDecisions(t *testing.T) {
+func TestStaleReviewSkipsHistoricalOrdinaryAndEditorDecisions(t *testing.T) {
 	for name, change := range map[string]func(*publishJob){
-		"正式站":   func(j *publishJob) { j.FoodTalksSite = foodTalksSiteMain },
+		"旧测试站":  func(j *publishJob) { j.FoodTalksSite = foodTalksSiteTest },
 		"站点不明":  func(j *publishJob) { j.FoodTalksSite = "production" },
-		"正式站草稿": func(j *publishJob) { j.StagingTarget = "production" },
+		"测试站草稿": func(j *publishJob) { j.StagingTarget = "test" },
 		"普通稿":   func(j *publishJob) { j.Flow = "" },
 		"修复中":   func(j *publishJob) { j.TrailerRepairState = "pending" },
 		"编辑已通过": func(j *publishJob) { j.Stage = publishStagePublicizing },
 		"编辑已退回": func(j *publishJob) { j.Stage, j.ReviewedBy = publishStageRejected, "ou_reviewer" },
-		"重审中":   func(j *publishJob) { j.Stage = publishStageAssessingReview },
+		"风险补检中": func(j *publishJob) { j.Stage = publishStageAssessingReview },
 		"已发布":   func(j *publishJob) { j.Stage = publishStagePublished },
 		"已失败":   func(j *publishJob) { j.Stage = publishStageFailed },
 		"已下线":   func(j *publishJob) { j.Stage = publishStageOffline },
@@ -537,7 +537,7 @@ func TestStaleReviewCloseAndReceipts(t *testing.T) {
 			}
 			_, reason := fields["reject_reason"]
 			_, note := fields["reject_note"]
-			if push.Data.JobID != 1 || push.Data.Seq != 1 || reason || note || fields["stage"] != "rejected" || fields["reviewed_by"] != "system:stale_cleanup" || fields["reviewed_at"] == nil || fields["auto_published"] != false || fields["foodtalks_site"] != "test" {
+			if push.Data.JobID != 1 || push.Data.Seq != 1 || reason || note || fields["stage"] != "rejected" || fields["reviewed_by"] != "system:stale_cleanup" || fields["reviewed_at"] == nil || fields["auto_published"] != false || fields["foodtalks_site"] != "production" {
 				t.Fatalf("系统关卡回执被记为编辑不发：%s", push.Data.Job)
 			}
 			assertStaleButtonsBlocked(t, e, j)
@@ -574,7 +574,7 @@ func TestStaleReviewChecksAgainAtWrite(t *testing.T) {
 		j := oldReprint(1)
 		switch field {
 		case "站点":
-			j.FoodTalksSite = ""
+			j.FoodTalksSite = "test"
 		case "流程":
 			j.Flow = ""
 		case "时间":
@@ -588,7 +588,7 @@ func TestStaleReviewChecksAgainAtWrite(t *testing.T) {
 		case "暂停":
 			t.Setenv(deploymentWritesPausedEnv, "1")
 		}
-		if _, err := p.store.Update(1, func(cur *publishJob) { *cur = j }); err != nil {
+		if err := p.store.WriteLocked(publishJobDocument{Jobs: []publishJob{j}}); err != nil {
 			t.Fatal(err)
 		}
 		if why, err := p.closeStaleReview(plan.tasks[0], true); why == "" || err != nil {
@@ -621,7 +621,7 @@ func TestStaleReviewFlashChecksAgainAtWrite(t *testing.T) {
 		t.Fatal("快讯不能按时间自动关闭")
 	}
 	for field, change := range map[string]func(*flashJob){
-		"正式站":  func(j *flashJob) { j.FoodTalksSite = "production" },
+		"旧测试站": func(j *flashJob) { j.FoodTalksSite = "test" },
 		"改稿":   func(j *flashJob) { j.Version++ },
 		"通过":   func(j *flashJob) { j.Stage = flashStagePublishing },
 		"已决定":  func(j *flashJob) { j.ReviewedBy = "ou_reviewer" },
@@ -629,7 +629,7 @@ func TestStaleReviewFlashChecksAgainAtWrite(t *testing.T) {
 	} {
 		f := oldFlash(1)
 		change(&f)
-		if _, err := p.flash.store.Update(1, func(cur *flashJob) { *cur = f }); err != nil {
+		if err := p.flash.store.WriteLocked(flashJobDocument{Jobs: []flashJob{f}}); err != nil {
 			t.Fatal(err)
 		}
 		if why, err := p.closeStaleReview(task, false); why == "" || err != nil {
@@ -637,7 +637,7 @@ func TestStaleReviewFlashChecksAgainAtWrite(t *testing.T) {
 		}
 		t.Setenv(deploymentWritesPausedEnv, "")
 	}
-	if _, err := p.flash.store.Update(1, func(cur *flashJob) { *cur = oldFlash(1) }); err != nil {
+	if err := p.flash.store.WriteLocked(flashJobDocument{Jobs: []flashJob{oldFlash(1)}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := p.flash.reject(1, 1, publishStaleCleanupActor); err == nil {

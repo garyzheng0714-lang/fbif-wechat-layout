@@ -157,7 +157,7 @@ func (p *publishPipeline) moteSeriesPublishedIndex() map[string]int64 {
 		out[key] = newsID
 	}
 	for _, j := range jobs {
-		if j.Stage != publishStagePublished || j.FoodTalksNewsID <= 0 || !publishJobOnMainSite(j) {
+		if j.Stage != publishStagePublished || j.FoodTalksNewsID <= 0 || !j.mainArticle() {
 			continue
 		}
 		add(j.SourceKey, j.FoodTalksNewsID)

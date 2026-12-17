@@ -50,7 +50,7 @@
                     ],
                     "confirm": {
                       "text": {
-                        "content": "会公开在 FoodTalks 测试站 上。",
+                        "content": "会公开在 FoodTalks 上。",
                         "tag": "plain_text"
                       },
                       "title": {
@@ -123,7 +123,7 @@
     },
     "template": "wathet",
     "title": {
-      "content": "FoodTalks 测试站 快讯",
+      "content": "FoodTalks 快讯",
       "tag": "plain_text"
     }
   },

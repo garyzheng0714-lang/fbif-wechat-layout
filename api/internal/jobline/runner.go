@@ -106,6 +106,9 @@ func (r *Runner[J]) Recover() {
 		return
 	}
 	for _, j := range jobs {
+		if r.jobs.readOnly(j) {
+			continue
+		}
 		v := r.rules.View(j)
 		switch r.rules.Resume(j) {
 		case Skip:
@@ -189,6 +192,9 @@ func (r *Runner[J]) NeedsPerson(now time.Time) (int, []J) {
 	}
 	n := 0
 	for _, j := range jobs {
+		if r.jobs.readOnly(j) {
+			continue
+		}
 		v := r.rules.View(j)
 		if lineNeedsPerson(v.Stage == lineStageFailed, v.Terminal, v.Failures, v.UpdatedAt, now) {
 			n++

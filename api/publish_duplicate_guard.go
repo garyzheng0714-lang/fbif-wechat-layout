@@ -37,6 +37,23 @@ func (p *publishPipeline) findPublishedSiteDuplicate(ctx context.Context, job pu
 	if err != nil {
 		return foodtalks.NewsListItem{}, false, err
 	}
+	if reprintOpsLine.owns(job) {
+		reader, ok := ft.(reprintReader)
+		if !ok {
+			return foodtalks.NewsListItem{}, false, fmt.Errorf("无法读取已发布列表")
+		}
+		rows, err := p.catalog.opsRows(ctx, reader, pipelineNow(p), false)
+		if err != nil {
+			return foodtalks.NewsListItem{}, false, err
+		}
+		want := normalizeSiteTitle(title)
+		for _, row := range rows {
+			if !row.Flash && row.ID != job.FoodTalksNewsID && normalizeSiteTitle(row.title) == want {
+				return foodtalks.NewsListItem{ID: row.ID, Title: row.title, PublishTime: row.publishedAt, PublishStatus: foodtalks.PublishStatusPublished}, true, nil
+			}
+		}
+		return foodtalks.NewsListItem{}, false, nil
+	}
 	items, err := ft.SearchNewsByTitle(ctx, title)
 	if err != nil {
 		return foodtalks.NewsListItem{}, false, err

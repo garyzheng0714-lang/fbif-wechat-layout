@@ -203,7 +203,7 @@ const (
 	foodTalksOriginEnv  = "FOODTALKS_ORIGIN"
 
 	foodTalksTestTokenEnv = "FOODTALKS_TEST_TOKEN" // 测试站凭证，中台下发；缺了就报错，不拿正式站的顶
-	// foodTalksAutoOpsChatEnv「FoodTalks 网站自动运营」群：测试站的稿（快讯、自动转载）和两条线的客户投稿，审核卡都发这个群。
+	// foodTalksAutoOpsChatEnv「FoodTalks 网站自动运营」群：快讯、自动转载和两条线的客户投稿，审核卡都发这个群。
 	foodTalksAutoOpsChatEnv = "FOODTALKS_AUTO_OPS_CHAT_ID"
 
 	siteCategoryIDsEnv       = "FOODTALKS_CATEGORY_IDS"
@@ -212,9 +212,7 @@ const (
 	siteOwnAccountsEnv       = "SITE_OWN_ACCOUNTS"
 	siteAdminURLEnv          = "FOODTALKS_ADMIN_ARTICLE_URL" // readiness 用于校验 API/前台/后台目标环境一致
 
-	flashEnabledEnv           = "FLASH_ENABLED"
-	flashFoodTalksTargetEnv   = "FLASH_FOODTALKS_TARGET"   // test（不填也是）或 production
-	reprintFoodTalksTargetEnv = "REPRINT_FOODTALKS_TARGET" // test（不填也是）或 production
+	flashEnabledEnv = "FLASH_ENABLED"
 )
 
 // foodTalksBaseURL 服务连的 FoodTalks 接口根地址（正式站那条线）。
@@ -249,48 +247,30 @@ func siteOwnAccountsSetting() string { return strings.TrimSpace(os.Getenv(siteOw
 // flashEnabled 快讯这条线开没开（红线 53）。
 func flashEnabled() bool { return envOn(os.Getenv(flashEnabledEnv)) }
 
-// flashFoodTalksTarget / reprintFoodTalksTarget 快讯、自动转载发哪个站：只认 production，别的都是测试站（红线 53、54）。
-func flashFoodTalksTarget() string   { return strings.TrimSpace(os.Getenv(flashFoodTalksTargetEnv)) }
-func reprintFoodTalksTarget() string { return strings.TrimSpace(os.Getenv(reprintFoodTalksTargetEnv)) }
-
-// opsLineEnv 快讯、自动转载合格新稿自动发（红线 53、54）读的变量（site_ops_lines.go 一条线一组）：每天上限两站共用；
-// 开关和署名两站各一个、不互相兜底；署名只有转载有。
-type opsLineEnv struct {
-	dailyLimit               string
-	publishTest, publishMain string
-	editorTest, editorMain   string
-}
+// 两条线各自的正式站开关、每日上限和转载自动署名。
+type opsLineEnv struct{ dailyLimit, publish, editor string }
 
 const (
 	flashAutoDailyLimitEnv          = "FLASH_AUTO_DAILY_LIMIT"
-	flashAutoPublishTestEnv         = "FLASH_AUTO_PUBLISH_TEST"
 	flashAutoPublishProductionEnv   = "FLASH_AUTO_PUBLISH_PRODUCTION"
 	reprintAutoDailyLimitEnv        = "REPRINT_AUTO_DAILY_LIMIT"
-	reprintAutoPublishTestEnv       = "REPRINT_AUTO_PUBLISH_TEST"
 	reprintAutoPublishProductionEnv = "REPRINT_AUTO_PUBLISH_PRODUCTION"
-	reprintAutoEditorTestEnv        = "REPRINT_AUTO_EDITOR_TEST"
 	reprintAutoEditorProductionEnv  = "REPRINT_AUTO_EDITOR_PRODUCTION"
 )
 
 var (
-	flashAutoEnv   = opsLineEnv{dailyLimit: flashAutoDailyLimitEnv, publishTest: flashAutoPublishTestEnv, publishMain: flashAutoPublishProductionEnv}
-	reprintAutoEnv = opsLineEnv{dailyLimit: reprintAutoDailyLimitEnv, publishTest: reprintAutoPublishTestEnv, publishMain: reprintAutoPublishProductionEnv,
-		editorTest: reprintAutoEditorTestEnv, editorMain: reprintAutoEditorProductionEnv}
+	flashAutoEnv   = opsLineEnv{dailyLimit: flashAutoDailyLimitEnv, publish: flashAutoPublishProductionEnv}
+	reprintAutoEnv = opsLineEnv{dailyLimit: reprintAutoDailyLimitEnv, publish: reprintAutoPublishProductionEnv, editor: reprintAutoEditorProductionEnv}
 )
 
-// setting 一站的开关、署名原值（test 为真读测试站那组）和两站共用的每天上限原值；认法在 opsLineInfo.policy。
-func (e opsLineEnv) setting(test bool) (publish, editor, dailyLimit string) {
-	publishName, editorName := e.publishMain, e.editorMain
-	if test {
-		publishName, editorName = e.publishTest, e.editorTest
-	}
+func (e opsLineEnv) setting() (publish, editor, dailyLimit string) {
 	read := func(name string) string {
 		if name == "" {
 			return ""
 		}
 		return os.Getenv(name)
 	}
-	return read(publishName), read(editorName), read(e.dailyLimit)
+	return read(e.publish), read(e.editor), read(e.dailyLimit)
 }
 
 const defaultFoodTalksFeedBase = "https://feed.foodtalks.cn"

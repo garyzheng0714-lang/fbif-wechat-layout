@@ -67,6 +67,50 @@
       "stage_retries": 13,
       "check_retry_at": "check_retry_at",
       "draft_content_hash": "draft_content_hash",
+      "reprint_news": {
+        "title": "title",
+        "coverImg": "coverImg",
+        "sourceType": 10,
+        "publishStatus": 13,
+        "isPublic": 8,
+        "sourceId": 8,
+        "sourceName": "sourceName",
+        "author": "author",
+        "summary": "summary",
+        "newsTags": [
+          {
+            "tagId": 5,
+            "tagName": "tagName"
+          }
+        ],
+        "isLatest": 8,
+        "imgPreviewEnable": true,
+        "commentEnable": 13,
+        "content": "content",
+        "publishTime": "publishTime",
+        "primaryCategoryId": 17,
+        "seoTitle": "seoTitle",
+        "seoKeywords": "seoKeywords",
+        "seoDescription": "seoDescription",
+        "newsRelationIds": [
+          15
+        ],
+        "categoryIds": [
+          11
+        ],
+        "topicSectionIdList": [
+          18
+        ],
+        "relatedCompanyIds": [
+          17
+        ],
+        "relatedFoodpediaIds": [
+          19
+        ],
+        "language": "language",
+        "toc": "toc"
+      },
+      "reprint_source_id": 17,
       "waiting_foodtalks_credential": true,
       "content_source": "content_source",
       "content_hash": "content_hash",

@@ -82,6 +82,9 @@ func (p *publishPipeline) scheduleReviewBatchCardRefresh(jobID int64) {
 			log.Printf("publish: 刷新审核卡前读任务 #%d 失败：%v", jobID, err)
 			return
 		}
+		if job.retiredOps() {
+			return
+		}
 		if err := p.sendTerminalCardNotification(context.Background(), job, fmt.Sprintf(
 			"【网站同步】任务 #%d 卡片已更新", jobID)); err != nil {
 			log.Printf("publish: 后台刷新审核卡失败（任务 #%d）：%v", jobID, err)
@@ -130,7 +133,7 @@ func (p *publishPipeline) dispatchPublishNotification(jobID int64) {
 		if persistErr != nil {
 			log.Printf("publish: ack job %d notification failed（启动恢复会重发）: %v", jobID, persistErr)
 		}
-		if claimed.ProofreadReminder.State == cardThreadPending {
+		if !reprintOpsLine.owns(claimed) && claimed.ProofreadReminder.State == cardThreadPending {
 			// 校对提醒回复在审核卡话题下：等卡片发出才发得了。
 			p.scheduleProofreadReminder(jobID)
 		}
@@ -323,7 +326,7 @@ func (p *publishPipeline) sendTerminalCardNotificationUnlocked(ctx context.Conte
 		} else if errors.Is(err, feishu.ErrMessageExpired) {
 			return err // 过期的卡不再补发新卡，免得旧稿在群里刷屏
 		} else {
-			if job.AutoPublished || job.ReviewedBy == publishStaleCleanupActor {
+			if reprintOpsLine.owns(job) || job.AutoPublished || job.ReviewedBy == publishStaleCleanupActor {
 				return err
 			}
 			log.Printf("publish: 原位更新审核卡失败，兼容发送新终态卡: %v", err)
@@ -351,6 +354,9 @@ func (p *publishPipeline) sendTerminalCardNotificationUnlocked(ctx context.Conte
 // buildReviewCardForCurrentState 是两个卡片 outbox 的共同渲染入口。外部分发状态
 // 会附着在网站当前真实生命周期上，而不是反过来把网站阶段强行还原为 published。
 func buildReviewCardForCurrentState(job publishJob) map[string]any {
+	if reprintOpsLine.owns(job) {
+		return buildReprintCard(job, job.reprintCardState())
+	}
 	switch job.Stage {
 	case publishStageAwaitingReview:
 		return buildReviewPendingCard(job, strings.TrimSpace(job.ReviewCoverImgKey))
@@ -957,6 +963,9 @@ func (p *publishPipeline) refreshReviewCard(ctx context.Context, jobID int64, re
 	job, err := p.store.ByID(jobID)
 	if err != nil {
 		return publishJob{}, err
+	}
+	if job.retiredOps() {
+		return job, errors.New(retiredOpsMessage)
 	}
 	// resend：先撤回群里已有的卡，再清掉 message_id 记录，让下面的发送路径发一张
 	// 全新卡（而不是原位更新）。撤回失败（超窗等）只记日志继续——新卡必须发出去。

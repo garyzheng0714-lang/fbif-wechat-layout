@@ -140,6 +140,10 @@ func (p *publishPipeline) publishIntakeHandler(intake publishIntake) http.Handle
 		job, created, err := p.submitWithRulePackAndMetadataContext(
 			r.Context(), req.URL, rulePackID, req.Classification, req.ClassifierVersion,
 			plaintext.FirstNonEmpty(req.ContentSourceURL, req.OriginalSourceURL), flow)
+		if errors.Is(err, errPublishFlowConflict) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -151,13 +155,17 @@ func (p *publishPipeline) publishIntakeHandler(intake publishIntake) http.Handle
 		if !registerPublishStatusCallback(w, p, &job, callbackURL, response) {
 			return
 		}
-		response["job"] = newPublishSyncJobSummary(job)
-		status := http.StatusOK
-		if created {
-			status = http.StatusCreated
-		}
-		writeJSON(w, status, response)
+		writePublishIntakeResponse(w, job, created, response)
 	}
+}
+
+func writePublishIntakeResponse(w http.ResponseWriter, job publishJob, created bool, response map[string]any) {
+	response["job"] = newPublishSyncJobSummary(job)
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	writeJSON(w, status, response)
 }
 
 // siteSyncIntake 资讯订阅与同步中心的提交口：可带 flow、可要求按最新规则重排或重抓。
@@ -633,7 +641,7 @@ type publishSyncJobSummary struct {
 	ReviewedBy           string   `json:"reviewed_by,omitempty"`
 	ReviewedAt           string   `json:"reviewed_at,omitempty"`
 	Flow                 string   `json:"flow,omitempty"`           // 建单时定下的流程，调用方据此核对标记生效了
-	FoodTalksSite        string   `json:"foodtalks_site,omitempty"` // test=FoodTalks 测试站；空=正式站
+	FoodTalksSite        string   `json:"foodtalks_site,omitempty"` // 自动转载明写 production；普通文章沿用原值
 	CreatedAt            string   `json:"created_at"`
 	UpdatedAt            string   `json:"updated_at"`
 	Retryable            bool     `json:"retryable"`
@@ -666,19 +674,28 @@ func newPublishSyncJobSummary(job publishJob) publishSyncJobSummary {
 	case job.Stage == publishStageSupersededDuplicate && job.SupersededByJobID > 0:
 		actions = append(actions, "open_winner")
 	}
+	site, newsID := job.FoodTalksSite, job.FoodTalksNewsID
+	if job.retiredOps() {
+		site, actions, retryable = foodTalksTest.name, nil, false
+	} else if reprintOpsLine.owns(job) {
+		site = foodTalksMain.name
+		if job.PublishedAt == "" {
+			newsID = 0
+		}
+	}
 	return publishSyncJobSummary{
 		OpsSummary: job.flow().opsSummary(job),
 		ID:         job.ID, SourceKey: job.SourceKey, SourceURL: job.SourceURL, Title: job.Title,
 		RulePackID: plaintext.FirstNonEmpty(job.RulePackID, sitePublishRulePackID),
 		Stage:      job.Stage, FailedStage: job.FailedStage, Error: plaintext.TruncateRunes(job.Error, 500),
-		FoodTalksNewsID: job.FoodTalksNewsID, ArticleURL: job.ArticleURL,
+		FoodTalksNewsID: newsID, ArticleURL: job.ArticleURL,
 		PublishedAt: job.PublishedAt, UnpublishedAt: job.UnpublishedAt,
 		UnpublishWindowHours: job.UnpublishWindowHours, UnpublishWindowUntil: job.UnpublishWindowUntil,
 		PublicationAction: job.PublicationAction, PublicationActor: job.PublicationActor,
 		PublicationActionAt: job.PublicationActionAt,
 		SupersededByJobID:   job.SupersededByJobID,
 		ReviewAction:        job.ReviewAction, ReviewedBy: job.ReviewedBy, ReviewedAt: job.ReviewedAt,
-		Flow: job.Flow, FoodTalksSite: job.FoodTalksSite,
+		Flow: job.Flow, FoodTalksSite: site,
 		CreatedAt: job.CreatedAt, UpdatedAt: job.UpdatedAt, Retryable: retryable,
 		RetryBlockReason: retryBlockReason, ReconcileRequired: reconcileRequired,
 		AvailableActions: actions,

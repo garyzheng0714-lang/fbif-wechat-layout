@@ -46,7 +46,7 @@ func (p *publishPipeline) credentialWaiters() []publishJob {
 	var waiters []publishJob
 	for _, job := range jobs {
 		resync := job.Stage == publishStagePublished && job.SourceResyncState == publishSourceResyncFailed
-		if !job.WaitingFoodTalksCredential || (job.Stage != publishStageFailed && !resync) {
+		if job.retiredOps() || !job.WaitingFoodTalksCredential || (job.Stage != publishStageFailed && !resync) {
 			continue
 		}
 		if job.FailedStage == publishStagePublicizing && job.ReviewedBy == publishAutoPublishActor && !withinAutoPublishAge(job.CreatedAt, now) {

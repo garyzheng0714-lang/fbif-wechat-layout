@@ -34,7 +34,7 @@ func newFlashPipelineFromEnv(p *publishPipeline, auth *authService, publishPath 
 	} else {
 		log.Printf("flash: 没配 %s，快讯不发审核卡，稿子停在待审核", foodTalksAutoOpsChatEnv)
 	}
-	site := flashSiteFromEnv()
+	site := foodTalksMain
 	if _, err := fp.site(site.key); err != nil {
 		log.Printf("flash: %v；稿子照写，到发布那步会失败告警", err)
 	}

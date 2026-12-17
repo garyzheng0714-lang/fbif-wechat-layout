@@ -93,7 +93,7 @@ func (s *opsSafety) count(r opsRecord, reviewedBy, intentAt string, now time.Tim
 func reprintSafety(jobs []publishJob, now time.Time) opsSafety {
 	var state opsSafety
 	for _, j := range jobs {
-		if !reprintOpsLine.owns(j) {
+		if !reprintOpsLine.owns(j) || j.retiredOps() {
 			continue
 		}
 		intent := ""
@@ -109,6 +109,9 @@ func reprintSafety(jobs []publishJob, now time.Time) opsSafety {
 func flashSafety(jobs []flashJob, now time.Time) opsSafety {
 	var state opsSafety
 	for _, j := range jobs {
+		if j.retiredOps() {
+			continue
+		}
 		intent := ""
 		if j.PublishAttempts > 0 {
 			intent = j.PublishIntentAt
@@ -125,7 +128,7 @@ func (r *opsRecord) resume(by string, now time.Time) {
 
 func (p *flashPipeline) autoApproveFlash(job flashJob) error {
 	now := p.now()
-	cfg := flashOpsLine.policy(job.siteKey())
+	cfg := flashOpsLine.policy()
 	jobs, err := p.store.List()
 	if err != nil {
 		return err
@@ -156,7 +159,7 @@ func (p *flashPipeline) autoApproveFlash(job flashJob) error {
 }
 
 func (p *flashPipeline) flashReleaseProblem(j flashJob) string {
-	cfg := flashOpsLine.policy(j.siteKey())
+	cfg := flashOpsLine.policy()
 	if !j.AutoIntake || !cfg.enabled || publishWorkersPaused() {
 		return "自动发布已关闭，需要人确认"
 	}
@@ -187,7 +190,7 @@ func (p *flashPipeline) holdFlash(j flashJob, reason string) error {
 }
 
 func (p *publishPipeline) reprintReleaseProblem(j publishJob) string {
-	cfg := reprintOpsLine.policy(j.FoodTalksSite)
+	cfg := reprintOpsLine.policy()
 	switch {
 	case !cfg.enabled || !j.AutoIntake || publishWorkersPaused():
 		return "自动发布已关闭，需要人确认"
@@ -279,5 +282,5 @@ func (r *reprintOps) gradeAtEntry(j *publishJob, ev reviewEvidence, now time.Tim
 	if ev.duplicate.found() {
 		j.CrossDuplicate = &ev.duplicate
 	}
-	j.AutoPublishEligible = j.AutoIntake && j.MachineReview == reviewPass && r.policy(j.FoodTalksSite).enabled
+	j.AutoPublishEligible = j.AutoIntake && j.MachineReview == reviewPass && r.policy().enabled
 }

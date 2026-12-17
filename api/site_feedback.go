@@ -1,6 +1,6 @@
 package main
 
-// site_feedback.go — 测试站自动快讯、自动转载原卡和抽查清单上的「提意见」「补报漏稿」「看入选依据」。
+// site_feedback.go — 快讯、自动转载原卡和抽查清单上的「提意见」「补报漏稿」「看入选依据」。
 // 2026-12-14 用户授权：编辑的意见只交给资讯订阅单独记账，和发布、不发、下线完全分开。这里不改任务库、
 // 不回新卡、不发消息、不碰发稿链，只给点的人一句 toast：确实存上了才说存上，没存上明说、可以再点。
 //
@@ -165,10 +165,14 @@ func (p *publishPipeline) siteFeedbackCardAction(ctx context.Context, ev cardEve
 	}
 	ctx, cancel := context.WithTimeout(ctx, siteFeedbackBudget)
 	defer cancel()
-	if why := p.siteFeedbackCheckTarget(v.Line, id, v.Version, actor, strings.TrimSpace(ev.chat), action == siteFeedbackActionMissed); why != "" {
+	site, why := p.siteFeedbackCheckTarget(v.Line, id, v.Version, actor, strings.TrimSpace(ev.chat), action)
+	if why == retiredOpsMessage {
+		return retiredOpsOutcome(), true
+	}
+	if why != "" {
 		return siteFeedbackFail(why)
 	}
-	req := siteFeedbackRequest{Action: action, Site: foodTalksSiteTest, Line: v.Line, JobID: id, Version: v.Version, Actor: actor,
+	req := siteFeedbackRequest{Action: action, Site: site, Line: v.Line, JobID: id, Version: v.Version, Actor: actor,
 		OccurredAt: siteFeedbackOccurredAt(ev.createTime, time.Now())}
 	if action != siteFeedbackActionBasis {
 		if why := fillSiteFeedbackForm(&req, ev.form); why != "" {
@@ -180,42 +184,43 @@ func (p *publishPipeline) siteFeedbackCardAction(ctx context.Context, ev cardEve
 	return out, true
 }
 
-// siteFeedbackCheckTarget 核对这张卡还能不能提意见：测试站、自动来源、待审或已自动发布；点的人在原投递的运营群里、
-// 有这一站的审核资格；卡上的版本就是现在这一版。回空串表示可以。
-// 补报只借清单里那篇验身份，不算对它的评价：锚点必须是测试站自动发布过的稿，版本照它发布时那一版核对；
-// 锚点后来被下线，清单上的补报照样能用。
-func (p *publishPipeline) siteFeedbackCheckTarget(line string, id int64, version, actor, chat string, missed bool) string {
+// 反馈只能在原运营群内提交，历史任务仅允许查询依据。
+func (p *publishPipeline) siteFeedbackCheckTarget(line string, id int64, version, actor, chat, action string) (string, string) {
+	missed := action == siteFeedbackActionMissed
 	const (
 		noPermission = "只有运营群里有审核资格的人能在原卡上提意见"
-		outOfScope   = "这篇稿不在测试站自动稿的反馈范围内"
+		outOfScope   = "这篇稿不在运营稿的反馈范围内"
 		stale        = "卡片已更新，请在最新卡片上提意见"
 		notAnchor    = "补报要从抽查清单里已自动发布的稿上点"
 	)
 	l := opsLineNamed(line)
 	if l == nil {
-		return outOfScope
+		return "", outOfScope
 	}
 	t, why := l.feedbackTarget(p, id, missed)
 	if why != "" {
-		return why
+		return "", why
+	}
+	if t.eligible && t.site == foodTalksSiteTest && action != siteFeedbackActionBasis {
+		return "", retiredOpsMessage
 	}
 	ops := foodTalksAutoOpsChatID()
-	if chat == "" || ops == "" || chat != ops || chat != t.sentTo || !opsReviewAllowed(t.site, actor, chat, t.sentTo) {
-		return noPermission
+	if chat == "" || ops == "" || chat != ops || chat != t.sentTo || !opsReviewAllowed(cardTarget{site: t.site, sentTo: t.sentTo, line: line}, actor, chat) {
+		return "", noPermission
 	}
-	if t.site != foodTalksSiteTest || !t.auto {
-		return outOfScope
+	if !t.eligible {
+		return "", outOfScope
 	}
 	if missed && !t.published {
-		return notAnchor
+		return "", notAnchor
 	}
 	if t.version == "" {
-		return outOfScope
+		return "", outOfScope
 	}
 	if !feishucard.TokenMatches(version, t.version) {
-		return stale
+		return "", stale
 	}
-	return ""
+	return siteForDisplay(t.site).name, ""
 }
 
 // fillSiteFeedbackForm 读这一篇的表单字段。飞书一张卡有好几个表单时只交被提交的那个，所以按线和任务号取名字。

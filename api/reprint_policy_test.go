@@ -45,12 +45,13 @@ func TestReprintReleaseRechecksEvenAfterHumanApproval(t *testing.T) {
 			if j.Stage != publishStageAwaitingReview {
 				t.Fatalf("未进审核 %s", j.Stage)
 			}
-			if tc.action == "pending" || tc.action == "history" {
-				status := 0
-				if tc.action == "history" {
-					status = 1
+			if tc.action == "pending" {
+				if _, _, err := env.store.createSeeded("local-other", "https://example.com/pending", func(x *publishJob) { x.Title = j.Title + "！"; x.Stage = publishStageAwaitingReview }); err != nil {
+					t.Fatal(err)
 				}
-				env.ft.searchRecords = []foodtalks.NewsListItem{{ID: 77777, Title: j.Title + "！", PublishStatus: status, PublishTime: "2011-06-05 00:00:00"}}
+			}
+			if tc.action == "history" {
+				env.ft.searchRecords = []foodtalks.NewsListItem{{ID: 77777, Title: j.Title + "！", PublishStatus: 1, PublishTime: "2011-06-05 00:00:00"}}
 			}
 			if _, err := env.pipeline.reviewWithRiskVersion(context.Background(), j.ID, publishReviewApprove, "ou_reviewer", publishReviewCardVersion(j)); err != nil {
 				t.Fatal(err)
@@ -65,8 +66,8 @@ func TestReprintReleaseRechecksEvenAfterHumanApproval(t *testing.T) {
 
 func TestReprintReleaseSystemDoesNotBypassNewBan(t *testing.T) {
 	opsEnv(t)
-	t.Setenv("REPRINT_AUTO_PUBLISH_TEST", "1")
-	t.Setenv("REPRINT_AUTO_EDITOR_TEST", "测试编辑")
+	t.Setenv("REPRINT_AUTO_PUBLISH_PRODUCTION", "1")
+	t.Setenv("REPRINT_AUTO_EDITOR_PRODUCTION", "测试编辑")
 	env := opsReprintEnv(t, riskcheck.LevelPass)
 	env.pipeline.checkReprint = func(_ context.Context, r reprintPolicyRequest) (reprintPermission, error) {
 		action := "allow"
@@ -152,12 +153,12 @@ func TestReprintAngleAndFollowup(t *testing.T) {
 	}
 }
 
-func TestReprintReadsAllPagesAndBothStatuses(t *testing.T) {
+func TestReprintReadsAllPublishedPagesOnly(t *testing.T) {
 	calls := map[string]int{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		params := r.URL.Query()
 		status := params.Get("publishStatus")
-		if r.Method != "GET" || params.Get("title") != "" || (status != "0" && status != "1") {
+		if r.Method != "GET" || params.Get("title") != "" || status != "1" {
 			t.Error(r.URL)
 		}
 		id := int64(5)
@@ -178,11 +179,11 @@ func TestReprintReadsAllPagesAndBothStatuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows, err := client.reprintRows(context.Background())
-	if err != nil || len(rows) != 8 || len(calls) != 4 {
+	if err != nil || len(rows) != 4 || len(calls) != 2 {
 		t.Fatal(err, len(rows), calls)
 	}
 	for _, path := range []string{foodtalks.NewsPath + "/page", foodtalks.FlashPagePath} {
-		if calls[path+"0"] != 2 || calls[path+"1"] != 2 {
+		if calls[path+"0"] != 0 || calls[path+"1"] != 2 {
 			t.Fatal(calls)
 		}
 	}

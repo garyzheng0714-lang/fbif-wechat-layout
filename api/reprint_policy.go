@@ -47,7 +47,7 @@ func fetchReprintPermission(ctx context.Context, input reprintPolicyRequest) (re
 }
 
 func (p *publishPipeline) reprintEvidence(ctx context.Context, j publishJob, ft foodTalksAPI, fresh bool) reviewEvidence {
-	ev := reprintReviewEvidence(j, reprintOpsLine.policy(j.FoodTalksSite))
+	ev := reprintReviewEvidence(j, reprintOpsLine.policy())
 	check := p.checkReprint
 	if check == nil {
 		check = fetchReprintPermission
@@ -73,7 +73,8 @@ func (p *publishPipeline) reprintEvidence(ctx context.Context, j publishJob, ft 
 	q.strict.analysis = perm.Genre == "analysis" || perm.Genre == "interview" || perm.Genre == "report"
 	q.strict.prepare(q)
 	ev.event, ev.followup = q.event, q.followup
-	ev.duplicate, ev.lookupErr = p.matchReprint(ctx, j, ft, q)
+	reader, _ := ft.(reprintReader)
+	ev.duplicate, ev.lookupErr = p.catalog.matchOps(ctx, reader, q, j.ID, pipelineNow(p), fresh)
 	return ev
 }
 
@@ -89,7 +90,7 @@ func (p *publishPipeline) checkReprintRelease(ctx context.Context, job publishJo
 		return true, p.returnReprint(job, machineReview{reviewBlock, ev.prohibited}, nil)
 	}
 	if ev.lookupErr != nil {
-		return hold("FoodTalks 已发布和待发稿查重未完成，暂不公开")
+		return hold("官网已发布稿或本地待审稿查重未完成，暂不公开")
 	}
 	manual := job.ReviewedBy != "" && job.ReviewedBy != publishAutoPublishActor
 	if match := ev.duplicate; match.found() {

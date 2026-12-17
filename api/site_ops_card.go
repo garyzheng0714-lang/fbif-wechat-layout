@@ -110,10 +110,16 @@ func (p *publishPipeline) resumeOps(ev cardEvent, may cardPermission) (reviewCar
 	if json.Unmarshal(ev.value, &v) != nil {
 		return reviewCardOutcome{}, false
 	}
+	line := opsLineNamed(v.Line)
+	if line != nil && v.ID > 0 {
+		if target, why := line.feedbackTarget(p, v.ID, false); why == "" && target.eligible && target.site == foodTalksSiteTest {
+			return retiredOpsOutcome(), true
+		}
+	}
 	if !may(ev, cardTarget{}) || v.ID <= 0 || v.At == "" || publishWorkersPaused() {
 		return reviewCardOutcome{toastType: "error", toastContent: "请由名单里的审核人在运营群中确认恢复"}, true
 	}
-	if line := opsLineNamed(v.Line); line != nil {
+	if line != nil {
 		if card, ok := line.resume(p, v.ID, v.At, ev.actor, ev.chat); ok {
 			return reviewCardOutcome{toastType: "success", toastContent: "已解除暂停，新稿仍按本站开关和每日上限处理", card: card, inPlace: card != nil}, true
 		}
@@ -129,7 +135,7 @@ func (p *flashPipeline) requestFlashUnpublish(id int64, version int, actor, reas
 		return flashJob{}, errors.New("请选择下线原因")
 	}
 	j, changed, err := p.store.UpdateIf(id, func(j flashJob) bool {
-		return j.Version == version && j.AutoPublished && j.Stage == flashStagePublished && j.FlashID > 0
+		return j.Version == version && j.flashUnpublishAvailable(p.now())
 	}, func(j *flashJob) {
 		j.Stage = flashStageUnpublishing
 		j.UnpublishActor, j.PendingReason = actor, reason
@@ -139,7 +145,7 @@ func (p *flashPipeline) requestFlashUnpublish(id int64, version int, actor, reas
 		return j, err
 	}
 	if !changed {
-		return j, errors.New("只有仍在发布的自动快讯可以下线，请看最新卡片")
+		return j, errors.New("快讯不在下线窗口内，请看最新卡片")
 	}
 	p.Kick(id)
 	return j, nil
@@ -147,7 +153,7 @@ func (p *flashPipeline) requestFlashUnpublish(id int64, version int, actor, reas
 
 // BanFlash 是设为下架。每次重试先读状态，已经生效就直接认回，不切换、不删除。
 func (p *flashPipeline) stepUnpublish(j flashJob) error {
-	if j.FlashID <= 0 || !j.AutoPublished || reasonLabel(j.PendingReason) == "" || !feishu.OpenIDSafe(j.UnpublishActor) || j.UnpublishIntentAt == "" {
+	if j.FlashID <= 0 || j.retiredOps() || reasonLabel(j.PendingReason) == "" || !feishu.OpenIDSafe(j.UnpublishActor) || j.UnpublishIntentAt == "" {
 		return errors.New("快讯下线记录不完整")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -187,4 +193,119 @@ func (p *flashPipeline) stepUnpublish(j flashJob) error {
 		p.refreshCard(updated)
 	}
 	return err
+}
+
+// 卡片显示由任务阶段决定。只有填原因和编辑是临时视图，不落任务状态。
+type opsCardState string
+
+const (
+	opsAwaiting      opsCardState = "awaiting"
+	opsRejectForm    opsCardState = "reject-form"
+	opsEditing       opsCardState = "editing"
+	opsCardPublished opsCardState = "published"
+	opsFailed        opsCardState = "failed"
+	opsUncertain     opsCardState = "reconciliation"
+	opsRejected      opsCardState = "rejected"
+	opsClosed        opsCardState = "closed"
+	opsOffline       opsCardState = "offline"
+	opsProgress      opsCardState = "progress"
+	opsRejectOpen                 = "reject_open"
+	opsRejectCancel               = "reject_cancel"
+	opsRetry                      = "retry"
+)
+
+func (j publishJob) reprintCardState() opsCardState {
+	switch j.Stage {
+	case publishStageAwaitingReview:
+		return opsAwaiting
+	case publishStagePublished:
+		return opsCardPublished
+	case publishStageFailed:
+		return opsFailed
+	case publishStageOffline:
+		return opsOffline
+	case publishStageRejected:
+		if j.ReviewedBy == publishStaleCleanupActor {
+			return opsClosed
+		}
+		return opsRejected
+	case publishStageSupersededDuplicate:
+		return opsClosed
+	}
+	if publishStageClassOf(j.Stage) == publishStageClassReconcile {
+		return opsUncertain
+	}
+	return opsProgress
+}
+
+func (j flashJob) flashCardState() opsCardState {
+	switch j.Stage {
+	case flashStageAwaitingReview:
+		return opsAwaiting
+	case flashStagePublished:
+		return opsCardPublished
+	case flashStageFailed:
+		if j.PublishAttempts > 0 && j.FlashID == 0 {
+			return opsUncertain
+		}
+		return opsFailed
+	case flashStageOffline:
+		return opsOffline
+	case flashStageRejected:
+		if j.ReviewedBy == publishStaleCleanupActor {
+			return opsClosed
+		}
+		return opsRejected
+	case flashStageSkipped:
+		return opsClosed
+	}
+	return opsProgress
+}
+
+func reprintCardRetryable(j publishJob) bool {
+	return reprintOpsLine.owns(j) && !j.retiredOps() && j.Stage == publishStageFailed && j.FailedStage == publishStagePublicizing &&
+		publishPublicizeRetryBlocked(j, time.Now()) == "" && publishReviewCardVersion(j) != ""
+}
+
+func reprintCardButton(j publishJob, label, action string) map[string]any {
+	return feishucard.Button(label, "default", "small", map[string]any{"action": action, "job_id": j.ID, "review_version": publishReviewCardVersion(j)})
+}
+
+func reprintFailureText(j publishJob) string {
+	switch j.reprintCardState() {
+	case opsUncertain:
+		return "官网还没有确认操作结果，正在核对。请不要重复操作。"
+	case opsFailed:
+		switch {
+		case strings.HasPrefix(j.Error, "FoodTalks 退回："):
+			return "没发成，" + feishucard.SafeText(j.Error, 420)
+		case strings.Contains(j.Error, "姓名") || strings.Contains(j.Error, "审核人") || strings.Contains(j.Error, "责任编辑"):
+			return "没发成，没能读到点发布的人的群内真名。请确认审核应用能读取群成员后重试。"
+		case j.WaitingFoodTalksCredential:
+			return "没发成，官网没有接受当前登录凭证，请联系管理员更新后重试。"
+		case strings.Contains(j.Error, "来源"):
+			return "没发成，官网没有确认转载来源，请核实来源后重试。"
+		case j.FailedStage == publishStageUnpublishing:
+			return "下线没成功，请联系管理员核实官网状态。"
+		case j.FailedStage == publishStageRepublishing:
+			return "重新发布没成功，请联系管理员核实官网状态。"
+		case j.FoodTalksNewsID > 0:
+			return "没发成，请核实官网隐藏稿和审核版本是否一致。重试会沿用原编号。"
+		default:
+			return "没发成，未能完成发布前的核对，请检查正式站连接和稿件后重试。"
+		}
+	}
+	return ""
+}
+
+// 人工通过的快讯沿用人工稿默认下线窗口，系统发布的仍可随时下线。
+func (j flashJob) flashUnpublishAvailable(now time.Time) bool {
+	if j.retiredOps() || j.Stage != flashStagePublished || j.FlashID <= 0 {
+		return false
+	}
+	if j.AutoPublished {
+		return true
+	}
+	at, err := time.Parse(time.RFC3339, j.PublishedAt)
+	return err == nil && now.Before(at.Add(defaultPublishUnpublishWindowHours*time.Hour))
 }

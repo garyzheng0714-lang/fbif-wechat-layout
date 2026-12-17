@@ -6,6 +6,7 @@ import (
 	"fbif-wechat-layout/api/internal/beijing"
 	"fbif-wechat-layout/api/internal/foodtalks"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -76,6 +77,11 @@ func (s *fakeFlashStore) SearchFlashes(_ context.Context, title string, _ int) (
 	return out, nil
 }
 
+func (s *fakeFlashStore) SearchPublishedFlashes(ctx context.Context, title string, size int) ([]foodtalks.Flash, error) {
+	rows, err := s.SearchFlashes(ctx, title, size)
+	return slices.DeleteFunc(rows, func(f foodtalks.Flash) bool { return f.PublishStatus != foodtalks.PublishStatusPublished }), err
+}
+
 func (s *fakeFlashStore) flashSnapshot() ([]foodtalks.Flash, []foodtalks.NewFlash) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -103,8 +109,14 @@ type fakeFlashSite struct {
 	news []foodtalks.NewsListItem
 }
 
-func (s *fakeFlashSite) RecentNewsTitles(context.Context, int) ([]foodtalks.NewsListItem, error) {
-	return s.news, nil
+func (s *fakeFlashSite) reprintRows(ctx context.Context) ([]siteCandidate, error) {
+	return s.liveRows(ctx, "", time.Time{})
+}
+func (s *fakeFlashSite) readSiteRow(ctx context.Context, ref siteRef, status int) (siteCandidate, bool, error) {
+	if status != foodtalks.PublishStatusPublished {
+		return siteCandidate{}, false, errors.New("只能查已发布")
+	}
+	return s.readLive(ctx, ref)
 }
 
 func (s *fakeFlashSite) liveRows(ctx context.Context, _ string, _ time.Time) ([]siteCandidate, error) {
@@ -115,14 +127,14 @@ func (s *fakeFlashSite) liveRows(ctx context.Context, _ string, _ time.Time) ([]
 	var out []siteCandidate
 	for _, f := range fs {
 		if f.Live() {
-			q := siteCandidate{siteRef: siteRef{true, f.ID}, title: f.Title, body: siteBody(f.Content)}
+			q := siteCandidate{siteRef: siteRef{true, f.ID}, publishedAt: f.PublishTime, title: f.Title, body: siteBody(f.Content)}
 			q.addSource(f.SourceURL)
 			out = append(out, q)
 		}
 	}
 	for _, n := range s.news {
 		if n.PublishStatus == 1 && n.IsBanned == 0 {
-			out = append(out, siteCandidate{siteRef: siteRef{ID: n.ID}, title: n.Title})
+			out = append(out, siteCandidate{siteRef: siteRef{ID: n.ID}, publishedAt: n.PublishTime, title: n.Title})
 		}
 	}
 	return out, nil
@@ -194,7 +206,7 @@ func (s *fakeContribSite) liveRows(context.Context, string, time.Time) ([]siteCa
 	var out []siteCandidate
 	for _, n := range s.news {
 		if n.PublishStatus == 1 {
-			out = append(out, siteCandidate{siteRef: siteRef{ID: n.ID}, title: n.Title, body: siteBody(n.Content)})
+			out = append(out, siteCandidate{siteRef: siteRef{ID: n.ID}, publishedAt: n.PublishTime, title: n.Title, body: siteBody(n.Content)})
 		}
 	}
 	for _, f := range s.flashes {

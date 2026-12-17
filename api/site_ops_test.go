@@ -18,7 +18,7 @@ import (
 
 func opsEnv(t *testing.T) {
 	t.Helper()
-	for _, key := range []string{"FLASH_AUTO_PUBLISH_TEST", "FLASH_AUTO_PUBLISH_PRODUCTION", "REPRINT_AUTO_PUBLISH_TEST", "REPRINT_AUTO_PUBLISH_PRODUCTION", "FLASH_AUTO_DAILY_LIMIT", "REPRINT_AUTO_DAILY_LIMIT", "REPRINT_AUTO_EDITOR_TEST", "REPRINT_AUTO_EDITOR_PRODUCTION", "FOODTALKS_SPOTCHECK_TIMES"} {
+	for _, key := range []string{"FLASH_AUTO_PUBLISH_PRODUCTION", "REPRINT_AUTO_PUBLISH_PRODUCTION", "FLASH_AUTO_DAILY_LIMIT", "REPRINT_AUTO_DAILY_LIMIT", "REPRINT_AUTO_EDITOR_PRODUCTION", "FOODTALKS_SPOTCHECK_TIMES"} {
 		t.Setenv(key, "")
 		if err := os.Unsetenv(key); err != nil {
 			t.Fatal(err)
@@ -26,7 +26,7 @@ func opsEnv(t *testing.T) {
 	}
 	t.Setenv(foodTalksAutoOpsChatEnv, "oc_flash_test")
 	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "ou_reviewer")
-	t.Setenv("FLASH_FOODTALKS_TARGET", "test")
+
 }
 func opsSubmitFlash(t *testing.T, env *flashTestEnv, stage string) flashJob {
 	t.Helper()
@@ -73,9 +73,9 @@ func TestOpsReprintSourceAtReview(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			opsEnv(t)
-			t.Setenv("REPRINT_AUTO_PUBLISH_TEST", "1")
+			t.Setenv("REPRINT_AUTO_PUBLISH_PRODUCTION", "1")
 			if tc.name != "同时缺责任编辑" {
-				t.Setenv("REPRINT_AUTO_EDITOR_TEST", "测试编辑")
+				t.Setenv("REPRINT_AUTO_EDITOR_PRODUCTION", "测试编辑")
 			}
 			env := opsReprintEnv(t, riskcheck.LevelPass)
 			env.ft.forbidPublish = tc.problem != ""
@@ -123,16 +123,13 @@ func TestOpsReprintSourceAtReview(t *testing.T) {
 	}
 }
 
-func TestOpsReprintSourceOnBothSitesAndBeforeRelease(t *testing.T) {
+func TestOpsReprintSourceBeforeRelease(t *testing.T) {
 	opsEnv(t)
 	env := opsReprintEnv(t, riskcheck.LevelPass)
-	for _, site := range []string{foodTalksSiteMain, foodTalksSiteTest} {
-		suffix := "_TEST"
-		if site == foodTalksSiteMain {
-			suffix = "_PRODUCTION"
-		}
-		t.Setenv("REPRINT_AUTO_PUBLISH"+suffix, "1")
-		t.Setenv("REPRINT_AUTO_EDITOR"+suffix, "测试编辑")
+	{
+		site := foodTalksSiteMain
+		t.Setenv("REPRINT_AUTO_PUBLISH_PRODUCTION", "1")
+		t.Setenv("REPRINT_AUTO_EDITOR_PRODUCTION", "测试编辑")
 		now := env.pipeline.now()
 		stamp := now.UTC().Format(time.RFC3339)
 		j, _, err := env.store.createSeeded("example", "https://example.com/news", func(cur *publishJob) {
@@ -147,7 +144,7 @@ func TestOpsReprintSourceOnBothSitesAndBeforeRelease(t *testing.T) {
 			t.Fatal(err)
 		}
 		j = mustJob(t, env, j.ID)
-		cfg := reprintOpsLine.policy(site)
+		cfg := reprintOpsLine.policy()
 		if !j.ReprintSourceChecked || reprintReviewEvidence(j, cfg).grade(now).MachineReview != reviewPass {
 			t.Fatal("本站同号稿件已核实出处，应该通过")
 		}
@@ -180,7 +177,7 @@ func TestOpsReprintSourceReset(t *testing.T) {
 	for _, action := range []string{"重排", "重抓", "换正文", "规则兜底", "已发稿重新同步"} {
 		t.Run(action, func(t *testing.T) {
 			opsEnv(t)
-			t.Setenv("REPRINT_AUTO_EDITOR_TEST", "测试编辑")
+			t.Setenv("REPRINT_AUTO_EDITOR_PRODUCTION", "测试编辑")
 			env := opsReprintEnv(t, riskcheck.LevelPass)
 			j := opsSubmitReprint(t, env)
 			if !j.ReprintSourceChecked || j.Stage != publishStageAwaitingReview {
@@ -244,9 +241,9 @@ func opsSubmitReprint(t *testing.T, env *publishTestEnv) publishJob {
 	return j
 }
 
-func TestOpsFlashAutomaticToFakeTestSite(t *testing.T) {
+func TestOpsFlashAutomaticToFakeProduction(t *testing.T) {
 	opsEnv(t)
-	t.Setenv("FLASH_AUTO_PUBLISH_TEST", "1")
+	t.Setenv("FLASH_AUTO_PUBLISH_PRODUCTION", "1")
 	env := newFlashTestEnv(t)
 	j := opsSubmitFlash(t, env, flashStagePublished)
 	if j.MachineReview != reviewPass || !j.AutoPublished || j.ReviewedBy != publishAutoPublishActor || j.ReviewedAt == "" || len(j.History) != 1 || j.History[0].By != publishAutoPublishActor || env.cards.sentCount() != 1 || len(env.site.created) != 1 {
@@ -295,10 +292,10 @@ func assertOpsSummary(t *testing.T, summary any, auto bool, reason string) {
 		t.Fatalf("推送缺不发原因 %s", b)
 	}
 }
-func TestOpsReprintAutomaticToFakeTestSite(t *testing.T) {
+func TestOpsReprintAutomaticToFakeProduction(t *testing.T) {
 	opsEnv(t)
-	t.Setenv("REPRINT_AUTO_PUBLISH_TEST", "1")
-	t.Setenv("REPRINT_AUTO_EDITOR_TEST", "FBIF 媒体部")
+	t.Setenv("REPRINT_AUTO_PUBLISH_PRODUCTION", "1")
+	t.Setenv("REPRINT_AUTO_EDITOR_PRODUCTION", "FBIF 媒体部")
 	env := opsReprintEnv(t, riskcheck.LevelPass)
 	env.ft.forbidPublish = false
 	j := opsSubmitReprint(t, env)
@@ -327,8 +324,8 @@ func TestOpsReprintUnpublishWithoutDeadline(t *testing.T) {
 	for _, age := range []time.Duration{9 * time.Hour, 31 * 24 * time.Hour} {
 		t.Run(age.String(), func(t *testing.T) {
 			opsEnv(t)
-			t.Setenv("REPRINT_AUTO_PUBLISH_TEST", "1")
-			t.Setenv("REPRINT_AUTO_EDITOR_TEST", "FBIF 媒体部")
+			t.Setenv("REPRINT_AUTO_PUBLISH_PRODUCTION", "1")
+			t.Setenv("REPRINT_AUTO_EDITOR_PRODUCTION", "FBIF 媒体部")
 			env := opsReprintEnv(t, riskcheck.LevelPass)
 			env.ft.forbidPublish = false
 			j := opsSubmitReprint(t, env)
@@ -432,8 +429,8 @@ func TestOpsHumanReprintAndArticleStillExpire(t *testing.T) {
 func TestOpsMissingEnvironmentKeepsHumanReview(t *testing.T) {
 	opsEnv(t)
 	for _, line := range []string{opsFlash, opsReprint} {
-		for _, site := range []string{foodTalksSiteTest, foodTalksSiteMain} {
-			cfg := opsLineNamed(line).info().policy(site)
+		{
+			cfg := opsLineNamed(line).info().policy()
 			if cfg.enabled || cfg.editor != "" || cfg.limit != 15 {
 				t.Fatal(cfg)
 			}
@@ -457,8 +454,8 @@ func TestOpsMissingEnvironmentKeepsHumanReview(t *testing.T) {
 func TestOpsReviewAndConfiguration(t *testing.T) {
 	opsEnv(t)
 	for _, bad := range []string{" 1", "1 ", "true", "yes", "0", "garbage"} {
-		t.Setenv("FLASH_AUTO_PUBLISH_TEST", bad)
-		if flashOpsLine.policy(foodTalksSiteTest).enabled {
+		t.Setenv("FLASH_AUTO_PUBLISH_PRODUCTION", bad)
+		if flashOpsLine.policy().enabled {
 			t.Fatal("开关误开")
 		}
 	}
@@ -466,22 +463,20 @@ func TestOpsReviewAndConfiguration(t *testing.T) {
 		key := strings.ToUpper(line)
 		t.Setenv(key+"_AUTO_PUBLISH_TEST", "1")
 		t.Setenv(key+"_AUTO_DAILY_LIMIT", "9")
-		if c := opsLineNamed(line).info().policy(foodTalksSiteTest); !c.enabled || c.limit != 9 || opsLineNamed(line).info().policy(foodTalksSiteMain).enabled {
+		if c := opsLineNamed(line).info().policy(); c.enabled || c.limit != 9 {
 			t.Fatal(c)
 		}
 		t.Setenv(key+"_AUTO_PUBLISH_PRODUCTION", "1")
-		t.Setenv(key+"_AUTO_PUBLISH_TEST", "")
-		if !opsLineNamed(line).info().policy(foodTalksSiteMain).enabled || opsLineNamed(line).info().policy(foodTalksSiteTest).enabled || opsLineNamed(line).info().policy("invalid").enabled {
+		if !opsLineNamed(line).info().policy().enabled {
 			t.Fatal(line)
 		}
 	}
-	t.Setenv("REPRINT_AUTO_EDITOR_TEST", "FBIF 媒体部")
-	if reprintOpsLine.policy(foodTalksSiteMain).editor != "" {
-		t.Fatal("借用了测试站署名")
+	t.Setenv("REPRINT_AUTO_EDITOR_TEST", "不可用")
+	if reprintOpsLine.policy().editor != "" {
+		t.Fatal("借用了测试署名")
 	}
 	t.Setenv("REPRINT_AUTO_EDITOR_PRODUCTION", "正式编辑")
-	t.Setenv("REPRINT_AUTO_EDITOR_TEST", " ")
-	if reprintOpsLine.policy(foodTalksSiteTest).editor != "" || reprintOpsLine.policy(foodTalksSiteMain).editor != "正式编辑" {
+	if reprintOpsLine.policy().editor != "正式编辑" {
 		t.Fatal("署名串站")
 	}
 	now := time.Now().UTC().Truncate(time.Second)

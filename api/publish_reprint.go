@@ -1,15 +1,6 @@
 package main
 
-// publish_reprint.go — 自动转载（2026-11-30 用户定：资讯订阅从运营转载白名单里挑稿，每天最多 10 篇，先发 FoodTalks 测试站）。
-//
-// 资讯订阅照旧经 POST /api/publish/site-sync 只交链接，多带 "flow":"auto_reprint"（约定写在
-// docs/publish-intake-contract.md）。不带 flow 的请求和以前一字不差。带了的：
-//   - 建单时定站点：中台 REPRINT_FOODTALKS_TARGET 只有写 production 才发正式站，别的一律测试站，
-//     测试站凭证缺了就报错、不拿正式站的顶（foodtalks_site.go）；
-//   - 一律算转载（publishArticleProvenance），不外发，独立开关按站生效，审核卡发网站自动运营群；
-//   - 照《互联网新闻信息服务管理规定》第十五条注明来源、原作者、原标题（渲染器已有：开头署名、文末「本文为X原创《原标题》」），
-//     人工取点通过的人在审核群里的名字，系统批准取本站配置的署名，公开那一刻写进正文「责任编辑：X」；
-//   - 待审核的卡和快讯卡一样简单（用户 2026-11-30：「也改成一样简单的」）：发布、不发，旁边一个原文。
+// 资讯订阅经 site-sync 交链接和 auto_reprint。只发正式站，每篇一张运营群卡，点发布后署责任编辑真名。
 
 import (
 	"context"
@@ -40,17 +31,9 @@ func normalizePublishFlow(raw string) (string, error) {
 	return "", fmt.Errorf("flow 只认 %q，收到 %q", publishFlowAutoReprint, raw)
 }
 
-// publishFlowSite 这条流程的稿发哪个站；建单时调一次，记在任务上，之后改中台也不影响已建的单。
-func publishFlowSite(flow string) string {
-	if flow != publishFlowAutoReprint {
-		return foodTalksSiteMain
-	}
-	return foodTalksSiteNamed(reprintFoodTalksTarget()).key
-}
-
 // seedIntake 建单那一刻按本站开关记下要不要自动接手，之后改开关不影响已建的单。
 func (r *reprintOps) seedIntake(j *publishJob) {
-	j.AutoIntake = r.policy(j.FoodTalksSite).enabled
+	j.AutoIntake = r.policy().enabled
 }
 
 // onRecover 自动接手的转载在审核前、或系统批准后公开途中重启：记下补跑过（抽查清单要列出来）。
@@ -170,7 +153,7 @@ func (p *publishPipeline) lookupReviewMemberName(ctx context.Context, job publis
 	return "", nil
 }
 
-// awaitingButtonRow 自动转载待审核的按钮：发布（风险判了不能发时是强制发布、检查没跑完时置灰）和原文，不发在独立表单中填写具体理由；不在待审核回 nil，照文章卡的按钮走。不发就是驳回：任务终止，测试站草稿不公开。
+// awaitingButtonRow 自动转载待审核的按钮：发布（风险判了不能发时是强制发布、检查没跑完时置灰）和原文，不发在独立表单中填写具体理由；不在待审核回 nil，照文章卡的按钮走。不发就是驳回：任务终止。
 func (*reprintOps) awaitingButtonRow(job publishJob) map[string]any {
 	if job.Stage != publishStageAwaitingReview {
 		return nil
@@ -252,6 +235,7 @@ func (*reprintOps) onNewContent(j *publishJob) {
 	}
 	j.machineReview = machineReview{}
 	j.ReprintSourceChecked = false
+	j.ReprintNews, j.ReprintSourceID = nil, 0
 	j.AutoPublishEligible = false
 	j.CrossDuplicate = nil
 }
@@ -271,7 +255,7 @@ func (*reprintOps) onUnpublishRequest(j *publishJob, reasons []string) {
 
 // stageEvidence 进站前按本站开关机审：出处、跨线查重、这条线的自动发布记录；自动接手的、第一次进站的判了挡下就不建草稿、直接退回。
 func (r *reprintOps) stageEvidence(ctx context.Context, p *publishPipeline, job publishJob, ft foodTalksAPI) (reviewEvidence, bool) {
-	cfg := r.policy(job.FoodTalksSite)
+	cfg := r.policy()
 	evidence := p.reprintEvidence(ctx, job, ft, false)
 	if job.AutoIntake && cfg.enabled && evidence.problem == "" {
 		if jobs, readErr := p.store.All(); readErr == nil {
@@ -291,7 +275,7 @@ func (r *reprintOps) mayReview(p *publishPipeline, current publishJob, reviewedB
 		return false
 	}
 	if reviewedBy == publishAutoPublishActor {
-		cfg := r.policy(current.FoodTalksSite)
+		cfg := r.policy()
 		if !current.AutoIntake || !cfg.enabled || cfg.editor == "" || current.Retried || current.ReviewedAt != "" || current.AutoApprovedAt != "" || current.NotificationAttempts != 1 ||
 			current.MachineReview != reviewPass || current.RiskLevel != riskcheck.LevelPass || current.ReviewCardMsgID == "" || current.NotificationSentAt == "" || expectedRiskVersion == "" || !withinAutoPublishAge(current.CreatedAt, pipelineNow(p)) {
 			return false
@@ -305,7 +289,7 @@ func (r *reprintOps) onApprove(j *publishJob, reviewedBy, reviewedAt string) {
 	j.AutoPublishEligible = reviewedBy == publishAutoPublishActor
 	j.ReviewedByName = ""
 	if j.AutoPublishEligible {
-		j.ReviewedByName = r.policy(j.FoodTalksSite).editor
+		j.ReviewedByName = r.policy().editor
 		j.opsRecord.approve(reviewedAt)
 	}
 }

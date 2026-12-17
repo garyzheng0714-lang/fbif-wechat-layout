@@ -14,29 +14,20 @@ import (
 // opsLineInfo 一条线固定的说法和配置。
 type opsLineInfo struct {
 	name, label string
-	env         opsLineEnv    // 开关、每天上限、署名读哪几个变量（runtime_config.go）
-	site        func() string // 监控里报哪一站
-	spotcheck   string        // 抽查清单上的叫法
-	readOneIn   int           // 抽查几条里通读一条（快讯两成、新闻一成，docs/foodtalks-flash.md）
+	env         opsLineEnv // 开关、每天上限、署名读哪几个变量（runtime_config.go）
+	spotcheck   string     // 抽查清单上的叫法
+	readOneIn   int        // 抽查几条里通读一条（快讯两成、新闻一成，docs/foodtalks-flash.md）
 	opinions    []siteFeedbackOption
 	paused      string // 暂停了报的告警类别
 	pausedHint  publishMonitoringHint
-	release     sync.Mutex // 同线跨站的自动发布额度；同一站的重复稿归站点锁
+	release     sync.Mutex // 同线的自动发布额度；同一站的重复稿归站点锁
 }
 
 func (i *opsLineInfo) info() *opsLineInfo { return i }
 
-// policy 这一站的开关只认逐字的 1，每天上限没配或不是正整数按 15；认不出的站一律关。
-func (i *opsLineInfo) policy(site string) opsPolicy {
-	var publish, editor, dailyLimit string
-	switch site {
-	case foodTalksSiteTest:
-		publish, editor, dailyLimit = i.env.setting(true)
-	case foodTalksSiteMain:
-		publish, editor, dailyLimit = i.env.setting(false)
-	default:
-		return opsPolicy{}
-	}
+// policy 正式站开关只认逐字的 1，每日上限未配或无效按 15。
+func (i *opsLineInfo) policy() opsPolicy {
+	publish, editor, dailyLimit := i.env.setting()
 	n, err := strconv.Atoi(dailyLimit)
 	if err != nil || n <= 0 {
 		n = 15
@@ -44,7 +35,7 @@ func (i *opsLineInfo) policy(site string) opsPolicy {
 	return opsPolicy{enabled: publish == "1", editor: strings.TrimSpace(editor), limit: n}
 }
 
-// lockRelease 写站前先锁这一站（同站同题排队），系统批准的稿再锁这条线的自动发布额度（同线跨站不超发）。
+// lockRelease 写站前先锁这一站（同站同题排队），系统批准的稿再锁这条线的自动发布额度（同线不超发）。
 // 先站后线，顺序只写在这里。
 func (i *opsLineInfo) lockRelease(site string, auto bool) (unlock func()) {
 	unlockSite := siteForDisplay(site).lockWrite()
@@ -61,7 +52,7 @@ func (i *opsLineInfo) lockRelease(site string, auto bool) (unlock func()) {
 // opsFeedbackTarget 原卡上提意见、补报点的那一篇：发在哪站、卡发去哪个群、是不是自动来源、自动发出去没有、现在是哪一版。
 type opsFeedbackTarget struct {
 	site, sentTo, version string
-	auto, published       bool
+	eligible, published   bool
 }
 
 // opsLine 一条运营线：固定说法（info）之外，要读写任务库的几件事。
@@ -78,12 +69,12 @@ type opsLine interface {
 
 var (
 	flashOpsLine = &flashOps{opsLineInfo{
-		name: opsFlash, label: "快讯", env: flashAutoEnv, site: func() string { return flashSiteFromEnv().key },
+		name: opsFlash, label: "快讯", env: flashAutoEnv,
 		spotcheck: "快讯", readOneIn: 5, opinions: siteFeedbackFlashCardOptions, paused: "flash_auto_paused",
 		pausedHint: publishMonitoringHint{"24 小时内两条自动快讯被下线，快讯已暂停自动发布", "请审核人查明原因后，在网站自动运营群触发暂停的原卡上点恢复快讯自动发布"},
 	}}
 	reprintOpsLine = &reprintOps{opsLineInfo{
-		name: opsReprint, label: "转载", env: reprintAutoEnv, site: func() string { return publishFlowSite(publishFlowAutoReprint) },
+		name: opsReprint, label: "转载", env: reprintAutoEnv,
 		spotcheck: "新闻", readOneIn: 10, opinions: siteFeedbackReprintCardOptions, paused: "reprint_auto_paused",
 		pausedHint: publishMonitoringHint{"24 小时内两篇自动转载被下线，转载已暂停自动发布", "请审核人查明原因后，在网站自动运营群触发暂停的原卡上点恢复转载自动发布"},
 	}}
@@ -106,10 +97,9 @@ func opsStatuses(lines publishLineFailures, articles []publishJob, now time.Time
 	out := make([]opsLineStatus, 0, len(opsLines))
 	for _, l := range opsLines {
 		i := l.info()
-		site := i.site()
-		config := i.policy(site)
+		config := i.policy()
 		s := l.safety(lines, articles, now)
-		out = append(out, opsLineStatus{i.name, siteForDisplay(site).name, config.enabled, s.paused, config.limit, s.today})
+		out = append(out, opsLineStatus{i.name, foodTalksMain.name, config.enabled, s.paused, config.limit, s.today})
 	}
 	return out
 }
@@ -136,8 +126,8 @@ func (*flashOps) feedbackTarget(p *publishPipeline, id int64, missed bool) (opsF
 	if err != nil {
 		return opsFeedbackTarget{}, "找不到这条快讯，请看最新卡片"
 	}
-	t := opsFeedbackTarget{site: j.siteKey(), sentTo: j.CardChatID, version: flashFeedbackVersion(j), auto: j.AutoIntake, published: j.AutoPublished}
-	if missed && j.Stage == flashStageOffline && j.Version > 0 {
+	t := opsFeedbackTarget{site: j.siteKey(), sentTo: j.CardChatID, version: flashFeedbackVersion(j), eligible: true, published: j.AutoPublished}
+	if (j.retiredOps() || missed && j.Stage == flashStageOffline) && j.Version > 0 {
 		t.version = strconv.Itoa(j.Version)
 	}
 	return t, ""
@@ -152,6 +142,9 @@ func (f *flashOps) spotcheckItems(p *publishPipeline, add func(opsRecord, spotch
 		return err
 	}
 	for _, j := range jobs {
+		if j.retiredOps() {
+			continue
+		}
 		title := ""
 		if j.Draft != nil {
 			title = j.Draft.Title
@@ -192,8 +185,11 @@ func (r *reprintOps) feedbackTarget(p *publishPipeline, id int64, missed bool) (
 		return opsFeedbackTarget{}, "找不到这篇转载，请看最新卡片"
 	}
 	t := opsFeedbackTarget{site: j.FoodTalksSite, sentTo: j.cardTarget().sentTo, version: reprintFeedbackVersion(j),
-		auto: r.owns(j) && j.AutoIntake && j.draftOnTestSite(), published: j.AutoPublished}
-	if missed && j.Stage == publishStageOffline {
+		eligible: r.owns(j), published: j.AutoPublished}
+	if j.retiredOps() {
+		t.site = foodTalksSiteTest
+	}
+	if j.retiredOps() || missed && j.Stage == publishStageOffline {
 		t.version = publishReviewCardVersion(j)
 	}
 	return t, ""
@@ -205,7 +201,7 @@ func (r *reprintOps) spotcheckItems(p *publishPipeline, add func(opsRecord, spot
 		return err
 	}
 	for _, j := range jobs {
-		if r.owns(j) {
+		if r.owns(j) && !j.retiredOps() {
 			if err = add(j.opsRecord, spotcheckItem{Line: r.name, ID: j.ID, Title: j.Title, Link: j.ArticleURL, Version: reprintFeedbackVersion(j)}); err != nil {
 				return err
 			}

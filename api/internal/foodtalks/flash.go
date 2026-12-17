@@ -88,10 +88,20 @@ func (c *Client) GetFlash(ctx context.Context, id int64) (Flash, error) {
 
 // SearchFlashes 后台列表按标题模糊查（title 空就是最新的几条），按发布时间从新到旧。
 func (c *Client) SearchFlashes(ctx context.Context, title string, size int) ([]Flash, error) {
+	return c.searchFlashes(ctx, title, size, url.Values{})
+}
+
+// SearchPublishedFlashes 运营快讯丢失建稿回执时只在已发布列表找回；客户投稿仍按原范围查。
+func (c *Client) SearchPublishedFlashes(ctx context.Context, title string, size int) ([]Flash, error) {
+	return c.searchFlashes(ctx, title, size, url.Values{"publishStatus": {"1"}})
+}
+
+func (c *Client) searchFlashes(ctx context.Context, title string, size int, query url.Values) ([]Flash, error) {
 	if size <= 0 {
 		size = 20
 	}
-	query := url.Values{"current": {"1"}, "size": {strconv.Itoa(size)}}
+	query.Set("current", "1")
+	query.Set("size", strconv.Itoa(size))
 	if title = strings.TrimSpace(title); title != "" {
 		query.Set("title", title)
 	}

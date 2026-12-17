@@ -164,10 +164,17 @@ func TestPublishRecoveryOrder(t *testing.T) {
 	job, _, err := env.store.createSeeded("site:recover-order", testPublishSourceURL, func(j *publishJob) {
 		j.Stage = publishStageCreated
 		j.Flow = publishFlowAutoReprint
-		j.FoodTalksSite = foodTalksSiteTest
+		j.FoodTalksSite = foodTalksSiteMain
 		j.AutoIntake = true
 		j.NotificationKind = publishNotificationReviewPending
 		j.NotificationState = publishNotificationStateSending
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 外发卡和校对跟帖只在普通文章恢复，转载不产生这两种外调。
+	_, _, err = env.store.createSeeded("site:recover-plain", testPublishSourceURL+"2", func(j *publishJob) {
+		j.Stage = publishStageCreated
 		j.ExternalDistributionCardState = publishExternalCardSending
 		j.ProofreadReminder.State = cardThreadSending
 	})
@@ -183,7 +190,7 @@ func TestPublishRecoveryOrder(t *testing.T) {
 	want := []string{
 		"write:ops_retried",
 		"write:notification_error,notification_state", "spawn",
-		"write:external_distribution_card_state", "spawn",
+		"spawn", "write:external_distribution_card_state", "spawn",
 		"write:proofread_reminder", "external",
 		"spawn",
 		"external", "external",

@@ -87,6 +87,9 @@ func publishStageClassOf(stage string) publishStageClass { return publishStageTa
 
 // publicizing 重试也是公开动作，必须存在已持久化 approve 授权凭据。
 func publishPublicizeRetryBlocked(job publishJob, _ time.Time) string {
+	if reprintOpsLine.owns(job) && job.FoodTalksNewsID == 0 && job.StagingIntentKey != "" {
+		return "建稿结果待核对"
+	}
 	if !validPersistedPublishApproval(job) || job.PublicizeIntentKey != "" {
 		return "publicize approval is missing, stale, or already entered the external-call window"
 	}
@@ -120,7 +123,7 @@ func publishStagingRetryBlocked(job publishJob, _ time.Time) string {
 
 // publishRetryRestages 失败单的 FoodTalks 草稿建在别的环境（测试站旧锚点）：点重试改走摘锚重暂存，不回原来那一步撞同一面墙。
 func publishRetryRestages(job publishJob) bool {
-	return job.Stage == publishStageFailed && job.FoodTalksNewsID > 0 &&
+	return !reprintOpsLine.owns(job) && job.Stage == publishStageFailed && job.FoodTalksNewsID > 0 &&
 		publishStagingTargetMismatch(job) != nil && publishContentRerenderable(job)
 }
 

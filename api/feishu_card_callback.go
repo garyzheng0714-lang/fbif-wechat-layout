@@ -161,7 +161,7 @@ func feishuReviewerAllowlistConfigured() bool { return len(feishuReviewerOpenIDs
 func feishuReviewerOpenIDs() []string { return feishu.ParseOpenIDList(feishuReviewerOpenIDsSetting()) }
 
 // reviewChatAllowed 判定卡片动作发生的群是否是配置过的审核群：FEISHU_REVIEW_CHAT_ID、
-// 规则后台投递设置里的任一群，或网站自动运营群（测试站的稿发那里）。只有这些群里才会出现审核卡；
+// 规则后台投递设置里的任一群，或网站自动运营群（转载和快讯发那里）。只有这些群里才会出现审核卡；
 // 卡片被转发到其他会话后群 id 不同，一律拒绝。
 func (p *publishPipeline) reviewChatAllowed(chatID string) bool {
 	chatID = strings.TrimSpace(chatID)
@@ -203,22 +203,34 @@ func (p *publishPipeline) feishuReviewActionAllowed(operatorOpenID, actionChatID
 	return p.reviewChatAllowed(actionChatID)
 }
 
-// 运营群同时收两站的卡。群成员模式只给测试站，正式站须是原有审核人。
-// 必须核对任务实际投递的群，不能用转发来的卡或其他审核群取得试审资格。
-func opsReviewAllowed(site, actor, chat, sentTo string) bool {
-	if site != foodTalksSiteMain && site != foodTalksSiteTest {
+// line 由本地任务决定。快讯和转载只信卡片原投递群，且须仍是运营群。
+func opsReviewAllowed(t cardTarget, actor, chat string) bool {
+	if t.site != foodTalksSiteMain && t.site != foodTalksSiteTest {
 		return false
 	}
 	if feishuReviewerAllowed(actor) {
 		return true
 	}
-	return site == foodTalksSiteTest && feishuReviewerChatModeEnabled() && feishu.OpenIDSafe(actor) &&
-		chat != "" && chat == sentTo && (foodTalksAutoOpsChatID() == "" || chat == foodTalksAutoOpsChatID())
+	if !feishuReviewerChatModeEnabled() || !feishu.OpenIDSafe(actor) || chat == "" || chat != t.sentTo {
+		return false
+	}
+	ops := foodTalksAutoOpsChatID()
+	if t.line == opsFlash || t.line == opsReprint {
+		return chat == ops
+	}
+	return t.site == foodTalksSiteTest && (ops == "" || chat == ops)
+}
+
+func retiredOpsOutcome() reviewCardOutcome {
+	return reviewCardOutcome{toastType: "info", toastContent: retiredOpsMessage}
 }
 
 // cardTarget 文章审核卡按钮点的这一篇（权限按它判，见 articleCardAllowed）。
 func (j publishJob) cardTarget() cardTarget {
 	t := cardTarget{site: j.FoodTalksSite, opsChat: j.reviewedInOpsChat()}
+	if reprintOpsLine.owns(j) {
+		t.line = opsReprint
+	}
 	if len(j.ReviewDeliveryChatIDs) == 1 {
 		t.sentTo = j.ReviewDeliveryChatIDs[0]
 	}
@@ -286,24 +298,65 @@ func (p *publishPipeline) articleCardAction(ctx context.Context, ev cardEvent, m
 		}
 		return reviewCardOutcome{toastType: "error", toastContent: parseErr.Error()}
 	}
-	defer func() {
-		if out.card != nil {
-			p.scheduleReviewBatchCardRefresh(jobID)
-		}
-	}()
+	job, err := p.store.ByID(jobID)
+	if err == nil && job.retiredOps() {
+		return retiredOpsOutcome()
+	}
 	if !p.feishuReviewActionAllowed(operatorOpenID, ev.chat) {
 		return reviewCardOutcome{toastType: "error", toastContent: "你没有发布操作权限：请在审核群内操作卡片，或联系管理员配置审核人白名单"}
 	}
-	job, err := p.store.ByID(jobID)
 	if err != nil {
 		return reviewCardOutcome{toastType: "error", toastContent: err.Error()}
 	}
 	if !may(ev, job.cardTarget()) {
 		return reviewCardOutcome{toastType: "error", toastContent: "这篇稿的站点不在你的审核权限内"}
 	}
+	if reprintOpsLine.owns(job) {
+		defer func() {
+			if out.card == nil {
+				return
+			}
+			out.inPlace = true
+			if latest, err := p.store.ByID(job.ID); err == nil {
+				state := latest.reprintCardState()
+				if value.Action == opsRejectOpen && state == opsAwaiting {
+					state = opsRejectForm
+				}
+				out.card = buildReprintCard(latest, state)
+			}
+		}()
+	} else {
+		defer func() {
+			if out.card != nil {
+				p.scheduleReviewBatchCardRefresh(jobID)
+			}
+		}()
+	}
 	value.Reason, _ = feishuFormText(formValue, opsReasonField(job.ID))
 	value.Note, _ = feishuFormText(formValue, reprintNoteField(job.ID))
 	switch value.Action {
+	case opsRejectOpen, opsRejectCancel, opsRetry:
+		if !reprintOpsLine.owns(job) || value.ReviewVersion == "" || publishReviewCardVersion(job) == "" || !reviewCardVersionMatches(value.ReviewVersion, job) {
+			return reviewCardOutcome{toastType: "error", toastContent: "请在最新的转载卡上操作"}
+		}
+		if value.Action == opsRetry {
+			if !reprintCardRetryable(job) {
+				return reviewCardOutcome{toastType: "error", toastContent: "这篇稿当前不能重试"}
+			}
+			retried, err := p.retryVersion(job.ID, value.ReviewVersion)
+			if err != nil {
+				return reviewCardOutcome{toastType: "error", toastContent: "暂时不能重试，请核对最新状态"}
+			}
+			return reviewCardOutcome{toastType: "success", toastContent: "正在重试", card: buildReviewCardForCurrentState(retried)}
+		}
+		if job.Stage != publishStageAwaitingReview {
+			return reviewCardOutcome{toastType: "error", toastContent: "这篇稿已不在待审状态"}
+		}
+		msg := "已返回待审"
+		if value.Action == opsRejectOpen {
+			msg = "请填写不发原因"
+		}
+		return reviewCardOutcome{toastType: "info", toastContent: msg, card: buildReviewCardForCurrentState(job)}
 	case feishuCardActionUpdateLatest:
 		return p.handleUpdateLatestCardAction(job, operatorOpenID, value.UpdateLatestVersion)
 	case feishuCardActionDistributeExternal:
@@ -337,7 +390,7 @@ func parseReviewCardActionValue(rawValue json.RawMessage) (reviewCardActionValue
 
 func reviewCardActionSupported(action string) bool {
 	switch action {
-	case feishuCardActionApprove, feishuCardActionForceApprove, feishuCardActionReject,
+	case opsRejectOpen, opsRejectCancel, opsRetry, feishuCardActionApprove, feishuCardActionForceApprove, feishuCardActionReject,
 		feishuCardActionUnpublish, feishuCardActionRepublish,
 		feishuCardActionDistributeExternal, feishuCardActionDistributeFix, feishuCardActionUpdateLatest:
 		return true
@@ -520,6 +573,10 @@ func publishReviewCardVersion(job publishJob) string {
 		ContentHash: job.ContentHash, Content: job.ContentVersion,
 		FrozenContent: job.ContentFrozenVersion,
 	})
+	if job.ReprintNews != nil {
+		frozen, _ := json.Marshal(job.ReprintNews)
+		payload = append(payload, frozen...)
+	}
 	digest := sha256.Sum256(payload)
 	return fmt.Sprintf("review-v3:%d:%x", job.ID, digest[:8])
 }

@@ -20,6 +20,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"fbif-wechat-layout/api/internal/beijing"
@@ -35,18 +36,11 @@ const (
 	flashSiteRecent  = 50 // 写稿时给模型看的网站最近快讯、资讯各几条
 )
 
-// 快讯发到哪个 FoodTalks。2026-11-29 用户定：新流程先发测试站，伙伴在群里审、看效果；
-// 用户说上正式站，才把中台 FLASH_FOODTALKS_TARGET 改成 production。文章那条线不受影响，照旧发正式站。
-// 两个站的客户端、网址、站名只在 foodtalks_site.go。
-
-// 两站的标识只在这里写，依据真正批准发布的人选择。
+// 快讯正文标识依据真正批准发布的人选择。
 const (
 	flashAINote     = "本文由 AI 辅助生成，经编辑审核"
 	flashAutoAINote = "本文由 AI 生成"
 )
-
-// flashSiteFromEnv 新收的快讯发哪个站（建单时记在任务上）。
-func flashSiteFromEnv() foodTalksSite { return foodTalksSiteNamed(flashFoodTalksTarget()) }
 
 // target 任务上记的站名：快讯库的空值和文章库相反，是测试站（旧快讯缺值永远按测试站）。
 func (j flashJob) target() string {
@@ -71,17 +65,19 @@ func (j flashJob) flashURL(id int64) string {
 
 // foodTalksFlashAPI 快讯要用的几件事；生产是 *foodTalksClient，测试换成内存里的假后台。
 type foodTalksFlashAPI interface {
-	siteReader
 	CreateFlash(ctx context.Context, f foodtalks.NewFlash) (int64, error)
 	GetFlash(ctx context.Context, id int64) (foodtalks.Flash, error)
-	SearchFlashes(ctx context.Context, title string, size int) ([]foodtalks.Flash, error)
+	SearchPublishedFlashes(ctx context.Context, title string, size int) ([]foodtalks.Flash, error)
 	BanFlash(ctx context.Context, id int64) error
-	RecentNewsTitles(ctx context.Context, size int) ([]foodtalks.NewsListItem, error)
+	reprintReader
 }
 
 // flashSiteClient 快讯写的客户端（正式站的挂流水线的凭证健康，见 foodTalksClients）。
 func flashSiteClient(sites foodTalksClients) func(string) (foodTalksFlashAPI, error) {
 	return func(key string) (foodTalksFlashAPI, error) {
+		if key != foodTalksSiteMain {
+			return nil, errors.New(retiredOpsMessage)
+		}
 		c, err := sites.lineClient(key)
 		switch {
 		case errors.Is(err, errFoodTalksSiteUnknown):
@@ -95,6 +91,7 @@ func flashSiteClient(sites foodTalksClients) func(string) (foodTalksFlashAPI, er
 
 type flashPipeline struct {
 	catalog *siteCatalog
+	members atomic.Pointer[flashCardMembers]
 	store   *flashJobStore
 	source  func(ctx context.Context, articleID string) (flashSourceDoc, error)
 	spec    func(ctx context.Context) (flashSpec, error)
@@ -152,7 +149,15 @@ func newFlashPipeline(store *flashJobStore, sites foodTalksClients) *flashPipeli
 
 // card 这条快讯现在的审核卡。
 func (p *flashPipeline) card(job flashJob) map[string]any {
-	return buildFlashCard(job, p.now(), job.siteName())
+	id := job.ReviewedBy
+	if job.Stage == flashStageChecking {
+		id = job.PublishAfterCheck
+	}
+	var name string
+	if members := p.members.Load(); members != nil && members.chat == job.CardChatID {
+		name = members.names[id]
+	}
+	return renderFlashCard(job, job.flashCardState(), p.now(), job.siteName(), name)
 }
 
 // delivery 往审核群发卡、改卡：没成过 5 分钟再试（改卡只有自动来源的才再试）。
@@ -220,6 +225,9 @@ func (p *flashPipeline) resumeOnStart(j flashJob) jobline.Resume {
 func (p *flashPipeline) steps() func(flashJob) (bool, error) {
 	checkedHere := false
 	return func(job flashJob) (bool, error) {
+		if job.retiredOps() {
+			return false, nil
+		}
 		switch job.Stage {
 		case flashStageQueued, flashStageWriting:
 			return true, p.stepWrite(job)
@@ -412,29 +420,28 @@ func (p *flashPipeline) siteRecent(ctx context.Context, job flashJob) []string {
 	if err != nil {
 		return nil
 	}
-	// 只算前台看得到的：下架的快讯、没公开的资讯草稿（文章审核前先存的隐藏稿）不算网站发过。多取一倍再筛。
-	var out []string
-	if flashes, err := site.SearchFlashes(ctx, "", 2*flashSiteRecent); err == nil {
-		n := 0
-		for _, f := range flashes {
-			if f.Live() && n < flashSiteRecent {
-				out = append(out, "快讯 "+flashDay(f.PublishTime)+" "+f.Title)
-				n++
-			}
-		}
-	} else {
-		log.Printf("flash: 读网站最近快讯没成：%v", err)
+	rows, err := p.catalog.opsRows(ctx, site, p.now(), false)
+	if err != nil {
+		log.Printf("flash: 读网站最近标题没成：%v", err)
+		return nil
 	}
-	if news, err := site.RecentNewsTitles(ctx, 2*flashSiteRecent); err == nil {
-		n := 0
-		for _, item := range news {
-			if item.PublishStatus == foodtalks.PublishStatusPublished && item.IsBanned == 0 && n < flashSiteRecent {
-				out = append(out, "资讯 "+flashDay(item.PublishTime)+" "+item.Title)
-				n++
+	var out []string
+	for _, flash := range []bool{true, false} {
+		label := "资讯 "
+		if flash {
+			label = "快讯 "
+		}
+		count := 0
+		for _, r := range rows {
+			if r.Flash != flash {
+				continue
+			}
+			out = append(out, label+flashDay(r.publishedAt)+" "+r.title)
+			count++
+			if count >= flashSiteRecent {
+				break
 			}
 		}
-	} else {
-		log.Printf("flash: 读网站最近资讯没成：%v", err)
 	}
 	return out
 }
@@ -495,10 +502,10 @@ func (p *flashPipeline) stepCheck(job flashJob) error {
 	if site, readErr := p.site(job.siteKey()); readErr != nil {
 		evidence.lookupErr = readErr
 	} else {
-		evidence.duplicate, evidence.lookupErr = p.catalog.lookup(ctx, job.siteKey(), site, flashCandidate(job), p.now())
+		evidence.duplicate, evidence.lookupErr = p.catalog.matchOps(ctx, site, flashCandidate(job), job.ID, p.now(), false)
 	}
 	grade := evidence.grade(p.now())
-	enabled := job.AutoIntake && flashOpsLine.policy(job.siteKey()).enabled
+	enabled := job.AutoIntake && flashOpsLine.policy().enabled
 	updated, swapped, err := p.store.UpdateIf(job.ID, func(j flashJob) bool {
 		return j.Stage == flashStageChecking && j.Version == version
 	}, func(j *flashJob) {
@@ -546,6 +553,7 @@ func (p *flashPipeline) stepCard(job flashJob) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	p.prepareCardNames(ctx)
 	card := p.card(job)
 	if d.InChat(job.CardMessageID, job.CardChatID) {
 		if hash, err := d.Update(ctx, job.ID, job.CardMessageID, card, job.AutoIntake); err == nil {
@@ -731,9 +739,8 @@ func splitFlashParagraphs(body string) []string {
 	return out
 }
 
-// flashCreatedSince 这条快讯的发布时间在点通过（intent）之后；留 2 分钟余量给两边时钟差。读不出时间的不认。
 // flashesCreatedSince 建过但没记上编号时认回用：按标题找记下尝试那一刻（since）之后才建出来的同题快讯
-// （别的任务早先发过的同题旧快讯不认），列表新的在前。快讯、客户快讯两条线共用；认哪一条由各线再核。
+// （别的任务早先发过的同题旧快讯不认），列表新的在前。客户投稿沿用不限定发布状态的查询。
 func flashesCreatedSince(ctx context.Context, site interface {
 	SearchFlashes(context.Context, string, int) ([]foodtalks.Flash, error)
 }, title, since string) ([]foodtalks.Flash, error) {
@@ -741,15 +748,20 @@ func flashesCreatedSince(ctx context.Context, site interface {
 	if err != nil {
 		return nil, err
 	}
+	return matchingFlashesSince(found, title, since), nil
+}
+
+func matchingFlashesSince(found []foodtalks.Flash, title, since string) []foodtalks.Flash {
 	var out []foodtalks.Flash
 	for _, f := range found {
 		if strings.TrimSpace(f.Title) == strings.TrimSpace(title) && flashCreatedSince(f, since) {
 			out = append(out, f)
 		}
 	}
-	return out, nil
+	return out
 }
 
+// flashCreatedSince 给两边时钟差留 2 分钟余量，读不出时间的不认。
 func flashCreatedSince(f foodtalks.Flash, intent string) bool {
 	at, err := time.ParseInLocation("2006-01-02 15:04:05", strings.TrimSpace(f.PublishTime), beijing.Zone)
 	if err != nil {
@@ -777,11 +789,11 @@ func (p *flashPipeline) stepPublish(job flashJob) error {
 	defer unlock()
 	id := job.FlashID
 	if id == 0 && job.PublishAttempts > 0 {
-		found, err := flashesCreatedSince(ctx, site, job.Draft.Title, job.PublishIntentAt)
+		found, err := site.SearchPublishedFlashes(ctx, job.Draft.Title, 20)
 		if err != nil {
 			return fmt.Errorf("发之前按标题查 FoodTalks 快讯：%w", err)
 		}
-		for _, f := range found {
+		for _, f := range matchingFlashesSince(found, job.Draft.Title, job.PublishIntentAt) {
 			if job.ReviewedBy == publishAutoPublishActor {
 				detail, err := site.GetFlash(ctx, f.ID)
 				if err != nil {
@@ -796,7 +808,7 @@ func (p *flashPipeline) stepPublish(job flashJob) error {
 		}
 	}
 	if id == 0 {
-		match, err := p.catalog.lookup(ctx, job.siteKey(), site, flashCandidate(job), p.now())
+		match, err := p.catalog.matchOps(ctx, site, flashCandidate(job), job.ID, p.now(), true)
 		if err != nil {
 			if job.ReviewedBy == publishAutoPublishActor && job.PublishAttempts == 0 {
 				return p.holdFlash(job, "FoodTalks 查重没完成，请人工核实")
@@ -954,4 +966,38 @@ func (p *flashPipeline) monitorFlash(now time.Time) (int, opsSafety) {
 	}
 	n, jobs := p.NeedsPerson(now)
 	return n, flashSafety(jobs, now)
+}
+
+// 仅用于显示姓名。发卡时读群成员，回调只查内存，权限始终以回调和任务的原群为准。
+type flashCardMembers struct {
+	chat  string
+	at    time.Time
+	names map[string]string
+}
+
+func (p *flashPipeline) prepareCardNames(ctx context.Context) {
+	sender, ok := p.cards.(opsChatCards)
+	if !ok {
+		return
+	}
+	now := p.now()
+	if old := p.members.Load(); old != nil && old.chat == sender.chat && now.Sub(old.at) < 5*time.Minute {
+		return
+	}
+	notifier, err := sender.notifier()
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	members, err := notifier.listChatMembers(ctx, sender.chat)
+	if err != nil {
+		log.Printf("flash: 暂时读不到群成员姓名：%v", err)
+		return
+	}
+	names := map[string]string{}
+	for _, m := range members {
+		names[m.OpenID] = m.Name
+	}
+	p.members.Store(&flashCardMembers{sender.chat, now, names})
 }

@@ -134,6 +134,9 @@ func (p *publishPipeline) newsLinkRepairJob(newsID int64) (publishJob, error) {
 		}
 		for _, j := range jobs {
 			if j.FoodTalksNewsID == newsID && publishJobOnMainSite(j) {
+				if reprintOpsLine.owns(j) {
+					return publishJob{}, fmt.Errorf("自动转载不参加系列标签修复")
+				}
 				job = j
 				if j.Stage == publishStagePublished {
 					break

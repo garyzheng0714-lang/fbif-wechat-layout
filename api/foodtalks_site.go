@@ -1,12 +1,6 @@
 package main
 
-// foodtalks_site.go — 每篇稿发到哪个 FoodTalks（2026-11-30 用户定：新流程先发测试站）。
-//
-// 自动转载先发 FoodTalks 测试站，伙伴在「FoodTalks 网站自动运营」群里审（客户投稿测试、正式两条线，见 contrib_line.go）；文章那条线、
-// 首页轮播图照旧发正式站。站点在建单那一刻定下、记在任务上（publishJob.FoodTalksSite），
-// 之后读写 FoodTalks 一律经 p.siteAPI(job) 取客户端、经 publishJobFrontURL(job) 拼网址，
-// 测试站的稿子碰不到正式站，正式站的稿子也不会跑去测试站。
-//
+// 快讯和自动转载只发正式站，旧测试站任务只读。投稿两条线仍独立选择客户端。
 // 一个站的事（任务上记的键、站名、前台网址、卡片颜色、写入锁）只写在下面的表里；客户端只经 foodTalksClients 现建。
 // 库里存的写法不动：文章任务、投稿线记站点键（"" / "test"），快讯任务记站名（production / test，空是测试站），读进来就换成这张表里的站。
 
@@ -53,15 +47,6 @@ func foodTalksSiteByKey(key string) (foodTalksSite, bool) {
 		return foodTalksTest, true
 	}
 	return foodTalksSite{}, false
-}
-
-// foodTalksSiteNamed 发哪个站的中台开关（FLASH_FOODTALKS_TARGET、REPRINT_FOODTALKS_TARGET）：只认逐字的 production，
-// 别的（没写、写错）都是测试站（红线 53、54）。
-func foodTalksSiteNamed(target string) foodTalksSite {
-	if target == foodTalksMain.name {
-		return foodTalksMain
-	}
-	return foodTalksTest
 }
 
 func (s foodTalksSite) main() bool { return s.key == foodTalksSiteMain }
@@ -184,9 +169,16 @@ func publishJobFrontURL(job publishJob) string { return foodTalksSiteFrontURL(jo
 // 不进每周手改清单。
 func publishJobOnMainSite(job publishJob) bool { return job.FoodTalksSite == foodTalksSiteMain }
 
-// draftOnTestSite 草稿建在测试站：StagingTarget 记的是建稿时的环境目标（不是站点键），没记的老稿也按测试站。
-func (j publishJob) draftOnTestSite() bool {
-	return j.StagingTarget == "" || j.StagingTarget == foodTalksTest.name
+const retiredOpsMessage = "测试站已下线，这张卡不再操作"
+
+func (j publishJob) retiredOps() bool {
+	return reprintOpsLine.owns(j) && (!publishJobOnMainSite(j) || j.StagingTarget == foodTalksTest.name)
+}
+
+func (j flashJob) retiredOps() bool { return j.target() != foodTalksMain.name }
+
+func (j publishJob) mainArticle() bool {
+	return publishJobOnMainSite(j) && !reprintOpsLine.owns(j)
 }
 
 // sites 流水线的客户端工厂：正式站的都挂流水线的凭证健康。
@@ -196,6 +188,12 @@ func (p *publishPipeline) sites() foodTalksClients { return foodTalksClients{aut
 func (p *publishPipeline) siteAPI(job publishJob) (foodTalksAPI, error) {
 	if p == nil {
 		return nil, foodtalks.ErrNotConfigured
+	}
+	if job.retiredOps() {
+		return nil, errors.New(retiredOpsMessage)
+	}
+	if reprintOpsLine.owns(job) && currentFoodTalksTarget() != foodTalksMain.name {
+		return nil, errFoodTalksNotProduction
 	}
 	if job.FoodTalksSite == foodTalksSiteTest {
 		if p.testFoodTalks == nil {

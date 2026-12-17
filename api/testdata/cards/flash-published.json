@@ -4,7 +4,7 @@
       {
         "tag": "div",
         "text": {
-          "content": "**某品牌推出新品**",
+          "content": "**[某品牌推出新品](https://www.foodtalks.cn/flash/9)**",
           "tag": "lark_md"
         }
       },
@@ -84,9 +84,175 @@
       {
         "tag": "div",
         "text": {
-          "content": "\u003cat id=ou_reviewer\u003e\u003c/at\u003e 发布了 [在 FoodTalks 查看](https://test.foodtalks.cn/flash/9)",
+          "content": "发布了 [在 FoodTalks 查看](https://www.foodtalks.cn/flash/9)",
           "tag": "lark_md"
         }
+      },
+      {
+        "columns": [
+          {
+            "elements": [
+              {
+                "content": "\u003cfont color='grey'\u003e测试期选稿反馈，帮助调准自动判断\u003c/font\u003e",
+                "tag": "markdown",
+                "text_size": "notation"
+              }
+            ],
+            "tag": "column",
+            "vertical_align": "center",
+            "weight": 1,
+            "width": "weighted"
+          },
+          {
+            "elements": [
+              {
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "action": "ops_basis",
+                      "job_id": 41,
+                      "line": "flash",
+                      "version": "1"
+                    }
+                  }
+                ],
+                "size": "tiny",
+                "tag": "button",
+                "text": {
+                  "content": "查看依据",
+                  "tag": "plain_text"
+                },
+                "type": "default",
+                "width": "default"
+              }
+            ],
+            "tag": "column",
+            "vertical_align": "center",
+            "width": "auto"
+          }
+        ],
+        "flex_mode": "none",
+        "horizontal_spacing": "8px",
+        "tag": "column_set"
+      },
+      {
+        "elements": [
+          {
+            "name": "opinion_flash_41",
+            "options": [
+              {
+                "text": {
+                  "content": "选得准",
+                  "tag": "plain_text"
+                },
+                "value": "right"
+              },
+              {
+                "text": {
+                  "content": "不算热点",
+                  "tag": "plain_text"
+                },
+                "value": "ordinary"
+              },
+              {
+                "text": {
+                  "content": "只够简报",
+                  "tag": "plain_text"
+                },
+                "value": "digest"
+              },
+              {
+                "text": {
+                  "content": "不适合发快讯",
+                  "tag": "plain_text"
+                },
+                "value": "not_flash"
+              },
+              {
+                "text": {
+                  "content": "成稿要改",
+                  "tag": "plain_text"
+                },
+                "value": "edit"
+              },
+              {
+                "text": {
+                  "content": "其他",
+                  "tag": "plain_text"
+                },
+                "value": "other"
+              }
+            ],
+            "placeholder": {
+              "content": "选择对这篇的判断",
+              "tag": "plain_text"
+            },
+            "required": true,
+            "tag": "select_static",
+            "type": "default",
+            "width": "fill"
+          },
+          {
+            "columns": [
+              {
+                "elements": [
+                  {
+                    "max_length": 300,
+                    "name": "note_flash_41",
+                    "placeholder": {
+                      "content": "选填一句理由，最多 300 字",
+                      "tag": "plain_text"
+                    },
+                    "required": false,
+                    "tag": "input",
+                    "width": "fill"
+                  }
+                ],
+                "tag": "column",
+                "vertical_align": "center",
+                "weight": 1,
+                "width": "weighted"
+              },
+              {
+                "elements": [
+                  {
+                    "behaviors": [
+                      {
+                        "type": "callback",
+                        "value": {
+                          "action": "ops_feedback",
+                          "job_id": 41,
+                          "line": "flash",
+                          "version": "1"
+                        }
+                      }
+                    ],
+                    "form_action_type": "submit",
+                    "name": "ops_feedback_submit_flash_41",
+                    "size": "small",
+                    "tag": "button",
+                    "text": {
+                      "content": "提交反馈",
+                      "tag": "plain_text"
+                    },
+                    "type": "default",
+                    "width": "default"
+                  }
+                ],
+                "tag": "column",
+                "vertical_align": "center",
+                "width": "auto"
+              }
+            ],
+            "flex_mode": "none",
+            "horizontal_spacing": "8px",
+            "tag": "column_set"
+          }
+        ],
+        "name": "ops_feedback_form_flash_41",
+        "tag": "form",
+        "vertical_spacing": "8px"
       }
     ]
   },

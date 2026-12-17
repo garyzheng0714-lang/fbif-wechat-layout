@@ -127,7 +127,6 @@ func TestProductionLineClientsShareCredentialHealth(t *testing.T) {
 	t.Setenv("FOODTALKS_BASE_URL", "https://api-we.foodtalks.cn") // 正式线只在连正式环境时给客户端
 	t.Setenv(foodTalksTestTokenEnv, "test-token")
 	t.Setenv(flashEnabledEnv, "1")
-	t.Setenv(flashFoodTalksTargetEnv, "production")
 	t.Setenv(foodTalksAutoOpsChatEnv, "")
 	dir := t.TempDir()
 	p := newPublishPipeline(publishPipelineDeps{store: newPublishJobStore(filepath.Join(dir, "jobs.json"))})

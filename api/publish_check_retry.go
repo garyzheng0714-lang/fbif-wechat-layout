@@ -102,6 +102,9 @@ func (p *publishPipeline) resumePublishCheck(waiting publicizeAttempt) {
 
 // 等待期间编辑可能已在 FoodTalks 直接发稿、下线或改稿。已发的只对账，手改不覆盖。
 func (p *publishPipeline) verifyRecoveryDraft(ctx context.Context, ft foodTalksAPI, job publishJob) error {
+	if reprintOpsLine.owns(job) && job.FoodTalksNewsID == 0 {
+		return nil
+	}
 	live, err := ft.GetNews(ctx, job.FoodTalksNewsID)
 	if err != nil {
 		return publishCheckUnavailable("恢复前读取 FoodTalks 草稿失败：%w", err)
@@ -110,6 +113,9 @@ func (p *publishPipeline) verifyRecoveryDraft(ctx context.Context, ft foodTalksA
 		return errors.New("FoodTalks 草稿编号不符或已下架，未自动发布")
 	}
 	if live.PublishStatus == foodtalks.PublishStatusPublished {
+		if reprintOpsLine.owns(job) {
+			return errors.New("这篇资讯已公开，请先核对，未重复发布")
+		}
 		if _, err := p.ackManualCMSPublication(ctx, job.ID); err != nil {
 			return publishCheckUnavailable("核对后台已发布稿失败：%w", err)
 		}

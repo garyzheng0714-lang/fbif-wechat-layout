@@ -77,10 +77,21 @@ func buildReviewBatchCard(jobs []publishJob) map[string]any {
 //     4 篇原创各 6 个平台也只有 160 来个；
 //  4. 还超只记日志，交给人看要不要再精简版式。
 func buildReviewBatchCardWithIcons(jobs []publishJob, icons reviewCardIcons) map[string]any {
+	if len(jobs) == 1 && reprintOpsLine.owns(jobs[0]) {
+		return buildReprintCard(jobs[0], jobs[0].reprintCardState())
+	}
+	return renderReviewBatch(jobs, icons, "")
+}
+
+func buildReprintCard(job publishJob, state opsCardState) map[string]any {
+	return renderReviewBatch([]publishJob{job}, nil, state)
+}
+
+func renderReviewBatch(jobs []publishJob, icons reviewCardIcons, state opsCardState) map[string]any {
 	var card map[string]any
 	for _, compact := range []bool{false, true} {
 		for _, withIcons := range []reviewCardIcons{icons, nil} {
-			card = composeReviewBatchCard(jobs, withIcons, compact)
+			card = composeReviewBatchState(jobs, withIcons, compact, state)
 			if feishucard.ElementCount(card) <= feishucard.ElementLimit {
 				return card
 			}
@@ -104,6 +115,10 @@ func reviewBatchCardCompact(jobs []publishJob) bool {
 }
 
 func composeReviewBatchCard(jobs []publishJob, icons reviewCardIcons, compact bool) map[string]any {
+	return composeReviewBatchState(jobs, icons, compact, "")
+}
+
+func composeReviewBatchState(jobs []publishJob, icons reviewCardIcons, compact bool, state opsCardState) map[string]any {
 	elements := make([]any, 0, len(jobs)+1)
 	pending, published := 0, 0
 	for _, job := range jobs {
@@ -120,6 +135,9 @@ func composeReviewBatchCard(jobs []publishJob, icons reviewCardIcons, compact bo
 		// 原卡的原因表单放在交互容器外，选择原因不会打开文章。
 		if reprintOpsLine.owns(job) && job.Stage == publishStageAwaitingReview {
 			elements = append(elements, reprintReasonForm(job))
+			if state == opsRejectForm {
+				elements = append(elements, feishucard.InlineButtons(reprintCardButton(job, "返回", opsRejectCancel)))
+			}
 		}
 		if job.AutoPublished && job.Stage == publishStagePublished {
 			if action, _ := reviewBatchActionButton(job); action != nil {
@@ -135,7 +153,14 @@ func composeReviewBatchCard(jobs []publishJob, icons reviewCardIcons, compact bo
 		if job.AutoPublished && job.Stage == publishStageOffline {
 			elements = append(elements, map[string]any{"tag": "markdown", "content": "下线原因：" + reasonLabel(job.UnpublishReason)})
 		}
-		elements = appendOpsPause(elements, reprintOpsLine, job.ID, job.PausedAt)
+		if job.Stage != publishStageAwaitingReview {
+			elements = appendOpsPause(elements, reprintOpsLine, job.ID, job.PausedAt)
+		}
+		if reprintOpsLine.owns(job) {
+			if msg := reprintFailureText(job); msg != "" {
+				elements = append(elements, map[string]any{"tag": "markdown", "content": msg})
+			}
+		}
 	}
 	if risk := reviewBatchRiskSection(jobs); risk != nil {
 		elements = append(elements, risk)
@@ -235,7 +260,7 @@ func reviewBatchArticleBlock(job publishJob) map[string]any {
 	metaRow := map[string]any{"tag": "markdown", "margin": reviewBatchMetaMargin, "text_size": "notation",
 		"content": reviewBatchMeta(job)}
 	text := []any{titleRow, summaryRow, metaRow}
-	if job.AutoIntake && job.Stage == publishStageAwaitingReview && job.MachineReview == reviewHold {
+	if (job.AutoIntake || reprintOpsLine.owns(job) && job.ReviewEnteredAt != "") && job.Stage == publishStageAwaitingReview && job.MachineReview == reviewHold {
 		text = append(text, map[string]any{"tag": "markdown", "content": "等人看：" + feishucard.SafeText(job.MachineReviewReason, 160)})
 	}
 	if job.CrossDuplicate != nil && job.Stage == publishStageAwaitingReview {
@@ -485,6 +510,19 @@ func reviewBatchRiskSection(jobs []publishJob) map[string]any {
 				blocks = append(blocks, headline)
 			}
 		}
+		if reprintOpsLine.owns(job) {
+			var notes []string
+			_, pending := riskcheck.SplitItems(job.RiskItems)
+			if len(pending) > 0 {
+				notes = append(notes, reviewCardRiskItemList(pending, 160, 160))
+			}
+			for _, f := range job.ProofreadReminder.Findings {
+				notes = append(notes, fmt.Sprintf("原句：%s\n错处：%s\n改为：%s", feishucard.SafeText(f.Evidence, 300), feishucard.SafeText(f.Wrong, 100), feishucard.SafeText(f.Correct, 100)))
+			}
+			if len(notes) > 0 {
+				blocks = append(blocks, map[string]any{"tag": "markdown", "content": strings.Join(notes, "\n\n")})
+			}
+		}
 		if len(blocks) == 1 {
 			continue
 		}
@@ -555,6 +593,9 @@ func reviewBatchButton(label, buttonType, icon string) map[string]any {
 // reviewBatchActionButton 当前状态唯一的可点操作；没有就返回 nil。leading=true 表示它
 // 推进流程，排在按钮行最前。
 func reviewBatchActionButton(job publishJob) (map[string]any, bool) {
+	if reprintCardRetryable(job) {
+		return reprintCardButton(job, "重试", opsRetry), true
+	}
 	switch job.Stage {
 	case publishStageAwaitingReview:
 		return reviewBatchAwaitingActionButton(job)
@@ -794,6 +835,9 @@ func buildReviewPendingCard(job publishJob, coverImgKey string) map[string]any {
 // buildReviewPublishingCard approve 已被 CAS 接受后立即返回的无按钮进度卡。FoodTalks
 // PUT 在后台执行，回调不等待外部网络；失败/成功都可由任务详情与终态通知追踪。
 func buildReviewPublishingCard(job publishJob) map[string]any {
+	if reprintOpsLine.owns(job) {
+		return buildReprintCard(job, job.reprintCardState())
+	}
 	elements := []any{reviewCardInfoBlock(job, false), map[string]any{
 		"tag":       "markdown",
 		"text_size": "notation",

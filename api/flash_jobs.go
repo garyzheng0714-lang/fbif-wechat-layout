@@ -179,6 +179,7 @@ func newFlashJobStore(path string) *flashJobStore {
 	s := &flashJobStore{}
 	s.Setup(path, jobline.Spec[flashJob]{
 		What: "快讯任务", Tmp: ".flash-jobs-*.json",
+		ReadOnly: flashJob.retiredOps,
 		ID:       func(j flashJob) int64 { return j.ID },
 		Callback: func(j *flashJob) *statuscallback.Record { return &j.StatusCallback },
 		Stamp:    stampFlashStatusCallback,
@@ -221,7 +222,7 @@ func (s *flashJobStore) create(articleID, sourceURL, callbackURL string) (flashJ
 	}
 	at, existing := -1, false
 	for i := range doc.Jobs {
-		if doc.Jobs[i].ArticleID == articleID {
+		if !doc.Jobs[i].retiredOps() && doc.Jobs[i].ArticleID == articleID {
 			at, existing = i, true
 			break
 		}
@@ -239,8 +240,8 @@ func (s *flashJobStore) create(articleID, sourceURL, callbackURL string) (flashJ
 		doc.Jobs[at].UpdatedAt = s.stamp()
 	} else {
 		now := s.stamp()
-		job := flashJob{FoodTalksSite: flashSiteFromEnv().name, ID: doc.NextID, ArticleID: articleID, SourceURL: sourceURL, Stage: flashStageQueued, CreatedAt: now, UpdatedAt: now}
-		job.AutoIntake = flashOpsLine.policy(job.siteKey()).enabled
+		job := flashJob{FoodTalksSite: foodTalksMain.name, ID: doc.NextID, ArticleID: articleID, SourceURL: sourceURL, Stage: flashStageQueued, CreatedAt: now, UpdatedAt: now}
+		job.AutoIntake = flashOpsLine.policy().enabled
 		job.StatusCallback.URL = callbackURL
 		doc.NextID++
 		doc.Jobs = append(doc.Jobs, job)

@@ -26,8 +26,8 @@ func (j publishJob) reviewCloseBlocked() string {
 	switch {
 	case !reprintOpsLine.owns(j):
 		return "不是自动转载"
-	case j.FoodTalksSite != foodTalksSiteTest || !j.draftOnTestSite():
-		return "不属于测试站"
+	case j.retiredOps():
+		return "不属于正式站"
 	case j.Stage != publishStageAwaitingReview:
 		return "已不在待审核状态"
 	case j.ReviewedBy != "" || j.ReviewedAt != "" || j.ReviewAction != "":
@@ -40,8 +40,8 @@ func (j publishJob) reviewCloseBlocked() string {
 
 func (j flashJob) reviewCloseBlocked() string {
 	switch {
-	case j.siteKey() != foodTalksSiteTest:
-		return "不属于测试站"
+	case j.retiredOps():
+		return "不属于正式站"
 	case j.Stage != flashStageAwaitingReview:
 		return "已不在待审核状态"
 	case j.ReviewedBy != "" || j.ReviewedAt != "" || j.PublishAfterCheck != "" || j.PublishIntentAt != "" || j.AutoApprovedAt != "":
@@ -271,8 +271,8 @@ func (p *publishPipeline) startStaleReviews(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, "请写明 site 和布尔值 dry_run，job_ids 和 flash_job_ids 至少一个非空")
 		return
 	}
-	if req.Site != foodTalksSiteTest {
-		writeError(w, http.StatusBadRequest, "只允许关闭测试站自动转载和快讯审核卡")
+	if req.Site != foodTalksMain.name {
+		writeError(w, http.StatusBadRequest, "只允许关闭正式站自动转载和快讯审核卡")
 		return
 	}
 	if len(req.JobIDs) > 0 && p.store == nil {
@@ -372,7 +372,7 @@ func (p *publishPipeline) closeStaleReviews(ctx context.Context, tasks []staleRe
 	}
 	if timedOut {
 		if closed > 0 {
-			log.Printf("publish: 测试站自动转载超时关闭 %d 张审核卡", closed)
+			log.Printf("publish: 正式站自动转载超时关闭 %d 张审核卡", closed)
 		}
 	} else {
 		c.mu.Lock()

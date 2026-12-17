@@ -158,7 +158,7 @@ func TestSiteCatalogReadsPublishedHistoryOnlyAndHoldsCustomerOnOriginalCard(t *t
 
 func TestOpsTwoNewFlashesWithOneOriginalPublishOnlyOnce(t *testing.T) {
 	opsEnv(t)
-	t.Setenv("FLASH_AUTO_PUBLISH_TEST", "1")
+	t.Setenv("FLASH_AUTO_PUBLISH_PRODUCTION", "1")
 	env := newFlashTestEnv(t)
 	env.src["a1"] = flashTestSource("a1")
 	env.src["a2"] = flashTestSource("a2")

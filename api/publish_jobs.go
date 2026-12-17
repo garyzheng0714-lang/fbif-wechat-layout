@@ -5,11 +5,13 @@ package main
 // 全部读写 + 临时文件原子替换写，零新依赖；进程重启后 failed / awaiting_review 任务不丢。
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/jobline"
 	"fbif-wechat-layout/api/internal/riskcheck"
 	"fbif-wechat-layout/api/internal/statuscallback"
@@ -113,6 +115,9 @@ type publishJob struct {
 	CheckRetryAt string `json:"check_retry_at,omitempty"`
 	// 最新一次草稿进站写入的正文（含站内链接和目录），恢复前据此识别后台手改。
 	DraftContentHash string `json:"draft_content_hash,omitempty"`
+	// 自动转载发卡时定稿。来源编号在审核后才获取，不参与正文版本。
+	ReprintNews     *foodtalks.News `json:"reprint_news,omitempty"`
+	ReprintSourceID int64           `json:"reprint_source_id,omitempty"`
 	// WaitingFoodTalksCredential 这次落 failed 是 FoodTalks 不认凭证（请求没进到业务，站上没动）：
 	// 凭证好了（重启或鉴权结论翻回有效）自己接着做，不等人点重试（publish_foodtalks_credential_wait.go）。
 	WaitingFoodTalksCredential bool `json:"waiting_foodtalks_credential,omitempty"`
@@ -132,7 +137,7 @@ type publishJob struct {
 	// 草稿建在哪个 FoodTalks 环境（test/production，口径同 foodTalksURLTarget）。
 	// 环境守卫据此拒绝拿着 A 环境的资讯 id 去 B 环境读写（见 publish_target_guard.go）。
 	StagingTarget string `json:"staging_target,omitempty"`
-	// FoodTalksSite 这篇发到哪个 FoodTalks：空=正式站（文章那条线），test=测试站（自动转载、客户投稿）。
+	// FoodTalksSite 这篇发到哪个 FoodTalks：空=正式站，test=测试站（含只读的历史转载）。
 	// 建单时定下、永不改；读写 FoodTalks 一律经 p.siteAPI(job)（foodtalks_site.go）。
 	FoodTalksSite string `json:"foodtalks_site,omitempty"`
 	// Flow 机器入口带来的流程：空=普通稿，auto_reprint=资讯订阅的自动转载（publish_reprint.go）。建单时定下。
@@ -196,7 +201,7 @@ type publishJobDocument = jobline.Doc[publishJob]
 
 type publishJobStore struct {
 	jobline.Store[publishJob]
-	reviewReady chan struct{} // 测试站转载新进待审或恢复可审核时，通知后台重新计算最近到期时间。
+	reviewReady chan struct{} // 正式站转载新进待审或恢复可审核时，通知后台重新计算最近到期时间。
 }
 
 // publishJobsPath 存储路径：env PUBLISH_JOBS_PATH 优先；否则跟随规则存储所在目录
@@ -218,6 +223,7 @@ func newPublishJobStore(path string) *publishJobStore {
 	s := &publishJobStore{reviewReady: make(chan struct{}, 1)}
 	s.Setup(path, jobline.Spec[publishJob]{
 		What: "发布任务", Tmp: ".publish-jobs-*.json",
+		ReadOnly: publishJob.retiredOps,
 		ID:       func(j publishJob) int64 { return j.ID },
 		Callback: func(j *publishJob) *statuscallback.Record { return &j.StatusCallback },
 		Stamp:    stampPublishStatusCallback,
@@ -257,13 +263,15 @@ func migratePublishJob(j *publishJob) bool {
 	return retired || card || notice
 }
 
+var errPublishFlowConflict = errors.New("这篇原文已由另一条流程受理，不能改走其他流程")
+
 // createSeeded 建单 + source_key 永久幂等收敛：同 key 只允许存在一条任务，包含 published /
 // rejected 等终态。网站没有安全删除与服务端幂等 API，终态释放 key 会重复建文。
 // seed 是调用方提供的初始内容，与任务创建原子写入（不需要就传 nil）。官方 API 正文直入时不能先建空任务再补正文：进程若在两次写之间退出，
 // 恢复 worker 会误走网页 fetching，破坏“正文只来自官方 API”的契约。
 //
 // 去重按「站点 + 来源」：seed 定下 FoodTalksSite（不定就是正式站），同一篇在测试站发过不挡正式站，
-// 以后转到正式站不会被测试站的旧单拦住。seed 只改这份候选，查到重复就丢掉。
+// 同站的转载和普通文章不能串用彼此的回执、审核权限和回调地址。
 func (s *publishJobStore) createSeeded(sourceKey, sourceURL string, seed func(*publishJob)) (publishJob, bool, error) {
 	s.Mu.Lock()
 	defer s.Mu.Unlock()
@@ -285,6 +293,9 @@ func (s *publishJobStore) createSeeded(sourceKey, sourceURL string, seed func(*p
 	}
 	for _, j := range doc.Jobs {
 		if publishJobHasSourceKey(j, job.FoodTalksSite, sourceKey) {
+			if reprintOpsLine.owns(j) != reprintOpsLine.owns(job) {
+				return publishJob{}, false, errPublishFlowConflict
+			}
 			return j, false, nil
 		}
 	}
@@ -346,6 +357,9 @@ func (s *publishJobStore) claimSourceAlias(id int64, sourceKey string) (job publ
 	}
 	if idx < 0 {
 		return publishJob{}, 0, fmt.Errorf("发布任务 #%d 不存在", id)
+	}
+	if doc.Jobs[idx].retiredOps() {
+		return doc.Jobs[idx], 0, errors.New(retiredOpsMessage)
 	}
 	site := doc.Jobs[idx].FoodTalksSite
 	for i := range doc.Jobs {

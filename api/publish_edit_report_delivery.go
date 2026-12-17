@@ -183,7 +183,7 @@ func publishEditReportEligible(job publishJob, start, end time.Time) bool {
 	if job.Stage != publishStagePublished || job.FoodTalksNewsID <= 0 || strings.TrimSpace(job.ContentHTML) == "" {
 		return false
 	}
-	if !publishJobOnMainSite(job) || publishStagingTargetMismatch(job) != nil {
+	if !job.mainArticle() || publishStagingTargetMismatch(job) != nil {
 		return false
 	}
 	at, err := time.Parse(time.RFC3339, strings.TrimSpace(job.PublishedAt))

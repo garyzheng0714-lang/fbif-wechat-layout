@@ -873,6 +873,9 @@ func (p *publishPipeline) refreshExternalDistributionResults() {
 	now := pipelineNow(p)
 	var robot distributionRobotAPI
 	for _, job := range jobs {
+		if reprintOpsLine.owns(job) {
+			continue
+		}
 		for _, lane := range job.ExternalDistributionLanes {
 			if !robotLaneAwaitingResult(lane, now) {
 				continue

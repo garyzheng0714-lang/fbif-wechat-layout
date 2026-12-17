@@ -10,7 +10,7 @@ package main
 //     - 当场拒收（凭证 401、带 JSON 的 403、网关 403 网页）：请求没进到业务，站上一定没动，不算不确定。
 //       撤回意图、落 failed 记在等凭证，凭证好了自己接着做（publish_foodtalks_credential_wait.go）；
 //       管理员当场点的修复（切导流尾）不记等凭证，原因回给点的人；撤回没落盘时意图还在，照旧转人工对账；
-//     - 业务错（HTTP 200、code≠0）和其余的错（超时、断线、5xx……）：一律当结果不确定，转人工对账，绝不盲重试。
+//     - 业务错（HTTP 200、code≠0）和其余的错（超时、断线、5xx……）：除转载建稿、公开收到明确业务退回外，按结果不确定处理，转人工对账，绝不盲重试。
 //
 // 快讯、客户投稿两条线的任务各存各的，用同一个分类；客户投稿建稿回业务错也停下等人（2026-12-15 用户选「都停下等人核对」），
 // 各线怎么处理写在各线的调用处。
@@ -164,16 +164,17 @@ func (e siteWriteUnsure) Error() string { return string(e) }
 
 // siteWrite 落了意图以后的一次外调。
 type siteWrite struct {
-	in      siteIntent
-	jobID   int64
-	key     string
-	still   func(publishJob) bool  // 可空：意图之外还要对得上的（建稿：还没记资讯编号）
-	call    func() error           // 外调
-	unsure  func(err error) string // 外调出错转对账时写给人看的话
-	lost    func() string          // 写成了但终态没落上时写给人看的话（后面接落盘错或任务现状）
-	settle  func(j *publishJob)    // 写成了：落终态
-	done    func(publishJob) bool  // 终态没落上时：任务是不是已经到了终态（别处落好了）
-	release func(j *publishJob)    // 可空：当场拒收时把认领时改的别的字段退回去
+	retryRefusal bool // 仅转载建稿和公开：站点明确拒绝可在原卡上重试。
+	in           siteIntent
+	jobID        int64
+	key          string
+	still        func(publishJob) bool  // 可空：意图之外还要对得上的（建稿：还没记资讯编号）
+	call         func() error           // 外调
+	unsure       func(err error) string // 外调出错转对账时写给人看的话
+	lost         func() string          // 写成了但终态没落上时写给人看的话（后面接落盘错或任务现状）
+	settle       func(j *publishJob)    // 写成了：落终态
+	done         func(publishJob) bool  // 终态没落上时：任务是不是已经到了终态（别处落好了）
+	release      func(j *publishJob)    // 可空：当场拒收时把认领时改的别的字段退回去
 }
 
 func (w siteWrite) held(current publishJob) bool {
@@ -188,6 +189,10 @@ func (p *publishPipeline) writeSite(w siteWrite) (job publishJob, settled bool, 
 		return p.settleSiteWrite(w)
 	case foodTalksRejected:
 		return publishJob{}, false, p.releaseSiteIntent(w, callErr)
+	case foodTalksBusinessError:
+		if w.retryRefusal {
+			return publishJob{}, false, p.releaseSiteIntent(w, callErr)
+		}
 	}
 	reason := w.unsure(callErr)
 	var unsure siteWriteUnsure
@@ -217,9 +222,18 @@ func (p *publishPipeline) settleSiteWrite(w siteWrite) (publishJob, bool, error)
 	return publishJob{}, false, fmt.Errorf("%w：%s", w.in.sentinel, reason)
 }
 
+func reprintRefusalMessage(refused *foodtalks.APIError) string {
+	return "FoodTalks 退回：" + plaintext.TruncateRunes(refused.Msg, 400)
+}
+
 // releaseSiteIntent 外调被 FoodTalks 当场拒了：站上没动，撤掉意图、退回认领前的样子，落 failed 等凭证。
 func (p *publishPipeline) releaseSiteIntent(w siteWrite, cause error) error {
 	msg := publishAwaitingCredentialMessage(cause)
+	var refused *foodtalks.APIError
+	business := w.retryRefusal && errors.As(cause, &refused)
+	if business {
+		msg = reprintRefusalMessage(refused)
+	}
 	if w.in.manual {
 		msg = fmt.Sprintf("FoodTalks 没认这次请求，站上没动；换好凭证后再点一次：%v", cause)
 	}
@@ -230,7 +244,7 @@ func (p *publishPipeline) releaseSiteIntent(w siteWrite, cause error) error {
 			w.release(j)
 		}
 		w.in.fail(j, msg)
-		if !w.in.manual {
+		if !w.in.manual && !business {
 			j.WaitingFoodTalksCredential = true
 		}
 		if w.in.failedNote != "" {
@@ -244,6 +258,10 @@ func (p *publishPipeline) releaseSiteIntent(w siteWrite, cause error) error {
 	}
 	if w.in.manual {
 		return errors.New(msg)
+	}
+	if business {
+		p.schedulePublishNotification(w.jobID)
+		return fmt.Errorf("%w：%s", errReprintRefused, msg)
 	}
 	log.Printf("publish: job %d %s被 FoodTalks 当场拒绝，等凭证: %v", w.jobID, w.in.verb, cause)
 	if w.in.failedNote != "" {

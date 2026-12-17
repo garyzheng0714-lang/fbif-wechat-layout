@@ -19,17 +19,17 @@ import (
 
 const testReprintBody = `{"url":%q,"content_kind":"article","classification":"ordinary_confirmed","classifier_version":"test-v1"%s}`
 
-// reprintTestEnv 测试站接 FoodTalks 桩，正式站一碰就判失败：自动转载的稿只能写测试站。
+// 在本机桩模拟正式站。任何测试站调用都失败。
 func newReprintTestEnv(t *testing.T) *publishTestEnv {
 	t.Helper()
-	t.Setenv(reprintFoodTalksTargetEnv, "")
 	env := newPublishTestEnv(t)
+	env.simulateProduction(t)
 	env.ft.keepTestDraft = true
-	env.pipeline.testFoodTalks = func() (foodTalksAPI, error) { return newFoodTalksClientFromEnv() }
-	env.pipeline.foodTalks = func() (foodTalksAPI, error) {
-		t.Errorf("自动转载的稿碰了正式站")
-		return nil, errors.New("正式站不该被碰")
+	env.pipeline.testFoodTalks = func() (foodTalksAPI, error) {
+		t.Error("转载不能碰测试站")
+		return nil, errors.New("测试站已下线")
 	}
+	connectSiteCatalog(env.pipeline)
 	env.pipeline.reviewMemberName = func(_ context.Context, _ publishJob, openID string) (string, error) {
 		if openID == "ou_reviewer" {
 			return "张三", nil
@@ -50,9 +50,7 @@ func decodeSiteSyncJob(t *testing.T, body []byte) publishSyncJobSummary {
 	return response.Job
 }
 
-// TestSiteSyncAutoReprintGoesToTestSite 带 flow=auto_reprint 的稿建在测试站、回包写明；同一篇不带 flow
-// 照旧另建一单发正式站（去重按站点分开），写错的 flow 400。
-func TestSiteSyncAutoReprintGoesToTestSite(t *testing.T) {
+func TestSiteSyncAutoReprintGoesToProduction(t *testing.T) {
 	env := newReprintTestEnv(t)
 	mux := newPublishTestMux(t, env)
 
@@ -62,15 +60,15 @@ func TestSiteSyncAutoReprintGoesToTestSite(t *testing.T) {
 		t.Fatalf("自动转载提交 %d %s", rec.Code, rec.Body.String())
 	}
 	summary := decodeSiteSyncJob(t, rec.Body.Bytes())
-	if summary.Flow != publishFlowAutoReprint || summary.FoodTalksSite != foodTalksSiteTest {
+	if summary.Flow != publishFlowAutoReprint || summary.FoodTalksSite != foodTalksMain.name {
 		t.Fatalf("回包要写明流程和站点：%+v", summary)
 	}
 	job, _ := env.store.ByID(summary.ID)
-	if job.Stage != publishStageAwaitingReview || job.StagingTarget != "test" || job.FoodTalksNewsID <= 0 {
-		t.Fatalf("测试站草稿没建好：stage=%s target=%s err=%s", job.Stage, job.StagingTarget, job.Error)
+	if job.Stage != publishStageAwaitingReview || job.StagingTarget != "" || job.FoodTalksNewsID != 0 || job.ReprintNews == nil {
+		t.Fatalf("待审时只能有本地定稿：stage=%s target=%s err=%s", job.Stage, job.StagingTarget, job.Error)
 	}
 	if job.AutoPublishEligible {
-		t.Fatal("测试站的稿不能自动公开")
+		t.Fatal("没有开关不能自动公开")
 	}
 	if sourceType, _ := siteSourceFor(job); sourceType != 1 {
 		t.Fatal("自动转载一律算转载")
@@ -87,33 +85,21 @@ func TestSiteSyncAutoReprintGoesToTestSite(t *testing.T) {
 		t.Fatalf("写错的 flow 要 400，实际 %d", bad.Code)
 	}
 
-	// 不带 flow：和以前一样发正式站，不被测试站那单挡住。
-	mainCalls := 0
-	env.pipeline.foodTalks = func() (foodTalksAPI, error) { mainCalls++; return newFoodTalksClientFromEnv() }
-	plain := doPublishServiceReq(mux, http.MethodPost, "/api/publish/site-sync", fmt.Sprintf(testReprintBody, testPublishSourceURL, ""))
-	if plain.Code != http.StatusCreated {
-		t.Fatalf("不带 flow 的同一篇应另建正式站的单：%d %s", plain.Code, plain.Body.String())
-	}
-	main := decodeSiteSyncJob(t, plain.Body.Bytes())
-	if main.ID == summary.ID || main.Flow != "" || main.FoodTalksSite != "" || mainCalls == 0 {
-		t.Fatalf("不带 flow 应走正式站：%+v mainCalls=%d", main, mainCalls)
-	}
-	if strings.Contains(plain.Body.String(), `"flow"`) || strings.Contains(plain.Body.String(), `"foodtalks_site"`) {
-		t.Fatalf("不带 flow 的回包和以前一样，不多字段：%s", plain.Body.String())
+	// 普通稿的应答仍省略流程和站点。
+	plain := doPublishServiceReq(mux, http.MethodPost, "/api/publish/site-sync", fmt.Sprintf(testReprintBody, strings.Replace(testPublishSourceURL, "idx=1", "idx=2", 1), ""))
+	if plain.Code != http.StatusCreated || strings.Contains(plain.Body.String(), `"flow"`) || strings.Contains(plain.Body.String(), `"foodtalks_site"`) {
+		t.Fatalf("普通稿回包变化：%s", plain.Body.String())
 	}
 }
 
-// TestReprintTargetProductionOnlyWhenExplicit 只有中台明写 production 才发正式站，写错、没写都是测试站。
-func TestReprintTargetProductionOnlyWhenExplicit(t *testing.T) {
-	for value, want := range map[string]string{"": foodTalksSiteTest, "prod": foodTalksSiteTest, "test": foodTalksSiteTest, "production": foodTalksSiteMain} {
-		t.Setenv(reprintFoodTalksTargetEnv, value)
-		if got := publishFlowSite(publishFlowAutoReprint); got != want {
-			t.Fatalf("%s=%q 发到 %q，应为 %q", reprintFoodTalksTargetEnv, value, got, want)
+func TestReprintAlwaysProduction(t *testing.T) {
+	for _, value := range []string{"", "prod", "test", "production"} {
+		t.Setenv("REPRINT_FOODTALKS_TARGET", value)
+		env := newReprintTestEnv(t)
+		j := opsSubmitReprint(t, env)
+		if j.FoodTalksSite != foodTalksSiteMain || newPublishSyncJobSummary(j).FoodTalksSite != "production" {
+			t.Fatalf("站点被旧配置 %q 影响", value)
 		}
-	}
-	t.Setenv(reprintFoodTalksTargetEnv, "")
-	if got := publishFlowSite(""); got != foodTalksSiteMain {
-		t.Fatalf("普通稿必须照旧发正式站，实际 %q", got)
 	}
 }
 
@@ -135,8 +121,8 @@ func TestAutoReprintPublicizeSignsEditor(t *testing.T) {
 	if got.Stage != publishStagePublished || got.ReviewedByName != "张三" {
 		t.Fatalf("应已公开并记下责任编辑：stage=%s name=%q err=%s", got.Stage, got.ReviewedByName, got.Error)
 	}
-	if !strings.HasPrefix(got.ArticleURL, foodTalksTestFrontURL+"/news/") {
-		t.Fatalf("文章链接应在测试站：%s", got.ArticleURL)
+	if !strings.HasPrefix(got.ArticleURL, siteFrontURL()+"/news/") {
+		t.Fatalf("文章链接应在正式站：%s", got.ArticleURL)
 	}
 	env.ft.mu.Lock()
 	content := env.ft.lastPut.Content
@@ -224,7 +210,7 @@ func TestTestSiteJobsSkipMainSiteFollowUps(t *testing.T) {
 	if len(missing.ReviewDeliveryChatIDs) != 0 || !strings.Contains(missing.NotificationError, foodTalksAutoOpsChatEnv) {
 		t.Fatalf("没配群不能落回文章审核群：chats=%v err=%q", missing.ReviewDeliveryChatIDs, missing.NotificationError)
 	}
-	if _, _, err := p.reviewDeliveryForJob(missing); !errors.Is(err, errTestSiteNoReviewChat) {
+	if _, _, err := p.reviewDeliveryForJob(missing); !errors.Is(err, errOpsNoReviewChat) {
 		t.Fatalf("发卡时也不能退回文章审核群：%v", err)
 	}
 	article := publishJob{}

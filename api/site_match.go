@@ -27,7 +27,7 @@ type siteRef struct {
 }
 
 type siteCandidate struct {
-	revision string
+	revision, publishedAt string
 	siteRef
 	title, body, event, lead       string
 	strict                         *reprintMatcher
@@ -207,6 +207,10 @@ type siteReader interface {
 
 type siteCatalog struct {
 	reprintCache map[string]siteCandidate
+	opsMu        sync.Mutex
+	opsLoaded    time.Time
+	opsPublished []siteCandidate
+	pending      func(siteCandidate, int64, *reprintMatches) error
 	// 只合并已发表稿的线索，不向其他流程暴露客户待审稿。
 	local func(string) (map[siteRef]siteCandidate, error)
 	mu    sync.Mutex
@@ -239,7 +243,7 @@ func (p *publishPipeline) siteLines() []siteLine {
 }
 
 func connectSiteCatalog(p *publishPipeline) {
-	c := &siteCatalog{local: p.publishedCandidates, cache: make(map[string]cachedSiteBody)}
+	c := &siteCatalog{local: p.publishedCandidates, pending: p.matchPendingOps, cache: make(map[string]cachedSiteBody)}
 	for _, line := range p.siteLines() {
 		line.useCatalog(c)
 	}
@@ -409,17 +413,9 @@ func (c *foodTalksClient) liveRows(ctx context.Context, title string, now time.T
 	return c.listSiteRows(ctx, []string{title, ""}, now, foodtalks.PublishStatusPublished)
 }
 
-// reprintRows 不用标题筛选或时间窗口，分别读完整的已发布和待发布列表。
+// 两条运营线共享完整的已发布列表，待审只查本地任务。
 func (c *foodTalksClient) reprintRows(ctx context.Context) ([]siteCandidate, error) {
-	var all []siteCandidate
-	for _, status := range []int{foodtalks.PublishStatusPublished, foodtalks.PublishStatusDraft} {
-		rows, err := c.listSiteRows(ctx, []string{""}, time.Time{}, status)
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, rows...)
-	}
-	return all, nil
+	return c.listSiteRows(ctx, []string{""}, time.Time{}, foodtalks.PublishStatusPublished)
 }
 
 func (c *foodTalksClient) listSiteRows(ctx context.Context, filters []string, now time.Time, status int) ([]siteCandidate, error) {
@@ -470,8 +466,7 @@ func (c *foodTalksClient) listSiteRows(ctx context.Context, filters []string, no
 					if item.PublishStatus != status || item.IsBanned != 0 {
 						continue
 					}
-					q := siteCandidate{siteRef: siteRef{flash, item.ID}, title: item.Title, body: siteBody(item.Content)}
-					q.pending = status == foodtalks.PublishStatusDraft
+					q := siteCandidate{siteRef: siteRef{flash, item.ID}, title: item.Title, body: siteBody(item.Content), publishedAt: item.PublishTime}
 					if now.IsZero() {
 						if v := string(item.UpdateTime); v != "null" && v != "0" && v != `""` {
 							q.revision = v

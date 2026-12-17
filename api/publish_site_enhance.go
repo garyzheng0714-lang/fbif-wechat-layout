@@ -474,7 +474,7 @@ func (p *publishPipeline) siteNewsTagsFor(ctx context.Context, job publishJob) [
 		return nil
 	}
 	var wanted []string
-	if publishSiteIsMoteArticle(job) {
+	if !reprintOpsLine.owns(job) && publishSiteIsMoteArticle(job) {
 		wanted = append([]string{publishSiteMoteTagName}, publishSiteSeriesNames(job.BlocksJSON)...)
 	}
 	for _, t := range job.Tags {

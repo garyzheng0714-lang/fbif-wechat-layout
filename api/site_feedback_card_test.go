@@ -16,7 +16,7 @@ import (
 func TestFlashFeedbackVersionEligibility(t *testing.T) {
 	base := func() flashJob {
 		return flashJob{
-			ID: 31, FoodTalksSite: foodTalksSiteTest, Version: 2,
+			ID: 31, FoodTalksSite: foodTalksMain.name, Version: 2,
 			Stage:     flashStageAwaitingReview,
 			opsRecord: opsRecord{AutoIntake: true},
 		}
@@ -26,15 +26,15 @@ func TestFlashFeedbackVersionEligibility(t *testing.T) {
 		mod  func(*flashJob)
 		want string
 	}{
-		{"测试站自动来源待审核", func(j *flashJob) {}, "2"},
-		{"历史空站点按测试站待审核", func(j *flashJob) { j.FoodTalksSite = ""; j.Version = 1 }, "1"},
-		{"测试站自动发布", func(j *flashJob) { j.Stage = flashStagePublished; j.AutoPublished = true }, "2"},
-		{"测试站人工发布不加反馈", func(j *flashJob) { j.Stage = flashStagePublished; j.AutoPublished = false }, ""},
-		{"非自动来源待审核", func(j *flashJob) { j.AutoIntake = false }, ""},
-		{"非自动来源且标已自动发布", func(j *flashJob) { j.AutoIntake = false; j.Stage = flashStagePublished; j.AutoPublished = true }, ""},
-		{"正式站待审核", func(j *flashJob) { j.FoodTalksSite = foodTalksMain.name }, ""},
-		{"正式站自动发布", func(j *flashJob) {
-			j.FoodTalksSite = foodTalksMain.name
+		{"正式站自动来源待审核", func(j *flashJob) {}, "2"},
+		{"历史空站点按测试站待审核", func(j *flashJob) { j.FoodTalksSite = ""; j.Version = 1 }, ""},
+		{"正式站自动发布", func(j *flashJob) { j.Stage = flashStagePublished; j.AutoPublished = true }, "2"},
+		{"正式站人工发布也可反馈", func(j *flashJob) { j.Stage = flashStagePublished; j.AutoPublished = false }, "2"},
+		{"非自动来源待审核", func(j *flashJob) { j.AutoIntake = false }, "2"},
+		{"非自动来源且标已自动发布", func(j *flashJob) { j.AutoIntake = false; j.Stage = flashStagePublished; j.AutoPublished = true }, "2"},
+		{"测试站待审核", func(j *flashJob) { j.FoodTalksSite = foodTalksSiteTest }, ""},
+		{"测试站自动发布", func(j *flashJob) {
+			j.FoodTalksSite = foodTalksSiteTest
 			j.Stage = flashStagePublished
 			j.AutoPublished = true
 		}, ""},
@@ -68,7 +68,7 @@ func TestReprintFeedbackVersionEligibility(t *testing.T) {
 	base := func() publishJob {
 		return publishJob{
 			ID: 72, Flow: publishFlowAutoReprint,
-			FoodTalksSite: foodTalksSiteTest, StagingTarget: foodTalksSiteTest,
+			FoodTalksSite: foodTalksSiteMain, StagingTarget: foodTalksSiteMain,
 			Stage: publishStageAwaitingReview, RiskLevel: riskcheck.LevelPass,
 			ContentHash: "abc", ContentVersion: 1,
 			opsRecord: opsRecord{AutoIntake: true},
@@ -83,17 +83,17 @@ func TestReprintFeedbackVersionEligibility(t *testing.T) {
 		mod  func(*publishJob)
 		want string
 	}{
-		{"测试站自动转载待审核", func(j *publishJob) {}, wantVer},
-		{"测试站空StagingTarget待审核", func(j *publishJob) { j.StagingTarget = "" }, wantVer},
-		{"测试站自动转载风险提醒待审核", func(j *publishJob) { j.RiskLevel = riskcheck.LevelWarning }, ""},
-		{"测试站自动转载已自动发布", func(j *publishJob) { j.Stage = publishStagePublished; j.AutoPublished = true }, wantVer},
-		{"测试站自动转载人工发布不加反馈", func(j *publishJob) { j.Stage = publishStagePublished; j.AutoPublished = false }, ""},
-		{"非自动来源待审核", func(j *publishJob) { j.AutoIntake = false }, ""},
-		{"非自动来源已自动发布", func(j *publishJob) { j.AutoIntake = false; j.Stage = publishStagePublished; j.AutoPublished = true }, ""},
+		{"正式站自动转载待审核", func(j *publishJob) {}, wantVer},
+		{"正式站空StagingTarget待审核", func(j *publishJob) { j.StagingTarget = "" }, wantVer},
+		{"正式站自动转载风险提醒待审核", func(j *publishJob) { j.RiskLevel = riskcheck.LevelWarning }, ""},
+		{"正式站自动转载已自动发布", func(j *publishJob) { j.Stage = publishStagePublished; j.AutoPublished = true }, wantVer},
+		{"正式站自动转载人工发布也可反馈", func(j *publishJob) { j.Stage = publishStagePublished; j.AutoPublished = false }, wantVer},
+		{"非自动来源待审核", func(j *publishJob) { j.AutoIntake = false }, wantVer},
+		{"非自动来源已自动发布", func(j *publishJob) { j.AutoIntake = false; j.Stage = publishStagePublished; j.AutoPublished = true }, wantVer},
 		{"普通文章不是自动转载", func(j *publishJob) { j.Flow = "" }, ""},
-		{"正式站空站点自动转载", func(j *publishJob) { j.FoodTalksSite = foodTalksSiteMain; j.StagingTarget = "" }, ""},
+		{"测试站自动转载", func(j *publishJob) { j.FoodTalksSite = foodTalksSiteTest; j.StagingTarget = "" }, ""},
 		{"正式站显式站点", func(j *publishJob) { j.FoodTalksSite = "production" }, ""},
-		{"草稿锚点指向正式站", func(j *publishJob) { j.StagingTarget = "production" }, ""},
+		{"草稿锚点指向测试站", func(j *publishJob) { j.StagingTarget = "test" }, ""},
 		{"风险未完成无版本", func(j *publishJob) { j.RiskLevel = "" }, ""},
 	}
 	for _, stage := range []string{
@@ -114,7 +114,7 @@ func TestReprintFeedbackVersionEligibility(t *testing.T) {
 			j := base()
 			tc.mod(&j)
 			want := tc.want
-			if tc.name == "测试站自动转载风险提醒待审核" {
+			if tc.name == "正式站自动转载风险提醒待审核" {
 				want = publishReviewCardVersion(j)
 			}
 			if got := reprintFeedbackVersion(j); got != want {
@@ -167,14 +167,14 @@ func TestFlashCardFeedbackStatesAndIsolation(t *testing.T) {
 	now := time.Date(2026, 12, 14, 10, 0, 0, 0, beijing.Zone)
 	makeFlash := func(id int64, stage string, autoIntake, autoPublished bool) flashJob {
 		return flashJob{
-			ID: id, FoodTalksSite: foodTalksSiteTest, Version: 2, Stage: stage,
+			ID: id, FoodTalksSite: foodTalksMain.name, Version: 2, Stage: stage,
 			opsRecord: opsRecord{AutoIntake: autoIntake, AutoPublished: autoPublished},
 			Draft: &flashDraft{
 				Title:  "样本品牌推出新品",
 				Body:   []string{"第一段正文。", "第二段正文。"},
 				Source: flashDraftSource{Name: "样本媒体", Title: "原文标题", URL: "https://example.com/src"},
 			},
-			FlashURL: fmt.Sprintf("https://test.foodtalks.cn/flash/%d", id),
+			FlashID: id, FlashURL: fmt.Sprintf("https://www.foodtalks.cn/flash/%d", id),
 		}
 	}
 
@@ -189,7 +189,7 @@ func TestFlashCardFeedbackStatesAndIsolation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			j := makeFlash(42, tc.stage, true, tc.autoPublished)
-			card := buildFlashCard(j, now, foodTalksSiteLabel(foodTalksSiteTest))
+			card := buildFlashCard(j, now, foodTalksSiteLabel(foodTalksSiteMain))
 			assertCardFormsValidAndUnique(t, card)
 			if n := feishucard.ElementCount(card); n > feishucard.ElementLimit {
 				t.Fatalf("快讯卡元素超上限：%d", n)
@@ -217,25 +217,27 @@ func TestFlashCardFeedbackStatesAndIsolation(t *testing.T) {
 		})
 	}
 
-	// 编辑中、正式站、非自动来源、人工发布、其他状态均不能出现反馈区。
+	for _, j := range []flashJob{makeFlash(43, flashStageAwaitingReview, false, false), makeFlash(44, flashStagePublished, true, false)} {
+		if !strings.Contains(cardJSON(t, buildFlashCard(j, now, "FoodTalks")), siteFeedbackActionOpinion) {
+			t.Error("手动审核和发布仍可反馈")
+		}
+	}
 	excluded := map[string]map[string]any{
-		"编辑中":  buildFlashEditCard(makeFlash(42, flashStageAwaitingReview, true, false), "FoodTalks 测试站"),
-		"非自动":  buildFlashCard(makeFlash(43, flashStageAwaitingReview, false, false), now, "FoodTalks 测试站"),
-		"人工发布": buildFlashCard(makeFlash(44, flashStagePublished, true, false), now, "FoodTalks 测试站"),
-		"已下线":  buildFlashCard(makeFlash(45, flashStageOffline, true, true), now, "FoodTalks 测试站"),
-		"已拒绝":  buildFlashCard(makeFlash(46, flashStageRejected, true, false), now, "FoodTalks 测试站"),
-		"失败":   buildFlashCard(makeFlash(47, flashStageFailed, true, false), now, "FoodTalks 测试站"),
-		"检查中":  buildFlashCard(makeFlash(48, flashStageChecking, true, false), now, "FoodTalks 测试站"),
+		"编辑中": buildFlashEditCard(makeFlash(42, flashStageAwaitingReview, true, false), "FoodTalks"),
+		"已下线": buildFlashCard(makeFlash(45, flashStageOffline, true, true), now, "FoodTalks"),
+		"已拒绝": buildFlashCard(makeFlash(46, flashStageRejected, true, false), now, "FoodTalks"),
+		"失败":  buildFlashCard(makeFlash(47, flashStageFailed, true, false), now, "FoodTalks"),
+		"检查中": buildFlashCard(makeFlash(48, flashStageChecking, true, false), now, "FoodTalks"),
 	}
 	prod := makeFlash(49, flashStageAwaitingReview, true, false)
-	prod.FoodTalksSite = foodTalksMain.name
-	excluded["正式站待审核"] = buildFlashCard(prod, now, "FoodTalks")
+	prod.FoodTalksSite = foodTalksSiteTest
+	excluded["测试站待审核"] = buildFlashCard(prod, now, "FoodTalks")
 	prodAuto := makeFlash(50, flashStagePublished, true, true)
-	prodAuto.FoodTalksSite = foodTalksMain.name
-	excluded["正式站自动发布"] = buildFlashCard(prodAuto, now, "FoodTalks")
+	prodAuto.FoodTalksSite = foodTalksSiteTest
+	excluded["测试站自动发布"] = buildFlashCard(prodAuto, now, "FoodTalks")
 	noVer := makeFlash(51, flashStageAwaitingReview, true, false)
 	noVer.Version = 0
-	excluded["无版本号"] = buildFlashCard(noVer, now, "FoodTalks 测试站")
+	excluded["无版本号"] = buildFlashCard(noVer, now, "FoodTalks")
 
 	for name, card := range excluded {
 		body := cardJSON(t, card)
@@ -251,10 +253,10 @@ func TestFlashCardFeedbackStatesAndIsolation(t *testing.T) {
 	for i := 0; i < 82; i++ {
 		huge.Draft.Body = append(huge.Draft.Body, fmt.Sprintf("第 %d 段", i))
 	}
-	if feishucard.ElementCount(composeFlashCard(huge, false, "FoodTalks 测试站", false)) <= feishucard.ElementLimit {
+	if feishucard.ElementCount(composeFlashCard(huge, opsAwaiting, now, "FoodTalks", "", false)) <= feishucard.ElementLimit {
 		t.Fatal("样本应先在常规态超出 200 元素以触发紧凑降级")
 	}
-	compactCard := buildFlashCard(huge, now, "FoodTalks 测试站")
+	compactCard := buildFlashCard(huge, now, "FoodTalks")
 	if n := feishucard.ElementCount(compactCard); n > feishucard.ElementLimit {
 		t.Fatalf("超长快讯紧凑降级后仍超 200：%d", n)
 	}
@@ -270,8 +272,8 @@ func TestReprintCardFeedbackStatesMultiArticleAndCompact(t *testing.T) {
 		j := reviewCardTestJob(stage)
 		j.ID = id
 		j.Flow = publishFlowAutoReprint
-		j.FoodTalksSite = foodTalksSiteTest
-		j.StagingTarget = foodTalksSiteTest
+		j.FoodTalksSite = foodTalksSiteMain
+		j.StagingTarget = foodTalksSiteMain
 		j.RiskLevel = riskcheck.LevelPass
 		j.ContentHash = fmt.Sprintf("hash-%d", id)
 		j.ContentVersion = 1
@@ -316,13 +318,17 @@ func TestReprintCardFeedbackStatesMultiArticleAndCompact(t *testing.T) {
 		})
 	}
 
-	// 排除场景：正式站转载、普通文章、非自动来源、人工发布、已下线、已拒绝、客户投稿卡。
 	prodReprint := makeReprint(201, publishStageAwaitingReview, true, false)
-	prodReprint.FoodTalksSite, prodReprint.StagingTarget = foodTalksSiteMain, ""
+	prodReprint.FoodTalksSite, prodReprint.StagingTarget = foodTalksSiteTest, ""
 	normalArticle := makeReprint(202, publishStageAwaitingReview, true, false)
 	normalArticle.Flow = ""
 	nonAuto := makeReprint(203, publishStageAwaitingReview, false, false)
 	humanPub := makeReprint(204, publishStagePublished, true, false)
+	for _, j := range []publishJob{nonAuto, humanPub} {
+		if !strings.Contains(cardJSON(t, buildReviewBatchCard([]publishJob{j})), siteFeedbackActionOpinion) {
+			t.Error("手动审核和发布仍可反馈")
+		}
+	}
 	offline := makeReprint(205, publishStageOffline, true, true)
 	rejected := makeReprint(206, publishStageRejected, true, false)
 	noRisk := makeReprint(207, publishStageAwaitingReview, true, false)
@@ -335,14 +341,12 @@ func TestReprintCardFeedbackStatesMultiArticleAndCompact(t *testing.T) {
 	}, contribLine{name: "test", site: foodTalksTest}, "https://example.com/preview")
 
 	for name, card := range map[string]map[string]any{
-		"正式站转载":  buildReviewBatchCard([]publishJob{prodReprint}),
-		"普通文章":   buildReviewBatchCard([]publishJob{normalArticle}),
-		"非自动转载":  buildReviewBatchCard([]publishJob{nonAuto}),
-		"人工发布转载": buildReviewBatchCard([]publishJob{humanPub}),
-		"已下线转载":  buildReviewBatchCard([]publishJob{offline}),
-		"不发转载":   buildReviewBatchCard([]publishJob{rejected}),
-		"风险未完成":  buildReviewBatchCard([]publishJob{noRisk}),
-		"客户投稿卡":  contribCard,
+		"测试站转载": buildReviewBatchCard([]publishJob{prodReprint}),
+		"普通文章":  buildReviewBatchCard([]publishJob{normalArticle}),
+		"已下线转载": buildReviewBatchCard([]publishJob{offline}),
+		"不发转载":  buildReviewBatchCard([]publishJob{rejected}),
+		"风险未完成": buildReviewBatchCard([]publishJob{noRisk}),
+		"客户投稿卡": contribCard,
 	} {
 		body := cardJSON(t, card)
 		for _, forbidden := range []string{siteFeedbackActionOpinion, siteFeedbackActionBasis, siteFeedbackActionMissed, "ops_feedback_form_"} {
@@ -361,7 +365,7 @@ func TestReprintCardFeedbackStatesMultiArticleAndCompact(t *testing.T) {
 	multiCard := buildReviewBatchCard(multi)
 	assertCardFormsValidAndUnique(t, multiCard)
 	if n := feishucard.ElementCount(multiCard); n > feishucard.ElementLimit {
-		t.Fatalf("3 篇测试站转载卡超上限：%d", n)
+		t.Fatalf("3 篇正式站转载卡超上限：%d", n)
 	}
 	rootForms := cardRootForms(multiCard)
 	if len(rootForms) != 6 {
@@ -379,7 +383,7 @@ func TestReprintCardFeedbackStatesMultiArticleAndCompact(t *testing.T) {
 		assertFeedbackFormContract(t, multiCard, fbForm, opsReprint, j.ID, reprintFeedbackVersion(j))
 	}
 
-	// 4 篇和 5 篇测试站转载卡常规态超 200 元素 -> 自动进紧凑模式并守住 200 上限。
+	// 4 篇和 5 篇正式站转载卡常规态超 200 元素 -> 自动进紧凑模式并守住 200 上限。
 	icons := reviewCardTestIconKeys(t)
 	for _, count := range []int{4, 5} {
 		var crowd []publishJob

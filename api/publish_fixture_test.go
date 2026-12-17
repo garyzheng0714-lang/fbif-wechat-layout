@@ -26,6 +26,8 @@ const testPublishRenderedHTML = `<p>正文</p><img src="https://mmbiz.qpic.cn/a.
 // ftStub FoodTalks API 的 httptest 桩：记录收到的 POST/PUT 与 publishStatus，
 // 按契约返回 {"code":0,"msg":"success","data":<id>}。
 type ftStub struct {
+	// 供发布回归在真实 HTTP 边界记录请求及注入故障；返回 true 表示已写响应。
+	intercept          func(http.ResponseWriter, *http.Request) bool
 	mu                 sync.Mutex
 	createStatuses     []int // 每次 POST 收到的 publishStatus
 	updateStatuses     []int // 每次 PUT 收到的 publishStatus
@@ -61,6 +63,9 @@ func newFTStub(t *testing.T) *ftStub {
 	t.Helper()
 	stub := &ftStub{forbidPublish: true, t: t}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if stub.intercept != nil && stub.intercept(w, r) {
+			return
+		}
 		if r.URL.Path == "/basic/tag/page" {
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, `{"code":0,"msg":"success","data":{"records":[]}}`)

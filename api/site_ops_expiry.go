@@ -64,7 +64,7 @@ func (e *reviewExpiry) record(err error) time.Duration {
 		return 0
 	}
 	delay := lineBackoff.reviewExpiry.After(n - 1)
-	log.Printf("publish: 测试站转载关卡第 %d 次失败，%s 后重试：%v", n, delay, err)
+	log.Printf("publish: 正式站转载关卡第 %d 次失败，%s 后重试：%v", n, delay, err)
 	return delay
 }
 

@@ -16,8 +16,8 @@ func TestOpsReprintHoldsWarningFullDayAndLostCard(t *testing.T) {
 	for _, tc := range []struct{ mode, reason string }{{"warning", "风险"}, {"quota", "上限"}, {"failed", "送卡"}} {
 		t.Run(tc.mode, func(t *testing.T) {
 			opsEnv(t)
-			t.Setenv("REPRINT_AUTO_PUBLISH_TEST", "1")
-			t.Setenv("REPRINT_AUTO_EDITOR_TEST", "FBIF 媒体部")
+			t.Setenv("REPRINT_AUTO_PUBLISH_PRODUCTION", "1")
+			t.Setenv("REPRINT_AUTO_EDITOR_PRODUCTION", "FBIF 媒体部")
 			level := riskcheck.LevelPass
 			if tc.mode == "warning" {
 				level = riskcheck.LevelWarning
@@ -56,7 +56,7 @@ func TestOpsReprintHoldsWarningFullDayAndLostCard(t *testing.T) {
 
 func TestOpsNoAutoOnRecoveryBeforeReviewOrCardRetry(t *testing.T) {
 	opsEnv(t)
-	t.Setenv("FLASH_AUTO_PUBLISH_TEST", "1")
+	t.Setenv("FLASH_AUTO_PUBLISH_PRODUCTION", "1")
 	env := newFlashTestEnv(t)
 	env.src["a1"] = flashTestSource("a1")
 	job, _, err := env.p.store.create("a1", "", "")
@@ -84,7 +84,7 @@ func TestOpsNoAutoOnRecoveryBeforeReviewOrCardRetry(t *testing.T) {
 
 func TestOpsRecheckBeforePublishingAndNoCreditForHuman(t *testing.T) {
 	opsEnv(t)
-	t.Setenv("FLASH_AUTO_PUBLISH_TEST", "1")
+	t.Setenv("FLASH_AUTO_PUBLISH_PRODUCTION", "1")
 	env := newFlashTestEnv(t)
 	f, _, err := env.p.store.create("a1", "", "")
 	if err != nil {
@@ -109,7 +109,7 @@ func TestOpsRecheckBeforePublishingAndNoCreditForHuman(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("FLASH_AUTO_PUBLISH_TEST", "")
+	t.Setenv("FLASH_AUTO_PUBLISH_PRODUCTION", "")
 	if err = env.p.stepPublish(f); err != nil {
 		t.Fatal(err)
 	}

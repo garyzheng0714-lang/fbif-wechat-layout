@@ -61,13 +61,13 @@ type cardPermission func(ev cardEvent, t cardTarget) bool
 
 // cardTarget 按钮点的那一篇：发在哪个站、卡发去了哪个群、是不是在网站自动运营群审的文章。
 type cardTarget struct {
-	site, sentTo string
-	opsChat      bool
+	site, sentTo, line string
+	opsChat            bool
 }
 
-// opsCardAllowed 快讯、客户投稿：运营群同时收两站的卡，群成员只给测试站，正式站须是名单里的审核人（opsReviewAllowed）。
+// opsCardAllowed 快讯、客户投稿：运营群同时收两站的卡，按投递群、站点和业务线验权（opsReviewAllowed）。
 func opsCardAllowed(ev cardEvent, t cardTarget) bool {
-	return opsReviewAllowed(t.site, ev.actor, ev.chat, t.sentTo)
+	return opsReviewAllowed(t, ev.actor, ev.chat)
 }
 
 // opsResumeAllowed 恢复自动发布：名单里的审核人，在网站自动运营群里点。
@@ -79,7 +79,7 @@ func opsResumeAllowed(ev cardEvent, _ cardTarget) bool {
 // 不能从运营群跨到正式站；在原审核群照旧（feishuReviewActionAllowed）。
 func (p *publishPipeline) articleCardAllowed(ev cardEvent, t cardTarget) bool {
 	if t.opsChat {
-		return opsReviewAllowed(t.site, ev.actor, ev.chat, t.sentTo)
+		return opsReviewAllowed(t, ev.actor, ev.chat)
 	}
 	if ev.chat != "" && ev.chat == foodTalksAutoOpsChatID() {
 		return feishuReviewerAllowed(ev.actor)

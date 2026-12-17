@@ -34,7 +34,7 @@ func foodTalksAlreadyPublishedDraftError(err error) bool {
 }
 
 func publishJobCanAckManualCMS(job publishJob) bool {
-	if job.FoodTalksNewsID <= 0 || publishContentHasUncertainIntent(job) {
+	if reprintOpsLine.owns(job) || job.FoodTalksNewsID <= 0 || publishContentHasUncertainIntent(job) {
 		return false
 	}
 	switch job.Stage {
@@ -51,7 +51,7 @@ func publishJobCanAckManualCMS(job publishJob) bool {
 }
 
 func (p *publishPipeline) findOwnPublishedCMSNews(ctx context.Context, job publishJob) (foodtalks.NewsListItem, bool, error) {
-	if job.FoodTalksNewsID <= 0 || !p.hasSiteAPI(job) {
+	if reprintOpsLine.owns(job) || job.FoodTalksNewsID <= 0 || !p.hasSiteAPI(job) {
 		return foodtalks.NewsListItem{}, false, nil
 	}
 	ft, err := p.siteAPI(job)

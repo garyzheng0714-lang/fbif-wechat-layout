@@ -1,6 +1,6 @@
 package main
 
-// site_feedback_card.go — 测试站自动快讯、自动转载原卡的轻量选稿反馈区，以及抽查清单上的补报漏选表单。
+// site_feedback_card.go — 快讯、自动转载原卡的轻量选稿反馈区，以及抽查清单上的补报漏选表单。
 // 只负责飞书卡片 JSON 2.0 渲染和可反馈资格/版本判定；回调处理与转发见 site_feedback.go。
 
 import (
@@ -42,41 +42,19 @@ var (
 	}
 )
 
-// flashFeedbackVersion 判断快讯是否满足测试站自动来源的反馈条件（待审核或已自动发布、有有效版号）。
-// 满足时返回十进制版号字符串，否则返回空串；后端回调校验直接复用本函数。
+// 选稿反馈与自动发布开关无关，点发布前后均可查看依据和提意见。
 func flashFeedbackVersion(j flashJob) string {
-	if j.siteKey() != foodTalksSiteTest || !j.AutoIntake || j.Version <= 0 {
+	if j.retiredOps() || j.Version <= 0 || (j.Stage != flashStageAwaitingReview && j.Stage != flashStagePublished) {
 		return ""
 	}
-	switch j.Stage {
-	case flashStageAwaitingReview:
-		return strconv.Itoa(j.Version)
-	case flashStagePublished:
-		if j.AutoPublished {
-			return strconv.Itoa(j.Version)
-		}
-	}
-	return ""
+	return strconv.Itoa(j.Version)
 }
 
-// reprintFeedbackVersion 判断文章任务是否满足测试站自动转载的反馈条件（待审核或已自动发布、有有效审核卡版本）。
-// 满足时返回 publishReviewCardVersion(j)，否则返回空串；后端回调校验直接复用本函数。
 func reprintFeedbackVersion(j publishJob) string {
-	if !reprintOpsLine.owns(j) || j.FoodTalksSite != foodTalksSiteTest || !j.AutoIntake {
+	if !reprintOpsLine.owns(j) || j.retiredOps() || (j.Stage != publishStageAwaitingReview && j.Stage != publishStagePublished) {
 		return ""
 	}
-	if !j.draftOnTestSite() {
-		return ""
-	}
-	switch j.Stage {
-	case publishStageAwaitingReview:
-		return publishReviewCardVersion(j)
-	case publishStagePublished:
-		if j.AutoPublished {
-			return publishReviewCardVersion(j)
-		}
-	}
-	return ""
+	return publishReviewCardVersion(j)
 }
 
 func siteFeedbackCardOptionsForLine(line string) []siteFeedbackOption {
@@ -242,7 +220,7 @@ func siteFeedbackCardElements(line string, jobID int64, version string, compact 
 	return []any{headerRow, form}
 }
 
-// siteFeedbackMissedElements 抽查清单包含测试站自动发布稿时的反馈提醒与补报漏选表单。
+// siteFeedbackMissedElements 抽查清单包含自动发布稿时的反馈提醒与补报漏选表单。
 // 补报动作绑定清单中一篇合资格测试稿的 line、job_id、version，供后端验权。
 func siteFeedbackMissedElements(line string, jobID int64, version string) []any {
 	version = strings.TrimSpace(version)

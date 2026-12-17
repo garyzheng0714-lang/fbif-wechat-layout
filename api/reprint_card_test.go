@@ -56,7 +56,7 @@ func TestReprintCardIdentifiesDestinationAndNewsID(t *testing.T) {
 }
 func TestReprintCardNoMisleadingStationOrEmptyID(t *testing.T) {
 	j := reviewCardTestJob(publishStageAwaitingReview)
-	j.Flow, j.FoodTalksSite, j.AutoIntake = publishFlowAutoReprint, foodTalksSiteTest, true
+	j.Flow, j.FoodTalksSite, j.AutoIntake = publishFlowAutoReprint, foodTalksSiteMain, false
 	raw := cardJSON(t, buildReviewBatchCard([]publishJob{j}))
 	if strings.Contains(raw, "资讯编号 0") || strings.Contains(raw, "admin-we-") {
 		t.Error("未建草稿不该有管理入口")

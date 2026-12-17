@@ -134,12 +134,12 @@ func feedbackEnv(t *testing.T) *feedbackTestEnv {
 		name, site, stage, chat string
 		auto                    bool
 	}{
-		{"待审", "test", flashStageAwaitingReview, "oc_ops", false},
-		{"自动发布", "test", flashStagePublished, "oc_ops", true},
-		{"正式站", foodTalksMain.name, flashStageAwaitingReview, "oc_ops", false},
-		{"人工发布", "test", flashStagePublished, "oc_ops", false},
-		{"别的群", "test", flashStageAwaitingReview, "oc_other", false},
-		{"已下线", "test", flashStageOffline, "oc_ops", true},
+		{"待审", "production", flashStageAwaitingReview, "oc_ops", false},
+		{"自动发布", "production", flashStagePublished, "oc_ops", true},
+		{"测试站", "test", flashStageAwaitingReview, "oc_ops", false},
+		{"人工发布", "production", flashStagePublished, "oc_ops", false},
+		{"别的群", "production", flashStageAwaitingReview, "oc_other", false},
+		{"已下线", "production", flashStageOffline, "oc_ops", true},
 	} {
 		j, _, err := flashes.create("feedback-"+seed.name, "https://example.com/"+seed.name, "")
 		if err != nil {
@@ -149,7 +149,7 @@ func feedbackEnv(t *testing.T) *feedbackTestEnv {
 			j.FoodTalksSite, j.Stage, j.Version, j.CardChatID, j.CardMessageID, j.AutoIntake = seed.site, seed.stage, 1, seed.chat, "om_flash", true
 			j.Draft = &flashDraft{Title: "快讯" + seed.name, Body: []string{"正文"}}
 			if seed.stage == flashStagePublished || seed.stage == flashStageOffline {
-				j.FlashID, j.FlashURL, j.PublishedAt = 900+j.ID, "https://test.foodtalks.cn/flash/1", stamp
+				j.FlashID, j.FlashURL, j.PublishedAt = 900+j.ID, "https://www.foodtalks.cn/flash/1", stamp
 			}
 			if seed.auto {
 				j.AutoApprovedAt, j.AutoPublished, j.AutoPublishedAt, j.ReviewedBy = stamp, true, stamp, publishAutoPublishActor
@@ -164,24 +164,20 @@ func feedbackEnv(t *testing.T) *feedbackTestEnv {
 		name, flow, site, stage string
 		auto                    bool
 	}{
-		{"待审", publishFlowAutoReprint, foodTalksSiteTest, publishStageAwaitingReview, false},
-		{"自动发布", publishFlowAutoReprint, foodTalksSiteTest, publishStagePublished, true},
-		{"正式站", publishFlowAutoReprint, foodTalksSiteMain, publishStageAwaitingReview, false},
-		{"普通文章", "", foodTalksSiteTest, publishStageAwaitingReview, false},
+		{"待审", publishFlowAutoReprint, foodTalksSiteMain, publishStageAwaitingReview, false},
+		{"自动发布", publishFlowAutoReprint, foodTalksSiteMain, publishStagePublished, true},
+		{"测试站", publishFlowAutoReprint, foodTalksSiteTest, publishStageAwaitingReview, false},
+		{"普通文章", "", foodTalksSiteMain, publishStageAwaitingReview, false},
 	} {
 		j, _, err := jobs.createSeeded("wx:feedback-"+seed.name, "https://mp.weixin.qq.com/s/"+seed.name, func(j *publishJob) {
 			j.Flow, j.FoodTalksSite, j.Stage, j.Title = seed.flow, seed.site, seed.stage, "转载"+seed.name
 			j.RiskLevel, j.ReviewDeliveryChatIDs, j.ReviewCardMsgID = riskcheck.LevelPass, []string{"oc_ops"}, "om_reprint"
 			if seed.auto {
 				j.AutoApprovedAt, j.AutoPublished, j.AutoPublishedAt, j.ReviewedBy = stamp, true, stamp, publishAutoPublishActor
-				j.ArticleURL = "https://test.foodtalks.cn/news/1"
+				j.ArticleURL = "https://www.foodtalks.cn/news/1"
 			}
 		})
 		if err != nil {
-			t.Fatal(err)
-		}
-		// 建单时自动发布开关开着（AutoIntake），才是测试站自动来源的稿。
-		if j, _, err = jobs.UpdateIf(j.ID, func(publishJob) bool { return true }, func(j *publishJob) { j.AutoIntake = true }); err != nil {
 			t.Fatal(err)
 		}
 		env.reprints[seed.name] = j
@@ -260,7 +256,7 @@ func TestSiteFeedbackBothTransports(t *testing.T) {
 		t.Fatalf("Webhook 回包 %v", resp)
 	}
 	first := env.feed.last()
-	want := map[string]any{"action": "ops_feedback", "site": "test", "line": "flash", "job_id": float64(flash.ID), "version": flashFeedbackVersion(flash),
+	want := map[string]any{"action": "ops_feedback", "site": "production", "line": "flash", "job_id": float64(flash.ID), "version": flashFeedbackVersion(flash),
 		"actor": "ou_reviewer", "opinion": "ordinary", "note": "每月例行披露，\n没有新变化", "occurred_at": time.UnixMilli(created.UnixMilli()).UTC().Format(time.RFC3339Nano)}
 	if len(first.body) != len(want) {
 		t.Fatalf("请求体多了或少了字段 %s", first.raw)
@@ -428,11 +424,11 @@ func TestSiteFeedbackRejectsWithoutCalling(t *testing.T) {
 		{"卡发在别的群", "ou_reviewer", "oc_ops", "e4", feedbackValue("ops_feedback", "flash", env.flashes["别的群"].ID, flashFeedbackVersion(env.flashes["别的群"])), flashOpinion(env.flashes["别的群"].ID, "right", ""), false, false, "审核资格"},
 		{"open_id 不合法", "ou bad", "oc_ops", "e5", feedbackValue("ops_feedback", "flash", f.ID, fv), opinion, false, false, "认不出"},
 		{"旧版本", "ou_reviewer", "oc_ops", "e6", feedbackValue("ops_feedback", "flash", f.ID, "0"), opinion, false, false, "卡片已更新"},
-		{"正式站快讯", "ou_reviewer", "oc_ops", "e7", feedbackValue("ops_feedback", "flash", env.flashes["正式站"].ID, "1"), flashOpinion(env.flashes["正式站"].ID, "right", ""), false, false, "反馈范围"},
-		{"正式站快讯群成员", "ou_member", "oc_ops", "e8", feedbackValue("ops_feedback", "flash", env.flashes["正式站"].ID, "1"), flashOpinion(env.flashes["正式站"].ID, "right", ""), false, true, "审核资格"},
-		{"正式站转载", "ou_reviewer", "oc_ops", "e9", feedbackValue("ops_feedback", "reprint", env.reprints["正式站"].ID, publishReviewCardVersion(env.reprints["正式站"])), map[string]any{siteFeedbackFieldName("opinion", "reprint", env.reprints["正式站"].ID): "right"}, false, false, "反馈范围"},
+		{"测试站快讯", "ou_reviewer", "oc_ops", "e7", feedbackValue("ops_feedback", "flash", env.flashes["测试站"].ID, "1"), flashOpinion(env.flashes["测试站"].ID, "right", ""), false, false, retiredOpsMessage},
+		{"测试站快讯群成员", "ou_member", "oc_ops", "e8", feedbackValue("ops_feedback", "flash", env.flashes["测试站"].ID, "1"), flashOpinion(env.flashes["测试站"].ID, "right", ""), false, true, retiredOpsMessage},
+		{"测试站转载", "ou_reviewer", "oc_ops", "e9", feedbackValue("ops_feedback", "reprint", env.reprints["测试站"].ID, publishReviewCardVersion(env.reprints["测试站"])), map[string]any{siteFeedbackFieldName("opinion", "reprint", env.reprints["测试站"].ID): "right"}, false, false, retiredOpsMessage},
 		{"普通文章", "ou_reviewer", "oc_ops", "e10", feedbackValue("ops_feedback", "reprint", env.reprints["普通文章"].ID, publishReviewCardVersion(env.reprints["普通文章"])), map[string]any{siteFeedbackFieldName("opinion", "reprint", env.reprints["普通文章"].ID): "right"}, false, false, "反馈范围"},
-		{"人工发布的快讯", "ou_reviewer", "oc_ops", "e11", feedbackValue("ops_feedback", "flash", env.flashes["人工发布"].ID, "1"), flashOpinion(env.flashes["人工发布"].ID, "right", ""), false, false, "反馈范围"},
+		{"人工发布快讯旧版本", "ou_reviewer", "oc_ops", "e11", feedbackValue("ops_feedback", "flash", env.flashes["人工发布"].ID, "99"), flashOpinion(env.flashes["人工发布"].ID, "right", ""), false, false, "卡片已更新"},
 		{"快讯编号拿去当转载", "ou_reviewer", "oc_ops", "e12", feedbackValue("ops_feedback", "reprint", f.ID, fv), map[string]any{siteFeedbackFieldName("opinion", "reprint", f.ID): "right"}, false, false, "卡片已更新"},
 		{"转载版本拿去当快讯", "ou_reviewer", "oc_ops", "e13", feedbackValue("ops_feedback", "flash", r.ID, rv), flashOpinion(r.ID, "right", ""), false, false, "卡片已更新"},
 		{"不认识的线", "ou_reviewer", "oc_ops", "e14", feedbackValue("ops_feedback", "article", f.ID, fv), opinion, false, false, "不完整"},
@@ -444,14 +440,18 @@ func TestSiteFeedbackRejectsWithoutCalling(t *testing.T) {
 		{"看依据也要权限", "ou_stranger", "oc_ops", "e19", feedbackValue("ops_basis", "flash", f.ID, fv), nil, false, false, "审核资格"},
 		{"已下线的快讯不再收意见", "ou_reviewer", "oc_ops", "e20", feedbackValue("ops_feedback", "flash", env.flashes["已下线"].ID, "1"), flashOpinion(env.flashes["已下线"].ID, "right", ""), false, false, "反馈范围"},
 		{"补报锚点是人工发布的", "ou_reviewer", "oc_ops", "e21", feedbackValue("ops_missed", "flash", env.flashes["人工发布"].ID, "1"), map[string]any{siteFeedbackFieldName("opinion", "flash", env.flashes["人工发布"].ID): "flash", siteFeedbackFieldName("url", "flash", env.flashes["人工发布"].ID): "https://example.com/x"}, false, false, "补报要从"},
-		{"补报锚点是正式站", "ou_reviewer", "oc_ops", "e22", feedbackValue("ops_missed", "reprint", env.reprints["正式站"].ID, publishReviewCardVersion(env.reprints["正式站"])), map[string]any{siteFeedbackFieldName("opinion", "reprint", env.reprints["正式站"].ID): "flash", siteFeedbackFieldName("url", "reprint", env.reprints["正式站"].ID): "https://example.com/x"}, false, false, "反馈范围"},
+		{"补报锚点是测试站", "ou_reviewer", "oc_ops", "e22", feedbackValue("ops_missed", "reprint", env.reprints["测试站"].ID, publishReviewCardVersion(env.reprints["测试站"])), map[string]any{siteFeedbackFieldName("opinion", "reprint", env.reprints["测试站"].ID): "flash", siteFeedbackFieldName("url", "reprint", env.reprints["测试站"].ID): "https://example.com/x"}, false, false, retiredOpsMessage},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(deploymentWritesPausedEnv, map[bool]string{true: "1"}[tc.paused])
 			t.Setenv("FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS", map[bool]string{true: "1"}[tc.members])
 			out := env.click(tc.actor, tc.chat, tc.event, tc.value, tc.form)
-			if out.toastType != "error" || !strings.Contains(out.toastContent, tc.want) || out.card != nil {
+			kind := "error"
+			if tc.want == retiredOpsMessage {
+				kind = "info"
+			}
+			if out.toastType != kind || !strings.Contains(out.toastContent, tc.want) || out.card != nil {
 				t.Fatalf("%+v，应含 %q", out, tc.want)
 			}
 		})

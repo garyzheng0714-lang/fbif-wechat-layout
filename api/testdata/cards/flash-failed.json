@@ -4,7 +4,7 @@
       {
         "tag": "div",
         "text": {
-          "content": "**某品牌推出新品**",
+          "content": "**[某品牌推出新品](https://example.com/a)**",
           "tag": "lark_md"
         }
       },
@@ -90,6 +90,33 @@
       },
       {
         "columns": [
+          {
+            "elements": [
+              {
+                "behaviors": [
+                  {
+                    "type": "callback",
+                    "value": {
+                      "action": "flash_retry",
+                      "flash_id": 41,
+                      "version": 1
+                    }
+                  }
+                ],
+                "size": "small",
+                "tag": "button",
+                "text": {
+                  "content": "重试",
+                  "tag": "plain_text"
+                },
+                "type": "primary",
+                "width": "default"
+              }
+            ],
+            "tag": "column",
+            "vertical_align": "center",
+            "width": "auto"
+          },
           {
             "elements": [
               {
