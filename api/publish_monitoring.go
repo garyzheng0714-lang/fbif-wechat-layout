@@ -25,6 +25,7 @@ const (
 type publishMonitoringStatus struct {
 	AutoPublish                []opsLineStatus `json:"auto_publish"` // 一条运营线一项，顺序同 opsLines
 	spotcheckFailures          int
+	reviewExpiryFailures       int
 	Ready                      bool   `json:"ready"`
 	CheckedAt                  string `json:"checked_at"`
 	StoreValid                 bool   `json:"store_valid"`
@@ -122,10 +123,11 @@ func (s *publishMonitoringStatus) changesWhenOlderThan(now time.Time, age int64,
 
 // publishLineFailures 文章任务库以外几条线里要找人的篇数。
 type publishLineFailures struct {
-	FlashSafety       opsSafety
-	SpotcheckFailures int
-	Flash             int
-	Contrib           int
+	FlashSafety          opsSafety
+	SpotcheckFailures    int
+	ReviewExpiryFailures int
+	Flash                int
+	Contrib              int
 }
 
 // credentialInvalid 来自最近一次 FoodTalks 鉴权结论：它不依赖任务积压，
@@ -146,6 +148,7 @@ func currentPublishMonitoring(store *publishJobStore, credentialInvalid bool, li
 		FoodTalksCredentialInvalid: credentialInvalid,
 		FlashFailed:                lines.Flash,
 		spotcheckFailures:          lines.SpotcheckFailures,
+		reviewExpiryFailures:       lines.ReviewExpiryFailures,
 		AutoPublish:                opsStatuses(lines, nil, now),
 		ContribFailed:              lines.Contrib,
 	}
@@ -436,6 +439,13 @@ func contribMonitoringSignals(status *publishMonitoringStatus) []publishMonitori
 func spotcheckMonitoringSignals(status *publishMonitoringStatus) []publishMonitoringSignal {
 	return []publishMonitoringSignal{
 		{status.spotcheckFailures >= jobline.AlertAfterFailures, "spotcheck_failed", publishMonitoringAlert, publishMonitoringHint{"自动发布抽查清单连续三次没有发到网站自动运营群", "查排版工具日志中的抽查清单报错，核对运营群和审核应用的发卡权限，修好后会自动重试"}},
+	}
+}
+
+func reviewExpiryMonitoringSignals(status *publishMonitoringStatus) []publishMonitoringSignal {
+	return []publishMonitoringSignal{
+		{status.reviewExpiryFailures >= jobline.AlertAfterFailures, "reprint_review_expiry_failed", publishMonitoringAlert,
+			publishMonitoringHint{"测试站转载审核卡连续三次未能按时关闭", "查排版工具日志中的转载关卡错误和任务库读写情况，修好后会自动重试"}},
 	}
 }
 

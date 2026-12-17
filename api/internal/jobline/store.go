@@ -106,7 +106,7 @@ func (s *Store[J]) List() ([]J, error) {
 	return jobs, nil
 }
 
-// readWith 读出全部任务交给 fn，fn 跑完才放锁：要和另一条线的库在同一时刻读时用（site_ops_stale.go）。
+// ReadWith 在锁内读任务，fn 只保留需要的摘要，避免把整份正文留在队列里。
 func (s *Store[J]) ReadWith(fn func(jobs []J) error) error {
 	s.Mu.Lock()
 	defer s.Mu.Unlock()

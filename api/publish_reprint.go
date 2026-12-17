@@ -243,7 +243,7 @@ func (*reprintOps) rejectedToast() string { return "不发了" }
 
 func (*reprintOps) rejectedStatus(job publishJob) string {
 	if job.ReviewedBy == publishStaleCleanupActor {
-		return "不发 · 系统清理"
+		return "已关闭"
 	}
 	return "不发"
 }

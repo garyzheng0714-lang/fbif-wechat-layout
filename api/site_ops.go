@@ -179,8 +179,7 @@ func (r *opsRecord) offline(by, at string) {
 func (r *opsRecord) reject(by, at, reason string) {
 	r.RejectReason = reason
 	if by == publishStaleCleanupActor {
-		r.RejectReason = ""
-		reason = "测试期旧卡清理"
+		r.RejectReason = "" // 系统关卡的说明只进操作记录和原卡，不记为编辑不发的原因。
 	}
 	r.History = append(r.History, opsAction{"reject", by, at, reason})
 }

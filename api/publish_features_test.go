@@ -216,7 +216,7 @@ func publishJobChangedKeys(was, now publishJob) string {
 }
 
 // TestPublishFeatureOrder 登记表的顺序就是启动、恢复、发布后跟进的先后：
-// 先取看门狗基线，再恢复快讯、投稿、文章，然后起状态推送、FoodTalks 手工稿认领、自动外发、手改周报、抽查清单；
+// 先取看门狗基线，再恢复快讯、投稿、文章，然后起状态推送、FoodTalks 手工稿认领、转载超时关卡、自动外发、手改周报、抽查清单；
 // 每篇恢复先补推状态、标转载补跑，再接通知、外发、校对；扫完先接首页轮播图、再问凭证。挪行先改这里并说明为什么。
 func TestPublishFeatureOrder(t *testing.T) {
 	want := []string{
@@ -229,6 +229,7 @@ func TestPublishFeatureOrder(t *testing.T) {
 		"flow: recoverJob",
 		"cms-sync: start routes",
 		"notifications: recoverJob routes monitorJob signals",
+		"reprint-expiry: start routes monitorLine signals watch",
 		"external-distribution: install start recoverJob published routes monitorJob signals",
 		"proofread: recoverJob routes monitorJob",
 		"source-resync: routes monitorJob",

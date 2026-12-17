@@ -109,7 +109,7 @@ func TestReviewBatchStatusReadsStageTable(t *testing.T) {
 	reprint.Flow = publishFlowAutoReprint
 	cleaned := reprint
 	cleaned.ReviewedBy = publishStaleCleanupActor
-	for job, w := range map[*publishJob]string{&auto: "已自动发布/green", &reprint: "不发/neutral", &cleaned: "不发 · 系统清理/neutral"} {
+	for job, w := range map[*publishJob]string{&auto: "已自动发布/green", &reprint: "不发/neutral", &cleaned: "已关闭/neutral"} {
 		if text, color := reviewBatchStatus(*job); text+"/"+color != w {
 			t.Errorf("%+v：%s/%s，应是 %s", job.Stage, text, color, w)
 		}

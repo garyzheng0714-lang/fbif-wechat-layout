@@ -80,10 +80,15 @@ func publishFeatures() []publishFeature {
 			routes: func(mux *http.ServeMux, p *publishPipeline, auth *authService) {
 				registerPublishDeliverySettingsRoutes(mux, p, auth)
 				registerPublishNotificationRoutes(mux, p, auth)
-				registerStaleReviewRoutes(mux, p, auth)
 			},
 			monitorJob: monitorNotificationJob,
 			signals:    notificationMonitoringSignals},
+		{name: "reprint-expiry", start: (*publishPipeline).startReviewExpiry, routes: registerStaleReviewRoutes,
+			monitorLine: func(p *publishPipeline, lines *publishLineFailures, _ time.Time) {
+				lines.ReviewExpiryFailures = int(p.staleReviews.expiry.failures.Load())
+			},
+			signals: reviewExpiryMonitoringSignals,
+			watch:   func(p *publishPipeline, notify func()) { p.staleReviews.expiry.notify = notify }},
 		{name: "external-distribution",
 			install:    installExternalDistribution,
 			start:      (*publishPipeline).startExternalAutoDistribution,

@@ -163,6 +163,14 @@ func (d *Doc[D]) Read() (D, error) {
 	return d.ReadLocked()
 }
 
+// Snapshot 只读磁盘现状。演练时不触发首读迁移，也不占用正式打开时的迁移机会。
+func (d *Doc[D]) Snapshot() (D, error) {
+	d.Mu.Lock()
+	defer d.Mu.Unlock()
+	view := Doc[D]{Path: d.Path, Spec: d.Spec, opened: true}
+	return view.ReadLocked()
+}
+
 // OnWrite 登记写盘后的回调；锁里改，免得和正在写盘的 goroutine 抢。
 func (d *Doc[D]) OnWrite(fn func()) {
 	d.Mu.Lock()

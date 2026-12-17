@@ -1,27 +1,65 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"fbif-wechat-layout/api/internal/beijing"
 	"fbif-wechat-layout/api/internal/statuscallback"
 )
 
-// 2026-12-13 北京时间 18:04 开了自动发布。即使把日期填错，也不能关掉之后留给人看的稿子。
-var staleReviewCutoff = time.Date(2026, 12, 13, 18, 4, 0, 0, beijing.Zone)
+const reprintReviewTimeout = 30 * time.Hour
+
+// 按号和到期关卡只读文章库。任务号在不同库里可能相同。
+func (j publishJob) reviewCloseBlocked() string {
+	switch {
+	case !reprintOpsLine.owns(j):
+		return "不是自动转载"
+	case j.FoodTalksSite != foodTalksSiteTest || !j.draftOnTestSite():
+		return "不属于测试站"
+	case j.Stage != publishStageAwaitingReview:
+		return "已不在待审核状态"
+	case j.ReviewedBy != "" || j.ReviewedAt != "" || j.ReviewAction != "":
+		return "已有审核决定"
+	case j.TrailerRepairState != "":
+		return "排版修复尚未完成"
+	}
+	return ""
+}
+
+// 第一次进审核的时刻不会因重排或改稿重置。只有缺值才回退到建单时间。
+func (j publishJob) reviewDeadline() time.Time {
+	if j.reviewCloseBlocked() != "" {
+		return time.Time{}
+	}
+	entered := j.ReviewEnteredAt
+	if entered == "" {
+		entered = j.CreatedAt
+	}
+	at, err := time.Parse(time.RFC3339, entered)
+	if err != nil || at.IsZero() {
+		return time.Time{}
+	}
+	return at.Add(reprintReviewTimeout)
+}
+
+func (j publishJob) reviewExpired(now time.Time) bool {
+	at := j.reviewDeadline()
+	return !at.IsZero() && !at.After(now)
+}
 
 type staleReviewRequest struct {
-	Site     string    `json:"site"`
-	Before   time.Time `json:"before"`
-	DryRun   *bool     `json:"dry_run"`
+	Site     string  `json:"site"`
+	JobIDs   []int64 `json:"job_ids"`
+	DryRun   *bool   `json:"dry_run"`
 	Expected struct {
-		Flash   *int `json:"flash"`
 		Reprint *int `json:"reprint"`
 	} `json:"expected"`
 }
@@ -52,63 +90,61 @@ func (s *staleReviewList) addJob(id int64, cb statuscallback.Record) {
 	}
 }
 
-// 只把编号和审核版本留在队列里，不让几百篇正文一直占着内存。
+// 排队只记任务号和卡片版本，不留整篇正文。
 type staleReviewTask struct {
-	line           opsLine
-	id             int64
-	flashVersion   int
-	reprintVersion string
+	id      int64
+	version string
+}
+
+type staleReviewSkip struct {
+	ID     int64  `json:"id"`
+	Reason string `json:"reason"`
 }
 
 type staleReviewPlan struct {
-	Flash   staleReviewList `json:"flash"`
-	Reprint staleReviewList `json:"reprint"`
+	Reprint staleReviewList   `json:"reprint"`
+	Skipped []staleReviewSkip `json:"skipped"`
 	tasks   []staleReviewTask
 }
 
-func enteredBefore(entered, created string, before time.Time) bool {
-	if entered == "" {
-		entered = created
-	}
-	at, err := time.Parse(time.RFC3339, entered)
-	return err == nil && !at.IsZero() && at.Before(before)
-}
-
-func (j flashJob) staleReview(before time.Time) bool {
-	return j.target() == foodTalksSiteTest && j.Stage == flashStageAwaitingReview &&
-		enteredBefore(j.ReviewEnteredAt, j.CreatedAt, before)
-}
-
-func (j publishJob) staleReview(before time.Time) bool {
-	return reprintOpsLine.owns(j) && j.FoodTalksSite == foodTalksSiteTest &&
-		j.draftOnTestSite() && j.Stage == publishStageAwaitingReview && j.TrailerRepairState == "" &&
-		enteredBefore(j.ReviewEnteredAt, j.CreatedAt, before)
-}
-
-func (p *publishPipeline) staleReviewPlan(before time.Time) (staleReviewPlan, error) {
+func (p *publishPipeline) staleReviewPlan(ids []int64) (staleReviewPlan, error) {
 	empty := staleReviewIDs{IDs: []int64{}}
-	list := staleReviewList{staleReviewIDs: empty, MissingCallback: empty, GoneCallback: empty}
-	plan := staleReviewPlan{Flash: list, Reprint: list}
-	s, err := p.opsSnapshot()
+	plan := staleReviewPlan{
+		Reprint: staleReviewList{staleReviewIDs: empty, MissingCallback: empty, GoneCallback: empty},
+		Skipped: []staleReviewSkip{},
+	}
+	doc, err := p.store.Snapshot()
 	if err != nil {
 		return plan, err
 	}
-	for _, line := range opsLines {
-		plan.tasks = append(plan.tasks, line.staleReviews(s, before, line.staleList(&plan))...)
+	jobs := doc.Jobs
+	byID := make(map[int64]*publishJob, len(jobs))
+	for i := range jobs {
+		byID[jobs[i].ID] = &jobs[i]
+	}
+	seen := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		j := byID[id]
+		var why string
+		switch {
+		case id <= 0:
+			why = "任务号必须是正整数"
+		case seen[id]:
+			why = "任务号重复"
+		case j == nil:
+			why = "未找到文章任务"
+		default:
+			why = j.reviewCloseBlocked()
+		}
+		seen[id] = true
+		if why != "" {
+			plan.Skipped = append(plan.Skipped, staleReviewSkip{id, why})
+			continue
+		}
+		plan.Reprint.addJob(id, j.StatusCallback)
+		plan.tasks = append(plan.tasks, staleReviewTask{id, publishReviewCardVersion(*j)})
 	}
 	return plan, nil
-}
-
-// opsSnapshot 先锁较大的文章库，读完快讯库再放锁：两边条数来自同一时刻（先文章后快讯，只在这里两本一起读）。
-func (p *publishPipeline) opsSnapshot() (opsSnapshot, error) {
-	var s opsSnapshot
-	err := p.store.ReadWith(func(jobs []publishJob) error {
-		var err error
-		s.articles = jobs
-		s.flashes, err = p.flash.store.List()
-		return err
-	})
-	return s, err
 }
 
 type staleReviewCounts struct {
@@ -119,25 +155,26 @@ type staleReviewCounts struct {
 }
 
 type staleReviewFailure struct {
-	Line  string `json:"line"`
 	ID    int64  `json:"id"`
 	Error string `json:"error"`
 }
 
 type staleReviewProgress struct {
 	State      string               `json:"state"`
-	Before     string               `json:"before,omitempty"`
 	StartedAt  string               `json:"started_at,omitempty"`
 	FinishedAt string               `json:"finished_at,omitempty"`
-	Flash      staleReviewCounts    `json:"flash"`
 	Reprint    staleReviewCounts    `json:"reprint"`
+	ClosedIDs  []int64              `json:"closed_ids,omitempty"`
+	Skipped    []staleReviewSkip    `json:"skipped"`
 	Errors     []staleReviewFailure `json:"errors,omitempty"`
 }
 
-// 任务库只有一个写进程。进度只记本次运行，重启后重新空跑，以两本任务库里的实际状态为准。
+// 自动关与按号关串行。GET 只看管理员发起的这一批，重启后以任务库为准。
 type staleReviewCleanup struct {
+	runMu    sync.Mutex
 	mu       sync.Mutex
 	progress staleReviewProgress
+	expiry   reviewExpiry
 }
 
 func (c *staleReviewCleanup) snapshot() staleReviewProgress {
@@ -147,6 +184,8 @@ func (c *staleReviewCleanup) snapshot() staleReviewProgress {
 	if out.State == "" {
 		out.State = "idle"
 	}
+	out.ClosedIDs = slices.Clone(out.ClosedIDs)
+	out.Skipped = slices.Clone(out.Skipped)
 	out.Errors = slices.Clone(out.Errors)
 	return out
 }
@@ -167,20 +206,16 @@ func (p *publishPipeline) startStaleReviews(w http.ResponseWriter, r *http.Reque
 	var req staleReviewRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&req) != nil || dec.Decode(new(any)) != io.EOF || req.DryRun == nil {
-		writeError(w, http.StatusBadRequest, "请提交一份 JSON，写明 site、before 和布尔值 dry_run")
+	if dec.Decode(&req) != nil || dec.Decode(new(any)) != io.EOF || req.DryRun == nil || len(req.JobIDs) == 0 {
+		writeError(w, http.StatusBadRequest, "请提交一份 JSON，写明 site、非空的 job_ids 和布尔值 dry_run")
 		return
 	}
 	if req.Site != foodTalksSiteTest {
-		writeError(w, http.StatusBadRequest, "只允许清理测试站旧卡")
+		writeError(w, http.StatusBadRequest, "只允许关闭测试站自动转载审核卡")
 		return
 	}
-	if req.Before.IsZero() || req.Before.After(pipelineNow(p)) || req.Before.After(staleReviewCutoff) {
-		writeError(w, http.StatusBadRequest, "before 必填，不能晚于当前时间或测试站开启自动发布的时间")
-		return
-	}
-	if p.flash == nil || p.flash.store == nil || p.store == nil {
-		writeError(w, http.StatusServiceUnavailable, "快讯和转载任务库必须都可用")
+	if p.store == nil {
+		writeError(w, http.StatusServiceUnavailable, "文章任务库不可用")
 		return
 	}
 	c := &p.staleReviews
@@ -192,7 +227,7 @@ func (p *publishPipeline) startStaleReviews(w http.ResponseWriter, r *http.Reque
 			return
 		}
 	}
-	plan, err := p.staleReviewPlan(req.Before)
+	plan, err := p.staleReviewPlan(req.JobIDs)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -201,52 +236,93 @@ func (p *publishPipeline) startStaleReviews(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusOK, plan)
 		return
 	}
-	expected := req.Expected
-	if expected.Flash == nil || expected.Reprint == nil || *expected.Flash != plan.Flash.Count || *expected.Reprint != plan.Reprint.Count {
+	if req.Expected.Reprint == nil || *req.Expected.Reprint != plan.Reprint.Count {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "请核对最新条数后再执行", "actual": plan})
 		return
 	}
-	start := staleReviewProgress{
-		State: "running", Before: req.Before.UTC().Format(time.RFC3339Nano), StartedAt: pipelineNow(p).Format(time.RFC3339),
-		Flash: staleReviewCounts{Total: plan.Flash.Count}, Reprint: staleReviewCounts{Total: plan.Reprint.Count},
+	c.progress = staleReviewProgress{
+		State: "running", StartedAt: pipelineNow(p).Format(time.RFC3339),
+		Reprint: staleReviewCounts{Total: len(req.JobIDs), Skipped: len(plan.Skipped)}, Skipped: plan.Skipped,
 	}
-	c.progress = start
-	go p.closeStaleReviews(req.Before, plan.tasks)
-	writeJSON(w, http.StatusAccepted, start)
+	go p.closeStaleReviews(context.Background(), plan.tasks, false)
+	writeJSON(w, http.StatusAccepted, c.progress)
 }
 
-func (p *publishPipeline) closeStaleReviews(before time.Time, tasks []staleReviewTask) {
+func (p *publishPipeline) closeStaleReviews(ctx context.Context, tasks []staleReviewTask, timedOut bool) error {
 	c := &p.staleReviews
+	c.runMu.Lock()
+	defer c.runMu.Unlock()
 	state := "done"
+	var firstErr error
+	closed := 0
 	for i, task := range tasks {
-		if i > 0 {
-			time.Sleep(time.Second / 2) // 上一条处理完再等半秒，慢请求返回后也不补赶。
-		}
-		if publishWorkersPaused() {
+		if (i > 0 && !sleepCtx(ctx, time.Second/2)) || ctx.Err() != nil || publishWorkersPaused() {
 			state = "paused"
 			break
 		}
-		closed, err := p.closeStaleReview(task, before)
+		why, err := p.closeStaleReview(task, timedOut)
+		if err != nil && firstErr == nil {
+			firstErr = fmt.Errorf("任务 %d 关卡失败：%w", task.id, err)
+		}
+		if err == nil && why == "" {
+			closed++
+		}
+		if timedOut {
+			continue
+		}
 		c.mu.Lock()
-		counts := task.line.staleCounts(&c.progress)
 		switch {
 		case err != nil:
-			counts.Failed++
-			c.progress.Errors = append(c.progress.Errors, staleReviewFailure{task.line.info().name, task.id, err.Error()})
-		case closed:
-			counts.Closed++
+			c.progress.Reprint.Failed++
+			c.progress.Errors = append(c.progress.Errors, staleReviewFailure{task.id, err.Error()})
+		case why != "":
+			c.progress.Reprint.Skipped++
+			c.progress.Skipped = append(c.progress.Skipped, staleReviewSkip{task.id, why})
 		default:
-			counts.Skipped++
+			c.progress.Reprint.Closed++
+			c.progress.ClosedIDs = append(c.progress.ClosedIDs, task.id)
 		}
 		c.mu.Unlock()
 	}
-	c.mu.Lock()
-	c.progress.State = state
-	c.progress.FinishedAt = pipelineNow(p).Format(time.RFC3339)
-	c.mu.Unlock()
+	if timedOut {
+		if closed > 0 {
+			log.Printf("publish: 测试站自动转载超时关闭 %d 张审核卡", closed)
+		}
+	} else {
+		c.mu.Lock()
+		c.progress.State = state
+		c.progress.FinishedAt = pipelineNow(p).Format(time.RFC3339)
+		c.mu.Unlock()
+	}
+	return firstErr
 }
 
-// 和人点不发共用写锁。只关仍在等同一版的稿，不拿排队前的快照覆盖人。
-func (p *publishPipeline) closeStaleReview(task staleReviewTask, before time.Time) (bool, error) {
-	return task.line.closeStale(p, task, before)
+// 和人点不发共用写锁。写入前重读同一版，避免排队时覆盖编辑决定。
+func (p *publishPipeline) closeStaleReview(task staleReviewTask, timedOut bool) (string, error) {
+	var why string
+	_, changed, err := p.store.UpdateIf(task.id, func(j publishJob) bool {
+		why = j.reviewCloseBlocked()
+		if why != "" {
+			return false
+		}
+		switch {
+		case publishWorkersPaused():
+			why = "部署期间暂停写入"
+		case task.version != publishReviewCardVersion(j):
+			why = "审核版本已变更"
+		case timedOut && !j.reviewExpired(pipelineNow(p)):
+			why = "未到关闭时间或时间无法核实"
+		}
+		return why == ""
+	}, func(j *publishJob) {
+		reason := "编辑部统一清理，系统已关闭"
+		if timedOut {
+			reason = fmt.Sprintf("满 %d 小时无人处理，系统已关闭", reprintReviewTimeout/time.Hour)
+		}
+		j.rejectReview(publishStaleCleanupActor, pipelineNow(p).Format(time.RFC3339), reason, "")
+	})
+	if changed {
+		p.dispatchPublishNotification(task.id)
+	}
+	return why, err
 }

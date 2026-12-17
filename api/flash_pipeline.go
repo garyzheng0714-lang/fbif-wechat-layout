@@ -660,7 +660,17 @@ func flashApproveBlocked(j flashJob, version int) string {
 }
 
 func (p *flashPipeline) reject(id int64, version int, operator string, reasons ...string) (flashJob, error) {
-	updated, swapped, err := p.rejectIf(id, version, operator, optionalReason(reasons), time.Time{})
+	now := p.now().UTC().Format(time.RFC3339)
+	updated, swapped, err := p.store.UpdateIf(id, func(j flashJob) bool {
+		return operator != publishStaleCleanupActor && j.Version == version &&
+			(j.Stage == flashStageAwaitingReview || j.Stage == flashStageChecking || j.Stage == flashStageFailed && !j.AutoPublished)
+	}, func(j *flashJob) {
+		j.Stage = flashStageRejected
+		j.opsRecord.reject(operator, now, optionalReason(reasons))
+		j.ReviewedBy = operator
+		j.ReviewedAt = now
+		j.RetryAt = ""
+	})
 	if err != nil {
 		return flashJob{}, err
 	}
@@ -668,28 +678,6 @@ func (p *flashPipeline) reject(id int64, version int, operator string, reasons .
 		return updated, errors.New("这条已经处理过了（" + flashStageLabel(updated.Stage) + "）")
 	}
 	return updated, nil
-}
-
-func (p *flashPipeline) rejectIf(id int64, version int, operator, reason string, before time.Time) (flashJob, bool, error) {
-	now := p.now().UTC().Format(time.RFC3339)
-	return p.store.UpdateIf(id, func(j flashJob) bool {
-		if j.Version != version {
-			return false
-		}
-		if operator == publishStaleCleanupActor {
-			return !publishWorkersPaused() && j.staleReview(before)
-		}
-		return j.Stage == flashStageAwaitingReview || j.Stage == flashStageChecking || j.Stage == flashStageFailed && !j.AutoPublished
-	}, func(j *flashJob) {
-		j.Stage = flashStageRejected
-		j.opsRecord.reject(operator, now, reason)
-		j.ReviewedBy = operator
-		j.ReviewedAt = now
-		j.RetryAt = ""
-		if operator == publishStaleCleanupActor && j.CardMessageID != "" {
-			j.CardUpdateState = publishNotificationStatePending
-		}
-	})
 }
 
 // edit 人在卡上改好标题、正文点了改好并发布：版本加一、重新查，查完能发就直接发（stepCheck），不用再点一次。

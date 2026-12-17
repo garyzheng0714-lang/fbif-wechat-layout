@@ -91,6 +91,9 @@ func (p *publishPipeline) scheduleReviewBatchCardRefresh(jobID int64) {
 
 func (p *publishPipeline) dispatchPublishNotification(jobID int64) {
 	claimed, swapped, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
+		if current.NotificationKind == publishNotificationReviewPending && current.reviewExpired(pipelineNow(p)) {
+			return false // 重启补送或重试时已超时，交给关卡流程，不能先向群里补发一张待审卡。
+		}
 		return current.NotificationKind != "" && current.NotificationState == publishNotificationStatePending
 	}, func(j *publishJob) {
 		j.NotificationState = publishNotificationStateSending

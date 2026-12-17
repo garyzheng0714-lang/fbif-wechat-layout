@@ -237,6 +237,38 @@ Content-Type: application/json
    - 编辑真实姓名：人工审核取点通过的那个人在审核群里的名字，自动审核按第 12 节取本站署名，公开那一刻写进正文最后一段「责任编辑：X」（在文末提示之前）。人工审核读不到名字就不公开，任务停在失败、写明原因。系统署名没配就停在待审核。
 6. **状态推送**：带了 `status_callback_url` 的照 [任务状态推送约定](publish-status-callback.md) 推，`job` 里同样带 `flow`、`foodtalks_site`。
 
+### 11.3 测试站转载审核卡关闭（2026-12-17）
+
+只有 `foodtalks_site=test`、`flow=auto_reprint` 且仍在等审核的文章适用。首次进入审核满 30 小时，系统关闭原卡。按 `review_entered_at` 计时，仅缺值时用 `created_at`，无法解析或零值不自动关。重审、重启都不重新计时。正式站、快讯、投稿和普通稿不参与。
+
+超级管理员登录排版工具后，可向 `POST /api/publish/ops/close-stale-reviews` 提交文章任务号，提前关闭指定的卡。普通管理员和服务令牌都无权调用。只收测试站，必须明确写布尔值 `dry_run`。使用排版任务号，勿填 FoodTalks 资讯编号。
+
+1. 先演练。提交 `{"site":"test","job_ids":[101,102,103],"dry_run":true}`，返回 200。以下示例中只有 101 会关。未登记回调、回调已返回 410 的任务也会关，另外列出便于核对。
+
+```json
+{
+  "reprint": {
+    "count": 1, "ids": [101],
+    "missing_callback": {"count": 0, "ids": []},
+    "gone_callback": {"count": 0, "ids": []}
+  },
+  "skipped": [{"id": 102, "reason": "已不在待审核状态"}, {"id": 103, "reason": "未找到文章任务"}]
+}
+```
+
+2. 确认名单后，用相同的任务号提交 `{"site":"test","job_ids":[101,102,103],"dry_run":false,"expected":{"reprint":1}}`。预计条数取演练的 `reprint.count`。缺少条数或重新核对时条数变化，返回 409 和最新的 `actual`，整批未执行。已有一批在跑也返回 409。部署暂停写入时返回 503。重复编号只处理一次。
+3. 受理返回 202，`GET` 同一路径查看本次进度。`reprint.total` 包含跳过项，每个跳过项有原因，每个失败项有错误。写入前再次核对站点、流程、审核状态与版本。服务重启后进度回到 `idle`，重新演练只会选出剩下的待审任务。
+
+```json
+{
+  "state": "done", "started_at": "2026-12-17T08:00:00Z", "finished_at": "2026-12-17T08:00:01Z",
+  "reprint": {"total": 3, "closed": 1, "skipped": 2, "failed": 0},
+  "closed_ids": [101],
+  "skipped": [{"id": 102, "reason": "已不在待审核状态"}, {"id": 103, "reason": "未找到文章任务"}]
+}
+```
+
+两种关闭都按决定落盘计数。原卡只更新、不补发，FoodTalks 草稿保持原样。资讯订阅收到的是[系统关卡回执](publish-status-callback.md#9-自动运营回执2026-12-13)，不计入编辑意见。
 
 ## 12. 自动运营审核（2026-12-13）
 
@@ -266,7 +298,7 @@ Content-Type: application/json
 | `daily_limit` | 正整数，整条线每天的自动发布上限，默认 15，两站合计 |
 | `published_today` | 非负整数，按北京时间当天首次自动发出过的稿件数，两站合计。下线不退额度，人工重新发布不多算 |
 
-沿用 `alert_issues` 和 `alert_hints`。快讯暂停为 `flash_auto_paused`，转载暂停为 `reprint_auto_paused`，清单连续三次未发出为 `spotcheck_failed`。这三项不影响就绪，持续故障不因次数变化重复提醒。
+沿用 `alert_issues` 和 `alert_hints`。快讯暂停为 `flash_auto_paused`，转载暂停为 `reprint_auto_paused`，清单连续三次未发出为 `spotcheck_failed`，测试站转载超时关卡连续三次失败为 `reprint_review_expiry_failed`。这四项不影响就绪，持续故障不因次数变化重复提醒。
 
 ### 自动转载核对接口（2026-12-16）
 

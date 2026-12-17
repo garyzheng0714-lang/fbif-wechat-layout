@@ -129,20 +129,8 @@ func composeReviewBatchCard(jobs []publishJob, icons reviewCardIcons, compact bo
 		if version := reprintFeedbackVersion(job); version != "" {
 			elements = append(elements, siteFeedbackCardElements(opsReprint, job.ID, version, compact)...)
 		}
-		if reprintOpsLine.owns(job) && job.Stage == publishStageRejected && job.ReviewedBy != publishStaleCleanupActor {
-			reason := reasonLabel(job.RejectReason)
-			if job.RejectNote != "" {
-				if reason != "" {
-					reason += "，"
-				}
-				reason += feishucard.SafeText(job.RejectNote, siteFeedbackNoteMaxRunes)
-			}
-			if job.MachineReview == reviewBlock && reason == "" {
-				reason = feishucard.SafeText(job.MachineReviewReason, 160)
-			}
-			if reason != "" {
-				elements = append(elements, map[string]any{"tag": "markdown", "content": "不发原因：" + reason})
-			}
+		if info := reprintRejectionText(job); info != "" {
+			elements = append(elements, map[string]any{"tag": "markdown", "content": info})
 		}
 		if job.AutoPublished && job.Stage == publishStageOffline {
 			elements = append(elements, map[string]any{"tag": "markdown", "content": "下线原因：" + reasonLabel(job.UnpublishReason)})
@@ -314,6 +302,36 @@ func reviewBatchCardTitleFor(jobs []publishJob) string {
 		return "FoodTalks 测试站自动转载"
 	}
 	return reviewBatchCardTitle
+}
+
+// 系统关卡只展示操作记录里的说明，不能把它写成编辑的不发理由。
+func reprintRejectionText(job publishJob) string {
+	if job.Stage != publishStageRejected || !reprintOpsLine.owns(job) {
+		return ""
+	}
+	if job.ReviewedBy == publishStaleCleanupActor {
+		if n := len(job.History); n > 0 {
+			last := job.History[n-1]
+			if last.By == publishStaleCleanupActor && last.Action == publishReviewReject {
+				return feishucard.SafeText(last.Reason, 160)
+			}
+		}
+		return ""
+	}
+	reason := reasonLabel(job.RejectReason)
+	if job.RejectNote != "" {
+		if reason != "" {
+			reason += "，"
+		}
+		reason += feishucard.SafeText(job.RejectNote, siteFeedbackNoteMaxRunes)
+	}
+	if job.MachineReview == reviewBlock && reason == "" {
+		reason = feishucard.SafeText(job.MachineReviewReason, 160)
+	}
+	if reason != "" {
+		return "不发原因：" + reason
+	}
+	return ""
 }
 
 // 后台入口独立于整块预览热区。任务号和资讯编号属于不同系统。

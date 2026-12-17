@@ -264,6 +264,9 @@ func (p *publishPipeline) enableBoundedWorkers(workerCount, queueCapacity int) {
 }
 
 func (p *publishPipeline) shutdownWorkers(ctx context.Context) error {
+	if stop := p.staleReviews.expiry.stop; stop != nil {
+		stop()
+	}
 	if p.externalWorkerPool != nil {
 		if err := p.externalWorkerPool.Shutdown(ctx); err != nil {
 			return err
@@ -1366,7 +1369,12 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 			r = refusal[0]
 			r.note = strings.Join(strings.Fields(r.note), " ")
 		}
-		job, swapped, err := p.rejectIf(jobID, expectedRiskVersion, reviewedBy, reviewedAt, r, time.Time{})
+		job, swapped, err := p.store.UpdateIf(jobID, func(j publishJob) bool {
+			return reviewedBy != publishStaleCleanupActor && j.Stage == publishStageAwaitingReview &&
+				j.flow().rejectVersionOK(j, expectedRiskVersion) && (!reprintOpsLine.owns(j) || r.validNote())
+		}, func(j *publishJob) {
+			j.rejectReview(reviewedBy, reviewedAt, optionalReason([]string{r.code}), r.note)
+		})
 		if err != nil {
 			return publishJob{}, err
 		}
@@ -1381,31 +1389,23 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 	return p.store.ByID(jobID)
 }
 
-// 人点不发和系统清理共用一次落盘。清理还要在锁内复核这张卡是否仍在范围内。
-func (p *publishPipeline) rejectIf(id int64, version, by, at string, refusal reviewRefusal, before time.Time) (publishJob, bool, error) {
-	return p.store.UpdateIf(id, func(j publishJob) bool {
-		if by == publishStaleCleanupActor {
-			return !publishWorkersPaused() && j.staleReview(before) && version == publishReviewCardVersion(j)
-		}
-		return j.Stage == publishStageAwaitingReview &&
-			j.flow().rejectVersionOK(j, version) && (!reprintOpsLine.owns(j) || refusal.validNote())
-	}, func(j *publishJob) {
-		j.flow().onReject(j, by, at, optionalReason([]string{refusal.code}))
-		if reprintOpsLine.owns(*j) && by != publishStaleCleanupActor {
-			j.RejectNote = refusal.note
-		}
-		j.Stage = publishStageRejected
-		j.FailedStage = ""
-		j.Error = ""
-		j.ReviewedBy = by
-		j.ReviewedAt = at
-		j.ReviewAction = publishReviewReject
-		j.ApprovedRiskVersion = ""
-		if by == publishStaleCleanupActor && j.NotificationState == publishNotificationStateExpired {
-			return // 之前已收到飞书的过期答复，不再排队改卡。
-		}
-		enqueuePublishNotification(j, publishNotificationRejected)
-	})
+// 人点不发和系统关卡分别在写锁里核对资格，决定、操作记录、改卡通知和回执一起落盘。
+func (j *publishJob) rejectReview(by, at, reason, note string) {
+	j.flow().onReject(j, by, at, reason)
+	if reprintOpsLine.owns(*j) {
+		j.RejectNote = note
+	}
+	j.Stage = publishStageRejected
+	j.FailedStage = ""
+	j.Error = ""
+	j.ReviewedBy = by
+	j.ReviewedAt = at
+	j.ReviewAction = publishReviewReject
+	j.ApprovedRiskVersion = ""
+	if by == publishStaleCleanupActor && j.NotificationState == publishNotificationStateExpired {
+		return // 之前已收到飞书的过期答复，不再排队改卡。
+	}
+	enqueuePublishNotification(j, publishNotificationRejected)
 }
 
 // retry failed 任务从 failed_stage 续跑（异步推进）。publicizing 只有在尚未落

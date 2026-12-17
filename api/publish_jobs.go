@@ -197,6 +197,7 @@ type publishJobDocument = jobline.Doc[publishJob]
 
 type publishJobStore struct {
 	jobline.Store[publishJob]
+	reviewReady chan struct{} // 测试站转载新进待审或恢复可审核时，通知后台重新计算最近到期时间。
 }
 
 // publishJobsPath 存储路径：env PUBLISH_JOBS_PATH 优先；否则跟随规则存储所在目录
@@ -215,26 +216,37 @@ func newPublishJobStore(path string) *publishJobStore {
 	if strings.TrimSpace(path) == "" {
 		path = filepath.Join(defaultDataDir, "publish-jobs.json")
 	}
-	s := &publishJobStore{}
+	s := &publishJobStore{reviewReady: make(chan struct{}, 1)}
 	s.Setup(path, jobline.Spec[publishJob]{
 		What: "发布任务", Tmp: ".publish-jobs-*.json",
 		ID:       func(j publishJob) int64 { return j.ID },
 		Callback: func(j *publishJob) *statuscallback.Record { return &j.StatusCallback },
 		Stamp:    stampPublishStatusCallback,
-		Changed:  publishJobChanged,
+		Changed:  s.publishJobChanged,
 		Migrate:  migratePublishJob,
 	})
 	return s
 }
 
 // publishJobChanged 每次改任务、写盘前：各功能记自己的账，再盖更新时间和进待审核的时刻。
-func publishJobChanged(jobs []publishJob, j *publishJob, was publishJob, now time.Time) {
+func (s *publishJobStore) publishJobChanged(jobs []publishJob, j *publishJob, was publishJob, now time.Time) {
 	clearPublicizeRetries(j, was)
 	j.flow().recordOps(jobs, j, was)
 	stamp := now.UTC().Format(time.RFC3339)
 	j.UpdatedAt = stamp
 	if j.Stage == publishStageAwaitingReview && j.ReviewEnteredAt == "" {
 		j.ReviewEnteredAt = stamp
+		if was.Stage == j.Stage && j.reviewCloseBlocked() == "" {
+			// 旧待审稿补送回执或刷新卡片时，不能把这次写盘当作首次进审核。
+			j.ReviewEnteredAt = j.CreatedAt
+		}
+	}
+	// 这里只唤醒，不在写锁内读库。收到信号后要等写锁释放，按实际落盘结果算。
+	if due := j.reviewDeadline(); !due.IsZero() && !due.Equal(was.reviewDeadline()) {
+		select {
+		case s.reviewReady <- struct{}{}:
+		default:
+		}
 	}
 }
 

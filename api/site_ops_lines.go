@@ -1,7 +1,7 @@
 package main
 
 // site_ops_lines.go — 两条自动发布运营线（快讯、自动转载；红线 53、54）各自不一样的地方：一条线一个实现，登记在 opsLines。
-// 恢复按钮、提意见、抽查清单、旧卡清理、写站锁、开关和监控都按线从这里取，加一条线只加一个实现、登记一行。
+// 恢复按钮、提意见、抽查清单、写站锁、开关和监控都按线从这里取，加一条线只加一个实现、登记一行。
 // 线名（flash、reprint）和暂停告警的类别是卡片按钮、意见、抽查记录、监控 JSON 里的字面值，和资讯订阅约好的，不能改。
 
 import (
@@ -64,12 +64,6 @@ type opsFeedbackTarget struct {
 	auto, published       bool
 }
 
-// opsSnapshot 两本任务库同一时刻的样子（旧卡清理要两边条数对得上）。
-type opsSnapshot struct {
-	articles []publishJob
-	flashes  []flashJob
-}
-
 // opsLine 一条运营线：固定说法（info）之外，要读写任务库的几件事。
 type opsLine interface {
 	info() *opsLineInfo
@@ -78,11 +72,6 @@ type opsLine interface {
 	feedbackTarget(p *publishPipeline, id int64, missed bool) (opsFeedbackTarget, string)
 	// spotcheckItems 自动发布过的稿逐条交给 add。
 	spotcheckItems(p *publishPipeline, add func(opsRecord, spotcheckItem) error) error
-	// staleReviews 开自动发布之前进审核、还在等人的测试站旧卡，记进 list、回要关的。
-	staleReviews(s opsSnapshot, before time.Time, list *staleReviewList) []staleReviewTask
-	staleList(plan *staleReviewPlan) *staleReviewList
-	staleCounts(progress *staleReviewProgress) *staleReviewCounts
-	closeStale(p *publishPipeline, task staleReviewTask, before time.Time) (bool, error)
 	// safety 监控里这条线的保险（暂停没有、今天自动发了几篇）。
 	safety(lines publishLineFailures, articles []publishJob, now time.Time) opsSafety
 }
@@ -98,7 +87,7 @@ var (
 		spotcheck: "新闻", readOneIn: 10, opinions: siteFeedbackReprintCardOptions, paused: "reprint_auto_paused",
 		pausedHint: publishMonitoringHint{"24 小时内两篇自动转载被下线，转载已暂停自动发布", "请审核人查明原因后，在网站自动运营群触发暂停的原卡上点恢复转载自动发布"},
 	}}
-	// opsLines 顺序就是监控 auto_publish 数组、抽查清单分组、旧卡清理的顺序。
+	// opsLines 顺序就是监控 auto_publish 数组、抽查清单分组的顺序。
 	opsLines = []opsLine{flashOpsLine, reprintOpsLine}
 )
 
@@ -174,34 +163,6 @@ func (f *flashOps) spotcheckItems(p *publishPipeline, add func(opsRecord, spotch
 	return nil
 }
 
-func (f *flashOps) staleReviews(s opsSnapshot, before time.Time, list *staleReviewList) []staleReviewTask {
-	var tasks []staleReviewTask
-	for _, j := range s.flashes {
-		if j.staleReview(before) {
-			list.addJob(j.ID, j.StatusCallback)
-			tasks = append(tasks, staleReviewTask{line: f, id: j.ID, flashVersion: j.Version})
-		}
-	}
-	return tasks
-}
-
-func (*flashOps) staleList(plan *staleReviewPlan) *staleReviewList { return &plan.Flash }
-func (*flashOps) staleCounts(progress *staleReviewProgress) *staleReviewCounts {
-	return &progress.Flash
-}
-
-func (*flashOps) closeStale(p *publishPipeline, task staleReviewTask, before time.Time) (bool, error) {
-	j, changed, err := p.flash.rejectIf(task.id, task.flashVersion, publishStaleCleanupActor, "", before)
-	if changed {
-		if p.flash.Busy(j.ID) {
-			p.flash.Kick(j.ID) // 等正在送的旧卡送完再改，不让旧样子盖回去。
-		} else if j.pendingCleanupCard() {
-			p.flash.refreshCard(j)
-		}
-	}
-	return changed, err
-}
-
 func (*flashOps) safety(lines publishLineFailures, _ []publishJob, _ time.Time) opsSafety {
 	return lines.FlashSafety
 }
@@ -251,31 +212,6 @@ func (r *reprintOps) spotcheckItems(p *publishPipeline, add func(opsRecord, spot
 		}
 	}
 	return nil
-}
-
-func (r *reprintOps) staleReviews(s opsSnapshot, before time.Time, list *staleReviewList) []staleReviewTask {
-	var tasks []staleReviewTask
-	for _, j := range s.articles {
-		if j.staleReview(before) {
-			list.addJob(j.ID, j.StatusCallback)
-			tasks = append(tasks, staleReviewTask{line: r, id: j.ID, reprintVersion: publishReviewCardVersion(j)})
-		}
-	}
-	return tasks
-}
-
-func (*reprintOps) staleList(plan *staleReviewPlan) *staleReviewList { return &plan.Reprint }
-func (*reprintOps) staleCounts(progress *staleReviewProgress) *staleReviewCounts {
-	return &progress.Reprint
-}
-
-func (*reprintOps) closeStale(p *publishPipeline, task staleReviewTask, before time.Time) (bool, error) {
-	at := pipelineNow(p).Format(time.RFC3339)
-	_, changed, err := p.rejectIf(task.id, task.reprintVersion, publishStaleCleanupActor, at, reviewRefusal{}, before)
-	if changed {
-		p.dispatchPublishNotification(task.id)
-	}
-	return changed, err
 }
 
 func (*reprintOps) safety(_ publishLineFailures, articles []publishJob, now time.Time) opsSafety {

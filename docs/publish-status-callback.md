@@ -83,7 +83,7 @@ webhook-signature: v1,K5oZfzN95Z9UVu1EsfQmfVNQhnkZ2pj9o9NDN/H/pI4=
 | `created` → `fetching` → `rendering` → `mirroring` → `enriching` → `assessing` → `staging` → `staging_creating` | 排版、转存图、AI 预填、风险检查、写 FoodTalks 隐藏草稿，都是排版服务自己在跑 |
 | `awaiting_review` | 草稿已在 FoodTalks，等飞书审核 |
 | `publicizing` → `publicizing_updating` → `published` | 审核通过（人点或自动发布），正在公开 → 已公开 |
-| `rejected` | 审核驳回（终态）。测试站自动转载也可能是系统一次性清理旧卡，此时 `reviewed_by` 为 `system:stale_cleanup`，不带 `reject_reason` |
+| `rejected` | 审核驳回（终态）。测试站自动转载也可能是系统超时关闭或按任务号关闭，此时 `reviewed_by` 为 `system:stale_cleanup`，不带 `reject_reason` 和 `reject_note` |
 | `superseded_duplicate` | 同一篇已有别的任务在发（终态），`superseded_by_job_id` 是赢的那条 |
 | `failed` | 某一步失败，`failed_stage` 是从哪步续跑，`retryable` 表示能不能重试；**不是终态**，人重试后会继续变 |
 | `abandoned` | 失败单结案（终态） |
@@ -244,7 +244,7 @@ ok := hmac.Equal([]byte(sig), []byte(want))
 | `awaiting_review` | 等待人工或首次自动审核 | → `publishing`、`rejected`，或改好并发布后回 `checking` |
 | `publishing` | 系统批准或人工批准，正在发到 FoodTalks | → `published`，或发布前查到同题的一条 → `skipped` |
 | `published` | **已发到 FoodTalks 快讯，前台看得到**（发完读回核对过才算） | 自动发布的可以下线，见第 9 节 |
-| `rejected` | 人在卡上点了不发，或系统一次性清理测试站旧卡 | 终态。人点可带 `reject_reason`，系统清理时 `reviewed_by` 为 `system:stale_cleanup`，不带 `reject_reason` |
+| `rejected` | 人在卡上点了不发，或历史记录里的系统清理 | 终态。人点可带 `reject_reason`，历史清理的 `reviewed_by` 为 `system:stale_cleanup`，不带 `reject_reason`。快讯不参加转载关卡 |
 | `skipped` | 不写或不发，原因在 `skip_reason`（§8.3、接入契约 §10.4） | 终态 |
 | `failed` | 某一步出错放弃了，`failed_stage` 是哪一步 | 管理员重试后回到那一步 |
 
@@ -264,7 +264,7 @@ ok := hmac.Equal([]byte(sig), []byte(want))
 | `machine_review` | 字符串 | 检查完成后为 `pass` 可发、`hold` 等人看或 `block` 不发。未检查和历史无记录省略，模型判不写的快讯记 block |
 | `machine_review_reason` | 字符串 | 与档位一起出现，给人看的原因，尚未判定省略 |
 | `auto_published` | 布尔值 | 系统实际发出为 true，下线后也保留。未发、人工发布为 false，旧版缺省按 false |
-| `reviewed_by` | 字符串 | 自动通过用 `system:auto_publish`，一次性清理测试站旧卡用 `system:stale_cleanup`，人工通过或不发用飞书 open_id。未决省略 |
+| `reviewed_by` | 字符串 | 自动通过用 `system:auto_publish`，系统关闭测试站审核卡用 `system:stale_cleanup`，人工通过或不发用飞书 open_id。未决省略 |
 | `reviewed_at` | 时间字符串 | 与 reviewed_by 一起出现，快讯补此字段，未决省略 |
 | `reject_reason` | 字符串 | 人点不发时可选，取下文四值之一。未选、系统拦截、其他状态均省略 |
 | `reject_note` | 字符串 | 自动转载人工不发的具体理由，最多 300 字。历史记录、系统清理、快讯及其他状态省略。 |
@@ -276,7 +276,7 @@ ok := hmac.Equal([]byte(sig), []byte(want))
 
 2026-12-13 用户决定，自动发出的转载和快讯均可随时下线，仍须选原因。转载回执原有的整数 `unpublish_window_hours` 在系统自动公开前记录为 `-1`，不返回 `unpublish_window_until`。只有 `auto_published=true` 才表示实际自动发出，能否下线看 `stage=published` 和 `available_actions` 里的 `unpublish`。更新到最新或切尾修复正在进行、结果待核对时，暂不返回 `unpublish`，确认后再按原窗口判断。人工通过的转载和普通文章仍按网站规则，默认 8 小时，关闭时为 0（回执省略），最多 720 小时。快讯不传这两个窗口字段。
 
-2026-12-13 用户决定，测试站开启自动发布前积压的快讯和自动转载统一清理。两种事件收到 `stage=rejected` 且 `reviewed_by=system:stale_cleanup` 时，显示测试期旧卡清理，不计入各来源的不发统计。沿用 `reviewed_at`，不带 `reject_reason`，不增加第五种原因。
+2026-12-17 起，[测试站自动转载满 30 小时或按任务号关闭](publish-intake-contract.md#113-测试站转载审核卡关闭2026-12-17)时，沿用 12 月 13 日系统清理用的身份。收到 `stage=rejected` 且 `reviewed_by=system:stale_cleanup` 时，按系统关闭处理，不计入编辑意见和各来源的不发统计。沿用 `reviewed_at`，不带 `reject_reason`、`reject_note`。历史快讯清理回执的口径不变。
 
 不发和下线共用四个原因值。`fact_error` 事实错误，`unsuitable` 不适合发，`duplicate` 重复，`other` 其他。时间均为 RFC3339 UTC。两条线确认下线后均为 `stage=offline`，原稿编号、链接与发布时间保留，快讯下线处理中为 `unpublishing`。转载沿用原有 `unpublishing`、`unpublishing_updating` 和结果待核对的阶段。按任务及序号幂等，事实错误只在确认下线后计入来源记录。来源连续两次事实错误后的停用与恢复归 FoodTalks-资讯订阅。
 
