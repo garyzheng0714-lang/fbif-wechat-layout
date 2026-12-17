@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -22,6 +23,24 @@ func opsProofExamples(n int, evidence string) (publishJob, flashJob) {
 	return j, f
 }
 
+// 独立模仿飞书两步序列化，既检查 content 字符串本身，也检查更新请求体。
+func opsTestContent(t *testing.T, card map[string]any) string {
+	t.Helper()
+	raw := cardJSON(t, card)
+	content, err := json.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(map[string]string{"content": raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(body) > 28*1024+64 {
+		t.Fatalf("更新请求体超限 %d 字节", len(body))
+	}
+	return string(content)
+}
+
 func TestOpsProofreadPanelsAndBytes(t *testing.T) {
 	t.Setenv("AUTH_SESSION_SECRET", "ops-card-example-only")
 	for _, tc := range []struct {
@@ -32,6 +51,7 @@ func TestOpsProofreadPanelsAndBytes(t *testing.T) {
 		{0, "", false}, {1, "原文", false}, {10, "原文", false}, {11, "原文", false},
 		{202, strings.Repeat("文", 191), true},
 		{202, strings.Repeat("&<>*_", 40), true},
+		{202, strings.Repeat(`<>"\`, 48), true},
 		{10, strings.Repeat("&", 5000), true},
 	} {
 		j, f := opsProofExamples(tc.n, tc.evidence)
@@ -41,7 +61,7 @@ func TestOpsProofreadPanelsAndBytes(t *testing.T) {
 			"修改": buildFlashEditCard(f, f.siteName()),
 		} {
 			t.Run(fmt.Sprintf("%s-%d-%d", kind, tc.n, len(tc.evidence)), func(t *testing.T) {
-				raw := cardJSON(t, card) // 与发送和改卡一样，用 json.Marshal 的默认转义。
+				raw := opsTestContent(t, card)
 				if len(raw) > 24*1024 || feishucard.ElementCount(card) > feishucard.ElementLimit {
 					t.Fatalf("卡片超限 %d", len(raw))
 				}
@@ -115,7 +135,7 @@ func TestOpsCardByteCeilingWithoutProof(t *testing.T) {
 	failed := opsExampleFlash(flashStageFailed)
 	failed.Error = huge
 	for _, card := range []map[string]any{buildReviewCardForCurrentState(j), buildFlashCard(f, opsExampleNow(), f.siteName()), buildFlashEditCard(f, f.siteName()), buildFlashCard(failed, opsExampleNow(), failed.siteName())} {
-		if size := len(cardJSON(t, card)); size > 28*1024 || !strings.Contains(opsCardBodyText(card), "内容太长") || strings.Contains(cardJSON(t, card), `"tag":"button"`) {
+		if size := len(opsTestContent(t, card)); size > 28*1024 || !strings.Contains(opsCardBodyText(card), "内容太长") || strings.Contains(cardJSON(t, card), `"tag":"button"`) {
 			t.Errorf("超长非校对内容未得到保护 %d", size)
 		}
 	}
@@ -123,7 +143,7 @@ func TestOpsCardByteCeilingWithoutProof(t *testing.T) {
 
 func TestOpsProofreadExactByteBoundary(t *testing.T) {
 	j, _ := opsProofExamples(11, "保留整条")
-	size := func() string { return cardJSON(t, buildReviewCardForCurrentState(j)) }
+	size := func() string { return opsTestContent(t, buildReviewCardForCurrentState(j)) }
 	j.Summary = "x" // 有摘要时会多一个组件，先把它算进去。
 	j.Summary += strings.Repeat("a", 24*1024-len(size()))
 	if raw := size(); len(raw) != 24*1024 || !strings.Contains(raw, "引文011/") {

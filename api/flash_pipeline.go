@@ -686,11 +686,22 @@ func (j flashJob) failedAfterCreation() bool {
 	return j.Stage == flashStageFailed && j.FlashID > 0
 }
 
+// 发布尝试不会改变草稿版本。旧卡上的不发也必须在写锁内核对是否已发出过建稿请求。
+func (j flashJob) rejectAfterPublishReason() string {
+	if j.failedAfterCreation() {
+		return "这条快讯已经传到官网，不能选不发，请核对官网状态"
+	}
+	if j.Stage == flashStageFailed && j.publishOutcomeUnknown() {
+		return "这条快讯可能已经传到官网，不能选不发，请先核对官网状态"
+	}
+	return ""
+}
+
 func (p *flashPipeline) reject(id int64, version int, operator string, reasons ...string) (flashJob, error) {
 	now := p.now().UTC().Format(time.RFC3339)
 	updated, swapped, err := p.store.UpdateIf(id, func(j flashJob) bool {
 		return operator != publishStaleCleanupActor && j.Version == version &&
-			(j.Stage == flashStageAwaitingReview || j.Stage == flashStageChecking || j.Stage == flashStageFailed && !j.AutoPublished && !j.failedAfterCreation())
+			(j.Stage == flashStageAwaitingReview || j.Stage == flashStageChecking || j.Stage == flashStageFailed && !j.AutoPublished && j.rejectAfterPublishReason() == "")
 	}, func(j *flashJob) {
 		j.rejectReview(operator, now, optionalReason(reasons))
 	})
@@ -698,8 +709,8 @@ func (p *flashPipeline) reject(id int64, version int, operator string, reasons .
 		return flashJob{}, err
 	}
 	if !swapped {
-		if updated.failedAfterCreation() {
-			return updated, errors.New("这条快讯已经传到官网，不能选不发，请核对官网状态")
+		if reason := updated.rejectAfterPublishReason(); reason != "" {
+			return updated, errors.New(reason)
 		}
 		return updated, errors.New("这条已经处理过了（" + flashStageLabel(updated.Stage) + "）")
 	}

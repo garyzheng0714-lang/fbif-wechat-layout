@@ -144,6 +144,7 @@ func opsExamples(t *testing.T) []opsExample {
 func opsExamplesWithNames(t *testing.T, names bool) []opsExample {
 	t.Helper()
 	t.Setenv("AUTH_SESSION_SECRET", "ops-card-example-only")
+	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
 	t.Setenv("WECHAT_UPLOAD_ORIGIN", "https://fbifmp-layout.foodtalks.cn")
 	now := opsExampleNow()
 	p := &publishPipeline{now: opsExampleNow}
@@ -399,6 +400,28 @@ func opsExamplesWithNames(t *testing.T, names bool) []opsExample {
 	return examples
 }
 
+// 导出和日常回归执行同一组请求大小及站点检查，不依赖有没有设置导出目录。
+func checkOpsCardExport(t *testing.T, sample opsExample) {
+	t.Helper()
+	content := opsTestContent(t, sample.card)
+	if n := len(content); n > 28*1024 || n != opsCardBytes(sample.card) {
+		t.Errorf("%s 的 content 实测 %d 字节，代码计为 %d", sample.file, n, opsCardBytes(sample.card))
+	}
+	if !strings.HasSuffix(sample.file, "-旧测试站只读") && strings.Contains(content, "test.foodtalks.cn") {
+		t.Errorf("%s 包含测试站地址", sample.file)
+	}
+	switch sample.file {
+	case "快讯-补-建好后读回失败":
+		if strings.Count(content, "https://www.foodtalks.cn/flash/902") != 2 {
+			t.Error("快讯标题和打开官网快讯均应指向正式站")
+		}
+	case "转载-补-待审重复提示":
+		if !strings.Contains(content, "[查看原稿](https://www.foodtalks.cn/news/121)") {
+			t.Error("转载重复提示应指向正式站原稿")
+		}
+	}
+}
+
 // OPS_CARD_EXPORT_DIR 指定目录才落盘。只生成本地 JSON，不读样卡、不发消息。
 func TestExportOpsCards(t *testing.T) {
 	dir := os.Getenv("OPS_CARD_EXPORT_DIR")
@@ -406,6 +429,7 @@ func TestExportOpsCards(t *testing.T) {
 		t.Skip("未指定导出目录")
 	}
 	for _, sample := range opsExamples(t) {
+		checkOpsCardExport(t, sample)
 		exportCardFixture(t, dir, sample.file, sample.card)
 	}
 }
@@ -485,9 +509,7 @@ func TestOpsCardsAllStates(t *testing.T) {
 				}
 			})
 			raw := cardJSON(t, card)
-			if len(raw) > 28*1024 {
-				t.Errorf("实际发送的 JSON 超限，共 %d 字节", len(raw))
-			}
+			checkOpsCardExport(t, sample)
 			if strings.Contains(raw, reviewCardIconField) {
 				t.Error("卡面残留内部图标标记")
 			}

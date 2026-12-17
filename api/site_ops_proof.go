@@ -69,13 +69,17 @@ func (layout opsLayout) proofread(elements []any, expanded bool) []any {
 	return elements
 }
 
-// 与 sendCardWithID、updateCard 一致，尖括号和与号的 JSON 转义也占发送字节。
+// 和发送、改卡一样，先编码卡片，再按请求体中的 content 字符串计量，含外层引号和转义。
 func opsCardBytes(card map[string]any) int {
-	b, err := json.Marshal(card)
+	raw, err := json.Marshal(card)
 	if err != nil {
 		return opsCardMaxBytes + 1
 	}
-	return len(b)
+	content, err := json.Marshal(string(raw))
+	if err != nil {
+		return opsCardMaxBytes + 1
+	}
+	return len(content)
 }
 
 func fitOpsCard(line, title string, state opsCardState, layout opsLayout, elements func(opsLayout) []any) map[string]any {

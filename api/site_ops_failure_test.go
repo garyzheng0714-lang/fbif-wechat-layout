@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 )
 
 func TestOpsUnpublishFailureAndLiveLinks(t *testing.T) {
+	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
 	const uncertain = "下线没成功，稿子可能还在官网上。"
 	const contact = "请联系管理员处理。"
 	check := func(card map[string]any, line, link, url, failed string, retry bool) {
@@ -62,6 +64,7 @@ func TestOpsUnpublishFailureAndLiveLinks(t *testing.T) {
 }
 
 func TestFlashRejectAfterCreation(t *testing.T) {
+	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
 	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "")
 	t.Setenv("FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS", "true")
 	t.Setenv("FOODTALKS_AUTO_OPS_CHAT_ID", "oc_ops")
@@ -112,7 +115,7 @@ func TestFlashRejectAfterCreation(t *testing.T) {
 			t.Errorf("旧卡不能将已建稿记为不发 %+v %s", tc, out.toastContent)
 		}
 		if tc.failed == flashStagePublishing {
-			if !strings.Contains(raw, "稿子可能已经在官网上") || !strings.Contains(raw, "重试发布") || strings.Count(raw, j.flashURL(tc.id)) != 2 ||
+			if !strings.Contains(raw, "稿子可能已经在官网上") || !strings.Contains(raw, "重试发布") || strings.Count(raw, "https://www.foodtalks.cn/flash/902") != 2 ||
 				!strings.Contains(raw, "打开官网快讯") || strings.Count(raw, `"tag":"button"`) != 1 {
 				t.Fatalf("建好后读回失败只应重试发布 %s", raw)
 			}
@@ -252,7 +255,7 @@ func TestOpsFailureBeforePublication(t *testing.T) {
 		check(buildReviewCardForCurrentState(j), "转载准备没成功", "准备转载稿没成功")
 	}
 	for _, tc := range []struct{ stage, err, title, reason string }{
-		{flashStageChecking, "检查服务未响应", "快讯检查没成功", "检查服务未响应"},
+		{flashStageChecking, "检查服务未响应", "快讯检查没成功", "检查没成功，可以点下面重新检查。"},
 		{flashStageWriting, "取原文：超时", "快讯原稿读不到", "原稿暂时读不到，请联系管理员处理。"},
 		{flashStageWriting, "模型报错", "快讯写稿没成功", "写稿没成功，请联系管理员处理。"},
 		{flashStageQueued, "写稿规范读不到", "快讯写稿没成功", "写稿没成功，请联系管理员处理。"},
@@ -310,5 +313,112 @@ func TestFlashNoDraftFailureDelivery(t *testing.T) {
 				t.Error("首张卡之前失败不应下发或改卡")
 			}
 		})
+	}
+}
+
+func TestReprintUnpublishFailureKeepsPause(t *testing.T) {
+	j := opsExampleReprint(publishStageUnpublishing)
+	j.Stage, j.FailedStage = publishStageFailed, publishStageUnpublishing
+	j.AutoPublished, j.PausedAt = true, opsExampleOffline
+	card := buildReviewCardForCurrentState(j)
+	text := opsCardBodyText(card)
+	for _, want := range []string{"下线没成功，稿子还在官网上。", "转载已暂停自动发布。", "恢复转载自动发布"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("缺少 %q", want)
+		}
+	}
+	buttons := reviewCardActionButtons(card)
+	if len(buttons) != 1 {
+		t.Fatalf("应只有暂停恢复入口，实际 %d 个按钮", len(buttons))
+	}
+	value := callbackValueMap(t, buttons[0])
+	if value["action"] != opsResumeAction || value["line"] != opsReprint || value["paused_at"] != j.PausedAt || strings.Contains(text, "不发") || strings.Contains(text, "重试") {
+		t.Fatalf("下线失败只应保留原暂停操作 %v", value)
+	}
+}
+
+func TestFlashRejectUnknownPublishFromOldCard(t *testing.T) {
+	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "")
+	t.Setenv("FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS", "true")
+	t.Setenv("FOODTALKS_AUTO_OPS_CHAT_ID", "oc_ops")
+	env := newFlashTestEnv(t)
+	env.cards.chat = "oc_ops"
+	env.site.flashFault = "created" // 假官网已公开，回包在途中丢失。
+	// 把失败时刻推进到自动重试的期限外，直接复现最终的待核对状态。
+	now := time.Now()
+	env.p.now = func() time.Time {
+		env.site.mu.Lock()
+		defer env.site.mu.Unlock()
+		if len(env.site.created) > 0 {
+			return now.Add(flashGiveUpAfter + time.Hour)
+		}
+		return now
+	}
+	pipe := &publishPipeline{flash: env.p}
+	env.src["old-card"] = flashTestSource("old-card")
+	job, _, err := env.p.store.create("old-card", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = env.p.store.Update(job.ID, func(f *flashJob) { f.AutoIntake = false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.p.Advance(job.ID)
+	pending := waitFlashStage(t, env.p, job.ID, flashStageAwaitingReview)
+	if env.cards.sentCount() != 1 {
+		t.Fatal("缺少原待审卡")
+	}
+	// 用这张原卡保存的同一版发布和不发回调。
+	values := map[string]json.RawMessage{}
+	for _, b := range reviewCardActionButtons(env.cards.sent[0]) {
+		text := b["text"].(map[string]any)["content"].(string)
+		if text == "发布" || text == "不发" {
+			value, err := json.Marshal(callbackValueMap(t, b))
+			if err != nil {
+				t.Fatal(err)
+			}
+			values[text] = value
+		}
+	}
+	click := func(button string) reviewCardOutcome {
+		if values[button] == nil {
+			t.Fatalf("原卡缺少 %s", button)
+		}
+		out, _ := pipe.cardClick(t.Context(), cardEvent{actor: "ou_reviewer", chat: "oc_ops", value: values[button]})
+		return out
+	}
+	if out := click("发布"); out.toastType != "success" {
+		t.Fatal(out.toastContent)
+	}
+	failed := waitFlashStage(t, env.p, job.ID, flashStageFailed)
+	if failed.FailedStage != flashStagePublishing || !failed.publishOutcomeUnknown() || failed.Version != pending.Version || len(env.site.flashes) != 1 || !env.site.flashes[0].Live() {
+		t.Fatalf("未复现已公开但没拿到编号 %s %s %d", failed.FailedStage, failed.Error, failed.Version)
+	}
+	out := click("不发")
+	got, err := env.p.store.ByID(job.ID)
+	if err != nil || !reflect.DeepEqual(got, failed) || out.toastType != "error" || out.toastContent != "这条快讯可能已经传到官网，不能选不发，请先核对官网状态" {
+		t.Fatalf("旧版不发应被拒绝且不改任务，阶段 %s，提示 %q，读任务 %v", got.Stage, out.toastContent, err)
+	}
+	raw := cardJSON(t, out.replyCard())
+	if raw != cardJSON(t, env.p.card(failed)) || !strings.Contains(raw, "快讯待核对") || !strings.Contains(raw, `"template":"orange"`) || strings.Contains(raw, flashCardActionReject) {
+		t.Fatal("应原位返回没有不发按钮的待核对卡")
+	}
+}
+
+func TestFlashCheckFailureInstructions(t *testing.T) {
+	j := opsExampleFlash(flashStageFailed)
+	j.FailedStage, j.Error = flashStageChecking, "检查未能完成，请稍后重试。"
+	for _, canRetry := range []bool{true, false} {
+		want := "检查没成功，可以点下面重新检查。"
+		if !canRetry {
+			j.Draft = nil
+			want = "检查没成功，请联系管理员处理。"
+		}
+		card := buildFlashCard(j, opsExampleNow(), j.siteName())
+		raw := cardJSON(t, card)
+		if !strings.Contains(raw, want) || strings.Contains(raw, j.Error) || strings.Contains(raw, flashCardRetry) != canRetry {
+			t.Errorf("可重试=%v %s", canRetry, opsCardBodyText(card))
+		}
 	}
 }

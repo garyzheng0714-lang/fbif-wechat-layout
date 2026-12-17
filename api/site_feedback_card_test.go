@@ -365,7 +365,7 @@ func TestReprintCardFeedbackStatesAndProofLimit(t *testing.T) {
 	compact := buildReviewBatchCard([]publishJob{huge})
 	assertCardFormsValidAndUnique(t, compact)
 	body := cardJSON(t, compact)
-	if feishucard.ElementCount(compact) > feishucard.ElementLimit || len(body) > 24*1024 || !strings.Contains(body, "ops_feedback_form_") || strings.Contains(body, reviewCardIconField) {
+	if feishucard.ElementCount(compact) > feishucard.ElementLimit || len(opsTestContent(t, compact)) > 24*1024 || !strings.Contains(body, "ops_feedback_form_") || strings.Contains(body, reviewCardIconField) {
 		t.Fatal("校对折叠后应保留反馈且整卡不超限")
 	}
 	for _, want := range []string{siteFeedbackActionBasis, "第 0 条", "处在成稿里看", opsRejectOpen, feishuCardActionApprove} {

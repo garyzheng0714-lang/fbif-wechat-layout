@@ -144,7 +144,7 @@ func flashCardElements(job flashJob, state opsCardState, now time.Time, site, na
 	if state == opsAwaiting || state == opsCardPublished {
 		elements = appendOpsFeedback(elements, opsFlash, job.ID, version, layout.compact)
 	}
-	if job.Stage != flashStageAwaitingReview && !job.failedAfterCreation() && state != opsUnpublishFailed {
+	if job.Stage != flashStageAwaitingReview {
 		elements = appendOpsPause(elements, flashOpsLine, job.ID, job.PausedAt)
 	}
 	return elements
@@ -169,7 +169,7 @@ func flashReviewPublishButton(job flashJob, site string) map[string]any {
 
 func appendFlashFailure(elements []any, job flashJob, state opsCardState, name string) []any {
 	retryable := job.cardRetryable()
-	msg, trail, label := flashCardError(job), "", "重试"
+	msg, trail, label := "", "", "重试"
 	switch state {
 	case opsUnpublishFailed:
 		label, msg = "重试下线", opsUnpublishFailureText(retryable)
@@ -177,15 +177,18 @@ func appendFlashFailure(elements []any, job flashJob, state opsCardState, name s
 	case opsReadFailed:
 		msg = "原稿暂时读不到，请联系管理员处理。"
 	case opsWriteFailed:
+		msg = flashCardError(job)
 		if job.Draft == nil || msg == "" {
 			msg = "写稿没成功，请联系管理员处理。"
 		}
 	case opsCheckFailed:
 		label = "重新检查"
-		if msg == "" {
-			msg = "检查没成功，请核对稿件。"
+		msg = "检查没成功，请联系管理员处理。"
+		if retryable {
+			msg = "检查没成功，可以点下面重新检查。"
 		}
 	case opsFailed, opsUncertain:
+		msg = flashCardError(job)
 		if job.ReviewedAt != "" && job.ReviewedBy != publishAutoPublishActor {
 			trail = opsRequestText(name, job.ReviewedAt, "发布")
 		}

@@ -119,7 +119,7 @@ func reprintCardElements(j publishJob, state opsCardState, now time.Time, name s
 	if state == opsAwaiting || state == opsCardPublished {
 		elements = appendOpsFeedback(elements, opsReprint, j.ID, version, layout.compact)
 	}
-	if j.Stage != publishStageAwaitingReview && state != opsUnpublishFailed {
+	if j.Stage != publishStageAwaitingReview {
 		elements = appendOpsPause(elements, reprintOpsLine, j.ID, j.PausedAt)
 	}
 	return elements
