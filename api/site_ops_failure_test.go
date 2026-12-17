@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -122,11 +123,7 @@ func TestFlashRejectAfterCreation(t *testing.T) {
 				t.Error("建好后未能确认只应允许重新核对，保留两个官网入口")
 			}
 			j.Error = "FoodTalks 快讯 902 读回不是公开状态（发布 0、下架 1）"
-			card := p.card(j)
-			text := opsCardBodyText(card)
-			if !strings.Contains(cardJSON(t, card), `"content":"快讯没发成"`) || !strings.Contains(text, "还没有公开") || strings.Contains(text, "可能已经在官网上") || strings.Contains(text, "打开官网快讯") {
-				t.Errorf("确认未公开时不能称为已发布 %s", text)
-			}
+			assertFlashNotPublicCard(t, p.card(j), true)
 		}
 	}
 }
@@ -494,6 +491,11 @@ func TestFlashRecheckKeepsAutomaticPublisher(t *testing.T) {
 	j.ReviewedBy, j.PublishIntentAt = publishAutoPublishActor, j.ReviewedAt
 	j.opsRecord.approve(j.ReviewedAt)
 	got, updated := recheckRecordedFlash(t, j)
+	assertAutomaticFlashPublisher(t, j, got, updated)
+}
+
+func assertAutomaticFlashPublisher(t *testing.T, j, got flashJob, updated map[string]any) {
+	t.Helper()
 	if !got.AutoPublished || got.AutoPublishedAt == "" || got.AutoPublishedAt != got.PublishedAt ||
 		got.ReviewedBy != publishAutoPublishActor || got.ReviewedAt != j.ReviewedAt || got.AutoApprovedAt != j.AutoApprovedAt {
 		t.Fatalf("重新核对后应保留系统批准记录并记为自动发布，批准人 %q，记录 %+v", got.ReviewedBy, got.opsRecord)
@@ -519,10 +521,17 @@ func recheckRecordedFlash(t *testing.T, j flashJob) (flashJob, map[string]any) {
 	if err := env.p.store.WriteLocked(flashJobDocument{NextID: j.ID + 1, Jobs: []flashJob{j}}); err != nil {
 		t.Fatal(err)
 	}
+	env.site.flashes = []foodtalks.Flash{{ID: j.FlashID, Title: j.Draft.Title, PublishStatus: 1}}
+	return clickFlashRecheck(t, env, j, flashStagePublished)
+}
+
+func clickFlashRecheck(t *testing.T, env *flashTestEnv, j flashJob, wantStage string) (flashJob, map[string]any) {
+	t.Helper()
 	site := &flashConfirmationSite{fakeFlashSite: env.site}
-	site.flashes = []foodtalks.Flash{{ID: j.FlashID, Title: j.Draft.Title, PublishStatus: 1}}
 	env.p.site = func(string) (foodTalksFlashAPI, error) { return site, nil }
-	buttons := reviewCardActionButtons(env.p.card(j))
+	updates := len(env.cards.updatedIDs)
+	card := env.p.card(j)
+	buttons := reviewCardActionButtons(card)
 	if len(buttons) != 1 {
 		t.Fatalf("应只有重新核对，实际 %d 个按钮", len(buttons))
 	}
@@ -540,18 +549,130 @@ func recheckRecordedFlash(t *testing.T, j flashJob) (flashJob, map[string]any) {
 		t.Errorf("重新核对提示不符 %q", out.toastContent)
 	}
 	next := cardJSON(t, out.replyCard())
-	if !strings.Contains(next, "正在重新核对官网状态") || strings.Contains(next, "发布中") || strings.Contains(next, "正在发到") ||
-		!strings.Contains(next, "快讯检查中") || !strings.Contains(next, `"template":"blue"`) || strings.Count(next, "https://www.foodtalks.cn/flash/902") != 2 {
-		t.Error("核对时应保留官网链接，显示蓝色检查中，不称为重新发布")
+	if !strings.Contains(next, "正在重新核对官网状态") || strings.Contains(next, "正在重试") || strings.Contains(next, "发布中") ||
+		strings.Contains(next, "正在发到") || !strings.Contains(next, "快讯检查中") || !strings.Contains(next, `"template":"blue"`) {
+		t.Error("核对时应显示蓝色检查中，不称为重新发布")
 	}
-	got := waitFlashStage(t, env.p, j.ID, flashStagePublished)
+	before := cardJSON(t, card)
+	for _, part := range []string{"打开官网快讯", "https://www.foodtalks.cn/flash/902"} {
+		if strings.Count(next, part) != strings.Count(before, part) {
+			t.Errorf("核对中不应改变原卡的官网入口 %q", part)
+		}
+	}
+	got := waitFlashStage(t, env.p, j.ID, wantStage)
 	_, created := site.flashSnapshot()
 	if len(created) != 0 || !reflect.DeepEqual(site.reads, []int64{j.FlashID}) || got.FlashID != j.FlashID || got.PublishAttempts != j.PublishAttempts {
 		t.Fatalf("重新核对应只查询原快讯，实际查询 %v，建稿 %d 次", site.reads, len(created))
 	}
 	t.Logf("官网查询 %v，建稿 %d 次", site.reads, len(created))
-	if !reflect.DeepEqual(env.cards.updatedIDs, []string{j.CardMessageID}) || len(env.cards.sent) != 0 {
+	if len(env.cards.updatedIDs) != updates+1 || env.cards.updatedIDs[updates] != j.CardMessageID || len(env.cards.sent) != 0 {
 		t.Fatalf("核对后应只更新原卡，实际更新 %v，新发 %d 张", env.cards.updatedIDs, len(env.cards.sent))
 	}
-	return got, env.cards.updated[0]
+	return got, env.cards.updated[updates]
+}
+
+func assertFlashNotPublicCard(t *testing.T, card map[string]any, retry bool) {
+	t.Helper()
+	raw, body := cardJSON(t, card), opsCardBodyText(card)
+	if !strings.Contains(raw, `"content":"快讯没发成"`) || !strings.Contains(raw, `"template":"red"`) ||
+		strings.Contains(raw, "/flash/902") || strings.Contains(raw, "打开官网快讯") || strings.Contains(raw, flashCardActionReject) ||
+		strings.Contains(body, "读回") || strings.Contains(body, "可能已经在官网") || strings.Contains(body, "重试发布") {
+		t.Errorf("未公开的红卡不应有官网入口、不发或重试发布，实际 %s", body)
+	}
+	want := "稿子已经传到官网，但还没公开。请联系管理员处理。"
+	buttons := reviewCardActionButtons(card)
+	if retry {
+		want = "稿子已经传到官网，但还没公开。请联系管理员处理，处理好后点下面重新核对。"
+		if len(buttons) != 1 || buttons[0]["width"] != "fill" || buttons[0]["text"].(map[string]any)["content"] != "重新核对" ||
+			callbackValueMap(t, buttons[0])["action"] != flashCardRetry {
+			t.Error("可重试的未公开快讯只应有一个通栏的重新核对按钮")
+		}
+	} else if len(buttons) != 0 {
+		t.Error("不能重试时不应有按钮")
+	}
+	if !slices.Contains(strings.Split(body, "\n"), want) {
+		t.Errorf("未公开提示应完整显示 %q，实际 %s", want, body)
+	}
+}
+
+func TestFlashUnpublishedNotRetryable(t *testing.T) {
+	j := opsExampleFlash(flashStageFailed)
+	j.FlashID, j.PublishAttempts, j.FlashURL = 902, 1, "https://www.foodtalks.cn/flash/902"
+	j.Error = "FoodTalks 快讯 902 读回不是公开状态（发布 1、下架 1）"
+	for _, tc := range []struct {
+		name string
+		edit func(*flashJob)
+	}{
+		{"已记自动发布", func(f *flashJob) { f.ReviewedBy, f.AutoPublished = publishAutoPublishActor, true }},
+		{"无草稿", func(f *flashJob) { f.Draft = nil }},
+		{"缺失败阶段", func(f *flashJob) { f.FailedStage = "" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := j
+			tc.edit(&f)
+			assertFlashNotPublicCard(t, buildFlashCard(f, opsExampleNow(), f.siteName()), false)
+		})
+	}
+}
+
+func TestFlashUnpublishedRecheck(t *testing.T) {
+	for _, tc := range []struct {
+		name, actor string
+		public      bool
+	}{
+		{"人工批准后公开", "ou_publisher", true},
+		{"系统批准后公开", publishAutoPublishActor, true},
+		{"人工批准仍未公开", "ou_publisher", false},
+		{"系统批准仍未公开", publishAutoPublishActor, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opsEnv(t)
+			t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
+			env := newFlashTestEnv(t)
+			// 手动核对的红卡是在原来的自动重试期用完后出现的。已建稿时 restart 沿用首次发布意图。
+			env.p.now = func() time.Time { return opsExampleNow().Add(flashGiveUpAfter) }
+			j := opsExampleFlash(flashStagePublishing)
+			j.FlashID, j.PublishAttempts, j.PublishIntentAt, j.ReviewedBy = 902, 1, j.ReviewedAt, tc.actor
+			j.CardChatID, j.CardMessageID = "oc_flash_test", "om_flash_card_1"
+			if tc.actor == publishAutoPublishActor {
+				j.opsRecord.approve(j.ReviewedAt)
+			}
+			if err := env.p.store.WriteLocked(flashJobDocument{NextID: j.ID + 1, Jobs: []flashJob{j}}); err != nil {
+				t.Fatal(err)
+			}
+			env.site.flashes = []foodtalks.Flash{{ID: j.FlashID, Title: j.Draft.Title, PublishStatus: 0}}
+			env.p.Advance(j.ID)
+			failed := waitFlashStage(t, env.p, j.ID, flashStageFailed)
+			if failed.Error != "FoodTalks 快讯 902 读回不是公开状态（发布 0、下架 0）" || len(env.cards.updated) != 1 {
+				t.Fatalf("未复现官网未公开的原卡，错误 %q，更新 %d 次", failed.Error, len(env.cards.updated))
+			}
+			red := env.cards.updated[0]
+			assertFlashNotPublicCard(t, red, true)
+			wantStage := flashStageFailed
+			if tc.public {
+				env.site.flashes[0].PublishStatus = 1
+				wantStage = flashStagePublished
+			}
+			got, updated := clickFlashRecheck(t, env, failed, wantStage)
+			if got.ReviewedBy != j.ReviewedBy || got.PublishIntentAt != j.PublishIntentAt {
+				t.Error("核对操作改变了原批准人或发布意图")
+			}
+			if !tc.public {
+				if got.Error != failed.Error || got.AutoPublished || cardJSON(t, updated) != cardJSON(t, red) {
+					t.Error("仍未公开应原位回到同一张红卡，并保留原错误和按钮")
+				}
+				return
+			}
+			raw := cardJSON(t, updated)
+			if !strings.Contains(raw, `"template":"green"`) || !strings.Contains(raw, `"content":"快讯已发布"`) ||
+				strings.Count(raw, "https://www.foodtalks.cn/flash/902") != 2 || strings.Contains(raw, flashCardRetry) {
+				t.Error("确认公开后才在已发布卡上给两个官网入口")
+			}
+			if tc.actor == publishAutoPublishActor {
+				assertAutomaticFlashPublisher(t, j, got, updated)
+			} else if got.AutoPublished {
+				t.Error("人工批准不能记为自动发布")
+			}
+		})
+	}
 }

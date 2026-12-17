@@ -119,7 +119,7 @@ func opsReadError(message string) string {
 		return prefix + "官网返回的" + m[1] + "与待核对的稿件不符。"
 	}
 	if m := opsDetailTooLarge.FindStringSubmatch(cause); m != nil {
-		return prefix + "官网返回的" + m[1] + "详情过大，未能读回。"
+		return prefix + "官网返回的" + m[1] + "内容太大，没能核对。"
 	}
 	if opsSiteUnavailable.MatchString(cause) {
 		return prefix + "无法连接官网。"
@@ -135,32 +135,36 @@ func opsRiskHeadline(headline string) string {
 	return headline
 }
 
-// 读回明确说未公开时，不给官网前台链接，也不写“可能已经在官网上”。
+// 官网明确未公开时，失败卡和重新核对期间都不给前台链接。
 func (j flashJob) mayBePublicAfterFailure() bool {
-	return j.failedAfterCreation() && !flashNotPublic.MatchString(j.Error)
+	return (j.failedAfterCreation() || j.recheckingPublication()) && !flashNotPublic.MatchString(j.Error)
 }
 
 // restart 保留失败步骤和官网编号。核对期间流水线仍在 publishing，但不会再建稿。
 func (j flashJob) recheckingPublication() bool {
-	return j.Stage == flashStagePublishing && j.FailedStage == flashStagePublishing && j.FlashID > 0 && !flashNotPublic.MatchString(j.Error)
+	return j.Stage == flashStagePublishing && j.FailedStage == flashStagePublishing && j.FlashID > 0
 }
 
 func flashCardError(message string) string {
 	if message == "快讯读回编号不符" {
 		return "官网返回的快讯与待核对的稿件不符。"
 	}
-	if flashNotPublic.MatchString(message) {
-		return "官网读回的快讯还没有公开，请核对发布和下架状态。"
-	}
 	return opsReadError(message)
 }
 
 func flashConfirmationText(j flashJob, retryable bool) string {
+	if flashNotPublic.MatchString(j.Error) {
+		const note = "稿子已经传到官网，但还没公开。请联系管理员处理"
+		if retryable {
+			return note + "，处理好后点下面重新核对。"
+		}
+		return note + "。"
+	}
 	text := "稿子可能已经在官网上，还没确认到。"
 	cause := strings.TrimPrefix(j.Error, fmt.Sprintf("建好了 %d，读回没成：", j.FlashID))
 	switch {
 	case opsDetailTooLarge.MatchString(cause):
-		text += "官网返回的快讯详情过大。"
+		text += "官网返回的快讯内容太大。"
 	case cause == "读回超时":
 		text += "连接官网超时。"
 	case cause != "":

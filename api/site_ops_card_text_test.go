@@ -319,36 +319,49 @@ func TestOpsCardPublishedDuplicateAndIndependentHold(t *testing.T) {
 }
 
 func TestOpsCardGeneratedReadErrors(t *testing.T) {
-	for _, tc := range []struct{ raw, want string }{
-		{"建好了 453702，读回没成：快讯已创建，读回失败", "稿子可能已经在官网上，还没确认到。"},
-		{"建好了 453702，读回没成：读回超时", "稿子可能已经在官网上，还没确认到。连接官网超时。"},
-		{"快讯读回编号不符", "稿子可能已经在官网上，还没确认到。官网返回的快讯与待核对的稿件不符。"},
-		{"建好了 453702，读回没成：连接超时", "稿子可能已经在官网上，还没确认到。连接超时。"},
-		{"FoodTalks 快讯 453702 读回不是公开状态（发布 0、下架 1）", "官网读回的快讯还没有公开，请核对发布和下架状态。"},
-		{"FoodTalks 查重没完成：资讯 453701 读回编号不符", "FoodTalks 查重没完成：官网返回的资讯与待核对的稿件不符。"},
-		{"FoodTalks 查重没完成：快讯 453702 读回编号不符", "FoodTalks 查重没完成：官网返回的快讯与待核对的稿件不符。"},
-		{"快讯任务 #453702 不存在", "找不到这条快讯任务。"},
-		{"FoodTalks 接口不可达（PUT /news/admin/short/news/banned）: Put \"https://example.invalid/news/admin/short/news/banned?bannedStatus=1&id=453702\": 连接失败", "无法连接官网。"},
-		{"建好了 453702，读回没成：FoodTalks 快讯 453702 的详情响应超过 2 MiB：读取中断", "稿子可能已经在官网上，还没确认到。官网返回的快讯详情过大。"},
+	for _, tc := range []struct {
+		id        int64
+		raw, want string
+	}{
+		{453702, "建好了 453702，读回没成：快讯已创建，读回失败", "稿子可能已经在官网上，还没确认到。"},
+		{453702, "建好了 453702，读回没成：读回超时", "稿子可能已经在官网上，还没确认到。连接官网超时。"},
+		{453702, "快讯读回编号不符", "稿子可能已经在官网上，还没确认到。官网返回的快讯与待核对的稿件不符。"},
+		{453702, "建好了 453702，读回没成：连接超时", "稿子可能已经在官网上，还没确认到。连接超时。"},
+		{453702, "建好了 453702，读回没成：FoodTalks 接口不可达（GET /news/admin/short/news/453702）: 连接失败", "稿子可能已经在官网上，还没确认到。无法连接官网。"},
+		{453702, "FoodTalks 快讯 453702 读回不是公开状态（发布 0、下架 1）", "稿子已经传到官网，但还没公开。请联系管理员处理，处理好后点下面重新核对。"},
+		{453702, "建好了 453702，读回没成：FoodTalks 快讯 453702 的详情响应超过 16 MiB：outbound response too large", "稿子可能已经在官网上，还没确认到。官网返回的快讯内容太大。"},
+		// 查重在建稿之前，失败时还没有官网编号。
+		{0, "FoodTalks 查重没完成：资讯 453701 读回编号不符", "FoodTalks 查重没完成：官网返回的资讯与待核对的稿件不符。"},
+		{0, "FoodTalks 查重没完成：快讯 453702 读回编号不符", "FoodTalks 查重没完成：官网返回的快讯与待核对的稿件不符。"},
+		{0, "FoodTalks 查重没完成：FoodTalks 资讯 453701 的详情响应超过 16 MiB：outbound response too large", "FoodTalks 查重没完成：官网返回的资讯内容太大，没能核对。"},
+		{0, "FoodTalks 查重没完成：FoodTalks 快讯 453702 的详情响应超过 16 MiB：outbound response too large", "FoodTalks 查重没完成：官网返回的快讯内容太大，没能核对。"},
+		{0, "快讯任务 #453702 不存在", "找不到这条快讯任务。"},
+		{0, "FoodTalks 接口不可达（PUT /news/admin/short/news/banned）: Put \"https://example.invalid/news/admin/short/news/banned?bannedStatus=1&id=453702\": 连接失败", "无法连接官网。"},
 	} {
 		f := opsExampleFlash(flashStageFailed)
-		f.FlashID, f.Error = 453702, tc.raw
+		f.FlashID, f.Error = tc.id, tc.raw
 		s := opsCardBodyText(buildFlashCard(f, opsExampleNow(), f.siteName()))
-		// 建稿读回失败时，官网编号只允许出现在标题和链接行的目标地址中。
+		// 官网编号只允许出现在标题和链接行的目标地址中。
 		s = strings.ReplaceAll(s, f.flashURL(f.FlashID), "")
-		if f.mayBePublicAfterFailure() && (strings.Contains(s, "读回") || strings.Contains(s, "已创建")) {
-			t.Errorf("待核对说明中仍有内部说法 %q", tc.raw)
-		}
-		if !strings.Contains(s, tc.want) || strings.Contains(s, "45370") {
-			t.Errorf("%q 应显示 %q", tc.raw, tc.want)
+		if !slices.Contains(strings.Split(s, "\n"), tc.want) || strings.Contains(s, "读回") || strings.Contains(s, "已创建") || strings.Contains(s, "45370") {
+			t.Errorf("%q 应完整显示 %q，实际 %s", tc.raw, tc.want, s)
 		}
 	}
-	j := opsExampleReprint(publishStagePublished)
-	j.SourceResyncState = publishSourceResyncFailed
-	j.SourceResyncError = "更新前读取 FoodTalks 现稿失败，未覆盖: FoodTalks 接口不可达（GET /news/admin/news/453701）: 连接失败"
-	s := opsCardBodyText(buildReviewCardForCurrentState(j))
-	if !strings.Contains(s, "更新前读取 FoodTalks 现稿失败，未覆盖：无法连接官网。") || strings.Contains(s, "453701") {
-		t.Error("更新报错应保留原因，不展示请求路径")
+}
+
+func TestReprintUpdateReadErrors(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{"FoodTalks 接口不可达（GET /news/admin/news/453701）: 连接失败", "无法连接官网。"},
+		{"FoodTalks 资讯 453701 的详情响应超过 16 MiB：outbound response too large", "官网返回的资讯内容太大，没能核对。"},
+	} {
+		j := opsExampleReprint(publishStagePublished)
+		j.SourceResyncState = publishSourceResyncFailed
+		j.SourceResyncError = "更新前读取 FoodTalks 现稿失败，未覆盖: " + tc.raw
+		s := opsCardBodyText(buildReviewCardForCurrentState(j))
+		want := "<font color='red'>FoodTalks 没更新上：更新前读取 FoodTalks 现稿失败，未覆盖：" + tc.want + "</font>"
+		if !slices.Contains(strings.Split(s, "\n"), want) || strings.Contains(s, "读回") || strings.Contains(s, "453701") {
+			t.Errorf("转载更新提示应为 %q，实际 %s", want, s)
+		}
 	}
 }
 

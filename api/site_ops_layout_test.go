@@ -359,6 +359,8 @@ func opsExamplesWithNames(t *testing.T, names bool) []opsExample {
 	f = opsExampleFlash(flashStageFailed)
 	f.FlashID, f.PublishAttempts, f.Error = 902, 1, "建好了 902，读回没成：连接超时"
 	flash("补-建好后读回失败", "快讯待核对", "orange", f)
+	f.Error = "FoodTalks 快讯 902 读回不是公开状态（发布 0、下架 0）"
+	flash("补-官网未公开", "快讯没发成", "red", f)
 	f = opsExampleFlash(flashStageFailed)
 	f.FailedStage, f.Error, f.ReviewedBy, f.ReviewedAt = flashStageChecking, "检查未能完成，请稍后重试。", "", ""
 	flash("补-重新检查失败", "快讯检查没成功", "red", f)
@@ -510,6 +512,9 @@ func TestOpsCardsAllStates(t *testing.T) {
 					}
 					if k == "content" || k == "default_value" {
 						visible := opsDecodedText(m["tag"], links.ReplaceAllString(s, ""))
+						if strings.Contains(visible, "读回") {
+							t.Errorf("卡面仍有内部说法 %q", visible)
+						}
 						if internal.MatchString(visible) {
 							t.Errorf("卡面泄露内部身份 %q", visible)
 						}
@@ -614,6 +619,7 @@ func TestOpsCardControls(t *testing.T) {
 		"快讯-1-待审":       {"flash_approve", "flash_edit", "ops_reason_41", "flash_reject", "ops_basis", "ops_feedback"},
 		"快讯-2-已发布":      {"flash_unpublish", "https://www.foodtalks.cn/flash/902"},
 		"快讯-4-没发成":      {"flash_retry", "flash_reject"},
+		"快讯-补-官网未公开":    {"flash_retry", "重新核对"},
 		"快讯-9-修改":       {"flash_title", "flash_body", "flash_form_41", "flash_save_41", "flash_cancel_41"},
 		"快讯-补-改好后检查":    {opsExampleName, "改好了"},
 	}
@@ -634,6 +640,8 @@ func TestOpsCardControls(t *testing.T) {
 			if strings.Contains(raw, "update_latest") {
 				t.Error("无原文不应有更新入口")
 			}
+		case "快讯-补-官网未公开":
+			assertFlashNotPublicCard(t, sample.card, true)
 		case "快讯-补-下线失败", "快讯-补-重新检查失败":
 			if !strings.Contains(raw, "flash_retry") || strings.Contains(raw, "重试发布") {
 				t.Error("非发布步骤失败要显示原有的重试操作")

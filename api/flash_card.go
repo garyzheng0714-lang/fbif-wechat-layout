@@ -78,8 +78,7 @@ func flashCardElements(job flashJob, state opsCardState, now time.Time, site, na
 		source = job.SourceURL
 	}
 	// CreateFlash 要求立即公开。读回前还没保存 FlashURL，可以按已落库的官网编号生成。
-	rechecking := job.recheckingPublication()
-	if state == opsCardPublished || job.mayBePublicAfterFailure() || rechecking {
+	if state == opsCardPublished || job.mayBePublicAfterFailure() {
 		published = job.FlashURL
 		if published == "" && job.FlashID > 0 {
 			published = job.flashURL(job.FlashID)
@@ -93,7 +92,7 @@ func flashCardElements(job flashJob, state opsCardState, now time.Time, site, na
 		return append(elements, opsNote(retiredOpsMessage))
 	}
 	version := flashFeedbackVersion(job)
-	if job.Stage == flashStageAwaitingReview || job.Stage == flashStagePublished || job.Stage == flashStageFailed || rechecking {
+	if job.Stage == flashStageAwaitingReview || job.Stage == flashStagePublished || job.Stage == flashStageFailed || published != "" {
 		var buttons []map[string]any
 		if job.Stage == flashStageAwaitingReview && job.Draft != nil {
 			edit := flashCardButton("修改", "primary_text", flashCardActionEdit, job)
@@ -193,7 +192,7 @@ func appendFlashFailure(elements []any, job flashJob, state opsCardState, name s
 			trail = opsRequestText(name, job.ReviewedAt, "发布")
 		}
 		switch {
-		case state == opsUncertain && job.FlashID > 0:
+		case job.FlashID > 0:
 			retryable = retryable && job.FailedStage == flashStagePublishing
 			label, msg = "重新核对", flashConfirmationText(job, retryable)
 		case state == opsUncertain:
