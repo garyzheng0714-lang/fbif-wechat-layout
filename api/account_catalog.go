@@ -33,6 +33,8 @@ type accountMeta struct {
 	AvatarURL           string // 和 FooterURL 一样写相对页面的地址（不以 / 开头），根上和 /layout/ 下都能用
 	FooterURL           string // '' = 不追加公众号页脚
 	FooterPicker        string // '' | 'ft-series'
+	ParentAccountID     string // 非空表示归属在该主账号下的内部版式方案（左上角账号下拉不单独成项，对外接口仍保留独立 ID）
+	VariantLabel        string // 同一主账号下多套版式方案的切换名（如 FoodTalks 下的「常规资讯」「什么是系列」）
 	Location            string
 	DefaultPresetID     string // 该账号默认/回退 preset（= 旧 if-chain 的 fallbackID）
 	Note                string // 生成 registry.js 时写在条目前的注释（保留红线/TODO 说明）
@@ -84,27 +86,30 @@ func accountCatalog() []accountMeta {
 			ID:                  foodTalksSiteRuleAccountID, // "ft-default"
 			Channel:             "ft",
 			TemplateID:          "foodtalks-site", // 网站渲染器，与公众号物理隔离（红线 #19）
-			AccountName:         "网站默认",
+			AccountName:         "FoodTalks",
 			PreviewAccountName:  "FBIF食品饮料创新", // 基石 62285 作者行是 FBIF（公众号搬运到网站），非 FoodTalks 平台
 			BehaviorAccountName: "FoodTalks",
 			AvatarURL:           "foodtalks-logo.svg", // 网站渠道按品牌用 FoodTalks 标（与公众号 FBIF 头像区分，用户 2026-06 裁定）
 			FooterURL:           "",
+			VariantLabel:        "常规资讯",
 			Location:            "",
 			DefaultPresetID:     foodTalksSiteDefaultRulePresetID, // "ft-default-v1"
-			Note:                "网站渲染器，与公众号物理隔离（红线 #19）；previewAccountName 是基石 62285 的 FBIF 署名而非 FoodTalks。",
+			Note:                "FoodTalks 主入口（与公众号物理隔离，红线 #19）；previewAccountName 是基石 62285 的 FBIF 署名而非 FoodTalks。",
 		},
 		{
 			ID:                  foodTalksSeriesSiteRuleAccountID, // "ft-series"
 			Channel:             "ft",
 			TemplateID:          "foodtalks-site", // 复用网站渲染器；系列差异(颜色/字号/商务合作版块/视频)全走 config（红线#19：网站内部共用，不碰公众号）
-			AccountName:         "网站·什么是系列",
+			AccountName:         "FoodTalks·什么是系列",
 			PreviewAccountName:  "FoodTalks什么是系列",
 			BehaviorAccountName: "FoodTalks",
 			AvatarURL:           "foodtalks-logo.svg",
 			FooterURL:           "",
+			ParentAccountID:     foodTalksSiteRuleAccountID,
+			VariantLabel:        "什么是系列",
 			Location:            "",
 			DefaultPresetID:     foodTalksSeriesSiteDefaultRulePresetID, // "ft-series-v1"
-			Note:                "网站渠道「什么是系列」：复用 foodtalks-site 渲染器，颜色#333333/#7f7f7f/#01396a + 商务合作版块差异走 config。放 ft-default 之后保证 ft 渠道默认仍是 ft-default（红线#21）。",
+			Note:                "FoodTalks 内部「什么是系列」版式方案（parentAccountId=ft-default，左上角菜单不单独列项，对外接口保留 ft-series 兼容）。放 ft-default 之后保证 ft 渠道默认仍是 ft-default（红线#21）。",
 		},
 		{
 			ID:                  foodTalksMpRuleAccountID, // "foodtalks-mp"
@@ -214,6 +219,12 @@ func renderRegistryJS() string {
 		b.WriteString("    footerUrl: " + jsStr(m.FooterURL) + ",\n")
 		if m.FooterPicker != "" {
 			b.WriteString("    footerPicker: " + jsStr(m.FooterPicker) + ",\n")
+		}
+		if m.ParentAccountID != "" {
+			b.WriteString("    parentAccountId: " + jsStr(m.ParentAccountID) + ",\n")
+		}
+		if m.VariantLabel != "" {
+			b.WriteString("    variantLabel: " + jsStr(m.VariantLabel) + ",\n")
 		}
 		b.WriteString("    location: " + jsStr(m.Location) + ",\n")
 		b.WriteString("    channel: " + jsStr(m.Channel) + ",\n")

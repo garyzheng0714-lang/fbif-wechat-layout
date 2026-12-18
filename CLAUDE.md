@@ -64,7 +64,7 @@
 ## 红线
 
 1. **预览全白**：预览页/正文区禁灰底（含 `#F7F7F7/#EDEDED`）。
-2. **单层账号菜单**：在左栏导入卡首行；`account_catalog.go` 是真相源，`rule_defaults.go` 登记 preset 后跑 `npm run gen:registry`，禁手改 registry；禁两层切换（同一行靠右的「文章 | 贴图」是载体开关，见 48）。左栏与进度条布局见细则 §2。
+2. **单层账号菜单**：在左栏导入卡首行；`account_catalog.go` 是真相源，`rule_defaults.go` 登记 preset 后跑 `npm run gen:registry`，禁手改 registry；顶层只列 4 个公众号与一个 `FoodTalks`（子版式如 `ft-series` 挂 `parentAccountId` 收进 FoodTalks 内部版式开关，不堆进顶层菜单），禁两层账号切换（同一行靠右的「文章 | 贴图」是载体开关，见 48）。左栏与进度条布局见细则 §2。
 3. **规则存储**：`/api/rules/*` 为准；localStorage 仅兼容/离线降级；禁新增 `/api/config/*` 平行入口。
 4. **页面动作只在顶栏**：预览下禁动作条；身份栏不算动作；导入卡无提交按钮（见 32）。
 5. **交互式排版无目录**：公众号/FoodTalks 渲染器禁随机 `mctoc_*`；自动发布例外见 39。
@@ -82,8 +82,8 @@
 17. **URL 署名（2026-09-01 用户裁定）**：来源/出处/出品、作者/撰文/撰稿/文、编辑/责编兼容中英文冒号与 `/|｜`；转载稿归一后在正文开头只渲染一次，原创稿仍在“提示：”前只渲染一次；来源、作者、编辑依次独立成行（有值才显示）。正文来源优先，否则用 `source_name`；禁将 `byline` 补成作者。署名公众号蓝、1.75 行高、常规字形、连续行无额外空行；传递链保留 `source_name`。
 18. **DOCX 空段语义**：用空行分段的稿连续正文按小段距紧凑、原文空段才留 `wx-gap`；靠段距分段的稿每段留 `wx-gap`；判定只在 `paragraph-breaks.js`；公众号原文紧贴的几段 FoodTalks 也排紧（`tightBefore`）。细则 §18
 19. **渠道物理隔离**：FoodTalks 与公众号的渲染器、behavior、页脚、署名分开，双方渲染器禁互相 import，改网站时 `templates/fbif.js` 字节不动；原文字色不进 FoodTalks、公众号排版和外发，只留加粗。细则 §19
-20. **网站页脚**：完整输出 `tip/biz_coop/join_group/follow_account/logo/more_info`；主路径 `bottom_blocks.rich_html`，`fbif_footer+buildFooterHtml` 仅等字节回退。单稿只用 `site-footer-state.js` override；规则未就绪禁本地写；换图写 `overrides[seg].fields` 并保留 `{{asset#id}}`。
-21. **网站默认包**：FoodTalks 编辑页按地址取账号包，任意 `/ft/<id>` 认不出时回落 `ft-default`（`foodtalks-site`），禁回落公众号（`frontend/src/editor/controller.ts`）。
+20. **FoodTalks 底部拖尾**（2026-12-18 用户决定）。只用 `bottom_blocks` v2。常规资讯内置常规拖尾、项目推文、简版拖尾，默认常规拖尾。优先用本篇指定的方案，再看来源号、自建规则的原创转载条件，最后用后台默认。来源号 FBIF食品创新展 自动选项目推文，原创和转载都显示两张二维码、标志和更多资讯，只有转载保留出处声明。方案的 `tip_mode` 取 `always`（缺省）、`repost_only` 或 `never`，什么是系列默认关闭。声明开关只管版权声明，正文里的提示照排。老规则只迁移一次，保留运营定制，手动删除后不再补回。启用区块缺素材时，保存和自动发布都要指出方案、区块和素材。
+21. **FoodTalks 版式与本篇设置**。编辑器按地址选择常规资讯 `ft-default` 或什么是系列 `ft-series`，未知 `/ft/<id>` 回到常规资讯，禁回落公众号。两个版式共用 FoodTalks 素材作用域，兼容旧 `ft-series` 素材。本篇开关、顺序和换图由 `site-footer-state.js` 按账号和方案存入当前文章会话与草稿，换稿清空，不从旧本机缓存带入。规则未就绪禁写，只有 `frontend_editable === true` 的区块可以换图，引用保留 `{{asset#id}}`。
 22. **全账号统一区块交互**：公众号底部区域与 FoodTalks 拖尾同一套开关、显式 `bottom_blocks`；公众号底部的结构和排序归规则后台，编辑页只做本篇例外（开关、后台标了可换的图换图），FoodTalks 拖尾在编辑页拖动排序（`frontend/src/editor/drag.tsx`）；网站系列只复用中性 `block-render/asset-library`。
 23. **微信草稿 T0 存活**：更多文章 `linktype=image` 的 `imgurl` 必须微信图床；卡片 `<img src>` 只能微信图床或 base64 位图，OSS/外站 HTTP 不得是唯一安全图，禁 SVG data，空占位用 PNG data。三渲染器 wrapper 锚点一致；`_footerCopy` 仅由 `footerCopyGate` 重建，旧快照/后台任务不得覆盖新会话。权威契约：[wechat-draft-survival-copy](openspec/specs/wechat-draft-survival-copy/spec.md)。
 24. **CMS 表格存活**：site/series 用共享 `table-renderer.js` 的 `outerBorder+cmsSurvival`，align/valign/bgcolor/width、cellpadding、表头 strong 与样式双写；图片按 `wpx` 双写 width；fbif 不启用且字节不动。见 [契约](docs/worklogs/WORKLOG-table-cms-survival.md)。

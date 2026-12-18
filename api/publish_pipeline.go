@@ -47,15 +47,27 @@ func normalizeSitePublishRulePackID(raw string) (string, error) {
 
 type publishOriginalTitleContextKey struct{}
 type publishRenderProvenanceContextKey struct{}
+type publishSourceNameContextKey struct{}
 
-// publishRenderContext 渲染请求的上下文：规则包 + 原创/转载判定 + 转载声明用的原文真标题（没有则沿用本稿标题）。
+// publishRenderContext 渲染请求的上下文：规则包 + 原创/转载判定 + 来源号（匹配项目推文等按出处生效的拖尾方案）+ 转载声明用的原文真标题。
 func publishRenderContext(ctx context.Context, rulePackID string, job publishJob) context.Context {
 	ctx = withPublishRulePackID(ctx, rulePackID)
 	ctx = context.WithValue(ctx, publishRenderProvenanceContextKey{}, articleProvenanceFor(job))
+	if src := strings.TrimSpace(job.SourceName); src != "" {
+		ctx = context.WithValue(ctx, publishSourceNameContextKey{}, src)
+	}
 	if title := publishOriginalTitleForRender(job); title != "" {
 		ctx = context.WithValue(ctx, publishOriginalTitleContextKey{}, title)
 	}
 	return ctx
+}
+
+func publishSourceNameFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	src, _ := ctx.Value(publishSourceNameContextKey{}).(string)
+	return strings.TrimSpace(src)
 }
 
 func publishOriginalTitleFromContext(ctx context.Context) string {
@@ -674,6 +686,9 @@ func (p *publishPipeline) stageFetch(ctx context.Context, job publishJob) error 
 // 失败的调用方不会走到这里）；enriching 据此让网站封面/摘要与公众号保持一致，AI 只在
 // 缺值时兜底。空值必须覆盖：否则旧的错误摘要（#5 图片消息全文）会一直残留。
 func applyWechatSourceMeta(job *publishJob, fetched publishFetchedArticle) {
+	if name := strings.TrimSpace(fetched.SourceName); name != "" {
+		job.SourceName = name
+	}
 	job.SourceCoverURL = strings.TrimSpace(fetched.CoverURL)
 	job.SourceDigest = strings.TrimSpace(fetched.Digest)
 	job.SourceDeclaredOriginal = fetched.DeclaredOriginal

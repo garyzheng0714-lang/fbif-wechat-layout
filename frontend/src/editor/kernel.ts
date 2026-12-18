@@ -319,25 +319,61 @@ export interface EditorKernel {
   linkSegments(text: string, links: ImportLink[], keepsLink?: (href: string) => boolean): { text: string; href?: string }[]
   // auth-session.js
   authFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>
-  // blocks/footer-panel.js
+  // blocks/footer-panel.js、blocks/block-registry.gen.js
   loadBlockOverride(accountId: string): Json
   saveBlockOverride(accountId: string, override: Json): void
   migrateBlockOverride(module: Json, override: Json): Json
+  blockDisplayLabel(block: Json, type: Json, assetLibrary: Json, scope: string, blockID?: string): string
+  getBlockType(type: string): Json
   footerPanelView(args: Json): FooterPanelView
   withFooterEnabled(view: FooterPanelView, checked: boolean): Json
   withBlockEnabled(view: FooterPanelView, id: string, checked: boolean): Json
   withArtifactEnabled(view: FooterPanelView, id: string, checked: boolean): Json
   withImageField(override: Json, blockId: string, key: string, value: string, isDefault: boolean): Json
   // FoodTalks 拖尾：site-footer-state.js、blocks/block-merge.js、blocks/asset-picker.js、site-base.js
-  readFooterPanelState(args: { storage: Storage; accountId: string; footerLib: Json }): Json
-  saveFooterPanelState(args: { storage: Storage; accountId: string; footerLib: Json; enabled: boolean; segments: Json; order: string[]; fields: Json }): void
-  activeFooterPreset(footerLib: Json): Json
+  isBottomBlocksReady(bottomBlocks: Json): boolean
+  footerPresetList(bottomBlocks?: Json, fallback?: Json): Json[]
+  readArticleFooterState(args: {
+    states?: Record<string, Json>
+    accountId?: string
+    bottomBlocks?: Json
+    presetId?: string
+    sourceName?: string
+    isRepost?: boolean
+    fallbackBottomBlocks?: Json
+  }): Json
+  saveArticleFooterState(args: {
+    states?: Record<string, Json>
+    accountId?: string
+    bottomBlocks?: Json
+    presetId?: string
+    sourceName?: string
+    isRepost?: boolean
+    enabled: boolean
+    segments: Json
+    order: string[]
+    fields?: Json
+    fallbackBottomBlocks?: Json
+  }): Record<string, Json> | null
+  clearFooterPanelStates(args: { storage?: Storage | null; accountId?: string; bottomBlocks?: Json; fallbackBottomBlocks?: Json }): void
   pickActivePreset(module: Json, presetId?: string): Json
+  resolveSitePreset(mod: Json, opts?: { presetId?: string; sourceName?: string; isRepost?: boolean }): Json
+  presetDefaultShowTip(preset: Json, isRepost?: boolean): boolean
+  normalizeSourceName(name: string): string
+  sanitizeSiteOverride(preset: Json, override: Json): Json
   resolveAssetThumb(value: string, assetLibrary: Json, scope?: string): string
   // asset-library.js、footer-segments-defaults.js
   assetAllowedInScope(asset: Json, scope: string): boolean
   normalizeAssets(assetLibrary: Json): Json[]
+  findMissingBottomBlockAssets(
+    bottomBlocks: Json,
+    override: Json,
+    assetLibrary: Json,
+    scope: string,
+    opts?: { presetId?: string; sourceName?: string; isRepost?: boolean },
+  ): { presetId?: string; blockId: string; assetId: string }[]
   segmentLabel(key: string): string
+  SITE_BOTTOM_BLOCKS_DEFAULT: Json
   SITE_FOOTER_ASSET_SCOPE: string
   siteURL(ref: string): string
   stripBuildVersionSearch(search: string): { changed: boolean; search: string }

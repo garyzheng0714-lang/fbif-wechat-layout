@@ -1,16 +1,16 @@
 import { useState } from 'react'
-import { Button, Form, FormItem, Notice, Popconfirm, Select, Space, Tabs, Tag } from 'lark-design'
+import { Button, Form, FormItem, Notice, Popconfirm, Radio, RadioGroup, Select, Space, Tabs, Tag } from 'lark-design'
+import { accountVariantsFor } from '../editor/accounts'
 import { AccountScopedPage, type AccountScope } from './AccountScopedPage'
 import { AdminShellPage } from './AdminShellPage'
 import { Check, Copy, Plus, Trash2 } from 'lucide-react'
-import { AccountSelect, SaveBar, TextField, attempt, confirmDiscard } from './common'
+import { AccountSelect, SaveBar, TextField, attempt, confirmDiscard, packDisplayLabel } from './common'
 import { AuthorProfiles } from './AuthorProfiles'
 import { BlocksEditor } from './BlocksEditor'
-import { FooterLibrary } from './FooterLibrary'
 import type { AdminKernel, Json, RulesDoc } from './kernel'
 import { RepostRules } from './RepostRules'
 import { RuleParams } from './RuleParams'
-import { footerFromPreset, isSiteAccount, migrationBaselinePresets } from './rule-data'
+import { isSiteAccount, migrationBaselinePresets } from './rule-data'
 import type { RuleSession } from './rules'
 
 /** 排版规则：选账号、选规则，改排版参数和底部区块，存了就应用到这个账号。 */
@@ -23,7 +23,7 @@ function RulesEditor({ k, doc, accountID, accountName, s, switchAccount: switchS
   const site = isSiteAccount(k, accountID)
 
   const switchAccount = async (id: string) => {
-    if (await switchScope(id)) setTab('params')
+    await switchScope(id)
   }
   const switchRule = async (id: string) => {
     if (id === s.selectedID || !(await confirmDiscard(s.dirty))) return
@@ -34,7 +34,7 @@ function RulesEditor({ k, doc, accountID, accountName, s, switchAccount: switchS
   }
 
   const tabs = [
-    { key: 'params', label: '排版参数', children: <RuleParams k={k} config={s.working.config} onChange={config => s.update({ config })} /> },
+    { key: 'params', label: '排版参数', children: <RuleParams k={k} config={s.working.config} site={site} onChange={config => s.update({ config })} /> },
     ...(site && s.working.behavior.lists?.repost_actions ? [{
       key: 'repost',
       label: '转载识别',
@@ -42,49 +42,44 @@ function RulesEditor({ k, doc, accountID, accountName, s, switchAccount: switchS
     }] : []),
     {
       key: 'blocks',
-      label: '页脚默认结构',
+      label: site ? '底部拖尾' : '页脚默认结构',
       children: (
         <BlocksEditor
           k={k}
+          sessionKey={`${accountID}::${s.selectedID}`}
           module={s.working.bottomBlocks}
           channel={site ? 'ft' : 'mp'}
-          scope={accountID}
+          scope={site ? k.SITE_FOOTER_ASSET_SCOPE : accountID}
           assetLibrary={s.working.assets}
+          ruleConfig={s.working.config}
+          ruleBehavior={s.working.behavior}
           onChange={bottomBlocks => s.update({ bottomBlocks })}
-          onAddAsset={asset => s.update({ assets: { ...s.working.assets, assets: [asset, ...(s.working.assets?.assets ?? [])] } })}
+          onPatchModule={updater => s.update(prev => ({ bottomBlocks: updater(prev.bottomBlocks) }))}
+          onAddAsset={asset => s.update(prev => ({ assets: { ...prev.assets, assets: [asset, ...(prev.assets?.assets ?? [])] } }))}
         />
       ),
     },
-    site
-      ? {
-          key: 'footer',
-          label: '页脚内容库',
-          children: (
-            <FooterLibrary
-              k={k}
-              scope={k.SITE_FOOTER_ASSET_SCOPE}
-              footer={s.working.footer}
-              original={footerFromPreset(k, s.selected)}
-              assetLibrary={s.working.assets}
-              onChange={footer => s.update({ footer })}
-            />
-          ),
-        }
-      : {
-          key: 'author',
-          label: '文章默认方案',
-          children: (
-            <AuthorProfiles
-              k={k}
-              module={s.working.articleFooterDefaults}
-              bottomBlocks={s.working.bottomBlocks}
-              scope={accountID}
-              assetLibrary={s.working.assets}
-              onChange={articleFooterDefaults => s.update({ articleFooterDefaults })}
-            />
-          ),
-        },
+    ...(!site
+      ? [
+          {
+            key: 'author',
+            label: '文章默认方案',
+            children: (
+              <AuthorProfiles
+                k={k}
+                module={s.working.articleFooterDefaults}
+                bottomBlocks={s.working.bottomBlocks}
+                scope={accountID}
+                assetLibrary={s.working.assets}
+                onChange={articleFooterDefaults => s.update({ articleFooterDefaults })}
+              />
+            ),
+          },
+        ]
+      : []),
   ]
+
+  const activeTab = tabs.some(t => t.key === tab) ? tab : 'params'
 
   return (
     <AdminShellPage
@@ -114,11 +109,11 @@ function RulesEditor({ k, doc, accountID, accountName, s, switchAccount: switchS
             <TextField label="说明" value={s.working.description} onChange={description => s.update({ description })} />
           </FormItem>
           <FormItem label="已应用到">
-            <AppliedTags s={s} />
+            <AppliedTags k={k} s={s} />
           </FormItem>
         </Form>
         </div>
-        <Tabs activeKey={tab} onChange={setTab} items={s.migration ? tabs.map(t => ({ ...t, children: <div className="admin-locked" inert>{t.children}</div> })) : tabs} />
+        <Tabs activeKey={activeTab} onChange={setTab} items={s.migration ? tabs.map(t => ({ ...t, children: <div className="admin-locked" inert>{t.children}</div> })) : tabs} />
       </div>
     </AdminShellPage>
   )
@@ -145,9 +140,21 @@ function RuleToolbar({
 }) {
   const persisted = doc.presets.some(p => p.id === s.selectedID)
   const canApply = persisted && s.selectedID !== s.activeID && !s.migration
+  const packs = k.listRulePacks()
+  const variants = accountVariantsFor(packs, k.RULE_PACKS[accountID])
+
   return (
     <div className="admin-toolbar">
-      <AccountSelect packs={k.listRulePacks()} value={accountID} onChange={onAccount} />
+      <AccountSelect packs={packs} value={accountID} onChange={onAccount} />
+      {variants.length > 1 && (
+        <RadioGroup type="button" value={accountID} onChange={onAccount}>
+          {variants.map(variant => (
+            <Radio key={variant.id} value={variant.id}>
+              {variant.variantLabel || variant.accountName}
+            </Radio>
+          ))}
+        </RadioGroup>
+      )}
       <Select
         className="admin-rule-select"
         value={s.selectedID}
@@ -201,14 +208,14 @@ function RuleToolbar({
   )
 }
 
-function AppliedTags({ s }: { s: RuleSession }) {
+function AppliedTags({ k, s }: { k: AdminKernel; s: RuleSession }) {
   const using = s.bindings.filter(b => b.activeID === s.selectedID)
   if (!using.length) return <Tag>还没有账号在用</Tag>
   return (
     <span className="admin-inline admin-wrap">
       {using.map(b => (
         <Tag key={b.pack.id} color="blue">
-          {b.pack.accountName}
+          {packDisplayLabel(b.pack, k.RULE_PACKS)}
         </Tag>
       ))}
     </span>

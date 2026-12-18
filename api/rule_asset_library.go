@@ -45,6 +45,19 @@ func assetLibraryImage(id, usage, label, url, scope string, width, height int, t
 	return out
 }
 
+func projectFooterAssets() []any {
+	return []any{
+		assetLibraryImage("ft_footer_fbif_expo_qr", "qr_account", "FBIF食品创新展二维码", "/assets/foodtalks-site/fbif-expo-qr.jpg", foodTalksSiteRuleAccountID, 600, 267, "FBIF", "二维码", "页脚"),
+		assetLibraryImage("ft_footer_fbif_mp_qr", "qr_account", "FBIF食品饮料创新二维码", "/assets/foodtalks-site/fbif-mp-qr.jpg", foodTalksSiteRuleAccountID, 600, 267, "FBIF", "二维码", "页脚"),
+	}
+}
+
+func defaultSiteAssetLibraryModule() map[string]any {
+	lib := defaultAssetLibraryModule()
+	lib["assets"] = append(lib["assets"].([]any), projectFooterAssets()...)
+	return lib
+}
+
 func defaultAssetLibraryModule() map[string]any {
 	assets := []any{
 		assetLibraryImage("ft_footer_banner", "banner", "FoodTalks 页脚装饰图", ftFooterDecorImg, "global", 600, 0, "FoodTalks", "页脚"),

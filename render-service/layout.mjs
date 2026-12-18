@@ -133,7 +133,6 @@ export async function loadLayoutEngine({ publicDir, fetchRules, origin, build = 
   const { createRenderContext } = await mod('render-context.js');
   const { getRulePack, RULE_PACKS } = await mod('rule-packs/registry.js');
   const { mpEngineConfig, siteEngineConfig, ruleModulesOf } = await mod('engine-config.js');
-  const { readFooterPanelState } = await mod('site-footer-state.js');
   const { extractSiteSummary, fetchedArticlePayload } = await mod('editor-shell.js');
   const templates = new Map();
   async function templateFor(id) {
@@ -155,9 +154,7 @@ export async function loadLayoutEngine({ publicDir, fetchRules, origin, build = 
     let engineConfig;
     if (pack.channel === 'ft') {
       const modules = ruleModulesOf(rawRule);
-      const footerLib = (modules.fbif_footer && typeof modules.fbif_footer === 'object') ? modules.fbif_footer : {};
-      const footerState = readFooterPanelState({ storage: storageProxy, accountId: pack.id, footerLib });
-      engineConfig = siteEngineConfig({ flat, behavior, modules, footerState });
+      engineConfig = siteEngineConfig({ flat, behavior, modules });
     } else {
       engineConfig = mpEngineConfig({ flat, behavior });
     }

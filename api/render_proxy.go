@@ -149,6 +149,9 @@ func renderSiteHTMLForPack(ctx context.Context, rulePackID, title, source, block
 	if originalTitle := publishOriginalTitleFromContext(ctx); originalTitle != "" {
 		request["originalTitle"] = originalTitle
 	}
+	if sourceName := publishSourceNameFromContext(ctx); sourceName != "" {
+		request["sourceName"] = sourceName
+	}
 	if provenance, ok := ctx.Value(publishRenderProvenanceContextKey{}).(articleProvenance); ok {
 		request["provenance"] = provenance
 	}

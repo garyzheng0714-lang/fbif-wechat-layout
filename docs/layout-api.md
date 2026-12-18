@@ -51,7 +51,7 @@ curl -sS --max-time 130 \
 | `fbif` | FBIF食品饮料创新 | 公众号 | 微信公众号后台编辑器 |
 | `foodtalks-series` | FoodTalks什么是系列 | 公众号 | 微信公众号后台编辑器 |
 | `wowfood` | WowFood爆品超市 | 公众号 | 微信公众号后台编辑器 |
-| `ft-default` | FoodTalks默认 | FoodTalks | FoodTalks 后台编辑器 |
+| `ft-default` | FoodTalks | FoodTalks | FoodTalks 后台编辑器 |
 | `ft-series` | FoodTalks·什么是系列 | FoodTalks | FoodTalks 后台编辑器 |
 | `foodtalks-mp` | FoodTalks食品资讯 | 公众号 | 微信公众号后台编辑器 |
 

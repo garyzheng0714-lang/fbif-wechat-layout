@@ -35,7 +35,17 @@ describe('排版规则', () => {
     const series = (id: string, name: string, image: string) => ({
       ...structuredClone(original), id, name, rule_family: 'foodtalks-series', baseline_id: 'series-base',
       config: { ...original.config, modules: { ...structuredClone(original.config.modules),
-        bottom_blocks: { schema_version: 1, enabled: true, order: [], blocks: {}, gap: 'blank_line' },
+        bottom_blocks: {
+          schema_version: 2,
+          enabled: true,
+          active_preset_id: 'default',
+          presets: [{
+            id: 'default',
+            name: '系列页脚',
+            order: ['author_card'],
+            blocks: { author_card: { type: 'image', display_name: '作者名片', enabled: true, fields: { image: '' } } },
+          }],
+        },
         ft_series_materials: { cards: { example: image } },
       } },
     })
@@ -46,11 +56,12 @@ describe('排版规则', () => {
     await open('foodtalks-series')
     expect((screen.getByLabelText('规则名称') as HTMLInputElement).value).toBe('系列在用规则')
     fireEvent.click(screen.getByText('页脚默认结构'))
-    fireEvent.click(screen.getByRole('switch', { name: '模块间默认空行' }))
+    fireEvent.click(screen.getByRole('switch', { name: '作者名片默认显示' }))
     fireEvent.click(saveButton())
     await waitFor(() => expect(sent('PUT', '/api/rules/admin/active')).toHaveLength(1))
     const edited = server.doc().presets.find((item: { id: string }) => item.id === 'series-edited')
-    expect(edited.config.modules.bottom_blocks).toMatchObject({ schema_version: 1, gap: 'none' })
+    expect(edited.config.modules.bottom_blocks).toMatchObject({ schema_version: 2 })
+    expect(edited.config.modules.bottom_blocks.presets[0].blocks.author_card.enabled).toBe(false)
     expect(edited.config.modules.ft_series_materials.cards.example).toBe('/assets/example/edited.jpg')
     expect(edited.config.modules).not.toHaveProperty('fbif_footer')
 
@@ -65,7 +76,7 @@ describe('排版规则', () => {
     const id = current.accounts.find((a: { id: string }) => a.id === 'foodtalks-series').active_id
     const fresh = current.presets.find((p: { id: string }) => p.id === id)
     expect(fresh.baseline_id).toBe('series-base')
-    expect(fresh.config.modules.bottom_blocks.gap).toBe('blank_line')
+    expect(fresh.config.modules.bottom_blocks.presets[0].blocks.author_card.enabled).toBe(true)
     expect(fresh.config.modules.ft_series_materials.cards.example).toBe('/assets/example/base.jpg')
   }, 15000)
 
@@ -254,4 +265,233 @@ describe('排版规则', () => {
     await waitFor(() => expect(sent('PUT', '/api/rules/admin/active')).toHaveLength(1))
     expect(sent('PUT', '/api/rules/admin/active')[0].body).toEqual({ id: 'fbif-wide', account_id: 'fbif', base_revision: 4 })
   })
+
+  it('FoodTalks 规则后台无旧页脚内容库、保存不带 fbif_footer，支持 tip_mode、来源号冲突校验与真实原创/转载实时预览', async () => {
+    const k = await loadAdminKernel()
+    const doc = await rulesDoc()
+    const ftDefaultPreset = {
+      id: 'ft-default-v1',
+      name: 'FoodTalks 常规默认',
+      description: '',
+      version: '1',
+      channel: 'ft',
+      rule_family: 'foodtalks-site',
+      baseline_id: 'ft-default-v1',
+      config: {
+        ...doc.presets[0].config,
+        modules: {
+          asset_library: k.ASSET_LIBRARY_DEFAULT,
+          bottom_blocks: structuredClone(k.SITE_BOTTOM_BLOCKS_DEFAULT),
+          // 模拟存量规则里残留旧字段：保存时必须显式清掉
+          fbif_footer: { enabled: true, segments: {} },
+        },
+      },
+    }
+    const ftSeriesPreset = {
+      id: 'ft-series-v1',
+      name: 'FoodTalks 什么是系列默认',
+      description: '',
+      version: '1',
+      channel: 'ft',
+      rule_family: 'foodtalks-site',
+      baseline_id: 'ft-series-v1',
+      config: {
+        ...doc.presets[0].config,
+        modules: {
+          asset_library: k.ASSET_LIBRARY_DEFAULT,
+          bottom_blocks: {
+            schema_version: 2,
+            enabled: true,
+            active_preset_id: 'ft-series-coop',
+            presets: [
+              {
+                id: 'ft-series-coop',
+                name: '什么是系列商务合作',
+                tip_mode: 'never',
+                order: ['logo'],
+                blocks: {
+                  logo: {
+                    type: 'rich_html',
+                    display_name: '品牌标志',
+                    enabled: true,
+                    frontend_editable: true,
+                    fields: { html_lines: ['<p><img src="{{asset#ft_footer_logo}}" alt="logo" /></p>'] },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      },
+    }
+    doc.presets.push(ftDefaultPreset, ftSeriesPreset)
+    doc.accounts.push(
+      { id: 'ft-default', name: 'FoodTalks', active_id: 'ft-default-v1', active_revision: 1 },
+      { id: 'ft-series', name: 'FoodTalks·什么是系列', active_id: 'ft-series-v1', active_revision: 1 },
+    )
+    server = rulesServer(doc)
+    serve(server.routes)
+
+    await open('ft-default')
+    // 顶部工具栏：账号下拉只列顶层账号，旁边带版式切换
+    const accountSelect = document.querySelector<HTMLElement>('.admin-account-select')!
+    expect(accountSelect.textContent).toContain('FoodTalks')
+    expect((screen.getByRole('radio', { name: '常规资讯' }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole('radio', { name: '什么是系列' }) as HTMLInputElement).checked).toBe(false)
+
+    // 没有旧版「页脚内容库」页签，统一为「底部拖尾」
+    expect(screen.queryByText('页脚内容库')).toBeNull()
+    fireEvent.click(screen.getByText('底部拖尾'))
+
+    // 预览区域用真实渲染器输出（常规拖尾带提示声明与二维码）
+    const preview = screen.getByRole('region', { name: '底部拖尾预览' })
+    expect(preview.textContent).toContain('提示：')
+    expect(preview.textContent).toContain('关注公众号')
+
+    // 切到项目推文：tip_mode=repost_only，预览切「原创」无提示、切「转载」出现真实转载声明
+    fireEvent.click(screen.getByRole('tab', { name: '项目推文' }))
+    expect(screen.getByRole('region', { name: '底部拖尾预览' }).textContent).not.toContain('提示：')
+    fireEvent.click(screen.getByRole('radio', { name: '转载' }))
+    expect(screen.getByRole('region', { name: '底部拖尾预览' }).textContent).toContain('本文为转载文章')
+    fireEvent.click(screen.getByRole('radio', { name: '原创' }))
+
+    // 切回常规拖尾并展开 rich_html 含图块：HTML 上方显示配图素材选图，且实时校验非法 HTML
+    fireEvent.click(screen.getByRole('tab', { name: '常规拖尾' }))
+    fireEvent.click(screen.getAllByRole('button', { name: '展开子表' })[0])
+    expect(await screen.findByText('配图素材')).toBeTruthy()
+    const htmlBox = screen.getByLabelText('HTML 内容')
+    fireEvent.change(htmlBox, { target: { value: '<script>alert(1)</script>' } })
+    expect(await screen.findByText(/不允许 <script> 标签/)).toBeTruthy()
+    fireEvent.change(htmlBox, { target: { value: '<p><img src="{{asset#ft_footer_bobo_card}}" alt="Bobo" /></p>' } })
+
+    // 新增方案（默认 tip_mode=repost_only）→ 修改名称、测试来源号冲突校验、改为不冲突来源、改提示声明为始终显示
+    fireEvent.click(screen.getByRole('button', { name: '新增方案' }))
+    const nameInput = screen.getByLabelText('方案名称') as HTMLInputElement
+    expect(nameInput.value).toBe('新拖尾方案')
+    expect(screen.getByRole('region', { name: '底部拖尾预览' }).textContent).not.toContain('提示：')
+    fireEvent.change(nameInput, { target: { value: '活动推文' } })
+    const sourceInput = screen.getByLabelText('自动匹配来源号')
+    fireEvent.change(sourceInput, { target: { value: 'FBIF 食品创新展' } })
+    expect(await screen.findByText(/自动匹配来源号冲突/)).toBeTruthy()
+    fireEvent.change(sourceInput, { target: { value: 'FBIF活动号，展会服务号' } })
+    expect(screen.queryByText(/自动匹配来源号冲突/)).toBeNull()
+    await chooseOption(screen.getByRole('combobox', { name: '提示声明' }), '始终显示')
+    expect(screen.getByRole('region', { name: '底部拖尾预览' }).textContent).toContain('提示：')
+
+    // 关闭总开关：预览如实显示已关闭，再打开恢复
+    const masterSwitch = screen.getByRole('switch', { name: '新文章默认显示' })
+    fireEvent.click(masterSwitch)
+    expect(screen.getByRole('region', { name: '底部拖尾预览' }).textContent).toContain('新文章默认关闭底部拖尾')
+    fireEvent.click(masterSwitch)
+
+    // 复制方案（清掉 match_sources 防冲突）再删除副本
+    fireEvent.click(screen.getByRole('button', { name: '复制方案' }))
+    expect((screen.getByLabelText('方案名称') as HTMLInputElement).value).toBe('活动推文 副本')
+    expect((screen.getByLabelText('自动匹配来源号') as HTMLInputElement).value).toBe('')
+    fireEvent.click(screen.getByRole('button', { name: '删除方案' }))
+    await confirmPop('删除')
+    await waitFor(() => expect((screen.getByLabelText('方案名称') as HTMLInputElement).value).toBe('活动推文'))
+
+    // 保存并应用：写入 bottom_blocks 新方案，用 tip_mode、不带旧 show_tip 与 fbif_footer
+    fireEvent.click(saveButton())
+    await waitFor(() => expect(sent('PUT', '/api/rules/admin/active')).toHaveLength(1))
+    const savedPreset = server.doc().presets.find((p: { id: string }) => p.id === 'ft-default-v1')
+    expect(savedPreset.config.modules).not.toHaveProperty('fbif_footer')
+    const added = savedPreset.config.modules.bottom_blocks.presets.find((p: { name: string }) => p.name === '活动推文')
+    expect(added).toMatchObject({
+      name: '活动推文',
+      tip_mode: 'always',
+      match_sources: ['FBIF活动号', '展会服务号'],
+      order: ['titled_image', 'logo', 'more_info'],
+    })
+    expect(added).not.toHaveProperty('show_tip')
+    expect(added.blocks.titled_image).toMatchObject({ type: 'titled_image', frontend_editable: true })
+
+    // 切到「什么是系列」版式：单方案时仍展示方案管理栏且禁用删除方案
+    fireEvent.click(screen.getByRole('radio', { name: '什么是系列' }))
+    await waitFor(() => expect((screen.getByLabelText('规则名称') as HTMLInputElement).value).toBe('FoodTalks 什么是系列默认'))
+    expect((screen.getByRole('button', { name: '删除方案' }) as HTMLButtonElement).disabled).toBe(true)
+
+    // 高级 JSON 校验拦截拼错的 tip_mode（P2-1）
+    fireEvent.click(screen.getByText('高级：直接改 JSON'))
+    const jsonBox = screen.getByLabelText('JSON')
+    fireEvent.change(jsonBox, {
+      target: {
+        value: JSON.stringify({
+          schema_version: 2,
+          enabled: true,
+          presets: [{ id: 'p1', name: '错', tip_mode: 'always_on', order: [], blocks: {} }],
+        }),
+      },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '应用 JSON' }))
+    expect(await screen.findByText(/tip_mode 只能是 always、repost_only 或 never/)).toBeTruthy()
+  }, 15000)
+
+  it('慢网传图期间切换版式或规则，晚回的上传结果不会覆盖新规则（P0-7 红线 25）', async () => {
+    const k = await loadAdminKernel()
+    const doc = await rulesDoc()
+    doc.presets.push(
+      {
+        id: 'ft-default-v1',
+        name: 'FoodTalks 常规默认',
+        description: '',
+        version: '1',
+        channel: 'ft',
+        rule_family: 'foodtalks-site',
+        baseline_id: 'ft-default-v1',
+        config: { ...doc.presets[0].config, modules: { asset_library: k.ASSET_LIBRARY_DEFAULT, bottom_blocks: structuredClone(k.SITE_BOTTOM_BLOCKS_DEFAULT) } },
+      },
+      {
+        id: 'ft-series-v1',
+        name: 'FoodTalks 什么是系列默认',
+        description: '',
+        version: '1',
+        channel: 'ft',
+        rule_family: 'foodtalks-site',
+        baseline_id: 'ft-series-v1',
+        config: {
+          ...doc.presets[0].config,
+          modules: {
+            asset_library: { schema_version: 1, assets: [] },
+            bottom_blocks: {
+              schema_version: 2,
+              enabled: true,
+              active_preset_id: 'ft-series-coop',
+              presets: [{ id: 'ft-series-coop', name: '系列拖尾', tip_mode: 'never', order: ['logo'], blocks: { logo: { type: 'rich_html', display_name: '标志', enabled: true, fields: { html_lines: ['<p>ok</p>'] } } } }],
+            },
+          },
+        },
+      },
+    )
+    doc.accounts.push(
+      { id: 'ft-default', name: 'FoodTalks', active_id: 'ft-default-v1', active_revision: 1 },
+      { id: 'ft-series', name: 'FoodTalks·什么是系列', active_id: 'ft-series-v1', active_revision: 1 },
+    )
+    let resolveUpload!: (res: { url: string }) => void
+    const uploadPromise = new Promise<{ url: string }>(r => {
+      resolveUpload = r
+    })
+    server = rulesServer(doc)
+    serve({
+      ...server.routes,
+      'POST /api/upload-image': () => uploadPromise,
+    })
+
+    await open('ft-default')
+    fireEvent.click(screen.getByText('底部拖尾'))
+    fireEvent.click(screen.getByRole('tab', { name: '项目推文' }))
+    fireEvent.click(screen.getAllByRole('button', { name: '展开子表' })[0])
+    const fileInput = document.querySelector<HTMLInputElement>('input[type="file"]')!
+    fireEvent.change(fileInput, { target: { files: [new File(['png'], 'late.png', { type: 'image/png' })] } })
+
+    // 上传未回来前切到「什么是系列」
+    fireEvent.click(screen.getByRole('radio', { name: '什么是系列' }))
+    await waitFor(() => expect((screen.getByLabelText('规则名称') as HTMLInputElement).value).toBe('FoodTalks 什么是系列默认'))
+
+    // 迟到的上传响应落地：不得把「什么是系列」标记成脏，也不得篡改其规则
+    resolveUpload({ url: '/assets/uploads/late.png' })
+    await new Promise(r => setTimeout(r, 30))
+    expect((saveButton() as HTMLButtonElement).disabled).toBe(true)
+  }, 15000)
 })

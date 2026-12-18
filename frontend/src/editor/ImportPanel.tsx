@@ -87,7 +87,7 @@ export function ImportPanel({ ctl, state, channel }: Props) {
       {chrome.status && !uploadFailed && <div className="ed-status">{chrome.status}</div>}
       {mp && state.mp?.bottom && <BottomPanel mp={mp} view={state.mp.bottom} />}
       {mp && state.mp?.check && <CheckCard mp={mp} check={state.mp.check} />}
-      {site && <SitePanels ctl={ctl} view={site} />}
+      {site && <SitePanels ctl={ctl} state={state} view={site} />}
     </div>
   )
 }
@@ -115,7 +115,7 @@ function AccountRow({ ctl, state }: Props) {
     <div className="ed-account-row">
       <Select
         className="ed-account-select"
-        value={state.account?.id}
+        value={state.account ? state.account.parentAccountId || state.account.id : undefined}
         options={options}
         disabled={state.switching}
         onChange={id => ctl.switchAccount(id)}

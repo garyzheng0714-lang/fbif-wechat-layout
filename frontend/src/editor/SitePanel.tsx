@@ -1,12 +1,12 @@
 import { useState, type KeyboardEvent } from 'react'
 import { AlignLeft, FileText, Link2, PencilLine } from 'lucide-react'
-import { Card, Form, FormItem, Input, Radio, RadioGroup, SettingsRow, Switch, Tag, Textarea, UploadFileList } from 'lark-design'
+import { Card, Form, FormItem, Input, Notice, Radio, RadioGroup, Select, SettingsRow, Switch, Tag, Textarea, UploadFileList } from 'lark-design'
 import { AssetSelect } from '../app/AssetSelect'
-import type { EditorController } from './controller'
+import type { EditorController, EditorState } from './controller'
 import { DragGrip, useDragSort } from './drag'
 import { SITE_AUTHOR_MAX, SITE_SUMMARY_MAX, SITE_TAGS_MAX, type SiteEditor, type SiteFooterView, type SiteSegmentView, type SiteView } from './site'
 
-// FoodTalks 编辑器左栏：导入后收成的一行、文章顶部信息（只进预览头）、文章底部拖尾（原创/转载、总开关、各段）。
+// FoodTalks 编辑器左栏：导入后收成的一行、排版设置（版式、排版策略、拖尾方案）、文章底部拖尾（总开关与各段）、文章顶部信息（只进预览头）。
 
 const KIND_ICON = { link: <Link2 />, file: <FileText />, text: <AlignLeft /> }
 
@@ -24,14 +24,88 @@ export function SiteImportSummary({ ctl, imported }: { ctl: EditorController; im
   )
 }
 
-export function SitePanels({ ctl, view }: { ctl: EditorController; view: SiteView }) {
+export function SitePanels({ ctl, state, view }: { ctl: EditorController; state: EditorState; view: SiteView }) {
   const site = ctl.site()
   if (!site) return null
   return (
     <>
+      <SettingsCard ctl={ctl} state={state} site={site} view={view} />
+      {view.footer && <TrailerCard site={site} footer={view.footer} />}
       <MetaCard site={site} view={view} />
-      <TrailerCard site={site} view={view} />
     </>
+  )
+}
+
+/** 整篇排版的高频设置：版式、原创/转载、拖尾方案。摆在最上面，首屏一眼看到。 */
+function SettingsCard({ ctl, state, site, view }: { ctl: EditorController; state: EditorState; site: SiteEditor; view: SiteView }) {
+  const footer = view.footer
+  const variants = state.variants ?? []
+  const currentPackId = state.account?.id ?? ''
+  return (
+    <Card className="ed-ft-card" role="region" aria-label="排版设置">
+      <div className="ed-card-head">
+        <span className="ed-card-title">排版设置</span>
+      </div>
+      <div className="ed-bottom-rows">
+        {variants.length > 1 && (
+          <SettingsRow label="版式">
+            <RadioGroup type="button" value={currentPackId} disabled={state.switching} onChange={id => ctl.switchAccount(id)}>
+              {variants.map(variant => (
+                <Radio key={variant.id} value={variant.id}>
+                  {variant.variantLabel || variant.accountName}
+                </Radio>
+              ))}
+            </RadioGroup>
+          </SettingsRow>
+        )}
+        <SettingsRow label="排版策略">
+          <RadioGroup type="button" value={view.strategy} onChange={value => site.setStrategy(value === 'repost' ? 'repost' : 'original')}>
+            <Radio value="original">原创</Radio>
+            <Radio value="repost">转载</Radio>
+          </RadioGroup>
+        </SettingsRow>
+        {footer && footer.presets.length > 1 && (
+          <SettingsRow label="拖尾方案" htmlFor="ed-ft-preset">
+            <Select
+              id="ed-ft-preset"
+              className="ed-ft-preset-select"
+              size="sm"
+              disabled={!footer.editable}
+              value={footer.presetOverride}
+              onChange={value => site.setPreset(value)}
+              options={[
+                { value: '', label: footer.autoPreset?.name ? `自动（${footer.autoPreset.name}）` : '自动匹配' },
+                ...footer.presets.map(preset => ({ value: preset.id, label: preset.name })),
+              ]}
+            />
+          </SettingsRow>
+        )}
+      </div>
+    </Card>
+  )
+}
+
+function TrailerCard({ site, footer }: { site: SiteEditor; footer: SiteFooterView }) {
+  return (
+    <Card className="ed-ft-card" role="region" aria-label="文章底部拖尾">
+      <div className="ed-card-head">
+        <span className="ed-card-title">文章底部拖尾</span>
+        <span className="ed-bottom-master">
+          <span id="ed-ft-master-label">本文显示</span>
+          <Switch size="sm" aria-labelledby="ed-ft-master-label" checked={footer.enabled} disabled={!footer.editable} onChange={site.setFooterEnabled} />
+        </span>
+      </div>
+      {footer.enabled && footer.missingAssets.length > 0 && (
+        <Notice type="warning" title="有启用区块缺少图片素材">
+          {footer.missingAssets.map(item => `${item.blockLabel}（${item.assetId}）`).join('、')}
+        </Notice>
+      )}
+      {footer.enabled ? (
+        <Segments site={site} footer={footer} />
+      ) : (
+        <div className="ed-bottom-note">本篇不带底部拖尾，预览和复制都没有。</div>
+      )}
+    </Card>
   )
 }
 
@@ -80,33 +154,6 @@ function MetaCard({ site, view }: { site: SiteEditor; view: SiteView }) {
           </div>
         </FormItem>
       </Form>
-    </Card>
-  )
-}
-
-function TrailerCard({ site, view }: { site: SiteEditor; view: SiteView }) {
-  const footer = view.footer
-  return (
-    <Card className="ed-ft-card" role="region" aria-label="文章底部拖尾">
-      <div className="ed-card-head">
-        <span className="ed-card-title">文章底部拖尾</span>
-        {footer && (
-          <span className="ed-bottom-master">
-            <span id="ed-ft-master-label">本文显示</span>
-            <Switch size="sm" aria-labelledby="ed-ft-master-label" checked={footer.enabled} disabled={!footer.editable} onChange={site.setFooterEnabled} />
-          </span>
-        )}
-      </div>
-      <div className="ed-bottom-rows">
-        <SettingsRow label="排版策略">
-          <RadioGroup type="button" value={view.strategy} onChange={value => site.setStrategy(value === 'repost' ? 'repost' : 'original')}>
-            <Radio value="original">原创</Radio>
-            <Radio value="repost">转载</Radio>
-          </RadioGroup>
-        </SettingsRow>
-        {footer?.enabled && <Segments site={site} footer={footer} />}
-      </div>
-      {footer && !footer.enabled && <div className="ed-bottom-note">本篇不带底部拖尾，预览和复制都没有。</div>}
     </Card>
   )
 }

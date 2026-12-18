@@ -113,6 +113,21 @@ func blockTypeCatalog() []blockType {
 			},
 		},
 		{
+			Type:     "titled_image",
+			Kind:     "image",
+			Label:    "标题配图",
+			Channels: []string{"ft"},
+			Note:     "带深蓝小标题与可选底部说明的二维码或横幅图（如关注 FBIF 食品创新展、关注公众号、加入微信群），运营无需手写 HTML。",
+			Fields: []blockField{
+				{Key: "title", Label: "标题文字", Type: "text", Default: "", Tooltip: "图片上方的小标题（留空则不显示标题）。"},
+				{Key: "title_size", Label: "标题字号", Type: "number", Default: 20, Min: intp(12), Max: intp(36), Tooltip: "标题字号（纯数字，无需单位）。"},
+				{Key: "title_color", Label: "标题颜色", Type: "color", Default: "#01396a", Tooltip: "标题颜色。"},
+				{Key: "image", Label: "图片", Type: "image", Default: "", Tooltip: "从素材库选择图片，或直接上传新图。"},
+				{Key: "width", Label: "宽度", Type: "number", Default: 600, Min: intp(0), Max: intp(1080), Tooltip: "图片宽度（纯数字，0=自适应满宽）。"},
+				{Key: "note", Label: "底部说明", Type: "text", Default: "", Tooltip: "图片下方的灰色斜体小字说明（可留空）。"},
+			},
+		},
+		{
 			Type:     "spacer",
 			Kind:     "spacer",
 			Label:    "间距",

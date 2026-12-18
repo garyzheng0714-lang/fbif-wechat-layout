@@ -56,6 +56,21 @@ export const BLOCK_TYPES = Object.freeze({
       Object.freeze({ key: 'center', label: '居中', type: 'switch', default: true, tooltip: '是否居中。' }),
     ]),
   }),
+  // 带深蓝小标题与可选底部说明的二维码或横幅图（如关注 FBIF 食品创新展、关注公众号、加入微信群），运营无需手写 HTML。
+  titled_image: Object.freeze({
+    type: 'titled_image',
+    kind: 'image',
+    label: '标题配图',
+    channels: Object.freeze(['ft']),
+    fields: Object.freeze([
+      Object.freeze({ key: 'title', label: '标题文字', type: 'text', default: '', tooltip: '图片上方的小标题（留空则不显示标题）。' }),
+      Object.freeze({ key: 'title_size', label: '标题字号', type: 'number', default: 20, tooltip: '标题字号（纯数字，无需单位）。', min: 12, max: 36 }),
+      Object.freeze({ key: 'title_color', label: '标题颜色', type: 'color', default: '#01396a', tooltip: '标题颜色。' }),
+      Object.freeze({ key: 'image', label: '图片', type: 'image', default: '', tooltip: '从素材库选择图片，或直接上传新图。' }),
+      Object.freeze({ key: 'width', label: '宽度', type: 'number', default: 600, tooltip: '图片宽度（纯数字，0=自适应满宽）。', min: 0, max: 1080 }),
+      Object.freeze({ key: 'note', label: '底部说明', type: 'text', default: '', tooltip: '图片下方的灰色斜体小字说明（可留空）。' }),
+    ]),
+  }),
   // 间距模块：一段可调高度的留白，精确控制区块之间的间隔（取代自动空行）。公众号/网站共用。
   spacer: Object.freeze({
     type: 'spacer',

@@ -6,10 +6,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   BODY_FALLBACK_FONTS, FBIF_CONFIG, FOODTALKS_MP_BEHAVIOR, FOODTALKS_SITE_ACCOUNT_ID, MORE_ARTICLES_DEFAULT_CARDS,
-  RULE_FIELD_LIMITS, SERIES_BEHAVIOR, SERIES_CONFIG, SERIES_MATERIALS, SITE_FOOTER_LIBRARY, SITE_IMAGE_WIDTH, SITE_RULE_FALLBACK,
+  RULE_FIELD_LIMITS, SERIES_BEHAVIOR, SERIES_CONFIG, SERIES_MATERIALS, SITE_BOTTOM_BLOCKS, SITE_IMAGE_WIDTH, SITE_RULE_FALLBACK,
 } from '../public/js/rule-defaults.gen.js';
 import {
-  FOOTER_PRESETS_DEFAULT, FOOTER_SEGMENTS_DEFAULT, FOOTER_SEGMENT_ORDER_DEFAULT, SITE_FOOTER_ASSET_SCOPE,
+  SITE_BOTTOM_BLOCKS_DEFAULT, SITE_FOOTER_ASSET_SCOPE,
 } from '../public/js/footer-segments-defaults.js';
 import { SYSTEM_DEFAULT_RECOMMENDED_CARDS } from '../public/js/more-articles-config.js';
 import * as series from '../public/js/foodtalks-series-defaults.js';
@@ -20,11 +20,13 @@ const source = path => readFileSync(new URL('../' + path, import.meta.url), 'utf
 const plain = value => JSON.parse(JSON.stringify(value));
 const fbifFontStack = `mp-quote, 'PingFang SC', ${BODY_FALLBACK_FONTS}`;
 
-test('FoodTalks 页脚库兜底取自生成文件', () => {
+test('FoodTalks 底部拖尾多方案兜底取自生成文件', () => {
   assert.equal(SITE_FOOTER_ASSET_SCOPE, FOODTALKS_SITE_ACCOUNT_ID);
-  assert.deepEqual(FOOTER_SEGMENT_ORDER_DEFAULT, SITE_FOOTER_LIBRARY.segment_order);
-  assert.deepEqual(plain(FOOTER_SEGMENTS_DEFAULT), SITE_FOOTER_LIBRARY.segments);
-  assert.deepEqual(plain(FOOTER_PRESETS_DEFAULT), SITE_FOOTER_LIBRARY.presets);
+  assert.deepEqual(plain(SITE_BOTTOM_BLOCKS_DEFAULT), SITE_BOTTOM_BLOCKS);
+  assert.deepEqual(
+    SITE_BOTTOM_BLOCKS_DEFAULT.presets.map(p => p.id),
+    ['fbif-original', 'project-article', 'repost-simple'],
+  );
 });
 
 test('更多文章默认卡片取自生成文件', () => {

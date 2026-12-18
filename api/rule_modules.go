@@ -44,14 +44,6 @@ func ruleModuleTable() []ruleModule {
 			},
 		},
 		{
-			name:     "fbif_footer",
-			validate: validateFBIFFooterModule,
-			defaults: map[string]func() map[string]any{
-				foodTalksSiteDefaultRulePresetID:       defaultFBIFFooterModule,
-				foodTalksSeriesSiteDefaultRulePresetID: defaultFtSeriesBizCoopFooterModule,
-			},
-		},
-		{
 			name:     "ft_series_materials",
 			validate: validateFtSeriesMaterialsModule,
 			defaults: map[string]func() map[string]any{
@@ -62,7 +54,10 @@ func ruleModuleTable() []ruleModule {
 		{
 			name:     "asset_library",
 			validate: validateAssetLibraryModule,
-			defaults: allBuiltin(defaultAssetLibraryModule, map[string]func() map[string]any{foodTalksDefaultRulePresetID: nil}),
+			defaults: allBuiltin(defaultAssetLibraryModule, map[string]func() map[string]any{
+				foodTalksDefaultRulePresetID:     nil,
+				foodTalksSiteDefaultRulePresetID: defaultSiteAssetLibraryModule,
+			}),
 		},
 		{
 			name:     "bottom_blocks",
@@ -70,8 +65,8 @@ func ruleModuleTable() []ruleModule {
 			defaults: map[string]func() map[string]any{
 				defaultRulePresetID:                    defaultMpBottomBlocksModuleV2,
 				wowFoodDefaultRulePresetID:             emptyBottomBlocksModule,
-				foodTalksSiteDefaultRulePresetID:       defaultBottomBlocksModule,
-				foodTalksSeriesSiteDefaultRulePresetID: emptyBottomBlocksModule,
+				foodTalksSiteDefaultRulePresetID:       defaultFoodTalksSiteBottomBlocksModule,
+				foodTalksSeriesSiteDefaultRulePresetID: defaultFtSeriesSiteBottomBlocksModule,
 				foodTalksDefaultRulePresetID:           defaultSeriesBottomBlocksModule,
 				foodTalksMpDefaultRulePresetID:         defaultFoodTalksMpBottomBlocksModule,
 			},

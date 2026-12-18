@@ -106,8 +106,8 @@ func TestNormalizeKeepsCurrentBuiltinPreset(t *testing.T) {
 }
 
 func TestNormalizeOnlyOverridesStaleTargetBuiltinPreset(t *testing.T) {
-	// 本次 v17 只更新网站 ft-default-v1。其他内置默认即便低于 currentBuiltinRuleVersion，
-	// 只要已达各自目标版本，就不能被覆盖，避免跨账号规则被重置。
+	// 常规资讯的 v16 在旧服务上已被替换，旧文案只在历史修订里保留。
+	// 其他账号只要已达各自目标版本就不能被覆盖。
 	now := "2026-06-14T00:00:00Z"
 	doc := ruleStoreDocumentV2{
 		SchemaVersion: 2,
@@ -158,14 +158,27 @@ func TestNormalizeOnlyOverridesStaleTargetBuiltinPreset(t *testing.T) {
 	}
 	ftDefault := got.Rules[foodTalksSiteDefaultRulePresetID]
 	if ftDefault.BuiltinVersion != currentBuiltinRuleVersion {
-		t.Fatalf("ft-default-v1 应升级到 v17，实际 %d", ftDefault.BuiltinVersion)
+		t.Fatalf("ft-default-v1 应升级到最新版本，实际 %d", ftDefault.BuiltinVersion)
 	}
 	ftDefaultModules, _ := latestRuleVersion(ftDefault).Config["modules"].(map[string]any)
-	ftDefaultFooter, _ := ftDefaultModules["fbif_footer"].(map[string]any)
-	ftDefaultSegments, _ := ftDefaultFooter["segments"].(map[string]any)
-	biz, _ := ftDefaultSegments["biz_coop"].(map[string]any)
-	if !strings.Contains(strings.Join(anyStringSlice(biz["html_lines"]), "\n"), assetRefID("ft_footer_bobo_card")) {
-		t.Fatalf("ft-default-v1 升级后商务合作应含 Bobo 二维码")
+	if _, hasLegacy := ftDefaultModules["fbif_footer"]; hasLegacy {
+		t.Fatalf("ft-default-v1 升级后不应残留 fbif_footer")
+	}
+	ftDefaultBB, _ := ftDefaultModules["bottom_blocks"].(map[string]any)
+	ftPresets, _ := ftDefaultBB["presets"].([]any)
+	if len(ftPresets) != 3 || ftPresets[1].(map[string]any)["id"] != "project-article" {
+		t.Fatalf("ft-default-v1 升级后应内置多套拖尾方案（含项目推文），实际 %d 套", len(ftPresets))
+	}
+	bizHTML := func(bb map[string]any) string {
+		fields := bbBlock(t, bb, "biz_coop")["fields"].(map[string]any)
+		return strings.Join(anyStringSlice(fields["html_lines"]), "\n")
+	}
+	if !strings.Contains(bizHTML(ftDefaultBB), assetRefID("ft_footer_bobo_card")) {
+		t.Fatal("常规拖尾升级后应保留已生效的 Bobo 名片")
+	}
+	history := ftDefault.Versions[0].Config["modules"].(map[string]any)
+	if !strings.Contains(bizHTML(history["bottom_blocks"].(map[string]any)), "旧商务合作") {
+		t.Fatal("旧修订应保留当时的商务合作内容")
 	}
 	ftSeries := got.Rules[foodTalksSeriesSiteDefaultRulePresetID]
 	if ftSeries.BuiltinVersion != ftSeriesSiteBuiltinRuleVersion {

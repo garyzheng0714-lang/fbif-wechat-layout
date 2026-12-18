@@ -9,7 +9,6 @@ import {
   baselinePresetForNewRule,
   compatibleRulePresets,
   dirtyCount,
-  isSiteAccount,
   migrationBaselinePresets,
   normalizeArticleFooterDefaultsData,
   preserveUneditableRuleConfig,
@@ -40,7 +39,7 @@ const presets = [
 /** 打开一条规则、表单原样不动时有几处没存；改一下表单再数。 */
 function dirtyOf(selected: Json, accountID: string, patch: Json = {}, isDraft = false) {
   const base = workingFrom(k, selected, accountID)
-  return dirtyCount(k, { ...base, ...patch }, base, { isDraft, siteAccount: isSiteAccount(k, accountID) })
+  return dirtyCount(k, { ...base, ...patch }, base, { isDraft })
 }
 
 describe('规则编号、名字', () => {
@@ -159,12 +158,12 @@ describe('几处没存', () => {
     expect(dirtyOf(selected, 'fbif', { articleFooterDefaults: changed })).toBeGreaterThan(0)
   })
 
-  it('没存过的新规则算一处；页脚只在 FoodTalks 网站账号算', () => {
+  it('没存过的新规则算一处；修改底部拖尾计入 dirty', () => {
     const selected = { id: 'x', name: '规则', config: {} }
     expect(dirtyOf(selected, 'fbif', {}, true)).toBe(1)
-    const footer = { ...workingFrom(k, selected, 'ft-default').footer, enabled: true }
-    expect(dirtyOf(selected, 'ft-default', { footer })).toBe(1)
-    expect(dirtyOf(selected, 'fbif', { footer })).toBe(0)
+    const bottomBlocks = { ...workingFrom(k, selected, 'ft-default').bottomBlocks, enabled: true }
+    expect(dirtyOf(selected, 'ft-default', { bottomBlocks })).toBe(1)
+    expect(dirtyOf(selected, 'ft-default')).toBe(0)
   })
 })
 

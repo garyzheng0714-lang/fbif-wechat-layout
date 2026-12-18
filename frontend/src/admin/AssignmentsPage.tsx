@@ -1,11 +1,11 @@
 import { useState } from 'react'
-import { Button, Select, Table, openToast, type TableColumn } from 'lark-design'
+import { Button, Select, Table, Tag, openToast, type TableColumn } from 'lark-design'
 import { AdminShellPage } from './AdminShellPage'
 import { SlidersHorizontal } from 'lucide-react'
 import { navigate, withAccountParam } from '../lib/route'
 import { emitRulesChanged } from '../lib/rule-events'
 import { errorText } from '../lib/api'
-import { CONFIG_ERRORS, PackAvatar, PageState } from './common'
+import { CONFIG_ERRORS, PackAvatar, PageState, packDisplayLabel } from './common'
 import { useAdminKernel, type AdminKernel, type RulePack, type RulesDoc } from './kernel'
 import { compatibleRulePresets } from './rule-data'
 import { accountBindings, bindRule, useRulesDoc } from './rules'
@@ -40,7 +40,7 @@ function AssignmentsTable({ k, doc, setDoc }: { k: AdminKernel; doc: RulesDoc; s
     try {
       setDoc(await bindRule(doc, ruleID, row.pack.id))
       emitRulesChanged({ accountID: row.pack.id })
-      openToast(`已更新「${row.pack.accountName}」使用的规则`, { type: 'success' })
+      openToast(`已更新「${packDisplayLabel(row.pack, k.RULE_PACKS)}」使用的规则`, { type: 'success' })
     } catch (e) {
       openToast(errorText(e, CONFIG_ERRORS), { type: 'error' })
     } finally {
@@ -52,12 +52,16 @@ function AssignmentsTable({ k, doc, setDoc }: { k: AdminKernel; doc: RulesDoc; s
     {
       key: 'account',
       title: '账号',
-      render: (_, row) => (
-        <span className="admin-account-cell">
-          <PackAvatar size={28} pack={row.pack} />
-          <span>{row.pack.accountName}</span>
-        </span>
-      ),
+      render: (_, row) => {
+        const rootName = row.pack.parentAccountId ? k.RULE_PACKS[row.pack.parentAccountId]?.accountName || row.pack.accountName : row.pack.accountName
+        return (
+          <span className="admin-account-cell">
+            <PackAvatar size={28} pack={row.pack} />
+            <span>{rootName}</span>
+            {row.pack.variantLabel && <Tag size="sm">{row.pack.variantLabel}</Tag>}
+          </span>
+        )
+      },
     },
     {
       key: 'rule',

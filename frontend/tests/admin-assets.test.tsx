@@ -92,4 +92,32 @@ describe('素材库', () => {
     await waitFor(() => expect(sent('POST', '/api/rules/admin/presets')).toHaveLength(1))
     expect(savedAssets().find(a => a.label === '新海报')).toMatchObject({ url: 'https://static.foodtalks.cn/image/uploaded.png', tags: ['上传'] })
   })
+
+  it('FoodTalks 常规资讯与什么是系列在「本号和共用」下双向看到同一批 FoodTalks 素材（P1-3）', async () => {
+    const doc = await rulesDoc()
+    const ftAssets = {
+      schema_version: 1,
+      assets: [
+        { id: 'ft_std_qr', type: 'image', usage: 'qr_group', scope: 'ft-default', label: '常规资讯二维码', url: '/assets/std.png', tags: [] },
+        { id: 'ft_legacy_series', type: 'image', usage: 'avatar', scope: 'ft-series', label: '历史系列旧素材', url: '/assets/series.png', tags: [] },
+        { id: 'fbif_only', type: 'image', usage: 'avatar', scope: 'fbif', label: '公众号专属素材', url: '/assets/mp.png', tags: [] },
+      ],
+    }
+    doc.presets.push(
+      { ...structuredClone(doc.presets[0]), id: 'ft-default-v1', name: 'FoodTalks 常规', channel: 'ft', rule_family: 'foodtalks-site', baseline_id: 'ft-default-v1', config: { ...doc.presets[0].config, modules: { ...doc.presets[0].config.modules, asset_library: ftAssets } } },
+      { ...structuredClone(doc.presets[0]), id: 'ft-series-v1', name: 'FoodTalks 系列', channel: 'ft', rule_family: 'foodtalks-site', baseline_id: 'ft-series-v1', config: { ...doc.presets[0].config, modules: { ...doc.presets[0].config.modules, asset_library: ftAssets } } },
+    )
+    doc.accounts.push(
+      { id: 'ft-default', name: 'FoodTalks', active_id: 'ft-default-v1', active_revision: 1 },
+      { id: 'ft-series', name: 'FoodTalks·什么是系列', active_id: 'ft-series-v1', active_revision: 1 },
+    )
+    server = rulesServer(doc)
+    serve(server.routes)
+
+    history.replaceState(null, '', '/admin/assets?account=ft-default')
+    renderAdmin(<AssetsPage />)
+    await screen.findByText('常规资讯二维码', {}, { timeout: 5000 })
+    expect(screen.getByText('历史系列旧素材')).toBeTruthy()
+    expect(screen.queryByText('公众号专属素材')).toBeNull()
+  })
 })

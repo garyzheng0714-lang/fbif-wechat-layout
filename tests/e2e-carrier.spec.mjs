@@ -71,7 +71,7 @@ test('开关在左栏第一行、账号旁边，默认文章；左栏不能收�
 
   // FoodTalks 编辑页：左栏照样有账号，旁边没有载体开关（红线 48 只给公众号）。
   await openEditor(page, '/ft/default');
-  await expect(currentAccount(page, '网站默认')).toBeVisible();
+  await expect(currentAccount(page, 'FoodTalks')).toBeVisible();
   await expect(carrierOption(page, '文章')).toHaveCount(0);
   await expect(carrierOption(page, '贴图')).toHaveCount(0);
   await context.close();

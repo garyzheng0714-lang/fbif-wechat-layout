@@ -49,7 +49,7 @@ function resolveOneBlock(id, base, ov) {
   // key 集合取三者并集——override 独有的字段也必须出现在结果里（否则单篇覆盖被静默丢弃）。
   const schemaDefaults = defaultFieldsForType(type);
   const baseFields = isObj(base.fields) ? base.fields : {};
-  const ovFields = isObj(ov.fields) ? ov.fields : {};
+  const ovFields = base.frontend_editable === true && isObj(ov.fields) ? ov.fields : {};
   const keys = new Set([...Object.keys(schemaDefaults), ...Object.keys(baseFields), ...Object.keys(ovFields)]);
   const fields = {};
   for (const k of keys) {
@@ -79,6 +79,67 @@ export function pickActivePreset(mod, presetId) {
   const presets = Array.isArray(m.presets) ? m.presets : [];
   const wantId = presetId || m.active_preset_id || (presets[0] && presets[0].id) || '';
   return presets.find(p => isObj(p) && p.id === wantId) || presets[0] || {};
+}
+
+// 与 Go foodtalks.NormalizeSourceName 一致，保留名称内部的其他字符。
+export function normalizeSourceName(name) {
+  return String(name || '').trim().replace(/[ 　]/g, '').toLowerCase();
+}
+
+export function presetDefaultShowTip(preset, isRepost = false) {
+  return preset?.tip_mode === 'repost_only' ? !!isRepost : preset?.tip_mode !== 'never';
+}
+
+// resolveSitePreset 按「本篇显式指定 presetId → 来源号精确匹配 match_sources → 原创/转载匹配 match_repost → active_preset_id → 首个预设」
+// 选出当前生效的底部拖尾方案。纯数据匹配，不含任何渠道或账号字面量（L1 中立层）。
+export function resolveSitePreset(mod, { presetId = '', sourceName = '', isRepost = false } = {}) {
+  const m = isObj(mod) ? mod : {};
+  const presets = Array.isArray(m.presets) ? m.presets.filter(isObj) : [];
+  if (!presets.length) return {};
+  const explicit = String(presetId || '').trim();
+  if (explicit) {
+    const found = presets.find(p => p.id === explicit);
+    if (found) return found;
+  }
+  const src = normalizeSourceName(sourceName);
+  if (src) {
+    const bySource = presets.find(p =>
+      Array.isArray(p.match_sources) && p.match_sources.some(s => normalizeSourceName(s) === src)
+    );
+    if (bySource) return bySource;
+  }
+  const repostTag = isRepost ? 'repost' : 'original';
+  const byRepost = presets.find(p => String(p.match_repost || '').trim() === repostTag);
+  if (byRepost) return byRepost;
+  return pickActivePreset(m);
+}
+
+// 已选过方案的排版流水线直接传 preset，编辑器也可单独按匹配条件调用。
+export function resolveSiteTipState(mod, override, opts = {}) {
+  if (!isObj(mod) || (!Array.isArray(mod.presets) && typeof mod.enabled !== 'boolean')) {
+    return { configured: false, enabled: true };
+  }
+  const effectiveEnabled = typeof override?.enabled === 'boolean' ? override.enabled : mod.enabled !== false;
+  if (!effectiveEnabled || !Array.isArray(mod.presets) || !mod.presets.length) {
+    return { configured: true, enabled: false };
+  }
+  const explicit = typeof override?.show_tip === 'boolean' ? override.show_tip : override?.overrides?.tip?.enabled;
+  const preset = opts.preset || resolveSitePreset(mod, opts);
+  return { configured: true, enabled: typeof explicit === 'boolean' ? explicit : presetDefaultShowTip(preset, opts.isRepost) };
+}
+
+// FoodTalks 单篇可调整排序和开关。字段只允许覆盖后台明确开放的块。
+export function sanitizeSiteOverride(preset, override) {
+  if (!isObj(override?.overrides)) return override || {};
+  const overrides = {};
+  for (const [id, block] of Object.entries(override.overrides)) {
+    if (!isObj(block) || (id !== 'tip' && !Object.hasOwn(preset?.blocks || {}, id))) continue;
+    const entry = {};
+    if (typeof block.enabled === 'boolean') entry.enabled = block.enabled;
+    if (preset?.blocks?.[id]?.frontend_editable === true && isObj(block.fields)) entry.fields = block.fields;
+    overrides[id] = entry;
+  }
+  return { ...override, overrides };
 }
 
 // activeLayer 取模块的「生效层」blocks/order（统一 v2 单格式）：从 presets[] 选生效预设的

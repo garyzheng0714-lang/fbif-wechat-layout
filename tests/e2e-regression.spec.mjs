@@ -41,7 +41,7 @@ const RONGZHONG_HTML_GZ = path.resolve('api/testdata/heading-exam/rongzhong-danb
 const RONGZHONG_BLOCKS = path.resolve('api/testdata/heading-exam/rongzhong-danbaibang.blocks.json');
 const SCREENSHOT_DIR = path.resolve('tests/e2e-screenshots');
 const ACCOUNT_NAME = 'FBIF食品饮料创新';
-const SITE_ACCOUNT_NAME = '网站默认';
+const SITE_ACCOUNT_NAME = 'FoodTalks';
 // 预览头上的发文时间（frontend/src/editor/controller.ts previewDate）每分钟都变，截图时盖住。
 const PREVIEW_DATE = /^\d{4}年\d{1,2}月\d{1,2}日 \d{2}:\d{2}$/;
 

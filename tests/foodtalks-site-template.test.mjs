@@ -273,20 +273,18 @@ test('署名: 读 config.muted_color 且不再 #7f7f7f', () => {
   assert.doesNotMatch(fn[0], /#7f7f7f/i, '署名不能再用 #7f7f7f（搬运痕迹色）');
 });
 
-// 页脚库：render 按 config.modules.fbif_footer.segments 输出，每个勾选片段即时生效
-test('页脚库: render 末尾优先走统一区块模型(bottom_blocks)，缺省回退 buildFooterHtml', () => {
-  // P3：底部统一为 bottom_blocks 区块模型；rich_html 区块复刻原页脚段（字节一致见 site-blocks-fidelity 测试）。
-  assert.match(templateSource, /renderBottomBlocksHtml\s*\(\s*bottomBlocks\s*,\s*override\s*,\s*siteBlockRenderers/, 'render 优先用 renderBottomBlocksHtml(bottom_blocks, 单篇override, 网站渲染器)');
-  // 回退路径保留：旧规则无 bottom_blocks 时仍走 buildFooterHtml（兼容不炸）。
-  assert.match(templateSource, /buildFooterHtml\s*\(\s*activeFooterSegments\(footerCfg\)\s*,\s*footerCfg\s*,\s*mods\.asset_library/, '回退：无 bottom_blocks 时用 buildFooterHtml(当前 preset 勾选, 页脚库内容, 素材库)');
-  assert.match(templateSource, /footerCfg\.enabled/, '回退页脚营销段受 enabled 总开关控制');
+// 底部拖尾：统一走多方案区块模型(bottom_blocks)，已退役旧版 fbif_footer / buildFooterHtml 回退分支
+test('底部拖尾: render 末尾统一走多方案区块模型(bottom_blocks)，不再残留 fbif_footer 回退', () => {
+  assert.match(templateSource, /preset: activePreset, override \} = footerCtx/, 'render 直接使用行为层选好的方案');
+  assert.match(templateSource, /renderBottomBlocksHtml\s*\(\s*bottomBlocks\s*,\s*override\s*,\s*siteBlockRenderers/, 'render 用 renderBottomBlocksHtml(bottom_blocks, 单篇override, 网站渲染器)');
+  assert.doesNotMatch(templateSource, /buildFooterHtml|fbif_footer/, '已退役的 fbif_footer / buildFooterHtml 不得残留在网站模板中');
 });
 
-test('页脚库: 提示声明受 segments.tip 控制（=0 不输出，默认保留版权）', () => {
+test('底部拖尾: 提示声明受 resolveSiteTipState 控制（方案 tip_mode=never 或单篇关闭时不输出，未配置时默认保留版权）', () => {
   const tipBranch = templateSource.match(/e\.k === 'tip'[\s\S]{0,500}/);
   assert.ok(tipBranch, '找到 tip 分支');
-  assert.match(tipBranch[0], /hasOwnProperty[\s\S]{0,80}tip/, '提示声明只有在用户显式配置 segments.tip 时才读开关');
-  assert.match(tipBranch[0], /!\s*ftSeg\.tip/, 'segments.tip=false/0 都应能关闭提示声明');
+  assert.match(tipBranch[0], /tipState \} = footerCtx/, '行为层与模板共用同一个 tipState');
+  assert.match(tipBranch[0], /tipState\.configured\s*&&\s*!tipState\.enabled/, '仅当显式配置且关闭时才抑制提示声明');
 });
 
 test('网站什么是系列: URL 导入前先做分节图/图注/文末小字归一化', () => {

@@ -3,8 +3,9 @@ import type { Json } from '../lib/kernel-bridge'
 import { isObj } from '../lib/json'
 import type { EditorKernel, EngineApi, RulePack } from './kernel'
 
-// FoodTalks 编辑器自己的那部分：文章信息（只给预览头用）、原创/转载、导入后收起、页脚拖尾。
-// 拖尾的本篇手改只经 site-footer-state.js 存（红线 20）：规则没就绪、页脚库没到时不往本机写；换图写进 fields、留着 {{asset#id}}。
+// FoodTalks 编辑器自己的那部分：文章信息（只给预览头用）、原创/转载、导入后收起、底部拖尾多方案。
+// 拖尾的本篇手改严格隔离在当前文章会话（articleFooterStates，随草稿保存），换篇清空，不跨篇串稿（红线 20）。
+// 规则未就绪、bottom_blocks 没到时不改本机存储；换图只对 frontend_editable === true 开放，留着 {{asset#id}}。
 
 export const SITE_AUTHOR_MAX = 20
 export const SITE_SUMMARY_MAX = 200
@@ -30,6 +31,17 @@ export interface SiteMeta {
   tags: string[]
 }
 
+export interface SiteFooterPresetOption {
+  id: string
+  name: string
+}
+
+export interface SiteMissingAsset {
+  blockId: string
+  blockLabel: string
+  assetId: string
+}
+
 export interface SiteSegmentView {
   key: string
   label: string
@@ -41,13 +53,23 @@ export interface SiteSegmentView {
 }
 
 export interface SiteFooterView {
-  /** 规则就绪、页脚库到了才能改（红线 20）。 */
+  /** 规则就绪、bottom_blocks 到了才能改（红线 20）。 */
   editable: boolean
   enabled: boolean
+  /** 当前实际生效的拖尾方案 ID。 */
+  presetId: string
+  /** 本篇手动指定的拖尾方案 ID；'' 表示自动匹配。 */
+  presetOverride: string
+  /** 自动匹配命中的方案（用于下拉「自动（xxx）」）。 */
+  autoPreset: SiteFooterPresetOption | null
+  /** 当前账号规则中的全部拖尾方案。 */
+  presets: SiteFooterPresetOption[]
   /** 提示声明固定在最前，不参加拖动。 */
   tip: SiteSegmentView | null
   segments: SiteSegmentView[]
   assets: AssetOption[]
+  /** 本篇启用区块中解析不到的图片素材。 */
+  missingAssets: SiteMissingAsset[]
 }
 
 export interface SiteView {
@@ -68,14 +90,17 @@ interface PanelEdit {
 }
 
 interface Panel {
+  bottomBlocks: Json
+  preset: Json
+  presetId: string
+  presets: Json[]
   enabled: boolean
   segments: Record<string, number | boolean>
   order: string[]
-  presets: { id: string; name?: string; segments?: Record<string, number | boolean> }[]
   override: Json
-  footerLib: Json
+  signature: string
+  defaultShowTip?: boolean
 }
-
 
 /** 标签整理：去空白、去空、最多 12 个。 */
 export function normalizeSiteTags(tags: string[]): string[] {
@@ -125,6 +150,31 @@ export function replaceFirstAssetToken(lines: string[], ref: string): string[] {
   )
 }
 
+/**
+ * 拖动非间距块排序：提示声明固定在最前，每个紧跟某块后面的 spacer 跟着那块一起移动，
+ * 避免把间距块全都赶到列表末尾。
+ */
+export function reorderVisibleWithSpacers(order: string[], isSpacer: (id: string) => boolean, key: string, to: number): string[] {
+  const hasTip = order.includes('tip')
+  const body = order.filter(id => id !== 'tip')
+  const leadingSpacers: string[] = []
+  const units: string[][] = []
+  for (const id of body) {
+    if (isSpacer(id)) {
+      if (units.length === 0) leadingSpacers.push(id)
+      else units[units.length - 1].push(id)
+    } else {
+      units.push([id])
+    }
+  }
+  const from = units.findIndex(unit => unit[0] === key)
+  if (from < 0) return order.slice()
+  const [moved] = units.splice(from, 1)
+  const clamped = Math.max(0, Math.min(to, units.length))
+  units.splice(clamped, 0, moved)
+  return [...(hasTip ? ['tip'] : []), ...leadingSpacers, ...units.flat()]
+}
+
 function linesOf(entry: Json): string[] {
   if (Array.isArray(entry)) return entry.slice()
   return isObj(entry) && Array.isArray(entry.html_lines) ? entry.html_lines.slice() : []
@@ -138,6 +188,18 @@ function fieldsFromOverride(override: Json): Record<string, Json> {
     if (isObj(fields) && Object.keys(fields).length) out[id] = { ...fields }
   }
   return out
+}
+
+function blockOf(preset: Json, key: string): Json {
+  return isObj(preset?.blocks?.[key]) ? preset.blocks[key] : null
+}
+
+function isImageBlock(block: Json): boolean {
+  return block?.type === 'titled_image' || block?.type === 'image'
+}
+
+function footerStateKey(accountId: string, presetId: string): string {
+  return `ft.footer.bottom_blocks.v2::${String(accountId || 'default')}::${String(presetId || 'default')}`
 }
 
 export interface SiteDeps {
@@ -168,36 +230,61 @@ export function createSiteEditor(deps: SiteDeps) {
   const dirty = { title: false, author: false, summary: false, tags: false }
   let metaPayload: unknown = null
   let strategy: SiteStrategy = 'original'
+  let provenanceDecided = false
+  let sourceName = ''
+  let presetOverride = ''
   let imported: SiteView['imported'] = null
   let collapsed = false
   let pendingSummary = ''
 
-  // 拖尾本篇手改：换图存本机（fields），换 BD 名片只在这一篇的内存里。
+  // 本篇拖尾覆盖：完全收进当前文章会话（随草稿保存），换篇清空，绝不跨篇串稿。
+  let articleFooterStates: Record<string, Json> = {}
   let fields: Record<string, Json> = {}
   let bdCardAssetID = ''
   let lastArticlePayload: unknown = null
-  /** 要清掉本篇换图，但规则还没就绪、不能写本机：就绪了再清。 */
-  let clearPending = false
+  /** 空白页导入前若已手调方案或拖尾开关，首次 sessionActivated 保留这批预调，不误清空。 */
+  let pendingPreImport = false
   let panel: Panel | null = null
+  const legacyCleanedAccounts = new Set<string>()
 
-  // ---- 规则里的页脚 ----
+  // ---- 规则里的底部拖尾（bottom_blocks v2） ----
 
   const modules = (): Json => k.ruleModulesOf(deps.activeConfig()) || {}
-  const footerLib = (): Json => (isObj(modules().fbif_footer) ? modules().fbif_footer : {})
+  const bottomBlocks = (): Json => (isObj(modules().bottom_blocks) ? modules().bottom_blocks : null)
   const assetLib = (): Json => (isObj(modules().asset_library) ? modules().asset_library : {})
   const assets = (): Json[] => k.normalizeAssets(assetLib())
-  const hasFooterLib = () => Object.keys(footerLib()).length > 0
-  const editable = () => deps.ruleReady() && hasFooterLib()
+  const hasBottomBlocks = () => k.isBottomBlocksReady(bottomBlocks())
+  const editable = () => deps.ruleReady() && hasBottomBlocks()
   const inScope = (asset: Json) => k.assetAllowedInScope(asset, k.SITE_FOOTER_ASSET_SCOPE)
   const assetOption = (asset: Json): AssetOption => ({ id: String(asset.id), label: String(asset.label || asset.id), thumb: k.siteURL(asset.url) })
+  const effectiveBottomBlocks = (): Json => (hasBottomBlocks() ? bottomBlocks() : k.SITE_BOTTOM_BLOCKS_DEFAULT)
+  const presetList = (): Json[] => k.footerPresetList(bottomBlocks(), k.SITE_BOTTOM_BLOCKS_DEFAULT)
+  const autoMatchedPreset = (): Json =>
+    k.resolveSitePreset(effectiveBottomBlocks(), { presetId: '', sourceName, isRepost: strategy === 'repost' })
+  const resolvedPresetOverride = (): string => {
+    if (!presetOverride) return ''
+    return presetList().some(p => String(p?.id || '') === presetOverride) ? presetOverride : ''
+  }
+  const effectivePresetId = (): string => resolvedPresetOverride() || String(autoMatchedPreset()?.id || '')
+  const isReplacingArticle = () => imported !== null || lastArticlePayload !== null
 
-  function defaultLines(key: string): string[] {
-    const bottom = modules().bottom_blocks
-    if (isObj(bottom)) {
-      const block = k.pickActivePreset(bottom)?.blocks?.[key]
-      if (block?.type === 'rich_html' && Array.isArray(block.fields?.html_lines)) return block.fields.html_lines.slice()
-    }
-    return linesOf(footerLib().segments?.[key])
+  // 规则就绪后一次性清掉历史上留在 localStorage 里的跨篇旧缓存（红线 20：就绪前绝不碰 storage）。
+  function cleanupLegacyStorageIfReady() {
+    if (!editable()) return
+    const accountId = deps.pack().id
+    if (legacyCleanedAccounts.has(accountId)) return
+    legacyCleanedAccounts.add(accountId)
+    k.clearFooterPanelStates({
+      storage: deps.storage,
+      accountId,
+      bottomBlocks: bottomBlocks(),
+      fallbackBottomBlocks: k.SITE_BOTTOM_BLOCKS_DEFAULT,
+    })
+  }
+
+  function defaultLines(preset: Json, key: string): string[] {
+    const block = blockOf(preset, key)
+    return block?.type === 'rich_html' ? linesOf(block.fields) : []
   }
 
   const tokenIn = (lines: string[]) => lines.join('\n').match(ASSET_TOKEN)?.[0] ?? ''
@@ -213,88 +300,199 @@ export function createSiteEditor(deps: SiteDeps) {
   function bdCardAssets(order: string[]): Json[] {
     if (!order.includes('bd_card')) return []
     return assets().filter(asset => {
-      if (!asset?.url) return false
+      if (!asset?.url || !inScope(asset)) return false
       const tags = Array.isArray(asset.tags) ? asset.tags.map((tag: unknown) => String(tag || '').trim()) : []
       return BD_CARD_ID.test(String(asset.id || '').trim()) || tags.some((tag: string) => /^BD\s*名片$/i.test(tag))
     })
   }
 
-  const defaultBdCardAssetID = () => assetIdOf(linesOf(footerLib().segments?.bd_card).join('\n').match(ASSET_ID_TOKEN)?.[0])
-
-  // 本篇手改套进页脚库（换图、换 BD 名片）；没手改原样返回。
-  function applyArticleOverrides(lib: Json): Json {
-    if ((!bdCardAssetID && !Object.keys(fields).length) || !isObj(lib)) return lib
-    const segments = isObj(lib.segments) ? lib.segments : null
-    const next: Record<string, Json> = { ...(segments || {}) }
-    let changed = false
-    const entry = segments?.bd_card
-    const bdLines = Array.isArray(entry) ? entry : isObj(entry) && Array.isArray(entry.html_lines) ? entry.html_lines : null
-    if (bdCardAssetID && bdLines) {
-      const lines = bdLines.map((line: string) => String(line || '').replace(ASSET_ID_TOKEN, assetRef(bdCardAssetID)))
-      next.bd_card = Array.isArray(entry) ? lines : { ...entry, html_lines: lines }
-      changed = true
-    }
-    for (const key of Object.keys(fields)) {
-      const html = fields[key]?.html_lines
-      if (!Array.isArray(html)) continue
-      next[key] = Array.isArray(segments?.[key]) ? html.slice() : { ...(segments?.[key] || {}), html_lines: html.slice() }
-      changed = true
-    }
-    return changed ? { ...lib, segments: next } : lib
+  function defaultBdCardAssetID(preset: Json): string {
+    const block = blockOf(preset, 'bd_card')
+    if (!block) return ''
+    if (isImageBlock(block)) return assetIdOf(block.fields?.image)
+    return assetIdOf(linesOf(block.fields).join('\n').match(ASSET_ID_TOKEN)?.[0])
   }
 
-  // 只在规则就绪、页脚库到了时写本机（红线 20）。
-  function savePanel(next: PanelEdit) {
+  function segmentFieldsForEngine(preset: Json): Record<string, Json> {
+    const out: Record<string, Json> = {}
+    for (const key of Object.keys(fields)) {
+      const block = blockOf(preset, key)
+      if (block?.frontend_editable === true && isObj(fields[key]) && Object.keys(fields[key]).length) {
+        out[key] = { ...fields[key] }
+      }
+    }
+    if (bdCardAssetID) {
+      const bdBlock = blockOf(preset, 'bd_card')
+      if (bdBlock && bdBlock.frontend_editable === true) {
+        if (isImageBlock(bdBlock)) {
+          out.bd_card = { ...(out.bd_card || {}), image: assetRef(bdCardAssetID) }
+        } else {
+          const bdLines = linesOf(bdBlock.fields)
+          if (bdLines.length) {
+            out.bd_card = {
+              ...(out.bd_card || {}),
+              html_lines: bdLines.map(line => String(line || '').replace(ASSET_ID_TOKEN, assetRef(bdCardAssetID))),
+            }
+          }
+        }
+      }
+    }
+    return out
+  }
+
+  function hasExplicitFooterState(presetId: string): boolean {
+    if (resolvedPresetOverride()) return true
+    if (bdCardAssetID) return true
+    const key = footerStateKey(deps.pack().id, presetId)
+    return Object.prototype.hasOwnProperty.call(articleFooterStates, key)
+  }
+
+  // 只在规则就绪、bottom_blocks 到了时记录本篇改动（红线 20）。
+  function savePanel(next: PanelEdit): boolean {
     if (!editable()) return false
-    const { enabled, segments, order } = next
-    k.saveFooterPanelState({ storage: deps.storage, accountId: deps.pack().id, footerLib: footerLib(), enabled, segments, order, fields: next.fields })
+    const nextStates = k.saveArticleFooterState({
+      states: articleFooterStates,
+      accountId: deps.pack().id,
+      bottomBlocks: bottomBlocks() ?? {},
+      presetId: effectivePresetId(),
+      sourceName,
+      isRepost: strategy === 'repost',
+      enabled: next.enabled,
+      segments: next.segments,
+      order: next.order,
+      fields: next.fields,
+      fallbackBottomBlocks: k.SITE_BOTTOM_BLOCKS_DEFAULT,
+    })
+    if (!nextStates) return false
+    articleFooterStates = nextStates
     return true
   }
 
   function readPanel(): Panel {
-    const state: Panel = k.readFooterPanelState({ storage: deps.storage, accountId: deps.pack().id, footerLib: footerLib() })
-    if (clearPending && savePanel({ ...state, fields: {} })) clearPending = false
-    fields = clearPending ? {} : fieldsFromOverride(state.override)
+    // articleFooterStates 是纯内存文章会话状态（不碰 localStorage）：规则水合/重拉期间
+    // refreshRuleConsumers 会早于 rulesReady 触发 engineConfig，这里必须保留本篇手改，
+    // 否则草稿恢复、从后台返回或切回版式时预览会悄悄退回默认拖尾（P0-4）。
+    const state: Panel = k.readArticleFooterState({
+      states: hasBottomBlocks() ? articleFooterStates : {},
+      accountId: deps.pack().id,
+      bottomBlocks: bottomBlocks() ?? {},
+      presetId: effectivePresetId(),
+      sourceName,
+      isRepost: strategy === 'repost',
+      fallbackBottomBlocks: k.SITE_BOTTOM_BLOCKS_DEFAULT,
+    })
+    fields = fieldsFromOverride(state.override)
     panel = state
     return state
   }
 
+  function resetArticleFooterState(keepPresetOverride: boolean) {
+    const hadAny = Object.keys(articleFooterStates).length > 0 || Object.keys(fields).length > 0 || !!bdCardAssetID
+    articleFooterStates = {}
+    fields = {}
+    bdCardAssetID = ''
+    if (!keepPresetOverride) presetOverride = ''
+    panel = null
+    return hadAny
+  }
+
   // ---- 页面状态 ----
 
+  function blockLabel(preset: Json, key: string): string {
+    if (key === 'tip') return k.segmentLabel('tip')
+    const block = blockOf(preset, key)
+    return k.blockDisplayLabel(block, k.getBlockType(block?.type), assetLib(), k.SITE_FOOTER_ASSET_SCOPE, key) || k.segmentLabel(key)
+  }
+
   function segmentView(key: string, p: Panel): SiteSegmentView {
-    const view: SiteSegmentView = { key, label: k.segmentLabel(key), checked: !!p.segments[key], image: null, bdCard: null }
+    const block = key === 'tip' ? null : blockOf(p.preset, key)
+    const label = blockLabel(p.preset, key)
+    const view: SiteSegmentView = { key, label, checked: !!p.segments[key], image: null, bdCard: null }
+    if (key === 'tip' || !block) return view
+    // 严格遵守后台「编辑器里能给这块换图」权限：未显式 frontend_editable === true 一律锁定。
+    if (block.frontend_editable !== true) return view
     if (key === 'bd_card') {
       const options = bdCardAssets(p.order)
       if (bdCardAssetID && !options.some(asset => asset.id === bdCardAssetID)) bdCardAssetID = ''
       if (options.length) {
-        const shown = options.find(asset => asset.id === bdCardAssetID) || assets().find(asset => asset?.id === defaultBdCardAssetID())
+        const shown = options.find(asset => asset.id === bdCardAssetID) || assets().find(asset => asset?.id === defaultBdCardAssetID(p.preset))
         view.bdCard = { value: assetRef(bdCardAssetID), thumb: shown?.url ? k.siteURL(shown.url) : '', options: options.map(assetOption) }
       }
       return view
     }
-    const fallback = tokenIn(defaultLines(key))
-    if (!fallback) return view
-    const token = tokenIn(Array.isArray(fields[key]?.html_lines) ? fields[key].html_lines : []) || fallback
-    const asset = assetForToken(token)
-    view.image = {
-      value: asset ? assetRef(String(asset.id)) : token,
-      thumb: k.resolveAssetThumb(token, assetLib(), k.SITE_FOOTER_ASSET_SCOPE),
-      overridden: Array.isArray(fields[key]?.html_lines),
+    if (isImageBlock(block)) {
+      const fallback = String(block.fields?.image || '').trim()
+      const overridden = typeof fields[key]?.image === 'string' && fields[key].image.trim() !== ''
+      const token = overridden ? String(fields[key].image).trim() : fallback
+      const asset = token ? assetForToken(token) : null
+      view.image = {
+        value: asset ? assetRef(String(asset.id)) : token,
+        thumb: token ? k.resolveAssetThumb(token, assetLib(), k.SITE_FOOTER_ASSET_SCOPE) : '',
+        overridden,
+      }
+      return view
+    }
+    if (block.type === 'rich_html') {
+      const fallback = tokenIn(defaultLines(p.preset, key))
+      if (!fallback) return view
+      const overridden = Array.isArray(fields[key]?.html_lines)
+      const token = tokenIn(overridden ? fields[key].html_lines : []) || fallback
+      const asset = assetForToken(token)
+      view.image = {
+        value: asset ? assetRef(String(asset.id)) : token,
+        thumb: k.resolveAssetThumb(token, assetLib(), k.SITE_FOOTER_ASSET_SCOPE),
+        overridden,
+      }
     }
     return view
   }
 
+  function missingAssetsForPanel(p: Panel): SiteMissingAsset[] {
+    if (!editable() || !p.enabled) return []
+    const segFields = segmentFieldsForEngine(p.preset)
+    const overrides: Record<string, Json> = {}
+    for (const key of p.order) {
+      if (key === 'tip') continue
+      const entry: Json = { enabled: !!p.segments[key] }
+      if (segFields[key]) entry.fields = segFields[key]
+      overrides[key] = entry
+    }
+    const found = k.findMissingBottomBlockAssets(
+      p.bottomBlocks,
+      { enabled: p.enabled, order: p.order.filter(key => key !== 'tip'), overrides },
+      assetLib(),
+      k.SITE_FOOTER_ASSET_SCOPE,
+      { presetId: p.presetId, sourceName, isRepost: strategy === 'repost' },
+    )
+    return found.map(item => ({
+      blockId: item.blockId,
+      blockLabel: blockLabel(p.preset, item.blockId),
+      assetId: item.assetId,
+    }))
+  }
+
   function footerView(): SiteFooterView | null {
-    // 规则到了、这个账号就是没有页脚库：不给拖尾面板。
-    if (deps.ruleReady() && !hasFooterLib()) return null
+    // 规则到了、这个账号没有 bottom_blocks 方案：不给拖尾面板。
+    if (deps.ruleReady() && !hasBottomBlocks()) return null
     const p = panel ?? readPanel()
-    const rows = p.order.map(key => segmentView(key, p))
+    const auto = autoMatchedPreset()
+    const visibleKeys = p.order.filter(key => key === 'tip' || blockOf(p.preset, key)?.type !== 'spacer')
+    const rows = visibleKeys.map(key => segmentView(key, p))
+    const presets: SiteFooterPresetOption[] = (Array.isArray(p.presets) ? p.presets : []).map(item => ({
+      id: String(item.id || ''),
+      name: String(item.name || item.id || ''),
+    }))
     return {
       editable: editable(),
       enabled: p.enabled,
+      presetId: p.presetId,
+      presetOverride: resolvedPresetOverride(),
+      autoPreset: auto?.id ? { id: String(auto.id), name: String(auto.name || auto.id) } : null,
+      presets,
       tip: rows.find(row => row.key === 'tip') ?? null,
       segments: rows.filter(row => row.key !== 'tip'),
       assets: assets().filter(asset => asset?.url && inScope(asset)).map(assetOption),
+      missingAssets: missingAssetsForPanel(p),
     }
   }
 
@@ -309,30 +507,16 @@ export function createSiteEditor(deps: SiteDeps) {
     dirty.title = dirty.author = dirty.summary = dirty.tags = false
     meta = { title: '', author: defaultAuthor(), summary: '', tags: [...SITE_DEFAULT_TAGS] }
     strategy = next
+    provenanceDecided = false
   }
 
-  function clearOverrides(rerender: boolean, resetPayload = true) {
-    if (resetPayload) lastArticlePayload = null
-    const hadFields = Object.keys(fields).length > 0
-    if (!bdCardAssetID && !hadFields) return false
-    bdCardAssetID = ''
-    if (hadFields) {
-      if (!savePanel({ ...readPanel(), fields: {} })) clearPending = true
-      fields = {}
-      panel = null
-    }
-    if (rerender) deps.sync(true)
-    return true
-  }
-
-  // 拖尾改一下：存本机、重排预览（规则没就绪时面板是灰的，点不到这里）。
-  function changePanel(mutate: (p: PanelEdit) => void) {
+  // 拖尾改一下：记进本篇会话状态、重排预览（规则没就绪时面板是灰的，点不到这里）。
+  function changePanel(mutate: (p: PanelEdit, current: Panel) => void) {
     if (!editable()) return
     const current = readPanel()
     const next: PanelEdit = { enabled: current.enabled, segments: { ...current.segments }, order: [...current.order], fields: { ...fields } }
-    mutate(next)
-    savePanel(next)
-    // 本篇换图记在手上：换一篇时靠它判断要不要清，不等重排回来再读。
+    mutate(next, current)
+    if (!savePanel(next)) return
     fields = next.fields
     panel = null
     deps.sync(true)
@@ -343,21 +527,24 @@ export function createSiteEditor(deps: SiteDeps) {
     /** 拼进引擎的渲染配置（engine-config.js siteEngineConfig），顺手刷新面板。prev 是上一份排版配置。 */
     engineConfig({ flat, behavior, prev }: { flat: Json; behavior: Json; prev: Json }): Json {
       const footerState = readPanel()
+      const explicit = hasExplicitFooterState(footerState.presetId)
       const config = k.siteEngineConfig({
         flat,
         prevModules: prev?.modules || {},
         behavior,
         modules: modules(),
-        footerState,
-        segmentFields: fields,
-        applyArticleOverrides,
+        footerState: explicit ? footerState : null,
+        segmentFields: explicit ? segmentFieldsForEngine(footerState.preset) : {},
       })
       publish()
       return config
     },
-    /** 规则就绪了：补上之前不能写的清除，面板解锁。 */
+    /** 规则就绪了：清理旧跨篇缓存、面板解锁，若有本篇定制同步重建 engineConfig 防止与预览分裂（P0-4）。 */
     rulesReady() {
-      readPanel()
+      cleanupLegacyStorageIfReady()
+      panel = null
+      const current = readPanel()
+      if (hasExplicitFooterState(current.presetId)) deps.sync(true)
       publish()
     },
     /** 引擎要改标题：人手改过就留人改的。 */
@@ -372,8 +559,28 @@ export function createSiteEditor(deps: SiteDeps) {
 
     // ---- 导入 ----
     inputStarted(detail: Json) {
-      clearOverrides(false)
-      resetMeta(detail?.isRepost ? 'repost' : 'original')
+      // 空白页导入前如果已经手选了拖尾方案或开关（例如传 Word 前先选了项目推文），保留这次手选；
+      // 已有文章后再换新稿，则彻底清空上一篇的方案手选和全部本篇覆盖，防止串稿。
+      const replacing = isReplacingArticle()
+      if (replacing) {
+        pendingPreImport = false
+        lastArticlePayload = null
+        resetArticleFooterState(false)
+      } else {
+        pendingPreImport = true
+        panel = null
+      }
+      const hasProvenance = isObj(detail?.provenance) && typeof detail.provenance.original === 'boolean'
+      const nextStrategy: SiteStrategy = hasProvenance
+        ? detail.provenance.original
+          ? 'original'
+          : 'repost'
+        : detail?.isRepost
+          ? 'repost'
+          : 'original'
+      resetMeta(nextStrategy)
+      provenanceDecided = hasProvenance
+      sourceName = String(detail?.sourceName || '').trim()
       imported = {
         kind: detail?.isRepost ? 'link' : detail?.source === 'file' ? 'file' : 'text',
         text: detail?.file || detail?.title || (detail?.isRepost ? deps.currentUrl() : '') || '已导入正文',
@@ -381,20 +588,65 @@ export function createSiteEditor(deps: SiteDeps) {
       collapsed = true
       if (detail?.isRepost && pendingSummary) meta.summary = pendingSummary
       pendingSummary = ''
+      // 同步刷新 engineConfig，保证首次渲染正文前拿到最新的本篇方案手选或自动匹配配置。
+      deps.sync(false)
       publish()
     },
     sessionActivated(session: Json) {
       const input = session?.input
       if (!input) return
-      strategy = input.isRepost ? 'repost' : 'original'
-      // 换了一篇：本篇换图、BD 名片清掉重来。
       const payload = input.payload || input.title || null
-      if (payload && payload !== lastArticlePayload) {
-        lastArticlePayload = payload
-        clearOverrides(true, false)
-      }
       const isNew = !!payload && payload !== metaPayload
-      if (isNew) metaPayload = payload
+      let synced = false
+      if (payload && payload !== lastArticlePayload) {
+        const hadPrev = lastArticlePayload !== null
+        const preservePreImport = !hadPrev && pendingPreImport
+        pendingPreImport = false
+        lastArticlePayload = payload
+        // 已有文章后换新稿：清空上一篇全部本篇覆盖；空白页导入前预调的方案与开关在首次激活时保留。
+        if (!preservePreImport) {
+          const cleared = resetArticleFooterState(!hadPrev)
+          if (cleared) {
+            deps.sync(true)
+            synced = true
+          }
+        }
+      }
+      const resultHasSiteRepost = typeof session?.result?.siteIsRepost === 'boolean'
+      if (isNew) {
+        metaPayload = payload
+        const payloadSource = isObj(input.payload) ? String(input.payload.source_name || '').trim() : ''
+        const hasProv = isObj(input.payload?.provenance) && typeof input.payload.provenance.original === 'boolean'
+        const nextStrategy: SiteStrategy = resultHasSiteRepost
+          ? session.result.siteIsRepost
+            ? 'repost'
+            : 'original'
+          : hasProv
+            ? input.payload.provenance.original
+              ? 'original'
+              : 'repost'
+            : input.isRepost
+              ? 'repost'
+              : 'original'
+        const sourceChanged = !!payloadSource && payloadSource !== sourceName
+        const strategyChanged = nextStrategy !== strategy
+        if (payloadSource) sourceName = payloadSource
+        strategy = nextStrategy
+        provenanceDecided = hasProv || resultHasSiteRepost
+        if (sourceChanged || strategyChanged) {
+          panel = null
+          // 若是初次自动排版（无手改），result 已是最终结论，只需刷新面板视图，无需二次重排。
+          if (!synced && hasExplicitFooterState(effectivePresetId())) deps.sync(true)
+        }
+      } else if (resultHasSiteRepost) {
+        const nextStrategy: SiteStrategy = session.result.siteIsRepost ? 'repost' : 'original'
+        if (nextStrategy !== strategy) {
+          strategy = nextStrategy
+          panel = null
+        }
+      } else if (!payload) {
+        strategy = input.isRepost ? 'repost' : 'original'
+      }
       imported = {
         kind: input.isRepost ? 'link' : input.kind === 'docx' || input.kind === 'md' ? 'file' : 'text',
         text: input.displayName || input.title || deps.currentUrl() || '已导入内容',
@@ -406,18 +658,33 @@ export function createSiteEditor(deps: SiteDeps) {
       if ((input.kind === 'docx' || input.kind === 'md') && !dirty.summary && isNew) {
         meta.summary = input.kind === 'docx' && typeof session.result?.summary === 'string' ? session.result.summary.trim() : ''
       }
+      panel = null
       publish()
     },
-    /** 随草稿存的这一份：手填的文章信息、导入了什么、本篇 BD 名片（去后台转一圈、刷新回来原样在）。 */
+    /** 随草稿存的这一份：文章信息、文章属性、来源号、手动方案与各方案下本篇拖尾覆盖（刷新/切版式/去后台原样在）。 */
     draftState(): Json {
-      return { meta: { ...meta, tags: [...meta.tags] }, dirty: { ...dirty }, imported, collapsed, bdCardAssetID, metaFromThisArticle: metaPayload !== null }
+      return {
+        meta: { ...meta, tags: [...meta.tags] },
+        dirty: { ...dirty },
+        strategy,
+        provenanceDecided,
+        imported,
+        collapsed,
+        bdCardAssetID,
+        sourceName,
+        presetOverride,
+        articleFooterStates: { ...articleFooterStates },
+        metaFromThisArticle: metaPayload !== null,
+      }
     },
     restored(snapshot: Json) {
       const closure = snapshot?.closure_state || {}
       const input = closure.article_session?.input || closure.last_render_input || null
-      strategy = (input && input.isRepost != null ? !!input.isRepost : !!closure.is_repost) ? 'repost' : 'original'
       const saved = snapshot?.host_state?.site
+      const fallbackStrategy: SiteStrategy = (input && input.isRepost != null ? !!input.isRepost : !!closure.is_repost) ? 'repost' : 'original'
       if (isObj(saved) && isObj(saved.meta)) {
+        strategy = saved.strategy === 'original' || saved.strategy === 'repost' ? saved.strategy : fallbackStrategy
+        provenanceDecided = saved.provenanceDecided === true
         meta = {
           title: String(saved.meta.title ?? ''),
           author: String(saved.meta.author ?? defaultAuthor()),
@@ -428,20 +695,40 @@ export function createSiteEditor(deps: SiteDeps) {
         if (isObj(saved.imported) && ['link', 'text', 'file'].includes(saved.imported.kind)) imported = { kind: saved.imported.kind, text: String(saved.imported.text ?? '') }
         collapsed = saved.collapsed === true
         bdCardAssetID = typeof saved.bdCardAssetID === 'string' ? saved.bdCardAssetID : ''
+        sourceName = typeof saved.sourceName === 'string' ? saved.sourceName : isObj(input?.payload) ? String(input.payload.source_name || '').trim() : ''
+        presetOverride = typeof saved.presetOverride === 'string' ? saved.presetOverride : ''
+        articleFooterStates = isObj(saved.articleFooterStates) ? { ...saved.articleFooterStates } : {}
+        panel = null
         // 同一篇按当前规则重排时不当新稿：手填的摘要、本篇换图都留着。
         const payload = input?.payload || input?.title || null
         if (payload) {
           lastArticlePayload = payload
           if (saved.metaFromThisArticle) metaPayload = payload
         }
+      } else {
+        strategy = fallbackStrategy
+        provenanceDecided = false
+        sourceName = isObj(input?.payload) ? String(input.payload.source_name || '').trim() : ''
+        presetOverride = ''
+        articleFooterStates = {}
+        bdCardAssetID = ''
+        panel = null
       }
+      // 恢复草稿后立即重建 engineConfig，确保按当前规则重排时用回恢复的方案与本篇手改。
+      deps.sync(false)
       publish()
     },
-    /** 链接导入：原文链接、原创还是转载（抓到明说原创才算原创）。 */
+    /** 链接导入：原文链接、来源号、原创还是转载（已按 provenance 判定过时不回退）。 */
     articleUrl(url: string, info: Json) {
       imported = { kind: 'link', text: url }
       collapsed = true
-      strategy = info?.isRepost === false ? 'original' : 'repost'
+      if (!provenanceDecided) strategy = info?.isRepost === false ? 'original' : 'repost'
+      const nextSource = String(info?.sourceName || '').trim()
+      if (nextSource && nextSource !== sourceName) {
+        sourceName = nextSource
+        panel = null
+        deps.sync(true)
+      }
       publish()
     },
     /** 链接导入的正文：开头短导语拿去当摘要，并从正文里拿掉。 */
@@ -449,10 +736,22 @@ export function createSiteEditor(deps: SiteDeps) {
       pendingSummary = k.extractSiteSummary(blocks, { consume: true }) || ''
     },
     beforeImportText() {
+      const replacing = isReplacingArticle()
+      if (replacing) {
+        lastArticlePayload = null
+        resetArticleFooterState(false)
+      }
+      sourceName = ''
+      panel = null
       resetMeta('original')
       publish()
     },
     importCleared() {
+      pendingPreImport = false
+      lastArticlePayload = null
+      resetArticleFooterState(false)
+      sourceName = ''
+      provenanceDecided = false
       imported = null
       collapsed = false
       publish()
@@ -487,36 +786,69 @@ export function createSiteEditor(deps: SiteDeps) {
     setStrategy(next: SiteStrategy) {
       if (next === strategy) return
       strategy = next
+      provenanceDecided = false
+      panel = null
+      deps.sync(false)
       void deps.engine()?.setArticleRepost(next === 'repost')
+      publish()
+    },
+    /** 本篇手动指定拖尾方案；空串切回自动匹配。 */
+    setPreset(presetId: string) {
+      if (!editable()) return
+      const next = String(presetId || '').trim()
+      if (next === presetOverride) return
+      presetOverride = next
+      panel = null
+      deps.sync(true)
       publish()
     },
     shareUrl: () => deps.currentUrl() || location.href,
 
     // ---- 拖尾 ----
     setFooterEnabled(checked: boolean) {
-      changePanel(p => {
+      changePanel((p, current) => {
         p.enabled = checked
-        // 打开时一段都没开：按规则默认预设开
-        if (checked && !p.order.some(key => p.segments[key])) p.segments = { ...(k.activeFooterPreset(footerLib())?.segments || {}) }
+        // 打开时一段都没开：按当前生效方案默认显隐开
+        if (checked && !p.order.some(key => p.segments[key])) {
+          const nextSegments: Record<string, boolean> = { tip: k.presetDefaultShowTip(current.preset, strategy === 'repost') }
+          for (const key of p.order) {
+            if (key === 'tip') continue
+            nextSegments[key] = blockOf(current.preset, key)?.enabled !== false
+          }
+          p.segments = nextSegments
+        }
       })
     },
     setSegment(key: string, checked: boolean) {
       changePanel(p => {
-        p.segments[key] = checked ? 1 : 0
+        p.segments[key] = checked
       })
     },
-    /** 本篇换图：等于规则默认的就不记。 */
+    /** 本篇换图：支持 titled_image / image 与 rich_html；仅允许 frontend_editable === true 的块；等于规则默认就不记。 */
     setImage(key: string, ref: string) {
       const id = assetIdOf(ref)
-      const base = defaultLines(key)
-      if (!id || !base.length) return
-      const lines = replaceFirstAssetToken(base, ref)
-      const isDefault = id === String(assetForToken(tokenIn(base))?.id || '') || lines.join('\n') === base.join('\n')
-      changePanel(p => {
+      if (!id) return
+      changePanel((p, current) => {
+        const block = blockOf(current.preset, key)
+        if (!block || block.frontend_editable !== true) return
+        if (isImageBlock(block)) {
+          const fallback = String(block.fields?.image || '').trim()
+          const defaultId = assetIdOf(fallback) || String(assetForToken(fallback)?.id || '')
+          const isDefault = id === defaultId || ref === fallback
+          if (isDefault) delete p.fields[key]
+          else p.fields[key] = { ...(p.fields[key] || {}), image: ref }
+          p.enabled = true
+          p.segments[key] = true
+          return
+        }
+        const base = defaultLines(current.preset, key)
+        if (!base.length) return
+        const lines = replaceFirstAssetToken(base, ref)
+        const isDefault = id === String(assetForToken(tokenIn(base))?.id || '') || lines.join('\n') === base.join('\n')
         if (isDefault) delete p.fields[key]
         else p.fields[key] = { ...(p.fields[key] || {}), html_lines: lines }
         p.enabled = true
-        p.segments[key] = 1
+        p.segments[key] = true
       })
     },
     resetImage(key: string) {
@@ -526,19 +858,19 @@ export function createSiteEditor(deps: SiteDeps) {
     },
     setBdCard(ref: string) {
       if (!editable()) return
+      const current = readPanel()
+      if (blockOf(current.preset, 'bd_card')?.frontend_editable !== true) return
       bdCardAssetID = assetIdOf(ref)
       changePanel(p => {
         if (!bdCardAssetID) return
         p.enabled = true
-        p.segments.bd_card = 1
+        p.segments.bd_card = true
       })
     },
-    /** 拖动排序：提示声明固定在最前。 */
+    /** 拖动排序：提示声明固定在最前，间距块跟着所属模块走。 */
     moveSegment(key: string, to: number) {
-      changePanel(p => {
-        const rest = p.order.filter(item => item !== 'tip' && item !== key)
-        rest.splice(Math.max(0, Math.min(to, rest.length)), 0, key)
-        p.order = [...(p.order.includes('tip') ? ['tip'] : []), ...rest]
+      changePanel((p, current) => {
+        p.order = reorderVisibleWithSpacers(p.order, item => blockOf(current.preset, item)?.type === 'spacer', key, to)
       })
     },
   }

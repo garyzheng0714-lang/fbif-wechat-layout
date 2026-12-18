@@ -208,100 +208,263 @@ export const MORE_ARTICLES_DEFAULT_CARDS = [
   }
 ];
 
-// FoodTalks 网站页脚库
-export const SITE_FOOTER_LIBRARY = {
+// FoodTalks 什么是系列版式账号
+export const FOODTALKS_SERIES_SITE_ACCOUNT_ID = "ft-series";
+
+// FoodTalks 项目二维码
+export const SITE_PROJECT_ASSETS = [
+  {
+    "height": 267,
+    "id": "ft_footer_fbif_expo_qr",
+    "label": "FBIF食品创新展二维码",
+    "scope": "ft-default",
+    "tags": [
+      "FBIF",
+      "二维码",
+      "页脚"
+    ],
+    "type": "image",
+    "url": "/assets/foodtalks-site/fbif-expo-qr.jpg",
+    "usage": "qr_account",
+    "width": 600
+  },
+  {
+    "height": 267,
+    "id": "ft_footer_fbif_mp_qr",
+    "label": "FBIF食品饮料创新二维码",
+    "scope": "ft-default",
+    "tags": [
+      "FBIF",
+      "二维码",
+      "页脚"
+    ],
+    "type": "image",
+    "url": "/assets/foodtalks-site/fbif-mp-qr.jpg",
+    "usage": "qr_account",
+    "width": 600
+  }
+];
+
+// FoodTalks 常规版式底部拖尾多方案默认
+export const SITE_BOTTOM_BLOCKS = {
   "active_preset_id": "fbif-original",
   "enabled": true,
   "presets": [
     {
+      "blocks": {
+        "biz_coop": {
+          "display_name": "商务合作",
+          "enabled": true,
+          "fields": {
+            "html_lines": [
+              "<p style=\"text-align: left;\"><em><span style=\"color: #7f7f7f; font-size: 14px;\"><a style=\"text-decoration: underline; color: #105b89;\" href=\"https://mp.foodtalks.cn/\" target=\"_blank\" rel=\"noopener\">资讯投稿</a>欢迎点击提交，商务合作请查看&ldquo;<a style=\"text-decoration: underline; color: #105b89;\" href=\"https://www.foodtalks.cn/news/30752\" target=\"_blank\" rel=\"noopener\">FoodTalks商务合作方案</a>&rdquo;，并联系Bobo。</span></em></p>",
+              "<p><img class=\"mc-img\" style=\"display: block; margin-left: auto; margin-right: auto; max-width: 100%; height: auto;\" src=\"{{asset#ft_footer_bobo_card}}\" alt=\"Bobo二维码\" width=\"600\" /></p>"
+            ]
+          },
+          "frontend_editable": true,
+          "type": "rich_html"
+        },
+        "follow_account": {
+          "display_name": "关注公众号",
+          "enabled": true,
+          "fields": {
+            "html_lines": [
+              "<p style=\"color: #01396a; font-size: 20px;\"><strong>关注公众号</strong></p>",
+              "<p><br /></p>",
+              "<p><img class=\"mc-img\" style=\"display: block; margin-left: auto; margin-right: auto;\" src=\"{{asset#ft_footer_account_qr}}\" alt=\"\" width=\"600\" height=\"221\" /></p>"
+            ]
+          },
+          "frontend_editable": true,
+          "type": "rich_html"
+        },
+        "join_group": {
+          "display_name": "加入微信群",
+          "enabled": true,
+          "fields": {
+            "html_lines": [
+              "<p style=\"color: #01396a; font-size: 20px;\"><strong>加入微信群</strong></p>",
+              "<p><br /></p>",
+              "<p><img class=\"mc-img\" style=\"display: block; margin-left: auto; margin-right: auto;\" src=\"{{asset#ft_footer_group_qr}}\" alt=\"00\" width=\"600\" height=\"267\" /></p>",
+              "<p style=\"text-align: left;\"><em><span style=\"color: #7f7f7f; font-size: 14px;\">*如遇二维码失效无法加群，请联系工作人员Lemon（微信号：FBIF_Lemon）。</span></em></p>"
+            ]
+          },
+          "frontend_editable": true,
+          "type": "rich_html"
+        },
+        "logo": {
+          "display_name": "品牌标志",
+          "enabled": true,
+          "fields": {
+            "html_lines": [
+              "<p><img style=\"max-width: 100%; height: 27px; width: 126px;\" src=\"{{asset#ft_footer_logo}}\" alt=\"FoodTalks logo\" width=\"130\" height=\"27\" border=\"0\" /></p>"
+            ]
+          },
+          "frontend_editable": true,
+          "type": "rich_html"
+        },
+        "more_info": {
+          "display_name": "获取更多内容",
+          "enabled": true,
+          "fields": {
+            "html_lines": [
+              "<p>点击获取更多<a style=\"text-decoration: underline; color: #105b89;\" href=\"https://www.foodtalks.cn/\" target=\"_blank\" rel=\"noopener\">全球食品资讯</a></p>"
+            ]
+          },
+          "type": "rich_html"
+        }
+      },
       "id": "fbif-original",
-      "name": "FBIF原创完整页脚",
-      "segments": {
-        "biz_coop": true,
-        "follow_account": true,
-        "join_group": true,
-        "logo": true,
-        "more_info": true,
-        "tip": true
-      }
+      "name": "常规拖尾",
+      "order": [
+        "biz_coop",
+        "join_group",
+        "follow_account",
+        "logo",
+        "more_info"
+      ],
+      "tip_mode": "always"
     },
     {
+      "blocks": {
+        "follow_expo": {
+          "display_name": "关注FBIF食品创新展",
+          "enabled": true,
+          "fields": {
+            "image": "{{asset#ft_footer_fbif_expo_qr}}",
+            "note": "",
+            "title": "关注FBIF食品创新展",
+            "title_color": "#01396a",
+            "title_size": 20,
+            "width": 600
+          },
+          "frontend_editable": true,
+          "type": "titled_image"
+        },
+        "follow_fbif_mp": {
+          "display_name": "关注FBIF食品饮料创新公众号",
+          "enabled": true,
+          "fields": {
+            "image": "{{asset#ft_footer_fbif_mp_qr}}",
+            "note": "",
+            "title": "关注FBIF食品饮料创新公众号",
+            "title_color": "#01396a",
+            "title_size": 20,
+            "width": 600
+          },
+          "frontend_editable": true,
+          "type": "titled_image"
+        },
+        "logo": {
+          "display_name": "品牌标志",
+          "enabled": true,
+          "fields": {
+            "html_lines": [
+              "<p><img style=\"max-width: 100%; height: 27px; width: 126px;\" src=\"{{asset#ft_footer_logo}}\" alt=\"FoodTalks logo\" width=\"130\" height=\"27\" border=\"0\" /></p>"
+            ]
+          },
+          "frontend_editable": true,
+          "type": "rich_html"
+        },
+        "more_info": {
+          "display_name": "获取更多内容",
+          "enabled": true,
+          "fields": {
+            "html_lines": [
+              "<p>点击获取更多<a style=\"text-decoration: underline; color: #105b89;\" href=\"https://www.foodtalks.cn/\" target=\"_blank\" rel=\"noopener\">全球食品资讯</a></p>"
+            ]
+          },
+          "type": "rich_html"
+        }
+      },
+      "id": "project-article",
+      "match_sources": [
+        "FBIF食品创新展"
+      ],
+      "name": "项目推文",
+      "order": [
+        "follow_expo",
+        "follow_fbif_mp",
+        "logo",
+        "more_info"
+      ],
+      "tip_mode": "repost_only"
+    },
+    {
+      "blocks": {
+        "biz_coop": {
+          "display_name": "商务合作",
+          "enabled": true,
+          "fields": {
+            "html_lines": [
+              "<p style=\"text-align: left;\"><em><span style=\"color: #7f7f7f; font-size: 14px;\"><a style=\"text-decoration: underline; color: #105b89;\" href=\"https://mp.foodtalks.cn/\" target=\"_blank\" rel=\"noopener\">资讯投稿</a>欢迎点击提交，商务合作请查看&ldquo;<a style=\"text-decoration: underline; color: #105b89;\" href=\"https://www.foodtalks.cn/news/30752\" target=\"_blank\" rel=\"noopener\">FoodTalks商务合作方案</a>&rdquo;，并联系Bobo。</span></em></p>",
+              "<p><img class=\"mc-img\" style=\"display: block; margin-left: auto; margin-right: auto; max-width: 100%; height: auto;\" src=\"{{asset#ft_footer_bobo_card}}\" alt=\"Bobo二维码\" width=\"600\" /></p>"
+            ]
+          },
+          "frontend_editable": true,
+          "type": "rich_html"
+        },
+        "follow_account": {
+          "display_name": "关注公众号",
+          "enabled": false,
+          "fields": {
+            "html_lines": [
+              "<p style=\"color: #01396a; font-size: 20px;\"><strong>关注公众号</strong></p>",
+              "<p><br /></p>",
+              "<p><img class=\"mc-img\" style=\"display: block; margin-left: auto; margin-right: auto;\" src=\"{{asset#ft_footer_account_qr}}\" alt=\"\" width=\"600\" height=\"221\" /></p>"
+            ]
+          },
+          "frontend_editable": true,
+          "type": "rich_html"
+        },
+        "join_group": {
+          "display_name": "加入微信群",
+          "enabled": false,
+          "fields": {
+            "html_lines": [
+              "<p style=\"color: #01396a; font-size: 20px;\"><strong>加入微信群</strong></p>",
+              "<p><br /></p>",
+              "<p><img class=\"mc-img\" style=\"display: block; margin-left: auto; margin-right: auto;\" src=\"{{asset#ft_footer_group_qr}}\" alt=\"00\" width=\"600\" height=\"267\" /></p>",
+              "<p style=\"text-align: left;\"><em><span style=\"color: #7f7f7f; font-size: 14px;\">*如遇二维码失效无法加群，请联系工作人员Lemon（微信号：FBIF_Lemon）。</span></em></p>"
+            ]
+          },
+          "frontend_editable": true,
+          "type": "rich_html"
+        },
+        "logo": {
+          "display_name": "品牌标志",
+          "enabled": false,
+          "fields": {
+            "html_lines": [
+              "<p><img style=\"max-width: 100%; height: 27px; width: 126px;\" src=\"{{asset#ft_footer_logo}}\" alt=\"FoodTalks logo\" width=\"130\" height=\"27\" border=\"0\" /></p>"
+            ]
+          },
+          "frontend_editable": true,
+          "type": "rich_html"
+        },
+        "more_info": {
+          "display_name": "获取更多内容",
+          "enabled": false,
+          "fields": {
+            "html_lines": [
+              "<p>点击获取更多<a style=\"text-decoration: underline; color: #105b89;\" href=\"https://www.foodtalks.cn/\" target=\"_blank\" rel=\"noopener\">全球食品资讯</a></p>"
+            ]
+          },
+          "type": "rich_html"
+        }
+      },
       "id": "repost-simple",
-      "name": "转载简版（提示+商务）",
-      "segments": {
-        "biz_coop": true,
-        "follow_account": false,
-        "join_group": false,
-        "logo": false,
-        "more_info": false,
-        "tip": true
-      }
-    },
-    {
-      "id": "tip-only",
-      "name": "仅提示声明",
-      "segments": {
-        "biz_coop": false,
-        "follow_account": false,
-        "join_group": false,
-        "logo": false,
-        "more_info": false,
-        "tip": true
-      }
-    },
-    {
-      "id": "none",
-      "name": "无页脚",
-      "segments": {
-        "biz_coop": false,
-        "follow_account": false,
-        "join_group": false,
-        "logo": false,
-        "more_info": false,
-        "tip": false
-      }
+      "name": "简版拖尾",
+      "order": [
+        "biz_coop",
+        "join_group",
+        "follow_account",
+        "logo",
+        "more_info"
+      ],
+      "tip_mode": "always"
     }
   ],
-  "segment_order": [
-    "biz_coop",
-    "join_group",
-    "follow_account",
-    "logo",
-    "more_info"
-  ],
-  "segments": {
-    "biz_coop": {
-      "html_lines": [
-        "<p style=\"text-align: left;\"><em><span style=\"color: #7f7f7f; font-size: 14px;\"><a style=\"text-decoration: underline; color: #105b89;\" href=\"https://mp.foodtalks.cn/\" target=\"_blank\" rel=\"noopener\">资讯投稿</a>欢迎点击提交，商务合作请查看&ldquo;<a style=\"text-decoration: underline; color: #105b89;\" href=\"https://www.foodtalks.cn/news/30752\" target=\"_blank\" rel=\"noopener\">FoodTalks商务合作方案</a>&rdquo;，并联系Bobo。</span></em></p>",
-        "<p><img class=\"mc-img\" style=\"display: block; margin-left: auto; margin-right: auto; max-width: 100%; height: auto;\" src=\"{{asset#ft_footer_bobo_card}}\" alt=\"Bobo二维码\" width=\"600\" /></p>"
-      ]
-    },
-    "follow_account": {
-      "html_lines": [
-        "<p style=\"color: #01396a; font-size: 20px;\"><strong>关注公众号</strong></p>",
-        "<p><br /></p>",
-        "<p><img class=\"mc-img\" style=\"display: block; margin-left: auto; margin-right: auto;\" src=\"{{asset#ft_footer_account_qr}}\" alt=\"\" width=\"600\" height=\"221\" /></p>"
-      ]
-    },
-    "join_group": {
-      "html_lines": [
-        "<p style=\"color: #01396a; font-size: 20px;\"><strong>加入微信群</strong></p>",
-        "<p><br /></p>",
-        "<p><img class=\"mc-img\" style=\"display: block; margin-left: auto; margin-right: auto;\" src=\"{{asset#ft_footer_group_qr}}\" alt=\"00\" width=\"600\" height=\"267\" /></p>",
-        "<p style=\"text-align: left;\"><em><span style=\"color: #7f7f7f; font-size: 14px;\">*如遇二维码失效无法加群，请联系工作人员Lemon（微信号：FBIF_Lemon）。</span></em></p>"
-      ]
-    },
-    "logo": {
-      "html_lines": [
-        "<p><img style=\"max-width: 100%; height: 27px; width: 126px;\" src=\"{{asset#ft_footer_logo}}\" alt=\"FoodTalks logo\" width=\"130\" height=\"27\" border=\"0\" /></p>"
-      ]
-    },
-    "more_info": {
-      "html_lines": [
-        "<p>点击获取更多<a style=\"text-decoration: underline; color: #105b89;\" href=\"https://www.foodtalks.cn/\" target=\"_blank\" rel=\"noopener\">全球食品资讯</a></p>"
-      ]
-    }
-  }
+  "schema_version": 2
 };
 
 // FoodTalks 网站内置行为规则
@@ -844,7 +1007,6 @@ export const BODY_FALLBACK_FONTS = "system-ui, -apple-system, BlinkMacSystemFont
 // 规则里整块往返、不进参数表的结构化模块
 export const STRUCTURED_RULE_MODULES = [
   "mctoc",
-  "fbif_footer",
   "ft_series_materials",
   "asset_library",
   "bottom_blocks",

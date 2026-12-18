@@ -6,7 +6,7 @@
       "view": "assets_by_id",
       "go_source": "api/rule_asset_library.go defaultAssetLibraryModule()（FBIF 等内置规则的 modules.asset_library，api/testdata/rule-presets/default.json）",
       "js_source": "public/js/asset-library-defaults.js ASSET_LIBRARY_DEFAULT",
-      "used_by": "FoodTalks 页脚离线兜底取图（rule-behavior-foodtalks.js buildFooterHtml）；规则后台在规则没有素材库模块时的初始素材库和改动计数（frontend/src/admin/rule-data.ts defaultAssetLibraryData，什么是系列公众号的内置规则就没有素材库模块）",
+      "used_by": "FoodTalks 底部拖尾离线兜底取图；规则后台在规则没有素材库模块时的初始素材库和改动计数（frontend/src/admin/rule-data.ts defaultAssetLibraryData，什么是系列公众号的内置规则就没有素材库模块）",
       "visible": "排版成品看不出：页脚兜底只用 ft_footer_* 几张图，两边一样。规则后台看得出：网页这份少 6 张 ftss_* 素材，什么是系列群二维码、名片多一个品类或人名标签，群二维码排序不同",
       "diffs": [
         {

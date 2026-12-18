@@ -222,7 +222,7 @@ export function renderArticleInputWith(template, ctx, input) {
     articleArtifact: input.articleArtifactOverride,
     articleFooterProfile: input.articleFooterProfileOverride,
   });
-  const opts = { isRepost: !!input.isRepost, context };
+  const opts = { isRepost: !!input.isRepost, ...(input.manualStrategy ? { manualStrategy: input.manualStrategy } : {}), context };
   if (input.kind === 'docx') {
     return template.processDocx({ ...input.payload, ...opts });
   }

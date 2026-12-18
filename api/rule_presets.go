@@ -75,10 +75,12 @@ type ruleAccountBinding struct {
 }
 
 type rulePresetVersion struct {
-	Version   int            `json:"version"`
-	Config    map[string]any `json:"config"`
-	Behavior  map[string]any `json:"behavior,omitempty"`
-	CreatedAt string         `json:"created_at"`
+	// 两份旧配置同时存在时，保留未采用的一侧供核对，绝不进入渲染或规则编辑接口。
+	ArchivedFooter map[string]any `json:"archived_footer,omitempty"`
+	Version        int            `json:"version"`
+	Config         map[string]any `json:"config"`
+	Behavior       map[string]any `json:"behavior,omitempty"`
+	CreatedAt      string         `json:"created_at"`
 }
 
 type ruleDefinition struct {
@@ -94,7 +96,8 @@ type ruleDefinition struct {
 	// 落后于代码 currentBuiltinRuleVersion，则用代码默认覆盖（修复历史持久化旧数据 +
 	// 防代码更新被旧持久化挡住）。仅作用于 defaultRuleDefinitions 里的固定 id；
 	// 用户自建的新 id preset 不在其中，BuiltinVersion 留 0、永不被覆盖。
-	BuiltinVersion int `json:"builtin_version,omitempty"`
+	BuiltinVersion     int  `json:"builtin_version,omitempty"`
+	SiteFooterMigrated bool `json:"site_footer_migrated,omitempty"`
 }
 
 type ruleAccount struct {
@@ -187,6 +190,7 @@ func mergeRuleDefaults(baselineID string, config map[string]any) map[string]any 
 		}
 	}
 	if mods != nil {
+		mergeStoredBottomBlocks(mods, srcMods)
 		if afd, ok := mods["article_footer_defaults"].(map[string]any); ok {
 			migrateLegacyMoteAliases(afd)
 		}
@@ -244,14 +248,25 @@ func (s *rulePresetStore) readStoreLocked() (ruleStoreDocumentV2, error) {
 		if err := validateRuleStoreBaselines(doc); err != nil {
 			return defaultRuleStoreDocumentV2(), err
 		}
-		return normalizeRuleStoreDocument(doc), nil
+		migrateFooter := needsSiteFooterMigration(doc)
+		normalized := normalizeRuleStoreDocument(doc)
+		if migrateFooter {
+			if publishWorkersPaused() {
+				return normalized, validateMigratedFooters(normalized)
+			}
+			if err := s.writeStoreLocked(normalized); err != nil {
+				return ruleStoreDocumentV2{}, err
+			}
+		}
+		return normalized, nil
 	}
 
 	var legacy rulePresetDocument
 	if err := json.Unmarshal(b, &legacy); err != nil {
 		return defaultRuleStoreDocumentV2(), err
 	}
-	return legacyDocumentToStore(legacy), nil
+	normalized := legacyDocumentToStore(legacy)
+	return normalized, validateMigratedFooters(normalized)
 }
 
 func (s *rulePresetStore) readLocked() (rulePresetDocument, error) {
@@ -376,8 +391,8 @@ func normalizeRuleStoreDocument(doc ruleStoreDocumentV2) ruleStoreDocumentV2 {
 		if len(rule.Versions) == 0 {
 			rule.Versions = []rulePresetVersion{{
 				Version:   1,
-				Config:    defaultRuleConfig(),
-				Behavior:  defaultRuleBehavior(),
+				Config:    map[string]any{},
+				Behavior:  map[string]any{},
 				CreatedAt: now,
 			}}
 		}
@@ -395,12 +410,6 @@ func normalizeRuleStoreDocument(doc ruleStoreDocumentV2) ruleStoreDocumentV2 {
 			if version.CreatedAt == "" {
 				version.CreatedAt = now
 			}
-			// 旧规则基线存在歧义时不能先用占位 baseline 展开并写回内存，
-			// 否则其他账号再按自己的基线合并时仍会残留错误默认值。
-			if !rule.MigrationRequired {
-				version.Config = mergeRuleDefaults(rule.BaselineID, version.Config)
-				version.Behavior = mergeRuleBehavior(rule.BaselineID, version.Behavior)
-			}
 			versions = append(versions, version)
 		}
 		sort.SliceStable(versions, func(i, j int) bool {
@@ -415,7 +424,7 @@ func normalizeRuleStoreDocument(doc ruleStoreDocumentV2) ruleStoreDocumentV2 {
 		}
 		normalizedRules[rule.ID] = rule
 	}
-	upgradedBuiltinRuleIDs := map[string]bool{}
+	builtinRevisionSteps := map[string]int{}
 	for id, def := range defaultRuleDefinitions(now) {
 		existing, ok := normalizedRules[id]
 		if !ok {
@@ -431,8 +440,23 @@ func normalizeRuleStoreDocument(doc ruleStoreDocumentV2) ruleStoreDocumentV2 {
 			// 1 → 1 的 ABA：部署前打开的管理页仍可以 base_revision=1
 			// 覆盖部署后新默认。内置升级现在作为新的单调版本追加，
 			// 并保留有界历史，以便 409 返回真实字段 diff。
+			steps := 1
+			// 只有上一版仍在生效的内置规则才原样迁移运营定制。更旧的内置规则
+			// 早已被旧服务在内存中替换，不能让磁盘上的旧开关、图宽和识别规则复活。
+			if (id == foodTalksSiteDefaultRulePresetID && def.BuiltinVersion == 23) || (id == foodTalksSeriesSiteDefaultRulePresetID && def.BuiltinVersion == 17) {
+				if existing.BuiltinVersion == def.BuiltinVersion-1 {
+					existing.SiteFooterMigrated = false
+					existing.BuiltinVersion = def.BuiltinVersion
+					def = existing
+				} else {
+					// 旧页面已经拿到内存升级后的修订号，规则和账号绑定都要跳过它。
+					steps++
+				}
+			}
 			upgradeVersion := latestRuleVersion(def)
-			upgradeVersion.Version = latestRuleVersion(existing).Version + 1
+			upgradeVersion.Config = cloneRuleMap(upgradeVersion.Config)
+			upgradeVersion.Behavior = cloneRuleMap(upgradeVersion.Behavior)
+			upgradeVersion.Version = latestRuleVersion(existing).Version + steps
 			upgradeVersion.CreatedAt = now
 			def.Versions = append(append([]rulePresetVersion{}, existing.Versions...), upgradeVersion)
 			if len(def.Versions) > maxRulePresetVersions {
@@ -440,8 +464,29 @@ func normalizeRuleStoreDocument(doc ruleStoreDocumentV2) ruleStoreDocumentV2 {
 			}
 			def.UpdatedAt = now
 			normalizedRules[id] = def
-			upgradedBuiltinRuleIDs[id] = true
+			builtinRevisionSteps[id] = steps
 		}
+	}
+	// 先拆出独立的新修订，再转换旧格式。历史只换存储格式，新增方案和素材只给当前修订。
+	for id, rule := range normalizedRules {
+		// 旧规则基线存在歧义时不能先用占位 baseline 展开。
+		if rule.MigrationRequired {
+			continue
+		}
+		for i := range rule.Versions {
+			v := &rule.Versions[i]
+			archiveConflictingFooter(v, id)
+			raw := v.Config
+			v.Config = mergeRuleDefaults(rule.BaselineID, raw)
+			if needsProjectFooter(rule) && (i == len(rule.Versions)-1 || builtinRevisionSteps[id] == 0 && activeRuleRevision(doc.Accounts, id, v.Version)) {
+				upgradeSiteFooter(v.Config, raw)
+			}
+			v.Behavior = mergeRuleBehavior(rule.BaselineID, v.Behavior)
+		}
+		if rule.BaselineID == foodTalksSiteDefaultRulePresetID {
+			rule.SiteFooterMigrated = true
+		}
+		normalizedRules[id] = rule
 	}
 	doc.SchemaVersion = currentRuleStoreSchemaVersion
 	doc.Rules = normalizedRules
@@ -459,9 +504,8 @@ func normalizeRuleStoreDocument(doc ruleStoreDocumentV2) ruleStoreDocumentV2 {
 		if account.ActiveRuleID == "" || doc.Rules[account.ActiveRuleID].ID == "" {
 			account.ActiveRuleID = defaultAccount.ActiveRuleID
 		}
-		if upgradedBuiltinRuleIDs[account.ActiveRuleID] {
-			account.ActiveRuleVersion = latestRuleVersion(doc.Rules[account.ActiveRuleID]).Version
-		} else if !ruleHasVersion(doc.Rules[account.ActiveRuleID], account.ActiveRuleVersion) {
+		steps := builtinRevisionSteps[account.ActiveRuleID]
+		if steps > 0 || !ruleHasVersion(doc.Rules[account.ActiveRuleID], account.ActiveRuleVersion) {
 			account.ActiveRuleVersion = latestRuleVersion(doc.Rules[account.ActiveRuleID]).Version
 		}
 		if account.Revision <= 0 {
@@ -470,6 +514,9 @@ func normalizeRuleStoreDocument(doc ruleStoreDocumentV2) ruleStoreDocumentV2 {
 			// 启动期内置规则升级/失效引用校正也是一次绑定状态变化。
 			// 递增修订号，防止部署前打开的旧页面覆盖新状态。
 			account.Revision++
+		}
+		if steps > 1 {
+			account.Revision += steps - 1
 		}
 		if account.UpdatedAt == "" {
 			account.UpdatedAt = now
@@ -610,6 +657,9 @@ func seenRulePreset(presets []rulePreset, id string) bool {
 
 func (s *rulePresetStore) writeStoreLocked(doc ruleStoreDocumentV2) error {
 	doc = normalizeRuleStoreDocument(doc)
+	if err := validateMigratedFooters(doc); err != nil {
+		return err
+	}
 	if err := validateRuleStoreBaselines(doc); err != nil {
 		return err
 	}
@@ -837,6 +887,7 @@ func (s *rulePresetStore) upsertWithExpectedRevision(p rulePreset, expectedRevis
 	rule.Name = p.Name
 	rule.Description = p.Description
 	rule.BaselineID = p.BaselineID
+	rule.SiteFooterMigrated = p.BaselineID == foodTalksSiteDefaultRulePresetID
 	// 能通过 payload 校验走到这里，说明管理员已显式选择 baseline；
 	// 新版本从此不再属于待迁移规则。
 	rule.MigrationRequired = false

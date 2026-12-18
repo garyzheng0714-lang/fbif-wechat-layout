@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, useApiResource } from '../lib/api'
 import { clone } from '../lib/json'
 import { emitRulesChanged } from '../lib/rule-events'
-import type { AdminKernel, RulePack, RulePreset, RulesDoc } from './kernel'
+import type { AdminKernel, Json, RulePack, RulePreset, RulesDoc } from './kernel'
 import {
   EMPTY_BOTTOM_BLOCKS,
   accountBindingRevision,
@@ -10,9 +10,7 @@ import {
   baselinePresetForNewRule,
   compatibleRulePresets,
   defaultAssetLibraryData,
-  defaultFooterData,
   dirtyCount,
-  isSiteAccount,
   preserveUneditableRuleConfig,
   presetForAccount,
   serverRuleConfigDocument,
@@ -64,7 +62,8 @@ export function saveRule(
   const articleFooterDefaults = working.articleFooterDefaults ?? oldConfig.modules?.article_footer_defaults ?? articleFooterDefaultsSeedForAccount(accountID)
   if (articleFooterDefaults) configDoc.modules.article_footer_defaults = clone(articleFooterDefaults)
   configDoc = preserveUneditableRuleConfig(configDoc, oldConfig)
-  if (isSiteAccount(k, accountID)) configDoc.modules.fbif_footer = clone(working.footer ?? defaultFooterData(k))
+  // 旧版 fbif_footer 已退役，显式清除防止旧字段回流服务端。
+  delete (configDoc.modules as Json).fbif_footer
   const persisted = doc.presets.find(p => p.id === target.id)
   const revision = Number(persisted?.version)
   return api<RulesDoc>('api/rules/admin/presets', {
@@ -145,9 +144,13 @@ export function useRuleSession(k: AdminKernel, doc: RulesDoc, setDoc: (doc: Rule
   const migration = selected?.migration_required === true
 
   const base = useMemo(() => workingFrom(k, selected, accountID), [k, selected, accountID])
-  const dirty = dirtyCount(k, working, base, { isDraft, siteAccount: isSiteAccount(k, accountID) })
+  const dirty = dirtyCount(k, working, base, { isDraft })
 
-  const update = useCallback((patch: Partial<Working>) => setWorking(prev => ({ ...prev, ...patch })), [])
+  const update = useCallback(
+    (patch: Partial<Working> | ((prev: Working) => Partial<Working>)) =>
+      setWorking(prev => ({ ...prev, ...(typeof patch === 'function' ? patch(prev) : patch) })),
+    [],
+  )
 
   const adopt = (nextDoc: RulesDoc, id: string | null) => {
     const preset = id ? nextDoc.presets.find(p => p.id === id) ?? null : presetForAccount(nextDoc, accountID)

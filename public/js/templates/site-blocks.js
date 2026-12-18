@@ -5,9 +5,10 @@
 // 无 mp-quote 字体栈、署名走 #888888。
 //
 // rich_html：原样输出 html_lines（复刻现有页脚段，字节一致，网站默认仍走此型）。
-// 语义化块（name_card/qr_card/titled_media/image/declaration）：字段化，网站口径样式，
+// 语义化块（text/image/titled_image/spacer）：字段化，网站口径样式，
 // 供网站后续按语义化布局使用；图字段经选图器写 {{asset#id}}，由 resolveAssetRefs 解析。
 
+import { siteURL } from '../site-base.js';
 import { resolveAssetRefs } from '../asset-library.js';
 import { richTextToInline, richFontSize, browserParseDoc, escapeHtml, intOr, alignOr } from '../blocks/rich-text-render.js';
 import { filterSafeFooterHTMLLines } from '../footer-html-policy.js';
@@ -18,10 +19,34 @@ function asLines(v) {
   return [String(v)];
 }
 
-// 网站口径满宽图段。
-function siteImage(url, extra = '') {
-  return `<p style="text-align: center;"><img style="display: block; margin-left: auto; margin-right: auto; max-width: 100%;${extra}" src="${url}" alt="" /></p>`;
+const colorByte = '(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[0-9]{1,2})';
+const triplet = String.raw`\s*${colorByte}\s*,\s*${colorByte}\s*,\s*${colorByte}\s*`;
+const blockColor = new RegExp(String.raw`^(?:#[a-f0-9]{3}(?:[a-f0-9]{3}(?:[a-f0-9]{2})?)?|rgb\(${triplet}\)|rgba\(${triplet},\s*(?:0|1(?:\.0+)?|0?\.[0-9]+)\s*\))$`, 'i');
+
+function color(value, fallback) {
+  const raw = String(value || '').trim();
+  return blockColor.test(raw) ? raw : fallback;
 }
+
+function safeImage(value, resolve) {
+  const raw = String(value || '').trim();
+  if (!raw || /[\x00-\x20\x7f"'<>\\]/.test(raw)) return '';
+  // 在拼 <img> 前只解析 URL，不让素材原始尺寸覆盖编辑器的自适应宽度。
+  if (/^\{\{asset[#:][a-z0-9][a-z0-9_-]{0,63}\}\}$/i.test(raw)) return escapeHtml(resolve([raw]));
+  if (/^\/(?:assets|api)\//.test(raw) || /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[a-z0-9+/]+={0,2}$/i.test(raw)) return escapeHtml(siteURL(raw));
+  if (!/^https?:\/\//i.test(raw)) return '';
+  try {
+    const url = new URL(raw);
+    return url.hostname && !url.username && !url.password ? escapeHtml(raw) : '';
+  } catch { return ''; }
+}
+
+function imageHtml(src, width, title) {
+  const w = width > 0 ? ` width="${width}"` : '';
+  const style = width > 0 ? `width: ${width}px; ` : '';
+  return `<p><img class="mc-img" style="display: block; margin-left: auto; margin-right: auto; ${style}max-width: 100%; height: auto;" src="${src}" alt="${escapeHtml(title)}"${w} /></p>`;
+}
+
 // siteBlockRenderers 返回网站渠道的「type → 渲染函数」表。
 //   assetLibrary: config.modules.asset_library（用于解析 {{asset#id}} 占位符，兼容旧 {{asset:usage}}）
 //   scope: 资产作用域，网站默认 'ft-default'
@@ -30,12 +55,12 @@ export function siteBlockRenderers(assetLibrary, scope = 'ft-default', opts = {}
   // P2 富文本：parseDoc 注入；siteCh 网站口径（hex 直出、无 mp-quote 字体栈）。
   const parseDoc = opts.parseDoc || browserParseDoc;
   const siteSpan = (s) => {
-    const parts = [`color: ${escapeHtml(s.color || '#544545')}`];
+    const parts = [`color: ${color(s.color, '#544545')}`];
     if (richFontSize(s['font-size'])) parts.push(`font-size: ${s['font-size']}`);
     if (s['font-style'] === 'italic') parts.push('font-style: italic');
     if (s['font-weight'] === 'bold') parts.push('font-weight: bold');
     if (s['text-decoration'] === 'underline') parts.push('text-decoration: underline');
-    if (s['background-color']) parts.push(`background-color: ${escapeHtml(s['background-color'])}`);
+    if (s['background-color']) parts.push(`background-color: ${color(s['background-color'], 'transparent')}`);
     return parts.join('; ');
   };
   const siteCh = {
@@ -62,11 +87,11 @@ export function siteBlockRenderers(assetLibrary, scope = 'ft-default', opts = {}
       }
       const lines = String(f.content == null ? '' : f.content).split(/\r?\n/).map(s => s.trim()).filter(Boolean);
       if (!lines.length) return '';
-      const bg = String(f.background_color == null ? '' : f.background_color).trim();
+      const bg = color(f.background_color, '');
       const style = [
         `text-align: ${alignOr(f.align)}`,
         `font-size: ${intOr(f.font_size, 15)}px`,
-        `color: ${escapeHtml(f.text_color || '#544545')}`,
+        `color: ${color(f.text_color, '#544545')}`,
         f.italic ? 'font-style: italic' : '',
         f.bold ? 'font-weight: bold' : '',
         f.underline ? 'text-decoration: underline' : '',
@@ -78,21 +103,29 @@ export function siteBlockRenderers(assetLibrary, scope = 'ft-default', opts = {}
     // 自定义内容：原样输出（网站默认页脚段即此型，字节一致）。
     rich_html: (f) => resolve(filterSafeFooterHTMLLines(asLines(f.html_lines))),
 
-    // 更多文章：网站渠道无公众号「更多文章」卡片系统，按栏目标题渲染（仅标题，无委托卡片）。
-    more_articles: (f) => {
-      const title = String(f.title == null ? '' : f.title).trim();
-      if (!title) return '';
-      const ta = f.center === false ? 'left' : 'center';
-      return `<p style="text-align: ${ta}; font-size: ${intOr(f.title_size, 17)}px; color: ${escapeHtml(f.title_color || '#544545')}; font-weight: bold;">${escapeHtml(title)}</p>`;
+    image: (f) => {
+      const src = safeImage(f.image, resolve);
+      return src ? imageHtml(src, intOr(f.width, 0), '') : '';
     },
 
-    // 单图：满宽图（宽度/居中可配）。
-    image: (f) => {
-      const img = String(f.image == null ? '' : f.image).trim();
-      if (!img) return '';
-      const w = intOr(f.width, 0);
-      const extra = w > 0 ? ` width: ${w}px;` : '';
-      return resolve([siteImage(img, extra)]);
+    // 标题配图：深蓝粗体小标题 + 居中二维码/横幅图 + 可选灰色斜体底部说明（如项目推文、加群、关注公众号）。
+    titled_image: (f) => {
+      const title = String(f.title == null ? '' : f.title).trim();
+      const img = safeImage(f.image, resolve);
+      const note = String(f.note == null ? '' : f.note).trim();
+      const lines = [];
+      if (title) {
+        lines.push(`<p style="color: ${color(f.title_color, '#01396a')}; font-size: ${intOr(f.title_size, 20)}px;"><strong>${escapeHtml(title)}</strong></p>`);
+        if (img) lines.push('<p><br /></p>');
+      }
+      if (img) {
+        const w = f.width === 0 || f.width === '0' ? 0 : intOr(f.width, 600);
+        lines.push(imageHtml(img, w, title));
+      }
+      if (note) {
+        lines.push(`<p style="text-align: left;"><em><span style="color: #7f7f7f; font-size: 14px;">${escapeHtml(note)}</span></em></p>`);
+      }
+      return lines.join('\n');
     },
   };
 }

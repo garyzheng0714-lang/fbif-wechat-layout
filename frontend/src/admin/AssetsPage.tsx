@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Button, Drawer, Form, FormItem, Input, Notice, Select, Table, Tag, Tooltip, Upload, openToast, type TableColumn } from 'lark-design'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Button, Drawer, Form, FormItem, Input, Notice, Radio, RadioGroup, Select, Table, Tag, Tooltip, Upload, openToast, type TableColumn } from 'lark-design'
+import { accountVariantsFor } from '../editor/accounts'
 import { clone } from '../lib/json'
 import { ConfirmIconButton } from '../lib/overlay-trigger'
 import { AccountScopedPage, type AccountScope } from './AccountScopedPage'
 import { AdminShellPage } from './AdminShellPage'
 import { ImagePlus, ImageUp, Link2, Pencil, Search, Trash2 } from 'lucide-react'
 import { navigate, withAccountParam } from '../lib/route'
-import { AccountSelect, EmptyState, NumberField, SaveBar, TextField, attempt } from './common'
+import { AccountSelect, EmptyState, NumberField, SaveBar, TextField, attempt, packDisplayLabel } from './common'
 import type { AdminKernel, AssetRef, Json } from './kernel'
 import { defaultAssetLibraryData } from './rule-data'
 
@@ -104,19 +105,26 @@ export function AssetsPage() {
 
 function AssetLibrary({ k, doc, accountID, accountName, s, switchAccount: switchScope }: AccountScope) {
   const packs = useMemo(() => k.listRulePacks(), [k])
+  const variants = useMemo(() => accountVariantsFor(packs, k.RULE_PACKS[accountID]), [k, packs, accountID])
   const scopes = useMemo(() => ['global', ...packs.map(p => p.id)], [packs])
-  const scopeLabel = (scope: string) => (scope === 'global' ? '共用素材' : k.RULE_PACKS[scope]?.accountName || scope)
+  const scopeLabel = (scope: string) => (scope === 'global' ? '共用素材' : k.RULE_PACKS[scope] ? packDisplayLabel(k.RULE_PACKS[scope], k.RULE_PACKS) : scope)
 
   // 框里显示的是整理过的素材表；有问题（ID 重复、链接不对）的改动只留在这里，不进规则。
   const [library, setLibrary] = useState(() => normalizeLibrary(k, s.working.assets, scopes))
   useEffect(() => setLibrary(normalizeLibrary(k, s.working.assets, scopes)), [k, s.working.assets, scopes])
+  const latestLibrary = useRef(library)
+  latestLibrary.current = library
+  const scopeEpoch = useRef(0)
+  useEffect(() => {
+    scopeEpoch.current++
+  }, [accountID, s.selectedID])
   const problem = validateLibrary(library)
   const commit = (next: Library) => {
     setLibrary(next)
     if (!validateLibrary(next)) s.update({ assets: clone(next) })
   }
   const editAsset = (id: string, patch: Partial<Asset>) =>
-    commit({ ...library, assets: library.assets.map(a => (a.id === id ? { ...a, ...patch, updated_at: nowISO() } : a)) })
+    commit({ ...latestLibrary.current, assets: latestLibrary.current.assets.map(a => (a.id === id ? { ...a, ...patch, updated_at: nowISO() } : a)) })
 
   const [text, setText] = useState('')
   const [scopeFilter, setScopeFilter] = useState('context')
@@ -124,10 +132,14 @@ function AssetLibrary({ k, doc, accountID, accountName, s, switchAccount: switch
   const [editing, setEditing] = useState('')
   const [uploading, setUploading] = useState('')
   const refs = useMemo(() => k.buildAssetReferenceIndex(doc.presets, library.assets), [k, doc.presets, library.assets])
-  const newScope = scopes.includes(accountID) ? accountID : 'global'
+  const parentScope = k.RULE_PACKS[accountID]?.parentAccountId
+  // FoodTalks 各版式共用同一个素材作用域（ft-default），在「什么是系列」下上传的新素材立即可选。
+  const effectiveScope = parentScope && scopes.includes(parentScope) ? parentScope : accountID
+  const newScope = scopes.includes(effectiveScope) ? effectiveScope : 'global'
 
   const visible = library.assets.filter(a => {
-    if (scopeFilter === 'context' && !(a.scope === 'global' || a.scope === accountID)) return false
+    // 本号和共用直接复用内核 assetAllowedInScope，保证常规资讯与什么是系列双向看到同一批 FoodTalks 素材（红线 21）。
+    if (scopeFilter === 'context' && !k.assetAllowedInScope(a, accountID)) return false
     if (scopeFilter !== 'context' && scopeFilter !== 'all' && a.scope !== scopeFilter) return false
     if (usageFilter !== 'all' && a.usage !== usageFilter) return false
     const q = text.trim().toLowerCase()
@@ -146,19 +158,24 @@ function AssetLibrary({ k, doc, accountID, accountName, s, switchAccount: switch
   const upload = async (files: File[], replaceID = '') => {
     const file = files[0]
     if (!file) return
+    const mine = scopeEpoch.current
     setUploading(replaceID || 'new')
     try {
       const url = await k.uploadAssetFile(file)
+      if (scopeEpoch.current !== mine) return
       if (replaceID) editAsset(replaceID, { url })
       else
         commit({
-          ...library,
-          assets: [{ id: genID(), type: 'image', usage: 'custom', scope: newScope, label: file.name.replace(/\.[^.]+$/, ''), url, tags: ['上传'], updated_at: nowISO() }, ...library.assets],
+          ...latestLibrary.current,
+          assets: [
+            { id: genID(), type: 'image', usage: 'custom', scope: newScope, label: file.name.replace(/\.[^.]+$/, ''), url, tags: ['上传'], updated_at: nowISO() },
+            ...latestLibrary.current.assets,
+          ],
         })
     } catch (e) {
-      openToast((e as Error).message || '图片上传失败', { type: 'error' })
+      if (scopeEpoch.current === mine) openToast((e as Error).message || '图片上传失败', { type: 'error' })
     } finally {
-      setUploading('')
+      if (scopeEpoch.current === mine) setUploading('')
     }
   }
 
@@ -245,6 +262,15 @@ function AssetLibrary({ k, doc, accountID, accountName, s, switchAccount: switch
       <div className="admin-stack">
         <div className="admin-toolbar">
           <AccountSelect packs={packs} value={accountID} onChange={switchAccount} />
+          {variants.length > 1 && (
+            <RadioGroup type="button" value={accountID} onChange={switchAccount}>
+              {variants.map(variant => (
+                <Radio key={variant.id} value={variant.id}>
+                  {variant.variantLabel || variant.accountName}
+                </Radio>
+              ))}
+            </RadioGroup>
+          )}
           <span className="admin-toolbar__end">
             <Button icon={<Link2 />} onClick={addLink}>
               添加链接

@@ -66,7 +66,7 @@ func buildRobotOutgoing(job publishJob, profile distributionPlatform, draft publ
 			return "", distributionContent{}, err
 		}
 	}
-	if leak := publishHTMLWechatTrailerLeak(distributionBlocksText(content.Blocks)); leak != "" {
+	if leak := distributionTrailerLeak(content.Blocks); leak != "" {
 		return "", distributionContent{}, fmt.Errorf("%s草稿正文仍含公众号导流尾（%s），禁止外发", profile.Name, leak)
 	}
 	title := externalEffectiveTitle(job, draft)

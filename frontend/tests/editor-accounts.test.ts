@@ -1,7 +1,7 @@
 // 编辑器的账号（editor/accounts.ts）：开页用哪个账号、账号开错编辑器去哪、导入卡账号菜单的分组数据（红线 2 单层菜单）。
 // 菜单本身由编辑器用组件库画（下拉的开合、键盘、焦点归组件库管），这里守分组数据；账号表用仓库里真的 rule-packs。
 import { beforeAll, describe, expect, it } from 'vitest'
-import { buildAccountGroups, foreignChannelEditorPath, resolveInitialRulePackID } from '../src/editor/accounts'
+import { accountVariantsFor, buildAccountGroups, foreignChannelEditorPath, resolveInitialRulePackID } from '../src/editor/accounts'
 import type { EditorKernel, RulePack } from '../src/editor/kernel'
 import { kernelFromPublic } from './admin-harness'
 
@@ -73,5 +73,30 @@ describe('账号菜单分组', () => {
   it('头像缺失降级到 FBIF 头像', () => {
     const wow = buildAccountGroups(packs, 'fbif')[0].items.find(i => i.id === 'wowfood')
     expect(wow?.avatarUrl).toBe('/fbif-avatar.webp')
+  })
+
+  it('真实账号表：顶层菜单只列 4 个公众号 + 1 个 FoodTalks，处于 ft-series 时根账号 FoodTalks 标 active', () => {
+    const realPacks = k.listRulePacks()
+    const groups = buildAccountGroups(realPacks, 'ft-series')
+    expect(groups.map(g => g.channel)).toEqual(['mp', 'ft'])
+    expect(groups[0].items.map(i => i.id)).toEqual(['fbif', 'foodtalks-series', 'wowfood', 'foodtalks-mp'])
+    expect(groups[1].items.map(i => ({ id: i.id, name: i.name, active: i.active }))).toEqual([
+      { id: 'ft-default', name: 'FoodTalks', active: true },
+    ])
+    expect(groups.flatMap(g => g.items).some(i => i.id === 'ft-series')).toBe(false)
+  })
+
+  it('accountVariantsFor 只在有子版式的账号族返回版式列表', () => {
+    const realPacks = k.listRulePacks()
+    expect(accountVariantsFor(realPacks, k.getRulePack('ft-default')).map(p => [p.id, p.variantLabel])).toEqual([
+      ['ft-default', '常规资讯'],
+      ['ft-series', '什么是系列'],
+    ])
+    expect(accountVariantsFor(realPacks, k.getRulePack('ft-series')).map(p => [p.id, p.variantLabel])).toEqual([
+      ['ft-default', '常规资讯'],
+      ['ft-series', '什么是系列'],
+    ])
+    expect(accountVariantsFor(realPacks, k.getRulePack('fbif'))).toEqual([])
+    expect(accountVariantsFor(realPacks, null)).toEqual([])
   })
 })

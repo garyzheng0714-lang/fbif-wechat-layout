@@ -4,7 +4,7 @@ import type { AdminKernel, Json, RulePreset } from './kernel'
 // 规则后台的纯数据：规则编号和名字去重、账号用哪条、按规则族筛、存之前怎么拼、几处没存。
 // 服务端回的 rule_family 是绑定兼容性的真值。规则归一、默认页脚和素材这些内核数据经 k 取（admin/kernel.ts）。
 
-type DefaultsKernel = Pick<AdminKernel, 'FOOTER_SEGMENTS_DEFAULT' | 'FOOTER_SEGMENT_ORDER_DEFAULT' | 'FOOTER_PRESETS_DEFAULT' | 'ASSET_LIBRARY_DEFAULT'>
+type DefaultsKernel = Pick<AdminKernel, 'ASSET_LIBRARY_DEFAULT'>
 
 // ---- 规则编号、名字 ----
 
@@ -120,21 +120,6 @@ export function preserveUneditableRuleConfig(configDoc: Json, originalConfig: Js
 
 const moduleOf = (preset: RulePreset | null | undefined, key: string): Json => preset?.config?.modules?.[key]
 
-export function defaultFooterData(k: DefaultsKernel): Json {
-  return {
-    enabled: false,
-    active_preset_id: 'fbif-original',
-    segment_order: [...k.FOOTER_SEGMENT_ORDER_DEFAULT],
-    segments: Object.fromEntries(Object.entries(k.FOOTER_SEGMENTS_DEFAULT).map(([key, v]) => [key, { html_lines: [...v.html_lines] }])),
-    presets: k.FOOTER_PRESETS_DEFAULT.map(p => ({ ...p, segments: { ...p.segments } })),
-  }
-}
-
-export function footerFromPreset(k: DefaultsKernel, preset: RulePreset | null): Json {
-  const raw = moduleOf(preset, 'fbif_footer')
-  return raw ? clone(raw) : defaultFooterData(k)
-}
-
 export function defaultAssetLibraryData(k: DefaultsKernel): Json {
   return clone(k.ASSET_LIBRARY_DEFAULT)
 }
@@ -213,7 +198,6 @@ export interface Working {
   assets: Json
   bottomBlocks: Json
   articleFooterDefaults: Json
-  footer: Json
 }
 
 /** 一条规则摊成表单上的样子；也是「没改过」的基准（dirtyCount 拿它比）。 */
@@ -226,18 +210,17 @@ export function workingFrom(k: AdminKernel, preset: RulePreset | null, accountID
     assets: assetLibraryFromPreset(k, preset),
     bottomBlocks: bottomBlocksFromPreset(preset),
     articleFooterDefaults: articleFooterDefaultsFromPreset(preset),
-    footer: footerFromPreset(k, preset),
   }
 }
 
 const sameJSON = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
-/** 几处没存：没存过的新规则算一处，表单上每样和规则原样（workingFrom）不一样各算一处；页脚只有 FoodTalks 网站账号才算。 */
+/** 几处没存：没存过的新规则算一处，表单上每样和规则原样（workingFrom）不一样各算一处。 */
 export function dirtyCount(
   k: DefaultsKernel,
   working: Partial<Working>,
   base: Working,
-  { isDraft, siteAccount }: { isDraft: boolean; siteAccount: boolean },
+  { isDraft }: { isDraft: boolean },
 ): number {
   let n = isDraft ? 1 : 0
   if ((working.name || '') !== base.name) n++
@@ -247,6 +230,5 @@ export function dirtyCount(
   if (!sameJSON(working.assets || defaultAssetLibraryData(k), base.assets)) n++
   if (!sameJSON(working.bottomBlocks || EMPTY_BOTTOM_BLOCKS, base.bottomBlocks)) n++
   if (!sameJSON(working.articleFooterDefaults ?? base.articleFooterDefaults, base.articleFooterDefaults)) n++
-  if (siteAccount && !sameJSON(working.footer || defaultFooterData(k), base.footer)) n++
   return n
 }

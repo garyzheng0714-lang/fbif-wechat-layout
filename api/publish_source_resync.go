@@ -262,7 +262,7 @@ func (p *publishPipeline) prepareSourceResync(ctx context.Context, job publishJo
 	if err != nil {
 		return job, foodtalks.News{}, err
 	}
-	seed := newPublishContentSeed(publishContentWebFetch, job.Title, job.SourceName, job.Author, candidate.BlocksJSON, job.CoverURL)
+	seed := newPublishContentSeed(publishContentWebFetch, job.Title, candidate.SourceName, job.Author, candidate.BlocksJSON, job.CoverURL)
 	candidate.ContentSource = publishContentWebFetch
 	candidate.ContentHash = seed.Hash
 	candidate.ContentVersion = job.ContentVersion + 1
@@ -406,6 +406,7 @@ func (p *publishPipeline) finishSourceResync(job, candidate publishJob, news foo
 // applySourceResync 更新到最新落成：换上新版内容、记审核人，已发出去的第三方平台同一次写入排上；返回排上几个。
 func applySourceResync(current *publishJob, candidate publishJob, news foodtalks.News, now time.Time) int {
 	completedAt := now.Format(time.RFC3339Nano)
+	current.SourceName = candidate.SourceName
 	current.OriginalSourceURL = candidate.OriginalSourceURL
 	current.SourceDeclaredOriginal, current.SourceRepostedFrom = candidate.SourceDeclaredOriginal, candidate.SourceRepostedFrom
 	current.SourceCoverURL, current.SourceDigest = candidate.SourceCoverURL, candidate.SourceDigest

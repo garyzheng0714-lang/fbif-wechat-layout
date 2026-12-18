@@ -109,6 +109,7 @@
 
 /* 表格里高过一行字的头像、下拉、标签、按钮伸进格子上下留白，行高只按一行字（22px）算，一表各行一样高 */
 .lark-table-tbody .admin-account-cell,
+.lark-table-tbody .admin-block-cell,
 .lark-table-tbody .admin-row-actions {
   display: flex;
   margin: -3px 0;
@@ -314,12 +315,100 @@
   padding-top: 5px;
 }
 
+.admin-blocks-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 400px;
+  align-items: start;
+  gap: 24px;
+}
+
+.admin-blocks-preview {
+  position: sticky;
+  top: 0;
+  min-width: 0;
+}
+
+@media (max-width: 1180px) {
+  .admin-blocks-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .admin-blocks-preview {
+    position: static;
+  }
+}
+
+.admin-scheme-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--lark-line-border-card);
+  border-radius: 8px;
+  background: var(--lark-bg-body);
+}
+
+.admin-scheme-title {
+  color: var(--lark-text-title);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 22px;
+}
+
+.admin-scheme-bar .admin-block-fields {
+  max-width: none;
+}
+
+.admin-scheme-bar .lark-form__item:last-child {
+  margin-bottom: 0;
+}
+
+.admin-block-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.admin-block-cell__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admin-block-thumb {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--lark-line-border-card);
+  border-radius: 4px;
+  background: var(--lark-bg-filler);
+  overflow: hidden;
+}
+
+.admin-block-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
 .admin-footer-preview {
   padding: 16px;
   border-radius: 8px;
   background: var(--lark-static-white);
   color: var(--lark-static-black);
   overflow: hidden;
+}
+
+.admin-footer-preview__tip {
+  margin-bottom: 12px;
+}
+
+.admin-footer-preview p {
+  margin-top: 0;
 }
 
 .admin-footer-preview img {

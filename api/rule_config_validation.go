@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -393,6 +394,11 @@ func validateRulePresetPayload(p rulePreset) error {
 	if err := validateRuleConfig(p.Config); err != nil {
 		return err
 	}
+	merged := mergeRuleDefaults(baselineID, p.Config)
+	mods, _ := merged["modules"].(map[string]any)
+	if err := validateBottomBlockReferences(baselineID, mods); err != nil {
+		return err
+	}
 	return validateRuleBehaviorPayload(baselineID, p.Behavior)
 }
 
@@ -765,80 +771,6 @@ func flattenRuleConfig(config map[string]any) map[string]any {
 func validateRuleStructuredField(key string, value any) error {
 	if key == "more_articles_default_cards" {
 		return validateMoreArticlesDefaultCards(value)
-	}
-	return nil
-}
-
-// validateFBIFFooterModule 校验页脚库（config.modules.fbif_footer）结构：
-//
-//	{ enabled?, active_preset_id?, segment_order?[], segments?{key:{html_lines:[]string}}, presets?[{id,name,segments{key:bool}}] }
-//
-// html_lines 走解析器白名单；保留受控的 inline style/<img>/<a>/<table>，拒绝可执行、
-// 可嵌入、表单标签以及危险 URL/CSS。验证不重写 HTML，避免默认页脚 golden 字节漂移。
-func validateFBIFFooterModule(raw any) error {
-	m, ok := raw.(map[string]any)
-	if !ok {
-		return fmt.Errorf("fbif_footer module must be an object")
-	}
-	allowed := map[string]bool{"enabled": true, "active_preset_id": true, "segment_order": true, "segments": true, "presets": true}
-	for k := range m {
-		if !allowed[k] {
-			return fmt.Errorf("unknown fbif_footer field: %s", k)
-		}
-	}
-	if rawSegments, exists := m["segments"]; exists {
-		segs, ok := rawSegments.(map[string]any)
-		if !ok {
-			return fmt.Errorf("fbif_footer segments must be an object")
-		}
-		if len(segs) > 100 {
-			return fmt.Errorf("fbif_footer has too many segments")
-		}
-		for segKey, segVal := range segs {
-			sv, ok := segVal.(map[string]any)
-			if !ok {
-				return fmt.Errorf("fbif_footer segment %q must be an object", segKey)
-			}
-			for key := range sv {
-				if key != "html_lines" {
-					return fmt.Errorf("fbif_footer segment %q has unknown field: %s", segKey, key)
-				}
-			}
-			lines, ok := sv["html_lines"].([]any)
-			if !ok {
-				return fmt.Errorf("fbif_footer segment %q html_lines must be an array", segKey)
-			}
-			if len(lines) > 200 {
-				return fmt.Errorf("fbif_footer segment %q has too many html_lines", segKey)
-			}
-			combinedLines := make([]string, 0, len(lines))
-			for lineIndex, l := range lines {
-				s, ok := l.(string)
-				if !ok {
-					return fmt.Errorf("fbif_footer segment %q html_lines must be strings", segKey)
-				}
-				if err := validateFooterHTML(s); err != nil {
-					return fmt.Errorf("fbif_footer.segments.%s.html_lines[%d]: %w", segKey, lineIndex, err)
-				}
-				combinedLines = append(combinedLines, s)
-			}
-			// 渲染器会用换行拼接所有片段；再校验一次拼接结果，阻断把标签名、属性或
-			// table 上下文拆到多行后绕过逐行解析的攻击。
-			if err := validateFooterHTML(strings.Join(combinedLines, "\n")); err != nil {
-				return fmt.Errorf("fbif_footer.segments.%s.html_lines: %w", segKey, err)
-			}
-		}
-	}
-	if presets, ok := m["presets"].([]any); ok {
-		for _, p := range presets {
-			pm, ok := p.(map[string]any)
-			if !ok {
-				return fmt.Errorf("fbif_footer preset must be an object")
-			}
-			if id, ok := pm["id"].(string); !ok || strings.TrimSpace(id) == "" {
-				return fmt.Errorf("fbif_footer preset 缺少 id")
-			}
-		}
 	}
 	return nil
 }
@@ -1254,4 +1186,63 @@ func ruleValueAsFloat(value any) (float64, error) {
 		return 0, fmt.Errorf("not a finite number")
 	}
 	return n, nil
+}
+
+var blockAssetReference = regexp.MustCompile(`(?i)\{\{asset([#:])([a-z0-9][a-z0-9_-]{0,63})\}\}`)
+
+func validateBottomBlockReferences(baselineID string, mods map[string]any) error {
+	bb, _ := mods["bottom_blocks"].(map[string]any)
+	presets, _ := bb["presets"].([]any)
+	channel := ruleChannelForBaseline(baselineID)
+	var scope string
+	for _, m := range accountCatalog() {
+		if m.DefaultPresetID == baselineID {
+			scope = m.ID
+			break
+		}
+	}
+	lib, _ := mods["asset_library"].(map[string]any)
+	assets, _ := lib["assets"].([]any)
+	// 什么是系列公众号的素材来自系列内置库（该账号默认没有 asset_library 模块）。
+	if len(assets) == 0 && baselineID == foodTalksDefaultRulePresetID {
+		assets = defaultSeriesAssetLibraryAssets()
+	}
+	visible := map[string]bool{}
+	for _, raw := range assets {
+		a, _ := raw.(map[string]any)
+		sc, _ := a["scope"].(string)
+		url, _ := a["url"].(string)
+		if strings.TrimSpace(url) == "" || !(sc == "global" || sc == scope || channel == "ft" && (sc == foodTalksSiteRuleAccountID || sc == foodTalksSeriesSiteRuleAccountID)) {
+			continue
+		}
+		visible["#"+strings.TrimSpace(fmt.Sprint(a["id"]))] = true
+		visible[":"+strings.TrimSpace(fmt.Sprint(a["usage"]))] = true
+	}
+	for _, raw := range presets {
+		p, _ := raw.(map[string]any)
+		blocks, _ := p["blocks"].(map[string]any)
+		for id, rawBlock := range blocks {
+			b, _ := rawBlock.(map[string]any)
+			typ := strings.TrimSpace(fmt.Sprint(b["type"]))
+			bt, ok := blockTypeByName(typ)
+			if !ok || !slices.Contains(bt.Channels, channel) {
+				return fmt.Errorf("bottom_blocks 方案 %v 区块 %s 的类型 %s 不适用于 %s", p["id"], id, typ, channel)
+			}
+			if bb["enabled"] == false || b["enabled"] == false {
+				continue
+			}
+			fields, _ := b["fields"].(map[string]any)
+			for _, field := range bt.Fields {
+				if field.Type != "image" && field.Type != "html_lines" {
+					continue
+				}
+				for _, ref := range blockAssetReference.FindAllStringSubmatch(fmt.Sprint(fields[field.Key]), -1) {
+					if !visible[ref[1]+ref[2]] {
+						return fmt.Errorf("bottom_blocks 方案 %v 区块 %s 缺少可用素材 %s", p["id"], id, ref[2])
+					}
+				}
+			}
+		}
+	}
+	return nil
 }

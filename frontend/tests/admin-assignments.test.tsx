@@ -17,11 +17,13 @@ beforeEach(async () => {
 })
 
 describe('账号', () => {
-  it('按渠道列出每个账号用的规则', async () => {
+  it('按渠道列出每个账号用的规则，并在 FoodTalks 下用标签区分版式', async () => {
     renderAdmin(<AssignmentsPage />)
     await screen.findByText('FBIF食品饮料创新', {}, { timeout: 5000 })
     expect(screen.getByText('公众号')).toBeTruthy()
-    expect(screen.getByText('FoodTalks')).toBeTruthy()
+    expect(screen.getAllByText('FoodTalks').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByText('常规资讯')).toBeTruthy()
+    expect(screen.getByText('什么是系列')).toBeTruthy()
     expect(within(row('FBIF食品饮料创新')).getByText('FBIF默认规则')).toBeTruthy()
   })
 

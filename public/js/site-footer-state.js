@@ -1,13 +1,9 @@
-// site-footer-state.js — FoodTalks 网站页脚面板的单篇 bottom_blocks-shaped 状态。
+// site-footer-state.js — FoodTalks 底部拖尾面板的多方案单篇状态（基于统一 bottom_blocks v2）。
 //
-// 旧前台面板曾用三个 fbif_footer 片段语义 key 存储：
-// ft.footer.enabled / ft.footer.segments / ft.footer.order。这里仅把它们作为一次性迁移输入；
-// 迁移后面板状态统一落到一个 bottom_blocks override 形状对象里。
+// 编辑器把 states 放进本篇草稿。旧本机缓存只用于显式读取或清理，不参与文章级助手。
 
-import {
-  FOOTER_PRESETS_DEFAULT,
-  FOOTER_SEGMENT_ORDER_DEFAULT,
-} from './footer-segments-defaults.js';
+import { resolveSitePreset, presetDefaultShowTip, sanitizeSiteOverride } from './blocks/block-merge.js';
+import { SITE_BOTTOM_BLOCKS_DEFAULT } from './footer-segments-defaults.js';
 
 export const FOOTER_LEGACY_STORAGE_KEYS = Object.freeze({
   enabled: 'ft.footer.enabled',
@@ -24,57 +20,72 @@ function safeStorage(storage) {
   return storage || (typeof localStorage !== 'undefined' ? localStorage : null);
 }
 
-export function footerStateStorageKey(accountId) {
-  return 'ft.footer.bottom_blocks.override::' + String(accountId || 'default');
+function storagePrefix(accountId) {
+  return `ft.footer.bottom_blocks.v2::${String(accountId || 'default')}::`;
 }
 
-export function footerPresetList(footerLib = {}, fallbackPresets = FOOTER_PRESETS_DEFAULT) {
-  return Array.isArray(footerLib.presets) && footerLib.presets.length ? footerLib.presets : fallbackPresets;
+export function footerStateStorageKey(accountId, presetId = 'default') {
+  return storagePrefix(accountId) + String(presetId || 'default');
 }
 
-export function footerServerOrder(footerLib = {}, fallbackOrder = FOOTER_SEGMENT_ORDER_DEFAULT) {
-  return Array.isArray(footerLib.segment_order) && footerLib.segment_order.length
-    ? footerLib.segment_order.filter(k => k !== 'tip')
-    : fallbackOrder.slice();
+export function isBottomBlocksReady(bottomBlocks) {
+  return isObj(bottomBlocks) && Array.isArray(bottomBlocks.presets) && bottomBlocks.presets.length > 0;
 }
 
-export function activeFooterPreset(footerLib = {}, fallbackPresets = FOOTER_PRESETS_DEFAULT) {
-  const presets = footerPresetList(footerLib, fallbackPresets);
-  return presets.find(p => p.id === footerLib.active_preset_id) || presets[0] || { segments: {} };
+export function footerPresetList(bottomBlocks = {}, fallbackBottomBlocks = SITE_BOTTOM_BLOCKS_DEFAULT) {
+  if (isBottomBlocksReady(bottomBlocks)) return bottomBlocks.presets.filter(isObj);
+  return Array.isArray(fallbackBottomBlocks?.presets) ? fallbackBottomBlocks.presets.filter(isObj) : [];
 }
 
-export function footerPanelSignature(footerLib = {}, fallbackPresets = FOOTER_PRESETS_DEFAULT, fallbackOrder = FOOTER_SEGMENT_ORDER_DEFAULT) {
-  const active = activeFooterPreset(footerLib, fallbackPresets);
-  const segmentKeys = Object.keys((footerLib && footerLib.segments) || {}).sort();
+function presetBlockOrder(preset) {
+  const blocks = isObj(preset?.blocks) ? preset.blocks : {};
+  const raw = Array.isArray(preset?.order) ? preset.order : Object.keys(blocks);
+  const seen = new Set();
+  const out = [];
+  for (const key of raw) {
+    const id = String(key || '').trim();
+    if (!id || id === 'tip' || !isObj(blocks[id]) || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+export function footerPanelSignature(bottomBlocks = {}, preset = {}) {
+  const order = presetBlockOrder(preset);
+  const blocks = isObj(preset?.blocks) ? preset.blocks : {};
   return JSON.stringify({
-    preset: (footerLib && footerLib.active_preset_id) || active.id || '',
-    order: footerServerOrder(footerLib, fallbackOrder),
-    segments: active.segments || {},
-    keys: segmentKeys,
+    preset: String(preset?.id || ''),
+    enabled: bottomBlocks?.enabled !== false,
+    tip_mode: preset?.tip_mode || 'always',
+    order,
+    blocks: order.map(id => [id, blocks[id]?.enabled !== false, String(blocks[id]?.type || ''), blocks[id]?.frontend_editable === true]),
   });
 }
 
-// WHY: An empty object means the editor has not finished hydrating server rules.
-// Treating that window as a real footer library would recalculate fallback
-// signatures and delete legacy keys, burning the one-time migration chance for
-// customized footer segment switches/order.
-function isFooterLibReady(footerLib) {
-  return isObj(footerLib) && Object.keys(footerLib).length > 0;
-}
-
-function defaultParts(footerLib, fallbackPresets, fallbackOrder) {
-  const active = activeFooterPreset(footerLib, fallbackPresets);
+function defaultParts(bottomBlocks, { presetId = '', sourceName = '', isRepost = false } = {}, fallbackBottomBlocks = SITE_BOTTOM_BLOCKS_DEFAULT) {
+  const mod = isBottomBlocksReady(bottomBlocks) ? bottomBlocks : fallbackBottomBlocks;
+  const preset = resolveSitePreset(mod, { presetId, sourceName, isRepost });
+  const blockOrder = presetBlockOrder(preset);
+  const blocks = isObj(preset?.blocks) ? preset.blocks : {};
+  const segments = { tip: presetDefaultShowTip(preset, isRepost) };
+  for (const id of blockOrder) {
+    segments[id] = blocks[id]?.enabled !== false;
+  }
   return {
-    signature: footerPanelSignature(footerLib, fallbackPresets, fallbackOrder),
-    order: ['tip', ...footerServerOrder(footerLib, fallbackOrder)],
-    segments: { ...((active && active.segments) || {}) },
-    enabled: !!(footerLib && footerLib.enabled),
+    mod,
+    preset,
+    presetId: String(preset?.id || 'default'),
+    signature: footerPanelSignature(mod, preset),
+    order: ['tip', ...blockOrder],
+    segments,
+    enabled: mod?.enabled !== false,
   };
 }
 
 function normalizeOrder(order, defaultOrder) {
   const known = new Set(defaultOrder);
-  const out = Array.isArray(order) && order.length ? order.filter(k => known.has(k)) : [];
+  const out = Array.isArray(order) && order.length ? [...new Set(order.filter(k => known.has(k)))] : [];
   for (const key of defaultOrder) {
     if (!out.includes(key)) out.push(key);
   }
@@ -102,15 +113,6 @@ function cleanFields(fields) {
     if (fields[key] !== undefined) out[key] = fields[key];
   }
   return Object.keys(out).length ? out : null;
-}
-
-function normalizeOverrideBlock(block) {
-  if (!isObj(block)) return {};
-  const out = {};
-  if (typeof block.enabled === 'boolean') out.enabled = block.enabled;
-  const fields = cleanFields(block.fields);
-  if (fields) out.fields = fields;
-  return out;
 }
 
 function overrideFromParts({ enabled, segments, order, fields }) {
@@ -145,150 +147,129 @@ function readJson(storage, key, fallback) {
   }
 }
 
-function removeLegacyKeys(storage) {
+function removeLegacyKeys(storage, accountId) {
   if (!storage) return;
-  for (const key of Object.values(FOOTER_LEGACY_STORAGE_KEYS)) {
-    try { storage.removeItem(key); } catch {}
+  for (const key of [...Object.values(FOOTER_LEGACY_STORAGE_KEYS), `ft.footer.bottom_blocks.override::${String(accountId || 'default')}`]) {
+    try {
+      if (storage.getItem(key) !== null) storage.removeItem(key);
+    } catch {}
   }
 }
 
-function readLegacyState(storage, defaults) {
-  if (!storage) return null;
-  const hasLegacy = Object.values(FOOTER_LEGACY_STORAGE_KEYS).some(key => {
-    try { return storage.getItem(key) != null; } catch { return false; }
-  });
-  if (!hasLegacy) return null;
-
-  const storedSignature = (() => {
-    try { return storage.getItem(FOOTER_LEGACY_STORAGE_KEYS.signature); } catch { return null; }
-  })();
-  if (storedSignature !== defaults.signature) {
-    return stateFromParts(defaults);
-  }
-
-  const order = readJson(storage, FOOTER_LEGACY_STORAGE_KEYS.order, []);
-  const segments = readJson(storage, FOOTER_LEGACY_STORAGE_KEYS.segments, {});
-  const enabledLS = (() => {
-    try { return storage.getItem(FOOTER_LEGACY_STORAGE_KEYS.enabled); } catch { return null; }
-  })();
-  const legacySegments = isObj(segments) ? { ...segments } : {};
-  for (const key of defaults.order) {
-    if (
-      !Object.prototype.hasOwnProperty.call(legacySegments, key)
-      && Object.prototype.hasOwnProperty.call(defaults.segments, key)
-    ) {
-      legacySegments[key] = defaults.segments[key];
-    }
-  }
-  return stateFromParts({
-    signature: defaults.signature,
-    order: normalizeOrder(order, defaults.order),
-    segments: legacySegments,
-    enabled: enabledLS === null ? defaults.enabled : enabledLS === '1',
-  });
-}
-
-function normalizeStoredState(raw, defaults) {
+function normalizedState(raw, defaults) {
   if (!isObj(raw) || raw.signature !== defaults.signature || !isObj(raw.override)) {
     return stateFromParts(defaults);
   }
-  const override = raw.override;
-  return {
+  const override = sanitizeSiteOverride(defaults.preset, raw.override);
+  const segments = segmentsFromOverride(override, defaults.segments, defaults.order);
+  if (typeof override.show_tip === 'boolean') segments.tip = override.show_tip;
+  return stateFromParts({
     signature: defaults.signature,
-    override: {
-      enabled: typeof override.enabled === 'boolean' ? override.enabled : defaults.enabled,
-      order: normalizeOrder(override.order, defaults.order),
-      overrides: isObj(override.overrides)
-        ? Object.fromEntries(Object.entries(override.overrides).map(([key, block]) => [key, normalizeOverrideBlock(block)]))
-        : {},
-    },
-  };
-}
-
-function writeState(storage, accountId, state) {
-  if (!storage) return;
-  try {
-    storage.setItem(footerStateStorageKey(accountId), JSON.stringify(state));
-  } catch {}
-}
-
-export function readFooterPanelState({
-  storage = safeStorage(),
-  accountId = 'default',
-  footerLib = {},
-  fallbackPresets = FOOTER_PRESETS_DEFAULT,
-  fallbackOrder = FOOTER_SEGMENT_ORDER_DEFAULT,
-} = {}) {
-  const footerLibReady = isFooterLibReady(footerLib);
-  const defaults = defaultParts(footerLib, fallbackPresets, fallbackOrder);
-  if (!footerLibReady) {
-    // WHY: Real-browser timing verification on 2026-07-02 found that the editor
-    // can call this during the empty-library loading window. Deleting legacy
-    // user data against a fallback signature here would burn the one-time
-    // migration before readiness is confirmed.
-    const state = stateFromParts(defaults);
-    const order = normalizeOrder(state.override.order, defaults.order);
-    const segments = segmentsFromOverride(state.override, defaults.segments, defaults.order);
-    return {
-      footerLib,
-      enabled: !!state.override.enabled,
-      segments,
-      order,
-      presets: footerPresetList(footerLib, fallbackPresets),
-      override: state.override,
-      signature: state.signature,
-    };
-  }
-
-  const key = footerStateStorageKey(accountId);
-  const raw = readJson(storage, key, null);
-  const legacy = readLegacyState(storage, defaults);
-  const shouldDeleteLegacy = legacy != null;
-  const state = legacy && !isObj(raw)
-    ? legacy
-    : normalizeStoredState(raw, defaults);
-
-  if (shouldDeleteLegacy) removeLegacyKeys(storage);
-  if (legacy && !isObj(raw)) {
-    writeState(storage, accountId, state);
-  } else if (!isObj(raw) || JSON.stringify(state) !== JSON.stringify(raw)) {
-    writeState(storage, accountId, state);
-  }
-
-  const order = normalizeOrder(state.override.order, defaults.order);
-  const segments = segmentsFromOverride(state.override, defaults.segments, defaults.order);
-  return {
-    footerLib,
-    enabled: !!state.override.enabled,
+    enabled: typeof override.enabled === 'boolean' ? override.enabled : defaults.enabled,
+    order: normalizeOrder(override.order, defaults.order),
     segments,
-    order,
-    presets: footerPresetList(footerLib, fallbackPresets),
+    fields: Object.fromEntries(Object.entries(override.overrides || {}).map(([id, b]) => [id, b.fields])),
+  });
+}
+
+function stateToStore(state, defaults) {
+  // 只记本篇改过的声明开关，否则切换原创/转载时应重新按策略计算。
+  const { overrides } = state.override;
+  if (overrides.tip?.enabled !== defaults.segments.tip) return state;
+  const blocks = { ...overrides };
+  delete blocks.tip;
+  return { ...state, override: { ...state.override, overrides: blocks } };
+}
+
+function panel(defaults, state) {
+  return {
+    bottomBlocks: defaults.mod,
+    preset: defaults.preset,
+    presetId: defaults.presetId,
+    presets: footerPresetList(defaults.mod),
+    enabled: state.override.enabled,
+    segments: segmentsFromOverride(state.override, defaults.segments, defaults.order),
+    order: state.override.order,
     override: state.override,
     signature: state.signature,
   };
 }
 
-export function saveFooterPanelState({
-  storage = safeStorage(),
-  accountId = 'default',
-  footerLib = {},
-  enabled,
-  segments,
-  order,
-  fields,
-  fallbackPresets = FOOTER_PRESETS_DEFAULT,
-  fallbackOrder = FOOTER_SEGMENT_ORDER_DEFAULT,
-} = {}) {
-  const defaults = defaultParts(footerLib, fallbackPresets, fallbackOrder);
-  const cleanOrder = normalizeOrder(order, defaults.order);
+function panelDefaults(opts) {
+  return defaultParts(opts.bottomBlocks, opts, opts.fallbackBottomBlocks);
+}
+
+function savedState(opts, defaults) {
   const state = stateFromParts({
     signature: defaults.signature,
-    enabled,
-    segments: isObj(segments) ? { ...segments } : defaults.segments,
-    order: cleanOrder,
-    fields: isObj(fields) ? { ...fields } : {},
+    enabled: opts.enabled ?? defaults.enabled,
+    segments: { ...defaults.segments, ...opts.segments },
+    order: normalizeOrder(opts.order, defaults.order),
+    fields: opts.fields,
   });
-  writeState(storage, accountId, state);
-  removeLegacyKeys(storage);
+  return normalizedState(state, defaults);
+}
+
+// 纯函数；states 是本篇草稿里的普通 JSON 对象。新稿传 {}，切方案时沿用同一份 states。
+export function readArticleFooterState(opts = {}) {
+  const defaults = panelDefaults(opts);
+  const key = footerStateStorageKey(opts.accountId, defaults.presetId);
+  const raw = isBottomBlocksReady(opts.bottomBlocks) ? opts.states?.[key] : null;
+  const state = stateToStore(normalizedState(raw, defaults), defaults);
+  return { ...panel(defaults, state), defaultShowTip: defaults.segments.tip };
+}
+
+export function saveArticleFooterState(opts = {}) {
+  if (!isBottomBlocksReady(opts.bottomBlocks)) return null;
+  const defaults = panelDefaults(opts);
+  const key = footerStateStorageKey(opts.accountId, defaults.presetId);
+  const state = savedState(opts, defaults);
+  return { ...opts.states, [key]: stateToStore(state, defaults) };
+}
+
+function writeState(storage, key, state) {
+  try { storage?.setItem(key, JSON.stringify(state)); } catch {}
+}
+
+export function readFooterPanelState(opts = {}) {
+  if (!isBottomBlocksReady(opts.bottomBlocks)) return readArticleFooterState(opts);
+  const storage = safeStorage(opts.storage);
+  const defaults = panelDefaults(opts);
+  const key = footerStateStorageKey(opts.accountId, defaults.presetId);
+  const raw = readJson(storage, key, null);
+  const state = normalizedState(raw, defaults);
+  removeLegacyKeys(storage, opts.accountId);
+  const stored = stateToStore(state, defaults);
+  if (JSON.stringify(stored) !== JSON.stringify(raw)) writeState(storage, key, stored);
+  return panel(defaults, state);
+}
+
+export function saveFooterPanelState({ bottomBlocks, ...opts } = {}) {
+  if (!isBottomBlocksReady(bottomBlocks)) return null;
+  const storage = safeStorage(opts.storage);
+  const defaults = panelDefaults({ ...opts, bottomBlocks });
+  const state = savedState(opts, defaults);
+  writeState(storage, footerStateStorageKey(opts.accountId, defaults.presetId), stateToStore(state, defaults));
+  removeLegacyKeys(storage, opts.accountId);
   return state.override;
+}
+
+export function clearFooterPanelStates({ storage = safeStorage(), accountId, bottomBlocks, fallbackBottomBlocks = SITE_BOTTOM_BLOCKS_DEFAULT } = {}) {
+  if (!storage) return;
+  removeLegacyKeys(storage, accountId);
+  const prefix = storagePrefix(accountId);
+  const keys = new Set([footerStateStorageKey(accountId)]);
+  for (const mod of [bottomBlocks, fallbackBottomBlocks]) {
+    for (const preset of footerPresetList(mod, {})) keys.add(footerStateStorageKey(accountId, preset.id));
+  }
+  // localStorage 还可能有已从后台删除的旧方案。
+  try {
+    for (let i = 0; i < storage.length; i++) {
+      const key = storage.key(i);
+      if (key?.startsWith(prefix)) keys.add(key);
+    }
+  } catch {}
+  for (const key of keys) {
+    try { storage.removeItem(key); } catch {}
+  }
 }

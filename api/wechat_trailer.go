@@ -35,7 +35,9 @@ func publishHTMLWechatTrailerLeak(html string) string {
 var (
 	wechatTrailerTipLineRe = regexp.MustCompile(`^\s*提示[：:]\s*$`)
 	wechatTrailerRefHeadRe = regexp.MustCompile(`(?i)^\s*(?:[（(]?[一二三四五六七八九十百千0-9]+[)）、.．]?)?\s*参考(?:来源|资料)[：:]?\s*$`)
+	siteBusinessLine       = regexp.MustCompile(`资讯投稿\s*欢迎点击提交，商务合作请查看`)
 	wechatTrailerTipSigs   = []*regexp.Regexp{
+		siteBusinessLine,
 		regexp.MustCompile(`欢迎转发朋友圈`),
 		regexp.MustCompile(`后台回复.{0,4}转载`),
 		regexp.MustCompile(`投稿与商务合作`),
@@ -43,6 +45,7 @@ var (
 		regexp.MustCompile(`微信[：:]\s*FBIF_`),
 	}
 	wechatTrailerMarkers = []*regexp.Regexp{
+		siteBusinessLine,
 		regexp.MustCompile(`/\s*更多文章\s*/`),
 		regexp.MustCompile(`/\s*1000\s*个食品创新案例\s*/`),
 		regexp.MustCompile(`预览时标签不可点`),
@@ -150,7 +153,89 @@ func wechatTrailerIsExternalMedia(blocks []Block, i int, text string) bool {
 	return true
 }
 
+var (
+	projectFooterLogo = regexp.MustCompile(`(?i)foodtalks.?logo|ft_footer_logo|e155b7852c10a72f7b73157fdf9c4bf0`)
+	projectFooterQR   = regexp.MustCompile(`(?i)(?:^|/)fbif-(?:expo|mp)-qr\.jpg(?:$|[?#])`)
+	projectFooterLink = regexp.MustCompile(`^点击获取更多全球食品资讯[。！!]?$`)
+)
+
+func projectHeading(block Block) bool {
+	if !wechatTrailerIsTextKind(block.K) {
+		return false
+	}
+	title := strings.Join(strings.Fields(block.PlainText()), "")
+	return strings.EqualFold(title, projectExpoHeading) || strings.EqualFold(title, projectMPHeading)
+}
+
+// 与 site-article-tail.js 同一结构。只从末尾的标志或链接倒推，不靠图片宽高比猜二维码。
+// 说明可能被抽成图注或普通段落；每组都必须紧邻完整的关注标题、配图。
+func projectFooterStart(blocks []Block) int {
+	before := func(end int) int {
+		for i := end - 1; i >= 0; i-- {
+			if canonicalBlockKind(blocks[i].K) != "txt" || strings.TrimSpace(blocks[i].PlainText()) != "" {
+				return i
+			}
+		}
+		return -1
+	}
+	groupBefore := func(end int) int {
+		i := before(end)
+		if i >= 0 && !projectHeading(blocks[i]) {
+			switch canonicalBlockKind(blocks[i].K) {
+			case "txt", "cap":
+				i = before(i)
+			}
+		}
+		if i < 0 || canonicalBlockKind(blocks[i].K) != "img" {
+			return -1
+		}
+		i = before(i)
+		if i < 0 || !projectHeading(blocks[i]) {
+			return -1
+		}
+		return i
+	}
+	end := len(blocks)
+	last := before(end)
+	linked := last >= 0 && projectFooterLink.MatchString(strings.Join(strings.Fields(blocks[last].PlainText()), ""))
+	if linked {
+		end = last
+	}
+	i := before(end)
+	image := i >= 0 && canonicalBlockKind(blocks[i].K) == "img"
+	logo := image && projectFooterLogo.MatchString(blocks[i].Src)
+	if !linked && !logo {
+		return len(blocks)
+	}
+	if logo {
+		end = i
+	}
+	start := groupBefore(end)
+	if start < 0 && image && !logo {
+		// 末行有链接，标志被换成了其他图片。
+		start = groupBefore(i)
+	}
+	if start < 0 {
+		return len(blocks)
+	}
+	if earlier := groupBefore(start); earlier >= 0 {
+		return earlier
+	}
+	return start
+}
+
+// FoodTalks 允许自己的拖尾。只有交给第三方平台的最终正文再检查残留的引导和二维码。
+func distributionTrailerLeak(blocks []Block) string {
+	for _, b := range blocks {
+		if projectHeading(b) || projectFooterQR.MatchString(b.Src) {
+			return "项目推文拖尾"
+		}
+	}
+	return publishHTMLWechatTrailerLeak(distributionBlocksText(blocks))
+}
+
 func stripWechatTrailerBlocks(blocks []Block) []Block {
+	blocks = blocks[:projectFooterStart(blocks)]
 	for i, block := range blocks {
 		if !wechatTrailerIsTextKind(block.K) {
 			continue

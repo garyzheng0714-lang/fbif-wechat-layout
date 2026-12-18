@@ -153,3 +153,38 @@ test('排版进程：真起一个进程，排出来与网页逐字一样', async
   assert.equal(missing.status, 400);
   assert.equal((await missing.json()).code, 'unknown_account');
 });
+
+test('foodtalks-series 缺省素材库时渲染服务返回 200 并输出名片和群二维码', async t => {
+  const snapshot = JSON.parse(await readFile(path.join(ROOT, 'api/testdata/rule-presets/foodtalks-series-default.json'), 'utf8'));
+  const { modules } = snapshot.config;
+  assert.equal(modules.asset_library, undefined);
+  const { server, base } = await listen((req, res) => {
+    assert.equal(req.url, '/api/rules/active?account=foodtalks-series');
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ preset: { id: 'foodtalks-series-default', version: 1, ...snapshot } }));
+  });
+  t.after(() => server.close());
+  const port = await freePort();
+  const child = spawn(process.execPath, [path.join(ROOT, 'render-service/server.mjs')], {
+    env: { PATH: process.env.PATH, RENDER_PORT: String(port), RENDER_TOKEN: 'tok', RULES_API_ORIGIN: base },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  await waitForServer(t, child);
+  const render = isRepost => fetch(`http://127.0.0.1:${port}/render`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok' },
+    body: JSON.stringify({ packId: 'foodtalks-series', blocks: [{ k: 'txt', text: '什么是包装？' }], isRepost }),
+  });
+  for (const repost of [true, false]) {
+    const response = await render(repost);
+    const result = await response.json();
+    assert.equal(response.status, 200, result.error);
+    assert.match(result.html, /<img[^>]+src="[^"]+\/foodtalks-series\/cards\/eileen\.jpg"/);
+    assert.match(result.html, /<img[^>]+src="[^"]+\/foodtalks-series\/groups\/packaging\.png"/);
+    assert.doesNotMatch(result.html, /\{\{asset|data:image\/gif/);
+  }
+  modules.asset_library = { assets: [{ id: 'ft_series_card_eileen', url: '/assets/custom.jpg', scope: 'foodtalks-series' }] };
+  const invalid = await render(true);
+  assert.equal(invalid.status, 422);
+  assert.match((await invalid.json()).error, /方案 default 区块 group_qr 缺少可用素材 ft_series_group_packaging/);
+});

@@ -74,8 +74,6 @@ test('foodtalks-site 渲染读 config 覆盖的颜色/字号/标签/图注词/�
   const md = [
     '作者：张三',
     '',
-    '提示：本文为测试声明',
-    '',
     '![](http://x.com/a.jpg)',
     '',
     'ZZZKW 这是图注内容',
@@ -83,6 +81,8 @@ test('foodtalks-site 渲染读 config 覆盖的颜色/字号/标签/图注词/�
     '参考来源：',
     '',
     '[1] 某文献',
+    '',
+    '提示：本文为测试媒体原创，转载请联系出处。',
   ].join('\n');
   const { lines } = await siteTemplate.processMd(md, { context: createRenderContext({ engineConfig: config }) });
   const html = lines.join('\n');

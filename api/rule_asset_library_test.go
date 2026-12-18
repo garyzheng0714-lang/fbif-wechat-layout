@@ -100,15 +100,14 @@ func TestAssetLibraryRejectsUnsafeOrAmbiguousAssets(t *testing.T) {
 	}
 }
 
-// 意图：页脚迁移为 {{asset#id}} 引用后，默认 html_lines 不再内联 CDN URL；
+// 意图：页脚迁移为 {{asset#id}} 引用后，默认 html_lines / fields 不再内联 CDN URL；
 // 保真由前端 resolveAssetRefs 在渲染期恢复。
 func TestDefaultFooterUsesAssetReferences(t *testing.T) {
-	footer := defaultFBIFFooterModule()
-	segments := footer["segments"].(map[string]any)
-	bizCoop := segments["biz_coop"].(map[string]any)
-	joinGroup := segments["join_group"].(map[string]any)
-	bizLines := bizCoop["html_lines"].([]any)
-	lines := joinGroup["html_lines"].([]any)
+	bb := defaultFoodTalksSiteBottomBlocksModule()
+	firstPreset := bb["presets"].([]any)[0].(map[string]any)
+	blocks := firstPreset["blocks"].(map[string]any)
+	bizLines := blocks["biz_coop"].(map[string]any)["fields"].(map[string]any)["html_lines"].([]any)
+	lines := blocks["join_group"].(map[string]any)["fields"].(map[string]any)["html_lines"].([]any)
 	foundBobo := false
 	for _, line := range bizLines {
 		s := line.(string)
@@ -137,5 +136,16 @@ func TestDefaultFooterUsesAssetReferences(t *testing.T) {
 	}
 	if !foundQR {
 		t.Fatal("默认页脚应通过 {{asset#ft_footer_group_qr}} 引用加群二维码")
+	}
+}
+
+func TestSeriesEmptyAssetLibraryUsesBuiltinOnlyWhenEmpty(t *testing.T) {
+	mods := map[string]any{"bottom_blocks": defaultSeriesBottomBlocksModule(), "asset_library": map[string]any{"assets": []any{}}}
+	if err := validateBottomBlockReferences(foodTalksDefaultRulePresetID, mods); err != nil {
+		t.Fatal(err)
+	}
+	mods["asset_library"] = map[string]any{"assets": []any{assetLibraryImage("ft_series_card_eileen", "avatar", "自建", "/assets/custom.jpg", foodTalksRuleAccountID, 0, 0)}}
+	if err := validateBottomBlockReferences(foodTalksDefaultRulePresetID, mods); err == nil {
+		t.Fatal("自建库缺图不能静默替换")
 	}
 }

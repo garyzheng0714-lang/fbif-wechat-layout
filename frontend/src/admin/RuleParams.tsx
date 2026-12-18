@@ -6,14 +6,19 @@ import { EmptyState, NumberField, TextAreaField, TextField } from './common'
 import type { AdminKernel, Json, RuleField } from './kernel'
 
 /** 排版参数：左边分组表单，右边样张跟着变。 */
-export function RuleParams({ k, config, onChange }: { k: AdminKernel; config: Json; onChange: (config: Json) => void }) {
+export function RuleParams({ k, config, site = false, onChange }: { k: AdminKernel; config: Json; site?: boolean; onChange: (config: Json) => void }) {
   // 抓取这类晚回的改动要叠在最新的参数上，不能拿发起时的那份把中间的改动盖掉
   const latest = useRef(config)
   latest.current = config
   const set = (patch: Json) => onChange(k.normalizeRuleConfig({ ...latest.current, ...patch }))
   const warnings = k.validateRuleConfig(config)
   const items = k.RULE_SCHEMA.map(group => {
-    const fields = group.fields.filter(field => !(group.id === 'more_articles' && field.key === 'more_articles_enabled'))
+    const fields = group.fields.filter(
+      field =>
+        !(group.id === 'more_articles' && field.key === 'more_articles_enabled') &&
+        // FoodTalks 底部拖尾总开关在「底部拖尾」页签，不在工作流里重复出现。
+        !(site && group.id === 'workflow' && field.key === 'footer_enabled'),
+    )
     return {
       key: group.id,
       header: group.label,

@@ -17,6 +17,10 @@
   overflow: hidden;
 }
 
+.ed-split .lark-pl-split__aside-inner {
+  overscroll-behavior: none;
+}
+
 /* 转圈摆在左栏正中，不贴左上角 */
 .ed-aside-status {
   display: flex;
@@ -496,6 +500,10 @@
 
 .ed-ft-tag-input {
   width: 96px;
+}
+
+.ed-ft-preset-select {
+  width: 176px;
 }
 
 /* 拖尾各段：每段包了一层（拖动要量），行间分隔线挪到包的这层上 */

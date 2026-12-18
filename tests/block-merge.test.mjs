@@ -16,7 +16,7 @@ function baseModule() {
       order: ['intro', 'card', 'more'],
       blocks: {
         intro: { type: 'rich_html', enabled: true, fields: { html_lines: ['<p>hi</p>'] } },
-        card: { type: 'text', display_name: '商务名片', enabled: false, fields: { content: '找小明' } },
+        card: { type: 'text', display_name: '商务名片', enabled: false, frontend_editable: true, fields: { content: '找小明' } },
         more: { type: 'more_articles', enabled: true, fields: {} },
       },
     }],
@@ -154,7 +154,7 @@ function v2Module() {
         id: 'original', name: '原创',
         order: ['note', 'sp', 'card'],
         blocks: {
-          note: { type: 'text', enabled: true, fields: { content: '原创声明' } },
+          note: { type: 'text', enabled: true, frontend_editable: true, fields: { content: '原创声明' } },
           sp: { type: 'spacer', enabled: true, fields: { height: 16 } },
           card: { type: 'image', display_name: '名片', enabled: true, fields: { image: '{{asset#x}}' } },
         },
@@ -228,4 +228,16 @@ test('hasAnyOverride 正确判定是否存在单篇改动', () => {
   assert.equal(hasAnyOverride({ order: ['card'] }), true);
   assert.equal(hasAnyOverride({ overrides: { card: { enabled: true } } }), true);
   assert.equal(hasAnyOverride({ overrides: { card: { fields: { content: 'x' } } } }), true);
+});
+
+test('锁定后残留字段在合并层无效，开关仍可手改', () => {
+  const module = v2Module();
+  for (const editable of [undefined, false, 'true', 1]) {
+    module.presets[0].blocks.card.frontend_editable = editable;
+    const result = resolveBlocks(module, { overrides: { card: { enabled: false, fields: { image: '{{asset#old}}' } } } });
+    const card = result.blocks.find(b => b.id === 'card');
+    assert.equal(card.enabled, false);
+    assert.equal(card.fields.image.value, '{{asset#x}}');
+    assert.equal(card.fields.image.overridden, false);
+  }
 });

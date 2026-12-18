@@ -201,8 +201,8 @@ test('editor-session.js: 网站策略切换可更新当前文章原创/转载状
     'utf8'
   );
   assert.match(session, /async function setArticleStrategy\(isRepost\)/, '编辑器应暴露文章策略切换入口');
-  assert.match(session, /_articleSession\.input\s*=\s*\{\s*\.\.\.\(_articleSession\.input \|\| \{\}\),\s*isRepost:\s*nextIsRepost\s*\}/, '策略切换应更新当前 session input');
-  assert.match(session, /_lastRenderInput\s*=\s*\{\s*\.\.\._lastRenderInput,\s*isRepost:\s*nextIsRepost\s*\}/, '无完整 session 时也应更新 lastRenderInput');
+  assert.match(session, /_articleSession\.input\s*=\s*\{\s*\.\.\.\(_articleSession\.input \|\| \{\}\),\s*isRepost:\s*nextIsRepost,\s*manualStrategy\s*\}/, '策略切换应更新当前 session input 与手动策略');
+  assert.match(session, /_lastRenderInput\s*=\s*\{\s*\.\.\._lastRenderInput,\s*isRepost:\s*nextIsRepost,\s*manualStrategy\s*\}/, '无完整 session 时也应更新 lastRenderInput 与手动策略');
   assert.match(session, /_isRepost\s*=\s*nextIsRepost/, '策略切换应同步本篇 repost 标记');
   assert.match(session, /await _engineRerender\(\)/, '策略切换后应重排当前文章');
   assert.match(session, /setArticleStrategy,/, '编辑器 API 应导出 setArticleStrategy');
@@ -230,43 +230,63 @@ test('foodtalks-site.js: 3 process entries read the engine config from the Rende
   assert.match(src, /processBlocks[\s\S]{0,80}const config = engineConfigOf\(opts\);/, 'foodtalks-site processBlocks 须从 context 取 config');
 });
 
-test('FoodTalks 把规则参数和行为传进排版，按本篇设置决定区块显隐、图片与顺序', () => {
+test('FoodTalks 把规则参数和行为传进排版，按本篇设置决定方案、区块显隐、图片与顺序', () => {
   const behavior = { author_regex: '^署名[：:]', lists: { wechat_trailer_markers: ['尾标'] } };
   const fields = { html_lines: ['<p><img src="{{asset#article_logo}}"></p>'] };
-  const blocks = { logo: { enabled: true }, extra: { enabled: true }, hidden: { enabled: false } };
+  const blocks = { logo: { enabled: true, frontend_editable: true }, extra: { enabled: true }, hidden: { enabled: false } };
   const config = siteEngineConfig({
     flat: { tip_title_color: '#123456' },
     behavior,
     modules: { bottom_blocks: {
       schema_version: 2, active_preset_id: 'default',
-      presets: [{ id: 'default', order: Object.keys(blocks), blocks }],
+      presets: [{ id: 'default', tip_mode: 'always', order: Object.keys(blocks), blocks }],
     } },
-    footerState: { footerLib: {}, enabled: true, order: ['tip', 'extra', 'logo', 'hidden'], segments: { tip: 1, logo: 0 } },
+    footerState: { presetId: 'default', enabled: true, order: ['tip', 'extra', 'logo', 'hidden'], segments: { tip: 1, logo: 0 } },
     segmentFields: { logo: fields },
   });
 
   assert.equal(config.tip_title_color, '#123456');
   assert.deepEqual(config.behavior, behavior);
+  assert.equal(config._bottomBlocksPresetId, 'default');
   assert.deepEqual(config._bottomBlocksOverride, {
-    enabled: true, order: ['extra', 'logo', 'hidden'],
+    enabled: true,
+    show_tip: true,
+    order: ['extra', 'logo', 'hidden'],
     overrides: { logo: { enabled: false, fields }, extra: { enabled: true }, hidden: { enabled: false } },
   });
-  assert.deepEqual(config.modules.fbif_footer.segment_order, ['extra', 'logo', 'hidden']);
+  assert.equal(config.modules.fbif_footer, undefined, '已退役的 fbif_footer 不再写入渲染配置');
 });
 
 test('本篇关闭底部时覆盖规则默认，正文里的提示声明、排序中的片段和单独勾选的片段都关闭', () => {
   const config = siteEngineConfig({
-    flat: {}, modules: {},
+    flat: {},
+    modules: {
+      bottom_blocks: {
+        schema_version: 2,
+        enabled: true,
+        active_preset_id: 'full',
+        presets: [{
+          id: 'full',
+          tip_mode: 'always',
+          order: ['logo', 'more_info'],
+          blocks: { logo: { type: 'rich_html', enabled: true }, more_info: { type: 'rich_html', enabled: true } },
+        }],
+      },
+    },
     footerState: {
-      footerLib: { active_preset_id: 'full', presets: [{ id: 'full', segments: { tip: 1 } }] },
-      enabled: false, order: ['logo'], segments: { more_info: 1 },
+      presetId: 'full',
+      enabled: false,
+      order: ['tip', 'logo'],
+      segments: { tip: 1, more_info: 1 },
     },
   });
-  const footer = config.modules.fbif_footer;
-  const selected = footer.presets.find(preset => preset.id === footer.active_preset_id);
-  assert.equal(footer.enabled, false);
-  assert.deepEqual(selected.segments, { tip: 0, logo: 0, more_info: 0 });
-  assert.deepEqual(footer.active_segments, selected.segments);
+  assert.equal(config.modules.fbif_footer, undefined);
+  assert.equal(config._bottomBlocksOverride.enabled, false);
+  assert.equal(config._bottomBlocksOverride.show_tip, false);
+  assert.deepEqual(config._bottomBlocksOverride.overrides, {
+    logo: { enabled: false },
+    more_info: { enabled: false },
+  });
 });
 
 test('editor-session.js: 新文件和 URL blocks 导入都会通知站点清理当前文章覆盖', async () => {

@@ -6,7 +6,7 @@ import { editorStyles } from '../lib/kernel-roots'
 import { navigate, setAccountParam } from '../lib/route'
 import { onRulesChanged } from '../lib/rule-events'
 import { createStore, type Store } from '../lib/store'
-import { ACCOUNT_STORAGE_KEY, WECHAT_MP_PATH, buildAccountGroups, foreignChannelEditorPath, resolveInitialRulePackID, type AccountGroup } from './accounts'
+import { ACCOUNT_STORAGE_KEY, WECHAT_MP_PATH, accountVariantsFor, buildAccountGroups, foreignChannelEditorPath, resolveInitialRulePackID, type AccountGroup } from './accounts'
 import {
   loadEditorKernel,
   type Channel,
@@ -43,6 +43,8 @@ export interface EditorState {
   chrome: ChromeState | null
   account: RulePack | null
   accounts: AccountGroup[]
+  /** 当前账号所在账号族的版式（如 FoodTalks 下的常规资讯、什么是系列）；单版式账号为空。 */
+  variants: RulePack[]
   rule: RuleView
   feishu: FeishuState
   restore: { mismatches: string[] } | null
@@ -95,6 +97,7 @@ export function initialEditorState(): EditorState {
     chrome: null,
     account: null,
     accounts: [],
+    variants: [],
     rule: { state: 'unresolved', message: '' },
     feishu: { capable: false, panel: null, selection: null },
     restore: null,
@@ -265,7 +268,8 @@ export function createEditorController({
   }
 
   function commitAccountChrome(target: RulePack) {
-    store.set({ account: target, accounts: buildAccountGroups(k.listRulePacks(), target.id) })
+    const packs = k.listRulePacks()
+    store.set({ account: target, accounts: buildAccountGroups(packs, target.id), variants: accountVariantsFor(packs, target) })
     mp?.reloadMoreArticles()
     mp?.refreshBottom()
   }

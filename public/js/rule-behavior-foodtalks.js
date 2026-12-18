@@ -6,21 +6,14 @@
 // 输入：elems 数组（{k: 'p'|'h'|'img'|..., runs: [...]}）+ config 对象
 // 输出：新的 elems 数组（不修改输入），其中部分元素被提升为：
 //   - k:'author'      作者署名行（仅第一个非空 p 命中时）
-//   - k:'tip'         提示行（任意 p 行首命中）
+//   - k:'tip'         文末版权声明
 //   - k:'ref-header'  参考来源段头
 //   - k:'ref-item'    参考来源条目（[1] [2] 等，遇非 [n] 段则停止）
 //   - k:'footer-note' 文末图源/作者小字（网站「什么是系列」口径）
 
-import {
-  ASSET_LIBRARY_DEFAULT,
-  FOOTER_SEGMENTS_DEFAULT,
-  FOOTER_SEGMENT_ORDER_DEFAULT,
-  FOOTER_PRESETS_DEFAULT,
-  SITE_FOOTER_ASSET_SCOPE,
-} from './footer-segments-defaults.js';
-import { resolveAssetRefs } from './asset-library.js';
+import { isCopyrightNotice, projectFooterStart } from './site-article-tail.js';
+import { resolveSitePreset, resolveSiteTipState, sanitizeSiteOverride } from './blocks/block-merge.js';
 import { LIKE_PROMPT_RE, isNearTail, hasLinkRun } from './heading-detect.js';
-import { filterSafeFooterHTMLLines } from './footer-html-policy.js';
 import { cleanRepostPromos, joinRepostLeadQuotes, repostRules, reviewRepost } from './foodtalks-repost.js';
 import { SITE_BEHAVIOR } from './rule-defaults.gen.js';
 
@@ -63,22 +56,12 @@ function behaviorFieldRegex(behavior, key, fallback) {
   return tryCompileBehaviorRegex(src, `behavior.${key}`) || compileSiteRegex(fallback);
 }
 
-function activeFooterSegmentsFromConfig(config) {
-  const footerCfg = config && config.modules && config.modules.fbif_footer;
-  if (!footerCfg || typeof footerCfg !== 'object' || footerCfg.enabled === false) return null;
-  const presets = Array.isArray(footerCfg.presets) ? footerCfg.presets : [];
-  if (presets.length) {
-    const activeId = String(footerCfg.active_preset_id || '');
-    const active = presets.find(p => p && p.id === activeId) || presets[0];
-    if (active && active.segments && typeof active.segments === 'object') return active.segments;
-  }
-  if (footerCfg.active_segments && typeof footerCfg.active_segments === 'object') return footerCfg.active_segments;
-  return null;
-}
-
-function shouldGenerateSiteTip(config) {
-  const segments = activeFooterSegmentsFromConfig(config);
-  return !!(segments && segments.tip);
+export function siteFooterContext(config, { sourceName, isRepost }) {
+  const mod = config?.modules?.bottom_blocks;
+  const preset = resolveSitePreset(mod, { presetId: config?._bottomBlocksPresetId, sourceName, isRepost });
+  const override = sanitizeSiteOverride(preset, config?._bottomBlocksOverride);
+  const tipState = resolveSiteTipState(mod, override, { preset, isRepost });
+  return { preset, override, tipState, isRepost };
 }
 
 // 公众号原文尾部专属标记 —— 网站发布版会把这一整段删除（更多文章导流、案例库
@@ -190,13 +173,21 @@ export function stripWechatTrailer(elems, markers, signatures, externalMarkers, 
   if (rules) elems = cleanRepostPromos(elems, rules, referenceAfter);
   const textAt = i => {
     const e = elems[i];
+    if (!e) return '';
     // 导流标记可能落在正文段(p)或图注(cap，如 "/ 更多文章 /")里，两者都要检查；
     // 图(img)无文本，跳过其文本判定但不阻断扫描。
     return (e.k === 'p' || e.k === 'h' || e.k === 'cap') ? elemText(e) : '';
   };
   // 「提示：」可能被抓成标题或图注；以文案和后续尾注确认是公众号页脚。
-  const isWechatTip = (i, text) => /^\s*提示[：:]/.test(text) &&
-    (tipSignatures.some(re => re.test(collectFollowingText(elems, i))) || repostTipFollows(elems, i));
+  const isWechatTip = (i, text) => {
+    const match = /^\s*提示[：:](.*)$/s.exec(text);
+    if (!match) return false;
+    // 不能跨过一段普通提醒，把后面另一条真正的声明算在这条提醒头上。
+    const first = match[1].trim() || textAt(i + 1).trim();
+    if (!isNearTail(elems, i) && !isCopyrightNotice(first)) return false;
+    if (!isCopyrightNotice(first) && !tipSignatures.some(re => re.test(first))) return false;
+    return tipSignatures.some(re => re.test(collectFollowingText(elems, i))) || isRepostDisclosure(elems[i + 1]);
+  };
   // 切点之后仍有公众号「提示：」页脚（#128：来源号关注引导在 FBIF 页脚之前）→ 照样补网站声明。
   const tipCutAfter = from => {
     for (let j = from; j < elems.length; j++) if (isWechatTip(j, textAt(j))) return true;
@@ -301,7 +292,7 @@ export function buildSiteFooterTipElem(title, opts = {}) {
     }
   }
   runs.push({ type: 'txt', text: suffix });
-  return { k: 'tip', title: behaviorTemplate(behavior, 'tip_title_default', SITE_TEMPLATE_DEFAULT.tip_title_default), rest_runs: runs };
+  return { k: 'tip', synthetic: true, copyrightTip: true, title: behaviorTemplate(behavior, 'tip_title_default', SITE_TEMPLATE_DEFAULT.tip_title_default), rest_runs: runs };
 }
 
 // 从 elems 中提取转载来源机构名（用于提示声明 prefix）。扫描「来源：XX」整行段，
@@ -336,27 +327,22 @@ function hasRepostDisclosure(elems) {
   return elems.some(isRepostDisclosure);
 }
 
-// 「提示：」后几行里有一整行「本文为转载文章…」：FBIF 转载稿的公众号页脚。只认联系 Bobo 那行认不全，
-// #294 重新同步时重抓回来这行没了，「提示：」原样留在了网站上（2026-10-30）。
-function repostTipFollows(elems, i) {
-  for (let j = i + 1; j < elems.length && j < i + 5; j++) if (isRepostDisclosure(elems[j])) return true;
-  return false;
-}
-
 // 这篇是谁的：开头署名和文末声明都照它写。编辑在网页上点了「原创」就是原创；后台交来判定
 // （opts.provenance：发布流程、网页导入、排版接口都带，和 CMS 原创/转载同一个函数，认 AI 抽的出处、
 // 「本文转载自X」「本文来源于X」等写法）就照它；没有判定时（Word、粘贴）自己看：正文「来源：X」或
 // 非自家公众号名 → 转载；明写「本文为转载文章」→ 转载、不点名。转载时正文「来源：X」优先（编辑手改的口径）。
 function siteProvenance(elems, opts, behavior) {
-  if (!opts.isRepost) return { repost: false, source: '' };
+  if (opts.manualStrategy === 'original') return { repost: false, source: '' };
+  if (!opts.isRepost && opts.manualStrategy !== 'repost') return { repost: false, source: '' };
   const accountSource = String(opts.sourceName || '').trim();
   const repostSource = extractRepostSource(elems, behavior) || accountSource;
   const external = repostSource && !isOwnAccountName(repostSource) ? repostSource : '';
   const decided = opts.provenance;
-  if (decided && typeof decided.original === 'boolean') {
-    if (decided.original) return { repost: false, source: '' };
-    const source = external || String(decided.source || '').trim();
-    return { repost: true, source: isOwnAccountName(source) ? '' : source };
+  const manualRepost = opts.manualStrategy === 'repost';
+  if (manualRepost || typeof decided?.original === 'boolean') {
+    if (!manualRepost && decided.original) return { repost: false, source: '' };
+    const decidedSource = String(decided?.source || '').trim();
+    return { repost: true, source: external || (isOwnAccountName(decidedSource) ? '' : decidedSource) };
   }
   return { repost: !!external || hasRepostDisclosure(elems), source: external };
 }
@@ -676,7 +662,9 @@ export function applyFoodTalksBehaviorWithReview(elems, config, opts) {
   // 阶段 0：切掉公众号原文尾部导流段（更多文章 / 作者名片 / 案例库 / 加群 /
   // 公众号"提示："页脚 / 二维码）。进 FoodTalks 网站一律切除——原创/转载只决定
   // CMS 来源类型和提示文案，不决定是否切尾。DOCX 没有这些标记时切点找不到，原文不动。
+  if (!asWritten) elems = elems.slice(0, projectFooterStart(elems));
   const provenance = siteProvenance(elems, opts, behavior);
+  const footerCtx = siteFooterContext(config, { sourceName: opts.sourceName, isRepost: provenance.repost });
   const tidyRepost = !asWritten && !isSeriesSite && provenance.repost;
   const rules = tidyRepost ? repostRules(behavior) : null;
   const trimmed = asWritten
@@ -741,25 +729,22 @@ export function applyFoodTalksBehaviorWithReview(elems, config, opts) {
     tidyRepostTail(out, provenance.source, behavior, rules, consumed);
   }
 
-  // 阶段 2：提示行识别（任意 k:'p'）。标题行照规则的 tip_title_default 写，原文开头的「提示：」不再进正文
-  // （以前整段原样当正文，「提示：」排出来两遍，2026-12-03 投稿复刻 news/7398）；「提示：」单独一段时，
-  // 紧跟的那段就是声明正文（FoodTalks 文章页的写法），链接保留。
+  // 普通「提示：」是正文。文末声明须同时有版权文案和位置证据，保留原文的链接与分段。
   for (let i = 0; i < out.length; i++) {
     const e = out[i];
     if (e.k !== 'p') continue;
-    const text = runsToText(e.runs);
-    const m = text.match(tipRe);
-    if (!m) continue;
-    if (m.index !== 0) {
-      out[i] = { k: 'tip', runs: e.runs }; // 规则里的提示正则没锚在行首：整段当声明正文
-      continue;
-    }
-    let rest = dropLeadingChars(e.runs, m[0].length);
-    if (!runsToText(rest).trim() && out[i + 1] && out[i + 1].k === 'p' && runsToText(out[i + 1].runs).trim()) {
-      rest = out[i + 1].runs;
-      out.splice(i + 1, 1);
-    }
-    out[i] = { k: 'tip', rest_runs: rest };
+    const m = runsToText(e.runs).match(tipRe);
+    if (!m || m.index !== 0) continue;
+    const rest = dropLeadingChars(e.runs, m[0].length);
+    const separate = !runsToText(rest).trim();
+    const next = out[i + 1];
+    const body = separate && next?.k === 'p' ? next.runs : rest;
+    if (!isCopyrightNotice(runsToText(body))) continue;
+    const after = i + (separate ? 2 : 1);
+    const footerFollows = /^(?:[*＊]?资讯投稿|加入微信群|关注公众号|点击获取更多全球食品资讯)/.test(elemText(out[after]).trim());
+    if (after < out.length && !isNearTail(out, i) && !footerFollows) continue;
+    out[i] = { k: 'tip', copyrightTip: true, rest_runs: body };
+    if (separate) out.splice(i + 1, 1);
   }
 
   // 阶段 2.5：商务合作导联行（「商务合作对接请点击：…」/「如有合作意向，请移至…」）。
@@ -908,8 +893,10 @@ export function applyFoodTalksBehaviorWithReview(elems, config, opts) {
   }
 
   // 阶段 5：补网站口径提示页脚。
-  // 公众号转载文切掉原提示页脚时需要补；网站 beta 左栏开启「提示声明」时也应生成。
-  if (!asWritten && (trimmed.cutWechatTip || shouldGenerateSiteTip(config)) && !out.some(e => e && e.k === 'tip')) {
+  // 公众号转载文切掉原提示页脚时需要补；当前拖尾方案开启「提示声明」时也生成；显式关闭提示声明或关闭整段拖尾时不生成。
+  const { tipState } = footerCtx;
+  const suppressTip = tipState.configured && !tipState.enabled;
+  if (!asWritten && !suppressTip && (trimmed.cutWechatTip || (tipState.configured && tipState.enabled)) && !out.some(e => e && e.k === 'tip')) {
     // 来源从【原始 elems】提取（切尾前），因为「来源：XX」行常紧邻被切的导流段。
     out.push(buildSiteFooterTipElem(opts.tipTitle || opts.title, {
       ...provenance,
@@ -920,47 +907,10 @@ export function applyFoodTalksBehaviorWithReview(elems, config, opts) {
 
   return {
     elems: out,
+    footerCtx,
     review: rules ? (result, lines) => reviewRepost(elems, result, lines, rules) : null,
   };
 }
-
-// ─────────────────────────────────────────────────────────────────────────
-// 页脚库（footer library）
-//
-// 用户 2026-05-31 裁定：网站文章底部页脚由本工具【完整输出】（含「关注公众号 +
-// FoodTalks logo + 点击获取更多」）。页脚【内容与预设】以服务端 /api/rules 的
-// config.modules.fbif_footer 为准（规则后台可编辑——红线：规则不硬编码）；
-// FOOTER_*_DEFAULT（footer-segments-defaults.js）仅作离线/接口异常时的降级兜底。
-
-// 按 segments 勾选 + 页脚库内容拼接页脚 HTML（不含 tip）。
-//   enabledSegments: { biz_coop:1, join_group:1, ... } 当前文章勾选了哪些片段
-//   library: 服务端 config.modules.fbif_footer（提供 segments 内容 + segment_order），
-//            缺省时降级到 FOOTER_SEGMENTS_DEFAULT。
-//   assetLibrary: 服务端 config.modules.asset_library，缺省时降级到 ASSET_LIBRARY_DEFAULT。
-// 勾选全 false / 缺省时返回空串。
-export function buildFooterHtml(enabledSegments, library, assetLibrary, scope = SITE_FOOTER_ASSET_SCOPE) {
-  const seg = enabledSegments || {};
-  const lib = library || {};
-  const segments = (lib.segments && typeof lib.segments === 'object') ? lib.segments : FOOTER_SEGMENTS_DEFAULT;
-  const order = (Array.isArray(lib.segment_order) && lib.segment_order.length)
-    ? lib.segment_order : FOOTER_SEGMENT_ORDER_DEFAULT;
-  const assets = (assetLibrary && (Array.isArray(assetLibrary) || Array.isArray(assetLibrary.assets)))
-    ? assetLibrary
-    : ASSET_LIBRARY_DEFAULT;
-  const lines = [];
-  for (const key of order) {
-    if (!seg[key]) continue;
-    const entry = segments[key];
-    if (!entry) continue;
-    // 兼容服务端 {html_lines:[...]} 与纯数组两种结构
-    const htmlLines = Array.isArray(entry) ? entry : (Array.isArray(entry.html_lines) ? entry.html_lines : []);
-    lines.push(...resolveAssetRefs(filterSafeFooterHTMLLines(htmlLines), assets, scope));
-  }
-  return lines.join('\n');
-}
-
-// 兼容旧导出名（降级默认值，真相以服务端为准）。
-export const FOOTER_PRESETS = FOOTER_PRESETS_DEFAULT;
 
 // 后台词表试排只在浏览器中处理纯文字。未经过服务端校验的正则不能在输入时执行。
 export function previewRepostWords(text, behavior) {

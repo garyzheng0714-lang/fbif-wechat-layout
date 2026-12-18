@@ -531,8 +531,8 @@ func TestDefaultRuleStoreIncludesAccountBindings(t *testing.T) {
 		{"fbif", "FBIF食品饮料创新"},
 		{"foodtalks-series", "FoodTalks什么是系列"},
 		{"wowfood", "WowFood爆品超市"},
-		{"ft-default", "网站默认"},
-		{"ft-series", "网站·什么是系列"},
+		{"ft-default", "FoodTalks"},
+		{"ft-series", "FoodTalks·什么是系列"},
 		{"foodtalks-mp", "FoodTalks食品资讯"},
 	}
 	for i, want := range wantOrder {
@@ -780,7 +780,7 @@ func TestRuleActiveCanBeSelectedPerAccount(t *testing.T) {
 	mux := http.NewServeMux()
 	registerRulePresetHandlers(mux, store)
 
-	custom := rulePreset{ID: "foodtalks-custom", Name: "FoodTalks Custom", BaseRevision: ruleRevisionPointer(0), BaselineID: foodTalksDefaultRulePresetID, Config: defaultRuleConfig()}
+	custom := rulePreset{ID: "foodtalks-custom", Name: "FoodTalks Custom", BaseRevision: ruleRevisionPointer(0), BaselineID: foodTalksDefaultRulePresetID, Config: defaultFoodTalksSeriesRuleConfig()}
 	body, _ := json.Marshal(custom)
 	req := httptest.NewRequest(http.MethodPost, "/api/rules/admin/presets", bytes.NewReader(body))
 	req.Header.Set("X-Publish-Admin-Token", "secret")
@@ -1505,13 +1505,14 @@ func TestDefaultRuleStoreDocumentIncludesFoodTalksSite(t *testing.T) {
 	} else if mctoc["enabled"] != true {
 		t.Errorf("modules.mctoc.enabled = %v, want true", mctoc["enabled"])
 	}
-	// 页脚默认开启（v18，2026-07-26）。红线 #20 要求网站页脚由工具完整输出六段；
-	// 旧默认 false 让页脚只能靠前台 localStorage override 打开，浏览器存过状态的人
-	// 看得到，换电脑 / 清缓存 / 新同事第一次用就静默丢页脚，侧栏开关却仍显示开启。
-	if footer, ok := modules["fbif_footer"].(map[string]any); !ok {
-		t.Error("modules.fbif_footer not present or not a map")
-	} else if footer["enabled"] != true {
-		t.Errorf("modules.fbif_footer.enabled = %v, want true（网站页脚必须默认输出）", footer["enabled"])
+	// 页脚默认开启：FoodTalks 底部统一由 bottom_blocks 多方案输出，旧版 fbif_footer 已退役清除。
+	if _, hasLegacy := modules["fbif_footer"]; hasLegacy {
+		t.Error("modules.fbif_footer should be retired and absent")
+	}
+	if bb, ok := modules["bottom_blocks"].(map[string]any); !ok {
+		t.Error("modules.bottom_blocks not present or not a map")
+	} else if bb["enabled"] != true {
+		t.Errorf("modules.bottom_blocks.enabled = %v, want true（FoodTalks 页脚必须默认输出）", bb["enabled"])
 	}
 }
 

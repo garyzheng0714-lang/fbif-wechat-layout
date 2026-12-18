@@ -46,7 +46,7 @@ function seriesDocxConfig(extra = {}) {
         footer_note_regex: { type: 'string', default: '^本文(?:(?:未|为)标注来源(?:的)?图片(?:/数据)?均来自|作者\\s*[：:]|图片来源)|^图片均来自|^[*＊]\\s*注[：:]' },
       },
     },
-    modules: { fbif_footer: { enabled: false }, bottom_blocks: { enabled: false, presets: [] } },
+    modules: { bottom_blocks: { enabled: false, presets: [] } },
   };
   return {
     ...base,
@@ -154,7 +154,7 @@ test('网站默认 DOCX：未配置系列摘要参数时不自动消费首段', 
   const result = template.processDocx({
     paragraphs: [textPara(summary), imgPara('head.jpeg', '96%', 1.333)],
     imgCache: { 'head.jpeg': 'blob:head' },
-    context: siteContext({ modules: { fbif_footer: { enabled: false } } }),
+    context: siteContext({ modules: { bottom_blocks: { enabled: false, presets: [] } } }),
     isRepost: false,
   });
   const html = result.lines.join('\n');
@@ -457,63 +457,101 @@ test('网站什么是系列 URL 导入：联系区即使是最后一节也按信
   assert.doesNotMatch(html, /text-align: center;">本文作者/, '文末作者边界不能被误并入联系信息块');
 });
 
-test('网站页脚库：无 active_segments 时使用 active preset 的 segments 渲染 BD 名片', () => {
-  // WHY：ft-series 默认页脚库已经是 presets 结构；渲染器若只读旧 active_segments，
-  // 网站底部 BD 名片/商务合作会整体不出现。
+test('网站底部拖尾：按 active_preset_id 渲染对应方案的 BD 名片', () => {
   const result = template.processBlocks({
     title: '页脚样例',
     blocks: [{ k: 'txt', runs: [{ type: 'txt', text: '正文。' }] }],
   }, {
     context: siteContext({
       modules: {
-        fbif_footer: {
+        bottom_blocks: {
+          schema_version: 2,
           enabled: true,
           active_preset_id: 'p1',
-          segment_order: ['bd_card'],
-          segments: { bd_card: { html_lines: ['<p>BD名片出现</p>'] } },
-          presets: [{ id: 'p1', name: '默认', segments: { tip: false, bd_card: true } }],
+          presets: [{
+            id: 'p1',
+            name: '默认',
+            tip_mode: 'never',
+            order: ['bd_card'],
+            blocks: {
+              bd_card: { type: 'rich_html', enabled: true, fields: { html_lines: ['<p>BD名片出现</p>'] } },
+            },
+          }],
         },
       },
     }),
     isRepost: false,
   });
   const html = result.lines.join('\n');
-  assert.match(html, /BD名片出现/, 'active preset 勾选的 bd_card 必须渲染');
+  assert.match(html, /BD名片出现/, 'active preset 启用的 bd_card 必须渲染');
 });
 
-test('网站页脚库：active_segments 残留时仍以 active preset 为准', () => {
-  // WHY：规则从旧结构迁移到 presets 后，浏览器本地或旧规则可能残留 active_segments；
-  // 新旧字段共存时若优先旧字段，BD 名片会在别的文章上再次漏渲。
+test('网站底部拖尾：来源号命中 match_sources 时自动切换至对应拖尾方案并抑制提示声明', async () => {
+  const { SITE_BOTTOM_BLOCKS_DEFAULT, ASSET_LIBRARY_DEFAULT } = await import('../public/js/footer-segments-defaults.js');
   const result = template.processBlocks({
-    title: '页脚迁移样例',
+    title: '展会项目推文样例',
+    source_name: 'FBIF食品创新展',
     blocks: [{ k: 'txt', runs: [{ type: 'txt', text: '正文。' }] }],
   }, {
     context: siteContext({
       modules: {
-        fbif_footer: {
-          enabled: true,
-          active_segments: { tip: false, bd_card: false },
-          active_preset_id: 'p1',
-          segment_order: ['bd_card'],
-          segments: { bd_card: { html_lines: ['<p>BD名片按 preset 出现</p>'] } },
-          presets: [{ id: 'p1', name: '默认', segments: { tip: false, bd_card: true } }],
-        },
+        asset_library: ASSET_LIBRARY_DEFAULT,
+        bottom_blocks: { ...SITE_BOTTOM_BLOCKS_DEFAULT, enabled: true },
       },
     }),
     isRepost: false,
   });
   const html = result.lines.join('\n');
-  assert.match(html, /BD名片按 preset 出现/, '新 preset 必须压过旧 active_segments 残留值');
+  assert.match(html, /关注FBIF食品创新展/, '应命中项目推文方案的展会关注标题');
+  assert.match(html, /fbif-expo-qr\.jpg/, '应输出展会二维码素材');
+  assert.match(html, /关注FBIF食品饮料创新公众号/, '应输出公众号二维码标题');
+  assert.match(html, /fbif-mp-qr\.jpg/, '应输出公众号二维码素材');
+  assert.doesNotMatch(html, /商务合作/, '项目推文方案不输出常规商务合作块');
+  assert.doesNotMatch(html, /<strong>提示：<\/strong>/, '项目推文原创 不输出提示声明');
 });
 
-test('网站页脚库：BD 名片片段使用传入的素材引用渲染，支持当前文章选择覆盖', () => {
-  // WHY：用户需要自己选择本篇 BD 名片。选择器只应替换 ft-series 网站页脚库里的 bd_card
-  // asset 引用，渲染器仍走素材库解析，不硬编码图片 URL。
+test('网站底部拖尾：编辑器手选「转载」（manualStrategy=repost）可覆盖原稿原创判定并按 tip_mode=repost_only 补出转载声明', async () => {
+  const { SITE_BOTTOM_BLOCKS_DEFAULT, ASSET_LIBRARY_DEFAULT } = await import('../public/js/footer-segments-defaults.js');
+  const result = template.processBlocks({
+    title: '展会项目推文样例',
+    source_name: 'FBIF食品创新展',
+    provenance: { original: true, source: 'FBIF食品创新展' },
+    blocks: [{ k: 'txt', runs: [{ type: 'txt', text: '正文。' }] }],
+  }, {
+    context: siteContext({
+      modules: {
+        asset_library: ASSET_LIBRARY_DEFAULT,
+        bottom_blocks: { ...SITE_BOTTOM_BLOCKS_DEFAULT, enabled: true },
+      },
+    }),
+    isRepost: true,
+    manualStrategy: 'repost',
+  });
+  const html = result.lines.join('\n');
+  assert.equal(result.siteIsRepost, true, '手选转载后 siteIsRepost 应为 true');
+  assert.equal(result.footerPresetId, 'project-article', '仍应命中项目推文方案');
+  assert.match(html, /本文为转载文章/, '项目推文切到转载后应输出转载出处声明');
+  assert.match(html, /关注FBIF食品创新展/, '项目推文两张二维码仍应保留');
+});
+
+test('网站底部拖尾：BD 名片区块支持单篇素材引用覆盖', () => {
   const result = template.processBlocks({
     title: 'BD 名片选择样例',
     blocks: [{ k: 'txt', runs: [{ type: 'txt', text: '正文。' }] }],
   }, {
     context: siteContext({
+      _bottomBlocksOverride: {
+        enabled: true,
+        show_tip: false,
+        overrides: {
+          bd_card: {
+            enabled: true,
+            fields: {
+              html_lines: ['<p><img class="mc-img" src="{{asset#ftss_bd_tiki}}" alt="BD名片" width="600" /></p>'],
+            },
+          },
+        },
+      },
       modules: {
         asset_library: {
           assets: [
@@ -521,16 +559,26 @@ test('网站页脚库：BD 名片片段使用传入的素材引用渲染，支�
             { id: 'ftss_bd_tiki', label: 'BD名片 Tiki', url: '/assets/ft-series/bd/tiki.png', scope: 'global' },
           ],
         },
-        fbif_footer: {
+        bottom_blocks: {
+          schema_version: 2,
           enabled: true,
           active_preset_id: 'p1',
-          segment_order: ['bd_card'],
-          segments: {
-            bd_card: {
-              html_lines: ['<p><img class="mc-img" src="{{asset#ftss_bd_tiki}}" alt="BD名片" width="600" /></p>'],
+          presets: [{
+            id: 'p1',
+            name: '默认',
+            tip_mode: 'never',
+            order: ['bd_card'],
+            blocks: {
+              bd_card: {
+                frontend_editable: true,
+                type: 'rich_html',
+                enabled: true,
+                fields: {
+                  html_lines: ['<p><img class="mc-img" src="{{asset#ftss_bd_soso}}" alt="BD名片" width="600" /></p>'],
+                },
+              },
             },
-          },
-          presets: [{ id: 'p1', name: '默认', segments: { tip: false, bd_card: true } }],
+          }],
         },
       },
     }),
@@ -776,7 +824,7 @@ test('网站 URL 导入：目录条目渲染为普通段落且条目间无空行
       hBlock('食品包装为什么需要“轻量化”方案？'),
       txtBlock('正文内容段。'),
     ],
-  }, { context: siteContext({ modules: { fbif_footer: { enabled: false } } }), isRepost: false });
+  }, { context: siteContext({ modules: { bottom_blocks: { enabled: false, presets: [] } } }), isRepost: false });
   const html = result.lines.join('\n');
   assert.match(html, /<h2[^>]*>目录<\/h2>/, '「目录」二字保持 h2');
   assert.doesNotMatch(html, /<h2[^>]*>一、食品包装为什么需要“轻量化”方案？<\/h2>/, '目录条目不得升级 h2');
@@ -804,7 +852,7 @@ test('网站 URL 导入：规范标题2「1、2、3」渲成 h3，不进一级�
       txtBlock('难点三正文。'),
       hBlock('结语'),
     ],
-  }, { context: siteContext({ modules: { fbif_footer: { enabled: false } } }), isRepost: false });
+  }, { context: siteContext({ modules: { bottom_blocks: { enabled: false, presets: [] } } }), isRepost: false });
   const html = result.lines.join('\n');
   assert.match(html, /<h2[^>]*>全行业卷价格，它为什么卷不动了<\/h2>/, '无序号章节句是标题1 / h2');
   assert.match(html, /<h2[^>]*>创业三大“地狱级”难题<\/h2>/);
@@ -828,7 +876,7 @@ test('网站 URL 导入：（一）编号标题升 h3 且括号半角化（反�
       hBlock('（二）在“少用料”和“够好用”之间找到平衡点'),
       txtBlock('又一段。'),
     ],
-  }, { context: siteContext({ modules: { fbif_footer: { enabled: false } } }), isRepost: false });
+  }, { context: siteContext({ modules: { bottom_blocks: { enabled: false, presets: [] } } }), isRepost: false });
   const html = result.lines.join('\n');
   assert.match(html, /<h3[^>]*>\(一\)包装减量正在从“理念”变成“经营问题”<\/h3>/, '（一）应为 h3 且括号半角');
   assert.match(html, /<h3[^>]*>\(二\)在“少用料”和“够好用”之间找到平衡点<\/h3>/);
@@ -846,7 +894,7 @@ test('网站 URL 导入：二维码 150、纵图长边 375（反馈问题十一/
       { k: 'img', src: 'https://mmbiz.qpic.cn/square.png', dataW: '1080', dataRatio: '1' },
       { k: 'img', src: 'https://mmbiz.qpic.cn/landscape.png', dataW: '1080', dataRatio: '0.75' },
     ],
-  }, { context: siteContext({ modules: { fbif_footer: { enabled: false } } }), isRepost: false });
+  }, { context: siteContext({ modules: { bottom_blocks: { enabled: false, presets: [] } } }), isRepost: false });
   const html = result.lines.join('\n');
   assert.match(html, /qr\.png[^>]*width="150"/, '近正方形小图按二维码 150');
   assert.match(html, /portrait\.png[^>]*width="368"/, '840×856 纵图宽 368（高 375）');
@@ -864,7 +912,7 @@ test('网站 URL 导入：商务合作导联行渲染 14px 斜体灰、链接保
         { type: 'link', text: '上海艾录商务合作联系方式', href: 'https://www.foodtalks.cn/company/ailu/contact' },
       ] },
     ],
-  }, { context: siteContext({ modules: { fbif_footer: { enabled: false } } }), isRepost: false });
+  }, { context: siteContext({ modules: { bottom_blocks: { enabled: false, presets: [] } } }), isRepost: false });
   const html = result.lines.join('\n');
   assert.match(
     html,
@@ -990,7 +1038,7 @@ test('网站默认包：justify_paragraphs=false 不等于 ft-series 身份', ()
       textPara('地址1：总部生产基地'),
     ],
     imgCache: { 'head.jpeg': 'blob:head' },
-    context: siteContext({ justify_paragraphs: false, modules: { fbif_footer: { enabled: false } } }),
+    context: siteContext({ justify_paragraphs: false, modules: { bottom_blocks: { enabled: false, presets: [] } } }),
     isRepost: false,
   });
   const html = result.lines.join('\n');

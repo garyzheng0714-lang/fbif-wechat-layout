@@ -15,12 +15,13 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const fbifRules = JSON.parse(await readFile(new URL('./fixtures/render-service-rules-fbif.json', import.meta.url), 'utf8'));
+const wowFoodRules = { preset: { id: 'wowfood-default', version: 1,
+  ...JSON.parse(await readFile(new URL('../api/testdata/rule-presets/wowfood-default.json', import.meta.url), 'utf8')) } };
 const ftRules = JSON.parse(await readFile(new URL('./fixtures/render-service-rules-ft-default.json', import.meta.url), 'utf8'));
 // 服务端默认种子的页脚是关的（enabled=false，由运营在规则后台开启）；生产 ft-default 的
 // 运营态是开启的（页脚完整输出是用户 2026-05-31 裁定的产品合同）。测试要守的是
 // 「页脚开启时 bottom_blocks 主路径正确渲染」，故桩里显式开启，模拟运营态。
 ftRules.preset.config.modules.bottom_blocks.enabled = true;
-ftRules.preset.config.modules.fbif_footer.enabled = true; // tip 片段开关挂在页脚库上
 fbifRules.preset.version = 1;
 ftRules.preset.version = 1;
 // 守网站 behavior 原始结构：这些字段不在公众号 normalizeRuleBehavior schema 里。
@@ -45,7 +46,7 @@ globalThis.fetch = async (url) => {
   }
   if (account === 'ft-default') return { ok: true, json: async () => liveFtRules };
   if (account === 'ft-series') return { ok: true, json: async () => liveFtSeriesRules };
-  if (account === 'wowfood') return { ok: true, json: async () => fbifRules };
+  if (account === 'wowfood') return { ok: true, json: async () => wowFoodRules };
   return { ok: false, json: async () => ({}) };
 };
 
@@ -654,6 +655,35 @@ test('ft-series：规则包 ID 映射到网站渲染器与 ft-series 规则账�
   assert.match(result.html, /color: #888888|color: rgb\(136, 136, 136\)/i);
 });
 
+test('ft-default：原创来源号为 FBIF食品创新展 时自动匹配项目推文并隐藏提示声明', async () => {
+  const { config, behavior } = JSON.parse(await readFile(new URL('../api/testdata/rule-presets/ft-default-v1.json', import.meta.url), 'utf8'));
+  const ruleSnapshot = {
+    account_id: 'ft-default',
+    preset_id: 'ft-default-v1',
+    revision: 23,
+    config,
+    behavior,
+    config_hash: renderRuleConfigHash(config, behavior),
+  };
+  const result = await renderArticle({
+    ...SAMPLE_ARTICLE,
+    packId: 'ft-default',
+    sourceName: 'FBIF食品创新展',
+    isRepost: false,
+    ruleMode: 'exact',
+    ruleSnapshot,
+  });
+  assert.match(result.html, /关注FBIF食品创新展/);
+  assert.match(result.html, /fbif-expo-qr\.jpg/);
+  assert.match(result.html, /关注FBIF食品饮料创新公众号/);
+  assert.match(result.html, /fbif-mp-qr\.jpg/);
+  assert.match(result.html, /FoodTalks logo/);
+  assert.match(result.html, /点击获取更多/);
+  assert.doesNotMatch(result.html, /商务合作/);
+  assert.doesNotMatch(result.html, /加入微信群/);
+  assert.doesNotMatch(result.html, /<strong>提示：<\/strong>|<em><span[^>]*>提示：<\/span><\/em>/);
+});
+
 async function withRepostLists(blocks, lists = {}, options = {}) {
   const { config, behavior } = JSON.parse(await readFile(new URL('../api/testdata/rule-presets/ft-default-v1.json', import.meta.url)));
   Object.assign(behavior.lists, lists);
@@ -791,4 +821,17 @@ test('推荐栏目按成组卡片识别，保留交错的版权，单张图或�
     assert.match(result.html, /one\.jpg/);
     assert.match(result.layout_notice, /推广/);
   }
+});
+
+test('自动发布按本篇方案校验素材，缺图时给出方案、区块和素材编号', async () => {
+  const { config, behavior } = JSON.parse(await readFile(new URL('../api/testdata/rule-presets/ft-default-v1.json', import.meta.url), 'utf8'));
+  config.modules.asset_library.assets = config.modules.asset_library.assets.filter(a => a.id !== 'ft_footer_fbif_expo_qr');
+  const ruleSnapshot = {
+    account_id: 'ft-default', preset_id: 'ft-default-v1', revision: 23, config, behavior,
+    config_hash: renderRuleConfigHash(config, behavior),
+  };
+  const request = { ...SAMPLE_ARTICLE, packId: 'ft-default', ruleSnapshot, ruleMode: 'exact', sourceName: 'FBIF 食品创新展' };
+  await assert.rejects(renderArticle(request), e => e.status === 422 && /project-article.*follow_expo.*ft_footer_fbif_expo_qr/.test(e.message));
+  assert.match((await renderArticle({ ...request, sourceName: '' })).html, /商务合作/);
+  assert.doesNotMatch((await renderArticle({ ...request, withFooter: false })).html, /关注FBIF/);
 });

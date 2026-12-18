@@ -207,10 +207,12 @@ func defaultRuleAccounts(now string) map[string]ruleAccount {
 // 仅覆盖 ft-default-v1。
 // ft-default v21、foodtalks-mp v18：FoodTalks 投稿单独加链接，转公众号时识别新的页脚起点。
 // ft-default v22：转载识别词表，手工导入和自动转载共用。
-const currentBuiltinRuleVersion = 22
+// ft-default v23、ft-series v17（2026-12-18）：
+// 退役 FoodTalks 旧版 fbif_footer 页脚内容库，统一进 bottom_blocks 多套拖尾方案并内置「项目推文」与两张 FBIF 二维码素材。
+const currentBuiltinRuleVersion = 23
 const defaultBuiltinRuleVersion = 16
 const fbifBuiltinRuleVersion = 21
-const ftSeriesSiteBuiltinRuleVersion = 16
+const ftSeriesSiteBuiltinRuleVersion = 17
 const foodTalksMpBuiltinRuleVersion = 18
 
 func builtinVersionForDefaultRule(id string) int {
@@ -273,8 +275,8 @@ func defaultRuleDefinitions(now string) map[string]ruleDefinition {
 		},
 		foodTalksSiteDefaultRulePresetID: {
 			ID:          foodTalksSiteDefaultRulePresetID,
-			Name:        "FoodTalks 网站默认规则",
-			Description: "FoodTalks 网站排版的独立默认参数（基于 8 篇真实文章采样）",
+			Name:        "FoodTalks 默认规则",
+			Description: "FoodTalks 常规资讯排版默认参数（含常规拖尾、项目推文和简版拖尾）",
 			Versions: []rulePresetVersion{{
 				Version:   1,
 				Config:    defaultFoodTalksSiteRuleConfig(),
@@ -285,8 +287,8 @@ func defaultRuleDefinitions(now string) map[string]ruleDefinition {
 		},
 		foodTalksSeriesSiteDefaultRulePresetID: {
 			ID:          foodTalksSeriesSiteDefaultRulePresetID,
-			Name:        "网站·什么是系列默认规则",
-			Description: "FoodTalks 网站「什么是系列」排版默认（正文#333333/灰#7f7f7f/表头#01396a/框线#7f7f7f/参考16px + 商务合作版块）",
+			Name:        "FoodTalks·什么是系列默认规则",
+			Description: "FoodTalks「什么是系列」版式默认（正文#333333/灰#7f7f7f/表头#01396a/框线#7f7f7f/参考16px + 商务合作拖尾）",
 			Versions: []rulePresetVersion{{
 				Version:   1,
 				Config:    defaultFoodTalksSeriesSiteRuleConfig(),
@@ -322,6 +324,7 @@ func defaultRuleDefinitions(now string) map[string]ruleDefinition {
 	}
 	for id, d := range defs {
 		d.BaselineID = id
+		d.SiteFooterMigrated = id == foodTalksSiteDefaultRulePresetID
 		d.BuiltinVersion = builtinVersionForDefaultRule(id)
 		defs[id] = d
 	}
@@ -369,55 +372,6 @@ func defaultFoodTalksSiteRuleConfig() map[string]any {
 		},
 		"modules":                builtinRuleModules(foodTalksSiteDefaultRulePresetID),
 		"unpublish_window_hours": "8",
-	}
-}
-
-// defaultFBIFFooterModule 返回页脚库的服务端默认种子（规则后台可编辑、可增删预设）。
-// 与前端 public/js/footer-segments-defaults.js 的降级常量保持一致；真相以 /api/rules 为准。
-func defaultFBIFFooterModule() map[string]any {
-	seg := func(lines ...string) map[string]any {
-		arr := make([]any, len(lines))
-		for i, l := range lines {
-			arr[i] = l
-		}
-		return map[string]any{"html_lines": arr}
-	}
-	return map[string]any{
-		// 默认开启：红线 #20 要求网站页脚由工具完整输出六段。此前默认 false，
-		// 页脚只能靠前台单篇 override（localStorage）打开——老浏览器存过状态的人看得到，
-		// 换电脑 / 清缓存 / 新同事第一次用就静默丢页脚，而侧栏开关仍显示开启。
-		"enabled":          true,
-		"active_preset_id": "fbif-original",
-		"segment_order":    []any{"biz_coop", "join_group", "follow_account", "logo", "more_info"},
-		"segments": map[string]any{
-			"biz_coop": seg(
-				`<p style="text-align: left;"><em><span style="color: #7f7f7f; font-size: 14px;"><a style="text-decoration: underline; color: #105b89;" href="https://mp.foodtalks.cn/" target="_blank" rel="noopener">资讯投稿</a>欢迎点击提交，商务合作请查看&ldquo;<a style="text-decoration: underline; color: #105b89;" href="https://www.foodtalks.cn/news/30752" target="_blank" rel="noopener">FoodTalks商务合作方案</a>&rdquo;，并联系Bobo。</span></em></p>`,
-				`<p><img class="mc-img" style="display: block; margin-left: auto; margin-right: auto; max-width: 100%; height: auto;" src="`+assetRefID("ft_footer_bobo_card")+`" alt="Bobo二维码" width="600" /></p>`,
-			),
-			"join_group": seg(
-				`<p style="color: #01396a; font-size: 20px;"><strong>加入微信群</strong></p>`,
-				`<p><br /></p>`,
-				`<p><img class="mc-img" style="display: block; margin-left: auto; margin-right: auto;" src="`+assetRefID("ft_footer_group_qr")+`" alt="00" width="600" height="267" /></p>`,
-				`<p style="text-align: left;"><em><span style="color: #7f7f7f; font-size: 14px;">*如遇二维码失效无法加群，请联系工作人员Lemon（微信号：FBIF_Lemon）。</span></em></p>`,
-			),
-			"follow_account": seg(
-				`<p style="color: #01396a; font-size: 20px;"><strong>关注公众号</strong></p>`,
-				`<p><br /></p>`,
-				`<p><img class="mc-img" style="display: block; margin-left: auto; margin-right: auto;" src="`+assetRefID("ft_footer_account_qr")+`" alt="" width="600" height="221" /></p>`,
-			),
-			"logo": seg(
-				`<p><img style="max-width: 100%; height: 27px; width: 126px;" src="` + assetRefID("ft_footer_logo") + `" alt="FoodTalks logo" width="130" height="27" border="0" /></p>`,
-			),
-			"more_info": seg(
-				`<p>点击获取更多<a style="text-decoration: underline; color: #105b89;" href="https://www.foodtalks.cn/" target="_blank" rel="noopener">全球食品资讯</a></p>`,
-			),
-		},
-		"presets": []any{
-			map[string]any{"id": "fbif-original", "name": "FBIF原创完整页脚", "segments": map[string]any{"tip": true, "biz_coop": true, "join_group": true, "follow_account": true, "logo": true, "more_info": true}},
-			map[string]any{"id": "repost-simple", "name": "转载简版（提示+商务）", "segments": map[string]any{"tip": true, "biz_coop": true, "join_group": false, "follow_account": false, "logo": false, "more_info": false}},
-			map[string]any{"id": "tip-only", "name": "仅提示声明", "segments": map[string]any{"tip": true, "biz_coop": false, "join_group": false, "follow_account": false, "logo": false, "more_info": false}},
-			map[string]any{"id": "none", "name": "无页脚", "segments": map[string]any{"tip": false, "biz_coop": false, "join_group": false, "follow_account": false, "logo": false, "more_info": false}},
-		},
 	}
 }
 
@@ -506,7 +460,7 @@ func foodTalksSiteBaseBehavior() map[string]any {
 // static.foodtalks.cn「什么是」成品逐元素核对(2026-06-08，依据《Foodtalks【什么是系列】排版要求》)：
 // 正文 #333333、灰字(图注/参考/署名) #7f7f7f、表格框线 #7f7f7f、表头 #01396a、参考来源 16px。
 // muted #7f7f7f 是系列原生色，区别于 ft-default 的 #888888(红线#19 针对搬运文)；物理隔离=不动 ft-default。
-// 商务合作底部版块走 modules.fbif_footer/bottom_blocks（后续块覆盖），此处仅定样式真值。
+// 商务合作底部版块走 modules.bottom_blocks（后续块覆盖），此处仅定样式真值。
 func defaultFoodTalksSeriesSiteRuleConfig() map[string]any {
 	cfg := defaultFoodTalksSiteRuleConfig()
 	cfg["text_color"] = "#333333"
@@ -519,8 +473,6 @@ func defaultFoodTalksSeriesSiteRuleConfig() map[string]any {
 	cfg["table_border_color"] = "#7f7f7f"
 	cfg["table_font_size"] = "15"
 	cfg["justify_paragraphs"] = false // 系列正文/标题/参考裸标签（8 篇成品 justify=0，样式靠后台 CSS）
-	// 页脚是「什么是系列商务合作」版块（fbif_footer，素材见 defaultFtSeriesSiteCoopAssets）；bottom_blocks 为空，
-	// 因为 foodtalks-site.js 底部优先走 bottom_blocks、有了就不看 fbif_footer（rule_modules.go）。
 	cfg["modules"] = builtinRuleModules(foodTalksSeriesSiteDefaultRulePresetID)
 	return cfg
 }

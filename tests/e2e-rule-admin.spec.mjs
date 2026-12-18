@@ -13,12 +13,13 @@
  * Run: npx playwright test tests/e2e-rule-admin.spec.mjs --reporter=list
  */
 
+import fs from 'node:fs';
 import { test, expect } from '@playwright/test';
 import { BASE, E2E_USER, avatarButton, chooseAccount, openAdminSection, openEditor, pasteIntoImportBox, previewBody, TINY_PNG, copyButton, readClipboard } from './e2e-editor.mjs';
 import { loginAs, loginAsRuleAdmin } from './e2e-login.mjs';
 
 const SANDBOX_ACCOUNT = 'FoodTalks什么是系列';
-const SITE_ACCOUNT = '网站默认';
+const SITE_ACCOUNT = 'FoodTalks';
 // 管理员不是超级管理员：权限管理那页看不到。测试服务每次从空库起，失败任务那页是空状态。
 const ADMIN_SECTIONS = ['账号', '排版规则', '素材库', '发布链路'];
 const EMPTY_SECTIONS = [{ label: '失败任务', empty: '没有失败的任务' }];
@@ -243,8 +244,9 @@ test.describe('规则后台 — 端到端覆盖', () => {
     await expect(page).toHaveURL(/account=ft-default/);
     // 去后台时编辑页藏着不拆，它左栏也有账号名，只认后台页面上看得见的那个
     await expect(page.getByText(SITE_ACCOUNT, { exact: true }).filter({ visible: true }).first()).toBeVisible();
-    // 网站账号的规则有「页脚内容库」，没有公众号才有的「文章默认方案」。页签没有 tab 角色，按字找。
-    await expect(page.getByText('页脚内容库', { exact: true })).toBeVisible();
+    // FoodTalks 账号的规则统一使用多方案「底部拖尾」，旧版「页脚内容库」已退役，也没有公众号才有的「文章默认方案」。
+    await expect(page.getByText('底部拖尾', { exact: true })).toBeVisible();
+    await expect(page.getByText('页脚内容库', { exact: true })).toHaveCount(0);
     await expect(page.getByText('文章默认方案', { exact: true })).toHaveCount(0);
 
     expect(problems, `网站渠道后台不得报错：${problems.join(' | ')}`).toEqual([]);
@@ -271,6 +273,135 @@ test.describe('规则后台 — 端到端覆盖', () => {
     await expect(page.getByText('1 处没保存')).toBeVisible();
 
     expect(problems, `页脚默认结构编辑不得报错：${problems.join(' | ')}`).toEqual([]);
+    await context.close();
+  });
+
+  test('FoodTalks 单层账号收口、版式切换、来源号自动匹配项目推文与后台多套拖尾方案管理', async ({ browser }) => {
+    const { context, page, problems } = await adminPage(browser);
+    await context.grantPermissions(['clipboard-write', 'clipboard-read']);
+    await page.route('https://static.foodtalks.cn/**', route => route.fulfill({ contentType: 'image/png', body: TINY_PNG }));
+
+    await openEditor(page, '/ft/ft-default');
+    // 打开左上角账号菜单：只列出 4 个公众号 + 1 个 FoodTalks，不堆砌「什么是系列」或「项目推文」
+    await page.getByRole('combobox').first().focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByText('FBIF食品饮料创新', { exact: true }).last()).toBeVisible();
+    await expect(page.getByText('FoodTalks', { exact: true }).last()).toBeVisible();
+    await expect(page.getByText('FoodTalks·什么是系列', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('项目推文', { exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+
+    // 导入来源号为 FBIF食品创新展 的原创推文链接：正文里的普通「提示：」必须保留，文末版权声明关闭，输出两张蓝色二维码横幅
+    await page.route(url => url.pathname === '/api/fetch-article', route => route.fulfill({
+      json: {
+        source_name: 'FBIF食品创新展',
+        title: 'FBIF2026食品创新展议程公布',
+        provenance: { original: true, source: 'FBIF食品创新展' },
+        blocks: [
+          { k: 'txt', runs: [{ type: 'txt', text: '展会定于上海举办，汇聚全球食品创新力量。' }] },
+          { k: 'txt', runs: [{ type: 'txt', text: '今年设置包装、乳品、饮料与配料等专题展区，预计吸引数万名专业观众到场交流合作。' }] },
+          { k: 'txt', runs: [{ type: 'txt', text: '提示：现场观众请携带身份证原件入场。' }] },
+        ],
+      },
+    }));
+    await pasteIntoImportBox(page, 'https://mp.weixin.qq.com/s/fbif-expo-article');
+    await expect(previewBody(page)).toContainText('关注FBIF食品创新展', { timeout: 15000 });
+    await expect(previewBody(page)).toContainText('关注FBIF食品饮料创新公众号');
+    await expect(previewBody(page)).toContainText('现场观众请携带身份证原件入场');
+    await expect(previewBody(page)).not.toContainText('本文为FBIF食品饮料创新');
+    await expect(previewBody(page)).not.toContainText('商务合作');
+
+    // 排版设置卡必须在文章顶部信息卡前面，首屏就能选拖尾方案
+    const settingsBox = await page.getByRole('region', { name: '排版设置' }).boundingBox();
+    const metaBox = await page.getByRole('region', { name: '文章顶部信息' }).boundingBox();
+    expect(settingsBox.y).toBeLessThan(metaBox.y);
+
+    // 验证两张新入库的蓝底二维码真实加载解码（naturalWidth > 500）
+    const qrDims = await previewBody(page).evaluate(root =>
+      [...root.querySelectorAll('img')]
+        .filter(img => (img.getAttribute('src') || '').includes('/assets/foodtalks-site/'))
+        .map(img => ({ src: img.getAttribute('src'), complete: img.complete, w: img.naturalWidth, h: img.naturalHeight }))
+    );
+    expect(qrDims).toHaveLength(2);
+    for (const qr of qrDims) {
+      expect(qr.complete, `${qr.src} 应加载完成`).toBe(true);
+      expect(qr.w, `${qr.src} 真实宽度应大于 500`).toBeGreaterThan(500);
+    }
+
+    // 切到「转载」：项目推文按 tip_mode=repost_only 自动补出转载出处声明，同时保留两张项目二维码
+    const settingsRegion = page.getByRole('region', { name: '排版设置' });
+    await settingsRegion.getByRole('radio', { name: '转载', exact: true }).locator('xpath=ancestor::label[1]').click();
+    await expect(previewBody(page)).toContainText('本文为转载文章');
+    await expect(previewBody(page)).toContainText('关注FBIF食品创新展');
+    await settingsRegion.getByRole('radio', { name: '原创', exact: true }).locator('xpath=ancestor::label[1]').click();
+    await expect(previewBody(page)).not.toContainText('本文为转载文章');
+
+    const pageCheckPath = new URL('../../design.md/tools/page-check.js', import.meta.url);
+    const runPageCheck = async label => {
+      if (!fs.existsSync(pageCheckPath)) return [];
+      const script = fs.readFileSync(pageCheckPath, 'utf8');
+      const report = await page.evaluate(code => (0, eval)(code), script);
+      const failures = String(report).split('\n').filter(line => line.trim().startsWith('✗'));
+      console.log(`[page-check ${label}]\n${failures.length ? failures.join('\n') : '0 failures'}`);
+      return failures;
+    };
+    const editorCheckFailures = await runPageCheck('ft-editor-project-article');
+
+    // 左栏版式切到「什么是系列」：地址切到 /ft/ft-series，左上角账号仍显示 FoodTalks
+    const seriesRadio = settingsRegion.getByRole('radio', { name: '什么是系列', exact: true }).locator('xpath=ancestor::label[1]');
+    await seriesRadio.click();
+    await expect(page).toHaveURL(/\/ft\/ft-series/);
+    await expect(page.getByRole('main').getByRole('complementary').getByText('FoodTalks', { exact: true }).first()).toBeVisible();
+
+    // 进规则后台：先核对「账号」页的版式标签，再进「排版规则」→ FoodTalks → 底部拖尾
+    await openAdminSection(page, '账号');
+    await expect(page.getByRole('table').getByText('常规资讯', { exact: true })).toBeVisible();
+    await expect(page.getByRole('table').getByText('什么是系列', { exact: true })).toBeVisible();
+
+    await openAdminSection(page, '排版规则');
+    await chooseAccount(page, SITE_ACCOUNT);
+    await page.getByText('底部拖尾', { exact: true }).click();
+    if (await page.getByRole('radio', { name: '什么是系列', exact: true }).isChecked()) {
+      await expect(page.getByRole('tab', { name: '什么是系列商务合作', exact: true })).toBeVisible();
+      await page.getByRole('radio', { name: '常规资讯', exact: true }).locator('xpath=ancestor::label[1]').click();
+    }
+    // 默认 3 套方案：常规拖尾、项目推文、简版拖尾
+    await expect(page.getByRole('tab', { name: '常规拖尾', exact: true })).toBeVisible();
+    await expect(page.getByRole('tab', { name: '项目推文', exact: true })).toBeVisible();
+    await expect(page.getByRole('tab', { name: '简版拖尾', exact: true })).toBeVisible();
+    await page.getByRole('tab', { name: '项目推文', exact: true }).click();
+    // 右侧固定白底预览：原创无声明、点转载出现真实转载声明、二维码解码宽度 > 500
+    await expect(page.getByLabel('底部拖尾预览')).not.toContainText('提示：');
+    await page.locator('.admin-blocks-preview').getByRole('radio', { name: '转载', exact: true }).locator('xpath=ancestor::label[1]').click();
+    await expect(page.getByLabel('底部拖尾预览')).toContainText('本文为转载文章');
+    await page.locator('.admin-blocks-preview').getByRole('radio', { name: '原创', exact: true }).locator('xpath=ancestor::label[1]').click();
+    // 展开第一行（关注FBIF食品创新展）核对字段表单与预览图片
+    await page.getByRole('button', { name: '展开子表' }).first().click();
+    await expect.poll(() =>
+      page.getByLabel('底部拖尾预览').evaluate(root =>
+        [...root.querySelectorAll('img')]
+          .filter(img => (img.getAttribute('src') || '').includes('/assets/foodtalks-site/'))
+          .map(img => img.complete && img.naturalWidth > 500)
+      )
+    ).toEqual([true, true]);
+    const adminCheckFailures = await runPageCheck('admin-rules-bottom-blocks');
+
+    await page.getByRole('button', { name: '新增方案' }).click();
+    await expect(page.getByRole('textbox', { name: '方案名称' })).toHaveValue('新拖尾方案');
+    await page.getByRole('textbox', { name: '自动匹配来源号' }).fill('FBIF赛事动态');
+    await expect(page.getByLabel('底部拖尾预览')).toContainText('关注公众号');
+    await expect(page.getByText('1 处没保存')).toBeVisible();
+    await page.getByRole('button', { name: '撤销改动' }).click();
+
+    // 切去「素材库」核对新入库的两张 FBIF 二维码缩略图与引用保护
+    await openAdminSection(page, '素材库');
+    await expect(page.getByText('FBIF食品创新展二维码', { exact: true })).toBeVisible();
+    await expect(page.getByText('FBIF食品饮料创新二维码', { exact: true })).toBeVisible();
+    expect(editorCheckFailures.filter(line => /回弹|两块底色|遮挡|溢出/.test(line))).toEqual([]);
+    // 排除本仓库拷贝的旧版 lark-design Table 组件内部 th/td 背景行间距（待统一同步组件库），其余两块底色/回弹/遮挡/溢出必须为 0
+    expect(adminCheckFailures.filter(line => /回弹|遮挡|溢出/.test(line) || (/两块底色/.test(line) && !/lark-table-cell/.test(line)))).toEqual([]);
+
+    expect(problems, `FoodTalks 多套拖尾端到端不得报错：${problems.join(' | ')}`).toEqual([]);
     await context.close();
   });
 });

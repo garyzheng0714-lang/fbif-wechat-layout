@@ -1,7 +1,7 @@
 import { useState, type ComponentType } from 'react'
 import { accountParam, setAccountParam } from '../lib/route'
 import { AdminShellPage } from './AdminShellPage'
-import { PageState, confirmDiscard, useLeaveGuard } from './common'
+import { PageState, confirmDiscard, packDisplayLabel, useLeaveGuard } from './common'
 import { useAdminKernel, type AdminKernel, type RulesDoc } from './kernel'
 import { useRuleSession, useRulesDoc, type RuleSession } from './rules'
 
@@ -53,5 +53,14 @@ function Scoped({ k, doc, setDoc, page: Page }: { k: AdminKernel; doc: RulesDoc;
     writeAccountParam(id)
     return true
   }
-  return <Page k={k} doc={doc} accountID={accountID} accountName={s.pack?.accountName ?? accountID} s={s} switchAccount={switchAccount} />
+  return (
+    <Page
+      k={k}
+      doc={doc}
+      accountID={accountID}
+      accountName={s.pack ? packDisplayLabel(s.pack, k.RULE_PACKS) : accountID}
+      s={s}
+      switchAccount={switchAccount}
+    />
+  )
 }

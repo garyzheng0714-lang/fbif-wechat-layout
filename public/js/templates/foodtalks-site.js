@@ -7,16 +7,16 @@
 //   - 参考来源：ref-header / ref-item 分支，14px #888888 段落，保留作者原始 [n] 编号（不再自动补）
 //   - 链接：a 标签补 target="_blank" rel="noopener"
 //   - 作者署名 / 提示行：由 applyFoodTalksBehaviorWithReview 行为模板从文档中提升识别
-//   - 可选 FBIF 公众号原创页脚：config.modules.fbif_footer.enabled 开启时在文末追加
+//   - 底部拖尾：config.modules.bottom_blocks 多方案区块启用时在文末追加
 
 const assetQuery = new URL(import.meta.url).search;
 const { esc, escAttr, parseMdRuns, parseMdFrontmatter, markdownFileBlocks, markdownFileTitle, markdownImageLine } = await import('../parser.js' + assetQuery);
 // 逐字标点口径（挨着中文才转、括号成对转）在中性的 punctuation.js，与公众号的整段口径同一份行首序号、缩写定义。
 const { normalizeChinesePunctuation, pairedParens } = await import('../punctuation.js' + assetQuery);
-// 等价于: import { applyFoodTalksBehaviorWithReview, buildFooterHtml, ... } from '../rule-behavior-foodtalks.js'
+// 等价于: import { applyFoodTalksBehaviorWithReview, ... } from '../rule-behavior-foodtalks.js'
 // 用动态 import 是为了配合浏览器端的 cache-busting assetQuery
 const behaviorModule = await import('../rule-behavior-foodtalks.js' + assetQuery);
-const { applyFoodTalksBehaviorWithReview, buildFooterHtml, compileSiteRegex, pickSiteTipSourceUrl, isSeriesSiteConfig } = behaviorModule;
+const { applyFoodTalksBehaviorWithReview, buildSiteFooterTipElem, siteFooterContext, isOwnAccountName, compileSiteRegex, pickSiteTipSourceUrl, isSeriesSiteConfig } = behaviorModule;
 
 // ── 规则读取助手（红线下放：优先服务端 config / config.behavior，缺省/非法降级 const）──
 // behOf/behTemplate/behParamStr/behList 共享实现收敛到 rule-behavior-utils.js（架构体检 S6）。
@@ -41,7 +41,6 @@ const { decideSiteHeadings, resolveSiteHeadingLevel, hasExplicitDocxHeadings, is
 const interviewModule = await import('../site-interview.js' + assetQuery);
 const { markInterviewSpeakerPrefixes } = interviewModule;
 const { applySeriesContactLayout } = await import('../site-contact-layout.js' + assetQuery);
-const { activeFooterSegments } = await import('../site-footer-active.js' + assetQuery);
 const imageWidthModule = await import('../image-width.js' + assetQuery);
 const { adaptiveImageWidth } = imageWidthModule;
 // DOCX 内容结构分类与公众号共用一套（红线#19：两渲染器不互相 import，都只 import
@@ -53,8 +52,6 @@ const { renderTable: renderSharedTable } = tableModule;
 // 底部区块（统一模型）：中性编排器 + 网站渲染器（红线 #19：不 import 公众号渲染器）。
 const blockRenderModule = await import('../blocks/block-render.js' + assetQuery);
 const { renderBottomBlocksHtml } = blockRenderModule;
-const blockMergeModule = await import('../blocks/block-merge.js' + assetQuery);
-const { pickActivePreset } = blockMergeModule;
 const siteBlocksModule = await import('./site-blocks.js' + assetQuery);
 const { siteBlockRenderers } = siteBlocksModule;
 
@@ -587,9 +584,54 @@ function markSeriesAboutLogoImages(elems, config = {}) {
   return out;
 }
 
+function renderSiteTipLines(e, config) {
+  const lines = [];
+  // 两段式：第一段 "提示：" 独占一行（蓝色加粗斜体），第二段正文（灰色斜体）。
+  // 颜色/字号/标题文案均红线下放（config.tip_title_color/tip_font_size/tip_body_color
+  // + behavior.templates.tip_title_default），缺省降级 #01396a / 14 / #7f7f7f / 提示：。
+  const head = e.title || behTemplate(config, 'tip_title_default', '提示：');
+  const tipTitleColor = cfgColor(config, 'tip_title_color', '#01396a');
+  const tipBodyColor = cfgColor(config, 'tip_body_color', '#7f7f7f');
+  const tipFs = cfgNum(config, 'tip_font_size', 14);
+  lines.push(
+    '<p style="text-align: justify;">' +
+    `<strong><span style="color: ${tipTitleColor};"><em><span style="font-size: ${tipFs}px;">` +
+    esc(head) +
+    '</span></em></span></strong></p>'
+  );
+  // 第二段：正文（灰色斜体，保留链接）
+  const restRuns = e.rest_runs || e.runs || [];
+  const restInner = renderRuns(restRuns, config);
+  if (restInner) {
+    lines.push(
+      `<p style="text-align: justify;"><em><span style="font-size: ${tipFs}px; color: ${tipBodyColor};">` +
+      restInner +
+      '</span></em></p>'
+    );
+  }
+  return lines;
+}
+
+export function renderSiteTipPreviewHtml(config = {}, { isRepost = false, sourceName = '', title = '' } = {}) {
+  if (!siteFooterContext(config, { sourceName, isRepost }).tipState.enabled) return '';
+  const tip = buildSiteFooterTipElem(title, {
+    repost: isRepost, source: isRepost && !isOwnAccountName(sourceName) ? sourceName : '', behavior: config.behavior,
+  });
+  return formatSiteLines(renderSiteTipLines(tip, config), config).join('\n');
+}
+
+// 规则预览和成品共用段落对齐设置。什么是系列通常交给 FoodTalks 自己的 CSS。
+function formatSiteLines(lines, config) {
+  if (config?.justify_paragraphs !== false) return lines;
+  return lines.map(line => line
+    .replace(/<p style="text-align: justify;">/g, '<p>')
+    .replace(/(<h[1-6][^>]*?) style="text-align: justify;"/g, '$1')
+    .replace(/ ?text-align: justify;/g, ''));
+}
+
 // ---- 渲染主入口：把分类后的 elems 拼装成 HTML 行数组 ----
 
-function render(rawElems, config = {}, review) {
+function render(rawElems, config = {}, review, footerCtx = {}) {
   const elems = withoutSwipeHints(rawElems);
   const lines = [];
   let prevWasHeading = false;
@@ -679,10 +721,11 @@ function render(rawElems, config = {}, review) {
       continue;
     }
     if (e.k === 'tip') {
-      // 提示声明受页脚库勾选 active_segments.tip 控制：仅当用户显式取消勾选（=0）时不输出。
-      // 默认（未设 / 未配页脚）仍输出，保证转载版权声明默认在（基石所有文章都有）。
-      const ftSeg = activeFooterSegments(config.modules && config.modules.fbif_footer);
-      if (ftSeg && Object.prototype.hasOwnProperty.call(ftSeg, 'tip') && !ftSeg.tip) {
+      const { tipState } = footerCtx;
+      if ((e.synthetic || e.copyrightTip) && tipState.configured && !tipState.enabled) {
+        if (i === elems.length - 1 && lines.length > 0 && lines.at(-1) === BLANK_LINE) {
+          lines.pop();
+        }
         prevWasHeading = false;
         prevWasStandaloneLink = false;
         continue;
@@ -691,29 +734,7 @@ function render(rawElems, config = {}, review) {
       if (lines.length > 0 && lines.at(-1) !== BLANK_LINE && (!review || lines.at(-1) !== CENTER_BLANK_LINE)) {
         lines.push(BLANK_LINE);
       }
-      // 两段式：第一段 "提示：" 独占一行（蓝色加粗斜体），第二段正文（灰色斜体）。
-      // 颜色/字号/标题文案均红线下放（config.tip_title_color/tip_font_size/tip_body_color
-      // + behavior.templates.tip_title_default），缺省降级 #01396a / 14 / #7f7f7f / 提示：。
-      const head = e.title || behTemplate(config, 'tip_title_default', '提示：');
-      const tipTitleColor = cfgColor(config, 'tip_title_color', '#01396a');
-      const tipBodyColor = cfgColor(config, 'tip_body_color', '#7f7f7f');
-      const tipFs = cfgNum(config, 'tip_font_size', 14);
-      lines.push(
-        '<p style="text-align: justify;">' +
-        `<strong><span style="color: ${tipTitleColor};"><em><span style="font-size: ${tipFs}px;">` +
-        esc(head) +
-        '</span></em></span></strong></p>'
-      );
-      // 第二段：正文（灰色斜体，保留链接）
-      const restRuns = e.rest_runs || e.runs || [];
-      const restInner = renderRuns(restRuns, config);
-      if (restInner) {
-        lines.push(
-          `<p style="text-align: justify;"><em><span style="font-size: ${tipFs}px; color: ${tipBodyColor};">` +
-          restInner +
-          '</span></em></p>'
-        );
-      }
+      lines.push(...renderSiteTipLines(e, config));
       endedWithTip = true;
       prevWasHeading = false;
       prevWasStandaloneLink = false;
@@ -823,55 +844,25 @@ function render(rawElems, config = {}, review) {
     prevWasHeading = false;
   }
   const layoutNotice = review?.(elems, lines);
-  // 底部：统一区块模型（config.modules.bottom_blocks）优先；缺省回退历史页脚库（fbif_footer）。
-  // tip 提示声明不在此处——它走正文流（参考来源之后），由 behavior 提升为 tip elem 渲染。
+  // 底部拖尾：统一走多方案区块模型（config.modules.bottom_blocks）。
+  // tip 提示声明走正文流（参考来源之后），由 behavior 按方案 tip_mode 决定是否生成。
   const mods = config.modules || {};
   const bottomBlocks = mods.bottom_blocks;
-  // 防泄漏：mergeRuleDefaults 以公众号基线(含 mp 的 name_card bottom_blocks)为合并底，
-  // 无 bottom_blocks 的网站旧规则会被塞进公众号版。网站页脚段是 rich_html，故仅当存在
-  // rich_html 区块时才认其为「网站底部」走区块渲染；否则回退 fbif_footer（保住页脚）。
-  // 网站 v2 底部识别（统一打包）：取 active preset 的 blocks（复用 block-merge 的 pickActivePreset）。
-  // 仅含 rich_html 区块才认作「网站底部」——rich_html 是网站特有的页脚段类型，公众号 v2
-  // presets 是 text/image/spacer 原子、不含 rich_html，故据此区分「网站自己的底部」与
-  // 「mergeRuleDefaults 泄漏进来的公众号 bottom_blocks」。
-  const _ap = (bottomBlocks && typeof bottomBlocks === 'object') ? pickActivePreset(bottomBlocks) : {};
-  const bbActiveBlocks = (_ap && typeof _ap.blocks === 'object') ? _ap.blocks : null;
-  const bbIsSiteFooter = bbActiveBlocks && Object.keys(bbActiveBlocks).some(k => bbActiveBlocks[k] && bbActiveBlocks[k].type === 'rich_html');
-  if (bottomBlocks && typeof bottomBlocks === 'object' && bbIsSiteFooter) {
-    // 单篇覆盖由 engine-config.js siteEngineConfig 从 localStorage 映射进来（开关/排序/字段）。
-    const override = config._bottomBlocksOverride || {};
-    const footerHtml = renderBottomBlocksHtml(bottomBlocks, override, siteBlockRenderers(mods.asset_library, 'ft-default'));
+  const { preset: activePreset, override } = footerCtx;
+  if (activePreset.blocks) {
+    const footerHtml = renderBottomBlocksHtml(bottomBlocks, override, siteBlockRenderers(mods.asset_library, 'ft-default'), {
+      presetId: activePreset.id,
+    });
     if (footerHtml) {
-      // 正文以 tip 提示声明收尾时，它与底部首块（商务合作）同属一组声明，应连续无空行
-      // （红线#20）。仅当正文不是以 tip 收尾时才插正文→页脚分隔空行。
+      // 正文以 tip 提示声明收尾时，它与底部首块同属一组声明，连续无空行（红线#20）；
+      // 仅当正文不是以 tip 收尾时才插正文→页脚分隔空行。
       if (!endedWithTip && lines[lines.length - 1] !== BLANK_LINE && lines[lines.length - 1] !== CENTER_BLANK_LINE) {
         lines.push(BLANK_LINE);
       }
       lines.push(footerHtml);
     }
-  } else {
-    // 回退：历史页脚库渲染（与旧行为字节一致；bottom_blocks 缺省时仍可用）。
-    const footerCfg = mods.fbif_footer || {};
-    if (footerCfg.enabled) {
-      const footerHtml = buildFooterHtml(activeFooterSegments(footerCfg), footerCfg, mods.asset_library, 'ft-default');
-      if (footerHtml) {
-        if (!endedWithTip && lines[lines.length - 1] !== BLANK_LINE && lines[lines.length - 1] !== CENTER_BLANK_LINE) {
-          lines.push(BLANK_LINE);
-        }
-        lines.push(footerHtml);
-      }
-    }
   }
-  // 系列口径（config.justify_paragraphs===false）：FoodTalks「什么是」系列成品正文/标题/署名/参考
-  // 是裸标签（样式靠后台 CSS，8 篇成品 justify=0），去掉 ft-default 的 text-align: justify。
-  // ft-default 默认 justify=true → 不走此清理，输出字节不变（红线#19：网站内部共用渲染器，config 区分）。
-  if (config && config.justify_paragraphs === false) {
-    return { layoutNotice, lines: lines.map(l => l
-      .replace(/<p style="text-align: justify;">/g, '<p>')
-      .replace(/(<h[1-6][^>]*?) style="text-align: justify;"/g, '$1')
-      .replace(/ ?text-align: justify;/g, '')) };
-  }
-  return { lines, layoutNotice };
+  return { lines: formatSiteLines(lines, config), layoutNotice };
 }
 
 // 判断段是不是"独立链接段"：runs 里只有 1 个 link、其他没有可见内容（image 也算 hidden）
@@ -1081,14 +1072,14 @@ function classifyBlocks(data, opts = {}) {
 //   promoteCaptions  图下短段升图注
 function layoutSiteElems(elems, config, { behaviorOpts, decideHeadings = true, promoteCaptions = true }) {
   const normalized = applySeriesContactLayout(markTocEntries(normalizeWhatIsSeriesElems(elems, config)), config);
-  const { elems: prepared, review } = applyFoodTalksBehaviorWithReview(normalized, config, behaviorOpts);
+  const { elems: prepared, review, footerCtx } = applyFoodTalksBehaviorWithReview(normalized, config, behaviorOpts);
   const behaved = markInterviewSpeakerPrefixes(prepared);
   // 先做标题升级，render 与 headingN 都基于升级后的 elems —— 否则加粗段升级的
   // h2 不计入侧栏「标题」统计，会显示 0 误导用户（实际已正确输出）。
   const headed = decideHeadings ? decideSiteHeadings(behaved, headingOptsFromConfig(config)) : behaved;
   const promoted = promoteCaptions ? promoteImageCaptions(headed, buildCaptionOpts(config)) : headed;
   const finalElems = markSeriesAboutLogoImages(promoted, config);
-  return { ...render(finalElems, config, review), headingN: finalElems.filter(e => e.k === 'h').length };
+  return { ...render(finalElems, config, review, footerCtx), footerPresetId: footerCtx.preset.id, siteIsRepost: footerCtx.isRepost, headingN: finalElems.filter(e => e.k === 'h').length };
 }
 
 // 排版配置（engine-config.js siteEngineConfig）在调用方建的 RenderContext 里（render-context.js）。
@@ -1106,11 +1097,11 @@ export default {
   copyTarget: 'foodtalks-cms',
   transferMmbiz: true,
 
-  processDocx({ paragraphs, imgCache, isRepost = false, ...opts }) {
+  processDocx({ paragraphs, imgCache, isRepost = false, manualStrategy = '', ...opts }) {
     const config = engineConfigOf(opts);
     const { elems, imgN } = classifyDocx(paragraphs, imgCache, config);
     const docxSummary = extractDocxSummary(elems, config);
-    const result = layoutSiteElems(docxSummary.elems, config, { behaviorOpts: { isRepost } });
+    const result = layoutSiteElems(docxSummary.elems, config, { behaviorOpts: { isRepost, manualStrategy } });
     return { ...result, imgN, summary: docxSummary.summary };
   },
 
@@ -1118,7 +1109,7 @@ export default {
     const config = engineConfigOf(opts);
     const { elems, imgN, title } = await classifyMd(text);
     const result = layoutSiteElems(elems, config, {
-      behaviorOpts: { isRepost: !!(opts && opts.isRepost), title },
+      behaviorOpts: { isRepost: !!(opts && opts.isRepost), manualStrategy: (opts && opts.manualStrategy) || '', title },
     });
     return { ...result, imgN, title };
   },
@@ -1132,6 +1123,7 @@ export default {
     const result = layoutSiteElems(elems, config, {
       behaviorOpts: {
         isRepost: !!(opts && opts.isRepost),
+        manualStrategy: (opts && opts.manualStrategy) || '',
         title,
         // 转载声明《》里的标题：服务端找到改过标题的原文时带回原文真标题，否则用本稿标题。
         tipTitle: String(data.original_title || '').trim() || title,

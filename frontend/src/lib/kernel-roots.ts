@@ -21,6 +21,7 @@ export const EDITOR_KERNEL = [
   'import-links.js',
   'auth-session.js',
   'blocks/footer-panel.js',
+  'blocks/block-registry.gen.js',
   'more-articles-editor.js',
   'site-footer-state.js',
   'blocks/block-merge.js',
@@ -35,8 +36,11 @@ export const ADMIN_KERNEL = [
   'rule-presets.js',
   'rule-packs/registry.js',
   'blocks/block-registry.gen.js',
+  'blocks/block-merge.js',
+  'blocks/block-render.js',
   'blocks/asset-picker.js',
   'blocks/footer-panel.js',
+  'templates/site-blocks.js',
   'asset-library.js',
   'blocks/asset-upload.js',
   'more-articles-config.js',
@@ -46,6 +50,7 @@ export const ADMIN_KERNEL = [
   'footer-html-policy.js',
   'footer-segments-defaults.js',
   'rule-behavior-foodtalks.js',
+  'templates/foodtalks-site.js',
   'site-base.js',
 ] as const
 

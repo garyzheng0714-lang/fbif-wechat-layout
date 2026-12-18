@@ -36,7 +36,7 @@ CLAUDE.md 每条只写一句现行边界；这里是完整做法，小节名与 
 
 ## §2 单层账号菜单
 
-2. **单层账号菜单**：位于左栏导入卡首行；`account_catalog.go` 是真相源，`rule_defaults.go` 登记 preset 后跑 `npm run gen:registry`，禁手改 registry。`mountAccountMenu` 挂 `#acctMenu`；渠道仅分组，同模板就地切、跨模板 reload，禁两层切换。2026-08-03 裁定：无 `.rail-head`/可见标题；`.rail-body` 灰底白卡；`.rail-foot` 紧贴工作区分隔线和右栏，放 `#userIdentity`、菜单上开；顶栏仅动作；输入有 `aria-label="导入内容"`。2026-08-05 裁定：`#progress` 在 `#dropZone` 动作行后，透明底、14px 横距、3px 条+状态/百分比；不确定态藏百分比；仅 `setShellProgress` 同步条宽/`aria-valuenow`/百分比，快阶段<95%；收栏同步收账号/身份，顶栏不复制。2026-10-27：同一行靠右的「文章 | 贴图」是载体开关（红线 48），不是第二层账号切换。
+2. **单层账号菜单**：位于左栏导入卡首行；`account_catalog.go` 是真相源，`rule_defaults.go` 登记 preset 后跑 `npm run gen:registry`，禁手改 registry。账号切换由 `frontend/src/editor/ImportPanel.tsx` 显示，账号和内部版式的对应关系取自生成的账号目录。2026-08-03 裁定：无 `.rail-head`/可见标题；`.rail-body` 灰底白卡；`.rail-foot` 紧贴工作区分隔线和右栏，放 `#userIdentity`、菜单上开；顶栏仅动作；输入有 `aria-label="导入内容"`。2026-08-05 裁定：`#progress` 在 `#dropZone` 动作行后，透明底、14px 横距、3px 条+状态/百分比；不确定态藏百分比；仅 `setShellProgress` 同步条宽/`aria-valuenow`/百分比，快阶段<95%；收栏同步收账号/身份，顶栏不复制。2026-10-27：同一行靠右的「文章 | 贴图」是载体开关（红线 48），不是第二层账号切换。2026-12-18 用户裁定：顶层账号菜单只留 4 个公众号和一个「FoodTalks」（旧「网站默认」改名「FoodTalks」），「什么是系列」（`ft-series`）挂 `parentAccountId="ft-default"` 收进 FoodTalks 内部「版式：常规资讯 | 什么是系列」，项目推文在 FoodTalks 的拖尾方案里选。版式和拖尾都不单列为顶层账号。
 
 ## §18 DOCX 空段语义
 
@@ -192,7 +192,11 @@ FBIF、WowFood 的字形靠复制时读 `css/wx-theme.css` 内联进去：读不
 
 - 9/23/25：`copy-behavior/uploader/wechat-draft-survival/copy-session`、`tests/active-rule.test.mjs`、`tests/account-switcher.test.mjs`、`frontend/tests/editor-controller.test.tsx`（切账号过期回包、模板与规则回滚、FoodTalks 规则改动后重排和本机恢复）、`frontend/tests/admin-rules.test.tsx`（离开后台后旧保存不得继续绑定）；传图到上传服务 `api/main_upload_test.go`（同事从工作台登录后传图一路走到上传服务 `TestWorkbenchColleagueUploadReachesUploadService`，上传服务只认本站地址），入口转不转 Host 由上线检查 `require_workbench_layout` 核对；FoodTalks 标题检索写完马上搜得到（同题排队靠它）`TestFoodTalksTitleSearchSeesWritesAtOnce`（测试站真跑，平时跳过）。
 
-- 19–24：`frontend/tests/site-editor.test.ts`（导入和恢复时的摘要、署名、名片及本篇换图）、`tests/site-footer-state.test.mjs`（页脚结构变化后重置开关、顺序和图片）、`tests/footer-panel.test.mjs`（单稿换图使用素材引用、清理旧覆盖）、`frontend/tests/admin-rules.test.tsx`（原创与转载的底部区块互不影响、系列单套页脚与原始素材）、`frontend/tests/admin-footer-library.test.tsx`（服务端新增片段可以调整、内容不合规时保留原稿）；公众号每段字套 leaf + textstyle `tests/wechat-text.test.mjs`；`site-footer-parity/series-blocks-fidelity/foodtalks-site-config-flow/table-renderer-shared/foodtalks-site-docx`；原文字色不带 `tests/render-service-site.test.mjs`、`tests/fbif-template.test.mjs`（`原文字色不带`）、`api/distribution_blocks_test.go`（`TestDistributionBlocksFollowContract`）。
+- 20（FoodTalks 拖尾）由 `api/rule_footer_migration_test.go` 核对 v22 出厂与自建规则迁移、运营定制、修订隔离、历史缺图和删除后不复活。`api/rule_footer_validation_test.go` 核对区块内容和素材引用。`frontend/tests/admin-rules.test.tsx`、`tests/site-footer-parity.test.mjs`、`tests/site-blocks-fidelity.test.mjs` 和 `tests/render-service-site.test.mjs` 核对方案选择、预览、项目推文二维码和转载声明。`api/distribution_project_footer_test.go` 核对同步到第三方平台时切掉整段拖尾。
+
+- 21（FoodTalks 版式和本篇设置）由 `frontend/tests/editor-accounts.test.ts`、`frontend/tests/editor-controller.test.tsx` 和 `frontend/tests/site-editor.test.ts` 核对版式切换、草稿恢复、换稿重置和换图权限。`tests/site-footer-state.test.mjs`、`tests/block-merge.test.mjs`、`tests/asset-library.test.mjs` 和 `tests/foodtalks-site-config-flow.test.mjs` 核对文章、账号和方案间的隔离、素材作用域及规则未就绪时禁止写入。`tests/foodtalks-site-behavior.test.mjs` 核对单码、双码、说明行与手切转载后的出处。
+
+- 19、22–24 由 `tests/footer-panel.test.mjs`、`frontend/tests/admin-rules.test.tsx`、`tests/series-blocks-fidelity.test.mjs` 和 `tests/layout-server.test.mjs` 核对公众号底部开关、素材引用和系列名片。`tests/wechat-text.test.mjs` 核对公众号文字的 leaf 和 textstyle。`tests/table-renderer-shared.test.mjs`、`tests/foodtalks-site-docx.test.mjs` 核对表格和 Word 导入。原文字色由 `tests/render-service-site.test.mjs`、`tests/fbif-template.test.mjs`、`api/distribution_blocks_test.go` 中的 `TestDistributionBlocksFollowContract` 核对。
 
 - 26、53、54、55（2026-12-17）由 `api/site_match_test.go` 和 `api/site_match_integration_test.go` 核对跨线同文、在架状态、并发、原卡与站点隔离。`api/site_ops_test.go`、`api/site_ops_safety_test.go`、`api/site_ops_recovery_test.go` 核对两个正式站开关、署名、机器审核、假站发布、下线、回执、308 张旧卡、每日上限和暂停恢复。`api/site_spotcheck_test.go` 核对抽样、空期、跨天、重启、退避与监控。
 

@@ -2,6 +2,11 @@
 // Kept standalone so renderers can use asset ids without importing each other.
 
 import { siteURL } from './site-base.js';
+import { FOODTALKS_SITE_ACCOUNT_ID, FOODTALKS_SERIES_SITE_ACCOUNT_ID } from './rule-defaults.gen.js';
+import { defaultAssetsForScope } from './asset-library-defaults.js';
+import { pickActivePreset, resolveBlocks, resolveSitePreset, sanitizeSiteOverride, flattenFields } from './blocks/block-merge.js';
+
+const siteScopes = new Set([FOODTALKS_SITE_ACCOUNT_ID, FOODTALKS_SERIES_SITE_ACCOUNT_ID]);
 
 const TRANSPARENT_PLACEHOLDER =
   'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
@@ -30,7 +35,7 @@ function isSafeAssetURL(value) {
 export function assetAllowedInScope(asset, scope) {
   const assetScope = cleanID(asset && asset.scope) || 'global';
   const targetScope = cleanID(scope) || 'global';
-  return assetScope === 'global' || assetScope === targetScope;
+  return assetScope === 'global' || assetScope === targetScope || (siteScopes.has(assetScope) && siteScopes.has(targetScope));
 }
 
 // 素材库写成数组或 { assets: [...] } 都认，只留对象。
@@ -115,6 +120,13 @@ function resolveImgTag(tag, assets, scope) {
   return asset ? appendMissingDimensionAttrs(withSrc, asset) : withSrc;
 }
 
+// 发布渲染和缺图检查共用。已有自定义素材时，不用内置素材替它补缺图。
+export function effectiveAssetLibrary(assetLibrary, scope) {
+  const assets = defaultAssetsForScope(scope);
+  if (!assets.length || normalizeAssets(assetLibrary).length) return assetLibrary;
+  return { schema_version: 1, assets };
+}
+
 export function resolveAssetRefs(htmlLines, assetLibrary, scope = 'global') {
   const lines = Array.isArray(htmlLines) ? htmlLines : [];
   const assets = normalizeAssets(assetLibrary);
@@ -132,4 +144,29 @@ export function resolveAssetRefs(htmlLines, assetLibrary, scope = 'global') {
       return assetURL(asset, ref);
     });
   });
+}
+
+// 仅核对本篇实际启用的图片和自定义 HTML，不把未启用方案、普通文字里的占位符当作缺图。
+export function findMissingBottomBlockAssets(bottomBlocks, override, assetLibrary, scope, opts = {}) {
+  const site = siteScopes.has(scope);
+  const preset = site ? resolveSitePreset(bottomBlocks, opts) : pickActivePreset(bottomBlocks, opts.presetId);
+  const presetId = preset?.id || opts.presetId;
+  const resolved = resolveBlocks(bottomBlocks, site ? sanitizeSiteOverride(preset, override) : override, { presetId });
+  if (!resolved.enabled) return [];
+  const assets = normalizeAssets(effectiveAssetLibrary(assetLibrary, scope));
+  const missing = [];
+  for (const block of resolved.blocks) {
+    if (!block.enabled) continue;
+    const fields = flattenFields(block);
+    const value = block.type === 'rich_html' ? fields.html_lines : fields.image;
+    const tokens = String(value || '').match(/\{\{asset[#:][a-z0-9][a-z0-9_-]{0,63}\}\}/gi) || [];
+    for (const token of new Set(tokens)) {
+      const ref = refFromToken(token);
+      const asset = findAsset(assets, ref, scope);
+      if (!asset || !isSafeAssetURL(asset.url)) {
+        missing.push({ presetId, blockId: block.id, assetId: ref.id || ref.usage });
+      }
+    }
+  }
+  return missing;
 }

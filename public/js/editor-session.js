@@ -614,6 +614,8 @@ export function initApp(initialTemplate, host) {
       source: 'blocks',
       origin: opts && opts.source || '',
       title: data && data.title || '',
+      sourceName: data && data.source_name || '',
+      provenance: data && data.provenance || null,
       isRepost,
     });
     logConv('info', '开始转化', { source: 'blocks', blocks: (data.blocks || []).length });
@@ -813,13 +815,14 @@ export function initApp(initialTemplate, host) {
   }
   async function setArticleStrategy(isRepost) {
     const nextIsRepost = !!isRepost;
+    const manualStrategy = nextIsRepost ? 'repost' : 'original';
     _isRepost = nextIsRepost;
     if (!_articleSession && !_lastRenderInput) return false;
     if (_articleSession) {
-      _articleSession.input = { ...(_articleSession.input || {}), isRepost: nextIsRepost };
+      _articleSession.input = { ...(_articleSession.input || {}), isRepost: nextIsRepost, manualStrategy };
       _lastRenderInput = _articleSession.input;
     } else if (_lastRenderInput) {
-      _lastRenderInput = { ..._lastRenderInput, isRepost: nextIsRepost };
+      _lastRenderInput = { ..._lastRenderInput, isRepost: nextIsRepost, manualStrategy };
     }
     await _engineRerender();
     return true;

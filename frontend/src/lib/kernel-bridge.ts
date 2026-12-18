@@ -16,6 +16,8 @@ export interface RulePack {
   previewAccountName?: string
   behaviorAccountName?: string
   avatarUrl?: string
+  parentAccountId?: string
+  variantLabel?: string
   location?: string
 }
 

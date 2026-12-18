@@ -186,14 +186,24 @@ export function PackAvatar({ pack, size }: { pack: RulePack; size: number }) {
   return <NameAvatar size={size} src={pack.avatarUrl ? sitePath(pack.avatarUrl) : ''} name={pack.accountName} />
 }
 
-/** 选账号：头像加名字。 */
+/** 账号完整展示名：带版式（如常规资讯、什么是系列）时拼成「FoodTalks（什么是系列）」，避免含糊重名。 */
+export function packDisplayLabel(pack: RulePack, packs?: Record<string, RulePack>): string {
+  if (!pack.variantLabel) return pack.accountName
+  const rootName = pack.parentAccountId ? packs?.[pack.parentAccountId]?.accountName || pack.accountName : pack.accountName
+  return `${rootName}（${pack.variantLabel}）`
+}
+
+/** 选账号：只列顶层账号（头像加名字）；当前若在子版式（如 ft-series）上，下拉稳定显示所属根账号。 */
 export function AccountSelect({ packs, value, onChange }: { packs: RulePack[]; value: string; onChange: (id: string) => void }) {
+  const topLevel = packs.filter(pack => !pack.parentAccountId)
+  const current = packs.find(pack => pack.id === value)
+  const selectedValue = current?.parentAccountId || value
   return (
     <Select
       className="admin-account-select"
-      value={value}
+      value={selectedValue}
       onChange={onChange}
-      options={packs.map(pack => ({
+      options={topLevel.map(pack => ({
         value: pack.id,
         text: pack.accountName,
         label: (

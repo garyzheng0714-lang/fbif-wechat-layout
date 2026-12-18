@@ -97,13 +97,23 @@ export interface AdminKernel {
   buildAssetReferenceIndex(presets: RulePreset[], assets: Json[]): Record<string, AssetRef[]>
   isSafeFooterURL(value: string): boolean
   validateFooterHTMLLines(lines: string[]): string
-  FOOTER_SEGMENTS_DEFAULT: Record<string, { html_lines: string[] }>
-  FOOTER_SEGMENT_ORDER_DEFAULT: string[]
-  FOOTER_PRESETS_DEFAULT: Json[]
+  SITE_BOTTOM_BLOCKS_DEFAULT: Json
   ASSET_LIBRARY_DEFAULT: Json
   /** FoodTalks 页脚里的图按这一组素材取（footer-segments-defaults.js）。 */
   SITE_FOOTER_ASSET_SCOPE: string
-  buildFooterHtml(enabledSegments: Json, library: Json, assetLibrary: Json, scope?: string): string
+  pickActivePreset(mod: Json, presetId?: string): Json
+  normalizeSourceName(name: string): string
+  presetDefaultShowTip(preset: Json, isRepost?: boolean): boolean
+  findMissingBottomBlockAssets(
+    bottomBlocks: Json,
+    override: Json,
+    assetLibrary: Json,
+    scope: string,
+    opts?: { presetId?: string; sourceName?: string; isRepost?: boolean },
+  ): { presetId?: string; blockId: string; assetId: string }[]
+  renderBottomBlocksHtml(module: Json, override: Json, renderers: Json, ctx?: Json): string
+  renderSiteTipPreviewHtml(config: Json, opts?: { isRepost?: boolean; sourceName?: string; title?: string }): string
+  siteBlockRenderers(assetLibrary: Json, scope?: string, opts?: Json): Json
   siteURL(ref: string): string
 }
 

@@ -46,29 +46,32 @@ export const RULE_PACKS = Object.freeze({
     location: '上海',
     channel: 'mp',
   }),
-  // 网站渲染器，与公众号物理隔离（红线 #19）；previewAccountName 是基石 62285 的 FBIF 署名而非 FoodTalks。
+  // FoodTalks 主入口（与公众号物理隔离，红线 #19）；previewAccountName 是基石 62285 的 FBIF 署名而非 FoodTalks。
   'ft-default': Object.freeze({
     id: 'ft-default',
     templateId: 'foodtalks-site',
     defaultPresetId: 'ft-default-v1',
-    accountName: '网站默认',
+    accountName: 'FoodTalks',
     previewAccountName: 'FBIF食品饮料创新',
     behaviorAccountName: 'FoodTalks',
     avatarUrl: 'foodtalks-logo.svg',
     footerUrl: '',
+    variantLabel: '常规资讯',
     location: '',
     channel: 'ft',
   }),
-  // 网站渠道「什么是系列」：复用 foodtalks-site 渲染器，颜色#333333/#7f7f7f/#01396a + 商务合作版块差异走 config。放 ft-default 之后保证 ft 渠道默认仍是 ft-default（红线#21）。
+  // FoodTalks 内部「什么是系列」版式方案（parentAccountId=ft-default，左上角菜单不单独列项，对外接口保留 ft-series 兼容）。放 ft-default 之后保证 ft 渠道默认仍是 ft-default（红线#21）。
   'ft-series': Object.freeze({
     id: 'ft-series',
     templateId: 'foodtalks-site',
     defaultPresetId: 'ft-series-v1',
-    accountName: '网站·什么是系列',
+    accountName: 'FoodTalks·什么是系列',
     previewAccountName: 'FoodTalks什么是系列',
     behaviorAccountName: 'FoodTalks',
     avatarUrl: 'foodtalks-logo.svg',
     footerUrl: '',
+    parentAccountId: 'ft-default',
+    variantLabel: '什么是系列',
     location: '',
     channel: 'ft',
   }),

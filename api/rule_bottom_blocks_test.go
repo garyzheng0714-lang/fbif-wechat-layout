@@ -26,10 +26,29 @@ func bbActiveBlocks(t *testing.T, mod map[string]any) map[string]any {
 	return blocks
 }
 
-// 迁移必须逐段无损：每个页脚段变成 rich_html 区块，html_lines 字节级保留。
-// WHY：P3 渲染器据此复刻当前页脚——迁移丢字符就等于页脚保真被破坏（红线 #20）。
+func sampleLegacyFBIFFooter() map[string]any {
+	return map[string]any{
+		"enabled":          true,
+		"active_preset_id": "fbif-original",
+		"segment_order":    []any{"biz_coop", "join_group", "follow_account", "logo", "more_info"},
+		"segments": map[string]any{
+			"biz_coop":       map[string]any{"html_lines": []any{"<p>商务</p>"}},
+			"join_group":     map[string]any{"html_lines": []any{`<p><img src="{{asset#ft_footer_group_qr}}" /></p>`}},
+			"follow_account": map[string]any{"html_lines": []any{`<p><img src="{{asset#ft_footer_account_qr}}" /></p>`}},
+			"logo":           map[string]any{"html_lines": []any{`<p><img src="{{asset#ft_footer_logo}}" /></p>`}},
+			"more_info":      map[string]any{"html_lines": []any{"<p>更多</p>"}},
+		},
+		"presets": []any{
+			map[string]any{"id": "fbif-original", "name": "常规原创", "segments": map[string]any{"tip": true, "biz_coop": true, "join_group": true, "follow_account": true, "logo": true, "more_info": true}},
+			map[string]any{"id": "repost-simple", "name": "转载简版", "segments": map[string]any{"tip": true, "biz_coop": true, "join_group": false, "follow_account": false, "logo": false, "more_info": false}},
+			map[string]any{"id": "none", "name": "无页脚", "segments": map[string]any{"tip": false, "biz_coop": false}},
+		},
+	}
+}
+
+// 存量规则库里的 fbif_footer 迁移必须逐段无损：每个页脚段变成 rich_html 区块，html_lines 字节级保留。
 func TestBottomBlocksMigrationLossless(t *testing.T) {
-	footer := defaultFBIFFooterModule()
+	footer := sampleLegacyFBIFFooter()
 	mod := bottomBlocksFromFooterModule(footer)
 
 	presets, _ := mod["presets"].([]any)
@@ -63,24 +82,28 @@ func TestBottomBlocksMigrationLossless(t *testing.T) {
 	}
 }
 
-// 页脚库的快捷预设供编辑器决定各段的默认勾选状态，迁移后的区块模型只有 default 预设。
+// 存量页脚库的多预设（排除空 none）应无损迁为 v2 多预设，保留 tip_mode 与各块显隐。
 func TestBottomBlocksMigrationPresets(t *testing.T) {
-	mod := bottomBlocksFromFooterModule(defaultFBIFFooterModule())
+	mod := bottomBlocksFromFooterModule(sampleLegacyFBIFFooter())
 	if mod["schema_version"] != 2 {
 		t.Fatalf("schema_version = %v, want 2", mod["schema_version"])
 	}
-	if mod["active_preset_id"] != "default" {
-		t.Errorf("active_preset_id = %v, want default", mod["active_preset_id"])
+	if mod["active_preset_id"] != "fbif-original" {
+		t.Errorf("active_preset_id = %v, want fbif-original", mod["active_preset_id"])
 	}
 	presets, _ := mod["presets"].([]any)
-	if len(presets) != 1 {
-		t.Fatalf("网站 v2 应为单预设，got %d 个", len(presets))
+	if len(presets) != 2 {
+		t.Fatalf("存量两个非空预设应保留，got %d 个", len(presets))
 	}
-	p := presets[0].(map[string]any)
-	if p["id"] != "default" {
-		t.Errorf("单预设 id = %v, want default", p["id"])
+	p0 := presets[0].(map[string]any)
+	if p0["id"] != "fbif-original" || p0["tip_mode"] != "always" {
+		t.Errorf("首个预设应为 fbif-original 且 tip_mode=always，got %v", p0)
 	}
-	// 顶层不得残留 v1 的 blocks/order（v2 数据全在 presets[] 内）。
+	p1 := presets[1].(map[string]any)
+	p1Blocks := p1["blocks"].(map[string]any)
+	if p1Blocks["biz_coop"].(map[string]any)["enabled"] != true || p1Blocks["join_group"].(map[string]any)["enabled"] != false {
+		t.Errorf("转载简版各块默认显隐未保留：%v", p1Blocks)
+	}
 	if _, ok := mod["blocks"]; ok {
 		t.Error("v2 不应有顶层 blocks")
 	}
@@ -137,8 +160,11 @@ func TestDefaultMpBottomBlocksModuleV2Shape(t *testing.T) {
 }
 
 func TestDefaultBottomBlocksModuleValid(t *testing.T) {
-	if err := validateBottomBlocksModule(defaultBottomBlocksModule()); err != nil {
-		t.Fatalf("default bottom_blocks module should validate: %v", err)
+	if err := validateBottomBlocksModule(defaultFoodTalksSiteBottomBlocksModule()); err != nil {
+		t.Fatalf("FoodTalks default bottom_blocks module should validate: %v", err)
+	}
+	if err := validateBottomBlocksModule(defaultFtSeriesSiteBottomBlocksModule()); err != nil {
+		t.Fatalf("FoodTalks series bottom_blocks module should validate: %v", err)
 	}
 	if err := validateBottomBlocksModule(defaultMpBottomBlocksModuleV2()); err != nil {
 		t.Fatalf("mp v2 bottom_blocks module should validate: %v", err)

@@ -2,7 +2,11 @@ package main
 
 import (
 	"fmt"
+	"regexp"
+	"sort"
 	"strings"
+
+	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
 // rule_bottom_blocks.go — 底部区块模块（config.modules.bottom_blocks）的服务端默认 / 迁移 / 校验。
@@ -13,14 +17,30 @@ import (
 //
 // 边界：渲染（type→HTML）由各渠道渲染器在 P3 实现；本文件只产出/校验数据，不拼 HTML。
 
-// bottomBlocksFromFooterModule 把历史页脚库模块(fbif_footer)迁移成 v2 单预设区块模块：
-//   - 每个页脚段 → 一个 rich_html 区块（html_lines 原样保留）；
-//   - segment_order → 单预设 default 的 order（排除 tip——tip 在网站走正文流
-//     buildSiteFooterTipElem，不属 buildFooterHtml 渲染范围）；
-//   - 页脚库的快捷预设提供面板各段的默认勾选状态。本篇的显隐保存在
-//     override.overrides[id].enabled，区块模型只生成一个 default 预设。
-//
-// 同时作为运行时 fallback：旧规则只有 fbif_footer、缺 bottom_blocks 时现场迁移（spec §10）。
+// bottomBlocksFromFooterModule 把存量历史页脚库模块(fbif_footer)一次性无损迁移为 v2 多预设区块模块：
+//   - 每个页脚段 → 一个 rich_html 区块（html_lines 原样保留，含图片占位符的默认开放前台换图）；
+//   - footer.presets[] 中每个非空预设 → bottom_blocks.presets[] 的一套方案（保留声明策略 与各块默认显隐）；
+//   - 规则库加载后删除 fbif_footer，线上与后台只留统一 bottom_blocks。
+func footerFlagBool(v any) bool {
+	switch x := v.(type) {
+	case bool:
+		return x
+	case int:
+		return x != 0
+	case float64:
+		return x != 0
+	default:
+		return false
+	}
+}
+
+func legacyTipMode(flags map[string]any) string {
+	if raw, ok := flags["tip"]; ok && !footerFlagBool(raw) {
+		return "never"
+	}
+	return "always"
+}
+
 func bottomBlocksFromFooterModule(footer map[string]any) map[string]any {
 	if footer == nil {
 		footer = map[string]any{}
@@ -31,14 +51,26 @@ func bottomBlocksFromFooterModule(footer map[string]any) map[string]any {
 	}
 	orderRaw, _ := footer["segment_order"].([]any)
 
-	order := []any{}
-	blocks := map[string]any{}
+	if len(orderRaw) == 0 {
+		var ids []string
+		for id := range segments {
+			if id != "tip" {
+				ids = append(ids, id)
+			}
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
+			orderRaw = append(orderRaw, id)
+		}
+	}
+	baseOrder := []string{}
+	baseLines := map[string][]any{}
 	for _, raw := range orderRaw {
 		id := strings.TrimSpace(fmt.Sprint(raw))
 		if id == "" || id == "tip" {
 			continue
 		}
-		if _, ok := blocks[id]; ok {
+		if _, ok := baseLines[id]; ok {
 			continue
 		}
 		seg, ok := segments[id]
@@ -57,37 +89,223 @@ func bottomBlocksFromFooterModule(footer map[string]any) map[string]any {
 		if lines == nil {
 			lines = []any{}
 		}
-		blocks[id] = map[string]any{
-			"type":    "rich_html",
-			"enabled": true,
-			"fields":  map[string]any{"html_lines": lines},
+		baseLines[id] = lines
+		baseOrder = append(baseOrder, id)
+	}
+
+	buildBlocks := func(segFlags map[string]any) ([]any, map[string]any) {
+		order := make([]any, 0, len(baseOrder))
+		blocks := make(map[string]any, len(baseOrder))
+		for _, id := range baseOrder {
+			lines := baseLines[id]
+			on := true
+			if segFlags != nil {
+				if raw, exists := segFlags[id]; exists {
+					on = footerFlagBool(raw)
+				} else {
+					on = false
+				}
+			}
+			hasAsset := false
+			for _, l := range lines {
+				if strings.Contains(strings.ToLower(fmt.Sprint(l)), "<img") || blockAssetReference.MatchString(fmt.Sprint(l)) {
+					hasAsset = true
+					break
+				}
+			}
+			lineCopy := make([]any, len(lines))
+			copy(lineCopy, lines)
+			blk := map[string]any{
+				"type":    "rich_html",
+				"enabled": on,
+				"fields":  map[string]any{"html_lines": lineCopy},
+			}
+			if hasAsset {
+				blk["frontend_editable"] = true
+			}
+			blocks[id] = blk
+			order = append(order, id)
 		}
-		order = append(order, id)
+		return order, blocks
 	}
 
 	enabled := true
 	if v, ok := footer["enabled"].(bool); ok {
 		enabled = v
 	}
+
+	presets := []any{}
+	presetIDs := map[string]bool{}
+	if rawPresets, ok := footer["presets"].([]any); ok && len(baseOrder) > 0 {
+		for idx, rp := range rawPresets {
+			pm, ok := rp.(map[string]any)
+			if !ok {
+				continue
+			}
+			pid := sanitizeRulePresetID(strings.TrimSpace(fmt.Sprint(pm["id"])))
+			if pid == "" || pid == "none" || presetIDs[pid] {
+				if pid == "none" {
+					continue
+				}
+				pid = fmt.Sprintf("preset_%d", idx+1)
+			}
+			segFlags, _ := pm["segments"].(map[string]any)
+			name, _ := pm["name"].(string)
+			name = strings.TrimSpace(name)
+			if name == "" {
+				name = pid
+			}
+			order, blocks := buildBlocks(segFlags)
+			presetIDs[pid] = true
+			presets = append(presets, map[string]any{
+				"id":       pid,
+				"name":     name,
+				"tip_mode": legacyTipMode(segFlags),
+				"order":    order,
+				"blocks":   blocks,
+			})
+		}
+	}
+	if len(presets) == 0 && len(baseOrder) > 0 {
+		order, blocks := buildBlocks(nil)
+		presetIDs["default"] = true
+		presets = append(presets, map[string]any{
+			"id":       "default",
+			"name":     "页脚",
+			"tip_mode": legacyTipMode(segments),
+			"order":    order,
+			"blocks":   blocks,
+		})
+	}
+	activeID := strings.TrimSpace(fmt.Sprint(footer["active_preset_id"]))
+	if activeID == "none" || len(presets) == 0 {
+		enabled = false
+	}
+	if !presetIDs[activeID] {
+		if len(presets) > 0 {
+			activeID = fmt.Sprint(presets[0].(map[string]any)["id"])
+		} else {
+			activeID = ""
+		}
+	}
+	out := map[string]any{
+		"schema_version": 2,
+		"enabled":        enabled,
+		"presets":        presets,
+	}
+	if activeID != "" {
+		out["active_preset_id"] = activeID
+	}
+	mergeIdenticalSitePresets(out)
+	return out
+}
+
+const (
+	projectExpoHeading = "关注FBIF食品创新展"
+	projectMPHeading   = "关注FBIF食品饮料创新公众号"
+)
+
+// defaultFoodTalksSiteBottomBlocksModule 返回 FoodTalks 常规版式的底部拖尾多方案默认配置（v2）：
+//   - fbif-original（常规拖尾）：提示声明 + 商务合作 + 加入微信群 + 关注公众号 + 品牌标志 + 获取更多内容
+//   - project-article（项目推文）：来源号为 FBIF食品创新展 时自动匹配，也可在编辑器一键选择（关注 FBIF食品创新展 + 关注 FBIF食品饮料创新公众号 + 品牌标志 + 获取更多内容）
+//   - repost-simple（简版拖尾）：提示声明 + 商务合作
+func defaultFoodTalksSiteBottomBlocksModule() map[string]any {
+	richBlock := func(name string, on, editable bool, lines ...string) map[string]any {
+		arr := make([]any, len(lines))
+		for i, l := range lines {
+			arr[i] = l
+		}
+		out := map[string]any{
+			"type":         "rich_html",
+			"display_name": name,
+			"enabled":      on,
+			"fields":       map[string]any{"html_lines": arr},
+		}
+		if editable {
+			out["frontend_editable"] = true
+		}
+		return out
+	}
+	titledImg := func(name, title, asset string) map[string]any {
+		return map[string]any{
+			"type":              "titled_image",
+			"display_name":      name,
+			"enabled":           true,
+			"frontend_editable": true,
+			"fields": map[string]any{
+				"title":       title,
+				"title_size":  20,
+				"title_color": "#01396a",
+				"image":       asset,
+				"width":       600,
+				"note":        "",
+			},
+		}
+	}
+	standardBlocks := func(full bool) map[string]any {
+		return map[string]any{
+			"biz_coop": richBlock("商务合作", true, true,
+				`<p style="text-align: left;"><em><span style="color: #7f7f7f; font-size: 14px;"><a style="text-decoration: underline; color: #105b89;" href="https://mp.foodtalks.cn/" target="_blank" rel="noopener">资讯投稿</a>欢迎点击提交，商务合作请查看&ldquo;<a style="text-decoration: underline; color: #105b89;" href="https://www.foodtalks.cn/news/30752" target="_blank" rel="noopener">FoodTalks商务合作方案</a>&rdquo;，并联系Bobo。</span></em></p>`,
+				`<p><img class="mc-img" style="display: block; margin-left: auto; margin-right: auto; max-width: 100%; height: auto;" src="`+assetRefID("ft_footer_bobo_card")+`" alt="Bobo二维码" width="600" /></p>`,
+			),
+			"join_group": richBlock("加入微信群", full, true,
+				`<p style="color: #01396a; font-size: 20px;"><strong>加入微信群</strong></p>`,
+				`<p><br /></p>`,
+				`<p><img class="mc-img" style="display: block; margin-left: auto; margin-right: auto;" src="`+assetRefID("ft_footer_group_qr")+`" alt="00" width="600" height="267" /></p>`,
+				`<p style="text-align: left;"><em><span style="color: #7f7f7f; font-size: 14px;">*如遇二维码失效无法加群，请联系工作人员Lemon（微信号：FBIF_Lemon）。</span></em></p>`,
+			),
+			"follow_account": richBlock("关注公众号", full, true,
+				`<p style="color: #01396a; font-size: 20px;"><strong>关注公众号</strong></p>`,
+				`<p><br /></p>`,
+				`<p><img class="mc-img" style="display: block; margin-left: auto; margin-right: auto;" src="`+assetRefID("ft_footer_account_qr")+`" alt="" width="600" height="221" /></p>`,
+			),
+			"logo": richBlock("品牌标志", full, true,
+				`<p><img style="max-width: 100%; height: 27px; width: 126px;" src="`+assetRefID("ft_footer_logo")+`" alt="FoodTalks logo" width="130" height="27" border="0" /></p>`,
+			),
+			"more_info": richBlock("获取更多内容", full, false,
+				`<p>点击获取更多<a style="text-decoration: underline; color: #105b89;" href="https://www.foodtalks.cn/" target="_blank" rel="noopener">全球食品资讯</a></p>`,
+			),
+		}
+	}
+	standardOrder := []any{"biz_coop", "join_group", "follow_account", "logo", "more_info"}
 	return map[string]any{
 		"schema_version":   2,
-		"enabled":          enabled,
-		"active_preset_id": "default",
+		"enabled":          true,
+		"active_preset_id": "fbif-original",
 		"presets": []any{
 			map[string]any{
-				"id":     "default",
-				"name":   "页脚",
-				"order":  order,
-				"blocks": blocks,
+				"id":       "fbif-original",
+				"name":     "常规拖尾",
+				"tip_mode": "always",
+				"order":    standardOrder,
+				"blocks":   standardBlocks(true),
+			},
+			map[string]any{
+				"id":            "project-article",
+				"name":          "项目推文",
+				"tip_mode":      "repost_only",
+				"match_sources": []any{"FBIF食品创新展"},
+				"order":         []any{"follow_expo", "follow_fbif_mp", "logo", "more_info"},
+				"blocks": map[string]any{
+					"follow_expo":    titledImg(projectExpoHeading, projectExpoHeading, assetRefID("ft_footer_fbif_expo_qr")),
+					"follow_fbif_mp": titledImg(projectMPHeading, projectMPHeading, assetRefID("ft_footer_fbif_mp_qr")),
+					"logo": richBlock("品牌标志", true, true,
+						`<p><img style="max-width: 100%; height: 27px; width: 126px;" src="`+assetRefID("ft_footer_logo")+`" alt="FoodTalks logo" width="130" height="27" border="0" /></p>`,
+					),
+					"more_info": richBlock("获取更多内容", true, false,
+						`<p>点击获取更多<a style="text-decoration: underline; color: #105b89;" href="https://www.foodtalks.cn/" target="_blank" rel="noopener">全球食品资讯</a></p>`,
+					),
+				},
+			},
+			map[string]any{
+				"id":       "repost-simple",
+				"name":     "简版拖尾",
+				"tip_mode": "always",
+				"order":    standardOrder,
+				"blocks":   standardBlocks(false),
 			},
 		},
 	}
-}
-
-// defaultBottomBlocksModule 是区块模块的服务端默认种子：由页脚库默认无损迁移而来，
-// 保留 enabled=false 等当前语义（页脚默认关，由运营在前台/后台开启）。
-func defaultBottomBlocksModule() map[string]any {
-	return bottomBlocksFromFooterModule(defaultFBIFFooterModule())
 }
 
 // defaultMpBottomBlocksModuleV2 是 FBIF 公众号底部的 v2 原子双预设版本（原创/转载各一套）：
@@ -193,15 +411,23 @@ func defaultSeriesBottomBlocksModule() map[string]any {
 // ─────────────────────────────────────────────────────────────────────────
 // 校验
 
+var blockAssetToken = regexp.MustCompile(`(?i)^\{\{asset(?:#|:)[a-z0-9][a-z0-9_-]{0,63}\}\}$`)
+var blockBitmap = regexp.MustCompile(`(?i)^data:image/(png|jpeg|jpg|webp|gif);base64,[a-z0-9+/]+={0,2}$`)
+
+const colorByte = `(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[0-9]{1,2})`
+const colorTriplet = `\s*` + colorByte + `\s*,\s*` + colorByte + `\s*,\s*` + colorByte + `\s*`
+
+var blockColor = regexp.MustCompile(`(?i)^(?:#[a-f0-9]{3}(?:[a-f0-9]{3}(?:[a-f0-9]{2})?)?|rgb\(` + colorTriplet + `\)|rgba\(` + colorTriplet + `,\s*(?:0|1(?:\.0+)?|0?\.[0-9]+)\s*\))?$`)
+
 func isSafeBlockImageValue(v string) bool {
 	s := strings.TrimSpace(v)
-	if s == "" {
+	if s == "" || blockAssetToken.MatchString(s) || blockBitmap.MatchString(s) {
 		return true
 	}
-	if strings.HasPrefix(s, "{{asset") && strings.HasSuffix(s, "}}") {
-		return true // 素材库占位符，由 resolveAssetRefs 解析
+	if strings.HasPrefix(s, "/") {
+		return (strings.HasPrefix(s, "/assets/") || strings.HasPrefix(s, "/api/")) && isSafeRuleBehaviorURL(s)
 	}
-	return isSafeRuleBehaviorURL(s)
+	return strings.HasPrefix(strings.ToLower(s), "https://") && isSafeRuleBehaviorURL(s)
 }
 
 func validateBottomBlocksField(blockID string, bt blockType, key string, value any) error {
@@ -217,7 +443,10 @@ func validateBottomBlocksField(blockID string, bt blockType, key string, value a
 	}
 	switch field.Type {
 	case "number":
-		n := ruleBehaviorNumber(value)
+		n, err := ruleValueAsFloat(value)
+		if err != nil {
+			return fmt.Errorf("bottom_blocks block %q field %q must be numeric", blockID, key)
+		}
 		if field.Min != nil && n < float64(*field.Min) {
 			return fmt.Errorf("bottom_blocks block %q field %q below min", blockID, key)
 		}
@@ -230,8 +459,8 @@ func validateBottomBlocksField(blockID string, bt blockType, key string, value a
 		}
 	case "color":
 		s := strings.TrimSpace(fmt.Sprint(value))
-		if len([]rune(s)) > 32 {
-			return fmt.Errorf("bottom_blocks block %q field %q color too long", blockID, key)
+		if !blockColor.MatchString(s) {
+			return fmt.Errorf("bottom_blocks block %q field %q invalid color", blockID, key)
 		}
 	case "image":
 		if !isSafeBlockImageValue(fmt.Sprint(value)) {
@@ -423,19 +652,64 @@ func validateBottomBlocksModule(raw any) error {
 		return fmt.Errorf("bottom_blocks has too many presets")
 	}
 	presetIDs := map[string]bool{}
+	sources := map[string]string{}
 	for i, rp := range presets {
 		p, ok := rp.(map[string]any)
 		if !ok {
 			return fmt.Errorf("bottom_blocks presets[%d] must be an object", i)
 		}
 		pid := strings.TrimSpace(fmt.Sprint(p["id"]))
-		if pid != "" && !assetLibraryID.MatchString(pid) {
+		if pid == "" || !assetLibraryID.MatchString(pid) {
 			return fmt.Errorf("bottom_blocks presets[%d].id is invalid", i)
 		}
+		if presetIDs[pid] {
+			return fmt.Errorf("bottom_blocks duplicate preset id: %s", pid)
+		}
 		presetIDs[pid] = true
+		allowedPresetFields := map[string]bool{
+			"id": true, "name": true, "order": true, "blocks": true,
+			"tip_mode": true, "match_repost": true, "match_sources": true,
+		}
 		for k := range p {
-			if k != "id" && k != "name" && k != "order" && k != "blocks" {
+			if !allowedPresetFields[k] {
 				return fmt.Errorf("bottom_blocks presets[%d] has unknown field: %s", i, k)
+			}
+		}
+		if rawName, ok := p["name"]; ok {
+			nameStr, isStr := rawName.(string)
+			if !isStr || len([]rune(nameStr)) > 80 {
+				return fmt.Errorf("bottom_blocks presets[%d].name is invalid", i)
+			}
+		}
+		if rawTip, ok := p["tip_mode"]; ok {
+			if rawTip != "always" && rawTip != "never" && rawTip != "repost_only" {
+				return fmt.Errorf("bottom_blocks presets[%d].tip_mode must be always, repost_only or never", i)
+			}
+		}
+		if rawRepost, ok := p["match_repost"]; ok {
+			mr, isStr := rawRepost.(string)
+			if !isStr || (mr != "original" && mr != "repost") {
+				return fmt.Errorf("bottom_blocks presets[%d].match_repost must be original or repost", i)
+			}
+		}
+		if rawSources, ok := p["match_sources"]; ok {
+			list, isArr := rawSources.([]any)
+			if !isArr {
+				return fmt.Errorf("bottom_blocks presets[%d].match_sources must be an array", i)
+			}
+			if len(list) > 20 {
+				return fmt.Errorf("bottom_blocks presets[%d].match_sources has too many entries", i)
+			}
+			for si, item := range list {
+				s, isStr := item.(string)
+				if !isStr || strings.TrimSpace(s) == "" || len([]rune(s)) > 80 || behaviorUnsafeTemplate.MatchString(s) {
+					return fmt.Errorf("bottom_blocks presets[%d].match_sources[%d] is invalid", i, si)
+				}
+				key := foodtalks.NormalizeSourceName(s)
+				if prev, ok := sources[key]; ok {
+					return fmt.Errorf("bottom_blocks match_sources 出现重复来源 %q（方案 %s 和 %s）", s, prev, pid)
+				}
+				sources[key] = pid
 			}
 		}
 		// enabled 模块的预设必须有非空 blocks/order（否则渲染空底部，codex review）；

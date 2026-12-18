@@ -60,15 +60,29 @@ export interface AccountGroup {
 const CHANNEL_LABEL: Record<Channel, string> = { mp: '公众号', ft: 'FoodTalks' }
 const CHANNEL_ORDER: Channel[] = ['mp', 'ft']
 
-/** 账号菜单：按渠道分组（公众号在前、空组不出），组内照账号表的顺序，标出当前账号；没头像的用 FBIF 头像。 */
+/** 账号菜单：只列顶层账号，按渠道分组（公众号在前、空组不出），组内照账号表的顺序；当前若在子版式上，把所属根账号标为 active；没头像的用 FBIF 头像。 */
 export function buildAccountGroups(packs: RulePack[], activeId: string): AccountGroup[] {
+  const list = packs || []
+  const activePack = list.find(p => p.id === activeId)
+  const rootActiveId = activePack?.parentAccountId || activeId
   return CHANNEL_ORDER.map(channel => ({
     channel,
     label: CHANNEL_LABEL[channel],
-    items: (packs || [])
-      .filter(p => p.channel === channel)
-      .map(p => ({ id: p.id, name: p.accountName, avatarUrl: p.avatarUrl || sitePath('fbif-avatar.webp'), active: p.id === activeId })),
+    items: list
+      .filter(p => p.channel === channel && !p.parentAccountId)
+      .map(p => ({ id: p.id, name: p.accountName, avatarUrl: p.avatarUrl || sitePath('fbif-avatar.webp'), active: p.id === rootActiveId })),
   })).filter(group => group.items.length)
+}
+
+/** 当前账号所在账号族的版式列表（根账号 + 其子版式）；单版式账号返回空数组。 */
+export function accountVariantsFor(packs: RulePack[], current: RulePack | null | undefined): RulePack[] {
+  if (!current) return []
+  const list = packs || []
+  const rootId = current.parentAccountId || current.id
+  const root = list.find(p => p.id === rootId)
+  const children = list.filter(p => p.parentAccountId === rootId)
+  if (!root || children.length === 0) return []
+  return [root, ...children]
 }
 
 // 微信公众号 logo（绿色对话气泡，#08A128）的 path。公众号渠道（mp）的账号头像统一用它，替代各账号

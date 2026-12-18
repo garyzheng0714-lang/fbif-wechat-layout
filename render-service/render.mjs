@@ -65,6 +65,7 @@ const CHANNELS = Object.freeze(Object.fromEntries(Object.entries(RULE_PACKS).map
 export const SUPPORTED_PACK_IDS = Object.freeze(Object.keys(CHANNELS));
 
 const { draftApiCopyHtml } = await mod('engine.js');
+const { effectiveAssetLibrary, findMissingBottomBlockAssets } = await mod('asset-library.js');
 const { mpEngineConfig } = await mod('engine-config.js');
 const { createRenderContext } = await mod('render-context.js');
 const {
@@ -206,12 +207,19 @@ async function activeRulePreset(channel) {
 
 // 该账号的规则原样 { preset, config, behavior }（网页同一个 activeRuleState）：config 是扁平参数，
 // 原始 modules/image 已挂上。没有规则预设时为 null（模板按默认规则排）。
-function channelRawRule(entry) {
-  return entry.preset ? activeRuleState(entry.preset.raw_config, entry.preset) : null;
+function channelRawRule(entry, scope) {
+  if (!entry.preset) return null;
+  const raw = entry.preset.raw_config;
+  const modules = raw.modules;
+  const library = effectiveAssetLibrary(modules?.asset_library, scope);
+  if (library === modules?.asset_library) return activeRuleState(raw, entry.preset);
+  // 只补本次发布渲染的上下文。模板读 raw_config，校验读扁平配置，快照及其哈希仍对应原规则。
+  const config = { ...raw, modules: { ...modules, asset_library: library } };
+  return activeRuleState(config, { ...entry.preset, raw_config: config });
 }
 
 // 网站渠道渲染 config：flat 参数 + behavior +
-// 原始结构化 modules（bottom_blocks/fbif_footer/asset_library 走 raw，normalizeRuleConfig 会丢它们）。
+// 原始结构化 modules（bottom_blocks/asset_library 走 raw，normalizeRuleConfig 会丢它们）。
 // 无 localStorage 单篇覆盖 → 服务端默认即最终态（页脚显隐由服务端 bottom_blocks.enabled 决定）。
 function siteEngineConfig(flat, entry, { withFooter }) {
   const rawModules = (flat && typeof flat.modules === 'object') ? flat.modules : {};
@@ -219,11 +227,9 @@ function siteEngineConfig(flat, entry, { withFooter }) {
   // 且 genMctocId 随机、开了输出不可复现。
   const modules = { ...rawModules, mctoc: { enabled: false } };
   if (withFooter === false) {
-    // withFooter=false = 整组页脚不要：底部区块（bottom_blocks）与页脚库（fbif_footer，
-    // 其 tip 片段开关同时驱动行为层「补网站提示声明」）一起摘除。例外：正文带公众号
-    // 导流尾被切时，行为层仍会补 tip（cutWechatTip 路径——版权声明不能随切尾丢失）。
+    // withFooter=false = 整组页脚不要：底部区块（bottom_blocks，含方案级 tip_mode）整块摘除。
+    // 例外：正文带公众号导流尾被切时，行为层仍会补 tip（cutWechatTip 路径——版权声明不能随切尾丢失）。
     delete modules.bottom_blocks;
-    delete modules.fbif_footer;
   }
   return { ...flat, behavior: entry.behavior || {}, modules };
 }
@@ -239,7 +245,7 @@ function siteEngineConfig(flat, entry, { withFooter }) {
 // asWritten：客户投稿（api/contrib_pipeline.go）照作者写的排，不切公众号导流尾、不补不改写文末声明、不删署名、
 // 标题级别照作者选的（只对 FoodTalks 网站渲染器有意义，文章线不传）。
 export async function renderArticle({
-  packId = 'fbif', title, source, blocks, isRepost = true, withFooter = true,
+  packId = 'fbif', title, source, sourceName, blocks, isRepost = true, withFooter = true,
   ruleMode = 'latest', ruleSnapshot, originalTitle, provenance, asWritten = false,
 } = {}) {
   const channel = Object.prototype.hasOwnProperty.call(CHANNELS, packId) ? CHANNELS[packId] : null;
@@ -256,18 +262,27 @@ export async function renderArticle({
     ? exactRuleEntry(channel, ruleSnapshot)
     : await activeRulePreset(channel);
   const { template } = channel;
-  const rawRule = channelRawRule(entry);
+  const rawRule = channelRawRule(entry, channel.rulesAccount);
   const flat = rawRule ? rawRule.config : entry.config;
   const engineConfig = channel.siteEngine
     ? siteEngineConfig(flat, entry, { withFooter })
     : mpEngineConfig({ flat, behavior: entry.behavior });
   const context = createRenderContext({ pack: channel.pack, rawRule, engineConfig });
   const result = template.processBlocks(
-    { title: title || '', source: source || '', blocks, original_title: originalTitle || '', provenance },
+    { title: title || '', source: source || '', source_name: sourceName || '', blocks, original_title: originalTitle || '', provenance },
     { isRepost: isRepost !== false, asWritten: asWritten === true, context },
   );
   // 复制层内联：网站按网站排版配置，公众号按扁平规则参数。
   const config = channel.siteEngine ? engineConfig : flat;
+  if (withFooter !== false && config?.modules?.bottom_blocks) {
+    const { bottom_blocks, asset_library } = config.modules;
+    const presetId = channel.siteEngine ? result.footerPresetId : (isRepost === false ? 'original' : 'repost');
+    const missing = findMissingBottomBlockAssets(bottom_blocks, config._bottomBlocksOverride, asset_library, channel.rulesAccount, { presetId });
+    if (missing.length) {
+      const detail = missing.map(m => `方案 ${m.presetId} 区块 ${m.blockId} 缺少可用素材 ${m.assetId}`).join('，');
+      throw Object.assign(new Error(detail), { status: 422 });
+    }
+  }
   const html = draftApiCopyHtml(template, context, result, {
     isRepost: isRepost !== false,
     withFooter: withFooter !== false,

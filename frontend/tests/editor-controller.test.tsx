@@ -6,7 +6,7 @@ import { createEditorController, type EditorController } from '../src/editor/con
 import { loadEditorKernel, type ChromeState, type EngineHost, type Template } from '../src/editor/kernel'
 import { emitRulesChanged } from '../src/lib/rule-events'
 import { openSection } from '../src/lib/route'
-import { kernelFromPublic } from './admin-harness'
+import { chooseOption, kernelFromPublic } from './admin-harness'
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -105,11 +105,12 @@ it('打开账号以路径为准，规则还在路上就能上传，Word 解包�
 it('FoodTalks 收到后台规则变更后用新颜色和自定义行为重排，也能从本机读回这套规则', async () => {
   await open('/ft/ft-default', 'ft')
   await runtime._activeRuleReadyPromise
+  const { SITE_BOTTOM_BLOCKS_DEFAULT } = await loadEditorKernel()
   const behavior = { author_regex: '^署名[：:]', lists: { wechat_trailer_markers: ['自定义尾标'] } }
   const preset = {
     ...serverRule('ft-default', 2).preset,
     id: 'website-custom', baseline_id: 'ft-default-v1', rule_family: 'foodtalks-site',
-    config: { font_size: '16', tip_title_color: '#123456' }, behavior,
+    config: { font_size: '16', tip_title_color: '#123456', modules: { bottom_blocks: SITE_BOTTOM_BLOCKS_DEFAULT } }, behavior,
   }
   loadRule.mockResolvedValueOnce({ source: 'server', preset })
   engine.rerenderWithStatus.mockClear()
@@ -117,8 +118,9 @@ it('FoodTalks 收到后台规则变更后用新颜色和自定义行为重排，
   await runtime._activeRuleReadyPromise
 
   expect(activeHost.engineConfig()).toMatchObject({
-    tip_title_color: '#123456', modules: { fbif_footer: expect.any(Object) },
+    tip_title_color: '#123456', modules: { bottom_blocks: expect.any(Object) },
   })
+  expect(activeHost.engineConfig().modules).not.toHaveProperty('fbif_footer')
   expect(activeHost.engineConfig().behavior).toEqual(behavior)
   expect(engine.rerenderWithStatus).toHaveBeenCalledOnce()
   const cached = (await loadEditorKernel()).ruleModule.loadLocalRulePreset('ft-default')
@@ -350,4 +352,97 @@ it('系列模板加载中切到贴图时只装贴图，切回文章后装新账�
   expect(engine.switchTemplate.mock.calls.map(([t]) => t.id)).not.toContain('foodtalks-series')
   void ctl.mp()!.selectCarrier('article')
   await waitFor(() => expect(engine.switchTemplate.mock.calls.at(-1)?.[0].id).toBe('foodtalks-series'))
+})
+
+it('FoodTalks 账号菜单只列 4 个公众号 + FoodTalks，处于 ft-series 时菜单仍选中 FoodTalks，版式在排版设置卡中切换且排在文章顶部信息之前', async () => {
+  const { SITE_BOTTOM_BLOCKS_DEFAULT } = await loadEditorKernel()
+  loadRule.mockImplementation(async id => ({
+    source: 'server',
+    preset: {
+      id,
+      rule_account_id: id,
+      version: 1,
+      config: { font_size: '16', modules: { bottom_blocks: SITE_BOTTOM_BLOCKS_DEFAULT } },
+    },
+  }))
+  history.replaceState(null, '', '/ft/ft-series')
+  render(<UserContext.Provider value={user}><App /></UserContext.Provider>)
+  const settings = await screen.findByRole('region', { name: '排版设置' })
+  const meta = await screen.findByRole('region', { name: '文章顶部信息' })
+  await runtime._activeRuleReadyPromise
+
+  // 排版设置必须在文章顶部信息前面，首屏就能看到
+  expect(settings.compareDocumentPosition(meta) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+  // 左上角账号下拉只展示 5 个顶层账号，当前显示 FoodTalks
+  const accountSelect = document.querySelector<HTMLElement>('.ed-account-select')!
+  expect(accountSelect.textContent).toContain('FoodTalks')
+  const selector = accountSelect.querySelector<HTMLElement>('.lark-select__selector')!
+  fireEvent.mouseDown(selector)
+  const items = await waitFor(() => {
+    const found = [...document.querySelectorAll<HTMLElement>('.lark-select__list__item')]
+    expect(found.length).toBeGreaterThan(0)
+    return found
+  })
+  expect(items.map(o => o.textContent)).toEqual([
+    'FBIF食品饮料创新',
+    'FoodTalks什么是系列',
+    'WowFood爆品超市',
+    'FoodTalks食品资讯',
+    'FoodTalks',
+  ])
+  expect(items.some(o => o.textContent?.includes('项目推文'))).toBe(false)
+  fireEvent.mouseDown(selector)
+
+  // 版式单选在「排版设置」卡里，不在首行账号栏，也不被关拖尾藏住
+  const seriesRadio = within(settings).getByRole('radio', { name: '什么是系列' }) as HTMLInputElement
+  const regularRadio = within(settings).getByRole('radio', { name: '常规资讯' }) as HTMLInputElement
+  expect(seriesRadio.checked).toBe(true)
+  expect(regularRadio.closest('.ed-account-row')).toBeNull()
+
+  fireEvent.click(regularRadio)
+  await waitFor(() => expect(location.pathname).toBe('/ft/ft-default'))
+  expect(regularRadio.checked).toBe(true)
+
+  fireEvent.click(seriesRadio)
+  await waitFor(() => expect(location.pathname).toBe('/ft/ft-series'))
+  expect(seriesRadio.checked).toBe(true)
+})
+
+it('FoodTalks 导入来源号为 FBIF食品创新展 自动命中项目推文，且可通过排版设置里的拖尾方案切到常规拖尾与简版拖尾', async () => {
+  const { SITE_BOTTOM_BLOCKS_DEFAULT } = await loadEditorKernel()
+  loadRule.mockImplementation(async id => ({
+    source: 'server',
+    preset: {
+      id,
+      rule_account_id: id,
+      version: 1,
+      config: { font_size: '16', modules: { bottom_blocks: SITE_BOTTOM_BLOCKS_DEFAULT } },
+    },
+  }))
+  history.replaceState(null, '', '/ft/ft-default')
+  render(<UserContext.Provider value={user}><App /></UserContext.Provider>)
+  const settings = await screen.findByRole('region', { name: '排版设置' })
+  const trailer = await screen.findByRole('region', { name: '文章底部拖尾' })
+  await runtime._activeRuleReadyPromise
+
+  act(() => {
+    window.dispatchEvent(new CustomEvent('fbif:article-input-started', {
+      detail: { source: 'blocks', origin: 'url-import', title: 'FBIF2026', sourceName: 'FBIF食品创新展', provenance: { original: true }, isRepost: true },
+    }))
+  })
+
+  expect(within(settings).getByText('自动（项目推文）')).toBeTruthy()
+  expect(within(trailer).getByRole('switch', { name: '提示声明' }).getAttribute('aria-checked')).toBe('false')
+  expect(within(trailer).getByRole('switch', { name: '关注FBIF食品创新展' }).getAttribute('aria-checked')).toBe('true')
+  expect(within(trailer).getByRole('switch', { name: '关注FBIF食品饮料创新公众号' }).getAttribute('aria-checked')).toBe('true')
+
+  const presetCombo = within(settings).getByRole('combobox', { name: '拖尾方案' })
+  await chooseOption(presetCombo, '常规拖尾')
+  await waitFor(() => expect(within(trailer).getByRole('switch', { name: '提示声明' }).getAttribute('aria-checked')).toBe('true'))
+  expect(within(trailer).getByRole('switch', { name: '商务合作' })).toBeTruthy()
+
+  await chooseOption(presetCombo, '简版拖尾')
+  await waitFor(() => expect(within(trailer).getByRole('switch', { name: '加入微信群' }).getAttribute('aria-checked')).toBe('false'))
+  expect(engine.rerenderWithStatus).toHaveBeenCalled()
 })

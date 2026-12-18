@@ -9,6 +9,7 @@ function asset(id, usage, label, url, scope, tags = [], size = {}) {
   return out;
 }
 
+const SERIES_SCOPE = 'foodtalks-series';
 const SERIES_SECTION_ASSETS = Array.from({ length: 12 }, (_, i) => {
   const n = String(i + 1).padStart(2, '0');
   return asset(
@@ -16,7 +17,7 @@ const SERIES_SECTION_ASSETS = Array.from({ length: 12 }, (_, i) => {
     'custom',
     `什么是系列序号图 ${n}`,
     `/assets/foodtalks-series/sections/${n}.png`,
-    'foodtalks-series',
+    SERIES_SCOPE,
     ['什么是系列', '序号图']
   );
 });
@@ -47,7 +48,7 @@ const SERIES_GROUP_ASSETS = SERIES_GROUPS.map(([slug, label]) => asset(
   'custom',
   `什么是系列${label}群二维码`,
   `/assets/foodtalks-series/groups/${slug}.png`,
-  'foodtalks-series',
+  SERIES_SCOPE,
   ['什么是系列', '群二维码', label]
 ));
 
@@ -57,7 +58,7 @@ const SERIES_CARD_ASSETS = SERIES_CARDS.map(name => asset(
   'avatar',
   `什么是系列${name}名片`,
   `/assets/foodtalks-series/cards/${name.toLowerCase()}.jpg`,
-  'foodtalks-series',
+  SERIES_SCOPE,
   ['什么是系列', '名片', name]
 ));
 
@@ -80,6 +81,12 @@ const FT_MP_ASSETS = [
     ['FoodTalks食品资讯', '群二维码', label]
   )),
 ];
+
+// 什么是系列公众号的规则可省略素材库。仅此账号使用这一组内置素材。
+const seriesAssets = [...SERIES_SECTION_ASSETS, ...SERIES_GROUP_ASSETS, ...SERIES_CARD_ASSETS];
+export function defaultAssetsForScope(scope) {
+  return scope === SERIES_SCOPE ? seriesAssets : [];
+}
 
 export const ASSET_LIBRARY_DEFAULT = {
   schema_version: 1,
@@ -133,9 +140,7 @@ export const ASSET_LIBRARY_DEFAULT = {
     // 不设 width/height：保留原 <img> 仅 style 控宽，避免补属性破坏字节级保真。
     asset('fbif_bobo_card', 'avatar', 'FBIF 波波名片', '/assets/fbif/bobo-card.webp', 'fbif', ['FBIF', '名片']),
     asset('fbif_promo_1000', 'decor', 'FBIF 1000个食品创新案例引流图', '/assets/fbif/promo-1000.webp', 'fbif', ['FBIF', '引流图']),
-    ...SERIES_SECTION_ASSETS,
-    ...SERIES_GROUP_ASSETS,
-    ...SERIES_CARD_ASSETS,
+    ...seriesAssets,
     ...FT_MP_ASSETS,
   ],
 };

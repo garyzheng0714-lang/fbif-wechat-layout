@@ -5,11 +5,11 @@ import {
   buildSiteFooterTipElem,
   extractRepostSource,
   buildAuthorLineFromSource,
-  buildFooterHtml,
   pickSiteTipSourceUrl,
-  FOOTER_PRESETS,
 } from '../public/js/rule-behavior-foodtalks.js';
-import { ASSET_LIBRARY_DEFAULT } from '../public/js/footer-segments-defaults.js';
+import { ASSET_LIBRARY_DEFAULT, SITE_BOTTOM_BLOCKS_DEFAULT } from '../public/js/footer-segments-defaults.js';
+import { renderBottomBlocksHtml } from '../public/js/blocks/block-render.js';
+import { siteBlockRenderers } from '../public/js/templates/site-blocks.js';
 
 const DEFAULT_CONFIG = {
   behavior: {
@@ -18,17 +18,17 @@ const DEFAULT_CONFIG = {
     ref_header_regex: '^\\s*参考(?:来源|资料)[：:]?\\s*$',
     ref_item_regex: '^\\s*\\[\\d+\\]',
   },
-  modules: {
-    fbif_footer: { enabled: false },
-  },
+  modules: {},
 };
 
 const TIP_ENABLED_CONFIG = {
   ...DEFAULT_CONFIG,
   modules: {
-    fbif_footer: {
+    bottom_blocks: {
+      schema_version: 2,
       enabled: true,
-      active_segments: { tip: true },
+      active_preset_id: 'fbif-original',
+      presets: [{ id: 'fbif-original', name: '常规原创', tip_mode: 'always', order: [], blocks: {} }],
     },
   },
 };
@@ -36,9 +36,11 @@ const TIP_ENABLED_CONFIG = {
 const TIP_DISABLED_CONFIG = {
   ...DEFAULT_CONFIG,
   modules: {
-    fbif_footer: {
+    bottom_blocks: {
+      schema_version: 2,
       enabled: true,
-      active_segments: { tip: false },
+      active_preset_id: 'project-article',
+      presets: [{ id: 'project-article', name: '项目推文', tip_mode: 'never', order: [], blocks: {} }],
     },
   },
 };
@@ -226,10 +228,24 @@ test('参考来源识别：遇到非 [n] 开头的段就停止', () => {
   assert.equal(out[3].k, 'p', '中断后即使再出现 [2] 也不识别');
 });
 
-// 用户 2026-05-31 裁定：页脚必须由本工具【完整输出】（含关注公众号/logo/点击获取更多），
-// 旧「不输出这段」契约（及 CLAUDE.md 规则 20）作废。页脚拆为可勾选片段。
-test('页脚库：buildFooterHtml 全开 = 完整页脚（含关注公众号/logo/点击获取更多，真实二维码）', () => {
-  const full = buildFooterHtml({ biz_coop: true, join_group: true, follow_account: true, logo: true, more_info: true });
+function renderDefaultSiteFooter(activeMap = {}, assetLibrary = ASSET_LIBRARY_DEFAULT, scope = 'ft-default', presetId = 'fbif-original') {
+  const base = SITE_BOTTOM_BLOCKS_DEFAULT.presets.find(item => item.id === presetId) || SITE_BOTTOM_BLOCKS_DEFAULT.presets[0];
+  const overrides = {};
+  for (const id of base.order) {
+    overrides[id] = { enabled: !!activeMap[id] };
+  }
+  return renderBottomBlocksHtml(
+    { ...SITE_BOTTOM_BLOCKS_DEFAULT, enabled: true },
+    { enabled: true, overrides },
+    siteBlockRenderers(assetLibrary, scope),
+    { presetId: base.id },
+  );
+}
+
+// 用户 2026-05-31 裁定：页脚必须由本工具完整输出（含关注公众号/logo/点击获取更多）；
+// 2026-12-18 统一为 bottom_blocks 多方案（退役旧版 fbif_footer）。
+test('底部拖尾：常规原创全开 = 完整页脚（含关注公众号/logo/点击获取更多，真实二维码）', () => {
+  const full = renderDefaultSiteFooter({ biz_coop: true, join_group: true, follow_account: true, logo: true, more_info: true });
   assert.match(full, /商务合作/, '含商务合作');
   assert.match(full, /news\/30752/, '商务合作带真实链接');
   assert.match(full, /\/assets\/fbif\/bobo-card\.webp/, '商务合作含 Bobo 二维码');
@@ -244,20 +260,20 @@ test('页脚库：buildFooterHtml 全开 = 完整页脚（含关注公众号/log
   assert.doesNotMatch(full, /\[加入微信群二维码请在/, '不再有占位符');
 });
 
-test('页脚库：segments 关闭则不输出对应片段，全关返回空串', () => {
-  const simple = buildFooterHtml({ biz_coop: true });
+test('底部拖尾：区块关闭则不输出对应段，全关返回空串', () => {
+  const simple = renderDefaultSiteFooter({ biz_coop: true });
   assert.match(simple, /商务合作/);
   assert.match(simple, /bobo-card\.webp/, '只开商务合作时应输出 Bobo 二维码');
   assert.doesNotMatch(simple, /加入微信群/, 'join_group 关则无加群');
   assert.doesNotMatch(simple, /6e309987660da9af/, 'join_group 关则无加群二维码');
   assert.doesNotMatch(simple, /关注公众号/, 'follow_account 关则无关注公众号');
-  assert.equal(buildFooterHtml({}), '', '全关返回空串');
-  assert.equal(buildFooterHtml(), '', 'segments 缺省返回空串');
+  assert.equal(renderDefaultSiteFooter({}), '', '全关返回空串');
+  assert.equal(renderDefaultSiteFooter(), '', '缺省全关返回空串');
 });
 
-test('页脚库：商务合作和加群二维码归属不串片段', () => {
-  const biz = buildFooterHtml({ biz_coop: true });
-  const group = buildFooterHtml({ join_group: true });
+test('底部拖尾：商务合作和加群二维码归属不串片段', () => {
+  const biz = renderDefaultSiteFooter({ biz_coop: true });
+  const group = renderDefaultSiteFooter({ join_group: true });
   assert.match(biz, /bobo-card\.webp/, '商务合作片段放 Bobo 二维码');
   assert.doesNotMatch(biz, /6e309987660da9af/, '商务合作片段不放加群二维码');
   assert.match(group, /6e309987660da9af/, '加群片段放群二维码');
@@ -265,8 +281,8 @@ test('页脚库：商务合作和加群二维码归属不串片段', () => {
   assert.doesNotMatch(group, /07079a66940e1ff57e71b140e7e36357/, '加群片段不放 Bobo banner 图');
 });
 
-test('页脚库：默认占位符迁移后输出 HTML 与旧固定 URL 字节一致', () => {
-  const html = buildFooterHtml({ join_group: true, follow_account: true, logo: true });
+test('底部拖尾：默认占位符解析后输出 HTML 与线上固定 URL 字节一致', () => {
+  const html = renderDefaultSiteFooter({ join_group: true, follow_account: true, logo: true });
   const expected = [
     '<p style="color: #01396a; font-size: 20px;"><strong>加入微信群</strong></p>',
     '<p><br /></p>',
@@ -281,21 +297,24 @@ test('页脚库：默认占位符迁移后输出 HTML 与旧固定 URL 字节一
   assert.doesNotMatch(html, /\{\{asset/, '渲染结果不得残留 asset 占位符');
 });
 
-test('页脚库：改素材库里 qr_group 一处，所有 usage 引用自动换图', () => {
+test('底部拖尾：改素材库里 qr_group 一处，引用该素材的区块自动换图', () => {
   const assetLibrary = JSON.parse(JSON.stringify(ASSET_LIBRARY_DEFAULT));
   const qr = assetLibrary.assets.find(asset => asset.usage === 'qr_group');
   qr.url = 'https://static.foodtalks.cn/image/news/replaced-qr.png';
 
-  const html = buildFooterHtml({ join_group: true }, undefined, assetLibrary, 'ft-default');
+  const html = renderDefaultSiteFooter({ join_group: true }, assetLibrary, 'ft-default');
   assert.match(html, /replaced-qr\.png/, '页脚引用 qr_group 的位置应使用素材库新 URL');
   assert.doesNotMatch(html, /6e309987660da9af/, '旧二维码 URL 不应继续输出');
 });
 
-test('页脚库：FOOTER_PRESETS 含预设，fbif-original 全开含关注公众号', () => {
-  const ids = FOOTER_PRESETS.map(x => x.id);
-  assert.ok(ids.includes('fbif-original') && ids.includes('none'));
-  const orig = FOOTER_PRESETS.find(x => x.id === 'fbif-original');
-  assert.equal(orig.segments.follow_account, true, 'fbif-original 含关注公众号');
+test('底部拖尾：内置多方案含常规拖尾、项目推文与简版拖尾', () => {
+  const ids = SITE_BOTTOM_BLOCKS_DEFAULT.presets.map(x => x.id);
+  assert.deepEqual(ids, ['fbif-original', 'project-article', 'repost-simple']);
+  const orig = SITE_BOTTOM_BLOCKS_DEFAULT.presets.find(x => x.id === 'fbif-original');
+  assert.equal(orig.blocks.follow_account.enabled, true, 'fbif-original 含关注公众号');
+  const project = SITE_BOTTOM_BLOCKS_DEFAULT.presets.find(x => x.id === 'project-article');
+  assert.equal(project.tip_mode, 'repost_only', '项目推文只在转载时输出提示声明');
+  assert.deepEqual(project.match_sources, ['FBIF食品创新展']);
 });
 
 test('作者识别：转载整行「本文为X原创…作者…」也提升为 author', () => {
@@ -785,8 +804,8 @@ test('尾部清理：正文里偶现"提示："（非公众号页脚）不被误
   const out = applyFoodTalksBehavior(elems, DEFAULT_CONFIG, { ...REPOST, title: 'X' });
   const joined = out.map(e => (e.runs || e.rest_runs || []).map(r => r.text).join('')).join('\n');
   assert.match(joined, /记得喝茶/, '正文里的"提示："不应触发切除');
-  const tip = out.find(e => e.k === 'tip');
-  assert.equal(tip.rest_runs.map(r => r.text).join(''), '记得喝茶。', '「提示：」只做标题行，不再进正文（否则排两遍）');
+  assert.equal(out[0].k, 'p');
+  assert.match(joined, /提示：记得喝茶。/);
   assert.ok(out.some(e => e.k === 'ref-item'), '其后参考来源仍保留');
 });
 
@@ -1058,4 +1077,43 @@ test('转载署名：同一角色两个人名字开头一样也都留着；作�
     ...Array.from({ length: 8 }, (_, n) => p(`正文第 ${n + 1} 段。`)),
   ], DEFAULT_CONFIG, { isRepost: true, sourceName: '某刊' });
   assert.equal(out[0].text, '本文为某刊原创，作者：甲，编辑：乙，编译：丙，审校：丁，采访：戊，转载请联系出处。');
+});
+
+test('项目拖尾按文末结构切掉单码、双码和各自的说明，保留正文里的展会段落', () => {
+  const body = [p('正文。'), p('提示：参观前请核对时间。'), p('请关注FBIF食品创新展。')];
+  const expo = [p('关注 FBIF 食品创新展'), p(''), img('expo.jpg')];
+  const mp = [h(2, '关注FBIF食品饮料创新公众号'), img('mp.jpg')];
+  const note = p('底部补充说明');
+  note.runs[0].italic = true;
+  const logo = { ...img('logo.png'), alt: 'FoodTalks logo' };
+  const link = p('点击获取更多全球食品资讯');
+  for (const tail of [
+    [...expo, logo, link], [...mp, note, logo], [...expo, note, link], [...mp, link],
+    [...expo, cap('底部说明'), ...mp, note, logo, link, p('')], [...mp, ...expo, logo],
+  ]) {
+    const out = applyFoodTalksBehavior([...body, ...tail], DEFAULT_CONFIG, { isRepost: false });
+    assert.deepEqual(out.map(textOf), body.map(textOf));
+  }
+  for (const tail of [
+    [...expo, p('现场报道。')], [p('欢迎关注FBIF食品创新展'), img('现场.jpg'), logo],
+    [p('关注FBIF食品创新展'), p('下面是参观安排。'), logo],
+  ]) {
+    const out = applyFoodTalksBehavior([...body, ...tail], DEFAULT_CONFIG, { isRepost: false });
+    assert.equal(out.filter(e => e.k === 'img').length, tail.filter(e => e.k === 'img').length);
+    assert.deepEqual(out.map(textOf), [...body, ...tail].map(textOf));
+  }
+});
+
+test('URL 稿手切原创再切回转载，署名和声明恢复服务端出处', () => {
+  const body = [p('作者：董慧'), p('正文。')];
+  const run = (manualStrategy, source = '晚点LatePost', extra = []) => applyFoodTalksBehavior(
+    [...body, ...extra], TIP_ENABLED_CONFIG,
+    { title: 'T', isRepost: manualStrategy === 'repost', manualStrategy, sourceName: 'FBIF食品饮料创新', provenance: { original: false, source } },
+  );
+  assert.equal(run('original')[0].text, '作者：董慧');
+  const out = run('repost');
+  assert.match(out[0].text, /本文为晚点LatePost原创/);
+  assert.match(out.find(e => e.k === 'tip').rest_runs.map(r => r.text).join(''), /本文为晚点LatePost原创/);
+  assert.match(run('repost', '晚点LatePost', [p('来源：咖门')])[0].text, /本文为咖门原创/);
+  assert.equal(run('repost', 'FBIF食品饮料创新')[0].text, '作者：董慧');
 });

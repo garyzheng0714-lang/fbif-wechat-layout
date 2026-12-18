@@ -10,7 +10,6 @@ const fixtureURL = new URL('../api/testdata/site-readback.json', import.meta.url
 const fixture = JSON.parse(await readFile(fixtureURL, 'utf8'));
 const rules = JSON.parse(await readFile(new URL('./fixtures/render-service-rules-ft-default.json', import.meta.url), 'utf8'));
 rules.preset.config.modules.bottom_blocks.enabled = true;
-rules.preset.config.modules.fbif_footer.enabled = true;
 rules.preset.version = 1;
 // 规则拉取桩：必须在 import render.mjs 之前设置。
 globalThis.fetch = async () => ({ ok: true, json: async () => rules });

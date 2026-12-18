@@ -26,6 +26,7 @@ import {
 import {
   behList, behTemplate, behParamIsTrue, compileBehaviorRegex, behaviorRegex, elemText, headingOptsFromConfig,
 } from './rule-behavior-utils.js';
+import { projectFooterStart, isCopyrightNotice } from './site-article-tail.js';
 import { decideSiteHeadings, resolveSiteHeadingLevel } from './heading-detect.js';
 
 // 兼容导出：foodtalks-series-defaults.js 等外部消费方仍以 compileSeriesRegex 命名引用。
@@ -409,9 +410,12 @@ export function adaptSiteArticle(neutral, config = {}, meta = {}) {
   }
 
   // 网站文末（提示 / 投稿 / 加群 / 关注公众号）：只在后半篇找，避免误切正文。
-  let end = elems.length;
-  for (let i = Math.max(start, Math.floor(elems.length * 0.4)); i < elems.length; i++) {
-    if (isText(elems[i]) && footerRe.test(elemText(elems[i]).trim())) { end = i; break; }
+  let end = projectFooterStart(elems);
+  for (let i = Math.max(start, Math.floor(end * 0.4)); i < end; i++) {
+    if (!isText(elems[i])) continue;
+    const text = elemText(elems[i]).trim();
+    if (/^提示\s*[：:]\s*$/.test(text) && !isCopyrightNotice(elemText(elems[i + 1]))) continue;
+    if (footerRe.test(text)) { end = i; break; }
   }
   for (let i = end; i < elems.length; i++) {
     const m = isText(elems[i]) && elemText(elems[i]).trim().match(tipSourceRe);

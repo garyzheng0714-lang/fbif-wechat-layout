@@ -19,39 +19,67 @@ func anyStringSlice(raw any) []string {
 	return out
 }
 
-// 红线 M1：网站规则带 fbif_footer 页脚库 + 识别正则，应能通过保存校验（往返）。
+// 红线 M1：FoodTalks 规则带 bottom_blocks 多方案拖尾 + 识别正则，应能通过保存校验（往返），且旧 fbif_footer 被拒绝保存、读盘自动迁移。
 func TestValidateFooterLibraryAndRegex(t *testing.T) {
-	cfg := defaultFoodTalksSiteRuleConfig() // 含 image + modules.mctoc + modules.fbif_footer
+	cfg := defaultFoodTalksSiteRuleConfig()
 	if err := validateRuleConfig(cfg); err != nil {
-		t.Fatalf("默认网站规则 config（含页脚库）应通过校验，却报错: %v", err)
+		t.Fatalf("默认 FoodTalks 规则 config（含 bottom_blocks 多方案）应通过校验，却报错: %v", err)
 	}
-	beh := defaultFoodTalksSiteRuleBehavior() // 含 4 个正则
+	beh := defaultFoodTalksSiteRuleBehavior()
 	if err := validateRuleBehaviorPayload(foodTalksSiteDefaultRulePresetID, beh); err != nil {
-		t.Fatalf("默认网站 behavior（含识别正则）应通过校验，却报错: %v", err)
+		t.Fatalf("默认 FoodTalks behavior（含识别正则）应通过校验，却报错: %v", err)
 	}
 
 	modules := cfg["modules"].(map[string]any)
-	footer := modules["fbif_footer"].(map[string]any)
-	segments := footer["segments"].(map[string]any)
-	biz := strings.Join(anyStringSlice(segments["biz_coop"].(map[string]any)["html_lines"]), "\n")
-	group := strings.Join(anyStringSlice(segments["join_group"].(map[string]any)["html_lines"]), "\n")
+	if _, exists := modules["fbif_footer"]; exists {
+		t.Fatalf("默认 FoodTalks 规则不应再含已退役的 fbif_footer")
+	}
+	bb := modules["bottom_blocks"].(map[string]any)
+	presets := bb["presets"].([]any)
+	var origPreset, projectPreset map[string]any
+	for _, rp := range presets {
+		pm := rp.(map[string]any)
+		switch pm["id"] {
+		case "fbif-original":
+			origPreset = pm
+		case "project-article":
+			projectPreset = pm
+		}
+	}
+	if origPreset == nil || projectPreset == nil {
+		t.Fatalf("默认 FoodTalks bottom_blocks 应包含常规原创和项目推文方案，实际 presets=%v", presets)
+	}
+	origBlocks := origPreset["blocks"].(map[string]any)
+	biz := strings.Join(anyStringSlice(origBlocks["biz_coop"].(map[string]any)["fields"].(map[string]any)["html_lines"]), "\n")
+	group := strings.Join(anyStringSlice(origBlocks["join_group"].(map[string]any)["fields"].(map[string]any)["html_lines"]), "\n")
 	if !strings.Contains(biz, assetRefID("ft_footer_bobo_card")) {
-		t.Fatalf("网站默认商务合作段勾选后应输出 Bobo 二维码，实际: %s", biz)
+		t.Fatalf("常规原创商务合作块应输出 Bobo 二维码，实际: %s", biz)
 	}
 	if strings.Contains(group, "bobo-card") || strings.Contains(group, assetRefID("ft_footer_bobo_card")) || strings.Contains(group, assetRefID("ft_footer_banner")) {
-		t.Fatalf("网站默认加群段只应包含群二维码，不应混入 Bobo 二维码，实际: %s", group)
+		t.Fatalf("常规原创加群块只应包含群二维码，不应混入 Bobo 二维码，实际: %s", group)
+	}
+	projBlocks := projectPreset["blocks"].(map[string]any)
+	expo := projBlocks["follow_expo"].(map[string]any)["fields"].(map[string]any)
+	fbifMp := projBlocks["follow_fbif_mp"].(map[string]any)["fields"].(map[string]any)
+	if expo["title"] != "关注FBIF食品创新展" || expo["image"] != assetRefID("ft_footer_fbif_expo_qr") {
+		t.Fatalf("项目推文应含关注FBIF食品创新展二维码块，实际: %v", expo)
+	}
+	if fbifMp["title"] != "关注FBIF食品饮料创新公众号" || fbifMp["image"] != assetRefID("ft_footer_fbif_mp_qr") {
+		t.Fatalf("项目推文应含关注FBIF食品饮料创新公众号二维码块，实际: %v", fbifMp)
+	}
+	sources := anyStringSlice(projectPreset["match_sources"])
+	if len(sources) != 1 || sources[0] != "FBIF食品创新展" {
+		t.Fatalf("项目推文应按明确来源 FBIF食品创新展 自动匹配，实际: %v", sources)
 	}
 }
 
 func TestFoodTalksSubmissionFooter(t *testing.T) {
 	modules := defaultFoodTalksSiteRuleConfig()["modules"].(map[string]any)
-	segments := modules["fbif_footer"].(map[string]any)["segments"].(map[string]any)
 	preset := modules["bottom_blocks"].(map[string]any)["presets"].([]any)[0].(map[string]any)
 	block := preset["blocks"].(map[string]any)["biz_coop"].(map[string]any)
 	lines := anyStringSlice(block["fields"].(map[string]any)["html_lines"])
-	fallback := anyStringSlice(segments["biz_coop"].(map[string]any)["html_lines"])
-	if len(lines) != 2 || strings.Join(lines, "\n") != strings.Join(fallback, "\n") || !strings.Contains(lines[1], assetRefID("ft_footer_bobo_card")) {
-		t.Fatalf("两条路径都应输出相同的投稿行和 Bobo 名片，实际为 %v 和 %v", lines, fallback)
+	if len(lines) != 2 || !strings.Contains(lines[1], assetRefID("ft_footer_bobo_card")) {
+		t.Fatalf("商务合作块应输出投稿行和 Bobo 名片，实际为 %v", lines)
 	}
 	text := plaintext.HTMLToPlain(lines[0])
 	if text != "资讯投稿欢迎点击提交，商务合作请查看“FoodTalks商务合作方案”，并联系Bobo。" ||
@@ -77,26 +105,30 @@ func TestFoodTalksSubmissionFooter(t *testing.T) {
 func TestValidateFtSeriesSiteFooterDefaults(t *testing.T) {
 	cfg := defaultFoodTalksSeriesSiteRuleConfig()
 	if err := validateRuleConfig(cfg); err != nil {
-		t.Fatalf("网站什么是系列默认规则 config 应通过校验，却报错: %v", err)
+		t.Fatalf("FoodTalks·什么是系列默认规则 config 应通过校验，却报错: %v", err)
 	}
 	beh := defaultFoodTalksSeriesSiteRuleBehavior()
 	if err := validateRuleBehaviorPayload(foodTalksSiteDefaultRulePresetID, beh); err != nil {
-		t.Fatalf("网站什么是系列默认 behavior 应通过校验，却报错: %v", err)
+		t.Fatalf("FoodTalks·什么是系列默认 behavior 应通过校验，却报错: %v", err)
 	}
 
 	modules := cfg["modules"].(map[string]any)
-	footer := modules["fbif_footer"].(map[string]any)
-	order := anyStringSlice(footer["segment_order"])
-	segments := footer["segments"].(map[string]any)
-	biz := strings.Join(anyStringSlice(segments["biz_coop"].(map[string]any)["html_lines"]), "\n")
-	bd := strings.Join(anyStringSlice(segments["bd_card"].(map[string]any)["html_lines"]), "\n")
-	coopTable := strings.Join(anyStringSlice(segments["coop_table"].(map[string]any)["html_lines"]), "\n")
-	group := strings.Join(anyStringSlice(segments["join_group"].(map[string]any)["html_lines"]), "\n")
-	follow := strings.Join(anyStringSlice(segments["follow_account"].(map[string]any)["html_lines"]), "\n")
+	bb := modules["bottom_blocks"].(map[string]any)
+	preset := bb["presets"].([]any)[0].(map[string]any)
+	order := anyStringSlice(preset["order"])
+	blocks := preset["blocks"].(map[string]any)
+	linesOf := func(id string) string {
+		return strings.Join(anyStringSlice(blocks[id].(map[string]any)["fields"].(map[string]any)["html_lines"]), "\n")
+	}
+	biz := linesOf("biz_coop")
+	bd := linesOf("bd_card")
+	coopTable := linesOf("coop_table")
+	group := linesOf("join_group")
+	follow := linesOf("follow_account")
 
 	wantOrder := []string{"biz_coop", "bd_card", "coop_table", "join_group", "follow_account", "logo", "more_info"}
 	if strings.Join(order, ",") != strings.Join(wantOrder, ",") {
-		t.Fatalf("什么是系列网站页脚顺序应是商务合作文案→BD名片→相关合作表→后续二维码，实际: %#v", order)
+		t.Fatalf("什么是系列页脚顺序应是商务合作文案→BD名片→相关合作表→后续二维码，实际: %#v", order)
 	}
 	if strings.Contains(biz, "相关合作") || !strings.Contains(biz, "线上名片") {
 		t.Fatalf("商务合作段只应包含标题和两段文案，不能吞掉相关合作表，实际: %s", biz)
@@ -115,6 +147,26 @@ func TestValidateFtSeriesSiteFooterDefaults(t *testing.T) {
 	}
 	if !strings.Contains(follow, "关注FoodTalks什么是系列公众号") || !strings.Contains(follow, `height="180"`) {
 		t.Fatalf("关注公众号段应使用正确标题和 600x180 二维码，实际: %s", follow)
+	}
+}
+
+func wrapSingleRichHTMLModule(lines ...any) map[string]any {
+	return map[string]any{
+		"schema_version":   float64(2),
+		"enabled":          true,
+		"active_preset_id": "default",
+		"presets": []any{map[string]any{
+			"id":    "default",
+			"name":  "页脚",
+			"order": []any{"biz_coop"},
+			"blocks": map[string]any{
+				"biz_coop": map[string]any{
+					"type":    "rich_html",
+					"enabled": true,
+					"fields":  map[string]any{"html_lines": lines},
+				},
+			},
+		}},
 	}
 }
 
@@ -141,16 +193,11 @@ func TestFooterModuleRejectsUnsafeHTML(t *testing.T) {
 	}
 	for name, fragment := range tests {
 		t.Run(name, func(t *testing.T) {
-			bad := map[string]any{
-				"segments": map[string]any{
-					"biz_coop": map[string]any{"html_lines": []any{fragment}},
-				},
-			}
-			err := validateFBIFFooterModule(bad)
+			err := validateBottomBlocksModule(wrapSingleRichHTMLModule(fragment))
 			if err == nil {
 				t.Fatalf("unsafe footer fragment should be rejected: %s", fragment)
 			}
-			if !strings.Contains(err.Error(), "fbif_footer.segments.biz_coop.html_lines[0]") {
+			if !strings.Contains(err.Error(), "line 0") {
 				t.Fatalf("error should point to the exact footer line, got: %v", err)
 			}
 		})
@@ -159,47 +206,81 @@ func TestFooterModuleRejectsUnsafeHTML(t *testing.T) {
 
 func TestFooterModuleAcceptsEditedContent(t *testing.T) {
 	good := map[string]any{
+		"schema_version":   float64(2),
 		"enabled":          true,
-		"active_preset_id": "fbif-original",
-		"segments": map[string]any{
-			"join_group": map[string]any{"html_lines": []any{
-				`<p style="color:#01396a;"><strong>加入微信群</strong></p>`,
-				`<p><img src="https://static.foodtalks.cn/image/news/new-qr.png" width="600" /></p>`,
-			}},
-		},
+		"active_preset_id": "podcast",
 		"presets": []any{
-			map[string]any{"id": "podcast", "name": "播客专用", "segments": map[string]any{"tip": true}},
+			map[string]any{
+				"id":            "podcast",
+				"name":          "播客专用",
+				"tip_mode":      "always",
+				"match_sources": []any{"FBIF播客"},
+				"order":         []any{"join_group"},
+				"blocks": map[string]any{
+					"join_group": map[string]any{
+						"type":    "titled_image",
+						"enabled": true,
+						"fields": map[string]any{
+							"title": "加入播客听友群",
+							"image": "https://static.foodtalks.cn/image/news/new-qr.png",
+							"width": float64(600),
+						},
+					},
+				},
+			},
 		},
 	}
-	if err := validateFBIFFooterModule(good); err != nil {
-		t.Fatalf("合法的编辑后页脚（换二维码+新增预设）应通过，却报错: %v", err)
+	if err := validateBottomBlocksModule(good); err != nil {
+		t.Fatalf("合法的编辑后多方案拖尾（新增标题配图预设+匹配来源）应通过，却报错: %v", err)
+	}
+	// 旧版 fbif_footer 字段已退役，新保存必须拒绝。
+	if err := validateRuleConfig(map[string]any{"modules": map[string]any{"fbif_footer": map[string]any{"enabled": true}}}); err == nil {
+		t.Fatal("已退役的 fbif_footer 模块不应再被新保存接受")
+	}
+	// 存量规则库里的 fbif_footer 经 mergeRuleDefaults 读盘后应无损迁移为多预设 bottom_blocks 并清掉 fbif_footer。
+	legacy := map[string]any{
+		"modules": map[string]any{
+			"fbif_footer": map[string]any{
+				"enabled":          true,
+				"active_preset_id": "custom-p",
+				"segment_order":    []any{"biz_coop", "logo"},
+				"segments": map[string]any{
+					"biz_coop": map[string]any{"html_lines": []any{"<p>商务</p>"}},
+					"logo":     map[string]any{"html_lines": []any{`<p><img src="{{asset#ft_footer_logo}}" /></p>`}},
+				},
+				"presets": []any{
+					map[string]any{"id": "custom-p", "name": "自建预设", "segments": map[string]any{"tip": false, "biz_coop": true, "logo": false}},
+				},
+			},
+		},
+	}
+	migrated := mergeRuleDefaults(foodTalksSiteDefaultRulePresetID, legacy)
+	migMods := migrated["modules"].(map[string]any)
+	if _, exists := migMods["fbif_footer"]; exists {
+		t.Fatal("迁移后不应残留 fbif_footer")
+	}
+	migPresets := migMods["bottom_blocks"].(map[string]any)["presets"].([]any)
+	if len(migPresets) != 1 || migPresets[0].(map[string]any)["id"] != "custom-p" || migPresets[0].(map[string]any)["tip_mode"] != "never" {
+		t.Fatalf("存量自建预设应无损迁移进 bottom_blocks，实际: %v", migPresets)
 	}
 }
 
 func TestFooterModuleAcceptsControlledTableAndAssetReferences(t *testing.T) {
-	good := map[string]any{
-		"segments": map[string]any{
-			"coop_table": map[string]any{"html_lines": []any{
-				`<table style="border-collapse: collapse; width: 100%;"><tbody><tr><td colspan="3" style="border: 1px solid #7f7f7f; padding: 8px; text-align: center; background-color: #01396a; color: #ffffff; font-size: 16px;"><strong>合作方案</strong></td></tr></tbody></table>`,
-				`<p><img class="mc-img" style="display: block; margin-left: auto; margin-right: auto; max-width: 100%; height: auto;" src="{{asset#ft_footer_logo}}" alt="FoodTalks logo" width="130" height="27" border="0"></p>`,
-			}},
-		},
-	}
-	if err := validateFBIFFooterModule(good); err != nil {
+	good := wrapSingleRichHTMLModule(
+		`<table style="border-collapse: collapse; width: 100%;"><tbody><tr><td colspan="3" style="border: 1px solid #7f7f7f; padding: 8px; text-align: center; background-color: #01396a; color: #ffffff; font-size: 16px;"><strong>合作方案</strong></td></tr></tbody></table>`,
+		`<p><img class="mc-img" style="display: block; margin-left: auto; margin-right: auto; max-width: 100%; height: auto;" src="{{asset#ft_footer_logo}}" alt="FoodTalks logo" width="130" height="27" border="0"></p>`,
+	)
+	if err := validateBottomBlocksModule(good); err != nil {
 		t.Fatalf("controlled footer table and asset reference should pass: %v", err)
 	}
 }
 
 func TestFooterModuleRejectsDangerousMarkupSplitAcrossLines(t *testing.T) {
-	bad := map[string]any{
-		"segments": map[string]any{
-			"split": map[string]any{"html_lines": []any{
-				`<img src="https://example.com/x.png"`,
-				` onerror="alert(1)">`,
-			}},
-		},
-	}
-	if err := validateFBIFFooterModule(bad); err == nil {
+	bad := wrapSingleRichHTMLModule(
+		`<img src="https://example.com/x.png"`,
+		` onerror="alert(1)">`,
+	)
+	if err := validateBottomBlocksModule(bad); err == nil {
 		t.Fatal("footer HTML must be validated again after html_lines are joined")
 	}
 }
