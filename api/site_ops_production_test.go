@@ -308,8 +308,8 @@ func TestOpsReprintApprovalWritesOnlyAfterReview(t *testing.T) {
 		out := reprintClick(e.pipeline, j, "ou_reviewer", action)
 		switch action {
 		case "reject_open", "reject_cancel":
-			if !out.inPlace || out.card == nil || strings.Contains(cardJSON(t, out.card), "reject_cancel") != (action == "reject_open") {
-				t.Fatalf("切换表单失败 %s %s", action, out.toastContent)
+			if !out.inPlace || out.card == nil || !strings.Contains(cardJSON(t, out.card), "ops_reject_note_") || !strings.Contains(cardJSON(t, out.card), "ops_approve_note_") {
+				t.Fatalf("旧卡切回双行待审表单失败 %s %s", action, out.toastContent)
 			}
 		case "retry":
 			if out.toastType != "error" {

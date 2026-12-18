@@ -38,6 +38,8 @@ func optionalReason(reasons []string) string {
 
 func opsReasonField(id int64) string { return fmt.Sprintf("ops_reason_%d", id) }
 
+func reprintApproveNoteField(id int64) string { return fmt.Sprintf("ops_approve_note_%d", id) }
+
 func reprintNoteField(id int64) string { return fmt.Sprintf("ops_reject_note_%d", id) }
 
 type reviewRefusal struct{ code, note string }

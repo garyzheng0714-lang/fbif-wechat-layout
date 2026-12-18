@@ -203,8 +203,8 @@ func opsExamplesWithNames(t *testing.T, names bool) []opsExample {
 	closed := opsExampleReprint(publishStageRejected)
 	closed.ReviewedBy = publishStaleCleanupActor
 	closed.History = []opsAction{{Action: publishReviewReject, By: publishStaleCleanupActor, Reason: "满 30 小时无人处理，系统已关闭"}}
-	reprint("1-待审", "待审转载", "default", pending)
-	reprint("2-填写不发原因", "待审转载", "default", pending)
+	reprint("1-待审", "待审转载", "wathet", pending)
+	reprint("2-填写不发原因", "待审转载", "wathet", pending)
 	reprint("3-已发布", "转载已发布", "green", published)
 	reprint("4-没发成", "转载没发成", "red", failed)
 	reprint("5-已不发", "转载已不发", "grey", opsExampleReprint(publishStageRejected))
@@ -287,29 +287,29 @@ func opsExamplesWithNames(t *testing.T, names bool) []opsExample {
 	}
 	j = pending
 	j.RiskLevel = riskcheck.LevelBlock
-	reprint("补-风险阻断", "待审转载", "default", j)
+	reprint("补-风险阻断", "待审转载", "red", j)
 	j.RiskLevel = ""
-	reprint("补-检查未完成", "待审转载", "default", j)
+	reprint("补-检查未完成", "待审转载", "wathet", j)
 	j = pending
 	j.ReviewCoverImgKey, j.ProofreadReminder.Findings = "", nil
-	reprint("补-无封面无校对", "待审转载", "default", j)
+	reprint("补-无封面无校对", "待审转载", "wathet", j)
 	j = pending
 	j.FoodTalksSite = foodTalksSiteTest
-	reprint("补-旧测试站只读", "待审转载", "default", j)
+	reprint("补-旧测试站只读", "待审转载", "wathet", j)
 	j = pending
 	j.CrossDuplicate = &siteMatch{Kind: siteMatchSameSource, Link: "待发快讯任务 #893"}
 	j.SiteDuplicateNewsID = 121
 	j.MachineReview, j.MachineReviewReason, j.AutoIntake = reviewHold, j.CrossDuplicate.reason(), true
-	reprint("补-待审重复提示", "待审转载", "default", j)
+	reprint("补-待审重复提示", "待审转载", "wathet", j)
 	j = pending
 	for range 200 {
 		j.ProofreadReminder.Findings = append(j.ProofreadReminder.Findings, publishProofreadFinding{Wrong: "旧字", Correct: "新字", Evidence: "超长校对清单"})
 	}
-	reprint("补-收缩版", "待审转载", "default", j)
+	reprint("补-收缩版", "待审转载", "wathet", j)
 	j.ProofreadReminder.Findings = j.ProofreadReminder.Findings[:11]
-	reprint("补-校对十一处", "待审转载", "default", j)
+	reprint("补-校对十一处", "待审转载", "wathet", j)
 	long, _ := opsProofExamples(202, strings.Repeat("文", 191))
-	reprint("补-校对超长", "待审转载", "default", long)
+	reprint("补-校对超长", "待审转载", "wathet", long)
 
 	f := opsExampleFlash(flashStageAwaitingReview)
 	flash("1-待审", "待审快讯", "default", f)
@@ -396,7 +396,7 @@ func opsExamplesWithNames(t *testing.T, names bool) []opsExample {
 	flash("补-校对十一处", "待审快讯", "default", f)
 
 	specialArticle, specialFlash := opsSpecialExamples()
-	reprint("补-特殊符号", "待审转载", "default", specialArticle)
+	reprint("补-特殊符号", "待审转载", "wathet", specialArticle)
 	flash("补-特殊符号", "待审快讯", "default", specialFlash)
 
 	// 模拟群成员缓存和任务里都没有可用姓名。
@@ -471,15 +471,22 @@ func TestOpsCardsAllStates(t *testing.T) {
 			if title != sample.title || header["template"] != sample.color {
 				t.Fatalf("卡头 %v 应为 %s %s", header, sample.title, sample.color)
 			}
-			if sample.color != "default" {
+			isReprintAwaiting := strings.HasPrefix(sample.file, "转载-") && sample.title == "待审转载"
+			if sample.color != "default" && !isReprintAwaiting {
 				summary := card["config"].(map[string]any)["summary"].(map[string]any)["content"].(string)
 				if summary != sample.title && !strings.HasPrefix(summary, sample.title+"：") {
 					t.Errorf("摘要与状态不一致 %q", summary)
 				}
 			}
-			icon := header["icon"].(map[string]any)
-			if sample.color != "default" && icon["color"] != sample.color || sample.color == "default" && icon["token"] != "approval_colorful" {
-				t.Fatal("图标颜色不对", icon)
+			if isReprintAwaiting {
+				if header["icon"] != nil {
+					t.Fatal("待审转载卡无图标缓存时不应带假图标", header["icon"])
+				}
+			} else {
+				icon := header["icon"].(map[string]any)
+				if sample.color != "default" && icon["color"] != sample.color || sample.color == "default" && icon["token"] != "approval_colorful" {
+					t.Fatal("图标颜色不对", icon)
+				}
 			}
 			walkCardNodes(card, func(m map[string]any) {
 				if m["tag"] == "at" {
@@ -609,8 +616,8 @@ func TestOpsCardWindowsAndButtons(t *testing.T) {
 
 func TestOpsCardControls(t *testing.T) {
 	want := map[string][]string{
-		"转载-1-待审":       {`"action":"approve"`, `"action":"reject_open"`, "review_version", "校对提示", "ops_feedback_form_reprint_764", "opinion_reprint_764", "note_reprint_764", "ops_feedback_submit_reprint_764", "ops_basis", "ops_feedback"},
-		"转载-2-填写不发原因":   {"ops_form_764", "ops_reason_764", "ops_reject_note_764", "ops_submit_764", `"action":"reject"`, `"action":"reject_cancel"`, `"max_length":300`, "review_version"},
+		"转载-1-待审":       {`"action":"approve"`, `"action":"reject"`, "review_version", "校对提示", "ops_approve_form_764", "ops_approve_note_764", "ops_approve_submit_764", "ops_form_764", "ops_reject_note_764", "ops_submit_764", `"max_length":300`},
+		"转载-2-填写不发原因":   {"ops_approve_form_764", "ops_approve_note_764", "ops_form_764", "ops_reject_note_764", "ops_submit_764", `"action":"approve"`, `"action":"reject"`, `"max_length":300`, "review_version"},
 		"转载-3-已发布":      {`"action":"update_latest"`, "update_latest_version", "更新到最新？", "lifecycle_version", "ops_basis"},
 		"转载-4-没发成":      {`"action":"retry"`, "封面图尺寸不合要求"},
 		"转载-7-已下线":      {`"action":"republish"`, "lifecycle_version"},
@@ -633,8 +640,12 @@ func TestOpsCardControls(t *testing.T) {
 		delete(want, sample.file)
 		switch sample.file {
 		case "转载-1-待审":
-			if !strings.Contains(raw, publishPreviewURL(764)) || strings.Contains(raw, "ops_reject_note_") {
-				t.Error("待审应显示签名预览，点不发后才填原因")
+			if !strings.Contains(raw, publishPreviewURL(764)) || strings.Contains(raw, "ops_basis") || strings.Contains(raw, "查看依据") || strings.Contains(raw, "ops_feedback_form_") || strings.Contains(raw, "reject_open") {
+				t.Error("待审应直接展示双行发布/不发输入框、去掉查看依据与独立折叠反馈")
+			}
+		case "转载-2-填写不发原因":
+			if strings.Contains(raw, "ops_basis") || strings.Contains(raw, "查看依据") || strings.Contains(raw, "reject_open") {
+				t.Error("不发原因视图已合并为常显双行，不应带查看依据或旧切换按钮")
 			}
 		case "转载-补-已发布-无更新入口":
 			if strings.Contains(raw, "update_latest") {
@@ -663,13 +674,21 @@ func TestOpsCardFullTitleAndCover(t *testing.T) {
 	for _, cover := range []string{"", "img_v3_cover"} {
 		j.ReviewCoverImgKey = cover
 		card := buildReprintCard(j, opsAwaiting)
-		row := card["body"].(map[string]any)["elements"].([]any)[0].(map[string]any)
-		cols := row["columns"].([]any)
-		if !strings.Contains(cardJSON(t, row), j.Title) {
-			t.Fatal("标题被截短")
+		hero := card["body"].(map[string]any)["elements"].([]any)[0].(map[string]any)
+		if hero["tag"] != "interactive_container" || hero["has_border"] != true || hero["corner_radius"] != "10px" {
+			t.Fatalf("待审转载首块应为圆角细外框稿件卡片：%v", hero)
 		}
-		if cover == "" && len(cols) != 1 || cover != "" && (len(cols) != 2 || !strings.Contains(cardJSON(t, row), "80px 80px")) {
+		items := hero["elements"].([]any)
+		topCols := items[0].(map[string]any)["columns"].([]any)
+		if cover == "" && len(topCols) != 1 || cover != "" && (len(topCols) != 2 || !strings.Contains(cardJSON(t, items[0].(map[string]any)), "72px 72px")) {
 			t.Fatal("封面尺寸或占位不对")
+		}
+		if !strings.Contains(cardJSON(t, items[0].(map[string]any)), j.Title) {
+			t.Fatal("标题被截短或未完整展示")
+		}
+		footerRaw := cardJSON(t, items[len(items)-1].(map[string]any))
+		if !strings.Contains(footerRaw, "预览成稿") || !strings.Contains(footerRaw, "查看原文") {
+			t.Fatal("预览成稿与查看原文应排在稿件卡底栏")
 		}
 	}
 }

@@ -171,7 +171,11 @@ func TestOpsRiskZeroHeadline(t *testing.T) {
 		}
 		j := opsExampleReprint(publishStageAwaitingReview)
 		j.RiskLevel, j.RiskHeadline = riskcheck.LevelBlock, headline
-		if text := opsCardBodyText(buildReviewCardForCurrentState(j)); !strings.Contains(text, want) {
+		reprintWant := headline
+		if headline == "" || (strings.HasPrefix(headline, "判定为阻断级，") && strings.HasSuffix(headline, "需人工处理后再决定。")) {
+			reprintWant = "未返回具体阻断原因"
+		}
+		if text := opsCardBodyText(buildReviewCardForCurrentState(j)); !strings.Contains(text, reprintWant) {
 			t.Error(text)
 		}
 		f := opsExampleFlash(flashStageAwaitingReview)

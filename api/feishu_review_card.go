@@ -78,7 +78,7 @@ func buildReviewBatchCard(jobs []publishJob) map[string]any {
 //  4. 还超只记日志，交给人看要不要再精简版式。
 func buildReviewBatchCardWithIcons(jobs []publishJob, icons reviewCardIcons) map[string]any {
 	if len(jobs) == 1 && reprintOpsLine.owns(jobs[0]) {
-		return buildReprintCard(jobs[0], jobs[0].reprintCardState())
+		return buildReprintCardWithIcons(jobs[0], jobs[0].reprintCardState(), icons)
 	}
 	var card map[string]any
 	for _, compact := range []bool{false, true} {

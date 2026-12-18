@@ -66,7 +66,7 @@ func TestOpsCardNumericEntities(t *testing.T) {
 	}
 	check(reprint, "markdown", "<font color='red'>", "</font>")
 	check(reprint, "markdown", "原文：", "</font>")
-	check(reprint, "markdown", "**需要确认**：请核对 ", "")
+	check(reprint, "markdown", "**请核对 ", "**")
 	check(reprint, "markdown", "产品名 ", "<br>")
 	check(reprint, "markdown", "原句：“", "”")
 	check(flash, "markdown", "**要核实**　", "")
@@ -179,7 +179,11 @@ func TestOpsCardTextKeepsManuscriptAndReview(t *testing.T) {
 	checkSummary(card, "待审转载："+title)
 	check(card, "\n"+source+"\n")
 	j.machineReview, j.AutoIntake = machineReview{reviewHold, "来稿公众号是 OM_ZERO，原文写任务 300 亿元"}, true
-	check(buildReprintCard(j, opsAwaiting), "等人看："+j.MachineReviewReason)
+	held := buildReprintCard(j, opsAwaiting)
+	check(held, j.MachineReviewReason)
+	if strings.Contains(opsCardBodyText(held), "等人看：") {
+		t.Error("待审转载卡不应再加无意义的等人看前缀")
+	}
 	j.Stage, j.RejectNote = publishStageRejected, note
 	check(buildReviewCardForCurrentState(j), note)
 	j = opsExampleReprint(publishStageFailed)
@@ -307,8 +311,8 @@ func TestOpsCardPublishedDuplicateAndIndependentHold(t *testing.T) {
 		j.machineReview = machineReview{reviewHold, "还要确认 OM_ZERO 的授权"}
 		s := opsCardBodyText(buildReviewCardForCurrentState(j))
 		want := tc.want + "　[查看原稿](" + m.Link + ")"
-		if !strings.Contains(s, "等人看："+j.MachineReviewReason) || !strings.Contains(s, want) || strings.Count(s, "453709") != 1 {
-			t.Errorf("应同时保留其他原因和复核提示 %q", want)
+		if !strings.Contains(s, j.MachineReviewReason) || strings.Contains(s, "等人看：") || !strings.Contains(s, want) || strings.Count(s, "453709") != 1 {
+			t.Errorf("应同时保留其他原因和复核提示且去掉等人看前缀 %q", want)
 		}
 		f := opsExampleFlash(flashStageAwaitingReview)
 		f.machineReview = machineReview{reviewHold, m.reason()}

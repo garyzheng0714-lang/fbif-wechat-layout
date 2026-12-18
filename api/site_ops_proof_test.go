@@ -72,16 +72,38 @@ func TestOpsProofreadPanelsAndBytes(t *testing.T) {
 				first, tail := -1, -1
 				visible, folded := 0, 0
 				for i, node := range nodes {
-					panel := node.(map[string]any)
-					if panel["tag"] != "collapsible_panel" {
+					el := node.(map[string]any)
+					if kind == "转载" && el["tag"] == "column_set" {
+						cols, _ := el["columns"].([]any)
+						if len(cols) == 1 {
+							col := cols[0].(map[string]any)
+							rows, _ := col["elements"].([]any)
+							if len(rows) > 0 {
+								head, _ := rows[0].(map[string]any)["content"].(string)
+								if strings.Contains(head, "校对提示") {
+									first = i
+									if !strings.Contains(head, fmt.Sprintf("共 %d 处", tc.n)) {
+										t.Error(head)
+									}
+									for _, row := range rows[1:] {
+										if row.(map[string]any)["tag"] == "markdown" {
+											visible++
+										}
+									}
+								}
+							}
+						}
 						continue
 					}
-					label := panel["header"].(map[string]any)["title"].(map[string]any)["content"].(string)
-					rows := panel["elements"].([]any)
+					if el["tag"] != "collapsible_panel" {
+						continue
+					}
+					label := el["header"].(map[string]any)["title"].(map[string]any)["content"].(string)
+					rows := el["elements"].([]any)
 					switch {
 					case strings.Contains(label, "校对提示"):
 						first = i
-						if !strings.Contains(label, fmt.Sprintf("共 %d 处", tc.n)) || panel["expanded"] != true {
+						if !strings.Contains(label, fmt.Sprintf("共 %d 处", tc.n)) || el["expanded"] != true {
 							t.Error(label)
 						}
 						for _, row := range rows {
@@ -91,11 +113,25 @@ func TestOpsProofreadPanelsAndBytes(t *testing.T) {
 						}
 					case strings.Contains(label, "另有"):
 						tail = i
-						if panel["expanded"] != false || len(rows) != 1 || rows[0].(map[string]any)["tag"] != "markdown" {
+						if el["expanded"] != false || len(rows) != 1 || rows[0].(map[string]any)["tag"] != "markdown" {
 							t.Fatal("折叠区应合成一个富文本组件")
 						}
 						folded = strings.Count(rows[0].(map[string]any)["content"].(string), "引文")
 						if !strings.Contains(label, fmt.Sprintf("另有 %d 处", folded)) {
+							t.Error(label)
+						}
+					case kind == "转载" && strings.Contains(label, "其余") && strings.Contains(label, "处校对"):
+						tail = i
+						if el["expanded"] != false || len(rows) != 1 {
+							t.Fatal("转载溢出校对折叠区结构不对")
+						}
+						col := rows[0].(map[string]any)["columns"].([]any)[0].(map[string]any)
+						inner := col["elements"].([]any)
+						if len(inner) != 1 || inner[0].(map[string]any)["tag"] != "markdown" {
+							t.Fatal("折叠区应合成一个富文本组件")
+						}
+						folded = strings.Count(inner[0].(map[string]any)["content"].(string), "引文")
+						if !strings.Contains(label, fmt.Sprintf("其余 %d 处校对", folded)) {
 							t.Error(label)
 						}
 					}
@@ -157,7 +193,7 @@ func TestOpsProofreadExactByteBoundary(t *testing.T) {
 	}
 	j.ProofreadReminder.Findings = nil
 	j.Summary += strings.Repeat("a", 28*1024-len(size()))
-	if raw := size(); len(raw) != 28*1024 || !strings.Contains(raw, "reject_open") {
+	if raw := size(); len(raw) != 28*1024 || !strings.Contains(raw, "ops_reject_note_") || !strings.Contains(raw, "ops_approve_note_") {
 		t.Errorf("没有校对时应保留到 28 KiB，实测 %d", len(raw))
 	}
 }

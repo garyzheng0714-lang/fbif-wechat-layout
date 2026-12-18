@@ -213,7 +213,7 @@ func TestFlashCardFeedbackStatesAndIsolation(t *testing.T) {
 			if !strings.Contains(cardJSON(t, opsForm), `"action":"`+tc.opsFormAction+`"`) {
 				t.Fatalf("原不发/下线表单缺少 %s：%s", tc.opsFormAction, cardJSON(t, opsForm))
 			}
-			assertFeedbackFormContract(t, card, fbForm, opsFlash, 42, "2")
+			assertFeedbackFormContract(t, card, fbForm, opsFlash, 42, "2", true)
 		})
 	}
 
@@ -287,7 +287,7 @@ func TestReprintCardFeedbackStatesAndProofLimit(t *testing.T) {
 		return j
 	}
 
-	// 单篇待审核 & 单篇已自动发布（含 buildReviewDoneCard 和 buildReviewPendingCard）。
+	// 单篇待审核（底部双行独立表单：发布理由+发布 / 不发原因+不发）& 单篇已自动发布（原卡反馈表单）。
 	awaiting := makeReprint(101, publishStageAwaitingReview, true, false)
 	autoPub := makeReprint(102, publishStagePublished, true, true)
 	for _, tc := range []struct {
@@ -305,6 +305,31 @@ func TestReprintCardFeedbackStatesAndProofLimit(t *testing.T) {
 			if n := feishucard.ElementCount(tc.card); n > feishucard.ElementLimit {
 				t.Fatalf("元素超上限：%d", n)
 			}
+			if tc.job.Stage == publishStageAwaitingReview {
+				forms := cardRootForms(tc.card)
+				if len(forms) != 2 {
+					t.Fatalf("待审转载卡应有独立的发布行与不发行两个根级表单，实际 %d 个：%s", len(forms), cardJSON(t, tc.card))
+				}
+				raw := cardJSON(t, tc.card)
+				for _, want := range []string{
+					fmt.Sprintf("ops_approve_form_%d", tc.job.ID),
+					reprintApproveNoteField(tc.job.ID),
+					fmt.Sprintf("ops_approve_submit_%d", tc.job.ID),
+					fmt.Sprintf("ops_form_%d", tc.job.ID),
+					reprintNoteField(tc.job.ID),
+					fmt.Sprintf("ops_submit_%d", tc.job.ID),
+				} {
+					if !strings.Contains(raw, want) {
+						t.Fatalf("待审转载卡缺少 %s：%s", want, raw)
+					}
+				}
+				for _, forbidden := range []string{"ops_feedback_form_", siteFeedbackActionBasis, "查看依据"} {
+					if strings.Contains(raw, forbidden) {
+						t.Fatalf("待审转载卡不应再出现旧独立折叠或依据 %s：%s", forbidden, raw)
+					}
+				}
+				return
+			}
 			var fbForm map[string]any
 			wantFormName := siteFeedbackFormName(opsReprint, tc.job.ID)
 			for _, f := range cardRootForms(tc.card) {
@@ -315,7 +340,7 @@ func TestReprintCardFeedbackStatesAndProofLimit(t *testing.T) {
 			if fbForm == nil {
 				t.Fatalf("缺少反馈表单 %s：%s", wantFormName, cardJSON(t, tc.card))
 			}
-			assertFeedbackFormContract(t, tc.card, fbForm, opsReprint, tc.job.ID, reprintFeedbackVersion(tc.job))
+			assertFeedbackFormContract(t, tc.card, fbForm, opsReprint, tc.job.ID, reprintFeedbackVersion(tc.job), true)
 		})
 	}
 
@@ -325,10 +350,11 @@ func TestReprintCardFeedbackStatesAndProofLimit(t *testing.T) {
 	normalArticle.Flow = ""
 	nonAuto := makeReprint(203, publishStageAwaitingReview, false, false)
 	humanPub := makeReprint(204, publishStagePublished, true, false)
-	for _, j := range []publishJob{nonAuto, humanPub} {
-		if !strings.Contains(cardJSON(t, buildReviewBatchCard([]publishJob{j})), siteFeedbackActionOpinion) {
-			t.Error("手动审核和发布仍可反馈")
-		}
+	if !strings.Contains(cardJSON(t, buildReviewBatchCard([]publishJob{nonAuto})), reprintApproveNoteField(nonAuto.ID)) {
+		t.Error("手动待审转载也应保留发布理由输入框")
+	}
+	if !strings.Contains(cardJSON(t, buildReviewBatchCard([]publishJob{humanPub})), siteFeedbackActionOpinion) {
+		t.Error("手动发布转载仍可反馈")
 	}
 	offline := makeReprint(205, publishStageOffline, true, true)
 	rejected := makeReprint(206, publishStageRejected, true, false)
@@ -357,7 +383,7 @@ func TestReprintCardFeedbackStatesAndProofLimit(t *testing.T) {
 		}
 	}
 
-	// 转载一篇一卡。校对数据异常膨胀时也要留下依据和审批入口。
+	// 转载一篇一卡。校对数据异常膨胀时也要留下底部两行独立表单，且待审转载卡不再带查看依据或旧折叠反馈区。
 	huge := awaiting
 	for i := range 200 {
 		huge.ProofreadReminder.Findings = append(huge.ProofreadReminder.Findings, publishProofreadFinding{Wrong: "错", Correct: "对", Evidence: fmt.Sprintf("第 %d 条", i)})
@@ -365,17 +391,20 @@ func TestReprintCardFeedbackStatesAndProofLimit(t *testing.T) {
 	compact := buildReviewBatchCard([]publishJob{huge})
 	assertCardFormsValidAndUnique(t, compact)
 	body := cardJSON(t, compact)
-	if feishucard.ElementCount(compact) > feishucard.ElementLimit || len(opsTestContent(t, compact)) > 24*1024 || !strings.Contains(body, "ops_feedback_form_") || strings.Contains(body, reviewCardIconField) {
-		t.Fatal("校对折叠后应保留反馈且整卡不超限")
+	if feishucard.ElementCount(compact) > feishucard.ElementLimit || len(opsTestContent(t, compact)) > 24*1024 || strings.Contains(body, reviewCardIconField) {
+		t.Fatal("校对收缩后整卡不应超限或残留内部图标标记")
 	}
-	for _, want := range []string{siteFeedbackActionBasis, "第 0 条", "处卡片里放不下，没有列出。", opsRejectOpen, feishuCardActionApprove} {
+	if strings.Contains(body, siteFeedbackActionBasis) || strings.Contains(body, "查看依据") || strings.Contains(body, "ops_feedback_form_") {
+		t.Fatal("待审转载卡不应再包含查看依据或旧折叠反馈表单")
+	}
+	for _, want := range []string{"第 0 条", "处卡片里放不下，没有列出。", "ops_approve_note_101", "ops_reject_note_101", feishuCardActionApprove, feishuCardActionReject} {
 		if !strings.Contains(body, want) {
 			t.Error("紧凑卡缺少", want)
 		}
 	}
 }
 
-func assertFeedbackFormContract(t *testing.T, card, fbForm map[string]any, line string, jobID int64, version string) {
+func assertFeedbackFormContract(t *testing.T, card, fbForm map[string]any, line string, jobID int64, version string, expectBasis bool) {
 	t.Helper()
 	// 1. 反馈表单内的 select / input / submit button 字段名、必填、字数限制和动作值。
 	var opinionNode, noteNode, submitNode map[string]any
@@ -427,8 +456,11 @@ func assertFeedbackFormContract(t *testing.T, card, fbForm map[string]any, line 
 			}
 		})
 	}
-	if !basisFound {
+	if expectBasis && !basisFound {
 		t.Fatalf("卡片缺少 %s #%d 的查看依据按钮：%s", line, jobID, cardJSON(t, card))
+	}
+	if !expectBasis && basisFound {
+		t.Fatalf("卡片不应包含 %s #%d 的查看依据按钮：%s", line, jobID, cardJSON(t, card))
 	}
 
 	// 3. 核对每个选项都能通过后端 fillSiteFeedbackForm 校验。

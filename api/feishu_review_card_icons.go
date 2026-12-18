@@ -25,7 +25,7 @@ var reviewCardIconFS embed.FS
 
 const reviewCardIconField = "_review_icon"
 
-// Lucide 图标名（与 cardicons/<名>-<配色>.png 对应）。
+// Lucide 图标名（普通文章聚合卡，与 cardicons/<名>-<配色>.png 对应）。
 const (
 	reviewIconWechat     = "wechat-favicon" // 原文（mp.weixin.qq.com 网站图标）
 	reviewIconSource     = "external-link"  // 原网页
@@ -35,6 +35,23 @@ const (
 	reviewIconDistribute = "share-2"        // 同步分发至其他平台
 	reviewIconAttention  = "circle-alert"   // 检查未完成
 	reviewIconHeader     = "network"        // 卡片头部：一篇文章分发到多个平台（浅蓝，用户 2026-10-10 选定）
+)
+
+// IconMCP 图标名（待审转载卡，tools/gen-reprint-card-icons.sh → cardicons/imcp-*.png）。
+// 按钮图标按按钮类型自动拼配色后缀；非按钮槽位直接使用固定配色名。
+const (
+	imcpIconHeader   = "imcp-newspaper-blue"
+	imcpIconSource   = "imcp-book-open-muted"
+	imcpIconPreview  = "imcp-eye"
+	imcpIconExternal = "imcp-external-link"
+	imcpIconAlert    = "imcp-alert-orange"
+	imcpIconRisk     = "imcp-alert-circle-red"
+	imcpIconBlocked  = "imcp-alert-circle"
+	imcpIconInfo     = "imcp-info-muted"
+	imcpIconProof    = "imcp-edit-orange"
+	imcpIconSend     = "imcp-send"
+	imcpIconReject   = "imcp-x-circle"
+	imcpIconChevron  = "imcp-chevron-down-muted"
 )
 
 // reviewCardIcons 「图标名-配色」→ 当前审核应用上传所得 img_key。
@@ -51,7 +68,7 @@ func reviewCardIconVariant(button map[string]any) string {
 		return "disabled"
 	}
 	switch button["type"] {
-	case "primary_filled":
+	case "primary_filled", "danger_filled":
 		return "inverse"
 	case "danger":
 		return "danger"
@@ -151,9 +168,40 @@ func (icons reviewCardIcons) clone() reviewCardIcons {
 	return out
 }
 
+// cachedForNotifier 只读内存缓存，不做网络上传，供 3 秒卡片回调同步换卡复用。
+func (c *reviewCardIconCache) cachedForNotifier(n *feishuNotifier) reviewCardIcons {
+	if n == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	app := n.BaseURL + "|" + n.AppID
+	if icons := c.keys[app]; len(icons) > 0 {
+		return icons.clone()
+	}
+	return nil
+}
+
 // reviewCardIconsForJob 用这张卡将要投递的审核应用准备图标；未启用投递配置（旧单群
 // notifier）时不带图标。
 func (p *publishPipeline) reviewCardIconsForJob(ctx context.Context, job publishJob) reviewCardIcons {
+	notifier := p.reviewIconNotifierForJob(job)
+	if notifier == nil {
+		return nil
+	}
+	return p.reviewCardIconCache.forNotifier(ctx, notifier)
+}
+
+// cachedReviewCardIconsForJob 同步回调复用已缓存的图标 img_key，不发起现场上传。
+func (p *publishPipeline) cachedReviewCardIconsForJob(job publishJob) reviewCardIcons {
+	notifier := p.reviewIconNotifierForJob(job)
+	if notifier == nil {
+		return nil
+	}
+	return p.reviewCardIconCache.cachedForNotifier(notifier)
+}
+
+func (p *publishPipeline) reviewIconNotifierForJob(job publishJob) *feishuNotifier {
 	if p == nil || p.deliverySettings == nil {
 		return nil
 	}
@@ -165,5 +213,5 @@ func (p *publishPipeline) reviewCardIconsForJob(ctx context.Context, job publish
 	if err != nil {
 		return nil
 	}
-	return p.reviewCardIconCache.forNotifier(ctx, notifier)
+	return notifier
 }

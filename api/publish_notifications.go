@@ -583,7 +583,7 @@ func (p *publishPipeline) buildReviewBatchCard(ctx context.Context, jobID int64)
 		if chat := jobs[0].cardTarget().sentTo; chat != "" && chat == foodTalksAutoOpsChatID() && !jobs[0].retiredOps() {
 			p.opsChatCards(chat).prepareCardNames(ctx, pipelineNow(p))
 		}
-		return p.reprintCard(jobs[0], jobs[0].reprintCardState()), nil
+		return p.reprintCardWithIcons(jobs[0], jobs[0].reprintCardState(), p.reviewCardIconsForJob(ctx, jobs[0])), nil
 	}
 	return buildReviewBatchCardWithIcons(jobs, p.reviewCardIconsForJob(ctx, job)), nil
 }

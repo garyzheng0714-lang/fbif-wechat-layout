@@ -47,6 +47,8 @@ const (
 var (
 	// siteFeedbackBudget 一次点击从收到到回 toast 最多花多久（飞书 3 秒窗口，留出回包的路）。测试可缩短。
 	siteFeedbackBudget = 2200 * time.Millisecond
+	// reprintApproveFeedbackBudget 待审转载点发布并附带发布理由时，给选稿反馈预留的上限（为后续审批落盘留余量）。
+	reprintApproveFeedbackBudget = 1200 * time.Millisecond
 	// siteFeedbackRetryDelays 第 N 次失败后隔多久再试；剩下的时间不够就不再试，直接告诉人没存上。
 	siteFeedbackRetryDelays = []time.Duration{150 * time.Millisecond, 400 * time.Millisecond}
 	siteFeedbackClient      = &http.Client{
@@ -223,20 +225,66 @@ func (p *publishPipeline) siteFeedbackCheckTarget(line string, id int64, version
 	return siteForDisplay(t.site).name, ""
 }
 
-// fillSiteFeedbackForm 读这一篇的表单字段。飞书一张卡有好几个表单时只交被提交的那个，所以按线和任务号取名字。
-func fillSiteFeedbackForm(req *siteFeedbackRequest, form map[string]any) string {
-	opinion, _ := feishuFormText(form, siteFeedbackFieldName("opinion", req.Line, req.JobID))
-	note, _ := feishuFormText(form, siteFeedbackFieldName("note", req.Line, req.JobID))
-	link, _ := feishuFormText(form, siteFeedbackFieldName("url", req.Line, req.JobID))
-	opinion, link = strings.TrimSpace(opinion), strings.TrimSpace(link)
-	note = strings.TrimSpace(strings.Map(func(r rune) rune {
+// sanitizeSiteFeedbackNote 清理控制字符（保留换行和制表符）并校验 UTF-8 及 300 字上限。
+func sanitizeSiteFeedbackNote(raw, label string) (string, string) {
+	note := strings.TrimSpace(strings.Map(func(r rune) rune {
 		if r == '\n' || r == '\t' || !unicode.IsControl(r) {
 			return r
 		}
 		return -1
-	}, note))
+	}, raw))
 	if !utf8.ValidString(note) || utf8.RuneCountInString(note) > siteFeedbackNoteMaxRunes {
-		return "补充说明最多 300 字，请删短一点再提交"
+		return "", label + "最多 300 字，请删短一点再提交"
+	}
+	return note, ""
+}
+
+// sendReprintApproveFeedback 待审转载上行填写了非空「发布理由」并确认发布时，在状态切离 awaiting_review 之前
+// 以正面选稿理由 right 交给资讯订阅；留空时不调用，绝不自动投票。
+func (p *publishPipeline) sendReprintApproveFeedback(ctx context.Context, job publishJob, ev cardEvent, version, note string) (bool, string) {
+	actor := strings.TrimSpace(ev.actor)
+	if !feishu.OpenIDSafe(actor) {
+		return false, "认不出操作人"
+	}
+	msgID, ok := siteFeedbackMessageID(ev)
+	if !ok {
+		return false, "缺少飞书事件编号"
+	}
+	site, why := p.siteFeedbackCheckTarget(opsReprint, job.ID, version, actor, strings.TrimSpace(ev.chat), siteFeedbackActionOpinion)
+	if why != "" {
+		return false, why
+	}
+	budget := min(siteFeedbackBudget, reprintApproveFeedbackBudget)
+	fbCtx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	req := siteFeedbackRequest{
+		Action:     siteFeedbackActionOpinion,
+		Site:       site,
+		Line:       opsReprint,
+		JobID:      job.ID,
+		Version:    version,
+		Actor:      actor,
+		Opinion:    "right",
+		Note:       note,
+		OccurredAt: siteFeedbackOccurredAt(ev.createTime, time.Now()),
+	}
+	out := sendSiteFeedback(fbCtx, req, msgID)
+	log.Printf("site-feedback: approve-note %s #%d → %s", opsReprint, job.ID, out.toastType)
+	if out.toastType == "success" {
+		return true, ""
+	}
+	return false, out.toastContent
+}
+
+// fillSiteFeedbackForm 读这一篇的表单字段。飞书一张卡有好几个表单时只交被提交的那个，所以按线和任务号取名字。
+func fillSiteFeedbackForm(req *siteFeedbackRequest, form map[string]any) string {
+	opinion, _ := feishuFormText(form, siteFeedbackFieldName("opinion", req.Line, req.JobID))
+	rawNote, _ := feishuFormText(form, siteFeedbackFieldName("note", req.Line, req.JobID))
+	link, _ := feishuFormText(form, siteFeedbackFieldName("url", req.Line, req.JobID))
+	opinion, link = strings.TrimSpace(opinion), strings.TrimSpace(link)
+	note, why := sanitizeSiteFeedbackNote(rawNote, "补充说明")
+	if why != "" {
+		return why
 	}
 	if opinion == "" {
 		return "请先选一个意见再提交"

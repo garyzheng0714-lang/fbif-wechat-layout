@@ -105,9 +105,10 @@ func TestOpsReprintSourceAtReview(t *testing.T) {
 				tc.name == "同时缺责任编辑" && !strings.Contains(j.MachineReviewReason, "本站还没配自动转载的责任编辑，请审核人确认并署名") {
 				t.Fatal(j.MachineReviewReason)
 			}
+			cardRaw := cardJSON(t, buildReviewBatchCard([]publishJob{j}))
 			if summary := newPublishSyncJobSummary(j); summary.MachineReview != reviewHold || summary.MachineReviewReason != j.MachineReviewReason ||
-				!strings.Contains(cardJSON(t, buildReviewBatchCard([]publishJob{j})), "等人看："+j.MachineReviewReason) {
-				t.Fatal("卡片和回执应展示同一个原因")
+				!strings.Contains(cardRaw, j.MachineReviewReason) || strings.Contains(cardRaw, "等人看：") {
+				t.Fatal("卡片和回执应展示同一个原因且不带等人看前缀")
 			}
 			if tc.name == "AI 读出出处" {
 				env.ft.forbidPublish = false

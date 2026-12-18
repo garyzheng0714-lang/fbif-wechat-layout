@@ -83,9 +83,25 @@ func opsCardBytes(card map[string]any) int {
 }
 
 func fitOpsCard(line, title string, state opsCardState, layout opsLayout, elements func(opsLayout) []any) map[string]any {
-	build := func(l opsLayout) map[string]any {
+	return fitOpsCardShell(layout, func(l opsLayout) map[string]any {
 		return opsCard(line, title, state, elements(l))
-	}
+	}, func(l opsLayout) map[string]any {
+		// 历史稿的标题、正文、风险引文、链接及外部报错都可能单独超限。
+		// 不能截掉半份稿让人审批，也不能截断修改表单。标题完整装得下才保留。
+		l.lines = nil
+		notice := l.proofread([]any{opsNote("内容太长，卡片无法完整显示，请联系管理员核对完整稿件。")}, true)
+		if len(title) <= opsCardMaxBytes {
+			head := opsHero(title, "", "", "", "4px", nil)
+			warning := opsCard(line, title, state, append(head, notice...))
+			if opsCardBytes(warning) <= opsCardMaxBytes {
+				return warning
+			}
+		}
+		return opsCard(line, "", state, notice)
+	})
+}
+
+func fitOpsCardShell(layout opsLayout, build, fallback func(opsLayout) map[string]any) map[string]any {
 	card := build(layout)
 	if feishucard.ElementCount(card) > feishucard.ElementLimit {
 		layout.compact = true
@@ -111,16 +127,5 @@ func fitOpsCard(line, title string, state opsCardState, layout opsLayout, elemen
 	if size <= opsCardMaxBytes && feishucard.ElementCount(card) <= feishucard.ElementLimit {
 		return card
 	}
-	// 历史稿的标题、正文、风险引文、链接及外部报错都可能单独超限。
-	// 不能截掉半份稿让人审批，也不能截断修改表单。标题完整装得下才保留。
-	layout.lines = nil
-	notice := layout.proofread([]any{opsNote("内容太长，卡片无法完整显示，请联系管理员核对完整稿件。")}, true)
-	if len(title) <= opsCardMaxBytes {
-		head := opsHero(title, "", "", "", "4px", nil)
-		warning := opsCard(line, title, state, append(head, notice...))
-		if opsCardBytes(warning) <= opsCardMaxBytes {
-			return warning
-		}
-	}
-	return opsCard(line, "", state, notice)
+	return fallback(layout)
 }
