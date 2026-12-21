@@ -69,6 +69,7 @@
 
 .lark-radio__input:focus-visible ~ .lark-radio__wallpaper {
   border-color: var(--lark-primary-pri-500);
+  box-shadow: 0 0 0 2px var(--lark-primary-pri-200);
 }
 
 .lark-radio__input:checked ~ .lark-radio__wallpaper {
@@ -86,6 +87,7 @@
 
 .lark-radio__input:checked:focus-visible ~ .lark-radio__wallpaper {
   background: var(--lark-primary-pri-400);
+  box-shadow: 0 0 0 2px var(--lark-primary-pri-200);
 }
 
 .lark-radio--error .lark-radio__input:active ~ .lark-radio__wallpaper,
@@ -96,6 +98,7 @@
 
 .lark-radio--error .lark-radio__input:focus-visible ~ .lark-radio__wallpaper {
   border-color: var(--lark-function-danger-500);
+  box-shadow: 0 0 0 2px var(--lark-function-danger-200);
 }
 
 .lark-radio--error .lark-radio__input:disabled ~ .lark-radio__wallpaper,
@@ -109,7 +112,7 @@
 }
 
 .lark-radio__checked-ink {
-  background: var(--lark-bg-body);
+  background: var(--lark-static-white);
   border-radius: 999999px;
   box-sizing: border-box;
   height: 6px;
@@ -121,7 +124,7 @@
 }
 
 .lark-radio__input:disabled ~ .lark-radio__checked-ink {
-  background-color: var(--lark-bg-filler);
+  background-color: var(--lark-static-white-80);
 }
 
 .lark-radio__label-content {
@@ -134,6 +137,8 @@
 
 .lark-radio-button__wrapper {
   align-items: center;
+  flex-shrink: 0;
+  white-space: nowrap;
   box-sizing: border-box;
   cursor: pointer;
   display: inline-block;
@@ -168,6 +173,10 @@
 .lark-radio-group-button {
   border: 1px solid var(--lark-line-border-card);
   border-radius: 6px;
+  display: inline-flex;
+  flex-wrap: nowrap;
+  max-width: 100%;
+  overflow-x: auto;
   padding: 3px;
 }
 
@@ -287,7 +296,6 @@
   margin-left: 0;
   font-size: 14px;
   line-height: 22px;
-  font-weight: 400;
 }
 
 .lark-radio-button__input {
@@ -298,4 +306,9 @@
   overflow: hidden;
   clip-path: inset(50%);
   pointer-events: none;
+}
+
+.lark-radio-button__wrapper:has(.lark-radio-button__input:focus-visible) {
+  outline: 2px solid var(--lark-primary-pri-500);
+  outline-offset: -2px;
 }

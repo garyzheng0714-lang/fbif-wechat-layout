@@ -1,13 +1,14 @@
-import { Check, ChevronRight } from 'lucide-react'
-import { useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { Check, ChevronRight } from '../../icons'
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { cx } from '../../cx'
 import { useControlled } from '../../useControlled'
+import { useFieldSize } from '../form/sizeContext'
 import { VirtualRows } from '../list/VirtualRows'
 import { Checkbox } from '../checkbox/Checkbox'
 import { iconNode } from '../icon/icon'
 import { List } from '../list/List'
 import { usePopup, type PopupControl } from '../popup/usePopup'
-import { conduct, indexTree, pickChecked, toggleCheck, type ConductNode } from '../tree/conduct'
+import { clearEditable, conduct, indexTree, pickChecked, toggleCheck, type ConductNode } from '../tree/conduct'
 import { highlight } from '../tree/highlight'
 import { SelectorBox } from '../select/selector'
 
@@ -55,6 +56,7 @@ interface MultipleProps extends CascaderBase {
 export type CascaderProps = SingleProps | MultipleProps
 
 const keyOf = (path: string[]) => JSON.stringify(path)
+const pathOf = (key: string) => JSON.parse(key) as string[]
 const textOf = (o: CascaderOption) => o.text ?? (typeof o.label === 'string' || typeof o.label === 'number' ? String(o.label) : o.value)
 const defaultDisplay = (labels: ReactNode[]) =>
   labels.every((l) => typeof l === 'string' || typeof l === 'number') ? labels.join(' / ') : labels.flatMap((l, i) => (i ? [' / ', l] : [l]))
@@ -74,7 +76,7 @@ export function Cascader(props: CascaderProps) {
     allowClear = true,
     disabled = false,
     error = false,
-    size = 'md',
+    size: sizeProp,
     border = 'normal',
     displayRender = defaultDisplay,
     listHeight = 256,
@@ -83,6 +85,7 @@ export function Cascader(props: CascaderProps) {
     className,
     style,
   } = props
+  const size = useFieldSize(sizeProp)
   const multiple = props.multiple === true
   const changeOnSelect = !multiple && (props as SingleProps).changeOnSelect === true
   const searchable = multiple || props.showSearch === true
@@ -121,6 +124,8 @@ export function Cascader(props: CascaderProps) {
   const [focused, setFocused] = useState(false)
   const [active, setActive] = useState<string[]>(() => (!multiple && (props.open ?? props.defaultOpen) ? paths[0] ?? [] : []))
   const inputRef = useRef<HTMLInputElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const prevColsRef = useRef(1)
   const listId = useId()
 
   const popup = usePopup({
@@ -167,6 +172,16 @@ export function Cascader(props: CascaderProps) {
     return cols
   }, [options, entries, active])
 
+  useEffect(() => {
+    const prev = prevColsRef.current
+    prevColsRef.current = columns.length
+    if (!open || needle || columns.length <= prev) return
+    const el = menuRef.current
+    if (!el || el.scrollWidth <= el.clientWidth) return
+    if (typeof el.scrollTo === 'function') el.scrollTo({ left: el.scrollWidth, behavior: 'smooth' })
+    else el.scrollLeft = el.scrollWidth
+  }, [columns.length, open, needle])
+
   const selectedKey = !multiple && paths[0] ? keyOf(paths[0]) : undefined
   const onSelectedPath = (path: string[]) => !multiple && !!paths[0] && path.every((v, i) => paths[0][i] === v)
 
@@ -177,7 +192,7 @@ export function Cascader(props: CascaderProps) {
   const toggle = (e: Entry) => {
     if (!checked || e.off) return
     const next = toggleCheck(index, checked.checked, keyOf(e.path), !checked.checked.has(keyOf(e.path)))
-    setPaths(pickChecked(index, next.checked, 'parent').map((key) => JSON.parse(key) as string[]))
+    setPaths(pickChecked(index, next.checked, 'parent').map(pathOf))
   }
 
   const choose = (e: Entry) => {
@@ -200,7 +215,7 @@ export function Cascader(props: CascaderProps) {
   const remove = (key: string) => {
     if (!checked || entries.get(key)?.off) return
     const next = toggleCheck(index, checked.checked, key, false)
-    setPaths(pickChecked(index, next.checked, 'parent').map((key) => JSON.parse(key) as string[]))
+    setPaths(pickChecked(index, next.checked, 'parent').map(pathOf))
   }
 
   const onKeyDown = (ev: KeyboardEvent<HTMLInputElement>) => {
@@ -303,7 +318,8 @@ export function Cascader(props: CascaderProps) {
       onRemove={remove}
       allowClear={allowClear}
       onClear={() => {
-        setPaths([])
+        const next = multiple ? clearEditable(index, paths.map(keyOf)).map(pathOf) : []
+        if (next.length !== paths.length) setPaths(next)
         setSearch('')
         setActive([])
       }}
@@ -318,7 +334,7 @@ export function Cascader(props: CascaderProps) {
   )
 
   const rows = Math.max(1, ...columns.map((c) => c.list.length))
-  const columnHeight = `min(${Math.min(listHeight, rows * 32 + 4)}px, calc(var(--lark-popup-max-height, ${listHeight + 2}px) - 2px))`
+  const columnHeight = `min(${Math.min(listHeight, rows * 34 + 8)}px, calc(var(--lark-popup-max-height, ${listHeight + 2}px) - 2px))`
 
   const option = (e: Entry, opts: { isActive: boolean; label: ReactNode; inSearch: boolean; onClick: () => void; onHover?: () => void }) => {
     const { option: o, off } = e
@@ -376,7 +392,7 @@ export function Cascader(props: CascaderProps) {
       </VirtualRows>
     </List>
   ) : (
-    <List cascaded className="lark-cascader__menu" role="listbox" id={listId} aria-multiselectable={multiple || undefined}>
+    <List ref={menuRef} cascaded className="lark-cascader__menu" role="listbox" id={listId} aria-multiselectable={multiple || undefined}>
       <div className="lark-cascader__menu__level__wrapper" style={{ height: columnHeight }}>
         {columns.map((c, ci) => (
           <div key={keyOf(c.path)} className="lark-cascader__menu__level">

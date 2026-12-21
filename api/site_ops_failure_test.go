@@ -25,7 +25,7 @@ func TestOpsUnpublishFailureAndLiveLinks(t *testing.T) {
 		summary := card["config"].(map[string]any)["summary"].(map[string]any)["content"].(string)
 		if !strings.HasPrefix(summary, line+"下线没成功：") || !strings.Contains(text, failed) ||
 			strings.Contains(text, contact) == retry || strings.Count(text, url) != 2 ||
-			!strings.Contains(text, link) || strings.Contains(text, "预览成稿") {
+			!strings.Contains(text, link) || strings.Contains(text, "去排版工具查看") {
 			t.Fatalf("下线失败状态或链接不对 %s %s", summary, text)
 		}
 		buttons := strings.Count(raw, `"tag":"button"`)
@@ -60,7 +60,7 @@ func TestOpsUnpublishFailureAndLiveLinks(t *testing.T) {
 		public := stage == publishStageUnpublishReconciliationRequired
 		j.ArticleURL = ""
 		text := opsCardBodyText(buildReviewCardForCurrentState(j))
-		if strings.Contains(text, "打开官网文章") != public || strings.Contains(text, "预览成稿") == public {
+		if strings.Contains(text, "打开官网文章") != public || strings.Contains(text, "去排版工具查看") == public {
 			t.Errorf("%s 链接与发布记录不符 %s", stage, text)
 		}
 	}
@@ -141,16 +141,13 @@ func TestOpsFailureInstructionsMatchButtons(t *testing.T) {
 			}
 			card := buildReviewCardForCurrentState(j)
 			raw, text := cardJSON(t, card), opsCardBodyText(card)
-			if strings.Contains(raw, `"action":"retry"`) != retry || strings.Contains(text, "重试") != retry ||
+			// 自动转载纯状态卡不挂重试按钮，因此无论后端是否可重试，卡面都不得出现“点下面重试”提示或 retry 按钮。
+			if strings.Contains(raw, `"action":"retry"`) || strings.Contains(text, "重试") ||
 				strings.Contains(text, "隐藏稿") || strings.Contains(text, "编号") {
 				t.Errorf("%s 可重试=%v，%s", reason, retry, text)
 			}
 			if j.FoodTalksNewsID > 0 {
-				end := "请联系管理员处理。"
-				if retry {
-					end = "点下面重试发布。"
-				}
-				if !strings.Contains(text, "没发成，稿子已经传到官网但还没公开，"+end) {
+				if !strings.Contains(text, "没发成，稿子已经传到官网但还没公开，请联系管理员处理。") {
 					t.Error(text)
 				}
 			}

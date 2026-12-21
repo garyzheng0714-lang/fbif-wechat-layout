@@ -39,7 +39,7 @@ func TestOpsReprintHoldsWarningFullDayAndLostCard(t *testing.T) {
 			}
 			if tc.mode != "failed" {
 				b, _ := json.Marshal(buildReviewBatchCard([]publishJob{j}))
-				if !strings.Contains(string(b), tc.reason) || !strings.Contains(string(b), `"action":"`+feishuCardActionReject+`"`) || !strings.Contains(string(b), "ops_reject_note_") {
+				if !strings.Contains(string(b), tc.reason) || !strings.Contains(string(b), "去排版工具查看") || strings.Contains(string(b), "ops_reject_note_") {
 					t.Fatal(string(b))
 				}
 			}

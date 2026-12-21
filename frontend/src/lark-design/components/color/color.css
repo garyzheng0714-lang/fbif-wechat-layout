@@ -1,5 +1,5 @@
 .lark-color-picker {
-  background-color: var(--lark-bg-body);
+  background-color: var(--lark-bg-float);
   border: 1px solid var(--lark-line-border-card);
   border-radius: 8px;
   box-shadow: var(--lark-shadow-md-down);
@@ -97,7 +97,7 @@
 }
 
 .lark-color-picker-swatches-row-cell-icon-deepen .lark-icon {
-  color: var(--lark-N1000);
+  color: var(--lark-static-black);
   opacity: 0.6;
 }
 
@@ -173,16 +173,16 @@
 }
 
 .lark-color-picker-saturation-white {
-  background: linear-gradient(90deg, var(--lark-bg-body), transparent);
+  background: linear-gradient(90deg, var(--lark-static-white), transparent);
 }
 
 .lark-color-picker-saturation-black {
-  background: linear-gradient(0deg, var(--lark-N1000), transparent);
+  background: linear-gradient(0deg, var(--lark-static-black), transparent);
 }
 
 .lark-color-picker-saturation-circle {
   border-radius: 50%;
-  box-shadow: inset 0 0 0 1px var(--lark-line-border-component), inset 0 0 0 2px var(--lark-bg-body);
+  box-shadow: inset 0 0 0 1px var(--lark-line-border-component), inset 0 0 0 2px var(--lark-static-white);
   box-sizing: border-box;
   height: 14px;
   position: absolute;
@@ -198,7 +198,7 @@
 }
 
 .lark-color-picker-saturation-circle-deepen {
-  border-color: var(--lark-N1000);
+  border-color: var(--lark-static-black);
 }
 
 .lark-color-picker-hue {
@@ -231,7 +231,7 @@
 }
 
 .lark-color-picker-hue-pointer {
-  background-color: var(--lark-bg-body);
+  background-color: var(--lark-static-white);
   border-radius: 0 0 1px 1px;
   bottom: -6px;
   box-shadow: var(--lark-shadow-sm-down);
@@ -243,7 +243,7 @@
 }
 
 .lark-color-picker-hue-pointer::before {
-  border-color: transparent transparent var(--lark-bg-body);
+  border-color: transparent transparent var(--lark-static-white);
   border-style: solid;
   border-width: 0 5px 4px;
   box-sizing: border-box;
@@ -317,5 +317,17 @@
 }
 
 .lark-color-picker-sketch {
+  padding: 0;
+}
+
+.lark-color-picker-sketch-body {
   padding: 16px;
+}
+
+.lark-color-picker-input-outer {
+  transition: border-color 0.15s ease;
+}
+
+.lark-color-picker-input-outer:focus-within {
+  border-color: var(--lark-primary-pri-500);
 }

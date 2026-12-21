@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/net/html"
@@ -25,6 +26,8 @@ type computedStyle struct {
 	FontWeightBold bool
 	BoldTag        bool
 	Italic         bool
+	Sup            bool
+	Sub            bool
 }
 
 func observeArticleHTML(rawHTML string) []ObservedBlock {
@@ -81,23 +84,61 @@ func mediaSourceForNode(n *html.Node) (kind, src string) {
 	return "", ""
 }
 
-// 原文里显示得很小的图是排版装饰（引号、细竖线、小图标），不是配图，整张不要：
+// 原文里显示得很小的图或超窄纯色横条是排版装饰（引号、细竖线、小图标、色块装饰条），不是配图，整张不要：
 // 零售商业财经开头的引号显示 20px、署名旁竖线 1px，按配图排会被放大成 600 宽的大灰引号、
-// 400 宽的大黑块（2026-10-28）。原文配图显示宽实测都在几百像素，二维码也 ≥150。
-const decorativeImageMaxWidth = 60
+// 400 宽的大黑块（2026-10-28）；2026-12-21 自动转载截图中首图上方残留的细长纯色装饰条同理。
+// 原文配图显示宽实测都在几百像素，二维码也 ≥150，正常横幅图高宽比也 > 0.05。
+const (
+	decorativeImageMaxWidth       = 60
+	decorativeImageMaxHeight      = 24
+	decorativeStripMaxAspectRatio = 0.045
+)
 
 func isDecorativeImage(n *html.Node) bool {
-	if w := imageDisplayWidth(n); w > 0 {
-		return w <= decorativeImageMaxWidth
+	if w := imageDisplayWidth(n); w > 0 && w <= decorativeImageMaxWidth {
+		return true
+	}
+	if h := imageDisplayHeight(n); h > 0 && h <= decorativeImageMaxHeight {
+		return true
 	}
 	w := parsePositiveFloat(plaintext.Attr(n, "data-w"))
-	return w > 0 && w <= decorativeImageMaxWidth
+	h := parsePositiveFloat(plaintext.Attr(n, "data-h"))
+	if w > 0 && w <= decorativeImageMaxWidth {
+		return true
+	}
+	if h > 0 && h <= decorativeImageMaxHeight {
+		return true
+	}
+	ratio := parsePositiveFloat(plaintext.Attr(n, "data-ratio"))
+	if ratio == 0 && w > 0 && h > 0 {
+		ratio = h / w
+	}
+	if ratio > 0 && ratio <= decorativeStripMaxAspectRatio {
+		return true
+	}
+	// 公众号 SVG 占位/装饰条（mmbiz_svg / wx_fmt=svg / data-type="svg"）：非正文信息图时直接滤掉。
+	src := strings.ToLower(plaintext.FirstNonEmpty(plaintext.Attr(n, "data-src"), plaintext.Attr(n, "src")))
+	isSVG := strings.EqualFold(strings.TrimSpace(plaintext.Attr(n, "data-type")), "svg") ||
+		strings.Contains(src, "wx_fmt=svg") || strings.Contains(src, "/mmbiz_svg/") || strings.HasSuffix(src, ".svg")
+	if isSVG && (ratio == 0 || ratio <= 0.15 || (h > 0 && h <= 60) || (w > 0 && w <= 120)) {
+		return true
+	}
+	return false
 }
 
 // imageDisplayWidth 取原文写死的显示宽（style 的 width:Npx，其次 width 属性），百分比/auto 不算。
 func imageDisplayWidth(n *html.Node) float64 {
+	return imageDisplayDimension(n, "width")
+}
+
+// imageDisplayHeight 取原文写死的显示高（style 的 height:Npx，其次 height 属性），百分比/auto 不算。
+func imageDisplayHeight(n *html.Node) float64 {
+	return imageDisplayDimension(n, "height")
+}
+
+func imageDisplayDimension(n *html.Node, prop string) float64 {
 	for _, decl := range inlineStyleDecls(plaintext.Attr(n, "style")) {
-		if decl.Malformed || decl.Prop != "width" {
+		if decl.Malformed || decl.Prop != prop {
 			continue
 		}
 		val := strings.TrimSpace(strings.TrimSuffix(decl.Raw, "!important"))
@@ -106,7 +147,7 @@ func imageDisplayWidth(n *html.Node) float64 {
 		}
 		return 0
 	}
-	return parsePositiveFloat(plaintext.Attr(n, "width"))
+	return parsePositiveFloat(plaintext.Attr(n, prop))
 }
 
 func appendUniqueInt(values []int, value int) []int {
@@ -262,6 +303,18 @@ func (w *blockWalker) walk(n *html.Node, cur *blockCtx, inherited computedStyle)
 			italicStyle.Italic = true
 			w.walkChildren(n, cur, italicStyle)
 			return
+		case "sup":
+			supStyle := inherited
+			supStyle.Sup = true
+			supStyle.Sub = false
+			w.walkChildren(n, cur, supStyle)
+			return
+		case "sub":
+			subStyle := inherited
+			subStyle.Sub = true
+			subStyle.Sup = false
+			w.walkChildren(n, cur, subStyle)
+			return
 		}
 
 		if w.swipe == 0 && isImageSwipeBox(n) {
@@ -364,8 +417,24 @@ func (w *blockWalker) walkTable(n *html.Node, inherited computedStyle) {
 	}
 	walkRows(n, false)
 	if len(rows) > 0 {
+		// 清洗微信编辑器用空白纯色表格拼出来的装饰条 / 占位色块：所有单元格均无可见文字时丢弃。
+		if !tableHasVisibleContent(rows) {
+			w.spaceSinceLast = true
+			return
+		}
 		w.appendTableBlock(Block{K: "table", Rows: rows})
 	}
+}
+
+func tableHasVisibleContent(rows [][]TableCell) bool {
+	for _, row := range rows {
+		for _, cell := range row {
+			if hasContent(cell.Runs) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (w *blockWalker) buildTableRow(tr *html.Node, inThead bool, inherited computedStyle) []TableCell {
@@ -430,6 +499,22 @@ func (w *blockWalker) collectCellRuns(n *html.Node, cur *blockCtx, inherited com
 				w.collectCellRuns(c, cur, italicStyle)
 			}
 			return
+		case "sup":
+			supStyle := inherited
+			supStyle.Sup = true
+			supStyle.Sub = false
+			for c := n.FirstChild; c != nil; c = c.NextSibling {
+				w.collectCellRuns(c, cur, supStyle)
+			}
+			return
+		case "sub":
+			subStyle := inherited
+			subStyle.Sub = true
+			subStyle.Sup = false
+			for c := n.FirstChild; c != nil; c = c.NextSibling {
+				w.collectCellRuns(c, cur, subStyle)
+			}
+			return
 		}
 		nodeStyle := parseInlineStyle(plaintext.Attr(n, "style"))
 		merged := mergeStyle(inherited, nodeStyle)
@@ -444,7 +529,7 @@ func (w *blockWalker) collectCellRuns(n *html.Node, cur *blockCtx, inherited com
 }
 
 func (w *blockWalker) makeTextRun(cur *blockCtx, text string, style computedStyle) Run {
-	run := Run{Type: "txt", Text: text, Bold: style.FontWeightBold, Italic: style.Italic}
+	run := Run{Type: "txt", Text: text, Bold: style.FontWeightBold, Italic: style.Italic, Sup: style.Sup, Sub: style.Sub}
 	if len(cur.hrefStack) > 0 {
 		run.Type = "link"
 		run.Href = cur.hrefStack[len(cur.hrefStack)-1]
@@ -455,7 +540,7 @@ func (w *blockWalker) makeTextRun(cur *blockCtx, text string, style computedStyl
 			run.Color = c
 		}
 	}
-	if style.FontSizeSet && style.FontSize > 0 {
+	if style.FontSizeSet && style.FontSize > 0 && !style.Sup && !style.Sub {
 		run.FontSize = int(style.FontSize + 0.5)
 	}
 	return run
@@ -707,6 +792,9 @@ func hasMutedOrSmallStyle(cx *blockCtx) bool {
 }
 
 func mutedOrSmallStyle(s computedStyle) bool {
+	if s.Sup || s.Sub {
+		return false
+	}
 	if s.FontSizeSet && s.FontSize > 0 && s.FontSize <= 14 {
 		return true
 	}
@@ -721,6 +809,7 @@ type parsedStyle struct {
 	fontWeightSet  bool
 	fontWeightBold bool
 	italicSet      bool
+	scriptSet      bool
 }
 
 var reFontSizeValue = regexp.MustCompile(`^\s*([0-9]*\.?[0-9]+)\s*(px|pt|em|rem|%)?`)
@@ -789,6 +878,25 @@ func parseInlineStyle(style string) parsedStyle {
 				out.italicSet = true
 				out.Italic = false
 			}
+		case "vertical-align":
+			fields := strings.Fields(val)
+			if len(fields) == 0 {
+				continue
+			}
+			switch strings.ToLower(fields[0]) {
+			case "super":
+				out.scriptSet = true
+				out.Sup = true
+				out.Sub = false
+			case "sub":
+				out.scriptSet = true
+				out.Sub = true
+				out.Sup = false
+			case "baseline":
+				out.scriptSet = true
+				out.Sup = false
+				out.Sub = false
+			}
 		}
 	}
 	return out
@@ -812,6 +920,10 @@ func mergeStyle(parent computedStyle, child parsedStyle) computedStyle {
 	}
 	if child.italicSet {
 		out.Italic = child.Italic
+	}
+	if child.scriptSet {
+		out.Sup = child.Sup
+		out.Sub = child.Sub
 	}
 	return out
 }
@@ -886,9 +998,19 @@ func isGreyHex(hex string) bool {
 	return lo >= 100 && hi <= 200
 }
 
+func hasVisibleText(s string) bool {
+	for _, r := range s {
+		if unicode.IsSpace(r) || r == '\u200b' || r == '\u200c' || r == '\u200d' || r == '\ufeff' || r == '\u00ad' {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
 func hasContent(runs []Run) bool {
 	for _, r := range runs {
-		if strings.TrimSpace(r.Text) != "" {
+		if hasVisibleText(r.Text) {
 			return true
 		}
 	}
@@ -938,7 +1060,7 @@ func collapseWhitespace(s string) string {
 }
 
 func sameRunFace(a, b Run) bool {
-	return a.Type == b.Type && a.Bold == b.Bold && a.Italic == b.Italic && a.Color == b.Color && a.FontSize == b.FontSize && a.Href == b.Href
+	return a.Type == b.Type && a.Bold == b.Bold && a.Italic == b.Italic && a.Sup == b.Sup && a.Sub == b.Sub && a.Color == b.Color && a.FontSize == b.FontSize && a.Href == b.Href
 }
 
 func normalizeRuns(runs []Run) []Run {

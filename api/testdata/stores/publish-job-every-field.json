@@ -377,6 +377,45 @@
         "state_at": "state_at",
         "error": "error"
       },
+      "edited_by": "edited_by",
+      "edited_by_name": "edited_by_name",
+      "edit_fields": [
+        "edit_fields"
+      ],
+      "edit_summary": {
+        "proofread_applied": 17,
+        "blocks_removed": 14,
+        "chars_delta": 11
+      },
+      "reprint_baseline": {
+        "title": "title",
+        "summary": "summary",
+        "cover_url": "cover_url",
+        "tags": [
+          "tags"
+        ],
+        "category_key": "category_key",
+        "source_name": "source_name",
+        "source_type": 11,
+        "body_text": "body_text",
+        "body_media": [
+          "body_media"
+        ],
+        "footer_hash": "footer_hash"
+      },
+      "manual_publish_callback": {
+        "url": "url",
+        "seq": 3,
+        "fingerprint": "fingerprint",
+        "snapshot": "snapshot",
+        "queued_at": "queued_at",
+        "delivered_seq": 13,
+        "delivered_at": "delivered_at",
+        "state": "state",
+        "state_at": "state_at",
+        "error": "error"
+      },
+      "selection_basis": "selection_basis",
       "created_at": "created_at",
       "updated_at": "updated_at"
     }

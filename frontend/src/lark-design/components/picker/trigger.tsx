@@ -1,7 +1,8 @@
-import { Calendar, CircleX } from 'lucide-react'
+import { Calendar } from '../../icons'
 import type { CSSProperties, MouseEvent, ReactElement, ReactNode } from 'react'
 import { cx } from '../../cx'
 import { iconNode } from '../icon/icon'
+import { ClearIcon } from '../input/clearIcon'
 
 export interface PickerTriggerOptions {
   kind: 'dateInput' | 'rangeInput'
@@ -40,7 +41,7 @@ export function pickerTrigger({ kind, size, active, disabled, error, className, 
               }}
               onClick={onClear}
             >
-              {iconNode(<CircleX />)}
+              {iconNode(<ClearIcon />)}
             </span>
           )}
         </div>

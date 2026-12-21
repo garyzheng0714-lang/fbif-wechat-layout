@@ -1,4 +1,4 @@
-import { CircleAlert, CircleCheck, CircleX, Info, TriangleAlert } from 'lucide-react'
+import { Alert, AlertCircle, CircleCheck, Info, XCircle } from '../../icons'
 import { useId, useLayoutEffect, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useConfirmAction } from './useConfirmAction'
@@ -17,6 +17,7 @@ export interface ConfirmProps extends Pick<DialogProps, 'open' | 'width' | 'cent
   extra?: ReactNode
   footer?: ReactNode | null
   okText?: ReactNode
+  okColor?: 'primary' | 'danger'
   cancelText?: ReactNode
   showCancel?: boolean
   onOk?: () => unknown
@@ -30,9 +31,9 @@ const isPromise = (v: unknown): v is Promise<unknown> => !!v && typeof (v as Pro
 const ICONS: Record<ConfirmType, ReactNode> = {
   info: <Info />,
   success: <CircleCheck />,
-  warning: <TriangleAlert />,
-  error: <CircleX />,
-  confirm: <CircleAlert />,
+  warning: <Alert />,
+  error: <XCircle />,
+  confirm: <AlertCircle />,
 }
 
 export function Confirm({
@@ -43,6 +44,7 @@ export function Confirm({
   extra,
   footer,
   okText = '确定',
+  okColor,
   cancelText = '取消',
   showCancel = type === 'confirm',
   onOk,
@@ -82,7 +84,7 @@ export function Confirm({
             {extra != null && <div className="lark-confirm__footer__extraAction">{extra}</div>}
             {footer ?? (
               <div className="lark-confirm__footer__btns">
-                <Button variant="filled" color={type === 'error' ? 'danger' : 'primary'} loading={busy === 'ok'} disabled={busy === 'cancel'} onClick={() => void run('ok', onOk, onClose)}>
+                <Button variant="filled" color={okColor ?? (type === 'error' ? 'danger' : 'primary')} loading={busy === 'ok'} disabled={busy === 'cancel'} onClick={() => void run('ok', onOk, onClose)}>
                   {okText}
                 </Button>
                 {showCancel && (

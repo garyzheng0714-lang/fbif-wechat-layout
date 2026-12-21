@@ -274,6 +274,14 @@
           "description": "斜体。作者把这一片设成斜体才有",
           "type": "boolean"
         },
+        "sub": {
+          "description": "下标（原文 sub 或 vertical-align: sub），如 CO₂ 中的 2",
+          "type": "boolean"
+        },
+        "sup": {
+          "description": "上标（原文 sup 或 vertical-align: super），如 10⁷ 中的 7",
+          "type": "boolean"
+        },
         "text": {
           "description": "这一片的文字。单独一个换行是原文的段内换行，不另起一段",
           "type": "string"

@@ -307,6 +307,8 @@ function renderRuns(runs, config = {}) {
     if (r.type === 'txt') {
       if (r.text === '\n') return '<br>';
       let s = esc(normalizeChinesePunctuation(r.text, before, parens, before.length));
+      if (r.sup) s = '<sup>' + s + '</sup>';
+      else if (r.sub) s = '<sub>' + s + '</sub>';
       if (r.bold || r.interviewSpeaker) s = '<strong>' + s + '</strong>';
       // 排版规范 (6)：提问方 FoodTalks 蓝并加粗，回答方默认颜色并加粗
       //（2026-08-17 由「书名号媒体名上蓝」改为「提问方上蓝」；'publication' 兼容旧值）。

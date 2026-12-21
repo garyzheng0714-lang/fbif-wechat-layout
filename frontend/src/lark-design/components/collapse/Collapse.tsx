@@ -1,4 +1,4 @@
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown } from '../../icons'
 import { useId, type CSSProperties, type ReactNode } from 'react'
 import { cx } from '../../cx'
 import { useControlled } from '../../useControlled'

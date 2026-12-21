@@ -210,7 +210,11 @@ export function Slider<V extends Value = number>({
           {points.map((p) => (
             <span
               key={p}
-              className="lark-slider__marks-item"
+              className={cx(
+                'lark-slider__marks-item',
+                !vertical && p === min && 'lark-slider__marks-item--start',
+                !vertical && p === max && 'lark-slider__marks-item--end',
+              )}
               style={at(p)}
             >
               {marks![p]}

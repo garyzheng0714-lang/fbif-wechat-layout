@@ -8,7 +8,6 @@ export interface PageSectionProps extends Omit<HTMLAttributes<HTMLElement>, 'tit
   description?: ReactNode
   extra?: ReactNode
   icon?: ReactNode
-  accent?: boolean
   variant?: 'plain' | 'card' | 'subtle'
   headerTone?: 'default' | 'success' | 'warning' | 'info'
   editing?: boolean
@@ -24,7 +23,6 @@ export function PageSection({
   description,
   extra,
   icon,
-  accent = true,
   variant = 'plain',
   headerTone = 'default',
   editing = false,
@@ -36,7 +34,6 @@ export function PageSection({
   ...rest
 }: PageSectionProps) {
   const hasToneBand = variant === 'card' && headerTone !== 'default'
-  const showBar = accent && icon == null && !hasToneBand
   const still = useReducedMotion()
 
   return (
@@ -59,7 +56,6 @@ export function PageSection({
           {icon != null && <span className="lark-pl-section__icon">{iconNode(icon)}</span>}
           <div className="lark-pl-section__head-text">
             <div className="lark-pl-section__title-row">
-              {showBar && <span className="lark-pl-section__bar" aria-hidden="true" />}
               <h2 className="lark-pl-section__title">{title}</h2>
             </div>
             {description != null && <div className="lark-pl-section__desc">{description}</div>}

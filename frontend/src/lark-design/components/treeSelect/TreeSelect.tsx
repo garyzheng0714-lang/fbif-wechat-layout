@@ -1,8 +1,9 @@
 import { useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { useControlled } from '../../useControlled'
+import { useFieldSize } from '../form/sizeContext'
 import { usePopup, type PopupControl } from '../popup/usePopup'
 import { Tree, type TreeNav, type TreeNodeData } from '../tree/Tree'
-import { indexTree, uncheckKey, type CheckedStrategy } from '../tree/conduct'
+import { clearEditable, indexTree, uncheckKey, type CheckedStrategy } from '../tree/conduct'
 import { SelectorBox } from '../select/selector'
 
 const DEFAULT_LIST_HEIGHT = 256
@@ -53,7 +54,7 @@ export function TreeSelect(props: TreeSelectProps) {
     allowClear = true,
     disabled = false,
     error = false,
-    size = 'md',
+    size: sizeProp,
     border = 'normal',
     treeDefaultExpandAll = false,
     treeDefaultExpandedKeys,
@@ -63,6 +64,7 @@ export function TreeSelect(props: TreeSelectProps) {
     className,
     style,
   } = props
+  const size = useFieldSize(sizeProp)
   const checkable = props.treeCheckable === true
   const multiple = checkable || props.multiple === true
   const strategy = (checkable && (props as MultipleProps).showCheckedStrategy) || 'parent'
@@ -165,7 +167,8 @@ export function TreeSelect(props: TreeSelectProps) {
       onRemove={remove}
       allowClear={allowClear}
       onClear={() => {
-        setValues([])
+        const next = multiple ? clearEditable(index, values, checkable) : []
+        if (next.length !== values.length) setValues(next)
         setSearch('')
       }}
       onMouseDown={(e) => {
@@ -203,7 +206,7 @@ export function TreeSelect(props: TreeSelectProps) {
             selectable: true,
             multiple,
             selectedKeys: values,
-            showSelectedMark: !multiple,
+            showSelectedMark: true,
             onSelect: (_keys: string[], { node, selected }: { node: TreeNodeData; selected: boolean }) => {
               if (multiple) setValues(selected ? [...values, node.key] : values.filter((v) => v !== node.key))
               else {

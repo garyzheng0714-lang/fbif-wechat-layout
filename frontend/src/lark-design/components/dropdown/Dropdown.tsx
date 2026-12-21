@@ -7,7 +7,7 @@ import { usePopup, type PopupControl } from '../popup/usePopup'
 export interface DropdownProps extends Omit<PopupControl, 'placement'> {
   menu: MenuProps
   placement?: 'bottomLeft' | 'bottomCenter' | 'bottomRight' | 'topLeft' | 'topCenter' | 'topRight'
-  children: ReactElement<{ onKeyDown?: (e: KeyboardEvent<HTMLElement>) => void }>
+  children: ReactElement<{ onKeyDown?: (e: KeyboardEvent<HTMLElement>) => void; 'aria-haspopup'?: 'menu' }>
 }
 
 const OPEN_KEYS: Record<string, 'first' | 'last'> = { Enter: 'first', ' ': 'first', ArrowDown: 'first', ArrowUp: 'last' }
@@ -30,7 +30,7 @@ export function Dropdown({ menu, children, trigger = 'hover', placement = 'botto
   }
 
   return popup.render(
-    cloneElement(children, { onKeyDown }),
+    cloneElement(children, { onKeyDown, 'aria-haspopup': 'menu' }),
     <Menu
       {...menu}
       popupMemory={memory.current}

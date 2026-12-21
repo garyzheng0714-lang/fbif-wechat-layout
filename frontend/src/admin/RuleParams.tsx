@@ -1,6 +1,5 @@
 import { useRef, useState } from 'react'
-import { Button, Collapse, ColorPicker, Form, FormItem, Notice, PageSection, Switch, Tooltip } from 'lark-design'
-import { ArrowDown, ArrowUp, Download, Plus } from 'lucide-react'
+import { Button, Collapse, ColorPicker, Form, FormItem, Icons, Notice, PageSection, Switch, Tooltip } from 'lark-design'
 import { ConfirmIconButton } from '../lib/overlay-trigger'
 import { EmptyState, NumberField, TextAreaField, TextField } from './common'
 import type { AdminKernel, Json, RuleField } from './kernel'
@@ -155,7 +154,7 @@ function MoreArticleCards({ k, cards, onChange }: { k: AdminKernel; cards: Card[
       title="默认推荐文章"
       variant="subtle"
       extra={
-        <Button size="sm" icon={<Plus />} onClick={() => onChange([...cards, k.normalizeMoreArticleDefaultCard({ title: '未命名文章' })])}>
+        <Button size="sm" icon={<Icons.Plus />} onClick={() => onChange([...cards, k.normalizeMoreArticleDefaultCard({ title: '未命名文章' })])}>
           添加文章
         </Button>
       }
@@ -170,10 +169,10 @@ function MoreArticleCards({ k, cards, onChange }: { k: AdminKernel; cards: Card[
                 <span className="admin-card-item__title">{card.title || card.href || '未命名文章'}</span>
                 <span className="admin-row-actions">
                   <Tooltip title="上移">
-                    <Button variant="icon" size="sm" icon={<ArrowUp />} aria-label="上移" disabled={index === 0} onClick={() => onChange(k.moveMoreArticleDefaultCard(cards, index, -1))} />
+                    <Button variant="icon" size="sm" icon={<Icons.ArrowUp />} aria-label="上移" disabled={index === 0} onClick={() => onChange(k.moveMoreArticleDefaultCard(cards, index, -1))} />
                   </Tooltip>
                   <Tooltip title="下移">
-                    <Button variant="icon" size="sm" icon={<ArrowDown />} aria-label="下移" disabled={index === cards.length - 1} onClick={() => onChange(k.moveMoreArticleDefaultCard(cards, index, 1))} />
+                    <Button variant="icon" size="sm" icon={<Icons.ArrowDown />} aria-label="下移" disabled={index === cards.length - 1} onClick={() => onChange(k.moveMoreArticleDefaultCard(cards, index, 1))} />
                   </Tooltip>
                   <ConfirmIconButton title="删除这篇默认文章？" label="删除这篇" onConfirm={() => onChange(cards.filter((_, i) => i !== index))} />
                 </span>
@@ -183,7 +182,7 @@ function MoreArticleCards({ k, cards, onChange }: { k: AdminKernel; cards: Card[
                 <FormItem label="文章链接" help={errors[index]}>
                   <div className="admin-inline">
                     <TextField label="文章链接" placeholder="https://mp.weixin.qq.com/s/..." value={card.href} onChange={href => replace(index, { href })} />
-                    <Button icon={<Download />} loading={fetching === index} onClick={() => void fetchMeta(index)}>
+                    <Button icon={<Icons.Download />} loading={fetching === index} onClick={() => void fetchMeta(index)}>
                       抓取标题和图片
                     </Button>
                   </div>

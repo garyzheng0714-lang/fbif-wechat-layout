@@ -4,6 +4,10 @@
   width: 100%;
 }
 
+.lark-combo:not(.lark-combo--compact) {
+  gap: 8px;
+}
+
 .lark-combo > * {
   position: relative;
 }
@@ -24,6 +28,8 @@
 .lark-combo--compact > *:first-child .lark-input,
 .lark-combo--compact > *:first-child .lark-input-password,
 .lark-combo--compact > *:first-child .lark-select__selector,
+.lark-combo--compact > *:first-child .lark-picker-inputWrapper,
+.lark-combo--compact > *:first-child .lark-entity-picker__selector,
 .lark-combo--compact > *:first-child .lark-button {
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;
@@ -33,6 +39,8 @@
 .lark-combo--compact > *:last-child .lark-input,
 .lark-combo--compact > *:last-child .lark-input-password,
 .lark-combo--compact > *:last-child .lark-select__selector,
+.lark-combo--compact > *:last-child .lark-picker-inputWrapper,
+.lark-combo--compact > *:last-child .lark-entity-picker__selector,
 .lark-combo--compact > *:last-child .lark-button {
   border-top-left-radius: 0;
   border-bottom-left-radius: 0;
@@ -42,29 +50,35 @@
 .lark-combo--compact > *:not(:first-child):not(:last-child) .lark-input,
 .lark-combo--compact > *:not(:first-child):not(:last-child) .lark-input-password,
 .lark-combo--compact > *:not(:first-child):not(:last-child) .lark-select__selector,
+.lark-combo--compact > *:not(:first-child):not(:last-child) .lark-picker-inputWrapper,
+.lark-combo--compact > *:not(:first-child):not(:last-child) .lark-entity-picker__selector,
 .lark-combo--compact > *:not(:first-child):not(:last-child) .lark-button {
   border-radius: 0;
 }
 
 .lark-combo__addon {
+  box-sizing: border-box;
   display: inline-flex;
   flex: none;
   align-items: center;
+  height: 32px;
   padding: 0 12px;
   border: 1px solid var(--lark-line-border-component);
   border-radius: 6px;
   background-color: var(--lark-bg-filler);
-  color: var(--lark-text-caption);
+  color: var(--lark-text-title);
   font-size: 14px;
   white-space: nowrap;
 }
 
 .lark-combo--sm .lark-combo__addon {
+  height: 28px;
   font-size: 12px;
   padding: 0 8px;
 }
 
 .lark-combo--lg .lark-combo__addon {
+  height: 40px;
   font-size: 16px;
   padding: 0 14px;
 }

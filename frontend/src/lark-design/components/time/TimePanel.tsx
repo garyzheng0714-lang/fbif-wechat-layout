@@ -17,8 +17,9 @@ export interface TimeSteps {
 
 const ZERO: TimeValue = { h: 0, m: 0, s: 0 }
 const MAX: TimeValue = { h: 24, m: 60, s: 60 }
-const CELL = 32
-const COLUMN_HEIGHT = CELL * 7
+const CELL = 34
+const VISIBLE_ROWS = 7
+const COLUMN_HEIGHT = CELL * VISIBLE_ROWS
 
 export const unitsOf = (format: string): TimeUnit[] =>
   (['h', 'm', 's'] as const).filter((u) => (u === 'h' ? /H/.test(format) : u === 'm' ? /mm/.test(format) : /ss/.test(format)))
@@ -66,7 +67,7 @@ export function TimePanel({ units, value, steps, onPick }: TimePanelProps) {
   const step = (u: TimeUnit) => Math.max(1, (u === 'h' ? steps.hourStep : u === 'm' ? steps.minuteStep : steps.secondStep) ?? 1)
 
   return (
-    <div className="lark-time-panel" style={{ display: 'flex' }}>
+    <div className="lark-time-panel" style={{ display: 'flex', padding: '2px 0' }}>
       {units.map((u, i) => (
         <div
           key={u}
@@ -78,10 +79,13 @@ export function TimePanel({ units, value, steps, onPick }: TimePanelProps) {
           aria-label={TITLES[u]}
           style={{
             position: 'relative',
-            width: 56,
+            display: 'flex',
+            flexDirection: 'column',
+            flex: 1,
+            minWidth: 56,
             height: COLUMN_HEIGHT,
             overflowY: 'auto',
-            padding: '2px 0',
+            padding: 0,
             boxSizing: 'border-box',
             borderLeft: i ? '1px solid var(--lark-line-divider-default)' : undefined,
           }}
@@ -112,7 +116,14 @@ export function TimePanel({ units, value, steps, onPick }: TimePanelProps) {
                 }}
                 aria-selected={selected}
                 className={cx('lark-list__item', 'lark-list__itemLike', selected && 'lark-list__item-selected')}
-                style={selected ? { background: 'var(--lark-primary-pri-100)' } : undefined}
+                style={{
+                  flex: 'none',
+                  height: 30,
+                  margin: '2px 3px',
+                  padding: '0 8px',
+                  boxSizing: 'border-box',
+                  ...(selected ? { background: 'var(--lark-primary-pri-100)' } : null),
+                }}
                 onClick={() => onPick({ ...(value ?? ZERO), [u]: n })}
               >
                 <div className="lark-list__item__content">
@@ -123,7 +134,7 @@ export function TimePanel({ units, value, steps, onPick }: TimePanelProps) {
               </div>
             )
           })}
-          <div aria-hidden="true" style={{ height: COLUMN_HEIGHT - CELL - 4 }} />
+          <div aria-hidden="true" style={{ flex: 'none', height: COLUMN_HEIGHT - CELL }} />
         </div>
       ))}
     </div>

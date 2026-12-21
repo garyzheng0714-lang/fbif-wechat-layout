@@ -1,20 +1,27 @@
 import { useMemo } from 'react'
-import { AtSign, FileText, Paperclip, X } from 'lucide-react'
-import { Avatar, Button, Loading, Notice, Progress, Radio, RadioGroup, Select, Upload, UploadFileList, type SelectOption } from 'lark-design'
+import { Avatar, Button, Icons, Loading, Notice, Progress, Radio, RadioGroup, Select, Upload, UploadFileList, type SelectOption } from 'lark-design'
 import { BottomPanel } from './BottomPanel'
 import { CheckCard } from './CheckCard'
 import { Composer } from './Composer'
-import { SiteImportSummary, SitePanels } from './SitePanel'
+import { ReprintImportSummary, SiteImportSummary, SitePanels } from './SitePanel'
 import type { EditorController, EditorState } from './controller'
+import type { SitePublishController } from './site-publish'
 
-type Props = { ctl: EditorController; state: EditorState; channel: 'mp' | 'ft' }
+type Props = {
+  ctl: EditorController
+  state: EditorState
+  channel: 'mp' | 'ft'
+  publish?: SitePublishController | null
+  onOpenFeedback?: () => void
+}
 
-// 左栏：账号和载体、导入框（FoodTalks 导入后收成一行）、导入进度和提示、底部区域、AI 校对（FoodTalks 换成文章顶部信息、底部拖尾）。
-export function ImportPanel({ ctl, state, channel }: Props) {
+// 左栏：账号和载体、导入框（FoodTalks 导入后收成一行）、导入进度和提示、底部区域、AI 校对（FoodTalks 换成文章顶部信息、底部拖尾）、底部反馈入口。
+export function ImportPanel({ ctl, state, channel, publish, onOpenFeedback }: Props) {
   const chrome = state.chrome!
   const progress = chrome.progress
   const site = channel === 'ft' ? state.site : null
   const mp = ctl.mp()
+  const reprintMode = channel === 'ft' && !!publish?.enabled && publish.isReprintMode
   const collapsed = !!site?.collapsed && !!site.imported
   // 图片没传上去：红色提示，重试键在顶栏（红线 4）。这时再报错（比如复制被挡）说的是同一件事，
   // 合成一条：刚才的报错当标题，传图失败和重试去处写在下面（真用检查 2026-12-10：两个红框叠着）。
@@ -25,69 +32,88 @@ export function ImportPanel({ ctl, state, channel }: Props) {
     : uploadFailed ? { title: uploadFailed, detail: '点右上角重试上传再传一次' } : null
   return (
     <div className="ed-aside">
-      {state.fatal && <Notice type="error" title={state.fatal} />}
-      {state.update && (
-        <Notice type="info" title="排版工具有新版本" action={<Button size="sm" variant="outlined" onClick={state.update}>刷新</Button>} />
-      )}
-      <AccountRow ctl={ctl} state={state} channel={channel} />
-      {collapsed ? (
-        <SiteImportSummary ctl={ctl} imported={site!.imported!} />
-      ) : (
-        <>
-          <Composer ctl={ctl} state={state} />
-          <ImportActions ctl={ctl} state={state} />
-        </>
-      )}
-      {state.feishu.selection && (
-        <UploadFileList
-          files={[{ uid: 'feishu', name: state.feishu.selection.title, subtitle: state.feishu.selection.status, icon: <FileText /> }]}
-          operations={[{ key: 'cancel', icon: <X />, label: '取消导入', onClick: () => ctl.feishuCancel() }]}
-        />
-      )}
-      {chrome.file && !collapsed && (
-        <UploadFileList
-          files={[{ uid: 'file', name: chrome.file.name, subtitle: fileSize(chrome.file.size) }]}
-          operations={[{ key: 'remove', icon: <X />, label: '移除', onClick: () => ctl.removeFile() }]}
-        />
-      )}
-      {/* 链接在抓原文时总量未知：只转圈说在做什么（红线 2：进度在导入卡里，不拿百分比充数） */}
-      {state.urlBusy && !progress.visible && <Loading size="sm" direction="horizontal" tip="正在提取原文" className="ed-url-busy" />}
-      {progress.visible && (
-        <div className="ed-progress">
-          <span className="ed-progress-text">{progress.text}</span>
-          {/* 还不知道总量时只说在做哪一步，不拿 0% 充数（红线 2） */}
-          {progress.known !== false && (
-            <Progress percent={progress.percent} status={progress.complete ? 'success' : 'normal'} label="导入进度" />
-          )}
+      <div className="ed-aside-body">
+        {state.fatal && <Notice type="error" title={state.fatal} />}
+        {state.update && (
+          <Notice type="info" title="排版工具有新版本" action={<Button size="sm" variant="outlined" onClick={state.update}>刷新</Button>} />
+        )}
+        {publish?.noPermissionForJob && (
+          <Notice type="warning" title="当前账号没有官网审改权限，请联系管理员开通后再打开自动转载单" />
+        )}
+        <AccountRow ctl={ctl} state={state} channel={channel} />
+        {reprintMode ? (
+          <>
+            {publish.reprintLoading && <Loading size="sm" direction="horizontal" tip="正在载入自动转载定稿" className="ed-url-busy" />}
+            {publish.reprintError && <Notice type="error" title={publish.reprintError} />}
+            {publish.reprint && <ReprintImportSummary job={publish.reprint} />}
+            {publish.reprintStatusNote && <Notice type="info" title={publish.reprintStatusNote} />}
+          </>
+        ) : collapsed ? (
+          <SiteImportSummary ctl={ctl} imported={site!.imported!} />
+        ) : (
+          <>
+            <Composer ctl={ctl} state={state} />
+            <ImportActions ctl={ctl} state={state} />
+          </>
+        )}
+        {state.feishu.selection && (
+          <UploadFileList
+            files={[{ uid: 'feishu', name: state.feishu.selection.title, subtitle: state.feishu.selection.status, icon: <Icons.FileText /> }]}
+            operations={[{ key: 'cancel', icon: <Icons.Close />, label: '取消导入', onClick: () => ctl.feishuCancel() }]}
+          />
+        )}
+        {chrome.file && !collapsed && !reprintMode && (
+          <UploadFileList
+            files={[{ uid: 'file', name: chrome.file.name, subtitle: fileSize(chrome.file.size) }]}
+            operations={[{ key: 'remove', icon: <Icons.Close />, label: '移除', onClick: () => ctl.removeFile() }]}
+          />
+        )}
+        {/* 链接在抓原文时总量未知：只转圈说在做什么（红线 2：进度在导入卡里，不拿百分比充数） */}
+        {state.urlBusy && !progress.visible && <Loading size="sm" direction="horizontal" tip="正在提取原文" className="ed-url-busy" />}
+        {progress.visible && (
+          <div className="ed-progress">
+            <span className="ed-progress-text">{progress.text}</span>
+            {/* 还不知道总量时只说在做哪一步，不拿 0% 充数（红线 2） */}
+            {progress.known !== false && (
+              <Progress percent={progress.percent} status={progress.complete ? 'success' : 'normal'} label="导入进度" />
+            )}
+          </div>
+        )}
+        {failure && <Notice type="error" title={failure.title}>{failure.detail || null}</Notice>}
+        {state.rule.message && (
+          <Notice
+            type={state.rule.state === 'failed' ? 'error' : 'warning'}
+            title={state.rule.message}
+            action={<Button size="sm" variant="outlined" onClick={ctl.retryRules}>重试</Button>}
+          />
+        )}
+        {state.restore && (
+          <Notice
+            type="warning"
+            title={`检测到旧草稿，但它使用了不同的${state.restore.mismatches.join('、')}，未自动恢复。`}
+            closable
+            onClose={ctl.dismissRestore}
+            action={
+              <span className="ed-notice-actions">
+                <Button size="sm" variant="outlined" onClick={() => ctl.restorePending(false)}>恢复原稿</Button>
+                <Button size="sm" variant="outlined" onClick={() => ctl.restorePending(true)}>按当前规则重排</Button>
+              </span>
+            }
+          />
+        )}
+        {site && chrome.layoutNotice && <Notice type="warning" title="请核对排版">{chrome.layoutNotice}</Notice>}
+        {chrome.status && !uploadFailed && <div className="ed-status">{chrome.status}</div>}
+        {mp && state.mp?.bottom && <BottomPanel mp={mp} view={state.mp.bottom} />}
+        {mp && state.mp?.check && <CheckCard actions={mp.check} check={state.mp.check} />}
+        {site && <SitePanels ctl={ctl} state={state} view={site} publish={publish} />}
+      </div>
+      {onOpenFeedback && (
+        <div className="ed-aside-foot">
+          <Button size="sm" variant="outlined" icon={<Icons.MessageText />} onClick={onOpenFeedback}>
+            反馈
+          </Button>
         </div>
       )}
-      {failure && <Notice type="error" title={failure.title}>{failure.detail || null}</Notice>}
-      {state.rule.message && (
-        <Notice
-          type={state.rule.state === 'failed' ? 'error' : 'warning'}
-          title={state.rule.message}
-          action={<Button size="sm" variant="outlined" onClick={ctl.retryRules}>重试</Button>}
-        />
-      )}
-      {state.restore && (
-        <Notice
-          type="warning"
-          title={`检测到旧草稿，但它使用了不同的${state.restore.mismatches.join('、')}，未自动恢复。`}
-          closable
-          onClose={ctl.dismissRestore}
-          action={
-            <span className="ed-notice-actions">
-              <Button size="sm" variant="outlined" onClick={() => ctl.restorePending(false)}>恢复原稿</Button>
-              <Button size="sm" variant="outlined" onClick={() => ctl.restorePending(true)}>按当前规则重排</Button>
-            </span>
-          }
-        />
-      )}
-      {site && chrome.layoutNotice && <Notice type="warning" title="请核对排版">{chrome.layoutNotice}</Notice>}
-      {chrome.status && !uploadFailed && <div className="ed-status">{chrome.status}</div>}
-      {mp && state.mp?.bottom && <BottomPanel mp={mp} view={state.mp.bottom} />}
-      {mp && state.mp?.check && <CheckCard mp={mp} check={state.mp.check} />}
-      {site && <SitePanels ctl={ctl} state={state} view={site} />}
     </div>
   )
 }
@@ -139,11 +165,11 @@ function ImportActions({ ctl, state }: { ctl: EditorController; state: EditorSta
   return (
     <div className="ed-import-actions">
       <Upload accept={chrome.formats.join(',')} onSelect={files => ctl.uploadFiles(files)}>
-        <Button variant="outlined" icon={<Paperclip />}>
+        <Button variant="outlined" icon={<Icons.Upload />}>
           上传文件
         </Button>
       </Upload>
-      <Button variant="outlined" icon={<AtSign />} onClick={ctl.openFeishu}>
+      <Button variant="outlined" icon={<Icons.AtSign />} onClick={ctl.openFeishu}>
         飞书云文档
       </Button>
       <span className="ed-import-hint">{state.feishu.capable ? '粘贴后自动排版' : '飞书文档需飞书登录'}</span>

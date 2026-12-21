@@ -1,6 +1,5 @@
 import { useState } from 'react'
-import { Button, Checkbox, Form, FormItem, Select, Switch } from 'lark-design'
-import { Plus } from 'lucide-react'
+import { Button, Checkbox, Form, FormItem, Icons, Select, Switch } from 'lark-design'
 import { isObj } from '../lib/json'
 import { EmptyState, NumberField, TextField } from './common'
 import type { AdminKernel, Json } from './kernel'
@@ -99,7 +98,7 @@ export function AuthorProfiles({
       <FormItem label="方案">
         <div className="admin-inline">
           <Select value={profile.id} onChange={setSelectedID} options={view.profiles.map((p: Json) => ({ value: p.id, label: p.name || p.id }))} />
-          <Button icon={<Plus />} onClick={addProfile}>
+          <Button icon={<Icons.Plus />} onClick={addProfile}>
             新增方案
           </Button>
         </div>

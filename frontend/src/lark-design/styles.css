@@ -75,6 +75,7 @@
 @import './components/inputGroup/inputGroup.css';
 @import './components/pageLayout/pageLayout.css';
 @import './components/radioCardGroup/radioCardGroup.css';
+@import './components/scrollThumb/scrollThumb.css';
 @import './components/settingsDialog/settingsDialog.css';
 @import './components/shell/shell.css';
 @import './components/transferPicker/transferPicker.css';

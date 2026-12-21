@@ -3,7 +3,9 @@ import dayjs, { type Dayjs } from 'dayjs'
 import customParseFormat from 'dayjs/plugin/customParseFormat.js'
 import { useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { useControlled } from '../../useControlled'
+import { useMediaQuery } from '../../useMediaQuery'
 import { Button } from '../button/Button'
+import { useFieldSize } from '../form/sizeContext'
 import { List } from '../list/List'
 import { usePopup, type PopupControl } from '../popup/usePopup'
 import { Space } from '../space/Space'
@@ -30,6 +32,7 @@ export interface DateRangePickerProps extends Pick<PopupControl, 'open' | 'defau
   size?: 'sm' | 'md' | 'lg'
   error?: boolean
   today?: Date
+  weekStart?: 0 | 1
   placement?: 'bottomLeft' | 'topLeft'
   id?: string
   className?: string
@@ -57,18 +60,21 @@ export function DateRangePicker({
   allowClear = false,
   disabled = false,
   disabledDate,
-  size = 'md',
+  size: sizeProp,
   error = false,
   today: todayProp,
+  weekStart = 1,
   placement = 'bottomLeft',
   className,
   style,
   ...control
 }: DateRangePickerProps) {
+  const size = useFieldSize(sizeProp)
+  const narrow = useMediaQuery('(max-width: 639.98px)')
   const [value, setValue] = useControlled<[Date, Date] | null>(valueProp, defaultValue)
   const today = dayjs(todayProp).startOf('day')
   const range: Range | null = value ? [dayjs(value[0]).startOf('day'), dayjs(value[1]).startOf('day')] : null
-  const [draft, setDraft] = useState<Ends | null>(null)
+  const [pickedStart, setPickedStart] = useState<Dayjs | null>(null)
   const [hover, setHover] = useState<Dayjs | null>(null)
   const [typing, setTyping] = useState<Typing>(NOT_TYPING)
   const [focused, setFocused] = useState(false)
@@ -84,23 +90,28 @@ export function DateRangePicker({
     gap: 4,
     openClass: false,
     unmountOnExit: true,
-    closeOnEscape: false,
   })
   const open = popup.open
 
-  const ends: Ends = draft ?? range ?? [null, null]
+  const isDisabled = (d: Dayjs) => disabledDate?.(d.toDate()) ?? false
+  const parse = (text: string) => {
+    const d = dayjs(text, format, true)
+    return d.isValid() && !isDisabled(d) ? d : null
+  }
+  const base: Ends = pickedStart ? [pickedStart, null] : range ?? [null, null]
+  const end = (side: 0 | 1) => typing[side] === null ? base[side] : parse(typing[side])
+  const ends: Ends = [end(0), end(1)]
   const [wasOpen, setWasOpen] = useState(open)
   if (open !== wasOpen) {
     setWasOpen(open)
     if (open) setView((ends[0] ?? ends[1] ?? today).startOf('month'))
     else {
-      setDraft(null)
+      setPickedStart(null)
       setHover(null)
       setTyping(NOT_TYPING)
     }
   }
 
-  const isDisabled = (d: Dayjs) => disabledDate?.(d.toDate()) ?? false
   const selectable = ([lo, hi]: Range) => !isDisabled(lo) && !isDisabled(hi)
   const latest = useRef(range)
   latest.current = range
@@ -113,7 +124,7 @@ export function DateRangePicker({
       setValue(dates)
       onChange?.(dates, r ? [r[0].format(format), r[1].format(format)] : ['', ''])
     }
-    setDraft(null)
+    setPickedStart(null)
     setTyping(NOT_TYPING)
     return true
   }
@@ -121,9 +132,9 @@ export function DateRangePicker({
   const anchor = ends[0] && !ends[1] ? ends[0] : !ends[0] && ends[1] ? ends[1] : null
   const pick = (d: Dayjs) => {
     if (isDisabled(d)) return
-    if (!anchor) {
+    if (!anchor || isDisabled(anchor)) {
       setTyping(NOT_TYPING)
-      setDraft([d, null])
+      setPickedStart(d)
       return
     }
     if (commit([anchor, d])) popup.setOpen(false)
@@ -132,10 +143,6 @@ export function DateRangePicker({
     if (commit(r)) popup.setOpen(false)
   }
 
-  const parse = (text: string) => {
-    const d = dayjs(text, format, true)
-    return d.isValid() && !isDisabled(d) ? d : null
-  }
   const onType = (side: 0 | 1, text: string) => {
     if (!open) popup.setOpen(true)
     const d = parse(text)
@@ -143,7 +150,6 @@ export function DateRangePicker({
     if (d) setView(side === 0 ? d.startOf('month') : d.startOf('month').subtract(1, 'month'))
     if (d && other && commit([d, other])) return
     setTyping((t) => (side === 0 ? [text, t[1]] : [t[0], text]))
-    if (d && !other) setDraft(side === 0 ? [d, null] : [null, d])
   }
   const shown = (side: 0 | 1) => typing[side] ?? ends[side]?.format(format) ?? ''
 
@@ -222,7 +228,7 @@ export function DateRangePicker({
     }
     return { selected: !!anchor?.isSame(d, 'day'), preview: !!preview && within(d, preview) }
   }
-  const panelProps = { today, isDisabled, look, onPick: pick, onHover: setHover }
+  const panelProps = { today, weekStart, isDisabled, look, onPick: pick, onHover: setHover }
 
   const panel = (
     <List
@@ -234,8 +240,14 @@ export function DateRangePicker({
       }}
     >
       <div className="lark-picker-panels" onMouseLeave={() => setHover(null)}>
-        <Panel {...panelProps} side={0} view={view} onView={setView} />
-        <Panel {...panelProps} side={1} view={view.add(1, 'month')} onView={(v) => setView(v.subtract(1, 'month'))} />
+        {narrow ? (
+          <Panel {...panelProps} side={0} singleNav view={view} onView={setView} />
+        ) : (
+          <>
+            <Panel {...panelProps} side={0} view={view} onView={setView} />
+            <Panel {...panelProps} side={1} view={view.add(1, 'month')} onView={(v) => setView(v.subtract(1, 'month'))} />
+          </>
+        )}
       </div>
       {presets.length > 0 && (
         <div className="lark-picker__footer">

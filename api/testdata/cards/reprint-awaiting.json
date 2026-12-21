@@ -7,7 +7,7 @@
         "behaviors": [
           {
             "android_url": "",
-            "default_url": "https://fbifmp-layout.foodtalks.cn/preview/publish/103?t=",
+            "default_url": "https://fbifmp-layout.foodtalks.cn/ft/ft-default?publish_job=103",
             "ios_url": "",
             "pc_url": "",
             "type": "open_url"
@@ -91,7 +91,7 @@
                     "behaviors": [
                       {
                         "android_url": "",
-                        "default_url": "https://fbifmp-layout.foodtalks.cn/preview/publish/103?t=",
+                        "default_url": "https://fbifmp-layout.foodtalks.cn/ft/ft-default?publish_job=103",
                         "ios_url": "",
                         "pc_url": "",
                         "type": "open_url"
@@ -100,10 +100,10 @@
                     "size": "small",
                     "tag": "button",
                     "text": {
-                      "content": "预览成稿",
+                      "content": "去排版工具查看",
                       "tag": "plain_text"
                     },
-                    "type": "default",
+                    "type": "primary_filled",
                     "width": "fill"
                   }
                 ],
@@ -268,141 +268,6 @@
         "padding": "6px 0px 0px 0px",
         "tag": "collapsible_panel",
         "vertical_spacing": "0px"
-      },
-      {
-        "tag": "hr"
-      },
-      {
-        "elements": [
-          {
-            "columns": [
-              {
-                "elements": [
-                  {
-                    "max_length": 300,
-                    "name": "ops_approve_note_103",
-                    "placeholder": {
-                      "content": "发布理由（选填）",
-                      "tag": "plain_text"
-                    },
-                    "required": false,
-                    "tag": "input",
-                    "width": "fill"
-                  }
-                ],
-                "tag": "column",
-                "vertical_align": "center",
-                "weight": 1,
-                "width": "weighted"
-              },
-              {
-                "elements": [
-                  {
-                    "behaviors": [
-                      {
-                        "type": "callback",
-                        "value": {
-                          "action": "approve",
-                          "job_id": 103,
-                          "review_version": "review-v3:103:2dbf6f38ebeae57c"
-                        }
-                      }
-                    ],
-                    "confirm": {
-                      "text": {
-                        "content": "文章只会发布到 FoodTalks 正式站，不会同步到其他平台。",
-                        "tag": "plain_text"
-                      },
-                      "title": {
-                        "content": "通过并发布？",
-                        "tag": "plain_text"
-                      }
-                    },
-                    "form_action_type": "submit",
-                    "name": "ops_approve_submit_103",
-                    "size": "medium",
-                    "tag": "button",
-                    "text": {
-                      "content": "发布",
-                      "tag": "plain_text"
-                    },
-                    "type": "primary_filled",
-                    "width": "fill"
-                  }
-                ],
-                "tag": "column",
-                "vertical_align": "center",
-                "width": "100px"
-              }
-            ],
-            "flex_mode": "none",
-            "horizontal_spacing": "8px",
-            "tag": "column_set"
-          }
-        ],
-        "name": "ops_approve_form_103",
-        "tag": "form"
-      },
-      {
-        "elements": [
-          {
-            "columns": [
-              {
-                "elements": [
-                  {
-                    "max_length": 300,
-                    "name": "ops_reject_note_103",
-                    "placeholder": {
-                      "content": "不发原因（必填）",
-                      "tag": "plain_text"
-                    },
-                    "required": true,
-                    "tag": "input",
-                    "width": "fill"
-                  }
-                ],
-                "tag": "column",
-                "vertical_align": "center",
-                "weight": 1,
-                "width": "weighted"
-              },
-              {
-                "elements": [
-                  {
-                    "behaviors": [
-                      {
-                        "type": "callback",
-                        "value": {
-                          "action": "reject",
-                          "job_id": 103,
-                          "review_version": "review-v3:103:2dbf6f38ebeae57c"
-                        }
-                      }
-                    ],
-                    "form_action_type": "submit",
-                    "name": "ops_submit_103",
-                    "size": "medium",
-                    "tag": "button",
-                    "text": {
-                      "content": "不发",
-                      "tag": "plain_text"
-                    },
-                    "type": "default",
-                    "width": "fill"
-                  }
-                ],
-                "tag": "column",
-                "vertical_align": "center",
-                "width": "100px"
-              }
-            ],
-            "flex_mode": "none",
-            "horizontal_spacing": "8px",
-            "tag": "column_set"
-          }
-        ],
-        "name": "ops_form_103",
-        "tag": "form"
       }
     ],
     "horizontal_align": "left",

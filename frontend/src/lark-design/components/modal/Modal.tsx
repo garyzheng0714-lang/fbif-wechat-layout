@@ -1,4 +1,4 @@
-import { X } from 'lucide-react'
+import { Close } from '../../icons'
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { cx } from '../../cx'
 import { Button } from '../button/Button'
@@ -8,6 +8,7 @@ import { ScrollArea } from '../scrollArea/ScrollArea'
 export interface ModalProps extends Omit<DialogProps, 'aria-labelledby'> {
   title?: ReactNode
   closable?: boolean
+  extra?: ReactNode
   footer?: ReactNode
   onOk?: () => void
   okText?: ReactNode
@@ -20,6 +21,7 @@ const MAX_HEIGHT = 'calc(100vh - 120px)'
 export function Modal({
   title,
   closable = true,
+  extra,
   footer,
   onOk,
   okText = '确定',
@@ -50,7 +52,7 @@ export function Modal({
             </div>
           </div>
         )}
-        {closable && <Button variant="icon" className="lark-modal__close" icon={<X />} aria-label="关闭" onClick={onClose} />}
+        {closable && <Button variant="icon" className="lark-modal__close" icon={<Close />} aria-label="关闭" onClick={onClose} />}
         <ScrollArea
           hideBar
           ref={setBody}
@@ -60,6 +62,7 @@ export function Modal({
         </ScrollArea>
         {footer !== null && (
           <div className="lark-modal__footer">
+            {extra != null && <div className="lark-modal__footer__extraAction">{extra}</div>}
             {footer ?? (
               <div className="lark-modal__footer__btns">
                 <Button variant="filled" onClick={onOk}>
@@ -78,7 +81,10 @@ export function Modal({
 function useScrollEdges(node: HTMLElement | null) {
   const [edges, setEdges] = useState({ top: false, bottom: false })
   useEffect(() => {
-    if (!node) return
+    if (!node) {
+      setEdges((prev) => (prev.top || prev.bottom ? { top: false, bottom: false } : prev))
+      return
+    }
     const update = () => {
       const top = node.scrollTop > 0
       const bottom = node.scrollTop + node.clientHeight < node.scrollHeight - 1

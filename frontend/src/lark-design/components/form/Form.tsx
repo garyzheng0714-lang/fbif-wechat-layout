@@ -16,6 +16,7 @@ import {
   type RefObject,
 } from 'react'
 import { fieldSubscriptions, useFieldSnapshot } from './fieldSubscriptions'
+import { FieldSizeContext, type FieldSize } from './sizeContext'
 import { cx } from '../../cx'
 import { Col } from '../col/Col'
 import { Row } from '../row/Row'
@@ -26,6 +27,7 @@ type Field = { check: Check; id: string; fallback?: unknown }
 
 interface FormState {
   layout: 'vertical' | 'horizontal' | 'inline'
+  size: FieldSize
   labelWidth?: number | string
   store: ReturnType<typeof createFields>
   round: number
@@ -126,7 +128,7 @@ export function Form<V extends Values = Values>({
     const next = store.change(name, value)
     onValuesChange?.({ [name]: value } as Partial<V>, next as V)
   }, [store, onValuesChange])
-  const context = useMemo(() => ({ layout, labelWidth, store, round, change }), [layout, labelWidth, store, round, change])
+  const context = useMemo(() => ({ layout, size, labelWidth, store, round, change }), [layout, size, labelWidth, store, round, change])
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -146,7 +148,9 @@ export function Form<V extends Values = Values>({
         setRound((r) => r + 1)
       }}
     >
-      <FormContext.Provider value={context}>{children}</FormContext.Provider>
+      <FieldSizeContext.Provider value={size}>
+        <FormContext.Provider value={context}>{children}</FormContext.Provider>
+      </FieldSizeContext.Provider>
     </form>
   )
 }
@@ -157,6 +161,7 @@ export interface FormItemProps extends Omit<HTMLAttributes<HTMLDivElement>, 'chi
   required?: boolean | string
   validate?: Check
   help?: ReactNode
+  error?: ReactNode
   extra?: ReactNode
   valuePropName?: string
   hidden?: boolean
@@ -166,7 +171,7 @@ export interface FormItemProps extends Omit<HTMLAttributes<HTMLDivElement>, 'chi
 const valueOf = (arg: unknown, prop: string) =>
   arg && typeof arg === 'object' && 'nativeEvent' in arg && 'target' in arg ? (arg.target as unknown as Record<string, unknown>)[prop] : arg
 
-export function FormItem({ label, name, required, validate, help, extra, valuePropName = 'value', hidden, className, children, ...rest }: FormItemProps) {
+export function FormItem({ label, name, required, validate, help, error: outerError, extra, valuePropName = 'value', hidden, className, children, ...rest }: FormItemProps) {
   const form = useContext(FormContext)
   const generatedId = useId()
   const child = isValidElement<Record<string, unknown>>(children) ? children : null
@@ -187,7 +192,7 @@ export function FormItem({ label, name, required, validate, help, extra, valuePr
   useLayoutEffect(() => (register && name != null ? register(name, field) : undefined), [register, name])
 
   const snapshot = useFieldSnapshot(form?.store.subscriptions, name, () => bound ? form.store.read(name) : EMPTY)
-  const { error } = snapshot
+  const error = outerError ?? snapshot.error
   const explain = error ?? help
   const linked = child != null && (bound || label != null)
   let control = children

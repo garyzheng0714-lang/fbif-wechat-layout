@@ -375,7 +375,7 @@
 }
 
 .lark-pagination-simple .lark-pagination-simple-pager input[disabled] {
-  background: #f5f5f5;
+  background: var(--lark-bg-body-overlay);
   border-color: var(--lark-line-border-card);
   color: var(--lark-text-disabled);
   cursor: not-allowed;
@@ -559,7 +559,7 @@
 .lark-pagination.lark-pagination-disabled .lark-pagination-prev.lark-pagination-disabled,
 .lark-pagination.lark-pagination-disabled .lark-pagination-prev:active,
 .lark-pagination.lark-pagination-disabled .lark-pagination-prev:hover {
-  background-color: #f5f5f5;
+  background-color: var(--lark-bg-body-overlay);
   border-color: var(--lark-N400);
   color: var(--lark-text-disabled);
 }
@@ -581,7 +581,7 @@
 }
 
 .lark-pagination.lark-pagination-disabled .lark-pagination-item.lark-pagination-item-active {
-  background-color: #dbdbdb;
+  background-color: var(--lark-N300);
   border-color: transparent;
   color: var(--lark-static-white);
 }

@@ -1,0 +1,4 @@
+[
+  {"name":"上一步","icons":["arrow-left","chevron-left"],"position":"start","states":["enabled","disabled"],"stable":true,"row":"steps"},
+  {"name":"下一步","icons":["arrow-right","chevron-right"],"position":"end","states":["enabled","disabled"],"stable":true,"row":"steps"}
+]

@@ -1,5 +1,5 @@
-import { CircleAlert, CircleCheck, CircleX, Info, X } from 'lucide-react'
-import type { CSSProperties, ReactNode } from 'react'
+import { AlertCircle, CircleCheck, Close, Info, XCircle } from '../../icons'
+import { useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import { cx } from '../../cx'
 import { Button } from '../button/Button'
 import { iconNode } from '../icon/icon'
@@ -16,7 +16,7 @@ export interface NoticeProps {
   icon?: boolean | ReactNode
   loading?: boolean
   closable?: boolean
-  onClose?: () => void
+  onClose?: (e: MouseEvent<HTMLButtonElement>) => void
   banner?: boolean
   center?: boolean
   className?: string
@@ -26,8 +26,8 @@ export interface NoticeProps {
 const ICONS: Record<NoticeType, ReactNode> = {
   info: <Info />,
   success: <CircleCheck />,
-  warning: <CircleAlert />,
-  error: <CircleX />,
+  warning: <AlertCircle />,
+  error: <XCircle />,
 }
 
 export function Notice({
@@ -45,8 +45,14 @@ export function Notice({
   className,
   style,
 }: NoticeProps) {
+  const [closed, setClosed] = useState(false)
+  if (closed) return null
+  const handleClose = (e: MouseEvent<HTMLButtonElement>) => {
+    onClose?.(e)
+    if (!e.defaultPrevented) setClosed(true)
+  }
   const status = loading ? <SpinIcon className="lark-notice__statusIcon" /> : icon === false ? null : iconNode(icon === true ? ICONS[type] : icon, 'lark-notice__statusIcon')
-  const close = closable && <Button variant="icon" size="sm" className="lark-notice__close" icon={<X />} aria-label="关闭" onClick={onClose} />
+  const close = closable && <Button variant="icon" size="sm" className="lark-notice__close" icon={<Close />} aria-label="关闭" onClick={handleClose} />
   const hasTitle = title != null && title !== false
   return (
     <div

@@ -1,14 +1,16 @@
-import { ChevronDown } from 'lucide-react'
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react'
+import { ChevronDown } from '../../icons'
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { boxSize } from '../../boxSize'
 import { cx } from '../../cx'
 import { useVirtual } from '../../useVirtual'
 import { useControlled } from '../../useControlled'
+import { useReducedMotion } from '../../useMediaQuery'
 import { Checkbox } from '../checkbox/Checkbox'
 import { ExpandButton } from '../expandButton/ExpandButton'
 import { iconNode } from '../icon/icon'
 import { Loading } from '../loading/Loading'
 import { Pagination } from '../pagination/Pagination'
+import { ScrollThumbs } from '../scrollThumb/ScrollThumbs'
 
 export type TableKey = string | number
 
@@ -56,27 +58,41 @@ export interface TableProps<T> {
   rowKey?: (keyof T & string) | ((record: T) => TableKey)
   rowSelection?: TableRowSelection<T>
   expandable?: TableExpandable<T>
-  groupBy?: (record: T) => string
-  groupTitle?: (group: string, records: T[]) => ReactNode
+  groupBy?: (record: T) => string | readonly string[]
+  groupTitle?: (group: string, records: T[], level: number) => ReactNode
   collapsedGroups?: ReadonlySet<string>
   defaultCollapsedGroups?: ReadonlySet<string>
   onCollapsedGroupsChange?: (collapsed: ReadonlySet<string>) => void
   pagination?: TablePagination
   scroll?: { x?: number | 'max-content'; y?: number }
   stretch?: boolean
+  size?: 'sm' | 'md' | 'lg'
+  bordered?: boolean
+  highlightHeader?: boolean
+  rowHoverable?: boolean
   tableLayout?: 'auto' | 'fixed'
   loading?: boolean
   empty?: ReactNode
   onRow?: (record: T, index: number) => HTMLAttributes<HTMLTableRowElement>
+  activeRowKey?: TableKey
+  onRowClick?: (record: T, event: MouseEvent<HTMLTableRowElement> | KeyboardEvent<HTMLTableRowElement>) => void
   className?: string
   style?: CSSProperties
 }
 
 const SELECTION_WIDTH = 40
-const SCROLLBAR = 11
+const ROW_HEIGHT = { sm: 32, md: 46, lg: 54 }
+const ROW_GAP = 4
+
+type GroupNode<T> = { id: string; name: string; level: number; records: T[]; own: T[]; children: Map<string, GroupNode<T>> }
+const groupNode = <T,>(id: string, name: string, level: number): GroupNode<T> => ({ id, name, level, records: [], own: [], children: new Map() })
+const DEFAULT_COL_MIN = 112
+const MIN_SCROLL_VIEW = 160
+const MAX_FIX_RATIO = 0.55
+const INTERACTIVE = 'a, button, input, select, textarea, label, summary, [contenteditable], [role=button], [role=link], [role=checkbox], [role=radio], [role=switch], [role=combobox], [role=listbox], [role=option], [role=menuitem], [role=tab], .lark-select, .lark-table-selection-column, .lark-table-row-expand-icon-cell'
 
 type Col<T> = { key: string; width?: number | string; fixed?: 'left' | 'right'; align?: TableColumn<T>['align']; ellipsis?: boolean; className?: string; column?: TableColumn<T> }
-type Fix = { className?: string; style?: CSSProperties }
+type Fix = { className?: string; style?: CSSProperties; edge?: boolean }
 
 const px = (w: number | string | undefined) => (typeof w === 'number' ? `${w}px` : w)
 const hasStyle = (s: CSSProperties) => (Object.values(s).some((v) => v !== undefined) ? s : undefined)
@@ -95,10 +111,42 @@ function cellClass<T>(c: Col<T>, fix: Fix) {
   return cx('lark-table-cell', c.className, c.column?.className, c.ellipsis && 'lark-table-cell-ellipsis', fix.className)
 }
 function wrap<T>(c: Col<T>, fix: Fix, node: ReactNode) {
-  return c.ellipsis && /fix-(left-last|right-first)/.test(fix.className ?? '') ? <span className="lark-table-cell-content">{node}</span> : node
+  return c.ellipsis && fix.edge ? <span className="lark-table-cell-content">{node}</span> : node
 }
 
 type CellSpec<T> = { key: string; dataIndex?: keyof T & string; render?: TableColumn<T>['render']; className: string; style?: CSSProperties; wrap: boolean; ellipsis?: boolean }
+function rowClickLands(event: MouseEvent<HTMLTableRowElement>) {
+  if (event.defaultPrevented || event.button !== 0) return false
+  const row = event.currentTarget
+  const target = event.target as Node
+  if (!row.contains(target)) return false
+  const picked = window.getSelection()
+  if (picked && !picked.isCollapsed && picked.toString() !== '') return false
+  const hit = (target.nodeType === 1 ? (target as Element) : target.parentElement)?.closest(INTERACTIVE)
+  return !hit || !row.contains(hit)
+}
+
+function markSolo(body: HTMLTableSectionElement) {
+  const markCell = (td: HTMLTableCellElement) => {
+    const only = td.childNodes.length === 1 && td.firstChild!.nodeType === 1 && !td.classList.contains('lark-table-cell-ellipsis')
+    td.toggleAttribute('data-lark-solo', only)
+  }
+  const ownRow = (node: Node | null): node is HTMLTableRowElement => node?.parentNode === body && (node as Element).classList.contains('lark-table-row')
+  const markRow = (tr: HTMLTableRowElement) => Array.from(tr.cells, markCell)
+  for (const tr of Array.from(body.children)) if (ownRow(tr)) markRow(tr)
+  if (typeof MutationObserver === 'undefined') return undefined
+  const mo = new MutationObserver((records) => {
+    for (const r of records) {
+      const t = r.target
+      if (t === body) r.addedNodes.forEach((n) => ownRow(n) && markRow(n))
+      else if (ownRow(t)) markRow(t)
+      else if (ownRow(t.parentNode) && (t as Element).tagName === 'TD') markCell(t as HTMLTableCellElement)
+    }
+  })
+  mo.observe(body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] })
+  return () => mo.disconnect()
+}
+
 const RowCells = memo(function RowCells<T>({ record, index, cells }: { record: T; index: number; cells: CellSpec<T>[] }) {
   return (
     <>
@@ -143,10 +191,16 @@ export function Table<T extends object>({
   pagination,
   scroll,
   stretch = false,
+  size = 'md',
+  bordered = false,
+  highlightHeader = true,
+  rowHoverable = true,
   tableLayout,
   loading = false,
   empty = '暂无数据',
   onRow,
+  activeRowKey,
+  onRowClick,
   className,
   style,
 }: TableProps<T>) {
@@ -173,27 +227,33 @@ export function Table<T extends object>({
       column: c,
     }))
     const leftFix = columns[0]?.fixed === 'left' ? 'left' : undefined
-    if (rowSelection) list.unshift({ key: '__selection', fixed: leftFix, className: 'lark-table-selection-column' })
+    if (rowSelection) list.unshift({ key: '__selection', width: SELECTION_WIDTH, fixed: leftFix, className: 'lark-table-selection-column' })
     if (expandable) list.unshift({ key: '__expand', width: expandable.columnWidth ?? 40, fixed: leftFix, className: 'lark-table-row-expand-icon-cell' })
     return list
   }, [columns, !!rowSelection, !!expandable, expandable?.columnWidth])
   const fixColumn = horizontal && cols.some((c) => c.fixed)
 
-  const [measured, setMeasured] = useState<number[] | null>(null)
-  const [scrollbar, setScrollbar] = useState(SCROLLBAR)
+  const [measuredCells, setMeasured] = useState<number[] | null>(null)
+  const measured = measuredCells?.length === cols.length ? measuredCells : null
+  const [viewWidth, setViewWidth] = useState(0)
   const [pingLeft, setPingLeft] = useState(false)
   const [pingRight, setPingRight] = useState(false)
+  const [scrollY, setScrollY] = useState(false)
   const measureRef = useRef<HTMLTableRowElement>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const headerRef = useRef<HTMLDivElement>(null)
+  const tableRef = useRef<HTMLTableElement>(null)
+  const syncScrollRef = useRef<(() => void) | undefined>(undefined)
   const measuring = fixHeader || horizontal
-  const colSignature = cols.map((c) => c.key).join('|')
+  const colSignature = JSON.stringify(cols.map((c) => c.key))
 
   useLayoutEffect(() => {
     const row = measureRef.current
     if (!row) return
     const read = () => {
-      const next = Array.from(row.cells, (td) => td.getBoundingClientRect().width)
+      const next = Array.from(row.cells, (td) => boxSize(td).width)
+      if (next.every((w) => w === 0)) return
       setMeasured((prev) => (prev && prev.length === next.length && prev.every((w, i) => w === next[i]) ? prev : next))
     }
     read()
@@ -205,51 +265,87 @@ export function Table<T extends object>({
 
   useLayoutEffect(() => {
     const el = scrollRef.current
-    if (!el) return
-    const updateScroll = () => {
-      if (headerRef.current) headerRef.current.scrollLeft = el.scrollLeft
-      const max = el.scrollWidth - el.clientWidth
-      setPingLeft(horizontal && el.scrollLeft > 0)
-      setPingRight(horizontal && Math.ceil(el.scrollLeft) < max)
+    const root = rootRef.current
+    if (!el || !root) return
+    const head = headerRef.current
+    const fromBody = () => {
+      if (head && head.scrollLeft !== el.scrollLeft) head.scrollLeft = el.scrollLeft
+      const table = tableRef.current
+      const tableW = table ? boxSize(table).width : 0
+      const padRight = typeof getComputedStyle === 'function' ? parseFloat(getComputedStyle(el).paddingRight) || 0 : 0
+      const contentW = tableW > 0 ? Math.max(tableW, table!.scrollWidth) + padRight : el.scrollWidth
+      const max = contentW - el.clientWidth
+      setPingLeft(max > 1 && el.scrollLeft > 0)
+      setPingRight(max > 1 && Math.ceil(el.scrollLeft) < max)
+    }
+    const fromHead = () => {
+      if (head && el.scrollLeft !== head.scrollLeft) el.scrollLeft = head.scrollLeft
     }
     const readSize = () => {
-      if (fixHeader) {
-        const cs = getComputedStyle(el)
-        const borders = (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.borderRightWidth) || 0)
-        setScrollbar(Math.max(0, Math.round(boxSize(el).width - borders - el.clientWidth)))
-      }
-      updateScroll()
+      const cw = el.clientWidth
+      root.style.setProperty('--lark-table-view', `${cw}px`)
+      setViewWidth((prev) => (prev === cw ? prev : cw))
+      fromBody()
     }
+    syncScrollRef.current = fromBody
     readSize()
-    el.addEventListener('scroll', updateScroll, { passive: true })
+    el.addEventListener('scroll', fromBody, { passive: true })
+    head?.addEventListener('scroll', fromHead, { passive: true })
     const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(readSize)
     ro?.observe(el)
-    if (el.firstElementChild) ro?.observe(el.firstElementChild)
+    if (tableRef.current) ro?.observe(tableRef.current)
     return () => {
+      syncScrollRef.current = undefined
       ro?.disconnect()
-      el.removeEventListener('scroll', updateScroll)
+      el.removeEventListener('scroll', fromBody)
+      head?.removeEventListener('scroll', fromHead)
     }
-  }, [fixHeader, horizontal])
+  }, [fixHeader])
 
-  const showScrollbarCol = fixHeader && scrollbar > 0
-  const fixOf = useMemo(() => {
+  useLayoutEffect(() => {
+    const body = tableRef.current?.tBodies[0]
+    return body ? markSolo(body) : undefined
+  }, [fixHeader])
+
+  const fixes = useMemo(() => {
     const widthAt = (i: number) => measured?.[i] ?? (typeof cols[i].width === 'number' ? (cols[i].width as number) : cols[i].column ? 0 : SELECTION_WIDTH)
     const left: number[] = []
     const right: number[] = []
-    cols.reduce((sum, _, i) => ((left[i] = sum), sum + widthAt(i)), 0)
-    cols.reduceRight((sum, _, i) => ((right[i] = sum), sum + widthAt(i)), 0)
-    return (i: number, inHeader = false): Fix => {
-      const c = cols[i]
-      if (!fixColumn || !c.fixed) return {}
-      if (c.fixed === 'left')
-        return { className: cx('lark-table-cell-fix-left', cols[i + 1]?.fixed !== 'left' && 'lark-table-cell-fix-left-last'), style: { position: 'sticky', left: left[i] } }
-      const extra = inHeader && showScrollbarCol ? scrollbar : 0
-      return {
-        className: cx('lark-table-cell-fix-right', cols[i - 1]?.fixed !== 'right' && 'lark-table-cell-fix-right-first'),
-        style: { position: 'sticky', right: right[i] + extra },
+    const leftTotal = cols.reduce((sum, c, i) => ((left[i] = sum), c.fixed === 'left' ? sum + widthAt(i) : sum), 0)
+    const rightTotal = cols.reduceRight((sum, c, i) => ((right[i] = sum), c.fixed === 'right' ? sum + widthAt(i) : sum), 0)
+    let allowLeft = fixColumn && leftTotal > 0
+    let allowRight = fixColumn && rightTotal > 0
+    if (fixColumn && viewWidth > 0) {
+      const budget = Math.max(0, Math.min(viewWidth - MIN_SCROLL_VIEW, viewWidth * MAX_FIX_RATIO))
+      if ((allowLeft ? leftTotal : 0) + (allowRight ? rightTotal : 0) > budget) {
+        allowRight = false
+        if (allowLeft && leftTotal > budget) allowLeft = false
       }
     }
-  }, [cols, measured, fixColumn, scrollbar, showScrollbarCol])
+    const of = (i: number): Fix => {
+      const c = cols[i]
+      if (!fixColumn || !c.fixed) return {}
+      if (c.fixed === 'left') {
+        const edge = cols[i + 1]?.fixed !== 'left'
+        if (!allowLeft) return { edge }
+        return { edge, className: cx('lark-table-cell-fix-left', edge && 'lark-table-cell-fix-left-last'), style: { position: 'sticky', left: left[i] } }
+      }
+      const edge = cols[i - 1]?.fixed !== 'right'
+      if (!allowRight) return { edge }
+      return {
+        edge,
+        className: cx('lark-table-cell-fix-right', edge && 'lark-table-cell-fix-right-first'),
+        style: { position: 'sticky', right: right[i] },
+      }
+    }
+    return {
+      of,
+      hasLeft: allowLeft,
+      hasRight: allowRight,
+      inset: { left: allowLeft ? leftTotal : 0, right: allowRight ? rightTotal : 0 },
+    }
+  }, [cols, measured, fixColumn, viewWidth])
+  const fixOf = fixes.of
   const plan = useMemo(
     () =>
       cols.flatMap((col, i) => {
@@ -262,7 +358,7 @@ export function Table<T extends object>({
             render: col.column.render,
             className: cellClass(col, fix),
             style: hasStyle({ textAlign: col.align, ...fix.style }),
-            wrap: !!col.ellipsis && /fix-(left-last|right-first)/.test(fix.className ?? ''),
+            wrap: !!col.ellipsis && !!fix.edge,
             ellipsis: col.ellipsis,
           },
         ]
@@ -295,6 +391,12 @@ export function Table<T extends object>({
   const pages = Math.max(1, Math.ceil(total / pageSize))
   const [rawPage, setPage] = useControlled(pagination?.current, pagination?.defaultCurrent ?? 1, pagination?.onChange)
   const page = Math.min(Math.max(1, rawPage), pages)
+  const shownPage = useRef(page)
+  useLayoutEffect(() => {
+    if (shownPage.current === page) return
+    shownPage.current = page
+    if (scrollRef.current) scrollRef.current.scrollTop = 0
+  }, [page])
   const localPage = !!pagination && pagination.total === undefined
   const rows = useMemo(() => (localPage ? data.slice((page - 1) * pageSize, page * pageSize) : data), [data, localPage, page, pageSize])
 
@@ -330,42 +432,94 @@ export function Table<T extends object>({
   }
 
   const [collapsed, setCollapsed] = useControlled<ReadonlySet<string>>(collapsedGroups, defaultCollapsedGroups ?? new Set(), onCollapsedGroupsChange)
+  const reducedMotion = useReducedMotion()
+  const recentOpen = useRef<string | null>(null)
   const toggleGroup = (group: string) => {
     const next = new Set(collapsed)
-    if (!next.delete(group)) next.add(group)
+    if (next.delete(group)) {
+      if (!reducedMotion) recentOpen.current = group
+    } else {
+      next.add(group)
+      if (recentOpen.current === group) recentOpen.current = null
+    }
     setCollapsed(next)
   }
 
+  useLayoutEffect(() => {
+    const opened = recentOpen.current
+    recentOpen.current = null
+    if (!opened || reducedMotion) return
+    const bodyEl = tableRef.current?.tBodies[0]
+    if (!bodyEl) return
+    const rowsEl = Array.from(bodyEl.children) as HTMLTableRowElement[]
+    const headIdx = rowsEl.findIndex((tr) => tr.dataset.groupKey === opened)
+    if (headIdx < 0) return
+    const baseLevel = Number(rowsEl[headIdx].dataset.groupLevel ?? 0)
+    const slide = (scrollRef.current?.scrollLeft ?? 0) === 0
+    let shown = 0
+    for (let k = headIdx + 1; k < rowsEl.length && shown < 12; k++) {
+      const tr = rowsEl[k]
+      if (tr.classList.contains('lark-table-group-row') && Number(tr.dataset.groupLevel ?? 0) <= baseLevel) break
+      if (!tr.classList.contains('lark-table-row') && !tr.classList.contains('lark-table-group-row')) continue
+      if (typeof tr.animate === 'function') {
+        const from = slide ? { opacity: 0, transform: 'translateY(-4px)' } : { opacity: 0 }
+        const to = slide ? { opacity: 1, transform: 'translateY(0)' } : { opacity: 1 }
+        tr.animate([from, to], { duration: 150, delay: Math.min(shown, 6) * 14, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'backwards' })
+      }
+      shown++
+    }
+  }, [collapsed, reducedMotion])
+
+  const pathOf = (r: T): readonly string[] => {
+    const g = groupBy!(r)
+    return typeof g === 'string' ? [g] : g
+  }
+  const hiddenByGroup = (r: T) => {
+    if (!groupBy || !collapsed.size) return false
+    const path = pathOf(r)
+    return path.some((_, i) => collapsed.has(path.slice(0, i + 1).join('\n')))
+  }
   const selectedSet = useMemo(() => new Set(selected), [selected])
   const pageKeys = useMemo(
-    () => (rowSelection ? rows.flatMap((r) => (disabledOf(r) || (groupBy && collapsed.has(groupBy(r))) ? [] : [keyOf(r)])) : []),
+    () => (rowSelection ? rows.flatMap((r) => (disabledOf(r) || hiddenByGroup(r) ? [] : [keyOf(r)])) : []),
     [rows, keyOf, !!rowSelection, rowSelection?.getCheckboxProps, groupBy, collapsed],
   )
   const checkedCount = useMemo(() => pageKeys.reduce<number>((n, key) => n + Number(selectedSet.has(key)), 0), [pageKeys, selectedSet])
   const pageKeySet = useMemo(() => new Set(pageKeys), [pageKeys])
   const allChecked = pageKeys.length > 0 && checkedCount === pageKeys.length
   const groups = useMemo(() => {
-    const groups = new Map<string, T[]>()
+    const root = groupNode<T>('', '', -1)
     if (groupBy)
       for (const r of rows) {
-        const g = groupBy(r)
-        const list = groups.get(g)
-        if (list) list.push(r)
-        else groups.set(g, [r])
+        let node = root
+        for (const name of pathOf(r)) {
+          let next = node.children.get(name)
+          if (!next) node.children.set(name, (next = groupNode<T>(node === root ? name : `${node.id}\n${name}`, name, node.level + 1)))
+          next.records.push(r)
+          node = next
+        }
+        node.own.push(r)
       }
 
-    return groups
+    return root
   }, [rows, groupBy])
-  type Entry = { group: string; records: T[] } | { record: T; index: number; detail?: boolean }
+  type Entry = { group: GroupNode<T> } | { record: T; index: number; detail?: boolean }
   const grouped = useMemo(() => {
     if (!groupBy) return null
     const result: Entry[] = []
     let index = 0
-    for (const [group, records] of groups) {
-      result.push({ group, records })
-      if (!collapsed.has(group)) records.forEach((record, i) => result.push({ record, index: index + i }))
-      index += records.length
+    const walk = (node: GroupNode<T>) => {
+      if (node !== groups) {
+        result.push({ group: node })
+        if (collapsed.has(node.id)) {
+          index += node.records.length
+          return
+        }
+      }
+      for (const record of node.own) result.push({ record, index: index++ })
+      node.children.forEach(walk)
     }
+    walk(groups)
     return result
   }, [groups, collapsed, groupBy])
   const entries = useMemo(() => {
@@ -385,15 +539,15 @@ export function Table<T extends object>({
   const layout = tableLayout ?? (fixColumn ? (scroll?.x === 'max-content' ? 'auto' : 'fixed') : fixHeader || cols.some((c) => c.ellipsis) ? 'fixed' : 'auto')
   const rowKeys = useMemo(() => {
     if (count < 40 || layout === 'auto') return undefined
-    return entries ? entries.map(entry => 'group' in entry ? 'group:' + entry.group : (entry.detail ? 'detail:' : 'record:') + keyOf(entry.record)) : rows.map(record => 'record:' + keyOf(record))
+    return entries ? entries.map(entry => 'group' in entry ? 'group:' + entry.group.id : (entry.detail ? 'detail:' : 'record:') + keyOf(entry.record)) : rows.map(record => 'record:' + keyOf(record))
   }, [count, layout, entries, rows, keyOf])
-  const rowKinds = useMemo(() => (rowKeys && entries ? entries.map(entry => 'group' in entry ? 1 : entry.detail ? 2 : 0) : undefined), [rowKeys, entries])
-  const windowed = useVirtual(count, 47, { height: scroll?.y ?? 650, threshold: layout === 'auto' ? Infinity : 40, keys: rowKeys, adapt: true, kinds: rowKinds })
+  const rowKinds = useMemo(() => (rowKeys && entries ? entries.map(entry => 'group' in entry ? (entry.group.level ? 2 : 1) : entry.detail ? 3 : 0) : undefined), [rowKeys, entries])
+  const windowed = useVirtual(count, ROW_HEIGHT[size] + ROW_GAP, { height: scroll?.y ?? 650, gap: ROW_GAP, threshold: layout === 'auto' ? Infinity : 40, keys: rowKeys, adapt: true, kinds: rowKinds })
   const indexed = windowed.enabled || (!!pagination && total >= 40)
   const rowOffset = pagination && !groupBy ? (page - 1) * pageSize : 0
   const ariaCount = indexed ? (pagination && !groupBy ? total + count - rows.length : count) + 1 : undefined
   const headerCells = cols.map((c, i) => {
-    const fix = fixOf(i, true)
+    const fix = fixOf(i)
     if (!c.column) {
       if (c.key === '__expand') return <th key={c.key} className={cellClass(c, fix)} style={fix.style} aria-label="展开" />
       return (
@@ -426,20 +580,9 @@ export function Table<T extends object>({
       </th>
     )
   })
-  const lastFixed = cols[cols.length - 1]?.fixed
-  const scrollbarCell = showScrollbarCol && (
-    <th
-      key="__scrollbar"
-      className={cx('lark-table-cell', 'lark-table-cell-scrollbar', fixColumn && lastFixed === 'right' && 'lark-table-cell-fix-right')}
-      style={fixColumn && lastFixed === 'right' ? { position: 'sticky', right: 0 } : undefined}
-    />
-  )
   const thead = (
     <thead className="lark-table-thead">
-      <tr aria-rowindex={indexed ? 1 : undefined}>
-        {headerCells}
-        {scrollbarCell}
-      </tr>
+      <tr aria-rowindex={indexed ? 1 : undefined}>{headerCells}</tr>
     </thead>
   )
 
@@ -449,14 +592,36 @@ export function Table<T extends object>({
     const extra = onRow?.(record, index)
     const canExpand = !!expandable && (expandable.rowExpandable ? expandable.rowExpandable(record) : true)
     const isExpanded = canExpand && expandedSet.has(key)
+    const active = activeRowKey !== undefined && key === activeRowKey
     return (
       <tr
         {...extra}
         key={'record:' + key}
         data-lark-index={windowed.enabled ? position : undefined}
         aria-rowindex={indexed ? rowOffset + position + 2 : undefined}
+        aria-current={active ? 'true' : extra?.['aria-current']}
         data-row-key={key}
-        className={cx('lark-table-row', 'lark-table-row-level-0', 'lark-table-row-hoverable', extra?.className)}
+        tabIndex={onRowClick ? (extra?.tabIndex ?? 0) : extra?.tabIndex}
+        className={cx('lark-table-row', 'lark-table-row-level-0', rowHoverable && 'lark-table-row-hoverable', active && 'lark-table-row-active', onRowClick && 'lark-table-row-clickable', extra?.className)}
+        onClick={
+          onRowClick
+            ? (e) => {
+                extra?.onClick?.(e)
+                if (rowClickLands(e)) onRowClick(record, e)
+              }
+            : extra?.onClick
+        }
+        onKeyDown={
+          onRowClick
+            ? (e) => {
+                extra?.onKeyDown?.(e)
+                if (e.defaultPrevented || e.target !== e.currentTarget || e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+                if (e.key !== 'Enter' && e.key !== ' ') return
+                e.preventDefault()
+                onRowClick(record, e)
+              }
+            : extra?.onKeyDown
+        }
       >
         {expandable && (
           <td className={cellClass(cols[0], fixOf(0))} style={fixOf(0).style}>
@@ -473,7 +638,7 @@ export function Table<T extends object>({
           </td>
         )}
         {rowSelection && (
-          <td className={cellClass(cols[selColIndex], fixOf(selColIndex))} style={fixOf(selColIndex).style}>
+          <td className={cellClass(cols[selColIndex], fixOf(selColIndex))} style={fixOf(selColIndex).style} onClick={(e) => e.stopPropagation()}>
             <SelectionCheckbox rowKey={key} checked={selectedSet.has(key)} disabled={disabledOf(record)} toggle={toggleRow} />
           </td>
         )}
@@ -501,19 +666,36 @@ export function Table<T extends object>({
         return (
           <tr key={'detail:' + keyOf(entry.record)} className="lark-table-expanded-row lark-table-expanded-row-level-1"
             data-lark-index={windowed.enabled ? i : undefined} aria-rowindex={indexed ? rowOffset + i + 2 : undefined}>
-            <td className="lark-table-cell" colSpan={span}>{expandable!.expandedRowRender(entry.record, entry.index)}</td>
+            <td
+              className="lark-table-cell"
+              colSpan={span}
+              style={expandable!.columnWidth !== undefined ? { paddingLeft: expandable!.columnWidth + 12 } : undefined}
+            >
+              {expandable!.expandedRowRender(entry.record, entry.index)}
+            </td>
           </tr>
         )
       }
-      const { group, records } = entry
-      const open = !collapsed.has(group)
+      const { id, name, level, records } = entry.group
+      const open = !collapsed.has(id)
+      const prev = i > 0 ? entries?.[i - 1] : undefined
+      const gap = !prev ? 'first' : 'group' in prev ? (prev.group.level > level ? 'after-branch' : 'after-group') : 'after-row'
       return (
-        <tr key={`group:${group}`} className="lark-table-group-row" data-lark-index={windowed.enabled ? i : undefined} aria-rowindex={indexed ? i + 2 : undefined}>
+        <tr
+          key={`group:${id}`}
+          className={level ? 'lark-table-group-row lark-table-group-row-nested' : 'lark-table-group-row'}
+          data-group-key={id}
+          data-group-level={level}
+          data-group-open={open ? 'true' : 'false'}
+          data-group-gap={gap}
+          data-lark-index={windowed.enabled ? i : undefined}
+          aria-rowindex={indexed ? i + 2 : undefined}
+        >
           <td className="lark-table-cell lark-table-group-row-cell" colSpan={span}>
-            <div className="lark-table-group-row-content" style={{ position: 'sticky', left: 0 }}>
-              <div className="lark-table-group-title" onClick={() => toggleGroup(group)}>
+            <div className="lark-table-group-row-content" style={level ? ({ '--lark-table-group-level': level } as CSSProperties) : undefined}>
+              <div className="lark-table-group-title" onClick={() => toggleGroup(id)}>
                 <ExpandButton readonly expanded={open} className="lark-table-group-title-expand-button" aria-label={open ? '收起' : '展开'} />
-                {groupTitle ? groupTitle(group, records) : group}
+                {groupTitle ? groupTitle(name, records, level) : name}
               </div>
             </div>
           </td>
@@ -522,7 +704,7 @@ export function Table<T extends object>({
     }
     body = windowed.mapRows(rowAt, (height, from) => (
       <tr key={`space:${from}`} aria-hidden="true">
-        <td colSpan={span} style={{ height, padding: 0, border: 0 }} />
+        <td colSpan={span} style={{ height: Math.max(0, height - ROW_GAP), padding: 0, border: 0 }} />
       </tr>
     ))
   }
@@ -543,23 +725,50 @@ export function Table<T extends object>({
     </tbody>
   )
 
-  const tableStyle: CSSProperties = { tableLayout: layout, ...(horizontal ? { width: scroll?.x, minWidth: '100%' } : null) }
+  const hasStringWidth = cols.some((c) => typeof c.width === 'string')
+  const minTableWidth = hasStringWidth
+    ? 0
+    : cols.reduce((sum, c) => sum + (typeof c.width === 'number' ? c.width : DEFAULT_COL_MIN), 0)
+  const numericScrollX = typeof scroll?.x === 'number' ? Math.max(scroll.x, minTableWidth) : undefined
   const columnWidths = cols.map((c) => c.width)
+  const needsHorizontal = horizontal || (minTableWidth > 0 && viewWidth > 0 && minTableWidth > viewWidth)
+  const tableStyle: CSSProperties = {
+    tableLayout: layout,
+    ...(horizontal
+      ? { width: scroll?.x === 'max-content' ? 'max-content' : numericScrollX, minWidth: '100%' }
+      : minTableWidth > 0
+        ? { minWidth: `${minTableWidth}px` }
+        : null),
+  }
+  const measuredSum = measured ? measured.reduce((s, w) => s + w, 0) : 0
+  const headerTableStyle: CSSProperties = {
+    tableLayout: 'fixed',
+    ...(measuredSum > 0
+      ? { width: `${measuredSum}px`, minWidth: '100%' }
+      : numericScrollX !== undefined
+        ? { width: numericScrollX, minWidth: '100%' }
+        : minTableWidth > 0
+          ? { minWidth: `${minTableWidth}px` }
+          : null),
+  }
 
   return (
     <div className={cx('lark-table-wrapper', stretch && 'lark-table-stretch', className)} style={style}>
-      <Loading loading={loading}>
+      <Loading loading={loading} inert={loading || undefined}>
         <div
+          ref={rootRef}
+          data-reduced-motion={reducedMotion ? 'true' : undefined}
           className={cx(
             'lark-table',
-            'lark-table-md',
-            'lark-table-highlight-header',
+            `lark-table-${size}`,
+            bordered && 'lark-table-bordered',
+            highlightHeader && 'lark-table-highlight-header',
             tableLayout === 'fixed' && 'lark-table-layout-fixed',
             fixHeader && 'lark-table-fixed-header',
-            'lark-table-scrollbar-hidden',
-            horizontal && 'lark-table-scroll-horizontal',
-            fixColumn && cols[0]?.fixed === 'left' && 'lark-table-has-fix-left',
-            fixColumn && lastFixed === 'right' && 'lark-table-has-fix-right',
+            needsHorizontal && 'lark-table-scroll-horizontal',
+            fixHeader && scrollY && 'lark-table-scroll-vertical',
+            fixes.hasLeft && 'lark-table-has-fix-left',
+            fixes.hasRight && 'lark-table-has-fix-right',
             pingLeft && 'lark-table-ping-left',
             pingRight && 'lark-table-ping-right',
             !rows.length && 'lark-table-empty',
@@ -569,16 +778,17 @@ export function Table<T extends object>({
             {fixHeader ? (
               <>
                 <div ref={headerRef} className="lark-table-header" style={{ overflow: 'hidden' }}>
-                  <table style={{ tableLayout: 'fixed' }}>
+                  <table style={headerTableStyle}>
                     <ColGroup
-                      widths={[...(measured ?? cols.map((c) => c.width ?? (c.column ? undefined : SELECTION_WIDTH))), ...(showScrollbarCol ? [scrollbar] : [])]}
+                      widths={measured ?? columnWidths.map((w, i) => w ?? (cols[i].column ? undefined : SELECTION_WIDTH))}
                       selectionIndex={rowSelection ? selColIndex : -1}
                     />
                     {thead}
                   </table>
                 </div>
-                <div ref={scrollRef} className="lark-table-body" style={{ overflowX: horizontal ? 'auto' : undefined, overflowY: 'scroll', maxHeight: scroll?.y }}>
-                  <table aria-rowcount={ariaCount} style={tableStyle}>
+                <div ref={scrollRef} className="lark-table-body" style={{ overflowX: needsHorizontal ? 'auto' : undefined, overflowY: 'auto', maxHeight: scroll?.y }}>
+                  <ScrollThumbs scrollRef={scrollRef} hoverRef={rootRef} inset={fixes.inset} onSync={() => syncScrollRef.current?.()} onAxesChange={({ y }) => setScrollY((prev) => (prev === y ? prev : y))} />
+                  <table ref={tableRef} aria-rowcount={ariaCount} style={tableStyle}>
                     <ColGroup widths={columnWidths} selectionIndex={rowSelection ? selColIndex : -1} />
                     {tbody}
                   </table>
@@ -586,7 +796,8 @@ export function Table<T extends object>({
               </>
             ) : (
               <div ref={scrollRef} className="lark-table-content" style={horizontal ? { overflowX: 'auto' } : undefined}>
-                <table aria-rowcount={ariaCount} style={tableStyle}>
+                <ScrollThumbs scrollRef={scrollRef} hoverRef={rootRef} inset={fixes.inset} onSync={() => syncScrollRef.current?.()} />
+                <table ref={tableRef} aria-rowcount={ariaCount} style={tableStyle}>
                   <ColGroup widths={columnWidths} selectionIndex={rowSelection ? selColIndex : -1} />
                   {thead}
                   {tbody}

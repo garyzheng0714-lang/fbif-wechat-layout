@@ -1,8 +1,9 @@
-import { ChevronDown, CircleX } from 'lucide-react'
+import { ChevronDown } from '../../icons'
 import { useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactElement, type ReactNode, type Ref } from 'react'
 import { useTypedWidth, isImeEvent } from '../../useInputWidth'
 import { cx } from '../../cx'
 import { iconNode } from '../icon/icon'
+import { ClearIcon } from '../input/clearIcon'
 import { Overflow } from '../overflow/Overflow'
 import { Tag } from '../tag/Tag'
 
@@ -91,7 +92,6 @@ export function SelectorBox(o: SelectorOptions): ReactElement {
               className="lark-select__selector__tag"
               closable={!o.disabled && !item.disabled}
               disabled={o.disabled || item.disabled}
-              onMouseDown={stop}
               onClose={(e) => {
                 e.stopPropagation()
                 o.onRemove(item.key)
@@ -142,7 +142,17 @@ export function SelectorBox(o: SelectorOptions): ReactElement {
         style={o.multiple ? { maxHeight: 188 } : undefined}
         onMouseEnter={() => setHover(true)}
         onMouseLeave={() => setHover(false)}
-        onMouseDown={o.disabled ? undefined : o.onMouseDown}
+        onMouseDown={
+          o.disabled
+            ? undefined
+            : (e) => {
+                if ((e.target as HTMLElement).closest('.lark-tag__close-icon')) {
+                  e.preventDefault()
+                  return
+                }
+                o.onMouseDown(e)
+              }
+        }
       >
         <div className="lark-select__selector__content">{content}</div>
         {showClear ? (
@@ -157,7 +167,7 @@ export function SelectorBox(o: SelectorOptions): ReactElement {
               o.onClear()
             }}
           >
-            {iconNode(<CircleX />)}
+            {iconNode(<ClearIcon />)}
           </div>
         ) : (
           <div className="lark-select__selector__arrow">{iconNode(<ChevronDown />)}</div>

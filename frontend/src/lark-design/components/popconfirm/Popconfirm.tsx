@@ -1,4 +1,4 @@
-import { CircleAlert, CircleCheck, CircleX, Info } from 'lucide-react'
+import { AlertCircle, CircleCheck, Info, XCircle } from '../../icons'
 import { useCallback, useEffect, useRef, type ReactElement, type ReactNode } from 'react'
 import { useConfirmAction } from '../confirm/useConfirmAction'
 import { Button } from '../button/Button'
@@ -22,10 +22,10 @@ export interface PopconfirmProps extends PopupControl {
 }
 
 const ICONS: Record<PopconfirmType, ReactNode> = {
-  warning: <CircleAlert />,
+  warning: <AlertCircle />,
   info: <Info />,
   success: <CircleCheck />,
-  error: <CircleX />,
+  error: <XCircle />,
 }
 
 export function Popconfirm({
@@ -79,15 +79,15 @@ export function Popconfirm({
     void run('ok', onConfirm, shut)
   }
 
-  const focusCancel = useCallback((el: HTMLDivElement | null) => {
-    if (open) el?.querySelector('button')?.focus({ preventScroll: true })
+  const focusDialog = useCallback((el: HTMLDivElement | null) => {
+    if (open) el?.focus({ preventScroll: true })
   }, [open])
 
   const status = icon === false ? null : iconNode(icon ?? ICONS[type], `lark-popconfirm-icon-${icon != null ? 'customer' : type}`)
 
   return popup.render(
     children,
-    <div className="lark-popconfirm-content" role="alertdialog" aria-label={typeof title === 'string' ? title : undefined}>
+    <div ref={focusDialog} tabIndex={-1} className="lark-popconfirm-content" role="alertdialog" aria-label={typeof title === 'string' ? title : undefined}>
       <div className="lark-popconfirm__overlay">
         {status}
         <div style={{ minWidth: 0 }}>
@@ -95,7 +95,7 @@ export function Popconfirm({
           {description != null && <div className="lark-popconfirm__overlay-content">{description}</div>}
         </div>
       </div>
-      <div ref={focusCancel} className="lark-popconfirm__overlay-button-group">
+      <div className="lark-popconfirm__overlay-button-group">
         <Button
           size="sm"
           disabled={loading}

@@ -4526,7 +4526,7 @@
     "heading-exam/115": {
       "url": "https://mp.weixin.qq.com/s/heading-exam-115",
       "fetch_article_status": 200,
-      "fetch_article_body": "sha256:98507e3edcabe68b len=19724",
+      "fetch_article_body": "sha256:be13a162adf56693 len=19954",
       "prepare_input": "sha256:3fe1121a2dbab2c8 len=19591",
       "prepare_view": "{\"kind\":\"wechat_url\",\"url\":\"https://mp.weixin.qq.com/s/heading-exam-115\"}",
       "prepare_warnings": "null",
@@ -4535,7 +4535,7 @@
     "heading-exam/151": {
       "url": "https://mp.weixin.qq.com/s/heading-exam-151",
       "fetch_article_status": 200,
-      "fetch_article_body": "sha256:eef9a651d8768074 len=17998",
+      "fetch_article_body": "sha256:7abf83ac330b0f06 len=18244",
       "prepare_input": "sha256:4486273f6871c775 len=18050",
       "prepare_view": "{\"kind\":\"wechat_url\",\"url\":\"https://mp.weixin.qq.com/s/heading-exam-151\"}",
       "prepare_warnings": "null",
@@ -4544,7 +4544,7 @@
     "synthetic/escapes": {
       "url": "https://mp.weixin.qq.com/s/synthetic-escapes",
       "fetch_article_status": 200,
-      "fetch_article_body": "{\"title\":\"转义\",\"blocks\":[{\"k\":\"txt\",\"runs\":[{\"type\":\"txt\",\"text\":\"正文一段，写得足够长一些。\"}]}],\"source\":\"https://mp.weixin.qq.com/s/synthetic-escapes\",\"source_name\":\"\",\"byline\":\"\",\"original_source_url\":\"https://example.com/u4e2d?a=1\\u0026b=2\",\"provenance\":{\"original\":false}}\n",
+      "fetch_article_body": "{\"title\":\"转义\",\"blocks\":[{\"k\":\"txt\",\"runs\":[{\"type\":\"txt\",\"text\":\"正文一段，写得足够长一些。\"}]}],\"source\":\"https://mp.weixin.qq.com/s/synthetic-escapes\",\"source_name\":\"\",\"byline\":\"\",\"original_source_url\":\"https://example.com/u4e2d?a=1\\u0026b=2\",\"cover_url\":\"https://mmbiz.qpic.cn/\\\\xe4.jpg\",\"digest\":\"回车r 斜杠/ 高位中 u4e2d\",\"provenance\":{\"original\":false}}\n",
       "prepare_input": "{\"kind\":\"blocks\",\"title\":\"转义\",\"source\":\"https://mp.weixin.qq.com/s/synthetic-escapes\",\"source_name\":\"\",\"byline\":\"\",\"blocks\":[{\"k\":\"txt\",\"runs\":[{\"type\":\"txt\",\"text\":\"正文一段，写得足够长一些。\"}]}],\"fetch_meta\":{\"source\":\"https://mp.weixin.qq.com/s/synthetic-escapes\",\"provenance\":{\"original\":false}},\"docx_base64\":\"\",\"file_name\":\"\",\"text\":\"\"}",
       "prepare_view": "{\"kind\":\"wechat_url\",\"url\":\"https://mp.weixin.qq.com/s/synthetic-escapes\"}",
       "prepare_warnings": "null",
@@ -4561,7 +4561,7 @@
     "synthetic/meta-full": {
       "url": "https://mp.weixin.qq.com/s/synthetic-meta-full",
       "fetch_article_status": 200,
-      "fetch_article_body": "sha256:7b9c408c7e71e20c len=841",
+      "fetch_article_body": "sha256:422c73e11f2eec8f len=961",
       "prepare_input": "sha256:c10dc4fc1d3b792b len=907",
       "prepare_view": "{\"kind\":\"wechat_url\",\"url\":\"https://mp.weixin.qq.com/s/synthetic-meta-full\",\"source_name\":\"FBIF食品饮料创新\"}",
       "prepare_warnings": "null",
@@ -4579,7 +4579,7 @@
     "web/generic": {
       "url": "https://www.example.com/generic",
       "fetch_article_status": 200,
-      "fetch_article_body": "{\"title\":\"\",\"blocks\":[{\"k\":\"h\",\"level\":2,\"text\":\"Generic \\u0026 Page\"},{\"k\":\"txt\",\"runs\":[{\"type\":\"txt\",\"text\":\"First paragraph of a generic web article, long enough to count as body text here.\"}]},{\"k\":\"img\",\"src\":\"https://cdn.example.com/body.jpg\"},{\"k\":\"txt\",\"runs\":[{\"type\":\"txt\",\"text\":\"Second paragraph.\"}]}],\"source\":\"https://www.example.com/generic\",\"source_name\":\"\",\"byline\":\"\",\"original_source_url\":\"\",\"provenance\":{\"original\":false}}\n",
+      "fetch_article_body": "{\"title\":\"\",\"blocks\":[{\"k\":\"h\",\"level\":2,\"text\":\"Generic \\u0026 Page\"},{\"k\":\"txt\",\"runs\":[{\"type\":\"txt\",\"text\":\"First paragraph of a generic web article, long enough to count as body text here.\"}]},{\"k\":\"img\",\"src\":\"https://cdn.example.com/body.jpg\"},{\"k\":\"txt\",\"runs\":[{\"type\":\"txt\",\"text\":\"Second paragraph.\"}]}],\"source\":\"https://www.example.com/generic\",\"source_name\":\"\",\"byline\":\"\",\"original_source_url\":\"\",\"cover_url\":\"https://cdn.example.com/tw.jpg\",\"digest\":\"Generic description.\",\"provenance\":{\"original\":false}}\n",
       "prepare_input": "{\"kind\":\"blocks\",\"title\":\"\",\"source\":\"https://www.example.com/generic\",\"source_name\":\"\",\"byline\":\"\",\"blocks\":[{\"k\":\"h\",\"level\":2,\"text\":\"Generic & Page\"},{\"k\":\"txt\",\"runs\":[{\"type\":\"txt\",\"text\":\"First paragraph of a generic web article, long enough to count as body text here.\"}]},{\"k\":\"img\",\"src\":\"https://cdn.example.com/body.jpg\"},{\"k\":\"txt\",\"runs\":[{\"type\":\"txt\",\"text\":\"Second paragraph.\"}]}],\"fetch_meta\":{\"source\":\"https://www.example.com/generic\",\"provenance\":{\"original\":false}},\"docx_base64\":\"\",\"file_name\":\"\",\"text\":\"\"}",
       "prepare_view": "{\"kind\":\"web_url\",\"url\":\"https://www.example.com/generic\"}",
       "prepare_warnings": "null",

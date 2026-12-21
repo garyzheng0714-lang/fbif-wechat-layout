@@ -1,4 +1,4 @@
-import { Check } from 'lucide-react'
+import { Check } from '../../icons'
 import { isValidElement, memo, useMemo, type ReactElement, type Ref } from 'react'
 import { VirtualRows } from './VirtualRows'
 import type { HTMLAttributes, MouseEvent, ReactNode } from 'react'

@@ -1,7 +1,6 @@
 import { useState } from 'react'
-import { Button, Select, Table, Tag, openToast } from 'lark-design'
+import { Button, Icons, Select, Table, Tag, openToast } from 'lark-design'
 import { AdminShellPage } from './AdminShellPage'
-import { RotateCw } from 'lucide-react'
 import { api, errorText, useApiResource } from '../lib/api'
 import { ADMIN_ERRORS, EmptyState, NameAvatar, PageState } from './common'
 
@@ -51,7 +50,7 @@ export function AccessPage() {
   return (
     <AdminShellPage
       extra={
-        <Button icon={<RotateCw />} loading={loading && users.length > 0} onClick={() => void load()}>
+        <Button icon={<Icons.Refresh />} loading={loading && users.length > 0} onClick={() => void load()}>
           刷新账号
         </Button>
       }

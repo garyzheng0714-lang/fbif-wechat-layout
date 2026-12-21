@@ -1,4 +1,4 @@
-import { X } from 'lucide-react'
+import { Close } from '../../icons'
 import { memo, useId, useMemo, useLayoutEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { cx } from '../../cx'
 import { useControlled } from '../../useControlled'
@@ -11,7 +11,6 @@ import { Select } from '../select/Select'
 
 const C = 'lark-settings-dialog'
 export const SETTINGS_DIALOG_WIDTH = 'min(880px, calc(100vw - 32px))'
-export const SETTINGS_DIALOG_HEIGHT = 'min(640px, calc(100dvh - 64px))'
 
 export interface SettingsSection {
   key: string
@@ -44,7 +43,7 @@ export function SettingsDialog({ open, onClose, title, sections, activeKey, defa
       aria-labelledby={`${id}-title`}
       width={SETTINGS_DIALOG_WIDTH}
       className={cx(C, className)}
-      style={{ height: SETTINGS_DIALOG_HEIGHT, ...style }}
+      style={style}
     >
       <SettingsPanel id={id} title={title} sections={sections} active={active} setActive={setActive} onClose={onClose} />
     </Dialog>
@@ -155,7 +154,7 @@ function SettingsPanel({ id, title, sections, active, setActive, onClose }: Pane
           {current?.content}
         </ScrollArea>
       </div>
-      <Button variant="icon" className={`${C}__close`} icon={<X />} aria-label="关闭" onClick={onClose} />
+      <Button variant="icon" className={`${C}__close`} icon={<Close />} aria-label="关闭" onClick={onClose} />
     </>
   )
 }

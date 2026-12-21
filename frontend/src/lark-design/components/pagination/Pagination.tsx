@@ -1,16 +1,23 @@
-import { ChevronLeft, ChevronRight, ChevronsUp, Ellipsis } from 'lucide-react'
-import type { CSSProperties, HTMLAttributes, KeyboardEvent, Ref } from 'react'
+import { ChevronLeft, ChevronRight, ChevronsUp, MoreHorizontal } from '../../icons'
+import { useState, type CSSProperties, type HTMLAttributes, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import { cx } from '../../cx'
 import { useControlled } from '../../useControlled'
 import { iconNode } from '../icon/icon'
+import { Select } from '../select/Select'
 import { Tooltip } from '../tooltip/Tooltip'
 
 export interface PaginationProps extends Omit<HTMLAttributes<HTMLUListElement>, 'onChange'> {
   total: number
   pageSize?: number
+  defaultPageSize?: number
+  pageSizeOptions?: number[]
+  onPageSizeChange?: (pageSize: number) => void
   current?: number
   defaultCurrent?: number
   onChange?: (page: number) => void
+  showTotal?: boolean | ((total: number, range: [number, number]) => ReactNode)
+  showQuickJumper?: boolean
+  simple?: boolean
   disabled?: boolean
   className?: string
   style?: CSSProperties
@@ -37,6 +44,28 @@ function slots(current: number, pages: number): Slot[] {
   return list
 }
 
+function PageInput({ page, disabled, onCommit, ...rest }: { page?: number; disabled?: boolean; onCommit: (page: number) => void; size?: number; 'aria-label': string }) {
+  const [draft, setDraft] = useState<string>()
+  const commit = () => {
+    const n = Number.parseInt(draft ?? '', 10)
+    setDraft(undefined)
+    if (Number.isFinite(n)) onCommit(n)
+  }
+  return (
+    <input
+      {...rest}
+      type="text"
+      value={draft ?? (page === undefined ? '' : String(page))}
+      disabled={disabled}
+      onChange={(e) => setDraft(e.target.value.replace(/\D/g, ''))}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') commit()
+      }}
+    />
+  )
+}
+
 const onActivate = (run: () => void) => (event: KeyboardEvent) => {
   if (event.key === 'Enter' || event.key === ' ') {
     event.preventDefault()
@@ -46,16 +75,23 @@ const onActivate = (run: () => void) => (event: KeyboardEvent) => {
 
 export function Pagination({
   total,
-  pageSize = 10,
+  pageSize: pageSizeProp,
+  defaultPageSize = 10,
+  pageSizeOptions,
+  onPageSizeChange,
   current,
   defaultCurrent = 1,
   onChange,
+  showTotal,
+  showQuickJumper,
+  simple,
   disabled,
   className,
   style,
   ref,
   ...rest
 }: PaginationProps) {
+  const [pageSize, setPageSize] = useControlled(pageSizeProp, defaultPageSize, onPageSizeChange)
   const pages = Math.max(1, Math.ceil(total / pageSize))
   const [raw, setPage] = useControlled(current, defaultCurrent, onChange)
   const page = Math.min(Math.max(1, raw), pages)
@@ -86,8 +122,54 @@ export function Pagination({
     )
   }
 
+  const changeSize = (value: string) => {
+    const size = Number(value)
+    if (disabled || size === pageSize) return
+    setPageSize(size)
+    const last = Math.max(1, Math.ceil(total / size))
+    if (page > last) setPage(last)
+  }
+  const range: [number, number] = [total ? (page - 1) * pageSize + 1 : 0, Math.min(page * pageSize, total)]
+  const totalText = showTotal ? <li className="lark-pagination-total-text">{typeof showTotal === 'function' ? showTotal(total, range) : `共 ${total} 条`}</li> : null
+  const options =
+    pageSizeOptions?.length || showQuickJumper ? (
+      <li className="lark-pagination-options">
+        {pageSizeOptions?.length ? (
+          <Select
+            size="sm"
+            className="lark-pagination-options-size-changer"
+            value={String(pageSize)}
+            disabled={disabled}
+            onChange={changeSize}
+            options={pageSizeOptions.map((n) => ({ value: String(n), label: `${n} 条/页` }))}
+          />
+        ) : null}
+        {showQuickJumper ? (
+          <div className="lark-pagination-options-quick-jumper">
+            跳至
+            <PageInput aria-label="跳至页码" disabled={disabled} onCommit={go} />页
+          </div>
+        ) : null}
+      </li>
+    ) : null
+
+  if (simple)
+    return (
+      <ul ref={ref} {...rest} className={cx('lark-pagination', 'lark-pagination-simple', disabled && 'lark-pagination-disabled', className)} style={style}>
+        {totalText}
+        {step('prev', canPrev)}
+        <li className="lark-pagination-simple-pager" title={`${page}/${pages}`}>
+          <PageInput key={page} aria-label="当前页码" size={3} page={page} disabled={disabled} onCommit={go} />
+          <span className="lark-pagination-slash">/</span>
+          {pages}
+        </li>
+        {step('next', canNext)}
+      </ul>
+    )
+
   return (
     <ul ref={ref} {...rest} className={cx('lark-pagination', disabled && 'lark-pagination-disabled', className)} style={style}>
+      {totalText}
       {step('prev', canPrev)}
       {list.map((slot, i) => {
         if (typeof slot === 'number') {
@@ -120,7 +202,7 @@ export function Pagination({
               <a className="lark-pagination-item-link">
                 <div className="lark-pagination-item-container">
                   {iconNode(<ChevronsUp />, 'lark-pagination-item-link-icon', { style: { transform: `rotate(${slot === 'jump-prev' ? -90 : 90}deg)` } })}
-                  <span className="lark-pagination-item-ellipsis">{iconNode(<Ellipsis />)}</span>
+                  <span className="lark-pagination-item-ellipsis">{iconNode(<MoreHorizontal />)}</span>
                 </div>
               </a>
             </li>
@@ -128,6 +210,7 @@ export function Pagination({
         )
       })}
       {step('next', canNext)}
+      {options}
     </ul>
   )
 }

@@ -74,6 +74,7 @@
 .lark-checkbox__input:focus-visible ~ .lark-checkbox__wallpaper {
   background-color: var(--lark-bg-body);
   border-color: var(--lark-primary-pri-500);
+  box-shadow: 0 0 0 2px var(--lark-primary-pri-200);
 }
 
 .lark-checkbox__input:hover ~ .lark-checkbox__wallpaper {
@@ -95,6 +96,7 @@
 .lark-checkbox__input:checked:focus-visible ~ .lark-checkbox__wallpaper,
 .lark-checkbox__input:indeterminate:focus-visible ~ .lark-checkbox__wallpaper {
   background-color: var(--lark-primary-pri-400);
+  box-shadow: 0 0 0 2px var(--lark-primary-pri-200);
 }
 
 .lark-checkbox__input:checked:hover ~ .lark-checkbox__wallpaper,
@@ -115,6 +117,7 @@
 
 .lark-checkbox--error .lark-checkbox__input:focus-visible ~ .lark-checkbox__wallpaper {
   border-color: var(--lark-function-danger-500);
+  box-shadow: 0 0 0 2px var(--lark-function-danger-200);
 }
 
 .lark-checkbox--disabled {
@@ -131,6 +134,7 @@
 .lark-checkbox__input:checked:disabled ~ .lark-checkbox__wallpaper,
 .lark-checkbox__input:indeterminate:disabled ~ .lark-checkbox__wallpaper {
   background-color: var(--lark-fill-disabled);
+  color: var(--lark-static-white-80);
 }
 
 .lark-checkbox__checked-svg,

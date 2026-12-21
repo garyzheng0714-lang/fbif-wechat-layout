@@ -3,7 +3,7 @@
 }
 
 .lark-modal__content {
-  background-color: var(--lark-bg-body);
+  background-color: var(--lark-bg-float);
   border-radius: 8px;
   color: var(--lark-text-title);
   display: flex;
@@ -66,18 +66,35 @@
   list-style: none;
   margin: 0 0 24px;
   padding: 0 24px;
+  scrollbar-width: none;
 }
 
-.lark-modal__body--top-overflow {
-  box-shadow: inset 0 1px var(--lark-line-divider-default);
+.lark-modal__body::-webkit-scrollbar {
+  display: none;
 }
 
-.lark-modal__body--bottom-overflow {
-  box-shadow: inset 0 -1px var(--lark-line-divider-default);
+.lark-modal__body--top-overflow::before,
+.lark-modal__body--bottom-overflow::after {
+  background-color: var(--lark-line-divider-default);
+  content: "";
+  display: block;
+  height: 1px;
+  left: 0;
+  margin-left: -24px;
+  margin-right: -24px;
+  pointer-events: none;
+  position: sticky;
+  z-index: 10;
 }
 
-.lark-modal__body--top-overflow.lark-modal__body--bottom-overflow {
-  box-shadow: inset 0 1px var(--lark-line-divider-default), inset 0 -1px var(--lark-line-divider-default);
+.lark-modal__body--top-overflow::before {
+  margin-bottom: -1px;
+  top: 0;
+}
+
+.lark-modal__body--bottom-overflow::after {
+  bottom: 0;
+  margin-top: -1px;
 }
 
 .lark-modal__footer {
@@ -93,7 +110,10 @@
 }
 
 .lark-modal__footer__extraAction {
+  align-items: center;
+  display: inline-flex;
   float: left;
+  min-height: 32px;
 }
 
 .lark-modal__footer__btns {

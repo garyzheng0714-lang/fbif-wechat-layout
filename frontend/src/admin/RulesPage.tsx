@@ -1,9 +1,8 @@
 import { useState } from 'react'
-import { Button, Form, FormItem, Notice, Popconfirm, Radio, RadioGroup, Select, Space, Tabs, Tag } from 'lark-design'
+import { Button, Form, FormItem, Icons, Notice, Popconfirm, Radio, RadioGroup, Select, Space, Tabs, Tag } from 'lark-design'
 import { accountVariantsFor } from '../editor/accounts'
 import { AccountScopedPage, type AccountScope } from './AccountScopedPage'
 import { AdminShellPage } from './AdminShellPage'
-import { Check, Copy, Plus, Trash2 } from 'lucide-react'
 import { AccountSelect, SaveBar, TextField, attempt, confirmDiscard, packDisplayLabel } from './common'
 import { AuthorProfiles } from './AuthorProfiles'
 import { BlocksEditor } from './BlocksEditor'
@@ -182,14 +181,14 @@ function RuleToolbar({
       />
       <span className="admin-toolbar__end">
         {canApply && (
-          <Button icon={<Check />} disabled={s.busy} onClick={() => void attempt(s.applySelected, `已应用到「${accountName}」`)}>
+          <Button icon={<Icons.Check />} disabled={s.busy} onClick={() => void attempt(s.applySelected, `已应用到「${accountName}」`)}>
             应用到这个账号
           </Button>
         )}
-        <Button icon={<Plus />} disabled={s.busy} onClick={onNew}>
+        <Button icon={<Icons.Plus />} disabled={s.busy} onClick={onNew}>
           新建规则
         </Button>
-        <Button icon={<Copy />} disabled={s.busy || s.isDraft || s.migration} onClick={() => void attempt(s.saveAsNew, `已复制为新规则，并应用到「${accountName}」`)}>
+        <Button icon={<Icons.Copy />} disabled={s.busy || s.isDraft || s.migration} onClick={() => void attempt(s.saveAsNew, `已复制为新规则，并应用到「${accountName}」`)}>
           复制为新规则
         </Button>
         <Popconfirm
@@ -199,7 +198,7 @@ function RuleToolbar({
           okText="删除"
           onConfirm={() => attempt(s.remove, s.isDraft ? '已丢掉新规则' : '已删除')}
         >
-          <Button color="danger" icon={<Trash2 />} disabled={s.busy || s.selectedID === 'default'}>
+          <Button color="danger" icon={<Icons.Trash />} disabled={s.busy || s.selectedID === 'default'}>
             删除
           </Button>
         </Popconfirm>

@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Crop as CropIcon, Image as ImageIcon, ImagePlus, ImageUp, Plus, RotateCcw } from 'lucide-react'
-import { Button, Card, Empty, Input, Modal, Popconfirm, RadioCardGroup, Slider, Tag, Upload } from 'lark-design'
+import { Button, Card, Empty, Icons, Input, Modal, Popconfirm, RadioCardGroup, Slider, Tag, Upload } from 'lark-design'
 import { ConfirmIconButton } from '../lib/overlay-trigger'
 import type { Crop, MoreArticleCardView, MoreArticlesEditor } from './kernel'
 import type { MpEditor } from './mp'
@@ -50,7 +49,7 @@ export function MoreArticles({ mp }: { mp: MpEditor }) {
       <div className="ed-ma-actions">
         <Button
           variant="outlined"
-          icon={<Plus />}
+          icon={<Icons.Plus />}
           onClick={() => {
             editor.add()
             setAdded(true)
@@ -59,7 +58,7 @@ export function MoreArticles({ mp }: { mp: MpEditor }) {
           添加更多文章
         </Button>
         <Popconfirm title="换回规则里默认的几篇？" okType="danger" okText="恢复默认" onConfirm={editor.reset}>
-          <Button variant="outlined" icon={<RotateCcw />}>恢复默认</Button>
+          <Button variant="outlined" icon={<Icons.RotateCcw />}>恢复默认</Button>
         </Popconfirm>
       </div>
       {cover && (
@@ -135,10 +134,10 @@ function CardEditor({
       />
       <Thumb thumb={card.thumb} />
       <div className="ed-ma-tools">
-        <Button size="sm" variant="outlined" icon={<ImagePlus />} onClick={onCover}>
+        <Button size="sm" variant="outlined" icon={<Icons.FileImage />} onClick={onCover}>
           替换图片
         </Button>
-        <Button size="sm" variant="outlined" icon={<CropIcon />} disabled={!card.canCrop} onClick={onCrop}>
+        <Button size="sm" variant="outlined" icon={<Icons.SquareDashed />} disabled={!card.canCrop} onClick={onCrop}>
           调整裁剪
         </Button>
       </div>
@@ -166,7 +165,7 @@ function Thumb({ thumb }: { thumb: MoreArticleCardView['thumb'] }) {
       </span>
     )
   }
-  return <span className="ed-ma-thumb is-empty">{thumb.kind === 'empty' ? <ImageIcon aria-hidden /> : THUMB_TEXT[thumb.kind] ?? ''}</span>
+  return <span className="ed-ma-thumb is-empty">{thumb.kind === 'empty' ? <Icons.Image aria-hidden /> : THUMB_TEXT[thumb.kind] ?? ''}</span>
 }
 
 // 选封面：这张卡那篇文章的图在前，本文的图兜底；也能传本机的图。
@@ -190,7 +189,7 @@ function CoverPicker({
       footer={
         <div className="ed-cover-foot">
           <Upload accept="image/*" onSelect={files => files[0] && onUpload(files[0])}>
-            <Button variant="outlined" icon={<ImageUp />}>
+            <Button variant="outlined" icon={<Icons.Upload />}>
               上传本地图片
             </Button>
           </Upload>
@@ -340,7 +339,7 @@ function CropDialog({
       <div className="ed-crop-controls">
         <span className="ed-crop-label">缩放</span>
         <Slider aria-label="缩放" min={0.5} max={3} step={0.02} value={crop.scale} tooltip={false} onChange={scale => setCrop(c => ({ ...c, scale }))} />
-        <Button variant="outlined" icon={<RotateCcw />} onClick={() => setCrop({ ...DEFAULT_CROP })}>
+        <Button variant="outlined" icon={<Icons.RotateCcw />} onClick={() => setCrop({ ...DEFAULT_CROP })}>
           重置
         </Button>
       </div>

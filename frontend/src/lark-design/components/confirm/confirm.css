@@ -3,7 +3,7 @@
 }
 
 .lark-confirm__content {
-  background-color: var(--lark-bg-body);
+  background-color: var(--lark-bg-float);
   border-radius: 8px;
   box-sizing: border-box;
   color: var(--lark-text-title);
@@ -71,7 +71,10 @@
 }
 
 .lark-confirm__footer__extraAction {
+  align-items: center;
+  display: inline-flex;
   float: left;
+  min-height: 32px;
 }
 
 .lark-confirm__footer__btns {

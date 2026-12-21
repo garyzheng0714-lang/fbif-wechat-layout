@@ -208,3 +208,39 @@ test('sessionStorage quota failure leaves the active editor usable and reports c
     browser.restore();
   }
 });
+
+test('publish_job reprint review page never writes or overwrites manual editor drafts', async () => {
+  const manualSnap = editorSnapshot({
+    dom: { preview_visible: true, content_area_html: '<p>manual article</p>' },
+  });
+  const browser = installBrowserState({ accountID: 'ft-default', snapshot: manualSnap });
+  try {
+    globalThis.location.pathname = '/ft/ft-default';
+    globalThis.location.search = '?as=editor';
+    assert.equal(captureChannel('ft'), true);
+    const before = onlyDraft(browser.store);
+
+    // 切到自动转载审改页（?publish_job=101），正文由服务端托管、没有引擎 copy 产物，离开时绝不能写入或覆盖手动草稿。
+    globalThis.location.search = '?publish_job=101&as=editor';
+    connectSessionRestore({
+      capture: () => editorSnapshot({
+        closure_state: { article_html: '', article_copy: '' },
+        dom: { preview_visible: true, content_area_html: '<p>reprint job 101</p>' },
+      }),
+      restore(value) { browser.restored.push(value); return true; },
+      rerender() { return Promise.resolve({ status: 'committed' }); },
+      onNotice(notice) { browser.notices.push(notice); },
+    });
+    assert.equal(captureChannel('ft'), false);
+
+    // 切回手动编辑页，原手动草稿未被串扰覆盖，且不会出现「文章内容过大，仅恢复了预览」降级。
+    globalThis.location.search = '?as=editor';
+    const after = onlyDraft(browser.store);
+    assert.equal(after.key, before.key);
+    assert.equal(after.envelope.editor_snapshot.dom.content_area_html, '<p>manual article</p>');
+    assert.equal(await restoreChannel('ft'), true);
+    assert.equal(browser.restored.at(-1).dom.content_area_html, '<p>manual article</p>');
+  } finally {
+    browser.restore();
+  }
+});

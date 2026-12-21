@@ -56,9 +56,14 @@ type publishFlowPolicy interface {
 	unpublishUnlimited(job publishJob) bool
 }
 
+const publishFlowManualEditor = "manual_editor"
+
 func publishFlowFor(flow string) publishFlowPolicy {
-	if flow == publishFlowAutoReprint {
+	switch flow {
+	case publishFlowAutoReprint:
 		return reprintOpsLine
+	case publishFlowManualEditor:
+		return publishManualEditorFlow{}
 	}
 	return publishOrdinaryFlow{}
 }
@@ -104,4 +109,17 @@ func (publishOrdinaryFlow) gradeAtEntry(j *publishJob, _ reviewEvidence, now tim
 func (publishOrdinaryFlow) firstReviewCard(p *publishPipeline, j publishJob) {
 	p.schedulePublishNotification(j.ID)
 	p.maybeAutoPublish(j.ID)
+}
+
+// publishManualEditorFlow 编辑在网站编辑器里手动贴链接直发正式站的流程：
+// 不发飞书审核卡、不走文章线自动外发或首页轮播图，保留完整发布闸门、8 小时下线与人工直发回执。
+type publishManualEditorFlow struct {
+	publishOrdinaryFlow
+}
+
+func (publishManualEditorFlow) opsChat() bool            { return false }
+func (publishManualEditorFlow) batchesReviewCards() bool { return false }
+func (publishManualEditorFlow) articleAutoPublish() bool { return false }
+func (publishManualEditorFlow) siteContent(content string, job publishJob) string {
+	return withReprintEditorLine(content, job.reprintEditor())
 }

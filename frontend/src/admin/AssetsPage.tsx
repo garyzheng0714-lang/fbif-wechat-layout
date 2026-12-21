@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Button, Drawer, Form, FormItem, Input, Notice, Radio, RadioGroup, Select, Table, Tag, Tooltip, Upload, openToast, type TableColumn } from 'lark-design'
+import { Button, Drawer, Form, FormItem, Icons, Input, Notice, Radio, RadioGroup, Select, Table, Tag, Tooltip, Upload, openToast, type TableColumn } from 'lark-design'
 import { accountVariantsFor } from '../editor/accounts'
 import { clone } from '../lib/json'
 import { ConfirmIconButton } from '../lib/overlay-trigger'
 import { AccountScopedPage, type AccountScope } from './AccountScopedPage'
 import { AdminShellPage } from './AdminShellPage'
-import { ImagePlus, ImageUp, Link2, Pencil, Search, Trash2 } from 'lucide-react'
 import { navigate, withAccountParam } from '../lib/route'
 import { AccountSelect, EmptyState, NumberField, SaveBar, TextField, attempt, packDisplayLabel } from './common'
 import type { AdminKernel, AssetRef, Json } from './kernel'
@@ -232,14 +231,14 @@ function AssetLibrary({ k, doc, accountID, accountName, s, switchAccount: switch
         const used = (refs[a.id] || []).length > 0
         return (
           <span className="admin-row-actions">
-            <Button size="sm" icon={<Pencil />} onClick={() => setEditing(a.id)}>
+            <Button size="sm" icon={<Icons.Pencil />} onClick={() => setEditing(a.id)}>
               编辑
             </Button>
             {used ? (
               // 灰掉的按钮指上去不出事件，提示挂在外面一层
               <Tooltip title="还有地方在用，先换掉引用再删">
                 <span className="admin-tip-anchor">
-                  <Button variant="icon" size="sm" icon={<Trash2 />} aria-label={`删除${a.label}`} disabled />
+                  <Button variant="icon" size="sm" icon={<Icons.Trash />} aria-label={`删除${a.label}`} disabled />
                 </span>
               </Tooltip>
             ) : (
@@ -272,11 +271,11 @@ function AssetLibrary({ k, doc, accountID, accountName, s, switchAccount: switch
             </RadioGroup>
           )}
           <span className="admin-toolbar__end">
-            <Button icon={<Link2 />} onClick={addLink}>
+            <Button icon={<Icons.Link />} onClick={addLink}>
               添加链接
             </Button>
             <Upload accept="image/*" onSelect={files => void upload(files)}>
-              <Button icon={<ImagePlus />} loading={uploading === 'new'}>
+              <Button icon={<Icons.FileImage />} loading={uploading === 'new'}>
                 上传图片
               </Button>
             </Upload>
@@ -295,7 +294,7 @@ function AssetLibrary({ k, doc, accountID, accountName, s, switchAccount: switch
         )}
         {problem && <Notice type="error" title={problem} />}
         <div className="admin-filters">
-          <Input aria-label="搜索素材" prefix={<Search />} allowClear placeholder="搜索素材" value={text} onChange={setText} />
+          <Input aria-label="搜索素材" prefix={<Icons.Search />} allowClear placeholder="搜索素材" value={text} onChange={setText} />
           <Select
             value={scopeFilter}
             onChange={setScopeFilter}
@@ -360,7 +359,7 @@ function AssetForm({
         <img src={previewURL} alt="" />
       </div>
       <Upload accept="image/*" onSelect={onUpload}>
-        <Button icon={<ImageUp />} loading={uploading}>
+        <Button icon={<Icons.Upload />} loading={uploading}>
           上传替换
         </Button>
       </Upload>

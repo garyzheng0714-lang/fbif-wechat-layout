@@ -27,7 +27,7 @@
   border-radius: 8px;
   box-sizing: border-box;
   height: 140px;
-  margin: 8px 40px 8px 0;
+  margin: 8px 16px 8px 0;
   position: relative;
   width: 200px;
 }
@@ -62,7 +62,10 @@
 }
 
 .lark-upload-item--card .lark-upload-card-item__info-icon {
-  font-size: 24px;
+  color: var(--lark-icon-n2);
+  flex-shrink: 0;
+  font-size: 20px;
+  margin-right: 6px;
 }
 
 .lark-upload-item--card .lark-upload-card-item__info-name {
@@ -227,7 +230,7 @@
 }
 
 .lark-upload-item--picture-mask {
-  background-color: var(--lark-N900-40);
+  background-color: var(--lark-bg-mask);
   bottom: 0;
   display: none;
   left: 0;
@@ -368,6 +371,7 @@
 }
 
 .lark-upload--disabled .lark-upload-drag-area:hover {
+  background-color: var(--lark-bg-body);
   border-color: var(--lark-line-border-card);
 }
 
@@ -383,14 +387,17 @@
   padding-bottom: 28px;
   padding-top: 32px;
   text-align: center;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
 .lark-upload-drag-area--active,
 .lark-upload-drag-area:hover {
+  background-color: var(--lark-fill-selected);
   border-color: var(--lark-primary-pri-500);
 }
 
 .lark-upload-drag-area-icon {
+  color: var(--lark-primary-pri-500);
   font-size: 40px;
   line-height: 1;
   padding-bottom: 8px;
@@ -413,6 +420,113 @@
 }
 
 .lark-upload-drag-area--disabled .lark-upload-drag-area-description,
+.lark-upload-drag-area--disabled .lark-upload-drag-area-icon,
 .lark-upload-drag-area--disabled .lark-upload-drag-area-title {
   color: var(--lark-text-disabled);
+}
+
+.lark-upload-item--card .lark-upload-card-item__info-icon.lark-upload-item-error-icon {
+  color: var(--lark-function-danger-500);
+}
+
+.lark-upload-file-icon--pdf {
+  color: var(--lark-function-danger-500);
+}
+
+.lark-upload-file-icon--sheet {
+  color: var(--lark-function-success-500);
+}
+
+.lark-upload-file-icon--image,
+.lark-upload-file-icon--doc {
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-upload-file-icon--archive {
+  color: var(--lark-function-warning-500);
+}
+
+.lark-upload-file-icon--default {
+  color: var(--lark-icon-n2);
+}
+
+.lark-upload-item--text .lark-upload-item-icon.lark-upload-file-icon--pdf,
+.lark-upload-item--simple-text .lark-upload-item-icon.lark-upload-file-icon--pdf,
+.lark-upload-item--card .lark-upload-card-item__info-icon.lark-upload-file-icon--pdf {
+  color: var(--lark-function-danger-500);
+}
+
+.lark-upload-item--text .lark-upload-item-icon.lark-upload-file-icon--sheet,
+.lark-upload-item--simple-text .lark-upload-item-icon.lark-upload-file-icon--sheet,
+.lark-upload-item--card .lark-upload-card-item__info-icon.lark-upload-file-icon--sheet {
+  color: var(--lark-function-success-500);
+}
+
+.lark-upload-item--text .lark-upload-item-icon.lark-upload-file-icon--image,
+.lark-upload-item--simple-text .lark-upload-item-icon.lark-upload-file-icon--image,
+.lark-upload-item--card .lark-upload-card-item__info-icon.lark-upload-file-icon--image,
+.lark-upload-item--text .lark-upload-item-icon.lark-upload-file-icon--doc,
+.lark-upload-item--simple-text .lark-upload-item-icon.lark-upload-file-icon--doc,
+.lark-upload-item--card .lark-upload-card-item__info-icon.lark-upload-file-icon--doc {
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-upload-item--text .lark-upload-item-icon.lark-upload-file-icon--archive,
+.lark-upload-item--simple-text .lark-upload-item-icon.lark-upload-file-icon--archive,
+.lark-upload-item--card .lark-upload-card-item__info-icon.lark-upload-file-icon--archive {
+  color: var(--lark-function-warning-500);
+}
+
+.lark-upload-item-operation-icon {
+  align-items: center;
+  border-radius: 4px;
+  cursor: pointer;
+  display: inline-flex;
+  justify-content: center;
+  padding: 3px;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.lark-upload-item--text .lark-upload-item-operation-icon:hover,
+.lark-upload-item--simple-text .lark-upload-item-operation-icon:hover,
+.lark-upload-item--card .lark-upload-item-operation-icon:hover {
+  background-color: var(--lark-fill-hover);
+  color: var(--lark-primary-pri-500);
+}
+
+.lark-upload-item--picture-operations .lark-upload-item-operation-icon:hover {
+  background-color: var(--lark-static-white-20);
+}
+
+.lark-upload-picture-upload-trigger {
+  color: var(--lark-icon-n2);
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.lark-upload-picture-upload-trigger--active:hover {
+  border-color: var(--lark-primary-pri-500);
+}
+
+.lark-upload-item:focus-visible,
+.lark-upload-item-operation-icon:focus-visible,
+.lark-upload-drag-area:focus-visible,
+.lark-upload-picture-upload-trigger:focus-visible {
+  outline: none;
+}
+
+.lark-upload-item--text:focus-visible,
+.lark-upload-item--simple-text:focus-visible,
+.lark-upload-item--card:focus-visible,
+.lark-upload-item--picture:focus-visible,
+.lark-upload-drag-area:focus-visible,
+.lark-upload-picture-upload-trigger:focus-visible {
+  border-color: var(--lark-primary-pri-500);
+}
+
+.lark-upload-item--error:focus-visible {
+  border-color: var(--lark-function-danger-500);
+}
+
+.lark-upload-item-operation-icon:focus-visible {
+  color: var(--lark-primary-pri-500);
 }

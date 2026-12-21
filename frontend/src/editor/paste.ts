@@ -40,6 +40,9 @@ const PASTE_BACKENDS = {
   foodtalks: { label: '管理后台', url: 'https://admin-we.foodtalks.cn/#/wel/index' },
 }
 
+/** FoodTalks 管理后台入口地址（单一真相源，供顶栏与复制成功提示条共用）。 */
+export const FOODTALKS_ADMIN_URL = PASTE_BACKENDS.foodtalks.url
+
 /** 渠道 → [主目标, 次目标]：本渠道文章该粘去的后台在前，另一个也给到。 */
 export function pasteTargetsForChannel(channel: Channel): { label: string; url: string }[] {
   return channel === 'ft' ? [PASTE_BACKENDS.foodtalks, PASTE_BACKENDS.weixin] : [PASTE_BACKENDS.weixin, PASTE_BACKENDS.foodtalks]

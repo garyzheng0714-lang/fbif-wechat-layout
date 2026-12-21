@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react'
-import { Button, Select, Tooltip } from 'lark-design'
-import { ImageOff, RotateCcw } from 'lucide-react'
+import { Button, Icons, Select, Tooltip } from 'lark-design'
 import { assetIdOf, assetRef, type AssetOption } from '../lib/assets'
 import './asset-select.css'
 
@@ -45,7 +44,7 @@ export function AssetSelect({
   }))
   return (
     <div className="asset-select">
-      <span className="asset-select-thumb">{thumb ? <img src={thumb} alt="" /> : <ImageOff aria-hidden />}</span>
+      <span className="asset-select-thumb">{thumb ? <img src={thumb} alt="" /> : <Icons.FileImage aria-hidden />}</span>
       <Select
         showSearch
         disabled={disabled}
@@ -56,7 +55,7 @@ export function AssetSelect({
       />
       {onReset && (
         <Tooltip title="恢复默认">
-          <Button variant="icon" icon={<RotateCcw />} aria-label="恢复默认" disabled={disabled} onClick={onReset} />
+          <Button variant="icon" icon={<Icons.RotateCcw />} aria-label="恢复默认" disabled={disabled} onClick={onReset} />
         </Tooltip>
       )}
       {extra}

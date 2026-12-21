@@ -1,4 +1,4 @@
-import { LoaderCircle } from 'lucide-react'
+import { LoaderCircle } from '../../icons'
 import type { CSSProperties, HTMLAttributes, ReactNode, Ref } from 'react'
 import { cx } from '../../cx'
 import { iconNode } from '../icon/icon'

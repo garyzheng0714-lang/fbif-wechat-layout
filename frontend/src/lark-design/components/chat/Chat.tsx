@@ -1,4 +1,4 @@
-import { ArrowDown } from 'lucide-react'
+import { ArrowDown } from '../../icons'
 import {
   memo,
   useCallback,
@@ -96,6 +96,8 @@ export function Chat({
   }
 
   const turnPending = useRef(false)
+  const queuePaused = useRef(false)
+  const prevBusy = useRef(busy)
   if (status !== 'idle') turnPending.current = false
   const dispatch = (value: string) => {
     turnPending.current = true
@@ -103,6 +105,7 @@ export function Chat({
   }
 
   const send = (value: string) => {
+    queuePaused.current = false
     if (busy) return setQueue([...itemsRef.current, { id: queueId(), text: value }])
     if (itemsRef.current.length) {
       const [head, ...restItems] = itemsRef.current
@@ -112,9 +115,20 @@ export function Chat({
     dispatch(value)
   }
 
+  const handleStop = onStop
+    ? () => {
+        queuePaused.current = true
+        onStop()
+      }
+    : undefined
+
   const sent = useRef<string | null>(null)
   useEffect(() => {
-    if (status !== 'idle' || !items.length || disabled || turnPending.current) return
+    const wasBusy = prevBusy.current
+    prevBusy.current = busy
+    if (!wasBusy && busy) queuePaused.current = false
+    if (!items.length) queuePaused.current = false
+    if (status !== 'idle' || !items.length || disabled || turnPending.current || queuePaused.current) return
     const [head, ...restItems] = items
     if (sent.current === head.id) return
     sent.current = head.id
@@ -156,7 +170,7 @@ export function Chat({
       <Scroller label={label} busy={busy} anchor={anchor} root={root} empty={messages.length ? null : empty} messages={messages} waiting={waiting} />
       <div className="lark-chat__footer">
         <ChatQueue items={items} onEdit={edit} onRemove={remove} onReorder={setQueue} />
-        <ChatInput ref={input} value={text} onValueChange={setText} onSend={send} busy={busy} onStop={onStop} placeholder={placeholder} disabled={disabled} tools={tools} />
+        <ChatInput ref={input} value={text} onValueChange={setText} onSend={send} busy={busy} onStop={handleStop} placeholder={placeholder} disabled={disabled} tools={tools} />
       </div>
       <div className="lark-chat-sr-only" role="status" aria-live="polite">
         {announce}

@@ -1,9 +1,8 @@
-import { Inbox } from 'lucide-react'
 import type { HTMLAttributes, ReactNode } from 'react'
 import { cx } from '../../cx'
-import { iconNode } from '../icon/icon'
+import { Illustration } from '../illustration/Illustration'
 
-const defaultImage = iconNode(<Inbox />, undefined, { style: { fontSize: 48, color: 'var(--lark-icon-n2)' } })
+const defaultImage = <Illustration scene="empty" imageSize={100} />
 
 export interface EmptyProps extends Omit<HTMLAttributes<HTMLDivElement>, 'title'> {
   image?: ReactNode | null

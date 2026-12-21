@@ -1,8 +1,9 @@
 .lark-settings-dialog {
   display: flex;
+  height: min(640px, calc(100dvh - 64px));
   overflow: hidden;
   border-radius: 12px;
-  background-color: var(--lark-bg-body);
+  background-color: var(--lark-bg-float);
   color: var(--lark-text-title);
   font-size: 14px;
   line-height: 22px;
@@ -15,7 +16,6 @@
   width: 208px;
   min-height: 0;
   border-right: 1px solid var(--lark-line-divider-default);
-  background-color: var(--lark-bg-body-overlay);
 }
 .lark-settings-dialog__header {
   flex: none;
@@ -53,7 +53,7 @@
 .lark-settings-dialog__menu {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -196,11 +196,6 @@
   justify-content: space-between;
   gap: 24px;
   padding: 16px 0;
-  border-bottom: 1px solid var(--lark-line-divider-default);
-}
-
-.lark-settings-dialog__row:last-child {
-  border-bottom: 0;
 }
 
 .lark-settings-dialog__row-label {
@@ -264,6 +259,11 @@
 }
 
 @media (max-width: 639.98px) {
+  .lark-settings-dialog {
+    height: auto;
+    max-height: min(640px, calc(100dvh - 64px));
+  }
+
   .lark-settings-dialog__sidebar,
   .lark-settings-dialog__panel-title {
     display: none;

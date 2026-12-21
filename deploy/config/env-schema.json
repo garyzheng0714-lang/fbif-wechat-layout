@@ -95,6 +95,7 @@
         "FEISHU_CALLBACK_MODE": { "required": true },
         "FEISHU_VERIFICATION_TOKEN": { "required": false },
         "FEISHU_REVIEWER_OPEN_IDS": { "required": true },
+        "FOODTALKS_PUBLISH_OPEN_IDS": { "required": false },
         "FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS": { "required": false },
         "MIMO_API_KEY": { "required": false },
         "MIMO_BASE_URL": { "required": false },

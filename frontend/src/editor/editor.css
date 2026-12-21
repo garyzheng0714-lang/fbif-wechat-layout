@@ -18,6 +18,8 @@
 }
 
 .ed-split .lark-pl-split__aside-inner {
+  padding: 0;
+  overflow: hidden;
   overscroll-behavior: none;
 }
 
@@ -30,9 +32,50 @@
 }
 
 .ed-aside {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.ed-aside-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: none;
+  padding: 16px;
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.ed-aside-foot {
+  flex: none;
+  padding: 10px 16px;
+  border-top: 1px solid var(--lark-line-divider-default);
+  background-color: var(--lark-bg-body);
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+@media (max-width: 767.98px) {
+  .ed-split .lark-pl-split__aside-inner {
+    padding: 0;
+    overflow: visible;
+  }
+
+  .ed-aside {
+    height: auto;
+  }
+
+  .ed-aside-body {
+    overflow: visible;
+    padding: 12px 16px;
+  }
+
+  .ed-aside-foot {
+    padding: 10px 16px 12px;
+  }
 }
 
 /* 第一行：账号菜单 + 载体开关 */
@@ -560,12 +603,361 @@
   line-height: 20px;
 }
 
-/* 顶栏「复制全文」旁的下拉：提示包的那层不占位 */
+/* 顶栏组合按钮旁的下拉：提示包的那层不占位 */
 .ed-copy-more {
   display: inline-flex;
+}
+
+/* 组合主按钮（发布到 FoodTalks | ⌄）：
+   整颗按钮共用外层主色底，内部两半用半透明细线分隔、单侧悬停变亮时另一侧透明，视觉合一且不产生相邻色块碰撞。 */
+.lark-dropdown-button.ed-split-primary {
+  border-radius: 6px;
+  background-color: var(--lark-primary-pri-500);
+}
+
+.lark-dropdown-button.ed-split-primary.is-disabled {
+  background-color: var(--lark-primary-pri-300);
+}
+
+.lark-dropdown-button.ed-split-primary .lark-button {
+  background: transparent;
+  border-color: transparent;
+  color: var(--lark-static-white);
+}
+
+.lark-dropdown-button.ed-split-primary .lark-button:hover:not(:disabled),
+.lark-dropdown-button.ed-split-primary .lark-button:focus-visible:not(:disabled) {
+  background: var(--lark-primary-pri-400);
+  border-color: transparent;
+  color: var(--lark-static-white);
+}
+
+.lark-dropdown-button.ed-split-primary .lark-button:active:not(:disabled) {
+  background: var(--lark-primary-pri-600);
+  border-color: transparent;
+  color: var(--lark-static-white);
+}
+
+.lark-dropdown-button.ed-split-primary .lark-button:disabled {
+  background: transparent;
+  border-color: transparent;
+  color: var(--lark-static-white-70);
+}
+
+.lark-dropdown-button.ed-split-primary:not(.is-disabled) .lark-button:disabled {
+  opacity: 0.72;
+}
+
+/* FoodTalks 复制正文成功顶部提示条：单行紧凑，附有框的打开后台按钮 */
+.lark-toast.lark-notice.ed-copy-toast {
+  padding: 8px 12px 8px 16px;
+  max-width: min(600px, calc(100vw - 32px));
+}
+
+.ed-copy-toast .lark-notice__statusIcon {
+  align-self: center;
+  margin-top: 0;
+}
+
+.ed-copy-toast .lark-notice__main {
+  margin-right: 0;
+  align-items: center;
+}
+
+.ed-copy-toast .lark-notice__description {
+  flex-wrap: nowrap;
+  gap: 12px;
+}
+
+.ed-copy-toast .lark-notice__description-content {
+  padding-right: 0;
+  white-space: nowrap;
+}
+
+.ed-copy-toast .lark-notice__description-action {
+  padding-right: 0;
+  flex: none;
+}
+
+.ed-copy-toast .lark-notice__close.lark-button--icon {
+  margin: 0 0 0 8px;
+}
+
+.lark-dropdown-button.ed-split-primary > :first-child.lark-button,
+.lark-dropdown-button.ed-split-primary > :first-child .lark-button {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.lark-dropdown-button.ed-split-primary > :last-child.lark-button,
+.lark-dropdown-button.ed-split-primary > :last-child .lark-button {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  border-left: 1px solid var(--lark-static-white-30);
 }
 
 /* 卡片里的表单：最后一项不留表单项自带的下边距，卡片上下边距对称 */
 .ed-ft-form > .lark-form__item:last-child {
   margin-bottom: 0;
+}
+
+/* 可折叠设置卡与拖尾卡（排好版默认收起成清爽单行） */
+.ed-ft-fold-card {
+  padding: 0;
+}
+
+.ed-ft-collapse .lark-collapse-header {
+  padding: 12px 14px;
+}
+
+.ed-ft-collapse .lark-collapse-content-box {
+  padding: 0 14px 14px;
+}
+
+.ed-ft-fold-summary {
+  color: var(--lark-text-caption);
+  font-size: 12px;
+  line-height: 20px;
+  margin-right: 4px;
+}
+
+.ed-ft-trailer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* 发布设置与确认弹窗：封面、分类、来源就地可改 */
+.ed-confirm-head-info {
+  flex: 1 1 0%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ed-confirm-cover-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ed-inline-cover-picker {
+  padding: 10px;
+  border-radius: 6px;
+  border: 1px solid var(--lark-line-border-card);
+  background-color: var(--lark-bg-body-overlay);
+}
+
+.ed-confirm-form {
+  margin-top: 2px;
+}
+
+.ed-confirm-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+@media (max-width: 560px) {
+  .ed-confirm-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Shift Left 上下文智能反馈弹窗 */
+.ed-feedback-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ed-feedback-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ed-feedback-radios,
+.ed-feedback-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+
+.ed-feedback-auto-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--lark-line-divider-default);
+}
+
+.ed-feedback-auto-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--lark-text-caption);
+}
+
+.ed-feedback-ctx-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--lark-text-caption);
+  word-break: break-all;
+}
+
+/* 预览正文轻编辑：静态零虚线零常驻按钮，仅点击进入原地编辑时显出克制蓝框 */
+.ed-inline-editing {
+  outline: 1.5px solid var(--lark-primary-pri-300);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* 选字行内格式泡：挂在 body 浮于选区正上方，按钮间保持 4px 白缝 */
+.ed-inline-bubble {
+  position: fixed;
+  z-index: 1050;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--lark-line-border-card);
+  border-radius: 8px;
+  background-color: var(--lark-static-white);
+  box-shadow: var(--lark-shadow-s4-down);
+}
+
+/* 悬停内容块右上角删除按钮 */
+.ed-block-delete {
+  position: fixed;
+  z-index: 1040;
+  padding: 2px;
+  border-radius: 6px;
+  background-color: var(--lark-static-white);
+  box-shadow: var(--lark-shadow-s2-down);
+}
+
+/* 点击 AI 校对条目滚动定位时的高亮提示 */
+@keyframes ed-site-flash-anim {
+  0% {
+    background-color: var(--lark-function-warning-100);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.ed-site-flash {
+  border-radius: 4px;
+  animation: ed-site-flash-anim 1.8s ease-out;
+}
+
+/* 发布二次确认与弹窗页脚 */
+.ed-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.ed-confirm-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ed-confirm-hero {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.ed-confirm-cover {
+  width: 96px;
+  height: 60px;
+  border-radius: 6px;
+  border: 1px solid var(--lark-line-border-card);
+  object-fit: cover;
+  flex: none;
+  background-color: var(--lark-bg-filler);
+}
+
+.ed-confirm-cover--empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--lark-text-placeholder);
+}
+
+.ed-confirm-title {
+  color: var(--lark-text-title);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
+  word-break: break-word;
+}
+
+.ed-confirm-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--lark-line-divider-default);
+}
+
+.ed-confirm-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 24px;
+}
+
+.ed-confirm-label {
+  width: 64px;
+  flex: none;
+  color: var(--lark-text-caption);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.ed-confirm-value {
+  flex: 1 1 0%;
+  min-width: 0;
+  color: var(--lark-text-title);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.ed-confirm-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ed-confirm-muted {
+  color: var(--lark-text-placeholder);
+}
+
+.ed-confirm-danger {
+  color: var(--lark-function-danger-500);
+}
+
+.ed-confirm-list {
+  margin: 0;
+  padding-left: 18px;
+}
+
+/* 手机窄屏顶栏放不完品牌字与多颗操作按钮时收起文字、保留 FBIF 图标，杜绝重叠 */
+@media (max-width: 560px) {
+  .lark-shell-topnav__name {
+    display: none;
+  }
 }

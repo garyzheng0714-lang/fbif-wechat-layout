@@ -9,6 +9,7 @@
 .lark-textarea textarea {
   background-color: var(--lark-bg-body);
   border: 1px solid var(--lark-line-border-component);
+  transition: border-color 0.1s linear;
   border-radius: 6px;
   box-sizing: border-box;
   color: var(--lark-text-title);
@@ -121,15 +122,19 @@
 
 .lark-textarea__clear-icon svg {
   color: var(--lark-text-placeholder);
-  font-size: 16px;
+  font-size: 14px;
   vertical-align: -0.2em;
 }
 
 .lark-textarea-suffix {
-  bottom: 9px;
-  line-height: 0;
-  position: absolute;
-  right: 9px;
+  align-items: center;
+  bottom: 1px;
+  display: flex;
+  justify-content: flex-end;
+  line-height: 20px;
+  padding: 2px 11px 4px;
+  pointer-events: none;
+  position: static;
   z-index: 0;
 }
 
@@ -138,7 +143,11 @@
 }
 
 .lark-textarea--show-count textarea {
-  padding-bottom: 22px;
+  background-color: transparent;
+  border: none;
+  border-radius: 5px 5px 0 0;
+  flex: 1;
+  padding-bottom: 4px;
 }
 
 .lark-textarea--show-clear textarea {
@@ -151,7 +160,7 @@
 }
 
 .lark-textarea--disabled textarea {
-  background-color: var(--lark-bg-filler);
+  background-color: var(--lark-udtoken-input-bg-disabled);
   border-color: var(--lark-line-border-component);
   color: var(--lark-text-placeholder);
   cursor: not-allowed;
@@ -162,19 +171,46 @@
 }
 
 .lark-textarea--disabled textarea::-webkit-scrollbar {
-  background-color: var(--lark-bg-filler);
+  background-color: var(--lark-udtoken-input-bg-disabled);
 }
 
 .lark-textarea--disabled textarea::-webkit-scrollbar-corner {
-  background-color: var(--lark-bg-filler);
+  background-color: var(--lark-udtoken-input-bg-disabled);
 }
 
 .lark-textarea--disabled textarea::-webkit-scrollbar-track {
-  background-color: var(--lark-bg-filler);
+  background-color: var(--lark-udtoken-input-bg-disabled);
 }
 
 .lark-textarea textarea {
   font-size: 14px;
   line-height: 22px;
   font-weight: 400;
+}
+
+.lark-textarea--show-count {
+  background-color: var(--lark-bg-body);
+  border: 1px solid var(--lark-line-border-component);
+  border-radius: 6px;
+  display: inline-flex;
+  flex-direction: column;
+  transition: border-color 0.1s linear;
+}
+
+.lark-textarea--show-count:hover,
+.lark-textarea--show-count:focus-within {
+  border-color: var(--lark-primary-pri-500);
+}
+
+.lark-textarea--show-count.lark-textarea--error,
+.lark-textarea--show-count.lark-textarea--error:hover,
+.lark-textarea--show-count.lark-textarea--error:focus-within {
+  border-color: var(--lark-function-danger-500);
+}
+
+.lark-textarea--show-count.lark-textarea--disabled,
+.lark-textarea--show-count.lark-textarea--disabled:hover,
+.lark-textarea--show-count.lark-textarea--disabled:focus-within {
+  background-color: var(--lark-udtoken-input-bg-disabled);
+  border-color: var(--lark-line-border-component);
 }

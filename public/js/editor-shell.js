@@ -70,7 +70,7 @@ export function hasExplicitRepostDisclosure(blocks) {
 // /api/fetch-article 回的块和块外字段 → 交给 handleBlocks 的载荷；排版接口（render-service/layout.mjs）用同一个。
 // source_name 保留接口的字段名：渲染模板拿它当正文没写来源时的公众号名兜底；provenance 是后台的原创/转载判定
 // （和发布流程同一个函数），网站开头署名和文末声明照它写。
-export function fetchedArticlePayload({ title, blocks, source, source_name: sourceName, byline, provenance }) {
+export function fetchedArticlePayload({ title, blocks, source, source_name: sourceName, byline, provenance, cover_url: coverUrl, digest }) {
   const payload = { title, blocks };
   if (typeof source === 'string' && source.trim() !== '') payload.source = source;
   const name = String(sourceName || '').trim();
@@ -78,6 +78,10 @@ export function fetchedArticlePayload({ title, blocks, source, source_name: sour
   const by = String(byline || '').trim();
   if (by) payload.byline = by;
   if (provenance && typeof provenance === 'object') payload.provenance = provenance;
+  const cover = String(coverUrl || '').trim();
+  if (cover) payload.cover_url = cover;
+  const dig = String(digest || '').trim();
+  if (dig) payload.digest = dig;
   return payload;
 }
 

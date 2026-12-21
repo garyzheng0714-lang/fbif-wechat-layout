@@ -30,6 +30,13 @@ textarea {
   outline: none;
 }
 
+.lark-tabs__tab:focus-visible,
+.lark-tabs__tab-bar-more-body:focus-visible {
+  border-radius: 2px;
+  outline: 2px solid var(--lark-primary-pri-500);
+  outline-offset: 2px;
+}
+
 .lark-tabs__tab-bar-more:focus-within,
 .lark-tabs__tab-bar-more:focus-within svg {
   color: var(--lark-primary-pri-500);

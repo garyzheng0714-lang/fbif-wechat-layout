@@ -64,6 +64,7 @@ PUBLISH_MONITOR_FEISHU_USER_ID      api                  publish.env    yes     
 FEISHU_CALLBACK_MODE                api                  publish.env    yes       -
 FEISHU_VERIFICATION_TOKEN           api                  publish.env    no        -
 FEISHU_REVIEWER_OPEN_IDS            api                  publish.env    yes       -
+FOODTALKS_PUBLISH_OPEN_IDS          api                  publish.env    no        -
 FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS  api                  publish.env    no        -
 MIMO_API_KEY                        api                  publish.env    no        -
 MIMO_BASE_URL                       api                  publish.env    no        -

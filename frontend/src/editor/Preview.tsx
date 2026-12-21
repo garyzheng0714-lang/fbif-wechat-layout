@@ -1,6 +1,5 @@
 import type { RefObject } from 'react'
-import { Upload as UploadIcon } from 'lucide-react'
-import { Button, Empty, Upload } from 'lark-design'
+import { Button, Empty, Icons, Upload } from 'lark-design'
 import type { EditorController, EditorState } from './controller'
 import { SitePreviewHead } from './SitePreview'
 
@@ -34,7 +33,7 @@ export function Preview({
           description={<>上传 Word、Markdown 文件<br />{channel === 'ft' ? '或粘贴文章链接、正文' : '或粘贴公众号链接、正文'}</>}
           footer={
             <Upload accept={chrome.formats.join(',')} onSelect={files => ctl.uploadFiles(files)}>
-              <Button variant="outlined" icon={<UploadIcon />}>
+              <Button variant="outlined" icon={<Icons.Upload />}>
                 选择文件
               </Button>
             </Upload>

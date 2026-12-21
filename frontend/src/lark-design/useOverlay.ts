@@ -42,28 +42,54 @@ function unlockScroll(doc: Document) {
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"]), [contenteditable="true"]'
 
-function trap(e: KeyboardEvent, panel: HTMLElement) {
+function canTabTo(item: HTMLElement) {
+  return item.tabIndex >= 0 && !item.matches(':disabled') && !item.closest('[inert]') &&
+    item.getClientRects().length > 0 && item.ownerDocument.defaultView?.getComputedStyle(item).visibility !== 'hidden'
+}
+
+function visibleEdge(panel: HTMLElement, fromStart: boolean) {
   const items = panel.querySelectorAll<HTMLElement>(FOCUSABLE)
-  const visibleEdge = (fromStart: boolean) => {
-    for (let i = fromStart ? 0 : items.length - 1; i >= 0 && i < items.length; i += fromStart ? 1 : -1) {
-      if (items[i].getClientRects().length) return items[i]
-    }
+  for (let i = fromStart ? 0 : items.length - 1; i >= 0 && i < items.length; i += fromStart ? 1 : -1) {
+    const item = items[i]
+    if (canTabTo(item)) return item
   }
-  const edge = visibleEdge(e.shiftKey)
-  if (!edge) {
-    e.preventDefault()
-    panel.focus()
-    return
+  return panel
+}
+
+function coveredBy(panel: HTMLElement, target: Element) {
+  if (panel.contains(target)) return false
+  const rect = target.getBoundingClientRect()
+  const top = panel.ownerDocument.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+  return top && panel.contains(top)
+}
+
+function skipCovered(panel: HTMLElement, target: Element, backward: boolean) {
+  const doc = panel.ownerDocument
+  const rank = (item: HTMLElement) => item.tabIndex > 0 ? item.tabIndex : Infinity
+  const items = Array.from(doc.querySelectorAll<HTMLElement>(FOCUSABLE))
+  if (items.some((item) => item.tabIndex > 0)) items.sort((a, b) => rank(a) - rank(b))
+  const index = items.findIndex((item) => item === target)
+  const step = backward ? -1 : 1
+  for (let i = index + step; index >= 0 && i >= 0 && i < items.length; i += step) {
+    const item = items[i]
+    if (!canTabTo(item) || coveredBy(panel, item)) continue
+    item.focus()
+    if (doc.activeElement === item) return
   }
+  panel.focus({ preventScroll: true })
+}
+
+function trap(e: KeyboardEvent, panel: HTMLElement) {
+  const edge = visibleEdge(panel, e.shiftKey)
   const active = panel.ownerDocument.activeElement
-  if (active === edge || !panel.contains(active) || (e.shiftKey && active === panel)) {
+  if (edge === panel || active === edge || !panel.contains(active) || (e.shiftKey && active === panel)) {
     e.preventDefault()
-    visibleEdge(!e.shiftKey)?.focus()
+    visibleEdge(panel, !e.shiftKey).focus()
   }
 }
 
 export interface OverlayOptions {
-  trapFocus?: boolean
+  trapFocus?: boolean | 'covered'
 }
 
 export function useOverlay(open: boolean, onClose: (() => void) | undefined, { trapFocus = false }: OverlayOptions = {}) {
@@ -105,17 +131,29 @@ export function useOverlay(open: boolean, onClose: (() => void) | undefined, { t
     layer.current = me
     lockScroll(doc)
     focusPanel()
+    let backward = false
+    const onFocus = (event: FocusEvent) => {
+      const el = panel.current
+      const target = doc.activeElement
+      if (latest.current.trapFocus !== 'covered' || !el || !isTopLayer(me) || !target || target !== event.target || el.contains(target)) return
+      if (coveredBy(el, target)) skipCovered(el, target, backward)
+    }
     const onKey = (e: KeyboardEvent) => {
       if (!isTopLayer(me) || e.defaultPrevented || e.isComposing || e.keyCode === 229) return
       const { onClose, trapFocus } = latest.current
       if (e.key === 'Escape' && onClose) {
         e.preventDefault()
         onClose()
-      } else if (e.key === 'Tab' && trapFocus && panel.current) trap(e, panel.current)
+      } else if (e.key === 'Tab' && panel.current) {
+        backward = e.shiftKey
+        if (trapFocus === true) trap(e, panel.current)
+      }
     }
     doc.addEventListener('keydown', onKey)
+    doc.addEventListener('focusin', onFocus)
     return () => {
       doc.removeEventListener('keydown', onKey)
+      doc.removeEventListener('focusin', onFocus)
       layer.current = null
       unlockScroll(doc)
       closeLayer(me)

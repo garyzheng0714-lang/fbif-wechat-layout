@@ -23,7 +23,7 @@
 }
 
 .lark-popover__arrow__content {
-  background: var(--lark-bg-body);
+  background: var(--lark-bg-float);
   border: 1px solid var(--lark-line-border-card);
   content: "";
   display: block;
@@ -76,8 +76,8 @@
 }
 
 .lark-popover__arrow__streamline__content {
-  fill: var(--lark-static-white);
-  stroke: var(--lark-N300);
+  fill: var(--lark-bg-float);
+  stroke: var(--lark-line-border-card);
 }
 
 .lark-popover__invalid-children-wrapper {
@@ -87,7 +87,7 @@
 
 .lark-popover-content {
   word-wrap: break-word;
-  background-color: var(--lark-bg-body);
+  background-color: var(--lark-bg-float);
   border: 1px solid var(--lark-line-border-card);
   border-radius: 8px;
   box-shadow: var(--lark-shadow-s4-down);

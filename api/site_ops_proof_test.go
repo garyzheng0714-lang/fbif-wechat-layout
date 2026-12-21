@@ -193,7 +193,7 @@ func TestOpsProofreadExactByteBoundary(t *testing.T) {
 	}
 	j.ProofreadReminder.Findings = nil
 	j.Summary += strings.Repeat("a", 28*1024-len(size()))
-	if raw := size(); len(raw) != 28*1024 || !strings.Contains(raw, "ops_reject_note_") || !strings.Contains(raw, "ops_approve_note_") {
+	if raw := size(); len(raw) != 28*1024 || !strings.Contains(raw, "去排版工具查看") || strings.Contains(raw, "ops_reject_note_") {
 		t.Errorf("没有校对时应保留到 28 KiB，实测 %d", len(raw))
 	}
 }

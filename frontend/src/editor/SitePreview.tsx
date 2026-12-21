@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, Copy } from 'lucide-react'
-import { Button, Popover } from 'lark-design'
+import { Button, Icons, Popover } from 'lark-design'
 import { overlayTrigger } from '../lib/overlay-trigger'
 import type { EditorController } from './controller'
 import { SITE_DEFAULT_TAGS, type SiteMeta } from './site'
@@ -78,7 +77,7 @@ function Share({ ctl }: { ctl: EditorController }) {
         </svg>
       </span>
       <span className="ed-ft-share-caption">微信扫一扫</span>
-      <Button size="sm" icon={copied ? <Check /> : <Copy />} onClick={() => void copy()}>
+      <Button size="sm" icon={copied ? <Icons.Check /> : <Icons.Copy />} onClick={() => void copy()}>
         {copied ? '已复制' : '复制链接'}
       </Button>
     </div>

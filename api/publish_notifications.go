@@ -50,6 +50,9 @@ const (
 )
 
 func enqueuePublishNotification(job *publishJob, kind string) {
+	if job.Flow == publishFlowManualEditor {
+		return
+	}
 	job.NotificationSeq++
 	job.NotificationKind = kind
 	job.NotificationState = publishNotificationStatePending
@@ -583,6 +586,7 @@ func (p *publishPipeline) buildReviewBatchCard(ctx context.Context, jobID int64)
 		if chat := jobs[0].cardTarget().sentTo; chat != "" && chat == foodTalksAutoOpsChatID() && !jobs[0].retiredOps() {
 			p.opsChatCards(chat).prepareCardNames(ctx, pipelineNow(p))
 		}
+		jobs[0] = p.hydrateReprintSelectionBasis(ctx, jobs[0])
 		return p.reprintCardWithIcons(jobs[0], jobs[0].reprintCardState(), p.reviewCardIconsForJob(ctx, jobs[0])), nil
 	}
 	return buildReviewBatchCardWithIcons(jobs, p.reviewCardIconsForJob(ctx, job)), nil

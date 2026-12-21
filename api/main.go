@@ -164,6 +164,7 @@ func main() {
 		publicDir:        publicDir,
 		server:           true,
 		auth:             authService,
+		articleChecker:   articleChecker,
 	})
 	if !feishuReviewerAllowlistConfigured() {
 		log.Printf("publish: FEISHU_REVIEWER_OPEN_IDS 未配置；卡片审核仅在群成员模式与审核群均已配置时可用，否则 fail closed")

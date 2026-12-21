@@ -44,7 +44,8 @@ func handleFetchArticleWithStore(store *rulePresetStore) http.HandlerFunc {
 		case imp.Failure == articleImportOK:
 			a := imp.Article
 			writeJSON(w, 200, articleBlocksResponse{Title: a.Title, Blocks: a.Blocks, Source: req.URL,
-				SourceName: a.SourceName, Byline: a.Byline, OriginalSourceURL: a.OriginalSourceURL, Provenance: a.provenance()})
+				SourceName: a.SourceName, Byline: a.Byline, OriginalSourceURL: a.OriginalSourceURL,
+				CoverURL: a.CoverURL, Digest: a.Digest, Provenance: a.provenance()})
 			return
 		case imp.Failure == articleImportFoodTalksFailed:
 			log.Printf("handleFetchArticle foodtalks news failed for %s: err=%v blocks=%d", req.URL, imp.Err, len(imp.Article.Blocks))

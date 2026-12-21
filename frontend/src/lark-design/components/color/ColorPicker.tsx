@@ -1,4 +1,4 @@
-import { Check, ChevronLeft, ChevronRight, Palette } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Palette } from '../../icons'
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactElement, type ReactNode } from 'react'
 import { cx } from '../../cx'
 import { usePointerDrag } from '../../usePointerDrag'
@@ -316,7 +316,7 @@ export function ColorPicker({
         </>
       ) : (
         <>
-          {sketch}
+          <div className="lark-color-picker-sketch-body">{sketch}</div>
           {mode === 'simple' && rows.length > 0 && more('simple')}
         </>
       )}

@@ -108,3 +108,14 @@
 .lark-msg-manager--topRight .notification-animation-enter-done .lark-notification {
   transform: translateX(0) translateY(0);
 }
+
+@media (max-width: 639.98px) {
+  .lark-msg-manager.lark-msg-manager--topLeft,
+  .lark-msg-manager.lark-msg-manager--topRight,
+  .lark-msg-manager.lark-msg-manager--bottomLeft,
+  .lark-msg-manager.lark-msg-manager--bottomRight {
+    left: 8px;
+    max-width: calc(100vw - 16px);
+    right: 8px;
+  }
+}

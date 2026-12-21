@@ -116,9 +116,30 @@
   overflow: auto;
 }
 
-.lark-transfer__tree .lark-tree-node {
+.lark-transfer__tree--flat {
+  padding-left: 5px;
+  padding-right: 12px;
+}
+
+.lark-transfer__tree--flat .lark-tree__node__expandIcon {
+  display: none;
+}
+
+.lark-transfer__tree .lark-tree__node {
   padding-top: 2px;
   padding-bottom: 2px;
+}
+
+.lark-transfer__node-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background-color: var(--lark-primary-pri-100);
+  color: var(--lark-primary-pri-500);
 }
 
 .lark-transfer__node {
@@ -138,11 +159,13 @@
 }
 
 .lark-transfer__right-head {
+  box-sizing: border-box;
   display: flex;
   flex: none;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 16px 10px;
+  height: 60px;
+  padding: 16px 16px 12px;
 }
 
 .lark-transfer__summary {
@@ -154,7 +177,7 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   flex: 1 1 0%;
   min-height: 0;
   padding: 4px 12px 12px;
@@ -271,6 +294,7 @@
     padding: 12px 12px 8px;
   }
   .lark-transfer__right-head {
+    height: 52px;
     padding: 12px 12px 8px;
   }
 }

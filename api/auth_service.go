@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"fbif-wechat-layout/api/internal/feishu"
 	"fbif-wechat-layout/api/internal/feishugrant"
 )
 
@@ -24,9 +25,10 @@ var (
 	errLoginUnavailable    = errors.New("login service unavailable")
 	errFeishuLoginRequired = errors.New("feishu login required")
 	// errFeishuGrantRequired：还没授权飞书，或飞书明确拒绝了续期；前端带他去 /auth/feishu-grant 授权一次。
-	errFeishuGrantRequired = errors.New("feishu grant required")
-	errRuleAdminRequired   = errors.New("rule admin required")
-	errSuperAdminRequired  = errors.New("super admin required")
+	errFeishuGrantRequired      = errors.New("feishu grant required")
+	errRuleAdminRequired        = errors.New("rule admin required")
+	errSuperAdminRequired       = errors.New("super admin required")
+	errFoodTalksPublishRequired = errors.New("foodtalks publish required")
 )
 
 type authCapabilities struct {
@@ -35,6 +37,8 @@ type authCapabilities struct {
 	RuleSuperAdmin  bool `json:"rule_super_admin"`
 	// Agent 能接智能体（红线 51）：编辑器身份菜单据此给「接入智能体」；停用名单、账号状态在每次调用时另查。
 	Agent bool `json:"agent"`
+	// FoodTalksPublish 能在网站编辑器审改自动转载并直发到 FoodTalks 正式站（fail-closed，兼职与普通账号关闭）。
+	FoodTalksPublish bool `json:"foodtalks_publish"`
 }
 
 type authPublicUser struct {
@@ -164,6 +168,42 @@ func (s *authService) requireSuperAdmin(r *http.Request) (authUser, error) {
 	return user, nil
 }
 
+func (s *authService) requireFoodTalksPublisher(r *http.Request) (authUser, error) {
+	user, err := s.currentUser(r)
+	if err != nil {
+		return authUser{}, err
+	}
+	if !s.foodTalksPublishCapable(user) {
+		return authUser{}, errFoodTalksPublishRequired
+	}
+	return user, nil
+}
+
+// foodTalksPublishCapable 具备官网发稿/审改资格的编辑（fail-closed）：
+// 必须是启用状态的 FBIF 飞书同事（密码/外包/兼职账号一律关闭），且属于规则管理员、审核人白名单或 FOODTALKS_PUBLISH_OPEN_IDS 名单。
+func (s *authService) foodTalksPublishCapable(user authUser) bool {
+	if user.Status != authUserActive || user.AuthMode != authModeFeishu || feishuAppFor(user.ID) == "" {
+		return false
+	}
+	role := s.effectiveRole(user)
+	if role == authRoleAdmin || role == authRoleSuperAdmin {
+		return true
+	}
+	openID := strings.TrimSpace(user.FeishuOpenID)
+	if !feishu.OpenIDSafe(openID) {
+		return false
+	}
+	if feishuReviewerAllowed(openID) {
+		return true
+	}
+	for _, allowed := range feishu.ParseOpenIDList(foodTalksPublishOpenIDsSetting()) {
+		if constantTimeCredentialMatch(openID, allowed) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *authService) effectiveRole(user authUser) authRole {
 	if user.AuthMode == authModeFeishu {
 		if _, ok := s.config.SuperAdminIDs[strings.TrimSpace(user.FeishuOpenID)]; ok {
@@ -193,10 +233,11 @@ func (s *authService) publicAuthUser(user authUser) authPublicUser {
 		AuthMode:  string(user.AuthMode),
 		Role:      string(role),
 		Capabilities: authCapabilities{
-			FeishuDocuments: feishuAppFor(user.ID) != "",
-			RuleAdmin:       role == authRoleAdmin || role == authRoleSuperAdmin,
-			RuleSuperAdmin:  role == authRoleSuperAdmin,
-			Agent:           s.agentCapable(user),
+			FeishuDocuments:  feishuAppFor(user.ID) != "",
+			RuleAdmin:        role == authRoleAdmin || role == authRoleSuperAdmin,
+			RuleSuperAdmin:   role == authRoleSuperAdmin,
+			Agent:            s.agentCapable(user),
+			FoodTalksPublish: s.foodTalksPublishCapable(user),
 		},
 	}
 }

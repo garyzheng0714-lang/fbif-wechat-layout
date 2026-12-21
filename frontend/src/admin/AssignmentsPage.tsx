@@ -1,7 +1,6 @@
 import { useState } from 'react'
-import { Button, Select, Table, Tag, openToast, type TableColumn } from 'lark-design'
+import { Button, Icons, Select, Table, Tag, openToast, type TableColumn } from 'lark-design'
 import { AdminShellPage } from './AdminShellPage'
-import { SlidersHorizontal } from 'lucide-react'
 import { navigate, withAccountParam } from '../lib/route'
 import { emitRulesChanged } from '../lib/rule-events'
 import { errorText } from '../lib/api'
@@ -88,7 +87,7 @@ function AssignmentsTable({ k, doc, setDoc }: { k: AdminKernel; doc: RulesDoc; s
       align: 'right',
       render: (_, row) => (
         <span className="admin-row-actions">
-          <Button size="sm" icon={<SlidersHorizontal />} onClick={() => navigate(withAccountParam('admin/rules', row.pack.id))}>
+          <Button size="sm" icon={<Icons.Sliders />} onClick={() => navigate(withAccountParam('admin/rules', row.pack.id))}>
             改规则
           </Button>
         </span>

@@ -1,14 +1,79 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"fbif-wechat-layout/api/internal/feishucard"
 	"fbif-wechat-layout/api/internal/plaintext"
 	"fbif-wechat-layout/api/internal/riskcheck"
 )
+
+const selectionBasisMaxRunes = 140
+
+// sanitizeSelectionBasis 清洗选稿理由中的控制字符并折叠空白、限长 140 字。
+func sanitizeSelectionBasis(raw string) string {
+	cleaned := strings.Join(strings.FieldsFunc(raw, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}), " ")
+	if cleaned == "" {
+		return ""
+	}
+	if utf8.RuneCountInString(cleaned) > selectionBasisMaxRunes {
+		return string([]rune(cleaned)[:selectionBasisMaxRunes])
+	}
+	return cleaned
+}
+
+// hydrateReprintSelectionBasis 若自动转载待审单尚未携带 selection_basis 且配置了资讯订阅地址，
+// 首次发卡前静默尝试一次短超时 ops_basis 兜底拉取，失败不阻断发卡。
+func (p *publishPipeline) hydrateReprintSelectionBasis(ctx context.Context, job publishJob) publishJob {
+	if p == nil || p.store == nil || job.Stage != publishStageAwaitingReview || job.retiredOps() || reviewCardMessageID(job, job.cardTarget().sentTo) != "" {
+		return job
+	}
+	if sanitizeSelectionBasis(job.SelectionBasis) != "" {
+		return job
+	}
+	if strings.TrimSpace(foodTalksFeedBaseURL()) == "" || strings.TrimSpace(publishSyncServiceToken()) == "" {
+		return job
+	}
+	version := reprintFeedbackVersion(job)
+	if version == "" {
+		return job
+	}
+	basisCtx, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
+	defer cancel()
+	out := sendSiteFeedback(basisCtx, siteFeedbackRequest{
+		Action:     siteFeedbackActionBasis,
+		Site:       siteForDisplay(job.FoodTalksSite).name,
+		Line:       opsReprint,
+		JobID:      job.ID,
+		Version:    version,
+		Actor:      "system:card",
+		OccurredAt: time.Now().UTC().Format(time.RFC3339Nano),
+	}, fmt.Sprintf("card-basis-reprint-%d-%s", job.ID, version))
+	if out.toastType != "info" {
+		return job
+	}
+	basis := sanitizeSelectionBasis(strings.TrimPrefix(out.toastContent, "入选依据："))
+	if basis == "" || basis == "暂无说明" {
+		return job
+	}
+	updated, err := p.store.Update(job.ID, func(cur *publishJob) {
+		if sanitizeSelectionBasis(cur.SelectionBasis) == "" {
+			cur.SelectionBasis = basis
+		}
+	})
+	if err != nil {
+		job.SelectionBasis = basis
+		return job
+	}
+	return updated
+}
 
 // 转载独立出卡。操作依据与普通文章共用，卡面不走多篇聚合和分发区。
 func buildReprintCard(j publishJob, state opsCardState) map[string]any {
@@ -140,12 +205,17 @@ func reprintAwaitingTitle(title string) map[string]any {
 	}
 }
 
-func reprintAwaitingOpenURLButton(label, target, icon string) map[string]any {
-	b := feishucard.Button(label, "default", "small", nil)
+func reprintAwaitingOpenURLButton(label, btnType, target, icon string) map[string]any {
+	b := feishucard.Button(label, btnType, "small", nil)
 	b["behaviors"] = []any{map[string]any{
 		"type": "open_url", "default_url": target, "pc_url": "", "ios_url": "", "android_url": "",
 	}}
 	return withReviewIcon(b, icon)
+}
+
+// reprintEditorURL 自动转载在 FoodTalks 网站编辑器里的审改入口（需统一登录，不再维护独立静态预览页）。
+func reprintEditorURL(jobID int64) string {
+	return fmt.Sprintf("%s/ft/ft-default?publish_job=%d", strings.TrimRight(siteURL(), "/"), jobID)
 }
 
 func reprintAwaitingHero(j publishJob) []any {
@@ -160,13 +230,13 @@ func reprintAwaitingHero(j publishJob) []any {
 	var containerURL string
 	if !j.retiredOps() {
 		if publishStageTable[j.Stage].previewable || j.ReprintNews != nil {
-			if target := feishucard.SafeURL(publishPreviewURL(j.ID)); target != "" {
-				readButtons = append(readButtons, reprintAwaitingOpenURLButton("预览成稿", target, imcpIconPreview))
+			if target := feishucard.SafeURL(reprintEditorURL(j.ID)); target != "" {
+				readButtons = append(readButtons, reprintAwaitingOpenURLButton("去排版工具查看", "primary_filled", target, imcpIconPreview))
 				containerURL = target
 			}
 		}
 		if target := feishucard.SafeURL(j.SourceURL); target != "" {
-			readButtons = append(readButtons, reprintAwaitingOpenURLButton("查看原文", target, imcpIconExternal))
+			readButtons = append(readButtons, reprintAwaitingOpenURLButton("查看原文", "default", target, imcpIconExternal))
 			if containerURL == "" {
 				containerURL = target
 			}
@@ -530,70 +600,32 @@ func reprintAwaitingProofread(elements []any, layout opsLayout) []any {
 	return elements
 }
 
-func reprintAwaitingActionRow(input, button map[string]any, btnWidth string) map[string]any {
-	return opsColumns(
-		"8px",
-		opsColumn("center", true, input),
-		map[string]any{"tag": "column", "width": btnWidth, "vertical_align": "center", "elements": []any{button}},
-	)
+// reprintAwaitingSelectionBasis 待审自动转载通知卡直出选稿理由（无折叠、扫一眼即见）。
+func reprintAwaitingSelectionBasis(elements []any, j publishJob) []any {
+	basis := sanitizeSelectionBasis(j.SelectionBasis)
+	if basis == "" {
+		return elements
+	}
+	return append(elements, reprintAwaitingBlock(
+		"grey-50",
+		"4px",
+		reprintAwaitingBlockHeading("**选稿理由**", imcpIconInfo),
+		opsPlain(basis, "normal", false, 0),
+	))
 }
 
-// reprintAwaitingActionForms 底部常显两行独立表单：上行「发布理由 + 发布/强制发布」，下行「不发原因 + 不发」。
-// 两行各自独立成 form，输入框等宽、按钮等宽，互不串字段、互不阻塞必填校验。
-func reprintAwaitingActionForms(j publishJob) []any {
-	publish, _ := reviewBatchAwaitingActionButton(j)
-	disabled, _ := publish["disabled"].(bool)
-	btnWidth := "100px"
-	switch {
-	case disabled:
-		btnWidth = "124px"
-		withReviewIcon(publish, imcpIconBlocked)
-	case j.RiskLevel == riskcheck.LevelBlock:
-		btnWidth = "112px"
-		withReviewIcon(publish, imcpIconSend)
-	default:
-		withReviewIcon(publish, imcpIconSend)
-	}
-	opsWide(publish)
-	publish["name"], publish["form_action_type"] = fmt.Sprintf("ops_approve_submit_%d", j.ID), "submit"
-
-	approveInput := map[string]any{
-		"tag": "input", "name": reprintApproveNoteField(j.ID), "width": "fill", "required": false,
-		"max_length": siteFeedbackNoteMaxRunes, "placeholder": feishucard.PlainText("发布理由（选填）"),
-	}
-	if disabled {
-		approveInput["disabled"] = true
-		approveInput["placeholder"] = feishucard.PlainText("检查未完成，暂不可发布")
-	}
-	approveForm := map[string]any{
-		"tag": "form", "name": fmt.Sprintf("ops_approve_form_%d", j.ID),
-		"elements": []any{reprintAwaitingActionRow(approveInput, publish, btnWidth)},
-	}
-
-	rejectInput := map[string]any{
-		"tag": "input", "name": reprintNoteField(j.ID), "width": "fill", "required": true,
-		"max_length": siteFeedbackNoteMaxRunes, "placeholder": feishucard.PlainText("不发原因（必填）"),
-	}
-	reject := opsWide(withReviewIcon(reprintCardButton(j, "不发", feishuCardActionReject), imcpIconReject))
-	reject["name"], reject["form_action_type"] = fmt.Sprintf("ops_submit_%d", j.ID), "submit"
-	rejectForm := map[string]any{
-		"tag": "form", "name": fmt.Sprintf("ops_form_%d", j.ID),
-		"elements": []any{reprintAwaitingActionRow(rejectInput, reject, btnWidth)},
-	}
-
-	return []any{map[string]any{"tag": "hr"}, approveForm, rejectForm}
-}
-
+// reprintAwaitingElements 纯状态通知卡：封面/标题/摘要/来源 + 跳转入口（「去排版工具查看」「查看原文」）+ 选稿理由 + 风险与校对提示；
+// 不再在群卡底部放发布或不发操作表单，所有审改、发布和反馈收口到 FBIF-排版工具。
 func reprintAwaitingElements(j publishJob, _ opsCardState, layout opsLayout) []any {
 	elements := reprintAwaitingHero(j)
 	if j.retiredOps() {
 		return append(elements, opsNote(retiredOpsMessage))
 	}
-	elements = reprintAwaitingProofread(reprintAwaitingChecks(elements, j), layout)
-	return append(elements, reprintAwaitingActionForms(j)...)
+	elements = reprintAwaitingSelectionBasis(elements, j)
+	return reprintAwaitingProofread(reprintAwaitingChecks(elements, j), layout)
 }
 
-func reprintCardElements(j publishJob, state opsCardState, now time.Time, name string, layout opsLayout) []any {
+func reprintCardElements(j publishJob, state opsCardState, now time.Time, name string, _ opsLayout) []any {
 	var text []any
 	if j.Summary != "" {
 		text = append(text, opsPlain(j.Summary, "normal", true, 2))
@@ -615,46 +647,28 @@ func reprintCardElements(j publishJob, state opsCardState, now time.Time, name s
 	if j.retiredOps() {
 		return append(elements, opsNote(retiredOpsMessage))
 	}
-	version := reprintFeedbackVersion(j)
-	if j.Stage == publishStagePublished || j.Stage == publishStageFailed || state == opsUncertain {
-		var buttons []map[string]any
-		if update := reviewCardUpdateLatestButton(j); update != nil {
-			delete(update, reviewCardIconField)
-			update["type"], update["size"] = "primary_text", "tiny"
-			buttons = append(buttons, update)
-		}
-		if version != "" {
-			buttons = append(buttons, siteFeedbackBasisButton(opsReprint, j.ID, version))
-		}
-		var destination, label string
-		switch {
-		case linkArticle:
-			destination, label = article, "打开官网文章"
-		case publishStageTable[j.Stage].previewable || j.ReprintNews != nil:
-			destination, label = publishPreviewURL(j.ID), "预览成稿"
-		}
-		elements = opsLinks(elements, destination, label, j.SourceURL, "8px", buttons...)
+	var destination, label string
+	switch {
+	case linkArticle && article != "":
+		destination, label = article, "打开官网文章"
+	case publishStageTable[j.Stage].previewable || j.ReprintNews != nil || state == opsOffline:
+		destination, label = reprintEditorURL(j.ID), "去排版工具查看"
+	}
+	if state != opsPreparing {
+		elements = opsLinks(elements, destination, label, j.SourceURL, "8px")
 	}
 	if status := reviewCardUpdateLatestStatus(j); status != nil {
 		elements = append(elements, status)
 	}
 	switch state {
 	case opsFailed, opsUncertain, opsUnpublishFailed, opsRepublishFailed, opsPrepareFailed:
-		retryable := reprintCardRetryable(j)
-		elements = append(elements, opsFailure(state, reprintFailureText(j, state, retryable), reprintFailureTrail(j, name)))
-		if retryable {
-			retry := reprintCardButton(j, "重试发布", opsRetry)
-			retry["type"] = "primary_filled"
-			elements = append(elements, opsWide(retry))
-		}
+		// 纯状态通知卡不再挂重试按钮，文案也须与卡面一致，避免提示“点下面重试”。
+		elements = append(elements, opsFailure(state, reprintFailureText(j, state, false), reprintFailureTrail(j, name)))
 	default:
 		if len(elements) > 0 {
 			elements = append(elements, map[string]any{"tag": "hr"})
 		}
 		elements = appendReprintStatus(elements, j, state, now, name)
-	}
-	if state == opsCardPublished {
-		elements = appendOpsFeedback(elements, opsReprint, j.ID, version, layout.compact)
 	}
 	if j.Stage != publishStageAwaitingReview {
 		elements = appendOpsPause(elements, reprintOpsLine, j.ID, j.PausedAt)
@@ -675,14 +689,9 @@ func reprintFailureTrail(j publishJob, name string) string {
 	return opsRequestText(name, j.ReviewedAt, "发布")
 }
 
-func appendReprintStatus(elements []any, j publishJob, state opsCardState, now time.Time, name string) []any {
+func appendReprintStatus(elements []any, j publishJob, state opsCardState, _ time.Time, name string) []any {
 	switch state {
 	case opsCardPublished, opsOffline:
-		button, _ := reviewBatchActionButtonAt(j, now)
-		if button != nil {
-			delete(button, reviewCardIconField)
-			button["size"] = "small"
-		}
 		if state == opsOffline {
 			action := "下线"
 			if name == "" {
@@ -692,30 +701,17 @@ func appendReprintStatus(elements []any, j publishJob, state opsCardState, now t
 			if reason := reasonLabel(j.UnpublishReason); reason != "" {
 				line += "，原因是" + reason
 			}
-			if button == nil {
-				return append(elements, opsNote(line))
-			}
-			button["type"] = "default"
-			return append(elements, opsRow("12px", opsNote(line), button))
-		}
-		hours := j.UnpublishWindowHours
-		if !j.UnpublishPolicySet {
-			hours = defaultPublishUnpublishWindowHours
+			return append(elements, opsNote(line))
 		}
 		action := "发布"
 		if j.PublicationAction == publishPublicationActionRepublish {
 			action = "重新发布"
 		} else if j.AutoPublished {
 			name, action = "", "已自动发布"
+		} else if len(j.EditFields) > 0 || strings.TrimSpace(j.EditedBy) != "" {
+			action = "修改后发布"
 		}
-		line := opsNote(opsPublishedText(name, j.PublishedAt, action, button != nil, hours))
-		if button == nil {
-			return append(elements, line)
-		}
-		if j.AutoPublished {
-			return append(elements, line, opsReasonForm(j.ID, button, true))
-		}
-		return append(elements, opsRow("12px", line, button))
+		return append(elements, opsNote(opsPublishedText(name, j.PublishedAt, action, false, 0)))
 	case opsRejected:
 		parts := []string{opsText(name) + "选了不发"}
 		if name == "" {

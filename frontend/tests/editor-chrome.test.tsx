@@ -11,14 +11,14 @@ const copy = { tone: 'idle', label: '复制全文' }
 const chrome = (view = 'article') => ({ view, copy, copying: false, retry: { visible: false, busy: false }, formats: ['.docx'], progress: { visible: false }, input: { text: '', links: [] } })
 const stateWith = (patch: Record<string, unknown>) =>
   ({ chrome: chrome(), rule: { state: 'resolved', message: '' }, pasteTargets: [], accounts: [], feishu: { capable: true }, ...patch }) as unknown as EditorState
-const ctl = { copy: vi.fn(), copyHtml: vi.fn(), wechatIconPath: () => '', mp: () => null } as unknown as EditorController
+const ctl = { copy: vi.fn(), wechatIconPath: () => '', mp: () => null } as unknown as EditorController
 
 // 回归：新界面规则没取回时复制键照样能点（rule-readiness.js 写的是先锁住）。服务端没确认的规则不许出成品。
 describe('复制键跟着规则就绪锁住', () => {
   it.each(['unresolved', 'loading', 'stale-cache', 'failed'])('规则%s时复制键禁用', ruleState => {
     render(<CopyActions ctl={ctl} state={stateWith({ rule: { state: ruleState, message: '' } })} channel="ft" />)
-    expect((screen.getByRole('button', { name: /复制全文/ }) as HTMLButtonElement).disabled).toBe(true)
-    expect((screen.getByRole('button', { name: '更多复制方式' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: /复制正文/ }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: '更多复制方式' })).toBeNull()
   })
 
   it('规则经服务端确认、稿已排好才能复制', () => {
@@ -26,31 +26,20 @@ describe('复制键跟着规则就绪锁住', () => {
     expect((screen.getByRole('button', { name: /复制全文/ }) as HTMLButtonElement).disabled).toBe(false)
   })
 
-  it('FoodTalks 的更多复制方式只触发源码复制，迟到的成功状态不能解开规则锁', async () => {
+  it('FoodTalks 无发稿权限只留单颗复制正文主按钮，迟到的成功状态不能解开规则锁', async () => {
     const user = userEvent.setup()
     const { rerender } = render(<CopyActions ctl={ctl} state={stateWith({})} channel="ft" />)
-    const more = screen.getByRole('button', { name: '更多复制方式' })
-    await user.hover(more)
-    expect(await screen.findByRole('tooltip')).toBeTruthy()
-    await user.unhover(more)
-    await waitFor(() => expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull())
-    // 下拉开着，按钮的提示不出来，不盖住下拉第一项（真用检查 2026-12-10）；移上去就点，提示的 0.1 秒延时落在下拉打开之后
-    await user.click(more)
-    const item = await screen.findByRole('menuitem', { name: '复制 HTML' })
-    await new Promise(resolve => setTimeout(resolve, 400))
-    expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull()
-    await user.click(item)
-    expect(ctl.copyHtml).toHaveBeenCalledOnce()
-    expect(ctl.copy).not.toHaveBeenCalled()
-    await waitFor(() => expect(screen.queryByRole('menuitem', { name: '复制 HTML' })).toBeNull())
+    const btn = screen.getByRole('button', { name: /复制正文/ })
+    expect(screen.queryByRole('button', { name: '更多复制方式' })).toBeNull()
+    await user.click(btn)
+    expect(ctl.copy).toHaveBeenCalledOnce()
 
     const locked = stateWith({
       rule: { state: 'loading', message: '' },
-      chrome: { ...chrome(), copy: { tone: 'success', label: '已复制 HTML 源码' } },
+      chrome: { ...chrome(), copy: { tone: 'success', label: '已复制' } },
     })
     rerender(<CopyActions ctl={ctl} state={locked} channel="ft" />)
-    expect((screen.getByRole('button', { name: /已复制 HTML 源码/ }) as HTMLButtonElement).disabled).toBe(true)
-    expect((more as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: /已复制正文/ }) as HTMLButtonElement).disabled).toBe(true)
   })
 })
 

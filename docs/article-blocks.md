@@ -47,6 +47,8 @@
 | `italic` | 是/否 | 斜体。作者把这一片设成斜体才有 |
 | `color` | 文字 | 字色，6 位十六进制、不带 #。跟整篇正文一样，或原文没另设颜色时不写 |
 | `fontSize` | 整数 | 字号，单位像素。跟整篇正文一样，或原文没另设字号时不写 |
+| `sup` | 是/否 | 上标（原文 sup 或 vertical-align: super），如 10⁷ 中的 7 |
+| `sub` | 是/否 | 下标（原文 sub 或 vertical-align: sub），如 CO₂ 中的 2 |
 | `href` | 文字 | 链接地址，只有 link 才有 |
 
 片段的 type 只有：`txt` `link`。
@@ -72,6 +74,8 @@
 | `source_name` | 文字 | 来源公众号或网站的名字 |
 | `byline` | 文字 | 页面上写的作者（公众号作者栏）。只作参考，不补成正文署名 |
 | `original_source_url` | 文字 | 公众号「阅读原文」的地址；转载稿的转载声明优先链到它 |
+| `cover_url` | 文字 | 原文封面图地址（公众号 msg_cdn_url / og:image） |
+| `digest` | 文字 | 原文摘要（公众号 msg_desc） |
 | `provenance` | 来源判定（见下） | 原创还是转载、转载自谁：和发布流程定 FoodTalks 来源类型同一个判定，网站开头署名和文末声明照它写 |
 
 ### 来源判定（provenance）

@@ -603,26 +603,27 @@ func TestOpsCardWindowsAndButtons(t *testing.T) {
 	for _, hours := range []int{defaultPublishUnpublishWindowHours, 12} {
 		j.UnpublishWindowHours = hours
 		end := published.Add(time.Duration(hours) * time.Hour)
-		check(renderReprintCard(j, opsCardPublished, end.Add(-time.Second), ""), feishuCardActionUnpublish, fmt.Sprintf("%d 小时内可下线", hours))
+		// 转载纯状态通知卡不再在群卡上挂下线按钮。
+		check(renderReprintCard(j, opsCardPublished, end.Add(-time.Second), ""), feishuCardActionUnpublish, "")
 		check(renderReprintCard(j, opsCardPublished, end, ""), feishuCardActionUnpublish, "")
 	}
 	end := published.Add(defaultPublishUnpublishWindowHours * time.Hour)
 	check(buildFlashCard(f, end.Add(-time.Second), f.siteName()), flashCardActionUnpublish, fmt.Sprintf("%d 小时内可下线", defaultPublishUnpublishWindowHours))
 	check(buildFlashCard(f, end, f.siteName()), flashCardActionUnpublish, "")
 	j.AutoPublished, j.UnpublishWindowHours, f.AutoPublished = true, autoReprintUnpublishHours, true
-	check(renderReprintCard(j, opsCardPublished, end.Add(24*time.Hour), ""), feishuCardActionUnpublish, "下线不限时间")
+	check(renderReprintCard(j, opsCardPublished, end.Add(24*time.Hour), ""), feishuCardActionUnpublish, "")
 	check(buildFlashCard(f, end.Add(24*time.Hour), f.siteName()), flashCardActionUnpublish, "下线不限时间")
 }
 
 func TestOpsCardControls(t *testing.T) {
 	want := map[string][]string{
-		"转载-1-待审":       {`"action":"approve"`, `"action":"reject"`, "review_version", "校对提示", "ops_approve_form_764", "ops_approve_note_764", "ops_approve_submit_764", "ops_form_764", "ops_reject_note_764", "ops_submit_764", `"max_length":300`},
-		"转载-2-填写不发原因":   {"ops_approve_form_764", "ops_approve_note_764", "ops_form_764", "ops_reject_note_764", "ops_submit_764", `"action":"approve"`, `"action":"reject"`, `"max_length":300`, "review_version"},
-		"转载-3-已发布":      {`"action":"update_latest"`, "update_latest_version", "更新到最新？", "lifecycle_version", "ops_basis"},
-		"转载-4-没发成":      {`"action":"retry"`, "封面图尺寸不合要求"},
-		"转载-7-已下线":      {`"action":"republish"`, "lifecycle_version"},
-		"转载-补-已有隐藏稿可重试": {`"action":"retry"`},
-		"转载-补-风险阻断":     {"force_approve", "无视风险阻断，强制发布？"},
+		"转载-1-待审":       {"去排版工具查看", "查看原文", "校对提示"},
+		"转载-2-填写不发原因":   {"去排版工具查看", "查看原文"},
+		"转载-3-已发布":      {"打开官网文章", "查看原文"},
+		"转载-4-没发成":      {"封面图尺寸不合要求", "查看原文"},
+		"转载-7-已下线":      {"去排版工具查看", "已下线"},
+		"转载-补-已有隐藏稿可重试": {"去排版工具查看", "查看原文"},
+		"转载-补-风险阻断":     {"风险阻断", "去排版工具查看"},
 		"快讯-1-待审":       {"flash_approve", "flash_edit", "ops_reason_41", "flash_reject", "ops_basis", "ops_feedback"},
 		"快讯-2-已发布":      {"flash_unpublish", "https://www.foodtalks.cn/flash/902"},
 		"快讯-4-没发成":      {"flash_retry", "flash_reject"},
@@ -640,12 +641,22 @@ func TestOpsCardControls(t *testing.T) {
 		delete(want, sample.file)
 		switch sample.file {
 		case "转载-1-待审":
-			if !strings.Contains(raw, publishPreviewURL(764)) || strings.Contains(raw, "ops_basis") || strings.Contains(raw, "查看依据") || strings.Contains(raw, "ops_feedback_form_") || strings.Contains(raw, "reject_open") {
-				t.Error("待审应直接展示双行发布/不发输入框、去掉查看依据与独立折叠反馈")
+			if !strings.Contains(raw, reprintEditorURL(764)) || strings.Contains(raw, "ops_basis") || strings.Contains(raw, "查看依据") || strings.Contains(raw, "ops_feedback_form_") || strings.Contains(raw, "ops_approve_form_") || strings.Contains(raw, "ops_form_") || strings.Contains(raw, "reject_open") {
+				t.Error("待审转载应为纯状态通知卡（去排版工具查看 + 查看原文），不含发布/不发表单、查看依据或旧折叠反馈")
 			}
 		case "转载-2-填写不发原因":
-			if strings.Contains(raw, "ops_basis") || strings.Contains(raw, "查看依据") || strings.Contains(raw, "reject_open") {
-				t.Error("不发原因视图已合并为常显双行，不应带查看依据或旧切换按钮")
+			if strings.Contains(raw, "ops_basis") || strings.Contains(raw, "查看依据") || strings.Contains(raw, "ops_form_") || strings.Contains(raw, "reject_open") {
+				t.Error("待审转载通知卡不含操作表单、查看依据或旧切换按钮")
+			}
+		case "转载-3-已发布":
+			for _, forbidden := range []string{"ops_basis", "ops_feedback_form_", `"action":"unpublish"`, `"action":"update_latest"`} {
+				if strings.Contains(raw, forbidden) {
+					t.Errorf("已发布转载纯状态卡不应包含 %s", forbidden)
+				}
+			}
+		case "转载-7-已下线":
+			if strings.Contains(raw, `"action":"republish"`) {
+				t.Error("已下线转载纯状态卡不应包含重新发布按钮")
 			}
 		case "转载-补-已发布-无更新入口":
 			if strings.Contains(raw, "update_latest") {
@@ -687,8 +698,8 @@ func TestOpsCardFullTitleAndCover(t *testing.T) {
 			t.Fatal("标题被截短或未完整展示")
 		}
 		footerRaw := cardJSON(t, items[len(items)-1].(map[string]any))
-		if !strings.Contains(footerRaw, "预览成稿") || !strings.Contains(footerRaw, "查看原文") {
-			t.Fatal("预览成稿与查看原文应排在稿件卡底栏")
+		if !strings.Contains(footerRaw, "去排版工具查看") || !strings.Contains(footerRaw, "查看原文") {
+			t.Fatal("去排版工具查看与查看原文应排在稿件卡底栏")
 		}
 	}
 }

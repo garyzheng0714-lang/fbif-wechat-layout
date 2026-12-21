@@ -16,6 +16,8 @@
 .lark-rate__des {
   box-sizing: border-box;
   color: var(--lark-text-caption);
+  font-size: 14px;
+  line-height: 22px;
   margin-top: 12px;
   text-align: center;
 }
@@ -95,5 +97,6 @@
 
   .lark-rate__characters {
     flex-wrap: wrap;
+    row-gap: 8px;
   }
 }

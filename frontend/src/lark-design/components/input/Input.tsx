@@ -1,10 +1,11 @@
-import { CircleX } from 'lucide-react'
 import { useMemo, useState, type ChangeEvent, type CSSProperties, type InputHTMLAttributes, type ReactNode, type Ref } from 'react'
 import { cx } from '../../cx'
 import { useControlled } from '../../useControlled'
+import { useFieldSize } from '../form/sizeContext'
 import { iconNode } from '../icon/icon'
+import { ClearIcon } from './clearIcon'
 
-const clearIcon = iconNode(<CircleX />)
+const clearIcon = iconNode(<ClearIcon />)
 
 export interface InputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'onChange' | 'size' | 'prefix' | 'value' | 'defaultValue'> {
   value?: string
@@ -22,7 +23,8 @@ export interface InputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 
   style?: CSSProperties
 }
 
-export function Input({ value, defaultValue = '', onChange, size = 'md', error, disabled, prefix, suffix, addonBefore, addonAfter, allowClear, placeholder, className, style, onFocus, onBlur, ref, ...rest }: InputProps) {
+export function Input({ value, defaultValue = '', onChange, size: sizeProp, error, disabled, prefix, suffix, addonBefore, addonAfter, allowClear, placeholder, className, style, onFocus, onBlur, ref, ...rest }: InputProps) {
+  const size = useFieldSize(sizeProp)
   const [text, setText] = useControlled(value, defaultValue)
   const [focused, setFocused] = useState(false)
   const startIcon = useMemo(() => prefix != null && iconNode(prefix), [prefix])
@@ -41,6 +43,7 @@ export function Input({ value, defaultValue = '', onChange, size = 'md', error, 
           {!text && placeholder && (
             <label
               className="lark-input-input__placeholder lark-textOverflow"
+              aria-hidden="true"
               onClick={(event) => (event.currentTarget.nextElementSibling as HTMLInputElement | null)?.focus()}
             >
               {placeholder}

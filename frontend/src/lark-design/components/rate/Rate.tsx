@@ -1,4 +1,4 @@
-import { Star } from 'lucide-react'
+import { Star } from '../../icons'
 import { useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { cx } from '../../cx'
 import { useControlled } from '../../useControlled'

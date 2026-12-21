@@ -2312,3 +2312,74 @@ func TestHeadImageCreditGroupMovesTogether(t *testing.T) {
 		t.Fatalf("正文中段挨着数据出处的「封面图：」小标题不是题图来源，got kinds=%v", findKinds(blocks))
 	}
 }
+
+func TestWechatCleansBlankDecorativeColorBlocksAndPreservesSupSub(t *testing.T) {
+	raw := jsContentWrap(
+		// 1) 首图上方残留的空白纯色装饰条（细长色块图、SVG 装饰条、空白纯色 table、零宽空格色块 section）
+		`<section style="background-color:#26d96a;height:14px;">&#8203;</section>` +
+			`<table style="background:#26d96a;width:100%;"><tbody><tr><td style="height:18px;">&nbsp;</td></tr></tbody></table>` +
+			`<p><img data-src="https://mmbiz.qpic.cn/mmbiz_png/green-strip.png" data-w="1080" data-h="20" data-ratio="0.0185" /></p>` +
+			`<p><img data-src="https://mmbiz.qpic.cn/mmbiz_svg/divider.svg?wx_fmt=svg" data-w="640" data-h="40" data-ratio="0.0625" /></p>` +
+			// 2) 正常正文图与正常数据表不能被误删
+			`<p><img data-src="https://mmbiz.qpic.cn/mmbiz_jpg/real-hero.jpg" data-w="1080" data-h="608" data-ratio="0.563" /></p>` +
+			`<table><thead><tr><th>指标</th><th>数值</th></tr></thead><tbody><tr><td>活菌数</td><td>10<sup>7</sup>CFU/g</td></tr></tbody></table>` +
+			// 3) <sup> / <sub> 以及 vertical-align:super|sub 必须保留语义，且不把小字号上标误判为图注
+			`<p>每克含活菌数不低于10<sup style="font-size:12px;">7</sup>CFU/g，CO<sub>2</sub>排量下降<span style="vertical-align:super;font-size:11px;">*</span>。</p>`,
+	)
+	_, blocks, _ := extractArticleBlocks(raw)
+	imgCount := 0
+	tableCount := 0
+	var bodyBlock *Block
+	var tableBlock *Block
+	for i := range blocks {
+		switch blocks[i].K {
+		case "img":
+			imgCount++
+			if !strings.Contains(blocks[i].Src, "real-hero.jpg") {
+				t.Fatalf("空白纯色装饰条不应保留为正文图片，got %+v", blocks[i])
+			}
+		case "table":
+			tableCount++
+			tableBlock = &blocks[i]
+		case "txt":
+			if strings.Contains(blocks[i].PlainText(), "CFU/g") {
+				bodyBlock = &blocks[i]
+			}
+		}
+	}
+	if imgCount != 1 {
+		t.Fatalf("应仅保留 1 张真实正文图，got %d; kinds=%v", imgCount, findKinds(blocks))
+	}
+	if tableCount != 1 || tableBlock == nil {
+		t.Fatalf("空白纯色占位表应清洗、真实数据表应保留，got %d; kinds=%v", tableCount, findKinds(blocks))
+	}
+	if bodyBlock == nil {
+		t.Fatalf("缺少含上下标的正文段; blocks=%+v", blocks)
+	}
+	var sawSup7, sawSub2, sawStyleSup bool
+	for _, r := range bodyBlock.Runs {
+		if r.Text == "7" && r.Sup && r.FontSize == 0 {
+			sawSup7 = true
+		}
+		if r.Text == "2" && r.Sub && r.FontSize == 0 {
+			sawSub2 = true
+		}
+		if r.Text == "*" && r.Sup {
+			sawStyleSup = true
+		}
+	}
+	if !sawSup7 || !sawSub2 || !sawStyleSup {
+		t.Fatalf("上下标语义丢失: sup7=%v sub2=%v styleSup=%v runs=%+v", sawSup7, sawSub2, sawStyleSup, bodyBlock.Runs)
+	}
+	// 表格单元格内的 <sup> 也须保留
+	cellRuns := tableBlock.Rows[1][1].Runs
+	sawCellSup := false
+	for _, r := range cellRuns {
+		if r.Text == "7" && r.Sup {
+			sawCellSup = true
+		}
+	}
+	if !sawCellSup {
+		t.Fatalf("表格内上标语义丢失: runs=%+v", cellRuns)
+	}
+}

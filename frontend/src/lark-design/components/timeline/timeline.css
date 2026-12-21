@@ -42,14 +42,14 @@
 .lark-timeline .lark-timeline-item--mode-alt-left.lark-timeline-item--position-right .lark-timeline-item__oppsite-content,
 .lark-timeline .lark-timeline-item--mode-alt-right .lark-timeline-item__oppsite-content,
 .lark-timeline .lark-timeline-item--mode-right .lark-timeline-item__oppsite-content {
-  padding-left: 11px;
+  padding-left: 20px;
   text-align: left;
 }
 
 .lark-timeline .lark-timeline-item--mode-alt-left.lark-timeline-item--position-right .lark-timeline-item__content,
 .lark-timeline .lark-timeline-item--mode-alt-right .lark-timeline-item__content,
 .lark-timeline .lark-timeline-item--mode-right .lark-timeline-item__content {
-  padding-right: 11px;
+  padding-right: 20px;
   text-align: right;
 }
 
@@ -62,14 +62,14 @@
 .lark-timeline .lark-timeline-item--mode-alt-left .lark-timeline-item__oppsite-content,
 .lark-timeline .lark-timeline-item--mode-alt-right.lark-timeline-item--position-left .lark-timeline-item__oppsite-content,
 .lark-timeline .lark-timeline-item--mode-left .lark-timeline-item__oppsite-content {
-  padding-right: 18px;
+  padding-right: 20px;
   text-align: right;
 }
 
 .lark-timeline .lark-timeline-item--mode-alt-left .lark-timeline-item__content,
 .lark-timeline .lark-timeline-item--mode-alt-right.lark-timeline-item--position-left .lark-timeline-item__content,
 .lark-timeline .lark-timeline-item--mode-left .lark-timeline-item__content {
-  padding-left: 18px;
+  padding-left: 20px;
   text-align: left;
 }
 

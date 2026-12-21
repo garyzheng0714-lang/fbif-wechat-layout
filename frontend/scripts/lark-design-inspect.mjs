@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { verifyFile } from './verify-buttons.mjs'
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const LIB_DIR = resolve(SCRIPT_DIR, '../../..')
@@ -21,6 +22,9 @@ function loadTypeScript() {
 const ts = loadTypeScript()
 
 const ACTION_VERB_RE = /(?:上传|下载|打印|新建|新增|添加|创建|编辑|修改|提交|保存|确认|确定|完成|删除|移除|移出|发送|撤回|撤销|导入|导出|关联|绑定|发布|拒绝|接受|同意|通过|驳回|退回|还原|恢复|复制|分享|邀请|生成|同步|启用|停用|归档)/
+const BANNED_ICON_RE = /^(?:Lucide)?(?:Panel(?:Left|Right|Top|Bottom)|Sidebar)(?:Open|Close)(?:Icon)?$/
+const BANNED_ICON_PATH_RE = /^lucide-react\/(?:.*\/)?(?:panel-(?:left|right|top|bottom)|sidebar)-(?:open|close)(?:\.[cm]?[jt]s)?$/
+const NON_EXEMPTIBLE_RULES = new Set(['banned-icon'])
 
 function walk(dir, out = []) {
   if (!existsSync(dir)) return out
@@ -421,7 +425,7 @@ function extractLabelText(jsxEl, constMap) {
 function isBackIconExpr(attrNode) {
   if (!attrNode || !attrNode.initializer || !ts.isJsxExpression(attrNode.initializer)) return false
   const text = attrNode.initializer.expression?.getText() || ''
-  return /<\s*(?:Left|ArrowLeft|ChevronLeft|Back)\b/.test(text)
+  return /<\s*(?:Icons\.)?(?:Left|ArrowLeft|ChevronLeft|Back)\b/.test(text)
 }
 
 function canBeDefaultColor(resolved, constMap) {
@@ -498,6 +502,8 @@ function loadAllowlist(dir) {
         !e.reason.trim()
       ) {
         errors.push(`ERROR allowlist[${i}]: every exception requires non-empty file, rule, match, date, and reason (user quote)`)
+      } else if (NON_EXEMPTIBLE_RULES.has(e.rule)) {
+        errors.push(`ERROR allowlist[${i}]: rule "${e.rule}" cannot be exempted`)
       } else {
         entries.push({ ...e, _index: i, _hits: 0 })
       }
@@ -752,20 +758,63 @@ for (const file of tsxFiles) {
 
 const imported = new Set()
 const iconLibs = new Set()
+const retiredIconSource = /^(?:lucide(?:-react|-static)?|@icon-park\/react|@lucide\/lab|@heroicons\/react|react-icons)(?:\/|$)/
+for (const name of Object.keys({ ...pkg?.dependencies, ...pkg?.devDependencies })) {
+  if (retiredIconSource.test(name)) iconLibs.add(name)
+}
+const bannedIcons = []
 const fileContexts = []
 const exportedCompIndex = new Map()
 const exportedWrapperIndex = new Map()
 
 for (const pf of parsedFiles) {
+  function checkIconSources(node) {
+    const arg = ts.isImportDeclaration(node) || ts.isExportDeclaration(node) ? node.moduleSpecifier
+      : ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(node.expression) && node.expression.text === 'require')) ? node.arguments[0] : undefined
+    if (arg && ts.isStringLiteralLike(arg) && retiredIconSource.test(arg.text)) iconLibs.add(arg.text)
+    ts.forEachChild(node, checkIconSources)
+  }
+  checkIconSources(pf.sf)
   const larkBindings = new Map()
   const larkNamespaces = new Set()
+  const lucideNamespaces = new Set()
   const localImports = []
 
   for (const stmt of pf.sf.statements) {
+    if (ts.isExportDeclaration(stmt) && stmt.moduleSpecifier && ts.isStringLiteral(stmt.moduleSpecifier)) {
+      const spec = stmt.moduleSpecifier.text
+      if (BANNED_ICON_PATH_RE.test(spec)) {
+        bannedIcons.push(`ERROR ${pf.rel}:${lineOf(pf.sf, stmt)} banned icon re-exported from ${spec} — use ChevronsLeft / ChevronsRight instead`)
+      } else if (spec === 'lucide-react' && stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
+        for (const el of stmt.exportClause.elements) {
+          const orig = (el.propertyName ?? el.name).text
+          if (BANNED_ICON_RE.test(orig)) {
+            bannedIcons.push(`ERROR ${pf.rel}:${lineOf(pf.sf, el)} banned icon ${orig} re-exported from lucide-react — use ChevronsLeft / ChevronsRight instead`)
+          }
+        }
+      }
+      continue
+    }
     if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue
     const spec = stmt.moduleSpecifier.text
-    if (spec === 'lucide-react') iconLibs.add('lucide-react')
-    if (spec === '@icon-park/react') iconLibs.add('@icon-park/react')
+    if (BANNED_ICON_PATH_RE.test(spec)) {
+      bannedIcons.push(`ERROR ${pf.rel}:${lineOf(pf.sf, stmt)} banned icon imported from ${spec} — use ChevronsLeft / ChevronsRight instead`)
+    } else if (spec === 'lucide-react' && stmt.importClause?.namedBindings) {
+      const nb = stmt.importClause.namedBindings
+      if (ts.isNamespaceImport(nb)) {
+        lucideNamespaces.add(nb.name.text)
+      } else if (ts.isNamedImports(nb)) {
+        for (const el of nb.elements) {
+          const orig = (el.propertyName ?? el.name).text
+          if (BANNED_ICON_RE.test(orig)) {
+            const local = el.name.text
+            const aliasNote = local !== orig ? ` as ${local}` : ''
+            bannedIcons.push(`ERROR ${pf.rel}:${lineOf(pf.sf, el)} banned icon ${orig}${aliasNote} imported from lucide-react — use ChevronsLeft / ChevronsRight instead`)
+          }
+        }
+      }
+    }
 
     const clause = stmt.importClause
     if (!clause || clause.isTypeOnly) continue
@@ -804,6 +853,7 @@ for (const pf of parsedFiles) {
     ...pf,
     larkBindings,
     larkNamespaces,
+    lucideNamespaces,
     constMap,
     localComponents,
     localWrappers,
@@ -838,7 +888,60 @@ for (const ctx of fileContexts) {
 const rawControls = []
 const uploadFindings = []
 const bareTextButtons = []
+function dropsDirectoryAvatar(node) {
+  if (!ts.isArrowFunction(node) || node.parameters.length !== 1) return false
+  const map = node.parent
+  if (!ts.isCallExpression(map) || !ts.isPropertyAccessExpression(map.expression) || map.expression.name.text !== 'map') return false
+  const binding = node.parameters[0].name
+  if (!ts.isObjectBindingPattern(binding)) return false
+  const rest = binding.elements.find(e => e.dotDotDotToken)
+  if (!rest || !binding.elements.some(e => (e.propertyName ?? e.name).text === 'avatar')) return false
+  const body = unwrapExpr(node.body)
+  if (!ts.isIdentifier(body) || body.text !== rest.name.text) return false
+  const fn = ts.findAncestor(map, n => ts.isFunctionLike(n))
+  const name = fn?.name ?? fn?.parent?.name
+  return /(?:get|fetch|load|list|query|read)/i.test(name?.text ?? '') &&
+    /(?:people|person|staff|employee|contact|member|chat|user|directory)/i.test(name.text)
+}
+
+function gatesAvatar(node) {
+  if (!ts.isPropertyAssignment(node) || node.name.text !== 'avatar') return false
+  const expr = unwrapExpr(node.initializer)
+  if (!ts.isConditionalExpression(expr) || !/(?:sandbox|demo|mock|production|import\.meta\.env|NODE_ENV)/i.test(expr.condition.getText())) return false
+  return [expr.whenTrue, expr.whenFalse].some(branch => {
+    const value = evalStatic(branch)
+    return value.known && (value.value == null || value.value === '')
+  })
+}
+
+function inlinePickerRows(attr) {
+  const items = unwrapExpr(attr?.initializer?.expression)
+  if (!items) return []
+  if (ts.isArrayLiteralExpression(items)) return items.elements.filter(ts.isObjectLiteralExpression)
+  if (!ts.isCallExpression(items) || !ts.isPropertyAccessExpression(items.expression) || items.expression.name.text !== 'map') return []
+  const callback = items.arguments[0]
+  if (!callback || !ts.isArrowFunction(callback)) return []
+  const row = unwrapExpr(callback.body)
+  return ts.isObjectLiteralExpression(row) ? [row] : []
+}
+
+function repeatsLabel(component, props, node) {
+  const label = component === 'FormItem' ? props.label : props.title
+  if (!label?.known || typeof label.value !== 'string') return false
+  const normalize = s => s.trim().replace(/[：:。.!！]+$/, '').trim()
+  const title = normalize(label.value)
+  if (!title) return false
+  const detail = component === 'FormItem' ? props.help : props.description
+  if (detail?.known && typeof detail.value === 'string' && normalize(detail.value) === title) return true
+  if (component !== 'PageSection') return false
+  const first = meaningfulChildren(node)[0]
+  if (!first || !ts.isJsxElement(first) || !/^h[1-6]$/.test(jsxTagName(first.openingElement.tagName))) return false
+  const parts = meaningfulChildren(first)
+  return parts.length === 1 && ts.isJsxText(parts[0]) && normalize(parts[0].text) === title
+}
+
 const entityPickerFindings = []
+const redundantCopy = []
 const drawerHeaderFindings = []
 const shellFindings = []
 const componentDowngrades = []
@@ -857,7 +960,7 @@ function pushChecked(bucket, rule, rel, msg) {
 }
 
 for (const ctx of fileContexts) {
-  const { rel, text, isJsx, sf, larkBindings, larkNamespaces, constMap, localWrappers } = ctx
+  const { rel, text, isJsx, sf, larkBindings, larkNamespaces, lucideNamespaces, constMap, localWrappers } = ctx
 
   const uploadsWithoutFiles = []
 
@@ -871,6 +974,67 @@ for (const ctx of fileContexts) {
   }
 
   const walkAst = (node) => {
+    if (
+      ts.isCallExpression(node) &&
+      (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === 'require')) &&
+      node.arguments.length >= 1
+    ) {
+      const firstArg = unwrapExpr(node.arguments[0])
+      if (firstArg && (ts.isStringLiteral(firstArg) || ts.isNoSubstitutionTemplateLiteral(firstArg)) && BANNED_ICON_PATH_RE.test(firstArg.text)) {
+        bannedIcons.push(
+          `ERROR ${rel}:${lineOf(sf, node)} banned icon imported from ${firstArg.text} — use ChevronsLeft / ChevronsRight instead`,
+        )
+      }
+    }
+    if (lucideNamespaces.size > 0) {
+      if (
+        ts.isPropertyAccessExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        lucideNamespaces.has(node.expression.text) &&
+        !(node.parent && ts.isJsxClosingElement(node.parent)) &&
+        BANNED_ICON_RE.test(node.name.text)
+      ) {
+        bannedIcons.push(
+          `ERROR ${rel}:${lineOf(sf, node)} banned icon ${node.name.text} accessed via ${node.expression.text}.${node.name.text} — use ChevronsLeft / ChevronsRight instead`,
+        )
+      } else if (
+        ts.isElementAccessExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        lucideNamespaces.has(node.expression.text)
+      ) {
+        const arg = unwrapExpr(node.argumentExpression)
+        if (arg && (ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg)) && BANNED_ICON_RE.test(arg.text)) {
+          bannedIcons.push(
+            `ERROR ${rel}:${lineOf(sf, node)} banned icon ${arg.text} accessed via ${node.expression.text}[${JSON.stringify(arg.text)}] — use ChevronsLeft / ChevronsRight instead`,
+          )
+        }
+      } else if (
+        ts.isVariableDeclaration(node) &&
+        ts.isObjectBindingPattern(node.name) &&
+        node.initializer &&
+        ts.isIdentifier(unwrapExpr(node.initializer)) &&
+        lucideNamespaces.has(unwrapExpr(node.initializer).text)
+      ) {
+        const nsName = unwrapExpr(node.initializer).text
+        for (const el of node.name.elements) {
+          const prop =
+            el.propertyName && (ts.isIdentifier(el.propertyName) || ts.isStringLiteral(el.propertyName))
+              ? el.propertyName.text
+              : ts.isIdentifier(el.name)
+                ? el.name.text
+                : ''
+          if (BANNED_ICON_RE.test(prop)) {
+            bannedIcons.push(
+              `ERROR ${rel}:${lineOf(sf, el)} banned icon ${prop} destructured from ${nsName} — use ChevronsLeft / ChevronsRight instead`,
+            )
+          }
+        }
+      }
+    }
+    if (gatesAvatar(node) || dropsDirectoryAvatar(node)) {
+      pushChecked(entityPickerFindings, 'entity-pickers', rel,
+        `ERROR ${rel}:${lineOf(sf, node)} 名单读取或选项映射丢失 avatar，请保留来自本人档案的头像`)
+    }
     if (ts.isIdentifier(node) && node.text === 'getCurrentUser') {
       callsGetCurrentUser = true
     }
@@ -982,6 +1146,20 @@ for (const ctx of fileContexts) {
 
       const { canonical, wrapper } = resolveComponent(tag, larkBindings, larkNamespaces, localWrappers)
       const merged = mergeProps(wrapper, rawProps)
+
+      if (canonical === 'EntityPicker') {
+        for (const row of inlinePickerRows(merged.attrNodes.items)) {
+          if (row.properties.some(p => ts.isSpreadAssignment(p) || ts.isComputedPropertyName(p.name))) continue
+          const keys = new Set(row.properties.map(p => p.name.text))
+          const missing = ['avatar', 'description'].filter(key => !keys.has(key))
+          if (missing.length) pushChecked(entityPickerFindings, 'entity-pickers', rel,
+            `ERROR ${rel}:${lineOf(sf, row)} EntityPicker 选项缺少 ${missing.join('、')}`)
+        }
+      }
+      if (['PageSection', 'DetailHeader', 'Empty', 'FormItem'].includes(canonical) && repeatsLabel(canonical, merged.props, node)) {
+        pushChecked(redundantCopy, 'redundant-copy', rel,
+          `ERROR ${rel}:${ln} ${canonical} 重复展示同一标题或字段名`)
+      }
 
       if (canonical === 'Upload') {
         if (!merged.present.has('files')) {
@@ -1234,13 +1412,8 @@ for (const file of cssFiles) {
 }
 
 console.log(`IMPORTS (${imported.size}): ${[...imported].sort().join(', ') || '(none)'}`)
-if (iconLibs.size > 1) {
-  pushChecked(
-    componentDowngrades,
-    'component-downgrade',
-    'package.json',
-    `ERROR icon-mixing: project mixes multiple icon libraries (${[...iconLibs].join(', ')}); standardize on one`,
-  )
+if (iconLibs.size) {
+  componentDowngrades.push(`ERROR icon-mixing: ${[...iconLibs].join(', ')}，图标统一从 lark-design 的 Icons 取用 IconMCP 成品`)
 }
 if (hasBaseSdk && imported.has('Shell') && !callsGetCurrentUser) {
   shellFindings.push('WARN  Base App SDK detected with <Shell>, but getCurrentUser() is not called — top-right account avatar may fall back to initials')
@@ -1275,11 +1448,13 @@ report('raw-controls', rawControls)
 report('upload-misuse', uploadFindings)
 report('bare-text-button', bareTextButtons)
 report('entity-pickers', entityPickerFindings)
+report('redundant-copy', redundantCopy)
 report('drawer-header-pattern', drawerHeaderFindings)
 report('hardcoded-colors', hardcodedColors)
 report('shell-usage', shellFindings)
 report('dot-separators', dotSeparators)
 report('component-downgrade', componentDowngrades)
+report('banned-icon', bannedIcons)
 if (modalFindings.length) report('modal-review', modalFindings)
 
 const hardErrors =
@@ -1288,10 +1463,33 @@ const hardErrors =
   uploadFindings.length +
   bareTextButtons.length +
   entityPickerFindings.filter((x) => x.startsWith('ERROR')).length +
+  redundantCopy.length +
   drawerHeaderFindings.filter((x) => x.startsWith('ERROR')).length +
   hardcodedColors.length +
   shellFindings.filter((x) => x.startsWith('ERROR')).length +
   dotSeparators.length +
-  componentDowngrades.filter((x) => x.startsWith('ERROR')).length
+  componentDowngrades.filter((x) => x.startsWith('ERROR')).length +
+  bannedIcons.length
 
-process.exitCode = hardErrors > 0 ? 1 : 0
+let failed = hardErrors > 0
+const accept = process.argv.indexOf('--buttons', 3)
+if (accept >= 0) {
+  try {
+    const matrix = process.argv[accept + 1] === '--matrix'
+    const args = process.argv.slice(accept + (matrix ? 2 : 1))
+    const withPlan = matrix && args[0] === '--plan'
+    const plan = withPlan ? JSON.parse(readFileSync(args[1], 'utf8')) : undefined
+    const files = withPlan ? args.slice(2) : args
+    if (!files.length) throw Error('缺少按钮实测文件')
+    for (const file of files) {
+      const { states, total } = verifyFile(file, matrix, plan)
+      console.log(`PASS  button-check: ${file}，${states} 个状态，${total} 条逐按钮实测`)
+    }
+  } catch (e) {
+    console.error('ERROR button-check:', e.message)
+    failed = true
+  }
+} else {
+  console.log('仅做源码巡检，未检查按钮位置。交付前执行 button-check.js，再用 --buttons 加载实测记录。')
+}
+process.exitCode = failed ? 1 : 0

@@ -295,3 +295,25 @@ test('网站什么是系列: URL 导入前先做分节图/图注/文末小字归
   assert.match(templateSource, /prefixHeadingRuns/, '分节标题必须转为文字编号标题');
   assert.match(templateSource, /footer-note/, '文末图源/作者小字必须有独立渲染分支');
 });
+
+test('上下标语义: foodtalks-site 保留 run.sup / run.sub 为 <sup> / <sub>', async () => {
+  const { default: siteTemplate } = await import('../public/js/templates/foodtalks-site.js');
+  const out = siteTemplate.processBlocks({
+    title: '益生菌实测',
+    blocks: [
+      {
+        k: 'txt',
+        runs: [
+          { type: 'txt', text: '活菌数达10' },
+          { type: 'txt', text: '7', sup: true },
+          { type: 'txt', text: 'CFU/g，溶解CO' },
+          { type: 'txt', text: '2', sub: true },
+          { type: 'txt', text: '降低。' },
+        ],
+      },
+    ],
+  }, { isRepost: false, context: { engineConfig: {} } });
+  const html = out.lines.join('\n');
+  assert.match(html, /10<sup>7<\/sup>CFU\/g/, '必须保留 <sup> 上标，不能剥成 107CFU/g');
+  assert.match(html, /CO<sub>2<\/sub>/, '必须保留 <sub> 下标');
+});

@@ -1,5 +1,5 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { GripVertical } from 'lucide-react'
+import { Icons } from 'lark-design'
 
 // 编辑器里共用的拖动：跟住指针（裁剪框平移也用）、按把手上下拖动排序（更多文章卡片、FoodTalks 拖尾片段）。
 
@@ -76,7 +76,7 @@ export function useDragSort(onMove: (key: string, to: number) => void) {
 export function DragGrip({ onPointerDown }: { onPointerDown: (event: ReactPointerEvent) => void }) {
   return (
     <span className="ed-grip" aria-label="拖动排序" onPointerDown={onPointerDown}>
-      <GripVertical aria-hidden />
+      <Icons.GripVertical aria-hidden />
     </span>
   )
 }

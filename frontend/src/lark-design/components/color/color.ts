@@ -72,8 +72,10 @@ export function resolveColor(color: string, scope?: Element): string | null {
 
 export const paintOf = (color: string) => (color.trim().startsWith('--') ? `var(${color.trim()})` : color)
 
-const HUES = ['R', 'O', 'Y', 'L', 'G', 'T', 'W', 'B', 'P', 'C']
 export const FEISHU_SWATCHES: string[][] = [
-  ['N00', 'N200', 'N300', 'N400', 'N500', 'N600', 'N700', 'N800', 'N900', 'N950'].map((n) => `--lark-${n}`),
-  ...[100, 300, 500, 700].map((level) => HUES.map((h) => `--lark-${h}${level}`)),
+  ['#ffffff', '#eff0f1', '#dee0e3', '#bbbfc4', '#8f959e', '#646a73', '#373c43', '#2b2f36', '#1f2329', '#0f1114'],
+  ['#fde2e2', '#feead2', '#faf1d1', '#eef6c6', '#d9f5d6', '#d5f6f2', '#d9f3fd', '#e1eaff', '#ece2fe', '#fdddef'],
+  ['#f98e8b', '#ffba6b', '#f7dc82', '#d2e76a', '#8ee085', '#64e8d6', '#7edafb', '#82a7fc', '#ad82f7', '#f57ac0'],
+  ['#f54a45', '#ff8800', '#ffc60a', '#b3d600', '#34c724', '#00d6b9', '#14c0ff', '#3370ff', '#7f3bf5', '#f01d94'],
+  ['#ac2f28', '#b26206', '#aa7803', '#667901', '#237b19', '#078372', '#037eaa', '#1c4cba', '#4e1ba7', '#9e1361'],
 ]

@@ -184,8 +184,47 @@ type publishJob struct {
 	HomeBanner publishHomeBanner `json:"home_banner,omitzero"`
 	// StatusCallback 资讯订阅登记的回调：状态（sync-status 那份摘要）每变一次推一次（publish_status_callback.go）。
 	StatusCallback statuscallback.Record `json:"status_callback,omitzero"`
-	CreatedAt      string                `json:"created_at"`
-	UpdatedAt      string                `json:"updated_at"`
+	publishJobEditInfo
+	// ManualPublishCallback 人工贴链接直发公开到正式站后推给资讯订阅的回执（publish_manual_callback.go）。
+	ManualPublishCallback statuscallback.Record `json:"manual_publish_callback,omitzero"`
+	// SelectionBasis 资讯订阅投递自动转载时随 site-sync 附带的选稿理由（≤140 字），用于在飞书通知卡直出。
+	SelectionBasis string `json:"selection_basis,omitempty"`
+	CreatedAt      string `json:"created_at"`
+	UpdatedAt      string `json:"updated_at"`
+}
+
+// publishEditSummary 编辑器改稿后的轻量化统计（不含正文 HTML），随 publish.job.status 增量回传给资讯订阅。
+type publishEditSummary struct {
+	ProofreadApplied int `json:"proofread_applied,omitempty"`
+	BlocksRemoved    int `json:"blocks_removed,omitempty"`
+	CharsDelta       int `json:"chars_delta,omitempty"`
+}
+
+func (s *publishEditSummary) isZero() bool {
+	return s == nil || (s.ProofreadApplied == 0 && s.BlocksRemoved == 0 && s.CharsDelta == 0)
+}
+
+// reprintEditBaseline 自动转载待审定稿时的基线，用来对比编辑修改了哪些字段与增减字数。
+type reprintEditBaseline struct {
+	Title       string   `json:"title,omitempty"`
+	Summary     string   `json:"summary,omitempty"`
+	CoverURL    string   `json:"cover_url,omitempty"`
+	Tags        []string `json:"tags,omitempty"`
+	CategoryKey string   `json:"category_key,omitempty"`
+	SourceName  string   `json:"source_name,omitempty"`
+	SourceType  int      `json:"source_type,omitempty"`
+	BodyText    string   `json:"body_text,omitempty"`
+	BodyMedia   []string `json:"body_media,omitempty"`
+	FooterHash  string   `json:"footer_hash,omitempty"`
+}
+
+// publishJobEditInfo 编辑器改稿记录（内嵌于 publishJob，JSON 平铺）。
+type publishJobEditInfo struct {
+	EditedBy        string               `json:"edited_by,omitempty"`
+	EditedByName    string               `json:"edited_by_name,omitempty"`
+	EditFields      []string             `json:"edit_fields,omitempty"`
+	EditSummary     *publishEditSummary  `json:"edit_summary,omitempty"`
+	ReprintBaseline *reprintEditBaseline `json:"reprint_baseline,omitempty"`
 }
 
 // risk 存在这一单上的风险结论（审核卡首屏、纯文本降级都按它）。

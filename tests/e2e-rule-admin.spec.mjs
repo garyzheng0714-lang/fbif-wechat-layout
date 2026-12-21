@@ -220,7 +220,7 @@ test.describe('规则后台 — 端到端覆盖', () => {
     await expect(editor.getByText(/引号单独成行/)).toBeVisible();
     await expect(previewBody(editor)).not.toContainText('请核对排版');
     await copyButton(editor).click();
-    await expect(copyButton(editor)).toHaveText('已复制', { timeout: 15000 });
+    await expect(copyButton(editor)).toHaveText('已复制正文', { timeout: 15000 });
     const copied = await readClipboard(editor);
     expect(copied.html).toContain('作者：小林');
     expect(copied.html + copied.text).not.toMatch(/引号单独成行|核对排版|品鉴小组/);
@@ -311,10 +311,12 @@ test.describe('规则后台 — 端到端覆盖', () => {
     await expect(previewBody(page)).not.toContainText('本文为FBIF食品饮料创新');
     await expect(previewBody(page)).not.toContainText('商务合作');
 
-    // 排版设置卡必须在文章顶部信息卡前面，首屏就能选拖尾方案
-    const settingsBox = await page.getByRole('region', { name: '排版设置' }).boundingBox();
+    // 无官网发稿权限时，排版设置默认折叠在文章顶部信息上方，展开后再切原创/转载
+    const settingsToggle = page.getByRole('button', { name: /排版设置/ });
     const metaBox = await page.getByRole('region', { name: '文章顶部信息' }).boundingBox();
-    expect(settingsBox.y).toBeLessThan(metaBox.y);
+    const settingsToggleBox = await settingsToggle.boundingBox();
+    expect(settingsToggleBox.y).toBeLessThan(metaBox.y);
+    expect(await settingsToggle.getAttribute('aria-expanded')).toBe('false');
 
     // 验证两张新入库的蓝底二维码真实加载解码（naturalWidth > 500）
     const qrDims = await previewBody(page).evaluate(root =>
@@ -328,7 +330,8 @@ test.describe('规则后台 — 端到端覆盖', () => {
       expect(qr.w, `${qr.src} 真实宽度应大于 500`).toBeGreaterThan(500);
     }
 
-    // 切到「转载」：项目推文按 tip_mode=repost_only 自动补出转载出处声明，同时保留两张项目二维码
+    // 展开「排版设置」再切到「转载」：项目推文按 tip_mode=repost_only 自动补出转载出处声明，同时保留两张项目二维码
+    await settingsToggle.click();
     const settingsRegion = page.getByRole('region', { name: '排版设置' });
     await settingsRegion.getByRole('radio', { name: '转载', exact: true }).locator('xpath=ancestor::label[1]').click();
     await expect(previewBody(page)).toContainText('本文为转载文章');

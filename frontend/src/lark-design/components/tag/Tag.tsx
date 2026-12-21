@@ -1,4 +1,4 @@
-import { X } from 'lucide-react'
+import { Close } from '../../icons'
 import type { HTMLAttributes, MouseEvent, ReactNode } from 'react'
 import { cx } from '../../cx'
 import { iconNode } from '../icon/icon'
@@ -38,7 +38,25 @@ export function Tag({ color = 'neutral', variant, size = 'md', shape = 'rect', i
     >
       {icon != null && iconNode(icon, 'lark-tag__status-icon')}
       {children != null && <div className={cx('lark-tag__content', icon != null && 'lark-tag__content-has-icon', 'lark-textOverflow')}>{children}</div>}
-      {closable && iconNode(<X />, 'lark-tag__close-icon', { onClick: (event) => !disabled && onClose?.(event) })}
+      {closable &&
+        iconNode(
+          <button
+            type="button"
+            disabled={disabled}
+            aria-label={typeof children === 'string' || typeof children === 'number' ? `删除${children}` : '删除'}
+            onMouseDown={(event) => {
+              event.preventDefault()
+              event.stopPropagation()
+            }}
+            onClick={(event) => {
+              event.stopPropagation()
+              if (!disabled) onClose?.(event)
+            }}
+          >
+            <Close size="1em" aria-hidden />
+          </button>,
+          'lark-tag__close-icon',
+        )}
     </span>
   )
 }

@@ -1,5 +1,9 @@
 .lark-notification {
   zoom: 1;
+  font-size: 14px;
+  line-height: 1.5715;
+  max-width: 100%;
+  width: fit-content;
   border-radius: 8px;
   box-shadow: var(--lark-shadow-s5-down);
   box-sizing: border-box;
@@ -135,13 +139,13 @@
 }
 
 .lark-notification .lark-notification__notice-content {
-  background: var(--lark-bg-body);
+  background: var(--lark-bg-float);
   border: 1px solid var(--lark-line-border-card);
   border-left: none;
   border-radius: 8px;
   box-sizing: border-box;
   color: var(--lark-text-title);
-  display: inline-block;
+  display: block;
   padding: 24px 24px 24px 28px;
   position: relative;
   width: 420px;
@@ -156,6 +160,11 @@
   font-weight: 500;
   font-size: 16px;
   line-height: 24px;
+}
+
+.lark-notification .lark-notification__notice-with-icon .lark-notification__notice-btn,
+.lark-notification .lark-notification__notice-with-icon .lark-notification__notice-operation {
+  margin-right: -16px;
 }
 
 @media (max-width: 639.98px) {

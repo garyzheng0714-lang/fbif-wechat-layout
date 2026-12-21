@@ -1,4 +1,4 @@
-import { ChevronsLeft, ChevronsRight } from 'lucide-react'
+import { ChevronsLeft, ChevronsRight } from '../../icons'
 import type { CSSProperties, HTMLAttributes, ReactNode, Ref } from 'react'
 import { cx } from '../../cx'
 import { useControlled } from '../../useControlled'

@@ -304,7 +304,7 @@ func TestOpsReprintAutomaticToFakeProduction(t *testing.T) {
 		t.Fatalf("自动转载失败 %s %s %+v reviewed=%s risk=%s eligible=%v attempts=%d sent=%s card=%s", j.Stage, j.Error, j.opsRecord, j.ReviewedBy, j.RiskLevel, j.AutoPublishEligible, j.NotificationAttempts, j.NotificationSentAt, j.ReviewCardMsgID)
 	}
 	card, _ := json.Marshal(buildReviewBatchCard([]publishJob{j}))
-	if !strings.Contains(string(card), "已自动发布") || !strings.Contains(string(card), "下线原因") {
+	if !strings.Contains(string(card), "已自动发布") || !strings.Contains(string(card), "打开官网文章") || strings.Contains(string(card), "下线原因") {
 		t.Fatal(string(card))
 	}
 	for _, reason := range []string{"", "invalid"} {
@@ -337,14 +337,14 @@ func TestOpsReprintUnpublishWithoutDeadline(t *testing.T) {
 			j = agePublishedJob(t, env, j.ID, age)
 			for _, card := range []map[string]any{buildReviewBatchCard([]publishJob{j}), buildReviewDoneCard(j)} {
 				body := cardJSON(t, card)
-				for _, want := range []string{"下线不限时间", "请选择下线原因", `"required":true`, `"action":"unpublish"`, publishLifecycleCardVersion(j)} {
+				for _, want := range []string{"已自动发布", "打开官网文章"} {
 					if !strings.Contains(body, want) {
 						t.Fatalf("卡片缺少 %s：%s", want, body)
 					}
 				}
-				for _, wrong := range []string{"可下线至", "窗口", "未开启"} {
+				for _, wrong := range []string{"可下线至", "窗口", "未开启", "请选择下线原因", `"action":"unpublish"`} {
 					if strings.Contains(body, wrong) {
-						t.Fatalf("自动稿卡片仍写了 %s", wrong)
+						t.Fatalf("自动稿纯状态卡片仍写了 %s", wrong)
 					}
 				}
 			}

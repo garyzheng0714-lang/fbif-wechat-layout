@@ -79,13 +79,13 @@
 
 .lark-cascader__menu__option {
   align-items: center;
-  background: var(--lark-bg-body);
+  background: transparent;
   border-radius: 4px;
   box-sizing: border-box;
   color: var(--lark-text-title);
   cursor: pointer;
   display: flex;
-  margin: 1px 3px;
+  margin: 4px 3px;
   padding: 4px 8px;
   transition: all 0.12s cubic-bezier(0.34, 0.69, 0.1, 1);
 }
@@ -108,13 +108,13 @@
 }
 
 .lark-cascader__menu__option-disabled {
-  background: var(--lark-bg-body);
+  background: transparent;
   color: var(--lark-text-disabled);
   cursor: not-allowed;
 }
 
 .lark-cascader__menu__option-disabled:hover {
-  background: var(--lark-bg-body);
+  background: transparent;
 }
 
 .lark-cascader__menu__option__checkbox {
@@ -151,6 +151,10 @@
   width: 1em;
 }
 
+.lark-cascader__menu {
+  background: var(--lark-bg-float);
+}
+
 @media (max-width: 639.98px) {
   .lark-cascader__menu {
     max-width: calc(100vw - 16px);
@@ -159,5 +163,6 @@
 
   .lark-cascader__menu__level {
     flex-shrink: 0;
+    width: 144px;
   }
 }

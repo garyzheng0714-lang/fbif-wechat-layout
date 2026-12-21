@@ -1,7 +1,8 @@
 import { isImeEvent } from '../../useInputWidth'
-import { Clock } from 'lucide-react'
+import { Clock } from '../../icons'
 import { useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type MouseEvent } from 'react'
 import { useControlled } from '../../useControlled'
+import { useFieldSize } from '../form/sizeContext'
 import { List } from '../list/List'
 import { pickerTrigger } from '../picker/trigger'
 import { usePopup, type PopupControl } from '../popup/usePopup'
@@ -35,7 +36,7 @@ export function TimePicker({
   allowClear = true,
   showNow = true,
   disabled = false,
-  size = 'md',
+  size: sizeProp,
   error = false,
   placement = 'bottomLeft',
   hourStep,
@@ -46,6 +47,7 @@ export function TimePicker({
   style,
   ...control
 }: TimePickerProps) {
+  const size = useFieldSize(sizeProp)
   const [value, setValue] = useControlled(valueProp, defaultValue, onChange)
   const units = unitsOf(format)
   const steps = { hourStep, minuteStep, secondStep }
@@ -145,7 +147,7 @@ export function TimePicker({
   })
 
   const panel = (
-    <List ref={panelRef} className="lark-picker__list__box" style={{ maxHeight: 'var(--lark-popup-max-height, calc(100dvh - 16px))', overflow: 'auto', padding: 0 }}>
+    <List ref={panelRef} className="lark-picker__list__box lark-time-panel-box" style={{ maxHeight: 'var(--lark-popup-max-height, calc(100dvh - 16px))', overflow: 'auto', padding: 0 }}>
       <TimePanel
         units={units}
         value={draft}

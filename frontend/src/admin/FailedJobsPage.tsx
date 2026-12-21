@@ -1,7 +1,6 @@
 import { useState } from 'react'
-import { Button, Popconfirm, Space, Table, Tag, openToast } from 'lark-design'
+import { Button, Icons, Popconfirm, Space, Table, Tag, openToast } from 'lark-design'
 import { AdminShellPage } from './AdminShellPage'
-import { ExternalLink, RotateCcw, RotateCw, X } from 'lucide-react'
 import { api, errorText, useApiResource } from '../lib/api'
 import { EmptyState, PageState, adminErrors } from './common'
 
@@ -75,7 +74,7 @@ export function FailedJobsPage() {
       extra={
         <Space size={8} align="center">
           {jobs.length > 0 && <Tag color="error">{jobs.length} 篇</Tag>}
-          <Button icon={<RotateCw />} loading={loading && jobs.length > 0} onClick={() => void load()}>
+          <Button icon={<Icons.Refresh />} loading={loading && jobs.length > 0} onClick={() => void load()}>
             刷新
           </Button>
         </Space>
@@ -107,7 +106,7 @@ export function FailedJobsPage() {
                 render: (_, job) => (
                   <span className="admin-row-actions">
                     {job.source_url && (
-                      <Button size="sm" icon={<ExternalLink />} href={job.source_url} target="_blank" rel="noopener noreferrer">
+                      <Button size="sm" icon={<Icons.ExternalLink />} href={job.source_url} target="_blank" rel="noopener noreferrer">
                         原文
                       </Button>
                     )}
@@ -120,13 +119,13 @@ export function FailedJobsPage() {
                         cancelText="留着"
                         onConfirm={() => act(job, 'abandon')}
                       >
-                        <Button size="sm" color="danger" icon={<X />} disabled={pendingID !== 0}>
+                        <Button size="sm" color="danger" icon={<Icons.Close />} disabled={pendingID !== 0}>
                           放弃
                         </Button>
                       </Popconfirm>
                     )}
                     {job.retryable && (
-                      <Button size="sm" variant="filled" color="primary" icon={<RotateCcw />} loading={pendingID === job.id} disabled={pendingID !== 0 && pendingID !== job.id} onClick={() => void act(job, 'retry')}>
+                      <Button size="sm" variant="filled" color="primary" icon={<Icons.RotateCcw />} loading={pendingID === job.id} disabled={pendingID !== 0 && pendingID !== job.id} onClick={() => void act(job, 'retry')}>
                         重试
                       </Button>
                     )}

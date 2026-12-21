@@ -1,4 +1,4 @@
-import { ChevronRight, ChevronsLeft, ChevronsRight, Menu as MenuIcon, Search as SearchIcon } from 'lucide-react'
+import { ChevronRight, ChevronsLeft, ChevronsRight, Menu as MenuIcon, Search as SearchIcon } from '../../icons'
 import { Fragment, useMemo } from 'react'
 import { cx } from '../../cx'
 import { Drawer } from '../drawer/Drawer'
@@ -46,7 +46,7 @@ export function DocsShell({ tree, narrow, drawerOpen, setDrawerOpen, brand, sear
         )
         if (!hasKids) return <Fragment key={item.key}>{row}</Fragment>
         return (
-          <div key={item.key} role="none">
+          <div key={item.key} className={`${D}__branch`} role="none">
             {row}
             {open && (
               <div role="group" className={`${D}__children`}>

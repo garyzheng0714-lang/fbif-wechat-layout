@@ -1,6 +1,7 @@
-import { Check, ChevronRight, X } from 'lucide-react'
+import { Check, ChevronRight, Close } from '../../icons'
 import { Children, isValidElement, useRef, type CSSProperties, type HTMLAttributes, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import { cx } from '../../cx'
+import { useMediaQuery } from '../../useMediaQuery'
 import { iconNode } from '../icon/icon'
 
 export type StepStatus = 'wait' | 'process' | 'finish' | 'error'
@@ -21,6 +22,8 @@ export interface StepsProps extends Omit<HTMLAttributes<HTMLDivElement>, 'onChan
   status?: StepStatus
   direction?: 'horizontal' | 'vertical'
   labelPlacement?: 'horizontal' | 'vertical'
+  responsive?: boolean
+  finishTone?: 'primary' | 'success'
   type?: 'default' | 'navigation' | 'dot'
   showIcon?: boolean
   onChange?: (current: number) => void
@@ -29,6 +32,8 @@ export interface StepsProps extends Omit<HTMLAttributes<HTMLDivElement>, 'onChan
   children?: ReactNode
   ref?: Ref<HTMLDivElement>
 }
+
+const NARROW = '(max-width: 639.98px)'
 
 export function Step(props: StepProps) {
   void props
@@ -42,6 +47,8 @@ export function Steps({
   status = 'process',
   direction = 'horizontal',
   labelPlacement = 'horizontal',
+  responsive = true,
+  finishTone = 'primary',
   type = 'default',
   showIcon: showIconProp,
   onChange,
@@ -52,9 +59,11 @@ export function Steps({
   ...rest
 }: StepsProps) {
   const steps: StepProps[] = items ?? Children.toArray(children).filter(isValidElement).map((el) => el.props as StepProps)
-  const vertical = direction === 'vertical'
   const dot = type === 'dot'
   const navigation = type === 'navigation'
+  const narrow = useMediaQuery(NARROW)
+  const layout = direction === 'vertical' || (responsive && narrow && !navigation) ? 'vertical' : 'horizontal'
+  const vertical = layout === 'vertical'
   const label = vertical ? 'horizontal' : dot ? 'vertical' : labelPlacement
   const containers = useRef<(HTMLDivElement | null)[]>([])
 
@@ -88,11 +97,12 @@ export function Steps({
       {...rest}
       className={cx(
         'lark-steps',
-        `lark-steps--${direction}`,
+        `lark-steps--${layout}`,
         `lark-steps--label-${label}`,
         dot && 'lark-steps--dot',
         navigation && 'lark-steps--navigation',
         vertical && !dot && 'lark-steps--vertical-icon',
+        finishTone === 'success' && 'lark-steps--finish-success',
         className,
       )}
       style={style}
@@ -110,7 +120,7 @@ export function Steps({
           <span className={cx('lark-steps__icon', 'lark-steps--include-icon')}>{iconNode(step.icon)}</span>
         ) : (
           <span className="lark-steps__icon">
-            {s === 'finish' ? iconNode(<Check />) : s === 'error' ? iconNode(<X />) : i + 1}
+            {s === 'finish' ? iconNode(<Check />) : s === 'error' ? iconNode(<Close />) : i + 1}
           </span>
         )
         const title = (

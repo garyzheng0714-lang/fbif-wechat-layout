@@ -1,5 +1,5 @@
-import { ArrowLeft, ChevronRight } from 'lucide-react'
-import { type ComponentProps, Fragment, useMemo } from 'react'
+import { ArrowLeft, ChevronRight } from '../../icons'
+import { type ComponentProps, Fragment, type ReactNode, useMemo } from 'react'
 import { cx } from '../../cx'
 import { Avatar } from '../avatar/Avatar'
 import { Breadcrumb } from '../breadcrumb/Breadcrumb'
@@ -72,10 +72,11 @@ export function useStandardTreeRows(cls: string, rowProps: ShellNav['row'], arro
   )
 }
 
-export function TipButton({ label, tipAt, ...rest }: Omit<ComponentProps<'button'>, 'type' | 'aria-label'> & { label?: string; tipAt?: PopupPlacement }) {
+export function TipButton({ label, tooltip, tipAt, ...rest }: Omit<ComponentProps<'button'>, 'type' | 'aria-label'> & { label?: string; tooltip?: ReactNode; tipAt?: PopupPlacement }) {
   const button = <button {...rest} type="button" aria-label={label} />
-  return label ? (
-    <Tooltip title={label} placement={tipAt}>
+  const tip = tooltip ?? label
+  return tip ? (
+    <Tooltip title={tip} placement={tipAt}>
       {button}
     </Tooltip>
   ) : (
@@ -85,7 +86,7 @@ export function TipButton({ label, tipAt, ...rest }: Omit<ComponentProps<'button
 
 export function IconAction({ action, ...where }: Where & { action: Exclude<ShellAction, 'divider'> }) {
   const button = (
-    <TipButton className={`${where.cls}__action`} label={action.label} tipAt={where.tipAt} onClick={action.onClick}>
+    <TipButton className={`${where.cls}__action`} label={action.label} tooltip={action.tooltip} tipAt={where.tipAt} disabled={action.disabled} onClick={action.onClick}>
       {iconNode(action.icon, `${where.cls}__action-icon`)}
       {action.dot && <span className={`${where.cls}__action-dot`} />}
     </TipButton>

@@ -1,6 +1,7 @@
 import { isImeEvent } from '../../useInputWidth'
-import { Search as SearchIcon } from 'lucide-react'
+import { Search as SearchIcon } from '../../icons'
 import { cx } from '../../cx'
+import { useFieldSize } from '../form/sizeContext'
 import { Input, type InputProps } from '../input/Input'
 
 const searchIcon = <SearchIcon />
@@ -10,7 +11,8 @@ export interface SearchProps extends Omit<InputProps, 'prefix' | 'allowClear'> {
   onSearch?: (value: string) => void
 }
 
-export function Search({ shape = 'square', size = 'md', error, onSearch, onChange, onKeyDown, className, ...rest }: SearchProps) {
+export function Search({ shape = 'square', size: sizeProp, error, onSearch, onChange, onKeyDown, className, ...rest }: SearchProps) {
+  const size = useFieldSize(sizeProp)
   return (
     <Input
       {...rest}

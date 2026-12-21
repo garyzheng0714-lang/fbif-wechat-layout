@@ -39,6 +39,11 @@ export type ShellAction =
       icon: ReactNode
       label: string
       dot?: boolean
+      pill?: ReactNode
+      tooltip?: ReactNode
+      tone?: 'default' | 'danger' | 'primary'
+      disabled?: boolean
+      loading?: boolean
       onClick?: () => void
       menu?: MenuProps
     }
@@ -80,6 +85,7 @@ export interface ShellProps {
   children?: ReactNode
   railTone?: 'dark' | 'light'
   sidebarHeader?: ReactNode
+  sidebarFooter?: ReactNode
   headerExtra?: ReactNode
   headerCenter?: ReactNode
   onBack?: () => void

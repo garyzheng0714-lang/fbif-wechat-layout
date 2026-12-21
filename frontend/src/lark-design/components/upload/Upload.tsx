@@ -1,4 +1,4 @@
-import { CircleAlert, File as FileIcon, FileImage, FileText, Plus } from 'lucide-react'
+import { AlertCircle, File as FileIcon, FileImage, FileSpreadsheet, FileText, FileZip, Plus } from '../../icons'
 import { useRef, useState } from 'react'
 import type { ClipboardEvent, DragEvent, KeyboardEvent, ReactNode } from 'react'
 import { cx } from '../../cx'
@@ -28,12 +28,24 @@ export interface UploadFileListProps {
   onItemClick?: (file: UploadFile) => void
   itemLabel?: (file: UploadFile) => string
   operations?: UploadOperation[] | ((file: UploadFile) => UploadOperation[])
+  trailing?: ReactNode
   className?: string
 }
 
 const IMAGE = /\.(png|jpe?g|gif|webp|bmp|svg|heic|heif|avif)$/i
-const DOC = /\.(pdf|docx?|txt|md|rtf|xlsx?|csv|pptx?|pages|numbers|key)$/i
-const defaultIcon = (name: string) => (IMAGE.test(name) ? <FileImage /> : DOC.test(name) ? <FileText /> : <FileIcon />)
+const PDF = /\.pdf$/i
+const SHEET = /\.(xlsx?|csv|numbers)$/i
+const DOC = /\.(docx?|txt|md|rtf|pptx?|pages|key)$/i
+const ARCHIVE = /\.(zip|rar|7z|tar|gz)$/i
+
+function defaultFileIcon(name: string): { icon: ReactNode; tone: string } {
+  if (PDF.test(name)) return { icon: <FileText />, tone: 'lark-upload-file-icon--pdf' }
+  if (SHEET.test(name)) return { icon: <FileSpreadsheet />, tone: 'lark-upload-file-icon--sheet' }
+  if (IMAGE.test(name)) return { icon: <FileImage />, tone: 'lark-upload-file-icon--image' }
+  if (DOC.test(name)) return { icon: <FileText />, tone: 'lark-upload-file-icon--doc' }
+  if (ARCHIVE.test(name)) return { icon: <FileZip />, tone: 'lark-upload-file-icon--archive' }
+  return { icon: <FileIcon />, tone: 'lark-upload-file-icon--default' }
+}
 
 const pressKeys = (run: () => void) => (e: KeyboardEvent) => {
   if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return
@@ -67,13 +79,15 @@ function OperationIcon({ op, file }: { op: UploadOperation; file: UploadFile }) 
   )
 }
 
-export function UploadFileList({ type = 'text', files, onItemClick, itemLabel, operations, className }: UploadFileListProps) {
+export function UploadFileList({ type = 'text', files, onItemClick, itemLabel, operations, trailing, className }: UploadFileListProps) {
   return (
     <div className={cx('lark-upload-file-list', className)}>
       {files.map((file) => {
         const status = file.status ?? 'success'
         const ops = (typeof operations === 'function' ? operations(file) : operations ?? []).map((op) => <OperationIcon key={op.key} op={op} file={file} />)
-        const icon = file.icon ?? defaultIcon(file.name)
+        const fallback = defaultFileIcon(file.name)
+        const icon = file.icon ?? fallback.icon
+        const tone = file.icon ? undefined : fallback.tone
         const clickable = onItemClick
           ? {
               role: 'button',
@@ -92,10 +106,10 @@ export function UploadFileList({ type = 'text', files, onItemClick, itemLabel, o
                   <img src={file.url} alt="" />
                 </div>
               ) : (
-                <div className="lark-upload-item-preview-icon">{iconNode(icon)}</div>
+                <div className={cx('lark-upload-item-preview-icon', tone)}>{iconNode(icon)}</div>
               )}
               <div className="lark-upload-card-item__info">
-                {status === 'error' ? iconNode(<CircleAlert />, 'lark-upload-card-item__info-icon lark-upload-item-error-icon') : iconNode(icon, 'lark-upload-card-item__info-icon')}
+                {status === 'error' ? iconNode(<AlertCircle />, 'lark-upload-card-item__info-icon lark-upload-item-error-icon') : iconNode(icon, cx('lark-upload-card-item__info-icon', tone))}
                 <span className="lark-upload-card-item__info-name" title={file.name}>
                   {file.name}
                 </span>
@@ -114,7 +128,7 @@ export function UploadFileList({ type = 'text', files, onItemClick, itemLabel, o
         return (
           <div key={file.uid} {...clickable} className={cls}>
             <div className="lark-upload-item-container">
-              {iconNode(icon, 'lark-upload-item-icon')}
+              {iconNode(icon, cx('lark-upload-item-icon', tone))}
               <div className="lark-upload-item-info">
                 <div className="lark-upload-item-info-name" style={ONE_LINE} title={file.name}>
                   {file.name}
@@ -132,6 +146,7 @@ export function UploadFileList({ type = 'text', files, onItemClick, itemLabel, o
           </div>
         )
       })}
+      {trailing}
     </div>
   )
 }
@@ -155,6 +170,7 @@ export interface UploadProps extends Omit<UploadFileListProps, 'files' | 'classN
   multiple?: boolean
   disabled?: boolean
   onSelect: (files: File[]) => void
+  onReject?: (files: File[]) => void
   className?: string
 }
 
@@ -213,7 +229,7 @@ function clipboardFiles(e: ClipboardEvent): File[] {
   return raw.map((f, i) => normalizePastedFile(f, i))
 }
 
-export function Upload({ drag, paste, children, accept, multiple, disabled, onSelect, files, className, ...list }: UploadProps) {
+export function Upload({ drag, paste, children, accept, multiple, disabled, onSelect, onReject, files, className, ...list }: UploadProps) {
   const input = useRef<HTMLInputElement>(null)
   const focusCatcher = useRef<HTMLInputElement>(null)
   const [over, setOver] = useState(false)
@@ -224,7 +240,9 @@ export function Upload({ drag, paste, children, accept, multiple, disabled, onSe
   }
   const take = (picked: File[]) => {
     const ok = picked.filter((f) => accepts(f, accept))
+    const rejected = picked.filter((f) => !accepts(f, accept))
     if (ok.length) onSelect(multiple ? ok : ok.slice(0, 1))
+    if (rejected.length) onReject?.(rejected)
   }
   const handlePaste = (e: ClipboardEvent) => {
     if (disabled) return
@@ -332,6 +350,30 @@ export function Upload({ drag, paste, children, accept, multiple, disabled, onSe
             )}
           </button>
         </div>
+      </div>
+    )
+  }
+
+  if (!drag && !children && list.type === 'picture') {
+    const triggerTile = (
+      <Tooltip title="上传图片">
+        <div
+          role="button"
+          tabIndex={disabled ? -1 : 0}
+          aria-label="上传图片"
+          aria-disabled={disabled || undefined}
+          className={cx('lark-upload-picture-upload-trigger', disabled ? 'lark-upload-picture-upload-trigger--disabled' : 'lark-upload-picture-upload-trigger--active')}
+          onClick={pick}
+          onKeyDown={pressKeys(pick)}
+        >
+          {iconNode(<Plus />)}
+        </div>
+      </Tooltip>
+    )
+    return (
+      <div className={cx('lark-upload', disabled && 'lark-upload--disabled', className)}>
+        {fileInput}
+        <UploadFileList {...list} files={files ?? []} trailing={triggerTile} />
       </div>
     )
   }

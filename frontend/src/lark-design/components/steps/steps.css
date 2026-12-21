@@ -606,6 +606,19 @@
   height: calc(100% - 9px);
 }
 
+.lark-steps--finish-success .lark-steps__item--finish .lark-steps__icon {
+  background-color: var(--lark-function-success-500);
+  border-color: var(--lark-function-success-500);
+  color: var(--lark-static-white);
+}
+
+.lark-steps--finish-success .lark-steps__item--finish .lark-steps__icon .lark-steps__icon-dot,
+.lark-steps--finish-success .lark-steps__item--finish .lark-steps__item-tail,
+.lark-steps--finish-success .lark-steps__item--finish .lark-steps__item-title::after,
+.lark-steps--finish-success .lark-steps__item--finish .lark-steps__item-icon::after {
+  background-color: var(--lark-function-success-500);
+}
+
 @media (max-width: 1023.98px) {
   .lark-steps--horizontal {
     max-width: 100%;

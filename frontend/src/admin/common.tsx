@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Avatar, Button, Empty, Input, Loading, Notice, Select, Space, Tag, Textarea, openConfirm, openToast } from 'lark-design'
-import { RotateCcw, RotateCw, Save } from 'lucide-react'
+import { Avatar, Button, Empty, Icons, Input, Loading, Notice, Select, Space, Tag, Textarea, openConfirm, openToast } from 'lark-design'
 import { errorText, type ErrorTexts } from '../lib/api'
 import { sitePath } from '../lib/kernel'
 import { setLeaveGuard } from '../lib/route'
@@ -44,11 +43,11 @@ export function SaveBar({
     <Space size={8} align="center">
       {dirty > 0 && <Tag color="warning">{dirty} 处没保存</Tag>}
       {dirty > 0 && onDiscard && (
-        <Button icon={<RotateCcw />} disabled={busy} onClick={onDiscard}>
+        <Button icon={<Icons.RotateCcw />} disabled={busy} onClick={onDiscard}>
           撤销改动
         </Button>
       )}
-      <Button variant="filled" color="primary" icon={<Save />} loading={busy} disabled={disabled} onClick={onSave}>
+      <Button variant="filled" color="primary" icon={<Icons.Check />} loading={busy} disabled={disabled} onClick={onSave}>
         {label}
       </Button>
     </Space>
@@ -147,7 +146,7 @@ export function PageState({ loading, error, onRetry, children }: { loading: bool
         title={error}
         action={
           onRetry && (
-            <Button size="sm" icon={<RotateCw />} onClick={onRetry}>
+            <Button size="sm" icon={<Icons.Refresh />} onClick={onRetry}>
               重新读取
             </Button>
           )

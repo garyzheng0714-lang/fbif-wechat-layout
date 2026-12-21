@@ -178,7 +178,7 @@ func (j publishJob) retiredOps() bool {
 func (j flashJob) retiredOps() bool { return j.target() != foodTalksMain.name }
 
 func (j publishJob) mainArticle() bool {
-	return publishJobOnMainSite(j) && !reprintOpsLine.owns(j)
+	return publishJobOnMainSite(j) && !reprintOpsLine.owns(j) && j.Flow != publishFlowManualEditor
 }
 
 // sites 流水线的客户端工厂：正式站的都挂流水线的凭证健康。

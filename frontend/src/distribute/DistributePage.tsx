@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ExternalLink } from 'lucide-react'
-import { Button, Empty, Illustration, Loading, ShellPage, openToast, type IllustrationScene } from 'lark-design'
+import { Button, Empty, Icons, Illustration, Loading, ShellPage, openToast, type IllustrationScene } from 'lark-design'
 import { errorText, isOffline, type ApiError } from '../lib/api'
 import { PlatformSection } from './PlatformSection'
 import { LINK_ERRORS, loadView, readLink, saveDraft, uploadCover } from './request'
@@ -220,7 +219,7 @@ export function DistributePage({ search }: { search: string }) {
       title={`#${job.id} ${job.title || ''}`.trim()}
       extra={
         job.site_url ? (
-          <Button size="sm" icon={<ExternalLink />} iconPosition="end" href={job.site_url} target="_blank">
+          <Button size="sm" icon={<Icons.ExternalLink />} iconPosition="end" href={job.site_url} target="_blank">
             FoodTalks
           </Button>
         ) : undefined

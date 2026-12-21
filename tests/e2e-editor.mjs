@@ -10,7 +10,7 @@ export { BASE };
 export const E2E_USER = { username: 'e2e', name: 'E2E 测试账号' };
 
 // 复制键的字跟着复制结果变（editor-session.js setCopyFeedback）：按这些字认同一个键。
-const COPY_LABELS = /^(复制全文|已复制.*|复制失败|规则未就绪|请重新导入|图片准备中|图片需重试)$/;
+const COPY_LABELS = /^(复制全文|复制正文|已复制.*|复制失败|规则未就绪|请重新导入|图片准备中|图片需重试)$/;
 
 export async function newEditorContext(browser, {
   width = 1440,
@@ -43,7 +43,7 @@ export async function openEditor(page, path = '/mp/fbif') {
 
 export const importBox = page => page.getByRole('textbox', { name: '导入内容' });
 export const copyButton = page => page.getByRole('button', { name: COPY_LABELS });
-/** FoodTalks 编辑器复制键旁边的下拉键，点开是「复制 HTML」。 */
+/** FoodTalks 有发稿权限编辑顶栏组合按钮旁边的下拉键，点开是「复制正文」。 */
 export const moreCopyButton = page => page.getByRole('button', { name: '更多复制方式' });
 /** 编辑器左栏（账号、导入框、进度和提示都在这里）。 */
 export const importPanel = page => page.getByRole('main').getByRole('complementary');

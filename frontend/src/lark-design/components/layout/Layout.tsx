@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, PanelLeftOpen, PanelRightOpen } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from '../../icons'
 import { Children, isValidElement, type CSSProperties, type HTMLAttributes, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import { cx } from '../../cx'
 import { useControlled } from '../../useControlled'
@@ -102,6 +102,7 @@ export function LayoutSider({
   const zeroTrigger = showTrigger && collapsedWidth === 0
   const label = isCollapsed ? '展开侧栏' : '收起侧栏'
   const arrow = isCollapsed !== right ? <ChevronRight /> : <ChevronLeft />
+  const zeroArrow = isCollapsed !== right ? <ChevronsRight /> : <ChevronsLeft />
 
   return (
     <aside
@@ -129,7 +130,7 @@ export function LayoutSider({
               onClick={toggle}
               onKeyDown={onKey}
             >
-              {trigger ?? iconNode(right ? <PanelRightOpen /> : <PanelLeftOpen />)}
+              {trigger ?? iconNode(zeroArrow)}
             </span>
           ) : (
             <div

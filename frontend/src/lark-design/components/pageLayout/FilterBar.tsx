@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp } from 'lucide-react'
+import { ChevronDown, ChevronUp } from '../../icons'
 import { useState, type CSSProperties, type HTMLAttributes, type ReactNode, type Ref } from 'react'
 import { cx } from '../../cx'
 import { Button } from '../button/Button'

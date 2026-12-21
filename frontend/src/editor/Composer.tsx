@@ -1,6 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
-import { FileText, Upload as UploadIcon } from 'lucide-react'
-import { Button, List, ListEmpty, ListItem, Notice, Textarea, Upload } from 'lark-design'
+import { Button, Icons, List, ListEmpty, ListItem, Notice, Textarea, Upload } from 'lark-design'
 import type { EditorController, EditorState } from './controller'
 import type { FeishuPanel } from './kernel'
 
@@ -87,7 +86,7 @@ export function Composer({ ctl, state }: { ctl: EditorController; state: EditorS
         <Upload
           className="ed-composer-drop"
           accept={chrome.formats.join(',')}
-          drag={{ icon: <UploadIcon />, title: '松开导入', description: '支持 Word、Markdown 文件' }}
+          drag={{ icon: <Icons.Upload />, title: '松开导入', description: '支持 Word、Markdown 文件' }}
           onSelect={files => {
             setDragging(false)
             ctl.uploadFiles(files)
@@ -153,7 +152,7 @@ function FeishuResults({ ctl, panel }: { ctl: EditorController; panel: FeishuPan
           key={doc.url || i}
           role="option"
           aria-selected={i === panel.activeIndex}
-          icon={<FileText />}
+          icon={<Icons.FileText />}
           title={doc.title || '未命名文档'}
           description={[doc.owner_name, doc.modified_label].filter(Boolean).join('，')}
           active={i === panel.activeIndex}

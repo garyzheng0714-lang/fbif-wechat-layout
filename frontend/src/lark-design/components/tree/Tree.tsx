@@ -1,4 +1,4 @@
-import { Check, ChevronRight } from 'lucide-react'
+import { Check, ChevronRight } from '../../icons'
 import {
   useId,
   useImperativeHandle,
@@ -331,7 +331,7 @@ export function Tree({
                       showLine
                         ? {
                             alignSelf: 'stretch',
-                            margin: '-5px 0',
+                            margin: '-6px 0',
                             background: 'linear-gradient(var(--lark-line-divider-default), var(--lark-line-divider-default)) no-repeat 7px 0 / 1px 100%',
                           }
                         : undefined

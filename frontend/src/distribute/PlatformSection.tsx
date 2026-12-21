@@ -1,10 +1,10 @@
 import { useRef, useState } from 'react'
-import { ExternalLink, ImageUp } from 'lucide-react'
 import {
   Avatar,
   Button,
   Form,
   FormItem,
+  Icons,
   Notice,
   PageSection,
   Popconfirm,
@@ -86,7 +86,7 @@ function readOnlyBody(platform: Platform, articleTitle: string) {
       {platform.reason && <Notice type={NOTICE_TYPE[platform.tone] ?? 'info'}>{platform.reason}</Notice>}
       {link && (
         <div>
-          <Button size="sm" icon={<ExternalLink />} iconPosition="end" href={link.href} target="_blank">
+          <Button size="sm" icon={<Icons.ExternalLink />} iconPosition="end" href={link.href} target="_blank">
             {link.text}
           </Button>
         </div>
@@ -197,7 +197,7 @@ function EditForm({ platform, draft, onDraft, onSave, onUpload }: Pick<Props, 'p
               accept="image/*"
               disabled={draft.uploading}
               drag={{
-                icon: draft.uploading ? <SpinIcon /> : <ImageUp />,
+                icon: draft.uploading ? <SpinIcon /> : <Icons.Upload />,
                 title: draft.uploading ? '正在上传…' : '上传图片',
                 description: draft.uploading ? undefined : platform.cover_min_width ? `点选、拖入或粘贴，至少 ${platform.cover_min_width}×${platform.cover_min_height}` : '点选、拖入或粘贴',
               }}

@@ -1,10 +1,10 @@
-import { Search, X } from 'lucide-react'
+import { Close, Search } from '../../icons'
 import { useId, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { cx } from '../../cx'
 import { useControlled } from '../../useControlled'
 import { useGlide } from '../../useGlide'
 import { useMediaQuery } from '../../useMediaQuery'
-import { Avatar } from '../avatar/Avatar'
+import { Avatar, type AvatarProps } from '../avatar/Avatar'
 import { Button } from '../button/Button'
 import { iconNode } from '../icon/icon'
 import { VirtualRows } from '../list/VirtualRows'
@@ -51,17 +51,25 @@ const isInteractiveItem = (item: TransferItem) =>
   (typeof item.subtitle === 'object' && item.subtitle != null) ||
   (typeof item.badge === 'object' && item.badge != null)
 
+const AVATAR_COLORS: NonNullable<AvatarProps['color']>[] = ['blue', 'wathet', 'turquoise', 'green', 'orange', 'purple', 'indigo', 'violet']
+
+function avatarColorOf(key: string): NonNullable<AvatarProps['color']> {
+  let hash = 0
+  for (const ch of key) hash = (hash * 31 + (ch.codePointAt(0) ?? 0)) >>> 0
+  return AVATAR_COLORS[hash % AVATAR_COLORS.length]
+}
+
 function decorateTree(list: TransferItem[]): TreeNodeData[] {
   return list.map((item) => {
     const labelText = item.text ?? (typeof item.title === 'string' ? item.title : undefined)
     const visual =
       item.avatar !== undefined ? (
-        <Avatar size={24} src={item.avatar}>
+        <Avatar size={24} src={item.avatar || undefined} color={avatarColorOf(item.key)}>
           {labelText?.slice(0, 1)}
         </Avatar>
-      ) : (
-        item.icon
-      )
+      ) : item.icon != null ? (
+        <span className="lark-transfer__node-icon">{item.icon}</span>
+      ) : undefined
     return {
       key: item.key,
       text: labelText,
@@ -110,6 +118,7 @@ export function TransferPicker({
 
   const checkIndex = useMemo(() => indexTree(items), [items])
   const itemMap = checkIndex.nodes
+  const isFlat = useMemo(() => !items.some((item) => Boolean(item.children?.length)), [items])
   const treeData = useMemo(() => decorateTree(items), [items])
 
   const emitChange = (nextKeys: string[]) => {
@@ -133,7 +142,7 @@ export function TransferPicker({
       <div className="lark-transfer__search">
         <Input value={query} onChange={setQuery} prefix={<Search />} placeholder={searchPlaceholder} allowClear disabled={disabled} />
       </div>
-      <div className="lark-transfer__tree">
+      <div className={cx('lark-transfer__tree', isFlat && 'lark-transfer__tree--flat')}>
         <Tree
           treeData={treeData}
           checkable
@@ -172,7 +181,7 @@ export function TransferPicker({
             <div key={it.key} className="lark-transfer__picked" data-glide="">
               <div className="lark-transfer__picked-main">
                 {it.avatar !== undefined ? (
-                  <Avatar size={28} src={it.avatar}>
+                  <Avatar size={28} src={it.avatar || undefined} color={avatarColorOf(it.key)}>
                     {text?.slice(0, 1)}
                   </Avatar>
                 ) : (
@@ -194,7 +203,7 @@ export function TransferPicker({
                     aria-label={removeLabel}
                     onClick={() => emitChange(uncheckKey(checkIndex, keys, it.key, checkedStrategy))}
                   >
-                    {iconNode(<X />)}
+                    {iconNode(<Close />)}
                   </button>
                 </Tooltip>
               )}

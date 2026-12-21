@@ -1,0 +1,70 @@
+.lark-scroll-thumb {
+  align-self: flex-start;
+  flex: none;
+  height: 0;
+  left: 0;
+  position: sticky;
+  top: 0;
+  width: 0;
+  z-index: 3;
+}
+
+.lark-scroll-thumb__bar {
+  left: 0;
+  opacity: 0;
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+  transition: opacity 0.3s ease;
+}
+
+.lark-scroll-thumb__bar[data-show] {
+  opacity: 1;
+  pointer-events: auto;
+  transition-duration: 0.12s;
+}
+
+.lark-scroll-thumb__bar::before {
+  background-color: var(--lark-N900-30);
+  border-radius: 9999px;
+  content: '';
+  position: absolute;
+  transition: background-color 0.12s ease, height 0.12s ease, width 0.12s ease;
+}
+
+.lark-scroll-thumb__bar:hover::before,
+.lark-scroll-thumb__bar[data-active]::before {
+  background-color: var(--lark-N900-60);
+}
+
+.lark-scroll-thumb__bar--y {
+  width: 12px;
+}
+
+.lark-scroll-thumb__bar--y::before {
+  bottom: 0;
+  right: 2px;
+  top: 0;
+  width: 6px;
+}
+
+.lark-scroll-thumb__bar--y:hover::before,
+.lark-scroll-thumb__bar--y[data-active]::before {
+  width: 8px;
+}
+
+.lark-scroll-thumb__bar--x {
+  height: 12px;
+}
+
+.lark-scroll-thumb__bar--x::before {
+  bottom: 2px;
+  height: 6px;
+  left: 0;
+  right: 0;
+}
+
+.lark-scroll-thumb__bar--x:hover::before,
+.lark-scroll-thumb__bar--x[data-active]::before {
+  height: 8px;
+}

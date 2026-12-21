@@ -1,6 +1,6 @@
 :where(.lark-typeset) {
   max-width: 632px;
-  color: var(--lark-text-caption);
+  color: var(--lark-text-title);
   font-size: 14px;
   line-height: 22px;
   overflow-wrap: break-word;
@@ -151,7 +151,6 @@
 
 :where(.lark-typeset th, .lark-typeset td):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
   padding: 0.5em 0.75em;
-  border-bottom: 1px solid var(--lark-line-divider-default);
   text-align: left;
   vertical-align: top;
 }
@@ -161,6 +160,7 @@
 }
 
 :where(.lark-typeset th):not(:where(.lark-typeset .lark-not-typeset, .lark-typeset .lark-not-typeset *)) {
+  border-bottom: 1px solid var(--lark-line-divider-default);
   color: var(--lark-text-title);
   font-weight: 500;
 }

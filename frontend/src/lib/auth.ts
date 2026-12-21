@@ -17,6 +17,7 @@ export interface CurrentUser {
     rule_admin: boolean
     rule_super_admin: boolean
     agent: boolean
+    foodtalks_publish?: boolean
   }
 }
 

@@ -175,7 +175,7 @@
 .lark-chat-message__actions {
   align-items: center;
   display: flex;
-  gap: 2px;
+  gap: 4px;
 }
 
 .lark-chat-thinking {
@@ -186,6 +186,7 @@
   font-size: 14px;
   gap: 10px;
   line-height: 22px;
+  margin-left: -12px;
   padding: 8px 12px;
 }
 
@@ -243,6 +244,7 @@
   gap: 10px;
   line-height: 22px;
   margin: 0;
+  margin-left: -12px;
   max-width: 100%;
   outline: none;
   padding: 8px 12px;
@@ -743,6 +745,14 @@ a.lark-chat-step__label:hover {
   font-size: 14px;
 }
 @media (max-width: 639.98px) {
+  .lark-chat-message--assistant {
+    max-width: 100%;
+  }
+
+  .lark-chat-queue__card {
+    right: 0;
+  }
+
   .lark-chat-confirm__actions {
     grid-column: 2;
     grid-row: 3;

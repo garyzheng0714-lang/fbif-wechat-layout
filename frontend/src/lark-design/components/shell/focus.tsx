@@ -1,4 +1,4 @@
-import { ArrowLeft, Menu as MenuIcon, Search as SearchIcon } from 'lucide-react'
+import { ArrowLeft, Menu as MenuIcon, Search as SearchIcon } from '../../icons'
 import { cx } from '../../cx'
 import { Drawer } from '../drawer/Drawer'
 import { iconNode } from '../icon/icon'
@@ -53,7 +53,7 @@ export function FocusShell({
 
   return (
     <div className={cx(F, hasSidebar && `${F}--with-sidebar`, narrow && `${F}--narrow`, className)} style={style}>
-      <header className={`${F}__header`}>
+      <header className={cx(`${F}__header`, headerCenter != null && `${F}__header--centered`)}>
         <div className={`${F}__header-left`}>
           {narrow && hasSidebar && (
             <TipButton className={`${F}__menu-btn`} label="打开目录" onClick={() => setDrawerOpen(true)}>
@@ -68,7 +68,7 @@ export function FocusShell({
           )}
           {onBack && (pageTitle != null || brand.name != null) && <span className={`${F}__vsep`} aria-hidden="true" />}
           {!onBack && brand.logo != null && <span className={`${F}__logo`}>{brand.logo}</span>}
-          <span className={`${F}__title`}>{pageTitle ?? brand.name}</span>
+          {(pageTitle != null || brand.name != null) && <span className={`${F}__title`}>{pageTitle ?? brand.name}</span>}
         </div>
         {headerCenter != null && <div className={`${F}__header-center`}>{headerCenter}</div>}
         <div className={`${F}__header-right`}>

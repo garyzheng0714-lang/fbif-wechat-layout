@@ -1,20 +1,66 @@
-import { ChevronRight, ChevronsUpDown, PanelLeft, Search as SearchIcon } from 'lucide-react'
-import { useEffect, useMemo, useRef, type ComponentProps } from 'react'
+import { ChevronRight, ChevronsUpDown, Search as SearchIcon, SidebarLeft } from '../../icons'
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type HTMLAttributes, type ReactNode } from 'react'
 import { cx } from '../../cx'
 import { useGlide } from '../../useGlide'
 import { Avatar } from '../avatar/Avatar'
+import { Button } from '../button/Button'
 import { Drawer } from '../drawer/Drawer'
 import { Dropdown } from '../dropdown/Dropdown'
 import { iconNode } from '../icon/icon'
 import { Input } from '../input/Input'
+import type { PopupPlacement } from '../popup/usePopup'
+import { Tooltip } from '../tooltip/Tooltip'
 import { renderNavRows } from './nav'
-import { CrumbPage, ShellBrand, TipButton } from './parts'
+import { CrumbPage, IconAction, ShellBrand, TipButton } from './parts'
 import type { NavNode, ShellAccount, ShellAction, ShellPageProps, ShellViewProps } from './types'
 
 const F = 'lark-shell-fluid'
 const VARIANT = { fluid: 'inset', 'fluid-plain': 'plain', 'fluid-floating': 'floating' } as const
 const DRAWER_WIDTH = 288
 const arrow = <span className={`${F}__arrow-box`}>{iconNode(<ChevronRight />, `${F}__arrow`)}</span>
+
+function NavLeaf({
+  label,
+  icon,
+  sub,
+  className,
+  glide,
+  rowProps,
+}: {
+  label: ReactNode
+  icon?: ReactNode
+  sub: boolean
+  className: string
+  glide: string
+  rowProps: HTMLAttributes<HTMLElement>
+}) {
+  const labelRef = useRef<HTMLSpanElement>(null)
+  const [tipOpen, setTipOpen] = useState(false)
+  const text = typeof label === 'string' ? label : undefined
+  const li = (
+    <li {...rowProps} className={className} data-glide={glide}>
+      {!sub && (icon != null ? iconNode(icon, `${F}__item-icon`) : <span className={`${F}__item-icon`} />)}
+      <span ref={labelRef} className={`${F}__label`}>
+        {label}
+      </span>
+    </li>
+  )
+  if (!text) return li
+  return (
+    <Tooltip
+      title={text}
+      placement="right"
+      trigger="hover"
+      open={tipOpen}
+      onOpenChange={(next) => {
+        const el = labelRef.current
+        setTipOpen(next && Boolean(el && el.scrollWidth > el.clientWidth + 1))
+      }}
+    >
+      {li}
+    </Tooltip>
+  )
+}
 
 function Menu({ children, ...props }: ComponentProps<'ul'>) {
   const glide = useGlide({ cls: `${F}__glide`, tag: 'li' })
@@ -26,47 +72,91 @@ function Menu({ children, ...props }: ComponentProps<'ul'>) {
   )
 }
 
-function ActionRow({ action }: { action: Exclude<ShellAction, 'divider'> }) {
-  const button = (
-    <button type="button" className={`${F}__action`} aria-label={action.label} onClick={action.onClick} data-glide="">
-      {iconNode(action.icon, `${F}__item-icon`)}
-      <span className={`${F}__label`}>{action.label}</span>
-      {action.dot && <span className={`${F}__action-dot`} />}
-    </button>
-  )
-  return action.menu ? (
-    <Dropdown menu={action.menu} trigger="click" placement="topLeft">
-      {button}
-    </Dropdown>
+function TipSpan({ tip, tipAt, children, ...rest }: ComponentProps<'span'> & { tip?: ReactNode; tipAt?: PopupPlacement }) {
+  const span = <span {...rest}>{children}</span>
+  return tip ? (
+    <Tooltip title={tip} placement={tipAt}>
+      {span}
+    </Tooltip>
   ) : (
-    button
+    span
   )
 }
 
-function AccountRow({ account }: { account: ShellAccount }) {
-  const name = typeof account.name === 'string' ? account.name : undefined
+function PillAction({ action }: { action: Exclude<ShellAction, 'divider'> }) {
+  const color = action.tone === 'danger' ? 'danger' : action.tone === 'primary' ? 'primary' : 'default'
+  const tip = action.tooltip ?? action.label
   const content = (
+    <TipSpan className={`${F}__pill-wrap`} tip={tip} tipAt="top" role={action.tone === 'danger' ? 'alert' : undefined}>
+      <Button
+        size="sm"
+        shape="round"
+        variant="outlined"
+        color={color}
+        icon={action.icon}
+        loading={action.loading}
+        disabled={action.disabled}
+        className={`${F}__pill`}
+        onClick={action.onClick}
+      >
+        {action.pill}
+      </Button>
+    </TipSpan>
+  )
+  return action.menu ? (
+    <Dropdown menu={action.menu} trigger="click" placement="topRight">
+      {content}
+    </Dropdown>
+  ) : (
+    content
+  )
+}
+
+function AccountRow({ account, arrow, compact }: { account: ShellAccount; arrow: boolean; compact: boolean }) {
+  const name = typeof account.name === 'string' ? account.name : undefined
+  const cls = cx(`${F}__account`, compact && `${F}__account--compact`)
+  const avatar = (
+    <span className={`${F}__avatar`}>
+      <Avatar size={20} src={account.avatar}>
+        {name?.slice(0, 1)}
+      </Avatar>
+    </span>
+  )
+  const content = compact ? (
+    avatar
+  ) : (
     <>
-      <span className={`${F}__avatar`}>
-        <Avatar size={20} src={account.avatar}>
-          {name?.slice(0, 1)}
-        </Avatar>
-      </span>
+      {avatar}
       <span className={`${F}__account-name`}>{account.name}</span>
     </>
   )
-  if (!account.menu) return <div className={`${F}__account`}>{content}</div>
+  if (!account.menu) {
+    return compact && name ? (
+      <Tooltip title={name} placement="top">
+        <div className={cls}>{content}</div>
+      </Tooltip>
+    ) : (
+      <div className={cls}>{content}</div>
+    )
+  }
+  const trigger = compact ? (
+    <TipButton className={cls} label={name} tipAt="top">
+      {content}
+    </TipButton>
+  ) : (
+    <button type="button" className={cls} aria-label={name}>
+      {content}
+      {arrow && <span className={`${F}__arrow-box`}>{iconNode(<ChevronsUpDown />, `${F}__account-arrow`)}</span>}
+    </button>
+  )
   return (
     <Dropdown menu={account.menu} trigger="click" placement="topLeft">
-      <button type="button" className={`${F}__account`} aria-label={name}>
-        {content}
-        <span className={`${F}__arrow-box`}>{iconNode(<ChevronsUpDown />, `${F}__account-arrow`)}</span>
-      </button>
+      {trigger}
     </Dropdown>
   )
 }
 
-export function FluidShell({ layout, tree, narrow, drawerOpen, setDrawerOpen, brand, sidebarHeader, search, actions, account, children, className, style }: ShellViewProps) {
+export function FluidShell({ layout, tree, narrow, drawerOpen, setDrawerOpen, brand, sidebarHeader, sidebarFooter, search, actions, account, children, className, style }: ShellViewProps) {
   const { collapsed, row } = tree
   const variant = VARIANT[layout as keyof typeof VARIANT] ?? 'floating'
   const buttons = actions?.filter((a) => a !== 'divider') ?? []
@@ -103,11 +193,7 @@ export function FluidShell({ layout, tree, narrow, drawerOpen, setDrawerOpen, br
           </>
         )
         if (!hasKids)
-          return (
-            <li key={item.key} {...row(node)} className={itemClassName} data-glide={glide}>
-              {content}
-            </li>
-          )
+          return <NavLeaf key={item.key} label={item.label} icon={item.icon} sub={sub} className={itemClassName} glide={glide} rowProps={row(node)} />
         return (
           <li key={item.key} role="none">
             <div {...row(node)} className={itemClassName} data-glide={glide}>
@@ -167,19 +253,25 @@ export function FluidShell({ layout, tree, narrow, drawerOpen, setDrawerOpen, br
       )}
     </div>
   )
-  const footer =
+  const hasPill = buttons.some((a) => a.pill != null)
+  const footRow =
     account || buttons.length ? (
-      <div className={`${F}__footer`}>
+      <div className={cx(`${F}__foot-row`, hasPill && `${F}__foot-row--pill`)}>
+        {account && <AccountRow account={account} arrow={!buttons.length} compact={hasPill} />}
         {buttons.length ? (
-          <Menu className={`${F}__menu`}>
-            {buttons.map((a) => (
-              <li key={a.key}>
-                <ActionRow action={a} />
-              </li>
-            ))}
-          </Menu>
+          <div className={`${F}__actions`}>
+            {buttons.map((a) =>
+              a.pill != null ? <PillAction key={a.key} action={a} /> : <IconAction key={a.key} action={a} cls={F} tipAt="top" menuAt="topRight" />,
+            )}
+          </div>
         ) : null}
-        {account && <AccountRow account={account} />}
+      </div>
+    ) : null
+  const footer =
+    footRow || sidebarFooter != null ? (
+      <div className={`${F}__footer`}>
+        {sidebarFooter != null && <div className={`${F}__sidebar-foot`}>{sidebarFooter}</div>}
+        {footRow}
       </div>
     ) : null
 
@@ -219,7 +311,7 @@ export function FluidShell({ layout, tree, narrow, drawerOpen, setDrawerOpen, br
       )}
       <main className={`${F}__main`}>
         <TipButton ref={toggleRef} className={`${F}__toggle`} label={toggleLabel} tipAt="bottom" onClick={() => (narrow ? setDrawerOpen(true) : tree.setCollapsed(!collapsed))}>
-          {iconNode(<PanelLeft />, `${F}__toggle-icon`)}
+          {iconNode(<SidebarLeft />, `${F}__toggle-icon`)}
         </TipButton>
         {children}
       </main>

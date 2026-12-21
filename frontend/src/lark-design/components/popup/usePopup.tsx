@@ -28,6 +28,7 @@ import {
   type CSSProperties,
   type FocusEvent,
   type HTMLAttributes,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent,
   type ReactElement,
   type ReactNode,
@@ -37,6 +38,7 @@ import {
 import { createPortal } from 'react-dom'
 import { cx } from '../../cx'
 import { useControlled } from '../../useControlled'
+import { isImeEvent } from '../../useInputWidth'
 import { useTransition, type TransitionPhase } from '../../useTransition'
 import { useMountPoint } from '../portal/Portal'
 
@@ -168,6 +170,9 @@ interface Position {
 type TriggerProps = {
   ref?: Ref<HTMLElement>
   className?: string
+  role?: string
+  disabled?: boolean
+  onKeyDown?: (e: ReactKeyboardEvent<HTMLElement>) => void
   onClick?: (e: SyntheticEvent) => void
   onMouseEnter?: (e: SyntheticEvent) => void
   onMouseLeave?: (e: SyntheticEvent) => void
@@ -195,7 +200,9 @@ export function usePopup(options: PopupOptions): Popup {
   const shown = open && !disabled
   const latest = useRef({ open: shown, set, canClose: options.canClose, blocked })
   latest.current = { open: shown, set, canClose: options.canClose, blocked }
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const change = useCallback((next: boolean) => {
+    clearTimeout(timer.current)
     if (next && latest.current.blocked) return
     if (!next && latest.current.canClose?.() === false) return
     if (next !== latest.current.open) latest.current.set(next)
@@ -205,10 +212,9 @@ export function usePopup(options: PopupOptions): Popup {
   }, [blocked, open])
   const inner = useMemo(() => ({ covered: hint || scope.covered, busy: scope.busy || (!hint && shown) }), [scope.covered, scope.busy, hint, shown])
 
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const later = (next: boolean) => {
     clearTimeout(timer.current)
-    timer.current = setTimeout(() => change(next), HOVER_DELAY)
+    if (next !== latest.current.open) timer.current = setTimeout(() => change(next), HOVER_DELAY)
   }
   useEffect(() => () => clearTimeout(timer.current), [])
 
@@ -353,6 +359,8 @@ export function usePopup(options: PopupOptions): Popup {
   const render: Popup['render'] = (trigger, content, root = {}) => {
     const t = trigger as ReactElement<TriggerProps>
     const p = t.props
+    const click = hasTrigger('click') && !disabled
+    const focus = hasTrigger('focus') && !disabled
     const element = cloneElement(t, {
       className: cx(p.className, shown && openClass) || undefined,
       onPointerDown: shown ? chain(p.onPointerDown, markInside) : p.onPointerDown,
@@ -364,11 +372,23 @@ export function usePopup(options: PopupOptions): Popup {
             }
           : { onMouseEnter: chain(p.onMouseEnter, () => later(true)), onMouseLeave: chain(p.onMouseLeave, () => later(false)) }
         : null),
-      ...(hasTrigger('click') && !disabled ? { onClick: chain(p.onClick, () => change(!latest.current.open)) } : null),
-      ...(hasTrigger('focus') && !disabled
+      ...(click ? { onClick: chain(p.onClick, () => change(!latest.current.open)) } : null),
+      ...(focus
         ? {
             onFocus: chain(p.onFocus, (e: FocusEvent) => (!hint || (e.target as Element).matches(':focus-visible')) && change(true)),
             onBlur: chain(p.onBlur, () => change(false)),
+          }
+        : null),
+      ...(focus && !click && !hint && p.role === 'button' && !p.disabled
+        ? {
+            onKeyDown: chain(p.onKeyDown, (e) => {
+              if (e.key !== 'Enter' && e.key !== ' ') return
+              if (e.defaultPrevented || isImeEvent(e) || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return
+              const el = e.currentTarget
+              if (e.target !== el || el.isContentEditable || el.matches('button, a[href], input, textarea, select, [contenteditable], [aria-disabled="true"]')) return
+              e.preventDefault()
+              change(true)
+            }),
           }
         : null),
     })

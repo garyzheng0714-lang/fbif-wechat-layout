@@ -26,6 +26,7 @@ var authFailures = []struct {
 	{errFeishuGrantRequired, http.StatusForbidden, "feishu_grant_required"},
 	{errRuleAdminRequired, http.StatusForbidden, "rule_admin_required"},
 	{errSuperAdminRequired, http.StatusForbidden, "super_admin_required"},
+	{errFoodTalksPublishRequired, http.StatusForbidden, "foodtalks_publish_required"},
 }
 
 func authErrorStatus(err error) (int, string, bool) {
@@ -128,6 +129,18 @@ func requireSuperAdminRequest(w http.ResponseWriter, r *http.Request, auth *auth
 	return true
 }
 
+func requireFoodTalksPublisherRequest(w http.ResponseWriter, r *http.Request, auth *authService) bool {
+	if auth == nil {
+		writeRuleAdminAccessError(w, errAuthenticationRequired)
+		return false
+	}
+	if _, err := auth.requireFoodTalksPublisher(r); err != nil {
+		writeRuleAdminAccessError(w, err)
+		return false
+	}
+	return true
+}
+
 func gated(gate func(http.ResponseWriter, *http.Request) bool, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if gate(w, r) {
@@ -154,6 +167,13 @@ func withRuleAdmin(auth *authService, next http.HandlerFunc) http.HandlerFunc {
 func withSuperAdmin(auth *authService, next http.HandlerFunc) http.HandlerFunc {
 	return gated(func(w http.ResponseWriter, r *http.Request) bool {
 		return requireSuperAdminRequest(w, r, auth)
+	}, next)
+}
+
+// withFoodTalksPublisher 只放具备官网发稿/审改权限的编辑（fail-closed）。
+func withFoodTalksPublisher(auth *authService, next http.HandlerFunc) http.HandlerFunc {
+	return gated(func(w http.ResponseWriter, r *http.Request) bool {
+		return requireFoodTalksPublisherRequest(w, r, auth)
 	}, next)
 }
 

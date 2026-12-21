@@ -1,4 +1,4 @@
-import { Check } from 'lucide-react'
+import { Check } from '../../icons'
 import { useId, type CSSProperties, type HTMLAttributes, type ReactNode, type Ref } from 'react'
 import { cx } from '../../cx'
 import { useGlide } from '../../useGlide'

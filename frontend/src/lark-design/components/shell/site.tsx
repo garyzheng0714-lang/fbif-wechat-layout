@@ -1,4 +1,4 @@
-import { ChevronsLeft, ChevronsRight, Menu as MenuIcon, Search as SearchIcon } from 'lucide-react'
+import { ChevronsLeft, ChevronsRight, Menu as MenuIcon, Search as SearchIcon } from '../../icons'
 import { cx } from '../../cx'
 import { Drawer } from '../drawer/Drawer'
 import { iconNode } from '../icon/icon'

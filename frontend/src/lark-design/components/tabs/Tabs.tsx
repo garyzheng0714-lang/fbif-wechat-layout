@@ -1,4 +1,4 @@
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown } from '../../icons'
 import { memo, useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { boxSize, shownScale } from '../../boxSize'
 import { cx } from '../../cx'
@@ -75,6 +75,7 @@ export function Tabs({ items, activeKey, defaultActiveKey, onChange, size = 'md'
   const inkRef = useRef<HTMLDivElement>(null)
   const activeRef = useRef<HTMLDivElement>(null)
   const moreRef = useRef<HTMLDivElement>(null)
+  const moreFocus = useRef<HTMLElement | null>(null)
   const current = items.find((t) => t.key === active)
   const choose = (t: TabItem) => {
     if (!t.disabled && t.key !== active) setActive(t.key)
@@ -91,6 +92,19 @@ export function Tabs({ items, activeKey, defaultActiveKey, onChange, size = 'md'
     },
   })
   const entry = shown.some((t) => t.key === active && !t.disabled) ? active : collapsed && current ? MORE : shown.find((t) => !t.disabled)?.key
+  const wasCollapsed = useRef(collapsed)
+  useLayoutEffect(() => {
+    const expanded = wasCollapsed.current && !collapsed
+    wasCollapsed.current = collapsed
+    if (!expanded) return
+    if (moreOpen) setMoreOpen(false)
+    const last = moreFocus.current
+    moreFocus.current = null
+    if (!last) return
+    const doc = last.ownerDocument
+    if (doc.activeElement !== last && doc.activeElement !== doc.body) return
+    moreRef.current?.closest('[role="tablist"]')?.querySelector<HTMLElement>('[role="tab"][tabindex="0"]')?.focus({ preventScroll: true })
+  }, [collapsed, moreOpen, setMoreOpen])
 
   const bindTab = nav.ref
   const renderTab = useCallback((item: TabItem, _: number, hidden: boolean) => (
@@ -138,13 +152,15 @@ export function Tabs({ items, activeKey, defaultActiveKey, onChange, size = 'md'
               <div className="lark-tabs__tab-bar__operation lark-tabs__tab-bar__operation--enable">
                 <div
                   ref={moreRef}
+                  onFocusCapture={(e) => { moreFocus.current = e.target }}
+                  onBlurCapture={(e) => { if (e.relatedTarget || !e.currentTarget.closest('[inert]')) moreFocus.current = null }}
                   className={cx('lark-tabs__tab-bar-more', moreOpen && 'lark-tabs__tab-bar-more--show', hidden.some((t) => t.key === active) && 'lark-tabs__tab-bar-more--selected')}
                 >
                   <Dropdown
                     trigger={more?.trigger ?? 'hover'}
                     inline={more?.inline}
                     container={more?.container}
-                    open={moreOpen}
+                    open={moreOpen && hidden.length > 0}
                     onOpenChange={setMoreOpen}
                     menu={{
                       items: hidden.map((t) => ({ key: t.key, label: t.label, disabled: t.disabled })),

@@ -15,6 +15,8 @@ const frontendDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const from = resolve(process.env.LARK_DESIGN_DIR || join(frontendDir, '../../lark-design'));
 const to = join(frontendDir, 'src/lark-design');
 const INSPECTOR = 'skills/lark-design/scripts/inspect.mjs';
+const VERIFY_BUTTONS = 'skills/lark-design/scripts/verify-buttons.mjs';
+const STEP_BUTTONS = 'skills/lark-design/references/step-buttons.json';
 
 if (!existsSync(join(from, '.git'))) {
   console.error(`找不到组件库仓库：${from}`);
@@ -23,12 +25,14 @@ if (!existsSync(join(from, '.git'))) {
 const commit = execFileSync('git', ['-C', from, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 const stage = mkdtempSync(join(tmpdir(), 'lark-design-'));
 try {
-  const tar = execFileSync('git', ['-C', from, 'archive', '--format=tar', commit, 'src', INSPECTOR], { maxBuffer: 256 * 1024 * 1024 });
+  const tar = execFileSync('git', ['-C', from, 'archive', '--format=tar', commit, 'src', INSPECTOR, VERIFY_BUTTONS, STEP_BUTTONS], { maxBuffer: 256 * 1024 * 1024 });
   execFileSync('tar', ['-x', '-C', stage], { input: tar });
   const src = join(stage, 'src');
   rmSync(to, { recursive: true, force: true });
   cpSync(src, to, { recursive: true, filter: (p) => !SKIP.test(relative(src, p)) });
   cpSync(join(stage, INSPECTOR), join(frontendDir, 'scripts/lark-design-inspect.mjs'));
+  cpSync(join(stage, VERIFY_BUTTONS), join(frontendDir, 'scripts/verify-buttons.mjs'));
+  cpSync(join(stage, STEP_BUTTONS), join(frontendDir, 'references/step-buttons.json'));
 } finally {
   rmSync(stage, { recursive: true, force: true });
 }

@@ -340,7 +340,7 @@
 }
 
 .lark-picker-seperator {
-  background-color: var(--lark-bg-tips);
+  background-color: var(--lark-text-placeholder);
   height: 1px;
   width: 8px;
 }
@@ -622,6 +622,14 @@
   font-size: 14px;
   line-height: 22px;
   font-weight: 500;
+}
+
+.lark-picker__list__box {
+  background: var(--lark-bg-float);
+}
+
+.lark-picker-rangeInput .lark-picker-input {
+  text-align: center;
 }
 
 @media (max-width: 639.98px) {

@@ -301,15 +301,15 @@ func TestOpsReprintApprovalWritesOnlyAfterReview(t *testing.T) {
 		t.Fatalf("预览和定稿不一致 %d", rec.Code)
 	}
 	before := cardJSON(t, buildReviewCardForCurrentState(j))
-	if strings.Contains(before, "资讯编号") || !strings.Contains(before, publishPreviewURL(j.ID)) {
-		t.Fatal("预览入口或编号有误")
+	if strings.Contains(before, "资讯编号") || !strings.Contains(before, reprintEditorURL(j.ID)) {
+		t.Fatal("编辑器入口或编号有误")
 	}
 	for _, action := range []string{"reject_open", "reject_cancel", "recheck_reprint", "retry"} {
 		out := reprintClick(e.pipeline, j, "ou_reviewer", action)
 		switch action {
 		case "reject_open", "reject_cancel":
-			if !out.inPlace || out.card == nil || !strings.Contains(cardJSON(t, out.card), "ops_reject_note_") || !strings.Contains(cardJSON(t, out.card), "ops_approve_note_") {
-				t.Fatalf("旧卡切回双行待审表单失败 %s %s", action, out.toastContent)
+			if !out.inPlace || out.card == nil || !strings.Contains(cardJSON(t, out.card), reprintEditorURL(j.ID)) || strings.Contains(cardJSON(t, out.card), "ops_reject_note_") || strings.Contains(cardJSON(t, out.card), "ops_approve_note_") {
+				t.Fatalf("旧卡切回纯状态通知卡失败 %s %s", action, out.toastContent)
 			}
 		case "retry":
 			if out.toastType != "error" {
@@ -376,8 +376,8 @@ func TestOpsReprintRefusalAndUncertain(t *testing.T) {
 				trace.check(t, 0, 2)
 				e.pipeline.reviewMemberName = lookup
 			}
-			if failed.Stage != publishStageFailed || !strings.Contains(raw, "没发成") || !strings.Contains(raw, reason) || !strings.Contains(raw, `"action":"retry"`) {
-				t.Fatal("未回显原因和重试", failed.Stage, failed.Error, out.toastContent)
+			if failed.Stage != publishStageFailed || !strings.Contains(raw, "没发成") || !strings.Contains(raw, reason) || strings.Contains(raw, `"action":"retry"`) {
+				t.Fatal("未回显原因或纯状态卡仍含重试按钮", failed.Stage, failed.Error, out.toastContent)
 			}
 			if retry := reprintClick(e.pipeline, failed, "ou_unknown", "retry"); retry.toastType != "error" {
 				t.Fatal("无权限重试")

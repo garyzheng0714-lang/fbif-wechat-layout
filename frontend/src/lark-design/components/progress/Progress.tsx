@@ -1,4 +1,4 @@
-import { CircleCheck, CircleX } from 'lucide-react'
+import { CircleCheck, XCircle } from '../../icons'
 import type { CSSProperties, HTMLAttributes, ReactNode, Ref } from 'react'
 import { cx } from '../../cx'
 import { iconNode } from '../icon/icon'
@@ -34,11 +34,11 @@ export function Progress({
   const clamped = Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0
   const rounded = Math.round(clamped)
   const info = format
-    ? format(rounded)
+    ? <span style={{ lineHeight: '18px', fontVariantNumeric: 'tabular-nums' }}>{format(rounded)}</span>
     : status === 'success'
       ? iconNode(<CircleCheck />, 'lark-progress__icon lark-progress__icon--success')
       : status === 'exception'
-        ? iconNode(<CircleX />, 'lark-progress__icon lark-progress__icon--error')
+        ? iconNode(<XCircle />, 'lark-progress__icon lark-progress__icon--error')
         : <span style={{ lineHeight: '18px', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{rounded}%</span>
 
   return (

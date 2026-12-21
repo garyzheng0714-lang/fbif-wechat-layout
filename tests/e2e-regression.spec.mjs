@@ -89,7 +89,6 @@ async function uploadSample(page) {
 }
 
 const readClipboardText = page => page.evaluate(() => navigator.clipboard.readText());
-const copyHtmlItem = page => page.getByRole('menuitem', { name: '复制 HTML' });
 
 /** 导入框里填一条公众号链接，按 Cmd/Ctrl+Enter 提交（框里手输的提交方式，红线 32）。 */
 async function submitLink(page, url) {
@@ -294,7 +293,7 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
       await expect(page.getByRole('region', { name: '文章底部拖尾' })).toBeVisible();
       await expect(emptyState(page)).toBeVisible();
       await expect(copyButton(page), '还没有文章时复制键不能点').toBeDisabled();
-      await expect(moreCopyButton(page)).toBeDisabled();
+      await expect(moreCopyButton(page), '无发稿权限的网站编辑页不再展示多余下拉键').toHaveCount(0);
 
       const result = await captureAndCheck(page, '8-site-channel', bp);
       noteConsoleErrors(result, consoleErrors);
@@ -447,8 +446,8 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
     await context.close();
   });
 
-  // ---- Scenario 13: FoodTalks 复制键旁的下拉里「复制 HTML」写进剪贴板 ----
-  test('13-网站复制 HTML 写入真实剪贴板并保留 CMS 结构', async ({ browser }) => {
+  // ---- Scenario 13: FoodTalks 点「复制正文」把带 CMS 结构的富文本写进剪贴板，并弹带后台入口的提示条 ----
+  test('13-网站复制正文写入真实剪贴板并保留 CMS 结构', async ({ browser }) => {
     const context = await newEditorContext(browser, { clipboard: true });
     const page = await context.newPage();
 
@@ -456,16 +455,15 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
     await uploadSample(page);
     await page.evaluate(() => navigator.clipboard.writeText('复制前的剪贴板'));
 
-    await moreCopyButton(page).click();
-    await expect(copyHtmlItem(page)).toBeVisible();
-    await copyHtmlItem(page).click();
-    await expect(copyHtmlItem(page), '点完菜单收起').toBeHidden();
+    await expect(moreCopyButton(page), '无发稿权限用户为单颗复制正文主按钮').toHaveCount(0);
+    await copyButton(page).click();
 
-    await expect(copyButton(page), '复制 HTML 成功要在复制键上报出来').toHaveText('已复制 HTML', { timeout: 15000 });
-    await expect.poll(() => readClipboardText(page), { message: '复制 HTML 要写进剪贴板', timeout: 15000 })
-      .not.toBe('复制前的剪贴板');
-    const copied = await readClipboardText(page);
-    expect(copied).toMatch(/^\s*</);
+    await expect(copyButton(page), '复制正文成功要在复制键上报出来').toHaveText('已复制正文', { timeout: 15000 });
+    await expect(page.getByText('已复制正文').first()).toBeVisible({ timeout: 5000 });
+    await expect(page.getByRole('link', { name: /打开 FoodTalks 后台/ })).toBeVisible({ timeout: 5000 });
+    await expect.poll(async () => (await readClipboard(page)).html, { message: '复制正文要写进剪贴板 HTML', timeout: 15000 })
+      .toContain('<h2');
+    const { html: copied } = await readClipboard(page);
     expect(copied).toContain('<h2');
     expect(copied).toContain('<strong>');
     expect(copied).toContain('<a ');
@@ -477,23 +475,18 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
     await context.close();
   });
 
-  // ---- Scenario 14: 复制键和下拉键在三个断点等高、对齐、同一套尺寸 ----
-  test('14-网站复制分体按钮在桌面、平板和手机断点保持统一几何', async ({ browser }) => {
+  // ---- Scenario 14: FoodTalks 无发稿权限单颗「复制正文」主按钮在三个断点等高不出屏 ----
+  test('14-网站复制正文单按钮在桌面、平板和手机断点保持统一几何', async ({ browser }) => {
     const heights = [];
     for (const bp of BREAKPOINTS) {
       const context = await newEditorContext(browser, bp);
       const page = await context.newPage();
       await openEditor(page, '/ft/ft-default');
 
-      await expect(copyButton(page)).toHaveAccessibleName('复制全文');
+      await expect(copyButton(page)).toHaveAccessibleName('复制正文');
+      await expect(moreCopyButton(page), `[${bp.name}] 无发稿权限不再显示多余下拉箭头`).toHaveCount(0);
       const primary = await copyButton(page).boundingBox();
-      const toggle = await moreCopyButton(page).boundingBox();
-      expect(Math.abs(primary.height - toggle.height), `[${bp.name}] 两个键等高`).toBeLessThanOrEqual(1);
-      expect(Math.abs(primary.y - toggle.y), `[${bp.name}] 两个键顶边对齐`).toBeLessThanOrEqual(1);
-      expect(Math.abs((primary.y + primary.height) - (toggle.y + toggle.height)), `[${bp.name}] 两个键底边对齐`).toBeLessThanOrEqual(1);
-      expect(Math.abs(toggle.width - toggle.height), `[${bp.name}] 下拉键是方的`).toBeLessThanOrEqual(1);
-      expect(toggle.x, `[${bp.name}] 下拉键紧跟在复制键右边`).toBeGreaterThanOrEqual(primary.x + primary.width);
-      expect(toggle.x + toggle.width, `[${bp.name}] 下拉键不出屏`).toBeLessThanOrEqual(bp.width);
+      expect(primary.x + primary.width, `[${bp.name}] 复制按钮不出屏`).toBeLessThanOrEqual(bp.width);
       heights.push(primary.height);
 
       await context.close();
@@ -501,8 +494,8 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
     expect(new Set(heights).size, `三个断点同一个高度：${heights.join(' / ')}`).toBe(1);
   });
 
-  // ---- Scenario 15: FoodTalks 规则没取回时复制键和下拉键一起锁住 ----
-  test('15-网站规则加载期间锁定整个复制分体按钮', async ({ browser }) => {
+  // ---- Scenario 15: FoodTalks 规则没取回时复制正文按钮锁住 ----
+  test('15-网站规则加载期间锁定复制正文按钮', async ({ browser }) => {
     const context = await newEditorContext(browser, { width: 768, height: 1024, clipboard: true });
     const page = await context.newPage();
     const TEXT = '规则还没取回来时粘进网站编辑页的一段正文。';
@@ -515,19 +508,16 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
       await pasteIntoImportBox(page, TEXT);
       await expect(previewBody(page)).toContainText(TEXT, { timeout: 15000 });
       await expect(copyButton(page), '规则没确认前复制键不能点').toBeDisabled();
-      await expect(moreCopyButton(page), '规则没确认前下拉键也不能点').toBeDisabled();
-      await expect(copyHtmlItem(page)).toHaveCount(0);
+      await expect(moreCopyButton(page)).toHaveCount(0);
     } finally {
       hold.release();
     }
     await ruleResponse;
 
     await expect(copyButton(page), '规则取回后复制键能点').toBeEnabled({ timeout: 15000 });
-    await expect(moreCopyButton(page), '规则取回后下拉键能点').toBeEnabled();
     await page.evaluate(() => navigator.clipboard.writeText('复制前的剪贴板'));
-    await moreCopyButton(page).click();
-    await copyHtmlItem(page).click();
-    await expect.poll(() => readClipboardText(page), { message: '规则取回后能复制 HTML', timeout: 15000 }).toContain(TEXT);
+    await copyButton(page).click();
+    await expect.poll(async () => (await readClipboard(page)).text, { message: '规则取回后能复制正文', timeout: 15000 }).toContain(TEXT);
 
     await context.close();
   });
@@ -718,11 +708,9 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
     }
 
     await page.evaluate(() => navigator.clipboard.writeText('复制前的剪贴板'));
-    await moreCopyButton(page).click();
-    await expect(copyHtmlItem(page)).toBeVisible();
-    await copyHtmlItem(page).click();
-    await expect(copyButton(page), 'FoodTalks 复制 HTML 必须成功').toHaveText('已复制 HTML', { timeout: 15000 });
-    const siteCopiedHtml = await readClipboardText(page);
+    await copyButton(page).click();
+    await expect(copyButton(page), 'FoodTalks 复制正文必须成功').toHaveText('已复制正文', { timeout: 15000 });
+    const { html: siteCopiedHtml } = await readClipboard(page);
     const siteCopied = await page.evaluate(html => {
       const doc = new DOMParser().parseFromString(html, 'text/html');
       return {

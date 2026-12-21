@@ -1,4 +1,4 @@
-import { ChevronDown, Menu as MenuIcon, Search as SearchIcon } from 'lucide-react'
+import { ChevronDown, Menu as MenuIcon, Search as SearchIcon } from '../../icons'
 import { Fragment, useMemo } from 'react'
 import { cx } from '../../cx'
 import { Drawer } from '../drawer/Drawer'
@@ -10,6 +10,12 @@ import { AccountButton, IconAction, ShellBrand, ShellPageFrame, TipButton } from
 import type { NavNode, ShellPageProps, ShellViewProps } from './types'
 
 const T = 'lark-shell-topnav'
+
+function menuLeaves(nodes: NavNode[], withPath: boolean, prefix = ''): { key: string; label: string }[] {
+  return nodes.flatMap(({ item, hasKids, kids }) =>
+    hasKids ? menuLeaves(kids, withPath, withPath ? prefix + item.label + ' / ' : '') : [{ key: item.key, label: prefix + item.label }],
+  )
+}
 
 function selectedInNode(node: NavNode): string | undefined {
   if (node.selected) return node.item.key
@@ -60,11 +66,7 @@ export function TopNavShell({
             </button>
           )
         }
-        const menuItems = node.kids.flatMap((child) =>
-          child.hasKids
-            ? child.kids.map((g) => ({ key: g.item.key, label: `${child.item.label} / ${g.item.label}` }))
-            : [{ key: child.item.key, label: child.item.label }],
-        )
+        const menuItems = menuLeaves(node.kids, true)
         return (
           <Dropdown key={item.key} menu={{ items: menuItems, selectedKeys: activeKey ? [activeKey] : [], onClick: select }}>
             <button type="button" className={cx(`${T}__nav-item`, active && `${T}__nav-item--active`)}>
@@ -107,9 +109,9 @@ export function TopNavShell({
         <Drawer open={drawerOpen} onClose={() => setDrawerOpen(false)} placement="left" size={268} mask title={brand.name ?? '导航'} className={`${T}__drawer`}>
           {search && <Input {...search} prefix={<SearchIcon />} allowClear className={cx(`${T}__drawer-search`, search.className)} />}
           <div className={`${T}__drawer-nav`}>
-            {nav.map((item) => (
+            {tree.nodes.map(({ item, kids, hasKids }) => (
               <Fragment key={item.key}>
-                {!item.children?.length ? (
+                {!hasKids ? (
                   <button
                     type="button"
                     className={cx(`${T}__drawer-item`, selected === item.key && `${T}__drawer-item--active`)}
@@ -124,21 +126,19 @@ export function TopNavShell({
                 ) : (
                   <div className={`${T}__drawer-group`}>
                     <div className={`${T}__drawer-group-title`}>{item.label}</div>
-                    {item.children
-                      .flatMap((c) => (c.children?.length ? c.children : [c]))
-                      .map((leaf) => (
-                        <button
-                          key={leaf.key}
-                          type="button"
-                          className={cx(`${T}__drawer-item`, `${T}__drawer-item--sub`, selected === leaf.key && `${T}__drawer-item--active`)}
-                          onClick={() => {
-                            select(leaf.key)
-                            setDrawerOpen(false)
-                          }}
-                        >
-                          <span>{leaf.label}</span>
-                        </button>
-                      ))}
+                    {menuLeaves(kids, false).map((leaf) => (
+                      <button
+                        key={leaf.key}
+                        type="button"
+                        className={cx(`${T}__drawer-item`, `${T}__drawer-item--sub`, selected === leaf.key && `${T}__drawer-item--active`)}
+                        onClick={() => {
+                          select(leaf.key)
+                          setDrawerOpen(false)
+                        }}
+                      >
+                        <span>{leaf.label}</span>
+                      </button>
+                    ))}
                   </div>
                 )}
               </Fragment>

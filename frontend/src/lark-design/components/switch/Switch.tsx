@@ -19,6 +19,7 @@ export function Switch({ checked, defaultChecked = false, onChange, size = 'md',
       type="button"
       role="switch"
       aria-checked={on}
+      aria-busy={loading || undefined}
       disabled={disabled}
       className={cx('lark-switch', `lark-switch-${size}`, on && 'lark-switch-checked', (disabled || loading) && 'lark-switch-disabled', className)}
       onClick={(event) => {

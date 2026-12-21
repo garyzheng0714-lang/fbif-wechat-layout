@@ -1,10 +1,10 @@
-import { CircleX } from 'lucide-react'
 import type { ChangeEvent, CSSProperties, Ref, TextareaHTMLAttributes } from 'react'
 import { cx } from '../../cx'
 import { useControlled } from '../../useControlled'
 import { iconNode } from '../icon/icon'
+import { ClearIcon } from '../input/clearIcon'
 
-const clearIcon = iconNode(<CircleX />)
+const clearIcon = iconNode(<ClearIcon />)
 const COUNT: CSSProperties = { display: 'inline-block', color: 'var(--lark-text-placeholder)', fontSize: 12, lineHeight: '20px' }
 
 export interface TextareaProps extends Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'onChange' | 'value' | 'defaultValue'> {

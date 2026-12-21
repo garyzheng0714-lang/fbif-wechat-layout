@@ -67,68 +67,21 @@
         "tag": "column_set"
       },
       {
+        "content": "\u003clink icon='readinfo_outlined' url='https://fbifmp-layout.foodtalks.cn/ft/ft-default?publish_job=105'\u003e去排版工具查看\u003c/link\u003e　\u003clink icon='link-copy_outlined' url='https://mp.weixin.qq.com/s?__biz=MzA5\u0026mid=1\u0026idx=1\u0026sn=abc'\u003e查看原文\u003c/link\u003e",
+        "tag": "markdown",
+        "text_size": "notation"
+      },
+      {
         "tag": "hr"
       },
       {
-        "columns": [
-          {
-            "elements": [
-              {
-                "tag": "div",
-                "text": {
-                  "content": "已下线，原因是事实错误",
-                  "tag": "plain_text",
-                  "text_color": "grey",
-                  "text_size": "notation"
-                }
-              }
-            ],
-            "tag": "column",
-            "vertical_align": "center",
-            "weight": 1,
-            "width": "weighted"
-          },
-          {
-            "elements": [
-              {
-                "behaviors": [
-                  {
-                    "type": "callback",
-                    "value": {
-                      "action": "republish",
-                      "job_id": 105,
-                      "lifecycle_version": "lifecycle-v1:105:4b9ce8cd57b075dd"
-                    }
-                  }
-                ],
-                "confirm": {
-                  "text": {
-                    "content": "将使用原审核通过的版本恢复为公开状态。",
-                    "tag": "plain_text"
-                  },
-                  "title": {
-                    "content": "重新发布到 FoodTalks 正式站？",
-                    "tag": "plain_text"
-                  }
-                },
-                "size": "small",
-                "tag": "button",
-                "text": {
-                  "content": "重新发布",
-                  "tag": "plain_text"
-                },
-                "type": "default",
-                "width": "default"
-              }
-            ],
-            "tag": "column",
-            "vertical_align": "center",
-            "width": "auto"
-          }
-        ],
-        "flex_mode": "none",
-        "horizontal_spacing": "12px",
-        "tag": "column_set"
+        "tag": "div",
+        "text": {
+          "content": "已下线，原因是事实错误",
+          "tag": "plain_text",
+          "text_color": "grey",
+          "text_size": "notation"
+        }
       }
     ],
     "horizontal_align": "left",

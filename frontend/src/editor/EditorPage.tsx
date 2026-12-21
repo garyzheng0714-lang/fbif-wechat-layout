@@ -4,10 +4,14 @@ import { Empty, Loading, SplitView, openToast } from 'lark-design'
 import { useActionSlot } from '../app/App'
 import { useUser } from '../app/user'
 import { createStore, useStore } from '../lib/store'
-import { CopyActions } from './CopyActions'
-import { createEditorController, initialEditorState, type EditorController, type EditorState } from './controller'
+import { CopyActions, showFoodTalksCopiedToast } from './CopyActions'
+import { EditorFeedbackModal } from './EditorFeedbackModal'
 import { ImportPanel } from './ImportPanel'
 import { Preview } from './Preview'
+import { SiteBodyEditor } from './SiteBodyEditor'
+import { SitePublishModals } from './SitePublishModals'
+import { createEditorController, initialEditorState, type EditorController, type EditorState } from './controller'
+import { useSitePublish } from './site-publish'
 import './editor.css'
 
 // 内核还没取到时页面照这份空状态画（只有预览区的两个节点，内核起来要用）。
@@ -29,6 +33,7 @@ export function EditorPage({ channel, active }: { channel: 'mp' | 'ft'; active: 
   const contentRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const [ctl, setCtl] = useState<EditorController | null>(null)
+  const [feedbackOpen, setFeedbackOpen] = useState(false)
   const state = useStore(ctl?.store ?? idle, whole)
 
   useEffect(() => {
@@ -41,19 +46,39 @@ export function EditorPage({ channel, active }: { channel: 'mp' | 'ft'; active: 
     }
   }, [channel, user])
 
+  const publish = useSitePublish({ channel, user, ctl, state, contentRef, scrollRef, toast })
+
+  // FoodTalks 编辑器走引擎原生复制成功时（手动模式未原地改字 / 无发稿权限单键复制），弹出带后台入口的顶部提示条。
+  const copyAt = state.chrome?.copy?.at ?? 0
+  const copyTone = state.chrome?.copy?.tone
+  const copyLabel = state.chrome?.copy?.label ?? ''
+  const lastCopyAtRef = useRef(copyAt)
+  useEffect(() => {
+    if (channel !== 'ft' || !active) {
+      lastCopyAtRef.current = copyAt
+      return
+    }
+    if (copyAt > 0 && copyAt !== lastCopyAtRef.current) {
+      lastCopyAtRef.current = copyAt
+      if (copyTone === 'success') showFoodTalksCopiedToast('已复制正文', 'success')
+      else if (copyTone === 'warning') showFoodTalksCopiedToast(copyLabel || '已复制正文', 'warning')
+    }
+  }, [channel, active, copyAt, copyTone, copyLabel])
+
   const hasArticle = state.chrome?.view === 'article'
   useEffect(() => {
     if (!ctl || !active) return
-    // 页面别处粘贴（焦点不在输入框里）也排版（红线 32）。
+    // 页面别处粘贴（焦点不在输入框里）也排版（红线 32）；自动转载审改模式下不抢粘贴。
     const onPaste = (event: ClipboardEvent) => {
-      if (event.defaultPrevented || typingIn(event.target) || !event.clipboardData) return
+      if (event.defaultPrevented || typingIn(event.target) || !event.clipboardData || publish.isReprintMode) return
       if (ctl.pasteAnywhere(event.clipboardData)) event.preventDefault()
     }
     // 预览出来了，Cmd/Ctrl+Enter 复制全文。
     const onKey = (event: KeyboardEvent) => {
       if (!hasArticle || event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || typingIn(event.target)) return
       event.preventDefault()
-      ctl.copy()
+      if (channel === 'ft' && publish.enabled) void publish.copyCurrentRich()
+      else ctl.copy()
     }
     document.addEventListener('paste', onPaste)
     document.addEventListener('keydown', onKey)
@@ -61,19 +86,44 @@ export function EditorPage({ channel, active }: { channel: 'mp' | 'ft'; active: 
       document.removeEventListener('paste', onPaste)
       document.removeEventListener('keydown', onKey)
     }
-  }, [ctl, hasArticle, active])
+  }, [ctl, hasArticle, active, channel, publish])
 
   const ready = !!ctl && !!state.chrome
   return (
     <div className="ed-page" hidden={!active}>
-      {active && ready && slot && createPortal(<CopyActions ctl={ctl} state={state} channel={channel} />, slot)}
+      {active && ready && slot && createPortal(<CopyActions ctl={ctl} state={state} channel={channel} publish={publish} />, slot)}
       <SplitView
         className="ed-split"
         asideWidth={360}
-        aside={ready ? <ImportPanel ctl={ctl} state={state} channel={channel} /> : <AsideStatus state={state} />}
+        aside={
+          ready ? (
+            <ImportPanel ctl={ctl} state={state} channel={channel} publish={publish} onOpenFeedback={() => setFeedbackOpen(true)} />
+          ) : (
+            <AsideStatus state={state} />
+          )
+        }
       >
         <Preview state={state} channel={channel} contentRef={contentRef} scrollRef={scrollRef} ctl={ctl} />
       </SplitView>
+      {active && channel === 'ft' && publish.enabled && (
+        <>
+          <SiteBodyEditor enabled={publish.canInlineEdit} contentRef={contentRef} scrollRef={scrollRef} onRecordEdit={publish.recordInlineEdit} />
+          {state.site && <SitePublishModals publish={publish} meta={state.site.meta} strategy={state.site.strategy} />}
+        </>
+      )}
+      {active && ready && feedbackOpen && (
+        <EditorFeedbackModal
+          open
+          onClose={() => setFeedbackOpen(false)}
+          channel={channel}
+          user={user}
+          ctl={ctl}
+          state={state}
+          publish={publish}
+          contentRef={contentRef}
+          toast={toast}
+        />
+      )}
     </div>
   )
 }

@@ -1446,3 +1446,27 @@
   color: var(--lark-udtoken-tag-text-s-orange);
   opacity: 1;
 }
+
+.lark-tag__close-icon > button {
+  align-items: center;
+  appearance: none;
+  background: none;
+  border: 0;
+  border-radius: 2px;
+  color: inherit;
+  cursor: inherit;
+  display: inline-flex;
+  font: inherit;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+}
+
+.lark-tag__close-icon > button:focus-visible {
+  outline: 2px solid var(--lark-primary-pri-500);
+  outline-offset: 1px;
+}
+
+.lark-tag-disabled .lark-tag__close-icon > button {
+  cursor: not-allowed;
+}

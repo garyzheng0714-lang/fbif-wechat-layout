@@ -1139,9 +1139,19 @@
   margin-left: 4px;
 }
 
-.lark-button--size-sm .lark-button__icon-inline,
-.lark-button--size-xs .lark-button__icon-inline {
+.lark-button--size-sm .lark-button__icon-inline-start,
+.lark-button--size-xs .lark-button__icon-inline-start {
   margin-right: 2px;
+}
+
+.lark-button--size-sm .lark-button__icon-inline-end,
+.lark-button--size-xs .lark-button__icon-inline-end {
+  margin-left: 2px;
+}
+
+.lark-button__icon-inline > .lark-icon > svg[data-icon] {
+  margin-inline-start: var(--lark-icon-trim-start, 0);
+  margin-inline-end: var(--lark-icon-trim-end, 0);
 }
 
 .lark-button--autowidth {

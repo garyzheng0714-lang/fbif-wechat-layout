@@ -3,11 +3,11 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"image/color"
 	"image/png"
 	"math"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"regexp"
 	"strings"
@@ -44,8 +44,8 @@ func TestReprintCardLinksAndConfirmations(t *testing.T) {
 					if stage == publishStagePublished && !strings.Contains(raw, j.ArticleURL) {
 						t.Error("已发布缺访问链接")
 					}
-					if stage == publishStageAwaitingReview && (!strings.Contains(raw, publishPreviewURL(j.ID)) || !strings.Contains(raw, "预览成稿")) {
-						t.Error("缺少签名预览入口")
+					if stage == publishStageAwaitingReview && (!strings.Contains(raw, reprintEditorURL(j.ID)) || !strings.Contains(raw, "去排版工具查看")) {
+						t.Error("缺少网站编辑器去排版工具查看入口")
 					}
 				}
 			}
@@ -70,8 +70,11 @@ func TestReprintCardNoMisleadingStationOrEmptyID(t *testing.T) {
 	if strings.Contains(raw, "资讯编号 0") || strings.Contains(raw, "admin-we-") {
 		t.Error("未建草稿不该有管理入口")
 	}
-	if !strings.Contains(raw, "ops_approve_note_") || !strings.Contains(raw, "ops_reject_note_") || strings.Contains(raw, "ops_feedback_form_") {
-		t.Error("待审转载卡应直接展示发布理由与不发原因双行输入框，不另出独立折叠反馈区")
+	if strings.Contains(raw, "ops_approve_note_") || strings.Contains(raw, "ops_reject_note_") || strings.Contains(raw, "ops_feedback_form_") {
+		t.Error("待审转载通知卡只做纯状态通知和直达排版工具，不应再带底部发布/不发表单或旧折叠反馈区")
+	}
+	if !strings.Contains(raw, "去排版工具查看") || !strings.Contains(raw, reprintEditorURL(j.ID)) {
+		t.Error("待审转载通知卡应带去排版工具查看入口")
 	}
 	j.Flow, j.FoodTalksSite, j.AutoIntake = "", foodTalksSiteMain, false
 	raw = cardJSON(t, buildReviewBatchCard([]publishJob{j}))
@@ -87,8 +90,8 @@ func TestReprintRejectRequiresExplanation(t *testing.T) {
 	ver := publishReviewCardVersion(j)
 	for _, code := range []string{"", "other", "duplicate"} {
 		out := e.pipeline.handleReviewDecisionCardAction(t.Context(), j, "ou_editor", reviewCardActionValue{Action: feishuCardActionReject, ReviewVersion: ver, Reason: code})
-		if out.toastType != "error" || !strings.Contains(out.toastContent, "具体") || !strings.Contains(cardJSON(t, out.card), "ops_reject_note_") {
-			t.Fatal("旧卡缺少具体原因应退回并刷新表单", out.toastType)
+		if out.toastType != "error" || !strings.Contains(out.toastContent, "具体") || !strings.Contains(cardJSON(t, out.card), "去排版工具查看") {
+			t.Fatal("旧卡缺少具体原因应退回并刷新为通知卡", out.toastType)
 		}
 		cur, _ := e.store.ByID(j.ID)
 		if cur.Stage != publishStageAwaitingReview {
@@ -156,27 +159,26 @@ func TestReprintPreparationFailurePreview(t *testing.T) {
 		}
 		card := buildReviewCardForCurrentState(j)
 		body := opsCardBodyText(card)
-		target := publishPreviewURL(j.ID)
+		target := reprintEditorURL(j.ID)
 		if !strings.Contains(body, "url='"+j.SourceURL+"'>查看原文") || !strings.Contains(cardJSON(t, card), "转载准备没成功") {
 			t.Fatal("准备失败应保留原文入口")
 		}
-		status := reprintPreviewStatus(t, j, target)
 		if hasNews {
-			if !strings.Contains(body, "url='"+target+"'>预览成稿") || status != http.StatusOK {
-				t.Errorf("已有成稿应能从卡上预览，返回 %d", status)
+			if !strings.Contains(body, "url='"+target+"'>去排版工具查看") {
+				t.Errorf("已有成稿应能从卡上直达编辑器")
 			}
-		} else if strings.Contains(body, "预览成稿") || strings.Count(body, "<link ") != 1 || status != http.StatusNotFound {
-			t.Errorf("没成稿时只应显示查看原文，预览返回 %d", status)
+		} else if strings.Contains(body, "去排版工具查看") || strings.Count(body, "<link ") != 1 {
+			t.Errorf("没成稿时只应显示查看原文")
 		}
 	}
 }
 
 func reprintPreviewTargets(card map[string]any) (targets []string, mentions int) {
-	link := regexp.MustCompile(`<link [^>]*url='([^']+)'[^>]*>预览成稿</link>`)
+	link := regexp.MustCompile(`<link [^>]*url='([^']+)'[^>]*>去排版工具查看</link>`)
 	walkCardNodes(card["body"], func(m map[string]any) {
 		if m["tag"] == "button" {
 			text, _ := m["text"].(map[string]any)
-			if text["content"] != "预览成稿" {
+			if text["content"] != "去排版工具查看" {
 				return
 			}
 			mentions++
@@ -193,7 +195,7 @@ func reprintPreviewTargets(card map[string]any) (targets []string, mentions int)
 		}
 		if s, ok := m["content"].(string); ok && (m["tag"] == "markdown" || m["tag"] == "lark_md") {
 			decoded := opsDecodedText(m["tag"], s)
-			mentions += strings.Count(decoded, "预览成稿")
+			mentions += strings.Count(decoded, "去排版工具查看")
 			for _, item := range link.FindAllStringSubmatch(decoded, -1) {
 				targets = append(targets, item[1])
 			}
@@ -213,19 +215,20 @@ func TestOpsReprintSamplePreviewRoutes(t *testing.T) {
 		}
 		targets, mentions := reprintPreviewTargets(sample.card)
 		if len(targets) != mentions {
-			t.Errorf("%s 的预览入口没有可用的地址（找到 %d 个链接，文字出现 %d 次）", sample.file, len(targets), mentions)
+			t.Errorf("%s 的编辑器入口没有可用的地址（找到 %d 个链接，文字出现 %d 次）", sample.file, len(targets), mentions)
 		}
+		want := reprintEditorURL(sample.reprint.ID)
 		for _, target := range targets {
 			checked++
-			if code := reprintPreviewStatus(t, *sample.reprint, target); code != http.StatusOK {
-				t.Errorf("%s 的预览返回 %d", sample.file, code)
+			if target != want {
+				t.Errorf("%s 的编辑器入口 %q != %q", sample.file, target, want)
 			}
 		}
 	}
 	if checked == 0 {
-		t.Fatal("没有检查到预览链接")
+		t.Fatal("没有检查到编辑器链接")
 	}
-	t.Logf("逐张检查了 %d 个预览入口", checked)
+	t.Logf("逐张检查了 %d 个编辑器入口", checked)
 }
 
 func TestReprintAwaitingCardRedesignAndNoFiller(t *testing.T) {
@@ -237,6 +240,7 @@ func TestReprintAwaitingCardRedesignAndNoFiller(t *testing.T) {
 	base.Title = "自有品牌2.0时代，渠道做起了品牌最核心的工作 | 零供关系⑥"
 	base.Summary = "零售商正在重新学习，如何和消费者沟通。"
 	base.SourceName = "Gooods好味司"
+	base.SelectionBasis = "渠道自有品牌一线实操案例，与近 7 天行业热议高度契合，数据完整可核。"
 	base.AutoIntake = true
 	base.machineReview = machineReview{reviewHold, "风险检查没有通过，请核对卡片上的提示"}
 	base.RiskLevel = riskcheck.LevelWarning
@@ -272,79 +276,36 @@ func TestReprintAwaitingCardRedesignAndNoFiller(t *testing.T) {
 		t.Fatalf("图文主区应完整保留标题、来源并配 72px 封面：%s", topRaw)
 	}
 	footerRaw := cardJSON(t, heroItems[2].(map[string]any))
-	if !strings.Contains(footerRaw, "预览成稿") || !strings.Contains(footerRaw, "查看原文") {
-		t.Fatalf("稿件卡底栏应包含预览成稿与查看原文：%s", footerRaw)
+	if !strings.Contains(footerRaw, "去排版工具查看") || !strings.Contains(footerRaw, `"type":"primary_filled"`) || !strings.Contains(footerRaw, "查看原文") {
+		t.Fatalf("稿件卡底栏应包含主按钮去排版工具查看与次按钮查看原文：%s", footerRaw)
 	}
-	// 2. 去掉查看依据、无意义“等人看：风险检查没有通过...”及旧独立折叠反馈、点不发再弹表单、假内置图标。
+	// 2. 去掉群卡发布/不发表单、查看依据、无意义“等人看：风险检查没有通过...”及旧独立折叠反馈、假内置图标。
 	for _, forbidden := range []string{
 		"查看依据", "ops_basis", "入选依据", "等人看：",
 		"风险检查没有通过，请核对卡片上的提示", "完整检查报告",
 		"另有待核", "<font color='orange'>校对提示</font>",
-		"ops_feedback_form_", "reject_open", "reject_cancel", "ops_reason_",
+		"ops_feedback_form_", "ops_approve_form_", "ops_form_", "ops_approve_note_", "ops_reject_note_",
+		"reject_open", "reject_cancel", "ops_reason_",
 		`"standard_icon"`, reviewCardIconField, `"content":"　"`,
 	} {
 		if strings.Contains(raw, forbidden) {
-			t.Errorf("待审转载卡不应包含 %q", forbidden)
+			t.Errorf("待审转载通知卡不应包含 %q", forbidden)
 		}
 	}
-	// 3. 保留核心内容和底部常显两行独立表单（发布理由+发布 / 不发原因+不发），减少折叠（正常态仅待核 1 处轻量折叠）。
+	// 3. 保留核心内容、直出选稿理由、风险与校对提示，不放操作表单（0 个根级表单）。
 	for _, want := range []string{
-		base.Title, base.Summary, base.SourceName, "预览成稿", "查看原文",
+		base.Title, base.Summary, base.SourceName, "去排版工具查看", "查看原文",
+		"**选稿理由**", base.SelectionBasis,
 		"待核事项 · 2 条", "**校对提示**　<font color='grey'>共 1 处</font>",
 		"让消费理解", "让消费者理解", "可以让消费理解、愿意尝试",
-		"发布理由（选填）", "发布", "不发原因（必填）", "不发",
 	} {
 		if !strings.Contains(bodyText, want) {
-			t.Errorf("待审转载卡缺少 %q", want)
+			t.Errorf("待审转载通知卡缺少 %q", want)
 		}
 	}
-	assertCardFormsValidAndUnique(t, card)
-	assertReprintTwoRowForms := func(t *testing.T, c map[string]any, jobID int64, wantBtnWidth, wantApproveAction string, wantDisabled bool) {
-		t.Helper()
-		forms := cardRootForms(c)
-		if len(forms) != 2 {
-			t.Fatalf("待审转载卡底部应固定为 2 个独立根级表单（发布行 + 不发行），实际 %d 个", len(forms))
-		}
-		f1, f2 := forms[0], forms[1]
-		if f1["name"] != fmt.Sprintf("ops_approve_form_%d", jobID) || f2["name"] != fmt.Sprintf("ops_form_%d", jobID) {
-			t.Fatalf("双行表单命名不对：%v / %v", f1["name"], f2["name"])
-		}
-		checkRow := func(f map[string]any, wantInputName string, wantRequired, wantInputDisabled bool, wantSubmitName, wantAction string) {
-			elems := f["elements"].([]any)
-			if len(elems) != 1 {
-				t.Fatalf("每行表单应只含一行分栏，实际 %d 个元素", len(elems))
-			}
-			row := elems[0].(map[string]any)
-			cols := row["columns"].([]any)
-			if row["tag"] != "column_set" || row["flex_mode"] != "none" || len(cols) != 2 {
-				t.Fatalf("行动行应为不换行的两栏布局：%v", row)
-			}
-			left, right := cols[0].(map[string]any), cols[1].(map[string]any)
-			if left["width"] != "weighted" || right["width"] != wantBtnWidth {
-				t.Fatalf("两行输入框与按钮列宽须对齐（期望 weighted + %s），实际 %v + %v", wantBtnWidth, left["width"], right["width"])
-			}
-			inp := left["elements"].([]any)[0].(map[string]any)
-			if inp["tag"] != "input" || inp["name"] != wantInputName || inp["required"] != wantRequired || inp["max_length"] != siteFeedbackNoteMaxRunes {
-				t.Fatalf("输入框配置不符：%v", inp)
-			}
-			if gotDisabled, _ := inp["disabled"].(bool); gotDisabled != wantInputDisabled {
-				t.Fatalf("输入框禁用态=%v，期望 %v", gotDisabled, wantInputDisabled)
-			}
-			btn := right["elements"].([]any)[0].(map[string]any)
-			if btn["tag"] != "button" || btn["name"] != wantSubmitName || btn["form_action_type"] != "submit" || btn["size"] != "medium" || btn["width"] != "fill" {
-				t.Fatalf("按钮配置不符：%v", btn)
-			}
-			if wantAction != "" {
-				val := callbackValueMap(t, btn)
-				if val["action"] != wantAction {
-					t.Fatalf("按钮 action=%v，期望 %s", val["action"], wantAction)
-				}
-			}
-		}
-		checkRow(f1, reprintApproveNoteField(jobID), false, wantDisabled, fmt.Sprintf("ops_approve_submit_%d", jobID), wantApproveAction)
-		checkRow(f2, reprintNoteField(jobID), true, false, fmt.Sprintf("ops_submit_%d", jobID), feishuCardActionReject)
+	if forms := cardRootForms(card); len(forms) != 0 {
+		t.Fatalf("待审转载通知卡不应再包含底部操作表单，实际 %d 个", len(forms))
 	}
-	assertReprintTwoRowForms(t, card, base.ID, "100px", feishuCardActionApprove, false)
 
 	countPanels := func(c map[string]any) int {
 		n := 0
@@ -356,7 +317,7 @@ func TestReprintAwaitingCardRedesignAndNoFiller(t *testing.T) {
 		return n
 	}
 	if n := countPanels(card); n != 1 {
-		t.Errorf("正常态只应保留待核 1 处轻量折叠（校对与底部双行常显），实际 %d 处折叠", n)
+		t.Errorf("正常态只应保留待核 1 处轻量折叠，实际 %d 处折叠", n)
 	}
 	walkCardNodes(card["body"], func(m map[string]any) {
 		if m["tag"] != "collapsible_panel" {
@@ -371,12 +332,9 @@ func TestReprintAwaitingCardRedesignAndNoFiller(t *testing.T) {
 	for _, iconKey := range []string{
 		"img_imcp-newspaper-blue",
 		"img_imcp-book-open-muted",
-		"img_imcp-eye-default",
 		"img_imcp-external-link-default",
 		"img_imcp-info-muted",
 		"img_imcp-edit-orange",
-		"img_imcp-send-inverse",
-		"img_imcp-x-circle-default",
 		"img_imcp-chevron-down-muted",
 	} {
 		if !strings.Contains(raw, `"img_key":"`+iconKey+`"`) {
@@ -422,11 +380,13 @@ func TestReprintAwaitingCardRedesignAndNoFiller(t *testing.T) {
 		t.Error("具体核查原因应配 IconMCP 提示图标")
 	}
 
-	// 7. opsRejectForm 状态与 opsAwaiting 统一为常显双行（旧卡点不发刷新后直接拿到双行输入框）。
+	// 7. opsRejectForm 状态与 opsAwaiting 统一为纯通知卡（无操作表单）。
 	rejectCard := buildReprintCardWithIcons(base, opsRejectForm, icons)
-	assertReprintTwoRowForms(t, rejectCard, base.ID, "100px", feishuCardActionApprove, false)
+	if forms := cardRootForms(rejectCard); len(forms) != 0 {
+		t.Fatalf("opsRejectForm 也不应包含操作表单，实际 %d 个", len(forms))
+	}
 
-	// 8. 阻断态：红色卡头 + 风险阻断静态红块 + 待核静态灰块 + 校对静态橙块 + 底部 112px 对齐双行（0 折叠！）。
+	// 8. 阻断态：红色卡头 + 选稿理由 + 风险阻断静态红块 + 待核静态灰块 + 校对静态橙块（0 折叠、0 表单）。
 	blocked := base
 	blocked.RiskLevel = riskcheck.LevelBlock
 	blockedCard := buildReprintCardWithIcons(blocked, opsAwaiting, icons)
@@ -438,8 +398,10 @@ func TestReprintAwaitingCardRedesignAndNoFiller(t *testing.T) {
 	if countPanels(blockedCard) != 0 {
 		t.Fatalf("阻断态所有信息应直接静态展开（0 折叠），实际 %d 处折叠", countPanels(blockedCard))
 	}
-	assertReprintTwoRowForms(t, blockedCard, blocked.ID, "112px", feishuCardActionForceApprove, false)
-	if !strings.Contains(blockedRaw, "img_imcp-send-danger") || !strings.Contains(blockedRaw, "img_imcp-alert-circle-red") {
+	if forms := cardRootForms(blockedCard); len(forms) != 0 {
+		t.Fatalf("阻断态不应包含操作表单，实际 %d 个", len(forms))
+	}
+	if !strings.Contains(blockedRaw, "img_imcp-alert-circle-red") {
 		t.Error("阻断态应配红色 IconMCP 图标")
 	}
 	for _, forbidden := range []string{"判定为阻断级", "需人工处理后再决定", "另有待核"} {
@@ -504,14 +466,13 @@ func TestReprintAwaitingCardRedesignAndNoFiller(t *testing.T) {
 		t.Fatalf("无原因阻断态不应造原因或出空计数：%s", emptyBlockedBody)
 	}
 
-	// 检查未完成态：上行输入框和按钮均禁用（124px 对齐），下行不发照常可用。
+	// 检查未完成态：仍为纯通知卡（无表单），保留去排版工具查看入口。
 	unchecked := base
 	unchecked.RiskLevel = ""
 	uncheckedCard := buildReprintCardWithIcons(unchecked, opsAwaiting, icons)
-	if !strings.Contains(cardJSON(t, uncheckedCard), "img_imcp-alert-circle-disabled") {
-		t.Error("检查未完成按钮应配禁用态 IconMCP 图标")
+	if len(cardRootForms(uncheckedCard)) != 0 || !strings.Contains(cardJSON(t, uncheckedCard), "去排版工具查看") {
+		t.Error("检查未完成态也应保持纯通知卡结构")
 	}
-	assertReprintTwoRowForms(t, uncheckedCard, unchecked.ID, "124px", "", true)
 
 	// 无风险无校对无封面态：0 折叠！
 	minimal := base
@@ -571,7 +532,7 @@ func TestReprintAwaitingCardCallbackReusesCachedIcons(t *testing.T) {
 	// 回调只读内存缓存，不发起任何网络请求。
 	card := env.pipeline.reprintCard(j, opsAwaiting)
 	raw := cardJSON(t, card)
-	if !strings.Contains(raw, `"img_key":"img_imcp-newspaper-blue"`) || !strings.Contains(raw, `"img_key":"img_imcp-send-inverse"`) || !strings.Contains(raw, `"img_key":"img_imcp-x-circle-default"`) {
+	if !strings.Contains(raw, `"img_key":"img_imcp-newspaper-blue"`) || !strings.Contains(raw, `"img_key":"img_imcp-external-link-default"`) {
 		t.Fatalf("回调刷新应复用缓存中的 IconMCP 图标：%s", raw)
 	}
 }
@@ -821,5 +782,120 @@ func TestReprintAwaitingIconContrast(t *testing.T) {
 					tc.file, fg.R, fg.G, fg.B, bg.R, bg.G, bg.B, ratio)
 			}
 		}
+	}
+}
+
+func TestReprintIntakeSelectionBasisAndFallback(t *testing.T) {
+	// 1. sanitizeSelectionBasis 清洗控制字符、折叠空白并截断到 140 字。
+	rawBasis := "  高活菌新品\x00\n\t突破行业瓶颈；" + strings.Repeat("据", 160)
+	cleaned := sanitizeSelectionBasis(rawBasis)
+	if len([]rune(cleaned)) != selectionBasisMaxRunes || strings.ContainsAny(cleaned, "\x00\n\t") {
+		t.Fatalf("selection_basis 清洗或截断不对：len=%d val=%q", len([]rune(cleaned)), cleaned)
+	}
+
+	// 2. site-sync 接收 auto_reprint 的 selection_basis；仍严格拒绝正文旁路字段。
+	opsEnv(t)
+	t.Setenv("PUBLISH_SYNC_SERVICE_TOKEN", "sync-basis-secret")
+	env := opsReprintEnv(t, riskcheck.LevelPass)
+	mux := http.NewServeMux()
+	registerPublishRoutes(mux, env.pipeline, nil)
+
+	postSync := func(payload map[string]any) *httptest.ResponseRecorder {
+		body, _ := json.Marshal(payload)
+		req := httptest.NewRequest(http.MethodPost, "/api/publish/site-sync", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(publishSyncServiceHeader, "sync-basis-secret")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 正文旁路仍返回 400。
+	bypassResp := postSync(map[string]any{
+		"url":                "https://mp.weixin.qq.com/s/reprint-basis-bypass",
+		"flow":               publishFlowAutoReprint,
+		"selection_basis":    "行业头部品牌新品",
+		"title":              "不许传标题",
+		"content_kind":       "article",
+		"classification":     "ordinary_confirmed",
+		"classifier_version": "v1",
+	})
+	if bypassResp.Code != http.StatusBadRequest {
+		t.Fatalf("带 title 旁路字段应返回 400，实际 %d: %s", bypassResp.Code, bypassResp.Body.String())
+	}
+
+	// 正常自动转载携带 selection_basis。
+	okResp := postSync(map[string]any{
+		"url":                "https://mp.weixin.qq.com/s?__biz=MzA5TEST01==&mid=2650000101&idx=1&sn=basisok01",
+		"flow":               publishFlowAutoReprint,
+		"selection_basis":    "  细分赛道头部新品首发，实测数据完整  ",
+		"content_kind":       "article",
+		"classification":     "ordinary_confirmed",
+		"classifier_version": "v1",
+	})
+	if okResp.Code != http.StatusCreated && okResp.Code != http.StatusOK {
+		t.Fatalf("auto_reprint site-sync 应成功，实际 %d: %s", okResp.Code, okResp.Body.String())
+	}
+	var got struct {
+		Job struct {
+			ID int64 `json:"id"`
+		} `json:"job"`
+	}
+	if err := json.NewDecoder(okResp.Body).Decode(&got); err != nil || got.Job.ID <= 0 {
+		t.Fatalf("响应解析失败：%v", err)
+	}
+	saved, err := env.store.ByID(got.Job.ID)
+	if err != nil || saved.SelectionBasis != "细分赛道头部新品首发，实测数据完整" {
+		t.Fatalf("SelectionBasis 未落库：got=%q err=%v", saved.SelectionBasis, err)
+	}
+
+	// 非自动转载忽略 selection_basis。
+	plainResp := postSync(map[string]any{
+		"url":                "https://mp.weixin.qq.com/s?__biz=MzA5TEST02==&mid=2650000102&idx=1&sn=plainok02",
+		"selection_basis":    "不应存进普通稿",
+		"content_kind":       "article",
+		"classification":     "ordinary_confirmed",
+		"classifier_version": "v1",
+	})
+	if plainResp.Code != http.StatusCreated && plainResp.Code != http.StatusOK {
+		t.Fatalf("普通稿 site-sync 应成功，实际 %d: %s", plainResp.Code, plainResp.Body.String())
+	}
+	var plainGot struct {
+		Job struct {
+			ID int64 `json:"id"`
+		} `json:"job"`
+	}
+	_ = json.NewDecoder(plainResp.Body).Decode(&plainGot)
+	plainJob, _ := env.store.ByID(plainGot.Job.ID)
+	if plainJob.SelectionBasis != "" {
+		t.Fatalf("非自动转载不应存储 SelectionBasis，实际 %q", plainJob.SelectionBasis)
+	}
+
+	// 3. SelectionBasis 为空时，hydrateReprintSelectionBasis 静默兜底走一次 ops_basis 并缓存。
+	feed := newFakeSiteFeedback(t)
+	t.Setenv("FOODTALKS_FEED_BASE_URL", feed.srv.URL)
+	t.Setenv("PUBLISH_SYNC_SERVICE_TOKEN", feedbackTestSecret)
+	feed.reply = func(_ int, _ feedbackHit, w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"basis":"来自资讯订阅兜底的选稿依据"}`))
+	}
+	emptyBasisJob, _, err := env.store.createSeeded("reprint-basis-fallback", "https://mp.weixin.qq.com/s/reprint-basis-fallback", func(j *publishJob) {
+		j.Flow = publishFlowAutoReprint
+		j.Stage = publishStageAwaitingReview
+		j.AutoIntake = true
+		j.Title = "兜底选稿理由测试"
+		j.ReviewEnteredAt = "2026-12-21T10:00:00Z"
+		j.RiskLevel = riskcheck.LevelPass
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hydrated := env.pipeline.hydrateReprintSelectionBasis(t.Context(), emptyBasisJob)
+	if hydrated.SelectionBasis != "来自资讯订阅兜底的选稿依据" {
+		t.Fatalf("ops_basis 兜底失败：got=%q", hydrated.SelectionBasis)
+	}
+	card := buildReprintCard(hydrated, opsAwaiting)
+	if !strings.Contains(opsCardBodyText(card), "来自资讯订阅兜底的选稿依据") {
+		t.Fatalf("待审卡应直出兜底拿到的选稿理由：%s", opsCardBodyText(card))
 	}
 }

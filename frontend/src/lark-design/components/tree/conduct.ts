@@ -96,10 +96,10 @@ export function pickChecked(index: TreeIndex, checked: Set<string>, strategy: Ch
   return [...loaded, ...[...checked].filter(key => !index.nodes.has(key))]
 }
 
-export function clearEditable(index: TreeIndex, keys: string[]) {
+export function clearEditable(index: TreeIndex, keys: string[], checkable = true) {
   return keys.filter(key => {
     const node = index.nodes.get(key)
-    return !node || node.disabled || node.disableCheckbox
+    return !node || node.disabled || (checkable && node.disableCheckbox)
   })
 }
 

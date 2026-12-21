@@ -39,7 +39,7 @@ export function Menu({
     if (popupMemory) popupMemory.active = active
   }, [popupMemory, active])
   const listRef = useRef<HTMLUListElement>(null)
-  const win = useVirtual(items.length, 32, { gap: 2, height: 360 })
+  const win = useVirtual(items.length, 32, { gap: 4, height: 360 })
   const glide = useGlide(GLIDE)
   const attach = win.ref
   const attachGlide = glide.ref
@@ -69,11 +69,25 @@ export function Menu({
   )
   const nav = useListNav({ items, orientation: 'vertical', reveal: revealItem })
   const { focus } = nav
+  const pointer = useRef<{ x: number; y: number } | null>(null)
   useEffect(() => {
+    pointer.current = null
     if (autoFocus && win.ready) focus(autoFocus)
   }, [autoFocus, focus, win.ready])
 
+  const pointerMoved = (e: MouseEvent) => {
+    const { clientX: x, clientY: y } = e
+    const last = pointer.current
+    pointer.current = { x, y }
+    if (e.type === 'mousemove' && (e.movementX || e.movementY)) return true
+    return last !== null && (x !== last.x || y !== last.y)
+  }
   const focusInside = () => !!listRef.current?.contains(document.activeElement)
+  const tabKey = useMemo(() => {
+    if (popupMemory) return undefined
+    const enabled = items.filter((item) => !item.disabled)
+    return (enabled.find((item) => item.key === active) ?? enabled.find((item) => selectedKeys?.includes(item.key)) ?? enabled[0])?.key
+  }, [popupMemory, items, active, selectedKeys])
   return (
     <ul
       ref={listNode}
@@ -82,7 +96,11 @@ export function Menu({
       role="menu"
       tabIndex={-1}
       onKeyDown={nav.onKeyDown}
-      onMouseLeave={() => {
+      onMouseLeave={(e) => {
+        if (autoFocus && !pointerMoved(e)) {
+          e.stopPropagation()
+          return
+        }
         setActive(undefined)
         if (focusInside()) listRef.current?.focus({ preventScroll: true })
       }}
@@ -91,6 +109,11 @@ export function Menu({
       {win.mapRows(
         (i) => {
           const item = items[i]
+          const hover = (e: MouseEvent<HTMLLIElement>) => {
+            if (autoFocus && (!pointerMoved(e) || active === item.key)) return
+            setActive(item.key)
+            if (focusInside()) (item.disabled ? listRef.current : e.currentTarget)?.focus({ preventScroll: true })
+          }
           return (
             <li
               key={'item:' + item.key}
@@ -109,12 +132,10 @@ export function Menu({
               role="menuitem"
               aria-disabled={item.disabled}
               data-glide={active === item.key && !item.disabled ? 'hover' : undefined}
-              tabIndex={item.disabled ? undefined : -1}
+              tabIndex={item.disabled ? undefined : item.key === tabKey ? 0 : -1}
               onFocus={() => setActive(item.key)}
-              onMouseEnter={(e) => {
-                setActive(item.key)
-                if (focusInside()) (item.disabled ? listRef.current : e.currentTarget)?.focus({ preventScroll: true })
-              }}
+              onMouseEnter={hover}
+              onMouseMove={autoFocus ? hover : undefined}
               onClick={(e) => {
                 if (!item.disabled) onClick?.(item.key, e)
               }}

@@ -9,7 +9,9 @@ import { createStore, type Store } from '../lib/store'
 import { ACCOUNT_STORAGE_KEY, WECHAT_MP_PATH, accountVariantsFor, buildAccountGroups, foreignChannelEditorPath, resolveInitialRulePackID, type AccountGroup } from './accounts'
 import {
   loadEditorKernel,
+  type ArticleCheck,
   type Channel,
+  type CheckState,
   type ChromeState,
   type EditorKernel,
   type EngineApi,
@@ -59,6 +61,8 @@ export interface EditorState {
   mp: MpView | null
   /** FoodTalks 编辑器的文章信息、原创/转载、导入收起、拖尾；公众号编辑器没有。 */
   site: SiteView | null
+  /** FoodTalks 网站编辑器手动贴稿时的 AI 校对状态（有发稿权限时开启）。 */
+  ftCheck: CheckState | null
 }
 
 export interface EditorRefs {
@@ -108,6 +112,7 @@ export function initialEditorState(): EditorState {
     keepsLink: () => true,
     mp: null,
     site: null,
+    ftCheck: null,
   }
 }
 
@@ -136,6 +141,9 @@ export function createEditorController({
   let version: ReturnType<typeof createVersionRefreshController> | null = null
   let mp: MpEditor | null = null
   let site: SiteEditor | null = null
+  let ftCheck: ArticleCheck | null = null
+  let lastRawPaste = ''
+  const isPublishJobPage = () => channel === 'ft' && new URLSearchParams(location.search).has('publish_job')
   /** 当前排版配置：编辑器每次排版经 host.engineConfig() 取，建 RenderContext（render-context.js）。 */
   let engineConfig: Json = {}
   let hydrationSeq = 0
@@ -301,8 +309,8 @@ export function createEditorController({
     engine?.invalidatePendingWork()
     const rollback = committed ?? snapshotCommitted()
     if (nextPack.channel !== rollback.pack.channel) {
-      // 换到另一个编辑器：先把这篇存成草稿（回来接着用），再让在途的取规则因账号不匹配作废。
-      k.captureChannel(channel)
+      // 换到另一个编辑器：先把这篇存成草稿（回来接着用；自动转载审改页不写手动草稿），再让在途的取规则因账号不匹配作废。
+      if (!isPublishJobPage()) k.captureChannel(channel)
       pack = nextPack
       win._activeRulePack = nextPack
       try {
@@ -397,6 +405,7 @@ export function createEditorController({
     if (!engine || !fetchArticle) return false
     const text = value.trim()
     if (!text || text.startsWith('@')) return false
+    lastRawPaste = text.slice(0, 65536)
     setInput(text, links)
     return k.submitImportValue(text, {
       tryImportValue: (v: string) => feishu?.importValue(v) === true,
@@ -407,6 +416,7 @@ export function createEditorController({
   }
 
   function clearRenderedImport() {
+    lastRawPaste = ''
     fetchArticle?.invalidate()
     k.clearCurrentChannel()
     engine?.clearArticle()
@@ -511,19 +521,23 @@ export function createEditorController({
         if (!disposed) hydrateCurrent().catch(error => console.warn('[rules] rehydrate failed', error))
       }))
 
-      await k.restoreCurrentChannel()
-      if (disposed) return
+      if (!isPublishJobPage()) {
+        await k.restoreCurrentChannel()
+        if (disposed) return
+      }
       syncWorkflowControls()
       store.set({ phase: 'ready' })
 
       // 智能体排的那一篇（?agent=<编号>）：按智能体交来的同一份输入导入，和人自己粘贴、上传一样（红线 51）。
-      void k.runAgentHandoff({
-        submit: (value: string) => submit(value),
-        importText,
-        uploadFile: (file: File) => engine?.uploadFiles([file]),
-        ensureArticle: () => mp?.selectCarrier('article'),
-        showError: (message: string) => host.set({ error: message }),
-      })
+      if (!isPublishJobPage()) {
+        void k.runAgentHandoff({
+          submit: (value: string) => submit(value),
+          importText,
+          uploadFile: (file: File) => engine?.uploadFiles([file]),
+          ensureArticle: () => mp?.selectCarrier('article'),
+          showError: (message: string) => host.set({ error: message }),
+        })
+      }
     } catch (error) {
       if (disposed) return
       console.error('[editor] boot failed', error)
@@ -574,6 +588,16 @@ export function createEditorController({
     store.set({ feishu: feishu.state() })
     cleanups.push(() => feishu?.destroy())
     mp?.wire({ listen, cleanups, titleEl: refsTitle })
+    if (channel === 'ft' && user.capabilities.foodtalks_publish && !isPublishJobPage()) {
+      ftCheck = k.createArticleCheck({
+        getTitleEl: refsTitle,
+        getContentEl: () => host.contentArea,
+        getSession: () => engine?.getArticleSession(),
+        setTextFixes: (fixes: Json) => engine?.setTextFixes(fixes),
+        onChange: (next: CheckState | null) => store.set({ ftCheck: next }),
+      })
+      cleanups.push(() => ftCheck?.destroy())
+    }
   }
 
   // FoodTalks：每篇新稿重置文章信息、原创/转载，清掉上一篇的拖尾换图；规则就绪了拖尾面板才能改。
@@ -597,8 +621,10 @@ export function createEditorController({
 
   function wireSession() {
     k.connectSessionRestore({
-      // FoodTalks 手填的文章信息不在引擎里，跟着草稿一起存（restored 里取回）
+      // FoodTalks 手填的文章信息不在引擎里，跟着草稿一起存（restored 里取回）；
+      // 自动转载单（?publish_job=<id>）的内容由服务端持久化，绝不写入手动编辑器的本地草稿存储。
       capture: () => {
+        if (isPublishJobPage()) return null
         const snapshot = engine!.captureSnapshot()
         return snapshot && site ? { ...snapshot, host_state: { site: site.draftState() } } : snapshot
       },
@@ -616,7 +642,9 @@ export function createEditorController({
       loadVersionInfo,
       hasUnsavedWork: () => !!engine?.hasUnsavedWork(),
       onUpdate: (refreshNow: () => void) => store.set({ update: refreshNow }),
-      persistDraft: () => k.captureChannel(channel),
+      persistDraft: () => {
+        if (!isPublishJobPage()) k.captureChannel(channel)
+      },
     })
     version.start()
     cleanups.push(() => version?.stop())
@@ -626,7 +654,7 @@ export function createEditorController({
     if (disposed) return
     disposed = true
     // 离开编辑器（去后台、换到另一个编辑器）：账号还是本编辑器的，就把这篇存成草稿，回来接着用。
-    if (engine && pack && pack.channel === channel) k.captureChannel(channel)
+    if (engine && pack && pack.channel === channel && !isPublishJobPage()) k.captureChannel(channel)
     fetchArticle?.invalidate()
     cleanups.splice(0).forEach(fn => fn())
     engine?.destroy()
@@ -695,12 +723,53 @@ export function createEditorController({
     retryRules: () => hydrateCurrent().catch(error => console.warn('[rules] retry failed', error)),
     // 复制
     copy: () => void engine?.copyContent(),
-    copyHtml: () => void engine?.copyHTMLSource(),
     retryUpload: () => void engine?.retryUpload(),
     /** 公众号编辑器的载体、AI 校对、底部区域、更多文章；FoodTalks 编辑器是 null。 */
     mp: () => mp,
     /** FoodTalks 编辑器的文章信息、原创/转载、拖尾；公众号编辑器是 null。 */
     site: () => site,
+    /** FoodTalks 编辑器的 AI 校对操作（手动贴链接且有发稿权限时可用）。 */
+    ftCheckActions: () =>
+      ftCheck
+        ? {
+            retry: () => ftCheck?.retry(),
+            fixAll: () => ftCheck?.fixAll(),
+            fix: (i: number) => ftCheck?.fix(i),
+            undo: (i: number) => ftCheck?.undo(i),
+            show: (kind: 'fixes' | 'issues' | 'notes', i: number) => ftCheck?.show(kind, i),
+            setNotesOpen: (open: boolean) => ftCheck?.setNotesOpen(open),
+          }
+        : null,
+    /** 读取当前导入会话（供 FoodTalks 发稿态读封面、摘要、来源等）。 */
+    articleSession: () => engine?.getArticleSession() ?? null,
+    /** 当前导入链接（无链接为空）。 */
+    currentArticleUrl: () => String(win._currentArticleUrl || ''),
+    /** 最近一次手动粘贴或提交的原始文本/链接（供 Shift Left 反馈自动附带复现上下文）。 */
+    lastRawPaste: () => lastRawPaste,
+    /** 载入自动转载定稿到预览区（不碰引擎草稿，直接展示可编辑的 FoodTalks 成稿）。 */
+    openReprintView(title: string) {
+      host.set({ view: 'article', bodyOnly: false, title, error: '', status: '' })
+    },
+    /** 复制任意指定 HTML 为富文本（含原地轻编辑改动与自动转载定稿）。 */
+    async copyRichHtml(html: string): Promise<boolean> {
+      try {
+        if (navigator.clipboard && typeof ClipboardItem !== 'undefined') {
+          const tmp = document.createElement('div')
+          tmp.innerHTML = html
+          const plain = tmp.innerText || tmp.textContent || ''
+          await navigator.clipboard.write([
+            new ClipboardItem({
+              'text/html': new Blob([html], { type: 'text/html' }),
+              'text/plain': new Blob([plain], { type: 'text/plain' }),
+            }),
+          ])
+          return true
+        }
+      } catch {
+        // 降级到 copyText
+      }
+      return k.copyText(html)
+    },
     /** 复制一段纯文字（FoodTalks 预览的分享链接），和复制 HTML 源码同一个办法。 */
     copyText: (text: string) => k.copyText(text),
     // 草稿

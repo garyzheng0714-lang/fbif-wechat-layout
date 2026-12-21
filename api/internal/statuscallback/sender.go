@@ -109,6 +109,9 @@ type Entry struct {
 	lastErr  string
 }
 
+func (e Entry) JobID() int64     { return e.jobID }
+func (e Entry) QueuedAt() string { return e.queuedAt }
+
 type publishStatusCallbackResult int
 
 const (
@@ -136,8 +139,10 @@ type Sender struct {
 	// Key 签名钥匙；Encode 不设就是推给资讯订阅那套 {type,timestamp,data} 信封。
 	// 客户投稿推给投稿站时请求体就是快照本身、签名用投稿站那把回调钥匙（contrib_jobs.go）。
 	Encode func(e Entry) ([]byte, error)
-	Key    func() ([]byte, error)
-	Peer   string // 报错时说推给谁
+	// MessageID 可选：覆盖默认的 "<idPrefix>-<jobID>-<seq>" webhook-id。
+	MessageID func(e Entry) string
+	Key       func() ([]byte, error)
+	Peer      string // 报错时说推给谁
 
 	mu    sync.Mutex
 	due   map[int64]*Entry
@@ -270,6 +275,11 @@ func (c *Sender) deliver(ctx context.Context, e Entry) (publishStatusCallbackRes
 		return publishStatusCallbackFailed, 0, "请求体生成失败：" + err.Error()
 	}
 	msgID := publishStatusCallbackMessageID(c.idPrefix, e.jobID, e.Seq)
+	if c.MessageID != nil {
+		if custom := strings.TrimSpace(c.MessageID(e)); custom != "" {
+			msgID = custom
+		}
+	}
 	timestamp := c.Now().Unix()
 	req, err := outbound.NewSignedWebhookRequest(ctx, e.url, "FBIF-layout-status-callback/1", key, msgID, timestamp, body)
 	if err != nil {

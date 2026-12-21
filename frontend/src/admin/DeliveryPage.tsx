@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Button, EntityPicker, Form, FormItem, Notice, PageSection, Select, Switch, openToast, type EntityItem } from 'lark-design'
+import { Button, EntityPicker, Form, FormItem, Icons, Notice, PageSection, Select, Switch, openToast, type EntityItem } from 'lark-design'
 import { AdminShellPage } from './AdminShellPage'
-import { RefreshCw, RotateCw } from 'lucide-react'
 import { api, errorText } from '../lib/api'
 import { CONFIG_ERRORS, PageState, SaveBar, useLeaveGuard } from './common'
 
@@ -176,7 +175,7 @@ export function DeliveryPage() {
   }
 
   const retry = (
-    <Button size="sm" icon={<RotateCw />} onClick={() => void load()}>
+    <Button size="sm" icon={<Icons.Refresh />} onClick={() => void load()}>
       重新读取
     </Button>
   )
@@ -213,7 +212,7 @@ export function DeliveryPage() {
                       value={settings.chat_ids}
                       onChange={ids => setSettings(prev => normalizeSettings({ ...prev, chat_ids: ids }))}
                     />
-                    <Button icon={<RefreshCw />} loading={loading} onClick={() => void load()}>
+                    <Button icon={<Icons.Refresh />} loading={loading} onClick={() => void load()}>
                       更新群列表
                     </Button>
                   </div>

@@ -23,7 +23,7 @@
 }
 
 .lark-popconfirm__arrow__content {
-  background: var(--lark-bg-body);
+  background: var(--lark-bg-float);
   border: 1px solid var(--lark-line-border-card);
   content: "";
   display: block;
@@ -76,8 +76,8 @@
 }
 
 .lark-popconfirm__arrow__streamline__content {
-  fill: var(--lark-static-white);
-  stroke: var(--lark-N300);
+  fill: var(--lark-bg-float);
+  stroke: var(--lark-line-border-card);
 }
 
 .lark-popconfirm__invalid-children-wrapper {
@@ -87,7 +87,7 @@
 
 .lark-popconfirm .lark-popconfirm-content {
   word-wrap: break-word;
-  background-color: var(--lark-bg-body);
+  background-color: var(--lark-bg-float);
   border: 1px solid var(--lark-line-border-card);
   border-radius: 8px;
   box-shadow: var(--lark-shadow-md-down);
@@ -182,6 +182,32 @@
 
 .lark-popconfirm__overlay-title {
   font-weight: 500;
+}
+
+.lark-popconfirm .lark-popconfirm-content:focus,
+.lark-popconfirm .lark-popconfirm-content:focus-visible {
+  outline: none;
+}
+
+.lark-popconfirm__overlay > .lark-icon,
+.lark-popconfirm .lark-popconfirm-icon-customer,
+.lark-popconfirm .lark-popconfirm-icon-error,
+.lark-popconfirm .lark-popconfirm-icon-info,
+.lark-popconfirm .lark-popconfirm-icon-success,
+.lark-popconfirm .lark-popconfirm-icon-warning {
+  align-items: center;
+  display: inline-flex;
+  height: 22px;
+  line-height: 22px;
+}
+
+.lark-popconfirm__overlay > .lark-icon svg,
+.lark-popconfirm .lark-popconfirm-icon-customer svg,
+.lark-popconfirm .lark-popconfirm-icon-error svg,
+.lark-popconfirm .lark-popconfirm-icon-info svg,
+.lark-popconfirm .lark-popconfirm-icon-success svg,
+.lark-popconfirm .lark-popconfirm-icon-warning svg {
+  vertical-align: 0;
 }
 
 @media (max-width: 639.98px) {

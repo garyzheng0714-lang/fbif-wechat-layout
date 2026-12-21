@@ -1,5 +1,5 @@
 .lark-layout {
-  background: var(--lark-bg-base);
+  background: var(--lark-bg-body);
   box-sizing: border-box;
   display: flex;
   flex: auto;
@@ -31,7 +31,7 @@
 }
 
 .lark-layout__footer {
-  background: var(--lark-bg-base);
+  background: var(--lark-bg-body);
   box-sizing: border-box;
   color: var(--lark-text-title);
   font-size: 14px;

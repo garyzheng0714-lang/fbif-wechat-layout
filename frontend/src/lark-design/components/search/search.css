@@ -18,3 +18,18 @@
 .lark-search .lark-input__suffix {
   color: var(--lark-text-caption);
 }
+
+.lark-search--shape-round.lark-search--size-sm .lark-input-input-wrap {
+  padding-left: 10px;
+  padding-right: 10px;
+}
+
+.lark-search--shape-round.lark-search--size-md .lark-input-input-wrap {
+  padding-left: 12px;
+  padding-right: 12px;
+}
+
+.lark-search--shape-round.lark-search--size-lg .lark-input-input-wrap {
+  padding-left: 16px;
+  padding-right: 16px;
+}

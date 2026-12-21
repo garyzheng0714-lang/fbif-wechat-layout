@@ -301,46 +301,29 @@ func TestReprintCardFeedbackStatesAndProofLimit(t *testing.T) {
 		{"单篇待审核兜底卡", awaiting, buildReviewPendingCard(awaiting, awaiting.ReviewCoverImgKey)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			assertCardFormsValidAndUnique(t, tc.card)
 			if n := feishucard.ElementCount(tc.card); n > feishucard.ElementLimit {
 				t.Fatalf("元素超上限：%d", n)
 			}
+			if forms := cardRootForms(tc.card); len(forms) != 0 {
+				t.Fatalf("自动转载纯状态通知卡不应再带操作表单，实际 %d 个", len(forms))
+			}
+			raw := cardJSON(t, tc.card)
+			for _, forbidden := range []string{"ops_feedback_form_", siteFeedbackActionBasis, "查看依据", "ops_approve_note_", "ops_reject_note_", siteFeedbackActionOpinion} {
+				if strings.Contains(raw, forbidden) {
+					t.Fatalf("自动转载纯状态通知卡不应再出现 %s：%s", forbidden, raw)
+				}
+			}
 			if tc.job.Stage == publishStageAwaitingReview {
-				forms := cardRootForms(tc.card)
-				if len(forms) != 2 {
-					t.Fatalf("待审转载卡应有独立的发布行与不发行两个根级表单，实际 %d 个：%s", len(forms), cardJSON(t, tc.card))
-				}
-				raw := cardJSON(t, tc.card)
-				for _, want := range []string{
-					fmt.Sprintf("ops_approve_form_%d", tc.job.ID),
-					reprintApproveNoteField(tc.job.ID),
-					fmt.Sprintf("ops_approve_submit_%d", tc.job.ID),
-					fmt.Sprintf("ops_form_%d", tc.job.ID),
-					reprintNoteField(tc.job.ID),
-					fmt.Sprintf("ops_submit_%d", tc.job.ID),
-				} {
+				for _, want := range []string{"去排版工具查看", "查看原文", reprintEditorURL(tc.job.ID)} {
 					if !strings.Contains(raw, want) {
-						t.Fatalf("待审转载卡缺少 %s：%s", want, raw)
+						t.Fatalf("待审转载通知卡缺少 %s：%s", want, raw)
 					}
 				}
-				for _, forbidden := range []string{"ops_feedback_form_", siteFeedbackActionBasis, "查看依据"} {
-					if strings.Contains(raw, forbidden) {
-						t.Fatalf("待审转载卡不应再出现旧独立折叠或依据 %s：%s", forbidden, raw)
-					}
-				}
-				return
-			}
-			var fbForm map[string]any
-			wantFormName := siteFeedbackFormName(opsReprint, tc.job.ID)
-			for _, f := range cardRootForms(tc.card) {
-				if f["name"] == wantFormName {
-					fbForm = f
+			} else if tc.job.Stage == publishStagePublished {
+				if !strings.Contains(raw, "打开官网文章") {
+					t.Fatalf("已发布转载通知卡缺少打开官网文章：%s", raw)
 				}
 			}
-			if fbForm == nil {
-				t.Fatalf("缺少反馈表单 %s：%s", wantFormName, cardJSON(t, tc.card))
-			}
-			assertFeedbackFormContract(t, tc.card, fbForm, opsReprint, tc.job.ID, reprintFeedbackVersion(tc.job), true)
 		})
 	}
 
@@ -350,11 +333,11 @@ func TestReprintCardFeedbackStatesAndProofLimit(t *testing.T) {
 	normalArticle.Flow = ""
 	nonAuto := makeReprint(203, publishStageAwaitingReview, false, false)
 	humanPub := makeReprint(204, publishStagePublished, true, false)
-	if !strings.Contains(cardJSON(t, buildReviewBatchCard([]publishJob{nonAuto})), reprintApproveNoteField(nonAuto.ID)) {
-		t.Error("手动待审转载也应保留发布理由输入框")
+	if !strings.Contains(cardJSON(t, buildReviewBatchCard([]publishJob{nonAuto})), "去排版工具查看") {
+		t.Error("手动待审转载通知卡应带去排版工具查看入口")
 	}
-	if !strings.Contains(cardJSON(t, buildReviewBatchCard([]publishJob{humanPub})), siteFeedbackActionOpinion) {
-		t.Error("手动发布转载仍可反馈")
+	if strings.Contains(cardJSON(t, buildReviewBatchCard([]publishJob{humanPub})), siteFeedbackActionOpinion) {
+		t.Error("已发布转载纯状态通知卡不应再挂卡内反馈表单")
 	}
 	offline := makeReprint(205, publishStageOffline, true, true)
 	rejected := makeReprint(206, publishStageRejected, true, false)
@@ -383,21 +366,20 @@ func TestReprintCardFeedbackStatesAndProofLimit(t *testing.T) {
 		}
 	}
 
-	// 转载一篇一卡。校对数据异常膨胀时也要留下底部两行独立表单，且待审转载卡不再带查看依据或旧折叠反馈区。
+	// 转载一篇一卡。校对数据异常膨胀时整卡不得超限，且保持纯通知卡结构（无表单、无查看依据）。
 	huge := awaiting
 	for i := range 200 {
 		huge.ProofreadReminder.Findings = append(huge.ProofreadReminder.Findings, publishProofreadFinding{Wrong: "错", Correct: "对", Evidence: fmt.Sprintf("第 %d 条", i)})
 	}
 	compact := buildReviewBatchCard([]publishJob{huge})
-	assertCardFormsValidAndUnique(t, compact)
 	body := cardJSON(t, compact)
 	if feishucard.ElementCount(compact) > feishucard.ElementLimit || len(opsTestContent(t, compact)) > 24*1024 || strings.Contains(body, reviewCardIconField) {
 		t.Fatal("校对收缩后整卡不应超限或残留内部图标标记")
 	}
-	if strings.Contains(body, siteFeedbackActionBasis) || strings.Contains(body, "查看依据") || strings.Contains(body, "ops_feedback_form_") {
-		t.Fatal("待审转载卡不应再包含查看依据或旧折叠反馈表单")
+	if strings.Contains(body, siteFeedbackActionBasis) || strings.Contains(body, "查看依据") || strings.Contains(body, "ops_feedback_form_") || len(cardRootForms(compact)) != 0 {
+		t.Fatal("待审转载通知卡不应包含操作表单、查看依据或旧折叠反馈表单")
 	}
-	for _, want := range []string{"第 0 条", "处卡片里放不下，没有列出。", "ops_approve_note_101", "ops_reject_note_101", feishuCardActionApprove, feishuCardActionReject} {
+	for _, want := range []string{"第 0 条", "处卡片里放不下，没有列出。", "去排版工具查看", "查看原文"} {
 		if !strings.Contains(body, want) {
 			t.Error("紧凑卡缺少", want)
 		}

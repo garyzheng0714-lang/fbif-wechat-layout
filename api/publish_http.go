@@ -76,6 +76,8 @@ type publishIntakeRequest struct {
 	OriginalSourceURL string `json:"original_source_url"`
 	// 可选：状态一变就 POST 到这里（docs/publish-status-callback.md）；不带就和以前一样。
 	StatusCallbackURL string `json:"status_callback_url"`
+	// 可选：资讯订阅投递自动转载时附带的选稿理由（清洗控制字符、限 140 字，仅对 auto_reprint 落库直出飞书通知卡）。
+	SelectionBasis string `json:"selection_basis"`
 
 	// 以下字段只为「显式拒绝」而保留，绝不参与排版（红线，见 rejectedPublishContentFields）。
 	// 静默忽略比拒绝更危险：调用方会以为自己传的正文生效了。
@@ -214,11 +216,16 @@ func siteSyncIntake(p *publishPipeline) publishIntake {
 				}
 				rerendered = true
 			}
-			if req.Classification != "" {
+			basis := sanitizeSelectionBasis(req.SelectionBasis)
+			needBasis := job.Flow == publishFlowAutoReprint && basis != ""
+			if req.Classification != "" || needBasis {
 				job, err = p.store.Update(job.ID, func(current *publishJob) {
-					if current.Classification == "" || current.Classification == "unknown" {
+					if req.Classification != "" && (current.Classification == "" || current.Classification == "unknown") {
 						current.Classification = req.Classification
 						current.Classifier = req.ClassifierVersion
+					}
+					if needBasis {
+						current.SelectionBasis = basis
 					}
 				})
 				if err != nil {
@@ -282,6 +289,8 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 		auth = authServices[0]
 	}
 	registerPublishFeatureRoutes(mux, p, auth)
+	registerSiteEditorPublishRoutes(mux, p, auth)
+	registerEditorFeedbackRoutes(mux, p, auth)
 	mux.HandleFunc("GET /api/publish/readiness", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, currentPublishReadiness(p))
 	}))
@@ -619,35 +628,38 @@ func registerPublishStatusCallback(w http.ResponseWriter, p *publishPipeline, jo
 
 type publishSyncJobSummary struct {
 	*OpsSummary
-	ID                   int64    `json:"id"`
-	SourceKey            string   `json:"source_key"`
-	SourceURL            string   `json:"source_url"`
-	Title                string   `json:"title,omitempty"`
-	RulePackID           string   `json:"rule_pack_id"`
-	Stage                string   `json:"stage"`
-	FailedStage          string   `json:"failed_stage,omitempty"`
-	Error                string   `json:"error,omitempty"`
-	FoodTalksNewsID      int64    `json:"foodtalks_news_id,omitempty"`
-	ArticleURL           string   `json:"article_url,omitempty"`
-	PublishedAt          string   `json:"published_at,omitempty"`
-	UnpublishedAt        string   `json:"unpublished_at,omitempty"`
-	UnpublishWindowHours int      `json:"unpublish_window_hours,omitempty"`
-	UnpublishWindowUntil string   `json:"unpublish_window_until,omitempty"`
-	PublicationAction    string   `json:"publication_action,omitempty"`
-	PublicationActor     string   `json:"publication_actor,omitempty"`
-	PublicationActionAt  string   `json:"publication_action_at,omitempty"`
-	SupersededByJobID    int64    `json:"superseded_by_job_id,omitempty"`
-	ReviewAction         string   `json:"review_action,omitempty"`
-	ReviewedBy           string   `json:"reviewed_by,omitempty"`
-	ReviewedAt           string   `json:"reviewed_at,omitempty"`
-	Flow                 string   `json:"flow,omitempty"`           // 建单时定下的流程，调用方据此核对标记生效了
-	FoodTalksSite        string   `json:"foodtalks_site,omitempty"` // 自动转载明写 production；普通文章沿用原值
-	CreatedAt            string   `json:"created_at"`
-	UpdatedAt            string   `json:"updated_at"`
-	Retryable            bool     `json:"retryable"`
-	RetryBlockReason     string   `json:"retry_block_reason,omitempty"`
-	ReconcileRequired    bool     `json:"reconcile_required"`
-	AvailableActions     []string `json:"available_actions"`
+	ID                   int64               `json:"id"`
+	SourceKey            string              `json:"source_key"`
+	SourceURL            string              `json:"source_url"`
+	Title                string              `json:"title,omitempty"`
+	RulePackID           string              `json:"rule_pack_id"`
+	Stage                string              `json:"stage"`
+	FailedStage          string              `json:"failed_stage,omitempty"`
+	Error                string              `json:"error,omitempty"`
+	FoodTalksNewsID      int64               `json:"foodtalks_news_id,omitempty"`
+	ArticleURL           string              `json:"article_url,omitempty"`
+	PublishedAt          string              `json:"published_at,omitempty"`
+	UnpublishedAt        string              `json:"unpublished_at,omitempty"`
+	UnpublishWindowHours int                 `json:"unpublish_window_hours,omitempty"`
+	UnpublishWindowUntil string              `json:"unpublish_window_until,omitempty"`
+	PublicationAction    string              `json:"publication_action,omitempty"`
+	PublicationActor     string              `json:"publication_actor,omitempty"`
+	PublicationActionAt  string              `json:"publication_action_at,omitempty"`
+	SupersededByJobID    int64               `json:"superseded_by_job_id,omitempty"`
+	ReviewAction         string              `json:"review_action,omitempty"`
+	ReviewedBy           string              `json:"reviewed_by,omitempty"`
+	ReviewedAt           string              `json:"reviewed_at,omitempty"`
+	EditedBy             string              `json:"edited_by,omitempty"`
+	EditFields           []string            `json:"edit_fields,omitempty"`
+	EditSummary          *publishEditSummary `json:"edit_summary,omitempty"`
+	Flow                 string              `json:"flow,omitempty"`           // 建单时定下的流程，调用方据此核对标记生效了
+	FoodTalksSite        string              `json:"foodtalks_site,omitempty"` // 自动转载明写 production；普通文章沿用原值
+	CreatedAt            string              `json:"created_at"`
+	UpdatedAt            string              `json:"updated_at"`
+	Retryable            bool                `json:"retryable"`
+	RetryBlockReason     string              `json:"retry_block_reason,omitempty"`
+	ReconcileRequired    bool                `json:"reconcile_required"`
+	AvailableActions     []string            `json:"available_actions"`
 }
 
 type publishFailedJobSummary struct {
@@ -683,6 +695,16 @@ func newPublishSyncJobSummary(job publishJob) publishSyncJobSummary {
 			newsID = 0
 		}
 	}
+	editFields := normalizePublishEditFields(job.EditFields)
+	var editSummary *publishEditSummary
+	if !job.EditSummary.isZero() {
+		cp := *job.EditSummary
+		editSummary = &cp
+	}
+	editedBy := strings.TrimSpace(job.EditedBy)
+	if len(editFields) == 0 && editSummary == nil {
+		editedBy = ""
+	}
 	return publishSyncJobSummary{
 		OpsSummary: job.flow().opsSummary(job),
 		ID:         job.ID, SourceKey: job.SourceKey, SourceURL: job.SourceURL, Title: job.Title,
@@ -695,6 +717,7 @@ func newPublishSyncJobSummary(job publishJob) publishSyncJobSummary {
 		PublicationActionAt: job.PublicationActionAt,
 		SupersededByJobID:   job.SupersededByJobID,
 		ReviewAction:        job.ReviewAction, ReviewedBy: job.ReviewedBy, ReviewedAt: job.ReviewedAt,
+		EditedBy: editedBy, EditFields: editFields, EditSummary: editSummary,
 		Flow: job.Flow, FoodTalksSite: site,
 		CreatedAt: job.CreatedAt, UpdatedAt: job.UpdatedAt, Retryable: retryable,
 		RetryBlockReason: retryBlockReason, ReconcileRequired: reconcileRequired,

@@ -2,8 +2,8 @@ import { useRef } from 'react'
 import { useIsomorphicLayoutEffect } from './useIsomorphicLayoutEffect'
 
 export function usePointerDrag(enabled: boolean) {
-  const stop = useRef<() => void>(undefined)
-  useIsomorphicLayoutEffect(() => () => stop.current?.(), [enabled])
+  const stop = useRef<(cancelled?: boolean) => void>(undefined)
+  useIsomorphicLayoutEffect(() => () => stop.current?.(true), [enabled])
 
   return (pointerId: number, move: (event: PointerEvent) => void, finish?: (completed: boolean) => void) => {
     if (!enabled) return
@@ -15,9 +15,10 @@ export function usePointerDrag(enabled: boolean) {
       stop.current = undefined
       finish?.(completed)
     }
-    stop.current = () => {
+    stop.current = (cancelled) => {
       controller.abort()
       stop.current = undefined
+      if (cancelled) finish?.(false)
     }
     window.addEventListener('pointermove', (event) => {
       if (event.pointerId === pointerId) move(event)

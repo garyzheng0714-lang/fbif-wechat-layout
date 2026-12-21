@@ -101,8 +101,7 @@
 .lark-entity-picker__selector--sm .lark-entity-picker__placeholder,
 .lark-entity-picker__selector--sm .lark-entity-picker__single,
 .lark-entity-picker__selector--sm .lark-entity-picker__input,
-.lark-entity-picker__selector--sm .lark-entity-picker__arrow,
-.lark-entity-picker__selector--sm .lark-entity-picker__clear {
+.lark-entity-picker__selector--sm .lark-entity-picker__suffix {
   height: 24px;
   line-height: 24px;
 }
@@ -110,8 +109,7 @@
 .lark-entity-picker__selector--md .lark-entity-picker__placeholder,
 .lark-entity-picker__selector--md .lark-entity-picker__single,
 .lark-entity-picker__selector--md .lark-entity-picker__input,
-.lark-entity-picker__selector--md .lark-entity-picker__arrow,
-.lark-entity-picker__selector--md .lark-entity-picker__clear {
+.lark-entity-picker__selector--md .lark-entity-picker__suffix {
   height: 28px;
   line-height: 28px;
 }
@@ -119,8 +117,7 @@
 .lark-entity-picker__selector--lg .lark-entity-picker__placeholder,
 .lark-entity-picker__selector--lg .lark-entity-picker__single,
 .lark-entity-picker__selector--lg .lark-entity-picker__input,
-.lark-entity-picker__selector--lg .lark-entity-picker__arrow,
-.lark-entity-picker__selector--lg .lark-entity-picker__clear {
+.lark-entity-picker__selector--lg .lark-entity-picker__suffix {
   height: 36px;
   line-height: 36px;
 }
@@ -138,7 +135,7 @@
 }
 
 .lark-entity-picker__single--typing {
-  opacity: 0.45;
+  opacity: 0.72;
 }
 
 .lark-entity-picker__single-name {
@@ -228,23 +225,37 @@
   white-space: pre;
 }
 
+.lark-entity-picker__suffix {
+  align-items: center;
+  display: flex;
+  flex: none;
+  justify-content: center;
+  margin-left: 6px;
+  position: sticky;
+  top: 0;
+  width: 16px;
+}
+
 .lark-entity-picker__arrow,
 .lark-entity-picker__clear {
   align-items: center;
   color: var(--lark-text-caption);
   display: flex;
-  flex: none;
   font-size: 14px;
-  margin-left: 6px;
-  position: sticky;
-  top: 0;
+  inset: 0;
+  justify-content: center;
+  position: absolute;
+}
+
+.lark-entity-picker__arrow {
+  transition: opacity 0.15s cubic-bezier(0.34, 0.69, 0.1, 1);
 }
 
 .lark-entity-picker__arrow .lark-icon {
   transition: transform 0.2s cubic-bezier(0.34, 0.69, 0.1, 1);
 }
 
-.lark-entity-picker__selector--open > .lark-entity-picker__arrow .lark-icon {
+.lark-entity-picker__selector--open .lark-entity-picker__arrow .lark-icon {
   transform: rotate(180deg);
 }
 
@@ -255,18 +266,25 @@
 .lark-entity-picker__clear {
   cursor: pointer;
   opacity: 0;
+  pointer-events: none;
   transition: opacity 0.15s cubic-bezier(0.34, 0.69, 0.1, 1), color 0.15s cubic-bezier(0.34, 0.69, 0.1, 1);
 }
 
+.lark-entity-picker__selector--clearable:hover .lark-entity-picker__arrow,
+.lark-entity-picker__selector--clearable:has(.lark-entity-picker__clear:focus-visible) .lark-entity-picker__arrow {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .lark-entity-picker__selector--clearable:hover .lark-entity-picker__clear,
-.lark-entity-picker__selector--clearable.lark-entity-picker__selector--focus .lark-entity-picker__clear {
+.lark-entity-picker__clear:focus-visible {
   opacity: 1;
+  pointer-events: auto;
 }
 
 .lark-entity-picker__clear:hover,
 .lark-entity-picker__clear:focus-visible {
-  color: var(--lark-text-title);
-  opacity: 1;
+  color: var(--lark-primary-pri-500);
 }
 
 .lark-entity-picker__clear:focus-visible {
@@ -309,7 +327,7 @@
 }
 
 .lark-entity-picker__panel {
-  background: var(--lark-bg-body);
+  background: var(--lark-bg-float);
   border: 1px solid var(--lark-line-border-card);
   border-radius: 8px;
   box-shadow: var(--lark-shadow-s4-down);
@@ -330,7 +348,7 @@
   cursor: pointer;
   display: flex;
   gap: 10px;
-  margin: 2px 0;
+  margin: 4px 0;
   min-height: 42px;
   padding: 5px 10px;
   position: relative;

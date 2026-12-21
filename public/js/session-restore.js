@@ -197,7 +197,20 @@ function readIndex(store, key) {
   return value && typeof value.document_id === 'string' ? value : null;
 }
 
+function isReprintReviewPage() {
+  const search = globalThis.location?.search || globalThis.window?.location?.search || '';
+  if (!search) return false;
+  try {
+    return new URLSearchParams(search).has('publish_job');
+  } catch {
+    return false;
+  }
+}
+
 export function captureChannel(channel) {
+  // 自动转载审改页（?publish_job=<id>）的内容归服务端任务管理，绝不写入手动编辑器的本地草稿存储，
+  // 也不覆盖用户在手动编辑器里未发完的草稿。
+  if (isReprintReviewPage()) return false;
   const context = currentDraftContext(channel);
   if (!context) return false;
   const editorSnapshot = safeGetEditorSnapshot();

@@ -19,7 +19,15 @@ export interface OpenToastOptions {
 export function openToast(content: ReactNode, { type = 'info', loading = false, closable = false, duration = loading ? 0 : 3000 }: OpenToastOptions = {}) {
   let close = () => {}
   close = openMsg(
-    <Toast type={type} loading={loading} closable={closable} onClose={() => close()}>
+    <Toast
+      type={type}
+      loading={loading}
+      closable={closable}
+      onClose={(e) => {
+        e.preventDefault()
+        close()
+      }}
+    >
       {content}
     </Toast>,
     { placement: 'top', duration, animation: 'toast--animation' },

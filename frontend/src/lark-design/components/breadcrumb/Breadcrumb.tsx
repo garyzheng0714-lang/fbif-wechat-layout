@@ -1,4 +1,4 @@
-import { ChevronRight, Ellipsis } from 'lucide-react'
+import { ChevronRight, MoreHorizontal } from '../../icons'
 import type { CSSProperties, HTMLAttributes, MouseEvent, ReactNode, Ref } from 'react'
 import { cx } from '../../cx'
 import { Dropdown } from '../dropdown/Dropdown'
@@ -59,7 +59,7 @@ export function Breadcrumb({ items, className, style, ref, ...rest }: Breadcrumb
               }}
             >
               <div tabIndex={0} className="lark-breadcrumb-item lark-breadcrumb-ellipses lark-breadcrumb-item-interactive">
-                {iconNode(<Ellipsis />)}
+                {iconNode(<MoreHorizontal />)}
               </div>
             </Dropdown>
             {separator}

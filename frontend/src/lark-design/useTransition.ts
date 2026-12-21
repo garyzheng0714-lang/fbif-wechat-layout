@@ -42,15 +42,16 @@ export function afterTransitionFrame(activate: () => void) {
 export function useTransition(show: boolean, timeout: TransitionTimeout, onExited?: () => void): TransitionPhase {
   const [phase, setPhase] = useState<TransitionPhase>(show ? 'appear-done' : 'exited')
   const [last, setLast] = useState(show)
+  const latest = useRef({ timeout, onExited })
+  latest.current = { timeout, onExited }
   useIsomorphicLayoutEffect(() => {
     if (show) setPhase('appear')
+    else latest.current.onExited?.()
   }, [])
   if (show !== last) {
     setLast(show)
     setPhase(show ? (phase === 'exited' ? 'appear' : 'enter') : phase === 'exited' ? 'exited' : 'exit')
   }
-  const latest = useRef({ timeout, onExited })
-  latest.current = { timeout, onExited }
 
   useEffect(() => {
     if (phase === 'appear' || phase === 'enter' || phase === 'exit') {

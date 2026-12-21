@@ -1,12 +1,14 @@
 import { useTypedWidth } from '../../useInputWidth'
-import { Check, ChevronDown } from 'lucide-react'
+import { Check, ChevronDown } from '../../icons'
 import { useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { spacerStyle } from '../../useVirtual'
 import { cx } from '../../cx'
 import { useControlled } from '../../useControlled'
 import { canUnmountLabel } from '../../useListNav'
 import { usePickList } from '../../usePickList'
+import { useFieldSize } from '../form/sizeContext'
 import { iconNode } from '../icon/icon'
+import { ClearIcon } from '../input/clearIcon'
 import { Overflow } from '../overflow/Overflow'
 import { usePopup, type PopupControl } from '../popup/usePopup'
 import { Tag } from '../tag/Tag'
@@ -25,6 +27,7 @@ interface SelectBase extends Pick<PopupControl, 'open' | 'defaultOpen' | 'onOpen
   placeholder?: ReactNode
   showSearch?: boolean
   showArrow?: boolean
+  allowClear?: boolean
   size?: 'sm' | 'md' | 'lg'
   border?: 'normal' | 'noborder' | 'underlined'
   disabled?: boolean
@@ -61,13 +64,15 @@ const filterOptions = (options: readonly SelectOption[], query: string) => {
 }
 
 export function Select(props: SelectProps) {
-  const { options, placeholder, showArrow = true, size = 'md', border = 'normal', disabled = false, error = false, defaultActiveValue, autoFocus = false, listHeight = DEFAULT_LIST_HEIGHT, className, style } = props
+  const { options, placeholder, showArrow = true, allowClear = false, size: sizeProp, border = 'normal', disabled = false, error = false, defaultActiveValue, autoFocus = false, listHeight = DEFAULT_LIST_HEIGHT, className, style } = props
+  const size = useFieldSize(sizeProp)
   const multiple = props.multiple === true
   const searchable = multiple || props.showSearch === true
   const [values, setValues] = useControlled<string[]>(toArray(props.value), toArray(props.defaultValue) ?? [], (next) =>
     multiple ? (props.onChange as MultipleProps['onChange'])?.(next) : (props.onChange as SingleProps['onChange'])?.(next[0] ?? ''),
   )
   const [focused, setFocused] = useState(autoFocus && !disabled)
+  const [hover, setHover] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
   const release = useMemo(() => options.every((o) => canUnmountLabel(o.label)), [options])
@@ -94,7 +99,7 @@ export function Select(props: SelectProps) {
     filter: filterOptions,
     preferred: defaultActiveValue ?? values[0],
     rowHeight: 32,
-    gap: 1,
+    gap: 4,
     listHeight,
     rowSelector: '.lark-select__list__item',
     onPick: (o) => pick(o),
@@ -162,10 +167,6 @@ export function Select(props: SelectProps) {
               className="lark-select__selector__tag"
               closable={!disabled}
               disabled={disabled}
-              onMouseDown={(e) => {
-                e.preventDefault()
-                e.stopPropagation()
-              }}
               onClose={(e) => {
                 e.stopPropagation()
                 setValues(values.filter((v) => v !== o.value))
@@ -200,6 +201,8 @@ export function Select(props: SelectProps) {
     </>
   )
 
+  const showClear = allowClear && selected.length > 0 && !disabled && hover
+
   const trigger = (
     <div className={cx('lark-select', focused && 'lark-select--focus', className)} style={style}>
       <div
@@ -217,15 +220,41 @@ export function Select(props: SelectProps) {
           error && 'lark-select__selector-error',
         )}
         style={multiple ? { maxHeight: 188 } : undefined}
+        onMouseEnter={() => setHover(true)}
+        onMouseLeave={() => setHover(false)}
         onMouseDown={(e) => {
           if (disabled) return
+          if ((e.target as HTMLElement).closest('.lark-tag__close-icon')) {
+            e.preventDefault()
+            return
+          }
           if (e.target !== inputRef.current) e.preventDefault()
           inputRef.current?.focus()
           popup.setOpen(searchable ? true : !open)
         }}
       >
         <div className="lark-select__selector__content">{content}</div>
-        {showArrow && <div className="lark-select__selector__arrow">{iconNode(<ChevronDown />)}</div>}
+        {showClear ? (
+          <div
+            className="lark-select__selector__clear"
+            style={{ opacity: 1 }}
+            role="button"
+            aria-label="清空"
+            onMouseDown={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+            }}
+            onClick={(e) => {
+              e.stopPropagation()
+              setValues([])
+              list.setSearch('')
+            }}
+          >
+            {iconNode(<ClearIcon />)}
+          </div>
+        ) : (
+          showArrow && <div className="lark-select__selector__arrow">{iconNode(<ChevronDown />)}</div>
+        )}
       </div>
     </div>
   )

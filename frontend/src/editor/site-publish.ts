@@ -1,0 +1,971 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { authFetch, type CurrentUser } from '../lib/auth'
+import { BASE } from '../lib/kernel'
+import { showFoodTalksCopiedToast } from './CopyActions'
+import type { CheckCardActions } from './CheckCard'
+import type { EditorController, EditorState } from './controller'
+import type { CheckFix, CheckIssue, CheckState } from './kernel'
+
+// FoodTalks 网站编辑器发稿与自动转载审改的状态层：
+//   - 无 foodtalks_publish 权限用户：保持 enabled=false，一像素不动；
+//   - 手动贴链接（有权限）：补齐封面/分类/来源、AI 元数据预填、AI 校对、原地轻编辑、预检确认直发、8 小时下线；
+//   - 自动转载单（?publish_job=<id>）：载入后端定稿、AI 校对+选稿依据、轻编辑与撤销栈、并发锁发布与 8 小时下线（不发保留在飞书原卡）。
+
+export interface CategoryOption {
+  key: string
+  label: string
+  primary_id: number
+  ids: number[]
+  default_for?: number
+}
+
+export interface ReasonOption {
+  code: string
+  label: string
+}
+
+export interface PublisherInfo {
+  id: string
+  name: string
+  avatar_url?: string
+  has_real_name: boolean
+}
+
+export interface PublishMetaInfo {
+  categories: CategoryOption[]
+  default_original_category: string
+  default_repost_category: string
+  reject_reasons: ReasonOption[]
+  publisher: PublisherInfo
+  target: string
+}
+
+export interface ServerArticleCheck {
+  status: 'checking' | 'verifying' | 'done' | 'failed' | 'off'
+  fixes: { wrong: string; correct: string; evidence: string }[]
+  issues: { label: string; level: string; evidence: string; reason: string }[]
+  notes: { label: string; level: string; evidence: string; reason: string }[]
+  error?: string
+}
+
+export interface ReprintJobView {
+  job_id: number
+  stage: string
+  review_version: string
+  lifecycle_version: string
+  can_edit: boolean
+  can_publish: boolean
+  can_reject: boolean
+  can_unpublish: boolean
+  unpublish_window_until?: string
+  article_url?: string
+  foodtalks_news_id?: number
+  published_at?: string
+  source_url: string
+  title: string
+  summary: string
+  cover_url: string
+  tags: string[]
+  author: string
+  source_name: string
+  source_type: number
+  category_key: string
+  content_html: string
+  candidate_images: string[]
+  risk_level: string
+  risk_headline?: string
+  risk_notes?: string
+  article_check: ServerArticleCheck
+  machine_review?: string
+  machine_review_reason?: string
+  reprint_review_reason?: string
+  has_basis: boolean
+  edited_by?: string
+  edited_by_name?: string
+  edit_fields?: string[]
+  reviewed_by?: string
+  reviewed_by_name?: string
+  reviewed_at?: string
+  reject_reason?: string
+  reject_note?: string
+  error?: string
+  publisher: PublisherInfo
+}
+
+export interface PrecheckResult {
+  can_publish: boolean
+  blockers: string[]
+  warnings: string[]
+  risk_level: string
+  article_check: ServerArticleCheck
+  resolved_tags: string[]
+  unresolved_proofread: number
+  publisher: PublisherInfo
+  category_label: string
+}
+
+export interface ManualPublishedInfo {
+  job_id: number
+  stage: string
+  foodtalks_news_id: number
+  article_url: string
+  published_at: string
+  unpublish_window_until?: string
+  can_unpublish: boolean
+  lifecycle_version: string
+}
+
+interface UndoSnapshot {
+  html: string
+  kind: 'text' | 'delete' | 'proofread'
+  fixIndex?: number
+}
+
+const SUPERSCRIPT_MAP: Record<string, string> = {
+  '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4',
+  '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9',
+  '⁺': '+', '⁻': '-',
+}
+
+const SUBSCRIPT_MAP: Record<string, string> = {
+  '₀': '0', '₁': '1', '₂': '2', '₃': '3', '₄': '4',
+  '₅': '5', '₆': '6', '₇': '7', '₈': '8', '₉': '9',
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+}
+
+/** 把改法里的 Unicode 上下标（如 10⁷CFU/g）转成标准 HTML <sup>/<sub>，其余按纯文本转义。 */
+export function replacementToHtml(raw: string): string {
+  let out = ''
+  let i = 0
+  while (i < raw.length) {
+    if (SUPERSCRIPT_MAP[raw[i]]) {
+      let run = ''
+      while (i < raw.length && SUPERSCRIPT_MAP[raw[i]]) {
+        run += SUPERSCRIPT_MAP[raw[i]]
+        i++
+      }
+      out += `<sup>${escapeHtml(run)}</sup>`
+      continue
+    }
+    if (SUBSCRIPT_MAP[raw[i]]) {
+      let run = ''
+      while (i < raw.length && SUBSCRIPT_MAP[raw[i]]) {
+        run += SUBSCRIPT_MAP[raw[i]]
+        i++
+      }
+      out += `<sub>${escapeHtml(run)}</sub>`
+      continue
+    }
+    out += escapeHtml(raw[i])
+    i++
+  }
+  return out
+}
+
+const FOOTER_MARKER = 'fbif-preview-footer'
+
+function isTemplateFooterImageUrl(raw: string): boolean {
+  const s = raw.trim().toLowerCase()
+  return /(?:^|\/)assets\//.test(s) || s.includes('static.foodtalks.cn/')
+}
+
+function isSiteTipHeading(el: HTMLElement): boolean {
+  return el.tagName === 'P' && (el.textContent || '').trim() === '提示：'
+}
+
+function collectBodyImages(contentEl: HTMLElement | null, extras: string[] = []): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  const add = (raw?: string | null) => {
+    const u = String(raw || '').trim()
+    if (!u || u.startsWith('data:') || isTemplateFooterImageUrl(u) || seen.has(u)) return
+    seen.add(u)
+    out.push(u)
+  }
+  extras.forEach(add)
+  if (contentEl) {
+    for (const child of Array.from(contentEl.childNodes)) {
+      // 遇到排版内核写入的页脚分隔注释或「提示：」声明起即停，绝不把页脚二维码/名片/Logo 收进正文候选封面（红线 20/26）。
+      if (child.nodeType === 8 && child.nodeValue === FOOTER_MARKER) break
+      if (child.nodeType !== 1) continue
+      const el = child as HTMLElement
+      if (isSiteTipHeading(el)) break
+      if (el.matches('[data-block-id], .ft-footer')) continue
+      if (el.tagName === 'IMG') {
+        add(el.getAttribute('src'))
+      } else {
+        el.querySelectorAll('img').forEach(img => {
+          if (img.closest('[data-block-id], .ft-footer')) return
+          add(img.getAttribute('src'))
+        })
+      }
+    }
+  }
+  return out
+}
+
+function scrollAndFlashText(contentEl: HTMLElement | null, titleEl: HTMLElement | null, needle: string, fallback: string) {
+  const targets = [needle, fallback].map(s => s.trim()).filter(Boolean)
+  if (!targets.length) return
+  const roots: HTMLElement[] = []
+  if (titleEl) roots.push(titleEl)
+  if (contentEl) roots.push(contentEl)
+
+  for (const query of targets) {
+    for (const root of roots) {
+      const blocks = root === titleEl ? [root] : Array.from(root.querySelectorAll<HTMLElement>('p, h2, h3, h4, li, figcaption, td, th'))
+      for (const el of blocks) {
+        const text = (el.textContent || '').replace(/\s+/g, ' ')
+        if (text.includes(query) || text.replace(/\s+/g, '').includes(query.replace(/\s+/g, ''))) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          el.classList.remove('ed-site-flash')
+          void el.offsetWidth
+          el.classList.add('ed-site-flash')
+          window.setTimeout(() => el.classList.remove('ed-site-flash'), 1800)
+          return
+        }
+      }
+    }
+  }
+}
+
+function replaceTextInContent(contentEl: HTMLElement, wrong: string, correct: string): boolean {
+  if (!wrong) return false
+  const walker = document.createTreeWalker(contentEl, NodeFilter.SHOW_TEXT)
+  let node: Text | null
+  while ((node = walker.nextNode() as Text | null)) {
+    const val = node.nodeValue || ''
+    const idx = val.indexOf(wrong)
+    if (idx >= 0) {
+      const parent = node.parentNode
+      if (!parent) continue
+      const before = val.slice(0, idx)
+      const after = val.slice(idx + wrong.length)
+      const frag = document.createDocumentFragment()
+      if (before) frag.appendChild(document.createTextNode(before))
+      const holder = document.createElement('span')
+      holder.innerHTML = replacementToHtml(correct)
+      while (holder.firstChild) frag.appendChild(holder.firstChild)
+      if (after) frag.appendChild(document.createTextNode(after))
+      parent.replaceChild(frag, node)
+      return true
+    }
+  }
+  return false
+}
+
+function readPublishJobParam(): number | null {
+  const raw = new URLSearchParams(location.search).get('publish_job')
+  if (!raw) return null
+  const id = Number(raw)
+  return Number.isInteger(id) && id > 0 ? id : null
+}
+
+function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result || ''))
+    reader.onerror = () => reject(new Error('读取图片文件失败'))
+    reader.readAsDataURL(file)
+  })
+}
+
+export interface SitePublishController {
+  enabled: boolean
+  noPermissionForJob: boolean
+  isReprintMode: boolean
+  reprintJobId: number | null
+  reprintLoading: boolean
+  reprintError: string
+  reprint: ReprintJobView | null
+  manualPublished: ManualPublishedInfo | null
+  metaInfo: PublishMetaInfo | null
+  coverUrl: string
+  candidateImages: string[]
+  categoryKey: string
+  sourceName: string
+  setCoverUrl: (url: string) => void
+  uploadCoverFile: (file: File) => Promise<void>
+  coverUploading: boolean
+  setCategoryKey: (key: string) => void
+  setSourceName: (name: string) => void
+  canInlineEdit: boolean
+  hasBodyEdited: boolean
+  hasBlockRisk: boolean
+  checkState: CheckState | null
+  checkActions: CheckCardActions | null
+  recordInlineEdit: (prevHtml: string, kind: 'text' | 'delete') => void
+  undoInlineEdit: () => boolean
+  canUndo: boolean
+  /** 供反馈采集：已改动的字段与轻编辑计数。 */
+  proofreadAppliedCount: number
+  blocksRemovedCount: number
+  precheckLoading: boolean
+  confirmOpen: boolean
+  precheck: PrecheckResult | null
+  publishing: boolean
+  openPublishConfirm: () => Promise<void>
+  closePublishConfirm: () => void
+  confirmPublish: () => Promise<void>
+  unpublishOpen: boolean
+  unpublishing: boolean
+  openUnpublishModal: () => void
+  closeUnpublishModal: () => void
+  confirmUnpublish: (reason: string) => Promise<void>
+  copyCurrentRich: () => Promise<void>
+  /** 发布成功后的官网文章地址（自动转载或人工直发）。 */
+  publishedUrl: string
+  /** 当前是否在 8 小时可下线窗口内。 */
+  canUnpublish: boolean
+  /** 稿件当前终态提示（仅自动转载非待审态使用）。 */
+  reprintStatusNote: string
+}
+
+export function useSitePublish({
+  channel,
+  user,
+  ctl,
+  state,
+  contentRef,
+  scrollRef,
+  toast,
+}: {
+  channel: 'mp' | 'ft'
+  user: CurrentUser
+  ctl: EditorController | null
+  state: EditorState
+  contentRef: RefObject<HTMLDivElement | null>
+  scrollRef: RefObject<HTMLDivElement | null>
+  toast: (message: string, type?: 'error' | 'warning' | 'success') => void
+}): SitePublishController {
+  const publishJobId = useMemo(() => (channel === 'ft' ? readPublishJobParam() : null), [channel])
+  const enabled = channel === 'ft' && user.capabilities.foodtalks_publish === true
+  const noPermissionForJob = channel === 'ft' && publishJobId !== null && !enabled
+
+  const [metaInfo, setMetaInfo] = useState<PublishMetaInfo | null>(null)
+  const [reprintLoading, setReprintLoading] = useState(false)
+  const [reprintError, setReprintError] = useState('')
+  const [reprint, setReprint] = useState<ReprintJobView | null>(null)
+  const [manualPublished, setManualPublished] = useState<ManualPublishedInfo | null>(null)
+
+  const [coverUrl, setCoverUrlState] = useState('')
+  const [coverUploading, setCoverUploading] = useState(false)
+  const [extraCandidates, setExtraCandidates] = useState<string[]>([])
+  const [categoryKey, setCategoryKeyState] = useState('')
+  const [sourceName, setSourceNameState] = useState('')
+  const categoryDirtyRef = useRef(false)
+  const coverDirtyRef = useRef(false)
+  const sourceDirtyRef = useRef(false)
+
+  // 自动转载校对状态
+  const [reprintFixesDone, setReprintFixesDone] = useState<Record<number, { prevHtml: string }>>({})
+
+  // 轻编辑改动统计与撤销栈
+  const [undoStack, setUndoStack] = useState<UndoSnapshot[]>([])
+  const [blocksRemoved, setBlocksRemoved] = useState(0)
+  const [hasBodyEdited, setHasBodyEdited] = useState(false)
+  const [domVersion, setDomVersion] = useState(0)
+
+  // 弹窗状态
+  const [precheckLoading, setPrecheckLoading] = useState(false)
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [precheck, setPrecheck] = useState<PrecheckResult | null>(null)
+  const [publishing, setPublishing] = useState(false)
+  const [unpublishOpen, setUnpublishOpen] = useState(false)
+  const [unpublishing, setUnpublishing] = useState(false)
+
+  const enrichSeqRef = useRef(0)
+  const lastManualKeyRef = useRef('')
+
+  // 1. 拉取合法分类与拒稿原因元数据
+  useEffect(() => {
+    if (!enabled) return
+    let cancelled = false
+    void (async () => {
+      try {
+        const res = await authFetch(`${BASE}api/foodtalks/publish/meta`)
+        if (!res.ok || cancelled) return
+        const data = (await res.json()) as PublishMetaInfo
+        if (!cancelled) setMetaInfo(data)
+      } catch {
+        // 静默降级
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [enabled])
+
+  // 2. 自动转载模式：加载 ?publish_job=<id>
+  useEffect(() => {
+    if (!enabled || publishJobId === null || !ctl || state.phase !== 'ready') return
+    let cancelled = false
+    setReprintLoading(true)
+    setReprintError('')
+    void (async () => {
+      try {
+        const res = await authFetch(`${BASE}api/foodtalks/reprints/${publishJobId}`)
+        const data = await res.json().catch(() => null)
+        if (cancelled) return
+        if (!res.ok || !data) {
+          setReprintError(data?.error || '未能载入这篇自动转载任务')
+          setReprintLoading(false)
+          return
+        }
+        const job = data as ReprintJobView
+        setReprint(job)
+        setReprintFixesDone({})
+        setUndoStack([])
+        setBlocksRemoved(0)
+        setHasBodyEdited(false)
+
+        const site = ctl.site()
+        if (site) {
+          site.setTitle(job.title)
+          site.setAuthor(job.author)
+          site.setSummary(job.summary)
+          site.setTags(job.tags || [])
+          site.setStrategy(job.source_type === 0 ? 'original' : 'repost')
+        }
+        ctl.openReprintView(job.title)
+        if (contentRef.current) {
+          contentRef.current.innerHTML = job.content_html || ''
+        }
+        setCoverUrlState(job.cover_url || '')
+        setExtraCandidates(job.candidate_images || [])
+        setCategoryKeyState(job.category_key || '')
+        setSourceNameState(job.source_name || '')
+        categoryDirtyRef.current = true
+        coverDirtyRef.current = true
+        sourceDirtyRef.current = true
+        setDomVersion(v => v + 1)
+      } catch (err) {
+        if (!cancelled) setReprintError((err as Error)?.message || '载入自动转载失败')
+      } finally {
+        if (!cancelled) setReprintLoading(false)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [enabled, publishJobId, ctl, state.phase, contentRef])
+
+  // 3. 手动贴链接模式：策略变化自动联动默认分类（除非用户手动改过分类）
+  const siteStrategy = state.site?.strategy ?? 'repost'
+  useEffect(() => {
+    if (!enabled || publishJobId !== null || !metaInfo || categoryDirtyRef.current) return
+    const nextKey = siteStrategy === 'original' ? metaInfo.default_original_category : metaInfo.default_repost_category
+    if (nextKey) setCategoryKeyState(nextKey)
+  }, [enabled, publishJobId, metaInfo, siteStrategy])
+
+  // 4. 手动贴链接模式：新稿导入后读取原封面/原摘要/原出处，并异步触发 AI 预填（零官网写操作）
+  const hasArticle = state.chrome?.view === 'article'
+  const importedText = state.site?.imported?.text || ''
+  useEffect(() => {
+    if (!enabled || publishJobId !== null || !ctl || !hasArticle) return
+    const session = ctl.articleSession()
+    const payload = session?.input?.payload
+    const articleKey = `${importedText}::${session?.title || state.chrome?.title || ''}`
+    if (!articleKey || articleKey === lastManualKeyRef.current) return
+    lastManualKeyRef.current = articleKey
+
+    // 新稿重置手动直发状态与编辑脏标
+    setManualPublished(null)
+    setUndoStack([])
+    setBlocksRemoved(0)
+    setHasBodyEdited(false)
+    categoryDirtyRef.current = false
+    coverDirtyRef.current = false
+    sourceDirtyRef.current = false
+
+    const payloadCover = typeof payload?.cover_url === 'string' ? payload.cover_url.trim() : ''
+    const payloadDigest = typeof payload?.digest === 'string' ? payload.digest.trim() : ''
+    const payloadSource = typeof payload?.source_name === 'string' ? payload.source_name.trim() : ''
+    const bodyImgs = collectBodyImages(contentRef.current, payloadCover ? [payloadCover] : [])
+    setExtraCandidates(bodyImgs)
+    setCoverUrlState(payloadCover || bodyImgs[0] || '')
+    setSourceNameState(payloadSource)
+    if (payloadDigest && ctl.site() && !state.site?.meta.summary.trim()) {
+      ctl.site()?.setSummary(payloadDigest)
+    }
+    if (metaInfo) {
+      const defaultKey = siteStrategy === 'original' ? metaInfo.default_original_category : metaInfo.default_repost_category
+      setCategoryKeyState(defaultKey)
+    }
+
+    const seq = ++enrichSeqRef.current
+    const contentHtml = contentRef.current?.innerHTML || ''
+    if (!contentHtml.trim()) return
+
+    void (async () => {
+      try {
+        const res = await authFetch(`${BASE}api/foodtalks/manual/enrich`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: state.site?.meta.title || state.chrome?.title || '',
+            source_name: payloadSource,
+            source_url: ctl.currentArticleUrl(),
+            source_cover_url: payloadCover,
+            source_digest: payloadDigest,
+            author: state.site?.meta.author || '',
+            content_html: contentHtml,
+            candidate_images: bodyImgs,
+          }),
+        })
+        if (!res.ok || seq !== enrichSeqRef.current) return
+        const enriched = await res.json()
+        if (seq !== enrichSeqRef.current) return
+        const site = ctl.site()
+        if (!coverDirtyRef.current && enriched.cover_url) setCoverUrlState(String(enriched.cover_url))
+        if (!sourceDirtyRef.current && enriched.source_name) setSourceNameState(String(enriched.source_name))
+        if (!categoryDirtyRef.current && enriched.category_key) setCategoryKeyState(String(enriched.category_key))
+        if (site) {
+          if (!state.site?.meta.summary.trim() && enriched.summary) site.setSummary(String(enriched.summary))
+          if (Array.isArray(enriched.tags) && enriched.tags.length > 0) site.setTags(enriched.tags)
+          if (typeof enriched.source_type === 'number') {
+            site.setStrategy(enriched.source_type === 0 ? 'original' : 'repost')
+          }
+        }
+      } catch {
+        // AI 预填是加速器，失败静默降级
+      }
+    })()
+  }, [enabled, publishJobId, ctl, hasArticle, importedText, state.chrome?.title, state.site?.meta.author, state.site?.meta.summary, state.site?.meta.title, metaInfo, siteStrategy, contentRef])
+
+  // 5. 收集封面候选图（自动随正文删图更新）
+  const candidateImages = useMemo(
+    () => collectBodyImages(contentRef.current, [coverUrl, ...extraCandidates]),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [coverUrl, extraCandidates, domVersion, hasArticle],
+  )
+
+  const setCoverUrl = useCallback((url: string) => {
+    coverDirtyRef.current = true
+    setCoverUrlState(url)
+  }, [])
+
+  const uploadCoverFile = useCallback(
+    async (file: File) => {
+      setCoverUploading(true)
+      try {
+        const dataUrl = await fileToDataUrl(file)
+        const res = await authFetch(`${BASE}api/oss-upload`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ base64_images: { cover: dataUrl } }),
+        })
+        const json = await res.json().catch(() => null)
+        const uploaded = json?.results?.cover
+        if (!res.ok || !uploaded || !/^https?:\/\//i.test(String(uploaded))) {
+          throw new Error(json?.error || '封面图片上传失败，请稍后重试')
+        }
+        coverDirtyRef.current = true
+        setCoverUrlState(String(uploaded))
+        setExtraCandidates(prev => (prev.includes(String(uploaded)) ? prev : [String(uploaded), ...prev]))
+        toast('封面图已更新', 'success')
+      } catch (err) {
+        toast((err as Error)?.message || '封面上传失败', 'error')
+      } finally {
+        setCoverUploading(false)
+      }
+    },
+    [toast],
+  )
+
+  const setCategoryKey = useCallback((key: string) => {
+    categoryDirtyRef.current = true
+    setCategoryKeyState(key)
+  }, [])
+
+  const setSourceName = useCallback((name: string) => {
+    sourceDirtyRef.current = true
+    setSourceNameState(name)
+  }, [])
+
+  // 6. 轻编辑撤销栈
+  const recordInlineEdit = useCallback((prevHtml: string, kind: 'text' | 'delete') => {
+    setUndoStack(prev => [...prev.slice(-29), { html: prevHtml, kind }])
+    if (kind === 'delete') setBlocksRemoved(n => n + 1)
+    setHasBodyEdited(true)
+    setDomVersion(v => v + 1)
+  }, [])
+
+  const undoInlineEdit = useCallback(() => {
+    if (!undoStack.length || !contentRef.current) return false
+    const last = undoStack[undoStack.length - 1]
+    contentRef.current.innerHTML = last.html
+    setUndoStack(prev => prev.slice(0, -1))
+    if (last.kind === 'delete') setBlocksRemoved(n => Math.max(0, n - 1))
+    if (last.kind === 'proofread' && typeof last.fixIndex === 'number') {
+      setReprintFixesDone(prev => {
+        const next = { ...prev }
+        delete next[last.fixIndex!]
+        return next
+      })
+    }
+    setDomVersion(v => v + 1)
+    toast('已撤销上次修改', 'success')
+    return true
+  }, [undoStack, contentRef, toast])
+
+  // 全局 Cmd/Ctrl+Z 撤销（不在输入框或行内输入中时触发）
+  useEffect(() => {
+    if (!enabled || !undoStack.length) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.key.toLowerCase() !== 'z') return
+      const target = event.target as HTMLElement | null
+      if (target?.closest?.('input, textarea, select, [contenteditable="true"]')) return
+      event.preventDefault()
+      undoInlineEdit()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [enabled, undoStack.length, undoInlineEdit])
+
+  // 7. AI 校对（自动转载走后端随单下发的 article_check；手动模式复用 ctl.ftCheck）
+  const reprintCheckState: CheckState | null = useMemo(() => {
+    if (!reprint) return null
+    const raw = reprint.article_check
+    if (!raw || raw.status === 'off') {
+      if (reprint.risk_level === 'block' || reprint.risk_headline || reprint.has_basis) {
+        return {
+          status: 'done',
+          error: '',
+          busy: false,
+          fixes: [],
+          issues: reprint.risk_headline
+            ? [{ reason: reprint.risk_headline, evidence: reprint.machine_review_reason || '', block: reprint.risk_level === 'block' }]
+            : [],
+          notes: [],
+          openCount: 0,
+        }
+      }
+      return null
+    }
+    const fixes: CheckFix[] = (raw.fixes || []).map((f, idx) => ({
+      wrong: f.wrong,
+      correct: f.correct,
+      evidence: f.evidence,
+      spot: null,
+      done: !!reprintFixesDone[idx],
+      fixable: true,
+    }))
+    const toIssue = (item: { reason: string; evidence: string; level: string }): CheckIssue => ({
+      reason: item.reason,
+      evidence: item.evidence,
+      block: item.level === 'block',
+    })
+    const issues = (raw.issues || []).map(toIssue)
+    const notes = (raw.notes || []).map(toIssue)
+    const openCount = fixes.filter(f => !f.done && f.fixable).length
+    return {
+      status: raw.status,
+      error: raw.error || '',
+      busy: false,
+      fixes,
+      issues,
+      notes,
+      openCount,
+    }
+  }, [reprint, reprintFixesDone])
+
+  const titleEl = () => scrollRef.current?.querySelector<HTMLElement>('[data-preview-title]') ?? null
+
+  const reprintCheckActions: CheckCardActions | null = useMemo(() => {
+    if (!reprint || !reprintCheckState) return null
+    return {
+      retry: () => {},
+      show: (kind, index) => {
+        if (kind === 'fixes') {
+          const f = reprintCheckState.fixes[index]
+          if (f) scrollAndFlashText(contentRef.current, titleEl(), f.wrong, f.evidence)
+        } else if (kind === 'issues') {
+          const item = reprintCheckState.issues[index]
+          if (item) scrollAndFlashText(contentRef.current, titleEl(), item.evidence, item.reason)
+        } else {
+          const item = reprintCheckState.notes[index]
+          if (item) scrollAndFlashText(contentRef.current, titleEl(), item.evidence, item.reason)
+        }
+      },
+      fix: index => {
+        const f = reprintCheckState.fixes[index]
+        if (!f || f.done || !contentRef.current) return
+        const prevHtml = contentRef.current.innerHTML
+        const replaced = replaceTextInContent(contentRef.current, f.wrong, f.correct)
+        if (!replaced) {
+          toast('正文中未找到该处原文，可能已被修改', 'warning')
+          return
+        }
+        setUndoStack(prev => [...prev.slice(-29), { html: prevHtml, kind: 'proofread', fixIndex: index }])
+        setReprintFixesDone(prev => ({ ...prev, [index]: { prevHtml } }))
+        setHasBodyEdited(true)
+        setDomVersion(v => v + 1)
+      },
+      fixAll: () => {
+        if (!contentRef.current) return
+        const prevHtml = contentRef.current.innerHTML
+        let changed = 0
+        const doneUpdates: Record<number, { prevHtml: string }> = {}
+        reprintCheckState.fixes.forEach((f, idx) => {
+          if (f.done || !contentRef.current) return
+          if (replaceTextInContent(contentRef.current, f.wrong, f.correct)) {
+            changed++
+            doneUpdates[idx] = { prevHtml }
+          }
+        })
+        if (!changed) {
+          toast('没有可自动替换的错字', 'warning')
+          return
+        }
+        setUndoStack(prev => [...prev.slice(-29), { html: prevHtml, kind: 'proofread' }])
+        setReprintFixesDone(prev => ({ ...prev, ...doneUpdates }))
+        setHasBodyEdited(true)
+        setDomVersion(v => v + 1)
+        toast(`已改正 ${changed} 处`, 'success')
+      },
+      undo: index => {
+        const record = reprintFixesDone[index]
+        if (!record || !contentRef.current) return
+        contentRef.current.innerHTML = record.prevHtml
+        setReprintFixesDone(prev => {
+          const next = { ...prev }
+          delete next[index]
+          return next
+        })
+        setDomVersion(v => v + 1)
+      },
+      setNotesOpen: () => {},
+    }
+  }, [reprint, reprintCheckState, reprintFixesDone, contentRef, toast])
+
+  const checkState = publishJobId !== null ? reprintCheckState : state.ftCheck
+  const checkActions = publishJobId !== null ? reprintCheckActions : ctl?.ftCheckActions() ?? null
+
+  const hasBlockRisk = useMemo(() => {
+    if (reprint && reprint.risk_level === 'block') return true
+    if (checkState?.issues.some(item => item.block)) return true
+    return false
+  }, [reprint, checkState])
+
+  // 8. 组装当前待提交的草稿载荷
+  const buildDraftPayload = useCallback(
+    (confirmed = false) => {
+      const meta = state.site?.meta
+      const sourceType = (state.site?.strategy ?? 'repost') === 'original' ? 0 : 1
+      const proofreadApplied = Object.keys(reprintFixesDone).length
+      return {
+        review_version: reprint?.review_version || '',
+        title: (meta?.title || state.chrome?.title || '').trim(),
+        summary: (meta?.summary || '').trim(),
+        cover_url: coverUrl.trim(),
+        tags: (meta?.tags || []).filter(t => t && !['标签1', '标签2', '标签3'].includes(t)),
+        author: (meta?.author || '').trim(),
+        source_name: sourceName.trim(),
+        source_type: sourceType,
+        source_url: reprint?.source_url || ctl?.currentArticleUrl() || '',
+        category_key: categoryKey,
+        content_html: contentRef.current?.innerHTML || '',
+        proofread_applied: proofreadApplied,
+        blocks_removed: blocksRemoved,
+        confirmed,
+      }
+    },
+    [state.site, state.chrome?.title, reprint, reprintFixesDone, coverUrl, sourceName, categoryKey, contentRef, blocksRemoved, ctl],
+  )
+
+  // 9. 发布前预检 → 二次确认弹窗
+  const openPublishConfirm = useCallback(async () => {
+    if (!enabled || precheckLoading) return
+    setPrecheckLoading(true)
+    try {
+      const url = reprint ? `${BASE}api/foodtalks/reprints/${reprint.job_id}/precheck` : `${BASE}api/foodtalks/manual/precheck`
+      const res = await authFetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(buildDraftPayload(false)),
+      })
+      const data = await res.json().catch(() => null)
+      if (!res.ok || !data) {
+        toast(data?.error || '发布前核对未完成，请稍后重试', 'error')
+        return
+      }
+      setPrecheck(data as PrecheckResult)
+      setConfirmOpen(true)
+    } catch (err) {
+      toast((err as Error)?.message || '发布前核对失败', 'error')
+    } finally {
+      setPrecheckLoading(false)
+    }
+  }, [enabled, precheckLoading, reprint, buildDraftPayload, toast])
+
+  // 10. 确认发布
+  const confirmPublish = useCallback(async () => {
+    if (!enabled || publishing) return
+    setPublishing(true)
+    try {
+      const url = reprint ? `${BASE}api/foodtalks/reprints/${reprint.job_id}/publish` : `${BASE}api/foodtalks/manual/publish`
+      const res = await authFetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(buildDraftPayload(true)),
+      })
+      const data = await res.json().catch(() => null)
+      if (!res.ok || !data) {
+        if (data?.job && reprint) setReprint(data.job as ReprintJobView)
+        toast(data?.error || '发布失败，请核对提示后重试', 'error')
+        return
+      }
+      if (reprint) {
+        setReprint(data as ReprintJobView)
+      } else {
+        setManualPublished(data as ManualPublishedInfo)
+      }
+      setConfirmOpen(false)
+      toast('已成功发布到 FoodTalks', 'success')
+    } catch (err) {
+      toast((err as Error)?.message || '发布请求失败', 'error')
+    } finally {
+      setPublishing(false)
+    }
+  }, [enabled, publishing, reprint, buildDraftPayload, toast])
+
+  // 11. 8 小时内下线
+  const confirmUnpublish = useCallback(
+    async (reason: string) => {
+      if (unpublishing) return
+      const targetUrl = reprint
+        ? `${BASE}api/foodtalks/reprints/${reprint.job_id}/unpublish`
+        : manualPublished
+          ? `${BASE}api/foodtalks/manual/${manualPublished.job_id}/unpublish`
+          : ''
+      if (!targetUrl) return
+      setUnpublishing(true)
+      try {
+        const res = await authFetch(targetUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            lifecycle_version: reprint?.lifecycle_version || manualPublished?.lifecycle_version || '',
+            reason,
+          }),
+        })
+        const data = await res.json().catch(() => null)
+        if (!res.ok || !data) {
+          if (data?.job && reprint) setReprint(data.job as ReprintJobView)
+          toast(data?.error || '下线未成功，请核对官网状态', 'error')
+          return
+        }
+        if (reprint) {
+          setReprint(data as ReprintJobView)
+        } else if (manualPublished) {
+          setManualPublished({ ...manualPublished, stage: 'offline', can_unpublish: false })
+        }
+        setUnpublishOpen(false)
+        toast('文章已下线', 'success')
+      } catch (err) {
+        toast((err as Error)?.message || '下线失败', 'error')
+      } finally {
+        setUnpublishing(false)
+      }
+    },
+    [unpublishing, reprint, manualPublished, toast],
+  )
+
+  // 13. 复制正文（自动转载或有原地轻编辑改动时直接复制实时 DOM，保留改动）
+  const copyCurrentRich = useCallback(async () => {
+    if (!ctl) return
+    if (reprint || hasBodyEdited) {
+      const ok = await ctl.copyRichHtml(contentRef.current?.innerHTML || '')
+      if (ok) showFoodTalksCopiedToast()
+      else toast('复制失败，请手动选中复制', 'error')
+      return
+    }
+    ctl.copy()
+  }, [ctl, reprint, hasBodyEdited, contentRef, toast])
+
+  const publishedUrl = useMemo(() => {
+    if (reprint && reprint.stage === 'published' && reprint.article_url) return reprint.article_url
+    if (manualPublished && manualPublished.stage === 'published' && manualPublished.article_url) return manualPublished.article_url
+    return ''
+  }, [reprint, manualPublished])
+
+  const canUnpublish = useMemo(() => {
+    if (reprint) return reprint.stage === 'published' && reprint.can_unpublish
+    if (manualPublished) return manualPublished.stage === 'published' && manualPublished.can_unpublish
+    return false
+  }, [reprint, manualPublished])
+
+  const canInlineEdit = useMemo(() => {
+    if (!enabled || !hasArticle) return false
+    if (reprint) return reprint.can_edit
+    if (manualPublished && manualPublished.stage === 'published') return false
+    return true
+  }, [enabled, hasArticle, reprint, manualPublished])
+
+  const reprintStatusNote = useMemo(() => {
+    if (!reprint || reprint.stage === 'awaiting_review') return ''
+    switch (reprint.stage) {
+      case 'published':
+        return ''
+      case 'rejected':
+        return reprint.reject_note ? `已标记不发：${reprint.reject_note}` : '这篇稿件已标记不发'
+      case 'offline':
+        return '这篇稿件已从 FoodTalks 下线'
+      case 'superseded_duplicate':
+        return 'FoodTalks 已有重复文章，本任务已自动关闭'
+      default:
+        return reprint.error || `当前状态：${reprint.stage}`
+    }
+  }, [reprint])
+
+  return {
+    enabled,
+    noPermissionForJob,
+    isReprintMode: publishJobId !== null,
+    reprintJobId: publishJobId,
+    reprintLoading,
+    reprintError,
+    reprint,
+    manualPublished,
+    metaInfo,
+    coverUrl,
+    candidateImages,
+    categoryKey,
+    sourceName,
+    setCoverUrl,
+    uploadCoverFile,
+    coverUploading,
+    setCategoryKey,
+    setSourceName,
+    canInlineEdit,
+    hasBodyEdited,
+    hasBlockRisk,
+    checkState,
+    checkActions,
+    recordInlineEdit,
+    undoInlineEdit,
+    canUndo: undoStack.length > 0,
+    proofreadAppliedCount: Object.keys(reprintFixesDone).length,
+    blocksRemovedCount: blocksRemoved,
+    precheckLoading,
+    confirmOpen,
+    precheck,
+    publishing,
+    openPublishConfirm,
+    closePublishConfirm: () => setConfirmOpen(false),
+    confirmPublish,
+    unpublishOpen,
+    unpublishing,
+    openUnpublishModal: () => setUnpublishOpen(true),
+    closeUnpublishModal: () => setUnpublishOpen(false),
+    confirmUnpublish,
+    copyCurrentRich,
+    publishedUrl,
+    canUnpublish,
+    reprintStatusNote,
+  }
+}

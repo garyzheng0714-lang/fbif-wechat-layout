@@ -356,9 +356,14 @@ func TestAutoReprintCardIsPublishSkipSource(t *testing.T) {
 	reprint := seed("simple-reprint", publishFlowAutoReprint)
 	raw, _ := json.Marshal(buildReviewBatchCard([]publishJob{reprint}))
 	text := string(raw)
-	for _, want := range []string{`"发布"`, `"不发"`, "查看原文", "预览成稿", `"ops_approve_note_`, `"ops_reject_note_`, `"action":"` + feishuCardActionReject + `"`} {
+	for _, want := range []string{"去排版工具查看", "查看原文", reprintEditorURL(reprint.ID)} {
 		if !strings.Contains(text, want) {
-			t.Fatalf("自动转载卡上缺 %s：%s", want, text)
+			t.Fatalf("自动转载通知卡上缺 %s：%s", want, text)
+		}
+	}
+	for _, forbidden := range []string{`"ops_approve_note_`, `"ops_reject_note_`, `"action":"` + feishuCardActionReject + `"`} {
+		if strings.Contains(text, forbidden) {
+			t.Fatalf("自动转载通知卡不应再放群内操作表单 %s：%s", forbidden, text)
 		}
 	}
 	plain := seed("simple-plain", "")

@@ -1,4 +1,4 @@
-import { CircleAlert, CircleCheck, CircleX, Info, X } from 'lucide-react'
+import { AlertCircle, CircleCheck, Close, Info, XCircle } from '../../icons'
 import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react'
 import { cx } from '../../cx'
 import { Button } from '../button/Button'
@@ -28,8 +28,8 @@ export interface NotificationProps {
 const ICONS: Record<Exclude<NotificationType, 'default'>, ReactNode> = {
   info: <Info />,
   success: <CircleCheck />,
-  warning: <CircleAlert />,
-  error: <CircleX />,
+  warning: <AlertCircle />,
+  error: <XCircle />,
 }
 
 export function Notification({ type = 'default', title, description, btn, operation, icon, loading = false, closable = true, closeLabel = '关闭', onClose, bordered = true, className, style }: NotificationProps) {
@@ -52,7 +52,7 @@ export function Notification({ type = 'default', title, description, btn, operat
           {operation != null && <div className="lark-notification__notice-operation">{operation}</div>}
           {btn != null && <div className="lark-notification__notice-btn">{btn}</div>}
         </div>
-        {closable && <Button variant="icon" size="sm" className="lark-notification__notice-close" icon={<X />} aria-label={closeLabel} onClick={onClose} />}
+        {closable && <Button variant="icon" size="sm" className="lark-notification__notice-close" icon={<Close />} aria-label={closeLabel} onClick={onClose} />}
       </div>
     </div>
   )

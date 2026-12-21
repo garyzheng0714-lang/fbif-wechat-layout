@@ -1,4 +1,4 @@
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown } from '../../icons'
 import { cx } from '../../cx'
 import { useControlled } from '../../useControlled'
 import { Button, type ButtonProps } from '../button/Button'

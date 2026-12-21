@@ -96,8 +96,9 @@ function MsgItem({ animation, leaving, onLeft, children }: { animation: string; 
   )
 }
 
-type Hub = { root: Root; release: () => void; items: { key: number; content: ReactNode }[]; props: MsgProps }
+type Hub = { root: Root; holder: HTMLElement; release: () => void; items: { key: number; content: ReactNode }[]; props: MsgProps }
 const hubs = new Map<string, Hub>()
+const timers = new Set<ReturnType<typeof setTimeout>>()
 let nextKey = 0
 
 export interface OpenMsgOptions {
@@ -120,7 +121,7 @@ export function openMsg(content: ReactNode, { placement = 'top', duration = 3000
       root.unmount()
       holder.remove()
     })
-    hub = { root, release, items: [], props: { placement, animation } }
+    hub = { root, holder, release, items: [], props: { placement, animation } }
     hubs.set(id, hub)
   }
   const h = hub
@@ -138,10 +139,25 @@ export function openMsg(content: ReactNode, { placement = 'top', duration = 3000
   let timer: ReturnType<typeof setTimeout> | undefined
   const close = () => {
     clearTimeout(timer)
+    if (timer) timers.delete(timer)
     if (!h.items.some((item) => item.key === key)) return
     h.items = h.items.filter((item) => item.key !== key)
     render()
   }
-  if (duration > 0) timer = setTimeout(close, duration)
+  if (duration > 0) {
+    timer = setTimeout(close, duration)
+    timers.add(timer)
+  }
   return close
+}
+
+export function closeAllMsg() {
+  for (const timer of timers) clearTimeout(timer)
+  timers.clear()
+  for (const hub of hubs.values()) {
+    hub.items = []
+    hub.root.unmount()
+    hub.holder.remove()
+  }
+  hubs.clear()
 }

@@ -1,0 +1,626 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"fbif-wechat-layout/api/internal/foodtalks"
+	"fbif-wechat-layout/api/internal/riskcheck"
+)
+
+func newSiteEditorAuthFixture(t *testing.T) (*authService, *authUserStore) {
+	t.Helper()
+	store := newAuthUserStore(filepath.Join(t.TempDir(), "auth-users.json"))
+	now := time.Now().UTC()
+	users := []authUser{
+		{
+			ID: "feishu:fbif:ou_admin", Name: "管理员甲", AvatarURL: "https://img.example.com/admin.png",
+			AuthMode: authModeFeishu, Role: authRoleAdmin, Status: authUserActive,
+			FeishuOpenID: "ou_admin_001", FeishuUnionID: "on_admin_001", CreatedAt: now, UpdatedAt: now,
+		},
+		{
+			ID: "feishu:fbif:ou_reviewer", Name: "审稿编辑乙", AvatarURL: "https://img.example.com/reviewer.png",
+			AuthMode: authModeFeishu, Role: authRoleUser, Status: authUserActive,
+			FeishuOpenID: "ou_reviewer_002", FeishuUnionID: "on_reviewer_002", CreatedAt: now, UpdatedAt: now,
+		},
+		{
+			ID: "feishu:fbif:ou_pub_editor", Name: "发稿编辑丙", AvatarURL: "https://img.example.com/editor.png",
+			AuthMode: authModeFeishu, Role: authRoleUser, Status: authUserActive,
+			FeishuOpenID: "ou_editor_003", FeishuUnionID: "on_editor_003", CreatedAt: now, UpdatedAt: now,
+		},
+		{
+			ID: "feishu:fbif:ou_ordinary", Name: "普通同事丁", AvatarURL: "https://img.example.com/ordinary.png",
+			AuthMode: authModeFeishu, Role: authRoleUser, Status: authUserActive,
+			FeishuOpenID: "ou_ordinary_004", FeishuUnionID: "on_ordinary_004", CreatedAt: now, UpdatedAt: now,
+		},
+		{
+			ID: "pwd:parttime_005", Name: "兼职编辑戊",
+			AuthMode: authModePassword, Role: authRoleAdmin, Status: authUserActive,
+			CreatedAt: now, UpdatedAt: now,
+		},
+	}
+	for _, u := range users {
+		if err := store.Upsert(u); err != nil {
+			t.Fatalf("seed user %s: %v", u.ID, err)
+		}
+	}
+	auth, err := newAuthService(authConfig{}, store, nil)
+	if err != nil {
+		t.Fatalf("newAuthService: %v", err)
+	}
+	return auth, store
+}
+
+func doSiteEditorReq(t *testing.T, mux http.Handler, method, path, userID string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	var reader io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatalf("marshal body: %v", err)
+		}
+		reader = bytes.NewReader(raw)
+	}
+	req := httptest.NewRequest(method, path, reader)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if userID != "" {
+		req = req.WithContext(withLayoutUser(req.Context(), userID))
+	}
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestFoodTalksPublishCapabilityFailClosed(t *testing.T) {
+	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "ou_reviewer_002")
+	t.Setenv("FOODTALKS_PUBLISH_OPEN_IDS", "ou_editor_003")
+
+	auth, store := newSiteEditorAuthFixture(t)
+	env := newPublishTestEnv(t)
+	mux := http.NewServeMux()
+	registerPublishRoutes(mux, env.pipeline, auth)
+
+	cases := []struct {
+		userID string
+		want   bool
+		status int
+	}{
+		{"", false, http.StatusUnauthorized},
+		{"feishu:fbif:ou_admin", true, http.StatusOK},
+		{"feishu:fbif:ou_reviewer", true, http.StatusOK},
+		{"feishu:fbif:ou_pub_editor", true, http.StatusOK},
+		{"feishu:fbif:ou_ordinary", false, http.StatusForbidden},
+		// 兼职/账号密码登录即便是 admin 也绝不允许发官网。
+		{"pwd:parttime_005", false, http.StatusForbidden},
+	}
+	for _, tc := range cases {
+		if tc.userID != "" {
+			u, ok, err := store.Get(tc.userID)
+			if err != nil || !ok {
+				t.Fatalf("missing user %s", tc.userID)
+			}
+			pub := auth.publicAuthUser(u)
+			if pub.Capabilities.FoodTalksPublish != tc.want {
+				t.Errorf("user %s Capabilities.FoodTalksPublish = %v, want %v", tc.userID, pub.Capabilities.FoodTalksPublish, tc.want)
+			}
+		}
+		rec := doSiteEditorReq(t, mux, http.MethodGet, "/api/foodtalks/publish/meta", tc.userID, nil)
+		if rec.Code != tc.status {
+			t.Errorf("user %s GET /api/foodtalks/publish/meta status = %d, want %d (body=%s)", tc.userID, rec.Code, tc.status, rec.Body.String())
+		}
+	}
+}
+
+func TestSiteEditorReprintEditLockPublishAndWebhook(t *testing.T) {
+	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "ou_reviewer_002")
+	t.Setenv(publishSyncServiceTokenEnv, "sync-secret-reprint-test")
+
+	var statusHooks []struct {
+		id   string
+		body []byte
+	}
+	feedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		statusHooks = append(statusHooks, struct {
+			id   string
+			body []byte
+		}{id: r.Header.Get("webhook-id"), body: body})
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer feedSrv.Close()
+	t.Setenv("FOODTALKS_FEED_BASE_URL", feedSrv.URL)
+
+	auth, _ := newSiteEditorAuthFixture(t)
+	env := newPublishTestEnv(t)
+	env.simulateProduction(t)
+	env.ft.forbidPublish = false
+	connectSiteCatalog(env.pipeline)
+	newPublishStatusCallbacks(env.store)
+	env.pipeline.assessRisk = func(ctx context.Context, job publishJob) (riskcheck.Assessment, error) {
+		return riskcheck.Assessment{Level: riskcheck.LevelPass, Headline: "复核通过"}, nil
+	}
+	env.pipeline.proofreadVerify = func(ctx context.Context, job publishJob, body string, cands []riskcheck.Item) (string, error) {
+		return `{"findings":[]}`, nil
+	}
+
+	const coverOSS = "https://fbif-gary-img-hz.oss-cn-hangzhou.aliyuncs.com/wechat-layout/cover1.png"
+	const coverOSS2 = "https://fbif-gary-img-hz.oss-cn-hangzhou.aliyuncs.com/wechat-layout/cover2.png"
+	const bodyImg = "https://fbif-gary-img-hz.oss-cn-hangzhou.aliyuncs.com/wechat-layout/body1.png"
+	initHTML := `<p>原正文含有 107CFU/g 错字段落。</p><figure class="image"><img src="` + bodyImg + `"></figure><p>多余推广段落。</p>`
+	job, _, err := env.store.createSeeded("site:https://mp.weixin.qq.com/s/reprint_edit_1", "https://mp.weixin.qq.com/s/reprint_edit_1", func(j *publishJob) {
+		j.Flow = publishFlowAutoReprint
+		j.FoodTalksSite = foodTalksSiteMain
+		j.Stage = publishStageAwaitingReview
+		j.Title = "原标题"
+		j.Summary = "原摘要"
+		j.CoverURL = coverOSS
+		j.SourceName = "食业家"
+		j.Tags = []string{"饮品"}
+		j.ContentHTML = initHTML
+		j.ContentVersion = 1
+		j.ContentFrozenVersion = 1
+		j.ContentHash = publishRenderOutputHash(initHTML)
+		j.RiskLevel = riskcheck.LevelWarning
+		j.RiskHeadline = "有 1 处错字建议核对"
+		j.ProofreadReminder = publishProofreadReminder{
+			Findings: []publishProofreadFinding{{Wrong: "107CFU/g", Correct: "10⁷CFU/g", Evidence: "原正文含有 107CFU/g 错字段落。"}},
+		}
+		j.ReprintNews = &foodtalks.News{
+			Title:             "原标题",
+			Summary:           "原摘要",
+			CoverImg:          coverOSS,
+			SourceName:        "食业家",
+			SourceType:        1,
+			PrimaryCategoryID: 53,
+			CategoryIDs:       []int64{53},
+			NewsTags:          []foodtalks.NewsTag{{TagID: 1, TagName: "饮品"}},
+			Content:           initHTML,
+			PublishTime:       "2026-12-21 10:00:00",
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.store.registerStatusCallback(job.ID, feedSrv.URL+"/api/internal/layout-status"); err != nil {
+		t.Fatal(err)
+	}
+
+	mux := http.NewServeMux()
+	registerPublishRoutes(mux, env.pipeline, auth)
+
+	// 1. 载入待审自动转载
+	rec := doSiteEditorReq(t, mux, http.MethodGet, "/api/foodtalks/reprints/"+strconv.FormatInt(job.ID, 10), "feishu:fbif:ou_reviewer", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET reprint status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var loaded reprintEditorResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &loaded); err != nil {
+		t.Fatal(err)
+	}
+	if !loaded.CanEdit || !loaded.CanPublish || len(loaded.ArticleCheck.Fixes) != 1 || loaded.ReviewVersion == "" {
+		t.Fatalf("unexpected loaded reprint: %+v", loaded)
+	}
+
+	// 2. 错误 review_version 保存 → 409 并发锁拒绝
+	staleRec := doSiteEditorReq(t, mux, http.MethodPut, "/api/foodtalks/reprints/"+strconv.FormatInt(job.ID, 10), "feishu:fbif:ou_reviewer", siteEditorDraftPayload{
+		ReviewVersion: "wrong-version",
+		Title:         "新标题",
+		Summary:       "原摘要",
+		CoverURL:      coverOSS2,
+		SourceName:    "食业家",
+		SourceType:    1,
+		CategoryKey:   "53",
+		ContentHTML:   "<p>改后正文</p>",
+	})
+	if staleRec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 on stale review_version, got %d (%s)", staleRec.Code, staleRec.Body.String())
+	}
+
+	// 3. 正确 review_version 保存（修改标题、封面、删块、改正错字）
+	editedHTML := `<p>原正文含有 10<sup>7</sup>CFU/g 错字段落。</p>`
+	saveRec := doSiteEditorReq(t, mux, http.MethodPut, "/api/foodtalks/reprints/"+strconv.FormatInt(job.ID, 10), "feishu:fbif:ou_reviewer", siteEditorDraftPayload{
+		ReviewVersion:    loaded.ReviewVersion,
+		Title:            "修改后标题",
+		Summary:          "原摘要",
+		CoverURL:         coverOSS2,
+		Tags:             []string{"饮品"},
+		SourceName:       "食业家",
+		SourceType:       1,
+		CategoryKey:      "53",
+		ContentHTML:      editedHTML,
+		ProofreadApplied: 1,
+		BlocksRemoved:    2,
+	})
+	if saveRec.Code != http.StatusOK {
+		t.Fatalf("PUT reprint status=%d body=%s", saveRec.Code, saveRec.Body.String())
+	}
+	var saved reprintEditorResponse
+	if err := json.Unmarshal(saveRec.Body.Bytes(), &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.ReviewVersion == loaded.ReviewVersion {
+		t.Fatal("expected review_version to rotate after edit (invalidating stale Feishu cards)")
+	}
+	if saved.EditedBy != "ou_reviewer_002" {
+		t.Fatalf("edited_by=%q, want ou_reviewer_002", saved.EditedBy)
+	}
+	for _, wantField := range []string{"title", "cover", "body_text", "body_media"} {
+		if !slices.Contains(saved.EditFields, wantField) {
+			t.Errorf("edit_fields=%v missing %q", saved.EditFields, wantField)
+		}
+	}
+	if saved.EditSummary == nil || saved.EditSummary.ProofreadApplied != 1 || saved.EditSummary.BlocksRemoved != 2 {
+		t.Fatalf("unexpected edit_summary: %+v", saved.EditSummary)
+	}
+
+	// 4. 未勾选 confirmed 拒绝发布
+	noConfirm := doSiteEditorReq(t, mux, http.MethodPost, "/api/foodtalks/reprints/"+strconv.FormatInt(job.ID, 10)+"/publish", "feishu:fbif:ou_reviewer", siteEditorDraftPayload{
+		ReviewVersion: saved.ReviewVersion,
+		Confirmed:     false,
+	})
+	if noConfirm.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 without confirmed=true, got %d", noConfirm.Code)
+	}
+
+	// 5. 确认发布 → 建隐藏稿 + 翻公开 + 写责任编辑真名 + 推 publish.job.status 带改稿统计
+	pubRec := doSiteEditorReq(t, mux, http.MethodPost, "/api/foodtalks/reprints/"+strconv.FormatInt(job.ID, 10)+"/publish", "feishu:fbif:ou_reviewer", siteEditorDraftPayload{
+		ReviewVersion: saved.ReviewVersion,
+		Confirmed:     true,
+	})
+	if pubRec.Code != http.StatusOK {
+		t.Fatalf("POST reprint publish status=%d body=%s", pubRec.Code, pubRec.Body.String())
+	}
+	var published reprintEditorResponse
+	if err := json.Unmarshal(pubRec.Body.Bytes(), &published); err != nil {
+		t.Fatal(err)
+	}
+	if published.Stage != publishStagePublished || published.FoodTalksNewsID <= 0 || published.ArticleURL == "" || !published.CanUnpublish {
+		t.Fatalf("unexpected published response: %+v", published)
+	}
+	if _, updates := env.ft.counts(); updates == 0 || !strings.Contains(env.ft.lastPut.Content, "责任编辑：审稿编辑乙") {
+		t.Fatalf("published news missing real editor name: %+v", env.ft.lastPut)
+	}
+	if !strings.Contains(env.ft.lastPut.Content, "<sup>7</sup>") {
+		t.Fatalf("published news lost <sup> tag: %s", env.ft.lastPut.Content)
+	}
+
+	// 排空状态回执并验证 data.job 带 edited_by / edit_fields / edit_summary
+	env.store.Callbacks.Drain(context.Background())
+	if len(statusHooks) == 0 {
+		t.Fatal("expected publish.job.status webhook")
+	}
+	lastHook := statusHooks[len(statusHooks)-1].body
+	var hookPayload struct {
+		Type string `json:"type"`
+		Data struct {
+			Job struct {
+				Stage       string              `json:"stage"`
+				EditedBy    string              `json:"edited_by"`
+				EditFields  []string            `json:"edit_fields"`
+				EditSummary *publishEditSummary `json:"edit_summary"`
+			} `json:"job"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(lastHook, &hookPayload); err != nil {
+		t.Fatal(err)
+	}
+	if hookPayload.Type != "publish.job.status" || hookPayload.Data.Job.Stage != "published" ||
+		hookPayload.Data.Job.EditedBy != "ou_reviewer_002" || !slices.Contains(hookPayload.Data.Job.EditFields, "title") ||
+		hookPayload.Data.Job.EditSummary == nil || hookPayload.Data.Job.EditSummary.ProofreadApplied != 1 {
+		t.Fatalf("unexpected status hook payload: %s", string(lastHook))
+	}
+
+	// 6. 8 小时内下线
+	unpubRec := doSiteEditorReq(t, mux, http.MethodPost, "/api/foodtalks/reprints/"+strconv.FormatInt(job.ID, 10)+"/unpublish", "feishu:fbif:ou_reviewer", map[string]any{
+		"lifecycle_version": published.LifecycleVersion,
+		"reason":            "fact_error",
+	})
+	if unpubRec.Code != http.StatusOK {
+		t.Fatalf("unpublish status=%d body=%s", unpubRec.Code, unpubRec.Body.String())
+	}
+	var off reprintEditorResponse
+	_ = json.Unmarshal(unpubRec.Body.Bytes(), &off)
+	if off.Stage != publishStageOffline {
+		t.Fatalf("expected offline after unpublish, got %s", off.Stage)
+	}
+}
+
+func TestSiteEditorReprintRejectRequiresSpecificNote(t *testing.T) {
+	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "ou_reviewer_002")
+	auth, _ := newSiteEditorAuthFixture(t)
+	env := newPublishTestEnv(t)
+	env.simulateProduction(t)
+
+	job, _, err := env.store.createSeeded("site:https://mp.weixin.qq.com/s/reprint_rej_1", "https://mp.weixin.qq.com/s/reprint_rej_1", func(j *publishJob) {
+		j.Flow = publishFlowAutoReprint
+		j.FoodTalksSite = foodTalksSiteMain
+		j.Stage = publishStageAwaitingReview
+		j.Title = "待拒稿件"
+		j.RiskLevel = riskcheck.LevelPass
+		j.ContentHTML = "<p>正文</p>"
+		j.ContentVersion = 1
+		j.ContentFrozenVersion = 1
+		j.ReprintNews = &foodtalks.News{Title: "待拒稿件", Content: "<p>正文</p>", SourceName: "食业家", SourceType: 1}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	registerPublishRoutes(mux, env.pipeline, auth)
+
+	// 敷衍理由被 400 拦下
+	badRec := doSiteEditorReq(t, mux, http.MethodPost, "/api/foodtalks/reprints/"+strconv.FormatInt(job.ID, 10)+"/reject", "feishu:fbif:ou_reviewer", map[string]any{
+		"review_version": publishReviewCardVersion(job),
+		"reason":         "unsuitable",
+		"reject_note":    "不合适",
+	})
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for generic reject_note, got %d", badRec.Code)
+	}
+
+	// 具体理由通过 → rejected
+	okRec := doSiteEditorReq(t, mux, http.MethodPost, "/api/foodtalks/reprints/"+strconv.FormatInt(job.ID, 10)+"/reject", "feishu:fbif:ou_reviewer", map[string]any{
+		"review_version": publishReviewCardVersion(job),
+		"reason":         "duplicate",
+		"reject_note":    "昨日快讯已完整报道同一新品发布",
+	})
+	if okRec.Code != http.StatusOK {
+		t.Fatalf("reject status=%d body=%s", okRec.Code, okRec.Body.String())
+	}
+	got, _ := env.store.ByID(job.ID)
+	if got.Stage != publishStageRejected || got.RejectReason != "duplicate" || got.RejectNote != "昨日快讯已完整报道同一新品发布" {
+		t.Fatalf("unexpected rejected job: %+v", got)
+	}
+}
+
+func TestSiteEditorManualDirectPublishGatesAndSignedWebhook(t *testing.T) {
+	t.Setenv("FOODTALKS_PUBLISH_OPEN_IDS", "ou_editor_003")
+	t.Setenv(publishSyncServiceTokenEnv, "manual-webhook-secret")
+
+	type capturedWebhook struct {
+		path string
+		id   string
+		ts   string
+		sig  string
+		body []byte
+	}
+	var hooks []capturedWebhook
+	feedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		hooks = append(hooks, capturedWebhook{
+			path: r.URL.Path,
+			id:   r.Header.Get("webhook-id"),
+			ts:   r.Header.Get("webhook-timestamp"),
+			sig:  r.Header.Get("webhook-signature"),
+			body: b,
+		})
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer feedSrv.Close()
+	t.Setenv("FOODTALKS_FEED_BASE_URL", feedSrv.URL)
+
+	auth, _ := newSiteEditorAuthFixture(t)
+	env := newPublishTestEnv(t)
+	env.simulateProduction(t)
+	env.ft.forbidPublish = false
+	connectSiteCatalog(env.pipeline)
+	env.pipeline.manualPublishCallbacks = newManualPublishCallbacks(env.store)
+	// 模拟 PUT 后 GetNews 读回已发布态（PublishStatus=1）。
+	env.ft.intercept = func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/news/admin/news/") && r.URL.Path != "/news/admin/news/page" {
+			env.ft.mu.Lock()
+			put := env.ft.lastPut
+			status := foodtalks.PublishStatusDraft
+			if len(env.ft.updateStatuses) > 0 {
+				status = env.ft.updateStatuses[len(env.ft.updateStatuses)-1]
+			}
+			env.ft.mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0, "msg": "success",
+				"data": foodtalks.NewsDetail{ID: 7240, Title: put.Title, Content: put.Content, PublishStatus: status},
+			})
+			return true
+		}
+		return false
+	}
+	env.pipeline.assessRisk = func(ctx context.Context, job publishJob) (riskcheck.Assessment, error) {
+		if strings.Contains(job.ContentHTML, "违禁词触发阻断") {
+			return riskcheck.Assessment{Level: riskcheck.LevelBlock, Headline: "含违禁词"}, nil
+		}
+		return riskcheck.Assessment{Level: riskcheck.LevelPass, Headline: "风险通过"}, nil
+	}
+
+	mux := http.NewServeMux()
+	registerPublishRoutes(mux, env.pipeline, auth)
+
+	const cover = "https://fbif-gary-img-hz.oss-cn-hangzhou.aliyuncs.com/wechat-layout/manual-cover.png"
+
+	// 1. Precheck 绝不调用官网写接口
+	preRec := doSiteEditorReq(t, mux, http.MethodPost, "/api/foodtalks/manual/precheck", "feishu:fbif:ou_pub_editor", siteEditorDraftPayload{
+		Title:       "人工直发新品报道",
+		Summary:     "一句话摘要",
+		CoverURL:    cover,
+		Tags:        []string{"乳品"},
+		SourceName:  "食业家",
+		SourceType:  1,
+		SourceURL:   "https://mp.weixin.qq.com/s/manual_test_1",
+		CategoryKey: "53",
+		ContentHTML: "<p>正式正文内容，含 10<sup>7</sup>CFU/g 活菌。</p>",
+	})
+	if preRec.Code != http.StatusOK {
+		t.Fatalf("precheck status=%d body=%s", preRec.Code, preRec.Body.String())
+	}
+	var pre siteEditorPrecheckResponse
+	_ = json.Unmarshal(preRec.Body.Bytes(), &pre)
+	if !pre.CanPublish || len(pre.Blockers) != 0 {
+		t.Fatalf("expected precheck pass, got %+v", pre)
+	}
+	if creates, updates := env.ft.counts(); creates != 0 || updates != 0 {
+		t.Fatal("precheck must NEVER write to FoodTalks CMS")
+	}
+
+	// 2. 阻断级风险 → 422 拒绝，绝不写官网
+	blockRec := doSiteEditorReq(t, mux, http.MethodPost, "/api/foodtalks/manual/publish", "feishu:fbif:ou_pub_editor", siteEditorDraftPayload{
+		Title:       "阻断稿",
+		CoverURL:    cover,
+		SourceName:  "食业家",
+		SourceType:  1,
+		CategoryKey: "53",
+		ContentHTML: "<p>这里出现违禁词触发阻断。</p>",
+		Confirmed:   true,
+	})
+	if blockRec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 on block risk, got %d (%s)", blockRec.Code, blockRec.Body.String())
+	}
+	if creates, _ := env.ft.counts(); creates != 0 {
+		t.Fatal("block risk must NEVER create CMS draft")
+	}
+
+	// 3. 确认直发：外链图与站内模板图(/assets/...) 自动转存 OSS → CreateNews(0) → UpdateNews(1) → GetNews 读回确认 → publish.manual.published 签名回执
+	extImg := "https://mmbiz.qpic.cn/sz_mmbiz_png/ext_test/0"
+	localAsset := "/assets/fbif/bobo-card.webp"
+	pubRec := doSiteEditorReq(t, mux, http.MethodPost, "/api/foodtalks/manual/publish", "feishu:fbif:ou_pub_editor", siteEditorDraftPayload{
+		Title:       "人工直发新品报道",
+		Summary:     "一句话摘要",
+		CoverURL:    cover,
+		Tags:        []string{"乳品"},
+		SourceName:  "食业家",
+		SourceType:  1,
+		SourceURL:   "https://mp.weixin.qq.com/s/manual_test_1",
+		CategoryKey: "53",
+		ContentHTML: `<p>正式正文内容，含 10<sup>7</sup>CFU/g 活菌。</p><figure class="image"><img src="` + extImg + `"></figure><p><img src="` + localAsset + `"></p>`,
+		Confirmed:   true,
+	})
+	if pubRec.Code != http.StatusOK {
+		t.Fatalf("manual publish status=%d body=%s", pubRec.Code, pubRec.Body.String())
+	}
+	var pubResp struct {
+		JobID            int64  `json:"job_id"`
+		Stage            string `json:"stage"`
+		FoodTalksNewsID  int64  `json:"foodtalks_news_id"`
+		ArticleURL       string `json:"article_url"`
+		CanUnpublish     bool   `json:"can_unpublish"`
+		LifecycleVersion string `json:"lifecycle_version"`
+	}
+	_ = json.Unmarshal(pubRec.Body.Bytes(), &pubResp)
+	if pubResp.Stage != publishStagePublished || pubResp.FoodTalksNewsID <= 0 || !pubResp.CanUnpublish {
+		t.Fatalf("unexpected manual publish response: %+v", pubResp)
+	}
+	if len(env.ft.createStatuses) != 1 || env.ft.createStatuses[0] != foodtalks.PublishStatusDraft {
+		t.Fatalf("expected first write to be hidden draft (PublishStatus=0), got %v", env.ft.createStatuses)
+	}
+	if len(env.ft.updateStatuses) != 1 || env.ft.updateStatuses[0] != foodtalks.PublishStatusPublished {
+		t.Fatalf("expected second write to publish (PublishStatus=1), got %v", env.ft.updateStatuses)
+	}
+	if !strings.Contains(env.ft.lastPut.Content, "责任编辑：发稿编辑丙") {
+		t.Fatalf("manual publish missing 责任编辑：发稿编辑丙: %s", env.ft.lastPut.Content)
+	}
+	if strings.Contains(env.ft.lastPut.Content, `src="`+extImg+`"`) || strings.Contains(env.ft.lastPut.Content, `src="`+localAsset+`"`) {
+		t.Fatalf("external or local asset image was not mirrored to OSS: %s", env.ft.lastPut.Content)
+	}
+
+	// 排空人工直发回执，校验路径、Standard Webhooks 签名、webhook-id、严格 JSON 字段（无正文 HTML）
+	env.pipeline.manualPublishCallbacks.Drain(context.Background())
+	if len(hooks) != 1 {
+		t.Fatalf("expected 1 manual publish webhook, got %d", len(hooks))
+	}
+	h := hooks[0]
+	wantID := "manual-publish-production-" + strconv.FormatInt(pubResp.FoodTalksNewsID, 10)
+	if h.path != "/api/internal/manual-publish" || h.id != wantID {
+		t.Fatalf("unexpected webhook path=%q id=%q (want %q)", h.path, h.id, wantID)
+	}
+	mac := hmac.New(sha256.New, []byte("manual-webhook-secret"))
+	mac.Write([]byte(h.id + "." + h.ts + "."))
+	mac.Write(h.body)
+	wantSig := "v1," + base64.StdEncoding.EncodeToString(mac.Sum(nil))
+	if h.sig != wantSig {
+		t.Fatalf("signature mismatch: got %q want %q", h.sig, wantSig)
+	}
+	if strings.Contains(string(h.body), "活菌") || strings.Contains(string(h.body), "<p>") {
+		t.Fatalf("manual publish webhook must NOT contain body HTML: %s", string(h.body))
+	}
+	// 严格 DisallowUnknownFields 解码校验（模拟 FoodTalks-资讯订阅）
+	var strict struct {
+		Type      string `json:"type"`
+		Timestamp string `json:"timestamp"`
+		Data      struct {
+			FoodTalksSite   string    `json:"foodtalks_site"`
+			FoodTalksNewsID int64     `json:"foodtalks_news_id"`
+			ArticleURL      string    `json:"article_url"`
+			SourceURL       string    `json:"source_url"`
+			SourceName      string    `json:"source_name"`
+			SourceType      int       `json:"source_type"`
+			Title           string    `json:"title"`
+			PublishedAt     time.Time `json:"published_at"`
+			PublishedBy     string    `json:"published_by"`
+			LayoutJobID     int64     `json:"layout_job_id"`
+		} `json:"data"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(h.body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&strict); err != nil {
+		t.Fatalf("strict decode failed: %v (body=%s)", err, string(h.body))
+	}
+	if strict.Type != "publish.manual.published" || strict.Data.FoodTalksSite != "production" ||
+		strict.Data.FoodTalksNewsID != pubResp.FoodTalksNewsID || strict.Data.SourceName != "食业家" ||
+		strict.Data.SourceType != 1 || strict.Data.PublishedBy != "ou_editor_003" || strict.Data.LayoutJobID != pubResp.JobID {
+		t.Fatalf("unexpected strict webhook data: %+v", strict)
+	}
+
+	// 4. 手动直发 8 小时内下线
+	unpubRec := doSiteEditorReq(t, mux, http.MethodPost, "/api/foodtalks/manual/"+strconv.FormatInt(pubResp.JobID, 10)+"/unpublish", "feishu:fbif:ou_pub_editor", map[string]any{
+		"lifecycle_version": pubResp.LifecycleVersion,
+	})
+	if unpubRec.Code != http.StatusOK {
+		t.Fatalf("manual unpublish status=%d body=%s", unpubRec.Code, unpubRec.Body.String())
+	}
+	got, _ := env.store.ByID(pubResp.JobID)
+	if got.Stage != publishStageOffline {
+		t.Fatalf("expected offline, got %s", got.Stage)
+	}
+}
+
+func TestSiteEditorRejectsUnsafeHTML(t *testing.T) {
+	safeHTML := `<p style="text-align: justify;">每克含 10<sup>7</sup> CFU/g 活菌，详情见 <a href="https://www.foodtalks.cn/news/1" target="_blank">官网</a>。</p><figure class="image"><img src="https://static.foodtalks.cn/a.png" width="600" class="mc-img"><figcaption><p>图注</p></figcaption></figure><table><tbody><tr><td><strong>列</strong></td></tr></tbody></table>`
+	if err := validateEditorContentHTML(safeHTML); err != nil {
+		t.Fatalf("safe CMS HTML was rejected: %v", err)
+	}
+
+	unsafeCases := []struct {
+		name string
+		html string
+	}{
+		{"script", `<p>ok</p><script>alert(1)</script>`},
+		{"iframe", `<iframe src="https://evil.example/x"></iframe>`},
+		{"svg", `<svg onload="alert(1)"></svg>`},
+		{"onerror", `<img src="https://static.foodtalks.cn/a.png" onerror="alert(1)">`},
+		{"javascript_href", `<a href="java&#x09;script:alert(1)">点我</a>`},
+		{"svg_data_img", `<img src="data:image/svg+xml;base64,PHN2Zz4=">`},
+		{"css_url", `<p style="background:url(https://evil.example/track.png)">正文</p>`},
+		{"css_expression", `<p style="width:expression(alert(1))">正文</p>`},
+		{"form", `<form action="https://evil.example"><input name="x"></form>`},
+	}
+	for _, tc := range unsafeCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := validateEditorContentHTML(tc.html); err == nil {
+				t.Fatalf("expected unsafe HTML %q to be rejected", tc.html)
+			}
+		})
+	}
+}

@@ -1,13 +1,16 @@
 import { useTypedWidth } from '../../useInputWidth'
-import { Check, ChevronDown, CircleX, Users } from 'lucide-react'
+import { Check, ChevronDown, Users } from '../../icons'
 import { useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { cx } from '../../cx'
+import { createSearchMatcher } from '../../searchMatch'
 import { useControlled } from '../../useControlled'
 import { canUnmountLabel } from '../../useListNav'
 import { usePickList } from '../../usePickList'
 import { spacerStyle } from '../../useVirtual'
 import { Avatar, type AvatarProps } from '../avatar/Avatar'
+import { useFieldSize } from '../form/sizeContext'
 import { iconNode } from '../icon/icon'
+import { ClearIcon } from '../input/clearIcon'
 import { Loading } from '../loading/Loading'
 import { Overflow } from '../overflow/Overflow'
 import { usePopup, type PopupControl } from '../popup/usePopup'
@@ -53,13 +56,22 @@ export function entityInitial(name: string): string {
   return [...last][0] ?? '?'
 }
 
+const PERSON_AVATAR_COLORS: NonNullable<AvatarProps['color']>[] = ['blue', 'wathet', 'turquoise', 'green', 'orange', 'purple', 'indigo', 'violet']
+
+function pickAvatarColor(seed: string, kind: EntityKind): NonNullable<AvatarProps['color']> {
+  if (kind === 'chat') return 'wathet'
+  let hash = 0
+  for (const ch of seed) hash = (hash * 31 + (ch.codePointAt(0) ?? 0)) >>> 0
+  return PERSON_AVATAR_COLORS[hash % PERSON_AVATAR_COLORS.length]
+}
+
 function renderEntityAvatar(
-  item: Pick<EntityItem, 'name' | 'avatar' | 'color' | 'fallbackIcon'>,
+  item: Pick<EntityItem, 'name' | 'avatar' | 'color' | 'fallbackIcon'> & { value?: string },
   kind: EntityKind,
   size: number,
 ) {
   const fallbackIcon = item.fallbackIcon ?? (kind === 'chat' ? <Users /> : undefined)
-  const color = item.color ?? (kind === 'chat' ? 'wathet' : 'blue')
+  const color = item.color ?? pickAvatarColor(item.value ?? item.name, kind)
   return (
     <Avatar src={item.avatar || undefined} size={size} shape="circle" color={color} icon={fallbackIcon} aria-hidden>
       {fallbackIcon == null ? entityInitial(item.name) : undefined}
@@ -138,16 +150,12 @@ export type EntityPickerProps = SingleEntityPickerProps | MultiEntityPickerProps
 
 const toArray = (v: string | string[] | undefined) => (v === undefined ? undefined : Array.isArray(v) ? v : v ? [v] : [])
 
-const searchHaystack = (item: EntityItem) => [item.name, item.description, item.tag?.label, item.keywords].filter(Boolean).join(' ').toLowerCase()
+const searchHaystack = (item: EntityItem) => [item.name, item.description, item.tag?.label, item.keywords].filter(Boolean).join(' ')
 
 const filterItems = (items: readonly EntityItem[], query: string) => {
-  const needle = query.trim().toLowerCase()
-  if (!needle) return items
-  const parts = needle.split(/\s+/).filter(Boolean)
-  return items.filter((item) => {
-    const hay = searchHaystack(item)
-    return parts.every((part) => hay.includes(part))
-  })
+  const match = createSearchMatcher(query)
+  if (!match) return items
+  return items.filter((item) => match(searchHaystack(item)))
 }
 
 const SINGLE_AVATAR_SIZE = { sm: 16, md: 20, lg: 24 } as const
@@ -159,7 +167,7 @@ export function EntityPicker(props: EntityPickerProps) {
     placeholder = kind === 'chat' ? '搜索或选择飞书群' : '搜索或选择人员',
     emptyText = kind === 'chat' ? '没有匹配的飞书群' : '没有匹配的人员',
     allowClear = false,
-    size = 'md',
+    size: sizeProp,
     disabled = false,
     error = false,
     loading = false,
@@ -168,6 +176,7 @@ export function EntityPicker(props: EntityPickerProps) {
     className,
     style,
   } = props
+  const size = useFieldSize(sizeProp)
   const multiple = props.multiple === true
   const [values, setValues] = useControlled<string[]>(toArray(props.value), toArray(props.defaultValue) ?? [], (next) =>
     multiple ? (props.onChange as MultiEntityPickerProps['onChange'])?.(next) : (props.onChange as SingleEntityPickerProps['onChange'])?.(next[0] ?? ''),
@@ -200,7 +209,7 @@ export function EntityPicker(props: EntityPickerProps) {
     filter: filterItems,
     preferred: values[0],
     rowHeight: hasDescriptions ? 52 : 42,
-    gap: 2,
+    gap: 4,
     listHeight,
     rowSelector: `.${C}__option`,
     onPick: (item) => pick(item),
@@ -221,7 +230,7 @@ export function EntityPicker(props: EntityPickerProps) {
     }
   }
 
-  const clear = (e: MouseEvent) => {
+  const clear = (e: MouseEvent | KeyboardEvent) => {
     e.preventDefault()
     e.stopPropagation()
     if (disabled) return
@@ -236,13 +245,13 @@ export function EntityPicker(props: EntityPickerProps) {
   }
 
   const singleItem = selected[0]
-  const showClear = !multiple && allowClear && !disabled && Boolean(singleItem)
+  const showClear = allowClear && !disabled && selected.length > 0
 
   const input = (
     <input
       id={props.id}
       ref={inputRef}
-      className={cx('lark-native-input', `${C}__input`, focused && (multiple || !singleItem || search) && `${C}__input--typing`)}
+      className={cx('lark-native-input', `${C}__input`, focused && `${C}__input--typing`)}
       type="search"
       role="combobox"
       aria-expanded={open}
@@ -278,16 +287,12 @@ export function EntityPicker(props: EntityPickerProps) {
               name={item.name}
               avatar={item.avatar}
               kind={kind}
-              color={item.color}
+              color={item.color ?? pickAvatarColor(item.value, kind)}
               fallbackIcon={item.fallbackIcon}
               size={size === 'sm' ? 'sm' : 'md'}
               closable={!disabled}
               disabled={disabled}
               className={`${C}__multi-tag`}
-              onMouseDown={(e) => {
-                e.preventDefault()
-                e.stopPropagation()
-              }}
               onClose={(e) => {
                 e.stopPropagation()
                 setValues(values.filter((v) => v !== item.value))
@@ -343,42 +348,40 @@ export function EntityPicker(props: EntityPickerProps) {
         style={multiple ? { maxHeight: 188 } : undefined}
         onMouseDown={(e) => {
           if (disabled) return
+          if ((e.target as HTMLElement).closest('.lark-tag__close-icon')) {
+            e.preventDefault()
+            return
+          }
           if (e.target !== inputRef.current) e.preventDefault()
           inputRef.current?.focus()
           popup.setOpen(true)
         }}
       >
         <div className={`${C}__content`}>{content}</div>
-        {showClear && (
-          <span
-            role="button"
-            tabIndex={0}
-            aria-label="清空"
-            className={`${C}__clear`}
-            onMouseDown={clear}
-            onClick={(e) => {
-              e.stopPropagation()
-              if (!disabled) {
-                setValues([])
-                setSearch('')
-              }
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
+        <div className={`${C}__suffix`}>
+          <div className={`${C}__arrow`}>{iconNode(<ChevronDown />)}</div>
+          {showClear && (
+            <span
+              role="button"
+              tabIndex={0}
+              aria-label="清空"
+              className={`${C}__clear`}
+              onMouseDown={(e) => {
                 e.preventDefault()
                 e.stopPropagation()
-                if (!disabled) {
-                  setValues([])
-                  setSearch('')
+              }}
+              onClick={clear}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  clear(e)
                   inputRef.current?.focus()
                 }
-              }
-            }}
-          >
-            {iconNode(<CircleX />)}
-          </span>
-        )}
-        <div className={`${C}__arrow`}>{iconNode(<ChevronDown />)}</div>
+              }}
+            >
+              {iconNode(<ClearIcon />)}
+            </span>
+          )}
+        </div>
       </div>
     </div>
   )

@@ -22,6 +22,7 @@ import (
 	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/plaintext"
 	"fbif-wechat-layout/api/internal/riskcheck"
+	"fbif-wechat-layout/api/internal/statuscallback"
 	"fbif-wechat-layout/api/internal/workerpool"
 )
 
@@ -194,7 +195,9 @@ type publishPipeline struct {
 	opsMembers   opsMemberCache
 	staleReviews staleReviewCleanup
 	// 客户投稿装上的几条线（contrib_line.go）：中台没下发哪条线的口令和回调钥匙，哪条就不在里面、本机入口不开。
-	contrib contribLines
+	contrib                contribLines
+	manualPublishCallbacks *statuscallback.Sender
+	articleChecker         *articleChecker
 	// 来源出处按名称检索（type=10）的进程内短缓存。测试可预置 sourceTags。
 	sourceTagsMu     sync.Mutex
 	sourceTags       []foodtalks.Tag
@@ -309,8 +312,9 @@ type publishPipelineDeps struct {
 	publicDir        string
 	// server 为 true（main）时再读外发账号、装快讯、客户投稿、站内查重、抽查，并把异步任务收进固定数量的
 	// worker；命令行对账和单测只要核心。
-	server bool
-	auth   *authService
+	server         bool
+	auth           *authService
+	articleChecker *articleChecker
 }
 
 // newPublishPipeline 生产装配：全部依赖用进程内复用的默认实现。
@@ -321,6 +325,7 @@ func newPublishPipeline(deps publishPipelineDeps) *publishPipeline {
 		rules:             rules,
 		deliverySettings:  deps.deliverySettings,
 		publicDir:         deps.publicDir,
+		articleChecker:    deps.articleChecker,
 		render:            renderSiteHTML,
 		ossUpload:         ossUploadByURLs,
 		enrich:            aiEnrichArticle,
@@ -1888,6 +1893,17 @@ func (p *publishPipeline) buildSiteNews(ctx context.Context, job publishJob, pub
 		news := *job.ReprintNews
 		news.Content = withReprintEditorLine(job.previewContent(), job.reprintEditor())
 		news.PublishStatus, news.SourceID = publishStatus, job.ReprintSourceID
+		return news, nil
+	}
+	if (reprintOpsLine.owns(job) || job.Flow == publishFlowManualEditor) &&
+		(job.Stage == publishStageUnpublishing || job.Stage == publishStageRepublishing) &&
+		job.ReprintNews != nil && job.ReprintNews.Content != "" {
+		news := *job.ReprintNews
+		news.Content = withReprintEditorLine(job.previewContent(), job.reprintEditor())
+		news.PublishStatus = publishStatus
+		if job.ReprintSourceID > 0 {
+			news.SourceID = job.ReprintSourceID
+		}
 		return news, nil
 	}
 	// 来源类型、来源、分类见 siteSourceFields（原创/转载只问 publishArticleProvenance，红线 37）。

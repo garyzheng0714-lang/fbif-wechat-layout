@@ -6,6 +6,7 @@ import {
   ColorPicker,
   Form,
   FormItem,
+  Icons,
   Notice,
   PageSection,
   Popconfirm,
@@ -21,7 +22,6 @@ import {
   openToast,
   type TableColumn,
 } from 'lark-design'
-import { ArrowDown, ArrowUp, Check, Copy, ImageUp, Plus, Trash2 } from 'lucide-react'
 import { AssetSelect } from '../app/AssetSelect'
 import { replaceFirstAssetToken } from '../editor/site'
 import { assetRef } from '../lib/assets'
@@ -447,13 +447,13 @@ export function BlocksEditor({
       render: (_, row) => (
         <span className="admin-row-actions">
           <Tooltip title="上移">
-            <Button variant="icon" size="sm" icon={<ArrowUp />} aria-label={`上移${row.label}`} disabled={row.index === 0} onClick={() => move(row.id, -1)} />
+            <Button variant="icon" size="sm" icon={<Icons.ArrowUp />} aria-label={`上移${row.label}`} disabled={row.index === 0} onClick={() => move(row.id, -1)} />
           </Tooltip>
           <Tooltip title="下移">
-            <Button variant="icon" size="sm" icon={<ArrowDown />} aria-label={`下移${row.label}`} disabled={row.index === rows.length - 1} onClick={() => move(row.id, 1)} />
+            <Button variant="icon" size="sm" icon={<Icons.ArrowDown />} aria-label={`下移${row.label}`} disabled={row.index === rows.length - 1} onClick={() => move(row.id, 1)} />
           </Tooltip>
           <Tooltip title="删除">
-            <Button variant="icon" size="sm" icon={<Trash2 />} aria-label={`删除${row.label}`} onClick={() => remove(row.id)} />
+            <Button variant="icon" size="sm" icon={<Icons.Trash />} aria-label={`删除${row.label}`} onClick={() => remove(row.id)} />
           </Tooltip>
         </span>
       ),
@@ -496,7 +496,7 @@ export function BlocksEditor({
       {hasActivePreset && (
         <div className="admin-toolbar">
           <Select placeholder="选择区块类型" value={addType || undefined} onChange={setAddType} options={addOptions} />
-          <Button icon={<Plus />} disabled={!addType} onClick={addBlock}>
+          <Button icon={<Icons.Plus />} disabled={!addType} onClick={addBlock}>
             添加区块
           </Button>
         </div>
@@ -539,7 +539,7 @@ export function BlocksEditor({
         </span>
         {channel === 'ft' && (
           <span className="admin-toolbar__end">
-            <Button icon={<Plus />} onClick={addPreset}>
+            <Button icon={<Icons.Plus />} onClick={addPreset}>
               新增方案
             </Button>
           </span>
@@ -569,17 +569,17 @@ export function BlocksEditor({
                   </span>
                   <span className="admin-toolbar__end admin-wrap">
                     {!isDefaultPreset && (
-                      <Button size="sm" icon={<Check />} onClick={setDefaultPreset}>
+                      <Button size="sm" icon={<Icons.Check />} onClick={setDefaultPreset}>
                         设为默认
                       </Button>
                     )}
-                    <Button size="sm" icon={<Copy />} onClick={duplicatePreset}>
+                    <Button size="sm" icon={<Icons.Copy />} onClick={duplicatePreset}>
                       复制方案
                     </Button>
                     {mod.presets.length <= 1 ? (
                       <Tooltip title="至少保留一套方案">
                         <span className="admin-tip-anchor">
-                          <Button size="sm" color="danger" icon={<Trash2 />} disabled>
+                          <Button size="sm" color="danger" icon={<Icons.Trash />} disabled>
                             删除方案
                           </Button>
                         </span>
@@ -592,7 +592,7 @@ export function BlocksEditor({
                         okText="删除"
                         onConfirm={deletePreset}
                       >
-                        <Button size="sm" color="danger" icon={<Trash2 />}>
+                        <Button size="sm" color="danger" icon={<Icons.Trash />}>
                           删除方案
                         </Button>
                       </Popconfirm>
@@ -643,7 +643,6 @@ export function BlocksEditor({
               <PageSection
                 title="效果预览"
                 variant="card"
-                accent={false}
                 extra={
                   <RadioGroup type="button" value={previewMode} onChange={v => setPreviewMode(v === 'repost' ? 'repost' : 'original')}>
                     <Radio value="original">原创</Radio>
@@ -924,7 +923,7 @@ function ImageField({
       onChange={onChange}
       extra={
         <Upload accept="image/*" onSelect={files => void upload(files)}>
-          <Button icon={<ImageUp />} loading={uploading}>
+          <Button icon={<Icons.Upload />} loading={uploading}>
             上传新图
           </Button>
         </Upload>

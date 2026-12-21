@@ -57,15 +57,20 @@ func publishFeatures() []publishFeature {
 		{name: "article", start: (*publishPipeline).recoverJobs},
 		{name: "repost-sources", install: installRepostSources, recoverBegin: (*publishPipeline).recoverRepostSourceSubscribe},
 		{name: "status-callbacks",
-			install: func(_ *publishPipeline, deps publishPipelineDeps) {
+			install: func(p *publishPipeline, deps publishPipelineDeps) {
 				// 任务状态推给资讯订阅：挂在任务库上，写盘即排队；非暂停态启动时才发送。
 				if deps.store != nil {
 					newPublishStatusCallbacks(deps.store)
+					p.manualPublishCallbacks = newManualPublishCallbacks(deps.store)
 				}
 			},
-			start: func(p *publishPipeline) { p.store.Callbacks.StartSending() },
+			start: func(p *publishPipeline) {
+				p.store.Callbacks.StartSending()
+				p.manualPublishCallbacks.StartSending()
+			},
 			recoverJob: func(p *publishPipeline, job publishJob) bool {
 				p.store.Callbacks.Enqueue(job.ID, job.StatusCallback) // 没送达的那一版补推
+				p.manualPublishCallbacks.Enqueue(job.ID, job.ManualPublishCallback)
 				return true
 			},
 			monitorJob: monitorStatusCallbackJob,

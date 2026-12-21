@@ -50,6 +50,8 @@
 }
 
 .lark-dialog--centered .lark-dialog__content {
+  background-color: var(--lark-bg-float);
+  border-radius: 8px;
   display: inline-flex;
   text-align: left;
   top: 0;
@@ -131,6 +133,11 @@
   opacity: 0;
   transform: scale(0.7);
   transition: opacity 0.3s cubic-bezier(0.34, 0.69, 0.1, 1), transform 0.3s cubic-bezier(0.34, 0.69, 0.1, 1);
+}
+
+.lark-dialog__content:focus,
+.lark-dialog__content:focus-visible {
+  outline: none;
 }
 
 @media (max-width: 631px) {

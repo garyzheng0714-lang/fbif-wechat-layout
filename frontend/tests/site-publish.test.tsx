@@ -1,0 +1,390 @@
+import { createRef } from 'react'
+import { describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { CopyActions, showFoodTalksCopiedToast } from '../src/editor/CopyActions'
+import { FOODTALKS_ADMIN_URL } from '../src/editor/paste'
+import { predictFeedbackKind } from '../src/editor/EditorFeedbackModal'
+import { SiteBodyEditor } from '../src/editor/SiteBodyEditor'
+import { SitePanels } from '../src/editor/SitePanel'
+import { SitePublishModals } from '../src/editor/SitePublishModals'
+import { replacementToHtml, type SitePublishController } from '../src/editor/site-publish'
+import type { EditorController, EditorState } from '../src/editor/controller'
+import type { SiteEditor, SiteView } from '../src/editor/site'
+
+const baseChrome = {
+  view: 'article',
+  copy: { tone: 'idle', label: '复制全文' },
+  copying: false,
+  retry: { visible: false, busy: false },
+  formats: ['.docx'],
+  progress: { visible: false },
+  input: { text: '', links: [] },
+}
+
+const baseState = {
+  chrome: baseChrome,
+  rule: { state: 'resolved', message: '' },
+  pasteTargets: [],
+  accounts: [],
+  variants: [],
+  feishu: { capable: true },
+} as unknown as EditorState
+
+const baseSiteView: SiteView = {
+  meta: { title: '益生菌新品发布', author: '作者甲', summary: '摘要内容', tags: ['乳品'] },
+  strategy: 'repost',
+  imported: { kind: 'link', text: 'https://mp.weixin.qq.com/s/demo' },
+  collapsed: true,
+  footer: null,
+}
+
+const mockSite = {
+  setTitle: vi.fn(),
+  setAuthor: vi.fn(),
+  setSummary: vi.fn(),
+  setTags: vi.fn(),
+  setStrategy: vi.fn(),
+  setPreset: vi.fn(),
+  setFooterEnabled: vi.fn(),
+  setSegment: vi.fn(),
+  setImage: vi.fn(),
+  resetImage: vi.fn(),
+  setBdCard: vi.fn(),
+  moveSegment: vi.fn(),
+  expandImport: vi.fn(),
+} as unknown as SiteEditor
+
+const mockCtl = {
+  copy: vi.fn(),
+  site: () => mockSite,
+  mp: () => null,
+  switchAccount: vi.fn(),
+} as unknown as EditorController
+
+function makePublish(overrides: Partial<SitePublishController> = {}): SitePublishController {
+  return {
+    enabled: true,
+    noPermissionForJob: false,
+    isReprintMode: false,
+    reprintJobId: null,
+    reprintLoading: false,
+    reprintError: '',
+    reprint: null,
+    manualPublished: null,
+    metaInfo: {
+      categories: [
+        { key: '52,58', label: '独家专栏 / 有料', primary_id: 52, ids: [52, 58], default_for: 0 },
+        { key: '53', label: '食品新闻', primary_id: 53, ids: [53], default_for: 1 },
+      ],
+      default_original_category: '52,58',
+      default_repost_category: '53',
+      reject_reasons: [
+        { code: 'fact_error', label: '事实错误' },
+        { code: 'duplicate', label: '内容重复' },
+      ],
+      publisher: { id: 'feishu:fbif:ou_1', name: '编辑张三', avatar_url: 'https://img.example.com/a.png', has_real_name: true },
+      target: 'production',
+    },
+    coverUrl: 'https://fbif-gary-img-hz.oss-cn-hangzhou.aliyuncs.com/wechat-layout/c1.png',
+    candidateImages: ['https://fbif-gary-img-hz.oss-cn-hangzhou.aliyuncs.com/wechat-layout/c1.png'],
+    categoryKey: '53',
+    sourceName: '食业家',
+    setCoverUrl: vi.fn(),
+    uploadCoverFile: vi.fn(),
+    coverUploading: false,
+    setCategoryKey: vi.fn(),
+    setSourceName: vi.fn(),
+    canInlineEdit: true,
+    hasBodyEdited: false,
+    hasBlockRisk: false,
+    checkState: null,
+    checkActions: null,
+    recordInlineEdit: vi.fn(),
+    undoInlineEdit: vi.fn(() => false),
+    canUndo: false,
+    proofreadAppliedCount: 0,
+    blocksRemovedCount: 0,
+    precheckLoading: false,
+    confirmOpen: false,
+    precheck: null,
+    publishing: false,
+    openPublishConfirm: vi.fn(),
+    closePublishConfirm: vi.fn(),
+    confirmPublish: vi.fn(),
+    unpublishOpen: false,
+    unpublishing: false,
+    openUnpublishModal: vi.fn(),
+    closeUnpublishModal: vi.fn(),
+    confirmUnpublish: vi.fn(),
+    copyCurrentRich: vi.fn(),
+    publishedUrl: '',
+    canUnpublish: false,
+    reprintStatusNote: '',
+    ...overrides,
+  }
+}
+
+describe('FoodTalks 编辑器顶栏四态', () => {
+  it('无发稿权限用户：单颗干净的蓝色主按钮复制正文，无下拉箭头且不在顶栏叠外链', () => {
+    const copiedState = {
+      ...baseState,
+      chrome: { ...baseChrome, copy: { tone: 'success', label: '已复制' } },
+      pasteTargets: [{ label: '管理后台', url: FOODTALKS_ADMIN_URL }],
+    } as unknown as EditorState
+    const { container, rerender } = render(<CopyActions ctl={mockCtl} state={baseState} channel="ft" publish={makePublish({ enabled: false })} />)
+    expect(container.querySelector('.lark-dropdown-button')).toBeNull()
+    expect(screen.getByRole('button', { name: /复制正文/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '更多复制方式' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '发布到 FoodTalks' })).toBeNull()
+    rerender(<CopyActions ctl={mockCtl} state={copiedState} channel="ft" publish={makePublish({ enabled: false })} />)
+    expect(screen.getByRole('button', { name: /已复制正文/ })).toBeTruthy()
+    expect(screen.queryByRole('link', { name: /管理后台/ })).toBeNull()
+  })
+
+  it('有发稿权限手动贴链接：1 颗组合主按钮发布到 FoodTalks|⌄，下拉只留复制正文（无复制 HTML）', async () => {
+    const user = userEvent.setup()
+    const pub = makePublish()
+    const { container } = render(<CopyActions ctl={mockCtl} state={baseState} channel="ft" publish={pub} />)
+    const split = container.querySelector('.lark-dropdown-button.ed-split-primary')
+    expect(split).toBeTruthy()
+    const pubBtn = screen.getByRole('button', { name: '发布到 FoodTalks' })
+    const moreBtn = screen.getByRole('button', { name: '更多复制方式' })
+    expect(split?.contains(pubBtn)).toBe(true)
+    expect(split?.contains(moreBtn)).toBe(true)
+    expect(pubBtn.className).toContain('lark-button--filled')
+    expect((pubBtn as HTMLButtonElement).disabled).toBe(false)
+    expect(screen.queryByRole('button', { name: /复制全文|复制正文/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: '不发' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '更多操作' })).toBeNull()
+
+    await user.click(moreBtn)
+    const copyItem = await screen.findByRole('menuitem', { name: '复制正文' })
+    expect(screen.queryByRole('menuitem', { name: '复制 HTML' })).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: '查看原文' })).toBeNull()
+    await user.click(copyItem)
+    expect(pub.copyCurrentRich).toHaveBeenCalledOnce()
+  })
+
+  it('自动转载待审单：与手动模式完全统一为 1 颗组合主按钮，阻断风险只禁发布不禁下拉复制正文', async () => {
+    const user = userEvent.setup()
+    const pub = makePublish({
+      isReprintMode: true,
+      reprintJobId: 88,
+      hasBlockRisk: true,
+      reprint: {
+        job_id: 88,
+        stage: 'awaiting_review',
+        review_version: 'v1',
+        lifecycle_version: 'l1',
+        can_edit: true,
+        can_publish: false,
+        can_reject: true,
+        can_unpublish: false,
+        source_url: 'https://mp.weixin.qq.com/s/reprint88',
+        title: '自动转载稿',
+        summary: '摘要',
+        cover_url: '',
+        tags: [],
+        author: '',
+        source_name: '食业家',
+        source_type: 1,
+        category_key: '53',
+        content_html: '<p>正文</p>',
+        candidate_images: [],
+        risk_level: 'block',
+        article_check: { status: 'done', fixes: [], issues: [], notes: [] },
+        has_basis: true,
+        publisher: { id: 'feishu:fbif:ou_1', name: '编辑张三', has_real_name: true },
+      },
+    })
+    const { container } = render(<CopyActions ctl={mockCtl} state={baseState} channel="ft" publish={pub} />)
+    expect(container.querySelector('.lark-dropdown-button.ed-split-primary')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '不发' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '更多操作' })).toBeNull()
+    expect((screen.getByRole('button', { name: '发布到 FoodTalks' }) as HTMLButtonElement).disabled).toBe(true)
+    const moreBtn = screen.getByRole('button', { name: '更多复制方式' }) as HTMLButtonElement
+    expect(moreBtn.disabled).toBe(false)
+
+    await user.click(moreBtn)
+    expect(await screen.findByRole('menuitem', { name: '复制正文' })).toBeTruthy()
+    expect(screen.queryByRole('menuitem', { name: '复制 HTML' })).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: '查看原文' })).toBeNull()
+  })
+
+  it('复制正文成功提示条：展示已复制正文并附带打开 FoodTalks 后台有框外链按钮', async () => {
+    const close = showFoodTalksCopiedToast()
+    try {
+      expect(await screen.findByText('已复制正文')).toBeTruthy()
+      const link = screen.getByRole('link', { name: /打开 FoodTalks 后台/ }) as HTMLAnchorElement
+      expect(link.href).toBe(FOODTALKS_ADMIN_URL)
+      expect(link.className).toContain('lark-button--outlined')
+    } finally {
+      close()
+    }
+  })
+
+  it('发布成功后：自然切换为查看官网文章外链与 8 小时内下线，不再显示发布按钮', () => {
+    render(
+      <CopyActions
+        ctl={mockCtl}
+        state={baseState}
+        channel="ft"
+        publish={makePublish({ publishedUrl: 'https://www.foodtalks.cn/news/64012', canUnpublish: true })}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: '发布到 FoodTalks' })).toBeNull()
+    expect(screen.getByRole('button', { name: '下线' })).toBeTruthy()
+    const link = screen.getByRole('link', { name: /查看官网文章/ }) as HTMLAnchorElement
+    expect(link.href).toContain('https://www.foodtalks.cn/news/64012')
+  })
+})
+
+describe('左栏瘦身、AI 校对按需出现与设置折叠', () => {
+  it('左栏文章顶部信息只留 4 项（无封面/分类/来源/选稿依据/责任编辑），AI 校对有问题时出现、零问题隐藏', () => {
+    const pubWithFix = makePublish({
+      checkState: {
+        status: 'done',
+        error: '',
+        busy: false,
+        fixes: [{ wrong: '107CFU/g', correct: '10⁷CFU/g', evidence: '活菌含量 107CFU/g', spot: null, done: false, fixable: true }],
+        issues: [],
+        notes: [],
+        openCount: 1,
+      },
+      checkActions: {
+        retry: vi.fn(),
+        fixAll: vi.fn(),
+        fix: vi.fn(),
+        undo: vi.fn(),
+        show: vi.fn(),
+        setNotesOpen: vi.fn(),
+      },
+    })
+    const { rerender } = render(<SitePanels ctl={mockCtl} state={baseState} view={baseSiteView} publish={pubWithFix} />)
+    expect(screen.getByText('AI 校对')).toBeTruthy()
+    expect(screen.getAllByText('107CFU/g').length).toBeGreaterThan(0)
+    expect(screen.queryByRole('button', { name: '更换封面' })).toBeNull()
+    expect(screen.queryByText('网站分类')).toBeNull()
+    expect(screen.queryByText('来源出处')).toBeNull()
+    expect(screen.queryByText('选稿依据')).toBeNull()
+    expect(screen.queryByText('责任编辑')).toBeNull()
+    // 有文章时排版设置默认折叠成单行
+    const settingsToggle = screen.getByRole('button', { name: /排版设置/ })
+    expect(settingsToggle.getAttribute('aria-expanded')).toBe('false')
+
+    // AI 校对零错字零风险零待核时自动隐藏不占空间
+    const pubClean = makePublish({
+      checkState: {
+        status: 'done',
+        error: '',
+        busy: false,
+        fixes: [],
+        issues: [],
+        notes: [],
+        openCount: 0,
+      },
+      checkActions: pubWithFix.checkActions,
+    })
+    rerender(<SitePanels ctl={mockCtl} state={baseState} view={baseSiteView} publish={pubClean} />)
+    expect(screen.queryByText('AI 校对')).toBeNull()
+  })
+
+  it('未导入空态时排版设置默认展开', () => {
+    const emptyState = { ...baseState, chrome: { ...baseChrome, view: 'empty' } } as unknown as EditorState
+    render(<SitePanels ctl={mockCtl} state={emptyState} view={baseSiteView} publish={makePublish()} />)
+    const settingsToggle = screen.getByRole('button', { name: /排版设置/ })
+    expect(settingsToggle.getAttribute('aria-expanded')).toBe('true')
+  })
+})
+
+describe('发布设置与确认弹窗', () => {
+  it('弹窗内提供封面/分类/来源就地修改与带头像真名责任编辑，有阻断项时禁用确认发布', () => {
+    const pub = makePublish({
+      confirmOpen: true,
+      precheck: {
+        can_publish: false,
+        blockers: ['FoodTalks 已有同名已发布文章'],
+        warnings: ['还有 1 处风险需留意'],
+        risk_level: 'warning',
+        article_check: { status: 'done', fixes: [], issues: [], notes: [] },
+        resolved_tags: ['乳品'],
+        unresolved_proofread: 1,
+        publisher: { id: 'feishu:fbif:ou_1', name: '编辑张三', avatar_url: 'https://img.example.com/a.png', has_real_name: true },
+        category_label: '食品新闻',
+      },
+    })
+    render(<SitePublishModals publish={pub} meta={baseSiteView.meta} strategy="repost" />)
+    expect(screen.getByRole('button', { name: '更换封面' })).toBeTruthy()
+    expect(screen.getByText('网站分类')).toBeTruthy()
+    expect(screen.getByText('来源出处')).toBeTruthy()
+    expect(screen.getByText('责任编辑')).toBeTruthy()
+    expect(screen.getByText('编辑张三')).toBeTruthy()
+    expect(screen.getByText('FoodTalks 已有同名已发布文章')).toBeTruthy()
+    expect((screen.getByRole('button', { name: '确认发布' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+})
+
+describe('Shift Left 上下文智能反馈类型预判', () => {
+  it('按报错 / 自动转载 / 手动正文 / 空态自动猜默认反馈类型', () => {
+    const errState = { ...baseState, chrome: { ...baseChrome, error: '抓取失败' } } as unknown as EditorState
+    expect(predictFeedbackKind('ft', errState, makePublish())).toBe('error')
+    expect(predictFeedbackKind('ft', baseState, makePublish({ isReprintMode: true }))).toBe('selection')
+    expect(predictFeedbackKind('ft', baseState, makePublish())).toBe('layout')
+    const emptyState = { ...baseState, chrome: { ...baseChrome, view: 'empty' } } as unknown as EditorState
+    expect(predictFeedbackKind('mp', emptyState, null)).toBe('suggestion')
+  })
+})
+
+describe('轻编辑与上下标改法转换', () => {
+  it('replacementToHtml 把 Unicode 上下标转成标准 <sup>/<sub> 标签', () => {
+    expect(replacementToHtml('10⁷CFU/g')).toBe('10<sup>7</sup>CFU/g')
+    expect(replacementToHtml('H₂O 与 CO₂')).toBe('H<sub>2</sub>O 与 CO<sub>2</sub>')
+  })
+
+  it('点击段落原地进入编辑，失焦记录修改；悬停块浮出删除按钮并可删除', async () => {
+    const user = userEvent.setup()
+    const onRecordEdit = vi.fn()
+    const contentRef = createRef<HTMLDivElement>()
+    const scrollRef = createRef<HTMLDivElement>()
+    render(
+      <div ref={scrollRef}>
+        <div ref={contentRef}>
+          <p data-testid="source">
+            <em>本文为食业家原创，作者：林清，FoodTalks经授权发布。</em>
+          </p>
+          <p data-testid="p1">第一段正文</p>
+          <p data-testid="p2">第二段待删</p>
+        </div>
+        <SiteBodyEditor enabled contentRef={contentRef} scrollRef={scrollRef} onRecordEdit={onRecordEdit} />
+      </div>,
+    )
+
+    // 开头斜体来源声明悬停不浮出删除按钮
+    const sourceP = screen.getByTestId('source')
+    Object.defineProperty(sourceP, 'getBoundingClientRect', {
+      value: () => ({ top: 80, left: 100, right: 600, bottom: 104, width: 500, height: 24 }),
+    })
+    fireEvent.mouseMove(sourceP)
+    expect(screen.queryByRole('button', { name: '删除此块' })).toBeNull()
+
+    const p1 = screen.getByTestId('p1')
+    expect(p1.contentEditable).not.toBe('true')
+    fireEvent.click(p1)
+    expect(p1.contentEditable).toBe('true')
+    p1.textContent = '第一段修改后正文'
+    fireEvent.focusOut(p1)
+    expect(p1.contentEditable).toBe('false')
+    expect(onRecordEdit).toHaveBeenCalledWith(expect.stringContaining('第一段正文'), 'text')
+
+    const p2 = screen.getByTestId('p2')
+    Object.defineProperty(p2, 'getBoundingClientRect', {
+      value: () => ({ top: 120, left: 100, right: 600, bottom: 150, width: 500, height: 30 }),
+    })
+    fireEvent.mouseMove(p2)
+    const delBtn = await screen.findByRole('button', { name: '删除此块' })
+    await user.click(delBtn)
+    expect(screen.queryByTestId('p2')).toBeNull()
+    expect(onRecordEdit).toHaveBeenCalledWith(expect.stringContaining('第二段待删'), 'delete')
+  })
+})

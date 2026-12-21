@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight } from '../../icons'
 import type { Dayjs } from 'dayjs'
 import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { cx } from '../../cx'
@@ -15,6 +15,8 @@ export interface DayLook {
 
 interface PanelProps {
   side?: 0 | 1
+  singleNav?: boolean
+  weekStart?: 0 | 1
   view: Dayjs
   onView: (view: Dayjs) => void
   today: Dayjs
@@ -98,10 +100,9 @@ function Rows({ rows }: { rows: Cell[][] }) {
   )
 }
 
-export function Panel({ side, view, onView, today, isDisabled, look, onPick, onHover }: PanelProps) {
+export function Panel({ side, singleNav = false, weekStart = 1, view, onView, today, isDisabled, look, onPick, onHover }: PanelProps) {
   const [mode, setMode] = useState<Mode>('date')
   const range = side !== undefined
-  const weekStart = range ? 1 : 0
 
   const toDate = (next: Dayjs) => {
     onView(next)
@@ -140,9 +141,9 @@ export function Panel({ side, view, onView, today, isDisabled, look, onPick, onH
   )
   const head = range ? (
     <>
-      {arrow(-1, side === 1)}
+      {arrow(-1, !singleNav && side === 1)}
       {title}
-      {arrow(1, side === 0)}
+      {arrow(1, !singleNav && side === 0)}
     </>
   ) : (
     <>

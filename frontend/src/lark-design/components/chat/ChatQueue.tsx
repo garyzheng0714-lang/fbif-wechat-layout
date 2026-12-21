@@ -1,4 +1,4 @@
-import { CornerDownRight, Pencil, X } from 'lucide-react'
+import { Close, CornerDownRight, Pencil } from '../../icons'
 import {
   useEffect,
   useRef,
@@ -200,7 +200,7 @@ function Card({
         <Button
           variant="icon"
           size="sm"
-          icon={<X />}
+          icon={<Close />}
           aria-label={`删除排队的消息：${item.text}`}
           tooltip="删除"
           onClick={(e) => {

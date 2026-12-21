@@ -371,32 +371,20 @@ func TestReprintUpdateReadErrors(t *testing.T) {
 
 func TestOpsCardConfirmationSpacing(t *testing.T) {
 	j := opsExampleReprint(publishStagePublished)
-	for _, automatic := range []bool{false, true} {
-		j.AutoPublished = automatic
-		if automatic {
-			j.UnpublishWindowHours = autoReprintUnpublishHours
-		}
-		s := opsCardBodyText(renderReprintCard(j, opsCardPublished, opsExampleNow(), ""))
-		confirm := "文章会从 FoodTalks 正式站前台下线。"
-		if automatic {
-			confirm = "文章会从 FoodTalks 正式站前台下线，所选原因会记在任务里。"
-		}
-		for _, want := range []string{confirm, "用公众号最新正文更新 FoodTalks 正式站上的这篇文章"} {
-			if !strings.Contains(s, want) {
-				t.Errorf("缺少 %q", want)
-			}
-		}
-	}
 	j.Flow, j.AutoPublished, j.UnpublishWindowHours = "", false, defaultPublishUnpublishWindowHours
 	button, _ := reviewBatchActionButtonAt(j, opsExampleNow())
 	if !strings.Contains(cardJSON(t, button), "文章会从 FoodTalks 前台下线，在规则窗口内可重新发布。") {
 		t.Fatal("普通文章中英文之间的空格应保留")
 	}
+	update := reviewCardUpdateLatestButton(j)
+	if !strings.Contains(cardJSON(t, update), "更新 FoodTalks 和已发布的第三方平台上的这篇") {
+		t.Fatal("普通文章更新确认中英文之间的空格应保留")
+	}
 }
 
 func TestOpsCardMissingNames(t *testing.T) {
 	for stage, want := range map[string]string{
-		publishStagePublicizing: "正在发到 FoodTalks", publishStagePublished: "2026-12-17 17:02 已发布，8 小时内可下线", publishStageRejected: "2026-12-17 17:04 已不发",
+		publishStagePublicizing: "正在发到 FoodTalks", publishStagePublished: "2026-12-17 17:02 已发布", publishStageRejected: "2026-12-17 17:04 已不发",
 		publishStageOffline: "2026-12-17 17:18 已下线", publishStageUnpublishing: "正在下线", publishStageRepublishing: "正在重新发布到 FoodTalks", publishStageFailed: "2026-12-17 17:03 已提交发布请求",
 	} {
 		j := opsExampleReprint(stage)

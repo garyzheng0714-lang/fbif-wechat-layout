@@ -1,4 +1,4 @@
-import { Check, X } from 'lucide-react'
+import { Check, Close } from '../../icons'
 import { useId, type CSSProperties, type HTMLAttributes, type ReactNode, type Ref } from 'react'
 import { cx } from '../../cx'
 import { Button } from '../button/Button'
@@ -72,7 +72,7 @@ export function Confirmation({
           </>
         ) : (
           <span role="status" className="lark-chat-confirm__answer">
-            {iconNode(state === 'approved' ? <Check /> : <X />)}
+            {iconNode(state === 'approved' ? <Check /> : <Close />)}
             {state === 'approved' ? approvedLabel : deniedLabel}
           </span>
         )}

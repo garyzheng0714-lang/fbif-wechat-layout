@@ -4,6 +4,7 @@ import customParseFormat from 'dayjs/plugin/customParseFormat.js'
 import { useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type MouseEvent } from 'react'
 import { useControlled } from '../../useControlled'
 import { Button } from '../button/Button'
+import { useFieldSize } from '../form/sizeContext'
 import { List } from '../list/List'
 import { usePopup, type PopupControl } from '../popup/usePopup'
 import { Panel } from './Panel'
@@ -23,6 +24,7 @@ export interface DatePickerProps extends Pick<PopupControl, 'open' | 'defaultOpe
   size?: 'sm' | 'md' | 'lg'
   error?: boolean
   today?: Date
+  weekStart?: 0 | 1
   placement?: 'bottomLeft' | 'topLeft'
   id?: string
   className?: string
@@ -41,14 +43,16 @@ export function DatePicker({
   allowClear = true,
   disabled = false,
   disabledDate,
-  size = 'md',
+  size: sizeProp,
   error = false,
   today: todayProp,
+  weekStart = 1,
   placement = 'bottomLeft',
   className,
   style,
   ...control
 }: DatePickerProps) {
+  const size = useFieldSize(sizeProp)
   const [value, setValue] = useControlled<Date | null>(valueProp, defaultValue)
   const today = dayjs(todayProp).startOf('day')
   const selected = value ? dayjs(value) : null
@@ -56,6 +60,7 @@ export function DatePicker({
   const [focused, setFocused] = useState(false)
   const [view, setView] = useState(() => (selected ?? today).startOf('month'))
   const inputRef = useRef<HTMLInputElement>(null)
+  const pendingClear = useRef(false)
 
   const popup = usePopup({
     ...control,
@@ -83,8 +88,9 @@ export function DatePicker({
   const latest = useRef(value)
   latest.current = value
   const isDisabled = (d: Dayjs) => disabledDate?.(d.toDate()) ?? false
-  const commit = (d: Dayjs | null) => {
-    setTyping(null)
+  const commit = (d: Dayjs | null, text: string | null = null) => {
+    pendingClear.current = false
+    setTyping(text)
     const next = d?.startOf('day') ?? null
     const prev = latest.current ? dayjs(latest.current) : null
     if (next ? prev?.isSame(next, 'day') : !prev) return
@@ -102,8 +108,9 @@ export function DatePicker({
     return d.isValid() && !isDisabled(d) ? d : null
   }
   const finishTyping = () => {
-    if (typing === '' && allowClear) commit(null)
-    setTyping(null)
+    if (pendingClear.current && allowClear) commit(null)
+    else setTyping(null)
+    pendingClear.current = false
   }
 
   const panelRef = useRef<HTMLDivElement>(null)
@@ -160,12 +167,14 @@ export function DatePicker({
         autoComplete="off"
         onChange={(e) => {
           const text = e.target.value
-          setTyping(text)
           if (!open) popup.setOpen(true)
           const d = parse(text)
-          if (!d) return
-          commit(d)
-          setTyping(text)
+          if (!d) {
+            pendingClear.current = text === ''
+            setTyping(text)
+            return
+          }
+          commit(d, text)
           setView(d.startOf('month'))
         }}
         onKeyDown={onKeyDown}
@@ -190,6 +199,7 @@ export function DatePicker({
         view={view}
         onView={setView}
         today={today}
+        weekStart={weekStart}
         isDisabled={isDisabled}
         look={(d) => ({ selected: !!selected?.isSame(d, 'day') })}
         onPick={pick}

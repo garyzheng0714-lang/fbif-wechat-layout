@@ -116,7 +116,7 @@ export function Overflow<T>({
   const renderedItems = useMemo(
     () =>
       items.map((item, i) => (
-        <div key={itemKey(item, i)} className="lark-overflow__item" style={i < count ? { order: i } : { order: i, ...COLLAPSED }} aria-hidden={i < count ? undefined : true}>
+        <div key={itemKey(item, i)} className="lark-overflow__item" style={i < count ? { order: i } : { order: i, ...COLLAPSED }} aria-hidden={i < count ? undefined : true} inert={i >= count}>
           {renderItem(item, i, i >= count)}
         </div>
       )),
@@ -127,7 +127,7 @@ export function Overflow<T>({
     <div {...rest} ref={setRoot} className={cx('lark-overflow', className)} style={style}>
       {renderedItems}
       {renderRest && (
-        <div ref={restRef} className="lark-overflow__rest" style={collapsed ? { order: count - 1 } : { order: LAST, ...COLLAPSED }} aria-hidden={collapsed ? undefined : true}>
+        <div ref={restRef} className="lark-overflow__rest" style={collapsed ? { order: count - 1 } : { order: LAST, ...COLLAPSED }} aria-hidden={collapsed ? undefined : true} inert={!collapsed}>
           {renderRest(items.slice(count))}
         </div>
       )}

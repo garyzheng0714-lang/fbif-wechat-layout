@@ -211,7 +211,7 @@
   box-sizing: border-box;
   cursor: pointer;
   display: flex;
-  margin: 1px 8px;
+  margin: 2px 8px;
   position: relative;
   transition: color 0.1s linear, border-color 0.1s linear, background 0.1s linear, padding 0.1s linear;
   white-space: nowrap;
@@ -320,8 +320,8 @@
 .lark-menu-vertical-right .lark-menu-item,
 .lark-menu-vertical-right .lark-menu-submenu-title {
   height: 48px;
-  margin-bottom: 1px;
-  margin-top: 1px;
+  margin-bottom: 2px;
+  margin-top: 2px;
   padding: 0 16px;
 }
 
@@ -606,7 +606,7 @@
   clear: both;
   cursor: pointer;
   display: flex;
-  margin: 1px 3px;
+  margin: 2px 3px;
   padding: 4px 8px;
   position: relative;
 }
