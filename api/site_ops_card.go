@@ -334,10 +334,6 @@ func reprintCardRetryable(j publishJob) bool {
 		publishPublicizeRetryBlocked(j, time.Now()) == "" && publishReviewCardVersion(j) != ""
 }
 
-func reprintCardButton(j publishJob, label, action string) map[string]any {
-	return feishucard.Button(label, "default", "small", map[string]any{"action": action, "job_id": j.ID, "review_version": publishReviewCardVersion(j)})
-}
-
 func opsUnpublishFailureText(retry bool) string {
 	const warning = "下线没成功，稿子可能还在官网上。"
 	if retry {

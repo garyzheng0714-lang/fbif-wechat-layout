@@ -133,22 +133,6 @@ func TestReprintRejectFormWritesDetailedReceipt(t *testing.T) {
 	}
 }
 
-// 用卡片实际携带的地址和出卡时的那一份任务走签名及预览路由，不向官网发请求。
-func reprintPreviewStatus(t *testing.T, j publishJob, target string) int {
-	t.Helper()
-	store := newPublishJobStore(t.TempDir() + "/jobs.json")
-	if err := store.WriteLocked(publishJobDocument{NextID: j.ID + 1, Jobs: []publishJob{j}}); err != nil {
-		t.Fatal(err)
-	}
-	mux := http.NewServeMux()
-	registerPublishPreviewRoute(mux, store)
-	rec := getPreview(mux, target)
-	if rec.Code == http.StatusOK && j.ReprintNews != nil && !strings.Contains(rec.Body.String(), j.ReprintNews.Content) {
-		t.Error("预览没有展示这份成稿")
-	}
-	return rec.Code
-}
-
 func TestReprintPreparationFailurePreview(t *testing.T) {
 	t.Setenv("AUTH_SESSION_SECRET", "reprint-preview-test")
 	for _, hasNews := range []bool{true, false} {
