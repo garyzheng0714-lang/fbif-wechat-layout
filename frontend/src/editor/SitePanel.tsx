@@ -51,11 +51,13 @@ export function SitePanels({
   state,
   view,
   publish,
+  hideCheck = false,
 }: {
   ctl: EditorController
   state: EditorState
   view: SiteView
   publish?: SitePublishController | null
+  hideCheck?: boolean
 }) {
   const site = ctl.site()
   const hasArticle = state.chrome?.view === 'article'
@@ -66,7 +68,7 @@ export function SitePanels({
   if (publish?.enabled) {
     return (
       <>
-        {publish.checkState && publish.checkActions && (
+        {!hideCheck && publish.checkState && publish.checkActions && (
           <CheckCard
             actions={publish.checkActions}
             check={publish.checkState}

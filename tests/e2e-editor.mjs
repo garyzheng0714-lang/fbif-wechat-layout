@@ -52,6 +52,10 @@ export const currentAccount = (page, accountName) => importPanel(page).getByText
 /** 链接在抓原文时左栏那句「正在提取原文」。转圈组件没给角色，只能按字找。 */
 export const urlBusy = page => importPanel(page).getByText('正在提取原文', { exact: true });
 export const emptyState = page => page.getByText('暂无内容', { exact: true });
+/** 手机端空态顶部轻引导（方案 3，取代多余的「暂无内容」预览框）。 */
+export const mobileEmptyPrompt = page => page.getByText('今天要排哪一篇？', { exact: true });
+export const mobileSettingsButton = page => page.getByRole('button', { name: '信息与设置', exact: true });
+export const mobileCheckButton = page => page.getByRole('button', { name: 'AI 校对', exact: true });
 export const previewBody = page => page.locator('#contentArea');
 export const carrierOption = (page, name) => page.getByRole('radio', { name, exact: true });
 /** 载体开关上用户点的那块文字按钮（单选框本身被它盖住，点不到）。 */
@@ -117,8 +121,13 @@ export async function chooseAccount(page, accountName) {
   await page.getByText(accountName, { exact: true }).last().click();
 }
 
-/** 编辑器左栏左下角的用户头像按钮（后台页在顶栏右上角），点开是头像菜单。 */
-export const avatarButton = page => page.locator('.ed-aside-foot .ed-account-avatar-btn, .lark-shell-topnav__account').first();
+/** 编辑器用户头像按钮（桌面端在左栏左下角、手机端在精简顶栏右侧、后台页在顶栏右上角），点开是头像菜单。 */
+export const avatarButton = page =>
+  page
+    .locator(
+      '.ed-page:not([hidden]) .ed-m-header .ed-account-avatar-btn, .ed-page:not([hidden]) .ed-aside-foot .ed-account-avatar-btn, .lark-shell-topnav__account',
+    )
+    .first();
 
 /**
  * 进规则后台的某一页（账号、排版规则、素材库、发布链路、失败任务）：

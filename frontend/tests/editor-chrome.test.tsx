@@ -3,9 +3,11 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { CopyActions } from '../src/editor/CopyActions'
 import { ImportPanel } from '../src/editor/ImportPanel'
+import { MobileHeader, MobileThumbBar } from '../src/editor/MobileChrome'
 import { MoreArticles } from '../src/editor/MoreArticles'
 import type { EditorController, EditorState } from '../src/editor/controller'
 import type { MpEditor } from '../src/editor/mp'
+import type { SitePublishController } from '../src/editor/site-publish'
 
 const copy = { tone: 'idle', label: '复制全文' }
 const chrome = (view = 'article') => ({ view, copy, copying: false, retry: { visible: false, busy: false }, formats: ['.docx'], progress: { visible: false }, input: { text: '', links: [] } })
@@ -124,4 +126,52 @@ it('导入框内收上传文件与飞书云文档，不显示「粘贴后自动�
   expect(box?.contains(screen.getByRole('textbox', { name: '导入内容' }))).toBe(true)
   expect(box?.contains(screen.getByRole('button', { name: '上传文件' }))).toBe(true)
   expect(box?.contains(screen.getByRole('button', { name: '飞书云文档' }))).toBe(true)
+})
+
+describe('手机端方案 3 顶栏与拇指底栏', () => {
+  it('空态顶栏展示品牌，有稿态展示「换一篇」并触发回退', async () => {
+    const user = userEvent.setup()
+    const onSwitch = vi.fn()
+    const baseState = stateWith({ account: { id: 'ft-default', accountName: 'FoodTalks' } })
+    const { rerender } = render(
+      <MobileHeader state={baseState} hasArticle={false} reprintMode={false} onSwitchArticle={onSwitch} onOpenFeedback={vi.fn()} />,
+    )
+    expect(screen.getByText('FBIF 排版工具')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /换一篇/ })).toBeNull()
+
+    rerender(<MobileHeader state={baseState} hasArticle reprintMode={false} onSwitchArticle={onSwitch} onOpenFeedback={vi.fn()} />)
+    expect(screen.getByText('FoodTalks')).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: /换一篇/ }))
+    expect(onSwitch).toHaveBeenCalledOnce()
+  })
+
+  it('FoodTalks 有发稿权限时手机拇指底栏带校对角标、设置按钮与向上展开的组合主按钮', async () => {
+    const user = userEvent.setup()
+    const onToggle = vi.fn()
+    const publish = {
+      enabled: true,
+      isReprintMode: false,
+      reprint: null,
+      reprintLoading: false,
+      hasBlockRisk: false,
+      precheckLoading: false,
+      publishedUrl: '',
+      canUnpublish: false,
+      checkState: { status: 'done', busy: false, error: '', fixes: [{ wrong: '107', correct: '10⁷', evidence: '107CFU', fixable: true, done: false }], issues: [], notes: [], openCount: 1 },
+      checkActions: { retry: vi.fn(), fixAll: vi.fn(), fix: vi.fn(), undo: vi.fn(), show: vi.fn(), setNotesOpen: vi.fn() },
+      openPublishConfirm: vi.fn(),
+      copyCurrentRich: vi.fn(),
+    } as unknown as SitePublishController
+    const st = stateWith({ site: { strategy: 'repost', footer: null, meta: { title: 't', author: '', summary: '', tags: [] } } })
+
+    render(<MobileThumbBar ctl={ctl} state={st} channel="ft" publish={publish} activeDrawer={null} onToggleDrawer={onToggle} />)
+    expect(screen.getByText('1')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '发布到 FoodTalks' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '更多复制方式' })).toBeTruthy()
+
+    await user.click(screen.getByRole('button', { name: 'AI 校对' }))
+    expect(onToggle).toHaveBeenCalledWith('check')
+    await user.click(screen.getByRole('button', { name: '信息与设置' }))
+    expect(onToggle).toHaveBeenCalledWith('panel')
+  })
 })

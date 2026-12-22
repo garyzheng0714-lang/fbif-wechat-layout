@@ -17,12 +17,15 @@ export function CheckCard({
   check,
   blockNotice,
   hideWhenClean = false,
+  hideTitle = false,
 }: {
   actions: CheckCardActions
   check: CheckState
   blockNotice?: string
   /** FoodTalks 编辑器按需出现：无错字、无风险、无待核且不在检查/报错态时直接隐藏，不占左栏空间。 */
   hideWhenClean?: boolean
+  /** 手机端底部抽屉已自带「AI 校对」标题，卡片内部不再重复输出同一行标题。 */
+  hideTitle?: boolean
 }) {
   const [notesOpen, setNotesOpen] = useState(false)
   const working = check.status === 'checking' || check.status === 'verifying'
@@ -31,27 +34,30 @@ export function CheckCard({
     return null
   }
   const clean = check.status === 'done' && !check.fixes.length && !check.issues.length
+  const showHead = !hideTitle || working || check.status === 'failed' || clean || (!working && check.openCount > 1)
   return (
     <Card className="ed-check" role="region" aria-label="AI 校对" aria-live="polite">
-      <div className="ed-card-head">
-        <span className="ed-card-title">AI 校对</span>
-        {working && <Loading size="sm" direction="horizontal" tip={check.status === 'verifying' ? '正在复核改法' : '正在通读全文，约 3 分钟'} />}
-        {check.status === 'failed' && (
-          <Button size="sm" variant="outlined" onClick={actions.retry}>
-            重试
-          </Button>
-        )}
-        {clean && (
-          <Tag color="success" icon={<Icons.CircleCheck />}>
-            没发现错误
-          </Tag>
-        )}
-        {!working && check.openCount > 1 && (
-          <Button size="sm" variant="filled" color="primary" disabled={check.busy} onClick={actions.fixAll}>
-            全部改正
-          </Button>
-        )}
-      </div>
+      {showHead && (
+        <div className="ed-card-head">
+          {!hideTitle && <span className="ed-card-title">AI 校对</span>}
+          {working && <Loading size="sm" direction="horizontal" tip={check.status === 'verifying' ? '正在复核改法' : '正在通读全文，约 3 分钟'} />}
+          {check.status === 'failed' && (
+            <Button size="sm" variant="outlined" onClick={actions.retry}>
+              重试
+            </Button>
+          )}
+          {clean && (
+            <Tag color="success" icon={<Icons.CircleCheck />}>
+              没发现错误
+            </Tag>
+          )}
+          {!working && check.openCount > 1 && (
+            <Button size="sm" variant="filled" color="primary" disabled={check.busy} onClick={actions.fixAll}>
+              全部改正
+            </Button>
+          )}
+        </div>
+      )}
       {blockNotice && <Notice type="error" title={blockNotice} />}
       {check.status === 'failed' && <div className="ed-check-error">{check.error}</div>}
       {check.fixes.map((fix, i) => (

@@ -23,6 +23,8 @@ import {
   horizontalOverflow,
   importBox,
   importProgress,
+  mobileEmptyPrompt,
+  mobileSettingsButton,
   moreCopyButton,
   newEditorContext,
   openAdminSection,
@@ -106,18 +108,23 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
 
       await openEditor(page);
 
-      await expect(emptyState(page)).toBeVisible();
       await expect(previewBody(page)).toBeHidden();
       await expect(copyButton(page), '还没有文章时不显示复制键').toHaveCount(0);
       await expect(page.getByRole('button', { name: '上传文件' })).toBeVisible();
 
       if (bp.name === 'mobile-390') {
-        await expect(page.locator('.lark-shell-topnav__name'), '手机端空态顶栏保留品牌名称').toBeVisible();
-        const footBox = await page.locator('.ed-aside-foot').boundingBox();
-        const emptyBox = await emptyState(page).boundingBox();
-        expect(footBox, '手机端底部账号栏应可见').toBeTruthy();
-        expect(footBox.y + footBox.height, '手机端底部账号栏应贴紧视口底端').toBeGreaterThanOrEqual(bp.height - 2);
-        expect(footBox.y, '手机端底部账号栏不得横切在空态预览上方').toBeGreaterThan(emptyBox.y + emptyBox.height);
+        await expect(mobileEmptyPrompt(page), '手机端空态显示精简引导').toBeVisible();
+        await expect(emptyState(page), '手机端空态不再显示多余的暂无内容框').toBeHidden();
+        await expect(page.locator('.ed-m-brand-name'), '手机端空态顶栏保留品牌名称').toBeVisible();
+        await expect(page.locator('.ed-m-header .ed-account-compact-name'), '手机端顶栏展示头像与姓名').toBeVisible();
+        const dockBox = await page.locator('.ed-m-dock-bottom').boundingBox();
+        const heroBox = await page.locator('.ed-m-hero').boundingBox();
+        expect(dockBox, '手机端底部拇指导入区应可见').toBeTruthy();
+        expect(heroBox, '手机端上方留白引导应可见').toBeTruthy();
+        expect(dockBox.y + dockBox.height, '手机端导入区应沉底贴紧视口底端').toBeGreaterThanOrEqual(bp.height - 2);
+        expect(dockBox.y, '手机端导入区位于上方引导下方').toBeGreaterThanOrEqual(heroBox.y + heroBox.height - 2);
+      } else {
+        await expect(emptyState(page)).toBeVisible();
       }
 
       const result = await captureAndCheck(page, '1-empty-state', bp);
@@ -139,7 +146,17 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
 
       await expect(previewBody(page)).toBeVisible();
       await expect(emptyState(page)).toBeHidden();
-      await expect(page.getByText('tea-pyramid.docx', { exact: true }), '导入框下面要列出刚上传的文件').toBeVisible();
+      if (bp.name === 'mobile-390') {
+        const previewBox = await page.locator('.ed-preview').boundingBox();
+        const thumbBox = await page.locator('.ed-m-thumb-bar').boundingBox();
+        expect(previewBox.y, '手机端有稿态首屏直接进文章预览').toBeLessThanOrEqual(80);
+        expect(thumbBox.y + thumbBox.height, '手机端拇指底栏贴紧视口底端').toBeGreaterThanOrEqual(bp.height - 2);
+        await mobileSettingsButton(page).click();
+        await expect(page.getByText('tea-pyramid.docx', { exact: true }), '设置抽屉里列出刚上传的文件').toBeVisible();
+        await page.getByRole('button', { name: '完成', exact: true }).click();
+      } else {
+        await expect(page.getByText('tea-pyramid.docx', { exact: true }), '导入框下面要列出刚上传的文件').toBeVisible();
+      }
       expect(await previewBody(page).evaluate(el => el.innerHTML.length)).toBeGreaterThan(0);
 
       const result = await captureAndCheck(page, '2-docx-upload', bp);
@@ -169,7 +186,11 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
 
       const error = page.getByRole('alert');
       await expect(error, '抓取失败要在左栏给出提示').toBeVisible({ timeout: 15000 });
-      await expect(emptyState(page), '抓取失败不出残缺预览').toBeVisible();
+      if (bp.name === 'mobile-390') {
+        await expect(mobileEmptyPrompt(page), '抓取失败留在空态不出残缺预览').toBeVisible();
+      } else {
+        await expect(emptyState(page), '抓取失败不出残缺预览').toBeVisible();
+      }
 
       const result = await captureAndCheck(page, '3-url-import', bp);
       result.fetchMessage = await error.textContent();
@@ -300,7 +321,12 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
       await expect(page.getByRole('region', { name: '文章顶部信息' }), '未排版空态不展示文章顶部信息干扰导入').toHaveCount(0);
       await expect(page.getByRole('button', { name: /排版设置/ }), '未排版空态不展示排版设置').toHaveCount(0);
       await expect(page.getByRole('button', { name: /文章底部拖尾/ }), '未排版空态不展示文章底部拖尾').toHaveCount(0);
-      await expect(emptyState(page)).toBeVisible();
+      if (bp.name === 'mobile-390') {
+        await expect(mobileEmptyPrompt(page)).toBeVisible();
+        await expect(emptyState(page)).toBeHidden();
+      } else {
+        await expect(emptyState(page)).toBeVisible();
+      }
       await expect(copyButton(page), '还没有文章时不显示复制键').toHaveCount(0);
       await expect(moreCopyButton(page), '无发稿权限的网站编辑页不再展示多余下拉键').toHaveCount(0);
 
@@ -484,9 +510,9 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
     await context.close();
   });
 
-  // ---- Scenario 14: FoodTalks 无发稿权限单颗「复制正文」主按钮在三个断点等高不出屏 ----
+  // ---- Scenario 14: FoodTalks 无发稿权限单颗「复制正文」主按钮在桌面、平板和手机断点保持统一几何 ----
   test('14-网站复制正文单按钮在桌面、平板和手机断点保持统一几何', async ({ browser }) => {
-    const heights = [];
+    const desktopHeights = [];
     for (const bp of BREAKPOINTS) {
       const context = await newEditorContext(browser, bp);
       const page = await context.newPage();
@@ -499,11 +525,16 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
       await expect(moreCopyButton(page), `[${bp.name}] 无发稿权限不再显示多余下拉箭头`).toHaveCount(0);
       const primary = await copyButton(page).boundingBox();
       expect(primary.x + primary.width, `[${bp.name}] 复制按钮不出屏`).toBeLessThanOrEqual(bp.width);
-      heights.push(primary.height);
+      if (bp.name === 'mobile-390') {
+        expect(primary.height, '手机端拇指底栏主按钮为 40px 触控大号').toBeGreaterThanOrEqual(38);
+        expect(primary.y + primary.height, '手机端复制正文主按钮落在底部拇指区').toBeGreaterThanOrEqual(bp.height - 20);
+      } else {
+        desktopHeights.push(primary.height);
+      }
 
       await context.close();
     }
-    expect(new Set(heights).size, `三个断点同一个高度：${heights.join(' / ')}`).toBe(1);
+    expect(new Set(desktopHeights).size, `桌面与平板同一个高度：${desktopHeights.join(' / ')}`).toBe(1);
   });
 
   // ---- Scenario 15: FoodTalks 规则没取回时复制正文按钮锁住 ----
@@ -803,6 +834,41 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
       }
       await page.keyboard.press('Escape');
     }
+
+    await context.close();
+  });
+
+  // ---- Scenario 18: 手机端方案 3 拇指单手底栏、底部抽屉与换一篇闭环 ----
+  test('18-手机端拇指底栏、底部抽屉与换一篇全流程闭环', async ({ browser }) => {
+    const context = await newEditorContext(browser, { width: 390, height: 844 });
+    const page = await context.newPage();
+    const consoleErrors = watchConsoleErrors(page);
+
+    await openEditor(page, '/ft/ft-default');
+    await expect(mobileEmptyPrompt(page)).toBeVisible();
+    await expect(copyButton(page)).toHaveCount(0);
+
+    // 底部输入框提交正文，立刻进入全屏审阅 + 拇指底栏
+    await importBox(page).fill('这是一段用于手机端方案 3 全流程闭环验收的文章正文。');
+    await importBox(page).press('ControlOrMeta+Enter');
+    await expect(previewBody(page)).toBeVisible({ timeout: 15000 });
+    await expect(copyButton(page)).toHaveAccessibleName('复制正文', { timeout: 15000 });
+    await expect(mobileSettingsButton(page)).toBeVisible();
+
+    // 打开底部「信息与设置」抽屉，核对文章顶部信息与反馈入口并收起
+    await mobileSettingsButton(page).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await expect(page.getByRole('region', { name: '文章顶部信息' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '问题与建议反馈' })).toBeVisible();
+    await page.getByRole('button', { name: '完成', exact: true }).click();
+    await expect(page.getByRole('dialog')).toBeHidden();
+
+    // 点顶栏「换一篇」回到干净空态底部导入区
+    await page.getByRole('button', { name: '换一篇' }).click();
+    await expect(mobileEmptyPrompt(page)).toBeVisible();
+    await expect(copyButton(page)).toHaveCount(0);
+    expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
+    expect(consoleErrors).toEqual([]);
 
     await context.close();
   });

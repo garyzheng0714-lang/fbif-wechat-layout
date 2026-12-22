@@ -35,7 +35,8 @@ function ftCopyLabel(label: string): string {
   return label
 }
 
-// 顶栏的页面动作（红线 4）：
+// 页面主动作：
+//   - 桌面端挂在顶栏右侧（红线 4）；手机端沉到底部拇指单手操作栏（2026-12-22 用户拍板方案 3），下拉菜单向上展开。
 //   - 公众号平台：维持「复制全文」主按钮，复制成功后显示粘贴目标入口；
 //   - FoodTalks（有发稿权限，自动转载与手动贴链接完全统一）：1 颗组合主按钮「发布到 FoodTalks | ⌄」（下拉只留「复制正文」）；
 //   - FoodTalks（无发稿权限）：单颗干净蓝色主按钮「复制正文」（无下拉箭头、不在顶栏叠外链，复制成功后在顶部提示条提供「打开 FoodTalks 后台」）；
@@ -45,34 +46,47 @@ export function CopyActions({
   state,
   channel,
   publish,
+  mobile = false,
 }: {
   ctl: EditorController
   state: EditorState
   channel: 'mp' | 'ft'
   publish?: SitePublishController | null
+  mobile?: boolean
 }) {
   const chrome = state.chrome!
   const { tone, label } = chrome.copy
   const copied = tone === 'success' || tone === 'warning'
   const locked = chrome.view !== 'article' || state.rule.state !== 'resolved'
+  const btnSize = mobile ? 'lg' : 'md'
 
   // 1. 发布成功态（自动转载或人工直发）：下线（8 小时内）+ 查看官网文章
   if (channel === 'ft' && publish?.enabled && publish.publishedUrl) {
     return (
       <>
         {publish.canUnpublish && (
-          <Button variant="outlined" onClick={publish.openUnpublishModal}>
+          <Button size={btnSize} variant="outlined" onClick={publish.openUnpublishModal}>
             下线
           </Button>
         )}
-        <Button variant="filled" color="primary" icon={<Icons.ExternalLink />} iconPosition="end" href={publish.publishedUrl} target="_blank">
+        <Button
+          size={btnSize}
+          variant="filled"
+          color="primary"
+          block={mobile}
+          className={mobile ? 'ed-m-cta-btn' : undefined}
+          icon={<Icons.ExternalLink />}
+          iconPosition="end"
+          href={publish.publishedUrl}
+          target="_blank"
+        >
           查看官网文章
         </Button>
       </>
     )
   }
 
-  // 还没有正文内容（空态）时，右上角不出现发布和复制按钮，避免无意义灰按钮干扰视线。
+  // 还没有正文内容（空态）时，不出现发布和复制按钮，避免无意义灰按钮干扰视线。
   if (chrome.view !== 'article') return null
 
   // 2. FoodTalks 有发稿权限编辑（自动转载与手动贴链接完全一致）：
@@ -88,8 +102,10 @@ export function CopyActions({
     const allDisabled = publishDisabled && copyDisabled
     const publishBtn = (
       <Button
+        size={btnSize}
         variant="filled"
         color="primary"
+        className={mobile ? 'ed-m-split-main' : undefined}
         disabled={publishDisabled}
         loading={publish.precheckLoading}
         onClick={() => void publish.openPublishConfirm()}
@@ -99,15 +115,15 @@ export function CopyActions({
     )
     return (
       <>
-        {!publish.isReprintMode && chrome.retry.visible && (
+        {!mobile && !publish.isReprintMode && chrome.retry.visible && (
           <Button variant="outlined" icon={<Icons.Refresh />} loading={chrome.retry.busy} onClick={ctl.retryUpload}>
             重试上传
           </Button>
         )}
-        <span className={`lark-dropdown-button ed-split-primary${allDisabled ? ' is-disabled' : ''}`}>
+        <span className={`lark-dropdown-button ed-split-primary${mobile ? ' ed-split-primary--mobile' : ''}${allDisabled ? ' is-disabled' : ''}`}>
           {showBlockTip ? (
             <Tooltip title="存在阻断级风险，请先修改正文消除风险后再发布">
-              <span className="ed-copy-more">{publishBtn}</span>
+              <span className={mobile ? 'ed-copy-more ed-copy-more--grow' : 'ed-copy-more'}>{publishBtn}</span>
             </Tooltip>
           ) : (
             publishBtn
@@ -118,13 +134,21 @@ export function CopyActions({
               onClick: () => void publish.copyCurrentRich(),
               style: { minWidth: 167 },
             }}
-            placement="bottomRight"
+            placement={mobile ? 'topRight' : 'bottomRight'}
             trigger="click"
           >
             {overlayTrigger(
               'ed-copy-more',
               '更多复制方式',
-              <Button variant="filled" color="primary" shape="square" icon={<Icons.ChevronDown />} disabled={copyDisabled} aria-label="更多复制方式" />,
+              <Button
+                size={btnSize}
+                variant="filled"
+                color="primary"
+                shape="square"
+                icon={mobile ? <Icons.ChevronUp /> : <Icons.ChevronDown />}
+                disabled={copyDisabled}
+                aria-label="更多复制方式"
+              />,
             )}
           </Dropdown>
         </span>
@@ -138,8 +162,11 @@ export function CopyActions({
   const displayLabel = channel === 'ft' ? ftCopyLabel(label) : label
   const copyButton = (
     <Button
+      size={btnSize}
       variant="filled"
       color={dangerCopy ? 'danger' : 'primary'}
+      block={mobile}
+      className={mobile ? 'ed-m-cta-btn' : undefined}
       icon={copied ? <Icons.Check /> : <Icons.Copy />}
       loading={chrome.copying || tone === 'pending'}
       disabled={locked}
@@ -150,7 +177,7 @@ export function CopyActions({
   )
   return (
     <>
-      {chrome.retry.visible && (
+      {!mobile && chrome.retry.visible && (
         <Button variant="outlined" icon={<Icons.Refresh />} loading={chrome.retry.busy} onClick={ctl.retryUpload}>
           重试上传
         </Button>
@@ -158,7 +185,16 @@ export function CopyActions({
       {channel === 'mp' &&
         copied &&
         state.pasteTargets.map(target => (
-          <Button key={target.url} variant="outlined" icon={<Icons.ExternalLink />} iconPosition="end" href={target.url} target="_blank">
+          <Button
+            key={target.url}
+            size={btnSize}
+            variant="outlined"
+            className={mobile ? 'ed-m-target-btn' : undefined}
+            icon={<Icons.ExternalLink />}
+            iconPosition="end"
+            href={target.url}
+            target="_blank"
+          >
             {target.label}
           </Button>
         ))}

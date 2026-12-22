@@ -1,12 +1,20 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Empty, Loading, SplitView, openToast } from 'lark-design'
+import { Empty, Loading, openToast } from 'lark-design'
 import { useActionSlot } from '../app/App'
 import { useUser } from '../app/user'
 import { createStore, useStore } from '../lib/store'
 import { CopyActions, showFoodTalksCopiedToast } from './CopyActions'
 import { EditorFeedbackModal } from './EditorFeedbackModal'
-import { EditorAsideFooter, ImportPanel } from './ImportPanel'
+import { ImportPanel } from './ImportPanel'
+import {
+  MobileArticleBanners,
+  MobileDrawers,
+  MobileEmptyDock,
+  MobileHeader,
+  MobileThumbBar,
+  type MobileDrawerKind,
+} from './MobileChrome'
 import { Preview } from './Preview'
 import { SiteBodyEditor } from './SiteBodyEditor'
 import { SitePublishModals } from './SitePublishModals'
@@ -26,7 +34,7 @@ function typingIn(target: EventTarget | null) {
   return !!el?.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]')
 }
 
-// 手机窄屏与 SplitView 堆叠断点保持一致（767.98px），用于把底部账号栏沉到整页底端。
+// 手机窄屏断点（767.98px）：桌面端保持左栏 360px + 右栏预览；手机端采用拇指单手底栏 + 底部抽屉架构（2026-12-22 用户拍板方案 3）。
 function useIsMobile() {
   const [mobile, setMobile] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -53,6 +61,7 @@ export function EditorPage({ channel, active }: { channel: 'mp' | 'ft'; active: 
   const scrollRef = useRef<HTMLDivElement>(null)
   const [ctl, setCtl] = useState<EditorController | null>(null)
   const [feedbackOpen, setFeedbackOpen] = useState(false)
+  const [mobileDrawer, setMobileDrawer] = useState<MobileDrawerKind>(null)
   const state = useStore(ctl?.store ?? idle, whole)
 
   useEffect(() => {
@@ -85,6 +94,25 @@ export function EditorPage({ channel, active }: { channel: 'mp' | 'ft'; active: 
   }, [channel, active, copyAt, copyTone, copyLabel])
 
   const hasArticle = state.chrome?.view === 'article'
+  const reprintMode = channel === 'ft' && !!publish.enabled && publish.isReprintMode
+  const mobileInArticle = hasArticle || reprintMode
+
+  // 切回桌面端、退出有稿态或切去后台时，自动收起手机端底部抽屉。
+  useEffect(() => {
+    if (!isMobile || !mobileInArticle || !active) setMobileDrawer(null)
+  }, [isMobile, mobileInArticle, active])
+
+  const closeMobileDrawer = useCallback(() => setMobileDrawer(null), [])
+  const toggleMobileDrawer = useCallback((kind: Exclude<MobileDrawerKind, null>) => {
+    setMobileDrawer(prev => (prev === kind ? null : kind))
+  }, [])
+  const switchMobileArticle = useCallback(() => {
+    if (!ctl) return
+    setMobileDrawer(null)
+    ctl.removeFile()
+    ctl.input('')
+  }, [ctl])
+
   useEffect(() => {
     if (!ctl || !active) return
     // 页面别处粘贴（焦点不在输入框里）也排版（红线 32）；自动转载审改模式下不抢粘贴。
@@ -108,30 +136,72 @@ export function EditorPage({ channel, active }: { channel: 'mp' | 'ft'; active: 
   }, [ctl, hasArticle, active, channel, publish])
 
   const ready = !!ctl && !!state.chrome
+  const pageClass = isMobile
+    ? mobileInArticle
+      ? 'ed-page ed-page--mobile ed-page--m-article'
+      : 'ed-page ed-page--mobile ed-page--m-empty'
+    : 'ed-page'
+
   return (
-    <div className="ed-page" hidden={!active}>
-      {active && ready && slot && createPortal(<CopyActions ctl={ctl} state={state} channel={channel} publish={publish} />, slot)}
-      <SplitView
-        className={hasArticle ? 'ed-split' : 'ed-split ed-split--empty'}
-        asideWidth={360}
-        aside={
-          ready ? (
-            <ImportPanel
-              ctl={ctl}
-              state={state}
-              channel={channel}
-              publish={publish}
-              onOpenFeedback={() => setFeedbackOpen(true)}
-              showFooter={!isMobile}
-            />
+    <div className={pageClass} hidden={!active}>
+      {active && ready && !isMobile && slot && createPortal(<CopyActions ctl={ctl} state={state} channel={channel} publish={publish} />, slot)}
+      {isMobile && (
+        <MobileHeader
+          state={state}
+          publish={publish}
+          hasArticle={hasArticle}
+          reprintMode={reprintMode}
+          onSwitchArticle={switchMobileArticle}
+          onOpenFeedback={() => setFeedbackOpen(true)}
+        />
+      )}
+      {ready && isMobile && mobileInArticle && (
+        <MobileArticleBanners ctl={ctl} state={state} channel={channel} publish={publish} />
+      )}
+      <div className="ed-layout">
+        <aside className="ed-layout-aside" hidden={isMobile && mobileInArticle}>
+          {ready ? (
+            isMobile ? (
+              !mobileInArticle && <MobileEmptyDock ctl={ctl} state={state} channel={channel} publish={publish} />
+            ) : (
+              <ImportPanel
+                ctl={ctl}
+                state={state}
+                channel={channel}
+                publish={publish}
+                onOpenFeedback={() => setFeedbackOpen(true)}
+                showFooter
+              />
+            )
           ) : (
             <AsideStatus state={state} />
-          )
-        }
-      >
-        <Preview state={state} channel={channel} contentRef={contentRef} scrollRef={scrollRef} ctl={ctl} />
-      </SplitView>
-      {ready && isMobile && <EditorAsideFooter onOpenFeedback={() => setFeedbackOpen(true)} />}
+          )}
+        </aside>
+        <div className="ed-layout-main" hidden={isMobile && !mobileInArticle}>
+          <Preview state={state} channel={channel} contentRef={contentRef} scrollRef={scrollRef} ctl={ctl} />
+        </div>
+      </div>
+      {ready && isMobile && mobileInArticle && (
+        <>
+          <MobileThumbBar
+            ctl={ctl}
+            state={state}
+            channel={channel}
+            publish={publish}
+            activeDrawer={mobileDrawer}
+            onToggleDrawer={toggleMobileDrawer}
+          />
+          <MobileDrawers
+            openDrawer={mobileDrawer}
+            onClose={closeMobileDrawer}
+            ctl={ctl}
+            state={state}
+            channel={channel}
+            publish={publish}
+            onOpenFeedback={() => setFeedbackOpen(true)}
+          />
+        </>
+      )}
       {active && channel === 'ft' && publish.enabled && (
         <>
           <SiteBodyEditor enabled={publish.canInlineEdit} contentRef={contentRef} scrollRef={scrollRef} onRecordEdit={publish.recordInlineEdit} />

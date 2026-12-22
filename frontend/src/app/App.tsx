@@ -25,22 +25,37 @@ export interface AccountMenuData {
 const AccountMenuContext = createContext<AccountMenuData | null>(null)
 export const useAccountMenu = () => use(AccountMenuContext)
 
-/** 编辑器左栏底角的整行个人账号区：展示头像、姓名与身份，点击向上滑出等宽无尖角菜单。 */
-export function AccountAvatarButton() {
+/** 编辑器账号入口：桌面端固定在左栏底角铺开整行并向上弹菜单；手机端放在顶栏右侧展示头像与姓名并向下弹菜单。 */
+export function AccountAvatarButton({ compact = false, onFeedback }: { compact?: boolean; onFeedback?: () => void }) {
   const account = useAccountMenu()
   const [open, setOpen] = useState(false)
   if (!account) return null
   const initial = account.name.slice(0, 1)
   const subtitle = account.role || account.email
+  const rawItems = account.menu.items ?? []
+  const logoutIndex = rawItems.findIndex(item => item.key === 'logout')
+  const menuItems = onFeedback
+    ? logoutIndex >= 0
+      ? [...rawItems.slice(0, logoutIndex), { key: '__feedback__', label: '问题与建议反馈' }, ...rawItems.slice(logoutIndex)]
+      : [...rawItems, { key: '__feedback__', label: '问题与建议反馈' }]
+    : rawItems
+  const handleMenuClick: NonNullable<MenuProps['onClick']> = (key, event) => {
+    setOpen(false)
+    if (key === '__feedback__') {
+      onFeedback?.()
+      return
+    }
+    account.menu.onClick?.(key, event)
+  }
   return (
     <Popover
       open={open}
       onOpenChange={setOpen}
       trigger="click"
-      placement="topLeft"
+      placement={compact ? 'bottomRight' : 'topLeft'}
       mode="pure"
       content={
-        <div className="ed-account-popover">
+        <div className={compact ? 'ed-account-popover ed-account-popover--compact' : 'ed-account-popover'}>
           <div className="ed-account-popover-head">
             <Avatar size={32} shape="circle" src={account.avatar}>
               {initial}
@@ -59,31 +74,46 @@ export function AccountAvatarButton() {
           </div>
           <Menu
             {...account.menu}
+            items={menuItems}
             className="ed-account-popover-menu"
-            onClick={(key, event) => {
-              setOpen(false)
-              account.menu.onClick?.(key, event)
-            }}
+            onClick={handleMenuClick}
           />
         </div>
       }
     >
       <Button
         variant="text"
-        className={open ? 'ed-account-avatar-btn is-open' : 'ed-account-avatar-btn'}
+        className={
+          compact
+            ? open
+              ? 'ed-account-avatar-btn ed-account-avatar-btn--compact is-open'
+              : 'ed-account-avatar-btn ed-account-avatar-btn--compact'
+            : open
+              ? 'ed-account-avatar-btn is-open'
+              : 'ed-account-avatar-btn'
+        }
         aria-label={account.name}
         aria-haspopup="menu"
         aria-expanded={open}
       >
-        <span className="ed-account-row-content">
-          <Avatar size={28} shape="circle" src={account.avatar}>
-            {initial}
-          </Avatar>
-          <span className="ed-account-row-meta">
-            <span className="ed-account-row-name">{account.name}</span>
-            {subtitle && <span className="ed-account-row-sub">{subtitle}</span>}
+        {compact ? (
+          <span className="ed-account-compact">
+            <Avatar size={24} shape="circle" src={account.avatar}>
+              {initial}
+            </Avatar>
+            <span className="ed-account-compact-name">{account.name}</span>
           </span>
-        </span>
+        ) : (
+          <span className="ed-account-row-content">
+            <Avatar size={28} shape="circle" src={account.avatar}>
+              {initial}
+            </Avatar>
+            <span className="ed-account-row-meta">
+              <span className="ed-account-row-name">{account.name}</span>
+              {subtitle && <span className="ed-account-row-sub">{subtitle}</span>}
+            </span>
+          </span>
+        )}
       </Button>
     </Popover>
   )
