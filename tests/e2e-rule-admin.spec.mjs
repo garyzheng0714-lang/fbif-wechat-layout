@@ -362,6 +362,28 @@ test.describe('规则后台 — 端到端覆盖', () => {
     await expect(page.getByRole('table').getByText('什么是系列', { exact: true })).toBeVisible();
 
     await openAdminSection(page, '排版规则');
+    await expect(page.getByRole('button', { name: '文章排版' })).toBeVisible();
+    const collapseArrowDeltas = await page.locator('.lark-collapse-header:visible').evaluateAll(headers =>
+      headers
+        .map(h => {
+          const hr = h.getBoundingClientRect();
+          const arrow = h.querySelector('.lark-collapse-arrow svg') || h.querySelector('.lark-collapse-arrow');
+          if (!arrow || hr.height < 18) return null;
+          const ar = arrow.getBoundingClientRect();
+          const hMid = (hr.top + hr.bottom) / 2;
+          const aMid = (ar.top + ar.bottom) / 2;
+          return {
+            title: (h.textContent || '').trim().slice(0, 20),
+            delta: +(aMid - hMid).toFixed(2),
+          };
+        })
+        .filter(Boolean),
+    );
+    expect(collapseArrowDeltas.length, '排版规则页应至少存在一个折叠面板头').toBeGreaterThan(0);
+    for (const item of collapseArrowDeltas) {
+      expect(Math.abs(item.delta), `折叠面板「${item.title}」展开箭头垂直偏差 ${item.delta}px`).toBeLessThanOrEqual(1);
+    }
+    const adminStylesCheckFailures = await runPageCheck('admin-rules-styles');
     await chooseAccount(page, SITE_ACCOUNT);
     await page.getByText('底部拖尾', { exact: true }).click();
     if (await page.getByRole('radio', { name: '什么是系列', exact: true }).isChecked()) {
@@ -400,9 +422,10 @@ test.describe('规则后台 — 端到端覆盖', () => {
     await openAdminSection(page, '素材库');
     await expect(page.getByText('FBIF食品创新展二维码', { exact: true })).toBeVisible();
     await expect(page.getByText('FBIF食品饮料创新二维码', { exact: true })).toBeVisible();
-    expect(editorCheckFailures.filter(line => /回弹|两块底色|遮挡|溢出/.test(line))).toEqual([]);
-    // 排除本仓库拷贝的旧版 lark-design Table 组件内部 th/td 背景行间距（待统一同步组件库），其余两块底色/回弹/遮挡/溢出必须为 0
-    expect(adminCheckFailures.filter(line => /回弹|遮挡|溢出/.test(line) || (/两块底色/.test(line) && !/lark-table-cell/.test(line)))).toEqual([]);
+    expect(editorCheckFailures.filter(line => /回弹|两块底色|遮挡|溢出|垂直居中/.test(line))).toEqual([]);
+    expect(adminStylesCheckFailures.filter(line => /回弹|两块底色|遮挡|溢出|垂直居中/.test(line))).toEqual([]);
+    // 排除本仓库拷贝的旧版 lark-design Table 组件内部 th/td 背景行间距（待统一同步组件库），其余两块底色/回弹/遮挡/溢出/垂直居中必须为 0
+    expect(adminCheckFailures.filter(line => /回弹|遮挡|溢出|垂直居中/.test(line) || (/两块底色/.test(line) && !/lark-table-cell/.test(line)))).toEqual([]);
 
     expect(problems, `FoodTalks 多套拖尾端到端不得报错：${problems.join(' | ')}`).toEqual([]);
     await context.close();

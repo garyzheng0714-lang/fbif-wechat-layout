@@ -96,7 +96,9 @@
 }
 
 .lark-collapse-arrow {
-  display: inline-block;
+  align-items: center;
+  display: inline-flex;
+  justify-content: center;
 }
 
 .lark-collapse-extra {

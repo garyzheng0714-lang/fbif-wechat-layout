@@ -947,6 +947,7 @@ const shellFindings = []
 const componentDowngrades = []
 const modalFindings = []
 const hardcodedColors = []
+const inlineFlexValign = []
 const dotSeparators = []
 let callsGetCurrentUser = false
 
@@ -1409,6 +1410,14 @@ for (const file of cssFiles) {
     const msg = `ERROR ${rel}:${cssLineNo(noComments, m.index)} ${m[0]}`
     pushChecked(hardcodedColors, 'hardcoded-colors', rel, msg)
   }
+  for (const m of noComments.matchAll(/([^{}]+)\{([^{}]+)\}/g)) {
+    const body = m[2]
+    if (/\bdisplay\s*:\s*inline-flex\b/.test(body) && /\bvertical-align\s*:\s*middle\b/.test(body)) {
+      const sel = m[1].trim().replace(/\s+/g, ' ').slice(0, 60)
+      const msg = `ERROR ${rel}:${cssLineNo(noComments, m.index)} ${sel} 用了 inline-flex + vertical-align: middle，在单行控件里会垂直偏下，请改用 display: flex; align-items: center; height: 100%`
+      pushChecked(inlineFlexValign, 'inline-flex-valign', rel, msg)
+    }
+  }
 }
 
 console.log(`IMPORTS (${imported.size}): ${[...imported].sort().join(', ') || '(none)'}`)
@@ -1451,6 +1460,7 @@ report('entity-pickers', entityPickerFindings)
 report('redundant-copy', redundantCopy)
 report('drawer-header-pattern', drawerHeaderFindings)
 report('hardcoded-colors', hardcodedColors)
+report('inline-flex-valign', inlineFlexValign)
 report('shell-usage', shellFindings)
 report('dot-separators', dotSeparators)
 report('component-downgrade', componentDowngrades)
@@ -1466,6 +1476,7 @@ const hardErrors =
   redundantCopy.length +
   drawerHeaderFindings.filter((x) => x.startsWith('ERROR')).length +
   hardcodedColors.length +
+  inlineFlexValign.length +
   shellFindings.filter((x) => x.startsWith('ERROR')).length +
   dotSeparators.length +
   componentDowngrades.filter((x) => x.startsWith('ERROR')).length +

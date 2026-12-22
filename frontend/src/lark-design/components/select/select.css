@@ -397,6 +397,7 @@
   border-radius: 4px;
   box-sizing: border-box;
   cursor: pointer;
+  align-items: center;
   display: flex;
   margin: 4px 3px;
   padding: 4px 8px;
@@ -527,4 +528,16 @@
 
 .lark-select__selector-md > .lark-select__selector__clear {
   font-size: 14px;
+}
+
+.lark-select__selector__selectItem:has(> *),
+.lark-select__list__item__content:has(> *) {
+  align-items: center;
+  display: flex;
+}
+
+.lark-select__selector__selectItem:has(> *) > *,
+.lark-select__list__item__content:has(> *) > * {
+  max-width: 100%;
+  min-width: 0;
 }
