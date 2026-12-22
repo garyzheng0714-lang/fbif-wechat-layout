@@ -385,3 +385,102 @@ func TestCMSPublicationSyncDoesNotHoldWorkerPool(t *testing.T) {
 		t.Fatalf("对账循环在跑时 worker 池应能马上停下：%v", err)
 	}
 }
+
+func TestSyncManualCMSPublicationsUpdatesAwaitingAutoReprintCard(t *testing.T) {
+	env := newPublishTestEnv(t)
+	env.simulateProduction(t)
+	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
+	fixedNow := time.Date(2026, 12, 22, 14, 30, 0, 0, time.UTC) // 北京时间 22:30
+	env.pipeline.now = func() time.Time { return fixedNow }
+
+	var updatedCards []struct {
+		msgID string
+		card  map[string]any
+	}
+	env.pipeline.updateCard = func(_ context.Context, msgID string, card map[string]any) error {
+		updatedCards = append(updatedCards, struct {
+			msgID string
+			card  map[string]any
+		}{msgID: msgID, card: card})
+		return nil
+	}
+
+	// 1. 正式站待审自动转载（无草稿 FoodTalksNewsID==0），匹配近期后台手工发布
+	recentJob, _, err := env.store.createSeeded("site:https://mp.weixin.qq.com/s/reprint-cms-1", "https://mp.weixin.qq.com/s/reprint-cms-1", func(j *publishJob) {
+		j.Flow = publishFlowAutoReprint
+		j.FoodTalksSite = foodTalksSiteMain
+		j.Stage = publishStageAwaitingReview
+		j.Title = "伊利、大窑等近二十款礼盒上新"
+		j.SourceName = "食品板"
+		j.ReviewCardMsgID = "om_reprint_cms_1"
+		j.CreatedAt = fixedNow.Add(-2 * time.Hour).Format(time.RFC3339)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 2. 只有 60 天前同名老稿的待审转载：绝不误认
+	oldMatchJob, _, err := env.store.createSeeded("site:https://mp.weixin.qq.com/s/reprint-cms-old", "https://mp.weixin.qq.com/s/reprint-cms-old", func(j *publishJob) {
+		j.Flow = publishFlowAutoReprint
+		j.FoodTalksSite = foodTalksSiteMain
+		j.Stage = publishStageAwaitingReview
+		j.Title = "同名旧闻不该误认"
+		j.SourceName = "食品板"
+		j.ReviewCardMsgID = "om_reprint_cms_old"
+		j.CreatedAt = fixedNow.Add(-time.Hour).Format(time.RFC3339)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 3. 历史测试站自动转载：只读，绝不对账
+	retiredJob, _, err := env.store.createSeeded("site:https://mp.weixin.qq.com/s/reprint-cms-retired", "https://mp.weixin.qq.com/s/reprint-cms-retired", func(j *publishJob) {
+		j.Flow = publishFlowAutoReprint
+		j.FoodTalksSite = foodTalksSiteTest
+		j.Stage = publishStageAwaitingReview
+		j.Title = "伊利、大窑等近二十款礼盒上新"
+		j.SourceName = "食品板"
+		j.ReviewCardMsgID = "om_reprint_cms_retired"
+		j.CreatedAt = fixedNow.Add(-time.Hour).Format(time.RFC3339)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	env.ft.mu.Lock()
+	env.ft.searchRecords = []foodtalks.NewsListItem{
+		{ID: 64101, Title: "伊利、大窑等近二十款礼盒上新", PublishStatus: foodtalks.PublishStatusDraft, PublishTime: "2026-12-22 21:00:00"},
+		{ID: 64102, Title: "伊利、大窑等近二十款礼盒上新", PublishStatus: foodtalks.PublishStatusPublished, IsBanned: 1, PublishTime: "2026-12-22 21:10:00"},
+		{ID: 64103, Title: "伊利、大窑等近二十款礼盒上新", PublishStatus: foodtalks.PublishStatusPublished, IsBanned: 0, PublishTime: "2026-12-22 21:15:00"},
+		{ID: 60001, Title: "同名旧闻不该误认", PublishStatus: foodtalks.PublishStatusPublished, IsBanned: 0, PublishTime: "2026-10-01 10:00:00"},
+	}
+	env.ft.mu.Unlock()
+
+	env.pipeline.syncManualCMSPublications(context.Background())
+
+	got, err := env.store.ByID(recentJob.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Stage != publishStagePublished || got.FoodTalksNewsID != 64103 ||
+		got.ArticleURL != "https://www.foodtalks.cn/news/64103" ||
+		got.PublicationAction != publishPublicationActionManualCMS ||
+		publishUnpublishAvailable(got, fixedNow) {
+		t.Fatalf("正式站待审转载应对账为后台已发布且不开下线: %+v", got)
+	}
+	if _, updateN := env.ft.counts(); updateN != 0 {
+		t.Fatalf("后台对账绝不能调用 UpdateNews，实际 %d", updateN)
+	}
+	if len(updatedCards) != 1 || updatedCards[0].msgID != "om_reprint_cms_1" {
+		t.Fatalf("应原位更新正式站待审转载卡，实际 %+v", updatedCards)
+	}
+	raw := cardJSON(t, updatedCards[0].card)
+	if !strings.Contains(raw, "转载已发布") || !strings.Contains(raw, "打开官网文章") || !strings.Contains(raw, "已在后台手动发布") {
+		t.Fatalf("自动转载后台对账卡面不符: %s", raw)
+	}
+
+	if gotOld, _ := env.store.ByID(oldMatchJob.ID); gotOld.Stage != publishStageAwaitingReview {
+		t.Fatalf("60 天前同名旧闻不应误认，实际 %s", gotOld.Stage)
+	}
+	if gotRet, _ := env.store.ByID(retiredJob.ID); gotRet.Stage != publishStageAwaitingReview {
+		t.Fatalf("历史测试站转载单不应被改动，实际 %s", gotRet.Stage)
+	}
+}

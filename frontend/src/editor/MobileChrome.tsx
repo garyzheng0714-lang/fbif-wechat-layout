@@ -123,11 +123,18 @@ export function MobileArticleBanners({
       ? { title: uploadFailed, detail: '' }
       : null
 
+  const showBlockBanner =
+    channel === 'ft' &&
+    !!publish?.enabled &&
+    publish.hasBlockRisk &&
+    (!reprintMode || publish.reprint?.stage === 'awaiting_review')
+
   const hasAny =
     !!state.fatal ||
     !!state.update ||
     !!publish?.noPermissionForJob ||
     (reprintMode && (publish.reprintLoading || !!publish.reprintError || !!publish.reprintStatusNote)) ||
+    showBlockBanner ||
     (state.urlBusy && !chrome.progress.visible) ||
     chrome.progress.visible ||
     !!failure ||
@@ -149,6 +156,11 @@ export function MobileArticleBanners({
       {reprintMode && publish.reprintLoading && <Loading size="sm" direction="horizontal" tip="正在载入自动转载定稿" className="ed-url-busy" />}
       {reprintMode && publish.reprintError && <Notice type="error" title={publish.reprintError} />}
       {reprintMode && publish.reprintStatusNote && <Notice type="info" title={publish.reprintStatusNote} />}
+      {showBlockBanner && (
+        <Notice type="error" title="存在阻断级风险，暂不可发布">
+          {publish?.reprint?.risk_headline || '请点左下角 AI 校对核对风险，或点下方不发'}
+        </Notice>
+      )}
       {state.urlBusy && !chrome.progress.visible && <Loading size="sm" direction="horizontal" tip="正在提取原文" className="ed-url-busy" />}
       {chrome.progress.visible && (
         <div className="ed-progress">

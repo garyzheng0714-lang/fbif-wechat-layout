@@ -373,7 +373,18 @@ func TestSiteEditorReprintRejectRequiresSpecificNote(t *testing.T) {
 		t.Fatalf("expected 400 for generic reject_note, got %d", badRec.Code)
 	}
 
-	// 具体理由通过 → rejected
+	// 具体理由通过 → rejected，原子写入编辑真名并同步原位更新飞书群卡
+	var updatedCards []map[string]any
+	env.pipeline.updateCard = func(_ context.Context, _ string, card map[string]any) error {
+		updatedCards = append(updatedCards, card)
+		return nil
+	}
+	if _, err := env.store.Update(job.ID, func(j *publishJob) {
+		j.ReviewCardMsgID = "om_reprint_reject_card"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	job, _ = env.store.ByID(job.ID)
 	okRec := doSiteEditorReq(t, mux, http.MethodPost, "/api/foodtalks/reprints/"+strconv.FormatInt(job.ID, 10)+"/reject", "feishu:fbif:ou_reviewer", map[string]any{
 		"review_version": publishReviewCardVersion(job),
 		"reason":         "duplicate",
@@ -383,8 +394,184 @@ func TestSiteEditorReprintRejectRequiresSpecificNote(t *testing.T) {
 		t.Fatalf("reject status=%d body=%s", okRec.Code, okRec.Body.String())
 	}
 	got, _ := env.store.ByID(job.ID)
-	if got.Stage != publishStageRejected || got.RejectReason != "duplicate" || got.RejectNote != "昨日快讯已完整报道同一新品发布" {
+	if got.Stage != publishStageRejected || got.RejectReason != "duplicate" || got.RejectNote != "昨日快讯已完整报道同一新品发布" || got.ReviewedByName != "审稿编辑乙" {
 		t.Fatalf("unexpected rejected job: %+v", got)
+	}
+	if len(updatedCards) == 0 {
+		t.Fatal("expected Feishu reprint card to be updated in place on reject")
+	}
+	cardText := opsCardBodyText(updatedCards[len(updatedCards)-1])
+	if !strings.Contains(cardText, "审稿编辑乙选了不发") || !strings.Contains(cardText, "昨日快讯已完整报道同一新品发布") {
+		t.Fatalf("updated reject card missing actor real name or note: %s", cardText)
+	}
+}
+
+func TestSiteEditorManualPublishLinksAndUpdatesAwaitingReprintCard(t *testing.T) {
+	t.Setenv("FOODTALKS_PUBLISH_OPEN_IDS", "ou_editor_003")
+	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
+
+	auth, _ := newSiteEditorAuthFixture(t)
+	env := newPublishTestEnv(t)
+	env.simulateProduction(t)
+	env.ft.forbidPublish = false
+	connectSiteCatalog(env.pipeline)
+	env.ft.intercept = func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/news/admin/news/") && r.URL.Path != "/news/admin/news/page" {
+			env.ft.mu.Lock()
+			put := env.ft.lastPut
+			status := foodtalks.PublishStatusDraft
+			if len(env.ft.updateStatuses) > 0 {
+				status = env.ft.updateStatuses[len(env.ft.updateStatuses)-1]
+			}
+			env.ft.mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0, "msg": "success",
+				"data": foodtalks.NewsDetail{ID: 7310, Title: put.Title, Content: put.Content, PublishStatus: status},
+			})
+			return true
+		}
+		return false
+	}
+	env.pipeline.assessRisk = func(ctx context.Context, job publishJob) (riskcheck.Assessment, error) {
+		return riskcheck.Assessment{Level: riskcheck.LevelPass, Headline: "风险通过"}, nil
+	}
+
+	type cardUpdate struct {
+		msgID string
+		card  map[string]any
+	}
+	var cardUpdates []cardUpdate
+	env.pipeline.updateCard = func(_ context.Context, msgID string, card map[string]any) error {
+		cardUpdates = append(cardUpdates, cardUpdate{msgID: msgID, card: card})
+		return nil
+	}
+
+	const cover = "https://fbif-gary-img-hz.oss-cn-hangzhou.aliyuncs.com/wechat-layout/link-cover.png"
+	// 1. URL 命中关联待审转载单；2. 标题命中关联待审转载单；3. 历史测试站单绝不联动。
+	byURL, _, err := env.store.createSeeded("site:https://mp.weixin.qq.com/s/link_reprint_1", "https://mp.weixin.qq.com/s/link_reprint_1", func(j *publishJob) {
+		j.Flow = publishFlowAutoReprint
+		j.FoodTalksSite = foodTalksSiteMain
+		j.Stage = publishStageAwaitingReview
+		j.Title = "原标题（手动发布时改了标题）"
+		j.SourceName = "食品板"
+		j.ReviewCardMsgID = "om_reprint_by_url"
+		j.ReprintNews = &foodtalks.News{Title: j.Title, Content: "<p>原正文</p>", SourceName: "食品板", SourceType: 1}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byTitle, _, err := env.store.createSeeded("site:https://mp.weixin.qq.com/s/link_reprint_2", "https://mp.weixin.qq.com/s/link_reprint_2", func(j *publishJob) {
+		j.Flow = publishFlowAutoReprint
+		j.FoodTalksSite = foodTalksSiteMain
+		j.Stage = publishStageAwaitingReview
+		j.Title = "伊利、大窑等近二十款礼盒上新"
+		j.SourceName = "食品板"
+		j.ReviewCardMsgID = "om_reprint_by_title"
+		j.ReprintNews = &foodtalks.News{Title: j.Title, Content: "<p>原正文</p>", SourceName: "食品板", SourceType: 1}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	retired, _, err := env.store.createSeeded("site:https://mp.weixin.qq.com/s/link_reprint_retired", "https://mp.weixin.qq.com/s/link_reprint_retired", func(j *publishJob) {
+		j.Flow = publishFlowAutoReprint
+		j.FoodTalksSite = foodTalksSiteTest
+		j.Stage = publishStageAwaitingReview
+		j.Title = "伊利、大窑等近二十款礼盒上新"
+		j.SourceName = "食品板"
+		j.ReviewCardMsgID = "om_reprint_retired"
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mux := http.NewServeMux()
+	registerPublishRoutes(mux, env.pipeline, auth)
+
+	// 另开排版工具粘贴原文链接（带跟踪参数）并微调标题直发 FoodTalks
+	pubRec := doSiteEditorReq(t, mux, http.MethodPost, "/api/foodtalks/manual/publish", "feishu:fbif:ou_pub_editor", siteEditorDraftPayload{
+		Title:       "伊利、大窑等近二十款礼盒上新",
+		Summary:     "礼盒新品盘点",
+		CoverURL:    cover,
+		SourceName:  "食品板",
+		SourceType:  1,
+		SourceURL:   "https://mp.weixin.qq.com/s/link_reprint_1?from=timeline",
+		CategoryKey: "53",
+		ContentHTML: "<p>礼盒盘点正文。</p>",
+		Confirmed:   true,
+	})
+	if pubRec.Code != http.StatusOK {
+		t.Fatalf("manual publish status=%d body=%s", pubRec.Code, pubRec.Body.String())
+	}
+	var pubResp struct {
+		JobID            int64  `json:"job_id"`
+		FoodTalksNewsID  int64  `json:"foodtalks_news_id"`
+		ArticleURL       string `json:"article_url"`
+		LifecycleVersion string `json:"lifecycle_version"`
+	}
+	_ = json.Unmarshal(pubRec.Body.Bytes(), &pubResp)
+
+	for _, id := range []int64{byURL.ID, byTitle.ID} {
+		got, err := env.store.ByID(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Stage != publishStagePublished || got.FoodTalksNewsID != pubResp.FoodTalksNewsID ||
+			got.ArticleURL != pubResp.ArticleURL || got.ReviewedByName != "发稿编辑丙" ||
+			publishUnpublishAvailable(got, time.Now().UTC()) {
+			t.Fatalf("job #%d not synced cleanly: %+v", id, got)
+		}
+	}
+	retiredAfter, _ := env.store.ByID(retired.ID)
+	if retiredAfter.Stage != publishStageAwaitingReview {
+		t.Fatalf("历史测试站转载单不应被改动，实际 %s", retiredAfter.Stage)
+	}
+
+	updatedMsgs := map[string]map[string]any{}
+	for _, u := range cardUpdates {
+		updatedMsgs[u.msgID] = u.card
+	}
+	for _, msgID := range []string{"om_reprint_by_url", "om_reprint_by_title"} {
+		card, ok := updatedMsgs[msgID]
+		if !ok {
+			t.Fatalf("expected card %s to be updated on manual publish", msgID)
+		}
+		raw := cardJSON(t, card)
+		if !strings.Contains(raw, "转载已发布") || !strings.Contains(raw, "打开官网文章") || !strings.Contains(raw, "发稿编辑丙") {
+			t.Fatalf("card %s missing published fields: %s", msgID, raw)
+		}
+	}
+	if _, ok := updatedMsgs["om_reprint_retired"]; ok {
+		t.Fatal("retired test-site card must NOT be updated")
+	}
+
+	// 手动直发单在 8 小时内下线后，关联的自动转载卡同步更新为已下线
+	cardUpdates = nil
+	unpubRec := doSiteEditorReq(t, mux, http.MethodPost, "/api/foodtalks/manual/"+strconv.FormatInt(pubResp.JobID, 10)+"/unpublish", "feishu:fbif:ou_pub_editor", map[string]any{
+		"lifecycle_version": pubResp.LifecycleVersion,
+	})
+	if unpubRec.Code != http.StatusOK {
+		t.Fatalf("manual unpublish status=%d body=%s", unpubRec.Code, unpubRec.Body.String())
+	}
+	for _, id := range []int64{byURL.ID, byTitle.ID} {
+		got, _ := env.store.ByID(id)
+		if got.Stage != publishStageOffline {
+			t.Fatalf("job #%d expected offline after manual unpublish, got %s", id, got.Stage)
+		}
+	}
+	offlineMsgs := map[string]map[string]any{}
+	for _, u := range cardUpdates {
+		offlineMsgs[u.msgID] = u.card
+	}
+	for _, msgID := range []string{"om_reprint_by_url", "om_reprint_by_title"} {
+		card, ok := offlineMsgs[msgID]
+		if !ok {
+			t.Fatalf("expected card %s to be updated on manual unpublish", msgID)
+		}
+		raw := cardJSON(t, card)
+		if !strings.Contains(raw, "转载已下线") || !strings.Contains(raw, "发稿编辑丙") {
+			t.Fatalf("card %s missing offline fields: %s", msgID, raw)
+		}
 	}
 }
 

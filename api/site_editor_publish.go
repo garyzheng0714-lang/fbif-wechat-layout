@@ -1644,25 +1644,12 @@ func (p *publishPipeline) publishReprintFromEditor(
 }
 
 func (p *publishPipeline) rejectReprintFromEditor(
-	ctx context.Context,
+	_ context.Context,
 	id int64,
 	expectedVersion, actorOpenID, actorName string,
 	refusal reviewRefusal,
 ) (publishJob, error) {
-	job, err := p.reviewWithRiskVersion(ctx, id, publishReviewReject, actorOpenID, expectedVersion, refusal)
-	if err != nil {
-		return job, err
-	}
-	if actorName != "" {
-		if updated, updErr := p.store.Update(id, func(j *publishJob) {
-			if j.ReviewedBy == actorOpenID && strings.TrimSpace(j.ReviewedByName) == "" {
-				j.ReviewedByName = actorName
-			}
-		}); updErr == nil {
-			job = updated
-		}
-	}
-	return job, nil
+	return p.rejectWithRiskVersion(id, actorOpenID, actorName, expectedVersion, refusal)
 }
 
 func (p *publishPipeline) unpublishFromEditor(
@@ -1721,6 +1708,9 @@ func (p *publishPipeline) unpublishFromEditor(
 	latest, loadErr := p.store.ByID(id)
 	if loadErr != nil {
 		return claimed, http.StatusInternalServerError, loadErr
+	}
+	if !expectReprint {
+		p.syncLinkedReprintsOnManualUnpublish(latest, actorOpenID)
 	}
 	return latest, http.StatusOK, nil
 }
@@ -2174,5 +2164,141 @@ func (p *publishPipeline) publishManualFromEditor(
 	if wakeManualCallback {
 		p.enqueueManualPublishCallback(finalJob)
 	}
+	p.syncAwaitingReprintsOnManualPublish(finalJob, newsForStore, actorOpenID, realName)
 	return finalJob, http.StatusOK, nil
+}
+
+func awaitingReprintMatchesManualPublish(other, manual publishJob, manualSourceKey, manualRawURL, manualTitle string) bool {
+	if other.ID == manual.ID || !reprintOpsLine.owns(other) || other.retiredOps() ||
+		other.Stage != publishStageAwaitingReview || other.FoodTalksNewsID != 0 ||
+		publishContentHasUncertainIntent(other) {
+		return false
+	}
+	if manualSourceKey != "" && publishJobHasSourceKey(other, foodTalksSiteMain, manualSourceKey) {
+		return true
+	}
+	if manualRawURL != "" {
+		if strings.TrimSpace(other.SourceURL) == manualRawURL || strings.TrimSpace(other.OriginalSourceURL) == manualRawURL {
+			return true
+		}
+	}
+	if manualTitle != "" {
+		if normalizeSiteTitle(other.Title) == manualTitle {
+			return true
+		}
+		if other.ReprintNews != nil && normalizeSiteTitle(other.ReprintNews.Title) == manualTitle {
+			return true
+		}
+	}
+	return false
+}
+
+// syncAwaitingReprintsOnManualPublish 编辑另开排版工具贴链接或粘贴正文直发 FoodTalks 正式站成功后，
+// 若任务库中已有同源或同题的待审自动转载单，同步置为已发布并原位更新群里的待审转载卡。
+func (p *publishPipeline) syncAwaitingReprintsOnManualPublish(finalJob publishJob, publishedNews foodtalks.News, actorOpenID, realName string) {
+	if p == nil || p.store == nil || finalJob.Stage != publishStagePublished || finalJob.FoodTalksNewsID <= 0 {
+		return
+	}
+	jobs, err := p.store.All()
+	if err != nil {
+		log.Printf("site-editor: 手动直发 #%d 后查找关联待审转载失败：%v", finalJob.ID, err)
+		return
+	}
+	manualRawURL := strings.TrimSpace(finalJob.SourceURL)
+	manualSourceKey := ""
+	if manualRawURL != "" {
+		if key, keyErr := normalizeSiteSourceKey(manualRawURL); keyErr == nil {
+			manualSourceKey = key
+		}
+	}
+	manualTitle := normalizeSiteTitle(finalJob.Title)
+	if manualSourceKey == "" && manualRawURL == "" && manualTitle == "" {
+		return
+	}
+	for _, other := range jobs {
+		if !awaitingReprintMatchesManualPublish(other, finalJob, manualSourceKey, manualRawURL, manualTitle) {
+			continue
+		}
+		newsCopy := publishedNews
+		newsCopy.ID = 0
+		updated, swapped, updErr := p.store.UpdateIf(other.ID, func(cur publishJob) bool {
+			return reprintOpsLine.owns(cur) && !cur.retiredOps() &&
+				cur.Stage == publishStageAwaitingReview && cur.FoodTalksNewsID == 0 &&
+				!publishContentHasUncertainIntent(cur)
+		}, func(j *publishJob) {
+			j.Stage = publishStagePublished
+			j.FailedStage = ""
+			j.Error = ""
+			j.FoodTalksNewsID = finalJob.FoodTalksNewsID
+			j.StagingTarget = foodTalksSiteTarget(j.FoodTalksSite)
+			j.ArticleURL = finalJob.ArticleURL
+			j.PublishedAt = finalJob.PublishedAt
+			j.SiteContentHash = finalJob.SiteContentHash
+			j.ReprintNews = &newsCopy
+			j.ReviewedBy = actorOpenID
+			j.ReviewedByName = realName
+			j.ReviewedAt = finalJob.PublishedAt
+			j.ReviewAction = publishReviewApprove
+			j.PublicationAction = publishPublicationActionPublish
+			j.PublicationActor = actorOpenID
+			j.PublicationActionAt = finalJob.PublishedAt
+			// 下线权保留在发起直发的 manual_editor 单上，避免两条记录同时对同一官网文章下线。
+			j.UnpublishWindowHours = 0
+			j.UnpublishPolicySet = true
+			j.UnpublishWindowUntil = ""
+			enqueuePublishNotification(j, publishNotificationPublished)
+		})
+		if updErr != nil {
+			log.Printf("site-editor: 手动直发 #%d 同步关联转载 #%d 失败：%v", finalJob.ID, other.ID, updErr)
+			continue
+		}
+		if swapped {
+			p.schedulePublishNotification(updated.ID)
+		}
+	}
+}
+
+// syncLinkedReprintsOnManualUnpublish 手动直发单下线后，联动把指向同一官网资讯的自动转载卡更新为已下线。
+func (p *publishPipeline) syncLinkedReprintsOnManualUnpublish(manualJob publishJob, actorOpenID string) {
+	if p == nil || p.store == nil || manualJob.Stage != publishStageOffline || manualJob.FoodTalksNewsID <= 0 {
+		return
+	}
+	jobs, err := p.store.All()
+	if err != nil {
+		log.Printf("site-editor: 手动直发 #%d 下线后查找关联转载失败：%v", manualJob.ID, err)
+		return
+	}
+	unpublishedAt := strings.TrimSpace(manualJob.UnpublishedAt)
+	if unpublishedAt == "" {
+		unpublishedAt = pipelineNow(p).Format(time.RFC3339)
+	}
+	for _, other := range jobs {
+		if other.ID == manualJob.ID || !reprintOpsLine.owns(other) || other.retiredOps() ||
+			other.Stage != publishStagePublished || other.FoodTalksNewsID != manualJob.FoodTalksNewsID {
+			continue
+		}
+		updated, swapped, updErr := p.store.UpdateIf(other.ID, func(cur publishJob) bool {
+			return reprintOpsLine.owns(cur) && !cur.retiredOps() &&
+				cur.Stage == publishStagePublished && cur.FoodTalksNewsID == manualJob.FoodTalksNewsID
+		}, func(j *publishJob) {
+			j.Stage = publishStageOffline
+			j.FailedStage = ""
+			j.Error = ""
+			j.UnpublishedAt = unpublishedAt
+			j.PublicationAction = publishPublicationActionUnpublish
+			j.PublicationActor = strings.TrimSpace(actorOpenID)
+			j.PublicationActionAt = unpublishedAt
+			if manualJob.UnpublishReason != "" {
+				j.UnpublishReason = manualJob.UnpublishReason
+			}
+			enqueuePublishNotification(j, publishNotificationOffline)
+		})
+		if updErr != nil {
+			log.Printf("site-editor: 手动直发 #%d 下线同步关联转载 #%d 失败：%v", manualJob.ID, other.ID, updErr)
+			continue
+		}
+		if swapped {
+			p.schedulePublishNotification(updated.ID)
+		}
+	}
 }

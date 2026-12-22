@@ -9,7 +9,7 @@ import type { CheckFix, CheckIssue, CheckState } from './kernel'
 // FoodTalks 网站编辑器发稿与自动转载审改的状态层：
 //   - 无 foodtalks_publish 权限用户：保持 enabled=false，一像素不动；
 //   - 手动贴链接（有权限）：补齐封面/分类/来源、AI 元数据预填、AI 校对、原地轻编辑、预检确认直发、8 小时下线；
-//   - 自动转载单（?publish_job=<id>）：载入后端定稿、AI 校对+选稿依据、轻编辑与撤销栈、并发锁发布与 8 小时下线（不发保留在飞书原卡）。
+//   - 自动转载单（?publish_job=<id>）：载入后端定稿、AI 校对+选稿依据、轻编辑与撤销栈、并发锁发布、标不发与 8 小时下线。
 
 export interface CategoryOption {
   key: string
@@ -130,6 +130,54 @@ const SUPERSCRIPT_MAP: Record<string, string> = {
 const SUBSCRIPT_MAP: Record<string, string> = {
   '₀': '0', '₁': '1', '₂': '2', '₃': '3', '₄': '4',
   '₅': '5', '₆': '6', '₇': '7', '₈': '8', '₉': '9',
+}
+
+const REJECT_NOTE_MAX_RUNES = 300
+const REJECT_NOTE_GENERIC = new Set(['', '不发', '不合适', '不适合', '不适合发', '其他', '事实错误', '内容重复', '重复'])
+const DEFAULT_REJECT_REASON_LABELS: Record<string, string> = {
+  fact_error: '事实错误',
+  unsuitable: '不适合发',
+  duplicate: '内容重复',
+  other: '其他',
+}
+
+function formatLocalTimeShort(raw?: string): string {
+  if (!raw) return ''
+  const d = new Date(raw)
+  if (Number.isNaN(d.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/** 格式化已标不发终态提示：清晰写明操作人、时间、原因分类与具体理由。 */
+export function formatReprintRejectedNote(
+  reprint: Pick<ReprintJobView, 'reviewed_by_name' | 'reviewed_at' | 'reject_reason' | 'reject_note'>,
+  reasons?: ReasonOption[],
+): string {
+  const actor = (reprint.reviewed_by_name || '').trim()
+  const time = formatLocalTimeShort(reprint.reviewed_at)
+  const reasonCode = (reprint.reject_reason || '').trim()
+  const reasonLabel =
+    reasons?.find(r => r.code === reasonCode)?.label || DEFAULT_REJECT_REASON_LABELS[reasonCode] || ''
+  const head = actor
+    ? time
+      ? `${actor}于 ${time} 标为不发`
+      : `${actor}已标为不发`
+    : time
+      ? `已于 ${time} 标为不发`
+      : '这篇稿件已标记不发'
+  const withReason = reasonLabel ? `${head}（${reasonLabel}）` : head
+  const note = (reprint.reject_note || '').trim()
+  return note ? `${withReason}：${note}` : withReason
+}
+
+/** 与后端 reviewRefusal.validNote 对齐：需写明具体不发原因，最多 300 字且非敷衍词。 */
+export function isValidRejectNote(raw: string): boolean {
+  const cleaned = raw.trim().replace(/\s+/g, ' ')
+  if (!cleaned || /[\u0000-\u001f\u007f]/.test(cleaned)) return false
+  if (Array.from(cleaned).length > REJECT_NOTE_MAX_RUNES) return false
+  const words = cleaned.replace(/[^\p{L}\p{N}]+/gu, '')
+  return !REJECT_NOTE_GENERIC.has(words)
 }
 
 function escapeHtml(text: string): string {
@@ -310,6 +358,11 @@ export interface SitePublishController {
   openPublishConfirm: () => Promise<void>
   closePublishConfirm: () => void
   confirmPublish: () => Promise<void>
+  rejectOpen: boolean
+  rejecting: boolean
+  openRejectModal: () => void
+  closeRejectModal: () => void
+  confirmReject: (reason: string, note: string) => Promise<void>
   unpublishOpen: boolean
   unpublishing: boolean
   openUnpublishModal: () => void
@@ -374,6 +427,8 @@ export function useSitePublish({
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [precheck, setPrecheck] = useState<PrecheckResult | null>(null)
   const [publishing, setPublishing] = useState(false)
+  const [rejectOpen, setRejectOpen] = useState(false)
+  const [rejecting, setRejecting] = useState(false)
   const [unpublishOpen, setUnpublishOpen] = useState(false)
   const [unpublishing, setUnpublishing] = useState(false)
 
@@ -824,8 +879,9 @@ export function useSitePublish({
     }
   }, [reprint, reprintCheckState, reprintFixesDone, contentRef, toast])
 
-  const checkState = publishJobId !== null ? reprintCheckState : state.ftCheck
-  const checkActions = publishJobId !== null ? reprintCheckActions : ctl?.ftCheckActions() ?? null
+  const reprintEditable = !reprint || reprint.can_edit
+  const checkState = publishJobId !== null ? (reprintEditable ? reprintCheckState : null) : state.ftCheck
+  const checkActions = publishJobId !== null ? (reprintEditable ? reprintCheckActions : null) : ctl?.ftCheckActions() ?? null
 
   const hasBlockRisk = useMemo(() => {
     if (reprint && reprint.risk_level === 'block') return true
@@ -915,6 +971,44 @@ export function useSitePublish({
     }
   }, [enabled, publishing, reprint, buildDraftPayload, toast])
 
+  // 10b. 标为不发（自动转载待审单，提交后后端原子落盘并原位刷新飞书原卡）
+  const confirmReject = useCallback(
+    async (reason: string, note: string) => {
+      if (!enabled || !reprint || rejecting) return
+      const cleanedNote = note.trim().replace(/\s+/g, ' ')
+      if (!isValidRejectNote(cleanedNote)) {
+        toast('请写明具体不发原因，最多 300 字，例如数据已过期或哪篇稿件已报道', 'error')
+        return
+      }
+      setRejecting(true)
+      try {
+        const res = await authFetch(`${BASE}api/foodtalks/reprints/${reprint.job_id}/reject`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            review_version: reprint.review_version,
+            reason,
+            reject_note: cleanedNote,
+          }),
+        })
+        const data = await res.json().catch(() => null)
+        if (!res.ok || !data) {
+          if (data?.job) setReprint(data.job as ReprintJobView)
+          toast(data?.error || '标为不发未成功，请核对后重试', 'error')
+          return
+        }
+        setReprint(data as ReprintJobView)
+        setRejectOpen(false)
+        toast('已标为不发，群卡片将同步更新', 'success')
+      } catch (err) {
+        toast((err as Error)?.message || '标为不发请求失败', 'error')
+      } finally {
+        setRejecting(false)
+      }
+    },
+    [enabled, reprint, rejecting, toast],
+  )
+
   // 11. 8 小时内下线
   const confirmUnpublish = useCallback(
     async (reason: string) => {
@@ -997,7 +1091,7 @@ export function useSitePublish({
       case 'published':
         return ''
       case 'rejected':
-        return reprint.reject_note ? `已标记不发：${reprint.reject_note}` : '这篇稿件已标记不发'
+        return formatReprintRejectedNote(reprint, metaInfo?.reject_reasons)
       case 'offline':
         return '这篇稿件已从 FoodTalks 下线'
       case 'superseded_duplicate':
@@ -1005,7 +1099,7 @@ export function useSitePublish({
       default:
         return reprint.error || `当前状态：${reprint.stage}`
     }
-  }, [reprint])
+  }, [reprint, metaInfo?.reject_reasons])
 
   return {
     enabled,
@@ -1043,6 +1137,11 @@ export function useSitePublish({
     openPublishConfirm,
     closePublishConfirm: () => setConfirmOpen(false),
     confirmPublish,
+    rejectOpen,
+    rejecting,
+    openRejectModal: () => setRejectOpen(true),
+    closeRejectModal: () => setRejectOpen(false),
+    confirmReject,
     unpublishOpen,
     unpublishing,
     openUnpublishModal: () => setUnpublishOpen(true),

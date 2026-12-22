@@ -13,7 +13,7 @@ import { predictFeedbackKind } from '../src/editor/EditorFeedbackModal'
 import { SiteBodyEditor } from '../src/editor/SiteBodyEditor'
 import { SitePanels } from '../src/editor/SitePanel'
 import { SitePublishModals } from '../src/editor/SitePublishModals'
-import { replacementToHtml, useSitePublish, type SitePublishController } from '../src/editor/site-publish'
+import { formatReprintRejectedNote, isValidRejectNote, replacementToHtml, useSitePublish, type SitePublishController } from '../src/editor/site-publish'
 import type { CurrentUser } from '../src/lib/auth'
 import type { EditorController, EditorState } from '../src/editor/controller'
 import type { SiteEditor, SiteView } from '../src/editor/site'
@@ -118,6 +118,11 @@ function makePublish(overrides: Partial<SitePublishController> = {}): SitePublis
     openPublishConfirm: vi.fn(),
     closePublishConfirm: vi.fn(),
     confirmPublish: vi.fn(),
+    rejectOpen: false,
+    rejecting: false,
+    openRejectModal: vi.fn(),
+    closeRejectModal: vi.fn(),
+    confirmReject: vi.fn(),
     unpublishOpen: false,
     unpublishing: false,
     openUnpublishModal: vi.fn(),
@@ -185,7 +190,7 @@ describe('FoodTalks 编辑器顶栏四态', () => {
     expect(pub.copyCurrentRich).toHaveBeenCalledOnce()
   })
 
-  it('自动转载待审单：与手动模式完全统一为 1 颗组合主按钮，阻断风险只禁发布不禁下拉复制正文', async () => {
+  it('自动转载待审单：提供不发次按钮与发布组合主按钮，阻断风险只禁发布不禁不发和下拉复制正文', async () => {
     const user = userEvent.setup()
     const pub = makePublish({
       isReprintMode: true,
@@ -219,7 +224,12 @@ describe('FoodTalks 编辑器顶栏四态', () => {
     })
     const { container } = render(<CopyActions ctl={mockCtl} state={baseState} channel="ft" publish={pub} />)
     expect(container.querySelector('.lark-dropdown-button.ed-split-primary')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: '不发' })).toBeNull()
+    const rejectBtn = screen.getByRole('button', { name: '不发' }) as HTMLButtonElement
+    expect(rejectBtn.disabled).toBe(false)
+    expect(rejectBtn.className).toContain('lark-button--outlined')
+    await user.click(rejectBtn)
+    expect(pub.openRejectModal).toHaveBeenCalledOnce()
+
     expect(screen.queryByRole('button', { name: '更多操作' })).toBeNull()
     expect((screen.getByRole('button', { name: '发布到 FoodTalks' }) as HTMLButtonElement).disabled).toBe(true)
     const moreBtn = screen.getByRole('button', { name: '更多复制方式' }) as HTMLButtonElement
@@ -229,6 +239,46 @@ describe('FoodTalks 编辑器顶栏四态', () => {
     expect(await screen.findByRole('menuitem', { name: '复制正文' })).toBeTruthy()
     expect(screen.queryByRole('menuitem', { name: '复制 HTML' })).toBeNull()
     expect(screen.queryByRole('menuitem', { name: '查看原文' })).toBeNull()
+  })
+
+  it('自动转载已标不发终态：收起不发和发布按钮，只留复制正文次按钮', async () => {
+    const user = userEvent.setup()
+    const pub = makePublish({
+      isReprintMode: true,
+      reprintJobId: 89,
+      reprint: {
+        job_id: 89,
+        stage: 'rejected',
+        review_version: 'v1',
+        lifecycle_version: 'l1',
+        can_edit: false,
+        can_publish: false,
+        can_reject: false,
+        can_unpublish: false,
+        source_url: 'https://mp.weixin.qq.com/s/reprint89',
+        title: '已拒稿件',
+        summary: '摘要',
+        cover_url: '',
+        tags: [],
+        author: '',
+        source_name: '食业家',
+        source_type: 1,
+        category_key: '53',
+        content_html: '<p>正文</p>',
+        candidate_images: [],
+        risk_level: 'pass',
+        article_check: { status: 'done', fixes: [], issues: [], notes: [] },
+        has_basis: true,
+        reject_note: '昨日快讯已完整报道同一新品发布',
+        publisher: { id: 'feishu:fbif:ou_1', name: '编辑张三', has_real_name: true },
+      },
+    })
+    render(<CopyActions ctl={mockCtl} state={baseState} channel="ft" publish={pub} />)
+    expect(screen.queryByRole('button', { name: '不发' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '发布到 FoodTalks' })).toBeNull()
+    const copyBtn = screen.getByRole('button', { name: /复制正文/ })
+    await user.click(copyBtn)
+    expect(pub.copyCurrentRich).toHaveBeenCalledOnce()
   })
 
   it('复制正文成功提示条：展示已复制正文并附带打开 FoodTalks 后台有框外链按钮', async () => {
@@ -343,6 +393,105 @@ describe('发布设置与确认弹窗', () => {
     expect(screen.getByText('编辑张三')).toBeTruthy()
     expect(screen.getByText('FoodTalks 已有同名已发布文章')).toBeTruthy()
     expect((screen.getByRole('button', { name: '确认发布' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('不发弹窗：敷衍用语禁用确认不发并提示错误，具体原因可提交', async () => {
+    const user = userEvent.setup()
+    const pub = makePublish({ isReprintMode: true, rejectOpen: true })
+    render(<SitePublishModals publish={pub} meta={baseSiteView.meta} strategy="repost" />)
+
+    const submitBtn = screen.getByRole('button', { name: '确认不发' }) as HTMLButtonElement
+    expect(submitBtn.disabled).toBe(true)
+    expect(isValidRejectNote('不合适')).toBe(false)
+    expect(isValidRejectNote('昨日快讯已报道同一新品')).toBe(true)
+
+    const textarea = screen.getByPlaceholderText(/请写明具体原因/)
+    await user.type(textarea, '不合适')
+    expect(submitBtn.disabled).toBe(true)
+    expect(screen.getByText(/请写明具体原因（最多 300 字/)).toBeTruthy()
+
+    await user.clear(textarea)
+    await user.type(textarea, '昨日快讯已完整报道同一新品发布')
+    expect(submitBtn.disabled).toBe(false)
+    await user.click(submitBtn)
+    expect(pub.confirmReject).toHaveBeenCalledWith('', '昨日快讯已完整报道同一新品发布')
+
+    const note = formatReprintRejectedNote(
+      {
+        reviewed_by_name: '本地测试编辑',
+        reviewed_at: '2026-12-22T10:20:00Z',
+        reject_reason: 'duplicate',
+        reject_note: '昨日快讯已完整报道同一新品发布',
+      },
+      pub.metaInfo?.reject_reasons,
+    )
+    expect(note).toContain('本地测试编辑')
+    expect(note).toContain('内容重复')
+    expect(note).toContain('昨日快讯已完整报道同一新品发布')
+  })
+
+  it('已标不发只读态：文章底部拖尾开关与素材选择同步进入禁用只读', () => {
+    const viewWithFooter: SiteView = {
+      ...baseSiteView,
+      meta: { ...baseSiteView.meta, tags: [] },
+      footer: {
+        editable: true,
+        enabled: true,
+        presetId: 'default',
+        presetOverride: '',
+        autoPreset: { id: 'default', name: '常规拖尾' },
+        presets: [{ id: 'default', name: '常规拖尾' }],
+        missingAssets: [],
+        assets: [{ id: 'a1', label: '图一', thumb: 'https://example.com/1.png' }],
+        tip: { key: 'tip', label: '出处声明', checked: true, image: null, bdCard: null },
+        segments: [
+          {
+            key: 'qr',
+            label: '二维码',
+            checked: true,
+            image: { value: 'a1', thumb: 'https://example.com/1.png', overridden: true },
+            bdCard: null,
+          },
+        ],
+      },
+    }
+    const pub = makePublish({
+      isReprintMode: true,
+      reprintJobId: 1003,
+      reprint: {
+        job_id: 1003,
+        stage: 'rejected',
+        review_version: 'v1',
+        lifecycle_version: 'l1',
+        can_edit: false,
+        can_publish: false,
+        can_reject: false,
+        can_unpublish: false,
+        source_url: 'https://mp.weixin.qq.com/s/reprint1003',
+        title: '已标不发稿件',
+        summary: '摘要',
+        cover_url: '',
+        tags: [],
+        author: '',
+        source_name: '食品板',
+        source_type: 1,
+        category_key: '53',
+        content_html: '<p>正文</p>',
+        candidate_images: [],
+        risk_level: 'pass',
+        article_check: { status: 'done', fixes: [], issues: [], notes: [] },
+        has_basis: true,
+        publisher: { id: 'feishu:fbif:ou_1', name: '编辑张三', has_real_name: true },
+      },
+    })
+    render(<SitePanels ctl={mockCtl} state={baseState} view={viewWithFooter} publish={pub} />)
+    expect(screen.getByText('无标签')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /文章底部拖尾/ }))
+    const switches = screen.getAllByRole('switch')
+    expect(switches.length).toBeGreaterThan(0)
+    for (const sw of switches) {
+      expect((sw as HTMLButtonElement).disabled).toBe(true)
+    }
   })
 })
 

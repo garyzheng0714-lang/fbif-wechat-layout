@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"fbif-wechat-layout/api/internal/beijing"
+	"fbif-wechat-layout/api/internal/feishu"
 	"fbif-wechat-layout/api/internal/foodtalks"
 )
 
@@ -34,7 +36,22 @@ func foodTalksAlreadyPublishedDraftError(err error) bool {
 }
 
 func publishJobCanAckManualCMS(job publishJob) bool {
-	if reprintOpsLine.owns(job) || job.FoodTalksNewsID <= 0 || publishContentHasUncertainIntent(job) {
+	if job.retiredOps() || publishContentHasUncertainIntent(job) {
+		return false
+	}
+	// 正式站自动转载待审时不提前建官网草稿（FoodTalksNewsID==0）；2026-12-22 用户决定纳入后台手工发布对账，
+	// 编辑复制正文去 FoodTalks 后台手动发出去后，定时对账按近期同题认回并原位更新群里待审转载卡。
+	if reprintOpsLine.owns(job) {
+		switch job.Stage {
+		case publishStageAwaitingReview:
+			return strings.TrimSpace(job.Title) != "" || (job.ReprintNews != nil && strings.TrimSpace(job.ReprintNews.Title) != "")
+		case publishStageFailed, publishStagePublished:
+			return job.FoodTalksNewsID > 0
+		default:
+			return false
+		}
+	}
+	if job.FoodTalksNewsID <= 0 {
 		return false
 	}
 	switch job.Stage {
@@ -51,12 +68,18 @@ func publishJobCanAckManualCMS(job publishJob) bool {
 }
 
 func (p *publishPipeline) findOwnPublishedCMSNews(ctx context.Context, job publishJob) (foodtalks.NewsListItem, bool, error) {
-	if reprintOpsLine.owns(job) || job.FoodTalksNewsID <= 0 || !p.hasSiteAPI(job) {
+	if job.retiredOps() || !p.hasSiteAPI(job) {
+		return foodtalks.NewsListItem{}, false, nil
+	}
+	if !reprintOpsLine.owns(job) && job.FoodTalksNewsID <= 0 {
 		return foodtalks.NewsListItem{}, false, nil
 	}
 	ft, err := p.siteAPI(job)
 	if err != nil {
 		return foodtalks.NewsListItem{}, false, err
+	}
+	if reprintOpsLine.owns(job) {
+		return p.findReprintPublishedCMSNews(ctx, ft, job)
 	}
 	items, err := ft.SearchNewsByTitle(ctx, job.Title)
 	if err != nil {
@@ -64,6 +87,56 @@ func (p *publishPipeline) findOwnPublishedCMSNews(ctx context.Context, job publi
 	}
 	for _, item := range items {
 		if item.ID == job.FoodTalksNewsID && item.PublishStatus == foodtalks.PublishStatusPublished {
+			return item, true, nil
+		}
+	}
+	return foodtalks.NewsListItem{}, false, nil
+}
+
+func (p *publishPipeline) findReprintPublishedCMSNews(ctx context.Context, ft foodTalksAPI, job publishJob) (foodtalks.NewsListItem, bool, error) {
+	titles := make([]string, 0, 2)
+	addTitle := func(raw string) {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			return
+		}
+		norm := normalizeSiteTitle(raw)
+		for _, prev := range titles {
+			if normalizeSiteTitle(prev) == norm {
+				return
+			}
+		}
+		titles = append(titles, raw)
+	}
+	addTitle(job.Title)
+	if job.ReprintNews != nil {
+		addTitle(job.ReprintNews.Title)
+	}
+	now := pipelineNow(p)
+	for _, title := range titles {
+		items, err := ft.SearchNewsByTitle(ctx, title)
+		if err != nil {
+			return foodtalks.NewsListItem{}, false, err
+		}
+		want := normalizeSiteTitle(title)
+		for _, item := range items {
+			if item.ID <= 0 || item.PublishStatus != foodtalks.PublishStatusPublished || item.IsBanned != 0 {
+				continue
+			}
+			if job.FoodTalksNewsID > 0 {
+				if item.ID == job.FoodTalksNewsID {
+					return item, true, nil
+				}
+				continue
+			}
+			if normalizeSiteTitle(item.Title) != want {
+				continue
+			}
+			if rawTime := strings.TrimSpace(item.PublishTime); rawTime != "" {
+				if at, parseErr := time.ParseInLocation("2006-01-02 15:04:05", rawTime, beijing.Zone); parseErr == nil && now.Sub(at) > siteDuplicateAutoCloseWindow {
+					continue
+				}
+			}
 			return item, true, nil
 		}
 	}
@@ -79,15 +152,17 @@ func (p *publishPipeline) ackManualCMSPublication(ctx context.Context, jobID int
 	if err != nil {
 		return publishJob{}, err
 	}
-	if job.FoodTalksNewsID <= 0 {
+	if !reprintOpsLine.owns(job) && job.FoodTalksNewsID <= 0 {
 		return job, errors.New("任务还没有对应的网站文章，不能记为后台已发布")
 	}
 	if !publishJobCanAckManualCMS(job) {
 		return job, fmt.Errorf("任务当前阶段（%s）不能记为后台已发布", job.Stage)
 	}
-	if _, published, err := p.findOwnPublishedCMSNews(ctx, job); err != nil {
+	matched, published, err := p.findOwnPublishedCMSNews(ctx, job)
+	if err != nil {
 		return job, fmt.Errorf("核对网站是否已发布失败，未改任务状态: %w", err)
-	} else if !published {
+	}
+	if !published {
 		return job, errors.New("网站上这篇还不是已发布状态，不能改卡片")
 	}
 	if job.Stage == publishStagePublished {
@@ -101,8 +176,20 @@ func (p *publishPipeline) ackManualCMSPublication(ctx context.Context, jobID int
 		return refreshed, nil
 	}
 
+	newsID := job.FoodTalksNewsID
+	if newsID <= 0 {
+		newsID = matched.ID
+	}
+	if newsID <= 0 {
+		return job, errors.New("任务还没有对应的网站文章，不能记为后台已发布")
+	}
+
+	isReprint := reprintOpsLine.owns(job)
 	hours := defaultPublishUnpublishWindowHours
-	if pack, packErr := publishRulePackIDForJob(job); packErr == nil {
+	if isReprint {
+		// 自动转载经 CMS 手工发布后以后台为准，不在排版工具开放下线覆盖。
+		hours = 0
+	} else if pack, packErr := publishRulePackIDForJob(job); packErr == nil {
 		if h, policyErr := p.snapshotPublishLifecyclePolicy(pack, publishResolvedRule{
 			AccountID:  pack,
 			PresetID:   job.RulePresetID,
@@ -114,7 +201,12 @@ func (p *publishPipeline) ackManualCMSPublication(ctx context.Context, jobID int
 		}
 	}
 	publishedAt := pipelineNow(p)
-	articleURL := publishJobFrontURL(job) + "/news/" + strconv.FormatInt(job.FoodTalksNewsID, 10)
+	if isReprint && strings.TrimSpace(matched.PublishTime) != "" {
+		if parsed, parseErr := time.ParseInLocation("2006-01-02 15:04:05", strings.TrimSpace(matched.PublishTime), beijing.Zone); parseErr == nil && !parsed.After(publishedAt.Add(5*time.Minute)) {
+			publishedAt = parsed.UTC()
+		}
+	}
+	articleURL := publishJobFrontURL(job) + "/news/" + strconv.FormatInt(newsID, 10)
 	updated, swapped, err := p.store.UpdateIf(job.ID, func(current publishJob) bool {
 		return current.FoodTalksNewsID == job.FoodTalksNewsID &&
 			publishJobCanAckManualCMS(current) &&
@@ -123,6 +215,7 @@ func (p *publishPipeline) ackManualCMSPublication(ctx context.Context, jobID int
 		j.Stage = publishStagePublished
 		j.FailedStage = ""
 		j.Error = ""
+		j.FoodTalksNewsID = newsID
 		j.ArticleURL = articleURL
 		j.PublishedAt = publishedAt.Format(time.RFC3339)
 		j.UnpublishWindowHours = hours
@@ -152,8 +245,22 @@ func (p *publishPipeline) ackManualCMSPublication(ctx context.Context, jobID int
 		return latest, fmt.Errorf("任务当前阶段（%s）不能记为后台已发布", latest.Stage)
 	}
 	p.kickPublishedFollowUps()
+	// 自动转载在已投递过审核卡（或测试环境无 deliverySettings）时原位刷卡；
+	// 若从没发过卡则不凭空补发新卡。
+	if isReprint && p.deliverySettings != nil && strings.TrimSpace(updated.ReviewCardMsgID) == "" && len(updated.ReviewCardMsgIDs) == 0 {
+		return updated, nil
+	}
 	refreshed, refreshErr := p.refreshReviewCard(ctx, updated.ID, false)
 	if refreshErr != nil {
+		if isReprint && !errors.Is(refreshErr, feishu.ErrMessageExpired) {
+			if queued, queuedOK, qErr := p.store.UpdateIf(updated.ID, func(cur publishJob) bool {
+				return cur.Stage == publishStagePublished && cur.NotificationKind == ""
+			}, func(j *publishJob) {
+				enqueuePublishNotification(j, publishNotificationPublished)
+			}); qErr == nil && queuedOK {
+				p.schedulePublishNotification(queued.ID)
+			}
+		}
 		return updated, fmt.Errorf("已记为后台发布，但刷新群卡片失败: %w", refreshErr)
 	}
 	p.recordPublishedRepost(ctx, refreshed)

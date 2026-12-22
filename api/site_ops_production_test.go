@@ -642,12 +642,18 @@ func TestOpsFormalReprintExcludesArticleTasks(t *testing.T) {
 	opsEnv(t)
 	e := newReprintTestEnv(t)
 	now := time.Now()
-	j := publishJob{Flow: publishFlowAutoReprint, SourceName: "FBIF食品饮料创新", SourceURL: "https://mp.weixin.qq.com/s?__biz=" + homeBannerWechatBiz + "&mid=1&idx=1", Stage: publishStagePublished, FoodTalksNewsID: 9, ContentHTML: "<p>x</p>", PublishedAt: now.UTC().Format(time.RFC3339), CreatedAt: now.UTC().Format(time.RFC3339)}
+	j := publishJob{Flow: publishFlowAutoReprint, FoodTalksSite: foodTalksSiteMain, SourceName: "FBIF食品饮料创新", SourceURL: "https://mp.weixin.qq.com/s?__biz=" + homeBannerWechatBiz + "&mid=1&idx=1", Title: "正式站转载标题", Stage: publishStagePublished, FoodTalksNewsID: 9, ContentHTML: "<p>x</p>", PublishedAt: now.UTC().Format(time.RFC3339), CreatedAt: now.UTC().Format(time.RFC3339)}
 	if publishEditReportEligible(j, now.Add(-time.Hour), now.Add(time.Hour)) {
 		t.Error("不应进手改周报")
 	}
-	if publishJobCanAckManualCMS(j) {
-		t.Error("不应参与人工后台对账")
+	// 2026-12-22 用户决定：正式站自动转载纳入后台手工发布对账，历史测试站仍只读排除。
+	if !publishJobCanAckManualCMS(j) {
+		t.Error("正式站自动转载应参与后台手工发布对账")
+	}
+	retired := j
+	retired.FoodTalksSite = foodTalksSiteTest
+	if publishJobCanAckManualCMS(retired) {
+		t.Error("历史测试站自动转载不应参与后台手工发布对账")
 	}
 	if len(accountsForJob([]externalAccount{{ID: "rec1", Source: j.SourceName}}, j)) != 0 {
 		t.Error("不应外发")

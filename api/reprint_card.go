@@ -706,6 +706,8 @@ func appendReprintStatus(elements []any, j publishJob, state opsCardState, _ tim
 		action := "发布"
 		if j.PublicationAction == publishPublicationActionRepublish {
 			action = "重新发布"
+		} else if j.PublicationAction == publishPublicationActionManualCMS {
+			name, action = "", "在后台手动发布"
 		} else if j.AutoPublished {
 			name, action = "", "已自动发布"
 		} else if len(j.EditFields) > 0 || strings.TrimSpace(j.EditedBy) != "" {

@@ -1443,25 +1443,39 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 		var r reviewRefusal
 		if len(refusal) == 1 {
 			r = refusal[0]
-			r.note = strings.Join(strings.Fields(r.note), " ")
 		}
-		job, swapped, err := p.store.UpdateIf(jobID, func(j publishJob) bool {
-			return reviewedBy != publishStaleCleanupActor && j.Stage == publishStageAwaitingReview &&
-				j.flow().rejectVersionOK(j, expectedRiskVersion) && (!reprintOpsLine.owns(j) || r.validNote())
-		}, func(j *publishJob) {
-			j.rejectReview(reviewedBy, reviewedAt, optionalReason([]string{r.code}), r.note)
-		})
-		if err != nil {
-			return publishJob{}, err
-		}
-		if !swapped {
-			if job.Stage == publishStageAwaitingReview && reprintOpsLine.owns(job) && !r.validNote() {
-				return job, errReprintNote
-			}
-			return job, fmt.Errorf("任务当前阶段（%s）无法驳回：仅待审核任务可驳回", job.Stage)
-		}
-		p.schedulePublishNotification(job.ID)
+		return p.rejectWithRiskVersion(jobID, reviewedBy, "", expectedRiskVersion, r)
 	}
+	return p.store.ByID(jobID)
+}
+
+func (p *publishPipeline) rejectWithRiskVersion(jobID int64, reviewedBy, reviewedByName, expectedRiskVersion string, r reviewRefusal) (publishJob, error) {
+	if publishWorkersPaused() {
+		job, _ := p.store.ByID(jobID)
+		return job, errPublishWorkersPaused
+	}
+	reviewedAt := p.now().UTC().Format(time.RFC3339)
+	r.note = strings.Join(strings.Fields(r.note), " ")
+	actorName := strings.TrimSpace(reviewedByName)
+	job, swapped, err := p.store.UpdateIf(jobID, func(j publishJob) bool {
+		return reviewedBy != publishStaleCleanupActor && j.Stage == publishStageAwaitingReview &&
+			j.flow().rejectVersionOK(j, expectedRiskVersion) && (!reprintOpsLine.owns(j) || r.validNote())
+	}, func(j *publishJob) {
+		j.rejectReview(reviewedBy, reviewedAt, optionalReason([]string{r.code}), r.note)
+		if actorName != "" {
+			j.ReviewedByName = actorName
+		}
+	})
+	if err != nil {
+		return publishJob{}, err
+	}
+	if !swapped {
+		if job.Stage == publishStageAwaitingReview && reprintOpsLine.owns(job) && !r.validNote() {
+			return job, errReprintNote
+		}
+		return job, fmt.Errorf("任务当前阶段（%s）无法驳回：仅待审核任务可驳回", job.Stage)
+	}
+	p.schedulePublishNotification(job.ID)
 	return p.store.ByID(jobID)
 }
 

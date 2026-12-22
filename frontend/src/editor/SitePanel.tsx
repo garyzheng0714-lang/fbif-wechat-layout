@@ -78,7 +78,7 @@ export function SitePanels({
         )}
         <MetaCard site={site} view={view} readOnly={readOnly} />
         <SettingsCard ctl={ctl} state={state} site={site} view={view} readOnly={readOnly} defaultCollapsed />
-        {view.footer && <TrailerCard site={site} footer={view.footer} defaultCollapsed />}
+        {view.footer && <TrailerCard site={site} footer={view.footer} readOnly={readOnly} defaultCollapsed />}
       </>
     )
   }
@@ -182,17 +182,28 @@ function SettingsCard({
   )
 }
 
-function TrailerCard({ site, footer, defaultCollapsed = false }: { site: SiteEditor; footer: SiteFooterView; defaultCollapsed?: boolean }) {
+function TrailerCard({
+  site,
+  footer,
+  readOnly = false,
+  defaultCollapsed = false,
+}: {
+  site: SiteEditor
+  footer: SiteFooterView
+  readOnly?: boolean
+  defaultCollapsed?: boolean
+}) {
   const [open, setOpen] = useState(!defaultCollapsed)
   useEffect(() => {
     setOpen(!defaultCollapsed)
   }, [defaultCollapsed])
 
+  const editable = footer.editable && !readOnly
   const summary = footer.enabled ? '已开启' : '已关闭'
   const body = (
     <div className="ed-ft-trailer-body">
       <SettingsRow label="本文显示">
-        <Switch size="sm" aria-label="本文显示" checked={footer.enabled} disabled={!footer.editable} onChange={site.setFooterEnabled} />
+        <Switch size="sm" aria-label="本文显示" checked={footer.enabled} disabled={!editable} onChange={site.setFooterEnabled} />
       </SettingsRow>
       {footer.enabled && footer.missingAssets.length > 0 && (
         <Notice type="warning" title="有启用区块缺少图片素材">
@@ -200,7 +211,7 @@ function TrailerCard({ site, footer, defaultCollapsed = false }: { site: SiteEdi
         </Notice>
       )}
       {footer.enabled ? (
-        <Segments site={site} footer={footer} />
+        <Segments site={site} footer={footer} readOnly={readOnly} />
       ) : (
         <div className="ed-bottom-note">本篇不带底部拖尾，预览和复制都没有。</div>
       )}
@@ -276,6 +287,7 @@ function MetaCard({
                 {tag}
               </Tag>
             ))}
+            {readOnly && meta.tags.length === 0 && <span className="ed-confirm-muted">无标签</span>}
             {!readOnly && meta.tags.length < SITE_TAGS_MAX && (
               <Input className="ed-ft-tag-input" size="sm" value={draft} onChange={setDraft} onKeyDown={addTag} placeholder="添加标签" />
             )}
@@ -287,19 +299,20 @@ function MetaCard({
 }
 
 // 各段：提示声明钉在最前、不带把手（拖动只量带 data-drag-key 的），其余按把手拖动排序。
-function Segments({ site, footer }: { site: SiteEditor; footer: SiteFooterView }) {
+function Segments({ site, footer, readOnly = false }: { site: SiteEditor; footer: SiteFooterView; readOnly?: boolean }) {
   const drag = useDragSort((key, to) => site.moveSegment(key, to))
   const count = footer.segments.length
+  const editable = footer.editable && !readOnly
   return (
     <div className="ed-ft-segments" role="list" aria-label="拖尾模块" ref={drag.listRef}>
       {footer.tip && (
         <div className="ed-ft-segment" role="listitem">
-          <SegmentRow site={site} footer={footer} row={footer.tip} />
+          <SegmentRow site={site} footer={footer} row={footer.tip} readOnly={readOnly} />
         </div>
       )}
       {footer.segments.map((row, index) => (
         <div key={row.key} className={`ed-ft-segment ${drag.itemClass(row.key, index, count)}`} role="listitem" data-drag-key={row.key}>
-          <SegmentRow site={site} footer={footer} row={row} onGrip={footer.editable ? event => drag.start(row.key, index, event) : undefined} />
+          <SegmentRow site={site} footer={footer} row={row} readOnly={readOnly} onGrip={editable ? event => drag.start(row.key, index, event) : undefined} />
         </div>
       ))}
     </div>
@@ -310,14 +323,16 @@ function SegmentRow({
   site,
   footer,
   row,
+  readOnly = false,
   onGrip,
 }: {
   site: SiteEditor
   footer: SiteFooterView
   row: SiteSegmentView
+  readOnly?: boolean
   onGrip?: Parameters<typeof DragGrip>[0]['onPointerDown']
 }) {
-  const disabled = !footer.editable
+  const disabled = !footer.editable || readOnly
   const label = (
     <span className="ed-ft-segment-label">
       {onGrip ? <DragGrip onPointerDown={onGrip} /> : <span className="ed-grip-space" aria-hidden="true" />}
@@ -335,7 +350,7 @@ function SegmentRow({
         emptyLabel={false}
         disabled={disabled}
         onChange={ref => site.setImage(row.key, ref)}
-        onReset={image.overridden ? () => site.resetImage(row.key) : undefined}
+        onReset={!disabled && image.overridden ? () => site.resetImage(row.key) : undefined}
       />
     )
   } else if (row.bdCard) {

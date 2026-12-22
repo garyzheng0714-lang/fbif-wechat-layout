@@ -205,7 +205,7 @@ export function EditorPage({ channel, active }: { channel: 'mp' | 'ft'; active: 
       {active && channel === 'ft' && publish.enabled && (
         <>
           <SiteBodyEditor enabled={publish.canInlineEdit} contentRef={contentRef} scrollRef={scrollRef} onRecordEdit={publish.recordInlineEdit} />
-          {state.site && <SitePublishModals publish={publish} meta={state.site.meta} strategy={state.site.strategy} />}
+          {state.site && <SitePublishModals publish={publish} meta={state.site.meta} strategy={state.site.strategy} mobile={isMobile} />}
         </>
       )}
       {active && ready && feedbackOpen && (

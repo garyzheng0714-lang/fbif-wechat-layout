@@ -38,7 +38,7 @@ function ftCopyLabel(label: string): string {
 // 页面主动作：
 //   - 桌面端挂在顶栏右侧（红线 4）；手机端沉到底部拇指单手操作栏（2026-12-22 用户拍板方案 3），下拉菜单向上展开。
 //   - 公众号平台：维持「复制全文」主按钮，复制成功后显示粘贴目标入口；
-//   - FoodTalks（有发稿权限，自动转载与手动贴链接完全统一）：1 颗组合主按钮「发布到 FoodTalks | ⌄」（下拉只留「复制正文」）；
+//   - FoodTalks（有发稿权限）：手动贴链接显示组合主按钮「发布到 FoodTalks | ⌄」（下拉只留「复制正文」）；自动转载待审单在左侧配次按钮「不发」，已标不发/下线/关闭态只留次按钮「复制正文」；
 //   - FoodTalks（无发稿权限）：单颗干净蓝色主按钮「复制正文」（无下拉箭头、不在顶栏叠外链，复制成功后在顶部提示条提供「打开 FoodTalks 后台」）；
 //   - FoodTalks 发布成功后：切为「下线」（8 小时内）+「查看官网文章」（外链直达）。
 export function CopyActions({
@@ -89,17 +89,34 @@ export function CopyActions({
   // 还没有正文内容（空态）时，不出现发布和复制按钮，避免无意义灰按钮干扰视线。
   if (chrome.view !== 'article') return null
 
-  // 2. FoodTalks 有发稿权限编辑（自动转载与手动贴链接完全一致）：
-  //    优先显示「发布到 FoodTalks」，右侧下拉只提供「复制正文」
+  // 2. FoodTalks 有发稿权限编辑：
+  //    手动贴链接显示组合主按钮「发布到 FoodTalks | ⌄」；自动转载待审单加次按钮「不发」（阻断风险下仍可点不发）；
+  //    自动转载已不发/已下线/已关闭等非待审终态，收起发布按钮，只留次按钮「复制正文」。
   if (channel === 'ft' && publish?.enabled) {
     const job = publish.reprint
     const awaiting = !!job && job.stage === 'awaiting_review'
+    if (publish.isReprintMode && job && !awaiting) {
+      return (
+        <Button
+          size={btnSize}
+          variant="outlined"
+          block={mobile}
+          className={mobile ? 'ed-m-cta-btn' : undefined}
+          icon={<Icons.Copy />}
+          onClick={() => void publish.copyCurrentRich()}
+        >
+          复制正文
+        </Button>
+      )
+    }
+    const showReject = publish.isReprintMode && awaiting && job.can_reject
     const copyDisabled = publish.isReprintMode ? !job || publish.reprintLoading : locked
     const publishDisabled = publish.isReprintMode
       ? !awaiting || publish.hasBlockRisk || publish.reprintLoading
       : locked || publish.hasBlockRisk
     const showBlockTip = publish.hasBlockRisk && (publish.isReprintMode ? awaiting : !locked)
     const allDisabled = publishDisabled && copyDisabled
+    const publishLabel = mobile && showReject ? '发布文章' : '发布到 FoodTalks'
     const publishBtn = (
       <Button
         size={btnSize}
@@ -110,7 +127,7 @@ export function CopyActions({
         loading={publish.precheckLoading}
         onClick={() => void publish.openPublishConfirm()}
       >
-        发布到 FoodTalks
+        {publishLabel}
       </Button>
     )
     return (
@@ -118,6 +135,11 @@ export function CopyActions({
         {!mobile && !publish.isReprintMode && chrome.retry.visible && (
           <Button variant="outlined" icon={<Icons.Refresh />} loading={chrome.retry.busy} onClick={ctl.retryUpload}>
             重试上传
+          </Button>
+        )}
+        {showReject && (
+          <Button size={btnSize} variant="outlined" disabled={publish.reprintLoading} onClick={publish.openRejectModal}>
+            不发
           </Button>
         )}
         <span className={`lark-dropdown-button ed-split-primary${mobile ? ' ed-split-primary--mobile' : ''}${allDisabled ? ' is-disabled' : ''}`}>
