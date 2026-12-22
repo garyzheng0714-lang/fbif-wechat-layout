@@ -53,6 +53,7 @@ async function measure(page) {
     bar: await box(bar),
     text: await box(page.getByText(STAGE_TEXT)),
     percent: await box(page.getByText(/^\d+%$/)),
+    composer: await box(page.locator('.ed-composer-box')),
     input: await box(importBox(page)),
     upload: await box(page.getByRole('button', { name: '上传文件' })),
     bottom: await box(page.getByRole('region', { name: '底部区域' })),
@@ -70,17 +71,20 @@ async function measure(page) {
   };
 }
 
-test('进度行落在导入区里，与导入框、上传按钮左右对齐', async ({ browser }) => {
+test('进度行落在导入区里，与导入框对齐，上传按钮收在导入框内', async ({ browser }) => {
   const { context, page, release } = await holdImportAtImages(browser);
   const geo = await measure(page);
 
-  // 位置：在「上传文件」那一行下面、底部区域上面，左右不出导入框。
-  expect(geo.bar.y, '进度行在上传按钮下面').toBeGreaterThan(geo.upload.y + geo.upload.height);
+  // 上传文件按钮收在导入框底部内栏，进度行在导入框下面、底部区域上面，左右不出导入框。
+  expect(geo.upload.x, '上传按钮左边缘在导入框内').toBeGreaterThanOrEqual(geo.composer.x);
+  expect(geo.upload.x + geo.upload.width, '上传按钮右边缘不出导入框').toBeLessThanOrEqual(geo.composer.x + geo.composer.width);
+  expect(geo.upload.y, '上传按钮在输入区域下方').toBeGreaterThanOrEqual(geo.input.y + geo.input.height - 1);
+  expect(geo.upload.y + geo.upload.height, '上传按钮底边缘在导入框内').toBeLessThanOrEqual(geo.composer.y + geo.composer.height);
+  expect(geo.bar.y, '进度行在导入框下面').toBeGreaterThan(geo.composer.y + geo.composer.height);
   if (geo.bottom) expect(geo.bar.y + geo.bar.height, '进度行在底部区域上面').toBeLessThan(geo.bottom.y);
-  expect(Math.abs(geo.bar.x - geo.input.x), '进度条左边与导入框对齐').toBeLessThanOrEqual(1.5);
-  expect(Math.abs(geo.text.x - geo.input.x), '阶段文案左边与导入框对齐').toBeLessThanOrEqual(1.5);
-  expect(Math.abs(geo.upload.x - geo.input.x), '上传按钮左边与导入框对齐').toBeLessThanOrEqual(1.5);
-  expect(geo.percent.x + geo.percent.width, '百分比读数不出导入框右边').toBeLessThanOrEqual(geo.input.x + geo.input.width + 0.5);
+  expect(Math.abs(geo.bar.x - geo.composer.x), '进度条左边与导入框对齐').toBeLessThanOrEqual(1.5);
+  expect(Math.abs(geo.text.x - geo.composer.x), '阶段文案左边与导入框对齐').toBeLessThanOrEqual(1.5);
+  expect(geo.percent.x + geo.percent.width, '百分比读数不出导入框右边').toBeLessThanOrEqual(geo.composer.x + geo.composer.width + 0.5);
 
   // 自身不带背景（底色由左栏给），细条，文案一行。
   expect(geo.style.rowBg, '进度行不得自带背景色').toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
@@ -96,8 +100,8 @@ test('窄屏 390 无横向溢出，进度行仍在导入区里', async ({ browse
   const geo = await measure(page);
 
   expect(await horizontalOverflow(page), '窄屏不得横向溢出').toBeLessThanOrEqual(0);
-  expect(geo.bar.x, '窄屏进度条左边不出导入框').toBeGreaterThanOrEqual(geo.input.x - 0.5);
-  expect(geo.percent.x + geo.percent.width, '窄屏百分比不出导入框右边').toBeLessThanOrEqual(geo.input.x + geo.input.width + 0.5);
+  expect(geo.bar.x, '窄屏进度条左边不出导入框').toBeGreaterThanOrEqual(geo.composer.x - 0.5);
+  expect(geo.percent.x + geo.percent.width, '窄屏百分比不出导入框右边').toBeLessThanOrEqual(geo.composer.x + geo.composer.width + 0.5);
   expect(geo.style.textLines, '窄屏阶段文案一行').toBe(1);
 
   release();

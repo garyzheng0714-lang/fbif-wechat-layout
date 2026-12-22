@@ -3,7 +3,7 @@ import { Button, Icons, List, ListEmpty, ListItem, Notice, Textarea, Upload } fr
 import type { EditorController, EditorState } from './controller'
 import type { FeishuPanel } from './kernel'
 
-// 导入框：粘贴即排版（红线 32），`@` 搜飞书云文档，文件拖进来导入。
+// 导入框：粘贴即排版（红线 32），`@` 搜飞书云文档，文件拖进来或点底部内栏上传导入。
 // 框里的链接画成蓝色下划线：textarea 画不了局部样式，框后面垫一层排版一模一样的字，有链接时框自己的字透明。
 export function Composer({ ctl, state }: { ctl: EditorController; state: EditorState }) {
   const chrome = state.chrome!
@@ -56,30 +56,42 @@ export function Composer({ ctl, state }: { ctl: EditorController; state: EditorS
 
   return (
     <div className="ed-composer" onDragEnter={onDragEnter} onDragLeave={onDragLeave} onDropCapture={() => setDragging(false)}>
-      <div className={hasLinks ? 'ed-composer-input has-links' : 'ed-composer-input'}>
-        {hasLinks && (
-          <div className="ed-composer-links" ref={mirror} aria-hidden="true">
-            {segments.map((segment, i) => (segment.href ? <span className="ed-composer-link" key={i}>{segment.text}</span> : segment.text))}
-            {'​'}
-          </div>
-        )}
-        <Textarea
-          ref={textarea}
-          rows={6}
-          value={text}
-          placeholder="粘贴文章链接或正文，输入 @ 搜索飞书云文档"
-          aria-label="导入内容"
-          onChange={(value, event) => {
-            ctl.input(value)
-            // 粘贴里拿不到字（比如只有图）时浏览器照旧插进来：插完照样提交。
-            if ((event?.nativeEvent as InputEvent | undefined)?.inputType === 'insertFromPaste') ctl.submit()
-          }}
-          onPaste={onPaste}
-          onKeyDown={onKeyDown}
-          onScroll={event => {
-            if (mirror.current) mirror.current.scrollTop = event.currentTarget.scrollTop
-          }}
-        />
+      <div className="ed-composer-box">
+        <div className={hasLinks ? 'ed-composer-input has-links' : 'ed-composer-input'}>
+          {hasLinks && (
+            <div className="ed-composer-links" ref={mirror} aria-hidden="true">
+              {segments.map((segment, i) => (segment.href ? <span className="ed-composer-link" key={i}>{segment.text}</span> : segment.text))}
+              {'​'}
+            </div>
+          )}
+          <Textarea
+            ref={textarea}
+            rows={5}
+            value={text}
+            placeholder="粘贴文章链接或正文，输入 @ 搜索飞书云文档"
+            aria-label="导入内容"
+            onChange={(value, event) => {
+              ctl.input(value)
+              // 粘贴里拿不到字（比如只有图）时浏览器照旧插进来：插完照样提交。
+              if ((event?.nativeEvent as InputEvent | undefined)?.inputType === 'insertFromPaste') ctl.submit()
+            }}
+            onPaste={onPaste}
+            onKeyDown={onKeyDown}
+            onScroll={event => {
+              if (mirror.current) mirror.current.scrollTop = event.currentTarget.scrollTop
+            }}
+          />
+        </div>
+        <div className="ed-composer-bar">
+          <Upload accept={chrome.formats.join(',')} onSelect={files => ctl.uploadFiles(files)}>
+            <Button size="sm" variant="outlined" icon={<Icons.Upload />}>
+              上传文件
+            </Button>
+          </Upload>
+          <Button size="sm" variant="outlined" icon={<Icons.AtSign />} onClick={ctl.openFeishu}>
+            飞书云文档
+          </Button>
+        </div>
       </div>
       {state.feishu.panel && <FeishuResults ctl={ctl} panel={state.feishu.panel} />}
       {dragging && (

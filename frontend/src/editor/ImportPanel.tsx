@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { Avatar, Button, Icons, Loading, Notice, Progress, Radio, RadioGroup, Select, Upload, UploadFileList, type SelectOption } from 'lark-design'
+import { Avatar, Button, Icons, Loading, Notice, Progress, Radio, RadioGroup, Select, UploadFileList, type SelectOption } from 'lark-design'
 import { AccountAvatarButton, useAccountMenu } from '../app/App'
 import { BottomPanel } from './BottomPanel'
 import { CheckCard } from './CheckCard'
@@ -53,10 +53,7 @@ export function ImportPanel({ ctl, state, channel, publish, onOpenFeedback }: Pr
         ) : collapsed ? (
           <SiteImportSummary ctl={ctl} imported={site!.imported!} />
         ) : (
-          <>
-            <Composer ctl={ctl} state={state} />
-            <ImportActions ctl={ctl} state={state} />
-          </>
+          <Composer ctl={ctl} state={state} />
         )}
         {state.feishu.selection && (
           <UploadFileList
@@ -113,7 +110,7 @@ export function ImportPanel({ ctl, state, channel, publish, onOpenFeedback }: Pr
         <div className="ed-aside-foot">
           <AccountAvatarButton />
           {onOpenFeedback && (
-            <Button size="sm" variant="outlined" icon={<Icons.MessageText />} onClick={onOpenFeedback}>
+            <Button size="md" variant="outlined" icon={<Icons.MessageText />} onClick={onOpenFeedback}>
               反馈
             </Button>
           )}
@@ -160,24 +157,6 @@ function AccountRow({ ctl, state }: Props) {
           ))}
         </RadioGroup>
       )}
-    </div>
-  )
-}
-
-// 导入框下面一行：上传文件、飞书云文档，右边一句「粘贴后自动排版」（红线 32：不设提交按钮）。
-function ImportActions({ ctl, state }: { ctl: EditorController; state: EditorState }) {
-  const chrome = state.chrome!
-  return (
-    <div className="ed-import-actions">
-      <Upload accept={chrome.formats.join(',')} onSelect={files => ctl.uploadFiles(files)}>
-        <Button variant="outlined" icon={<Icons.Upload />}>
-          上传文件
-        </Button>
-      </Upload>
-      <Button variant="outlined" icon={<Icons.AtSign />} onClick={ctl.openFeishu}>
-        飞书云文档
-      </Button>
-      <span className="ed-import-hint">{state.feishu.capable ? '粘贴后自动排版' : '飞书文档需飞书登录'}</span>
     </div>
   )
 }

@@ -467,3 +467,25 @@ it('FoodTalks 导入来源号为 FBIF食品创新展 自动命中项目推文，
   await waitFor(() => expect(within(trailer).getByRole('switch', { name: '加入微信群' }).getAttribute('aria-checked')).toBe('false'))
   expect(engine.rerenderWithStatus).toHaveBeenCalled()
 })
+
+it('左下角账号入口展示姓名而不止头像，点击向上弹出完整身份信息与操作菜单', async () => {
+  history.replaceState(null, '', '/ft/ft-default')
+  const adminUser = {
+    ...user,
+    name: '郑测试',
+    email: 'zheng@fbif.com',
+    role: 'super_admin',
+    capabilities: { ...user.capabilities, rule_admin: true, rule_super_admin: true },
+  }
+  render(<UserContext.Provider value={adminUser}><App /></UserContext.Provider>)
+  await screen.findByRole('textbox', { name: '导入内容' })
+
+  const trigger = screen.getByRole('button', { name: '郑测试' })
+  expect(trigger.textContent).toContain('郑测试')
+
+  fireEvent.click(trigger)
+  expect(await screen.findByText('超级管理员')).toBeTruthy()
+  expect(screen.getByText('zheng@fbif.com')).toBeTruthy()
+  expect(screen.getByRole('menuitem', { name: '规则后台' })).toBeTruthy()
+  expect(screen.getByRole('menuitem', { name: '退出登录' })).toBeTruthy()
+})

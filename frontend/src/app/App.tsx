@@ -1,8 +1,7 @@
 import { Suspense, createContext, lazy, use, useState, type ReactNode } from 'react'
-import { Avatar, Button, Dropdown, Loading, Shell, type MenuProps } from 'lark-design'
+import { Avatar, Button, Icons, Loading, Menu, Popover, Shell, Tag, type MenuProps } from 'lark-design'
 import { EditorPage } from '../editor/EditorPage'
 import { authSession } from '../lib/auth'
-import { overlayTrigger } from '../lib/overlay-trigger'
 import { navigate, openSection, useRoute } from '../lib/route'
 import { AgentConnect } from './AgentConnect'
 import { adminSectionsFor } from './nav'
@@ -18,39 +17,78 @@ export const useActionSlot = () => use(ActionSlot)
 export interface AccountMenuData {
   name: string
   avatar?: string
+  email?: string
+  role?: string
   menu: MenuProps
 }
 
 const AccountMenuContext = createContext<AccountMenuData | null>(null)
 export const useAccountMenu = () => use(AccountMenuContext)
 
-/** 编辑器左栏底角的用户头像菜单：向上展开「规则后台 / 接入智能体 / 授权飞书云文档 / 退出登录」。 */
+/** 编辑器左栏底角的用户入口：直接展示头像与姓名，点击向上弹出身份信息及操作菜单。 */
 export function AccountAvatarButton() {
   const account = useAccountMenu()
+  const [open, setOpen] = useState(false)
   if (!account) return null
+  const initial = account.name.slice(0, 1)
   return (
-    <Dropdown menu={account.menu} trigger="click" placement="topLeft">
-      {overlayTrigger(
-        'ed-account-trigger',
-        account.name,
-        <Button
-          variant="icon"
-          shape="circle"
-          className="ed-account-avatar-btn"
-          aria-label={account.name}
-          icon={
-            <Avatar size={28} shape="circle" src={account.avatar}>
-              {account.name.slice(0, 1)}
+    <Popover
+      open={open}
+      onOpenChange={setOpen}
+      trigger="click"
+      placement="topLeft"
+      mode="pure"
+      content={
+        <div className="ed-account-popover">
+          <div className="ed-account-popover-head">
+            <Avatar size={32} shape="circle" src={account.avatar}>
+              {initial}
             </Avatar>
-          }
-        />,
-      )}
-    </Dropdown>
+            <div className="ed-account-popover-meta">
+              <div className="ed-account-popover-title">
+                <span className="ed-account-popover-name">{account.name}</span>
+                {account.role && (
+                  <Tag size="sm" color="blue">
+                    {account.role}
+                  </Tag>
+                )}
+              </div>
+              {account.email && <div className="ed-account-popover-email">{account.email}</div>}
+            </div>
+          </div>
+          <Menu
+            {...account.menu}
+            className="ed-account-popover-menu"
+            onClick={(key, event) => {
+              setOpen(false)
+              account.menu.onClick?.(key, event)
+            }}
+          />
+        </div>
+      }
+    >
+      <Button
+        variant="outlined"
+        size="md"
+        className="ed-account-avatar-btn"
+        aria-label={account.name}
+        aria-haspopup="menu"
+        icon={<Icons.ChevronsUpDown />}
+        iconPosition="end"
+      >
+        <span className="ed-account-chip">
+          <Avatar size={20} shape="circle" src={account.avatar}>
+            {initial}
+          </Avatar>
+          <span className="ed-account-chip-name">{account.name}</span>
+        </span>
+      </Button>
+    </Popover>
   )
 }
 
 /**
- * 整页外壳：没有侧边栏，编辑页顶栏右上角只放发布/复制动作按钮（空态留白），头像菜单收在编辑页左栏左下角；
+ * 整页外壳：没有侧边栏，编辑页顶栏右上角只放发布/复制动作按钮（空态留白），账号入口收在编辑页左栏左下角；
  * 后台页没有编辑左栏，顶栏保留头像菜单用于退出或接入智能体。
  */
 function AppShell({ isAdmin, children }: { isAdmin: boolean; children: ReactNode }) {
@@ -73,9 +111,12 @@ function AppShell({ isAdmin, children }: { isAdmin: boolean; children: ReactNode
     // 退完去登录页（登录中心连不上也去），登回来回到这一页
     else if (key === 'logout') await auth.logoutSession()
   }
+  const roleLabel = user.role === 'super_admin' ? '超级管理员' : user.role === 'admin' ? '管理员' : undefined
   const account: AccountMenuData = {
     name: user.name,
     avatar: user.avatar_url,
+    email: user.email,
+    role: roleLabel,
     menu: { items: menuItems, onClick: key => void onMenu(key) },
   }
 

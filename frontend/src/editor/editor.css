@@ -59,14 +59,81 @@
   gap: 12px;
 }
 
-.ed-account-trigger {
-  display: inline-flex;
+.ed-account-avatar-btn.lark-button {
+  min-width: 0;
+  max-width: 220px;
 }
 
-.ed-account-avatar-btn.lark-button {
-  width: 32px;
-  height: 32px;
-  padding: 0;
+.ed-account-avatar-btn .lark-button__icon-inline-end {
+  color: var(--lark-icon-n3);
+}
+
+.ed-account-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ed-account-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 20px;
+}
+
+.ed-account-popover {
+  min-width: 216px;
+}
+
+.ed-account-popover-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--lark-line-divider-default);
+}
+
+.ed-account-popover-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ed-account-popover-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ed-account-popover-name {
+  color: var(--lark-text-title);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ed-account-popover-email {
+  color: var(--lark-text-caption);
+  font-size: 12px;
+  line-height: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ed-account-popover-menu.lark-menu-normal {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background-color: transparent;
+  padding: 4px 0;
 }
 
 @media (max-width: 767.98px) {
@@ -119,20 +186,49 @@
   white-space: nowrap;
 }
 
-/* 导入框 */
+/* 导入框：文字输入与上传/飞书云文档入口收在同一个圆角边框里 */
 .ed-composer {
   position: relative;
+}
+
+.ed-composer-box {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--lark-line-border-component);
+  border-radius: 8px;
+  background-color: var(--lark-bg-body);
+  transition: border-color 0.1s linear;
+}
+
+.ed-composer-box:hover,
+.ed-composer-box:focus-within {
+  border-color: var(--lark-primary-pri-500);
 }
 
 .ed-composer-input {
   position: relative;
   z-index: 0;
-  border-radius: 6px;
-  background-color: var(--lark-bg-body);
+  border-radius: 8px 8px 0 0;
 }
 
 .ed-composer-input .lark-textarea {
   vertical-align: top;
+}
+
+.ed-composer-box .lark-textarea textarea {
+  border: 0;
+  border-radius: 8px 8px 0 0;
+  background-color: transparent;
+  padding: 10px 10px 4px;
+  resize: none;
+}
+
+.ed-composer-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px 10px;
+  cursor: default;
 }
 
 /* 框里有链接：框的字透明，看到的是框后面垫着的同排版的字，链接蓝色下划线。 */
@@ -192,20 +288,6 @@
 .ed-feishu-detail {
   color: var(--lark-text-caption);
   font-size: 12px;
-}
-
-.ed-import-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.ed-import-hint {
-  margin-left: auto;
-  color: var(--lark-text-caption);
-  font-size: 12px;
-  line-height: 20px;
-  white-space: nowrap;
 }
 
 .ed-progress {

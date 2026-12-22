@@ -114,3 +114,14 @@ it('点删除弹出二次确认时，按钮上的提示收起来', async () => {
   await user.click(screen.getByRole('button', { name: '删除' }))
   expect(remove).toHaveBeenCalledWith('c0')
 })
+
+it('导入框内收上传文件与飞书云文档，不显示「粘贴后自动排版」提示语', () => {
+  const { container } = render(<ImportPanel ctl={ctl} state={stateWith({})} channel="ft" />)
+  expect(screen.queryByText('粘贴后自动排版')).toBeNull()
+  expect(screen.queryByText('飞书文档需飞书登录')).toBeNull()
+  const box = container.querySelector('.ed-composer-box')
+  expect(box).toBeTruthy()
+  expect(box?.contains(screen.getByRole('textbox', { name: '导入内容' }))).toBe(true)
+  expect(box?.contains(screen.getByRole('button', { name: '上传文件' }))).toBe(true)
+  expect(box?.contains(screen.getByRole('button', { name: '飞书云文档' }))).toBe(true)
+})
