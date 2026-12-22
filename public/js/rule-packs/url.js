@@ -1,7 +1,8 @@
 // rule-packs/url.js — 渠道路径解析，地址栏路由只经这里。
 // 渠道路径形如 <BASE>mp/<packId> 或 <BASE>ft/<packId>（BASE 见 ../site-base.js：根上是 /，挂在 /layout/ 下就带上它）。
 
-import { BASE } from '../site-base.js';
+const assetQuery = new URL(import.meta.url).search;
+const { BASE } = await import('../site-base.js' + assetQuery);
 
 const KNOWN_CHANNELS = Object.freeze(new Set(['mp', 'ft']));
 

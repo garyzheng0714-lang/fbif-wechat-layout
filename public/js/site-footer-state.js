@@ -2,8 +2,9 @@
 //
 // 编辑器把 states 放进本篇草稿。旧本机缓存只用于显式读取或清理，不参与文章级助手。
 
-import { resolveSitePreset, presetDefaultShowTip, sanitizeSiteOverride } from './blocks/block-merge.js';
-import { SITE_BOTTOM_BLOCKS_DEFAULT } from './footer-segments-defaults.js';
+const assetQuery = new URL(import.meta.url).search;
+const { resolveSitePreset, presetDefaultShowTip, sanitizeSiteOverride } = await import('./blocks/block-merge.js' + assetQuery);
+const { SITE_BOTTOM_BLOCKS_DEFAULT } = await import('./footer-segments-defaults.js' + assetQuery);
 
 export const FOOTER_LEGACY_STORAGE_KEYS = Object.freeze({
   enabled: 'ft.footer.enabled',

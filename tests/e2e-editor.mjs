@@ -117,8 +117,8 @@ export async function chooseAccount(page, accountName) {
   await page.getByText(accountName, { exact: true }).last().click();
 }
 
-/** 顶栏右上角的头像按钮（名字就是登录的人名），点开是头像菜单。 */
-export const avatarButton = page => page.getByRole('banner').getByRole('button').last();
+/** 编辑器左栏左下角的用户头像按钮（后台页在顶栏右上角），点开是头像菜单。 */
+export const avatarButton = page => page.locator('.ed-aside-foot .ed-account-avatar-btn, .lark-shell-topnav__account').first();
 
 /**
  * 进规则后台的某一页（账号、排版规则、素材库、发布链路、失败任务）：

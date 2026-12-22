@@ -2,7 +2,8 @@
 // 【生成文件】由 `go run . -emit-registry`（npm run gen:registry）从 api/account_catalog.go 生成，请勿手改。
 // 账号元数据唯一真相在 accountCatalog()；改账号后跑 npm run gen:registry，启动期一致性校验兜底。
 
-import { parsePath } from './url.js';
+const assetQuery = new URL(import.meta.url).search;
+const { parsePath } = await import('./url.js' + assetQuery);
 
 export const DEFAULT_RULE_PACK_ID = 'fbif';
 

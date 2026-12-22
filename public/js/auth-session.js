@@ -6,7 +6,8 @@
 // 飞书登录了还没授权云文档的，接着自动去授权（autoGrantFeishu）。
 // 挂在 work.fbif.com/layout/ 下时登录中心的路径也在这段路径下（/layout/auth/login、/layout/api/me）：都拿 BASE 拼（同模板）。
 
-import { BASE } from './site-base.js';
+const assetQuery = new URL(import.meta.url).search;
+const { BASE } = await import('./site-base.js' + assetQuery);
 
 // authFetch 调本项目接口都走它（模板的 api()）：401 时去登录，不往下走（返回的 Promise 不再落定）。
 export async function authFetch(input, init = {}, {

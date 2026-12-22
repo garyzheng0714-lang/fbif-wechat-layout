@@ -227,7 +227,7 @@ export function createSiteEditor(deps: SiteDeps) {
   const defaultAuthor = () => deps.pack().previewAccountName || deps.pack().accountName || ''
 
   let meta: SiteMeta = { title: '', author: defaultAuthor(), summary: '', tags: [...SITE_DEFAULT_TAGS] }
-  const dirty = { title: false, author: false, summary: false, tags: false }
+  const dirty = { title: false, author: false, summary: false, tags: false, strategy: false }
   let metaPayload: unknown = null
   let strategy: SiteStrategy = 'original'
   let provenanceDecided = false
@@ -504,7 +504,7 @@ export function createSiteEditor(deps: SiteDeps) {
 
   function resetMeta(next: SiteStrategy) {
     metaPayload = null
-    dirty.title = dirty.author = dirty.summary = dirty.tags = false
+    dirty.title = dirty.author = dirty.summary = dirty.tags = dirty.strategy = false
     meta = { title: '', author: defaultAuthor(), summary: '', tags: [...SITE_DEFAULT_TAGS] }
     strategy = next
     provenanceDecided = false
@@ -762,6 +762,34 @@ export function createSiteEditor(deps: SiteDeps) {
     },
 
     // ---- 文章信息 ----
+    isDirty(field: 'title' | 'author' | 'summary' | 'tags' | 'strategy') {
+      return dirty[field]
+    },
+    /** AI 预填或来源摘要回填：只补用户尚未手动修改过的字段，不置脏标。 */
+    applyPrefill(patch: { summary?: string; tags?: string[]; strategy?: SiteStrategy }) {
+      let changed = false
+      let strategyChanged = false
+      if (patch.summary && !dirty.summary && !meta.summary.trim()) {
+        meta = { ...meta, summary: patch.summary.slice(0, SITE_SUMMARY_MAX) }
+        changed = true
+      }
+      if (Array.isArray(patch.tags) && patch.tags.length > 0 && !dirty.tags) {
+        meta = { ...meta, tags: normalizeSiteTags(patch.tags) }
+        changed = true
+      }
+      if (patch.strategy && !dirty.strategy && patch.strategy !== strategy) {
+        strategy = patch.strategy
+        provenanceDecided = false
+        panel = null
+        strategyChanged = true
+        changed = true
+      }
+      if (strategyChanged) {
+        deps.sync(false)
+        void deps.engine()?.setArticleRepost(strategy === 'repost')
+      }
+      if (changed) publish()
+    },
     setTitle(title: string) {
       dirty.title = true
       meta = { ...meta, title }
@@ -784,6 +812,7 @@ export function createSiteEditor(deps: SiteDeps) {
       publish()
     },
     setStrategy(next: SiteStrategy) {
+      dirty.strategy = true
       if (next === strategy) return
       strategy = next
       provenanceDecided = false

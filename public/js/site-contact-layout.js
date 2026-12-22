@@ -2,9 +2,10 @@
 // 只处理 behavior.params.site_variant=ft-series 的系列网站包：联系信息块居中，组内紧凑。
 
 // 规则读取/正则/文本助手共享实现收敛到 rule-behavior-utils.js（架构体检 S6，勿再本地复制）。
-import {
+const assetQuery = new URL(import.meta.url).search;
+const {
   behaviorRegex, elemText, stripSectionPrefix, hasSectionPrefix, isSeriesSiteConfig,
-} from './rule-behavior-utils.js';
+} = await import('./rule-behavior-utils.js' + assetQuery);
 
 function allVisibleRunsBold(runs) {
   const visible = (runs || []).filter(r => r && (r.type === 'txt' || r.type === 'link') && String(r.text || '').trim());

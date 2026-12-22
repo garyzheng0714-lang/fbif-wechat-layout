@@ -6,19 +6,19 @@
 // Used by: public/js/editor-session.js (injects into footer before render + copy)
 //          public/js/more-articles-editor.js (editor card panel)
 
-import { getActiveRuleConfig, getRuleNumber } from './rule-presets.js';
-import {
+import { fetchWithTimeout } from './fetch-timeout.js';
+
+const assetQuery = new URL(import.meta.url).search;
+const { getActiveRuleConfig, getRuleNumber } = await import('./rule-presets.js' + assetQuery);
+const {
   emptyMoreArticleCard,
   hasMoreArticleCardContent,
   moreArticleCardsForRule,
   normalizeMoreArticleDefaultCard,
-} from './more-articles-config.js';
-import { getRulePackByPath, DEFAULT_RULE_PACK_ID } from './rule-packs/registry.js';
-import { fetchWithTimeout } from './fetch-timeout.js';
-import { authFetch } from './auth-session.js';
-import { BASE } from './site-base.js';
-
-const assetQuery = new URL(import.meta.url).search;
+} = await import('./more-articles-config.js' + assetQuery);
+const { getRulePackByPath, DEFAULT_RULE_PACK_ID } = await import('./rule-packs/registry.js' + assetQuery);
+const { authFetch } = await import('./auth-session.js' + assetQuery);
+const { BASE } = await import('./site-base.js' + assetQuery);
 const { isMmbizUrl, isBitmapDataImageUrl } = await import('./copy-images.js' + assetQuery);
 
 const LS_KEY = 'more_articles_v1';

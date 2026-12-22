@@ -1,7 +1,8 @@
-import { authFetch, feishuGrantURL } from './auth-session.js';
+const assetQuery = new URL(import.meta.url).search;
+const { authFetch, feishuGrantURL } = await import('./auth-session.js' + assetQuery);
 import { createImportProgressTracker } from './import-progress.js';
-import { BASE, stripBuildVersionSearch } from './site-base.js';
-import { EDITOR_EVENTS } from './events.js';
+const { BASE, stripBuildVersionSearch } = await import('./site-base.js' + assetQuery);
+const { EDITOR_EVENTS } = await import('./events.js' + assetQuery);
 
 const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const FEISHU_DOCUMENT_HOST_SUFFIXES = ['feishu.cn', 'larkoffice.com', 'larksuite.com'];

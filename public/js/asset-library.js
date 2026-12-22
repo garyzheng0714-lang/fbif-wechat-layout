@@ -1,10 +1,11 @@
 // asset-library.js — resolve structured asset references in rule modules.
 // Kept standalone so renderers can use asset ids without importing each other.
 
-import { siteURL } from './site-base.js';
+const assetQuery = new URL(import.meta.url).search;
+const { siteURL } = await import('./site-base.js' + assetQuery);
 import { FOODTALKS_SITE_ACCOUNT_ID, FOODTALKS_SERIES_SITE_ACCOUNT_ID } from './rule-defaults.gen.js';
 import { defaultAssetsForScope } from './asset-library-defaults.js';
-import { pickActivePreset, resolveBlocks, resolveSitePreset, sanitizeSiteOverride, flattenFields } from './blocks/block-merge.js';
+const { pickActivePreset, resolveBlocks, resolveSitePreset, sanitizeSiteOverride, flattenFields } = await import('./blocks/block-merge.js' + assetQuery);
 
 const siteScopes = new Set([FOODTALKS_SITE_ACCOUNT_ID, FOODTALKS_SERIES_SITE_ACCOUNT_ID]);
 

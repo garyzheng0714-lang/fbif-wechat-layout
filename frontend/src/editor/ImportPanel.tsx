@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import { Avatar, Button, Icons, Loading, Notice, Progress, Radio, RadioGroup, Select, Upload, UploadFileList, type SelectOption } from 'lark-design'
+import { AccountAvatarButton, useAccountMenu } from '../app/App'
 import { BottomPanel } from './BottomPanel'
 import { CheckCard } from './CheckCard'
 import { Composer } from './Composer'
@@ -17,6 +18,7 @@ type Props = {
 
 // 左栏：账号和载体、导入框（FoodTalks 导入后收成一行）、导入进度和提示、底部区域、AI 校对（FoodTalks 换成文章顶部信息、底部拖尾）、底部反馈入口。
 export function ImportPanel({ ctl, state, channel, publish, onOpenFeedback }: Props) {
+  const accountMenu = useAccountMenu()
   const chrome = state.chrome!
   const progress = chrome.progress
   const site = channel === 'ft' ? state.site : null
@@ -107,11 +109,14 @@ export function ImportPanel({ ctl, state, channel, publish, onOpenFeedback }: Pr
         {mp && state.mp?.check && <CheckCard actions={mp.check} check={state.mp.check} />}
         {site && <SitePanels ctl={ctl} state={state} view={site} publish={publish} />}
       </div>
-      {onOpenFeedback && (
+      {(accountMenu || onOpenFeedback) && (
         <div className="ed-aside-foot">
-          <Button size="sm" variant="outlined" icon={<Icons.MessageText />} onClick={onOpenFeedback}>
-            反馈
-          </Button>
+          <AccountAvatarButton />
+          {onOpenFeedback && (
+            <Button size="sm" variant="outlined" icon={<Icons.MessageText />} onClick={onOpenFeedback}>
+              反馈
+            </Button>
+          )}
         </div>
       )}
     </div>

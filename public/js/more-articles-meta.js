@@ -1,6 +1,7 @@
 import { fetchWithTimeout } from './fetch-timeout.js';
-import { authFetch } from './auth-session.js';
-import { BASE } from './site-base.js';
+const assetQuery = new URL(import.meta.url).search;
+const { authFetch } = await import('./auth-session.js' + assetQuery);
+const { BASE } = await import('./site-base.js' + assetQuery);
 
 export function isValidMoreArticleUrl(value) {
   const url = String(value || '').trim();

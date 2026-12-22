@@ -1,6 +1,7 @@
 // 原号排版在不同来源间差别很大。词表只提供线索，删改还要看位置、相邻内容和链接。
-import { hasLinkRun, isNearTail } from './heading-detect.js';
-import { elemText } from './rule-behavior-utils.js';
+const assetQuery = new URL(import.meta.url).search;
+const { hasLinkRun, isNearTail } = await import('./heading-detect.js' + assetQuery);
+const { elemText } = await import('./rule-behavior-utils.js' + assetQuery);
 import { SITE_BEHAVIOR } from './rule-defaults.gen.js';
 
 const plain = e => elemText(e).replace(/[\u200b-\u200f\u2060\ufeff]/g, '').trim();

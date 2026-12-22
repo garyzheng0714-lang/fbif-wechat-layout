@@ -1,7 +1,8 @@
 // 把当前规则（扁平参数 + 行为 + 模块开关）拼成排版引擎的渲染配置（RenderContext.engineConfig，见 render-context.js）。
 // 编辑器（frontend/src/editor/controller.ts）拿页面上的现状调；接口排版（render-service/layout.mjs）拿「新导入、没手改过」的状态调，
 // 两边因此逐字一样。
-import { pickActivePreset } from './blocks/block-merge.js';
+const assetQuery = new URL(import.meta.url).search;
+const { pickActivePreset } = await import('./blocks/block-merge.js' + assetQuery);
 
 // 公众号：扁平参数 + 服务端行为；页脚由模板按 bottom_blocks 自己出。
 export function mpEngineConfig({ flat, behavior }) {

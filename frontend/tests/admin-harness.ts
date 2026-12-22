@@ -85,7 +85,7 @@ async function respond(input: RequestInfo | URL, init: RequestInit): Promise<Res
 }
 
 // 内核在前端目录外、路径里有中文：拼出来的绝对路径 vite 取不到，交给 glob 在转换时就解析好（只登记，用到才加载）。
-const kernelModules = import.meta.glob('../../public/js/**/*.js')
+const kernelModules = import.meta.glob('../../public/js/**/*.{js,mjs}')
 
 /** 替换 lib/kernel 的 kernel()：直接取仓库里的内核模块。 */
 export function kernelFromPublic<T>(path: string): Promise<T> {

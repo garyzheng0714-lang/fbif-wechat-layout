@@ -3,10 +3,11 @@
 // default flat config used by callers and tests. Server-only modules (for
 // example fbif_footer) still live behind /api/rules and use code fallbacks.
 
-import {
+const assetQuery = new URL(import.meta.url).search;
+const {
   SYSTEM_DEFAULT_RECOMMENDED_CARDS,
   normalizeMoreArticleDefaultCards,
-} from './more-articles-config.js';
+} = await import('./more-articles-config.js' + assetQuery);
 import { FBIF_CONFIG, RULE_FIELD_LIMITS } from './rule-defaults.gen.js';
 
 // 取值范围和默认值取 Go 内置规则（FBIF）；名称、步长、控件只在网页。

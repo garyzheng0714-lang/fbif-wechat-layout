@@ -108,8 +108,7 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
 
       await expect(emptyState(page)).toBeVisible();
       await expect(previewBody(page)).toBeHidden();
-      await expect(copyButton(page)).toBeVisible();
-      await expect(copyButton(page), '还没有文章时复制键不能点').toBeDisabled();
+      await expect(copyButton(page), '还没有文章时不显示复制键').toHaveCount(0);
       await expect(page.getByRole('button', { name: '上传文件' })).toBeVisible();
 
       const result = await captureAndCheck(page, '1-empty-state', bp);
@@ -289,10 +288,11 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
       await expect(page).toHaveURL(`${BASE}/ft/ft-default`);
       // 旧页面的渠道 tab 已随两层切换器删掉（红线 2）：认左栏第一行的账号是网站账号。
       await expect(currentAccount(page, SITE_ACCOUNT_NAME), '左栏第一行是网站账号').toBeVisible();
-      await expect(page.getByRole('region', { name: '文章顶部信息' }), 'FoodTalks 编辑页左栏有文章顶部信息').toBeVisible();
-      await expect(page.getByRole('region', { name: '文章底部拖尾' })).toBeVisible();
+      await expect(page.getByRole('region', { name: '文章顶部信息' }), '未排版空态不展示文章顶部信息干扰导入').toHaveCount(0);
+      await expect(page.getByRole('button', { name: /排版设置/ }), '未排版空态不展示排版设置').toHaveCount(0);
+      await expect(page.getByRole('button', { name: /文章底部拖尾/ }), '未排版空态不展示文章底部拖尾').toHaveCount(0);
       await expect(emptyState(page)).toBeVisible();
-      await expect(copyButton(page), '还没有文章时复制键不能点').toBeDisabled();
+      await expect(copyButton(page), '还没有文章时不显示复制键').toHaveCount(0);
       await expect(moreCopyButton(page), '无发稿权限的网站编辑页不再展示多余下拉键').toHaveCount(0);
 
       const result = await captureAndCheck(page, '8-site-channel', bp);
@@ -483,7 +483,10 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
       const page = await context.newPage();
       await openEditor(page, '/ft/ft-default');
 
-      await expect(copyButton(page)).toHaveAccessibleName('复制正文');
+      await expect(copyButton(page), `[${bp.name}] 空态不显示复制按钮`).toHaveCount(0);
+      await importBox(page).fill('一段用于校验按钮几何的正文。');
+      await importBox(page).press('ControlOrMeta+Enter');
+      await expect(copyButton(page)).toHaveAccessibleName('复制正文', { timeout: 15000 });
       await expect(moreCopyButton(page), `[${bp.name}] 无发稿权限不再显示多余下拉箭头`).toHaveCount(0);
       const primary = await copyButton(page).boundingBox();
       expect(primary.x + primary.width, `[${bp.name}] 复制按钮不出屏`).toBeLessThanOrEqual(bp.width);

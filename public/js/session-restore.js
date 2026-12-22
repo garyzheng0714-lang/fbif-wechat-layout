@@ -2,8 +2,9 @@
 // channel/account/document and carry rule/build fingerprints, so a snapshot
 // from another account or an older renderer can never be restored silently.
 
-import { parsePath } from './rule-packs/url.js';
-import { EDITOR_EVENTS } from './events.js';
+const assetQuery = new URL(import.meta.url).search;
+const { parsePath } = await import('./rule-packs/url.js' + assetQuery);
+const { EDITOR_EVENTS } = await import('./events.js' + assetQuery);
 
 const DRAFT_KEY_PREFIX = 'fbif_draft:';
 const INDEX_KEY_PREFIX = 'fbif_draft_index:';

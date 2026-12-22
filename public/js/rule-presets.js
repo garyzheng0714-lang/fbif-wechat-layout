@@ -2,36 +2,38 @@
 // The normal editor keeps a local fallback; the admin panel can persist the
 // same rule object to the Go server as named presets. Editable field facts live
 // in rule-document.js.
-import { DEFAULT_BEHAVIOR, normalizeRuleBehavior } from './rule-behavior.js';
 import { fetchWithTimeout } from './fetch-timeout.js';
-import { authFetch } from './auth-session.js';
+import {
+  FOODTALKS_SITE_ACCOUNT_ID,
+  SITE_RULE_FALLBACK,
+  STRUCTURED_RULE_MODULES as STRUCTURED_RULE_MODULE_LIST,
+} from './rule-defaults.gen.js';
 
-import {
+const assetQuery = new URL(import.meta.url).search;
+const { DEFAULT_BEHAVIOR, normalizeRuleBehavior } = await import('./rule-behavior.js' + assetQuery);
+const { authFetch } = await import('./auth-session.js' + assetQuery);
+const {
   normalizeMoreArticleDefaultCards,
-} from './more-articles-config.js';
-import { isValidMoreArticleUrl } from './more-articles-meta.js';
-import { RULE_PACKS } from './rule-packs/registry.js';
-export {
-  DEFAULT_RULE_CONFIG,
-  FIELD_BY_KEY,
-  RULE_MODULE_FIELDS,
-  RULE_MODULE_GROUPS,
-  RULE_SCHEMA,
-} from './rule-document.js';
-import {
+} = await import('./more-articles-config.js' + assetQuery);
+const { isValidMoreArticleUrl } = await import('./more-articles-meta.js' + assetQuery);
+const { RULE_PACKS } = await import('./rule-packs/registry.js' + assetQuery);
+const {
   DEFAULT_RULE_CONFIG,
   FIELD_BY_KEY,
   RULE_MODULE_FIELDS,
   RULE_MODULE_GROUPS,
   RULE_SCHEMA,
   SAFE_FONT_FAMILY_RE,
-} from './rule-document.js';
-import { BASE } from './site-base.js';
-import {
-  FOODTALKS_SITE_ACCOUNT_ID,
-  SITE_RULE_FALLBACK,
-  STRUCTURED_RULE_MODULES as STRUCTURED_RULE_MODULE_LIST,
-} from './rule-defaults.gen.js';
+} = await import('./rule-document.js' + assetQuery);
+const { BASE } = await import('./site-base.js' + assetQuery);
+
+export {
+  DEFAULT_RULE_CONFIG,
+  FIELD_BY_KEY,
+  RULE_MODULE_FIELDS,
+  RULE_MODULE_GROUPS,
+  RULE_SCHEMA,
+};
 
 const LOCAL_CONFIG_KEY = 'config_fbif';
 const LOCAL_PRESET_KEY_PREFIX = 'active_rule_fallback_v1::';

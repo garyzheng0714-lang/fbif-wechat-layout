@@ -58,8 +58,9 @@ export function SitePanels({
   publish?: SitePublishController | null
 }) {
   const site = ctl.site()
-  if (!site) return null
   const hasArticle = state.chrome?.view === 'article'
+  // 还没导入/排版文章时，左栏只保留账号选择与导入框，不展示空的正文信息、排版设置与底部拖尾干扰视线（与公众号空态一致）。
+  if (!site || !hasArticle) return null
   const readOnly = !!publish?.enabled && publish.isReprintMode && !!publish.reprint && !publish.reprint.can_edit
 
   if (publish?.enabled) {
@@ -74,16 +75,16 @@ export function SitePanels({
           />
         )}
         <MetaCard site={site} view={view} readOnly={readOnly} />
-        <SettingsCard ctl={ctl} state={state} site={site} view={view} readOnly={readOnly} defaultCollapsed={hasArticle} />
-        {view.footer && <TrailerCard site={site} footer={view.footer} defaultCollapsed={hasArticle} />}
+        <SettingsCard ctl={ctl} state={state} site={site} view={view} readOnly={readOnly} defaultCollapsed />
+        {view.footer && <TrailerCard site={site} footer={view.footer} defaultCollapsed />}
       </>
     )
   }
 
   return (
     <>
-      <SettingsCard ctl={ctl} state={state} site={site} view={view} defaultCollapsed={hasArticle} />
-      {view.footer && <TrailerCard site={site} footer={view.footer} defaultCollapsed={hasArticle} />}
+      <SettingsCard ctl={ctl} state={state} site={site} view={view} defaultCollapsed />
+      {view.footer && <TrailerCard site={site} footer={view.footer} defaultCollapsed />}
       <MetaCard site={site} view={view} />
     </>
   )

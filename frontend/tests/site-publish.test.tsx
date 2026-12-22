@@ -1,14 +1,20 @@
-import { createRef } from 'react'
+import { createRef, useRef } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+
+vi.mock('../src/lib/auth', () => ({
+  authFetch: (input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init),
+}))
+
 import { CopyActions, showFoodTalksCopiedToast } from '../src/editor/CopyActions'
 import { FOODTALKS_ADMIN_URL } from '../src/editor/paste'
 import { predictFeedbackKind } from '../src/editor/EditorFeedbackModal'
 import { SiteBodyEditor } from '../src/editor/SiteBodyEditor'
 import { SitePanels } from '../src/editor/SitePanel'
 import { SitePublishModals } from '../src/editor/SitePublishModals'
-import { replacementToHtml, type SitePublishController } from '../src/editor/site-publish'
+import { replacementToHtml, useSitePublish, type SitePublishController } from '../src/editor/site-publish'
+import type { CurrentUser } from '../src/lib/auth'
 import type { EditorController, EditorState } from '../src/editor/controller'
 import type { SiteEditor, SiteView } from '../src/editor/site'
 
@@ -126,6 +132,19 @@ function makePublish(overrides: Partial<SitePublishController> = {}): SitePublis
 }
 
 describe('FoodTalks 编辑器顶栏四态', () => {
+  it('空态无正文内容：右上角不出现发布和复制按钮（有权限、无权限与公众号一致）', () => {
+    const emptyState = { ...baseState, chrome: { ...baseChrome, view: 'empty' } } as unknown as EditorState
+    for (const [channel, pub] of [
+      ['ft', makePublish({ enabled: true })],
+      ['ft', makePublish({ enabled: false })],
+      ['mp', null],
+    ] as const) {
+      const { container, unmount } = render(<CopyActions ctl={mockCtl} state={emptyState} channel={channel} publish={pub} />)
+      expect(container.innerHTML).toBe('')
+      unmount()
+    }
+  })
+
   it('无发稿权限用户：单颗干净的蓝色主按钮复制正文，无下拉箭头且不在顶栏叠外链', () => {
     const copiedState = {
       ...baseState,
@@ -290,11 +309,13 @@ describe('左栏瘦身、AI 校对按需出现与设置折叠', () => {
     expect(screen.queryByText('AI 校对')).toBeNull()
   })
 
-  it('未导入空态时排版设置默认展开', () => {
+  it('未导入空态时左栏隐藏文章顶部信息、排版设置与底部拖尾，不干扰导入', () => {
     const emptyState = { ...baseState, chrome: { ...baseChrome, view: 'empty' } } as unknown as EditorState
-    render(<SitePanels ctl={mockCtl} state={emptyState} view={baseSiteView} publish={makePublish()} />)
-    const settingsToggle = screen.getByRole('button', { name: /排版设置/ })
-    expect(settingsToggle.getAttribute('aria-expanded')).toBe('true')
+    const { container } = render(<SitePanels ctl={mockCtl} state={emptyState} view={baseSiteView} publish={makePublish()} />)
+    expect(container.innerHTML).toBe('')
+    expect(screen.queryByRole('region', { name: '文章顶部信息' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /排版设置/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /文章底部拖尾/ })).toBeNull()
   })
 })
 
@@ -370,11 +391,24 @@ describe('轻编辑与上下标改法转换', () => {
 
     const p1 = screen.getByTestId('p1')
     expect(p1.contentEditable).not.toBe('true')
+    // 只点击进入再失焦未改字：不记录假撤销，且不留下脏属性（contenteditable / 空 class）
+    const originalOuterHtml = p1.outerHTML
+    fireEvent.click(p1)
+    expect(p1.contentEditable).toBe('true')
+    fireEvent.focusOut(p1)
+    expect(p1.contentEditable).not.toBe('true')
+    expect(p1.getAttribute('contenteditable')).toBeNull()
+    expect(p1.outerHTML).toBe(originalOuterHtml)
+    expect(onRecordEdit).not.toHaveBeenCalled()
+
+    // 真正改字后失焦：记录一次修改并恢复属性
     fireEvent.click(p1)
     expect(p1.contentEditable).toBe('true')
     p1.textContent = '第一段修改后正文'
     fireEvent.focusOut(p1)
-    expect(p1.contentEditable).toBe('false')
+    expect(p1.contentEditable).not.toBe('true')
+    expect(p1.getAttribute('contenteditable')).toBeNull()
+    expect(onRecordEdit).toHaveBeenCalledTimes(1)
     expect(onRecordEdit).toHaveBeenCalledWith(expect.stringContaining('第一段正文'), 'text')
 
     const p2 = screen.getByTestId('p2')
@@ -386,5 +420,143 @@ describe('轻编辑与上下标改法转换', () => {
     await user.click(delBtn)
     expect(screen.queryByTestId('p2')).toBeNull()
     expect(onRecordEdit).toHaveBeenCalledWith(expect.stringContaining('第二段待删'), 'delete')
+  })
+
+  it('无标题纯文字稿连续修改标题不重复触发 AI 预填，不清空撤销栈与已选封面，删正文图后候选封面同步移除', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/api/foodtalks/publish/meta')) {
+        return new Response(
+          JSON.stringify({
+            categories: [
+              { key: '52,58', label: '独家专栏 / 有料', primary_id: 52, ids: [52, 58], default_for: 0 },
+              { key: '53', label: '食品新闻', primary_id: 53, ids: [53], default_for: 1 },
+            ],
+            default_original_category: '52,58',
+            default_repost_category: '53',
+            reject_reasons: [],
+            publisher: { id: 'feishu:fbif:ou_1', name: '编辑张三', has_real_name: true },
+            target: 'production',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.includes('/api/foodtalks/manual/enrich')) {
+        return new Response(JSON.stringify({ summary: '自动摘要', tags: ['乳品'], source_type: 1 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return new Response('{}', { status: 200 })
+    })
+    const origFetch = globalThis.fetch
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    const copyRichHtml = vi.fn(async () => true)
+    let currentSession: { articleId: number; title: string; input: { payload: Record<string, unknown> } } = {
+      articleId: 1,
+      title: '',
+      input: { payload: { cover_url: 'https://cdn.example.com/orig-cover.jpg' } },
+    }
+    const hookCtl = {
+      ...mockCtl,
+      articleSession: () => currentSession,
+      currentArticleUrl: () => '',
+      ftCheckActions: () => null,
+      copyRichHtml,
+    } as unknown as EditorController
+    const editorUser: CurrentUser = {
+      id: 'feishu:fbif:ou_1',
+      name: '编辑张三',
+      auth_mode: 'feishu',
+      role: 'editor',
+      capabilities: { feishu_documents: true, rule_admin: false, rule_super_admin: false, agent: false, foodtalks_publish: true },
+    }
+
+    let latestPublish!: SitePublishController
+    const contentRef = createRef<HTMLDivElement>()
+    const scrollRef = createRef<HTMLDivElement>()
+
+    function Harness({ title, articleId }: { title: string; articleId: number }) {
+      const state = {
+        ...baseState,
+        articleId,
+        chrome: { ...baseChrome, view: 'article', title },
+        site: { ...baseSiteView, imported: { kind: 'text', text: '已导入内容' }, meta: { ...baseSiteView.meta, title } },
+      } as unknown as EditorState
+      const toastRef = useRef(vi.fn())
+      latestPublish = useSitePublish({
+        channel: 'ft',
+        user: editorUser,
+        ctl: hookCtl,
+        state,
+        contentRef,
+        scrollRef,
+        toast: toastRef.current,
+      })
+      return (
+        <div ref={scrollRef}>
+          <div ref={contentRef} />
+        </div>
+      )
+    }
+
+    try {
+      const { rerender } = render(<Harness title="" articleId={1} />)
+      contentRef.current!.innerHTML =
+        '<p>第一段正文</p><figure class="image"><img src="https://cdn.example.com/body-img.jpg" /></figure>'
+      // 触发首次带内容的导入
+      currentSession = {
+        articleId: 2,
+        title: '',
+        input: { payload: { cover_url: 'https://cdn.example.com/orig-cover.jpg' } },
+      }
+      rerender(<Harness title="" articleId={2} />)
+
+      const enrichCalls = () => fetchMock.mock.calls.filter(c => String(c[0]).includes('/api/foodtalks/manual/enrich')).length
+      await waitFor(() => expect(enrichCalls()).toBe(1))
+
+      // 记录一次轻编辑并手选封面与分类
+      act(() => {
+        latestPublish.recordInlineEdit('<p>旧正文</p>', 'text')
+        latestPublish.setCoverUrl('https://cdn.example.com/custom-cover.jpg')
+        latestPublish.setCategoryKey('52,58')
+      })
+      expect(latestPublish.canUndo).toBe(true)
+      expect(latestPublish.candidateImages).toContain('https://cdn.example.com/body-img.jpg')
+
+      // 连续敲 6 个标题字：严禁重发 AI 预填、严禁清空撤销栈或重置封面/分类
+      for (const t of ['益', '益生', '益生菌', '益生菌新', '益生菌新品', '益生菌新品发布']) {
+        rerender(<Harness title={t} articleId={2} />)
+      }
+      await new Promise(r => setTimeout(r, 20))
+      expect(enrichCalls()).toBe(1)
+      expect(latestPublish.canUndo).toBe(true)
+      expect(latestPublish.coverUrl).toBe('https://cdn.example.com/custom-cover.jpg')
+      expect(latestPublish.categoryKey).toBe('52,58')
+
+      // 实时复制直接传 DOM 节点，不再传字符串重解析整篇 DOM
+      await act(async () => {
+        await latestPublish.copyCurrentRich()
+      })
+      expect(copyRichHtml).toHaveBeenCalledWith(contentRef.current)
+
+      // 删除正文中的图片块后，该图立即从候选封面列表中消失，原稿封面仍在
+      act(() => {
+        const prev = contentRef.current!.innerHTML
+        contentRef.current!.querySelector('figure')?.remove()
+        latestPublish.recordInlineEdit(prev, 'delete')
+      })
+      expect(latestPublish.candidateImages).not.toContain('https://cdn.example.com/body-img.jpg')
+      expect(latestPublish.candidateImages).toContain('https://cdn.example.com/orig-cover.jpg')
+
+      // 真正换入下一篇无标题稿件（articleId=3）：重新初始化并只触发一次新预填
+      currentSession = { articleId: 3, title: '', input: { payload: {} } }
+      rerender(<Harness title="" articleId={3} />)
+      await waitFor(() => expect(enrichCalls()).toBe(2))
+      expect(latestPublish.canUndo).toBe(false)
+    } finally {
+      globalThis.fetch = origFetch
+    }
   })
 })

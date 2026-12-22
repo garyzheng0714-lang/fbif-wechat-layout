@@ -3,8 +3,9 @@
 //
 // 中性：只读 config.modules.asset_library 数据，不 import 任何渲染器（红线 #19）。
 
-import { siteURL } from '../site-base.js';
-import { assetAllowedInScope, normalizeAssets } from '../asset-library.js';
+const assetQuery = new URL(import.meta.url).search;
+const { siteURL } = await import('../site-base.js' + assetQuery);
+const { assetAllowedInScope, normalizeAssets } = await import('../asset-library.js' + assetQuery);
 
 // 无 scope（后台管理员视图）：列出全部素材
 const inScope = (a, scope) => !scope || assetAllowedInScope(a, scope);

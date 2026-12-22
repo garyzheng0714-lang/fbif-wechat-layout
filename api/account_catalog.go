@@ -201,7 +201,8 @@ func renderRegistryJS() string {
 	b.WriteString("// rule-packs/registry.js —公众号排版包注册表。\n")
 	b.WriteString("// 【生成文件】由 `go run . -emit-registry`（npm run gen:registry）从 api/account_catalog.go 生成，请勿手改。\n")
 	b.WriteString("// 账号元数据唯一真相在 accountCatalog()；改账号后跑 npm run gen:registry，启动期一致性校验兜底。\n\n")
-	b.WriteString("import { parsePath } from './url.js';\n\n")
+	b.WriteString("const assetQuery = new URL(import.meta.url).search;\n")
+	b.WriteString("const { parsePath } = await import('./url.js' + assetQuery);\n\n")
 	b.WriteString(fmt.Sprintf("export const DEFAULT_RULE_PACK_ID = %s;\n\n", jsStr(cat[0].ID)))
 	b.WriteString("export const RULE_PACKS = Object.freeze({\n")
 	for _, m := range cat {

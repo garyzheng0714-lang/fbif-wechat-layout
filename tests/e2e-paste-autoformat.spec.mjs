@@ -207,7 +207,7 @@ test('清空导入框，预览跟着清空', async ({ browser }) => {
 
   await expect(emptyState(page)).toBeVisible();
   await expect(previewBody(page)).toBeHidden();
-  await expect(copyButton(page)).toBeDisabled();
+  await expect(copyButton(page)).toHaveCount(0);
   await context.close();
 });
 

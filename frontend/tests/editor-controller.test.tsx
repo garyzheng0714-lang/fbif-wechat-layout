@@ -93,6 +93,13 @@ it('打开账号以路径为准，规则还在路上就能上传，Word 解包�
   ctl.uploadFiles([file])
   expect(engine.uploadFiles).toHaveBeenCalledWith([file])
   expect(typeof runtime.JSZip.loadAsync).toBe('function')
+  // 首次调用 JSZip.loadAsync 按需动态加载真 JSZip，且可正常解包 zip 字节
+  const { default: RealJSZip } = await import('jszip')
+  const sampleZip = new RealJSZip()
+  sampleZip.file('hello.txt', 'ok')
+  const buf = await sampleZip.generateAsync({ type: 'uint8array' })
+  const parsed = await runtime.JSZip.loadAsync(buf)
+  expect(await parsed.file('hello.txt')?.async('string')).toBe('ok')
   const ready = vi.fn()
   window.addEventListener('fbif:rules-ready', ready, { once: true })
   pending.resolve(serverRule('fbif'))
@@ -229,10 +236,12 @@ it('导入区先选账号和载体，粘贴追加文字直接排，复制只在�
   const sticker = screen.getByRole('radio', { name: '贴图' })
   expect(selector.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(sticker.closest('.ed-account-row')?.contains(selector)).toBe(true)
-  // 没有侧边栏、左栏也不能收起（2026-12-10 用户：「不需要有侧边栏」「也不需要缩进去」）：头像在顶栏右上角
+  // 没有侧边栏、左栏也不能收起：头像放在左栏左下角，顶栏右上角只在有正文时放操作按钮（空态无按钮、无头像）
   expect(screen.queryByRole('complementary', { name: '侧边栏' })).toBeNull()
   expect(screen.queryByRole('button', { name: /收起|展开/ })).toBeNull()
-  expect(within(screen.getByRole('banner')).getByRole('button', { name: '测试编辑' })).toBeTruthy()
+  expect(within(screen.getByRole('banner')).queryByRole('button', { name: '测试编辑' })).toBeNull()
+  expect(within(screen.getByRole('banner')).queryByRole('button', { name: /复制/ })).toBeNull()
+  expect(within(screen.getByRole('complementary')).getByRole('button', { name: '测试编辑' })).toBeTruthy()
   fireEvent.change(input, { target: { value: '原稿' } })
   fireEvent.paste(input, { clipboardData: { files: [], getData: (type: string) => type === 'text/plain' ? '补充' : '' } })
   expect(engine.handleText).toHaveBeenCalledWith('原稿补充', expect.objectContaining({ source: 'clipboard' }))
@@ -367,12 +376,12 @@ it('FoodTalks 账号菜单只列 4 个公众号 + FoodTalks，处于 ft-series �
   }))
   history.replaceState(null, '', '/ft/ft-series')
   render(<UserContext.Provider value={user}><App /></UserContext.Provider>)
-  const settings = await screen.findByRole('region', { name: '排版设置' })
-  const meta = await screen.findByRole('region', { name: '文章顶部信息' })
+  await screen.findByRole('textbox', { name: '导入内容' })
   await runtime._activeRuleReadyPromise
 
-  // 排版设置必须在文章顶部信息前面，首屏就能看到
-  expect(settings.compareDocumentPosition(meta) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  // 还没排版文章时左栏干净：不出文章顶部信息、排版设置与底部拖尾
+  expect(screen.queryByRole('region', { name: '文章顶部信息' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /排版设置/ })).toBeNull()
 
   // 左上角账号下拉只展示 5 个顶层账号，当前显示 FoodTalks
   const accountSelect = document.querySelector<HTMLElement>('.ed-account-select')!
@@ -393,6 +402,14 @@ it('FoodTalks 账号菜单只列 4 个公众号 + FoodTalks，处于 ft-series �
   ])
   expect(items.some(o => o.textContent?.includes('项目推文'))).toBe(false)
   fireEvent.mouseDown(selector)
+
+  // 排好文章后出现排版设置（默认折叠在文章顶部信息上方）与文章顶部信息；展开即可切换版式
+  act(() => activeHost.set({ view: 'article', title: '什么是益生菌' }))
+  const settingsToggle = await screen.findByRole('button', { name: /排版设置/ })
+  const meta = await screen.findByRole('region', { name: '文章顶部信息' })
+  expect(settingsToggle.compareDocumentPosition(meta) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  fireEvent.click(settingsToggle)
+  const settings = await screen.findByRole('region', { name: '排版设置' })
 
   // 版式单选在「排版设置」卡里，不在首行账号栏，也不被关拖尾藏住
   const seriesRadio = within(settings).getByRole('radio', { name: '什么是系列' }) as HTMLInputElement
@@ -422,15 +439,19 @@ it('FoodTalks 导入来源号为 FBIF食品创新展 自动命中项目推文，
   }))
   history.replaceState(null, '', '/ft/ft-default')
   render(<UserContext.Provider value={user}><App /></UserContext.Provider>)
-  const settings = await screen.findByRole('region', { name: '排版设置' })
-  const trailer = await screen.findByRole('region', { name: '文章底部拖尾' })
+  await screen.findByRole('textbox', { name: '导入内容' })
   await runtime._activeRuleReadyPromise
 
   act(() => {
     window.dispatchEvent(new CustomEvent('fbif:article-input-started', {
       detail: { source: 'blocks', origin: 'url-import', title: 'FBIF2026', sourceName: 'FBIF食品创新展', provenance: { original: true }, isRepost: true },
     }))
+    activeHost.set({ view: 'article', title: 'FBIF2026' })
   })
+  fireEvent.click(await screen.findByRole('button', { name: /排版设置/ }))
+  fireEvent.click(await screen.findByRole('button', { name: /文章底部拖尾/ }))
+  const settings = await screen.findByRole('region', { name: '排版设置' })
+  const trailer = await screen.findByRole('region', { name: '文章底部拖尾' })
 
   expect(within(settings).getByText('自动（项目推文）')).toBeTruthy()
   expect(within(trailer).getByRole('switch', { name: '提示声明' }).getAttribute('aria-checked')).toBe('false')

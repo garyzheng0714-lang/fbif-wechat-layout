@@ -9,17 +9,18 @@
 // 纯函数，不碰页面；界面在 frontend/src/editor/BottomPanel.tsx。
 // 中性：只用中性合并引擎、注册表、素材缩略图，不 import 任何渠道渲染器（红线 19）。
 
-import { resolveBlocks, hasAnyOverride, stripReadonlyOverride } from './block-merge.js';
-import {
+const assetQuery = new URL(import.meta.url).search;
+const { resolveBlocks, hasAnyOverride, stripReadonlyOverride } = await import('./block-merge.js' + assetQuery);
+const {
   resolveBottomBlocksForArticle,
   resolveArticleFooterSelection,
   listArticleFooterProfiles,
   normalizeArticleFooterProfileOverride,
-} from '../article-footer-defaults.js';
-import { getBlockType } from './block-registry.gen.js';
-import { resolveAssetThumb } from './asset-picker.js';
-import { assetAllowedInScope, assetIdOf, assetRef, normalizeAssets } from '../asset-library.js';
-import { hasSegmentLabel, segmentLabel } from '../footer-segments-defaults.js';
+} = await import('../article-footer-defaults.js' + assetQuery);
+const { getBlockType } = await import('./block-registry.gen.js' + assetQuery);
+const { resolveAssetThumb } = await import('./asset-picker.js' + assetQuery);
+const { assetAllowedInScope, assetIdOf, assetRef, normalizeAssets } = await import('../asset-library.js' + assetQuery);
+const { hasSegmentLabel, segmentLabel } = await import('../footer-segments-defaults.js' + assetQuery);
 
 function isObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
 

@@ -1,10 +1,10 @@
 // 2026-12-10 线上开机左栏转好几秒圈：内核模块一层取完才知道下一层，线上每一趟都要过登录入口。
 // 现在开机按构建时算好的整张图一次全取（scripts/kernel-graph.mjs、src/lib/kernel.ts preloadKernel），这里守住图要全、地址要和真正去取的一字不差。
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { deployedBuild, kernelGraph } from '../scripts/kernel-graph.mjs'
+import { deployedBuild, findDuplicateKernelModules, kernelGraph } from '../scripts/kernel-graph.mjs'
 import { ADMIN_KERNEL, AUTH_KERNEL, EDITOR_KERNEL } from '../src/lib/kernel-roots'
 import { kernelFromPublic } from './admin-harness'
 
@@ -28,6 +28,23 @@ describe('开机要取的内核模块图', () => {
 
   it('入口写错了构建就失败，不悄悄少取', async () => {
     await expect(kernelGraph(JS_DIR, ['no-such-module.js'])).rejects.toThrow('js/no-such-module.js')
+  })
+
+  it('编辑页和后台的内核模块图都没有重复模块身份（带版本号与不带版本号不并存）', async () => {
+    const templates = readdirSync(join(JS_DIR, 'templates'))
+      .filter(name => name.endsWith('.js'))
+      .map(name => `templates/${name}`)
+    const editorGraph = await kernelGraph(JS_DIR, [AUTH_KERNEL, ...EDITOR_KERNEL, ...templates])
+    const adminGraph = await kernelGraph(JS_DIR, [AUTH_KERNEL, ...ADMIN_KERNEL])
+    expect(findDuplicateKernelModules(editorGraph)).toEqual([])
+    expect(findDuplicateKernelModules(adminGraph)).toEqual([])
+    expect(
+      findDuplicateKernelModules([
+        { path: 'site-base.js', versioned: true },
+        { path: 'site-base.js', versioned: false },
+        { path: 'fetch-timeout.js', versioned: false },
+      ]),
+    ).toEqual(['site-base.js'])
   })
 })
 

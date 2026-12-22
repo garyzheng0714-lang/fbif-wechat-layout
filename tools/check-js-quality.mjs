@@ -72,7 +72,7 @@ function resolveImport(from, specifier) {
 const graphFiles = new Set(graphRoots.flatMap(walk));
 const graph = new Map();
 const staticImport = /\b(?:import|export)\s+(?:[^'";]*?\sfrom\s*)?['"]([^'"]+)['"]/g;
-const dynamicImport = /\bimport\(\s*['"]([^'"]+)['"]\s*\)/g;
+const dynamicImport = /\bimport\(\s*['"]([^'"]+)['"](?:\s*\+\s*assetQuery)?\s*\)/g;
 for (const filename of graphFiles) {
   const source = readFileSync(filename, 'utf8');
   const dependencies = new Set();

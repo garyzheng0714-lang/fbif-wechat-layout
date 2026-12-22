@@ -8,10 +8,9 @@
 // 改了哪几处记在引擎的 input.textFixes，新导入一篇自然清空。预览里的线用 CSS Custom Highlight 画，不动预览的
 // DOM，所以不会进复制的内容：红波浪线是还没改的确定错误，橙波浪线是要核对的，灰虚线是待核的（展开那一栏才画）。
 
-import { authFetch } from './auth-session.js';
-import { BASE } from './site-base.js';
-
 const assetQuery = new URL(import.meta.url).search;
+const { authFetch } = await import('./auth-session.js' + assetQuery);
+const { BASE } = await import('./site-base.js' + assetQuery);
 const { articleText, fixHtmlLines, fixPlainText, locate, sameFix } = await import('./text-fixes.js' + assetQuery);
 const { EDITOR_EVENTS } = await import('./events.js' + assetQuery);
 

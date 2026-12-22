@@ -2,7 +2,8 @@
 // textarea 画不了局部样式：编辑器在框后面垫一层排版一模一样的字，链接那几个字蓝色加下划线。
 // 哪些字算链接用 linkRanges，与排版挂链接同一个认法。
 
-import { linkRanges } from './clipboard-links.js';
+const assetQuery = new URL(import.meta.url).search;
+const { linkRanges } = await import('./clipboard-links.js' + assetQuery);
 
 // 框里的字 → 一段段字，链接那段带 href。keepsLink 是当前排法留不留这条链接（贴图只留公众号文章链接），
 // 不留的画成普通字；先按全部链接认锚文字再筛，筛掉的不让后面同字的链接提前认上。

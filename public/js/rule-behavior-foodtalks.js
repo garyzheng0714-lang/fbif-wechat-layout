@@ -11,19 +11,20 @@
 //   - k:'ref-item'    参考来源条目（[1] [2] 等，遇非 [n] 段则停止）
 //   - k:'footer-note' 文末图源/作者小字（网站「什么是系列」口径）
 
-import { isCopyrightNotice, projectFooterStart } from './site-article-tail.js';
-import { resolveSitePreset, resolveSiteTipState, sanitizeSiteOverride } from './blocks/block-merge.js';
-import { LIKE_PROMPT_RE, isNearTail, hasLinkRun } from './heading-detect.js';
-import { cleanRepostPromos, joinRepostLeadQuotes, repostRules, reviewRepost } from './foodtalks-repost.js';
+const assetQuery = new URL(import.meta.url).search;
+const { isCopyrightNotice, projectFooterStart } = await import('./site-article-tail.js' + assetQuery);
+const { resolveSitePreset, resolveSiteTipState, sanitizeSiteOverride } = await import('./blocks/block-merge.js' + assetQuery);
+const { LIKE_PROMPT_RE, isNearTail, hasLinkRun } = await import('./heading-detect.js' + assetQuery);
+const { cleanRepostPromos, joinRepostLeadQuotes, repostRules, reviewRepost } = await import('./foodtalks-repost.js' + assetQuery);
 import { SITE_BEHAVIOR } from './rule-defaults.gen.js';
 
 // ── 规则读取助手：共享实现收敛到 rule-behavior-utils.js（架构体检 S6，勿再本地复制）──
 // behavior = config.behavior（服务端 raw 下发：{templates, params, lists, *_regex}）。
-import {
+const {
   behaviorTemplate, behaviorParamStr, behaviorListRaw, isSeriesSiteConfig,
   compileBehaviorRegex, tryCompileBehaviorRegex,
   runsToText, elemText, stripSectionPrefix, hasSectionPrefix,
-} from './rule-behavior-utils.js';
+} = await import('./rule-behavior-utils.js' + assetQuery);
 
 // 兼容导出：templates/foodtalks-site.js 等外部消费方仍以 compileSiteRegex 命名引用。
 export const compileSiteRegex = compileBehaviorRegex;

@@ -1,11 +1,12 @@
 // DOCX/Markdown parsing — pure functions, no browser dependencies
 // (except DOMParser: the browser's, or the one render-service/dom-parser.mjs installs)
 
-import { convertRuns, convertText } from './punctuation.js';
+const assetQuery = new URL(import.meta.url).search;
+const { convertRuns, convertText } = await import('./punctuation.js' + assetQuery);
 import { createListMarkers, NO_LIST_MARKER } from './docx-list-markers.js';
-import { linkRanges } from './clipboard-links.js';
+const { linkRanges } = await import('./clipboard-links.js' + assetQuery);
 import { separatesWithBlankLines } from './paragraph-breaks.js';
-import { siteURL } from './site-base.js';
+const { siteURL } = await import('./site-base.js' + assetQuery);
 
 const EXT_TO_MIME = {
   gif: 'image/gif',

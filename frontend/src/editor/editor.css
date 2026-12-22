@@ -55,7 +55,18 @@
   background-color: var(--lark-bg-body);
   display: flex;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ed-account-trigger {
+  display: inline-flex;
+}
+
+.ed-account-avatar-btn.lark-button {
+  width: 32px;
+  height: 32px;
+  padding: 0;
 }
 
 @media (max-width: 767.98px) {

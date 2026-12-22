@@ -1,7 +1,8 @@
 // css-inline.js — Lightweight CSS inliner for WeChat article copy
 // Resolves CSS variables and converts class attributes to inline styles.
 
-import { BASE } from './site-base.js';
+const assetQuery = new URL(import.meta.url).search;
+const { BASE } = await import('./site-base.js' + assetQuery);
 import { BODY_FALLBACK_FONTS } from './rule-defaults.gen.js';
 
 // 复制时把 class 换成行内样式全靠这份样式表。读回来的不是它（404、网关错误页、登录页）时，旧做法照样

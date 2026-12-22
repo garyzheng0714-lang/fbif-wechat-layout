@@ -4,14 +4,13 @@
 // 卡片本身存在 more-articles.js（按账号存本机）；改完一次就交给引擎重画预览里的「更多文章」。
 // 抓链接按卡片对象记版本（红线 25）：拖拽后同一张卡照样收口，删掉的卡上迟到的结果落不到新卡上。
 
-import {
+const assetQuery = new URL(import.meta.url).search;
+const {
   fetchMoreArticleMetaCached,
   isValidMoreArticleUrl,
   shouldAutoFetchMoreArticleUrl,
-} from './more-articles-meta.js';
-import { BASE } from './site-base.js';
-
-const assetQuery = new URL(import.meta.url).search;
+} = await import('./more-articles-meta.js' + assetQuery);
+const { BASE } = await import('./site-base.js' + assetQuery);
 const {
   loadCards,
   saveCards,

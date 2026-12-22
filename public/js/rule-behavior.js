@@ -1,5 +1,6 @@
-import { validateBehaviorRegexDocument } from './rule-behavior-utils.js';
-export { validateBehaviorRegexDocument } from './rule-behavior-utils.js';
+const assetQuery = new URL(import.meta.url).search;
+const { validateBehaviorRegexDocument } = await import('./rule-behavior-utils.js' + assetQuery);
+export { validateBehaviorRegexDocument };
 
 const MOTE_REF_HEAD_IMAGE_URL = 'https://fbif-feishu-base.oss-cn-shanghai.aliyuncs.com/fbif-attachment-to-url/2026/05/tblMQeXvSGd7Hebf_-CkOuPdpNzb-_3u9Rxc5KA_1778028720411/img_v3_0211e_8b79127d-72a5-4011-9f01-fe3b30c7548g_1778028720565.png';
 

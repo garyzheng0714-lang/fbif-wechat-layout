@@ -1,4 +1,3 @@
-import JSZip from 'jszip'
 import type { CurrentUser } from '../lib/auth'
 import { BASE, buildInfo, kernelStyle, loadVersionInfo } from '../lib/kernel'
 import { kernelGlobals as win, type Json } from '../lib/kernel-bridge'
@@ -63,6 +62,8 @@ export interface EditorState {
   site: SiteView | null
   /** FoodTalks 网站编辑器手动贴稿时的 AI 校对状态（有发稿权限时开启）。 */
   ftCheck: CheckState | null
+  /** 当前激活稿件的稳定编号（仅新导入/草稿恢复时变化，重排或改标题不变）。 */
+  articleId: number
 }
 
 export interface EditorRefs {
@@ -113,10 +114,31 @@ export function initialEditorState(): EditorState {
     mp: null,
     site: null,
     ftCheck: null,
+    articleId: 0,
   }
 }
 
 export type EditorController = ReturnType<typeof createEditorController>
+
+let jsZipLoading: Promise<{ loadAsync: (...args: unknown[]) => Promise<unknown> }> | null = null
+
+function loadJSZip(): Promise<{ loadAsync: (...args: unknown[]) => Promise<unknown> }> {
+  jsZipLoading ??= import('jszip')
+    .then(mod => {
+      const resolved = ((mod as { default?: unknown }).default ?? mod) as { loadAsync: (...args: unknown[]) => Promise<unknown> }
+      win.JSZip = resolved
+      return resolved
+    })
+    .catch(err => {
+      jsZipLoading = null
+      throw err
+    })
+  return jsZipLoading
+}
+
+const lazyJSZipProxy = {
+  loadAsync: (...args: unknown[]) => loadJSZip().then(zip => zip.loadAsync(...args)),
+}
 
 export function createEditorController({
   channel,
@@ -432,7 +454,8 @@ export function createEditorController({
 
   async function start(refs: EditorRefs) {
     try {
-      win.JSZip = JSZip
+      // JSZip 延后到首次解包 Word 时动态加载，不拖慢只贴链接/纯文字的首屏；同时保留 JSZip.loadAsync 接口兼容。
+      if (!win.JSZip) win.JSZip = lazyJSZipProxy
       // 预览用的样式表都在内核这边，和复制读的是同一份（哪几张见 editorStyles）。
       const [loaded] = await Promise.all([loadEditorKernel(), ...editorStyles(channel).map(path => kernelStyle(path))])
       k = loaded
@@ -568,6 +591,16 @@ export function createEditorController({
     listen(k.EDITOR_EVENTS.inputStarted, event => {
       if ((event as CustomEvent).detail?.origin === 'url-import') return
       fetchArticle?.invalidate()
+    })
+    const syncArticleId = (session?: Json) => {
+      const id = Number(session?.articleId || engine?.getArticleSession()?.articleId || 0)
+      if (id > 0 && store.get().articleId !== id) store.set({ articleId: id })
+    }
+    listen(k.EDITOR_EVENTS.sessionActivated, event => syncArticleId((event as CustomEvent).detail?.session))
+    listen(k.EDITOR_EVENTS.restored, () => syncArticleId())
+    listen(k.EDITOR_EVENTS.textReady, () => syncArticleId())
+    listen(k.EDITOR_EVENTS.cleared, () => {
+      if (store.get().articleId !== 0) store.set({ articleId: 0 })
     })
     if (site) wireSite(site)
 
@@ -750,13 +783,19 @@ export function createEditorController({
     openReprintView(title: string) {
       host.set({ view: 'article', bodyOnly: false, title, error: '', status: '' })
     },
-    /** 复制任意指定 HTML 为富文本（含原地轻编辑改动与自动转载定稿）。 */
-    async copyRichHtml(html: string): Promise<boolean> {
+    /** 复制任意指定 HTML 或实时正文容器为富文本（含原地轻编辑改动与自动转载定稿）；传节点时直接读纯文字，不再重建整篇 DOM。 */
+    async copyRichHtml(source: string | HTMLElement): Promise<boolean> {
+      const html = typeof source === 'string' ? source : source.innerHTML
       try {
         if (navigator.clipboard && typeof ClipboardItem !== 'undefined') {
-          const tmp = document.createElement('div')
-          tmp.innerHTML = html
-          const plain = tmp.innerText || tmp.textContent || ''
+          let plain = ''
+          if (typeof source === 'string') {
+            const tmp = document.createElement('div')
+            tmp.innerHTML = html
+            plain = tmp.innerText || tmp.textContent || ''
+          } else {
+            plain = source.innerText || source.textContent || ''
+          }
           await navigator.clipboard.write([
             new ClipboardItem({
               'text/html': new Blob([html], { type: 'text/html' }),

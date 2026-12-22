@@ -4,8 +4,9 @@
 // default visibility profile, then delegates the final two-layer merge to
 // resolveBlocks without changing that neutral contract.
 
-import { resolveBlocks, stripReadonlyOverride } from './blocks/block-merge.js';
-import { normalizeAuthorName } from './rule-behavior.js';
+const assetQuery = new URL(import.meta.url).search;
+const { resolveBlocks, stripReadonlyOverride } = await import('./blocks/block-merge.js' + assetQuery);
+const { normalizeAuthorName } = await import('./rule-behavior.js' + assetQuery);
 
 function isObj(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);

@@ -13,21 +13,22 @@
 // 规则来源：飞书《策划文公众号排版标准》。所有识别正则 / 文案 / 素材 URL 优先读
 // 服务端 config，缺省降级到 foodtalks-series-defaults.js 的常量（红线：不硬编码）。
 
-import {
+const assetQuery = new URL(import.meta.url).search;
+const {
   SERIES_REGEX,
   SERIES_CAPTION_KEYWORDS,
   SERIES_MATERIALS_DEFAULT,
   SERIES_TEMPLATES,
   SITE_ARTICLE_REGEX,
   SITE_ARTICLE_TEMPLATES,
-} from './foodtalks-series-defaults.js';
+} = await import('./foodtalks-series-defaults.js' + assetQuery);
 
 // ── 规则读取助手：共享实现收敛到 rule-behavior-utils.js（架构体检 S6，勿再本地复制）──
-import {
+const {
   behList, behTemplate, behParamIsTrue, compileBehaviorRegex, behaviorRegex, elemText, headingOptsFromConfig,
-} from './rule-behavior-utils.js';
-import { projectFooterStart, isCopyrightNotice } from './site-article-tail.js';
-import { decideSiteHeadings, resolveSiteHeadingLevel } from './heading-detect.js';
+} = await import('./rule-behavior-utils.js' + assetQuery);
+const { projectFooterStart, isCopyrightNotice } = await import('./site-article-tail.js' + assetQuery);
+const { decideSiteHeadings, resolveSiteHeadingLevel } = await import('./heading-detect.js' + assetQuery);
 
 // 兼容导出：foodtalks-series-defaults.js 等外部消费方仍以 compileSeriesRegex 命名引用。
 export const compileSeriesRegex = compileBehaviorRegex;

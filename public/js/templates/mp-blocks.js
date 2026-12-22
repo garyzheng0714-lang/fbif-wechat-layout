@@ -9,9 +9,10 @@
 //   - more_articles 块只输出「标题 + 空卡片容器（带 mergeIntoFooter 锚点）」，卡片由现有
 //     more-articles-footer.js 复制链路委托填充（红线 #9/#14，不在此重复造卡）。
 
-import { resolveAssetRefs } from '../asset-library.js';
-import { richTextToInline, richFontSize, browserParseDoc, escapeHtml, intOr, alignOr } from '../blocks/rich-text-render.js';
-import { wechatText, wechatRichChannel } from './shared/wechat-text.js';
+const assetQuery = new URL(import.meta.url).search;
+const { resolveAssetRefs } = await import('../asset-library.js' + assetQuery);
+const { richTextToInline, richFontSize, browserParseDoc, escapeHtml, intOr, alignOr } = await import('../blocks/rich-text-render.js' + assetQuery);
+const { wechatText, wechatRichChannel } = await import('./shared/wechat-text.js' + assetQuery);
 
 // footer.html 标题/正文统一字体栈（mp-quote 优先 + 微信端字体回退）。&quot; 是 footer 原始转义形态，保留。
 const FONT_FAMILY = 'mp-quote, &quot;PingFang SC&quot;, system-ui, -apple-system, BlinkMacSystemFont, &quot;Helvetica Neue&quot;, &quot;Hiragino Sans GB&quot;, &quot;Microsoft YaHei UI&quot;, &quot;Microsoft YaHei&quot;, Arial, sans-serif';

@@ -1,8 +1,9 @@
 // editor-shell.js — 编辑器的导入，不碰界面：链接抓取、提交导入框（网址、飞书文档、正文怎么分）、
 // 网站摘要与转载声明判定（排版接口 render-service/layout.mjs 也用）。
 import { fetchWithTimeout } from './fetch-timeout.js';
-import { isBoldHeading } from './heading-detect.js';
-import { BASE } from './site-base.js';
+const assetQuery = new URL(import.meta.url).search;
+const { isBoldHeading } = await import('./heading-detect.js' + assetQuery);
+const { BASE } = await import('./site-base.js' + assetQuery);
 
 function defaultFetchErrorMessage(err) {
   return '提取失败: ' + ((err && err.message) || '抓取失败');

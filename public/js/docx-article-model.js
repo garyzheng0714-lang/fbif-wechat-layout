@@ -22,7 +22,8 @@
 //     true（公众号）全应用；false（网站）全不应用：参考段落落为普通 txt 交网站行为层按更
 //     保守的 [n] 口径识别，「引言/标题」不跳过/不删（避免内容丢失），正文起点纯由作者行决定。
 
-import { looksLikeGifSource } from './image-utils.mjs';
+const assetQuery = new URL(import.meta.url).search;
+const { looksLikeGifSource } = await import('./image-utils.mjs' + assetQuery);
 import { separatesWithBlankLines } from './paragraph-breaks.js';
 
 // 模块内温和兜底默认值（与公众号现有写死值逐字一致；正常路径由 opts 注入覆盖）。

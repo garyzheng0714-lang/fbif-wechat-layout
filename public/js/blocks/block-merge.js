@@ -8,7 +8,8 @@
 // 本文件无 DOM、无 HTML 拼接、不 import 任何渠道渲染器——可安全被公众号与网站两侧共用（红线 #19）。
 // 渲染由各渠道渲染器消费 resolveBlocks 的输出（flattenFields 取值），本文件只负责合并与覆盖标记。
 
-import { defaultFieldsForType } from './block-registry.gen.js';
+const assetQuery = new URL(import.meta.url).search;
+const { defaultFieldsForType } = await import('./block-registry.gen.js' + assetQuery);
 
 function isObj(v) {
   return !!v && typeof v === 'object' && !Array.isArray(v);

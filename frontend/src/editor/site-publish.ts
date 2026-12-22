@@ -367,7 +367,7 @@ export function useSitePublish({
   const [undoStack, setUndoStack] = useState<UndoSnapshot[]>([])
   const [blocksRemoved, setBlocksRemoved] = useState(0)
   const [hasBodyEdited, setHasBodyEdited] = useState(false)
-  const [domVersion, setDomVersion] = useState(0)
+  const [mediaVersion, setMediaVersion] = useState(0)
 
   // 弹窗状态
   const [precheckLoading, setPrecheckLoading] = useState(false)
@@ -377,8 +377,28 @@ export function useSitePublish({
   const [unpublishOpen, setUnpublishOpen] = useState(false)
   const [unpublishing, setUnpublishing] = useState(false)
 
+  const [fetchedReprint, setFetchedReprint] = useState<ReprintJobView | null>(null)
+  const appliedReprintIdRef = useRef<number | null>(null)
+
   const enrichSeqRef = useRef(0)
+  const enrichAbortRef = useRef<AbortController | null>(null)
   const lastManualKeyRef = useRef('')
+  const sessionIdentityRef = useRef(new WeakMap<object, number>())
+  const nextSessionIdRef = useRef(0)
+  const latestManualRef = useRef({
+    title: '',
+    author: '',
+    summary: '',
+    strategy: 'repost' as 'original' | 'repost',
+    metaInfo: null as PublishMetaInfo | null,
+  })
+  latestManualRef.current = {
+    title: state.site?.meta.title || state.chrome?.title || '',
+    author: state.site?.meta.author || '',
+    summary: state.site?.meta.summary || '',
+    strategy: state.site?.strategy ?? 'repost',
+    metaInfo,
+  }
 
   // 1. 拉取合法分类与拒稿原因元数据
   useEffect(() => {
@@ -399,10 +419,12 @@ export function useSitePublish({
     }
   }, [enabled])
 
-  // 2. 自动转载模式：加载 ?publish_job=<id>
+  // 2a. 自动转载模式：尽早并行拉取 ?publish_job=<id>，不等编辑器内核启动完成
   useEffect(() => {
-    if (!enabled || publishJobId === null || !ctl || state.phase !== 'ready') return
+    if (!enabled || publishJobId === null) return
     let cancelled = false
+    appliedReprintIdRef.current = null
+    setFetchedReprint(null)
     setReprintLoading(true)
     setReprintError('')
     void (async () => {
@@ -415,43 +437,56 @@ export function useSitePublish({
           setReprintLoading(false)
           return
         }
-        const job = data as ReprintJobView
-        setReprint(job)
-        setReprintFixesDone({})
-        setUndoStack([])
-        setBlocksRemoved(0)
-        setHasBodyEdited(false)
-
-        const site = ctl.site()
-        if (site) {
-          site.setTitle(job.title)
-          site.setAuthor(job.author)
-          site.setSummary(job.summary)
-          site.setTags(job.tags || [])
-          site.setStrategy(job.source_type === 0 ? 'original' : 'repost')
-        }
-        ctl.openReprintView(job.title)
-        if (contentRef.current) {
-          contentRef.current.innerHTML = job.content_html || ''
-        }
-        setCoverUrlState(job.cover_url || '')
-        setExtraCandidates(job.candidate_images || [])
-        setCategoryKeyState(job.category_key || '')
-        setSourceNameState(job.source_name || '')
-        categoryDirtyRef.current = true
-        coverDirtyRef.current = true
-        sourceDirtyRef.current = true
-        setDomVersion(v => v + 1)
+        setFetchedReprint(data as ReprintJobView)
       } catch (err) {
-        if (!cancelled) setReprintError((err as Error)?.message || '载入自动转载失败')
-      } finally {
-        if (!cancelled) setReprintLoading(false)
+        if (!cancelled) {
+          setReprintError((err as Error)?.message || '载入自动转载失败')
+          setReprintLoading(false)
+        }
       }
     })()
     return () => {
       cancelled = true
     }
-  }, [enabled, publishJobId, ctl, state.phase, contentRef])
+  }, [enabled, publishJobId])
+
+  // 2b. 自动转载模式：编辑器就绪后把已拉回的定稿写入预览区与文章信息
+  useEffect(() => {
+    if (!enabled || publishJobId === null || !fetchedReprint || !ctl || state.phase !== 'ready') return
+    if (appliedReprintIdRef.current === fetchedReprint.job_id) return
+    appliedReprintIdRef.current = fetchedReprint.job_id
+
+    const job = fetchedReprint
+    setReprint(job)
+    setReprintFixesDone({})
+    setUndoStack([])
+    setBlocksRemoved(0)
+    setHasBodyEdited(false)
+
+    const site = ctl.site()
+    if (site) {
+      site.setTitle(job.title)
+      site.setAuthor(job.author)
+      site.setSummary(job.summary)
+      site.setTags(job.tags || [])
+      site.setStrategy(job.source_type === 0 ? 'original' : 'repost')
+    }
+    ctl.openReprintView(job.title)
+    if (contentRef.current) {
+      contentRef.current.innerHTML = job.content_html || ''
+    }
+    const domImgs = new Set(collectBodyImages(contentRef.current))
+    const externalExtras = (job.candidate_images || []).filter(u => !domImgs.has(u))
+    setCoverUrlState(job.cover_url || '')
+    setExtraCandidates(externalExtras)
+    setCategoryKeyState(job.category_key || '')
+    setSourceNameState(job.source_name || '')
+    categoryDirtyRef.current = true
+    coverDirtyRef.current = true
+    sourceDirtyRef.current = true
+    setMediaVersion(v => v + 1)
+    setReprintLoading(false)
+  }, [enabled, publishJobId, fetchedReprint, ctl, state.phase, contentRef])
 
   // 3. 手动贴链接模式：策略变化自动联动默认分类（除非用户手动改过分类）
   const siteStrategy = state.site?.strategy ?? 'repost'
@@ -461,16 +496,46 @@ export function useSitePublish({
     if (nextKey) setCategoryKeyState(nextKey)
   }, [enabled, publishJobId, metaInfo, siteStrategy])
 
-  // 4. 手动贴链接模式：新稿导入后读取原封面/原摘要/原出处，并异步触发 AI 预填（零官网写操作）
+  // 4. 手动贴链接模式：新稿导入后读取原封面/原摘要/原出处，并异步触发 AI 预填（零官网写操作）。
+  // 稿件身份严格绑定稳定导入编号或会话对象引用，绝不依赖可编辑标题，避免改标题反复发 AI 请求或清撤销栈。
   const hasArticle = state.chrome?.view === 'article'
   const importedText = state.site?.imported?.text || ''
+  const stateArticleId = state.articleId ?? 0
   useEffect(() => {
-    if (!enabled || publishJobId !== null || !ctl || !hasArticle) return
+    if (!enabled || publishJobId !== null || !ctl) return
+    if (!hasArticle) {
+      lastManualKeyRef.current = ''
+      enrichAbortRef.current?.abort()
+      enrichAbortRef.current = null
+      return
+    }
     const session = ctl.articleSession()
     const payload = session?.input?.payload
-    const articleKey = `${importedText}::${session?.title || state.chrome?.title || ''}`
+    let articleKey = ''
+    if (stateArticleId > 0) {
+      articleKey = `id:${stateArticleId}`
+    } else if (typeof session?.articleId === 'number' && session.articleId > 0) {
+      articleKey = `id:${session.articleId}`
+    } else {
+      const token = session?.input && typeof session.input === 'object' ? session.input : session && typeof session === 'object' ? session : null
+      if (token) {
+        let wid = sessionIdentityRef.current.get(token)
+        if (!wid) {
+          wid = ++nextSessionIdRef.current
+          sessionIdentityRef.current.set(token, wid)
+        }
+        articleKey = `ref:${wid}`
+      } else {
+        articleKey = importedText ? `import:${importedText}` : 'manual:active'
+      }
+    }
     if (!articleKey || articleKey === lastManualKeyRef.current) return
     lastManualKeyRef.current = articleKey
+
+    // 切稿时立刻中止上一篇在途预填
+    enrichAbortRef.current?.abort()
+    const abortController = typeof AbortController === 'function' ? new AbortController() : null
+    enrichAbortRef.current = abortController
 
     // 新稿重置手动直发状态与编辑脏标
     setManualPublished(null)
@@ -481,20 +546,26 @@ export function useSitePublish({
     coverDirtyRef.current = false
     sourceDirtyRef.current = false
 
+    const latest = latestManualRef.current
     const payloadCover = typeof payload?.cover_url === 'string' ? payload.cover_url.trim() : ''
     const payloadDigest = typeof payload?.digest === 'string' ? payload.digest.trim() : ''
     const payloadSource = typeof payload?.source_name === 'string' ? payload.source_name.trim() : ''
     const bodyImgs = collectBodyImages(contentRef.current, payloadCover ? [payloadCover] : [])
-    setExtraCandidates(bodyImgs)
+    // 仅把原稿封面放进额外候选，正文图片每次由 DOM 实时读取，删掉正文图片时候选列表自动同步移除。
+    setExtraCandidates(payloadCover ? [payloadCover] : [])
     setCoverUrlState(payloadCover || bodyImgs[0] || '')
     setSourceNameState(payloadSource)
-    if (payloadDigest && ctl.site() && !state.site?.meta.summary.trim()) {
-      ctl.site()?.setSummary(payloadDigest)
+    if (payloadDigest && ctl.site() && !latest.summary.trim()) {
+      const site = ctl.site()
+      if (site?.applyPrefill) site.applyPrefill({ summary: payloadDigest })
+      else site?.setSummary(payloadDigest)
     }
-    if (metaInfo) {
-      const defaultKey = siteStrategy === 'original' ? metaInfo.default_original_category : metaInfo.default_repost_category
+    if (latest.metaInfo) {
+      const defaultKey =
+        latest.strategy === 'original' ? latest.metaInfo.default_original_category : latest.metaInfo.default_repost_category
       setCategoryKeyState(defaultKey)
     }
+    setMediaVersion(v => v + 1)
 
     const seq = ++enrichSeqRef.current
     const contentHtml = contentRef.current?.innerHTML || ''
@@ -505,42 +576,52 @@ export function useSitePublish({
         const res = await authFetch(`${BASE}api/foodtalks/manual/enrich`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: abortController?.signal,
           body: JSON.stringify({
-            title: state.site?.meta.title || state.chrome?.title || '',
+            title: latest.title,
             source_name: payloadSource,
             source_url: ctl.currentArticleUrl(),
             source_cover_url: payloadCover,
             source_digest: payloadDigest,
-            author: state.site?.meta.author || '',
+            author: latest.author,
             content_html: contentHtml,
             candidate_images: bodyImgs,
           }),
         })
-        if (!res.ok || seq !== enrichSeqRef.current) return
+        if (!res.ok || seq !== enrichSeqRef.current || abortController?.signal.aborted) return
         const enriched = await res.json()
-        if (seq !== enrichSeqRef.current) return
+        if (seq !== enrichSeqRef.current || abortController?.signal.aborted) return
         const site = ctl.site()
         if (!coverDirtyRef.current && enriched.cover_url) setCoverUrlState(String(enriched.cover_url))
         if (!sourceDirtyRef.current && enriched.source_name) setSourceNameState(String(enriched.source_name))
         if (!categoryDirtyRef.current && enriched.category_key) setCategoryKeyState(String(enriched.category_key))
         if (site) {
-          if (!state.site?.meta.summary.trim() && enriched.summary) site.setSummary(String(enriched.summary))
-          if (Array.isArray(enriched.tags) && enriched.tags.length > 0) site.setTags(enriched.tags)
-          if (typeof enriched.source_type === 'number') {
-            site.setStrategy(enriched.source_type === 0 ? 'original' : 'repost')
+          const nextStrategy = typeof enriched.source_type === 'number' ? (enriched.source_type === 0 ? 'original' : 'repost') : undefined
+          if (site.applyPrefill) {
+            site.applyPrefill({
+              summary: enriched.summary ? String(enriched.summary) : undefined,
+              tags: Array.isArray(enriched.tags) && enriched.tags.length > 0 ? enriched.tags : undefined,
+              strategy: nextStrategy,
+            })
+          } else {
+            if (!latestManualRef.current.summary.trim() && enriched.summary) site.setSummary(String(enriched.summary))
+            if (Array.isArray(enriched.tags) && enriched.tags.length > 0) site.setTags(enriched.tags)
+            if (nextStrategy) site.setStrategy(nextStrategy)
           }
         }
       } catch {
-        // AI 预填是加速器，失败静默降级
+        // AI 预填是加速器，失败或中止静默降级
       }
     })()
-  }, [enabled, publishJobId, ctl, hasArticle, importedText, state.chrome?.title, state.site?.meta.author, state.site?.meta.summary, state.site?.meta.title, metaInfo, siteStrategy, contentRef])
+  }, [enabled, publishJobId, ctl, hasArticle, stateArticleId, importedText, contentRef])
 
-  // 5. 收集封面候选图（自动随正文删图更新）
+  useEffect(() => () => enrichAbortRef.current?.abort(), [])
+
+  // 5. 收集封面候选图（仅在图片结构变化/换稿/删块时重扫，改字不重复扫）
   const candidateImages = useMemo(
     () => collectBodyImages(contentRef.current, [coverUrl, ...extraCandidates]),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [coverUrl, extraCandidates, domVersion, hasArticle],
+    [coverUrl, extraCandidates, mediaVersion, hasArticle],
   )
 
   const setCoverUrl = useCallback((url: string) => {
@@ -589,9 +670,11 @@ export function useSitePublish({
   // 6. 轻编辑撤销栈
   const recordInlineEdit = useCallback((prevHtml: string, kind: 'text' | 'delete') => {
     setUndoStack(prev => [...prev.slice(-29), { html: prevHtml, kind }])
-    if (kind === 'delete') setBlocksRemoved(n => n + 1)
+    if (kind === 'delete') {
+      setBlocksRemoved(n => n + 1)
+      setMediaVersion(v => v + 1)
+    }
     setHasBodyEdited(true)
-    setDomVersion(v => v + 1)
   }, [])
 
   const undoInlineEdit = useCallback(() => {
@@ -599,7 +682,10 @@ export function useSitePublish({
     const last = undoStack[undoStack.length - 1]
     contentRef.current.innerHTML = last.html
     setUndoStack(prev => prev.slice(0, -1))
-    if (last.kind === 'delete') setBlocksRemoved(n => Math.max(0, n - 1))
+    if (last.kind === 'delete') {
+      setBlocksRemoved(n => Math.max(0, n - 1))
+      setMediaVersion(v => v + 1)
+    }
     if (last.kind === 'proofread' && typeof last.fixIndex === 'number') {
       setReprintFixesDone(prev => {
         const next = { ...prev }
@@ -607,7 +693,6 @@ export function useSitePublish({
         return next
       })
     }
-    setDomVersion(v => v + 1)
     toast('已撤销上次修改', 'success')
     return true
   }, [undoStack, contentRef, toast])
@@ -703,7 +788,6 @@ export function useSitePublish({
         setUndoStack(prev => [...prev.slice(-29), { html: prevHtml, kind: 'proofread', fixIndex: index }])
         setReprintFixesDone(prev => ({ ...prev, [index]: { prevHtml } }))
         setHasBodyEdited(true)
-        setDomVersion(v => v + 1)
       },
       fixAll: () => {
         if (!contentRef.current) return
@@ -724,7 +808,6 @@ export function useSitePublish({
         setUndoStack(prev => [...prev.slice(-29), { html: prevHtml, kind: 'proofread' }])
         setReprintFixesDone(prev => ({ ...prev, ...doneUpdates }))
         setHasBodyEdited(true)
-        setDomVersion(v => v + 1)
         toast(`已改正 ${changed} 处`, 'success')
       },
       undo: index => {
@@ -736,7 +819,6 @@ export function useSitePublish({
           delete next[index]
           return next
         })
-        setDomVersion(v => v + 1)
       },
       setNotesOpen: () => {},
     }
@@ -875,11 +957,14 @@ export function useSitePublish({
     [unpublishing, reprint, manualPublished, toast],
   )
 
-  // 13. 复制正文（自动转载或有原地轻编辑改动时直接复制实时 DOM，保留改动）
+  // 13. 复制正文（自动转载或有原地轻编辑改动时直接从实时 DOM 节点读取，保留改动且不重解析全文）
   const copyCurrentRich = useCallback(async () => {
     if (!ctl) return
     if (reprint || hasBodyEdited) {
-      const ok = await ctl.copyRichHtml(contentRef.current?.innerHTML || '')
+      const contentEl = contentRef.current
+      const activeEditing = contentEl?.querySelector<HTMLElement>('.ed-inline-editing')
+      if (activeEditing) activeEditing.blur()
+      const ok = await ctl.copyRichHtml(contentEl ?? '')
       if (ok) showFoodTalksCopiedToast()
       else toast('复制失败，请手动选中复制', 'error')
       return

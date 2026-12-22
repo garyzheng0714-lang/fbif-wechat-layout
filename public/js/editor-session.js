@@ -406,10 +406,12 @@ export function initApp(initialTemplate, host) {
 
   // Cache the latest parsed inputs so rerender() can re-run template.process*
   // with the new config without re-parsing the source file.
-  // shape: { kind: 'docx'|'md'|'blocks', payload: <data>, isRepost, title? }
+  // shape: { kind: 'docx'|'md'|'blocks', payload: <data>, isRepost, title?, articleId }
   let _lastRenderInput = null;
-  // shape: { input, title, articleHtml, footerHtml, stats, articleMeta, articleFooterProfile, bottomBlocksOverride, bottomBlocksAccountId, sourceIsDocx, bodyOnly }
+  // shape: { articleId, input, title, articleHtml, footerHtml, stats, articleMeta, articleFooterProfile, bottomBlocksOverride, bottomBlocksAccountId, sourceIsDocx, bodyOnly }
   let _articleSession = null;
+  // 每次新导入/草稿恢复递增的稳定本篇编号：重排/改标题/校对修正沿用同一编号，不误判成换稿。
+  let _articleSeq = 0;
 
   async function parseFileToArticleInput(file, isRepost, opts = {}) {
     const sourceIsDocx = file.name.toLowerCase().endsWith('.docx');
@@ -418,6 +420,7 @@ export function initApp(initialTemplate, host) {
       : file.name.replace(/\.\w+$/i, '');
     const displayName = opts.displayName ? String(opts.displayName) : '';
     const articleArtifactOverride = normalizeArticleArtifactOverride(opts.articleArtifactOverride);
+    const articleId = ++_articleSeq;
     if (sourceIsDocx) {
       const importProgress = opts && opts.importProgress;
       const docxData = await parseDocx(file, {
@@ -427,11 +430,11 @@ export function initApp(initialTemplate, host) {
           });
         },
       });
-      return { kind: 'docx', payload: docxData, isRepost, title: fallbackTitle, displayName, sourceIsDocx, articleArtifactOverride };
+      return { kind: 'docx', payload: docxData, isRepost, title: fallbackTitle, displayName, sourceIsDocx, articleArtifactOverride, articleId };
     }
     if (typeof template.processMd === 'function') {
       const text = await file.text();
-      return { kind: 'md', payload: text, isRepost, title: fallbackTitle, displayName, sourceIsDocx: false, articleArtifactOverride };
+      return { kind: 'md', payload: text, isRepost, title: fallbackTitle, displayName, sourceIsDocx: false, articleArtifactOverride, articleId };
     }
     throw new Error('此模板不支持该文件格式');
   }
@@ -502,8 +505,10 @@ export function initApp(initialTemplate, host) {
         ? options.articleFooterProfileOverride
         : input.articleFooterProfileOverride
     );
+    const articleId = input.articleId || ++_articleSeq;
     return {
-      input: { ...input, title, footerVisibilityOverride, articleArtifactOverride, articleFooterProfileOverride },
+      articleId,
+      input: { ...input, articleId, title, footerVisibilityOverride, articleArtifactOverride, articleFooterProfileOverride },
       result,
       title,
       displayName: input.displayName || title,
@@ -641,6 +646,7 @@ export function initApp(initialTemplate, host) {
         sourceIsDocx: false,
         bodyOnly,
         articleArtifactOverride: normalizeArticleArtifactOverride(opts && opts.articleArtifactOverride),
+        articleId: ++_articleSeq,
       };
       const result = await renderArticleInput(input);
       if (inputCommit.stale()) return false;
@@ -657,13 +663,18 @@ export function initApp(initialTemplate, host) {
       session.stats = formatRenderStats(result, elapsed);
       logConv('info', '排版完成', { elapsed: elapsed + 's', headings: result.headingN });
 
-      setProgress({ percent: 100, text: '排版完成!', complete: true });
-      setChrome({ processing: false });
-      setTimeout(() => {
+      const activationDelayMs = Number.isFinite(Number(opts && opts.activationDelayMs))
+        ? Math.max(0, Number(opts.activationDelayMs))
+        : 0;
+      const activate = () => {
         if (inputCommit.stale()) return;
         _articleInputPending = false;
         activateArticleSession(session);
-      }, 200);
+      };
+      setProgress({ percent: 100, text: '排版完成!', complete: true });
+      setChrome({ processing: false });
+      if (activationDelayMs > 0) setTimeout(activate, activationDelayMs);
+      else activate();
       return true;
     } catch (err) {
       if (inputCommit.stale()) return false;
@@ -2171,6 +2182,12 @@ export function initApp(initialTemplate, host) {
         sourceIsDocx: _sourceIsDocx,
         bodyOnly: _articleBodyOnly,
       };
+    }
+    if (_articleSession) {
+      const restoredId = Number(_articleSession.articleId || (_articleSession.input && _articleSession.input.articleId) || 0) || ++_articleSeq;
+      if (restoredId > _articleSeq) _articleSeq = restoredId;
+      _articleSession.articleId = restoredId;
+      if (_articleSession.input) _articleSession.input.articleId = restoredId;
     }
     reconcileFailedImageRefs();
     if (contentArea) {

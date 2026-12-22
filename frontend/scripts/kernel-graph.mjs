@@ -34,10 +34,11 @@ export async function kernelGraph(jsDir, roots) {
       let versioned = false;
       if (im.d > -1) {
         // 动态 import：只认 `'./x.js' + assetQuery` 这种开机就取的写法；别的是用到才取，不预取。
+        // 实际浏览器里的 assetQuery 继承自当前模块的 URL 查询串，因此沿用 item.versioned。
         const match = VERSIONED_DYNAMIC.exec(source.slice(im.s, im.e));
         if (!match) continue;
         spec = match[2];
-        versioned = true;
+        versioned = item.versioned;
       }
       if (!spec || !spec.startsWith('.')) continue;
       const path = relative(jsDir, join(jsDir, dirname(item.path), spec));
@@ -45,6 +46,23 @@ export async function kernelGraph(jsDir, roots) {
     }
   }
   return [...seen.values()].sort((a, b) => a.path.localeCompare(b.path) || Number(a.versioned) - Number(b.versioned));
+}
+
+/** 检查同一路径是否同时以带版本号和不带版本号两种身份出现（会导致浏览器重复下载和双份模块实例）。 */
+export function findDuplicateKernelModules(graph) {
+  const modes = new Map();
+  for (const item of graph) {
+    let set = modes.get(item.path);
+    if (!set) {
+      set = new Set();
+      modes.set(item.path, set);
+    }
+    set.add(item.versioned);
+  }
+  return [...modes.entries()]
+    .filter(([, set]) => set.size > 1)
+    .map(([path]) => path)
+    .sort();
 }
 
 const VIRTUAL_ID = 'virtual:kernel-graph';
@@ -79,6 +97,12 @@ export function kernelGraphPlugin({ jsDir, versionFile, editor, admin, auth }) {
         editor: await kernelGraph(jsDir, [auth, ...editor, ...templates]),
         admin: await kernelGraph(jsDir, [auth, ...admin]),
       };
+      for (const [name, entries] of Object.entries(graph)) {
+        const dups = findDuplicateKernelModules(entries);
+        if (dups.length) {
+          throw new Error(`内核模块图（${name}）存在重复模块身份（请统一改为 + assetQuery 动态加载）：${dups.join(', ')}`);
+        }
+      }
       return `export default ${JSON.stringify(graph)};`;
     },
     transformIndexHtml() {

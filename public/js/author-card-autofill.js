@@ -5,7 +5,8 @@
 // 2026-07-10 架构体检 S6：从 blocks/（L1 中立层）迁出——本模块含账号特判与系列默认值
 // import，属渠道专属辅助，不满足中立层「无账号字面量」判据（docs/adr/2026-07-10）。
 
-import { SERIES_MATERIALS_DEFAULT } from './foodtalks-series-defaults.js';
+const assetQuery = new URL(import.meta.url).search;
+const { SERIES_MATERIALS_DEFAULT } = await import('./foodtalks-series-defaults.js' + assetQuery);
 
 function isObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
 

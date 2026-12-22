@@ -1,10 +1,10 @@
 // Image upload — base64 images (from DOCX) are uploaded to OSS.
 // Website-channel WeChat image CDN URLs are optionally re-hosted to our CDN.
 import { fetchWithTimeout } from './fetch-timeout.js';
-import { authFetch } from './auth-session.js';
-import { BASE } from './site-base.js';
 
 const assetQuery = new URL(import.meta.url).search;
+const { authFetch } = await import('./auth-session.js' + assetQuery);
+const { BASE } = await import('./site-base.js' + assetQuery);
 const {
   isMmbizUrl, arrayBufferToBase64, collectSrcs, replaceSrcs, materializeLazyImages,
 } = await import('./copy-images.js' + assetQuery);

@@ -8,10 +8,11 @@
 // 语义化块（text/image/titled_image/spacer）：字段化，网站口径样式，
 // 供网站后续按语义化布局使用；图字段经选图器写 {{asset#id}}，由 resolveAssetRefs 解析。
 
-import { siteURL } from '../site-base.js';
-import { resolveAssetRefs } from '../asset-library.js';
-import { richTextToInline, richFontSize, browserParseDoc, escapeHtml, intOr, alignOr } from '../blocks/rich-text-render.js';
-import { filterSafeFooterHTMLLines } from '../footer-html-policy.js';
+const assetQuery = new URL(import.meta.url).search;
+const { siteURL } = await import('../site-base.js' + assetQuery);
+const { resolveAssetRefs } = await import('../asset-library.js' + assetQuery);
+const { richTextToInline, richFontSize, browserParseDoc, escapeHtml, intOr, alignOr } = await import('../blocks/rich-text-render.js' + assetQuery);
+const { filterSafeFooterHTMLLines } = await import('../footer-html-policy.js' + assetQuery);
 
 function asLines(v) {
   if (Array.isArray(v)) return v;

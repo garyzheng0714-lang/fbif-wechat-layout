@@ -72,6 +72,9 @@ export function CopyActions({
     )
   }
 
+  // 还没有正文内容（空态）时，右上角不出现发布和复制按钮，避免无意义灰按钮干扰视线。
+  if (chrome.view !== 'article') return null
+
   // 2. FoodTalks 有发稿权限编辑（自动转载与手动贴链接完全一致）：
   //    优先显示「发布到 FoodTalks」，右侧下拉只提供「复制正文」
   if (channel === 'ft' && publish?.enabled) {

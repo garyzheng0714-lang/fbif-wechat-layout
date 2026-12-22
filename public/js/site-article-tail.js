@@ -1,6 +1,7 @@
 // 只识别已排好的 FoodTalks 文章结构，两条导入路径共用，不依赖渠道渲染器。
 import { SITE_BOTTOM_BLOCKS } from './rule-defaults.gen.js';
-import { elemText } from './rule-behavior-utils.js';
+const assetQuery = new URL(import.meta.url).search;
+const { elemText } = await import('./rule-behavior-utils.js' + assetQuery);
 
 const project = SITE_BOTTOM_BLOCKS.presets.find(p => p.id === 'project-article');
 const projectHeadings = new Set(Object.values(project.blocks)

@@ -66,18 +66,25 @@ function findEditableText(target: EventTarget | null, root: HTMLElement): HTMLEl
   return block
 }
 
-function findHoverBlock(target: EventTarget | null, root: HTMLElement): HTMLElement | null {
+function findCandidateBlock(target: EventTarget | null, root: HTMLElement): HTMLElement | null {
   const el = target instanceof HTMLElement ? target : (target as Node | null)?.parentElement
   if (!el || !root.contains(el)) return null
   const fig = el.closest<HTMLElement>('figure.image, figure')
-  if (fig && root.contains(fig) && !isInsideFooter(fig, root)) return fig
+  if (fig && root.contains(fig)) return fig
   const tbl = el.closest<HTMLElement>('table')
-  if (tbl && root.contains(tbl) && !isInsideFooter(tbl, root)) return tbl
+  if (tbl && root.contains(tbl)) return tbl
   const list = el.closest<HTMLElement>('ul, ol')
-  if (list && root.contains(list) && !isInsideFooter(list, root)) return list
+  if (list && root.contains(list)) return list
   const block = el.closest<HTMLElement>(BLOCK_SELECTOR)
-  if (!block || !root.contains(block) || block === root || isInsideFooter(block, root) || isBlankSpacer(block) || isOpeningAttribution(block, root)) return null
+  if (!block || !root.contains(block) || block === root) return null
   return block
+}
+
+function isDeletableBlock(block: HTMLElement, root: HTMLElement): boolean {
+  if (isInsideFooter(block, root)) return false
+  if (block.tagName === 'FIGURE' || block.tagName === 'TABLE' || block.tagName === 'UL' || block.tagName === 'OL') return true
+  if (isBlankSpacer(block) || isOpeningAttribution(block, root)) return false
+  return true
 }
 
 function toggleInlineTag(tagName: 'strong' | 'sup' | 'sub', activeEl: HTMLElement) {
@@ -148,10 +155,17 @@ export function SiteBodyEditor({
   onRecordEdit: (prevHtml: string, kind: 'text' | 'delete') => void
 }) {
   const activeElRef = useRef<HTMLElement | null>(null)
-  const beforeEditHtmlRef = useRef<string>('')
+  const activeSnapshotRef = useRef<{
+    fullHtml: string
+    elHtml: string
+    hadClass: boolean
+    prevClass: string | null
+    prevContentEditable: string | null
+  } | null>(null)
   const bubbleRef = useRef<HTMLDivElement | null>(null)
   const deleteBtnRef = useRef<HTMLDivElement | null>(null)
   const hoverTargetRef = useRef<HTMLElement | null>(null)
+  const lastCandidateRef = useRef<HTMLElement | null>(null)
 
   const [bubblePos, setBubblePos] = useState<{ top: number; left: number } | null>(null)
   const [deletePos, setDeletePos] = useState<{ top: number; left: number } | null>(null)
@@ -167,15 +181,25 @@ export function SiteBodyEditor({
 
     const commitActive = () => {
       const el = activeElRef.current
+      const snap = activeSnapshotRef.current
       if (!el) return
-      el.contentEditable = 'false'
+      // 还原进入编辑前的原属性状态，避免留下空 class="" 或多出 contenteditable="false" 触发假修改。
+      if (snap?.prevContentEditable === null || snap?.prevContentEditable === undefined) {
+        el.contentEditable = 'inherit'
+        el.removeAttribute('contenteditable')
+      } else {
+        el.setAttribute('contenteditable', snap.prevContentEditable)
+        el.contentEditable = snap.prevContentEditable
+      }
       el.classList.remove('ed-inline-editing')
+      if (snap && !snap.hadClass && !el.getAttribute('class')) {
+        el.removeAttribute('class')
+      }
       activeElRef.current = null
+      activeSnapshotRef.current = null
       setBubblePos(null)
-      const prev = beforeEditHtmlRef.current
-      beforeEditHtmlRef.current = ''
-      if (prev && contentEl.innerHTML !== prev) {
-        onRecordEdit(prev, 'text')
+      if (snap && el.innerHTML !== snap.elHtml) {
+        onRecordEdit(snap.fullHtml, 'text')
       }
     }
 
@@ -212,10 +236,18 @@ export function SiteBodyEditor({
         commitActive()
       }
       if (activeElRef.current === editable) return
-      beforeEditHtmlRef.current = contentEl.innerHTML
+      activeSnapshotRef.current = {
+        fullHtml: contentEl.innerHTML,
+        elHtml: editable.innerHTML,
+        hadClass: editable.hasAttribute('class'),
+        prevClass: editable.getAttribute('class'),
+        prevContentEditable: editable.getAttribute('contenteditable'),
+      }
+      editable.setAttribute('contenteditable', 'true')
       editable.contentEditable = 'true'
       editable.classList.add('ed-inline-editing')
       activeElRef.current = editable
+      lastCandidateRef.current = null
       setDeletePos(null)
       editable.focus()
     }
@@ -268,7 +300,10 @@ export function SiteBodyEditor({
 
     const onMouseMove = (event: MouseEvent) => {
       if (activeElRef.current) return
-      const block = findHoverBlock(event.target, contentEl)
+      const candidate = findCandidateBlock(event.target, contentEl)
+      if (candidate === lastCandidateRef.current) return
+      lastCandidateRef.current = candidate
+      const block = candidate && isDeletableBlock(candidate, contentEl) ? candidate : null
       if (block === hoverTargetRef.current) return
       updateDeletePosition(block)
     }
@@ -276,11 +311,13 @@ export function SiteBodyEditor({
     const onMouseLeave = (event: MouseEvent) => {
       const next = event.relatedTarget as Node | null
       if (next && deleteBtnRef.current?.contains(next)) return
+      lastCandidateRef.current = null
       hoverTargetRef.current = null
       setDeletePos(null)
     }
 
     const onScroll = () => {
+      lastCandidateRef.current = null
       setDeletePos(null)
       hoverTargetRef.current = null
       if (activeElRef.current) updateSelectionBubble()
@@ -322,6 +359,7 @@ export function SiteBodyEditor({
     if (!contentEl || !block || !contentEl.contains(block)) return
     const prevHtml = contentEl.innerHTML
     block.remove()
+    lastCandidateRef.current = null
     hoverTargetRef.current = null
     setDeletePos(null)
     onRecordEdit(prevHtml, 'delete')

@@ -3,7 +3,8 @@
 // 中性：不 import 任何渠道渲染器（fbif.js / foodtalks-site.js），红线 #19 安全。
 // 渠道把「type → HTML」的渲染器表传进来（mp-blocks.js / site-blocks.js 各自提供）。
 
-import { resolveBlocks, flattenFields } from './block-merge.js';
+const assetQuery = new URL(import.meta.url).search;
+const { resolveBlocks, flattenFields } = await import('./block-merge.js' + assetQuery);
 
 // renderBottomBlocksHtml 合并后台默认与单篇覆盖，按解析顺序对每个启用区块调用其类型渲染器，
 // 返回拼好的 HTML（模块禁用或全部为空时返回 ''）。
