@@ -731,6 +731,72 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
 
     await context.close();
   });
+
+  // ---- Scenario 17: 账号选择器（含图标与文字）和右侧箭头在选中框与下拉项中严格垂直居中（<=1px） ----
+  test('17-账号选择器图标、文字与箭头严格垂直居中', async ({ browser }) => {
+    const context = await newEditorContext(browser, { width: 1440, height: 900 });
+    const page = await context.newPage();
+
+    for (const route of ['/mp/fbif', '/ft/ft-default']) {
+      await openEditor(page, route);
+      const selector = page.locator('.ed-account-select .lark-select__selector');
+      await expect(selector).toBeVisible();
+
+      const triggerMetrics = await selector.evaluate(sel => {
+        const sr = sel.getBoundingClientRect();
+        const sMid = (sr.top + sr.bottom) / 2;
+        const avatar = sel.querySelector('.lark-avatar');
+        const arrow = sel.querySelector('.lark-select__selector__arrow .lark-icon');
+        const nameEl = sel.querySelector('.ed-account-name');
+        const delta = el => {
+          const r = el.getBoundingClientRect();
+          return +(((r.top + r.bottom) / 2) - sMid).toFixed(2);
+        };
+        const range = document.createRange();
+        range.selectNodeContents(nameEl.firstChild);
+        const tr = range.getBoundingClientRect();
+        return {
+          avatarDelta: delta(avatar),
+          arrowDelta: delta(arrow),
+          textDelta: +(((tr.top + tr.bottom) / 2) - sMid).toFixed(2),
+        };
+      });
+
+      expect(Math.abs(triggerMetrics.avatarDelta), `${route} 选中框图标垂直偏差 ${triggerMetrics.avatarDelta}px`).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(triggerMetrics.textDelta), `${route} 选中框文字垂直偏差 ${triggerMetrics.textDelta}px`).toBeLessThanOrEqual(1);
+      expect(Math.abs(triggerMetrics.arrowDelta), `${route} 选中框箭头垂直偏差 ${triggerMetrics.arrowDelta}px`).toBeLessThanOrEqual(0.5);
+
+      // 打开下拉菜单，校验每一项里的图标和文字也严格居中
+      await selector.click();
+      const firstItem = page.locator('.lark-select__list__item').first();
+      await expect(firstItem).toBeVisible();
+      const listMetrics = await page.locator('.lark-select__list__item').evaluateAll(items =>
+        items.map(item => {
+          const ir = item.getBoundingClientRect();
+          const iMid = (ir.top + ir.bottom) / 2;
+          const avatar = item.querySelector('.lark-avatar');
+          const nameEl = item.querySelector('.ed-account-name');
+          const ar = avatar.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(nameEl.firstChild);
+          const tr = range.getBoundingClientRect();
+          return {
+            name: (nameEl.textContent || '').trim(),
+            avatarDelta: +(((ar.top + ar.bottom) / 2) - iMid).toFixed(2),
+            textDelta: +(((tr.top + tr.bottom) / 2) - iMid).toFixed(2),
+          };
+        }),
+      );
+      expect(listMetrics.length).toBeGreaterThan(0);
+      for (const row of listMetrics) {
+        expect(Math.abs(row.avatarDelta), `${route} 下拉项「${row.name}」图标垂直偏差 ${row.avatarDelta}px`).toBeLessThanOrEqual(1);
+        expect(Math.abs(row.textDelta), `${route} 下拉项「${row.name}」文字垂直偏差 ${row.textDelta}px`).toBeLessThanOrEqual(1);
+      }
+      await page.keyboard.press('Escape');
+    }
+
+    await context.close();
+  });
 });
 
 test.afterAll(async () => {

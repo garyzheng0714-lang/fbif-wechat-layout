@@ -95,12 +95,35 @@
   width: 240px;
 }
 
-.admin-account-option,
+.admin-account-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+}
+
+.admin-account-option > span:last-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  line-height: 20px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .admin-account-cell {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+
+.admin-rule-select .lark-select__selector__selectItem > .admin-inline {
+  display: flex;
+  width: 100%;
+  height: 100%;
 }
 
 .admin-role-select {
