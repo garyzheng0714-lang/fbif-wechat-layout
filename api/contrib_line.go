@@ -137,12 +137,15 @@ func (ls contribLines) recover() {
 // installContribLines 中台给这条线下发了口令和回调钥匙才装；和已装的线口令或钥匙一样的不装。
 func installContribLines(p *publishPipeline, publishPath string) contribLines {
 	var lines contribLines
+	admin := newContribAdminServiceFromEnv(filepath.Dir(publishPath))
 	for _, line := range contribAllLines {
 		if why := contribLineMissing(line, lines); why != "" {
 			log.Printf("contrib %s: %s，%s这条线不装", line.name, why, line.label())
 			continue
 		}
-		lines = append(lines, newContribPipelineFromEnv(p, line, publishPath))
+		cp := newContribPipelineFromEnv(p, line, publishPath)
+		cp.admin = admin
+		lines = append(lines, cp)
 	}
 	return lines
 }

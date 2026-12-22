@@ -73,16 +73,18 @@ type contribJob struct {
 	// FlashIntentAt 调快讯新建之前记的时刻（PublishIntent 同时记要发的样子）；结果不明时只认这之后建出来、样子对得上的那条。
 	FlashIntentAt string `json:"flash_intent_at,omitempty"`
 
-	CardMessageID string           `json:"card_message_id,omitempty"`
-	CardChatID    string           `json:"card_chat_id,omitempty"`
-	CardBatch     int              `json:"card_batch,omitempty"`   // 每发一张新卡加一，按钮带着它，旧卡点不动
-	CardVersion   int              `json:"card_version,omitempty"` // 现在这张卡是哪一版的；换版就发新卡
-	CardHash      string           `json:"card_hash,omitempty"`    // 群里那张卡现在长什么样；上线后卡片样子变了，没审完的原位换新
-	CardCover     contribCardCover `json:"card_cover,omitempty"`
-	ReviewedBy    string           `json:"reviewed_by,omitempty"`
-	ReviewedAt    string           `json:"reviewed_at,omitempty"`
-	Reason        string           `json:"reason,omitempty"`  // 这一版拒绝的原因（推给投稿站，投稿人看）
-	Returns       []contribReturn  `json:"returns,omitempty"` // 每次拒绝：第几次提交、原因；交新版也留着，新卡上列出来
+	CardMessageID  string           `json:"card_message_id,omitempty"`
+	CardChatID     string           `json:"card_chat_id,omitempty"`
+	CardBatch      int              `json:"card_batch,omitempty"`   // 每发一张新卡加一，按钮带着它，旧卡点不动
+	CardVersion    int              `json:"card_version,omitempty"` // 现在这张卡是哪一版的；换版就发新卡
+	CardHash       string           `json:"card_hash,omitempty"`    // 群里那张卡现在长什么样；上线后卡片样子变了，没审完的原位换新
+	CardCover      contribCardCover `json:"card_cover,omitempty"`
+	ReviewedBy     string           `json:"reviewed_by,omitempty"`
+	ReviewedByName string           `json:"reviewed_by_name,omitempty"`
+	ReviewedAt     string           `json:"reviewed_at,omitempty"`
+	Reason         string           `json:"reason,omitempty"`   // 这一版拒绝的原因（推给投稿站，投稿人看）
+	Returns        []contribReturn  `json:"returns,omitempty"`  // 每次拒绝：第几次提交、原因；交新版也留着，新卡上列出来
+	Comments       []contribComment `json:"comments,omitempty"` // 后台审稿记录：给客户的实时反馈与内部同事讨论（只增不删）
 
 	Mirrored       map[string]string `json:"mirrored,omitempty"`        // 图片编号 → 转存后的公开地址（通过以后才传，同一张只传一次）
 	MirroredVideos map[string]string `json:"mirrored_videos,omitempty"` // 视频编号 → 转存后的公开地址，同上
@@ -105,7 +107,30 @@ type contribReturn struct {
 	Version int    `json:"version"`
 	Reason  string `json:"reason"`
 	By      string `json:"by,omitempty"`
+	ByName  string `json:"by_name,omitempty"`
 	At      string `json:"at,omitempty"`
+}
+
+// contribComment 后台审核记录（visibility: "customer" 发给客户实时可见；"internal" 仅公司内部同事可见）。
+type contribComment struct {
+	ID         string `json:"id"`
+	AuthorID   string `json:"authorId,omitempty"`
+	Author     string `json:"author"`
+	Department string `json:"department,omitempty"`
+	Role       string `json:"role,omitempty"`
+	Visibility string `json:"visibility,omitempty"`
+	Version    int    `json:"version,omitempty"`
+	Body       string `json:"body"`
+	At         string `json:"at"`
+}
+
+// contribFeedback 推给投稿站的客户可见修改建议（不含内部讨论，格式同投稿系统 internal/layout.Feedback）。
+type contribFeedback struct {
+	ID      string `json:"id"`
+	Version int    `json:"version"`
+	Author  string `json:"author,omitempty"`
+	Body    string `json:"body"`
+	At      string `json:"at"`
 }
 
 func (j *contribJob) clearFailure() {
@@ -121,14 +146,15 @@ func (j contribJob) flash() bool { return j.Content.flash() }
 
 // contribState 推给投稿系统、对账回的那一份（投稿系统 internal/layout.State）。
 type contribState struct {
-	DraftID        string `json:"draftId"`
-	Version        int    `json:"version"`
-	Hash           string `json:"hash"`
-	Seq            int64  `json:"seq"`
-	Status         string `json:"status"`
-	Reason         string `json:"reason"`
-	URL            string `json:"url"`
-	EditedByEditor bool   `json:"editedByEditor"`
+	DraftID        string            `json:"draftId"`
+	Version        int               `json:"version"`
+	Hash           string            `json:"hash"`
+	Seq            int64             `json:"seq"`
+	Status         string            `json:"status"`
+	Reason         string            `json:"reason"`
+	URL            string            `json:"url"`
+	EditedByEditor bool              `json:"editedByEditor"`
+	Feedbacks      []contribFeedback `json:"feedbacks,omitempty"`
 }
 
 // contribStatus 客户看到的状态：内部出错客户仍看到待审核，由监控找同事（框架方案 8.2）。
@@ -155,6 +181,22 @@ func newContribState(j contribJob) contribState {
 	}
 	if s.Status == "published" {
 		s.URL = j.ArticleURL
+	}
+	for _, c := range j.Comments {
+		if c.Visibility != "customer" {
+			continue
+		}
+		ver := c.Version
+		if ver <= 0 {
+			ver = j.Version
+		}
+		s.Feedbacks = append(s.Feedbacks, contribFeedback{
+			ID:      c.ID,
+			Version: ver,
+			Author:  c.Author,
+			Body:    c.Body,
+			At:      c.At,
+		})
 	}
 	return s
 }
@@ -264,7 +306,7 @@ func (s *contribJobStore) submit(sub contribSubmission) (contribJob, bool, error
 		j.Stage = contribStageReceived
 		j.clearFailure()
 		j.HTML, j.RenderHash, j.FinalHash, j.Risk, j.Reason = "", "", "", nil, ""
-		j.ReviewedBy, j.ReviewedAt = "", ""
+		j.ReviewedBy, j.ReviewedByName, j.ReviewedAt = "", "", ""
 		j.UpdatedAt = now
 	} else {
 		doc.Jobs = append(doc.Jobs, contribJob{ID: doc.NextID, DraftID: sub.DraftID, CreatedAt: now, UpdatedAt: now,
@@ -288,6 +330,14 @@ func (s *contribJobStore) byID(id int64) (contribJob, error) {
 
 func (s *contribJobStore) byDraft(draftID string) (contribJob, error) {
 	return s.find(func(j contribJob) bool { return j.DraftID == draftID }, "没有这篇投稿")
+}
+
+func (s *contribJobStore) all() ([]contribJob, error) {
+	doc, err := s.Read()
+	if err != nil {
+		return nil, err
+	}
+	return doc.Jobs, nil
 }
 
 var errContribNotFound = errors.New("not_found")

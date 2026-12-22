@@ -167,6 +167,7 @@ func contribHandler(cp *contribPipeline) http.Handler {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"html": job.HTML, "version": job.Version, "hash": job.FinalHash})
 	}))
+	registerContribAdminRoutes(mux, cp, auth)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { contribError(w, http.StatusNotFound, "not_found", "") })
 	return mux
 }

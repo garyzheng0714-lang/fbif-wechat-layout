@@ -72,6 +72,7 @@ type contribPipeline struct {
 	catalog    *siteCatalog
 	line       contribLine
 	store      *contribJobStore
+	admin      *contribAdminService
 	render     func(ctx context.Context, c contribContent, member contribMember, ref contribImageRef) (publishRenderResult, error)
 	risk       func(ctx context.Context, title, body, who string) (riskcheck.Assessment, error)
 	site       func() (contribSiteAPI, error)
@@ -534,13 +535,17 @@ func contribDecisionBlocked(j contribJob, version, batch int) string {
 }
 
 func (p *contribPipeline) approve(id int64, version, batch int, operator string) (contribJob, error) {
+	return p.approveWithName(id, version, batch, operator, "")
+}
+
+func (p *contribPipeline) approveWithName(id int64, version, batch int, operator, operatorName string) (contribJob, error) {
 	cond := func(j contribJob) bool {
 		return contribDecisionBlocked(j, version, batch) == "" && j.Risk != nil && j.Risk.Level != riskcheck.LevelBlock
 	}
 	now := p.now().UTC().Format(time.RFC3339)
 	updated, swapped, err := p.store.UpdateIf(id, cond, func(j *contribJob) {
 		j.Stage = contribStagePublishing
-		j.ReviewedBy, j.ReviewedAt = operator, now
+		j.ReviewedBy, j.ReviewedByName, j.ReviewedAt = operator, strings.TrimSpace(operatorName), now
 		j.clearFailure()
 	})
 	if err != nil {
@@ -558,17 +563,22 @@ func (p *contribPipeline) approve(id int64, version, batch int, operator string)
 
 // returnForRevision 拒绝，必须写原因：推回投稿站给投稿人看，他改完交新版；原因记进 Returns，新卡上列出来。
 func (p *contribPipeline) returnForRevision(id int64, version, batch int, reason, operator string) (contribJob, error) {
+	return p.returnForRevisionWithName(id, version, batch, reason, operator, "")
+}
+
+func (p *contribPipeline) returnForRevisionWithName(id int64, version, batch int, reason, operator, operatorName string) (contribJob, error) {
 	reason = plaintext.TruncateRunes(strings.TrimSpace(reason), 500)
 	if reason == "" {
 		return contribJob{}, errors.New("拒绝要写原因，投稿人会照着改")
 	}
 	now := p.now().UTC().Format(time.RFC3339)
+	cleanName := strings.TrimSpace(operatorName)
 	updated, swapped, err := p.store.UpdateIf(id, func(j contribJob) bool { return contribDecisionBlocked(j, version, batch) == "" },
 		func(j *contribJob) {
 			j.Stage = contribStageReturned
 			j.Reason = reason
-			j.Returns = append(j.Returns, contribReturn{Version: j.Version, Reason: reason, By: operator, At: now})
-			j.ReviewedBy, j.ReviewedAt = operator, now
+			j.Returns = append(j.Returns, contribReturn{Version: j.Version, Reason: reason, By: operator, ByName: cleanName, At: now})
+			j.ReviewedBy, j.ReviewedByName, j.ReviewedAt = operator, cleanName, now
 		})
 	if err != nil {
 		return contribJob{}, err

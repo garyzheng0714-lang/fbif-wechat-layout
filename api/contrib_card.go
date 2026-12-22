@@ -235,6 +235,9 @@ func contribCardRisk(j contribJob) map[string]any {
 
 func contribCardStatus(j contribJob, site string) string {
 	who := feishucard.Actor(j.ReviewedBy)
+	if name := strings.TrimSpace(j.ReviewedByName); name != "" {
+		who = feishucard.SafeText(name, 40)
+	}
 	reason := ""
 	if r := strings.TrimSpace(j.Reason); r != "" {
 		reason = "：" + feishucard.SafeText(r, 200)
