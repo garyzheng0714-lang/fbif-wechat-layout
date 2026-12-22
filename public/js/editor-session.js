@@ -688,6 +688,102 @@ export function initApp(initialTemplate, host) {
     }
   }
 
+  // 跨渠道切账号 / 复用已有结构化输入直接按当前模板与规则排版（不重新解析 Word 或重抓原文）。
+  // 立即记下 _lastRenderInput，避免用户在等待目标规则返回时再次切账号导致稿件丢失（红线 #25）。
+  async function importArticleInput(rawInput, opts = {}) {
+    if (!rawInput || !['blocks', 'docx', 'md'].includes(rawInput.kind)) return false;
+    copySession.resetForNewArticle();
+    if (_articlePreparationController) _articlePreparationController.abort();
+    _articlePreparationController = null;
+    clearQueuedInputRerender();
+    const inputCommit = articleInputGate.capture();
+    _articleInputPending = true;
+    const isRepost = !!rawInput.isRepost;
+    const bodyOnly = !!rawInput.bodyOnly;
+    _isRepost = isRepost;
+    _convLog.length = 0;
+    if (opts && opts.file) setChrome({ file: opts.file });
+    else clearUploadVisual();
+    window._footerVisibilityOverride = undefined;
+    window._articleArtifactOverride = undefined;
+    window._articleFooterProfileOverride = undefined;
+
+    const input = {
+      kind: rawInput.kind,
+      payload: rawInput.payload,
+      isRepost,
+      ...(rawInput.manualStrategy ? { manualStrategy: rawInput.manualStrategy } : {}),
+      title: rawInput.title || '',
+      displayName: rawInput.displayName || '',
+      sourceIsDocx: rawInput.kind === 'docx' ? true : !!rawInput.sourceIsDocx,
+      bodyOnly,
+      ...(Array.isArray(rawInput.textFixes) && rawInput.textFixes.length > 0 ? { textFixes: rawInput.textFixes } : {}),
+      articleId: ++_articleSeq,
+    };
+    _lastRenderInput = input;
+
+    const payloadObj = input.payload && typeof input.payload === 'object' ? input.payload : null;
+    dispatchArticleEvent(EDITOR_EVENTS.inputStarted, {
+      source: input.kind === 'blocks' ? 'blocks' : 'file',
+      origin: (opts && opts.origin) || 'channel-switch',
+      title: input.title || (payloadObj && payloadObj.title) || '',
+      file: (opts && opts.file && opts.file.name) || input.displayName || '',
+      sourceName: (payloadObj && payloadObj.source_name) || '',
+      provenance: (payloadObj && payloadObj.provenance) || null,
+      isRepost,
+    });
+    logConv('info', '切换排版', { kind: input.kind, origin: (opts && opts.origin) || 'channel-switch' });
+    clearError();
+    setChrome({ processing: true });
+    setProgress({ visible: true, percent: 70, text: '正在切换排版...', complete: false });
+    try {
+      const t0 = performance.now();
+      // switchAccount 内部已先 await activeRule.hydrate 并处于 trackHydration 周期中；
+      // 传入 rulesAlreadyReady=true 直接跳过 waitForActiveRuleConfigReady，避免自等死锁。
+      if (!bodyOnly && !(opts && opts.rulesAlreadyReady)) await waitForActiveRuleConfigReady('channel-switch');
+      if (inputCommit.stale()) return false;
+      clearQueuedInputRerender();
+
+      const result = await renderArticleInput(input);
+      if (inputCommit.stale()) return false;
+      const articleHtml = result.lines.join('\n');
+      const preparedImagesPromise = input.kind === 'docx'
+        ? preloadLocalPreviewImages(input.payload && input.payload.imgCache, { articleHtml })
+        : Promise.resolve(new Map());
+
+      const session = await buildArticleSession(input, result, {
+        resetArticleArtifacts: true,
+        startedAt: t0,
+        autofillAuthorCard: true,
+        commitGate: inputCommit,
+      });
+      if (!session || inputCommit.stale()) return false;
+      const preparedImages = await preparedImagesPromise;
+      if (inputCommit.stale()) return false;
+      await refreshLocalPreviewImages(preparedImages);
+      if (inputCommit.stale()) return false;
+
+      const elapsed = ((performance.now() - t0) / 1000).toFixed(1);
+      session.stats = formatRenderStats(result, elapsed);
+      logConv('info', '切换排版完成', { elapsed: elapsed + 's', headings: result.headingN });
+
+      _articleInputPending = false;
+      setChrome({ processing: false });
+      setProgress({ percent: 100, text: '排版完成!', complete: true });
+      activateArticleSession(session, { preparedImages });
+      return true;
+    } catch (err) {
+      if (inputCommit.stale()) return false;
+      _articleInputPending = false;
+      logConv('error', '切换排版失败', { error: err.message });
+      setChrome({ processing: false });
+      setProgress({ visible: false });
+      showError('排版失败: ' + sanitizeErrMsg(err.message));
+      flushRerenderAfterInput();
+      return false;
+    }
+  }
+
   // 规则在文件 / blocks 解析期间变更时，不能直接丢掉重排。
   // 先合并为一个待处理任务；当前输入激活（或失败）后立即消费。
   function queueRerenderAfterInput(options = {}) {
@@ -2232,6 +2328,7 @@ export function initApp(initialTemplate, host) {
     handleText,
     handleBlocks,
     handleFile: handleExternalFile,
+    importArticleInput,
     uploadFiles: files => handleUploadFiles(files, { isRepost: false }),
     // 重排与覆盖
     rerender: options => _engineRerender(options),
@@ -2245,6 +2342,7 @@ export function initApp(initialTemplate, host) {
     setTextFixes,
     updateThemePreview,
     getArticleSession: () => _articleSession,
+    getLastRenderInput: () => _lastRenderInput,
     invalidatePendingWork: invalidatePendingArticleWork,
     // 页脚与更多文章（预览出来以后才有）
     updateFooter: html => (typeof updateFooter === 'function' ? updateFooter(html) : undefined),

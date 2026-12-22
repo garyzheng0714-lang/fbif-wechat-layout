@@ -7,6 +7,13 @@ import { onRulesChanged } from '../lib/rule-events'
 import { createStore, type Store } from '../lib/store'
 import { ACCOUNT_STORAGE_KEY, WECHAT_MP_PATH, accountVariantsFor, buildAccountGroups, foreignChannelEditorPath, resolveInitialRulePackID, type AccountGroup } from './accounts'
 import {
+  setChannelHandoff,
+  takeChannelHandoff,
+  type ArticleChannelHandoff,
+  type ArticleInputSnapshot,
+  type TransferredSiteMeta,
+} from './channel-handoff'
+import {
   loadEditorKernel,
   type ArticleCheck,
   type Channel,
@@ -69,6 +76,20 @@ export interface EditorState {
 export interface EditorRefs {
   contentArea: HTMLElement
   previewScroll: HTMLElement
+}
+
+export interface ExternalArticleSnapshot {
+  /** 是否处于 ?publish_job 自动转载模式。 */
+  isReprintMode: boolean
+  /** 是否在 FoodTalks 预览区做过行内改字或删块。 */
+  hasBodyEdited: boolean
+  /** 组装可交给目标渠道直接重排的输入（自动转载单或已行内编辑正文）。 */
+  buildInput: () => {
+    input: ArticleInputSnapshot
+    rawUrlBlocks?: Json[] | null
+    sourceUrl?: string
+    inputText?: string
+  } | null
 }
 
 interface Committed {
@@ -165,6 +186,10 @@ export function createEditorController({
   let site: SiteEditor | null = null
   let ftCheck: ArticleCheck | null = null
   let lastRawPaste = ''
+  let pendingUnconsumedBlocks: Json[] | null = null
+  let unconsumedUrlBlocks: { payload: unknown; blocks: Json[] } | null = null
+  let preservedSiteMeta: TransferredSiteMeta | null = null
+  let externalArticleSource: (() => ExternalArticleSnapshot | null) | null = null
   const isPublishJobPage = () => channel === 'ft' && new URLSearchParams(location.search).has('publish_job')
   /** 当前排版配置：编辑器每次排版经 host.engineConfig() 取，建 RenderContext（render-context.js）。 */
   let engineConfig: Json = {}
@@ -321,18 +346,117 @@ export function createEditorController({
     canonicalizeURL()
   }
 
+  function captureArticleForTransfer(): Omit<ArticleChannelHandoff, 'kind' | 'targetChannel' | 'targetAccountId'> | null {
+    const ext = externalArticleSource?.() ?? null
+    const chrome = host?.get()
+    const currentUrl = String(win._currentArticleUrl || '')
+    const siteMeta: TransferredSiteMeta | null = site ? site.exportTransferMeta() : preservedSiteMeta
+    if (ext?.isReprintMode) {
+      const built = ext.buildInput()
+      if (!built) return null
+      return {
+        input: built.input,
+        rawUrlBlocks: built.rawUrlBlocks ?? null,
+        sourceUrl: built.sourceUrl || '',
+        inputText: built.inputText || built.sourceUrl || '',
+        inputLinks: [],
+        file: null,
+        ensureArticle: channel === 'ft',
+        siteMeta,
+      }
+    }
+    const rawInput = engine?.getArticleSession()?.input || engine?.getLastRenderInput?.() || null
+    const hasVisibleArticle = chrome?.view === 'article'
+    if (!hasVisibleArticle && !rawInput) return null
+    if (ext?.hasBodyEdited) {
+      const built = ext.buildInput()
+      if (built) {
+        return {
+          input: built.input,
+          rawUrlBlocks: built.rawUrlBlocks ?? null,
+          sourceUrl: built.sourceUrl || currentUrl,
+          inputText: chrome?.input?.text || built.inputText || currentUrl,
+          inputLinks: chrome?.input?.links ? chrome.input.links.slice() : [],
+          file: chrome?.file || null,
+          ensureArticle: channel === 'ft',
+          siteMeta,
+        }
+      }
+    }
+    if (!rawInput || !['blocks', 'docx', 'md'].includes(rawInput.kind)) return null
+    let payload = rawInput.payload
+    let rawUrlBlocks: Json[] | null = null
+    if (rawInput.kind === 'blocks' && !rawInput.bodyOnly && payload && typeof payload === 'object') {
+      const restoredBlocks =
+        unconsumedUrlBlocks && unconsumedUrlBlocks.payload === payload
+          ? unconsumedUrlBlocks.blocks.slice()
+          : Array.isArray(payload.blocks)
+            ? payload.blocks.slice()
+            : null
+      if (restoredBlocks) {
+        rawUrlBlocks = restoredBlocks.slice()
+        payload = { ...payload, blocks: restoredBlocks }
+      }
+    }
+    const siteView = store.get().site
+    let title = String(rawInput.title || '')
+    if (site && siteView && site.isDirty('title')) {
+      title = siteView.meta.title
+      if (rawInput.kind === 'blocks' && payload && typeof payload === 'object') {
+        payload = { ...payload, title }
+      }
+    }
+    const isRepost = site && siteView && site.isDirty('strategy') ? siteView.strategy === 'repost' : !!rawInput.isRepost
+    const manualStrategy =
+      site && siteView && site.isDirty('strategy')
+        ? siteView.strategy
+        : rawInput.manualStrategy
+          ? String(rawInput.manualStrategy)
+          : undefined
+    const input: ArticleInputSnapshot = {
+      kind: rawInput.kind,
+      payload,
+      isRepost,
+      ...(manualStrategy ? { manualStrategy } : {}),
+      title,
+      displayName: String(rawInput.displayName || ''),
+      sourceIsDocx: rawInput.kind === 'docx' ? true : !!rawInput.sourceIsDocx,
+      bodyOnly: !!rawInput.bodyOnly,
+      ...(Array.isArray(rawInput.textFixes) && rawInput.textFixes.length > 0 ? { textFixes: rawInput.textFixes.slice() } : {}),
+    }
+    const sourceUrl = currentUrl || (rawInput.kind === 'blocks' && payload && typeof payload.source === 'string' ? payload.source : '')
+    return {
+      input,
+      rawUrlBlocks,
+      sourceUrl,
+      inputText: chrome?.input?.text || sourceUrl,
+      inputLinks: chrome?.input?.links ? chrome.input.links.slice() : [],
+      file: chrome?.file || null,
+      ensureArticle: channel === 'ft',
+      siteMeta,
+    }
+  }
+
   async function switchAccount(accountID: string) {
     if (fatalLock) throw new Error('账号状态恢复失败，当前页面不可继续编辑，请刷新后重试')
     const nextPack = k.getRulePack(accountID)
     if (nextPack.id === pack.id) return
     const generation = ++switchGeneration
-    fetchArticle?.invalidate()
-    feishu?.invalidate()
-    engine?.invalidatePendingWork()
     const rollback = committed ?? snapshotCommitted()
     if (nextPack.channel !== rollback.pack.channel) {
-      // 换到另一个编辑器：先把这篇存成草稿（回来接着用；自动转载审改页不写手动草稿），再让在途的取规则因账号不匹配作废。
-      if (!isPublishJobPage()) k.captureChannel(channel)
+      // 跨渠道切换：有稿带走并清掉旧渠道残留草稿，空态显式交接为空态不复活旧稿；自动转载页绝不碰手动草稿存储。
+      const transfer = captureArticleForTransfer()
+      fetchArticle?.invalidate()
+      feishu?.invalidate()
+      engine?.invalidatePendingWork()
+      if (!isPublishJobPage()) k.clearCurrentChannel()
+      if (transfer) {
+        setChannelHandoff({ kind: 'article', ...transfer, targetChannel: nextPack.channel, targetAccountId: nextPack.id })
+      } else {
+        preservedSiteMeta = null
+        win._currentArticleUrl = ''
+        setChannelHandoff({ kind: 'empty', targetChannel: nextPack.channel, targetAccountId: nextPack.id })
+      }
       pack = nextPack
       win._activeRulePack = nextPack
       try {
@@ -343,6 +467,9 @@ export function createEditorController({
       navigate(accountPath(nextPack))
       return
     }
+    fetchArticle?.invalidate()
+    feishu?.invalidate()
+    engine?.invalidatePendingWork()
     const stale = () => generation !== switchGeneration || pack.id !== nextPack.id
     // 取规则期间先让内核读到目标账号；地址、头像、菜单只在整条链路成功后才提交，任何一步失败都回滚。
     pack = nextPack
@@ -358,6 +485,26 @@ export function createEditorController({
       if (stale() || adopted.stale) return { ...adopted, stale: true }
       if (adopted.previewSync && !k.rulePreviewCommitted(adopted.previewSync)) {
         throw new Error('目标账号规则已加载，但当前文章预览未能提交；账号切换已回滚，请重试')
+      }
+      // 自动转载页（?publish_job=<id>）在 FoodTalks 内部切常规资讯/什么是系列时，引擎尚无会话：按转载源块直接套新规则重排。
+      // 注意此时正处于 trackHydration 周期内，规则已在上方 hydrate 完成，必须传 rulesAlreadyReady=true 防止自等死锁。
+      if (isPublishJobPage() && !engine?.getArticleSession()?.input && !engine?.getLastRenderInput?.()) {
+        const ext = externalArticleSource?.() ?? null
+        const built = ext?.isReprintMode ? ext.buildInput() : null
+        if (built?.input && engine?.importArticleInput) {
+          let variantInput = built.input
+          if (variantInput.kind === 'blocks' && variantInput.payload && Array.isArray(variantInput.payload.blocks)) {
+            const raw = (Array.isArray(built.rawUrlBlocks) ? built.rawUrlBlocks : variantInput.payload.blocks).slice()
+            const ftBlocks = raw.slice()
+            k.extractSiteSummary(ftBlocks, { consume: true })
+            const nextPayload = { ...variantInput.payload, blocks: ftBlocks }
+            unconsumedUrlBlocks = { payload: nextPayload, blocks: raw }
+            variantInput = { ...variantInput, payload: nextPayload }
+          }
+          const rendered = await engine.importArticleInput(variantInput, { origin: 'reprint-variant-switch', rulesAlreadyReady: true })
+          if (stale()) return { ...adopted, stale: true }
+          if (!rendered) throw new Error('目标版式未能重排当前文章；已保留原版式，请重试')
+        }
       }
       persistAccountSelection()
       commitAccountChrome(nextPack)
@@ -439,6 +586,9 @@ export function createEditorController({
 
   function clearRenderedImport() {
     lastRawPaste = ''
+    pendingUnconsumedBlocks = null
+    unconsumedUrlBlocks = null
+    preservedSiteMeta = null
     fetchArticle?.invalidate()
     k.clearCurrentChannel()
     engine?.clearArticle()
@@ -544,22 +694,68 @@ export function createEditorController({
         if (!disposed) hydrateCurrent().catch(error => console.warn('[rules] rehydrate failed', error))
       }))
 
-      if (!isPublishJobPage()) {
-        await k.restoreCurrentChannel()
-        if (disposed) return
-      }
-      syncWorkflowControls()
-      store.set({ phase: 'ready' })
+      const handoff = isPublishJobPage() ? null : takeChannelHandoff(channel, pack.id)
+      if (handoff?.kind === 'empty') {
+        preservedSiteMeta = null
+        win._currentArticleUrl = ''
+        k.clearCurrentChannel()
+        syncWorkflowControls()
+        store.set({ phase: 'ready' })
+      } else if (handoff?.kind === 'article') {
+        if (handoff.ensureArticle && mp && store.get().mp?.carrier !== 'article') {
+          await mp.selectCarrier('article')
+          if (disposed) return
+        }
+        preservedSiteMeta = mp ? (handoff.siteMeta ?? null) : null
+        win._currentArticleUrl = handoff.sourceUrl || ''
+        if (handoff.inputText || (handoff.inputLinks && handoff.inputLinks.length > 0)) {
+          setInput(handoff.inputText || '', handoff.inputLinks || [])
+        }
+        let targetInput = handoff.input
+        if (site && targetInput.kind === 'blocks' && !targetInput.bodyOnly && targetInput.payload && Array.isArray(targetInput.payload.blocks)) {
+          const raw = (Array.isArray(handoff.rawUrlBlocks) ? handoff.rawUrlBlocks : targetInput.payload.blocks).slice()
+          const ftBlocks = raw.slice()
+          site.articleBlocks(ftBlocks)
+          const nextPayload = { ...targetInput.payload, blocks: ftBlocks }
+          unconsumedUrlBlocks = { payload: nextPayload, blocks: raw }
+          targetInput = { ...targetInput, payload: nextPayload }
+        } else if (!site && targetInput.kind === 'blocks' && !targetInput.bodyOnly && Array.isArray(handoff.rawUrlBlocks) && targetInput.payload) {
+          const restored = handoff.rawUrlBlocks.slice()
+          targetInput = { ...targetInput, payload: { ...targetInput.payload, blocks: restored } }
+        }
+        syncWorkflowControls()
+        store.set({ phase: 'ready' })
+        if (engine?.importArticleInput) {
+          void engine.importArticleInput(targetInput, { origin: 'channel-switch', file: handoff.file || null })
+        }
+        if (site && handoff.sourceUrl) {
+          site.articleUrl(handoff.sourceUrl, {
+            isRepost: targetInput.isRepost,
+            sourceName: String(targetInput.payload?.source_name || ''),
+            byline: String(targetInput.payload?.byline || ''),
+          })
+        }
+        if (site && handoff.siteMeta) {
+          site.restoreTransferredMeta(handoff.siteMeta)
+        }
+      } else {
+        if (!isPublishJobPage()) {
+          await k.restoreCurrentChannel()
+          if (disposed) return
+        }
+        syncWorkflowControls()
+        store.set({ phase: 'ready' })
 
-      // 智能体排的那一篇（?agent=<编号>）：按智能体交来的同一份输入导入，和人自己粘贴、上传一样（红线 51）。
-      if (!isPublishJobPage()) {
-        void k.runAgentHandoff({
-          submit: (value: string) => submit(value),
-          importText,
-          uploadFile: (file: File) => engine?.uploadFiles([file]),
-          ensureArticle: () => mp?.selectCarrier('article'),
-          showError: (message: string) => host.set({ error: message }),
-        })
+        // 智能体排的那一篇（?agent=<编号>）：按智能体交来的同一份输入导入，和人自己粘贴、上传一样（红线 51）。
+        if (!isPublishJobPage()) {
+          void k.runAgentHandoff({
+            submit: (value: string) => submit(value),
+            importText,
+            uploadFile: (file: File) => engine?.uploadFiles([file]),
+            ensureArticle: () => mp?.selectCarrier('article'),
+            showError: (message: string) => host.set({ error: message }),
+          })
+        }
       }
     } catch (error) {
       if (disposed) return
@@ -571,11 +767,24 @@ export function createEditorController({
   function wireImport() {
     fetchArticle = k.createUrlImportHandler({
       fetchImpl: k.authFetch,
-      handleBlocks: (payload: Json, opts: Json) => engine?.handleBlocks(payload, opts),
-      handleFile: (file: File, opts: Json) => engine?.handleFile(file, opts),
+      handleBlocks: (payload: Json, opts: Json) => {
+        if (pendingUnconsumedBlocks) {
+          unconsumedUrlBlocks = { payload, blocks: pendingUnconsumedBlocks }
+          pendingUnconsumedBlocks = null
+        } else {
+          unconsumedUrlBlocks = null
+        }
+        return engine?.handleBlocks(payload, opts)
+      },
+      handleFile: (file: File, opts: Json) => {
+        pendingUnconsumedBlocks = null
+        unconsumedUrlBlocks = null
+        return engine?.handleFile(file, opts)
+      },
       getAccountID: () => pack.id,
       importText: (text: string) => importText(text),
       onArticleIntent: () => {
+        pendingUnconsumedBlocks = null
         feishu?.invalidate()
         engine?.invalidatePendingWork()
       },
@@ -585,11 +794,23 @@ export function createEditorController({
       },
       onBusy: (busy: boolean) => store.set({ urlBusy: busy }),
       onError: (message: string) => host.set({ error: message }),
-      // FoodTalks：抓不到时说人话；链接导入的稿开头导语拿去当摘要。
-      ...(site ? { errorMessage: foodTalksFetchErrorMessage, onBlocks: (blocks: Json) => site?.articleBlocks(blocks) } : {}),
+      // FoodTalks：抓不到时说人话；链接导入的稿开头导语拿去当摘要（先备份未消费的原块，切去公众号时不丢导语）。
+      ...(site
+        ? {
+            errorMessage: foodTalksFetchErrorMessage,
+            onBlocks: (blocks: Json) => {
+              pendingUnconsumedBlocks = Array.isArray(blocks) ? blocks.slice() : null
+              site?.articleBlocks(blocks)
+            },
+          }
+        : {}),
     })
     listen(k.EDITOR_EVENTS.inputStarted, event => {
-      if ((event as CustomEvent).detail?.origin === 'url-import') return
+      const origin = (event as CustomEvent).detail?.origin
+      if (origin !== 'channel-switch' && origin !== 'reprint-variant-switch') {
+        preservedSiteMeta = null
+      }
+      if (origin === 'url-import') return
       fetchArticle?.invalidate()
     })
     const syncArticleId = (session?: Json) => {
@@ -782,6 +1003,10 @@ export function createEditorController({
     /** 载入自动转载定稿到预览区（不碰引擎草稿，直接展示可编辑的 FoodTalks 成稿）。 */
     openReprintView(title: string) {
       host.set({ view: 'article', bodyOnly: false, title, error: '', status: '' })
+    },
+    /** 登记外部文章源（自动转载单与 FoodTalks 预览区行内编辑），供切账号时无损带走文章。 */
+    setExternalArticleSource(source: (() => ExternalArticleSnapshot | null) | null) {
+      externalArticleSource = source
     },
     /** 复制任意指定 HTML 或实时正文容器为富文本（含原地轻编辑改动与自动转载定稿）；传节点时直接读纯文字，不再重建整篇 DOM。 */
     async copyRichHtml(source: string | HTMLElement): Promise<boolean> {

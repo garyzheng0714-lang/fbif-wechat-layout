@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { authFetch, type CurrentUser } from '../lib/auth'
 import { BASE } from '../lib/kernel'
+import type { Json } from '../lib/kernel-bridge'
+import { extractBlocksFromSiteContent } from './channel-handoff'
 import { showFoodTalksCopiedToast } from './CopyActions'
 import type { CheckCardActions } from './CheckCard'
-import type { EditorController, EditorState } from './controller'
+import type { EditorController, EditorState, ExternalArticleSnapshot } from './controller'
 import type { CheckFix, CheckIssue, CheckState } from './kernel'
 
 // FoodTalks 网站编辑器发稿与自动转载审改的状态层：
@@ -71,6 +73,11 @@ export interface ReprintJobView {
   source_type: number
   category_key: string
   content_html: string
+  blocks?: Json[]
+  provenance?: { original: boolean; source?: string } | null
+  original_source_url?: string
+  original_title?: string
+  source_digest?: string
   candidate_images: string[]
   risk_level: string
   risk_headline?: string
@@ -418,6 +425,7 @@ export function useSitePublish({
 
   // 轻编辑改动统计与撤销栈
   const [undoStack, setUndoStack] = useState<UndoSnapshot[]>([])
+  const hasInlineDomEditRef = useRef(false)
   const [blocksRemoved, setBlocksRemoved] = useState(0)
   const [hasBodyEdited, setHasBodyEdited] = useState(false)
   const [mediaVersion, setMediaVersion] = useState(0)
@@ -515,6 +523,7 @@ export function useSitePublish({
     setReprint(job)
     setReprintFixesDone({})
     setUndoStack([])
+    hasInlineDomEditRef.current = false
     setBlocksRemoved(0)
     setHasBodyEdited(false)
 
@@ -595,6 +604,7 @@ export function useSitePublish({
     // 新稿重置手动直发状态与编辑脏标
     setManualPublished(null)
     setUndoStack([])
+    hasInlineDomEditRef.current = false
     setBlocksRemoved(0)
     setHasBodyEdited(false)
     categoryDirtyRef.current = false
@@ -724,6 +734,7 @@ export function useSitePublish({
 
   // 6. 轻编辑撤销栈
   const recordInlineEdit = useCallback((prevHtml: string, kind: 'text' | 'delete') => {
+    hasInlineDomEditRef.current = true
     setUndoStack(prev => [...prev.slice(-29), { html: prevHtml, kind }])
     if (kind === 'delete') {
       setBlocksRemoved(n => n + 1)
@@ -736,7 +747,9 @@ export function useSitePublish({
     if (!undoStack.length || !contentRef.current) return false
     const last = undoStack[undoStack.length - 1]
     contentRef.current.innerHTML = last.html
-    setUndoStack(prev => prev.slice(0, -1))
+    const nextStack = undoStack.slice(0, -1)
+    hasInlineDomEditRef.current = nextStack.some(item => item.kind === 'text' || item.kind === 'delete')
+    setUndoStack(nextStack)
     if (last.kind === 'delete') {
       setBlocksRemoved(n => Math.max(0, n - 1))
       setMediaVersion(v => v + 1)
@@ -1050,6 +1063,149 @@ export function useSitePublish({
     },
     [unpublishing, reprint, manualPublished, toast],
   )
+
+  // 12. 登记跨渠道切账号的外部文章源：自动转载定稿（?publish_job=<id>）和 FoodTalks 预览轻编辑切去公众号时不清空，直接按目标规范重排。
+  const transferRef = useRef({
+    reprint,
+    reprintFixesDone,
+    undoStack,
+    hasBodyEdited,
+    coverUrl,
+    sourceName,
+    siteMeta: state.site?.meta ?? null,
+    siteStrategy: state.site?.strategy ?? 'repost',
+    chromeTitle: state.chrome?.title || '',
+  })
+  transferRef.current = {
+    reprint,
+    reprintFixesDone,
+    undoStack,
+    hasBodyEdited,
+    coverUrl,
+    sourceName,
+    siteMeta: state.site?.meta ?? null,
+    siteStrategy: state.site?.strategy ?? 'repost',
+    chromeTitle: state.chrome?.title || '',
+  }
+
+  useEffect(() => {
+    if (!ctl || channel !== 'ft') return
+    const provide = (): ExternalArticleSnapshot => {
+      const cur = transferRef.current
+      const isReprintMode = publishJobId !== null
+      const activeEditing = contentRef.current?.querySelector<HTMLElement>('.ed-inline-editing')
+      if (activeEditing) activeEditing.blur()
+      const hasInlineDomEdit = hasInlineDomEditRef.current || cur.undoStack.some(item => item.kind === 'text' || item.kind === 'delete')
+      return {
+        isReprintMode,
+        hasBodyEdited: hasInlineDomEdit,
+        buildInput: () => {
+          const contentEl = contentRef.current
+          const editingNow = contentEl?.querySelector<HTMLElement>('.ed-inline-editing')
+          if (editingNow) editingNow.blur()
+          const editedNow = hasInlineDomEditRef.current || cur.undoStack.some(item => item.kind === 'text' || item.kind === 'delete')
+
+          if (isReprintMode) {
+            const job = cur.reprint
+            if (!job) return null
+            const title = (cur.siteMeta?.title || job.title || '').trim()
+            const author = (cur.siteMeta?.author || job.author || '').trim()
+            const digest = (cur.siteMeta?.summary || job.source_digest || job.summary || '').trim()
+            const srcName = (cur.sourceName || job.source_name || '').trim()
+            const strategy = cur.siteStrategy || (job.source_type === 0 ? 'original' : 'repost')
+            const isRepost = strategy === 'repost'
+            const provenance = job.provenance
+              ? {
+                  original: strategy === 'original',
+                  ...(strategy === 'repost' && (srcName || job.provenance.source) ? { source: srcName || job.provenance.source } : {}),
+                }
+              : { original: !isRepost, ...(isRepost && srcName ? { source: srcName } : {}) }
+
+            const canUseRawBlocks = !editedNow && Array.isArray(job.blocks) && job.blocks.length > 0
+            const blocks = canUseRawBlocks ? job.blocks!.slice() : extractBlocksFromSiteContent(contentEl)
+            if (!blocks.length) return null
+
+            const appliedFixes = canUseRawBlocks
+              ? (job.article_check?.fixes || [])
+                  .filter((_, idx) => !!cur.reprintFixesDone[idx])
+                  .map(f => ({ wrong: f.wrong, correct: f.correct, evidence: f.evidence }))
+              : []
+
+            const payload: Json = {
+              title,
+              blocks,
+              ...(job.source_url ? { source: job.source_url } : {}),
+              ...(srcName ? { source_name: srcName } : {}),
+              ...(author ? { byline: author } : {}),
+              provenance,
+              ...(cur.coverUrl || job.cover_url ? { cover_url: cur.coverUrl || job.cover_url } : {}),
+              ...(digest ? { digest } : {}),
+              ...(job.original_source_url ? { original_source_url: job.original_source_url } : {}),
+              ...(job.original_title ? { original_title: job.original_title } : {}),
+            }
+            return {
+              input: {
+                kind: 'blocks',
+                payload,
+                isRepost,
+                manualStrategy: strategy,
+                title,
+                displayName: title,
+                sourceIsDocx: false,
+                bodyOnly: false,
+                ...(appliedFixes.length > 0 ? { textFixes: appliedFixes } : {}),
+              },
+              rawUrlBlocks: blocks.slice(),
+              sourceUrl: job.source_url || '',
+              inputText: job.source_url || '',
+            }
+          }
+
+          if (!editedNow) return null
+          const blocks = extractBlocksFromSiteContent(contentEl)
+          if (!blocks.length) return null
+          const session = ctl.articleSession()
+          const prevInput = session?.input
+          const prevPayload = prevInput?.payload && typeof prevInput.payload === 'object' ? prevInput.payload : null
+          const title = (cur.siteMeta?.title || cur.chromeTitle || prevInput?.title || '').trim()
+          const author = (cur.siteMeta?.author || prevPayload?.byline || '').trim()
+          const srcName = (cur.sourceName || prevPayload?.source_name || '').trim()
+          const sourceUrl = ctl.currentArticleUrl() || (typeof prevPayload?.source === 'string' ? prevPayload.source : '')
+          const strategy = cur.siteStrategy
+          const isRepost = strategy === 'repost'
+          const payload: Json = {
+            title,
+            blocks,
+            ...(sourceUrl ? { source: sourceUrl } : {}),
+            ...(srcName ? { source_name: srcName } : {}),
+            ...(author ? { byline: author } : {}),
+            provenance: { original: !isRepost, ...(isRepost && srcName ? { source: srcName } : {}) },
+            ...(cur.coverUrl || prevPayload?.cover_url ? { cover_url: cur.coverUrl || prevPayload?.cover_url } : {}),
+            ...(cur.siteMeta?.summary || prevPayload?.digest ? { digest: cur.siteMeta?.summary || prevPayload?.digest } : {}),
+          }
+          return {
+            input: {
+              kind: 'blocks',
+              payload,
+              isRepost,
+              manualStrategy: strategy,
+              title,
+              displayName: String(prevInput?.displayName || title),
+              sourceIsDocx: false,
+              bodyOnly: !!prevInput?.bodyOnly,
+            },
+            rawUrlBlocks: blocks.slice(),
+            sourceUrl,
+            inputText: sourceUrl,
+          }
+        },
+      }
+    }
+    ctl.setExternalArticleSource?.(provide)
+    return () => {
+      ctl.setExternalArticleSource?.(null)
+    }
+  }, [ctl, channel, publishJobId, contentRef])
 
   // 13. 复制正文（自动转载或有原地轻编辑改动时直接从实时 DOM 节点读取，保留改动且不重解析全文）
   const copyCurrentRich = useCallback(async () => {

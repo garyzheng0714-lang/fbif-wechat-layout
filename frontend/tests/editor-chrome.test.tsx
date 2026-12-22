@@ -3,7 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { CopyActions } from '../src/editor/CopyActions'
 import { ImportPanel } from '../src/editor/ImportPanel'
-import { MobileHeader, MobileThumbBar } from '../src/editor/MobileChrome'
+import { MobileArticleBanners, MobileDrawers, MobileHeader, MobileThumbBar } from '../src/editor/MobileChrome'
 import { MoreArticles } from '../src/editor/MoreArticles'
 import type { EditorController, EditorState } from '../src/editor/controller'
 import type { MpEditor } from '../src/editor/mp'
@@ -173,5 +173,26 @@ describe('手机端方案 3 顶栏与拇指底栏', () => {
     expect(onToggle).toHaveBeenCalledWith('check')
     await user.click(screen.getByRole('button', { name: '信息与设置' }))
     expect(onToggle).toHaveBeenCalledWith('panel')
+  })
+
+  it('手机有稿态「信息与设置」底部抽屉内提供账号切换下拉，无需清空即可切排版规范', () => {
+    const st = stateWith({
+      account: { id: 'ft-default', accountName: 'FoodTalks' },
+      accounts: [
+        { channel: 'mp', label: '公众号', items: [{ id: 'fbif', name: 'FBIF食品饮料创新', avatarUrl: '', active: false }] },
+        { channel: 'ft', label: 'FoodTalks', items: [{ id: 'ft-default', name: 'FoodTalks', avatarUrl: 'foodtalks-logo.svg', active: true }] },
+      ],
+    })
+    render(<MobileDrawers openDrawer="panel" onClose={vi.fn()} ctl={ctl} state={st} channel="ft" onOpenFeedback={vi.fn()} />)
+    expect(document.querySelector('.ed-m-drawer .ed-account-select')).toBeTruthy()
+  })
+
+  it('手机顶部单行上传失败提示条与重试按钮排成同一行（无孤儿底行）', () => {
+    const failed = stateWith({ chrome: { ...chrome(), status: '4张图片上传失败', retry: { visible: true, busy: false } } })
+    const { container } = render(<MobileArticleBanners ctl={ctl} state={failed} channel="mp" />)
+    const notice = container.querySelector('.lark-notice')
+    expect(notice?.classList.contains('lark-notice-has-title')).toBe(false)
+    expect(notice?.querySelector('.lark-notice__main--no-title')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '重试上传' })).toBeTruthy()
   })
 })

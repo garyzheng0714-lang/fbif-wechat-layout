@@ -67,7 +67,9 @@ export function ImportStatusNotices({
     <>
       {state.fatal && <Notice type="error" title={state.fatal} />}
       {state.update && (
-        <Notice type="info" title="排版工具有新版本" action={<Button size="sm" variant="outlined" onClick={state.update}>刷新</Button>} />
+        <Notice type="info" action={<Button size="sm" variant="outlined" onClick={state.update}>刷新</Button>}>
+          排版工具有新版本
+        </Notice>
       )}
       {publish?.noPermissionForJob && (
         <Notice type="warning" title="当前账号没有官网审改权限，请联系管理员开通后再打开自动转载单" />
@@ -97,7 +99,7 @@ export function ImportStatusNotices({
       {failure && (
         <Notice
           type="error"
-          title={failure.title}
+          title={failure.detail ? failure.title : undefined}
           action={
             inlineRetry && chrome.retry.visible ? (
               <Button size="sm" variant="outlined" icon={<Icons.Refresh />} loading={chrome.retry.busy} onClick={ctl.retryUpload}>
@@ -106,15 +108,16 @@ export function ImportStatusNotices({
             ) : undefined
           }
         >
-          {failure.detail || null}
+          {failure.detail || failure.title}
         </Notice>
       )}
       {state.rule.message && (
         <Notice
           type={state.rule.state === 'failed' ? 'error' : 'warning'}
-          title={state.rule.message}
           action={<Button size="sm" variant="outlined" onClick={ctl.retryRules}>重试</Button>}
-        />
+        >
+          {state.rule.message}
+        </Notice>
       )}
       {state.restore && (
         <Notice

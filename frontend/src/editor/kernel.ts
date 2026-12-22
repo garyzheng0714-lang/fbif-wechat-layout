@@ -64,6 +64,7 @@ export interface EngineApi {
   handleText(text: string, opts?: { source?: string; links?: ImportLink[] }): Promise<boolean> | boolean
   handleBlocks(blocks: Json, opts?: Json): Promise<boolean>
   handleFile(file: File, opts?: Json): Promise<boolean>
+  importArticleInput(input: Json, opts?: Json): Promise<boolean>
   uploadFiles(files: File[]): Promise<boolean>
   rerender(opts?: Json): Promise<boolean>
   rerenderWithStatus(opts?: Json): Promise<PreviewSync>
@@ -76,6 +77,7 @@ export interface EngineApi {
   setTextFixes(fixes: Json): unknown
   updateThemePreview(config: Json): void
   getArticleSession(): Json
+  getLastRenderInput(): Json
   invalidatePendingWork(): void
   updateFooter(html: string | null): unknown
   updateMoreArticles(cards?: Json): Promise<boolean>

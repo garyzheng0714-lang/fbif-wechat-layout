@@ -811,3 +811,69 @@ func TestSiteEditorRejectsUnsafeHTML(t *testing.T) {
 		})
 	}
 }
+
+func TestSiteEditorReprintReturnsBlocksAndProvenanceForAccountSwitch(t *testing.T) {
+	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "ou_reviewer_002")
+	env := newPublishTestEnv(t)
+	auth, _ := newSiteEditorAuthFixture(t)
+	wechatImg := "https://mmbiz.qpic.cn/mmbiz_png/reprint-demo/640?wx_fmt=png"
+	extImg := "https://cdn.other.example.com/photo.jpg"
+	ossExtImg := "https://fbif-gary-img-hz.oss-cn-hangzhou.aliyuncs.com/wechat-layout/photo.jpg"
+	ossWechatImg := "https://fbif-gary-img-hz.oss-cn-hangzhou.aliyuncs.com/wechat-layout/reprint-demo.png"
+
+	blocksJSON, _ := json.Marshal([]Block{
+		{K: "txt", Runs: []Run{{Type: "txt", Text: "山姆新品麻薯正文。"}}},
+		{K: "img", Src: wechatImg, DataW: "1080"},
+		{K: "img", Src: extImg, DataW: "800"},
+	})
+	imgMapJSON, _ := json.Marshal(map[string]string{
+		wechatImg: ossWechatImg,
+		extImg:    ossExtImg,
+	})
+	job, _, err := env.store.createSeeded("site:https://mp.weixin.qq.com/s/reprint-switch-blocks", "https://mp.weixin.qq.com/s/reprint-switch-blocks", func(j *publishJob) {
+		j.Flow = publishFlowAutoReprint
+		j.FoodTalksSite = foodTalksSiteMain
+		j.Stage = publishStageAwaitingReview
+		j.Title = "山姆爆款麻薯改版"
+		j.SourceName = "消费者报道"
+		j.Author = "廖玉婷"
+		j.Summary = "新品减重提价"
+		j.SourceDigest = "微信原摘要"
+		j.OriginalSourceURL = "https://mp.weixin.qq.com/s/orig-source"
+		j.OriginalSourceTitle = "原稿真标题"
+		j.OriginalSourceTitleURL = "https://mp.weixin.qq.com/s/orig-source"
+		j.BlocksJSON = string(blocksJSON)
+		j.ImageMap = string(imgMapJSON)
+		j.ContentHTML = `<p>山姆新品麻薯正文。</p>`
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mux := http.NewServeMux()
+	registerPublishRoutes(mux, env.pipeline, auth)
+
+	rec := doSiteEditorReq(t, mux, http.MethodGet, "/api/foodtalks/reprints/"+strconv.FormatInt(job.ID, 10), "feishu:fbif:ou_reviewer", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET reprint status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var got reprintEditorResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Blocks) != 3 {
+		t.Fatalf("expected 3 blocks, got %d (%+v)", len(got.Blocks), got.Blocks)
+	}
+	if got.Blocks[1].Src != wechatImg {
+		t.Fatalf("expected WeChat image URL preserved for mp switching, got %q", got.Blocks[1].Src)
+	}
+	if got.Blocks[2].Src != ossExtImg {
+		t.Fatalf("expected non-WeChat image URL mapped to OSS, got %q", got.Blocks[2].Src)
+	}
+	if got.Provenance == nil || got.Provenance.Original || got.Provenance.Source != "消费者报道" {
+		t.Fatalf("unexpected provenance: %+v", got.Provenance)
+	}
+	if got.OriginalSourceURL != "https://mp.weixin.qq.com/s/orig-source" || got.OriginalTitle != "原稿真标题" || got.SourceDigest != "微信原摘要" {
+		t.Fatalf("unexpected source metadata: url=%q title=%q digest=%q", got.OriginalSourceURL, got.OriginalTitle, got.SourceDigest)
+	}
+}

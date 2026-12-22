@@ -63,6 +63,11 @@
   gap: 12px;
 }
 
+/* 左栏滚区里的所有提示条、卡片与输入框按自身内容高度撑开，禁止被弹性布局压缩裁剪（真用检查 2026-12-22）。 */
+.ed-aside-body > * {
+  flex-shrink: 0;
+}
+
 .ed-aside-foot {
   flex: none;
   padding: 8px;
@@ -540,6 +545,11 @@
   padding: 10px 16px;
   border-bottom: 1px solid var(--lark-line-divider-default);
   background-color: var(--lark-bg-body);
+}
+
+.ed-m-banners > *,
+.ed-m-drawer-stack > * {
+  flex-shrink: 0;
 }
 
 .ed-m-thumb-bar {

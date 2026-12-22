@@ -796,6 +796,11 @@ type reprintEditorResponse struct {
 	SourceType           int                     `json:"source_type"`
 	CategoryKey          string                  `json:"category_key"`
 	ContentHTML          string                  `json:"content_html"`
+	Blocks               []Block                 `json:"blocks,omitempty"`
+	Provenance           *articleProvenance      `json:"provenance,omitempty"`
+	OriginalSourceURL    string                  `json:"original_source_url,omitempty"`
+	OriginalTitle        string                  `json:"original_title,omitempty"`
+	SourceDigest         string                  `json:"source_digest,omitempty"`
 	CandidateImages      []string                `json:"candidate_images"`
 	RiskLevel            string                  `json:"risk_level"`
 	RiskHeadline         string                  `json:"risk_headline,omitempty"`
@@ -817,6 +822,39 @@ type reprintEditorResponse struct {
 	RejectNote           string                  `json:"reject_note,omitempty"`
 	Error                string                  `json:"error,omitempty"`
 	Publisher            siteEditorPublisherInfo `json:"publisher"`
+}
+
+func reprintEditorBlocks(job publishJob) []Block {
+	raw := strings.TrimSpace(job.BlocksJSON)
+	if raw == "" {
+		return nil
+	}
+	var blocks []Block
+	if err := json.Unmarshal([]byte(raw), &blocks); err != nil || len(blocks) == 0 {
+		return nil
+	}
+	var imageMap map[string]string
+	if imgRaw := strings.TrimSpace(job.ImageMap); imgRaw != "" {
+		_ = json.Unmarshal([]byte(imgRaw), &imageMap)
+	}
+	if len(imageMap) == 0 {
+		return blocks
+	}
+	isWechatHost := func(rawURL string) bool {
+		u, err := url.Parse(strings.TrimSpace(rawURL))
+		if err != nil {
+			return false
+		}
+		return isLayoutWechatImageHost(strings.ToLower(strings.TrimSpace(u.Hostname())))
+	}
+	for i := range blocks {
+		if blocks[i].K == "img" && blocks[i].Src != "" && !isWechatHost(blocks[i].Src) {
+			if mapped := strings.TrimSpace(imageMap[blocks[i].Src]); mapped != "" {
+				blocks[i].Src = mapped
+			}
+		}
+	}
+	return blocks
 }
 
 func (p *publishPipeline) buildReprintEditorResponse(job publishJob, user authUser) reprintEditorResponse {
@@ -863,6 +901,16 @@ func (p *publishPipeline) buildReprintEditorResponse(job publishJob, user authUs
 	if articleURL == "" && job.Stage == publishStagePublished && job.FoodTalksNewsID > 0 {
 		articleURL = publishJobFrontURL(job) + "/news/" + strconv.FormatInt(job.FoodTalksNewsID, 10)
 	}
+	blocks := reprintEditorBlocks(job)
+	var provenance *articleProvenance
+	if len(blocks) > 0 || sourceName != "" {
+		prov := articleProvenanceFor(job)
+		provenance = &prov
+	}
+	sourceDigest := strings.TrimSpace(job.SourceDigest)
+	if sourceDigest == "" {
+		sourceDigest = summary
+	}
 	return reprintEditorResponse{
 		JobID:                job.ID,
 		Stage:                job.Stage,
@@ -886,6 +934,11 @@ func (p *publishPipeline) buildReprintEditorResponse(job publishJob, user authUs
 		SourceType:           sourceType,
 		CategoryKey:          catKey,
 		ContentHTML:          contentHTML,
+		Blocks:               blocks,
+		Provenance:           provenance,
+		OriginalSourceURL:    strings.TrimSpace(job.OriginalSourceURL),
+		OriginalTitle:        publishOriginalTitleForRender(job),
+		SourceDigest:         sourceDigest,
 		CandidateImages:      reprintCandidateImages(job, contentHTML, coverURL),
 		RiskLevel:            job.RiskLevel,
 		RiskHeadline:         job.RiskHeadline,

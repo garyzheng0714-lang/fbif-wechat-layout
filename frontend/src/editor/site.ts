@@ -128,13 +128,14 @@ function inputTextSamples(input: Json): string[] {
   return list.map((item: Json) => (typeof item?.text === 'string' ? item.text : runsText(item?.runs || [])))
 }
 
-/** 这次导入带来的标题、作者（作者依次看文章信息、解析结果、正文里的「作者：」）。 */
+/** 这次导入带来的标题、作者（作者依次看文章信息、解析结果、正文里的「作者：」与原文作者栏 byline）。 */
 export function siteMetaFromSession(session: Json): { title: string; author: string } {
   const result = session?.result || {}
   const fromText = () => inputTextSamples(session?.input).map(authorFromText).find(Boolean) || ''
+  const byline = session?.input?.payload && typeof session.input.payload === 'object' ? String(session.input.payload.byline || '').trim() : ''
   return {
     title: String(session?.title || session?.input?.title || result.title || '').trim(),
-    author: String(session?.articleMeta?.author || result.articleMeta?.author || result.authorName || fromText() || '').trim(),
+    author: String(session?.articleMeta?.author || result.articleMeta?.author || result.authorName || fromText() || byline || '').trim(),
   }
 }
 
@@ -226,7 +227,7 @@ export function createSiteEditor(deps: SiteDeps) {
   const { k } = deps
   const defaultAuthor = () => deps.pack().previewAccountName || deps.pack().accountName || ''
 
-  let meta: SiteMeta = { title: '', author: defaultAuthor(), summary: '', tags: [...SITE_DEFAULT_TAGS] }
+  let meta: SiteMeta = { title: '', author: defaultAuthor(), summary: '', tags: [] }
   const dirty = { title: false, author: false, summary: false, tags: false, strategy: false }
   let metaPayload: unknown = null
   let strategy: SiteStrategy = 'original'
@@ -505,7 +506,7 @@ export function createSiteEditor(deps: SiteDeps) {
   function resetMeta(next: SiteStrategy) {
     metaPayload = null
     dirty.title = dirty.author = dirty.summary = dirty.tags = dirty.strategy = false
-    meta = { title: '', author: defaultAuthor(), summary: '', tags: [...SITE_DEFAULT_TAGS] }
+    meta = { title: '', author: defaultAuthor(), summary: '', tags: [] }
     strategy = next
     provenanceDecided = false
   }
@@ -559,6 +560,13 @@ export function createSiteEditor(deps: SiteDeps) {
 
     // ---- 导入 ----
     inputStarted(detail: Json) {
+      // 自动转载页切常规资讯/什么是系列版式：保留当前已填的文章信息、策略与折叠状态，只刷新拖尾配置。
+      if (detail?.origin === 'reprint-variant-switch') {
+        panel = null
+        deps.sync(false)
+        publish()
+        return
+      }
       // 空白页导入前如果已经手选了拖尾方案或开关（例如传 Word 前先选了项目推文），保留这次手选；
       // 已有文章后再换新稿，则彻底清空上一篇的方案手选和全部本篇覆盖，防止串稿。
       const replacing = isReplacingArticle()
@@ -689,7 +697,9 @@ export function createSiteEditor(deps: SiteDeps) {
           title: String(saved.meta.title ?? ''),
           author: String(saved.meta.author ?? defaultAuthor()),
           summary: String(saved.meta.summary ?? ''),
-          tags: Array.isArray(saved.meta.tags) ? normalizeSiteTags(saved.meta.tags) : [...SITE_DEFAULT_TAGS],
+          tags: Array.isArray(saved.meta.tags)
+            ? normalizeSiteTags(saved.meta.tags.filter((t: unknown) => !SITE_DEFAULT_TAGS.includes(String(t ?? '').trim())))
+            : [],
         }
         if (isObj(saved.dirty)) for (const key of Object.keys(dirty) as (keyof typeof dirty)[]) dirty[key] = saved.dirty[key] === true
         if (isObj(saved.imported) && ['link', 'text', 'file'].includes(saved.imported.kind)) imported = { kind: saved.imported.kind, text: String(saved.imported.text ?? '') }
@@ -765,7 +775,46 @@ export function createSiteEditor(deps: SiteDeps) {
     isDirty(field: 'title' | 'author' | 'summary' | 'tags' | 'strategy') {
       return dirty[field]
     },
-    /** AI 预填或来源摘要回填：只补用户尚未手动修改过的字段，不置脏标。 */
+    /** 导出跨渠道切换需要带走的 FoodTalks 顶部元信息（跳过假占位标签，避免切回时覆盖真实作者与标签）。 */
+    exportTransferMeta() {
+      const realTags = normalizeSiteTags(meta.tags.filter(t => !SITE_DEFAULT_TAGS.includes(t)))
+      const customAuthor = meta.author.trim() && meta.author.trim() !== defaultAuthor().trim()
+      return {
+        title: meta.title,
+        author: meta.author,
+        summary: meta.summary,
+        tags: realTags,
+        dirty: {
+          title: dirty.title || !!meta.title.trim(),
+          author: dirty.author || !!customAuthor,
+          summary: dirty.summary || !!meta.summary.trim(),
+          tags: dirty.tags || realTags.length > 0,
+        },
+      }
+    },
+    /** 跨渠道切回 FoodTalks 时恢复原稿顶部元信息（作者、标签、摘要、标题）。 */
+    restoreTransferredMeta(saved: {
+      title: string
+      author: string
+      summary: string
+      tags: string[]
+      dirty: { title: boolean; author: boolean; summary: boolean; tags: boolean }
+    }) {
+      const realTags = normalizeSiteTags((saved.tags || []).filter(t => !SITE_DEFAULT_TAGS.includes(t)))
+      meta = {
+        title: saved.title || meta.title,
+        author: saved.author ? saved.author.slice(0, SITE_AUTHOR_MAX) : meta.author,
+        summary: saved.summary ? saved.summary.slice(0, SITE_SUMMARY_MAX) : meta.summary,
+        tags: realTags,
+      }
+      if (saved.dirty.title && saved.title) dirty.title = true
+      if (saved.dirty.author && saved.author) dirty.author = true
+      if (saved.dirty.summary && saved.summary) dirty.summary = true
+      if (saved.dirty.tags && realTags.length > 0) dirty.tags = true
+      if (saved.title) deps.setChromeTitle(saved.title)
+      publish()
+    },
+    /** AI 预填或来源摘要回填：只补用户尚未手动修改过的字段，不置脏标；纯剪贴板正文不改写原创/转载策略。 */
     applyPrefill(patch: { summary?: string; tags?: string[]; strategy?: SiteStrategy }) {
       let changed = false
       let strategyChanged = false
@@ -777,7 +826,8 @@ export function createSiteEditor(deps: SiteDeps) {
         meta = { ...meta, tags: normalizeSiteTags(patch.tags) }
         changed = true
       }
-      if (patch.strategy && !dirty.strategy && patch.strategy !== strategy) {
+      const isClipboardBodyOnly = !!deps.engine()?.getArticleSession()?.bodyOnly
+      if (patch.strategy && !dirty.strategy && !isClipboardBodyOnly && patch.strategy !== strategy) {
         strategy = patch.strategy
         provenanceDecided = false
         panel = null
