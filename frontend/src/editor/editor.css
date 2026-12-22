@@ -50,40 +50,99 @@
 
 .ed-aside-foot {
   flex: none;
-  padding: 10px 16px;
+  padding: 8px;
   border-top: 1px solid var(--lark-line-divider-default);
   background-color: var(--lark-bg-body);
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 4px;
 }
 
 .ed-account-avatar-btn.lark-button {
+  flex: 1 1 auto;
   min-width: 0;
-  max-width: 220px;
+  height: auto;
+  min-height: 42px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border-color: transparent;
+  background-color: transparent;
+  justify-content: flex-start;
+  text-align: left;
+  color: var(--lark-text-title);
 }
 
-.ed-account-avatar-btn .lark-button__icon-inline-end {
-  color: var(--lark-icon-n3);
+.ed-account-avatar-btn.lark-button:hover,
+.ed-account-avatar-btn.lark-button.is-open {
+  background-color: var(--lark-N900-5);
+  color: var(--lark-text-title);
 }
 
-.ed-account-chip {
+.ed-account-avatar-btn.lark-button:active {
+  background-color: var(--lark-fill-hover);
+  color: var(--lark-text-title);
+}
+
+.ed-account-row-content {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
+  width: 100%;
   min-width: 0;
 }
 
-.ed-account-chip-name {
+.ed-account-row-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ed-account-row-name {
+  color: var(--lark-text-title);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 18px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  line-height: 20px;
+}
+
+.ed-account-row-sub {
+  color: var(--lark-text-caption);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ed-feedback-btn.lark-button {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  color: var(--lark-text-caption);
+}
+
+.ed-feedback-btn.lark-button:hover {
+  color: var(--lark-text-title);
+}
+
+.lark-popover:has(.ed-account-popover) .lark-popover__arrow {
+  display: none;
+}
+
+.lark-popover:has(.ed-account-popover) .lark-popover-content {
+  border-radius: 12px;
+  box-shadow: var(--lark-shadow-s4-up);
+  margin-bottom: -4px;
 }
 
 .ed-account-popover {
-  min-width: 216px;
+  width: 344px;
+  max-width: calc(100vw - 24px);
 }
 
 .ed-account-popover-head {
@@ -133,10 +192,31 @@
   border-radius: 0;
   box-shadow: none;
   background-color: transparent;
-  padding: 4px 0;
+  padding: 4px;
 }
 
 @media (max-width: 767.98px) {
+  .ed-page {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .ed-split {
+    flex: 1 1 auto;
+    min-height: 0;
+    height: auto;
+    overflow-y: auto;
+  }
+
+  .ed-split--empty > .lark-pl-split__aside {
+    border-bottom: 0;
+  }
+
+  .ed-split > .lark-pl-split__main {
+    flex: 1 1 auto;
+    overflow: visible;
+  }
+
   .ed-split .lark-pl-split__aside-inner {
     padding: 0;
     overflow: visible;
@@ -152,7 +232,22 @@
   }
 
   .ed-aside-foot {
-    padding: 10px 16px 12px;
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .ed-account-popover {
+    width: calc(100vw - 24px);
+  }
+
+  .ed-preview {
+    height: auto;
+    min-height: 100%;
+    overflow: visible;
+  }
+
+  .ed-preview-empty {
+    height: auto;
+    padding: 40px 24px 48px;
   }
 }
 
@@ -163,9 +258,30 @@
   gap: 8px;
 }
 
+.ed-account-row .lark-radio-group-button {
+  border-radius: 8px;
+}
+
 .ed-account-select {
   flex: 1 1 0%;
   min-width: 0;
+}
+
+.ed-account-select .lark-select__selector {
+  border-radius: 8px;
+  border-color: transparent;
+  background-color: var(--lark-N900-5);
+}
+
+.ed-account-select .lark-select__selector:hover {
+  border-color: transparent;
+  background-color: var(--lark-fill-hover);
+}
+
+.ed-account-select.lark-select--focused .lark-select__selector,
+.ed-account-select.lark-select--open .lark-select__selector {
+  border-color: var(--lark-primary-pri-500);
+  background-color: var(--lark-bg-body);
 }
 
 .ed-account {
@@ -186,7 +302,7 @@
   white-space: nowrap;
 }
 
-/* 导入框：文字输入与上传/飞书云文档入口收在同一个圆角边框里 */
+/* 导入框：柔和圆角外框 + 同心浅底内栏按钮，避免框套框 */
 .ed-composer {
   position: relative;
 }
@@ -194,21 +310,23 @@
 .ed-composer-box {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--lark-line-border-component);
-  border-radius: 8px;
+  border: 1px solid var(--lark-line-border-card);
+  border-radius: 14px;
   background-color: var(--lark-bg-body);
-  transition: border-color 0.1s linear;
+  box-shadow: var(--lark-shadow-s1-down);
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
 }
 
 .ed-composer-box:hover,
 .ed-composer-box:focus-within {
   border-color: var(--lark-primary-pri-500);
+  box-shadow: var(--lark-shadow-s1-down-pri);
 }
 
 .ed-composer-input {
   position: relative;
   z-index: 0;
-  border-radius: 8px 8px 0 0;
+  border-radius: 14px 14px 0 0;
 }
 
 .ed-composer-input .lark-textarea {
@@ -217,9 +335,9 @@
 
 .ed-composer-box .lark-textarea textarea {
   border: 0;
-  border-radius: 8px 8px 0 0;
+  border-radius: 14px 14px 0 0;
   background-color: transparent;
-  padding: 10px 10px 4px;
+  padding: 12px 12px 6px;
   resize: none;
 }
 
@@ -227,8 +345,31 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 10px 10px;
+  padding: 6px 8px 8px;
   cursor: default;
+}
+
+.ed-composer-chip.lark-button {
+  border-radius: 8px;
+  border-color: transparent;
+  background-color: var(--lark-N900-5);
+  color: var(--lark-text-title);
+}
+
+.ed-composer-chip.lark-button:hover {
+  border-color: transparent;
+  background-color: var(--lark-fill-hover);
+  color: var(--lark-text-title);
+}
+
+.ed-composer-chip.lark-button:active {
+  border-color: transparent;
+  background-color: var(--lark-N900-10);
+  color: var(--lark-text-title);
+}
+
+.ed-composer-chip.lark-button .lark-icon {
+  color: var(--lark-text-caption);
 }
 
 /* 框里有链接：框的字透明，看到的是框后面垫着的同排版的字，链接蓝色下划线。 */
@@ -398,6 +539,18 @@
 .ed-preview-empty {
   height: 100%;
   justify-content: center;
+}
+
+.ed-preview-empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background-color: var(--lark-N900-5);
+  color: var(--lark-text-placeholder);
+  font-size: 22px;
 }
 
 /* 底部区域 */
@@ -1052,9 +1205,15 @@
   padding-left: 18px;
 }
 
-/* 手机窄屏顶栏放不完品牌字与多颗操作按钮时收起文字、保留 FBIF 图标，杜绝重叠 */
-@media (max-width: 560px) {
-  .lark-shell-topnav__name {
+/* 极窄屏且顶栏右侧出现操作按钮时再收起品牌文字，避免 390px 空态变成孤零零一个小图标 */
+@media (max-width: 420px) {
+  .lark-shell-topnav__header:has(.app-actions:not(:empty)) .lark-shell-topnav__name {
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 359.98px) {
+  .lark-shell-topnav__header:has(.app-actions:not(:empty)) .lark-shell-topnav__name {
     display: none;
   }
 }

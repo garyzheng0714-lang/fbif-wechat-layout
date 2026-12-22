@@ -1,5 +1,5 @@
 import { Suspense, createContext, lazy, use, useState, type ReactNode } from 'react'
-import { Avatar, Button, Icons, Loading, Menu, Popover, Shell, Tag, type MenuProps } from 'lark-design'
+import { Avatar, Button, Loading, Menu, Popover, Shell, Tag, type MenuProps } from 'lark-design'
 import { EditorPage } from '../editor/EditorPage'
 import { authSession } from '../lib/auth'
 import { navigate, openSection, useRoute } from '../lib/route'
@@ -25,12 +25,13 @@ export interface AccountMenuData {
 const AccountMenuContext = createContext<AccountMenuData | null>(null)
 export const useAccountMenu = () => use(AccountMenuContext)
 
-/** 编辑器左栏底角的用户入口：直接展示头像与姓名，点击向上弹出身份信息及操作菜单。 */
+/** 编辑器左栏底角的整行个人账号区：展示头像、姓名与身份，点击向上滑出等宽无尖角菜单。 */
 export function AccountAvatarButton() {
   const account = useAccountMenu()
   const [open, setOpen] = useState(false)
   if (!account) return null
   const initial = account.name.slice(0, 1)
+  const subtitle = account.role || account.email
   return (
     <Popover
       open={open}
@@ -68,19 +69,20 @@ export function AccountAvatarButton() {
       }
     >
       <Button
-        variant="outlined"
-        size="md"
-        className="ed-account-avatar-btn"
+        variant="text"
+        className={open ? 'ed-account-avatar-btn is-open' : 'ed-account-avatar-btn'}
         aria-label={account.name}
         aria-haspopup="menu"
-        icon={<Icons.ChevronsUpDown />}
-        iconPosition="end"
+        aria-expanded={open}
       >
-        <span className="ed-account-chip">
-          <Avatar size={20} shape="circle" src={account.avatar}>
+        <span className="ed-account-row-content">
+          <Avatar size={28} shape="circle" src={account.avatar}>
             {initial}
           </Avatar>
-          <span className="ed-account-chip-name">{account.name}</span>
+          <span className="ed-account-row-meta">
+            <span className="ed-account-row-name">{account.name}</span>
+            {subtitle && <span className="ed-account-row-sub">{subtitle}</span>}
+          </span>
         </span>
       </Button>
     </Popover>

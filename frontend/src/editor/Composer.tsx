@@ -84,11 +84,11 @@ export function Composer({ ctl, state }: { ctl: EditorController; state: EditorS
         </div>
         <div className="ed-composer-bar">
           <Upload accept={chrome.formats.join(',')} onSelect={files => ctl.uploadFiles(files)}>
-            <Button size="sm" variant="outlined" icon={<Icons.Upload />}>
+            <Button size="sm" variant="filled" className="ed-composer-chip" icon={<Icons.Upload />}>
               上传文件
             </Button>
           </Upload>
-          <Button size="sm" variant="outlined" icon={<Icons.AtSign />} onClick={ctl.openFeishu}>
+          <Button size="sm" variant="filled" className="ed-composer-chip" icon={<Icons.AtSign />} onClick={ctl.openFeishu}>
             飞书云文档
           </Button>
         </div>

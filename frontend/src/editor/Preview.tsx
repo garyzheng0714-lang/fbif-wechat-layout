@@ -1,5 +1,5 @@
 import type { RefObject } from 'react'
-import { Button, Empty, Icons, Upload } from 'lark-design'
+import { Empty, Icons } from 'lark-design'
 import type { EditorController, EditorState } from './controller'
 import { SitePreviewHead } from './SitePreview'
 
@@ -29,15 +29,13 @@ export function Preview({
       {!showArticle && chrome && ctl && (
         <Empty
           className="ed-preview-empty"
-          title="暂无内容"
-          description={<>上传 Word、Markdown 文件<br />{channel === 'ft' ? '或粘贴文章链接、正文' : '或粘贴公众号链接、正文'}</>}
-          footer={
-            <Upload accept={chrome.formats.join(',')} onSelect={files => ctl.uploadFiles(files)}>
-              <Button variant="outlined" icon={<Icons.Upload />}>
-                选择文件
-              </Button>
-            </Upload>
+          image={
+            <span className="ed-preview-empty-icon" aria-hidden="true">
+              <Icons.FileText />
+            </span>
           }
+          title="暂无内容"
+          description="排版结果将实时呈现在这里"
         />
       )}
       {channel === 'ft' ? (

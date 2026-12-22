@@ -14,11 +14,33 @@ type Props = {
   channel: 'mp' | 'ft'
   publish?: SitePublishController | null
   onOpenFeedback?: () => void
+  showFooter?: boolean
+}
+
+/** 编辑器底部个人账号与反馈栏：桌面端固定在左栏底角，手机窄屏沉到整页最底部，不横切在屏幕正中。 */
+export function EditorAsideFooter({ onOpenFeedback }: { onOpenFeedback?: () => void }) {
+  const accountMenu = useAccountMenu()
+  if (!accountMenu && !onOpenFeedback) return null
+  return (
+    <div className="ed-aside-foot">
+      <AccountAvatarButton />
+      {onOpenFeedback && (
+        <Button
+          size="md"
+          variant="icon"
+          className="ed-feedback-btn"
+          icon={<Icons.MessageText />}
+          aria-label="反馈"
+          tooltip="反馈"
+          onClick={onOpenFeedback}
+        />
+      )}
+    </div>
+  )
 }
 
 // 左栏：账号和载体、导入框（FoodTalks 导入后收成一行）、导入进度和提示、底部区域、AI 校对（FoodTalks 换成文章顶部信息、底部拖尾）、底部反馈入口。
-export function ImportPanel({ ctl, state, channel, publish, onOpenFeedback }: Props) {
-  const accountMenu = useAccountMenu()
+export function ImportPanel({ ctl, state, channel, publish, onOpenFeedback, showFooter = true }: Props) {
   const chrome = state.chrome!
   const progress = chrome.progress
   const site = channel === 'ft' ? state.site : null
@@ -106,16 +128,7 @@ export function ImportPanel({ ctl, state, channel, publish, onOpenFeedback }: Pr
         {mp && state.mp?.check && <CheckCard actions={mp.check} check={state.mp.check} />}
         {site && <SitePanels ctl={ctl} state={state} view={site} publish={publish} />}
       </div>
-      {(accountMenu || onOpenFeedback) && (
-        <div className="ed-aside-foot">
-          <AccountAvatarButton />
-          {onOpenFeedback && (
-            <Button size="md" variant="outlined" icon={<Icons.MessageText />} onClick={onOpenFeedback}>
-              反馈
-            </Button>
-          )}
-        </div>
-      )}
+      {showFooter && <EditorAsideFooter onOpenFeedback={onOpenFeedback} />}
     </div>
   )
 }

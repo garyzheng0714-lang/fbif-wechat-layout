@@ -111,6 +111,15 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
       await expect(copyButton(page), '还没有文章时不显示复制键').toHaveCount(0);
       await expect(page.getByRole('button', { name: '上传文件' })).toBeVisible();
 
+      if (bp.name === 'mobile-390') {
+        await expect(page.locator('.lark-shell-topnav__name'), '手机端空态顶栏保留品牌名称').toBeVisible();
+        const footBox = await page.locator('.ed-aside-foot').boundingBox();
+        const emptyBox = await emptyState(page).boundingBox();
+        expect(footBox, '手机端底部账号栏应可见').toBeTruthy();
+        expect(footBox.y + footBox.height, '手机端底部账号栏应贴紧视口底端').toBeGreaterThanOrEqual(bp.height - 2);
+        expect(footBox.y, '手机端底部账号栏不得横切在空态预览上方').toBeGreaterThan(emptyBox.y + emptyBox.height);
+      }
+
       const result = await captureAndCheck(page, '1-empty-state', bp);
       noteConsoleErrors(result, consoleErrors);
       console.log(`[${bp.name}] Scenario 1 完成: ${result.issues.length} 个问题`);

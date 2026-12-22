@@ -6,7 +6,7 @@ import { useUser } from '../app/user'
 import { createStore, useStore } from '../lib/store'
 import { CopyActions, showFoodTalksCopiedToast } from './CopyActions'
 import { EditorFeedbackModal } from './EditorFeedbackModal'
-import { ImportPanel } from './ImportPanel'
+import { EditorAsideFooter, ImportPanel } from './ImportPanel'
 import { Preview } from './Preview'
 import { SiteBodyEditor } from './SiteBodyEditor'
 import { SitePublishModals } from './SitePublishModals'
@@ -26,10 +26,29 @@ function typingIn(target: EventTarget | null) {
   return !!el?.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]')
 }
 
+// 手机窄屏与 SplitView 堆叠断点保持一致（767.98px），用于把底部账号栏沉到整页底端。
+function useIsMobile() {
+  const [mobile, setMobile] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 767.98px)').matches
+      : false,
+  )
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mq = window.matchMedia('(max-width: 767.98px)')
+    const onChange = () => setMobile(mq.matches)
+    onChange()
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+  return mobile
+}
+
 /** active=false：人在后台，编辑页不拆只藏起来，复制按钮也不挂到顶栏。 */
 export function EditorPage({ channel, active }: { channel: 'mp' | 'ft'; active: boolean }) {
   const user = useUser()
   const slot = useActionSlot()
+  const isMobile = useIsMobile()
   const contentRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const [ctl, setCtl] = useState<EditorController | null>(null)
@@ -93,11 +112,18 @@ export function EditorPage({ channel, active }: { channel: 'mp' | 'ft'; active: 
     <div className="ed-page" hidden={!active}>
       {active && ready && slot && createPortal(<CopyActions ctl={ctl} state={state} channel={channel} publish={publish} />, slot)}
       <SplitView
-        className="ed-split"
+        className={hasArticle ? 'ed-split' : 'ed-split ed-split--empty'}
         asideWidth={360}
         aside={
           ready ? (
-            <ImportPanel ctl={ctl} state={state} channel={channel} publish={publish} onOpenFeedback={() => setFeedbackOpen(true)} />
+            <ImportPanel
+              ctl={ctl}
+              state={state}
+              channel={channel}
+              publish={publish}
+              onOpenFeedback={() => setFeedbackOpen(true)}
+              showFooter={!isMobile}
+            />
           ) : (
             <AsideStatus state={state} />
           )
@@ -105,6 +131,7 @@ export function EditorPage({ channel, active }: { channel: 'mp' | 'ft'; active: 
       >
         <Preview state={state} channel={channel} contentRef={contentRef} scrollRef={scrollRef} ctl={ctl} />
       </SplitView>
+      {ready && isMobile && <EditorAsideFooter onOpenFeedback={() => setFeedbackOpen(true)} />}
       {active && channel === 'ft' && publish.enabled && (
         <>
           <SiteBodyEditor enabled={publish.canInlineEdit} contentRef={contentRef} scrollRef={scrollRef} onRecordEdit={publish.recordInlineEdit} />
