@@ -142,8 +142,8 @@ func (s *flashSpecSource) documentID(ctx context.Context, token string) (string,
 	}
 	if ref.Type == "wiki" {
 		provider := newHTTPFeishuProvider(s.client)
-		provider.apiBaseURL = s.feishu.BaseURL
-		resolved, err := provider.resolveWikiDocument(ctx, token, ref)
+		provider.SetAPIBaseURL(s.feishu.BaseURL)
+		resolved, err := provider.ResolveWikiDocument(ctx, token, ref)
 		if err != nil {
 			return "", fmt.Errorf("知识库节点换不成文档（应用加进文档了吗）：%w", err)
 		}

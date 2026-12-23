@@ -33,7 +33,7 @@ func TestExtractMetaHandlesNameAndSingleQuotes(t *testing.T) {
 
 func TestExtractArticleCoverHandlesEscapedMsgCdnURL(t *testing.T) {
 	raw := `<script>var msg_cdn_url = 'https:\/\/mmbiz.qpic.cn\/sz_mmbiz_jpg\/cover.jpg?wx_fmt=jpeg';</script>`
-	got := readPageMetaTags(raw).cover()
+	got := readPageMetaTags(raw).Cover()
 	want := "https://mmbiz.qpic.cn/sz_mmbiz_jpg/cover.jpg?wx_fmt=jpeg"
 	if got != want {
 		t.Fatalf("cover() = %q, want %q", got, want)
@@ -42,7 +42,7 @@ func TestExtractArticleCoverHandlesEscapedMsgCdnURL(t *testing.T) {
 
 func TestExtractArticleCoverFallsBackToSingleQuotedDataSrc(t *testing.T) {
 	raw := `<article><img data-src='//mmbiz.qpic.cn/first.jpg?x=1&amp;y=2'></article>`
-	got := readPageMetaTags(raw).cover()
+	got := readPageMetaTags(raw).Cover()
 	want := "https://mmbiz.qpic.cn/first.jpg?x=1&y=2"
 	if got != want {
 		t.Fatalf("cover() = %q, want %q", got, want)

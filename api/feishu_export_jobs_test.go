@@ -1121,8 +1121,8 @@ func TestHTTPFeishuProviderReportsOnlyRealProgressSignals(t *testing.T) {
 	}))
 	defer server.Close()
 	provider := newHTTPFeishuProvider(server.Client())
-	provider.apiBaseURL = server.URL
-	provider.exportPollInterval = 0
+	provider.SetAPIBaseURL(server.URL)
+	provider.SetExportPollInterval(0)
 
 	var mu sync.Mutex
 	var events []feishuExportProgress
@@ -1241,13 +1241,4 @@ func assertProgressEvent(
 		}
 	}
 	t.Fatalf("missing progress event phase=%s done=%d total=%d unit=%s events=%+v", phase, done, total, unit, events)
-}
-
-func TestReadBoundedBodyWithProgressHonorsCancellation(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	_, err := readBoundedBodyWithProgress(ctx, strings.NewReader("data"), 10, 4, nil)
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("err=%v", err)
-	}
 }

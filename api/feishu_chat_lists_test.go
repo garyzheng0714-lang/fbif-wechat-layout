@@ -14,7 +14,7 @@ import (
 
 func chatListClients(server *httptest.Server) (*httpFeishuProvider, *feishuNotifier) {
 	p := newHTTPFeishuProvider(server.Client())
-	p.apiBaseURL = server.URL
+	p.SetAPIBaseURL(server.URL)
 	n := &feishuNotifier{Client: &feishu.Client{BaseURL: server.URL, HTTPClient: server.Client(), Token: "tenant-test", TokenExpire: time.Now().Add(time.Hour)}}
 	return p, n
 }

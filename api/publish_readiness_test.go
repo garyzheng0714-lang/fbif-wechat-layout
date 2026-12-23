@@ -217,7 +217,7 @@ func TestDeploymentPauseBlocksRuleWritesButAllowsReadinessReads(t *testing.T) {
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("部署暂停态规则写应 503，实际 %d body=%s", rec.Code, rec.Body.String())
 	}
-	doc, err := store.list()
+	doc, err := store.List()
 	if err != nil {
 		t.Fatal(err)
 	}

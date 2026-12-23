@@ -307,7 +307,7 @@ func TestPublishLifecycleRequestGuards(t *testing.T) {
 
 func TestPublishLifecyclePolicySnapshotChecksServerRuleVersion(t *testing.T) {
 	store := newRulePresetStore(filepath.Join(t.TempDir(), "rules.json"))
-	active, err := store.activeForAccount(foodTalksSiteRuleAccountID)
+	active, err := store.ActiveForAccount(foodTalksSiteRuleAccountID)
 	if err != nil {
 		t.Fatal(err)
 	}

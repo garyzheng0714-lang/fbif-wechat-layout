@@ -6,11 +6,11 @@ package main
 // 凭证比对只走 constantTimeCredentialMatch；任务和配置里记的「谁干的」只由 authActor 推。
 
 import (
-	"crypto/subtle"
 	"errors"
 	"net/http"
 	"strings"
 
+	"fbif-wechat-layout/api/internal/httpx"
 	"fbif-wechat-layout/api/internal/plaintext"
 )
 
@@ -60,10 +60,7 @@ func writeRuleAdminAccessError(w http.ResponseWriter, err error) {
 	writeError(w, http.StatusInternalServerError, err.Error())
 }
 
-func constantTimeCredentialMatch(got, want string) bool {
-	return want != "" && len(got) == len(want) &&
-		subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
-}
+func constantTimeCredentialMatch(got, want string) bool { return httpx.ConstantTimeMatch(got, want) }
 
 // ciAdminToken CI 操作令牌（X-Publish-Admin-Token）在哪类接口算管理员。
 type ciAdminToken int

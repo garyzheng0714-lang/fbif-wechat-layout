@@ -139,7 +139,7 @@ func (c *articleChecker) check(ctx context.Context, userID, title, text, have st
 			c.mu.Unlock()
 			return articleCheckView{Status: articleCheckOff, Fixes: []publishProofreadFinding{}, Issues: []articleCheckItem{}, Notes: []articleCheckItem{}}, nil
 		}
-		release, reason := c.starts.acquire(userID, c.now())
+		release, reason := c.starts.Acquire(userID, c.now())
 		if reason != costGuardAllowed {
 			c.mu.Unlock()
 			return articleCheckView{}, errArticleCheckTooFrequent

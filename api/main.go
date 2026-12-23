@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"syscall"
 	"time"
+
+	"fbif-wechat-layout/api/internal/doccache"
 )
 
 // defaultDataDir 没配存储路径时数据文件放当前目录下的 data/；各存储写盘前自己建目录。
@@ -87,7 +89,7 @@ func main() {
 	ruleStore := newRulePresetStore(*rulesPath)
 	// schema v3 起每条规则必须显式声明 baseline_id。v1/v2 存量库会按历史
 	// 语义迁移；已是 v3 却缺失/指向未知基线则拒绝启动，避免运行期串台。
-	if err := ruleStore.validate(); err != nil {
+	if err := ruleStore.Validate(); err != nil {
 		log.Fatalf("规则库校验失败：%v", err)
 	}
 
@@ -202,7 +204,7 @@ func main() {
 
 	// Health check
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
-		cacheStats := docImageCache.stats(time.Now())
+		cacheStats := doccache.StatsNow()
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":                "ok",
 			"config_schema_version": runtimeConfigSchemaVersion,

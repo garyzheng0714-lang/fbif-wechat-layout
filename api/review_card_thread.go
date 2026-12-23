@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"fbif-wechat-layout/api/internal/feishucard"
 	"fbif-wechat-layout/api/internal/plaintext"
 )
 
@@ -137,23 +138,7 @@ func cardThreadMentions(owners []publishDistributionOwner) []any {
 	return head
 }
 
-// 富文本（post）的几种元素。
-func postText(text string, bold bool) map[string]any {
-	el := map[string]any{"tag": "text", "text": text}
-	if bold {
-		el["style"] = []string{"bold"}
-	}
-	return el
-}
-
-func postLink(text, href string) map[string]any {
-	return map[string]any{"tag": "a", "text": text, "href": href}
-}
-
-func postAt(openID string) map[string]any {
-	return map[string]any{"tag": "at", "user_id": openID}
-}
-
-func postMessage(lines [][]any) map[string]any {
-	return map[string]any{"zh_cn": map[string]any{"title": "", "content": lines}}
-}
+func postText(text string, bold bool) map[string]any { return feishucard.PostText(text, bold) }
+func postLink(text, href string) map[string]any      { return feishucard.PostLink(text, href) }
+func postAt(openID string) map[string]any            { return feishucard.PostAt(openID) }
+func postMessage(lines [][]any) map[string]any       { return feishucard.PostMessage(lines) }

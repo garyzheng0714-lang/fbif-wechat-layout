@@ -101,7 +101,7 @@ func (p *publishPipeline) snapshotPublishLifecyclePolicy(rulePackID string, reso
 		// 测试装配和历史离线调用没有规则 store；生产 newPublishPipeline 始终有它。
 		return defaultPublishUnpublishWindowHours, nil
 	}
-	preset, err := p.rules.activeForAccount(rulePackID)
+	preset, err := p.rules.ActiveForAccount(rulePackID)
 	if err != nil {
 		return 0, fmt.Errorf("读取网站发布生命周期规则失败: %w", err)
 	}

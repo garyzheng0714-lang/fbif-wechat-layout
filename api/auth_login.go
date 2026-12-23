@@ -21,6 +21,7 @@ import (
 
 	"fbif-wechat-layout/api/internal/feishu"
 	"fbif-wechat-layout/api/internal/feishugrant"
+	"fbif-wechat-layout/api/internal/httpx"
 	"fbif-wechat-layout/api/internal/login"
 )
 
@@ -64,12 +65,7 @@ func feishuAppFor(userID string) string {
 	return ""
 }
 
-func noStoreHandler(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "private, no-store")
-		next(w, r)
-	}
-}
+func noStoreHandler(next http.HandlerFunc) http.HandlerFunc { return httpx.NoStore(next) }
 
 func writeAuthError(w http.ResponseWriter, status int, code, message string) {
 	writeJSON(w, status, map[string]string{"error": message, "code": code})

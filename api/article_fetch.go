@@ -8,7 +8,6 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -196,45 +195,6 @@ func fetchDirectBlocksWithOptions(url string, opts articleBlockOptions) (directA
 	return directArticle{}, transportErr
 }
 
-func articleBlockOptionsForAccount(store *rulePresetStore, accountID string) articleBlockOptions {
-	opts := defaultArticleBlockOptions()
-	if store == nil {
-		return opts
-	}
-	preset, err := store.activeForAccount(accountID)
-	if err != nil {
-		return opts
-	}
-	params, _ := preset.Behavior["params"].(map[string]any)
-	opts.CaptionMaxChars = behaviorParamInt(params, "image_caption_max_chars", opts.CaptionMaxChars)
-	opts.CaptionCenterMaxChars = behaviorParamInt(params, "image_caption_center_max_chars", opts.CaptionCenterMaxChars)
-	opts.CaptionStrongMaxChars = behaviorParamInt(params, "image_caption_strong_max_chars", opts.CaptionStrongMaxChars)
-	return normalizeArticleBlockOptions(opts)
-}
-
-func behaviorParamInt(params map[string]any, key string, fallback int) int {
-	spec, _ := params[key].(map[string]any)
-	if spec == nil {
-		return fallback
-	}
-	raw, ok := spec["default"]
-	if !ok || raw == nil {
-		return fallback
-	}
-	switch v := raw.(type) {
-	case float64:
-		return int(v)
-	case int:
-		return v
-	case string:
-		n, err := strconv.Atoi(strings.TrimSpace(v))
-		if err == nil {
-			return n
-		}
-	}
-	return fallback
-}
-
 var articleFetchHTTPClient = outbound.NewClient(20*time.Second, outbound.PublicWebURLPolicy)
 
 var errArticlePageTooLarge = fmt.Errorf("文章抓取失败：页面超过 %d MB", outbound.MaxPageBytes>>20)
@@ -342,15 +302,15 @@ func handleFetchArticleMeta(w http.ResponseWriter, r *http.Request) {
 	raw := string(page)
 
 	tags := readPageMetaTags(raw)
-	title, cover := tags.cardTitle(), tags.cover()
+	title, cover := tags.CardTitle(), tags.Cover()
 	imageURLs := extractArticleImageURLs(raw)
-	sourceURL := tags.sourceURL(req.URL, finalURL)
+	sourceURL := tags.SourceURL(req.URL, finalURL)
 	if (title == "" && cover == "") || len(imageURLs) == 0 {
 		if fallbackURL := weChatMetaFallbackURL(req.URL, finalURL, raw); fallbackURL != "" && fallbackURL != req.URL && fallbackURL != finalURL {
 			if fallbackPage, fallbackFinalURL, fetchErr := fetchArticlePage(ctx, fallbackURL, articleMetaPage); fetchErr == nil {
 				fallbackRaw := string(fallbackPage)
 				fallbackTags := readPageMetaTags(fallbackRaw)
-				fallbackTitle, fallbackCover := fallbackTags.cardTitle(), fallbackTags.cover()
+				fallbackTitle, fallbackCover := fallbackTags.CardTitle(), fallbackTags.Cover()
 				fallbackImageURLs := extractArticleImageURLs(fallbackRaw)
 				if fallbackTitle != "" || fallbackCover != "" || len(fallbackImageURLs) > 0 {
 					if fallbackTitle != "" {
@@ -362,7 +322,7 @@ func handleFetchArticleMeta(w http.ResponseWriter, r *http.Request) {
 					if len(fallbackImageURLs) > 0 {
 						imageURLs = fallbackImageURLs
 					}
-					sourceURL = fallbackTags.sourceURL(fallbackURL, fallbackFinalURL)
+					sourceURL = fallbackTags.SourceURL(fallbackURL, fallbackFinalURL)
 				}
 			}
 		}

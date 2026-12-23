@@ -75,7 +75,7 @@ func TestAIRiskCheckSlowButAliveCompletes(t *testing.T) {
 	if err != nil || got.Level != riskcheck.LevelPass {
 		t.Fatalf("想得久但一直有动静，要等它查完：%+v %v", got, err)
 	}
-	if u := usage.snapshot(); u.Calls != 1 || u.InputTokens != 9000 || u.OutputTokens != 4000 {
+	if u := usage.Snapshot(); u.Calls != 1 || u.InputTokens != 9000 || u.OutputTokens != 4000 {
 		t.Fatalf("流式也要记 token：%+v", u)
 	}
 }
@@ -97,18 +97,5 @@ func TestAIStalledCallFailsFastThenCardStillGoesOut(t *testing.T) {
 	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
 	if env.cards.sentCount() != 1 || job.Risk == nil || !riskcheck.HasSystemFailure(job.Risk.Items) {
 		t.Fatalf("模型卡住也要出卡、写明检查没做完：%d 张 %+v", env.cards.sentCount(), job.Risk)
-	}
-}
-
-// TestAIStreamErrorsAreFailures 流里报错、没收尾就断，都算没查成，不当成查过没问题。
-func TestAIStreamErrorsAreFailures(t *testing.T) {
-	for name, body := range map[string]string{
-		"报错":  "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"message\":\"服务过载\"}}}\n\n",
-		"没收尾": "data: {\"type\":\"response.output_text.delta\",\"delta\":\"{\\\"level\\\":\"}\n\n",
-	} {
-		_, err := aiReadStream(strings.NewReader(body))
-		if err == nil {
-			t.Errorf("%s：要算没成", name)
-		}
 	}
 }

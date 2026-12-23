@@ -22,25 +22,14 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"fbif-wechat-layout/api/internal/httpx"
 )
 
-const forwardedPrefixHeader = "X-Forwarded-Prefix"
+const forwardedPrefixHeader = httpx.ForwardedPrefixHeader
 
-var forwardedPrefixPattern = regexp.MustCompile(`^/[a-z0-9-]+$`)
-
-// requestSiteBase 这次请求的页面挂在哪段路径下：根上是 "/"，经 work.fbif.com/layout/ 来的是 "/layout/"。
-func requestSiteBase(r *http.Request) string {
-	if prefix := r.Header.Get(forwardedPrefixHeader); forwardedPrefixPattern.MatchString(prefix) {
-		return prefix + "/"
-	}
-	return "/"
-}
-
-// requestSitePath 浏览器在这次请求里看到的站内地址：p 按站点根写（/auth/login），挂在 /layout/ 下就成 /layout/auth/login。
-// 后端回给浏览器的跳转、Location、要它去打开或请求的地址都经它。
-func requestSitePath(r *http.Request, p string) string {
-	return requestSiteBase(r) + strings.TrimPrefix(p, "/")
-}
+func requestSiteBase(r *http.Request) string           { return httpx.SiteBase(r) }
+func requestSitePath(r *http.Request, p string) string { return httpx.SitePath(r, p) }
 
 // htmlPages 是 Go 发的整页（编辑器和规则后台的单页应用、外发改稿页，都由 frontend/ 构建进 public）；
 // public 下别的 .html 是片段（footer.html）或不会被打开的（index.html：/index.html 由静态文件服务跳回 ./，/ 由 Go 跳去编辑器）。
@@ -92,13 +81,7 @@ func serveHTMLPage(publicDir, name string) http.Handler {
 }
 
 // siteOriginOf 人用界面的源（协议加域名），授权确认页核对表单从哪提交时用。
-func siteOriginOf(site string) string {
-	u, err := url.Parse(site)
-	if err != nil || u.Host == "" {
-		return ""
-	}
-	return u.Scheme + "://" + u.Host
-}
+func siteOriginOf(site string) string { return httpx.SiteOrigin(site) }
 
 // validateSiteURL 启动时核一次 SITE_URL：要是 http(s) 的完整地址，不带用户名密码、? 和 #。
 func validateSiteURL() error {

@@ -67,46 +67,6 @@ type feishuExportRateWindow struct {
 	count   int
 }
 
-type feishuExportProgress struct {
-	Phase string `json:"phase"`
-	Done  int64  `json:"done"`
-	Total int64  `json:"total"`
-	Unit  string `json:"unit"`
-}
-
-type feishuExportProgressReporter func(feishuExportProgress)
-
-type feishuExportProgressContextKey struct{}
-
-func withFeishuExportProgress(ctx context.Context, reporter feishuExportProgressReporter) context.Context {
-	if reporter == nil {
-		return ctx
-	}
-	return context.WithValue(ctx, feishuExportProgressContextKey{}, reporter)
-}
-
-func reportFeishuExportProgress(ctx context.Context, phase string, done, total int64, unit string) {
-	reporter, _ := ctx.Value(feishuExportProgressContextKey{}).(feishuExportProgressReporter)
-	if reporter == nil {
-		return
-	}
-	if done < 0 {
-		done = 0
-	}
-	if total < 0 {
-		total = 0
-	}
-	if total > 0 && done > total {
-		done = total
-	}
-	reporter(feishuExportProgress{
-		Phase: strings.TrimSpace(phase),
-		Done:  done,
-		Total: total,
-		Unit:  strings.TrimSpace(unit),
-	})
-}
-
 type preparedFeishuDocument struct {
 	Filename         string
 	Content          []byte
@@ -584,7 +544,7 @@ func (m *feishuExportJobManager) finish(jobID string, result preparedFeishuDocum
 		return
 	} else {
 		job.failure = feishuExportFailureOf(err)
-		_, code, message := job.failure.webResponse()
+		_, code, message := job.failure.WebResponse(feishuDocAuthMessages)
 		// 内部错误串只含飞书状态码/业务码，不含令牌；对外只展示 message，
 		// 真实原因必须落日志，否则线上失败无从排查（2026-08-07 wiki 事故）。
 		log.Printf("feishu export job %s failed (%s): %v", job.id, code, err)

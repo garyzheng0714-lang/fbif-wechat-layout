@@ -85,7 +85,7 @@ func TestLayoutFeishuErrorsAreClassified(t *testing.T) {
 		{"文档删了（任务 123）", &feishuExportTaskError{JobStatus: 123}, 403, layoutErrFeishuNotShared},
 		{"建任务被拒 403", &feishuAPIStatusError{Status: 403, Code: 1069902}, 403, layoutErrFeishuNotShared},
 		{"建任务 400", &feishuAPIStatusError{Status: 400, Code: 99991672}, 403, layoutErrFeishuNotShared},
-		{"知识库看不到", &feishuWikiAccessError{code: 131006, msg: "x"}, 403, layoutErrFeishuNotShared},
+		{"知识库看不到", &feishuWikiAccessError{Code: 131006, Msg: "x"}, 403, layoutErrFeishuNotShared},
 		{"不是文档", errFeishuWikiNotDocument, 400, layoutErrFeishuNotDocument},
 		{"太大", &feishuExportTaskError{JobStatus: 6000}, 413, layoutErrFeishuTooLarge},
 		{"飞书导出超时", errFeishuExportTimeout, 504, layoutErrTimeout},

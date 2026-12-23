@@ -283,6 +283,11 @@ func withHTTPReviewEnabled(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+type publishRouter struct {
+	p    *publishPipeline
+	auth *authService
+}
+
 func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices ...*authService) {
 	var auth *authService
 	if len(authServices) > 0 {
@@ -291,323 +296,316 @@ func registerPublishRoutes(mux *http.ServeMux, p *publishPipeline, authServices 
 	registerPublishFeatureRoutes(mux, p, auth)
 	registerSiteEditorPublishRoutes(mux, p, auth)
 	registerEditorFeedbackRoutes(mux, p, auth)
-	mux.HandleFunc("GET /api/publish/readiness", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, currentPublishReadiness(p))
-	}))
 
-	// 提交同步任务：source_key 幂等（已有未终态 job 返回它）→ 建 job → goroutine 异步推进。
+	h := &publishRouter{p: p, auth: auth}
+	mux.HandleFunc("GET /api/publish/readiness", withPublishAdmin(auth, h.handleReadiness))
 	mux.HandleFunc("POST /api/publish/site-sync", withSubmitOrAdmin(auth, p.publishIntakeHandler(siteSyncIntake(p))))
-
-	// 微信官方来源的已发布文章提交口。**只接收链接**（红线，见
-	// rejectedPublishContentFields）：正文由排版服务按 rule_pack_id 现抓现排，与
-	// 用户在网页工具粘链接完全同一条解析路径，杜绝二手 HTML 造成的排版失真。
-	//
-	// 与 site-sync 的唯一区别是身份证据：调用方已用官方草稿类型确认这是普通图文，
-	// 因此这里把 classification 钉成 ordinary_confirmed，防止小绿书/图集误投
-	// （红线 29 fail closed）。除此之外两个入口的排版行为必须一致。
 	mux.HandleFunc("POST /api/publish/official-sync", withSubmitOrAdmin(auth, p.publishIntakeHandler(officialSyncIntake(p))))
+	mux.HandleFunc("POST /api/publish/sync-status", withSubmitOrAdmin(auth, h.handleSyncStatus))
+	mux.HandleFunc("GET /api/publish/jobs", withPublishAdmin(auth, h.handleListJobs))
+	mux.HandleFunc("GET /api/publish/failed-jobs", withPublishAdmin(auth, h.handleListFailedJobs))
+	mux.HandleFunc("GET /api/publish/jobs/{id}", withPublishAdmin(auth, h.handleGetJob))
+	mux.HandleFunc("POST /api/publish/jobs/{id}/review", withHTTPReviewEnabled(withPublishAdmin(auth, h.handleReview)))
+	mux.HandleFunc("POST /api/publish/jobs/{id}/unpublish", withPublishAdmin(auth, h.handleUnpublish))
+	mux.HandleFunc("POST /api/publish/jobs/{id}/republish", withPublishAdmin(auth, h.handleRepublish))
+	mux.HandleFunc("POST /api/publish/jobs/{id}/retry", withPublishAdmin(auth, h.handleRetry))
+	mux.HandleFunc("POST /api/publish/jobs/{id}/rerender-latest", withPublishAdmin(auth, h.handleRerenderLatest))
+	mux.HandleFunc("POST /api/publish/jobs/{id}/restage-current", withPublishAdmin(auth, h.handleRestageCurrent))
+	mux.HandleFunc("POST /api/publish/jobs/{id}/abandon", withPublishAdmin(auth, h.handleAbandon))
+	mux.HandleFunc("POST /api/publish/jobs/{id}/reconcile", withPublishAdmin(auth, h.handleReconcile))
+}
 
-	// 同步中心批量读取紧凑状态。只返回跨系统编排所需字段，不返回正文、blocks、
-	// 图片映射、风险模型原文或通知载荷。
-	mux.HandleFunc("POST /api/publish/sync-status", withSubmitOrAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			JobIDs []int64 `json:"job_ids"`
+func (h *publishRouter) handleReadiness(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, currentPublishReadiness(h.p))
+}
+
+func (h *publishRouter) handleSyncStatus(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		JobIDs []int64 `json:"job_ids"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if len(req.JobIDs) == 0 || len(req.JobIDs) > 200 {
+		writeError(w, http.StatusBadRequest, "job_ids must contain 1 to 200 ids")
+		return
+	}
+	wanted := make(map[int64]struct{}, len(req.JobIDs))
+	for _, id := range req.JobIDs {
+		if id <= 0 {
+			writeError(w, http.StatusBadRequest, "job_ids must be positive integers")
+			return
 		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		wanted[id] = struct{}{}
+	}
+	jobs, err := h.p.store.All()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	summaries := make([]publishSyncJobSummary, 0, len(wanted))
+	found := make(map[int64]struct{}, len(wanted))
+	for _, job := range jobs {
+		if _, ok := wanted[job.ID]; !ok {
+			continue
+		}
+		summaries = append(summaries, newPublishSyncJobSummary(job))
+		found[job.ID] = struct{}{}
+	}
+	missing := make([]int64, 0)
+	for _, id := range req.JobIDs {
+		if _, ok := found[id]; !ok {
+			missing = append(missing, id)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"jobs": summaries, "missing_ids": missing})
+}
+
+func (h *publishRouter) handleListJobs(w http.ResponseWriter, r *http.Request) {
+	limit := 20
+	if v := r.URL.Query().Get("limit"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= 200 {
+			limit = n
+		}
+	}
+	jobs, err := h.p.store.list(limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"jobs": jobs})
+}
+
+func (h *publishRouter) handleListFailedJobs(w http.ResponseWriter, _ *http.Request) {
+	jobs, err := h.p.store.All()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out := []publishFailedJobSummary{}
+	for i := len(jobs) - 1; i >= 0; i-- {
+		if jobs[i].Stage != publishStageFailed {
+			continue
+		}
+		out = append(out, publishFailedJobSummary{
+			publishSyncJobSummary: newPublishSyncJobSummary(jobs[i]),
+			Abandonable:           publishJobAbandonable(jobs[i]),
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"jobs": out})
+}
+
+func (h *publishRouter) handleGetJob(w http.ResponseWriter, r *http.Request) {
+	id, ok := publishJobIDFromPath(w, r)
+	if !ok {
+		return
+	}
+	job, err := h.p.store.ByID(id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"job": job})
+}
+
+func (h *publishRouter) handleReview(w http.ResponseWriter, r *http.Request) {
+	if !requireDeploymentWritesActive(w) {
+		return
+	}
+	id, ok := publishJobIDFromPath(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Action string `json:"action"`
+		Reason string `json:"reason"`
+		Note   string `json:"reject_note"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	reviewer := publishHTTPReviewerOpenID()
+	if !feishuReviewerAllowed(reviewer) {
+		writeError(w, http.StatusServiceUnavailable, "HTTP review reviewer is not configured in the reviewer allowlist")
+		return
+	}
+	job, err := h.p.reviewWithRiskVersion(r.Context(), id, req.Action, reviewer, "", reviewRefusal{req.Reason, req.Note})
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "job": job})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"job": job})
+}
+
+func (h *publishRouter) handleUnpublish(w http.ResponseWriter, r *http.Request) {
+	if !requireDeploymentWritesActive(w) {
+		return
+	}
+	id, ok := publishJobIDFromPath(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		LifecycleVersion string `json:"lifecycle_version"`
+		Reason           string `json:"reason"`
+	}
+	if r.Body != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
 			writeError(w, http.StatusBadRequest, "invalid JSON")
 			return
 		}
-		if len(req.JobIDs) == 0 || len(req.JobIDs) > 200 {
-			writeError(w, http.StatusBadRequest, "job_ids must contain 1 to 200 ids")
-			return
-		}
-		wanted := make(map[int64]struct{}, len(req.JobIDs))
-		for _, id := range req.JobIDs {
-			if id <= 0 {
-				writeError(w, http.StatusBadRequest, "job_ids must be positive integers")
-				return
-			}
-			wanted[id] = struct{}{}
-		}
-		jobs, err := p.store.All()
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		summaries := make([]publishSyncJobSummary, 0, len(wanted))
-		found := make(map[int64]struct{}, len(wanted))
-		for _, job := range jobs {
-			if _, ok := wanted[job.ID]; !ok {
-				continue
-			}
-			summaries = append(summaries, newPublishSyncJobSummary(job))
-			found[job.ID] = struct{}{}
-		}
-		missing := make([]int64, 0)
-		for _, id := range req.JobIDs {
-			if _, ok := found[id]; !ok {
-				missing = append(missing, id)
-			}
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"jobs": summaries, "missing_ids": missing})
-	}))
+	}
+	job, err := h.p.requestUnpublish(id, requestActor(r, h.auth).openIDOr("admin"), req.LifecycleVersion, req.Reason)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "job": job})
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"job": job})
+}
 
-	mux.HandleFunc("GET /api/publish/jobs", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
-		limit := 20
-		if v := r.URL.Query().Get("limit"); v != "" {
-			if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= 200 {
-				limit = n
-			}
-		}
-		jobs, err := p.store.list(limit)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"jobs": jobs})
-	}))
-
-	// 管理后台「失败任务」：列出所有停在 failed 的任务，供网页上点重试 / 放弃。
-	mux.HandleFunc("GET /api/publish/failed-jobs", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
-		jobs, err := p.store.All()
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		out := []publishFailedJobSummary{}
-		for i := len(jobs) - 1; i >= 0; i-- {
-			if jobs[i].Stage != publishStageFailed {
-				continue
-			}
-			out = append(out, publishFailedJobSummary{
-				publishSyncJobSummary: newPublishSyncJobSummary(jobs[i]),
-				Abandonable:           publishJobAbandonable(jobs[i]),
-			})
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"jobs": out})
-	}))
-
-	mux.HandleFunc("GET /api/publish/jobs/{id}", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
-		id, ok := publishJobIDFromPath(w, r)
-		if !ok {
-			return
-		}
-		job, err := p.store.ByID(id)
-		if err != nil {
-			writeError(w, http.StatusNotFound, err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"job": job})
-	}))
-
-	// 人审：approve 只原子落 publicizing/授权凭据并立即返回，后台 worker 执行唯一
-	// 不可逆的翻公开动作；reject 置终态。仅 awaiting_review 可操作。
-	mux.HandleFunc("POST /api/publish/jobs/{id}/review", withHTTPReviewEnabled(withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
-		if !requireDeploymentWritesActive(w) {
-			return
-		}
-		id, ok := publishJobIDFromPath(w, r)
-		if !ok {
-			return
-		}
-		var req struct {
-			Action string `json:"action"`
-			Reason string `json:"reason"`
-			Note   string `json:"reject_note"`
-		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
+func (h *publishRouter) handleRepublish(w http.ResponseWriter, r *http.Request) {
+	if !requireDeploymentWritesActive(w) {
+		return
+	}
+	id, ok := publishJobIDFromPath(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		LifecycleVersion string `json:"lifecycle_version"`
+	}
+	if r.Body != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
 			writeError(w, http.StatusBadRequest, "invalid JSON")
 			return
 		}
-		reviewer := publishHTTPReviewerOpenID()
-		if !feishuReviewerAllowed(reviewer) {
-			writeError(w, http.StatusServiceUnavailable, "HTTP review reviewer is not configured in the reviewer allowlist")
-			return
-		}
-		job, err := p.reviewWithRiskVersion(r.Context(), id, req.Action, reviewer, "", reviewRefusal{req.Reason, req.Note})
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "job": job})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"job": job})
-	})))
+	}
+	job, err := h.p.requestRepublish(id, requestActor(r, h.auth).openIDOr("admin"), req.LifecycleVersion)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "job": job})
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"job": job})
+}
 
-	mux.HandleFunc("POST /api/publish/jobs/{id}/unpublish", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
-		if !requireDeploymentWritesActive(w) {
-			return
-		}
-		id, ok := publishJobIDFromPath(w, r)
-		if !ok {
-			return
-		}
-		var req struct {
-			LifecycleVersion string `json:"lifecycle_version"`
-			Reason           string `json:"reason"`
-		}
-		if r.Body != nil {
-			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
-				writeError(w, http.StatusBadRequest, "invalid JSON")
-				return
-			}
-		}
-		job, err := p.requestUnpublish(id, requestActor(r, auth).openIDOr("admin"), req.LifecycleVersion, req.Reason)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "job": job})
-			return
-		}
-		writeJSON(w, http.StatusAccepted, map[string]any{"job": job})
-	}))
+func (h *publishRouter) handleRetry(w http.ResponseWriter, r *http.Request) {
+	if !requireDeploymentWritesActive(w) {
+		return
+	}
+	id, ok := publishJobIDFromPath(w, r)
+	if !ok {
+		return
+	}
+	job, err := h.p.retry(id)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "job": job})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"job": job})
+}
 
-	mux.HandleFunc("POST /api/publish/jobs/{id}/republish", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
-		if !requireDeploymentWritesActive(w) {
-			return
-		}
-		id, ok := publishJobIDFromPath(w, r)
-		if !ok {
-			return
-		}
-		var req struct {
-			LifecycleVersion string `json:"lifecycle_version"`
-		}
-		if r.Body != nil {
-			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
-				writeError(w, http.StatusBadRequest, "invalid JSON")
-				return
-			}
-		}
-		job, err := p.requestRepublish(id, requestActor(r, auth).openIDOr("admin"), req.LifecycleVersion)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "job": job})
-			return
-		}
-		writeJSON(w, http.StatusAccepted, map[string]any{"job": job})
-	}))
+func (h *publishRouter) handleRerenderLatest(w http.ResponseWriter, r *http.Request) {
+	if !requireDeploymentWritesActive(w) {
+		return
+	}
+	id, ok := publishJobIDFromPath(w, r)
+	if !ok {
+		return
+	}
+	job, err := h.p.rerenderLatest(id)
+	if err != nil {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "job": newPublishSyncJobSummary(job)})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"job": newPublishSyncJobSummary(job), "rerendered": true})
+}
 
-	// failed 任务从 failed_stage 续跑（异步）。
-	mux.HandleFunc("POST /api/publish/jobs/{id}/retry", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
-		if !requireDeploymentWritesActive(w) {
-			return
-		}
-		id, ok := publishJobIDFromPath(w, r)
-		if !ok {
-			return
-		}
-		job, err := p.retry(id)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "job": job})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"job": job})
-	}))
+func (h *publishRouter) handleRestageCurrent(w http.ResponseWriter, r *http.Request) {
+	if !requireDeploymentWritesActive(w) {
+		return
+	}
+	id, ok := publishJobIDFromPath(w, r)
+	if !ok {
+		return
+	}
+	job, err := h.p.restageCurrentAndRerender(id)
+	if err != nil {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "job": newPublishSyncJobSummary(job)})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"job": newPublishSyncJobSummary(job), "restaged": true, "rerendered": true})
+}
 
-	// 按任务编号用已存 blocks 走最新规则重排。短链原文过期时 site-sync
-	// 会在建单前去解析 __biz/mid/idx 并 400，这条入口不回源，专给待审/可重排失败单续跑。
-	mux.HandleFunc("POST /api/publish/jobs/{id}/rerender-latest", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
-		if !requireDeploymentWritesActive(w) {
-			return
-		}
-		id, ok := publishJobIDFromPath(w, r)
-		if !ok {
-			return
-		}
-		job, err := p.rerenderLatest(id)
-		if err != nil {
-			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "job": newPublishSyncJobSummary(job)})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"job": newPublishSyncJobSummary(job), "rerendered": true})
-	}))
-
-	// 测试站时期的存量待审单：正式站上同一资讯 id 已是另一篇文章。
-	// 先摘掉旧锚点，再按已存正文块重排并在当前环境新建隐藏草稿。
-	mux.HandleFunc("POST /api/publish/jobs/{id}/restage-current", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
-		if !requireDeploymentWritesActive(w) {
-			return
-		}
-		id, ok := publishJobIDFromPath(w, r)
-		if !ok {
-			return
-		}
-		job, err := p.restageCurrentAndRerender(id)
-		if err != nil {
-			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "job": newPublishSyncJobSummary(job)})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"job": newPublishSyncJobSummary(job), "restaged": true, "rerendered": true})
-	}))
-
-	// 无法继续的失败单结案：原文失效或测试站旧锚点不再处理。结案后不再点亮 24 小时失败铃。
-	mux.HandleFunc("POST /api/publish/jobs/{id}/abandon", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
-		if !requireDeploymentWritesActive(w) {
-			return
-		}
-		id, ok := publishJobIDFromPath(w, r)
-		if !ok {
-			return
-		}
-		var req struct {
-			Reason string `json:"reason"`
-		}
-		if r.Body != nil {
-			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
-				writeError(w, http.StatusBadRequest, "invalid JSON")
-				return
-			}
-		}
-		job, err := p.abandonFailedJob(id, req.Reason)
-		if err != nil {
-			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "job": newPublishSyncJobSummary(job)})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"job": newPublishSyncJobSummary(job), "abandoned": true})
-	}))
-
-	// CreateNews 结果不确定态的人工对账。运营在 FoodTalks 后台核对后，只能二选一：
-	// 回填已存在 news id；或明确确认未创建，才重新进入 staging 发起新 POST。
-	mux.HandleFunc("POST /api/publish/jobs/{id}/reconcile", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
-		if !requireDeploymentWritesActive(w) {
-			return
-		}
-		id, ok := publishJobIDFromPath(w, r)
-		if !ok {
-			return
-		}
-		var req struct {
-			FoodTalksNewsID       int64 `json:"foodtalks_news_id"`
-			ConfirmNotCreated     bool  `json:"confirm_not_created"`
-			ConfirmPublished      bool  `json:"confirm_published"`
-			ConfirmNotPublished   bool  `json:"confirm_not_published"`
-			ConfirmOffline        bool  `json:"confirm_offline"`
-			ConfirmStillPublished bool  `json:"confirm_still_published"`
-			ConfirmStillOffline   bool  `json:"confirm_still_offline"`
-		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
+func (h *publishRouter) handleAbandon(w http.ResponseWriter, r *http.Request) {
+	if !requireDeploymentWritesActive(w) {
+		return
+	}
+	id, ok := publishJobIDFromPath(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Reason string `json:"reason"`
+	}
+	if r.Body != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
 			writeError(w, http.StatusBadRequest, "invalid JSON")
 			return
 		}
-		var job publishJob
-		var err error
-		current, loadErr := p.store.ByID(id)
-		if loadErr != nil {
-			writeError(w, http.StatusNotFound, loadErr.Error())
-			return
-		}
-		switch current.Stage {
-		case publishStageUnpublishReconciliationRequired:
-			job, err = p.reconcileUnpublish(id, req.ConfirmOffline, req.ConfirmStillPublished)
-		case publishStageRepublishReconciliationRequired:
-			job, err = p.reconcileRepublish(id, req.ConfirmPublished, req.ConfirmStillOffline)
-		case publishStagePublicizeReconciliationRequired:
-			job, err = p.reconcilePublicize(id, req.ConfirmPublished, req.ConfirmNotPublished)
-		default:
-			job, err = p.reconcileStaging(id, req.FoodTalksNewsID, req.ConfirmNotCreated)
-		}
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "job": job})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"job": job})
-	}))
+	}
+	job, err := h.p.abandonFailedJob(id, req.Reason)
+	if err != nil {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "job": newPublishSyncJobSummary(job)})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"job": newPublishSyncJobSummary(job), "abandoned": true})
+}
+
+func (h *publishRouter) handleReconcile(w http.ResponseWriter, r *http.Request) {
+	if !requireDeploymentWritesActive(w) {
+		return
+	}
+	id, ok := publishJobIDFromPath(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		FoodTalksNewsID       int64 `json:"foodtalks_news_id"`
+		ConfirmNotCreated     bool  `json:"confirm_not_created"`
+		ConfirmPublished      bool  `json:"confirm_published"`
+		ConfirmNotPublished   bool  `json:"confirm_not_published"`
+		ConfirmOffline        bool  `json:"confirm_offline"`
+		ConfirmStillPublished bool  `json:"confirm_still_published"`
+		ConfirmStillOffline   bool  `json:"confirm_still_offline"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	current, loadErr := h.p.store.ByID(id)
+	if loadErr != nil {
+		writeError(w, http.StatusNotFound, loadErr.Error())
+		return
+	}
+	var job publishJob
+	var err error
+	switch current.Stage {
+	case publishStageUnpublishReconciliationRequired:
+		job, err = h.p.reconcileUnpublish(id, req.ConfirmOffline, req.ConfirmStillPublished)
+	case publishStageRepublishReconciliationRequired:
+		job, err = h.p.reconcileRepublish(id, req.ConfirmPublished, req.ConfirmStillOffline)
+	case publishStagePublicizeReconciliationRequired:
+		job, err = h.p.reconcilePublicize(id, req.ConfirmPublished, req.ConfirmNotPublished)
+	default:
+		job, err = h.p.reconcileStaging(id, req.FoodTalksNewsID, req.ConfirmNotCreated)
+	}
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "job": job})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"job": job})
 }
 
 // registerPublishStatusCallback 两个提交口共用：带了回调地址就登记到任务上（登记即推一次当前状态），

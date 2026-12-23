@@ -38,47 +38,7 @@ var feishuDocAuthMessages = map[string]string{
 }
 
 func feishuExportErrorResponse(err error) (int, string, string) {
-	return feishuExportFailureOf(err).webResponse()
-}
-
-// webResponse 网页（编辑器导飞书文档、搜文档）怎么说这类错：状态码、代码、提示语。
-func (f feishuExportFailure) webResponse() (int, string, string) {
-	switch f.Kind {
-	case feishuFailedWikiAccess:
-		// 131005：节点对当前用户不可见（已删除/移动，或账号无权）。与「缺授权
-		// 范围」分开报，否则用户会被误导去反复重登。
-		if f.WikiCode == 131005 {
-			return http.StatusNotFound, "feishu_wiki_not_found",
-				"飞书找不到这篇知识库文档：可能已被删除、移动，或当前登录的飞书账号看不到它。请先确认你自己在飞书里能打开这条链接"
-		}
-		return http.StatusForbidden, "feishu_wiki_access_denied",
-			"飞书拒绝访问这篇知识库文档。如果你在飞书里能打开它，请重新授权飞书（授予「查看知识库节点」权限）再试"
-	case feishuFailedWikiNotDocument:
-		return http.StatusBadRequest, "feishu_wiki_not_document",
-			"这个知识库节点不是文档（可能是表格、多维表格或目录），暂不支持导入"
-	case feishuFailedAuth:
-		if message, ok := feishuDocAuthMessages[f.AuthCode]; ok {
-			return f.AuthStatus, f.AuthCode, message
-		}
-	case feishuFailedExportTimeout, feishuFailedDeadline:
-		return http.StatusGatewayTimeout, "feishu_export_timeout", "飞书生成 Word 超时，请稍后重试"
-	case feishuFailedCanceled:
-		return http.StatusConflict, "feishu_export_canceled", "导出已取消"
-	case feishuFailedTask:
-		switch feishuExportTaskGroupOf(f.JobStatus) {
-		case feishuTaskTooLarge:
-			return http.StatusRequestEntityTooLarge, "feishu_export_too_large", "文档或图片过多，飞书无法导出，请精简后重试"
-		case feishuTaskDenied:
-			return http.StatusForbidden, "feishu_document_permission_denied", "当前账号没有导出这篇文档的权限"
-		case feishuTaskGone:
-			return http.StatusNotFound, "feishu_document_not_found", "文档已删除或不存在"
-		case feishuTaskTimeout:
-			return http.StatusGatewayTimeout, "feishu_export_timeout", "飞书生成 Word 超时，请稍后重试"
-		default:
-			return http.StatusBadGateway, "feishu_export_failed", "飞书生成 Word 失败，请稍后重试"
-		}
-	}
-	return http.StatusBadGateway, "feishu_api_failed", "飞书云文档服务暂不可用"
+	return feishuExportFailureOf(err).WebResponse(feishuDocAuthMessages)
 }
 
 func writeFeishuCapabilityError(w http.ResponseWriter, err error) {
@@ -118,7 +78,7 @@ func writeFeishuRateLimit(w http.ResponseWriter, code, message string, err error
 }
 
 func acquireFeishuStatusRequest(w http.ResponseWriter, r *http.Request) (func(), bool) {
-	release, reason := feishuStatusRequestGuard.acquire(expensiveClientKey(r), time.Now())
+	release, reason := feishuStatusRequestGuard.Acquire(expensiveClientKey(r), time.Now())
 	switch reason {
 	case costGuardRateLimited:
 		w.Header().Set("Retry-After", "60")

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -273,4 +275,23 @@ func TestMirrorCachedDocxImagesRejectsWhenTotalExceedsLimit(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "exceed direct mirror limit") {
 		t.Fatalf("err=%v, want total-size rejection", err)
 	}
+}
+
+func zipFixture(t *testing.T, entries map[string][]byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, data := range entries {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
 }

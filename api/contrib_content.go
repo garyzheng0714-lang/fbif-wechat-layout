@@ -138,12 +138,33 @@ func parseContribContent(raw json.RawMessage, ref contribImageRef) (contribConte
 	if c.Blocks == nil {
 		c.Blocks = []contribBlock{}
 	}
-	bad := func(path, msg string) (contribContent, error) {
-		return contribContent{}, fmt.Errorf("%w：%s %s", errContribContent, path, msg)
+	if err := validateContribHeader(&c); err != nil {
+		return contribContent{}, err
 	}
+	for i := range c.Blocks {
+		prevKind := ""
+		if i > 0 {
+			prevKind = c.Blocks[i-1].K
+		}
+		if err := validateContribBlock(&c.Blocks[i], i, prevKind, ref); err != nil {
+			return contribContent{}, err
+		}
+	}
+	return c, nil
+}
+
+func contribBad(path, msg string) error {
+	return fmt.Errorf("%w：%s %s", errContribContent, path, msg)
+}
+
+func contribValidText(s string) bool {
+	return utf8.ValidString(s) && !strings.ContainsRune(s, 0)
+}
+
+func validateContribHeader(c *contribContent) error {
 	for _, s := range []string{c.Kind, c.Title, c.Subtype, c.Summary, c.SourceName, c.Author, c.CoverImageID} {
-		if !utf8.ValidString(s) || strings.ContainsRune(s, 0) {
-			return bad("", "有不能用的字符")
+		if !contribValidText(s) {
+			return contribBad("", "有不能用的字符")
 		}
 	}
 	switch c.Kind {
@@ -151,88 +172,97 @@ func parseContribContent(raw json.RawMessage, ref contribImageRef) (contribConte
 		c.Kind = ""
 	case contribKindFlash:
 		if c.CoverImageID != "" {
-			return bad("coverImageId", "快讯不带封面")
+			return contribBad("coverImageId", "快讯不带封面")
 		}
 	default:
-		return bad("kind", "没有这种稿件类型")
+		return contribBad("kind", "没有这种稿件类型")
 	}
 	if _, ok := c.subtypes()[c.Subtype]; c.Subtype != "" && !ok {
-		return bad("subtype", "没有这个子类型（资讯、快讯的子类型不能混用）")
+		return contribBad("subtype", "没有这个子类型（资讯、快讯的子类型不能混用）")
 	}
 	if c.CoverImageID != "" && !contribImageIDRe.MatchString(c.CoverImageID) {
-		return bad("coverImageId", "图片编号不对")
+		return contribBad("coverImageId", "图片编号不对")
 	}
-	for i, b := range c.Blocks {
-		path := "blocks[" + strconv.Itoa(i) + "]"
-		hasData := b.DataW != "" || b.DataH != "" || b.DataRatio != ""
-		if b.K != "table" && len(b.Rows) > 0 {
-			return bad(path, "只有表格有 rows")
+	return nil
+}
+
+func validateContribBlock(b *contribBlock, idx int, prevKind string, ref contribImageRef) error {
+	path := "blocks[" + strconv.Itoa(idx) + "]"
+	hasData := b.DataW != "" || b.DataH != "" || b.DataRatio != ""
+	if b.K != "table" && len(b.Rows) > 0 {
+		return contribBad(path, "只有表格有 rows")
+	}
+	if b.K != "li" && b.Ordered {
+		return contribBad(path, "只有列表项有 ordered")
+	}
+	if b.K != "video" && b.Poster != "" {
+		return contribBad(path, "只有视频有 poster")
+	}
+	if err := validateContribBlockByKind(b, path, prevKind, hasData, ref); err != nil {
+		return err
+	}
+	if !contribValidText(b.Text) {
+		return contribBad(path, "有不能用的字符")
+	}
+	return nil
+}
+
+func validateContribBlockByKind(b *contribBlock, path, prevKind string, hasData bool, ref contribImageRef) error {
+	switch b.K {
+	case "txt", "li":
+		if b.Text != "" || b.Level != 0 || b.Src != "" || hasData {
+			return contribBad(path, "段落、列表项只有 runs")
 		}
-		if b.K != "li" && b.Ordered {
-			return bad(path, "只有列表项有 ordered")
+		if rp, msg := contribBadRun(path, b.Runs); msg != "" {
+			return contribBad(rp, msg)
 		}
-		if b.K != "video" && b.Poster != "" {
-			return bad(path, "只有视频有 poster")
+	case "table":
+		if len(b.Runs) > 0 || b.Text != "" || b.Level != 0 || b.Src != "" || hasData {
+			return contribBad(path, "表格只有 rows")
 		}
-		switch b.K {
-		case "txt", "li":
-			if b.Text != "" || b.Level != 0 || b.Src != "" || hasData {
-				return bad(path, "段落、列表项只有 runs")
-			}
-			if rp, msg := contribBadRun(path, b.Runs); msg != "" {
-				return bad(rp, msg)
-			}
-		case "table":
-			if len(b.Runs) > 0 || b.Text != "" || b.Level != 0 || b.Src != "" || hasData {
-				return bad(path, "表格只有 rows")
-			}
-			if rp, msg := contribTableShape(path+".rows", b.Rows); msg != "" {
-				return bad(rp, msg)
-			}
-			for ri, row := range b.Rows {
-				for ci, cell := range row {
-					if rp, msg := contribBadRun(path+".rows["+strconv.Itoa(ri)+"]["+strconv.Itoa(ci)+"]", cell.Runs); msg != "" {
-						return bad(rp, msg)
-					}
+		if rp, msg := contribTableShape(path+".rows", b.Rows); msg != "" {
+			return contribBad(rp, msg)
+		}
+		for ri, row := range b.Rows {
+			for ci, cell := range row {
+				if rp, msg := contribBadRun(path+".rows["+strconv.Itoa(ri)+"]["+strconv.Itoa(ci)+"]", cell.Runs); msg != "" {
+					return contribBad(rp, msg)
 				}
 			}
-			c.Blocks[i].Rows = contribNormalizeSpans(b.Rows)
-		case "h":
-			if b.Text == "" || b.Level < 2 || b.Level > 4 || len(b.Runs) > 0 || b.Src != "" || hasData {
-				return bad(path, "小标题只有 text 和 2、3、4 三级")
-			}
-		case "cap":
-			if b.Text == "" || len(b.Runs) > 0 || b.Level != 0 || b.Src != "" || hasData {
-				return bad(path, "图注只有 text")
-			}
-			if i == 0 || !contribCaptionFollows(c.Blocks[i-1].K) {
-				return bad(path, "图注前面要紧跟图片、视频或图注")
-			}
-		case "img":
-			if len(b.Runs) > 0 || b.Text != "" || b.Level != 0 {
-				return bad(path, "图片只有 src 和尺寸")
-			}
-			if _, ok := contribImageID(b.Src, ref); !ok {
-				return bad(path+".src", "图片只许引用投稿系统的图")
-			}
-		case "video":
-			if len(b.Runs) > 0 || b.Text != "" || b.Level != 0 || hasData {
-				return bad(path, "视频只有 src 和 poster")
-			}
-			if _, ok := contribVideoID(b.Src, ref); !ok {
-				return bad(path+".src", "视频只许引用投稿系统的视频")
-			}
-			if _, ok := contribImageID(b.Poster, ref); b.Poster != "" && !ok {
-				return bad(path+".poster", "视频封面只许引用投稿系统的图")
-			}
-		default:
-			return bad(path+".k", "不收这种块")
 		}
-		if !utf8.ValidString(b.Text) || strings.ContainsRune(b.Text, 0) {
-			return bad(path, "有不能用的字符")
+		b.Rows = contribNormalizeSpans(b.Rows)
+	case "h":
+		if b.Text == "" || b.Level < 2 || b.Level > 4 || len(b.Runs) > 0 || b.Src != "" || hasData {
+			return contribBad(path, "小标题只有 text 和 2、3、4 三级")
 		}
+	case "cap":
+		if b.Text == "" || len(b.Runs) > 0 || b.Level != 0 || b.Src != "" || hasData {
+			return contribBad(path, "图注只有 text")
+		}
+		if prevKind == "" || !contribCaptionFollows(prevKind) {
+			return contribBad(path, "图注前面要紧跟图片、视频或图注")
+		}
+	case "img":
+		if len(b.Runs) > 0 || b.Text != "" || b.Level != 0 {
+			return contribBad(path, "图片只有 src 和尺寸")
+		}
+		if _, ok := contribImageID(b.Src, ref); !ok {
+			return contribBad(path+".src", "图片只许引用投稿系统的图")
+		}
+	case "video":
+		if len(b.Runs) > 0 || b.Text != "" || b.Level != 0 || hasData {
+			return contribBad(path, "视频只有 src 和 poster")
+		}
+		if _, ok := contribVideoID(b.Src, ref); !ok {
+			return contribBad(path+".src", "视频只许引用投稿系统的视频")
+		}
+		if _, ok := contribImageID(b.Poster, ref); b.Poster != "" && !ok {
+			return contribBad(path+".poster", "视频封面只许引用投稿系统的图")
+		}
+	default:
+		return contribBad(path+".k", "不收这种块")
 	}
-	return c, nil
+	return nil
 }
 
 func contribCaptionFollows(k string) bool { return k == "img" || k == "video" || k == "cap" }
