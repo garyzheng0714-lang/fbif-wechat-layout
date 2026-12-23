@@ -118,7 +118,9 @@ function removeRecommendationCards(elems, rules, referenceAfter) {
 }
 
 const LEADING_REPOST_GIF_BANNER_MAX_RATIO = 0.45;
+const LEADING_REPOST_GIF_NARROW_STRIP_RATIO = 0.28;
 const LEADING_REPOST_GIF_SCAN_LIMIT = 5;
+const LEADING_IMAGE_REF_RE = /(?:^[^。！？\n]{0,24}(?:上图|动图|图中|如图|图示|演示)|(?:如|见|看)上图)/;
 
 function isGifImageSrc(src) {
   const lower = String(src || '').trim().toLowerCase();
@@ -146,27 +148,51 @@ function isLeadingRepostMetaLine(text, rules) {
 }
 
 // 转载稿开头正文前的来源号品牌开场动图（如 FDL数食主张 900x300、食品板 1078x343、
-// 新周刊 856x312 等横向 GIF 横幅）自动清理；静态图、16:9/方形动图、带真实图注的动图、
-// 正文中的动图和 FBIF 原创稿一律保留。
+// 新周刊 856x312 等横向 GIF 横幅）自动清理：除格式与比例外，还必须有可确认的横幅
+// 结构特征（同行区另有配图、紧邻来源/署名元信息，或超窄 >=3.5:1 横条），且紧接正文
+// 未引用“上图/动图”。无法确认（如正文前单独的 900x383 产品演示动图）一律保留。
 function removeLeadingRepostGifBanners(elems, rules) {
-  const drop = new Set();
   const limit = Math.min(elems.length, LEADING_REPOST_GIF_SCAN_LIMIT);
+  const openingImgs = [];
+  let hasOpeningMeta = false;
+  let firstBodyIdx = -1;
   for (let i = 0; i < limit; i++) {
     const e = elems[i];
     if (!e || empty(e)) continue;
     if (e.k === 'img') {
-      const ratio = imageAspectRatio(e);
-      if (isGifImageSrc(e.src) && ratio > 0 && ratio <= LEADING_REPOST_GIF_BANNER_MAX_RATIO) {
-        const next = elems[i + 1];
-        const nextIsRealPhotoCap = next?.k === 'cap' && !isLeadingRepostMetaLine(plain(next), rules);
-        if (!nextIsRealPhotoCap) {
-          drop.add(i);
-        }
-      }
+      openingImgs.push(i);
       continue;
     }
-    if ((e.k === 'cap' || e.k === 'p' || e.k === 'h') && isLeadingRepostMetaLine(plain(e), rules)) continue;
+    if ((e.k === 'cap' || e.k === 'p' || e.k === 'h') && isLeadingRepostMetaLine(plain(e), rules)) {
+      hasOpeningMeta = true;
+      continue;
+    }
+    firstBodyIdx = i;
     break;
+  }
+  if (!openingImgs.length) return elems;
+  if (firstBodyIdx < 0) {
+    for (let i = limit; i < elems.length; i++) {
+      if (elems[i] && !empty(elems[i]) && textBlock(elems[i])) {
+        firstBodyIdx = i;
+        break;
+      }
+    }
+  }
+  const bodyRefsImage = firstBodyIdx >= 0 && LEADING_IMAGE_REF_RE.test(plain(elems[firstBodyIdx]));
+  const lastOpeningImg = openingImgs[openingImgs.length - 1];
+  const hasOtherOpeningImg = openingImgs.length >= 2;
+  const drop = new Set();
+  for (const i of openingImgs) {
+    const e = elems[i];
+    const ratio = imageAspectRatio(e);
+    if (!isGifImageSrc(e.src) || ratio <= 0 || ratio > LEADING_REPOST_GIF_BANNER_MAX_RATIO) continue;
+    const next = elems[i + 1];
+    const nextIsRealPhotoCap = next?.k === 'cap' && !isLeadingRepostMetaLine(plain(next), rules);
+    if (nextIsRealPhotoCap) continue;
+    if (bodyRefsImage && i === lastOpeningImg) continue;
+    const confirmedBanner = hasOtherOpeningImg || hasOpeningMeta || ratio <= LEADING_REPOST_GIF_NARROW_STRIP_RATIO;
+    if (confirmedBanner) drop.add(i);
   }
   if (!drop.size) return elems;
   return elems.filter((_, i) => !drop.has(i));

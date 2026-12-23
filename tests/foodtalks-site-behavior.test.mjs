@@ -1157,8 +1157,23 @@ test('来源号开头品牌动图横幅：转载稿自动过滤，静态封面/1
     'https://mmbiz.qpic.cn/sz_mmbiz_png/hero.png',
   ]);
 
-  // 4) 保护边界：16:9 动图、静态宽横幅、带真实图注的动图、正文中间动图、FBIF 原创、客户投稿一律保留
+  // 4) 超窄横条品牌动图（如 1000x180，高宽比 0.18 <= 0.28）无正文引用时自动过滤
+  const narrowStrip = [
+    gif('https://mmbiz.qpic.cn/sz_mmbiz_gif/strip/640?wx_fmt=gif', 1000, 180),
+    p('2026年，饮料行业迎来新一轮渠道调整。'),
+  ];
+  assert.equal(
+    applyFoodTalksBehavior(narrowStrip, DEFAULT_CONFIG, { isRepost: true, sourceName: '九派新闻' })
+      .filter(e => e.k === 'img').length,
+    0,
+  );
+
+  // 5) 保护边界：无法确认是横幅的单独宽屏产品演示动图（900x383）、正文引用“上图”的动图、
+  // 16:9 动图、静态宽横幅、带真实图注的动图、正文中间动图、FBIF 原创、客户投稿一律保留
   const guardKeepCases = [
+    ['900x383 产品演示动图（正文引用上图）', [gif('https://mmbiz.qpic.cn/mmbiz_gif/product-demo/640?wx_fmt=gif', 900, 383), p('如上图所示，新款灌装产线每小时可完成 3 万瓶。')], { isRepost: true, sourceName: '某行业号' }],
+    ['900x383 单独宽屏动图（无横幅特征）', [gif('https://mmbiz.qpic.cn/mmbiz_gif/product-wide/640?wx_fmt=gif', 900, 383), p('今年秋天，这家乳企上线了全新低温杀菌工艺。')], { isRepost: true, sourceName: '某行业号' }],
+    ['超窄动图但紧接正文引用上图', [gif('https://mmbiz.qpic.cn/mmbiz_gif/line-demo/640?wx_fmt=gif', 1000, 180), p('见上图，这是包装盒展开后的结构示意。')], { isRepost: true, sourceName: '某行业号' }],
     ['16:9 动图', [gif('https://mmbiz.qpic.cn/mmbiz_gif/hero16x9/640?wx_fmt=gif', 824, 459), p('正文。')], { isRepost: true, sourceName: '某号' }],
     ['静态宽横幅', [{ k: 'img', src: 'https://mmbiz.qpic.cn/mmbiz_png/wide/640?wx_fmt=png', width: 1000, height: 300 }, p('正文。')], { isRepost: true, sourceName: '某号' }],
     ['带真实图注的动图', [gif('https://mmbiz.qpic.cn/mmbiz_gif/demo/640?wx_fmt=gif', 900, 300), cap('图片来源：品牌官网'), p('正文。')], { isRepost: true, sourceName: '某号' }],
