@@ -264,9 +264,9 @@ func TestSyncManualCMSPublicationsSkipsStaleJobs(t *testing.T) {
 	env.ft.mu.Lock()
 	calls := env.ft.searchCalls
 	env.ft.mu.Unlock()
-	// 刚发卡与新建各查一次，再加两次改卡前的复核。
-	if calls != 4 {
-		t.Fatalf("应只检索两篇近期稿（各对账+复核共 4 次），实际 %d 次", calls)
+	// 单页兜底对账：不论近期有多少篇待比对卡片，本轮只发 1 次单页列表请求，命中直接落盘改卡不再二次查站。
+	if calls != 1 {
+		t.Fatalf("应只发 1 次单页列表请求并同时完成两篇近期稿对账，实际 %d 次", calls)
 	}
 	for _, want := range []struct {
 		id    int64
@@ -294,14 +294,14 @@ func TestCMSPublicationSyncWaitFollowsTidalHours(t *testing.T) {
 		busy bool
 	}{
 		{"上班前一分钟提前醒", time.Date(2026, 8, 19, 8, 29, 0, 0, beijing.Zone), time.Minute, false},
-		{"八点半整点开始两分钟", time.Date(2026, 8, 19, 8, 30, 0, 0, beijing.Zone), 2 * time.Minute, true},
-		{"中午仍是两分钟", time.Date(2026, 8, 19, 12, 0, 0, 0, beijing.Zone), 2 * time.Minute, true},
+		{"八点半整点开始半小时", time.Date(2026, 8, 19, 8, 30, 0, 0, beijing.Zone), 30 * time.Minute, true},
+		{"中午仍是半小时", time.Date(2026, 8, 19, 12, 0, 0, 0, beijing.Zone), 30 * time.Minute, true},
 		{"下班前一分钟提前醒", time.Date(2026, 8, 19, 17, 59, 0, 0, beijing.Zone), time.Minute, true},
-		{"十八点整改半小时", time.Date(2026, 8, 19, 18, 0, 0, 0, beijing.Zone), 30 * time.Minute, false},
-		{"夜里半小时", time.Date(2026, 8, 19, 22, 0, 0, 0, beijing.Zone), 30 * time.Minute, false},
-		{"凌晨半小时，不一次睡到上班", time.Date(2026, 8, 19, 0, 0, 0, 0, beijing.Zone), 30 * time.Minute, false},
-		{"UTC 零点半等于北京八点半", time.Date(2026, 8, 19, 0, 30, 0, 0, time.UTC), 2 * time.Minute, true},
-		{"UTC 十点等于北京十八点", time.Date(2026, 8, 19, 10, 0, 0, 0, time.UTC), 30 * time.Minute, false},
+		{"十八点整改一小时", time.Date(2026, 8, 19, 18, 0, 0, 0, beijing.Zone), time.Hour, false},
+		{"夜里一小时", time.Date(2026, 8, 19, 22, 0, 0, 0, beijing.Zone), time.Hour, false},
+		{"凌晨一小时，不一次睡到上班", time.Date(2026, 8, 19, 0, 0, 0, 0, beijing.Zone), time.Hour, false},
+		{"UTC 零点半等于北京八点半", time.Date(2026, 8, 19, 0, 30, 0, 0, time.UTC), 30 * time.Minute, true},
+		{"UTC 十点等于北京十八点", time.Date(2026, 8, 19, 10, 0, 0, 0, time.UTC), time.Hour, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -323,13 +323,13 @@ func TestCMSPublicationSyncIntervalHonorsOverride(t *testing.T) {
 	p = &publishPipeline{now: func() time.Time {
 		return time.Date(2026, 8, 19, 12, 0, 0, 0, beijing.Zone)
 	}}
-	if got := p.cmsPublicationSyncInterval(); got != 2*time.Minute {
+	if got := p.cmsPublicationSyncInterval(); got != 30*time.Minute {
 		t.Fatalf("白天潮汐=%s", got)
 	}
 	p.now = func() time.Time {
 		return time.Date(2026, 8, 19, 22, 0, 0, 0, beijing.Zone)
 	}
-	if got := p.cmsPublicationSyncInterval(); got != 30*time.Minute {
+	if got := p.cmsPublicationSyncInterval(); got != time.Hour {
 		t.Fatalf("夜里潮汐=%s", got)
 	}
 }
@@ -482,5 +482,202 @@ func TestSyncManualCMSPublicationsUpdatesAwaitingAutoReprintCard(t *testing.T) {
 	}
 	if gotRet, _ := env.store.ByID(retiredJob.ID); gotRet.Stage != publishStageAwaitingReview {
 		t.Fatalf("历史测试站转载单不应被改动，实际 %s", gotRet.Stage)
+	}
+	env.ft.mu.Lock()
+	calls := env.ft.searchCalls
+	env.ft.mu.Unlock()
+	if calls != 1 {
+		t.Fatalf("两张正式站待审转载卡本轮只应发 1 次单页列表请求，实际 %d", calls)
+	}
+}
+
+func TestSyncManualCMSPublicationsSkipsExpiredCardsAndZeroRequestsWhenNoneActive(t *testing.T) {
+	env := newPublishTestEnv(t)
+	env.simulateProduction(t)
+	fixedNow := time.Date(2026, 12, 23, 2, 0, 0, 0, time.UTC) // 北京时间 10:00
+	env.pipeline.now = func() time.Time { return fixedNow }
+
+	// 1. 超过 30 小时审稿期限的自动转载卡（即使关卡协程还没来得及关）
+	expiredReprint, _, err := env.store.createSeeded("site:https://mp.weixin.qq.com/s/reprint-exp-30h", "https://mp.weixin.qq.com/s/reprint-exp-30h", func(j *publishJob) {
+		j.Flow = publishFlowAutoReprint
+		j.FoodTalksSite = foodTalksSiteMain
+		j.Stage = publishStageAwaitingReview
+		j.Title = "已过 30 小时自动转载"
+		j.ReviewCardMsgID = "om_exp_30h"
+		j.CreatedAt = fixedNow.Add(-31 * time.Hour).Format(time.RFC3339)
+		j.ReviewEnteredAt = fixedNow.Add(-31 * time.Hour).Format(time.RFC3339)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 2. 飞书 14 天过期标记的卡片
+	expiredCardState, _, err := env.store.createSeeded("site:https://mp.weixin.qq.com/s/card-exp-state", "https://mp.weixin.qq.com/s/card-exp-state", func(j *publishJob) {
+		j.Stage = publishStageAwaitingReview
+		j.Title = "飞书已标过期卡"
+		j.FoodTalksNewsID = 64201
+		j.ReviewCardMsgID = "om_exp_state"
+		j.NotificationState = publishNotificationStateExpired
+		j.CreatedAt = fixedNow.Add(-2 * time.Hour).Format(time.RFC3339)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 3. 飞书发卡已满 14 天（即便 CreatedAt 异常为空也不入列）
+	expiredCard14d, _, err := env.store.createSeeded("site:https://mp.weixin.qq.com/s/card-exp-14d", "https://mp.weixin.qq.com/s/card-exp-14d", func(j *publishJob) {
+		j.Stage = publishStageAwaitingReview
+		j.Title = "飞书 14 天到期卡"
+		j.FoodTalksNewsID = 64202
+		j.ReviewCardMsgID = "om_exp_14d"
+		j.CreatedAt = ""
+		j.NotificationSentAt = fixedNow.Add(-15 * 24 * time.Hour).Format(time.RFC3339)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 4. 群里根本没发过卡片的任务
+	noCard, _, err := env.store.createSeeded("site:https://mp.weixin.qq.com/s/no-card-job", "https://mp.weixin.qq.com/s/no-card-job", func(j *publishJob) {
+		j.Flow = publishFlowAutoReprint
+		j.FoodTalksSite = foodTalksSiteMain
+		j.Stage = publishStageAwaitingReview
+		j.Title = "未发卡任务"
+		j.CreatedAt = fixedNow.Add(-time.Hour).Format(time.RFC3339)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	env.ft.mu.Lock()
+	env.ft.searchRecords = []foodtalks.NewsListItem{
+		{ID: 64200, Title: "已过 30 小时自动转载", PublishStatus: foodtalks.PublishStatusPublished, PublishTime: "2026-12-23 09:00:00"},
+		{ID: 64201, Title: "飞书已标过期卡", PublishStatus: foodtalks.PublishStatusPublished, PublishTime: "2026-12-23 09:00:00"},
+		{ID: 64202, Title: "飞书 14 天到期卡", PublishStatus: foodtalks.PublishStatusPublished, PublishTime: "2026-12-23 09:00:00"},
+		{ID: 64203, Title: "未发卡任务", PublishStatus: foodtalks.PublishStatusPublished, PublishTime: "2026-12-23 09:00:00"},
+	}
+	env.ft.mu.Unlock()
+
+	env.pipeline.syncManualCMSPublications(context.Background())
+
+	env.ft.mu.Lock()
+	calls := env.ft.searchCalls
+	env.ft.mu.Unlock()
+	if calls != 0 {
+		t.Fatalf("群里没有任何未过期待比对卡片时必须 0 次请求官网，实际 %d 次", calls)
+	}
+	for _, id := range []int64{expiredReprint.ID, expiredCardState.ID, expiredCard14d.ID, noCard.ID} {
+		got, _ := env.store.ByID(id)
+		if got.Stage != publishStageAwaitingReview {
+			t.Fatalf("过期或无卡任务 #%d 不得被自动改状态，实际 %s", id, got.Stage)
+		}
+	}
+}
+
+func TestCMSPublishedSyncPushEndpoint(t *testing.T) {
+	env := newPublishTestEnv(t)
+	env.simulateProduction(t)
+	t.Setenv(siteFrontURLEnv, "https://www.foodtalks.cn")
+	fixedNow := time.Date(2026, 12, 23, 2, 0, 0, 0, time.UTC)
+	env.pipeline.now = func() time.Time { return fixedNow }
+
+	var updatedCards []struct {
+		msgID string
+		card  map[string]any
+	}
+	env.pipeline.updateCard = func(_ context.Context, msgID string, card map[string]any) error {
+		updatedCards = append(updatedCards, struct {
+			msgID string
+			card  map[string]any
+		}{msgID: msgID, card: card})
+		return nil
+	}
+
+	mux := newPublishTestMux(t, env)
+
+	// 1. 鉴权和入参检查
+	if rec := doPublishReq(mux, http.MethodPost, "/api/publish/cms-published-sync", `{"articles":[{"news_id":1,"title":"甲"}]}`, false); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("无凭证应 401，实际 %d", rec.Code)
+	}
+	if rec := doPublishServiceReq(mux, http.MethodPost, "/api/publish/cms-published-sync", `{"site":"test","articles":[{"news_id":1,"title":"甲"}]}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("非正式站应 400，实际 %d", rec.Code)
+	}
+	if rec := doPublishServiceReq(mux, http.MethodPost, "/api/publish/cms-published-sync", `{"articles":[]}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("空列表应 400，实际 %d", rec.Code)
+	}
+
+	// 2. 群里无待比对卡片：直接返回 checked=0，零官网请求
+	emptyRec := doPublishServiceReq(mux, http.MethodPost, "/api/publish/cms-published-sync", `{"site":"production","articles":[{"news_id":64301,"title":"任意标题","published_at":"2026-12-23T01:30:00Z"}]}`)
+	if emptyRec.Code != http.StatusOK {
+		t.Fatalf("空队列推送应 200，实际 %d body=%s", emptyRec.Code, emptyRec.Body.String())
+	}
+	var emptyRes cmsPublishedSyncResult
+	_ = json.Unmarshal(emptyRec.Body.Bytes(), &emptyRes)
+	if emptyRes.Checked != 0 || emptyRes.Matched != 0 || emptyRes.Updated != 0 {
+		t.Fatalf("无待比对卡片时应直接短路：%+v", emptyRes)
+	}
+
+	// 3. 放入有效待审自动转载 + 有效待审普通稿 + 过期自动转载 + 历史测试站转载
+	activeReprint, _, err := env.store.createSeeded("site:https://mp.weixin.qq.com/s/push-reprint-active", "https://mp.weixin.qq.com/s/push-reprint-active", func(j *publishJob) {
+		j.Flow = publishFlowAutoReprint
+		j.FoodTalksSite = foodTalksSiteMain
+		j.Stage = publishStageAwaitingReview
+		j.Title = "烘焙 Omakase 拿捏白领"
+		j.SourceName = "红餐网"
+		j.ReviewCardMsgID = "om_push_reprint_active"
+		j.CreatedAt = fixedNow.Add(-2 * time.Hour).Format(time.RFC3339)
+		j.ReviewEnteredAt = fixedNow.Add(-2 * time.Hour).Format(time.RFC3339)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeNormal := seedManualCMSJob(t, env, publishStageAwaitingReview, 64302, "普通待审稿")
+	expiredReprint, _, err := env.store.createSeeded("site:https://mp.weixin.qq.com/s/push-reprint-expired", "https://mp.weixin.qq.com/s/push-reprint-expired", func(j *publishJob) {
+		j.Flow = publishFlowAutoReprint
+		j.FoodTalksSite = foodTalksSiteMain
+		j.Stage = publishStageAwaitingReview
+		j.Title = "已过期的自动转载"
+		j.ReviewCardMsgID = "om_push_reprint_expired"
+		j.CreatedAt = fixedNow.Add(-32 * time.Hour).Format(time.RFC3339)
+		j.ReviewEnteredAt = fixedNow.Add(-32 * time.Hour).Format(time.RFC3339)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	body := `{
+		"site":"production",
+		"articles":[
+			{"news_id":64301,"title":"烘焙 Omakase 拿捏白领","published_at":"2026-12-23T01:40:00Z"},
+			{"news_id":64302,"title":"普通待审稿","published_at":"2026-12-23T01:45:00Z"},
+			{"news_id":64303,"title":"已过期的自动转载","published_at":"2026-12-23T01:50:00Z"}
+		]
+	}`
+	rec := doPublishServiceReq(mux, http.MethodPost, "/api/publish/cms-published-sync", body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("推送比对应 200，实际 %d body=%s", rec.Code, rec.Body.String())
+	}
+	var res cmsPublishedSyncResult
+	_ = json.Unmarshal(rec.Body.Bytes(), &res)
+	if res.Checked != 2 || res.Matched != 2 || res.Updated != 2 || res.Errors != 0 {
+		t.Fatalf("只应比对 2 张未过期有效卡并全部更新，实际 %+v", res)
+	}
+	env.ft.mu.Lock()
+	searchCalls := env.ft.searchCalls
+	env.ft.mu.Unlock()
+	if searchCalls != 0 {
+		t.Fatalf("资讯订阅推送触发的改卡必须 0 次请求 FoodTalks 后台，实际 %d 次", searchCalls)
+	}
+	gotReprint, _ := env.store.ByID(activeReprint.ID)
+	if gotReprint.Stage != publishStagePublished || gotReprint.FoodTalksNewsID != 64301 || gotReprint.PublicationAction != publishPublicationActionManualCMS {
+		t.Fatalf("有效转载卡未更新: %+v", gotReprint)
+	}
+	gotNormal, _ := env.store.ByID(activeNormal.ID)
+	if gotNormal.Stage != publishStagePublished || gotNormal.PublicationAction != publishPublicationActionManualCMS {
+		t.Fatalf("有效普通卡未更新: %+v", gotNormal)
+	}
+	gotExp, _ := env.store.ByID(expiredReprint.ID)
+	if gotExp.Stage != publishStageAwaitingReview {
+		t.Fatalf("已过期转载卡不得加入比对被改状态: %+v", gotExp)
+	}
+	if len(updatedCards) == 0 || !strings.Contains(cardJSON(t, updatedCards[0].card), "已在后台手动发布") {
+		t.Fatalf("转载群卡应原位刷新并标明已在后台手动发布: %+v", updatedCards)
 	}
 }

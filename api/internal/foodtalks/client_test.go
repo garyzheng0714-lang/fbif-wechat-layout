@@ -131,3 +131,29 @@ func TestFoodTalksNewsTagsUseConfirmedObjectShape(t *testing.T) {
 		t.Fatalf("没有标签时必须显式发送空数组，不能是 null：%s", empty)
 	}
 }
+
+func TestFoodTalksListRecentPublishedNewsSinglePage(t *testing.T) {
+	var gotQuery string
+	var calls int
+	cli := &Client{baseURL: "https://example.com", HTTPClient: &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			gotQuery = r.URL.RawQuery
+			body := `{"code":0,"data":{"total":500,"records":[{"id":101,"title":"甲","publishStatus":1},{"id":101,"title":"重复忽略","publishStatus":1},{"id":102,"title":"乙","publishStatus":1}]}}`
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+		}),
+	}}
+	items, err := cli.ListRecentPublishedNews(t.Context(), 100)
+	if err != nil {
+		t.Fatalf("ListRecentPublishedNews: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("单页拉取必须只发 1 次请求，实际 %d", calls)
+	}
+	if !strings.Contains(gotQuery, "current=1") || !strings.Contains(gotQuery, "size=100") || !strings.Contains(gotQuery, "publishStatus=1") {
+		t.Fatalf("意外查询参数：%s", gotQuery)
+	}
+	if len(items) != 2 || items[0].ID != 101 || items[1].ID != 102 {
+		t.Fatalf("返回去重列表不符：%+v", items)
+	}
+}

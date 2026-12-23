@@ -638,6 +638,39 @@ func (c *Client) SearchNewsByTitle(ctx context.Context, title string) ([]NewsLis
 	}
 }
 
+// ListRecentPublishedNews 只拉第 1 页最新已发布资讯（GET /news/admin/news/page?current=1&size=N&publishStatus=1）。
+// 后台发布兜底对账一轮只发这一条请求，避免按待审任务数逐篇调标题检索。
+func (c *Client) ListRecentPublishedNews(ctx context.Context, size int) ([]NewsListItem, error) {
+	if size <= 0 || size > 100 {
+		size = 100
+	}
+	query := url.Values{
+		"current":       {"1"},
+		"size":          {strconv.Itoa(size)},
+		"publishStatus": {strconv.Itoa(PublishStatusPublished)},
+	}
+	data, err := c.AdminCall(ctx, "近期已发布列表", http.MethodGet, NewsPath+"/page?"+query.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	var result struct {
+		Records []NewsListItem `json:"records"`
+	}
+	if err := json.Unmarshal(data, &result); err != nil || result.Records == nil {
+		return nil, errors.New("FoodTalks 近期已发布列表不完整")
+	}
+	out := make([]NewsListItem, 0, len(result.Records))
+	seen := make(map[int64]bool, len(result.Records))
+	for _, item := range result.Records {
+		if item.ID <= 0 || seen[item.ID] {
+			continue
+		}
+		seen[item.ID] = true
+		out = append(out, item)
+	}
+	return out, nil
+}
+
 // Company 公司库检索结果（2026-08-17 生产实测字段）。
 // URLCode 是前台公司页地址段（/company/<urlCode>；数字 id 打不开公司页，实测 404 文案）。
 type Company struct {

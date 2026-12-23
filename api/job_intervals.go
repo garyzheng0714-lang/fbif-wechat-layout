@@ -116,9 +116,9 @@ const (
 )
 
 var defaultJobIntervals = jobIntervals{
-	cmsPeak:            2 * time.Minute,
+	cmsPeak:            30 * time.Minute,
 	cmsPeakWindow:      dayWindow{8*60 + 30, 18 * 60},
-	cmsQuiet:           30 * time.Minute,
+	cmsQuiet:           time.Hour,
 	autoDistribute:     10 * time.Minute,
 	distributionFollow: time.Minute,
 	editReportCheck:    30 * time.Minute,
