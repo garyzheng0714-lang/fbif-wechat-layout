@@ -40,8 +40,8 @@ func TestFetchHROrgDirectoryAndFilterTestAccounts(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	t.Setenv("HR_ORG_DIRECTORY_URL", srv.URL+"/internal/org-directory")
 	svc := newContribAdminServiceFromEnv(t.TempDir())
+	svc.orgDirURL = srv.URL + "/internal/org-directory"
 	list, err := svc.directorySnapshot(context.Background())
 	if err != nil {
 		t.Fatal(err)

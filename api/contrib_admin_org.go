@@ -101,12 +101,8 @@ func newContribAdminService(dataDir string, fetchFn func(context.Context) ([]con
 }
 
 func newContribAdminServiceFromEnv(dataDir string) *contribAdminService {
-	orgURL := strings.TrimSpace(os.Getenv("HR_ORG_DIRECTORY_URL"))
-	if orgURL == "" {
-		orgURL = defaultHROrgDirectoryURL
-	}
 	s := newContribAdminService(dataDir, nil, time.Now)
-	s.orgDirURL = orgURL
+	s.orgDirURL = defaultHROrgDirectoryURL
 	s.httpClient = &http.Client{
 		Timeout: hrOrgDirectoryTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
