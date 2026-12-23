@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 
+	"fbif-wechat-layout/api/internal/doccache"
 	"fbif-wechat-layout/api/internal/outbound"
 )
 
@@ -90,7 +91,7 @@ func replaceDocxImageURLMap(docxBytes []byte, imageURLs map[string]string) ([]by
 		if err != nil {
 			return nil, fmt.Errorf("open %s: %w", file.Name, err)
 		}
-		_, copyErr := copyBounded(writer, rc, maxDocxEntryBytes)
+		_, copyErr := doccache.CopyBounded(writer, rc, doccache.MaxDocxEntryBytes)
 		closeErr := rc.Close()
 		if copyErr != nil {
 			return nil, fmt.Errorf("copy %s: %w", file.Name, copyErr)
@@ -135,7 +136,7 @@ func mirrorCachedDocxImagesToOSS(ctx context.Context, originalDocx, optimizedDoc
 
 	sum := sha256.Sum256(originalDocx)
 	hash := hex.EncodeToString(sum[:])[:16]
-	if cached, ok := docCacheMirroredURLs(hash); ok && len(cached) == len(imageURLs) {
+	if cached, ok := doccache.MirroredURLs(hash); ok && len(cached) == len(imageURLs) {
 		complete := true
 		for filename := range imageURLs {
 			if err := ctx.Err(); err != nil {
@@ -197,7 +198,7 @@ func mirrorCachedDocxImagesToOSSWithLimits(
 		if err := ctx.Err(); err != nil {
 			return nil, 0, err
 		}
-		data, ok := docCacheGet(hash, filename)
+		data, ok := doccache.Get(hash, filename)
 		if !ok {
 			return nil, 0, fmt.Errorf("document image cache miss: %s", filename)
 		}
@@ -206,7 +207,7 @@ func mirrorCachedDocxImagesToOSSWithLimits(
 		if rawBytes > rawLimit {
 			return nil, 0, fmt.Errorf("document images exceed direct mirror limit: %d MB", rawLimit>>20)
 		}
-		mime := docImageMimeFromExt(strings.ToLower(path.Ext(filename)))
+		mime := doccache.MimeFromExt(strings.ToLower(path.Ext(filename)))
 		if !strings.HasPrefix(mime, "image/") {
 			return nil, 0, fmt.Errorf("unsupported document image: %s", filename)
 		}
@@ -285,6 +286,6 @@ func mirrorCachedDocxImagesToOSSWithLimits(
 		return nil, 0, err
 	}
 	reportFeishuExportProgress(ctx, "image_map", 1, 1, "document")
-	docCacheSetMirroredURLs(hash, mirrored)
+	doccache.SetMirroredURLs(hash, mirrored)
 	return rewritten, len(mirrored), nil
 }

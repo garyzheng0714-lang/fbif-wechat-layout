@@ -1,3 +1,4 @@
+// Package doccache 提供 Word（.docx）图片剥离、受限解压与带容量/过期回收的内存图片缓存。
 package doccache
 
 import (
@@ -34,14 +35,14 @@ const (
 	maxDocCacheBytes         = feishudoc.MaxDocMirrorRawBytes
 	maxDocCacheEntries       = 128
 	maxDocMediaBytes         = feishudoc.MaxDocMirrorRawBytes
-	maxDocImageBytes   int64 = 15 << 20
-	maxDocMediaFiles         = 100
+	MaxDocImageBytes   int64 = 15 << 20
+	MaxDocMediaFiles         = 100
 	maxDocxEntries           = 5000
-	maxDocxEntryBytes  int64 = 100 << 20
+	MaxDocxEntryBytes  int64 = 100 << 20
 	maxDocxTotalBytes        = feishudoc.MaxDocMirrorRawBytes
 )
 
-type docCacheStats struct {
+type Stats struct {
 	Entries   int
 	Bytes     int64
 	Evictions uint64
@@ -69,13 +70,13 @@ func newDocImageMemoryCache(maxBytes int64, maxEntries int, ttl time.Duration) *
 var docImageCache = newDocImageMemoryCache(maxDocCacheBytes, maxDocCacheEntries, docCacheTTL)
 
 func validateDocCacheFiles(files map[string][]byte) (int64, error) {
-	if len(files) > maxDocMediaFiles {
-		return 0, fmt.Errorf("too many document images: %d > %d", len(files), maxDocMediaFiles)
+	if len(files) > MaxDocMediaFiles {
+		return 0, fmt.Errorf("too many document images: %d > %d", len(files), MaxDocMediaFiles)
 	}
 	var total int64
 	for name, data := range files {
-		if int64(len(data)) > maxDocImageBytes {
-			return 0, fmt.Errorf("document image %s exceeds %d MB", name, maxDocImageBytes>>20)
+		if int64(len(data)) > MaxDocImageBytes {
+			return 0, fmt.Errorf("document image %s exceeds %d MB", name, MaxDocImageBytes>>20)
 		}
 		if int64(len(data)) > maxDocMediaBytes-total {
 			return 0, fmt.Errorf("document media exceeds %d MB", maxDocMediaBytes>>20)
@@ -182,11 +183,11 @@ func (c *docImageMemoryCache) get(hash, filename string, now time.Time) ([]byte,
 	return data, true
 }
 
-func (c *docImageMemoryCache) stats(now time.Time) docCacheStats {
+func (c *docImageMemoryCache) stats(now time.Time) Stats {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.removeExpiredLocked(now)
-	return docCacheStats{Entries: len(c.entries), Bytes: c.totalBytes, Evictions: c.evictions}
+	return Stats{Entries: len(c.entries), Bytes: c.totalBytes, Evictions: c.evictions}
 }
 
 func (c *docImageMemoryCache) removeExpiredLocked(now time.Time) {
@@ -209,23 +210,25 @@ func (c *docImageMemoryCache) removeLocked(hash string, evicted bool) {
 	}
 }
 
+func StatsNow() Stats { return docImageCache.stats(time.Now()) }
+
 func docCachePut(hash string, files map[string][]byte) error {
 	return docImageCache.put(hash, files, time.Now())
 }
 
-func docCacheGet(hash, filename string) ([]byte, bool) {
+func Get(hash, filename string) ([]byte, bool) {
 	return docImageCache.get(hash, filename, time.Now())
 }
 
-func docCacheMirroredURLs(hash string) (map[string]string, bool) {
+func MirroredURLs(hash string) (map[string]string, bool) {
 	return docImageCache.mirroredURLs(hash, time.Now())
 }
 
-func docCacheSetMirroredURLs(hash string, urls map[string]string) bool {
+func SetMirroredURLs(hash string, urls map[string]string) bool {
 	return docImageCache.setMirroredURLs(hash, urls, time.Now())
 }
 
-func startDocImageCacheGC() {
+func StartGC() {
 	go func() {
 		t := time.NewTicker(5 * time.Minute)
 		defer t.Stop()
@@ -235,13 +238,13 @@ func startDocImageCacheGC() {
 	}()
 }
 
-// stripImagesFromDocx opens the docx zip, extracts every word/media/* entry
+// StripImagesFromDocx opens the docx zip, extracts every word/media/* entry
 // into the in-memory cache (keyed by a sha256-prefix hash of the original
 // docx bytes), and rewrites the zip with those entries removed. It injects
 // word/_fbif_imageUrls.json mapping filename → /api/doc-cache/<hash>/<filename>
 // so the frontend parseDocx can wire <img src> without fetching bytes again.
-func stripImagesFromDocx(docxBytes []byte) ([]byte, error) {
-	return stripImagesFromDocxWithProgress(context.Background(), docxBytes)
+func StripImagesFromDocx(docxBytes []byte) ([]byte, error) {
+	return StripImagesFromDocxWithProgress(context.Background(), docxBytes)
 }
 
 type docxContextReader struct {
@@ -262,7 +265,7 @@ func (r docxContextReader) Read(buffer []byte) (int, error) {
 	return read, err
 }
 
-func stripImagesFromDocxWithProgress(ctx context.Context, docxBytes []byte) ([]byte, error) {
+func StripImagesFromDocxWithProgress(ctx context.Context, docxBytes []byte) ([]byte, error) {
 	feishudoc.ReportExportProgress(ctx, "optimize", 0, 0, "operations")
 	zr, err := zip.NewReader(bytes.NewReader(docxBytes), int64(len(docxBytes)))
 	if err != nil {
@@ -278,8 +281,8 @@ func stripImagesFromDocxWithProgress(ctx context.Context, docxBytes []byte) ([]b
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if f.UncompressedSize64 > uint64(maxDocxEntryBytes) {
-			return nil, fmt.Errorf("docx entry %s exceeds %d MB", f.Name, maxDocxEntryBytes>>20)
+		if f.UncompressedSize64 > uint64(MaxDocxEntryBytes) {
+			return nil, fmt.Errorf("docx entry %s exceeds %d MB", f.Name, MaxDocxEntryBytes>>20)
 		}
 		if f.UncompressedSize64 > uint64(maxDocxTotalBytes)-declaredTotal {
 			return nil, fmt.Errorf("docx uncompressed content exceeds %d MB", maxDocxTotalBytes>>20)
@@ -305,21 +308,21 @@ func stripImagesFromDocxWithProgress(ctx context.Context, docxBytes []byte) ([]b
 			return nil, err
 		}
 		if strings.HasPrefix(f.Name, "word/media/") && !f.FileInfo().IsDir() {
-			if len(images) >= maxDocMediaFiles {
-				return nil, fmt.Errorf("docx has too many media files: more than %d", maxDocMediaFiles)
+			if len(images) >= MaxDocMediaFiles {
+				return nil, fmt.Errorf("docx has too many media files: more than %d", MaxDocMediaFiles)
 			}
 			base := strings.TrimPrefix(f.Name, "word/media/")
 			if base == "" || path.Base(base) != base || strings.ContainsAny(base, "/\\") || strings.HasPrefix(base, ".") {
 				return nil, fmt.Errorf("unsafe media path: %s", f.Name)
 			}
-			if f.UncompressedSize64 > uint64(maxDocImageBytes) || suspiciousZipExpansion(f, 200) {
+			if f.UncompressedSize64 > uint64(MaxDocImageBytes) || suspiciousZipExpansion(f, 200) {
 				return nil, fmt.Errorf("document image %s exceeds safe size or compression ratio", base)
 			}
 			rc, err := f.Open()
 			if err != nil {
 				return nil, fmt.Errorf("read %s: %w", f.Name, err)
 			}
-			data, err := outbound.ReadBounded(docxContextReader{ctx: ctx, reader: rc}, maxDocImageBytes)
+			data, err := outbound.ReadBounded(docxContextReader{ctx: ctx, reader: rc}, MaxDocImageBytes)
 			closeErr := rc.Close()
 			if err != nil {
 				return nil, fmt.Errorf("read %s: %w", f.Name, err)
@@ -348,11 +351,11 @@ func stripImagesFromDocxWithProgress(ctx context.Context, docxBytes []byte) ([]b
 			return nil, fmt.Errorf("open %s: %w", f.Name, err)
 		}
 		remaining := maxDocxTotalBytes - actualTotal
-		entryLimit := maxDocxEntryBytes
+		entryLimit := MaxDocxEntryBytes
 		if remaining < entryLimit {
 			entryLimit = remaining
 		}
-		written, err := copyBounded(w, docxContextReader{ctx: ctx, reader: rc}, entryLimit)
+		written, err := CopyBounded(w, docxContextReader{ctx: ctx, reader: rc}, entryLimit)
 		closeErr := rc.Close()
 		if err != nil {
 			return nil, fmt.Errorf("copy %s: %w", f.Name, err)
@@ -402,7 +405,7 @@ func suspiciousZipExpansion(f *zip.File, maxRatio uint64) bool {
 	return f.UncompressedSize64/f.CompressedSize64 > maxRatio
 }
 
-func copyBounded(dst io.Writer, src io.Reader, maxBytes int64) (int64, error) {
+func CopyBounded(dst io.Writer, src io.Reader, maxBytes int64) (int64, error) {
 	if maxBytes < 0 {
 		return 0, outbound.ErrResponseTooLarge
 	}
@@ -417,7 +420,7 @@ func copyBounded(dst io.Writer, src io.Reader, maxBytes int64) (int64, error) {
 	return written, nil
 }
 
-func handleDocImageCache(w http.ResponseWriter, r *http.Request) {
+func HandleImageCache(w http.ResponseWriter, r *http.Request) {
 	hash := r.PathValue("hash")
 	filename := r.PathValue("filename")
 	// Sanitize: filename must be plain (no slashes, no parent refs).
@@ -425,12 +428,12 @@ func handleDocImageCache(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	data, ok := docCacheGet(hash, filename)
+	data, ok := Get(hash, filename)
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	mime := docImageMimeFromExt(strings.ToLower(path.Ext(filename)))
+	mime := MimeFromExt(strings.ToLower(path.Ext(filename)))
 	if mime == "" {
 		mime = "application/octet-stream"
 	}
@@ -442,7 +445,7 @@ func handleDocImageCache(w http.ResponseWriter, r *http.Request) {
 	w.Write(data)
 }
 
-func docImageMimeFromExt(ext string) string {
+func MimeFromExt(ext string) string {
 	switch ext {
 	case ".png":
 		return "image/png"

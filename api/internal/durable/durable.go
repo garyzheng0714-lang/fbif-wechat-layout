@@ -17,52 +17,45 @@ import (
 // 目录也同步了，「先落 intent、再外调」的顺序才成立。临时文件是 0600；dirPerm 是目录不存在时新建的权限。
 // 单测进程内跳过硬件 fsync 屏障（仍保留临时文件原子改名），大幅提速测试；生产始终强同步。
 func WriteFile(path, tmpPattern string, body []byte, dirPerm os.FileMode) error {
-	_, err := writeFile(path, tmpPattern, body, dirPerm, !testing.Testing())
-	return err
+	return writeFile(path, tmpPattern, body, dirPerm, !testing.Testing())
 }
 
-func writeFile(path, tmpPattern string, body []byte, dirPerm os.FileMode, syncDisk bool) (os.FileInfo, error) {
+func writeFile(path, tmpPattern string, body []byte, dirPerm os.FileMode, syncDisk bool) error {
 	dirPath := filepath.Dir(path)
 	if err := os.MkdirAll(dirPath, dirPerm); err != nil {
-		return nil, err
+		return err
 	}
 	tmp, err := os.CreateTemp(dirPath, tmpPattern)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
 	if _, err := tmp.Write(body); err != nil {
 		tmp.Close()
-		return nil, err
+		return err
 	}
 	if syncDisk {
 		if err := tmp.Sync(); err != nil {
 			tmp.Close()
-			return nil, err
+			return err
 		}
 	}
-	info, statErr := tmp.Stat()
 	if err := tmp.Close(); err != nil {
-		return nil, err
+		return err
 	}
 	if err := os.Rename(tmpName, path); err != nil {
-		return nil, err
+		return err
 	}
-	if syncDisk {
-		dir, err := os.Open(dirPath)
-		if err != nil {
-			return nil, err
-		}
-		defer dir.Close()
-		if err := dir.Sync(); err != nil {
-			return nil, err
-		}
+	if !syncDisk {
+		return nil
 	}
-	if statErr != nil {
-		return nil, nil
+	dir, err := os.Open(dirPath)
+	if err != nil {
+		return err
 	}
-	return info, nil
+	defer dir.Close()
+	return dir.Sync()
 }
 
 // WriteJSON 把 v 缩进写成 JSON（末尾换行），目录不存在时按 0755 建。
@@ -82,10 +75,6 @@ type Doc[D any] struct {
 	Written func() // 每次写盘成功后在锁里调一下（叫醒看门狗的告警重算），不许堵
 	Spec    Spec[D]
 	opened  bool // 旧数据已迁移并写回
-
-	// 写穿字节缓存：校验文件 dev/inode + size + mtime 未变时跳过 os.ReadFile，仍走 json.Unmarshal 保证调用方拿到独立副本、零并发竞态。
-	cacheInfo os.FileInfo
-	cacheRaw  []byte
 }
 
 // Spec 一个库自己定的部分：临时文件名、缺省值、读出后的整理、旧数据迁移、出错怎么说。
@@ -134,9 +123,8 @@ func (d *Doc[D]) ReadLocked() (D, error) {
 	if strings.TrimSpace(d.Path) == "" {
 		return doc, nil
 	}
-	body, err := d.readBytesLocked()
+	body, err := os.ReadFile(d.Path)
 	if errors.Is(err, os.ErrNotExist) {
-		d.invalidateCacheLocked()
 		d.opened = true
 		if d.Spec.Missing != nil {
 			return d.Spec.Missing(), nil
@@ -144,14 +132,12 @@ func (d *Doc[D]) ReadLocked() (D, error) {
 		return doc, nil
 	}
 	if err != nil {
-		d.invalidateCacheLocked()
 		return doc, d.failed(OpRead, err)
 	}
 	if len(body) == 0 && d.Spec.EmptyOK {
 		return doc, nil
 	}
 	if err := json.Unmarshal(body, &doc); err != nil {
-		d.invalidateCacheLocked()
 		return doc, d.failed(OpDecode, err)
 	}
 	if d.Spec.Loaded != nil {
@@ -166,54 +152,14 @@ func (d *Doc[D]) ReadLocked() (D, error) {
 	return doc, nil
 }
 
-func (d *Doc[D]) readBytesLocked() ([]byte, error) {
-	info, err := os.Stat(d.Path)
-	if err != nil {
-		return nil, err
-	}
-	if d.cacheInfo != nil && os.SameFile(info, d.cacheInfo) &&
-		info.Size() == d.cacheInfo.Size() && info.ModTime().Equal(d.cacheInfo.ModTime()) {
-		return d.cacheRaw, nil
-	}
-	body, err := os.ReadFile(d.Path)
-	if err != nil {
-		return nil, err
-	}
-	// 读取后再核对一次 stat（含 dev/inode、mtime、size），避免 TOCTOU 缓存投毒或半截内容。
-	if after, err := os.Stat(d.Path); err == nil &&
-		os.SameFile(info, after) &&
-		after.ModTime().Equal(info.ModTime()) &&
-		after.Size() == int64(len(body)) {
-		d.cacheInfo = after
-		d.cacheRaw = body
-	} else {
-		d.invalidateCacheLocked()
-	}
-	return body, nil
-}
-
-func (d *Doc[D]) invalidateCacheLocked() {
-	d.cacheInfo = nil
-	d.cacheRaw = nil
-}
-
-// WriteLocked 调用方持锁：整份写回，成功后刷新缓存并调 Written。
+// WriteLocked 调用方持锁：整份写回，成功后调 Written。
 func (d *Doc[D]) WriteLocked(doc D) error {
 	body, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return d.failed(OpEncode, err)
 	}
-	full := append(body, '\n')
-	info, err := writeFile(d.Path, d.Spec.Tmp, full, d.Spec.DirPerm, !testing.Testing())
-	if err != nil {
-		d.invalidateCacheLocked()
+	if err := WriteFile(d.Path, d.Spec.Tmp, append(body, '\n'), d.Spec.DirPerm); err != nil {
 		return d.failed(OpWrite, err)
-	}
-	if info != nil && info.Size() == int64(len(full)) {
-		d.cacheInfo = info
-		d.cacheRaw = full
-	} else {
-		d.invalidateCacheLocked()
 	}
 	if d.Written != nil {
 		d.Written()

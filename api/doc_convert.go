@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"fbif-wechat-layout/api/internal/doccache"
 	"fbif-wechat-layout/api/internal/outbound"
 )
 
@@ -104,7 +105,7 @@ func handleDocToDocx(w http.ResponseWriter, r *http.Request) {
 	// served from an in-memory cache. This shaves the client download from
 	// ~14 MB to ~200 KB for the stub, lets the browser render text before
 	// images finish transferring, and preserves image bytes verbatim.
-	if stub, stripErr := stripImagesFromDocx(docx); stripErr == nil {
+	if stub, stripErr := doccache.StripImagesFromDocx(docx); stripErr == nil {
 		docx = stub
 	} else {
 		log.Printf("strip images failed (%v), returning full docx", stripErr)

@@ -30,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	"fbif-wechat-layout/api/internal/doccache"
 	"fbif-wechat-layout/api/internal/outbound"
 	"fbif-wechat-layout/api/internal/plaintext"
 )
@@ -500,7 +501,7 @@ func prepareLayoutWord(ctx context.Context, fileName string, data []byte) ([]byt
 		// 是 zip 但不是 Word（表格、PPT、普通压缩包）。
 		return nil, 0, layoutErr(layoutErrUnsupportedFile)
 	}
-	stub, err := stripImagesFromDocxWithProgress(ctx, docx)
+	stub, err := doccache.StripImagesFromDocxWithProgress(ctx, docx)
 	if err != nil {
 		return nil, 0, layoutErr(layoutErrDocxImagesUnreadable).withCause(err)
 	}

@@ -39,8 +39,8 @@ func TestDocImageMemoryCacheEvictsLeastRecentlyUsedWithinBounds(t *testing.T) {
 
 func TestDocImageMemoryCacheRejectsTooManyImages(t *testing.T) {
 	cache := newDocImageMemoryCache(maxDocCacheBytes, maxDocCacheEntries, time.Minute)
-	files := make(map[string][]byte, maxDocMediaFiles+1)
-	for i := 0; i <= maxDocMediaFiles; i++ {
+	files := make(map[string][]byte, MaxDocMediaFiles+1)
+	for i := 0; i <= MaxDocMediaFiles; i++ {
 		files[fmt.Sprintf("%03d.png", i)] = []byte{1}
 	}
 	if err := cache.put("too-many", files, time.Now()); err == nil || !strings.Contains(err.Error(), "too many") {
@@ -53,18 +53,18 @@ func TestStripImagesFromDocxRejectsUnsafeMediaPath(t *testing.T) {
 		"word/document.xml":            []byte("<document/>"),
 		"word/media/nested/attack.svg": []byte("<svg/>"),
 	})
-	if _, err := stripImagesFromDocx(docx); err == nil || !strings.Contains(err.Error(), "unsafe media path") {
+	if _, err := StripImagesFromDocx(docx); err == nil || !strings.Contains(err.Error(), "unsafe media path") {
 		t.Fatalf("strip error = %v, want unsafe path rejection", err)
 	}
 }
 
 func TestStripImagesFromDocxRejectsImageCountBomb(t *testing.T) {
 	entries := map[string][]byte{"word/document.xml": []byte("<document/>")}
-	for i := 0; i <= maxDocMediaFiles; i++ {
+	for i := 0; i <= MaxDocMediaFiles; i++ {
 		entries[fmt.Sprintf("word/media/%03d.png", i)] = []byte{1}
 	}
 	docx := zipFixture(t, entries)
-	if _, err := stripImagesFromDocx(docx); err == nil || !strings.Contains(err.Error(), "too many media files") {
+	if _, err := StripImagesFromDocx(docx); err == nil || !strings.Contains(err.Error(), "too many media files") {
 		t.Fatalf("strip error = %v, want media-count rejection", err)
 	}
 }

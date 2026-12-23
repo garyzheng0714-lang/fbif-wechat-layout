@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 type sampleDoc struct {
@@ -30,7 +29,7 @@ func newTestDoc(path string) *Doc[sampleDoc] {
 func TestWriteFileFullSyncAndAtomicRename(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "sub", "data.json")
-	if _, err := writeFile(path, ".data-*.tmp", []byte("{\"ok\":true}\n"), 0o755, true); err != nil {
+	if err := writeFile(path, ".data-*.tmp", []byte("{\"ok\":true}\n"), 0o755, true); err != nil {
 		t.Fatalf("writeFile(syncDisk=true) failed: %v", err)
 	}
 	got, err := os.ReadFile(path)
@@ -39,7 +38,7 @@ func TestWriteFileFullSyncAndAtomicRename(t *testing.T) {
 	}
 }
 
-func TestDocCacheHitAndExternalInvalidation(t *testing.T) {
+func TestDocReadsFreshDataOnExternalOverwrites(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "doc.json")
 	doc := newTestDoc(path)
@@ -48,29 +47,59 @@ func TestDocCacheHitAndExternalInvalidation(t *testing.T) {
 	doc.OnWrite(func() { writes++ })
 
 	doc.Mu.Lock()
-	err := doc.WriteLocked(sampleDoc{Version: 2, Items: []string{"a"}})
+	err := doc.WriteLocked(sampleDoc{Version: 2, Items: []string{"aaa"}})
 	doc.Mu.Unlock()
 	if err != nil || writes != 1 {
 		t.Fatalf("WriteLocked err=%v writes=%d", err, writes)
 	}
 
-	// Read returns an independent copy (mutating caller slice must not corrupt cache).
+	// Read returns an independent copy.
 	got1, err := doc.Read()
-	if err != nil || len(got1.Items) != 1 || got1.Items[0] != "a" {
+	if err != nil || len(got1.Items) != 1 || got1.Items[0] != "aaa" {
 		t.Fatalf("first read: %+v err=%v", got1, err)
 	}
 	got1.Items[0] = "mutated"
 	got2, err := doc.Read()
-	if err != nil || got2.Items[0] != "a" {
-		t.Fatalf("cache was polluted by caller mutation: %+v err=%v", got2, err)
+	if err != nil || got2.Items[0] != "aaa" {
+		t.Fatalf("read was polluted by caller mutation: %+v err=%v", got2, err)
 	}
 
-	// External overwrite (different size + future mtime) must invalidate cache immediately.
+	// In-place overwrite keeping exact same inode, byte length, and mtime must be observed immediately.
+	origInfo, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat orig: %v", err)
+	}
+	origBytes, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read orig: %v", err)
+	}
+	replaced := strings.Replace(string(origBytes), `"aaa"`, `"bbb"`, 1)
+	if len(replaced) != len(origBytes) {
+		t.Fatalf("replacement byte length mismatch: %d vs %d", len(replaced), len(origBytes))
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatalf("open in-place: %v", err)
+	}
+	if _, err := f.WriteAt([]byte(replaced), 0); err != nil {
+		f.Close()
+		t.Fatalf("write in-place: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close in-place: %v", err)
+	}
+	if err := os.Chtimes(path, origInfo.ModTime(), origInfo.ModTime()); err != nil {
+		t.Fatalf("restore mtime: %v", err)
+	}
+	gotInPlace, err := doc.Read()
+	if err != nil || len(gotInPlace.Items) != 1 || gotInPlace.Items[0] != "bbb" {
+		t.Fatalf("in-place same-size/same-mtime overwrite not observed: %+v err=%v", gotInPlace, err)
+	}
+
+	// Corrupt overwrite must fail loud with Corrupt message.
 	if err := os.WriteFile(path, []byte("{broken"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	future := time.Now().Add(2 * time.Second)
-	_ = os.Chtimes(path, future, future)
 	if _, err := doc.Read(); err == nil || !strings.Contains(err.Error(), "样例文档损坏") {
 		t.Fatalf("expected corrupt error after external overwrite, got %v", err)
 	}
@@ -106,64 +135,6 @@ func TestDocFirstReadMigrateAndSnapshot(t *testing.T) {
 	got2, err := doc.Read()
 	if err != nil || got2.Version != 2 || migrated != 1 {
 		t.Fatalf("second Read should not re-migrate: %+v migrated=%d err=%v", got2, migrated, err)
-	}
-}
-
-func TestDocCacheInvalidatesOnSameSizeSameMtimeAtomicRename(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "doc.json")
-	doc := newTestDoc(path)
-
-	doc.Mu.Lock()
-	err := doc.WriteLocked(sampleDoc{Version: 2, Items: []string{"aaa"}})
-	doc.Mu.Unlock()
-	if err != nil {
-		t.Fatalf("WriteLocked: %v", err)
-	}
-	origInfo, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("stat orig: %v", err)
-	}
-	if got, err := doc.Read(); err != nil || len(got.Items) != 1 || got.Items[0] != "aaa" {
-		t.Fatalf("primed read: %+v err=%v", got, err)
-	}
-
-	// Simulate an external process replacing the file via atomic rename with the exact same
-	// byte length and mtime (e.g. coarse ext4 mtime tick or cp -p): inode changed, so cache must miss.
-	origBytes, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read orig: %v", err)
-	}
-	replaced := strings.Replace(string(origBytes), `"aaa"`, `"bbb"`, 1)
-	if len(replaced) != len(origBytes) {
-		t.Fatalf("replacement byte length mismatch: %d vs %d", len(replaced), len(origBytes))
-	}
-	tmpPath := filepath.Join(dir, "external.tmp")
-	if err := os.WriteFile(tmpPath, []byte(replaced), 0o600); err != nil {
-		t.Fatalf("write tmp: %v", err)
-	}
-	if err := os.Chtimes(tmpPath, origInfo.ModTime(), origInfo.ModTime()); err != nil {
-		t.Fatalf("chtimes tmp: %v", err)
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		t.Fatalf("rename tmp: %v", err)
-	}
-	newInfo, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("stat replaced: %v", err)
-	}
-	if os.SameFile(origInfo, newInfo) {
-		t.Fatalf("expected different inode after atomic rename")
-	}
-	if newInfo.Size() != origInfo.Size() || !newInfo.ModTime().Equal(origInfo.ModTime()) {
-		t.Fatalf("precondition failed: size/mtime differed (%d/%v vs %d/%v)",
-			newInfo.Size(), newInfo.ModTime(), origInfo.Size(), origInfo.ModTime())
-	}
-
-	got, err := doc.Read()
-	if err != nil || len(got.Items) != 1 || got.Items[0] != "bbb" {
-		t.Fatalf("stale cache hit after same-size/same-mtime rename: %+v err=%v", got, err)
 	}
 }
 

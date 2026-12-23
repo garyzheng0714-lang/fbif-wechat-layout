@@ -122,7 +122,7 @@ func (p *publishPipeline) stagePublicize(ctx context.Context, job publishJob) er
 	// 同题稿排队到这篇翻公开有结果，后一篇查重才看得见这一篇。
 	unlockTitle := reprintOpsLine.lockRelease(job.FoodTalksSite, autoReprint)
 	defer unlockTitle()
-	if err := p.checkPublicizeGates(ctx, ft, job, autoReprint); err != nil {
+	if stop, err := p.checkPublicizeGates(ctx, ft, job, autoReprint); stop || err != nil {
 		return err
 	}
 	rulePackID, err := publishRulePackIDForJob(job)
@@ -219,39 +219,39 @@ func (p *publishPipeline) stagePublicize(ctx context.Context, job publishJob) er
 	return nil
 }
 
-func (p *publishPipeline) checkPublicizeGates(ctx context.Context, ft foodTalksAPI, job publishJob, autoReprint bool) error {
+func (p *publishPipeline) checkPublicizeGates(ctx context.Context, ft foodTalksAPI, job publishJob, autoReprint bool) (bool, error) {
 	if !reprintOpsLine.owns(job) {
 		if err := p.sitePublishDuplicateGate(ctx, job); err != nil {
-			return err
+			return true, err
 		}
 	}
 	if reprintOpsLine.owns(job) {
 		if stop, err := p.checkReprintRelease(ctx, job, ft); stop {
-			return err
+			return true, err
 		}
 		if autoReprint {
 			if why := p.reprintReleaseProblem(job); why != "" {
-				return p.returnReprint(job, machineReview{reviewHold, why}, nil)
+				return true, p.returnReprint(job, machineReview{reviewHold, why}, nil)
 			}
 		}
 	} else {
 		match, err := p.catalog.lookup(ctx, job.FoodTalksSite, ft, newsCandidate(job), pipelineNow(p))
 		if err != nil {
-			return publishCheckUnavailable("FoodTalks 查重没完成，暂不公开：%w", err)
+			return true, publishCheckUnavailable("FoodTalks 查重没完成，暂不公开：%w", err)
 		}
 		if match.found() && (job.CrossDuplicate == nil || *job.CrossDuplicate != match || match.sameText() || job.ReviewedBy == publishAutoPublishActor) {
-			return p.holdDuplicate(job, match)
+			return true, p.holdDuplicate(job, match)
 		}
 	}
 	if job.FoodTalksNewsID > 0 && (reprintOpsLine.owns(job) || job.StageRetries > 0) {
 		if err := p.verifyRecoveryDraft(ctx, ft, job); err != nil {
-			return err
+			return true, err
 		}
 	}
 	if job.StageRetries > 0 && (publishWorkersPaused() || !p.checkRecoveryAllowed(job)) {
-		return errors.New("恢复期间发布已暂停或授权过期，请人工核对")
+		return true, errors.New("恢复期间发布已暂停或授权过期，请人工核对")
 	}
-	return nil
+	return false, nil
 }
 
 func (p *publishPipeline) ensureReprintHiddenDraft(ctx context.Context, ft foodTalksAPI, job publishJob, news *foodtalks.News) (publishJob, error) {

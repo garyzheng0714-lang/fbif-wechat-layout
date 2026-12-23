@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/doccache"
 )
 
 var feishuStatusRequestGuard = newRequestCostGuard(
@@ -189,7 +191,7 @@ func (s *authService) prepareFeishuDocumentExport(
 	imagesMirrored := false
 	imageCount := 0
 	mirrorDuration := time.Duration(0)
-	stub, stripErr := stripImagesFromDocxWithProgress(ctx, exported.Content)
+	stub, stripErr := doccache.StripImagesFromDocxWithProgress(ctx, exported.Content)
 	stripDuration := time.Since(stripStartedAt)
 	if stripErr == nil {
 		optimized = stub

@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/doccache"
 )
 
 func TestFeishuDocumentExportMirrorsEachImageConcurrentlyAndReusesCache(t *testing.T) {
@@ -143,7 +145,7 @@ func preparedMirrorFixture(t *testing.T, imageSizes map[string]int) (hash string
 		entries["word/media/"+name] = data
 	}
 	original := zipFixture(t, entries)
-	optimized, err := stripImagesFromDocx(original)
+	optimized, err := doccache.StripImagesFromDocx(original)
 	if err != nil {
 		t.Fatal(err)
 	}

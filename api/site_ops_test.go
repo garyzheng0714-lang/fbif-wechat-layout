@@ -516,3 +516,78 @@ func opsTestRisk(level string) riskcheck.Assessment {
 	}
 	return r
 }
+
+func TestStagePublicizeStopsCleanlyWhenReprintGateHolds(t *testing.T) {
+	opsEnv(t)
+	t.Setenv("REPRINT_AUTO_EDITOR_PRODUCTION", "测试编辑")
+	env := opsReprintEnv(t, riskcheck.LevelPass)
+	env.ft.forbidPublish = true
+	now := env.pipeline.now().UTC().Format(time.RFC3339)
+
+	// Case 1: checkReprintRelease stops with err == nil (e.g. lookup fails) even when
+	// FoodTalksNewsID > 0; stagePublicize must return nil immediately rather than falling
+	// through to claimSiteIntent and returning errPublicizeOutcomeUncertain.
+	j := opsSubmitReprint(t, env)
+	if len(env.ft.updateStatuses) != 0 {
+		t.Fatalf("unexpected UpdateNews during submit: %v", env.ft.updateStatuses)
+	}
+	j, err := env.store.Update(j.ID, func(cur *publishJob) {
+		cur.Stage = publishStagePublicizing
+		cur.FoodTalksNewsID = 778899
+		cur.StagingTarget = "production"
+		cur.ReviewAction = publishReviewApprove
+		cur.ReviewedBy = "ou_reviewer"
+		cur.ReviewedByName = "张三"
+		cur.ReviewedAt = now
+		cur.ApprovedRiskVersion = publishReviewCardVersion(*cur)
+		cur.PublicizeIntentKey = ""
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.ft.searchAuthFail = true
+	if err := env.pipeline.stagePublicize(context.Background(), j); err != nil {
+		t.Fatalf("checkReprintRelease stop with nil error must short-circuit cleanly, got err: %v", err)
+	}
+	got := mustJob(t, env, j.ID)
+	if got.Stage != publishStageAwaitingReview || len(env.ft.updateStatuses) != 0 {
+		t.Fatalf("expected job returned to awaiting_review without UpdateNews, got stage=%s updates=%v", got.Stage, env.ft.updateStatuses)
+	}
+
+	// Case 2: autoReprint release problem inside checkPublicizeGates (after beforePublicize)
+	// calls returnReprint (err == nil) and must return stop == true with nil error.
+	t.Setenv("REPRINT_AUTO_PUBLISH_PRODUCTION", "1")
+	env.ft.searchAuthFail = false
+	j, err = env.store.Update(j.ID, func(cur *publishJob) {
+		cur.Stage = publishStagePublicizing
+		cur.FoodTalksNewsID = 778899
+		cur.StagingTarget = "production"
+		cur.AutoIntake = true
+		cur.AutoPublishEligible = true
+		cur.MachineReview = reviewPass
+		cur.ReprintSourceChecked = false
+		cur.ReviewAction = publishReviewApprove
+		cur.ReviewedBy = publishAutoPublishActor
+		cur.ReviewedByName = "测试编辑"
+		cur.ReviewedAt = now
+		cur.AutoApprovedAt = now
+		cur.ReviewCardMsgID = "om_test"
+		cur.ApprovedRiskVersion = publishReviewCardVersion(*cur)
+		cur.PublicizeIntentKey = ""
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ft, err := env.pipeline.siteAPI(j)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop, err := env.pipeline.checkPublicizeGates(context.Background(), ft, j, true)
+	if !stop || err != nil {
+		t.Fatalf("autoReprint reprintReleaseProblem must return (stop=true, err=nil), got stop=%v err=%v", stop, err)
+	}
+	got = mustJob(t, env, j.ID)
+	if got.Stage != publishStageAwaitingReview || len(env.ft.updateStatuses) != 0 {
+		t.Fatalf("expected autoReprint returned to awaiting_review without UpdateNews, got stage=%s updates=%v", got.Stage, env.ft.updateStatuses)
+	}
+}

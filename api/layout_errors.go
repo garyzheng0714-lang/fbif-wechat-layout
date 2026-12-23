@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+
+	"fbif-wechat-layout/api/internal/doccache"
 )
 
 type layoutErrorCode string
@@ -148,7 +150,7 @@ var layoutErrorSpecs = []layoutErrorSpec{
 		"用 Word 打开后另存为 .docx 再传"},
 	{layoutErrDocxImagesUnreadable, http.StatusUnprocessableEntity, false, 0,
 		"Word 里的图片拆不出来（文件结构异常，或图片太大、太多）",
-		fmt.Sprintf("用 Word 打开后另存为 .docx 再传；单张图不要超过 %s、一篇不要超过 %d 张", layoutBytesLabel(maxDocImageBytes), maxDocMediaFiles)},
+		fmt.Sprintf("用 Word 打开后另存为 .docx 再传；单张图不要超过 %s、一篇不要超过 %d 张", layoutBytesLabel(doccache.MaxDocImageBytes), doccache.MaxDocMediaFiles)},
 	{layoutErrWordUnreadable, http.StatusUnprocessableEntity, false, 0,
 		"Word 文件读不出来",
 		"用 Word 打开后另存为 .docx 再传"},

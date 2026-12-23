@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"fbif-wechat-layout/api/internal/doccache"
 )
 
 type controlledFeishuProvider struct {
@@ -1163,7 +1165,7 @@ func TestImageMirrorReportsEnumerationBatchAndRewriteBoundaries(t *testing.T) {
 		"[Content_Types].xml":          []byte(`<Types/>`),
 		"_rels/.rels":                  []byte(`<Relationships/>`),
 	})
-	optimized, err := stripImagesFromDocx(original)
+	optimized, err := doccache.StripImagesFromDocx(original)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1212,7 +1214,7 @@ func TestDocxOptimizeReportsRealOperationCountsAndHonorsCancellation(t *testing.
 	ctx := withFeishuExportProgress(context.Background(), func(event feishuExportProgress) {
 		events = append(events, event)
 	})
-	if _, err := stripImagesFromDocxWithProgress(ctx, docx); err != nil {
+	if _, err := doccache.StripImagesFromDocxWithProgress(ctx, docx); err != nil {
 		t.Fatal(err)
 	}
 	total := int64(7)
@@ -1221,7 +1223,7 @@ func TestDocxOptimizeReportsRealOperationCountsAndHonorsCancellation(t *testing.
 
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := stripImagesFromDocxWithProgress(canceled, docx); !errors.Is(err, context.Canceled) {
+	if _, err := doccache.StripImagesFromDocxWithProgress(canceled, docx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled optimize err=%v", err)
 	}
 }

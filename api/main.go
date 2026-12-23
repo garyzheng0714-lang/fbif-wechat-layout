@@ -121,7 +121,7 @@ func main() {
 	mux.HandleFunc("POST /api/doc-to-docx", expensiveRoute(authService, docConvertCostGuard, handleDocToDocx))
 
 	// Cached image payload for images stripped from converted docx
-	mux.HandleFunc("GET /api/doc-cache/{hash}/{filename}", handleDocImageCache)
+	mux.HandleFunc("GET /api/doc-cache/{hash}/{filename}", doccache.HandleImageCache)
 
 	// 网页排版时的校对：与发布流水线同一套风险检查和校对复核，只查不建单（article_check.go）。
 	// 智能体入口用同一个：同一篇在编辑器里、智能体里只查一次。
@@ -200,7 +200,7 @@ func main() {
 	registerPublishPreviewRoute(mux, publishStore)
 
 	// Kick off the in-memory image cache GC loop
-	startDocImageCacheGC()
+	doccache.StartGC()
 
 	// Health check
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
