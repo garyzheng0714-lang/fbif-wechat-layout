@@ -33,7 +33,73 @@ import (
 	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
-const siteEditorMaxBodyBytes = 4 << 20
+const (
+	siteEditorMaxBodyBytes   = 4 << 20
+	siteEditorTagSearchLimit = 20
+)
+
+type siteEditorTagOption struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+// searchSiteNewsTags 只读检索 FoodTalks 新闻标签库（tag_type_id=6）：复用栏目/活动过滤，绝不新建标签。
+func (p *publishPipeline) searchSiteNewsTags(ctx context.Context, query string) ([]siteEditorTagOption, error) {
+	probe := publishJob{
+		Flow:          publishFlowManualEditor,
+		FoodTalksSite: foodTalksSiteMain,
+	}
+	if p == nil || !p.hasSiteAPI(probe) {
+		return nil, errors.New("FoodTalks 标签库暂不可用，请稍后重试")
+	}
+	ft, err := p.siteAPI(probe)
+	if err != nil {
+		return nil, errors.New("FoodTalks 标签库暂不可用，请稍后重试")
+	}
+	q := strings.TrimSpace(query)
+	raw, err := ft.ListTagsByType(ctx, foodTalksTagTypeNews, q)
+	if err != nil {
+		return nil, errors.New("查询 FoodTalks 标签库失败，请稍后重试")
+	}
+	qNorm := foodtalks.NormalizeSourceName(q)
+	seenID := map[int64]bool{}
+	seenNorm := map[string]bool{}
+	var exact, prefix, contains []siteEditorTagOption
+	for _, t := range raw {
+		name := strings.TrimSpace(t.Name)
+		if t.ID <= 0 || name == "" || publishSiteTagBlocked(name) {
+			continue
+		}
+		norm := foodtalks.NormalizeSourceName(name)
+		if norm == "" || seenID[t.ID] || seenNorm[norm] {
+			continue
+		}
+		if qNorm != "" && !strings.Contains(norm, qNorm) {
+			continue
+		}
+		seenID[t.ID] = true
+		seenNorm[norm] = true
+		opt := siteEditorTagOption{ID: t.ID, Name: name}
+		switch {
+		case qNorm == "" || norm == qNorm:
+			exact = append(exact, opt)
+		case strings.HasPrefix(norm, qNorm):
+			prefix = append(prefix, opt)
+		default:
+			contains = append(contains, opt)
+		}
+	}
+	out := make([]siteEditorTagOption, 0, siteEditorTagSearchLimit)
+	for _, bucket := range [][]siteEditorTagOption{exact, prefix, contains} {
+		for _, opt := range bucket {
+			out = append(out, opt)
+			if len(out) >= siteEditorTagSearchLimit {
+				return out, nil
+			}
+		}
+	}
+	return out, nil
+}
 
 // siteEditorCategoryOption FoodTalks 编辑器可选分类（全部为正式/测试站核实过的合法栏目编号）。
 type siteEditorCategoryOption struct {
@@ -386,16 +452,20 @@ func articleCheckViewFromJob(job publishJob) articleCheckView {
 		}
 	}
 	issues, notes := articleCheckLayers(job.RiskItems, fixedIndices)
-	status := articleCheckDone
-	if !riskcheck.LevelKnown(job.RiskLevel) && len(fixes) == 0 && len(issues) == 0 && len(notes) == 0 {
-		status = articleCheckOff
-	}
-	return articleCheckView{
-		Status: status,
+	view := articleCheckView{
+		Status: articleCheckDone,
 		Fixes:  fixes,
 		Issues: issues,
 		Notes:  notes,
 	}
+	// 流水线将未完成的检查记为 warning 以便人工审核，不能据此认定校对已完成。
+	if riskcheck.HasSystemFailure(job.RiskItems) {
+		view.Status = articleCheckFailed
+		view.Error = "AI 校对未完成，请人工核对全文后再决定是否发布。"
+	} else if !riskcheck.LevelKnown(job.RiskLevel) && len(fixes) == 0 && len(issues) == 0 && len(notes) == 0 {
+		view.Status = articleCheckOff
+	}
+	return view
 }
 
 func (c *articleChecker) cachedDone(title, text string) (articleCheckView, bool) {

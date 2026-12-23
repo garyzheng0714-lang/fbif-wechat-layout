@@ -188,6 +188,9 @@ func (c *articleChecker) run(job *articleCheckJob, key, title, text string) {
 		return
 	}
 	risk, err := c.assess(ctx, title, text)
+	if err == nil && riskcheck.HasSystemFailure(risk.Items) {
+		err = errors.New("风险检查未完成")
+	}
 	if err != nil {
 		fail("初检", err)
 		return
@@ -270,6 +273,10 @@ func articleCheckLayers(items []riskcheck.Item, fixed []int) (issues, notes []ar
 	blocks := []articleCheckItem{}
 	candidate := -1
 	for _, item := range items {
+		// 系统故障由校对状态提示，没有可定位的原文，也不计入待核条数。
+		if item.Category == riskcheck.CategorySystem {
+			continue
+		}
 		view := articleCheckItem{
 			Label:    riskcheck.CategoryLabel(item.Category),
 			Level:    item.Level,

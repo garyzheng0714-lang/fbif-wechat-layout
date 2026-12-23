@@ -23,6 +23,7 @@ func registerSiteEditorPublishRoutes(mux *http.ServeMux, p *publishPipeline, aut
 		mux.HandleFunc(pattern, noStoreHandler(withFoodTalksPublisher(auth, fn)))
 	}
 	mount("GET /api/foodtalks/publish/meta", h.handlePublishMeta)
+	mount("GET /api/foodtalks/publish/tags", h.handleSearchTags)
 	mount("GET /api/foodtalks/reprints/{id}", h.handleGetReprint)
 	mount("GET /api/foodtalks/reprints/{id}/basis", h.handleReprintBasis)
 	mount("PUT /api/foodtalks/reprints/{id}", h.handleSaveReprint)
@@ -46,6 +47,20 @@ func (h *siteEditorRouter) handlePublishMeta(w http.ResponseWriter, r *http.Requ
 		"reject_reasons":            siteEditorRejectReasons(),
 		"publisher":                 siteEditorPublisher(user),
 		"target":                    currentFoodTalksTarget(),
+	})
+}
+
+func (h *siteEditorRouter) handleSearchTags(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	tags, err := h.p.searchSiteNewsTags(ctx, q)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"tags": tags,
 	})
 }
 

@@ -1,9 +1,40 @@
-import { useState } from 'react'
-import { Button, Empty, EntityTag, Form, FormItem, Icons, Input, Modal, Notice, RadioCardGroup, Select, Tag, Textarea, Upload } from 'lark-design'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent } from 'react'
+import { createPortal } from 'react-dom'
+import { autoUpdate, computePosition, flip, offset, shift, size as sizeMiddleware } from '@floating-ui/dom'
+import {
+  Button,
+  Drawer,
+  Empty,
+  EntityTag,
+  Form,
+  FormItem,
+  Icons,
+  Input,
+  List,
+  ListEmpty,
+  ListItem,
+  Loading,
+  Modal,
+  Notice,
+  RadioCardGroup,
+  Select,
+  SpinIcon,
+  Tag,
+  Textarea,
+  Upload,
+} from 'lark-design'
 import type { SiteMeta, SiteStrategy } from './site'
-import { isValidRejectNote, type SitePublishController } from './site-publish'
+import {
+  MAX_PUBLISH_TAGS,
+  isValidRejectNote,
+  mergeLockedPublishTags,
+  normalizePublishTagKey,
+  sanitizePublishTags,
+  type PublishTagOption,
+  type SitePublishController,
+} from './site-publish'
 
-// FoodTalks 编辑器弹窗集合：发布设置与确认弹窗（封面/分类/来源就地可改 + 带真名头像责任编辑）、自动转载不发弹窗、8 小时内下线弹窗。
+// FoodTalks 编辑器弹窗集合：发布设置与确认弹窗（封面移入/轻点更换与上传、分类/来源/标签库直改 + 带真名头像责任编辑）、自动转载不发弹窗、8 小时内下线弹窗。
 
 const FALLBACK_CATEGORIES = [
   { key: '52,58', label: '独家专栏 / 有料', primary_id: 52, ids: [52, 58] },
@@ -26,10 +57,667 @@ export function SitePublishModals({
 }) {
   return (
     <>
-      {publish.confirmOpen && <PublishConfirmModal publish={publish} meta={meta} strategy={strategy} />}
+      {publish.confirmOpen && <PublishConfirmModal publish={publish} meta={meta} strategy={strategy} mobile={mobile} />}
       {publish.rejectOpen && <RejectModal publish={publish} mobile={mobile} />}
       {publish.unpublishOpen && <UnpublishModal publish={publish} />}
     </>
+  )
+}
+
+function CoverFrame({
+  src,
+  broken,
+  onError,
+  missing,
+  uploading,
+  active,
+}: {
+  src: string
+  broken: boolean
+  onError: () => void
+  missing: boolean
+  uploading: boolean
+  active: boolean
+}) {
+  const uploadingVeil = uploading && (
+    <div className="ed-pub-cover-uploading" aria-live="polite">
+      <SpinIcon className="ed-pub-cover-spin" />
+      <span>上传中</span>
+    </div>
+  )
+
+  if (!src) {
+    return (
+      <div
+        className={[
+          'ed-pub-cover ed-pub-cover--empty',
+          missing ? 'is-missing' : '',
+          active ? 'is-active' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
+        role="img"
+        aria-label="未设封面"
+      >
+        <Icons.Image />
+        <span className="ed-pub-cover-caption">未设封面</span>
+        {uploadingVeil}
+      </div>
+    )
+  }
+  if (broken) {
+    return (
+      <div
+        className={active ? 'ed-pub-cover ed-pub-cover--broken is-active' : 'ed-pub-cover ed-pub-cover--broken'}
+        role="img"
+        aria-label="封面加载失败"
+      >
+        <Icons.Image />
+        <span className="ed-pub-cover-caption">加载失败</span>
+        {uploadingVeil}
+      </div>
+    )
+  }
+  return (
+    <div className={active ? 'ed-pub-cover is-active' : 'ed-pub-cover'}>
+      <img key={src} className="ed-pub-cover-img" src={src} alt="文章封面" onError={onError} />
+      {uploadingVeil}
+    </div>
+  )
+}
+
+function CandidateThumb({ url, index }: { url: string; index: number }) {
+  const [failedUrl, setFailedUrl] = useState('')
+  if (failedUrl === url) {
+    return (
+      <div className="ed-pub-candidate ed-pub-candidate--broken" role="img" aria-label={`候选封面 ${index + 1} 加载失败`}>
+        <Icons.Image />
+        <span>加载失败</span>
+      </div>
+    )
+  }
+  return (
+    <div className="ed-pub-candidate">
+      <img key={url} src={url} alt={`候选封面 ${index + 1}`} loading="lazy" onError={() => setFailedUrl(url)} />
+    </div>
+  )
+}
+
+function AlertItems({ items }: { items: string[] }) {
+  if (items.length === 1) return <div className="ed-pub-alert-single">{items[0]}</div>
+  return (
+    <ul className="ed-pub-alert-list">
+      {items.map((item, i) => (
+        <li key={i}>{item}</li>
+      ))}
+    </ul>
+  )
+}
+
+function PublishTagEditor({
+  tags,
+  lockedTags,
+  onChange,
+  searchTags,
+  open,
+  onOpenChange,
+  mobile,
+}: {
+  tags: string[]
+  lockedTags: string[]
+  onChange: (next: string[]) => void
+  searchTags?: (query: string, signal?: AbortSignal) => Promise<PublishTagOption[]>
+  open: boolean
+  onOpenChange: (next: boolean) => void
+  mobile: boolean
+}) {
+  const [query, setQuery] = useState('')
+  const [settledQuery, setSettledQuery] = useState<string | null>(null)
+  const [options, setOptions] = useState<PublishTagOption[]>([])
+  const [searching, setSearching] = useState(false)
+  const [searchError, setSearchError] = useState('')
+  const [feedback, setFeedback] = useState('')
+  const [activeIndex, setActiveIndex] = useState(-1)
+  const [focused, setFocused] = useState(false)
+  const [popupStyle, setPopupStyle] = useState<CSSProperties>({ left: 0, top: 0, visibility: 'hidden' })
+
+  const fieldRef = useRef<HTMLDivElement>(null)
+  const dropdownRef = useRef<HTMLDivElement>(null)
+  const listWrapRef = useRef<HTMLDivElement>(null)
+  const itemRefs = useRef<(HTMLDivElement | null)[]>([])
+  const composingRef = useRef(false)
+  const searchSeqRef = useRef(0)
+  const latestQueryRef = useRef('')
+  const debounceTimerRef = useRef<number | null>(null)
+  const abortRef = useRef<AbortController | null>(null)
+
+  const selectedKeys = new Set(tags.map(normalizePublishTagKey))
+  const lockedKeys = new Set(lockedTags.map(normalizePublishTagKey))
+  const atLimit = tags.length >= MAX_PUBLISH_TAGS
+  const currentQueryNorm = normalizePublishTagKey(query)
+  const resultsCurrent = !searching && settledQuery === currentQueryNorm
+
+  const clearDebounce = useCallback(() => {
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current)
+      debounceTimerRef.current = null
+    }
+  }, [])
+
+  const runSearch = useCallback(
+    async (rawQuery: string) => {
+      clearDebounce()
+      const trimmed = rawQuery.trim()
+      const expectedNorm = normalizePublishTagKey(trimmed)
+      if (!searchTags) {
+        setOptions([])
+        setSettledQuery(null)
+        setActiveIndex(-1)
+        setSearching(false)
+        setSearchError('FoodTalks 标签库暂不可用，请稍后重试')
+        return
+      }
+      abortRef.current?.abort()
+      const controller = typeof AbortController === 'function' ? new AbortController() : null
+      abortRef.current = controller
+      const seq = ++searchSeqRef.current
+      setSearching(true)
+      setSearchError('')
+      setSettledQuery(null)
+      setOptions([])
+      setActiveIndex(-1)
+      try {
+        const res = await searchTags(trimmed, controller?.signal)
+        if (seq !== searchSeqRef.current || controller?.signal.aborted) return
+        if (expectedNorm !== normalizePublishTagKey(latestQueryRef.current)) return
+        setOptions(res)
+        setSettledQuery(expectedNorm)
+        setActiveIndex(-1)
+        setFeedback('')
+      } catch (err) {
+        if (seq !== searchSeqRef.current || controller?.signal.aborted) return
+        if ((err as { name?: string })?.name === 'AbortError') return
+        if (expectedNorm !== normalizePublishTagKey(latestQueryRef.current)) return
+        setOptions([])
+        setSettledQuery(null)
+        setActiveIndex(-1)
+        setFeedback('')
+        setSearchError((err as Error)?.message || 'FoodTalks 标签库暂不可用，请稍后重试')
+      } finally {
+        if (seq === searchSeqRef.current) setSearching(false)
+      }
+    },
+    [clearDebounce, searchTags],
+  )
+
+  const scheduleSearch = useCallback(
+    (rawQuery: string, delayMs: number) => {
+      clearDebounce()
+      abortRef.current?.abort()
+      searchSeqRef.current++
+      setSearching(true)
+      setSearchError('')
+      setSettledQuery(null)
+      setOptions([])
+      setActiveIndex(-1)
+      if (delayMs <= 0) {
+        void runSearch(rawQuery)
+        return
+      }
+      debounceTimerRef.current = window.setTimeout(() => {
+        debounceTimerRef.current = null
+        void runSearch(rawQuery)
+      }, delayMs)
+    },
+    [clearDebounce, runSearch],
+  )
+
+  // 打开下拉时立即按当前输入拉一次候选；关闭时中止请求并重置状态，避免残留旧结果与旧输入。
+  useEffect(() => {
+    if (!open) {
+      clearDebounce()
+      abortRef.current?.abort()
+      abortRef.current = null
+      searchSeqRef.current++
+      latestQueryRef.current = ''
+      setQuery('')
+      setSettledQuery(null)
+      setOptions([])
+      setSearching(false)
+      setSearchError('')
+      setFeedback('')
+      setActiveIndex(-1)
+      return
+    }
+    scheduleSearch(latestQueryRef.current, 0)
+  }, [open, clearDebounce, scheduleSearch])
+
+  useEffect(
+    () => () => {
+      clearDebounce()
+      abortRef.current?.abort()
+    },
+    [clearDebounce],
+  )
+
+  // 点击外部收起悬浮候选下拉，不误关发布确认主弹窗。
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null
+      if (fieldRef.current?.contains(target) || dropdownRef.current?.contains(target)) return
+      onOpenChange(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [open, onOpenChange])
+
+  // 手机端软键盘弹出或可视高度收缩时，把完整标签输入区滚进抽屉正文可视区（底部留 10px，避免下边框被底栏压住）。
+  const scrollFieldIntoView = useCallback(() => {
+    if (!mobile) return
+    const field = fieldRef.current
+    if (!field) return
+    let scroller: HTMLElement | null = field.parentElement
+    while (scroller) {
+      const oy = window.getComputedStyle(scroller).overflowY
+      if ((oy === 'auto' || oy === 'scroll') && scroller.scrollHeight > scroller.clientHeight) break
+      scroller = scroller.parentElement
+    }
+    if (!scroller) {
+      field.scrollIntoView?.({ block: 'nearest' })
+      return
+    }
+    const sRect = scroller.getBoundingClientRect()
+    const fRect = field.getBoundingClientRect()
+    const pad = 10
+    if (fRect.bottom > sRect.bottom - pad) {
+      scroller.scrollTop += Math.ceil(fRect.bottom - (sRect.bottom - pad))
+    } else if (fRect.top < sRect.top + pad) {
+      scroller.scrollTop -= Math.ceil(sRect.top + pad - fRect.top)
+    }
+  }, [mobile])
+
+  // 悬浮定位（Portal 到 body，绝不撑高弹窗或裁切下方责任编辑；手机端优先向上展开并随可视高度变化自动滚入输入框、收紧菜单高度）。
+  useLayoutEffect(() => {
+    if (!open) return
+    const reference = fieldRef.current
+    const floating = dropdownRef.current
+    if (!reference || !floating) return
+    let alive = true
+    let rafId: number | null = null
+    const computePadding = () => {
+      const vv = window.visualViewport
+      let topInset = vv ? Math.max(8, Math.round(vv.offsetTop) + 8) : 8
+      const keyboardInset = vv ? Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop)) : 0
+      let bottomBase = 12
+      if (mobile) {
+        const drawerWrap = reference.closest('.lark-drawer__content__wrapper')
+        const drawerFoot = drawerWrap?.querySelector<HTMLElement>('.lark-drawer__footer')
+        const footH = drawerFoot ? Math.round(drawerFoot.getBoundingClientRect().height) : 68
+        bottomBase = Math.max(76, footH + 10)
+        const drawerHead = drawerWrap?.querySelector<HTMLElement>('.lark-drawer__header')
+        if (drawerHead) {
+          const headBottom = Math.round(drawerHead.getBoundingClientRect().bottom)
+          const refTop = Math.round(reference.getBoundingClientRect().top)
+          if (refTop - headBottom >= 120) {
+            topInset = Math.max(topInset, headBottom + 4)
+          }
+        }
+      }
+      return { top: topInset, left: 8, right: 8, bottom: bottomBase + keyboardInset }
+    }
+    const update = () => {
+      const padding = computePadding()
+      void computePosition(reference, floating, {
+        placement: mobile ? 'top-start' : 'bottom-start',
+        strategy: 'fixed',
+        middleware: [
+          offset(4),
+          flip({ padding, fallbackPlacements: mobile ? ['bottom-start'] : ['top-start'] }),
+          shift({ padding }),
+          sizeMiddleware({
+            padding,
+            apply({ availableHeight, rects }) {
+              if (!alive) return
+              const maxH = Math.max(64, Math.min(mobile ? 216 : 240, Math.floor(availableHeight)))
+              floating.style.setProperty('--ed-tag-drop-max-h', `${maxH}px`)
+              floating.style.width = `${Math.round(rects.reference.width)}px`
+            },
+          }),
+        ],
+      }).then(({ x, y }) => {
+        if (!alive) return
+        setPopupStyle({ left: Math.round(x), top: Math.round(y), visibility: 'visible' })
+      })
+    }
+    const handleViewportChange = () => {
+      if (!alive) return
+      if (mobile) scrollFieldIntoView()
+      update()
+      if (rafId !== null) window.cancelAnimationFrame(rafId)
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null
+        if (!alive) return
+        if (mobile) scrollFieldIntoView()
+        update()
+      })
+    }
+    if (mobile) scrollFieldIntoView()
+    const stop = autoUpdate(reference, floating, update)
+    const vv = window.visualViewport
+    window.addEventListener('resize', handleViewportChange)
+    vv?.addEventListener('resize', handleViewportChange)
+    vv?.addEventListener('scroll', handleViewportChange)
+    return () => {
+      alive = false
+      if (rafId !== null) window.cancelAnimationFrame(rafId)
+      stop()
+      window.removeEventListener('resize', handleViewportChange)
+      vv?.removeEventListener('resize', handleViewportChange)
+      vv?.removeEventListener('scroll', handleViewportChange)
+    }
+  }, [open, mobile, scrollFieldIntoView, tags.length, options.length, feedback, searchError])
+
+  // 方向键切换高亮项时自动把当前项滚进列表可视区，同时保持搜索框焦点。
+  useEffect(() => {
+    if (!open || activeIndex < 0) return
+    const wrap = listWrapRef.current
+    const item = itemRefs.current[activeIndex]
+    if (!wrap || !item) return
+    const itemTop = item.offsetTop
+    const itemBottom = itemTop + item.offsetHeight
+    const viewTop = wrap.scrollTop
+    const viewBottom = viewTop + wrap.clientHeight
+    if (itemTop < viewTop) {
+      wrap.scrollTop = itemTop
+    } else if (itemBottom > viewBottom) {
+      wrap.scrollTop = itemBottom - wrap.clientHeight
+    }
+  }, [open, activeIndex])
+
+  const focusSearchInput = () => {
+    const inputEl = fieldRef.current?.querySelector<HTMLInputElement>('input')
+    inputEl?.focus()
+  }
+
+  const removeTag = (target: string) => {
+    const key = normalizePublishTagKey(target)
+    if (lockedKeys.has(key)) return
+    onChange(mergeLockedPublishTags(lockedTags, tags.filter(t => normalizePublishTagKey(t) !== key)))
+    setFeedback('')
+  }
+
+  const addTag = (name: string) => {
+    const key = normalizePublishTagKey(name)
+    if (!key) return
+    if (selectedKeys.has(key)) {
+      setFeedback(`「${name}」已在当前标签中`)
+      return
+    }
+    if (tags.length >= MAX_PUBLISH_TAGS) {
+      setFeedback(`最多选 ${MAX_PUBLISH_TAGS} 个标签，请先移除一个再添加`)
+      return
+    }
+    const next = mergeLockedPublishTags(lockedTags, [...tags, name])
+    onChange(next)
+    setFeedback('')
+    latestQueryRef.current = ''
+    setQuery('')
+    setActiveIndex(-1)
+    if (next.length >= MAX_PUBLISH_TAGS) {
+      onOpenChange(false)
+    } else if (open) {
+      scheduleSearch('', 0)
+    }
+  }
+
+  const handleCandidateClick = (name: string) => {
+    const key = normalizePublishTagKey(name)
+    if (!key) return
+    if (lockedKeys.has(key)) {
+      setFeedback(`「${name}」为本文自动附带标签，不可移除`)
+      return
+    }
+    if (selectedKeys.has(key)) {
+      removeTag(name)
+      return
+    }
+    addTag(name)
+  }
+
+  const handleQueryChange = (val: string) => {
+    latestQueryRef.current = val
+    setQuery(val)
+    setFeedback('')
+    if (mobile) {
+      requestAnimationFrame(() => scrollFieldIntoView())
+    }
+    if (!open) {
+      onOpenChange(true)
+      return
+    }
+    scheduleSearch(val, 160)
+  }
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (composingRef.current || event.nativeEvent.isComposing || event.keyCode === 229) return
+
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      if (!open) {
+        onOpenChange(true)
+        return
+      }
+      if (!resultsCurrent || options.length === 0) return
+      setActiveIndex(prev => (prev + 1) % options.length)
+      return
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      if (!open || !resultsCurrent || options.length === 0) return
+      setActiveIndex(prev => (prev <= 0 ? options.length - 1 : prev - 1))
+      return
+    }
+    if (event.key !== 'Enter') return
+    event.preventDefault()
+
+    const trimmed = query.trim()
+    const norm = normalizePublishTagKey(trimmed)
+
+    // 新输入仍在防抖或请求在途时，绝不使用旧候选或旧高亮索引提交；立即发起当前查询并提示等待。
+    if (!open) {
+      onOpenChange(true)
+      return
+    }
+    if (!resultsCurrent) {
+      if (debounceTimerRef.current !== null) {
+        void runSearch(trimmed)
+      }
+      setFeedback('正在查询 FoodTalks 标签库，请稍候从候选列表选择')
+      return
+    }
+
+    // 方向键已选中当前有效候选：按回车只做添加，绝不误删已选标签。
+    if (activeIndex >= 0 && activeIndex < options.length) {
+      addTag(options[activeIndex].name)
+      return
+    }
+    if (!trimmed) return
+
+    if (selectedKeys.has(norm)) {
+      setFeedback(`「${trimmed}」已在当前标签中`)
+      return
+    }
+    const exact = options.find(opt => normalizePublishTagKey(opt.name) === norm)
+    if (exact) {
+      addTag(exact.name)
+      return
+    }
+    if (searchError) {
+      setFeedback(searchError)
+      return
+    }
+    setFeedback(
+      options.length > 0
+        ? `「${trimmed}」不在 FoodTalks 标签库中，不会新建标签，请从下方已有标签选择`
+        : `标签库中没有「${trimmed}」，发布时不会新建标签`,
+    )
+  }
+
+  const handleInputFocus = () => {
+    setFocused(true)
+    if (!open) onOpenChange(true)
+    if (mobile) {
+      requestAnimationFrame(() => scrollFieldIntoView())
+    }
+  }
+
+  const placeholder =
+    tags.length === 0
+      ? '无标签，输入搜索已有标签'
+      : atLimit
+        ? '已满 3 个，请先移除一个'
+        : '搜索添加标签'
+
+  const dropdownNode =
+    open &&
+    createPortal(
+      <div
+        ref={dropdownRef}
+        className="ed-pub-tag-dropdown"
+        style={popupStyle}
+        onMouseDown={e => {
+          // 保持输入框焦点，滚列表或点选项不触发输入框失焦闪退
+          e.preventDefault()
+        }}
+      >
+        {feedback && (
+          <div className="ed-pub-tag-feedback" role="status">
+            {feedback}
+          </div>
+        )}
+        <div className="ed-pub-tag-list-wrap" ref={listWrapRef}>
+          {searching ? (
+            <div className="ed-pub-tag-state">
+              <Loading size="sm" direction="horizontal" tip="正在查询标签库" />
+            </div>
+          ) : searchError ? (
+            <div className="ed-pub-tag-state ed-pub-tag-state--error">
+              <span>{searchError}</span>
+              <Button variant="outlined" size="xs" onClick={() => void runSearch(query)}>
+                重试
+              </Button>
+            </div>
+          ) : resultsCurrent && options.length > 0 ? (
+            <List className="ed-pub-tag-list" role="listbox" aria-label="FoodTalks 可选标签">
+              {options.map((opt, idx) => {
+                const key = normalizePublishTagKey(opt.name)
+                const selected = selectedKeys.has(key)
+                const locked = lockedKeys.has(key)
+                const disabled = locked || (!selected && atLimit)
+                return (
+                  <div
+                    key={opt.id}
+                    ref={el => {
+                      itemRefs.current[idx] = el
+                    }}
+                  >
+                    <ListItem
+                      role="option"
+                      aria-selected={selected}
+                      aria-disabled={disabled || undefined}
+                      title={opt.name}
+                      description={locked ? '本文自动附带，不可移除' : undefined}
+                      selected={selected}
+                      active={idx === activeIndex}
+                      disabled={disabled}
+                      onClick={() => handleCandidateClick(opt.name)}
+                    />
+                  </div>
+                )
+              })}
+            </List>
+          ) : (
+            <ListEmpty className="ed-pub-tag-empty-list">
+              {query.trim()
+                ? `标签库中没有匹配「${query.trim()}」的标签，发布时不会新建标签`
+                : '暂无可选标签，可输入关键词检索'}
+            </ListEmpty>
+          )}
+        </div>
+        <div className="ed-pub-tag-hint">
+          最多 {MAX_PUBLISH_TAGS} 个，仅支持选择 FoodTalks 标签库已有标签
+        </div>
+      </div>,
+      document.body,
+    )
+
+  return (
+    <div className="ed-pub-tag-editor">
+      <div
+        ref={fieldRef}
+        className={focused || open ? 'ed-pub-tag-field is-focused' : 'ed-pub-tag-field'}
+        onMouseDown={e => {
+          if ((e.target as HTMLElement).closest('.lark-tag__close-icon')) return
+          if (!open) onOpenChange(true)
+          if ((e.target as HTMLElement).tagName !== 'INPUT') {
+            e.preventDefault()
+            focusSearchInput()
+          }
+        }}
+      >
+        <div className="ed-pub-tag-chips">
+          {tags.map(tag => {
+            const isLocked = lockedKeys.has(normalizePublishTagKey(tag))
+            return (
+              <Tag
+                key={tag}
+                size="sm"
+                closable={!isLocked}
+                className="ed-pub-tag-chip"
+                title={isLocked ? `${tag}（本文自动附带，不可移除）` : tag}
+                onClose={
+                  isLocked
+                    ? undefined
+                    : e => {
+                        e.stopPropagation()
+                        removeTag(tag)
+                      }
+                }
+              >
+                {tag}
+              </Tag>
+            )
+          })}
+          <Input
+            size="sm"
+            className="ed-pub-tag-inline-input"
+            value={query}
+            onChange={handleQueryChange}
+            onCompositionStart={() => {
+              composingRef.current = true
+            }}
+            onCompositionEnd={() => {
+              composingRef.current = false
+            }}
+            onKeyDown={handleKeyDown}
+            onClick={() => {
+              if (!open) onOpenChange(true)
+            }}
+            onFocus={handleInputFocus}
+            onBlur={() => setFocused(false)}
+            placeholder={placeholder}
+            aria-label="搜索 FoodTalks 已有标签"
+            aria-expanded={open}
+            autoComplete="off"
+          />
+        </div>
+        <span className="ed-pub-tag-counter" aria-label={`已选 ${tags.length} 个，最多 ${MAX_PUBLISH_TAGS} 个`}>
+          {tags.length}/{MAX_PUBLISH_TAGS}
+        </span>
+      </div>
+      {dropdownNode}
+    </div>
   )
 }
 
@@ -37,13 +725,25 @@ function PublishConfirmModal({
   publish,
   meta,
   strategy,
+  mobile = false,
 }: {
   publish: SitePublishController
   meta: SiteMeta
   strategy: SiteStrategy
+  mobile?: boolean
 }) {
+  const [coverMenuOpen, setCoverMenuOpen] = useState(false)
   const [pickingCover, setPickingCover] = useState(false)
+  const [tagPickerOpen, setTagPickerOpen] = useState(false)
+  const [failedCoverUrl, setFailedCoverUrl] = useState('')
+  const coverSlotRef = useRef<HTMLDivElement>(null)
+  const coverMobileBarRef = useRef<HTMLDivElement>(null)
+  const submitOutcomeRef = useRef<HTMLDivElement>(null)
+  const hoverCloseTimerRef = useRef<number | null>(null)
+
   const precheck = publish.precheck
+  const submitOutcome = publish.publishSubmitOutcome ?? null
+  const needsReconciliation = submitOutcome?.kind === 'reconciliation'
   const categories = publish.metaInfo?.categories?.length ? publish.metaInfo.categories : FALLBACK_CATEGORIES
   const candidates = publish.candidateImages
   const selectedIndex = candidates.findIndex(url => url === publish.coverUrl)
@@ -52,6 +752,7 @@ function PublishConfirmModal({
   const sourceTrimmed = publish.sourceName.trim()
   const missingCover = !coverTrimmed
   const missingRepostSource = strategy === 'repost' && !sourceTrimmed
+  const coverBroken = Boolean(coverTrimmed) && failedCoverUrl === coverTrimmed
 
   // 当用户在弹窗里现场补齐封面或来源出处时，实时消除预检阶段对应的缺失阻断提示，无需关窗重开。
   const serverBlockers = (precheck?.blockers || []).filter(msg => {
@@ -67,149 +768,482 @@ function PublishConfirmModal({
 
   const warnings = precheck?.warnings || []
   const unresolvedProofread = precheck?.unresolved_proofread || 0
+  const warningItems = [
+    ...(unresolvedProofread > 0 ? [`还有 ${unresolvedProofread} 处 AI 校对错字提醒未改正，确认无误可直接发布`] : []),
+    ...warnings,
+  ]
   const publisher = precheck?.publisher || publish.metaInfo?.publisher || publish.reprint?.publisher
   const canConfirm = liveBlockers.length === 0 && !!publisher?.name && !publish.coverUploading
-  const tags = (precheck?.resolved_tags?.length ? precheck.resolved_tags : meta.tags).filter(
-    t => t && !['标签1', '标签2', '标签3'].includes(t),
-  )
+
+  // 严格保留预检明确返回空数组时不回填编辑页无效候选词的语义；用户就地修改后优先显示最新编辑值，且保留后端声明的自动附带标签。
+  const lockedTags = sanitizePublishTags(publish.lockedPublishTags ?? precheck?.locked_tags ?? [])
+  const rawTags = publish.publishTags ?? precheck?.resolved_tags ?? meta.tags
+  const tags = mergeLockedPublishTags(lockedTags, rawTags)
+
+  const clearHoverTimer = useCallback(() => {
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current)
+      hoverCloseTimerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => () => clearHoverTimer(), [clearHoverTimer])
+
+  // 提交失败或出现待核对状态时把持久提示滚入视野，避免窄屏滚在下方漏看说明。
+  useEffect(() => {
+    if (!submitOutcome) return
+    submitOutcomeRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+  }, [submitOutcome])
+
+  // 点封面菜单外部只收起封面菜单，不误关主确认面板。
+  useEffect(() => {
+    if (!coverMenuOpen) return
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null
+      if (coverSlotRef.current?.contains(target) || coverMobileBarRef.current?.contains(target)) return
+      clearHoverTimer()
+      setCoverMenuOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [coverMenuOpen, clearHoverTimer])
+
+  // 子弹层/选图/标签检索打开时，按 Esc 只收起当前子弹层，不误关发布确认主弹窗。
+  useEffect(() => {
+    if (!coverMenuOpen && !pickingCover && !tagPickerOpen) return
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (tagPickerOpen) {
+        setTagPickerOpen(false)
+      } else if (coverMenuOpen) {
+        clearHoverTimer()
+        setCoverMenuOpen(false)
+      } else if (pickingCover) {
+        setPickingCover(false)
+      }
+    }
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => document.removeEventListener('keydown', onKeyDown, true)
+  }, [coverMenuOpen, pickingCover, tagPickerOpen, clearHoverTimer])
 
   const handleUploadCover = async (files: File[]) => {
     const file = files[0]
     if (!file) return
-    await publish.uploadCoverFile(file)
+    clearHoverTimer()
+    setCoverMenuOpen(false)
     setPickingCover(false)
+    setFailedCoverUrl('')
+    await publish.uploadCoverFile(file)
+  }
+
+  const handleCoverMouseEnter = () => {
+    if (mobile || pickingCover) return
+    clearHoverTimer()
+    setCoverMenuOpen(true)
+  }
+
+  const handleCoverMouseLeave = () => {
+    if (mobile) return
+    clearHoverTimer()
+    hoverCloseTimerRef.current = window.setTimeout(() => {
+      hoverCloseTimerRef.current = null
+      setCoverMenuOpen(false)
+    }, 120)
+  }
+
+  const handleCoverFocus = () => {
+    if (mobile || pickingCover) return
+    clearHoverTimer()
+    setCoverMenuOpen(true)
+  }
+
+  const handleCoverBlur = (event: FocusEvent<HTMLDivElement>) => {
+    if (mobile) return
+    const next = event.relatedTarget as Node | null
+    if (!next && document.activeElement === event.currentTarget) return
+    if (next && event.currentTarget.contains(next)) return
+    clearHoverTimer()
+    setCoverMenuOpen(false)
+  }
+
+  const handleCoverKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      clearHoverTimer()
+      if (pickingCover) {
+        setPickingCover(false)
+      } else {
+        setCoverMenuOpen(v => !v)
+      }
+    }
+  }
+
+  const openCoverPicker = () => {
+    clearHoverTimer()
+    setCoverMenuOpen(false)
+    setPickingCover(true)
+  }
+
+  const showDesktopOverlay = !mobile && coverMenuOpen && !pickingCover
+  const showMobileBar = mobile && coverMenuOpen && !pickingCover
+
+  const reconciliationBody = submitOutcome && needsReconciliation && (
+    <div className={mobile ? 'ed-pub-body ed-pub-body--mobile' : 'ed-pub-body'}>
+      <div className={mobile ? 'ed-pub-hero ed-pub-hero--mobile' : 'ed-pub-hero'}>
+        <div className="ed-pub-cover-slot ed-pub-cover-slot--readonly">
+          <CoverFrame
+            src={coverTrimmed}
+            broken={coverBroken}
+            missing={missingCover}
+            uploading={false}
+            active={false}
+            onError={() => setFailedCoverUrl(coverTrimmed)}
+          />
+        </div>
+        <div className="ed-pub-hero-title-wrap">
+          <div
+            className={meta.title ? 'ed-pub-title' : 'ed-pub-title ed-pub-title--empty'}
+            title={meta.title || undefined}
+          >
+            {meta.title || '未填写标题'}
+          </div>
+        </div>
+      </div>
+
+      <div ref={submitOutcomeRef} className="ed-pub-alerts">
+        <Notice type="warning" className="ed-pub-notice" title="发布结果待核实">
+          <div className="ed-pub-outcome-detail">{submitOutcome.message}</div>
+        </Notice>
+      </div>
+
+      <div className="ed-pub-meta ed-pub-reconcile-meta">
+        {submitOutcome.foodtalksNewsId && submitOutcome.foodtalksNewsId > 0 ? (
+          <div className="ed-pub-meta-row">
+            <span className="ed-pub-meta-label">稿件编号</span>
+            <span className="ed-pub-meta-value ed-pub-reconcile-code">#{submitOutcome.foodtalksNewsId}</span>
+          </div>
+        ) : null}
+        {submitOutcome.jobId && submitOutcome.jobId > 0 ? (
+          <div className="ed-pub-meta-row">
+            <span className="ed-pub-meta-label">任务编号</span>
+            <span className="ed-pub-meta-value ed-pub-reconcile-code">#{submitOutcome.jobId}</span>
+          </div>
+        ) : null}
+        <div className="ed-pub-meta-row">
+          <span className="ed-pub-meta-label">操作建议</span>
+          <span className="ed-pub-meta-value">先到 FoodTalks 后台查看状态，确认结果前勿重复提交</span>
+        </div>
+      </div>
+    </div>
+  )
+
+  const body = reconciliationBody || (
+    <div className={mobile ? 'ed-pub-body ed-pub-body--mobile' : 'ed-pub-body'}>
+      <div className={mobile ? 'ed-pub-hero ed-pub-hero--mobile' : 'ed-pub-hero'}>
+        <div
+          ref={coverSlotRef}
+          className={showDesktopOverlay || showMobileBar ? 'ed-pub-cover-slot is-open' : 'ed-pub-cover-slot'}
+          tabIndex={mobile ? undefined : 0}
+          aria-label={mobile ? undefined : '文章封面，移入或聚焦可更换封面或上传文件'}
+          onMouseEnter={handleCoverMouseEnter}
+          onMouseLeave={handleCoverMouseLeave}
+          onFocus={handleCoverFocus}
+          onBlur={handleCoverBlur}
+          onKeyDown={mobile ? undefined : handleCoverKeyDown}
+        >
+          <CoverFrame
+            src={coverTrimmed}
+            broken={coverBroken}
+            missing={missingCover}
+            uploading={publish.coverUploading}
+            active={showDesktopOverlay || showMobileBar || pickingCover}
+            onError={() => setFailedCoverUrl(coverTrimmed)}
+          />
+          {!mobile && (
+            <div
+              className="ed-pub-cover-overlay"
+              hidden={!showDesktopOverlay}
+              aria-hidden={!showDesktopOverlay}
+              role="group"
+              aria-label="封面操作"
+            >
+              <Button
+                variant="outlined"
+                size="xs"
+                icon={<Icons.Image />}
+                className="ed-pub-cover-overlay-btn"
+                onClick={openCoverPicker}
+              >
+                更换封面
+              </Button>
+              <Upload accept="image/*" onSelect={files => void handleUploadCover(files)}>
+                <Button
+                  variant="outlined"
+                  size="xs"
+                  icon={<Icons.Upload />}
+                  className="ed-pub-cover-overlay-btn"
+                  loading={publish.coverUploading}
+                >
+                  上传文件
+                </Button>
+              </Upload>
+            </div>
+          )}
+          {mobile && (
+            <Button
+              variant="outlined"
+              size="xs"
+              shape="square"
+              tooltip={false}
+              icon={<Icons.Edit />}
+              className="ed-pub-cover-mobile-btn"
+              aria-label="修改封面"
+              aria-expanded={showMobileBar || pickingCover}
+              onClick={() => {
+                if (pickingCover) {
+                  setPickingCover(false)
+                  setCoverMenuOpen(false)
+                } else {
+                  setCoverMenuOpen(v => !v)
+                }
+              }}
+            />
+          )}
+        </div>
+
+        <div className="ed-pub-hero-title-wrap">
+          <div
+            className={meta.title ? 'ed-pub-title' : 'ed-pub-title ed-pub-title--empty'}
+            title={meta.title || undefined}
+          >
+            {meta.title || '未填写标题'}
+          </div>
+        </div>
+      </div>
+
+      {mobile && (
+        <div
+          ref={coverMobileBarRef}
+          className="ed-pub-cover-mobile-bar"
+          hidden={!showMobileBar}
+          aria-hidden={!showMobileBar}
+          role="group"
+          aria-label="封面操作"
+        >
+          <Button variant="outlined" size="sm" icon={<Icons.Image />} onClick={openCoverPicker}>
+            更换封面
+          </Button>
+          <Upload accept="image/*" onSelect={files => void handleUploadCover(files)}>
+            <Button variant="outlined" size="sm" icon={<Icons.Upload />} loading={publish.coverUploading}>
+              上传文件
+            </Button>
+          </Upload>
+        </div>
+      )}
+
+      {pickingCover && (
+        <div className="ed-pub-cover-picker" role="region" aria-label="从正文选择封面">
+          <div className="ed-pub-cover-picker-head">
+            <span className="ed-pub-cover-picker-title">从正文选择封面</span>
+            <div className="ed-pub-cover-picker-actions">
+              <Upload accept="image/*" onSelect={files => void handleUploadCover(files)}>
+                <Button variant="outlined" size="xs" icon={<Icons.Upload />} loading={publish.coverUploading}>
+                  上传文件
+                </Button>
+              </Upload>
+              <Button variant="outlined" size="xs" onClick={() => setPickingCover(false)}>
+                收起
+              </Button>
+            </div>
+          </div>
+          {candidates.length ? (
+            <RadioCardGroup
+              className="ed-pub-cover-grid"
+              columns={3}
+              value={selectedIndex >= 0 ? String(selectedIndex) : undefined}
+              options={candidates.map((url, i) => ({
+                value: String(i),
+                title: <CandidateThumb url={url} index={i} />,
+              }))}
+              onChange={(value: string) => {
+                const picked = candidates[Number(value)]
+                if (picked) {
+                  setFailedCoverUrl('')
+                  publish.setCoverUrl(picked)
+                  setPickingCover(false)
+                }
+              }}
+            />
+          ) : (
+            <Empty description="正文里没有可选图片，请直接上传文件" />
+          )}
+        </div>
+      )}
+
+      {(submitOutcome || liveBlockers.length > 0 || warningItems.length > 0) && (
+        <div className="ed-pub-alerts">
+          {submitOutcome && (
+            <div ref={submitOutcomeRef}>
+              <Notice type="error" className="ed-pub-notice" title="本次发布未成功">
+                <div className="ed-pub-outcome-detail">{submitOutcome.message}</div>
+              </Notice>
+            </div>
+          )}
+          {liveBlockers.length > 0 && (
+            <Notice type="error" className="ed-pub-notice" title="存在阻断项，暂不可发布">
+              <AlertItems items={liveBlockers} />
+            </Notice>
+          )}
+          {warningItems.length > 0 && (
+            <Notice type="warning" className="ed-pub-notice" title="发布前提醒">
+              <AlertItems items={warningItems} />
+            </Notice>
+          )}
+        </div>
+      )}
+
+      <Form layout="vertical" size="md" className="ed-ft-form ed-pub-form">
+        <div className={mobile ? 'ed-pub-grid ed-pub-grid--mobile' : 'ed-pub-grid'}>
+          <FormItem label="网站分类" required>
+            <Select
+              value={publish.categoryKey}
+              onChange={publish.setCategoryKey}
+              placeholder="选择网站分类"
+              options={categories.map(c => ({ value: c.key, label: c.label }))}
+            />
+          </FormItem>
+          <FormItem
+            label={strategy === 'original' ? '来源出处（选填）' : '来源出处'}
+            required={strategy === 'repost'}
+            error={missingRepostSource ? '转载文章必须填写来源出处' : undefined}
+          >
+            <Input
+              value={publish.sourceName}
+              onChange={publish.setSourceName}
+              placeholder={strategy === 'repost' ? '请输入转载来源出处' : '例如：FBIF食品饮料创新'}
+              autoComplete="off"
+            />
+          </FormItem>
+        </div>
+        <FormItem label="标签" className="ed-pub-tags-item">
+          <PublishTagEditor
+            tags={tags}
+            lockedTags={lockedTags}
+            onChange={next => publish.setPublishTags?.(next)}
+            searchTags={publish.searchPublishTags}
+            open={tagPickerOpen}
+            onOpenChange={setTagPickerOpen}
+            mobile={mobile}
+          />
+        </FormItem>
+      </Form>
+
+      <div className="ed-pub-meta">
+        <div className="ed-pub-meta-row ed-pub-meta-row--center">
+          <span className="ed-pub-meta-label">责任编辑</span>
+          <span className="ed-pub-meta-value">
+            {publisher?.name ? (
+              <EntityTag name={publisher.name} avatar={publisher.avatar_url} kind="person" size="sm" />
+            ) : (
+              <span className="ed-confirm-danger">缺少真实姓名</span>
+            )}
+          </span>
+        </div>
+      </div>
+    </div>
+  )
+
+  if (mobile) {
+    return (
+      <Drawer
+        open
+        placement="bottom"
+        mask
+        closable
+        size={640}
+        className="ed-m-drawer ed-pub-confirm-drawer"
+        style={{ height: 'auto', maxHeight: '86dvh' }}
+        title="发布到 FoodTalks"
+        onClose={publish.closePublishConfirm}
+        footer={
+          <div className="ed-pub-drawer-foot">
+            {needsReconciliation ? (
+              <Button
+                size="lg"
+                variant="outlined"
+                className="ed-pub-drawer-close-only"
+                onClick={publish.closePublishConfirm}
+              >
+                关闭弹窗
+              </Button>
+            ) : (
+              <>
+                <Button
+                  size="lg"
+                  variant="outlined"
+                  className="ed-pub-drawer-cancel"
+                  onClick={publish.closePublishConfirm}
+                  disabled={publish.publishing}
+                >
+                  取消
+                </Button>
+                <Button
+                  size="lg"
+                  variant="filled"
+                  color="primary"
+                  className="ed-pub-drawer-submit"
+                  disabled={!canConfirm}
+                  loading={publish.publishing}
+                  onClick={() => void publish.confirmPublish()}
+                >
+                  确认发布
+                </Button>
+              </>
+            )}
+          </div>
+        }
+      >
+        {body}
+      </Drawer>
+    )
   }
 
   return (
     <Modal
       open
+      width={560}
+      className="ed-pub-confirm-modal"
       title="发布到 FoodTalks"
       onClose={publish.closePublishConfirm}
       footer={
         <div className="ed-modal-foot">
-          <Button variant="outlined" onClick={publish.closePublishConfirm} disabled={publish.publishing}>
-            取消
-          </Button>
-          <Button variant="filled" color="primary" disabled={!canConfirm} loading={publish.publishing} onClick={() => void publish.confirmPublish()}>
-            确认发布
-          </Button>
+          {needsReconciliation ? (
+            <Button variant="outlined" onClick={publish.closePublishConfirm}>
+              关闭弹窗
+            </Button>
+          ) : (
+            <>
+              <Button variant="outlined" onClick={publish.closePublishConfirm} disabled={publish.publishing}>
+                取消
+              </Button>
+              <Button
+                variant="filled"
+                color="primary"
+                disabled={!canConfirm}
+                loading={publish.publishing}
+                onClick={() => void publish.confirmPublish()}
+              >
+                确认发布
+              </Button>
+            </>
+          )}
         </div>
       }
     >
-      <div className="ed-confirm-body">
-        <div className="ed-confirm-hero">
-          {coverTrimmed ? (
-            <img className="ed-confirm-cover" src={coverTrimmed} alt="文章封面" />
-          ) : (
-            <div className="ed-confirm-cover ed-confirm-cover--empty">
-              <Icons.Image />
-            </div>
-          )}
-          <div className="ed-confirm-head-info">
-            <div className="ed-confirm-title">{meta.title || '未填写标题'}</div>
-            <div className="ed-confirm-cover-actions">
-              <Button variant="outlined" size="sm" onClick={() => setPickingCover(v => !v)}>
-                {pickingCover ? '收起封面选择' : '更换封面'}
-              </Button>
-              <Upload accept="image/*" onSelect={files => void handleUploadCover(files)}>
-                <Button variant="outlined" size="sm" icon={<Icons.Upload />} loading={publish.coverUploading}>
-                  上传本地图
-                </Button>
-              </Upload>
-            </div>
-          </div>
-        </div>
-
-        {pickingCover && (
-          <div className="ed-inline-cover-picker">
-            {candidates.length ? (
-              <RadioCardGroup
-                className="ed-cover-grid"
-                columns={3}
-                value={selectedIndex >= 0 ? String(selectedIndex) : undefined}
-                options={candidates.map((url, i) => ({
-                  value: String(i),
-                  title: <img src={url} alt="" loading="lazy" />,
-                }))}
-                onChange={(value: string) => {
-                  const picked = candidates[Number(value)]
-                  if (picked) {
-                    publish.setCoverUrl(picked)
-                    setPickingCover(false)
-                  }
-                }}
-              />
-            ) : (
-              <Empty description="正文里没有可选图片，请直接上传本地图" />
-            )}
-          </div>
-        )}
-
-        <Form layout="vertical" className="ed-ft-form ed-confirm-form">
-          <div className="ed-confirm-grid">
-            <FormItem label="网站分类" required>
-              <Select
-                value={publish.categoryKey}
-                onChange={publish.setCategoryKey}
-                placeholder="选择网站分类"
-                options={categories.map(c => ({ value: c.key, label: c.label }))}
-              />
-            </FormItem>
-            <FormItem
-              label={strategy === 'original' ? '来源出处（选填）' : '来源出处'}
-              required={strategy === 'repost'}
-              error={missingRepostSource ? '转载文章必须填写来源出处' : undefined}
-            >
-              <Input
-                value={publish.sourceName}
-                onChange={publish.setSourceName}
-                placeholder={strategy === 'repost' ? '请输入转载来源出处' : '例如：FBIF食品饮料创新'}
-                autoComplete="off"
-              />
-            </FormItem>
-          </div>
-        </Form>
-
-        <div className="ed-confirm-rows">
-          <div className="ed-confirm-row">
-            <span className="ed-confirm-label">标签</span>
-            <span className="ed-confirm-value ed-confirm-tags">
-              {tags.length ? tags.map(t => <Tag key={t} size="sm">{t}</Tag>) : <span className="ed-confirm-muted">无标签</span>}
-            </span>
-          </div>
-          <div className="ed-confirm-row">
-            <span className="ed-confirm-label">责任编辑</span>
-            <span className="ed-confirm-value">
-              {publisher?.name ? (
-                <EntityTag name={publisher.name} avatar={publisher.avatar_url} kind="person" size="sm" />
-              ) : (
-                <span className="ed-confirm-danger">缺少真实姓名</span>
-              )}
-            </span>
-          </div>
-        </div>
-
-        {liveBlockers.length > 0 && (
-          <Notice type="error" title="存在阻断项，暂不可发布">
-            <ul className="ed-confirm-list">
-              {liveBlockers.map((item, i) => (
-                <li key={i}>{item}</li>
-              ))}
-            </ul>
-          </Notice>
-        )}
-
-        {(warnings.length > 0 || unresolvedProofread > 0) && (
-          <Notice type="warning" title="发布前提醒">
-            <ul className="ed-confirm-list">
-              {unresolvedProofread > 0 && <li>还有 {unresolvedProofread} 处 AI 校对错字提醒未改正，确认无误可直接发布</li>}
-              {warnings.map((item, i) => (
-                <li key={i}>{item}</li>
-              ))}
-            </ul>
-          </Notice>
-        )}
-      </div>
+      {body}
     </Modal>
   )
 }

@@ -3,7 +3,7 @@ import { Button, Card, Collapse, Icons, ListItem, Loading, Notice, Tag } from 'l
 import type { CheckIssue, CheckState } from './kernel'
 
 export interface CheckCardActions {
-  retry(): void
+  retry?(): void
   fixAll(): void
   fix(index: number): void
   undo(index: number): void
@@ -33,16 +33,17 @@ export function CheckCard({
   if (hideWhenClean && !working && check.status !== 'failed' && !hasFindings) {
     return null
   }
-  const clean = check.status === 'done' && !check.fixes.length && !check.issues.length
-  const showHead = !hideTitle || working || check.status === 'failed' || clean || (!working && check.openCount > 1)
+  const clean = check.status === 'done' && !hasFindings
+  const retry = check.status === 'failed' && actions.retry
+  const showHead = !hideTitle || working || retry || clean || (!working && check.openCount > 1)
   return (
     <Card className="ed-check" role="region" aria-label="AI 校对" aria-live="polite">
       {showHead && (
         <div className="ed-card-head">
           {!hideTitle && <span className="ed-card-title">AI 校对</span>}
           {working && <Loading size="sm" direction="horizontal" tip={check.status === 'verifying' ? '正在复核改法' : '正在通读全文，约 3 分钟'} />}
-          {check.status === 'failed' && (
-            <Button size="sm" variant="outlined" onClick={actions.retry}>
+          {retry && (
+            <Button size="sm" variant="outlined" onClick={retry}>
               重试
             </Button>
           )}

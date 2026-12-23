@@ -194,10 +194,14 @@ func (p *publishPipeline) precheckManualPublish(ctx context.Context, req siteEdi
 					}
 				}
 			}
-			for _, nt := range p.siteNewsTagsFor(ctx, tmpJob) {
+			resolvedTags, lockedTags := p.resolveSiteNewsTags(ctx, tmpJob)
+			for _, nt := range resolvedTags {
 				if name := strings.TrimSpace(nt.TagName); name != "" {
 					resp.ResolvedTags = append(resp.ResolvedTags, name)
 				}
+			}
+			if len(lockedTags) > 0 {
+				resp.LockedTags = lockedTags
 			}
 		}
 	} else {

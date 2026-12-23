@@ -127,6 +127,31 @@ func TestFoodTalksPublishCapabilityFailClosed(t *testing.T) {
 	}
 }
 
+func TestSiteEditorPrecheckHonorsRemovedTags(t *testing.T) {
+	env := opsReprintEnv(t, riskcheck.LevelPass)
+	job := opsSubmitReprint(t, env)
+	_, err := env.store.Update(job.ID, func(j *publishJob) { j.Tags = []string{"饮品"} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.ft.intercept = func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != "/basic/tag/page" {
+			return false
+		}
+		_, _ = io.WriteString(w, `{"code":0,"data":{"records":[{"id":12,"name":"饮品","tagTypeId":6}]}}`)
+		return true
+	}
+	for _, tc := range []struct{ tags, want []string }{
+		{nil, []string{"饮品"}},
+		{[]string{}, []string{}},
+	} {
+		pre, status, err := env.pipeline.precheckReprintEditor(t.Context(), job.ID, siteEditorDraftPayload{Tags: tc.tags}, authUser{Name: "测试编辑"})
+		if err != nil || status != http.StatusOK || !slices.Equal(pre.ResolvedTags, tc.want) {
+			t.Fatalf("提交标签 %#v，期望 %#v，实际 %#v（%d %v）", tc.tags, tc.want, pre.ResolvedTags, status, err)
+		}
+	}
+}
+
 func TestSiteEditorReprintEditLockPublishAndWebhook(t *testing.T) {
 	t.Setenv("FOODTALKS_PUBLISH_OPEN_IDS", "ou_reviewer_002")
 	t.Setenv(publishSyncServiceTokenEnv, "sync-secret-reprint-test")
@@ -935,5 +960,252 @@ func TestSiteEditorReprintReturnsBlocksAndProvenanceForAccountSwitch(t *testing.
 	}
 	if got.OriginalSourceURL != "https://mp.weixin.qq.com/s/orig-source" || got.OriginalTitle != "原稿真标题" || got.SourceDigest != "微信原摘要" {
 		t.Fatalf("unexpected source metadata: url=%q title=%q digest=%q", got.OriginalSourceURL, got.OriginalTitle, got.SourceDigest)
+	}
+}
+
+func TestSiteEditorSearchTagsReadOnlyAndFiltered(t *testing.T) {
+	t.Setenv("FOODTALKS_PUBLISH_OPEN_IDS", "ou_editor_003")
+
+	auth, _ := newSiteEditorAuthFixture(t)
+	env := newPublishTestEnv(t)
+	allTags := []foodtalks.Tag{
+		{ID: 101, Name: "新茶饮"},
+		{ID: 102, Name: "茶饮"},
+		{ID: 103, Name: " 茶 饮 "},        // 规范化重名去重
+		{ID: 104, Name: "食品新闻"},         // 栏目名黑名单过滤
+		{ID: 105, Name: "FBIF2026参展企业"}, // 活动名黑名单过滤
+		{ID: 106, Name: "茶饮包装"},
+		{ID: 107, Name: "袋泡茶饮品"},
+		{ID: 108, Name: "包装设计"},
+	}
+	ftStub := &newsTagStub{
+		byKeyword: map[string][]foodtalks.Tag{
+			"":   allTags,
+			"茶饮": allTags,
+		},
+	}
+	env.pipeline.foodTalks = func() (foodTalksAPI, error) { return ftStub, nil }
+
+	mux := http.NewServeMux()
+	registerPublishRoutes(mux, env.pipeline, auth)
+
+	// 无权限用户 fail-closed 拦截
+	unauthRec := doSiteEditorReq(t, mux, http.MethodGet, "/api/foodtalks/publish/tags?q=茶", "", nil)
+	if unauthRec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth status=%d, want 401", unauthRec.Code)
+	}
+	forbidRec := doSiteEditorReq(t, mux, http.MethodGet, "/api/foodtalks/publish/tags?q=茶", "feishu:fbif:ou_ordinary", nil)
+	if forbidRec.Code != http.StatusForbidden {
+		t.Fatalf("ordinary user status=%d, want 403", forbidRec.Code)
+	}
+
+	// 有发稿权限用户按关键词查询：精确匹配排最前、前缀次之、包含其后，去重且过滤栏目/活动词
+	rec := doSiteEditorReq(t, mux, http.MethodGet, "/api/foodtalks/publish/tags?q=%E8%8C%B6%E9%A5%AE", "feishu:fbif:ou_pub_editor", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("search tags status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Tags []siteEditorTagOption `json:"tags"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	gotNames := make([]string, 0, len(resp.Tags))
+	for _, item := range resp.Tags {
+		gotNames = append(gotNames, item.Name)
+	}
+	wantNames := []string{"茶饮", "茶饮包装", "新茶饮", "袋泡茶饮品"}
+	if !slices.Equal(gotNames, wantNames) {
+		t.Fatalf("search tags got %v, want %v", gotNames, wantNames)
+	}
+
+	// 空关键词返回去重且已过滤黑名单的可用标签（非 null）
+	emptyRec := doSiteEditorReq(t, mux, http.MethodGet, "/api/foodtalks/publish/tags", "feishu:fbif:ou_pub_editor", nil)
+	if emptyRec.Code != http.StatusOK {
+		t.Fatalf("empty query status=%d body=%s", emptyRec.Code, emptyRec.Body.String())
+	}
+	var emptyResp struct {
+		Tags []siteEditorTagOption `json:"tags"`
+	}
+	if err := json.Unmarshal(emptyRec.Body.Bytes(), &emptyResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(emptyResp.Tags) != 5 {
+		t.Fatalf("empty query got %d tags (%+v), want 5", len(emptyResp.Tags), emptyResp.Tags)
+	}
+	for _, item := range emptyResp.Tags {
+		if item.Name == "食品新闻" || item.Name == "FBIF2026参展企业" {
+			t.Fatalf("blocked tag leaked: %+v", item)
+		}
+	}
+
+	// 未命中关键词返回空数组 []，绝不新建标签
+	missRec := doSiteEditorReq(t, mux, http.MethodGet, "/api/foodtalks/publish/tags?q=%E4%B8%8D%E5%AD%98%E5%9C%A8%E7%9A%84%E6%A0%87%E7%AD%BE", "feishu:fbif:ou_pub_editor", nil)
+	if missRec.Code != http.StatusOK {
+		t.Fatalf("miss query status=%d body=%s", missRec.Code, missRec.Body.String())
+	}
+	if !strings.Contains(missRec.Body.String(), `"tags":[]`) {
+		t.Fatalf("expected empty tags array, got %s", missRec.Body.String())
+	}
+	if len(ftStub.created) != 0 {
+		t.Fatalf("search tags must never create tags, got %v", ftStub.created)
+	}
+}
+
+func TestSiteEditorPrecheckLockedTagsOnlyForManualMote(t *testing.T) {
+	t.Setenv("FOODTALKS_PUBLISH_OPEN_IDS", "ou_editor_003")
+
+	auth, _ := newSiteEditorAuthFixture(t)
+	env := newPublishTestEnv(t)
+	env.simulateProduction(t)
+	ftStub := &newsTagStub{
+		byKeyword: map[string][]foodtalks.Tag{
+			"Mote莫特": {{ID: 31, Name: "Mote莫特"}},
+			"茶饮":     {{ID: 19, Name: "茶饮"}},
+			"包装设计":   {{ID: 20, Name: "包装设计"}},
+			"咖啡":     {{ID: 22, Name: "咖啡"}},
+		},
+	}
+	env.pipeline.foodTalks = func() (foodTalksAPI, error) { return ftStub, nil }
+	env.pipeline.checkReprint = func(context.Context, reprintPolicyRequest) (reprintPermission, error) {
+		return reprintPermission{Action: "allow", Reason: "已授权"}, nil
+	}
+
+	mux := http.NewServeMux()
+	registerPublishRoutes(mux, env.pipeline, auth)
+
+	// 1. 手动发布且原作者为 Mote莫特：服务端返回 locked_tags=["Mote莫特"]，且占 3 个名额
+	recMote := doSiteEditorReq(t, mux, http.MethodPost, "/api/foodtalks/manual/precheck", "feishu:fbif:ou_pub_editor", siteEditorDraftPayload{
+		Title:       "Mote 手动原创测试",
+		CoverURL:    "https://cdn.example.com/c.jpg",
+		Author:      "Mote莫特",
+		SourceType:  0,
+		CategoryKey: "52,58",
+		Tags:        []string{"茶饮", "咖啡", "包装设计"},
+		ContentHTML: "<p>正文内容</p>",
+	})
+	if recMote.Code != http.StatusOK {
+		t.Fatalf("manual mote precheck status=%d body=%s", recMote.Code, recMote.Body.String())
+	}
+	var moteResp siteEditorPrecheckResponse
+	if err := json.Unmarshal(recMote.Body.Bytes(), &moteResp); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(moteResp.LockedTags, []string{"Mote莫特"}) {
+		t.Fatalf("mote locked_tags = %v, want [Mote莫特]", moteResp.LockedTags)
+	}
+	if !slices.Equal(moteResp.ResolvedTags, []string{"Mote莫特", "茶饮", "咖啡"}) {
+		t.Fatalf("mote resolved_tags = %v, want [Mote莫特 茶饮 咖啡]", moteResp.ResolvedTags)
+	}
+
+	// 1b. 手动发布 Mote 稿且未选任何标签（tags=[]）：仍返回 locked_tags=["Mote莫特"] 与 resolved_tags=["Mote莫特"]
+	recMoteEmpty := doSiteEditorReq(t, mux, http.MethodPost, "/api/foodtalks/manual/precheck", "feishu:fbif:ou_pub_editor", siteEditorDraftPayload{
+		Title:       "Mote 手动原创空标签测试",
+		CoverURL:    "https://cdn.example.com/c.jpg",
+		Author:      "Mote莫特",
+		SourceType:  0,
+		CategoryKey: "52,58",
+		Tags:        []string{},
+		ContentHTML: "<p>正文内容</p>",
+	})
+	if recMoteEmpty.Code != http.StatusOK {
+		t.Fatalf("manual mote empty tags precheck status=%d body=%s", recMoteEmpty.Code, recMoteEmpty.Body.String())
+	}
+	var moteEmptyResp siteEditorPrecheckResponse
+	if err := json.Unmarshal(recMoteEmpty.Body.Bytes(), &moteEmptyResp); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(moteEmptyResp.LockedTags, []string{"Mote莫特"}) {
+		t.Fatalf("mote empty locked_tags = %v, want [Mote莫特]", moteEmptyResp.LockedTags)
+	}
+	if !slices.Equal(moteEmptyResp.ResolvedTags, []string{"Mote莫特"}) {
+		t.Fatalf("mote empty resolved_tags = %v, want [Mote莫特]", moteEmptyResp.ResolvedTags)
+	}
+
+	// 2. 手动发布普通作者（非 Mote）：无 locked_tags，可全部删除
+	recNormal := doSiteEditorReq(t, mux, http.MethodPost, "/api/foodtalks/manual/precheck", "feishu:fbif:ou_pub_editor", siteEditorDraftPayload{
+		Title:       "普通手动原创测试",
+		CoverURL:    "https://cdn.example.com/c.jpg",
+		Author:      "林清",
+		SourceType:  0,
+		CategoryKey: "52,58",
+		Tags:        []string{"茶饮", "咖啡"},
+		ContentHTML: "<p>正文内容</p>",
+	})
+	if recNormal.Code != http.StatusOK {
+		t.Fatalf("manual normal precheck status=%d body=%s", recNormal.Code, recNormal.Body.String())
+	}
+	var normalResp siteEditorPrecheckResponse
+	if err := json.Unmarshal(recNormal.Body.Bytes(), &normalResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(normalResp.LockedTags) != 0 {
+		t.Fatalf("normal manual locked_tags = %v, want empty", normalResp.LockedTags)
+	}
+	if !slices.Equal(normalResp.ResolvedTags, []string{"茶饮", "咖啡"}) {
+		t.Fatalf("normal resolved_tags = %v, want [茶饮 咖啡]", normalResp.ResolvedTags)
+	}
+
+	// 3. 自动转载单（即使 author 是 Mote莫特）：无 locked_tags 例外
+	job, _, err := env.store.createSeeded("site:https://mp.weixin.qq.com/s/reprint-mote-no-lock", "https://mp.weixin.qq.com/s/reprint-mote-no-lock", func(j *publishJob) {
+		j.Flow = publishFlowAutoReprint
+		j.FoodTalksSite = foodTalksSiteMain
+		j.Stage = publishStageAwaitingReview
+		j.Title = "自动转载无锁定标签"
+		j.Author = "Mote莫特"
+		j.SourceName = "测试公众号"
+		j.CoverURL = "https://cdn.example.com/c.jpg"
+		j.Tags = []string{"茶饮"}
+		j.ContentHTML = "<p>正文内容</p>"
+		j.RiskLevel = riskcheck.LevelPass
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recReprint := doSiteEditorReq(t, mux, http.MethodPost, "/api/foodtalks/reprints/"+strconv.FormatInt(job.ID, 10)+"/precheck", "feishu:fbif:ou_pub_editor", siteEditorDraftPayload{
+		Title:       job.Title,
+		Author:      "Mote莫特",
+		SourceName:  job.SourceName,
+		SourceType:  1,
+		CoverURL:    job.CoverURL,
+		CategoryKey: "53",
+		Tags:        []string{"茶饮"},
+		ContentHTML: job.ContentHTML,
+	})
+	if recReprint.Code != http.StatusOK {
+		t.Fatalf("reprint precheck status=%d body=%s", recReprint.Code, recReprint.Body.String())
+	}
+	var reprintResp siteEditorPrecheckResponse
+	if err := json.Unmarshal(recReprint.Body.Bytes(), &reprintResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(reprintResp.LockedTags) != 0 {
+		t.Fatalf("reprint locked_tags = %v, want empty", reprintResp.LockedTags)
+	}
+	if !slices.Equal(reprintResp.ResolvedTags, []string{"茶饮"}) {
+		t.Fatalf("reprint resolved_tags = %v, want [茶饮]", reprintResp.ResolvedTags)
+	}
+
+	// 4. 手动 Mote 稿若标签库里不存在 Mote莫特，也不应锁住不存在的标签
+	ftStubNoMote := &newsTagStub{byKeyword: map[string][]foodtalks.Tag{"茶饮": {{ID: 19, Name: "茶饮"}}}}
+	env.pipeline.foodTalks = func() (foodTalksAPI, error) { return ftStubNoMote, nil }
+	recMissing := doSiteEditorReq(t, mux, http.MethodPost, "/api/foodtalks/manual/precheck", "feishu:fbif:ou_pub_editor", siteEditorDraftPayload{
+		Title:       "Mote 标签库缺失测试",
+		CoverURL:    "https://cdn.example.com/c.jpg",
+		Author:      "Mote莫特",
+		SourceType:  0,
+		CategoryKey: "52,58",
+		Tags:        []string{"茶饮"},
+		ContentHTML: "<p>正文内容</p>",
+	})
+	if recMissing.Code != http.StatusOK {
+		t.Fatalf("manual missing mote tag status=%d body=%s", recMissing.Code, recMissing.Body.String())
+	}
+	var missingResp siteEditorPrecheckResponse
+	if err := json.Unmarshal(recMissing.Body.Bytes(), &missingResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(missingResp.LockedTags) != 0 {
+		t.Fatalf("missing mote tag locked_tags = %v, want empty", missingResp.LockedTags)
 	}
 }

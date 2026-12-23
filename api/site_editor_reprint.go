@@ -44,13 +44,9 @@ func (p *publishPipeline) saveReprintEditorDraft(
 		return current, http.StatusBadRequest, err
 	}
 
-	// 正文纯文本有变化时重新做风险复核（避免编辑删改后漏掉新风险或留着已改掉的阻断态）。
-	oldBodyText := normalizedPlainText(stripReprintEditorLine(current.previewContent()))
-	newBodyText := normalizedPlainText(news.Content)
-	bodyTextChanged := oldBodyText != newBodyText || strings.TrimSpace(req.Title) != strings.TrimSpace(current.Title)
 	var newRisk *riskcheck.Assessment
 	var newProofread *publishProofreadReminder
-	if bodyTextChanged {
+	if reprintRiskInputChanged(current, req.Title, news.Content) {
 		tmp := current
 		tmp.Title = news.Title
 		tmp.ContentHTML = news.Content
@@ -140,6 +136,12 @@ func (p *publishPipeline) saveReprintEditorDraft(
 	return updated, http.StatusOK, nil
 }
 
+// 保存和发布预检都按标题与正文纯文本判断要不要复核。
+func reprintRiskInputChanged(job publishJob, title, html string) bool {
+	return strings.TrimSpace(title) != strings.TrimSpace(job.Title) ||
+		normalizedPlainText(html) != normalizedPlainText(stripReprintEditorLine(job.previewContent()))
+}
+
 func (p *publishPipeline) assessEditorRisk(ctx context.Context, job publishJob) (riskcheck.Assessment, bool) {
 	plain := plaintext.HTMLToPlain(job.ContentHTML)
 	if view, ok := p.articleChecker.cachedDone(job.Title, plain); ok {
@@ -183,11 +185,7 @@ func (p *publishPipeline) assessEditorRisk(ctx context.Context, job publishJob) 
 	assessed, err := p.assessRisk(ctx, job)
 	if err != nil {
 		log.Printf("site-editor: 风险复核失败（%s）：%v", plaintext.TruncateRunes(job.Title, 40), err)
-		return riskcheck.Assessment{
-			Level:    riskcheck.LevelWarning,
-			Headline: "本次正文风险复核未完成，请人工核对后再发布",
-			Notes:    err.Error(),
-		}, true
+		return riskcheck.Fallback(assessed.Raw, err), true
 	}
 	return assessed, true
 }
@@ -232,7 +230,7 @@ func (p *publishPipeline) precheckReprintEditor(ctx context.Context, id int64, r
 	if strings.TrimSpace(req.SourceName) != "" {
 		candidate.SourceName = strings.TrimSpace(req.SourceName)
 	}
-	if len(req.Tags) > 0 {
+	if req.Tags != nil {
 		candidate.Tags = sanitizeEditorTags(req.Tags)
 	}
 	if catKey == "" && job.ReprintNews != nil {
@@ -261,14 +259,17 @@ func (p *publishPipeline) precheckReprintEditor(ctx context.Context, id int64, r
 		resp.Blockers = append(resp.Blockers, "转载文章必须填写来源出处")
 	}
 
-	// 正文有未保存改动时先跑一次只读风险检查。
-	if normalizedPlainText(candidate.ContentHTML) != normalizedPlainText(stripReprintEditorLine(job.previewContent())) {
+	// 标题和正文与保存时用相同口径，预检不写回定稿。
+	if reprintRiskInputChanged(job, candidate.Title, candidate.ContentHTML) {
 		if assessed, ok := p.assessEditorRisk(ctx, candidate); ok {
 			candidate.RiskLevel, candidate.RiskHeadline, candidate.RiskItems, candidate.RiskNotes =
 				assessed.Level, assessed.Headline, assessed.Items, assessed.Notes
 			resp.RiskLevel = assessed.Level
 			resp.ArticleCheck = articleCheckViewFromJob(candidate)
 		}
+	}
+	if resp.ArticleCheck.Status == articleCheckFailed {
+		resp.Warnings = append(resp.Warnings, resp.ArticleCheck.Error)
 	}
 	if resp.RiskLevel == riskcheck.LevelBlock || articleCheckHasBlock(resp.ArticleCheck) {
 		resp.Blockers = append(resp.Blockers, "存在阻断级风险项，请先修改正文消除风险后再发布")

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -13,6 +14,78 @@ import (
 
 	"fbif-wechat-layout/api/internal/riskcheck"
 )
+
+func TestSiteEditorIncompleteCheckFollowsReprintToConfirmation(t *testing.T) {
+	env := opsReprintEnv(t, riskcheck.LevelPass)
+	env.pipeline.assessRisk = func(context.Context, publishJob) (riskcheck.Assessment, error) {
+		return riskcheck.Assessment{}, errors.New("upstream HTTP 402: Insufficient account balance")
+	}
+	job := opsSubmitReprint(t, env)
+	if job.Stage != publishStageAwaitingReview || !riskcheck.HasSystemFailure(job.RiskItems) {
+		t.Fatalf("校对失败仍应进入人工待审：%s %+v", job.Stage, job.RiskItems)
+	}
+	editor := authUser{Name: "测试编辑"}
+	check := env.pipeline.buildReprintEditorResponse(job, editor).ArticleCheck
+	if check.Status != articleCheckFailed || !strings.Contains(check.Error, "人工") || len(check.Notes) != 0 {
+		t.Errorf("检查失败要明确提示人工核对，不能把接口报错算成文章待核项：%+v", check)
+	}
+	for _, tc := range []struct{ name, title, body string }{
+		{"未修改", job.Title, job.ContentHTML},
+		{"改正文后复核失败", job.Title, "<p>编辑修改了这段正文。</p>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := siteEditorDraftPayload{Title: tc.title, ContentHTML: tc.body, SourceType: 1, ReviewVersion: publishReviewCardVersion(job)}
+			pre, status, err := env.pipeline.precheckReprintEditor(t.Context(), job.ID, req, editor)
+			if err != nil || status != http.StatusOK || pre.ArticleCheck.Status != articleCheckFailed ||
+				pre.ArticleCheck.Error == "" || !slices.Contains(pre.Warnings, pre.ArticleCheck.Error) {
+				t.Fatalf("确认发布前不能遗漏未检查状态：%d %v %+v %v", status, err, pre.ArticleCheck, pre.Warnings)
+			}
+		})
+	}
+	after, _ := env.store.ByID(job.ID)
+	if after.Stage != job.Stage || after.ContentVersion != job.ContentVersion || after.FoodTalksNewsID != 0 {
+		t.Fatal("预检不能改稿或建稿")
+	}
+}
+
+func TestSiteEditorCheckSeparatesFailureFromArticleFindings(t *testing.T) {
+	note := riskcheck.Item{Category: riskcheck.CategoryNumber, Level: riskcheck.LevelWarning,
+		Certainty: riskcheck.CertaintyUnverified, Reason: "请核对统计口径"}
+	job := publishJob{RiskLevel: riskcheck.LevelWarning, RiskItems: []riskcheck.Item{note}}
+	if check := articleCheckViewFromJob(job); check.Status != articleCheckDone || len(check.Notes) != 1 {
+		t.Fatalf("正常待核提示不等于校对失败：%+v", check)
+	}
+	job.RiskItems = append(job.RiskItems, riskcheck.Fallback("", errors.New("provider detail")).Items...)
+	check := articleCheckViewFromJob(job)
+	if check.Status != articleCheckFailed || len(check.Notes) != 1 || check.Notes[0].Reason != note.Reason ||
+		strings.Contains(check.Error, "provider detail") {
+		t.Fatalf("故障单独提示，已有内容核对项仍可查看：%+v", check)
+	}
+}
+
+func TestSiteEditorPrecheckAfterTitleEditDoesNotReuseOldPass(t *testing.T) {
+	env := opsReprintEnv(t, riskcheck.LevelPass)
+	job := opsSubmitReprint(t, env)
+	env.pipeline.assessRisk = func(context.Context, publishJob) (riskcheck.Assessment, error) {
+		return riskcheck.Assessment{}, errors.New("校对服务不可用")
+	}
+	req := siteEditorDraftPayload{Title: job.Title, SourceType: 1, ReviewVersion: publishReviewCardVersion(job)}
+	precheck := func() articleCheckView {
+		t.Helper()
+		pre, status, err := env.pipeline.precheckReprintEditor(t.Context(), job.ID, req, authUser{Name: "测试编辑"})
+		if err != nil || status != http.StatusOK {
+			t.Fatalf("预检失败：%d %v", status, err)
+		}
+		return pre.ArticleCheck
+	}
+	if precheck().Status != articleCheckDone {
+		t.Fatal("原稿标题和正文没变应复用已有检查")
+	}
+	req.Title += "已改标题"
+	if precheck().Status != articleCheckFailed {
+		t.Fatal("新标题复核失败不能继续显示原稿通过")
+	}
+}
 
 // 网页校对的假模型：assess、verify 各回一份，可以卡住等放行。
 type articleCheckFake struct {
@@ -49,6 +122,18 @@ func newArticleCheckFake(t *testing.T, fake *articleCheckFake) *articleChecker {
 		return fake.verifyRaw, fake.verifyErr
 	}
 	return checker
+}
+
+func TestArticleCheckSystemFailureCannotBeReusedAsPass(t *testing.T) {
+	const body = "本次活动将在周末举行。"
+	checker := newArticleCheckFake(t, &articleCheckFake{risk: riskcheck.Fallback("", errors.New("upstream failure"))})
+	view, err := checker.check(t.Context(), "u1", "标题", body, articleCheckVerifying, false)
+	if err != nil || view.Status != articleCheckFailed || view.Error == "" {
+		t.Fatalf("校对故障不能报成功：%+v %v", view, err)
+	}
+	if _, ok := checker.cachedDone("标题", body); ok {
+		t.Fatal("故障结果不能作为通过结论给发布预检复用")
+	}
 }
 
 const articleCheckBody = "如今中产买酸奶，仿佛重回重回高中生物课堂。\n有些菌种转为健身牛马打造、有些益生菌适合抗炎的时候喝。\n前面写市占率 77%，后面又写 80%。"

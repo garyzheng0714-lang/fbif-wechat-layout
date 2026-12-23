@@ -26,6 +26,56 @@ export interface ReasonOption {
   label: string
 }
 
+export interface PublishTagOption {
+  id: number
+  name: string
+}
+
+export interface PublishSubmitOutcome {
+  kind: 'error' | 'reconciliation'
+  message: string
+  stage?: string
+  jobId?: number
+  foodtalksNewsId?: number
+}
+
+function isReconciliationStage(stage?: string): boolean {
+  return stage === 'reconciliation_required' || stage === 'publicize_reconciliation_required'
+}
+
+export const MAX_PUBLISH_TAGS = 3
+
+const PLACEHOLDER_TAGS = new Set(['标签1', '标签2', '标签3'])
+
+/** 与后端 foodtalks.NormalizeSourceName 对齐：去空格/全角空格并小写，用于标签判重与精确匹配。 */
+export function normalizePublishTagKey(raw: string): string {
+  return String(raw || '')
+    .trim()
+    .replace(/[\s\u3000]+/g, '')
+    .toLowerCase()
+}
+
+/** 整理发布标签：去空白、跳过占位词、按规范化名去重、最多保留 3 个。 */
+export function sanitizePublishTags(tags: readonly string[]): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const raw of tags) {
+    const name = String(raw || '').trim()
+    if (!name || PLACEHOLDER_TAGS.has(name)) continue
+    const key = normalizePublishTagKey(name)
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    out.push(name)
+    if (out.length >= MAX_PUBLISH_TAGS) break
+  }
+  return out
+}
+
+/** 合并服务端强制保留的自动标签（如手动 Mote 稿的 Mote莫特）与用户选择的标签，自动标签置前且计入 3 个上限。 */
+export function mergeLockedPublishTags(locked: readonly string[], tags: readonly string[]): string[] {
+  return sanitizePublishTags([...locked, ...tags])
+}
+
 export interface PublisherInfo {
   id: string
   name: string
@@ -106,6 +156,7 @@ export interface PrecheckResult {
   risk_level: string
   article_check: ServerArticleCheck
   resolved_tags: string[]
+  locked_tags?: string[]
   unresolved_proofread: number
   publisher: PublisherInfo
   category_label: string
@@ -347,6 +398,12 @@ export interface SitePublishController {
   coverUploading: boolean
   setCategoryKey: (key: string) => void
   setSourceName: (name: string) => void
+  /** 发布确认窗当前生效的标签列表（预检返回后以此为准，编辑后同步写回编辑器与发布载荷）。 */
+  publishTags?: string[] | null
+  /** 服务端规则要求保留的自动标签（仅手动 Mote 稿返回且在标签库确实存在时非空，不可移除且占 3 个名额）。 */
+  lockedPublishTags?: string[]
+  setPublishTags?: (tags: string[]) => void
+  searchPublishTags?: (query: string, signal?: AbortSignal) => Promise<PublishTagOption[]>
   canInlineEdit: boolean
   hasBodyEdited: boolean
   hasBlockRisk: boolean
@@ -362,6 +419,8 @@ export interface SitePublishController {
   confirmOpen: boolean
   precheck: PrecheckResult | null
   publishing: boolean
+  /** 确认发布提交后的持久反馈（失败说明或需去 FoodTalks 核实的待核对态），避免仅靠短暂 toast 导致盲重试。 */
+  publishSubmitOutcome?: PublishSubmitOutcome | null
   openPublishConfirm: () => Promise<void>
   closePublishConfirm: () => void
   confirmPublish: () => Promise<void>
@@ -433,8 +492,13 @@ export function useSitePublish({
   // 弹窗状态
   const [precheckLoading, setPrecheckLoading] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const confirmOpenRef = useRef(false)
+  confirmOpenRef.current = confirmOpen
   const [precheck, setPrecheck] = useState<PrecheckResult | null>(null)
+  const [confirmTags, setConfirmTags] = useState<string[] | null>(null)
+  const [lockedTags, setLockedTags] = useState<string[]>([])
   const [publishing, setPublishing] = useState(false)
+  const [submitOutcome, setSubmitOutcome] = useState<PublishSubmitOutcome | null>(null)
   const [rejectOpen, setRejectOpen] = useState(false)
   const [rejecting, setRejecting] = useState(false)
   const [unpublishOpen, setUnpublishOpen] = useState(false)
@@ -442,6 +506,10 @@ export function useSitePublish({
 
   const [fetchedReprint, setFetchedReprint] = useState<ReprintJobView | null>(null)
   const appliedReprintIdRef = useRef<number | null>(null)
+  const articleEpochRef = useRef(0)
+  const precheckSeqRef = useRef(0)
+  const coverOpSeqRef = useRef(0)
+  const coverUploadAbortRef = useRef<AbortController | null>(null)
 
   const enrichSeqRef = useRef(0)
   const enrichAbortRef = useRef<AbortController | null>(null)
@@ -486,7 +554,17 @@ export function useSitePublish({
   useEffect(() => {
     if (!enabled || publishJobId === null) return
     let cancelled = false
+    articleEpochRef.current++
+    coverOpSeqRef.current++
+    coverUploadAbortRef.current?.abort()
+    coverUploadAbortRef.current = null
+    setCoverUploading(false)
     appliedReprintIdRef.current = null
+    setConfirmOpen(false)
+    setPrecheck(null)
+    setConfirmTags(null)
+    setLockedTags([])
+    setSubmitOutcome(null)
     setFetchedReprint(null)
     setReprintLoading(true)
     setReprintError('')
@@ -568,9 +646,19 @@ export function useSitePublish({
   useEffect(() => {
     if (!enabled || publishJobId !== null || !ctl) return
     if (!hasArticle) {
+      articleEpochRef.current++
+      coverOpSeqRef.current++
+      coverUploadAbortRef.current?.abort()
+      coverUploadAbortRef.current = null
+      setCoverUploading(false)
       lastManualKeyRef.current = ''
       enrichAbortRef.current?.abort()
       enrichAbortRef.current = null
+      setConfirmOpen(false)
+      setPrecheck(null)
+      setConfirmTags(null)
+      setLockedTags([])
+      setSubmitOutcome(null)
       return
     }
     const session = ctl.articleSession()
@@ -594,14 +682,24 @@ export function useSitePublish({
       }
     }
     if (!articleKey || articleKey === lastManualKeyRef.current) return
+    articleEpochRef.current++
+    coverOpSeqRef.current++
+    coverUploadAbortRef.current?.abort()
+    coverUploadAbortRef.current = null
+    setCoverUploading(false)
     lastManualKeyRef.current = articleKey
 
-    // 切稿时立刻中止上一篇在途预填
+    // 切稿时立刻中止上一篇在途预填并关闭旧发布确认弹窗，防止跨稿串状态
     enrichAbortRef.current?.abort()
     const abortController = typeof AbortController === 'function' ? new AbortController() : null
     enrichAbortRef.current = abortController
 
     // 新稿重置手动直发状态与编辑脏标
+    setConfirmOpen(false)
+    setPrecheck(null)
+    setConfirmTags(null)
+    setLockedTags([])
+    setSubmitOutcome(null)
     setManualPublished(null)
     setUndoStack([])
     hasInlineDomEditRef.current = false
@@ -680,7 +778,13 @@ export function useSitePublish({
     })()
   }, [enabled, publishJobId, ctl, hasArticle, stateArticleId, importedText, contentRef])
 
-  useEffect(() => () => enrichAbortRef.current?.abort(), [])
+  useEffect(
+    () => () => {
+      enrichAbortRef.current?.abort()
+      coverUploadAbortRef.current?.abort()
+    },
+    [],
+  )
 
   // 5. 收集封面候选图（仅在图片结构变化/换稿/删块时重扫，改字不重复扫）
   const candidateImages = useMemo(
@@ -689,22 +793,46 @@ export function useSitePublish({
     [coverUrl, extraCandidates, mediaVersion, hasArticle],
   )
 
-  const setCoverUrl = useCallback((url: string) => {
-    coverDirtyRef.current = true
-    setCoverUrlState(url)
+  const cancelPendingCoverUpload = useCallback(() => {
+    coverOpSeqRef.current++
+    coverUploadAbortRef.current?.abort()
+    coverUploadAbortRef.current = null
+    setCoverUploading(false)
   }, [])
+
+  const setCoverUrl = useCallback(
+    (url: string) => {
+      // 红线 25（latest-wins）：手动选图立刻作废在途封面上传，晚到响应不得覆写。
+      cancelPendingCoverUpload()
+      coverDirtyRef.current = true
+      setCoverUrlState(url)
+    },
+    [cancelPendingCoverUpload],
+  )
 
   const uploadCoverFile = useCallback(
     async (file: File) => {
+      const epoch = articleEpochRef.current
+      coverUploadAbortRef.current?.abort()
+      const seq = ++coverOpSeqRef.current
+      const abortController = typeof AbortController === 'function' ? new AbortController() : null
+      coverUploadAbortRef.current = abortController
+      const isStale = () =>
+        epoch !== articleEpochRef.current || seq !== coverOpSeqRef.current || Boolean(abortController?.signal.aborted)
+
       setCoverUploading(true)
       try {
         const dataUrl = await fileToDataUrl(file)
+        if (isStale()) return
         const res = await authFetch(`${BASE}api/oss-upload`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: abortController?.signal,
           body: JSON.stringify({ base64_images: { cover: dataUrl } }),
         })
+        if (isStale()) return
         const json = await res.json().catch(() => null)
+        if (isStale()) return
         const uploaded = json?.results?.cover
         if (!res.ok || !uploaded || !/^https?:\/\//i.test(String(uploaded))) {
           throw new Error(json?.error || '封面图片上传失败，请稍后重试')
@@ -714,9 +842,13 @@ export function useSitePublish({
         setExtraCandidates(prev => (prev.includes(String(uploaded)) ? prev : [String(uploaded), ...prev]))
         toast('封面图已更新', 'success')
       } catch (err) {
+        if (isStale() || (err as { name?: string })?.name === 'AbortError') return
         toast((err as Error)?.message || '封面上传失败', 'error')
       } finally {
-        setCoverUploading(false)
+        if (seq === coverOpSeqRef.current) {
+          coverUploadAbortRef.current = null
+          setCoverUploading(false)
+        }
       }
     },
     [toast],
@@ -730,6 +862,38 @@ export function useSitePublish({
   const setSourceName = useCallback((name: string) => {
     sourceDirtyRef.current = true
     setSourceNameState(name)
+  }, [])
+
+  const setPublishTags = useCallback(
+    (next: string[]) => {
+      const cleaned = mergeLockedPublishTags(lockedTags, next)
+      setConfirmTags(cleaned)
+      setPrecheck(prev => (prev ? { ...prev, resolved_tags: cleaned } : prev))
+      ctl?.site()?.setTags(cleaned)
+    },
+    [ctl, lockedTags],
+  )
+
+  const searchPublishTags = useCallback(async (query: string, signal?: AbortSignal): Promise<PublishTagOption[]> => {
+    const q = query.trim()
+    const suffix = q ? `?q=${encodeURIComponent(q)}` : ''
+    const res = await authFetch(`${BASE}api/foodtalks/publish/tags${suffix}`, { signal })
+    const data = await res.json().catch(() => null)
+    if (!res.ok) {
+      throw new Error(data?.error || 'FoodTalks 标签库暂不可用，请稍后重试')
+    }
+    const list = Array.isArray(data?.tags) ? (data.tags as PublishTagOption[]) : []
+    const out: PublishTagOption[] = []
+    const seen = new Set<string>()
+    for (const item of list) {
+      const name = String(item?.name || '').trim()
+      const id = Number(item?.id || 0)
+      const key = normalizePublishTagKey(name)
+      if (!name || id <= 0 || !key || seen.has(key)) continue
+      seen.add(key)
+      out.push({ id, name })
+    }
+    return out
   }, [])
 
   // 6. 轻编辑撤销栈
@@ -831,7 +995,6 @@ export function useSitePublish({
   const reprintCheckActions: CheckCardActions | null = useMemo(() => {
     if (!reprint || !reprintCheckState) return null
     return {
-      retry: () => {},
       show: (kind, index) => {
         if (kind === 'fixes') {
           const f = reprintCheckState.fixes[index]
@@ -913,7 +1076,7 @@ export function useSitePublish({
         title: (meta?.title || state.chrome?.title || '').trim(),
         summary: (meta?.summary || '').trim(),
         cover_url: coverUrl.trim(),
-        tags: (meta?.tags || []).filter(t => t && !['标签1', '标签2', '标签3'].includes(t)),
+        tags: confirmed && confirmTags !== null ? confirmTags : sanitizePublishTags(meta?.tags || []),
         author: (meta?.author || '').trim(),
         source_name: sourceName.trim(),
         source_type: sourceType,
@@ -925,12 +1088,19 @@ export function useSitePublish({
         confirmed,
       }
     },
-    [state.site, state.chrome?.title, reprint, reprintFixesDone, coverUrl, sourceName, categoryKey, contentRef, blocksRemoved, ctl],
+    [state.site, state.chrome?.title, reprint, reprintFixesDone, coverUrl, confirmTags, sourceName, categoryKey, contentRef, blocksRemoved, ctl],
   )
 
   // 9. 发布前预检 → 二次确认弹窗
   const openPublishConfirm = useCallback(async () => {
     if (!enabled || precheckLoading) return
+    // 同一篇稿件在当前会话已进入服务端明确待核对态时，重新点开发布确认应直接回显待核对结果，避免误导再次提交。
+    if (submitOutcome?.kind === 'reconciliation') {
+      setConfirmOpen(true)
+      return
+    }
+    const epoch = articleEpochRef.current
+    const seq = ++precheckSeqRef.current
     setPrecheckLoading(true)
     try {
       const url = reprint ? `${BASE}api/foodtalks/reprints/${reprint.job_id}/precheck` : `${BASE}api/foodtalks/manual/precheck`
@@ -940,23 +1110,32 @@ export function useSitePublish({
         body: JSON.stringify(buildDraftPayload(false)),
       })
       const data = await res.json().catch(() => null)
+      if (epoch !== articleEpochRef.current || seq !== precheckSeqRef.current) return
       if (!res.ok || !data) {
         toast(data?.error || '发布前核对未完成，请稍后重试', 'error')
         return
       }
-      setPrecheck(data as PrecheckResult)
+      const result = data as PrecheckResult
+      const nextLocked = sanitizePublishTags(result.locked_tags || [])
+      setPrecheck(result)
+      setLockedTags(nextLocked)
+      setConfirmTags(Array.isArray(result.resolved_tags) ? mergeLockedPublishTags(nextLocked, result.resolved_tags) : null)
+      setSubmitOutcome(null)
       setConfirmOpen(true)
     } catch (err) {
+      if (epoch !== articleEpochRef.current || seq !== precheckSeqRef.current) return
       toast((err as Error)?.message || '发布前核对失败', 'error')
     } finally {
-      setPrecheckLoading(false)
+      if (seq === precheckSeqRef.current) setPrecheckLoading(false)
     }
-  }, [enabled, precheckLoading, reprint, buildDraftPayload, toast])
+  }, [enabled, precheckLoading, submitOutcome?.kind, reprint, buildDraftPayload, toast])
 
   // 10. 确认发布
   const confirmPublish = useCallback(async () => {
-    if (!enabled || publishing) return
+    if (!enabled || publishing || submitOutcome?.kind === 'reconciliation') return
+    const epoch = articleEpochRef.current
     setPublishing(true)
+    setSubmitOutcome(null)
     try {
       const url = reprint ? `${BASE}api/foodtalks/reprints/${reprint.job_id}/publish` : `${BASE}api/foodtalks/manual/publish`
       const res = await authFetch(url, {
@@ -965,9 +1144,44 @@ export function useSitePublish({
         body: JSON.stringify(buildDraftPayload(true)),
       })
       const data = await res.json().catch(() => null)
+      if (epoch !== articleEpochRef.current) return
       if (!res.ok || !data) {
         if (data?.job && reprint) setReprint(data.job as ReprintJobView)
-        toast(data?.error || '发布失败，请核对提示后重试', 'error')
+        const stage =
+          typeof data?.stage === 'string'
+            ? data.stage
+            : typeof data?.job?.stage === 'string'
+              ? data.job.stage
+              : ''
+        const jobId =
+          typeof data?.job_id === 'number'
+            ? data.job_id
+            : typeof data?.job?.job_id === 'number'
+              ? data.job.job_id
+              : undefined
+        const foodtalksNewsId =
+          typeof data?.foodtalks_news_id === 'number'
+            ? data.foodtalks_news_id
+            : typeof data?.job?.foodtalks_news_id === 'number'
+              ? data.job.foodtalks_news_id
+              : undefined
+        const reconciliation = isReconciliationStage(stage)
+        const message =
+          (typeof data?.error === 'string' && data.error.trim()) ||
+          (reconciliation
+            ? '发布请求已送出但官网状态未确认，请先前往 FoodTalks 后台核实，避免重复发布'
+            : '发布失败，请核对提示后重试')
+        setSubmitOutcome({
+          kind: reconciliation ? 'reconciliation' : 'error',
+          message,
+          stage: stage || undefined,
+          jobId,
+          foodtalksNewsId,
+        })
+        // 弹窗仍打开时结果已持久展示在弹窗内，避免再弹重复红色浮条遮挡标题；若在途已关窗则仍需浮条反馈，防止吞掉结果。
+        if (!confirmOpenRef.current) {
+          toast(message, 'error')
+        }
         return
       }
       if (reprint) {
@@ -975,14 +1189,20 @@ export function useSitePublish({
       } else {
         setManualPublished(data as ManualPublishedInfo)
       }
+      setSubmitOutcome(null)
       setConfirmOpen(false)
       toast('已成功发布到 FoodTalks', 'success')
     } catch (err) {
-      toast((err as Error)?.message || '发布请求失败', 'error')
+      if (epoch !== articleEpochRef.current) return
+      const message = (err as Error)?.message || '发布请求失败'
+      setSubmitOutcome({ kind: 'error', message })
+      if (!confirmOpenRef.current) {
+        toast(message, 'error')
+      }
     } finally {
-      setPublishing(false)
+      if (epoch === articleEpochRef.current) setPublishing(false)
     }
-  }, [enabled, publishing, reprint, buildDraftPayload, toast])
+  }, [enabled, publishing, submitOutcome?.kind, reprint, buildDraftPayload, toast])
 
   // 10b. 标为不发（自动转载待审单，提交后后端原子落盘并原位刷新飞书原卡）
   const confirmReject = useCallback(
@@ -1276,6 +1496,10 @@ export function useSitePublish({
     coverUploading,
     setCategoryKey,
     setSourceName,
+    publishTags: confirmTags,
+    lockedPublishTags: lockedTags,
+    setPublishTags,
+    searchPublishTags,
     canInlineEdit,
     hasBodyEdited,
     hasBlockRisk,
@@ -1290,8 +1514,16 @@ export function useSitePublish({
     confirmOpen,
     precheck,
     publishing,
+    publishSubmitOutcome: submitOutcome,
     openPublishConfirm,
-    closePublishConfirm: () => setConfirmOpen(false),
+    closePublishConfirm: () => {
+      cancelPendingCoverUpload()
+      confirmOpenRef.current = false
+      setConfirmOpen(false)
+      setConfirmTags(null)
+      setLockedTags([])
+      setSubmitOutcome(prev => (prev?.kind === 'reconciliation' ? prev : null))
+    },
     confirmPublish,
     rejectOpen,
     rejecting,

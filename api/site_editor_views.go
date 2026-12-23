@@ -424,6 +424,7 @@ type siteEditorPrecheckResponse struct {
 	RiskLevel           string                  `json:"risk_level"`
 	ArticleCheck        articleCheckView        `json:"article_check"`
 	ResolvedTags        []string                `json:"resolved_tags"`
+	LockedTags          []string                `json:"locked_tags,omitempty"`
 	UnresolvedProofread int                     `json:"unresolved_proofread"`
 	Publisher           siteEditorPublisherInfo `json:"publisher"`
 	CategoryLabel       string                  `json:"category_label"`

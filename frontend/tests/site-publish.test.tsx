@@ -8,6 +8,7 @@ vi.mock('../src/lib/auth', () => ({
 }))
 
 import { CopyActions, showFoodTalksCopiedToast } from '../src/editor/CopyActions'
+import { CheckCard } from '../src/editor/CheckCard'
 import { FOODTALKS_ADMIN_URL } from '../src/editor/paste'
 import { predictFeedbackKind } from '../src/editor/EditorFeedbackModal'
 import { SiteBodyEditor } from '../src/editor/SiteBodyEditor'
@@ -369,6 +370,35 @@ describe('左栏瘦身、AI 校对按需出现与设置折叠', () => {
   })
 })
 
+describe('校对结果与待核提示', () => {
+  const actions = { show: vi.fn(), fix: vi.fn(), fixAll: vi.fn(), undo: vi.fn(), setNotesOpen: vi.fn() }
+  const done = { status: 'done' as const, fixes: [], issues: [], notes: [], openCount: 0, error: '', busy: false }
+
+  it('有待核项或阻断提示时不显示检查通过，确实无问题时才显示', () => {
+    const note = { block: false, reason: '请核实统计口径', evidence: '覆盖 100 个城市' }
+    const ctl = { ...actions, retry: vi.fn() }
+    const { rerender } = render(<CheckCard actions={ctl} check={{ ...done, notes: [note] }} />)
+    expect(screen.getByText('待核 1 条')).toBeTruthy()
+    expect(screen.queryByText('没发现错误')).toBeNull()
+    rerender(<CheckCard actions={ctl} check={done} blockNotice="风险阻断" />)
+    expect(screen.queryByText('没发现错误')).toBeNull()
+    rerender(<CheckCard actions={ctl} check={done} />)
+    expect(screen.getByText('没发现错误')).toBeTruthy()
+  })
+
+  it('转载定稿未检查时直接提示人工核对，只有提供重试动作的页面才显示重试', () => {
+    const failed = { ...done, status: 'failed' as const, error: '校对未完成，请人工核对全文。' }
+    const { rerender } = render(<CheckCard actions={actions} check={failed} hideWhenClean hideTitle />)
+    expect(screen.getByText(failed.error)).toBeTruthy()
+    expect(screen.queryByText('没发现错误')).toBeNull()
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
+    const retry = vi.fn()
+    rerender(<CheckCard actions={{ ...actions, retry }} check={failed} />)
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    expect(retry).toHaveBeenCalledOnce()
+  })
+})
+
 describe('发布设置与确认弹窗', () => {
   it('弹窗内提供封面/分类/来源就地修改与带头像真名责任编辑，有阻断项时禁用确认发布', () => {
     const pub = makePublish({
@@ -386,7 +416,11 @@ describe('发布设置与确认弹窗', () => {
       },
     })
     render(<SitePublishModals publish={pub} meta={baseSiteView.meta} strategy="repost" />)
+    expect(screen.queryByRole('button', { name: '更换封面' })).toBeNull()
+    const coverSlot = screen.getByLabelText(/文章封面/)
+    fireEvent.mouseEnter(coverSlot)
     expect(screen.getByRole('button', { name: '更换封面' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '上传文件' })).toBeTruthy()
     expect(screen.getByText('网站分类')).toBeTruthy()
     expect(screen.getByText('来源出处')).toBeTruthy()
     expect(screen.getByText('责任编辑')).toBeTruthy()

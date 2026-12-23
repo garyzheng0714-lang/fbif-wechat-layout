@@ -470,12 +470,28 @@ const publishSiteMaxNewsTags = 3 // 7 月 256 篇实证：编辑习惯每篇 1-2
 // 只按规范化名称在新闻标签库（tag_type_id=6）等值解析，解析不到就跳过；不自动创建，
 // 避免把模型输出/正则抽取物写进全局标签库。总数上限 3。
 func (p *publishPipeline) siteNewsTagsFor(ctx context.Context, job publishJob) []foodtalks.NewsTag {
+	resolved, _ := p.resolveSiteNewsTags(ctx, job)
+	return resolved
+}
+
+// resolveSiteNewsTags 解析文章最终发布的新闻标签，并同步返回其中由服务端强制附带、不可在确认窗移除的自动标签名（仅非自动转载的 Mote 文章）。
+func (p *publishPipeline) resolveSiteNewsTags(ctx context.Context, job publishJob) ([]foodtalks.NewsTag, []string) {
 	if !p.hasSiteAPI(job) {
-		return nil
+		return nil, nil
 	}
-	var wanted []string
+	var autoWanted []string
 	if !reprintOpsLine.owns(job) && publishSiteIsMoteArticle(job) {
-		wanted = append([]string{publishSiteMoteTagName}, publishSiteSeriesNames(job.BlocksJSON)...)
+		autoWanted = append([]string{publishSiteMoteTagName}, publishSiteSeriesNames(job.BlocksJSON)...)
+	}
+	autoSet := map[string]bool{}
+	var wanted []string
+	for _, t := range autoWanted {
+		t = strings.TrimSpace(t)
+		if t == "" {
+			continue
+		}
+		autoSet[foodtalks.NormalizeSourceName(t)] = true
+		wanted = append(wanted, t)
 	}
 	for _, t := range job.Tags {
 		t = strings.TrimSpace(t)
@@ -490,14 +506,15 @@ func (p *publishPipeline) siteNewsTagsFor(ctx context.Context, job publishJob) [
 		wanted = append(wanted, t)
 	}
 	if len(wanted) == 0 {
-		return nil
+		return nil, nil
 	}
 	ft, err := p.siteAPI(job)
 	if err != nil {
 		log.Printf("publish: 新闻标签解析不可用（任务 #%d）：%v", job.ID, err)
-		return nil
+		return nil, nil
 	}
 	var out []foodtalks.NewsTag
+	var locked []string
 	seen := map[int64]bool{}
 	seenName := map[string]bool{}
 	for _, name := range wanted {
@@ -524,6 +541,9 @@ func (p *publishPipeline) siteNewsTagsFor(ctx context.Context, job publishJob) [
 		}
 		seen[id] = true
 		out = append(out, foodtalks.NewsTag{TagID: id, TagName: name})
+		if autoSet[norm] {
+			locked = append(locked, name)
+		}
 	}
-	return out
+	return out, locked
 }

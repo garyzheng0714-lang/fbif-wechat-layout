@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -22,6 +23,24 @@ const testPublishBlocksJSON = `[{"k":"p","text":"正文"},{"k":"img","src":"http
 
 // 渲染 fake 的输出：正文两张 mmbiz 外链图，mirroring 必须全部转存重写。
 const testPublishRenderedHTML = `<p>正文</p><img src="https://mmbiz.qpic.cn/a.jpg"><img src="https://mmbiz.qpic.cn/b.jpg">`
+
+// 转载卡缺选稿依据时会回查询问资讯订阅。整个测试进程默认只连本机，
+// 要验证具体回包的用例仍可用 t.Setenv 换成自己的测试服务。
+func TestMain(m *testing.M) {
+	feed := httptest.NewServer(http.NotFoundHandler())
+	defer feed.Close()
+	if err := os.Setenv("FOODTALKS_FEED_BASE_URL", feed.URL); err != nil {
+		panic(err)
+	}
+	m.Run()
+}
+
+func TestPublishFixtureUsesLocalFeed(t *testing.T) {
+	newReprintTestEnv(t)
+	if !strings.HasPrefix(foodTalksFeedBaseURL(), "http://127.0.0.1:") {
+		t.Fatal("测试转载缺选稿依据时只能查询本机的资讯订阅替身")
+	}
+}
 
 // ftStub FoodTalks API 的 httptest 桩：记录收到的 POST/PUT 与 publishStatus，
 // 按契约返回 {"code":0,"msg":"success","data":<id>}。
