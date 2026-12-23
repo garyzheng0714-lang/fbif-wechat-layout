@@ -39,8 +39,9 @@ func aiAssessRiskText(ctx context.Context, title, bodyText, who string) (riskche
 		return result, err
 	}
 	// 两道服务端约束，都不能只靠 prompt 自觉：编造的证据降级、合规族收敛成一条。
+	// 标题和正文一起送给了模型（UserInput），溯源比对同样包含标题，避免标题里的真错被误降级。
 	var downgraded int
-	result.Items, downgraded = riskcheck.GroundEvidence(result.Items, bodyText)
+	result.Items, downgraded = riskcheck.GroundEvidence(result.Items, title+"\n"+bodyText)
 	if downgraded > 0 {
 		log.Printf("publish: WARN %s 风险条目 %d 条的 evidence 不在正文中，已降级为待核", who, downgraded)
 	}

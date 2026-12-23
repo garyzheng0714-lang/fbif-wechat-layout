@@ -97,3 +97,14 @@ func TestFallbackPublishRiskIsWarningAndKeepsRawEvidence(t *testing.T) {
 		t.Fatalf("fallback 应有系统风险条目：%+v", got.Items)
 	}
 }
+
+func TestParseAssessmentItemLimit(t *testing.T) {
+	const item = `{"category":"integrity","level":"warning","certainty":"confirmed","evidence":"原句","reason":"叠字"}`
+	for _, n := range []int{16, 17} {
+		raw := `{"level":"warning","items":[` + strings.Repeat(item+",", 9) + strings.Repeat(strings.Replace(item, "confirmed", "unverified", 1)+",", n-10) + item + `]}`
+		got, err := ParseAssessment(raw)
+		if n == 16 && (err != nil || len(got.Items) != 16) || n == 17 && err == nil {
+			t.Fatalf("n=%d got=%d err=%v", n, len(got.Items), err)
+		}
+	}
+}

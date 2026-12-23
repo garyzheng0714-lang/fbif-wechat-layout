@@ -359,3 +359,36 @@ func TestArticleCheckSharesRiskInputWithPipeline(t *testing.T) {
 		t.Fatalf("两个入口拼出的输入不一样：\n%s\n---\n%s", viaJob, viaText)
 	}
 }
+
+func TestArticleCheckMechanicalReview(t *testing.T) {
+	const first = "今天的的饺子很好吃。"
+	const second = "这两者之间的的差距可是云泥之别。"
+	const one = `{"index":1,"definite":true,"wrong":"的的","correct":"的"}`
+	const two = `{"index":2,"definite":true,"wrong":"的的","correct":"的"}`
+	pass := riskcheck.Assessment{Level: riskcheck.LevelPass}
+	partial := riskcheck.Assessment{Level: riskcheck.LevelWarning, Items: []riskcheck.Item{{Category: riskcheck.CategoryIntegrity, Level: riskcheck.LevelWarning, Certainty: riskcheck.CertaintyConfirmed, Evidence: first, Reason: "多字"}}}
+	for _, tc := range []struct {
+		body  string
+		risk  riskcheck.Assessment
+		reply string
+		want  int
+	}{
+		{second, pass, one, 1}, {first + second, partial, one + "," + two, 2}, {"美的的空调很好用。", pass, `{"index":1,"definite":false}`, 0},
+	} {
+		fake := &articleCheckFake{risk: tc.risk, verifyRaw: `{"items":[` + tc.reply + `]}`}
+		view, err := newArticleCheckFake(t, fake).check(context.Background(), "u", "标题", tc.body, articleCheckVerifying, false)
+		if err != nil || view.Status != articleCheckDone || fake.verifyCalls.Load() != 1 || len(view.Fixes) != tc.want || len(view.Issues)+len(view.Notes) != 0 || tc.want > 0 && view.Fixes[tc.want-1].Evidence != second {
+			t.Fatalf("%s: %+v %v", tc.body, view, err)
+		}
+	}
+}
+
+func TestArticleCheckTitleAndAmbiguousNumber(t *testing.T) {
+	const title = "农夫三泉发布全新产品"
+	const body = "农夫山泉发布新品。满意率为80.-59%。"
+	fakeMimoRecorder(t, `{"level":"warning","items":[{"category":"naming","level":"warning","certainty":"confirmed","evidence":"农夫三泉发布全新产品","reason":"标题品牌名写错"},{"category":"number","level":"warning","certainty":"confirmed","evidence":"满意率为80.-59%。","reason":"数值异常"}]}`, `{"items":[{"index":1,"definite":true,"wrong":"农夫三泉","correct":"农夫山泉"},{"index":2,"definite":false}]}`)
+	view, err := newArticleChecker().check(context.Background(), "u", title, body, articleCheckVerifying, false)
+	if err != nil || len(view.Fixes) != 1 || view.Fixes[0].Evidence != title || len(view.Issues) != 1 || view.Issues[0].Evidence != "满意率为80.-59%。" || len(view.Notes) != 0 {
+		t.Fatalf("%+v %v", view, err)
+	}
+}

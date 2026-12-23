@@ -635,3 +635,151 @@ func TestProofreadVerifySeesRiskCheckText(t *testing.T) {
 		t.Fatalf("表格行里的确定错误应留下：%+v", findings)
 	}
 }
+
+func TestProofreadRepeatedFixByEvidence(t *testing.T) {
+	a, b := "今天的的饺子很好吃。", "这两者之间的的差距可是云泥之别。"
+	const fix = `{"index":%d,"definite":true,"wrong":"的的","correct":"的"}`
+	raw := fmt.Sprintf(`{"items":[`+fix+","+fix+","+fix+`]}`, 1, 2, 1)
+	got, _, err := parsePublishProofreadIndexed(raw, []riskcheck.Item{{Evidence: a}, {Evidence: b}}, a+b)
+	if err != nil || len(got) != 2 || got[0].Evidence != a || got[1].Evidence != b || publishProofreadSignature(got[:1]) == publishProofreadSignature(got[1:]) {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+func TestProofreadWantMechanicalPass(t *testing.T) {
+	job := publishJob{RiskLevel: riskcheck.LevelPass, ContentHTML: "<p>这两者之间的的差距可是云泥之别。</p>"}
+	if publishProofreadWant(job) == "" {
+		t.Fatal("漏复核")
+	}
+	job.ContentHTML = "<p>这两者之间的差距可是云泥之别。</p>"
+	if publishProofreadWant(job) != "" {
+		t.Fatal("无候选不应复核")
+	}
+}
+
+func TestAssessRiskTitleGrounding(t *testing.T) {
+	fakeMimoRecorder(t, `{"level":"warning","items":[{"category":"naming","level":"warning","certainty":"confirmed","evidence":"农夫三泉发布全新产品","reason":"品牌错字"},{"category":"integrity","level":"warning","certainty":"confirmed","evidence":"这是模型编造出来的证据","reason":"错字"}]}`)
+	a, err := aiAssessRiskText(context.Background(), "农夫三泉发布全新产品", "农夫山泉推出新品。", "test")
+	if err != nil || len(a.Items) != 2 || a.Items[0].Certainty != riskcheck.CertaintyConfirmed || a.Items[1].Certainty != riskcheck.CertaintyUnverified {
+		t.Fatalf("%+v %v", a, err)
+	}
+}
+
+func TestProofreadDedupsOverlappingWindowsAndKeepsSameSentenceTwinHits(t *testing.T) {
+	// 1. 不同长度但部分重叠的原句指向同一处错字：合并为 1 条，不重复提醒。
+	longLine := "前半句写得很长很长，这两者之间的的差距可是云泥之别，后半句也写得很长很长。"
+	ev1 := "前半句写得很长很长，这两者之间的的差距"
+	ev2 := "这两者之间的的差距可是云泥之别，后半句也写得很长很长。"
+	rawOverlap := `{"items":[
+		{"index":1,"definite":true,"wrong":"之间的的差距","correct":"之间的差距"},
+		{"index":2,"definite":true,"wrong":"的的","correct":"的"}
+	]}`
+	got, _, err := parsePublishProofreadIndexed(rawOverlap, []riskcheck.Item{{Evidence: ev1}, {Evidence: ev2}}, longLine)
+	if err != nil || len(got) != 1 || got[0].Wrong != "之间的的差距" {
+		t.Fatalf("部分重叠的同一处错字应去重：got=%+v err=%v", got, err)
+	}
+
+	// 2. 同句两处相同叠字：经机械预扫拆成两个局部窗口，复核输出两条均保留。
+	twinLine := "今天的的销量和昨天的的销量差不多。"
+	cands := riskcheck.MechanicalCandidates("", twinLine, nil)
+	if len(cands) != 2 {
+		t.Fatalf("expected 2 mechanical candidates, got %+v", cands)
+	}
+	rawTwin := `{"items":[
+		{"index":1,"definite":true,"wrong":"的的","correct":"的"},
+		{"index":2,"definite":true,"wrong":"的的","correct":"的"}
+	]}`
+	gotTwin, _, err := parsePublishProofreadIndexed(rawTwin, cands, twinLine)
+	if err != nil || len(gotTwin) != 2 || gotTwin[0].Evidence == gotTwin[1].Evidence {
+		t.Fatalf("同句两处叠字应全部保留：%v %+v", err, gotTwin)
+	}
+
+	// 3. 初检引用整句且 reason 指向第二处，预扫补第一处，复核两条都返回裸「的的」时，收紧后两条均保留且各自只含一处。
+	priorTwin := []riskcheck.Item{{Category: riskcheck.CategoryIntegrity, Certainty: riskcheck.CertaintyConfirmed, Evidence: twinLine, Reason: "「昨天的的销量」多了一个「的」"}}
+	combined, _ := allProofreadCandidates("", twinLine, priorTwin)
+	gotBoth, _, err := parsePublishProofreadIndexed(rawTwin, combined, twinLine)
+	if err != nil || len(gotBoth) != 2 || strings.Count(gotBoth[0].Evidence, "的的") != 1 || strings.Count(gotBoth[1].Evidence, "的的") != 1 || gotBoth[0].Evidence == gotBoth[1].Evidence {
+		t.Fatalf("初检整句+预扫补第一处应各自保留：got=%+v err=%v", gotBoth, err)
+	}
+
+	// 4. 相邻两个独立错误仅共享上下文字「货」：剥离共有前后缀后不重叠，两条均保留。
+	adjLine := "今天的的货是是新品。"
+	rawAdj := `{"items":[
+		{"index":1,"definite":true,"wrong":"的的货","correct":"的货"},
+		{"index":2,"definite":true,"wrong":"货是是","correct":"货是"}
+	]}`
+	gotAdj, _, err := parsePublishProofreadIndexed(rawAdj, []riskcheck.Item{{Evidence: adjLine}, {Evidence: adjLine}}, adjLine)
+	if err != nil || len(gotAdj) != 2 {
+		t.Fatalf("共享相邻上下文字的两个独立错字不应被误删：got=%+v err=%v", gotAdj, err)
+	}
+}
+
+func TestProofreadLegacySentSignatureAvoidsDuplicateReminderAfterUpgrade(t *testing.T) {
+	env := newPublishTestEnv(t)
+	setTestProofreadOwners(t, env, publishDistributionOwner{OpenID: "ou_proof", Name: "郑梽煌"})
+	calls := stubProofreadVerify(t, env, testProofreadDefinite)
+	sent := captureProofreadReminders(t, env)
+	job := seedProofreadJob(t, env, publishStagePublished, true)
+
+	// 模拟升级前已发过提醒的历史任务：Sent 存的是旧签名（仅含 wrong→correct）。
+	legacyFindings := []publishProofreadFinding{{
+		Wrong: "农业水产省", Correct: "农林水产省", Evidence: "也是类似的出发点：农业水产省数据显示",
+	}}
+	legacySent := publishProofreadLegacySignature(legacyFindings)
+	if legacySent == publishProofreadSignature(legacyFindings) {
+		t.Fatal("新旧签名应当不同，测试才有意义")
+	}
+	if _, err := env.store.Update(job.ID, func(cur *publishJob) {
+		cur.ProofreadReminder.Findings = legacyFindings
+		cur.ProofreadReminder.Sent = legacySent
+		cur.ProofreadReminder.Checked = "old-want"
+		cur.ProofreadReminder.State = cardThreadPending
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	env.pipeline.dispatchProofreadReminder(job.ID)
+	if len(*calls) != 1 || len(*sent) != 0 {
+		t.Fatalf("历史任务重审得出同一组错误时不应重复提醒：calls=%d sent=%d", len(*calls), len(*sent))
+	}
+	got := mustJob(t, env, job.ID)
+	if got.ProofreadReminder.Sent != publishProofreadSignature(legacyFindings) {
+		t.Fatalf("Sent 应已平滑升级为新签名：got=%q want=%q", got.ProofreadReminder.Sent, publishProofreadSignature(legacyFindings))
+	}
+
+	// 模拟升级前多群部分发送成功（oc_a 已发、oc_b 失败待重试）：Round 存旧签名且 MessageIDs 记录 oc_a，
+	// 升级后重试只能补发 oc_b，不得向 oc_a 重复发送且保留两群 MessageIDs。
+	settings := publishDeliverySettings{
+		AppProfileID:       "review-app",
+		ChatIDs:            []string{"oc_a", "oc_b"},
+		ProofreadOwners:    []publishDistributionOwner{{OpenID: "ou_proof", Name: "郑梽煌"}},
+		ProofreadOwnersApp: "review-app",
+	}
+	if err := env.pipeline.deliverySettings.write(settings); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.store.Update(job.ID, func(cur *publishJob) {
+		cur.ReviewDeliveryChatIDs = []string{"oc_a", "oc_b"}
+		cur.ReviewCardMsgIDs = map[string]string{"oc_a": "om_card_a", "oc_b": "om_card_b"}
+		cur.ProofreadReminder = publishProofreadReminder{
+			Want:       publishProofreadWant(*cur),
+			Checked:    publishProofreadWant(*cur),
+			Findings:   legacyFindings,
+			Round:      legacySent,
+			MessageIDs: map[string]string{"oc_a": "om_old_a"},
+			State:      cardThreadPending,
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	env.pipeline.dispatchProofreadReminder(job.ID)
+	if len(*sent) != 1 || (*sent)[0].chatID != "oc_b" {
+		t.Fatalf("部分发送成功的旧任务升级重试只应补发失败群 oc_b：%+v", *sent)
+	}
+	got = mustJob(t, env, job.ID)
+	modernSig := publishProofreadSignature(legacyFindings)
+	if got.ProofreadReminder.Round != modernSig || got.ProofreadReminder.Sent != modernSig ||
+		got.ProofreadReminder.MessageIDs["oc_a"] != "om_old_a" || got.ProofreadReminder.MessageIDs["oc_b"] == "" {
+		t.Fatalf("应迁移 Round 并保留两群回执：%+v", got.ProofreadReminder)
+	}
+}

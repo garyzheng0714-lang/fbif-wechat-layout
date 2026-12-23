@@ -193,8 +193,9 @@ func ParseAssessment(text string) (Assessment, error) {
 	if !validPublishRiskLevel(result.Level, true) {
 		return Assessment{}, fmt.Errorf("未知风险级别 %q", result.Level)
 	}
-	if len(result.Items) > 12 {
-		return Assessment{}, errors.New("风险条目超过 12 条")
+	// 与 editorial/risk_prompt.md 第九节对齐（已证实最多 10 条 + 待核最多 6 条）。
+	if len(result.Items) > 16 {
+		return Assessment{}, errors.New("风险条目超过 16 条")
 	}
 	highest := LevelPass
 	for i := range result.Items {

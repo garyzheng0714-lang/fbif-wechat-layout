@@ -92,9 +92,17 @@ func publishProofreadCandidates(items []riskcheck.Item) []riskcheck.Item {
 	return out
 }
 
-// publishProofreadWant 这份风险结论的指纹；没有候选时为空（不用复核）。
+// allProofreadCandidates 合并初检挑出的确定候选与机械叠字预扫候选（仅送复核，不污染风险结论）。
+// 返回合并后的切片与其中来自初检的条数（前 riskCount 条与 riskcheck 候选一一对应）。
+func allProofreadCandidates(title, bodyText string, items []riskcheck.Item) ([]riskcheck.Item, int) {
+	riskCandidates := publishProofreadCandidates(items)
+	mechCandidates := riskcheck.MechanicalCandidates(title, bodyText, riskCandidates)
+	return append(riskCandidates, mechCandidates...), len(riskCandidates)
+}
+
+// publishProofreadWant 这份风险结论与机械预扫候选的指纹；没有候选时为空（不用复核）。
 func publishProofreadWant(job publishJob) string {
-	candidates := publishProofreadCandidates(job.RiskItems)
+	candidates, _ := allProofreadCandidates(job.Title, riskcheck.BodyText(job.ContentHTML), job.RiskItems)
 	if len(candidates) == 0 {
 		return ""
 	}
@@ -107,6 +115,21 @@ func publishProofreadWant(job publishJob) string {
 }
 
 func publishProofreadSignature(findings []publishProofreadFinding) string {
+	if len(findings) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(findings))
+	for _, finding := range findings {
+		parts = append(parts, finding.Wrong+"→"+finding.Correct+"\x00"+riskcheck.EvidenceNormalize(finding.Evidence))
+	}
+	material, _ := json.Marshal(parts)
+	digest := sha256.Sum256(material)
+	return fmt.Sprintf("%x", digest[:8])
+}
+
+// publishProofreadLegacySignature 旧版（仅按 wrong→correct）提醒指纹，用于把存量任务的 Sent 一次性换算成新版指纹，
+// 避免升级后已提醒过的错误被重复发一遍。
+func publishProofreadLegacySignature(findings []publishProofreadFinding) string {
 	if len(findings) == 0 {
 		return ""
 	}
@@ -261,6 +284,20 @@ func (p *publishPipeline) runProofreadReminder(ctx context.Context, claimed publ
 		return "", nil, "自动转载只在原卡展示校对结果", nil
 	}
 	r := &claimed.ProofreadReminder
+	origSent, origRound := r.Sent, r.Round
+	sentSig, roundSig := origSent, origRound
+	if len(r.Findings) > 0 {
+		if legacy := publishProofreadLegacySignature(r.Findings); legacy != "" {
+			modern := publishProofreadSignature(r.Findings)
+			if origSent == legacy {
+				sentSig = modern
+			}
+			if origRound == legacy {
+				roundSig = modern
+			}
+		}
+	}
+	legacyUpgraded := sentSig != origSent || roundSig != origRound
 	if r.Checked != r.Want {
 		findings, err := p.verifyProofread(ctx, claimed)
 		if err != nil {
@@ -270,6 +307,14 @@ func (p *publishPipeline) runProofreadReminder(ctx context.Context, claimed publ
 		if _, swapped, err := p.store.UpdateIf(claimed.ID, func(current publishJob) bool {
 			return current.ProofreadReminder.Want == want
 		}, func(current *publishJob) {
+			if legacyUpgraded {
+				if current.ProofreadReminder.Sent == origSent {
+					current.ProofreadReminder.Sent = sentSig
+				}
+				if current.ProofreadReminder.Round == origRound {
+					current.ProofreadReminder.Round = roundSig
+				}
+			}
 			current.ProofreadReminder.Checked = want
 			current.ProofreadReminder.Findings = findings
 		}); err != nil {
@@ -278,9 +323,22 @@ func (p *publishPipeline) runProofreadReminder(ctx context.Context, claimed publ
 			return "", nil, "", nil // 复核期间结论变了，交给下一次
 		}
 		r.Checked, r.Findings = want, findings
+		if legacyUpgraded {
+			r.Sent, r.Round = sentSig, roundSig
+		}
+	} else if legacyUpgraded {
+		if _, _, err := p.store.UpdateIf(claimed.ID, func(current publishJob) bool {
+			return current.ProofreadReminder.Sent == origSent && current.ProofreadReminder.Round == origRound
+		}, func(current *publishJob) {
+			current.ProofreadReminder.Sent = sentSig
+			current.ProofreadReminder.Round = roundSig
+		}); err != nil {
+			return "", nil, "", err
+		}
+		r.Sent, r.Round = sentSig, roundSig
 	}
 	round := publishProofreadSignature(r.Findings)
-	if round == "" || round == r.Sent {
+	if round == "" || round == sentSig {
 		return "", nil, "", nil
 	}
 	settings, err := p.cardThreadTargets(claimed)
@@ -365,11 +423,11 @@ func proofreadPlain(value string, limit int) string {
 // proofreadVerifyFunc 复核模型：对一份标题和纯文字正文复核初检挑出的候选，回模型原文。
 type proofreadVerifyFunc func(ctx context.Context, title, bodyText string, candidates []riskcheck.Item) (string, error)
 
-// verifyProofreadItems 风险检查（初检）的条目 → 挑出候选（publishProofreadCandidates）→ 模型复核 → 只收确定无疑、
-// 改法唯一的（parsePublishProofreadIndexed）。发布流水线和网页校对都走这一处（红线 49）；from 是每处错误来自
-// 第几条候选。没有候选不调模型；verifying 在调模型之前调（网页先给看初检条目）。
+// verifyProofreadItems 风险检查（初检）的条目 → 合并初检确定候选与机械叠字预扫候选 → 模型复核 → 只收确定无疑、
+// 改法唯一的（parsePublishProofreadIndexed）。发布流水线和网页校对都走这一处（红线 49）；from 是落入确定错误
+// 的初检候选序号（从 0 数，不含机械预扫候选）。没有候选不调模型；verifying 在调模型之前调（网页先给看初检条目）。
 func verifyProofreadItems(ctx context.Context, title, bodyText string, items []riskcheck.Item, verify proofreadVerifyFunc, verifying func()) (findings []publishProofreadFinding, from []int, err error) {
-	candidates := publishProofreadCandidates(items)
+	candidates, riskCount := allProofreadCandidates(title, bodyText, items)
 	if len(candidates) == 0 {
 		return nil, nil, nil
 	}
@@ -380,7 +438,16 @@ func verifyProofreadItems(ctx context.Context, title, bodyText string, items []r
 	if err != nil {
 		return nil, nil, err
 	}
-	return parsePublishProofreadIndexed(raw, candidates, title+"\n"+bodyText)
+	findings, rawFrom, err := parsePublishProofreadIndexed(raw, candidates, title+"\n"+bodyText)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, idx := range rawFrom {
+		if idx < riskCount {
+			from = append(from, idx)
+		}
+	}
+	return findings, from, nil
 }
 
 // verifyProofread 复核这篇风险检查的候选。复核看的正文与风险检查同一份（riskcheck.BodyText）：
@@ -427,6 +494,7 @@ func parsePublishProofreadIndexed(text string, candidates []riskcheck.Item, sour
 	}
 	haystack := riskcheck.EvidenceNormalize(sourceText)
 	seen := map[string]bool{}
+	var taken [][2]int
 	var findings []publishProofreadFinding
 	var from []int
 	for _, item := range out.Items {
@@ -435,19 +503,31 @@ func parsePublishProofreadIndexed(text string, candidates []riskcheck.Item, sour
 		}
 		wrong := strings.TrimSpace(item.Wrong)
 		correct := strings.TrimSpace(item.Correct)
-		evidence := candidates[item.Index-1].Evidence
+		cand := candidates[item.Index-1]
+		evidence := riskcheck.NarrowEvidenceForWrong(cand.Evidence, cand.Reason, wrong)
+		evidenceNorm := riskcheck.EvidenceNormalize(evidence)
+		wrongNorm := riskcheck.EvidenceNormalize(wrong)
+		dedupKey := evidenceNorm + "\x00" + wrong + "→" + correct
 		switch {
 		case wrong == "" || correct == "" || wrong == correct,
 			runeLen(wrong) > 30 || runeLen(correct) > 40,
 			strings.ContainsAny(wrong, "\n\r"),
 			!proofreadSmallEdit(wrong, correct),
-			!strings.Contains(haystack, riskcheck.EvidenceNormalize(wrong)),
-			!strings.Contains(riskcheck.EvidenceNormalize(evidence), riskcheck.EvidenceNormalize(wrong)),
+			wrongNorm == "",
+			!strings.Contains(haystack, wrongNorm),
+			!strings.Contains(evidenceNorm, wrongNorm),
 			proofreadOnlyPunctuation(wrong, correct),
-			seen[wrong+"→"+correct]:
+			seen[dedupKey]:
 			continue
 		}
-		seen[wrong+"→"+correct] = true
+		span, located := proofreadMatchSpan(haystack, evidenceNorm, wrongNorm, riskcheck.EvidenceNormalize(correct))
+		if located && proofreadSpanOverlaps(taken, span) {
+			continue
+		}
+		seen[dedupKey] = true
+		if located {
+			taken = append(taken, span)
+		}
 		findings = append(findings, publishProofreadFinding{Wrong: wrong, Correct: correct, Evidence: proofreadPlain(evidence, 200)})
 		from = append(from, item.Index-1)
 		if len(findings) >= publishProofreadMaxFindings {
@@ -455,6 +535,59 @@ func parsePublishProofreadIndexed(text string, candidates []riskcheck.Item, sour
 		}
 	}
 	return findings, from, nil
+}
+
+// proofreadMatchSpan 按归一化正文算出 wrong→correct 剥离共有前后缀后的实际改动字节区间，
+// 既能合并不同长度原句指向的同一处错字，又不会误删共享相邻上下文字的两个独立错字。
+func proofreadMatchSpan(haystack, evidenceNorm, wrongNorm, correctNorm string) ([2]int, bool) {
+	base := -1
+	if evAt := strings.Index(haystack, evidenceNorm); evAt >= 0 {
+		if wAt := strings.Index(evidenceNorm, wrongNorm); wAt >= 0 {
+			base = evAt + wAt
+		}
+	}
+	if base < 0 && strings.Count(haystack, wrongNorm) == 1 {
+		base = strings.Index(haystack, wrongNorm)
+	}
+	if base < 0 {
+		return [2]int{}, false
+	}
+	wr, cr := []rune(wrongNorm), []rune(correctNorm)
+	head := 0
+	for head < len(wr) && head < len(cr) && wr[head] == cr[head] {
+		head++
+	}
+	tail := 0
+	for tail < len(wr)-head && tail < len(cr)-head && wr[len(wr)-1-tail] == cr[len(cr)-1-tail] {
+		tail++
+	}
+	start := base + len(string(wr[:head]))
+	end := base + len(string(wr[:len(wr)-tail]))
+	return [2]int{start, end}, true
+}
+
+func proofreadSpanOverlaps(taken [][2]int, span [2]int) bool {
+	for _, existing := range taken {
+		switch {
+		case span[0] == span[1] && existing[0] == existing[1]:
+			if span[0] == existing[0] {
+				return true
+			}
+		case span[0] == span[1]:
+			if existing[0] < span[0] && span[0] < existing[1] {
+				return true
+			}
+		case existing[0] == existing[1]:
+			if span[0] < existing[0] && existing[0] < span[1] {
+				return true
+			}
+		default:
+			if span[0] < existing[1] && existing[0] < span[1] {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // proofreadSmallEdit 改动够小：编辑距离不超过 2，或不超过原片段长度的三分之一。
@@ -539,9 +672,10 @@ func registerPublishProofreadRoutes(mux *http.ServeMux, p *publishPipeline, auth
 				writeError(w, http.StatusBadGateway, err.Error())
 				return
 			}
+			candidates, _ := allProofreadCandidates(job.Title, riskcheck.BodyText(job.ContentHTML), job.RiskItems)
 			writeJSON(w, http.StatusOK, map[string]any{
 				"job_id": job.ID, "dry_run": true,
-				"candidates": publishProofreadCandidates(job.RiskItems), "findings": findings,
+				"candidates": candidates, "findings": findings,
 				"bylines": bylineNames(job), "mentions": mentions, "missing_bylines": missing,
 			})
 			return
