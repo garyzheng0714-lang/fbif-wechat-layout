@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sort"
 	"strings"
@@ -116,14 +117,25 @@ func (h *contribAdminRouter) handlePutAccess(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	var req struct {
-		ExtraAdminIDs []string `json:"extraAdminIds"`
+		ExtraAdminIDs *[]string `json:"extraAdminIds"`
 	}
 	if !contribDecode(w, r, &req) {
 		return
 	}
-	saved, dir, err := h.cp.adminService().setExtraAdminIDs(r.Context(), req.ExtraAdminIDs, ac.staff.ID)
+	if req.ExtraAdminIDs == nil {
+		contribError(w, http.StatusBadRequest, "bad_request", "必须提供 extraAdminIds 人员数组")
+		return
+	}
+	saved, dir, err := h.cp.adminService().setExtraAdminIDs(r.Context(), *req.ExtraAdminIDs, ac.staff.ID)
 	if err != nil {
-		contribError(w, http.StatusInternalServerError, "internal", err.Error())
+		switch {
+		case errors.Is(err, errContribOrgUnavailable):
+			contribError(w, http.StatusServiceUnavailable, "org_unavailable", "组织架构服务暂时不可用，未修改特批名单，请稍后重试")
+		case errors.Is(err, errContribInvalidMember):
+			contribError(w, http.StatusBadRequest, "invalid_member", err.Error())
+		default:
+			contribError(w, http.StatusInternalServerError, "internal", err.Error())
+		}
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

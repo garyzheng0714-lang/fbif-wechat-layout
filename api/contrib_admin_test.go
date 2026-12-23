@@ -7,51 +7,55 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
+
+const testContribOrgRev = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 func encodeAdminCaller(c contribAdminCaller) string {
 	b, _ := json.Marshal(c)
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-func TestFetchHROrgDirectoryAndFilterTestAccounts(t *testing.T) {
+func TestFetchHROrgDirectoryStrictValidation(t *testing.T) {
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+	var body atomic.Value
+	body.Store(`{
+		"schema_version": 1,
+		"revision": "` + testContribOrgRev + `",
+		"synced_at": "` + nowStr + `",
+		"items": [
+			{"id":"FJY632B9P3E:on_b1205f9f75e166970df1a4eed95894a6","company_code":"FJY632B9P3E","name":"郑梽煌","alias":"Gary","department":"人事部","departments":["人事部"],"job_title":"总裁助理"},
+			{"id":"FJY632B9P3E:on_duqing","company_code":"FJY632B9P3E","name":"杜青","alias":"Kiki","department":"媒体部 / 媒体合作","departments":["媒体部","媒体合作"],"job_title":"主编"},
+			{"id":"FJY632B9P3E:on_media_root","company_code":"FJY632B9P3E","name":"朱未","department":"媒体部","departments":["媒体部"]},
+			{"id":"FJY632B9P3E:on_viewer","company_code":"FJY632B9P3E","name":"普通同事","department":"产品研发部","departments":["产品研发部"]}
+		]
+	}`)
+
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/internal/org-directory" {
 			http.NotFound(w, r)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{
-			"schema_version": 1,
-			"revision": "sha256:abc",
-			"updated_at": "2026-12-23T10:00:00Z",
-			"items": [
-				{"id":"FJY632B9P3E:on_b1205f9f75e166970df1a4eed95894a6","company_code":"FJY632B9P3E","name":"郑梽煌","alias":"Gary","department":"人事部","departments":["人事部"],"job_title":"总裁助理"},
-				{"id":"FJY632B9P3E:on_duqing","company_code":"FJY632B9P3E","name":"杜青","alias":"Kiki","department":"媒体部 / 媒体合作","departments":["媒体部","媒体合作"],"job_title":"主编"},
-				{"id":"FJY632B9P3E:on_media_root","company_code":"FJY632B9P3E","name":"朱未","department":"媒体部","departments":["媒体部"]},
-				{"id":"FJY632B9P3E:on_viewer","company_code":"FJY632B9P3E","name":"普通同事","department":"产品研发部","departments":["产品研发部"]},
-				{"id":"FJY632B9P3E:on_test","company_code":"FJY632B9P3E","name":"测试账号","department":"产品研发部","departments":["产品研发部"],"is_test":true}
-			]
-		}`))
+		_, _ = w.Write([]byte(body.Load().(string)))
 	}))
 	defer srv.Close()
 
 	svc := newContribAdminServiceFromEnv(t.TempDir())
 	svc.orgDirURL = srv.URL + "/internal/org-directory"
-	list, err := svc.directorySnapshot(context.Background())
+	list, err := svc.fetchFreshDirectory(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	byID := map[string]contribAdminStaff{}
 	for _, st := range list {
 		byID[st.ID] = st
-	}
-	if _, ok := byID["FJY632B9P3E:on_test"]; ok {
-		t.Fatal("测试账号不应出现在权限管理选人列表里")
 	}
 	if !byID["FJY632B9P3E:on_duqing"].IsMediaDept || !byID["FJY632B9P3E:on_media_root"].IsMediaDept {
 		t.Fatalf("媒体部及子部门成员应标记为 IsMediaDept：%+v", byID)
@@ -65,14 +69,30 @@ func TestFetchHROrgDirectoryAndFilterTestAccounts(t *testing.T) {
 	if byID["FJY632B9P3E:on_viewer"].IsMediaDept {
 		t.Fatal("非媒体部同事不应标记为媒体部")
 	}
+
+	// 异常快照（空列表 / 过期 synced_at / 重复 ID / 错误 schema_version）一律拒绝（回归：复核项 #10）
+	staleStr := time.Now().UTC().Add(-48 * time.Hour).Format(time.RFC3339)
+	badPayloads := []string{
+		`{"schema_version":1,"revision":"` + testContribOrgRev + `","synced_at":"` + nowStr + `","items":[]}`,
+		`{"schema_version":1,"revision":"` + testContribOrgRev + `","synced_at":"` + staleStr + `","items":[{"id":"FJY632B9P3E:on_1","company_code":"FJY632B9P3E","name":"甲"}]}`,
+		`{"schema_version":1,"revision":"` + testContribOrgRev + `","synced_at":"` + nowStr + `","items":[{"id":"FJY632B9P3E:on_1","company_code":"FJY632B9P3E"},{"id":"FJY632B9P3E:on_1","company_code":"FJY632B9P3E"}]}`,
+		`{"schema_version":2,"revision":"` + testContribOrgRev + `","synced_at":"` + nowStr + `","items":[{"id":"FJY632B9P3E:on_1","company_code":"FJY632B9P3E"}]}`,
+	}
+	for i, bp := range badPayloads {
+		body.Store(bp)
+		if _, err := svc.fetchFreshDirectory(context.Background()); err == nil {
+			t.Fatalf("异常快照 #%d 应被拒绝", i)
+		}
+	}
 }
 
-func TestContribAdminPermissionsFromGatewayDepartmentsWithoutDirectoryCall(t *testing.T) {
+func TestContribAdminPermissionsFeedbackAndSafeAccessSave(t *testing.T) {
 	env := newContribTestEnvOn(t, contribLineTest)
 	const tok = "contrib-admin-test-token-0123456789"
 	t.Setenv(contribLineTest.tokenEnv, tok)
 
 	var dirCalls atomic.Int32
+	var hrDown atomic.Bool
 	dir := []contribAdminStaff{
 		{ID: contribSuperAdminID, Name: "郑梽煌", Alias: "Gary", Department: "人事部", JobTitle: "总裁助理", IsSuperAdmin: true},
 		{ID: "FJY632B9P3E:on_duqing", Name: "杜青", Alias: "Kiki", Department: "媒体部 / 媒体合作", JobTitle: "内容主编", IsMediaDept: true},
@@ -80,21 +100,15 @@ func TestContribAdminPermissionsFromGatewayDepartmentsWithoutDirectoryCall(t *te
 		{ID: contribDefaultExtraAdminIDs[1], Name: "贝拉", Alias: "Isabella", Department: "策划部", JobTitle: "策划总监"},
 		{ID: "FJY632B9P3E:on_viewer", Name: "张小明", Department: "产品研发部", JobTitle: "产品经理"},
 	}
-	env.p.admin = &contribAdminService{
-		accessPath: filepath.Join(t.TempDir(), "contrib-admin-access.json"),
-		fetchDirectory: func(context.Context) ([]contribAdminStaff, error) {
-			dirCalls.Add(1)
-			return dir, nil
-		},
-		now: env.p.now,
-	}
-
-	var callbacks []contribState
-	cbSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var st contribState
-		if err := json.NewDecoder(r.Body).Decode(&st); err == nil {
-			callbacks = append(callbacks, st)
+	env.p.admin = newContribAdminService(t.TempDir(), func(context.Context) ([]contribAdminStaff, error) {
+		dirCalls.Add(1)
+		if hrDown.Load() {
+			return nil, context.DeadlineExceeded
 		}
+		return dir, nil
+	}, env.p.now)
+
+	cbSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer cbSrv.Close()
@@ -176,23 +190,45 @@ func TestContribAdminPermissionsFromGatewayDepartmentsWithoutDirectoryCall(t *te
 		t.Fatalf("非超级管理员不能改权限，应 403：%d", code)
 	}
 
-	// 4. 超级管理员郑梽煌可以给张小明特批审批权限
+	// 4. 超级管理员保存权限的安全边界（回归：复核项 #4）
 	zzh := &contribAdminCaller{
 		ID: contribSuperAdminID, Name: "郑梽煌", CompanyCode: contribAdminCompanyCode,
 		Department: "人事部", Departments: []string{"人事部"},
 	}
+	// 4a. 缺少 extraAdminIds 或传 null 必须回 400，不得静默清空名单
+	if code, _ := call("PUT", "/api/contrib/v1/admin/access", zzh, map[string]any{}); code != 400 {
+		t.Fatalf("缺少 extraAdminIds 应回 400，实得 %d", code)
+	}
+	if code, _ := call("PUT", "/api/contrib/v1/admin/access", zzh, map[string]any{"extraAdminIds": nil}); code != 400 {
+		t.Fatalf("extraAdminIds=null 应回 400，实得 %d", code)
+	}
+	// 4b. 传入不在职或未知人员编号必须回 400
+	if code, _ := call("PUT", "/api/contrib/v1/admin/access", zzh, map[string]any{"extraAdminIds": []string{"FJY632B9P3E:on_ghost"}}); code != 400 {
+		t.Fatalf("未知/已离职人员编号应回 400，实得 %d", code)
+	}
+	// 4c. 正常特批保存
 	code, resp = call("PUT", "/api/contrib/v1/admin/access", zzh, map[string]any{
 		"extraAdminIds": []string{contribDefaultExtraAdminIDs[0], viewer.ID},
 	})
 	if code != 200 {
 		t.Fatalf("超管改权限失败：%d %+v", code, resp)
 	}
+	// 4d. HR 不可用时 PUT /access 必须回 503 且不破坏原有已保存名单
+	hrDown.Store(true)
+	if code, _ := call("PUT", "/api/contrib/v1/admin/access", zzh, map[string]any{"extraAdminIds": []string{}}); code != 503 {
+		t.Fatalf("HR 不可用时保存特批应回 503，实得 %d", code)
+	}
+	if ids := env.p.admin.extraAdminIDs(); len(ids) != 2 {
+		t.Fatalf("HR 不可用失败后不应改动原名单：%v", ids)
+	}
+	hrDown.Store(false)
+
 	code, resp = call("GET", "/api/contrib/v1/admin/me", viewer, nil)
 	if code != 200 || !resp["access"].(map[string]any)["canReview"].(bool) {
 		t.Fatalf("特批后张小明应立即获得审批权：%d %+v", code, resp)
 	}
 
-	// 5. 媒体部子部门同事（直接从网关头 departments 识别，不查任何外部名录）发客户修改反馈 → 实时推回投稿站，再点退回自动汇总原因
+	// 5. 媒体部子部门同事（直接从网关头 departments 识别，零名录请求）发客户反馈与退回
 	duqing := &contribAdminCaller{
 		ID: "FJY632B9P3E:on_duqing", Name: "杜青", CompanyCode: contribAdminCompanyCode,
 		Department: "媒体部 / 媒体合作", Departments: []string{"媒体部", "媒体合作"},
@@ -221,7 +257,7 @@ func TestContribAdminPermissionsFromGatewayDepartmentsWithoutDirectoryCall(t *te
 		t.Fatalf("退回状态或汇总原因不对：stage=%s reason=%q", gotJob.Stage, gotJob.Reason)
 	}
 
-	// 6. 列表与最终稿接口、客户重交第 2 版后审批通过 + 失败重跑
+	// 6. 列表、最终稿、重交审批通过、失败重跑
 	code, listResp := call("GET", "/api/contrib/v1/admin/submissions", duqing, nil)
 	if code != 200 || len(listResp["items"].([]any)) != 1 {
 		t.Fatalf("列表接口返回异常：%d %+v", code, listResp)
@@ -251,7 +287,6 @@ func TestContribAdminPermissionsFromGatewayDepartmentsWithoutDirectoryCall(t *te
 		t.Fatalf("发布结果不对：%+v", pub)
 	}
 
-	// 7. 失败任务重跑 + 权限持久化重读
 	subRetry := env.sub(t, 1, "待重跑稿件")
 	subRetry.DraftID = "d_admin_retry"
 	jobRetry, _, err := env.p.submit(subRetry)
@@ -271,13 +306,22 @@ func TestContribAdminPermissionsFromGatewayDepartmentsWithoutDirectoryCall(t *te
 	}
 	waitContribStage(t, env.p, jobRetry.ID, contribStageAwaitingReview)
 
-	reloaded := &contribAdminService{accessPath: env.p.admin.accessPath, now: env.p.now}
+	// 7. 持久化重读与损坏文件不复活默认特批（回归：复核项 #13）
+	reloaded := newContribAdminService(filepath.Dir(env.p.admin.accessPath), nil, env.p.now)
 	if ids := reloaded.extraAdminIDs(); len(ids) != 2 {
 		t.Fatalf("持久化特批名单重读不对：%v", ids)
 	}
+	corruptDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(corruptDir, "contrib-admin-access.json"), []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	corruptSvc := newContribAdminService(corruptDir, nil, env.p.now)
+	if ids := corruptSvc.extraAdminIDs(); len(ids) != 0 {
+		t.Fatalf("特批文件损坏绝不能恢复默认授权名单，实得 %v", ids)
+	}
 }
 
-func TestContribAdminDirectoryFallsBackOnTransientHRError(t *testing.T) {
+func TestContribAdminDirectoryFallsBackOnTransientHRErrorForDisplayOnly(t *testing.T) {
 	var fail atomic.Bool
 	v1 := []contribAdminStaff{{ID: contribSuperAdminID, Name: "郑梽煌", Department: "人事部", IsSuperAdmin: true}}
 	svc := newContribAdminService(t.TempDir(), func(context.Context) ([]contribAdminStaff, error) {
@@ -292,8 +336,13 @@ func TestContribAdminDirectoryFallsBackOnTransientHRError(t *testing.T) {
 		t.Fatalf("首次加载失败：%v %+v", err, got)
 	}
 	fail.Store(true)
+	// 展示允许内存兜底
 	got2, err := svc.directorySnapshot(context.Background())
 	if err != nil || len(got2) != 1 {
-		t.Fatalf("HR 短暂不可用时应保留上次内存快照兜底：err=%v got=%+v", err, got2)
+		t.Fatalf("HR 短暂不可用时展示应保留上次内存快照兜底：err=%v got=%+v", err, got2)
+	}
+	// 但保存必须强校验失败，不得拿旧缓存糊弄过去
+	if _, _, err := svc.setExtraAdminIDs(context.Background(), []string{}, contribSuperAdminID); err == nil {
+		t.Fatal("HR 不可用时保存必须失败")
 	}
 }

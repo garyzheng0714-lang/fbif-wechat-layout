@@ -4,9 +4,9 @@ package main
 //   1. 郑梽煌（FJY632B9P3E:on_b1205f9f75e166970df1a4eed95894a6）为超级管理员；
 //   2. 审批权限直接以 FBIF-登录中心 在 X-FBIF-User 里下发的实时部门链为准（由 HR系统 飞书通讯录事件触发更新），
 //      凡部门链包含「媒体部」（含全部子部门）即默认可审批，无需在业务系统里轮询或扫描飞书通讯录；
-//   3. 莫特（陈实）与贝拉默认特批可审批，特批名单持久化在 contrib-admin-access.json，仅超级管理员可增减；
+//   3. 莫特（陈实）与贝拉默认特批可审批，特批名单持久化在 contrib-admin-access.json 并常驻内存，仅超级管理员可增减；
 //   4. 其余公司内部飞书同事（company_code == FJY632B9P3E）可查看稿件与参与内部讨论，无审批与权限管理能力；
-//   5. 仅权限管理页展示媒体部成员与增删特批人员时，向同机 HR系统 本机回环接口 /internal/org-directory 读取实时在职名录。
+//   5. 仅权限管理页展示媒体部成员与增删特批人员时，向同机 HR系统 独立只读组织端口（127.0.0.1:8092）读取实时在职名录。
 
 import (
 	"context"
@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -33,15 +34,22 @@ const (
 	contribSuperAdminID     = "FJY632B9P3E:on_b1205f9f75e166970df1a4eed95894a6" // 郑梽煌
 	contribMediaDeptName    = "媒体部"
 
-	defaultHROrgDirectoryURL = "http://127.0.0.1:8090/internal/org-directory"
+	defaultHROrgDirectoryURL = "http://127.0.0.1:8092/internal/org-directory"
 	hrOrgDirectoryTimeout    = 3 * time.Second
 	hrOrgDirectoryMaxBytes   = 4 << 20
+	hrOrgDirectoryMaxAge     = 24 * time.Hour
 )
 
-var contribDefaultExtraAdminIDs = []string{
-	"FJY632B9P3E:on_b74c068f5b85658d620088dca634d5b0", // 陈实（Mote莫特）
-	"FJY632B9P3E:on_7135a73093defb9571db7ec905e7d862", // 贝拉（Isabella）
-}
+var (
+	contribDefaultExtraAdminIDs = []string{
+		"FJY632B9P3E:on_b74c068f5b85658d620088dca634d5b0", // 陈实（Mote莫特）
+		"FJY632B9P3E:on_7135a73093defb9571db7ec905e7d862", // 贝拉（Isabella）
+	}
+	hrOrgRevFormat = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+	errContribOrgUnavailable = errors.New("组织架构服务暂时不可用")
+	errContribInvalidMember  = errors.New("包含不在职或无效的同事编号")
+)
 
 type contribAdminCaller struct {
 	ID          string   `json:"id"`
@@ -85,19 +93,25 @@ type contribAdminService struct {
 	fetchDirectory func(ctx context.Context) ([]contribAdminStaff, error)
 	now            func() time.Time
 
-	mu      sync.Mutex
-	lastDir []contribAdminStaff // HR系统 短暂重启时的内存兜底
+	mu          sync.Mutex
+	extraLoaded bool
+	extraIDs    []string            // 启动读盘、写盘成功后原子更新，避免逐请求读盘
+	lastDir     []contribAdminStaff // 仅用于权限管理页展示兜底，绝不用于保存校验
 }
 
 func newContribAdminService(dataDir string, fetchFn func(context.Context) ([]contribAdminStaff, error), nowFn func() time.Time) *contribAdminService {
 	if nowFn == nil {
 		nowFn = time.Now
 	}
-	return &contribAdminService{
+	s := &contribAdminService{
 		accessPath:     filepath.Join(dataDir, "contrib-admin-access.json"),
 		fetchDirectory: fetchFn,
 		now:            nowFn,
 	}
+	s.mu.Lock()
+	s.ensureExtraLoadedLocked()
+	s.mu.Unlock()
+	return s
 }
 
 func newContribAdminServiceFromEnv(dataDir string) *contribAdminService {
@@ -120,16 +134,29 @@ func (s *contribAdminService) nowTime() time.Time {
 	return time.Now()
 }
 
-func (s *contribAdminService) directorySnapshot(ctx context.Context) ([]contribAdminStaff, error) {
+// fetchFreshDirectory 强拉最新在职名录，不使用陈旧缓存（用于保存特批名单时的严格校验）。
+func (s *contribAdminService) fetchFreshDirectory(ctx context.Context) ([]contribAdminStaff, error) {
 	if s.fetchDirectory == nil {
-		return nil, nil
+		return nil, errContribOrgUnavailable
 	}
 	list, err := s.fetchDirectory(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w：%v", errContribOrgUnavailable, err)
+	}
+	if len(list) == 0 {
+		return nil, fmt.Errorf("%w：名录为空", errContribOrgUnavailable)
+	}
+	sortContribAdminDirectory(list)
+	s.mu.Lock()
+	s.lastDir = slices.Clone(list)
+	s.mu.Unlock()
+	return list, nil
+}
+
+// directorySnapshot 用于权限管理页展示：优先读最新实时名录，HR系统 短暂重启时允许退回内存最近快照。
+func (s *contribAdminService) directorySnapshot(ctx context.Context) ([]contribAdminStaff, error) {
+	list, err := s.fetchFreshDirectory(ctx)
 	if err == nil {
-		sortContribAdminDirectory(list)
-		s.mu.Lock()
-		s.lastDir = slices.Clone(list)
-		s.mu.Unlock()
 		return list, nil
 	}
 	log.Printf("contrib-admin: 读取 HR 组织架构快照失败：%v", err)
@@ -144,7 +171,7 @@ func (s *contribAdminService) directorySnapshot(ctx context.Context) ([]contribA
 
 func (s *contribAdminService) fetchHROrgDirectory(ctx context.Context) ([]contribAdminStaff, error) {
 	if s.orgDirURL == "" {
-		return nil, errors.New("未配置 HR_ORG_DIRECTORY_URL")
+		return nil, errors.New("组织架构快照地址为空")
 	}
 	client := s.httpClient
 	if client == nil {
@@ -171,7 +198,10 @@ func (s *contribAdminService) fetchHROrgDirectory(ctx context.Context) ([]contri
 		return nil, errors.New("HR 组织架构响应过大")
 	}
 	var doc struct {
-		Items []struct {
+		SchemaVersion int    `json:"schema_version"`
+		Revision      string `json:"revision"`
+		SyncedAt      string `json:"synced_at"`
+		Items         []struct {
 			ID          string   `json:"id"`
 			CompanyCode string   `json:"company_code"`
 			Name        string   `json:"name"`
@@ -179,21 +209,41 @@ func (s *contribAdminService) fetchHROrgDirectory(ctx context.Context) ([]contri
 			Department  string   `json:"department"`
 			Departments []string `json:"departments"`
 			JobTitle    string   `json:"job_title"`
-			IsTest      bool     `json:"is_test"`
 		} `json:"items"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, err
 	}
+	if doc.SchemaVersion != 1 {
+		return nil, fmt.Errorf("不支持的组织架构版本 %d", doc.SchemaVersion)
+	}
+	if !hrOrgRevFormat.MatchString(strings.TrimSpace(doc.Revision)) {
+		return nil, errors.New("组织架构版本号格式非法")
+	}
+	syncedAt, err := time.Parse(time.RFC3339, strings.TrimSpace(doc.SyncedAt))
+	if err != nil || syncedAt.IsZero() {
+		return nil, errors.New("组织架构缺少合法 synced_at")
+	}
+	if s.nowTime().Sub(syncedAt) > hrOrgDirectoryMaxAge {
+		return nil, fmt.Errorf("组织架构同步时间已过期（%s）", doc.SyncedAt)
+	}
+	if len(doc.Items) == 0 {
+		return nil, errors.New("组织架构人员列表为空")
+	}
+
+	wantPrefix := contribAdminCompanyCode + ":"
+	seen := make(map[string]bool, len(doc.Items))
 	out := make([]contribAdminStaff, 0, len(doc.Items))
 	for _, it := range doc.Items {
 		id := strings.TrimSpace(it.ID)
-		if id == "" || !strings.HasPrefix(id, contribAdminCompanyCode+":") {
-			continue
+		cc := strings.TrimSpace(it.CompanyCode)
+		if cc != contribAdminCompanyCode || !strings.HasPrefix(id, wantPrefix) || len(id) <= len(wantPrefix) {
+			return nil, fmt.Errorf("组织架构包含非法身份 %q", it.ID)
 		}
-		if it.IsTest && id != contribSuperAdminID {
-			continue
+		if seen[id] {
+			return nil, fmt.Errorf("组织架构包含重复身份 %q", id)
 		}
+		seen[id] = true
 		isMedia := slices.Contains(it.Departments, contribMediaDeptName)
 		dept := plaintext.FirstNonEmpty(strings.TrimSpace(it.Department), strings.Join(it.Departments, " / "), "未分配部门")
 		out = append(out, contribAdminStaff{
@@ -232,51 +282,55 @@ func sortContribAdminDirectory(list []contribAdminStaff) {
 	})
 }
 
-func (s *contribAdminService) extraAdminIDsLocked() []string {
+// ensureExtraLoadedLocked 仅在首次访问时加载特批名单到内存；
+// 若持久化文件已存在但损坏或暂时不可读，绝不回落默认名单（避免已撤销的默认特批人员复活）。
+func (s *contribAdminService) ensureExtraLoadedLocked() {
+	if s.extraLoaded {
+		return
+	}
 	if s.accessPath == "" {
-		return slices.Clone(contribDefaultExtraAdminIDs)
+		s.extraIDs = slices.Clone(contribDefaultExtraAdminIDs)
+		s.extraLoaded = true
+		return
 	}
 	raw, err := os.ReadFile(s.accessPath)
 	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			log.Printf("contrib-admin: 读取特批名单失败，回落默认名单：%v", err)
+		if errors.Is(err, os.ErrNotExist) {
+			s.extraIDs = slices.Clone(contribDefaultExtraAdminIDs)
+			s.extraLoaded = true
+			return
 		}
-		return slices.Clone(contribDefaultExtraAdminIDs)
+		log.Printf("contrib-admin: 读取特批名单失败（不回落默认授权）：%v", err)
+		return
 	}
 	var doc contribAdminAccessDoc
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		log.Printf("contrib-admin: 解析特批名单失败，回落默认名单：%v", err)
-		return slices.Clone(contribDefaultExtraAdminIDs)
+		log.Printf("contrib-admin: 解析特批名单失败（不回落默认授权）：%v", err)
+		return
 	}
 	if doc.ExtraAdminIDs == nil {
-		return []string{}
+		s.extraIDs = []string{}
+		s.extraLoaded = true
+		return
 	}
-	return normalizeExtraAdminIDs(doc.ExtraAdminIDs, nil)
+	s.extraIDs = sanitizeStoredExtraAdminIDs(doc.ExtraAdminIDs)
+	s.extraLoaded = true
 }
 
 func (s *contribAdminService) extraAdminIDs() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.extraAdminIDsLocked()
+	s.ensureExtraLoadedLocked()
+	return slices.Clone(s.extraIDs)
 }
 
-func normalizeExtraAdminIDs(ids []string, dir []contribAdminStaff) []string {
-	fixed := map[string]bool{contribSuperAdminID: true}
-	known := map[string]bool{}
-	for _, st := range dir {
-		known[st.ID] = true
-		if st.IsSuperAdmin || st.IsMediaDept {
-			fixed[st.ID] = true
-		}
-	}
+func sanitizeStoredExtraAdminIDs(ids []string) []string {
 	seen := map[string]bool{}
 	out := make([]string, 0, len(ids))
+	wantPrefix := contribAdminCompanyCode + ":"
 	for _, raw := range ids {
 		id := strings.TrimSpace(raw)
-		if id == "" || !strings.HasPrefix(id, contribAdminCompanyCode+":") || fixed[id] || seen[id] {
-			continue
-		}
-		if len(known) > 0 && !known[id] {
+		if id == "" || id == contribSuperAdminID || !strings.HasPrefix(id, wantPrefix) || len(id) <= len(wantPrefix) || seen[id] {
 			continue
 		}
 		seen[id] = true
@@ -285,11 +339,43 @@ func normalizeExtraAdminIDs(ids []string, dir []contribAdminStaff) []string {
 	return out
 }
 
+func validateExtraAdminIDs(ids []string, dir []contribAdminStaff) ([]string, error) {
+	fixed := map[string]bool{contribSuperAdminID: true}
+	known := make(map[string]bool, len(dir))
+	for _, st := range dir {
+		known[st.ID] = true
+		if st.IsSuperAdmin || st.IsMediaDept {
+			fixed[st.ID] = true
+		}
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(ids))
+	wantPrefix := contribAdminCompanyCode + ":"
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" || !strings.HasPrefix(id, wantPrefix) || len(id) <= len(wantPrefix) || !known[id] {
+			return nil, fmt.Errorf("%w：%s", errContribInvalidMember, raw)
+		}
+		if fixed[id] || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out, nil
+}
+
 func (s *contribAdminService) setExtraAdminIDs(ctx context.Context, ids []string, updatedBy string) ([]string, []contribAdminStaff, error) {
-	dir, _ := s.directorySnapshot(ctx)
-	clean := normalizeExtraAdminIDs(ids, dir)
+	dir, err := s.fetchFreshDirectory(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	clean, err := validateExtraAdminIDs(ids, dir)
+	if err != nil {
+		return nil, nil, err
+	}
 	if s.accessPath == "" {
-		return clean, dir, errors.New("未配置权限存储路径")
+		return nil, nil, errors.New("未配置权限存储路径")
 	}
 	doc := contribAdminAccessDoc{
 		SchemaVersion: 1,
@@ -299,19 +385,21 @@ func (s *contribAdminService) setExtraAdminIDs(ctx context.Context, ids []string
 	}
 	raw, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
-		return nil, dir, err
+		return nil, nil, err
 	}
 	raw = append(raw, '\n')
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := durable.WriteFile(s.accessPath, ".contrib-admin-access-*.json", raw, 0o755); err != nil {
-		return nil, dir, err
+		return nil, nil, err
 	}
+	s.extraIDs = slices.Clone(clean)
+	s.extraLoaded = true
 	return clean, dir, nil
 }
 
-// resolveCaller 纯内存判断当前调用者权限：直接读 FBIF-登录中心 在 X-FBIF-User 下发的实时部门链与本地特批名单，
-// 零网络请求、零阻塞。
+// resolveCaller 纯内存判断当前调用者权限：直接读 FBIF-登录中心 在 X-FBIF-User 下发的实时部门链与内存特批名单，
+// 零网络请求、零磁盘读取、零阻塞。
 func (s *contribAdminService) resolveCaller(caller contribAdminCaller) (contribAdminStaff, contribAdminAccess, []string) {
 	extras := s.extraAdminIDs()
 	isMedia := slices.Contains(caller.Departments, contribMediaDeptName)
