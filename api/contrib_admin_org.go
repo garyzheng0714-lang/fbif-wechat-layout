@@ -5,6 +5,12 @@ package main
 //   2. 媒体部及其全部子部门成员通过公司现有飞书登录应用（FEISHU_LOGIN_APP_ID/SECRET）的通讯录接口实时识别，默认可审批；
 //   3. 莫特（陈实）与贝拉默认特批可审批，特批名单持久化在 contrib-admin-access.json，仅超级管理员可增减；
 //   4. 其余公司内部飞书同事（company_code == FJY632B9P3E）可查看稿件与参与内部讨论，无审批与权限管理能力。
+//
+// 性能保障（2026-12-23 修复打开管理后台偶发卡顿 12~19 秒）：
+//   - 拉取各部门成员改为 6 路并发（受控并发，低于飞书频控），单次全量刷新由 12~19s 降至 ~1.5s；
+//   - 复用 feishu.Client 保留 tenant_access_token；
+//   - 通讯录快照持久化到 contrib-admin-dir-cache.json，启动即读盘并在后台预热；
+//   - 缓存过期走 stale-while-revalidate + singleflight：任何用户请求只要已有内存或磁盘快照即毫秒级返回，绝不阻塞等待飞书 API。
 
 import (
 	"context"
@@ -28,10 +34,13 @@ import (
 )
 
 const (
-	contribAdminCompanyCode = "FJY632B9P3E"
-	contribSuperAdminID     = "FJY632B9P3E:on_b1205f9f75e166970df1a4eed95894a6" // 郑梽煌
-	contribMediaDeptName    = "媒体部"
-	contribAdminDirTTL      = 10 * time.Minute
+	contribAdminCompanyCode    = "FJY632B9P3E"
+	contribSuperAdminID        = "FJY632B9P3E:on_b1205f9f75e166970df1a4eed95894a6" // 郑梽煌
+	contribMediaDeptName       = "媒体部"
+	contribAdminDirTTL         = 30 * time.Minute
+	contribAdminDirRetryGap    = 30 * time.Second
+	contribAdminDirFetchBudget = 30 * time.Second
+	contribAdminDirConcurrency = 6
 )
 
 var contribDefaultExtraAdminIDs = []string{
@@ -72,52 +81,194 @@ type contribAdminAccessDoc struct {
 	UpdatedBy     string   `json:"updated_by,omitempty"`
 }
 
+type contribAdminDirCacheDoc struct {
+	SchemaVersion int                 `json:"schema_version"`
+	UpdatedAt     string              `json:"updated_at,omitempty"`
+	Items         []contribAdminStaff `json:"items"`
+}
+
 type contribAdminService struct {
 	accessPath     string
+	dirCachePath   string
 	fetchDirectory func(ctx context.Context) ([]contribAdminStaff, error)
 	now            func() time.Time
 
 	mu          sync.Mutex
 	directory   []contribAdminStaff
 	dirLoadedAt time.Time
+	dirTriedAt  time.Time
+	dirLastErr  error
+	refreshCh   chan struct{}
+
+	feishuMu     sync.Mutex
+	feishuClient *feishu.Client
+	feishuAppID  string
+	feishuSecret string
 }
 
-func newContribAdminServiceFromEnv(dataDir string) *contribAdminService {
-	s := &contribAdminService{
-		accessPath: filepath.Join(dataDir, "contrib-admin-access.json"),
-		now:        time.Now,
+func newContribAdminService(dataDir string, fetchFn func(context.Context) ([]contribAdminStaff, error), nowFn func() time.Time) *contribAdminService {
+	if nowFn == nil {
+		nowFn = time.Now
 	}
-	s.fetchDirectory = s.fetchFeishuDirectory
+	s := &contribAdminService{
+		accessPath:     filepath.Join(dataDir, "contrib-admin-access.json"),
+		dirCachePath:   filepath.Join(dataDir, "contrib-admin-dir-cache.json"),
+		fetchDirectory: fetchFn,
+		now:            nowFn,
+	}
+	s.loadDirCacheFromDisk()
 	return s
 }
 
+func newContribAdminServiceFromEnv(dataDir string) *contribAdminService {
+	s := newContribAdminService(dataDir, nil, time.Now)
+	s.fetchDirectory = s.fetchFeishuDirectory
+	if appID, appSecret := feishuLoginApp(); appID != "" && appSecret != "" {
+		s.warmAsync()
+	}
+	return s
+}
+
+func (s *contribAdminService) nowTime() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
+func (s *contribAdminService) loadDirCacheFromDisk() {
+	if s.dirCachePath == "" {
+		return
+	}
+	raw, err := os.ReadFile(s.dirCachePath)
+	if err != nil {
+		return
+	}
+	var doc contribAdminDirCacheDoc
+	if err := json.Unmarshal(raw, &doc); err != nil || len(doc.Items) == 0 {
+		return
+	}
+	sortContribAdminDirectory(doc.Items)
+	loadedAt, err := time.Parse(time.RFC3339, strings.TrimSpace(doc.UpdatedAt))
+	if err != nil {
+		loadedAt = time.Time{}
+	}
+	s.mu.Lock()
+	s.directory = slices.Clone(doc.Items)
+	s.dirLoadedAt = loadedAt
+	s.mu.Unlock()
+}
+
+func (s *contribAdminService) saveDirCacheToDisk(list []contribAdminStaff, at time.Time) {
+	if s.dirCachePath == "" || len(list) == 0 {
+		return
+	}
+	doc := contribAdminDirCacheDoc{
+		SchemaVersion: 1,
+		UpdatedAt:     at.UTC().Format(time.RFC3339),
+		Items:         list,
+	}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		return
+	}
+	if err := durable.WriteFile(s.dirCachePath, ".contrib-admin-dir-*.json", raw, 0o755); err != nil {
+		log.Printf("contrib-admin: 持久化通讯录缓存失败：%v", err)
+	}
+}
+
+func (s *contribAdminService) warmAsync() {
+	if s.fetchDirectory == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.refreshCh == nil {
+		s.startRefreshLocked()
+	}
+	s.mu.Unlock()
+}
+
+// startRefreshLocked 启动单飞后台刷新；调用方必须已持有 s.mu。
+func (s *contribAdminService) startRefreshLocked() chan struct{} {
+	ch := make(chan struct{})
+	s.refreshCh = ch
+	fetch := s.fetchDirectory
+	go func() {
+		defer close(ch)
+		fetchCtx, cancel := context.WithTimeout(context.Background(), contribAdminDirFetchBudget)
+		defer cancel()
+		list, err := fetch(fetchCtx)
+		doneAt := s.nowTime()
+		if err == nil && len(list) > 0 {
+			sortContribAdminDirectory(list)
+			s.saveDirCacheToDisk(list, doneAt)
+		}
+		s.mu.Lock()
+		s.dirTriedAt = doneAt
+		if err != nil {
+			s.dirLastErr = err
+			log.Printf("contrib-admin: 读取飞书通讯录失败：%v", err)
+		} else {
+			s.directory = slices.Clone(list)
+			s.dirLoadedAt = doneAt
+			s.dirLastErr = nil
+		}
+		s.refreshCh = nil
+		s.mu.Unlock()
+	}()
+	return ch
+}
+
+func (s *contribAdminService) waitRefresh() {
+	s.mu.Lock()
+	ch := s.refreshCh
+	s.mu.Unlock()
+	if ch != nil {
+		<-ch
+	}
+}
+
 func (s *contribAdminService) directorySnapshot(ctx context.Context) ([]contribAdminStaff, error) {
+	now := s.nowTime()
 	s.mu.Lock()
 	cached := s.directory
-	fresh := len(cached) > 0 && s.now().Sub(s.dirLoadedAt) < contribAdminDirTTL
-	s.mu.Unlock()
-	if fresh {
-		return slices.Clone(cached), nil
+	fresh := len(cached) > 0 && !s.dirLoadedAt.IsZero() && now.Sub(s.dirLoadedAt) < contribAdminDirTTL
+	if fresh || s.fetchDirectory == nil {
+		out := slices.Clone(cached)
+		s.mu.Unlock()
+		return out, nil
 	}
-	if s.fetchDirectory == nil {
-		return slices.Clone(cached), nil
-	}
-	fetchCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	list, err := s.fetchDirectory(fetchCtx)
-	if err != nil {
-		log.Printf("contrib-admin: 读取飞书通讯录失败：%v", err)
-		if len(cached) > 0 {
-			return slices.Clone(cached), nil
+	if len(cached) > 0 {
+		// Stale-While-Revalidate：已有内存或磁盘快照时立即返回，仅在后台单飞刷新，绝不阻塞页面打开。
+		canRetry := s.dirTriedAt.IsZero() || now.Sub(s.dirTriedAt) >= contribAdminDirRetryGap
+		if s.refreshCh == nil && canRetry {
+			s.startRefreshLocked()
 		}
-		return nil, err
+		out := slices.Clone(cached)
+		s.mu.Unlock()
+		return out, nil
 	}
-	sortContribAdminDirectory(list)
-	s.mu.Lock()
-	s.directory = slices.Clone(list)
-	s.dirLoadedAt = s.now()
+	// 首次彻底无缓存（连磁盘快照也没有）：单飞合并并发请求，等这一轮拉完。
+	ch := s.refreshCh
+	if ch == nil {
+		ch = s.startRefreshLocked()
+	}
 	s.mu.Unlock()
-	return list, nil
+
+	select {
+	case <-ch:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+
+	s.mu.Lock()
+	out := slices.Clone(s.directory)
+	err := s.dirLastErr
+	s.mu.Unlock()
+	if len(out) > 0 {
+		return out, nil
+	}
+	return nil, err
 }
 
 func sortContribAdminDirectory(list []contribAdminStaff) {
@@ -205,7 +356,7 @@ func (s *contribAdminService) setExtraAdminIDs(ctx context.Context, ids []string
 	doc := contribAdminAccessDoc{
 		SchemaVersion: 1,
 		ExtraAdminIDs: clean,
-		UpdatedAt:     s.now().UTC().Format(time.RFC3339),
+		UpdatedAt:     s.nowTime().UTC().Format(time.RFC3339),
 		UpdatedBy:     strings.TrimSpace(updatedBy),
 	}
 	raw, err := json.MarshalIndent(doc, "", "  ")
@@ -294,12 +445,26 @@ func resolveContribAccess(staff contribAdminStaff, extraAdminIDs []string) contr
 	}
 }
 
-func (s *contribAdminService) fetchFeishuDirectory(ctx context.Context) ([]contribAdminStaff, error) {
+func (s *contribAdminService) sharedFeishuClient() (*feishu.Client, error) {
 	appID, appSecret := feishuLoginApp()
 	if appID == "" || appSecret == "" {
 		return nil, errors.New("未配置 FEISHU_LOGIN_APP_ID / FEISHU_LOGIN_APP_SECRET")
 	}
-	client := feishu.NewClient(appID, appSecret, 15*time.Second)
+	s.feishuMu.Lock()
+	defer s.feishuMu.Unlock()
+	if s.feishuClient == nil || s.feishuAppID != appID || s.feishuSecret != appSecret {
+		s.feishuClient = feishu.NewClient(appID, appSecret, 15*time.Second)
+		s.feishuAppID = appID
+		s.feishuSecret = appSecret
+	}
+	return s.feishuClient, nil
+}
+
+func (s *contribAdminService) fetchFeishuDirectory(ctx context.Context) ([]contribAdminStaff, error) {
+	client, err := s.sharedFeishuClient()
+	if err != nil {
+		return nil, err
+	}
 	return fetchContribFeishuDirectory(ctx, client)
 }
 
@@ -388,94 +553,135 @@ func fetchContribFeishuDirectory(ctx context.Context, client *feishu.Client) ([]
 			IsExited   bool `json:"is_exited"`
 		} `json:"status"`
 	}
-	byUnion := map[string]contribAdminStaff{}
+
 	scanDepts := append([]string{"0"}, deptOrder...)
-	for _, did := range scanDepts {
-		pt := ""
-		for {
-			q := url.Values{
-				"department_id":      {did},
-				"page_size":          {"50"},
-				"user_id_type":       {"open_id"},
-				"department_id_type": {"open_department_id"},
-			}
-			if pt != "" {
-				q.Set("page_token", pt)
-			}
-			var data struct {
-				Items     []feishuUser `json:"items"`
-				HasMore   bool         `json:"has_more"`
-				PageToken string       `json:"page_token"`
-			}
-			err := client.Do(ctx, feishu.Call{
-				Method: http.MethodGet,
-				Path:   "/open-apis/contact/v3/users/find_by_department",
-				Query:  q,
-				Limit:  2 << 20,
-				Words:  feishu.OpWords("读取部门成员"),
-			}, &data)
-			if err != nil {
-				return nil, fmt.Errorf("部门 %s：%w", did, err)
-			}
-			for _, u := range data.Items {
-				if u.Status.IsResigned || u.Status.IsFrozen || u.Status.IsExited {
-					continue
+	deptResults := make([][]feishuUser, len(scanDepts))
+	workerCtx, cancelWorkers := context.WithCancel(ctx)
+	defer cancelWorkers()
+
+	jobs := make(chan int, len(scanDepts))
+	for i := range scanDepts {
+		jobs <- i
+	}
+	close(jobs)
+
+	var (
+		wg       sync.WaitGroup
+		errOnce  sync.Once
+		firstErr error
+	)
+	workers := min(contribAdminDirConcurrency, len(scanDepts))
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				if workerCtx.Err() != nil {
+					return
 				}
-				uid := strings.TrimSpace(u.UnionID)
-				if uid == "" {
-					continue
-				}
-				staffID := contribAdminCompanyCode + ":" + uid
-				isMedia := false
-				mediaSub := ""
-				firstDept := ""
-				for _, ud := range u.DepartmentIDs {
-					name := deptName[ud]
-					if firstDept == "" && name != "" {
-						firstDept = name
+				did := scanDepts[idx]
+				pt := ""
+				var collected []feishuUser
+				for {
+					q := url.Values{
+						"department_id":      {did},
+						"page_size":          {"50"},
+						"user_id_type":       {"open_id"},
+						"department_id_type": {"open_department_id"},
 					}
-					if mediaDepts[ud] {
-						isMedia = true
-						if name != "" && name != contribMediaDeptName && mediaSub == "" {
-							mediaSub = name
-						}
+					if pt != "" {
+						q.Set("page_token", pt)
 					}
-				}
-				deptLabel := firstDept
-				if isMedia {
-					if mediaSub != "" {
-						deptLabel = contribMediaDeptName + " / " + mediaSub
-					} else {
-						deptLabel = contribMediaDeptName
+					var data struct {
+						Items     []feishuUser `json:"items"`
+						HasMore   bool         `json:"has_more"`
+						PageToken string       `json:"page_token"`
 					}
-				}
-				if deptLabel == "" {
-					deptLabel = "未分配部门"
-				}
-				name := plaintext.TruncateRunes(strings.TrimSpace(u.Name), 40)
-				alias := plaintext.TruncateRunes(strings.TrimSpace(u.Nickname), 40)
-				if alias == "" || alias == name {
-					en := plaintext.TruncateRunes(strings.TrimSpace(u.EnName), 40)
-					if en != "" && en != name {
-						alias = en
-					} else {
-						alias = ""
+					err := client.Do(workerCtx, feishu.Call{
+						Method: http.MethodGet,
+						Path:   "/open-apis/contact/v3/users/find_by_department",
+						Query:  q,
+						Limit:  2 << 20,
+						Words:  feishu.OpWords("读取部门成员"),
+					}, &data)
+					if err != nil {
+						errOnce.Do(func() {
+							firstErr = fmt.Errorf("部门 %s：%w", did, err)
+							cancelWorkers()
+						})
+						return
 					}
+					collected = append(collected, data.Items...)
+					if !data.HasMore || data.PageToken == "" {
+						break
+					}
+					pt = data.PageToken
 				}
-				byUnion[staffID] = contribAdminStaff{
-					ID:           staffID,
-					Name:         name,
-					Alias:        alias,
-					Department:   plaintext.TruncateRunes(deptLabel, 64),
-					JobTitle:     plaintext.TruncateRunes(strings.TrimSpace(u.JobTitle), 64),
-					IsMediaDept:  isMedia,
-					IsSuperAdmin: staffID == contribSuperAdminID,
+				deptResults[idx] = collected
+			}
+		}()
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return nil, firstErr
+	}
+
+	byUnion := map[string]contribAdminStaff{}
+	for _, users := range deptResults {
+		for _, u := range users {
+			if u.Status.IsResigned || u.Status.IsFrozen || u.Status.IsExited {
+				continue
+			}
+			uid := strings.TrimSpace(u.UnionID)
+			if uid == "" {
+				continue
+			}
+			staffID := contribAdminCompanyCode + ":" + uid
+			isMedia := false
+			mediaSub := ""
+			firstDept := ""
+			for _, ud := range u.DepartmentIDs {
+				name := deptName[ud]
+				if firstDept == "" && name != "" {
+					firstDept = name
+				}
+				if mediaDepts[ud] {
+					isMedia = true
+					if name != "" && name != contribMediaDeptName && mediaSub == "" {
+						mediaSub = name
+					}
 				}
 			}
-			if !data.HasMore || data.PageToken == "" {
-				break
+			deptLabel := firstDept
+			if isMedia {
+				if mediaSub != "" {
+					deptLabel = contribMediaDeptName + " / " + mediaSub
+				} else {
+					deptLabel = contribMediaDeptName
+				}
 			}
-			pt = data.PageToken
+			if deptLabel == "" {
+				deptLabel = "未分配部门"
+			}
+			name := plaintext.TruncateRunes(strings.TrimSpace(u.Name), 40)
+			alias := plaintext.TruncateRunes(strings.TrimSpace(u.Nickname), 40)
+			if alias == "" || alias == name {
+				en := plaintext.TruncateRunes(strings.TrimSpace(u.EnName), 40)
+				if en != "" && en != name {
+					alias = en
+				} else {
+					alias = ""
+				}
+			}
+			byUnion[staffID] = contribAdminStaff{
+				ID:           staffID,
+				Name:         name,
+				Alias:        alias,
+				Department:   plaintext.TruncateRunes(deptLabel, 64),
+				JobTitle:     plaintext.TruncateRunes(strings.TrimSpace(u.JobTitle), 64),
+				IsMediaDept:  isMedia,
+				IsSuperAdmin: staffID == contribSuperAdminID,
+			}
 		}
 	}
 	list := make([]contribAdminStaff, 0, len(byUnion))

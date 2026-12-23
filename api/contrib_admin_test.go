@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -268,5 +270,140 @@ func TestContribAdminPermissionsFeedbackAndCardSync(t *testing.T) {
 	reloaded := &contribAdminService{accessPath: env.p.admin.accessPath, now: env.p.now}
 	if ids := reloaded.extraAdminIDs(); len(ids) != 2 {
 		t.Fatalf("持久化特批名单重读不对：%v", ids)
+	}
+}
+
+func TestFetchContribFeishuDirectoryRunsConcurrently(t *testing.T) {
+	const deptCount = 18
+	var items []string
+	for i := 0; i < deptCount; i++ {
+		items = append(items, fmt.Sprintf(`{"open_department_id":"od_%02d","parent_department_id":"0","name":"部门%02d"}`, i, i))
+	}
+	deptsJSON := `{"code":0,"data":{"has_more":false,"items":[` + strings.Join(items, ",") + `]}}`
+
+	var active, maxConcurrent atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/open-apis/auth/v3/tenant_access_token/internal":
+			_, _ = w.Write([]byte(`{"code":0,"tenant_access_token":"t_tok","expire":7200}`))
+		case "/open-apis/contact/v3/departments/0/children":
+			_, _ = w.Write([]byte(deptsJSON))
+		case "/open-apis/contact/v3/users/find_by_department":
+			cur := active.Add(1)
+			for {
+				prev := maxConcurrent.Load()
+				if cur <= prev || maxConcurrent.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			time.Sleep(40 * time.Millisecond)
+			active.Add(-1)
+			did := r.URL.Query().Get("department_id")
+			if did == "0" {
+				_, _ = w.Write([]byte(`{"code":0,"data":{"has_more":false,"items":[]}}`))
+				return
+			}
+			_, _ = w.Write([]byte(fmt.Sprintf(`{"code":0,"data":{"has_more":false,"items":[{"union_id":"on_%s","name":"员工%s","department_ids":["%s"]}]}}`, did, did, did)))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	client := feishu.NewClient("cli_test", "sec_test", 5*time.Second)
+	client.BaseURL = srv.URL
+	start := time.Now()
+	list, err := fetchContribFeishuDirectory(context.Background(), client)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != deptCount {
+		t.Fatalf("应拉齐 %d 人，实得 %d", deptCount, len(list))
+	}
+	if maxConcurrent.Load() < 2 || elapsed >= 450*time.Millisecond {
+		t.Fatalf("部门拉取应并发执行：maxConcurrent=%d elapsed=%v", maxConcurrent.Load(), elapsed)
+	}
+}
+
+func TestContribAdminDirectoryStaleWhileRevalidateAndDiskCache(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 23, 17, 0, 0, 0, time.UTC)
+	var calls atomic.Int32
+	gate := make(chan struct{})
+	v1 := []contribAdminStaff{{ID: contribSuperAdminID, Name: "郑梽煌", Department: "人事部", IsSuperAdmin: true}}
+	v2 := []contribAdminStaff{
+		{ID: contribSuperAdminID, Name: "郑梽煌", Department: "人事部", IsSuperAdmin: true},
+		{ID: "FJY632B9P3E:on_new", Name: "新同事", Department: "媒体部", IsMediaDept: true},
+	}
+
+	svc := &contribAdminService{
+		accessPath:   filepath.Join(dir, "contrib-admin-access.json"),
+		dirCachePath: filepath.Join(dir, "contrib-admin-dir-cache.json"),
+		now:          func() time.Time { return now },
+		fetchDirectory: func(context.Context) ([]contribAdminStaff, error) {
+			n := calls.Add(1)
+			if n == 1 {
+				return v1, nil
+			}
+			<-gate
+			return v2, nil
+		},
+	}
+
+	// 1. 首次冷启动拉取并写入磁盘缓存
+	got, err := svc.directorySnapshot(context.Background())
+	if err != nil || len(got) != 1 {
+		t.Fatalf("首次加载失败：%v %+v", err, got)
+	}
+
+	// 2. 超过 TTL 后再请求：必须毫秒级返回旧缓存不阻塞，且并发两次只触发一次后台刷新
+	now = now.Add(contribAdminDirTTL + time.Minute)
+	start := time.Now()
+	got1, err1 := svc.directorySnapshot(context.Background())
+	got2, err2 := svc.directorySnapshot(context.Background())
+	if err1 != nil || err2 != nil || len(got1) != 1 || len(got2) != 1 {
+		t.Fatalf("过期后应先返回旧快照：err1=%v err2=%v len=%d/%d", err1, err2, len(got1), len(got2))
+	}
+	if time.Since(start) > 100*time.Millisecond {
+		t.Fatalf("过期刷新不应阻塞请求，实际耗时 %v", time.Since(start))
+	}
+
+	// 放行后台刷新，等异步刷新落盘完成
+	close(gate)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		cur, _ := svc.directorySnapshot(context.Background())
+		if len(cur) == 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("并发过期访问应只触发 1 次后台刷新（共 2 次），实得 %d", calls.Load())
+	}
+	cur, _ := svc.directorySnapshot(context.Background())
+	if len(cur) != 2 {
+		t.Fatalf("后台刷新后应更新到 2 人，实得 %d", len(cur))
+	}
+
+	// 3. 模拟进程重启：新建服务读磁盘快照，即使飞书接口慢也要零阻塞秒回
+	blockForever := make(chan struct{})
+	restarted := newContribAdminService(dir, func(context.Context) ([]contribAdminStaff, error) {
+		<-blockForever
+		return v2, nil
+	}, func() time.Time { return now.Add(time.Hour) })
+	t.Cleanup(func() {
+		close(blockForever)
+		restarted.waitRefresh()
+	})
+	t0 := time.Now()
+	gotAfterRestart, err := restarted.directorySnapshot(context.Background())
+	if err != nil || len(gotAfterRestart) != 2 {
+		t.Fatalf("重启后应直接命中磁盘缓存：err=%v got=%+v", err, gotAfterRestart)
+	}
+	if time.Since(t0) > 100*time.Millisecond {
+		t.Fatalf("重启后读磁盘缓存不应阻塞，耗时 %v", time.Since(t0))
 	}
 }
