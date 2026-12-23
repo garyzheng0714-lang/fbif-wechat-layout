@@ -1159,7 +1159,7 @@ func registerSiteEditorPublishRoutes(mux *http.ServeMux, p *publishPipeline, aut
 		job, err := p.rejectReprintFromEditor(r.Context(), id, req.ReviewVersion, actor.openIDOr(actor.id()), strings.TrimSpace(user.Name), refusal)
 		if err != nil {
 			status := http.StatusConflict
-			if strings.Contains(err.Error(), "不存在") {
+			if strings.Contains(err.Error(), "不存在") || strings.Contains(err.Error(), "找不到") {
 				status = http.StatusNotFound
 			}
 			payload := map[string]any{"error": err.Error()}
@@ -1702,6 +1702,14 @@ func (p *publishPipeline) rejectReprintFromEditor(
 	expectedVersion, actorOpenID, actorName string,
 	refusal reviewRefusal,
 ) (publishJob, error) {
+	current, err := p.store.ByID(id)
+	if err != nil || !reprintOpsLine.owns(current) || current.retiredOps() {
+		return publishJob{}, errors.New("找不到这篇自动转载任务")
+	}
+	expectedVersion = strings.TrimSpace(expectedVersion)
+	if expectedVersion == "" || !feishucard.TokenMatches(expectedVersion, publishReviewCardVersion(current)) {
+		return current, errors.New("稿件状态已在飞书审核卡或其他页面更新，请刷新后核对最新版本")
+	}
 	return p.rejectWithRiskVersion(id, actorOpenID, actorName, expectedVersion, refusal)
 }
 
@@ -2221,10 +2229,9 @@ func (p *publishPipeline) publishManualFromEditor(
 	return finalJob, http.StatusOK, nil
 }
 
-func awaitingReprintMatchesManualPublish(other, manual publishJob, manualSourceKey, manualRawURL, manualTitle string) bool {
-	if other.ID == manual.ID || !reprintOpsLine.owns(other) || other.retiredOps() ||
-		other.Stage != publishStageAwaitingReview || other.FoodTalksNewsID != 0 ||
-		publishContentHasUncertainIntent(other) {
+func awaitingReprintMatchesManualPublish(other, manual publishJob, manualSourceKey, manualRawURL, manualTitle string, now time.Time) bool {
+	if other.ID == manual.ID || !reprintOpsLine.owns(other) || other.FoodTalksNewsID != 0 ||
+		!cmsSyncEligible(other, now) {
 		return false
 	}
 	if manualSourceKey != "" && publishJobHasSourceKey(other, foodTalksSiteMain, manualSourceKey) {
@@ -2247,7 +2254,7 @@ func awaitingReprintMatchesManualPublish(other, manual publishJob, manualSourceK
 }
 
 // syncAwaitingReprintsOnManualPublish 编辑另开排版工具贴链接或粘贴正文直发 FoodTalks 正式站成功后，
-// 若任务库中已有同源或同题的待审自动转载单，同步置为已发布并原位更新群里的待审转载卡。
+// 若任务库中已有同源或同题、且在群里未过期的待审自动转载单，同步置为已发布并原位更新原群卡片。
 func (p *publishPipeline) syncAwaitingReprintsOnManualPublish(finalJob publishJob, publishedNews foodtalks.News, actorOpenID, realName string) {
 	if p == nil || p.store == nil || finalJob.Stage != publishStagePublished || finalJob.FoodTalksNewsID <= 0 {
 		return
@@ -2268,16 +2275,15 @@ func (p *publishPipeline) syncAwaitingReprintsOnManualPublish(finalJob publishJo
 	if manualSourceKey == "" && manualRawURL == "" && manualTitle == "" {
 		return
 	}
+	now := pipelineNow(p)
 	for _, other := range jobs {
-		if !awaitingReprintMatchesManualPublish(other, finalJob, manualSourceKey, manualRawURL, manualTitle) {
+		if !awaitingReprintMatchesManualPublish(other, finalJob, manualSourceKey, manualRawURL, manualTitle, now) {
 			continue
 		}
 		newsCopy := publishedNews
 		newsCopy.ID = 0
 		updated, swapped, updErr := p.store.UpdateIf(other.ID, func(cur publishJob) bool {
-			return reprintOpsLine.owns(cur) && !cur.retiredOps() &&
-				cur.Stage == publishStageAwaitingReview && cur.FoodTalksNewsID == 0 &&
-				!publishContentHasUncertainIntent(cur)
+			return awaitingReprintMatchesManualPublish(cur, finalJob, manualSourceKey, manualRawURL, manualTitle, now)
 		}, func(j *publishJob) {
 			j.Stage = publishStagePublished
 			j.FailedStage = ""

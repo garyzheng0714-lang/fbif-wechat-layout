@@ -373,6 +373,35 @@ func TestSiteEditorReprintRejectRequiresSpecificNote(t *testing.T) {
 		t.Fatalf("expected 400 for generic reject_note, got %d", badRec.Code)
 	}
 
+	// 空版本必须拒绝（防绕过并发版本锁）；普通文章 ID 不可经自动转载不发入口驳回
+	emptyVerRec := doSiteEditorReq(t, mux, http.MethodPost, "/api/foodtalks/reprints/"+strconv.FormatInt(job.ID, 10)+"/reject", "feishu:fbif:ou_reviewer", map[string]any{
+		"review_version": "",
+		"reason":         "duplicate",
+		"reject_note":    "昨日快讯已完整报道同一新品发布",
+	})
+	if emptyVerRec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 for empty review_version, got %d body=%s", emptyVerRec.Code, emptyVerRec.Body.String())
+	}
+	normalJob, _, err := env.store.createSeeded("site:https://mp.weixin.qq.com/s/normal-not-reprint", "https://mp.weixin.qq.com/s/normal-not-reprint", func(j *publishJob) {
+		j.Stage = publishStageAwaitingReview
+		j.Title = "普通待审文章"
+		j.FoodTalksNewsID = 7399
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	normalRec := doSiteEditorReq(t, mux, http.MethodPost, "/api/foodtalks/reprints/"+strconv.FormatInt(normalJob.ID, 10)+"/reject", "feishu:fbif:ou_reviewer", map[string]any{
+		"review_version": publishReviewCardVersion(normalJob),
+		"reason":         "other",
+		"reject_note":    "尝试跨流程驳回普通文章",
+	})
+	if normalRec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 when rejecting non-reprint job via reprint endpoint, got %d body=%s", normalRec.Code, normalRec.Body.String())
+	}
+	if gotNormal, _ := env.store.ByID(normalJob.ID); gotNormal.Stage != publishStageAwaitingReview {
+		t.Fatalf("普通待审文章绝不可被转载不发口改动，实际 %s", gotNormal.Stage)
+	}
+
 	// 具体理由通过 → rejected，原子写入编辑真名并同步原位更新飞书群卡
 	var updatedCards []map[string]any
 	env.pipeline.updateCard = func(_ context.Context, _ string, card map[string]any) error {
@@ -484,6 +513,30 @@ func TestSiteEditorManualPublishLinksAndUpdatesAwaitingReprintCard(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
+	expiredReprint, _, err := env.store.createSeeded("site:https://mp.weixin.qq.com/s/link_reprint_expired", "https://mp.weixin.qq.com/s/link_reprint_expired", func(j *publishJob) {
+		j.Flow = publishFlowAutoReprint
+		j.FoodTalksSite = foodTalksSiteMain
+		j.Stage = publishStageAwaitingReview
+		j.Title = "伊利、大窑等近二十款礼盒上新"
+		j.SourceName = "食品板"
+		j.ReviewCardMsgID = "om_reprint_expired"
+		old := time.Now().UTC().Add(-32 * time.Hour).Format(time.RFC3339)
+		j.CreatedAt = old
+		j.ReviewEnteredAt = old
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	noCardReprint, _, err := env.store.createSeeded("site:https://mp.weixin.qq.com/s/link_reprint_nocard", "https://mp.weixin.qq.com/s/link_reprint_nocard", func(j *publishJob) {
+		j.Flow = publishFlowAutoReprint
+		j.FoodTalksSite = foodTalksSiteMain
+		j.Stage = publishStageAwaitingReview
+		j.Title = "伊利、大窑等近二十款礼盒上新"
+		j.SourceName = "食品板"
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	mux := http.NewServeMux()
 	registerPublishRoutes(mux, env.pipeline, auth)
@@ -525,6 +578,12 @@ func TestSiteEditorManualPublishLinksAndUpdatesAwaitingReprintCard(t *testing.T)
 	retiredAfter, _ := env.store.ByID(retired.ID)
 	if retiredAfter.Stage != publishStageAwaitingReview {
 		t.Fatalf("历史测试站转载单不应被改动，实际 %s", retiredAfter.Stage)
+	}
+	for _, skipID := range []int64{expiredReprint.ID, noCardReprint.ID} {
+		gotSkip, _ := env.store.ByID(skipID)
+		if gotSkip.Stage != publishStageAwaitingReview {
+			t.Fatalf("过期或无卡转载单 #%d 不应被手动直发联动改动，实际 %s", skipID, gotSkip.Stage)
+		}
 	}
 
 	updatedMsgs := map[string]map[string]any{}
