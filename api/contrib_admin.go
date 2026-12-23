@@ -71,6 +71,7 @@ func registerContribAdminRoutes(mux *http.ServeMux, cp *contribPipeline, auth fu
 	}
 
 	mux.HandleFunc("GET /api/contrib/v1/admin/me", withAdmin(h.handleMe))
+	mux.HandleFunc("GET /api/contrib/v1/admin/access", withAdmin(h.handleGetAccess))
 	mux.HandleFunc("PUT /api/contrib/v1/admin/access", withAdmin(h.handlePutAccess))
 	mux.HandleFunc("GET /api/contrib/v1/admin/submissions", withAdmin(h.handleListSubmissions))
 	mux.HandleFunc("GET /api/contrib/v1/admin/submissions/{draftId}/final", withAdmin(h.handleGetFinal))
@@ -79,30 +80,34 @@ func registerContribAdminRoutes(mux *http.ServeMux, cp *contribPipeline, auth fu
 	mux.HandleFunc("POST /api/contrib/v1/admin/submissions/{draftId}/comments", withAdmin(h.handleAddComment))
 }
 
-func (h *contribAdminRouter) handleMe(w http.ResponseWriter, r *http.Request, ac contribAdminCtx) {
-	staff := ac.staff
-	var dir []contribAdminStaff
-	if ac.access.CanViewAccess {
-		dir, _ = h.cp.adminService().directorySnapshot(r.Context())
-		for _, st := range dir {
-			if st.ID == staff.ID {
-				staff.Alias = st.Alias
-				staff.JobTitle = st.JobTitle
-				if st.Department != "" && staff.Department == "其他部门" {
-					staff.Department = st.Department
-				}
-				break
-			}
-		}
-	}
-	resp := map[string]any{
-		"staff":  staff,
+// handleMe 纯内存返回当前操作人身份与权限（绝不查询 HR 组织架构），保证打开审稿首页零外部依赖、零额外延迟。
+func (h *contribAdminRouter) handleMe(w http.ResponseWriter, _ *http.Request, ac contribAdminCtx) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"staff":  ac.staff,
 		"access": ac.access,
 		"line":   h.cp.line.name,
+	})
+}
+
+// handleGetAccess 仅权限管理页调用：按需读取同机 HR 独立只读组织端口的实时在职名录和特批名单。
+func (h *contribAdminRouter) handleGetAccess(w http.ResponseWriter, r *http.Request, ac contribAdminCtx) {
+	if !ac.access.CanViewAccess {
+		contribError(w, http.StatusForbidden, "forbidden", "仅可审批人员可查看权限名单")
+		return
 	}
-	if ac.access.CanViewAccess {
-		resp["directory"] = dir
-		resp["extraAdminIds"] = ac.extras
+	dir, degraded, err := h.cp.adminService().directorySnapshot(r.Context())
+	if dir == nil {
+		dir = []contribAdminStaff{}
+	}
+	resp := map[string]any{
+		"extraAdminIds":     ac.extras,
+		"directory":         dir,
+		"directoryDegraded": degraded,
+	}
+	if err != nil {
+		resp["directoryWarning"] = "组织架构服务暂时不可用，当前无法加载成员列表，请稍后重试"
+	} else if degraded {
+		resp["directoryWarning"] = "组织架构服务暂时不可用，当前展示最近一次缓存名录，暂不可保存修改"
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

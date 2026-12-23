@@ -70,11 +70,13 @@ func TestFetchHROrgDirectoryStrictValidation(t *testing.T) {
 		t.Fatal("非媒体部同事不应标记为媒体部")
 	}
 
-	// 异常快照（空列表 / 过期 synced_at / 重复 ID / 错误 schema_version）一律拒绝（回归：复核项 #10）
+	// 异常快照（空列表 / 过期 synced_at / 未来 synced_at / 重复 ID / 错误 schema_version）一律拒绝（回归：复核项 #10 & 二轮 #3）
 	staleStr := time.Now().UTC().Add(-48 * time.Hour).Format(time.RFC3339)
+	futureStr := time.Now().UTC().Add(10 * time.Minute).Format(time.RFC3339)
 	badPayloads := []string{
 		`{"schema_version":1,"revision":"` + testContribOrgRev + `","synced_at":"` + nowStr + `","items":[]}`,
 		`{"schema_version":1,"revision":"` + testContribOrgRev + `","synced_at":"` + staleStr + `","items":[{"id":"FJY632B9P3E:on_1","company_code":"FJY632B9P3E","name":"甲"}]}`,
+		`{"schema_version":1,"revision":"` + testContribOrgRev + `","synced_at":"` + futureStr + `","items":[{"id":"FJY632B9P3E:on_1","company_code":"FJY632B9P3E","name":"甲"}]}`,
 		`{"schema_version":1,"revision":"` + testContribOrgRev + `","synced_at":"` + nowStr + `","items":[{"id":"FJY632B9P3E:on_1","company_code":"FJY632B9P3E"},{"id":"FJY632B9P3E:on_1","company_code":"FJY632B9P3E"}]}`,
 		`{"schema_version":2,"revision":"` + testContribOrgRev + `","synced_at":"` + nowStr + `","items":[{"id":"FJY632B9P3E:on_1","company_code":"FJY632B9P3E"}]}`,
 	}
@@ -181,20 +183,40 @@ func TestContribAdminPermissionsFeedbackAndSafeAccessSave(t *testing.T) {
 		t.Fatalf("列表/评论/审批操作必须纯内存判定、零名录拉取，实调 %d 次", dirCalls.Load())
 	}
 
-	// 3. 莫特默认特批可审批，不能改权限
+	// 3. 莫特、超级管理员调用 /me 同样零名录请求；仅调用 GET /access（权限管理页）才查询 HR 名录（回归：二轮 #4）
 	mote := &contribAdminCaller{
 		ID: contribDefaultExtraAdminIDs[0], Name: "陈实", CompanyCode: contribAdminCompanyCode,
 		Department: "战略部", Departments: []string{"战略部"},
+	}
+	zzh := &contribAdminCaller{
+		ID: contribSuperAdminID, Name: "郑梽煌", CompanyCode: contribAdminCompanyCode,
+		Department: "人事部", Departments: []string{"人事部"},
+	}
+	if code, meResp := call("GET", "/api/contrib/v1/admin/me", mote, nil); code != 200 || !meResp["access"].(map[string]any)["canReview"].(bool) {
+		t.Fatalf("莫特 /me 异常：%d %+v", code, meResp)
+	}
+	if code, meResp := call("GET", "/api/contrib/v1/admin/me", zzh, nil); code != 200 || !meResp["access"].(map[string]any)["canManageAccess"].(bool) {
+		t.Fatalf("超管 /me 异常：%d %+v", code, meResp)
+	} else if _, hasDir := meResp["directory"]; hasDir {
+		t.Fatalf("/me 不应夹带通讯录目录：%+v", meResp)
+	}
+	if dirCalls.Load() != 0 {
+		t.Fatalf("所有角色打开审稿首页（/me）必须零 HR 名录查询，实调 %d 次", dirCalls.Load())
+	}
+	if code, _ := call("GET", "/api/contrib/v1/admin/access", viewer, nil); code != 403 {
+		t.Fatalf("普通内部同事访问权限管理目录应 403，实得 %d", code)
+	}
+	if code, accResp := call("GET", "/api/contrib/v1/admin/access", zzh, nil); code != 200 || len(accResp["directory"].([]any)) != len(dir) || accResp["directoryDegraded"].(bool) {
+		t.Fatalf("超管读取权限管理目录失败：%d %+v", code, accResp)
+	}
+	if dirCalls.Load() != 1 {
+		t.Fatalf("仅进入权限管理页应触发 1 次 HR 名录查询，实调 %d 次", dirCalls.Load())
 	}
 	if code, _ := call("PUT", "/api/contrib/v1/admin/access", mote, map[string]any{"extraAdminIds": []string{}}); code != 403 {
 		t.Fatalf("非超级管理员不能改权限，应 403：%d", code)
 	}
 
 	// 4. 超级管理员保存权限的安全边界（回归：复核项 #4）
-	zzh := &contribAdminCaller{
-		ID: contribSuperAdminID, Name: "郑梽煌", CompanyCode: contribAdminCompanyCode,
-		Department: "人事部", Departments: []string{"人事部"},
-	}
 	// 4a. 缺少 extraAdminIds 或传 null 必须回 400，不得静默清空名单
 	if code, _ := call("PUT", "/api/contrib/v1/admin/access", zzh, map[string]any{}); code != 400 {
 		t.Fatalf("缺少 extraAdminIds 应回 400，实得 %d", code)
@@ -306,18 +328,31 @@ func TestContribAdminPermissionsFeedbackAndSafeAccessSave(t *testing.T) {
 	}
 	waitContribStage(t, env.p, jobRetry.ID, contribStageAwaitingReview)
 
-	// 7. 持久化重读与损坏文件不复活默认特批（回归：复核项 #13）
+	// 7. 持久化重读、损坏文件不复活默认特批且退避重读不逐请求扫盘（回归：复核项 #13）
 	reloaded := newContribAdminService(filepath.Dir(env.p.admin.accessPath), nil, env.p.now)
 	if ids := reloaded.extraAdminIDs(); len(ids) != 2 {
 		t.Fatalf("持久化特批名单重读不对：%v", ids)
 	}
 	corruptDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(corruptDir, "contrib-admin-access.json"), []byte("{corrupt"), 0o600); err != nil {
+	corruptFile := filepath.Join(corruptDir, "contrib-admin-access.json")
+	if err := os.WriteFile(corruptFile, []byte("{corrupt"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	corruptSvc := newContribAdminService(corruptDir, nil, env.p.now)
+	clock := time.Now()
+	corruptSvc := newContribAdminService(corruptDir, nil, func() time.Time { return clock })
 	if ids := corruptSvc.extraAdminIDs(); len(ids) != 0 {
 		t.Fatalf("特批文件损坏绝不能恢复默认授权名单，实得 %v", ids)
+	}
+	// 修复损坏文件后：退避期内不逐请求读盘，过退避期自动恢复
+	if err := os.WriteFile(corruptFile, []byte(`{"schema_version":1,"extra_admin_ids":["`+contribDefaultExtraAdminIDs[0]+`"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if ids := corruptSvc.extraAdminIDs(); len(ids) != 0 {
+		t.Fatalf("退避期内不应逐请求重读磁盘，实得 %v", ids)
+	}
+	clock = clock.Add(contribExtraLoadRetryEvery + time.Second)
+	if ids := corruptSvc.extraAdminIDs(); len(ids) != 1 || ids[0] != contribDefaultExtraAdminIDs[0] {
+		t.Fatalf("过退避期修复文件后应自动恢复，实得 %v", ids)
 	}
 }
 
@@ -331,15 +366,15 @@ func TestContribAdminDirectoryFallsBackOnTransientHRErrorForDisplayOnly(t *testi
 		return v1, nil
 	}, nil)
 
-	got, err := svc.directorySnapshot(context.Background())
-	if err != nil || len(got) != 1 {
-		t.Fatalf("首次加载失败：%v %+v", err, got)
+	got, degraded, err := svc.directorySnapshot(context.Background())
+	if err != nil || degraded || len(got) != 1 {
+		t.Fatalf("首次加载失败：err=%v degraded=%v got=%+v", err, degraded, got)
 	}
 	fail.Store(true)
-	// 展示允许内存兜底
-	got2, err := svc.directorySnapshot(context.Background())
-	if err != nil || len(got2) != 1 {
-		t.Fatalf("HR 短暂不可用时展示应保留上次内存快照兜底：err=%v got=%+v", err, got2)
+	// 展示允许内存兜底并带 degraded=true 标记
+	got2, degraded2, err := svc.directorySnapshot(context.Background())
+	if err != nil || !degraded2 || len(got2) != 1 {
+		t.Fatalf("HR 短暂不可用时展示应保留上次内存快照并标 degraded=true：err=%v degraded=%v got=%+v", err, degraded2, got2)
 	}
 	// 但保存必须强校验失败，不得拿旧缓存糊弄过去
 	if _, _, err := svc.setExtraAdminIDs(context.Background(), []string{}, contribSuperAdminID); err == nil {

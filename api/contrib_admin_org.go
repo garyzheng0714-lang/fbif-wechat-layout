@@ -34,10 +34,12 @@ const (
 	contribSuperAdminID     = "FJY632B9P3E:on_b1205f9f75e166970df1a4eed95894a6" // 郑梽煌
 	contribMediaDeptName    = "媒体部"
 
-	defaultHROrgDirectoryURL = "http://127.0.0.1:8092/internal/org-directory"
-	hrOrgDirectoryTimeout    = 3 * time.Second
-	hrOrgDirectoryMaxBytes   = 4 << 20
-	hrOrgDirectoryMaxAge     = 24 * time.Hour
+	defaultHROrgDirectoryURL    = "http://127.0.0.1:8092/internal/org-directory"
+	hrOrgDirectoryTimeout       = 3 * time.Second
+	hrOrgDirectoryMaxBytes      = 4 << 20
+	hrOrgDirectoryMaxAge        = 24 * time.Hour
+	hrOrgDirectoryMaxFutureSkew = 5 * time.Minute
+	contribExtraLoadRetryEvery  = 30 * time.Second
 )
 
 var (
@@ -93,10 +95,11 @@ type contribAdminService struct {
 	fetchDirectory func(ctx context.Context) ([]contribAdminStaff, error)
 	now            func() time.Time
 
-	mu          sync.Mutex
-	extraLoaded bool
-	extraIDs    []string            // 启动读盘、写盘成功后原子更新，避免逐请求读盘
-	lastDir     []contribAdminStaff // 仅用于权限管理页展示兜底，绝不用于保存校验
+	mu                sync.Mutex
+	extraLoaded       bool
+	extraLoadFailedAt time.Time           // 文件损坏/读取失败时退避重读，避免逐请求读盘
+	extraIDs          []string            // 启动读盘、写盘成功后原子更新，避免逐请求读盘
+	lastDir           []contribAdminStaff // 仅用于权限管理页展示兜底，绝不用于保存校验
 }
 
 func newContribAdminService(dataDir string, fetchFn func(context.Context) ([]contribAdminStaff, error), nowFn func() time.Time) *contribAdminService {
@@ -153,20 +156,20 @@ func (s *contribAdminService) fetchFreshDirectory(ctx context.Context) ([]contri
 	return list, nil
 }
 
-// directorySnapshot 用于权限管理页展示：优先读最新实时名录，HR系统 短暂重启时允许退回内存最近快照。
-func (s *contribAdminService) directorySnapshot(ctx context.Context) ([]contribAdminStaff, error) {
+// directorySnapshot 用于权限管理页展示：优先读最新实时名录，HR系统 短暂重启时允许退回内存最近快照（带 degraded 标记）。
+func (s *contribAdminService) directorySnapshot(ctx context.Context) ([]contribAdminStaff, bool, error) {
 	list, err := s.fetchFreshDirectory(ctx)
 	if err == nil {
-		return list, nil
+		return list, false, nil
 	}
 	log.Printf("contrib-admin: 读取 HR 组织架构快照失败：%v", err)
 	s.mu.Lock()
 	fallback := slices.Clone(s.lastDir)
 	s.mu.Unlock()
 	if len(fallback) > 0 {
-		return fallback, nil
+		return fallback, true, nil
 	}
-	return nil, err
+	return nil, true, err
 }
 
 func (s *contribAdminService) fetchHROrgDirectory(ctx context.Context) ([]contribAdminStaff, error) {
@@ -224,8 +227,12 @@ func (s *contribAdminService) fetchHROrgDirectory(ctx context.Context) ([]contri
 	if err != nil || syncedAt.IsZero() {
 		return nil, errors.New("组织架构缺少合法 synced_at")
 	}
-	if s.nowTime().Sub(syncedAt) > hrOrgDirectoryMaxAge {
+	now := s.nowTime()
+	if now.Sub(syncedAt) > hrOrgDirectoryMaxAge {
 		return nil, fmt.Errorf("组织架构同步时间已过期（%s）", doc.SyncedAt)
+	}
+	if syncedAt.After(now.Add(hrOrgDirectoryMaxFutureSkew)) {
+		return nil, fmt.Errorf("组织架构同步时间晚于当前时间（%s）", doc.SyncedAt)
 	}
 	if len(doc.Items) == 0 {
 		return nil, errors.New("组织架构人员列表为空")
@@ -283,9 +290,13 @@ func sortContribAdminDirectory(list []contribAdminStaff) {
 }
 
 // ensureExtraLoadedLocked 仅在首次访问时加载特批名单到内存；
-// 若持久化文件已存在但损坏或暂时不可读，绝不回落默认名单（避免已撤销的默认特批人员复活）。
+// 若持久化文件已存在但损坏或暂时不可读，绝不回落默认名单（避免已撤销的默认特批人员复活），
+// 并在失败后按 contribExtraLoadRetryEvery 退避重读，避免逐请求扫盘。
 func (s *contribAdminService) ensureExtraLoadedLocked() {
 	if s.extraLoaded {
+		return
+	}
+	if !s.extraLoadFailedAt.IsZero() && s.nowTime().Sub(s.extraLoadFailedAt) < contribExtraLoadRetryEvery {
 		return
 	}
 	if s.accessPath == "" {
@@ -298,23 +309,47 @@ func (s *contribAdminService) ensureExtraLoadedLocked() {
 		if errors.Is(err, os.ErrNotExist) {
 			s.extraIDs = slices.Clone(contribDefaultExtraAdminIDs)
 			s.extraLoaded = true
+			s.extraLoadFailedAt = time.Time{}
 			return
 		}
-		log.Printf("contrib-admin: 读取特批名单失败（不回落默认授权）：%v", err)
+		s.extraLoadFailedAt = s.nowTime()
+		log.Printf("contrib-admin: 读取特批名单失败（不回落默认授权，%v 后再试）：%v", contribExtraLoadRetryEvery, err)
 		return
 	}
 	var doc contribAdminAccessDoc
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		log.Printf("contrib-admin: 解析特批名单失败（不回落默认授权）：%v", err)
+		s.extraLoadFailedAt = s.nowTime()
+		log.Printf("contrib-admin: 解析特批名单失败（不回落默认授权，%v 后再试）：%v", contribExtraLoadRetryEvery, err)
 		return
 	}
 	if doc.ExtraAdminIDs == nil {
 		s.extraIDs = []string{}
 		s.extraLoaded = true
+		s.extraLoadFailedAt = time.Time{}
 		return
 	}
 	s.extraIDs = sanitizeStoredExtraAdminIDs(doc.ExtraAdminIDs)
 	s.extraLoaded = true
+	s.extraLoadFailedAt = time.Time{}
+}
+
+// syncExtraFromDiskLocked 在写盘返回异常（例如 rename 成功但父目录 fsync 失败）时尽量回读磁盘真相，避免内存与磁盘分叉。
+func (s *contribAdminService) syncExtraFromDiskLocked() {
+	raw, err := os.ReadFile(s.accessPath)
+	if err != nil {
+		return
+	}
+	var doc contribAdminAccessDoc
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return
+	}
+	if doc.ExtraAdminIDs == nil {
+		s.extraIDs = []string{}
+	} else {
+		s.extraIDs = sanitizeStoredExtraAdminIDs(doc.ExtraAdminIDs)
+	}
+	s.extraLoaded = true
+	s.extraLoadFailedAt = time.Time{}
 }
 
 func (s *contribAdminService) extraAdminIDs() []string {
@@ -391,10 +426,12 @@ func (s *contribAdminService) setExtraAdminIDs(ctx context.Context, ids []string
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := durable.WriteFile(s.accessPath, ".contrib-admin-access-*.json", raw, 0o755); err != nil {
+		s.syncExtraFromDiskLocked()
 		return nil, nil, err
 	}
 	s.extraIDs = slices.Clone(clean)
 	s.extraLoaded = true
+	s.extraLoadFailedAt = time.Time{}
 	return clean, dir, nil
 }
 
