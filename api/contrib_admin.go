@@ -48,7 +48,6 @@ func (cp *contribPipeline) adminService() *contribAdminService {
 type contribAdminCtx struct {
 	staff  contribAdminStaff
 	access contribAdminAccess
-	dir    []contribAdminStaff
 	extras []string
 }
 
@@ -65,8 +64,8 @@ func registerContribAdminRoutes(mux *http.ServeMux, cp *contribPipeline, auth fu
 				contribError(w, http.StatusForbidden, "internal_only", "仅限公司内部飞书账号访问")
 				return
 			}
-			staff, access, dir, extras := cp.adminService().resolve(r.Context(), caller)
-			next(w, r, contribAdminCtx{staff: staff, access: access, dir: dir, extras: extras})
+			staff, access, extras := cp.adminService().resolveCaller(caller)
+			next(w, r, contribAdminCtx{staff: staff, access: access, extras: extras})
 		})
 	}
 
@@ -79,14 +78,29 @@ func registerContribAdminRoutes(mux *http.ServeMux, cp *contribPipeline, auth fu
 	mux.HandleFunc("POST /api/contrib/v1/admin/submissions/{draftId}/comments", withAdmin(h.handleAddComment))
 }
 
-func (h *contribAdminRouter) handleMe(w http.ResponseWriter, _ *http.Request, ac contribAdminCtx) {
+func (h *contribAdminRouter) handleMe(w http.ResponseWriter, r *http.Request, ac contribAdminCtx) {
+	staff := ac.staff
+	var dir []contribAdminStaff
+	if ac.access.CanViewAccess {
+		dir, _ = h.cp.adminService().directorySnapshot(r.Context())
+		for _, st := range dir {
+			if st.ID == staff.ID {
+				staff.Alias = st.Alias
+				staff.JobTitle = st.JobTitle
+				if st.Department != "" && staff.Department == "其他部门" {
+					staff.Department = st.Department
+				}
+				break
+			}
+		}
+	}
 	resp := map[string]any{
-		"staff":  ac.staff,
+		"staff":  staff,
 		"access": ac.access,
 		"line":   h.cp.line.name,
 	}
 	if ac.access.CanViewAccess {
-		resp["directory"] = ac.dir
+		resp["directory"] = dir
 		resp["extraAdminIds"] = ac.extras
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -107,12 +121,11 @@ func (h *contribAdminRouter) handlePutAccess(w http.ResponseWriter, r *http.Requ
 	if !contribDecode(w, r, &req) {
 		return
 	}
-	saved, err := h.cp.adminService().setExtraAdminIDs(r.Context(), req.ExtraAdminIDs, ac.staff.ID)
+	saved, dir, err := h.cp.adminService().setExtraAdminIDs(r.Context(), req.ExtraAdminIDs, ac.staff.ID)
 	if err != nil {
 		contribError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
-	dir, _ := h.cp.adminService().directorySnapshot(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"extraAdminIds": saved,
 		"directory":     dir,
