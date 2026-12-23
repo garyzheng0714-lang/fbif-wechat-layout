@@ -117,8 +117,64 @@ function removeRecommendationCards(elems, rules, referenceAfter) {
   return [...elems.slice(0, start), ...protectedLines];
 }
 
+const LEADING_REPOST_GIF_BANNER_MAX_RATIO = 0.45;
+const LEADING_REPOST_GIF_SCAN_LIMIT = 5;
+
+function isGifImageSrc(src) {
+  const lower = String(src || '').trim().toLowerCase();
+  if (!lower) return false;
+  return lower.startsWith('data:image/gif') ||
+    /(?:^|[/?&])wx_fmt=gif(?:&|$)/.test(lower) ||
+    /\/(?:sz_)?mmbiz_gif\//.test(lower) ||
+    /\.gif(?:[?#]|$)/.test(lower);
+}
+
+function imageAspectRatio(elem) {
+  const direct = Number(elem?.ratio || 0);
+  if (direct > 0) return direct;
+  const w = Number(elem?.width || 0);
+  const h = Number(elem?.height || 0);
+  return w > 0 && h > 0 ? h / w : 0;
+}
+
+function isLeadingRepostMetaLine(text, rules) {
+  if (!text) return true;
+  return Boolean(
+    rules.credit(text) || rules.source(text) || rules.notice(text) || rules.caption(text) ||
+    /^(?:本文(?:经授权)?转载自|本文(?:系|为).{0,40}(?:原创|首发|授权)|[（(]\s*ID\s*[：:]|\/\/\s*(?:来源|作者|编辑))/i.test(text)
+  );
+}
+
+// 转载稿开头正文前的来源号品牌开场动图（如 FDL数食主张 900x300、食品板 1078x343、
+// 新周刊 856x312 等横向 GIF 横幅）自动清理；静态图、16:9/方形动图、带真实图注的动图、
+// 正文中的动图和 FBIF 原创稿一律保留。
+function removeLeadingRepostGifBanners(elems, rules) {
+  const drop = new Set();
+  const limit = Math.min(elems.length, LEADING_REPOST_GIF_SCAN_LIMIT);
+  for (let i = 0; i < limit; i++) {
+    const e = elems[i];
+    if (!e || empty(e)) continue;
+    if (e.k === 'img') {
+      const ratio = imageAspectRatio(e);
+      if (isGifImageSrc(e.src) && ratio > 0 && ratio <= LEADING_REPOST_GIF_BANNER_MAX_RATIO) {
+        const next = elems[i + 1];
+        const nextIsRealPhotoCap = next?.k === 'cap' && !isLeadingRepostMetaLine(plain(next), rules);
+        if (!nextIsRealPhotoCap) {
+          drop.add(i);
+        }
+      }
+      continue;
+    }
+    if ((e.k === 'cap' || e.k === 'p' || e.k === 'h') && isLeadingRepostMetaLine(plain(e), rules)) continue;
+    break;
+  }
+  if (!drop.size) return elems;
+  return elems.filter((_, i) => !drop.has(i));
+}
+
 // 有资料或正文接在后面时不能整段截断。推广图片须有引导语，且后面有对应图注或已到文末、署名区。
 export function cleanRepostPromos(elems, rules, referenceAfter) {
+  elems = removeLeadingRepostGifBanners(elems, rules);
   elems = removeRecommendationCards(elems, rules, referenceAfter);
   const kept = [];
   let removed = false;

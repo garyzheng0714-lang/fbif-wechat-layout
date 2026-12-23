@@ -102,7 +102,8 @@ func TestFoodTalksPublishCapabilityFailClosed(t *testing.T) {
 	}{
 		{"", false, http.StatusUnauthorized},
 		{"feishu:fbif:ou_admin", true, http.StatusOK},
-		{"feishu:fbif:ou_reviewer", true, http.StatusOK},
+		// 仅在审核机器人应用白名单（FEISHU_REVIEWER_OPEN_IDS）内不得跨应用授予编辑器发稿权限。
+		{"feishu:fbif:ou_reviewer", false, http.StatusForbidden},
 		{"feishu:fbif:ou_pub_editor", true, http.StatusOK},
 		{"feishu:fbif:ou_ordinary", false, http.StatusForbidden},
 		// 兼职/账号密码登录即便是 admin 也绝不允许发官网。
@@ -127,7 +128,7 @@ func TestFoodTalksPublishCapabilityFailClosed(t *testing.T) {
 }
 
 func TestSiteEditorReprintEditLockPublishAndWebhook(t *testing.T) {
-	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "ou_reviewer_002")
+	t.Setenv("FOODTALKS_PUBLISH_OPEN_IDS", "ou_reviewer_002")
 	t.Setenv(publishSyncServiceTokenEnv, "sync-secret-reprint-test")
 
 	var statusHooks []struct {
@@ -341,7 +342,7 @@ func TestSiteEditorReprintEditLockPublishAndWebhook(t *testing.T) {
 }
 
 func TestSiteEditorReprintRejectRequiresSpecificNote(t *testing.T) {
-	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "ou_reviewer_002")
+	t.Setenv("FOODTALKS_PUBLISH_OPEN_IDS", "ou_reviewer_002")
 	auth, _ := newSiteEditorAuthFixture(t)
 	env := newPublishTestEnv(t)
 	env.simulateProduction(t)
@@ -872,7 +873,7 @@ func TestSiteEditorRejectsUnsafeHTML(t *testing.T) {
 }
 
 func TestSiteEditorReprintReturnsBlocksAndProvenanceForAccountSwitch(t *testing.T) {
-	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "ou_reviewer_002")
+	t.Setenv("FOODTALKS_PUBLISH_OPEN_IDS", "ou_reviewer_002")
 	env := newPublishTestEnv(t)
 	auth, _ := newSiteEditorAuthFixture(t)
 	wechatImg := "https://mmbiz.qpic.cn/mmbiz_png/reprint-demo/640?wx_fmt=png"

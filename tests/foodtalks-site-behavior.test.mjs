@@ -1117,3 +1117,57 @@ test('URL 稿手切原创再切回转载，署名和声明恢复服务端出处'
   assert.match(run('repost', '晚点LatePost', [p('来源：咖门')])[0].text, /本文为咖门原创/);
   assert.equal(run('repost', 'FBIF食品饮料创新')[0].text, '作者：董慧');
 });
+
+test('来源号开头品牌动图横幅：转载稿自动过滤，静态封面/16:9动图/有图注动图/正文动图/FBIF原创保留', () => {
+  const gif = (src, width, height, extra = {}) => ({ k: 'img', src, width, height, ...extra });
+
+  // 1) FDL数食主张（#818）：顶部 900x300 品牌开场动图在静态封面图之前 -> 过滤动图、保留封面图与正文
+  const fdl = [
+    gif('https://mmbiz.qpic.cn/mmbiz_gif/fdl-banner/640?wx_fmt=gif', 900, 300),
+    { k: 'img', src: 'https://mmbiz.qpic.cn/sz_mmbiz_png/real-cover/640?wx_fmt=png', width: 1700, height: 1020 },
+    cap('//来源：FDL数食主张（ID：foodatalink）'),
+    cap('//作者：鱿鱼仔'),
+    p('站在岁末回望，2026年是功能性食品行业彻底告别野蛮生长的一年。'),
+  ];
+  const fdlOut = applyFoodTalksBehavior(fdl, DEFAULT_CONFIG, { isRepost: true, sourceName: 'FDL数食主张' });
+  const fdlImgs = fdlOut.filter(e => e.k === 'img').map(e => e.src);
+  assert.deepEqual(fdlImgs, ['https://mmbiz.qpic.cn/sz_mmbiz_png/real-cover/640?wx_fmt=png']);
+
+  // 2) 新周刊（#751）：856x312 动图紧跟转载出处说明 cap -> 过滤动图、保留正文
+  const xzk = [
+    gif('https://mmbiz.qpic.cn/sz_mmbiz_gif/xzk-banner/640?wx_fmt=gif', 856, 312),
+    cap('本文经授权转载自'),
+    cap('中国青年报'),
+    cap('（ID：zqbcyol）'),
+    p('近日，江苏省苏州市吴江区人民法院审理了一起案例。'),
+  ];
+  const xzkOut = applyFoodTalksBehavior(xzk, DEFAULT_CONFIG, { isRepost: true, sourceName: '新周刊' });
+  assert.equal(xzkOut.filter(e => e.k === 'img').length, 0);
+
+  // 3) 中国企业家杂志（#737）：第 2 块（正文前）横向品牌动图，前后是静态图 -> 仅过滤动图
+  const ce = [
+    { k: 'img', src: 'https://mmbiz.qpic.cn/sz_mmbiz_jpg/top.jpg', width: 1080, height: 600 },
+    gif('https://fbif-gary-img-hz.oss-cn-hangzhou.aliyuncs.com/wechat-layout/banner.gif', 0, 0, { ratio: 0.216 }),
+    { k: 'img', src: 'https://mmbiz.qpic.cn/sz_mmbiz_png/hero.png', width: 1080, height: 600 },
+    p('员工愿意干，顾客愿意买。'),
+  ];
+  const ceOut = applyFoodTalksBehavior(ce, DEFAULT_CONFIG, { isRepost: true, sourceName: '中国企业家杂志' });
+  assert.deepEqual(ceOut.filter(e => e.k === 'img').map(e => e.src), [
+    'https://mmbiz.qpic.cn/sz_mmbiz_jpg/top.jpg',
+    'https://mmbiz.qpic.cn/sz_mmbiz_png/hero.png',
+  ]);
+
+  // 4) 保护边界：16:9 动图、静态宽横幅、带真实图注的动图、正文中间动图、FBIF 原创、客户投稿一律保留
+  const guardKeepCases = [
+    ['16:9 动图', [gif('https://mmbiz.qpic.cn/mmbiz_gif/hero16x9/640?wx_fmt=gif', 824, 459), p('正文。')], { isRepost: true, sourceName: '某号' }],
+    ['静态宽横幅', [{ k: 'img', src: 'https://mmbiz.qpic.cn/mmbiz_png/wide/640?wx_fmt=png', width: 1000, height: 300 }, p('正文。')], { isRepost: true, sourceName: '某号' }],
+    ['带真实图注的动图', [gif('https://mmbiz.qpic.cn/mmbiz_gif/demo/640?wx_fmt=gif', 900, 300), cap('图片来源：品牌官网'), p('正文。')], { isRepost: true, sourceName: '某号' }],
+    ['正文中间的动图', [p('先有一段真正正文。'), gif('https://mmbiz.qpic.cn/mmbiz_gif/chart/640?wx_fmt=gif', 900, 300), p('后文。')], { isRepost: true, sourceName: '某号' }],
+    ['FBIF 原创稿', [gif('https://mmbiz.qpic.cn/mmbiz_gif/fbif-banner/640?wx_fmt=gif', 900, 300), p('正文。')], { isRepost: false, sourceName: 'FBIF食品饮料创新' }],
+    ['客户投稿照原文排', [gif('https://mmbiz.qpic.cn/mmbiz_gif/contrib/640?wx_fmt=gif', 900, 300), p('正文。')], { isRepost: true, asWritten: true, sourceName: '某品牌' }],
+  ];
+  for (const [label, elems, opts] of guardKeepCases) {
+    const out = applyFoodTalksBehavior(elems, DEFAULT_CONFIG, opts);
+    assert.equal(out.filter(e => e.k === 'img').length, 1, `${label} 不应被误删`);
+  }
+});

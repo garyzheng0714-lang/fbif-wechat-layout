@@ -1020,6 +1020,7 @@ function classifyBlocks(data, opts = {}) {
         alt: '',
         width: w,
         height: h,
+        ...(ratio > 0 ? { ratio } : {}),
         ...meta(b),
       });
       imgN += 1;

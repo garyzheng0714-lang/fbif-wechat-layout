@@ -180,7 +180,9 @@ func (s *authService) requireFoodTalksPublisher(r *http.Request) (authUser, erro
 }
 
 // foodTalksPublishCapable 具备官网发稿/审改资格的编辑（fail-closed）：
-// 必须是启用状态的 FBIF 飞书同事（密码/外包/兼职账号一律关闭），且属于规则管理员、审核人白名单或 FOODTALKS_PUBLISH_OPEN_IDS 名单。
+// 必须是启用状态的 FBIF 飞书同事（密码/外包/兼职账号一律关闭），且属于规则管理员或
+// FOODTALKS_PUBLISH_OPEN_IDS 名单（登录飞书应用 open_id，与 auth-users.json 同命名空间；
+// 审核机器人应用的 FEISHU_REVIEWER_OPEN_IDS 属于另一套飞书应用，不跨应用混用）。
 func (s *authService) foodTalksPublishCapable(user authUser) bool {
 	if user.Status != authUserActive || user.AuthMode != authModeFeishu || feishuAppFor(user.ID) == "" {
 		return false
@@ -192,9 +194,6 @@ func (s *authService) foodTalksPublishCapable(user authUser) bool {
 	openID := strings.TrimSpace(user.FeishuOpenID)
 	if !feishu.OpenIDSafe(openID) {
 		return false
-	}
-	if feishuReviewerAllowed(openID) {
-		return true
 	}
 	for _, allowed := range feishu.ParseOpenIDList(foodTalksPublishOpenIDsSetting()) {
 		if constantTimeCredentialMatch(openID, allowed) {

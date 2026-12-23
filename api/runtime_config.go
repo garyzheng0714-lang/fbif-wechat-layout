@@ -154,7 +154,7 @@ func feishuCallbackModeSetting() string {
 // feishuReviewerOpenIDsSetting 审核人白名单原文（open_id 单子，认法在 feishu.ParseOpenIDList）。
 func feishuReviewerOpenIDsSetting() string { return os.Getenv("FEISHU_REVIEWER_OPEN_IDS") }
 
-// foodTalksPublishOpenIDsSetting 额外具备 FoodTalks 编辑器直发/审改权限的编辑 open_id 名单（与审核人白名单、规则管理员并集）。
+// foodTalksPublishOpenIDsSetting 具备 FoodTalks 编辑器直发/审改权限的编辑 open_id 名单（登录应用命名空间，与规则管理员并集）。
 func foodTalksPublishOpenIDsSetting() string { return os.Getenv("FOODTALKS_PUBLISH_OPEN_IDS") }
 
 // feishuReviewerChatModeEnabled 群成员审核模式（2026-08-06 用户裁定：「只要在群里
