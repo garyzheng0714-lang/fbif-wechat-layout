@@ -27,7 +27,7 @@ func TestHubModelClient(t *testing.T) {
 			}
 			i := int(calls.Add(1))
 			if i >= 4 {
-				http.Error(w, "uncertain", 502)
+				http.Error(w, "uncertain", http.StatusBadGateway)
 				return
 			}
 			var in struct {
