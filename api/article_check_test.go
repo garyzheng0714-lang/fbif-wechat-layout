@@ -445,6 +445,41 @@ func TestArticleCheckSharesRiskInputWithPipeline(t *testing.T) {
 	}
 }
 
+// 同一篇稿，网页和发布都要带上新闻用语规范。仅需斟酌的措辞留在待核，不触发改正或群提醒。
+func TestArticleCheckNewsWording(t *testing.T) {
+	const title = "食品展开幕"
+	const body = "市长亲自出席开幕式。创始人亲自试吃。"
+	const reply = `{"level":"warning","items":[{"category":"integrity","level":"warning","certainty":"unverified","evidence":"市长亲自出席开幕式。","reason":"报道领导活动时建议删去亲自。"}]}`
+	for _, entry := range []string{"网页", "发布"} {
+		t.Run(entry, func(t *testing.T) {
+			req := newAIStub(t, func() (int, string) { return http.StatusOK, reply })
+			if entry == "网页" {
+				view, err := newArticleChecker().check(t.Context(), "u", title, body, articleCheckVerifying, false)
+				if err != nil || view.Status != articleCheckDone || len(view.Notes) != 1 ||
+					view.Notes[0].Evidence != "市长亲自出席开幕式。" || len(view.Fixes)+len(view.Issues) != 0 {
+					t.Fatalf("用语建议应只在待核显示：%+v %v", view, err)
+				}
+			} else {
+				job := publishJob{Title: title, ContentHTML: "<p>" + body + "</p>"}
+				risk, err := aiAssessPublishRisk(t.Context(), job)
+				job.RiskItems = risk.Items
+				if err != nil || risk.Level != riskcheck.LevelWarning || len(risk.Items) != 1 || publishProofreadWant(job) != "" {
+					t.Fatalf("用语建议不应阻断或触发校对提醒：%+v %v", risk, err)
+				}
+			}
+			if len(req.Input) == 0 || req.Input[0].Role != "system" || len(req.Input[0].Content) == 0 {
+				t.Fatal("缺少初检提示词")
+			}
+			prompt := req.Input[0].Content[0].Text
+			for _, want := range []string{"新华社", "创始人亲自试吃", "最佳食用期", "检察长", "民族宗教", "国家和地区", "亚太经合组织"} {
+				if !strings.Contains(prompt, want) {
+					t.Errorf("初检缺少新闻用语规则或例外 %q", want)
+				}
+			}
+		})
+	}
+}
+
 func TestArticleCheckMechanicalReview(t *testing.T) {
 	const first = "今天的的饺子很好吃。"
 	const second = "这两者之间的的差距可是云泥之别。"
