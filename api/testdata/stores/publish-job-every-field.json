@@ -111,6 +111,9 @@
         "toc": "toc"
       },
       "reprint_source_id": 17,
+      "reprint_site_media": {
+        "reprint_site_media_key": "reprint_site_media"
+      },
       "waiting_foodtalks_credential": true,
       "content_source": "content_source",
       "content_hash": "content_hash",

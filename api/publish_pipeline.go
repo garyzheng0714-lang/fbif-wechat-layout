@@ -212,6 +212,8 @@ type publishPipeline struct {
 	render func(ctx context.Context, title, source, blocksJSON string, isRepost bool) (publishRenderResult, error)
 	// ossUpload 整批图片 URL → OSS 转存（默认走 /api/oss-upload 的上游代理内核，urls 模式）
 	ossUpload func(ctx context.Context, urls []string) (map[string]string, error)
+	// reprintMediaFetch 正式站自动转载人审通过后、转存 FoodTalks 图床前下载获准原图；nil 走默认安全下载器。
+	reprintMediaFetch func(ctx context.Context, rawURL string) ([]byte, error)
 	// enrich AI 预填发布参数（M5，默认 aiEnrichArticle）；nil / 失败都走规则兜底，
 	// WARN 不 fail job——AI 是加速器不是闸门
 	enrich func(ctx context.Context, job publishJob) (publishEnrichment, error)
@@ -579,6 +581,7 @@ func (p *publishPipeline) buildSiteNews(ctx context.Context, job publishJob, pub
 		news := *job.ReprintNews
 		news.Content = withReprintEditorLine(job.previewContent(), job.reprintEditor())
 		news.PublishStatus, news.SourceID = publishStatus, job.ReprintSourceID
+		news = applyReprintSiteMedia(news, job.ReprintSiteMedia)
 		return news, nil
 	}
 	if (reprintOpsLine.owns(job) || job.Flow == publishFlowManualEditor) &&
@@ -589,6 +592,9 @@ func (p *publishPipeline) buildSiteNews(ctx context.Context, job publishJob, pub
 		news.PublishStatus = publishStatus
 		if job.ReprintSourceID > 0 {
 			news.SourceID = job.ReprintSourceID
+		}
+		if reprintOpsLine.owns(job) {
+			news = applyReprintSiteMedia(news, job.ReprintSiteMedia)
 		}
 		return news, nil
 	}
@@ -645,6 +651,9 @@ func (p *publishPipeline) buildSiteNews(ctx context.Context, job publishJob, pub
 	news.PublishTime = foodtalks.PublishTime(job.CreatedAt, p.now())
 	news.PrimaryCategoryID = src.primary
 	news.CategoryIDs = src.categoryIDs
+	if reprintOpsLine.owns(job) && len(job.ReprintSiteMedia) > 0 {
+		news = applyReprintSiteMedia(news, job.ReprintSiteMedia)
+	}
 	return news, nil
 }
 

@@ -197,11 +197,12 @@ func validatePublishStatus(v int) error {
 
 // Client 一个 FoodTalks 站的后台客户端。
 type Client struct {
-	HTTPClient *http.Client `json:"-"`
-	baseURL    string
-	token      string
-	origin     string      // Origin 头原值；Referer 由它派生（契约 §1：值随意有效域即可）
-	auth       *AuthHealth // 可空；挂上的每次有鉴权结论都记进去，监控据此报凭证失效
+	HTTPClient   *http.Client `json:"-"`
+	UploadClient *http.Client `json:"-"` // 可选：仅用于测试拦截对可信 uploadHost 的直传请求；生产留空走默认 outbound 安全客户端
+	baseURL      string
+	token        string
+	origin       string      // Origin 头原值；Referer 由它派生（契约 §1：值随意有效域即可）
+	auth         *AuthHealth // 可空；挂上的每次有鉴权结论都记进去，监控据此报凭证失效
 }
 
 // 诊断信息里不展开凭证或请求配置，包含 %+v 和 %#v。

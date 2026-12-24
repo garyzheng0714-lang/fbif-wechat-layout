@@ -121,7 +121,7 @@ func (p *publishPipeline) verifyRecoveryDraft(ctx context.Context, ft foodTalksA
 		}
 		return errPublishContentSuperseded
 	}
-	if live.PublishStatus != foodtalks.PublishStatusDraft || live.Title != job.Title || live.CoverImg != job.CoverURL ||
+	if live.PublishStatus != foodtalks.PublishStatusDraft || live.Title != job.Title || live.CoverImg != reprintExpectedCover(job) ||
 		live.Author != strings.TrimSpace(job.Author) || live.Summary != job.Summary ||
 		foodTalksManualContentChanged(live.Content, job.ContentHTML, job.DraftContentHash) {
 		return errors.New("FoodTalks 的草稿已变化，未自动覆盖，请人工核对")

@@ -93,6 +93,7 @@ func (p *publishPipeline) saveReprintEditorDraft(
 		j.ContentVersion++
 		j.ContentFrozenVersion = j.ContentVersion
 		j.ContentHash = publishRenderOutputHash(news.Content)
+		j.Error = ""
 		if newRisk != nil {
 			j.RiskLevel = newRisk.Level
 			j.RiskHeadline = newRisk.Headline
@@ -360,7 +361,7 @@ func (p *publishPipeline) publishReprintFromEditor(
 	}
 
 	// 同步执行建隐藏稿 + 翻公开 + 原位刷新飞书卡，让浏览器立即拿到确切结果。
-	p.runJobContext(context.WithoutCancel(ctx), id)
+	p.runJobContext(withEditorReprintPublish(context.WithoutCancel(ctx)), id)
 	editorStep(ctx, "verify")
 	latest, loadErr := p.store.ByID(id)
 	if loadErr != nil {
@@ -370,6 +371,9 @@ func (p *publishPipeline) publishReprintFromEditor(
 	case publishStagePublished:
 		return latest, http.StatusOK, nil
 	case publishStageAwaitingReview:
+		if strings.TrimSpace(latest.Error) != "" {
+			return latest, http.StatusBadGateway, errors.New(strings.TrimSpace(latest.Error))
+		}
 		reason := plaintext.FirstNonEmpty(latest.MachineReviewReason, latest.Error, "发布前复核未通过，已退回待审")
 		return latest, http.StatusUnprocessableEntity, errors.New(reason)
 	case publishStagePublicizeReconciliationRequired, publishStageReconciliationRequired:

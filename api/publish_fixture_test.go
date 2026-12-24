@@ -1,9 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +24,18 @@ import (
 
 	"fbif-wechat-layout/api/internal/foodtalks"
 )
+
+func testPNGBytesForSeed(seed string) []byte {
+	sum := sha256.Sum256([]byte(seed))
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	img.Set(0, 0, color.RGBA{R: sum[0], G: sum[1], B: sum[2], A: 255})
+	img.Set(1, 0, color.RGBA{R: sum[3], G: sum[4], B: sum[5], A: 255})
+	img.Set(0, 1, color.RGBA{R: sum[6], G: sum[7], B: sum[8], A: 255})
+	img.Set(1, 1, color.RGBA{R: sum[9], G: sum[10], B: sum[11], A: 255})
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, img)
+	return buf.Bytes()
+}
 
 const testPublishSourceURL = "https://mp.weixin.qq.com/s?__biz=MzTest&mid=123&idx=1&sn=test-signature"
 
@@ -47,10 +67,14 @@ func TestPublishFixtureUsesLocalFeed(t *testing.T) {
 type ftStub struct {
 	// 供发布回归在真实 HTTP 边界记录请求及注入故障；返回 true 表示已写响应。
 	intercept          func(http.ResponseWriter, *http.Request) bool
+	uploadIntercept    func(*http.Request) (*http.Response, error)
 	mu                 sync.Mutex
 	createStatuses     []int // 每次 POST 收到的 publishStatus
 	updateStatuses     []int // 每次 PUT 收到的 publishStatus
 	updateIDs          []int64
+	signCalls          int
+	uploadCalls        int
+	uploadedKeys       []string
 	lastIsLatest       int
 	lastSourceID       int64
 	lastPut            foodtalks.News // 最近一次 PUT 的完整业务字段
@@ -76,6 +100,49 @@ func (s *ftStub) counts() (create, update int) {
 	return len(s.createStatuses), len(s.updateStatuses)
 }
 
+type ftStubRoundTripper func(*http.Request) (*http.Response, error)
+
+func (f ftStubRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func (s *ftStub) uploadClient() *http.Client {
+	return &http.Client{
+		Transport: ftStubRoundTripper(func(r *http.Request) (*http.Response, error) {
+			if s.uploadIntercept != nil {
+				if resp, err := s.uploadIntercept(r); resp != nil || err != nil {
+					return resp, err
+				}
+			}
+			key := ""
+			if _, params, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err == nil && params["boundary"] != "" {
+				mr := multipart.NewReader(r.Body, params["boundary"])
+				for {
+					p, err := mr.NextPart()
+					if err != nil {
+						break
+					}
+					if p.FormName() == "key" {
+						b, _ := io.ReadAll(p)
+						key = string(b)
+					}
+					p.Close()
+				}
+			}
+			s.mu.Lock()
+			s.uploadCalls++
+			if key != "" {
+				s.uploadedKeys = append(s.uploadedKeys, key)
+			}
+			s.mu.Unlock()
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader("")),
+				Request:    r,
+			}, nil
+		}),
+	}
+}
+
 // newFTStub 起 FoodTalks 桩并把凭证 env 指向它（newFoodTalksClientFromEnv 走真实客户端
 // 代码，顺带验证 S3 搬入的请求构造 / 响应解析逐行保真）。
 func newFTStub(t *testing.T) *ftStub {
@@ -83,6 +150,24 @@ func newFTStub(t *testing.T) *ftStub {
 	stub := &ftStub{forbidPublish: true, t: t}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if stub.intercept != nil && stub.intercept(w, r) {
+			return
+		}
+		if r.URL.Path == foodtalks.AliyunSignPath {
+			stub.mu.Lock()
+			stub.signCalls++
+			authFail := stub.writeAuthFail
+			if authFail {
+				stub.authRejectedWrites++
+			}
+			stub.mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			if authFail {
+				w.WriteHeader(http.StatusUnauthorized)
+				fmt.Fprint(w, `{"code":401,"msg":"error","data":"`+r.Header.Get("Authorization")+`"}`)
+				return
+			}
+			fmt.Fprintf(w, `{"code":0,"msg":"success","data":{"uploadHost":"%s","fileHost":"%s","signature":"test-sig","policy":"test-policy","accessKeyId":"test-ak"}}`,
+				foodtalks.DefaultUploadHost, foodtalks.DefaultFileHost)
 			return
 		}
 		if r.URL.Path == "/basic/tag/page" {
@@ -305,7 +390,17 @@ func newPublishTestEnv(t *testing.T) *publishTestEnv {
 			}
 			return out, nil
 		},
-		foodTalks: func() (foodTalksAPI, error) { return newFoodTalksClientFromEnv() },
+		reprintMediaFetch: func(_ context.Context, rawURL string) ([]byte, error) {
+			return testPNGBytesForSeed(rawURL), nil
+		},
+		foodTalks: func() (foodTalksAPI, error) {
+			cli, err := newFoodTalksClientFromEnv()
+			if err != nil {
+				return nil, err
+			}
+			cli.UploadClient = env.ft.uploadClient()
+			return cli, nil
+		},
 		notify: func(ctx context.Context, text string) error {
 			env.notified = append(env.notified, text)
 			return env.notifyErr
@@ -328,6 +423,7 @@ func (env *publishTestEnv) simulateProduction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	local.UploadClient = env.ft.uploadClient()
 	env.pipeline.foodTalks = func() (foodTalksAPI, error) { return local, nil }
 	t.Setenv("FOODTALKS_BASE_URL", "https://api-we.foodtalks.cn")
 }

@@ -76,12 +76,12 @@ POST publishStatus=0（草稿进站，外界不可见）
 - 传已有 `id` + 全量字段：就地更新，不产生新文章；标题/正文改动即时生效（实测 <3s 可见）。
 - PUT 是**全量覆盖**语义（请求体和 POST 相同的完整字段集），不是增量 patch——客户端必须保存/回读完整字段再改。
 
-## 8. 图片链路实测（2026-07-10 补测，硬阻塞已解除）
+## 8. 图片链路实测（2026-07-10 补测；2026-12-24 正式站自动转载接入自家图床转存）
 
-- **API 提交不转存图片、不校验图片域名**：PUT content 带外域 `<img src>`（排版工具 OSS `fbif-gary-img-hz.oss-cn-hangzhou.aliyuncs.com`），前台原样引用并正常渲染（文章 7240 实测）。
+- **API 提交不转存图片、不校验图片域名**：PUT content 带外域 `<img src>`（排版工具 OSS `fbif-gary-img-hz.oss-cn-hangzhou.aliyuncs.com`），前台原样引用并正常渲染（文章 7240 实测）；但 FoodTalks 后台仅识别自家图床 `uploadHost` 或 `fileHost` 对应的图片地址（正式站为 `fb-prod.oss-cn-shanghai.aliyuncs.com`、`static.foodtalks.cn`），其他域名的图片在后台无法裁剪且不出现在正文选图列表。
 - 已发布成品里的 `static.foodtalks.cn/image/post/*` 是 **CMS 编辑器粘贴时**的二次转存行为（TinyMCE 侧），API 路径不触发——同一张图内容 hash 前缀可互相印证（`388d9023bb0d`）。
-- **流水线图片方案（定型）**：mmbiz → 排版工具既有 `POST /api/oss-upload`（`urls` 模式：服务器内网并发「取图+传 OSS」，实测 19 张 ~1.3s；上游 `WECHAT_UPLOAD_ENDPOINT=localhost:9000/api/wechat-upload`，python 服务）→ content 直接用 OSS URL 提交。零新开发。
-- ⚠️ 记录在案的权衡：文章图片资产落在我方 OSS 而非 FoodTalks 存储——桶（fbif-gary-img-hz）若停用/欠费，已发布文章图片全挂。长期可与网站后端商定归一到 static.foodtalks.cn，不阻塞 MVP。
+- **普通文章 / 手动直发 / 其他线现状**：mmbiz → 排版工具既有 `POST /api/oss-upload`（`urls` 模式：服务器内网并发「取图+传 OSS」，实测 19 张 ~1.3s；上游 `WECHAT_UPLOAD_ENDPOINT=localhost:9000/api/wechat-upload`，python 服务）→ content 直接用 OSS URL 提交。
+- **正式站自动转载（`auto_reprint`，2026-12-24 接入；正式环境仅实测签名读取与后台读图口径，完整写稿与恢复链路已通过本机模拟与自动回归，尚未做线上写稿实测）**：人工审核通过、复核授权与查重后、建隐藏稿前，按并发上限 4、整批上限 90 秒先下载最终选定的封面和正文配图（不含页尾拖尾），下载成功后再用同站现有发稿客户端鉴权按需调 `GET /basic/aliyun/sign`（返回 `{code:0, data:{uploadHost:"https://fb-prod.oss-cn-shanghai.aliyuncs.com", fileHost:"https://static.foodtalks.cn", signature, policy, accessKeyId, expire:"<10位Unix秒>"}}`，有效期约 30 秒，同批共享并带并发单飞保护，余量不足 8 秒时按需续签，不启定时轮询；异常局部脱敏，不回显原始响应或秘钥）。图片按真实魔数格式（JPG/PNG/GIF/WebP）以 `image/news/<hash>.<ext>` 经 multipart POST 直传可信 HTTPS `uploadHost`（字段顺序：`key`、`signature`、`policy`、`OSSAccessKeyId`、`success_action_status=200`、`file` 最后；不向图床转发站点鉴权头，拒绝重定向），成功后以 `fileHost + "/" + key` 写入隐藏稿 POST 与公开 PUT。映射持久化于任务 `reprint_site_media`（不改 `reprint_news`，保留原审核版本校验与恢复一致）；页尾保持原样，后台识别的 `uploadHost`（`fb-prod.oss-cn-shanghai.aliyuncs.com`）与 `fileHost`（`static.foodtalks.cn`）两种合法前缀直链均原样保留，同图去重，任一失败先落盘已传映射（落盘错误显式报错不吞掉）再中止建稿。
 
 ## 9. newsTags 实测与当前写入契约
 

@@ -75,6 +75,10 @@ var foodTalksRedactionCalls = map[string]func(context.Context, *Client) error{
 		_, err := c.PreviewToken(ctx, 1)
 		return err
 	},
+	"GetAliyunUploadSign": func(ctx context.Context, c *Client) error {
+		_, err := c.GetAliyunUploadSign(ctx)
+		return err
+	},
 }
 
 func assertNoTokenFragment(t *testing.T, msg string) {

@@ -269,6 +269,12 @@ func (p *publishPipeline) ensureReprintHiddenDraft(ctx context.Context, ft foodT
 	if !job.canCreateReprint(current) {
 		return job, errPublishContentSuperseded
 	}
+	if publishJobOnMainSite(job) && job.ReviewedBy != publishAutoPublishActor {
+		job, err = p.prepareReprintSiteMedia(ctx, ft, job, news)
+		if err != nil {
+			return job, err
+		}
+	}
 	news.SourceID, err = reprintSourceID(ctx, ft, news.SourceName)
 	if err != nil {
 		return job, err

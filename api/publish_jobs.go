@@ -115,9 +115,10 @@ type publishJob struct {
 	CheckRetryAt string `json:"check_retry_at,omitempty"`
 	// 最新一次草稿进站写入的正文（含站内链接和目录），恢复前据此识别后台手改。
 	DraftContentHash string `json:"draft_content_hash,omitempty"`
-	// 自动转载发卡时定稿。来源编号在审核后才获取，不参与正文版本。
-	ReprintNews     *foodtalks.News `json:"reprint_news,omitempty"`
-	ReprintSourceID int64           `json:"reprint_source_id,omitempty"`
+	// 自动转载发卡时定稿。来源编号与 FoodTalks 图床转存映射在审核后获取，不改 ReprintNews、不参与正文版本。
+	ReprintNews      *foodtalks.News   `json:"reprint_news,omitempty"`
+	ReprintSourceID  int64             `json:"reprint_source_id,omitempty"`
+	ReprintSiteMedia map[string]string `json:"reprint_site_media,omitempty"`
 	// WaitingFoodTalksCredential 这次落 failed 是 FoodTalks 不认凭证（请求没进到业务，站上没动）：
 	// 凭证好了（重启或鉴权结论翻回有效）自己接着做，不等人点重试（publish_foodtalks_credential_wait.go）。
 	WaitingFoodTalksCredential bool `json:"waiting_foodtalks_credential,omitempty"`

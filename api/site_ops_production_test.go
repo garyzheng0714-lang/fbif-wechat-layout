@@ -331,7 +331,7 @@ func TestOpsReprintApprovalWritesOnlyAfterReview(t *testing.T) {
 		t.Fatal(done.Stage, done.Error, out.toastContent)
 	}
 	log.check(t, 3, 4)
-	want := withReprintEditorLine(j.ReprintNews.Content, "张三")
+	want := applyReprintSiteMedia(foodtalks.News{Content: withReprintEditorLine(j.ReprintNews.Content, "张三")}, done.ReprintSiteMedia).Content
 	if !slices.Equal(log.writes, []string{"POST /basic/admin/tag/by-name", "POST " + foodtalks.NewsPath, "PUT " + foodtalks.NewsPath}) || log.news[0].Content != want || log.news[1].Content != want || log.news[0].SourceID != 99001 || log.news[1].SourceID != 99001 {
 		t.Fatalf("进站顺序、署名或正文变化 %v", log.writes)
 	}

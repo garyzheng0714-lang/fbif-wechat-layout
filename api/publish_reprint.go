@@ -203,7 +203,7 @@ func (*reprintOps) onNewContent(j *publishJob) {
 	}
 	j.machineReview = machineReview{}
 	j.ReprintSourceChecked = false
-	j.ReprintNews, j.ReprintSourceID = nil, 0
+	j.ReprintNews, j.ReprintSourceID, j.ReprintSiteMedia = nil, 0, nil
 	j.AutoPublishEligible = false
 	j.CrossDuplicate = nil
 }

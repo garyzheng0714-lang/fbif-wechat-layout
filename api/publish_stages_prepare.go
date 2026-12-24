@@ -105,8 +105,9 @@ func (p *publishPipeline) runJobStage(ctx context.Context, job publishJob) (erro
 func (p *publishPipeline) handleJobStageError(job publishJob, stageErr error) {
 	if errors.Is(stageErr, errPublishDuplicateSuperseded) ||
 		errors.Is(stageErr, errPublishAwaitingCredential) ||
-		errors.Is(stageErr, errReprintRefused) {
-		return // 已退让或已撤回外调意图、落盘等凭证
+		errors.Is(stageErr, errReprintRefused) ||
+		errors.Is(stageErr, errReprintMediaRollback) {
+		return // 已退让、安全退回待审或已撤回外调意图、落盘等凭证
 	}
 	if isPublishUncertainError(stageErr) {
 		// 已经进入持久 intent 窗口；Create 盲重放会建重文，
