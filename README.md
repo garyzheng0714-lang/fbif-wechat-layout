@@ -484,3 +484,7 @@ go test ./...
 - URL 导入结构化块由 `api/wechat_blocks.go` 输出，`public/js/editor-shell.js` 必须把 API 的 `source_name` 原字段名传给 `public/js/templates/fbif.js`。图片说明组必须保留为 `cap`；文章级署名别名和分隔符按“功能”一节归一，显式来源优先，缺失时才用公众号名称兜底；来源、作者、编辑在转载正文开头、原创标准页脚前只渲染一次。正文尾段即使没有后续正文块，也必须带 `wx-gap`，给标准 `提示：` 页脚留出段落间距。
 - 排版契约需要测试保护：`api/wechat_blocks_test.go` 覆盖连续图注和图片来源，`tests/editor-shell.test.mjs` 锁定 `source_name` 传递，`tests/fbif-template.test.mjs` 覆盖图注样式、署名别名与分隔符、公众号名称兜底、作者来源去重、转载文首/原创页脚位置和 DOCX 连续段落紧凑规则。
 - FoodTalks 编辑部元数据口径见 [`docs/editorial-norms-foodtalks.md`](docs/editorial-norms-foodtalks.md)；API 环境差异、可见性状态与未解限制见 [`docs/foodtalks-api-contract.md`](docs/foodtalks-api-contract.md)。
+
+### 模型切换
+
+给服务成对下发 `HUB_MODEL_URL` 与 `HUB_MODEL_KEY`，生产地址只允许本机中台通道。两个值都没有时沿用当前 MiMo 接入。只配一项时不发送请求，就绪检查失败。进入中台后不再读取厂商密钥，发布就绪检查只验证项目授权。预填看图、短改写、校对及风险检查分别使用 `vision`、`fast`、`copy` 用途，统一请求 `default`。短改写仍关闭思考，主备和限额只在 FBIF-One-Api 更改。中台接手重试判断，调用端遇到断流或状态不明不再重发。

@@ -330,6 +330,10 @@ const (
 	defaultMimoFlashModel = "mimo-v2.6-flash"
 )
 
+func modelHubSettings() (base, key string) {
+	return envURL(os.Getenv("HUB_MODEL_URL")), strings.TrimSpace(os.Getenv("HUB_MODEL_KEY"))
+}
+
 func aiAPIKey() string { return strings.TrimSpace(os.Getenv(mimoAPIKeyEnv)) }
 
 // aiModelSetting 一档的模型名：flash 为真是 Flash 档，否则 Pro 档；没配用默认。档位怎么选在 ai_models.go 的 aiModel。

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"time"
 
 	"fbif-wechat-layout/api/internal/ai"
@@ -25,7 +26,24 @@ const (
 	aiTierVision      = ai.TierVision
 )
 
-func aiModel(tier aiTier) string { return aiModelSetting(tier == aiTierFlash) }
+func modelHubEnabled() bool {
+	base, key := modelHubSettings()
+	return base != "" || key != ""
+}
+
+func aiModel(tier aiTier) string {
+	if modelHubEnabled() {
+		switch tier {
+		case aiTierVision:
+			return "vision"
+		case aiTierFlash:
+			return "fast"
+		default:
+			return "copy"
+		}
+	}
+	return aiModelSetting(tier == aiTierFlash || tier == aiTierVision)
+}
 
 var (
 	errAIKeyMissing   = errors.New(mimoAPIKeyEnv + " 未配置")
@@ -36,17 +54,28 @@ var (
 	aiRetryDelays     = []time.Duration{2 * time.Second, 6 * time.Second}
 )
 
-func currentAIClient() *ai.Client {
-	return &ai.Client{
+func currentAIClient(model string) *ai.Client {
+	client := &ai.Client{
 		Credential:  aiCredential,
 		HTTPClient:  aiHTTPClient,
 		IdleTimeout: aiIdleTimeout,
 		MaxDuration: aiCallMaxDuration,
 		RetryDelays: aiRetryDelays,
 	}
+	if modelHubEnabled() {
+		client.HubTask = model
+	}
+	return client
 }
 
 func aiCredential(ctx context.Context) (key, baseURL string, err error) {
+	if base, key := modelHubSettings(); base != "" || key != "" {
+		u, err := url.Parse(base)
+		if err != nil || key == "" || u.Hostname() != "127.0.0.1" || u.Port() == "" || base != "http://"+u.Host+"/api/model/v1" {
+			return "", "", errors.New("中台模型地址或项目钥匙未配齐")
+		}
+		return key, base, nil
+	}
 	hub, on, err := hubSecrets()
 	if on {
 		if err != nil {
@@ -67,18 +96,33 @@ func aiCredential(ctx context.Context) (key, baseURL string, err error) {
 func aiConfigured() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	_, _, err := aiCredential(ctx)
-	return err == nil
+	key, base, err := aiCredential(ctx)
+	if err != nil || !modelHubEnabled() {
+		return err == nil
+	}
+	// 部署就绪检查只查项目权限，不触发计费推理。
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/models", nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("X-FBIF-Task", "copy")
+	resp, err := aiHTTPClient.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
 }
 
 func withAIUsage(ctx context.Context, rec *aiUsage) context.Context { return ai.WithUsage(ctx, rec) }
 
 func aiResponsesCall(ctx context.Context, model, systemPrompt string, userContent []map[string]any) (string, error) {
-	return currentAIClient().Responses(ctx, model, systemPrompt, userContent)
+	return currentAIClient(model).Responses(ctx, model, systemPrompt, userContent)
 }
 
 func aiRewriteCall(ctx context.Context, model, systemPrompt, text string) (string, error) {
-	return currentAIClient().Rewrite(ctx, model, systemPrompt, text)
+	return currentAIClient(model).Rewrite(ctx, model, systemPrompt, text)
 }
 
 func aiExtractChatText(respBody []byte, statusCode int) (string, error) {

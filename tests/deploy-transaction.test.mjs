@@ -293,7 +293,7 @@ test('deploy readiness checks add only what Go leaves out of .ready, and each on
     'out.ConfigSchema.Matches', 'out.ServiceAuth.Configured', 'out.ImageUpload.Configured', '!out.HTTPReviewEnabled',
     'out.GeneratedFiles.ready()', 'out.StoreValid', 'out.FoodTalks.Configured', 'out.FoodTalks.Categories', 'out.Render.Configured',
     'out.Feishu.ReviewerAllowlistConfigured', 'out.Feishu.NotifyConfigured', 'out.Feishu.MonitorNotifyConfigured',
-    'out.Feishu.CallbackModeExplicit', 'out.Feishu.CallbackConfigured', 'out.EnrichMode == "mimo"',
+    'out.Feishu.CallbackModeExplicit', 'out.Feishu.CallbackConfigured', '(out.EnrichMode == "mimo" || out.EnrichMode == "hub")',
   ]) {
     assert.ok(terms.includes(term), `.ready 不再包含 ${term}：deploy.yml 的 jq 得把它加回来`);
   }

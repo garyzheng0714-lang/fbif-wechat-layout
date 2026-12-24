@@ -22,6 +22,8 @@
         "DEPLOYMENT_WRITES_PAUSED": { "required": true }
       },
       "overlay_variables": {
+        "HUB_MODEL_URL": { "required": false },
+        "HUB_MODEL_KEY": { "required": false },
         "PUBLISH_ADMIN_SERVICE_TOKEN": { "required": true },
         "PUBLISH_SYNC_SERVICE_TOKEN": { "required": true },
         "SSO_TOKEN_KEY": { "required": true },
@@ -103,6 +105,8 @@
         "MIMO_FLASH_MODEL": { "required": false }
       },
       "overlay_variables": {
+        "HUB_MODEL_URL": { "required": false },
+        "HUB_MODEL_KEY": { "required": false },
         "PUBLISH_ADMIN_SERVICE_TOKEN": { "required": true },
         "PUBLISH_SYNC_SERVICE_TOKEN": { "required": true },
         "SSO_TOKEN_KEY": { "required": true },

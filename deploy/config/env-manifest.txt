@@ -72,6 +72,8 @@ MIMO_PRO_MODEL                      api                  publish.env    no      
 MIMO_FLASH_MODEL                    api                  publish.env    no        -
 
 # FBIF 中台下发：fbif-api 读 /etc/fbif-hub/env/layout.env；RENDER_TOKEN 两边都要，渲染服务读 /etc/fbif-hub/env/render.env
+HUB_MODEL_URL                       api                  hub            no        -
+HUB_MODEL_KEY                       api                  hub            no        -
 PUBLISH_ADMIN_SERVICE_TOKEN         api                  hub            yes       -
 PUBLISH_SYNC_SERVICE_TOKEN          api                  hub            yes       -
 SSO_TOKEN_KEY                       api                  hub            yes       -

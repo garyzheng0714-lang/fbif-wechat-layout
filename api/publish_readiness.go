@@ -73,11 +73,13 @@ func requireDeploymentWritesActive(w http.ResponseWriter) bool {
 	return true
 }
 
-// publishEnrichMode "mimo" = AI 预填与风险检查已接 MiMo；"fallback" = 缺 MIMO_API_KEY，
-// 只能走规则兜底（生产 readiness 不允许）。
+// 只有中台授权可用或原有 MiMo 凭据齐全才能通过部署就绪检查。
 func publishEnrichMode() string {
 	if !aiConfigured() {
 		return "fallback"
+	}
+	if modelHubEnabled() {
+		return "hub"
 	}
 	return "mimo"
 }
@@ -193,11 +195,14 @@ func currentPublishReadiness(p *publishPipeline) publishReadinessStatus {
 	out.EnrichMode = publishEnrichMode()
 	out.AIModels.Pro = aiModel(aiTierPro)
 	out.AIModels.Flash = aiModel(aiTierFlash)
+	if modelHubEnabled() {
+		out.AIModels.Pro, out.AIModels.Flash = "default", "default"
+	}
 	out.Ready = out.ConfigSchema.Matches && out.ServiceAuth.Configured && out.ImageUpload.Configured && !out.HTTPReviewEnabled &&
 		out.GeneratedFiles.ready() &&
 		out.StoreValid && out.FoodTalks.Configured && out.Distribution.Configured && out.Feishu.ReviewerAllowlistConfigured &&
 		out.FoodTalks.Categories && out.Render.Configured && out.Feishu.NotifyConfigured &&
 		out.Feishu.MonitorNotifyConfigured && out.Feishu.CallbackModeExplicit && out.Feishu.CallbackConfigured &&
-		out.EnrichMode == "mimo"
+		(out.EnrichMode == "mimo" || out.EnrichMode == "hub")
 	return out
 }

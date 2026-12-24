@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,8 +30,8 @@ type Tier string
 const (
 	TierPro   Tier = "pro"
 	TierFlash Tier = "flash"
-	// TierVision 看图档位当前指向 Flash。
-	TierVision = TierFlash
+	// 模型入口按用途区分看图和短改写，两者原先共用 Flash。
+	TierVision Tier = "vision"
 )
 
 var ErrStalled = errors.New("MiMo 连着几分钟没动静")
@@ -58,6 +59,7 @@ func Retryable(err error) bool {
 
 // Client 可注入凭证、HTTP 客户端与超时的 MiMo 客户端，便于测试并行且不依赖全局状态。
 type Client struct {
+	HubTask     string // 非空时仅向中台提交一次，主备由中台决定
 	Credential  func(ctx context.Context) (key, baseURL string, err error)
 	HTTPClient  *http.Client
 	IdleTimeout time.Duration
@@ -128,6 +130,9 @@ func (c *Client) call(ctx context.Context, path string, body map[string]any, ext
 	if err != nil {
 		return "", err
 	}
+	if c.HubTask != "" {
+		body["model"] = "default"
+	}
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return "", fmt.Errorf("序列化 MiMo 请求失败: %w", err)
@@ -135,7 +140,7 @@ func (c *Client) call(ctx context.Context, path string, body map[string]any, ext
 	delays := c.retryDelays()
 	for attempt := 0; ; attempt++ {
 		text, err := c.postOnce(ctx, apiKey, baseURL+path, payload, extract)
-		if err == nil || !Retryable(err) || attempt >= len(delays) {
+		if err == nil || c.HubTask != "" || !Retryable(err) || attempt >= len(delays) {
 			return text, err
 		}
 		select {
@@ -164,6 +169,10 @@ func (c *Client) postOnce(ctx context.Context, apiKey, url string, payload []byt
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+apiKey)
+	if c.HubTask != "" {
+		req.Header.Set("X-FBIF-Task", c.HubTask)
+		req.Header.Set("Idempotency-Key", rand.Text())
+	}
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
 		return "", fail("MiMo 接口不可达", err)
