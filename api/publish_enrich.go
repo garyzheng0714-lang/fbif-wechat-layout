@@ -72,7 +72,7 @@ func aiEnrichArticle(ctx context.Context, job publishJob) (publishEnrichment, er
 			map[string]any{"type": "input_text", "text": fmt.Sprintf("候选图 %d：%s", i+1, u)},
 			map[string]any{"type": "input_image", "image_url": u})
 	}
-	text, err := aiResponsesCall(ctx, aiModel(aiTierVision), editorialEnrichSystemPrompt(), userContent)
+	text, err := aiResponsesCall(ctx, aiModel(job.flow().modelTier(aiTierVision)), editorialEnrichSystemPrompt(), userContent)
 	if err != nil {
 		return publishEnrichment{}, err
 	}

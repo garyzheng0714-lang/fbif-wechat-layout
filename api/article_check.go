@@ -113,7 +113,7 @@ func newArticleChecker() *articleChecker {
 		wait: articleCheckWait,
 	}
 	c.verify = func(ctx context.Context, title, body string, candidates []riskcheck.Item) (string, error) {
-		return aiVerifyProofreadText(ctx, title, body, candidates, c.now())
+		return aiVerifyProofreadText(ctx, aiTierPro, title, body, candidates, c.now())
 	}
 	return c
 }

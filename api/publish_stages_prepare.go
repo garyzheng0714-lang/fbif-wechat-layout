@@ -473,7 +473,7 @@ func (p *publishPipeline) stageEnrich(ctx context.Context, job publishJob) error
 // 高价值把关（2026-10-07 用户裁定 Pro 承担高价值任务）。返回的 Raw 仅在解析失败时供
 // fallback 留痕，成功结果不保存整段模型响应。
 func aiAssessPublishRisk(ctx context.Context, job publishJob) (riskcheck.Assessment, error) {
-	return aiAssessRiskText(ctx, job.Title, riskcheck.BodyText(job.ContentHTML), fmt.Sprintf("job %d", job.ID))
+	return aiAssessRiskForTier(ctx, job.flow().modelTier(aiTierRisk), job.Title, riskcheck.BodyText(job.ContentHTML), fmt.Sprintf("job %d", job.ID))
 }
 
 // checkRisk 文章线查一篇的风险，查不成怎么办同快讯、投稿（riskcheck.OrFallback）。

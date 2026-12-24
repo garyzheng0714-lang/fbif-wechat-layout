@@ -11,6 +11,76 @@ import (
 	"testing"
 )
 
+func TestHubReviewAndNewsUseSeparateTasks(t *testing.T) {
+	var calls atomic.Int32
+	base, key := os.Getenv("FBIF_LOCAL_MODEL_TEST_URL"), os.Getenv("FBIF_LOCAL_MODEL_TEST_TOKEN")
+	local := base == ""
+	if local {
+		target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			index := int(calls.Add(1)) - 1
+			var body struct {
+				Model  string
+				Stream bool
+			}
+			want := []string{"review", "flash", "copy", "reprint-vision", "reprint", "reprint"}
+			if index >= len(want) || r.Header.Get("X-FBIF-Task") != want[index] || r.Header.Get("Idempotency-Key") == "" ||
+				json.NewDecoder(r.Body).Decode(&body) != nil || !body.Stream || body.Model != "default" {
+				t.Error("request was sent to the wrong task")
+				w.WriteHeader(400)
+				return
+			}
+			text := "ok"
+			switch index {
+			case 0, 4:
+				text = `{"level":"pass","headline":"未发现问题","items":[]}`
+			case 3:
+				text = `{"source_name":"","summary":"样文"}`
+			case 5:
+				text = `{"items":[]}`
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprintf(w, "data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":%q}]}]}}\n\n", text)
+		}))
+		defer target.Close()
+		base, key = target.URL+"/api/model/v1", "synthetic"
+	}
+	t.Setenv("HUB_MODEL_URL", base)
+	t.Setenv("HUB_MODEL_KEY", key)
+	if _, err := aiAssessRiskText(t.Context(), "测试", "公开样文", "test"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := mimoFlashAI(t.Context(), "test", "test"); err != nil || got != "ok" {
+		t.Fatalf("news %q %v", got, err)
+	}
+	if _, err := aiResponsesCall(t.Context(), aiModel(aiTierPro), "test", []map[string]any{{"type": "input_text", "text": "test"}}); err != nil || (local && calls.Load() != 3) {
+		t.Fatalf("copy request count=%d error=%v", calls.Load(), err)
+	}
+	job := publishJob{Flow: publishFlowAutoReprint, Title: "测试", ContentHTML: "<p>西柚进口量持续下降。</p>",
+		SourceCoverURL: "https://example.invalid/a.jpg", RiskItems: testProofreadRiskItems()}
+	if enriched, err := aiEnrichArticle(t.Context(), job); err != nil || !enriched.SourceChecked {
+		t.Fatalf("reprint enrichment %v", err)
+	}
+	if _, err := aiAssessPublishRisk(t.Context(), job); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&publishPipeline{}).verifyProofread(t.Context(), job); err != nil || (local && calls.Load() != 6) {
+		t.Fatalf("reprint count=%d error=%v", calls.Load(), err)
+	}
+	for _, flow := range []string{"", publishFlowManualEditor} {
+		for _, tier := range []aiTier{aiTierPro, aiTierVision, aiTierRisk} {
+			if publishFlowFor(flow).modelTier(tier) != tier {
+				t.Fatal("ordinary article adopted reprint policy")
+			}
+		}
+	}
+	t.Setenv("HUB_MODEL_URL", "")
+	t.Setenv("HUB_MODEL_KEY", "")
+	if aiModel(aiTierNews) != aiModel(aiTierPro) || aiModel(aiTierRisk) != aiModel(aiTierPro) ||
+		aiModel(aiTierReprint) != aiModel(aiTierPro) || aiModel(aiTierReprintVision) != aiModel(aiTierVision) {
+		t.Fatal("standalone Pro model changed")
+	}
+}
+
 func TestHubModelClient(t *testing.T) {
 	// 默认只连 httptest；中台跨项目测试给本机入口和一次性测试库的项目凭据。
 	base, key := os.Getenv("FBIF_LOCAL_MODEL_TEST_URL"), os.Getenv("FBIF_LOCAL_MODEL_TEST_TOKEN")

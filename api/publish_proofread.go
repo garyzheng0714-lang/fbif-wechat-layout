@@ -457,7 +457,7 @@ func (p *publishPipeline) verifyProofread(ctx context.Context, job publishJob) (
 		if p.proofreadVerify != nil {
 			return p.proofreadVerify(ctx, job, bodyText, candidates)
 		}
-		return aiVerifyProofreadText(ctx, title, bodyText, candidates, pipelineNow(p))
+		return aiVerifyProofreadText(ctx, job.flow().modelTier(aiTierPro), title, bodyText, candidates, pipelineNow(p))
 	}
 	findings, _, err := verifyProofreadItems(ctx, job.Title, riskcheck.BodyText(job.ContentHTML), job.RiskItems, verify, nil)
 	return findings, err
@@ -465,7 +465,7 @@ func (p *publishPipeline) verifyProofread(ctx context.Context, job publishJob) (
 
 // aiVerifyProofreadText 对一份标题和纯文字正文复核初检挑出的条目，返回模型原文；发布流水线和网页校对共用。
 // 复核走 MiMo Pro（ai_models.go）：结论会直接 @ 人，是高价值判断。now 定提示里的「今天」，和风险检查一样。
-func aiVerifyProofreadText(ctx context.Context, title, bodyText string, candidates []riskcheck.Item, now time.Time) (string, error) {
+func aiVerifyProofreadText(ctx context.Context, tier aiTier, title, bodyText string, candidates []riskcheck.Item, now time.Time) (string, error) {
 	var b strings.Builder
 	b.WriteString(riskcheck.UserInput(title, bodyText, now))
 	b.WriteString("\n\n初检列出的疑似错误：\n")
@@ -473,7 +473,7 @@ func aiVerifyProofreadText(ctx context.Context, title, bodyText string, candidat
 		fmt.Fprintf(&b, "%d. 原句：%s\n   初检说明：%s\n", i+1,
 			strings.Join(strings.Fields(item.Evidence), " "), strings.Join(strings.Fields(item.Reason), " "))
 	}
-	return aiResponsesCall(ctx, aiModel(aiTierPro), publishProofreadPrompt,
+	return aiResponsesCall(ctx, aiModel(tier), publishProofreadPrompt,
 		[]map[string]any{{"type": "input_text", "text": b.String()}})
 }
 

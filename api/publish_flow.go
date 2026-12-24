@@ -9,6 +9,7 @@ import (
 )
 
 type publishFlowPolicy interface {
+	modelTier(aiTier) aiTier
 	// seedIntake 建单那一刻记下的（自动转载：本站开关开着就自动接手）。放在建单的 seed 最后。
 	seedIntake(j *publishJob)
 	// onNewContent 换了一版正文：上一版的机审结论、出处核验作废。

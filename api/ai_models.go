@@ -19,12 +19,29 @@ type (
 )
 
 const (
-	mimoResponsesPath = ai.ResponsesPath
-	mimoChatPath      = ai.ChatPath
-	aiTierPro         = ai.TierPro
-	aiTierFlash       = ai.TierFlash
-	aiTierVision      = ai.TierVision
+	mimoResponsesPath          = ai.ResponsesPath
+	mimoChatPath               = ai.ChatPath
+	aiTierPro                  = ai.TierPro
+	aiTierFlash                = ai.TierFlash
+	aiTierVision               = ai.TierVision
+	aiTierRisk          aiTier = "review"
+	aiTierNews          aiTier = "news"
+	aiTierReprint       aiTier = "reprint"
+	aiTierReprintVision aiTier = "reprint-vision"
 )
+
+// 转载沿用同一套取证和校对规则，只分开中台用途，普通稿与手工直发仍和网页校对一致。
+func (publishOrdinaryFlow) modelTier(tier aiTier) aiTier { return tier }
+
+func (*reprintOps) modelTier(tier aiTier) aiTier {
+	switch tier {
+	case aiTierVision:
+		return aiTierReprintVision
+	case aiTierRisk, aiTierPro:
+		return aiTierReprint
+	}
+	return tier
+}
 
 func modelHubEnabled() bool {
 	base, key := modelHubSettings()
@@ -38,11 +55,15 @@ func aiModel(tier aiTier) string {
 			return "vision"
 		case aiTierFlash:
 			return "fast"
+		case aiTierRisk, aiTierReprint, aiTierReprintVision:
+			return string(tier)
+		case aiTierNews:
+			return "flash"
 		default:
 			return "copy"
 		}
 	}
-	return aiModelSetting(tier == aiTierFlash || tier == aiTierVision)
+	return aiModelSetting(tier == aiTierFlash || tier == aiTierVision || tier == aiTierReprintVision)
 }
 
 var (

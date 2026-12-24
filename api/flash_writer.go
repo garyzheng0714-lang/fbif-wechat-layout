@@ -40,7 +40,7 @@ const (
 type flashAI func(ctx context.Context, system, user string) (string, error)
 
 func mimoFlashAI(ctx context.Context, system, user string) (string, error) {
-	return aiResponsesCall(ctx, aiModel(aiTierPro), system, []map[string]any{{"type": "input_text", "text": user}})
+	return aiResponsesCall(ctx, aiModel(aiTierNews), system, []map[string]any{{"type": "input_text", "text": user}})
 }
 
 type flashWriteInput struct {

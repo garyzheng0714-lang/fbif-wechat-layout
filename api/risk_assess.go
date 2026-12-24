@@ -25,10 +25,14 @@ func publishRiskSystemPrompt() string {
 
 // aiAssessRiskText 对一份标题和纯文字正文做风险检查；who 只用来在日志里说是哪篇。
 func aiAssessRiskText(ctx context.Context, title, bodyText, who string) (riskcheck.Assessment, error) {
+	return aiAssessRiskForTier(ctx, aiTierRisk, title, bodyText, who)
+}
+
+func aiAssessRiskForTier(ctx context.Context, tier aiTier, title, bodyText, who string) (riskcheck.Assessment, error) {
 	if _, _, err := aiCredential(ctx); err != nil {
 		return riskcheck.Assessment{}, err
 	}
-	text, err := aiResponsesCall(ctx, aiModel(aiTierPro), publishRiskSystemPrompt(),
+	text, err := aiResponsesCall(ctx, aiModel(tier), publishRiskSystemPrompt(),
 		[]map[string]any{{"type": "input_text", "text": riskcheck.UserInput(title, bodyText, time.Now())}})
 	if err != nil {
 		return riskcheck.Assessment{}, err
