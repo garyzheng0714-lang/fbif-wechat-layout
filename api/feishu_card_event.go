@@ -65,7 +65,7 @@ type cardTarget struct {
 	opsChat            bool
 }
 
-// opsCardAllowed 快讯、客户投稿：运营群同时收两站的卡，按投递群、站点和业务线验权（opsReviewAllowed）。
+// opsCardAllowed 快讯：运营群同时收两站的卡，按投递群、站点和业务线验权（opsReviewAllowed）。
 func opsCardAllowed(ev cardEvent, t cardTarget) bool {
 	return opsReviewAllowed(t, ev.actor, ev.chat)
 }
@@ -88,7 +88,7 @@ func (p *publishPipeline) articleCardAllowed(ev cardEvent, t cardTarget) bool {
 }
 
 // cardRoute 一类按钮归哪条线：claims 按 action 认，may 是这条线谁能点，handle 办事。handle 回 handled=false
-// （按钮数据读不懂、这条线没开）就接着往下找，都不认的交给文章审核卡。inPlace：一张卡一篇的线（快讯、客户投稿），
+// （按钮数据读不懂、这条线没开）就接着往下找，都不认的交给文章审核卡。inPlace：快讯一张卡一篇，
 // 新卡随回调回给飞书；文章日批次卡一张好几篇，由后台原位更新。
 type cardRoute struct {
 	claims  func(action string) bool
@@ -103,7 +103,7 @@ func (p *publishPipeline) cardRoutes() []cardRoute {
 		{claims: siteFeedbackAction, handle: refuseStrayFeedback},
 		{claims: actionIs(opsResumeAction), may: opsResumeAllowed, handle: p.resumeOps},
 		{claims: actionPrefix(flashCardActionPrefix), may: opsCardAllowed, handle: p.flash.cardAction, inPlace: true},
-		{claims: actionPrefix(contribCardActionPrefix), may: opsCardAllowed, handle: p.contrib.cardAction, inPlace: true},
+		{claims: actionPrefix(contribCardActionPrefix), handle: refuseContribCardAction},
 	}
 }
 

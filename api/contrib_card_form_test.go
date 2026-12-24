@@ -1,90 +1,111 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 )
 
-// 客户投稿审核卡防呆（2026-12-03 用户拍板，docs/foodtalks-contrib.md 卡片那条）：
-// 审核通过单独一行、拒绝紧跟在原因框下面，两个按钮不并排；框里写了拒绝原因又点审核通过，不公开、卡不变。
-func TestContribCardApproveAndRejectNotSideBySide(t *testing.T) {
-	t.Setenv("AUTH_SESSION_SECRET", "contrib-card-form-secret")
-	env := newContribTestEnv(t)
-	job, _, _ := env.p.submit(env.sub(t, 1, ""))
-	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
-	card := env.p.card(job)
-	form := contribCardFind(card["body"], func(m map[string]any) bool { return m["tag"] == "form" })
-	if form == nil {
-		t.Fatalf("按钮在表单里：%v", card)
-	}
-	elements, _ := form["elements"].([]any)
-	var names []string
-	for _, e := range elements {
-		m, _ := e.(map[string]any)
-		switch {
-		case m["tag"] == "button" && m["form_action_type"] == "submit":
-			names = append(names, "button:"+m["text"].(map[string]any)["content"].(string))
-		case m["tag"] == "input":
-			names = append(names, "input:"+m["name"].(string))
-		default:
-			names = append(names, "other:"+jsonString(m))
+// 回放旧卡仍需使用当时的动作名。新卡只允许一个去后台的 open_url。
+const (
+	contribCardActionApprove = "contrib_approve"
+	contribCardActionReturn  = "contrib_return"
+	contribReasonField       = "contrib_reason"
+)
+
+func TestContribCardNotificationOnly(t *testing.T) {
+	for _, tc := range []struct {
+		line contribLine
+		path string
+	}{{contribLineProd, "/admin/"}, {contribLineTest, "/test-admin/"}} {
+		for _, stage := range []string{contribStageAwaitingReview, contribStagePublishing, contribStagePublished, contribStageReturned, contribStageFailed} {
+			j := cardGoldenContrib(stage)
+			j.DraftID = "d_1&from=all#"
+			card := buildContribCard(j, tc.line)
+			want := "https://mp.foodtalks.cn" + tc.path + "?draft=d_1%26from%3Dall%23"
+			label := "查看稿件"
+			if stage == contribStageAwaitingReview {
+				label = "去审核"
+			}
+			raw := contribCardText(t, card)
+			for _, gone := range []string{"callback", "form_action_type", "contrib_approve", "contrib_return", "contrib_reason", "拒绝原因", "预览全文", "/preview/contrib/", "](http", "图片太糊", "数据没有出处", "collapsible_panel"} {
+				if strings.Contains(raw, gone) {
+					t.Fatalf("%s 不该有 %s", stage, gone)
+				}
+			}
+			var count, actions int
+			contribCardFind(card, func(m map[string]any) bool {
+				switch m["tag"] {
+				case "button":
+					count++
+					if m["text"].(map[string]any)["content"] != label {
+						t.Fatal("通知入口文字不对")
+					}
+				case "form", "input":
+					t.Fatal("通知卡不能审核")
+				case "img":
+					if m["preview"] != false {
+						t.Fatal("封面不能再打开另一处预览")
+					}
+				}
+				if m["type"] == "open_url" {
+					actions++
+					if m["default_url"] != want {
+						t.Fatalf("后台跳转不对 %v", m)
+					}
+				}
+				return false
+			})
+			if count != 1 || actions != 1 {
+				t.Fatalf("%s 入口数量不对 %d %d", stage, count, actions)
+			}
+			if strings.Contains(contribCardText(t, buildContribVoidCard(j, tc.line)), "open_url") {
+				t.Fatal("作废卡不应保留入口")
+			}
 		}
-	}
-	if got, want := strings.Join(names, " "), "button:审核通过 input:"+contribReasonField+" button:拒绝"; got != want {
-		t.Fatalf("表单里自上而下应是 审核通过、拒绝原因框、拒绝：%s", got)
-	}
-	// 两个按钮都直接站在表单里，没有同一行（分栏）把它们装在一起。
-	if contribCardFind(form, func(m map[string]any) bool { return m["tag"] == "column_set" }) != nil {
-		t.Fatalf("审核通过和拒绝不能并排在同一行：%s", jsonString(form))
-	}
-	input := elements[1].(map[string]any)
-	if input["required"] != nil || jsonString(input["label"]) == "" || strings.Contains(jsonString(input), "说明") {
-		t.Fatalf("原因框不设必填、只写拒绝原因四个字：%s", jsonString(input))
-	}
-	if elements[0].(map[string]any)["confirm"] == nil {
-		t.Fatal("审核通过要二次确认")
+		if got := tc.line.adminURL(""); got != "https://mp.foodtalks.cn"+tc.path {
+			t.Fatalf("缺编号只能进入本站列表 %s", got)
+		}
 	}
 }
 
-func TestContribCardApproveBlockedWhenReasonWritten(t *testing.T) {
+func TestContribCardOldCallbacksCannotDecide(t *testing.T) {
 	t.Setenv("FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS", "1")
-	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "")
+	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "ou_abcdefghijklmnop")
 	env := newContribTestEnv(t)
 	job, _, _ := env.p.submit(env.sub(t, 1, ""))
 	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
-	click := func(action string, form map[string]any) reviewCardOutcome {
-		t.Helper()
-		b, _ := json.Marshal(map[string]any{"action": action, "line": "test", "contrib_id": job.ID, "version": job.Version, "batch": job.CardBatch})
-		out, handled := contribLines{env.p}.cardAction(cardEvent{actor: "ou_abcdefghijklmnop", chat: "oc_contrib_test", value: b, form: form}, opsCardAllowed)
-		if !handled {
-			t.Fatalf("%s 没被投稿卡接走", action)
+	pipeline := &publishPipeline{contrib: contribLines{env.p}}
+	for _, action := range []string{contribCardActionApprove, contribCardActionReturn, "contrib_return_form"} {
+		for _, batch := range []int{0, job.CardBatch} {
+			raw, _ := json.Marshal(map[string]any{"action": action, "line": "test", "contrib_id": job.ID, "version": job.Version, "batch": batch})
+			out := pipeline.routeCardAction(context.Background(), cardEvent{actor: "ou_abcdefghijklmnop", chat: "oc_contrib_test", value: raw, form: map[string]any{contribReasonField: "数据有误"}})
+			if out.toastType != "error" || !strings.Contains(out.toastContent, "后台") || out.card != nil {
+				t.Fatalf("旧动作没有明确停住 %+v", out)
+			}
+			got, _ := env.p.store.byID(job.ID)
+			if got.Stage != contribStageAwaitingReview || got.ReviewedBy != "" || len(got.Returns) != 0 {
+				t.Fatal("旧按钮改动了稿件")
+			}
 		}
-		return out
 	}
-
-	out := click(contribCardActionApprove, map[string]any{contribReasonField: "  图太糊了  "})
-	if out.toastType != "error" || out.card != nil || !strings.Contains(out.toastContent, "拒绝原因") || !strings.Contains(out.toastContent, "删掉") {
-		t.Fatalf("写了拒绝原因点通过：回错误提示、卡不变：%+v", out)
-	}
-	now, _ := env.p.store.byID(job.ID)
-	if now.Stage != contribStageAwaitingReview || len(env.site.snapshot()) != 1 {
-		t.Fatalf("没公开、状态还是待审核：%s，站点写了 %d 次", now.Stage, len(env.site.snapshot()))
-	}
-
-	// 点拒绝时框是空的：照旧提示先写原因。
-	if out := click(contribCardActionReturn, map[string]any{contribReasonField: " "}); out.toastType != "error" || !strings.Contains(out.toastContent, "先写拒绝原因") || out.card != nil {
-		t.Fatalf("拒绝没写原因：%+v", out)
-	}
-
-	// 框里只有空白、或根本没带值：照常通过。
-	if out := click(contribCardActionApprove, map[string]any{contribReasonField: " \n "}); out.toastType != "success" {
-		t.Fatalf("框里只有空白，审核通过照常走：%+v", out)
-	}
-	waitContribStage(t, env.p, job.ID, contribStagePublished)
 }
 
-func jsonString(v any) string {
-	b, _ := json.Marshal(v)
-	return string(b)
+// 下面仅供测试构造历史场景，正式审批只经后台。
+func (p *contribPipeline) approve(id int64, version, batch int, operator string) (contribJob, error) {
+	return p.approveWithName(id, version, batch, operator, "")
+}
+
+func (p *contribPipeline) returnForRevision(id int64, version, batch int, reason, operator string) (contribJob, error) {
+	return p.returnForRevisionWithName(id, version, batch, reason, operator, "")
+}
+
+func contribPreviewURL(line string, id int64, version int) string {
+	sig := contribPreviewSig(line, id, version)
+	if sig == "" {
+		return ""
+	}
+	return publishPreviewBaseURL() + "/preview/contrib/" + line + "/" + strconv.FormatInt(id, 10) + "?v=" + strconv.Itoa(version) + "&t=" + sig
 }

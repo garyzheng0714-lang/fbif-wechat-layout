@@ -127,11 +127,18 @@ func TestSiteCatalogReadsPublishedHistoryOnlyAndHoldsCustomerOnOriginalCard(t *t
 		t.Fatal(err)
 	}
 	held := waitContribStage(t, cp.p, job.ID, contribStageAwaitingReview)
-	if held.Duplicate == nil || held.Duplicate.Kind != "相同正文" || held.CardMessageID != job.CardMessageID || held.CardBatch == job.CardBatch || cp.cards.sentCount() != 1 || !strings.Contains(fmt.Sprint(cp.p.card(held)), "/news/17") {
+	if held.Duplicate == nil || held.Duplicate.Kind != "相同正文" || held.CardMessageID != job.CardMessageID || held.CardBatch == job.CardBatch || cp.cards.sentCount() != 1 {
 		t.Fatalf("疑似同文必须留原卡让人复核 %+v", held.Duplicate)
 	}
+	notice := contribCardText(t, cp.p.card(held))
+	if !strings.Contains(notice, "疑似重复") || strings.Contains(notice, "/news/17") || !strings.Contains(notice, cp.p.line.adminURL(held.DraftID)) {
+		t.Fatal("通知只提示疑似重复并跳转到本稿后台")
+	}
+	if match := toContribAdminSubmission(held).Duplicate; match == nil || !strings.HasSuffix(match.URL, "/news/17") {
+		t.Fatal("后台必须提供重复原稿的核对链接")
+	}
 	if _, err := cp.p.approve(job.ID, job.Version, job.CardBatch, "ou_reviewer"); err == nil {
-		t.Fatal("旧按钮越过新提示")
+		t.Fatal("旧审核批次越过新提示")
 	}
 	if _, err := cp.p.approve(job.ID, job.Version, held.CardBatch, "ou_reviewer"); err != nil {
 		t.Fatal(err)

@@ -5,33 +5,15 @@
       {
         "columns": [
           {
-            "elements": [
-              {
-                "alt": {
-                  "content": "封面",
-                  "tag": "plain_text"
-                },
-                "corner_radius": "6px",
-                "img_key": "img_cover",
-                "preview": true,
-                "scale_type": "fit_horizontal",
-                "tag": "img"
-              }
-            ],
-            "tag": "column",
-            "vertical_align": "top",
-            "weight": 1,
-            "width": "weighted"
-          },
-          {
             "direction": "vertical",
             "elements": [
               {
                 "tag": "div",
                 "text": {
-                  "content": "**[某公司发布年度报告](https://www.foodtalks.cn/news/55)**",
-                  "lines": 2,
-                  "tag": "lark_md"
+                  "content": "**某公司发布年度报告**",
+                  "lines": 3,
+                  "tag": "lark_md",
+                  "text_size": "heading-3"
                 }
               },
               {
@@ -42,16 +24,30 @@
                   "tag": "plain_text",
                   "text_color": "grey"
                 }
-              },
+              }
+            ],
+            "tag": "column",
+            "vertical_spacing": "4px",
+            "weight": 3,
+            "width": "weighted"
+          },
+          {
+            "elements": [
               {
-                "content": "\u003ctext_tag color='blue'\u003e行业趋势\u003c/text_tag\u003e　\u003cfont color='grey'\u003e来源 另一家媒体\u003c/font\u003e　\u003cfont color='grey'\u003e署名 李四\u003c/font\u003e",
-                "tag": "markdown"
+                "alt": {
+                  "content": "稿件封面",
+                  "tag": "plain_text"
+                },
+                "corner_radius": "8px",
+                "img_key": "img_cover",
+                "preview": false,
+                "scale_type": "fit_horizontal",
+                "tag": "img"
               }
             ],
             "tag": "column",
             "vertical_align": "top",
-            "vertical_spacing": "6px",
-            "weight": 4,
+            "weight": 1,
             "width": "weighted"
           }
         ],
@@ -60,21 +56,34 @@
         "tag": "column_set"
       },
       {
-        "content": "\u003cat id=ou_reviewer\u003e\u003c/at\u003e 发布了 [在 FoodTalks 正式站 查看](https://www.foodtalks.cn/news/55)",
-        "tag": "markdown"
+        "content": "\u003ctext_tag color='blue'\u003e行业趋势\u003c/text_tag\u003e　某食品公司 张三",
+        "tag": "markdown",
+        "text_size": "notation"
+      },
+      {
+        "behaviors": [
+          {
+            "default_url": "https://mp.foodtalks.cn/admin/?draft=d_7",
+            "type": "open_url"
+          }
+        ],
+        "size": "medium",
+        "tag": "button",
+        "text": {
+          "content": "查看稿件",
+          "tag": "plain_text"
+        },
+        "type": "default",
+        "width": "fill"
       }
     ],
-    "padding": "12px 12px 16px 12px",
+    "padding": "12px 16px 16px 16px",
     "vertical_spacing": "12px"
   },
   "config": {
     "update_multi": true
   },
   "header": {
-    "subtitle": {
-      "content": "某食品公司 张三",
-      "tag": "plain_text"
-    },
     "template": "orange",
     "text_tag_list": [
       {

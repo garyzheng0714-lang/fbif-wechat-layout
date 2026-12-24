@@ -8,7 +8,7 @@ package main
 //   - 站点客户端只在 siteClient 按这条线的站取，测试线拿不到正式站的客户端，正式线拿不到测试站的；
 //     正式线另要排版工具连的就是 FoodTalks 正式站，连到别的环境（临时测试实例）就不写。
 //   - 口令只认这条线自己的，一条线的口令到另一条线的端口上一律 401；两条线的口令或回调钥匙一样就不装后装的那条。
-//   - 任务库各一个文件，编号各自从 1 起；卡片按钮、预览签名、管理接口都带线名，不会串到另一条线的同号投稿。
+//   - 任务库各一个文件，编号各自从 1 起；通知链接、预览签名、管理接口都区分站点，不会串到另一条线的同号投稿。
 //   - 这条线的口令、回调钥匙中台没下发全，就不装（端口不开、不收稿）。
 //
 // 业内通行的多环境隔离（各环境各一套凭证和存储、环境在启动时绑死不由请求选、界面上一眼分清正式环境）照这个做。
@@ -24,13 +24,14 @@ import (
 )
 
 type contribLine struct {
-	name              string        // test / prod：按钮、预览签名、管理接口路径、日志里认是哪条线
+	name              string        // test / prod：预览签名、管理接口路径、日志里认是哪条线
 	site              foodTalksSite // FoodTalks 哪个站；卡片、提示里的站名和卡片头颜色也跟站走（foodtalks_site.go）
 	listenAddr        string        // 投稿系统专用入口，只听本机
 	tokenEnv          string        // 投稿系统调入口带的口令（X-Contrib-Token）
 	webhookEnv        string        // 状态推回投稿系统的签名钥匙（whsec_ 写法）
 	callbackURL       string        // 投稿系统收状态的地址（本机，框架方案 9.4：收件方写死在 L，不由请求带）
 	callbackIDPrefix  string        // 推送的 webhook-id 前缀
+	adminPath         string        // 本线独立的飞书登录入口
 	reviewImagePrefix string        // 投稿系统审稿图的路径前缀
 	jobsFile          string        // 任务库文件名，放在文章任务库旁边
 }
@@ -40,13 +41,13 @@ var (
 		name: "test", site: foodTalksTest,
 		listenAddr: "127.0.0.1:9011", tokenEnv: "CONTRIB_L_TOKEN", webhookEnv: "CONTRIB_WEBHOOK_SECRET",
 		callbackURL: "http://127.0.0.1:18230/internal/contrib/status", callbackIDPrefix: "layout-contrib",
-		reviewImagePrefix: "/test/files/review/", jobsFile: "contrib-jobs.json",
+		adminPath: "/test-admin/", reviewImagePrefix: "/test/files/review/", jobsFile: "contrib-jobs.json",
 	}
 	contribLineProd = contribLine{
 		name: "prod", site: foodTalksMain,
 		listenAddr: "127.0.0.1:9012", tokenEnv: "CONTRIB_PROD_L_TOKEN", webhookEnv: "CONTRIB_PROD_WEBHOOK_SECRET",
 		callbackURL: "http://127.0.0.1:18232/internal/contrib/status", callbackIDPrefix: "layout-contrib-prod",
-		reviewImagePrefix: "/files/review/", jobsFile: "contrib-prod-jobs.json",
+		adminPath: "/admin/", reviewImagePrefix: "/files/review/", jobsFile: "contrib-prod-jobs.json",
 	}
 	contribAllLines = []contribLine{contribLineTest, contribLineProd}
 )
@@ -77,9 +78,21 @@ func (l contribLine) webhookKey() ([]byte, error) {
 	return key, nil
 }
 
-// label 卡片、提示里说发到哪；cardTemplate 卡片头的颜色：正式站醒目，点通过就真公开了。
+// label 卡片、提示里说发到哪；cardTemplate 卡片头的颜色：正式站醒目，审核入口跟随站点。
 func (l contribLine) label() string        { return l.site.fullLabel }
 func (l contribLine) cardTemplate() string { return l.site.cardColor }
+
+// adminURL 只导航到本线。站点与路径来自线路配置，投稿人不能指定跳转地址。
+func (l contribLine) adminURL(draftID string) string {
+	if l.adminPath == "" {
+		return ""
+	}
+	u := url.URL{Scheme: "https", Host: contribSiteHost, Path: l.adminPath}
+	if draftID != "" {
+		u.RawQuery = url.Values{"draft": {draftID}}.Encode()
+	}
+	return u.String()
+}
 
 // siteClient 这条线写的 FoodTalks。投稿取 FoodTalks 客户端只走这里（有源码测试守着）。
 func (l contribLine) siteClient(sites foodTalksClients) func() (contribSiteAPI, error) {

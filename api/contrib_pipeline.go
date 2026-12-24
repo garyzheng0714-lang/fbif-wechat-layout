@@ -4,7 +4,7 @@ package main
 // 两条线各装一个 contribPipeline，见 contrib_line.go），审核卡都发网站自动运营群：
 //
 //	投稿系统交来冻结的一版 → 排版（和网页、文章同一个渲染器）、查风险（aiAssessRiskText，正文全文；查不成照样出卡）
-//	→ 写进这条线那个 FoodTalks 站的隐藏草稿（图用投稿系统的审稿图地址）→ 网站自动运营群出卡片（审核通过就发布；拒绝写原因推回投稿站，改完交新版再出一张卡）
+//	→ 写进这条线那个 FoodTalks 站的隐藏草稿（图用投稿系统的审稿图地址）→ 运营群收到通知，编辑进投稿后台审核，改完交新版再通知
 //	→ 人点通过：从投稿系统取每张图、每段视频，核对 sha256、传图床、读回再核对，换成图床地址后公开 → 状态推回投稿系统
 //
 // 和文章、快讯分开存（contrib_jobs.go），不进文章任务库，所以文章那边的外发、自动公开、首页轮播图、每周手改清单
@@ -422,7 +422,7 @@ func (p *contribPipeline) cardInReviewChat(j contribJob) bool {
 }
 
 // stepCard 这一版的卡还没发就发一张新的（批次加一）。同一版的旧卡（换了群、重发）原位改成作废；
-// 上一版的卡已经是拒绝了、写着原因，不动它，群里留着每次拒绝的记录（2026-12-01 第二次提交时旧卡被改成作废）。
+// 上一版的通知保留退回状态，退回原因只在后台和投稿人页面展示。
 func (p *contribPipeline) stepCard(job contribJob) {
 	if p.cards == nil {
 		return
@@ -448,7 +448,7 @@ func (p *contribPipeline) stepCard(job contribJob) {
 	}
 	if old.CardMessageID != "" && old.CardMessageID != post.MessageID && old.CardVersion == job.Version {
 		if err := p.cards.Update(ctx, old.CardMessageID, buildContribVoidCard(old, p.line)); err != nil {
-			p.logf("WARN #%d 旧卡改成作废没成（旧卡按钮照样点不动）：%v", job.ID, err)
+			p.logf("WARN #%d 旧通知未能标为作废：%v", job.ID, err)
 		}
 	}
 }
@@ -505,7 +505,7 @@ func (p *contribPipeline) uploadCover(ctx context.Context, img contribImage) (st
 }
 
 func (p *contribPipeline) card(j contribJob) map[string]any {
-	return buildContribCard(j, p.line, contribPreviewURL(p.line.name, j.ID, j.Version))
+	return buildContribCard(j, p.line)
 }
 
 func (p *contribPipeline) refreshCard(j contribJob) {
@@ -519,7 +519,7 @@ func (p *contribPipeline) refreshCard(j contribJob) {
 	}
 }
 
-// contribDecisionBlocked 卡片上的按钮还认不认：只认待审核、同一版、同一批卡。
+// contribDecisionBlocked 后台只能处理当前处于待审状态的同版本、同批次稿件。
 func contribDecisionBlocked(j contribJob, version, batch int) string {
 	switch {
 	case j.Stage == contribStagePublishing || j.Stage == contribStagePublished:
@@ -529,13 +529,9 @@ func contribDecisionBlocked(j contribJob, version, batch int) string {
 	case j.Stage != contribStageAwaitingReview:
 		return "这篇现在不能审（" + contribStageLabel(j.Stage) + "）"
 	case j.Version != version || j.CardBatch != batch:
-		return "卡片不是最新的，请用最新那张"
+		return "稿件已更新，请刷新后再审核"
 	}
 	return ""
-}
-
-func (p *contribPipeline) approve(id int64, version, batch int, operator string) (contribJob, error) {
-	return p.approveWithName(id, version, batch, operator, "")
 }
 
 func (p *contribPipeline) approveWithName(id int64, version, batch int, operator, operatorName string) (contribJob, error) {
@@ -561,11 +557,7 @@ func (p *contribPipeline) approveWithName(id int64, version, batch int, operator
 	return updated, nil
 }
 
-// returnForRevision 拒绝，必须写原因：推回投稿站给投稿人看，他改完交新版；原因记进 Returns，新卡上列出来。
-func (p *contribPipeline) returnForRevision(id int64, version, batch int, reason, operator string) (contribJob, error) {
-	return p.returnForRevisionWithName(id, version, batch, reason, operator, "")
-}
-
+// returnForRevisionWithName 退回原因回传给投稿人，历次记录保留在后台。
 func (p *contribPipeline) returnForRevisionWithName(id int64, version, batch int, reason, operator, operatorName string) (contribJob, error) {
 	reason = plaintext.TruncateRunes(strings.TrimSpace(reason), 500)
 	if reason == "" {

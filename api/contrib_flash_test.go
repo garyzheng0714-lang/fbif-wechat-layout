@@ -216,15 +216,6 @@ func (s *contribStatusSink) latest(t *testing.T, env *contribTestEnv) contribSta
 	return s.got[len(s.got)-1]
 }
 
-func contribFlashClick(pp *publishPipeline, id int64, action string, version, batch int, reason string) reviewCardOutcome {
-	raw, _ := json.Marshal(map[string]any{"action": action, "line": "test", "contrib_id": id, "version": version, "batch": batch})
-	form := map[string]any{}
-	if reason != "" {
-		form[contribReasonField] = reason
-	}
-	return pp.routeCardAction(context.Background(), cardEvent{actor: "ou_abcdefghijklmnop", chat: "oc_contrib_test", value: raw, form: form})
-}
-
 func TestContribFlashReviewPublishAndReceipts(t *testing.T) {
 	const tok = "contrib-test-token-0123456789"
 	t.Setenv(contribLineTest.tokenEnv, tok)
@@ -291,7 +282,7 @@ func TestContribFlashReviewPublishAndReceipts(t *testing.T) {
 	}
 	card := env.p.card(job)
 	text := contribCardText(t, card)
-	for _, want := range []string{"客户快讯", "食品新品", "示例食品推出燕麦饮品", "风险检查通过", "审核通过这条客户快讯？"} {
+	for _, want := range []string{"客户快讯", "食品新品", "示例食品推出燕麦饮品", "去审核", "https://mp.foodtalks.cn/test-admin/?draft=d_flash"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("快讯卡上缺 %s：%s", want, text)
 		}
@@ -320,8 +311,8 @@ func TestContribFlashReviewPublishAndReceipts(t *testing.T) {
 	}
 
 	// 拒绝写原因 → 投稿人看到原因。
-	if out := contribFlashClick(pp, job.ID, contribCardActionReturn, 1, 1, "补一下上市时间"); out.toastType != "success" {
-		t.Fatalf("拒绝：%+v", out)
+	if _, err := env.p.returnForRevisionWithName(job.ID, 1, 1, "补一下上市时间", "editor", "编辑"); err != nil {
+		t.Fatal(err)
 	}
 	job = waitContribStage(t, env.p, job.ID, contribStageReturned)
 	if s := sink.latest(t, env); s.Status != "returned" || s.Reason != "补一下上市时间" {
@@ -342,8 +333,8 @@ func TestContribFlashReviewPublishAndReceipts(t *testing.T) {
 	if job.Version != 2 || job.CardBatch != 2 || env.cards.sentCount() != 2 {
 		t.Fatalf("第二版发一张新卡：版本 %d 批次 %d 卡 %d", job.Version, job.CardBatch, env.cards.sentCount())
 	}
-	if text := contribCardText(t, env.p.card(job)); !strings.Contains(text, "快闪活动") || !strings.Contains(text, "补一下上市时间") {
-		t.Fatalf("新卡写新子类型、列出上次的拒绝原因：%s", text)
+	if text := contribCardText(t, env.p.card(job)); !strings.Contains(text, "快闪活动") || strings.Contains(text, "补一下上市时间") || len(job.Returns) != 1 || job.Returns[0].Reason != "补一下上市时间" {
+		t.Fatalf("新卡只写新子类型，退回原因留在后台：%s", text)
 	}
 	if s := sink.latest(t, env); s.Status != "pending" || s.Version != 2 {
 		t.Fatalf("第二版待审核：%+v", s)
@@ -352,12 +343,12 @@ func TestContribFlashReviewPublishAndReceipts(t *testing.T) {
 		t.Fatalf("同版同内容重送回原样：%v", err)
 	}
 
-	// 旧卡点不动；新卡点通过 → 建成快讯、读回、推已发布。
-	if out := contribFlashClick(pp, job.ID, contribCardActionApprove, 1, 1, ""); out.toastType != "error" {
-		t.Fatalf("上一版的卡不该认：%+v", out)
+	// 后台只能通过最新版本。
+	if _, err := env.p.approveWithName(job.ID, 1, 1, "editor", "编辑"); err == nil {
+		t.Fatal("不能批准旧版")
 	}
-	if out := contribFlashClick(pp, job.ID, contribCardActionApprove, 2, job.CardBatch, ""); out.toastType != "success" {
-		t.Fatalf("点通过：%+v", out)
+	if _, err := env.p.approveWithName(job.ID, 2, job.CardBatch, "editor", "编辑"); err != nil {
+		t.Fatal(err)
 	}
 	job = waitContribStage(t, env.p, job.ID, contribStagePublished)
 	flashes, creates = env.site.flashSnapshot()
@@ -547,7 +538,7 @@ func TestContribFlashAmbiguousCreateNeverPublishesTwice(t *testing.T) {
 	})
 }
 
-// 站上已有同题资讯：点通过后先回待审、卡上标出资讯链接，人再点一次才建快讯；资讯 1 号和快讯 1 号两边认得开。
+// 站上已有同题资讯：点通过后先回待审、卡上提示疑似重复，人再点一次才建快讯；资讯 1 号和快讯 1 号两边认得开。
 func TestContribFlashCrossTypeDuplicateAndSameIDs(t *testing.T) {
 	env := newContribTestEnv(t)
 	env.site.mu.Lock()
@@ -562,8 +553,8 @@ func TestContribFlashCrossTypeDuplicateAndSameIDs(t *testing.T) {
 	if _, creates := env.site.flashSnapshot(); len(creates) != 0 {
 		t.Fatalf("查到同题不该建：%d 次", len(creates))
 	}
-	if text := contribCardText(t, env.p.card(job)); !strings.Contains(text, "/news/1") {
-		t.Fatalf("卡上要有核对链接：%s", text)
+	if text := contribCardText(t, env.p.card(job)); !strings.Contains(text, "疑似重复") || strings.Contains(text, "/news/1") {
+		t.Fatalf("重复稿链接仅在后台显示：%s", text)
 	}
 	if _, err := env.p.approve(job.ID, job.Version, job.CardBatch, "ou_reviewer"); err != nil {
 		t.Fatal(err)

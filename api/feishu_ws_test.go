@@ -146,9 +146,8 @@ func TestFeishuWSCardActionApprove(t *testing.T) {
 	}
 }
 
-// 投稿卡一张卡一篇：长连接点按钮，回话里带原位换好的卡；卡上没写是哪条线的（改版前的旧卡）只回提示、
-// 不猜是哪条线，也不落到文章卡那边。文章日批次卡照旧只回提示。
-func TestFeishuWSContribButtonRepliesWithCard(t *testing.T) {
+// 长连接来的旧投稿卡操作一律只提示去后台。文章日批次卡照旧处理。
+func TestFeishuWSContribButtonCannotApprove(t *testing.T) {
 	t.Setenv("FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS", "1")
 	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "")
 	env := newContribTestEnv(t)
@@ -168,7 +167,7 @@ func TestFeishuWSContribButtonRepliesWithCard(t *testing.T) {
 	resp := click(map[string]interface{}{
 		"action": contribCardActionReturn, "contrib_id": float64(job.ID), "version": float64(job.Version), "batch": float64(job.CardBatch),
 	})
-	if resp.Card != nil || resp.Toast == nil || !strings.Contains(resp.Toast.Content, "点不动") {
+	if resp.Card != nil || resp.Toast == nil || !strings.Contains(resp.Toast.Content, "后台") {
 		t.Fatalf("没写线名的旧卡只回提示：%+v", resp)
 	}
 	if got, _ := env.p.store.byID(job.ID); got.Stage != contribStageAwaitingReview {
@@ -177,15 +176,12 @@ func TestFeishuWSContribButtonRepliesWithCard(t *testing.T) {
 	resp = click(map[string]interface{}{
 		"action": contribCardActionApprove, "line": "test", "contrib_id": float64(job.ID), "version": float64(job.Version), "batch": float64(job.CardBatch),
 	})
-	if resp.Card == nil || resp.Card.Type != "raw" {
-		t.Fatalf("点审核通过要连换好的卡一起回：%+v", resp)
+	if resp.Card != nil || resp.Toast == nil || !strings.Contains(resp.Toast.Content, "后台") {
+		t.Fatal("旧卡只提示去后台")
 	}
-	card, _ := resp.Card.Data.(map[string]any)
-	if text := contribCardText(t, card); !strings.Contains(text, "发布") || strings.Contains(text, "拒绝原因") {
-		t.Fatalf("回的卡要是发布中的样子：%s", text)
+	if got, _ := env.p.store.byID(job.ID); got.Stage != contribStageAwaitingReview {
+		t.Fatal("旧卡不能审批")
 	}
-	waitContribStage(t, env.p, job.ID, contribStagePublished)
-
 	articleEnv := newPublishTestEnv(t)
 	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "ou_ws_reviewer")
 	articleJob, _, _ := articleEnv.pipeline.submit(testPublishSourceURL)

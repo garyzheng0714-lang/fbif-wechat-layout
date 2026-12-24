@@ -348,7 +348,7 @@ func TestReprintCardFeedbackStatesAndProofLimit(t *testing.T) {
 		ID: 1, Version: 1, Stage: contribStageAwaitingReview,
 		Content: contribContent{Title: "客户投稿测试"},
 		Risk:    &riskcheck.Assessment{Level: riskcheck.LevelPass},
-	}, contribLine{name: "test", site: foodTalksTest}, "https://example.com/preview")
+	}, contribLineTest)
 
 	for name, card := range map[string]map[string]any{
 		"测试站转载": buildReviewBatchCard([]publishJob{prodReprint}),

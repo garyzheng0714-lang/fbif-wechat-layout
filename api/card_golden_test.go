@@ -89,7 +89,7 @@ func cardGoldenFlash(stage string) flashJob {
 func cardGoldenContrib(stage string) contribJob {
 	risk := cardGoldenRisk()
 	return contribJob{
-		ID: 7, Stage: stage, Version: 2, CardBatch: 3,
+		ID: 7, DraftID: "d_7", Stage: stage, Version: 2, CardBatch: 3,
 		Member: contribMember{Company: "某食品公司", Name: "张三"},
 		Content: contribContent{
 			Title: "某公司发布年度报告", Subtype: "industry_trend", Summary: "报告摘要一句话。",
@@ -142,15 +142,14 @@ func cardGoldenCases() map[string]any {
 	flashCleanup.ReviewedBy = publishStaleCleanupActor
 	cases["flash-rejected-cleanup"] = buildFlashCard(flashCleanup, time.Time{}, "FoodTalks")
 
-	preview := "https://layout.example/preview/contrib/test/7?v=2&t=sig"
-	cases["contrib-awaiting"] = buildContribCard(cardGoldenContrib(contribStageAwaitingReview), contribLineTest, preview)
-	cases["contrib-published-prod"] = buildContribCard(cardGoldenContrib(contribStagePublished), contribLineProd, preview)
-	cases["contrib-returned"] = buildContribCard(cardGoldenContrib(contribStageReturned), contribLineTest, preview)
-	cases["contrib-publishing"] = buildContribCard(cardGoldenContrib(contribStagePublishing), contribLineTest, preview)
+	cases["contrib-awaiting"] = buildContribCard(cardGoldenContrib(contribStageAwaitingReview), contribLineTest)
+	cases["contrib-published-prod"] = buildContribCard(cardGoldenContrib(contribStagePublished), contribLineProd)
+	cases["contrib-returned"] = buildContribCard(cardGoldenContrib(contribStageReturned), contribLineTest)
+	cases["contrib-publishing"] = buildContribCard(cardGoldenContrib(contribStagePublishing), contribLineTest)
 	cases["contrib-void"] = buildContribVoidCard(cardGoldenContrib(contribStageAwaitingReview), contribLineTest)
 	flashContrib := cardGoldenContrib(contribStageAwaitingReview)
 	flashContrib.Content.Kind, flashContrib.Content.Subtype = contribKindFlash, "new_product"
-	cases["contrib-flash-awaiting"] = buildContribCard(flashContrib, contribLineTest, preview)
+	cases["contrib-flash-awaiting"] = buildContribCard(flashContrib, contribLineTest)
 
 	batch := spotcheckBatch{Slot: time.Date(2026, 12, 14, 10, 0, 0, 0, beijing.Zone), Items: []spotcheckItem{
 		{Line: opsFlash, ID: 41, Title: "快讯一", Link: "https://www.foodtalks.cn/flash/9", Version: "1"},

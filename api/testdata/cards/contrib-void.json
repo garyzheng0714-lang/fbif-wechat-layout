@@ -11,17 +11,13 @@
         "tag": "markdown"
       }
     ],
-    "padding": "12px 12px 16px 12px",
+    "padding": "12px 16px 16px 16px",
     "vertical_spacing": "12px"
   },
   "config": {
     "update_multi": true
   },
   "header": {
-    "subtitle": {
-      "content": "某食品公司 张三",
-      "tag": "plain_text"
-    },
     "template": "grey",
     "text_tag_list": [
       {

@@ -5,7 +5,6 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -214,7 +213,7 @@ func TestContribProdLineSubmitToPublish(t *testing.T) {
 	}
 }
 
-// 卡上一眼分清正式站、测试站；按钮带线名，两条线同号的投稿点了只动自己那条线的；预览签名不串线。
+// 卡上一眼分清正式站、测试站；同号稿件的按钮只进各自的审核后台；预览签名不串线。
 func TestContribCardsSeparateLines(t *testing.T) {
 	t.Setenv("AUTH_SESSION_SECRET", "contrib-card-test-secret")
 	t.Setenv("FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS", "1")
@@ -239,48 +238,12 @@ func TestContribCardsSeparateLines(t *testing.T) {
 		if title != wantTitle || header["template"] != wantTemplate {
 			t.Fatalf("%s 线卡头：%q %v", env.line.name, title, header["template"])
 		}
-		raw, _ := json.Marshal(card)
-		if !bytes.Contains(raw, []byte(`"line":"`+env.line.name+`"`)) {
-			t.Fatalf("%s 线的按钮要带线名", env.line.name)
-		}
-		if !strings.Contains(contribCardText(t, card), "/preview/contrib/"+env.line.name+"/") {
-			t.Fatalf("%s 线的预览地址要带线名", env.line.name)
+		if !strings.Contains(contribCardText(t, card), env.line.adminURL(jobs[i].DraftID)) {
+			t.Fatalf("%s 跳转站点不对", env.line.name)
 		}
 	}
 	if contribPreviewSig("test", 1, 1) == contribPreviewSig("prod", 1, 1) {
-		t.Fatal("预览签名要绑线名")
-	}
-
-	lines := contribLines{testEnv.p, prodEnv.p}
-	click := func(line string) reviewCardOutcome {
-		b, _ := json.Marshal(map[string]any{"action": contribCardActionReturn, "line": line, "contrib_id": 1, "version": 1, "batch": 1})
-		out, handled := lines.cardAction(cardEvent{actor: "ou_abcdefghijklmnop", chat: "oc_contrib_test", value: b, form: map[string]any{contribReasonField: "补图"}}, opsCardAllowed)
-		if !handled {
-			t.Fatal("投稿卡要被接走")
-		}
-		return out
-	}
-	if out := click("prod"); out.toastType != "error" {
-		t.Fatal("只在群里试审的人不能操作正式投稿")
-	}
-	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "ou_abcdefghijklmnop")
-	if out := click("prod"); out.toastType != "success" {
-		t.Fatalf("正式线的卡：%+v", out)
-	}
-	if got, _ := prodEnv.p.store.byID(1); got.Stage != contribStageReturned {
-		t.Fatalf("正式线那篇要拒绝：%s", got.Stage)
-	}
-	if got, _ := testEnv.p.store.byID(1); got.Stage != contribStageAwaitingReview {
-		t.Fatalf("测试线同号那篇不该动：%s", got.Stage)
-	}
-	if out := click("nope"); out.toastType != "error" || out.card != nil {
-		t.Fatalf("认不出线名只回提示：%+v", out)
-	}
-	if out, _ := (contribLines{testEnv.p}).cardAction(cardEvent{actor: "ou_abcdefghijklmnop", chat: "oc_contrib_test", value: json.RawMessage(`{"action":"contrib_approve","line":"prod","contrib_id":1,"version":1,"batch":1}`)}, opsCardAllowed); out.toastType != "error" {
-		t.Fatalf("正式线没装时，正式线的卡不能落到测试线：%+v", out)
-	}
-	if got, _ := testEnv.p.store.byID(1); got.Stage != contribStageAwaitingReview {
-		t.Fatalf("测试线那篇不该动：%s", got.Stage)
+		t.Fatal("预览签名不能串线")
 	}
 }
 

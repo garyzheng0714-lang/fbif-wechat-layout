@@ -23,7 +23,7 @@ func cardRouteClaimed(action string) int {
 	return -1
 }
 
-// 路由表：各线的按钮按 action 分走，每行（提意见那行只拒不办）写明谁能点；文章卡的按钮谁都不接，落到文章审核卡。
+// 路由按动作分流。文章操作不在这张表里，由文章审核卡处理。
 func TestCardRoutesByAction(t *testing.T) {
 	routes := (&publishPipeline{}).cardRoutes()
 	for action, want := range map[string]int{
@@ -44,9 +44,15 @@ func TestCardRoutesByAction(t *testing.T) {
 			t.Errorf("%q 归第 %d 行，应是第 %d 行", action, got, want)
 		}
 	}
-	for i, route := range routes[1:] {
-		if route.may == nil {
-			t.Errorf("第 %d 行没写谁能点", i+1)
+	// 意见和旧投稿回调只拒绝，不执行业务。其余路由必须验权。
+	for i, route := range routes {
+		if route.claims(contribCardActionApprove) || route.claims(siteFeedbackActionOpinion) {
+			out, handled := route.handle(cardEvent{}, nil)
+			if !handled || out.toastType != "error" || out.card != nil {
+				t.Errorf("第 %d 行只应拒绝操作并提示", i)
+			}
+		} else if route.may == nil {
+			t.Errorf("第 %d 行没写谁能点", i)
 		}
 	}
 }

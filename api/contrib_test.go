@@ -499,84 +499,57 @@ func TestContribReturnThenNewVersionUpdatesSameDraft(t *testing.T) {
 	}
 }
 
-// 拒绝、改了再交、再拒绝、第三次交、通过（用户 2026-12-01）：每次新交的卡标第几次提交，列出之前每次拒绝的原因；
+// 拒绝、改了再交、再拒绝、第三次交、通过（用户 2026-12-01）：每次新交的卡标第几次提交，原因只留在审核后台；
 // 投稿站每次都收到拒绝和原因，最后收到已发布。
-func TestContribThreeRoundsShowEarlierReturns(t *testing.T) {
-	t.Setenv("FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS", "1")
-	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "")
+func TestContribThreeRoundsKeepReturnsInAdmin(t *testing.T) {
 	env := newContribTestEnv(t)
-	click := func(job contribJob, action string, form map[string]any) reviewCardOutcome {
-		t.Helper()
-		b, _ := json.Marshal(map[string]any{"action": action, "line": "test", "contrib_id": job.ID, "version": job.Version, "batch": job.CardBatch})
-		out, handled := contribLines{env.p}.cardAction(cardEvent{actor: "ou_abcdefghijklmnop", chat: "oc_contrib_test", value: b, form: form}, opsCardAllowed)
-		if !handled {
-			t.Fatalf("%s 没被投稿卡接走", action)
+	var job contribJob
+	for i, reason := range []string{"补一张产品图", "数据要写出处", ""} {
+		v := i + 1
+		job, _, _ = env.p.submit(env.sub(t, v, ""))
+		job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
+		text := contribCardText(t, env.p.card(job))
+		if strings.Contains(text, "补一张产品图") || strings.Contains(text, "数据要写出处") || strings.Contains(text, "拒绝原因") {
+			t.Fatal("退回记录只在后台看")
 		}
-		return out
-	}
-	job, _, _ := env.p.submit(env.sub(t, 1, ""))
-	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
-	first := contribCardText(t, env.p.card(job))
-	if strings.Contains(first, "次提交") || strings.Contains(first, "之前拒绝的原因") {
-		t.Fatalf("第一次提交不标次数、没有之前的原因：%s", first)
-	}
-	if !strings.Contains(first, "拒绝原因") {
-		t.Fatalf("原因框一开始就在卡上：%s", first)
-	}
-	if out := click(job, contribCardActionReturn, map[string]any{contribReasonField: "  "}); out.toastType != "error" || !strings.Contains(out.toastContent, "先写拒绝原因") || out.card != nil {
-		t.Fatalf("拒绝不写原因回提示、卡不变：%+v", out)
-	}
-	if out := click(job, contribCardActionReturn, nil); out.toastType != "error" || out.card != nil {
-		t.Fatalf("框没带值也只回提示：%+v", out)
-	}
-	if out := click(job, contribCardActionReturn, map[string]any{contribReasonField: "补一张产品图"}); out.toastType != "success" || !strings.Contains(contribCardText(t, out.card), "拒绝了：补一张产品图") {
-		t.Fatalf("拒绝成了，卡上写谁拒绝、原因：%+v", out)
-	}
-	job, _ = env.p.store.byID(job.ID)
-	if s := contribSnapshotStatus(t, job); s.Status != "returned" || s.Reason != "补一张产品图" {
-		t.Fatalf("投稿站要收到拒绝和原因：%+v", s)
-	}
-
-	job, _, _ = env.p.submit(env.sub(t, 2, "第二次的标题"))
-	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
-	env.cards.mu.Lock()
-	for _, card := range env.cards.updated {
-		if text := contribCardText(t, card); strings.Contains(text, "已作废") {
-			t.Fatalf("上一版的卡已经拒绝了，交新版不该把它改成作废：%s", text)
+		if v == 1 && strings.Contains(text, "次提交") || v > 1 && !strings.Contains(text, fmt.Sprintf("第 %d 次提交", v)) {
+			t.Fatalf("版本标记不对 %d", v)
 		}
-	}
-	env.cards.mu.Unlock()
-	if out := click(contribJob{ID: job.ID, Version: 1, CardBatch: 1}, contribCardActionReturn, map[string]any{contribReasonField: "旧卡"}); out.card != nil || out.toastType != "error" {
-		t.Fatalf("点上一版那张卡只回提示，不把现在的卡画过去：%+v", out)
-	}
-	second := contribCardText(t, env.p.card(job))
-	for _, want := range []string{"第 2 次提交", "之前拒绝的原因", "第 1 次：补一张产品图"} {
-		if !strings.Contains(second, want) {
-			t.Fatalf("第二次提交的卡上缺 %s：%s", want, second)
+		if s := contribSnapshotStatus(t, job); s.Status != "pending" || s.Reason != "" {
+			t.Fatal("重交不应带旧原因")
 		}
-	}
-	if s := contribSnapshotStatus(t, job); s.Status != "pending" || s.Reason != "" {
-		t.Fatalf("交了新版投稿站看到审核中、不带旧原因：%+v", s)
-	}
-	click(job, contribCardActionReturn, map[string]any{contribReasonField: "数据要写出处"})
-
-	job, _, _ = env.p.submit(env.sub(t, 3, "第三次的标题"))
-	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
-	third := contribCardText(t, env.p.card(job))
-	for _, want := range []string{"第 3 次提交", "第 1 次：补一张产品图", "第 2 次：数据要写出处"} {
-		if !strings.Contains(third, want) {
-			t.Fatalf("第三次提交的卡上缺 %s：%s", want, third)
+		if v > 1 {
+			if _, err := env.p.approve(job.ID, v-1, job.CardBatch, "editor"); err == nil {
+				t.Fatal("旧版本不能通过")
+			}
 		}
-	}
-	if out := click(job, contribCardActionApprove, nil); out.toastType != "success" {
-		t.Fatalf("第三次审核通过：%+v", out)
+		if reason != "" {
+			updated, err := env.p.returnForRevisionWithName(job.ID, v, job.CardBatch, reason, "editor", "编辑")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s := contribSnapshotStatus(t, updated); s.Status != "returned" || s.Reason != reason {
+				t.Fatal("投稿人要收到本轮原因")
+			}
+			continue
+		}
+		if _, err := env.p.approveWithName(job.ID, v, job.CardBatch, "editor", "编辑"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	job = waitContribStage(t, env.p, job.ID, contribStagePublished)
-	if s := contribSnapshotStatus(t, job); s.Status != "published" || s.Version != 3 || len(job.Returns) != 2 {
-		t.Fatalf("投稿站收到第三版已发布，拒绝记录留着：%+v，%d 条", s, len(job.Returns))
+	if s := contribSnapshotStatus(t, job); s.Status != "published" || s.Version != 3 || len(job.Returns) != 2 || job.Returns[0].Reason != "补一张产品图" || job.Returns[1].Reason != "数据要写出处" {
+		t.Fatal("三轮提交后历史不完整")
 	}
 	if env.cards.sentCount() != 3 {
-		t.Fatalf("三次提交三张卡：%d", env.cards.sentCount())
+		t.Fatal("每次提交只发一条通知")
+	}
+	env.cards.mu.Lock()
+	defer env.cards.mu.Unlock()
+	for _, card := range env.cards.updated {
+		if strings.Contains(contribCardText(t, card), "已作废") {
+			t.Fatal("已退回的历史通知应保留")
+		}
 	}
 }
 
@@ -672,8 +645,8 @@ func TestContribRiskTimeoutStillSendsCard(t *testing.T) {
 	if job.Risk == nil || !riskcheck.HasSystemFailure(job.Risk.Items) {
 		t.Fatalf("卡上要写明检查没做完：%+v", job.Risk)
 	}
-	if text := contribCardText(t, env.p.card(job)); !strings.Contains(text, "风险检查没做完") || !strings.Contains(text, "人工通读") {
-		t.Fatalf("卡上要说检查没做完、请人通读：%s", text)
+	if text := contribCardText(t, env.p.card(job)); !strings.Contains(text, "人工通读") {
+		t.Fatalf("卡上要提示人工通读：%s", text)
 	}
 	if _, err := env.p.approve(job.ID, 1, 1, "ou_reviewer"); err != nil {
 		t.Fatalf("检查没做完的，人看过照样能通过：%v", err)
@@ -787,140 +760,44 @@ func contribCardFind(node any, match func(map[string]any) bool) map[string]any {
 	return nil
 }
 
-// 投稿卡照审核人要干的事排（用户 2026-12-01：「卡片不好看」）：头部是站点、状态和投稿公司、投稿人，
-// 不出内部编号；稿件是封面、标题（点开看预览）、摘要、类型，署名和投稿人不同才写；风险结论一块底色，
-// 卡上看不到的记录不提；只有两个按钮：审核通过（主按钮）、拒绝。
 func TestContribCardLayout(t *testing.T) {
-	t.Setenv("AUTH_SESSION_SECRET", "contrib-card-test-secret")
-	t.Setenv("FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS", "1")
-	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "")
 	env := newContribTestEnv(t)
-	job, _, _ := env.p.submit(env.sub(t, 1, ""))
-	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
-	card := env.p.card(job)
-	text := contribCardText(t, card)
-
-	header := card["header"].(map[string]any)
-	if sub := header["subtitle"].(map[string]any)["content"]; sub != "示例食品有限公司 李四" {
-		t.Fatalf("副标题要是投稿公司和投稿人：%v", sub)
-	}
-	tags, _ := json.Marshal(header["text_tag_list"])
-	if !strings.Contains(string(tags), "待审核") || strings.Contains(string(tags), "版") {
-		t.Fatalf("第一版只标待审核：%s", tags)
-	}
-	for _, want := range []string{"行业趋势", "署名 张三", "一句话摘要", "](" + feishucard.SafeURL(contribPreviewURL("test", job.ID, job.Version)) + ")", "风险检查通过"} {
+	j, _, _ := env.p.submit(env.sub(t, 1, ""))
+	j = waitContribStage(t, env.p, j.ID, contribStageAwaitingReview)
+	c := env.p.card(j)
+	text := contribCardText(t, c)
+	for _, want := range []string{"示例食品有限公司 李四", "行业趋势", "一句话摘要", "待审核", "去审核", "https://mp.foodtalks.cn/test-admin/?draft=d_test"} {
 		if !strings.Contains(text, want) {
-			t.Fatalf("投稿卡上缺 %s：%s", want, text)
+			t.Fatalf("卡上缺 %s", want)
 		}
 	}
-	for _, gone := range []string{"#" + fmt.Sprint(job.ID), "来源 示例食品有限公司", "投稿人：", "风险检查记录", "预览效果"} {
-		if strings.Contains(text, gone) {
-			t.Fatalf("投稿卡上不该有 %s：%s", gone, text)
-		}
+	img := contribCardFind(c, func(m map[string]any) bool { return m["tag"] == "img" })
+	if img == nil || img["img_key"] != j.CardCover.Key || j.CardCover.Key == "" {
+		t.Fatal("需要上传过的封面缩略图")
 	}
-	cover := contribCardFind(card["body"], func(m map[string]any) bool { return m["tag"] == "img" })
-	if cover == nil || cover["img_key"] != job.CardCover.Key || job.CardCover.Key == "" {
-		t.Fatalf("卡上要有封面缩略图：%v，%+v", cover, job.CardCover)
-	}
-	risk := contribCardFind(card["body"], func(m map[string]any) bool { return m["background_style"] != nil })
-	if risk == nil || risk["background_style"] != "green-50" {
-		t.Fatalf("风险通过是绿底一块：%v", risk)
-	}
-	var buttons []map[string]any
-	contribCardFind(card["body"], func(m map[string]any) bool {
-		if m["tag"] == "button" {
-			buttons = append(buttons, m)
-		}
-		return false
-	})
-	if len(buttons) != 2 {
-		t.Fatalf("两个按钮：%d", len(buttons))
-	}
-	for i, want := range [][2]string{{"审核通过", "primary_filled"}, {"拒绝", "default"}} {
-		if got := buttons[i]["text"].(map[string]any)["content"]; got != want[0] || buttons[i]["type"] != want[1] {
-			t.Fatalf("第 %d 个按钮应是 %s（%s）：%v %v", i+1, want[0], want[1], got, buttons[i]["type"])
-		}
-	}
-	if buttons[0]["confirm"] == nil {
-		t.Fatal("审核通过要二次确认")
-	}
-	form := contribCardFind(card["body"], func(m map[string]any) bool { return m["tag"] == "form" })
-	if form == nil {
-		t.Fatalf("按钮在表单里：%v", card)
-	}
-	input := contribCardFind(form, func(m map[string]any) bool { return m["tag"] == "input" })
-	if input == nil || input["required"] != nil || input["name"] != contribReasonField {
-		t.Fatalf("表单里有拒绝原因框、不设必填（设了会拦审核通过）：%v", input)
-	}
-	for _, btn := range buttons {
-		if btn["form_action_type"] != "submit" {
-			t.Fatalf("两个按钮都是表单提交：%v", btn)
-		}
+	if feishucard.ElementCount(c) > feishucard.ElementLimit {
+		t.Fatal("超过飞书元素上限")
 	}
 }
 
-// 风险三档用颜色分：要人核对橙、不能发红（没有发布按钮）；已证实的问题最多 3 条短句在卡上，
-// 其余（第 4 条起、待核）折叠在同一块里，折叠标题写条数（红线 35）。
 func TestContribCardRiskTiers(t *testing.T) {
-	job := contribJob{ID: 7, Version: 2, Stage: contribStageAwaitingReview, CardBatch: 1,
-		Member:  contribMember{Name: "李四", Company: "示例食品有限公司"},
-		Content: contribContent{Title: "标题", Subtype: "deep_dive", Author: "李四", SourceName: "示例食品有限公司"}}
-	item := func(category, certainty, reason string) riskcheck.Item {
-		return riskcheck.Item{Category: category, Level: riskcheck.LevelWarning, Certainty: certainty, Reason: reason}
-	}
-	job.Risk = &riskcheck.Assessment{Level: riskcheck.LevelWarning, Headline: "一句话结论", Items: []riskcheck.Item{
-		item(riskcheck.CategoryNumber, riskcheck.CertaintyConfirmed, "第一条"),
-		item(riskcheck.CategoryNumber, riskcheck.CertaintyConfirmed, "第二条"),
-		item(riskcheck.CategoryNumber, riskcheck.CertaintyConfirmed, "第三条"),
-		item(riskcheck.CategoryNumber, riskcheck.CertaintyConfirmed, "第四条"),
-		item(riskcheck.CategoryIntegrity, riskcheck.CertaintyConfirmed, "成稿待核"),
-	}}
-	card := buildContribCard(job, contribLineTest, "https://example.com/preview")
-	risk := contribCardFind(card["body"], func(m map[string]any) bool { return m["background_style"] != nil })
-	if risk == nil || risk["background_style"] != "orange-50" {
-		t.Fatalf("要人核对是橙底：%v", risk)
-	}
-	panel := contribCardFind(risk, func(m map[string]any) bool { return m["tag"] == "collapsible_panel" })
-	if panel == nil || panel["expanded"] != false {
-		t.Fatalf("其余要折叠：%v", risk)
-	}
-	folded, outside := contribCardText(t, panel), contribCardText(t, risk)
-	if !strings.Contains(folded, "另有 2 条待核") || !strings.Contains(folded, "第四条") || !strings.Contains(folded, "成稿待核") {
-		t.Fatalf("折叠里是第四条和待核：%s", folded)
-	}
-	for _, want := range []string{"要人核对", "- 第一条", "- 第二条", "- 第三条"} {
-		if !strings.Contains(outside, want) {
-			t.Fatalf("卡上要有 %s：%s", want, outside)
+	j := cardGoldenContrib(contribStageAwaitingReview)
+	check := func(want string) {
+		t.Helper()
+		text := contribCardText(t, buildContribCard(j, contribLineTest))
+		if !strings.Contains(text, want) || strings.Contains(text, "第 1 个数字写错") || strings.Contains(text, "/news/1") {
+			t.Fatalf("风险只标结论，明细在后台 %s", text)
 		}
 	}
-	if strings.Contains(strings.Replace(outside, folded, "", 1), "第四条") || strings.Contains(outside, "一句话结论") {
-		t.Fatalf("已证实的问题卡上最多 3 条，有问题就不再放一句话结论：%s", outside)
-	}
-	tags, _ := json.Marshal(card["header"].(map[string]any)["text_tag_list"])
-	if !strings.Contains(string(tags), "第 2 次提交") {
-		t.Fatalf("第二次提交要标出来：%s", tags)
-	}
-	if text := contribCardText(t, card); strings.Contains(text, "署名") || strings.Contains(text, "来源 ") || !strings.Contains(text, "深度观察") {
-		t.Fatalf("署名、来源和投稿人、公司一样就不写，类型要写：%s", text)
-	}
-
-	job.Risk = &riskcheck.Assessment{Level: riskcheck.LevelBlock, Headline: "名称写错了，不能发"}
-	card = buildContribCard(job, contribLineTest, "https://example.com/preview")
-	risk = contribCardFind(card["body"], func(m map[string]any) bool { return m["background_style"] != nil })
-	if text := contribCardText(t, card); risk["background_style"] != "red-50" || !strings.Contains(text, "不能发") ||
-		!strings.Contains(text, "名称写错了，不能发") || strings.Contains(text, contribCardActionApprove) {
-		t.Fatalf("不能发是红底、写原因、没有发布按钮：%s", text)
-	}
-
-	job.Risk = &riskcheck.Assessment{Level: riskcheck.LevelWarning, Headline: "风险检查未完成，请人工通读", Items: []riskcheck.Item{
-		{Category: riskcheck.CategorySystem, Level: riskcheck.LevelWarning, Certainty: riskcheck.CertaintyUnverified, Evidence: "模型没回"},
-	}}
-	if text := contribCardText(t, buildContribCard(job, contribLineTest, "")); !strings.Contains(text, "风险检查没做完") {
-		t.Fatalf("没查成要说没做完：%s", text)
-	}
+	check("需核对")
+	check("疑似重复")
+	j.Risk = &riskcheck.Assessment{Level: riskcheck.LevelBlock}
+	check("禁止发布")
+	j.Risk = nil
+	check("请人工通读")
 }
 
-// 封面缩略图发卡前传一次（卡片回调要当场回新卡，不能现传图）：同一张封面、同一个应用不再传；
+// 封面缩略图发通知前上传一次，同一张封面、同一个应用不再传；
 // 换了发卡应用要重传；取到的图和交稿时的摘要对不上就不带封面，卡照发。
 func TestContribCardCoverUploadedOncePerApp(t *testing.T) {
 	env := newContribTestEnv(t)
@@ -962,7 +839,7 @@ func TestContribCardCoverUploadedOncePerApp(t *testing.T) {
 	}
 }
 
-// 上线换了卡片样子（2026-12-01 按钮改成审核通过、拒绝）：群里没审完的投稿卡原位换新，不另发、批次不变；
+// 通知改版时，群里没审完的投稿卡原位换新，不另发、批次不变；
 // 样子没变的不动。
 func TestContribRefreshesPendingCardWhenCardChanges(t *testing.T) {
 	env := newContribTestEnv(t)
@@ -1013,35 +890,6 @@ func TestContribRefreshesPendingCardWhenCardChanges(t *testing.T) {
 	got = idle()
 	if env.cards.sentCount() != 1 || got.CardBatch != 1 || got.CardHash != feishucard.Fingerprint(env.p.card(got)) {
 		t.Fatalf("换新是原位改、批次不变、记下新样子：发了 %d 张，批次 %d，%q", env.cards.sentCount(), got.CardBatch, got.CardHash)
-	}
-}
-
-// 卡片按钮只认发卡的那个群（或审核人名单），旧批次的卡点不动。
-func TestContribCardActionChecksChatAndBatch(t *testing.T) {
-	t.Setenv("FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS", "1")
-	t.Setenv("FEISHU_REVIEWER_OPEN_IDS", "")
-	env := newContribTestEnv(t)
-	job, _, _ := env.p.submit(env.sub(t, 1, ""))
-	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
-	lines := contribLines{env.p}
-	raw := func(action string, batch int) json.RawMessage {
-		b, _ := json.Marshal(map[string]any{"action": action, "line": "test", "contrib_id": job.ID, "version": 1, "batch": batch})
-		return b
-	}
-	if out, handled := lines.cardAction(cardEvent{actor: "ou_abcdefghijklmnop", chat: "oc_other", value: raw(contribCardActionApprove, 1)}, opsCardAllowed); !handled || out.toastType != "error" {
-		t.Fatalf("别的群点不该认：%+v", out)
-	}
-	if out, _ := lines.cardAction(cardEvent{actor: "ou_abcdefghijklmnop", chat: "oc_contrib_test", value: raw(contribCardActionReturn, 1), form: map[string]any{contribReasonField: ""}}, opsCardAllowed); out.toastType != "error" {
-		t.Fatalf("拒绝不写原因不该认：%+v", out)
-	}
-	if out, _ := lines.cardAction(cardEvent{actor: "ou_abcdefghijklmnop", chat: "oc_contrib_test", value: raw("contrib_return_form", 1)}, opsCardAllowed); out.toastType != "error" || out.card != nil {
-		t.Fatalf("不认识的按钮只回提示：%+v", out)
-	}
-	if out, _ := lines.cardAction(cardEvent{actor: "ou_abcdefghijklmnop", chat: "oc_contrib_test", value: raw(contribCardActionReturn, 0), form: map[string]any{contribReasonField: "补图"}}, opsCardAllowed); out.toastType != "error" {
-		t.Fatalf("旧批次的卡点不动：%+v", out)
-	}
-	if cardRouteClaimed(feishuCardActionApprove) != -1 {
-		t.Fatal("文章卡的按钮不该被投稿接走")
 	}
 }
 
