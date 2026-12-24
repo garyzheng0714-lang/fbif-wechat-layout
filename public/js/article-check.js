@@ -69,6 +69,7 @@ export function createArticleCheck({
   getTitleEl = () => null,
   getContentEl = () => null,
   getSession,
+  getSiteDraft,
   setTextFixes,
   onChange = () => {},
   fetchImpl = authFetch,
@@ -129,18 +130,20 @@ export function createArticleCheck({
 
   async function run(target) {
     const started = Date.now();
+    const site = getSiteDraft?.();
+    const input = site?.site_html ? site : { title: target.title, text: target.text };
     let have = '';
     let failures = 0;
     while (target === job) {
       const asked = Date.now();
       let response;
       try {
-        response = await fetchImpl(ENDPOINT, {
+        response = await fetchImpl(site?.site_html ? ENDPOINT + '?site=1' : ENDPOINT, {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
           signal: target.abort.signal,
-          body: JSON.stringify({ title: target.title, text: target.text, have, retry: target.retry }),
+          body: JSON.stringify({ ...input, have, retry: target.retry }),
         });
       } catch {
         response = null;

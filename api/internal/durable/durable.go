@@ -21,6 +21,11 @@ func WriteFile(path, tmpPattern string, body []byte, dirPerm os.FileMode) error 
 }
 
 func writeFile(path, tmpPattern string, body []byte, dirPerm os.FileMode, syncDisk bool) error {
+	return replaceFile(path, tmpPattern, body, dirPerm, syncDisk, nil)
+}
+
+// 需要复用快照时，认写入的那个文件，不能在改名后按路径认领另一次替换的文件。
+func replaceFile(path, tmpPattern string, body []byte, dirPerm os.FileMode, syncDisk bool, written *os.FileInfo) error {
 	dirPath := filepath.Dir(path)
 	if err := os.MkdirAll(dirPath, dirPerm); err != nil {
 		return err
@@ -40,6 +45,9 @@ func writeFile(path, tmpPattern string, body []byte, dirPerm os.FileMode, syncDi
 			tmp.Close()
 			return err
 		}
+	}
+	if written != nil {
+		*written, _ = tmp.Stat() // 无法确认身份时放弃缓存，不影响写入。
 	}
 	if err := tmp.Close(); err != nil {
 		return err
@@ -158,7 +166,12 @@ func (d *Doc[D]) WriteLocked(doc D) error {
 	if err != nil {
 		return d.failed(OpEncode, err)
 	}
-	if err := WriteFile(d.Path, d.Spec.Tmp, append(body, '\n'), d.Spec.DirPerm); err != nil {
+	return d.WriteEncodedLocked(append(body, '\n'), nil)
+}
+
+// WriteEncodedLocked 用于已按相同 JSON 格式编码的任务库。持久化与写后通知和 WriteLocked 共用。
+func (d *Doc[D]) WriteEncodedLocked(body []byte, written *os.FileInfo) error {
+	if err := replaceFile(d.Path, d.Spec.Tmp, body, d.Spec.DirPerm, !testing.Testing(), written); err != nil {
 		return d.failed(OpWrite, err)
 	}
 	if d.Written != nil {

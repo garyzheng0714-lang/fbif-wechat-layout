@@ -72,7 +72,7 @@ func (c *siteCatalog) opsRows(ctx context.Context, reader reprintReader, now tim
 // 相同流水线同时到达的两份来稿让先到的优先。正在写官网的单子始终参与。
 // 待审只给任务编号，不向另一条线泄露正文和后台链接。
 func (p *publishPipeline) matchPendingOps(q siteCandidate, id int64, m *reprintMatches) error {
-	jobs, err := p.store.All()
+	jobs, err := p.store.ReadOnlyJobs()
 	if err != nil {
 		return err
 	}
@@ -270,11 +270,29 @@ func (c *siteCatalog) matchOps(ctx context.Context, reader reprintReader, q site
 	if err != nil {
 		return siteMatch{}, err
 	}
-	for _, row := range rows {
+	type reply struct {
+		detail  siteCandidate
+		current bool
+		err     error
+	}
+	var batch []reply
+	for i, row := range rows {
 		if err := ctx.Err(); err != nil {
 			return siteMatch{}, err
 		}
-		detail, current, err := c.reprintDetail(ctx, reader, row, foodtalks.PublishStatusPublished, foodTalksSiteMain)
+		if len(batch) == 0 {
+			// 有线索的先逐篇确认。编辑器里余下的最新稿分组取回，仍按原顺序判定。
+			n := 1
+			if ctx.Value(editorResponseKey{}) != nil && i >= len(details.required) {
+				n = min(siteReadBatch, len(rows)-i)
+			}
+			batch = siteReadGroup(n, func(k int) reply {
+				item, live, err := c.reprintDetail(ctx, reader, rows[i+k], foodtalks.PublishStatusPublished, foodTalksSiteMain)
+				return reply{item, live, err}
+			})
+		}
+		detail, current, err := batch[0].detail, batch[0].current, batch[0].err
+		batch = batch[1:]
 		if err != nil {
 			return siteMatch{}, err
 		}

@@ -120,6 +120,7 @@ func (p *publishPipeline) stagePublicize(ctx context.Context, job publishJob) er
 	// 同题防重硬闸（2026-08-14 用户裁定）：手工发布优先，站上已有同名已发布稿时
 	// 绝不重复公开；查询失败同样 fail closed。此时尚未持久化公开意图，纯失败可重试。
 	// 同题稿排队到这篇翻公开有结果，后一篇查重才看得见这一篇。
+	editorStep(ctx, "checks")
 	unlockTitle := reprintOpsLine.lockRelease(job.FoodTalksSite, autoReprint)
 	defer unlockTitle()
 	if stop, err := p.checkPublicizeGates(ctx, ft, job, autoReprint); stop || err != nil {
@@ -140,11 +141,13 @@ func (p *publishPipeline) stagePublicize(ctx context.Context, job publishJob) er
 		return err
 	}
 	if reprintOpsLine.owns(job) && job.FoodTalksNewsID == 0 {
+		editorStep(ctx, "draft")
 		job, err = p.ensureReprintHiddenDraft(ctx, ft, job, &news)
 		if err != nil {
 			return err
 		}
 	}
+	editorStep(ctx, "release")
 	news.ID = job.FoodTalksNewsID
 	intentKey := fmt.Sprintf("foodtalks-publicize:job-%d:%s", job.ID, job.ApprovedRiskVersion)
 	claimed, swapped, err := p.claimSiteIntent(siteIntentPublicize, job.ID, intentKey, p.now().UTC().Format(time.RFC3339),

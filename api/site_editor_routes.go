@@ -152,12 +152,14 @@ func (h *siteEditorRouter) handlePrecheckReprint(w http.ResponseWriter, r *http.
 		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, siteEditorMaxBodyBytes)).Decode(&req)
 	}
 	user, _ := h.auth.currentUser(r)
-	resp, status, err := h.p.precheckReprintEditor(r.Context(), id, req, user)
+	ctx, out := startEditorResponse(w, r, h.p.catalog)
+	defer out.close()
+	resp, status, err := h.p.precheckReprintEditor(ctx, id, req, user)
 	if err != nil {
-		writeError(w, status, err.Error())
+		out.result(status, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, resp)
+	out.result(http.StatusOK, resp)
 }
 
 func (h *siteEditorRouter) handlePublishReprint(w http.ResponseWriter, r *http.Request) {
@@ -176,16 +178,18 @@ func (h *siteEditorRouter) handlePublishReprint(w http.ResponseWriter, r *http.R
 	}
 	user, _ := h.auth.currentUser(r)
 	actor := requestActor(r, h.auth)
-	job, status, err := h.p.publishReprintFromEditor(r.Context(), id, req, actor, user)
+	ctx, out := startEditorResponse(w, r, h.p.catalog)
+	defer out.close()
+	job, status, err := h.p.publishReprintFromEditor(ctx, id, req, actor, user)
 	if err != nil {
 		payload := map[string]any{"error": err.Error()}
 		if job.ID > 0 {
 			payload["job"] = h.p.buildReprintEditorResponse(job, user)
 		}
-		writeJSON(w, status, payload)
+		out.result(status, payload)
 		return
 	}
-	writeJSON(w, http.StatusOK, h.p.buildReprintEditorResponse(job, user))
+	out.result(http.StatusOK, h.p.buildReprintEditorResponse(job, user))
 }
 
 func (h *siteEditorRouter) handleRejectReprint(w http.ResponseWriter, r *http.Request) {
@@ -277,12 +281,14 @@ func (h *siteEditorRouter) handlePrecheckManual(w http.ResponseWriter, r *http.R
 		return
 	}
 	user, _ := h.auth.currentUser(r)
-	resp, status, err := h.p.precheckManualPublish(r.Context(), req, user)
+	ctx, out := startEditorResponse(w, r, h.p.catalog)
+	defer out.close()
+	resp, status, err := h.p.precheckManualPublish(ctx, req, user)
 	if err != nil {
-		writeError(w, status, err.Error())
+		out.result(status, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, resp)
+	out.result(http.StatusOK, resp)
 }
 
 func (h *siteEditorRouter) handlePublishManual(w http.ResponseWriter, r *http.Request) {
@@ -300,7 +306,9 @@ func (h *siteEditorRouter) handlePublishManual(w http.ResponseWriter, r *http.Re
 	}
 	user, _ := h.auth.currentUser(r)
 	actor := requestActor(r, h.auth)
-	job, status, err := h.p.publishManualFromEditor(r.Context(), req, actor, user)
+	ctx, out := startEditorResponse(w, r, h.p.catalog)
+	defer out.close()
+	job, status, err := h.p.publishManualFromEditor(ctx, req, actor, user)
 	if err != nil {
 		payload := map[string]any{"error": err.Error()}
 		if job.ID > 0 {
@@ -308,10 +316,10 @@ func (h *siteEditorRouter) handlePublishManual(w http.ResponseWriter, r *http.Re
 			payload["stage"] = job.Stage
 			payload["foodtalks_news_id"] = job.FoodTalksNewsID
 		}
-		writeJSON(w, status, payload)
+		out.result(status, payload)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	out.result(http.StatusOK, map[string]any{
 		"job_id":                 job.ID,
 		"stage":                  job.Stage,
 		"foodtalks_news_id":      job.FoodTalksNewsID,

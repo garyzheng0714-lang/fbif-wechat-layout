@@ -261,7 +261,8 @@ func newPublishJobStore(path string) *publishJobStore {
 	}
 	s := &publishJobStore{reviewReady: make(chan struct{}, 1)}
 	s.Setup(path, jobline.Spec[publishJob]{
-		What: "发布任务", Tmp: ".publish-jobs-*.json",
+		IndexJobs: true,
+		What:      "发布任务", Tmp: ".publish-jobs-*.json",
 		ReadOnly: publishJob.retiredOps,
 		ID:       func(j publishJob) int64 { return j.ID },
 		Callback: func(j *publishJob) *statuscallback.Record { return &j.StatusCallback },

@@ -116,7 +116,7 @@ export function CopyActions({
       : locked || publish.hasBlockRisk
     const showBlockTip = publish.hasBlockRisk && (publish.isReprintMode ? awaiting : !locked)
     const allDisabled = publishDisabled && copyDisabled
-    const publishLabel = mobile && showReject ? '发布文章' : '发布到 FoodTalks'
+    const publishLabel = publish.publishing ? '查看发布进度' : mobile && showReject ? '发布文章' : '发布到 FoodTalks'
     const publishBtn = (
       <Button
         size={btnSize}

@@ -844,6 +844,11 @@ export function createEditorController({
     mp?.wire({ listen, cleanups, titleEl: refsTitle })
     if (channel === 'ft' && user.capabilities.foodtalks_publish && !isPublishJobPage()) {
       ftCheck = k.createArticleCheck({
+        // 交同一份排版结果，由服务端按发布时的规则提取全文（含表格和外链）。
+        getSiteDraft: () => ({
+          title: store.get().site?.meta.title || store.get().chrome?.title || '',
+          site_html: host.contentArea?.innerHTML,
+        }),
         getTitleEl: refsTitle,
         getContentEl: () => host.contentArea,
         getSession: () => engine?.getArticleSession(),

@@ -6,7 +6,7 @@ package main
 // 直接先修改了。」用户：「prompt这些都用一样的，模型也是」。
 //
 // 与发布流水线同一套提示词、同一档模型：先做风险检查（risk_assess.go、internal/riskcheck），挑出的确定条目再复核出唯一改法
-// （publish_proofread.go）。差别只在入口：这里吃网页排好的标题和纯文字，不建发布单、不发卡片、不 @ 人。
+// （publish_proofread.go）。差别只在入口：这里接收标题和正文，FoodTalks 稿用发布时的规则提取全文，不建发布单、不发卡片、不 @ 人。
 //
 // 接口：POST /api/article-check {title, text, have, retry}（GET 同一个地址只答这个环境接没接模型，网页据此出不出校对卡）。同一份标题和正文只查一次（按内容指纹认，
 // 谁交都是同一个结果，留 2 小时）。模型要想一两分钟，一次请求最多等 25 秒（服务器读超时 30 秒，过了请求会被掐掉，
@@ -21,6 +21,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -83,6 +84,7 @@ type articleCheckJob struct {
 type articleChecker struct {
 	mu    sync.Mutex
 	jobs  map[string]*articleCheckJob
+	risks map[string]*articleRiskResult
 	slots chan struct{}
 	// starts 每人新开检查的频率（再交同一份内容不算）。
 	starts *requestCostGuard
@@ -187,7 +189,7 @@ func (c *articleChecker) run(job *articleCheckJob, key, title, text string) {
 		fail("排队", ctx.Err())
 		return
 	}
-	risk, err := c.assess(ctx, title, text)
+	risk, err := c.sharedRisk(ctx, key, func() (riskcheck.Assessment, error) { return c.assess(ctx, title, text) })
 	if err == nil && riskcheck.HasSystemFailure(risk.Items) {
 		err = errors.New("风险检查未完成")
 	}
@@ -323,12 +325,17 @@ func registerArticleCheckRoute(mux *http.ServeMux, auth *authService, checker *a
 			return
 		}
 		var req struct {
-			Title string `json:"title"`
-			Text  string `json:"text"`
-			Have  string `json:"have"`
-			Retry bool   `json:"retry"`
+			SiteHTML string `json:"site_html"`
+			Title    string `json:"title"`
+			Text     string `json:"text"`
+			Have     string `json:"have"`
+			Retry    bool   `json:"retry"`
 		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, articleCheckMaxBody)).Decode(&req); err != nil {
+		limit := int64(articleCheckMaxBody)
+		if r.URL.Query().Get("site") == "1" && auth.publicAuthUser(user).Capabilities.FoodTalksPublish {
+			limit = siteEditorMaxBodyBytes
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit)).Decode(&req); err != nil {
 			var tooLarge *http.MaxBytesError
 			if errors.As(err, &tooLarge) {
 				writeError(w, http.StatusRequestEntityTooLarge, "正文太长，校对不了")
@@ -338,6 +345,9 @@ func registerArticleCheckRoute(mux *http.ServeMux, auth *authService, checker *a
 			return
 		}
 		title, text := strings.TrimSpace(req.Title), strings.TrimSpace(req.Text)
+		if req.SiteHTML != "" {
+			text = riskcheck.BodyText(stripReprintEditorLine(req.SiteHTML))
+		}
 		if text == "" {
 			writeError(w, http.StatusBadRequest, "没有正文")
 			return
@@ -350,4 +360,71 @@ func registerArticleCheckRoute(mux *http.ServeMux, auth *authService, checker *a
 		}
 		writeJSON(w, http.StatusOK, view)
 	}))
+}
+
+// 网页校对、预检和确认只共享模型对同一份最终文字的原始判定。校对改法另算，
+// 不从界面上删减过的提示反推风险等级。失败、取消和系统降级都不缓存。
+type articleRiskResult struct {
+	ready      chan struct{}
+	assessment riskcheck.Assessment
+	err        error
+	finished   time.Time
+}
+
+func (r *articleRiskResult) result() (riskcheck.Assessment, error) {
+	a := r.assessment
+	a.Items = slices.Clone(a.Items)
+	return a, r.err
+}
+
+func (c *articleChecker) sharedRisk(ctx context.Context, key string, assess func() (riskcheck.Assessment, error)) (riskcheck.Assessment, error) {
+	if c == nil {
+		return assess()
+	}
+	c.mu.Lock()
+	now := c.now()
+	if c.risks == nil {
+		c.risks = make(map[string]*articleRiskResult)
+	}
+	var oldest string
+	for k, r := range c.risks {
+		if r.finished.IsZero() {
+			continue
+		}
+		if now.Sub(r.finished) >= articleCheckKeep {
+			delete(c.risks, k)
+			continue
+		}
+		if oldest == "" || r.finished.Before(c.risks[oldest].finished) {
+			oldest = k
+		}
+	}
+	if r := c.risks[key]; r != nil {
+		c.mu.Unlock()
+		select {
+		case <-r.ready:
+			if ctx.Err() == nil && (errors.Is(r.err, context.Canceled) || errors.Is(r.err, context.DeadlineExceeded)) {
+				return c.sharedRisk(ctx, key, assess)
+			}
+			return r.result()
+		case <-ctx.Done():
+			return riskcheck.Assessment{}, ctx.Err()
+		}
+	}
+	if len(c.risks) >= articleCheckMaxJobs && oldest != "" {
+		delete(c.risks, oldest)
+	}
+	r := &articleRiskResult{ready: make(chan struct{})}
+	c.risks[key] = r
+	c.mu.Unlock()
+	r.assessment, r.err = assess()
+	c.mu.Lock()
+	if r.err != nil || riskcheck.HasSystemFailure(r.assessment.Items) || (!riskcheck.AllowsManualApprove(r.assessment.Level) && r.assessment.Level != riskcheck.LevelBlock) {
+		delete(c.risks, key)
+	} else {
+		r.finished = c.now()
+	}
+	close(r.ready)
+	c.mu.Unlock()
+	return r.result()
 }

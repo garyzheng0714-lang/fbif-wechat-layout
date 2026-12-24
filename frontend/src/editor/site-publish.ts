@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { authFetch, type CurrentUser } from '../lib/auth'
+import { postPublishRequest, type PublishProgress } from './publish-progress'
 import { BASE } from '../lib/kernel'
 import type { Json } from '../lib/kernel-bridge'
 import { extractBlocksFromSiteContent } from './channel-handoff'
@@ -415,6 +416,7 @@ export interface SitePublishController {
   /** 供反馈采集：已改动的字段与轻编辑计数。 */
   proofreadAppliedCount: number
   blocksRemovedCount: number
+  progress?: PublishProgress | null
   precheckLoading: boolean
   confirmOpen: boolean
   precheck: PrecheckResult | null
@@ -507,7 +509,20 @@ export function useSitePublish({
   const [fetchedReprint, setFetchedReprint] = useState<ReprintJobView | null>(null)
   const appliedReprintIdRef = useRef<number | null>(null)
   const articleEpochRef = useRef(0)
-  const precheckSeqRef = useRef(0)
+  const [progress, setProgress] = useState<PublishProgress | null>(null)
+  const precheckAbort = useRef<AbortController | null>(null)
+  const submitEpoch = useRef<number | null>(null)
+  const resetProgress = useCallback(() => {
+    precheckAbort.current?.abort()
+    precheckAbort.current = null
+    submitEpoch.current = null
+    setPrecheckLoading(false)
+    setPublishing(false)
+    setProgress(null)
+  }, [])
+  const recordStep = useCallback((step: string) => {
+    setProgress(prev => prev && !prev.steps.includes(step) ? { ...prev, steps: [...prev.steps, step] } : prev)
+  }, [])
   const coverOpSeqRef = useRef(0)
   const coverUploadAbortRef = useRef<AbortController | null>(null)
 
@@ -555,6 +570,7 @@ export function useSitePublish({
     if (!enabled || publishJobId === null) return
     let cancelled = false
     articleEpochRef.current++
+    resetProgress()
     coverOpSeqRef.current++
     coverUploadAbortRef.current?.abort()
     coverUploadAbortRef.current = null
@@ -647,6 +663,7 @@ export function useSitePublish({
     if (!enabled || publishJobId !== null || !ctl) return
     if (!hasArticle) {
       articleEpochRef.current++
+      resetProgress()
       coverOpSeqRef.current++
       coverUploadAbortRef.current?.abort()
       coverUploadAbortRef.current = null
@@ -683,6 +700,7 @@ export function useSitePublish({
     }
     if (!articleKey || articleKey === lastManualKeyRef.current) return
     articleEpochRef.current++
+    resetProgress()
     coverOpSeqRef.current++
     coverUploadAbortRef.current?.abort()
     coverUploadAbortRef.current = null
@@ -780,6 +798,8 @@ export function useSitePublish({
 
   useEffect(
     () => () => {
+      articleEpochRef.current++
+      precheckAbort.current?.abort()
       enrichAbortRef.current?.abort()
       coverUploadAbortRef.current?.abort()
     },
@@ -1093,27 +1113,26 @@ export function useSitePublish({
 
   // 9. 发布前预检 → 二次确认弹窗
   const openPublishConfirm = useCallback(async () => {
-    if (!enabled || precheckLoading) return
-    // 同一篇稿件在当前会话已进入服务端明确待核对态时，重新点开发布确认应直接回显待核对结果，避免误导再次提交。
-    if (submitOutcome?.kind === 'reconciliation') {
+    if (!enabled || precheckAbort.current) return
+    if (submitEpoch.current !== null || submitOutcome?.kind === 'reconciliation') {
       setConfirmOpen(true)
       return
     }
-    const epoch = articleEpochRef.current
-    const seq = ++precheckSeqRef.current
+    const controller = new AbortController()
+    precheckAbort.current = controller
+    const active = () => precheckAbort.current === controller
+    setConfirmOpen(true)
+    setPrecheck(null)
+    setProgress({ start: Date.now(), steps: [] })
     setPrecheckLoading(true)
     try {
       const url = reprint ? `${BASE}api/foodtalks/reprints/${reprint.job_id}/precheck` : `${BASE}api/foodtalks/manual/precheck`
-      const res = await authFetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(buildDraftPayload(false)),
-      })
-      const data = await res.json().catch(() => null)
-      if (epoch !== articleEpochRef.current || seq !== precheckSeqRef.current) return
-      if (!res.ok || !data) {
-        toast(data?.error || '发布前核对未完成，请稍后重试', 'error')
-        return
+      const { ok, data } = await postPublishRequest(url, buildDraftPayload(), step => {
+        if (active()) recordStep(step)
+      }, controller.signal)
+      if (!active()) return
+      if (!ok || !data || typeof data.can_publish !== 'boolean') {
+        throw new Error(data?.error || '发布前核对未完成')
       }
       const result = data as PrecheckResult
       const nextLocked = sanitizePublishTags(result.locked_tags || [])
@@ -1121,31 +1140,33 @@ export function useSitePublish({
       setLockedTags(nextLocked)
       setConfirmTags(Array.isArray(result.resolved_tags) ? mergeLockedPublishTags(nextLocked, result.resolved_tags) : null)
       setSubmitOutcome(null)
-      setConfirmOpen(true)
+      setProgress(null)
     } catch (err) {
-      if (epoch !== articleEpochRef.current || seq !== precheckSeqRef.current) return
-      toast((err as Error)?.message || '发布前核对失败', 'error')
+      if (active()) setProgress(prev => prev && ({ ...prev, error: (err as Error).message || '发布前核对失败' }))
     } finally {
-      if (seq === precheckSeqRef.current) setPrecheckLoading(false)
+      if (active()) {
+        precheckAbort.current = null
+        setPrecheckLoading(false)
+      }
     }
-  }, [enabled, precheckLoading, submitOutcome?.kind, reprint, buildDraftPayload, toast])
+  }, [enabled, submitOutcome?.kind, reprint, buildDraftPayload, recordStep])
 
-  // 10. 确认发布
+  // 10. 确认发布。重复点击与收起后重开只显示同一次提交的进度。
   const confirmPublish = useCallback(async () => {
-    if (!enabled || publishing || submitOutcome?.kind === 'reconciliation') return
+    if (!enabled || !precheck || precheckAbort.current || submitEpoch.current !== null || submitOutcome?.kind === 'reconciliation') return
     const epoch = articleEpochRef.current
+    submitEpoch.current = epoch
+    setProgress({ start: Date.now(), steps: [] })
     setPublishing(true)
     setSubmitOutcome(null)
     try {
       const url = reprint ? `${BASE}api/foodtalks/reprints/${reprint.job_id}/publish` : `${BASE}api/foodtalks/manual/publish`
-      const res = await authFetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(buildDraftPayload(true)),
+      const { ok, data } = await postPublishRequest(url, buildDraftPayload(true), step => {
+        if (epoch === articleEpochRef.current) recordStep(step)
       })
-      const data = await res.json().catch(() => null)
       if (epoch !== articleEpochRef.current) return
-      if (!res.ok || !data) {
+      if (!data || (ok && data.stage !== 'published')) throw new Error('未收到发布结果')
+      if (!ok) {
         if (data?.job && reprint) setReprint(data.job as ReprintJobView)
         const stage =
           typeof data?.stage === 'string'
@@ -1192,17 +1213,21 @@ export function useSitePublish({
       setSubmitOutcome(null)
       setConfirmOpen(false)
       toast('已成功发布到 FoodTalks', 'success')
-    } catch (err) {
+    } catch {
       if (epoch !== articleEpochRef.current) return
-      const message = (err as Error)?.message || '发布请求失败'
-      setSubmitOutcome({ kind: 'error', message })
+      const message = '未收到完整的发布结果，请先到 FoodTalks 后台按标题核实，避免重复发布'
+      setSubmitOutcome({ kind: 'reconciliation', message })
       if (!confirmOpenRef.current) {
         toast(message, 'error')
       }
     } finally {
-      if (epoch === articleEpochRef.current) setPublishing(false)
+      if (epoch === articleEpochRef.current) {
+        submitEpoch.current = null
+        setProgress(null)
+        setPublishing(false)
+      }
     }
-  }, [enabled, publishing, submitOutcome?.kind, reprint, buildDraftPayload, toast])
+  }, [enabled, precheck, submitOutcome?.kind, reprint, buildDraftPayload, toast, recordStep])
 
   // 10b. 标为不发（自动转载待审单，提交后后端原子落盘并原位刷新飞书原卡）
   const confirmReject = useCallback(
@@ -1510,6 +1535,7 @@ export function useSitePublish({
     canUndo: undoStack.length > 0,
     proofreadAppliedCount: Object.keys(reprintFixesDone).length,
     blocksRemovedCount: blocksRemoved,
+    progress,
     precheckLoading,
     confirmOpen,
     precheck,
@@ -1520,6 +1546,8 @@ export function useSitePublish({
       cancelPendingCoverUpload()
       confirmOpenRef.current = false
       setConfirmOpen(false)
+      if (submitEpoch.current !== null) return
+      resetProgress()
       setConfirmTags(null)
       setLockedTags([])
       setSubmitOutcome(prev => (prev?.kind === 'reconciliation' ? prev : null))

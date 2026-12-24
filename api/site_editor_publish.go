@@ -413,7 +413,8 @@ func reprintDraftDiffersFromJob(job publishJob, req siteEditorDraftPayload) bool
 		return true
 	}
 	body, footer := splitSiteBodyAndFooter(stripReprintEditorLine(req.ContentHTML))
-	if normalizedPlainText(body) != base.BodyText ||
+	if reprintRiskInputChanged(job, req.Title, stripReprintEditorLine(req.ContentHTML)) ||
+		normalizedPlainText(body) != base.BodyText ||
 		!slices.Equal(extractImgSrcs(body), base.BodyMedia) ||
 		hashShort(footer) != base.FooterHash {
 		return true

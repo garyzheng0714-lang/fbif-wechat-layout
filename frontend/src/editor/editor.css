@@ -2211,3 +2211,29 @@
     display: none;
   }
 }
+
+/* 发布进度由同一次请求的真实回包推进。 */
+.ed-pub-progress {
+  display: grid;
+  gap: 20px;
+}
+.ed-pub-progress-note,
+.ed-pub-step {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--lark-text-title);
+}
+.ed-pub-progress-note,
+.ed-pub-step-state {
+  font-size: 13px;
+  color: var(--lark-text-caption);
+}
+.ed-pub-elapsed {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+.ed-pub-progress-spin {
+  color: var(--lark-primary-pri-500);
+}

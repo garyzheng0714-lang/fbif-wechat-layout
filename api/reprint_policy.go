@@ -74,7 +74,10 @@ func (p *publishPipeline) reprintEvidence(ctx context.Context, j publishJob, ft 
 	q.strict.prepare(q)
 	ev.event, ev.followup = q.event, q.followup
 	reader, _ := ft.(reprintReader)
+	editorStep(ctx, "permission_done")
+	editorStep(ctx, "duplicates")
 	ev.duplicate, ev.lookupErr = p.catalog.matchOps(ctx, reader, q, j.ID, pipelineNow(p), fresh)
+	editorStep(ctx, "duplicates_done")
 	return ev
 }
 

@@ -23,6 +23,7 @@ import {
   Textarea,
   Upload,
 } from 'lark-design'
+import { PublishProgressPanel } from './PublishProgressPanel'
 import type { SiteMeta, SiteStrategy } from './site'
 import {
   MAX_PUBLISH_TAGS,
@@ -57,7 +58,9 @@ export function SitePublishModals({
 }) {
   return (
     <>
-      {publish.confirmOpen && <PublishConfirmModal publish={publish} meta={meta} strategy={strategy} mobile={mobile} />}
+      {publish.confirmOpen && (publish.progress
+        ? <PublishProgressPanel publish={publish} progress={publish.progress} mobile={mobile} strategy={strategy} />
+        : <PublishConfirmModal publish={publish} meta={meta} strategy={strategy} mobile={mobile} />)}
       {publish.rejectOpen && <RejectModal publish={publish} mobile={mobile} />}
       {publish.unpublishOpen && <UnpublishModal publish={publish} />}
     </>

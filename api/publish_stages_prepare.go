@@ -35,7 +35,10 @@ func isPublishUncertainError(err error) bool {
 }
 
 func (p *publishPipeline) runJob(jobID int64) {
-	ctx := context.Background()
+	p.runJobContext(context.Background(), jobID)
+}
+
+func (p *publishPipeline) runJobContext(ctx context.Context, jobID int64) {
 	for {
 		job, err := p.store.ByID(jobID)
 		if err != nil {

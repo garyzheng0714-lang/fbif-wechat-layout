@@ -7,6 +7,7 @@ vi.mock('../src/lib/auth', () => ({
   authFetch: (input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init),
 }))
 
+import { postPublishRequest } from '../src/editor/publish-progress'
 import { SitePublishModals } from '../src/editor/SitePublishModals'
 import type { EditorController, EditorState } from '../src/editor/controller'
 import type { SiteEditor, SiteMeta } from '../src/editor/site'
@@ -689,6 +690,48 @@ describe('FoodTalks 发布确认弹窗重做回归', () => {
     }
   })
 
+  it('分片接收中文提示，先显示进度，只有完整结果才结束', async () => {
+    const step = vi.fn()
+    let stream!: ReadableStreamDefaultController<Uint8Array>
+    const makeStream = () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) { stream = controller },
+    }), { headers: { 'Content-Type': 'application/x-ndjson' } })
+    const original = globalThis.fetch
+    const mock = vi.fn(async () => makeStream())
+    globalThis.fetch = mock
+    try {
+      const result = postPublishRequest('/publish', {}, step)
+      const enc = new TextEncoder()
+      stream.enqueue(enc.encode('{"step":"checks"}\n'))
+      await waitFor(() => expect(step).toHaveBeenCalledWith('checks'))
+      const message = enc.encode('{"status":409,"result":{"error":"待核实"}}\n')
+      for (const byte of message) stream.enqueue(Uint8Array.of(byte))
+      stream.close()
+      expect(await result).toEqual({ ok: false, data: { error: '待核实' } })
+      const cut = postPublishRequest('/publish', {}, step)
+      stream.enqueue(enc.encode('{"step":"release"}\n'))
+      stream.close()
+      await expect(cut).rejects.toThrow('未收到最终结果')
+      expect(mock).toHaveBeenCalledTimes(2)
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+
+  it('并行检查逐项完成，复查期间收到授权进度不会退回第一步', () => {
+    const progress = { start: Date.now(), steps: ['prepare', 'tags', 'risk', 'tags_done'] }
+    const publish = makePublish({ progress, isReprintMode: false })
+    const { rerender } = render(<SitePublishModals publish={publish} meta={sampleMeta} strategy="original" />)
+    expect(screen.getByText('检查正文风险').parentElement?.textContent).toContain('进行中')
+    expect(screen.getByText('匹配 FoodTalks 标签').parentElement?.textContent).toContain('已完成')
+    expect(screen.queryByText('核对转载授权')).toBeNull()
+    expect(screen.queryByRole('button', { name: '确认发布' })).toBeNull()
+    const posting = makePublish({ publishing: true, progress: { ...progress, steps: ['prepare', 'checks', 'permission_done', 'duplicates'] } })
+    rerender(<SitePublishModals publish={posting} meta={sampleMeta} strategy="repost" />)
+    expect(screen.getByText('复查授权和重复稿件').parentElement?.textContent).toContain('进行中')
+    expect(screen.getByText('公开文章').parentElement?.textContent).toContain('等待中')
+  })
+
   it('409 publicize_reconciliation_required 同篇关窗重开保持精简待核对态，换稿彻底清理；普通失败保留原值可改稿重试', async () => {
     const user = userEvent.setup()
     let mode: 'reconciliation' | 'error' | 'inflight-closed-error' = 'reconciliation'
@@ -876,6 +919,15 @@ describe('FoodTalks 发布确认弹窗重做回归', () => {
         inflightPromise = latest.confirmPublish()
       })
       await waitFor(() => expect(resolveInflightPublish).not.toBeNull())
+      expect(screen.getByText('正在发布到 FoodTalks')).toBeTruthy()
+      act(() => latest.closePublishConfirm())
+      await act(async () => {
+        await latest.openPublishConfirm()
+        await latest.confirmPublish()
+      })
+      expect(precheckCalls.length).toBe(2)
+      expect(publishCalls.length).toBe(3)
+      expect(screen.getByText('正在发布到 FoodTalks')).toBeTruthy()
       act(() => {
         latest.closePublishConfirm()
       })

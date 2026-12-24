@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"fbif-wechat-layout/api/internal/beijing"
@@ -211,6 +212,7 @@ type siteCatalog struct {
 	opsMu        sync.Mutex
 	opsLoaded    time.Time
 	opsPublished siteListing
+	editorPages  [2]atomic.Int32 // 只记上次查完用了几页，不复用查重结论。
 	pending      func(siteCandidate, int64, *reprintMatches) error
 	// 只合并已发表稿的线索，不向其他流程暴露客户待审稿。
 	local func(string) (map[siteRef]siteCandidate, error)
@@ -266,7 +268,7 @@ type articleSiteLine struct{ p *publishPipeline }
 func (a articleSiteLine) useCatalog(c *siteCatalog) { a.p.catalog = c }
 func (a articleSiteLine) onWrite(fn func())         { a.p.store.OnWrite(fn) }
 func (a articleSiteLine) publishedOn(site string, out map[siteRef]siteCandidate) error {
-	jobs, err := a.p.store.All()
+	jobs, err := a.p.store.ReadOnlyJobs()
 	if err != nil {
 		return err
 	}
@@ -415,6 +417,22 @@ func (c *foodTalksClient) liveRows(ctx context.Context, title string, now time.T
 	return list.rows, err
 }
 
+const siteReadBatch = 4
+
+// 按输入次序返回；只有互相独立的只读请求可以并行，写入仍逐步确认。
+func siteReadGroup[T any](n int, read func(int) T) []T {
+	if n == 1 {
+		return []T{read(0)}
+	}
+	var wg sync.WaitGroup
+	replies := make([]T, n)
+	for i := range replies {
+		wg.Go(func() { replies[i] = read(i) })
+	}
+	wg.Wait()
+	return replies
+}
+
 type siteListing struct {
 	rows       []siteCandidate
 	hasHistory bool // 时间窗口截掉了旧稿，需要另按标题查
@@ -444,7 +462,7 @@ func (c *foodTalksClient) listSiteRows(ctx context.Context, filters []string, no
 	const status = foodtalks.PublishStatusPublished
 	strict := ops || now.IsZero()
 	var out siteListing
-	for _, flash := range []bool{false, true} {
+	for kind, flash := range []bool{false, true} {
 		path := foodtalks.NewsPath + "/page"
 		if flash {
 			path = foodtalks.FlashPagePath
@@ -452,15 +470,37 @@ func (c *foodTalksClient) listSiteRows(ctx context.Context, filters []string, no
 		for _, filter := range filters {
 			seen := make(map[int64]bool)
 			expected := -1
+			var previous *atomic.Int32
+			if out, _ := ctx.Value(editorResponseKey{}).(*editorResponse); out != nil && out.catalog != nil && filter == "" && !now.IsZero() {
+				previous = &out.catalog.editorPages[kind]
+			}
+			type reply struct {
+				data []byte
+				err  error
+			}
+			var pages []reply
 			for page := 1; ; page++ {
 				if ops && (page > opsRecentMaxPages || filter != "" && page > opsTitleMaxPages) {
 					return siteListing{}, errors.New("FoodTalks 运营查重超出列表页数上限，未能核对全部候选")
 				}
-				params := url.Values{"current": {strconv.Itoa(page)}, "size": {"100"}, "publishStatus": {strconv.Itoa(status)}}
-				if filter != "" {
-					params.Set("title", filter)
+				// 只并行读取上次已见的近期页。仍从第一页开始，按页验总数、编号和时间，
+				// 上次页数既不是终点也不是放行依据。首次查询、历史标题筛选仍按需逐页。
+				if len(pages) == 0 {
+					count := 1
+					if previous != nil {
+						count = max(1, min(siteReadBatch, int(previous.Load())-page+1, opsRecentMaxPages-page+1))
+					}
+					pages = siteReadGroup(count, func(i int) reply {
+						params := url.Values{"current": {strconv.Itoa(page + i)}, "size": {"100"}, "publishStatus": {strconv.Itoa(status)}}
+						if filter != "" {
+							params.Set("title", filter)
+						}
+						data, err := c.AdminCall(ctx, "查重", http.MethodGet, path+"?"+params.Encode(), nil)
+						return reply{data, err}
+					})
 				}
-				data, err := c.AdminCall(ctx, "查重", http.MethodGet, path+"?"+params.Encode(), nil)
+				data, err := pages[0].data, pages[0].err
+				pages = pages[1:]
 				if err != nil {
 					return siteListing{}, err
 				}
@@ -516,6 +556,9 @@ func (c *foodTalksClient) listSiteRows(ctx context.Context, filters []string, no
 					return siteListing{}, errors.New("FoodTalks 查重总数与列表不符")
 				}
 				if older || len(seen) >= expected {
+					if previous != nil {
+						previous.Store(int32(min(page, opsRecentMaxPages)))
+					}
 					break
 				}
 				if len(result.Records) == 0 {

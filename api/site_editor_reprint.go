@@ -50,6 +50,7 @@ func (p *publishPipeline) saveReprintEditorDraft(
 		tmp := current
 		tmp.Title = news.Title
 		tmp.ContentHTML = news.Content
+		editorStep(ctx, "risk")
 		if assessed, hasAssess := p.assessEditorRisk(ctx, tmp); hasAssess {
 			newRisk = &assessed
 			tmp.RiskLevel, tmp.RiskHeadline, tmp.RiskItems, tmp.RiskNotes, tmp.RiskRaw =
@@ -139,50 +140,15 @@ func (p *publishPipeline) saveReprintEditorDraft(
 // 保存和发布预检都按标题与正文纯文本判断要不要复核。
 func reprintRiskInputChanged(job publishJob, title, html string) bool {
 	return strings.TrimSpace(title) != strings.TrimSpace(job.Title) ||
-		normalizedPlainText(html) != normalizedPlainText(stripReprintEditorLine(job.previewContent()))
+		riskcheck.BodyText(html) != riskcheck.BodyText(stripReprintEditorLine(job.previewContent()))
 }
 
 func (p *publishPipeline) assessEditorRisk(ctx context.Context, job publishJob) (riskcheck.Assessment, bool) {
-	plain := plaintext.HTMLToPlain(job.ContentHTML)
-	if view, ok := p.articleChecker.cachedDone(job.Title, plain); ok {
-		level := riskcheck.LevelPass
-		items := make([]riskcheck.Item, 0, len(view.Issues)+len(view.Notes))
-		for _, it := range view.Issues {
-			lvl := it.Level
-			if lvl == riskcheck.LevelBlock {
-				level = riskcheck.LevelBlock
-			} else if level == riskcheck.LevelPass {
-				level = riskcheck.LevelWarning
-			}
-			items = append(items, riskcheck.Item{
-				Category:  it.Label,
-				Level:     lvl,
-				Certainty: "confirmed",
-				Evidence:  it.Evidence,
-				Reason:    it.Reason,
-			})
-		}
-		for _, it := range view.Notes {
-			if level == riskcheck.LevelPass {
-				level = riskcheck.LevelWarning
-			}
-			items = append(items, riskcheck.Item{
-				Category:  it.Label,
-				Level:     it.Level,
-				Certainty: "needs_verify",
-				Evidence:  it.Evidence,
-				Reason:    it.Reason,
-			})
-		}
-		if len(view.Fixes) > 0 && level == riskcheck.LevelPass {
-			level = riskcheck.LevelWarning
-		}
-		return riskcheck.Assessment{Level: level, Items: items}, true
-	}
 	if p == nil || p.assessRisk == nil {
 		return riskcheck.Assessment{}, false
 	}
-	assessed, err := p.assessRisk(ctx, job)
+	key := articleCheckKey(strings.TrimSpace(job.Title), riskcheck.BodyText(job.ContentHTML))
+	assessed, err := p.articleChecker.sharedRisk(ctx, key, func() (riskcheck.Assessment, error) { return p.assessRisk(ctx, job) })
 	if err != nil {
 		log.Printf("site-editor: 风险复核失败（%s）：%v", plaintext.TruncateRunes(job.Title, 40), err)
 		return riskcheck.Fallback(assessed.Raw, err), true
@@ -259,59 +225,59 @@ func (p *publishPipeline) precheckReprintEditor(ctx context.Context, id int64, r
 		resp.Blockers = append(resp.Blockers, "转载文章必须填写来源出处")
 	}
 
-	// 标题和正文与保存时用相同口径，预检不写回定稿。
-	if reprintRiskInputChanged(job, candidate.Title, candidate.ContentHTML) {
-		if assessed, ok := p.assessEditorRisk(ctx, candidate); ok {
-			candidate.RiskLevel, candidate.RiskHeadline, candidate.RiskItems, candidate.RiskNotes =
-				assessed.Level, assessed.Headline, assessed.Items, assessed.Notes
-			resp.RiskLevel = assessed.Level
-			resp.ArticleCheck = articleCheckViewFromJob(candidate)
+	initial := resp
+	runEditorChecks(ctx, &resp, editorCheck{"risk", func(resp *siteEditorPrecheckResponse) {
+		resp.RiskLevel, resp.ArticleCheck = initial.RiskLevel, initial.ArticleCheck
+		// 标题和正文与保存时用相同口径，预检不写回定稿。
+		candidate := candidate
+		if reprintRiskInputChanged(job, candidate.Title, candidate.ContentHTML) {
+			if assessed, ok := p.assessEditorRisk(ctx, candidate); ok {
+				candidate.RiskLevel, candidate.RiskHeadline, candidate.RiskItems, candidate.RiskNotes =
+					assessed.Level, assessed.Headline, assessed.Items, assessed.Notes
+				resp.RiskLevel = assessed.Level
+				resp.ArticleCheck = articleCheckViewFromJob(candidate)
+			}
 		}
-	}
-	if resp.ArticleCheck.Status == articleCheckFailed {
-		resp.Warnings = append(resp.Warnings, resp.ArticleCheck.Error)
-	}
-	if resp.RiskLevel == riskcheck.LevelBlock || articleCheckHasBlock(resp.ArticleCheck) {
-		resp.Blockers = append(resp.Blockers, "存在阻断级风险项，请先修改正文消除风险后再发布")
-	}
-	resp.UnresolvedProofread = len(resp.ArticleCheck.Fixes)
+		if resp.ArticleCheck.Status == articleCheckFailed {
+			resp.Warnings = append(resp.Warnings, resp.ArticleCheck.Error)
+		}
+		if resp.RiskLevel == riskcheck.LevelBlock || articleCheckHasBlock(resp.ArticleCheck) {
+			resp.Blockers = append(resp.Blockers, "存在阻断级风险项，请先修改正文消除风险后再发布")
+		}
+		resp.UnresolvedProofread = len(resp.ArticleCheck.Fixes)
 
-	// 查重 + 授权/禁转核对（fresh=true，只读、不写站）。
-	if p.hasSiteAPI(candidate) {
-		if ft, ftErr := p.siteAPI(candidate); ftErr != nil {
-			resp.Blockers = append(resp.Blockers, "FoodTalks 正式站暂不可用："+ftErr.Error())
+	}}, editorCheck{"permission", func(resp *siteEditorPrecheckResponse) {
+		// 查重 + 授权/禁转核对（fresh=true，只读、不写站）。
+		if p.hasSiteAPI(candidate) {
+			if ft, ftErr := p.siteAPI(candidate); ftErr != nil {
+				resp.Blockers = append(resp.Blockers, "FoodTalks 正式站暂不可用："+ftErr.Error())
+			} else {
+				ev := p.reprintEvidence(ctx, candidate, ft, true)
+				if ev.prohibited != "" {
+					resp.Blockers = append(resp.Blockers, ev.prohibited)
+				}
+				if ev.unavailable != "" {
+					resp.Blockers = append(resp.Blockers, ev.unavailable)
+				}
+				if ev.lookupErr != nil {
+					resp.Blockers = append(resp.Blockers, "官网已发布稿查重未完成，暂不可发布")
+				}
+				if ev.duplicate.found() {
+					if !ev.duplicate.Kind.needsReview() {
+						resp.Blockers = append(resp.Blockers, ev.duplicate.reason())
+					} else {
+						resp.Warnings = append(resp.Warnings, ev.duplicate.reason())
+					}
+				}
+				if ev.manual != "" {
+					resp.Warnings = append(resp.Warnings, ev.manual)
+				}
+
+			}
 		} else {
-			ev := p.reprintEvidence(ctx, candidate, ft, true)
-			if ev.prohibited != "" {
-				resp.Blockers = append(resp.Blockers, ev.prohibited)
-			}
-			if ev.unavailable != "" {
-				resp.Blockers = append(resp.Blockers, ev.unavailable)
-			}
-			if ev.lookupErr != nil {
-				resp.Blockers = append(resp.Blockers, "官网已发布稿查重未完成，暂不可发布")
-			}
-			if ev.duplicate.found() {
-				if !ev.duplicate.Kind.needsReview() {
-					resp.Blockers = append(resp.Blockers, ev.duplicate.reason())
-				} else {
-					resp.Warnings = append(resp.Warnings, ev.duplicate.reason())
-				}
-			}
-			if ev.manual != "" {
-				resp.Warnings = append(resp.Warnings, ev.manual)
-			}
-			for _, nt := range p.siteNewsTagsFor(ctx, candidate) {
-				if name := strings.TrimSpace(nt.TagName); name != "" {
-					resp.ResolvedTags = append(resp.ResolvedTags, name)
-				}
-			}
+			resp.Blockers = append(resp.Blockers, "FoodTalks 正式站发布接口未配置")
 		}
-	} else {
-		resp.Blockers = append(resp.Blockers, "FoodTalks 正式站发布接口未配置")
-	}
-
-	resp.CanPublish = len(resp.Blockers) == 0
+	}}, p.editorTagCheck(ctx, candidate))
 	return resp, http.StatusOK, nil
 }
 
@@ -339,6 +305,7 @@ func (p *publishPipeline) publishReprintFromEditor(
 
 	// 若请求携带了与当前定稿不同的改动，先经同一保存逻辑落盘并校验风险；未改动时保持原样，不误记 edited_by。
 	if strings.TrimSpace(req.ContentHTML) != "" && strings.TrimSpace(req.Title) != "" && reprintDraftDiffersFromJob(current, req) {
+		editorStep(ctx, "media")
 		saved, status, saveErr := p.saveReprintEditorDraft(ctx, id, req, actor, user)
 		if saveErr != nil {
 			return saved, status, saveErr
@@ -393,7 +360,8 @@ func (p *publishPipeline) publishReprintFromEditor(
 	}
 
 	// 同步执行建隐藏稿 + 翻公开 + 原位刷新飞书卡，让浏览器立即拿到确切结果。
-	p.runJob(id)
+	p.runJobContext(context.WithoutCancel(ctx), id)
+	editorStep(ctx, "verify")
 	latest, loadErr := p.store.ByID(id)
 	if loadErr != nil {
 		return approved, http.StatusInternalServerError, loadErr

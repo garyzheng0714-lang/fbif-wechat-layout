@@ -148,88 +148,82 @@ func (p *publishPipeline) precheckManualPublish(ctx context.Context, req siteEdi
 		ContentHTML:   contentHTML,
 	}
 
-	// 1. 风险检查（优先复用网页 CheckCard 缓存；否则现跑风险核查）。
-	if title != "" && normalizedPlainText(contentHTML) != "" {
-		if view, ok := p.articleChecker.cachedDone(title, plaintext.HTMLToPlain(contentHTML)); ok {
+	checks := []editorCheck{
+		{"risk", func(resp *siteEditorPrecheckResponse) {
+			if title == "" || normalizedPlainText(contentHTML) == "" {
+				return
+			}
+			tmpJob := tmpJob
+			assessed, ok := p.assessEditorRisk(ctx, tmpJob)
+			if !ok {
+				return
+			}
+			tmpJob.RiskLevel, tmpJob.RiskHeadline, tmpJob.RiskItems, tmpJob.RiskNotes = assessed.Level, assessed.Headline, assessed.Items, assessed.Notes
+			resp.RiskLevel = assessed.Level
+			view, cached := p.articleChecker.cachedDone(title, riskcheck.BodyText(contentHTML))
+			if !cached {
+				view = articleCheckViewFromJob(tmpJob)
+			}
 			resp.ArticleCheck = view
 			resp.UnresolvedProofread = len(view.Fixes)
-			if articleCheckHasBlock(view) {
+			if assessed.Level == riskcheck.LevelBlock || articleCheckHasBlock(view) {
 				resp.RiskLevel = riskcheck.LevelBlock
-				resp.Blockers = append(resp.Blockers, "存在阻断级风险项，请先修改正文消除风险后再发布")
-			} else if len(view.Issues) > 0 || len(view.Fixes) > 0 || len(view.Notes) > 0 {
-				resp.RiskLevel = riskcheck.LevelWarning
-			}
-		} else if assessed, ok := p.assessEditorRisk(ctx, tmpJob); ok {
-			tmpJob.RiskLevel, tmpJob.RiskHeadline, tmpJob.RiskItems, tmpJob.RiskNotes =
-				assessed.Level, assessed.Headline, assessed.Items, assessed.Notes
-			resp.RiskLevel = assessed.Level
-			resp.ArticleCheck = articleCheckViewFromJob(tmpJob)
-			if assessed.Level == riskcheck.LevelBlock {
 				resp.Blockers = append(resp.Blockers, "存在阻断级风险项，请先修改正文消除风险后再发布")
 			} else if assessed.Headline != "" && assessed.Level == riskcheck.LevelWarning {
 				resp.Warnings = append(resp.Warnings, assessed.Headline)
 			}
-		}
-	}
-
-	// 2. 30 天 + 标题查重 + 跨线查重（只读）。
-	if p.hasSiteAPI(tmpJob) {
-		if ft, ftErr := p.siteAPI(tmpJob); ftErr != nil {
-			resp.Blockers = append(resp.Blockers, "FoodTalks 正式站暂不可用："+ftErr.Error())
-		} else {
-			if dup, found, dupErr := p.findPublishedSiteDuplicate(ctx, tmpJob); dupErr != nil {
-				resp.Blockers = append(resp.Blockers, "同题防重检查失败，暂不可发布："+dupErr.Error())
-			} else if found {
-				resp.Blockers = append(resp.Blockers, fmt.Sprintf("FoodTalks 已有同名已发布文章（news/%d），避免重复发布", dup.ID))
-			}
-			if p.catalog != nil {
-				match, matchErr := p.catalog.lookup(ctx, tmpJob.FoodTalksSite, ft, newsCandidate(tmpJob), pipelineNow(p))
-				if matchErr != nil {
-					resp.Blockers = append(resp.Blockers, "官网近 30 天查重未完成，暂不可发布")
-				} else if match.found() {
-					if !match.Kind.needsReview() {
-						resp.Blockers = append(resp.Blockers, match.reason())
-					} else {
-						resp.Warnings = append(resp.Warnings, match.reason())
+		}},
+		{"duplicates", func(resp *siteEditorPrecheckResponse) { // 2. 30 天 + 标题查重 + 跨线查重（只读）。
+			if p.hasSiteAPI(tmpJob) {
+				if ft, ftErr := p.siteAPI(tmpJob); ftErr != nil {
+					resp.Blockers = append(resp.Blockers, "FoodTalks 正式站暂不可用："+ftErr.Error())
+				} else {
+					if dup, found, dupErr := p.findPublishedSiteDuplicate(ctx, tmpJob); dupErr != nil {
+						resp.Blockers = append(resp.Blockers, "同题防重检查失败，暂不可发布："+dupErr.Error())
+					} else if found {
+						resp.Blockers = append(resp.Blockers, fmt.Sprintf("FoodTalks 已有同名已发布文章（news/%d），避免重复发布", dup.ID))
+					}
+					if p.catalog != nil {
+						match, matchErr := p.catalog.lookup(ctx, tmpJob.FoodTalksSite, ft, newsCandidate(tmpJob), pipelineNow(p))
+						if matchErr != nil {
+							resp.Blockers = append(resp.Blockers, "官网近 30 天查重未完成，暂不可发布")
+						} else if match.found() {
+							if !match.Kind.needsReview() {
+								resp.Blockers = append(resp.Blockers, match.reason())
+							} else {
+								resp.Warnings = append(resp.Warnings, match.reason())
+							}
+						}
 					}
 				}
+			} else {
+				resp.Blockers = append(resp.Blockers, "FoodTalks 正式站发布接口未配置")
 			}
-			resolvedTags, lockedTags := p.resolveSiteNewsTags(ctx, tmpJob)
-			for _, nt := range resolvedTags {
-				if name := strings.TrimSpace(nt.TagName); name != "" {
-					resp.ResolvedTags = append(resp.ResolvedTags, name)
-				}
-			}
-			if len(lockedTags) > 0 {
-				resp.LockedTags = lockedTags
-			}
-		}
-	} else {
-		resp.Blockers = append(resp.Blockers, "FoodTalks 正式站发布接口未配置")
+		}},
+		p.editorTagCheck(ctx, tmpJob),
 	}
-
-	// 3. 转载授权/禁转核对（fresh=true）。
 	if req.SourceType == 1 && sourceName != "" {
-		check := p.checkReprint
-		if check == nil {
-			check = fetchReprintPermission
-		}
-		perm, permErr := check(ctx, reprintPolicyRequest{
-			Account: sourceName,
-			Origin:  sourceName,
-			URL:     strings.TrimSpace(req.SourceURL),
-			Fresh:   true,
-		})
-		if permErr != nil || perm.Reason == "" || (perm.Action != "allow" && perm.Action != "review" && perm.Action != "block") {
-			resp.Blockers = append(resp.Blockers, "转载名单或授权状态核对未完成，暂不可发布")
-		} else if perm.Action == "block" {
-			resp.Blockers = append(resp.Blockers, perm.Reason)
-		} else if perm.Action == "review" {
-			resp.Warnings = append(resp.Warnings, perm.Reason)
-		}
+		checks = append(checks, editorCheck{"permission", func(resp *siteEditorPrecheckResponse) {
+			check := p.checkReprint
+			if check == nil {
+				check = fetchReprintPermission
+			}
+			perm, permErr := check(ctx, reprintPolicyRequest{
+				Account: sourceName,
+				Origin:  sourceName,
+				URL:     strings.TrimSpace(req.SourceURL),
+				Fresh:   true,
+			})
+			if permErr != nil || perm.Reason == "" || (perm.Action != "allow" && perm.Action != "review" && perm.Action != "block") {
+				resp.Blockers = append(resp.Blockers, "转载名单或授权状态核对未完成，暂不可发布")
+			} else if perm.Action == "block" {
+				resp.Blockers = append(resp.Blockers, perm.Reason)
+			} else if perm.Action == "review" {
+				resp.Warnings = append(resp.Warnings, perm.Reason)
+			}
+		}})
 	}
-
-	resp.CanPublish = len(resp.Blockers) == 0
+	runEditorChecks(ctx, &resp, checks...)
 	return resp, http.StatusOK, nil
 }
 
@@ -247,6 +241,7 @@ func (p *publishPipeline) publishManualFromEditor(
 	if err != nil {
 		return publishJob{}, http.StatusBadRequest, err
 	}
+	editorStep(ctx, "media")
 	coverURL, contentHTML, err := p.mirrorSiteEditorMedia(ctx, req.CoverURL, req.ContentHTML)
 	if err != nil {
 		return publishJob{}, http.StatusBadRequest, err
@@ -278,6 +273,7 @@ func (p *publishPipeline) publishManualFromEditor(
 	baseJob.Author = newsForStore.Author
 	baseJob.ContentHTML = newsForStore.Content
 
+	editorStep(ctx, "risk")
 	// 1. 风险硬闸（阻断级严禁发布）。
 	assessed, hasAssess := p.assessEditorRisk(ctx, baseJob)
 	if !hasAssess {
@@ -289,6 +285,7 @@ func (p *publishPipeline) publishManualFromEditor(
 	baseJob.RiskLevel, baseJob.RiskHeadline, baseJob.RiskItems, baseJob.RiskNotes, baseJob.RiskRaw =
 		assessed.Level, assessed.Headline, assessed.Items, assessed.Notes, assessed.Raw
 
+	editorStep(ctx, "checks")
 	// 2. 取正式站 API 并加同站写锁，串行执行查重、授权核对、建隐藏稿、翻公开、读回确认。
 	ft, err := p.siteAPI(baseJob)
 	if err != nil {
@@ -341,6 +338,7 @@ func (p *publishPipeline) publishManualFromEditor(
 		}
 	}
 
+	editorStep(ctx, "draft")
 	// 3. 落任务与建隐藏稿意图（staging_creating），防结果不确定时重复 CreateNews。
 	now := pipelineNow(p)
 	nowStr := now.Format(time.RFC3339)
@@ -400,6 +398,7 @@ func (p *publishPipeline) publishManualFromEditor(
 		return updated, http.StatusBadGateway, errors.New(errMsg)
 	}
 
+	editorStep(ctx, "release")
 	// 5. 落盘 newsID 与公开意图（publicizing_updating），再执行 UpdateNews(1)。
 	publicizeIntentKey := fmt.Sprintf("foodtalks-manual-publicize:job-%d", job.ID)
 	createdTarget := foodTalksSiteTarget(job.FoodTalksSite)
@@ -432,6 +431,7 @@ func (p *publishPipeline) publishManualFromEditor(
 		return updated, http.StatusBadGateway, errors.New(errMsg)
 	}
 
+	editorStep(ctx, "verify")
 	// 6. GetNews 读回确认已公开后，才落终态并异步发送 publish.manual.published 回执。
 	detail, getErr := ft.GetNews(ctx, newsID)
 	if getErr != nil || detail.PublishStatus != foodtalks.PublishStatusPublished {
@@ -500,7 +500,7 @@ func (p *publishPipeline) syncAwaitingReprintsOnManualPublish(finalJob publishJo
 	if p == nil || p.store == nil || finalJob.Stage != publishStagePublished || finalJob.FoodTalksNewsID <= 0 {
 		return
 	}
-	jobs, err := p.store.All()
+	jobs, err := p.store.ReadOnlyJobs()
 	if err != nil {
 		log.Printf("site-editor: 手动直发 #%d 后查找关联待审转载失败：%v", finalJob.ID, err)
 		return

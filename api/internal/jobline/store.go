@@ -19,12 +19,14 @@ type Doc[J any] struct {
 }
 
 type Spec[J any] struct {
-	ReadOnly func(J) bool // 历史只读任务不参与迁移、推送、恢复及任何写入。
-	What     string       // 报错里的叫法：「快讯任务」
-	Tmp      string       // 临时文件名样式
-	ID       func(J) int64
-	Callback func(*J) *statuscallback.Record
-	Stamp    func(*J) bool // 摘要变了就记成新的一版，返回要不要叫醒发送器
+	// 大库的单条更新可复用其他行。启用时 Changed 只读其他行，不能改它们。
+	IndexJobs bool
+	ReadOnly  func(J) bool // 历史只读任务不参与迁移、推送、恢复及任何写入。
+	What      string       // 报错里的叫法：「快讯任务」
+	Tmp       string       // 临时文件名样式
+	ID        func(J) int64
+	Callback  func(*J) *statuscallback.Record
+	Stamp     func(*J) bool // 摘要变了就记成新的一版，返回要不要叫醒发送器
 	// changed 每次改完、写盘前：盖更新时间，各功能记自己的账。was 是改之前的样子。
 	Changed func(jobs []J, j *J, was J, now time.Time)
 	Migrate func(*J) bool // 旧版代码写下的数据，打开后第一次读时改一遍
@@ -32,6 +34,7 @@ type Spec[J any] struct {
 
 type Store[J any] struct {
 	durable.Doc[Doc[J]]
+	index     *jobIndex[J]
 	Line      Spec[J]
 	Callbacks *statuscallback.Sender // nil 时不推（测试装配默认如此）
 	Now       func() time.Time
@@ -40,6 +43,7 @@ type Store[J any] struct {
 func (s *Store[J]) readOnly(j J) bool { return s.Line.ReadOnly != nil && s.Line.ReadOnly(j) }
 
 func (s *Store[J]) Setup(path string, spec Spec[J]) {
+	s.index = nil
 	s.Path, s.Line, s.Now = path, spec, time.Now
 	s.Spec = durable.Spec[Doc[J]]{
 		Tmp:     spec.Tmp,
@@ -79,14 +83,14 @@ func (s *Store[J]) notFound(id int64) error {
 func (s *Store[J]) ByID(id int64) (J, error) {
 	s.Mu.Lock()
 	defer s.Mu.Unlock()
-	doc, err := s.ReadLocked()
+	doc, err := s.viewLocked()
 	if err != nil {
 		var zero J
 		return zero, err
 	}
-	for _, j := range doc.Jobs {
+	for i, j := range doc.Jobs {
 		if s.Line.ID(j) == id {
-			return j, nil
+			return s.detach(i, j)
 		}
 	}
 	var zero J
@@ -151,13 +155,19 @@ func (s *Store[J]) UpdateIf(id int64, cond func(J) bool, mutate func(*J)) (job J
 func (s *Store[J]) updateIfLocked(id int64, cond func(J) bool, mutate func(*J)) (job J, swapped, queued bool, err error) {
 	s.Mu.Lock()
 	defer s.Mu.Unlock()
-	doc, err := s.ReadLocked()
+	doc, err := s.viewLocked()
 	if err != nil {
 		return job, false, false, err
 	}
 	for i := range doc.Jobs {
 		if s.Line.ID(doc.Jobs[i]) != id {
 			continue
+		}
+		if s.index != nil {
+			doc.Jobs[i], err = s.detach(i, doc.Jobs[i])
+			if err != nil {
+				return job, false, false, err
+			}
 		}
 		if cond != nil && !cond(doc.Jobs[i]) {
 			return doc.Jobs[i], false, false, nil
@@ -168,7 +178,11 @@ func (s *Store[J]) updateIfLocked(id int64, cond func(J) bool, mutate func(*J)) 
 		was := doc.Jobs[i]
 		mutate(&doc.Jobs[i])
 		s.Line.Changed(doc.Jobs, &doc.Jobs[i], was, s.Now())
-		job, queued, err = s.CommitLocked(doc, i)
+		if s.index != nil {
+			job, queued, err = s.commitIndexedLocked(doc, i)
+		} else {
+			job, queued, err = s.CommitLocked(doc, i)
+		}
 		return job, err == nil, queued, err
 	}
 	return job, false, false, s.notFound(id)
