@@ -33,6 +33,7 @@ import {
 import { createMpEditor, mpRuleFallback, type MpEditor, type MpView } from './mp'
 import { clipboardImport, linksAfterPaste, pasteTargetsForChannel, valueAfterPaste } from './paste'
 import { createSiteEditor, foodTalksFetchErrorMessage, type SiteEditor, type SiteView } from './site'
+import { flushInlineEdit } from './SiteBodyEditor'
 import { createVersionRefreshController, stripBuildVersionFromLocation } from './version-refresh'
 
 // 编辑器的控制层：把排版内核（导入、排版、复制、规则、草稿、飞书导入、校对）接到页面状态上。
@@ -884,6 +885,7 @@ export function createEditorController({
       // 自动转载单（?publish_job=<id>）的内容由服务端持久化，绝不写入手动编辑器的本地草稿存储。
       capture: () => {
         if (isPublishJobPage()) return null
+        if (site) flushInlineEdit(host.contentArea)
         const snapshot = engine!.captureSnapshot()
         return snapshot && site ? { ...snapshot, host_state: { site: site.draftState() } } : snapshot
       },

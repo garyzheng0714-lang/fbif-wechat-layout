@@ -271,7 +271,7 @@ func (p *publishPipeline) fetchReprintMedia(ctx context.Context, rawURL string) 
 // “关注”“logo”等词时被误切。
 var (
 	reprintNoTipFooterBlockRe = regexp.MustCompile(`(?is)` +
-		`<p style="text-align:\s*left;"><em><span style="color:\s*#7f7f7f;\s*font-size:\s*14px;"><a[^>]*href="https://mp\.foodtalks\.cn/"[^>]*>资讯投稿</a>` +
+		`<p style="text-align:\s*left;"><em><span style="color:\s*#7f7f7f;\s*font-size:\s*14px;">[*＊]?\s*<a[^>]*href="https://mp\.foodtalks\.cn/"[^>]*>资讯投稿</a>` +
 		`|<p style="color:\s*#01396a;\s*font-size:\s*20px;"><strong>(?:加入微信群|关注公众号|关注FBIF食品创新展|关注FBIF食品饮料创新公众号)</strong></p>` +
 		`|<p><img\b[^>]*alt="Bobo二维码"[^>]*></p>` +
 		`|<p>点击获取更多<a[^>]*href="https://www\.foodtalks\.cn/"[^>]*>全球食品资讯</a></p>`)

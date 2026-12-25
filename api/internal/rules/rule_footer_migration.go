@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"log"
 	"reflect"
@@ -17,7 +18,13 @@ func needsProjectFooter(rule ruleDefinition) bool {
 // 候选部署只在内存中验证，允许写入后才把迁移标记与内容一起原子保存。
 func needsSiteFooterMigration(doc ruleStoreDocumentV2) bool {
 	for _, r := range doc.Rules {
-		if r.MigrationRequired || ruleChannelForBaseline(r.BaselineID) != "ft" {
+		if r.MigrationRequired {
+			continue
+		}
+		if r.ID == foodTalksSiteDefaultRulePresetID && r.BuiltinVersion < 24 || r.ID == foodTalksMpDefaultRulePresetID && r.BuiltinVersion < 19 {
+			return true
+		}
+		if ruleChannelForBaseline(r.BaselineID) != "ft" {
 			continue
 		}
 		if needsProjectFooter(r) {
@@ -32,6 +39,44 @@ func needsSiteFooterMigration(doc ruleStoreDocumentV2) bool {
 		}
 	}
 	return false
+}
+
+// 只改新修订中仍和出厂值相同的那一行或词表。手动删除的区块不补回，先前修订不动。
+func upgradeSubmissionFooter(id string, v *rulePresetVersion) {
+	switch id {
+	case foodTalksSiteDefaultRulePresetID:
+		mods, _ := v.Config["modules"].(map[string]any)
+		bb, _ := mods["bottom_blocks"].(map[string]any)
+		presets, _ := bb["presets"].([]any)
+		for _, p := range presets {
+			preset, _ := p.(map[string]any)
+			if preset["id"] != "fbif-original" && preset["id"] != "repost-simple" {
+				continue
+			}
+			blocks, _ := preset["blocks"].(map[string]any)
+			block, _ := blocks["biz_coop"].(map[string]any)
+			fields, _ := block["fields"].(map[string]any)
+			lines, _ := fields["html_lines"].([]any)
+			if len(lines) == 0 {
+				continue
+			}
+			line, _ := lines[0].(string)
+			if fmt.Sprintf("%x", sha256.Sum256([]byte(line))) == "21d58dd965b3ae1d3a63e4caf89ebc8a95944dcdeb3328e169059e3f0b7261f4" {
+				lines[0] = siteSubmissionHTML
+			}
+		}
+		lists, _ := v.Behavior["lists"].(map[string]any)
+		old := []any{"视频号推荐内容", "视频号推荐", "往期推荐", "更多精彩内容", "推荐阅读", "往期好文", "每日热文推荐"}
+		if reflect.DeepEqual(lists["repost_recommendations"], old) {
+			lists["repost_recommendations"] = append(old, "更多精彩文章")
+		}
+	case foodTalksMpDefaultRulePresetID:
+		params, _ := v.Behavior["params"].(map[string]any)
+		pattern, _ := params["site_footer_start_regex"].(map[string]any)
+		if pattern["default"] == `^(提示\s*[：:]\s*$|[*＊]\s*资讯投稿与商务合作|资讯投稿\s*欢迎点击提交，商务合作请查看|加入微信群\s*$|关注公众号\s*$|点击获取更多全球食品资讯)` {
+			pattern["default"] = siteSubmissionPattern
+		}
+	}
 }
 
 // 旧出厂模块的完整指纹（ruleConfigHash(module, nil)）。固定在升级前的版本，

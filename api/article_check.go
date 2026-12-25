@@ -21,7 +21,6 @@ import (
 	"errors"
 	"log"
 	"net/http"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -82,10 +81,11 @@ type articleCheckJob struct {
 }
 
 type articleChecker struct {
-	mu    sync.Mutex
-	jobs  map[string]*articleCheckJob
-	risks map[string]*articleRiskResult
-	slots chan struct{}
+	mu            sync.Mutex
+	jobs          map[string]*articleCheckJob
+	risks         reviewCalls[riskcheck.Assessment]
+	reprintProofs reviewCalls[[]publishProofreadFinding]
+	slots         chan struct{}
 	// starts 每人新开检查的频率（再交同一份内容不算）。
 	starts *requestCostGuard
 
@@ -178,9 +178,12 @@ func (c *articleChecker) run(job *articleCheckJob, key, title, text string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*aiCallMaxDuration)
 	defer cancel()
 	started := c.now()
+	var initial []riskcheck.Item
 	fail := func(step string, err error) {
 		log.Printf("article-check: %s %s失败（%s）：%v", key[:12], step, c.now().Sub(started).Round(time.Second), err)
-		c.advance(job, articleCheckView{Status: articleCheckFailed, Error: "校对没完成"})
+		view := articleCheckView{Status: articleCheckFailed, Error: "校对没完成"}
+		view.Issues, view.Notes = articleCheckLayers(initial, nil)
+		c.advance(job, view)
 	}
 	select {
 	case c.slots <- struct{}{}:
@@ -189,7 +192,7 @@ func (c *articleChecker) run(job *articleCheckJob, key, title, text string) {
 		fail("排队", ctx.Err())
 		return
 	}
-	risk, err := c.sharedRisk(ctx, key, func() (riskcheck.Assessment, error) { return c.assess(ctx, title, text) })
+	risk, err := c.sharedRisk(ctx, key, func(work context.Context) (riskcheck.Assessment, error) { return c.assess(work, title, text) })
 	if err == nil && riskcheck.HasSystemFailure(risk.Items) {
 		err = errors.New("风险检查未完成")
 	}
@@ -197,6 +200,7 @@ func (c *articleChecker) run(job *articleCheckJob, key, title, text string) {
 		fail("初检", err)
 		return
 	}
+	initial = risk.Items
 	fixes, from, err := verifyProofreadItems(ctx, title, text, risk.Items, c.verify, func() {
 		view := articleCheckView{Status: articleCheckVerifying}
 		view.Issues, view.Notes = articleCheckLayers(risk.Items, nil)
@@ -360,71 +364,4 @@ func registerArticleCheckRoute(mux *http.ServeMux, auth *authService, checker *a
 		}
 		writeJSON(w, http.StatusOK, view)
 	}))
-}
-
-// 网页校对、预检和确认只共享模型对同一份最终文字的原始判定。校对改法另算，
-// 不从界面上删减过的提示反推风险等级。失败、取消和系统降级都不缓存。
-type articleRiskResult struct {
-	ready      chan struct{}
-	assessment riskcheck.Assessment
-	err        error
-	finished   time.Time
-}
-
-func (r *articleRiskResult) result() (riskcheck.Assessment, error) {
-	a := r.assessment
-	a.Items = slices.Clone(a.Items)
-	return a, r.err
-}
-
-func (c *articleChecker) sharedRisk(ctx context.Context, key string, assess func() (riskcheck.Assessment, error)) (riskcheck.Assessment, error) {
-	if c == nil {
-		return assess()
-	}
-	c.mu.Lock()
-	now := c.now()
-	if c.risks == nil {
-		c.risks = make(map[string]*articleRiskResult)
-	}
-	var oldest string
-	for k, r := range c.risks {
-		if r.finished.IsZero() {
-			continue
-		}
-		if now.Sub(r.finished) >= articleCheckKeep {
-			delete(c.risks, k)
-			continue
-		}
-		if oldest == "" || r.finished.Before(c.risks[oldest].finished) {
-			oldest = k
-		}
-	}
-	if r := c.risks[key]; r != nil {
-		c.mu.Unlock()
-		select {
-		case <-r.ready:
-			if ctx.Err() == nil && (errors.Is(r.err, context.Canceled) || errors.Is(r.err, context.DeadlineExceeded)) {
-				return c.sharedRisk(ctx, key, assess)
-			}
-			return r.result()
-		case <-ctx.Done():
-			return riskcheck.Assessment{}, ctx.Err()
-		}
-	}
-	if len(c.risks) >= articleCheckMaxJobs && oldest != "" {
-		delete(c.risks, oldest)
-	}
-	r := &articleRiskResult{ready: make(chan struct{})}
-	c.risks[key] = r
-	c.mu.Unlock()
-	r.assessment, r.err = assess()
-	c.mu.Lock()
-	if r.err != nil || riskcheck.HasSystemFailure(r.assessment.Items) || (!riskcheck.AllowsManualApprove(r.assessment.Level) && r.assessment.Level != riskcheck.LevelBlock) {
-		delete(c.risks, key)
-	} else {
-		r.finished = c.now()
-	}
-	close(r.ready)
-	c.mu.Unlock()
-	return r.result()
 }

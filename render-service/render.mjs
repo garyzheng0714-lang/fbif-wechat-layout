@@ -298,6 +298,8 @@ export async function renderArticle({
     imgN: result.imgN,
     headingN: result.headingN,
     ...(result.layoutNotice ? { layout_notice: result.layoutNotice } : {}),
+    ...(channel.siteEngine && result.siteIsRepost && typeof result.articleMeta?.author === 'string'
+      ? { original_author: result.articleMeta.author } : {}),
     resolved_rule: {
       account_id: channel.rulesAccount,
       preset_id: entry.preset?.id || 'builtin-fallback',

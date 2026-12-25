@@ -257,7 +257,7 @@ export const SITE_BOTTOM_BLOCKS = {
           "enabled": true,
           "fields": {
             "html_lines": [
-              "<p style=\"text-align: left;\"><em><span style=\"color: #7f7f7f; font-size: 14px;\"><a style=\"text-decoration: underline; color: #105b89;\" href=\"https://mp.foodtalks.cn/\" target=\"_blank\" rel=\"noopener\">资讯投稿</a>欢迎点击提交，商务合作请查看&ldquo;<a style=\"text-decoration: underline; color: #105b89;\" href=\"https://www.foodtalks.cn/news/30752\" target=\"_blank\" rel=\"noopener\">FoodTalks商务合作方案</a>&rdquo;，并联系Bobo。</span></em></p>",
+              "<p style=\"text-align: left;\"><em><span style=\"color: #7f7f7f; font-size: 14px;\">*<a style=\"text-decoration: underline; color: #105b89;\" href=\"https://mp.foodtalks.cn/\" target=\"_blank\" rel=\"noopener\">资讯投稿</a>欢迎点击提交，商务合作请查看&ldquo;<a style=\"text-decoration: underline; color: #105b89;\" href=\"https://www.foodtalks.cn/news/30752\" target=\"_blank\" rel=\"noopener\">FoodTalks商务合作方案</a>&rdquo;，并联系Bobo。</span></em></p>",
               "<p><img class=\"mc-img\" style=\"display: block; margin-left: auto; margin-right: auto; max-width: 100%; height: auto;\" src=\"{{asset#ft_footer_bobo_card}}\" alt=\"Bobo二维码\" width=\"600\" /></p>"
             ]
           },
@@ -396,7 +396,7 @@ export const SITE_BOTTOM_BLOCKS = {
           "enabled": true,
           "fields": {
             "html_lines": [
-              "<p style=\"text-align: left;\"><em><span style=\"color: #7f7f7f; font-size: 14px;\"><a style=\"text-decoration: underline; color: #105b89;\" href=\"https://mp.foodtalks.cn/\" target=\"_blank\" rel=\"noopener\">资讯投稿</a>欢迎点击提交，商务合作请查看&ldquo;<a style=\"text-decoration: underline; color: #105b89;\" href=\"https://www.foodtalks.cn/news/30752\" target=\"_blank\" rel=\"noopener\">FoodTalks商务合作方案</a>&rdquo;，并联系Bobo。</span></em></p>",
+              "<p style=\"text-align: left;\"><em><span style=\"color: #7f7f7f; font-size: 14px;\">*<a style=\"text-decoration: underline; color: #105b89;\" href=\"https://mp.foodtalks.cn/\" target=\"_blank\" rel=\"noopener\">资讯投稿</a>欢迎点击提交，商务合作请查看&ldquo;<a style=\"text-decoration: underline; color: #105b89;\" href=\"https://www.foodtalks.cn/news/30752\" target=\"_blank\" rel=\"noopener\">FoodTalks商务合作方案</a>&rdquo;，并联系Bobo。</span></em></p>",
               "<p><img class=\"mc-img\" style=\"display: block; margin-left: auto; margin-right: auto; max-width: 100%; height: auto;\" src=\"{{asset#ft_footer_bobo_card}}\" alt=\"Bobo二维码\" width=\"600\" /></p>"
             ]
           },
@@ -537,7 +537,8 @@ export const SITE_BEHAVIOR = {
       "更多精彩内容",
       "推荐阅读",
       "往期好文",
-      "每日热文推荐"
+      "每日热文推荐",
+      "更多精彩文章"
     ],
     "repost_rights": [
       "版权声明",
@@ -970,7 +971,7 @@ export const FOODTALKS_MP_BEHAVIOR = {
       "type": "string"
     },
     "site_footer_start_regex": {
-      "default": "^(提示\\s*[：:]\\s*$|[*＊]\\s*资讯投稿与商务合作|资讯投稿\\s*欢迎点击提交，商务合作请查看|加入微信群\\s*$|关注公众号\\s*$|点击获取更多全球食品资讯)",
+      "default": "^(提示\\s*[：:]\\s*$|[*＊]\\s*资讯投稿与商务合作|[*＊]?\\s*资讯投稿\\s*欢迎点击提交，商务合作请查看|加入微信群\\s*$|关注公众号\\s*$|点击获取更多全球食品资讯)",
       "type": "string"
     },
     "site_tip_source_regex": {

@@ -672,15 +672,22 @@ func (c *Client) ListRecentPublishedNews(ctx context.Context, size int) ([]NewsL
 	return out, nil
 }
 
+// CompanyBrand 只认公司库登记、归属与本条公司编号一致的品牌。
+type CompanyBrand struct {
+	CompanyID int64  `json:"companyId"`
+	Name      string `json:"name"`
+}
+
 // Company 公司库检索结果（2026-08-17 生产实测字段）。
 // URLCode 是前台公司页地址段（/company/<urlCode>；数字 id 打不开公司页，实测 404 文案）。
 type Company struct {
-	ID          int64  `json:"id"`
-	CnName      string `json:"cnName"`      // 全称：贵州茅台酒股份有限公司
-	ShortCnName string `json:"shortCnName"` // 简称逗号表：贵州茅台,茅台股份,茅台（可空）
-	EnName      string `json:"enName"`
-	ShortEnName string `json:"shortEnName"`
-	URLCode     string `json:"urlCode"`
+	Brands      []CompanyBrand `json:"brands"`
+	ID          int64          `json:"id"`
+	CnName      string         `json:"cnName"`      // 全称：贵州茅台酒股份有限公司
+	ShortCnName string         `json:"shortCnName"` // 简称逗号表：贵州茅台,茅台股份,茅台（可空）
+	EnName      string         `json:"enName"`
+	ShortEnName string         `json:"shortEnName"`
+	URLCode     string         `json:"urlCode"`
 }
 
 // SearchCompanies 按关键词检索公司库（GET /company/companies/search）。
@@ -854,10 +861,10 @@ func (c *Client) AdminCall(ctx context.Context, what, method, path string, body 
 	return env.Data, nil
 }
 
-// PublishTime 任务创建时间 → FoodTalks publishTime（YYYY-MM-DD HH:mm:ss，北京时间）。
+// PublishTime 将业务时间转为 FoodTalks publishTime（YYYY-MM-DD HH:mm:ss，北京时间）。
 // 存储串解析失败时回退当前时间——publishTime 只影响前台展示排序，不值得让任务失败。
-func PublishTime(createdAt string, fallback time.Time) string {
-	t, err := time.Parse(time.RFC3339, createdAt)
+func PublishTime(at string, fallback time.Time) string {
+	t, err := time.Parse(time.RFC3339, at)
 	if err != nil {
 		t = fallback
 	}

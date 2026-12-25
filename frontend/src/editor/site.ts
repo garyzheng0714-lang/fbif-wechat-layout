@@ -79,6 +79,8 @@ export interface SiteView {
   imported: { kind: 'link' | 'file' | 'text'; text: string } | null
   /** 导入区收成一行。 */
   collapsed: boolean
+  /** 当前稿件是否在预览区做过正文原地轻编辑（随草稿持久，刷新/重开后复制与切渠道仍保留改动）。 */
+  bodyEdited?: boolean
   footer: SiteFooterView | null
 }
 
@@ -128,14 +130,26 @@ function inputTextSamples(input: Json): string[] {
   return list.map((item: Json) => (typeof item?.text === 'string' ? item.text : runsText(item?.runs || [])))
 }
 
-/** 这次导入带来的标题、作者（作者依次看文章信息、解析结果、正文里的「作者：」与原文作者栏 byline）。 */
+function explicitSessionAuthor(session: Json): { present: boolean; author: string } {
+  const result = session?.result
+  if (isObj(result?.articleMeta) && typeof result.articleMeta.author === 'string') {
+    return { present: true, author: result.articleMeta.author.trim() }
+  }
+  if (isObj(session?.articleMeta) && typeof session.articleMeta.author === 'string') {
+    return { present: true, author: session.articleMeta.author.trim() }
+  }
+  return { present: false, author: '' }
+}
+
+/** 这次导入带来的标题、作者（常规转载若排版内核已显式给出 articleMeta.author，含空串，直接采信不再回退宣传语 byline）。 */
 export function siteMetaFromSession(session: Json): { title: string; author: string } {
   const result = session?.result || {}
+  const explicit = explicitSessionAuthor(session)
   const fromText = () => inputTextSamples(session?.input).map(authorFromText).find(Boolean) || ''
   const byline = session?.input?.payload && typeof session.input.payload === 'object' ? String(session.input.payload.byline || '').trim() : ''
   return {
     title: String(session?.title || session?.input?.title || result.title || '').trim(),
-    author: String(session?.articleMeta?.author || result.articleMeta?.author || result.authorName || fromText() || byline || '').trim(),
+    author: explicit.present ? explicit.author : String(result.authorName || fromText() || byline || '').trim(),
   }
 }
 
@@ -236,6 +250,7 @@ export function createSiteEditor(deps: SiteDeps) {
   let presetOverride = ''
   let imported: SiteView['imported'] = null
   let collapsed = false
+  let bodyEdited = false
   let pendingSummary = ''
 
   // 本篇拖尾覆盖：完全收进当前文章会话（随草稿保存），换篇清空，绝不跨篇串稿。
@@ -498,7 +513,7 @@ export function createSiteEditor(deps: SiteDeps) {
   }
 
   function view(): SiteView {
-    return { meta: { ...meta, tags: [...meta.tags] }, strategy, imported, collapsed, footer: footerView() }
+    return { meta: { ...meta, tags: [...meta.tags] }, strategy, imported, collapsed, bodyEdited, footer: footerView() }
   }
 
   const publish = () => deps.onChange(view())
@@ -587,6 +602,7 @@ export function createSiteEditor(deps: SiteDeps) {
           ? 'repost'
           : 'original'
       resetMeta(nextStrategy)
+      bodyEdited = false
       provenanceDecided = hasProvenance
       sourceName = String(detail?.sourceName || '').trim()
       imported = {
@@ -661,8 +677,15 @@ export function createSiteEditor(deps: SiteDeps) {
       }
       collapsed = true
       const found = siteMetaFromSession(session)
+      const explicitAuthor = explicitSessionAuthor(session)
       if (!dirty.title && found.title) meta.title = found.title
-      if (!dirty.author && found.author) meta.author = found.author
+      if (!dirty.author) {
+        if (explicitAuthor.present && strategy === 'repost') {
+          meta.author = explicitAuthor.author.slice(0, SITE_AUTHOR_MAX)
+        } else if (found.author) {
+          meta.author = found.author.slice(0, SITE_AUTHOR_MAX)
+        }
+      }
       if ((input.kind === 'docx' || input.kind === 'md') && !dirty.summary && isNew) {
         meta.summary = input.kind === 'docx' && typeof session.result?.summary === 'string' ? session.result.summary.trim() : ''
       }
@@ -678,6 +701,7 @@ export function createSiteEditor(deps: SiteDeps) {
         provenanceDecided,
         imported,
         collapsed,
+        bodyEdited,
         bdCardAssetID,
         sourceName,
         presetOverride,
@@ -704,6 +728,7 @@ export function createSiteEditor(deps: SiteDeps) {
         if (isObj(saved.dirty)) for (const key of Object.keys(dirty) as (keyof typeof dirty)[]) dirty[key] = saved.dirty[key] === true
         if (isObj(saved.imported) && ['link', 'text', 'file'].includes(saved.imported.kind)) imported = { kind: saved.imported.kind, text: String(saved.imported.text ?? '') }
         collapsed = saved.collapsed === true
+        bodyEdited = saved.bodyEdited === true
         bdCardAssetID = typeof saved.bdCardAssetID === 'string' ? saved.bdCardAssetID : ''
         sourceName = typeof saved.sourceName === 'string' ? saved.sourceName : isObj(input?.payload) ? String(input.payload.source_name || '').trim() : ''
         presetOverride = typeof saved.presetOverride === 'string' ? saved.presetOverride : ''
@@ -718,6 +743,7 @@ export function createSiteEditor(deps: SiteDeps) {
       } else {
         strategy = fallbackStrategy
         provenanceDecided = false
+        bodyEdited = false
         sourceName = isObj(input?.payload) ? String(input.payload.source_name || '').trim() : ''
         presetOverride = ''
         articleFooterStates = {}
@@ -753,6 +779,7 @@ export function createSiteEditor(deps: SiteDeps) {
       }
       sourceName = ''
       panel = null
+      bodyEdited = false
       resetMeta('original')
       publish()
     },
@@ -764,6 +791,13 @@ export function createSiteEditor(deps: SiteDeps) {
       provenanceDecided = false
       imported = null
       collapsed = false
+      bodyEdited = false
+      publish()
+    },
+    setBodyEdited(edited: boolean) {
+      const next = !!edited
+      if (bodyEdited === next) return
+      bodyEdited = next
       publish()
     },
     expandImport() {

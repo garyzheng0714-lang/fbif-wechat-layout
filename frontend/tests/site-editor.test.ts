@@ -159,6 +159,59 @@ describe('文章信息', () => {
     expect(siteMetaFromSession({ input: { payload: { paragraphs: [{ runs: [{ text: '作者：' }, { text: '丙' }] }] } } }).author).toBe('丙')
   })
 
+  it('FoodTalks 常规转载优先采用 result.articleMeta.author：不回退宣传语 byline 或账号名，手改作者优先，其他载体不变', () => {
+    // 1. 排版内核返回纯作者姓名：优先采用，压过宣传语 byline
+    expect(
+      siteMetaFromSession({
+        input: { kind: 'blocks', isRepost: true, payload: { byline: '示例公众号宣传语' } },
+        result: { title: '转载标题', siteIsRepost: true, articleMeta: { author: '示例作者' } },
+      }),
+    ).toEqual({ title: '转载标题', author: '示例作者' })
+
+    // 2. 排版内核明确返回空串：不回退宣传语 byline，导入后也不保留默认账号名
+    expect(
+      siteMetaFromSession({
+        input: { kind: 'blocks', isRepost: true, payload: { byline: '示例公众号宣传语' } },
+        result: { title: '无作者转载', siteIsRepost: true, articleMeta: { author: '' } },
+      }),
+    ).toEqual({ title: '无作者转载', author: '' })
+
+    const site = editor()
+    site.inputStarted({ isRepost: true })
+    expect(site.view().meta.author).toBe('FBIF食品饮料创新')
+
+    const withAuthor = {
+      input: { kind: 'blocks', isRepost: true, payload: { byline: '示例公众号宣传语', blocks: [] } },
+      result: { title: '有作者转载', siteIsRepost: true, articleMeta: { author: '示例作者' } },
+    }
+    site.sessionActivated(withAuthor)
+    expect(site.view().meta.author).toBe('示例作者')
+
+    // 新转载明确无作者（articleMeta.author=""）：清空默认账号名，绝不用宣传语 byline 回填
+    site.inputStarted({ isRepost: true })
+    const withoutAuthor = {
+      input: { kind: 'blocks', isRepost: true, payload: { byline: '示例公众号宣传语', blocks: [] } },
+      result: { title: '无作者转载', siteIsRepost: true, articleMeta: { author: '' } },
+    }
+    site.sessionActivated(withoutAuthor)
+    expect(site.view().meta.author).toBe('')
+
+    // 手动改过作者优先：同篇再次激活不被内核结果覆盖
+    site.setAuthor('手改作者')
+    site.sessionActivated(withoutAuthor)
+    expect(site.view().meta.author).toBe('手改作者')
+    site.sessionActivated({ ...withoutAuthor, result: { ...withoutAuthor.result, articleMeta: { author: '示例作者' } } })
+    expect(site.view().meta.author).toBe('手改作者')
+
+    // 未收到显式 articleMeta.author 的其他载体（如 Word / 普通原创）行为保持不变
+    site.inputStarted({ source: 'file' })
+    site.sessionActivated({
+      input: { kind: 'docx', payload: '文档正文' },
+      result: { title: 'Word 稿', authorName: '', summary: '' },
+    })
+    expect(site.view().meta.author).toBe('FBIF食品饮料创新')
+  })
+
   it('链接导语移入摘要，Word 取自己的摘要，Markdown 不带上一篇摘要，同篇重排保留手改', () => {
     const site = editor()
     const blocks = [{ k: 'txt', text: '链接导语' }, { k: 'h', text: '正文' }]
@@ -570,5 +623,21 @@ describe('拖尾多方案自动匹配与文章级隔离（红线 20）', () => {
     expect(site.view().footer?.presetId).toBe('fbif-original')
     site.setStrategy('repost')
     expect(repost).toHaveBeenCalledTimes(1)
+  })
+
+  it('正文轻编辑标记随草稿持久并在恢复后保留，换新稿或清空后重置', () => {
+    const site = editor()
+    expect(site.view().bodyEdited).toBe(false)
+    site.setBodyEdited(true)
+    expect(site.view().bodyEdited).toBe(true)
+    const draft = site.draftState()
+    expect(draft.bodyEdited).toBe(true)
+
+    const reopened = editor()
+    reopened.restored({ closure_state: {}, host_state: { site: draft } })
+    expect(reopened.view().bodyEdited).toBe(true)
+
+    reopened.inputStarted({ source: 'text', title: '新稿' })
+    expect(reopened.view().bodyEdited).toBe(false)
   })
 })

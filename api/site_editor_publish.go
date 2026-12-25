@@ -214,7 +214,7 @@ func siteEditorPublisher(user authUser) siteEditorPublisherInfo {
 
 var (
 	siteHeadingTocIDRe = regexp.MustCompile(`(?is)<(h[23])(\s[^>]*?)?\s+id="mctoc_[^"]*"([^>]*)>`)
-	siteEditorLineRe   = regexp.MustCompile(`(?is)<p[^>]*>\s*(?:<span[^>]*>\s*)*` + regexp.QuoteMeta(reprintEditorPrefix) + `[^<]*(?:</span>\s*)*</p>`)
+	siteEditorLineRe   = regexp.MustCompile(`(?is)<p\b[^>]*>\s*(?:<(?:span|strong|em|b)\b[^>]*>\s*)*责任编辑\s*[：:]\s*(?:</(?:span|strong|em|b)>\s*)*(?:<(?:span|strong|em|b)\b[^>]*>\s*)*[^<]*(?:</(?:span|strong|em|b)>\s*)*</p>\s*$`)
 	siteFooterMarkerRe = regexp.MustCompile(`(?is)<(?:div|section)[^>]*data-block-id=`)
 )
 
@@ -223,7 +223,13 @@ func stripSiteTocAnchors(contentHTML string) string {
 }
 
 func stripReprintEditorLine(contentHTML string) string {
-	return strings.TrimSpace(siteEditorLineRe.ReplaceAllString(contentHTML, ""))
+	contentHTML = strings.TrimSpace(contentHTML)
+	if !strings.Contains(contentHTML, "责任编辑") {
+		return contentHTML
+	}
+	// 只去文末单独的一行。文章中引用的对话、来源和作者署名保持原样。
+	body, footer := splitReprintTransferBodyAndFooter(contentHTML)
+	return siteEditorLineRe.ReplaceAllString(body, "") + footer
 }
 
 func splitSiteBodyAndFooter(contentHTML string) (body, footer string) {
@@ -298,6 +304,7 @@ func buildReprintBaseline(job publishJob) reprintEditBaseline {
 	sourceName := strings.TrimSpace(job.SourceName)
 	sourceType := 1
 	contentHTML := job.ContentHTML
+	var companyIDs []int64
 	catKey := ""
 	if job.ReprintNews != nil {
 		n := job.ReprintNews
@@ -312,6 +319,7 @@ func buildReprintBaseline(job publishJob) reprintEditBaseline {
 		sourceName = strings.TrimSpace(n.SourceName)
 		sourceType = n.SourceType
 		contentHTML = n.Content
+		companyIDs = slices.Clone(n.RelatedCompanyIDs)
 		catKey = siteCategoryKey(n.CategoryIDs)
 	}
 	if catKey == "" {
@@ -329,6 +337,8 @@ func buildReprintBaseline(job publishJob) reprintEditBaseline {
 		SourceName:  sourceName,
 		SourceType:  sourceType,
 		BodyText:    normalizedPlainText(body),
+		FormatHash:  editorFormatHash(body),
+		CompanyIDs:  companyIDs,
 		BodyMedia:   extractImgSrcs(body),
 		FooterHash:  hashShort(footer),
 	}
@@ -402,6 +412,9 @@ func reprintDraftDiffersFromJob(job publishJob, req siteEditorDraftPayload) bool
 	if !slices.Equal(sanitizeEditorTags(req.Tags), base.Tags) {
 		return true
 	}
+	if req.CompanyIDs != nil && !slices.Equal(req.CompanyIDs, base.CompanyIDs) {
+		return true
+	}
 	if req.ProofreadApplied > 0 || req.BlocksRemoved > 0 {
 		return true
 	}
@@ -415,6 +428,7 @@ func reprintDraftDiffersFromJob(job publishJob, req siteEditorDraftPayload) bool
 	body, footer := splitSiteBodyAndFooter(stripReprintEditorLine(req.ContentHTML))
 	if reprintRiskInputChanged(job, req.Title, stripReprintEditorLine(req.ContentHTML)) ||
 		normalizedPlainText(body) != base.BodyText ||
+		editorFormatHash(body) != base.FormatHash ||
 		!slices.Equal(extractImgSrcs(body), base.BodyMedia) ||
 		hashShort(footer) != base.FooterHash {
 		return true
@@ -463,6 +477,9 @@ func articleCheckViewFromJob(job publishJob) articleCheckView {
 	if riskcheck.HasSystemFailure(job.RiskItems) {
 		view.Status = articleCheckFailed
 		view.Error = "AI 校对未完成，请人工核对全文后再决定是否发布。"
+	} else if reprintProofIncomplete(job) {
+		view.Status = articleCheckFailed
+		view.Error = "已检查正文风险，校对复核未完成。请核对下列提示并人工通读全文。"
 	} else if !riskcheck.LevelKnown(job.RiskLevel) && len(fixes) == 0 && len(issues) == 0 && len(notes) == 0 {
 		view.Status = articleCheckOff
 	}
@@ -643,4 +660,4 @@ func (p *publishPipeline) mirrorLocalAssetImages(ctx context.Context, assetPaths
 }
 
 // assembleSiteEditorNews 将编辑提交的标题、摘要、封面、标签、分类、出处、正文重组装为合法的 foodtalks.News
-// （公司库链接、合法标签映射、mctoc 目录均幂等重算；不含「责任编辑」行，避免二次写入叠行）。
+// （公司库链接、合法标签映射、mctoc 目录均幂等重算；不把审核人写进正文）。

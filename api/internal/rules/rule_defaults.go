@@ -210,11 +210,12 @@ func defaultRuleAccounts(now string) map[string]ruleAccount {
 // ft-default v22：转载识别词表，手工导入和自动转载共用。
 // ft-default v23、ft-series v17（2026-12-18）：
 // 退役 FoodTalks 旧版 fbif_footer 页脚内容库，统一进 bottom_blocks 多套拖尾方案并内置「项目推文」与两张 FBIF 二维码素材。
-const currentBuiltinRuleVersion = 23
+// ft-default v24、foodtalks-mp v19（2026-12-25）：恢复投稿行星号，识别新旧拖尾和更多精彩文章。
+const currentBuiltinRuleVersion = 24
 const defaultBuiltinRuleVersion = 16
 const fbifBuiltinRuleVersion = 21
 const ftSeriesSiteBuiltinRuleVersion = 17
-const foodTalksMpBuiltinRuleVersion = 18
+const foodTalksMpBuiltinRuleVersion = 19
 
 func builtinVersionForDefaultRule(id string) int {
 	switch id {
@@ -419,7 +420,7 @@ func defaultFoodTalksSiteRuleBehavior() map[string]any {
 	lists["repost_actions"] = []any{"星标", "关注", "扫码", "扫描", "长按", "订阅", "添加", "加入", "进群", "加群"}
 	lists["repost_targets"] = []any{"公众号", "视频号", "本号", "二维码", "社群", "读者群", "交流群", "微信群", "小助理", "小助手", "客服微信"}
 	lists["repost_captions"] = []any{"获取最新行业资讯", "获取更多资讯", "获取最新资讯", "获取更多内容", "领取资料", "点击下方图片，可直接阅读"}
-	lists["repost_recommendations"] = []any{"视频号推荐内容", "视频号推荐", "往期推荐", "更多精彩内容", "推荐阅读", "往期好文", "每日热文推荐"}
+	lists["repost_recommendations"] = []any{"视频号推荐内容", "视频号推荐", "往期推荐", "更多精彩内容", "推荐阅读", "往期好文", "每日热文推荐", "更多精彩文章"}
 	lists["repost_credits"] = []any{"作者", "撰文", "撰稿", "本文作者为", "本文作者", "原文作者", "文"}
 	lists["repost_sources"] = []any{"资料来源", "数据来源", "参考文献", "参考资料", "参考来源"}
 	lists["repost_rights"] = []any{"版权声明", "版权所有", "未经授权", "未经许可", "如有侵权", "侵权请联系", "不得转载", "图片来源于网络"}

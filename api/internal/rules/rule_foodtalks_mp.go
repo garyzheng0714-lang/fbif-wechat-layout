@@ -41,6 +41,8 @@ func foodTalksMpSectionURL(n int) string {
 	return fmt.Sprintf("/assets/foodtalks-mp/sections/%02d.png", n)
 }
 
+const siteSubmissionPattern = `^(提示\s*[：:]\s*$|[*＊]\s*资讯投稿与商务合作|[*＊]?\s*资讯投稿\s*欢迎点击提交，商务合作请查看|加入微信群\s*$|关注公众号\s*$|点击获取更多全球食品资讯)`
+
 func defaultFoodTalksMpRuleBehavior() map[string]any {
 	beh := defaultFoodTalksSeriesRuleBehavior()
 	params := beh["params"].(map[string]any)
@@ -49,7 +51,7 @@ func defaultFoodTalksMpRuleBehavior() map[string]any {
 	params["credit_line_regex"] = map[string]any{"type": "string", "default": `^(本文来源|来源|出处|出品|作者|撰文|撰稿|文|编辑|责编|责任编辑|微信编辑|新媒体编辑|编者|审核|审校|复核|校对|翻译|编译|采访|设计|视觉|整理|统筹|策划)\s*[：:｜|]\s*\S`}
 	params["site_byline_regex"] = map[string]any{"type": "string", "default": `^本文为(.{1,40}?)原创`}
 	// 项目推文只由 site-article-tail.js 按末尾标题、二维码和标志/链接组合识别。关注标题不能作全文切点。
-	params["site_footer_start_regex"] = map[string]any{"type": "string", "default": `^(提示\s*[：:]\s*$|[*＊]\s*资讯投稿与商务合作|资讯投稿\s*欢迎点击提交，商务合作请查看|加入微信群\s*$|关注公众号\s*$|点击获取更多全球食品资讯)`}
+	params["site_footer_start_regex"] = map[string]any{"type": "string", "default": siteSubmissionPattern}
 	params["site_tip_source_regex"] = map[string]any{"type": "string", "default": `^[*＊]?\s*本文为(.{1,40}?)原创(?:《(.{1,120}?)》)?`}
 	params["own_source_regex"] = map[string]any{"type": "string", "default": `(?i)^foodtalks`}
 	templates := beh["templates"].(map[string]any)

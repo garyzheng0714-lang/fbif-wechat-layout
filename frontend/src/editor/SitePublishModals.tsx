@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { autoUpdate, computePosition, flip, offset, shift, size as sizeMiddleware } from '@floating-ui/dom'
 import {
   Button,
+  Checkbox,
   Drawer,
   Empty,
   EntityTag,
@@ -26,16 +27,68 @@ import {
 import { PublishProgressPanel } from './PublishProgressPanel'
 import type { SiteMeta, SiteStrategy } from './site'
 import {
+  MAX_PUBLISH_COMPANIES,
   MAX_PUBLISH_TAGS,
   isValidRejectNote,
   mergeLockedPublishTags,
+  normalizePublishCompanyKey,
   normalizePublishTagKey,
+  sanitizePublishCompanyIds,
+  sanitizePublishCompanyOptions,
   sanitizePublishTags,
+  type PrecheckResult,
+  type PublishCompanyOption,
   type PublishTagOption,
   type SitePublishController,
 } from './site-publish'
 
-// FoodTalks 编辑器弹窗集合：发布设置与确认弹窗（封面移入/轻点更换与上传、分类/来源/标签库直改 + 带真名头像责任编辑）、自动转载不发弹窗、8 小时内下线弹窗。
+// FoodTalks 编辑器弹窗集合：发布设置与确认弹窗（封面移入/轻点更换与上传、分类/来源/标签库直改 + 带真名头像审核人）、自动转载不发弹窗、8 小时内下线弹窗。
+
+const RISK_INCOMPLETE_RE = /风险检查未完成|AI\s*校对未完成|校对未完成|未经.*自动核对/
+const DEFAULT_RISK_INCOMPLETE_WARNING = '正文风险检查未完成，本次未经自动核对，请人工通读全文后再决定是否发布。'
+
+export function isPrecheckRiskIncomplete(precheck: PrecheckResult | null | undefined): boolean {
+  if (!precheck) return false
+  if (precheck.article_check?.status === 'failed') return true
+  if (precheck.risk_incomplete === true) return true
+  const level = (precheck.risk_level || '').trim()
+  if (level && level !== 'pass' && level !== 'warning' && level !== 'block') return true
+  return (precheck.warnings || []).some(msg => RISK_INCOMPLETE_RE.test(msg))
+}
+
+export function buildPrecheckWarnings(precheck: PrecheckResult | null | undefined): {
+  items: string[]
+  riskIncomplete: boolean
+} {
+  if (!precheck) return { items: [], riskIncomplete: false }
+  const riskIncomplete = isPrecheckRiskIncomplete(precheck)
+  const unresolvedProofread = precheck.unresolved_proofread || 0
+  const items: string[] = []
+  const seen = new Set<string>()
+  let addedIncomplete = false
+
+  const pushUnique = (raw: string) => {
+    const msg = String(raw || '').trim()
+    if (!msg || seen.has(msg)) return
+    if (RISK_INCOMPLETE_RE.test(msg)) {
+      if (addedIncomplete) return
+      addedIncomplete = true
+    }
+    seen.add(msg)
+    items.push(msg)
+  }
+
+  if (unresolvedProofread > 0) {
+    pushUnique(`还有 ${unresolvedProofread} 处 AI 校对错字提醒未改正，确认无误可直接发布`)
+  }
+  for (const w of precheck.warnings || []) {
+    pushUnique(w)
+  }
+  if (riskIncomplete && !addedIncomplete) {
+    pushUnique(precheck.article_check?.error || DEFAULT_RISK_INCOMPLETE_WARNING)
+  }
+  return { items, riskIncomplete }
+}
 
 const FALLBACK_CATEGORIES = [
   { key: '52,58', label: '独家专栏 / 有料', primary_id: 52, ids: [52, 58] },
@@ -154,6 +207,53 @@ function AlertItems({ items }: { items: string[] }) {
         <li key={i}>{item}</li>
       ))}
     </ul>
+  )
+}
+
+function ConfirmChip({
+  label,
+  labelTitle,
+  removeLabel,
+  color = 'neutral',
+  className,
+  onRemove,
+}: {
+  label: string
+  labelTitle?: string
+  removeLabel?: string
+  color?: 'neutral' | 'blue'
+  className?: string
+  onRemove?: () => void
+}) {
+  const closeText = removeLabel ?? `删除${label}`
+  return (
+    <Tag
+      size="sm"
+      color={color}
+      className={['ed-pub-chip', onRemove ? 'ed-pub-chip--closable' : '', className].filter(Boolean).join(' ')}
+    >
+      <span className="ed-pub-chip-label" title={labelTitle ?? label}>
+        {label}
+      </span>
+      {onRemove && (
+        <Button
+          variant="icon"
+          size="xs"
+          icon={<Icons.Close />}
+          className="ed-pub-chip-close lark-tag__close-icon"
+          aria-label={closeText}
+          tooltip={closeText}
+          onMouseDown={event => {
+            event.preventDefault()
+            event.stopPropagation()
+          }}
+          onClick={event => {
+            event.stopPropagation()
+            onRemove()
+          }}
+        />
+      )}
+    </Tag>
   )
 }
 
@@ -340,7 +440,7 @@ function PublishTagEditor({
     }
   }, [mobile])
 
-  // 悬浮定位（Portal 到 body，绝不撑高弹窗或裁切下方责任编辑；手机端优先向上展开并随可视高度变化自动滚入输入框、收紧菜单高度）。
+  // 悬浮定位（Portal 到 body，绝不撑高弹窗或裁切下方审核人；手机端优先向上展开并随可视高度变化自动滚入输入框、收紧菜单高度）。
   useLayoutEffect(() => {
     if (!open) return
     const reference = fieldRef.current
@@ -673,23 +773,13 @@ function PublishTagEditor({
           {tags.map(tag => {
             const isLocked = lockedKeys.has(normalizePublishTagKey(tag))
             return (
-              <Tag
+              <ConfirmChip
                 key={tag}
-                size="sm"
-                closable={!isLocked}
+                label={tag}
+                labelTitle={isLocked ? `${tag}（本文自动附带，不可移除）` : tag}
                 className="ed-pub-tag-chip"
-                title={isLocked ? `${tag}（本文自动附带，不可移除）` : tag}
-                onClose={
-                  isLocked
-                    ? undefined
-                    : e => {
-                        e.stopPropagation()
-                        removeTag(tag)
-                      }
-                }
-              >
-                {tag}
-              </Tag>
+                onRemove={isLocked ? undefined : () => removeTag(tag)}
+              />
             )
           })}
           <Input
@@ -724,6 +814,338 @@ function PublishTagEditor({
   )
 }
 
+function companyActionLabel(opt: PublishCompanyOption, pool: readonly PublishCompanyOption[]): string {
+  const key = normalizePublishCompanyKey(opt.word)
+  const dupWord = pool.filter(item => normalizePublishCompanyKey(item.word) === key).length > 1
+  return dupWord ? opt.name : opt.word
+}
+
+function findModalScroller(el: HTMLElement | null): HTMLElement | null {
+  let node = el?.parentElement ?? null
+  while (node && node !== document.body && node !== document.documentElement) {
+    if (node.classList.contains('lark-drawer__content') || node.classList.contains('lark-modal__body')) {
+      return node
+    }
+    const oy = window.getComputedStyle(node).overflowY
+    if ((oy === 'auto' || oy === 'scroll') && node.scrollHeight > node.clientHeight) {
+      return node
+    }
+    node = node.parentElement
+  }
+  return null
+}
+
+function scrollCompanyIntoScroller(
+  boxEl: HTMLElement | null,
+  anchorEl: HTMLElement | null,
+  behavior: ScrollBehavior = 'smooth',
+) {
+  const scroller = findModalScroller(boxEl)
+  if (!scroller || !boxEl || scroller.scrollHeight <= scroller.clientHeight) return
+  const sRect = scroller.getBoundingClientRect()
+  const aRect = (anchorEl || boxEl).getBoundingClientRect()
+  const bRect = boxEl.getBoundingClientRect()
+  const topPad = 8
+  const bottomPad = 12
+  let delta = 0
+  if (bRect.height <= sRect.height - topPad - bottomPad) {
+    if (bRect.bottom > sRect.bottom - bottomPad) {
+      delta = Math.ceil(bRect.bottom - (sRect.bottom - bottomPad))
+      const maxDelta = Math.max(0, Math.floor(aRect.top - (sRect.top + topPad)))
+      delta = Math.min(delta, maxDelta)
+    } else if (aRect.top < sRect.top + topPad) {
+      delta = -Math.ceil(sRect.top + topPad - aRect.top)
+    }
+  } else {
+    // 窄视窗里展开后整体高于滚动视口时，把标题与列表首部贴到顶部留白处，保证直接看到计数与前 2–4 家候选。
+    delta = Math.round(aRect.top - (sRect.top + topPad))
+  }
+  if (!delta) return
+  const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
+  const targetTop = Math.max(0, Math.min(maxScroll, scroller.scrollTop + delta))
+  if (behavior === 'smooth' && typeof scroller.scrollTo === 'function') {
+    scroller.scrollTo({ top: targetTop, behavior })
+  } else {
+    scroller.scrollTop = targetTop
+  }
+}
+
+function PublishCompanyEditor({
+  options,
+  selectedIds,
+  onChange,
+  open,
+  onOpenChange,
+  pendingReplaceId,
+  onPendingReplaceChange,
+  mobile,
+}: {
+  options: PublishCompanyOption[]
+  selectedIds: number[]
+  onChange: (next: number[]) => void
+  open: boolean
+  onOpenChange: (next: boolean) => void
+  pendingReplaceId: number | null
+  onPendingReplaceChange: (next: number | null) => void
+  mobile: boolean
+}) {
+  const boxRef = useRef<HTMLDivElement>(null)
+  const replaceShelfRef = useRef<HTMLDivElement>(null)
+  const wasOpenRef = useRef(false)
+  const selectedSet = new Set(selectedIds)
+  const selectedOptions = options.filter(opt => selectedSet.has(opt.id))
+  const unselectedCount = Math.max(0, options.length - selectedOptions.length)
+  const atLimit = selectedIds.length >= MAX_PUBLISH_COMPANIES
+  const hasUnselected = unselectedCount > 0
+  const pendingReplaceOption =
+    open && atLimit && pendingReplaceId !== null && !selectedSet.has(pendingReplaceId)
+      ? options.find(opt => opt.id === pendingReplaceId) ?? null
+      : null
+
+  // 首次展开时只滚动所在弹窗/抽屉自身容器，不让整页父级跟滚，确保窄视窗直接看到计数与前几家候选。
+  useEffect(() => {
+    const justOpened = open && !wasOpenRef.current
+    wasOpenRef.current = open
+    if (!justOpened) return
+    const boxEl = boxRef.current
+    if (!boxEl) return
+    const fieldItem = boxEl.closest<HTMLElement>('.ed-pub-companies-item')
+    const reduceMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    scrollCompanyIntoScroller(boxEl, fieldItem, reduceMotion ? 'auto' : 'smooth')
+  }, [open])
+
+  // 替换条在所点行正下方展开时，同样只在弹窗/抽屉容器内微调滚动，保证所点行与替换按钮完整可见且底栏可用。
+  useEffect(() => {
+    if (!pendingReplaceOption) return
+    const shelfEl = replaceShelfRef.current
+    const scroller = findModalScroller(shelfEl)
+    if (!shelfEl || !scroller || scroller.scrollHeight <= scroller.clientHeight) return
+    const entryEl = shelfEl.closest<HTMLElement>('.ed-pub-company-entry') || shelfEl
+    const sRect = scroller.getBoundingClientRect()
+    const eRect = entryEl.getBoundingClientRect()
+    const shRect = shelfEl.getBoundingClientRect()
+    const topPad = 8
+    const bottomPad = 12
+    let delta = 0
+    if (shRect.bottom > sRect.bottom - bottomPad) {
+      delta = Math.ceil(shRect.bottom - (sRect.bottom - bottomPad))
+      const maxDelta = Math.max(0, Math.floor(eRect.top - (sRect.top + topPad)))
+      delta = Math.min(delta, maxDelta)
+    } else if (eRect.top < sRect.top + topPad) {
+      delta = -Math.ceil(sRect.top + topPad - eRect.top)
+    }
+    if (!delta) return
+    const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
+    const targetTop = Math.max(0, Math.min(maxScroll, scroller.scrollTop + delta))
+    const reduceMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (!reduceMotion && typeof scroller.scrollTo === 'function') {
+      scroller.scrollTo({ top: targetTop, behavior: 'smooth' })
+    } else {
+      scroller.scrollTop = targetTop
+    }
+  }, [pendingReplaceOption])
+
+  const toggleOpen = () => {
+    const next = !open
+    onOpenChange(next)
+    if (!next) onPendingReplaceChange(null)
+  }
+
+  const removeSelected = (id: number) => {
+    onChange(selectedIds.filter(item => item !== id))
+    onPendingReplaceChange(null)
+  }
+
+  const handleToggle = (opt: PublishCompanyOption) => {
+    if (selectedSet.has(opt.id)) {
+      removeSelected(opt.id)
+      return
+    }
+    if (atLimit) {
+      onPendingReplaceChange(pendingReplaceOption?.id === opt.id ? null : opt.id)
+      return
+    }
+    onChange([...selectedIds, opt.id])
+    onPendingReplaceChange(null)
+  }
+
+  const handleReplace = (removeId: number, addId: number) => {
+    const next = selectedIds.map(id => (id === removeId ? addId : id))
+    onChange(next)
+    onPendingReplaceChange(null)
+  }
+
+  const handleClearAll = () => {
+    onChange([])
+    onPendingReplaceChange(null)
+  }
+
+  const singleSelected = selectedOptions.length === 1 ? selectedOptions[0] : null
+  const singleSelectedFullName =
+    singleSelected && normalizePublishCompanyKey(singleSelected.name) !== normalizePublishCompanyKey(singleSelected.word)
+      ? singleSelected.name
+      : ''
+
+  const toggleLabel = open
+    ? '收起'
+    : selectedOptions.length === 0
+      ? `共 ${options.length} 家`
+      : unselectedCount > 0
+        ? `另有 ${unselectedCount} 家`
+        : '详情'
+
+  return (
+    <div ref={boxRef} className={open ? 'ed-pub-company-box is-open' : 'ed-pub-company-box'}>
+      <div className="ed-pub-company-trigger">
+        <div className="ed-pub-company-chips">
+          {selectedOptions.map(opt => {
+            const titleParts = [opt.name]
+            if (opt.primary) titleParts.push('文章主体')
+            if (opt.count > 0) titleParts.push(`正文出现 ${opt.count} 次`)
+            return (
+              <ConfirmChip
+                key={opt.id}
+                label={opt.word}
+                labelTitle={titleParts.join('，')}
+                removeLabel={`删除${companyActionLabel(opt, options)}`}
+                color={opt.primary ? 'blue' : 'neutral'}
+                className="ed-pub-company-chip"
+                onRemove={() => removeSelected(opt.id)}
+              />
+            )
+          })}
+          {selectedOptions.length === 0 ? (
+            <span className="ed-pub-company-placeholder">未关联</span>
+          ) : !open && unselectedCount === 0 && singleSelectedFullName ? (
+            <span className="ed-pub-company-more" title={singleSelectedFullName}>
+              {singleSelectedFullName}
+            </span>
+          ) : null}
+        </div>
+        <div className="ed-pub-company-trailing">
+          <span
+            className="ed-pub-company-counter"
+            aria-label={`已选 ${selectedIds.length} 家，最多 ${MAX_PUBLISH_COMPANIES} 家`}
+          >
+            {selectedIds.length}/{MAX_PUBLISH_COMPANIES}
+          </span>
+          <Button
+            size="xs"
+            variant="outlined"
+            icon={open ? <Icons.ChevronUp /> : <Icons.ChevronDown />}
+            iconPosition="end"
+            className="ed-pub-company-toggle"
+            aria-expanded={open}
+            aria-label={open ? '收起关联公司列表' : '展开关联公司列表'}
+            onClick={toggleOpen}
+          >
+            {toggleLabel}
+          </Button>
+        </div>
+      </div>
+
+      {open && (
+        <div className="ed-pub-company-panel">
+          <div className="ed-pub-company-bar">
+            <span className="ed-pub-company-meta">
+              {atLimit && hasUnselected && !pendingReplaceOption
+                ? `共 ${options.length} 家，点其他可替换`
+                : `共 ${options.length} 家`}
+            </span>
+            {selectedIds.length > 0 && (
+              <Button variant="outlined" size="xs" onClick={handleClearAll}>
+                全部取消
+              </Button>
+            )}
+          </div>
+
+          <div className="ed-pub-company-options" role="group" aria-label="可选关联公司">
+            {options.map(opt => {
+              const selected = selectedSet.has(opt.id)
+              const isPending = pendingReplaceOption?.id === opt.id
+              const showFullName = normalizePublishCompanyKey(opt.name) !== normalizePublishCompanyKey(opt.word)
+              const targetLabel = isPending ? companyActionLabel(opt, options) : ''
+              return (
+                <div
+                  key={opt.id}
+                  className={isPending ? 'ed-pub-company-entry is-pending' : 'ed-pub-company-entry'}
+                >
+                  <Checkbox
+                    checked={selected}
+                    className={[
+                      'ed-pub-company-row',
+                      selected ? 'is-selected' : '',
+                      isPending ? 'is-pending' : '',
+                      mobile ? 'ed-pub-company-row--mobile' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                    onChange={() => handleToggle(opt)}
+                  >
+                    <span className={mobile ? 'ed-pub-company-item ed-pub-company-item--mobile' : 'ed-pub-company-item'}>
+                      <span className="ed-pub-company-head-inline">
+                        <span className="ed-pub-company-word" title={opt.word}>
+                          {opt.word}
+                        </span>
+                        {opt.primary && (
+                          <Tag size="xs" color="blue" className="ed-pub-company-primary">
+                            主体
+                          </Tag>
+                        )}
+                      </span>
+                      {showFullName && (
+                        <span className="ed-pub-company-fullname" title={opt.name}>
+                          {opt.name}
+                        </span>
+                      )}
+                      {opt.count > 0 && <span className="ed-pub-company-count">{opt.count} 次</span>}
+                    </span>
+                  </Checkbox>
+                  {isPending && (
+                    <div ref={replaceShelfRef} className="ed-pub-company-replace-shelf">
+                      <div className="ed-pub-company-replace-text" role="status">
+                        已满 {MAX_PUBLISH_COMPANIES} 家，替换一家为 <strong>{targetLabel}</strong>，或先取消
+                      </div>
+                      <div className="ed-pub-company-replace-actions">
+                        {selectedOptions.map(sel => {
+                          const label = companyActionLabel(sel, selectedOptions)
+                          return (
+                            <Button
+                              key={sel.id}
+                              variant="outlined"
+                              size={mobile ? 'sm' : 'xs'}
+                              onClick={() => handleReplace(sel.id, opt.id)}
+                            >
+                              替换 {label}
+                            </Button>
+                          )
+                        })}
+                        <Button
+                          variant="outlined"
+                          size={mobile ? 'sm' : 'xs'}
+                          onClick={() => onPendingReplaceChange(null)}
+                        >
+                          暂不替换
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function PublishConfirmModal({
   publish,
   meta,
@@ -738,6 +1160,8 @@ function PublishConfirmModal({
   const [coverMenuOpen, setCoverMenuOpen] = useState(false)
   const [pickingCover, setPickingCover] = useState(false)
   const [tagPickerOpen, setTagPickerOpen] = useState(false)
+  const [companyPickerOpen, setCompanyPickerOpen] = useState(false)
+  const [companyReplaceId, setCompanyReplaceId] = useState<number | null>(null)
   const [failedCoverUrl, setFailedCoverUrl] = useState('')
   const coverSlotRef = useRef<HTMLDivElement>(null)
   const coverMobileBarRef = useRef<HTMLDivElement>(null)
@@ -769,12 +1193,7 @@ function PublishConfirmModal({
     ...(missingRepostSource && !serverBlockers.some(m => m.includes('来源出处')) ? ['转载文章必须填写来源出处'] : []),
   ]
 
-  const warnings = precheck?.warnings || []
-  const unresolvedProofread = precheck?.unresolved_proofread || 0
-  const warningItems = [
-    ...(unresolvedProofread > 0 ? [`还有 ${unresolvedProofread} 处 AI 校对错字提醒未改正，确认无误可直接发布`] : []),
-    ...warnings,
-  ]
+  const { items: warningItems, riskIncomplete } = buildPrecheckWarnings(precheck)
   const publisher = precheck?.publisher || publish.metaInfo?.publisher || publish.reprint?.publisher
   const canConfirm = liveBlockers.length === 0 && !!publisher?.name && !publish.coverUploading
 
@@ -782,6 +1201,18 @@ function PublishConfirmModal({
   const lockedTags = sanitizePublishTags(publish.lockedPublishTags ?? precheck?.locked_tags ?? [])
   const rawTags = publish.publishTags ?? precheck?.resolved_tags ?? meta.tags
   const tags = mergeLockedPublishTags(lockedTags, rawTags)
+
+  const companyOptions = sanitizePublishCompanyOptions(publish.publishCompanyOptions ?? precheck?.company_options ?? [])
+  const selectedCompanyIds = sanitizePublishCompanyIds(
+    publish.publishCompanyIds ?? precheck?.company_ids ?? [],
+    companyOptions,
+  )
+  const hasPendingCompanyReplace =
+    companyPickerOpen &&
+    companyReplaceId !== null &&
+    selectedCompanyIds.length >= MAX_PUBLISH_COMPANIES &&
+    !selectedCompanyIds.includes(companyReplaceId) &&
+    companyOptions.some(opt => opt.id === companyReplaceId)
 
   const clearHoverTimer = useCallback(() => {
     if (hoverCloseTimerRef.current !== null) {
@@ -811,15 +1242,20 @@ function PublishConfirmModal({
     return () => document.removeEventListener('pointerdown', onPointerDown)
   }, [coverMenuOpen, clearHoverTimer])
 
-  // 子弹层/选图/标签检索打开时，按 Esc 只收起当前子弹层，不误关发布确认主弹窗。
+  // 子弹层/选图/标签检索/公司展开与替换栏打开时，按 Esc 只收起最内层，不误关发布确认主弹窗。
   useEffect(() => {
-    if (!coverMenuOpen && !pickingCover && !tagPickerOpen) return
+    if (!coverMenuOpen && !pickingCover && !tagPickerOpen && !companyPickerOpen && !hasPendingCompanyReplace) return
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return
       event.preventDefault()
       event.stopPropagation()
       if (tagPickerOpen) {
         setTagPickerOpen(false)
+      } else if (hasPendingCompanyReplace) {
+        setCompanyReplaceId(null)
+      } else if (companyPickerOpen) {
+        setCompanyPickerOpen(false)
+        setCompanyReplaceId(null)
       } else if (coverMenuOpen) {
         clearHoverTimer()
         setCoverMenuOpen(false)
@@ -829,7 +1265,7 @@ function PublishConfirmModal({
     }
     document.addEventListener('keydown', onKeyDown, true)
     return () => document.removeEventListener('keydown', onKeyDown, true)
-  }, [coverMenuOpen, pickingCover, tagPickerOpen, clearHoverTimer])
+  }, [coverMenuOpen, pickingCover, tagPickerOpen, companyPickerOpen, hasPendingCompanyReplace, clearHoverTimer])
 
   const handleUploadCover = async (files: File[]) => {
     const file = files[0]
@@ -887,6 +1323,9 @@ function PublishConfirmModal({
   const openCoverPicker = () => {
     clearHoverTimer()
     setCoverMenuOpen(false)
+    setTagPickerOpen(false)
+    setCompanyPickerOpen(false)
+    setCompanyReplaceId(null)
     setPickingCover(true)
   }
 
@@ -1101,7 +1540,27 @@ function PublishConfirmModal({
             </Notice>
           )}
           {warningItems.length > 0 && (
-            <Notice type="warning" className="ed-pub-notice" title="发布前提醒">
+            <Notice
+              type="warning"
+              className="ed-pub-notice"
+              title={
+                riskIncomplete && !publish.publishing ? (
+                  <span className="ed-pub-notice-head">
+                    <span>发布前提醒</span>
+                    <Button
+                      size="xs"
+                      variant="outlined"
+                      disabled={publish.precheckLoading}
+                      onClick={() => void publish.openPublishConfirm(true)}
+                    >
+                      重新检查
+                    </Button>
+                  </span>
+                ) : (
+                  '发布前提醒'
+                )
+              }
+            >
               <AlertItems items={warningItems} />
             </Notice>
           )}
@@ -1138,15 +1597,39 @@ function PublishConfirmModal({
             onChange={next => publish.setPublishTags?.(next)}
             searchTags={publish.searchPublishTags}
             open={tagPickerOpen}
-            onOpenChange={setTagPickerOpen}
+            onOpenChange={next => {
+              setTagPickerOpen(next)
+              if (next) {
+                setCompanyPickerOpen(false)
+                setCompanyReplaceId(null)
+              }
+            }}
             mobile={mobile}
           />
         </FormItem>
+        {companyOptions.length > 0 && (
+          <FormItem label="关联公司" className="ed-pub-companies-item">
+            <PublishCompanyEditor
+              options={companyOptions}
+              selectedIds={selectedCompanyIds}
+              onChange={next => publish.setPublishCompanyIds?.(next)}
+              open={companyPickerOpen}
+              onOpenChange={next => {
+                setCompanyPickerOpen(next)
+                if (next) setTagPickerOpen(false)
+                else setCompanyReplaceId(null)
+              }}
+              pendingReplaceId={companyReplaceId}
+              onPendingReplaceChange={setCompanyReplaceId}
+              mobile={mobile}
+            />
+          </FormItem>
+        )}
       </Form>
 
       <div className="ed-pub-meta">
         <div className="ed-pub-meta-row ed-pub-meta-row--center">
-          <span className="ed-pub-meta-label">责任编辑</span>
+          <span className="ed-pub-meta-label">审核人</span>
           <span className="ed-pub-meta-value">
             {publisher?.name ? (
               <EntityTag name={publisher.name} avatar={publisher.avatar_url} kind="person" size="sm" />

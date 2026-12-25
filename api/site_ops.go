@@ -132,7 +132,7 @@ func reprintReviewEvidence(j publishJob, cfg opsPolicy) reviewEvidence {
 		if ev.problem != "" {
 			ev.problem += "。"
 		}
-		ev.problem += "本站还没配自动转载的责任编辑，请审核人确认并署名"
+		ev.problem += "本站还没配自动转载的审核人，请人工确认"
 	}
 	return ev
 }

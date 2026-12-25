@@ -39,6 +39,8 @@ func (p *publishPipeline) runJob(jobID int64) {
 }
 
 func (p *publishPipeline) runJobContext(ctx context.Context, jobID int64) {
+	var early reprintRiskWork
+	defer early.stop()
 	for {
 		job, err := p.store.ByID(jobID)
 		if err != nil {
@@ -48,7 +50,8 @@ func (p *publishPipeline) runJobContext(ctx context.Context, jobID int64) {
 		if job.retiredOps() || job.terminal() || publishStageStopsWorker(job.Stage) {
 			return
 		}
-		stageErr, pause := p.runJobStage(ctx, job)
+		early.start(ctx, p, job)
+		stageErr, pause := p.runJobStage(ctx, job, &early)
 		if pause {
 			return
 		}
@@ -62,7 +65,7 @@ func (p *publishPipeline) runJobContext(ctx context.Context, jobID int64) {
 	}
 }
 
-func (p *publishPipeline) runJobStage(ctx context.Context, job publishJob) (error, bool) {
+func (p *publishPipeline) runJobStage(ctx context.Context, job publishJob, early *reprintRiskWork) (error, bool) {
 	switch job.Stage {
 	case publishStageCreated:
 		_, swapped, err := p.store.UpdateIf(job.ID, func(current publishJob) bool {
@@ -85,6 +88,10 @@ func (p *publishPipeline) runJobStage(ctx context.Context, job publishJob) (erro
 	case publishStageEnriching:
 		return p.stageEnrich(ctx, job), false
 	case publishStageAssessing, publishStageAssessingReview:
+		if early.matches(job) {
+			return p.recordRiskAssessment(job, <-early.result), false
+		}
+		early.stop()
 		return p.stageAssessRisk(ctx, job), false
 	case publishStageStaging:
 		return p.stageStage(ctx, job), false
@@ -322,6 +329,10 @@ func (p *publishPipeline) stageRender(ctx context.Context, job publishJob) error
 		return current.Stage == publishStageRendering && current.ContentVersion == job.ContentVersion
 	}, func(j *publishJob) {
 		j.ContentHTML = result.HTML
+		if reprintOpsLine.owns(*j) {
+			// 转载稿的作者取自同一次排版识别的署名，公众号页面的 byline 可能是一句宣传语。
+			j.Author = strings.TrimSpace(result.OriginalAuthor)
+		}
 		recordSiteRender(j, result, result.OutputHash)
 		j.RuleSnapshotJSON = ""
 		j.Stage = publishStageMirroring
@@ -434,6 +445,9 @@ func (p *publishPipeline) stageEnrich(ctx context.Context, job publishJob) error
 	}
 	tagged := job
 	tagged.Tags = result.Tags
+	if reprintOpsLine.owns(job) {
+		tagged.CompanyOptions = p.findCompanyOptions(ctx, tagged, result.CompanySubjects, result.CompanyMentions)
+	}
 	linkedHTML, _ := p.applySiteCompanyLinks(ctx, tagged)
 	_, swapped, uerr := p.store.UpdateIf(job.ID, func(current publishJob) bool {
 		return current.Stage == publishStageEnriching && current.ContentVersion == job.ContentVersion
@@ -448,11 +462,12 @@ func (p *publishPipeline) stageEnrich(ctx context.Context, job publishJob) error
 			j.Summary = digest
 		}
 		j.Tags = result.Tags
+		j.CompanyOptions = tagged.CompanyOptions
 		if strings.TrimSpace(linkedHTML) != "" {
 			j.ContentHTML = linkedHTML
 		}
-		if strings.TrimSpace(j.Author) == "" {
-			// 结构化署名（fetching 从页面 meta/var author 直取）优先；AI 从正文
+		if !reprintOpsLine.owns(*j) && strings.TrimSpace(j.Author) == "" {
+			// 普通文章的结构化署名（fetching 从页面 meta/var author 直取）优先；AI 从正文
 			// 识别只做兜底——发布者自己填的字段永远比模型猜的准（M7 用户裁定）。
 			j.Author = result.Author
 		}
@@ -487,7 +502,10 @@ func (p *publishPipeline) checkRisk(ctx context.Context, job publishJob) riskche
 // stageAssessRisk 产出发布风险提示并持久化。模型/解析失败统一 fallback warning，
 // 任务继续到 staging；正文只读，写库时只触碰 Risk* 与 stage 字段。
 func (p *publishPipeline) stageAssessRisk(ctx context.Context, job publishJob) error {
-	result := p.checkRisk(ctx, job)
+	return p.recordRiskAssessment(job, p.checkRisk(ctx, job))
+}
+
+func (p *publishPipeline) recordRiskAssessment(job publishJob, result riskcheck.Assessment) error {
 	nextStage := publishStageStaging
 	if job.Stage == publishStageAssessingReview {
 		nextStage = publishStageAwaitingReview

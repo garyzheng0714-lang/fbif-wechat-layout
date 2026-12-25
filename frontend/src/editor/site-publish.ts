@@ -5,6 +5,7 @@ import { BASE } from '../lib/kernel'
 import type { Json } from '../lib/kernel-bridge'
 import { extractBlocksFromSiteContent } from './channel-handoff'
 import { showFoodTalksCopiedToast } from './CopyActions'
+import { flushInlineEdit } from './SiteBodyEditor'
 import type { CheckCardActions } from './CheckCard'
 import type { EditorController, EditorState, ExternalArticleSnapshot } from './controller'
 import type { CheckFix, CheckIssue, CheckState } from './kernel'
@@ -75,6 +76,68 @@ export function sanitizePublishTags(tags: readonly string[]): string[] {
 /** 合并服务端强制保留的自动标签（如手动 Mote 稿的 Mote莫特）与用户选择的标签，自动标签置前且计入 3 个上限。 */
 export function mergeLockedPublishTags(locked: readonly string[], tags: readonly string[]): string[] {
   return sanitizePublishTags([...locked, ...tags])
+}
+
+export const MAX_PUBLISH_COMPANIES = 3
+
+export interface PublishCompanyOption {
+  id: number
+  name: string
+  word: string
+  count: number
+  primary: boolean
+}
+
+/** 规范化公司词/全称用于对比去重，避免显示词与全称相同时重复展示。 */
+export function normalizePublishCompanyKey(raw: string): string {
+  return String(raw || '')
+    .trim()
+    .replace(/[\s\u3000]+/g, '')
+    .toLowerCase()
+}
+
+/** 整理后端返回的关联公司候选：过滤无效项、按 id 去重并保持后端主角优先顺序。 */
+export function sanitizePublishCompanyOptions(
+  options?: readonly PublishCompanyOption[] | null,
+): PublishCompanyOption[] {
+  if (!Array.isArray(options) || options.length === 0) return []
+  const out: PublishCompanyOption[] = []
+  const seen = new Set<number>()
+  for (const item of options) {
+    if (!item || typeof item.id !== 'number' || !Number.isInteger(item.id) || item.id <= 0) continue
+    if (seen.has(item.id)) continue
+    const name = String(item.name || '').trim()
+    const word = String(item.word || '').trim()
+    if (!name && !word) continue
+    seen.add(item.id)
+    out.push({
+      id: item.id,
+      name: name || word,
+      word: word || name,
+      count: typeof item.count === 'number' && Number.isFinite(item.count) && item.count > 0 ? Math.floor(item.count) : 0,
+      primary: Boolean(item.primary),
+    })
+  }
+  return out
+}
+
+/** 整理选中的关联公司 ID：仅保留当前候选中存在的有效 id、去重并限制最多 3 家。 */
+export function sanitizePublishCompanyIds(
+  ids: readonly number[] | null | undefined,
+  options: readonly PublishCompanyOption[],
+): number[] {
+  if (!Array.isArray(ids) || ids.length === 0 || options.length === 0) return []
+  const validIds = new Set(options.map(opt => opt.id))
+  const out: number[] = []
+  const seen = new Set<number>()
+  for (const raw of ids) {
+    if (typeof raw !== 'number' || !Number.isInteger(raw) || raw <= 0) continue
+    if (!validIds.has(raw) || seen.has(raw)) continue
+    seen.add(raw)
+    out.push(raw)
+    if (out.length >= MAX_PUBLISH_COMPANIES) break
+  }
+  return out
 }
 
 export interface PublisherInfo {
@@ -155,9 +218,12 @@ export interface PrecheckResult {
   blockers: string[]
   warnings: string[]
   risk_level: string
+  risk_incomplete?: boolean
   article_check: ServerArticleCheck
   resolved_tags: string[]
   locked_tags?: string[]
+  company_options?: PublishCompanyOption[]
+  company_ids?: number[]
   unresolved_proofread: number
   publisher: PublisherInfo
   category_label: string
@@ -405,6 +471,12 @@ export interface SitePublishController {
   lockedPublishTags?: string[]
   setPublishTags?: (tags: string[]) => void
   searchPublishTags?: (query: string, signal?: AbortSignal) => Promise<PublishTagOption[]>
+  /** 发布确认窗当前可选的关联公司列表（仅列后端精确匹配的真实可选项，无选项时不占位）。 */
+  publishCompanyOptions?: PublishCompanyOption[] | null
+  /** 发布确认窗当前选中的关联公司 ID（最多 3 家；[] 表示有意清空）。 */
+  publishCompanyIds?: number[] | null
+  /** 修改本次发布的关联公司（只更新局部选择，不触发风险重查，保留至提交或换稿/换版本）。 */
+  setPublishCompanyIds?: (ids: number[]) => void
   canInlineEdit: boolean
   hasBodyEdited: boolean
   hasBlockRisk: boolean
@@ -423,7 +495,7 @@ export interface SitePublishController {
   publishing: boolean
   /** 确认发布提交后的持久反馈（失败说明或需去 FoodTalks 核实的待核对态），避免仅靠短暂 toast 导致盲重试。 */
   publishSubmitOutcome?: PublishSubmitOutcome | null
-  openPublishConfirm: () => Promise<void>
+  openPublishConfirm: (retryRisk?: boolean) => Promise<void>
   closePublishConfirm: () => void
   confirmPublish: () => Promise<void>
   rejectOpen: boolean
@@ -487,6 +559,7 @@ export function useSitePublish({
   // 轻编辑改动统计与撤销栈
   const [undoStack, setUndoStack] = useState<UndoSnapshot[]>([])
   const hasInlineDomEditRef = useRef(false)
+  const restoredBodyEditedRef = useRef(false)
   const [blocksRemoved, setBlocksRemoved] = useState(0)
   const [hasBodyEdited, setHasBodyEdited] = useState(false)
   const [mediaVersion, setMediaVersion] = useState(0)
@@ -499,6 +572,19 @@ export function useSitePublish({
   const [precheck, setPrecheck] = useState<PrecheckResult | null>(null)
   const [confirmTags, setConfirmTags] = useState<string[] | null>(null)
   const [lockedTags, setLockedTags] = useState<string[]>([])
+  const [confirmCompanyOptions, setConfirmCompanyOptions] = useState<PublishCompanyOption[] | null>(null)
+  const [confirmCompanyIds, setConfirmCompanyIds] = useState<number[] | null>(null)
+  const companyOptionsRef = useRef<PublishCompanyOption[]>([])
+  const companyIdsRef = useRef<number[] | null>(null)
+  const companyDirtyRef = useRef(false)
+  const manualCompanyContextRef = useRef<{ epoch: number; mentions?: string[]; subjects?: string[] } | null>(null)
+  const resetCompanySelection = useCallback(() => {
+    companyDirtyRef.current = false
+    companyIdsRef.current = null
+    companyOptionsRef.current = []
+    setConfirmCompanyOptions(null)
+    setConfirmCompanyIds(null)
+  }, [])
   const [publishing, setPublishing] = useState(false)
   const [submitOutcome, setSubmitOutcome] = useState<PublishSubmitOutcome | null>(null)
   const [rejectOpen, setRejectOpen] = useState(false)
@@ -508,6 +594,7 @@ export function useSitePublish({
 
   const [fetchedReprint, setFetchedReprint] = useState<ReprintJobView | null>(null)
   const appliedReprintIdRef = useRef<number | null>(null)
+  const lastReprintVersionKeyRef = useRef('')
   const articleEpochRef = useRef(0)
   const [progress, setProgress] = useState<PublishProgress | null>(null)
   const precheckAbort = useRef<AbortController | null>(null)
@@ -576,10 +663,13 @@ export function useSitePublish({
     coverUploadAbortRef.current = null
     setCoverUploading(false)
     appliedReprintIdRef.current = null
+    lastReprintVersionKeyRef.current = ''
     setConfirmOpen(false)
     setPrecheck(null)
     setConfirmTags(null)
     setLockedTags([])
+    resetCompanySelection()
+    manualCompanyContextRef.current = null
     setSubmitOutcome(null)
     setFetchedReprint(null)
     setReprintLoading(true)
@@ -614,10 +704,12 @@ export function useSitePublish({
     appliedReprintIdRef.current = fetchedReprint.job_id
 
     const job = fetchedReprint
+    lastReprintVersionKeyRef.current = `${job.job_id}:${job.review_version}`
     setReprint(job)
     setReprintFixesDone({})
     setUndoStack([])
     hasInlineDomEditRef.current = false
+    restoredBodyEditedRef.current = false
     setBlocksRemoved(0)
     setHasBodyEdited(false)
 
@@ -645,6 +737,18 @@ export function useSitePublish({
     setMediaVersion(v => v + 1)
     setReprintLoading(false)
   }, [enabled, publishJobId, fetchedReprint, ctl, state.phase, contentRef])
+
+  // 2c. 自动转载单版本切换（如并发编辑返回新 review_version）时清理旧版本公司选择，严禁跨版本带入。
+  const reprintVersionKey = reprint ? `${reprint.job_id}:${reprint.review_version}` : ''
+  useEffect(() => {
+    const prev = lastReprintVersionKeyRef.current
+    if (reprintVersionKey === prev) return
+    lastReprintVersionKeyRef.current = reprintVersionKey
+    if (prev && reprintVersionKey) {
+      resetCompanySelection()
+      setPrecheck(p => (p ? { ...p, company_options: undefined, company_ids: undefined } : p))
+    }
+  }, [reprintVersionKey, resetCompanySelection])
 
   // 3. 手动贴链接模式：策略变化自动联动默认分类（除非用户手动改过分类）
   const siteStrategy = state.site?.strategy ?? 'repost'
@@ -675,6 +779,8 @@ export function useSitePublish({
       setPrecheck(null)
       setConfirmTags(null)
       setLockedTags([])
+      resetCompanySelection()
+      manualCompanyContextRef.current = null
       setSubmitOutcome(null)
       return
     }
@@ -700,6 +806,7 @@ export function useSitePublish({
     }
     if (!articleKey || articleKey === lastManualKeyRef.current) return
     articleEpochRef.current++
+    const enrichEpoch = articleEpochRef.current
     resetProgress()
     coverOpSeqRef.current++
     coverUploadAbortRef.current?.abort()
@@ -717,12 +824,16 @@ export function useSitePublish({
     setPrecheck(null)
     setConfirmTags(null)
     setLockedTags([])
+    resetCompanySelection()
+    manualCompanyContextRef.current = null
     setSubmitOutcome(null)
     setManualPublished(null)
+    const restoredEdited = state.site?.bodyEdited === true
     setUndoStack([])
-    hasInlineDomEditRef.current = false
+    hasInlineDomEditRef.current = restoredEdited
+    restoredBodyEditedRef.current = restoredEdited
     setBlocksRemoved(0)
-    setHasBodyEdited(false)
+    setHasBodyEdited(restoredEdited)
     categoryDirtyRef.current = false
     coverDirtyRef.current = false
     sourceDirtyRef.current = false
@@ -769,9 +880,22 @@ export function useSitePublish({
             candidate_images: bodyImgs,
           }),
         })
-        if (!res.ok || seq !== enrichSeqRef.current || abortController?.signal.aborted) return
+        if (!res.ok || seq !== enrichSeqRef.current || abortController?.signal.aborted || enrichEpoch !== articleEpochRef.current) return
         const enriched = await res.json()
-        if (seq !== enrichSeqRef.current || abortController?.signal.aborted) return
+        if (seq !== enrichSeqRef.current || abortController?.signal.aborted || enrichEpoch !== articleEpochRef.current) return
+        const hasCompanyMentions = Array.isArray(enriched.company_mentions)
+        const hasCompanySubjects = Array.isArray(enriched.company_subjects)
+        if (hasCompanyMentions || hasCompanySubjects) {
+          manualCompanyContextRef.current = {
+            epoch: enrichEpoch,
+            ...(hasCompanyMentions
+              ? { mentions: (enriched.company_mentions as unknown[]).filter((item): item is string => typeof item === 'string') }
+              : {}),
+            ...(hasCompanySubjects
+              ? { subjects: (enriched.company_subjects as unknown[]).filter((item): item is string => typeof item === 'string') }
+              : {}),
+          }
+        }
         const site = ctl.site()
         if (!coverDirtyRef.current && enriched.cover_url) setCoverUrlState(String(enriched.cover_url))
         if (!sourceDirtyRef.current && enriched.source_name) setSourceNameState(String(enriched.source_name))
@@ -894,6 +1018,14 @@ export function useSitePublish({
     [ctl, lockedTags],
   )
 
+  const setPublishCompanyIds = useCallback((next: number[]) => {
+    const cleaned = sanitizePublishCompanyIds(next, companyOptionsRef.current)
+    companyDirtyRef.current = true
+    companyIdsRef.current = cleaned
+    setConfirmCompanyIds(cleaned)
+    setPrecheck(prev => (prev ? { ...prev, company_ids: cleaned } : prev))
+  }, [])
+
   const searchPublishTags = useCallback(async (query: string, signal?: AbortSignal): Promise<PublishTagOption[]> => {
     const q = query.trim()
     const suffix = q ? `?q=${encodeURIComponent(q)}` : ''
@@ -916,6 +1048,15 @@ export function useSitePublish({
     return out
   }, [])
 
+  // 4b. 草稿恢复（session-restore）晚于 articleId 初始化时，补同步已持久化的正文轻编辑标记
+  const siteRestoredBodyEdited = state.site?.bodyEdited === true
+  useEffect(() => {
+    if (!enabled || publishJobId !== null || !hasArticle || !siteRestoredBodyEdited) return
+    restoredBodyEditedRef.current = true
+    hasInlineDomEditRef.current = true
+    setHasBodyEdited(true)
+  }, [enabled, publishJobId, hasArticle, siteRestoredBodyEdited])
+
   // 6. 轻编辑撤销栈
   const recordInlineEdit = useCallback((prevHtml: string, kind: 'text' | 'delete') => {
     hasInlineDomEditRef.current = true
@@ -925,15 +1066,21 @@ export function useSitePublish({
       setMediaVersion(v => v + 1)
     }
     setHasBodyEdited(true)
-  }, [])
+    if (publishJobId === null) ctl?.site()?.setBodyEdited?.(true)
+  }, [ctl, publishJobId])
 
   const undoInlineEdit = useCallback(() => {
     if (!undoStack.length || !contentRef.current) return false
     const last = undoStack[undoStack.length - 1]
     contentRef.current.innerHTML = last.html
     const nextStack = undoStack.slice(0, -1)
-    hasInlineDomEditRef.current = nextStack.some(item => item.kind === 'text' || item.kind === 'delete')
+    const stillEdited = restoredBodyEditedRef.current || nextStack.some(item => item.kind === 'text' || item.kind === 'delete')
+    hasInlineDomEditRef.current = stillEdited
     setUndoStack(nextStack)
+    if (!stillEdited && !nextStack.length) {
+      setHasBodyEdited(false)
+      if (publishJobId === null) ctl?.site()?.setBodyEdited?.(false)
+    }
     if (last.kind === 'delete') {
       setBlocksRemoved(n => Math.max(0, n - 1))
       setMediaVersion(v => v + 1)
@@ -947,7 +1094,7 @@ export function useSitePublish({
     }
     toast('已撤销上次修改', 'success')
     return true
-  }, [undoStack, contentRef, toast])
+  }, [undoStack, contentRef, toast, ctl, publishJobId])
 
   // 全局 Cmd/Ctrl+Z 撤销（不在输入框或行内输入中时触发）
   useEffect(() => {
@@ -1088,9 +1235,16 @@ export function useSitePublish({
   // 8. 组装当前待提交的草稿载荷
   const buildDraftPayload = useCallback(
     (confirmed = false) => {
+      flushInlineEdit(contentRef.current)
       const meta = state.site?.meta
       const sourceType = (state.site?.strategy ?? 'repost') === 'original' ? 0 : 1
       const proofreadApplied = Object.keys(reprintFixesDone).length
+      const manualCompanyCtx =
+        !reprint && manualCompanyContextRef.current?.epoch === articleEpochRef.current
+          ? manualCompanyContextRef.current
+          : null
+      const explicitCompanyIds =
+        companyDirtyRef.current && companyIdsRef.current !== null ? companyIdsRef.current.slice() : undefined
       return {
         review_version: reprint?.review_version || '',
         title: (meta?.title || state.chrome?.title || '').trim(),
@@ -1106,28 +1260,39 @@ export function useSitePublish({
         proofread_applied: proofreadApplied,
         blocks_removed: blocksRemoved,
         confirmed,
+        ...(explicitCompanyIds !== undefined ? { company_ids: explicitCompanyIds } : {}),
+        ...(manualCompanyCtx?.mentions !== undefined ? { company_mentions: manualCompanyCtx.mentions.slice() } : {}),
+        ...(manualCompanyCtx?.subjects !== undefined ? { company_subjects: manualCompanyCtx.subjects.slice() } : {}),
       }
     },
     [state.site, state.chrome?.title, reprint, reprintFixesDone, coverUrl, confirmTags, sourceName, categoryKey, contentRef, blocksRemoved, ctl],
   )
 
   // 9. 发布前预检 → 二次确认弹窗
-  const openPublishConfirm = useCallback(async () => {
+  const openPublishConfirm = useCallback(async (retryRisk?: boolean) => {
     if (!enabled || precheckAbort.current) return
     if (submitEpoch.current !== null || submitOutcome?.kind === 'reconciliation') {
       setConfirmOpen(true)
       return
     }
+    const forceRetryRisk = retryRisk === true
+    const epoch = articleEpochRef.current
+    const versionKeyAtStart = reprint ? `${reprint.job_id}:${reprint.review_version}` : ''
     const controller = new AbortController()
     precheckAbort.current = controller
-    const active = () => precheckAbort.current === controller
+    const active = () =>
+      precheckAbort.current === controller &&
+      epoch === articleEpochRef.current &&
+      (!versionKeyAtStart || lastReprintVersionKeyRef.current === versionKeyAtStart)
     setConfirmOpen(true)
     setPrecheck(null)
     setProgress({ start: Date.now(), steps: [] })
     setPrecheckLoading(true)
     try {
       const url = reprint ? `${BASE}api/foodtalks/reprints/${reprint.job_id}/precheck` : `${BASE}api/foodtalks/manual/precheck`
-      const { ok, data } = await postPublishRequest(url, buildDraftPayload(), step => {
+      const basePayload = buildDraftPayload()
+      const payload = forceRetryRisk ? { ...basePayload, retry_risk: true } : basePayload
+      const { ok, data } = await postPublishRequest(url, payload, step => {
         if (active()) recordStep(step)
       }, controller.signal)
       if (!active()) return
@@ -1136,7 +1301,21 @@ export function useSitePublish({
       }
       const result = data as PrecheckResult
       const nextLocked = sanitizePublishTags(result.locked_tags || [])
-      setPrecheck(result)
+      const nextCompanyOptions = sanitizePublishCompanyOptions(result.company_options)
+      const nextCompanyIds =
+        companyDirtyRef.current && companyIdsRef.current !== null
+          ? sanitizePublishCompanyIds(companyIdsRef.current, nextCompanyOptions)
+          : sanitizePublishCompanyIds(result.company_ids, nextCompanyOptions)
+      companyOptionsRef.current = nextCompanyOptions
+      companyIdsRef.current = nextCompanyIds
+      setConfirmCompanyOptions(nextCompanyOptions)
+      setConfirmCompanyIds(nextCompanyIds)
+      const hasCompanyPayload = result.company_options !== undefined || result.company_ids !== undefined
+      setPrecheck(
+        hasCompanyPayload
+          ? { ...result, company_options: nextCompanyOptions, company_ids: nextCompanyIds }
+          : result,
+      )
       setLockedTags(nextLocked)
       setConfirmTags(Array.isArray(result.resolved_tags) ? mergeLockedPublishTags(nextLocked, result.resolved_tags) : null)
       setSubmitOutcome(null)
@@ -1167,7 +1346,15 @@ export function useSitePublish({
       if (epoch !== articleEpochRef.current) return
       if (!data || (ok && data.stage !== 'published')) throw new Error('未收到发布结果')
       if (!ok) {
-        if (data?.job && reprint) setReprint(data.job as ReprintJobView)
+        if (data?.job && reprint) {
+          const nextJob = data.job as ReprintJobView
+          if (nextJob.job_id !== reprint.job_id || nextJob.review_version !== reprint.review_version) {
+            lastReprintVersionKeyRef.current = `${nextJob.job_id}:${nextJob.review_version}`
+            resetCompanySelection()
+            setPrecheck(prev => (prev ? { ...prev, company_options: undefined, company_ids: undefined } : prev))
+          }
+          setReprint(nextJob)
+        }
         const stage =
           typeof data?.stage === 'string'
             ? data.stage
@@ -1227,7 +1414,7 @@ export function useSitePublish({
         setPublishing(false)
       }
     }
-  }, [enabled, precheck, submitOutcome?.kind, reprint, buildDraftPayload, toast, recordStep])
+  }, [enabled, precheck, submitOutcome?.kind, reprint, buildDraftPayload, toast, recordStep, resetCompanySelection])
 
   // 10b. 标为不发（自动转载待审单，提交后后端原子落盘并原位刷新飞书原卡）
   const confirmReject = useCallback(
@@ -1338,16 +1525,14 @@ export function useSitePublish({
     const provide = (): ExternalArticleSnapshot => {
       const cur = transferRef.current
       const isReprintMode = publishJobId !== null
-      const activeEditing = contentRef.current?.querySelector<HTMLElement>('.ed-inline-editing')
-      if (activeEditing) activeEditing.blur()
+      flushInlineEdit(contentRef.current)
       const hasInlineDomEdit = hasInlineDomEditRef.current || cur.undoStack.some(item => item.kind === 'text' || item.kind === 'delete')
       return {
         isReprintMode,
         hasBodyEdited: hasInlineDomEdit,
         buildInput: () => {
           const contentEl = contentRef.current
-          const editingNow = contentEl?.querySelector<HTMLElement>('.ed-inline-editing')
-          if (editingNow) editingNow.blur()
+          flushInlineEdit(contentEl)
           const editedNow = hasInlineDomEditRef.current || cur.undoStack.some(item => item.kind === 'text' || item.kind === 'delete')
 
           if (isReprintMode) {
@@ -1413,7 +1598,10 @@ export function useSitePublish({
           const prevInput = session?.input
           const prevPayload = prevInput?.payload && typeof prevInput.payload === 'object' ? prevInput.payload : null
           const title = (cur.siteMeta?.title || cur.chromeTitle || prevInput?.title || '').trim()
-          const author = (cur.siteMeta?.author || prevPayload?.byline || '').trim()
+          const hasExplicitSiteAuthor =
+            typeof session?.result?.articleMeta?.author === 'string' ||
+            typeof session?.articleMeta?.author === 'string'
+          const author = (cur.siteMeta?.author || (hasExplicitSiteAuthor ? '' : prevPayload?.byline) || '').trim()
           const srcName = (cur.sourceName || prevPayload?.source_name || '').trim()
           const sourceUrl = ctl.currentArticleUrl() || (typeof prevPayload?.source === 'string' ? prevPayload.source : '')
           const strategy = cur.siteStrategy
@@ -1455,10 +1643,9 @@ export function useSitePublish({
   // 13. 复制正文（自动转载或有原地轻编辑改动时直接从实时 DOM 节点读取，保留改动且不重解析全文）
   const copyCurrentRich = useCallback(async () => {
     if (!ctl) return
-    if (reprint || hasBodyEdited) {
-      const contentEl = contentRef.current
-      const activeEditing = contentEl?.querySelector<HTMLElement>('.ed-inline-editing')
-      if (activeEditing) activeEditing.blur()
+    const contentEl = contentRef.current
+    flushInlineEdit(contentEl)
+    if (reprint || hasBodyEdited || hasInlineDomEditRef.current) {
       const ok = await ctl.copyRichHtml(contentEl ?? '')
       if (ok) showFoodTalksCopiedToast()
       else toast('复制失败，请手动选中复制', 'error')
@@ -1525,6 +1712,9 @@ export function useSitePublish({
     lockedPublishTags: lockedTags,
     setPublishTags,
     searchPublishTags,
+    publishCompanyOptions: confirmCompanyOptions,
+    publishCompanyIds: confirmCompanyIds,
+    setPublishCompanyIds,
     canInlineEdit,
     hasBodyEdited,
     hasBlockRisk,

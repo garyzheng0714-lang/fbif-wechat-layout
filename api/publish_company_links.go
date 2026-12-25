@@ -3,12 +3,12 @@ package main
 // publish_company_links.go — 正文公司库自动关联（2026-08-17 用户裁定；规则来源
 // 飞书《FoodTalks 网站排版规范（新）》step2-(5) 公司库链接）：
 //
-//	1. 候选词：AI 预填 job.Tags 里的内容词（AI 只打「文章主体的品牌/公司名 + 品类词」，
-//	   与规范「只有文章主体添加公司库」口径重合；栏目黑名单词先剔除）。
+//	1. 自动转载和编辑器直发预选报道主体，其他出现至少两次的品牌供编辑选择。
+//	   其余文章按 AI 内容标签筛选，先去掉栏目词。
 //	2. 检索：GET /company/companies/search（前台公开接口，2026-08-17 生产实测字段
 //	   id/cnName/shortCnName/urlCode；文档记载的 /company/admin/companies/page 对
 //	   服务账号 Access denied）。
-//	3. 匹配：候选词与 cnName（全称）或 shortCnName（官方简称表，逗号分隔）规范化等值。
+//	3. 匹配：候选词与 cnName（全称）、官方中英文简称、英文名或有归属的品牌规范化等值。
 //	   多条命中优先 cnName 含「中国」的境内主体（规范：国内场景优先中国子公司）；
 //	   仍歧义则放弃该词（宁缺勿错——规范要求无法判断时交人工确认）。
 //	4. 注入：正文中该词首次出现处包 mc-company-link（新窗口，形态对齐 CMS「小工具箱」
@@ -39,7 +39,7 @@ type siteCompanyMatch struct {
 }
 
 // publishSiteMaxCompanyLinks 每篇最多关联公司数。规范无硬上限，但要求「只加文章主体」；
-// 候选来自 AI 标签（≤3），再设一道防线防异常输入。
+// 人工替换和自动预选都遵守这个上限。
 const publishSiteMaxCompanyLinks = 3
 
 // splitFoodTalksShortNames 拆简称表：官方数据以英文逗号为主，容错中文逗号/顿号。
@@ -121,27 +121,11 @@ func matchFoodTalksCompany(records []foodtalks.Company, word string) *foodtalks.
 		}
 	}
 	if len(hits) == 0 {
-		// 标签「比优特 / 百事」对全称「比优特超市 / 百事中国」：仍只收检索结果里
-		// 以该词开头且仅此一家的记录，避免「茶」命中「茶百道」。
+		// 只兼容公司库中既有的两类完整名称，不按任意前缀猜归属。
 		for _, r := range records {
-			if strings.TrimSpace(r.URLCode) == "" || r.ID <= 0 {
-				continue
-			}
 			cn := foodtalks.NormalizeSourceName(r.CnName)
-			if cn == norm || strings.HasPrefix(cn, norm) {
+			if r.ID > 0 && strings.TrimSpace(r.URLCode) != "" && (cn == norm+"中国" || cn == norm+"超市") {
 				hits = append(hits, r)
-			}
-		}
-		if len(hits) > 1 {
-			var prefixed []foodtalks.Company
-			for _, h := range hits {
-				if strings.HasPrefix(foodtalks.NormalizeSourceName(h.CnName), norm) &&
-					foodtalks.NormalizeSourceName(h.CnName) != norm {
-					prefixed = append(prefixed, h)
-				}
-			}
-			if len(prefixed) > 0 {
-				hits = prefixed
 			}
 		}
 	}
@@ -149,11 +133,18 @@ func matchFoodTalksCompany(records []foodtalks.Company, word string) *foodtalks.
 }
 
 func companyNameEqualsWord(r foodtalks.Company, norm string) bool {
-	if foodtalks.NormalizeSourceName(r.CnName) == norm {
+	if foodtalks.NormalizeSourceName(r.CnName) == norm || foodtalks.NormalizeSourceName(r.EnName) == norm {
 		return true
 	}
-	for _, s := range splitFoodTalksShortNames(r.ShortCnName) {
-		if foodtalks.NormalizeSourceName(s) == norm {
+	for _, raw := range []string{r.ShortCnName, r.ShortEnName} {
+		for _, s := range splitFoodTalksShortNames(raw) {
+			if foodtalks.NormalizeSourceName(s) == norm {
+				return true
+			}
+		}
+	}
+	for _, b := range r.Brands {
+		if b.CompanyID == r.ID && foodtalks.NormalizeSourceName(b.Name) == norm {
 			return true
 		}
 	}
@@ -181,6 +172,9 @@ func pickUniqueCompanyHit(hits []foodtalks.Company) *foodtalks.Company {
 // siteCompanyMatchesFor 解析本篇应关联的公司：AI 标签逐词检索并精确匹配。
 // 任何一步失败只记 WARN 并继续下一个词。
 func (p *publishPipeline) siteCompanyMatchesFor(ctx context.Context, job publishJob) []siteCompanyMatch {
+	if job.CompanyOptions != nil {
+		return selectedCompanyMatches(job.CompanyOptions, nil)
+	}
 	if !p.hasSiteAPI(job) {
 		return nil
 	}
@@ -234,24 +228,18 @@ func (p *publishPipeline) siteCompanyMatchesFor(ctx context.Context, job publish
 func (p *publishPipeline) applySiteCompanyLinks(ctx context.Context, job publishJob) (string, []int64) {
 	job.ContentHTML = stripCompanyLinks(job.ContentHTML)
 	matches := p.siteCompanyMatchesFor(ctx, job)
-	ids := make([]int64, 0, len(matches))
-	for _, m := range matches {
-		ids = append(ids, m.Company.ID)
-	}
-	return injectCompanyLinks(job.ContentHTML, publishJobFrontURL(job), matches), ids
+	return injectCompanyLinks(job.ContentHTML, publishJobFrontURL(job), matches), companyMatchIDs(matches)
 }
 
 // companyLinkRe 只认 companyLinkHTML 写出的链（类名打头），编辑在 CMS 里加的别的链不碰。
 var companyLinkRe = regexp.MustCompile(`<a class="mc-company-link" [^>]*>([^<]*)</a>`)
 
-// stripCompanyLinks 还原成没链过的正文：链里的字是 html.EscapeString(锚文字)，锚文字当初就是原文那几个字。
+// 取消关联只拆掉外层链接。原文中的 &amp;、&lt; 等仍要以转义后的文字写回 HTML。
 func stripCompanyLinks(contentHTML string) string {
 	if !strings.Contains(contentHTML, "mc-company-link") {
 		return contentHTML
 	}
-	return companyLinkRe.ReplaceAllStringFunc(contentHTML, func(a string) string {
-		return html.UnescapeString(companyLinkRe.FindStringSubmatch(a)[1])
-	})
+	return companyLinkRe.ReplaceAllString(contentHTML, "$1")
 }
 
 // publishSiteCompanyLinkForbiddenTags 注入禁区：这些元素内的文本不加公司链接
@@ -283,6 +271,11 @@ func injectOneCompanyLink(contentHTML, frontURL string, m siteCompanyMatch) stri
 	forbiddenDepth := 0
 	i, n := 0, len(contentHTML)
 	injected := false
+	pattern := companyWordPattern(anchor)
+	// 公司库和计数用纯文本，编辑器里的品牌名却可能已经转义。
+	if escaped := html.EscapeString(anchor); escaped != anchor {
+		pattern = regexp.MustCompile("(?i)" + regexp.QuoteMeta(escaped) + "|" + regexp.QuoteMeta(anchor))
+	}
 	for i < n {
 		if contentHTML[i] == '<' {
 			end := strings.IndexByte(contentHTML[i:], '>')
@@ -317,11 +310,15 @@ func injectOneCompanyLink(contentHTML, frontURL string, m siteCompanyMatch) stri
 			i += next
 		}
 		if !injected && forbiddenDepth == 0 {
-			if idx := strings.Index(text, anchor); idx >= 0 {
-				b.WriteString(text[:idx])
+			companyWordPositions(text, pattern, func(start, end int) bool {
+				m.Anchor = html.UnescapeString(text[start:end])
+				b.WriteString(text[:start])
 				b.WriteString(companyLinkHTML(frontURL, m))
-				b.WriteString(text[idx+len(anchor):])
+				b.WriteString(text[end:])
 				injected = true
+				return false
+			})
+			if injected {
 				continue
 			}
 		}

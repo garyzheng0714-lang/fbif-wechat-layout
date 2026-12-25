@@ -115,10 +115,14 @@ type publishJob struct {
 	CheckRetryAt string `json:"check_retry_at,omitempty"`
 	// 最新一次草稿进站写入的正文（含站内链接和目录），恢复前据此识别后台手改。
 	DraftContentHash string `json:"draft_content_hash,omitempty"`
+	// 空数组代表已核实没有候选，旧稿缺字段才按标签回查。
+	CompanyOptions []siteCompanyOption `json:"company_options,omitzero"`
 	// 自动转载发卡时定稿。来源编号与 FoodTalks 图床转存映射在审核后获取，不改 ReprintNews、不参与正文版本。
 	ReprintNews      *foodtalks.News   `json:"reprint_news,omitempty"`
 	ReprintSourceID  int64             `json:"reprint_source_id,omitempty"`
 	ReprintSiteMedia map[string]string `json:"reprint_site_media,omitempty"`
+	// 首次确认发布才有的进站时间，不改动已签名的 ReprintNews。旧已发稿仍沿用原值。
+	ReprintSitePublishTime string `json:"reprint_site_publish_time,omitempty"`
 	// WaitingFoodTalksCredential 这次落 failed 是 FoodTalks 不认凭证（请求没进到业务，站上没动）：
 	// 凭证好了（重启或鉴权结论翻回有效）自己接着做，不等人点重试（publish_foodtalks_credential_wait.go）。
 	WaitingFoodTalksCredential bool `json:"waiting_foodtalks_credential,omitempty"`
@@ -215,6 +219,8 @@ type reprintEditBaseline struct {
 	SourceName  string   `json:"source_name,omitempty"`
 	SourceType  int      `json:"source_type,omitempty"`
 	BodyText    string   `json:"body_text,omitempty"`
+	FormatHash  string   `json:"format_hash,omitempty"`
+	CompanyIDs  []int64  `json:"company_ids,omitempty"`
 	BodyMedia   []string `json:"body_media,omitempty"`
 	FooterHash  string   `json:"footer_hash,omitempty"`
 }

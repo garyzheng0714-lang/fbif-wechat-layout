@@ -331,7 +331,11 @@ func TestOpsReprintApprovalWritesOnlyAfterReview(t *testing.T) {
 		t.Fatal(done.Stage, done.Error, out.toastContent)
 	}
 	log.check(t, 3, 4)
-	want := applyReprintSiteMedia(foodtalks.News{Content: withReprintEditorLine(j.ReprintNews.Content, "张三")}, done.ReprintSiteMedia).Content
+	wantTime := foodtalks.PublishTime(done.ReviewedAt, time.Time{})
+	if j.ReprintNews.PublishTime != "" || len(log.news) != 2 || log.news[0].PublishTime != wantTime || log.news[1].PublishTime != wantTime || publishReviewCardVersion(done) != publishReviewCardVersion(j) {
+		t.Fatal("待审稿不能预填抓取时间，隐藏稿和公开稿共用后台确认时间，冻结版本不变")
+	}
+	want := applyReprintSiteMedia(foodtalks.News{Content: j.ReprintNews.Content}, done.ReprintSiteMedia).Content
 	if !slices.Equal(log.writes, []string{"POST /basic/admin/tag/by-name", "POST " + foodtalks.NewsPath, "PUT " + foodtalks.NewsPath}) || log.news[0].Content != want || log.news[1].Content != want || log.news[0].SourceID != 99001 || log.news[1].SourceID != 99001 {
 		t.Fatalf("进站顺序、署名或正文变化 %v", log.writes)
 	}

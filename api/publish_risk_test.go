@@ -22,6 +22,15 @@ func TestPublishRiskPromptStillCoversComplianceFamily(t *testing.T) {
 	}
 }
 
+func TestPublishRiskPromptChecksPriceAndListConsistency(t *testing.T) {
+	prompt := publishRiskSystemPrompt()
+	for _, want := range []string{"同价", "同一层级", "分类可能重叠"} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("稿内数字核对缺少 %q", want)
+		}
+	}
+}
+
 func TestPublishRiskStagePersistsAssessmentWithoutChangingContent(t *testing.T) {
 	env := newPublishTestEnv(t)
 	env.pipeline.assessRisk = func(context.Context, publishJob) (riskcheck.Assessment, error) {

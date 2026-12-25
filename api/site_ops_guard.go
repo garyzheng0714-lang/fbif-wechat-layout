@@ -199,7 +199,7 @@ func (p *publishPipeline) reprintReleaseProblem(j publishJob) string {
 	case j.Retried || !withinAutoPublishAge(j.CreatedAt, pipelineNow(p)):
 		return "稿件重试过或已超过 24 小时，请人工确认"
 	case cfg.editor == "" || cfg.editor != j.systemEditor():
-		return "本站责任编辑未配置或已变更，请人工确认"
+		return "本站审核人未配置或已变更，请人工确认"
 	}
 	if why := reprintSourceProblem(j); why != "" {
 		return why

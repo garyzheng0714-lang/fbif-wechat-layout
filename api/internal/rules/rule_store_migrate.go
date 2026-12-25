@@ -264,15 +264,18 @@ func normalizeRuleStoreDocument(doc ruleStoreDocumentV2) ruleStoreDocumentV2 {
 			steps := 1
 			// 只有上一版仍在生效的内置规则才原样迁移运营定制。更旧的内置规则
 			// 早已被旧服务在内存中替换，不能让磁盘上的旧开关、图宽和识别规则复活。
-			if (id == foodTalksSiteDefaultRulePresetID && def.BuiltinVersion == 23) || (id == foodTalksSeriesSiteDefaultRulePresetID && def.BuiltinVersion == 17) {
-				if existing.BuiltinVersion == def.BuiltinVersion-1 {
+			switch {
+			case id == foodTalksSiteDefaultRulePresetID && def.BuiltinVersion == 24 && existing.BuiltinVersion >= 22,
+				id == foodTalksSeriesSiteDefaultRulePresetID && def.BuiltinVersion == 17 && existing.BuiltinVersion == 16,
+				id == foodTalksMpDefaultRulePresetID && def.BuiltinVersion == 19 && existing.BuiltinVersion == 18:
+				if id == foodTalksSiteDefaultRulePresetID && existing.BuiltinVersion == 22 {
 					existing.SiteFooterMigrated = false
-					existing.BuiltinVersion = def.BuiltinVersion
-					def = existing
-				} else {
-					// 旧页面已经拿到内存升级后的修订号，规则和账号绑定都要跳过它。
-					steps++
 				}
+				existing.BuiltinVersion = def.BuiltinVersion
+				def = existing
+			case id == foodTalksSiteDefaultRulePresetID || id == foodTalksSeriesSiteDefaultRulePresetID:
+				// 旧页面已经拿到内存升级后的修订号，规则和账号绑定都要跳过它。
+				steps++
 			}
 			upgradeVersion := latestRuleVersion(def)
 			upgradeVersion.Config = cloneRuleMap(upgradeVersion.Config)
@@ -303,6 +306,9 @@ func normalizeRuleStoreDocument(doc ruleStoreDocumentV2) ruleStoreDocumentV2 {
 				upgradeSiteFooter(v.Config, raw)
 			}
 			v.Behavior = mergeRuleBehavior(rule.BaselineID, v.Behavior)
+			if builtinRevisionSteps[id] > 0 && i == len(rule.Versions)-1 {
+				upgradeSubmissionFooter(id, v)
+			}
 		}
 		if rule.BaselineID == foodTalksSiteDefaultRulePresetID {
 			rule.SiteFooterMigrated = true

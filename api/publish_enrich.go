@@ -31,13 +31,15 @@ import (
 
 // publishEnrichment enriching 阶段的产出（AI 或规则兜底）。
 type publishEnrichment struct {
-	CoverURL      string
-	Summary       string
-	Tags          []string
-	Author        string
-	SourceName    string // 正文声明的原始出处（「本文来自微信公众号：XX」），没有则空
-	SourceChecked bool   // 明确答了出处（空串表示没有声明），且没有因缺证据被清掉
-	Notes         string
+	CompanySubjects []string
+	CompanyMentions []string
+	CoverURL        string
+	Summary         string
+	Tags            []string
+	Author          string
+	SourceName      string // 正文声明的原始出处（「本文来自微信公众号：XX」），没有则空
+	SourceChecked   bool   // 明确答了出处（空串表示没有声明），且没有因缺证据被清掉
+	Notes           string
 }
 
 // enrichMaxTags 编辑部口径每篇 1~3 个标签（规范文档 §4），模型超发时硬截断。
@@ -89,12 +91,14 @@ func aiEnrichArticle(ctx context.Context, job publishJob) (publishEnrichment, er
 func parseEnrichmentJSON(text string, candidates []string) (publishEnrichment, error) {
 	cleaned := plaintext.ModelJSONObject(text)
 	var parsed struct {
-		CoverURL   string   `json:"cover_url"`
-		Summary    string   `json:"summary"`
-		Tags       []string `json:"tags"`
-		Author     string   `json:"author"`
-		SourceName *string  `json:"source_name"`
-		Notes      string   `json:"notes"`
+		CoverURL        string   `json:"cover_url"`
+		Summary         string   `json:"summary"`
+		Tags            []string `json:"tags"`
+		CompanySubjects []string `json:"company_subjects"`
+		CompanyMentions []string `json:"company_mentions"`
+		Author          string   `json:"author"`
+		SourceName      *string  `json:"source_name"`
+		Notes           string   `json:"notes"`
 	}
 	if err := json.Unmarshal([]byte(cleaned), &parsed); err != nil {
 		return publishEnrichment{}, fmt.Errorf("模型输出不是合法 JSON: %w", err)
@@ -131,13 +135,15 @@ func parseEnrichmentJSON(text string, candidates []string) (publishEnrichment, e
 		source = strings.TrimSpace(*parsed.SourceName)
 	}
 	return publishEnrichment{
-		CoverURL:      cover,
-		Summary:       strings.TrimSpace(parsed.Summary),
-		Tags:          tags,
-		Author:        strings.TrimSpace(parsed.Author),
-		SourceName:    source,
-		SourceChecked: parsed.SourceName != nil,
-		Notes:         strings.TrimSpace(parsed.Notes),
+		CoverURL:        cover,
+		Summary:         strings.TrimSpace(parsed.Summary),
+		Tags:            tags,
+		CompanySubjects: parsed.CompanySubjects,
+		CompanyMentions: parsed.CompanyMentions,
+		Author:          strings.TrimSpace(parsed.Author),
+		SourceName:      source,
+		SourceChecked:   parsed.SourceName != nil,
+		Notes:           strings.TrimSpace(parsed.Notes),
 	}, nil
 }
 

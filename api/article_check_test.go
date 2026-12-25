@@ -295,8 +295,8 @@ func TestArticleCheckVerifyFailureFailsWholeCheck(t *testing.T) {
 	fake := &articleCheckFake{risk: articleCheckRisk(), verifyRaw: "模型没按格式回"}
 	checker := newArticleCheckFake(t, fake)
 	view, _ := checker.check(context.Background(), "u1", "标题", articleCheckBody, articleCheckVerifying, false)
-	if view.Status != articleCheckFailed {
-		t.Fatalf("status = %q, want failed", view.Status)
+	if view.Status != articleCheckFailed || len(view.Issues) == 0 || len(view.Notes) == 0 {
+		t.Fatalf("复核失败需保留已有的风险提示并标记未完成：%+v", view)
 	}
 }
 

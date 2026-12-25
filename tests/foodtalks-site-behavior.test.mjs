@@ -528,7 +528,7 @@ test('开头署名：照后台的原创/转载判定补来源，开头已写明�
   // #309：编辑把「本文转载自公众号新周刊」原样留在开头。
   const declared = run([p('本文转载自公众号新周刊（ID：new-weekly）'), p('作者：hh'), p('编辑：陆一鸣'), p('正文。'), ...tail],
     { provenance: { original: false, source: '新周刊' } });
-  assert.deepEqual(declared.slice(0, 2).map(textOf), ['作者：hh。', '本文转载自公众号新周刊（ID：new-weekly）'], '开头已写明出处，不再补「本文为新周刊原创」');
+  assert.deepEqual(declared.slice(0, 2).map(textOf), ['作者：hh，编辑：陆一鸣。', '本文转载自公众号新周刊（ID：new-weekly）'], '开头已写明出处，不再补「本文为新周刊原创」');
   assert.match(tipText(declared), /^\*本文为新周刊原创《T》/);
 
   const toggled = run([p('作者：董慧'), p('正文。'), ...tail], { isRepost: false, provenance: { original: false, source: '晚点LatePost' } });

@@ -473,7 +473,7 @@ func aiVerifyProofreadText(ctx context.Context, tier aiTier, title, bodyText str
 		fmt.Fprintf(&b, "%d. 原句：%s\n   初检说明：%s\n", i+1,
 			strings.Join(strings.Fields(item.Evidence), " "), strings.Join(strings.Fields(item.Reason), " "))
 	}
-	return aiResponsesCall(ctx, aiModel(tier), publishProofreadPrompt,
+	return aiReviewCall(ctx, tier, publishProofreadPrompt,
 		[]map[string]any{{"type": "input_text", "text": b.String()}})
 }
 

@@ -456,6 +456,10 @@ func reprintAwaitingChecks(elements []any, j publishJob) []any {
 		advisories = append(advisories, opsDuplicateNote(*j.CrossDuplicate))
 		advisoryCount++
 	}
+	if reprintProofIncomplete(j) {
+		advisories = append(advisories, opsPlain("校对复核未完成，请人工核对全文。", "notation", false, 0))
+		advisoryCount++
+	}
 	if len(shown) == 0 && j.RiskLevel != riskcheck.LevelBlock && riskcheck.HasSystemFailure(j.RiskItems) {
 		advisories = append(advisories, opsMarkdown("<text_tag color='orange'>检查未完成</text_tag> "+reprintAwaitingRiskHeadline(j)))
 		advisoryCount++

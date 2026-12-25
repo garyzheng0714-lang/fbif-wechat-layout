@@ -32,7 +32,7 @@ func aiAssessRiskForTier(ctx context.Context, tier aiTier, title, bodyText, who 
 	if _, _, err := aiCredential(ctx); err != nil {
 		return riskcheck.Assessment{}, err
 	}
-	text, err := aiResponsesCall(ctx, aiModel(tier), publishRiskSystemPrompt(),
+	text, err := aiReviewCall(ctx, tier, publishRiskSystemPrompt(),
 		[]map[string]any{{"type": "input_text", "text": riskcheck.UserInput(title, bodyText, time.Now())}})
 	if err != nil {
 		return riskcheck.Assessment{}, err

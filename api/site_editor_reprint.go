@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,32 +40,21 @@ func (p *publishPipeline) saveReprintEditorDraft(
 	if err != nil {
 		return current, http.StatusBadRequest, err
 	}
-	news, cleanTags, err := p.assembleSiteEditorNews(ctx, current, req.Title, req.Summary, coverURL, req.Author, req.SourceName, req.SourceType, cat, req.Tags, contentHTML)
+	news, cleanTags, err := p.assembleSiteEditorNews(ctx, current, req, coverURL, cat, contentHTML)
 	if err != nil {
 		return current, http.StatusBadRequest, err
 	}
 
-	var newRisk *riskcheck.Assessment
-	var newProofread *publishProofreadReminder
-	if reprintRiskInputChanged(current, req.Title, news.Content) {
-		tmp := current
-		tmp.Title = news.Title
-		tmp.ContentHTML = news.Content
+	candidate := current
+	candidate.Title, candidate.ContentHTML = news.Title, news.Content
+	candidate.ContentVersion++
+	if reprintRiskInputChanged(current, candidate.Title, candidate.ContentHTML) || p.hasReprintRetry(current) {
 		editorStep(ctx, "risk")
-		if assessed, hasAssess := p.assessEditorRisk(ctx, tmp); hasAssess {
-			newRisk = &assessed
-			tmp.RiskLevel, tmp.RiskHeadline, tmp.RiskItems, tmp.RiskNotes, tmp.RiskRaw =
-				assessed.Level, assessed.Headline, assessed.Items, assessed.Notes, assessed.Raw
-			if want := publishProofreadWant(tmp); want != "" {
-				if findings, pfErr := p.verifyProofread(ctx, tmp); pfErr == nil {
-					newProofread = &publishProofreadReminder{Want: want, Checked: want, Findings: findings}
-				}
-			} else {
-				newProofread = &publishProofreadReminder{}
-			}
-		}
 	}
-
+	reviewed := p.reviewReprintCandidate(ctx, current, &candidate, false)
+	if err := ctx.Err(); err != nil {
+		return current, http.StatusRequestTimeout, err
+	}
 	actorID := actor.openIDOr(actor.id())
 	actorName := strings.TrimSpace(user.Name)
 	versionMismatch := false
@@ -94,15 +84,10 @@ func (p *publishPipeline) saveReprintEditorDraft(
 		j.ContentFrozenVersion = j.ContentVersion
 		j.ContentHash = publishRenderOutputHash(news.Content)
 		j.Error = ""
-		if newRisk != nil {
-			j.RiskLevel = newRisk.Level
-			j.RiskHeadline = newRisk.Headline
-			j.RiskItems = newRisk.Items
-			j.RiskNotes = newRisk.Notes
-			j.RiskRaw = newRisk.Raw
-		}
-		if newProofread != nil {
-			j.ProofreadReminder = *newProofread
+		if reviewed {
+			j.RiskLevel, j.RiskHeadline, j.RiskItems, j.RiskNotes, j.RiskRaw =
+				candidate.RiskLevel, candidate.RiskHeadline, candidate.RiskItems, candidate.RiskNotes, candidate.RiskRaw
+			j.ProofreadReminder = candidate.ProofreadReminder
 		}
 		prevProofread := 0
 		prevRemoved := 0
@@ -115,7 +100,12 @@ func (p *publishPipeline) saveReprintEditorDraft(
 		fields, summary := computeReprintEditDiff(*j.ReprintBaseline, news, cleanTags, proofreadTotal, removedTotal)
 		j.EditFields = fields
 		j.EditSummary = summary
-		if len(fields) > 0 || summary != nil {
+		// 记录纯排版和公司改动的编辑人。给资讯订阅的字段名沿用约定，不虚报正文改字。
+		base := j.ReprintBaseline
+		body, _ := splitSiteBodyAndFooter(news.Content)
+		formatChanged := base.FormatHash != "" && editorFormatHash(body) != base.FormatHash
+		companiesChanged := !slices.Equal(base.CompanyIDs, news.RelatedCompanyIDs)
+		if len(fields) > 0 || summary != nil || formatChanged || companiesChanged {
 			j.EditedBy = actorID
 			j.EditedByName = actorName
 		} else {
@@ -148,8 +138,11 @@ func (p *publishPipeline) assessEditorRisk(ctx context.Context, job publishJob) 
 	if p == nil || p.assessRisk == nil {
 		return riskcheck.Assessment{}, false
 	}
-	key := articleCheckKey(strings.TrimSpace(job.Title), riskcheck.BodyText(job.ContentHTML))
-	assessed, err := p.articleChecker.sharedRisk(ctx, key, func() (riskcheck.Assessment, error) { return p.assessRisk(ctx, job) })
+	key := editorRiskKey(job)
+	assessed, err := p.articleChecker.sharedRisk(ctx, key, func(work context.Context) (riskcheck.Assessment, error) { return p.assessRisk(work, job) })
+	if ctx.Err() != nil {
+		return riskcheck.Assessment{}, false
+	}
 	if err != nil {
 		log.Printf("site-editor: 风险复核失败（%s）：%v", plaintext.TruncateRunes(job.Title, 40), err)
 		return riskcheck.Fallback(assessed.Raw, err), true
@@ -172,7 +165,7 @@ func (p *publishPipeline) precheckReprintEditor(ctx context.Context, id int64, r
 		Publisher:    siteEditorPublisher(user),
 	}
 	if !resp.Publisher.HasRealName {
-		resp.Blockers = append(resp.Blockers, "当前登录账号缺少真实姓名，无法填写责任编辑，请联系管理员补全飞书姓名")
+		resp.Blockers = append(resp.Blockers, "当前登录账号缺少真实姓名，无法核验审核人身份，请联系管理员补全飞书姓名")
 	}
 	if job.Stage != publishStageAwaitingReview {
 		resp.Blockers = append(resp.Blockers, fmt.Sprintf("稿件当前处于「%s」状态，无法再次发布", job.Stage))
@@ -231,13 +224,10 @@ func (p *publishPipeline) precheckReprintEditor(ctx context.Context, id int64, r
 		resp.RiskLevel, resp.ArticleCheck = initial.RiskLevel, initial.ArticleCheck
 		// 标题和正文与保存时用相同口径，预检不写回定稿。
 		candidate := candidate
-		if reprintRiskInputChanged(job, candidate.Title, candidate.ContentHTML) {
-			if assessed, ok := p.assessEditorRisk(ctx, candidate); ok {
-				candidate.RiskLevel, candidate.RiskHeadline, candidate.RiskItems, candidate.RiskNotes =
-					assessed.Level, assessed.Headline, assessed.Items, assessed.Notes
-				resp.RiskLevel = assessed.Level
-				resp.ArticleCheck = articleCheckViewFromJob(candidate)
-			}
+		candidate.ContentVersion++
+		if p.reviewReprintCandidate(ctx, job, &candidate, req.RetryRisk) {
+			resp.RiskLevel = candidate.RiskLevel
+			resp.ArticleCheck = articleCheckViewFromJob(candidate)
 		}
 		if resp.ArticleCheck.Status == articleCheckFailed {
 			resp.Warnings = append(resp.Warnings, resp.ArticleCheck.Error)
@@ -278,7 +268,7 @@ func (p *publishPipeline) precheckReprintEditor(ctx context.Context, id int64, r
 		} else {
 			resp.Blockers = append(resp.Blockers, "FoodTalks 正式站发布接口未配置")
 		}
-	}}, p.editorTagCheck(ctx, candidate))
+	}}, p.editorTagCheck(ctx, candidate, req))
 	return resp, http.StatusOK, nil
 }
 
@@ -291,7 +281,7 @@ func (p *publishPipeline) publishReprintFromEditor(
 ) (publishJob, int, error) {
 	realName := strings.TrimSpace(user.Name)
 	if realName == "" {
-		return publishJob{}, http.StatusBadRequest, errors.New("当前登录账号缺少真实姓名，无法署责任编辑，暂不可发布")
+		return publishJob{}, http.StatusBadRequest, errors.New("当前登录账号缺少真实姓名，无法记录审核人，暂不可发布")
 	}
 	current, err := p.store.ByID(id)
 	if err != nil || !reprintOpsLine.owns(current) || current.retiredOps() {
@@ -305,7 +295,12 @@ func (p *publishPipeline) publishReprintFromEditor(
 	}
 
 	// 若请求携带了与当前定稿不同的改动，先经同一保存逻辑落盘并校验风险；未改动时保持原样，不误记 edited_by。
-	if strings.TrimSpace(req.ContentHTML) != "" && strings.TrimSpace(req.Title) != "" && reprintDraftDiffersFromJob(current, req) {
+	hasDraft := strings.TrimSpace(req.ContentHTML) != "" && strings.TrimSpace(req.Title) != ""
+	retried := p.hasReprintRetry(current)
+	if retried && !hasDraft {
+		return current, http.StatusConflict, errors.New("校对结果有更新，请带上当前稿件重新确认")
+	}
+	if hasDraft && (retried || reprintDraftDiffersFromJob(current, req)) {
 		editorStep(ctx, "media")
 		saved, status, saveErr := p.saveReprintEditorDraft(ctx, id, req, actor, user)
 		if saveErr != nil {

@@ -116,10 +116,10 @@ func sentenceEndsLikeProse(trimmed string) bool {
 var proseSentenceEndRe = regexp.MustCompile(`[。.．，,、；;？！!?]["'”’）)】]*$`)
 
 type articleProfile struct {
-	bodyFlow      map[int]bool
-	refFlow       map[int]bool
-	headingSignal map[int]bool
-	bodyVisuals   map[textVisualSignature]bool
+	bodyFlow       map[int]bool
+	refFlow        map[int]bool
+	sectionMarkers map[markerSize]bool
+	bodyVisuals    map[textVisualSignature]bool
 }
 
 // textVisualSignature captures the article-local body typography that matters
@@ -181,6 +181,10 @@ type RoleDecision struct {
 }
 
 func standaloneHeadingReason(obs ObservedBlock) (roleReason, bool) {
+	// 公众号有时把完整的报告段落也套进 h2。只有超过视觉标题上限且包含多句陈述才纠正。
+	if obs.TextLen > 80 && obs.BodyLikeEnding && strings.Count(obs.Text, "。") >= 2 {
+		return "", false
+	}
 	if isHeadingTag(obs.Tag) {
 		return roleReasonHeadingTag, true
 	}
@@ -206,18 +210,15 @@ func isStandaloneHeadingObservation(obs ObservedBlock) bool {
 
 func buildArticleProfile(observed []ObservedBlock) articleProfile {
 	profile := articleProfile{
-		bodyFlow:      map[int]bool{},
-		refFlow:       map[int]bool{},
-		headingSignal: map[int]bool{},
-		bodyVisuals:   map[textVisualSignature]bool{},
+		bodyFlow: map[int]bool{},
+		refFlow:  map[int]bool{},
+
+		bodyVisuals: map[textVisualSignature]bool{},
 	}
 	inRefSection := false
 	for _, obs := range observed {
 		if obs.RawKind != "text" {
 			continue
-		}
-		if hasSectionHeaderSignal(obs) {
-			profile.headingSignal[obs.Index] = true
 		}
 		if obs.ReferenceHead {
 			inRefSection = true
@@ -255,6 +256,14 @@ func buildArticleProfile(observed []ObservedBlock) articleProfile {
 		}
 		profile.bodyVisuals[visualSignatureForObservation(obs)] = true
 	}
+	// 先只从结构明确的「装饰图、标题、正文」学习尺寸，避免相邻短图注互相证明。
+	markers := make(map[markerSize]bool)
+	for i, obs := range observed {
+		if obs.ImageRatio > 0 && obs.BaseBlock.DataW != "" && isConfirmedSectionMarkerMedia(observed, profile, i) {
+			markers[markerSize{obs.BaseBlock.DataW, obs.ImageRatio}] = true
+		}
+	}
+	profile.sectionMarkers = markers
 	return profile
 }
 
@@ -576,6 +585,19 @@ func isBodyFlowObservation(obs ObservedBlock) bool {
 	return obs.BaseBlock.K == "txt" && !obs.Centered && !obs.MutedOrSmallStyle && obs.TextLen >= 18
 }
 
+type markerSize struct {
+	width string
+	ratio float64
+}
+
+// 问句通常算正文。只有同篇出现过同尺寸的章节图，且居中短问句后紧跟正文，才按标题排。
+func isQuestionUnderSectionMarker(marker, title ObservedBlock, profile articleProfile) bool {
+	return profile.sectionMarkers[markerSize{marker.BaseBlock.DataW, marker.ImageRatio}] &&
+		title.Centered && !title.MutedOrSmallStyle && title.TextLen <= 30 && isSectionHeaderCandidate(title) &&
+		title.CaptionProof == CaptionProofNone && !classListSignalsCaption(title.Classes) && !blocksCaptionAssociationAsArticleCredit(title.Text) &&
+		(strings.HasSuffix(title.Text, "？") || strings.HasSuffix(title.Text, "?"))
+}
+
 func collectSectionHeaderGroup(observed []ObservedBlock, profile articleProfile, markerIdx int) []int {
 	var titles []int
 	next := nextMeaningfulIndex(observed, markerIdx)
@@ -585,6 +607,11 @@ func collectSectionHeaderGroup(observed []ObservedBlock, profile articleProfile,
 			return nil
 		}
 		if profile.bodyFlow[obs.Index] {
+			if len(titles) == 0 && isQuestionUnderSectionMarker(observed[markerIdx], obs, profile) {
+				if after := nextMeaningfulIndex(observed, next); after >= 0 && profile.bodyFlow[observed[after].Index] {
+					return []int{obs.Index}
+				}
+			}
 			if len(titles) > 0 {
 				if sectionHeaderGroupHasEvidence(observed[markerIdx], observed, titles) {
 					return titles

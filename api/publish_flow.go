@@ -29,8 +29,6 @@ type publishFlowPolicy interface {
 	// beforePublicize 公开前：stop 为 true 时这次不公开，返回 err（可能是 nil：已退回审核）。
 	// systemRelease 是系统批的、这次第一次放出去（不走人点的同题硬闸，按本站同题锁排队）。
 	beforePublicize(ctx context.Context, p *publishPipeline, job *publishJob) (systemRelease, stop bool, err error)
-	// siteContent 发 FoodTalks 的正文最后一步（自动转载补「责任编辑」）。
-	siteContent(content string, job publishJob) string
 	// onUnpublishRequest 有人要下线时一起记的。
 	onUnpublishRequest(j *publishJob, reasons []string)
 	// notOriginal 这条流程的稿一律不算原创时说为什么；空就按出处判定。
@@ -90,7 +88,6 @@ func (publishOrdinaryFlow) mayReview(*publishPipeline, publishJob, string, strin
 func (publishOrdinaryFlow) beforePublicize(context.Context, *publishPipeline, *publishJob) (bool, bool, error) {
 	return false, false, nil
 }
-func (publishOrdinaryFlow) siteContent(content string, _ publishJob) string { return content }
 func (publishOrdinaryFlow) onUnpublishRequest(*publishJob, []string)        {}
 func (publishOrdinaryFlow) notOriginal() string                             { return "" }
 func (publishOrdinaryFlow) opsChat() bool                                   { return false }
@@ -121,6 +118,3 @@ type publishManualEditorFlow struct {
 func (publishManualEditorFlow) opsChat() bool            { return false }
 func (publishManualEditorFlow) batchesReviewCards() bool { return false }
 func (publishManualEditorFlow) articleAutoPublish() bool { return false }
-func (publishManualEditorFlow) siteContent(content string, job publishJob) string {
-	return withReprintEditorLine(content, job.reprintEditor())
-}

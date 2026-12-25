@@ -103,9 +103,19 @@ func TestReprintAlwaysProduction(t *testing.T) {
 	}
 }
 
-// TestAutoReprintPublicizeSignsEditor 公开那一刻正文写上点通过的人的名字（第十五条：编辑真实姓名），
-// 名字记在任务上；读不到名字就不公开。
-func TestAutoReprintPublicizeSignsEditor(t *testing.T) {
+// 审核实名只留在任务，隐藏稿和公开稿都不附加审核人。
+func assertReviewerPrivate(t *testing.T, ft *ftStub, name string) {
+	t.Helper()
+	ft.mu.Lock()
+	defer ft.mu.Unlock()
+	for step, content := range map[string]string{"隐藏稿": ft.lastCreateContent, "公开稿": ft.lastPut.Content} {
+		if content == "" || strings.Contains(content, "责任编辑") || strings.Contains(content, name) {
+			t.Fatalf("%s正文为空或泄露了审核署名: %s", step, content)
+		}
+	}
+}
+
+func TestAutoReprintPublicizeRecordsReviewer(t *testing.T) {
 	env := newReprintTestEnv(t)
 	mux := newPublishTestMux(t, env)
 	rec := doPublishServiceReq(mux, http.MethodPost, "/api/publish/site-sync",
@@ -119,19 +129,14 @@ func TestAutoReprintPublicizeSignsEditor(t *testing.T) {
 	}
 	got, _ := env.store.ByID(job.ID)
 	if got.Stage != publishStagePublished || got.ReviewedByName != "张三" {
-		t.Fatalf("应已公开并记下责任编辑：stage=%s name=%q err=%s", got.Stage, got.ReviewedByName, got.Error)
+		t.Fatalf("应已公开并记下审核人：stage=%s name=%q err=%s", got.Stage, got.ReviewedByName, got.Error)
 	}
 	if !strings.HasPrefix(got.ArticleURL, siteFrontURL()+"/news/") {
 		t.Fatalf("文章链接应在正式站：%s", got.ArticleURL)
 	}
-	env.ft.mu.Lock()
-	content := env.ft.lastPut.Content
-	env.ft.mu.Unlock()
-	if !strings.Contains(content, "责任编辑：张三") {
-		t.Fatalf("公开的正文缺责任编辑：%s", content)
-	}
+	assertReviewerPrivate(t, env.ft, "张三")
 	if strings.Contains(got.ContentHTML, "责任编辑") {
-		t.Fatal("责任编辑只在组装网站稿时加，不改审过的正文")
+		t.Fatal("不能给审过的正文补审核人署名")
 	}
 
 	// 审核人不在群里：不公开、说清原因。
@@ -141,30 +146,27 @@ func TestAutoReprintPublicizeSignsEditor(t *testing.T) {
 		fmt.Sprintf(testReprintBody, testPublishSourceURL, `,"flow":"auto_reprint"`))
 	job2 := decodeSiteSyncJob(t, rec2.Body.Bytes())
 	env2.ft.mu.Lock()
-	env2.ft.forbidPublish = true // 署不上名就不该有公开请求
+	env2.ft.forbidPublish = true // 缺实名就不该有公开请求
 	env2.ft.mu.Unlock()
 	if _, err := env2.pipeline.reviewWithRiskVersion(context.Background(), job2.ID, publishReviewApprove, "ou_stranger", ""); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
 	failed, _ := env2.store.ByID(job2.ID)
-	if failed.Stage == publishStagePublished || !strings.Contains(failed.Error, "责任编辑") {
+	if failed.Stage == publishStagePublished || !strings.Contains(failed.Error, "审核人") {
 		t.Fatalf("读不到名字不能公开：stage=%s err=%s", failed.Stage, failed.Error)
 	}
 }
 
-func TestWithReprintEditorLineBeforeTip(t *testing.T) {
+func TestStripReprintEditorLine(t *testing.T) {
 	tip := `<p style="text-align: justify;"><strong><span style="color: #01396a;"><em><span style="font-size: 14px;">提示：</span></em></span></strong></p><p>*本文为甲原创《乙》</p>`
-	content := `<p>正文</p>` + reprintBlankLine + tip
-	got := withReprintEditorLine(content, "张<三>")
-	want := `<p>正文</p><p style="text-align: justify;"><span style="color: #7f7f7f; font-size: 14px;">责任编辑：张&lt;三&gt;</span></p>` + reprintBlankLine + tip
-	if got != want {
-		t.Fatalf("责任编辑应在提示前、空行前：\n%s", got)
-	}
-	if got := withReprintEditorLine(`<p>正文</p>`, "张三"); !strings.HasSuffix(got, "责任编辑：张三</span></p>") {
-		t.Fatalf("没有提示段就放最后：%s", got)
-	}
-	if got := withReprintEditorLine(`<p>正文</p>`, " "); got != `<p>正文</p>` {
-		t.Fatal("没名字不加")
+	body := `<p>责任编辑：这是采访中提到的岗位</p><p>正文</p>`
+	credit := `<p style="text-align: justify;"><span style="color: #7f7f7f; font-size: 14px;">责任编辑：张&lt;三&gt;</span></p>`
+	for _, footer := range []string{"", reprintBlankLine + tip, `<section data-block-id="footer">声明</section>`} {
+		for _, line := range []string{"", credit, `<p><strong>责任编辑: </strong>甲</p>`} {
+			if got := stripReprintEditorLine(body + line + footer); got != body+footer {
+				t.Fatalf("只清文末单独的审核署名，不改正文、空行和拖尾：%s", got)
+			}
+		}
 	}
 }
 

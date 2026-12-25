@@ -87,6 +87,7 @@ type ftStub struct {
 	uploadedKeys       []string
 	lastIsLatest       int
 	lastSourceID       int64
+	lastCreateContent  string         // 最近一次 POST 的正文
 	lastPut            foodtalks.News // 最近一次 PUT 的完整业务字段
 	forbidPublish      bool           // true 时收到 publishStatus=1 直接判失败（红线守卫）
 	searchRecords      []foodtalks.NewsListItem
@@ -283,6 +284,7 @@ func newFTStub(t *testing.T) *ftStub {
 				stub.t.Errorf("CreateNews 的 id 字面形态应为 \"\"，收到 %s", string(body.ID))
 			}
 			stub.createStatuses = append(stub.createStatuses, body.PublishStatus)
+			stub.lastCreateContent = body.Content
 			if stub.keepTestDraft {
 				if stub.newsByID == nil {
 					stub.newsByID = map[int64]foodtalks.NewsDetail{}

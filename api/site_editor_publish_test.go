@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -303,7 +304,7 @@ func TestSiteEditorReprintEditLockPublishAndWebhook(t *testing.T) {
 		t.Fatalf("expected 400 without confirmed=true, got %d", noConfirm.Code)
 	}
 
-	// 5. 确认发布 → 建隐藏稿 + 翻公开 + 写责任编辑真名 + 推 publish.job.status 带改稿统计
+	// 5. 确认发布 → 建隐藏稿 + 翻公开 + 后台记审核人真名 + 推 publish.job.status 带改稿统计
 	pubRec := doSiteEditorReq(t, mux, http.MethodPost, "/api/foodtalks/reprints/"+strconv.FormatInt(job.ID, 10)+"/publish", "feishu:fbif:ou_reviewer", siteEditorDraftPayload{
 		ReviewVersion: saved.ReviewVersion,
 		Confirmed:     true,
@@ -318,8 +319,31 @@ func TestSiteEditorReprintEditLockPublishAndWebhook(t *testing.T) {
 	if published.Stage != publishStagePublished || published.FoodTalksNewsID <= 0 || published.ArticleURL == "" || !published.CanUnpublish {
 		t.Fatalf("unexpected published response: %+v", published)
 	}
-	if _, updates := env.ft.counts(); updates == 0 || !strings.Contains(env.ft.lastPut.Content, "责任编辑：审稿编辑乙") {
-		t.Fatalf("published news missing real editor name: %+v", env.ft.lastPut)
+	if audit, err := env.store.ByID(job.ID); err != nil || audit.ReviewedByName != "审稿编辑乙" || audit.ReviewedBy != "ou_reviewer_002" {
+		t.Fatal("转载未记录实名审核人")
+	}
+	assertReviewerPrivate(t, env.ft, "审稿编辑乙")
+	audit := mustJob(t, env, job.ID)
+	wantTime := foodtalks.PublishTime(audit.ReviewedAt, time.Time{})
+	if got := env.ft.lastPut.PublishTime; got != wantTime || !validPersistedPublishApproval(audit) || publishReviewCardVersion(audit) != saved.ReviewVersion {
+		t.Fatalf("转载不能沿用建单时间或改变已审内容：写入 %q，确认发布 %q", got, wantTime)
+	}
+	for _, stage := range []string{publishStageUnpublishing, publishStageRepublishing} {
+		audit.Stage = stage
+		status := foodtalks.PublishStatusPublished
+		if stage == publishStageUnpublishing {
+			status = foodtalks.PublishStatusOffline
+		}
+		again, err := env.pipeline.buildSiteNews(t.Context(), audit, status)
+		if err != nil || again.PublishTime != wantTime {
+			t.Fatalf("状态改变不应重排发布日期：%s %q %v", stage, again.PublishTime, err)
+		}
+	}
+	// 旧已发稿没有新记录，改变上下线状态不能给它换发布日期。
+	audit.ReprintSitePublishTime = ""
+	legacy, err := env.pipeline.buildSiteNews(t.Context(), audit, foodtalks.PublishStatusPublished)
+	if err != nil || legacy.PublishTime != "2026-12-21 10:00:00" {
+		t.Fatalf("旧稿发布时间变动：%q %v", legacy.PublishTime, err)
 	}
 	if !strings.Contains(env.ft.lastPut.Content, "<sup>7</sup>") {
 		t.Fatalf("published news lost <sup> tag: %s", env.ft.lastPut.Content)
@@ -764,6 +788,22 @@ func TestSiteEditorManualDirectPublishGatesAndSignedWebhook(t *testing.T) {
 		t.Fatal("block risk must NEVER create CMS draft")
 	}
 
+	// 排好后又花了三分钟检查。直发时间取后台通过校对并确认写入的时刻。
+	var reviewed atomic.Bool
+	confirmedAt := time.Now().UTC().Truncate(time.Second)
+	env.pipeline.now = func() time.Time {
+		if reviewed.Load() {
+			return confirmedAt
+		}
+		return confirmedAt.Add(-3 * time.Minute)
+	}
+	assess := env.pipeline.assessRisk
+	env.pipeline.assessRisk = func(ctx context.Context, job publishJob) (riskcheck.Assessment, error) {
+		risk, err := assess(ctx, job)
+		reviewed.Store(true)
+		return risk, err
+	}
+
 	// 3. 确认直发：外链图与站内模板图(/assets/...) 自动转存 OSS → CreateNews(0) → UpdateNews(1) → GetNews 读回确认 → publish.manual.published 签名回执
 	extImg := "https://mmbiz.qpic.cn/sz_mmbiz_png/ext_test/0"
 	localAsset := "/assets/fbif/bobo-card.webp"
@@ -800,8 +840,12 @@ func TestSiteEditorManualDirectPublishGatesAndSignedWebhook(t *testing.T) {
 	if len(env.ft.updateStatuses) != 1 || env.ft.updateStatuses[0] != foodtalks.PublishStatusPublished {
 		t.Fatalf("expected second write to publish (PublishStatus=1), got %v", env.ft.updateStatuses)
 	}
-	if !strings.Contains(env.ft.lastPut.Content, "责任编辑：发稿编辑丙") {
-		t.Fatalf("manual publish missing 责任编辑：发稿编辑丙: %s", env.ft.lastPut.Content)
+	if audit, err := env.store.ByID(pubResp.JobID); err != nil || audit.ReviewedByName != "发稿编辑丙" || audit.ReviewedBy != "ou_editor_003" {
+		t.Fatal("直发未记录实名审核人")
+	}
+	assertReviewerPrivate(t, env.ft, "发稿编辑丙")
+	if got, want := env.ft.lastPut.PublishTime, foodtalks.PublishTime("", confirmedAt); got != want {
+		t.Fatalf("直发时间不应取校对前：写入 %q，确认发布 %q", got, want)
 	}
 	if strings.Contains(env.ft.lastPut.Content, `src="`+extImg+`"`) || strings.Contains(env.ft.lastPut.Content, `src="`+localAsset+`"`) {
 		t.Fatalf("external or local asset image was not mirrored to OSS: %s", env.ft.lastPut.Content)

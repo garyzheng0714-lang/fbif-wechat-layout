@@ -52,7 +52,7 @@
 - 先核对列表里的来源、标题、事件、正文和本地线索。对本地命中但未列出的旧稿，按编号核实是否仍公开。列表缺正文时，优先核实有匹配线索、标题缺失或近似的稿件，剩余名额按时间从资讯、快讯各取最多 6 篇。一次查重合计最多取 12 篇详情（`opsDetailLimit`），必须核实的稿件超限或读取失败就不公开。只有列表给出修订号且标题和修订号均未变才复用详情，按加入顺序最多保留 256 篇（`opsDetailCacheLimit`）。列表不含正文时，标题完全改写、没有其他线索且不在补查范围内的同文可能漏检。
 - 本机假站每天发 40 篇资讯、60 条快讯，首次进卡和发布复查各读 13 页资讯、19 页快讯、两类标题各 1 页，合计 34 页。60 秒内后续进卡只读 2 页标题结果。列表不带正文和修订号时，三种情况各取 12 篇详情。历史从 9 万条加到 18 万条，次数相同。
 
-- 自动转载在签名页预览冻结的最终正文。人点发布后核对授权、版本和姓名，加责任编辑，按需创建来源。先持久化 `foodtalks-create:job-<编号>` 意图再 POST 隐藏稿，收到资讯编号先落盘，再持久化公开意图并 PUT 全量字段翻公开。业务明确退回可在原卡重试，已有编号先核对隐藏稿再复用。结果不明进人工对账。
+- 自动转载在签名页预览冻结的最终正文。人点发布后核对授权、版本和姓名，按需创建来源。自动转载及编辑器直发都在后台记录审核人，正文不附责任编辑。两者均以编辑确认发布的北京时间填写 `publishTime`，隐藏稿与公开稿使用同一时间。先持久化 `foodtalks-create:job-<编号>` 意图再 POST 隐藏稿，收到资讯编号先落盘，再持久化公开意图并 PUT 全量字段翻公开。业务明确退回可在原卡重试，已有编号先核对隐藏稿再复用。结果不明进人工对账。
 - 快讯仍在人确认后一次新建为公开，写后读回核实。
 - 以下为普通文章的顺序。
 ```
@@ -115,10 +115,10 @@ POST publishStatus=0（草稿进站，外界不可见）
 
 ### 公司库关联（2026-08-17 生产实测）
 
-- 检索：`GET /company/companies/search?current=1&size=10&keyword=`——前台公开接口，白名单 IP 纯 token/无 token 均可；返回字段 `id/cnName/shortCnName（逗号简称表）/urlCode`。文档记载的 `/company/admin/companies/page` 对当前服务账号返回 `Access is denied`（缺 company 模块权限），勿用。
+- 检索：`GET /company/companies/search?current=1&size=10&keyword=`——前台公开接口，白名单 IP 纯 token/无 token 均可；返回字段 `id/cnName/shortCnName/enName/shortEnName/brands/urlCode`。文档记载的 `/company/admin/companies/page` 对当前服务账号返回 `Access is denied`（缺 company 模块权限），勿用。
 - 前台公司页 = `https://www.foodtalks.cn/company/<urlCode>`；数字 id 路径打不开（实测「内容不存在」）。
-- 流水线：AI 标签内容词与 cnName/shortCnName 规范化等值匹配（多条优先含「中国」，歧义放弃）；正文首次出现处注入 `mc-company-link`（`data-id/data-name/data-code/data-type=company`，对齐小工具箱成品 news/48190），标题/图注/已有链接内不注入；`relatedCompanyIds` 写命中 id。失败降级不 fail。
-- 守护：`api/publish_company_links_test.go`、`api/company_match_smoke_test.go`。
+- 流水线：按中英文全称、简称和归属编号一致的品牌名规范化等值匹配，同名优先唯一的中国主体，仍有歧义则放弃。自动转载与编辑器直发优先预选主角，其余在正文出现两次及以上的品牌仅作候选，最多关联 3 家；正文首次出现处注入 `mc-company-link`（`data-id/data-name/data-code/data-type=company`，对齐小工具箱成品 news/48190），标题/图注/已有链接内不注入；`relatedCompanyIds` 写命中 id。失败降级不 fail。
+- 守护：`api/publish_company_links_test.go`、`api/site_editor_companies_test.go`、`api/company_match_smoke_test.go`。
 
 ## 10. 分类与 CMS 同题防重（2026-08-14）
 

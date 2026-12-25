@@ -11,7 +11,7 @@ import { CopyActions, showFoodTalksCopiedToast } from '../src/editor/CopyActions
 import { CheckCard } from '../src/editor/CheckCard'
 import { FOODTALKS_ADMIN_URL } from '../src/editor/paste'
 import { predictFeedbackKind } from '../src/editor/EditorFeedbackModal'
-import { SiteBodyEditor } from '../src/editor/SiteBodyEditor'
+import { SiteBodyEditor, clampBubblePosition, convertBlockLevel, flushInlineEdit } from '../src/editor/SiteBodyEditor'
 import { SitePanels } from '../src/editor/SitePanel'
 import { SitePublishModals } from '../src/editor/SitePublishModals'
 import { formatReprintRejectedNote, isValidRejectNote, replacementToHtml, useSitePublish, type SitePublishController } from '../src/editor/site-publish'
@@ -311,7 +311,7 @@ describe('FoodTalks 编辑器顶栏四态', () => {
 })
 
 describe('左栏瘦身、AI 校对按需出现与设置折叠', () => {
-  it('左栏文章顶部信息只留 4 项（无封面/分类/来源/选稿依据/责任编辑），AI 校对有问题时出现、零问题隐藏', () => {
+  it('左栏文章顶部信息只留 4 项（无封面/分类/来源/选稿依据/审核人），AI 校对有问题时出现、零问题隐藏', () => {
     const pubWithFix = makePublish({
       checkState: {
         status: 'done',
@@ -339,6 +339,7 @@ describe('左栏瘦身、AI 校对按需出现与设置折叠', () => {
     expect(screen.queryByText('来源出处')).toBeNull()
     expect(screen.queryByText('选稿依据')).toBeNull()
     expect(screen.queryByText('责任编辑')).toBeNull()
+    expect(screen.queryByText('审核人')).toBeNull()
     // 有文章时排版设置默认折叠成单行
     const settingsToggle = screen.getByRole('button', { name: /排版设置/ })
     expect(settingsToggle.getAttribute('aria-expanded')).toBe('false')
@@ -400,7 +401,7 @@ describe('校对结果与待核提示', () => {
 })
 
 describe('发布设置与确认弹窗', () => {
-  it('弹窗内提供封面/分类/来源就地修改与带头像真名责任编辑，有阻断项时禁用确认发布', () => {
+  it('弹窗内提供封面/分类/来源就地修改与带头像真名审核人（不再显示责任编辑），有阻断项时禁用确认发布', () => {
     const pub = makePublish({
       confirmOpen: true,
       precheck: {
@@ -423,7 +424,8 @@ describe('发布设置与确认弹窗', () => {
     expect(screen.getByRole('button', { name: '上传文件' })).toBeTruthy()
     expect(screen.getByText('网站分类')).toBeTruthy()
     expect(screen.getByText('来源出处')).toBeTruthy()
-    expect(screen.getByText('责任编辑')).toBeTruthy()
+    expect(screen.getByText('审核人')).toBeTruthy()
+    expect(screen.queryByText('责任编辑')).toBeNull()
     expect(screen.getByText('编辑张三')).toBeTruthy()
     expect(screen.getByText('FoodTalks 已有同名已发布文章')).toBeTruthy()
     expect((screen.getByRole('button', { name: '确认发布' }) as HTMLButtonElement).disabled).toBe(true)
@@ -740,6 +742,445 @@ describe('轻编辑与上下标改法转换', () => {
       expect(latestPublish.canUndo).toBe(false)
     } finally {
       globalThis.fetch = origFetch
+    }
+  })
+
+  it('选中正文段落可切换大标题/小标题/还原正文，保留链接与行内样式、清掉 mctoc_ id、窄屏收边不挤出，图注与页脚不开放切标题', async () => {
+    const user = userEvent.setup()
+    const onRecordEdit = vi.fn()
+    const contentRef = createRef<HTMLDivElement>()
+    const scrollRef = createRef<HTMLDivElement>()
+
+    const origInnerWidth = window.innerWidth
+    const origInnerHeight = window.innerHeight
+    const origRangeRect = Range.prototype.getBoundingClientRect
+    let mockRect = { top: 180, bottom: 204, left: 4, width: 120, height: 24 }
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 375 })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 812 })
+    Range.prototype.getBoundingClientRect = function () {
+      return {
+        ...mockRect,
+        right: mockRect.left + mockRect.width,
+        x: mockRect.left,
+        y: mockRect.top,
+        toJSON: () => ({}),
+      } as DOMRect
+    }
+
+    const selectInside = (node: Node, rect: { top: number; bottom: number; left: number; width: number; height: number }) => {
+      mockRect = rect
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      const sel = window.getSelection()!
+      sel.removeAllRanges()
+      sel.addRange(range)
+      fireEvent(document, new Event('selectionchange'))
+    }
+
+    try {
+      render(
+        <div ref={scrollRef}>
+          <div ref={contentRef} />
+          <SiteBodyEditor enabled contentRef={contentRef} scrollRef={scrollRef} onRecordEdit={onRecordEdit} />
+        </div>,
+      )
+      contentRef.current!.innerHTML = [
+        '<p style="text-align: justify;"><em>本文为食业家原创，转载请联系出处。</em></p>',
+        '<p style="text-align: justify;"><br></p>',
+        '<p style="text-align: justify;">前文正文内容。</p>',
+        '<p style="text-align: justify;"><br></p>',
+        '<p id="mctoc_old1" style="text-align: justify;">自己做茶，<a href="https://example.com/tea" target="_blank" rel="noopener">零售商</a>做了<strong>10<sup>7</sup></strong>些什么？</p>',
+        '<p style="text-align: justify;"><br></p>',
+        '<p style="text-align: justify;">后文第一段。</p>',
+        '<p style="text-align: justify;"><br></p>',
+        '<figure class="image"><img src="https://cdn.example.com/a.jpg" width="600" class="mc-img"><figcaption><p style="text-align: center;"><span style="font-size: 12px; color: #888888;">更多精彩文章</span></p></figcaption></figure>',
+        '<p style="text-align: center;"><br></p>',
+        '<!--fbif-preview-footer-->',
+        '<p style="text-align: justify;">提示：</p>',
+        '<div data-block-id="qr"><p>页脚文案</p></div>',
+      ].join('')
+
+      const targetP = contentRef.current!.querySelector('#mctoc_old1') as HTMLElement
+      fireEvent.click(targetP)
+      // 模拟极贴近左边缘的窄屏选区，浮条不得溢出左/右视口
+      selectInside(targetP, { top: 180, bottom: 204, left: 4, width: 120, height: 24 })
+
+      const toolbar = await screen.findByRole('toolbar', { name: '文本格式' })
+      expect(Number.parseFloat(toolbar.style.left)).toBeGreaterThanOrEqual(8)
+      expect(screen.getByRole('button', { name: '正文' }).getAttribute('aria-pressed')).toBe('true')
+      expect(screen.getByRole('button', { name: '大标题' }).getAttribute('aria-pressed')).toBe('false')
+      expect(screen.getByRole('button', { name: '小标题' }).getAttribute('aria-pressed')).toBe('false')
+
+      // 1. 切大标题 -> h2，保留链接/strong/sup，清掉旧 mctoc_ id，收掉紧跟的空行
+      await user.click(screen.getByRole('button', { name: '大标题' }))
+      const h2 = contentRef.current!.querySelector('h2') as HTMLElement
+      expect(h2).toBeTruthy()
+      expect(h2.getAttribute('id')).toBeNull()
+      expect(h2.style.textAlign).toBe('justify')
+      expect(h2.querySelector('a')?.getAttribute('href')).toBe('https://example.com/tea')
+      expect(h2.querySelector('strong')?.textContent).toBe('107')
+      expect(h2.querySelector('sup')?.textContent).toBe('7')
+      expect(h2.nextElementSibling?.textContent).toBe('后文第一段。')
+      expect(onRecordEdit).toHaveBeenCalledTimes(1)
+      expect(onRecordEdit.mock.calls[0][0]).not.toContain('contenteditable')
+      expect(onRecordEdit.mock.calls[0][0]).not.toContain('ed-inline-editing')
+
+      // 2. 切小标题 -> h3，段前段后紧贴，保留文字/链接/行内样式
+      await user.click(screen.getByRole('button', { name: '小标题' }))
+      const h3 = contentRef.current!.querySelector('h3') as HTMLElement
+      expect(h3).toBeTruthy()
+      expect(contentRef.current!.querySelector('h2')).toBeNull()
+      expect(h3.querySelector('a')?.getAttribute('href')).toBe('https://example.com/tea')
+      expect(h3.previousElementSibling?.textContent).toBe('前文正文内容。')
+      expect(h3.nextElementSibling?.textContent).toBe('后文第一段。')
+
+      // 3. 还原正文 -> p，恢复标准前后段间空行且保留全部行内内容
+      await user.click(screen.getByRole('button', { name: '正文' }))
+      expect(contentRef.current!.querySelector('h3')).toBeNull()
+      const restoredP = Array.from(contentRef.current!.querySelectorAll('p')).find(p => p.textContent?.includes('自己做茶'))!
+      expect(restoredP).toBeTruthy()
+      expect(restoredP.style.textAlign).toBe('justify')
+      expect(restoredP.querySelector('a')?.getAttribute('href')).toBe('https://example.com/tea')
+      expect(restoredP.querySelector('sup')?.textContent).toBe('7')
+      expect(restoredP.previousElementSibling?.innerHTML).toBe('<br>')
+      expect(restoredP.nextElementSibling?.innerHTML).toBe('<br>')
+
+      // 失焦收口不残留脏属性
+      flushInlineEdit(contentRef.current)
+      expect(contentRef.current!.innerHTML).not.toContain('contenteditable')
+      expect(contentRef.current!.innerHTML).not.toContain('ed-inline-editing')
+
+      // 4. 选中图注文字：只显示加粗/上标/下标，绝不出现大标题/小标题/正文，且程序调用 convertBlockLevel 也拒绝转换
+      const capP = contentRef.current!.querySelector('figcaption p') as HTMLElement
+      fireEvent.click(capP)
+      selectInside(capP, { top: 260, bottom: 280, left: 320, width: 60, height: 20 })
+      const capToolbar = await screen.findByRole('toolbar', { name: '文本格式' })
+      expect(Number.parseFloat(capToolbar.style.left)).toBeGreaterThanOrEqual(8)
+      expect(screen.queryByRole('button', { name: '大标题' })).toBeNull()
+      expect(screen.queryByRole('button', { name: '小标题' })).toBeNull()
+      expect(screen.queryByRole('button', { name: '正文' })).toBeNull()
+      expect(screen.getByRole('button', { name: '加粗' })).toBeTruthy()
+      expect(convertBlockLevel(capP, 'h2', contentRef.current!)).toBeNull()
+      expect(convertBlockLevel(contentRef.current!.querySelector('[data-block-id="qr"] p')!, 'h2', contentRef.current!)).toBeNull()
+      expect(convertBlockLevel(contentRef.current!.querySelector('figure')!, 'h2', contentRef.current!)).toBeNull()
+    } finally {
+      window.getSelection()?.removeAllRanges()
+      Range.prototype.getBoundingClientRect = origRangeRect
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: origInnerWidth })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: origInnerHeight })
+    }
+  })
+
+  it('删除图片下方图注“更多精彩文章”后自动清理空壳与空 figcaption，保留图片、正文换行、后文与稿件尾部有意空行', () => {
+    const onRecordEdit = vi.fn()
+    const contentRef = createRef<HTMLDivElement>()
+    const scrollRef = createRef<HTMLDivElement>()
+
+    render(
+      <div ref={scrollRef}>
+        <div ref={contentRef} />
+        <SiteBodyEditor enabled contentRef={contentRef} scrollRef={scrollRef} onRecordEdit={onRecordEdit} />
+      </div>,
+    )
+
+    contentRef.current!.innerHTML = [
+      '<p style="text-align: justify;">第一行<br>第二行</p>',
+      '<p style="text-align: justify;"><br></p>',
+      '<figure class="image"><img src="https://cdn.example.com/photo.jpg" width="600" class="mc-img"><figcaption><p style="text-align: center;"><span style="font-size: 12px; color: #888888;">更多精彩文章</span></p></figcaption></figure>',
+      '<p style="text-align: center;"><br></p>',
+      '<p style="text-align: justify;">后文第一段不能被误删。</p>',
+      '<p style="text-align: justify;"><br></p>',
+      '<p style="text-align: justify;">尾段</p>',
+      '<p style="text-align: justify;"><br></p>',
+      '<p style="text-align: justify;"><br></p>',
+    ].join('')
+
+    // 1. 选中图注删空（模拟浏览器 contenteditable 留下的 <span><br></span>）后失焦：空 p 与 figcaption 彻底消失
+    const capP = contentRef.current!.querySelector('figcaption p') as HTMLElement
+    fireEvent.click(capP)
+    capP.innerHTML = '<span style="font-size: 12px; color: #888888;"><br></span>'
+    fireEvent.focusOut(capP)
+
+    expect(contentRef.current!.querySelector('figure img')?.getAttribute('src')).toBe('https://cdn.example.com/photo.jpg')
+    expect(contentRef.current!.querySelector('figcaption')).toBeNull()
+    const fig = contentRef.current!.querySelector('figure')!
+    // 图后只留 1 个常规段距空行，不残留居中空壳，不误删后文与尾部多行空段
+    expect(fig.nextElementSibling?.tagName).toBe('P')
+    expect((fig.nextElementSibling as HTMLElement).style.textAlign).toBe('justify')
+    expect(fig.nextElementSibling?.innerHTML).toBe('<br>')
+    expect(fig.nextElementSibling?.nextElementSibling?.textContent).toBe('后文第一段不能被误删。')
+    const tailPs = Array.from(contentRef.current!.children).slice(-2)
+    expect(tailPs.map(n => n.innerHTML)).toEqual(['<br>', '<br>'])
+    expect(onRecordEdit).toHaveBeenCalledWith(expect.stringContaining('更多精彩文章'), 'delete')
+
+    // 2. 正文含 <br> 正常换行编辑失焦后保留换行不被误删
+    const multilineP = contentRef.current!.children[0] as HTMLElement
+    fireEvent.click(multilineP)
+    multilineP.innerHTML = '第一行改字<br>第二行'
+    fireEvent.focusOut(multilineP)
+    expect(multilineP.innerHTML).toBe('第一行改字<br>第二行')
+
+    // 3. 多行图注清空第一行只删该行，第二行仍保留；清空第二行后按退格立刻清掉 figcaption 空壳
+    contentRef.current!.innerHTML =
+      '<figure class="image"><img src="https://cdn.example.com/p2.jpg" class="mc-img"><figcaption><p style="text-align: center;">第一行图注</p><p style="text-align: center;">图片来源：官方</p></figcaption></figure><p style="text-align: justify;">后文</p>'
+    const [cap1, cap2] = Array.from(contentRef.current!.querySelectorAll<HTMLElement>('figcaption p'))
+    fireEvent.click(cap1)
+    cap1.innerHTML = '<br>'
+    fireEvent.focusOut(cap1)
+    expect(contentRef.current!.querySelectorAll('figcaption p').length).toBe(1)
+    expect(contentRef.current!.querySelector('figcaption')?.textContent).toBe('图片来源：官方')
+
+    fireEvent.click(cap2)
+    cap2.innerHTML = '&nbsp;'
+    fireEvent.keyDown(cap2, { key: 'Backspace' })
+    expect(contentRef.current!.querySelector('figcaption')).toBeNull()
+    expect(contentRef.current!.querySelector('figure img')?.getAttribute('src')).toBe('https://cdn.example.com/p2.jpg')
+    expect(contentRef.current!.textContent).toBe('后文')
+
+    // 4. 整段清空后未先失焦直接触发保存/复制收口（flushInlineEdit）：同样清干净空壳与脏属性
+    contentRef.current!.innerHTML =
+      '<figure class="image"><img src="https://cdn.example.com/p3.jpg" class="mc-img"><figcaption>直接文字图注</figcaption></figure><p>后文</p>'
+    const directCap = contentRef.current!.querySelector('figcaption') as HTMLElement
+    fireEvent.click(directCap)
+    directCap.innerHTML = ''
+    flushInlineEdit(contentRef.current)
+    expect(contentRef.current!.querySelector('figcaption')).toBeNull()
+    expect(contentRef.current!.innerHTML).not.toContain('contenteditable')
+    expect(contentRef.current!.querySelector('figure img')).toBeTruthy()
+  })
+
+  it('恢复带 bodyEdited 的手动草稿后，复制正文仍读取编辑后的 DOM（含大标题与删图注结果）而非旧缓存', async () => {
+    const origFetch = globalThis.fetch
+    globalThis.fetch = vi.fn(async () => new Response('{}', { status: 200 })) as unknown as typeof fetch
+    const copyRichHtml = vi.fn(async () => true)
+    const fallbackCopy = vi.fn()
+    const setBodyEdited = vi.fn()
+    const hookCtl = {
+      ...mockCtl,
+      copy: fallbackCopy,
+      copyRichHtml,
+      site: () => ({ ...mockSite, setBodyEdited }),
+      articleSession: () => ({ articleId: 99, input: { payload: {} } }),
+      currentArticleUrl: () => '',
+      ftCheckActions: () => null,
+    } as unknown as EditorController
+    const editorUser: CurrentUser = {
+      id: 'feishu:fbif:ou_1',
+      name: '编辑张三',
+      auth_mode: 'feishu',
+      role: 'editor',
+      capabilities: { feishu_documents: true, rule_admin: false, rule_super_admin: false, agent: false, foodtalks_publish: true },
+    }
+    let latestPublish!: SitePublishController
+    const contentRef = createRef<HTMLDivElement>()
+    const scrollRef = createRef<HTMLDivElement>()
+    function Harness() {
+      const state = {
+        ...baseState,
+        articleId: 99,
+        site: { ...baseSiteView, bodyEdited: true },
+      } as unknown as EditorState
+      const toastRef = useRef(vi.fn())
+      latestPublish = useSitePublish({ channel: 'ft', user: editorUser, ctl: hookCtl, state, contentRef, scrollRef, toast: toastRef.current })
+      return (
+        <div ref={scrollRef}>
+          <div ref={contentRef} />
+        </div>
+      )
+    }
+    try {
+      render(<Harness />)
+      contentRef.current!.innerHTML = '<h2 style="text-align: justify;">改好的大标题</h2><figure class="image"><img src="https://cdn.example.com/a.jpg" /></figure>'
+      expect(latestPublish.hasBodyEdited).toBe(true)
+      await act(async () => {
+        await latestPublish.copyCurrentRich()
+      })
+      expect(copyRichHtml).toHaveBeenCalledWith(contentRef.current)
+      expect(fallbackCopy).not.toHaveBeenCalled()
+    } finally {
+      globalThis.fetch = origFetch
+    }
+  })
+
+  it('选字格式条水平定位限制在预览滚动区可见内侧，两边与滚动条轨道留空，不遮挡左栏滚动条并兼顾手机与宽度不足', async () => {
+    const onRecordEdit = vi.fn()
+    const contentRef = createRef<HTMLDivElement>()
+    const scrollRef = createRef<HTMLDivElement>()
+
+    const origInnerWidth = window.innerWidth
+    const origInnerHeight = window.innerHeight
+    const origRangeRect = Range.prototype.getBoundingClientRect
+    let mockRect = { top: 200, bottom: 224, left: 400, width: 225, height: 24 }
+
+    const makeDomRect = (r: { left: number; top: number; width: number; height: number }): DOMRect =>
+      ({
+        ...r,
+        right: r.left + r.width,
+        bottom: r.top + r.height,
+        x: r.left,
+        y: r.top,
+        toJSON: () => ({}),
+      }) as DOMRect
+
+    const mockScrollBox = (
+      el: HTMLElement,
+      box: { left: number; top: number; width: number; height: number; clientLeft?: number; clientWidth: number; clientHeight: number; scrollHeight: number },
+    ) => {
+      Object.defineProperty(el, 'getBoundingClientRect', {
+        configurable: true,
+        value: () => makeDomRect(box),
+      })
+      Object.defineProperty(el, 'clientLeft', { configurable: true, value: box.clientLeft ?? 0 })
+      Object.defineProperty(el, 'clientWidth', { configurable: true, value: box.clientWidth })
+      Object.defineProperty(el, 'clientHeight', { configurable: true, value: box.clientHeight })
+      Object.defineProperty(el, 'scrollHeight', { configurable: true, value: box.scrollHeight })
+    }
+
+    Range.prototype.getBoundingClientRect = function () {
+      return makeDomRect(mockRect)
+    }
+
+    const selectInside = (node: Node, rect: { top: number; bottom: number; left: number; width: number; height: number }) => {
+      mockRect = rect
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      const sel = window.getSelection()!
+      sel.removeAllRanges()
+      sel.addRange(range)
+      fireEvent(document, new Event('selectionchange'))
+    }
+
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1000 })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 760 })
+
+      render(
+        <div ref={scrollRef}>
+          <div ref={contentRef} />
+          <SiteBodyEditor enabled contentRef={contentRef} scrollRef={scrollRef} onRecordEdit={onRecordEdit} />
+        </div>,
+      )
+      contentRef.current!.innerHTML = '<p data-testid="body-p" style="text-align: justify;">1000x760 桌面选字位置实测回归正文段落。</p>'
+
+      const scrollEl = scrollRef.current!
+      const bodyP = screen.getByTestId('body-p')
+
+      // 1. 1000×760 桌面端：左栏占 0..360（滚动条约在 x=355），右侧预览滚区 360..1000，含 15px 经典右侧滚动条（clientWidth=625）
+      mockScrollBox(scrollEl, {
+        left: 360,
+        top: 56,
+        width: 640,
+        height: 704,
+        clientWidth: 625,
+        clientHeight: 704,
+        scrollHeight: 1800,
+      })
+
+      // 贴近预览区左侧选字（此前居中算出 x=345..680 遮住左栏 x=355 滚动条）
+      fireEvent.click(bodyP)
+      selectInside(bodyP, { top: 200, bottom: 224, left: 400, width: 225, height: 24 })
+      const toolbar = await screen.findByRole('toolbar', { name: '文本格式' })
+      const leftOnLeftSel = Number.parseFloat(toolbar.style.left)
+      expect(leftOnLeftSel).toBeGreaterThanOrEqual(372)
+      expect(Number.parseFloat(toolbar.style.maxWidth)).toBe(601)
+
+      // 贴近预览区右侧选字：右边缘与 15px 经典滚动条轨道（x=985..1000）之间留出 >=12px 空隙
+      selectInside(bodyP, { top: 200, bottom: 224, left: 860, width: 100, height: 24 })
+      const leftOnRightSel = Number.parseFloat(toolbar.style.left)
+      expect(leftOnRightSel + 276).toBeLessThanOrEqual(973)
+
+      // 精确验证紧凑单行 276px 浮条宽度在左右两侧及动态左栏宽度（如左栏 420px）下均严格贴预览区可见内侧，不硬编码左栏宽度
+      const exactLeft = clampBubblePosition({ top: 200, bottom: 224, left: 400, width: 225 }, 276, 36, scrollEl)
+      expect(exactLeft.left).toBe(375)
+      expect(exactLeft.left + 276).toBeLessThanOrEqual(973)
+
+      const exactRight = clampBubblePosition({ top: 200, bottom: 224, left: 860, width: 100 }, 276, 36, scrollEl)
+      expect(exactRight.left + 276).toBeLessThanOrEqual(973)
+
+      // 2. macOS 覆盖式滚动条（clientWidth 等于 width 但 scrollHeight > clientHeight）：右侧额外预留轨道空隙
+      mockScrollBox(scrollEl, {
+        left: 360,
+        top: 56,
+        width: 640,
+        height: 704,
+        clientWidth: 640,
+        clientHeight: 704,
+        scrollHeight: 1800,
+      })
+      const overlayRight = clampBubblePosition({ top: 200, bottom: 224, left: 880, width: 100 }, 335, 34, scrollEl)
+      expect(overlayRight.left + 335).toBeLessThanOrEqual(976)
+      expect(overlayRight.maxWidth).toBe(604)
+
+      // 3. 动态变化的左栏/预览起始位置（如 420px）：随 scrollEl 实测左边界移动，无硬编码 360
+      mockScrollBox(scrollEl, {
+        left: 420,
+        top: 56,
+        width: 580,
+        height: 704,
+        clientWidth: 565,
+        clientHeight: 704,
+        scrollHeight: 1400,
+      })
+      const shifted = clampBubblePosition({ top: 200, bottom: 224, left: 440, width: 120 }, 335, 34, scrollEl)
+      expect(shifted.left).toBe(432)
+      expect(shifted.maxWidth).toBe(541)
+
+      // 4. 预览区宽度不足（例如窄桌面窗口下右侧预览仅 280px，含 15px 滚动条）：下调 maxWidth 促使折行，不越左栏也不压右轨
+      mockScrollBox(scrollEl, {
+        left: 360,
+        top: 56,
+        width: 280,
+        height: 704,
+        clientWidth: 265,
+        clientHeight: 704,
+        scrollHeight: 1400,
+      })
+      selectInside(bodyP, { top: 200, bottom: 224, left: 380, width: 120, height: 24 })
+      expect(Number.parseFloat(toolbar.style.left)).toBe(368)
+      expect(Number.parseFloat(toolbar.style.maxWidth)).toBe(249)
+      const wrappedNarrow = clampBubblePosition({ top: 200, bottom: 224, left: 380, width: 120 }, 210, 64, scrollEl)
+      expect(wrappedNarrow.left).toBeGreaterThanOrEqual(368)
+      expect(wrappedNarrow.left + 210).toBeLessThanOrEqual(617)
+
+      // 5. 手机窄屏（375×812 与极窄 320×568）：不遮底栏、不溢左右并预留覆盖式滚动条轨道空隙
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 375 })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 812 })
+      mockScrollBox(scrollEl, {
+        left: 0,
+        top: 52,
+        width: 375,
+        height: 698,
+        clientWidth: 375,
+        clientHeight: 698,
+        scrollHeight: 1600,
+      })
+      const mobile375 = clampBubblePosition({ top: 710, bottom: 734, left: 16, width: 80 }, 335, 34, scrollEl)
+      expect(mobile375.left).toBe(8)
+      expect(mobile375.maxWidth).toBe(347)
+      expect(mobile375.left + 335).toBeLessThanOrEqual(355)
+      expect(mobile375.top + 34).toBeLessThanOrEqual(742)
+
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 320 })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 568 })
+      mockScrollBox(scrollEl, {
+        left: 0,
+        top: 52,
+        width: 320,
+        height: 456,
+        clientWidth: 320,
+        clientHeight: 456,
+        scrollHeight: 1200,
+      })
+      const mobile320 = clampBubblePosition({ top: 180, bottom: 204, left: 12, width: 90 }, 276, 36, scrollEl)
+      expect(mobile320.left).toBe(8)
+      expect(mobile320.maxWidth).toBe(292)
+      expect(mobile320.left + 276).toBeLessThanOrEqual(300)
+      expect(mobile320.left + mobile320.maxWidth).toBeLessThanOrEqual(300)
+    } finally {
+      window.getSelection()?.removeAllRanges()
+      Range.prototype.getBoundingClientRect = origRangeRect
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: origInnerWidth })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: origInnerHeight })
     }
   })
 })

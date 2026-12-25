@@ -148,6 +148,7 @@ type publishResolvedRule struct {
 }
 
 type publishRenderResult struct {
+	OriginalAuthor   string              `json:"original_author,omitempty"`
 	HTML             string              `json:"html"`
 	LayoutNotice     string              `json:"layout_notice,omitempty"`
 	ResolvedRule     publishResolvedRule `json:"resolved_rule"`
@@ -224,7 +225,7 @@ type publishPipeline struct {
 	foodTalks func() (foodTalksAPI, error) // 正式站；按任务取用 p.siteAPI(job)
 	// testFoodTalks FoodTalks 测试站（foodtalks_site.go）。
 	testFoodTalks func() (foodTalksAPI, error)
-	// reviewMemberName 按 open_id 读审核群里这个人的名字（自动转载署责任编辑用）；测试里换成假的。
+	// reviewMemberName 按 open_id 读审核群里这个人的名字（自动转载核验审核人用）；测试里换成假的。
 	reviewMemberName func(ctx context.Context, job publishJob, openID string) (string, error)
 	// foodTalksAuth 汇总所有现建客户端的鉴权结论；nil 时监控不报凭证信号（测试装配）。
 	foodTalksAuth   *foodtalks.AuthHealth
@@ -579,8 +580,10 @@ func (p *publishPipeline) buildSiteNews(ctx context.Context, job publishJob, pub
 			return foodtalks.News{}, errors.New("缺少审核时的定稿，请重新排版审核")
 		}
 		news := *job.ReprintNews
-		news.Content = withReprintEditorLine(job.previewContent(), job.reprintEditor())
+		news.Content = stripReprintEditorLine(job.previewContent())
 		news.PublishStatus, news.SourceID = publishStatus, job.ReprintSourceID
+		// 隐藏稿和翻公开共用同一确认时间，跨日待审稿不能排回抓取当天。
+		news.PublishTime = foodtalks.PublishTime(job.ReviewedAt, pipelineNow(p))
 		news = applyReprintSiteMedia(news, job.ReprintSiteMedia)
 		return news, nil
 	}
@@ -588,10 +591,13 @@ func (p *publishPipeline) buildSiteNews(ctx context.Context, job publishJob, pub
 		(job.Stage == publishStageUnpublishing || job.Stage == publishStageRepublishing) &&
 		job.ReprintNews != nil && job.ReprintNews.Content != "" {
 		news := *job.ReprintNews
-		news.Content = withReprintEditorLine(job.previewContent(), job.reprintEditor())
+		news.Content = stripReprintEditorLine(job.previewContent())
 		news.PublishStatus = publishStatus
 		if job.ReprintSourceID > 0 {
 			news.SourceID = job.ReprintSourceID
+		}
+		if job.ReprintSitePublishTime != "" {
+			news.PublishTime = job.ReprintSitePublishTime
 		}
 		if reprintOpsLine.owns(job) {
 			news = applyReprintSiteMedia(news, job.ReprintSiteMedia)
@@ -629,7 +635,9 @@ func (p *publishPipeline) buildSiteNews(ctx context.Context, job publishJob, pub
 	// 字段；锚点由内容哈希派生，重复组装字节一致。阈值见 publishSiteTocForContent。
 	// 在公司链接注入之后计算，锚点基于最终正文。Mote 文章二级标题也进目录（2026-09-29）。
 	content, toc := publishSiteTocForContent(enriched, mote)
-	content = job.flow().siteContent(content, job)
+	if reprintOpsLine.owns(job) || job.Flow == publishFlowManualEditor {
+		content = stripReprintEditorLine(content)
+	}
 	news := foodtalks.NewsDefaults(job.Title)
 	news.CoverImg = job.CoverURL // mirroring 后已是转存 OSS URL；enriching 可能换成 AI 选中图
 	news.SourceType = src.sourceType
@@ -648,7 +656,9 @@ func (p *publishPipeline) buildSiteNews(ctx context.Context, job publishJob, pub
 	news.Content = content // mirroring 后成品（图片已全部 OSS 化）；组装层再注入公司链接、Mote 系列站内链与 h2 锚点 id
 	news.TOC = toc
 	news.RelatedCompanyIDs = relatedCompanyIDs
-	news.PublishTime = foodtalks.PublishTime(job.CreatedAt, p.now())
+	if !reprintOpsLine.owns(job) {
+		news.PublishTime = foodtalks.PublishTime(job.CreatedAt, p.now())
+	}
 	news.PrimaryCategoryID = src.primary
 	news.CategoryIDs = src.categoryIDs
 	if reprintOpsLine.owns(job) && len(job.ReprintSiteMedia) > 0 {

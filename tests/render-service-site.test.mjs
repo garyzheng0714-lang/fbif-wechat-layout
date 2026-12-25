@@ -835,3 +835,98 @@ test('自动发布按本篇方案校验素材，缺图时给出方案、区块�
   assert.match((await renderArticle({ ...request, sourceName: '' })).html, /商务合作/);
   assert.doesNotMatch((await renderArticle({ ...request, withFooter: false })).html, /关注FBIF/);
 });
+
+test('转载排版时先去掉公众号评论邀请和结束卡，保留正文、来源和作者', async () => {
+  const body = Array.from({ length: 24 }, (_, i) => paragraph('保留第' + i + '段正文。'));
+  const image = { k: 'img', src: 'https://example.org/cta.jpg', dataW: '1080', dataRatio: '0.14259' };
+  const prompt = { k: 'cap', text: '你觉得便利店应该如何应对新变化' };
+  const invite = paragraph('欢迎在评论区留言互动');
+  const end = paragraph('-End-');
+  const story = await withRepostLists([...body, image, prompt, invite, end, image, image, image]);
+  assert.doesNotMatch(story.html, /你觉得|欢迎在评论区|-End-|cta\.jpg/);
+  assert.match(story.html, /保留第23段正文/);
+  const combined = await withRepostLists([...body, paragraph('您看好品牌开店吗？欢迎在评论区交流。'),
+    paragraph('#商业合集'), end, paragraph('原文作者：小林'), paragraph('推荐阅读'), image, image]);
+  assert.doesNotMatch(combined.html, /您看好|欢迎在评论区|商业合集|-End-|推荐阅读|cta\.jpg/);
+  assert.match(combined.html, /小林/);
+  const albumTail = href => withRepostLists([...body, paragraph('您看好品牌开店吗？欢迎在评论区交流。'),
+    { k: 'txt', runs: [{ type: 'link', text: '#商业合集', href }] }, end, paragraph('主编丨小林  统筹丨小陈'),
+    paragraph('推荐阅读'), image, image, image, image]);
+  const album = await albumTail('https://mp.weixin.qq.com/mp/appmsgalbum?action=getalbum&album_id=123');
+  assert.doesNotMatch(album.html, /欢迎在评论区|商业合集|-End-|推荐阅读|cta\.jpg/);
+  assert.match(album.html, /主编丨小林.*统筹丨小陈/);
+  const external = await albumTail('https://example.org/mp/appmsgalbum?action=getalbum');
+  assert.match(external.html, /商业合集/);
+  for (const extra of [paragraph('调查报告的最后一节。'), paragraph('参考来源：'), paragraph('图片来源：某研究院')]) {
+    const kept = await withRepostLists([...body, image, prompt, invite, end, extra]);
+    assert.match(kept.html, /你觉得便利店/);
+  }
+  const quote = await withRepostLists([...body, paragraph('品牌说欢迎在评论区留言互动。'), end]);
+  assert.match(quote.html, /品牌说欢迎在评论区留言互动/);
+});
+
+test('转载清理含图注的更多精彩文章推荐区，正文中的同名词保留', async () => {
+  const before = Array.from({ length: 18 }, () => paragraph('正文更多精彩文章见分析。'));
+  const cards = [1, 2, 3].map(i => ({ k: 'img', src: 'https://example.org/promo' + i + '.jpg' }));
+  const { html } = await withRepostLists([...before, { k: 'cap', text: '更多精彩文章' }, ...cards]);
+  assert.match(html, /正文更多精彩文章见分析/);
+  assert.doesNotMatch(html, /promo[123]\.jpg|>更多精彩文章</);
+});
+
+test('FoodTalks 转载文首合并原文署名，头图、零宽字和汉字竖线不再隔断作者', async () => {
+  const banner = i => ({ k: 'img', src: 'https://example.org/pic-' + i + '.jpg' });
+  for (const [line, credit] of [
+    ['作者丨小夏\u00a0\u00a0编审丨阿宁' + '\u200d'.repeat(38), '作者：小夏，编审：阿宁'],
+    ['撰文 | 小夏   编辑 | 小雨', '作者：小夏，编辑：小雨'],
+    ['撰稿：小夏，编辑：小雨', '作者：小夏，编辑：小雨'],
+    ['作者：小夏  编辑：小雨', '作者：小夏，编辑：小雨'],
+  ]) {
+    const { html, original_author, layout_notice } = await withRepostLists([
+      banner(1), banner(2), banner(3), { k: 'h', text: '本文为示例媒体原创' },
+      paragraph(line, { bold: true }), paragraph('这里开始是正文。'),
+    ]);
+    const prefix = '本文为示例媒体原创，' + credit + '，转载请联系出处。';
+    assert.equal(original_author, '小夏', line);
+    assert.ok(html.includes(prefix) && html.indexOf(prefix) < html.indexOf('<img'), html.slice(0, 470));
+    assert.equal(html.split('本文为示例媒体原创').length, 2);
+    assert.equal(html.split('小夏').length, 2);
+    assert.doesNotMatch(html, /编辑：阿宁|\u200d/);
+    assert.equal((html.match(/<img/g) || []).length, 3);
+    assert.equal(layout_notice, undefined);
+  }
+});
+
+test('转载原文的编辑只认独立的编辑标签，不能把编审、责编或正文对话当成编辑', async () => {
+  const body = Array.from({length: 11}, (_, i) => paragraph('这里是正文第' + i + '段。'));
+  const {html, original_author} = await withRepostLists([
+    paragraph('撰稿／示例甲'), ...body, paragraph('编辑丨示例乙'), paragraph('主编：示例丙'),
+  ]);
+  assert.equal(original_author, '示例甲');
+  assert.match(html, /作者：示例甲，编辑：示例乙，转载请联系出处。/);
+  assert.equal(html.split('示例乙').length, 2);
+  const noAuthor = await withRepostLists([
+    paragraph('编审丨阿宁'), paragraph('责编：甲'), ...body.slice(0, 6), paragraph('编辑：这款产品为什么会热销？'), ...body.slice(6),
+  ]);
+  assert.equal(noAuthor.original_author, '');
+  assert.doesNotMatch(noAuthor.html, /编辑：阿宁|编辑：甲|作者：/);
+  assert.match(noAuthor.html, /编辑：这款产品为什么会热销？/);
+});
+
+test('署名在首图后面单独两行，文首与后台共用同一个名字', async () => {
+  const body = [{k:'img',src:'https://example.org/sample.jpg'}, paragraph('作者：小赵'), paragraph('编辑丨小陈'), paragraph('正文。')];
+  const {html, original_author} = await withRepostLists(body);
+  assert.equal(original_author, '小赵');
+  assert.ok(html.indexOf('作者：小赵，编辑：小陈') >= 0 && html.indexOf('作者：小赵') < html.indexOf('<img'));
+  assert.equal(html.split('小陈').length, 2);
+  const kept = await withRepostLists(body, {}, {asWritten:true});
+  assert.equal(kept.original_author, undefined);
+  assert.match(kept.html, /编辑丨小陈/);
+});
+
+test('原文并列的两位作者完整保留，编辑不混入作者栏', async () => {
+  const {html, original_author} = await withRepostLists([
+    paragraph('撰文丨甲，乙丨编辑丨丙'), paragraph('正文。'),
+  ]);
+  assert.equal(original_author, '甲，乙');
+  assert.match(html, /作者：甲，乙，编辑：丙，转载请联系出处。/);
+});

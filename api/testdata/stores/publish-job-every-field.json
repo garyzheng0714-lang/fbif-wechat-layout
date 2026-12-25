@@ -67,6 +67,16 @@
       "stage_retries": 13,
       "check_retry_at": "check_retry_at",
       "draft_content_hash": "draft_content_hash",
+      "company_options": [
+        {
+          "id": 2,
+          "name": "name",
+          "word": "word",
+          "count": 5,
+          "primary": true,
+          "code": "code"
+        }
+      ],
       "reprint_news": {
         "title": "title",
         "coverImg": "coverImg",
@@ -114,6 +124,7 @@
       "reprint_site_media": {
         "reprint_site_media_key": "reprint_site_media"
       },
+      "reprint_site_publish_time": "reprint_site_publish_time",
       "waiting_foodtalks_credential": true,
       "content_source": "content_source",
       "content_hash": "content_hash",
@@ -401,6 +412,10 @@
         "source_name": "source_name",
         "source_type": 11,
         "body_text": "body_text",
+        "format_hash": "format_hash",
+        "company_ids": [
+          11
+        ],
         "body_media": [
           "body_media"
         ],

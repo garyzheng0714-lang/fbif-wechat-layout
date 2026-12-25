@@ -38,8 +38,18 @@ export async function postPublishRequest(
       for (const line of lines) {
         if (!line.trim()) continue
         const event = JSON.parse(line)
-        if (typeof event.step === 'string') onStep(event.step)
-        else if (Number.isInteger(event.status) && event.result) {
+        if (typeof event.step === 'string') {
+          const incomplete =
+            event.status === 'failed' ||
+            event.status === 'incomplete' ||
+            event.failed === true ||
+            event.incomplete === true
+          const stepName =
+            incomplete && !event.step.endsWith('_failed') && !event.step.endsWith('_incomplete')
+              ? `${event.step}_failed`
+              : event.step
+          onStep(stepName)
+        } else if (Number.isInteger(event.status) && event.result) {
           return { ok: event.status === 200, data: event.result }
         }
       }

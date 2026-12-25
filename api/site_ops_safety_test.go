@@ -113,7 +113,7 @@ func TestOpsHoldBlockAndOptionalReason(t *testing.T) {
 					t.Fatalf("转载风险阻断 %s %+v", j.Stage, j.opsRecord)
 				}
 			} else {
-				if j.Stage != publishStageAwaitingReview || j.MachineReview != reviewHold || j.ReviewedBy != "" || j.AutoPublishEligible || !strings.Contains(j.MachineReviewReason, "责任编辑") {
+				if j.Stage != publishStageAwaitingReview || j.MachineReview != reviewHold || j.ReviewedBy != "" || j.AutoPublishEligible || !strings.Contains(j.MachineReviewReason, "审核人") {
 					t.Fatalf("正式站借用了测试站姓名 %+v", j.opsRecord)
 				}
 				if _, err := penv.pipeline.reviewWithRiskVersion(context.Background(), j.ID, publishReviewReject, "ou_reviewer", publishReviewCardVersion(j), reviewRefusal{"duplicate", "与昨日财报稿件重复"}); err != nil {

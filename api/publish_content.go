@@ -72,6 +72,7 @@ func applyPublishContentSeed(job *publishJob, seed publishContentSeed) {
 	job.ImageMap = ""
 	job.Summary = ""
 	job.Tags = nil
+	job.CompanyOptions = nil
 	job.AISource = ""
 	job.AINotes = ""
 	job.RiskLevel = ""

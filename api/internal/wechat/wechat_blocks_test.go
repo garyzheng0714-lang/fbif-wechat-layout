@@ -2385,3 +2385,40 @@ func TestWechatCleansBlankDecorativeColorBlocksAndPreservesSupSub(t *testing.T) 
 		t.Fatalf("表格内上标语义丢失: runs=%+v", cellRuns)
 	}
 }
+
+// 同一篇里两张相同尺寸的章节装饰图，后一节是问句。普通配图、图注和正文仍按原规则判。
+func TestQuestionAfterRepeatedSectionBanner(t *testing.T) {
+	const first = `<p>导语。</p><p><img data-src="https://mmbiz.qpic.cn/a/1.png" data-w="900" data-ratio="0.17444444444444446"></p><p style="text-align:center"><strong>第一家集合店开业……</strong></p><p>新店已经开始营业。</p>`
+	const second = `<p><img data-src="https://mmbiz.qpic.cn/a/2.png" data-w="900" data-ratio="0.17444444444444446"></p>`
+	const q = `<p style="text-align:center">茶饮品牌意欲何为？</p>`
+	const body = `<p>这是下一节的第一段正文。</p>`
+	for _, tc := range []struct{ name, prefix, media, title, after, want string }{
+		{"同一套编号图", first, second, q, body, "h"},
+		{"有明确的强调", first, second, strings.Replace(q, "茶饮品牌意欲何为？", "<strong>茶饮品牌意欲何为？</strong>", 1), body, "h"},
+		{"独立配图", `<p>导语。</p>`, second, q, body, "cap"},
+		{"一般照片", first, strings.Replace(second, "0.17444444444444446", "0.8", 1), q, body, "cap"},
+		{"不同宽度", first, strings.Replace(second, "900", "600", 1), q, body, "cap"},
+		{"明确图注", first, second, strings.Replace(q, "<p ", `<p class="caption" `, 1), body, "cap"},
+		{"小灰字", first, second, strings.Replace(q, "text-align:center", "text-align:center;font-size:12px;color:#999", 1), body, "cap"},
+		{"后面没有正文", first, second, q, "", "cap"},
+		{"完整陈述", first, second, strings.Replace(q, "？", "。", 1), body, "txt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, blocks, _ := extractArticleBlocks(jsContentWrap(tc.prefix + tc.media + tc.title + tc.after))
+			b := findBlockByText(blocks, "茶饮品牌意欲何为")
+			if b == nil || b.K != tc.want {
+				t.Fatalf("want %s, got %v", tc.want, findKinds(blocks))
+			}
+		})
+	}
+}
+
+func TestHeadingTagAroundFullReportParagraph(t *testing.T) {
+	const title = "消费者在意盐，在意程度存在世代差异"
+	const body = "盐仍是消费者最留意的“不受欢迎营养素”之一。根据市场调研数据，大多数消费者会留意饮食中的盐含量，其中有一半人正在主动减少盐的摄入。在如何吃得更健康的问题上，部分消费者选择减少盐，还有部分消费者选择减少高度加工食品。"
+	_, blocks, _ := extractArticleBlocks(jsContentWrap("<h2>" + title + "</h2><h2>" + body + "</h2><p>普通正文。</p>"))
+	requireKinds(t, blocks, []string{"h", "txt", "txt"})
+	if blocks[1].PlainText() != body || blocks[0].PlainText() != title {
+		t.Fatal("还原段落不能损失文字")
+	}
+}

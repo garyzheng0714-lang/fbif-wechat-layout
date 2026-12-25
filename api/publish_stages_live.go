@@ -163,6 +163,9 @@ func (p *publishPipeline) stagePublicize(ctx context.Context, job publishJob) er
 			j.PublicationAction = publishPublicationActionPublish
 			j.PublicationActor = strings.TrimSpace(j.ReviewedBy)
 			j.PublicationActionAt = j.ReviewedAt
+			if reprintOpsLine.owns(job) {
+				j.ReprintSitePublishTime = news.PublishTime
+			}
 		})
 	if err != nil {
 		// WriteLocked 可能已 rename 成功但在目录 fsync 返错；不能把“可能已落意图”
@@ -300,7 +303,7 @@ func validPersistedPublishApproval(job publishJob) bool {
 // publishJobReview 审核结论（publishJob 内嵌，JSON 平铺），reviewWithRiskVersion 写。
 type publishJobReview struct {
 	ReviewedBy string `json:"reviewed_by,omitempty"` // 审核人 open_id（飞书卡片回调 operator；HTTP 审核为空）
-	// ReviewedByName 自动转载稿公开前读到的审核人真名，正文「责任编辑：」用它（publish_reprint.go）。
+	// ReviewedByName 记录审核人真名或系统审批的配置名称，仅供后台追溯。
 	ReviewedByName      string `json:"reviewed_by_name,omitempty"`
 	ReviewedAt          string `json:"reviewed_at,omitempty"`           // 审核时刻（RFC3339 UTC）
 	ReviewAction        string `json:"review_action,omitempty"`         // approve / reject；publicizing 恢复的授权凭据

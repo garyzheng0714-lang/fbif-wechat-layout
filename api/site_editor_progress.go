@@ -95,6 +95,10 @@ func runEditorChecks(ctx context.Context, resp *siteEditorPrecheckResponse, chec
 		editorStep(ctx, check.step)
 		wg.Go(func() {
 			check.run(&results[i])
+			if check.step == "risk" && results[i].ArticleCheck.Status == articleCheckFailed {
+				editorStep(ctx, "risk_failed")
+				return
+			}
 			editorStep(ctx, check.step+"_done")
 		})
 	}
@@ -105,6 +109,9 @@ func runEditorChecks(ctx context.Context, resp *siteEditorPrecheckResponse, chec
 		if r.RiskLevel != "" {
 			resp.RiskLevel, resp.ArticleCheck, resp.UnresolvedProofread = r.RiskLevel, r.ArticleCheck, r.UnresolvedProofread
 		}
+		if r.CompanyOptions != nil {
+			resp.CompanyOptions, resp.CompanyIDs = r.CompanyOptions, r.CompanyIDs
+		}
 		if r.ResolvedTags != nil {
 			resp.ResolvedTags = r.ResolvedTags
 			resp.LockedTags = r.LockedTags
@@ -113,10 +120,15 @@ func runEditorChecks(ctx context.Context, resp *siteEditorPrecheckResponse, chec
 	resp.CanPublish = len(resp.Blockers) == 0
 }
 
-func (p *publishPipeline) editorTagCheck(ctx context.Context, job publishJob) editorCheck {
+func (p *publishPipeline) editorTagCheck(ctx context.Context, job publishJob, req siteEditorDraftPayload) editorCheck {
 	return editorCheck{"tags", func(out *siteEditorPrecheckResponse) {
 		tags, locked := p.resolveSiteNewsTags(ctx, job)
 		out.ResolvedTags = newsTagNames(tags, nil)
 		out.LockedTags = locked
+		options, selected, err := p.editorCompanies(ctx, job, req)
+		out.CompanyOptions, out.CompanyIDs = options, companyMatchIDs(selected)
+		if err != nil {
+			out.Blockers = append(out.Blockers, err.Error())
+		}
 	}}
 }

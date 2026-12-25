@@ -193,7 +193,9 @@ func TestSplitReprintTransferBodyAndFooterNoTipAndBodyFalsePositiveGuard(t *test
 		name   string
 		footer string
 	}{
-		{name: "无版权提示的常规商务合作页尾", footer: noTipFooter},
+		{name: "旧版无星号商务合作页尾", footer: noTipFooter},
+		{name: "无版权提示的常规商务合作页尾", footer: strings.Replace(noTipFooter, "><a ", ">*<a ", 1)},
+		{name: "全角星号商务合作页尾", footer: strings.Replace(noTipFooter, "><a ", ">＊ <a ", 1)},
 		{
 			name: "无版权提示的项目推文二维码页尾",
 			footer: `<p style="color: #01396a; font-size: 20px;"><strong>关注FBIF食品创新展</strong></p>` +
@@ -777,7 +779,7 @@ func TestSiteEditorReprintPublishFailureRetryAndManualDirectUnaffected(t *testin
 			t.Fatalf("未改稿二次确认不应误记 edited_by: stage=%s editedBy=%q editedByName=%q", done.Stage, done.EditedBy, done.EditedByName)
 		}
 		if done.ReviewedBy != "ou_editor_003" || done.ReviewedByName != "发稿编辑丙" {
-			t.Fatalf("二次确认应重新核对并记录审批人与责任编辑真名: by=%q name=%q", done.ReviewedBy, done.ReviewedByName)
+			t.Fatalf("二次确认应重新核对并记录审批人和审核人真名: by=%q name=%q", done.ReviewedBy, done.ReviewedByName)
 		}
 		if !strings.HasPrefix(env.ft.lastPut.CoverImg, "https://static.foodtalks.cn/image/news/") {
 			t.Fatalf("公开封面应使用 FoodTalks 图床地址: %s", env.ft.lastPut.CoverImg)
@@ -790,9 +792,7 @@ func TestSiteEditorReprintPublishFailureRetryAndManualDirectUnaffected(t *testin
 		if !strings.Contains(env.ft.lastPut.Content, footerBoboOSS) {
 			t.Fatal("页尾图片必须保持原样")
 		}
-		if !strings.Contains(env.ft.lastPut.Content, "责任编辑：发稿编辑丙") {
-			t.Fatal("公开正文缺少核对后的责任编辑署名")
-		}
+		assertReviewerPrivate(t, env.ft, "发稿编辑丙")
 	})
 
 	t.Run("退回待审后换封面再确认复用正文映射并仅补新封面和剩余图", func(t *testing.T) {

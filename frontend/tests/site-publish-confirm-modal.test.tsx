@@ -8,10 +8,15 @@ vi.mock('../src/lib/auth', () => ({
 }))
 
 import { postPublishRequest } from '../src/editor/publish-progress'
-import { SitePublishModals } from '../src/editor/SitePublishModals'
+import { SitePublishModals, buildPrecheckWarnings, isPrecheckRiskIncomplete } from '../src/editor/SitePublishModals'
 import type { EditorController, EditorState } from '../src/editor/controller'
 import type { SiteEditor, SiteMeta } from '../src/editor/site'
-import { useSitePublish, type PublishTagOption, type SitePublishController } from '../src/editor/site-publish'
+import {
+  useSitePublish,
+  type PublishCompanyOption,
+  type PublishTagOption,
+  type SitePublishController,
+} from '../src/editor/site-publish'
 import type { CurrentUser } from '../src/lib/auth'
 
 const sampleMeta: SiteMeta = {
@@ -702,8 +707,10 @@ describe('FoodTalks 发布确认弹窗重做回归', () => {
     try {
       const result = postPublishRequest('/publish', {}, step)
       const enc = new TextEncoder()
-      stream.enqueue(enc.encode('{"step":"checks"}\n'))
-      await waitFor(() => expect(step).toHaveBeenCalledWith('checks'))
+      stream.enqueue(enc.encode('{"step":"checks"}\n{"step":"risk_failed"}\n{"step":"permission","status":"failed"}\n'))
+      await waitFor(() => expect(step).toHaveBeenCalledWith('permission_failed'))
+      expect(step).toHaveBeenCalledWith('checks')
+      expect(step).toHaveBeenCalledWith('risk_failed')
       const message = enc.encode('{"status":409,"result":{"error":"待核实"}}\n')
       for (const byte of message) stream.enqueue(Uint8Array.of(byte))
       stream.close()
@@ -718,7 +725,8 @@ describe('FoodTalks 发布确认弹窗重做回归', () => {
     }
   })
 
-  it('并行检查逐项完成，复查期间收到授权进度不会退回第一步', () => {
+  it('并行检查逐项完成，展示克制的正文风险检查范围且不承诺联网核实，复查期间收到授权进度不会退回第一步', async () => {
+    const user = userEvent.setup()
     const progress = { start: Date.now(), steps: ['prepare', 'tags', 'risk', 'tags_done'] }
     const publish = makePublish({ progress, isReprintMode: false })
     const { rerender } = render(<SitePublishModals publish={publish} meta={sampleMeta} strategy="original" />)
@@ -726,10 +734,151 @@ describe('FoodTalks 发布确认弹窗重做回归', () => {
     expect(screen.getByText('匹配 FoodTalks 标签').parentElement?.textContent).toContain('已完成')
     expect(screen.queryByText('核对转载授权')).toBeNull()
     expect(screen.queryByRole('button', { name: '确认发布' })).toBeNull()
+    expect(screen.getByText('检查数字、名称、错字、新闻用语和合规风险')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '返回编辑' })).toBeTruthy()
+
+    await user.click(screen.getByRole('button', { name: '查看正文风险检查范围' }))
+    expect(await screen.findByText('正文风险检查范围')).toBeTruthy()
+    expect(screen.getByText(/数字与口径/)).toBeTruthy()
+    expect(screen.getByText(/不联网查证、不看图片内容/)).toBeTruthy()
+    expect(document.querySelector('.ed-pub-risk-scope')).toBeTruthy()
+    // 离开说明气泡（按 Esc）可正常收起并回到进度面板
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByText('正文风险检查范围')).toBeNull())
+    expect(screen.getByText('检查正文风险')).toBeTruthy()
+
     const posting = makePublish({ publishing: true, progress: { ...progress, steps: ['prepare', 'checks', 'permission_done', 'duplicates'] } })
     rerender(<SitePublishModals publish={posting} meta={sampleMeta} strategy="repost" />)
     expect(screen.getByText('复查授权和重复稿件').parentElement?.textContent).toContain('进行中')
     expect(screen.getByText('公开文章').parentElement?.textContent).toContain('等待中')
+  })
+
+  it('risk_failed 进度不画绿勾也不报已完成，长等待与自动转载复用说明简短不重复，返回编辑只停等待不触发轮询', async () => {
+    const user = userEvent.setup()
+    const onClose = vi.fn()
+    const onRetry = vi.fn()
+    const longProgress = { start: Date.now() - 65_000, steps: ['prepare', 'risk', 'tags', 'tags_done'] }
+    const { rerender } = render(
+      <SitePublishModals
+        publish={makePublish({ progress: longProgress, isReprintMode: false, closePublishConfirm: onClose })}
+        meta={sampleMeta}
+        strategy="original"
+      />,
+    )
+    expect(screen.getByText('正文风险还在查，返回编辑后，25 秒内重开可接着等')).toBeTruthy()
+    expect(screen.queryByText(/几分钟/)).toBeNull()
+    await user.click(screen.getByRole('button', { name: '返回编辑' }))
+    expect(onClose).toHaveBeenCalledOnce()
+
+    // 超过 5 秒的读取等待同样准确告知 25 秒保留窗口
+    rerender(
+      <SitePublishModals
+        publish={makePublish({
+          progress: { start: Date.now() - 8_000, steps: ['prepare', 'risk', 'tags', 'tags_done'] },
+          isReprintMode: false,
+        })}
+        meta={sampleMeta}
+        strategy="original"
+      />,
+    )
+    expect(screen.getByText('正在查正文风险，返回编辑后，25 秒内重开可接着等')).toBeTruthy()
+
+    // 自动转载预检初始态只在顶行简短说明复用规则，风险行不再重复
+    rerender(
+      <SitePublishModals
+        publish={makePublish({ progress: { start: Date.now(), steps: ['prepare', 'risk'] }, isReprintMode: true })}
+        meta={sampleMeta}
+        strategy="repost"
+      />,
+    )
+    expect(screen.getAllByText('已审过的稿件，改了标题或正文才重查')).toHaveLength(1)
+    expect(screen.getByText('检查数字、名称、错字、新闻用语和合规风险')).toBeTruthy()
+    expect(screen.queryByText(/原稿已有结论优先/)).toBeNull()
+
+    // 后端发送 risk_failed：状态标为警告「未完成」，绝不画绿勾或显示「已完成」
+    const failedProgress = { start: Date.now() - 10_000, steps: ['prepare', 'risk', 'tags', 'tags_done', 'risk_failed'] }
+    rerender(
+      <SitePublishModals
+        publish={makePublish({ progress: failedProgress, isReprintMode: false })}
+        meta={sampleMeta}
+        strategy="original"
+      />,
+    )
+    const riskRow = screen.getByText('检查正文风险').closest('li')!
+    expect(riskRow.className).toContain('lark-timeline-item--status-warning')
+    expect(riskRow.className).not.toContain('lark-timeline-item--status-success')
+    expect(screen.getByText('检查正文风险').parentElement?.textContent).toContain('未完成')
+    expect(screen.getByText('检查正文风险').parentElement?.textContent).not.toContain('已完成')
+    expect(screen.getByText('正文风险没查完，确认页可人工核对或重新检查')).toBeTruthy()
+
+    // 进度面板出错态点「重新检查」明确传 retryRisk=true
+    rerender(
+      <SitePublishModals
+        publish={makePublish({
+          progress: { start: Date.now(), steps: ['prepare'], error: '网络波动，发布前核对失败' },
+          isReprintMode: false,
+          openPublishConfirm: onRetry,
+        })}
+        meta={sampleMeta}
+        strategy="original"
+      />,
+    )
+    await user.click(screen.getByRole('button', { name: '重新检查' }))
+    expect(onRetry).toHaveBeenCalledOnce()
+    expect(onRetry).toHaveBeenCalledWith(true)
+  })
+
+  it('article_check.status=failed 在确认框准确提示未完成、不重复显示、保留人工确认并复用重新检查入口，且标签改为审核人', async () => {
+    const user = userEvent.setup()
+    const reopen = vi.fn()
+
+    // 1. warnings 为空但 article_check.status=failed：绝不暗示无风险
+    const emptyWarnPrecheck = {
+      ...makePublish().precheck!,
+      warnings: [],
+      unresolved_proofread: 0,
+      risk_level: 'warning',
+      article_check: { status: 'failed' as const, fixes: [], issues: [], notes: [], error: 'AI 校对未完成，请人工核对全文后再决定是否发布。' },
+    }
+    expect(isPrecheckRiskIncomplete(emptyWarnPrecheck)).toBe(true)
+    expect(buildPrecheckWarnings(emptyWarnPrecheck)).toEqual({
+      riskIncomplete: true,
+      items: ['AI 校对未完成，请人工核对全文后再决定是否发布。'],
+    })
+
+    // 2. warnings 已带风险检查未完成且同时有 AI 校对未完成：去重合并为一条，保留其他提醒
+    const dupWarnPrecheck = {
+      ...emptyWarnPrecheck,
+      warnings: [
+        '风险检查未完成，这篇没有经过任何自动核对，请人工通读后再决定。',
+        'AI 校对未完成，请人工核对全文后再决定是否发布。',
+        '该公众号需人工核实授权',
+      ],
+    }
+    expect(buildPrecheckWarnings(dupWarnPrecheck)).toEqual({
+      riskIncomplete: true,
+      items: [
+        '风险检查未完成，这篇没有经过任何自动核对，请人工通读后再决定。',
+        '该公众号需人工核实授权',
+      ],
+    })
+
+    render(
+      <SitePublishModals
+        publish={makePublish({ precheck: emptyWarnPrecheck, openPublishConfirm: reopen })}
+        meta={sampleMeta}
+        strategy="repost"
+      />,
+    )
+    expect(screen.getByText('发布前提醒')).toBeTruthy()
+    expect(screen.getByText('AI 校对未完成，请人工核对全文后再决定是否发布。')).toBeTruthy()
+    expect(screen.getByText('审核人')).toBeTruthy()
+    expect(screen.queryByText('责任编辑')).toBeNull()
+    expect((screen.getByRole('button', { name: '确认发布' }) as HTMLButtonElement).disabled).toBe(false)
+
+    await user.click(screen.getByRole('button', { name: '重新检查' }))
+    expect(reopen).toHaveBeenCalledOnce()
+    expect(reopen).toHaveBeenCalledWith(true)
   })
 
   it('409 publicize_reconciliation_required 同篇关窗重开保持精简待核对态，换稿彻底清理；普通失败保留原值可改稿重试', async () => {
@@ -1081,5 +1230,751 @@ describe('FoodTalks 发布确认弹窗重做回归', () => {
     // 输入框下缘应被立刻滚进 drawerBody.bottom - 10 (=305) 以内，不再停留在 y=458
     expect(drawerBody.scrollTop).toBeGreaterThanOrEqual(191)
     expect(tagField.getBoundingClientRect().bottom).toBeLessThanOrEqual(305)
+  })
+
+  it('关联公司无真实可选项时不占位；常态收成与标签同级的单行芯片框，支持直删、一体展开增删、全部取消且与标签互不干扰', async () => {
+    const user = userEvent.setup()
+    const basePrecheck = makePublish().precheck!
+
+    // 1. 缺省或空数组时完全不渲染「关联公司」表单项，不留空占位
+    const { rerender } = render(
+      <SitePublishModals publish={makePublish({ precheck: basePrecheck })} meta={sampleMeta} strategy="repost" />,
+    )
+    expect(screen.queryByText('关联公司')).toBeNull()
+
+    rerender(
+      <SitePublishModals
+        publish={makePublish({ precheck: { ...basePrecheck, company_options: [], company_ids: [] } })}
+        meta={sampleMeta}
+        strategy="repost"
+      />,
+    )
+    expect(screen.queryByText('关联公司')).toBeNull()
+
+    // 2. 有候选：常态紧凑收成单行芯片框，直接显示主角与其余候选数，不占半屏也不套内层滚动条
+    const companyOptions: PublishCompanyOption[] = [
+      { id: 101, name: '内蒙古伊利实业集团股份有限公司', word: '伊利', count: 8, primary: true },
+      { id: 102, name: '内蒙古蒙牛乳业（集团）股份有限公司', word: '蒙牛', count: 3, primary: false },
+      { id: 103, name: '光明乳业', word: '光明乳业', count: 2, primary: false },
+    ]
+
+    function CompanyStatefulModal() {
+      const [companyIds, setCompanyIds] = useState<number[]>([101])
+      const [tags, setTags] = useState<string[]>(['乳品', '益生菌'])
+      const pub = makePublish({
+        publishTags: tags,
+        setPublishTags: setTags,
+        publishCompanyOptions: companyOptions,
+        publishCompanyIds: companyIds,
+        setPublishCompanyIds: setCompanyIds,
+      })
+      return <SitePublishModals publish={pub} meta={{ ...sampleMeta, tags }} strategy="repost" mobile={false} />
+    }
+
+    rerender(<CompanyStatefulModal />)
+    expect(screen.getByText('关联公司')).toBeTruthy()
+    expect(screen.getByLabelText('已选 1 家，最多 3 家').textContent).toBe('1/3')
+    expect(screen.getByRole('button', { name: '展开关联公司列表' }).textContent).toContain('另有 2 家')
+    expect(screen.queryByRole('group', { name: '可选关联公司' })).toBeNull()
+
+    // 展开一体候选面板：无内层滚动壳，完整展示主角、全称与次数，显示词与全称相同时不重复渲染
+    await user.click(screen.getByRole('button', { name: '展开关联公司列表' }))
+    expect(screen.getByText('共 3 家')).toBeTruthy()
+    expect(screen.getByText('主体')).toBeTruthy()
+    expect(screen.getByText('内蒙古伊利实业集团股份有限公司')).toBeTruthy()
+    expect(screen.getByText('8 次')).toBeTruthy()
+    expect(screen.getAllByText('光明乳业')).toHaveLength(1)
+
+    const yiliBox = screen.getByRole('checkbox', { name: /伊利/ }) as HTMLInputElement
+    const mengniuBox = screen.getByRole('checkbox', { name: /蒙牛/ }) as HTMLInputElement
+    const guangmingBox = screen.getByRole('checkbox', { name: /光明乳业/ }) as HTMLInputElement
+    expect(yiliBox.checked).toBe(true)
+    expect(mengniuBox.checked).toBe(false)
+    expect(guangmingBox.checked).toBe(false)
+
+    // 悬停关联公司与标签芯片的关闭图标按钮，均弹出组件库可见动作提示，且不带冲突的父级原生 title
+    const companyRemoveBtn = screen.getByRole('button', { name: '删除伊利' })
+    expect(companyRemoveBtn.getAttribute('title')).toBeNull()
+    expect(companyRemoveBtn.closest('.ed-pub-company-chip')?.getAttribute('title')).toBeNull()
+    expect(companyRemoveBtn.closest('.ed-pub-company-chip')?.querySelector('.ed-pub-chip-label')?.getAttribute('title')).toContain('内蒙古伊利实业集团股份有限公司')
+    await user.hover(companyRemoveBtn)
+    await waitFor(() => expect(screen.getByRole('tooltip').textContent).toBe('删除伊利'))
+    await user.unhover(companyRemoveBtn)
+    await waitFor(() => expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull())
+
+    const tagRemoveBtn = screen.getByRole('button', { name: '删除乳品' })
+    expect(tagRemoveBtn.getAttribute('title')).toBeNull()
+    expect(tagRemoveBtn.closest('.ed-pub-tag-chip')?.getAttribute('title')).toBeNull()
+    await user.hover(tagRemoveBtn)
+    await waitFor(() => expect(screen.getByRole('tooltip').textContent).toBe('删除乳品'))
+    await user.unhover(tagRemoveBtn)
+    await waitFor(() => expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull())
+
+    // 勾选蒙牛，再点芯片叉直接删掉伊利
+    await user.click(mengniuBox)
+    expect(mengniuBox.checked).toBe(true)
+    expect(screen.getByLabelText('已选 2 家，最多 3 家').textContent).toBe('2/3')
+
+    await user.click(screen.getByRole('button', { name: '删除伊利' }))
+    expect(yiliBox.checked).toBe(false)
+    expect(mengniuBox.checked).toBe(true)
+    expect(screen.getByLabelText('已选 1 家，最多 3 家').textContent).toBe('1/3')
+
+    // 点击「全部取消」：清空公司选择，但标签完全不受影响
+    await user.click(screen.getByRole('button', { name: '全部取消' }))
+    expect(screen.getByLabelText('已选 0 家，最多 3 家').textContent).toBe('0/3')
+    expect(screen.getByText('未关联')).toBeTruthy()
+    expect(yiliBox.checked).toBe(false)
+    expect(mengniuBox.checked).toBe(false)
+    expect(screen.queryByRole('button', { name: '全部取消' })).toBeNull()
+    expect(screen.getByText('乳品')).toBeTruthy()
+    expect(screen.getByText('益生菌')).toBeTruthy()
+  })
+
+  it('选满 3 家时点击第 4 家直接在所点行下原地展开替换抽屉条，不挤旧选不顶跑目标，支持两级 Esc 收起与手机窄屏适配', async () => {
+    const user = userEvent.setup()
+    const onClose = vi.fn()
+    const companyOptions: PublishCompanyOption[] = [
+      { id: 101, name: '内蒙古伊利实业集团股份有限公司', word: '伊利', count: 8, primary: true },
+      { id: 102, name: '内蒙古蒙牛乳业（集团）股份有限公司', word: '蒙牛', count: 5, primary: false },
+      { id: 103, name: '光明乳业股份有限公司', word: '光明', count: 3, primary: false },
+      { id: 104, name: '农夫山泉股份有限公司', word: '农夫山泉', count: 4, primary: false },
+    ]
+
+    function FullLimitModal({ mobile }: { mobile: boolean }) {
+      const [companyIds, setCompanyIds] = useState<number[]>([101, 102, 103])
+      const pub = makePublish({
+        publishCompanyOptions: companyOptions,
+        publishCompanyIds: companyIds,
+        setPublishCompanyIds: setCompanyIds,
+        closePublishConfirm: onClose,
+      })
+      return <SitePublishModals publish={pub} meta={sampleMeta} strategy="repost" mobile={mobile} />
+    }
+
+    const { rerender } = render(<FullLimitModal mobile={false} />)
+    expect(screen.getByLabelText('已选 3 家，最多 3 家').textContent).toBe('3/3')
+    expect(screen.getByRole('button', { name: '展开关联公司列表' }).textContent).toContain('另有 1 家')
+
+    await user.click(screen.getByRole('button', { name: '展开关联公司列表' }))
+    expect(screen.getByText('共 4 家，点其他可替换')).toBeTruthy()
+
+    const yiliBox = screen.getByRole('checkbox', { name: /伊利/ }) as HTMLInputElement
+    const mengniuBox = screen.getByRole('checkbox', { name: /蒙牛/ }) as HTMLInputElement
+    const guangmingBox = screen.getByRole('checkbox', { name: /光明/ }) as HTMLInputElement
+    const nongfuBox = screen.getByRole('checkbox', { name: /农夫山泉/ }) as HTMLInputElement
+
+    // 点第 4 家农夫山泉：原有 3 家保持不变，替换条原地长在农夫山泉条目正下方，且顶行不再重复「点其他可替换」
+    await user.click(nongfuBox)
+    expect(yiliBox.checked).toBe(true)
+    expect(mengniuBox.checked).toBe(true)
+    expect(guangmingBox.checked).toBe(true)
+    expect(nongfuBox.checked).toBe(false)
+    expect(screen.getByText('共 4 家')).toBeTruthy()
+    expect(screen.queryByText(/点其他可替换/)).toBeNull()
+    const statusEl = screen.getByRole('status')
+    expect(statusEl.textContent).toContain('已满 3 家，替换一家为')
+    expect(statusEl.textContent).toContain('农夫山泉')
+    expect(nongfuBox.closest('.ed-pub-company-entry')?.contains(statusEl)).toBe(true)
+    expect(screen.getByRole('button', { name: '替换 伊利' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '替换 蒙牛' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '替换 光明' })).toBeTruthy()
+
+    // 第一次按 Esc 只收起替换条，列表仍展开且顶行恢复提示，不误关主弹窗；第二次按 Esc 收起列表仍不误关主弹窗
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('button', { name: '替换 光明' })).toBeNull()
+    expect(screen.getByText('共 4 家，点其他可替换')).toBeTruthy()
+    expect(onClose).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('group', { name: '可选关联公司' })).toBeNull()
+    expect(onClose).not.toHaveBeenCalled()
+
+    // 重新展开，点农夫山泉并直接替换光明
+    await user.click(screen.getByRole('button', { name: '展开关联公司列表' }))
+    await user.click(screen.getByRole('checkbox', { name: /农夫山泉/ }))
+    await user.click(screen.getByRole('button', { name: '替换 光明' }))
+    expect((screen.getByRole('checkbox', { name: /伊利/ }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole('checkbox', { name: /蒙牛/ }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole('checkbox', { name: /光明/ }) as HTMLInputElement).checked).toBe(false)
+    expect((screen.getByRole('checkbox', { name: /农夫山泉/ }) as HTMLInputElement).checked).toBe(true)
+    expect(screen.queryByRole('button', { name: '替换 光明' })).toBeNull()
+
+    // 满 3 家打开替换条后，直接取消一家勾选会降为 2/3 并自动收起替换条
+    await user.click(screen.getByRole('checkbox', { name: /光明/ }))
+    expect(screen.getByRole('button', { name: '替换 蒙牛' })).toBeTruthy()
+    await user.click(screen.getByRole('checkbox', { name: /蒙牛/ }))
+    expect(screen.getByLabelText('已选 2 家，最多 3 家').textContent).toBe('2/3')
+    expect(screen.queryByRole('button', { name: '替换 蒙牛' })).toBeNull()
+
+    // 手机窄屏底部抽屉展开后全部 4 家无内层滚动条，采用双行布局完整展示长公司全称
+    rerender(<FullLimitModal mobile />)
+    expect(document.querySelector('.ed-pub-confirm-drawer')).toBeTruthy()
+    expect(document.querySelectorAll('.ed-pub-company-item--mobile').length).toBe(4)
+    expect(screen.getByText('农夫山泉股份有限公司')).toBeTruthy()
+  })
+
+  it('320 窄屏抽屉首次展开关联公司与展开替换条时只滚动抽屉自身容器、不滚外层页面，保证露出计数与前几家候选', async () => {
+    const user = userEvent.setup()
+    const windowScrollSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    const sixCompanies: PublishCompanyOption[] = [
+      { id: 101, name: '农夫山泉股份有限公司', word: '东方树叶', count: 18, primary: true },
+      { id: 102, name: '三得利（中国）投资有限公司', word: '三得利', count: 14, primary: true },
+      { id: 103, name: '上海盒马网络科技有限公司', word: '盒马', count: 13, primary: true },
+      { id: 104, name: '物美超市', word: '物美', count: 10, primary: false },
+      { id: 105, name: '万辰集团', word: '好想来', count: 8, primary: false },
+      { id: 106, name: '7-11便利店', word: '7-Eleven', count: 4, primary: false },
+    ]
+
+    function NarrowDrawerModal() {
+      const [companyIds, setCompanyIds] = useState<number[]>([101, 102, 103])
+      const pub = makePublish({
+        publishCompanyOptions: sixCompanies,
+        publishCompanyIds: companyIds,
+        setPublishCompanyIds: setCompanyIds,
+      })
+      return <SitePublishModals publish={pub} meta={sampleMeta} strategy="repost" mobile />
+    }
+
+    try {
+      render(<NarrowDrawerModal />)
+      const drawerBody = document.querySelector<HTMLElement>('.lark-drawer__content')!
+      const fieldItem = document.querySelector<HTMLElement>('.ed-pub-companies-item')!
+      const companyBox = document.querySelector<HTMLElement>('.ed-pub-company-box')!
+      expect(drawerBody).toBeTruthy()
+      expect(fieldItem).toBeTruthy()
+      expect(companyBox).toBeTruthy()
+
+      drawerBody.style.overflowY = 'auto'
+      Object.defineProperty(drawerBody, 'scrollHeight', { value: 920, configurable: true })
+      Object.defineProperty(drawerBody, 'clientHeight', { value: 368, configurable: true })
+      drawerBody.scrollTop = 0
+      vi.spyOn(drawerBody, 'getBoundingClientRect').mockReturnValue({
+        top: 120,
+        bottom: 488,
+        left: 0,
+        right: 320,
+        width: 320,
+        height: 368,
+        x: 0,
+        y: 120,
+        toJSON: () => ({}),
+      } as DOMRect)
+      vi.spyOn(fieldItem, 'getBoundingClientRect').mockImplementation(() => {
+        const top = 430 - drawerBody.scrollTop
+        return {
+          top,
+          bottom: top + 444,
+          left: 16,
+          right: 304,
+          width: 288,
+          height: 444,
+          x: 16,
+          y: top,
+          toJSON: () => ({}),
+        } as DOMRect
+      })
+      vi.spyOn(companyBox, 'getBoundingClientRect').mockImplementation(() => {
+        const top = 454 - drawerBody.scrollTop
+        return {
+          top,
+          bottom: top + 420,
+          left: 16,
+          right: 304,
+          width: 288,
+          height: 420,
+          x: 16,
+          y: top,
+          toJSON: () => ({}),
+        } as DOMRect
+      })
+
+      await user.click(screen.getByRole('button', { name: '展开关联公司列表' }))
+      // 抽屉自身向下滚动，把「关联公司」标题与候选首部带到抽屉顶部留白（top=128）处，绝不滚外层页面
+      expect(drawerBody.scrollTop).toBeGreaterThanOrEqual(300)
+      expect(fieldItem.getBoundingClientRect().top).toBeLessThanOrEqual(130)
+      expect(windowScrollSpy).not.toHaveBeenCalled()
+    } finally {
+      windowScrollSpy.mockRestore()
+    }
+  })
+
+  it('useSitePublish 手动直发公司与 retry_risk 契约：mentions/subjects 透传含 []、晚到不覆写手选、未改不传 company_ids、取消重开不丢与切稿隔离', async () => {
+    const precheckPayloads: Array<Record<string, unknown>> = []
+    const publishPayloads: Array<Record<string, unknown>> = []
+    let enrichMode: 'both' | 'empty-subjects' | 'slow' | 'omitted' = 'both'
+    let resolveSlowEnrich: ((res: Response) => void) | null = null
+
+    const companyOptions: PublishCompanyOption[] = [
+      { id: 101, name: '内蒙古伊利实业集团股份有限公司', word: '伊利', count: 6, primary: true },
+      { id: 102, name: '内蒙古蒙牛乳业（集团）股份有限公司', word: '蒙牛', count: 3, primary: false },
+    ]
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/api/foodtalks/publish/meta')) {
+        return new Response(
+          JSON.stringify({
+            categories: [{ key: '53', label: '食品新闻', primary_id: 53, ids: [53] }],
+            default_original_category: '52,58',
+            default_repost_category: '53',
+            reject_reasons: [],
+            publisher: { id: 'feishu:fbif:ou_1', name: '发稿编辑丙', has_real_name: true },
+            target: 'production',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.includes('/api/foodtalks/manual/enrich')) {
+        if (enrichMode === 'both') {
+          return new Response(
+            JSON.stringify({ company_mentions: ['伊利', '蒙牛'], company_subjects: ['伊利'] }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        if (enrichMode === 'empty-subjects') {
+          return new Response(
+            JSON.stringify({ company_mentions: ['元气森林'], company_subjects: [] }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        if (enrichMode === 'slow') {
+          return new Promise<Response>(resolve => {
+            resolveSlowEnrich = resolve
+          })
+        }
+        return new Response(JSON.stringify({ summary: '仅摘要' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.includes('/api/foodtalks/manual/precheck')) {
+        const body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>
+        precheckPayloads.push(body)
+        const serverCompanyIds = Array.isArray(body.company_ids) ? (body.company_ids as number[]) : [101]
+        return new Response(
+          JSON.stringify({
+            can_publish: true,
+            blockers: [],
+            warnings: [],
+            risk_level: 'pass',
+            article_check: { status: 'done', fixes: [], issues: [], notes: [] },
+            resolved_tags: ['乳品'],
+            company_options: companyOptions,
+            company_ids: serverCompanyIds,
+            unresolved_proofread: 0,
+            publisher: { id: 'feishu:fbif:ou_1', name: '发稿编辑丙', has_real_name: true },
+            category_label: '食品新闻',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.includes('/api/foodtalks/manual/publish')) {
+        const body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>
+        publishPayloads.push(body)
+        return new Response(
+          JSON.stringify({
+            job_id: 199,
+            stage: 'published',
+            foodtalks_news_id: 68001,
+            article_url: 'https://www.foodtalks.cn/news/68001',
+            published_at: '2026-12-25T10:00:00Z',
+            can_unpublish: true,
+            lifecycle_version: 'l1',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      return new Response('{}', { status: 200 })
+    })
+    const origFetch = globalThis.fetch
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    const mockSite = {
+      setTitle: vi.fn(),
+      setAuthor: vi.fn(),
+      setSummary: vi.fn(),
+      setTags: vi.fn(),
+      setStrategy: vi.fn(),
+      applyPrefill: vi.fn(),
+    } as unknown as SiteEditor
+    let articleIdVal = 40
+    const hookCtl = {
+      site: () => mockSite,
+      mp: () => null,
+      articleSession: () => ({ articleId: articleIdVal, input: { payload: { cover_url: 'https://cdn.example.com/c.jpg' } } }),
+      currentArticleUrl: () => '',
+      ftCheckActions: () => null,
+      copyRichHtml: vi.fn(async () => true),
+    } as unknown as EditorController
+    const editorUser: CurrentUser = {
+      id: 'feishu:fbif:ou_1',
+      name: '发稿编辑丙',
+      auth_mode: 'feishu',
+      role: 'editor',
+      capabilities: { feishu_documents: true, rule_admin: false, rule_super_admin: false, agent: false, foodtalks_publish: true },
+    }
+
+    let latest!: SitePublishController
+    const contentRef = createRef<HTMLDivElement>()
+    const scrollRef = createRef<HTMLDivElement>()
+
+    function Harness({ articleId }: { articleId: number }) {
+      const state = {
+        articleId,
+        chrome: { view: 'article', title: `测试稿${articleId}`, copy: { tone: 'idle', label: '复制' }, retry: { visible: false, busy: false }, progress: { visible: false }, input: { text: '', links: [] }, formats: [] },
+        rule: { state: 'resolved', message: '' },
+        site: { meta: { title: `测试稿${articleId}`, author: '', summary: '', tags: ['乳品'] }, strategy: 'original', imported: { kind: 'text', text: `demo-${articleId}` }, collapsed: true, footer: null },
+      } as unknown as EditorState
+      const toastRef = useRef(vi.fn())
+      latest = useSitePublish({ channel: 'ft', user: editorUser, ctl: hookCtl, state, contentRef, scrollRef, toast: toastRef.current })
+      return (
+        <div ref={scrollRef}>
+          <div ref={contentRef} />
+        </div>
+      )
+    }
+
+    try {
+      const { rerender } = render(<Harness articleId={39} />)
+      contentRef.current!.innerHTML = '<p>伊利与蒙牛正文内容</p>'
+
+      // 1. 稿件 40：enrich 返回 company_mentions 与 company_subjects；普通打开不带 company_ids 和 retry_risk
+      articleIdVal = 40
+      rerender(<Harness articleId={40} />)
+      await waitFor(() => expect(mockSite.applyPrefill).toHaveBeenCalledTimes(1))
+
+      await act(async () => {
+        await latest.openPublishConfirm()
+      })
+      expect(precheckPayloads[0].company_mentions).toEqual(['伊利', '蒙牛'])
+      expect(precheckPayloads[0].company_subjects).toEqual(['伊利'])
+      expect('company_ids' in precheckPayloads[0]).toBe(false)
+      expect('retry_risk' in precheckPayloads[0]).toBe(false)
+      expect(latest.publishCompanyIds).toEqual([101])
+
+      // 2. 点击「重新检查」带 retry_risk: true；若误传非布尔对象（如点击事件）不带 retry_risk
+      await act(async () => {
+        await latest.openPublishConfirm(true)
+      })
+      expect(precheckPayloads[1].retry_risk).toBe(true)
+      expect('company_ids' in precheckPayloads[1]).toBe(false)
+
+      await act(async () => {
+        await latest.openPublishConfirm({} as unknown as boolean)
+      })
+      expect('retry_risk' in precheckPayloads[2]).toBe(false)
+
+      // 未修改公司时直接发布：不带 company_ids、不带 retry_risk，但原样带 company_mentions / company_subjects
+      await act(async () => {
+        await latest.confirmPublish()
+      })
+      expect('company_ids' in publishPayloads[0]).toBe(false)
+      expect('retry_risk' in publishPayloads[0]).toBe(false)
+      expect(publishPayloads[0].company_mentions).toEqual(['伊利', '蒙牛'])
+      expect(publishPayloads[0].company_subjects).toEqual(['伊利'])
+
+      // 3. 修改公司不重跑预检/风险；取消重开与清空（[]）均透传并不丢选择
+      const precheckCountBeforeEdit = precheckPayloads.length
+      act(() => {
+        latest.setPublishCompanyIds?.([102])
+      })
+      expect(precheckPayloads.length).toBe(precheckCountBeforeEdit)
+      expect(latest.publishCompanyIds).toEqual([102])
+      act(() => {
+        latest.closePublishConfirm()
+      })
+      await act(async () => {
+        await latest.openPublishConfirm()
+      })
+      expect(precheckPayloads[precheckPayloads.length - 1].company_ids).toEqual([102])
+      expect(latest.publishCompanyIds).toEqual([102])
+
+      act(() => {
+        latest.setPublishCompanyIds?.([])
+        latest.closePublishConfirm()
+      })
+      await act(async () => {
+        await latest.openPublishConfirm()
+      })
+      expect(precheckPayloads[precheckPayloads.length - 1].company_ids).toEqual([])
+      expect(latest.publishCompanyIds).toEqual([])
+      await act(async () => {
+        await latest.confirmPublish()
+      })
+      expect(publishPayloads[1].company_ids).toEqual([])
+      expect('retry_risk' in publishPayloads[1]).toBe(false)
+
+      // 4. 切换稿件 41：enrich 返回 company_subjects: []（明确无主体），完整原样带给 precheck 与 publish；上篇 company_ids 不串稿
+      enrichMode = 'empty-subjects'
+      articleIdVal = 41
+      rerender(<Harness articleId={41} />)
+      await waitFor(() => expect(mockSite.applyPrefill).toHaveBeenCalledTimes(2))
+      expect(latest.publishCompanyIds).toBeNull()
+      await act(async () => {
+        await latest.openPublishConfirm()
+      })
+      const p41 = precheckPayloads[precheckPayloads.length - 1]
+      expect(p41.company_mentions).toEqual(['元气森林'])
+      expect(p41.company_subjects).toEqual([])
+      expect('company_ids' in p41).toBe(false)
+      await act(async () => {
+        await latest.confirmPublish()
+      })
+      const pub41 = publishPayloads[publishPayloads.length - 1]
+      expect(pub41.company_mentions).toEqual(['元气森林'])
+      expect(pub41.company_subjects).toEqual([])
+      expect('company_ids' in pub41).toBe(false)
+
+      // 5. 切换稿件 42：慢 enrich 晚于手动修改公司返回，不得覆写手动选择的 company_ids
+      enrichMode = 'slow'
+      articleIdVal = 42
+      rerender(<Harness articleId={42} />)
+      await waitFor(() => expect(resolveSlowEnrich).not.toBeNull())
+      await act(async () => {
+        await latest.openPublishConfirm()
+      })
+      act(() => {
+        latest.setPublishCompanyIds?.([102])
+      })
+      await act(async () => {
+        resolveSlowEnrich?.(
+          new Response(JSON.stringify({ company_mentions: ['晚到品牌'], company_subjects: ['晚到主体'] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        )
+      })
+      await waitFor(() => expect(mockSite.applyPrefill).toHaveBeenCalledTimes(3))
+      expect(latest.publishCompanyIds).toEqual([102])
+      await act(async () => {
+        await latest.confirmPublish()
+      })
+      const pub42 = publishPayloads[publishPayloads.length - 1]
+      expect(pub42.company_ids).toEqual([102])
+      expect(pub42.company_mentions).toEqual(['晚到品牌'])
+      expect(pub42.company_subjects).toEqual(['晚到主体'])
+
+      // 6. 切换稿件 43：enrich 未返回 company_mentions / company_subjects，不加这两个字段
+      enrichMode = 'omitted'
+      articleIdVal = 43
+      rerender(<Harness articleId={43} />)
+      await waitFor(() => expect(mockSite.applyPrefill).toHaveBeenCalledTimes(4))
+      await act(async () => {
+        await latest.openPublishConfirm()
+      })
+      const p43 = precheckPayloads[precheckPayloads.length - 1]
+      expect('company_mentions' in p43).toBe(false)
+      expect('company_subjects' in p43).toBe(false)
+      expect('company_ids' in p43).toBe(false)
+    } finally {
+      globalThis.fetch = origFetch
+    }
+  })
+
+  it('useSitePublish 自动转载公司契约：不带 mentions/subjects、取消重开与重查不丢选择、候选变更自动收敛、review_version 变更隔离旧选', async () => {
+    const precheckPayloads: Array<Record<string, unknown>> = []
+    const publishPayloads: Array<Record<string, unknown>> = []
+    let precheckRound = 0
+    let publishMode: 'error' | 'version-conflict' = 'error'
+
+    const baseJob = {
+      job_id: 88,
+      stage: 'awaiting_review',
+      review_version: 'v1',
+      lifecycle_version: 'l1',
+      can_edit: true,
+      can_publish: true,
+      can_reject: true,
+      can_unpublish: false,
+      source_url: 'https://mp.weixin.qq.com/s/reprint88',
+      title: '自动转载公司联调测试',
+      summary: '摘要',
+      cover_url: 'https://cdn.example.com/c.jpg',
+      tags: ['乳品'],
+      author: '作者甲',
+      source_name: '食业家',
+      source_type: 1,
+      category_key: '53',
+      content_html: '<p>正文内容</p>',
+      candidate_images: [],
+      risk_level: 'pass',
+      article_check: { status: 'done', fixes: [], issues: [], notes: [] },
+      has_basis: true,
+      publisher: { id: 'feishu:fbif:ou_1', name: '发稿编辑丙', has_real_name: true },
+    }
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/api/foodtalks/publish/meta')) {
+        return new Response(
+          JSON.stringify({
+            categories: [{ key: '53', label: '食品新闻', primary_id: 53, ids: [53] }],
+            default_original_category: '52,58',
+            default_repost_category: '53',
+            reject_reasons: [],
+            publisher: { id: 'feishu:fbif:ou_1', name: '发稿编辑丙', has_real_name: true },
+            target: 'production',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.includes('/api/foodtalks/reprints/88/precheck')) {
+        precheckRound++
+        const body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>
+        precheckPayloads.push(body)
+        // 第二轮模拟编辑删掉正文中的光明提及，候选不再包含 103
+        const opts: PublishCompanyOption[] =
+          precheckRound === 2
+            ? [
+                { id: 101, name: '内蒙古伊利实业集团股份有限公司', word: '伊利', count: 6, primary: true },
+                { id: 102, name: '内蒙古蒙牛乳业（集团）股份有限公司', word: '蒙牛', count: 3, primary: false },
+              ]
+            : [
+                { id: 101, name: '内蒙古伊利实业集团股份有限公司', word: '伊利', count: 6, primary: true },
+                { id: 102, name: '内蒙古蒙牛乳业（集团）股份有限公司', word: '蒙牛', count: 3, primary: false },
+                { id: 103, name: '光明乳业股份有限公司', word: '光明', count: 2, primary: false },
+              ]
+        return new Response(
+          JSON.stringify({
+            can_publish: true,
+            blockers: [],
+            warnings: [],
+            risk_level: 'pass',
+            article_check: { status: 'done', fixes: [], issues: [], notes: [] },
+            resolved_tags: ['乳品'],
+            company_options: opts,
+            company_ids: [101],
+            unresolved_proofread: 0,
+            publisher: { id: 'feishu:fbif:ou_1', name: '发稿编辑丙', has_real_name: true },
+            category_label: '食品新闻',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.includes('/api/foodtalks/reprints/88/publish')) {
+        const body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>
+        publishPayloads.push(body)
+        if (publishMode === 'error') {
+          return new Response(JSON.stringify({ error: '临时校验未过' }), {
+            status: 400,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        return new Response(
+          JSON.stringify({ error: '稿件已被他人更新', job: { ...baseJob, review_version: 'v2' } }),
+          { status: 409, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.includes('/api/foodtalks/reprints/88')) {
+        return new Response(JSON.stringify(baseJob), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return new Response('{}', { status: 200 })
+    })
+
+    const origFetch = globalThis.fetch
+    const origUrl = window.location.pathname + window.location.search + window.location.hash
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+    window.history.replaceState({}, '', '?publish_job=88')
+
+    const mockSite = {
+      setTitle: vi.fn(),
+      setAuthor: vi.fn(),
+      setSummary: vi.fn(),
+      setTags: vi.fn(),
+      setStrategy: vi.fn(),
+      applyPrefill: vi.fn(),
+    } as unknown as SiteEditor
+    const hookCtl = {
+      site: () => mockSite,
+      mp: () => null,
+      openReprintView: vi.fn(),
+      articleSession: () => null,
+      currentArticleUrl: () => '',
+      ftCheckActions: () => null,
+      copyRichHtml: vi.fn(async () => true),
+    } as unknown as EditorController
+    const editorUser: CurrentUser = {
+      id: 'feishu:fbif:ou_1',
+      name: '发稿编辑丙',
+      auth_mode: 'feishu',
+      role: 'editor',
+      capabilities: { feishu_documents: true, rule_admin: false, rule_super_admin: false, agent: false, foodtalks_publish: true },
+    }
+
+    let latest!: SitePublishController
+    const contentRef = createRef<HTMLDivElement>()
+    const scrollRef = createRef<HTMLDivElement>()
+
+    function ReprintHarness() {
+      const state = {
+        phase: 'ready',
+        chrome: { view: 'article', title: baseJob.title, copy: { tone: 'idle', label: '复制' }, retry: { visible: false, busy: false }, progress: { visible: false }, input: { text: '', links: [] }, formats: [] },
+        rule: { state: 'resolved', message: '' },
+        site: { meta: { title: baseJob.title, author: baseJob.author, summary: baseJob.summary, tags: baseJob.tags }, strategy: 'repost', imported: { kind: 'link', text: baseJob.source_url }, collapsed: true, footer: null },
+      } as unknown as EditorState
+      const toastRef = useRef(vi.fn())
+      latest = useSitePublish({ channel: 'ft', user: editorUser, ctl: hookCtl, state, contentRef, scrollRef, toast: toastRef.current })
+      return (
+        <div ref={scrollRef}>
+          <div ref={contentRef} />
+        </div>
+      )
+    }
+
+    try {
+      render(<ReprintHarness />)
+      await waitFor(() => expect(latest.reprint?.job_id).toBe(88))
+
+      // 1. 首次预检：自动转载不带 company_mentions / company_subjects，未修改不带 company_ids，不带 retry_risk
+      await act(async () => {
+        await latest.openPublishConfirm()
+      })
+      expect('company_mentions' in precheckPayloads[0]).toBe(false)
+      expect('company_subjects' in precheckPayloads[0]).toBe(false)
+      expect('company_ids' in precheckPayloads[0]).toBe(false)
+      expect('retry_risk' in precheckPayloads[0]).toBe(false)
+      expect(latest.publishCompanyIds).toEqual([101])
+
+      // 2. 编辑改为 [101, 103]，取消后点重新检查：透传 company_ids 与 retry_risk，且当 103 退出候选时自动收敛为 [101]
+      act(() => {
+        latest.setPublishCompanyIds?.([101, 103])
+        latest.closePublishConfirm()
+      })
+      await act(async () => {
+        await latest.openPublishConfirm(true)
+      })
+      expect(precheckPayloads[1].company_ids).toEqual([101, 103])
+      expect(precheckPayloads[1].retry_risk).toBe(true)
+      expect(latest.publishCompanyIds).toEqual([101])
+
+      // 3. 普通 400 失败保留选择，仍为 [101]；不带 retry_risk
+      await act(async () => {
+        await latest.confirmPublish()
+      })
+      expect(publishPayloads[0].company_ids).toEqual([101])
+      expect('retry_risk' in publishPayloads[0]).toBe(false)
+      expect(latest.publishCompanyIds).toEqual([101])
+
+      // 4. 409 版本冲突返回 review_version='v2'：立即清掉旧 v1 的公司选择，下次预检不带旧 company_ids
+      publishMode = 'version-conflict'
+      await act(async () => {
+        await latest.confirmPublish()
+      })
+      expect(latest.reprint?.review_version).toBe('v2')
+      expect(latest.publishCompanyIds).toBeNull()
+
+      await act(async () => {
+        await latest.openPublishConfirm()
+      })
+      expect(precheckPayloads[2].review_version).toBe('v2')
+      expect('company_ids' in precheckPayloads[2]).toBe(false)
+    } finally {
+      globalThis.fetch = origFetch
+      window.history.replaceState({}, '', origUrl || '/')
+    }
   })
 })

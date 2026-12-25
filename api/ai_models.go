@@ -142,6 +142,17 @@ func aiResponsesCall(ctx context.Context, model, systemPrompt string, userConten
 	return currentAIClient(model).Responses(ctx, model, systemPrompt, userContent)
 }
 
+// 中台对长文校对有 295 秒整次上限。首个输出前可能静默超过短任务的两分钟，
+// 让中台先返回结果或明确超时，不增加重试，调用方的取消和更短截止时间始终有效。
+func aiReviewCall(ctx context.Context, tier aiTier, prompt string, content []map[string]any) (string, error) {
+	model := aiModel(tier)
+	client := currentAIClient(model)
+	if client.HubTask != "" {
+		client.IdleTimeout = min(5*time.Minute, client.MaxDuration)
+	}
+	return client.Responses(ctx, model, prompt, content)
+}
+
 func aiRewriteCall(ctx context.Context, model, systemPrompt, text string) (string, error) {
 	return currentAIClient(model).Rewrite(ctx, model, systemPrompt, text)
 }

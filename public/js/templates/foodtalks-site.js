@@ -1075,14 +1075,14 @@ function classifyBlocks(data, opts = {}) {
 //   promoteCaptions  图下短段升图注
 function layoutSiteElems(elems, config, { behaviorOpts, decideHeadings = true, promoteCaptions = true }) {
   const normalized = applySeriesContactLayout(markTocEntries(normalizeWhatIsSeriesElems(elems, config)), config);
-  const { elems: prepared, review, footerCtx } = applyFoodTalksBehaviorWithReview(normalized, config, behaviorOpts);
+  const { elems: prepared, review, footerCtx, articleMeta } = applyFoodTalksBehaviorWithReview(normalized, config, behaviorOpts);
   const behaved = markInterviewSpeakerPrefixes(prepared);
   // 先做标题升级，render 与 headingN 都基于升级后的 elems —— 否则加粗段升级的
   // h2 不计入侧栏「标题」统计，会显示 0 误导用户（实际已正确输出）。
   const headed = decideHeadings ? decideSiteHeadings(behaved, headingOptsFromConfig(config)) : behaved;
   const promoted = promoteCaptions ? promoteImageCaptions(headed, buildCaptionOpts(config)) : headed;
   const finalElems = markSeriesAboutLogoImages(promoted, config);
-  return { ...render(finalElems, config, review, footerCtx), footerPresetId: footerCtx.preset.id, siteIsRepost: footerCtx.isRepost, headingN: finalElems.filter(e => e.k === 'h').length };
+  return { ...render(finalElems, config, review, footerCtx), ...(articleMeta ? { articleMeta } : {}), footerPresetId: footerCtx.preset.id, siteIsRepost: footerCtx.isRepost, headingN: finalElems.filter(e => e.k === 'h').length };
 }
 
 // 排版配置（engine-config.js siteEngineConfig）在调用方建的 RenderContext 里（render-context.js）。

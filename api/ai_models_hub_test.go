@@ -9,6 +9,9 @@ import (
 	"os"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 func TestHubReviewAndNewsUseSeparateTasks(t *testing.T) {
@@ -154,5 +157,31 @@ func TestHubModelClient(t *testing.T) {
 		if aiConfigured() {
 			t.Fatal("redirected or partial credential")
 		}
+	}
+}
+
+// 用本地桩压缩两层时限。首个有效块到来前，长稿校对不应被短任务的断流限制误杀。
+func TestHubProofreadCanWaitPastShortCallIdleLimit(t *testing.T) {
+	oldIdle, oldMax := aiIdleTimeout, aiCallMaxDuration
+	aiIdleTimeout, aiCallMaxDuration = 25*time.Millisecond, 2*time.Second
+	t.Cleanup(func() { aiIdleTimeout, aiCallMaxDuration = oldIdle, oldMax })
+	var count atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		count.Add(1)
+		time.Sleep(80 * time.Millisecond)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":%q}]}]}}\n\n", "{\"level\":\"pass\",\"headline\":\"无\",\"items\":[]}")
+	}))
+	defer target.Close()
+	t.Setenv("HUB_MODEL_URL", target.URL+"/api/model/v1")
+	t.Setenv("HUB_MODEL_KEY", "synthetic")
+	if _, err := aiAssessRiskForTier(t.Context(), aiTierReprint, "测试", "正文", "test"); err != nil {
+		t.Error(err)
+	}
+	if _, err := aiVerifyProofreadText(t.Context(), aiTierPro, "测试", "正文", []riskcheck.Item{{Evidence: "正文"}}, time.Now()); err != nil {
+		t.Error(err)
+	}
+	if count.Load() != 2 || currentAIClient(aiModel(aiTierFlash)).IdleTimeout != aiIdleTimeout {
+		t.Fatal("不应重试，也不改其他调用的断流限制")
 	}
 }

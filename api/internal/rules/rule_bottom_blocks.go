@@ -205,6 +205,8 @@ const (
 	projectMPHeading   = "关注FBIF食品饮料创新公众号"
 )
 
+const siteSubmissionHTML = `<p style="text-align: left;"><em><span style="color: #7f7f7f; font-size: 14px;">*<a style="text-decoration: underline; color: #105b89;" href="https://mp.foodtalks.cn/" target="_blank" rel="noopener">资讯投稿</a>欢迎点击提交，商务合作请查看&ldquo;<a style="text-decoration: underline; color: #105b89;" href="https://www.foodtalks.cn/news/30752" target="_blank" rel="noopener">FoodTalks商务合作方案</a>&rdquo;，并联系Bobo。</span></em></p>`
+
 // defaultFoodTalksSiteBottomBlocksModule 返回 FoodTalks 常规版式的底部拖尾多方案默认配置（v2）：
 //   - fbif-original（常规拖尾）：提示声明 + 商务合作 + 加入微信群 + 关注公众号 + 品牌标志 + 获取更多内容
 //   - project-article（项目推文）：来源号为 FBIF食品创新展 时自动匹配，也可在编辑器一键选择（关注 FBIF食品创新展 + 关注 FBIF食品饮料创新公众号 + 品牌标志 + 获取更多内容）
@@ -245,7 +247,7 @@ func defaultFoodTalksSiteBottomBlocksModule() map[string]any {
 	standardBlocks := func(full bool) map[string]any {
 		return map[string]any{
 			"biz_coop": richBlock("商务合作", true, true,
-				`<p style="text-align: left;"><em><span style="color: #7f7f7f; font-size: 14px;"><a style="text-decoration: underline; color: #105b89;" href="https://mp.foodtalks.cn/" target="_blank" rel="noopener">资讯投稿</a>欢迎点击提交，商务合作请查看&ldquo;<a style="text-decoration: underline; color: #105b89;" href="https://www.foodtalks.cn/news/30752" target="_blank" rel="noopener">FoodTalks商务合作方案</a>&rdquo;，并联系Bobo。</span></em></p>`,
+				siteSubmissionHTML,
 				`<p><img class="mc-img" style="display: block; margin-left: auto; margin-right: auto; max-width: 100%; height: auto;" src="`+assetRefID("ft_footer_bobo_card")+`" alt="Bobo二维码" width="600" /></p>`,
 			),
 			"join_group": richBlock("加入微信群", full, true,

@@ -15,21 +15,54 @@ import (
 	xhtml "golang.org/x/net/html"
 )
 
+// 只跟踪编辑器能改的段落层级、行内格式及其文字位置。DOM 属性顺序、目录锚点、
+// 公司链接的变化不算排版编辑，风险检查仍独立比较可见文字和外链。
+func editorFormatHash(body string) string {
+	z := xhtml.NewTokenizer(strings.NewReader(body))
+	var b strings.Builder
+	offset := 0
+	for {
+		switch z.Next() {
+		case xhtml.ErrorToken:
+			return hashShort(b.String())
+		case xhtml.TextToken:
+			offset += len(strings.TrimSpace(string(z.Text())))
+		case xhtml.StartTagToken, xhtml.EndTagToken:
+			token := z.Token()
+			tag := token.Data
+			switch tag {
+			case "b":
+				tag = "strong"
+			case "h2", "h3", "h4", "p", "strong", "sup", "sub", "figcaption":
+			default:
+				continue
+			}
+			if token.Type == xhtml.EndTagToken {
+				b.WriteByte('/')
+			}
+			b.WriteString(tag)
+			b.WriteByte(':')
+			b.WriteString(strconv.Itoa(offset))
+			b.WriteByte(';')
+		}
+	}
+}
+
 func (p *publishPipeline) assembleSiteEditorNews(
 	ctx context.Context,
 	baseJob publishJob,
-	title, summary, coverURL, author, sourceName string,
-	sourceType int,
+	req siteEditorDraftPayload,
+	coverURL string,
 	cat siteEditorCategoryOption,
-	tags []string,
 	contentHTML string,
 ) (foodtalks.News, []string, error) {
-	title = strings.TrimSpace(title)
-	summary = strings.TrimSpace(summary)
+	title := strings.TrimSpace(req.Title)
+	summary := strings.TrimSpace(req.Summary)
 	coverURL = strings.TrimSpace(coverURL)
-	author = strings.TrimSpace(author)
-	sourceName = strings.TrimSpace(sourceName)
-	tags = sanitizeEditorTags(tags)
+	author := strings.TrimSpace(req.Author)
+	sourceName := strings.TrimSpace(req.SourceName)
+	sourceType := req.SourceType
+	tags := sanitizeEditorTags(req.Tags)
 
 	if title == "" {
 		return foodtalks.News{}, nil, errors.New("文章标题不能为空")
@@ -61,7 +94,11 @@ func (p *publishPipeline) assembleSiteEditorNews(
 	tmpJob.Tags = tags
 	tmpJob.ContentHTML = cleanContent
 
-	enriched, relatedCompanyIDs := p.applySiteCompanyLinks(ctx, tmpJob)
+	_, matches, err := p.editorCompanies(ctx, tmpJob, req)
+	if err != nil {
+		return foodtalks.News{}, nil, err
+	}
+	enriched := injectCompanyLinks(cleanContent, publishJobFrontURL(tmpJob), matches)
 	newsTags := p.siteNewsTagsFor(ctx, tmpJob)
 	mote := publishSiteIsMoteArticle(tmpJob)
 	finalContent, toc := publishSiteTocForContent(enriched, mote)
@@ -75,13 +112,12 @@ func (p *publishPipeline) assembleSiteEditorNews(
 	news.NewsTags = newsTags
 	news.Content = finalContent
 	news.TOC = toc
-	news.RelatedCompanyIDs = relatedCompanyIDs
+	news.RelatedCompanyIDs = companyMatchIDs(matches)
 	news.PrimaryCategoryID = cat.PrimaryID
 	news.CategoryIDs = append([]int64(nil), cat.IDs...)
-	if baseJob.ReprintNews != nil && strings.TrimSpace(baseJob.ReprintNews.PublishTime) != "" {
+	// 预检或保存草稿时还没确认发布。保留旧稿原值，首次写站再取后台时间。
+	if baseJob.ReprintNews != nil {
 		news.PublishTime = baseJob.ReprintNews.PublishTime
-	} else {
-		news.PublishTime = foodtalks.PublishTime(baseJob.CreatedAt, pipelineNow(p))
 	}
 	return news, tags, nil
 }
@@ -401,6 +437,10 @@ func (p *publishPipeline) buildReprintEditorResponse(job publishJob, user authUs
 }
 
 type siteEditorDraftPayload struct {
+	RetryRisk        bool     `json:"retry_risk,omitempty"`
+	CompanyIDs       []int64  `json:"company_ids"`
+	CompanySubjects  []string `json:"company_subjects"`
+	CompanyMentions  []string `json:"company_mentions"`
 	ReviewVersion    string   `json:"review_version,omitempty"`
 	Title            string   `json:"title"`
 	Summary          string   `json:"summary"`
@@ -418,6 +458,8 @@ type siteEditorDraftPayload struct {
 }
 
 type siteEditorPrecheckResponse struct {
+	CompanyOptions      []siteCompanyOption     `json:"company_options"`
+	CompanyIDs          []int64                 `json:"company_ids"`
 	CanPublish          bool                    `json:"can_publish"`
 	Blockers            []string                `json:"blockers"`
 	Warnings            []string                `json:"warnings"`

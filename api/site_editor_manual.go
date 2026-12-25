@@ -81,14 +81,16 @@ func (p *publishPipeline) enrichManualArticle(
 		tags = []string{}
 	}
 	return map[string]any{
-		"cover_url":    cover,
-		"summary":      summary,
-		"tags":         tags,
-		"author":       resolvedAuthor,
-		"source_name":  resolvedSource,
-		"source_type":  sourceType,
-		"category_key": catKey,
-		"notes":        enriched.Notes,
+		"cover_url":        cover,
+		"summary":          summary,
+		"tags":             tags,
+		"company_subjects": enriched.CompanySubjects,
+		"company_mentions": enriched.CompanyMentions,
+		"author":           resolvedAuthor,
+		"source_name":      resolvedSource,
+		"source_type":      sourceType,
+		"category_key":     catKey,
+		"notes":            enriched.Notes,
 	}
 }
 
@@ -103,7 +105,7 @@ func (p *publishPipeline) precheckManualPublish(ctx context.Context, req siteEdi
 		Publisher:    siteEditorPublisher(user),
 	}
 	if !resp.Publisher.HasRealName {
-		resp.Blockers = append(resp.Blockers, "当前登录账号缺少真实姓名，无法填写责任编辑，请联系管理员补全飞书姓名")
+		resp.Blockers = append(resp.Blockers, "当前登录账号缺少真实姓名，无法核验审核人身份，请联系管理员补全飞书姓名")
 	}
 	cat, catErr := resolveSiteEditorCategory(req.CategoryKey, req.SourceType)
 	if catErr != nil {
@@ -200,7 +202,7 @@ func (p *publishPipeline) precheckManualPublish(ctx context.Context, req siteEdi
 				resp.Blockers = append(resp.Blockers, "FoodTalks 正式站发布接口未配置")
 			}
 		}},
-		p.editorTagCheck(ctx, tmpJob),
+		p.editorTagCheck(ctx, tmpJob, req),
 	}
 	if req.SourceType == 1 && sourceName != "" {
 		checks = append(checks, editorCheck{"permission", func(resp *siteEditorPrecheckResponse) {
@@ -235,7 +237,7 @@ func (p *publishPipeline) publishManualFromEditor(
 ) (publishJob, int, error) {
 	realName := strings.TrimSpace(user.Name)
 	if realName == "" {
-		return publishJob{}, http.StatusBadRequest, errors.New("当前登录账号缺少真实姓名，无法署责任编辑，暂不可发布")
+		return publishJob{}, http.StatusBadRequest, errors.New("当前登录账号缺少真实姓名，无法记录审核人，暂不可发布")
 	}
 	cat, err := resolveSiteEditorCategory(req.CategoryKey, req.SourceType)
 	if err != nil {
@@ -262,7 +264,7 @@ func (p *publishPipeline) publishManualFromEditor(
 		Tags:          sanitizeEditorTags(req.Tags),
 		ContentHTML:   contentHTML,
 	}
-	newsForStore, cleanTags, err := p.assembleSiteEditorNews(ctx, baseJob, req.Title, req.Summary, coverURL, req.Author, req.SourceName, req.SourceType, cat, req.Tags, contentHTML)
+	newsForStore, cleanTags, err := p.assembleSiteEditorNews(ctx, baseJob, req, coverURL, cat, contentHTML)
 	if err != nil {
 		return publishJob{}, http.StatusBadRequest, err
 	}
@@ -276,6 +278,9 @@ func (p *publishPipeline) publishManualFromEditor(
 	editorStep(ctx, "risk")
 	// 1. 风险硬闸（阻断级严禁发布）。
 	assessed, hasAssess := p.assessEditorRisk(ctx, baseJob)
+	if err := ctx.Err(); err != nil {
+		return publishJob{}, http.StatusRequestTimeout, err
+	}
 	if !hasAssess {
 		assessed = riskcheck.Assessment{Level: riskcheck.LevelWarning, Headline: "未配置风险复核模型，人工确认发布"}
 	}
@@ -342,6 +347,7 @@ func (p *publishPipeline) publishManualFromEditor(
 	// 3. 落任务与建隐藏稿意图（staging_creating），防结果不确定时重复 CreateNews。
 	now := pipelineNow(p)
 	nowStr := now.Format(time.RFC3339)
+	newsForStore.PublishTime = foodtalks.PublishTime(nowStr, now)
 	actorOpenID := actor.openIDOr(actor.id())
 	sourceKey := fmt.Sprintf("manual:%d:%s", now.UnixNano(), hashShort(newsForStore.Title+"\x00"+baseJob.SourceURL))
 	newsForStoreCopy := newsForStore
@@ -383,7 +389,6 @@ func (p *publishPipeline) publishManualFromEditor(
 
 	// 4. 第一步写站：CreateNews(0) 建隐藏稿。
 	hiddenNews := newsForStore
-	hiddenNews.Content = withReprintEditorLine(newsForStore.Content, realName)
 	hiddenNews.PublishStatus = foodtalks.PublishStatusDraft
 	newsID, createErr := ft.CreateNews(ctx, hiddenNews)
 	if createErr != nil || newsID <= 0 {

@@ -126,7 +126,7 @@ func TestSiteRuleMigrationFileRoundTrip(t *testing.T) {
 	lib["assets"] = append(lib["assets"].([]any), custom)
 	mods["asset_library"] = lib
 	doc.Rules[rule.ID] = rule
-	originals := map[string]int{defaultRulePresetID: 21, foodTalksMpDefaultRulePresetID: 18, wowFoodDefaultRulePresetID: 16, foodTalksDefaultRulePresetID: 16}
+	originals := map[string]int{defaultRulePresetID: 21, foodTalksMpDefaultRulePresetID: 19, wowFoodDefaultRulePresetID: 16, foodTalksDefaultRulePresetID: 16}
 	for id, n := range originals {
 		r := doc.Rules[id]
 		if r.BuiltinVersion != n {
@@ -377,7 +377,7 @@ func TestSiteFooterV22Upgrade(t *testing.T) {
 			}
 			if !tc.cloned {
 				before := got.Versions[0].Config
-				if current.Version != 8 || got.BuiltinVersion != 23 || !strings.Contains(strings.Join(ruleChangedPaths(got, 7), ","), "config.modules.bottom_blocks") {
+				if current.Version != 8 || got.BuiltinVersion != 24 || !strings.Contains(strings.Join(ruleChangedPaths(got, 7), ","), "config.modules.bottom_blocks") {
 					t.Error("内置升级未产生真实差异")
 				}
 				if raw, _ := json.Marshal(before); strings.Contains(string(raw), "project-article") || strings.Contains(string(raw), "ft_footer_fbif_expo_qr") {
@@ -463,5 +463,51 @@ func TestSiteFooterMissingHistoricalAsset(t *testing.T) {
 	doc.Accounts[foodTalksSiteRuleAccountID] = ruleAccount{ActiveRuleID: rule.ID, ActiveRuleVersion: 7}
 	if err := validateMigratedFooters(doc); err == nil {
 		t.Fatal("正在生效的旧修订缺图必须拦截")
+	}
+}
+
+func TestSiteSubmissionUpgradePreservesEditsAndHistory(t *testing.T) {
+	doc := defaultRuleStoreDocumentV2()
+	site := doc.Rules[foodTalksSiteDefaultRulePresetID]
+	site.BuiltinVersion = 23
+	v := latestRuleVersion(site)
+	v.Config["unpublish_window_hours"] = "71"
+	list := v.Behavior["lists"].(map[string]any)
+	list["repost_recommendations"] = []any{"编辑专用"}
+	presets := func(v rulePresetVersion) []any {
+		return v.Config["modules"].(map[string]any)["bottom_blocks"].(map[string]any)["presets"].([]any)
+	}
+	fields := func(p any) map[string]any {
+		return p.(map[string]any)["blocks"].(map[string]any)["biz_coop"].(map[string]any)["fields"].(map[string]any)
+	}
+	stock := fields(presets(v)[0])["html_lines"].([]any)
+	old := strings.Replace(stock[0].(string), "*<a ", "<a ", 1)
+	stock[0], stock[1] = old, "<p>运营名片</p>"
+	fields(presets(v)[2])["html_lines"] = []any{"<p>手写资讯投稿</p>"}
+	doc.Rules[site.ID] = site
+	mp := doc.Rules[foodTalksMpDefaultRulePresetID]
+	mp.BuiltinVersion = 18
+	latestRuleVersion(mp).Behavior["params"].(map[string]any)["site_footer_start_regex"].(map[string]any)["default"] = "运营自定义"
+	doc.Rules[mp.ID] = mp
+	if !needsSiteFooterMigration(doc) {
+		t.Error("已迁移 v23 仍需持久化这次修正")
+	}
+	upgraded := normalizeRuleStoreDocument(doc)
+	got := upgraded.Rules[site.ID]
+	now := latestRuleVersion(got)
+	line := fields(presets(now)[0])["html_lines"].([]any)
+	if got.BuiltinVersion != 24 || now.Version != v.Version+1 || !strings.Contains(line[0].(string), "*<a ") || line[1] != "<p>运营名片</p>" ||
+		now.Config["unpublish_window_hours"] != "71" || fields(presets(now)[2])["html_lines"].([]any)[0] != "<p>手写资讯投稿</p>" ||
+		!reflect.DeepEqual(now.Behavior["lists"].(map[string]any)["repost_recommendations"], []any{"编辑专用"}) {
+		t.Fatal("只更新旧出厂投稿行，不重置运营文案、素材或其他设置")
+	}
+	if fields(presets(got.Versions[0])[0])["html_lines"].([]any)[0] != old {
+		t.Fatal("历史修订被改写")
+	}
+	if latestRuleVersion(upgraded.Rules[mp.ID]).Behavior["params"].(map[string]any)["site_footer_start_regex"].(map[string]any)["default"] != "运营自定义" {
+		t.Fatal("公众号自定义截尾规则被覆盖")
+	}
+	if needsSiteFooterMigration(upgraded) || latestRuleVersion(normalizeRuleStoreDocument(upgraded).Rules[site.ID]).Version != now.Version {
+		t.Fatal("重复迁移")
 	}
 }

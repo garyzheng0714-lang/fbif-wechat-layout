@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 
 	"fbif-wechat-layout/api/internal/foodtalks"
@@ -12,15 +11,7 @@ import (
 
 // 转载待审时只有本地定稿。错别字复核与文章线共用，结果和风险项同卡展示。
 func (p *publishPipeline) stageReprint(ctx context.Context, job publishJob, news foodtalks.News, evidence reviewEvidence) error {
-	var proof publishProofreadReminder
-	if want := publishProofreadWant(job); want != "" {
-		findings, err := p.verifyProofread(ctx, job)
-		if err != nil {
-			log.Printf("publish: 转载 #%d 校对复核未完成：%v", job.ID, err)
-		} else {
-			proof = publishProofreadReminder{Want: want, Checked: want, Findings: findings}
-		}
-	}
+	proof := p.reprintProofread(ctx, job)
 	updated, swapped, err := p.store.UpdateIf(job.ID, func(cur publishJob) bool {
 		return cur.Stage == publishStageStaging && cur.ContentVersion == job.ContentVersion && cur.ContentFrozenVersion == job.ContentVersion &&
 			cur.FoodTalksNewsID == job.FoodTalksNewsID && cur.ContentHTML == job.ContentHTML && publishReviewCardVersion(cur) == publishReviewCardVersion(job)

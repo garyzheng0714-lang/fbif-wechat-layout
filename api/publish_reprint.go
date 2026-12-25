@@ -1,12 +1,11 @@
 package main
 
-// 资讯订阅经 site-sync 交链接和 auto_reprint。只发正式站，每篇一张运营群卡，点发布后署责任编辑真名。
+// 资讯订阅经 site-sync 交链接和 auto_reprint。只发正式站，每篇一张运营群卡，实名审核信息仅记录在任务上。
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"html"
 	"log"
 	"regexp"
 	"strings"
@@ -80,10 +79,6 @@ func (j publishJob) reprintSystemApproved() bool {
 	return reprintOpsLine.owns(j) && j.AutoPublishEligible
 }
 
-// ReviewedByName 也是两种意思：人点通过的是这个人在审核群里的真名（reprintEditorName 读来记下），
-// 系统批的是本站配置的系统署名（点通过时记下）。正文「责任编辑：」两种都署（reprintEditor）。
-func (j publishJob) reprintEditor() string { return j.ReviewedByName }
-
 // systemEditor 系统批的转载记下的本站系统署名；人点的空。
 func (j publishJob) systemEditor() string {
 	if j.reprintSystemApproved() {
@@ -93,14 +88,14 @@ func (j publishJob) systemEditor() string {
 }
 
 // reprintEditorName 自动转载稿已经记下本站系统署名就复用，否则取点通过的人在审核群里的名字。公开前调一次，读到就记在任务上，
-// 下线、重新发布、重同步都用同一个名字。读不到就报错、不公开：第十五条要写编辑真实姓名。
+// 审核实名只留在任务上，读不到不公开。
 func (p *publishPipeline) reprintEditorName(ctx context.Context, job publishJob) (string, error) {
-	if name := strings.TrimSpace(job.reprintEditor()); name != "" {
+	if name := strings.TrimSpace(job.ReviewedByName); name != "" {
 		return name, nil
 	}
 	openID := strings.TrimSpace(job.ReviewedBy)
 	if !feishu.OpenIDSafe(openID) {
-		return "", errors.New("自动转载稿要在审核卡上点通过，才署得上责任编辑的真实姓名")
+		return "", errors.New("请先在审核卡上点通过，才能核验审核人的真实姓名")
 	}
 	if p == nil || p.reviewMemberName == nil {
 		return "", errors.New("读不到审核人的名字：审核应用没配好")
@@ -112,7 +107,7 @@ func (p *publishPipeline) reprintEditorName(ctx context.Context, job publishJob)
 		return "", fmt.Errorf("读审核人的真实姓名失败，先不公开：%w", err)
 	}
 	if name = strings.TrimSpace(name); name == "" {
-		return "", errors.New("审核群里找不到点通过的那个人，署不上责任编辑，先不公开")
+		return "", errors.New("审核群里查不到审核人真名，先不公开")
 	}
 	updated, err := p.store.Update(job.ID, func(current *publishJob) {
 		if current.ReviewedBy == openID {
@@ -152,10 +147,10 @@ func (p *publishPipeline) lookupReviewMemberName(ctx context.Context, job publis
 	return "", nil
 }
 
-// 正文里这几行由这里写、siteBody 跨线查重时去掉，改字两边一起跟着变。
+// 识别模板拖尾和历史署名，用于正文清洗与跨线查重。
 const (
 	siteTipTitle        = "提示："   // 网站模板文末提示段的标题（public/js/templates/foodtalks-site.js 的 tip，规则默认值）
-	reprintEditorPrefix = "责任编辑：" // 自动转载公开时写进正文的那一行
+	reprintEditorPrefix = "责任编辑：" // 旧稿中系统加的独立署名
 )
 
 // reprintTipParagraphRe 网站模板文末「提示：」那一段。
@@ -163,23 +158,6 @@ var reprintTipParagraphRe = regexp.MustCompile(`<p style="text-align: justify;">
 	regexp.QuoteMeta(siteTipTitle) + `</span></em></span></strong></p>`)
 
 const reprintBlankLine = `<p style="text-align: justify;"><br></p>` // 网站模板的 BLANK_LINE
-
-// withReprintEditorLine 把「责任编辑：X」放在文末「提示：」前一段（正文最后），没有提示段就放最后。
-func withReprintEditorLine(content, editor string) string {
-	editor = strings.TrimSpace(editor)
-	if editor == "" {
-		return content
-	}
-	line := `<p style="text-align: justify;"><span style="color: #7f7f7f; font-size: 14px;">` + reprintEditorPrefix + html.EscapeString(editor) + `</span></p>`
-	if loc := reprintTipParagraphRe.FindStringIndex(content); loc != nil {
-		at := loc[0]
-		if strings.HasSuffix(content[:at], reprintBlankLine) {
-			at -= len(reprintBlankLine) // 提示段前那个空行留在责任编辑和提示之间
-		}
-		return content[:at] + line + content[at:]
-	}
-	return content + line
-}
 
 // 以下是自动转载在核心几处的做法（publishFlowPolicy，publish_flow.go）。
 
@@ -204,6 +182,7 @@ func (*reprintOps) onNewContent(j *publishJob) {
 	j.machineReview = machineReview{}
 	j.ReprintSourceChecked = false
 	j.ReprintNews, j.ReprintSourceID, j.ReprintSiteMedia = nil, 0, nil
+	j.ReprintSitePublishTime = ""
 	j.AutoPublishEligible = false
 	j.CrossDuplicate = nil
 }
@@ -271,7 +250,7 @@ func (*reprintOps) onReject(j *publishJob, by, at, reason string) {
 	j.opsRecord.reject(by, at, reason)
 }
 
-// beforePublicize 系统批的第一次放出去前再查一遍能不能放（不能就退回审核）；公开前取好责任编辑的名字。
+// beforePublicize 系统批的第一次放出去前再查一遍能不能放（不能就退回审核）；公开前核验审核人实名。
 func (*reprintOps) beforePublicize(ctx context.Context, p *publishPipeline, job *publishJob) (bool, bool, error) {
 	systemRelease := job.ReviewedBy == publishAutoPublishActor && !job.AutoPublished
 	if systemRelease {
@@ -285,9 +264,4 @@ func (*reprintOps) beforePublicize(ctx context.Context, p *publishPipeline, job 
 	}
 	job.ReviewedByName = name
 	return systemRelease, false, nil
-}
-
-// siteContent 第十五条：编辑真实姓名（公开前才有）。
-func (*reprintOps) siteContent(content string, job publishJob) string {
-	return withReprintEditorLine(content, job.reprintEditor())
 }

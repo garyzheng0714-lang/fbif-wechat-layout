@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"fbif-wechat-layout/api/internal/riskcheck"
@@ -130,7 +132,7 @@ func TestEditorRiskFailureExpiryAndIsolation(t *testing.T) {
 	now := time.Now()
 	checker := &articleChecker{now: func() time.Time { return now }}
 	calls := 0
-	assess := func() (riskcheck.Assessment, error) {
+	assess := func(context.Context) (riskcheck.Assessment, error) {
 		calls++
 		if calls == 1 {
 			return riskcheck.Assessment{}, context.DeadlineExceeded
@@ -169,5 +171,92 @@ func TestEditorKeepAliveDoesNotAdvanceOrOutliveResult(t *testing.T) {
 	out.keepOpen()
 	if w.Body.String() != after || !strings.Contains(after, `"status":422`) {
 		t.Fatal("结果后仍然写进度", w.Body.String())
+	}
+}
+
+// 用虚拟时钟复现编辑等了 233 秒关窗、一秒后重开的操作。第二次必须收到同一个阻断结论。
+func TestEditorReopensSameRiskCheck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := &publishPipeline{articleChecker: newArticleChecker()}
+		var calls atomic.Int32
+		p.assessRisk = func(ctx context.Context, _ publishJob) (riskcheck.Assessment, error) {
+			calls.Add(1)
+			select {
+			case <-ctx.Done():
+				return riskcheck.Assessment{}, ctx.Err()
+			case <-time.After(235 * time.Second):
+				return riskcheck.Assessment{Level: riskcheck.LevelBlock}, nil
+			}
+		}
+		job := publishJob{Title: "测试", ContentHTML: "<p>正文</p>"}
+		ctx, cancel := context.WithCancel(t.Context())
+		returned := make(chan struct{})
+		go func() { defer close(returned); p.assessEditorRisk(ctx, job) }()
+		synctest.Wait()
+		time.Sleep(233 * time.Second)
+		cancel()
+		synctest.Wait()
+		select {
+		case <-returned:
+		default:
+			t.Fatal("关窗后请求仍未返回")
+		}
+		time.Sleep(time.Second)
+		now := time.Now()
+		got, ok := p.assessEditorRisk(t.Context(), job)
+		waited := time.Since(now)
+		t.Logf("重开后等待 %v，模型调用 %d 次", waited, calls.Load())
+		if !ok || got.Level != riskcheck.LevelBlock || calls.Load() != 1 || waited != time.Second {
+			t.Error("同版重开必须等原结果，不能重新开始或漏掉阻断")
+		}
+	})
+}
+
+func TestEditorAbandonedRiskStopsAndRetryIsFresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := &publishPipeline{articleChecker: newArticleChecker()}
+		var calls atomic.Int32
+		stopped := make(chan struct{})
+		p.assessRisk = func(ctx context.Context, _ publishJob) (riskcheck.Assessment, error) {
+			if calls.Add(1) == 1 {
+				<-ctx.Done()
+				close(stopped)
+				return riskcheck.Assessment{}, ctx.Err()
+			}
+			return riskcheck.Assessment{Level: riskcheck.LevelPass}, nil
+		}
+		job := publishJob{Title: "测试", ContentHTML: "<p>正文</p>"}
+		ctx, cancel := context.WithCancel(t.Context())
+		go p.assessEditorRisk(ctx, job)
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		time.Sleep(articleCheckWait + time.Second)
+		synctest.Wait()
+		select {
+		case <-stopped:
+		default:
+			t.Fatal("已离开的检查未取消")
+		}
+		got, ok := p.assessEditorRisk(t.Context(), job)
+		if !ok || got.Level != riskcheck.LevelPass || calls.Load() != 2 {
+			t.Fatal("取消的结果不能复用")
+		}
+	})
+}
+
+func TestEditorFailedRiskProgress(t *testing.T) {
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/", nil)
+	req.Header.Set("Accept", "application/x-ndjson")
+	ctx, out := startEditorResponse(w, req, nil)
+	defer out.close()
+	var result siteEditorPrecheckResponse
+	runEditorChecks(ctx, &result, editorCheck{"risk", func(r *siteEditorPrecheckResponse) {
+		r.RiskLevel = riskcheck.LevelWarning
+		r.ArticleCheck = articleCheckView{Status: articleCheckFailed}
+	}})
+	if body := w.Body.String(); !strings.Contains(body, "risk_failed") || strings.Contains(body, "risk_done") || result.ArticleCheck.Status != articleCheckFailed {
+		t.Fatalf("校对失败不能宣告已查完：%s", body)
 	}
 }

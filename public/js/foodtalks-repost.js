@@ -8,7 +8,7 @@ const plain = e => elemText(e).replace(/[\u200b-\u200f\u2060\ufeff]/g, '').trim(
 const textBlock = e => ['p', 'h', 'cap'].includes(e?.k);
 const empty = e => e?.k === 'p' && !plain(e);
 const label = text => text.replace(/[：:！!\s]+$/, '');
-const compact = text => text.replace(/[\s，,：:。.|｜]/g, '');
+const compact = text => text.replace(/[\s，,：:。.|｜丨]/g, '');
 
 export function joinRepostLeadQuotes(out, { quotePairs, quoteMarks }) {
   const first = out.findIndex(e => e.k !== 'author' && e.k !== 'img' && !empty(e));
@@ -56,13 +56,13 @@ export function repostRules(behavior = {}) {
     return start >= 0 && has(text.slice(start + action.length, start + action.length + 32), targets);
   });
   function credit(text) {
-    const line = text.replace(/^[|｜]\s*/, '');
+    const line = text.replace(/[\u200b-\u200f\u2060\ufeff]/g, '').replace(/^[|｜丨]\s*/, '').trim();
     if (line.length > 68) return '';
     for (const word of credits) {
       if (!line.startsWith(word)) continue;
       const suffix = line.slice(word.length).trim();
-      if (!word.endsWith('为') && !/^[：:｜|/／]/.test(suffix)) continue;
-      const name = suffix.replace(/^[：:｜|/／]\s*/, '').replace(/[。.]$/, '');
+      if (!word.endsWith('为') && !/^[：:｜|丨/／]/.test(suffix)) continue;
+      const name = suffix.replace(/^[：:｜|丨/／]\s*/, '').replace(/[。.]$/, '');
       if (name && !/[。！？]/.test(name)) return name;
     }
     return '';
@@ -198,10 +198,43 @@ function removeLeadingRepostGifBanners(elems, rules) {
   return elems.filter((_, i) => !drop.has(i));
 }
 
+// 只处理独立的读者互动尾。问句、留言邀请和结束符须成组，后面再有正文或来源就不动。
+function removeCommentInvitation(elems, rules) {
+  const end = elems.findLastIndex(e => textBlock(e) && /^[-—–－\s]*end[-—–－\s]*$/i.test(plain(e)));
+  if (end < 1 || !isNearTail(elems, end) || hasLinkRun(elems[end].runs)) return elems;
+  const credits = [];
+  for (const e of elems.slice(end + 1)) {
+    if (empty(e) || e.k === 'img') continue;
+    const value = plain(e);
+    if (!textBlock(e) || rules.source(value) || rules.rightsHeading(value)) return elems;
+    if (rules.credit(value) || rules.notice(value) || /^(?:主编|统筹|编辑)\s*[丨｜:：]/.test(value)) credits.push(e);
+    else return elems;
+  }
+  let i = end - 1;
+  const album = elems[i];
+  if (/^#[^#。\n]{1,24}合集$/.test(plain(album))) {
+    // 公众号合集常是可点击的标签。正文内的相关报道、资料链接不在清理范围。
+    const links = (album.runs || []).filter(r => r.type === 'link' && r.href);
+    if (links.some(r => !/^https?:\/\/mp\.weixin\.qq\.com\/mp\/appmsgalbum(?:[?#]|$)/i.test(r.href))) return elems;
+    i--;
+  }
+  const prompt = /^(?:(?:你|您).{1,48}[？?]\s*)?欢迎在评论区(?:留言互动|交流|留言|讨论)[！!。]?$/;
+  if (!textBlock(elems[i]) || !prompt.test(plain(elems[i])) || hasLinkRun(elems[i].runs)) return elems;
+  const prev = elems[i - 1];
+  if (prev?.k === 'cap' && /^(?:你|您)(?:觉得|认为|看好|怎么看).{1,42}$/.test(plain(prev)) &&
+      !hasLinkRun(prev.runs) && !rules.source(plain(prev))) {
+    i--;
+    const banner = elems[i - 1];
+    if (banner?.k === 'img' && imageAspectRatio(banner) > 0 && imageAspectRatio(banner) <= 0.2) i--;
+  }
+  return i > 0 ? [...elems.slice(0, i), ...credits] : elems;
+}
+
 // 有资料或正文接在后面时不能整段截断。推广图片须有引导语，且后面有对应图注或已到文末、署名区。
 export function cleanRepostPromos(elems, rules, referenceAfter) {
   elems = removeLeadingRepostGifBanners(elems, rules);
   elems = removeRecommendationCards(elems, rules, referenceAfter);
+  elems = removeCommentInvitation(elems, rules);
   const kept = [];
   let removed = false;
   for (let i = 0; i < elems.length; i++) {

@@ -82,7 +82,7 @@ func TestFoodTalksSubmissionFooter(t *testing.T) {
 		t.Fatalf("商务合作块应输出投稿行和 Bobo 名片，实际为 %v", lines)
 	}
 	text := plaintext.HTMLToPlain(lines[0])
-	if text != "资讯投稿欢迎点击提交，商务合作请查看“FoodTalks商务合作方案”，并联系Bobo。" ||
+	if text != "*资讯投稿欢迎点击提交，商务合作请查看“FoodTalks商务合作方案”，并联系Bobo。" ||
 		strings.Count(lines[0], "<a ") != 2 ||
 		!strings.Contains(lines[0], `href="https://mp.foodtalks.cn/" target="_blank" rel="noopener">资讯投稿</a>`) ||
 		!strings.Contains(lines[0], `href="https://www.foodtalks.cn/news/30752" target="_blank" rel="noopener">FoodTalks商务合作方案</a>`) {
@@ -92,7 +92,7 @@ func TestFoodTalksSubmissionFooter(t *testing.T) {
 	// 单篇关掉提示声明后，转成公众号稿仍须从投稿行起去掉 FoodTalks 页脚。
 	params := defaultFoodTalksMpRuleBehavior()["params"].(map[string]any)
 	start := regexp.MustCompile(params["site_footer_start_regex"].(map[string]any)["default"].(string))
-	for _, line := range []string{text, "*资讯投稿与商务合作，请查看“FoodTalks商务合作方案”，并联系Bobo。"} {
+	for _, line := range []string{text, strings.TrimPrefix(text, "*"), "＊ " + strings.TrimPrefix(text, "*"), "*资讯投稿与商务合作，请查看“FoodTalks商务合作方案”，并联系Bobo。"} {
 		if !start.MatchString(line) {
 			t.Errorf("未识别 FoodTalks 页脚 %q", line)
 		}

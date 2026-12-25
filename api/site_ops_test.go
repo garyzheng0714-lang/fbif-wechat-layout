@@ -65,7 +65,7 @@ func TestOpsReprintSourceAtReview(t *testing.T) {
 		{"原号优先", "样本财经", `{"source_name":"示例周刊"}`, "来源：其他媒体", "样本财经"},
 		{"AI 读出出处", "", `{"source_name":"样本财经"}`, "据样本财经，行业有新消息。", "样本财经"},
 		{"头尾声明", "", `{"source_name":""}`, "来源：样本财经（ID：example）", "样本财经"},
-		{"同时缺责任编辑", "样本财经", `{"source_name":""}`, "正文", "样本财经"},
+		{"同时缺审核人", "样本财经", `{"source_name":""}`, "正文", "样本财经"},
 		{"预填失败", "", "invalid", "正文", "出处还没核实"},
 		{"没回答出处", "", `{}`, "正文", "出处还没核实"},
 		{"出处不是字符串", "", `{"source_name":null}`, "正文", "出处还没核实"},
@@ -74,7 +74,7 @@ func TestOpsReprintSourceAtReview(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			opsEnv(t)
 			t.Setenv("REPRINT_AUTO_PUBLISH_PRODUCTION", "1")
-			if tc.name != "同时缺责任编辑" {
+			if tc.name != "同时缺审核人" {
 				t.Setenv("REPRINT_AUTO_EDITOR_PRODUCTION", "测试编辑")
 			}
 			env := opsReprintEnv(t, riskcheck.LevelPass)
@@ -102,7 +102,7 @@ func TestOpsReprintSourceAtReview(t *testing.T) {
 				t.Fatalf("应留给人核对：%s %+v", j.Stage, j.opsRecord)
 			}
 			if tc.problem == "样本财经" && !strings.Contains(j.MachineReviewReason, "示例周刊") ||
-				tc.name == "同时缺责任编辑" && !strings.Contains(j.MachineReviewReason, "本站还没配自动转载的责任编辑，请审核人确认并署名") {
+				tc.name == "同时缺审核人" && !strings.Contains(j.MachineReviewReason, "本站还没配自动转载的审核人，请人工确认") {
 				t.Fatal(j.MachineReviewReason)
 			}
 			cardRaw := cardJSON(t, buildReviewBatchCard([]publishJob{j}))
@@ -116,8 +116,8 @@ func TestOpsReprintSourceAtReview(t *testing.T) {
 					t.Fatal(err)
 				}
 				if got := mustJob(t, env, j.ID); got.Stage != publishStagePublished || got.ReviewedByName != "张三" || got.AutoPublished ||
-					!strings.Contains(env.ft.lastPut.Content, "责任编辑：张三") {
-					t.Fatal("出处待核实的稿仍可由审核人确认并署名")
+					strings.Contains(env.ft.lastPut.Content, "责任编辑") {
+					t.Fatal("出处待核实的稿仍可实名确认，正文不加署名")
 				}
 			}
 		})
@@ -210,7 +210,7 @@ func TestOpsReprintSourceReset(t *testing.T) {
 				}
 				j = mustJob(t, env, j.ID)
 				seedSourceResyncLiveNews(t, env, j, "")
-				// 取已记过站上正文指纹的稿。站上的稿子多了责任编辑，和排版时的正文不同。
+				// 取已记过站上正文指纹的稿。
 				j, err = env.store.Update(j.ID, func(cur *publishJob) {
 					cur.SiteContentHash = publishRenderOutputHash(env.ft.lastPut.Content)
 				})
@@ -300,7 +300,7 @@ func TestOpsReprintAutomaticToFakeProduction(t *testing.T) {
 	env := opsReprintEnv(t, riskcheck.LevelPass)
 	env.ft.forbidPublish = false
 	j := opsSubmitReprint(t, env)
-	if !j.AutoPublished || j.Stage != publishStagePublished || j.ReviewedBy != publishAutoPublishActor || j.ReviewedByName != "FBIF 媒体部" || len(j.History) != 1 || j.History[0].By != publishAutoPublishActor || !strings.Contains(env.ft.lastPut.Content, "责任编辑：FBIF 媒体部") {
+	if !j.AutoPublished || j.Stage != publishStagePublished || j.ReviewedBy != publishAutoPublishActor || j.ReviewedByName != "FBIF 媒体部" || len(j.History) != 1 || j.History[0].By != publishAutoPublishActor || strings.Contains(env.ft.lastPut.Content, "责任编辑") {
 		t.Fatalf("自动转载失败 %s %s %+v reviewed=%s risk=%s eligible=%v attempts=%d sent=%s card=%s", j.Stage, j.Error, j.opsRecord, j.ReviewedBy, j.RiskLevel, j.AutoPublishEligible, j.NotificationAttempts, j.NotificationSentAt, j.ReviewCardMsgID)
 	}
 	card, _ := json.Marshal(buildReviewBatchCard([]publishJob{j}))

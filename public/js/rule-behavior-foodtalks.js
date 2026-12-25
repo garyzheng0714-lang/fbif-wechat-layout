@@ -443,7 +443,7 @@ function headBarAuthor(arr, isCredit) {
       const line = cleanLineText(next);
       if (line.length <= 40 && HEAD_SOURCE_LINE_RE.test(line)) continue;
       const item = barToColon(line).replace(/[，,。.\s]*$/, '');
-      if (!CREDIT_LINE_RE.test(item)) break;
+      if (!CREDIT_LINE_RE.test(item) || editorDialogue(item)) break;
       if (!hasCredit(seg, item)) seg += '，' + item;
       used.push(next);
     }
@@ -480,6 +480,11 @@ function repostAuthorLine(source, authorSeg, behavior = {}) {
 
 // 署名后紧跟的「编辑/翻译/编译/采访：…」并进署名（编辑手改的 #126/#127/#257/#277 口径）。
 // 已是「…，转载请联系出处。」的转载署名插在尾句前，否则接在末尾并以句号收。
+const EDITOR_CREDIT_RE = /^编辑\s*[：:｜|丨/／]\s*([^。！？!?]{1,40})。?$/;
+function editorDialogue(text) {
+  return /^编辑\s*[：:｜|丨/／]/.test(text) && !EDITOR_CREDIT_RE.test(text);
+}
+
 const CREDIT_LINE_RE = /^(编辑|编审|责编|主编|美编|翻译|编译|采访|统筹|审校)\s*[：:｜|]/;
 // 开头「来源：联商网」已写进「本文为联商网原创」，夹在署名和「编译：李言」之间时跳过
 // （#162/#187，编辑手改成「本文为联商网原创，编译：李言，转载请联系出处。」）。
@@ -507,7 +512,7 @@ function absorbCreditLines(out, idx, behavior = {}) {
     const next = out[at];
     if (!next || next.k !== 'p') break;
     const credit = barToColon(runsToText(next.runs).trim()).replace(/[，,。.\s]*$/, '');
-    if (!CREDIT_LINE_RE.test(credit)) break;
+    if (!CREDIT_LINE_RE.test(credit) || editorDialogue(credit)) break;
     text = appendCreditToAuthorLine(text, credit, behavior);
     out.splice(at, 1); // 移除被并入的段（out 是新数组，不改输入）
   }
@@ -573,6 +578,46 @@ function firstNonEmptyPIndex(elems) {
   return -1;
 }
 
+// 正文署名有时在封面图后，分隔符也可能是汉字“丨”。只处理署名区，保留编审等原职务。
+function normalizeRepostCredits(out, source, rules) {
+  let seen = 0;
+  for (let i = 0; i < out.length; i++) {
+    const e = out[i];
+    if (!e || !['p', 'h'].includes(e.k) || e.tocEntry || isEmptyP(e)) continue;
+    const head = ++seen <= HEAD_CREDIT_SCAN;
+    if (!head && !isNearTail(out, i)) continue;
+    const raw = elemText(e);
+    const value = raw.replace(/[\u200b-\u200f\u2060\ufeff]/g, '').trim();
+    // 只有同一来源、整行相同的声明才可由下方统一署名代替，带链接的原声明不能删。
+    if (head && source && value.replace(/[。.]$/, '') === '本文为' + source + '原创' && !hasLinkRun(e.runs)) {
+      out.splice(i--, 1);
+      continue;
+    }
+    if (hasLinkRun(e.runs)) continue;
+    let text;
+    if (/^(作者|撰稿|撰文)\s*[：:｜|丨/／]/.test(value) && rules.credit(value)) {
+      text = value.replace(/^(作者|撰稿|撰文)\s*[：:｜|丨/／]\s*/, (prefix, role) =>
+        role === '作者' && /[：:]/.test(prefix) ? prefix : '作者｜');
+      text = text.replace(/(?:\s+|[，,；;丨|｜]\s*)(编辑|编审|责编|主编|美编|翻译|编译|采访|统筹|审校)\s*([：:｜|丨/／])\s*/g,
+        (_, role, mark) => '，' + role + (mark === ':' ? ':' : '：'));
+    } else if (EDITOR_CREDIT_RE.test(value)) {
+      text = value.replace(/^编辑\s*[：:｜|丨/／]\s*/, '编辑：');
+    }
+    if (text && (text !== raw || e.k === 'h')) out[i] = { k: 'p', runs: [{ type: 'txt', text }] };
+  }
+}
+
+// 网页与发布服务从同一条署名取人名。逗号也可分隔多位作者，到下一项职务或版权句才结束。
+function originalRepostAuthor(head, behavior) {
+  if (head?.k !== 'author') return '';
+  const suffix = behaviorTemplate(behavior, 'author_line_repost_suffix', SITE_TEMPLATE_DEFAULT.author_line_repost_suffix);
+  const line = suffix && head.text.endsWith(suffix) ? head.text.slice(0, -suffix.length) : head.text;
+  const marker = /(?:^|[，,；;]\s*)作者\s*[：:]\s*/.exec(line);
+  if (!marker) return '';
+  const names = line.slice(marker.index + marker[0].length);
+  return names.split(/[。\n]|[，,；;]\s*(?=[^\s，,。；;：:]{1,8}\s*[：:｜|丨])/, 1)[0].trim();
+}
+
 function tidyRepostTail(out, source, behavior, rules, consumed) {
   const last = out.at(-1);
   if (last && (last.k === 'p' || last.k === 'h') && !hasLinkRun(last.runs) &&
@@ -590,9 +635,17 @@ function tidyRepostTail(out, source, behavior, rules, consumed) {
       e.k = 'p';
       e.skipHeadingPromote = true;
     }
-    if (!name || (i > HEAD_CREDIT_SCAN && !isNearTail(out, i))) continue;
-    const credit = '作者：' + name;
+    if (i > HEAD_CREDIT_SCAN && !isNearTail(out, i)) continue;
+    const editor = EDITOR_CREDIT_RE.exec(text);
+    if (!name && !editor) continue;
     const head = out.find(item => item.k === 'author');
+    if (editor && head && !hasLinkRun(e.runs)) {
+      head.text = appendCreditToAuthorLine(head.text, '编辑：' + editor[1].trim(), behavior);
+      out.splice(i--, 1);
+      continue;
+    }
+    if (!name) continue;
+    const credit = '作者：' + name;
     if (head && credit.split(/[，,]/).every(item => hasCredit(head.text, item))) {
       out.splice(i--, 1);
       continue;
@@ -679,6 +732,9 @@ export function applyFoodTalksBehaviorWithReview(elems, config, opts) {
     runs: Array.isArray(e.runs) ? e.runs.slice() : e.runs,
   }));
 
+  const headSource = openingDeclaresSource(out) ? '' : provenance.source;
+  if (tidyRepost && opts.isRepost) normalizeRepostCredits(out, headSource, rules);
+
   // 阶段 1：作者识别（开头第一个非空 p）。两种格式：
   //   - 「作者：X」(FBIF 原创)；其后若紧跟「编辑/编审：Y」段则合并为一行（基石 62244
   //     抓取出来是「作者：Pride」「编辑：Bobo」两段，网站口径合并为「作者：Pride，编辑：Bobo。」）
@@ -704,7 +760,6 @@ export function applyFoodTalksBehaviorWithReview(elems, config, opts) {
   //   - 开头已写「本文转载自X」之类 → 不补来源
   const isCreditLine = creditLineTester(behavior);
   const consumed = new Set(); // 并进开头署名的那几行（headBarAuthor），阶段 4.5 删
-  const headSource = openingDeclaresSource(out) ? '' : provenance.source;
   if (opts.isRepost) {
     const headIsAuthor = firstIdx >= 0 && out[firstIdx] && out[firstIdx].k === 'author';
     if (headIsAuthor) {
@@ -875,7 +930,7 @@ export function applyFoodTalksBehaviorWithReview(elems, config, opts) {
     const text = runsToText(e.runs).trim();
     if (!text || text.length > 60) continue;
     tailCreditRe.lastIndex = 0;
-    if (!tailCreditRe.test(text)) continue;
+    if (!tailCreditRe.test(text) || editorDialogue(text)) continue;
     if (rules && (rules.source(text) || rules.notice(text) || (rules.credit(text) && hasLinkRun(e.runs)))) continue;
     if (authorIdx < 0 || asWritten) {
       out[i] = { k: 'footer-note', lines: [text] };
@@ -890,6 +945,7 @@ export function applyFoodTalksBehaviorWithReview(elems, config, opts) {
   if (rules) restoreAuthorLinks(out, trimmed.elems, rules);
   const hasOpeningAuthor = authorIdx >= 0;
   if (hasOpeningAuthor) {
+    if (tidyRepost && authorIdx > 0) out.unshift(...out.splice(authorIdx, 1));
     while (out.length && isEmptyP(out[out.length - 1])) out.pop();
   }
 
@@ -909,6 +965,7 @@ export function applyFoodTalksBehaviorWithReview(elems, config, opts) {
   return {
     elems: out,
     footerCtx,
+    ...(tidyRepost ? { articleMeta: { author: originalRepostAuthor(out[0], behavior) } } : {}),
     review: rules ? (result, lines) => reviewRepost(elems, result, lines, rules) : null,
   };
 }
