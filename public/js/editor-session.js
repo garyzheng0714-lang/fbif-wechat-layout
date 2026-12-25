@@ -205,6 +205,7 @@ async function copySafeMoreArticleCardForFooter(card) {
 // current card config. Preview can use OSS/proxy URLs; the WeChat copy layer
 // must carry a local bitmap composite so title overlays survive T0 draft save.
 async function buildFooterWithMoreArticles(ctx, baseFooterHtml, opts = {}) {
+  if (!String(baseFooterHtml || '').trim()) return '';
   const transformed = footerForCards(ctx, baseFooterHtml, opts);
   const cards = loadMoreArticlesCards();
   const cardsForFooter = opts.copySafe
@@ -535,12 +536,15 @@ export function initApp(initialTemplate, host) {
 
   function activateArticleSession(session, options = {}) {
     if (!session) return;
-    const preserveUploadedMap = !!(options && options.rerender)
+    const sameArticleRerender = !!(options && options.rerender)
       && copiesToFoodTalksCms()
-      && _uploadedImageMap.size > 0
       && _articleSession
       && _articleSession.articleId === session.articleId;
+    const preserveUploadedMap = sameArticleRerender && _uploadedImageMap.size > 0;
     const preservedUploadedImageMap = preserveUploadedMap ? new Map(_uploadedImageMap) : null;
+    const preservedLazyOriginMap = (sameArticleRerender && _lazyImageOriginMap.size > 0)
+      ? new Map(_lazyImageOriginMap)
+      : null;
     if (options && options.preserveEditedBody === true && copiesToFoodTalksCms() && contentArea) {
       const mergedArticleHtml = mergePreservedEditedBody(contentArea, session.articleHtml);
       if (mergedArticleHtml) session.articleHtml = mergedArticleHtml;
@@ -581,6 +585,7 @@ export function initApp(initialTemplate, host) {
       articleCopy: nextArticleCopy,
       requiresWechatTransfer: options.requiresWechatTransfer,
       uploadedImageMap: preservedUploadedImageMap || options.uploadedImageMap,
+      lazyImageOriginMap: preservedLazyOriginMap || options.lazyImageOriginMap,
     });
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
       window.dispatchEvent(new CustomEvent(EDITOR_EVENTS.sessionActivated, { detail: { session } }));
@@ -1042,6 +1047,7 @@ export function initApp(initialTemplate, host) {
     };
     let preparedPreview = null;
     let stagedUploadedImageMap = null;
+    let stagedLazyOriginMap = null;
     try {
       const t0 = performance.now();
 
@@ -1233,6 +1239,20 @@ export function initApp(initialTemplate, host) {
             }
             if (nextMap.size > 0) stagedUploadedImageMap = nextMap;
           }
+          if (copiesToFoodTalksCms()) {
+            const originMap = new Map();
+            if (ready.replacements) {
+              for (const [origSrc, dataUrl] of ready.replacements.entries()) {
+                originMap.set(origSrc, dataUrl);
+              }
+            }
+            if (copyReady.materializedReplacements) {
+              for (const [origSrc, dataUrl] of copyReady.materializedReplacements.entries()) {
+                originMap.set(origSrc, dataUrl);
+              }
+            }
+            if (originMap.size > 0) stagedLazyOriginMap = originMap;
+          }
           session.articleCopy = copyReady.articleCopy;
           session.footerCopy = copyReady.footerCopy;
         }
@@ -1299,7 +1319,9 @@ export function initApp(initialTemplate, host) {
         if (inputCommit.stale()) return;
         _articleInputPending = false;
         const uploadedImageMap = stagedUploadedImageMap;
+        const lazyImageOriginMap = stagedLazyOriginMap;
         stagedUploadedImageMap = null;
+        stagedLazyOriginMap = null;
         activateArticleSession(session, {
           preparedImages,
           preparedPreview,
@@ -1309,6 +1331,7 @@ export function initApp(initialTemplate, host) {
           articleCopy: session.articleCopy,
           requiresWechatTransfer,
           uploadedImageMap,
+          lazyImageOriginMap,
         });
       };
       if (hasImportProgress) {
@@ -1348,6 +1371,7 @@ export function initApp(initialTemplate, host) {
       return false;
     } finally {
       stagedUploadedImageMap = null;
+      stagedLazyOriginMap = null;
       discardPreparedPreviewContent(preparedPreview);
       externalSignal?.removeEventListener?.('abort', abortFromExternalIntent);
       const stillOwnsPreparation = _articlePreparationController === preparationController;
@@ -1373,6 +1397,7 @@ export function initApp(initialTemplate, host) {
   let _uploadDone = false;
   let _failedSrcs = [];
   let _uploadedImageMap = new Map();
+  let _lazyImageOriginMap = new Map();
   let _copyFlashBase = null;
   let _lastCopyAt = 0;
   let _copyingCount = 0;
@@ -1453,6 +1478,27 @@ export function initApp(initialTemplate, host) {
     return /^https?:\/\//i.test(s) && !isMmbizUrl(s) && !isUnsafeCopyImageRef(s, 'src', true);
   }
 
+  function recordLazyImageOrigins(materializedReplacements) {
+    // 公众号渠道物理隔离：不记录也不持久化来源指纹映射。
+    if (!copiesToFoodTalksCms() || !materializedReplacements) return;
+    const entries = materializedReplacements instanceof Map
+      ? Array.from(materializedReplacements.entries())
+      : (typeof materializedReplacements === 'object' ? Object.entries(materializedReplacements) : []);
+    for (const [rawOrig, rawTarget] of entries) {
+      const origKey = uploadedImageMapKey(rawOrig);
+      const targetStr = String(rawTarget || '').trim();
+      if (!origKey || !targetStr || origKey.startsWith('data-fp:')) continue;
+      const dataKey = targetStr.startsWith('data-fp:')
+        ? targetStr
+        : (/^data:/i.test(targetStr) ? dataImageMapKey(targetStr) : '');
+      if (!dataKey || origKey === dataKey) continue;
+      _lazyImageOriginMap.set(origKey, dataKey);
+      if (_uploadedImageMap.has(dataKey)) {
+        _uploadedImageMap.set(origKey, _uploadedImageMap.get(dataKey));
+      }
+    }
+  }
+
   function mergeUploadedImageMap(replacements) {
     // 公众号渠道物理隔离：不记录也不持久化 uploaded_image_map。
     if (!copiesToFoodTalksCms() || !replacements) return;
@@ -1475,12 +1521,22 @@ export function initApp(initialTemplate, host) {
         _uploadedImageMap.set(existingFrom, incoming.get(nextKey));
       }
     }
+    // 首轮失败后通过重试上传或刷新续传才拿到 data-fp -> OSS 时，同步补齐原 blob/本地素材键，
+    // 防止预览 DOM 仍挂原 src 导致轻编辑复制误拦。
+    for (const [origKey, dataKey] of _lazyImageOriginMap.entries()) {
+      if (_uploadedImageMap.has(dataKey)) {
+        _uploadedImageMap.set(origKey, _uploadedImageMap.get(dataKey));
+      }
+    }
   }
 
   function lookupUploadedImageUrl(src, map = _uploadedImageMap) {
     if (!map || !map.size) return null;
     const key = uploadedImageMapKey(src);
-    return key && map.has(key) ? map.get(key) : null;
+    if (!key) return null;
+    if (map.has(key)) return map.get(key);
+    const dataKey = _lazyImageOriginMap.get(key);
+    return dataKey && map.has(dataKey) ? map.get(dataKey) : null;
   }
 
   function replaceMappedSrcsInHtml(html, map = _uploadedImageMap) {
@@ -1777,11 +1833,17 @@ export function initApp(initialTemplate, host) {
   function markFailedImages(failedSrcs) {
     if (!contentArea) return;
     const refs = Array.isArray(failedSrcs) ? failedSrcs : [];
+    const failedDataKeys = new Set();
+    for (const fs of refs) {
+      const raw = String(fs || '').trim();
+      if (/^data:/i.test(raw)) failedDataKeys.add(dataImageMapKey(raw));
+    }
     const imgs = contentArea.querySelectorAll('img');
     imgs.forEach(img => {
       const src = img.getAttribute('src') || '';
       const decodedSrc = decodeBasicHtmlEntities(src);
-      const isFailed = refs.some(fs => {
+      const mappedDataKey = _lazyImageOriginMap.get(uploadedImageMapKey(src));
+      const isFailed = (mappedDataKey && failedDataKeys.has(mappedDataKey)) || refs.some(fs => {
         const decodedFs = decodeBasicHtmlEntities(fs);
         return src === fs
           || decodedSrc === decodedFs
@@ -1892,6 +1954,8 @@ export function initApp(initialTemplate, host) {
     _preparedClipboardArtifact = opts?.preparedClipboardArtifact || null;
     _failedSrcs = [];
     _uploadedImageMap = new Map();
+    _lazyImageOriginMap = new Map();
+    recordLazyImageOrigins(opts && opts.lazyImageOriginMap);
     mergeUploadedImageMap(opts && opts.uploadedImageMap);
     _copyRequiresWechatImageTransfer = !!opts?.requiresWechatTransfer;
     // 文章级重置：作废全部在途异步回写（footer 写权 + 更多文章预热 job）。
@@ -2077,9 +2141,17 @@ export function initApp(initialTemplate, host) {
     // foodtalks.cn 会触发微信防盗链占位图。公众号渠道保持 mmbiz 直用。
     // 渠道能力由模板声明 transferMmbiz 标志，不比对模板 id。
     _copyRequiresWechatImageTransfer = transferMmbiz;
+    const initialUntransferred = transferMmbiz ? collectUntransferredSiteImageRefs() : [];
+    if (transferMmbiz && initialUntransferred.length > 0) {
+      setStatus('准备图片 (0/' + initialUntransferred.length + ')...');
+    }
     const footerWriteGate = footerCopyGate.capture();
     _uploadPromise = uploadNonCdnImages(_articleCopy, _footerCopy, {
       transferMmbiz,
+      onPrepareProgress(done, total) {
+        if (articleResult.stale()) return;
+        if (total > 0) setStatus('准备图片 (' + done + '/' + total + ')...');
+      },
       onProgress(done, total) {
         if (articleResult.stale()) return;
         setStatus((transferMmbiz ? '转存图片 (' : '上传图片 (') + done + '/' + total + ')...');
@@ -2089,6 +2161,7 @@ export function initApp(initialTemplate, host) {
       },
       onMaterialized(result) {
         if (articleResult.stale()) return;
+        recordLazyImageOrigins(result.materializedReplacements);
         mergeUploadedImageMap(result.replacements);
         _articleCopy = result.articleCopy;
         if (!footerWriteGate.stale()) _footerCopy = copySafeFooterAfterImagePreparation(result.footerCopy);
@@ -2096,6 +2169,7 @@ export function initApp(initialTemplate, host) {
       },
     }).then(result => {
       if (articleResult.stale()) return false;
+      recordLazyImageOrigins(result.materializedReplacements);
       mergeUploadedImageMap(result.replacements);
       _articleCopy = result.articleCopy;
       if (!footerWriteGate.stale()) _footerCopy = copySafeFooterAfterImagePreparation(result.footerCopy);
@@ -2138,6 +2212,10 @@ export function initApp(initialTemplate, host) {
     const footerWriteGate = footerCopyGate.capture();
     try {
       const result = await retryFailedImages(_articleCopy, _footerCopy, _failedSrcs, {
+        onPrepareProgress(done, total) {
+          if (articleResult.stale() || retryCommit.stale()) return;
+          if (total > 0) setStatus('准备重试图片 (' + done + '/' + total + ')...');
+        },
         onProgress(done, total) {
           if (articleResult.stale() || retryCommit.stale()) return;
           setStatus('重试上传 (' + done + '/' + total + ')...');
@@ -2147,6 +2225,7 @@ export function initApp(initialTemplate, host) {
         },
       });
       if (articleResult.stale() || retryCommit.stale()) return false;
+      recordLazyImageOrigins(result.materializedReplacements);
       mergeUploadedImageMap(result.replacements);
       _articleCopy = result.articleCopy;
       if (!footerWriteGate.stale()) _footerCopy = copySafeFooterAfterImagePreparation(result.footerCopy);
@@ -2763,6 +2842,7 @@ export function initApp(initialTemplate, host) {
     resetRetryUploadUI();
     _copyArtifactUnavailableReason = '';
     _uploadedImageMap = new Map();
+    _lazyImageOriginMap = new Map();
     _articleBodyOnly = false;
     _articleSession = null;
     window._articleMeta = {};
@@ -2804,7 +2884,10 @@ export function initApp(initialTemplate, host) {
         article_body_only: _articleBodyOnly,
         copy_requires_wechat_image_transfer: _copyRequiresWechatImageTransfer,
         failed_srcs: _failedSrcs ? _failedSrcs.slice() : [],
-        ...(copiesToFoodTalksCms() ? { uploaded_image_map: Object.fromEntries(_uploadedImageMap) } : {}),
+        ...(copiesToFoodTalksCms() ? {
+          uploaded_image_map: Object.fromEntries(_uploadedImageMap),
+          lazy_image_origin_map: Object.fromEntries(_lazyImageOriginMap),
+        } : {}),
         upload_done: _uploadDone,
         last_render_input: clonePlain(_lastRenderInput),
         article_session: clonePlain(_articleSession),
@@ -2871,7 +2954,11 @@ export function initApp(initialTemplate, host) {
     _copyRequiresWechatImageTransfer = !!cs.copy_requires_wechat_image_transfer || (copiesToFoodTalksCms() && !!template.transferMmbiz);
     _failedSrcs = cs.failed_srcs || [];
     _uploadedImageMap = new Map();
-    if (copiesToFoodTalksCms()) mergeUploadedImageMap(cs.uploaded_image_map);
+    _lazyImageOriginMap = new Map();
+    if (copiesToFoodTalksCms()) {
+      recordLazyImageOrigins(cs.lazy_image_origin_map);
+      mergeUploadedImageMap(cs.uploaded_image_map);
+    }
     _uploadDone = !!cs.upload_done;
     _uploadPromise = null;
     _moreArticlesCopyJob = null;

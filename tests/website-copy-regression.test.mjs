@@ -1020,3 +1020,209 @@ test('飞书导入 FoodTalks 不把原始 base64 Map 挂到 _articleSession 或�
   assert.match(clipboard.writes.at(-1).html, /cdn\.fbif\.test\/oss\/fs-clean\.png/);
   assert.doesNotMatch(clipboard.writes.at(-1).html, /data:image/);
 });
+
+test('网站 DOCX blob 与页脚本地素材首轮失败（含未配上传回显 data:）标红并拦复制，重试成功后轻编辑复制不误拦', async () => {
+  const WEBP_BYTES = new Uint8Array([82, 73, 70, 70, 12, 0, 0, 0, 87, 69, 66, 80]);
+  network.route(url => url.endsWith('/assets/fbif/bobo-card.webp'), () => new Response(WEBP_BYTES, { headers: { 'Content-Type': 'image/webp' } }));
+  let uploadMode = 'echo-data';
+  let ossSeq = 0;
+  network.route(isBase64Upload, (url, init) => {
+    const body = JSON.parse(String(init.body));
+    const entries = Object.entries(body.base64_images || {});
+    if (uploadMode === 'echo-data') {
+      // 还原未配置 WECHAT_UPLOAD_ENDPOINT 时后端 /api/oss-upload 回 200 且原样回显 data: 的真实形态
+      return jsonResponse({ results: Object.fromEntries(entries) });
+    }
+    return jsonResponse({
+      results: Object.fromEntries(entries.map(([k]) => [k, `https://cdn.fbif.test/oss/recovered-${++ossSeq}.png`])),
+    });
+  });
+
+  const bottomBlocks = structuredClone(SITE_BOTTOM_BLOCKS_DEFAULT);
+  bottomBlocks.presets = [{
+    id: 'with_bobo',
+    name: '含本地名片',
+    tip_mode: 'never',
+    order: ['biz_coop'],
+    blocks: {
+      biz_coop: {
+        type: 'rich_html',
+        enabled: true,
+        fields: { html_lines: ['<p><img class="mc-img" src="/assets/fbif/bobo-card.webp" alt="Bobo"></p>'] },
+      },
+    },
+  }];
+  bottomBlocks.active_preset_id = 'with_bobo';
+  const activeConfig = {
+    preset: { id: 'ft-default', version: 1 },
+    config: { skip_upload: true, modules: { bottom_blocks: bottomBlocks, asset_library: {} } },
+    behavior: {},
+  };
+  const editor = openEditor(foodtalksSite, {
+    url: '/ft/ft-default',
+    engineConfig: activeConfig.config,
+    windowProps: {
+      _skipUpload: true,
+      _activeRulePack: { id: 'ft-default', channel: 'ft', footerUrl: '' },
+      _activeConfig: activeConfig,
+    },
+  });
+
+  const docx = await makeLargeDocx('site-retry-blob.docx', 2, 1024);
+  assert.equal(await editor.api.handleFile(docx), true);
+  await waitFor(() => editor.state().retry.visible === true, { message: '未转存回显 data: 必须判定失败并显示重试上传' });
+
+  // 预览 DOM 里是 blob: 与 /assets/fbif/bobo-card.webp，失败时都应标红框
+  const previewImgs = Array.from(editor.contentArea.querySelectorAll('img'));
+  assert.ok(previewImgs.some(img => (img.getAttribute('src') || '').startsWith('blob:')), '预览应保留 DOCX blob 图');
+  assert.ok(previewImgs.some(img => (img.getAttribute('src') || '').includes('/assets/fbif/bobo-card.webp')), '预览应保留页脚本地素材图');
+  for (const img of previewImgs) {
+    assert.match(String(img.getAttribute('style') || ''), /#ff4d4f|255,\s*77,\s*79/i, `失败图应标红框: ${img.getAttribute('src')}`);
+  }
+
+  // 失败态下原生复制与轻编辑复制都必须拦住，绝不交付 data:/blob:/assets/
+  assert.equal(await editor.api.copyContent(), false);
+  assert.equal(editor.state().copy.label, '图片需重试');
+  const blockedEdited = await editor.api.copyEditedContent(editor.contentArea);
+  assert.equal(blockedEdited.ok, false);
+  assert.equal(blockedEdited.blocked, true);
+  assert.equal(clipboard.writes.length, 0);
+
+  // 上传服务恢复后点重试上传：全部清红框，原生复制与轻编辑复制均放行且 0 blob/data/assets
+  uploadMode = 'oss-ok';
+  assert.equal(await editor.api.retryUpload(), true);
+  assert.equal(editor.state().retry.visible, false);
+  for (const img of editor.contentArea.querySelectorAll('img')) {
+    assert.doesNotMatch(String(img.getAttribute('style') || ''), /outline-offset|#ff4d4f|255,\s*77,\s*79/i, '重试成功后应清掉所有红框');
+  }
+
+  assert.equal(await editor.api.copyContent(), true);
+  const nativeHtml = clipboard.writes.at(-1).html;
+  assert.equal((nativeHtml.match(/https:\/\/cdn\.fbif\.test\/oss\/recovered-/g) || []).length, 3);
+  assert.doesNotMatch(nativeHtml, /blob:|data:image|\/assets\/fbif\/|fbif-site-footer-start|outline-offset/i);
+
+  const firstP = editor.contentArea.querySelector('p');
+  assert.ok(firstP);
+  firstP.textContent = '重试恢复后轻编辑正文';
+  const editedAfterRetry = await editor.api.copyEditedContent(editor.contentArea);
+  assert.equal(editedAfterRetry.ok, true, `重试成功后轻编辑复制不应误拦: ${JSON.stringify(editedAfterRetry)}`);
+  const editedHtml = clipboard.writes.at(-1).html;
+  assert.match(editedHtml, /重试恢复后轻编辑正文/);
+  assert.equal((editedHtml.match(/https:\/\/cdn\.fbif\.test\/oss\/recovered-/g) || []).length, 3);
+  assert.doesNotMatch(editedHtml, /blob:|data:image|\/assets\/fbif\/|fbif-site-footer-start|outline-offset/i);
+});
+
+test('网站本地素材在 materialize 后刷新草稿并续传完成：轻编辑复制仍能映射成 OSS，且公众号渠道不写来源映射', async () => {
+  const WEBP_BYTES = new Uint8Array([82, 73, 70, 70, 12, 0, 0, 0, 87, 69, 66, 80]);
+  const PNG_BYTES = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]);
+  network.route(url => url.endsWith('/assets/fbif/bobo-card.webp'), () => new Response(WEBP_BYTES, { headers: { 'Content-Type': 'image/webp' } }));
+  network.route(url => url.endsWith('/api/doc-cache/mid/img1.png'), () => new Response(PNG_BYTES, { headers: { 'Content-Type': 'image/png' } }));
+
+  const holdUpload = deferred();
+  let phase = 'hold';
+  let seq = 0;
+  network.route(isBase64Upload, (url, init) => {
+    const body = JSON.parse(String(init.body));
+    const reply = () => jsonResponse({
+      results: Object.fromEntries(Object.keys(body.base64_images || {}).map(k => [k, `https://cdn.fbif.test/oss/mid-${++seq}.png`])),
+    });
+    return phase === 'hold' ? holdUpload.promise.then(reply) : reply();
+  });
+
+  const editor1 = openEditor(siteTemplate(), { url: '/ft/ft-default' });
+  let snapMid;
+  try {
+    await showArticle(editor1, '中段刷新映射', [
+      '<p>中段刷新正文</p>',
+      '<figure><img src="/api/doc-cache/mid/img1.png"></figure>',
+      '<p><img src="/assets/fbif/bobo-card.webp"></p>',
+    ]);
+    // 等到 onMaterialized 把 _articleCopy 替换成 data: 但上传仍在途
+    await waitFor(() => {
+      const s = editor1.api.captureSnapshot();
+      return s.closure_state.upload_done === false && /data:image\//.test(s.closure_state.article_copy);
+    });
+    snapMid = JSON.parse(JSON.stringify(editor1.api.captureSnapshot()));
+  } finally {
+    holdUpload.resolve();
+  }
+
+  phase = 'ok';
+  const editor2 = openEditor(siteTemplate(), { url: '/ft/ft-default' });
+  assert.equal(editor2.api.restoreSnapshot(snapMid), true);
+  await waitFor(() => editor2.api.captureSnapshot().closure_state.upload_done === true, { message: '草稿恢复后应完成续传' });
+  editor2.contentArea.querySelector('p').textContent = '刷新续传后改字';
+  const copied = await editor2.api.copyEditedContent(editor2.contentArea);
+  assert.equal(copied.ok, true, `中段刷新续传后轻编辑不应误拦: ${JSON.stringify(copied)}`);
+  const html = clipboard.writes.at(-1).html;
+  assert.match(html, /刷新续传后改字/);
+  assert.equal((html.match(/https:\/\/cdn\.fbif\.test\/oss\/mid-/g) || []).length, 2);
+  assert.doesNotMatch(html, /\/api\/doc-cache\/|\/assets\/fbif\/|data:image/);
+
+  // 公众号渠道物理隔离：不持久化 lazy_image_origin_map，且 skip_upload 的 DOCX 照旧离线位图复制
+  resetWorld();
+  const mpEditor = openEditor(fakeTemplate({ id: 'fbif' }), {
+    url: '/mp/fbif',
+    windowProps: {
+      _skipUpload: true,
+      _activeRulePack: { id: 'fbif' },
+      _activeConfig: { preset: { id: 'fbif', version: 1 }, config: { skip_upload: true, more_articles_default_cards: [] }, behavior: {} },
+    },
+  });
+  assert.equal(await mpEditor.api.handleFile(await makeLargeDocx('mp-iso.docx', 1, 512)), true);
+  await waitFor(() => mpEditor.api.captureSnapshot().closure_state.upload_done === true);
+  const mpSnap = mpEditor.api.captureSnapshot();
+  assert.equal(mpSnap.closure_state.uploaded_image_map, undefined);
+  assert.equal(mpSnap.closure_state.lazy_image_origin_map, undefined);
+  assert.equal(await mpEditor.api.copyContent(), true);
+  assert.match(clipboard.writes.at(-1).html, /src="data:image\/png;base64,/);
+  mpEditor.api.destroy();
+});
+
+test('网站 DOCX 在图片准备期间状态立即可见（无空态盲区）且不触发无用公众号更多文章代理请求', async () => {
+  const blobHold = deferred();
+  let heldOnce = false;
+  network.route(url => url.startsWith('blob:'), async url => {
+    if (!heldOnce) {
+      heldOnce = true;
+      await blobHold.promise;
+    }
+    return new Response(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 9, 9]), { headers: { 'Content-Type': 'image/png' } });
+  });
+  let ossIdx = 0;
+  network.route(isBase64Upload, (url, init) => {
+    const body = JSON.parse(String(init.body));
+    const keys = Object.keys(body.base64_images || {});
+    return jsonResponse({
+      results: Object.fromEntries(keys.map(k => [
+        k,
+        k.startsWith('more_article') ? `https://cdn.fbif.test/oss/${k}.png` : `https://cdn.fbif.test/oss/prep-${++ossIdx}.png`,
+      ])),
+    });
+  });
+
+  const editor = openEditor(foodtalksSite, {
+    url: '/ft/ft-default',
+    windowProps: {
+      _skipUpload: true,
+      _activeRulePack: { id: 'ft-default', channel: 'ft', footerUrl: '' },
+      _activeConfig: { preset: { id: 'ft-default', version: 1 }, config: { skip_upload: true }, behavior: {} },
+    },
+  });
+
+  try {
+    assert.equal(await editor.api.handleFile(await makeLargeDocx('site-prep-status.docx', 1, 512)), true);
+    // materializeLazyImages 尚未完成前，状态栏必须已显示准备进度，不能留空造成交互/测试竞态盲区
+    assert.match(editor.state().status, /准备图片|转存图片/, `图片准备中状态不应为空，实际: ${JSON.stringify(editor.state().status)}`);
+    assert.equal(await editor.api.copyContent(), false);
+    assert.equal(editor.state().copy.label, '图片准备中');
+    assert.equal(network.requests.some(r => String(r.url).includes('/api/image-proxy')), false, '网站渠道空公众号页脚不应发更多文章代理请求');
+  } finally {
+    blobHold.resolve();
+  }
+
+  await waitFor(() => editor.state().status === '', { message: '全部上传完成后状态应清零' });
+  assert.equal(await editor.api.copyContent(), true);
+  assert.match(clipboard.writes.at(-1).html, /https:\/\/cdn\.fbif\.test\/oss\/prep-1\.png/);
+  assert.doesNotMatch(clipboard.writes.at(-1).html, /blob:|data:image/);
+});

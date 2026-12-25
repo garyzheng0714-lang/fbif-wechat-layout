@@ -12,8 +12,10 @@ import { test, expect } from '@playwright/test';
 import path from 'path';
 import fs from 'fs';
 import { gunzipSync } from 'zlib';
+import JSZip from 'jszip';
 import {
   BASE,
+  DOCX_MIME,
   TINY_PNG,
   copyButton,
   currentAccount,
@@ -485,13 +487,91 @@ test.describe.parallel('FBIF 排版工具 — 全状态回归测试', () => {
     await context.close();
   });
 
+/** 造一份自带嵌入 PNG 图片字节的轻量化 Word（用于网站图片转存失败拦截与重试恢复双态回归）。 */
+async function buildEmbeddedImageDocx({ text, imageCount = 2 }) {
+  const zip = new JSZip();
+  zip.file('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8"?>
+    <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+      <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+      <Default Extension="xml" ContentType="application/xml"/>
+      <Default Extension="png" ContentType="image/png"/>
+      <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+    </Types>`);
+  zip.file('_rels/.rels', `<?xml version="1.0" encoding="UTF-8"?>
+    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+      <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+    </Relationships>`);
+  const ids = Array.from({ length: imageCount }, (_, index) => index + 1);
+  // 两张图给不同注释尾部字节，确保每张图对应独立的 base64 任务和转存地址。
+  for (const i of ids) {
+    zip.file(`word/media/image${i}.png`, Buffer.concat([TINY_PNG, Buffer.from(`e2e-img-${i}`)]));
+  }
+  zip.file('word/_rels/document.xml.rels', `<?xml version="1.0" encoding="UTF-8"?>
+    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+      ${ids.map(i => `<Relationship Id="rId${i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image${i}.png"/>`).join('')}
+    </Relationships>`);
+  const image = i => `
+    <w:p><w:r><w:drawing><wp:inline>
+      <wp:extent cx="5486400" cy="3086100"/>
+      <a:graphic><a:graphicData>
+        <pic:pic><pic:blipFill><a:blip r:embed="rId${i}"/></pic:blipFill></pic:pic>
+      </a:graphicData></a:graphic>
+    </wp:inline></w:drawing></w:r></w:p>
+    <w:p><w:r><w:t>图片来源：合成图注${i}</w:t></w:r></w:p>`;
+  zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8"?>
+    <w:document
+      xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+      xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+      xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+      xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+      xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
+      <w:body>
+        <w:p><w:r><w:t>作者：E2E 编辑</w:t></w:r></w:p>
+        <w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>一、网站转存门禁校验</w:t></w:r></w:p>
+        <w:p><w:r><w:t>${text}</w:t></w:r></w:p>
+        ${ids.map(image).join('')}
+        <w:sectPr/>
+      </w:body>
+    </w:document>`);
+  return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+}
+
   // ---- Scenario 13: FoodTalks 点「复制正文」把带 CMS 结构的富文本写进剪贴板，并弹带后台入口的提示条 ----
   test('13-网站复制正文写入真实剪贴板并保留 CMS 结构', async ({ browser }) => {
     const context = await newEditorContext(browser, { clipboard: true });
     const page = await context.newPage();
 
+    // E2E 测试环境未配置 WECHAT_UPLOAD_ENDPOINT，本地 /api/oss-upload 的 base64 兜底只回显 data:
+    // （给公众号粘贴用）；网站渠道必须把 DOCX 正文图与本地页脚素材转成远程 CDN 地址后才放行复制。
+    // 这里按与场景 16 / e2e-rule-admin 同口径挂载离线转存替身，同时校验确实收到了真实 data:image/ 载荷。
+    let uploadedBase64Count = 0;
+    await page.route('https://static.foodtalks.cn/**', route => route.fulfill({
+      status: 200,
+      contentType: 'image/png',
+      body: TINY_PNG,
+    }));
+    await page.route(url => url.pathname === '/api/oss-upload', async route => {
+      const body = route.request().postDataJSON() || {};
+      const results = {};
+      (body.urls || []).forEach((u, idx) => {
+        results[u] = `https://static.foodtalks.cn/e2e/site-copy-u${idx}.png`;
+      });
+      for (const [k, raw] of Object.entries(body.base64_images || {})) {
+        expect(String(raw), `/api/oss-upload 载荷 ${k} 必须是有效 data:image/`).toMatch(/^data:image\//);
+        uploadedBase64Count += 1;
+        results[k] = `https://static.foodtalks.cn/e2e/site-copy-b${uploadedBase64Count}.png`;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json; charset=utf-8',
+        body: JSON.stringify({ results }),
+      });
+    });
+
     await openEditor(page, '/ft/ft-default');
     await uploadSample(page);
+    await expect(page.locator('.ed-status'), '网站图片后台准备与转存必须完成后再复制').toHaveCount(0, { timeout: 30000 });
+    await expect(page.getByRole('button', { name: '重试上传' }), '全部转存成功不应出现重试按钮').toHaveCount(0);
     await page.evaluate(() => navigator.clipboard.writeText('复制前的剪贴板'));
 
     await expect(moreCopyButton(page), '无发稿权限用户为单颗复制正文主按钮').toHaveCount(0);
@@ -510,6 +590,88 @@ test.describe.parallel('FBIF 排版工具 — 全状态回归测试', () => {
     expect(copied).toMatch(/<img\b[^>]*class="mc-img"/);
     expect(copied).toContain('<figcaption>');
     expect(copied).not.toMatch(/<script\b/i);
+    expect(uploadedBase64Count, 'DOCX 正文图与本地页脚素材都须经转存接口托管').toBeGreaterThanOrEqual(2);
+    expect(copied, '剪贴板必须使用转存后的远程 CDN 图片地址').toContain('https://static.foodtalks.cn/e2e/site-copy-b');
+    expect(copied, '网站剪贴板严禁残留 blob/data/站内素材/微信图床或内部标记').not.toMatch(
+      /blob:|data:image\/|\/assets\/|\/api\/doc-cache\/|mmbiz\.qpic\.cn|fbif-site-footer-start|outline-offset/i,
+    );
+
+    await context.close();
+  });
+
+  // ---- Scenario 13b: 坏图拦截与重试恢复独立对偶用例（验证绝不放行未转存图片，重试后真成功写剪贴板） ----
+  test('13b-网站图片转存失败拦截不安全复制且重试成功后放行真剪贴板', async ({ browser }) => {
+    const context = await newEditorContext(browser, { clipboard: true });
+    const page = await context.newPage();
+    let uploadMode = 'echo-data';
+    let recoveredSeq = 0;
+
+    await page.route('https://static.foodtalks.cn/**', route => route.fulfill({
+      status: 200,
+      contentType: 'image/png',
+      body: TINY_PNG,
+    }));
+    await page.route(url => url.pathname === '/api/oss-upload', async route => {
+      const body = route.request().postDataJSON() || {};
+      const base64Entries = Object.entries(body.base64_images || {});
+      if (uploadMode === 'echo-data') {
+        // 还原未配置转存服务时返回 HTTP 200 + 原样回显 data: 的不安全响应
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json; charset=utf-8',
+          body: JSON.stringify({ results: Object.fromEntries(base64Entries) }),
+        });
+        return;
+      }
+      const results = {};
+      for (const [k] of base64Entries) {
+        recoveredSeq += 1;
+        results[k] = `https://static.foodtalks.cn/e2e/retry-ok-${recoveredSeq}.png`;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json; charset=utf-8',
+        body: JSON.stringify({ results }),
+      });
+    });
+
+    const docxBuffer = await buildEmbeddedImageDocx({ text: '验证坏图拦截与重试恢复的合成正文。', imageCount: 2 });
+    await openEditor(page, '/ft/ft-default');
+    await uploadFile(page, { name: 'site-retry-guard.docx', mimeType: DOCX_MIME, buffer: docxBuffer });
+    await expectArticleShown(page);
+
+    const retryBtn = page.getByRole('button', { name: '重试上传' });
+    await expect(retryBtn, '图片未转存成远程链接时必须亮起重试上传').toBeVisible({ timeout: 20000 });
+    await expect.poll(async () => previewBody(page).evaluate(root => (
+      [...root.querySelectorAll('img')].filter(img => /255,\s*77,\s*79|#ff4d4f/i.test(img.getAttribute('style') || '')).length
+    )), { message: '失败的 DOCX 与本地页脚图应在预览区标红框', timeout: 5000 }).toBeGreaterThanOrEqual(2);
+
+    await page.evaluate(() => navigator.clipboard.writeText('复制前的剪贴板'));
+    await copyButton(page).click();
+    await expect(copyButton(page), '存在未转存图片时复制键必须报图片需重试').toHaveText('图片需重试', { timeout: 5000 });
+    await expect(copyButton(page), '拦截闪屏结束后应复位回复制正文不卡死').toHaveText('复制正文', { timeout: 5000 });
+    await expect(page.getByRole('link', { name: /打开 FoodTalks 后台/ }), '拦截复制不得弹假成功后台入口').toHaveCount(0);
+    expect(await readClipboardText(page), '存在未转存图片不得污染真实剪贴板').toBe('复制前的剪贴板');
+
+    // 转存服务恢复后点击重试上传：清红框、消重试按钮，再点复制正文真成功写剪贴板
+    uploadMode = 'oss-ok';
+    await retryBtn.click();
+    await expect(retryBtn, '重试上传全部成功后重试按钮应消失').toHaveCount(0, { timeout: 20000 });
+    await expect(page.locator('.ed-status')).toHaveCount(0, { timeout: 10000 });
+    await expect.poll(async () => previewBody(page).evaluate(root => (
+      [...root.querySelectorAll('img')].filter(img => /255,\s*77,\s*79|#ff4d4f|outline-offset/i.test(img.getAttribute('style') || '')).length
+    )), { message: '重试成功后预览区不得残留红框', timeout: 5000 }).toBe(0);
+
+    await copyButton(page).click();
+    await expect(copyButton(page), '重试成功后复制正文必须成功').toHaveText('已复制正文', { timeout: 15000 });
+    await expect(page.getByRole('link', { name: /打开 FoodTalks 后台/ })).toBeVisible({ timeout: 5000 });
+    await expect.poll(async () => (await readClipboard(page)).html, { message: '重试后剪贴板必须包含转存后的远程 CDN 图片', timeout: 15000 })
+      .toContain('https://static.foodtalks.cn/e2e/retry-ok-');
+    const { html: recoveredHtml } = await readClipboard(page);
+    expect(recoveredHtml).toContain('验证坏图拦截与重试恢复的合成正文。');
+    expect(recoveredHtml).toContain('<figure class="image">');
+    expect(recoveredHtml).toContain('<figcaption>');
+    expect(recoveredHtml).not.toMatch(/blob:|data:image\/|\/assets\/|\/api\/doc-cache\/|mmbiz\.qpic\.cn|fbif-site-footer-start|outline-offset/i);
 
     await context.close();
   });

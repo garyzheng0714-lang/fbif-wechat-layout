@@ -57,9 +57,10 @@ export async function uploadNonCdnImages(articleCopy, footerCopy, options = {}) 
 
 // 「重试上传」只重试上次失败的那几张，和首次上传同一条路：微信图床图走 urls 模式、本站图先读成 base64、
 // base64 逐张传。失败的微信图只会出现在网站渠道，所以这里照网站渠道转存。
-export async function retryFailedImages(articleCopy, footerCopy, failedSrcs, { onProgress, onLog } = {}) {
+export async function retryFailedImages(articleCopy, footerCopy, failedSrcs, { onProgress, onPrepareProgress, onLog } = {}) {
   return uploadImages(articleCopy, footerCopy, {
     onProgress,
+    onPrepareProgress,
     onLog,
     only: new Set(failedSrcs || []),
     transferMmbiz: true,
@@ -67,9 +68,10 @@ export async function retryFailedImages(articleCopy, footerCopy, failedSrcs, { o
 }
 
 // 上传内核：only 为 null 时处理整篇的图，给了 Set 就只处理这些（本站图读成 base64 后的新地址一并算进去）。
-async function uploadImages(articleCopy, footerCopy, { onProgress, onLog, onMaterialized, transferMmbiz = false, only = null } = {}) {
-  const materialized = await materializeLazyImages(articleCopy, footerCopy, { onLog, only });
+async function uploadImages(articleCopy, footerCopy, { onProgress, onPrepareProgress, onLog, onMaterialized, transferMmbiz = false, only = null } = {}) {
+  const materialized = await materializeLazyImages(articleCopy, footerCopy, { onProgress: onPrepareProgress, onLog, only });
   const replacements = new Map();
+  const materializedReplacements = new Map(materialized.replacements || []);
   const lazyOriginByDataUrl = new Map();
   const wantedSet = only ? new Set(only) : null;
   if (materialized.replacements) {
@@ -140,6 +142,7 @@ async function uploadImages(articleCopy, footerCopy, { onProgress, onLog, onMate
     failed: preUploadFailed.length,
     failedSrcs: preUploadFailed,
     replacements: new Map(replacements),
+    materializedReplacements: new Map(materializedReplacements),
   });
 
   // Refresh combined HTML if any lazy / mmbiz → data: substitutions happened.
@@ -161,6 +164,7 @@ async function uploadImages(articleCopy, footerCopy, { onProgress, onLog, onMate
       failed: earlyFailed.length,
       failedSrcs: earlyFailed,
       replacements,
+      materializedReplacements,
     };
   }
 
@@ -215,5 +219,13 @@ async function uploadImages(articleCopy, footerCopy, { onProgress, onLog, onMate
     onLog && onLog('info', '全部图片上传成功', { total: tasks.length });
   }
 
-  return { articleCopy, footerCopy, total: tasks.length, failed: failedSrcs.length, failedSrcs, replacements };
+  return {
+    articleCopy,
+    footerCopy,
+    total: tasks.length,
+    failed: failedSrcs.length,
+    failedSrcs,
+    replacements,
+    materializedReplacements,
+  };
 }
