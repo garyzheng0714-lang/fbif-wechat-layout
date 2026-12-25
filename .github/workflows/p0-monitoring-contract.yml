@@ -2,6 +2,9 @@ name: P0 WeChat Monitoring Contract
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches:
+      - main
   # 只有 main 一个分支（2026-10-08 用户裁定），改动直接推 main：deploy.yml 先调用本
   # 工作流跑完全部考试，通过才上线。
   workflow_call:
@@ -15,17 +18,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # 外检看门狗已于 2026-08-06 迁往监控端 FoodTalks_Feed（fbif-link-watchdog），
-  # 它的测试随之迁走。本仓库这一侧继续无 paths 过滤地守住加工链路的 P0 契约：
-  # 幂等 intake、审核卡 outbox、监控不变量与告警转发。
-  #
-  # ⚠️ job 名 backend-and-watchdog 是 main 分支保护的必需检查（required status
-  # check）之一。2026-10-08 起只有 main 一个分支，管理员直接推 main（enforce_admins
-  # 关闭），考试改由 deploy.yml 在上线前调用本工作流；改名须同步分支保护配置。名字里的
-  # watchdog 已是历史，实际内容见上。
-  backend-and-watchdog:
+  # Go 静态分析、漏洞扫描与脚本语法检查拆出来与 Go 单测并行跑，独立工具在任务内并发执行。
+  go-static:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
 
@@ -34,8 +30,17 @@ jobs:
           go-version-file: api/go.mod
           cache-dependency-path: api/go.sum
 
-      # No path filter: every change must re-prove the idempotent intake,
-      # review-card outbox, monitoring invariants and alert relay.
+      - name: Restore static analysis caches
+        id: static_cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/.cache/staticcheck
+          key: go-static-v1-${{ runner.os }}-${{ hashFiles('api/go.mod', 'api/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-static-v1-${{ runner.os }}-${{ hashFiles('api/go.mod', 'api/go.sum') }}-
+
       # staticcheck 用官方预编译包（校验 sha256），不在现场编译。
       - name: Install staticcheck 2026.1
         run: |
@@ -45,33 +50,214 @@ jobs:
           tar -xzf /tmp/staticcheck.tar.gz -C /tmp
           echo /tmp/staticcheck >> "$GITHUB_PATH"
 
-      # 覆盖率直接从 race 那一遍取：同一套测试只跑一遍，race 与覆盖率门槛都不降。
-      - name: Go fmt, vet, staticcheck, race test with coverage, vulns
-        working-directory: api
+      - name: Cache govulncheck v1.6.0
+        id: govuln_cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/govulncheck-bin
+          key: govulncheck-v1.6.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('api/go.mod') }}
+
+      - name: Install govulncheck v1.6.0
+        if: steps.govuln_cache.outputs.cache-hit != 'true'
         run: |
-          unformatted=$(gofmt -l .)
-          if [ -n "$unformatted" ]; then
-            echo "Go files need gofmt:" >&2
-            echo "$unformatted" >&2
+          mkdir -p "$HOME/.cache/govulncheck-bin"
+          GOBIN="$HOME/.cache/govulncheck-bin" go install golang.org/x/vuln/cmd/govulncheck@v1.6.0
+
+      - name: Go fmt, vet, staticcheck, vulns, shell and python
+        run: |
+          set -uo pipefail
+          export PATH="$HOME/.cache/govulncheck-bin:$PATH"
+          log_dir=$(mktemp -d)
+          pids=() titles=()
+          start() {
+            titles+=("$1")
+            shift
+            "$@" > "$log_dir/${#pids[@]}" 2>&1 &
+            pids+=($!)
+          }
+
+          start "gofmt" bash -euo pipefail -c '
+            cd api
+            unformatted=$(gofmt -l .)
+            if [ -n "$unformatted" ]; then
+              echo "Go files need gofmt:" >&2
+              echo "$unformatted" >&2
+              exit 1
+            fi
+          '
+          start "go vet" bash -euo pipefail -c 'cd api && go vet ./...'
+          start "staticcheck" bash -euo pipefail -c 'cd api && staticcheck ./...'
+          start "govulncheck" bash -euo pipefail -c 'cd api && govulncheck ./...'
+          start "shell and python" bash -euo pipefail -c '
+            shellcheck deploy/scripts/*.sh deploy/contrib-tunnel-up.sh
+            bash -n deploy/scripts/deploy-transaction.sh
+            python3 -m py_compile deploy/scripts/*.py
+          '
+
+          failed=0
+          for i in "${!pids[@]}"; do
+            status=0
+            wait "${pids[$i]}" || status=$?
+            echo "::group::${titles[$i]} (exit $status)"
+            cat "$log_dir/$i"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::error::${titles[$i]} failed with exit code $status"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+      - name: Save static analysis caches
+        if: github.ref == 'refs/heads/main' && steps.static_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/.cache/staticcheck
+          key: ${{ steps.static_cache.outputs.cache-primary-key }}
+
+  # Go race 测试分 4 片并行跑（含全部根包测试与全部子包），不删测、不降 race，
+  # 合并后由 backend-and-watchdog 校验全量名单与 73% 覆盖率门槛。
+  go-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: api/go.mod
+          cache-dependency-path: api/go.sum
+
+      - name: Restore Go race build cache
+        id: race_cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/go-build
+          key: go-race-v1-${{ runner.os }}-${{ hashFiles('api/go.mod', 'api/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-race-v1-${{ runner.os }}-${{ hashFiles('api/go.mod', 'api/go.sum') }}-
+
+      - name: Run Go race tests (shard ${{ matrix.shard }}/4)
+        run: node tools/go-test-shard.mjs run --shard ${{ matrix.shard }} --total ${{ strategy.job-total }} --out "$RUNNER_TEMP/go-shard"
+
+      - name: Save Go race build cache
+        if: github.ref == 'refs/heads/main' && matrix.shard == 1 && steps.race_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.race_cache.outputs.cache-primary-key }}
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: go-coverage-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/go-shard/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  # 外检看门狗已于 2026-08-06 迁往监控端 FoodTalks_Feed（fbif-link-watchdog），
+  # 它的测试随之迁走。本仓库这一侧继续无 paths 过滤地守住加工链路的 P0 契约：
+  # 幂等 intake、审核卡 outbox、监控不变量与告警转发。
+  #
+  # ⚠️ job 名 backend-and-watchdog 是 main 分支保护的必需检查（required status
+  # check）之一。2026-10-08 起只有 main 一个分支，管理员直接推 main（enforce_admins
+  # 关闭），考试改由 deploy.yml 在上线前调用本工作流；改名须同步分支保护配置。
+  backend-and-watchdog:
+    needs: [go-static, go-test]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Require upstream Go static and test jobs to pass
+        env:
+          GO_STATIC_RESULT: ${{ needs.go-static.result }}
+          GO_TEST_RESULT: ${{ needs.go-test.result }}
+        run: |
+          if [ "$GO_STATIC_RESULT" != "success" ] || [ "$GO_TEST_RESULT" != "success" ]; then
+            echo "Upstream Go jobs did not all succeed: go-static=$GO_STATIC_RESULT go-test=$GO_TEST_RESULT" >&2
             exit 1
           fi
-          go vet ./...
-          staticcheck ./...
-          go test -race ./... -coverprofile=coverage.out
-          coverage=$(go tool cover -func=coverage.out | awk '/^total:/ {gsub(/%/, "", $3); print $3}')
-          echo "Go coverage: ${coverage}%"
-          awk -v actual="$coverage" 'BEGIN { if (actual + 0 < 73) exit 1 }'
-          go run golang.org/x/vuln/cmd/govulncheck@v1.6.0 ./...
 
-      # env 示例照服务器上 preflight 的调用方式校验，在 frontend-contracts 跑的 tests/deploy-config.test.mjs 里。
-      - name: Shell and Python
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: api/go.mod
+          cache-dependency-path: api/go.sum
+
+      - name: Restore Go race build cache for test list check
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/go-build
+          key: go-race-v1-${{ runner.os }}-${{ hashFiles('api/go.mod', 'api/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-race-v1-${{ runner.os }}-${{ hashFiles('api/go.mod', 'api/go.sum') }}-
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: go-coverage-shard-*
+          path: ${{ runner.temp }}/go-shards
+
+      # 核对 4 片分片实际执行的测试并集等于全部 Go 测试（零漏测），合并原子覆盖率并守住 73% 门槛。
+      - name: Verify full Go test completeness and coverage >= 73%
         run: |
-          shellcheck deploy/scripts/*.sh deploy/contrib-tunnel-up.sh
-          bash -n deploy/scripts/deploy-transaction.sh
-          python3 -m py_compile deploy/scripts/validate-env.py
+          node tools/go-test-shard.mjs merge --in "$RUNNER_TEMP/go-shards" --out api/coverage.out --total 4 --min-coverage 73
+
+  # 预编译一次 Linux amd64 二进制，与所有考试并行；browser-contracts 和 deploy.yml 复用同一份产物，
+  # 省掉浏览器考试 go run 编译和上线前 40s 串行编译。
+  build-api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: api/go.mod
+          cache-dependency-path: api/go.sum
+
+      - name: Restore Go build cache
+        id: build_cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-v1-${{ runner.os }}-${{ hashFiles('api/go.mod', 'api/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-build-v1-${{ runner.os }}-${{ hashFiles('api/go.mod', 'api/go.sum') }}-
+
+      - name: Build API server
+        working-directory: api
+        run: |
+          GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -buildid=" -o fbif-api .
+          ls -lh fbif-api
+
+      - name: Save Go build cache
+        if: github.ref == 'refs/heads/main' && steps.build_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.build_cache.outputs.cache-primary-key }}
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: api-build
+          path: api/fbif-api
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
 
   frontend-contracts:
-    runs-on: ubuntu-latest
+    # Ubuntu 26.04 默认切到 Rust uutils-coreutils 会导致部署试跑缺少 GNU coreutils 被跳过；
+    # 固定 ubuntu-24.04 保证自带 GNU coreutils 9.4，实跑全部 12 个部署事务场景。
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
@@ -80,19 +266,42 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - run: npm run lint:js
-      # 老域名的 nginx 站点要真跑一遍（tests/nginx-site.test.mjs）：ubuntu 机器自带 nginx，找不到就失败，不许跳过。
-      - run: npm run test:coverage
-        env:
-          FBIF_REQUIRE_NGINX: '1'
-      - run: npm run audit:deps
+      # lint、带覆盖率的全量单测（含真实 nginx 站点校验）和依赖漏洞审计并发跑。
+      - name: Lint, test with coverage (with nginx), and audit deps
+        run: |
+          set -uo pipefail
+          log_dir=$(mktemp -d)
+          pids=() titles=()
+          start() {
+            titles+=("$1")
+            shift
+            "$@" > "$log_dir/${#pids[@]}" 2>&1 &
+            pids+=($!)
+          }
 
-  # 新界面（frontend/，React + 飞书组件库）：类型、单测、组件库规范检查、打包，任何一项失败都不上线。
-  # 只在这里打包一次：先把构建号写进 version.json（frontend/scripts/kernel-graph.mjs 照它写进页面），
-  # browser-contracts 和 deploy.yml 上线用的都是这份产物。
-  ui:
+          start "lint:js" npm run lint:js
+          start "test:coverage" env FBIF_REQUIRE_NGINX=1 npm run test:coverage
+          start "audit:deps" npm run audit:deps
+
+          failed=0
+          for i in "${!pids[@]}"; do
+            status=0
+            wait "${pids[$i]}" || status=$?
+            echo "::group::${titles[$i]} (exit $status)"
+            cat "$log_dir/$i"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::error::${titles[$i]} failed with exit code $status"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+  # 新界面只打包一次并立刻上传 ui-build（约 15 秒），让 browser-contracts 立即开跑，
+  # 不必干等 40 秒的 typecheck 和 vitest。
+  ui-build:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: frontend
@@ -109,7 +318,7 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: printf '{"build":"%s","commit":"%s"}\n' "$GITHUB_SHA" "$GITHUB_SHA" > public/version.json
       - run: npm ci
-      - run: npm run check
+      - run: npm run build
       - uses: actions/upload-artifact@v7
         with:
           name: ui-build
@@ -121,10 +330,60 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  browser-contracts:
-    needs: [ui]
+  # 新界面（frontend/，React + 飞书组件库）：类型、单测、组件库规范检查并发跑，任何一项失败都不上线。
+  ui:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - name: Typecheck, unit tests, and lark-design inspect
+        run: |
+          set -uo pipefail
+          log_dir=$(mktemp -d)
+          pids=() titles=()
+          start() {
+            titles+=("$1")
+            shift
+            "$@" > "$log_dir/${#pids[@]}" 2>&1 &
+            pids+=($!)
+          }
+
+          start "typecheck" npm run typecheck
+          start "vitest" npm run test
+          start "inspect" npm run inspect
+
+          failed=0
+          for i in "${!pids[@]}"; do
+            status=0
+            wait "${pids[$i]}" || status=$?
+            echo "::group::${titles[$i]} (exit $status)"
+            cat "$log_dir/$i"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::error::${titles[$i]} failed with exit code $status"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+  # 浏览器端到端分 3 片并行跑，直接复用 ui-build 和预编译的 api-build 二进制。
+  browser-contracts-shard:
+    needs: [ui-build, build-api]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -132,32 +391,83 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      # 页面是 frontend/ 打包进 public/ 的，打包产物不入库：用 ui 打好的那份，和上线的一样。
+      # 页面是 frontend/ 打包进 public/ 的，打包产物不入库：用 ui-build 打好的那份，和上线的一样。
       - uses: actions/download-artifact@v8
         with:
           name: ui-build
           path: public
-      # 门禁里的 webServer 用 go run 起 API：先装好带缓存的 Go，免得每次现场下载工具链、从零编译。
-      - uses: actions/setup-go@v6
+      # 直接用 build-api 编好的 Go 二进制起测试服务，不再重复装 Go 与 go run 编译。
+      - uses: actions/download-artifact@v8
         with:
-          go-version-file: api/go.mod
-          cache-dependency-path: api/go.sum
-      - name: Cache Playwright Chromium
-        uses: actions/cache@v6
+          name: api-build
+          path: api
+      - run: chmod +x api/fbif-api
+
+      - name: Resolve Playwright version
+        id: pw_ver
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Playwright Chromium cache
+        id: pw_cache
+        uses: actions/cache/restore@v6
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.pw_ver.outputs.version }}
+
       # 只装 Chrome。Firefox / WebKit 不进门禁，也不在部署机上装。
-      - run: npx playwright install --with-deps chromium
-      - name: Run browser interaction tests
-        run: E2E_PORT=19190 npm run test:e2e:ci
+      - name: Install Chromium on cache miss
+        if: steps.pw_cache.outputs.cache-hit != 'true'
+        run: npx playwright install chromium
+
+      - name: Save Playwright Chromium cache
+        if: matrix.shard == 1 && steps.pw_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.pw_cache.outputs.cache-primary-key }}
+
+      # 仅在系统缺动态库时才调 apt 装依赖，避免每次缓存命中还白等 15-25s apt-get。
+      - name: Install missing Chromium system dependencies
+        run: |
+          browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
+          if [ -z "$browser" ]; then
+            browser=$(find "$HOME/.cache/ms-playwright" -name chrome -type f -print -quit)
+          fi
+          test -n "$browser"
+          if ldd "$browser" | grep '=> not found'; then
+            npx playwright install-deps chromium
+          fi
+
+      - name: Run browser interaction tests (shard ${{ matrix.shard }}/3)
+        run: E2E_PORT=19190 E2E_API_BIN="$PWD/api/fbif-api" npm run test:e2e:ci -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+
       - name: Upload browser failure artifacts
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          name: e2e-failure-${{ github.run_id }}-${{ github.run_attempt }}-shard-${{ matrix.shard }}
           path: |
             test-results/e2e
             tests/e2e-screenshots
           if-no-files-found: ignore
           retention-days: 7
+
+  # ⚠️ job 名 browser-contracts 是 main 分支保护的必需检查之一；使用 if: always() 防止上游失败后被跳过放行。
+  browser-contracts:
+    needs: [ui, ui-build, build-api, browser-contracts-shard]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require UI, API build, and all browser shards to pass
+        env:
+          UI_RESULT: ${{ needs.ui.result }}
+          UI_BUILD_RESULT: ${{ needs.ui-build.result }}
+          BUILD_API_RESULT: ${{ needs.build-api.result }}
+          SHARDS_RESULT: ${{ needs.browser-contracts-shard.result }}
+        run: |
+          if [ "$UI_RESULT" != "success" ] || [ "$UI_BUILD_RESULT" != "success" ] || [ "$BUILD_API_RESULT" != "success" ] || [ "$SHARDS_RESULT" != "success" ]; then
+            echo "Upstream UI/E2E jobs did not all succeed: ui=$UI_RESULT ui-build=$UI_BUILD_RESULT build-api=$BUILD_API_RESULT shards=$SHARDS_RESULT" >&2
+            exit 1
+          fi
+          echo "All UI checks and 3 browser-contracts shards passed."
