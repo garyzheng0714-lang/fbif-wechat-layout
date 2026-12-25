@@ -178,7 +178,13 @@ test('workflow preflights before staging, never rsyncs directly into live, and k
   assert.ok(major > 1 || (major === 1 && (minor > 26 || (minor === 26 && patch >= 12))),
     'Go 不能退回未修复 GO-2026-7052 的版本');
   const checks = await projectFile('.github/workflows/p0-monitoring-contract.yml');
-  for (const [source, name] of [[workflow, 'deploy'], [checks, 'backend-and-watchdog'], [checks, 'browser-contracts']]) {
+  for (const [source, name] of [
+    [workflow, 'deploy'],
+    [checks, 'go-static'],
+    [checks, 'go-test'],
+    [checks, 'build-api'],
+    [checks, 'backend-and-watchdog'],
+  ]) {
     const job = source.split(/(?=^  [\w-]+:\s*$)/m).find(block => block.startsWith('  ' + name + ':'));
     assert.ok(job, '找不到任务 ' + name);
     assert.match(job, /^\s*(?:-\s+)?uses:\s*actions\/setup-go@v\d+/m, name + ' 必须安装 Go');
@@ -385,6 +391,8 @@ test('P0 quality gate runs before every deploy, on Chrome only with a cached bro
     '考试由 deploy 调用，不另挂 push 触发，避免同一提交考两遍');
   assert.match(workflow, /backend-and-watchdog:/,
     '分支保护依赖这个 job 名，不得改名');
+  assert.match(workflow, /browser-contracts:/,
+    '分支保护依赖这个 job 名，不得改名');
   assert.match(workflow, /gofmt -l/);
   assert.match(workflow, /go vet \.\/\.\.\./);
   // staticcheck 用官方预编译包并校验 sha256，不在现场编译。
@@ -392,21 +400,54 @@ test('P0 quality gate runs before every deploy, on Chrome only with a cached bro
   assert.match(workflow, /sha256sum -c/);
   assert.match(workflow, /staticcheck \.\/\.\.\./);
   assert.match(workflow, /govulncheck@v1\.6\.0/);
-  assert.match(workflow, /actual \+ 0 < 73/);
-  // 覆盖率门槛直接用 race 那一遍的结果，同一套测试不重复跑。
-  assert.match(workflow, /go test -race \.\/\.\.\. -coverprofile=coverage\.out/);
+  assert.match(workflow, /--min-coverage 73/);
+  // 分片跑 race 测试并核对全量测试并集与原子覆盖率合并，同一套测试不重复跑且零漏测。
+  assert.match(workflow, /node tools\/go-test-shard\.mjs run/);
+  assert.match(workflow, /node tools\/go-test-shard\.mjs merge/);
+  const shardScript = await projectFile('tools/go-test-shard.mjs');
+  assert.match(shardScript, /'-race'/);
+  assert.match(shardScript, /-coverprofile=/);
   assert.match(workflow, /shellcheck deploy\/scripts\/\*\.sh/);
   assert.match(workflow, /npm run lint:js/);
   assert.match(workflow, /npm run test:coverage/);
   assert.match(workflow, /npm run audit:deps/);
-  assert.match(workflow, /playwright install --with-deps chromium/);
+  assert.match(workflow, /playwright install chromium/);
+  assert.match(workflow, /playwright install-deps chromium/);
   assert.doesNotMatch(workflow, /playwright install --with-deps chromium firefox webkit/);
   assert.doesNotMatch(workflow, /E2E_CROSS_BROWSER/);
   assert.match(workflow, /~\/\.cache\/ms-playwright/,
-    'Chrome 必须按 lockfile 缓存，不能每次重下');
+    'Chrome 必须按版本缓存，不能每次重下');
   assert.match(workflow, /npm run test:e2e:ci/);
   assert.match(workflow, /uses: actions\/upload-artifact@v\d+/);
   assert.match(workflow, /test-results\/e2e/);
+  assert.doesNotMatch(workflow, /\bbash -c\b/, '并发子命令必须带 -euo pipefail，禁止裸 bash -c 吞掉前面命令的失败');
+  assert.match(workflow, /bash -euo pipefail -c/);
+  assert.match(workflow, /python3 -m py_compile deploy\/scripts\/\*\.py/);
+  const frontendJob = workflow.split(/(?=^  [\w-]+:\s*$)/m).find(block => block.startsWith('  frontend-contracts:'));
+  assert.ok(frontendJob, '找不到 frontend-contracts 任务');
+  assert.match(frontendJob, /^\s+runs-on:\s*ubuntu-24\.04\b/m, 'frontend-contracts 必须跑在自带 GNU coreutils 的 ubuntu-24.04，确保 12 项部署试跑不跳过');
+  assert.match(shardScript, /'list', '-race', '\.\/\.\.\.'/);
+  for (const gate of ['backend-and-watchdog', 'browser-contracts']) {
+    const job = workflow.split(/(?=^  [\w-]+:\s*$)/m).find(block => block.startsWith('  ' + gate + ':'));
+    assert.ok(job, '找不到必需检查聚合任务 ' + gate);
+    assert.match(job, /^\s+if:\s*always\(\)/m, gate + ' 必须声明 if: always()，避免上游失败后被跳过放行');
+  }
+});
+
+test('P0 concurrent shell runner fails closed when an earlier command inside a compound check fails', async () => {
+  const harness = [
+    'set -uo pipefail',
+    'log_dir=$(mktemp -d)',
+    'trap "rm -rf \"$log_dir\"" EXIT',
+    'pids=() titles=()',
+    'start() { titles+=("$1"); shift; "$@" > "$log_dir/${#pids[@]}" 2>&1 & pids+=($!); }',
+    'start "compound-fail" bash -euo pipefail -c "false; true"',
+    'start "ok" bash -euo pipefail -c "true"',
+    'failed=0',
+    'for i in "${!pids[@]}"; do status=0; wait "${pids[$i]}" || status=$?; if [ "$status" -ne 0 ]; then failed=1; fi; done',
+    'exit "$failed"',
+  ].join('\n');
+  await assert.rejects(execFileAsync('bash', ['-c', harness]));
 });
 
 test('render service has its own lockfile for staging npm ci', async () => {
