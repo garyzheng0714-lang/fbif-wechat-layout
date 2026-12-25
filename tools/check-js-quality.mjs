@@ -1,9 +1,13 @@
 #!/usr/bin/env node
 
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 
 const root = process.cwd();
 const syntaxRoots = ['public/js', 'render-service', 'tests', 'tools'];
@@ -30,16 +34,26 @@ const syntaxFiles = new Set([
   ...syntaxRoots.flatMap(walk),
   path.join(root, 'playwright.config.mjs'),
 ]);
-const syntaxErrors = [];
-for (const filename of [...syntaxFiles].sort()) {
-  try {
-    execFileSync(process.execPath, ['--check', filename], { stdio: 'pipe' });
-  } catch (error) {
-    syntaxErrors.push(String(error.stderr || error.message).trim());
+const sortedSyntaxFiles = [...syntaxFiles].sort();
+const syntaxErrors = new Array(sortedSyntaxFiles.length).fill(null);
+const concurrency = Math.max(1, Math.min(os.availableParallelism?.() ?? os.cpus().length, 8));
+let nextIndex = 0;
+async function checkWorker() {
+  while (true) {
+    const idx = nextIndex++;
+    if (idx >= sortedSyntaxFiles.length) return;
+    const filename = sortedSyntaxFiles[idx];
+    try {
+      await execFileAsync(process.execPath, ['--check', filename], { encoding: 'utf8' });
+    } catch (error) {
+      syntaxErrors[idx] = String(error.stderr || error.message).trim();
+    }
   }
 }
-if (syntaxErrors.length) {
-  process.stderr.write(syntaxErrors.join('\n') + '\n');
+await Promise.all(Array.from({ length: concurrency }, () => checkWorker()));
+const failedSyntax = syntaxErrors.filter(Boolean);
+if (failedSyntax.length) {
+  process.stderr.write(failedSyntax.join('\n') + '\n');
   process.exit(1);
 }
 

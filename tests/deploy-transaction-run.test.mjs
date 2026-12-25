@@ -2,9 +2,10 @@
 // 调它的几条路各走一遍：调用顺序、线上产物何时换成哪一版、输出、退出码和最后的文件树，写进
 // tests/golden/deploy-transaction/<场景>.txt。一变就失败；看过确认是有意的改动，才用
 // GOLDEN_UPDATE=1 node --test tests/deploy-transaction-run.test.mjs 重写。
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { REPO, createSandbox, hostTools, transactionSettings } from './helpers/deploy-transaction-harness.mjs';
 
@@ -12,6 +13,9 @@ const GOLDEN = path.join(REPO, 'tests/golden/deploy-transaction');
 const UPDATE = !!process.env.GOLDEN_UPDATE;
 const tools = hostTools();
 const skip = tools ? false : '没有 GNU coreutils（macOS 先 brew install coreutils）';
+if (!tools && process.env.CI) {
+  throw new Error('CI 环境缺少 GNU coreutils，禁止静默跳过部署事务试跑');
+}
 
 const reloadApiFails = [{ match: 'systemctl reload fbif-api', times: 1 }];
 const LEGACY_MONITORING = ['/etc/systemd/system/fbif-monitor-watchdog.service', '/etc/systemd/system/fbif-monitor-watchdog.timer',
@@ -115,8 +119,8 @@ const SCENARIOS = [
 
 // preflight 该拦下的候选或线上状态：每个变体单独一台试跑机，只跑 preflight。
 const PREFLIGHT_GUARDS = [
-  ['api.env 没以写暂停启动', { mutate: f => f.writeFile(stagedEnvPath, stagedEnv().replace('DEPLOYMENT_WRITES_PAUSED=1', 'DEPLOYMENT_WRITES_PAUSED=0'), 0o600) }],
-  ['api.env 不是 ENV=production', { mutate: f => f.writeFile(stagedEnvPath, stagedEnv().replace('ENV=production', 'ENV=development'), 0o600) }],
+  ['api.env 没以写暂停启动', { mutate: (f, envText) => f.writeFile(stagedEnvPath, envText.replace('DEPLOYMENT_WRITES_PAUSED=1', 'DEPLOYMENT_WRITES_PAUSED=0'), 0o600) }],
+  ['api.env 不是 ENV=production', { mutate: (f, envText) => f.writeFile(stagedEnvPath, envText.replace('ENV=production', 'ENV=development'), 0o600) }],
   ['候选缺排版程序入口', { mutate: f => f.rm(`${release}/render/layout-server.mjs`) }],
   ['候选 API 不可执行', { mutate: f => fs.chmodSync(f.abs(`${release}/api/fbif-api`), 0o644) }],
   ['中台文件权限不是 600', { mutate: f => fs.chmodSync(f.abs('/etc/fbif-hub/env/layout.env'), 0o644) }],
@@ -135,8 +139,6 @@ const PREFLIGHT_GUARDS = [
 ];
 const release = '/var/www/.fbif-layout-releases/harness-0001';
 const stagedEnvPath = `${release}/api.env`;
-let stagedEnvText;
-const stagedEnv = () => stagedEnvText;
 
 function section(title, result) {
   return [
@@ -160,48 +162,58 @@ function checkGolden(name, lines) {
     `${name}：部署事务的行为变了。看过确认是有意的，再用 GOLDEN_UPDATE=1 node --test tests/deploy-transaction-run.test.mjs 重写`);
 }
 
-for (const scenario of SCENARIOS) {
-  test(`部署事务试跑 ${scenario.name}：${scenario.title}`, { skip }, () => {
-    const sandbox = createSandbox(tools, scenario.fixture);
-    try {
-      const initial = sandbox.live();
-      const lines = [`# ${scenario.title}`, '== initial live', ...sandbox.initialLive()];
-      for (const step of scenario.steps) {
-        const { action, fail = [] } = typeof step === 'string' ? { action: step } : step;
-        const injection = f => `${f.match} x${f.times}${f.after ? ` after ${f.after}` : ''}${f.signal ? ` ${f.signal}` : ''}`;
-        const label = fail.length ? `${action} (inject: ${fail.map(injection).join(', ')})` : action;
-        lines.push(...section(label, sandbox.run(action, { fail })));
+describe('部署事务试跑', { concurrency: true }, () => {
+  for (const scenario of SCENARIOS) {
+    test(`部署事务试跑 ${scenario.name}：${scenario.title}`, { skip }, async () => {
+      const sandbox = createSandbox(tools, scenario.fixture);
+      try {
+        const initial = sandbox.live();
+        const lines = [`# ${scenario.title}`, '== initial live', ...sandbox.initialLive()];
+        for (const step of scenario.steps) {
+          const { action, fail = [] } = typeof step === 'string' ? { action: step } : step;
+          const injection = f => `${f.match} x${f.times}${f.after ? ` after ${f.after}` : ''}${f.signal ? ` ${f.signal}` : ''}`;
+          const label = fail.length ? `${action} (inject: ${fail.map(injection).join(', ')})` : action;
+          lines.push(...section(label, await sandbox.runAsync(action, { fail })));
+        }
+        lines.push('== tree', ...sandbox.tree());
+        assert.deepEqual(sandbox.leaks, [], '脚本碰了试跑根目录以外的绝对路径');
+        scenario.check?.(sandbox, initial);
+        checkGolden(scenario.name, lines);
+      } finally {
+        sandbox.cleanup();
       }
-      lines.push('== tree', ...sandbox.tree());
-      assert.deepEqual(sandbox.leaks, [], '脚本碰了试跑根目录以外的绝对路径');
-      scenario.check?.(sandbox, initial);
-      checkGolden(scenario.name, lines);
-    } finally {
-      sandbox.cleanup();
-    }
-  });
-}
-
-test('部署事务试跑 preflight-guards：preflight 在碰线上之前拦下坏候选和没准备好的服务器', { skip }, () => {
-  const lines = [];
-  for (const [title, { mutate, fail = [], releaseDir, publicTarget }] of PREFLIGHT_GUARDS) {
-    const sandbox = createSandbox(tools, {
-      mutate: mutate && (fixture => {
-        stagedEnvText = fs.readFileSync(fixture.abs(stagedEnvPath), 'utf8');
-        mutate(fixture);
-      }),
     });
-    try {
-      const before = sandbox.tree();
-      const result = sandbox.run('preflight', { fail, releaseDir, publicTarget });
-      assert.notEqual(result.code, 0, `${title}：preflight 必须失败`);
-      assert.deepEqual(sandbox.tree().filter(line => !line.includes('/nginx/validate.conf')), before,
-        `${title}：preflight 失败不得改动任何文件`);
-      assert.deepEqual(sandbox.leaks, []);
-      lines.push(...section(`${title}: preflight`, result));
-    } finally {
-      sandbox.cleanup();
-    }
   }
-  checkGolden('preflight-guards', lines);
+
+  test('部署事务试跑 preflight-guards：preflight 在碰线上之前拦下坏候选和没准备好的服务器', { skip }, async () => {
+    const sections = new Array(PREFLIGHT_GUARDS.length);
+    const workers = Math.max(1, Math.min(os.availableParallelism?.() ?? os.cpus().length, 6));
+    let cursor = 0;
+    async function runGuardWorker() {
+      while (true) {
+        const idx = cursor++;
+        if (idx >= PREFLIGHT_GUARDS.length) return;
+        const [title, { mutate, fail = [], releaseDir, publicTarget }] = PREFLIGHT_GUARDS[idx];
+        const sandbox = createSandbox(tools, {
+          mutate: mutate && (fixture => {
+            const envText = fs.readFileSync(fixture.abs(stagedEnvPath), 'utf8');
+            mutate(fixture, envText);
+          }),
+        });
+        try {
+          const before = sandbox.tree();
+          const result = await sandbox.runAsync('preflight', { fail, releaseDir, publicTarget });
+          assert.notEqual(result.code, 0, `${title}：preflight 必须失败`);
+          assert.deepEqual(sandbox.tree().filter(line => !line.includes('/nginx/validate.conf')), before,
+            `${title}：preflight 失败不得改动任何文件`);
+          assert.deepEqual(sandbox.leaks, []);
+          sections[idx] = section(`${title}: preflight`, result);
+        } finally {
+          sandbox.cleanup();
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: workers }, () => runGuardWorker()));
+    checkGolden('preflight-guards', sections.flat());
+  });
 });
