@@ -27,11 +27,31 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      # 优先复用 p0 并行编好的 Linux amd64 二进制；若上游尚未产出 api-build 则回退现场编译。
+      - name: Download API build
+        id: download_api
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: api-build
+          path: api
+
       - name: Set up Go
+        if: steps.download_api.outcome != 'success'
         uses: actions/setup-go@v6
         with:
           go-version-file: api/go.mod
           cache-dependency-path: api/go.sum
+
+      - name: Restore Go build cache
+        id: go_build_cache
+        if: steps.download_api.outcome != 'success'
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-v1-${{ runner.os }}-${{ hashFiles('api/go.mod', 'api/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-build-v1-${{ runner.os }}-${{ hashFiles('api/go.mod', 'api/go.sum') }}-
 
       # 界面在 p0 的 ui 任务里打包一次（构建号已写进页面），考过的就是上线的这份。
       - name: Download UI build
@@ -51,10 +71,31 @@ jobs:
           EOF
 
       - name: Build API server
+        if: steps.download_api.outcome != 'success'
         run: |
           cd api
-          GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o fbif-api .
+          GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -buildid=" -o fbif-api .
           ls -lh fbif-api
+
+      - name: Ensure API binary executable
+        run: chmod +x api/fbif-api && ls -lh api/fbif-api
+
+      - name: Save Go build cache
+        if: steps.download_api.outcome != 'success' && steps.go_build_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.go_build_cache.outputs.cache-primary-key }}
+
+      # 恢复上一次上线成功的 fbif-api，用于本机算 ~300KB bsdiff 二进制补丁（比 rsync -z 5.6MB 小 ~17 倍）；
+      # 上线 finalize 成功后在步骤末尾写入 /tmp/prev-fbif-api/fbif-api，由本步 Post 钩子自动保存给下次部署。
+      - name: Cache previous deployed API binary for delta patch
+        uses: actions/cache@v6
+        with:
+          path: /tmp/prev-fbif-api
+          key: deployed-fbif-api-v1-${{ github.sha }}
+          restore-keys: |
+            deployed-fbif-api-v1-
 
       - name: Deploy transactionally
         env:
@@ -143,15 +184,96 @@ jobs:
 
           transaction_started=0
           release_accepted=0
+          bg_pids=()
           on_deploy_error() {
             local rc=${1:-$?}
             local rollback_failed=0
+            local staging_busy=0
             # set -E 让 ERR trap 在 $(...) 里也触发。子 shell 只带着退出码出去，回滚只由主 shell 做
             # 一次；否则子 shell 先回滚并删掉 staging，主 shell 再回滚找不到事务脚本、误报 ROLLBACK FAILED。
             if [ "${BASH_SUBSHELL:-0}" -gt 0 ]; then
               exit "$rc"
             fi
             trap - ERR HUP INT TERM
+            # 提前失败时先抓出所有后台任务派生的子进程（如 rsync 的 ssh 或管道子进程），先 TERM 礼貌退出，
+            # 超时则升级 KILL 强制终止并复核；若仍无法确认退出则保留 staging 并明确报错，不并发清理。
+            if [ "${bg_pids+set}" = "set" ] && [ "${#bg_pids[@]}" -gt 0 ]; then
+              local _child_pids=() _survivors=() _queue=("${bg_pids[@]}") _q_idx=0 _cur_pid _bg_pid _cpid _i _st
+              if command -v pgrep >/dev/null 2>&1; then
+                while [ "$_q_idx" -lt "${#_queue[@]}" ]; do
+                  _cur_pid="${_queue[$_q_idx]}"
+                  _q_idx=$((_q_idx + 1))
+                  while IFS= read -r _cpid; do
+                    if [ -n "$_cpid" ]; then
+                      case " ${_queue[*]} " in
+                        *" $_cpid "*) ;;
+                        *)
+                          _child_pids+=("$_cpid")
+                          _queue+=("$_cpid")
+                          ;;
+                      esac
+                    fi
+                  done < <(pgrep -P "$_cur_pid" 2>/dev/null || true)
+                done
+              fi
+              if [ "${#_child_pids[@]}" -gt 0 ]; then
+                kill -TERM "${_child_pids[@]}" 2>/dev/null || true
+              fi
+              kill -TERM "${bg_pids[@]}" 2>/dev/null || true
+              for _bg_pid in "${bg_pids[@]}"; do
+                for _i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+                  kill -0 "$_bg_pid" 2>/dev/null || break
+                  _st=$(ps -o state= -p "$_bg_pid" 2>/dev/null | tr -d '[:space:]' || true)
+                  if [ -n "$_st" ] && [ "${_st#Z}" != "$_st" ]; then break; fi
+                  sleep 0.05
+                done
+                _st=$(ps -o state= -p "$_bg_pid" 2>/dev/null | tr -d '[:space:]' || true)
+                if kill -0 "$_bg_pid" 2>/dev/null && ! { [ -n "$_st" ] && [ "${_st#Z}" != "$_st" ]; }; then
+                  kill -KILL "$_bg_pid" 2>/dev/null || true
+                  for _i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+                    kill -0 "$_bg_pid" 2>/dev/null || break
+                    _st=$(ps -o state= -p "$_bg_pid" 2>/dev/null | tr -d '[:space:]' || true)
+                    if [ -n "$_st" ] && [ "${_st#Z}" != "$_st" ]; then break; fi
+                    sleep 0.05
+                  done
+                fi
+                _st=$(ps -o state= -p "$_bg_pid" 2>/dev/null | tr -d '[:space:]' || true)
+                if kill -0 "$_bg_pid" 2>/dev/null && ! { [ -n "$_st" ] && [ "${_st#Z}" != "$_st" ]; }; then
+                  _survivors+=("$_bg_pid")
+                else
+                  wait "$_bg_pid" 2>/dev/null || true
+                fi
+              done
+              if [ "${#_child_pids[@]}" -gt 0 ]; then
+                for _cpid in "${_child_pids[@]}"; do
+                  for _i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+                    kill -0 "$_cpid" 2>/dev/null || break
+                    _st=$(ps -o state= -p "$_cpid" 2>/dev/null | tr -d '[:space:]' || true)
+                    if [ -n "$_st" ] && [ "${_st#Z}" != "$_st" ]; then break; fi
+                    sleep 0.05
+                  done
+                  _st=$(ps -o state= -p "$_cpid" 2>/dev/null | tr -d '[:space:]' || true)
+                  if kill -0 "$_cpid" 2>/dev/null && ! { [ -n "$_st" ] && [ "${_st#Z}" != "$_st" ]; }; then
+                    kill -KILL "$_cpid" 2>/dev/null || true
+                    for _i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+                      kill -0 "$_cpid" 2>/dev/null || break
+                      _st=$(ps -o state= -p "$_cpid" 2>/dev/null | tr -d '[:space:]' || true)
+                      if [ -n "$_st" ] && [ "${_st#Z}" != "$_st" ]; then break; fi
+                      sleep 0.05
+                    done
+                  fi
+                  _st=$(ps -o state= -p "$_cpid" 2>/dev/null | tr -d '[:space:]' || true)
+                  if kill -0 "$_cpid" 2>/dev/null && ! { [ -n "$_st" ] && [ "${_st#Z}" != "$_st" ]; }; then
+                    _survivors+=("$_cpid")
+                  fi
+                done
+              fi
+              if [ "${#_survivors[@]}" -gt 0 ]; then
+                echo "Background process(es) still alive after SIGKILL: ${_survivors[*]}; keeping staging directory." >&2
+                staging_busy=1
+              fi
+              bg_pids=()
+            fi
             if [ "$release_accepted" -eq 1 ]; then
               echo "Release already accepted; refusing automatic rollback after workers may have resumed." >&2
               echo "Candidate and backup kept for forward recovery: ${BACKUPS_DIR}/${DEPLOY_ID}" >&2
@@ -164,7 +286,7 @@ jobs:
                 rollback_failed=1
               fi
             fi
-            if [ "$rollback_failed" -eq 0 ]; then
+            if [ "$rollback_failed" -eq 0 ] && [ "$staging_busy" -eq 0 ]; then
               cleanup_staging
             else
               echo "Staging kept at ${RELEASE_DIR} for manual recovery" >&2
@@ -178,55 +300,11 @@ jobs:
 
           # SSH / sudo / current-service preflight. Creating an isolated staging directory is
           # allowed here; no live static, binary, env, render or nginx path has been touched.
-          # 预先只读复制线上已有 fbif-api 到隔离候选目录作为 rsync 增量传输基准，减少跨国上传耗时。
+          # 预先只读复制线上已有 fbif-api 到隔离候选目录作为增量基准，同时返回其 sha256 供跳过未改动上传或算 bsdiff。
           # shellcheck disable=SC2016 # 在远端展开
-          remote_setup_command='uid=$(id -u); gid=$(id -g); sudo rm -rf -- "$1"; sudo install -d -m 755 -o "$uid" -g "$gid" "$1" "$1/public" "$1/api" "$1/render" "$1/nginx" "$1/config" "$1/systemd"; if [ -f "$2/fbif-api" ]; then sudo cp -p "$2/fbif-api" "$1/api/fbif-api" && sudo chown "$uid:$gid" "$1/api/fbif-api"; fi'
-          ssh -i ~/.ssh/deploy_key "${USER}@${HOST}" bash -s -- "$RELEASE_DIR" "$API_DIR" <<<"$remote_setup_command"
-
-          # Upload every artifact into the isolated release. render dependencies are resolved
-          # from render-service/package-lock.json in staging, never inside the live directory.
-          # 静态文件以线上目录为底（--copy-dest：在服务器上复制、只传差异，不碰线上文件）：GitHub 到主力服务器
-          # 偶尔每秒只有十几 KB，17MB 的字体从头传会超 20 分钟被取消（2026-11-12）。
-          rsync -avz --stats \
-            -e "ssh -i ~/.ssh/deploy_key" \
-            --copy-dest="${DEPLOY_PATH}/" \
-            public/ \
-            "${USER}@${HOST}:${RELEASE_DIR}/public/"
-
-          rsync -avz --stats \
-            -e "ssh -i ~/.ssh/deploy_key" \
-            api/fbif-api \
-            "${USER}@${HOST}:${RELEASE_DIR}/api/"
-
-          rsync -avz --exclude=node_modules \
-            -e "ssh -i ~/.ssh/deploy_key" \
-            render-service/ \
-            "${USER}@${HOST}:${RELEASE_DIR}/render/"
-
-          rsync -avz \
-            -e "ssh -i ~/.ssh/deploy_key" \
-            deploy/nginx/fbifmp-layout.foodtalks.cn.nginx \
-            "${USER}@${HOST}:${RELEASE_DIR}/nginx/"
-
-          rsync -avz \
-            -e "ssh -i ~/.ssh/deploy_key" \
-            deploy/config/env-schema.json \
-            "${USER}@${HOST}:${RELEASE_DIR}/config/"
-
-          rsync -avz \
-            -e "ssh -i ~/.ssh/deploy_key" \
-            deploy/systemd/ \
-            "${USER}@${HOST}:${RELEASE_DIR}/systemd/"
-
-          rsync -avz \
-            -e "ssh -i ~/.ssh/deploy_key" \
-            deploy/scripts/deploy-transaction.sh \
-            deploy/scripts/topology.sh \
-            deploy/scripts/validate-env.py \
-            "${USER}@${HOST}:${RELEASE_DIR}/"
-
-          ssh -i ~/.ssh/deploy_key "${USER}@${HOST}" \
-            "cd '$RELEASE_DIR/render' && npm ci --omit=dev --no-audit --no-fund"
+          remote_setup_command='uid=$(id -u); gid=$(id -g); sudo rm -rf -- "$1"; sudo install -d -m 755 -o "$uid" -g "$gid" "$1" "$1/public" "$1/api" "$1/render" "$1/nginx" "$1/config" "$1/systemd"; if [ -f "$2/fbif-api" ]; then sudo cp -p "$2/fbif-api" "$1/api/fbif-api" && sudo chown "$uid:$gid" "$1/api/fbif-api" && sha256sum "$1/api/fbif-api" | awk "{print \$1}"; fi'
+          remote_api_sha=$(ssh -i ~/.ssh/deploy_key "${USER}@${HOST}" bash -s -- "$RELEASE_DIR" "$API_DIR" <<<"$remote_setup_command" | tr -d '[:space:]')
+          local_api_sha=$(sha256sum api/fbif-api | awk '{print $1}')
 
           # 两份 env 写哪些变量、值是什么以 deploy/config/env-manifest.txt 为准（tests/deploy-config.test.mjs 对着查）。
           # publish.env 手工维护，不在这里覆盖；中台下发的变量只在中台文件里，systemd drop-in 让服务最后读它、同名为准。
@@ -246,8 +324,6 @@ jobs:
             "WECHAT_UPLOAD_ORIGIN=${PROGRAM_ORIGIN}" \
             "RENDER_SERVICE_URL=http://127.0.0.1:${RENDER_PORT}" \
             "DEPLOYMENT_WRITES_PAUSED=1" | base64 -w 0)
-          printf -v env_stage_command 'umask 077; base64 -d > %q' "$RELEASE_DIR/api.env"
-          printf '%s' "$ENV_CONTENT" | ssh -i ~/.ssh/deploy_key "${USER}@${HOST}" "$env_stage_command"
           RENDER_ENV_CONTENT=$(printf '%s\n' \
             "FBIF_CONFIG_SCHEMA_VERSION=${CONFIG_SCHEMA_VERSION}" \
             "NODE_ENV=production" \
@@ -256,8 +332,107 @@ jobs:
             "RULES_API_ORIGIN=http://127.0.0.1:${API_PORT}" \
             "ASSET_ORIGIN=${PROGRAM_ORIGIN}" \
             "RENDER_BUILD_SHA=${GITHUB_SHA}" | base64 -w 0)
+
+          # Upload every artifact into the isolated release in parallel over the multiplexed SSH ControlMaster.
+          # render dependencies are resolved from render-service/package-lock.json in staging, never inside live.
+          # 静态文件以线上目录为底（--copy-dest：在服务器上复制、只传差异，不碰线上文件）：GitHub 到主力服务器
+          # 偶尔每秒只有十几 KB，17MB 字体从头传会超 20 分钟被取消（2026-11-12）。
+          rsync -avz --stats \
+            -e "ssh -i ~/.ssh/deploy_key" \
+            --copy-dest="${DEPLOY_PATH}/" \
+            public/ \
+            "${USER}@${HOST}:${RELEASE_DIR}/public/" &
+          pid_public=$!
+
+          rsync -avz --exclude=node_modules \
+            -e "ssh -i ~/.ssh/deploy_key" \
+            render-service/ \
+            "${USER}@${HOST}:${RELEASE_DIR}/render/" &
+          pid_render=$!
+
+          rsync -avz \
+            -e "ssh -i ~/.ssh/deploy_key" \
+            deploy/nginx/fbifmp-layout.foodtalks.cn.nginx \
+            "${USER}@${HOST}:${RELEASE_DIR}/nginx/" &
+          pid_nginx=$!
+
+          rsync -avz \
+            -e "ssh -i ~/.ssh/deploy_key" \
+            deploy/config/env-schema.json \
+            "${USER}@${HOST}:${RELEASE_DIR}/config/" &
+          pid_config=$!
+
+          rsync -avz \
+            -e "ssh -i ~/.ssh/deploy_key" \
+            deploy/systemd/ \
+            "${USER}@${HOST}:${RELEASE_DIR}/systemd/" &
+          pid_systemd=$!
+
+          rsync -avz \
+            -e "ssh -i ~/.ssh/deploy_key" \
+            deploy/scripts/deploy-transaction.sh \
+            deploy/scripts/topology.sh \
+            deploy/scripts/validate-env.py \
+            deploy/scripts/bspatch.py \
+            "${USER}@${HOST}:${RELEASE_DIR}/" &
+          pid_scripts=$!
+
+          printf -v env_stage_command 'umask 077; base64 -d > %q' "$RELEASE_DIR/api.env"
           printf -v render_env_stage_command 'umask 077; base64 -d > %q' "$RELEASE_DIR/render.env"
-          printf '%s' "$RENDER_ENV_CONTENT" | ssh -i ~/.ssh/deploy_key "${USER}@${HOST}" "$render_env_stage_command"
+          ssh -i ~/.ssh/deploy_key "${USER}@${HOST}" "$env_stage_command" <<< "$ENV_CONTENT" &
+          pid_api_env=$!
+          ssh -i ~/.ssh/deploy_key "${USER}@${HOST}" "$render_env_stage_command" <<< "$RENDER_ENV_CONTENT" &
+          pid_render_env=$!
+          bg_pids=("$pid_public" "$pid_render" "$pid_nginx" "$pid_config" "$pid_systemd" "$pid_scripts" "$pid_api_env" "$pid_render_env")
+
+          # 先等 scripts 就位（约 1-2s），再根据 sha256 决定跳过上传、发 ~300KB bsdiff 补丁，或退回 rsync。
+          wait "$pid_scripts"
+          api_uploaded=0
+          if [ -n "$remote_api_sha" ] && [ "$local_api_sha" = "$remote_api_sha" ]; then
+            echo "fbif-api unchanged (${local_api_sha:0:12}); skipped upload."
+            api_uploaded=1
+          elif [ -n "$remote_api_sha" ] && [ -f /tmp/prev-fbif-api/fbif-api ] &&
+            [ "$(sha256sum /tmp/prev-fbif-api/fbif-api | awk '{print $1}')" = "$remote_api_sha" ]; then
+            if command -v bsdiff >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq bsdiff >/dev/null); then
+              if bsdiff /tmp/prev-fbif-api/fbif-api api/fbif-api /tmp/fbif-api.bsdiff; then
+                patch_bytes=$(wc -c < /tmp/fbif-api.bsdiff)
+                echo "Streaming fbif-api bsdiff patch (${patch_bytes} bytes)..."
+                if ssh -i ~/.ssh/deploy_key "${USER}@${HOST}" \
+                  "cat > '$RELEASE_DIR/api/fbif-api.bsdiff' && python3 '$RELEASE_DIR/bspatch.py' '$RELEASE_DIR/api/fbif-api' '$RELEASE_DIR/api/fbif-api.new' '$RELEASE_DIR/api/fbif-api.bsdiff' && chmod 755 '$RELEASE_DIR/api/fbif-api.new' && mv -f '$RELEASE_DIR/api/fbif-api.new' '$RELEASE_DIR/api/fbif-api' && rm -f '$RELEASE_DIR/api/fbif-api.bsdiff' && [ \"\$(sha256sum '$RELEASE_DIR/api/fbif-api' | awk '{print \$1}')\" = '$local_api_sha' ]" \
+                  < /tmp/fbif-api.bsdiff; then
+                  echo "fbif-api patched and SHA-256 verified (${local_api_sha:0:12})."
+                  api_uploaded=1
+                else
+                  echo "bsdiff patch verification failed; falling back to rsync." >&2
+                fi
+              fi
+            fi
+          fi
+          if [ "$api_uploaded" -eq 0 ]; then
+            rsync -avz --checksum --stats \
+              -e "ssh -i ~/.ssh/deploy_key" \
+              api/fbif-api \
+              "${USER}@${HOST}:${RELEASE_DIR}/api/"
+          fi
+
+          # 无论走跳过上传、bsdiff 补丁还是 rsync --checksum 回退，汇合后统一强制校验远端 staging 二进制 SHA-256。
+          staged_api_sha=$(ssh -i ~/.ssh/deploy_key "${USER}@${HOST}" \
+            "sha256sum '$RELEASE_DIR/api/fbif-api' | awk '{print \$1}'" | tr -d '[:space:]')
+          if [ "$staged_api_sha" != "$local_api_sha" ]; then
+            echo "Staged fbif-api SHA-256 mismatch: expected ${local_api_sha}, got ${staged_api_sha}" >&2
+            false
+          fi
+
+          # render-service 上传完后立即装依赖，与 public/nginx/config/systemd/env 汇合。
+          wait "$pid_render"
+          ssh -i ~/.ssh/deploy_key "${USER}@${HOST}" \
+            "cd '$RELEASE_DIR/render' && npm ci --omit=dev --no-audit --no-fund"
+          stage_failed=0
+          for pid in "$pid_public" "$pid_nginx" "$pid_config" "$pid_systemd" "$pid_api_env" "$pid_render_env"; do
+            wait "$pid" || stage_failed=1
+          done
+          bg_pids=()
+          [ "$stage_failed" -eq 0 ]
 
           # preflight 再次确认候选 nginx 站点文件、人用界面那段 nginx（FBIF-工作台）已装、lockfile 依赖、
           # 当前服务与本机健康；随后才允许事务脚本备份并激活 live 版本。
@@ -278,42 +453,77 @@ jobs:
           # 图片转存要登录（2026-11-09 安全审计）：人用的界面不登录、只带同源头必须 401，证明入口挡住、
           # Origin/Referer 冒充不了登录。「Go → 本机上传服务 → OSS」整条链路由事务脚本在服务器本机带
           # RENDER_TOKEN 真传一张 1×1 的图，回不来图床地址就阻止部署（2026-12-01 上传服务连不上 OSS，旧探针照样过）。
-          upload_status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
-            --header 'Content-Type: application/json' \
-            --header "Origin: ${SITE_URL%/*}" \
-            --header "Referer: ${SITE_URL}/ft/ft-default" \
-            --data '{"urls":["not-a-url"]}' \
-            "${SITE_URL}/api/oss-upload")
-          [ "$upload_status" = "401" ]
-          image_upload_json=$(remote_transaction upload-probe)
-          echo "$image_upload_json" | jq -e '.results["deploy-probe.png"] // "" | startswith("https://")' >/dev/null
-
-          rules_status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
-            "${SITE_URL}/api/rules/admin/presets")
-          [ "$rules_status" = "401" ]
-          publish_status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
-            "${SITE_URL}/api/publish/jobs")
-          [ "$publish_status" = "401" ]
-          # 人用的界面由入口统一拦截：没登录打开去登录；自己带 X-FBIF-User 冒充的，入口换掉、照样 401。
-          page_login=$(curl --silent --show-error --output /dev/null --write-out '%{http_code} %{redirect_url}' \
-            --header 'Sec-Fetch-Mode: navigate' --header 'Accept: text/html' "${SITE_URL}/")
-          case "$page_login" in "302 ${SITE_URL}/auth/login?next="*) ;; *) echo "editor page did not redirect to login: $page_login" >&2; false ;; esac
+          # 只读公网鉴权/路由探针彼此独立，并发发出以省去串行跨国 RTT；任一不符仍由主 shell 触发 ERR trap 回滚。
+          # 8 个只读公网探针与 1 个远端上传探针全部并发运行，每个子 shell 收到响应后立即自行校验状态码/跳转/JSON；
+          # 任一探针网络失败或状态不符立刻返回非 0，主 shell 经 wait -n 第一时间终止其余探针并触发回滚，绝不互等。
           forged_user=$(printf '{"id":"FJY632B9P3E:forged","name":"x","company_code":"FJY632B9P3E"}' | base64 | tr '+/' '-_' | tr -d '=\n')
-          forged_status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
-            --header 'Accept: application/json' --header "X-FBIF-User: ${forged_user}" "${SITE_URL}/api/auth/me")
-          [ "$forged_status" = "401" ]
+          (
+            upload_status=$(curl --silent --show-error --connect-timeout 15 --max-time 30 --output /dev/null --write-out '%{http_code}' \
+              --header 'Content-Type: application/json' \
+              --header "Origin: ${SITE_URL%/*}" \
+              --header "Referer: ${SITE_URL}/ft/ft-default" \
+              --data '{"urls":["not-a-url"]}' \
+              "${SITE_URL}/api/oss-upload")
+            [ "$upload_status" = "401" ]
+          ) &
+          p_upload=$!
+          (
+            rules_status=$(curl --silent --show-error --connect-timeout 15 --max-time 30 --output /dev/null --write-out '%{http_code}' \
+              "${SITE_URL}/api/rules/admin/presets")
+            [ "$rules_status" = "401" ]
+          ) &
+          p_rules=$!
+          (
+            publish_status=$(curl --silent --show-error --connect-timeout 15 --max-time 30 --output /dev/null --write-out '%{http_code}' \
+              "${SITE_URL}/api/publish/jobs")
+            [ "$publish_status" = "401" ]
+          ) &
+          p_publish=$!
+          # 人用的界面由入口统一拦截：没登录打开去登录；自己带 X-FBIF-User 冒充的，入口换掉、照样 401。
+          (
+            page_login=$(curl --silent --show-error --connect-timeout 15 --max-time 30 --output /dev/null --write-out '%{http_code} %{redirect_url}' \
+              --header 'Sec-Fetch-Mode: navigate' --header 'Accept: text/html' "${SITE_URL}/")
+            case "$page_login" in "302 ${SITE_URL}/auth/login?next="*) ;; *) echo "editor page did not redirect to login: $page_login" >&2; false ;; esac
+          ) &
+          p_login=$!
+          (
+            forged_status=$(curl --silent --show-error --connect-timeout 15 --max-time 30 --output /dev/null --write-out '%{http_code}' \
+              --header 'Accept: application/json' --header "X-FBIF-User: ${forged_user}" "${SITE_URL}/api/auth/me")
+            [ "$forged_status" = "401" ]
+          ) &
+          p_forged=$!
           # 老域名上人用的页面一律 308 到人用的界面，路径照带。
-          moved_page=$(curl --silent --show-error --output /dev/null --write-out '%{http_code} %{redirect_url}' \
-            "${PROGRAM_ORIGIN}/app.html")
-          case "$moved_page" in "308 ${SITE_URL}/app.html") ;; *) echo "old editor page did not move to ${SITE_URL}: $moved_page" >&2; false ;; esac
-          feishu_status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
-            --header 'Content-Type: application/json' --data '{}' \
-            "${PROGRAM_ORIGIN}/api/feishu/card-callback")
-          [ "$feishu_status" = "404" ]
+          (
+            moved_page=$(curl --silent --show-error --connect-timeout 15 --max-time 30 --output /dev/null --write-out '%{http_code} %{redirect_url}' \
+              "${PROGRAM_ORIGIN}/app.html")
+            case "$moved_page" in "308 ${SITE_URL}/app.html") ;; *) echo "old editor page did not move to ${SITE_URL}: $moved_page" >&2; false ;; esac
+          ) &
+          p_moved=$!
+          (
+            feishu_status=$(curl --silent --show-error --connect-timeout 15 --max-time 30 --output /dev/null --write-out '%{http_code}' \
+              --header 'Content-Type: application/json' --data '{}' \
+              "${PROGRAM_ORIGIN}/api/feishu/card-callback")
+            [ "$feishu_status" = "404" ]
+          ) &
+          p_feishu=$!
           # 排版接口的说明书和 OpenAPI 不用钥匙：验收新版 Go 路由经老域名的 nginx 通到公网（排版程序的健康在事务里查过）。
-          layout_openapi_json=$(curl --silent --show-error --fail --retry 3 --retry-delay 1 --retry-all-errors \
-            "${PROGRAM_ORIGIN}/api/layout/v1/openapi.json")
-          echo "$layout_openapi_json" | jq -e '.openapi == "3.1.0" and (.paths | has("/api/layout/v1/render"))' >/dev/null
+          (
+            layout_openapi_json=$(curl --silent --show-error --connect-timeout 15 --max-time 30 --fail --retry 3 --retry-delay 1 --retry-all-errors \
+              "${PROGRAM_ORIGIN}/api/layout/v1/openapi.json")
+            echo "$layout_openapi_json" | jq -e '.openapi == "3.1.0" and (.paths | has("/api/layout/v1/render"))' >/dev/null
+          ) &
+          p_openapi=$!
+          (
+            image_upload_json=$(remote_transaction upload-probe)
+            echo "$image_upload_json" | jq -e '.results["deploy-probe.png"] // "" | startswith("https://")' >/dev/null
+          ) &
+          p_upload_probe=$!
+          bg_pids=("$p_upload" "$p_rules" "$p_publish" "$p_login" "$p_forged" "$p_moved" "$p_feishu" "$p_openapi" "$p_upload_probe")
+
+          for _ in "${bg_pids[@]}"; do
+            wait -n
+          done
+          bg_pids=()
 
           # 管理员 readiness 要的服务令牌只在服务器的中台文件里：经 SSH 让事务脚本在本机读令牌、
           # 调本机 Go，标准输出只有响应 JSON。各项配置齐不齐 Go 已经并进 .ready（api/publish_readiness.go），
@@ -346,3 +556,7 @@ jobs:
           remote_transaction finalize
           release_accepted=0
           trap - ERR HUP INT TERM
+
+          # 供下一次部署计算 bsdiff 增量补丁（由上方 actions/cache@v6 的 Post 钩子保存）。
+          mkdir -p /tmp/prev-fbif-api
+          cp -f api/fbif-api /tmp/prev-fbif-api/fbif-api
