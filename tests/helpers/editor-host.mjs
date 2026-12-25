@@ -120,47 +120,88 @@ export const images = {
   },
 };
 
-class FakeImage {
-  constructor() {
-    this._src = '';
-    this.complete = false;
-    this.naturalWidth = 0;
-    this.naturalHeight = 0;
-    this.onload = null;
-    this.onerror = null;
-    this.decoding = 'auto';
-    this.attributes = {};
-  }
-  setAttribute(name, value) { this.attributes[name] = String(value); }
-  getAttribute(name) { return name === 'src' ? this._src : (this.attributes[name] ?? null); }
-  get src() { return this._src; }
-  set src(value) {
-    this._src = String(value || '');
-    if (!this._src) return;
-    images.requested.push(this._src);
-    const ready = images.pendingFor(this._src) || Promise.resolve(true);
-    this._ready = ready.then(ok => {
-      if (ok === false) throw new Error('image failed');
-      this.complete = true;
-      this.naturalWidth = 640;
-      this.naturalHeight = 480;
-      if (typeof this.onload === 'function') this.onload();
-      return this;
-    }, error => {
-      this.complete = true;
-      if (typeof this.onerror === 'function') this.onerror(error);
-      throw error;
-    });
-    this._ready.catch(() => {});
-  }
-  decode() {
-    return this._ready ? this._ready.then(() => undefined) : Promise.reject(new Error('no src'));
-  }
-  addEventListener(type, listener) {
-    if (type === 'load') this.onload = listener;
-    if (type === 'error') this.onerror = listener;
-  }
-  removeEventListener() {}
+function FakeImage() {
+  const img = globalThis.document.createElement('img');
+  img._imgManaged = true;
+  img._complete = false;
+  img._naturalWidth = 0;
+  img._naturalHeight = 0;
+  img._src = '';
+  img._ready = null;
+  img.onload = null;
+  img.onerror = null;
+  img.decoding = 'auto';
+  Object.defineProperty(img, 'src', {
+    configurable: true,
+    get() { return this._src; },
+    set(value) {
+      this._src = String(value || '');
+      if (this._src) this.setAttribute('src', this._src);
+      else this.removeAttribute('src');
+      if (!this._src) return;
+      images.requested.push(this._src);
+      const ready = images.pendingFor(this._src) || Promise.resolve(true);
+      this._ready = ready.then(ok => {
+        if (ok === false) throw new Error('image failed');
+        this._complete = true;
+        this._naturalWidth = 640;
+        this._naturalHeight = 480;
+        if (typeof this.onload === 'function') this.onload();
+        return this;
+      }, error => {
+        this._complete = true;
+        if (typeof this.onerror === 'function') this.onerror(error);
+        throw error;
+      });
+      this._ready.catch(() => {});
+    },
+  });
+  return img;
+}
+
+function installFakeImages(window) {
+  const proto = window.HTMLImageElement && window.HTMLImageElement.prototype;
+  if (!proto || proto.__editorHostImage) return;
+  Object.defineProperty(proto, '__editorHostImage', { value: true });
+  Object.defineProperty(proto, 'complete', {
+    configurable: true,
+    get() {
+      if (this._imgManaged) return !!this._complete;
+      return Boolean(this.getAttribute('src'));
+    },
+    set(value) {
+      this._imgManaged = true;
+      this._complete = !!value;
+    },
+  });
+  Object.defineProperty(proto, 'naturalWidth', {
+    configurable: true,
+    get() {
+      if (this._imgManaged) return this._naturalWidth || 0;
+      return this.getAttribute('src') ? 640 : 0;
+    },
+    set(value) {
+      this._imgManaged = true;
+      this._naturalWidth = Number(value) || 0;
+    },
+  });
+  Object.defineProperty(proto, 'naturalHeight', {
+    configurable: true,
+    get() {
+      if (this._imgManaged) return this._naturalHeight || 0;
+      return this.getAttribute('src') ? 480 : 0;
+    },
+    set(value) {
+      this._imgManaged = true;
+      this._naturalHeight = Number(value) || 0;
+    },
+  });
+  proto.decode = function decode() {
+    if (this._imgManaged) {
+      return this._ready ? this._ready.then(() => undefined) : Promise.reject(new Error('no src'));
+    }
+    return this.getAttribute('src') ? Promise.resolve() : Promise.reject(new Error('no src'));
+  };
 }
 
 // ---- 解析 Word 用的全局（parser.js 的 parseDocx 要 JSZip、DOMParser、URL.createObjectURL） ----
@@ -266,6 +307,7 @@ export function openPage({ url = '/mp/fbif', windowProps = {} } = {}) {
   for (const key of [...pageProps, ...stale]) delete window[key];
   pageProps = Object.keys(windowProps);
   installFakeCanvas(window);
+  installFakeImages(window);
   // linkedom 的输入框不能选中、页面也不认 execCommand：复制 HTML 的同步路径照浏览器拒绝时处理，落到 writeText。
   window.HTMLTextAreaElement.prototype.select ??= function select() {};
   document.execCommand ??= () => false;

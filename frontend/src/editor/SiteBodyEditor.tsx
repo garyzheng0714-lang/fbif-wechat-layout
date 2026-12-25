@@ -15,16 +15,28 @@ const TEXT_SELECTOR = 'p, h2, h3, h4, li, figcaption'
 const BLOCK_SELECTOR = 'figure.image, figure, p, h2, h3, h4, ul, ol, table, section, blockquote'
 const MEDIA_SELECTOR = 'img, video, audio, iframe, table, hr, svg'
 const FOOTER_MARKER = 'fbif-preview-footer'
+const SITE_FOOTER_START_MARKER = 'fbif-site-footer-start'
 const FLUSH_INLINE_EDIT_EVENT = 'fbif:flush-inline-edit'
 const OPENING_ATTRIBUTION_RE = /原创|转载|来源|出处|授权发布/
 const INVISIBLE_TEXT_RE = /[\s\u00a0\u200b\u200c\u200d\ufeff]+/g
 
+function hasExplicitSiteFooterMarker(root: HTMLElement): boolean {
+  for (const child of Array.from(root.childNodes)) {
+    if (child.nodeType === 8 && child.nodeValue === SITE_FOOTER_START_MARKER) return true
+  }
+  return false
+}
+
 function isInsideFooter(el: HTMLElement, root: HTMLElement): boolean {
   if (el.closest('[data-block-id], .ft-footer')) return true
+  const hasExplicit = hasExplicitSiteFooterMarker(root)
   for (const child of Array.from(root.childNodes)) {
     const isBoundary =
-      (child.nodeType === 8 && child.nodeValue === FOOTER_MARKER) ||
-      (child.nodeType === 1 && (child as HTMLElement).tagName === 'P' && ((child as HTMLElement).textContent || '').trim() === '提示：')
+      (child.nodeType === 8 && (child.nodeValue === SITE_FOOTER_START_MARKER || child.nodeValue === FOOTER_MARKER)) ||
+      (!hasExplicit &&
+        child.nodeType === 1 &&
+        (child as HTMLElement).tagName === 'P' &&
+        ((child as HTMLElement).textContent || '').trim() === '提示：')
     if (isBoundary) {
       if (child === el) return true
       return !!(child.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)
@@ -35,7 +47,7 @@ function isInsideFooter(el: HTMLElement, root: HTMLElement): boolean {
 
 function isFooterBoundaryNode(node: Node | null, root: HTMLElement): boolean {
   if (!node) return false
-  if (node.nodeType === 8 && node.nodeValue === FOOTER_MARKER) return true
+  if (node.nodeType === 8 && (node.nodeValue === SITE_FOOTER_START_MARKER || node.nodeValue === FOOTER_MARKER)) return true
   if (node.nodeType === 1) return isInsideFooter(node as HTMLElement, root)
   return false
 }

@@ -19,6 +19,7 @@ import {
   type Channel,
   type CheckState,
   type ChromeState,
+  type EditedCopyResult,
   type EditorKernel,
   type EngineApi,
   type EngineHost,
@@ -223,11 +224,17 @@ export function createEditorController({
     win._skipUpload = config.skip_upload === true
   }
 
-  function syncEngineConfig(rerender: boolean): PreviewSync | Promise<PreviewSync> {
+  function syncEngineConfig(rerender: boolean, opts?: { preserveEditedBody?: boolean }): PreviewSync | Promise<PreviewSync> {
     const behavior = win._activeConfig?.behavior || {}
     // FoodTalks 把页脚库、本篇拖尾手改一起拼进去（engine-config.js siteEngineConfig）。
     engineConfig = site ? site.engineConfig({ flat: loadConfig(), behavior, prev: engineConfig }) : mp!.engineConfig({ flat: loadConfig(), behavior })
     if (!engine) return { status: 'unavailable' }
+    if (rerender && opts?.preserveEditedBody && typeof engine.rerenderWithStatus === 'function') {
+      return Promise.resolve(engine.rerenderWithStatus({ preserveEditedBody: true })).catch(err => ({
+        status: 'failed',
+        error: String((err as Error)?.message || err),
+      }))
+    }
     return k.requestRulePreviewSync(engine, rerender)
   }
 
@@ -654,7 +661,7 @@ export function createEditorController({
           currentUrl: () => win._currentArticleUrl || '',
           storage: localStorage,
           setChromeTitle: title => host.set({ title }),
-          sync: rerender => void syncEngineConfig(rerender),
+          sync: (rerender, opts) => void syncEngineConfig(rerender, opts),
           onChange: view => store.set({ site: view }),
         })
       }
@@ -863,6 +870,7 @@ export function createEditorController({
   // FoodTalks：每篇新稿重置文章信息、原创/转载，清掉上一篇的拖尾换图；规则就绪了拖尾面板才能改。
   function wireSite(editor: SiteEditor) {
     listen(k.EDITOR_EVENTS.inputStarted, event => editor.inputStarted((event as CustomEvent).detail))
+    listen(k.EDITOR_EVENTS.inputFailed, () => editor.inputFailed?.())
     listen(k.EDITOR_EVENTS.sessionActivated, event => editor.sessionActivated((event as CustomEvent).detail?.session))
     // 草稿放回来：整篇稿走 restored，只有正文的稿（粘贴的文字）走 text-ready，两种都带快照。
     const restored = (event: Event) => {
@@ -985,6 +993,7 @@ export function createEditorController({
     // 复制
     copy: () => void engine?.copyContent(),
     retryUpload: () => void engine?.retryUpload(),
+    syncFailedImageMarks: () => engine?.syncFailedImageMarks?.(),
     /** 公众号编辑器的载体、AI 校对、底部区域、更多文章；FoodTalks 编辑器是 null。 */
     mp: () => mp,
     /** FoodTalks 编辑器的文章信息、原创/转载、拖尾；公众号编辑器是 null。 */
@@ -1015,8 +1024,11 @@ export function createEditorController({
     setExternalArticleSource(source: (() => ExternalArticleSnapshot | null) | null) {
       externalArticleSource = source
     },
-    /** 复制任意指定 HTML 或实时正文容器为富文本（含原地轻编辑改动与自动转载定稿）；传节点时直接读纯文字，不再重建整篇 DOM。 */
-    async copyRichHtml(source: string | HTMLElement): Promise<boolean> {
+    /** 复制任意指定 HTML 或实时正文容器为富文本（含原地轻编辑改动与自动转载定稿）；优先走引擎受控门禁套用最新图片映射并拦截未转存图片。 */
+    async copyRichHtml(source: string | HTMLElement): Promise<boolean | EditedCopyResult> {
+      if (engine?.copyEditedContent) {
+        return await engine.copyEditedContent(source, { reprint: isPublishJobPage() })
+      }
       const html = typeof source === 'string' ? source : source.innerHTML
       try {
         if (navigator.clipboard && typeof ClipboardItem !== 'undefined') {

@@ -79,6 +79,7 @@ export function takeChannelHandoff(channel: Channel, accountId: string): Channel
 // ---- FoodTalks 预览 DOM -> 中立 Block[]（仅在用户做过轻编辑或旧转载任务缺 blocks 时兜底） ----
 
 const FOOTER_MARKER = 'fbif-preview-footer'
+const SITE_FOOTER_START_MARKER = 'fbif-site-footer-start'
 const OPENING_ATTRIBUTION_RE = /^(?:本文(?:为|系|首发|转载).{0,80}(?:原创|转载|授权|出处)|(?:来源|出处|作者|撰文|编辑)\s*[：:])/
 
 interface RunStyle {
@@ -113,12 +114,12 @@ function isSpacerElement(el: HTMLElement): boolean {
   return !(el.textContent || '').replace(/\u00a0/g, ' ').trim() && !el.querySelector('img, table, iframe, video')
 }
 
-function isSiteFooterBoundary(node: ChildNode): boolean {
-  if (node.nodeType === 8 && node.nodeValue === FOOTER_MARKER) return true
+function isSiteFooterBoundary(node: ChildNode, hasExplicitMarker = false): boolean {
+  if (node.nodeType === 8 && (node.nodeValue === SITE_FOOTER_START_MARKER || node.nodeValue === FOOTER_MARKER)) return true
   if (node.nodeType !== 1) return false
   const el = node as HTMLElement
   if (el.matches('[data-block-id], .ft-footer')) return true
-  if (el.tagName === 'P' && (el.textContent || '').trim() === '提示：') return true
+  if (!hasExplicitMarker && el.tagName === 'P' && (el.textContent || '').trim() === '提示：') return true
   return false
 }
 
@@ -248,6 +249,9 @@ export function extractBlocksFromSiteContent(root: HTMLElement | null | undefine
     return value
   }
 
+  const hasExplicitSiteMarker = Array.from(root.childNodes).some(
+    node => node.nodeType === 8 && node.nodeValue === SITE_FOOTER_START_MARKER,
+  )
   const visitElement = (el: HTMLElement) => {
     if (isSpacerElement(el)) {
       pendingBlank = true
@@ -326,7 +330,7 @@ export function extractBlocksFromSiteContent(root: HTMLElement | null | undefine
     }
     if ((tag === 'DIV' || tag === 'SECTION') && el.querySelector(NESTED_BLOCK_SELECTOR)) {
       for (const child of Array.from(el.childNodes)) {
-        if (isSiteFooterBoundary(child)) return
+        if (isSiteFooterBoundary(child, hasExplicitSiteMarker)) return
         if (child.nodeType === 1) visitElement(child as HTMLElement)
       }
       return
@@ -351,7 +355,7 @@ export function extractBlocksFromSiteContent(root: HTMLElement | null | undefine
   }
 
   for (const child of Array.from(root.childNodes)) {
-    if (isSiteFooterBoundary(child)) break
+    if (isSiteFooterBoundary(child, hasExplicitSiteMarker)) break
     if (child.nodeType === 1) {
       visitElement(child as HTMLElement)
     } else if (child.nodeType === 3) {

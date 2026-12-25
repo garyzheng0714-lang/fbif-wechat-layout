@@ -3,6 +3,8 @@
 export const EDITOR_EVENTS = Object.freeze({
   /** 开始导入一篇（粘贴、上传、链接、飞书）；detail.origin 是从哪来的。 */
   inputStarted: 'fbif:article-input-started',
+  /** 新稿导入在覆盖当前预览前失败，页面仍留着上一篇稿件。 */
+  inputFailed: 'fbif:article-input-failed',
   /** 这一篇排好上屏；detail.session。 */
   sessionActivated: 'fbif:article-session-activated',
   /** 排好的是整篇文章。 */

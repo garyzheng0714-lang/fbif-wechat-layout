@@ -69,9 +69,15 @@ export async function retryFailedImages(articleCopy, footerCopy, failedSrcs, { o
 // 上传内核：only 为 null 时处理整篇的图，给了 Set 就只处理这些（本站图读成 base64 后的新地址一并算进去）。
 async function uploadImages(articleCopy, footerCopy, { onProgress, onLog, onMaterialized, transferMmbiz = false, only = null } = {}) {
   const materialized = await materializeLazyImages(articleCopy, footerCopy, { onLog, only });
+  const replacements = new Map();
+  const lazyOriginByDataUrl = new Map();
   const wantedSet = only ? new Set(only) : null;
-  if (wantedSet && materialized.replacements) {
-    for (const dataUrl of materialized.replacements.values()) wantedSet.add(dataUrl);
+  if (materialized.replacements) {
+    for (const [origSrc, dataUrl] of materialized.replacements.entries()) {
+      if (!lazyOriginByDataUrl.has(dataUrl)) lazyOriginByDataUrl.set(dataUrl, new Set());
+      lazyOriginByDataUrl.get(dataUrl).add(origSrc);
+      if (wantedSet) wantedSet.add(dataUrl);
+    }
   }
   const wanted = src => !wantedSet || wantedSet.has(src);
   articleCopy = materialized.articleCopy;
@@ -113,6 +119,9 @@ async function uploadImages(articleCopy, footerCopy, { onProgress, onLog, onMate
           done++;
           onProgress && onProgress(done, urlList.length);
         }
+        for (const [mmbizUrl, ossUrl] of hosted.entries()) {
+          replacements.set(mmbizUrl, ossUrl);
+        }
         articleCopy = replaceSrcs(articleCopy, hosted);
         footerCopy = replaceSrcs(footerCopy, hosted);
       } catch (err) {
@@ -130,6 +139,7 @@ async function uploadImages(articleCopy, footerCopy, { onProgress, onLog, onMate
     footerCopy,
     failed: preUploadFailed.length,
     failedSrcs: preUploadFailed,
+    replacements: new Map(replacements),
   });
 
   // Refresh combined HTML if any lazy / mmbiz → data: substitutions happened.
@@ -150,6 +160,7 @@ async function uploadImages(articleCopy, footerCopy, { onProgress, onLog, onMate
       total: 0,
       failed: earlyFailed.length,
       failedSrcs: earlyFailed,
+      replacements,
     };
   }
 
@@ -178,6 +189,11 @@ async function uploadImages(articleCopy, footerCopy, { onProgress, onLog, onMate
 
       if (cdnUrl) {
         const hosted = new Map([[task.src, cdnUrl]]);
+        replacements.set(task.src, cdnUrl);
+        const lazyOrigins = lazyOriginByDataUrl.get(task.src);
+        if (lazyOrigins) {
+          for (const origSrc of lazyOrigins) replacements.set(origSrc, cdnUrl);
+        }
         articleCopy = replaceSrcs(articleCopy, hosted);
         footerCopy = replaceSrcs(footerCopy, hosted);
         onLog && onLog('info', '图片上传成功', { cdn: cdnUrl.substring(0, 60) + '...' });
@@ -199,5 +215,5 @@ async function uploadImages(articleCopy, footerCopy, { onProgress, onLog, onMate
     onLog && onLog('info', '全部图片上传成功', { total: tasks.length });
   }
 
-  return { articleCopy, footerCopy, total: tasks.length, failed: failedSrcs.length, failedSrcs };
+  return { articleCopy, footerCopy, total: tasks.length, failed: failedSrcs.length, failedSrcs, replacements };
 }

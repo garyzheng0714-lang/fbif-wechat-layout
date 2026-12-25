@@ -641,6 +641,7 @@ function render(rawElems, config = {}, review, footerCtx = {}) {
   // 正文末元素是否为 tip 提示声明——决定底部页脚前是否插分隔空行（红线#20：提示声明
   // 与商务合作行同属一组，应连续无空行）。tip 总被 behavior 置于 elems 末尾。
   let endedWithTip = false;
+  let siteFooterLineStart = null;
   for (let i = 0; i < elems.length; i++) {
     const e = elems[i];
     endedWithTip = false;
@@ -735,6 +736,9 @@ function render(rawElems, config = {}, review, footerCtx = {}) {
       // 提示段前补 1 个空行（基石：参考来源末项 / 正文 与「提示：」之间有空行）
       if (lines.length > 0 && lines.at(-1) !== BLANK_LINE && (!review || lines.at(-1) !== CENTER_BLANK_LINE)) {
         lines.push(BLANK_LINE);
+      }
+      if (siteFooterLineStart === null && !elems.slice(i + 1).some(item => item && item.k !== 'tip')) {
+        siteFooterLineStart = lines.length;
       }
       lines.push(...renderSiteTipLines(e, config));
       endedWithTip = true;
@@ -861,10 +865,12 @@ function render(rawElems, config = {}, review, footerCtx = {}) {
       if (!endedWithTip && lines[lines.length - 1] !== BLANK_LINE && lines[lines.length - 1] !== CENTER_BLANK_LINE) {
         lines.push(BLANK_LINE);
       }
+      if (siteFooterLineStart === null) siteFooterLineStart = lines.length;
       lines.push(footerHtml);
     }
   }
-  return { lines: formatSiteLines(lines, config), layoutNotice };
+  if (siteFooterLineStart === null) siteFooterLineStart = lines.length;
+  return { lines: formatSiteLines(lines, config), layoutNotice, siteFooterLineStart };
 }
 
 // 判断段是不是"独立链接段"：runs 里只有 1 个 link、其他没有可见内容（image 也算 hidden）

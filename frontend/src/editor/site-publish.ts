@@ -339,6 +339,11 @@ export function replacementToHtml(raw: string): string {
 }
 
 const FOOTER_MARKER = 'fbif-preview-footer'
+const SITE_FOOTER_START_MARKER = 'fbif-site-footer-start'
+
+function stripInternalSiteFooterMarker(html: string): string {
+  return html.replace(/<!--fbif-site-footer-start-->/g, '')
+}
 
 function isTemplateFooterImageUrl(raw: string): boolean {
   const s = raw.trim().toLowerCase()
@@ -360,12 +365,15 @@ function collectBodyImages(contentEl: HTMLElement | null, extras: string[] = [])
   }
   extras.forEach(add)
   if (contentEl) {
+    const hasExplicitMarker = Array.from(contentEl.childNodes).some(
+      child => child.nodeType === 8 && child.nodeValue === SITE_FOOTER_START_MARKER,
+    )
     for (const child of Array.from(contentEl.childNodes)) {
-      // 遇到排版内核写入的页脚分隔注释或「提示：」声明起即停，绝不把页脚二维码/名片/Logo 收进正文候选封面（红线 20/26）。
-      if (child.nodeType === 8 && child.nodeValue === FOOTER_MARKER) break
+      // 遇到排版内核写入的页脚分隔注释（优先精确网站拖尾注释，无注释时回退「提示：」声明）即停，绝不把页脚二维码/名片/Logo 收进正文候选封面（红线 20/26）。
+      if (child.nodeType === 8 && (child.nodeValue === SITE_FOOTER_START_MARKER || child.nodeValue === FOOTER_MARKER)) break
       if (child.nodeType !== 1) continue
       const el = child as HTMLElement
-      if (isSiteTipHeading(el)) break
+      if (!hasExplicitMarker && isSiteTipHeading(el)) break
       if (el.matches('[data-block-id], .ft-footer')) continue
       if (el.tagName === 'IMG') {
         add(el.getAttribute('src'))
@@ -517,6 +525,27 @@ export interface SitePublishController {
   reprintStatusNote: string
 }
 
+function scrubTransientMarksAfterUndo(root: HTMLElement) {
+  for (const el of Array.from(root.querySelectorAll<HTMLElement>('[contenteditable], .ed-inline-editing, .ed-inline-hover, .ed-site-flash, .wx-img-loading'))) {
+    el.removeAttribute('contenteditable')
+    el.classList.remove('ed-inline-editing', 'ed-inline-hover', 'ed-site-flash', 'wx-img-loading')
+    if (!el.getAttribute('class')?.trim()) el.removeAttribute('class')
+  }
+  for (const img of Array.from(root.querySelectorAll<HTMLImageElement>('img'))) {
+    const outline = (img.style.outline || '').toLowerCase()
+    if (outline.includes('#ff4d4f') || outline.includes('rgb(255, 77, 79)')) {
+      img.style.removeProperty('outline')
+    }
+    if (img.style.outlineOffset.trim() === '-3px') {
+      img.style.removeProperty('outline-offset')
+    }
+    if (!img.getAttribute('style')?.trim()) img.removeAttribute('style')
+    if (img.getAttribute('title') === '上传失败 — 点击"重试上传"') {
+      img.removeAttribute('title')
+    }
+  }
+}
+
 export function useSitePublish({
   channel,
   user,
@@ -559,6 +588,8 @@ export function useSitePublish({
   // 轻编辑改动统计与撤销栈
   const [undoStack, setUndoStack] = useState<UndoSnapshot[]>([])
   const hasInlineDomEditRef = useRef(false)
+  const localBodyEditedRef = useRef(false)
+  const evictedInlineEditRef = useRef(false)
   const restoredBodyEditedRef = useRef(false)
   const [blocksRemoved, setBlocksRemoved] = useState(0)
   const [hasBodyEdited, setHasBodyEdited] = useState(false)
@@ -709,6 +740,8 @@ export function useSitePublish({
     setReprintFixesDone({})
     setUndoStack([])
     hasInlineDomEditRef.current = false
+    localBodyEditedRef.current = false
+    evictedInlineEditRef.current = false
     restoredBodyEditedRef.current = false
     setBlocksRemoved(0)
     setHasBodyEdited(false)
@@ -831,6 +864,8 @@ export function useSitePublish({
     const restoredEdited = state.site?.bodyEdited === true
     setUndoStack([])
     hasInlineDomEditRef.current = restoredEdited
+    localBodyEditedRef.current = false
+    evictedInlineEditRef.current = false
     restoredBodyEditedRef.current = restoredEdited
     setBlocksRemoved(0)
     setHasBodyEdited(restoredEdited)
@@ -860,7 +895,7 @@ export function useSitePublish({
     setMediaVersion(v => v + 1)
 
     const seq = ++enrichSeqRef.current
-    const contentHtml = contentRef.current?.innerHTML || ''
+    const contentHtml = stripInternalSiteFooterMarker(contentRef.current?.innerHTML || '')
     if (!contentHtml.trim()) return
 
     void (async () => {
@@ -901,7 +936,14 @@ export function useSitePublish({
         if (!sourceDirtyRef.current && enriched.source_name) setSourceNameState(String(enriched.source_name))
         if (!categoryDirtyRef.current && enriched.category_key) setCategoryKeyState(String(enriched.category_key))
         if (site) {
-          const nextStrategy = typeof enriched.source_type === 'number' ? (enriched.source_type === 0 ? 'original' : 'repost') : undefined
+          const editedBody =
+            hasInlineDomEditRef.current || localBodyEditedRef.current || restoredBodyEditedRef.current || evictedInlineEditRef.current
+          const nextStrategy =
+            !editedBody && typeof enriched.source_type === 'number'
+              ? enriched.source_type === 0
+                ? 'original'
+                : 'repost'
+              : undefined
           if (site.applyPrefill) {
             site.applyPrefill({
               summary: enriched.summary ? String(enriched.summary) : undefined,
@@ -1048,10 +1090,12 @@ export function useSitePublish({
     return out
   }, [])
 
-  // 4b. 草稿恢复（session-restore）晚于 articleId 初始化时，补同步已持久化的正文轻编辑标记
+  // 4b. 草稿恢复（session-restore）晚于 articleId 初始化时，补同步已持久化的正文轻编辑标记；
+  // 排除本会话实时轻编辑置位（localBodyEditedRef），避免误锁 restoredBodyEditedRef 导致 Cmd+Z 全撤无法归零。
   const siteRestoredBodyEdited = state.site?.bodyEdited === true
   useEffect(() => {
     if (!enabled || publishJobId !== null || !hasArticle || !siteRestoredBodyEdited) return
+    if (localBodyEditedRef.current || hasInlineDomEditRef.current) return
     restoredBodyEditedRef.current = true
     hasInlineDomEditRef.current = true
     setHasBodyEdited(true)
@@ -1060,7 +1104,11 @@ export function useSitePublish({
   // 6. 轻编辑撤销栈
   const recordInlineEdit = useCallback((prevHtml: string, kind: 'text' | 'delete') => {
     hasInlineDomEditRef.current = true
-    setUndoStack(prev => [...prev.slice(-29), { html: prevHtml, kind }])
+    localBodyEditedRef.current = true
+    setUndoStack(prev => {
+      if (prev.length >= 30) evictedInlineEditRef.current = true
+      return [...prev.slice(-29), { html: prevHtml, kind }]
+    })
     if (kind === 'delete') {
       setBlocksRemoved(n => n + 1)
       setMediaVersion(v => v + 1)
@@ -1073,11 +1121,17 @@ export function useSitePublish({
     if (!undoStack.length || !contentRef.current) return false
     const last = undoStack[undoStack.length - 1]
     contentRef.current.innerHTML = last.html
+    scrubTransientMarksAfterUndo(contentRef.current)
+    ctl?.syncFailedImageMarks?.()
     const nextStack = undoStack.slice(0, -1)
-    const stillEdited = restoredBodyEditedRef.current || nextStack.some(item => item.kind === 'text' || item.kind === 'delete')
+    const stillEdited =
+      restoredBodyEditedRef.current ||
+      evictedInlineEditRef.current ||
+      nextStack.some(item => item.kind === 'text' || item.kind === 'delete')
     hasInlineDomEditRef.current = stillEdited
     setUndoStack(nextStack)
     if (!stillEdited && !nextStack.length) {
+      localBodyEditedRef.current = false
       setHasBodyEdited(false)
       if (publishJobId === null) ctl?.site()?.setBodyEdited?.(false)
     }
@@ -1256,7 +1310,7 @@ export function useSitePublish({
         source_type: sourceType,
         source_url: reprint?.source_url || ctl?.currentArticleUrl() || '',
         category_key: categoryKey,
-        content_html: contentRef.current?.innerHTML || '',
+        content_html: stripInternalSiteFooterMarker(contentRef.current?.innerHTML || ''),
         proofread_applied: proofreadApplied,
         blocks_removed: blocksRemoved,
         confirmed,
@@ -1640,15 +1694,21 @@ export function useSitePublish({
     }
   }, [ctl, channel, publishJobId, contentRef])
 
-  // 13. 复制正文（自动转载或有原地轻编辑改动时直接从实时 DOM 节点读取，保留改动且不重解析全文）
+  // 13. 复制正文（自动转载或有原地轻编辑改动时走引擎受控编辑复制口，保留改动并套用本篇最新图片映射与转存门禁）
   const copyCurrentRich = useCallback(async () => {
     if (!ctl) return
     const contentEl = contentRef.current
     flushInlineEdit(contentEl)
     if (reprint || hasBodyEdited || hasInlineDomEditRef.current) {
-      const ok = await ctl.copyRichHtml(contentEl ?? '')
-      if (ok) showFoodTalksCopiedToast()
-      else toast('复制失败，请手动选中复制', 'error')
+      const result = await ctl.copyRichHtml(contentEl ?? '')
+      if (result === true || (typeof result === 'object' && result !== null && result.ok)) {
+        showFoodTalksCopiedToast()
+      } else if (typeof result === 'object' && result !== null && result.blocked) {
+        if (result.reason !== 'stale' && result.message) toast(result.message, 'warning')
+      } else {
+        const message = typeof result === 'object' && result !== null && result.message ? result.message : '复制失败，请重试'
+        toast(message, 'error')
+      }
       return
     }
     ctl.copy()

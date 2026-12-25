@@ -60,6 +60,13 @@ export interface PreviewSync {
   error?: string
 }
 
+export interface EditedCopyResult {
+  ok: boolean
+  blocked?: boolean
+  reason?: string
+  message?: string
+}
+
 export interface EngineApi {
   handleText(text: string, opts?: { source?: string; links?: ImportLink[] }): Promise<boolean> | boolean
   handleBlocks(blocks: Json, opts?: Json): Promise<boolean>
@@ -83,6 +90,8 @@ export interface EngineApi {
   updateMoreArticles(cards?: Json): Promise<boolean>
   getArticleImageSrcs(): string[]
   copyContent(): Promise<unknown>
+  copyEditedContent?(source: string | HTMLElement, options?: { reprint?: boolean }): Promise<EditedCopyResult>
+  syncFailedImageMarks?(): void
   copyHTMLSource(): Promise<unknown>
   retryUpload(): Promise<unknown>
   clearArticle(): void
@@ -390,6 +399,7 @@ export interface EditorKernel {
 /** 内核派发的编辑页事件名（public/js/events.js）。 */
 export interface EditorEvents {
   inputStarted: string
+  inputFailed: string
   sessionActivated: string
   previewed: string
   textReady: string

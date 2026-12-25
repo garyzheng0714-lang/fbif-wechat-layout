@@ -231,7 +231,7 @@ export interface SiteDeps {
   /** 把标题写进引擎的页面状态（存草稿带上）。 */
   setChromeTitle: (title: string) => void
   /** 规则拼进引擎、要不要重排。 */
-  sync: (rerender: boolean) => void
+  sync: (rerender: boolean, opts?: { preserveEditedBody?: boolean }) => void
   onChange: (view: SiteView) => void
 }
 
@@ -261,6 +261,23 @@ export function createSiteEditor(deps: SiteDeps) {
   /** 空白页导入前若已手调方案或拖尾开关，首次 sessionActivated 保留这批预调，不误清空。 */
   let pendingPreImport = false
   let panel: Panel | null = null
+  let rollbackBeforeInput: {
+    meta: SiteMeta
+    dirty: typeof dirty
+    metaPayload: unknown
+    strategy: SiteStrategy
+    provenanceDecided: boolean
+    sourceName: string
+    presetOverride: string
+    imported: SiteView['imported']
+    collapsed: boolean
+    bodyEdited: boolean
+    articleFooterStates: Record<string, Json>
+    fields: Record<string, Json>
+    bdCardAssetID: string
+    lastArticlePayload: unknown
+    pendingPreImport: boolean
+  } | null = null
   const legacyCleanedAccounts = new Set<string>()
 
   // ---- 规则里的底部拖尾（bottom_blocks v2） ----
@@ -535,7 +552,8 @@ export function createSiteEditor(deps: SiteDeps) {
     if (!savePanel(next)) return
     fields = next.fields
     panel = null
-    deps.sync(true)
+    if (bodyEdited) deps.sync(true, { preserveEditedBody: true })
+    else deps.sync(true)
   }
 
   return {
@@ -560,7 +578,10 @@ export function createSiteEditor(deps: SiteDeps) {
       cleanupLegacyStorageIfReady()
       panel = null
       const current = readPanel()
-      if (hasExplicitFooterState(current.presetId)) deps.sync(true)
+      if (hasExplicitFooterState(current.presetId)) {
+        if (bodyEdited) deps.sync(true, { preserveEditedBody: true })
+        else deps.sync(true)
+      }
       publish()
     },
     /** 引擎要改标题：人手改过就留人改的。 */
@@ -585,6 +606,27 @@ export function createSiteEditor(deps: SiteDeps) {
       // 空白页导入前如果已经手选了拖尾方案或开关（例如传 Word 前先选了项目推文），保留这次手选；
       // 已有文章后再换新稿，则彻底清空上一篇的方案手选和全部本篇覆盖，防止串稿。
       const replacing = isReplacingArticle()
+      if (replacing || bodyEdited || meta.title) {
+        rollbackBeforeInput = {
+          meta: { ...meta, tags: [...meta.tags] },
+          dirty: { ...dirty },
+          metaPayload,
+          strategy,
+          provenanceDecided,
+          sourceName,
+          presetOverride,
+          imported: imported ? { ...imported } : null,
+          collapsed,
+          bodyEdited,
+          articleFooterStates: { ...articleFooterStates },
+          fields: { ...fields },
+          bdCardAssetID,
+          lastArticlePayload,
+          pendingPreImport,
+        }
+      } else {
+        rollbackBeforeInput = null
+      }
       if (replacing) {
         pendingPreImport = false
         lastArticlePayload = null
@@ -616,9 +658,38 @@ export function createSiteEditor(deps: SiteDeps) {
       deps.sync(false)
       publish()
     },
+    inputFailed() {
+      if (!rollbackBeforeInput) return
+      const saved = rollbackBeforeInput
+      rollbackBeforeInput = null
+      meta = { ...saved.meta, tags: [...saved.meta.tags] }
+      dirty.title = saved.dirty.title
+      dirty.author = saved.dirty.author
+      dirty.summary = saved.dirty.summary
+      dirty.tags = saved.dirty.tags
+      dirty.strategy = saved.dirty.strategy
+      metaPayload = saved.metaPayload
+      strategy = saved.strategy
+      provenanceDecided = saved.provenanceDecided
+      sourceName = saved.sourceName
+      presetOverride = saved.presetOverride
+      imported = saved.imported ? { ...saved.imported } : null
+      collapsed = saved.collapsed
+      bodyEdited = saved.bodyEdited
+      articleFooterStates = { ...saved.articleFooterStates }
+      fields = { ...saved.fields }
+      bdCardAssetID = saved.bdCardAssetID
+      lastArticlePayload = saved.lastArticlePayload
+      pendingPreImport = saved.pendingPreImport
+      panel = null
+      deps.setChromeTitle(meta.title)
+      deps.sync(false)
+      publish()
+    },
     sessionActivated(session: Json) {
       const input = session?.input
       if (!input) return
+      rollbackBeforeInput = null
       const payload = input.payload || input.title || null
       const isNew = !!payload && payload !== metaPayload
       let synced = false
@@ -710,6 +781,7 @@ export function createSiteEditor(deps: SiteDeps) {
       }
     },
     restored(snapshot: Json) {
+      rollbackBeforeInput = null
       const closure = snapshot?.closure_state || {}
       const input = closure.article_session?.input || closure.last_render_input || null
       const saved = snapshot?.host_state?.site
@@ -784,6 +856,7 @@ export function createSiteEditor(deps: SiteDeps) {
       publish()
     },
     importCleared() {
+      rollbackBeforeInput = null
       pendingPreImport = false
       lastArticlePayload = null
       resetArticleFooterState(false)
@@ -860,8 +933,8 @@ export function createSiteEditor(deps: SiteDeps) {
         meta = { ...meta, tags: normalizeSiteTags(patch.tags) }
         changed = true
       }
-      const isClipboardBodyOnly = !!deps.engine()?.getArticleSession()?.bodyOnly
-      if (patch.strategy && !dirty.strategy && !isClipboardBodyOnly && patch.strategy !== strategy) {
+      const isClipboardBodyOnly = !!deps.engine()?.getArticleSession?.()?.bodyOnly
+      if (patch.strategy && !dirty.strategy && !bodyEdited && !isClipboardBodyOnly && patch.strategy !== strategy) {
         strategy = patch.strategy
         provenanceDecided = false
         panel = null
@@ -912,7 +985,8 @@ export function createSiteEditor(deps: SiteDeps) {
       if (next === presetOverride) return
       presetOverride = next
       panel = null
-      deps.sync(true)
+      if (bodyEdited) deps.sync(true, { preserveEditedBody: true })
+      else deps.sync(true)
       publish()
     },
     shareUrl: () => deps.currentUrl() || location.href,

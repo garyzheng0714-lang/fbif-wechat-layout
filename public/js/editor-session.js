@@ -459,7 +459,9 @@ export function initApp(initialTemplate, host) {
     if (options.resetArticleArtifacts) resetMoreArticlesForNewArticle();
     // 模板声明 bodyOnly（贴图）时只排正文；input.bodyOnly 是这次输入自己的（粘贴纯文本），切回文章模板照旧。
     const bodyOnly = !!input.bodyOnly || !!template.bodyOnly;
-    const articleHtml = result.lines.join('\n');
+    const articleHtml = (copiesToFoodTalksCms() && !bodyOnly && Number.isInteger(result.siteFooterLineStart))
+      ? formatArticleHtmlWithSiteFooterMarker(result.lines, result.siteFooterLineStart)
+      : result.lines.join('\n');
     const articleMeta = result.articleMeta || {};
     const footerVisibilityOverride = bodyOnly
       ? undefined
@@ -533,6 +535,26 @@ export function initApp(initialTemplate, host) {
 
   function activateArticleSession(session, options = {}) {
     if (!session) return;
+    const preserveUploadedMap = !!(options && options.rerender)
+      && copiesToFoodTalksCms()
+      && _uploadedImageMap.size > 0
+      && _articleSession
+      && _articleSession.articleId === session.articleId;
+    const preservedUploadedImageMap = preserveUploadedMap ? new Map(_uploadedImageMap) : null;
+    if (options && options.preserveEditedBody === true && copiesToFoodTalksCms() && contentArea) {
+      const mergedArticleHtml = mergePreservedEditedBody(contentArea, session.articleHtml);
+      if (mergedArticleHtml) session.articleHtml = mergedArticleHtml;
+    }
+    let nextArticleCopy = options.articleCopy != null ? stripPreviewMarkers(options.articleCopy) : undefined;
+    if (preservedUploadedImageMap) {
+      nextArticleCopy = replaceMappedSrcsInHtml(
+        nextArticleCopy != null ? nextArticleCopy : stripPreviewMarkers(session.articleHtml),
+        preservedUploadedImageMap,
+      );
+      if (session.footerCopy) {
+        session.footerCopy = replaceMappedSrcsInHtml(session.footerCopy, preservedUploadedImageMap);
+      }
+    }
     _articleInputPending = false;
     _articleSession = session;
     _lastRenderInput = session.input || null;
@@ -556,8 +578,9 @@ export function initApp(initialTemplate, host) {
       preparedClipboardArtifact: options.preparedClipboardArtifact,
       keepProgressVisible: options.keepProgressVisible,
       copyPrepared: options.copyPrepared,
-      articleCopy: options.articleCopy,
+      articleCopy: nextArticleCopy,
       requiresWechatTransfer: options.requiresWechatTransfer,
+      uploadedImageMap: preservedUploadedImageMap || options.uploadedImageMap,
     });
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
       window.dispatchEvent(new CustomEvent(EDITOR_EVENTS.sessionActivated, { detail: { session } }));
@@ -683,6 +706,7 @@ export function initApp(initialTemplate, host) {
       setChrome({ processing: false });
       setProgress({ visible: false });
       showError('排版失败: ' + sanitizeErrMsg(err.message));
+      dispatchArticleEvent(EDITOR_EVENTS.inputFailed, { source: 'blocks', error: sanitizeErrMsg(err.message) });
       flushRerenderAfterInput();
       return false;
     }
@@ -779,6 +803,7 @@ export function initApp(initialTemplate, host) {
       setChrome({ processing: false });
       setProgress({ visible: false });
       showError('排版失败: ' + sanitizeErrMsg(err.message));
+      dispatchArticleEvent(EDITOR_EVENTS.inputFailed, { source: 'import', error: sanitizeErrMsg(err.message) });
       flushRerenderAfterInput();
       return false;
     }
@@ -853,7 +878,11 @@ export function initApp(initialTemplate, host) {
         : new Map();
       await refreshLocalPreviewImages(reusableImages);
       if (renderCommit.stale()) return outcome('superseded', false);
-      activateArticleSession(session, { preparedImages: reusableImages });
+      activateArticleSession(session, {
+        preparedImages: reusableImages,
+        rerender: true,
+        ...(options && options.preserveEditedBody === true ? { preserveEditedBody: true } : {}),
+      });
       return outcome('committed', true);
     } catch (err) {
       if (renderCommit.stale()) return outcome('superseded', false);
@@ -1012,6 +1041,7 @@ export function initApp(initialTemplate, host) {
       setShellProgress(from + (Math.min(done, total) / total) * (to - from));
     };
     let preparedPreview = null;
+    let stagedUploadedImageMap = null;
     try {
       const t0 = performance.now();
 
@@ -1102,7 +1132,7 @@ export function initApp(initialTemplate, host) {
         if (ready.stale || inputCommit.stale()) return superseded();
         session.articleHtml = ready.articleHtml;
         session.footerHtml = ready.previewFooterHtml;
-        session.articleCopy = ready.articleHtml;
+        session.articleCopy = stripPreviewMarkers(ready.articleHtml);
         session.footerCopy = ready.footerCopy;
         // Create the final image nodes while they are already connected to an
         // invisible staging root. This gives Chromium one real request per
@@ -1160,10 +1190,10 @@ export function initApp(initialTemplate, host) {
         // 复制层同步准备只给飞书导入：它导入后往往立刻复制进公众号后台。
         // .doc 转换走后台 _uploadPromise 回填 + 复制按钮挡回（规则 9），
         // 不在导入时同步等上传，避免把 .doc 导入拖慢。
-        const needsCopyTransfer = isFeishuDocument && !(window._skipUpload && input.sourceIsDocx);
+        const transferMmbiz = !!template.transferMmbiz;
+        requiresWechatTransfer = transferMmbiz;
+        const needsCopyTransfer = isFeishuDocument && !(window._skipUpload && input.sourceIsDocx && !transferMmbiz);
         if (needsCopyTransfer) {
-          const transferMmbiz = !!template.transferMmbiz;
-          requiresWechatTransfer = transferMmbiz;
           const copyReady = await uploadNonCdnImages(session.articleCopy, session.footerCopy, {
             transferMmbiz,
             signal: preparationController && preparationController.signal,
@@ -1189,10 +1219,26 @@ export function initApp(initialTemplate, host) {
               transferMmbiz,
             });
           }
+          if (copiesToFoodTalksCms() && copyReady.replacements) {
+            const nextMap = new Map();
+            for (const [from, to] of copyReady.replacements.entries()) {
+              nextMap.set(from, to);
+            }
+            if (ready.replacements) {
+              for (const [origSrc, dataUrl] of ready.replacements.entries()) {
+                if (copyReady.replacements.has(dataUrl)) {
+                  nextMap.set(origSrc, copyReady.replacements.get(dataUrl));
+                }
+              }
+            }
+            if (nextMap.size > 0) stagedUploadedImageMap = nextMap;
+          }
           session.articleCopy = copyReady.articleCopy;
           session.footerCopy = copyReady.footerCopy;
         }
-        session.copyPrepared = true;
+        // 网站渠道 .doc 转换未做同步上传时仍留有 data: 位图，不得标 copyPrepared=true，
+        // 必须交给 showPreview 后台上传并在上传中/失败时拦截复制。
+        session.copyPrepared = needsCopyTransfer || !requiresWechatTransfer;
         importProgress?.completePhase?.('copy-transfer', { status: '可立即复制的图片版本已准备' });
         session.articleCopy = normalizeRich(session.articleCopy);
         session.footerCopy = normalizeRich(session.footerCopy);
@@ -1224,15 +1270,17 @@ export function initApp(initialTemplate, host) {
         if (previewValidation.ready !== previewValidation.total) {
           throw new Error(`仍有 ${previewValidation.total - previewValidation.ready} 张图片尚未显示，已保留当前预览，请重试`);
         }
-        preparedClipboardArtifact = await prepareClipboardArtifact(
-          session.articleCopy,
-          session.footerCopy,
-          {
-            includeFooter: isFooterEnabledForSession(session),
-            requiresWechatTransfer,
-            signal: preparationController && preparationController.signal,
-          },
-        );
+        if (session.copyPrepared) {
+          preparedClipboardArtifact = await prepareClipboardArtifact(
+            session.articleCopy,
+            session.footerCopy,
+            {
+              includeFooter: isFooterEnabledForSession(session),
+              requiresWechatTransfer,
+              signal: preparationController && preparationController.signal,
+            },
+          );
+        }
         if (inputCommit.stale()) return superseded();
       } else {
         await refreshLocalPreviewImages(preparedImages);
@@ -1250,6 +1298,8 @@ export function initApp(initialTemplate, host) {
       const activate = () => {
         if (inputCommit.stale()) return;
         _articleInputPending = false;
+        const uploadedImageMap = stagedUploadedImageMap;
+        stagedUploadedImageMap = null;
         activateArticleSession(session, {
           preparedImages,
           preparedPreview,
@@ -1258,6 +1308,7 @@ export function initApp(initialTemplate, host) {
           copyPrepared: !!session.copyPrepared,
           articleCopy: session.articleCopy,
           requiresWechatTransfer,
+          uploadedImageMap,
         });
       };
       if (hasImportProgress) {
@@ -1292,9 +1343,11 @@ export function initApp(initialTemplate, host) {
       setChrome({ processing: false });
       setProgress({ visible: false });
       showError('排版失败: ' + sanitizeErrMsg(err.message));
+      dispatchArticleEvent(EDITOR_EVENTS.inputFailed, { source: 'file', error: sanitizeErrMsg(err.message) });
       flushRerenderAfterInput();
       return false;
     } finally {
+      stagedUploadedImageMap = null;
       discardPreparedPreviewContent(preparedPreview);
       externalSignal?.removeEventListener?.('abort', abortFromExternalIntent);
       const stillOwnsPreparation = _articlePreparationController === preparationController;
@@ -1319,6 +1372,11 @@ export function initApp(initialTemplate, host) {
   let _uploadPromise = null;
   let _uploadDone = false;
   let _failedSrcs = [];
+  let _uploadedImageMap = new Map();
+  let _copyFlashBase = null;
+  let _lastCopyAt = 0;
+  let _copyingCount = 0;
+  let _clipboardWriteChain = Promise.resolve();
   let _sourceIsDocx = false;
   let _articleBodyOnly = false;
   let _copyRequiresWechatImageTransfer = false;
@@ -1356,12 +1414,305 @@ export function initApp(initialTemplate, host) {
   let _copyArtifactUnavailableReason = '';
   let _preparedClipboardArtifact = null;
 
+  function decodeBasicHtmlEntities(value) {
+    return String(value || '')
+      .replace(/&amp;/g, '&')
+      .replace(/&#38;/g, '&')
+      .replace(/&#x26;/gi, '&');
+  }
+
+  function encodeBasicHtmlAmp(value) {
+    return decodeBasicHtmlEntities(value).replace(/&/g, '&amp;');
+  }
+
+  // data: 位图用紧凑双哈希指纹作映射键，既避免把几百 KB base64 写进 sessionStorage 顶爆 4MB 降级线，
+  // 又能在飞书同步导入或恢复草稿后精确把预览 DOM 里的 data: 图替换成已上传的 OSS 地址。
+  function dataImageMapKey(src) {
+    const value = String(src || '');
+    let h1 = 0x811c9dc5;
+    let h2 = 0x811c9dc5;
+    for (let i = 0; i < value.length; i += 1) {
+      const code = value.charCodeAt(i);
+      h1 ^= code;
+      h1 = Math.imul(h1, 0x01000193) >>> 0;
+      h2 ^= code + (i & 0xff);
+      h2 = Math.imul(h2, 0x01000193) >>> 0;
+    }
+    return `data-fp:${value.length}:${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+  }
+
+  function uploadedImageMapKey(src) {
+    const raw = String(src || '').trim();
+    if (!raw) return '';
+    if (/^data:/i.test(raw)) return dataImageMapKey(raw);
+    return decodeBasicHtmlEntities(raw);
+  }
+
+  function isSafeUploadedTargetUrl(url) {
+    const s = decodeBasicHtmlEntities(String(url || '').trim());
+    return /^https?:\/\//i.test(s) && !isMmbizUrl(s) && !isUnsafeCopyImageRef(s, 'src', true);
+  }
+
+  function mergeUploadedImageMap(replacements) {
+    // 公众号渠道物理隔离：不记录也不持久化 uploaded_image_map。
+    if (!copiesToFoodTalksCms() || !replacements) return;
+    const entries = replacements instanceof Map
+      ? Array.from(replacements.entries())
+      : (typeof replacements === 'object' ? Object.entries(replacements) : []);
+    if (!entries.length) return;
+    const incoming = new Map();
+    for (const [k, v] of entries) {
+      const from = uploadedImageMapKey(k);
+      const to = decodeBasicHtmlEntities(String(v || '').trim());
+      if (!from || !to || from === to || !isSafeUploadedTargetUrl(to)) continue;
+      incoming.set(from, to);
+      _uploadedImageMap.set(from, to);
+    }
+    if (!incoming.size) return;
+    for (const [existingFrom, existingTo] of Array.from(_uploadedImageMap.entries())) {
+      const nextKey = uploadedImageMapKey(existingTo);
+      if (nextKey && incoming.has(nextKey)) {
+        _uploadedImageMap.set(existingFrom, incoming.get(nextKey));
+      }
+    }
+  }
+
+  function lookupUploadedImageUrl(src, map = _uploadedImageMap) {
+    if (!map || !map.size) return null;
+    const key = uploadedImageMapKey(src);
+    return key && map.has(key) ? map.get(key) : null;
+  }
+
+  function replaceMappedSrcsInHtml(html, map = _uploadedImageMap) {
+    if (!map || !map.size) return String(html || '');
+    return String(html || '').replace(/\b(src|poster)=(["'])([^"']+)\2/gi, (whole, attr, q, val) => {
+      const mapped = lookupUploadedImageUrl(val, map);
+      if (!mapped) return whole;
+      return `${attr}=${q}${encodeBasicHtmlAmp(mapped)}${q}`;
+    });
+  }
+
+  const SITE_FOOTER_START_MARKER = 'fbif-site-footer-start';
+
+  function stripPreviewMarkers(html) {
+    return String(html || '')
+      .replace(/<!--fbif-preview-footer-->/g, '')
+      .replace(/<!--fbif-site-footer-start-->/g, '');
+  }
+
+  function formatArticleHtmlWithSiteFooterMarker(lines, siteFooterLineStart) {
+    const list = Array.isArray(lines) ? lines : [];
+    const raw = list.join('\n');
+    if (!Number.isInteger(siteFooterLineStart) || siteFooterLineStart < 0 || siteFooterLineStart > list.length) {
+      return raw;
+    }
+    const before = list.slice(0, siteFooterLineStart).join('\n');
+    const after = list.slice(siteFooterLineStart).join('\n');
+    if (before && after) return `${before}\n<!--${SITE_FOOTER_START_MARKER}-->${after}`;
+    if (before) return `${before}<!--${SITE_FOOTER_START_MARKER}-->`;
+    if (after) return `<!--${SITE_FOOTER_START_MARKER}-->${after}`;
+    return '';
+  }
+
+  function escapeTextForHtml(text) {
+    return String(text || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  function serializeFragmentNodes(root) {
+    let out = '';
+    for (const node of Array.from(root.childNodes || [])) {
+      if (node.nodeType === 1) out += node.outerHTML || '';
+      else if (node.nodeType === 3) out += escapeTextForHtml(node.nodeValue);
+      else if (node.nodeType === 8 && node.nodeValue !== 'fbif-preview-footer' && node.nodeValue !== SITE_FOOTER_START_MARKER) {
+        out += `<!--${node.nodeValue || ''}-->`;
+      }
+    }
+    return out;
+  }
+
+  function clearFailedImageMark(img) {
+    if (!img) return;
+    const outline = String(img.style?.outline || '').toLowerCase();
+    if (!outline || outline.includes('#ff4d4f') || outline.includes('rgb(255, 77, 79)')) {
+      img.style?.removeProperty?.('outline');
+    }
+    if (String(img.style?.outlineOffset || '').trim() === '-3px') {
+      img.style?.removeProperty?.('outline-offset');
+    }
+    if (typeof img.getAttribute === 'function' && !String(img.getAttribute('style') || '').trim()) {
+      img.removeAttribute('style');
+    }
+    if (typeof img.getAttribute === 'function' && img.getAttribute('title') === '上传失败 — 点击"重试上传"') {
+      img.removeAttribute('title');
+    }
+  }
+
+  function stripTransientEditorArtifacts(root) {
+    if (!root || typeof root.querySelectorAll !== 'function') return;
+    for (const el of Array.from(root.querySelectorAll('[contenteditable], .ed-inline-editing, .ed-inline-hover, .ed-site-flash, .wx-img-loading'))) {
+      el.removeAttribute('contenteditable');
+      el.classList.remove('ed-inline-editing', 'ed-inline-hover', 'ed-site-flash', 'wx-img-loading');
+      if (!String(el.getAttribute('class') || '').trim()) el.removeAttribute('class');
+    }
+    for (const img of Array.from(root.querySelectorAll('img'))) {
+      clearFailedImageMark(img);
+    }
+  }
+
+  function hasSiteFooterMarker(root) {
+    for (const node of Array.from(root?.childNodes || [])) {
+      if (node.nodeType === 8 && node.nodeValue === SITE_FOOTER_START_MARKER) return true;
+    }
+    return false;
+  }
+
+  function isSiteFooterBoundaryNode(node, { explicitMarkerOnly = false } = {}) {
+    if (!node) return false;
+    if (node.nodeType === 8 && (node.nodeValue === SITE_FOOTER_START_MARKER || node.nodeValue === 'fbif-preview-footer')) {
+      return true;
+    }
+    if (explicitMarkerOnly || node.nodeType !== 1) return false;
+    if (node.hasAttribute?.('data-block-id') || node.classList?.contains?.('ft-footer')) return true;
+    if (typeof node.querySelector === 'function' && node.querySelector('[data-block-id], .ft-footer')) return true;
+    return false;
+  }
+
+  function isBlankSpacerNode(node) {
+    if (!node || node.nodeType !== 1 || String(node.tagName || '').toUpperCase() !== 'P') return false;
+    if (typeof node.querySelector === 'function' && node.querySelector('img, video, audio, iframe, table, hr, svg')) return false;
+    return !String(node.textContent || '').replace(/[\s\u00a0\u200b\u200c\u200d\ufeff]+/g, '');
+  }
+
+  function mergePreservedEditedBody(currentContainer, nextArticleHtml) {
+    if (!currentContainer || typeof document === 'undefined' || typeof document.createElement !== 'function') {
+      return '';
+    }
+    const curTpl = document.createElement('template');
+    curTpl.innerHTML = String(currentContainer.innerHTML || '');
+    const curRoot = curTpl.content;
+    stripTransientEditorArtifacts(curRoot);
+    const curExplicit = hasSiteFooterMarker(curRoot);
+    const curBodyNodes = [];
+    for (const node of Array.from(curRoot.childNodes || [])) {
+      if (isSiteFooterBoundaryNode(node, { explicitMarkerOnly: curExplicit })) break;
+      curBodyNodes.push(node);
+    }
+    const serializeNode = node => {
+      if (node.nodeType === 1) return node.outerHTML || '';
+      if (node.nodeType === 3) return escapeTextForHtml(node.nodeValue);
+      if (node.nodeType === 8 && node.nodeValue !== 'fbif-preview-footer' && node.nodeValue !== SITE_FOOTER_START_MARKER) {
+        return `<!--${node.nodeValue || ''}-->`;
+      }
+      return '';
+    };
+    const rawBodyHtml = curBodyNodes.map(serializeNode).join('');
+    if (!copyBodyHasMeaningfulContent(rawBodyHtml)) return '';
+
+    const nextTpl = document.createElement('template');
+    nextTpl.innerHTML = String(nextArticleHtml || '');
+    const nextRoot = nextTpl.content;
+    const nextExplicit = hasSiteFooterMarker(nextRoot);
+    const nextBodyNodes = [];
+    const nextFooterNodes = [];
+    let inFooter = false;
+    for (const node of Array.from(nextRoot.childNodes || [])) {
+      if (!inFooter && isSiteFooterBoundaryNode(node, { explicitMarkerOnly: nextExplicit })) {
+        inFooter = true;
+        if (node.nodeType === 8) continue;
+      }
+      if (!inFooter) {
+        nextBodyNodes.push(node);
+        continue;
+      }
+      if (node.nodeType === 8 && (node.nodeValue === 'fbif-preview-footer' || node.nodeValue === SITE_FOOTER_START_MARKER)) {
+        continue;
+      }
+      nextFooterNodes.push(node);
+    }
+
+    const lastSignificant = nodes => {
+      for (let i = nodes.length - 1; i >= 0; i -= 1) {
+        const n = nodes[i];
+        if (n.nodeType === 3 && !String(n.nodeValue || '').trim()) continue;
+        if (n.nodeType === 8) continue;
+        return { node: n, index: i };
+      }
+      return null;
+    };
+    const curLast = lastSignificant(curBodyNodes);
+    const nextLast = lastSignificant(nextBodyNodes);
+    const hasNextFooter = nextFooterNodes.some(n => (
+      n.nodeType === 1 || (n.nodeType === 3 && String(n.nodeValue || '').trim())
+    ));
+
+    const finalBodyNodes = curBodyNodes.slice();
+    if (hasNextFooter && nextLast && isBlankSpacerNode(nextLast.node) && (!curLast || !isBlankSpacerNode(curLast.node))) {
+      finalBodyNodes.push(nextLast.node);
+    } else if (!hasNextFooter && curLast && isBlankSpacerNode(curLast.node) && (!nextLast || !isBlankSpacerNode(nextLast.node))) {
+      finalBodyNodes.splice(curLast.index);
+    }
+
+    const editedBodyHtml = finalBodyNodes.map(serializeNode).join('').replace(/\s+$/, '');
+    const nextFooterHtml = nextFooterNodes.map(serializeNode).join('').replace(/^\s+/, '');
+    const keepMarker = curExplicit || nextExplicit;
+    if (keepMarker) {
+      return nextFooterHtml
+        ? `${editedBodyHtml}\n<!--${SITE_FOOTER_START_MARKER}-->${nextFooterHtml}`
+        : `${editedBodyHtml}<!--${SITE_FOOTER_START_MARKER}-->`;
+    }
+    return nextFooterHtml ? `${editedBodyHtml}\n${nextFooterHtml}` : editedBodyHtml;
+  }
+
+  function sanitizeEditedCopyHtml(source, { applyImageMap = false } = {}) {
+    const isElementSource = typeof source !== 'string' && source && typeof source.innerHTML === 'string';
+    const livePlainText = isElementSource ? String(source.innerText || source.textContent || '') : '';
+    const rawHtml = typeof source === 'string'
+      ? source
+      : (isElementSource ? source.innerHTML : '');
+    let working = stripPreviewMarkers(rawHtml);
+    if (applyImageMap && _uploadedImageMap.size) {
+      working = replaceMappedSrcsInHtml(working);
+    }
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+      return { html: working, plainText: isElementSource ? livePlainText : working.replace(/<[^>]+>/g, '') };
+    }
+    // 用惰性 <template> 解析清洗，避免真实浏览器离屏 DOM 触发重复拉图。
+    const tpl = document.createElement('template');
+    tpl.innerHTML = working;
+    const root = tpl.content;
+    stripTransientEditorArtifacts(root);
+    for (const img of Array.from(root.querySelectorAll('img'))) {
+      clearFailedImageMark(img);
+      if (applyImageMap && _uploadedImageMap.size) {
+        const curSrc = img.getAttribute('src') || '';
+        const mapped = lookupUploadedImageUrl(curSrc);
+        if (mapped) img.setAttribute('src', mapped);
+      }
+    }
+    if (applyImageMap && _uploadedImageMap.size) {
+      for (const video of Array.from(root.querySelectorAll('video[poster]'))) {
+        const curPoster = video.getAttribute('poster') || '';
+        const mapped = lookupUploadedImageUrl(curPoster);
+        if (mapped) video.setAttribute('poster', mapped);
+      }
+    }
+    let html = serializeFragmentNodes(root);
+    if (applyImageMap && _uploadedImageMap.size) {
+      html = replaceMappedSrcsInHtml(html);
+    }
+    const plainText = isElementSource ? livePlainText : String(root.textContent || '');
+    return { html, plainText };
+  }
+
   function findWechatImageSrcs(html) {
     const urls = [];
     const re = /<img\b[^>]*\bsrc=(["'])(https?:\/\/[^"']+)\1/gi;
     let m;
     while ((m = re.exec(String(html || ''))) !== null) {
-      if (isMmbizUrl(m[2])) urls.push(m[2]);
+      if (isMmbizUrl(decodeBasicHtmlEntities(m[2]))) urls.push(m[2]);
     }
     return urls;
   }
@@ -1429,13 +1780,20 @@ export function initApp(initialTemplate, host) {
     const imgs = contentArea.querySelectorAll('img');
     imgs.forEach(img => {
       const src = img.getAttribute('src') || '';
-      if (refs.some(fs => src.includes(fs.substring(0, 60)))) {
+      const decodedSrc = decodeBasicHtmlEntities(src);
+      const isFailed = refs.some(fs => {
+        const decodedFs = decodeBasicHtmlEntities(fs);
+        return src === fs
+          || decodedSrc === decodedFs
+          || src.includes(fs.substring(0, 60))
+          || decodedSrc.includes(decodedFs.substring(0, 60));
+      });
+      if (isFailed) {
         img.style.outline = '3px solid #ff4d4f';
         img.style.outlineOffset = '-3px';
         img.title = '上传失败 — 点击"重试上传"';
       } else {
-        img.style.outline = '';
-        img.title = '';
+        clearFailedImageMark(img);
       }
     });
   }
@@ -1528,11 +1886,13 @@ export function initApp(initialTemplate, host) {
     resetCopyFeedback();
     _copyArtifactUnavailableReason = '';
     _articleHtml = normalizeRich(articleContent);
-    _articleCopy = normalizeRich((opts && opts.articleCopy) || _articleHtml);
+    _articleCopy = normalizeRich(stripPreviewMarkers((opts && opts.articleCopy) || _articleHtml));
     _footerHtml = bodyOnly ? '' : normalizeRich(footerContent);
     _footerCopy = bodyOnly ? '' : normalizeRich((opts && opts.footerCopy) || footerContent);
     _preparedClipboardArtifact = opts?.preparedClipboardArtifact || null;
     _failedSrcs = [];
+    _uploadedImageMap = new Map();
+    mergeUploadedImageMap(opts && opts.uploadedImageMap);
     _copyRequiresWechatImageTransfer = !!opts?.requiresWechatTransfer;
     // 文章级重置：作废全部在途异步回写（footer 写权 + 更多文章预热 job）。
     // 新文章导入路径已在更早的 resetMoreArticlesForNewArticle() 原子作废（codex re-review #3）；
@@ -1586,11 +1946,13 @@ export function initApp(initialTemplate, host) {
     // — we only want images from the uploaded article, not the FBIF footer
     // assets (QR code, avatar, etc).
     getArticleImageSrcs = function() {
+      const markerIdx = _articleHtml.indexOf(`<!--${SITE_FOOTER_START_MARKER}-->`);
+      const bodyOnlyHtml = markerIdx >= 0 ? _articleHtml.slice(0, markerIdx) : _articleHtml;
       const srcs = [];
       const seen = new Set();
       const re = /<img\b[^>]*?\bsrc=["']([^"']+)["']/gi;
       let m;
-      while ((m = re.exec(_articleHtml)) !== null) {
+      while ((m = re.exec(bodyOnlyHtml)) !== null) {
         const src = m[1];
         if (!src || seen.has(src)) continue;
         seen.add(src);
@@ -1648,9 +2010,7 @@ export function initApp(initialTemplate, host) {
     _uploadPromise = null;
     const setStatus = status => setChrome({ status });
     const stableStats = settledSidebarStatus(stats);
-    const articleResult = articleResultGate.capture();
 
-    const skipUploadForThisFile = !!window._skipUpload && _sourceIsDocx;
     if (bodyOnly) {
       _uploadDone = true;
       setStatus(stableStats);
@@ -1661,6 +2021,27 @@ export function initApp(initialTemplate, host) {
       setStatus(stableStats);
       return;
     }
+    startBackgroundImagePreparation({ stableStats });
+    prepareMoreArticlesForCopy('preview');
+  }
+
+  function collectUntransferredSiteImageRefs() {
+    const transferMmbiz = _copyRequiresWechatImageTransfer || !!template.transferMmbiz;
+    if (!transferMmbiz) return [];
+    const includeFooter = !_articleBodyOnly && isFooterEnabledForCurrentArticle();
+    const currentCopyHtml = _articleCopy + '\n' + (includeFooter ? _footerCopy : '');
+    return Array.from(new Set([
+      ...findWechatImageSrcs(currentCopyHtml),
+      ...findUnsafeCopyImageRefs(currentCopyHtml, true),
+    ]));
+  }
+
+  function startBackgroundImagePreparation({ stableStats = '' } = {}) {
+    const setStatus = status => setChrome({ status });
+    const articleResult = articleResultGate.capture();
+    const transferMmbiz = !!template.transferMmbiz;
+    const skipUploadForThisFile = !transferMmbiz && !!window._skipUpload && _sourceIsDocx;
+
     if (skipUploadForThisFile) {
       const footerWriteGate = footerCopyGate.capture();
       _uploadPromise = materializeLazyImages(_articleCopy, _footerCopy, {
@@ -1683,18 +2064,18 @@ export function initApp(initialTemplate, host) {
           markFailedImages(_failedSrcs);
         } else {
           setStatus(stableStats);
+          markFailedImages([]);
+          resetRetryUploadUI();
         }
         return true;
       });
       logConv('info', 'DOCX 跳过上传：仅准备本地图片，不上传');
-      prepareMoreArticlesForCopy('preview');
       return;
     }
 
     // 网站渠道（foodtalks-site）：mmbiz 图必须转存到自有 CDN，否则粘进
     // foodtalks.cn 会触发微信防盗链占位图。公众号渠道保持 mmbiz 直用。
     // 渠道能力由模板声明 transferMmbiz 标志，不比对模板 id。
-    const transferMmbiz = !!template.transferMmbiz;
     _copyRequiresWechatImageTransfer = transferMmbiz;
     const footerWriteGate = footerCopyGate.capture();
     _uploadPromise = uploadNonCdnImages(_articleCopy, _footerCopy, {
@@ -1708,15 +2089,20 @@ export function initApp(initialTemplate, host) {
       },
       onMaterialized(result) {
         if (articleResult.stale()) return;
+        mergeUploadedImageMap(result.replacements);
         _articleCopy = result.articleCopy;
         if (!footerWriteGate.stale()) _footerCopy = copySafeFooterAfterImagePreparation(result.footerCopy);
         reconcileFailedImageRefs(result.failedSrcs || []);
       },
     }).then(result => {
       if (articleResult.stale()) return false;
+      mergeUploadedImageMap(result.replacements);
       _articleCopy = result.articleCopy;
       if (!footerWriteGate.stale()) _footerCopy = copySafeFooterAfterImagePreparation(result.footerCopy);
-      reconcileFailedImageRefs(result.failedSrcs || []);
+      const finalFailed = transferMmbiz
+        ? Array.from(new Set([...(result.failedSrcs || []), ...collectUntransferredSiteImageRefs()]))
+        : (result.failedSrcs || []);
+      reconcileFailedImageRefs(finalFailed);
       _uploadDone = true;
       const failedCount = _failedSrcs.length;
       if (failedCount > 0) {
@@ -1725,14 +2111,20 @@ export function initApp(initialTemplate, host) {
         setChrome({ retry: { visible: true, busy: false } });
       } else {
         setStatus('');
+        markFailedImages([]);
+        resetRetryUploadUI();
       }
       return true;
     });
-    prepareMoreArticlesForCopy('preview');
   }
 
   async function retryUpload() {
-    reconcileFailedImageRefs();
+    const missingBeforeRetry = collectUntransferredSiteImageRefs();
+    if (missingBeforeRetry.length > 0) {
+      reconcileFailedImageRefs([...(_failedSrcs || []), ...missingBeforeRetry]);
+    } else {
+      reconcileFailedImageRefs();
+    }
     if (!_failedSrcs.length) {
       resetRetryUploadUI();
       return true;
@@ -1755,14 +2147,21 @@ export function initApp(initialTemplate, host) {
         },
       });
       if (articleResult.stale() || retryCommit.stale()) return false;
+      mergeUploadedImageMap(result.replacements);
       _articleCopy = result.articleCopy;
       if (!footerWriteGate.stale()) _footerCopy = copySafeFooterAfterImagePreparation(result.footerCopy);
-      reconcileFailedImageRefs(result.failedSrcs);
+      const nextFailed = Array.from(new Set([
+        ...(Array.isArray(result.failedSrcs) ? result.failedSrcs : []),
+        ...collectUntransferredSiteImageRefs(),
+      ]));
+      reconcileFailedImageRefs(nextFailed);
+      _uploadDone = true;
 
       const failedCount = _failedSrcs.length;
       if (failedCount > 0) {
         setStatus(failedCount + '张图片仍然失败');
         markFailedImages(_failedSrcs);
+        setChrome({ retry: { visible: true, busy: false } });
       } else {
         setStatus('');
         markFailedImages([]);
@@ -1804,22 +2203,98 @@ export function initApp(initialTemplate, host) {
 
   // ---- Copy (with CSS inlining) ----
   // 复制按钮的反馈只写界面状态：tone 定颜色（idle/success/warning/danger/pending），label 是按钮上的字，
-  // missing 是粘贴后可能缺的图数，at 让页面知道又复制了一次。状态保持到下一次动作才复位。
+  // missing 是粘贴后可能缺的图数，at 只在真实复制成功/告警时单调递增。状态保持到下一次动作才复位。
   function setCopyFeedback(tone, label, missing = 0) {
-    setChrome({ copy: { tone, label, missing, at: Date.now() } });
+    _copyFlashBase = null;
+    const prevAt = Number(chrome().copy?.at || 0);
+    const at = (tone === 'success' || tone === 'warning')
+      ? (_lastCopyAt = Math.max(Date.now(), _lastCopyAt + 1, prevAt + 1))
+      : (tone === 'idle' ? 0 : prevAt);
+    setChrome({ copy: { tone, label, missing, at } });
   }
   function resetCopyFeedback() {
     setCopyFeedback('idle', '复制全文');
   }
-  // 挡回复制时按钮短暂换字，到点（或 until 兑现）再回到原来的样子。
+  // 挡回复制时按钮短暂换字，到点（或 until 兑现）再回到原来的非闪屏基态；
+  // 绝不把 pending/danger 拍成回退基态，也不改写成功时间戳 at（防止 1.6s 后误弹假「已复制正文」）。
   function flashCopyFeedback(tone, label, copyAction, { ms = 0, until = null } = {}) {
-    const previous = chrome().copy;
-    setCopyFeedback(tone, label);
+    if (!_copyFlashBase) {
+      const cur = chrome().copy || { tone: 'idle', label: '复制全文', missing: 0, at: 0 };
+      _copyFlashBase = (cur.tone !== 'pending' && cur.tone !== 'danger')
+        ? { ...cur }
+        : { tone: 'idle', label: '复制全文', missing: 0, at: Number(cur.at || 0) };
+    }
+    const preservedAt = Number(_copyFlashBase.at || 0);
+    setChrome({ copy: { tone, label, missing: 0, at: preservedAt } });
     const restore = () => {
-      if (!copyAction.stale()) setChrome({ copy: previous });
+      if (copyAction.stale()) return;
+      const target = _copyFlashBase || { tone: 'idle', label: '复制全文', missing: 0, at: preservedAt };
+      _copyFlashBase = null;
+      setChrome({ copy: target });
     };
     if (until) until.then(restore, restore);
     else setTimeout(restore, ms);
+  }
+  function clearCopyFlashToIdle(copyAction) {
+    if (copyAction && copyAction.stale()) return;
+    const cur = chrome().copy;
+    const preservedAt = Number(_copyFlashBase?.at ?? cur?.at ?? 0);
+    const hadFlash = !!_copyFlashBase;
+    _copyFlashBase = null;
+    if (hadFlash || (cur && (cur.tone === 'pending' || cur.tone === 'danger'))) {
+      setChrome({
+        copy: { tone: 'idle', label: '复制全文', missing: 0, at: preservedAt },
+      });
+    }
+  }
+  function restoreCopyFlashIfNeeded(copyAction) {
+    if (copyAction && copyAction.stale()) return;
+    if (_copyFlashBase) {
+      const target = _copyFlashBase;
+      _copyFlashBase = null;
+      setChrome({ copy: target });
+      return;
+    }
+    const cur = chrome().copy;
+    if (cur && cur.tone === 'pending') {
+      setChrome({
+        copy: { tone: 'idle', label: '复制全文', missing: 0, at: Number(cur.at || 0) },
+      });
+    }
+  }
+  // 剪贴板写入串行队列：前一次写入未结束前新点击排队等待；排队期间若被更新的点击作废，直接跳过不发底层写入，
+  // 确保并发连点合并且晚落盘的旧请求绝不覆盖新剪贴板内容。
+  async function runSerializedClipboardWrite(copyAction, writeFn) {
+    const prev = _clipboardWriteChain;
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    _clipboardWriteChain = prev.then(() => gate, () => gate);
+    await prev;
+    try {
+      if (copyAction.stale()) return { stale: true, ok: false, method: '' };
+      return await writeFn();
+    } finally {
+      release();
+    }
+  }
+  async function writeRichClipboard(copyAction, html, plainText) {
+    return runSerializedClipboardWrite(copyAction, async () => {
+      let ok = false;
+      let method = '';
+      try {
+        ok = await copyByClipboardApi(html, plainText);
+        if (ok) method = 'ClipboardAPI';
+      } catch {}
+      if (copyAction.stale()) return { stale: true, ok: false, method: '' };
+      if (!ok) {
+        try {
+          ok = await copyByClipboardEvent(html, plainText);
+          if (ok) method = 'ClipboardEvent';
+        } catch {}
+      }
+      if (copyAction.stale()) return { stale: true, ok: false, method: '' };
+      return { stale: false, ok, method };
+    });
   }
 
   function copyArtifactFingerprint(html) {
@@ -1891,20 +2366,9 @@ export function initApp(initialTemplate, host) {
       setCopyFeedback('danger', '请重新导入');
       return false;
     }
-    let ok = false;
-    let method = '';
-    try {
-      ok = await copyByClipboardApi(html, text);
-      if (ok) method = 'ClipboardAPI';
-    } catch {}
-    if (copyAction.stale()) return false;
-    if (!ok) {
-      try {
-        ok = await copyByClipboardEvent(html, text);
-        if (ok) method = 'ClipboardEvent';
-      } catch {}
-    }
-    if (copyAction.stale()) return false;
+    const written = await writeRichClipboard(copyAction, html, text);
+    if (written.stale || copyAction.stale()) return false;
+    const { ok, method } = written;
     _lastCopiedHtml = ok ? html : '';
     logConv(ok ? 'info' : 'error', ok ? '复制完成' : '复制失败', {
       method,
@@ -1920,218 +2384,363 @@ export function initApp(initialTemplate, host) {
   async function copyContentNow() {
     copyActionGate.invalidate();
     const copyAction = copyActionGate.capture();
-    const content = contentArea;
+    let flashed = false;
+    try {
+      const content = contentArea;
 
-    if (window._activeRuleState && window._activeRuleState !== 'resolved') {
-      _lastCopiedHtml = '';
-      logConv('error', '复制已阻止：排版规则尚未由服务端确认', { state: window._activeRuleState });
-      showError('排版规则尚未加载成功，请点击顶部“重试加载”后再复制。');
-      setCopyFeedback('danger', '规则未就绪');
-      return false;
-    }
-
-    if (_copyArtifactUnavailableReason) {
-      _lastCopiedHtml = '';
-      logConv('error', '复制已阻止：恢复会话缺少安全复制产物', { reason: 'degraded-session' });
-      showError(_copyArtifactUnavailableReason);
-      setCopyFeedback('danger', '请重新导入');
-      return false;
-    }
-
-    const templateClipboard = _articleSession && _articleSession.clipboard;
-    if (templateClipboard) return copyTemplateClipboard(templateClipboard, copyAction);
-
-    const enabled = isFooterEnabledForCurrentArticle();
-    if (!copyBodyHasMeaningfulContent(_articleCopy)) {
-      _lastCopiedHtml = '';
-      logConv('error', '复制已阻止：正文复制产物为空');
-      showError('当前正文复制产物为空，请重新导入后再复制。');
-      setCopyFeedback('danger', '请重新导入');
-      return false;
-    }
-    const sourceArtifact = _articleCopy + '\n' + (enabled ? _footerCopy : '');
-    const artifactHash = copyArtifactFingerprint(sourceArtifact);
-    const preparedArtifact = (
-      typeof _preparedClipboardArtifact !== 'undefined'
-      && _preparedClipboardArtifact?.html
-      && _preparedClipboardArtifact.sourceHash === artifactHash
-    ) ? _preparedClipboardArtifact : null;
-    if (!preparedArtifact && !_articleBodyOnly) prepareMoreArticlesForCopy('copy-click');
-    let html = preparedArtifact?.html || sourceArtifact;
-    const pendingWechatSrcs = _copyRequiresWechatImageTransfer ? findWechatImageSrcs(html) : [];
-    if (pendingWechatSrcs.length > 0) {
-      const waiting = _uploadPromise && !_uploadDone;
-      logConv(waiting ? 'warn' : 'error', waiting
-        ? '网站图片仍在转存，请稍后再复制'
-        : '仍有微信图床图片未转存，已阻止复制', {
-        count: pendingWechatSrcs.length,
-        first: pendingWechatSrcs[0].slice(0, 80),
-      });
-      flashCopyFeedback(waiting ? 'pending' : 'danger', waiting ? '图片准备中' : '图片需重试', copyAction, { ms: 1600 });
-      return false;
-    }
-
-    // 服务端剥离图片的 DOCX（飞书云文档导入、.doc 转换）先用 /api/doc-cache/* 占位，
-    // 真正能粘进公众号的位图由后台 materialize 回填。回填期间点复制，写进剪贴板的是
-    // 站内相对地址——微信后台取不到，草稿里就是空图。后台还在跑时立刻挡回：按钮照旧
-    // 瞬时反馈（复制速度契约不变），只是不再交付一份注定缺图的剪贴板；准备完成后按钮
-    // 自动恢复。
-    if (_uploadPromise && !_uploadDone) {
-      const preparingRefs = findUnsafeCopyImageRefs(html, _copyRequiresWechatImageTransfer);
-      if (preparingRefs.length > 0) {
-        logConv('warn', '图片仍在准备，已阻止复制缺图产物', {
-          count: preparingRefs.length,
-          first: preparingRefs[0].slice(0, 80),
-        });
-        flashCopyFeedback('pending', '图片准备中', copyAction, { until: _uploadPromise });
+      if (window._activeRuleState && window._activeRuleState !== 'resolved') {
+        _lastCopiedHtml = '';
+        logConv('error', '复制已阻止：排版规则尚未由服务端确认', { state: window._activeRuleState });
+        showError('排版规则尚未加载成功，请点击顶部“重试加载”后再复制。');
+        setCopyFeedback('danger', '规则未就绪');
         return false;
       }
-    }
 
-    if (!preparedArtifact) {
-      // Inline CSS classes → style attributes for WeChat compatibility
+      if (_copyArtifactUnavailableReason) {
+        _lastCopiedHtml = '';
+        logConv('error', '复制已阻止：恢复会话缺少安全复制产物', { reason: 'degraded-session' });
+        showError(_copyArtifactUnavailableReason);
+        setCopyFeedback('danger', '请重新导入');
+        return false;
+      }
+
+      const templateClipboard = _articleSession && _articleSession.clipboard;
+      if (templateClipboard) return await copyTemplateClipboard(templateClipboard, copyAction);
+
+      const enabled = isFooterEnabledForCurrentArticle();
+      if (!copyBodyHasMeaningfulContent(_articleCopy)) {
+        _lastCopiedHtml = '';
+        logConv('error', '复制已阻止：正文复制产物为空');
+        showError('当前正文复制产物为空，请重新导入后再复制。');
+        setCopyFeedback('danger', '请重新导入');
+        return false;
+      }
+      const sourceArtifact = _articleCopy + '\n' + (enabled ? _footerCopy : '');
+      const artifactHash = copyArtifactFingerprint(sourceArtifact);
+      const preparedArtifact = (
+        typeof _preparedClipboardArtifact !== 'undefined'
+        && _preparedClipboardArtifact?.html
+        && _preparedClipboardArtifact.sourceHash === artifactHash
+      ) ? _preparedClipboardArtifact : null;
+      if (!preparedArtifact && !_articleBodyOnly) prepareMoreArticlesForCopy('copy-click');
+      let html = preparedArtifact?.html || sourceArtifact;
+      const pendingWechatSrcs = _copyRequiresWechatImageTransfer ? findWechatImageSrcs(html) : [];
+      if (pendingWechatSrcs.length > 0) {
+        const waiting = _uploadPromise && !_uploadDone;
+        logConv(waiting ? 'warn' : 'error', waiting
+          ? '网站图片仍在转存，请稍后再复制'
+          : '仍有微信图床图片未转存，已阻止复制', {
+          count: pendingWechatSrcs.length,
+          first: pendingWechatSrcs[0].slice(0, 80),
+        });
+        flashed = true;
+        flashCopyFeedback(waiting ? 'pending' : 'danger', waiting ? '图片准备中' : '图片需重试', copyAction, { ms: 1600 });
+        return false;
+      }
+
+      // 服务端剥离图片的 DOCX（飞书云文档导入、.doc 转换）先用 /api/doc-cache/* 占位，
+      // 真正能粘进公众号的位图由后台 materialize 回填。回填期间点复制，写进剪贴板的是
+      // 站内相对地址——微信后台取不到，草稿里就是空图。后台还在跑时立刻挡回：按钮照旧
+      // 瞬时反馈（复制速度契约不变），只是不再交付一份注定缺图的剪贴板；准备完成后按钮
+      // 自动恢复。网站渠道（_copyRequiresWechatImageTransfer）在上传失败结束后同样阻断
+      // 残留 data:/blob:/本地占位图，保持与轻编辑复制口一致，避免撤销就放行破图。
+      const unsafeRefsBeforeCopy = findUnsafeCopyImageRefs(html, _copyRequiresWechatImageTransfer);
+      if (unsafeRefsBeforeCopy.length > 0) {
+        const waiting = !!(_uploadPromise && !_uploadDone);
+        if (waiting) {
+          logConv('warn', '图片仍在准备，已阻止复制缺图产物', {
+            count: unsafeRefsBeforeCopy.length,
+            first: unsafeRefsBeforeCopy[0].slice(0, 80),
+          });
+          flashed = true;
+          flashCopyFeedback('pending', '图片准备中', copyAction, { until: _uploadPromise });
+          return false;
+        }
+        if (_copyRequiresWechatImageTransfer) {
+          _lastCopiedHtml = '';
+          logConv('error', '仍有未转存的本地或临时图片，已阻止复制', {
+            count: unsafeRefsBeforeCopy.length,
+            first: unsafeRefsBeforeCopy[0].slice(0, 80),
+          });
+          flashed = true;
+          flashCopyFeedback('danger', '图片需重试', copyAction, { ms: 1600 });
+          return false;
+        }
+      }
+
+      if (!preparedArtifact) {
+        // Inline CSS classes → style attributes for WeChat compatibility
+        const config = (window._activeConfig && window._activeConfig.config) || {};
+        const themeCSS = await themeCSSForCopy();
+        if (!themeCSS || copyAction.stale()) return false;
+        const currentArtifact = _articleCopy + '\n' + (isFooterEnabledForCurrentArticle() ? _footerCopy : '');
+        if (copyArtifactFingerprint(currentArtifact) !== artifactHash) {
+          _lastCopiedHtml = '';
+          logConv('warn', '复制已取消：排版产物在复制期间更新', { artifactHash });
+          showError('排版内容刚刚更新，请再次点击复制。');
+          resetCopyFeedback();
+          return false;
+        }
+        html = withPasteTail(inlineCopyHtml(html, themeCSS, config));
+      }
+      const unsafeCopyRefs = findUnsafeCopyImageRefs(html, _copyRequiresWechatImageTransfer);
+
+      const plainText = content.textContent || '';
+
+      const written = await writeRichClipboard(copyAction, html, plainText);
+      if (written.stale || copyAction.stale()) return false;
+      const { ok, method } = written;
+      _lastCopiedHtml = ok ? html : '';
+      const imgCount = (html.match(/<img[\s>]/gi) || []).length;
+      // 告警只以已写入剪贴板的最终 HTML 为真值。OSS 上传是后台增强；
+      // 公众号 <img src> 中的位图 data: 仍会被微信粘贴转存，不得误报为缺图。
+      const failedImgCount = ok ? unsafeCopyRefs.length : 0;
+      logConv(ok ? (failedImgCount ? 'warn' : 'info') : 'error',
+        ok ? (failedImgCount ? '复制完成，但有图片无法安全粘贴' : '复制完成') : '复制失败', {
+          method,
+          htmlSize: (html.length / 1024).toFixed(1) + 'KB',
+          textChars: plainText.length,
+          imgCount,
+          failedImgs: failedImgCount || undefined,
+          channel: (template && template.id) || 'unknown',
+          ruleRevision: (window._activeConfig && (window._activeConfig.revision || window._activeConfig.version)) || undefined,
+          artifactHash,
+        });
+
+      if (!ok) setCopyFeedback('danger', '复制失败');
+      else if (failedImgCount) setCopyFeedback('warning', '已复制，' + failedImgCount + ' 张图缺失', failedImgCount);
+      else setCopyFeedback('success', '已复制');
+      return ok;
+    } finally {
+      if (!flashed) restoreCopyFlashIfNeeded(copyAction);
+    }
+  }
+
+  async function copyHTMLSourceNow() {
+    copyActionGate.invalidate();
+    const copyAction = copyActionGate.capture();
+    try {
+      if (!copiesToFoodTalksCms()) {
+        showError('复制 HTML 仅用于网站排版。');
+        return false;
+      }
+      if (window._activeRuleState && window._activeRuleState !== 'resolved') {
+        _lastCopiedHtml = '';
+        showError('排版规则尚未加载成功，请点击顶部“重试加载”后再复制。');
+        return false;
+      }
+      if (_copyArtifactUnavailableReason) {
+        _lastCopiedHtml = '';
+        showError(_copyArtifactUnavailableReason);
+        return false;
+      }
+
+      if (!_articleBodyOnly) prepareMoreArticlesForCopy('copy-html-click');
+      if (!copyBodyHasMeaningfulContent(_articleCopy)) {
+        _lastCopiedHtml = '';
+        showError('当前正文复制产物为空，请重新导入后再复制。');
+        return false;
+      }
+
+      const enabled = isFooterEnabledForCurrentArticle();
+      const sourceArtifact = _articleCopy + '\n' + (enabled ? _footerCopy : '');
+      const artifactHash = copyArtifactFingerprint(sourceArtifact);
+      const pendingWechatSrcs = _copyRequiresWechatImageTransfer ? findWechatImageSrcs(sourceArtifact) : [];
+      if (pendingWechatSrcs.length > 0) {
+        _lastCopiedHtml = '';
+        showError(_uploadPromise && !_uploadDone
+          ? '网站图片仍在转存，请稍后再复制 HTML。'
+          : '仍有微信图床图片未转存，请先重试上传。');
+        return false;
+      }
+
+      // 与 copyContent 同一条红线：站内占位地址出了这个页面就取不到，
+      // HTML 源码同样不能在图片回填完成前或网站图转存失败时交付。
+      if (findUnsafeCopyImageRefs(sourceArtifact, _copyRequiresWechatImageTransfer).length > 0) {
+        const waiting = !!(_uploadPromise && !_uploadDone);
+        if (waiting || _copyRequiresWechatImageTransfer) {
+          _lastCopiedHtml = '';
+          showError(waiting
+            ? '图片仍在准备，请等状态条显示准备完成后再复制 HTML。'
+            : '仍有未转存的本地或临时图片，请先重试上传。');
+          return false;
+        }
+      }
+
       const config = (window._activeConfig && window._activeConfig.config) || {};
       const themeCSS = await themeCSSForCopy();
       if (!themeCSS || copyAction.stale()) return false;
       const currentArtifact = _articleCopy + '\n' + (isFooterEnabledForCurrentArticle() ? _footerCopy : '');
       if (copyArtifactFingerprint(currentArtifact) !== artifactHash) {
         _lastCopiedHtml = '';
-        logConv('warn', '复制已取消：排版产物在复制期间更新', { artifactHash });
-        showError('排版内容刚刚更新，请再次点击复制。');
-        resetCopyFeedback();
+        showError('排版内容刚刚更新，请再次点击复制 HTML。');
         return false;
       }
-      html = withPasteTail(inlineCopyHtml(html, themeCSS, config));
-    }
-    const unsafeCopyRefs = findUnsafeCopyImageRefs(html, _copyRequiresWechatImageTransfer);
 
-    const plainText = content.textContent || '';
-
-    let ok = false;
-    let method = '';
-
-    try {
-      ok = await copyByClipboardApi(html, plainText);
-      if (copyAction.stale()) return false;
-      if (ok) method = 'ClipboardAPI';
-    } catch {}
-    if (copyAction.stale()) return false;
-
-    if (!ok) {
-      try {
-        ok = await copyByClipboardEvent(html, plainText);
-        if (copyAction.stale()) return false;
-        if (ok) method = 'ClipboardEvent';
-      } catch {}
-    }
-
-    if (copyAction.stale()) return false;
-    _lastCopiedHtml = ok ? html : '';
-    const imgCount = (html.match(/<img[\s>]/gi) || []).length;
-    // 告警只以已写入剪贴板的最终 HTML 为真值。OSS 上传是后台增强；
-    // 公众号 <img src> 中的位图 data: 仍会被微信粘贴转存，不得误报为缺图。
-    const failedImgCount = ok ? unsafeCopyRefs.length : 0;
-    logConv(ok ? (failedImgCount ? 'warn' : 'info') : 'error',
-      ok ? (failedImgCount ? '复制完成，但有图片无法安全粘贴' : '复制完成') : '复制失败', {
-        method,
+      const html = inlineCopyHtml(sourceArtifact, themeCSS, config);
+      const written = await runSerializedClipboardWrite(copyAction, async () => ({
+        stale: false,
+        ok: await copyText(html),
+        method: 'Text',
+      }));
+      if (written.stale || copyAction.stale()) return false;
+      const ok = written.ok;
+      _lastCopiedHtml = ok ? html : '';
+      logConv(ok ? 'info' : 'error', ok ? 'HTML 源码复制完成' : 'HTML 源码复制失败', {
         htmlSize: (html.length / 1024).toFixed(1) + 'KB',
-        textChars: plainText.length,
-        imgCount,
-        failedImgs: failedImgCount || undefined,
         channel: (template && template.id) || 'unknown',
         ruleRevision: (window._activeConfig && (window._activeConfig.revision || window._activeConfig.version)) || undefined,
         artifactHash,
       });
-
-    if (!ok) setCopyFeedback('danger', '复制失败');
-    else if (failedImgCount) setCopyFeedback('warning', '已复制，' + failedImgCount + ' 张图缺失', failedImgCount);
-    else setCopyFeedback('success', '已复制');
-    return ok;
+      if (ok) setCopyFeedback('success', '已复制 HTML');
+      else setCopyFeedback('danger', '复制失败');
+      return ok;
+    } finally {
+      restoreCopyFlashIfNeeded(copyAction);
+    }
   }
 
-  async function copyHTMLSourceNow() {
+  async function copyEditedContentNow(source, options = {}) {
     copyActionGate.invalidate();
     const copyAction = copyActionGate.capture();
+    const reprintMode = !!(options && options.reprint);
 
-    if (!copiesToFoodTalksCms()) {
-      showError('复制 HTML 仅用于网站排版。');
-      return false;
-    }
-    if (window._activeRuleState && window._activeRuleState !== 'resolved') {
-      _lastCopiedHtml = '';
-      showError('排版规则尚未加载成功，请点击顶部“重试加载”后再复制。');
-      return false;
-    }
-    if (_copyArtifactUnavailableReason) {
-      _lastCopiedHtml = '';
-      showError(_copyArtifactUnavailableReason);
-      return false;
+    if (!reprintMode) {
+      if (window._activeRuleState && window._activeRuleState !== 'resolved') {
+        _lastCopiedHtml = '';
+        const message = '排版规则尚未加载成功，请点击顶部“重试加载”后再复制。';
+        logConv('error', '复制已阻止：排版规则尚未由服务端确认', { state: window._activeRuleState, edited: true });
+        showError(message);
+        setCopyFeedback('danger', '规则未就绪');
+        return { ok: false, blocked: true, reason: 'rule_not_ready', message };
+      }
+
+      if (_copyArtifactUnavailableReason) {
+        _lastCopiedHtml = '';
+        const message = _copyArtifactUnavailableReason;
+        logConv('error', '复制已阻止：恢复会话缺少安全复制产物', { reason: 'degraded-session', edited: true });
+        showError(message);
+        setCopyFeedback('danger', '请重新导入');
+        return { ok: false, blocked: true, reason: 'degraded_session', message };
+      }
     }
 
-    if (!_articleBodyOnly) prepareMoreArticlesForCopy('copy-html-click');
-    if (!copyBodyHasMeaningfulContent(_articleCopy)) {
+    const sanitized = sanitizeEditedCopyHtml(source, { applyImageMap: _uploadedImageMap.size > 0 });
+    let html = sanitized.html;
+    const plainText = sanitized.plainText;
+
+    if (!copyBodyHasMeaningfulContent(html)) {
       _lastCopiedHtml = '';
-      showError('当前正文复制产物为空，请重新导入后再复制。');
-      return false;
+      const message = '当前正文内容为空，无法复制。';
+      logConv('error', '复制已阻止：编辑正文为空', { reprintMode });
+      if (reprintMode) restoreCopyFlashIfNeeded(copyAction);
+      else clearCopyFlashToIdle(copyAction);
+      return { ok: false, blocked: true, reason: 'empty_body', message };
     }
 
-    const enabled = isFooterEnabledForCurrentArticle();
-    const sourceArtifact = _articleCopy + '\n' + (enabled ? _footerCopy : '');
-    const artifactHash = copyArtifactFingerprint(sourceArtifact);
-    const pendingWechatSrcs = _copyRequiresWechatImageTransfer ? findWechatImageSrcs(sourceArtifact) : [];
+    const requiresWechatTransfer = reprintMode
+      ? true
+      : (_copyRequiresWechatImageTransfer || !!template.transferMmbiz);
+    const pendingWechatSrcs = requiresWechatTransfer ? findWechatImageSrcs(html) : [];
     if (pendingWechatSrcs.length > 0) {
       _lastCopiedHtml = '';
-      showError(_uploadPromise && !_uploadDone
-        ? '网站图片仍在转存，请稍后再复制 HTML。'
-        : '仍有微信图床图片未转存，请先重试上传。');
-      return false;
+      const waiting = !!(_uploadPromise && !_uploadDone);
+      const message = waiting
+        ? '网站图片仍在转存，请稍后再复制'
+        : (reprintMode ? '仍有微信图床图片未转存，暂不可复制' : '仍有微信图床图片未转存，请先重试上传');
+      logConv(waiting ? 'warn' : 'error', waiting
+        ? '网站图片仍在转存，请稍后再复制'
+        : '仍有微信图床图片未转存，已阻止复制', {
+        count: pendingWechatSrcs.length,
+        first: pendingWechatSrcs[0].slice(0, 80),
+        edited: true,
+        reprintMode,
+      });
+      if (!reprintMode) {
+        flashCopyFeedback(waiting ? 'pending' : 'danger', waiting ? '图片准备中' : '图片需重试', copyAction, { ms: 1600 });
+      }
+      return { ok: false, blocked: true, reason: waiting ? 'uploading' : 'wechat_images_untransferred', message };
     }
 
-    // 与 copyContent 同一条红线：站内占位地址出了这个页面就取不到，
-    // HTML 源码同样不能在图片回填完成前交付。
-    if (_uploadPromise && !_uploadDone
-      && findUnsafeCopyImageRefs(sourceArtifact, _copyRequiresWechatImageTransfer).length > 0) {
+    const unsafeCopyRefs = findUnsafeCopyImageRefs(html, requiresWechatTransfer);
+    if (unsafeCopyRefs.length > 0) {
       _lastCopiedHtml = '';
-      showError('图片仍在准备，请等状态条显示准备完成后再复制 HTML。');
-      return false;
+      const waiting = !!(_uploadPromise && !_uploadDone);
+      const message = waiting
+        ? '图片仍在准备，请稍后再复制'
+        : '仍有未转存的本地或临时图片，请先重试上传';
+      logConv(waiting ? 'warn' : 'error', waiting
+        ? '图片仍在准备，已阻止复制缺图产物'
+        : '仍有未转存的本地或临时图片，已阻止复制', {
+        count: unsafeCopyRefs.length,
+        first: unsafeCopyRefs[0].slice(0, 80),
+        edited: true,
+        reprintMode,
+      });
+      if (!reprintMode) {
+        flashCopyFeedback(
+          waiting ? 'pending' : 'danger',
+          waiting ? '图片准备中' : '图片需重试',
+          copyAction,
+          waiting ? { until: _uploadPromise } : { ms: 1600 },
+        );
+      }
+      return { ok: false, blocked: true, reason: waiting ? 'preparing_images' : 'unsafe_image_refs', message };
     }
 
-    const config = (window._activeConfig && window._activeConfig.config) || {};
-    const themeCSS = await themeCSSForCopy();
-    if (!themeCSS || copyAction.stale()) return false;
-    const currentArtifact = _articleCopy + '\n' + (isFooterEnabledForCurrentArticle() ? _footerCopy : '');
-    if (copyArtifactFingerprint(currentArtifact) !== artifactHash) {
-      _lastCopiedHtml = '';
-      showError('排版内容刚刚更新，请再次点击复制 HTML。');
-      return false;
+    if (!reprintMode) {
+      const config = (window._activeConfig && window._activeConfig.config) || {};
+      const themeCSS = await themeCSSForCopy();
+      if (copyAction.stale()) return { ok: false, blocked: true, reason: 'stale', message: '' };
+      if (!themeCSS) {
+        clearCopyFlashToIdle(copyAction);
+        return { ok: false, blocked: true, reason: 'style_unavailable', message: '排版样式未就绪，请重试' };
+      }
+      html = withPasteTail(inlineCopyHtml(html, themeCSS, config));
     }
 
-    const html = inlineCopyHtml(sourceArtifact, themeCSS, config);
-    const ok = await copyText(html);
-    if (copyAction.stale()) return false;
+    const written = await writeRichClipboard(copyAction, html, plainText);
+    if (written.stale || copyAction.stale()) return { ok: false, blocked: true, reason: 'stale', message: '' };
+    const { ok, method } = written;
+
     _lastCopiedHtml = ok ? html : '';
-    logConv(ok ? 'info' : 'error', ok ? 'HTML 源码复制完成' : 'HTML 源码复制失败', {
+    const imgCount = (html.match(/<img[\s>]/gi) || []).length;
+    logConv(ok ? 'info' : 'error', ok ? '编辑正文复制完成' : '编辑正文复制失败', {
+      method,
       htmlSize: (html.length / 1024).toFixed(1) + 'KB',
+      textChars: plainText.length,
+      imgCount,
+      edited: true,
+      reprintMode,
       channel: (template && template.id) || 'unknown',
-      ruleRevision: (window._activeConfig && (window._activeConfig.revision || window._activeConfig.version)) || undefined,
-      artifactHash,
     });
-    if (ok) setCopyFeedback('success', '已复制 HTML');
-    else setCopyFeedback('danger', '复制失败');
-    return ok;
+    if (reprintMode) restoreCopyFlashIfNeeded(copyAction);
+    else clearCopyFlashToIdle(copyAction);
+    return {
+      ok,
+      blocked: false,
+      reason: ok ? 'copied' : 'clipboard_failed',
+      message: ok ? '' : '复制失败，请重试',
+    };
   }
 
-  // 复制进行中页面不许离开、不许清空（hasUnsavedWork 读 copying）。
+  // 复制进行中页面不许离开、不许清空（hasUnsavedWork 读 copying）；并发连点按计数收口。
   function trackCopying(run) {
+    _copyingCount += 1;
     setChrome({ copying: true });
     try {
-      return Promise.resolve(run()).finally(() => setChrome({ copying: false }));
+      return Promise.resolve(run()).finally(() => {
+        _copyingCount = Math.max(0, _copyingCount - 1);
+        if (_copyingCount === 0) setChrome({ copying: false });
+      });
     } catch (error) {
-      setChrome({ copying: false });
+      _copyingCount = Math.max(0, _copyingCount - 1);
+      if (_copyingCount === 0) setChrome({ copying: false });
       throw error;
     }
   }
   const copyContent = () => trackCopying(copyContentNow);
+  const copyEditedContent = (source, options) => trackCopying(() => copyEditedContentNow(source, options));
   const copyHTMLSource = () => trackCopying(copyHTMLSourceNow);
 
   function hasUnsavedWork() {
@@ -2153,6 +2762,7 @@ export function initApp(initialTemplate, host) {
     _moreArticlesCopyJob = null;
     resetRetryUploadUI();
     _copyArtifactUnavailableReason = '';
+    _uploadedImageMap = new Map();
     _articleBodyOnly = false;
     _articleSession = null;
     window._articleMeta = {};
@@ -2194,6 +2804,7 @@ export function initApp(initialTemplate, host) {
         article_body_only: _articleBodyOnly,
         copy_requires_wechat_image_transfer: _copyRequiresWechatImageTransfer,
         failed_srcs: _failedSrcs ? _failedSrcs.slice() : [],
+        ...(copiesToFoodTalksCms() ? { uploaded_image_map: Object.fromEntries(_uploadedImageMap) } : {}),
         upload_done: _uploadDone,
         last_render_input: clonePlain(_lastRenderInput),
         article_session: clonePlain(_articleSession),
@@ -2257,8 +2868,10 @@ export function initApp(initialTemplate, host) {
     _isRepost = !!cs.is_repost;
     _sourceIsDocx = !!cs.source_is_docx;
     _articleBodyOnly = !!cs.article_body_only || !!dom.article_text_preview;
-    _copyRequiresWechatImageTransfer = !!cs.copy_requires_wechat_image_transfer;
+    _copyRequiresWechatImageTransfer = !!cs.copy_requires_wechat_image_transfer || (copiesToFoodTalksCms() && !!template.transferMmbiz);
     _failedSrcs = cs.failed_srcs || [];
+    _uploadedImageMap = new Map();
+    if (copiesToFoodTalksCms()) mergeUploadedImageMap(cs.uploaded_image_map);
     _uploadDone = !!cs.upload_done;
     _uploadPromise = null;
     _moreArticlesCopyJob = null;
@@ -2280,6 +2893,9 @@ export function initApp(initialTemplate, host) {
       };
     }
     if (_articleSession) {
+      if (Object.prototype.hasOwnProperty.call(_articleSession, 'uploadedImageMap')) {
+        delete _articleSession.uploadedImageMap;
+      }
       const restoredId = Number(_articleSession.articleId || (_articleSession.input && _articleSession.input.articleId) || 0) || ++_articleSeq;
       if (restoredId > _articleSeq) _articleSeq = restoredId;
       _articleSession.articleId = restoredId;
@@ -2317,8 +2933,41 @@ export function initApp(initialTemplate, host) {
     }
     if (_copyArtifactUnavailableReason) showError(_copyArtifactUnavailableReason);
     // 草稿是别的模板排的（例如另一个标签页把载体切成了贴图）：按现在的模板从原文重排，预览、复制与载体一致。
-    if (_articleSession && _articleSession.templateId && _articleSession.templateId !== template.id) {
+    const needsTemplateRerender = !!(_articleSession && _articleSession.templateId && _articleSession.templateId !== template.id);
+    if (needsTemplateRerender) {
       Promise.resolve(_engineRerender()).catch(err => console.error('[engine] restore rerender failed:', err));
+    } else if (!_copyArtifactUnavailableReason && !_articleBodyOnly && dom.preview_visible) {
+      const includeFooter = isFooterEnabledForCurrentArticle();
+      const currentCopyHtml = _articleCopy + '\n' + (includeFooter ? _footerCopy : '');
+      const transferMmbiz = _copyRequiresWechatImageTransfer || !!template.transferMmbiz;
+      const skipUpload = !transferMmbiz && !!window._skipUpload && _sourceIsDocx;
+      const pendingWechat = transferMmbiz ? findWechatImageSrcs(currentCopyHtml) : [];
+      const pendingUnsafe = findUnsafeCopyImageRefs(currentCopyHtml, transferMmbiz);
+      const hasPendingData = !skipUpload && /<img\b[^>]*\bsrc=(["'])data:image\//i.test(currentCopyHtml);
+      const hasPendingUpload = pendingWechat.length > 0 || pendingUnsafe.length > 0 || hasPendingData;
+
+      if (!_uploadDone) {
+        if (hasPendingUpload) {
+          if (_failedSrcs.length > 0) markFailedImages(_failedSrcs);
+          startBackgroundImagePreparation({ stableStats: settledSidebarStatus(dom.stats_text || '') });
+        } else {
+          _uploadDone = true;
+          markFailedImages([]);
+          resetRetryUploadUI();
+        }
+      } else {
+        const missingRefs = transferMmbiz
+          ? Array.from(new Set([..._failedSrcs, ...pendingWechat, ...pendingUnsafe]))
+          : _failedSrcs;
+        reconcileFailedImageRefs(missingRefs);
+        if (_failedSrcs.length > 0) {
+          markFailedImages(_failedSrcs);
+          setChrome({ retry: { visible: true, busy: false } });
+        } else {
+          markFailedImages([]);
+          resetRetryUploadUI();
+        }
+      }
     }
     return true;
   }
@@ -2350,6 +2999,8 @@ export function initApp(initialTemplate, host) {
     getArticleImageSrcs: () => getArticleImageSrcs(),
     // 复制、重试、清空
     copyContent,
+    copyEditedContent,
+    syncFailedImageMarks: () => markFailedImages(_failedSrcs),
     copyHTMLSource,
     retryUpload,
     clearArticle,

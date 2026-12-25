@@ -77,16 +77,17 @@ export function EditorPage({ channel, active }: { channel: 'mp' | 'ft'; active: 
   const publish = useSitePublish({ channel, user, ctl, state, contentRef, scrollRef, toast })
 
   // FoodTalks 编辑器走引擎原生复制成功时（手动模式未原地改字 / 无发稿权限单键复制），弹出带后台入口的顶部提示条。
+  // 严格要求 copyAt 单调递增才弹窗，防止拦截闪屏 1.6 秒还原旧时间戳时误弹假「已复制正文」。
   const copyAt = state.chrome?.copy?.at ?? 0
   const copyTone = state.chrome?.copy?.tone
   const copyLabel = state.chrome?.copy?.label ?? ''
   const lastCopyAtRef = useRef(copyAt)
   useEffect(() => {
     if (channel !== 'ft' || !active) {
-      lastCopyAtRef.current = copyAt
+      if (copyAt > lastCopyAtRef.current) lastCopyAtRef.current = copyAt
       return
     }
-    if (copyAt > 0 && copyAt !== lastCopyAtRef.current) {
+    if (copyAt > lastCopyAtRef.current) {
       lastCopyAtRef.current = copyAt
       if (copyTone === 'success') showFoodTalksCopiedToast('已复制正文', 'success')
       else if (copyTone === 'warning') showFoodTalksCopiedToast(copyLabel || '已复制正文', 'warning')
