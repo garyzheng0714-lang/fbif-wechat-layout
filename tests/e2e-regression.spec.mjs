@@ -35,6 +35,7 @@ import {
   uploadFile,
 } from './e2e-editor.mjs';
 import { loginAsRuleAdmin } from './e2e-login.mjs';
+import { REGRESSION_ATTACHMENT_NAME } from './e2e-regression-reporter.mjs';
 
 const VISUAL_ENABLED = process.env.E2E_SKIP_VISUAL !== '1';
 const DOCX_PATH = path.resolve('tests/fixtures/tea-pyramid.docx');
@@ -55,7 +56,7 @@ const BREAKPOINTS = [
   { name: 'mobile-390', width: 390, height: 844 },
 ];
 
-const RESULTS = [];
+const TEST_RESULTS = new Map();
 
 function watchConsoleErrors(page) {
   const errors = [];
@@ -75,7 +76,9 @@ async function captureAndCheck(page, scenario, bp, { fullPage = true } = {}) {
   const result = { scenario, breakpoint: bp.name, screenshot: name, issues: [] };
   const overflow = await horizontalOverflow(page);
   if (overflow > 5) result.issues.push(`水平溢出: 多出 ${overflow}px`);
-  RESULTS.push(result);
+  const testId = test.info().testId;
+  if (!TEST_RESULTS.has(testId)) TEST_RESULTS.set(testId, []);
+  TEST_RESULTS.get(testId).push(result);
   return result;
 }
 
@@ -98,7 +101,8 @@ async function submitLink(page, url) {
   await importBox(page).press('ControlOrMeta+Enter');
 }
 
-test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
+// 每条用例都开独立的 newEditorContext(browser, bp) 且只读接口、不改规则库，可并行与分片。
+test.describe.parallel('FBIF 排版工具 — 全状态回归测试', () => {
   // ---- Scenario 1: 初始空状态 ----
   for (const bp of BREAKPOINTS) {
     test(`1-初始空状态 [${bp.name}]`, async ({ browser }) => {
@@ -874,8 +878,12 @@ test.describe.serial('FBIF 排版工具 — 全状态回归测试', () => {
   });
 });
 
-test.afterAll(async () => {
-  const reportPath = path.join(SCREENSHOT_DIR, 'regression-report.json');
-  fs.writeFileSync(reportPath, JSON.stringify(RESULTS, null, 2), 'utf-8');
-  console.log(`\n=== 测试报告已保存: ${reportPath} ===`);
+test.afterEach(async ({}, testInfo) => {
+  const items = TEST_RESULTS.get(testInfo.testId);
+  TEST_RESULTS.delete(testInfo.testId);
+  if (!items || items.length === 0) return;
+  await testInfo.attach(REGRESSION_ATTACHMENT_NAME, {
+    body: Buffer.from(JSON.stringify(items), 'utf8'),
+    contentType: 'application/json',
+  });
 });

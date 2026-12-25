@@ -2,7 +2,7 @@
 // 脚本里的绝对路径经 DEPLOY_TEST_ROOT 挪进来；假命令见 deploy-transaction-fakes.sh。每跑一步记下调用顺序、
 // 每次 reload / nginx -t 时线上各产物是哪一版、标准输出和错误、退出码；最后记整棵文件树。
 // 用法见 tests/deploy-transaction-run.test.mjs。
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -333,6 +333,37 @@ export function createSandbox(tools, { legacyMonitoring = false, history = 0, la
         stderr: normalize(result.stderr),
         calls: formatCalls(fs.readFileSync(LOG, 'utf8')),
       };
+    },
+    runAsync(action, { fail = [], releaseDir = RELEASE, publicTarget = PUBLIC } = {}) {
+      fs.writeFileSync(LOG, '');
+      for (const name of fs.readdirSync(H).filter(name => name.startsWith('fail'))) fs.rmSync(path.join(H, name));
+      if (fail.length) {
+        fs.writeFileSync(path.join(H, 'fail'),
+          fail.map(({ times, match, after = 0, signal = '' }) => `${times}\t${match}\t${after}\t${signal}\n`).join(''));
+      }
+      return new Promise((resolve, reject) => {
+        const child = spawn('/bin/bash', [
+          '-c', 'umask 022; exec /bin/bash "$@"', 'harness',
+          abs(`${RELEASE}/deploy-transaction.sh`), action, ROOT + releaseDir, ROOT + publicTarget, DEPLOY_ID,
+        ], {
+          cwd: H,
+          stdio: ['ignore', 'pipe', 'pipe'],
+          env: { PATH: `${path.join(H, 'bin')}:${tools.PATH}`, DEPLOY_TEST_ROOT: ROOT, HOME: H, LANG: 'C', LC_ALL: 'C' },
+        });
+        let stdout = '';
+        let stderr = '';
+        child.stdout.on('data', chunk => { stdout += chunk; });
+        child.stderr.on('data', chunk => { stderr += chunk; });
+        child.on('error', reject);
+        child.on('close', code => {
+          resolve({
+            code,
+            stdout: normalize(stdout),
+            stderr: normalize(stderr),
+            calls: formatCalls(fs.readFileSync(LOG, 'utf8')),
+          });
+        });
+      });
     },
     tree() {
       const lines = [];
