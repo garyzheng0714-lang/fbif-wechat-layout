@@ -203,7 +203,8 @@ func TestContribFlashEditBlockAndRevise(t *testing.T) {
 		return editRisk(riskcheck.LevelBlock), nil
 	}
 	e.call("POST", "edit", true, e.request("需再核对"), 200)
-	j, _ := e.p.store.byID(e.job.ID)
+	// 保存后还会异步更新原卡并写回指纹，等它结束再继续改稿或释放临时目录。
+	j := waitContribStage(t, e.p, e.job.ID, contribStageAwaitingReview)
 	if _, err := e.p.approveWithName(j.ID, j.Version, j.CardBatch, "a", "编辑"); err == nil {
 		t.Fatal("命中阻断风险的改稿不能发布")
 	}
@@ -217,6 +218,7 @@ func TestContribFlashEditBlockAndRevise(t *testing.T) {
 	e.call("POST", "edit", true, e.request("已核对"), 503)
 	e.p.site = site
 	e.call("POST", "edit", true, e.request("已核对"), 200)
+	waitContribStage(t, e.p, e.job.ID, contribStageAwaitingReview)
 	view := e.call("GET", "edit", true, nil, 200)
 	h := view["history"].([]any)
 	if len(h) != 2 || h[0].(map[string]any)["title"] != "需再核对" || h[1].(map[string]any)["title"] != "已核对" || view["title"] != "已核对" {
