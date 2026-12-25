@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -151,6 +152,7 @@ func (a directArticle) provenance() *articleProvenance {
 // Byline 是发布者填的结构化作者署名（meta author / var author，没署名就是空）；CoverURL/Digest 是公众号
 // 原封面（msg_cdn_url / og:image）与摘要（msg_desc），网站发布直接沿用（2026-10-07 用户裁定）。
 type directArticle struct {
+	articlePage                                                                  bool // 仅供群内发稿校验，不进转换结果
 	Title, SourceName, Byline, CanonicalURL, OriginalSourceURL, CoverURL, Digest string
 	Blocks                                                                       []Block
 	DeclaredOriginal                                                             bool   // 公众号标了「原创」
@@ -185,7 +187,8 @@ func fetchDirectBlocksWithOptions(url string, opts articleBlockOptions) (directA
 			return directArticle{}, page.Stub
 		}
 		if len(page.Blocks) > 0 {
-			return directArticle{Title: page.Title, Blocks: page.Blocks, SourceName: page.SourceName, Byline: page.Byline,
+			_, verifiedURL := groupArticleURL(finalURL)
+			return directArticle{Title: page.Title, Blocks: page.Blocks, SourceName: page.SourceName, Byline: page.Byline, articlePage: verifiedURL && page.ArticlePage(),
 				CanonicalURL: page.CanonicalURL(url, finalURL), OriginalSourceURL: page.OriginalSourceURL(), CoverURL: page.CoverURL,
 				Digest: page.Digest, DeclaredOriginal: page.DeclaredOriginal, RepostedFrom: page.RepostedFrom}, nil
 		}
@@ -206,6 +209,45 @@ const (
 	desktopArticleUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 	wechatArticleUserAgent  = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 MicroMessenger/8.0.49"
 )
+
+var (
+	groupArticlePart   = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	groupArticleBiz    = regexp.MustCompile(`^[A-Za-z0-9_+/=-]+$`)
+	groupArticleNumber = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
+)
+
+// 群消息要展示为卡片链接。只保留本篇标识和微信签名，不把分享人的跟踪参数带进卡和任务。
+func groupArticleURL(raw string) (string, bool) {
+	key, err := normalizeSiteSourceKey(raw)
+	if err != nil {
+		return "", false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.RawPath != "" || !strings.EqualFold(u.Host, "mp.weixin.qq.com") {
+		return "", false
+	}
+	canonical := strings.TrimPrefix(key, "site:")
+	if publishSourceKeyIsShort(key) {
+		return canonical, groupArticlePart.MatchString(strings.TrimPrefix(canonical, "https://mp.weixin.qq.com/s/"))
+	}
+	q, err := url.ParseQuery(u.RawQuery)
+	if err != nil || len(q["__biz"]) != 1 || len(q["mid"]) != 1 || len(q["idx"]) != 1 ||
+		!groupArticleBiz.MatchString(q.Get("__biz")) || !groupArticleNumber.MatchString(q.Get("mid")) || !groupArticleNumber.MatchString(q.Get("idx")) {
+		return "", false
+	}
+	for k := range q {
+		switch k {
+		case "__biz", "mid", "idx":
+		case "sn", "chksm":
+			if len(q[k]) != 1 || !groupArticlePart.MatchString(q.Get(k)) {
+				return "", false
+			}
+		default:
+			q.Del(k)
+		}
+	}
+	return "https://mp.weixin.qq.com/s?" + q.Encode(), true
+}
 
 func newArticleFetchRequest(ctx context.Context, rawURL string) (*http.Request, error) {
 	u, err := url.Parse(rawURL)

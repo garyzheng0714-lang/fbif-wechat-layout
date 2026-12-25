@@ -319,7 +319,8 @@ func defaultSubscribeFeedWechatArticle(ctx context.Context, sourceName, articleU
 }
 
 func (p *publishPipeline) recordPublishedRepost(ctx context.Context, job publishJob) {
-	if p == nil || p.repostSources == nil || !publishJobIsOwnAccountRepost(job) {
+	// 群里临时发的是单篇稿，不能累积为整个公众号的订阅意向。
+	if p == nil || job.Group != nil || p.repostSources == nil || !publishJobIsOwnAccountRepost(job) {
 		return
 	}
 	_, sourceName, _ := publishArticleProvenance(job)

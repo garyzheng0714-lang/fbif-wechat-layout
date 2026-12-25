@@ -48,6 +48,9 @@ func (p *flashPipeline) stepWrite(job flashJob) error {
 	if err != nil {
 		return fmt.Errorf(flashSourceErrorPrefix+"%w", err)
 	}
+	if job.Group != nil && !job.sameGroupSource(src) {
+		return p.skip(job.ID, flashSourceDoc{}, "", "资讯编号、原文链接或正文核对失败，没有写稿。", "")
+	}
 	eventID := ""
 	if src.Event != nil {
 		eventID = src.Event.ID
@@ -81,7 +84,7 @@ func (p *flashPipeline) stepWrite(job flashJob) error {
 	if result.Skip != "" || result.DuplicateOf != "" {
 		reason := result.Skip
 		if result.DuplicateOf != "" {
-			reason = "FoodTalks 网站已经发过同一件事"
+			reason = "FoodTalks 已经发过同一件事"
 		}
 		p.addUsage(job.ID, spent)
 		return p.skip(job.ID, src, eventID, reason, result.DuplicateOf)
@@ -261,24 +264,26 @@ func (p *flashPipeline) stepCheck(job flashJob) error {
 		j.Usage = addTokenUsage(j.Usage, spent)
 		j.Stage = flashStageAwaitingReview
 		j.clearFailure()
-		if enabled && grade.MachineReview == reviewBlock && j.PublishAfterCheck == "" {
+		if (enabled || j.Group != nil && evidence.first) && grade.MachineReview == reviewBlock && j.PublishAfterCheck == "" {
 			j.Stage = flashStageSkipped
 			j.SkipReason = grade.MachineReviewReason
 			j.DuplicateOf = evidence.duplicate.Link
+			return
+		}
+		if j.groupMayPublish(opsFlash, p.now()) && j.siteKey() == foodTalksSiteMain && flashApproveBlocked(*j, 1) == "" {
+			j.GroupApproved = true
+			j.startPublication(j.Group.Actor, now)
 			return
 		}
 		// 改好并发布：这一版查完能发就直接发（和点发布同一道关），不能发就留在待审核，卡上照常显示风险。
 		if operator := j.PublishAfterCheck; operator != "" {
 			j.PublishAfterCheck = ""
 			if flashApproveBlocked(*j, j.Version) == "" {
-				j.Stage = flashStagePublishing
-				j.ReviewedBy = operator
-				j.ReviewedAt = now
-				j.PublishIntentAt = now
+				j.startPublication(operator, now)
 			}
 		}
 	})
-	if err == nil && swapped && updated.Stage == flashStageSkipped && updated.CardMessageID != "" {
+	if err == nil && swapped && updated.Stage == flashStageSkipped && updated.CardMessageID != "" && updated.Group == nil {
 		p.refreshCard(updated)
 	}
 	if err == nil && !swapped {
@@ -342,12 +347,12 @@ func (p *flashPipeline) stepPublish(job flashJob) error {
 			return fmt.Errorf("发之前按标题查 FoodTalks 快讯：%w", err)
 		}
 		for _, f := range matchingFlashesSince(found, job.Draft.Title, job.PublishIntentAt) {
-			if job.ReviewedBy == publishAutoPublishActor {
+			if job.ReviewedBy == publishAutoPublishActor || job.Group != nil {
 				detail, err := site.GetFlash(ctx, f.ID)
 				if err != nil {
 					return err
 				}
-				if detail.ID != f.ID || siteBody(detail.Content) != siteBody(foodtalks.FlashHTML(job.publishedBody())) || !strings.Contains(detail.Content, flashAutoAINote) || detail.SourceURL != job.Draft.Source.URL {
+				if detail.ID != f.ID || !job.samePublishedFlash(detail) {
 					continue
 				}
 			}
@@ -356,9 +361,20 @@ func (p *flashPipeline) stepPublish(job flashJob) error {
 		}
 	}
 	if id == 0 {
+		if job.Group != nil && job.PublishAttempts > 0 {
+			// 已经发出过一次创建请求。读回仍认不出原稿就把结果交给人核对，不能再创建或让群里等一天。
+			_, _, err := p.store.UpdateIf(job.ID, func(cur flashJob) bool {
+				return cur.Stage == flashStagePublishing && cur.Version == job.Version && cur.publishOutcomeUnknown() && cur.PublishIntentAt == job.PublishIntentAt
+			}, func(j *flashJob) {
+				j.Stage, j.FailedStage, j.RetryAt = flashStageFailed, flashStagePublishing, ""
+				j.Error = "上次建快讯结果不明，未找到正文和来源都匹配的原稿，请核对，不会再次创建"
+				j.Retried = true
+			})
+			return err
+		}
 		match, err := p.catalog.matchOps(ctx, site, flashCandidate(job), job.ID, p.now(), true)
 		if err != nil {
-			if job.ReviewedBy == publishAutoPublishActor && job.PublishAttempts == 0 {
+			if (job.ReviewedBy == publishAutoPublishActor || job.GroupApproved) && job.PublishAttempts == 0 {
 				return p.holdFlash(job, "FoodTalks 查重没完成，请人工核实")
 			}
 			return fmt.Errorf("FoodTalks 查重没完成：%w", err)
@@ -370,7 +386,7 @@ func (p *flashPipeline) stepPublish(job flashJob) error {
 				j.machineReview = machineReview{reviewBlock, j.SkipReason}
 				j.DuplicateOf = match.Link
 			})
-			if err == nil {
+			if err == nil && updated.Group == nil {
 				p.refreshCard(updated)
 			}
 			return err
@@ -383,8 +399,14 @@ func (p *flashPipeline) stepPublish(job flashJob) error {
 				return p.holdFlash(job, reason)
 			}
 		}
+		if job.GroupApproved {
+			if reason := p.groupFlashReleaseProblem(job); reason != "" {
+				return p.holdFlash(job, reason)
+			}
+		}
 		_, claimed, err := p.store.UpdateIf(job.ID, func(cur flashJob) bool {
-			return cur.Stage == flashStagePublishing && cur.Version == job.Version && cur.ReviewedBy == job.ReviewedBy && cur.PublishIntentAt == job.PublishIntentAt && cur.PublishAttempts == job.PublishAttempts && cur.FlashID == 0
+			return cur.Stage == flashStagePublishing && cur.Version == job.Version && cur.ReviewedBy == job.ReviewedBy && cur.PublishIntentAt == job.PublishIntentAt && cur.PublishAttempts == job.PublishAttempts && cur.FlashID == 0 &&
+				cur.GroupApproved == job.GroupApproved && (!cur.GroupApproved || p.groupFlashReleaseProblem(cur) == "")
 		}, func(j *flashJob) { j.PublishAttempts++ })
 		if err != nil || !claimed {
 			return err
@@ -396,6 +418,9 @@ func (p *flashPipeline) stepPublish(job flashJob) error {
 			Publish:   true,
 		})
 		if err != nil {
+			if job.Group != nil {
+				return fmt.Errorf("FoodTalks 建快讯：%w（只核对原稿，不会再次创建）", err)
+			}
 			return fmt.Errorf("FoodTalks 建快讯：%w（%s）", err, flashCreateOutcome(err))
 		}
 		id = created
@@ -412,6 +437,9 @@ func (p *flashPipeline) stepPublish(job flashJob) error {
 	}
 	if got.ID != id {
 		return errors.New("快讯读回编号不符")
+	}
+	if job.Group != nil && !job.samePublishedFlash(got) {
+		return errors.New("快讯读回的正文或来源与提交稿不一致，请核对")
 	}
 	if !got.Live() {
 		return fmt.Errorf("FoodTalks 快讯 %d 读回不是公开状态（发布 %d、下架 %d）", id, got.PublishStatus, got.IsBanned)
@@ -430,23 +458,33 @@ func (p *flashPipeline) stepPublish(job flashJob) error {
 		return err
 	}
 	log.Printf("flash: #%d 已发到 FoodTalks 快讯 %d", job.ID, id)
-	p.refreshCard(published)
+	if published.Group == nil {
+		p.refreshCard(published)
+	}
 	return nil
 }
 
 // publishedBody 不改卡上原稿。编辑把旧说明一起粘进正文，发送时也只保留一行。
-func (j flashJob) publishedBody() []string {
-	note := flashAINote
-	if j.ReviewedBy == publishAutoPublishActor {
-		note = flashAutoAINote
+func (j flashJob) generatedNote() string {
+	if j.ReviewedBy == publishAutoPublishActor || j.GroupApproved {
+		return flashAutoAINote
 	}
+	return flashAINote
+}
+
+func (j flashJob) samePublishedFlash(f foodtalks.Flash) bool {
+	return siteBody(f.Content) == siteBody(foodtalks.FlashHTML(j.publishedBody())) &&
+		strings.Contains(f.Content, j.generatedNote()) && f.SourceURL == j.Draft.Source.URL
+}
+
+func (j flashJob) publishedBody() []string {
 	body := make([]string, 0, len(j.Draft.Body)+1)
 	for _, paragraph := range j.Draft.Body {
 		if s := strings.TrimSpace(paragraph); s != flashAINote && s != flashAutoAINote {
 			body = append(body, paragraph)
 		}
 	}
-	return append(body, note)
+	return append(body, j.generatedNote())
 }
 
 // flashCreateOutcome 建快讯失败时说清楚建没建上：网络断在中间的不知道，下次先找再建。

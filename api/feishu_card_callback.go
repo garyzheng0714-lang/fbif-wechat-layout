@@ -86,7 +86,8 @@ type feishuCardCallbackPayload struct {
 			FormValue map[string]any  `json:"form_value"`
 		} `json:"action"`
 		Context struct {
-			OpenChatID string `json:"open_chat_id"`
+			OpenChatID    string `json:"open_chat_id"`
+			OpenMessageID string `json:"open_message_id"`
 		} `json:"context"`
 	} `json:"event"`
 }

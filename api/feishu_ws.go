@@ -1,10 +1,10 @@
 package main
 
-// feishu_ws.go — 飞书卡片回调·长连接（WebSocket）模式（2026-07-10 升级）。
+// feishu_ws.go — 飞书卡片回调与运营群消息的长连接（WebSocket）模式（2026-07-10 升级）。
 //
 // FEISHU_CALLBACK_MODE 明确选择 websocket/webhook，两个入口不再同时开放。
 //
-// 与 Webhook 的差异只有传输层：
+// 卡片回调与 Webhook 共享处理逻辑，群内发稿只接收经过长连接认证的消息。
 //   - 鉴权：长连接由官方 SDK 建连时用 app_id/app_secret 内置鉴权，
 //     无需 FEISHU_VERIFICATION_TOKEN（那是 Webhook 验证请求来源用的）。
 //   - 断线重连：SDK 自带（WithAutoReconnect），进程内无需自己重试。
@@ -16,10 +16,17 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
+	"strings"
+	"time"
+
+	"fbif-wechat-layout/api/internal/feishu"
+	"fbif-wechat-layout/api/internal/groupintake"
 
 	"github.com/larksuite/oapi-sdk-go/v3/event/dispatcher"
 	"github.com/larksuite/oapi-sdk-go/v3/event/dispatcher/callback"
+	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
 	larkws "github.com/larksuite/oapi-sdk-go/v3/ws"
 )
 
@@ -39,6 +46,10 @@ func maybeStartFeishuWS(p *publishPipeline) {
 	// 长连接模式无需 verification token / encrypt key（SDK 建连鉴权），两参传空。
 	handler := dispatcher.NewEventDispatcher("", "").
 		OnP2CardActionTrigger(feishuWSCardActionHandler(p))
+	if p.group != nil {
+		handler.OnP2MessageReceiveV1(p.group.receive)
+		p.group.recover()
+	}
 	cli := larkws.NewClient(app.AppID, app.AppSecret,
 		larkws.WithEventHandler(handler),
 		larkws.WithAutoReconnect(true),
@@ -105,6 +116,7 @@ func cardEventFromWS(event *callback.CardActionTriggerEvent) cardEvent {
 	}
 	if evtCtx := event.Event.Context; evtCtx != nil {
 		ev.chat = evtCtx.OpenChatID
+		ev.messageID = evtCtx.OpenMessageID
 	}
 	if action := event.Event.Action; action != nil {
 		ev.name, ev.form = action.Name, action.FormValue
@@ -115,4 +127,184 @@ func cardEventFromWS(event *callback.CardActionTriggerEvent) cardEvent {
 		}
 	}
 	return ev
+}
+
+// 群里点名的稿单独记消息号。只有长连接的可信消息事件能生成指令，HTTP 交稿不能传这个标记。
+type groupPublisher struct {
+	p     *publishPipeline
+	inbox *groupintake.Inbox
+	bot   *feishuNotifier
+}
+
+func newGroupPublisher(p *publishPipeline, app feishuNotificationApp) *groupPublisher {
+	return &groupPublisher{p: p, inbox: groupintake.NewInbox(p.store.Path), bot: newFeishuNotifierForProfile(app, foodTalksAutoOpsChatID())}
+}
+
+func groupPublisherAllowed(chat, actor, kind string) bool {
+	if chat == "" || chat != foodTalksAutoOpsChatID() || !strings.HasPrefix(actor, "ou_") || !feishu.OpenIDSafe(actor) || publishWorkersPaused() {
+		return false
+	}
+	if kind == "" {
+		kind = opsFlash
+	}
+	return (kind == opsFlash || kind == opsReprint) && opsReviewAllowed(cardTarget{site: foodTalksSiteMain, sentTo: chat, line: kind}, actor, chat)
+}
+
+// 只有核对过的指令才写入收件记录。抓稿、写稿和回卡都在回调之外。
+func (g *groupPublisher) receive(ctx context.Context, event *larkim.P2MessageReceiveV1) error {
+	if publishWorkersPaused() || !groupintake.Candidate(event, g.bot.AppID, g.bot.receiveID) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	botID, err := g.bot.BotOpenID(ctx)
+	if err != nil {
+		return errors.New("无法核实被点名的机器人")
+	}
+	r, ok := groupintake.Parse(event, g.bot.AppID, g.bot.receiveID, botID, pipelineNow(g.p))
+	if !ok || !groupPublisherAllowed(r.ChatID, r.Sender, r.Kind) {
+		return nil
+	}
+	if r.URL, ok = groupArticleURL(r.URL); !ok && r.Problem == "" {
+		r.Problem = "目前只支持微信公众号文章，请复制完整的原文链接。"
+	}
+	if r.Problem != "" {
+		r.URL, r.Kind, r.Actor = "", "", ""
+	}
+	accepted, err := g.inbox.Accept(r)
+	if err != nil {
+		return errors.New("未能保存群发稿指令")
+	}
+	if accepted {
+		g.start(r)
+	}
+	return nil
+}
+
+func groupChoiceAllowed(ev cardEvent, target cardTarget) bool {
+	return groupPublisherAllowed(ev.chat, ev.actor, target.line)
+}
+
+func (p *publishPipeline) chooseGroupPublication(ev cardEvent, may cardPermission) (reviewCardOutcome, bool) {
+	var v struct {
+		Message string `json:"message"`
+		Kind    string `json:"kind"`
+	}
+	if p.group == nil || may == nil || json.Unmarshal(ev.value, &v) != nil || !may(ev, cardTarget{line: v.Kind}) {
+		return reviewCardOutcome{toastType: "error", toastContent: "请由有发布权限的同事在原运营群操作"}, true
+	}
+	r, ok, err := p.group.inbox.Choose(v.Message, ev.messageID, ev.chat, ev.actor, v.Kind, pipelineNow(p))
+	if err != nil {
+		return reviewCardOutcome{toastType: "error", toastContent: "未能保存选择，请重试"}, true
+	}
+	if !ok {
+		return reviewCardOutcome{toastType: "info", toastContent: "这张卡已经处理或已过期"}, true
+	}
+	p.group.start(r)
+	return reviewCardOutcome{toastType: "info", toastContent: "已收到，检查通过后直接发布"}, true
+}
+
+func (g *groupPublisher) recover() {
+	work, err := g.inbox.Pending()
+	if err != nil {
+		log.Printf("publish: 读取群发稿记录失败：%v", err)
+		return
+	}
+	for _, w := range work {
+		if w.Reply != nil {
+			g.sendReply(w.Request, *w.Reply)
+		} else {
+			g.start(w.Request)
+		}
+	}
+}
+
+func (g *groupPublisher) start(r groupintake.Request) {
+	g.p.spawn(func() {
+		if err := g.handle(r); err != nil {
+			log.Printf("publish: 群发稿处理未完成：%v", err)
+		}
+	})
+}
+
+func (g *groupPublisher) active(r groupintake.Request) bool {
+	return !publishWorkersPaused() && r.AppID == g.bot.AppID && r.ChatID == g.bot.receiveID && r.ChatID == foodTalksAutoOpsChatID()
+}
+
+func (g *groupPublisher) handle(r groupintake.Request) error {
+	if !g.active(r) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	var card map[string]any
+	choosing := false
+	switch {
+	case r.Problem != "":
+		card = groupintake.Notice("没有提交", r.Problem, "")
+	case !withinAutoPublishAge(r.SentAt, pipelineNow(g.p)):
+		card = groupintake.Notice("指令已过期", "需要发布时请重新发送链接。", "")
+	case r.Kind == "":
+		choosing = true
+		card = groupintake.Choice(r)
+	case !groupPublisherAllowed(r.ChatID, r.Actor, r.Kind):
+		card = groupintake.Notice("没有提交", "请由有发布权限的同事在运营群重新发送。", "")
+	default:
+		// 选择卡和结果卡必须由同一个应用维护。
+		app, err := g.p.opsChatCards(r.ChatID).appID()
+		if err != nil || app != g.bot.AppID {
+			card = groupintake.Notice("没有提交", "运营群审核应用和收稿机器人不一致，请联系管理员。", "")
+		} else if r.Kind == groupintake.Flash {
+			card = g.p.submitGroupFlash(ctx, r)
+		} else if r.Kind == groupintake.Reprint {
+			card = g.p.submitGroupReprint(ctx, r)
+		} else {
+			return errors.New("未识别群发稿类型")
+		}
+	}
+	if card == nil {
+		return g.inbox.Complete(r, "")
+	}
+	return g.deliver(r, groupintake.Reply{Card: card, Choosing: choosing})
+}
+
+func (g *groupPublisher) sendReply(r groupintake.Request, reply groupintake.Reply) {
+	g.p.spawn(func() {
+		if err := g.deliver(r, reply); err != nil {
+			log.Printf("publish: 群发稿回卡未完成：%v", err)
+		}
+	})
+}
+
+func (g *groupPublisher) deliver(r groupintake.Request, reply groupintake.Reply) error {
+	if !g.active(r) {
+		return nil
+	}
+	if reply.Choosing && !withinAutoPublishAge(r.SentAt, pipelineNow(g.p)) {
+		return g.inbox.Complete(r, "")
+	}
+	reply.Attempts++
+	if ok, err := g.inbox.BeginReply(r, reply); err != nil || !ok {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var msg string
+	var err error
+	if r.ChoiceCard != "" {
+		err = g.bot.updateCard(ctx, r.ChoiceCard, reply.Card)
+	} else {
+		msg, err = g.bot.sendCardWithUUID(ctx, reply.Card, r.UUID())
+	}
+	if err != nil {
+		if cardDeliveryState(err, reply.Attempts) == publishNotificationStatePending && g.p.retryNotification != nil {
+			g.p.retryNotification(publishNotificationRetryDelay(reply.Attempts), func() { g.sendReply(r, reply) })
+			return nil
+		}
+		return errors.Join(err, g.inbox.Complete(r, ""))
+	}
+	if !reply.Choosing {
+		msg = ""
+	}
+	return g.inbox.Complete(r, msg)
 }

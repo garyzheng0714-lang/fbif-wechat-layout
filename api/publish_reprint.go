@@ -12,10 +12,53 @@ import (
 	"time"
 
 	"fbif-wechat-layout/api/internal/feishu"
+	"fbif-wechat-layout/api/internal/groupintake"
 	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 const publishFlowAutoReprint = "auto_reprint"
+
+var errGroupNotArticle = errors.New("请发公众号文章原文链接，贴图、视频和未识别的页面不能发稿。")
+
+func (p *publishPipeline) notifyGroupClosure(j publishJob) {
+	if j.Group != nil && j.ReviewedAt == "" && j.NotificationState == publishNotificationStatePending &&
+		(j.Stage == publishStageRejected || j.Stage == publishStageSupersededDuplicate || j.Stage == publishStageFailed) {
+		p.schedulePublishNotification(j.ID)
+	}
+}
+
+// 群指令只能给自己新建的转载任务授权。同一链接已有审核稿时只告知现状，不接手旧稿。
+func (p *publishPipeline) submitGroupReprint(ctx context.Context, r groupintake.Request) map[string]any {
+	j, created, err := p.submitSiteURL(ctx, r.URL, sitePublishRulePackID, "ordinary_confirmed", "wechat-page", "", publishFlowAutoReprint, &r.Origin)
+	switch {
+	case errors.Is(err, errGroupNotArticle):
+		return groupintake.Notice("没有提交", err.Error(), "")
+	case errors.Is(err, errPublishFlowConflict):
+		return groupintake.Notice("已有稿件", "这篇原文已经交稿，请查看原来的任务。", "")
+	case err != nil:
+		return groupintake.Notice("文章没有提交", "无法核对公众号原文，请检查链接能否打开。", "")
+	case created || j.Group != nil && j.Group.MessageID == r.MessageID:
+		return nil
+	case j.Stage == publishStagePublished:
+		return groupintake.Notice("文章已发布", j.Title, j.ArticleURL)
+	case j.Stage == publishStageAwaitingReview:
+		return groupintake.Notice("文章已在审核中", "请在原审核卡上处理，没有重复提交。", reprintEditorURL(j.ID))
+	case j.Stage == publishStageSupersededDuplicate:
+		return groupintake.Notice("已有重复稿件", j.Title, j.duplicateLink())
+	default:
+		return groupintake.Notice("文章已受理", "同一篇文章不会重复提交，请查看原任务。", "")
+	}
+}
+
+func (j publishJob) duplicateLink() string {
+	if j.SiteDuplicateNewsID > 0 {
+		return fmt.Sprintf("%s/news/%d", publishJobFrontURL(j), j.SiteDuplicateNewsID)
+	}
+	if j.CrossDuplicate != nil {
+		return j.CrossDuplicate.Link
+	}
+	return ""
+}
 
 // normalizePublishFlow 机器入口的 flow 只认空和 auto_reprint，别的 400：调用方写错了要马上知道，
 // 不能悄悄按普通稿发到正式站。
@@ -31,13 +74,13 @@ func normalizePublishFlow(raw string) (string, error) {
 
 // seedIntake 建单那一刻按本站开关记下要不要自动接手，之后改开关不影响已建的单。
 func (r *reprintOps) seedIntake(j *publishJob) {
-	j.AutoIntake = r.policy().enabled
+	j.AutoIntake = j.Group == nil && r.policy().enabled
 }
 
 // onRecover 自动接手的转载在审核前、或系统批准后公开途中重启：记下补跑过（抽查清单要列出来）。
 // 记不上就这次先不推进这篇。
 func (*reprintOps) onRecover(p *publishPipeline, job publishJob) bool {
-	if !job.AutoIntake || job.Retried ||
+	if (!job.AutoIntake && job.Group == nil) || job.Retried ||
 		!((job.ReviewEnteredAt == "" && job.MachineReview == "") || job.Stage == publishStagePublicizing && job.ReviewedBy == publishAutoPublishActor) {
 		return true
 	}
@@ -51,6 +94,15 @@ func (*reprintOps) onRecover(p *publishPipeline, job publishJob) bool {
 // recordOps 自动转载的运营账，每次改任务写盘前记：重试过；系统批准的发出去了；
 // 人点下线（24 小时内两篇自动稿被下线就暂停这条线）。
 func (*reprintOps) recordOps(jobs []publishJob, j *publishJob, was publishJob) {
+	if j.Group != nil && j.Stage != was.Stage && j.NotificationKind == "" && j.ReviewedAt == "" {
+		// 未到待审就结束的普通订阅稿静默关单，群里点名的稿要交代结果。
+		switch j.Stage {
+		case publishStageRejected, publishStageSupersededDuplicate:
+			enqueuePublishNotification(j, publishNotificationRejected)
+		case publishStageFailed:
+			enqueuePublishNotification(j, publishNotificationPublicizeFailed)
+		}
+	}
 	if j.StageRetries > 0 || j.Stage == publishStageFailed || was.Stage == publishStageFailed {
 		j.Retried = true
 	}
@@ -212,7 +264,7 @@ func (r *reprintOps) stageEvidence(ctx context.Context, p *publishPipeline, job 
 		}
 	}
 
-	reject := job.FoodTalksNewsID == 0 && (evidence.prohibited != "" || (evidence.duplicate.found() && !evidence.duplicate.Kind.needsReview()) || (job.AutoIntake && evidence.first && cfg.enabled && evidence.grade(pipelineNow(p)).MachineReview == reviewBlock))
+	reject := job.FoodTalksNewsID == 0 && (evidence.prohibited != "" || (evidence.duplicate.found() && !evidence.duplicate.Kind.needsReview()) || ((job.Group != nil || job.AutoIntake && cfg.enabled) && evidence.first && evidence.grade(pipelineNow(p)).MachineReview == reviewBlock))
 	return evidence, reject
 }
 
@@ -253,6 +305,9 @@ func (*reprintOps) onReject(j *publishJob, by, at, reason string) {
 // beforePublicize 系统批的第一次放出去前再查一遍能不能放（不能就退回审核）；公开前核验审核人实名。
 func (*reprintOps) beforePublicize(ctx context.Context, p *publishPipeline, job *publishJob) (bool, bool, error) {
 	systemRelease := job.ReviewedBy == publishAutoPublishActor && !job.AutoPublished
+	if job.GroupApproved && (!job.groupMayPublish(opsReprint, pipelineNow(p)) || job.Group.Actor != job.ReviewedBy) {
+		return false, true, p.returnReprint(*job, machineReview{reviewHold, "原群发稿授权已失效，请重新核对"}, nil)
+	}
 	if systemRelease {
 		if why := p.reprintReleaseProblem(*job); why != "" {
 			return systemRelease, true, p.returnReprint(*job, machineReview{reviewHold, why}, nil)
@@ -260,6 +315,9 @@ func (*reprintOps) beforePublicize(ctx context.Context, p *publishPipeline, job 
 	}
 	name, nameErr := p.reprintEditorName(ctx, *job)
 	if nameErr != nil {
+		if job.GroupApproved {
+			return false, true, p.returnReprint(*job, machineReview{reviewHold, "没有核实发稿人姓名，请在原群确认"}, nil)
+		}
 		return systemRelease, true, nameErr
 	}
 	job.ReviewedByName = name

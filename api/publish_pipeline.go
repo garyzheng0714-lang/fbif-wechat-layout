@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"fbif-wechat-layout/api/internal/foodtalks"
+	"fbif-wechat-layout/api/internal/groupintake"
 	"fbif-wechat-layout/api/internal/riskcheck"
 	"fbif-wechat-layout/api/internal/statuscallback"
 	"fbif-wechat-layout/api/internal/workerpool"
@@ -190,6 +191,7 @@ type publishPipeline struct {
 	externalWorkerPool *workerpool.Pool
 	// 快讯这条线（flash_pipeline.go）：没开（FLASH_ENABLED）时 nil，入口回 503。
 	flash        *flashPipeline
+	group        *groupPublisher
 	opsMembers   opsMemberCache
 	staleReviews staleReviewCleanup
 	reviewTable  reviewTableWorker
@@ -379,6 +381,9 @@ func newPublishPipeline(deps publishPipelineDeps) *publishPipeline {
 	connectSiteCatalog(p)
 	p.spotchecks = newSpotcheckWorker(p, intervals.spotcheck)
 	p.enableBoundedWorkers(4, 128)
+	if app, ok := defaultFeishuNotificationApp(); ok && foodTalksAutoOpsChatID() != "" {
+		p.group = newGroupPublisher(p, app)
+	}
 	return p
 }
 
@@ -439,6 +444,7 @@ func normalizeSiteSourceKey(rawURL string) (string, error) {
 // 转载声明超链接优先用它；CoverURL/Digest 是公众号原封面与摘要，网站直接沿用
 // （2026-10-07 用户裁定「与公众号保持一致」）。
 type publishFetchedArticle struct {
+	ArticlePage       bool
 	Title             string
 	SourceName        string
 	Byline            string
@@ -467,7 +473,7 @@ func fetchSiteArticleWithContext(ctx context.Context, rules *rulePresetStore, ar
 		return publishFetchedArticle{}, fmt.Errorf("序列化内容块失败: %w", err)
 	}
 	return publishFetchedArticle{
-		Title: direct.Title, SourceName: direct.SourceName, Byline: direct.Byline, CanonicalURL: direct.CanonicalURL,
+		Title: direct.Title, SourceName: direct.SourceName, Byline: direct.Byline, CanonicalURL: direct.CanonicalURL, ArticlePage: direct.articlePage,
 		OriginalSourceURL: direct.OriginalSourceURL, BlocksJSON: string(raw), CoverURL: direct.CoverURL, Digest: direct.Digest,
 		DeclaredOriginal: direct.DeclaredOriginal, RepostedFrom: direct.RepostedFrom,
 	}, nil
@@ -479,6 +485,10 @@ func fetchSiteArticleWithContext(ctx context.Context, rules *rulePresetStore, ar
 func (p *publishPipeline) submitWithRulePackAndMetadataContext(
 	ctx context.Context, sourceURL, rulePackID, classification, classifier, submittedOriginalURL, flow string,
 ) (publishJob, bool, error) {
+	return p.submitSiteURL(ctx, sourceURL, rulePackID, classification, classifier, submittedOriginalURL, flow, nil)
+}
+
+func (p *publishPipeline) submitSiteURL(ctx context.Context, sourceURL, rulePackID, classification, classifier, submittedOriginalURL, flow string, group *groupintake.Origin) (publishJob, bool, error) {
 	if publishWorkersPaused() {
 		return publishJob{}, false, errPublishWorkersPaused
 	}
@@ -496,11 +506,14 @@ func (p *publishPipeline) submitWithRulePackAndMetadataContext(
 	// /s/<slug> 只在单条分享链接内部稳定，两个不同 slug 仍可能指向同一篇文章。
 	// 因此短链必须先抓取页面并解析 __biz/mid/idx canonical identity，再原子建单；
 	// 绝不能先创建临时 job、事后把冲突输家打成 failed。
-	if publishSourceKeyIsShort(sourceKey) {
+	if publishSourceKeyIsShort(sourceKey) || group != nil {
 		fetched, fetchErr := p.fetch(ctx, sourceURL)
 		title, canonicalURL, fetchedOriginalURL, blocksJSON := fetched.Title, fetched.CanonicalURL, fetched.OriginalSourceURL, fetched.BlocksJSON
 		if fetchErr != nil {
 			return publishJob{}, false, fetchErr
+		}
+		if group != nil && (!fetched.ArticlePage || flow != publishFlowAutoReprint) {
+			return publishJob{}, false, errGroupNotArticle
 		}
 		canonicalKey, keyErr := normalizeSiteSourceKey(canonicalURL)
 		if keyErr != nil || publishSourceKeyIsShort(canonicalKey) {
@@ -509,6 +522,9 @@ func (p *publishPipeline) submitWithRulePackAndMetadataContext(
 			}
 			return publishJob{}, false, errors.New("短链未解析出 __biz/mid/idx 文章规范身份，请使用公众号文章完整链接")
 		}
+		if !publishSourceKeyIsShort(sourceKey) && canonicalKey != sourceKey {
+			return publishJob{}, false, errors.New("原文与发送的链接不一致")
+		}
 		title = strings.TrimSpace(title)
 		if title == "" || strings.TrimSpace(blocksJSON) == "" {
 			return publishJob{}, false, errors.New("短链解析结果缺少标题或正文内容块，未创建发布任务")
@@ -516,14 +532,20 @@ func (p *publishPipeline) submitWithRulePackAndMetadataContext(
 		seed := newPublishContentSeed(publishContentWebFetch, title, fetched.SourceName, fetched.Byline, blocksJSON, fetched.CoverURL)
 		job, created, createErr := p.store.createSeeded(canonicalKey, sourceURL, func(j *publishJob) {
 			j.Flow, j.FoodTalksSite = flow, foodTalksSiteMain
-			j.SourceAliases = []string{sourceKey}
+			if sourceKey != canonicalKey {
+				j.SourceAliases = []string{sourceKey}
+			}
 			j.RulePackID = rulePackID
 			j.Classification = classification
 			j.Classifier = classifier
 			applyPublishContentSeed(j, seed)
 			j.OriginalSourceURL = preferOriginalSourceURL(fetchedOriginalURL, submittedOriginalURL)
 			applyWechatSourceMeta(j, fetched)
+			j.Group = group
 			j.flow().seedIntake(j)
+			if group != nil {
+				j.ReviewDeliveryChatIDs = []string{group.ChatID}
+			}
 		})
 		if createErr != nil {
 			return publishJob{}, false, createErr

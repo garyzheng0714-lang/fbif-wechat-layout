@@ -313,6 +313,7 @@ type publishJobReview struct {
 
 // 两个提交按钮各自取值，不能把驳回框里的文字记成发布理由。
 type reviewNotes struct {
+	group    bool // 仅 stageReprint 初次检查通过时传入，不从 HTTP 或卡片参数读取
 	approval string
 	refusal  reviewRefusal
 }
@@ -353,6 +354,11 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 		versionMismatch := false
 		job, swapped, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 			currentVersion := publishReviewCardVersion(current)
+			if notes.group && (!reprintOpsLine.owns(current) || !current.groupMayPublish(opsReprint, pipelineNow(p)) ||
+				current.Group.Actor != reviewedBy || current.RiskLevel != riskcheck.LevelPass || current.ReviewedAt != "" ||
+				current.ContentVersion != 1 || expectedRiskVersion == "" || current.FoodTalksNewsID != 0 || force) {
+				return false
+			}
 			if expectedRiskVersion != "" && !feishucard.TokenMatches(expectedRiskVersion, currentVersion) {
 				versionMismatch = true
 				return false
@@ -376,6 +382,7 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 			j.ReviewedBy = reviewedBy
 			j.ReviewedAt = reviewedAt
 			j.ReviewAction = publishReviewApprove
+			j.GroupApproved = notes.group
 			j.flow().onApprove(j, reviewedBy, reviewedAt)
 			if notes.approval != "" && reprintOpsLine.owns(*j) && reviewedBy != publishAutoPublishActor {
 				j.History = append(j.History, opsAction{Action: publishReviewApprove, By: reviewedBy, At: reviewedAt, Reason: notes.approval})
@@ -409,7 +416,9 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 		}
 		// 回调/HTTP 请求只负责持久化 approve intent；不可逆 PUT 由后台推进器执行，
 		// 从而保证飞书 3 秒窗口内立即返回。PUT 结果不确定时进人工对账态。
-		p.spawn(func() { p.runJob(jobID) })
+		if !notes.group {
+			p.spawn(func() { p.runJob(jobID) })
+		}
 		return job, nil
 	case publishReviewReject:
 		return p.rejectWithRiskVersion(jobID, reviewedBy, "", expectedRiskVersion, notes.refusal)

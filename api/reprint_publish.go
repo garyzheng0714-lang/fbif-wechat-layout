@@ -18,6 +18,9 @@ func (p *publishPipeline) stageReprint(ctx context.Context, job publishJob, news
 	}, func(j *publishJob) {
 		j.ReprintNews = &news
 		j.ProofreadReminder = proof
+		if j.Group != nil && (reprintProofIncomplete(*j) || len(proof.Findings) > 0) {
+			evidence.problem = "校对有待核实的内容，请确认后再发"
+		}
 		j.flow().gradeAtEntry(j, evidence, pipelineNow(p))
 		j.Stage, j.FailedStage, j.Error = publishStageAwaitingReview, "", ""
 		p.enqueueReviewNotification(j)
@@ -27,6 +30,12 @@ func (p *publishPipeline) stageReprint(ctx context.Context, job publishJob, news
 	}
 	if !swapped {
 		return errPublishContentSuperseded
+	}
+	if updated.groupMayPublish(opsReprint, pipelineNow(p)) {
+		// 复用原有版本核对与审核落盘。仍在本次 worker 内，下一步才能写入 FoodTalks。
+		if _, approveErr := p.reviewWithRiskVersion(ctx, updated.ID, publishReviewApprove, updated.Group.Actor, publishReviewCardVersion(updated), reviewNotes{group: true}); approveErr == nil {
+			return nil
+		}
 	}
 	updated.flow().firstReviewCard(p, updated)
 	return nil

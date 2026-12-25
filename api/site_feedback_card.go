@@ -42,16 +42,16 @@ var (
 	}
 )
 
-// 选稿反馈与自动发布开关无关，点发布前后均可查看依据和提意见。
+// 群里临时点名的稿没有选稿记录。其余稿的选稿反馈与自动发布开关无关。
 func flashFeedbackVersion(j flashJob) string {
-	if j.retiredOps() || j.Version <= 0 || (j.Stage != flashStageAwaitingReview && j.Stage != flashStagePublished) {
+	if j.Group != nil || j.retiredOps() || j.Version <= 0 || (j.Stage != flashStageAwaitingReview && j.Stage != flashStagePublished) {
 		return ""
 	}
 	return strconv.Itoa(j.Version)
 }
 
 func reprintFeedbackVersion(j publishJob) string {
-	if !reprintOpsLine.owns(j) || j.retiredOps() || (j.Stage != publishStageAwaitingReview && j.Stage != publishStagePublished) {
+	if j.Group != nil || !reprintOpsLine.owns(j) || j.retiredOps() || (j.Stage != publishStageAwaitingReview && j.Stage != publishStagePublished) {
 		return ""
 	}
 	return publishReviewCardVersion(j)

@@ -41,6 +41,37 @@ type Client struct {
 	mu          sync.Mutex
 	Token       string
 	TokenExpire time.Time
+	botMu       sync.Mutex
+	botID       string
+}
+
+// BotOpenID 飞书把机器人身份放在顶层 bot 而不是 data。只缓存成功结果，不按昵称判断 @。
+func (c *Client) BotOpenID(ctx context.Context) (string, error) {
+	c.botMu.Lock()
+	defer c.botMu.Unlock()
+	if c.botID != "" {
+		return c.botID, nil
+	}
+	token, err := c.TenantAccessToken(ctx)
+	if err != nil {
+		return "", err
+	}
+	status, raw, err := c.roundTrip(ctx, c.HTTPClient, http.MethodGet, "/open-apis/bot/v3/info",
+		http.Header{"Authorization": {"Bearer " + token}}, nil, 0, OpWords("读取机器人身份"))
+	if err != nil {
+		return "", err
+	}
+	var out struct {
+		Code int `json:"code"`
+		Bot  struct {
+			ID string `json:"open_id"`
+		} `json:"bot"`
+	}
+	if status != http.StatusOK || json.Unmarshal(raw, &out) != nil || out.Code != 0 || !OpenIDSafe(out.Bot.ID) || !strings.HasPrefix(out.Bot.ID, "ou_") {
+		return "", fmt.Errorf("读取飞书机器人身份失败（HTTP %d，code %d）", status, out.Code)
+	}
+	c.botID = out.Bot.ID
+	return c.botID, nil
 }
 
 // NewClient 按应用凭证建客户端，timeout 是单次请求的总时限。

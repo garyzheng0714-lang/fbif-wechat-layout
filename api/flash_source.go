@@ -14,11 +14,68 @@ import (
 	"strings"
 	"time"
 
+	"fbif-wechat-layout/api/internal/groupintake"
 	"fbif-wechat-layout/api/internal/outbound"
 	"fbif-wechat-layout/api/internal/plaintext"
 )
 
 const flashSourcePath = "/api/internal/flash-source"
+
+// 群消息不含可信的正文或编号。先在资讯订阅认回这篇，之后和常规快讯一样按编号取事实。
+func (p *publishPipeline) submitGroupFlash(ctx context.Context, r groupintake.Request) map[string]any {
+	unavailable := func() map[string]any {
+		return groupintake.Notice("快讯没有提交", "暂时无法收录原文，请稍后重新发送链接。", "")
+	}
+	if p.flash == nil || p.flash.cards == nil || p.flash.cards.ChatID() != r.ChatID {
+		return groupintake.Notice("快讯没有提交", "当前群还没有配置快讯发布。", "")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	req, err := newFeedRequest(ctx, "/api/internal/flash-intake", map[string]string{"url": r.URL})
+	if err != nil {
+		return unavailable()
+	}
+	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		return unavailable()
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnprocessableEntity || resp.StatusCode == http.StatusBadRequest {
+		return groupintake.Notice("快讯没有提交", "没能核实公众号原文、发布号或发布时间，请检查链接是否完整，是否为图文文章。", "")
+	}
+	var source struct {
+		ID  string `json:"article_id"`
+		URL string `json:"url"`
+	}
+	raw, err := outbound.ReadBounded(resp.Body, 16<<10)
+	if resp.StatusCode != http.StatusOK || err != nil || json.Unmarshal(raw, &source) != nil || strings.TrimSpace(source.ID) == "" || len(source.ID) > 128 {
+		return unavailable()
+	}
+	requested, err := normalizeSiteSourceKey(r.URL)
+	resolved, linkErr := normalizeSiteSourceKey(source.URL)
+	if err != nil || linkErr != nil || requested != resolved && (!publishSourceKeyIsShort(requested) || publishSourceKeyIsShort(resolved)) {
+		return groupintake.Notice("快讯没有提交", "返回的原文与这条链接不一致，请核对原文。", "")
+	}
+	job, existing, err := p.flash.store.createWithGroup(source.ID, source.URL, "", &r.Origin)
+	switch {
+	case err != nil:
+		return unavailable()
+	case !existing:
+		p.flash.Kick(job.ID)
+		return nil
+	case job.Group != nil && job.Group.MessageID == r.MessageID:
+		return nil
+	case job.Stage == flashStagePublished:
+		return groupintake.Notice("快讯已发布", newFlashJobSummary(job).Title, job.FlashURL)
+	case job.Stage == flashStageAwaitingReview:
+		return groupintake.Notice("快讯已在审核中", "请在原审核卡上处理，没有重复提交。", "")
+	case job.Stage == flashStageSkipped:
+		return groupintake.Notice("快讯没有发布", job.SkipReason, job.DuplicateOf)
+	default:
+		return groupintake.Notice("已有快讯任务", "这篇原文已经交过，当前状态为"+flashStageLabel(job.Stage)+"。", "")
+	}
+}
 
 // errFlashSourceNotFound 资讯订阅库里没有这篇：重试也没用。
 var errFlashSourceNotFound = errors.New("资讯订阅库里没有这篇文章")

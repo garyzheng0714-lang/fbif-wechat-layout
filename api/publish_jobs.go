@@ -341,6 +341,10 @@ func (s *publishJobStore) createSeeded(sourceKey, sourceURL string, seed func(*p
 	for _, j := range doc.Jobs {
 		if publishJobHasSourceKey(j, job.FoodTalksSite, sourceKey) {
 			if reprintOpsLine.owns(j) != reprintOpsLine.owns(job) {
+				// 群里重复交来已公开的普通稿，只回公开标题和链接，不把原任务权限或回调带进另一条线。
+				if job.Group != nil && j.Stage == publishStagePublished && j.ArticleURL != "" {
+					return publishJob{Stage: j.Stage, Title: j.Title, ArticleURL: j.ArticleURL}, false, nil
+				}
 				return publishJob{}, false, errPublishFlowConflict
 			}
 			return j, false, nil

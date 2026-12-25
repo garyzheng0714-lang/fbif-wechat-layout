@@ -9,11 +9,14 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+
+	"fbif-wechat-layout/api/internal/groupintake"
 )
 
 // cardEvent 一次点击：谁、在哪个群、点的哪个按钮（value）、表单里填了什么。
 type cardEvent struct {
 	actor, chat string
+	messageID   string // 飞书回调上下文里的原卡编号，不能由按钮 value 指定
 	name        string // 表单提交按钮的名字
 	value       json.RawMessage
 	form        map[string]any
@@ -25,7 +28,8 @@ type cardEvent struct {
 func cardEventFromWebhook(payload feishuCardCallbackPayload) cardEvent {
 	return cardEvent{
 		actor: payload.Event.Operator.OpenID, chat: payload.Event.Context.OpenChatID,
-		name: payload.Event.Action.Name, value: payload.Event.Action.Value, form: payload.Event.Action.FormValue,
+		messageID: payload.Event.Context.OpenMessageID,
+		name:      payload.Event.Action.Name, value: payload.Event.Action.Value, form: payload.Event.Action.FormValue,
 		eventID: payload.Header.EventID, token: payload.Event.Token, createTime: payload.Header.CreateTime,
 	}
 }
@@ -104,6 +108,7 @@ func (p *publishPipeline) cardRoutes() []cardRoute {
 		{claims: actionIs(opsResumeAction), may: opsResumeAllowed, handle: p.resumeOps},
 		{claims: actionPrefix(flashCardActionPrefix), may: opsCardAllowed, handle: p.flash.cardAction, inPlace: true},
 		{claims: actionPrefix(contribCardActionPrefix), handle: refuseContribCardAction},
+		{claims: actionIs(groupintake.ChooseAction), may: groupChoiceAllowed, handle: p.chooseGroupPublication},
 	}
 }
 

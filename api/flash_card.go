@@ -92,6 +92,9 @@ func flashCardElements(job flashJob, state opsCardState, now time.Time, site, na
 		return append(elements, opsNote(retiredOpsMessage))
 	}
 	version := flashFeedbackVersion(job)
+	if job.Group != nil && job.Stage == flashStageSkipped {
+		elements = opsLinks(elements, feishucard.SafeURL(job.DuplicateOf), "查看已有稿件", source, "12px")
+	}
 	if job.Stage == flashStageAwaitingReview || job.Stage == flashStagePublished || job.Stage == flashStageFailed || published != "" {
 		var buttons []map[string]any
 		if job.Stage == flashStageAwaitingReview && job.Draft != nil {
@@ -274,7 +277,7 @@ func flashCardChecks(elements []any, job flashJob, layout opsLayout) []any {
 	if job.SpecNote != "" {
 		elements = append(elements, opsNote(job.SpecNote))
 	}
-	if job.AutoIntake && job.MachineReview == reviewHold {
+	if (job.AutoIntake || job.Group != nil) && job.MachineReview == reviewHold {
 		elements = append(elements, opsHoldNote(job.MachineReviewReason))
 	}
 	return layout.proofread(elements, true)

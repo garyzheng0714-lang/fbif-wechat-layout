@@ -497,6 +497,9 @@ func (p *publishPipeline) sendConfiguredReviewCardToTargets(ctx context.Context,
 			continue
 		}
 		messageID := reviewCardMessageID(job, chatID)
+		if messageID == "" && job.Group != nil && job.Group.ChatID == chatID {
+			messageID = job.Group.ChoiceCard
+		}
 		if messageID == "" {
 			for _, candidate := range batch {
 				if messageID = reviewCardMessageID(candidate, chatID); messageID != "" {

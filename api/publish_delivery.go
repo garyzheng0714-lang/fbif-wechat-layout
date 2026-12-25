@@ -321,7 +321,9 @@ func validatePublishDeliveryChatSelection(ids []string, chats []feishuChat) erro
 //
 // 运营稿用同一个审核应用，群换成网站自动运营群（foodTalksAutoOpsChatID），不进文章审核群；没配那个群就不发卡。
 func (p *publishPipeline) enqueueReviewNotification(job *publishJob) {
-	if p != nil && p.deliverySettings != nil {
+	if job.Group != nil {
+		job.ReviewDeliveryChatIDs = []string{job.Group.ChatID}
+	} else if p != nil && p.deliverySettings != nil {
 		if settings, err := p.deliverySettings.snapshot(); err == nil {
 			job.ReviewDeliveryAppID = settings.AppProfileID
 			job.ReviewDeliveryChatIDs = append([]string(nil), settings.ChatIDs...)
@@ -346,6 +348,21 @@ func (p *publishPipeline) enqueueReviewNotification(job *publishJob) {
 var errOpsNoReviewChat = errors.New("没配网站自动运营群（中台 " + foodTalksAutoOpsChatEnv + "），运营稿不发卡")
 
 func (p *publishPipeline) reviewDeliveryForJob(job publishJob) (publishDeliverySettings, []feishuNotificationApp, error) {
+	if origin := job.Group; origin != nil {
+		if !reprintOpsLine.owns(job) || origin.ChatID == "" || origin.ChatID != foodTalksAutoOpsChatID() {
+			return publishDeliverySettings{}, nil, errOpsNoReviewChat
+		}
+		apps, err := notificationAppsFromEnvironment()
+		if err != nil {
+			return publishDeliverySettings{}, nil, err
+		}
+		for _, app := range apps {
+			if app.AppID == origin.AppID {
+				return publishDeliverySettings{SchemaVersion: publishDeliverySchema, AppProfileID: app.ID, ChatIDs: []string{origin.ChatID}}, apps, nil
+			}
+		}
+		return publishDeliverySettings{}, nil, errors.New("原群发稿应用未配置")
+	}
 	// 运营稿只发网站自动运营群：任务上没记群就报错，绝不退回文章审核群。
 	if job.reviewedInOpsChat() && len(job.ReviewDeliveryChatIDs) == 0 {
 		return publishDeliverySettings{}, nil, errOpsNoReviewChat
@@ -405,6 +422,10 @@ func (p *publishPipeline) configuredReviewNotifier(settings publishDeliverySetti
 	if !ok {
 		return nil, fmt.Errorf("审核应用 %q 未配置凭证", settings.AppProfileID)
 	}
+	// 收指令和发结果是同一个应用、同一个群时，共用已认证的客户端。
+	if p.group != nil && p.group.bot != nil && chatID == p.group.bot.receiveID && app.AppID == p.group.bot.AppID && app.AppSecret == p.group.bot.AppSecret {
+		return p.group.bot, nil
+	}
 	notifier := newFeishuNotifierForProfile(app, chatID)
 	if notifier == nil {
 		return nil, errors.New("审核应用凭证或群配置不完整")
@@ -432,6 +453,9 @@ func (p *publishPipeline) sendConfiguredReviewCard(ctx context.Context, job publ
 	notifier, err := p.configuredReviewNotifier(settings, apps, chatID)
 	if err != nil {
 		return "", err
+	}
+	if job.Group != nil {
+		return notifier.sendCardWithUUID(ctx, card, job.Group.UUID())
 	}
 	return notifier.sendCardWithID(ctx, card)
 }

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"fbif-wechat-layout/api/internal/groupintake"
 	"fbif-wechat-layout/api/internal/jobline"
 	"fbif-wechat-layout/api/internal/riskcheck"
 	"fbif-wechat-layout/api/internal/statuscallback"
@@ -199,6 +200,16 @@ func flashJobChanged(jobs []flashJob, j *flashJob, was flashJob, now time.Time) 
 	if j.Stage == flashStageAwaitingReview && j.ReviewEnteredAt == "" {
 		j.ReviewEnteredAt = stamp
 	}
+	if j.Group != nil && j.Stage != was.Stage {
+		j.CardUpdateState, j.CardUpdateAttempts = "", 0
+		if (j.Stage == flashStageAwaitingReview || j.Stage == flashStageFailed || j.terminal()) && j.ReviewedBy != publishStaleCleanupActor {
+			// 通过机审之后才绑定选项卡。它不是一张已经进入人工审核的卡。
+			if j.CardMessageID == "" {
+				j.CardChatID, j.CardMessageID = j.Group.ChatID, j.Group.ChoiceCard
+			}
+			j.CardUpdateState = publishNotificationStatePending
+		}
+	}
 	j.UpdatedAt = stamp
 }
 
@@ -214,6 +225,10 @@ func (s *flashJobStore) stamp() string { return s.Now().UTC().Format(time.RFC333
 
 // create 按 article_id 去重：有就原样返回（existing=true），没有就建一条排队。
 func (s *flashJobStore) create(articleID, sourceURL, callbackURL string) (flashJob, bool, error) {
+	return s.createWithGroup(articleID, sourceURL, callbackURL, nil)
+}
+
+func (s *flashJobStore) createWithGroup(articleID, sourceURL, callbackURL string, group *groupintake.Origin) (flashJob, bool, error) {
 	s.Mu.Lock()
 	doc, err := s.ReadLocked()
 	if err != nil {
@@ -221,11 +236,29 @@ func (s *flashJobStore) create(articleID, sourceURL, callbackURL string) (flashJ
 		return flashJob{}, false, err
 	}
 	at, existing := -1, false
+	key, _ := normalizeSiteSourceKey(sourceURL)
+	var samePage *flashJob
 	for i := range doc.Jobs {
-		if !doc.Jobs[i].retiredOps() && doc.Jobs[i].ArticleID == articleID {
+		j := &doc.Jobs[i]
+		if j.retiredOps() {
+			continue
+		}
+		if j.ArticleID == articleID {
 			at, existing = i, true
 			break
 		}
+		// 临时收录后同一篇可能又随订阅进库。不同编号不共用回调，更不能借群指令批准旧任务。
+		if key != "" && (group != nil || j.Group != nil) && samePage == nil {
+			other, _ := normalizeSiteSourceKey(j.SourceURL)
+			if other == key || j.Group != nil && siteSourceID(j.Group.URL) == key ||
+				group != nil && other != "" && siteSourceID(group.URL) == other {
+				samePage = j
+			}
+		}
+	}
+	if !existing && samePage != nil && group != nil {
+		s.Mu.Unlock()
+		return *samePage, true, nil
 	}
 	if existing {
 		// 后来交的带了回调地址：登记上并马上推一次当前状态。规矩同文章任务（registerStatusCallback）：
@@ -241,8 +274,17 @@ func (s *flashJobStore) create(articleID, sourceURL, callbackURL string) (flashJ
 	} else {
 		now := s.stamp()
 		job := flashJob{FoodTalksSite: foodTalksMain.name, ID: doc.NextID, ArticleID: articleID, SourceURL: sourceURL, Stage: flashStageQueued, CreatedAt: now, UpdatedAt: now}
-		job.AutoIntake = flashOpsLine.policy().enabled
+		job.Group = group
+		job.AutoIntake = group == nil && flashOpsLine.policy().enabled
 		job.StatusCallback.URL = callbackURL
+		if samePage != nil {
+			// 群内临时稿先到，后来入公共池的资讯仍用自己的编号和回执地址，只登记查重结果。
+			job.Stage, job.SkipReason, job.AutoIntake = flashStageSkipped, "这篇原文已由运营群交稿，不重复发布。", false
+			job.machineReview = machineReview{reviewBlock, job.SkipReason}
+			if samePage.Stage == flashStagePublished {
+				job.DuplicateOf = samePage.FlashURL
+			}
+		}
 		doc.NextID++
 		doc.Jobs = append(doc.Jobs, job)
 		at = len(doc.Jobs) - 1

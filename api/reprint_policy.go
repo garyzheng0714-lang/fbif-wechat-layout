@@ -95,7 +95,10 @@ func (p *publishPipeline) checkReprintRelease(ctx context.Context, job publishJo
 	if ev.lookupErr != nil {
 		return hold("官网已发布稿或本地待审稿查重未完成，暂不公开")
 	}
-	manual := job.ReviewedBy != "" && job.ReviewedBy != publishAutoPublishActor
+	if job.GroupApproved && ev.problem != "" {
+		return hold(ev.problem)
+	}
+	manual := job.ReviewedBy != "" && job.ReviewedBy != publishAutoPublishActor && !job.GroupApproved
 	if match := ev.duplicate; match.found() {
 		if !match.Kind.needsReview() {
 			return true, p.returnReprint(job, machineReview{reviewBlock, match.reason()}, &match)

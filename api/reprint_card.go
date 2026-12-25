@@ -655,6 +655,8 @@ func reprintCardElements(j publishJob, state opsCardState, now time.Time, name s
 	switch {
 	case linkArticle && article != "":
 		destination, label = article, "打开官网文章"
+	case j.Group != nil && j.duplicateLink() != "":
+		destination, label = j.duplicateLink(), "查看已有稿件"
 	case publishStageTable[j.Stage].previewable || j.ReprintNews != nil || state == opsOffline:
 		destination, label = reprintEditorURL(j.ID), "去排版工具查看"
 	}

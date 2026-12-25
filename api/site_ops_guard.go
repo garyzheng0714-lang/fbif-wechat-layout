@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"fbif-wechat-layout/api/internal/beijing"
@@ -178,11 +179,32 @@ func (p *flashPipeline) flashReleaseProblem(j flashJob) string {
 	return flashSafety(jobs, p.now()).hold(cfg)
 }
 
+func (j flashJob) sameGroupSource(src flashSourceDoc) bool {
+	key, err := normalizeSiteSourceKey(j.SourceURL)
+	actual, actualErr := normalizeSiteSourceKey(src.Article.URL)
+	return err == nil && actualErr == nil && key == actual && j.ArticleID == src.Article.ID &&
+		strings.TrimSpace(src.Article.Text) != "" && strings.TrimSpace(src.Article.SourceName) != "" && strings.TrimSpace(src.Article.Title) != ""
+}
+
+func (p *flashPipeline) groupFlashReleaseProblem(j flashJob) string {
+	if !j.groupMayPublish(opsFlash, p.now()) || j.siteKey() != foodTalksSiteMain || j.Group.Actor != j.ReviewedBy ||
+		j.ReviewedAt == "" || j.ReviewedAt != j.PublishIntentAt || j.PublishAttempts != 0 {
+		return "群内发布指令已失效，请人工确认"
+	}
+	ev := flashReviewEvidence(j)
+	ev.first = true
+	if grade := ev.grade(p.now()); grade.MachineReview != reviewPass {
+		return grade.MachineReviewReason
+	}
+	return ""
+}
+
 func (p *flashPipeline) holdFlash(j flashJob, reason string) error {
 	_, _, err := p.store.UpdateIf(j.ID, func(cur flashJob) bool {
 		return cur.Stage == flashStagePublishing && cur.Version == j.Version && cur.PublishAttempts == 0
 	}, func(cur *flashJob) {
 		cur.machineReview = machineReview{reviewHold, reason}
+		cur.GroupApproved = false
 		cur.Stage = flashStageAwaitingReview
 		cur.ReviewedBy, cur.ReviewedAt, cur.PublishIntentAt = "", "", ""
 	})
@@ -254,6 +276,7 @@ func (p *publishPipeline) returnReprint(j publishJob, grade machineReview, match
 		cur.CrossDuplicate = match
 		cur.AutoPublishEligible = false
 		cur.ReviewedBy, cur.ReviewedByName, cur.ReviewedAt, cur.ApprovedRiskVersion, cur.ReviewAction = "", "", "", "", ""
+		cur.GroupApproved = false
 		kind := publishNotificationReviewPending
 		if grade.MachineReview == reviewBlock {
 			cur.Stage = publishStageRejected

@@ -104,6 +104,9 @@ func (q *siteCandidate) addSource(raw ...string) {
 func flashCandidate(j flashJob) siteCandidate {
 	q := siteCandidate{siteRef: siteRef{true, j.FlashID}, event: j.EventID}
 	q.addSource(j.SourceURL)
+	if j.Group != nil {
+		q.addSource(j.Group.URL)
+	}
 	if j.Draft != nil {
 		q.title = j.Draft.Title
 		q.body = siteBody(foodtalks.FlashHTML(j.Draft.Body))

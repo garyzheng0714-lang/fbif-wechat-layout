@@ -33,6 +33,8 @@ type wechatPage struct {
 	DeclaredOriginal bool                    // 标了「原创」
 	Stub             *weChatMessagePageError // 公众号提示页（参数错误、文章被删）：这时其余字段都是空的
 	tags             pageMetaTags
+	scriptURL        string
+	notArticle       bool
 }
 
 func parseWechatPage(raw string, opts wechatPageOptions) wechatPage {
@@ -44,6 +46,9 @@ func parseWechatPage(raw string, opts wechatPageOptions) wechatPage {
 		Digest: tags.digest(), DeclaredOriginal: wechatDeclaredOriginal(raw), tags: tags}
 	page.SourceName, page.Byline, page.MsgSourceURL = extractWechatArticleMeta(raw)
 	page.RepostedFrom, page.RepostURL = wechatRepostSource(raw)
+	if isSafeWeChatArticleURL(opts.URL) {
+		page.scriptURL, page.notArticle = tags.articleIdentity()
+	}
 	return page
 }
 
@@ -52,9 +57,107 @@ func (p wechatPage) OriginalSourceURL() string {
 	return plaintext.FirstNonEmpty(p.RepostURL, p.MsgSourceURL)
 }
 
-// CanonicalURL 这篇文章自己的地址：og:url，其次验证页里的目标地址，其次跳转后的地址，最后是请求的地址。
+// ArticlePage 群里交来的链接没有资讯订阅的载体证据。只认实际文章容器，不采纳整页兜底解析出的菜单或图集说明。
+func (p wechatPage) ArticlePage() bool {
+	if p.notArticle || p.tags.doc == nil || p.SourceName == "" || p.Title == "" || len(p.Blocks) == 0 || !isSafeWeChatArticleURL(p.tags.get("og:url")) {
+		return false
+	}
+	for n := range p.tags.doc.Descendants() {
+		if n.Type != html.ElementNode || n.Data != "div" {
+			continue
+		}
+		for _, a := range n.Attr {
+			if a.Key == "id" && a.Val == "js_content" {
+				for child := range n.Descendants() {
+					if child.Type == html.TextNode && child.Parent.Data != "script" && child.Parent.Data != "style" && strings.TrimSpace(child.Data) != "" {
+						return true
+					}
+				}
+				return false
+			}
+		}
+	}
+	return false
+}
+
+var (
+	articleIdentityVar = regexp.MustCompile(`\bvar\s+(biz|sn|mid|idx)\s*=\s*(?:["']["']\s*\|\|\s*)*["']([A-Za-z0-9+/=_-]+)["']`)
+	articleShowType    = regexp.MustCompile(`\bvar\s+item_show_type\s*=\s*["']?([0-9]+)`)
+)
+
+// 微信的 og:url 可能仍是分享短链。只认同一段脚本完整声明的本篇参数，不扫描正文中引用的其他文章。
+func (p pageMetaTags) articleIdentity() (canonical string, invalid bool) {
+	if p.doc == nil {
+		return "", true
+	}
+	for n := range p.doc.Descendants() {
+		if n.Type != html.ElementNode || n.Data != "script" || n.FirstChild == nil {
+			continue
+		}
+		script := n.FirstChild.Data
+		if strings.Contains(script, "item_show_type") {
+			for _, m := range articleShowType.FindAllStringSubmatch(script, -1) {
+				if m[1] != "0" {
+					return "", true
+				}
+			}
+		}
+		if !strings.Contains(script, "biz") || !strings.Contains(script, "mid") || !strings.Contains(script, "idx") {
+			continue
+		}
+		q := url.Values{}
+		for _, m := range articleIdentityVar.FindAllStringSubmatch(script, -1) {
+			key := m[1]
+			if key == "biz" {
+				key = "__biz"
+			}
+			if old := q.Get(key); old != "" && old != m[2] {
+				return "", true
+			}
+			q.Set(key, m[2])
+		}
+		if len(q) != 4 {
+			continue
+		}
+		for _, key := range []string{"mid", "idx"} {
+			if v, err := strconv.ParseUint(q.Get(key), 10, 64); err != nil || v == 0 {
+				return "", true
+			}
+		}
+		link := "https://mp.weixin.qq.com/s?" + q.Encode()
+		if canonical != "" && canonical != link {
+			return "", true
+		}
+		canonical = link
+	}
+	return canonical, false
+}
+
+// CanonicalURL 优先用本篇 og:url。它还是短链时，再从本篇脚本展开。
 func (p wechatPage) CanonicalURL(requestURL, finalURL string) string {
-	return p.tags.sourceURL(requestURL, finalURL)
+	raw := p.tags.sourceURL(requestURL, finalURL)
+	if p.scriptURL == "" || !isSafeWeChatArticleURL(raw) {
+		return raw
+	}
+	meta, _ := url.Parse(raw)
+	request, err := url.Parse(requestURL)
+	if err != nil {
+		return raw
+	}
+	if !strings.HasPrefix(meta.Path, "/s/") {
+		script, _ := url.Parse(p.scriptURL)
+		declared, actual := meta.Query(), script.Query()
+		for _, k := range []string{"__biz", "mid", "idx"} {
+			if declared.Get(k) != actual.Get(k) {
+				return ""
+			}
+		}
+		return raw
+	}
+	if strings.HasPrefix(request.Path, "/s/") && strings.TrimRight(meta.Path, "/") != strings.TrimRight(request.Path, "/") {
+		return ""
+	}
+	return p.scriptURL
 }
 
 // pageMetaTags 整页只解析一次，<meta> 和第一张图都从这棵树上读；树上读不到的 <meta> 再按原文正则兜底

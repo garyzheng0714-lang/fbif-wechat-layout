@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"fbif-wechat-layout/api/internal/foodtalks"
+	"fbif-wechat-layout/api/internal/groupintake"
 	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
@@ -41,14 +42,27 @@ func (r opsRecord) summary() *OpsSummary {
 
 type opsRecord struct {
 	opsDecision
-	AutoPublished   bool        `json:"auto_published,omitempty"`
-	PausedAt        string      `json:"auto_paused_at,omitempty"`
-	AutoIntake      bool        `json:"auto_intake,omitempty"`
-	Retried         bool        `json:"ops_retried,omitempty"`
-	AutoApprovedAt  string      `json:"auto_approved_at,omitempty"`
-	AutoPublishedAt string      `json:"auto_published_at,omitempty"`
-	PendingReason   string      `json:"pending_unpublish_reason,omitempty"`
-	History         []opsAction `json:"ops_history,omitempty"`
+	// 群指令只在建单时写入，绝不附到已存在的稿件。通过检查、记录发稿意图后才记 GroupApproved。
+	Group           *groupintake.Origin `json:"group_request,omitempty"`
+	GroupApproved   bool                `json:"group_approved,omitempty"`
+	AutoPublished   bool                `json:"auto_published,omitempty"`
+	PausedAt        string              `json:"auto_paused_at,omitempty"`
+	AutoIntake      bool                `json:"auto_intake,omitempty"`
+	Retried         bool                `json:"ops_retried,omitempty"`
+	AutoApprovedAt  string              `json:"auto_approved_at,omitempty"`
+	AutoPublishedAt string              `json:"auto_published_at,omitempty"`
+	PendingReason   string              `json:"pending_unpublish_reason,omitempty"`
+	History         []opsAction         `json:"ops_history,omitempty"`
+}
+
+func (r opsRecord) groupMayPublish(line string, now time.Time) bool {
+	g := r.Group
+	if g == nil || r.AutoIntake || r.Retried || r.MachineReview != reviewPass {
+		return false
+	}
+	app, ok := defaultFeishuNotificationApp()
+	return ok && g.AppID == app.AppID && g.MessageID != "" && (g.ChoiceCard != "" || g.Actor == g.Sender) &&
+		withinAutoPublishAge(g.SentAt, now) && groupPublisherAllowed(g.ChatID, g.Actor, line)
 }
 
 type opsAction struct {
@@ -113,6 +127,10 @@ func flashReviewEvidence(j flashJob) reviewEvidence {
 	}
 	ev.risk = c.Risk.Level
 	switch {
+	case j.Group != nil && (j.SpecNote != "" || j.SpecRevision == 0):
+		ev.problem = "未能确认最新快讯规范，请人工核实"
+	case j.Group != nil && !j.sameGroupSource(*j.Source):
+		ev.problem = "原文身份或正文未核实"
 	case j.Version != 1 || j.EditedBy != "" || j.PublishAfterCheck != "":
 		ev.problem = "稿子改过了，请人工确认这一版"
 	case len(c.Unsupported) > 0:

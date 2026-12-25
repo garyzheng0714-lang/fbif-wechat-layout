@@ -109,11 +109,15 @@ func (n *feishuNotifier) sendCard(ctx context.Context, card map[string]any) erro
 // sendCardWithID 发送 interactive 卡片并返回 message_id。只有拿到这个 ID，
 // 发布终态才能更新当前卡片，而不是在群里再发一张新卡。
 func (n *feishuNotifier) sendCardWithID(ctx context.Context, card map[string]any) (string, error) {
+	return n.sendCardWithUUID(ctx, card, "")
+}
+
+func (n *feishuNotifier) sendCardWithUUID(ctx context.Context, card map[string]any, uuid string) (string, error) {
 	content, err := json.Marshal(card)
 	if err != nil {
 		return "", fmt.Errorf("feishu: 序列化卡片: %w", err)
 	}
-	messageID, err := n.sendMessageWithID(ctx, "interactive", string(content))
+	messageID, err := n.sendMessageWithUUID(ctx, "interactive", string(content), uuid)
 	if err != nil {
 		return "", err
 	}

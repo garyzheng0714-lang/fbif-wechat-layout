@@ -8,6 +8,17 @@
       "reject_note": "reject_note",
       "unpublish_reason": "unpublish_reason",
       "unpublished_by": "unpublished_by",
+      "group_request": {
+        "app_id": "app_id",
+        "message_id": "message_id",
+        "chat_id": "chat_id",
+        "sender": "sender",
+        "actor": "actor",
+        "sent_at": "sent_at",
+        "url": "url",
+        "choice_card": "choice_card"
+      },
+      "group_approved": true,
       "auto_published": true,
       "auto_paused_at": "auto_paused_at",
       "auto_intake": true,

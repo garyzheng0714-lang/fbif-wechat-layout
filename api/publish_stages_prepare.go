@@ -48,6 +48,7 @@ func (p *publishPipeline) runJobContext(ctx context.Context, jobID int64) {
 			return
 		}
 		if job.retiredOps() || job.terminal() || publishStageStopsWorker(job.Stage) {
+			p.notifyGroupClosure(job)
 			return
 		}
 		early.start(ctx, p, job)
@@ -60,6 +61,11 @@ func (p *publishPipeline) runJobContext(ctx context.Context, jobID int64) {
 				continue
 			}
 			p.handleJobStageError(job, stageErr)
+			if job.Group != nil && job.ReviewedAt == "" {
+				if latest, readErr := p.store.ByID(jobID); readErr == nil {
+					p.notifyGroupClosure(latest)
+				}
+			}
 			return
 		}
 	}

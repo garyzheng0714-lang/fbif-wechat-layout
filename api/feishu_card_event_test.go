@@ -11,6 +11,7 @@ import (
 	"github.com/larksuite/oapi-sdk-go/v3/event/dispatcher/callback"
 
 	"fbif-wechat-layout/api/internal/feishu"
+	"fbif-wechat-layout/api/internal/groupintake"
 )
 
 // cardRouteClaimed 这个 action 由 cardRoutes 的第几行接；都不认（文章审核卡）回 -1。
@@ -35,6 +36,7 @@ func TestCardRoutesByAction(t *testing.T) {
 		flashCardActionEdit:       2,
 		contribCardActionApprove:  3,
 		contribCardActionReturn:   3,
+		groupintake.ChooseAction:  4,
 		feishuCardActionApprove:   -1,
 		feishuCardActionUnpublish: -1,
 		"ops_resumex":             -1,
