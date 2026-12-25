@@ -123,7 +123,7 @@ func TestReviewTableDecisions(t *testing.T) {
 
 func TestReviewTableDisabledAndPaused(t *testing.T) {
 	for _, tc := range []struct{ raw, target, paused string }{
-		{"", "production", ""}, {tableTestURL, "test", ""}, {tableTestURL, "production", "1"},
+		{"", "production", ""}, {tableTestIDs, "test", ""}, {tableTestIDs, "production", "1"},
 	} {
 		t.Setenv(foodTalksReviewTableEnv, tc.raw)
 		t.Setenv(foodTalksExpectedTargetEnv, tc.target)

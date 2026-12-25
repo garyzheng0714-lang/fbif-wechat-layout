@@ -450,7 +450,7 @@ func spotcheckMonitoringSignals(status *publishMonitoringStatus) []publishMonito
 func reviewTableMonitoringSignals(status *publishMonitoringStatus) []publishMonitoringSignal {
 	return []publishMonitoringSignal{
 		{status.reviewTableFailures >= jobline.AlertAfterFailures, "review_table_sync_failed", publishMonitoringAlert,
-			publishMonitoringHint{"FoodTalks 审核记录连续三次未能同步到飞书", "查看审核记录表的报错，核对审核应用权限、子表链接和审核编号。同步会自动重试，审核和发布照常进行。"}},
+			publishMonitoringHint{"FoodTalks 审核记录连续三次未能同步到飞书", "查看审核记录表的报错，核对审核应用权限、大表和子表编号、审核编号。同步会自动重试，审核和发布照常进行。"}},
 	}
 }
 

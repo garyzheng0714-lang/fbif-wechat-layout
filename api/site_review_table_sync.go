@@ -31,7 +31,7 @@ func (w *reviewTableWorker) initQueue() {
 }
 
 func (p *publishPipeline) startReviewTable() {
-	raw := foodTalksReviewTableURL()
+	raw := foodTalksReviewTableSetting()
 	if raw == "" || p.store == nil || publishWorkersPaused() || foodTalksExpectedTarget() != foodTalksMain.name {
 		return
 	}

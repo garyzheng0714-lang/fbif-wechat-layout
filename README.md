@@ -270,7 +270,7 @@ curl http://127.0.0.1:9000/api/health
 
 **网站自动化运营群（2026-12-17 用户决定）**。自动转载和快讯只发正式站，自动发布保持关闭。`REPRINT_AUTO_PUBLISH_PRODUCTION` 和 `FLASH_AUTO_PUBLISH_PRODUCTION` 均默认关，沿用各自每日上限。`FLASH_ENABLED` 控制收稿。审核卡只投 `FOODTALKS_AUTO_OPS_CHAT_ID`，开启 `FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS` 后原群成员可操作这两条线，卡片和跟帖不艾特人。待审时官网没有稿。转载在本地预览，人工确认后建隐藏稿再翻公开，快讯确认后直接公开。历史测试站任务只读。交稿、推送和回查对照[接入契约第 11 节](docs/publish-intake-contract.md)。部署守卫 `FOODTALKS_EXPECTED_TARGET` 和客户投稿两套凭证保持原样。
 
-**FoodTalks 审核记录**。在 FBIF 中台为排版工具配置 `FOODTALKS_REVIEW_TABLE_URL`，填审核记录子表链接，审核应用须有编辑权限。留空时不写表。只记录发到指定运营群的正式站转载和快讯。按首次送审时间归年，同一篇按类型与任务号更新原行。已发布以 FoodTalks 公开结果为准，后台手动发的也会记。决定不发、超时关闭和其他系统关单分开统计。
+**FoodTalks 审核记录**。在 FBIF 中台为排版工具配置 `FOODTALKS_REVIEW_TABLE`，按 `大表编号/子表编号` 填两个编号，审核应用须有编辑权限。留空时不写表。只记录发到指定运营群的正式站转载和快讯。按首次送审时间归年，同一篇按类型与任务号更新原行。已发布以 FoodTalks 公开结果为准，后台手动发的也会记。决定不发、超时关闭和其他系统关单分开统计。
 
 沿用原审核卡。转载保留编辑填写的发布理由或不发原因，快讯保留已选的不发原因。没有记录的理由可直接在表里补。写表不影响审核和发稿，服务启动时核对已有记录，之后只跟随任务变动或重试失败项。连续三次失败会在发布监控中报 `review_table_sync_failed`。
 

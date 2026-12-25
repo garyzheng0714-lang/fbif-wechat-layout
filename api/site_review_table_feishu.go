@@ -15,7 +15,7 @@ import (
 	"fbif-wechat-layout/api/internal/feishu"
 )
 
-// 中台只配一条子表链接。只取表的坐标，凭证和请求始终交给统一的飞书客户端。
+// 中台只配大表编号和子表编号。凭证和请求始终交给统一的飞书客户端。
 type reviewTableClient struct {
 	client *feishu.Client
 	path   string
@@ -23,19 +23,14 @@ type reviewTableClient struct {
 	known map[string]string
 }
 
-var reviewTableID = regexp.MustCompile(`^[a-zA-Z0-9]+$`)
+var reviewTableIDs = regexp.MustCompile(`^([a-zA-Z0-9]+)/(tbl[a-zA-Z0-9]+)$`)
 
 func newReviewTableClient(raw string, client *feishu.Client) (*reviewTableClient, error) {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || !strings.HasSuffix(u.Hostname(), ".feishu.cn") || u.User != nil || u.Port() != "" {
-		return nil, errors.New("审核记录表地址无效")
-	}
-	base, ok := strings.CutPrefix(u.Path, "/base/")
-	table := u.Query().Get("table")
-	if !ok || !reviewTableID.MatchString(base) || !strings.HasPrefix(table, "tbl") || !reviewTableID.MatchString(table) {
+	ids := reviewTableIDs.FindStringSubmatch(raw)
+	if ids == nil {
 		return nil, errors.New("审核记录表缺少有效的多维表格或子表编号")
 	}
-	return &reviewTableClient{client: client, path: "/open-apis/bitable/v1/apps/" + base + "/tables/" + table + "/records", known: make(map[string]string)}, nil
+	return &reviewTableClient{client: client, path: "/open-apis/bitable/v1/apps/" + ids[1] + "/tables/" + ids[2] + "/records", known: make(map[string]string)}, nil
 }
 
 func (c *reviewTableClient) request(ctx context.Context, method, suffix string, query url.Values, body, result any) error {

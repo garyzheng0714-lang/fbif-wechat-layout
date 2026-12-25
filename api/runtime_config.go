@@ -208,7 +208,7 @@ const (
 	foodTalksTestTokenEnv = "FOODTALKS_TEST_TOKEN" // 测试站凭证，中台下发；缺了就报错，不拿正式站的顶
 	// foodTalksAutoOpsChatEnv「FoodTalks 网站自动运营」群：快讯、自动转载和两条线的客户投稿，审核卡都发这个群。
 	foodTalksAutoOpsChatEnv = "FOODTALKS_AUTO_OPS_CHAT_ID"
-	foodTalksReviewTableEnv = "FOODTALKS_REVIEW_TABLE_URL"
+	foodTalksReviewTableEnv = "FOODTALKS_REVIEW_TABLE"
 
 	siteCategoryIDsEnv       = "FOODTALKS_CATEGORY_IDS"
 	siteRepostCategoryIDsEnv = "FOODTALKS_REPOST_CATEGORY_IDS"
@@ -236,7 +236,9 @@ func foodTalksTestToken() string {
 // foodTalksAutoOpsChatID 网站自动运营群；没配回空。
 func foodTalksAutoOpsChatID() string { return strings.TrimSpace(os.Getenv(foodTalksAutoOpsChatEnv)) }
 
-func foodTalksReviewTableURL() string { return strings.TrimSpace(os.Getenv(foodTalksReviewTableEnv)) }
+func foodTalksReviewTableSetting() string {
+	return strings.TrimSpace(os.Getenv(foodTalksReviewTableEnv))
+}
 
 // foodTalksFrontURLSetting 前台地址的显式配置（没配回空）；siteFrontURL 带默认。
 func foodTalksFrontURLSetting() string { return envURL(os.Getenv(siteFrontURLEnv)) }

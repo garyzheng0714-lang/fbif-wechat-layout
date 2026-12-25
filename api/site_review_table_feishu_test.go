@@ -16,7 +16,7 @@ import (
 	"fbif-wechat-layout/api/internal/feishu"
 )
 
-const tableTestURL = "https://example.feishu.cn/base/baseTest?table=tblTest&view=vewTest"
+const tableTestIDs = "baseTest/tblTest"
 const tableTestPath = "/open-apis/bitable/v1/apps/baseTest/tables/tblTest/records"
 
 func tableTestClient(t *testing.T, transport roundTripFunc) *reviewTableClient {
@@ -24,9 +24,9 @@ func tableTestClient(t *testing.T, transport roundTripFunc) *reviewTableClient {
 	api := feishu.NewClient("", "", time.Second)
 	api.Token, api.TokenExpire = "test-token", time.Now().Add(48*time.Hour)
 	api.HTTPClient.Transport = transport
-	client, err := newReviewTableClient(tableTestURL, api)
+	client, err := newReviewTableClient(tableTestIDs, api)
 	if err != nil || client.path != tableTestPath {
-		t.Fatalf("解析子表链接失败 %+v %v", client, err)
+		t.Fatalf("解析子表编号失败 %+v %v", client, err)
 	}
 	return client
 }
@@ -35,15 +35,21 @@ func tableResponse(body string) *http.Response {
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}
 }
 
-func TestReviewTableSearchSafety(t *testing.T) {
-	for _, raw := range []string{
-		"http://example.feishu.cn/base/abc?table=tblTest", "https://example.feishu.cn.invalid/base/abc?table=tblTest",
-		"https://example.feishu.cn/base/abc", "https://example.feishu.cn/base/abc?table=tblTest/other", "https://example.feishu.cn/base/abc/extra?table=tblTest",
-	} {
+func TestReviewTableHubIdentifiers(t *testing.T) {
+	// 中台的普通配置只收编号。飞书链接含查询参数，不能用作接口清单的路径后缀。
+	t.Setenv("FOODTALKS_REVIEW_TABLE", tableTestIDs)
+	c, err := newReviewTableClient(foodTalksReviewTableSetting(), nil)
+	if err != nil || c.path != tableTestPath {
+		t.Fatalf("无法用中台下发的大表和子表编号定位记录 %v", err)
+	}
+	for _, raw := range []string{"", "/tblTest", "baseTest/", "baseTest/tbl", "baseTest/notTable", "baseTest/tblTest/other", "baseTest/tblTest?view=one", "https://example.feishu.cn/base/baseTest?table=tblTest"} {
 		if _, err := newReviewTableClient(raw, nil); err == nil {
-			t.Fatalf("不应接受 %q", raw)
+			t.Fatalf("不应接收完整链接、缺失编号或额外路径 %q", raw)
 		}
 	}
+}
+
+func TestReviewTableSearchSafety(t *testing.T) {
 	const a = `{"record_id":"recA","fields":{"审核编号":[{"text":"转载-"},{"text":"1"}],"理由":[{"text":"补记"}]}}`
 	const b = `{"record_id":"recB","fields":{"审核编号":"快讯-1","送审时间":1790000000000,"标题":{"text":"例子","link":"https://example.com","type":"url"}}}`
 	pages := []string{
