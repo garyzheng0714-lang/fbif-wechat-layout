@@ -22,6 +22,7 @@ export default defineConfig({
   timeout: 120000,
   workers: process.env.CI ? 2 : undefined,
   retries: process.env.CI ? 1 : 0,
+  globalSetup: './tests/e2e-global-setup.mjs',
   outputDir: 'test-results/e2e',
   updateSnapshots: process.env.E2E_UPDATE_BASELINE === '1' ? 'all' : 'none',
   snapshotPathTemplate: '{testDir}/e2e-baselines/{arg}{ext}',
@@ -47,5 +48,5 @@ export default defineConfig({
     video: process.env.CI ? 'retain-on-failure' : 'off',
   },
   projects: [{ name: 'chromium', use: { browserName: 'chromium' } }],
-  reporter: [['list'], ['json', { outputFile: 'tests/e2e-screenshots/regression-results.json' }]],
+  reporter: [['list'], ['json', { outputFile: 'tests/e2e-screenshots/regression-results.json' }], ['./tests/e2e-regression-reporter.mjs']],
 });
