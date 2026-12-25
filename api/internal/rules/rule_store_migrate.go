@@ -3,6 +3,7 @@ package rules
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -12,31 +13,47 @@ import (
 )
 
 func (s *rulePresetStore) readStoreLocked() (ruleStoreDocumentV2, error) {
-	doc := defaultRuleStoreDocumentV2()
-	b, err := os.ReadFile(s.path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return doc, nil
+	fi, statErr := os.Stat(s.path)
+	if statErr != nil {
+		s.cachedDoc = nil
+		s.cachedStat = nil
+		if os.IsNotExist(statErr) {
+			return defaultRuleStoreDocumentV2(), nil
 		}
-		return doc, err
+		return defaultRuleStoreDocumentV2(), statErr
 	}
-
-	var probe struct {
-		SchemaVersion int             `json:"schema_version"`
-		Accounts      json.RawMessage `json:"accounts"`
-		Rules         json.RawMessage `json:"rules"`
+	if s.cachedDoc != nil && s.cachedStat != nil &&
+		os.SameFile(s.cachedStat, fi) && s.cachedStat.Size() == fi.Size() && s.cachedStat.ModTime().Equal(fi.ModTime()) {
+		return cloneRuleStoreDocument(*s.cachedDoc), nil
 	}
-	if err := json.Unmarshal(b, &probe); err != nil {
+	f, err := os.Open(s.path)
+	if err != nil {
+		s.cachedDoc = nil
+		s.cachedStat = nil
+		if os.IsNotExist(err) {
+			return defaultRuleStoreDocumentV2(), nil
+		}
 		return defaultRuleStoreDocumentV2(), err
 	}
-	if probe.SchemaVersion >= 2 || len(probe.Accounts) > 0 || len(probe.Rules) > 0 {
-		if err := json.Unmarshal(b, &doc); err != nil {
-			return defaultRuleStoreDocumentV2(), err
+	readStat, readStatErr := f.Stat()
+	b, err := io.ReadAll(f)
+	_ = f.Close()
+	if err != nil {
+		return defaultRuleStoreDocumentV2(), err
+	}
+	if readStatErr == nil {
+		fi = readStat
+	}
+
+	var doc ruleStoreDocumentV2
+	if err := json.Unmarshal(b, &doc); err != nil {
+		return defaultRuleStoreDocumentV2(), err
+	}
+	if doc.SchemaVersion >= 2 || len(doc.Accounts) > 0 || len(doc.Rules) > 0 {
+		if doc.SchemaVersion > currentRuleStoreSchemaVersion {
+			return defaultRuleStoreDocumentV2(), fmt.Errorf("规则库 schema_version=%d 高于当前支持版本 %d", doc.SchemaVersion, currentRuleStoreSchemaVersion)
 		}
-		if probe.SchemaVersion > currentRuleStoreSchemaVersion {
-			return defaultRuleStoreDocumentV2(), fmt.Errorf("规则库 schema_version=%d 高于当前支持版本 %d", probe.SchemaVersion, currentRuleStoreSchemaVersion)
-		}
-		if probe.SchemaVersion < currentRuleStoreSchemaVersion {
+		if doc.SchemaVersion < currentRuleStoreSchemaVersion {
 			migrateLegacyRuleBaselines(&doc)
 		}
 		if err := validateRuleStoreBaselines(doc); err != nil {
@@ -51,7 +68,11 @@ func (s *rulePresetStore) readStoreLocked() (ruleStoreDocumentV2, error) {
 			if err := s.writeStoreLocked(normalized); err != nil {
 				return ruleStoreDocumentV2{}, err
 			}
+			return normalized, nil
 		}
+		cached := cloneRuleStoreDocument(normalized)
+		s.cachedDoc = &cached
+		s.cachedStat = fi
 		return normalized, nil
 	}
 
@@ -68,7 +89,7 @@ func (s *rulePresetStore) readLocked() (rulePresetDocument, error) {
 	if err != nil {
 		return rulePresetDocument{}, err
 	}
-	return legacyDocumentFromStore(doc), nil
+	return legacyDocumentFromNormalizedStore(doc), nil
 }
 
 func normalizeRuleDocument(doc rulePresetDocument) rulePresetDocument {
@@ -219,17 +240,23 @@ func normalizeRuleStoreDocument(doc ruleStoreDocumentV2) ruleStoreDocumentV2 {
 		normalizedRules[rule.ID] = rule
 	}
 	builtinRevisionSteps := map[string]int{}
-	for id, def := range defaultRuleDefinitions(now) {
+	for _, id := range builtinRulePresetIDs {
 		existing, ok := normalizedRules[id]
 		if !ok {
-			normalizedRules[id] = def
+			if def, found := defaultRuleDefinitionByID(id, now); found {
+				normalizedRules[id] = def
+			}
 			continue
 		}
 		// 内置默认 preset 的代码版本领先持久化 → 用代码默认覆盖（修复历史持久化旧数据，
 		// 并让后续对内置默认的代码更新能落地已部署环境）。只覆盖 defaultRuleDefinitions 里
 		// 的固定 id；用户自建 preset 的 id 不在其中，永不被波及。下方 accounts
 		// 循环会把正在使用该内置规则的绑定推进到新版本，并递增绑定修订。
-		if existing.BuiltinVersion < def.BuiltinVersion {
+		if existing.BuiltinVersion < builtinVersionForDefaultRule(id) {
+			def, found := defaultRuleDefinitionByID(id, now)
+			if !found {
+				continue
+			}
 			// 旧实现直接用代码默认的 version=1 替换整条规则，会产生
 			// 1 → 1 的 ABA：部署前打开的管理页仍可以 base_revision=1
 			// 覆盖部署后新默认。内置升级现在作为新的单调版本追加，
@@ -356,7 +383,10 @@ func accountBindingsFromStore(doc ruleStoreDocumentV2) []ruleAccountBinding {
 }
 
 func legacyDocumentFromStore(doc ruleStoreDocumentV2) rulePresetDocument {
-	doc = normalizeRuleStoreDocument(doc)
+	return legacyDocumentFromNormalizedStore(normalizeRuleStoreDocument(doc))
+}
+
+func legacyDocumentFromNormalizedStore(doc ruleStoreDocumentV2) rulePresetDocument {
 	account := doc.Accounts[defaultRuleAccountID]
 	ids := make([]string, 0, len(doc.Rules))
 	for id := range doc.Rules {
@@ -526,7 +556,7 @@ func validateRuleBaselineID(baselineID string) error {
 	if baselineID == "" {
 		return fmt.Errorf("请选择规则基线（baseline_id）")
 	}
-	if _, ok := defaultRuleDefinitions("")[baselineID]; !ok {
+	if _, ok := loadDefaultRuleTemplates()[baselineID]; !ok {
 		return fmt.Errorf("未知规则基线 baseline_id=%q；只能继承已登记的账号默认规则", baselineID)
 	}
 	return nil

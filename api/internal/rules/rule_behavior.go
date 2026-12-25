@@ -88,6 +88,9 @@ func cloneRuleMap(input map[string]any) map[string]any {
 	if input == nil {
 		return map[string]any{}
 	}
+	if out, ok := cloneRuleMapFast(input, true); ok {
+		return out
+	}
 	b, err := json.Marshal(input)
 	if err != nil {
 		out := map[string]any{}
@@ -105,6 +108,96 @@ func cloneRuleMap(input map[string]any) map[string]any {
 		return out
 	}
 	return out
+}
+
+// deepCopyRuleMap 深拷贝只含 Go 基础值、map[string]any 和 []any 的配置树，保留原整数类型。
+func deepCopyRuleMap(input map[string]any) map[string]any {
+	if input == nil {
+		return map[string]any{}
+	}
+	if out, ok := cloneRuleMapFast(input, false); ok {
+		return out
+	}
+	return cloneRuleMap(input)
+}
+
+func deepCopyRuleMapOrNil(input map[string]any) map[string]any {
+	if input == nil {
+		return nil
+	}
+	return deepCopyRuleMap(input)
+}
+
+func deepCopyRuleValue(v any) any {
+	if v == nil {
+		return nil
+	}
+	if cloned, ok := cloneRuleValueFast(v, false); ok {
+		return cloned
+	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return v
+	}
+	var out any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return v
+	}
+	return out
+}
+
+func cloneRuleMapFast(input map[string]any, normalizeNumbers bool) (map[string]any, bool) {
+	out := make(map[string]any, len(input))
+	for k, v := range input {
+		cloned, ok := cloneRuleValueFast(v, normalizeNumbers)
+		if !ok {
+			return nil, false
+		}
+		out[k] = cloned
+	}
+	return out, true
+}
+
+func cloneRuleValueFast(v any, normalizeNumbers bool) (any, bool) {
+	switch x := v.(type) {
+	case nil, string, bool, float64:
+		return x, true
+	case int:
+		if normalizeNumbers {
+			return float64(x), true
+		}
+		return x, true
+	case int64:
+		if normalizeNumbers {
+			return float64(x), true
+		}
+		return x, true
+	case float32:
+		if normalizeNumbers {
+			return float64(x), true
+		}
+		return x, true
+	case map[string]any:
+		if x == nil {
+			return nil, true
+		}
+		return cloneRuleMapFast(x, normalizeNumbers)
+	case []any:
+		if x == nil {
+			return nil, true
+		}
+		out := make([]any, len(x))
+		for i, item := range x {
+			cloned, ok := cloneRuleValueFast(item, normalizeNumbers)
+			if !ok {
+				return nil, false
+			}
+			out[i] = cloned
+		}
+		return out, true
+	default:
+		return nil, false
+	}
 }
 
 // baselineID 是规则文档显式声明的继承目标：网站/系列不再混入 FBIF
@@ -127,7 +220,7 @@ func mergeRuleBehavior(baselineID string, behavior map[string]any) map[string]an
 			base = map[string]any{}
 		}
 		for k, v := range raw {
-			base[k] = v
+			base[k] = deepCopyRuleValue(v)
 		}
 		merged[key] = base
 	}
@@ -142,7 +235,7 @@ func mergeRuleBehavior(baselineID string, behavior map[string]any) map[string]an
 			if key == "conditions" && isLegacyMoteConditions(value) {
 				continue
 			}
-			merged[key] = value
+			merged[key] = deepCopyRuleValue(value)
 		}
 	}
 	return merged

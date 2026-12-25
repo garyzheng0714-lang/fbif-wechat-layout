@@ -37,11 +37,13 @@ func TestSanitizeOriginalURLCandidateDropsSearchHosts(t *testing.T) {
 }
 
 func TestResolveRepostOriginalURLPrefersFeedLookup(t *testing.T) {
+	prevFeed, prevWechat := lookupFeedOriginalArticleDetail, lookupWechatOriginalArticle
+	prevSearch, prevFetch := searchOriginalArticleURLs, fetchOriginalArticlePage
 	t.Cleanup(func() {
-		lookupFeedOriginalArticleDetail = defaultLookupFeedOriginalArticleDetail
-		lookupWechatOriginalArticle = defaultLookupWechatOriginalArticle
-		searchOriginalArticleURLs = defaultSearchOriginalArticleURLs
-		fetchOriginalArticlePage = defaultFetchOriginalArticlePage
+		lookupFeedOriginalArticleDetail = prevFeed
+		lookupWechatOriginalArticle = prevWechat
+		searchOriginalArticleURLs = prevSearch
+		fetchOriginalArticlePage = prevFetch
 	})
 	lookupFeedOriginalArticleDetail = func(context.Context, string, string) feedOriginalArticleHit {
 		return feedOriginalArticleHit{URL: "http://mp.weixin.qq.com/s?__biz=MzkzNzI3NTc1Mg&mid=1&idx=1&sn=abc"}
@@ -104,15 +106,17 @@ func TestDefaultLookupFeedOriginalArticle(t *testing.T) {
 }
 
 func TestResolveRepostOriginalURLUsesVerifiedCandidate(t *testing.T) {
+	prevFeed, prevWechat := lookupFeedOriginalArticleDetail, lookupWechatOriginalArticle
+	prevSearch, prevFetch := searchOriginalArticleURLs, fetchOriginalArticlePage
 	lookupFeedOriginalArticleDetail = func(context.Context, string, string) feedOriginalArticleHit {
 		return feedOriginalArticleHit{}
 	}
 	lookupWechatOriginalArticle = func(context.Context, string, string, []string) repostOriginalArticle { return repostOriginalArticle{} }
 	t.Cleanup(func() {
-		lookupFeedOriginalArticleDetail = defaultLookupFeedOriginalArticleDetail
-		lookupWechatOriginalArticle = defaultLookupWechatOriginalArticle
-		searchOriginalArticleURLs = defaultSearchOriginalArticleURLs
-		fetchOriginalArticlePage = defaultFetchOriginalArticlePage
+		lookupFeedOriginalArticleDetail = prevFeed
+		lookupWechatOriginalArticle = prevWechat
+		searchOriginalArticleURLs = prevSearch
+		fetchOriginalArticlePage = prevFetch
 	})
 	searchOriginalArticleURLs = func(context.Context, string, string) []string {
 		return []string{
@@ -135,15 +139,17 @@ func TestResolveRepostOriginalURLUsesVerifiedCandidate(t *testing.T) {
 }
 
 func TestResolveRepostOriginalURLRejectsUnverifiedCandidate(t *testing.T) {
+	prevFeed, prevWechat := lookupFeedOriginalArticleDetail, lookupWechatOriginalArticle
+	prevSearch, prevFetch := searchOriginalArticleURLs, fetchOriginalArticlePage
 	lookupFeedOriginalArticleDetail = func(context.Context, string, string) feedOriginalArticleHit {
 		return feedOriginalArticleHit{}
 	}
 	lookupWechatOriginalArticle = func(context.Context, string, string, []string) repostOriginalArticle { return repostOriginalArticle{} }
 	t.Cleanup(func() {
-		lookupFeedOriginalArticleDetail = defaultLookupFeedOriginalArticleDetail
-		lookupWechatOriginalArticle = defaultLookupWechatOriginalArticle
-		searchOriginalArticleURLs = defaultSearchOriginalArticleURLs
-		fetchOriginalArticlePage = defaultFetchOriginalArticlePage
+		lookupFeedOriginalArticleDetail = prevFeed
+		lookupWechatOriginalArticle = prevWechat
+		searchOriginalArticleURLs = prevSearch
+		fetchOriginalArticlePage = prevFetch
 	})
 	searchOriginalArticleURLs = func(context.Context, string, string) []string {
 		return []string{"https://example.com/unrelated"}
@@ -196,14 +202,15 @@ func TestRepostOriginalForReadMoreTakesRealTitle(t *testing.T) {
 		SourceURL: "https://mp.weixin.qq.com/s/fbif-repost", OriginalSourceURL: readMore}
 	fetches := 0
 	page := `<meta property="og:title" content="增速30%，年销千万！老年软餐提速"><strong class="profile_nickname">AgeClub</strong>`
+	prevFetch, prevWechat := fetchOriginalArticlePage, lookupWechatOriginalArticle
 	fetchOriginalArticlePage = func(raw string) ([]byte, string, error) { fetches++; return []byte(page), raw, nil }
 	lookupWechatOriginalArticle = func(context.Context, string, string, []string) repostOriginalArticle {
 		t.Fatal("已有阅读原文不得再检索")
 		return repostOriginalArticle{}
 	}
 	t.Cleanup(func() {
-		fetchOriginalArticlePage = defaultFetchOriginalArticlePage
-		lookupWechatOriginalArticle = defaultLookupWechatOriginalArticle
+		fetchOriginalArticlePage = prevFetch
+		lookupWechatOriginalArticle = prevWechat
 	})
 	got, changed := repostOriginalFor(context.Background(), job)
 	if !changed || got.OriginalSourceURL != readMore || publishOriginalTitleForRender(got) != "增速30%，年销千万！老年软餐提速" {

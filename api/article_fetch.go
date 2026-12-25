@@ -157,11 +157,14 @@ type directArticle struct {
 	RepostedFrom                                                                 string // 用公众号「转载」功能转的：原号名（OriginalSourceURL 是原号原文）
 }
 
+// articleFetchBackoffs 传输失败或空页面时的退避等待（生产默认 0 / 600ms / 1500ms，单测进程在 TestMain 置零避免空等）。
+var articleFetchBackoffs = []time.Duration{0, 600 * time.Millisecond, 1500 * time.Millisecond}
+
 // fetchDirectBlocksWithOptions 传输失败或拿到空内容都退避重试：公众号间歇限流、偶尔回反爬中间页，
 // 过一会儿再取几乎总能拿到。只有每次都是传输失败才返回 err；拿到页面但没正文返回空 Blocks、无 err。
 func fetchDirectBlocksWithOptions(url string, opts articleBlockOptions) (directArticle, error) {
 	// 3 attempts, exponential-ish backoff. WeChat 限流通常几百毫秒内恢复。
-	backoffs := []time.Duration{0, 600 * time.Millisecond, 1500 * time.Millisecond}
+	backoffs := articleFetchBackoffs
 	var transportErr error // 最后一次的传输错误；为 nil 表示最后一次拿到了页面但内容为空
 	for i, wait := range backoffs {
 		if wait > 0 {

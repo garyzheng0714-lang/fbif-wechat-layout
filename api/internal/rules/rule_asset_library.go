@@ -136,6 +136,8 @@ func defaultSeriesAssetLibraryAssets() []any {
 	return out
 }
 
+var assetIDUnsafeChars = regexp.MustCompile(`[^a-z0-9]+`)
+
 func assetIDPartFromURL(rawURL string) string {
 	base := rawURL
 	if i := strings.LastIndex(base, "/"); i >= 0 {
@@ -145,7 +147,7 @@ func assetIDPartFromURL(rawURL string) string {
 		base = base[:i]
 	}
 	base = strings.ToLower(base)
-	base = regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(base, "_")
+	base = assetIDUnsafeChars.ReplaceAllString(base, "_")
 	base = strings.Trim(base, "_")
 	if base == "" {
 		return "asset"

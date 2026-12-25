@@ -261,13 +261,14 @@ func TestRepairNewsLinksRepostNoticeOriginalTitle(t *testing.T) {
 // 声明不止一处都不动；说不出原作者的转载写「本文为转载文章」。
 func TestRepairNewsLinksRepostNoticeSource(t *testing.T) {
 	env := newPublishTestEnv(t)
+	prevFeed, prevWechat, prevSearch := lookupFeedOriginalArticleDetail, lookupWechatOriginalArticle, searchOriginalArticleURLs
 	lookupFeedOriginalArticleDetail = func(context.Context, string, string) feedOriginalArticleHit { return feedOriginalArticleHit{} }
 	lookupWechatOriginalArticle = func(context.Context, string, string, []string) repostOriginalArticle { return repostOriginalArticle{} }
 	searchOriginalArticleURLs = func(context.Context, string, string) []string { return nil }
 	t.Cleanup(func() {
-		lookupFeedOriginalArticleDetail = defaultLookupFeedOriginalArticleDetail
-		lookupWechatOriginalArticle = defaultLookupWechatOriginalArticle
-		searchOriginalArticleURLs = defaultSearchOriginalArticleURLs
+		lookupFeedOriginalArticleDetail = prevFeed
+		lookupWechatOriginalArticle = prevWechat
+		searchOriginalArticleURLs = prevSearch
 	})
 	seed := func(key string, newsID int64, blocks string) {
 		t.Helper()

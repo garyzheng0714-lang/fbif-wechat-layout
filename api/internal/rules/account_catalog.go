@@ -42,89 +42,91 @@ type accountMeta struct {
 
 // accountCatalog 是账号元数据的单一真相源。顺序即 UI 展示顺序、即各渠道默认包判定顺序。
 func accountCatalog() []accountMeta {
-	return []accountMeta{
-		{
-			ID:                  defaultRuleAccountID, // "fbif"
-			Channel:             "mp",
-			TemplateID:          "fbif",
-			AccountName:         "FBIF食品饮料创新",
-			PreviewAccountName:  "FBIF食品饮料创新",
-			BehaviorAccountName: "FBIF",
-			AvatarURL:           "fbif-avatar.webp",
-			FooterURL:           "footer.html",
-			Location:            "上海",
-			DefaultPresetID:     defaultRulePresetID, // "default"
-		},
-		{
-			ID:                  foodTalksRuleAccountID, // "foodtalks-series"
-			Channel:             "mp",
-			TemplateID:          "foodtalks-series",
-			AccountName:         "FoodTalks什么是系列",
-			PreviewAccountName:  "FoodTalks什么是系列",
-			BehaviorAccountName: "FoodTalks什么是系列",
-			AvatarURL:           "fbif-avatar.webp",
-			FooterURL:           "",          // 空串 = 不追加 FBIF 公众号页脚；「什么是」系列尾部（名片/Eileen/群二维码）由模板自身在正文末渲染
-			FooterPicker:        "ft-series", // 账号目录中登记的系列页脚类型
-			Location:            "上海",
-			DefaultPresetID:     foodTalksDefaultRulePresetID, // "foodtalks-series-default"
-			Note:                "独立渲染器；尾部由模板自身渲染，footerUrl 空串；footerPicker=ft-series 驱动侧栏系列尾部选择器。",
-		},
-		{
-			ID:                  wowFoodRuleAccountID, // "wowfood"
-			Channel:             "mp",
-			TemplateID:          "fbif", // 复用公众号渲染器（DOCX/表格/表格内图片底层能力共用）
-			AccountName:         "WowFood爆品超市",
-			PreviewAccountName:  "WowFood爆品超市",
-			BehaviorAccountName: "WowFood爆品超市",
-			AvatarURL:           "fbif-avatar.webp", // TODO: 待 WowFood 头像资源就位后替换
-			FooterURL:           "",                 // 空串 = 不追加 FBIF 公众号页脚；WowFood 自己的尾部规则走它独立 preset
-			Location:            "上海",
-			DefaultPresetID:     wowFoodDefaultRulePresetID, // "wowfood-default"
-			Note:                "复用公众号渲染器（templateId=fbif）；footerUrl 空串不追加 FBIF 页脚；avatar 待替换。",
-		},
-		{
-			ID:                  foodTalksSiteRuleAccountID, // "ft-default"
-			Channel:             "ft",
-			TemplateID:          "foodtalks-site", // 网站渲染器，与公众号物理隔离（红线 #19）
-			AccountName:         "FoodTalks",
-			PreviewAccountName:  "FBIF食品饮料创新", // 基石 62285 作者行是 FBIF（公众号搬运到网站），非 FoodTalks 平台
-			BehaviorAccountName: "FoodTalks",
-			AvatarURL:           "foodtalks-logo.svg", // 网站渠道按品牌用 FoodTalks 标（与公众号 FBIF 头像区分，用户 2026-06 裁定）
-			FooterURL:           "",
-			VariantLabel:        "常规资讯",
-			Location:            "",
-			DefaultPresetID:     foodTalksSiteDefaultRulePresetID, // "ft-default-v1"
-			Note:                "FoodTalks 主入口（与公众号物理隔离，红线 #19）；previewAccountName 是基石 62285 的 FBIF 署名而非 FoodTalks。",
-		},
-		{
-			ID:                  foodTalksSeriesSiteRuleAccountID, // "ft-series"
-			Channel:             "ft",
-			TemplateID:          "foodtalks-site", // 复用网站渲染器；系列差异(颜色/字号/商务合作版块/视频)全走 config（红线#19：网站内部共用，不碰公众号）
-			AccountName:         "FoodTalks·什么是系列",
-			PreviewAccountName:  "FoodTalks什么是系列",
-			BehaviorAccountName: "FoodTalks",
-			AvatarURL:           "foodtalks-logo.svg",
-			FooterURL:           "",
-			ParentAccountID:     foodTalksSiteRuleAccountID,
-			VariantLabel:        "什么是系列",
-			Location:            "",
-			DefaultPresetID:     foodTalksSeriesSiteDefaultRulePresetID, // "ft-series-v1"
-			Note:                "FoodTalks 内部「什么是系列」版式方案（parentAccountId=ft-default，左上角菜单不单独列项，对外接口保留 ft-series 兼容）。放 ft-default 之后保证 ft 渠道默认仍是 ft-default（红线#21）。",
-		},
-		{
-			ID:                  foodTalksMpRuleAccountID, // "foodtalks-mp"
-			Channel:             "mp",
-			TemplateID:          "foodtalks-series", // 与什么是系列共用 FoodTalks 公众号渲染器，差异（排网站稿、序号图、页脚）全走账号规则
-			AccountName:         "FoodTalks食品资讯",
-			PreviewAccountName:  "FoodTalks食品资讯",
-			BehaviorAccountName: "FoodTalks食品资讯",
-			AvatarURL:           "foodtalks-logo.svg",
-			FooterURL:           "",
-			Location:            "上海",
-			DefaultPresetID:     foodTalksMpDefaultRulePresetID, // "foodtalks-mp-default"
-			Note:                "FoodTalks食品资讯公众号：排 FoodTalks 网站稿（《FoodTalks公众号排版规范（新）》，2026-10-27）；复用 foodtalks-series 渲染器，页脚走 bottom_blocks。",
-		},
-	}
+	return cachedAccountCatalog
+}
+
+var cachedAccountCatalog = []accountMeta{
+	{
+		ID:                  defaultRuleAccountID, // "fbif"
+		Channel:             "mp",
+		TemplateID:          "fbif",
+		AccountName:         "FBIF食品饮料创新",
+		PreviewAccountName:  "FBIF食品饮料创新",
+		BehaviorAccountName: "FBIF",
+		AvatarURL:           "fbif-avatar.webp",
+		FooterURL:           "footer.html",
+		Location:            "上海",
+		DefaultPresetID:     defaultRulePresetID, // "default"
+	},
+	{
+		ID:                  foodTalksRuleAccountID, // "foodtalks-series"
+		Channel:             "mp",
+		TemplateID:          "foodtalks-series",
+		AccountName:         "FoodTalks什么是系列",
+		PreviewAccountName:  "FoodTalks什么是系列",
+		BehaviorAccountName: "FoodTalks什么是系列",
+		AvatarURL:           "fbif-avatar.webp",
+		FooterURL:           "",          // 空串 = 不追加 FBIF 公众号页脚；「什么是」系列尾部（名片/Eileen/群二维码）由模板自身在正文末渲染
+		FooterPicker:        "ft-series", // 账号目录中登记的系列页脚类型
+		Location:            "上海",
+		DefaultPresetID:     foodTalksDefaultRulePresetID, // "foodtalks-series-default"
+		Note:                "独立渲染器；尾部由模板自身渲染，footerUrl 空串；footerPicker=ft-series 驱动侧栏系列尾部选择器。",
+	},
+	{
+		ID:                  wowFoodRuleAccountID, // "wowfood"
+		Channel:             "mp",
+		TemplateID:          "fbif", // 复用公众号渲染器（DOCX/表格/表格内图片底层能力共用）
+		AccountName:         "WowFood爆品超市",
+		PreviewAccountName:  "WowFood爆品超市",
+		BehaviorAccountName: "WowFood爆品超市",
+		AvatarURL:           "fbif-avatar.webp", // TODO: 待 WowFood 头像资源就位后替换
+		FooterURL:           "",                 // 空串 = 不追加 FBIF 公众号页脚；WowFood 自己的尾部规则走它独立 preset
+		Location:            "上海",
+		DefaultPresetID:     wowFoodDefaultRulePresetID, // "wowfood-default"
+		Note:                "复用公众号渲染器（templateId=fbif）；footerUrl 空串不追加 FBIF 页脚；avatar 待替换。",
+	},
+	{
+		ID:                  foodTalksSiteRuleAccountID, // "ft-default"
+		Channel:             "ft",
+		TemplateID:          "foodtalks-site", // 网站渲染器，与公众号物理隔离（红线 #19）
+		AccountName:         "FoodTalks",
+		PreviewAccountName:  "FBIF食品饮料创新", // 基石 62285 作者行是 FBIF（公众号搬运到网站），非 FoodTalks 平台
+		BehaviorAccountName: "FoodTalks",
+		AvatarURL:           "foodtalks-logo.svg", // 网站渠道按品牌用 FoodTalks 标（与公众号 FBIF 头像区分，用户 2026-06 裁定）
+		FooterURL:           "",
+		VariantLabel:        "常规资讯",
+		Location:            "",
+		DefaultPresetID:     foodTalksSiteDefaultRulePresetID, // "ft-default-v1"
+		Note:                "FoodTalks 主入口（与公众号物理隔离，红线 #19）；previewAccountName 是基石 62285 的 FBIF 署名而非 FoodTalks。",
+	},
+	{
+		ID:                  foodTalksSeriesSiteRuleAccountID, // "ft-series"
+		Channel:             "ft",
+		TemplateID:          "foodtalks-site", // 复用网站渲染器；系列差异(颜色/字号/商务合作版块/视频)全走 config（红线#19：网站内部共用，不碰公众号）
+		AccountName:         "FoodTalks·什么是系列",
+		PreviewAccountName:  "FoodTalks什么是系列",
+		BehaviorAccountName: "FoodTalks",
+		AvatarURL:           "foodtalks-logo.svg",
+		FooterURL:           "",
+		ParentAccountID:     foodTalksSiteRuleAccountID,
+		VariantLabel:        "什么是系列",
+		Location:            "",
+		DefaultPresetID:     foodTalksSeriesSiteDefaultRulePresetID, // "ft-series-v1"
+		Note:                "FoodTalks 内部「什么是系列」版式方案（parentAccountId=ft-default，左上角菜单不单独列项，对外接口保留 ft-series 兼容）。放 ft-default 之后保证 ft 渠道默认仍是 ft-default（红线#21）。",
+	},
+	{
+		ID:                  foodTalksMpRuleAccountID, // "foodtalks-mp"
+		Channel:             "mp",
+		TemplateID:          "foodtalks-series", // 与什么是系列共用 FoodTalks 公众号渲染器，差异（排网站稿、序号图、页脚）全走账号规则
+		AccountName:         "FoodTalks食品资讯",
+		PreviewAccountName:  "FoodTalks食品资讯",
+		BehaviorAccountName: "FoodTalks食品资讯",
+		AvatarURL:           "foodtalks-logo.svg",
+		FooterURL:           "",
+		Location:            "上海",
+		DefaultPresetID:     foodTalksMpDefaultRulePresetID, // "foodtalks-mp-default"
+		Note:                "FoodTalks食品资讯公众号：排 FoodTalks 网站稿（《FoodTalks公众号排版规范（新）》，2026-10-27）；复用 foodtalks-series 渲染器，页脚走 bottom_blocks。",
+	},
 }
 
 func accountMetaByID(id string) (accountMeta, bool) {

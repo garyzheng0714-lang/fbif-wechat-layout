@@ -5,6 +5,8 @@ package rules
 // 不靠复制别的账号再清空（红线 22）。validateRuleConfigKeys、mergeRuleDefaults、内置规则的 modules
 // 和生成给网页的 STRUCTURED_RULE_MODULES 都读它。
 
+import "sync"
+
 type ruleModule struct {
 	name string
 	// fields 非空 = 扁平参数组，按表里的先后展平。
@@ -19,7 +21,24 @@ type ruleModule struct {
 
 func (m ruleModule) flat() bool { return len(m.fields) > 0 }
 
+var (
+	ruleModuleTableOnce sync.Once
+	cachedRuleModules   []ruleModule
+	cachedRuleModuleMap map[string]ruleModule
+)
+
 func ruleModuleTable() []ruleModule {
+	ruleModuleTableOnce.Do(func() {
+		cachedRuleModules = buildRuleModuleTable()
+		cachedRuleModuleMap = make(map[string]ruleModule, len(cachedRuleModules))
+		for _, m := range cachedRuleModules {
+			cachedRuleModuleMap[m.name] = m
+		}
+	})
+	return cachedRuleModules
+}
+
+func buildRuleModuleTable() []ruleModule {
 	allBuiltin := func(fn func() map[string]any, except map[string]func() map[string]any) map[string]func() map[string]any {
 		out := map[string]func() map[string]any{}
 		for _, id := range builtinRulePresetIDs {
@@ -90,12 +109,9 @@ var builtinRulePresetIDs = []string{
 }
 
 func ruleModuleByName(name string) (ruleModule, bool) {
-	for _, m := range ruleModuleTable() {
-		if m.name == name {
-			return m, true
-		}
-	}
-	return ruleModule{}, false
+	ruleModuleTable()
+	m, ok := cachedRuleModuleMap[name]
+	return m, ok
 }
 
 // builtinRuleModules 一条内置规则的 modules：按表取它列了默认的模块。
