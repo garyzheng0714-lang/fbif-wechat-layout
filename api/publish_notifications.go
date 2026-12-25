@@ -479,6 +479,30 @@ func reviewPendingFallbackText(job publishJob) string {
 // 每个群各自持久化 message_id：部分群发送成功后，重试只更新已成功的卡，
 // 不会因为某一个群暂时失败而在其它群追加重复卡片。
 func (p *publishPipeline) sendConfiguredReviewCardToTargets(ctx context.Context, job publishJob, card map[string]any) error {
+	if job.otherGroup() {
+		if p.group == nil || !reprintOpsLine.owns(job) {
+			return errOpsNoReviewChat
+		}
+		state := job.reprintCardState()
+		var opsErr error
+		if job.needsOpsCard(state, job.ReviewCardMsgID) {
+			opsErr = p.deliverReviewCards(ctx, job, card)
+		}
+		link := job.ArticleURL
+		if state != opsCardPublished {
+			link = job.duplicateLink()
+		}
+		receipt := groupReceipt("文章", state, job.Title, link, job.Group.URL, job.ReviewCoverImgKey, job.Summary)
+		id, err := p.group.bot.replyToGroup(ctx, *job.Group, job.GroupReplyID, receipt)
+		if err == nil && id != "" && job.GroupReplyID == "" {
+			_, err = p.store.Update(job.ID, func(j *publishJob) { j.GroupReplyID = id })
+		}
+		return errors.Join(opsErr, err)
+	}
+	return p.deliverReviewCards(ctx, job, card)
+}
+
+func (p *publishPipeline) deliverReviewCards(ctx context.Context, job publishJob, card map[string]any) error {
 	settings, _, err := p.reviewDeliveryForJob(job)
 	if err != nil {
 		return err

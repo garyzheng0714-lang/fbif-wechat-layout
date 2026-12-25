@@ -110,17 +110,31 @@ func (i *Inbox) Complete(r Request, choiceID string) error {
 	return err
 }
 
-func (i *Inbox) Choose(id, card, chat, actor, kind string, now time.Time) (Request, bool, error) {
+// 先取出服务端保存的会话身份，供锁外查询飞书。按钮不能自行声明是私聊或指定收件人。
+func (i *Inbox) ChoiceOrigin(id, card, chat, actor string) (Origin, bool, error) {
+	d, err := i.doc.Read()
+	if err != nil {
+		return Origin{}, false, err
+	}
+	e := d[id]
+	return e.Origin, e.canChoose(id, card, chat, actor), nil
+}
+
+func (e entry) canChoose(id, card, chat, actor string) bool {
+	return !e.Done && e.Kind == "" && e.Problem == "" && e.URL != "" && e.MessageID == id && e.ChatID == chat &&
+		card != "" && e.ChoiceCard == card && feishu.OpenIDSafe(actor) && (!e.Direct || e.Sender == actor)
+}
+
+func (i *Inbox) Choose(id, card, chat, actor, actorName, kind string, now time.Time) (Request, bool, error) {
 	return i.change(id, func(e *entry) bool {
-		if e.Done || e.Kind != "" || e.Problem != "" || e.URL == "" || e.MessageID != id || e.ChatID != chat ||
-			card == "" || e.ChoiceCard != card || (kind != Flash && kind != Reprint) || !feishu.OpenIDSafe(actor) {
+		if !e.canChoose(id, card, chat, actor) || (kind != Flash && kind != Reprint) {
 			return false
 		}
 		at, err := time.Parse(time.RFC3339, e.SentAt)
 		if err != nil || now.Sub(at) > 24*time.Hour {
 			return false
 		}
-		e.Kind, e.Actor = kind, actor
+		e.Kind, e.Actor, e.ActorName = kind, actor, actorName
 		return true
 	})
 }

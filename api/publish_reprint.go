@@ -41,6 +41,8 @@ func (p *publishPipeline) submitGroupReprint(ctx context.Context, r groupintake.
 		return nil
 	case j.Stage == publishStagePublished:
 		return groupintake.Notice("文章已发布", j.Title, j.ArticleURL)
+	case r.CrossChat():
+		return groupintake.Notice("已有稿件", "这篇原文已经交过，没有重复提交。", publicIntakeLink(j.duplicateLink()))
 	case j.Stage == publishStageAwaitingReview:
 		return groupintake.Notice("文章已在审核中", "请在原审核卡上处理，没有重复提交。", reprintEditorURL(j.ID))
 	case j.Stage == publishStageSupersededDuplicate:
@@ -306,7 +308,7 @@ func (*reprintOps) onReject(j *publishJob, by, at, reason string) {
 func (*reprintOps) beforePublicize(ctx context.Context, p *publishPipeline, job *publishJob) (bool, bool, error) {
 	systemRelease := job.ReviewedBy == publishAutoPublishActor && !job.AutoPublished
 	if job.GroupApproved && (!job.groupMayPublish(opsReprint, pipelineNow(p)) || job.Group.Actor != job.ReviewedBy) {
-		return false, true, p.returnReprint(*job, machineReview{reviewHold, "原群发稿授权已失效，请重新核对"}, nil)
+		return false, true, p.returnReprint(*job, machineReview{reviewHold, "本次发稿授权已失效，请重新核对"}, nil)
 	}
 	if systemRelease {
 		if why := p.reprintReleaseProblem(*job); why != "" {
@@ -316,7 +318,7 @@ func (*reprintOps) beforePublicize(ctx context.Context, p *publishPipeline, job 
 	name, nameErr := p.reprintEditorName(ctx, *job)
 	if nameErr != nil {
 		if job.GroupApproved {
-			return false, true, p.returnReprint(*job, machineReview{reviewHold, "没有核实发稿人姓名，请在原群确认"}, nil)
+			return false, true, p.returnReprint(*job, machineReview{reviewHold, "没有核实发稿人姓名，请在运营群确认"}, nil)
 		}
 		return systemRelease, true, nameErr
 	}

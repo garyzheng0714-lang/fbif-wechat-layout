@@ -87,7 +87,7 @@ func flashCardElements(job flashJob, state opsCardState, now time.Time, site, na
 	if state == opsEditing && job.Draft != nil && !job.retiredOps() {
 		return []any{flashEditForm(job, site, source, layout)}
 	}
-	elements := opsHero(title, published, meta, "", "8px", text)
+	elements := job.appendIntake(opsHero(title, published, meta, "", "8px", text))
 	if job.retiredOps() {
 		return append(elements, opsNote(retiredOpsMessage))
 	}
@@ -398,7 +398,7 @@ func (p *flashPipeline) cardAction(ev cardEvent, may cardPermission) (reviewCard
 	if readErr == nil && saved.retiredOps() {
 		return retiredOpsOutcome(), true
 	}
-	if readErr != nil || !may(ev, cardTarget{line: opsFlash, site: saved.siteKey(), sentTo: saved.CardChatID}) {
+	if readErr != nil || !saved.reviewCardMatches(ev, saved.CardMessageID) || !may(ev, cardTarget{line: opsFlash, site: saved.siteKey(), sentTo: saved.CardChatID}) {
 		return reviewCardOutcome{toastType: "error", toastContent: "你没有快讯审核权限：请在快讯审核群里操作，或联系管理员把你加进审核人名单"}, true
 	}
 	var (

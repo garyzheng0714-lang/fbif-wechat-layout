@@ -91,22 +91,32 @@ func publishOwnersView(settings publishDeliverySettings, role string) map[string
 	}
 }
 
-// listChatMembers 审核应用读取一个群的成员（open_id + 名字；机器人不在其中）。
-func (c *feishuNotifier) listChatMembers(ctx context.Context, chatID string) ([]publishDistributionOwner, error) {
+type feishuChatMember struct {
+	ID        string `json:"member_id"`
+	Name      string `json:"name"`
+	TenantKey string `json:"tenant_key"`
+}
+
+func (c *feishuNotifier) chatMembers(ctx context.Context, chatID string) ([]feishuChatMember, error) {
 	// 凭证取不到原样报，不套「读取群成员失败」。
 	if _, err := c.TenantAccessToken(ctx); err != nil {
 		return nil, err
 	}
-	type member struct {
-		ID   string `json:"member_id"`
-		Name string `json:"name"`
-	}
 	path := "/open-apis/im/v1/chats/" + url.PathEscape(chatID) + "/members"
-	members, err := listFeishuChatPages("member_id_type", func(q url.Values, page *feishuChatPage[member]) error {
+	members, err := listFeishuChatPages("member_id_type", func(q url.Values, page *feishuChatPage[feishuChatMember]) error {
 		return c.tenantGet(ctx, path, q, page)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("读取群成员失败: %w", err)
+	}
+	return members, nil
+}
+
+// 给选人界面和卡片的名单只含 open_id 和名字，不传组织标识。
+func (c *feishuNotifier) listChatMembers(ctx context.Context, chatID string) ([]publishDistributionOwner, error) {
+	members, err := c.chatMembers(ctx, chatID)
+	if err != nil {
+		return nil, err
 	}
 	out := make([]publishDistributionOwner, len(members))
 	for i, m := range members {

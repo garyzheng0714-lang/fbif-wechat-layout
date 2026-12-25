@@ -403,6 +403,9 @@ func (p *flashPipeline) stepPublish(job flashJob) error {
 			if reason := p.groupFlashReleaseProblem(job); reason != "" {
 				return p.holdFlash(job, reason)
 			}
+			if sender, ok := p.cards.(opsChatCards); !ok || !sender.verifyGroupRelease(ctx, job.Group, opsFlash) {
+				return p.holdFlash(job, "未能核实发稿群或发稿人当前权限，请人工确认")
+			}
 		}
 		_, claimed, err := p.store.UpdateIf(job.ID, func(cur flashJob) bool {
 			return cur.Stage == flashStagePublishing && cur.Version == job.Version && cur.ReviewedBy == job.ReviewedBy && cur.PublishIntentAt == job.PublishIntentAt && cur.PublishAttempts == job.PublishAttempts && cur.FlashID == 0 &&

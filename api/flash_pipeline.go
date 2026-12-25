@@ -352,7 +352,7 @@ func (j flashJob) pendingGroupCard() bool {
 
 // 有选项卡就改原卡，带类型的指令只发一次结果。投递失败只补卡，不再跑一遍发布。
 func (p *flashPipeline) sendGroupResult(j flashJob) {
-	if p.cards == nil || j.Group == nil || p.cards.ChatID() != j.Group.ChatID || j.Group.ChatID != foodTalksAutoOpsChatID() {
+	if p.cards == nil || j.Group == nil || p.cards.ChatID() != j.Group.ReviewChat() || j.Group.ReviewChat() != foodTalksAutoOpsChatID() {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -370,16 +370,36 @@ func (p *flashPipeline) sendGroupResult(j flashJob) {
 	}
 	card := p.card(j)
 	id := j.CardMessageID
-	if err == nil {
+	state := j.flashCardState()
+	if err == nil && j.needsOpsCard(state, id) {
 		switch {
 		case id != "" && n != nil:
 			err = n.updateCard(ctx, id, card)
 		case id != "":
 			err = p.cards.Update(ctx, id, card)
 		case n != nil:
-			id, err = n.sendCardWithUUID(ctx, card, j.Group.UUID())
+			id, err = n.sendCardWithUUID(ctx, card, j.Group.ReviewUUID())
 		default:
 			id, err = p.cards.Send(ctx, card)
+		}
+	}
+	reply := j.GroupReplyID
+	if j.otherGroup() {
+		if n == nil {
+			err = errors.Join(err, errors.New("未配置回执应用"))
+		} else if n.AppID == j.Group.AppID {
+			body := ""
+			if j.Draft != nil {
+				body = strings.Join(j.Draft.Body, "\n")
+			}
+			link := j.FlashURL
+			if state != opsCardPublished {
+				link = j.DuplicateOf
+			}
+			receipt := groupReceipt("快讯", state, newFlashJobSummary(j).Title, link, j.Group.URL, "", body)
+			var replyErr error
+			reply, replyErr = n.replyToGroup(ctx, *j.Group, reply, receipt)
+			err = errors.Join(err, replyErr)
 		}
 	}
 	if !j.pendingGroupCard() {
@@ -388,22 +408,28 @@ func (p *flashPipeline) sendGroupResult(j flashJob) {
 		}
 		return
 	}
-	p.finishTrackedCard(j, id, card, err)
+	p.finishTrackedCard(j, id, reply, card, err)
 }
 
 // 清理决定已经落盘。飞书暂时没接到就只重试改卡，过期就到此为止。
 func (p *flashPipeline) finishCleanupCard(job flashJob, card map[string]any, sendErr error) {
-	p.finishTrackedCard(job, job.CardMessageID, card, sendErr)
+	p.finishTrackedCard(job, job.CardMessageID, "", card, sendErr)
 }
 
-func (p *flashPipeline) finishTrackedCard(job flashJob, messageID string, card map[string]any, sendErr error) {
+func (p *flashPipeline) finishTrackedCard(job flashJob, messageID, replyID string, card map[string]any, sendErr error) {
 	updated, changed, err := p.store.UpdateIf(job.ID, func(j flashJob) bool {
 		return (j.pendingCleanupCard() || j.pendingGroupCard()) && j.CardMessageID == job.CardMessageID && j.Stage == job.Stage && j.Version == job.Version
 	}, func(j *flashJob) {
 		j.CardUpdateAttempts++
 		j.CardUpdateState = cardDeliveryState(sendErr, j.CardUpdateAttempts)
-		if sendErr == nil {
+		// 两处投递分别记账。即使另一处失败，重试也只改已送达的原卡。
+		if messageID != "" {
 			j.CardMessageID = messageID
+		}
+		if replyID != "" {
+			j.GroupReplyID = replyID
+		}
+		if sendErr == nil {
 			j.CardHash = feishucard.Fingerprint(card)
 		}
 	})
@@ -503,6 +529,9 @@ func (p *flashPipeline) reject(id int64, version int, operator string, reasons .
 			return updated, errors.New(reason)
 		}
 		return updated, errors.New("这条已经处理过了（" + flashStageLabel(updated.Stage) + "）")
+	}
+	if updated.otherGroup() {
+		p.Kick(id)
 	}
 	return updated, nil
 }

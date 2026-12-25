@@ -26,7 +26,7 @@ func (p *publishPipeline) submitGroupFlash(ctx context.Context, r groupintake.Re
 	unavailable := func() map[string]any {
 		return groupintake.Notice("快讯没有提交", "暂时无法收录原文，请稍后重新发送链接。", "")
 	}
-	if p.flash == nil || p.flash.cards == nil || p.flash.cards.ChatID() != r.ChatID {
+	if p.flash == nil || p.flash.cards == nil || p.flash.cards.ChatID() != r.ReviewChat() {
 		return groupintake.Notice("快讯没有提交", "当前群还没有配置快讯发布。", "")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -68,6 +68,8 @@ func (p *publishPipeline) submitGroupFlash(ctx context.Context, r groupintake.Re
 		return nil
 	case job.Stage == flashStagePublished:
 		return groupintake.Notice("快讯已发布", newFlashJobSummary(job).Title, job.FlashURL)
+	case r.CrossChat():
+		return groupintake.Notice("已有快讯", "这篇原文已经交过，没有重复提交。", publicIntakeLink(job.DuplicateOf))
 	case job.Stage == flashStageAwaitingReview:
 		return groupintake.Notice("快讯已在审核中", "请在原审核卡上处理，没有重复提交。", "")
 	case job.Stage == flashStageSkipped:

@@ -158,7 +158,7 @@ FBIF、WowFood 的字形靠复制时读 `css/wx-theme.css` 内联进去：读不
 
 ## §53 FoodTalks 快讯
 
-2026-12-25 用户决定，运营群里有权发布的人点名机器人，发一篇公众号文章并写明快讯或文章，或点原选择卡确定类型，即已人工确认。只信本应用飞书长连接的消息，核对发稿人、原群、原消息和原卡。仅首版检查全部通过的临时新稿可以直接发到 FoodTalks。快讯凭编号取原文，文章按第 54 条转载。两条线均不触发订阅。指定类型只回结果卡，选类型的原位更新。警告、证据不足或重跑转人审。禁发和重复稿不公开。发布结果不明先认回，绝不重复创建。机器交稿入口和自动发布开关不变。详见[接入契约第 13 节](publish-intake-contract.md)。
+2026-12-25 用户决定，原运营群权限照旧，其他外部群不可发稿。运营群里有发布权限的本公司同事可以在其他内部群点名机器人或私聊机器人。发一篇公众号链接并写明快讯或转载（也认文章），或点原卡确定类型，即已人工确认。只信本应用飞书长连接的消息，核对发稿人、原会话、原消息和原卡。仅首版检查全部通过的临时新稿可以直接发到 FoodTalks。快讯凭编号取原文，文章按第 54 条转载。两条线均不触发订阅。发起处回卡，发布成功同步运营群，标注渠道与交稿、确认人。每处至多一张卡，已有卡原位更新。警告、证据不足或重跑交运营群审核。禁发和重复稿不公开。发布结果不明先认回，绝不重复创建。机器交稿入口和自动发布开关不变。详见[接入契约第 13 节](publish-intake-contract.md)。
 
 53. **FoodTalks 快讯**（2026-12-17 用户决定）。只发正式站，自动发布关闭。详见[快讯流程](foodtalks-flash.md)、[接入契约第 10 节](publish-intake-contract.md)和[状态推送第 8 节](publish-status-callback.md)。入口 `POST /api/publish/flash-sync` 只认 `article_id`、`url`、`status_callback_url`，别的字段 400；正式站同一个 `article_id` 只建一条（`api/flash_jobs.go`）。事实只从资讯订阅 `flash-source` 取（`api/flash_source.go`）；判定 `hard_filter`、`sponsored` 不写，`verify`、`controversy` 卡上必有核实提示，同一件事（`event.id`）只写一条。规范每次写稿前读最新版、一分钟内共用，取不到用上一版并在卡上写明（`api/flash_spec.go`）；给模型的任务说明只讲输入输出（`api/editorial/flash_*.md`），写法全听规范。写稿、对原文、改稿只在 `api/flash_writer.go`，模型经 `ai_models.go` 选 Pro。发布（`api/flash_pipeline.go` `stepPublish`）：建前按标题找，没建过的在架同题不发、建过的只认点通过后建的那条；先记尝试再建，拿到编号先记再读回，公开且没下架才算发了。审核卡（`api/flash_card.go`）与文章卡同一个回调，按任务站点和操作人核对权限，按版本号作废旧卡；人工审核有发布、不发、修改，修改提交是改好并发布，人点了、这一版重查完能发才直接发，判了不能发的回待审核（2026-11-30 用户嫌卡片太复杂选的）；风险检查没通过才上卡。状态推送和文章共用 `api/internal/statuscallback` 的发送器，事件类型、`webhook-id` 前缀各自一套。失败报 `flash_failed`。人审稿末尾只加一次“本文由 AI 辅助生成，经编辑审核”。不得推到 `layout-status`。
 
@@ -188,7 +188,7 @@ FBIF、WowFood 的字形靠复制时读 `css/wx-theme.css` 内联进去：读不
 
 ## §守护索引（每条红线由哪些测试守着）
 
-- 26、33、34、36、53、54 的运营群发稿由 `api/group_publish_test.go`、`api/internal/groupintake/message_test.go`、`api/internal/wechat/wechat_identity_test.go` 和 `api/feishu_card_event_test.go` 检查，覆盖飞书身份和权限、重复投递和并发点击、短链与图集、补卡、查重、按编号取稿、异常恢复和不触发订阅。
+- 26、33、34、36、53、54 的飞书发稿由 `api/group_publish_test.go`、`api/internal/groupintake/message_test.go`、`api/internal/wechat/wechat_identity_test.go` 和 `api/feishu_card_event_test.go` 检查，覆盖私聊、内部群、运营群例外、身份与权限复核、双向回卡、重复投递和并发点击、短链与图集、补卡、查重、按编号取稿、异常恢复和不触发订阅。
 
 - 16：开头署名组里的「题图｜X」认成第一张图的图片来源、挪到图下面 `api/wechat_blocks_test.go`（`TestHeadImageCreditBindsToFirstImage`、`TestHeadImageCreditNeedsImageBefore`，只认开头署名组、不提前结束图注组、开头是视频不挂 `TestHeadImageCreditOnlyInHeadCreditGroup`，原文写明的隔着导语也挪、紧跟的图片来源一起挪、和原有图注一起算字数、挨着「责编」「作者|甲」也认、正文中段挨着数据出处的不算、署名多时第六行的题图也认、说明在前摄影署名在后的两行一起挪、以「图片来源」开头的正文句不跟着挪 `TestHeadImageCreditGroupMovesTogether`），外发缩写保留题图来源和每一条来源 `TestExternalCaptionKeepsHeadImageCredit`、`TestExternalCaptionKeepsEverySource`；网站开头竖线署名与题图后的头部署名行 `tests/foodtalks-site-behavior.test.mjs`（`转载署名：竖线署名也进开头…`、书评中段竖线作者不认、两图后的数据出处不删、半角冒号不重复并入、第六行才写的作者不丢、两图后的作者编辑不重复、夹着来源的编辑照并、更多文章里下期作者不署、「文｜」「作者/」也是作者、被图隔开的书作者不署、同角色两人都留、四行工作人员都并），「来源｜天下网商」「文｜范婷婷」归一成开头署名 `tests/foodtalks-site-docx.test.mjs`，摘要不吃竖线署名 `tests/editor-shell.test.mjs`（`extractSiteSummary：开头竖线署名…`）。
 

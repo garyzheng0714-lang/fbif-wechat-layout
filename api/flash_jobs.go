@@ -205,7 +205,10 @@ func flashJobChanged(jobs []flashJob, j *flashJob, was flashJob, now time.Time) 
 		if (j.Stage == flashStageAwaitingReview || j.Stage == flashStageFailed || j.terminal()) && j.ReviewedBy != publishStaleCleanupActor {
 			// 通过机审之后才绑定选项卡。它不是一张已经进入人工审核的卡。
 			if j.CardMessageID == "" {
-				j.CardChatID, j.CardMessageID = j.Group.ChatID, j.Group.ChoiceCard
+				j.CardChatID = j.Group.ReviewChat()
+				if !j.otherGroup() {
+					j.CardMessageID = j.Group.ChoiceCard
+				}
 			}
 			j.CardUpdateState = publishNotificationStatePending
 		}
@@ -279,7 +282,7 @@ func (s *flashJobStore) createWithGroup(articleID, sourceURL, callbackURL string
 		job.StatusCallback.URL = callbackURL
 		if samePage != nil {
 			// 群内临时稿先到，后来入公共池的资讯仍用自己的编号和回执地址，只登记查重结果。
-			job.Stage, job.SkipReason, job.AutoIntake = flashStageSkipped, "这篇原文已由运营群交稿，不重复发布。", false
+			job.Stage, job.SkipReason, job.AutoIntake = flashStageSkipped, "这篇原文已通过飞书交稿，不重复发布。", false
 			job.machineReview = machineReview{reviewBlock, job.SkipReason}
 			if samePage.Stage == flashStagePublished {
 				job.DuplicateOf = samePage.FlashURL

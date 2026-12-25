@@ -322,7 +322,7 @@ func validatePublishDeliveryChatSelection(ids []string, chats []feishuChat) erro
 // 运营稿用同一个审核应用，群换成网站自动运营群（foodTalksAutoOpsChatID），不进文章审核群；没配那个群就不发卡。
 func (p *publishPipeline) enqueueReviewNotification(job *publishJob) {
 	if job.Group != nil {
-		job.ReviewDeliveryChatIDs = []string{job.Group.ChatID}
+		job.ReviewDeliveryChatIDs = []string{job.Group.ReviewChat()}
 	} else if p != nil && p.deliverySettings != nil {
 		if settings, err := p.deliverySettings.snapshot(); err == nil {
 			job.ReviewDeliveryAppID = settings.AppProfileID
@@ -349,7 +349,7 @@ var errOpsNoReviewChat = errors.New("没配网站自动运营群（中台 " + fo
 
 func (p *publishPipeline) reviewDeliveryForJob(job publishJob) (publishDeliverySettings, []feishuNotificationApp, error) {
 	if origin := job.Group; origin != nil {
-		if !reprintOpsLine.owns(job) || origin.ChatID == "" || origin.ChatID != foodTalksAutoOpsChatID() {
+		if !reprintOpsLine.owns(job) || origin.ChatID == "" || origin.ReviewChat() != foodTalksAutoOpsChatID() {
 			return publishDeliverySettings{}, nil, errOpsNoReviewChat
 		}
 		apps, err := notificationAppsFromEnvironment()
@@ -358,7 +358,7 @@ func (p *publishPipeline) reviewDeliveryForJob(job publishJob) (publishDeliveryS
 		}
 		for _, app := range apps {
 			if app.AppID == origin.AppID {
-				return publishDeliverySettings{SchemaVersion: publishDeliverySchema, AppProfileID: app.ID, ChatIDs: []string{origin.ChatID}}, apps, nil
+				return publishDeliverySettings{SchemaVersion: publishDeliverySchema, AppProfileID: app.ID, ChatIDs: []string{origin.ReviewChat()}}, apps, nil
 			}
 		}
 		return publishDeliverySettings{}, nil, errors.New("原群发稿应用未配置")
@@ -455,7 +455,7 @@ func (p *publishPipeline) sendConfiguredReviewCard(ctx context.Context, job publ
 		return "", err
 	}
 	if job.Group != nil {
-		return notifier.sendCardWithUUID(ctx, card, job.Group.UUID())
+		return notifier.sendCardWithUUID(ctx, card, job.Group.ReviewUUID())
 	}
 	return notifier.sendCardWithID(ctx, card)
 }

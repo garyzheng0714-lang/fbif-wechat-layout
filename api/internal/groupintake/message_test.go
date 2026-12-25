@@ -33,6 +33,7 @@ func TestParseCommand(t *testing.T) {
 	}{
 		{"@_user_1 " + link + " 快讯", Flash, false},
 		{"@_user_1\n文章　" + link, Reprint, false},
+		{"@_user_1 " + link + " 转载", Reprint, false},
 		{"@_user_1 " + link, "", false},
 		{"@_user_1 " + link + " 能发快讯吗", "", true},
 		{"@_user_1 " + link + " " + link, "", true},
@@ -85,12 +86,34 @@ func TestOnlyTrustMentionInCurrentGroup(t *testing.T) {
 	*e.Event.Sender.SenderType = "user"
 	*e.Event.Message.ChatType = "p2p"
 	if Candidate(e, "cli_test", "oc_test") {
-		t.Fatal("私聊不能发稿")
+		t.Fatal("私聊不认带有他人提及的消息")
 	}
 	*e.Event.Message.ChatType = "group"
 	e.Event.Message.Mentions = nil
 	if Candidate(e, "cli_test", "oc_test") || Candidate(nil, "cli_test", "oc_test") {
 		t.Fatal("未点名")
+	}
+}
+
+func TestParseCommandDirect(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct{ typ, content, want string }{
+		{"text", `{"text":"` + link + ` 快讯"}`, Flash},
+		{"text", `{"text":"转载\n` + link + `"}`, Reprint},
+		{"text", `{"text":"` + link + `"}`, ""},
+		{"post", `{"content":[[{"tag":"a","href":"` + link + `","text":"原文"},{"tag":"text","text":"转载"}]]}`, Reprint},
+	} {
+		e := event(t, tc.typ, tc.content, now)
+		*e.Event.Message.ChatType = "p2p"
+		e.Event.Message.Mentions = nil
+		r, ok := Parse(e, "cli_test", "oc_test", "", now)
+		if !ok || !r.Direct || r.URL != link || r.Problem != "" || r.Kind != tc.want || r.Sender != "ou_editor" || (r.Actor == "") != (tc.want == "") {
+			t.Fatalf("私聊解析错误 %+v", r)
+		}
+		*e.Event.Message.ChatType = "group"
+		if _, ok := Parse(e, "cli_test", "oc_test", "", now); ok {
+			t.Fatal("群聊必须真点名机器人")
+		}
 	}
 }
 
@@ -116,7 +139,7 @@ func TestChoiceBoundToOriginalCardAcrossRestart(t *testing.T) {
 		card, chat, kind string
 		at               time.Time
 	}{{"om_copy", "oc_test", Flash, now}, {"om_choice", "oc_other", Flash, now}, {"om_choice", "oc_test", "other", now}, {"om_choice", "oc_test", Reprint, now.Add(25 * time.Hour)}} {
-		if _, ok, err := i.Choose(r.MessageID, bad.card, bad.chat, "ou_b", bad.kind, bad.at); ok || err != nil {
+		if _, ok, err := i.Choose(r.MessageID, bad.card, bad.chat, "ou_b", "编辑", bad.kind, bad.at); ok || err != nil {
 			t.Fatal("错误的群、卡片、类型或时间获准")
 		}
 	}
@@ -126,7 +149,7 @@ func TestChoiceBoundToOriginalCardAcrossRestart(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, won, err := i.Choose(r.MessageID, "om_choice", r.ChatID, "ou_b", []string{Flash, Reprint}[n%2], now)
+			_, won, err := i.Choose(r.MessageID, "om_choice", r.ChatID, "ou_b", "编辑", []string{Flash, Reprint}[n%2], now)
 			if err != nil {
 				t.Error(err)
 			}
@@ -148,7 +171,7 @@ func TestChoiceBoundToOriginalCardAcrossRestart(t *testing.T) {
 		t.Fatal("已交稿的消息发生重放")
 	}
 	bytes, _ := json.Marshal(Choice(r))
-	if strings.Contains(string(bytes), "confirm") || strings.Contains(string(bytes), "ou_a") || !strings.Contains(string(bytes), "发快讯") || !strings.Contains(string(bytes), "发文章") {
+	if strings.Contains(string(bytes), "confirm") || strings.Contains(string(bytes), "ou_a") || !strings.Contains(string(bytes), "发快讯") || !strings.Contains(string(bytes), "转载文章") {
 		t.Fatal(string(bytes))
 	}
 }

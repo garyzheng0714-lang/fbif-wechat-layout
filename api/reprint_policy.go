@@ -111,5 +111,8 @@ func (p *publishPipeline) checkReprintRelease(ctx context.Context, job publishJo
 		job.ReprintReviewReason = ev.manual
 		return true, p.returnReprint(job, machineReview{reviewHold, ev.manual}, nil)
 	}
+	if job.GroupApproved && !p.opsChatCards(foodTalksAutoOpsChatID()).verifyGroupRelease(ctx, job.Group, opsReprint) {
+		return hold("未能核实发稿群或发稿人当前权限，请人工确认")
+	}
 	return false, nil
 }

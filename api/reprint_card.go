@@ -621,7 +621,7 @@ func reprintAwaitingSelectionBasis(elements []any, j publishJob) []any {
 // reprintAwaitingElements 纯状态通知卡：封面/标题/摘要/来源 + 跳转入口（「去排版工具查看」「查看原文」）+ 选稿理由 + 风险与校对提示；
 // 不再在群卡底部放发布或不发操作表单，所有审改、发布和反馈收口到 FBIF-排版工具。
 func reprintAwaitingElements(j publishJob, _ opsCardState, layout opsLayout) []any {
-	elements := reprintAwaitingHero(j)
+	elements := j.appendIntake(reprintAwaitingHero(j))
 	if j.retiredOps() {
 		return append(elements, opsNote(retiredOpsMessage))
 	}
@@ -647,7 +647,7 @@ func reprintCardElements(j publishJob, state opsCardState, now time.Time, name s
 			article = fmt.Sprintf("%s/news/%d", publishJobFrontURL(j), j.FoodTalksNewsID)
 		}
 	}
-	elements := opsHero(j.Title, article, j.SourceName, cover, "4px", text)
+	elements := j.appendIntake(opsHero(j.Title, article, j.SourceName, cover, "4px", text))
 	if j.retiredOps() {
 		return append(elements, opsNote(retiredOpsMessage))
 	}

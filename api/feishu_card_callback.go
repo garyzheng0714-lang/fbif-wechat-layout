@@ -313,7 +313,7 @@ func (p *publishPipeline) articleCardAction(ctx context.Context, ev cardEvent, m
 	if err != nil {
 		return reviewCardOutcome{toastType: "error", toastContent: err.Error()}
 	}
-	if !may(ev, job.cardTarget()) {
+	if !job.reviewCardMatches(ev, job.ReviewCardMsgID) || !may(ev, job.cardTarget()) {
 		return reviewCardOutcome{toastType: "error", toastContent: "这篇稿的站点不在你的审核权限内"}
 	}
 	if reprintOpsLine.owns(job) {

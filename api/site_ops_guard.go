@@ -189,7 +189,7 @@ func (j flashJob) sameGroupSource(src flashSourceDoc) bool {
 func (p *flashPipeline) groupFlashReleaseProblem(j flashJob) string {
 	if !j.groupMayPublish(opsFlash, p.now()) || j.siteKey() != foodTalksSiteMain || j.Group.Actor != j.ReviewedBy ||
 		j.ReviewedAt == "" || j.ReviewedAt != j.PublishIntentAt || j.PublishAttempts != 0 {
-		return "群内发布指令已失效，请人工确认"
+		return "本次发布指令已失效，请人工确认"
 	}
 	ev := flashReviewEvidence(j)
 	ev.first = true

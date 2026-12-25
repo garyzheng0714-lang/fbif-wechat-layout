@@ -544,7 +544,7 @@ func (p *publishPipeline) submitSiteURL(ctx context.Context, sourceURL, rulePack
 			j.Group = group
 			j.flow().seedIntake(j)
 			if group != nil {
-				j.ReviewDeliveryChatIDs = []string{group.ChatID}
+				j.ReviewDeliveryChatIDs = []string{group.ReviewChat()}
 			}
 		})
 		if createErr != nil {

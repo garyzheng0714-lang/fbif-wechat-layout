@@ -44,6 +44,7 @@ type opsRecord struct {
 	opsDecision
 	// 群指令只在建单时写入，绝不附到已存在的稿件。通过检查、记录发稿意图后才记 GroupApproved。
 	Group           *groupintake.Origin `json:"group_request,omitempty"`
+	GroupReplyID    string              `json:"group_reply_id,omitempty"`
 	GroupApproved   bool                `json:"group_approved,omitempty"`
 	AutoPublished   bool                `json:"auto_published,omitempty"`
 	PausedAt        string              `json:"auto_paused_at,omitempty"`
@@ -62,7 +63,14 @@ func (r opsRecord) groupMayPublish(line string, now time.Time) bool {
 	}
 	app, ok := defaultFeishuNotificationApp()
 	return ok && g.AppID == app.AppID && g.MessageID != "" && (g.ChoiceCard != "" || g.Actor == g.Sender) &&
-		withinAutoPublishAge(g.SentAt, now) && groupPublisherAllowed(g.ChatID, g.Actor, line)
+		withinAutoPublishAge(g.SentAt, now) && groupPublisherAllowed(g.ReviewChat(), g.Actor, line)
+}
+
+func (r opsRecord) otherGroup() bool { return r.Group != nil && r.Group.CrossChat() }
+
+// 非运营群的回执没有审核按钮，即使转发了运营群的卡，也只接受原群原卡的操作。
+func (r opsRecord) reviewCardMatches(ev cardEvent, id string) bool {
+	return !r.otherGroup() || id != "" && ev.messageID == id && ev.chat == r.Group.ReviewChat() && ev.chat == foodTalksAutoOpsChatID()
 }
 
 type opsAction struct {

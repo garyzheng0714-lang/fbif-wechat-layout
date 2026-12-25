@@ -12,6 +12,14 @@ func (o Origin) UUID() string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte("group-intake:"+o.MessageID)))[:32]
 }
 
+// 运营群通知和发起处回执是两条消息，不能共用飞书去重键。
+func (o Origin) ReviewUUID() string {
+	if !o.CrossChat() {
+		return o.UUID()
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte("group-review:"+o.MessageID)))[:32]
+}
+
 func Choice(r Request) map[string]any {
 	button := func(kind, label string) map[string]any {
 		b := feishucard.Button(label, "primary", "medium", map[string]any{"action": ChooseAction, "message": r.MessageID, "kind": kind})
@@ -20,7 +28,7 @@ func Choice(r Request) map[string]any {
 	}
 	return feishucard.Card(feishucard.Header("blue", "发到 FoodTalks", ""), map[string]any{"elements": []any{
 		map[string]any{"tag": "markdown", "content": "[查看公众号原文](" + feishucard.SafeURL(r.URL) + ")　选好类型，检查通过后直接发布。"},
-		feishucard.ButtonRow(button(Flash, "发快讯"), button(Reprint, "发文章")),
+		feishucard.ButtonRow(button(Flash, "发快讯"), button(Reprint, "转载文章")),
 	}})
 }
 

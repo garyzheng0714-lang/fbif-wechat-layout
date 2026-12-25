@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -278,6 +279,81 @@ func (j publishJob) reprintCardState() opsCardState {
 		return opsPreparing
 	}
 	return opsProgress
+}
+
+// 运营群独有的来稿信息。用纯文本，群名和姓名都不能生成链接或艾特。
+func (r opsRecord) appendIntake(elements []any) []any {
+	g := r.Group
+	if g == nil {
+		return elements
+	}
+	channel := "运营群"
+	if g.Direct {
+		channel = "机器人私聊"
+	} else if g.CrossChat() {
+		channel = strings.TrimSpace("内部群 " + g.ChatName)
+	}
+	parts := []string{"来自" + channel}
+	if g.SenderName != "" {
+		parts = append(parts, g.SenderName+"交稿")
+	}
+	if g.ActorName != "" && (g.Sender != g.Actor || g.SenderName == "") {
+		parts = append(parts, g.ActorName+"确认")
+	}
+	return append(elements, opsNote(strings.Join(parts, "　")))
+}
+
+// 已发稿和需要处理的稿只投一次运营群，人工处理后两边分别更新原卡。
+func (r opsRecord) needsOpsCard(state opsCardState, reviewID string) bool {
+	if !r.otherGroup() || reviewID != "" {
+		return true
+	}
+	switch state {
+	case opsCardPublished, opsAwaiting, opsUncertain, opsFailed, opsReadFailed, opsWriteFailed, opsCheckFailed, opsPrepareFailed, opsUnpublishFailed, opsRepublishFailed:
+		return true
+	}
+	return false
+}
+
+// 重复稿可能指向内部审核页。发起处只给 FoodTalks 正式站的公开成品链接。
+func publicIntakeLink(link string) string {
+	for _, path := range []string{"/news/", "/flash/"} {
+		if raw, ok := strings.CutPrefix(link, siteFrontURL()+path); ok {
+			if id, err := strconv.ParseInt(raw, 10, 64); err == nil && id > 0 && strconv.FormatInt(id, 10) == raw {
+				return link
+			}
+		}
+	}
+	return ""
+}
+
+// 只从已经公开的字段组装回执，不能把审核详情、实名、内部编辑地址或操作按钮带进发起处。
+func groupReceipt(line string, state opsCardState, title, link, source, cover, summary string) map[string]any {
+	if state != opsCardPublished {
+		detail := "请在运营群查看处理结果。"
+		var duplicate string
+		switch state {
+		case opsAwaiting:
+			detail = "这篇稿件需要人工核对，已交运营群审核。"
+		case opsRejected, opsClosed:
+			detail = "这篇稿件未发布。"
+			if duplicate = publicIntakeLink(link); duplicate != "" {
+				detail = "已有公开稿件，没有重复发布。"
+			}
+		case opsUncertain:
+			detail = "发布结果待运营群核对，请勿重复提交。"
+		case opsOffline:
+			detail = "这篇稿件已下线。"
+		}
+		return opsCard(line, "", state, opsLinks([]any{opsNote(detail)}, duplicate, "查看已有稿件", source, "8px"))
+	}
+	return fitOpsCard(line, title, state, opsLayout{}, func(opsLayout) []any {
+		var text []any
+		if summary != "" {
+			text = []any{opsPlain(summary, "normal", true, 3)}
+		}
+		return opsLinks(opsHero(title, link, "", cover, "4px", text), link, "打开官网"+line, source, "8px")
+	})
 }
 
 func (j flashJob) flashCardState() opsCardState {

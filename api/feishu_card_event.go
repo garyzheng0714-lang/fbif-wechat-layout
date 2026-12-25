@@ -67,6 +67,7 @@ type cardPermission func(ev cardEvent, t cardTarget) bool
 type cardTarget struct {
 	site, sentTo, line string
 	opsChat            bool
+	origin             *groupintake.Origin // 选类型用收件记录里的会话，不能取按钮传来的群号。
 }
 
 // opsCardAllowed 快讯：运营群同时收两站的卡，按投递群、站点和业务线验权（opsReviewAllowed）。
@@ -108,7 +109,7 @@ func (p *publishPipeline) cardRoutes() []cardRoute {
 		{claims: actionIs(opsResumeAction), may: opsResumeAllowed, handle: p.resumeOps},
 		{claims: actionPrefix(flashCardActionPrefix), may: opsCardAllowed, handle: p.flash.cardAction, inPlace: true},
 		{claims: actionPrefix(contribCardActionPrefix), handle: refuseContribCardAction},
-		{claims: actionIs(groupintake.ChooseAction), may: groupChoiceAllowed, handle: p.chooseGroupPublication},
+		{claims: actionIs(groupintake.ChooseAction), may: p.groupChoiceAllowed, handle: p.chooseGroupPublication},
 	}
 }
 
