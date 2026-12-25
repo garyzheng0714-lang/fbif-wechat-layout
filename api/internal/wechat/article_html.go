@@ -24,15 +24,20 @@ func resolveContentHTML(rawHTML string) string {
 	return contentHTML
 }
 
+var (
+	jsContentStrictRe   = regexp.MustCompile(`(?is)<div[^>]+id="js_content"[^>]*>(.*?)</div>\s*(?:<div[^>]+class="(?:ct_mpda_wrp|qr_code_pc|rich_media_tool)")`)
+	jsContentFallbackRe = regexp.MustCompile(`(?is)<div[^>]+id="js_content"[^>]*>(.*?)$`)
+	articleTagRe        = regexp.MustCompile(`(?is)<article[^>]*>(.*?)</article>`)
+	mainTagRe           = regexp.MustCompile(`(?is)<main[^>]*>(.*?)</main>`)
+)
+
 func extractJsContent(rawHTML string) string {
 	// WeChat puts article content in <div class="rich_media_content" id="js_content">
-	re := regexp.MustCompile(`(?is)<div[^>]+id="js_content"[^>]*>(.*?)</div>\s*(?:<div[^>]+class="(?:ct_mpda_wrp|qr_code_pc|rich_media_tool)")`)
-	if m := re.FindStringSubmatch(rawHTML); len(m) > 1 {
+	if m := jsContentStrictRe.FindStringSubmatch(rawHTML); len(m) > 1 {
 		return m[1]
 	}
 	// Simpler fallback
-	re2 := regexp.MustCompile(`(?is)<div[^>]+id="js_content"[^>]*>(.*?)$`)
-	if m := re2.FindStringSubmatch(rawHTML); len(m) > 1 {
+	if m := jsContentFallbackRe.FindStringSubmatch(rawHTML); len(m) > 1 {
 		// Cut at the earliest WeChat page element after the article body. 2026-10 起正文后先是
 		// 「预览时标签不可点」提示（js_tags_preview_toast），不切掉它会混进正文末尾。
 		content := m[1]
@@ -48,7 +53,15 @@ func extractJsContent(rawHTML string) string {
 }
 
 func extractTag(rawHTML, tag string) string {
-	re := regexp.MustCompile(`(?is)<` + tag + `[^>]*>(.*?)</` + tag + `>`)
+	var re *regexp.Regexp
+	switch tag {
+	case "article":
+		re = articleTagRe
+	case "main":
+		re = mainTagRe
+	default:
+		re = regexp.MustCompile(`(?is)<` + tag + `[^>]*>(.*?)</` + tag + `>`)
+	}
 	if m := re.FindStringSubmatch(rawHTML); len(m) > 1 {
 		return m[1]
 	}
