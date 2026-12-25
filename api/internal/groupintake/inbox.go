@@ -139,6 +139,19 @@ func (i *Inbox) Choose(id, card, chat, actor, actorName, kind string, now time.T
 	})
 }
 
+func (i *Inbox) SetProgressCard(id, card string) (Request, bool, error) {
+	if !feishu.MessageIDSafe(card) {
+		return Request{}, false, errors.New("进度卡没有消息编号")
+	}
+	return i.change(id, func(e *entry) bool {
+		if e.Done || e.MessageID != id || e.Kind == "" || e.ChoiceCard != "" {
+			return false
+		}
+		e.ChoiceCard = card
+		return true
+	})
+}
+
 func (i *Inbox) Pending() ([]entry, error) {
 	d, err := i.doc.Read()
 	if err != nil {

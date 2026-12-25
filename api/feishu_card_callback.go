@@ -307,14 +307,21 @@ func (p *publishPipeline) articleCardAction(ctx context.Context, ev cardEvent, m
 	if err == nil && job.retiredOps() {
 		return retiredOpsOutcome()
 	}
-	if !p.feishuReviewActionAllowed(operatorOpenID, ev.chat) {
-		return reviewCardOutcome{toastType: "error", toastContent: "你没有发布操作权限：请在审核群内操作卡片，或联系管理员配置审核人白名单"}
-	}
-	if err != nil {
-		return reviewCardOutcome{toastType: "error", toastContent: err.Error()}
-	}
-	if !job.reviewCardMatches(ev, job.ReviewCardMsgID) || !may(ev, job.cardTarget()) {
-		return reviewCardOutcome{toastType: "error", toastContent: "这篇稿的站点不在你的审核权限内"}
+	directMatch := err == nil && reprintOpsLine.owns(job) && job.directCardMatches(ev)
+	if directMatch {
+		if !p.groupDirectCardAllowed(ev, job.Group, opsReprint) {
+			return reviewCardOutcome{toastType: "error", toastContent: "仅运营群内有发布权限的同事可操作"}
+		}
+	} else {
+		if !p.feishuReviewActionAllowed(operatorOpenID, ev.chat) {
+			return reviewCardOutcome{toastType: "error", toastContent: "你没有发布操作权限：请在审核群内操作卡片，或联系管理员配置审核人白名单"}
+		}
+		if err != nil {
+			return reviewCardOutcome{toastType: "error", toastContent: err.Error()}
+		}
+		if !job.reviewCardMatches(ev, job.ReviewCardMsgID) || !may(ev, job.cardTarget()) {
+			return reviewCardOutcome{toastType: "error", toastContent: "这篇稿的站点不在你的审核权限内"}
+		}
 	}
 	if reprintOpsLine.owns(job) {
 		defer func() {
@@ -323,7 +330,15 @@ func (p *publishPipeline) articleCardAction(ctx context.Context, ev cardEvent, m
 			}
 			out.inPlace = true
 			if latest, err := p.store.ByID(job.ID); err == nil {
-				out.card = p.reprintCard(latest, latest.reprintCardState())
+				state := latest.reprintCardState()
+				if directMatch {
+					out.card = p.reprintDirectCard(latest, state, p.cachedGroupCardIcons())
+					if latest.Stage == publishStagePublicizing {
+						p.scheduleReviewBatchCardRefresh(latest.ID)
+					}
+				} else {
+					out.card = p.reprintCard(latest, state)
+				}
 			}
 		}()
 	} else {
@@ -501,7 +516,10 @@ func (p *publishPipeline) handleReviewDecisionCardAction(ctx context.Context, jo
 // reprintApprovePrecheck 在写入发布理由反馈前复核全部通过门禁，防止失效/无资格点击误发正面选稿反馈。
 func (p *publishPipeline) reprintApprovePrecheck(job publishJob, action, actor, version string) bool {
 	force := action == feishuCardActionForceApprove
-	riskAllows := riskcheck.AllowsManualApprove(job.RiskLevel) || (force && job.RiskLevel == riskcheck.LevelBlock)
+	riskAllows := riskcheck.AllowsManualApprove(job.RiskLevel) || (force && (job.RiskLevel == riskcheck.LevelBlock || job.ReprintPolicyBlock != "" || job.MachineReview == reviewBlock))
+	if !force && job.ReprintPolicyBlock != "" {
+		return false
+	}
 	return !job.retiredOps() &&
 		job.Stage == publishStageAwaitingReview &&
 		(job.FoodTalksNewsID > 0 || job.ReprintNews != nil) &&

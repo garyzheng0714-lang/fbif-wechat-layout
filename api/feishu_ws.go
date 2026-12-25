@@ -19,6 +19,7 @@ import (
 	"errors"
 	"log"
 	"strings"
+	"sync"
 	"time"
 
 	"fbif-wechat-layout/api/internal/feishu"
@@ -173,7 +174,7 @@ func (c intakeChat) internal() bool {
 	return c.External != nil && !*c.External && c.TenantKey != ""
 }
 
-// 只有配置的运营群沿用原权限。私聊和其他群核对运营群的归属组织与实时成员，
+// 只有配置的运营群沿用原权限。私聊和其他群并发核对运营群归属组织与实时成员，
 // 不拿发起群的成员身份或卡片展示缓存代替。姓名仅供运营群标明来源。
 func (n *feishuNotifier) groupAccess(ctx context.Context, o *groupintake.Origin, actor, kind string) (bool, error) {
 	if o == nil || o.AppID != n.AppID || o.ReviewChat() != n.receiveID || !groupPublisherAllowed(n.receiveID, actor, kind) {
@@ -182,24 +183,49 @@ func (n *feishuNotifier) groupAccess(ctx context.Context, o *groupintake.Origin,
 	if o.Direct && (!o.CrossChat() || actor != o.Sender) {
 		return false, nil
 	}
+	var (
+		from, ops       intakeChat
+		fromErr, opsErr error
+		members         []feishuChatMember
+		memErr          error
+		wg              sync.WaitGroup
+	)
+	if o.CrossChat() {
+		if !o.Direct {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				from, fromErr = n.intakeChat(ctx, o.ChatID)
+			}()
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ops, opsErr = n.intakeChat(ctx, n.receiveID)
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		members, memErr = n.chatMembers(ctx, n.receiveID)
+	}()
+	wg.Wait()
+
 	var tenant string
 	if o.CrossChat() {
 		if !o.Direct {
-			from, err := n.intakeChat(ctx, o.ChatID)
-			if err != nil || !from.internal() {
-				return false, err
+			if fromErr != nil || !from.internal() {
+				return false, fromErr
 			}
 			o.ChatName = plaintext.TruncateRunes(strings.Join(strings.Fields(from.Name), " "), 80)
 			tenant = from.TenantKey
 		}
-		ops, err := n.intakeChat(ctx, n.receiveID)
-		if err != nil || ops.TenantKey == "" || !o.Direct && tenant != ops.TenantKey {
-			return false, err
+		if opsErr != nil || ops.TenantKey == "" || !o.Direct && tenant != ops.TenantKey {
+			return false, opsErr
 		}
 		tenant = ops.TenantKey
 	}
-	members, err := n.chatMembers(ctx, n.receiveID)
-	if err != nil && o.CrossChat() {
+	if memErr != nil && o.CrossChat() {
 		return false, errors.New("飞书未能核实运营群成员")
 	}
 	for _, m := range members {
@@ -253,7 +279,7 @@ func (g *groupPublisher) receive(ctx context.Context, event *larkim.P2MessageRec
 	if publishWorkersPaused() || !groupintake.Candidate(event, g.bot.AppID, chat) {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var botID string
 	if len(event.Event.Message.Mentions) != 0 {
@@ -293,9 +319,20 @@ func (p *publishPipeline) groupChoiceAllowed(ev cardEvent, target cardTarget) bo
 	if p.group == nil {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2200*time.Millisecond)
 	defer cancel()
 	ok, err := p.group.bot.groupAccess(ctx, target.origin, ev.actor, target.line)
+	return err == nil && ok
+}
+
+func (p *publishPipeline) groupDirectCardAllowed(ev cardEvent, o *groupintake.Origin, kind string) bool {
+	if p == nil || p.group == nil || o == nil || !o.Direct || ev.actor != o.Sender || ev.chat != o.ChatID {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2200*time.Millisecond)
+	defer cancel()
+	origin := *o
+	ok, err := p.group.bot.groupAccess(ctx, &origin, ev.actor, kind)
 	return err == nil && ok
 }
 
@@ -322,7 +359,12 @@ func (p *publishPipeline) chooseGroupPublication(ev cardEvent, may cardPermissio
 		return reviewCardOutcome{toastType: "info", toastContent: "这张卡已经处理或已过期"}, true
 	}
 	p.group.start(r, false)
-	return reviewCardOutcome{toastType: "info", toastContent: "已收到，检查通过后直接发布"}, true
+	return reviewCardOutcome{
+		toastType:    "info",
+		toastContent: "已收到，正在处理",
+		card:         groupintake.InitialProgress(v.Kind, r.URL, p.cachedGroupCardIcons()),
+		inPlace:      true,
+	}, true
 }
 
 func (g *groupPublisher) recover() {
@@ -365,25 +407,38 @@ func (g *groupPublisher) handle(r groupintake.Request, recovering bool) error {
 			return g.inbox.Complete(r, "")
 		}
 	}
+	icons := g.p.groupCardIcons(ctx)
 	var card map[string]any
 	choosing := false
 	switch {
 	case r.Problem != "":
-		card = groupintake.Notice("没有提交", r.Problem, "")
+		card = groupintake.Notice("没有提交", r.Problem, "", icons)
 	case !withinAutoPublishAge(r.SentAt, pipelineNow(g.p)):
-		card = groupintake.Notice("指令已过期", "需要发布时请重新发送链接。", "")
+		card = groupintake.Notice("指令已过期", "需要发布时请重新发送链接。", "", icons)
 	case r.Kind == "":
 		choosing = true
-		card = groupintake.Choice(r)
+		card = groupintake.Choice(r, icons)
 	default:
 		// 选择卡和结果卡必须由同一个应用维护。
 		app, err := g.p.opsChatCards(r.ReviewChat()).appID()
 		if err != nil || app != g.bot.AppID {
-			card = groupintake.Notice("没有提交", "运营群审核应用和收稿机器人不一致，请联系管理员。", "")
-		} else if r.Kind == groupintake.Flash {
-			card = g.p.submitGroupFlash(ctx, r)
-		} else if r.Kind == groupintake.Reprint {
-			card = g.p.submitGroupReprint(ctx, r)
+			card = groupintake.Notice("没有提交", "运营群审核应用和收稿机器人不一致，请联系管理员。", "", icons)
+		} else if r.Kind == groupintake.Flash || r.Kind == groupintake.Reprint {
+			// 带类型直接交稿时，立即引用原消息回一张第 1 步实时进度卡，后续阶段与终态均原位更新。
+			if r.ChoiceCard == "" {
+				if msgID, sendErr := g.bot.replyToGroup(ctx, r.Origin, "", groupintake.InitialProgress(r.Kind, r.URL, icons)); sendErr == nil && msgID != "" {
+					if updated, ok, setErr := g.inbox.SetProgressCard(r.MessageID, msgID); setErr == nil && ok {
+						r = updated
+					} else {
+						r.ChoiceCard = msgID
+					}
+				}
+			}
+			if r.Kind == groupintake.Flash {
+				card = g.p.submitGroupFlash(ctx, r)
+			} else {
+				card = g.p.submitGroupReprint(ctx, r)
+			}
 		} else {
 			return errors.New("未识别群发稿类型")
 		}
@@ -427,7 +482,7 @@ func (n *feishuNotifier) replyToGroup(ctx context.Context, o groupintake.Origin,
 	if o.Direct {
 		target.receiveID, target.receiveType = o.Sender, feishuReceiveIDTypeOpen
 	}
-	return target.sendCardWithUUID(ctx, card, o.UUID())
+	return target.replyCardWithUUID(ctx, o.MessageID, card, o.UUID())
 }
 
 func (g *groupPublisher) deliver(r groupintake.Request, reply groupintake.Reply) error {

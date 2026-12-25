@@ -68,9 +68,21 @@ func (r opsRecord) groupMayPublish(line string, now time.Time) bool {
 
 func (r opsRecord) otherGroup() bool { return r.Group != nil && r.Group.CrossChat() }
 
-// 非运营群的回执没有审核按钮，即使转发了运营群的卡，也只接受原群原卡的操作。
+// 非运营群的回执没有审核按钮，即使转发了运营群的卡，也只接受原群原卡的操作；
+// 一对一机器人私聊仅允许原发稿本人操作其专属回执卡，并由回调再次核验运营群成员资格。
 func (r opsRecord) reviewCardMatches(ev cardEvent, id string) bool {
-	return !r.otherGroup() || id != "" && ev.messageID == id && ev.chat == r.Group.ReviewChat() && ev.chat == foodTalksAutoOpsChatID()
+	if !r.otherGroup() {
+		return true
+	}
+	if id != "" && ev.messageID == id && ev.chat == r.Group.ReviewChat() && ev.chat == foodTalksAutoOpsChatID() {
+		return true
+	}
+	return r.directCardMatches(ev)
+}
+
+func (r opsRecord) directCardMatches(ev cardEvent) bool {
+	g := r.Group
+	return g != nil && g.Direct && r.GroupReplyID != "" && ev.messageID == r.GroupReplyID && ev.chat == g.ChatID && ev.actor == g.Sender
 }
 
 type opsAction struct {
@@ -98,10 +110,12 @@ type reviewEvidence struct {
 
 func (ev reviewEvidence) grade(now time.Time) machineReview {
 	switch {
-	case ev.risk == riskcheck.LevelBlock:
-		return machineReview{reviewBlock, "风险检查判定不能发"}
+	case ev.prohibited != "" && ev.risk == riskcheck.LevelBlock:
+		return machineReview{reviewBlock, ev.prohibited + "；且风险检查判定不能发"}
 	case ev.prohibited != "":
 		return machineReview{reviewBlock, ev.prohibited}
+	case ev.risk == riskcheck.LevelBlock:
+		return machineReview{reviewBlock, "风险检查判定不能发"}
 	case ev.unavailable != "":
 		return machineReview{reviewHold, ev.unavailable}
 	case ev.duplicate.Kind.needsReview():

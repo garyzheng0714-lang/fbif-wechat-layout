@@ -264,7 +264,8 @@ func (p *flashPipeline) stepCheck(job flashJob) error {
 		j.Usage = addTokenUsage(j.Usage, spent)
 		j.Stage = flashStageAwaitingReview
 		j.clearFailure()
-		if (enabled || j.Group != nil && evidence.first) && grade.MachineReview == reviewBlock && j.PublishAfterCheck == "" {
+		exactDup := evidence.duplicate.found() && !evidence.duplicate.Kind.needsReview()
+		if ((enabled && grade.MachineReview == reviewBlock) || (j.Group != nil && evidence.first && exactDup)) && j.PublishAfterCheck == "" {
 			j.Stage = flashStageSkipped
 			j.SkipReason = grade.MachineReviewReason
 			j.DuplicateOf = evidence.duplicate.Link

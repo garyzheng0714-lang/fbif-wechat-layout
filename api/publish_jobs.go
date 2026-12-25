@@ -67,6 +67,9 @@ const (
 type publishJob struct {
 	opsRecord
 	ReprintReviewReason string     `json:"reprint_review_reason,omitempty"`
+	ReprintPolicyBlock  string     `json:"reprint_policy_block,omitempty"`
+	EarlyPolicyNote     string     `json:"early_policy_note,omitempty"`
+	EarlyPolicyState    string     `json:"early_policy_state,omitempty"`
 	ReprintEvent        string     `json:"reprint_event,omitempty"`
 	ReprintFollowup     bool       `json:"reprint_followup,omitempty"`
 	CrossDuplicate      *siteMatch `json:"cross_duplicate,omitempty"`

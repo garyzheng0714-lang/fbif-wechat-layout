@@ -51,6 +51,23 @@ func (p *publishPipeline) runJobContext(ctx context.Context, jobID int64) {
 			p.notifyGroupClosure(job)
 			return
 		}
+		if job.Group != nil && reprintOpsLine.owns(job) {
+			if job.Stage == publishStageEnriching && job.EarlyPolicyState == "" {
+				if st, note := p.earlyReprintPolicyCheck(ctx, job); st != "" {
+					if updated, uErr := p.store.Update(job.ID, func(cur *publishJob) {
+						if cur.EarlyPolicyState == "" {
+							cur.EarlyPolicyState, cur.EarlyPolicyNote = st, note
+						}
+					}); uErr == nil {
+						job = updated
+					}
+				}
+			}
+			switch job.Stage {
+			case publishStageEnriching, publishStageAssessing, publishStageStaging, publishStagePublicizing:
+				p.pushGroupReprintProgress(ctx, job.ID)
+			}
+		}
 		early.start(ctx, p, job)
 		stageErr, pause := p.runJobStage(ctx, job, &early)
 		if pause {

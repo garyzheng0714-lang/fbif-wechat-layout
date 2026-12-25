@@ -101,12 +101,21 @@ func (p *publishPipeline) rollbackReprintMediaToAwaitingReview(job publishJob, m
 		cur.ApprovedRiskVersion = ""
 		cur.ReviewAction = ""
 		cur.ReviewForced = false
+		cur.GroupApproved = false
+		if cur.Group != nil {
+			cur.MachineReview = reviewHold
+			cur.MachineReviewReason = reason
+			p.enqueueReviewNotification(cur)
+		}
 	})
 	if err != nil {
 		return fmt.Errorf("退回待审并保存已传映射失败：%w", err)
 	}
 	if !swapped {
 		return errPublishContentSuperseded
+	}
+	if job.Group != nil {
+		p.schedulePublishNotification(job.ID)
 	}
 	return nil
 }
@@ -619,9 +628,9 @@ func (p *publishPipeline) prepareReprintSiteMedia(
 				}
 				return job, firstErr
 			}
-			// 仅限编辑器同步确认且确认尚未建稿、无写稿意图的纯图片转存失败：
-			// 安全退回 awaiting_review 并保留已传映射（清除审批、禁自动发布、不新发卡），供有权编辑在原页面重新确认。
-			if isEditorReprintPublish(ctx) && !errors.Is(firstErr, errPublishContentSuperseded) && !errors.Is(firstErr, errPublishWorkersPaused) {
+			// 编辑器同步确认或群内直发确认，且尚未建稿、无写稿意图的纯图片转存失败：
+			// 安全退回 awaiting_review 并保留已传映射（清除审批、禁自动发布、不新发卡），供有权编辑重新确认。
+			if (isEditorReprintPublish(ctx) || job.GroupApproved) && !errors.Is(firstErr, errPublishContentSuperseded) && !errors.Is(firstErr, errPublishWorkersPaused) {
 				reason := formatReprintMediaError(firstErr, true)
 				if rbErr := p.rollbackReprintMediaToAwaitingReview(job, media, reason); rbErr != nil {
 					log.Printf("publish: job %d 图片转存失败后退回待审失败: %v", job.ID, rbErr)

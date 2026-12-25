@@ -234,6 +234,8 @@ func (*reprintOps) onNewContent(j *publishJob) {
 		j.Retried = true
 	}
 	j.machineReview = machineReview{}
+	j.ReprintPolicyBlock = ""
+	j.EarlyPolicyNote, j.EarlyPolicyState = "", ""
 	j.ReprintSourceChecked = false
 	j.ReprintNews, j.ReprintSourceID, j.ReprintSiteMedia = nil, 0, nil
 	j.ReprintSitePublishTime = ""
@@ -266,7 +268,10 @@ func (r *reprintOps) stageEvidence(ctx context.Context, p *publishPipeline, job 
 		}
 	}
 
-	reject := job.FoodTalksNewsID == 0 && (evidence.prohibited != "" || (evidence.duplicate.found() && !evidence.duplicate.Kind.needsReview()) || ((job.Group != nil || job.AutoIntake && cfg.enabled) && evidence.first && evidence.grade(pipelineNow(p)).MachineReview == reviewBlock))
+	// 群里或私聊人工交来的转载稿：仅站上已有完全重复稿时自动关闭；
+	// 禁转黑名单、非白名单、有条件授权、风险阻断一律留到待审拦截卡，保留「强制发布（确认弹窗）」路径。
+	exactDup := evidence.duplicate.found() && !evidence.duplicate.Kind.needsReview()
+	reject := job.FoodTalksNewsID == 0 && (exactDup || (job.Group == nil && (evidence.prohibited != "" || (job.AutoIntake && cfg.enabled && evidence.first && evidence.grade(pipelineNow(p)).MachineReview == reviewBlock))))
 	return evidence, reject
 }
 

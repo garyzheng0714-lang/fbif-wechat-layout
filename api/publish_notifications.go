@@ -475,6 +475,92 @@ func reviewPendingFallbackText(job publishJob) string {
 		job.Title, job.SourceURL, riskcheck.FormatText(job.risk()), job.FoodTalksNewsID, instruction)
 }
 
+func reprintReceiptReason(job publishJob) string {
+	if p := strings.TrimSpace(job.ReprintPolicyBlock); p != "" {
+		return p
+	}
+	if job.RiskLevel == riskcheck.LevelBlock {
+		if h := strings.TrimSpace(job.RiskHeadline); h != "" {
+			return "风险阻断：" + h
+		}
+		return "风险检查判定存在高风险"
+	}
+	if job.Stage == publishStageFailed {
+		return ""
+	}
+	if r := strings.TrimSpace(job.MachineReviewReason); r != "" {
+		return opsDecisionReason(r)
+	}
+	return ""
+}
+
+func (p *publishPipeline) reprintDirectCard(job publishJob, state opsCardState, icons reviewCardIcons) map[string]any {
+	switch state {
+	case opsPreparing, opsProgress:
+		return renderReprintGroupProgressCard(job, pipelineNow(p), icons)
+	case opsAwaiting:
+		return renderReprintDirectAwaitingCard(job, icons)
+	case opsCardPublished:
+		return renderReprintGroupPublishedCard(job, pipelineNow(p), "", icons, false)
+	default:
+		link := job.ArticleURL
+		if state != opsCardPublished {
+			link = job.duplicateLink()
+		}
+		return groupReceipt("文章", state, job.Title, link, job.Group.URL, job.ReviewCoverImgKey, job.Summary, reprintReceiptReason(job))
+	}
+}
+
+// pushGroupReprintProgress 阶段切换时尽力原位刷新群聊/私聊的实时进度卡；
+// 持锁重读确保绝不拿旧阶段覆盖待审、已发布或已关闭终态。
+func (p *publishPipeline) pushGroupReprintProgress(ctx context.Context, jobID int64) {
+	if p == nil || p.group == nil || p.group.bot == nil || p.store == nil {
+		return
+	}
+	p.reviewCardUpdateMu.Lock()
+	defer p.reviewCardUpdateMu.Unlock()
+	latest, err := p.store.ByID(jobID)
+	if err != nil || latest.Group == nil || !reprintOpsLine.owns(latest) || latest.retiredOps() {
+		return
+	}
+	state := latest.reprintCardState()
+	if state != opsPreparing && state != opsProgress {
+		return
+	}
+	// 已有封面 URL 时尽早转存一次，让第 2 步起就带真实封面。
+	if strings.TrimSpace(latest.ReviewCoverImgKey) == "" && strings.TrimSpace(latest.CoverURL) != "" {
+		latest = p.prepareReviewCoverImgKey(ctx, latest)
+		if refreshed, rErr := p.store.ByID(jobID); rErr == nil {
+			latest = refreshed
+			state = latest.reprintCardState()
+			if state != opsPreparing && state != opsProgress {
+				return
+			}
+		}
+	}
+	cardID := latest.GroupReplyID
+	if !latest.otherGroup() {
+		cardID = reviewCardMessageID(latest, latest.Group.ReviewChat())
+	}
+	if cardID == "" {
+		cardID = latest.Group.ChoiceCard
+	}
+	if cardID == "" {
+		return
+	}
+	icons := p.groupCardIcons(ctx)
+	card := renderReprintGroupProgressCard(latest, pipelineNow(p), icons)
+	updateCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	if updatedID, err := p.group.bot.replyToGroup(updateCtx, *latest.Group, cardID, card); err == nil && updatedID != "" && latest.otherGroup() && latest.GroupReplyID == "" {
+		_, _ = p.store.Update(latest.ID, func(j *publishJob) {
+			if j.GroupReplyID == "" {
+				j.GroupReplyID = updatedID
+			}
+		})
+	}
+}
+
 // sendConfiguredReviewCardToTargets 是应用 + 多群配置的唯一卡片投递路径。
 // 每个群各自持久化 message_id：部分群发送成功后，重试只更新已成功的卡，
 // 不会因为某一个群暂时失败而在其它群追加重复卡片。
@@ -488,11 +574,21 @@ func (p *publishPipeline) sendConfiguredReviewCardToTargets(ctx context.Context,
 		if job.needsOpsCard(state, job.ReviewCardMsgID) {
 			opsErr = p.deliverReviewCards(ctx, job, card)
 		}
-		link := job.ArticleURL
-		if state != opsCardPublished {
-			link = job.duplicateLink()
+		var receipt map[string]any
+		switch {
+		case job.Group.Direct:
+			receipt = p.reprintDirectCard(job, state, p.groupCardIcons(ctx))
+		case state == opsPreparing || state == opsProgress:
+			receipt = renderReprintGroupProgressCard(job, pipelineNow(p), p.groupCardIcons(ctx))
+		case state == opsCardPublished:
+			receipt = renderReprintGroupPublishedCard(job, pipelineNow(p), "", p.groupCardIcons(ctx), false)
+		default:
+			link := job.ArticleURL
+			if state != opsCardPublished {
+				link = job.duplicateLink()
+			}
+			receipt = groupReceipt("文章", state, job.Title, link, job.Group.URL, job.ReviewCoverImgKey, job.Summary, reprintReceiptReason(job))
 		}
-		receipt := groupReceipt("文章", state, job.Title, link, job.Group.URL, job.ReviewCoverImgKey, job.Summary)
 		id, err := p.group.bot.replyToGroup(ctx, *job.Group, job.GroupReplyID, receipt)
 		if err == nil && id != "" && job.GroupReplyID == "" {
 			_, err = p.store.Update(job.ID, func(j *publishJob) { j.GroupReplyID = id })

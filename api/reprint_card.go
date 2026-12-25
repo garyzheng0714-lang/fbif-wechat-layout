@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"fbif-wechat-layout/api/internal/feishucard"
+	"fbif-wechat-layout/api/internal/groupintake"
 	"fbif-wechat-layout/api/internal/plaintext"
 	"fbif-wechat-layout/api/internal/riskcheck"
 )
@@ -111,6 +112,14 @@ func renderReprintCard(j publishJob, state opsCardState, now time.Time, name str
 }
 
 func renderReprintCardWithIcons(j publishJob, state opsCardState, now time.Time, name string, icons reviewCardIcons) map[string]any {
+	if j.Group != nil && !j.retiredOps() {
+		switch state {
+		case opsPreparing, opsProgress:
+			return renderReprintGroupProgressCard(j, now, icons)
+		case opsCardPublished:
+			return renderReprintGroupPublishedCard(j, now, name, icons, true)
+		}
+	}
 	if state == opsAwaiting || state == opsRejectForm {
 		return renderReprintAwaitingCard(j, state, icons)
 	}
@@ -121,6 +130,160 @@ func renderReprintCardWithIcons(j publishJob, state opsCardState, now time.Time,
 	return fitOpsCard("转载", j.Title, state, opsLayout{}, func(layout opsLayout) []any {
 		return reprintCardElements(j, state, now, name, layout)
 	})
+}
+
+func renderReprintGroupProgressCard(j publishJob, now time.Time, icons reviewCardIcons) map[string]any {
+	cover := strings.TrimSpace(j.ReviewThumbImgKey)
+	if cover == "" {
+		cover = strings.TrimSpace(j.ReviewCoverImgKey)
+	}
+	return groupintake.ReprintProgressCard(groupintake.ReprintProgressState{
+		Stage:            j.Stage,
+		Title:            j.Title,
+		Summary:          j.Summary,
+		SourceName:       j.SourceName,
+		CoverImgKey:      cover,
+		SourceURL:        j.SourceURL,
+		CreatedAt:        j.CreatedAt,
+		EarlyPolicyState: j.EarlyPolicyState,
+		EarlyPolicyNote:  j.EarlyPolicyNote,
+		TagCount:         len(j.Tags),
+		RiskLevel:        j.RiskLevel,
+		Forced:           j.ReviewForced,
+	}, now, icons)
+}
+
+func renderReprintGroupPublishedCard(j publishJob, now time.Time, name string, icons reviewCardIcons, includeOpsMeta bool) map[string]any {
+	article := j.ArticleURL
+	if article == "" && j.FoodTalksNewsID > 0 {
+		article = fmt.Sprintf("%s/news/%d", publishJobFrontURL(j), j.FoodTalksNewsID)
+	}
+	var buttons []map[string]any
+	if target := feishucard.SafeURL(article); target != "" {
+		buttons = append(buttons, reprintAwaitingOpenURLButton("打开官网文章", "primary_filled", target, imcpIconExternal))
+	}
+	if target := feishucard.SafeURL(j.SourceURL); target != "" {
+		buttons = append(buttons, reprintAwaitingOpenURLButton("查看原文", "default", target, imcpIconExternal))
+	}
+	hero := reprintHeroBox(j, article, buttons)
+	elements := []any{}
+	if hero != nil {
+		elements = append(elements, hero)
+	}
+	if includeOpsMeta {
+		elements = j.appendIntake(elements)
+		if status := reviewCardUpdateLatestStatus(j); status != nil {
+			elements = append(elements, status)
+		}
+		name = strings.TrimSpace(name)
+		if name == "" && j.ReviewedBy != "" && j.reprintCardActor() == j.ReviewedBy && j.ReviewedBy != publishAutoPublishActor {
+			name = strings.TrimSpace(j.ReviewedByName)
+		}
+		elements = appendReprintStatus(elements, j, opsCardPublished, now, name)
+		elements = appendOpsPause(elements, reprintOpsLine, j.ID, j.PausedAt)
+	}
+	subtitle := "FoodTalks 正式站"
+	if j.ReviewForced {
+		subtitle = "强制发布 · FoodTalks 正式站"
+	}
+	header := feishucard.Header("green", "转载已发布", subtitle)
+	header["padding"] = "12px 16px 12px 16px"
+	withReviewIcon(header, imcpIconStepDone)
+	card := feishucard.Card(header, map[string]any{
+		"direction": "vertical", "padding": "12px 16px 16px 16px", "vertical_spacing": "12px",
+		"horizontal_align": "left", "vertical_align": "top", "elements": elements,
+	})
+	cfg := card["config"].(map[string]any)
+	cfg["width_mode"] = "default"
+	cfg["style"] = map[string]any{
+		"text_size": map[string]any{
+			"reprint_title": map[string]any{"default": "heading-4", "pc": "heading-4", "mobile": "heading-4"},
+		},
+	}
+	summary := "转载已发布"
+	if strings.TrimSpace(j.Title) != "" {
+		summary += "：" + j.Title
+	}
+	cfg["summary"] = map[string]any{"content": summary}
+	applyReviewCardIcons(card, icons)
+	return card
+}
+
+func reprintHeroBox(j publishJob, containerURL string, readButtons []map[string]any) map[string]any {
+	var textItems []any
+	if title := reprintAwaitingTitle(j.Title); title != nil {
+		textItems = append(textItems, title)
+	}
+	if j.Summary != "" {
+		textItems = append(textItems, opsPlain(j.Summary, "normal", true, 2))
+	}
+	sourceName := strings.TrimSpace(j.SourceName)
+	var sourceNode map[string]any
+	if sourceName != "" {
+		sourceNode = withReviewIcon(opsPlain(sourceName, "notation", true, 1), imcpIconSource)
+	}
+	singleButtonWithSource := len(readButtons) == 1 && sourceNode != nil
+	if !singleButtonWithSource && sourceNode != nil {
+		textItems = append(textItems, sourceNode)
+	}
+	cover := strings.TrimSpace(j.ReviewThumbImgKey)
+	if cover == "" {
+		cover = strings.TrimSpace(j.ReviewCoverImgKey)
+	}
+	var topCols []any
+	if cover != "" {
+		image := map[string]any{
+			"tag": "img", "img_key": cover, "alt": feishucard.PlainText("文章封面"), "preview": true,
+			"scale_type": "crop_center", "size": "72px 72px", "corner_radius": "6px",
+		}
+		topCols = append(topCols, opsColumn("top", false, image))
+	}
+	if len(textItems) > 0 {
+		right := opsColumn("top", true, textItems...)
+		right["direction"], right["vertical_spacing"] = "vertical", "4px"
+		topCols = append(topCols, right)
+	}
+	var blockElements []any
+	if len(topCols) > 0 {
+		gap := ""
+		if len(topCols) > 1 {
+			gap = "12px"
+		}
+		blockElements = append(blockElements, opsColumns(gap, topCols...))
+	}
+	if len(readButtons) > 0 {
+		if len(blockElements) > 0 {
+			blockElements = append(blockElements, map[string]any{"tag": "hr"})
+		}
+		switch {
+		case singleButtonWithSource:
+			blockElements = append(blockElements, opsColumns("8px", opsColumn("center", true, sourceNode), opsColumn("center", false, readButtons[0])))
+		case len(readButtons) == 2:
+			for _, b := range readButtons {
+				b["width"] = "fill"
+			}
+			blockElements = append(blockElements, opsColumns("8px", opsColumn("center", true, readButtons[0]), opsColumn("center", true, readButtons[1])))
+		default:
+			blockElements = append(blockElements, feishucard.InlineButtons(readButtons...))
+		}
+	}
+	if len(blockElements) == 0 {
+		return nil
+	}
+	if target := feishucard.SafeURL(containerURL); target != "" {
+		return map[string]any{
+			"tag": "interactive_container", "width": "fill",
+			"background_style": "default", "has_border": true, "border_color": "grey-200",
+			"corner_radius": "10px", "padding": "12px 12px 12px 12px", "vertical_spacing": "10px",
+			"behaviors": []any{map[string]any{
+				"type": "open_url", "default_url": target, "pc_url": "", "ios_url": "", "android_url": "",
+			}},
+			"elements": blockElements,
+		}
+	}
+	col := opsColumn("top", true, blockElements...)
+	col["direction"], col["vertical_spacing"] = "vertical", "10px"
+	return opsColumns("", col)
 }
 
 func renderReprintAwaitingCard(j publishJob, state opsCardState, icons reviewCardIcons) map[string]any {
@@ -160,11 +323,25 @@ func renderReprintAwaitingCard(j publishJob, state opsCardState, icons reviewCar
 }
 
 func reprintAwaitingCardShell(j publishJob, _ opsCardState, elements []any, icons reviewCardIcons) map[string]any {
-	template, iconName := "wathet", imcpIconHeader
-	if !j.retiredOps() && j.RiskLevel == riskcheck.LevelBlock {
+	template, iconName, title, subtitle := "wathet", imcpIconHeader, "待审转载", ""
+	blocked := !j.retiredOps() && (j.RiskLevel == riskcheck.LevelBlock || strings.TrimSpace(j.ReprintPolicyBlock) != "")
+	if blocked {
 		template, iconName = "red", imcpIconRisk
 	}
-	header := feishucard.Header(template, "待审转载", "")
+	if j.Group != nil && !j.retiredOps() {
+		switch {
+		case strings.TrimSpace(j.ReprintPolicyBlock) != "" && j.RiskLevel == riskcheck.LevelBlock:
+			title, subtitle = "转载已拦截", "命中转载限制且存在高风险 · 未自动发布"
+		case strings.TrimSpace(j.ReprintPolicyBlock) != "":
+			title, subtitle = "转载已拦截", "命中转载限制 · 未自动发布"
+		case j.RiskLevel == riskcheck.LevelBlock:
+			title, subtitle = "转载已拦截", "风险检查判定高风险 · 未自动发布"
+		default:
+			template, iconName = "orange", imcpIconStepWarn
+			title, subtitle = "待人工核对", "需要核实后发布 · 未自动发布"
+		}
+	}
+	header := feishucard.Header(template, title, subtitle)
 	header["padding"] = "12px 16px 12px 16px"
 	withReviewIcon(header, iconName)
 	card := feishucard.Card(header, map[string]any{
@@ -182,7 +359,7 @@ func reprintAwaitingCardShell(j publishJob, _ opsCardState, elements []any, icon
 			},
 		},
 	}
-	summary := "待审转载"
+	summary := title
 	if strings.TrimSpace(j.Title) != "" {
 		summary += "：" + j.Title
 	}
@@ -219,19 +396,16 @@ func reprintEditorURL(jobID int64) string {
 }
 
 func reprintAwaitingHero(j publishJob) []any {
-	var textItems []any
-	if title := reprintAwaitingTitle(j.Title); title != nil {
-		textItems = append(textItems, title)
-	}
-	if j.Summary != "" {
-		textItems = append(textItems, opsPlain(j.Summary, "normal", true, 2))
-	}
 	var readButtons []map[string]any
 	var containerURL string
 	if !j.retiredOps() {
 		if publishStageTable[j.Stage].previewable || j.ReprintNews != nil {
 			if target := feishucard.SafeURL(reprintEditorURL(j.ID)); target != "" {
-				readButtons = append(readButtons, reprintAwaitingOpenURLButton("去排版工具查看", "primary_filled", target, imcpIconPreview))
+				btnType := "primary_filled"
+				if j.Group != nil {
+					btnType = "default"
+				}
+				readButtons = append(readButtons, reprintAwaitingOpenURLButton("去排版工具查看", btnType, target, imcpIconPreview))
 				containerURL = target
 			}
 		}
@@ -245,77 +419,13 @@ func reprintAwaitingHero(j publishJob) []any {
 			containerURL = feishucard.SafeURL(publishJobFrontURL(j))
 		}
 	}
-	sourceName := strings.TrimSpace(j.SourceName)
-	var sourceNode map[string]any
-	if sourceName != "" {
-		sourceNode = withReviewIcon(opsPlain(sourceName, "notation", true, 1), imcpIconSource)
+	if j.retiredOps() {
+		containerURL = ""
 	}
-	// 两个阅读按钮时，来源紧跟摘要与 72px 封面上下齐平，底栏排等宽双按钮，窄屏也不挤扁来源；
-	// 只有一颗阅读按钮时，来源放底栏左侧与单按钮同行，避免单颗小按钮独占一整行。
-	singleButtonWithSource := len(readButtons) == 1 && sourceNode != nil
-	if !singleButtonWithSource && sourceNode != nil {
-		textItems = append(textItems, sourceNode)
+	if box := reprintHeroBox(j, containerURL, readButtons); box != nil {
+		return []any{box}
 	}
-
-	cover := strings.TrimSpace(j.ReviewThumbImgKey)
-	if cover == "" {
-		cover = strings.TrimSpace(j.ReviewCoverImgKey)
-	}
-	var topCols []any
-	if cover != "" {
-		image := map[string]any{
-			"tag": "img", "img_key": cover, "alt": feishucard.PlainText("文章封面"), "preview": true,
-			"scale_type": "crop_center", "size": "72px 72px", "corner_radius": "6px",
-		}
-		topCols = append(topCols, opsColumn("top", false, image))
-	}
-	if len(textItems) > 0 {
-		right := opsColumn("top", true, textItems...)
-		right["direction"], right["vertical_spacing"] = "vertical", "4px"
-		topCols = append(topCols, right)
-	}
-
-	var blockElements []any
-	if len(topCols) > 0 {
-		gap := ""
-		if len(topCols) > 1 {
-			gap = "12px"
-		}
-		blockElements = append(blockElements, opsColumns(gap, topCols...))
-	}
-	if len(readButtons) > 0 {
-		if len(blockElements) > 0 {
-			blockElements = append(blockElements, map[string]any{"tag": "hr"})
-		}
-		switch {
-		case singleButtonWithSource:
-			blockElements = append(blockElements, opsColumns("8px", opsColumn("center", true, sourceNode), opsColumn("center", false, readButtons[0])))
-		case len(readButtons) == 2:
-			for _, b := range readButtons {
-				b["width"] = "fill"
-			}
-			blockElements = append(blockElements, opsColumns("8px", opsColumn("center", true, readButtons[0]), opsColumn("center", true, readButtons[1])))
-		default:
-			blockElements = append(blockElements, feishucard.InlineButtons(readButtons...))
-		}
-	}
-	if len(blockElements) == 0 {
-		return nil
-	}
-	if !j.retiredOps() && containerURL != "" {
-		return []any{map[string]any{
-			"tag": "interactive_container", "width": "fill",
-			"background_style": "default", "has_border": true, "border_color": "grey-200",
-			"corner_radius": "10px", "padding": "12px 12px 12px 12px", "vertical_spacing": "10px",
-			"behaviors": []any{map[string]any{
-				"type": "open_url", "default_url": containerURL, "pc_url": "", "ios_url": "", "android_url": "",
-			}},
-			"elements": blockElements,
-		}}
-	}
-	col := opsColumn("top", true, blockElements...)
-	col["direction"], col["vertical_spacing"] = "vertical", "10px"
-	return []any{opsColumns("", col)}
+	return nil
 }
 
 // reprintCardHoldReason 只保留编辑真正需要核对的具体原因；过滤“风险检查没有通过”及
@@ -469,7 +579,11 @@ func reprintAwaitingChecks(elements []any, j publishJob) []any {
 		alerts = append(alerts, opsMarkdown("<font color='red'>**站上已有同名已发布文章**</font>　[查看原稿]("+target+")"))
 		alertCount++
 	}
-	hasPriorItems := advisoryCount > 0 || j.SiteDuplicateNewsID > 0
+	if policyBlock := strings.TrimSpace(j.ReprintPolicyBlock); policyBlock != "" {
+		alerts = append(alerts, opsMarkdown("**转载限制**："+opsText(policyBlock)))
+		alertCount++
+	}
+	hasPriorItems := advisoryCount > 0 || j.SiteDuplicateNewsID > 0 || strings.TrimSpace(j.ReprintPolicyBlock) != ""
 	if j.RiskLevel == riskcheck.LevelBlock {
 		var blockItems, confirmedWarnings, pendingItems []riskcheck.Item
 		for _, item := range shown {
@@ -527,6 +641,13 @@ func reprintAwaitingChecks(elements []any, j publishJob) []any {
 		total := alertCount + advisoryCount
 		var heading, bg, icon string
 		switch {
+		case j.RiskLevel == riskcheck.LevelBlock && strings.TrimSpace(j.ReprintPolicyBlock) != "":
+			heading, bg, icon = fmt.Sprintf("**转载限制与风险阻断**　<font color='grey'>共 %d 项</font>", total), "red-50", imcpIconRisk
+		case strings.TrimSpace(j.ReprintPolicyBlock) != "":
+			heading, bg, icon = "**转载限制拦截**", "red-50", imcpIconRisk
+			if total > 1 {
+				heading = fmt.Sprintf("**转载限制拦截**　<font color='grey'>共 %d 项</font>", total)
+			}
 		case j.RiskLevel == riskcheck.LevelBlock:
 			heading, bg, icon = "**风险阻断**", "red-50", imcpIconRisk
 			if total > 0 {
@@ -619,14 +740,88 @@ func reprintAwaitingSelectionBasis(elements []any, j publishJob) []any {
 }
 
 // reprintAwaitingElements 纯状态通知卡：封面/标题/摘要/来源 + 跳转入口（「去排版工具查看」「查看原文」）+ 选稿理由 + 风险与校对提示；
-// 不再在群卡底部放发布或不发操作表单，所有审改、发布和反馈收口到 FBIF-排版工具。
+// 常规自动转载收口到 FBIF-排版工具；群聊或私聊人工交来的拦截/待核稿，额外提供带确认弹窗的「强制发布 / 确认发布」与「不发」出口。
 func reprintAwaitingElements(j publishJob, _ opsCardState, layout opsLayout) []any {
-	elements := j.appendIntake(reprintAwaitingHero(j))
+	return reprintAwaitingElementsWithIntake(j, layout, true)
+}
+
+func reprintAwaitingElementsWithIntake(j publishJob, layout opsLayout, includeIntake bool) []any {
+	elements := reprintAwaitingHero(j)
+	if includeIntake {
+		elements = j.appendIntake(elements)
+	}
 	if j.retiredOps() {
 		return append(elements, opsNote(retiredOpsMessage))
 	}
 	elements = reprintAwaitingSelectionBasis(elements, j)
-	return reprintAwaitingProofread(reprintAwaitingChecks(elements, j), layout)
+	elements = reprintAwaitingProofread(reprintAwaitingChecks(elements, j), layout)
+	if j.Group != nil {
+		if row := reprintGroupDecisionButtons(j); row != nil {
+			elements = append(elements, row)
+		}
+	}
+	return elements
+}
+
+func reprintGroupDecisionButtons(j publishJob) map[string]any {
+	version := publishReviewCardVersion(j)
+	if version == "" {
+		return nil
+	}
+	isBlocked := strings.TrimSpace(j.ReprintPolicyBlock) != "" || j.RiskLevel == riskcheck.LevelBlock || j.MachineReview == reviewBlock
+	action := feishuCardActionApprove
+	label, btnType := "确认发布", "primary_filled"
+	confirmTitle := "确认发布到 FoodTalks？"
+	confirmText := "确认后将直接公开到 FoodTalks，操作以你的实名留痕。"
+	if isBlocked {
+		action = feishuCardActionForceApprove
+		label, btnType = "强制发布", "danger"
+		confirmTitle = "无视拦截，强制发布到 FoodTalks？"
+		var reasons []string
+		if p := strings.TrimSpace(j.ReprintPolicyBlock); p != "" {
+			reasons = append(reasons, p)
+		}
+		if j.RiskLevel == riskcheck.LevelBlock {
+			reasons = append(reasons, "风险检查判定为高风险")
+		}
+		detail := strings.Join(reasons, "；")
+		if detail == "" {
+			detail = "该稿件已被系统拦截"
+		}
+		confirmText = fmt.Sprintf("拦截原因：%s。确认强制发布后将直接公开到 FoodTalks，相关版权与合规后果由你自行承担，系统将记录你的实名。", detail)
+	}
+	publishBtn := withReviewIcon(feishucard.Button(label, btnType, "medium", map[string]any{
+		"action": action, "job_id": j.ID, "review_version": version,
+	}), imcpIconSend)
+	publishBtn["confirm"] = map[string]any{
+		"title": feishucard.PlainText(confirmTitle),
+		"text":  feishucard.PlainText(confirmText),
+	}
+	rejectBtn := withReviewIcon(feishucard.Button("不发", "default", "medium", map[string]any{
+		"action": feishuCardActionReject, "job_id": j.ID, "review_version": version,
+	}), imcpIconReject)
+	rejectBtn["confirm"] = map[string]any{
+		"title": feishucard.PlainText("确认不发这篇稿件？"),
+		"text":  feishucard.PlainText("标记不发后任务关闭，不会发布到 FoodTalks。"),
+	}
+	return opsPair(publishBtn, rejectBtn)
+}
+
+func renderReprintDirectAwaitingCard(j publishJob, icons reviewCardIcons) map[string]any {
+	var layout opsLayout
+	if !j.retiredOps() {
+		findings := j.ProofreadReminder.Findings
+		layout = opsProofLines(len(findings), func(i int) string {
+			f := findings[i]
+			return fmt.Sprintf("<font color='red'>%s</font> → **%s**<br><font color='grey'>原文：%s</font>", opsText(f.Wrong), opsText(f.Correct), opsText(f.Evidence))
+		})
+	}
+	return fitOpsCardShell(layout, func(l opsLayout) map[string]any {
+		return reprintAwaitingCardShell(j, opsAwaiting, reprintAwaitingElementsWithIntake(j, l, false), icons)
+	}, func(l opsLayout) map[string]any {
+		l.lines = nil
+		return reprintAwaitingCardShell(j, opsAwaiting, reprintAwaitingElementsWithIntake(j, l, false), nil)
+	})
 }
 
 func reprintCardElements(j publishJob, state opsCardState, now time.Time, name string, _ opsLayout) []any {
@@ -716,6 +911,8 @@ func appendReprintStatus(elements []any, j publishJob, state opsCardState, _ tim
 			name, action = "", "在后台手动发布"
 		} else if j.AutoPublished {
 			name, action = "", "已自动发布"
+		} else if j.ReviewForced {
+			action = "强制发布"
 		} else if len(j.EditFields) > 0 || strings.TrimSpace(j.EditedBy) != "" {
 			action = "修改后发布"
 		}
@@ -733,8 +930,14 @@ func appendReprintStatus(elements []any, j publishJob, state opsCardState, _ tim
 		}
 		rows := []any{opsMarkdown("<font color='grey'>" + strings.Join(parts, "　") + "</font>")}
 		note := j.RejectNote
+		if note == "" && strings.TrimSpace(j.ReprintPolicyBlock) != "" {
+			note = strings.TrimSpace(j.ReprintPolicyBlock)
+		}
 		if note == "" && j.MachineReview == reviewBlock {
 			note = opsDecisionReason(j.MachineReviewReason)
+		}
+		if note == "" && j.RiskLevel == riskcheck.LevelBlock && strings.TrimSpace(j.RiskHeadline) != "" {
+			note = strings.TrimSpace(j.RiskHeadline)
 		}
 		if note != "" {
 			rows = append(rows, opsPlain(note, "normal", true, 0))

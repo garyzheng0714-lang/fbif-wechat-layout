@@ -17,6 +17,7 @@ trap 'rm -rf "$SRC"' EXIT
 color_of() {
   case "$1" in
     blue)     echo "#3370FF" ;; # 卡片头部：飞书主蓝，与主操作同色系（白底 4.28:1、深底 3.45:1）
+    green)    echo "#1F9D55" ;; # 已完成 / 已发布状态（白底 3.57:1、浅灰 3.30:1、深底 4.15:1）
     default)  echo "#80868F" ;; # 普通描边按钮：双端对比度均超 3:1 的中性灰（白底 3.67:1、深色按钮底 #2e3035 3.60:1）
     muted)    echo "#828891" ;; # 辅助元信息 / 待核条目 / 折叠箭头：全底色均超 3.2:1 的中性灰（白/浅灰/浅橙/浅红及深色底）
     inverse)  echo "#FFFFFF" ;; # 实心主按钮 / 危险实心按钮：纯白
@@ -31,17 +32,23 @@ color_of() {
 # 输出文件名 = imcp-<IconMCP slug>-<配色>.png，与 api/feishu_review_card_icons.go 常量一致。
 ICONS=(
   newspaper:blue
+  bolt:blue
   book-open:muted
   eye:default
+  eye:inverse
   external-link:default
+  external-link:inverse
+  circle-check:green
   alert:orange
   alert-circle:red
+  alert-circle:orange
   alert-circle:disabled
   info:muted
   edit:orange
   send:inverse
   send:danger
   x-circle:default
+  x-circle:red
   chevron-down:muted
 )
 
@@ -89,3 +96,21 @@ for entry in "${ICONS[@]}"; do
   rsvg-convert -w 48 -h 48 -o "$OUT/imcp-$slug-$variant.png" "$colored"
   echo "$OUT/imcp-$slug-$variant.png"
 done
+
+# 流程进度卡专用同几何圆形图标（16×16，r=6，stroke 1.25，与 circle-check/x-circle/alert-circle 完全对齐）
+cat > "$SRC/step-running-blue.svg" <<'EOF'
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke-width="1.25" stroke-linecap="round">
+  <circle cx="8" cy="8" r="6" stroke="#3370FF" stroke-opacity="0.22"/>
+  <path d="M8 2 A6 6 0 0 1 13.196 11" stroke="#3370FF"/>
+</svg>
+EOF
+rsvg-convert -w 48 -h 48 -o "$OUT/imcp-step-running-blue.png" "$SRC/step-running-blue.svg"
+echo "$OUT/imcp-step-running-blue.png"
+
+cat > "$SRC/step-pending-grey.svg" <<'EOF'
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#C2C6CC" stroke-width="1.25">
+  <circle cx="8" cy="8" r="6"/>
+</svg>
+EOF
+rsvg-convert -w 48 -h 48 -o "$OUT/imcp-step-pending-grey.png" "$SRC/step-pending-grey.svg"
+echo "$OUT/imcp-step-pending-grey.png"

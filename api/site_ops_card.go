@@ -328,24 +328,34 @@ func publicIntakeLink(link string) string {
 }
 
 // 只从已经公开的字段组装回执，不能把审核详情、实名、内部编辑地址或操作按钮带进发起处。
-func groupReceipt(line string, state opsCardState, title, link, source, cover, summary string) map[string]any {
+func groupReceipt(line string, state opsCardState, title, link, source, cover, summary string, reason ...string) map[string]any {
+	why := ""
+	if len(reason) > 0 {
+		why = strings.TrimSpace(reason[0])
+	}
 	if state != opsCardPublished {
 		detail := "请在运营群查看处理结果。"
 		var duplicate string
 		switch state {
 		case opsAwaiting:
-			detail = "这篇稿件需要人工核对，已交运营群审核。"
+			if why != "" {
+				detail = why + "，已交运营群人工核对。"
+			} else {
+				detail = "这篇稿件需要人工核对，已交运营群审核。"
+			}
 		case opsRejected, opsClosed:
 			detail = "这篇稿件未发布。"
 			if duplicate = publicIntakeLink(link); duplicate != "" {
 				detail = "已有公开稿件，没有重复发布。"
+			} else if why != "" {
+				detail = "未发布：" + why
 			}
 		case opsUncertain:
 			detail = "发布结果待运营群核对，请勿重复提交。"
 		case opsOffline:
 			detail = "这篇稿件已下线。"
 		}
-		return opsCard(line, "", state, opsLinks([]any{opsNote(detail)}, duplicate, "查看已有稿件", source, "8px"))
+		return opsCard(line, title, state, opsLinks([]any{opsNote(detail)}, duplicate, "查看已有稿件", source, "8px"))
 	}
 	return fitOpsCard(line, title, state, opsLayout{}, func(opsLayout) []any {
 		var text []any

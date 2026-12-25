@@ -59,6 +59,7 @@ type flashChecks struct {
 
 type flashJob struct {
 	opsRecord
+	FlashForced       bool   `json:"flash_forced,omitempty"`
 	ReviewEnteredAt   string `json:"review_entered_at,omitempty"`
 	UnpublishedAt     string `json:"unpublished_at,omitempty"`
 	UnpublishActor    string `json:"unpublish_actor,omitempty"`
@@ -200,9 +201,9 @@ func flashJobChanged(jobs []flashJob, j *flashJob, was flashJob, now time.Time) 
 	if j.Stage == flashStageAwaitingReview && j.ReviewEnteredAt == "" {
 		j.ReviewEnteredAt = stamp
 	}
-	if j.Group != nil && j.Stage != was.Stage {
+	if j.Group != nil && j.Stage != was.Stage && j.ReviewedBy != publishStaleCleanupActor {
 		j.CardUpdateState, j.CardUpdateAttempts = "", 0
-		if (j.Stage == flashStageAwaitingReview || j.Stage == flashStageFailed || j.terminal()) && j.ReviewedBy != publishStaleCleanupActor {
+		if j.Stage == flashStageAwaitingReview || j.Stage == flashStageFailed || j.terminal() {
 			// 通过机审之后才绑定选项卡。它不是一张已经进入人工审核的卡。
 			if j.CardMessageID == "" {
 				j.CardChatID = j.Group.ReviewChat()

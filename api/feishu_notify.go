@@ -177,6 +177,50 @@ func (n *feishuNotifier) sendMessageWithUUID(ctx context.Context, msgType, conte
 	return strings.TrimSpace(data.MessageID), nil
 }
 
+// replyCardWithUUID 以引用回复（reply_in_thread=false）发送交互卡，保留 uuid 幂等去重。
+// 原消息号无效或已被撤回/删除时，安全退回到普通发卡，避免永久卡死。
+func (n *feishuNotifier) replyCardWithUUID(ctx context.Context, parentID string, card map[string]any, uuid string) (string, error) {
+	parentID = strings.TrimSpace(parentID)
+	if !feishu.MessageIDSafe(parentID) {
+		return n.sendCardWithUUID(ctx, card, uuid)
+	}
+	content, err := json.Marshal(card)
+	if err != nil {
+		return "", fmt.Errorf("feishu: 序列化卡片: %w", err)
+	}
+	payload := map[string]any{
+		"content":         string(content),
+		"msg_type":        "interactive",
+		"reply_in_thread": false,
+	}
+	if uuid = strings.TrimSpace(uuid); uuid != "" {
+		payload["uuid"] = uuid
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return "", fmt.Errorf("feishu: 序列化回复请求体: %w", err)
+	}
+	var data feishuMessageData
+	err = n.Do(ctx, feishu.Call{
+		Method: http.MethodPost,
+		Path:   "/open-apis/im/v1/messages/" + url.PathEscape(parentID) + "/reply",
+		Body:   body,
+		Words:  feishu.OpWords("回复卡片"),
+	}, &data)
+	if err != nil {
+		var apiErr *feishu.APIError
+		if errors.As(err, &apiErr) && (apiErr.Code == 230011 || apiErr.Code == 230002) {
+			return n.sendCardWithUUID(ctx, card, uuid)
+		}
+		return "", err
+	}
+	messageID := strings.TrimSpace(data.MessageID)
+	if !feishu.MessageIDSafe(messageID) {
+		return "", errors.New("feishu: 回复卡片响应缺少有效 message_id")
+	}
+	return messageID, nil
+}
+
 // replyPostWithID 以富文本（post）回复：话题里 @ 人用普通消息，卡片里的 @ 不一定提醒得到
 // （2026-10-12 用户：「在卡片里@人可能收不到」）。post 是 {"zh_cn":{"content":[[…]]}}。
 func (n *feishuNotifier) replyPostWithID(ctx context.Context, parentID string, post map[string]any, inThread bool) (string, error) {

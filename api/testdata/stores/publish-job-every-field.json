@@ -41,6 +41,9 @@
         }
       ],
       "reprint_review_reason": "reprint_review_reason",
+      "reprint_policy_block": "reprint_policy_block",
+      "early_policy_note": "early_policy_note",
+      "early_policy_state": "early_policy_state",
       "reprint_event": "reprint_event",
       "reprint_followup": true,
       "cross_duplicate": {

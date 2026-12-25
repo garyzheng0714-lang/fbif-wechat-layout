@@ -370,7 +370,10 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 				return false // 系统只批这一次进审核时就有资格的稿；之间重排过、再进审核的等人点
 			}
 			riskAllows := riskcheck.AllowsManualApprove(current.RiskLevel) ||
-				(force && current.RiskLevel == riskcheck.LevelBlock)
+				(force && (current.RiskLevel == riskcheck.LevelBlock || current.ReprintPolicyBlock != "" || current.MachineReview == reviewBlock))
+			if !force && current.ReprintPolicyBlock != "" {
+				return false
+			}
 			return current.Stage == publishStageAwaitingReview && (current.FoodTalksNewsID > 0 || reprintOpsLine.owns(current) && current.ReprintNews != nil) &&
 				publishStagingTargetMismatch(current) == nil &&
 				riskAllows && currentVersion != "" &&
@@ -384,10 +387,21 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 			j.ReviewAction = publishReviewApprove
 			j.GroupApproved = notes.group
 			j.flow().onApprove(j, reviewedBy, reviewedAt)
-			if notes.approval != "" && reprintOpsLine.owns(*j) && reviewedBy != publishAutoPublishActor {
-				j.History = append(j.History, opsAction{Action: publishReviewApprove, By: reviewedBy, At: reviewedAt, Reason: notes.approval})
+			if reprintOpsLine.owns(*j) && reviewedBy != publishAutoPublishActor {
+				if force {
+					reason := strings.TrimSpace(notes.approval)
+					if reason == "" {
+						reason = strings.TrimSpace(j.ReprintPolicyBlock)
+					}
+					if reason == "" && j.RiskLevel == riskcheck.LevelBlock {
+						reason = "无视风险阻断强制发布"
+					}
+					j.History = append(j.History, opsAction{Action: publishReviewForceApprove, By: reviewedBy, At: reviewedAt, Reason: reason})
+				} else if notes.approval != "" {
+					j.History = append(j.History, opsAction{Action: publishReviewApprove, By: reviewedBy, At: reviewedAt, Reason: notes.approval})
+				}
 			}
-			j.ReviewForced = force && j.RiskLevel == riskcheck.LevelBlock
+			j.ReviewForced = force && (j.RiskLevel == riskcheck.LevelBlock || j.ReprintPolicyBlock != "" || j.MachineReview == reviewBlock)
 			j.ApprovedRiskVersion = publishReviewCardVersion(*j)
 			j.PublicizeIntentKey = ""
 			j.PublicizeIntentAt = ""
@@ -405,6 +419,9 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 			}
 			if !riskcheck.LevelKnown(job.RiskLevel) {
 				return job, fmt.Errorf("任务尚无有效风险结论（risk_level=%q），为防止漏审已禁止发布；请先完成风险检查", job.RiskLevel)
+			}
+			if job.ReprintPolicyBlock != "" {
+				return job, errors.New("任务命中转载限制，普通「通过」不可用；确需发布请使用卡片上的「强制发布」并确认后果自负")
 			}
 			if job.RiskLevel == riskcheck.LevelBlock {
 				return job, errors.New("任务风险级别为 block，普通「通过」不可用；确需发布请使用卡片上的「强制发布」，或驳回后人工处理风险")
@@ -436,7 +453,7 @@ func (p *publishPipeline) rejectWithRiskVersion(jobID int64, reviewedBy, reviewe
 	actorName := strings.TrimSpace(reviewedByName)
 	job, swapped, err := p.store.UpdateIf(jobID, func(j publishJob) bool {
 		return reviewedBy != publishStaleCleanupActor && j.Stage == publishStageAwaitingReview &&
-			j.flow().rejectVersionOK(j, expectedRiskVersion) && (!reprintOpsLine.owns(j) || r.validNote())
+			j.flow().rejectVersionOK(j, expectedRiskVersion) && (!reprintOpsLine.owns(j) || j.Group != nil || r.validNote())
 	}, func(j *publishJob) {
 		j.rejectReview(reviewedBy, reviewedAt, optionalReason([]string{r.code}), r.note)
 		if actorName != "" {
@@ -447,7 +464,7 @@ func (p *publishPipeline) rejectWithRiskVersion(jobID int64, reviewedBy, reviewe
 		return publishJob{}, err
 	}
 	if !swapped {
-		if job.Stage == publishStageAwaitingReview && reprintOpsLine.owns(job) && !r.validNote() {
+		if job.Stage == publishStageAwaitingReview && reprintOpsLine.owns(job) && job.Group == nil && !r.validNote() {
 			return job, errReprintNote
 		}
 		return job, fmt.Errorf("任务当前阶段（%s）无法驳回：仅待审核任务可驳回", job.Stage)

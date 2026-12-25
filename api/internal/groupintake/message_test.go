@@ -175,3 +175,60 @@ func TestChoiceBoundToOriginalCardAcrossRestart(t *testing.T) {
 		t.Fatal(string(bytes))
 	}
 }
+
+func TestProgressCardsAndSetProgressCard(t *testing.T) {
+	now := time.Now().UTC()
+	icons := map[string]string{
+		IconHeader:      "img_hdr",
+		IconStepRunning: "img_run",
+		IconStepDone:    "img_done",
+		IconStepBlocked: "img_blk",
+		IconStepPending: "img_pend",
+		IconSource:      "img_src",
+		IconExternal:    "img_ext",
+		IconWechat:      "img_wx",
+	}
+	reprintCard := ReprintProgressCard(ReprintProgressState{
+		Stage:            "enriching",
+		Title:            "测试标题",
+		SourceName:       "新京报",
+		CoverImgKey:      "img_cover",
+		SourceURL:        link,
+		CreatedAt:        now.Add(-12 * time.Second).Format(time.RFC3339),
+		EarlyPolicyState: "blocked",
+		EarlyPolicyNote:  "命中禁转名单：新京报（付费）",
+	}, now, icons)
+	raw, _ := json.Marshal(reprintCard)
+	s := string(raw)
+	for _, want := range []string{`"template":"wathet"`, "转载处理中", "第 3 / 5 步", "命中禁转名单：新京报（付费）", "img_cover", "img_run"} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("进度卡缺少 %q: %s", want, s)
+		}
+	}
+	flashCard := FlashProgressCard(FlashProgressState{
+		Stage:      "checking",
+		Title:      "快讯标题",
+		SourceName: "小食代",
+		SourceURL:  link,
+		CreatedAt:  now.Add(-5 * time.Second).Format(time.RFC3339),
+	}, now, icons)
+	rawFlash, _ := json.Marshal(flashCard)
+	if !strings.Contains(string(rawFlash), "快讯处理中") || !strings.Contains(string(rawFlash), "第 3 / 4 步") {
+		t.Fatalf("快讯进度卡异常: %s", rawFlash)
+	}
+
+	path := filepath.Join(t.TempDir(), "jobs.json")
+	inbox := NewInbox(path)
+	direct := Request{Origin: Origin{AppID: "cli_test", MessageID: "om_direct", ChatID: "oc_test", Sender: "ou_a", Actor: "ou_a", SentAt: now.Format(time.RFC3339), URL: link}, Kind: Reprint}
+	if ok, err := inbox.Accept(direct); err != nil || !ok {
+		t.Fatal(err)
+	}
+	updated, ok, err := inbox.SetProgressCard("om_direct", "om_prog_1")
+	if err != nil || !ok || updated.ChoiceCard != "om_prog_1" {
+		t.Fatalf("SetProgressCard 失败 %+v %v %v", updated, ok, err)
+	}
+	// 带类型的指令记录进度卡后，不得再被当成未选择的选择卡重复点选。
+	if _, chosen, _ := inbox.Choose("om_direct", "om_prog_1", "oc_test", "ou_a", "编辑", Flash, now); chosen {
+		t.Fatal("带类型的进度卡不应允许再次点选类型")
+	}
+}

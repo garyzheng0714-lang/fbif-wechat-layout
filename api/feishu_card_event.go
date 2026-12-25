@@ -75,6 +75,13 @@ func opsCardAllowed(ev cardEvent, t cardTarget) bool {
 	return opsReviewAllowed(t, ev.actor, ev.chat)
 }
 
+func (p *publishPipeline) flashCardAllowed(ev cardEvent, t cardTarget) bool {
+	if opsCardAllowed(ev, t) {
+		return true
+	}
+	return t.origin != nil && t.origin.Direct && p.groupDirectCardAllowed(ev, t.origin, opsFlash)
+}
+
 // opsResumeAllowed 恢复自动发布：名单里的审核人，在网站自动运营群里点。
 func opsResumeAllowed(ev cardEvent, _ cardTarget) bool {
 	return feishuReviewerAllowed(ev.actor) && ev.chat != "" && ev.chat == foodTalksAutoOpsChatID()
@@ -107,7 +114,7 @@ func (p *publishPipeline) cardRoutes() []cardRoute {
 		// 提意见那几个按钮由 cardClick 先交给 siteFeedbackCardAction；漏到这里也绝不碰发布、不发、下线。
 		{claims: siteFeedbackAction, handle: refuseStrayFeedback},
 		{claims: actionIs(opsResumeAction), may: opsResumeAllowed, handle: p.resumeOps},
-		{claims: actionPrefix(flashCardActionPrefix), may: opsCardAllowed, handle: p.flash.cardAction, inPlace: true},
+		{claims: actionPrefix(flashCardActionPrefix), may: p.flashCardAllowed, handle: p.flash.cardAction, inPlace: true},
 		{claims: actionPrefix(contribCardActionPrefix), handle: refuseContribCardAction},
 		{claims: actionIs(groupintake.ChooseAction), may: p.groupChoiceAllowed, handle: p.chooseGroupPublication},
 	}

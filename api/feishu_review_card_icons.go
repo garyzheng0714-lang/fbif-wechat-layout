@@ -40,18 +40,24 @@ const (
 // IconMCP 图标名（待审转载卡，tools/gen-reprint-card-icons.sh → cardicons/imcp-*.png）。
 // 按钮图标按按钮类型自动拼配色后缀；非按钮槽位直接使用固定配色名。
 const (
-	imcpIconHeader   = "imcp-newspaper-blue"
-	imcpIconSource   = "imcp-book-open-muted"
-	imcpIconPreview  = "imcp-eye"
-	imcpIconExternal = "imcp-external-link"
-	imcpIconAlert    = "imcp-alert-orange"
-	imcpIconRisk     = "imcp-alert-circle-red"
-	imcpIconBlocked  = "imcp-alert-circle"
-	imcpIconInfo     = "imcp-info-muted"
-	imcpIconProof    = "imcp-edit-orange"
-	imcpIconSend     = "imcp-send"
-	imcpIconReject   = "imcp-x-circle"
-	imcpIconChevron  = "imcp-chevron-down-muted"
+	imcpIconHeader      = "imcp-newspaper-blue"
+	imcpIconBoltBlue    = "imcp-bolt-blue"
+	imcpIconSource      = "imcp-book-open-muted"
+	imcpIconPreview     = "imcp-eye"
+	imcpIconExternal    = "imcp-external-link"
+	imcpIconAlert       = "imcp-alert-orange"
+	imcpIconRisk        = "imcp-alert-circle-red"
+	imcpIconBlocked     = "imcp-alert-circle"
+	imcpIconInfo        = "imcp-info-muted"
+	imcpIconProof       = "imcp-edit-orange"
+	imcpIconSend        = "imcp-send"
+	imcpIconReject      = "imcp-x-circle"
+	imcpIconChevron     = "imcp-chevron-down-muted"
+	imcpIconStepDone    = "imcp-circle-check-green"
+	imcpIconStepRunning = "imcp-step-running-blue"
+	imcpIconStepPending = "imcp-step-pending-grey"
+	imcpIconStepBlocked = "imcp-x-circle-red"
+	imcpIconStepWarn    = "imcp-alert-circle-orange"
 )
 
 // reviewCardIcons 「图标名-配色」→ 当前审核应用上传所得 img_key。
@@ -214,4 +220,18 @@ func (p *publishPipeline) reviewIconNotifierForJob(job publishJob) *feishuNotifi
 		return nil
 	}
 	return notifier
+}
+
+func (p *publishPipeline) groupCardIcons(ctx context.Context) reviewCardIcons {
+	if p == nil || p.group == nil || p.group.bot == nil {
+		return nil
+	}
+	return p.reviewCardIconCache.forNotifier(ctx, p.group.bot)
+}
+
+func (p *publishPipeline) cachedGroupCardIcons() reviewCardIcons {
+	if p == nil || p.group == nil || p.group.bot == nil {
+		return nil
+	}
+	return p.reviewCardIconCache.cachedForNotifier(p.group.bot)
 }

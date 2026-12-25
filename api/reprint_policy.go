@@ -20,6 +20,7 @@ type reprintPermission struct {
 	Genre    string            `json:"genre,omitempty"`
 	Action   string            `json:"action"`
 	Reason   string            `json:"reason"`
+	Category string            `json:"category,omitempty"`
 	Aliases  map[string]string `json:"aliases"`
 	Event    string            `json:"event_id"`
 	Relation string            `json:"relation"`
@@ -86,13 +87,15 @@ func (p *publishPipeline) checkReprintRelease(ctx context.Context, job publishJo
 	hold := func(reason string) (bool, error) {
 		return true, p.returnReprint(job, machineReview{reviewHold, reason}, nil)
 	}
-	if ev.unavailable != "" {
-		return hold(ev.unavailable)
+	if !job.ReviewForced {
+		if ev.unavailable != "" {
+			return hold(ev.unavailable)
+		}
+		if ev.prohibited != "" {
+			return true, p.returnReprint(job, machineReview{reviewBlock, ev.prohibited}, nil)
+		}
 	}
-	if ev.prohibited != "" {
-		return true, p.returnReprint(job, machineReview{reviewBlock, ev.prohibited}, nil)
-	}
-	if ev.lookupErr != nil {
+	if ev.lookupErr != nil && !job.ReviewForced {
 		return hold("官网已发布稿或本地待审稿查重未完成，暂不公开")
 	}
 	if job.GroupApproved && ev.problem != "" {
@@ -103,11 +106,11 @@ func (p *publishPipeline) checkReprintRelease(ctx context.Context, job publishJo
 		if !match.Kind.needsReview() {
 			return true, p.returnReprint(job, machineReview{reviewBlock, match.reason()}, &match)
 		}
-		if !manual || job.CrossDuplicate == nil || *job.CrossDuplicate != match {
+		if !job.ReviewForced && (!manual || job.CrossDuplicate == nil || *job.CrossDuplicate != match) {
 			return true, p.returnReprint(job, machineReview{reviewHold, match.reason()}, &match)
 		}
 	}
-	if ev.manual != "" && (!manual || job.ReprintReviewReason != ev.manual) {
+	if !job.ReviewForced && ev.manual != "" && (!manual || job.ReprintReviewReason != ev.manual) {
 		job.ReprintReviewReason = ev.manual
 		return true, p.returnReprint(job, machineReview{reviewHold, ev.manual}, nil)
 	}
@@ -115,4 +118,47 @@ func (p *publishPipeline) checkReprintRelease(ctx context.Context, job publishJo
 		return hold("未能核实发稿群或发稿人当前权限，请人工确认")
 	}
 	return false, nil
+}
+
+// earlyReprintPolicyCheck 抓取完成后的快速权限预检，仅用于在进度卡第 2 步提前反馈结果，
+// 不替代进站前结合 AI 识别出处的权威复核。
+func (p *publishPipeline) earlyReprintPolicyCheck(ctx context.Context, j publishJob) (state, note string) {
+	if !reprintOpsLine.owns(j) || j.Group == nil || strings.TrimSpace(j.SourceName) == "" {
+		return "", ""
+	}
+	check := p.checkReprint
+	if check == nil {
+		check = fetchReprintPermission
+	}
+	_, source, _ := publishArticleProvenance(j)
+	if strings.TrimSpace(source) == "" {
+		source = strings.TrimSpace(j.SourceName)
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	perm, err := check(checkCtx, reprintPolicyRequest{
+		Account: strings.TrimSpace(j.SourceName),
+		Origin:  strings.TrimSpace(source),
+		URL:     j.SourceURL,
+		Fresh:   false,
+	})
+	if err != nil {
+		return "", ""
+	}
+	switch perm.Action {
+	case "allow":
+		return "done", "白名单通过"
+	case "review":
+		return "warn", "需人工核实"
+	case "block":
+		if perm.Category == "banned" || strings.Contains(perm.Reason, "禁转") {
+			return "blocked", perm.Reason
+		}
+		if perm.Category == "conditional" || strings.Contains(perm.Reason, "要求") || strings.Contains(perm.Reason, "授权") {
+			return "warn", "需确认授权"
+		}
+		return "warn", "不在白名单"
+	default:
+		return "", ""
+	}
 }

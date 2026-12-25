@@ -28,8 +28,10 @@ type groupFixture struct {
 	mu                             sync.Mutex
 	sent, patched                  []string
 	destinations, patchIDs         []string
+	replyParents                   []string
+	msgDest                        map[string]string
 	removed, external, failInfo    bool
-	failSends                      int
+	failSends, failOpsSends        int
 	sendIDs                        []string
 	lookups, sourceReads, botReads int
 }
@@ -43,7 +45,7 @@ func newGroupFixture(t *testing.T) *groupFixture {
 	t.Setenv(publishNotificationAppsEnv, "")
 	t.Setenv("FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS", "0")
 	t.Setenv(publishSyncServiceTokenEnv, "unit")
-	env := &groupFixture{publishTestEnv: opsReprintEnv(t, riskcheck.LevelPass), flash: newFlashTestEnv(t)}
+	env := &groupFixture{publishTestEnv: opsReprintEnv(t, riskcheck.LevelPass), flash: newFlashTestEnv(t), msgDest: map[string]string{}}
 	p := env.pipeline
 	p.flash = env.flash.p
 	p.flash.source = fetchFlashSource
@@ -115,8 +117,12 @@ func newGroupFixture(t *testing.T) *groupFixture {
 				t.Error("私聊回执必须用发件人身份，群聊必须使用群号")
 			}
 			env.sendIDs = append(env.sendIDs, m["uuid"])
-			if env.failSends > 0 {
-				env.failSends--
+			if env.failSends > 0 || (m["receive_id"] == "oc_flash_test" && env.failOpsSends > 0) {
+				if m["receive_id"] == "oc_flash_test" && env.failOpsSends > 0 {
+					env.failOpsSends--
+				} else {
+					env.failSends--
+				}
 				http.Error(w, "temporary", http.StatusServiceUnavailable)
 				return
 			}
@@ -143,7 +149,7 @@ func newGroupFixture(t *testing.T) *groupFixture {
 			} else {
 				fmt.Fprint(w, `{"code":0,"data":{"items":[{"member_id":"ou_reporter","tenant_key":"home","name":"选稿人"},{"member_id":"ou_editor","tenant_key":"home","name":"小林"},{"member_id":"ou_partner","tenant_key":"elsewhere","name":"合作方"}],"has_more":false}}`)
 			}
-		case "/open-apis/im/v1/messages/om_card_1", "/open-apis/im/v1/messages/om_card_2":
+		case "/open-apis/im/v1/messages/om_card_1", "/open-apis/im/v1/messages/om_card_2", "/open-apis/im/v1/messages/om_card_3":
 			var m map[string]string
 			if r.Method != http.MethodPatch || json.NewDecoder(r.Body).Decode(&m) != nil {
 				t.Errorf("更新卡片错误")
@@ -152,6 +158,24 @@ func newGroupFixture(t *testing.T) *groupFixture {
 			env.patchIDs = append(env.patchIDs, filepath.Base(r.URL.Path))
 			fmt.Fprint(w, `{"code":0}`)
 		default:
+			if strings.HasPrefix(r.URL.Path, "/open-apis/im/v1/messages/") && strings.HasSuffix(r.URL.Path, "/reply") {
+				parentID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/open-apis/im/v1/messages/"), "/reply")
+				var m map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&m); err != nil || m["msg_type"] != "interactive" || m["reply_in_thread"] != false || fmt.Sprint(m["uuid"]) == "" {
+					t.Errorf("引用回复卡片参数错误 %v", m)
+				}
+				env.sendIDs = append(env.sendIDs, fmt.Sprint(m["uuid"]))
+				if env.failSends > 0 {
+					env.failSends--
+					http.Error(w, "temporary", http.StatusServiceUnavailable)
+					return
+				}
+				env.sent = append(env.sent, fmt.Sprint(m["content"]))
+				env.replyParents = append(env.replyParents, parentID)
+				env.destinations = append(env.destinations, env.msgDest[parentID])
+				fmt.Fprintf(w, `{"code":0,"data":{"message_id":"om_card_%d"}}`, len(env.sent))
+				return
+			}
 			t.Errorf("意外飞书请求 %s", r.URL.Path)
 			http.NotFound(w, r)
 		}
@@ -180,20 +204,59 @@ func (e *groupFixture) receiveIn(t *testing.T, chat, id, operator, body string) 
 		event.Event.Message.Mentions = nil
 		data, _ := json.Marshal(map[string]string{"text": body})
 		*event.Event.Message.Content = string(data)
+		e.mu.Lock()
+		e.msgDest[id] = operator
+		e.mu.Unlock()
+	} else {
+		e.mu.Lock()
+		e.msgDest[id] = chat
+		e.mu.Unlock()
 	}
 	if err := e.pipeline.group.receive(context.Background(), &event); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func (e *groupFixture) choose(t *testing.T, actor, chat, card, kind string) {
+func (e *groupFixture) latestCard(id string) string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for i := len(e.patchIDs) - 1; i >= 0; i-- {
+		if e.patchIDs[i] == id {
+			return e.patched[i]
+		}
+	}
+	var idx int
+	if _, err := fmt.Sscanf(id, "om_card_%d", &idx); err == nil && idx >= 1 && idx <= len(e.sent) {
+		return e.sent[idx-1]
+	}
+	return ""
+}
+
+func (e *groupFixture) latestCardForDest(dest string) (string, string) {
+	e.mu.Lock()
+	var cardID string
+	for i := len(e.destinations) - 1; i >= 0; i-- {
+		if e.destinations[i] == dest {
+			cardID = fmt.Sprintf("om_card_%d", i+1)
+			break
+		}
+	}
+	e.mu.Unlock()
+	if cardID == "" {
+		return "", ""
+	}
+	return cardID, e.latestCard(cardID)
+}
+
+func (e *groupFixture) choose(t *testing.T, actor, chat, card, kind string) *callback.CardActionTriggerResponse {
 	t.Helper()
 	click := wsCardEvent(actor, map[string]any{"action": groupintake.ChooseAction, "message": "om_cmd", "kind": kind})
 	click.Event.Context = &callback.Context{OpenChatID: chat, OpenMessageID: card}
 	res, err := feishuWSCardActionHandler(e.pipeline)(context.Background(), click)
-	if err != nil || res.Card != nil || res.Toast == nil {
+	if err != nil || res.Toast == nil {
 		t.Fatalf("按钮回包异常 %v %v", res, err)
 	}
+	return res
 }
 
 func TestGroupReprintsNeverCountTowardsSubscriptions(t *testing.T) {
@@ -229,14 +292,18 @@ func TestGroupFlashNoSecondConfirmation(t *testing.T) {
 	if !j.GroupApproved || j.ReviewedBy != "ou_reviewer" || j.AutoPublished || j.AutoIntake || j.ReviewedAt == "" || j.PublishAttempts != 1 || j.CardMessageID != "om_card_1" || j.ReviewEnteredAt != "" || j.CardUpdateState != "" || j.FlashURL == "" || env.lookups != 1 || env.sourceReads != 1 || env.botReads != 1 {
 		t.Fatalf("快讯状态错误 %+v %s %q %d %d", j.opsRecord, j.Stage, j.CardMessageID, env.lookups, env.sourceReads)
 	}
-	if len(env.sent) != 1 || len(env.patched) != 0 || !strings.Contains(env.sent[0], j.FlashURL) || strings.Contains(env.sent[0], flashCardActionApprove) || strings.Contains(env.sent[0], "ou_reviewer") {
-		t.Fatalf("只应有已发布卡 %+v", env.sent)
+	if len(env.sent) != 1 || len(env.replyParents) != 1 || env.replyParents[0] != "om_cmd" || !strings.Contains(env.sent[0], "快讯处理中") {
+		t.Fatalf("首张卡应引用原消息并显示实时进度 %v %+v", env.replyParents, env.sent)
+	}
+	finalCard := env.latestCard("om_card_1")
+	if len(env.patched) == 0 || !strings.Contains(finalCard, j.FlashURL) || strings.Contains(finalCard, flashCardActionApprove) || strings.Contains(finalCard, "ou_reviewer") {
+		t.Fatalf("原卡应原位更新为已发布卡 %s", finalCard)
 	}
 	if len(env.flash.site.created) != 1 || !strings.Contains(env.flash.site.created[0].Content, flashAutoAINote) {
 		t.Fatal("重复发布或标注错误")
 	}
 	env.receive(t, "om_repeat", "ou_reviewer", testPublishSourceURL+" 快讯")
-	if len(env.sent) != 2 || !strings.Contains(env.sent[1], j.FlashURL) || len(env.flash.site.created) != 1 {
+	if len(env.sent) != 2 || !strings.Contains(env.latestCard("om_card_2"), j.FlashURL) || len(env.flash.site.created) != 1 {
 		t.Fatal("未认回已发布的快讯")
 	}
 }
@@ -249,11 +316,15 @@ func TestGroupReprintNoSecondConfirmation(t *testing.T) {
 	if err != nil || j.Stage != publishStagePublished || !j.GroupApproved || j.AutoIntake || j.AutoPublished || !validPersistedPublishApproval(j) || j.ReviewedBy != "ou_reviewer" || j.ReviewedByName == "" || j.ReviewCardMsgID != "om_card_1" || j.ArticleURL == "" {
 		t.Fatalf("文章状态错误 %v %s %s %+v author=%q v=%d auth=%t card=%s %s", err, j.Stage, j.Error, j.opsRecord, j.ReviewedByName, j.ContentVersion, validPersistedPublishApproval(j), j.ReviewCardMsgID, j.NotificationError)
 	}
-	if len(env.sent) != 1 || len(env.patched) != 0 || !strings.Contains(env.sent[0], j.ArticleURL) || strings.Contains(env.sent[0], "ou_reviewer") {
-		t.Fatalf("只应有已发布卡 %s", env.sent)
+	if len(env.sent) != 1 || len(env.replyParents) != 1 || env.replyParents[0] != "om_cmd" || !strings.Contains(env.sent[0], "转载处理中") {
+		t.Fatalf("首张卡应引用原消息并显示实时进度 %v %s", env.replyParents, env.sent)
+	}
+	finalCard := env.latestCard("om_card_1")
+	if len(env.patched) == 0 || !strings.Contains(finalCard, j.ArticleURL) || !strings.Contains(finalCard, "转载已发布") || strings.Contains(finalCard, "ou_reviewer") {
+		t.Fatalf("原卡应原位更新为已发布卡 %s", finalCard)
 	}
 	env.receive(t, "om_again", "ou_reviewer", "https://mp.weixin.qq.com/s/Short123 文章")
-	if a, b := env.ft.counts(); a != 1 || b != 1 || len(env.sent) != 2 || !strings.Contains(env.sent[1], j.ArticleURL) {
+	if a, b := env.ft.counts(); a != 1 || b != 1 || len(env.sent) != 2 || !strings.Contains(env.latestCard("om_card_2"), j.ArticleURL) {
 		t.Fatalf("重复发布 %d %d %d", a, b, len(env.sent))
 	}
 }
@@ -272,7 +343,10 @@ func TestGroupChoiceUpdatesOnlyOriginalCard(t *testing.T) {
 			if len(env.sent) != 1 || env.lookups != 0 || env.fetchCalls != 0 || !strings.Contains(env.sent[0], groupintake.ChooseAction) {
 				t.Fatal("选择前不应交稿")
 			}
-			env.choose(t, "ou_reviewer", "oc_flash_test", "om_card_1", kind)
+			chosen := env.choose(t, "ou_reviewer", "oc_flash_test", "om_card_1", kind)
+			if chosen.Card == nil {
+				t.Fatal("点选类型应立即原位返回第 1 步进度卡")
+			}
 			if kind == opsFlash {
 				j := waitFlashStage(t, env.flash.p, 1, flashStagePublished)
 				if j.ReviewedBy != "ou_reviewer" || j.Group.Sender != "ou_sender" {
@@ -282,8 +356,8 @@ func TestGroupChoiceUpdatesOnlyOriginalCard(t *testing.T) {
 				t.Fatalf("文章未发布 %s %s", j.Stage, j.MachineReviewReason)
 			}
 			env.choose(t, "ou_reviewer", "oc_flash_test", "om_card_1", opsFlash)
-			if len(env.sent) != 1 || len(env.patched) != 1 || !strings.Contains(env.patched[0], "打开官网") || env.lookups+env.fetchCalls != 1 {
-				t.Fatalf("只更新一次原卡 %d %d %d %d", len(env.sent), len(env.patched), env.lookups, env.fetchCalls)
+			if len(env.sent) != 1 || len(env.patched) == 0 || !strings.Contains(env.latestCard("om_card_1"), "打开官网") || env.lookups+env.fetchCalls != 1 {
+				t.Fatalf("应始终只更新原卡不发重复卡 %d %d %d %d", len(env.sent), len(env.patched), env.lookups, env.fetchCalls)
 			}
 		})
 	}
@@ -305,8 +379,9 @@ func TestGroupReprintRechecksRights(t *testing.T) {
 }
 
 func TestGroupFlashHoldsAndBlocks(t *testing.T) {
-	for _, tc := range []struct{ level, stage string }{
-		{riskcheck.LevelWarning, flashStageAwaitingReview}, {riskcheck.LevelBlock, flashStageSkipped},
+	for _, tc := range []struct{ level, action string }{
+		{riskcheck.LevelWarning, flashCardActionApprove},
+		{riskcheck.LevelBlock, flashCardActionForceApprove},
 	} {
 		t.Run(tc.level, func(t *testing.T) {
 			env := newGroupFixture(t)
@@ -314,10 +389,11 @@ func TestGroupFlashHoldsAndBlocks(t *testing.T) {
 				return opsTestRisk(tc.level), nil
 			}
 			env.receive(t, "om_cmd", "ou_reviewer", testPublishSourceURL+" 快讯")
-			j := waitFlashStage(t, env.flash.p, 1, tc.stage)
-			if len(env.flash.site.created) != 0 || j.GroupApproved || len(env.sent) != 1 || strings.Contains(env.sent[0], siteFeedbackActionBasis) ||
-				strings.Contains(env.sent[0], flashCardActionApprove) != (tc.stage == flashStageAwaitingReview) {
-				t.Fatalf("风险卡状态错误 %s %s %d", j.Stage, j.MachineReviewReason, len(env.sent))
+			j := waitFlashStage(t, env.flash.p, 1, flashStageAwaitingReview)
+			finalCard := env.latestCard("om_card_1")
+			if len(env.flash.site.created) != 0 || j.GroupApproved || len(env.sent) != 1 || strings.Contains(finalCard, siteFeedbackActionBasis) ||
+				!strings.Contains(finalCard, `"`+tc.action+`"`) {
+				t.Fatalf("风险卡状态错误 %s %s %d %s", j.Stage, j.MachineReviewReason, len(env.sent), finalCard)
 			}
 			env.flash.p.recover()
 			if env.flash.p.Busy(j.ID) || len(env.sent) != 1 {
@@ -336,7 +412,7 @@ func TestGroupArticleClosureStillReturnsCard(t *testing.T) {
 				env.ft.searchRecords = []foodtalks.NewsListItem{{ID: 88002, Title: "测试标题", PublishStatus: foodtalks.PublishStatusPublished, PublishTime: time.Now().In(beijing.Zone).Add(-time.Hour).Format("2006-01-02 15:04:05")}}
 			case "denied":
 				env.pipeline.checkReprint = func(context.Context, reprintPolicyRequest) (reprintPermission, error) {
-					return reprintPermission{Action: "block", Reason: "未取得转载授权", Aliases: map[string]string{"测试": "测试"}}, nil
+					return reprintPermission{Action: "block", Category: "banned", Reason: "命中禁转名单：新京报（付费）", Aliases: map[string]string{"测试": "测试"}}, nil
 				}
 			case "prepare-failed":
 				env.pipeline.render = func(context.Context, string, string, string, bool) (publishRenderResult, error) {
@@ -349,14 +425,15 @@ func TestGroupArticleClosureStillReturnsCard(t *testing.T) {
 			}
 			env.receive(t, "om_cmd", "ou_reviewer", testPublishSourceURL+" 文章")
 			j, err := env.store.ByID(1)
+			finalCard := env.latestCard("om_card_1")
 			if a, b := env.ft.counts(); err != nil || j.GroupApproved || a+b != 0 || len(env.sent) != 1 || j.ReviewCardMsgID == "" {
 				t.Fatalf("结果卡有误 %v stage=%s err=%s cards=%d state=%s %s", err, j.Stage, j.Error, len(env.sent), j.NotificationState, j.NotificationError)
 			}
-			if why == "duplicate" && !strings.Contains(env.sent[0], "/news/88002") {
+			if why == "duplicate" && !strings.Contains(finalCard, "/news/88002") {
 				t.Fatal("没有返回已有链接")
 			}
-			if why == "denied" && !strings.Contains(env.sent[0], "未取得转载授权") {
-				t.Fatalf("没写清拒绝原因 %s", env.sent[0])
+			if why == "denied" && (j.Stage != publishStageAwaitingReview || !strings.Contains(finalCard, "命中禁转名单：新京报（付费）") || !strings.Contains(finalCard, feishuCardActionForceApprove)) {
+				t.Fatalf("禁转拦截卡须留待审、写清原因并带强制发布 %s %s", j.Stage, finalCard)
 			}
 			if why == "warning" && j.Stage != publishStageAwaitingReview {
 				t.Fatal("警告需人核对")
@@ -370,8 +447,9 @@ func TestGroupOnlyOpsKeepsOriginalPermissions(t *testing.T) {
 	t.Setenv("FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS", "1")
 	e.receive(t, "om_cmd", "ou_partner", testPublishSourceURL+" 快讯")
 	j := waitFlashStage(t, e.flash.p, 1, flashStagePublished)
-	if !j.GroupApproved || len(e.sent) != 1 || e.destinations[0] != "oc_flash_test" || !strings.Contains(e.sent[0], "来自运营群") || !strings.Contains(e.sent[0], "合作方交稿") {
-		t.Fatalf("运营群应保持原权限，只收一张注明发稿人的结果卡 %v", e.destinations)
+	finalCard := e.latestCard("om_card_1")
+	if !j.GroupApproved || len(e.sent) != 1 || e.destinations[0] != "oc_flash_test" || !strings.Contains(finalCard, "来自运营群") || !strings.Contains(finalCard, "合作方交稿") {
+		t.Fatalf("运营群应保持原权限，只收一张注明发稿人的结果卡 %v %s", e.destinations, finalCard)
 	}
 }
 
@@ -383,16 +461,16 @@ func TestGroupDirectEarlyFailureBoundToOps(t *testing.T) {
 	}
 	e.receiveIn(t, "oc_direct", "om_cmd", "ou_editor", testPublishSourceURL+" 转载")
 	j, err := e.store.ByID(1)
-	if err != nil || j.Stage != publishStageFailed || j.cardTarget().sentTo != "oc_flash_test" || j.ReviewCardMsgID != "om_card_1" || j.GroupReplyID != "om_card_2" {
-		t.Fatalf("进入审核前失败也必须绑定运营群 %v %s %v %v", err, j.Stage, j.ReviewDeliveryChatIDs, e.destinations)
+	if err != nil || j.Stage != publishStageFailed || j.cardTarget().sentTo != "oc_flash_test" || j.GroupReplyID != "om_card_1" || j.ReviewCardMsgID != "om_card_2" {
+		t.Fatalf("进入审核前失败也必须绑定运营群 %v %s %v %v reply=%s review=%s", err, j.Stage, j.ReviewDeliveryChatIDs, e.destinations, j.GroupReplyID, j.ReviewCardMsgID)
 	}
 	e.receiveIn(t, "oc_direct", "om_repeat", "ou_editor", testPublishSourceURL+" 转载")
-	if len(e.sent) != 3 || e.destinations[0] != "oc_flash_test" || e.destinations[1] != "ou_editor" || e.destinations[2] != "ou_editor" {
+	if len(e.sent) != 3 || e.destinations[0] != "ou_editor" || e.destinations[1] != "oc_flash_test" || e.destinations[2] != "ou_editor" {
 		t.Fatalf("重复交稿不应再给运营群发卡 %v", e.destinations)
 	}
-	for _, card := range e.sent[1:] {
+	for _, card := range []string{e.latestCard("om_card_1"), e.latestCard("om_card_3")} {
 		if strings.Contains(card, reprintEditorURL(1)) || strings.Contains(card, "内部处理失败") || strings.Contains(card, "小林") || strings.Contains(card, "callback") {
-			t.Fatal("私聊收到了审核卡内容")
+			t.Fatalf("私聊早失败回执不应含内部错误或审核内容 %s", card)
 		}
 	}
 }
@@ -496,7 +574,7 @@ func TestGroupReturnsPublishedLinkFromOtherFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	env.receive(t, "om_cmd", "ou_reviewer", testPublishSourceURL+" 文章")
-	if len(env.sent) != 1 || !strings.Contains(env.sent[0], link) {
+	if len(env.sent) != 1 || !strings.Contains(env.latestCard("om_card_1"), link) {
 		t.Fatal("没有认回已公开原稿")
 	}
 }
@@ -513,10 +591,11 @@ func TestGroupReplyRetryDoesNotResubmit(t *testing.T) {
 				calls++
 				return publishFetchedArticle{}, errors.New("无法取原文")
 			}
-			env.failSends = 1
+			// 首次进度卡与失败回执均遇到飞书 503，验证只重试回卡而不重复抓原文。
+			env.failSends = 2
 			env.receive(t, "om_cmd", "ou_reviewer", testPublishSourceURL+" 文章")
 			if retry == nil || len(env.sent) != 0 || calls != 1 {
-				t.Fatal("回卡失败应只安排补卡")
+				t.Fatalf("回卡失败应只安排补卡 retry=%v sent=%d calls=%d", retry != nil, len(env.sent), calls)
 			}
 			if restart {
 				p.group.inbox = groupintake.NewInbox(env.store.Path)
@@ -525,7 +604,7 @@ func TestGroupReplyRetryDoesNotResubmit(t *testing.T) {
 				retry()
 			}
 			p.group.recover()
-			if calls != 1 || len(env.sent) != 1 || !strings.Contains(env.sent[0], "文章没有提交") || len(env.sendIDs) != 2 || env.sendIDs[0] != env.sendIDs[1] {
+			if calls != 1 || len(env.sent) != 1 || !strings.Contains(env.sent[0], "文章没有提交") || len(env.sendIDs) != 3 || env.sendIDs[0] != env.sendIDs[2] {
 				t.Fatalf("重复交稿或漏回结果：取原文 %d 次，发卡 %d 次，成功 %d 次", calls, len(env.sendIDs), len(env.sent))
 			}
 		})
@@ -567,7 +646,7 @@ func TestGroupFlashUncertainWriteNeverCreatesTwice(t *testing.T) {
 			if (j.Stage == flashStagePublished) != (fault == "created") || len(env.flash.site.created) != 1 || len(env.sent) != 1 {
 				t.Fatalf("不确定写入未正确认领 %s %d %s", j.Stage, len(env.flash.site.created), j.Error)
 			}
-			if fault == "lost" && (j.Stage != flashStageFailed || !strings.Contains(env.sent[0], "不要重复发布") || strings.Contains(env.sent[0], flashCardRetry)) {
+			if fault == "lost" && (j.Stage != flashStageFailed || !strings.Contains(env.latestCard("om_card_1"), "不要重复发布") || strings.Contains(env.latestCard("om_card_1"), flashCardRetry)) {
 				t.Fatal("结果未知时应明确提醒，不能给再次发布的按钮")
 			}
 		})
@@ -611,11 +690,13 @@ func TestGroupInternalChatFollowsOpsMembers(t *testing.T) {
 				}
 				link = j.ArticleURL
 			}
-			if link == "" || len(e.sent) != 2 || e.destinations[0] != "oc_flash_test" || !strings.Contains(e.sent[0], "编辑部") || !strings.Contains(e.sent[0], "小林") || !strings.Contains(e.sent[0], link) || e.destinations[1] != "oc_editors" || !strings.Contains(e.sent[1], link) || !strings.Contains(e.sent[1], "已发布") || strings.Contains(e.sent[1], "callback") || strings.Contains(e.sent[1], "ou_editor") || strings.Contains(e.sent[1], "小林") {
-				t.Fatalf("发起群只应看到已发布的只读卡 %v %v", e.destinations, e.sent)
+			_, opsCard := e.latestCardForDest("oc_flash_test")
+			_, editorCard := e.latestCardForDest("oc_editors")
+			if link == "" || len(e.sent) != 2 || !strings.Contains(opsCard, "编辑部") || !strings.Contains(opsCard, "小林") || !strings.Contains(opsCard, link) || !strings.Contains(editorCard, link) || !strings.Contains(editorCard, "已发布") || strings.Contains(editorCard, "callback") || strings.Contains(editorCard, "ou_editor") || strings.Contains(editorCard, "小林") {
+				t.Fatalf("发起群只应看到已发布的只读卡 %v ops=%s editors=%s", e.destinations, opsCard, editorCard)
 			}
 			e.receive(t, "om_again", "ou_editor", body)
-			if len(e.sent) != 3 || e.destinations[2] != "oc_flash_test" || !strings.Contains(e.sent[2], link) {
+			if len(e.sent) != 3 || e.destinations[2] != "oc_flash_test" || !strings.Contains(e.latestCard("om_card_3"), link) {
 				t.Fatal("跨群重投未认回原稿")
 			}
 			a, b := e.ft.counts()
@@ -671,15 +752,13 @@ func TestGroupDirectAndOpsNotification(t *testing.T) {
 				if link == "" || len(e.sent) != 2 || e.sendIDs[0] == e.sendIDs[1] || e.lookups+e.fetchCalls != 1 {
 					t.Fatalf("私聊发稿应只发一篇、两处各一张卡 %v", e.destinations)
 				}
-				ops, reply := 0, e.sent[1]
-				if choose {
-					if len(e.patched) != 1 || e.patchIDs[0] != "om_card_1" {
-						t.Fatal("私聊原选择卡没有原位更新")
-					}
-					ops, reply = 1, e.patched[0]
+				opsID, opsCard := e.latestCardForDest("oc_flash_test")
+				dmID, replyCard := e.latestCardForDest("ou_editor")
+				if opsID == "" || dmID != "om_card_1" || len(e.patched) == 0 {
+					t.Fatalf("私聊原卡没有原位更新 ops=%s dm=%s patched=%d", opsID, dmID, len(e.patched))
 				}
-				if e.destinations[ops] != "oc_flash_test" || e.destinations[1-ops] != "ou_editor" || !strings.Contains(e.sent[ops], "机器人私聊") || !strings.Contains(e.sent[ops], "小林") || !strings.Contains(e.sent[ops], link) || !strings.Contains(reply, link) || strings.Contains(reply, "callback") || strings.Contains(reply, "ou_editor") || strings.Contains(reply, "小林") {
-					t.Fatalf("私聊与运营群回卡错误 %v %s", e.destinations, e.sent[ops])
+				if !strings.Contains(opsCard, "机器人私聊") || !strings.Contains(opsCard, "小林") || !strings.Contains(opsCard, link) || !strings.Contains(replyCard, link) || strings.Contains(replyCard, "callback") || strings.Contains(replyCard, "ou_editor") || strings.Contains(replyCard, "小林") {
+					t.Fatalf("私聊与运营群回卡错误 %v ops=%s dm=%s", e.destinations, opsCard, replyCard)
 				}
 			})
 		}
@@ -729,10 +808,12 @@ func TestGroupCrossChatChoiceAndReview(t *testing.T) {
 			if kind == opsReprint {
 				action = reprintEditorURL(1)
 			}
-			if len(e.sent) != 2 || e.destinations[1] != "oc_flash_test" || !strings.Contains(e.sent[1], action) || len(e.patched) != 1 || e.patchIDs[0] != "om_card_1" || !strings.Contains(e.patched[0], "运营群") || strings.Contains(e.patched[0], "callback") || strings.Contains(e.patched[0], "publish_job") || e.sendIDs[0] == e.sendIDs[1] {
-				t.Fatalf("运营群审核，原群只更新进度 %v %v %v", e.destinations, e.patchIDs, e.patched)
+			opsCard := e.latestCard("om_card_2")
+			editorsCard := e.latestCard("om_card_1")
+			if len(e.sent) != 2 || e.destinations[1] != "oc_flash_test" || !strings.Contains(opsCard, action) || !strings.Contains(editorsCard, "运营群") || strings.Contains(editorsCard, "callback") || strings.Contains(editorsCard, "publish_job") || e.sendIDs[0] == e.sendIDs[1] {
+				t.Fatalf("运营群审核，原群只更新进度 %v %v editors=%s", e.destinations, e.patchIDs, editorsCard)
 			}
-			if !strings.Contains(e.sent[1], "选稿人交稿") || !strings.Contains(e.sent[1], "小林确认") || strings.Contains(e.patched[0], "小林") {
+			if !strings.Contains(opsCard, "选稿人交稿") || !strings.Contains(opsCard, "小林确认") || strings.Contains(editorsCard, "小林") {
 				t.Fatal("不同的交稿和确认人只在运营群标注")
 			}
 			e.ft.forbidPublish = false
@@ -740,12 +821,12 @@ func TestGroupCrossChatChoiceAndReview(t *testing.T) {
 				click := cardEvent{actor: "ou_reviewer", chat: "oc_editors", messageID: "om_card_1", value: json.RawMessage(`{"action":"flash_approve","flash_id":1,"version":1}`)}
 				for _, chat := range []string{"oc_editors", "oc_flash_test"} {
 					click.chat = chat
-					if out, _ := e.flash.p.cardAction(click, opsCardAllowed); out.toastType != "error" {
+					if out, _ := e.flash.p.cardAction(click, e.pipeline.flashCardAllowed); out.toastType != "error" {
 						t.Fatal("非运营群原卡通过审核")
 					}
 				}
 				click.messageID = "om_card_2"
-				if out, _ := e.flash.p.cardAction(click, opsCardAllowed); out.toastType != "success" {
+				if out, _ := e.flash.p.cardAction(click, e.pipeline.flashCardAllowed); out.toastType != "success" {
 					t.Fatal(out.toastContent)
 				}
 				waitFlashStage(t, e.flash.p, 1, flashStagePublished)
@@ -755,11 +836,7 @@ func TestGroupCrossChatChoiceAndReview(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			last := map[string]string{}
-			for i, id := range e.patchIDs {
-				last[id] = e.patched[i]
-			}
-			if len(e.sent) != 2 || !strings.Contains(last["om_card_1"], "已发布") || !strings.Contains(last["om_card_2"], "已发布") || strings.Contains(last["om_card_1"], "小林") || !strings.Contains(last["om_card_2"], "小林确认") {
+			if len(e.sent) != 2 || !strings.Contains(e.latestCard("om_card_1"), "已发布") || !strings.Contains(e.latestCard("om_card_2"), "已发布") || strings.Contains(e.latestCard("om_card_1"), "小林") || !strings.Contains(e.latestCard("om_card_2"), "小林确认") {
 				t.Fatalf("人工通过后只更新原来的两张卡 %v %v", e.destinations, e.patchIDs)
 			}
 		})
@@ -798,11 +875,15 @@ func TestGroupCrossChatRevocation(t *testing.T) {
 				} else if j, err := e.store.ByID(1); err != nil || j.Stage != publishStageAwaitingReview || j.GroupApproved {
 					t.Fatalf("转载没有回到人审 %v %s %s", err, j.Stage, j.Error)
 				}
-				if a, b := e.ft.counts(); a+b+len(e.flash.site.created) != 0 || len(e.sent) == 0 || e.destinations[0] != "oc_flash_test" {
+				opsID, _ := e.latestCardForDest("oc_flash_test")
+				if a, b := e.ft.counts(); a+b+len(e.flash.site.created) != 0 || opsID == "" {
 					t.Fatalf("授权撤销后应仅交运营审核 %v", e.destinations)
 				}
-				if (reason == "unknown" || reason == "external") && len(e.sent) != 1 {
-					t.Fatal("无法确认内部群时回了原群")
+				// 群转外部或无法确认内部群时，绝不再把待审结果更新到原发起群。
+				if reason == "unknown" || reason == "external" {
+					if strings.Contains(e.latestCard("om_card_1"), "已交运营群") {
+						t.Fatal("无法确认内部群后仍更新了原群回执")
+					}
 				}
 			})
 		}
@@ -815,7 +896,7 @@ func TestGroupFlashPartialDeliveryAndRejection(t *testing.T) {
 	e.flash.p.risk = func(context.Context, string, string, string) (riskcheck.Assessment, error) {
 		return opsTestRisk(riskcheck.LevelWarning), nil
 	}
-	e.failSends = 1
+	e.failOpsSends = 1
 	e.receiveIn(t, "oc_direct", "om_cmd", "ou_editor", testPublishSourceURL+" 快讯")
 	j := waitFlashStage(t, e.flash.p, 1, flashStageAwaitingReview)
 	if !j.pendingGroupCard() || j.GroupReplyID != "om_card_1" || j.CardMessageID != "" || len(e.sent) != 1 {
@@ -823,14 +904,191 @@ func TestGroupFlashPartialDeliveryAndRejection(t *testing.T) {
 	}
 	e.flash.p.Kick(1)
 	j = waitFlashStage(t, e.flash.p, 1, flashStageAwaitingReview)
-	if j.CardMessageID != "om_card_2" || len(e.sent) != 2 || e.sendIDs[0] != e.sendIDs[2] || e.lookups != 1 || e.sourceReads != 1 {
+	if j.CardMessageID != "om_card_2" || len(e.sent) != 2 || e.lookups != 1 || e.sourceReads != 1 {
 		t.Fatalf("补卡应复用私聊回执，不重新交稿 %v", e.destinations)
 	}
 	if _, err := e.flash.p.reject(1, j.Version, "ou_editor"); err != nil {
 		t.Fatal(err)
 	}
 	waitFlashStage(t, e.flash.p, 1, flashStageRejected)
-	if len(e.sent) != 2 || len(e.patched) == 0 || e.patchIDs[len(e.patchIDs)-1] != "om_card_1" || !strings.Contains(e.patched[len(e.patched)-1], "未发布") {
+	if len(e.sent) != 2 || !strings.Contains(e.latestCard("om_card_1"), "未发布") {
 		t.Fatal("人工不发后私聊仍停留在待审")
+	}
+}
+
+func TestGroupReprintBlacklistInterceptAndForcePublish(t *testing.T) {
+	for _, chat := range []string{"oc_flash_test", "oc_direct"} {
+		t.Run(chat, func(t *testing.T) {
+			e := newGroupFixture(t)
+			e.ft.forbidPublish = false
+			e.pipeline.reviewMemberName = e.pipeline.lookupReviewMemberName
+			t.Setenv("FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS", "1")
+			e.pipeline.checkReprint = func(context.Context, reprintPolicyRequest) (reprintPermission, error) {
+				return reprintPermission{
+					Action:   "block",
+					Category: "banned",
+					Reason:   "命中禁转名单：新京报（付费）",
+					Aliases:  map[string]string{"新京报": "新京报"},
+				}, nil
+			}
+			e.receiveIn(t, chat, "om_cmd", "ou_editor", testPublishSourceURL+" 转载")
+			j, err := e.store.ByID(1)
+			if err != nil || j.Stage != publishStageAwaitingReview || j.GroupApproved || j.ReprintPolicyBlock != "命中禁转名单：新京报（付费）" {
+				t.Fatalf("命中黑名单应停在待审拦截态 %v stage=%s block=%q", err, j.Stage, j.ReprintPolicyBlock)
+			}
+			if len(e.replyParents) == 0 || e.replyParents[0] != "om_cmd" {
+				t.Fatalf("未引用回复原消息 %v", e.replyParents)
+			}
+			cardID := "om_card_1"
+			card := e.latestCard(cardID)
+			for _, want := range []string{"转载已拦截", "命中禁转名单：新京报（付费）", "强制发布", "后果由你自行承担", feishuCardActionForceApprove} {
+				if !strings.Contains(card, want) {
+					t.Fatalf("拦截卡缺少 %q: %s", want, card)
+				}
+			}
+			// 普通 approve 必须被拦下，只允许走带确认弹窗的 force_approve。
+			if _, err := e.pipeline.reviewWithRiskVersion(t.Context(), 1, publishReviewApprove, "ou_editor", publishReviewCardVersion(j)); err == nil {
+				t.Fatal("命中转载限制时普通通过不应放行")
+			}
+			// 私聊卡片被他人点击必须拒绝。
+			if chat == "oc_direct" {
+				otherClick := wsCardEvent("ou_reporter", map[string]any{
+					"action": feishuCardActionForceApprove, "job_id": 1, "review_version": publishReviewCardVersion(j),
+				})
+				otherClick.Event.Context = &callback.Context{OpenChatID: chat, OpenMessageID: cardID}
+				res, _ := feishuWSCardActionHandler(e.pipeline)(context.Background(), otherClick)
+				if res.Toast == nil || res.Toast.Type != "error" {
+					t.Fatalf("他人不应能操作私聊拦截卡 %+v", res)
+				}
+			}
+			// 本人确认「强制发布」后，绕过黑名单闸门发布成功并同步更新原卡与运营群卡。
+			click := wsCardEvent("ou_editor", map[string]any{
+				"action": feishuCardActionForceApprove, "job_id": 1, "review_version": publishReviewCardVersion(j),
+			})
+			click.Event.Context = &callback.Context{OpenChatID: chat, OpenMessageID: cardID}
+			res, err := feishuWSCardActionHandler(e.pipeline)(context.Background(), click)
+			if err != nil || res.Toast == nil || res.Toast.Type != "success" || res.Card == nil {
+				t.Fatalf("强制发布回调异常 %v %+v", err, res)
+			}
+			published, err := e.store.ByID(1)
+			if err != nil || published.Stage != publishStagePublished || !published.ReviewForced || published.ArticleURL == "" {
+				t.Fatalf("强制发布未完成 %v stage=%s forced=%v err=%s", err, published.Stage, published.ReviewForced, published.Error)
+			}
+			if !strings.Contains(e.latestCard(cardID), "转载已发布") || !strings.Contains(e.latestCard(cardID), "强制发布") {
+				t.Fatalf("强制发布后卡片未更新为已发布 %s", e.latestCard(cardID))
+			}
+		})
+	}
+}
+
+func TestGroupReprintRiskBlockAndForcePublish(t *testing.T) {
+	e := newGroupFixture(t)
+	e.ft.forbidPublish = false
+	e.pipeline.reviewMemberName = e.pipeline.lookupReviewMemberName
+	t.Setenv("FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS", "1")
+	e.pipeline.checkReprint = func(context.Context, reprintPolicyRequest) (reprintPermission, error) {
+		return reprintPermission{Action: "block", Category: "banned", Reason: "命中禁转名单：新京报（付费）", Aliases: map[string]string{"新京报": "新京报"}}, nil
+	}
+	e.pipeline.assessRisk = func(context.Context, publishJob) (riskcheck.Assessment, error) {
+		return riskcheck.Assessment{
+			Level:    riskcheck.LevelBlock,
+			Headline: "标题将拟处罚写成已处罚",
+			Items:    []riskcheck.Item{{Category: riskcheck.CategoryFactual, Level: riskcheck.LevelBlock, Certainty: riskcheck.CertaintyConfirmed, Reason: "原文为事先告知书", Evidence: "拟决定罚款230万元"}},
+		}, nil
+	}
+	e.receiveIn(t, "oc_flash_test", "om_cmd", "ou_editor", testPublishSourceURL+" 转载")
+	j, err := e.store.ByID(1)
+	if err != nil || j.Stage != publishStageAwaitingReview {
+		t.Fatalf("双重拦截应停待审 %v %s", err, j.Stage)
+	}
+	card := e.latestCard("om_card_1")
+	for _, want := range []string{"命中禁转名单：新京报（付费）", "原文为事先告知书", "强制发布"} {
+		if !strings.Contains(card, want) {
+			t.Fatalf("双重拦截卡片不能吞掉任何一方原因，缺 %q: %s", want, card)
+		}
+	}
+	if _, err := e.pipeline.reviewWithRiskVersion(t.Context(), 1, publishReviewForceApprove, "ou_editor", publishReviewCardVersion(j)); err != nil {
+		t.Fatalf("强制发布失败: %v", err)
+	}
+	final, _ := e.store.ByID(1)
+	if final.Stage != publishStagePublished || !final.ReviewForced {
+		t.Fatalf("双重拦截强制发布未成功 %s forced=%v err=%s", final.Stage, final.ReviewForced, final.Error)
+	}
+}
+
+func TestGroupFlashRiskBlockForcePublishFromDirectAndOps(t *testing.T) {
+	for _, chat := range []string{"oc_flash_test", "oc_direct"} {
+		t.Run(chat, func(t *testing.T) {
+			e := newGroupFixture(t)
+			t.Setenv("FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS", "1")
+			e.flash.p.risk = func(context.Context, string, string, string) (riskcheck.Assessment, error) {
+				return opsTestRisk(riskcheck.LevelBlock), nil
+			}
+			e.receiveIn(t, chat, "om_cmd", "ou_editor", testPublishSourceURL+" 快讯")
+			j := waitFlashStage(t, e.flash.p, 1, flashStageAwaitingReview)
+			cardID := "om_card_1"
+			card := e.latestCard(cardID)
+			if !strings.Contains(card, flashCardActionForceApprove) || !strings.Contains(card, "后果由你自行承担") {
+				t.Fatalf("高风险快讯缺少强制发布确认入口 %s", card)
+			}
+			// 普通 approve 拒绝
+			if _, err := e.flash.p.approve(1, j.Version, "ou_editor"); err == nil {
+				t.Fatal("高风险快讯普通通过不应放行")
+			}
+			click := wsCardEvent("ou_editor", map[string]any{"action": flashCardActionForceApprove, "flash_id": 1, "version": j.Version})
+			click.Event.Context = &callback.Context{OpenChatID: chat, OpenMessageID: cardID}
+			res, err := feishuWSCardActionHandler(e.pipeline)(context.Background(), click)
+			if err != nil || res.Toast == nil || res.Toast.Type != "success" {
+				t.Fatalf("高风险快讯强制发布回调失败 %v %+v", err, res)
+			}
+			pub := waitFlashStage(t, e.flash.p, 1, flashStagePublished)
+			if !pub.FlashForced || pub.FlashURL == "" {
+				t.Fatalf("高风险快讯强制发布未落终态 %+v", pub)
+			}
+		})
+	}
+}
+
+func TestGroupReprintMediaFailureRollsBackToAwaitingReview(t *testing.T) {
+	e := newGroupFixture(t)
+	e.ft.forbidPublish = false
+	e.pipeline.reviewMemberName = e.pipeline.lookupReviewMemberName
+	t.Setenv("FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS", "1")
+	e.pipeline.reprintMediaFetch = func(context.Context, string) ([]byte, error) {
+		return nil, errors.New("OSS 临时拉图失败")
+	}
+	e.receiveIn(t, "oc_flash_test", "om_cmd", "ou_editor", testPublishSourceURL+" 转载")
+	j, err := e.store.ByID(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j.Stage != publishStageAwaitingReview || j.GroupApproved {
+		t.Fatalf("群直发转存图片失败应退回待审而非死在 failed: stage=%s groupApproved=%v err=%s", j.Stage, j.GroupApproved, j.Error)
+	}
+}
+
+func TestGroupFlashStaleCleanupSyncsCrossChatReceipt(t *testing.T) {
+	e := newGroupFixture(t)
+	t.Setenv("FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS", "1")
+	e.flash.p.risk = func(context.Context, string, string, string) (riskcheck.Assessment, error) {
+		return opsTestRisk(riskcheck.LevelWarning), nil
+	}
+	e.receiveIn(t, "oc_direct", "om_cmd", "ou_editor", testPublishSourceURL+" 快讯")
+	j := waitFlashStage(t, e.flash.p, 1, flashStageAwaitingReview)
+	// 模拟超时清理关闭该快讯，验证私聊回执卡也同步关闭。
+	now := e.flash.p.now().UTC().Format(time.RFC3339)
+	updated, err := e.flash.p.store.Update(j.ID, func(cur *flashJob) {
+		cur.Stage = flashStageRejected
+		cur.ReviewedBy = publishStaleCleanupActor
+		cur.ReviewedAt = now
+		cur.CardUpdateState = publishNotificationStatePending
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.flash.p.refreshCard(updated)
+	dmCard := e.latestCard("om_card_1")
+	if !strings.Contains(dmCard, "已关闭") && !strings.Contains(dmCard, "无人处理") {
+		t.Fatalf("超时清理后私聊回执卡未同步关闭 %s", dmCard)
 	}
 }

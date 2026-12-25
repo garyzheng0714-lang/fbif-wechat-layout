@@ -22,6 +22,7 @@ import (
 
 	"fbif-wechat-layout/api/internal/feishucard"
 	"fbif-wechat-layout/api/internal/foodtalks"
+	"fbif-wechat-layout/api/internal/groupintake"
 	"fbif-wechat-layout/api/internal/jobline"
 	"fbif-wechat-layout/api/internal/riskcheck"
 )
@@ -94,6 +95,7 @@ type flashPipeline struct {
 	risk    func(ctx context.Context, title, body, who string) (riskcheck.Assessment, error)
 	site    func(string) (foodTalksFlashAPI, error)
 	cards   feishucard.Sender
+	icons   *reviewCardIconCache
 	now     func() time.Time
 
 	*jobline.Runner[flashJob] // 恢复、推进、没成再试（internal/jobline）
@@ -232,8 +234,10 @@ func (p *flashPipeline) steps() func(flashJob) (bool, error) {
 		}
 		switch job.Stage {
 		case flashStageQueued, flashStageWriting:
+			p.pushGroupFlashProgress(job)
 			return true, p.stepWrite(job)
 		case flashStageChecking:
+			p.pushGroupFlashProgress(job)
 			checkedHere = true
 			return true, p.stepCheck(job)
 		case flashStageAwaitingReview:
@@ -255,6 +259,7 @@ func (p *flashPipeline) steps() func(flashJob) (bool, error) {
 			}
 			return false, nil
 		case flashStagePublishing:
+			p.pushGroupFlashProgress(job)
 			return true, p.stepPublish(job)
 		case flashStageUnpublishing:
 			return true, p.stepUnpublish(job)
@@ -350,6 +355,56 @@ func (j flashJob) pendingGroupCard() bool {
 	return j.Group != nil && j.ReviewedBy != publishStaleCleanupActor && j.CardUpdateState == publishNotificationStatePending
 }
 
+func (p *flashPipeline) pushGroupFlashProgress(j flashJob) {
+	if p == nil || p.cards == nil || j.Group == nil || j.retiredOps() {
+		return
+	}
+	s, ok := p.cards.(opsChatCards)
+	if !ok {
+		return
+	}
+	n, err := s.notifier()
+	if err != nil || n == nil || n.AppID != j.Group.AppID {
+		return
+	}
+	cardID := j.GroupReplyID
+	if !j.otherGroup() {
+		cardID = j.CardMessageID
+	}
+	if cardID == "" {
+		cardID = j.Group.ChoiceCard
+	}
+	if cardID == "" {
+		return
+	}
+	title, srcName := "", ""
+	if j.Draft != nil {
+		title, srcName = j.Draft.Title, j.Draft.Source.Name
+	} else if j.Source != nil {
+		title, srcName = j.Source.Article.Title, j.Source.Article.SourceName
+	}
+	riskLevel := ""
+	if j.Checks != nil && j.Checks.Version == j.Version {
+		riskLevel = j.Checks.Risk.Level
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	var icons reviewCardIcons
+	if p.icons != nil {
+		icons = p.icons.forNotifier(ctx, n)
+	}
+	card := groupintake.FlashProgressCard(groupintake.FlashProgressState{
+		Stage:      j.Stage,
+		Title:      title,
+		SourceName: srcName,
+		SourceURL:  j.Group.URL,
+		CreatedAt:  j.CreatedAt,
+		RiskLevel:  riskLevel,
+		Forced:     j.FlashForced,
+	}, p.now(), icons)
+	_, _ = n.replyToGroup(ctx, *j.Group, cardID, card)
+}
+
 // 有选项卡就改原卡，带类型的指令只发一次结果。投递失败只补卡，不再跑一遍发布。
 func (p *flashPipeline) sendGroupResult(j flashJob) {
 	if p.cards == nil || j.Group == nil || p.cards.ChatID() != j.Group.ReviewChat() || j.Group.ReviewChat() != foodTalksAutoOpsChatID() {
@@ -378,7 +433,11 @@ func (p *flashPipeline) sendGroupResult(j flashJob) {
 		case id != "":
 			err = p.cards.Update(ctx, id, card)
 		case n != nil:
-			id, err = n.sendCardWithUUID(ctx, card, j.Group.ReviewUUID())
+			if !j.Group.CrossChat() {
+				id, err = n.replyCardWithUUID(ctx, j.Group.MessageID, card, j.Group.ReviewUUID())
+			} else {
+				id, err = n.sendCardWithUUID(ctx, card, j.Group.ReviewUUID())
+			}
 		default:
 			id, err = p.cards.Send(ctx, card)
 		}
@@ -388,15 +447,25 @@ func (p *flashPipeline) sendGroupResult(j flashJob) {
 		if n == nil {
 			err = errors.Join(err, errors.New("未配置回执应用"))
 		} else if n.AppID == j.Group.AppID {
-			body := ""
-			if j.Draft != nil {
-				body = strings.Join(j.Draft.Body, "\n")
+			var receipt map[string]any
+			if j.Group.Direct && state == opsAwaiting {
+				// 私聊本人收到拦截/待核快讯时，直接给出含「强制发布（确认弹窗）」与「修改 / 不发」的完整操作卡。
+				receipt = card
+			} else {
+				body := ""
+				if j.Draft != nil {
+					body = strings.Join(j.Draft.Body, "\n")
+				}
+				link := j.FlashURL
+				if state != opsCardPublished {
+					link = j.DuplicateOf
+				}
+				why := strings.TrimSpace(j.SkipReason)
+				if why == "" && j.Checks != nil && j.Checks.Risk.Level == riskcheck.LevelBlock {
+					why = "风险检查判定存在高风险"
+				}
+				receipt = groupReceipt("快讯", state, newFlashJobSummary(j).Title, link, j.Group.URL, "", body, why)
 			}
-			link := j.FlashURL
-			if state != opsCardPublished {
-				link = j.DuplicateOf
-			}
-			receipt := groupReceipt("快讯", state, newFlashJobSummary(j).Title, link, j.Group.URL, "", body)
 			var replyErr error
 			reply, replyErr = n.replyToGroup(ctx, *j.Group, reply, receipt)
 			err = errors.Join(err, replyErr)
@@ -413,6 +482,16 @@ func (p *flashPipeline) sendGroupResult(j flashJob) {
 
 // 清理决定已经落盘。飞书暂时没接到就只重试改卡，过期就到此为止。
 func (p *flashPipeline) finishCleanupCard(job flashJob, card map[string]any, sendErr error) {
+	if sendErr == nil && job.otherGroup() && job.GroupReplyID != "" {
+		if s, ok := p.cards.(opsChatCards); ok {
+			if n, nErr := s.notifier(); nErr == nil && n != nil && n.AppID == job.Group.AppID {
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				receipt := groupReceipt("快讯", opsClosed, newFlashJobSummary(job).Title, "", job.Group.URL, "", "", staleReviewReason)
+				_, _ = n.replyToGroup(ctx, *job.Group, job.GroupReplyID, receipt)
+			}
+		}
+	}
 	p.finishTrackedCard(job, job.CardMessageID, "", card, sendErr)
 }
 
@@ -455,15 +534,35 @@ func (j *flashJob) startPublication(operator, now string) {
 
 // approve 人点了通过：这一版查过、没有挡发布的风险，才进发布。
 func (p *flashPipeline) approve(id int64, version int, operator string) (flashJob, error) {
+	return p.approveFlash(id, version, operator, false)
+}
+
+// forceApprove 人在确认后果自负后点强制发布：放宽 block 风险阻断，保留版本与已检查核对。
+func (p *flashPipeline) forceApprove(id int64, version int, operator string) (flashJob, error) {
+	return p.approveFlash(id, version, operator, true)
+}
+
+func (p *flashPipeline) approveFlash(id int64, version int, operator string, force bool) (flashJob, error) {
 	job, err := p.store.ByID(id)
 	if err != nil {
 		return flashJob{}, err
 	}
-	if reason := flashApproveBlocked(job, version); reason != "" {
+	blocked := func(j flashJob) string {
+		r := flashApproveBlocked(j, version)
+		if force && r == flashRiskBlocked {
+			return ""
+		}
+		return r
+	}
+	if reason := blocked(job); reason != "" {
 		return job, errors.New(reason)
 	}
 	now := p.now().UTC().Format(time.RFC3339)
-	updated, swapped, err := p.store.UpdateIf(id, func(j flashJob) bool { return flashApproveBlocked(j, version) == "" }, func(j *flashJob) {
+	updated, swapped, err := p.store.UpdateIf(id, func(j flashJob) bool { return blocked(j) == "" }, func(j *flashJob) {
+		j.FlashForced = force && j.Checks != nil && j.Checks.Risk.Level == riskcheck.LevelBlock
+		if j.FlashForced {
+			j.History = append(j.History, opsAction{Action: publishReviewForceApprove, By: operator, At: now, Reason: "无视高风险强制发布"})
+		}
 		j.startPublication(operator, now)
 	})
 	if err != nil {

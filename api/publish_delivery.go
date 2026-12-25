@@ -455,6 +455,9 @@ func (p *publishPipeline) sendConfiguredReviewCard(ctx context.Context, job publ
 		return "", err
 	}
 	if job.Group != nil {
+		if !job.Group.CrossChat() {
+			return notifier.replyCardWithUUID(ctx, job.Group.MessageID, card, job.Group.ReviewUUID())
+		}
 		return notifier.sendCardWithUUID(ctx, card, job.Group.ReviewUUID())
 	}
 	return notifier.sendCardWithID(ctx, card)

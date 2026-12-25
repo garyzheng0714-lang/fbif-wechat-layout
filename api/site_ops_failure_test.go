@@ -199,30 +199,44 @@ func TestFlashReviewDisabledButton(t *testing.T) {
 	for _, auto := range []bool{true, false} {
 		f := opsExampleFlash(flashStageAwaitingReview)
 		f.AutoIntake = auto
-		for _, checks := range []*flashChecks{nil, {Version: 0}, {Version: 1, Risk: riskcheck.Assessment{Level: riskcheck.LevelBlock}}} {
+		for _, checks := range []*flashChecks{nil, {Version: 0}} {
 			f.Checks = checks
 			card := buildFlashCard(f, opsExampleNow(), f.siteName())
 			raw := cardJSON(t, card)
-			label := "检查未完成"
-			if checks != nil && checks.Version == f.Version {
-				label = "不能发布"
-			}
-			t.Run(fmt.Sprintf("%s-自动来稿%v", label, auto), func(t *testing.T) {
+			t.Run(fmt.Sprintf("检查未完成-自动来稿%v-%v", auto, checks != nil), func(t *testing.T) {
 				found := false
 				walkCardNodes(card, func(m map[string]any) {
-					if m["tag"] == "button" && m["text"].(map[string]any)["content"] == label {
+					if m["tag"] == "button" && m["text"].(map[string]any)["content"] == "检查未完成" {
 						found = true
 						if m["disabled"] != true || m["behaviors"] != nil || m["confirm"] != nil {
 							t.Error("置灰按钮不应有动作")
 						}
 					}
 				})
-				if !found || strings.Contains(raw, flashCardActionApprove) || !strings.Contains(raw, flashCardActionReject) ||
+				if !found || strings.Contains(raw, flashCardActionApprove) || strings.Contains(raw, flashCardActionForceApprove) || !strings.Contains(raw, flashCardActionReject) ||
 					strings.Contains(raw, "ops_reason_") != auto {
 					t.Errorf("自动来稿=%v，检查=%+v，发布位不对", auto, checks)
 				}
 			})
 		}
+		f.Checks = &flashChecks{Version: 1, Risk: riskcheck.Assessment{Level: riskcheck.LevelBlock}}
+		card := buildFlashCard(f, opsExampleNow(), f.siteName())
+		raw := cardJSON(t, card)
+		t.Run(fmt.Sprintf("强制发布-自动来稿%v", auto), func(t *testing.T) {
+			found := false
+			walkCardNodes(card, func(m map[string]any) {
+				if m["tag"] == "button" && m["text"].(map[string]any)["content"] == "强制发布" {
+					found = true
+					if m["type"] != "danger" || m["confirm"] == nil || m["behaviors"] == nil {
+						t.Errorf("高风险强制发布按钮须为 danger 且带确认弹窗: %+v", m)
+					}
+				}
+			})
+			if !found || strings.Contains(raw, `"`+flashCardActionApprove+`"`) || !strings.Contains(raw, flashCardActionForceApprove) || !strings.Contains(raw, "后果由你自行承担") || !strings.Contains(raw, flashCardActionReject) ||
+				strings.Contains(raw, "ops_reason_") != auto {
+				t.Errorf("高风险快讯应提供带确认弹窗的强制发布路径: %s", raw)
+			}
+		})
 	}
 }
 

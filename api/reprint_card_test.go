@@ -759,8 +759,12 @@ func TestReprintAwaitingIconContrast(t *testing.T) {
 		{"imcp-newspaper-blue.png", []color.RGBA{lightWathet, darkWathet, lightBtn, darkCard}},
 		{"imcp-send-danger.png", []color.RGBA{lightBtn, darkBtn}},
 		{"imcp-alert-circle-red.png", []color.RGBA{lightBtn, darkCard, lightRed, darkRed}},
+		{"imcp-alert-circle-orange.png", []color.RGBA{lightBtn, darkCard, lightOrange, darkOrange}},
 		{"imcp-alert-orange.png", []color.RGBA{lightBtn, darkCard, lightOrange, darkOrange}},
 		{"imcp-edit-orange.png", []color.RGBA{lightBtn, darkCard, lightOrange, darkOrange}},
+		{"imcp-circle-check-green.png", []color.RGBA{lightBtn, lightGrey, darkCard}},
+		{"imcp-x-circle-red.png", []color.RGBA{lightBtn, lightGrey, darkCard, lightRed, darkRed}},
+		{"imcp-bolt-blue.png", []color.RGBA{lightWathet, darkWathet, lightBtn, darkCard}},
 	}
 	for _, tc := range checks {
 		fg := dominantStroke(t, tc.file)

@@ -13,16 +13,17 @@ import (
 )
 
 const (
-	flashCardActionPrefix    = "flash_" // 快讯卡的按钮都以它开头（feishu_card_event.go 按它分给快讯）
-	flashCardActionApprove   = "flash_approve"
-	flashCardActionReject    = "flash_reject"
-	flashCardRetry           = "flash_retry"
-	flashRejectOpen          = "flash_reject_open"
-	flashRejectCancel        = "flash_reject_cancel"
-	flashCardActionUnpublish = "flash_unpublish"
-	flashCardActionEdit      = "flash_edit"   // 换成编辑框
-	flashCardActionSave      = "flash_save"   // 编辑框提交：改好并发布
-	flashCardActionCancel    = "flash_cancel" // 不改了
+	flashCardActionPrefix       = "flash_" // 快讯卡的按钮都以它开头（feishu_card_event.go 按它分给快讯）
+	flashCardActionApprove      = "flash_approve"
+	flashCardActionForceApprove = "flash_force_approve"
+	flashCardActionReject       = "flash_reject"
+	flashCardRetry              = "flash_retry"
+	flashRejectOpen             = "flash_reject_open"
+	flashRejectCancel           = "flash_reject_cancel"
+	flashCardActionUnpublish    = "flash_unpublish"
+	flashCardActionEdit         = "flash_edit"   // 换成编辑框
+	flashCardActionSave         = "flash_save"   // 编辑框提交：改好并发布
+	flashCardActionCancel       = "flash_cancel" // 不改了
 )
 
 type flashCardActionValue struct {
@@ -161,7 +162,12 @@ func flashReviewPublishButton(job flashJob, site string) map[string]any {
 	case flashCheckPending:
 		label = "检查未完成"
 	case flashRiskBlocked:
-		label = "不能发布"
+		b := flashCardButton("强制发布", "danger", flashCardActionForceApprove, job)
+		b["confirm"] = map[string]any{
+			"title": feishucard.PlainText("无视高风险提示，强制发布快讯？"),
+			"text":  feishucard.PlainText("该快讯风险检查判定为高风险。确认强制发布后将直接公开到 " + site + "，相关后果由你自行承担，系统将记录你的实名。"),
+		}
+		return opsWide(b)
 	default:
 		return nil
 	}
@@ -321,7 +327,11 @@ func flashCardStatus(job flashJob, name string, available bool) string {
 		if job.AutoPublished {
 			return opsPublishedText("", job.PublishedAt, "已自动发布", available, 0)
 		}
-		return opsPublishedText(name, job.PublishedAt, "发布", available, defaultPublishUnpublishWindowHours)
+		action := "发布"
+		if job.FlashForced {
+			action = "强制发布"
+		}
+		return opsPublishedText(name, job.PublishedAt, action, available, defaultPublishUnpublishWindowHours)
 	case flashStageUnpublishing:
 		return name + "正在下线"
 	case flashStageOffline:
@@ -398,7 +408,7 @@ func (p *flashPipeline) cardAction(ev cardEvent, may cardPermission) (reviewCard
 	if readErr == nil && saved.retiredOps() {
 		return retiredOpsOutcome(), true
 	}
-	if readErr != nil || !saved.reviewCardMatches(ev, saved.CardMessageID) || !may(ev, cardTarget{line: opsFlash, site: saved.siteKey(), sentTo: saved.CardChatID}) {
+	if readErr != nil || !saved.reviewCardMatches(ev, saved.CardMessageID) || !may(ev, cardTarget{line: opsFlash, site: saved.siteKey(), sentTo: saved.CardChatID, origin: saved.Group}) {
 		return reviewCardOutcome{toastType: "error", toastContent: "你没有快讯审核权限：请在快讯审核群里操作，或联系管理员把你加进审核人名单"}, true
 	}
 	var (
@@ -439,6 +449,9 @@ func (p *flashPipeline) cardAction(ev cardEvent, may cardPermission) (reviewCard
 	case flashCardActionApprove:
 		job, err = p.approve(id, value.Version, operatorOpenID)
 		ok = "正在发到 " + job.siteName()
+	case flashCardActionForceApprove:
+		job, err = p.forceApprove(id, value.Version, operatorOpenID)
+		ok = "正在强制发到 " + job.siteName()
 	case flashCardActionReject:
 		job, err = p.reject(id, value.Version, operatorOpenID, reason)
 		ok = "不发了"

@@ -28,6 +28,7 @@ func newFlashPipelineFromEnv(p *publishPipeline, auth *authService, publishPath 
 	}
 	store := newFlashJobStore(flashJobsPath(publishPath))
 	fp := newFlashPipeline(store, p.sites())
+	fp.icons = &p.reviewCardIconCache
 	fp.spec = newFlashSpecSourceFromEnv(auth, flashSpecCachePath(store.Path)).load
 	if chat := foodTalksAutoOpsChatID(); chat != "" {
 		fp.cards = p.opsChatCards(chat)

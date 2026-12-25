@@ -18,6 +18,7 @@ func (p *publishPipeline) stageReprint(ctx context.Context, job publishJob, news
 	}, func(j *publishJob) {
 		j.ReprintNews = &news
 		j.ProofreadReminder = proof
+		j.ReprintPolicyBlock = evidence.prohibited
 		if j.Group != nil && (reprintProofIncomplete(*j) || len(proof.Findings) > 0) {
 			evidence.problem = "校对有待核实的内容，请确认后再发"
 		}
