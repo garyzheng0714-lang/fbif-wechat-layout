@@ -600,7 +600,7 @@ func TestStaleReviewChecksAgainAtWrite(t *testing.T) {
 		}
 	}
 	t.Setenv(deploymentWritesPausedEnv, "")
-	if _, err := p.reviewWithRiskVersion(t.Context(), 1, publishReviewReject, "ou_reviewer", "", reviewRefusal{"unsuitable", "仅介绍门店促销"}); err != nil {
+	if _, err := p.reviewWithRiskVersion(t.Context(), 1, publishReviewReject, "ou_reviewer", "", reviewNotes{refusal: reviewRefusal{"unsuitable", "仅介绍门店促销"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.closeStaleReviews(t.Context(), plan.tasks, false); err != nil {

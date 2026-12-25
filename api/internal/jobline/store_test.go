@@ -40,6 +40,38 @@ func newTestStore(t *testing.T) *Store[testJob] {
 	return &s
 }
 
+func TestObserveUpdatesOnlyAfterCommit(t *testing.T) {
+	for _, indexed := range []bool{false, true} {
+		s := newTestStore(t)
+		s.Line.IndexJobs = indexed
+		if err := s.WriteLocked(Doc[testJob]{Jobs: []testJob{{ID: 1, Stage: "ready"}, {ID: 2, Stage: "retired", ReadOnly: true}}}); err != nil {
+			t.Fatal(err)
+		}
+		var notified int
+		s.OnWrite(func() { notified++ })
+		var stages []string
+		if err := s.ObserveUpdates(func(j testJob) { stages = append(stages, j.Stage) }); err != nil {
+			t.Fatal(err)
+		}
+		if len(stages) != 1 || stages[0] != "ready" {
+			t.Fatalf("首次读取不应包含历史只读任务 %v", stages)
+		}
+		if _, ok, err := s.UpdateIf(1, func(testJob) bool { return false }, nil); err != nil || ok {
+			t.Fatal("未通过条件的更新不应落盘")
+		}
+		if _, err := s.Update(1, func(j *testJob) { j.Stage = "approved" }); err != nil {
+			t.Fatal(err)
+		}
+		s.Spec.Tmp = "invalid/temp-*"
+		if _, err := s.Update(1, func(j *testJob) { j.Stage = "failed" }); err == nil {
+			t.Fatal("应模拟写盘失败")
+		}
+		if len(stages) != 2 || stages[1] != "approved" || notified != 1 {
+			t.Fatalf("只应收到成功写盘的变动，且原监控仍应收到通知 %v %d", stages, notified)
+		}
+	}
+}
+
 func TestStoreByIDListUpdateIfAndReadOnly(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t)

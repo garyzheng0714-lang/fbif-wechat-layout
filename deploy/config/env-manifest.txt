@@ -92,6 +92,7 @@ CONTRIB_WEBHOOK_SECRET              api                  hub            no      
 CONTRIB_PROD_L_TOKEN                api                  hub            no        -
 CONTRIB_PROD_WEBHOOK_SECRET         api                  hub            no        -
 FOODTALKS_AUTO_OPS_CHAT_ID          api                  hub            no        -
+FOODTALKS_REVIEW_TABLE_URL          api                  hub            no        -
 FLASH_ENABLED                       api                  hub            no        -
 FLASH_SPEC_DOC                      api                  hub            no        -
 FLASH_AUTO_PUBLISH_PRODUCTION       api                  hub            no        -

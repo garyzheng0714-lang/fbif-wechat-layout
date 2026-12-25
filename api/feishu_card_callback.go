@@ -465,12 +465,9 @@ func (p *publishPipeline) handleReviewDecisionCardAction(ctx context.Context, jo
 			feedbackSaved, feedbackErr = p.sendReprintApproveFeedback(ctx, job, value.event, value.ReviewVersion, approveNote)
 		}
 	}
-	var refusal []reviewRefusal
-	if value.Action == feishuCardActionReject {
-		refusal = []reviewRefusal{{value.Reason, value.Note}}
-	}
+	notes := reviewNotes{approval: approveNote, refusal: reviewRefusal{value.Reason, value.Note}}
 	// 审核人身份唯一可信来源是 operator.open_id（cardkit 规范 04），不信 value 自带字段。
-	reviewed, err := p.reviewWithRiskVersion(ctx, job.ID, value.Action, actor, value.ReviewVersion, refusal...)
+	reviewed, err := p.reviewWithRiskVersion(ctx, job.ID, value.Action, actor, value.ReviewVersion, notes)
 	if err == errReprintNote {
 		if value.hasRejectNoteField {
 			// 新卡表单已常显，不刷新卡片以免清空编辑刚输入的不发原因。
@@ -488,10 +485,11 @@ func (p *publishPipeline) handleReviewDecisionCardAction(ctx context.Context, jo
 		if approveNote != "" {
 			if feedbackSaved {
 				toast += "，发布理由已保存"
-			} else if feedbackErr != "" {
-				toast += "（发布理由未保存：" + feedbackErr + "）"
 			} else {
-				toast += "（发布理由未保存）"
+				toast += "，发布理由已记录，选稿反馈未送达"
+				if feedbackErr != "" {
+					toast += "（" + feedbackErr + "）"
+				}
 			}
 		}
 		return reviewCardOutcome{toastType: "success", toastContent: toast, card: buildReviewPublishingCard(reviewed)}

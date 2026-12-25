@@ -525,7 +525,7 @@ func TestReprintAwaitingCardCallbackReusesCachedIcons(t *testing.T) {
 // 1. 发布行填写发布理由：先在 awaiting_review 状态以 opinion=right 送达资讯订阅（不发 other），再受理发布；
 // 2. 发布行留空或仅空白：不发 site-feedback（绝不自动投票）；
 // 3. 发布行超 300 字或权限/版本/阶段不合：拒收，不发布也不发反馈；
-// 4. 资讯订阅故障（503）不阻塞发布，但在 toast 明确暴露发布理由未保存；
+// 4. 资讯订阅故障（503）不阻塞发布，保留原话，提示选稿反馈未送达；
 // 5. 阻断态强制发布附带发布理由：同样按 opinion=right 送达并受理强制发布；
 // 6. 不发行填写具体原因：走 reject_note 落盘，绝不重复调用 site-feedback，且无视无关字段；
 // 7. 不发行填无效词：回错且保留原卡（不清空编辑输入）。
@@ -590,6 +590,9 @@ func TestReprintTwoRowApproveAndRejectFeedbackIsolation(t *testing.T) {
 		if cur.Stage == publishStageAwaitingReview || cur.ReviewAction != publishReviewApprove {
 			t.Fatalf("任务应已进入发布流程：%s %s", cur.Stage, cur.ReviewAction)
 		}
+		if got := cur.reviewTableRow("oc_flash_test").reason; got != "渠道转型案例扎实，数据完整" {
+			t.Fatalf("审核记录没有保留本次通过的原话：%q", got)
+		}
 	})
 
 	t.Run("发布行留空不自动投票", func(t *testing.T) {
@@ -629,11 +632,12 @@ func TestReprintTwoRowApproveAndRejectFeedbackIsolation(t *testing.T) {
 		out := click(e.pipeline, j, feishuCardActionApprove, "evt-approve-503", map[string]any{
 			reprintApproveNoteField(j.ID): "有独家门店数据",
 		})
-		if out.toastType != "success" || !strings.Contains(out.toastContent, "正在发布") || !strings.Contains(out.toastContent, "发布理由未保存") {
-			t.Fatalf("反馈失败应明示未保存且照常受理发布：%+v", out)
+		if out.toastType != "success" || !strings.Contains(out.toastContent, "正在发布") || !strings.Contains(out.toastContent, "选稿反馈未送达") {
+			t.Fatalf("反馈失败应明示未送达且照常受理发布：%+v", out)
 		}
-		if mustJob(t, e, j.ID).ReviewAction != publishReviewApprove {
-			t.Fatal("反馈接口 503 不应阻塞正式发布")
+		cur := mustJob(t, e, j.ID)
+		if cur.ReviewAction != publishReviewApprove || cur.reviewTableRow("oc_flash_test").reason != "有独家门店数据" {
+			t.Fatal("反馈接口 503 不应阻塞正式发布或丢失审核理由")
 		}
 	})
 

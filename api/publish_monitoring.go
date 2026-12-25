@@ -26,6 +26,7 @@ type publishMonitoringStatus struct {
 	AutoPublish                []opsLineStatus `json:"auto_publish"` // 一条运营线一项，顺序同 opsLines
 	spotcheckFailures          int
 	reviewExpiryFailures       int
+	reviewTableFailures        int
 	Ready                      bool   `json:"ready"`
 	CheckedAt                  string `json:"checked_at"`
 	StoreValid                 bool   `json:"store_valid"`
@@ -126,6 +127,7 @@ type publishLineFailures struct {
 	FlashSafety          opsSafety
 	SpotcheckFailures    int
 	ReviewExpiryFailures int
+	ReviewTableFailures  int
 	Flash                int
 	Contrib              int
 }
@@ -149,6 +151,7 @@ func currentPublishMonitoring(store *publishJobStore, credentialInvalid bool, li
 		FlashFailed:                lines.Flash,
 		spotcheckFailures:          lines.SpotcheckFailures,
 		reviewExpiryFailures:       lines.ReviewExpiryFailures,
+		reviewTableFailures:        lines.ReviewTableFailures,
 		AutoPublish:                opsStatuses(lines, nil, now),
 		ContribFailed:              lines.Contrib,
 	}
@@ -441,6 +444,13 @@ func contribMonitoringSignals(status *publishMonitoringStatus) []publishMonitori
 func spotcheckMonitoringSignals(status *publishMonitoringStatus) []publishMonitoringSignal {
 	return []publishMonitoringSignal{
 		{status.spotcheckFailures >= jobline.AlertAfterFailures, "spotcheck_failed", publishMonitoringAlert, publishMonitoringHint{"自动发布抽查清单连续三次没有发到网站自动运营群", "查排版工具日志中的抽查清单报错，核对运营群和审核应用的发卡权限，修好后会自动重试"}},
+	}
+}
+
+func reviewTableMonitoringSignals(status *publishMonitoringStatus) []publishMonitoringSignal {
+	return []publishMonitoringSignal{
+		{status.reviewTableFailures >= jobline.AlertAfterFailures, "review_table_sync_failed", publishMonitoringAlert,
+			publishMonitoringHint{"FoodTalks 审核记录连续三次未能同步到飞书", "查看审核记录表的报错，核对审核应用权限、子表链接和审核编号。同步会自动重试，审核和发布照常进行。"}},
 	}
 }
 

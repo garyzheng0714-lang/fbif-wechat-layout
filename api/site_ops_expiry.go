@@ -11,6 +11,10 @@ import (
 
 // 到期时间只由任务库里的首次审核时间决定。启动时先扫一遍，之后只等最近到期、新进待审或失败重试。
 type reviewExpiry struct {
+	reviewWorker
+}
+
+type reviewWorker struct {
 	stop     context.CancelFunc
 	failures atomic.Int64
 	notify   func()
@@ -52,6 +56,10 @@ func (p *publishPipeline) runReviewExpiry(ctx context.Context) {
 }
 
 func (e *reviewExpiry) record(err error) time.Duration {
+	return e.recordResult("正式站转载关卡", lineBackoff.reviewExpiry, err)
+}
+
+func (e *reviewWorker) recordResult(name string, backoff jobline.Backoff, err error) time.Duration {
 	n := 0
 	if err != nil {
 		n = int(e.failures.Load()) + 1
@@ -63,8 +71,8 @@ func (e *reviewExpiry) record(err error) time.Duration {
 	if err == nil {
 		return 0
 	}
-	delay := lineBackoff.reviewExpiry.After(n - 1)
-	log.Printf("publish: 正式站转载关卡第 %d 次失败，%s 后重试：%v", n, delay, err)
+	delay := backoff.After(n - 1)
+	log.Printf("publish: %s第 %d 次失败，%s 后重试：%v", name, n, delay, err)
 	return delay
 }
 

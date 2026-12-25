@@ -44,6 +44,12 @@ func publishFeatures() []publishFeature {
 				registerPublishMonitoringRoutes(mux, p, auth)
 				registerPublishMonitorAlertRoutes(mux, p)
 			}},
+		{name: "review-table", start: (*publishPipeline).startReviewTable,
+			monitorLine: func(p *publishPipeline, lines *publishLineFailures, _ time.Time) {
+				lines.ReviewTableFailures = int(p.reviewTable.failures.Load())
+			},
+			signals: reviewTableMonitoringSignals,
+			watch:   func(p *publishPipeline, notify func()) { p.reviewTable.notify = notify }},
 		{name: "flash", start: func(p *publishPipeline) { p.flash.recover() },
 			monitorLine: func(p *publishPipeline, lines *publishLineFailures, now time.Time) {
 				lines.Flash, lines.FlashSafety = p.flash.monitorFlash(now)

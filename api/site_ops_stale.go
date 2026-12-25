@@ -21,6 +21,10 @@ const (
 	staleReviewReason    = "编辑部统一清理，系统已关闭"
 )
 
+func timedOutReviewReason() string {
+	return fmt.Sprintf("满 %d 小时无人处理，系统已关闭", reprintReviewTimeout/time.Hour)
+}
+
 // 转载可以按号关或到期关，快讯只能按号关。
 func (j publishJob) reviewCloseBlocked() string {
 	switch {
@@ -401,7 +405,7 @@ func (p *publishPipeline) closeStaleReview(task staleReviewTask, timedOut bool) 
 	}, func(j *publishJob) {
 		reason := staleReviewReason
 		if timedOut {
-			reason = fmt.Sprintf("满 %d 小时无人处理，系统已关闭", reprintReviewTimeout/time.Hour)
+			reason = timedOutReviewReason()
 		}
 		j.rejectReview(publishStaleCleanupActor, pipelineNow(p).Format(time.RFC3339), reason, "")
 	})

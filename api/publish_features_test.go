@@ -228,6 +228,7 @@ func publishJobChangedKeys(was, now publishJob) string {
 func TestPublishFeatureOrder(t *testing.T) {
 	want := []string{
 		"monitor-wake: start routes",
+		"review-table: start monitorLine signals watch",
 		"flash: start monitorLine signals",
 		"contrib: start monitorLine signals",
 		"article: start",

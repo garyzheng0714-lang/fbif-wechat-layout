@@ -192,6 +192,7 @@ type publishPipeline struct {
 	flash        *flashPipeline
 	opsMembers   opsMemberCache
 	staleReviews staleReviewCleanup
+	reviewTable  reviewTableWorker
 	// 客户投稿装上的几条线（contrib_line.go）：中台没下发哪条线的口令和回调钥匙，哪条就不在里面、本机入口不开。
 	contrib                contribLines
 	manualPublishCallbacks *statuscallback.Sender
@@ -280,6 +281,9 @@ func (p *publishPipeline) enableBoundedWorkers(workerCount, queueCapacity int) {
 }
 
 func (p *publishPipeline) shutdownWorkers(ctx context.Context) error {
+	if stop := p.reviewTable.stop; stop != nil {
+		stop()
+	}
 	if stop := p.staleReviews.expiry.stop; stop != nil {
 		stop()
 	}

@@ -35,6 +35,7 @@ type Spec[J any] struct {
 type Store[J any] struct {
 	durable.Doc[Doc[J]]
 	index     *jobIndex[J]
+	updated   func(J) // 持锁、成功写盘后，只供订阅方摘取这一条的摘要。
 	Line      Spec[J]
 	Callbacks *statuscallback.Sender // nil 时不推（测试装配默认如此）
 	Now       func() time.Time
@@ -44,6 +45,7 @@ func (s *Store[J]) readOnly(j J) bool { return s.Line.ReadOnly != nil && s.Line.
 
 func (s *Store[J]) Setup(path string, spec Spec[J]) {
 	s.index = nil
+	s.updated = nil
 	s.Path, s.Line, s.Now = path, spec, time.Now
 	s.Spec = durable.Spec[Doc[J]]{
 		Tmp:     spec.Tmp,
@@ -127,6 +129,24 @@ func (s *Store[J]) ReadWith(fn func(jobs []J) error) error {
 	return fn(doc.Jobs)
 }
 
+// ObserveUpdates 先读现状，再接收 Update、UpdateIf 成功落盘的变动，两者之间不漏写。
+// fn 在任务锁内按落盘顺序调用，只能读值和排队，不能做网络请求、回读任务库或修改任务。
+func (s *Store[J]) ObserveUpdates(fn func(J)) error {
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	doc, err := s.viewLocked()
+	if err != nil {
+		return err
+	}
+	for _, j := range doc.Jobs {
+		if !s.readOnly(j) {
+			fn(j)
+		}
+	}
+	s.updated = fn
+	return nil
+}
+
 // commitLocked 给第 i 条排上新的一版状态再写盘；返回写好的这条和要不要叫醒发送器（放锁后交给 push）。
 func (s *Store[J]) CommitLocked(doc Doc[J], i int) (J, bool, error) {
 	queued := s.Line.Stamp(&doc.Jobs[i])
@@ -182,6 +202,9 @@ func (s *Store[J]) updateIfLocked(id int64, cond func(J) bool, mutate func(*J)) 
 			job, queued, err = s.commitIndexedLocked(doc, i)
 		} else {
 			job, queued, err = s.CommitLocked(doc, i)
+		}
+		if err == nil && s.updated != nil {
+			s.updated(job)
 		}
 		return job, err == nil, queued, err
 	}

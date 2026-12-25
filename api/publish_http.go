@@ -431,7 +431,7 @@ func (h *publishRouter) handleReview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "HTTP review reviewer is not configured in the reviewer allowlist")
 		return
 	}
-	job, err := h.p.reviewWithRiskVersion(r.Context(), id, req.Action, reviewer, "", reviewRefusal{req.Reason, req.Note})
+	job, err := h.p.reviewWithRiskVersion(r.Context(), id, req.Action, reviewer, "", reviewNotes{refusal: reviewRefusal{req.Reason, req.Note}})
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "job": job})
 		return

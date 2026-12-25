@@ -311,6 +311,12 @@ type publishJobReview struct {
 	ApprovedRiskVersion string `json:"approved_risk_version,omitempty"` // approve 当刻与风险快照绑定的摘要
 }
 
+// 两个提交按钮各自取值，不能把驳回框里的文字记成发布理由。
+type reviewNotes struct {
+	approval string
+	refusal  reviewRefusal
+}
+
 // reviewWithRiskVersion 人审动作核心：HTTP 端点（登录角色门）、飞书卡片回调（token+
 // reviewer 白名单门）与自动发布共用这一个函数——仅 awaiting_review 可操作；approve 只持久化
 // publicizing intent 并排队后台 worker，不在请求内等待 FoodTalks。reviewedBy 是审核人留痕（卡片回调传
@@ -319,7 +325,7 @@ type publishJobReview struct {
 // 且终态校验保证 reject 后不可再 approve。
 // 卡片上看到的风险版本纳入同一次存储 CAS，消除“先读版本、后审核”的 TOCTOU。expectedRiskVersion
 // 为空表示后台人工操作管理端明确审批 CAS 当刻的最新风险快照；两条路径都会持久化该版本。
-func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, action, reviewedBy, expectedRiskVersion string, refusal ...reviewRefusal) (publishJob, error) {
+func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, action, reviewedBy, expectedRiskVersion string, input ...reviewNotes) (publishJob, error) {
 	if publishWorkersPaused() {
 		job, _ := p.store.ByID(jobID)
 		return job, errPublishWorkersPaused
@@ -336,6 +342,10 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 	force := action == publishReviewForceApprove
 	if force {
 		action = publishReviewApprove
+	}
+	var notes reviewNotes
+	if len(input) == 1 {
+		notes = input[0]
 	}
 	reviewedAt := p.now().UTC().Format(time.RFC3339)
 	switch action {
@@ -367,6 +377,9 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 			j.ReviewedAt = reviewedAt
 			j.ReviewAction = publishReviewApprove
 			j.flow().onApprove(j, reviewedBy, reviewedAt)
+			if notes.approval != "" && reprintOpsLine.owns(*j) && reviewedBy != publishAutoPublishActor {
+				j.History = append(j.History, opsAction{Action: publishReviewApprove, By: reviewedBy, At: reviewedAt, Reason: notes.approval})
+			}
 			j.ReviewForced = force && j.RiskLevel == riskcheck.LevelBlock
 			j.ApprovedRiskVersion = publishReviewCardVersion(*j)
 			j.PublicizeIntentKey = ""
@@ -399,11 +412,7 @@ func (p *publishPipeline) reviewWithRiskVersion(_ context.Context, jobID int64, 
 		p.spawn(func() { p.runJob(jobID) })
 		return job, nil
 	case publishReviewReject:
-		var r reviewRefusal
-		if len(refusal) == 1 {
-			r = refusal[0]
-		}
-		return p.rejectWithRiskVersion(jobID, reviewedBy, "", expectedRiskVersion, r)
+		return p.rejectWithRiskVersion(jobID, reviewedBy, "", expectedRiskVersion, notes.refusal)
 	}
 	return p.store.ByID(jobID)
 }
