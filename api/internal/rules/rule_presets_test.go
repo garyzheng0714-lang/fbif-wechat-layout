@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func validMoreArticlesDefaultCards() []any {
@@ -1644,4 +1645,129 @@ func cloneJSONMap(t *testing.T, in map[string]any) map[string]any {
 		t.Fatal(err)
 	}
 	return out
+}
+
+func TestRulePresetStoreCacheIsolationAndAtomicReplacement(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rule-presets.json")
+	store := newRulePresetStore(path)
+
+	inputImage := map[string]any{"max_width_px": float64(680)}
+	inputMods := map[string]any{
+		"article_footer_defaults": map[string]any{
+			"author_aliases": map[string]any{"custom": []any{"alice"}},
+		},
+	}
+	inputBehavior := map[string]any{
+		"params": map[string]any{"custom_key": map[string]any{"type": "string", "default": "v1"}},
+		"lists":  map[string]any{"markers": []any{"m1"}},
+	}
+	if _, err := store.upsertWithExpectedRevision(rulePreset{
+		ID:         "iso-test",
+		Name:       "隔离测试",
+		BaselineID: defaultRulePresetID,
+		Config: map[string]any{
+			"font_size": "16",
+			"image":     inputImage,
+			"modules":   inputMods,
+		},
+		Behavior: inputBehavior,
+	}, nil); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	// 写完后原地改调用方入参，缓存不得被污染。
+	inputImage["max_width_px"] = float64(999)
+	inputMods["article_footer_defaults"].(map[string]any)["author_aliases"].(map[string]any)["custom"].([]any)[0] = "evil"
+	inputBehavior["params"].(map[string]any)["custom_key"].(map[string]any)["default"] = "evil"
+	inputBehavior["lists"].(map[string]any)["markers"].([]any)[0] = "evil"
+
+	// 读出后原地篡改返回结果里的嵌套 map/slice，再读一次仍须保持原值。
+	doc1, err := store.list()
+	if err != nil {
+		t.Fatalf("list 1: %v", err)
+	}
+	var got1 *rulePreset
+	for i := range doc1.Presets {
+		if doc1.Presets[i].ID == "iso-test" {
+			got1 = &doc1.Presets[i]
+			break
+		}
+	}
+	if got1 == nil {
+		t.Fatal("missing iso-test preset")
+	}
+	got1.Config["image"].(map[string]any)["max_width_px"] = float64(1234)
+	got1.Config["modules"].(map[string]any)["article_footer_defaults"].(map[string]any)["author_aliases"].(map[string]any)["custom"].([]any)[0] = "tampered"
+	got1.Behavior["params"].(map[string]any)["custom_key"].(map[string]any)["default"] = "tampered"
+	got1.Behavior["lists"].(map[string]any)["markers"].([]any)[0] = "tampered"
+
+	store.mu.Lock()
+	raw1, err := store.readStoreLocked()
+	store.mu.Unlock()
+	if err != nil {
+		t.Fatalf("readStoreLocked 1: %v", err)
+	}
+	raw1.Rules["iso-test"].Versions[0].Config["image"].(map[string]any)["max_width_px"] = float64(4321)
+
+	doc2, err := store.list()
+	if err != nil {
+		t.Fatalf("list 2: %v", err)
+	}
+	var got2 *rulePreset
+	for i := range doc2.Presets {
+		if doc2.Presets[i].ID == "iso-test" {
+			got2 = &doc2.Presets[i]
+			break
+		}
+	}
+	if got2 == nil {
+		t.Fatal("missing iso-test preset on second read")
+	}
+	if got2.Config["image"].(map[string]any)["max_width_px"] != float64(680) {
+		t.Fatalf("cache polluted on image: got %v, want 680", got2.Config["image"])
+	}
+	if got2.Config["modules"].(map[string]any)["article_footer_defaults"].(map[string]any)["author_aliases"].(map[string]any)["custom"].([]any)[0] != "alice" {
+		t.Fatalf("cache polluted on modules: got %v", got2.Config["modules"])
+	}
+	if got2.Behavior["params"].(map[string]any)["custom_key"].(map[string]any)["default"] != "v1" {
+		t.Fatalf("cache polluted on behavior.params: got %v", got2.Behavior["params"])
+	}
+	if got2.Behavior["lists"].(map[string]any)["markers"].([]any)[0] != "m1" {
+		t.Fatalf("cache polluted on behavior.lists: got %v", got2.Behavior["lists"])
+	}
+
+	// 外部原子替换（新 inode），即使保持相同字节长度和相同修改时间，也必须让缓存失效。
+	origBytes, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read file: %v", err)
+	}
+	origInfo, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat file: %v", err)
+	}
+	replacedBytes := []byte(strings.Replace(string(origBytes), `"default": "v1"`, `"default": "v2"`, 1))
+	if len(replacedBytes) != len(origBytes) {
+		t.Fatalf("expected equal size: %d vs %d", len(replacedBytes), len(origBytes))
+	}
+	tmpPath := filepath.Join(filepath.Dir(path), "external-replace.json")
+	if err := os.WriteFile(tmpPath, replacedBytes, 0600); err != nil {
+		t.Fatalf("write tmp: %v", err)
+	}
+	_ = os.Chtimes(tmpPath, origInfo.ModTime(), origInfo.ModTime())
+	if err := os.Rename(tmpPath, path); err != nil {
+		t.Fatalf("rename tmp: %v", err)
+	}
+	_ = time.Now()
+	doc3, err := store.list()
+	if err != nil {
+		t.Fatalf("list after atomic replace: %v", err)
+	}
+	for _, p := range doc3.Presets {
+		if p.ID == "iso-test" {
+			if got := p.Behavior["params"].(map[string]any)["custom_key"].(map[string]any)["default"]; got != "v2" {
+				t.Fatalf("atomic replace with same size/mtime was not detected: got %v, want v2", got)
+			}
+			return
+		}
+	}
+	t.Fatal("missing iso-test after atomic replace")
 }

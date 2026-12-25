@@ -288,8 +288,75 @@ func judgeLayoutImageURL(raw string, policy layoutImagePolicy) layoutImageVerdic
 	return verdict
 }
 
-// layoutImgSrcAttr 转存时找 <img … src="…"> 的原文位置；只用来改写，放行与否由下面的 HTML 解析器硬门说了算。
-var layoutImgSrcAttr = regexp.MustCompile(`(?is)<img\b[^>]*?\ssrc\s*=\s*("[^"]*"|'[^']*')`)
+// findLayoutImgSrcValueRanges 线性扫描 <img ... src="…"|'…'> 的属性值起止位置，
+// 与原先正则 (?is)<img\b[^>]*?\ssrc\s*=\s*("[^"]*"|'[^']*') 语义一致，但对十几 MB 的
+// data: 内嵌图直接用 strings.IndexByte 跳到闭引号，避免 RE2 NFA 逐字节慢扫。
+func findLayoutImgSrcValueRanges(rawHTML string) [][2]int {
+	var ranges [][2]int
+	isSpace := func(b byte) bool {
+		return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f'
+	}
+	isWord := func(b byte) bool {
+		return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+	}
+	n := len(rawHTML)
+	for pos := 0; pos < n; {
+		lt := strings.IndexByte(rawHTML[pos:], '<')
+		if lt < 0 {
+			break
+		}
+		i := pos + lt
+		if i+4 > n || (rawHTML[i+1] != 'i' && rawHTML[i+1] != 'I') ||
+			(rawHTML[i+2] != 'm' && rawHTML[i+2] != 'M') ||
+			(rawHTML[i+3] != 'g' && rawHTML[i+3] != 'G') ||
+			(i+4 < n && isWord(rawHTML[i+4])) {
+			pos = i + 1
+			continue
+		}
+		// 从 <img 后扫描到第一个 '>'，找 \ssrc\s*=\s*("[^"]*"|'[^']*')。
+		j := i + 4
+		matched := false
+		for j < n && rawHTML[j] != '>' {
+			if isSpace(rawHTML[j]) && j+4 < n &&
+				(rawHTML[j+1] == 's' || rawHTML[j+1] == 'S') &&
+				(rawHTML[j+2] == 'r' || rawHTML[j+2] == 'R') &&
+				(rawHTML[j+3] == 'c' || rawHTML[j+3] == 'C') {
+				k := j + 4
+				for k < n && isSpace(rawHTML[k]) {
+					k++
+				}
+				if k < n && rawHTML[k] == '=' {
+					k++
+					for k < n && isSpace(rawHTML[k]) {
+						k++
+					}
+					if k < n && (rawHTML[k] == '"' || rawHTML[k] == '\'') {
+						quote := rawHTML[k]
+						valStart := k + 1
+						relEnd := strings.IndexByte(rawHTML[valStart:], quote)
+						if relEnd >= 0 {
+							valEnd := valStart + relEnd
+							ranges = append(ranges, [2]int{valStart, valEnd})
+							pos = valEnd + 1
+							matched = true
+							break
+						}
+					}
+				}
+			}
+			j++
+		}
+		if !matched {
+			if j < n && rawHTML[j] == '>' {
+				pos = j + 1
+			} else {
+				// 已扫到末尾既无 '>' 也无闭合 src 引号，后续不可能再出现完整 <img> 标签；直接结束保证 O(N)。
+				break
+			}
+		}
+	}
+	return ranges
+}
 
 // mirrorLayoutImages 把不合格的 <img src> 转存到 OSS 并改写，回改写后的 html 和转存张数。
 // 本来就不能转存的地址（blob:、SVG data:、相对地址……）原样留着，交给硬门报 image_not_allowed。
@@ -300,8 +367,8 @@ func mirrorLayoutImages(ctx context.Context, rawHTML string, policy layoutImageP
 	var pending []string
 	pendingSeen := map[string]bool{}
 	inlineBytes := 0
-	for _, m := range layoutImgSrcAttr.FindAllStringSubmatchIndex(rawHTML, -1) {
-		valueStart, valueEnd := m[2]+1, m[3]-1
+	for _, m := range findLayoutImgSrcValueRanges(rawHTML) {
+		valueStart, valueEnd := m[0], m[1]
 		src := html.UnescapeString(rawHTML[valueStart:valueEnd])
 		verdict := judgeLayoutImageURL(src, policy)
 		if verdict.reason != "" {

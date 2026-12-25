@@ -318,6 +318,7 @@ func TestRepostSubscribeAcceptedIsNotFailure(t *testing.T) {
 // TestResolveRepostOriginalSearchesWechatEvenWhenFeedHasSource Feed 只按标题对，订了这个号也对不上
 // FBIF 改过标题的转载（2026-10-14 #255 财经杂志、#274 窄播）：Feed 没命中就照样搜一搜，并把正文带过去核验。
 func TestResolveRepostOriginalSearchesWechatEvenWhenFeedHasSource(t *testing.T) {
+	prevFeed, prevWechat, prevSearch := lookupFeedOriginalArticleDetail, lookupWechatOriginalArticle, searchOriginalArticleURLs
 	lookupFeedOriginalArticleDetail = func(context.Context, string, string) feedOriginalArticleHit {
 		return feedOriginalArticleHit{}
 	}
@@ -331,9 +332,9 @@ func TestResolveRepostOriginalSearchesWechatEvenWhenFeedHasSource(t *testing.T) 
 		return nil
 	}
 	t.Cleanup(func() {
-		lookupFeedOriginalArticleDetail = defaultLookupFeedOriginalArticleDetail
-		lookupWechatOriginalArticle = defaultLookupWechatOriginalArticle
-		searchOriginalArticleURLs = defaultSearchOriginalArticleURLs
+		lookupFeedOriginalArticleDetail = prevFeed
+		lookupWechatOriginalArticle = prevWechat
+		searchOriginalArticleURLs = prevSearch
 	})
 	got := resolveRepostOriginal(context.Background(), "3年开出300家门店，社区烘焙第一品牌是怎么跑出来的", "窄播", "", []string{"正文第一段"})
 	if got.Title != "社区烘焙第一品牌，是怎么跑出来的｜对话" || len(gotBody) != 1 {

@@ -98,6 +98,7 @@ func TestDefaultLookupWechatOriginalArticleIgnoresWrongAccount(t *testing.T) {
 }
 
 func TestResolveRepostOriginalURLPrefersWechatLookupBeforeSearch(t *testing.T) {
+	prevFeed, prevWechat, prevSearch := lookupFeedOriginalArticleDetail, lookupWechatOriginalArticle, searchOriginalArticleURLs
 	lookupFeedOriginalArticleDetail = func(context.Context, string, string) feedOriginalArticleHit {
 		return feedOriginalArticleHit{}
 	}
@@ -109,9 +110,9 @@ func TestResolveRepostOriginalURLPrefersWechatLookupBeforeSearch(t *testing.T) {
 		return nil
 	}
 	t.Cleanup(func() {
-		lookupFeedOriginalArticleDetail = defaultLookupFeedOriginalArticleDetail
-		lookupWechatOriginalArticle = defaultLookupWechatOriginalArticle
-		searchOriginalArticleURLs = defaultSearchOriginalArticleURLs
+		lookupFeedOriginalArticleDetail = prevFeed
+		lookupWechatOriginalArticle = prevWechat
+		searchOriginalArticleURLs = prevSearch
 	})
 	got := resolveRepostOriginal(context.Background(), "餐饮零食化，火了猪油渣", "惊蛰研究所",
 		"https://mp.weixin.qq.com/s/fbif-repost", nil).URL
@@ -168,6 +169,7 @@ func TestDefaultLookupWechatFindsRetitledOriginalByBody(t *testing.T) {
 	t.Setenv("TIKHUB_API_BASE_URL", srv.URL)
 	t.Setenv("TIKHUB_API_KEY", "ak_test")
 	var fetched []string
+	prevFetch := fetchOriginalArticlePage
 	fetchOriginalArticlePage = func(raw string) ([]byte, string, error) {
 		fetched = append(fetched, raw)
 		if strings.Contains(raw, "sn=orig") {
@@ -175,7 +177,7 @@ func TestDefaultLookupWechatFindsRetitledOriginalByBody(t *testing.T) {
 		}
 		return []byte(retitledOriginalPage("另一篇：烘焙赛道的价格战", "窄播", []string{"同一个号的另一篇稿子，讲的是烘焙价格战，正文和本稿完全不同。"})), raw, nil
 	}
-	t.Cleanup(func() { fetchOriginalArticlePage = defaultFetchOriginalArticlePage })
+	t.Cleanup(func() { fetchOriginalArticlePage = prevFetch })
 
 	got := defaultLookupWechatOriginalArticle(context.Background(), "3年开出300家门店，社区烘焙第一品牌是怎么跑出来的", "窄播", retitledOriginalBody)
 	if !strings.HasPrefix(got.URL, "https://mp.weixin.qq.com/s?") || !strings.Contains(got.URL, "sn=orig") || strings.Contains(got.URL, "#rd") ||
@@ -223,10 +225,11 @@ func TestDefaultLookupWechatFallsBackToLeadSentence(t *testing.T) {
 		"38元一杯的凉茶，卖的不只是草本，而是一整套关于岭南生活方式的叙事，门店设计也走了极简路线。",
 		"品牌创始人说，凉茶的问题从来不是苦，而是没有人认真讲过它的故事，年轻人其实愿意为故事买单。",
 	}
+	prevFetch := fetchOriginalArticlePage
 	fetchOriginalArticlePage = func(raw string) ([]byte, string, error) {
 		return []byte(retitledOriginalPage("去潮苦水：把传统非遗凉茶带进高奢场，如何做“东方草本”的文化溢价？｜对话新势力", "品牌数读", body)), raw, nil
 	}
-	t.Cleanup(func() { fetchOriginalArticlePage = defaultFetchOriginalArticlePage })
+	t.Cleanup(func() { fetchOriginalArticlePage = prevFetch })
 
 	got := defaultLookupWechatOriginalArticle(context.Background(), "把传统凉茶带进高奢商场，靠什么把单价拉到38元？", "品牌数读", body)
 	if !strings.Contains(got.URL, "sn=liangcha") || !strings.HasPrefix(got.Title, "去潮苦水") {

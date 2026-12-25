@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -146,6 +148,39 @@ type rulePresetStore struct {
 	mu           sync.Mutex
 	path         string
 	writesPaused func() bool
+	cachedDoc    *ruleStoreDocumentV2
+	cachedStat   os.FileInfo
+}
+
+func cloneRuleStoreDocument(doc ruleStoreDocumentV2) ruleStoreDocumentV2 {
+	doc.Accounts = maps.Clone(doc.Accounts)
+	if doc.Rules != nil {
+		rules := make(map[string]ruleDefinition, len(doc.Rules))
+		for id, r := range doc.Rules {
+			if len(r.Versions) > 0 {
+				versions := make([]rulePresetVersion, len(r.Versions))
+				for i, v := range r.Versions {
+					v.Config = deepCopyRuleMap(v.Config)
+					v.Behavior = deepCopyRuleMapOrNil(v.Behavior)
+					v.ArchivedFooter = deepCopyRuleMapOrNil(v.ArchivedFooter)
+					versions[i] = v
+				}
+				r.Versions = versions
+			}
+			rules[id] = r
+		}
+		doc.Rules = rules
+	}
+	if len(doc.Presets) > 0 {
+		presets := make([]rulePreset, len(doc.Presets))
+		for i, p := range doc.Presets {
+			p.Config = deepCopyRuleMap(p.Config)
+			p.Behavior = deepCopyRuleMapOrNil(p.Behavior)
+			presets[i] = p
+		}
+		doc.Presets = presets
+	}
+	return doc
 }
 
 func newRulePresetStore(path string) *rulePresetStore {
@@ -164,7 +199,7 @@ func mergeRuleDefaults(baselineID string, config map[string]any) map[string]any 
 	}
 	// 顶层 image（网站图宽）和结构化模块不展平，整块传给前端渲染器（模块见 rule_modules.go）。
 	if img, ok := config["image"]; ok {
-		merged["image"] = img
+		merged["image"] = deepCopyRuleValue(img)
 	}
 	if mods, ok := config["modules"].(map[string]any); ok {
 		mergedMods, _ := merged["modules"].(map[string]any)
@@ -173,7 +208,7 @@ func mergeRuleDefaults(baselineID string, config map[string]any) map[string]any 
 		}
 		for mk, mv := range mods {
 			if spec, known := ruleModuleByName(mk); !known || !spec.flat() {
-				mergedMods[mk] = mv
+				mergedMods[mk] = deepCopyRuleValue(mv)
 			}
 		}
 		if len(mergedMods) > 0 {
@@ -190,7 +225,7 @@ func mergeRuleDefaults(baselineID string, config map[string]any) map[string]any 
 		}
 	}
 	if mods != nil {
-		mergeStoredBottomBlocks(mods, srcMods)
+		mergeStoredBottomBlocks(mods, deepCopyRuleMapOrNil(srcMods))
 		if afd, ok := mods["article_footer_defaults"].(map[string]any); ok {
 			migrateLegacyMoteAliases(afd)
 		}
@@ -258,18 +293,43 @@ func seenRulePreset(presets []rulePreset, id string) bool {
 }
 
 func (s *rulePresetStore) writeStoreLocked(doc ruleStoreDocumentV2) error {
-	doc = normalizeRuleStoreDocument(doc)
+	_, err := s.writeStoreAndShadowLocked(doc, false)
+	return err
+}
+
+func (s *rulePresetStore) writeStoreAndShadowLocked(doc ruleStoreDocumentV2, preNormalized bool) (rulePresetDocument, error) {
+	s.cachedDoc = nil
+	s.cachedStat = nil
+	if !preNormalized {
+		doc = normalizeRuleStoreDocument(doc)
+	} else {
+		for id, rule := range doc.Rules {
+			if len(rule.Versions) > maxRulePresetVersions {
+				rule.Versions = rule.Versions[len(rule.Versions)-maxRulePresetVersions:]
+				doc.Rules[id] = rule
+			}
+		}
+	}
 	if err := validateMigratedFooters(doc); err != nil {
-		return err
+		return rulePresetDocument{}, err
 	}
 	if err := validateRuleStoreBaselines(doc); err != nil {
-		return err
+		return rulePresetDocument{}, err
 	}
 	doc.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	shadow := legacyDocumentFromStore(doc)
+	shadow := legacyDocumentFromNormalizedStore(doc)
 	doc.ActiveID = shadow.ActiveID
 	doc.Presets = shadow.Presets
-	return durable.WriteJSON(s.path, ".rule-presets-*.json", doc)
+	var written os.FileInfo
+	if err := durable.WriteJSONWithStat(s.path, ".rule-presets-*.json", doc, &written); err != nil {
+		return shadow, err
+	}
+	if written != nil {
+		cached := cloneRuleStoreDocument(doc)
+		s.cachedDoc = &cached
+		s.cachedStat = written
+	}
+	return shadow, nil
 }
 
 func (s *rulePresetStore) list() (rulePresetDocument, error) {
@@ -521,10 +581,11 @@ func (s *rulePresetStore) upsertWithExpectedRevision(p rulePreset, expectedRevis
 			doc.Accounts[accountID] = account
 		}
 	}
-	if err := s.writeStoreLocked(doc); err != nil {
+	shadow, err := s.writeStoreAndShadowLocked(doc, true)
+	if err != nil {
 		return legacyDocumentFromStore(doc), err
 	}
-	return legacyDocumentFromStore(doc), nil
+	return shadow, nil
 }
 
 func (s *rulePresetStore) setActiveForAccountAtRevision(accountID, id string, expectedRevision int) (rulePresetDocument, error) {
@@ -577,10 +638,11 @@ func (s *rulePresetStore) setActiveForAccountWithExpectedRevision(accountID, id 
 	account.Revision++
 	account.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	doc.Accounts[accountID] = account
-	if err := s.writeStoreLocked(doc); err != nil {
+	shadow, err := s.writeStoreAndShadowLocked(doc, true)
+	if err != nil {
 		return legacyDocumentFromStore(doc), err
 	}
-	return legacyDocumentFromStore(doc), nil
+	return shadow, nil
 }
 
 func (s *rulePresetStore) delete(id string) (rulePresetDocument, error) {
@@ -617,10 +679,11 @@ func (s *rulePresetStore) delete(id string) (rulePresetDocument, error) {
 			doc.Accounts[accountID] = account
 		}
 	}
-	if err := s.writeStoreLocked(doc); err != nil {
+	shadow, err := s.writeStoreAndShadowLocked(doc, true)
+	if err != nil {
 		return legacyDocumentFromStore(doc), err
 	}
-	return legacyDocumentFromStore(doc), nil
+	return shadow, nil
 }
 
 var rulePresetIDUnsafe = regexp.MustCompile(`[^a-z0-9_-]+`)

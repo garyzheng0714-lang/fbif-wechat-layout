@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func layoutTestPolicy(t *testing.T, account string) layoutImagePolicy {
@@ -149,6 +151,18 @@ func TestLayoutMirrorRewritesOnlyNonCompliantImages(t *testing.T) {
 	big := `<img src="data:image/png;base64,` + strings.Repeat("A", layoutInlineImagesMaxBytes) + `">`
 	if _, _, lerr := mirrorLayoutImages(context.Background(), big, policy, mirror); lerr == nil || lerr.Code != layoutErrRequestTooLarge {
 		t.Fatalf("data: 图太大：%v", lerr)
+	}
+}
+
+func TestFindLayoutImgSrcValueRanges(t *testing.T) {
+	input := `<image src="ignore-svg"><img data-src="ignore-data" alt="x" SRC = 'https://a.example/1.png'><IMG class="x" src="https://a.example/2.png"><img src=unquoted src="https://a.example/3.png">`
+	var got []string
+	for _, r := range findLayoutImgSrcValueRanges(input) {
+		got = append(got, input[r[0]:r[1]])
+	}
+	want := []string{"https://a.example/1.png", "https://a.example/2.png", "https://a.example/3.png"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }
 
@@ -296,5 +310,57 @@ func TestLayoutMirrorUploadsDataImagesOneByOne(t *testing.T) {
 	unwired := newCachedLayoutImageMirror(nil, nil, clock.Now)
 	if _, err := unwired.ByURLs(context.Background(), []string{qr}); err == nil {
 		t.Fatal("没接 data: 上传要报出来")
+	}
+}
+
+func TestFindLayoutImgSrcValueRangesMatchesLegacyRegexAndLinearTime(t *testing.T) {
+	legacyRe := regexp.MustCompile(`(?is)<img\b[^>]*?\ssrc\s*=\s*("[^"]*"|'[^']*')`)
+	legacyFind := func(raw string) [][2]int {
+		var out [][2]int
+		for _, loc := range legacyRe.FindAllStringSubmatchIndex(raw, -1) {
+			if len(loc) >= 4 && loc[2] >= 0 && loc[3] > loc[2]+1 {
+				out = append(out, [2]int{loc[2] + 1, loc[3] - 1})
+			}
+		}
+		return out
+	}
+	cases := []struct {
+		name string
+		html string
+	}{
+		{"simple-double", `<p><img src="https://a.com/1.png"></p>`},
+		{"simple-single", `<IMG alt="x" SRC = 'https://a.com/2.png' />`},
+		{"multiline", "<img\n\talt=\"a\"\n\tsrc=\n\t\"https://a.com/3.png\"\n>"},
+		{"data-src-ignored", `<img data-src="https://a.com/no.png" src="https://a.com/yes.png">`},
+		{"img-prefix-tag", `<imgx src="https://a.com/no.png"><img src="https://a.com/yes.png">`},
+		{"comment-inside", `<!-- <img src="https://a.com/c.png"> --><img src="https://a.com/d.png">`},
+		{"unclosed-eof", `<img alt="broken" src="https://a.com/unclosed`},
+		{"unclosed-before-valid", `<img alt="broken" <img src="https://a.com/ok.png">`},
+		{"unclosed-double-quote-then-single", `<img src="unclosed alt='x' src='https://a.com/ok.png'>`},
+		{"repeated-unclosed-no-src", `<img alt="a" <img alt="b" <img alt="c"`},
+		{"empty-src", `<img src=""><img src=''>`},
+		{"gt-inside-quote-behavior", `<img alt="a>b" src="https://a.com/after.png">`},
+	}
+	for _, tc := range cases {
+		got := findLayoutImgSrcValueRanges(tc.html)
+		want := legacyFind(tc.html)
+		if len(got) != len(want) {
+			t.Fatalf("%s: got %v, want %v", tc.name, got, want)
+		}
+		for i := range got {
+			if got[i] != want[i] {
+				t.Fatalf("%s[%d]: got %v (%q), want %v (%q)", tc.name, i, got[i], tc.html[got[i][0]:got[i][1]], want[i], tc.html[want[i][0]:want[i][1]])
+			}
+		}
+	}
+
+	// 大量未闭合 <img 标签不得退化为平方级扫描。
+	malformed := strings.Repeat(`<img alt="unclosed" `, 40000)
+	start := time.Now()
+	if got := findLayoutImgSrcValueRanges(malformed); len(got) != 0 {
+		t.Fatalf("unexpected matches on malformed input: %d", len(got))
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("unclosed <img> scan degraded: took %v", elapsed)
 	}
 }

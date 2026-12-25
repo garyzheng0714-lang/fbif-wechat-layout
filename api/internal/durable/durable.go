@@ -68,11 +68,17 @@ func replaceFile(path, tmpPattern string, body []byte, dirPerm os.FileMode, sync
 
 // WriteJSON 把 v 缩进写成 JSON（末尾换行），目录不存在时按 0755 建。
 func WriteJSON(path, tmpPattern string, v any) error {
+	return WriteJSONWithStat(path, tmpPattern, v, nil)
+}
+
+// WriteJSONWithStat 与 WriteJSON 相同，同时回传改名前同一临时文件句柄的 FileInfo，
+// 供内存快照缓存认领自己写入的文件身份，避免改名后再按路径 stat 认错另一次替换。
+func WriteJSONWithStat(path, tmpPattern string, v any, written *os.FileInfo) error {
 	body, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
-	return WriteFile(path, tmpPattern, append(body, '\n'), 0755)
+	return replaceFile(path, tmpPattern, append(body, '\n'), 0755, !testing.Testing(), written)
 }
 
 // Doc 一个整份读写的 JSON 文件：在锁里读出整份、改、原子写回（WriteFile），

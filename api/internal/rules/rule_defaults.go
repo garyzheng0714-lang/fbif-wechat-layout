@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -230,96 +231,128 @@ func builtinVersionForDefaultRule(id string) int {
 	}
 }
 
+// cachedDefaultRuleTemplates 只构造一次六套内置规则的只读模板；每次按需深拷贝，
+// 避免在基线合并与存储校验路径上重复构建全部六套预设和素材库。
+var (
+	defaultRuleTemplatesOnce sync.Once
+	defaultRuleTemplates     map[string]ruleDefinition
+)
+
+func loadDefaultRuleTemplates() map[string]ruleDefinition {
+	defaultRuleTemplatesOnce.Do(func() {
+		defaultRuleTemplates = buildDefaultRuleDefinitions()
+	})
+	return defaultRuleTemplates
+}
+
+func cloneDefaultRuleDefinition(tmpl ruleDefinition, now string) ruleDefinition {
+	out := tmpl
+	out.UpdatedAt = now
+	out.Versions = make([]rulePresetVersion, len(tmpl.Versions))
+	for i, v := range tmpl.Versions {
+		v.Config = deepCopyRuleMap(v.Config)
+		v.Behavior = deepCopyRuleMap(v.Behavior)
+		v.CreatedAt = now
+		out.Versions[i] = v
+	}
+	return out
+}
+
+func defaultRuleDefinitionByID(id, now string) (ruleDefinition, bool) {
+	tmpl, ok := loadDefaultRuleTemplates()[id]
+	if !ok {
+		return ruleDefinition{}, false
+	}
+	return cloneDefaultRuleDefinition(tmpl, now), true
+}
+
 // merge 基线由规则文档的 baseline_id 显式指定（架构体检 S3）。
 // 保存与启动边界会先校验 baseline_id；此处仍 fail loud 作为程序员错误
 // 的最后一道防线，绝不再将未知 id 静默当成 FBIF。
 func baselineRuleConfigForPreset(baselineID string) map[string]any {
-	if def, ok := defaultRuleDefinitions("")[baselineID]; ok && len(def.Versions) > 0 && def.Versions[0].Config != nil {
-		return def.Versions[0].Config
+	if def, ok := loadDefaultRuleTemplates()[baselineID]; ok && len(def.Versions) > 0 && def.Versions[0].Config != nil {
+		return deepCopyRuleMap(def.Versions[0].Config)
 	}
 	panic(fmt.Sprintf("未知规则基线 baseline_id=%q", baselineID))
 }
 
 func baselineRuleBehaviorForPreset(baselineID string) map[string]any {
-	if def, ok := defaultRuleDefinitions("")[baselineID]; ok && len(def.Versions) > 0 && def.Versions[0].Behavior != nil {
-		return def.Versions[0].Behavior
+	if def, ok := loadDefaultRuleTemplates()[baselineID]; ok && len(def.Versions) > 0 && def.Versions[0].Behavior != nil {
+		return deepCopyRuleMap(def.Versions[0].Behavior)
 	}
 	panic(fmt.Sprintf("未知规则基线 baseline_id=%q", baselineID))
 }
 
 func defaultRuleDefinitions(now string) map[string]ruleDefinition {
+	templates := loadDefaultRuleTemplates()
+	defs := make(map[string]ruleDefinition, len(templates))
+	for id, tmpl := range templates {
+		defs[id] = cloneDefaultRuleDefinition(tmpl, now)
+	}
+	return defs
+}
+
+func buildDefaultRuleDefinitions() map[string]ruleDefinition {
 	defs := map[string]ruleDefinition{
 		defaultRulePresetID: {
 			ID:          defaultRulePresetID,
 			Name:        "FBIF默认规则",
 			Description: "当前 FBIF 公众号排版默认参数",
 			Versions: []rulePresetVersion{{
-				Version:   1,
-				Config:    defaultRuleConfig(),
-				Behavior:  defaultRuleBehavior(),
-				CreatedAt: now,
+				Version:  1,
+				Config:   defaultRuleConfig(),
+				Behavior: defaultRuleBehavior(),
 			}},
-			UpdatedAt: now,
 		},
 		foodTalksDefaultRulePresetID: {
 			ID:          foodTalksDefaultRulePresetID,
 			Name:        "FoodTalks什么是系列默认规则",
 			Description: "FoodTalks什么是系列的独立默认参数（序号图标题/深蓝主色/目录/尾部名片）",
 			Versions: []rulePresetVersion{{
-				Version:   1,
-				Config:    defaultFoodTalksSeriesRuleConfig(),
-				Behavior:  defaultFoodTalksSeriesRuleBehavior(),
-				CreatedAt: now,
+				Version:  1,
+				Config:   defaultFoodTalksSeriesRuleConfig(),
+				Behavior: defaultFoodTalksSeriesRuleBehavior(),
 			}},
-			UpdatedAt: now,
 		},
 		foodTalksSiteDefaultRulePresetID: {
 			ID:          foodTalksSiteDefaultRulePresetID,
 			Name:        "FoodTalks 默认规则",
 			Description: "FoodTalks 常规资讯排版默认参数（含常规拖尾、项目推文和简版拖尾）",
 			Versions: []rulePresetVersion{{
-				Version:   1,
-				Config:    defaultFoodTalksSiteRuleConfig(),
-				Behavior:  defaultFoodTalksSiteRuleBehavior(),
-				CreatedAt: now,
+				Version:  1,
+				Config:   defaultFoodTalksSiteRuleConfig(),
+				Behavior: defaultFoodTalksSiteRuleBehavior(),
 			}},
-			UpdatedAt: now,
 		},
 		foodTalksSeriesSiteDefaultRulePresetID: {
 			ID:          foodTalksSeriesSiteDefaultRulePresetID,
 			Name:        "FoodTalks·什么是系列默认规则",
 			Description: "FoodTalks「什么是系列」版式默认（正文#333333/灰#7f7f7f/表头#01396a/框线#7f7f7f/参考16px + 商务合作拖尾）",
 			Versions: []rulePresetVersion{{
-				Version:   1,
-				Config:    defaultFoodTalksSeriesSiteRuleConfig(),
-				Behavior:  defaultFoodTalksSeriesSiteRuleBehavior(),
-				CreatedAt: now,
+				Version:  1,
+				Config:   defaultFoodTalksSeriesSiteRuleConfig(),
+				Behavior: defaultFoodTalksSeriesSiteRuleBehavior(),
 			}},
-			UpdatedAt: now,
 		},
 		foodTalksMpDefaultRulePresetID: {
 			ID:          foodTalksMpDefaultRulePresetID,
 			Name:        "FoodTalks食品资讯默认规则",
 			Description: "FoodTalks食品资讯公众号排 FoodTalks 网站稿（饼干序号图标题/文末署名与提示/Bobo 名片与加群页脚）",
 			Versions: []rulePresetVersion{{
-				Version:   1,
-				Config:    defaultFoodTalksMpRuleConfig(),
-				Behavior:  defaultFoodTalksMpRuleBehavior(),
-				CreatedAt: now,
+				Version:  1,
+				Config:   defaultFoodTalksMpRuleConfig(),
+				Behavior: defaultFoodTalksMpRuleBehavior(),
 			}},
-			UpdatedAt: now,
 		},
 		wowFoodDefaultRulePresetID: {
 			ID:          wowFoodDefaultRulePresetID,
 			Name:        "WowFood爆品超市默认规则",
 			Description: "WowFood爆品超市公众号的独立默认参数（复用公众号渲染器，独立尾部规则）",
 			Versions: []rulePresetVersion{{
-				Version:   1,
-				Config:    defaultWowFoodRuleConfig(),
-				Behavior:  defaultRuleBehavior(), // 作者/来源/Mote 署名规则与 FBIF 一致
-				CreatedAt: now,
+				Version:  1,
+				Config:   defaultWowFoodRuleConfig(),
+				Behavior: defaultRuleBehavior(), // 作者/来源/Mote 署名规则与 FBIF 一致
 			}},
-			UpdatedAt: now,
 		},
 	}
 	for id, d := range defs {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -44,15 +45,24 @@ const testPublishBlocksJSON = `[{"k":"p","text":"正文"},{"k":"img","src":"http
 // 渲染 fake 的输出：正文两张 mmbiz 外链图，mirroring 必须全部转存重写。
 const testPublishRenderedHTML = `<p>正文</p><img src="https://mmbiz.qpic.cn/a.jpg"><img src="https://mmbiz.qpic.cn/b.jpg">`
 
-// 转载卡缺选稿依据时会回查询问资讯订阅。整个测试进程默认只连本机，
-// 要验证具体回包的用例仍可用 t.Setenv 换成自己的测试服务。
-func TestMain(m *testing.M) {
+// 转载卡缺选稿依据时会回查询问资讯订阅；找转载原文时也会检索外网网页。整个测试进程默认
+// 只走本机离线桩、不打真外网且不做真实退避空等；需要验证外网桩回包的用例各自临时覆盖并恢复。
+func runTestMain(m *testing.M) int {
 	feed := httptest.NewServer(http.NotFoundHandler())
 	defer feed.Close()
 	if err := os.Setenv("FOODTALKS_FEED_BASE_URL", feed.URL); err != nil {
 		panic(err)
 	}
-	m.Run()
+	searchOriginalArticleURLs = func(context.Context, string, string) []string { return nil }
+	fetchOriginalArticlePage = func(string) ([]byte, string, error) {
+		return nil, "", errors.New("offline in unit tests")
+	}
+	articleFetchBackoffs = []time.Duration{0, 0, 0}
+	return m.Run()
+}
+
+func TestMain(m *testing.M) {
+	os.Exit(runTestMain(m))
 }
 
 func TestPublishFixtureUsesLocalFeed(t *testing.T) {

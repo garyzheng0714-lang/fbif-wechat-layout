@@ -30,9 +30,21 @@ type opsTestSite struct {
 	shift         string
 }
 
-func newOpsTestSite(t *testing.T, scale int) (*opsTestSite, *foodTalksClient) {
-	t.Helper()
-	s := &opsTestSite{now: time.Date(2026, 12, 17, 13, 0, 0, 0, beijing.Zone)}
+type opsTestSiteTemplate struct {
+	news, flashes []foodtalks.Flash
+}
+
+var (
+	opsTestTemplatesMu sync.Mutex
+	opsTestTemplates   = map[int]opsTestSiteTemplate{}
+)
+
+func opsTestTemplateFor(now time.Time, scale int) opsTestSiteTemplate {
+	opsTestTemplatesMu.Lock()
+	defer opsTestTemplatesMu.Unlock()
+	if tmpl, ok := opsTestTemplates[scale]; ok {
+		return tmpl
+	}
 	makeRows := func(label string, size, perDay int) []foodtalks.Flash {
 		rows := make([]foodtalks.Flash, size)
 		for i := range rows {
@@ -40,12 +52,27 @@ func newOpsTestSite(t *testing.T, scale int) (*opsTestSite, *foodTalksClient) {
 			if i >= 30*perDay {
 				age = 30*24*time.Hour + time.Duration(i-30*perDay)*2*time.Hour
 			}
-			rows[i] = foodtalks.Flash{ID: int64(size - i), Title: label + strconv.Itoa(size-i), PublishStatus: 1, PublishTime: s.now.Add(-age - time.Minute).Format(time.DateTime)}
+			rows[i] = foodtalks.Flash{ID: int64(size - i), Title: label + strconv.Itoa(size-i), PublishStatus: 1, PublishTime: now.Add(-age - time.Minute).Format(time.DateTime)}
 		}
 		return rows
 	}
-	s.news = makeRows("历史资讯", 60000*scale, 40)
-	s.flashes = makeRows("历史快讯", 30000*scale, 60)
+	tmpl := opsTestSiteTemplate{
+		news:    makeRows("历史资讯", 60000*scale, 40),
+		flashes: makeRows("历史快讯", 30000*scale, 60),
+	}
+	opsTestTemplates[scale] = tmpl
+	return tmpl
+}
+
+func newOpsTestSite(t *testing.T, scale int) (*opsTestSite, *foodTalksClient) {
+	t.Helper()
+	now := time.Date(2026, 12, 17, 13, 0, 0, 0, beijing.Zone)
+	tmpl := opsTestTemplateFor(now, scale)
+	s := &opsTestSite{
+		now:     now,
+		news:    append([]foodtalks.Flash(nil), tmpl.news...),
+		flashes: append([]foodtalks.Flash(nil), tmpl.flashes...),
+	}
 	server := httptest.NewServer(s)
 	t.Cleanup(server.Close)
 	client, err := wrapFoodTalksClient(foodtalks.New(server.URL, "fake", "", nil))

@@ -324,9 +324,19 @@ func TestConvertCharacterization(t *testing.T) {
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	var pageMu sync.Mutex
+	var pageWG sync.WaitGroup
 	for _, name := range names {
-		c.Pages[name] = c.page(t, name, pages[name])
+		pageWG.Add(1)
+		go func(name string) {
+			defer pageWG.Done()
+			rec := c.page(t, name, pages[name])
+			pageMu.Lock()
+			c.Pages[name] = rec
+			pageMu.Unlock()
+		}(name)
 	}
+	pageWG.Wait()
 
 	// 抓链接：公众号链接回样稿、普通网页回假页面，FoodTalks 文章走管理接口。
 	server := &convertPageServer{pages: map[string]string{}, jina: map[string]string{
