@@ -132,7 +132,7 @@ func contribCandidate(j contribJob) siteCandidate {
 	if j.flash() {
 		ref = siteRef{Flash: true, ID: j.FlashID}
 	}
-	return siteCandidate{siteRef: ref, title: j.Content.Title, body: siteBody(j.HTML)}
+	return siteCandidate{siteRef: ref, title: j.reviewContent().Title, body: siteBody(j.HTML)}
 }
 
 func newsCandidate(j publishJob) siteCandidate {

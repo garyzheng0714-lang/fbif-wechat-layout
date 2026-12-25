@@ -135,6 +135,10 @@ func parseContribContent(raw json.RawMessage, ref contribImageRef) (contribConte
 	if dec.More() {
 		return contribContent{}, fmt.Errorf("%w：内容后面还有多余的字", errContribContent)
 	}
+	return validateContribContent(c, ref)
+}
+
+func validateContribContent(c contribContent, ref contribImageRef) (contribContent, error) {
 	if c.Blocks == nil {
 		c.Blocks = []contribBlock{}
 	}

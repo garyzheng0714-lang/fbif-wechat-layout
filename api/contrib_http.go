@@ -165,7 +165,7 @@ func contribHandler(cp *contribPipeline) http.Handler {
 			contribError(w, http.StatusConflict, "not_ready", "")
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"html": job.HTML, "version": job.Version, "hash": job.FinalHash})
+		writeJSON(w, http.StatusOK, job.customerFinal())
 	}))
 	registerContribAdminRoutes(mux, cp, auth)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { contribError(w, http.StatusNotFound, "not_found", "") })
@@ -312,6 +312,7 @@ func registerContribRoutes(mux *http.ServeMux, p *publishPipeline, auth *authSer
 				}
 			}
 		}
+		job.Content = job.reviewContent()
 		body, err := withContribMediaURLs(job.HTML, contribReviewURLs(job))
 		if err != nil {
 			http.NotFound(w, r)

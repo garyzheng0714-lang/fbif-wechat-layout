@@ -75,6 +75,8 @@ func registerContribAdminRoutes(mux *http.ServeMux, cp *contribPipeline, auth fu
 	mux.HandleFunc("PUT /api/contrib/v1/admin/access", withAdmin(h.handlePutAccess))
 	mux.HandleFunc("GET /api/contrib/v1/admin/submissions", withAdmin(h.handleListSubmissions))
 	mux.HandleFunc("GET /api/contrib/v1/admin/submissions/{draftId}/final", withAdmin(h.handleGetFinal))
+	mux.HandleFunc("GET /api/contrib/v1/admin/submissions/{draftId}/edit", withAdmin(h.handleFlashEdit))
+	mux.HandleFunc("POST /api/contrib/v1/admin/submissions/{draftId}/edit", withAdmin(h.handleFlashEdit))
 	mux.HandleFunc("POST /api/contrib/v1/admin/submissions/{draftId}/decide", withAdmin(h.handleDecide))
 	mux.HandleFunc("POST /api/contrib/v1/admin/submissions/{draftId}/retry", withAdmin(h.handleRetry))
 	mux.HandleFunc("POST /api/contrib/v1/admin/submissions/{draftId}/comments", withAdmin(h.handleAddComment))
@@ -378,6 +380,9 @@ type contribAdminSubmissionDTO struct {
 	Status           string                  `json:"status"`
 	Reason           string                  `json:"reason,omitempty"`
 	URL              string                  `json:"url,omitempty"`
+	FlashEditable    bool                    `json:"flashEditable,omitempty"`
+	EditCount        int                     `json:"editCount,omitempty"`
+	FinalHash        string                  `json:"finalHash,omitempty"`
 	EditedByEditor   bool                    `json:"editedByEditor,omitempty"`
 	ReceivedAt       string                  `json:"receivedAt"`
 	ReviewedBy       string                  `json:"reviewedBy,omitempty"`
@@ -416,7 +421,7 @@ func toContribAdminSubmission(j contribJob) contribAdminSubmissionDTO {
 		DraftID:          j.DraftID,
 		Kind:             kind,
 		Subtype:          j.Content.Subtype,
-		Title:            j.Content.Title,
+		Title:            j.reviewContent().Title,
 		SourceName:       contribSourceName(j),
 		Author:           strings.TrimSpace(j.Content.Author),
 		CoverImageID:     strings.TrimSpace(j.Content.CoverImageID),
@@ -437,7 +442,14 @@ func toContribAdminSubmission(j contribJob) contribAdminSubmissionDTO {
 		ErrorMsg:         j.Error,
 		SimulationEvents: []string{},
 	}
-	if !j.flash() {
+	if j.flash() {
+		dto.FlashEditable = j.flashEditable()
+		dto.FinalHash = j.FinalHash
+		if review := j.flashReview(); review != nil {
+			dto.EditCount = len(review.History)
+			dto.EditedByEditor = true
+		}
+	} else {
 		dto.Summary = contribSummary(j)
 	}
 	if j.Risk != nil {

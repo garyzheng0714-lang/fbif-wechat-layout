@@ -12,7 +12,7 @@ package main
 // FoodTalks 没有带条件的写入：每次写草稿、公开之前先读回来，和上次写完读回的那一份比，变了（有人在后台改过、
 // 发过）就停下等人看，不覆盖。
 //
-// 客户快讯（2026-12-14，框架方案 9.6 节）走同一条线、同一张卡、同样人点：待审期间不碰 FoodTalks（不建隐藏草稿），
+// 客户快讯（2026-12-14，框架方案 9.6 节）走同一条线、同一张卡、同样人点：待审期间不写入 FoodTalks（改稿时只查重，不建隐藏草稿），
 // 点通过以后转存图片和视频、同站资讯快讯一起查重、先记尝试再用快讯新建接口建成即公开，读回在架才算发布（publishFlash）。
 // 不进快讯任务库，不调模型写稿，不加 AI 说明，没有自动发布。
 
@@ -210,28 +210,43 @@ func (p *contribPipeline) step(job contribJob) (bool, error) {
 // errContribNeedsPerson 自己重试没用、要人看的（建草稿结果不确定、后台有人改过）。
 var errContribNeedsPerson = errors.New("要人看")
 
+type contribPrepared struct {
+	html, renderHash string
+	risk             riskcheck.Assessment
+}
+
+func (p *contribPipeline) prepareContrib(ctx context.Context, job contribJob, content contribContent) (contribPrepared, error) {
+	renderCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	rendered, err := p.render(renderCtx, content, job.Member, contribRefStored)
+	cancel()
+	if err != nil {
+		return contribPrepared{}, fmt.Errorf("排版：%w", err)
+	}
+	html, _ := publishSiteTocForContent(rendered.HTML, false)
+	risk := riskcheck.OrFallback(p.risk(ctx, content.Title, riskcheck.BodyText(rendered.HTML), "contrib "+job.DraftID))
+	return contribPrepared{html: html, renderHash: rendered.OutputHash, risk: risk}, nil
+}
+
+func (result contribPrepared) apply(j *contribJob) {
+	j.HTML, j.RenderHash, j.Risk = result.html, result.renderHash, &result.risk
+	j.FinalHash = contribFinalHash(*j)
+}
+
 // stepPrepare 排版、查风险、组装整套待发内容并算指纹。查风险查不成也往下走、照样出卡（riskcheck.OrFallback），
 // 它等多久由模型调用自己管（aiCallMaxDuration），不和排版共用一个时限。
 func (p *contribPipeline) stepPrepare(job contribJob) error {
 	if reason := job.Content.missing(); reason != "" {
 		return fmt.Errorf("%w：投稿缺东西（%s）", errContribNeedsPerson, reason)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	rendered, err := p.render(ctx, job.Content, job.Member, contribRefStored)
-	cancel()
+	prepared, err := p.prepareContrib(context.Background(), job, job.Content)
 	if err != nil {
-		return fmt.Errorf("排版：%w", err)
+		return err
 	}
-	content, _ := publishSiteTocForContent(rendered.HTML, false)
-	risk := riskcheck.OrFallback(p.risk(context.Background(), job.Content.Title, riskcheck.BodyText(rendered.HTML), "contrib "+job.DraftID))
 	version := job.Version
 	_, swapped, err := p.store.UpdateIf(job.ID, func(j contribJob) bool {
 		return j.Stage == contribStageReceived && j.Version == version
 	}, func(j *contribJob) {
-		j.HTML = content
-		j.RenderHash = rendered.OutputHash
-		j.Risk = &risk
-		j.FinalHash = contribFinalHash(*j)
+		prepared.apply(j)
 		j.Stage = contribStageStaging
 		j.clearFailure()
 	})
@@ -250,7 +265,7 @@ func contribFinalHash(j contribJob) string {
 		images = append(images, j.Images[id].SHA256)
 	}
 	fields := map[string]any{
-		"version": j.Version, "title": j.Content.Title, "subtype": j.Content.Subtype, "summary": contribSummary(j),
+		"version": j.Version, "title": j.reviewContent().Title, "subtype": j.Content.Subtype, "summary": contribSummary(j),
 		"sourceName": contribSourceName(j), "author": strings.TrimSpace(j.Content.Author),
 		"cover": j.Images[j.Content.CoverImageID].SHA256, "images": images, "html": j.HTML,
 	}
@@ -347,7 +362,7 @@ func (p *contribPipeline) stepStage(job contribJob) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	if job.flash() {
-		// 客户快讯待审期间不碰 FoodTalks：快讯接口的修改没实测过，审稿图地址也不该进 FoodTalks 后台；点通过以后才建（publishFlash）。
+		// 客户快讯待审期间不写入 FoodTalks：快讯接口的修改没实测过，审稿图地址也不该进 FoodTalks 后台；点通过以后才建（publishFlash）。
 		version := job.Version
 		_, _, err := p.store.UpdateIf(job.ID, func(j contribJob) bool { return j.Stage == contribStageStaging && j.Version == version },
 			func(j *contribJob) {
@@ -441,10 +456,25 @@ func (p *contribPipeline) stepCard(job contribJob) {
 	if !ok {
 		return
 	}
-	if _, err := p.store.Update(job.ID, func(j *contribJob) {
-		j.CardMessageID, j.CardChatID, j.CardBatch, j.CardVersion, j.CardHash = post.MessageID, post.ChatID, next.CardBatch, job.Version, post.Hash
-	}); err != nil {
+	// 发卡期间审核人可能已经改稿。只能从最新批次递增，不能把旧页面的审批权写回来。
+	current, saved, err := p.store.UpdateIf(job.ID, func(j contribJob) bool {
+		return j.Version == job.Version && j.CardMessageID == job.CardMessageID
+	}, func(j *contribJob) {
+		j.CardBatch++
+		j.CardMessageID, j.CardChatID, j.CardVersion, j.CardHash = post.MessageID, post.ChatID, job.Version, post.Hash
+	})
+	if err != nil {
 		p.logf("WARN #%d 卡发出去了但没记上：%v", job.ID, err)
+		return
+	}
+	if !saved {
+		if err := p.cards.Update(ctx, post.MessageID, buildContribVoidCard(next, p.line)); err != nil {
+			p.logf("WARN #%d 过期通知未能标为作废：%v", job.ID, err)
+		}
+		return
+	}
+	if current.CardBatch != next.CardBatch || current.Stage != next.Stage {
+		p.refreshCard(current)
 	}
 	if old.CardMessageID != "" && old.CardMessageID != post.MessageID && old.CardVersion == job.Version {
 		if err := p.cards.Update(ctx, old.CardMessageID, buildContribVoidCard(old, p.line)); err != nil {
@@ -550,6 +580,9 @@ func (p *contribPipeline) approveWithName(id int64, version, batch int, operator
 	if !swapped {
 		if reason := contribDecisionBlocked(updated, version, batch); reason != "" {
 			return updated, errors.New(reason)
+		}
+		if updated.flashEditable() {
+			return updated, errors.New("风险检查未通过，请修改后重新检查或退回")
 		}
 		return updated, errors.New("风险检查判了不能发，只能拒绝")
 	}
@@ -717,7 +750,7 @@ func (p *contribPipeline) publishFlash(ctx context.Context, site contribSiteAPI,
 	if err != nil {
 		return err
 	}
-	title := strings.TrimSpace(job.Content.Title)
+	title := strings.TrimSpace(job.reviewContent().Title)
 	unlock := p.line.site.lockWrite()
 	defer unlock()
 	if job.FlashID == 0 && job.PublishIntent != "" {
@@ -730,8 +763,7 @@ func (p *contribPipeline) publishFlash(ctx context.Context, site contribSiteAPI,
 		}
 	}
 	if job.FlashID == 0 {
-		q := siteCandidate{siteRef: siteRef{Flash: true}, title: title, body: siteBody(content)}
-		match, err := p.catalog.lookup(ctx, p.line.site.key, site, q, p.now())
+		match, err := p.checkFlashDuplicate(ctx, site, title, content)
 		if err != nil {
 			return fmt.Errorf("FoodTalks 查重没完成：%w", err)
 		}

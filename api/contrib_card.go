@@ -65,7 +65,7 @@ func contribCardStageTag(stage string) (string, string) {
 // buildContribVoidCard 换了版本或重发了卡，旧卡改成这样，不再保留任何入口。
 func buildContribVoidCard(j contribJob, line contribLine) map[string]any {
 	return contribCardShell(line, j, "grey", "已作废", "neutral", []any{
-		map[string]any{"tag": "markdown", "content": "**" + feishucard.SafeText(j.Content.Title, 100) + "**"},
+		map[string]any{"tag": "markdown", "content": "**" + feishucard.SafeText(j.reviewContent().Title, 100) + "**"},
 		map[string]any{"tag": "markdown", "content": "<font color='grey'>这张卡已作废，请用最新那张</font>"},
 	})
 }
@@ -85,7 +85,7 @@ func contribSubtypeLabel(c contribContent) string {
 // 资讯与快讯共用一套版式，快讯和缺封面的稿件不预留图片栏。
 func contribCardHero(j contribJob) map[string]any {
 	title := map[string]any{
-		"tag": "lark_md", "content": "**" + feishucard.SafeOrDash(j.Content.Title, 100) + "**",
+		"tag": "lark_md", "content": "**" + feishucard.SafeOrDash(j.reviewContent().Title, 100) + "**",
 		"text_size": "heading-3", "lines": 3,
 	}
 	text := []any{map[string]any{"tag": "div", "text": title}}

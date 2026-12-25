@@ -56,6 +56,9 @@ type contribJob struct {
 	Images  map[string]contribImage `json:"images"`
 	Videos  map[string]contribVideo `json:"videos,omitempty"`
 
+	// 客户交的 Content / Hash 始终冻结。编辑改稿只追加记录，按客户版本隔离。
+	FlashReviews []contribFlashReview `json:"flash_reviews,omitempty"`
+
 	// 这一版排出来、查过的
 	HTML       string                `json:"html,omitempty"` // 图是占位地址
 	RenderHash string                `json:"render_hash,omitempty"`
@@ -75,7 +78,7 @@ type contribJob struct {
 
 	CardMessageID  string           `json:"card_message_id,omitempty"`
 	CardChatID     string           `json:"card_chat_id,omitempty"`
-	CardBatch      int              `json:"card_batch,omitempty"`   // 每发一张新卡加一，按钮带着它，旧卡点不动
+	CardBatch      int              `json:"card_batch,omitempty"`   // 重新发卡、改稿或发现新撞稿时递增，旧页面不能审批
 	CardVersion    int              `json:"card_version,omitempty"` // 现在这张卡是哪一版的；换版就发新卡
 	CardHash       string           `json:"card_hash,omitempty"`    // 群里那张卡现在长什么样；上线后卡片样子变了，没审完的原位换新
 	CardCover      contribCardCover `json:"card_cover,omitempty"`
@@ -181,6 +184,7 @@ func newContribState(j contribJob) contribState {
 	}
 	if s.Status == "published" {
 		s.URL = j.ArticleURL
+		s.EditedByEditor = j.flashReview() != nil
 	}
 	for _, c := range j.Comments {
 		if c.Visibility != "customer" {
@@ -304,6 +308,7 @@ func (s *contribJobStore) submit(sub contribSubmission) (contribJob, bool, error
 		j := &doc.Jobs[idx]
 		j.Version, j.Hash, j.Member, j.Content, j.Images, j.Videos = sub.Version, sub.Hash, sub.Member, sub.Content, sub.Images, sub.Videos
 		j.Stage = contribStageReceived
+		j.Duplicate = nil
 		j.clearFailure()
 		j.HTML, j.RenderHash, j.FinalHash, j.Risk, j.Reason = "", "", "", nil, ""
 		j.ReviewedBy, j.ReviewedByName, j.ReviewedAt = "", "", ""
