@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readTopology } from '../deploy/scripts/env-manifest.mjs';
+import { EXPECTED_CONFIG_SCHEMA_VERSION } from '../render-service/service-shell.mjs';
 
 const REPO = fileURLToPath(new URL('../', import.meta.url));
 const read = rel => fs.readFileSync(path.join(REPO, rel), 'utf8');
@@ -61,9 +62,7 @@ test('Go and render-service defaults agree with the topology', () => {
     assert.ok(contrib.includes(`callbackURL: "http://127.0.0.1:${status}/internal/contrib/status"`), `投稿状态 ${status}`);
   }
 
-  for (const file of ['render-service/server.mjs', 'render-service/service-shell.mjs']) {
-    assert.match(read(file), new RegExp(`EXPECTED_CONFIG_SCHEMA_VERSION = '${T.CONFIG_SCHEMA_VERSION}';`), file);
-  }
+  assert.equal(EXPECTED_CONFIG_SCHEMA_VERSION, T.CONFIG_SCHEMA_VERSION);
   for (const file of ['render-service/render.mjs', 'render-service/layout-server.mjs']) {
     assert.ok(read(file).includes(`ASSET_ORIGIN || '${T.PROGRAM_ORIGIN}'`), file);
   }

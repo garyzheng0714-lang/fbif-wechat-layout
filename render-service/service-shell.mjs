@@ -1,5 +1,4 @@
-// render-service/service-shell.mjs — 两个本机 Node 进程（server.mjs 的 /render、layout-server.mjs 的 /layout）共用的 HTTP 壳：
-// 配置版本核对、回 JSON、读请求体、渲染器版本号。各自的路由、鉴权、错误码仍在各自文件里。
+// /render 和 /layout 的路由、鉴权、错误码各自独立。
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -22,7 +21,7 @@ export function sendJSON(res, status, obj) {
   res.end(body);
 }
 
-// 读完整个请求体。超过 limit 就以 tooLarge() 拒绝；destroy=true 时同时断开连接（/layout），否则收完剩下的再回（/render）。
+// /layout 超限会断开连接，/render 要在原连接上返回 413。
 export function readBody(req, limit, tooLarge, { destroy = false } = {}) {
   return new Promise((resolve, reject) => {
     const chunks = [];

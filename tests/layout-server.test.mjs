@@ -1,11 +1,13 @@
 // 排版进程的 HTTP 壳（render-service/layout-server.mjs）：鉴权、错误码、体积上限，以及真起一个进程排一篇。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { freePort, listen } from './helpers/net.mjs';
+import { EXPECTED_CONFIG_SCHEMA_VERSION } from '../render-service/service-shell.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PARITY = path.join(ROOT, 'tests/fixtures/layout-parity');
@@ -27,24 +29,51 @@ async function waitForServer(t, child) {
   });
 }
 
-test('发布渲染服务能读入 8 MiB 以上的稿件，超过 16 MiB 明确返回 413', async (t) => {
+test('两个渲染进程在生产环境都拒绝缺失或错误的配置版本', () => {
+  for (const entry of ['server.mjs', 'layout-server.mjs']) {
+    for (const version of [{}, { FBIF_CONFIG_SCHEMA_VERSION: 'invalid' }]) {
+      const result = spawnSync(process.execPath, [path.join(ROOT, 'render-service', entry)], {
+        env: { NODE_ENV: 'production', RENDER_PORT: '0', LAYOUT_PORT: '0', ...version },
+        encoding: 'utf8',
+        timeout: 10000,
+      });
+      assert.ifError(result.error);
+      assert.equal(result.signal, null, entry);
+      assert.notEqual(result.status, 0, entry);
+      assert.match(result.stderr, /FBIF_CONFIG_SCHEMA_VERSION/, entry);
+    }
+  }
+});
+
+test('发布渲染服务能读完整 16 MiB 稿件，多一字节返回 413', async (t) => {
   const port = await freePort();
   const child = spawn(process.execPath, [path.join(ROOT, 'render-service/server.mjs')], {
-    env: { PATH: process.env.PATH, RENDER_PORT: String(port), RENDER_TOKEN: 'tok' },
+    env: {
+      PATH: process.env.PATH, RENDER_PORT: String(port), RENDER_TOKEN: 'tok',
+      NODE_ENV: 'production', FBIF_CONFIG_SCHEMA_VERSION: EXPECTED_CONFIG_SCHEMA_VERSION,
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   await waitForServer(t, child);
-  const send = size => fetch(`http://127.0.0.1:${port}/render`, {
+  const base = `http://127.0.0.1:${port}`;
+  const health = await fetch(base + '/healthz');
+  assert.equal(health.status, 200);
+  assert.deepEqual(await health.json(), { ok: true, config_schema_version: EXPECTED_CONFIG_SCHEMA_VERSION });
+
+  const limit = 16 << 20;
+  const payload = JSON.stringify({ packId: 'unknown', pad: '中' });
+  const send = size => fetch(base + '/render', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok' },
-    body: JSON.stringify({ packId: 'unknown', pad: ' '.repeat(size) }),
+    body: ' '.repeat(size - Buffer.byteLength(payload)) + payload,
   });
   // 无效账号会在读全 JSON 后明确报错，不触发规则请求。
-  const accepted = await send(8 << 20);
+  const accepted = await send(limit);
   assert.equal(accepted.status, 400);
   assert.match((await accepted.json()).error, /packId/);
-  const rejected = await send(16 << 20);
+  const rejected = await send(limit + 1);
   assert.equal(rejected.status, 413);
+  assert.deepEqual(await rejected.json(), { error: '请求体过大' });
 });
 
 function post(base, body, token = 'tok') {
@@ -88,6 +117,49 @@ test('排版进程：鉴权、错误码、体积上限都按约定回', async (t
   const big = await post(base, { account: 'fbif', pad: 'x'.repeat(4096) }).catch(err => err);
   if (big instanceof Error) assert.match(String(big.cause || big), /socket|reset|closed|EPIPE/i);
   else assert.equal(big.status, 413);
+  const after = await fetch(base + '/healthz');
+  assert.equal(after.status, 200);
+  assert.equal((await after.json()).ok, true);
+});
+
+test('排版入口默认接收 24 MiB，超出一字节不执行排版', async () => {
+  const calls = [];
+  const handle = createLayoutHandler({
+    token: 'tok', configSchemaVersion: '1', build: 'test',
+    layout: async ({ input }) => { calls.push(input.text); return { ok: true }; },
+  });
+  // 复用空白块，把多字节正文放在最后，截断或按字符数限长都会被发现。
+  const padding = Buffer.alloc(64 << 10, 0x20);
+  const payload = Buffer.from('{"input":{"kind":"text","text":"中"}}');
+  function* body(bytes) {
+    for (let left = bytes - payload.length; left > 0; left -= padding.length) {
+      yield padding.subarray(0, left);
+    }
+    yield payload;
+  }
+  async function request(method, url, chunks = []) {
+    const req = Object.assign(Readable.from(chunks), { method, url, headers: { authorization: 'Bearer tok' } });
+    const res = {
+      writeHead(status) { this.status = status; },
+      end(data) { this.body = JSON.parse(data); },
+    };
+    await handle(req, res);
+    return res;
+  }
+
+  const bytes = 24 << 20;
+  const accepted = await request('POST', '/layout', body(bytes));
+  assert.equal(accepted.status, 200);
+  assert.deepEqual(calls, ['中']);
+
+  const rejected = await request('POST', '/layout', body(bytes + 1));
+  assert.equal(rejected.status, 413);
+  assert.equal(rejected.body.code, 'too_large');
+  assert.deepEqual(calls, ['中']);
+
+  const health = await request('GET', '/healthz');
+  assert.equal(health.status, 200);
+  assert.equal(health.body.ok, true);
 });
 
 test('排版进程：没配 RENDER_TOKEN 一律拒答', async (t) => {
