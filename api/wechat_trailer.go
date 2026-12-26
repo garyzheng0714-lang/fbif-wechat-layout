@@ -69,6 +69,7 @@ var (
 		regexp.MustCompile(`(?:点击|点个|点亮|点一下)[^，。！!]{0,6}在看|(?:点赞|分享)[、，\s]*在看|在看[、，\s]*(?:点赞|分享)`),
 	}
 	wechatExternalTailConfirmRe = regexp.MustCompile(`(?:来源[：:]|作者[：:]|版权声明|红餐网已同步入驻|内容交流\s*[\/／]\s*采访\s*[\/／]\s*转载|品牌几何资讯矩阵|商务合作\s*[|｜]\s*(?:电话|微信))`)
+	wechatExternalEndRe         = regexp.MustCompile(`(?i)^\s*END\s*$`)
 )
 
 func wechatTrailerIsTextKind(k string) bool {
@@ -147,7 +148,7 @@ func wechatTrailerIsExternalMedia(blocks []Block, i int, text string) bool {
 	if !anyWechatTrailerRegexp(text, wechatExternalTrailerMarkers) {
 		return false
 	}
-	if regexp.MustCompile(`(?i)^\s*END\s*$`).MatchString(text) {
+	if wechatExternalEndRe.MatchString(text) {
 		return wechatExternalTailConfirmRe.MatchString(wechatTrailerCollectFollowing(blocks, i))
 	}
 	return true

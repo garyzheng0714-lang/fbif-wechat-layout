@@ -29,12 +29,18 @@ type computedStyle struct {
 	Sub            bool
 }
 
+var (
+	stripScriptTagRe   = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`)
+	stripStyleTagRe    = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`)
+	stripHTMLCommentRe = regexp.MustCompile(`(?s)<!--.*?-->`)
+)
+
 func observeArticleHTML(rawHTML string) []ObservedBlock {
 	contentHTML := resolveContentHTML(rawHTML)
 
-	contentHTML = regexp.MustCompile(`(?is)<script[^>]*>.*?</script>`).ReplaceAllString(contentHTML, "")
-	contentHTML = regexp.MustCompile(`(?is)<style[^>]*>.*?</style>`).ReplaceAllString(contentHTML, "")
-	contentHTML = regexp.MustCompile(`(?s)<!--.*?-->`).ReplaceAllString(contentHTML, "")
+	contentHTML = stripScriptTagRe.ReplaceAllString(contentHTML, "")
+	contentHTML = stripStyleTagRe.ReplaceAllString(contentHTML, "")
+	contentHTML = stripHTMLCommentRe.ReplaceAllString(contentHTML, "")
 
 	doc, err := html.Parse(strings.NewReader(contentHTML))
 	if err != nil {
