@@ -18,7 +18,7 @@ function findModernBash() {
       if (maj > 4 || (maj === 4 && min >= 3)) return candidate;
     } catch {}
   }
-  if (process.env.CI) throw new Error('CI 环境缺少 bash >= 4.3（需要 wait -n）');
+  if (process.env.CI) throw new Error('CI 环境缺少 bash >= 4.3（需要动态文件描述符）');
   return null;
 }
 
@@ -49,6 +49,15 @@ function shellFunction(script, name) {
   assert.fail(`shell 函数 ${name} 花括号不闭合`);
 }
 
+function probeQueue(script) {
+  return [
+    shellFunction(script, 'open_probe_queue'),
+    shellFunction(script, 'report_probe_exit'),
+    shellFunction(script, 'wait_for_probes'),
+    'open_probe_queue',
+  ];
+}
+
 test('deploy.yml fallback uses rsync --checksum and enforces unified remote SHA-256 before preflight', async () => {
   const runScript = await deployRunScript();
   assert.match(runScript, /rsync -avz --checksum --stats/);
@@ -60,9 +69,9 @@ test('deploy.yml fallback uses rsync --checksum and enforces unified remote SHA-
   assert.match(runScript, /pid_api_env=\$!/);
   assert.match(runScript, /pid_render_env=\$!/);
   assert.match(runScript, /--connect-timeout 15 --max-time 30/);
-  assert.match(runScript, /for _ in "\$\{bg_pids\[@\]\}"; do\n\s+wait -n\n\s*done/);
+  assert.equal(runScript.match(/^\s+report_probe_exit$/gm)?.length, 9);
+  assert.match(runScript, /bg_pids=\([^)]*"\$p_upload_probe"\)\s+wait_for_probes/);
   assert.match(runScript, /p_upload_probe=\$!/);
-  assert.match(runScript, /bg_pids=\([^)]*"\$p_upload_probe"\)/);
 });
 
 test('on_deploy_error terminates nested child upload processes completely before cleanup_staging runs', async () => {
@@ -116,7 +125,9 @@ test('bspatch.py rejects corrupted patches cleanly', async () => {
     await writeFile(badPatch, Buffer.from('NOT_A_BSDIFF40_HEADER'));
     await assert.rejects(
       execFileAsync('python3', ['deploy/scripts/bspatch.py', oldFile, newFile, badPatch]),
+      err => err.code === 1 && /ValueError: invalid BSDIFF40 header/.test(err.stderr),
     );
+    assert.equal(existsSync(newFile), false);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -158,7 +169,7 @@ test('on_deploy_error terminates and reaps remaining background staging jobs bef
   }
 });
 
-test('parallel login probe fails closed and rolls back once when curl outputs 302 but exits non-zero', { skip: !MODERN_BASH && 'macOS 默认 bash 3.2 不支持 wait -n' }, async () => {
+test('parallel login probe fails closed and rolls back once when curl outputs 302 but exits non-zero', { skip: !MODERN_BASH && 'macOS 默认 bash 3.2 不支持动态文件描述符' }, async () => {
   const runScript = await deployRunScript();
   const dir = await mkdtemp(join(tmpdir(), 'fbif-deploy-probe-'));
   const callLog = join(dir, 'calls.log');
@@ -173,18 +184,18 @@ test('parallel login probe fails closed and rolls back once when curl outputs 30
     'bg_pids=()',
     shellFunction(runScript, 'on_deploy_error'),
     "trap 'on_deploy_error $?' ERR",
+    ...probeQueue(runScript),
     'probe_dir=$(mktemp -d)',
-    '(echo -n "302 https://example.com/auth/login?next=/"; exit 18) > "$probe_dir/page_login" &',
+    '(report_probe_exit; echo -n "302 https://example.com/auth/login?next=/"; exit 18) > "$probe_dir/page_login" &',
     'p_login=$!',
-    '(echo -n "401") > "$probe_dir/upload_status" &',
+    '(report_probe_exit; echo -n "401") > "$probe_dir/upload_status" &',
     'p_upload=$!',
     'bg_pids=("$p_login" "$p_upload")',
-    'for _ in "${bg_pids[@]}"; do wait -n; done',
-    'bg_pids=()',
+    'wait_for_probes',
   ].join('\n');
   try {
     await assert.rejects(
-      execFileAsync(MODERN_BASH, ['-c', harness], { env: { ...process.env, CALL_LOG: callLog } }),
+      execFileAsync(MODERN_BASH, ['-c', harness], { env: { ...process.env, TMPDIR: dir, RUNNER_TEMP: dir, CALL_LOG: callLog } }),
     );
     const calls = (await readFile(callLog, 'utf8')).trim().split('\n');
     assert.deepEqual(calls, ['remote_transaction rollback', 'cleanup_staging']);
@@ -347,7 +358,7 @@ test('on_deploy_error reaps already-exited zombie background jobs cleanly and st
   }
 });
 
-test('parallel verification fails fast on first failing probe without waiting for slow sibling probes', { skip: !MODERN_BASH && 'macOS 默认 bash 3.2 不支持 wait -n' }, async () => {
+test('parallel verification fails fast on first failing probe without waiting for slow sibling probes', { skip: !MODERN_BASH && 'macOS 默认 bash 3.2 不支持动态文件描述符' }, async () => {
   const runScript = await deployRunScript();
   const dir = await mkdtemp(join(tmpdir(), 'fbif-deploy-failfast-'));
   const eventLog = join(dir, 'events.log');
@@ -362,18 +373,18 @@ test('parallel verification fails fast on first failing probe without waiting fo
     'bg_pids=()',
     shellFunction(runScript, 'on_deploy_error'),
     "trap 'on_deploy_error $?' ERR",
-    '(sleep 5; echo slow_probe_finished >> "$EVENT_LOG") &',
+    ...probeQueue(runScript),
+    '(report_probe_exit; sleep 5; echo slow_probe_finished >> "$EVENT_LOG") &',
     'p_slow=$!',
-    '(sleep 0.05; exit 22) &',
+    '(report_probe_exit; sleep 0.05; exit 22) &',
     'p_fast_fail=$!',
     'bg_pids=("$p_slow" "$p_fast_fail")',
-    'for _ in "${bg_pids[@]}"; do wait -n; done',
-    'bg_pids=()',
+    'wait_for_probes',
   ].join('\n');
   try {
     const start = Date.now();
     await assert.rejects(
-      execFileAsync(MODERN_BASH, ['-c', harness], { env: { ...process.env, EVENT_LOG: eventLog } }),
+      execFileAsync(MODERN_BASH, ['-c', harness], { env: { ...process.env, TMPDIR: dir, RUNNER_TEMP: dir, EVENT_LOG: eventLog } }),
     );
     const elapsed = Date.now() - start;
     assert.ok(elapsed < 2000, `首个探针失败应立即回滚而非等待慢探针（实际耗时 ${elapsed}ms）`);
@@ -423,7 +434,7 @@ test('on_deploy_error deterministically recognizes mocked Z zombie state (kill -
   }
 });
 
-test('parallel verification fails fast when an HTTP status assertion mismatches (200 instead of 401) without waiting for slow upload-probe', { skip: !MODERN_BASH && 'macOS 默认 bash 3.2 不支持 wait -n' }, async () => {
+test('parallel verification fails fast when an HTTP status assertion mismatches (200 instead of 401) without waiting for slow upload-probe', { skip: !MODERN_BASH && 'macOS 默认 bash 3.2 不支持动态文件描述符' }, async () => {
   const runScript = await deployRunScript();
   const dir = await mkdtemp(join(tmpdir(), 'fbif-deploy-status-fast-'));
   const eventLog = join(dir, 'events.log');
@@ -438,24 +449,75 @@ test('parallel verification fails fast when an HTTP status assertion mismatches 
     'bg_pids=()',
     shellFunction(runScript, 'on_deploy_error'),
     "trap 'on_deploy_error $?' ERR",
-    '(upload_status=$(echo 200); [ "$upload_status" = "401" ]) &',
+    ...probeQueue(runScript),
+    '(report_probe_exit; upload_status=$(echo 200); [ "$upload_status" = "401" ]) &',
     'p_upload=$!',
-    '(image_upload_json=$(remote_transaction upload-probe); [ -n "$image_upload_json" ]) &',
+    '(report_probe_exit; image_upload_json=$(remote_transaction upload-probe); [ -n "$image_upload_json" ]) &',
     'p_upload_probe=$!',
     'bg_pids=("$p_upload" "$p_upload_probe")',
-    'for _ in "${bg_pids[@]}"; do wait -n; done',
-    'bg_pids=()',
+    // 等第一个探针已退出再进入等待，固定复现早到的失败结果。
+    'sleep 0.1',
+    'wait_for_probes',
   ].join('\n');
   try {
     const start = Date.now();
     await assert.rejects(
-      execFileAsync(MODERN_BASH, ['-c', harness], { env: { ...process.env, EVENT_LOG: eventLog } }),
+      execFileAsync(MODERN_BASH, ['-c', harness], { env: { ...process.env, TMPDIR: dir, RUNNER_TEMP: dir, EVENT_LOG: eventLog } }),
     );
     const elapsed = Date.now() - start;
     assert.ok(elapsed < 2000, `200 != 401 必须立即终止慢上传探针并回滚（实际耗时 ${elapsed}ms）`);
     await new Promise(resolve => setTimeout(resolve, 200));
     const events = (await readFile(eventLog, 'utf8')).trim().split('\n');
     assert.deepEqual(events, ['remote_transaction rollback', 'cleanup_staging']);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('parallel verification accepts nine completed probes in any order and preserves earlier successes', { skip: !MODERN_BASH }, async () => {
+  const runScript = await deployRunScript();
+  const dir = await mkdtemp(join(tmpdir(), 'fbif-probe-order-'));
+  const harness = [
+    'set -Eeuo pipefail',
+    ...probeQueue(runScript),
+    'bg_pids=()',
+    'for i in {1..9}; do',
+    '  (report_probe_exit; if [ "$i" = 1 ]; then sleep 0.2; fi; echo "$i" >> "$EVENT_LOG") &',
+    '  bg_pids+=("$!")',
+    'done',
+    'sleep 0.1',
+    'wait_for_probes',
+    'test "${#bg_pids[@]}" -eq 0',
+  ].join('\n');
+  try {
+    const eventLog = join(dir, 'events.log');
+    await execFileAsync(MODERN_BASH, ['-c', harness], {
+      env: { ...process.env, TMPDIR: dir, RUNNER_TEMP: dir, EVENT_LOG: eventLog }, timeout: 3000,
+    });
+    const ids = (await readFile(eventLog, 'utf8')).trim().split('\n').map(Number);
+    assert.deepEqual(ids.sort(), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('parallel verification rejects a duplicate completion instead of counting a missing probe', { skip: !MODERN_BASH }, async () => {
+  const runScript = await deployRunScript();
+  const dir = await mkdtemp(join(tmpdir(), 'fbif-probe-duplicate-'));
+  const harness = [
+    'set -Eeuo pipefail',
+    ...probeQueue(runScript),
+    '(exit 0) &',
+    'completed=$!',
+    '(exit 0) &',
+    'bg_pids=("$completed" "$!")',
+    'printf "%s\\n" "$completed" "$completed" >&"$probe_fd"',
+    'wait_for_probes',
+  ].join('\n');
+  try {
+    await assert.rejects(execFileAsync(MODERN_BASH, ['-c', harness], {
+      env: { ...process.env, TMPDIR: dir, RUNNER_TEMP: dir }, timeout: 3000,
+    }), err => err.code === 1 && !err.killed);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

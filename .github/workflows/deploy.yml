@@ -454,10 +454,36 @@ jobs:
           # Origin/Referer 冒充不了登录。「Go → 本机上传服务 → OSS」整条链路由事务脚本在服务器本机带
           # RENDER_TOKEN 真传一张 1×1 的图，回不来图床地址就阻止部署（2026-12-01 上传服务连不上 OSS，旧探针照样过）。
           # 只读公网鉴权/路由探针彼此独立，并发发出以省去串行跨国 RTT；任一不符仍由主 shell 触发 ERR trap 回滚。
-          # 8 个只读公网探针与 1 个远端上传探针全部并发运行，每个子 shell 收到响应后立即自行校验状态码/跳转/JSON；
-          # 任一探针网络失败或状态不符立刻返回非 0，主 shell 经 wait -n 第一时间终止其余探针并触发回滚，绝不互等。
+          # 8 个只读探针和 1 个上传探针并发校验状态码、跳转和 JSON。
+          # 父进程开始等待前，已有探针可能退出。每个子进程只报自己的 PID，
+          # 主进程按完成顺序取回真实退出码，先失败的立即触发同一个回滚入口。
+          open_probe_queue() {
+            local dir
+            dir=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/layout-probes.XXXXXXXX")
+            mkfifo "$dir/finished"
+            exec {probe_fd}<>"$dir/finished"
+          }
+          report_probe_exit() {
+            trap 'printf "%s\n" "$BASHPID" >&"$probe_fd"' EXIT
+          }
+          wait_for_probes() {
+            local pid
+            local -A pending=()
+            for pid in "${bg_pids[@]}"; do pending[$pid]=1; done
+            for _ in "${bg_pids[@]}"; do
+              # 即使探针被强制终止、来不及报告，仍给主进程留出回滚时间。
+              IFS= read -r -t 180 -u "$probe_fd" pid
+              [[ "$pid" =~ ^[0-9]+$ && -n "${pending[$pid]:-}" ]]
+              unset 'pending[$pid]'
+              wait "$pid"
+            done
+            exec {probe_fd}>&-
+            bg_pids=()
+          }
+          open_probe_queue
           forged_user=$(printf '{"id":"FJY632B9P3E:forged","name":"x","company_code":"FJY632B9P3E"}' | base64 | tr '+/' '-_' | tr -d '=\n')
           (
+            report_probe_exit
             upload_status=$(curl --silent --show-error --connect-timeout 15 --max-time 30 --output /dev/null --write-out '%{http_code}' \
               --header 'Content-Type: application/json' \
               --header "Origin: ${SITE_URL%/*}" \
@@ -468,12 +494,14 @@ jobs:
           ) &
           p_upload=$!
           (
+            report_probe_exit
             rules_status=$(curl --silent --show-error --connect-timeout 15 --max-time 30 --output /dev/null --write-out '%{http_code}' \
               "${SITE_URL}/api/rules/admin/presets")
             [ "$rules_status" = "401" ]
           ) &
           p_rules=$!
           (
+            report_probe_exit
             publish_status=$(curl --silent --show-error --connect-timeout 15 --max-time 30 --output /dev/null --write-out '%{http_code}' \
               "${SITE_URL}/api/publish/jobs")
             [ "$publish_status" = "401" ]
@@ -481,12 +509,14 @@ jobs:
           p_publish=$!
           # 人用的界面由入口统一拦截：没登录打开去登录；自己带 X-FBIF-User 冒充的，入口换掉、照样 401。
           (
+            report_probe_exit
             page_login=$(curl --silent --show-error --connect-timeout 15 --max-time 30 --output /dev/null --write-out '%{http_code} %{redirect_url}' \
               --header 'Sec-Fetch-Mode: navigate' --header 'Accept: text/html' "${SITE_URL}/")
             case "$page_login" in "302 ${SITE_URL}/auth/login?next="*) ;; *) echo "editor page did not redirect to login: $page_login" >&2; false ;; esac
           ) &
           p_login=$!
           (
+            report_probe_exit
             forged_status=$(curl --silent --show-error --connect-timeout 15 --max-time 30 --output /dev/null --write-out '%{http_code}' \
               --header 'Accept: application/json' --header "X-FBIF-User: ${forged_user}" "${SITE_URL}/api/auth/me")
             [ "$forged_status" = "401" ]
@@ -494,12 +524,14 @@ jobs:
           p_forged=$!
           # 老域名上人用的页面一律 308 到人用的界面，路径照带。
           (
+            report_probe_exit
             moved_page=$(curl --silent --show-error --connect-timeout 15 --max-time 30 --output /dev/null --write-out '%{http_code} %{redirect_url}' \
               "${PROGRAM_ORIGIN}/app.html")
             case "$moved_page" in "308 ${SITE_URL}/app.html") ;; *) echo "old editor page did not move to ${SITE_URL}: $moved_page" >&2; false ;; esac
           ) &
           p_moved=$!
           (
+            report_probe_exit
             feishu_status=$(curl --silent --show-error --connect-timeout 15 --max-time 30 --output /dev/null --write-out '%{http_code}' \
               --header 'Content-Type: application/json' --data '{}' \
               "${PROGRAM_ORIGIN}/api/feishu/card-callback")
@@ -508,22 +540,21 @@ jobs:
           p_feishu=$!
           # 排版接口的说明书和 OpenAPI 不用钥匙：验收新版 Go 路由经老域名的 nginx 通到公网（排版程序的健康在事务里查过）。
           (
+            report_probe_exit
             layout_openapi_json=$(curl --silent --show-error --connect-timeout 15 --max-time 30 --fail --retry 3 --retry-delay 1 --retry-all-errors \
               "${PROGRAM_ORIGIN}/api/layout/v1/openapi.json")
             echo "$layout_openapi_json" | jq -e '.openapi == "3.1.0" and (.paths | has("/api/layout/v1/render"))' >/dev/null
           ) &
           p_openapi=$!
           (
+            report_probe_exit
             image_upload_json=$(remote_transaction upload-probe)
             echo "$image_upload_json" | jq -e '.results["deploy-probe.png"] // "" | startswith("https://")' >/dev/null
           ) &
           p_upload_probe=$!
           bg_pids=("$p_upload" "$p_rules" "$p_publish" "$p_login" "$p_forged" "$p_moved" "$p_feishu" "$p_openapi" "$p_upload_probe")
 
-          for _ in "${bg_pids[@]}"; do
-            wait -n
-          done
-          bg_pids=()
+          wait_for_probes
 
           # 管理员 readiness 要的服务令牌只在服务器的中台文件里：经 SSH 让事务脚本在本机读令牌、
           # 调本机 Go，标准输出只有响应 JSON。各项配置齐不齐 Go 已经并进 .ready（api/publish_readiness.go），
