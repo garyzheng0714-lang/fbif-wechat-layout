@@ -441,6 +441,7 @@ func (p *publishPipeline) deliverPublishEditReport(ctx context.Context, start, e
 				fresh = true
 				rec.Unconfirmed[id] = now
 				if putErr := p.editReports.put(rec); putErr != nil {
+					delete(rec.Unconfirmed, id)
 					failures = append(failures, "记录发送时间失败："+putErr.Error())
 					break
 				}
