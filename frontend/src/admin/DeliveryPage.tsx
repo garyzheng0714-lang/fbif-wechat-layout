@@ -77,24 +77,27 @@ export function DeliveryPage() {
   const [savedOwners, setSavedOwners] = useState<Owners>(emptyOwners)
   const [stale, setStale] = useState<Partial<Record<RoleKey, boolean>>>({})
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (scope: 'all' | 'chats' | 'owners' = 'all', keep: RoleKey[] = []) => {
     setLoading(true)
     const [delivery, chatList, ownerPayload] = await Promise.allSettled([
-      api<{ apps?: { id: string; name?: string }[]; settings?: Settings }>('api/publish/delivery-settings', { cache: 'no-store' }),
-      api<{ chats?: Chat[] }>('api/feishu/chats', { cache: 'no-store' }),
-      api<Json>('api/publish/delivery-settings/distribution-owners', { cache: 'no-store' }),
+      scope === 'all' ? api<{ apps?: { id: string; name?: string }[]; settings?: Settings }>('api/publish/delivery-settings', { cache: 'no-store' }) : undefined,
+      scope !== 'owners' ? api<{ chats?: Chat[] }>('api/feishu/chats', { cache: 'no-store' }) : undefined,
+      scope !== 'chats' ? api<Json>('api/publish/delivery-settings/distribution-owners', { cache: 'no-store' }) : undefined,
     ])
-    if (delivery.status === 'fulfilled') {
+    if (delivery.status === 'rejected') setSettingsIssue(errorText(delivery.reason, CONFIG_ERRORS))
+    else if (scope === 'all') {
       setApps(delivery.value?.apps ?? [])
       setSettings(normalizeSettings(delivery.value?.settings))
       setSavedSettings(normalizeSettings(delivery.value?.settings))
       setSettingsIssue('')
-    } else setSettingsIssue(errorText(delivery.reason, CONFIG_ERRORS))
-    if (chatList.status === 'fulfilled') {
+    }
+    if (chatList.status === 'rejected') setChatsIssue(errorText(chatList.reason, CHATS_ERRORS))
+    else if (scope !== 'owners') {
       setChats(chatList.value?.chats ?? [])
       setChatsIssue('')
-    } else setChatsIssue(errorText(chatList.reason, CHATS_ERRORS))
-    if (ownerPayload.status === 'fulfilled') {
+    }
+    if (ownerPayload.status === 'rejected') setOwnersIssue(errorText(ownerPayload.reason, CONFIG_ERRORS))
+    else if (scope !== 'chats') {
       const p = ownerPayload.value ?? {}
       const nextSaved = emptyOwners()
       const nextStale: Partial<Record<RoleKey, boolean>> = {}
@@ -105,10 +108,15 @@ export function DeliveryPage() {
       }
       setMembers(Array.isArray(p.candidates) ? p.candidates : [])
       setStale(nextStale)
-      setSavedOwners(nextSaved)
-      setOwners(nextSaved)
+      const merge = (prev: Owners) => {
+        const next = { ...nextSaved }
+        for (const key of keep) next[key] = prev[key]
+        return next
+      }
+      setSavedOwners(merge)
+      setOwners(merge)
       setOwnersIssue(p.candidates_error ? `读不到审核群成员：${p.candidates_error}` : '')
-    } else setOwnersIssue(errorText(ownerPayload.reason, CONFIG_ERRORS))
+    }
     setLoading(false)
   }, [])
 
@@ -116,7 +124,7 @@ export function DeliveryPage() {
     void load()
   }, [load])
 
-  const roleDirty = (key: RoleKey) => !ownersIssue && !sameIDs(owners[key], savedOwners[key])
+  const roleDirty = (key: RoleKey) => !sameIDs(owners[key], savedOwners[key])
   const settingsDirty = !sameSettings(settings, savedSettings)
   const dirtyCount = (settingsDirty ? 1 : 0) + ROLES.filter(r => roleDirty(r.key)).length
   useLeaveGuard(dirtyCount)
@@ -125,7 +133,7 @@ export function DeliveryPage() {
   const chatIDs = new Set(chats.map(c => String(c.chat_id || '').trim()))
   const reuseSavedChats = !!chatsIssue && savedSettings.chat_ids.length > 0 && sameIDs(settings.chat_ids, savedSettings.chat_ids)
   const selectedChats = reuseSavedChats ? savedSettings.chat_ids : settings.chat_ids.filter(id => chatIDs.has(id))
-  const canSave = !loading && !saving && !settingsIssue && !(chatsIssue && !reuseSavedChats) && appAvailable && selectedChats.length > 0 && dirtyCount > 0
+  const canSave = !loading && !saving && !settingsIssue && !(chatsIssue && !reuseSavedChats) && appAvailable && selectedChats.length > 0 && (settingsDirty || (!ownersIssue && dirtyCount > 0))
 
   const save = async () => {
     if (!canSave) return
@@ -138,7 +146,7 @@ export function DeliveryPage() {
         setSavedSettings(next)
       }
       for (const role of ROLES) {
-        if (!roleDirty(role.key)) continue
+        if (ownersIssue || !roleDirty(role.key)) continue
         const payload = await api<Json>(role.path, { method: 'PUT', json: { open_ids: owners[role.key] } })
         const ids = ownerIDs(role.saved(payload))
         setSavedOwners(prev => ({ ...prev, [role.key]: ids }))
@@ -174,8 +182,14 @@ export function DeliveryPage() {
     setOwners(prev => ({ ...prev, [key]: ids.slice(0, MAX_OWNERS) }))
   }
 
+  const refresh = (scope: 'chats' | 'owners') => {
+    if (loading || saving) return
+    const keep = scope === 'owners' ? ROLES.map(r => r.key).filter(roleDirty) : []
+    void load(scope, keep)
+  }
+
   const retry = (
-    <Button size="sm" icon={<Icons.Refresh />} onClick={() => void load()}>
+    <Button size="sm" icon={<Icons.Refresh />} disabled={loading || saving} onClick={() => refresh('owners')}>
       重新读取
     </Button>
   )
@@ -212,7 +226,7 @@ export function DeliveryPage() {
                       value={settings.chat_ids}
                       onChange={ids => setSettings(prev => normalizeSettings({ ...prev, chat_ids: ids }))}
                     />
-                    <Button icon={<Icons.Refresh />} loading={loading} onClick={() => void load()}>
+                    <Button icon={<Icons.Refresh />} loading={loading} disabled={loading || saving} onClick={() => refresh('chats')}>
                       更新群列表
                     </Button>
                   </div>

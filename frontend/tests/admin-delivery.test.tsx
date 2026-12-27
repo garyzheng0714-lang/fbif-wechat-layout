@@ -66,6 +66,37 @@ describe('发布链路', () => {
     expect(saveButton().disabled).toBe(true)
   })
 
+  it.each([false, true])('更新群列表只请求群并保留设置和负责人修改，读取失败为 %s', async failRead => {
+    renderAdmin(<DeliveryPage />)
+    await screen.findByText('文章审核群')
+    fireEvent.click(screen.getByRole('switch', { name: '自动发布' }))
+    await pick('校对负责人', '编辑乙')
+    route('GET /api/feishu/chats', failRead ? fail(403) : { chats: [{ chat_id: 'oc_review', name: '更新后的审核群' }] })
+    fireEvent.click(screen.getByRole('button', { name: /更新群列表/ }))
+    await screen.findByText(failRead ? '要用飞书账号登录才能读群列表' : '更新后的审核群')
+    expect(sent('GET', '/api/feishu/chats')).toHaveLength(2)
+    expect(sent('GET', '/api/publish/delivery-settings')).toHaveLength(1)
+    expect(sent('GET', OWNERS_PATH)).toHaveLength(1)
+    expect(screen.getByRole('switch', { name: '自动发布' }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByText('2 处没保存')).toBeTruthy()
+    expect(saveButton().disabled).toBe(false)
+  })
+
+  it('重新读取负责人保留正在修改的发布设置，不重新读群', async () => {
+    route(`GET ${OWNERS_PATH}`, owners({ candidates_error: '合成错误' }))
+    renderAdmin(<DeliveryPage />)
+    await screen.findByText('读不到审核群成员：合成错误')
+    fireEvent.click(screen.getByRole('switch', { name: '自动发布' }))
+    route(`GET ${OWNERS_PATH}`, owners())
+    fireEvent.click(screen.getByRole('button', { name: /重新读取/ }))
+    await waitFor(() => expect(screen.queryByText('读不到审核群成员：合成错误')).toBeNull())
+    expect(sent('GET', OWNERS_PATH)).toHaveLength(2)
+    expect(sent('GET', '/api/feishu/chats')).toHaveLength(1)
+    expect(sent('GET', '/api/publish/delivery-settings')).toHaveLength(1)
+    expect(screen.getByRole('switch', { name: '自动发布' }).getAttribute('aria-checked')).toBe('true')
+    expect(saveButton().disabled).toBe(false)
+  })
+
   it('打开自动发布再保存：只写发布设置，没动的负责人不写', async () => {
     route('PUT /api/publish/delivery-settings', (body: unknown) => ({ settings: body }))
     renderAdmin(<DeliveryPage />)
