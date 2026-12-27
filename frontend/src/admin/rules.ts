@@ -261,6 +261,7 @@ export function useRuleSession(k: AdminKernel, doc: RulesDoc, setDoc: (doc: Rule
   const applySelected = () =>
     run(async live => {
       if (isDraft) throw new Error('新规则需要先保存')
+      if (dirty > 0) throw new Error('请先保存或撤销改动，再应用规则')
       await finish(doc, selectedID, live)
     })
 

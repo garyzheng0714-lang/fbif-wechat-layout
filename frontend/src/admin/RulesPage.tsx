@@ -181,7 +181,7 @@ function RuleToolbar({
       />
       <span className="admin-toolbar__end">
         {canApply && (
-          <Button icon={<Icons.Check />} disabled={s.busy} onClick={() => void attempt(s.applySelected, `已应用到「${accountName}」`)}>
+          <Button icon={<Icons.Check />} disabled={s.busy || s.dirty > 0} onClick={() => void attempt(s.applySelected, `已应用到「${accountName}」`)}>
             应用到这个账号
           </Button>
         )}
