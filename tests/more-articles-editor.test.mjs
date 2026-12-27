@@ -166,17 +166,21 @@ test('手机上粘贴只触发输入：停一下就自动抓，抓到的马上�
     const key = editor.view()[0].key;
     editor.setUrl(key, 'https://mp.weixin.qq.com/s/live-preview-new');
     t.mock.timers.tick(399);
-    assert.deepEqual(asked, [], '停顿不足 400 毫秒时不抓取');
-    t.mock.timers.tick(1);
     await setImmediate();
+    assert.deepEqual(asked, [], '停顿不足 400 毫秒时不抓取');
 
-    assert.deepEqual(asked, ['https://mp.weixin.qq.com/s/live-preview-new']);
-    assert.deepEqual(editor.view()[0].status, { text: '已抓取', tone: 'success' });
-    const latest = previewCalls.at(-1)?.[0];
-    assert.equal(latest?.href, 'https://mp.weixin.qq.com/s/live-preview-new');
-    assert.equal(latest?.title, '新增文章要马上出现在预览');
-    assert.equal(latest?.imgurl, 'https://mmbiz.qpic.cn/live-preview-new.jpg');
-    assert.deepEqual(latest?.image_urls, ['https://mmbiz.qpic.cn/live-preview-body.jpg']);
+    // 400 毫秒时应立即抓取，继续观察到 900 毫秒，防止重复请求或预览回退。
+    for (const elapsed of [1, 500]) {
+      t.mock.timers.tick(elapsed);
+      await setImmediate();
+      assert.deepEqual(asked, ['https://mp.weixin.qq.com/s/live-preview-new']);
+      assert.deepEqual(editor.view()[0].status, { text: '已抓取', tone: 'success' });
+      const latest = previewCalls.at(-1)?.[0];
+      assert.equal(latest?.href, 'https://mp.weixin.qq.com/s/live-preview-new');
+      assert.equal(latest?.title, '新增文章要马上出现在预览');
+      assert.equal(latest?.imgurl, 'https://mmbiz.qpic.cn/live-preview-new.jpg');
+      assert.deepEqual(latest?.image_urls, ['https://mmbiz.qpic.cn/live-preview-body.jpg']);
+    }
   });
 });
 
@@ -190,6 +194,7 @@ test('链接输入后立即关闭编辑器，未到期的保存和抓取都取�
     editor.setUrl(editor.view()[0].key, 'https://mp.weixin.qq.com/s/closed-editor');
     editor.destroy();
     t.mock.timers.tick(1000);
+    await setImmediate();
     assert.equal(fetchImpl.mock.callCount(), 0);
     assert.deepEqual(stored(), before);
     assert.equal(previewCalls.length, count);
