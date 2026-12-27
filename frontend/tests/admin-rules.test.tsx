@@ -285,6 +285,24 @@ describe('排版规则', () => {
     off()
   })
 
+  it('查看另一条规则后如果有未保存修改，只能保存并应用或先撤销', async () => {
+    await open()
+    await chooseOption(ruleSelect(), '宽松段距')
+    const field = screen.getByLabelText('规则名称') as HTMLInputElement
+    const apply = () => screen.getByRole('button', { name: /应用到这个账号/ }) as HTMLButtonElement
+    fireEvent.change(field, { target: { value: '未保存的修改' } })
+    expect(apply().disabled).toBe(true)
+    fireEvent.click(apply())
+    expect(sent('PUT', '/api/rules/admin/active')).toHaveLength(0)
+    expect(field.value).toBe('未保存的修改')
+    expect(saveButton().disabled).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: '撤销改动' }))
+    await waitFor(() => expect(apply().disabled).toBe(false))
+    expect(field.value).toBe('宽松段距')
+    fireEvent.click(apply())
+    await waitFor(() => expect(sent('PUT', '/api/rules/admin/active')).toHaveLength(1))
+  })
+
   it('另一条规则可以一键应用到账号', async () => {
     await open()
     await chooseOption(ruleSelect(), '宽松段距')
