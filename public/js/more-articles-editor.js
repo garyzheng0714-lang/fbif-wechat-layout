@@ -382,6 +382,9 @@ export function createMoreArticlesEditor({ pushPreview, getArticleImageSrcs = ()
 
     destroy() {
       cards.forEach(stopTimers);
+      // 已发出的抓取、图库和封面任务回写前都会检查卡片是否仍在列表中。
+      cards = [];
+      snapshot = [];
       listeners.clear();
     },
   };
