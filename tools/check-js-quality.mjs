@@ -1,10 +1,17 @@
 #!/usr/bin/env node
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import vm from 'node:vm';
+
+// 直接运行脚本时也只启动一次带 VM 模块的检查进程。
+if (!vm.SourceTextModule && !process.execArgv.includes('--experimental-vm-modules')) {
+  const child = spawnSync(process.execPath, ['--experimental-vm-modules', process.argv[1]], { stdio: 'inherit' });
+  if (child.error) throw child.error;
+  process.exit(child.status ?? 1);
+}
 
 const root = process.cwd();
 const syntaxRoots = ['public/js', 'render-service', 'tests', 'tools'];
@@ -35,15 +42,13 @@ const sortedSyntaxFiles = [...syntaxFiles].sort();
 const syntaxErrors = [];
 for (const filename of sortedSyntaxFiles) {
   // 这几个目录的 .js 和 .mjs 都是 ES 模块。只解析，不链接或执行。
-  if (vm.SourceTextModule) {
-    try {
-      new vm.SourceTextModule(readFileSync(filename, 'utf8'), { identifier: filename });
-      continue;
-    } catch (error) {
-      if (!(error instanceof SyntaxError)) throw error;
-    }
+  try {
+    new vm.SourceTextModule(readFileSync(filename, 'utf8'), { identifier: filename });
+    continue;
+  } catch (error) {
+    if (!(error instanceof SyntaxError) && error.syscall !== 'open') throw error;
   }
-  // 语法有误时保留 Node 的行号和插入符提示。直接运行脚本没开 VM 模块时也走这里。
+  // 读不到文件或语法有误时收集 Node 原生诊断，继续检查其余文件。
   try {
     execFileSync(process.execPath, ['--check', filename], { stdio: 'pipe', encoding: 'utf8' });
   } catch (error) {
