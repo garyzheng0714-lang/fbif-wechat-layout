@@ -129,7 +129,7 @@
 - 2026-12-17 用户决定，快讯和自动转载只发正式站，自动发布保持关闭。只投 `FOODTALKS_AUTO_OPS_CHAT_ID`，空着不发。开启 `FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS` 后，两条线的原群正式卡允许合法 open_id 操作，回调群、原投递群和配置的运营群须相同。审核名单权限不变。普通文章的正式站卡在运营群仍只认审核名单。
 - 2026-12-17 用户决定，自动转载和快讯交稿、推送、回查都明写 `foodtalks_site`，新单为 `production`，历史测试单为 `test`，旧快讯缺值按测试站。历史测试单只读，可看详情和依据，不恢复、不迁移。两条线都不外发、不进轮播图、系列标签和手改周报；快讯不进人工后台发布对账，正式站自动转载自 2026-12-22 起纳入人工后台发布对账（复制正文去 FoodTalks 后台手动发后按近期同题认回并原位改卡）。文章访问官网走 `p.siteAPI(job)`，网址走 `publishJobFrontURL(job)`，快讯走 `lineClient`。同站 `source_key` 永久去重。普通文章、客户投稿及部署目标检查继续按各自原规则执行。
 - 后台循环多久跑一次只在 FBIF 中台总账本「定时任务和回调」改（2026-11-03 用户定，One-Api `docs/hub/轮询和定时任务.md`）：中台下发进 `/etc/fbif-hub/env/layout.env`，启动时读（`api/job_intervals.go`，启动日志 `schedule:` 一行列出现在按多少跑）；代码里的值只是没下发时的默认，和表里一样；不许写死、不许在 `.env`、规则库、管理后台另设一处。本文件写的「每 2 分钟」「每分钟」这类都是默认值。新加循环先在表里登记一行，再照这个文件加一个变量。
-- 只在原目录的 `main` 开发，禁止另建分支、工作树或合并请求，本地 Go 和 Node 全测通过后直接提交推送自己的改动，界面大改等用户说上线。
+- 共用原目录，不另建工作树。本地 Go 和 Node 全测通过后提交自己的改动并提 PR，界面大改等用户说上线。
 - 仓库公开（2026-11-12 用户定，为了 Actions 免费）：代码、全部历史和 Actions 日志谁都能看；密钥只在中台和 GitHub Secrets、日志只打印变量名，测试数据只用已公开发表的内容，不放客户名单、内部表格数据和真实账号。
 - 运行见 [README](README.md)。生产缺 `RULE_SUPER_ADMIN_OPEN_IDS` 必须启动失败；推 `main` 触发 deploy；四个入口（`/`、index/app/version）须 `no-cache`；改权限后验 `/api/auth/me`。
 - 登录由入口统一拦截（FBIF 统一登录 v5）：Go 只读 `X-FBIF-User`（`internal/login`）、飞书授权用 `internal/feishugrant`，均照抄模板（后者加 `Base`），接线只在 `api/auth_login.go`；不过登录的程序路径只在老域名，只写在 `deploy/nginx/fbifmp-layout.foodtalks.cn.nginx` 和 `programPathPrefixes` 这一张单子里。细则 §登录
