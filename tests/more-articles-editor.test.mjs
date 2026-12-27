@@ -2,6 +2,7 @@
 // 界面在 frontend/src/editor/MoreArticles.tsx，这里只考编辑器本身。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { setImmediate } from 'node:timers/promises';
 import { parseHTML } from 'linkedom';
 import {
   buildCoverPickerSources,
@@ -111,9 +112,9 @@ async function withEditorHost(fetchImpl, run) {
   try {
     await run({ editor, previewCalls, stored: () => JSON.parse(saved.get(STORE_KEY) || '[]') });
   } finally {
-    // 等链接框的停顿任务收尾再还原全局，免得测试结束后还碰旧页面。
-    await new Promise(resolve => setTimeout(resolve, 450));
     editor.destroy();
+    // 销毁时取消了链接框的定时器。等本轮缩略图的 Promise 收尾后再还原全局。
+    await setImmediate();
     console.warn = previousWarn;
     for (const [key, descriptor] of Object.entries(previous)) {
       if (descriptor === undefined) delete globalThis[key];
@@ -143,7 +144,8 @@ test('第一次打开、删到一张不剩、恢复默认，都回到规则里�
   });
 });
 
-test('手机上粘贴只触发输入：停一下就自动抓，抓到的马上进预览', async () => {
+test('手机上粘贴只触发输入：停一下就自动抓，抓到的马上进预览', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const asked = [];
   const fetchImpl = async (_endpoint, options) => {
     asked.push(JSON.parse(options.body).url);
@@ -163,7 +165,10 @@ test('手机上粘贴只触发输入：停一下就自动抓，抓到的马上�
     editor.reload();
     const key = editor.view()[0].key;
     editor.setUrl(key, 'https://mp.weixin.qq.com/s/live-preview-new');
-    await new Promise(resolve => setTimeout(resolve, 900));
+    t.mock.timers.tick(399);
+    assert.deepEqual(asked, [], '停顿不足 400 毫秒时不抓取');
+    t.mock.timers.tick(1);
+    await setImmediate();
 
     assert.deepEqual(asked, ['https://mp.weixin.qq.com/s/live-preview-new']);
     assert.deepEqual(editor.view()[0].status, { text: '已抓取', tone: 'success' });
@@ -172,6 +177,22 @@ test('手机上粘贴只触发输入：停一下就自动抓，抓到的马上�
     assert.equal(latest?.title, '新增文章要马上出现在预览');
     assert.equal(latest?.imgurl, 'https://mmbiz.qpic.cn/live-preview-new.jpg');
     assert.deepEqual(latest?.image_urls, ['https://mmbiz.qpic.cn/live-preview-body.jpg']);
+  });
+});
+
+test('链接输入后立即关闭编辑器，未到期的保存和抓取都取消', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const fetchImpl = t.mock.fn(async () => { throw new Error('不该抓'); });
+  await withEditorHost(fetchImpl, async ({ editor, stored, previewCalls }) => {
+    editor.reload();
+    const before = stored();
+    const count = previewCalls.length;
+    editor.setUrl(editor.view()[0].key, 'https://mp.weixin.qq.com/s/closed-editor');
+    editor.destroy();
+    t.mock.timers.tick(1000);
+    assert.equal(fetchImpl.mock.callCount(), 0);
+    assert.deepEqual(stored(), before);
+    assert.equal(previewCalls.length, count);
   });
 });
 
