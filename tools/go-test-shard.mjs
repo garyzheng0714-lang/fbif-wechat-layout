@@ -51,15 +51,20 @@ export function listRootTests(apiDir) {
 
 export function listSubPackages(apiDir) {
   const options = { cwd: apiDir, encoding: 'utf8' };
-  // 同一次查询显式带上根包，只有子目录含 Go 文件时仍要报错。
-  const out = execFileSync('go', ['list', '-race', './...', '.'], options);
-  const packages = out.split('\n').map(line => line.trim()).filter(Boolean).sort();
-  const [root, ...children] = packages;
-  if (root && children.every(pkg => pkg.startsWith(`${root}/`))) return children;
+  // vendor 和嵌套 GOPATH 中，子包路径可能更短。由 Go 标出哪个包匹配了 "."。
+  const format = '{{join .Match " "}}\t{{.ImportPath}}';
+  const out = execFileSync('go', ['list', '-race', '-f', format, './...', '.'], options);
+  const rows = out.trimEnd().split(/\r?\n/).map(line => line.split('\t'));
+  const roots = rows.filter(([match]) => match === '.' || match === './... .' || match === '. ./...');
+  const children = rows.filter(([match]) => match === './...');
+  if (roots.length === 1 && children.length + 1 === rows.length && rows.every(row => row.length === 2 && row[1])) {
+    return children.map(([, pkg]) => pkg).sort();
+  }
 
-  // 导入路径没有共同的根包前缀时，让 Go 单独确认根包，避免漏掉子包。
+  // 匹配信息缺失、重复或格式异常时，按原来的两次查询重新取清单。
   const rootPkg = execFileSync('go', ['list', '-race', '.'], options).trim();
-  return packages.filter(pkg => pkg !== rootPkg);
+  const all = execFileSync('go', ['list', '-race', './...'], options);
+  return all.split('\n').map(line => line.trim()).filter(pkg => pkg && pkg !== rootPkg).sort();
 }
 
 export function escapeRegex(s) {

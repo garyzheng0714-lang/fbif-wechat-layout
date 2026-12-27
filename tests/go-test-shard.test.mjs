@@ -38,6 +38,33 @@ test('listSubPackages discovers race-only subpackages via go list -race', () => 
   }
 });
 
+test('listSubPackages keeps a vendored package whose import path prefixes the root', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fbif-vendor-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const root = path.join(dir, 'vendor');
+  fs.mkdirSync(path.join(root, 'example.org'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'go.mod'), 'module example.org/parent\n\ngo 1.22\n\nrequire example.org v1.0.0\n');
+  fs.writeFileSync(path.join(root, 'modules.txt'), '# example.org v1.0.0\n## explicit; go 1.22\nexample.org\n');
+  fs.writeFileSync(path.join(root, 'root.go'), 'package root\n');
+  fs.writeFileSync(path.join(root, 'example.org', 'child.go'), 'package child\n');
+  assert.deepEqual(listSubPackages(root), ['example.org']);
+});
+
+test('listSubPackages keeps a nested GOPATH package whose import path prefixes the root', t => {
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'fbif-gopath-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const root = path.join(dir, 'src', 'example.org', 'parent');
+  const inner = path.join(root, 'inner');
+  const child = path.join(inner, 'src', 'example.org');
+  fs.mkdirSync(child, { recursive: true });
+  fs.writeFileSync(path.join(root, 'root.go'), 'package root\n');
+  fs.writeFileSync(path.join(child, 'child.go'), 'package child\n');
+  const env = process.env;
+  t.after(() => { process.env = env; });
+  process.env = { ...env, GO111MODULE: 'off', GOPATH: inner + path.delimiter + dir };
+  assert.deepEqual(listSubPackages(root), ['example.org']);
+});
+
 function makeValidShards(rootDir) {
   const inDir = path.join(rootDir, 'shards');
   fs.mkdirSync(inDir, { recursive: true });
