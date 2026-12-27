@@ -44,8 +44,13 @@ const BAD_SKIP_UPLOAD_MIGRATION_KEY = 'skip_upload_migrated_v2';
 const RESTORED_SKIP_UPLOAD_KEY = 'skip_upload_restored_v3';
 const STRUCTURED_RULE_MODULES = new Set(STRUCTURED_RULE_MODULE_LIST);
 
-function hasWindowStorage() {
-  return typeof window !== 'undefined' && window.localStorage;
+function windowStorage() {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    // 禁止站点存储时，获取属性本身就可能抛出 SecurityError。
+    return null;
+  }
 }
 
 function normalizeAccountID(accountID) {
@@ -462,24 +467,31 @@ export function getActiveRuleBehavior() {
 export function loadLocalRuleConfig(accountID = DEFAULT_RULE_ACCOUNT_ID) {
   let raw = {};
   const account = normalizeAccountID(accountID);
-  if (hasWindowStorage()) {
+  const storage = windowStorage();
+  if (storage) {
     try {
-      raw = JSON.parse(window.localStorage.getItem(localConfigKey(account)) || '{}') || {};
+      raw = JSON.parse(storage.getItem(localConfigKey(account)) || '{}') || {};
     } catch {
       raw = {};
     }
     if (account === DEFAULT_RULE_ACCOUNT_ID) {
-      if (raw.footer_enabled == null) {
-        raw.footer_enabled = window.localStorage.getItem(LEGACY_FOOTER_KEY) !== 'false';
+      for (const key of [LEGACY_FOOTER_KEY, LEGACY_SKIP_UPLOAD_KEY]) {
+        if (raw[key] != null) continue;
+        try {
+          raw[key] = storage.getItem(key) !== 'false';
+        } catch {
+          // 单个旧键不可读时沿用默认值，其他偏好仍可用。
+        }
       }
-      if (raw.skip_upload == null) {
-        raw.skip_upload = window.localStorage.getItem(LEGACY_SKIP_UPLOAD_KEY) !== 'false';
-      }
-      if (window.localStorage.getItem(BAD_SKIP_UPLOAD_MIGRATION_KEY) === 'true' &&
-          window.localStorage.getItem(RESTORED_SKIP_UPLOAD_KEY) !== 'true') {
-        raw.skip_upload = true;
-        window.localStorage.setItem(LEGACY_SKIP_UPLOAD_KEY, 'true');
-        window.localStorage.setItem(RESTORED_SKIP_UPLOAD_KEY, 'true');
+      try {
+        if (storage.getItem(BAD_SKIP_UPLOAD_MIGRATION_KEY) === 'true' &&
+            storage.getItem(RESTORED_SKIP_UPLOAD_KEY) !== 'true') {
+          raw.skip_upload = true;
+          storage.setItem(LEGACY_SKIP_UPLOAD_KEY, 'true');
+          storage.setItem(RESTORED_SKIP_UPLOAD_KEY, 'true');
+        }
+      } catch {
+        // 迁移标记读写失败时保留已读取的设置，继续加载服务端规则。
       }
     }
   }
@@ -499,12 +511,13 @@ export function saveLocalRuleConfig(config, accountID = DEFAULT_RULE_ACCOUNT_ID)
   const account = normalizeAccountID(accountID);
   const normalized = normalizeRuleConfig(config);
   const stored = normalizeRuleConfigForRule(config, { rule_account_id: account });
-  if (hasWindowStorage()) {
+  const storage = windowStorage();
+  if (storage) {
     try {
-      window.localStorage.setItem(localConfigKey(account), JSON.stringify(stored));
+      storage.setItem(localConfigKey(account), JSON.stringify(stored));
       if (account === DEFAULT_RULE_ACCOUNT_ID) {
-        window.localStorage.setItem(LEGACY_FOOTER_KEY, String(normalized.footer_enabled));
-        window.localStorage.setItem(LEGACY_SKIP_UPLOAD_KEY, String(normalized.skip_upload));
+        storage.setItem(LEGACY_FOOTER_KEY, String(normalized.footer_enabled));
+        storage.setItem(LEGACY_SKIP_UPLOAD_KEY, String(normalized.skip_upload));
       }
     } catch {}
   }
@@ -514,8 +527,9 @@ export function saveLocalRuleConfig(config, accountID = DEFAULT_RULE_ACCOUNT_ID)
 export function loadLocalRulePreset(accountID = DEFAULT_RULE_ACCOUNT_ID) {
   const account = normalizeAccountID(accountID);
   let cached = {};
-  if (hasWindowStorage()) {
-    try { cached = JSON.parse(window.localStorage.getItem(localPresetKey(account)) || '{}') || {}; } catch { cached = {}; }
+  const storage = windowStorage();
+  if (storage) {
+    try { cached = JSON.parse(storage.getItem(localPresetKey(account)) || '{}') || {}; } catch { cached = {}; }
   }
   const identity = {
     id: String(cached.id || 'local'),
@@ -544,9 +558,10 @@ export function saveLocalRulePreset(preset, accountID = DEFAULT_RULE_ACCOUNT_ID)
     config: saveLocalRuleConfig(identity.config || {}, account),
     behavior: normalizeRuleBehaviorForRule(identity.behavior, identity),
   };
-  if (hasWindowStorage()) {
+  const storage = windowStorage();
+  if (storage) {
     try {
-      window.localStorage.setItem(localPresetKey(account), JSON.stringify({
+      storage.setItem(localPresetKey(account), JSON.stringify({
         id: stored.id,
         name: stored.name,
         baseline_id: stored.baseline_id,
