@@ -291,6 +291,11 @@ func (p *publishPipeline) sendTerminalPublishNotification(ctx context.Context, j
 func (p *publishPipeline) sendTerminalCardNotification(ctx context.Context, job publishJob, fallbackText string) error {
 	p.reviewCardUpdateMu.Lock()
 	defer p.reviewCardUpdateMu.Unlock()
+	return p.sendLatestTerminalCardNotificationUnlocked(ctx, job, fallbackText)
+}
+
+// 调用方持有 reviewCardUpdateMu。人工重发复用同一套重读和过期卡保护。
+func (p *publishPipeline) sendLatestTerminalCardNotificationUnlocked(ctx context.Context, job publishJob, fallbackText string) error {
 	latest, err := p.store.ByID(job.ID)
 	if err != nil {
 		return fmt.Errorf("发送卡片前重读任务 #%d 失败: %w", job.ID, err)
@@ -598,6 +603,22 @@ func (p *publishPipeline) sendConfiguredReviewCardToTargets(ctx context.Context,
 	return p.deliverReviewCards(ctx, job, card)
 }
 
+// 预检和实际投递按同一顺序选卡：本任务、选择卡、同批任务。
+func reviewCardDeliveryMessageID(job publishJob, chatID string, batch []publishJob) string {
+	if id := reviewCardMessageID(job, chatID); id != "" {
+		return id
+	}
+	if job.Group != nil && job.Group.ChatID == chatID && job.Group.ChoiceCard != "" {
+		return job.Group.ChoiceCard
+	}
+	for _, candidate := range batch {
+		if id := reviewCardMessageID(candidate, chatID); id != "" {
+			return id
+		}
+	}
+	return ""
+}
+
 func (p *publishPipeline) deliverReviewCards(ctx context.Context, job publishJob, card map[string]any) error {
 	settings, _, err := p.reviewDeliveryForJob(job)
 	if err != nil {
@@ -616,17 +637,7 @@ func (p *publishPipeline) deliverReviewCards(ctx context.Context, job publishJob
 		if chatID == "" {
 			continue
 		}
-		messageID := reviewCardMessageID(job, chatID)
-		if messageID == "" && job.Group != nil && job.Group.ChatID == chatID {
-			messageID = job.Group.ChoiceCard
-		}
-		if messageID == "" {
-			for _, candidate := range batch {
-				if messageID = reviewCardMessageID(candidate, chatID); messageID != "" {
-					break
-				}
-			}
-		}
+		messageID := reviewCardDeliveryMessageID(job, chatID, batch)
 		if messageID != "" {
 			if err := p.updateConfiguredReviewCard(ctx, job, chatID, messageID, card); errors.Is(err, feishu.ErrMessageExpired) {
 				// 这个群的卡过了飞书可更新期限：不挡其他群，最后如实返回。
