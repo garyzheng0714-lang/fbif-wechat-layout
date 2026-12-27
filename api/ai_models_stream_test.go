@@ -58,20 +58,27 @@ func fakeMimoStream(t *testing.T, think, tick time.Duration, answer string, stal
 	return srv
 }
 
-func shortAITimeouts(t *testing.T, idle, max time.Duration) {
+// 后台校对也会读 aiCallMaxDuration。只缩短断流时限，每次调用的总时限交给自己的上下文。
+func shortAIIdleTimeout(t *testing.T, idle time.Duration) {
 	t.Helper()
-	oldIdle, oldMax := aiIdleTimeout, aiCallMaxDuration
-	aiIdleTimeout, aiCallMaxDuration = idle, max
-	t.Cleanup(func() { aiIdleTimeout, aiCallMaxDuration = oldIdle, oldMax })
+	oldIdle := aiIdleTimeout
+	aiIdleTimeout = idle
+	t.Cleanup(func() { aiIdleTimeout = oldIdle })
+}
+
+func assessRiskWithTestTimeout(ctx context.Context, title, bodyText, who string) (riskcheck.Assessment, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return aiAssessRiskText(ctx, title, bodyText, who)
 }
 
 // TestAIRiskCheckSlowButAliveCompletes 长文模型想得久，只要一直在吐思考就等它答完（2026-12-03 投稿 #10 想了 5 分钟以上，
 // 撞上固定 300 秒的总时长三次都没查成）。这里「没动静」的时限缩到 200 毫秒，模型想 1 秒，照样查完。
 func TestAIRiskCheckSlowButAliveCompletes(t *testing.T) {
-	shortAITimeouts(t, 200*time.Millisecond, 10*time.Second)
+	shortAIIdleTimeout(t, 200*time.Millisecond)
 	fakeMimoStream(t, time.Second, 50*time.Millisecond, `{"level":"pass","headline":"未发现问题","items":[]}`, false)
 	usage := &aiUsage{}
-	got, err := aiAssessRiskText(withAIUsage(context.Background(), usage), "长文", strings.Repeat("一行表。", 3000), "test")
+	got, err := assessRiskWithTestTimeout(withAIUsage(t.Context(), usage), "长文", strings.Repeat("一行表。", 3000), "test")
 	if err != nil || got.Level != riskcheck.LevelPass {
 		t.Fatalf("想得久但一直有动静，要等它查完：%+v %v", got, err)
 	}
@@ -83,16 +90,16 @@ func TestAIRiskCheckSlowButAliveCompletes(t *testing.T) {
 // TestAIStalledCallFailsFastThenCardStillGoesOut 模型不出声了：过了「没动静」的时限就算没查成，不干等；
 // 投稿照样出卡、写明检查没做完（和文章、快讯同一道 riskcheck.OrFallback）。
 func TestAIStalledCallFailsFastThenCardStillGoesOut(t *testing.T) {
-	shortAITimeouts(t, 200*time.Millisecond, 10*time.Second)
+	shortAIIdleTimeout(t, 200*time.Millisecond)
 	fakeMimoStream(t, 0, 0, "", true)
 	start := time.Now()
-	_, err := aiAssessRiskText(context.Background(), "长文", "正文", "test")
+	_, err := assessRiskWithTestTimeout(t.Context(), "长文", "正文", "test")
 	if !errors.Is(err, errAIStalled) || time.Since(start) > 3*time.Second {
 		t.Fatalf("没动静要很快算卡住：%v（%s）", err, time.Since(start))
 	}
 
 	env := newContribTestEnv(t)
-	env.p.risk = aiAssessRiskText
+	env.p.risk = assessRiskWithTestTimeout
 	job, _, _ := env.p.submit(env.sub(t, 1, ""))
 	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
 	if env.cards.sentCount() != 1 || job.Risk == nil || !riskcheck.HasSystemFailure(job.Risk.Items) {
