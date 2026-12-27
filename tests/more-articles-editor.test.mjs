@@ -85,7 +85,7 @@ async function withEditorHost(fetchImpl, run) {
     setItem: (key, value) => saved.set(key, String(value)),
     removeItem: key => saved.delete(key),
   };
-  const keys = ['window', 'document', 'localStorage', 'location', 'fetch', 'createImageBitmap'];
+  const keys = ['window', 'document', 'localStorage', 'location', 'fetch', 'createImageBitmap', 'Image'];
   const previous = Object.fromEntries(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
   const previousWarn = console.warn;
   console.warn = () => {};
@@ -315,6 +315,97 @@ function mockCoverCanvas(t) {
     toDataURL() { return 'data:image/jpeg;base64,' + this.width; },
   }));
 }
+
+// 用不同宽度标记两张图片，按指定顺序结束本地解码或图库加载。
+function pendingCovers(t, editor) {
+  mockCoverCanvas(t);
+  const gallery = new Map();
+  globalThis.createImageBitmap = file => file.promise;
+  globalThis.Image = class {
+    set src(url) {
+      const load = gallery.get(url);
+      if (!load) return queueMicrotask(() => this.onerror());
+      load.promise.then(image => {
+        Object.assign(this, image);
+        this.onload();
+      }, () => this.onerror());
+    }
+  };
+  return (key, source, width) => {
+    const load = deferred();
+    const url = '/gallery-' + width + '.jpg';
+    gallery.set(url, load);
+    const task = source === '文件' ? editor.applyCoverFile(key, load) : editor.applyCoverUrl(key, url);
+    return {
+      success() { load.resolve({ width, height: 1 }); return task; },
+      fail() { load.reject(new Error('图片不可用')); return task; },
+    };
+  };
+}
+
+for (const first of ['文件', '图库']) {
+  for (const second of ['文件', '图库']) {
+    test(`连续换封面：先选${first}后选${second}，第一张晚完成不能覆盖第二张`, async t => {
+      await withEditorHost(null, async ({ editor, stored, previewCalls, reopen }) => {
+        editor.reload();
+        const key = editor.view()[0].key;
+        const pick = pendingCovers(t, editor);
+        const slow = pick(key, first, 1);
+        await pick(key, second, 2).success();
+        const count = previewCalls.length;
+        const writes = t.mock.method(localStorage, 'setItem');
+        await slow.success();
+        const expected = 'data:image/jpeg;base64,2';
+        assert.equal(stored()[0].cover_data_url, expected);
+        assert.equal(previewCalls.at(-1)[0].cover_data_url, expected);
+        assert.equal(previewCalls.length, count);
+        assert.equal(writes.mock.callCount(), 0);
+        const next = reopen();
+        assert.equal(next.cropTarget(next.view()[0].key).src, expected);
+      });
+    });
+  }
+}
+
+test('连续换封面：最后一张失败，保留已有封面和失败提示，忽略之前的成功或失败', async t => {
+  await withEditorHost(null, async ({ editor, stored, previewCalls }) => {
+    editor.reload();
+    const key = editor.view()[0].key;
+    const pick = pendingCovers(t, editor);
+    await pick(key, '文件', 1).success();
+    const count = previewCalls.length;
+    const slow = pick(key, '图库', 2);
+    const stale = pick(key, '文件', 3);
+    const latest = pick(key, '图库', 4);
+    await stale.fail();
+    assert.equal(editor.view()[0].status.tone, 'loading');
+    await latest.fail();
+    await slow.success();
+    assert.equal(editor.view()[0].status.text, '图片处理失败');
+    assert.equal(stored()[0].cover_data_url, 'data:image/jpeg;base64,1');
+    assert.equal(previewCalls.length, count);
+  });
+});
+
+test('两张卡各自换封面，拖动不取消选图，删除后迟到的结果不再写入', async t => {
+  await withEditorHost(null, async ({ editor, stored, previewCalls }) => {
+    editor.reload();
+    editor.add();
+    const [a, b] = editor.view();
+    const pick = pendingCovers(t, editor);
+    const slow = pick(a.key, '文件', 1);
+    await pick(b.key, '图库', 2).success();
+    editor.move(a.key, 1);
+    await slow.success();
+    assert.deepEqual(stored().map(c => c.cover_data_url), ['data:image/jpeg;base64,2', 'data:image/jpeg;base64,1']);
+    const removed = pick(b.key, '图库', 3);
+    editor.remove(b.key);
+    const count = previewCalls.length;
+    await removed.success();
+    assert.equal(previewCalls.length, count);
+    assert.deepEqual(stored().map(c => c.cover_data_url), ['data:image/jpeg;base64,1']);
+  });
+});
 
 for (const [mode, label] of [
   ['space', '给同一链接加空格'],
