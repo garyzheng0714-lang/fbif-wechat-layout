@@ -43,6 +43,8 @@ export function parseListedTests(stdout) {
 export function listRootTests(apiDir) {
   const out = execFileSync('go', ['test', '-race', '-list', '^(Test|Fuzz|Example)', '.'], {
     cwd: apiDir,
+    // 只列测试名时省去竞态检测器退出前的 1 秒等待。实际执行测试时沿用原设置。
+    env: { ...process.env, GORACE: process.env.GORACE ?? 'atexit_sleep_ms=0' },
     encoding: 'utf8',
     maxBuffer: 16 * 1024 * 1024,
   });
