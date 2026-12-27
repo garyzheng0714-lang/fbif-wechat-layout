@@ -143,9 +143,17 @@ func TestContribLinesInstallOnlyWithOwnVars(t *testing.T) {
 	if test.store.Path == prod.store.Path || filepath.Base(test.store.Path) != "contrib-jobs.json" || filepath.Base(prod.store.Path) != "contrib-prod-jobs.json" {
 		t.Fatalf("两条线各一个任务库：%s / %s", test.store.Path, prod.store.Path)
 	}
-	if test.line.listenAddr != "127.0.0.1:9011" || prod.line.listenAddr != "127.0.0.1:9012" ||
-		test.store.callbackURL != "http://127.0.0.1:18230/internal/contrib/status" || prod.store.callbackURL != "http://127.0.0.1:18232/internal/contrib/status" {
-		t.Fatalf("端口和回调地址照约定：%+v / %+v", test.line, prod.line)
+	if test.line.listenAddr != "127.0.0.1:9011" {
+		t.Error("测试环境的监听端口与约定不符")
+	}
+	if prod.line.listenAddr != "127.0.0.1:9012" {
+		t.Error("正式环境的监听端口与约定不符")
+	}
+	if test.store.callbackURL != "http://127.0.0.1:18230/internal/contrib/status" {
+		t.Error("测试环境的回调地址与约定不符")
+	}
+	if prod.store.callbackURL != "http://127.0.0.1:18232/internal/contrib/status" {
+		t.Error("正式环境的回调地址与约定不符")
 	}
 }
 
