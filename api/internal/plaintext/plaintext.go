@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 var (
@@ -45,11 +46,23 @@ func StripMarkdownFence(s string) string {
 
 // TruncateRunes 按字符数截断（中文一个字算一个，不能按字节截出半个汉字）。
 func TruncateRunes(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
+	if n < 0 {
+		panic("negative rune limit")
+	}
+	if len(s) <= n {
 		return s
 	}
-	return string(r[:n])
+	for i := range s {
+		if n == 0 {
+			// 截短后只保留前缀，避免摘要一直引用整篇文章。坏字节按原来的 []rune 逐个替换。
+			if !utf8.ValidString(s[:i]) {
+				return string([]rune(s[:i]))
+			}
+			return strings.Clone(s[:i])
+		}
+		n--
+	}
+	return s
 }
 
 // EscapeHTMLAttr 转义放进双引号属性值里的文字。
