@@ -343,10 +343,19 @@ func TestGroupChoiceUpdatesOnlyOriginalCard(t *testing.T) {
 			if len(env.sent) != 1 || env.lookups != 0 || env.fetchCalls != 0 || !strings.Contains(env.sent[0], groupintake.ChooseAction) {
 				t.Fatal("选择前不应交稿")
 			}
+			// 正式环境把交稿排到后台。先验点击回包，再用原测试调度跑完这一次交稿。
+			spawn := env.pipeline.spawn
+			var queued []func()
+			env.pipeline.spawn = func(f func()) { queued = append(queued, f) }
 			chosen := env.choose(t, "ou_reviewer", "oc_flash_test", "om_card_1", kind)
 			if chosen.Card == nil {
 				t.Fatal("点选类型应立即原位返回第 1 步进度卡")
 			}
+			env.pipeline.spawn = spawn
+			if len(queued) != 1 || env.lookups != 0 || env.fetchCalls != 0 {
+				t.Fatalf("回包时只应排队一次，排队 %d，快讯 %d，文章 %d", len(queued), env.lookups, env.fetchCalls)
+			}
+			queued[0]()
 			if kind == opsFlash {
 				j := waitFlashStage(t, env.flash.p, 1, flashStagePublished)
 				if j.ReviewedBy != "ou_reviewer" || j.Group.Sender != "ou_sender" {
