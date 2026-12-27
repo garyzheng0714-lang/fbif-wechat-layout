@@ -20,9 +20,8 @@ const editor = `<!doctype html><meta charset="utf-8">
   }]);
 </script>`;
 
-test('排版对照采集独立保存每篇，保留宿主草稿并遵守页面嵌入限制', async ({ page }) => {
-  const saves = [];
-  await page.route('**/*', route => {
+async function openHarness(page, onSave) {
+  await page.route('**/*', async route => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
     const path = url.pathname;
@@ -30,8 +29,8 @@ test('排版对照采集独立保存每篇，保留宿主草稿并遵守页面�
     if (path === '/harness.js') return route.fulfill({ contentType: 'text/javascript', body: harness });
     if (path === '/api/rules/active') return route.fulfill({ json: {} });
     if (path.startsWith('/save/')) {
-      if (path.endsWith('.html')) saves.push(route.request().postData());
-      return route.fulfill({ body: '' });
+      const status = await onSave(path, route.request().postData());
+      return route.fulfill({ status: status ?? 200, body: '' });
     }
     const headers = { 'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), fullscreen=()' };
     if (path === '/deny') headers['X-Frame-Options'] = 'DENY';
@@ -39,6 +38,13 @@ test('排版对照采集独立保存每篇，保留宿主草稿并遵守页面�
     return route.fulfill({ contentType: 'text/html', headers, body: editor });
   });
   await page.goto(origin);
+}
+
+test('排版对照采集独立保存每篇，保留宿主草稿并遵守页面嵌入限制', async ({ page }) => {
+  const saves = [];
+  await openHarness(page, (path, body) => {
+    if (path.endsWith('.html')) saves.push(body);
+  });
   const result = await page.evaluate(async () => {
     await import('/harness.js');
     window.starts = [];
@@ -60,4 +66,68 @@ test('排版对照采集独立保存每篇，保留宿主草稿并遵守页面�
   assert.deepEqual(result.ok, [true, false, false, true]);
   assert.deepEqual(result.starts, [[0, 0, '/mp/a', false], [0, 0, '/ft/b', false]]);
   assert.deepEqual(saves, ['demo0', 'demo3']);
+});
+
+test('临时页中途写入并关闭，采集保留它的数据，拒绝重叠调用', async ({ page }) => {
+  const summaries = [];
+  await openHarness(page, async (path, body) => {
+    if (path.endsWith('capture-results.json')) summaries.push(JSON.parse(body).map(row => row.name));
+    if (!path.endsWith('.html')) return;
+    await page.evaluate(async () => {
+      localStorage.theme = '日间';
+      sessionStorage.draft = '正在编辑';
+      const other = await window.openPeer();
+      other.contentWindow.localStorage.note = '保留';
+      other.contentWindow.sessionStorage.draft = '新草稿';
+      other.remove();
+    });
+  });
+  const result = await page.evaluate(async () => {
+    await import('/harness.js');
+    window.starts = [];
+    window.openPeer = () => new Promise(resolve => {
+      const peer = document.createElement('iframe');
+      peer.credentialless = true;
+      peer.srcdoc = '<body>同源临时页</body>';
+      peer.onload = () => resolve(peer);
+      document.body.appendChild(peer);
+    });
+    const pending = window.__layoutCaptureAll([{ path: '/mp/a', account: 'test', input: { kind: 'text', id: 'a', value: 'demo' } }]);
+    const busy = await window.__layoutCaptureAll([]).then(() => '', err => err.message);
+    const rows = await pending;
+    const other = await window.openPeer();
+    const data = [other.contentWindow.localStorage.note, other.contentWindow.sessionStorage.draft];
+    other.remove();
+    return { busy, rows, data, host: [localStorage.theme, sessionStorage.draft], frames: window.length };
+  });
+  assert.deepEqual(result.data, ['保留', '新草稿']);
+  assert.deepEqual(result.host, ['日间', '正在编辑']);
+  assert.match(result.busy, /正在采集/);
+  assert.equal(result.rows[0].ok, false);
+  assert.match(result.rows[0].error, /共用临时存储/);
+  assert.deepEqual(summaries, [['test--a']]);
+  assert.equal(result.frames, 0);
+});
+
+test('单篇保存失败后能继续，汇总保存失败后可重新采集', async ({ page }) => {
+  let summaries = 0;
+  await openHarness(page, path => {
+    if (path.endsWith('--a.html') || (path.endsWith('capture-results.json') && ++summaries === 1)) return 500;
+  });
+  const result = await page.evaluate(async () => {
+    await import('/harness.js');
+    window.starts = [];
+    const sample = id => ({ path: '/mp/' + id, account: 'test', input: { kind: 'text', id, value: id } });
+    const error = await window.__layoutCaptureAll(['a', 'b'].map(sample)).then(() => '', err => err.message);
+    const first = window.__layoutCaptureResults.map(row => row.ok);
+    const done = window.__layoutCaptureDone;
+    const retry = await window.__layoutCaptureAll([sample('c')]);
+    return { error, first, done, retry: retry.map(row => row.ok), starts: starts.map(row => row.slice(0, 2)), frames: window.length };
+  });
+  assert.match(result.error, /capture-results.json.*500/);
+  assert.deepEqual(result.first, [false, true]);
+  assert.equal(result.done, false);
+  assert.deepEqual(result.retry, [true]);
+  assert.deepEqual(result.starts, [[0, 0], [0, 0], [0, 0]]);
+  assert.equal(result.frames, 0);
 });

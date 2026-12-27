@@ -136,12 +136,14 @@ async function captureIn(win, { account, input, noMoreArticles = false }) {
   return { name, bytes: html.length, images: (html.match(/<img\b/gi) || []).length };
 }
 
-// 本地采集入口代填身份。用独立的临时存储跑样本，仍让浏览器按编辑器的响应头加载页面。
+// 本地采集入口代填身份。编辑器由浏览器直接加载，沿用它的响应头和嵌入限制。
 async function captureSample(sample) {
   const url = new URL(sample.path, document.baseURI);
   if (url.origin !== location.origin || !/^https?:$/.test(url.protocol)) throw new Error('编辑器必须同源');
   const frame = document.createElement('iframe');
-  if (window.credentialless || !('credentialless' in frame)) throw new Error('请在支持临时隔离页面的普通 Chromium 标签页采集');
+  if (window !== window.top || window.credentialless || !('credentialless' in frame)) {
+    throw new Error('请在支持临时隔离页面的普通 Chromium 标签页采集');
+  }
   frame.credentialless = true;
   frame.srcdoc = '<!doctype html><body>';
   frame.style.cssText = 'position:fixed;left:0;top:0;width:1440px;height:900px;border:0;background:#fff;z-index:99999';
@@ -150,15 +152,32 @@ async function captureSample(sample) {
     document.body.appendChild(frame);
     await ready;
     const isolated = frame.contentWindow;
-    if (!isolated.credentialless || isolated.localStorage.length || isolated.sessionStorage.length) {
-      throw new Error('隔离存储不可用或已有数据，请换空白标签页采集');
+    const peers = 'iframe[credentialless]';
+    if (!isolated.credentialless || isolated.localStorage.length || isolated.sessionStorage.length ||
+        [...document.querySelectorAll(peers)].some(other => other !== frame)) {
+      throw new Error('隔离存储不可用或正在共用，请换空白标签页采集');
     }
-    // 同一标签页的临时帧共用存储。外层保留到这篇结束，失败时也能清掉本篇残留。
     const { localStorage: local, sessionStorage: session } = isolated;
     const editor = isolated.document.createElement('iframe');
     editor.credentialless = true;
     editor.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0';
     editor.src = url.href;
+
+    // 同一标签页的临时帧共用存储。另一个帧即使写完就退出，也不能再清空这个区。
+    let shared = false;
+    const observer = new MutationObserver(records => {
+      for (const record of records) {
+        if (record.type === 'attributes' && record.target !== frame) shared = true;
+        for (const node of record.addedNodes) {
+          if (node.matches?.(peers) || node.querySelector?.(peers)) shared = true;
+        }
+      }
+    });
+    observer.observe(document, { subtree: true, childList: true, attributeFilter: ['credentialless'] });
+    isolated.addEventListener('storage', event => {
+      if (event.url !== url.href) shared = true;
+    });
+    let result;
     try {
       const loaded = new Promise(resolve => editor.addEventListener('load', resolve, { once: true }));
       isolated.document.body.appendChild(editor);
@@ -167,28 +186,42 @@ async function captureSample(sample) {
           editor.contentDocument.contentType !== 'text/html' || !editor.contentWindow.credentialless) {
         throw new Error('编辑器加载失败或已跳转');
       }
-      return await captureIn(editor.contentWindow, sample);
+      // storage 只通知其他文档，编辑器自己收到的事件一定来自别处。
+      editor.contentWindow.addEventListener('storage', () => { shared = true; });
+      result = await captureIn(editor.contentWindow, sample);
     } finally {
       editor.remove();
-      local.clear();
-      session.clear();
+      observer.disconnect();
+      if (!shared) {
+        local.clear();
+        session.clear();
+      }
     }
+    if (shared) throw new Error('有其他页面共用临时存储，已保留数据，请换空白标签页重试');
+    return result;
   } finally {
     frame.remove();
   }
 }
 
 window.__layoutCaptureAll = async samples => {
-  window.__layoutCaptureResults = [];
-  window.__layoutCaptureDone = false;
-  for (const sample of samples) {
-    try {
-      window.__layoutCaptureResults.push({ ok: true, ...(await captureSample(sample)) });
-    } catch (err) {
-      window.__layoutCaptureResults.push({ ok: false, name: `${sample.account}--${sample.input.id}`, error: String(err && err.message || err) });
+  if (window.__layoutCaptureRunning) throw new Error('当前标签页正在采集，请等待完成');
+  window.__layoutCaptureRunning = true;
+  try {
+    const results = [];
+    window.__layoutCaptureResults = results;
+    window.__layoutCaptureDone = false;
+    for (const sample of samples) {
+      try {
+        results.push({ ok: true, ...(await captureSample(sample)) });
+      } catch (err) {
+        results.push({ ok: false, name: `${sample.account}--${sample.input.id}`, error: String(err && err.message || err) });
+      }
     }
+    await save('capture-results.json', JSON.stringify(results, null, 2));
+    window.__layoutCaptureDone = true;
+    return results;
+  } finally {
+    window.__layoutCaptureRunning = false;
   }
-  await save('capture-results.json', JSON.stringify(window.__layoutCaptureResults, null, 2));
-  window.__layoutCaptureDone = true;
-  return window.__layoutCaptureResults;
 };
