@@ -40,10 +40,9 @@ export function parseListedTests(stdout) {
   return [...new Set(tests)].sort();
 }
 
-export function listRootTests(apiDir, env = process.env) {
+export function listRootTests(apiDir) {
   const out = execFileSync('go', ['test', '-race', '-list', '^(Test|Fuzz|Example)', '.'], {
     cwd: apiDir,
-    env,
     encoding: 'utf8',
     maxBuffer: 16 * 1024 * 1024,
   });
@@ -51,13 +50,16 @@ export function listRootTests(apiDir, env = process.env) {
 }
 
 export function listSubPackages(apiDir) {
-  const rootPkg = execFileSync('go', ['list', '-race', '.'], { cwd: apiDir, encoding: 'utf8' }).trim();
-  const out = execFileSync('go', ['list', '-race', './...'], { cwd: apiDir, encoding: 'utf8' });
-  return out
-    .split('\n')
-    .map(l => l.trim())
-    .filter(p => p && p !== rootPkg)
-    .sort();
+  const options = { cwd: apiDir, encoding: 'utf8' };
+  // 同一次查询显式带上根包，只有子目录含 Go 文件时仍要报错。
+  const out = execFileSync('go', ['list', '-race', './...', '.'], options);
+  const packages = out.split('\n').map(line => line.trim()).filter(Boolean).sort();
+  const [root, ...children] = packages;
+  if (root && children.every(pkg => pkg.startsWith(`${root}/`))) return children;
+
+  // 导入路径没有共同的根包前缀时，让 Go 单独确认根包，避免漏掉子包。
+  const rootPkg = execFileSync('go', ['list', '-race', '.'], options).trim();
+  return packages.filter(pkg => pkg !== rootPkg);
 }
 
 export function escapeRegex(s) {
@@ -160,11 +162,7 @@ export async function cmdRun(args) {
   }
   fs.mkdirSync(outDir, { recursive: true });
 
-  // 仅分片列名单时省去退出等待。汇总会重新列举，保留检测 TestMain 退出期竞态的时间。
-  const allTests = listRootTests(apiDir, {
-    ...process.env,
-    GORACE: process.env.GORACE ?? 'atexit_sleep_ms=0',
-  });
+  const allTests = listRootTests(apiDir);
   const shardTests = allTests.filter((_, idx) => idx % total === shard - 1);
   const allPkgs = listSubPackages(apiDir);
   const shardPkgs = allPkgs.filter((_, idx) => idx % total === shard - 1);
