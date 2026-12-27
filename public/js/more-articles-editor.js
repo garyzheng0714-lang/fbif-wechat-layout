@@ -111,7 +111,7 @@ export function createMoreArticlesEditor({ pushPreview, getArticleImageSrcs = ()
   function info(card) {
     let m = meta.get(card);
     if (!m) {
-      m = { key: 'ma' + (++seq), input: null, version: 0, inFlight: '', committed: '', status: null, thumb: null, thumbSeq: 0, saveTimer: 0, fetchTimer: 0 };
+      m = { key: 'ma' + (++seq), input: null, version: 0, linkVersion: 0, inFlight: '', committed: '', status: null, thumb: null, thumbSeq: 0, saveTimer: 0, fetchTimer: 0 };
       meta.set(card, m);
     }
     return m;
@@ -179,21 +179,27 @@ export function createMoreArticlesEditor({ pushPreview, getArticleImageSrcs = ()
     if (current(card, version)) return refreshThumb(card);
   }
 
-  function refreshList({ save = false } = {}) {
+  function refreshList({ changed = false } = {}) {
     // 一张都没有、或全是空卡：换成规则里的默认推荐。
     const seed = cards.every(c => !c.href && !c.imgurl && !c.title && !c.cover_data_url);
     if (seed) {
       cards.forEach(stopTimers);
       cards = makeFreshUploadCards();
+      saveCards(cards);
     }
     const list = cards;
-    if (save || seed) saveCards(list);
     for (const card of list) {
       if (!info(card).thumb) refreshThumb(card);
       if (cards !== list) return; // 空卡的缩略图会同步通知。
     }
     emit();
-    if (cards === list && (save || seed)) push();
+    if (cards === list && (changed || seed)) push();
+  }
+
+  function persist() {
+    // 先存删除后的列表。即使空间不够写入默认推荐，重开也不会恢复已删的卡。
+    saveCards(cards);
+    refreshList({ changed: true });
   }
 
   async function fetchMeta(card, { quiet = false } = {}) {
@@ -265,19 +271,21 @@ export function createMoreArticlesEditor({ pushPreview, getArticleImageSrcs = ()
   }
 
   async function applyCover(card, makeDataUrl) {
-    const { version } = info(card);
+    // 同一篇文章自动抓取或加载图库时，用户选中的封面仍有效。
+    const { linkVersion } = info(card);
+    const currentCover = () => cards.includes(card) && info(card).linkVersion === linkVersion;
     setStatus(card, '处理图片中', 'loading');
-    if (!current(card, version)) return;
+    if (!currentCover()) return;
     let dataUrl;
     try {
       dataUrl = await makeDataUrl();
     } catch (err) {
-      if (!current(card, version)) return;
+      if (!currentCover()) return;
       console.warn('[more-articles] cover failed', err);
       setStatus(card, '图片处理失败', 'error');
       return;
     }
-    if (!current(card, version)) return;
+    if (!currentCover()) return;
     card.cover_data_url = dataUrl;
     card.composite_url = null;
     card.composite_hash = null;
@@ -297,14 +305,14 @@ export function createMoreArticlesEditor({ pushPreview, getArticleImageSrcs = ()
     },
     add() {
       cards = [...cards, emptyCard()];
-      refreshList({ save: true });
+      persist();
     },
     remove(key) {
       const card = byKey(key);
       if (!card) return;
       stopTimers(card);
       cards = cards.filter(c => c !== card);
-      refreshList({ save: true });
+      persist();
     },
     move(key, toIndex) {
       const from = cards.findIndex(c => info(c).key === key);
@@ -314,14 +322,14 @@ export function createMoreArticlesEditor({ pushPreview, getArticleImageSrcs = ()
       const [card] = next.splice(from, 1);
       next.splice(to, 0, card);
       cards = next;
-      refreshList({ save: true });
+      persist();
     },
     /** 清空：回到规则里的默认推荐。 */
     reset() {
       resetCards();
       cards.forEach(stopTimers);
       cards = [];
-      refreshList({ save: true });
+      refreshList();
     },
 
     /** 链接框每改一下：作废在途的抓取，停顿一下存起来、像公众号链接就自动抓。 */
@@ -332,7 +340,12 @@ export function createMoreArticlesEditor({ pushPreview, getArticleImageSrcs = ()
       bump(card);
       m.inFlight = '';
       m.input = value;
-      card.href = String(value || '').trim();
+      const url = String(value || '').trim();
+      if (url !== String(card.href || '').trim()) {
+        m.linkVersion++;
+        if (m.status?.tone === 'loading') m.status = null;
+      }
+      card.href = url;
       // 先登记两个回调，通知里改链或关闭时就能一起取消。
       stopTimers(card);
       m.saveTimer = setTimeout(() => saveAndPreview(card), DEBOUNCE_MS);

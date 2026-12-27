@@ -151,6 +151,30 @@ test('第一次打开、删到一张不剩、恢复默认，都回到规则里�
   });
 });
 
+test('删掉最后一张卡后，即使默认推荐存不下，重开也不会恢复已删卡', async t => {
+  await withEditorHost(null, async ({ editor, reopen, stored, previewCalls }) => {
+    const old = JSON.stringify([{ href: 'https://mp.weixin.qq.com/s/removed', title: '已删卡' }]);
+    localStorage.setItem(STORE_KEY, old);
+    editor.reload();
+    const setItem = localStorage.setItem;
+    let rejected = 0;
+    const quota = t.mock.method(localStorage, 'setItem', (key, value) => {
+      if (key === STORE_KEY && value.length > old.length) {
+        rejected++;
+        throw new DOMException('存储已满', 'QuotaExceededError');
+      }
+      setItem(key, value);
+    });
+    editor.remove(editor.view()[0].key);
+    assert.equal(rejected, 1);
+    assert.deepEqual(stored(), []);
+    assert.equal(previewCalls.at(-1)[0].title, '默认推荐');
+    quota.mock.restore();
+    assert.equal(reopen().view()[0].url, 'https://mp.weixin.qq.com/s/default-recommended');
+    assert.equal(stored()[0].title, '默认推荐');
+  });
+});
+
 // 先让当前异步任务排好定时器。一次跳到终点会让中途新增的定时器从终点才开始计时。
 async function advanceClock(t, ms) {
   await setImmediate();
@@ -291,6 +315,72 @@ function mockCoverCanvas(t) {
     toDataURL() { return 'data:image/jpeg;base64,' + this.width; },
   }));
 }
+
+for (const [mode, label] of [
+  ['space', '给同一链接加空格'],
+  ['auto', '自动抓取成功'],
+  ['error', '自动抓取失败'],
+  ['library', '加载同一篇文章的图库'],
+]) {
+  test(`换图过程中${label}，处理完成后保留手选封面`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const url = 'https://mp.weixin.qq.com/s/cover-' + mode;
+    const asked = [];
+    const fetchImpl = async (_endpoint, options) => {
+      asked.push(JSON.parse(options.body).url);
+      if (mode === 'error') throw new Error('合成请求失败');
+      return { ok: true, json: async () => ({ source_url: url, title: '同一篇文章', image_urls: ['/body.jpg'] }) };
+    };
+    await withEditorHost(fetchImpl, async ({ editor, reopen, stored, previewCalls }) => {
+      const pending = deferred();
+      globalThis.createImageBitmap = () => pending.promise;
+      mockCoverCanvas(t);
+      editor.reload();
+      const key = editor.view()[0].key;
+      editor.setUrl(key, url);
+      if (mode === 'space') await editor.fetchNow(key);
+      const work = editor.applyCoverFile(key, 'chosen');
+      if (mode === 'space') editor.setUrl(key, url + ' ');
+      if (mode === 'library') await editor.coverSources(key);
+      else await advanceClock(t, 400);
+      assert.deepEqual(asked, [url]);
+      if (mode === 'error') assert.equal(editor.view()[0].status.tone, 'error');
+      pending.resolve({ width: 1, height: 1 });
+      await work;
+      const picked = 'data:image/jpeg;base64,1';
+      assert.equal(stored()[0].href, url);
+      assert.equal(stored()[0].cover_data_url, picked);
+      assert.equal(previewCalls.at(-1)[0].cover_data_url, picked);
+      assert.deepEqual(editor.view()[0].status, { text: '已替换', tone: 'success' });
+      const next = reopen();
+      assert.equal(next.cropTarget(next.view()[0].key).src, picked);
+    });
+  });
+}
+
+test('换图时清空链接会结束加载，改链再粘回原链接也不接收之前的封面', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await withEditorHost(null, async ({ editor, stored, previewCalls }) => {
+    const pending = deferred();
+    globalThis.createImageBitmap = file => file === 'old' ? pending.promise : { width: 1, height: 1 };
+    mockCoverCanvas(t);
+    editor.reload();
+    const { key, url } = editor.view()[0];
+    const old = editor.applyCoverFile(key, 'old');
+    editor.setUrl(key, '');
+    assert.equal(editor.view()[0].status, null);
+    editor.setUrl(key, url);
+    await editor.applyCoverFile(key, 'new');
+    const count = previewCalls.length;
+    const writes = t.mock.method(localStorage, 'setItem');
+    pending.resolve({ width: 2, height: 1 });
+    await old;
+    assert.equal(writes.mock.callCount(), 0);
+    assert.equal(previewCalls.length, count);
+    assert.equal(stored()[0].cover_data_url, 'data:image/jpeg;base64,1');
+    assert.equal(editor.view()[0].status.text, '已替换');
+  });
+});
 
 test('关闭时还在处理的封面不能写回，重新打开后仍能换封面', async t => {
   await withEditorHost(async () => { throw new Error('不该抓'); }, async ({ editor, reopen, stored, previewCalls }) => {
