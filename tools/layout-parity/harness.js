@@ -136,34 +136,88 @@ async function captureIn(win, { account, input, noMoreArticles = false }) {
   return { name, bytes: html.length, images: (html.match(/<img\b/gi) || []).length };
 }
 
-// 每篇单独开一个嵌入的编辑器页（上一篇的本篇状态存在本地存储里，开之前清掉），抓完拆掉。
-async function openEditor(path) {
-  localStorage.clear();
-  sessionStorage.clear();
+// 每篇有自己的内存对象。编辑器既用 Web Storage 方法，也可能直接按键读写。
+function sampleStorage() {
+  const values = Object.create(null);
+  const api = {
+    get length() { return Object.keys(values).length; },
+    key(index) { return Object.keys(values)[index] ?? null; },
+    getItem(key) { return values[key] ?? null; },
+    setItem(key, value) { values[key] = String(value); },
+    removeItem(key) { delete values[key]; },
+    clear() { for (const key of Object.keys(values)) delete values[key]; },
+  };
+  return new Proxy(values, {
+    get: (target, key) => Object.hasOwn(api, key) ? api[key] : target[key],
+    set(target, key, value) { target[key] = String(value); return true; },
+  });
+}
+
+// 本地采集入口代填身份。编辑器由浏览器直接加载，沿用它的响应头和嵌入限制。
+async function captureSample(sample) {
+  const url = new URL(sample.path, document.baseURI);
+  if (url.origin !== location.origin || !/^https?:$/.test(url.protocol)) throw new Error('编辑器必须同源');
   const frame = document.createElement('iframe');
+  if (window !== window.top || window.credentialless || !('credentialless' in frame)) {
+    throw new Error('请在支持临时隔离页面的普通 Chromium 标签页采集');
+  }
+  frame.credentialless = true;
+  frame.srcdoc = '<!doctype html><body>';
   frame.style.cssText = 'position:fixed;left:0;top:0;width:1440px;height:900px;border:0;background:#fff;z-index:99999';
-  frame.src = path;
-  document.body.appendChild(frame);
-  await new Promise(resolve => frame.addEventListener('load', resolve, { once: true }));
-  return frame;
+  try {
+    const ready = new Promise(resolve => frame.addEventListener('load', resolve, { once: true }));
+    document.body.appendChild(frame);
+    await ready;
+    const isolated = frame.contentWindow;
+    if (!isolated.credentialless || isolated.localStorage.length || isolated.sessionStorage.length) {
+      throw new Error('隔离存储不可用或已有数据，请换空白标签页采集');
+    }
+    const editor = isolated.document.createElement('iframe');
+    editor.credentialless = true;
+    editor.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0';
+    editor.src = url.href;
+    const loaded = new Promise(resolve => editor.addEventListener('load', resolve, { once: true }));
+    isolated.document.body.appendChild(editor);
+    // 在首次同源导航执行页面脚本前装入。若导航替换了初始窗口，拒绝采集。
+    const local = sampleStorage();
+    const session = sampleStorage();
+    Object.defineProperties(editor.contentWindow, {
+      localStorage: { value: local },
+      sessionStorage: { value: session },
+    });
+    await loaded;
+    const win = editor.contentWindow;
+    if (!editor.contentDocument || win.location.href !== url.href ||
+        editor.contentDocument.contentType !== 'text/html' || !win.credentialless) {
+      throw new Error('编辑器加载失败或已跳转');
+    }
+    if (win.localStorage !== local || win.sessionStorage !== session) {
+      throw new Error('编辑器未使用本篇临时存储，已停止本篇采集');
+    }
+    return await captureIn(win, sample);
+  } finally {
+    frame.remove();
+  }
 }
 
 window.__layoutCaptureAll = async samples => {
-  window.__layoutCaptureResults = [];
-  window.__layoutCaptureDone = false;
-  for (const sample of samples) {
-    const frame = await openEditor(sample.path);
-    try {
-      window.__layoutCaptureResults.push({ ok: true, ...(await captureIn(frame.contentWindow, sample)) });
-    } catch (err) {
-      window.__layoutCaptureResults.push({ ok: false, name: `${sample.account}--${sample.input.id}`, error: String(err && err.message || err) });
-    } finally {
-      frame.remove();
+  if (window.__layoutCaptureRunning) throw new Error('当前标签页正在采集，请等待完成');
+  window.__layoutCaptureRunning = true;
+  try {
+    const results = [];
+    window.__layoutCaptureResults = results;
+    window.__layoutCaptureDone = false;
+    for (const sample of samples) {
+      try {
+        results.push({ ok: true, ...(await captureSample(sample)) });
+      } catch (err) {
+        results.push({ ok: false, name: `${sample.account}--${sample.input.id}`, error: String(err && err.message || err) });
+      }
     }
+    await save('capture-results.json', JSON.stringify(results, null, 2));
+    window.__layoutCaptureDone = true;
+    return results;
+  } finally {
+    window.__layoutCaptureRunning = false;
   }
-  localStorage.clear();
-  sessionStorage.clear();
-  await save('capture-results.json', JSON.stringify(window.__layoutCaptureResults, null, 2));
-  window.__layoutCaptureDone = true;
-  return window.__layoutCaptureResults;
 };
