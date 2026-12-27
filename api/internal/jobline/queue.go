@@ -58,6 +58,10 @@ func (r *jobRunner) Kick(id int64) {
 
 // scheduleAt 到点再叫一次；同一条只留最新的一个定时。
 func (r *jobRunner) ScheduleAt(id int64, at time.Time) {
+	r.scheduleWithTimer(id, at, time.AfterFunc)
+}
+
+func (r *jobRunner) scheduleWithTimer(id int64, at time.Time, afterFunc func(time.Duration, func()) *time.Timer) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.stopped {
@@ -66,12 +70,19 @@ func (r *jobRunner) ScheduleAt(id int64, at time.Time) {
 	if t := r.timers[id]; t != nil {
 		t.Stop()
 	}
-	r.timers[id] = time.AfterFunc(time.Until(at), func() {
+	var timer *time.Timer
+	timer = afterFunc(time.Until(at), func() {
 		r.mu.Lock()
+		// Stop 无法撤回已经启动的回调。改期后，旧回调不能删除新定时或唤醒任务。
+		if r.timers[id] != timer {
+			r.mu.Unlock()
+			return
+		}
 		delete(r.timers, id)
 		r.mu.Unlock()
 		r.Kick(id)
 	})
+	r.timers[id] = timer
 }
 
 func (r *jobRunner) Stop() {
