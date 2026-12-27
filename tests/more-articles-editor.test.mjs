@@ -712,6 +712,46 @@ test('抓链接只认最新一次，结果跟着卡片走：删卡、拖动、�
   });
 });
 
+for (const reopenFirst of [false, true]) {
+  test(`手选封面后${reopenFirst ? '重开再抓' : '自动抓取'}同一篇，保留封面和裁剪，换文章才重置`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const url = 'https://mp.weixin.qq.com/s/keep-cover-' + reopenFirst;
+    const other = url + '-other';
+    const asked = [];
+    const fetchImpl = async (_endpoint, options) => {
+      const source = JSON.parse(options.body).url;
+      asked.push(source);
+      return { ok: true, json: async () => ({ source_url: source, title: '更新标题', cover_url: '/new.jpg' }) };
+    };
+    await withEditorHost(fetchImpl, async ({ editor, stored, previewCalls, reopen }) => {
+      globalThis.createImageBitmap = async () => ({ width: 1, height: 1 });
+      mockCoverCanvas(t);
+      editor.reload();
+      const key = editor.view()[0].key;
+      editor.setUrl(key, url);
+      await editor.applyCoverFile(key, 'chosen');
+      const crop = { x: 0.2, y: 0.6, scale: 1.5 };
+      editor.setCrop(key, crop);
+      const current = reopenFirst ? reopen() : editor;
+      const id = current.view()[0].key;
+      if (reopenFirst) await current.fetchNow(id);
+      else await advanceClock(t, 400);
+      assert.deepEqual(asked, [url]);
+      for (const card of [stored()[0], previewCalls.at(-1)[0]]) {
+        assert.equal(card.title, '更新标题');
+        assert.equal(card.cover_data_url, 'data:image/jpeg;base64,1');
+        assert.deepEqual(card.crop, crop);
+      }
+      current.setUrl(id, other);
+      await current.fetchNow(id);
+      assert.deepEqual(asked, [url, other]);
+      assert.equal(stored()[0].href, other);
+      assert.equal(stored()[0].cover_data_url, null);
+      assert.deepEqual(current.cropTarget(id).crop, { x: 0.5, y: 0.5, scale: 1 });
+    });
+  });
+}
+
 test('裁剪：外站封面走图片代理，存下裁剪后作废旧的合成图', async () => {
   await withEditorHost(async () => { throw new Error('不该抓'); }, async ({ editor, stored, previewCalls }) => {
     editor.reload();

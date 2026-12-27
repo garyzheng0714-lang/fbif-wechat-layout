@@ -222,10 +222,11 @@ export function createMoreArticlesEditor({ pushPreview, getArticleImageSrcs = ()
       m.committed = card.href;
       m.input = card.href;
       if (got.title) card.title = got.title;
-      if (got.cover_url) card.imgurl = got.cover_url;
+      if (got.cover_url) {
+        if (!card.cover_data_url && got.cover_url !== card.imgurl) card.crop = { ...DEFAULT_CROP };
+        card.imgurl = got.cover_url;
+      }
       card.image_urls = Array.isArray(got.image_urls) ? got.image_urls : [];
-      card.cover_data_url = null;
-      card.crop = { ...DEFAULT_CROP };
       card.composite_url = null;
       card.composite_hash = null;
       card.final_url = null;
@@ -345,6 +346,10 @@ export function createMoreArticlesEditor({ pushPreview, getArticleImageSrcs = ()
       if (url !== String(card.href || '').trim()) {
         m.coverVersion++;
         if (m.status?.tone === 'loading') m.status = null;
+        // 封面和裁剪跟着文章走。同一篇的抓取可能晚于选图完成。
+        m.committed = '';
+        card.cover_data_url = null;
+        card.crop = { ...DEFAULT_CROP };
       }
       card.href = url;
       // 先登记两个回调，通知里改链或关闭时就能一起取消。
