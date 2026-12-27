@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"strings"
 	"sync"
@@ -390,6 +391,79 @@ func (p *publishPipeline) recheckPublishRisk(ctx context.Context, jobID int64) (
 	return updated, p.sendReviewPendingNotification(ctx, updated)
 }
 
+func checkReviewCardRefresh(job publishJob) error {
+	if job.retiredOps() {
+		return errors.New(retiredOpsMessage)
+	}
+	switch job.Stage {
+	case publishStageAwaitingReview, publishStagePublished, publishStageOffline, publishStageRejected, publishStageFailed:
+		return nil
+	default:
+		return fmt.Errorf("任务当前阶段（%s）没有对应的审核卡，无法刷新", job.Stage)
+	}
+}
+
+// 持发送锁预检。自动稿只能更新仍然存在的卡，每个目标群都要能找到。
+func (p *publishPipeline) checkReviewCardResend(job publishJob) error {
+	if job.ReviewedBy == publishStaleCleanupActor {
+		return errors.New("清理任务只更新原审核卡，无法重发")
+	}
+	if p.deliverySettings == nil {
+		if job.AutoPublished {
+			return errors.New("自动稿只更新原审核卡")
+		}
+		return nil
+	}
+	recalling := map[string]bool{strings.TrimSpace(job.ReviewCardMsgID): true}
+	for _, id := range job.ReviewCardMsgIDs {
+		recalling[strings.TrimSpace(id)] = true
+	}
+	job.ReviewCardMsgID, job.ReviewCardMsgIDs = "", nil
+	if job.otherGroup() {
+		if p.group == nil || !reprintOpsLine.owns(job) {
+			return errOpsNoReviewChat
+		}
+		if !job.needsOpsCard(job.reprintCardState(), job.ReviewCardMsgID) {
+			// 仅群回执，不走审核群投递。保留该分支原有规则。
+			return nil
+		}
+	}
+	settings, _, err := p.reviewDeliveryForJob(job)
+	if err != nil {
+		return err
+	}
+	batch, err := p.reviewCardBatch(job)
+	if err != nil {
+		return err
+	}
+	// All 读到的本任务仍带旧 ID，不能当作清空后的同批替代卡。
+	for i := range batch {
+		if batch[i].ID == job.ID {
+			batch[i] = job
+		}
+	}
+	hasTarget := false
+	for _, chat := range settings.ChatIDs {
+		chatID := strings.TrimSpace(chat)
+		if chatID == "" {
+			continue
+		}
+		hasTarget = true
+		id := strings.TrimSpace(reviewCardDeliveryMessageID(job, chatID, batch))
+		// 普通稿也可能从同批任务选回即将撤销的卡，逐群检查后再撤。
+		if id != "" && recalling[id] && !job.AutoPublished {
+			return errors.New("同批任务仍在使用原审核卡，无法重发")
+		}
+		if job.AutoPublished && (id == "" || recalling[id]) {
+			return errors.New("自动稿找不到原卡，不补发新卡")
+		}
+	}
+	if !hasTarget {
+		return errors.New("发布审核通知尚未选择审核群")
+	}
+	return nil
+}
+
 // refreshReviewCard 用当前代码重建审核卡并推到已配置的审核群。
 //
 // 与 replayPublishNotification 的分工：那个只救「发送失败躺在 dead letter 里」的
@@ -401,24 +475,41 @@ func (p *publishPipeline) recheckPublishRisk(ctx context.Context, jobID int64) (
 // 通知状态机不参与：这是人工触发的一次性运维动作，不改 NotificationState，
 // 免得与正在跑的通知 worker 抢同一条记录。
 func (p *publishPipeline) refreshReviewCard(ctx context.Context, jobID int64, resend bool) (publishJob, error) {
+	if resend {
+		p.reviewCardUpdateMu.Lock()
+		defer p.reviewCardUpdateMu.Unlock()
+	}
 	job, err := p.store.ByID(jobID)
 	if err != nil {
 		return publishJob{}, err
 	}
-	if job.retiredOps() {
-		return job, errors.New(retiredOpsMessage)
+	if err := checkReviewCardRefresh(job); err != nil {
+		return job, err
 	}
-	// resend：先撤回群里已有的卡，再清掉 message_id 记录，让下面的发送路径发一张
-	// 全新卡（而不是原位更新）。撤回失败（超窗等）只记日志继续——新卡必须发出去。
 	if resend {
-		p.recallReviewCards(ctx, job)
-		cleared, clearErr := p.store.Update(job.ID, func(current *publishJob) {
+		if err := p.checkReviewCardResend(job); err != nil {
+			return job, err
+		}
+		// 审核推进不一定持发送锁。条件清空成功后才按旧快照尽力撤回。
+		cleared, swapped, clearErr := p.store.UpdateIf(job.ID, func(current publishJob) bool {
+			sameChoice := current.Group == nil && job.Group == nil ||
+				current.Group != nil && job.Group != nil && current.Group.ChatID == job.Group.ChatID &&
+					current.Group.ChoiceCard == job.Group.ChoiceCard
+			return sameChoice && !current.retiredOps() && current.Stage == job.Stage &&
+				current.AutoPublished == job.AutoPublished && current.ReviewedBy == job.ReviewedBy &&
+				sameReviewDelivery(current, job) && current.ReviewCardMsgID == job.ReviewCardMsgID &&
+				maps.Equal(current.ReviewCardMsgIDs, job.ReviewCardMsgIDs)
+		}, func(current *publishJob) {
 			current.ReviewCardMsgIDs = nil
 			current.ReviewCardMsgID = ""
 		})
 		if clearErr != nil {
 			return job, fmt.Errorf("清除旧卡 message_id 失败，未重发：%w", clearErr)
 		}
+		if !swapped {
+			return cleared, errors.New("任务或审核卡已变化，未重发")
+		}
+		p.recallReviewCards(ctx, job)
 		job = cleared
 	}
 	// 旧任务没存过封面 img_key（该字段晚于它们加入），这里补传一次，
@@ -434,18 +525,21 @@ func (p *publishPipeline) refreshReviewCard(ctx context.Context, jobID int64, re
 			job = updated
 		}
 	}
-	switch job.Stage {
-	case publishStageAwaitingReview:
-		return job, p.sendReviewPendingNotification(ctx, job)
-	case publishStagePublished, publishStageOffline, publishStageRejected:
-		return job, p.sendTerminalCardNotification(ctx, job, fmt.Sprintf(
-			"【网站同步】任务 #%d 审核卡已刷新\n标题：%s", job.ID, job.Title))
-	case publishStageFailed:
-		return job, p.sendTerminalCardNotification(ctx, job, fmt.Sprintf(
-			"【网站同步】任务 #%d 审核卡已刷新\n标题：%s", job.ID, job.Title))
-	default:
-		return job, fmt.Errorf("任务当前阶段（%s）没有对应的审核卡，无法刷新", job.Stage)
+	// 补封面时 Update 可能返回已推进的任务。
+	if err := checkReviewCardRefresh(job); err != nil {
+		return job, err
 	}
+	if job.Stage == publishStageAwaitingReview {
+		if resend {
+			return job, p.sendReviewPendingNotificationUnlocked(ctx, job)
+		}
+		return job, p.sendReviewPendingNotification(ctx, job)
+	}
+	text := fmt.Sprintf("【网站同步】任务 #%d 审核卡已刷新\n标题：%s", job.ID, job.Title)
+	if resend {
+		return job, p.sendLatestTerminalCardNotificationUnlocked(ctx, job, text)
+	}
+	return job, p.sendTerminalCardNotification(ctx, job, text)
 }
 
 func registerPublishNotificationRoutes(mux *http.ServeMux, p *publishPipeline, auth *authService) {
