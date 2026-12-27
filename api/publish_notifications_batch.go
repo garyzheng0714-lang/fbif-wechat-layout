@@ -418,6 +418,7 @@ func (p *publishPipeline) checkReviewCardResend(job publishJob) error {
 	for _, id := range job.ReviewCardMsgIDs {
 		recalling[strings.TrimSpace(id)] = true
 	}
+	delete(recalling, "")
 	job.ReviewCardMsgID, job.ReviewCardMsgIDs = "", nil
 	if job.otherGroup() {
 		if p.group == nil || !reprintOpsLine.owns(job) {
@@ -437,9 +438,22 @@ func (p *publishPipeline) checkReviewCardResend(job publishJob) error {
 		return err
 	}
 	// All 读到的本任务仍带旧 ID，不能当作清空后的同批替代卡。
-	for i := range batch {
-		if batch[i].ID == job.ID {
+	// 选卡只取第一个可用 ID，撤卡前则要核对整批。靠后的任务也可能共用旧卡。
+	shared := errors.New("同批任务仍在使用原审核卡，无法重发")
+	for i, other := range batch {
+		if other.ID == job.ID {
 			batch[i] = job
+			continue
+		}
+		// 有分群表后，旧单值不再用于选卡。
+		if (other.ReviewCardMsgIDs == nil && len(other.ReviewDeliveryChatIDs) <= 1 && recalling[strings.TrimSpace(other.ReviewCardMsgID)]) ||
+			(other.Group != nil && recalling[strings.TrimSpace(other.Group.ChoiceCard)]) {
+			return shared
+		}
+		for _, id := range other.ReviewCardMsgIDs {
+			if recalling[strings.TrimSpace(id)] {
+				return shared
+			}
 		}
 	}
 	hasTarget := false
@@ -452,7 +466,7 @@ func (p *publishPipeline) checkReviewCardResend(job publishJob) error {
 		id := strings.TrimSpace(reviewCardDeliveryMessageID(job, chatID, batch))
 		// 普通稿也可能从同批任务选回即将撤销的卡，逐群检查后再撤。
 		if id != "" && recalling[id] && !job.AutoPublished {
-			return errors.New("同批任务仍在使用原审核卡，无法重发")
+			return shared
 		}
 		if job.AutoPublished && (id == "" || recalling[id]) {
 			return errors.New("自动稿找不到原卡，不补发新卡")

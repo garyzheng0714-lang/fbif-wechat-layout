@@ -88,6 +88,12 @@ func TestReviewCardRefreshKeepsOriginalOnRefusal(t *testing.T) {
 }
 
 func TestReviewCardResendCannotRecallAnotherJobsCard(t *testing.T) {
+	t.Run("两任务共用第二群", func(t *testing.T) { checkSharedReviewCardResend(t, false) })
+	t.Run("较早的独立卡排在共用卡前面", func(t *testing.T) { checkSharedReviewCardResend(t, true) })
+}
+
+func checkSharedReviewCardResend(t *testing.T, earlier bool) {
+	t.Helper()
 	t.Setenv(publishNotificationAppsEnv, `[{"id":"fixture","name":"合成应用","app_id":"cli_fixture","app_secret":"test-only"}]`)
 	env := newPublishTestEnv(t)
 	p := env.pipeline
@@ -110,14 +116,29 @@ func TestReviewCardResendCannotRecallAnotherJobsCard(t *testing.T) {
 		}
 		return job
 	}
-	anchor := add("first", "shared")
-	p.reviewCardUpdateMu.Lock()
-	defer p.reviewCardUpdateMu.Unlock()
-	if err := p.checkReviewCardResend(anchor); err != nil {
-		t.Fatalf("普通单篇应允许重发：%v", err)
+	check := func(job publishJob) error {
+		p.reviewCardUpdateMu.Lock()
+		defer p.reviewCardUpdateMu.Unlock()
+		return p.checkReviewCardResend(job)
 	}
-	add("second", "shared")
-	if err := p.checkReviewCardResend(anchor); err == nil {
-		t.Fatal("第一个群有独立卡，第二个群仍共享旧卡，不能先撤后更新")
+	if earlier {
+		add("older", "independent")
+	}
+	anchor := add("first", "shared")
+	if err := check(anchor); err != nil {
+		t.Fatalf("没有共用卡时应允许普通重发：%v", err)
+	}
+	peer := add("second", "shared")
+	if err := check(anchor); err == nil {
+		t.Fatal("同一批任务仍在使用第二群的卡，不能先撤后更新")
+	}
+	if _, err := p.refreshReviewCard(context.Background(), anchor.ID, true); err == nil {
+		t.Fatal("重发应在撤卡前被拒绝")
+	}
+	for _, job := range []publishJob{anchor, peer} {
+		stored, err := env.store.ByID(job.ID)
+		if err != nil || !maps.Equal(stored.ReviewCardMsgIDs, job.ReviewCardMsgIDs) {
+			t.Fatalf("拒绝重发后任务 %d 的卡片记录应保持原样，err=%v", job.ID, err)
+		}
 	}
 }
