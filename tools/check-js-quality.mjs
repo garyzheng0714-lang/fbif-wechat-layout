@@ -46,9 +46,10 @@ for (const filename of sortedSyntaxFiles) {
     new vm.SourceTextModule(readFileSync(filename, 'utf8'), { identifier: filename });
     continue;
   } catch (error) {
-    if (!(error instanceof SyntaxError) && error.syscall !== 'open') throw error;
+    const parseError = error instanceof SyntaxError || error instanceof RangeError;
+    if (!parseError && error.syscall !== 'open' && error.syscall !== 'read') throw error;
   }
-  // 读不到文件或语法有误时收集 Node 原生诊断，继续检查其余文件。
+  // VM 可能比原生检查更早到达栈上限。解析或读取失败时以 node --check 的结果为准。
   try {
     execFileSync(process.execPath, ['--check', filename], { stdio: 'pipe', encoding: 'utf8' });
   } catch (error) {
