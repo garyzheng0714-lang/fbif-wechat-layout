@@ -206,6 +206,22 @@ func firstDiffLine(want, got string) string {
 		if a != b {
 			return "第 " + itoa(int64(i+1)) + " 行\n原来：" + a + "\n现在：" + b
 		}
+		if i >= len(w) {
+			return "第 " + itoa(int64(i+1)) + " 行新增空行"
+		}
+		if i >= len(g) {
+			return "第 " + itoa(int64(i+1)) + " 行缺少空行"
+		}
 	}
 	return ""
+}
+
+func TestFirstDiffLineTrailingBlank(t *testing.T) {
+	const base = "{}\n"
+	if got := firstDiffLine(base, base+"\n"); got != "第 3 行新增空行" {
+		t.Errorf("新增空行的提示不符，得到 %q", got)
+	}
+	if got := firstDiffLine(base+"\n", base); got != "第 3 行缺少空行" {
+		t.Errorf("缺少空行的提示不符，得到 %q", got)
+	}
 }
