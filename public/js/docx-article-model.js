@@ -144,16 +144,11 @@ export function classifyDocxArticle(paragraphs, imgCache, opts = {}) {
       if (resolved) break;
       if (!pds[i].isHeading) continue;
       if (pds[i].text.trim().startsWith('标题')) {
-        let foundNext = false;
+        // 没有后继标题时保留原起点，整行的结构标记由下方分类循环略过。
         for (let j = i + 1; j < pds.length; j++) {
-          if (pds[j].isHeading) { contentStart = j; foundNext = true; break; }
+          if (pds[j].isHeading) { contentStart = j; break; }
           const byline = parseAuthorLineWith(pds[j].text, authorLineRegex);
           if (byline) author = byline;
-        }
-        if (!foundNext) {
-          contentStart = i + 1;
-          while (contentStart < pds.length && !pds[contentStart].isHeading) contentStart++;
-          if (contentStart >= pds.length) contentStart = pds.length;
         }
       }
       break;
