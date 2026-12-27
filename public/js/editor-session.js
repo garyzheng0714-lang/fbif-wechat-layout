@@ -297,10 +297,9 @@ export function initApp(initialTemplate, host) {
   const contentArea = host.contentArea;
   const setChrome = patch => host.set(patch);
   const chrome = () => host.get();
-  // 预览出来以后才有的三个入口（showPreview 按这篇文章重新给）；没有文章时是空操作。
-  let updateFooter = null;
-  let getArticleImageSrcs = () => [];
-  let updateMoreArticles = async () => false;
+  // 三个入口随当前预览切换，没有文章时是空操作。
+  let updateFooter, getArticleImageSrcs, updateMoreArticles;
+  bindPreviewActions({ visible: false });
   function applyTemplateShell(nextTemplate) {
     setChrome({ formats: nextTemplate.formats.slice(), templateId: nextTemplate.id });
     // 预览外观按模板挂在预览容器上（#contentArea[data-template=…]）；复制只取排版产物，不带这个属性。
@@ -1983,6 +1982,37 @@ export function initApp(initialTemplate, host) {
 
     resetRetryUploadUI();
 
+    bindPreviewActions({ visible: true, bodyOnly });
+    dispatchArticleEvent(bodyOnly ? EDITOR_EVENTS.textReady : EDITOR_EVENTS.previewed, { title, stats });
+
+    // Background: upload non-mmbiz images to WeChat CDN for the copy layer
+    _uploadDone = false;
+    _uploadPromise = null;
+    const setStatus = status => setChrome({ status });
+    const stableStats = settledSidebarStatus(stats);
+
+    if (bodyOnly) {
+      _uploadDone = true;
+      setStatus(stableStats);
+      return;
+    }
+    if (opts && opts.copyPrepared) {
+      _uploadDone = true;
+      setStatus(stableStats);
+      return;
+    }
+    startBackgroundImagePreparation({ stableStats });
+    prepareMoreArticlesForCopy('preview');
+  }
+
+  // 新稿和恢复的草稿都要接上当前预览，空稿不能沿用上一篇的编辑回调。
+  function bindPreviewActions({ visible, bodyOnly }) {
+    if (!visible) {
+      updateFooter = null;
+      getArticleImageSrcs = () => [];
+      updateMoreArticles = async () => false;
+      return;
+    }
     updateFooter = function(newHtml) {
       if (bodyOnly) {
         renderPreviewFooter(contentArea, '');
@@ -2066,27 +2096,6 @@ export function initApp(initialTemplate, host) {
       prepareMoreArticlesForCopy('edit');
       return true;
     };
-
-    dispatchArticleEvent(bodyOnly ? EDITOR_EVENTS.textReady : EDITOR_EVENTS.previewed, { title, stats });
-
-    // Background: upload non-mmbiz images to WeChat CDN for the copy layer
-    _uploadDone = false;
-    _uploadPromise = null;
-    const setStatus = status => setChrome({ status });
-    const stableStats = settledSidebarStatus(stats);
-
-    if (bodyOnly) {
-      _uploadDone = true;
-      setStatus(stableStats);
-      return;
-    }
-    if (opts && opts.copyPrepared) {
-      _uploadDone = true;
-      setStatus(stableStats);
-      return;
-    }
-    startBackgroundImagePreparation({ stableStats });
-    prepareMoreArticlesForCopy('preview');
   }
 
   function collectUntransferredSiteImageRefs() {
@@ -2850,9 +2859,7 @@ export function initApp(initialTemplate, host) {
     window._footerVisibilityOverride = undefined;
     window._articleArtifactOverride = undefined;
     _lastRenderInput = null;
-    updateFooter = null;
-    getArticleImageSrcs = () => [];
-    updateMoreArticles = async () => false;
+    bindPreviewActions({ visible: false });
     resetImportEntry();
     resetCopyFeedback();
     if (contentArea) contentArea.innerHTML = '';
@@ -2995,6 +3002,7 @@ export function initApp(initialTemplate, host) {
       if (dom.content_area_style) contentArea.setAttribute('style', dom.content_area_style);
       else contentArea.removeAttribute('style');
     }
+    bindPreviewActions({ visible: !!dom.preview_visible, bodyOnly: _articleBodyOnly });
     resetImportEntry();
     resetRetryUploadUI();
     resetCopyFeedback();
