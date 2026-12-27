@@ -13,7 +13,11 @@ func TestArticleBlocksKeepBodyTextInOrder(t *testing.T) {
 		{"裸文字", "甲", []string{"甲"}},
 		{"行内", "甲<span>乙</span><p>丙</p>丁", []string{"甲乙", "丙", "丁"}},
 		{"段落与嵌套", "甲<div>乙<p>丙</p>丁</div>戊", []string{"甲", "乙", "丙", "丁", "戊"}},
-		{"媒体", "甲<img src=\"https://example.org/a.jpg\">乙<video src=\"/movie.mp4\"></video>丙", []string{"甲", "img", "乙", "video", "丙"}},
+		{
+			"媒体",
+			`甲<img src="https://example.org/a.jpg">乙<video src="/movie.mp4"></video>丙<img data-src="https://example.org/b.jpg" src="/placeholder">丁`,
+			[]string{"甲", "img:https://example.org/a.jpg", "乙", "video:/movie.mp4", "丙", "img:https://example.org/b.jpg", "丁"},
+		},
 		{"忽略空白及脚本", "  <script>不应出现</script><p>甲</p>  ", []string{"甲"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -21,7 +25,7 @@ func TestArticleBlocksKeepBodyTextInOrder(t *testing.T) {
 			var got []string
 			for _, block := range ArticleBlocks(html, DefaultBlockOptions()) {
 				if block.K == "img" || block.K == "video" {
-					got = append(got, block.K)
+					got = append(got, block.K+":"+block.Src)
 				} else {
 					got = append(got, block.PlainText())
 				}
