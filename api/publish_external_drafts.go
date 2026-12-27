@@ -359,7 +359,8 @@ type externalDraftEdit struct {
 	Summary  *string
 	CoverURL *string
 	// Candidates 服务端刚量过尺寸的图（侧边栏选的正文图、上传的图），并进可选封面。
-	Candidates []publishExternalCoverCandidate
+	Candidates  []publishExternalCoverCandidate
+	coverUpload bool
 }
 
 var errExternalDraftNothingToEdit = errors.New("这个平台已经交给分发工具，内容不能再改")
@@ -377,14 +378,7 @@ func externalDraftLocked(profile distributionPlatform) error {
 	return &externalDraftLockedError{"这个平台已经交给分发工具，内容不能再改；要改请到" + profile.Name + "后台改"}
 }
 
-// applyExternalDraftEdit 校验并写入修改，当场重算标题、摘要与封面问题（不读网络：封面只认
-// 候选里记过尺寸的图）。返回修改后的 draft。
-func applyExternalDraftEdit(job publishJob, target externalAccount, edit externalDraftEdit, actor string, now time.Time) (publishExternalDraft, error) {
-	profile := platformForAccount(target)
-	if lane, pushed := externalLaneFor(job, target.ID); pushed && !externalLaneEditable(lane) {
-		return publishExternalDraft{}, externalDraftLocked(profile)
-	}
-	draft, _ := externalDraftFor(job, target.ID)
+func applyExternalDraftText(job publishJob, profile distributionPlatform, draft publishExternalDraft, edit externalDraftEdit) (publishExternalDraft, error) {
 	if edit.Title != nil {
 		title := plaintext.CompactSpaces(*edit.Title)
 		if title == "" {
@@ -410,6 +404,36 @@ func applyExternalDraftEdit(job publishJob, target externalAccount, edit externa
 			summary = ""
 		}
 		draft.Summary = summary
+	}
+	return draft, nil
+}
+
+// 上传时仅允许略过仍有同一问题的单个文字字段。不能丢掉另一项修改，
+// 也不能让已改好的旧文字替代本次无效输入，导致换图后立即推送。
+func externalDraftWithText(job publishJob, target externalAccount, profile distributionPlatform, edit externalDraftEdit) (publishExternalDraft, error) {
+	draft, _ := externalDraftFor(job, target.ID)
+	edited, err := applyExternalDraftText(job, profile, draft, edit)
+	if err != nil && edit.coverUpload && (edit.Title == nil || edit.Summary == nil) {
+		for _, issue := range externalTextIssues(job, profile, draft) {
+			if (edit.Title != nil && issue.Field == publishExternalIssueTitle) ||
+				(edit.Summary != nil && issue.Field == publishExternalIssueSummary) {
+				return draft, nil
+			}
+		}
+	}
+	return edited, err
+}
+
+// applyExternalDraftEdit 校验并写入修改，当场重算标题、摘要与封面问题（不读网络：封面只认
+// 候选里记过尺寸的图）。返回修改后的 draft。
+func applyExternalDraftEdit(job publishJob, target externalAccount, edit externalDraftEdit, actor string, now time.Time) (publishExternalDraft, error) {
+	profile := platformForAccount(target)
+	if lane, pushed := externalLaneFor(job, target.ID); pushed && !externalLaneEditable(lane) {
+		return publishExternalDraft{}, externalDraftLocked(profile)
+	}
+	draft, err := externalDraftWithText(job, target, profile, edit)
+	if err != nil {
+		return draft, err
 	}
 	if len(edit.Candidates) > 0 {
 		draft.Candidates = addExternalCoverCandidates(draft.Candidates, edit.Candidates)
