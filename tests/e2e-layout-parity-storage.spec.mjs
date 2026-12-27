@@ -7,9 +7,11 @@ const origin = 'http://127.0.0.1:19191';
 const editor = `<!doctype html><meta charset="utf-8">
 <textarea aria-label="导入内容"></textarea><div id="contentArea"></div><button>复制全文</button>
 <script>
+  window.addEventListener('pagehide', () => top.writePeer?.());
   top.starts.push([localStorage.length, sessionStorage.length, location.pathname, document.featurePolicy.allowsFeature('fullscreen')]);
   localStorage.theme = 'temporary';
   sessionStorage.setItem('draft', 'temporary');
+  if (localStorage.getItem('theme') !== 'temporary' || sessionStorage.draft !== 'temporary') throw Error('读写不一致');
   window._activeRuleState = 'resolved';
   const box = document.querySelector('textarea');
   box.onkeydown = e => {
@@ -68,7 +70,7 @@ test('排版对照采集独立保存每篇，保留宿主草稿并遵守页面�
   assert.deepEqual(saves, ['demo0', 'demo3']);
 });
 
-test('临时页中途写入并关闭，采集保留它的数据，拒绝重叠调用', async ({ page }) => {
+test('编辑器退出时影子树中的临时页写入并关闭，数据仍保留，拒绝重叠调用', async ({ page }) => {
   const summaries = [];
   await openHarness(page, async (path, body) => {
     if (path.endsWith('capture-results.json')) summaries.push(JSON.parse(body).map(row => row.name));
@@ -76,21 +78,25 @@ test('临时页中途写入并关闭，采集保留它的数据，拒绝重叠�
     await page.evaluate(async () => {
       localStorage.theme = '日间';
       sessionStorage.draft = '正在编辑';
-      const other = await window.openPeer();
-      other.contentWindow.localStorage.note = '保留';
-      other.contentWindow.sessionStorage.draft = '新草稿';
-      other.remove();
+      const host = document.body.appendChild(document.createElement('div'));
+      const other = await window.openPeer(host.attachShadow({ mode: 'closed' }));
+      window.whileCapturing = [other.contentWindow.localStorage.length, other.contentWindow.sessionStorage.length];
+      window.writePeer = () => {
+        other.contentWindow.localStorage.note = '保留';
+        other.contentWindow.sessionStorage.draft = '新草稿';
+        other.remove();
+      };
     });
   });
   const result = await page.evaluate(async () => {
     await import('/harness.js');
     window.starts = [];
-    window.openPeer = () => new Promise(resolve => {
+    window.openPeer = (parent = document.body) => new Promise(resolve => {
       const peer = document.createElement('iframe');
       peer.credentialless = true;
       peer.srcdoc = '<body>同源临时页</body>';
       peer.onload = () => resolve(peer);
-      document.body.appendChild(peer);
+      parent.appendChild(peer);
     });
     const pending = window.__layoutCaptureAll([{ path: '/mp/a', account: 'test', input: { kind: 'text', id: 'a', value: 'demo' } }]);
     const busy = await window.__layoutCaptureAll([]).then(() => '', err => err.message);
@@ -98,13 +104,13 @@ test('临时页中途写入并关闭，采集保留它的数据，拒绝重叠�
     const other = await window.openPeer();
     const data = [other.contentWindow.localStorage.note, other.contentWindow.sessionStorage.draft];
     other.remove();
-    return { busy, rows, data, host: [localStorage.theme, sessionStorage.draft], frames: window.length };
+    return { busy, rows, data, whileCapturing: window.whileCapturing, host: [localStorage.theme, sessionStorage.draft], frames: window.length };
   });
   assert.deepEqual(result.data, ['保留', '新草稿']);
+  assert.deepEqual(result.whileCapturing, [0, 0]);
   assert.deepEqual(result.host, ['日间', '正在编辑']);
   assert.match(result.busy, /正在采集/);
-  assert.equal(result.rows[0].ok, false);
-  assert.match(result.rows[0].error, /共用临时存储/);
+  assert.equal(result.rows[0].ok, true);
   assert.deepEqual(summaries, [['test--a']]);
   assert.equal(result.frames, 0);
 });

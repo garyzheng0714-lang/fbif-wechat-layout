@@ -136,6 +136,23 @@ async function captureIn(win, { account, input, noMoreArticles = false }) {
   return { name, bytes: html.length, images: (html.match(/<img\b/gi) || []).length };
 }
 
+// 每篇有自己的内存对象。编辑器既用 Web Storage 方法，也可能直接按键读写。
+function sampleStorage() {
+  const values = Object.create(null);
+  const api = {
+    get length() { return Object.keys(values).length; },
+    key(index) { return Object.keys(values)[index] ?? null; },
+    getItem(key) { return values[key] ?? null; },
+    setItem(key, value) { values[key] = String(value); },
+    removeItem(key) { delete values[key]; },
+    clear() { for (const key of Object.keys(values)) delete values[key]; },
+  };
+  return new Proxy(values, {
+    get: (target, key) => Object.hasOwn(api, key) ? api[key] : target[key],
+    set(target, key, value) { target[key] = String(value); return true; },
+  });
+}
+
 // 本地采集入口代填身份。编辑器由浏览器直接加载，沿用它的响应头和嵌入限制。
 async function captureSample(sample) {
   const url = new URL(sample.path, document.baseURI);
@@ -152,53 +169,32 @@ async function captureSample(sample) {
     document.body.appendChild(frame);
     await ready;
     const isolated = frame.contentWindow;
-    const peers = 'iframe[credentialless]';
-    if (!isolated.credentialless || isolated.localStorage.length || isolated.sessionStorage.length ||
-        [...document.querySelectorAll(peers)].some(other => other !== frame)) {
-      throw new Error('隔离存储不可用或正在共用，请换空白标签页采集');
+    if (!isolated.credentialless || isolated.localStorage.length || isolated.sessionStorage.length) {
+      throw new Error('隔离存储不可用或已有数据，请换空白标签页采集');
     }
-    const { localStorage: local, sessionStorage: session } = isolated;
     const editor = isolated.document.createElement('iframe');
     editor.credentialless = true;
     editor.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0';
     editor.src = url.href;
-
-    // 同一标签页的临时帧共用存储。另一个帧即使写完就退出，也不能再清空这个区。
-    let shared = false;
-    const observer = new MutationObserver(records => {
-      for (const record of records) {
-        if (record.type === 'attributes' && record.target !== frame) shared = true;
-        for (const node of record.addedNodes) {
-          if (node.matches?.(peers) || node.querySelector?.(peers)) shared = true;
-        }
-      }
+    const loaded = new Promise(resolve => editor.addEventListener('load', resolve, { once: true }));
+    isolated.document.body.appendChild(editor);
+    // 在首次同源导航执行页面脚本前装入。若导航替换了初始窗口，拒绝采集。
+    const local = sampleStorage();
+    const session = sampleStorage();
+    Object.defineProperties(editor.contentWindow, {
+      localStorage: { value: local },
+      sessionStorage: { value: session },
     });
-    observer.observe(document, { subtree: true, childList: true, attributeFilter: ['credentialless'] });
-    isolated.addEventListener('storage', event => {
-      if (event.url !== url.href) shared = true;
-    });
-    let result;
-    try {
-      const loaded = new Promise(resolve => editor.addEventListener('load', resolve, { once: true }));
-      isolated.document.body.appendChild(editor);
-      await loaded;
-      if (!editor.contentDocument || editor.contentWindow.location.href !== url.href ||
-          editor.contentDocument.contentType !== 'text/html' || !editor.contentWindow.credentialless) {
-        throw new Error('编辑器加载失败或已跳转');
-      }
-      // storage 只通知其他文档，编辑器自己收到的事件一定来自别处。
-      editor.contentWindow.addEventListener('storage', () => { shared = true; });
-      result = await captureIn(editor.contentWindow, sample);
-    } finally {
-      editor.remove();
-      observer.disconnect();
-      if (!shared) {
-        local.clear();
-        session.clear();
-      }
+    await loaded;
+    const win = editor.contentWindow;
+    if (!editor.contentDocument || win.location.href !== url.href ||
+        editor.contentDocument.contentType !== 'text/html' || !win.credentialless) {
+      throw new Error('编辑器加载失败或已跳转');
     }
-    if (shared) throw new Error('有其他页面共用临时存储，已保留数据，请换空白标签页重试');
-    return result;
+    if (win.localStorage !== local || win.sessionStorage !== session) {
+      throw new Error('编辑器未使用本篇临时存储，已停止本篇采集');
+    }
+    return await captureIn(win, sample);
   } finally {
     frame.remove();
   }
