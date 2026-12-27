@@ -136,33 +136,58 @@ async function captureIn(win, { account, input, noMoreArticles = false }) {
   return { name, bytes: html.length, images: (html.match(/<img\b/gi) || []).length };
 }
 
-// 每篇单独开一个嵌入的编辑器页（上一篇的本篇状态存在本地存储里，开之前清掉），抓完拆掉。
-async function openEditor(path) {
-  localStorage.clear();
-  sessionStorage.clear();
+// 本地采集入口代填身份。用独立的临时存储跑样本，仍让浏览器按编辑器的响应头加载页面。
+async function captureSample(sample) {
+  const url = new URL(sample.path, document.baseURI);
+  if (url.origin !== location.origin || !/^https?:$/.test(url.protocol)) throw new Error('编辑器必须同源');
   const frame = document.createElement('iframe');
+  if (window.credentialless || !('credentialless' in frame)) throw new Error('请在支持临时隔离页面的普通 Chromium 标签页采集');
+  frame.credentialless = true;
+  frame.srcdoc = '<!doctype html><body>';
   frame.style.cssText = 'position:fixed;left:0;top:0;width:1440px;height:900px;border:0;background:#fff;z-index:99999';
-  frame.src = path;
-  document.body.appendChild(frame);
-  await new Promise(resolve => frame.addEventListener('load', resolve, { once: true }));
-  return frame;
+  try {
+    const ready = new Promise(resolve => frame.addEventListener('load', resolve, { once: true }));
+    document.body.appendChild(frame);
+    await ready;
+    const isolated = frame.contentWindow;
+    if (!isolated.credentialless || isolated.localStorage.length || isolated.sessionStorage.length) {
+      throw new Error('隔离存储不可用或已有数据，请换空白标签页采集');
+    }
+    // 同一标签页的临时帧共用存储。外层保留到这篇结束，失败时也能清掉本篇残留。
+    const { localStorage: local, sessionStorage: session } = isolated;
+    const editor = isolated.document.createElement('iframe');
+    editor.credentialless = true;
+    editor.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0';
+    editor.src = url.href;
+    try {
+      const loaded = new Promise(resolve => editor.addEventListener('load', resolve, { once: true }));
+      isolated.document.body.appendChild(editor);
+      await loaded;
+      if (!editor.contentDocument || editor.contentWindow.location.href !== url.href ||
+          editor.contentDocument.contentType !== 'text/html' || !editor.contentWindow.credentialless) {
+        throw new Error('编辑器加载失败或已跳转');
+      }
+      return await captureIn(editor.contentWindow, sample);
+    } finally {
+      editor.remove();
+      local.clear();
+      session.clear();
+    }
+  } finally {
+    frame.remove();
+  }
 }
 
 window.__layoutCaptureAll = async samples => {
   window.__layoutCaptureResults = [];
   window.__layoutCaptureDone = false;
   for (const sample of samples) {
-    const frame = await openEditor(sample.path);
     try {
-      window.__layoutCaptureResults.push({ ok: true, ...(await captureIn(frame.contentWindow, sample)) });
+      window.__layoutCaptureResults.push({ ok: true, ...(await captureSample(sample)) });
     } catch (err) {
       window.__layoutCaptureResults.push({ ok: false, name: `${sample.account}--${sample.input.id}`, error: String(err && err.message || err) });
-    } finally {
-      frame.remove();
     }
   }
-  localStorage.clear();
-  sessionStorage.clear();
   await save('capture-results.json', JSON.stringify(window.__layoutCaptureResults, null, 2));
   window.__layoutCaptureDone = true;
   return window.__layoutCaptureResults;
