@@ -151,8 +151,13 @@ func (h *contribAdminRouter) handleFlashEdit(w http.ResponseWriter, r *http.Requ
 		contribError(w, http.StatusConflict, "not_editable", "只能修改待审核的客户快讯，请刷新列表")
 		return
 	}
-	if r.Method == http.MethodGet {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		writeJSON(w, http.StatusOK, job.flashEditorView())
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "GET, HEAD, POST")
+		contribError(w, http.StatusMethodNotAllowed, "method_not_allowed", "")
 		return
 	}
 	if publishWorkersPaused() {
