@@ -422,7 +422,7 @@ func registerExternalDistributionEditRoutes(mux *http.ServeMux, p *publishPipeli
 
 // uploadExternalCover 侧边栏上传封面：校验格式与平台尺寸下限，转存 OSS，传上去就换成这个平台的
 // 封面（2026-10-12 用户：「传上去之后直接绑定、自动同步过去了」），与页面里改好的标题、摘要走同一个
-// 修改入口，问题都清了就推；标题、摘要没过就只换封面，人在页面里接着改。
+// 修改入口，问题都清了就推。原有文字问题仍未修好时可先换封面，接着改文字。
 func (p *publishPipeline) uploadExternalCover(ctx context.Context, jobID int64, accountID string, data []byte, text externalDraftEdit, actor string) (publishJob, publishExternalCoverCandidate, error) {
 	cfg, err := loadExternalTargets()
 	if err != nil {
@@ -453,20 +453,19 @@ func (p *publishPipeline) uploadExternalCover(ctx context.Context, jobID int64, 
 	if lane, pushed := externalLaneFor(job, target.ID); pushed && !externalLaneEditable(lane) {
 		return job, publishExternalCoverCandidate{}, externalDraftLocked(profile)
 	}
+	edit := externalDraftEdit{Title: text.Title, Summary: text.Summary, coverUpload: true}
+	// 转存前拦下无效修改。实际保存时还要在锁内按最新稿件复验。
+	if edit.Title != nil || edit.Summary != nil {
+		if _, err := externalDraftWithText(job, target, profile, edit); err != nil {
+			return job, publishExternalCoverCandidate{}, err
+		}
+	}
 	candidate, err := p.storeExternalCoverBytes(ctx, jobID, data, format, config.Width, config.Height, actor)
 	if err != nil {
 		return job, publishExternalCoverCandidate{}, err
 	}
-	coverOnly := func() externalDraftEdit {
-		url := candidate.URL
-		return externalDraftEdit{CoverURL: &url, Candidates: []publishExternalCoverCandidate{candidate}}
-	}
-	edit := coverOnly()
-	edit.Title, edit.Summary = text.Title, text.Summary
+	edit.CoverURL = &candidate.URL
+	edit.Candidates = []publishExternalCoverCandidate{candidate}
 	updated, err := p.submitExternalDraftEdit(jobID, accountID, edit, actor)
-	if err != nil && (text.Title != nil || text.Summary != nil) &&
-		!errors.Is(err, errExternalDraftNothingToEdit) && !errors.Is(err, errPublishWorkersPaused) {
-		updated, err = p.submitExternalDraftEdit(jobID, accountID, coverOnly(), actor)
-	}
 	return updated, candidate, err
 }
