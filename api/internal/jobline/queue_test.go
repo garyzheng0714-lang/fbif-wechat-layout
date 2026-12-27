@@ -47,3 +47,90 @@ func TestScheduleAtIgnoresReplacedCallback(t *testing.T) {
 		}
 	})
 }
+
+func TestScheduleAtReplacedWhileRunning(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		kickBefore, kickAfter bool
+	}{
+		{name: "只收到旧定时"},
+		{name: "主动唤醒在先", kickBefore: true},
+		{name: "主动唤醒在后", kickAfter: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				started, resume := make(chan struct{}), make(chan struct{})
+				calls := make(chan struct{}, 4)
+				var r *jobRunner
+				r = newJobRunner(1, func(id int64) {
+					calls <- struct{}{}
+					if len(calls) == 1 {
+						close(started)
+						<-resume
+						// 当前步骤失败，另排一次重试。
+						r.ScheduleAt(id, time.Now().Add(4*time.Second))
+					}
+				})
+				defer r.Stop()
+				r.ScheduleAt(7, time.Now().Add(time.Second))
+				r.Kick(7)
+				<-started
+				if tc.kickBefore {
+					r.Kick(7)
+				}
+				time.Sleep(time.Second)
+				synctest.Wait()
+				if tc.kickAfter {
+					r.Kick(7)
+				}
+				close(resume)
+				synctest.Wait()
+
+				want := 1
+				if tc.kickBefore || tc.kickAfter {
+					want++
+				}
+				if !r.Scheduled(7) || len(calls) != want {
+					t.Fatalf("改期应取消旧定时并保留主动唤醒，执行了 %d 次，预期 %d", len(calls), want)
+				}
+				time.Sleep(4 * time.Second)
+				synctest.Wait()
+				if r.Scheduled(7) || len(calls) != want+1 {
+					t.Fatalf("新重试只应增加一次执行，执行了 %d 次", len(calls))
+				}
+			})
+		})
+	}
+}
+
+func TestScheduleAtReplacedWhileWaitingForSlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		started, release := make(chan struct{}), make(chan struct{})
+		calls := make(chan int64, 2)
+		r := newJobRunner(1, func(id int64) {
+			if id == 1 {
+				close(started)
+				<-release
+				return
+			}
+			calls <- id
+		})
+		defer r.Stop()
+		r.Kick(1)
+		<-started
+		r.ScheduleAt(7, time.Now().Add(time.Second))
+		time.Sleep(time.Second)
+		synctest.Wait()
+		r.ScheduleAt(7, time.Now().Add(time.Second))
+		close(release)
+		synctest.Wait()
+		if !r.Scheduled(7) || len(calls) != 0 {
+			t.Fatal("等候执行时已改期，旧定时不应抢先执行")
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if r.Scheduled(7) || len(calls) != 1 || <-calls != 7 {
+			t.Fatal("只有新定时应唤醒任务一次")
+		}
+	})
+}

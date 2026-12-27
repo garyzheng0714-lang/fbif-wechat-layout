@@ -8,44 +8,62 @@ import (
 	"time"
 )
 
+// 主动唤醒与到期重试可以合并。重试改期时，主动唤醒仍然有效。
+type jobWake struct {
+	direct bool
+	timer  *time.Timer
+}
+
 type jobRunner struct {
 	step func(id int64) // 让这一条往前走，直到要等人、到头、或排了重试
 
 	mu      sync.Mutex
 	running map[int64]bool
-	again   map[int64]bool
+	again   map[int64]jobWake
 	timers  map[int64]*time.Timer
 	slots   chan struct{}
 	stopped bool
 }
 
 func newJobRunner(concurrent int, step func(id int64)) *jobRunner {
-	return &jobRunner{step: step, running: map[int64]bool{}, again: map[int64]bool{},
+	return &jobRunner{step: step, running: map[int64]bool{}, again: map[int64]jobWake{},
 		timers: map[int64]*time.Timer{}, slots: make(chan struct{}, concurrent)}
 }
 
 // kick 让这一条往前走；正在走就等它这一步走完再看一眼。
 func (r *jobRunner) Kick(id int64) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.kickLocked(id, nil)
+}
+
+func (r *jobRunner) kickLocked(id int64, timer *time.Timer) {
 	if r.stopped {
-		r.mu.Unlock()
 		return
 	}
+	wake := r.again[id]
+	if timer == nil {
+		wake.direct = true
+	} else {
+		wake.timer = timer
+	}
 	if r.running[id] {
-		r.again[id] = true
-		r.mu.Unlock()
+		r.again[id] = wake
 		return
 	}
 	r.running[id] = true
-	r.mu.Unlock()
 	go func() {
 		for {
 			r.slots <- struct{}{}
-			r.step(id)
+			if r.claim(id, wake) {
+				r.step(id)
+			}
 			<-r.slots
 			r.mu.Lock()
-			if r.again[id] && !r.stopped {
-				delete(r.again, id)
+			next, ok := r.again[id]
+			delete(r.again, id)
+			if ok && !r.stopped {
+				wake = next
 				r.mu.Unlock()
 				continue
 			}
@@ -54,6 +72,20 @@ func (r *jobRunner) Kick(id int64) {
 			return
 		}
 	}()
+}
+
+// 等当前步骤或并发名额期间可能又改了重试时间。拿到名额才认领仍有效的定时。
+func (r *jobRunner) claim(id int64, wake jobWake) bool {
+	if wake.timer == nil {
+		return wake.direct
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.timers[id] != wake.timer {
+		return wake.direct
+	}
+	delete(r.timers, id)
+	return true
 }
 
 // scheduleAt 到点再叫一次；同一条只留最新的一个定时。
@@ -73,14 +105,11 @@ func (r *jobRunner) scheduleWithTimer(id int64, at time.Time, afterFunc func(tim
 	var timer *time.Timer
 	timer = afterFunc(time.Until(at), func() {
 		r.mu.Lock()
-		// Stop 无法撤回已经启动的回调。改期后，旧回调不能删除新定时或唤醒任务。
-		if r.timers[id] != timer {
-			r.mu.Unlock()
-			return
+		defer r.mu.Unlock()
+		// Stop 无法撤回已启动的回调。旧回调也不能覆盖正在等待的新版重试。
+		if r.timers[id] == timer {
+			r.kickLocked(id, timer)
 		}
-		delete(r.timers, id)
-		r.mu.Unlock()
-		r.Kick(id)
 	})
 	r.timers[id] = timer
 }
