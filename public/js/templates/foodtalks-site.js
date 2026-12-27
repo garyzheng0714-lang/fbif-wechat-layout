@@ -232,21 +232,35 @@ function normalizeWhatIsSeriesElems(elems, config = {}) {
         if (tocItemCount > 0) inToc = false;
       }
     }
-    const nextText = next && next.k === 'h' ? runsToText(next.runs) : '';
-    const tocPrefix = nextText ? lookupTocPrefix(tocSections, normalizeSectionTitleKey(nextText)) : '';
-    const isSectionDivider = hasTocSections ? !!tocPrefix : isWideSectionDivider(e);
-    if (isSectionDivider && next && next.k === 'h') {
-      sectionNo += 1;
-      const prefix = hasSectionPrefix(nextText) ? '' : (tocPrefix || chineseSectionNumber(sectionNo) + '、');
-      out.push({ ...next, runs: prefix ? prefixHeadingRuns(next.runs, prefix) : next.runs });
-      i += 1;
-      continue;
+    // 标题在自己的位置补号，不消耗它前面的正文、表格或上一节标题。
+    if (hasTocSections && e.k === 'h' && !hasSectionPrefix(text)) {
+      const prefix = lookupTocPrefix(tocSections, key);
+      if (prefix) {
+        out.push({ ...e, runs: prefixHeadingRuns(e.runs, prefix) });
+        continue;
+      }
     }
-    if (e && e.k === 'img' && next && next.k === 'h' && isImageTitleCaption(runsToText(next.runs))) {
-      out.push(e);
-      out.push({ k: 'cap', runs: next.runs });
-      i += 1;
-      continue;
+    if (e.k === 'img' && next && next.k === 'h') {
+      const nextText = runsToText(next.runs);
+      if (hasTocSections && lookupTocPrefix(tocSections, normalizeSectionTitleKey(nextText))) {
+        // 目录里的章节不是图注。链接稿完全缺尺寸时仍靠目录认分节图。
+        const hasSize = e.width || e.height || e.ratio || e.w || e.aspect;
+        if (hasSize && !isWideSectionDivider(e)) out.push(e);
+        continue;
+      }
+      if (!hasTocSections && isWideSectionDivider(e)) {
+        sectionNo += 1;
+        const prefix = hasSectionPrefix(nextText) ? '' : chineseSectionNumber(sectionNo) + '、';
+        out.push({ ...next, runs: prefix ? prefixHeadingRuns(next.runs, prefix) : next.runs });
+        i += 1;
+        continue;
+      }
+      if (isImageTitleCaption(nextText)) {
+        out.push(e);
+        out.push({ k: 'cap', runs: next.runs });
+        i += 1;
+        continue;
+      }
     }
     out.push(e);
   }
