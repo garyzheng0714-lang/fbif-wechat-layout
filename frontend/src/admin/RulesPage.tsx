@@ -86,7 +86,7 @@ function RulesEditor({ k, doc, accountID, accountName, s, switchAccount: switchS
         <SaveBar
           dirty={s.dirty}
           busy={s.busy}
-          disabled={!s.dirty || s.migration}
+          disabled={s.busy || !s.dirty || s.migration}
           label="保存并应用"
           onSave={() => void attempt(s.saveAndApply, `已保存并应用到「${accountName}」`)}
           onDiscard={s.discard}
@@ -156,6 +156,7 @@ function RuleToolbar({
       )}
       <Select
         className="admin-rule-select"
+        disabled={s.busy}
         value={s.selectedID}
         onChange={onRule}
         options={s.presets.map(p => ({

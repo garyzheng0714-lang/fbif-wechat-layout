@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { AssetsPage } from '../src/admin/AssetsPage'
-import { confirmPop, sent, serve, renderAdmin } from './admin-harness'
+import { confirmPop, route, sent, serve, renderAdmin } from './admin-harness'
 import { rulesDoc, rulesServer } from './admin-rules-fixture'
 
 vi.mock('../src/lib/auth', async () => ({ authFetch: (await import('./admin-harness')).authFetch }))
@@ -63,6 +63,33 @@ describe('素材库', () => {
     await waitFor(() => expect(sent('PUT', '/api/rules/admin/active')).toHaveLength(1))
     expect(savedAssets().map(a => a.id)).toEqual(['demo_logo'])
     expect(sent('POST', '/api/rules/admin/presets')[0].body).toMatchObject({ id: 'default', base_revision: 2 })
+  })
+
+  it('保存等待期间输入的无效链接保留在抽屉，不能进入服务端', async () => {
+    let finish!: () => void
+    const pending = new Promise<void>(resolve => { finish = resolve })
+    const saveOnServer = server.routes['POST /api/rules/admin/presets']
+    route('POST /api/rules/admin/presets', async (body: unknown) => {
+      await pending
+      return saveOnServer(body)
+    })
+    await open()
+    fireEvent.click(screen.getByRole('button', { name: /添加链接/ }))
+    fireEvent.change(await screen.findByLabelText('名称'), { target: { value: '合成素材' } })
+    const link = screen.getByLabelText('链接') as HTMLInputElement
+    fireEvent.change(link, { target: { value: '/before.png' } })
+    fireEvent.click(saveButton())
+    await waitFor(() => expect(sent('POST', '/api/rules/admin/presets')).toHaveLength(1))
+    fireEvent.change(link, { target: { value: '还没输完' } })
+    fireEvent.blur(link)
+    await act(async () => { finish(); await pending })
+    await waitFor(() => expect(sent('PUT', '/api/rules/admin/active')).toHaveLength(1))
+    await waitFor(() => expect(screen.queryByText(/处没保存/)).toBeNull())
+    expect((screen.getByLabelText('链接') as HTMLInputElement).value).toBe('还没输完')
+    expect(savedAssets().find(a => a.label === '合成素材')?.url).toBe('/before.png')
+    expect(saveButton().disabled).toBe(true)
+    fireEvent.change(link, { target: { value: '/after.png' } })
+    await waitFor(() => expect(saveButton().disabled).toBe(false))
   })
 
   it('添加链接：抽屉里填名称和链接，保存后带上', async () => {

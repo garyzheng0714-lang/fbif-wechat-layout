@@ -120,6 +120,7 @@ export function useRuleSession(k: AdminKernel, doc: RulesDoc, setDoc: (doc: Rule
 
   // 离开页面、换账号都让还没回来的保存作废（红线 25 latest-wins）：已经写进去的照旧，后面的绑定账号不再发
   const epoch = useRef(0)
+  const pending = useRef(false)
   useEffect(() => () => void epoch.current++, [])
 
   // 换账号：回到这个账号正在用的规则
@@ -152,27 +153,40 @@ export function useRuleSession(k: AdminKernel, doc: RulesDoc, setDoc: (doc: Rule
     [],
   )
 
-  const adopt = (nextDoc: RulesDoc, id: string | null) => {
+  const syncWorking = (preset: RulePreset | null, submitted?: Working) => {
+    const saved = workingFrom(k, preset, accountID)
+    setWorking(current => {
+      if (!submitted || current === submitted) return saved
+      // update 按字段替换。提交后改过的字段留在表单，其余以回包为准。
+      const edits = Object.entries(current).filter(([key, value]) => value !== submitted[key as keyof Working])
+      return { ...saved, ...Object.fromEntries(edits) }
+    })
+  }
+
+  const adopt = (nextDoc: RulesDoc, id: string | null, submitted?: Working) => {
     const preset = id ? nextDoc.presets.find(p => p.id === id) ?? null : presetForAccount(nextDoc, accountID)
     setDoc(nextDoc)
     setDraft(null)
     setSelectedID(preset?.id ?? '')
-    setWorking(workingFrom(k, preset, accountID))
+    syncWorking(preset, submitted)
   }
 
   const run = async (action: (live: () => boolean) => Promise<void>) => {
-    if (busy) return
+    if (pending.current) return
+    pending.current = true
     const mine = epoch.current
     setBusy(true)
     try {
       await action(() => epoch.current === mine)
     } finally {
+      pending.current = false
       setBusy(false)
     }
   }
 
   /** 换看另一条规则（不改账号正在用的）。 */
   const select = (id: string) => {
+    if (pending.current) return
     const preset = doc.presets.find(p => p.id === id) || (draft && draft.id === id ? draft : null)
     setSelectedID(id)
     setWorking(workingFrom(k, preset, accountID))
@@ -180,6 +194,7 @@ export function useRuleSession(k: AdminKernel, doc: RulesDoc, setDoc: (doc: Rule
 
   /** 照当前规则的基线起一条新规则草稿，存了才算数。 */
   const createDraft = () => {
+    if (pending.current) return
     const seed = baselinePresetForNewRule(doc, selected)
     const name = uniqueClientRuleName('新规则', doc)
     const next: RulePreset = {
@@ -210,7 +225,7 @@ export function useRuleSession(k: AdminKernel, doc: RulesDoc, setDoc: (doc: Rule
     const bound = await bindRule(nextDoc, id, accountID)
     emitRulesChanged({ accountID })
     const fresh = await fetchRulesDoc().catch(() => bound)
-    if (live()) adopt(fresh, id)
+    if (live()) adopt(fresh, id, working)
   }
 
   /** 存并应用到这个账号（素材库页也走这里）。 */
@@ -244,7 +259,7 @@ export function useRuleSession(k: AdminKernel, doc: RulesDoc, setDoc: (doc: Rule
       if (!live()) return
       setDoc(fresh)
       const preset = fresh.presets.find(p => p.id === selected.id) ?? null
-      setWorking(workingFrom(k, preset, accountID))
+      syncWorking(preset, working)
     })
 
   /** 把正在改的内容另存成一条新规则，并让这个账号用它。 */
@@ -278,6 +293,7 @@ export function useRuleSession(k: AdminKernel, doc: RulesDoc, setDoc: (doc: Rule
 
   /** 丢掉没存的改动。 */
   const discard = () => {
+    if (pending.current) return
     if (isDraft) adopt(doc, null)
     else setWorking(workingFrom(k, selected, accountID))
   }

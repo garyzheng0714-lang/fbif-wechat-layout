@@ -110,7 +110,14 @@ function AssetLibrary({ k, doc, accountID, accountName, s, switchAccount: switch
 
   // 框里显示的是整理过的素材表；有问题（ID 重复、链接不对）的改动只留在这里，不进规则。
   const [library, setLibrary] = useState(() => normalizeLibrary(k, s.working.assets, scopes))
-  useEffect(() => setLibrary(normalizeLibrary(k, s.working.assets, scopes)), [k, s.working.assets, scopes])
+  const librarySource = useRef({ doc, accountID, selectedID: s.selectedID })
+  useEffect(() => {
+    const previous = librarySource.current
+    librarySource.current = { doc, accountID, selectedID: s.selectedID }
+    const sameRule = previous.accountID === accountID && previous.selectedID === s.selectedID
+    // 校验未通过的输入只存在本地，保存回包也要保留，供继续修正。
+    setLibrary(prev => sameRule && previous.doc !== doc && validateLibrary(prev) ? prev : normalizeLibrary(k, s.working.assets, scopes))
+  }, [doc, accountID, s.selectedID, k, s.working.assets, scopes])
   const latestLibrary = useRef(library)
   latestLibrary.current = library
   const scopeEpoch = useRef(0)
@@ -255,7 +262,7 @@ function AssetLibrary({ k, doc, accountID, accountName, s, switchAccount: switch
   return (
     <AdminShellPage
       extra={
-        <SaveBar dirty={s.dirty} busy={s.busy} disabled={!s.dirty || !!problem || s.migration} label="保存素材库" onSave={() => void save()} onDiscard={s.discard} />
+        <SaveBar dirty={s.dirty} busy={s.busy} disabled={s.busy || !s.dirty || !!problem || s.migration} label="保存素材库" onSave={() => void save()} onDiscard={s.discard} />
       }
     >
       <div className="admin-stack">
