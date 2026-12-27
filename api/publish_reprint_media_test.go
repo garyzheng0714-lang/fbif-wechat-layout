@@ -551,8 +551,11 @@ func TestOpsReprintRecoveryAfterHiddenDraftKeepsFoodTalksURLsAndPassesVerify(t *
 	if e.ft.uploadCalls != uploadsBeforeRetry {
 		t.Fatalf("恢复公开不应重复传图: before=%d after=%d", uploadsBeforeRetry, e.ft.uploadCalls)
 	}
-	if e.ft.lastPut.CoverImg != draftBeforeRetry.CoverImg || e.ft.lastPut.Content != draftBeforeRetry.Content {
-		t.Fatalf("恢复公开 PUT 图片地址漂移或写回旧地址: draftCover=%s putCover=%s", draftBeforeRetry.CoverImg, e.ft.lastPut.CoverImg)
+	if e.ft.lastPut.CoverImg != draftBeforeRetry.CoverImg {
+		t.Error("恢复公开时封面与草稿不一致")
+	}
+	if e.ft.lastPut.Content != draftBeforeRetry.Content {
+		t.Error("恢复公开时正文与草稿不一致")
 	}
 }
 
