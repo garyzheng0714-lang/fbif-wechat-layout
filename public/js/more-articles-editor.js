@@ -111,7 +111,7 @@ export function createMoreArticlesEditor({ pushPreview, getArticleImageSrcs = ()
   function info(card) {
     let m = meta.get(card);
     if (!m) {
-      m = { key: 'ma' + (++seq), input: null, version: 0, inFlight: '', committed: '', status: null, thumb: null, thumbSeq: 0, saveTimer: 0, fetchTimer: 0 };
+      m = { key: 'ma' + (++seq), input: null, version: 0, linkVersion: 0, inFlight: '', committed: '', status: null, thumb: null, thumbSeq: 0, saveTimer: 0, fetchTimer: 0 };
       meta.set(card, m);
     }
     return m;
@@ -168,26 +168,38 @@ export function createMoreArticlesEditor({ pushPreview, getArticleImageSrcs = ()
     emit();
   }
 
-  // 一张都没有、或全是空卡（默认推荐出现之前的旧状态）：换成规则里的默认推荐。
-  function seedIfEmpty() {
-    const allEmpty = cards.length > 0 && cards.every(c => !c.href && !c.imgurl && !c.title && !c.cover_data_url);
-    if (cards.length === 0 || allEmpty) {
-      cards = makeFreshUploadCards();
-      saveCards(cards);
-      push();
-    }
+  // 通知和推送都可能同步关闭编辑器、移除卡片或改链。先存好成功值，回调返回后再判断能否继续。
+  function saveAndPreview(card, success) {
+    if (!cards.includes(card)) return;
+    const { version } = info(card);
+    saveCards(cards);
+    if (success) setStatus(card, success, 'success');
+    if (!current(card, version)) return;
+    push();
+    if (current(card, version)) return refreshThumb(card);
   }
 
-  function startThumbs() {
-    for (const card of cards) if (!info(card).thumb) refreshThumb(card);
+  function refreshList({ changed = false } = {}) {
+    // 一张都没有、或全是空卡：换成规则里的默认推荐。
+    const seed = cards.every(c => !c.href && !c.imgurl && !c.title && !c.cover_data_url);
+    if (seed) {
+      cards.forEach(stopTimers);
+      cards = makeFreshUploadCards();
+      saveCards(cards);
+    }
+    const list = cards;
+    for (const card of list) {
+      if (!info(card).thumb) refreshThumb(card);
+      if (cards !== list) return; // 空卡的缩略图会同步通知。
+    }
+    emit();
+    if (cards === list && (changed || seed)) push();
   }
 
   function persist() {
+    // 先存删除后的列表。即使空间不够写入默认推荐，重开也不会恢复已删的卡。
     saveCards(cards);
-    seedIfEmpty();
-    startThumbs();
-    emit();
-    push();
+    refreshList({ changed: true });
   }
 
   async function fetchMeta(card, { quiet = false } = {}) {
@@ -201,6 +213,7 @@ export function createMoreArticlesEditor({ pushPreview, getArticleImageSrcs = ()
     m.inFlight = url;
     const version = bump(card);
     setStatus(card, '抓取中', 'loading');
+    if (!current(card, version)) return;
     try {
       const got = await fetchMoreArticleMetaCached(url);
       if (!current(card, version)) return;
@@ -218,10 +231,7 @@ export function createMoreArticlesEditor({ pushPreview, getArticleImageSrcs = ()
       card.final_url = null;
       delete card.copy_data_url;
       delete card.copy_data_key;
-      setStatus(card, '已抓取', 'success');
-      saveCards(cards);
-      push();
-      await refreshThumb(card);
+      await saveAndPreview(card, '已抓取');
     } catch (err) {
       if (!current(card, version)) return;
       m.inFlight = '';
@@ -238,6 +248,7 @@ export function createMoreArticlesEditor({ pushPreview, getArticleImageSrcs = ()
     if (!isValidMoreArticleUrl(url)) return true;
     const version = bump(card);
     setStatus(card, '加载图片库中', 'loading');
+    if (!current(card, version)) return false;
     try {
       const got = await fetchMoreArticleMetaCached(url);
       if (!current(card, version)) return false;
@@ -248,35 +259,38 @@ export function createMoreArticlesEditor({ pushPreview, getArticleImageSrcs = ()
       card.image_urls = Array.isArray(got.image_urls) ? got.image_urls : [];
       saveCards(cards);
       await refreshThumb(card);
+      if (!current(card, version)) return false;
       setStatus(card, card.image_urls.length ? `已加载 ${card.image_urls.length} 张图片` : '', 'success');
-      return true;
+      return current(card, version);
     } catch (err) {
       if (!current(card, version)) return false;
-      setStatus(card, '', '');
       console.warn('[more-articles] fetch image library failed', err);
-      return true;
+      setStatus(card, '', '');
+      return current(card, version);
     }
   }
 
   async function applyCover(card, makeDataUrl) {
+    // 同一篇文章自动抓取或加载图库时，用户选中的封面仍有效。
+    const { linkVersion } = info(card);
+    const currentCover = () => cards.includes(card) && info(card).linkVersion === linkVersion;
     setStatus(card, '处理图片中', 'loading');
+    if (!currentCover()) return;
     let dataUrl;
     try {
       dataUrl = await makeDataUrl();
     } catch (err) {
+      if (!currentCover()) return;
       console.warn('[more-articles] cover failed', err);
-      if (cards.includes(card)) setStatus(card, '图片处理失败', 'error');
+      setStatus(card, '图片处理失败', 'error');
       return;
     }
-    if (!cards.includes(card)) return;
+    if (!currentCover()) return;
     card.cover_data_url = dataUrl;
     card.composite_url = null;
     card.composite_hash = null;
     card.crop = { ...DEFAULT_CROP };
-    setStatus(card, '已替换', 'success');
-    saveCards(cards);
-    push();
-    await refreshThumb(card);
+    await saveAndPreview(card, '已替换');
   }
 
   return {
@@ -287,9 +301,7 @@ export function createMoreArticlesEditor({ pushPreview, getArticleImageSrcs = ()
     reload() {
       cards.forEach(stopTimers);
       cards = loadCards();
-      seedIfEmpty();
-      startThumbs();
-      emit();
+      refreshList();
     },
     add() {
       cards = [...cards, emptyCard()];
@@ -317,7 +329,7 @@ export function createMoreArticlesEditor({ pushPreview, getArticleImageSrcs = ()
       resetCards();
       cards.forEach(stopTimers);
       cards = [];
-      persist();
+      refreshList();
     },
 
     /** 链接框每改一下：作废在途的抓取，停顿一下存起来、像公众号链接就自动抓。 */
@@ -328,14 +340,19 @@ export function createMoreArticlesEditor({ pushPreview, getArticleImageSrcs = ()
       bump(card);
       m.inFlight = '';
       m.input = value;
-      card.href = String(value || '').trim();
-      emit();
-      clearTimeout(m.saveTimer);
-      m.saveTimer = setTimeout(() => { saveCards(cards); push(); refreshThumb(card); }, DEBOUNCE_MS);
-      clearTimeout(m.fetchTimer);
+      const url = String(value || '').trim();
+      if (url !== String(card.href || '').trim()) {
+        m.linkVersion++;
+        if (m.status?.tone === 'loading') m.status = null;
+      }
+      card.href = url;
+      // 先登记两个回调，通知里改链或关闭时就能一起取消。
+      stopTimers(card);
+      m.saveTimer = setTimeout(() => saveAndPreview(card), DEBOUNCE_MS);
       m.fetchTimer = setTimeout(() => {
         if (cards.includes(card) && shouldAutoFetchMoreArticleUrl(m.input || '', m.inFlight || m.committed)) fetchMeta(card);
       }, DEBOUNCE_MS);
+      emit();
     },
     /** 回车马上抓；粘贴（quiet）不是公众号链接就不报错。 */
     fetchNow(key, opts) {
@@ -375,13 +392,14 @@ export function createMoreArticlesEditor({ pushPreview, getArticleImageSrcs = ()
       card.crop = { x: crop.x, y: crop.y, scale: crop.scale };
       card.composite_url = null;
       card.composite_hash = null;
-      saveCards(cards);
-      push();
-      refreshThumb(card);
+      saveAndPreview(card);
     },
 
     destroy() {
       cards.forEach(stopTimers);
+      // 已发出的抓取、图库和封面任务回写前都会检查卡片是否仍在列表中。
+      cards = [];
+      snapshot = [];
       listeners.clear();
     },
   };
