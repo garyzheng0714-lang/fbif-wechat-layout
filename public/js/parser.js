@@ -643,10 +643,20 @@ export function buildTableBlock(tbl, ridToFile, ridToUrl, styleSheet = null, lis
       const cellParas = [];
       collectBlockParagraphs(tc, ridToFile, ridToUrl, cellParas, styleSheet, listMarkerFor);
       const runs = [];
-      for (let p = 0; p < cellParas.length; p++) {
-        if (p > 0 && runs.length) runs.push({ type: 'br' });
-        for (const r of (cellParas[p].runs || [])) runs.push(r);
-        if (cellParas[p].hasImg) anyImg = true;
+      const appendRuns = part => {
+        if (runs.length) runs.push({ type: 'br' });
+        for (const run of part) runs.push(run);
+      };
+      for (const block of cellParas) {
+        if (block.hasImg) anyImg = true;
+        if (block.type === 'table') {
+          // 外格只存一列 runs。内表已递归处理完，依次接入每个非空格的内容。
+          for (const row of block.rows) {
+            for (const cell of row) if (cell.runs.length) appendRuns(cell.runs);
+          }
+        } else {
+          appendRuns(block.runs);
+        }
       }
       cells.push({ runs, header: headerRow && rows.length === 0 });
     }
