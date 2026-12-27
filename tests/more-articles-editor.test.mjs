@@ -212,6 +212,16 @@ test('保存和抓取同时到期，保存后的异步操作不影响抓取和�
   });
 });
 
+// 卡片移除后，即使漏清计时器，回调也可能提前返回。直接计数输入时登记的回调。
+function trackInputTimers(t, editor, key, url) {
+  const schedule = globalThis.setTimeout;
+  let fired = 0;
+  const timers = t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) =>
+    schedule(() => { fired++; fn(...args); }, ms));
+  try { editor.setUrl(key, url); } finally { timers.mock.restore(); }
+  return () => fired;
+}
+
 test('链接输入后立即关闭编辑器，未到期的保存和抓取都取消', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const fetchImpl = t.mock.fn(async () => { throw new Error('不该抓'); });
@@ -220,16 +230,10 @@ test('链接输入后立即关闭编辑器，未到期的保存和抓取都取�
     const before = stored();
     const count = previewCalls.length;
     const writes = t.mock.method(globalThis.localStorage, 'setItem');
-    // 销毁后即使遗漏清理，抓取回调也会因卡片已移除而提前返回。直接检查回调没启动。
-    const schedule = globalThis.setTimeout;
-    let fired = 0;
-    const timers = t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) =>
-      schedule(() => { fired++; fn(...args); }, ms));
-    editor.setUrl(editor.view()[0].key, 'https://mp.weixin.qq.com/s/closed-editor');
-    timers.mock.restore();
+    const fired = trackInputTimers(t, editor, editor.view()[0].key, 'https://mp.weixin.qq.com/s/closed-editor');
     editor.destroy();
     await advanceClock(t, 1000);
-    assert.equal(fired, 0);
+    assert.equal(fired(), 0);
     assert.equal(fetchImpl.mock.callCount(), 0);
     assert.equal(writes.mock.callCount(), 0);
     assert.deepEqual(stored(), before);
@@ -281,14 +285,18 @@ for (const [mode, label] of [['enter', '回车抓取'], ['auto', '定时抓取']
   });
 }
 
+function mockCoverCanvas(t) {
+  t.mock.method(document, 'createElement', () => ({
+    getContext: () => ({ drawImage() {} }),
+    toDataURL() { return 'data:image/jpeg;base64,' + this.width; },
+  }));
+}
+
 test('关闭时还在处理的封面不能写回，重新打开后仍能换封面', async t => {
   await withEditorHost(async () => { throw new Error('不该抓'); }, async ({ editor, reopen, stored, previewCalls }) => {
     const pending = deferred();
     globalThis.createImageBitmap = file => file === 'old' ? pending.promise : { width: 1, height: 1 };
-    t.mock.method(document, 'createElement', () => ({
-      getContext: () => ({ drawImage() {} }),
-      toDataURL() { return 'data:image/jpeg;base64,' + this.width; },
-    }));
+    mockCoverCanvas(t);
     editor.reload();
     const oldCover = editor.applyCoverFile(editor.view()[0].key, 'old');
     const next = reopen();
@@ -296,9 +304,128 @@ test('关闭时还在处理的封面不能写回，重新打开后仍能换封�
     assert.equal(stored()[0].cover_data_url, 'data:image/jpeg;base64,1');
     assert.equal(previewCalls.at(-1)?.[0]?.cover_data_url, 'data:image/jpeg;base64,1');
     const count = previewCalls.length;
+    const writes = t.mock.method(globalThis.localStorage, 'setItem');
     pending.resolve({ width: 2, height: 1 });
     await oldCover;
+    assert.equal(writes.mock.callCount(), 0);
     assert.equal(stored()[0].cover_data_url, 'data:image/jpeg;base64,1');
+    assert.equal(previewCalls.length, count);
+  });
+});
+
+for (const [event, label] of [['input', '输入'], ['fetch', '抓取成功'], ['cover', '换封面成功']]) {
+  for (const sync of [true, false]) {
+    test(`${label}通知时${sync ? '同步' : '下一微任务'}关闭，重开保留两张卡且旧编辑器不再写入`, async t => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const link = 'https://mp.weixin.qq.com/s/notice-' + event + '-' + sync;
+      const second = { href: link + '-second', title: '未编辑的卡' };
+      const fetchImpl = async (_endpoint, options) => ({
+        ok: true, json: async () => ({ source_url: JSON.parse(options.body).url, title: '新文章' }),
+      });
+      await withEditorHost(fetchImpl, async ({ editor, reopen, stored, previewCalls }) => {
+        localStorage.setItem(STORE_KEY, JSON.stringify([{ href: link, title: '原稿' }, second]));
+        editor.reload();
+        await setImmediate();
+        const key = editor.view()[0].key;
+        const writes = t.mock.method(localStorage, 'setItem');
+        const counts = () => [writes.mock.callCount(), previewCalls.length];
+        let atClose;
+        function close() {
+          editor.destroy();
+          atClose = counts();
+        }
+        const unsubscribe = editor.subscribe(() => {
+          if (event !== 'input' && editor.view()[0].status?.tone !== 'success') return;
+          unsubscribe();
+          if (sync) close();
+          else queueMicrotask(close);
+        });
+        let fired;
+        if (event === 'input') fired = trackInputTimers(t, editor, key, link + '-discard');
+        if (event === 'fetch') await editor.fetchNow(key);
+        if (event === 'cover') {
+          globalThis.createImageBitmap = async () => ({ width: 1, height: 1 });
+          mockCoverCanvas(t);
+          await editor.applyCoverFile(key, 'cover');
+        }
+        await setImmediate();
+        assert.deepEqual(editor.view(), []);
+        assert.deepEqual(counts(), atClose);
+        if (event === 'fetch') assert.equal(stored()[0].title, '新文章');
+        if (event === 'cover') assert.equal(stored()[0].cover_data_url, 'data:image/jpeg;base64,1');
+
+        const next = reopen();
+        assert.deepEqual(next.view().map(c => c.url), [link, second.href]);
+        const nextKey = next.view()[0].key;
+        next.setUrl(nextKey, link + '-new');
+        await next.fetchNow(nextKey);
+        next.destroy();
+        const saved = counts();
+        await advanceClock(t, 900);
+        if (fired) assert.equal(fired(), 0);
+        assert.deepEqual(counts(), saved);
+        assert.equal(stored()[1].title, second.title);
+        assert.deepEqual(reopen().view().map(c => c.url), [link + '-new', second.href]);
+      });
+    });
+  }
+}
+
+test('抓取成功通知里立即改链，已保存的结果不串到新链接，停顿后正常抓取新文章', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const first = 'https://mp.weixin.qq.com/s/during-success';
+  const next = first + '-next';
+  const fetchImpl = async (_endpoint, options) => {
+    const url = JSON.parse(options.body).url;
+    return { ok: true, json: async () => ({ source_url: url, title: url === first ? '第一篇' : '第二篇' }) };
+  };
+  await withEditorHost(fetchImpl, async ({ editor, stored, previewCalls }) => {
+    editor.reload();
+    const key = editor.view()[0].key;
+    const before = previewCalls.length;
+    const unsubscribe = editor.subscribe(() => {
+      if (editor.view()[0].status?.tone !== 'success') return;
+      unsubscribe();
+      editor.setUrl(key, next);
+    });
+    editor.setUrl(key, first);
+    await editor.fetchNow(key);
+    assert.equal(stored()[0].href, first);
+    assert.equal(previewCalls.length, before);
+    assert.equal(editor.view()[0].url, next);
+    await advanceClock(t, 400);
+    assert.equal(stored()[0].href, next);
+    assert.equal(previewCalls.at(-1)[0].title, '第二篇');
+  });
+});
+
+test('加载通知里关闭编辑器，抓取、图库和图片解码都不再启动', async t => {
+  const request = t.mock.fn(async () => { throw new Error('不该抓'); });
+  await withEditorHost(request, async ({ reopen }) => {
+    globalThis.createImageBitmap = t.mock.fn(async () => { throw new Error('不该解码'); });
+    for (const method of ['fetchNow', 'coverSources', 'applyCoverFile']) {
+      const editor = reopen();
+      editor.subscribe(() => {
+        if (editor.view()[0].status?.tone === 'loading') editor.destroy();
+      });
+      await editor[method](editor.view()[0].key);
+      assert.deepEqual(editor.view(), []);
+    }
+    assert.equal(request.mock.callCount(), 0);
+    assert.equal(createImageBitmap.mock.callCount(), 0);
+  });
+});
+
+test('新增卡片通知里关闭并重载，旧操作不能推送重载后的卡片', async () => {
+  await withEditorHost(null, async ({ editor, previewCalls }) => {
+    editor.reload();
+    const count = previewCalls.length;
+    editor.subscribe(() => {
+      editor.destroy();
+      editor.reload();
+    });
+    editor.add();
+    assert.equal(editor.view().length, 1);
     assert.equal(previewCalls.length, count);
   });
 });
