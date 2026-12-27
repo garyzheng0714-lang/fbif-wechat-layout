@@ -50,13 +50,21 @@ export function listRootTests(apiDir) {
 }
 
 export function listSubPackages(apiDir) {
-  const rootPkg = execFileSync('go', ['list', '-race', '.'], { cwd: apiDir, encoding: 'utf8' }).trim();
-  const out = execFileSync('go', ['list', '-race', './...'], { cwd: apiDir, encoding: 'utf8' });
-  return out
-    .split('\n')
-    .map(l => l.trim())
-    .filter(p => p && p !== rootPkg)
-    .sort();
+  const options = { cwd: apiDir, encoding: 'utf8' };
+  // vendor 和嵌套 GOPATH 中，子包路径可能更短。由 Go 标出哪个包匹配了 "."。
+  const format = '{{join .Match " "}}\t{{.ImportPath}}';
+  const out = execFileSync('go', ['list', '-race', '-f', format, './...', '.'], options);
+  const rows = out.trimEnd().split(/\r?\n/).map(line => line.split('\t'));
+  const roots = rows.filter(([match]) => match === '.' || match === './... .' || match === '. ./...');
+  const children = rows.filter(([match]) => match === './...');
+  if (roots.length === 1 && children.length + 1 === rows.length && rows.every(row => row.length === 2 && row[1])) {
+    return children.map(([, pkg]) => pkg).sort();
+  }
+
+  // 匹配信息缺失、重复或格式异常时，按原来的两次查询重新取清单。
+  const rootPkg = execFileSync('go', ['list', '-race', '.'], options).trim();
+  const all = execFileSync('go', ['list', '-race', './...'], options);
+  return all.split('\n').map(line => line.trim()).filter(pkg => pkg && pkg !== rootPkg).sort();
 }
 
 export function escapeRegex(s) {
