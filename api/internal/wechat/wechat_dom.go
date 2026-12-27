@@ -202,8 +202,9 @@ type blockCtx struct {
 }
 
 func isBlockTag(tag string) bool {
+	// 提取正文时外层容器可能已被剥掉，由 body 收集直接出现的文字和行内元素。
 	switch tag {
-	case "p", "section", "div", "li", "blockquote",
+	case "body", "p", "section", "div", "li", "blockquote",
 		"h1", "h2", "h3", "h4", "h5", "h6",
 		"article", "main", "header", "footer",
 		"ul", "ol", "table", "tr", "td", "th",
