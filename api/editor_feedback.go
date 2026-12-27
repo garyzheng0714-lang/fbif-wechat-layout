@@ -35,6 +35,9 @@ const (
 	editorFeedbackMaxTags       = 10
 	editorFeedbackTagMaxRunes   = 40
 	editorFeedbackMaxQueryLimit = 200
+
+	// JSON 转义一个输入字节最多占六字节，另留 64 KiB 给身份、时间等服务端字段。
+	editorFeedbackMaxRecordBytes = 6*editorFeedbackMaxBodyBytes + (64 << 10)
 )
 
 var (
@@ -407,6 +410,9 @@ func appendEditorFeedbackRecord(path string, rec editorFeedbackRecord) error {
 	if err != nil {
 		return err
 	}
+	if len(raw) > editorFeedbackMaxRecordBytes {
+		return fmt.Errorf("反馈记录编码后超过 %d 字节", editorFeedbackMaxRecordBytes)
+	}
 	editorFeedbackMu.Lock()
 	defer editorFeedbackMu.Unlock()
 	if err := os.MkdirAll(filepath.Dir(cleanPath), 0o700); err != nil {
@@ -438,7 +444,7 @@ func readEditorFeedbackRecords(path, kind string, limit int) ([]editorFeedbackRe
 
 	var all []editorFeedbackRecord
 	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64<<10), 512<<10)
+	sc.Buffer(make([]byte, 64<<10), editorFeedbackMaxRecordBytes+1) // 包含写入的换行符
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if line == "" {
