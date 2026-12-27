@@ -615,6 +615,41 @@ test('新文章导入作废上一篇在途的更多文章合成：上一篇的�
   assert.doesNotMatch(clipboard.writes.at(-1).html, /only-a/);
 });
 
+test('旧稿在新编辑器里恢复后，修改推荐会同步更新预览和复制内容', async () => {
+  const template = fakeTemplate({ footer: MORE_FOOTER });
+  const before = openEditor(template);
+  await showArticle(before, '旧稿', []);
+  await moreArticlesSettled(before);
+  const card = id => ({
+    href: 'https://mp.weixin.qq.com/s/' + id, title: id, imgurl: 'https://mmbiz.qpic.cn/' + id + '/0',
+  });
+  assert.equal(await before.api.updateMoreArticles([card('before-restore')]), true);
+  const snapshot = JSON.parse(JSON.stringify(before.api.captureSnapshot()));
+
+  const after = openEditor(template);
+  assert.equal(after.api.restoreSnapshot(snapshot), true);
+  assert.match(after.previewHtml(), /s\/before-restore/);
+  assert.equal(await after.api.updateMoreArticles([card('after-restore')]), true);
+  assert.equal(await after.api.copyContent(), true);
+  for (const html of [after.previewHtml(), clipboard.writes.at(-1).html]) {
+    assert.match(html, /正文旧稿/);
+    assert.match(html, /s\/after-restore/);
+    assert.doesNotMatch(html, /s\/before-restore/);
+  }
+});
+
+test('恢复纯正文或空稿时不沿用上篇的推荐编辑回调', async () => {
+  const editor = openEditor(fakeTemplate({ footer: MORE_FOOTER }));
+  await showArticle(editor, '原稿', []);
+  await moreArticlesSettled(editor);
+  const snap = editor.api.captureSnapshot();
+  for (const dom of [{ preview_visible: true, article_text_preview: true }, { preview_visible: false }]) {
+    assert.equal(editor.api.restoreSnapshot(snap), true);
+    assert.equal(editor.api.restoreSnapshot({ ...snap, dom }), true);
+    assert.equal(await editor.api.updateMoreArticles([]), false);
+  }
+});
+
 test('更多文章连着改两次卡片：只有最后一次回写预览、复制层和存下的卡片', async () => {
   const editor = openEditor(fakeTemplate({ footer: MORE_FOOTER }));
   await showArticle(editor, 'A', []);

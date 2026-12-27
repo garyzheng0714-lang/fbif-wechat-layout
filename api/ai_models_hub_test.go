@@ -160,11 +160,16 @@ func TestHubModelClient(t *testing.T) {
 	}
 }
 
-// 用本地桩压缩两层时限。首个有效块到来前，长稿校对不应被短任务的断流限制误杀。
+// 首个有效块到来前，长稿校对不应被短任务的断流限制误杀。
 func TestHubProofreadCanWaitPastShortCallIdleLimit(t *testing.T) {
-	oldIdle, oldMax := aiIdleTimeout, aiCallMaxDuration
-	aiIdleTimeout, aiCallMaxDuration = 25*time.Millisecond, 2*time.Second
-	t.Cleanup(func() { aiIdleTimeout, aiCallMaxDuration = oldIdle, oldMax })
+	const shortIdle = 25 * time.Millisecond
+	oldMax := aiCallMaxDuration
+	shortAIIdleTimeout(t, shortIdle)
+	callContext := func() context.Context {
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		t.Cleanup(cancel)
+		return ctx
+	}
 	var count atomic.Int32
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		count.Add(1)
@@ -175,13 +180,14 @@ func TestHubProofreadCanWaitPastShortCallIdleLimit(t *testing.T) {
 	defer target.Close()
 	t.Setenv("HUB_MODEL_URL", target.URL+"/api/model/v1")
 	t.Setenv("HUB_MODEL_KEY", "synthetic")
-	if _, err := aiAssessRiskForTier(t.Context(), aiTierReprint, "测试", "正文", "test"); err != nil {
+	if _, err := aiAssessRiskForTier(callContext(), aiTierReprint, "测试", "正文", "test"); err != nil {
 		t.Error(err)
 	}
-	if _, err := aiVerifyProofreadText(t.Context(), aiTierPro, "测试", "正文", []riskcheck.Item{{Evidence: "正文"}}, time.Now()); err != nil {
+	if _, err := aiVerifyProofreadText(callContext(), aiTierPro, "测试", "正文", []riskcheck.Item{{Evidence: "正文"}}, time.Now()); err != nil {
 		t.Error(err)
 	}
-	if count.Load() != 2 || currentAIClient(aiModel(aiTierFlash)).IdleTimeout != aiIdleTimeout {
-		t.Fatal("不应重试，也不改其他调用的断流限制")
+	short := currentAIClient(aiModel(aiTierFlash))
+	if count.Load() != 2 || short.IdleTimeout != shortIdle || short.MaxDuration != oldMax {
+		t.Fatalf("应只请求两次且不改其他调用的时限，实际请求 %d 次，断流 %v，总时限 %v", count.Load(), short.IdleTimeout, short.MaxDuration)
 	}
 }

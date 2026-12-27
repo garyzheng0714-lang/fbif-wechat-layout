@@ -111,7 +111,7 @@ export function createMoreArticlesEditor({ pushPreview, getArticleImageSrcs = ()
   function info(card) {
     let m = meta.get(card);
     if (!m) {
-      m = { key: 'ma' + (++seq), input: null, version: 0, linkVersion: 0, inFlight: '', committed: '', status: null, thumb: null, thumbSeq: 0, saveTimer: 0, fetchTimer: 0 };
+      m = { key: 'ma' + (++seq), input: null, version: 0, coverVersion: 0, inFlight: '', committed: '', status: null, thumb: null, thumbSeq: 0, saveTimer: 0, fetchTimer: 0 };
       meta.set(card, m);
     }
     return m;
@@ -272,9 +272,10 @@ export function createMoreArticlesEditor({ pushPreview, getArticleImageSrcs = ()
   }
 
   async function applyCover(card, makeDataUrl) {
-    // 同一篇文章自动抓取或加载图库时，用户选中的封面仍有效。
-    const { linkVersion } = info(card);
-    const currentCover = () => cards.includes(card) && info(card).linkVersion === linkVersion;
+    // 只有换文章或再次选图才作废旧选图，同一篇的抓取和图库加载不影响它。
+    const m = info(card);
+    const version = ++m.coverVersion;
+    const currentCover = () => cards.includes(card) && m.coverVersion === version;
     setStatus(card, '处理图片中', 'loading');
     if (!currentCover()) return;
     let dataUrl;
@@ -343,7 +344,7 @@ export function createMoreArticlesEditor({ pushPreview, getArticleImageSrcs = ()
       m.input = value;
       const url = String(value || '').trim();
       if (url !== String(card.href || '').trim()) {
-        m.linkVersion++;
+        m.coverVersion++;
         if (m.status?.tone === 'loading') m.status = null;
         // 封面和裁剪跟着文章走。同一篇的抓取可能晚于选图完成。
         m.committed = '';
