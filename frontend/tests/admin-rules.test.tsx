@@ -144,6 +144,33 @@ describe('排版规则', () => {
     }
   }, 12000)
 
+  it('保存还没返回时继续改名称，新输入留到第二次保存', async () => {
+    let finish!: () => void
+    const pending = new Promise<void>(resolve => { finish = resolve })
+    const saveOnServer = server.routes['POST /api/rules/admin/presets']
+    route('POST /api/rules/admin/presets', async (body: unknown) => {
+      await pending
+      return saveOnServer(body)
+    })
+    await open()
+    const field = screen.getByLabelText('规则名称') as HTMLInputElement
+    fireEvent.change(field, { target: { value: '已经提交' } })
+    fireEvent.click(saveButton())
+    await waitFor(() => expect(sent('POST', '/api/rules/admin/presets')).toHaveLength(1))
+    fireEvent.focus(field)
+    fireEvent.change(field, { target: { value: '继续修改' } })
+    fireEvent.blur(field)
+    await act(async () => { finish(); await pending })
+    await waitFor(() => expect(sent('PUT', '/api/rules/admin/active')).toHaveLength(1))
+    await waitFor(() => expect(saveButton().disabled).toBe(false))
+    expect(field.value).toBe('继续修改')
+    expect(sent('POST', '/api/rules/admin/presets')[0].body).toMatchObject({ name: '已经提交' })
+    fireEvent.click(saveButton())
+    await waitFor(() => expect(sent('PUT', '/api/rules/admin/active')).toHaveLength(2))
+    expect(sent('POST', '/api/rules/admin/presets')[1].body).toMatchObject({ name: '继续修改' })
+    await waitFor(() => expect(saveButton().disabled).toBe(true))
+  })
+
   it.each([
     ['保存并应用', '离开后台'], ['复制为新规则', '离开后台'], ['保存并应用', '换账号'],
   ])('%s 在写入途中%s，晚回的保存不再绑定账号', async (action, leave) => {
