@@ -40,11 +40,10 @@ export function parseListedTests(stdout) {
   return [...new Set(tests)].sort();
 }
 
-export function listRootTests(apiDir) {
+export function listRootTests(apiDir, env = process.env) {
   const out = execFileSync('go', ['test', '-race', '-list', '^(Test|Fuzz|Example)', '.'], {
     cwd: apiDir,
-    // 只列测试名时省去竞态检测器退出前的 1 秒等待。实际执行测试时沿用原设置。
-    env: { ...process.env, GORACE: process.env.GORACE ?? 'atexit_sleep_ms=0' },
+    env,
     encoding: 'utf8',
     maxBuffer: 16 * 1024 * 1024,
   });
@@ -161,7 +160,11 @@ export async function cmdRun(args) {
   }
   fs.mkdirSync(outDir, { recursive: true });
 
-  const allTests = listRootTests(apiDir);
+  // 仅分片列名单时省去退出等待。汇总会重新列举，保留检测 TestMain 退出期竞态的时间。
+  const allTests = listRootTests(apiDir, {
+    ...process.env,
+    GORACE: process.env.GORACE ?? 'atexit_sleep_ms=0',
+  });
   const shardTests = allTests.filter((_, idx) => idx % total === shard - 1);
   const allPkgs = listSubPackages(apiDir);
   const shardPkgs = allPkgs.filter((_, idx) => idx % total === shard - 1);
