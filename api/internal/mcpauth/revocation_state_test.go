@@ -53,8 +53,13 @@ func TestRevocationCommitFailureCanRetry(t *testing.T) {
 	if _, ok := s.store.grantByAnyToken(hashToken("left"), now); !ok {
 		t.Fatal("提交失败后应恢复原索引")
 	}
-	if revoke().Code != http.StatusOK || revoke().Code != http.StatusOK {
-		t.Fatal("存储恢复后可以重试，后续撤销仍幂等")
+	retryResult := revoke()
+	repeatResult := revoke()
+	if retryResult.Code != http.StatusOK {
+		t.Errorf("存储恢复后重试撤销应成功，状态码 %d", retryResult.Code)
+	}
+	if repeatResult.Code != http.StatusOK {
+		t.Errorf("再次撤销应保持幂等，状态码 %d", repeatResult.Code)
 	}
 	reopened, err := openStore(path, s.opt.Now)
 	if err != nil {
