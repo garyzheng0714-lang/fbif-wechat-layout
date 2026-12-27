@@ -197,17 +197,18 @@ func RiskItemLine(item riskcheck.Item) string {
 
 // ---- 外部文本、指纹、口令 ----
 
+var textEscapes = strings.NewReplacer(
+	"https://", "https：／／", "http://", "http：／／",
+	"\\", "＼", "<", "‹", ">", "›", "[", "［", "]", "］",
+	"(", "（", ")", "）", "*", "＊", "_", "＿", "~", "～",
+	"`", "'", "#", "＃", "!", "！", "|", "｜", "{", "｛", "}", "｝",
+)
+
 // SafeText 把文章/模型等外部文本收敛成 Feishu markdown 内的纯文本。
 // 固定链接与格式标记由调用方代码拼接，外部值不能注入 at、链接、标题或强调语法。
 func SafeText(value string, limit int) string {
 	value = strings.Join(strings.Fields(value), " ")
-	value = strings.NewReplacer(
-		"https://", "https：／／", "http://", "http：／／",
-		"\\", "＼", "<", "‹", ">", "›", "[", "［", "]", "］",
-		"(", "（", ")", "）", "*", "＊", "_", "＿", "~", "～",
-		"`", "'", "#", "＃", "!", "！", "|", "｜", "{", "｛", "}", "｝",
-	).Replace(value)
-	return plaintext.TruncateRunes(value, limit)
+	return plaintext.TruncateRunes(textEscapes.Replace(value), limit)
 }
 
 // SafeOrDash 空值统一展示为「-」（卡片信息行不留空尾巴）。
@@ -218,6 +219,11 @@ func SafeOrDash(v string, limit int) string {
 	return SafeText(v, limit)
 }
 
+var urlEscapes = strings.NewReplacer(
+	"\\", "%5C", "(", "%28", ")", "%29", "[", "%5B", "]", "%5D",
+	"<", "%3C", ">", "%3E", "\"", "%22", "'", "%27", " ", "%20",
+)
+
 // SafeURL 专用于 Feishu markdown 的链接目标。url.Parse/String 先拒绝
 // 非 HTTP(S) 与控制字符，再对 markdown 可闭合 `](...)` 的字符做百分号
 // 编码；否则合法 mp.weixin.qq.com path 也可用 `)` 提前闭链并注入后续标记。
@@ -226,11 +232,7 @@ func SafeURL(raw string) string {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
 		return ""
 	}
-	safe := u.String()
-	return strings.NewReplacer(
-		"\\", "%5C", "(", "%28", ")", "%29", "[", "%5B", "]", "%5D",
-		"<", "%3C", ">", "%3E", "\"", "%22", "'", "%27", " ", "%20",
-	).Replace(safe)
+	return urlEscapes.Replace(u.String())
 }
 
 // FormatTime 存储时间（RFC3339 UTC）→ 北京时间人话展示；解析失败原样返回
