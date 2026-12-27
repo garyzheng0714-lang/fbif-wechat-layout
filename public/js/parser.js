@@ -259,10 +259,7 @@ function extractRunProps(r) {
   return { bold, hl, sz, color };
 }
 
-// Collect text/break content from a run in document order. Returns a list of
-// segments — text fragments interleaved with {br:true} markers — so callers
-// can later split a paragraph on <w:br/> (WPS exports use soft breaks instead
-// of separate <w:p> elements).
+// 同一 w:r 里文字、绘图和软换行可以交错。按原序收集，让段落层再按换行拆分。
 function collectRunSegments(r) {
   const segments = [];
   let buf = '';
@@ -272,6 +269,7 @@ function collectRunSegments(r) {
     switch (c.localName) {
       case 't': buf += c.textContent || ''; break;
       case 'br': flush(); segments.push({ br: true }); break;
+      case 'drawing': flush(); segments.push({ drawing: c }); break;
       case 'tab': buf += ' '; break;
       case 'noBreakHyphen': buf += '-'; break;
       case 'softHyphen': break;
@@ -284,6 +282,23 @@ function collectRunSegments(r) {
   }
   flush();
   return segments;
+}
+
+function drawingRun(drw, ridToFile) {
+  const blip = findDeep(drw, A, 'blip');
+  const embed = blip ? rattr(blip, 'embed') : '';
+  const ext = findDeep(drw, WP, 'extent');
+  let w = '100%';
+  let aspect = 0; // 显示宽高比 cx/cy（>1 横图 / <1 纵图 / ≈1 方形=二维码）；0=未知
+  let wpx = 0; // Word 所见显示宽度（EMU→CSS px）；表格内图片按此渲染才能与 Word 一致
+  if (ext) {
+    const cx = parseInt(ext.getAttribute('cx') || '0');
+    const cy = parseInt(ext.getAttribute('cy') || '0');
+    if (cx > 0) w = Math.min(100, Math.round(cx / 5486400 * 100)) + '%';
+    if (cx > 0) wpx = Math.round(cx / 9525);
+    if (cx > 0 && cy > 0) aspect = cx / cy;
+  }
+  return { type: 'img', file: ridToFile[embed] || '', w, aspect, wpx };
 }
 
 function visitRun(r, ctx, runs, ridToFile) {
@@ -306,35 +321,18 @@ function visitRun(r, ctx, runs, ridToFile) {
     return;
   }
 
-  // Drawing (inline image) takes precedence over text
-  const drw = findOne(r, W, 'drawing');
-  if (drw) {
-    const blip = findDeep(drw, A, 'blip');
-    const embed = blip ? rattr(blip, 'embed') : '';
-    const ext = findDeep(drw, WP, 'extent');
-    let w = '100%';
-    let aspect = 0; // 显示宽高比 cx/cy（>1 横图 / <1 纵图 / ≈1 方形=二维码）；0=未知
-    let wpx = 0; // Word 所见显示宽度（EMU→CSS px）；表格内图片按此渲染才能与 Word 一致
-    if (ext) {
-      const cx = parseInt(ext.getAttribute('cx') || '0');
-      const cy = parseInt(ext.getAttribute('cy') || '0');
-      if (cx > 0) w = Math.min(100, Math.round(cx / 5486400 * 100)) + '%';
-      if (cx > 0) wpx = Math.round(cx / 9525);
-      if (cx > 0 && cy > 0) aspect = cx / cy;
-    }
-    runs.push({ type: 'img', file: ridToFile[embed] || '', w, aspect, wpx });
-    return;
-  }
-
   const segments = collectRunSegments(r);
   if (!segments.length) return;
-  if (ctx.fieldState === 'instruction') return;
 
   const href = (ctx.fieldState === 'result' && ctx.fieldHref) ? ctx.fieldHref : ctx.linkHref;
   const props = extractRunProps(r);
 
   for (const seg of segments) {
-    if (seg.br) {
+    if (seg.drawing) {
+      runs.push(drawingRun(seg.drawing, ridToFile));
+    } else if (ctx.fieldState === 'instruction') {
+      continue;
+    } else if (seg.br) {
       runs.push({ type: 'br' });
     } else if (href) {
       // 链接只留加粗（颜色、字号跟渲染器的链接样式走）；Word 里标粗的链接排出来也得是粗的。
