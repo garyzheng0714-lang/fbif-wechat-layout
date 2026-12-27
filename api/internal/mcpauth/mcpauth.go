@@ -124,6 +124,7 @@ type code struct {
 	clientName  string
 	expires     time.Time
 	used        bool
+	issueDone   chan struct{}
 	grantID     string // 换过令牌的：记下发出的授权，重复使用时吊销它（RFC 6749 4.1.2）
 }
 
