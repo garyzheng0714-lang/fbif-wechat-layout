@@ -13,7 +13,7 @@ import {
   isValidMoreArticleUrl,
   shouldAutoFetchMoreArticleUrl,
 } from '../public/js/more-articles-meta.js';
-import { flush } from './helpers/async.mjs';
+import { flush, tick } from './helpers/async.mjs';
 
 const STORE_KEY = 'more_articles_v1::fbif';
 
@@ -153,8 +153,7 @@ async function advanceClock(t, ms) {
   }
 }
 
-test('手机上粘贴只触发输入：停一下就自动抓，抓到的马上进预览', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
+async function withPastedUrl(url, run) {
   const asked = [];
   const fetchImpl = async (_endpoint, options) => {
     asked.push(JSON.parse(options.body).url);
@@ -162,7 +161,7 @@ test('手机上粘贴只触发输入：停一下就自动抓，抓到的马上�
       ok: true,
       async json() {
         return {
-          source_url: 'https://mp.weixin.qq.com/s/live-preview-new',
+          source_url: url,
           title: '新增文章要马上出现在预览',
           cover_url: 'https://mmbiz.qpic.cn/live-preview-new.jpg',
           image_urls: ['https://mmbiz.qpic.cn/live-preview-body.jpg'],
@@ -172,22 +171,37 @@ test('手机上粘贴只触发输入：停一下就自动抓，抓到的马上�
   };
   await withEditorHost(fetchImpl, async ({ editor, previewCalls }) => {
     editor.reload();
-    const key = editor.view()[0].key;
-    editor.setUrl(key, 'https://mp.weixin.qq.com/s/live-preview-new');
-    await advanceClock(t, 399);
-    assert.deepEqual(asked, [], '停顿不足 400 毫秒时不抓取');
-
-    // 400 毫秒时应立即抓取，继续观察到 900 毫秒，防止重复请求或预览回退。
-    for (const elapsed of [1, 500]) {
-      await advanceClock(t, elapsed);
-      assert.deepEqual(asked, ['https://mp.weixin.qq.com/s/live-preview-new']);
+    editor.setUrl(editor.view()[0].key, url);
+    function assertFetched() {
+      assert.deepEqual(asked, [url]);
       assert.deepEqual(editor.view()[0].status, { text: '已抓取', tone: 'success' });
       const latest = previewCalls.at(-1)?.[0];
-      assert.equal(latest?.href, 'https://mp.weixin.qq.com/s/live-preview-new');
+      assert.equal(latest?.href, url);
       assert.equal(latest?.title, '新增文章要马上出现在预览');
       assert.equal(latest?.imgurl, 'https://mmbiz.qpic.cn/live-preview-new.jpg');
       assert.deepEqual(latest?.image_urls, ['https://mmbiz.qpic.cn/live-preview-body.jpg']);
     }
+    await run({ asked, assertFetched });
+  });
+}
+
+test('手机上粘贴只触发输入：停一下就自动抓，抓到的马上进预览', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await withPastedUrl('https://mp.weixin.qq.com/s/live-preview-new', async ({ asked, assertFetched }) => {
+    await advanceClock(t, 399);
+    assert.deepEqual(asked, [], '停顿不足 400 毫秒时不抓取');
+    await advanceClock(t, 1);
+    assertFetched();
+    await advanceClock(t, 500);
+    assertFetched();
+  });
+});
+
+test('保存和抓取同时到期，保存后的异步操作不影响抓取和预览', async () => {
+  // 模拟时钟会连跑两个到期回调，真实定时器会在中间执行微任务。换链接避开抓取缓存。
+  await withPastedUrl('https://mp.weixin.qq.com/s/live-preview-order', async ({ assertFetched }) => {
+    await tick(900);
+    assertFetched();
   });
 });
 
