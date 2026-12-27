@@ -6,7 +6,7 @@
   "scripts": {
     "test": "node frontend/scripts/inspect.mjs && node --test tests/*.test.mjs",
     "test:coverage": "node --experimental-test-coverage --test-coverage-include='public/js/**/*.js' --test-coverage-include='render-service/**/*.mjs' --test-coverage-lines=35 --test-coverage-branches=60 --test-coverage-functions=40 --test tests/*.test.mjs",
-    "lint:js": "node tools/check-js-quality.mjs",
+    "lint:js": "node --experimental-vm-modules tools/check-js-quality.mjs",
     "audit:deps": "npm audit --audit-level=high",
     "test:e2e": "playwright test",
     "test:e2e:ci": "E2E_SKIP_VISUAL=1 playwright test",

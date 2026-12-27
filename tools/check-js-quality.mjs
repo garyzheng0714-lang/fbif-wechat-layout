@@ -1,13 +1,10 @@
 #!/usr/bin/env node
 
-import { execFile } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
-import { promisify } from 'node:util';
-
-const execFileAsync = promisify(execFile);
+import vm from 'node:vm';
 
 const root = process.cwd();
 const syntaxRoots = ['public/js', 'render-service', 'tests', 'tools'];
@@ -35,25 +32,26 @@ const syntaxFiles = new Set([
   path.join(root, 'playwright.config.mjs'),
 ]);
 const sortedSyntaxFiles = [...syntaxFiles].sort();
-const syntaxErrors = new Array(sortedSyntaxFiles.length).fill(null);
-const concurrency = Math.max(1, Math.min(os.availableParallelism?.() ?? os.cpus().length, 8));
-let nextIndex = 0;
-async function checkWorker() {
-  while (true) {
-    const idx = nextIndex++;
-    if (idx >= sortedSyntaxFiles.length) return;
-    const filename = sortedSyntaxFiles[idx];
+const syntaxErrors = [];
+for (const filename of sortedSyntaxFiles) {
+  // 这几个目录的 .js 和 .mjs 都是 ES 模块。只解析，不链接或执行。
+  if (vm.SourceTextModule) {
     try {
-      await execFileAsync(process.execPath, ['--check', filename], { encoding: 'utf8' });
+      new vm.SourceTextModule(readFileSync(filename, 'utf8'), { identifier: filename });
+      continue;
     } catch (error) {
-      syntaxErrors[idx] = String(error.stderr || error.message).trim();
+      if (!(error instanceof SyntaxError)) throw error;
     }
   }
+  // 语法有误时保留 Node 的行号和插入符提示。直接运行脚本没开 VM 模块时也走这里。
+  try {
+    execFileSync(process.execPath, ['--check', filename], { stdio: 'pipe', encoding: 'utf8' });
+  } catch (error) {
+    syntaxErrors.push(String(error.stderr || error.message).trim());
+  }
 }
-await Promise.all(Array.from({ length: concurrency }, () => checkWorker()));
-const failedSyntax = syntaxErrors.filter(Boolean);
-if (failedSyntax.length) {
-  process.stderr.write(failedSyntax.join('\n') + '\n');
+if (syntaxErrors.length) {
+  process.stderr.write(syntaxErrors.join('\n') + '\n');
   process.exit(1);
 }
 
@@ -62,7 +60,7 @@ if (failedSyntax.length) {
 // 要留话用 t.diagnostic；editor-host.mjs 一载入就关掉控制台，不再恢复。
 const stdoutWrite = /\bconsole\.(?:log|info)\s*\(|\bconsole\.(?:log|info)\s*=(?!\s*\(\)\s*=>\s*\{\s*\})|Object\.assign\(\s*console\b/;
 const stdoutWrites = [];
-for (const filename of [...syntaxFiles].sort()) {
+for (const filename of sortedSyntaxFiles) {
   const rel = path.relative(root, filename);
   if (!/^tests\/(?:helpers\/.+|[^/]+\.test)\.mjs$/.test(rel)) continue;
   readFileSync(filename, 'utf8').split('\n').forEach((line, index) => {
