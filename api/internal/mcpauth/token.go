@@ -51,10 +51,15 @@ func (s *Server) exchangeCode(w http.ResponseWriter, r *http.Request, clientID s
 	}
 	if c.used {
 		// 同一个码用了两次：可能被人截走了，把第一次发出的授权也吊销（RFC 6749 4.1.2）。
+		if done := c.issueDone; done != nil {
+			s.mu.Unlock()
+			<-done
+			s.mu.Lock()
+		}
 		grantID := c.grantID
 		s.mu.Unlock()
-		if grantID != "" {
-			_ = s.store.revoke(grantID)
+		if grantID != "" && !s.revokeOrError(w, grantID) {
+			return
 		}
 		s.opt.Logf("mcpauth: 授权码重复使用，已吊销 %s", c.clientName)
 		tokenError(w, http.StatusBadRequest, "invalid_grant", "授权码已用过")
@@ -72,7 +77,21 @@ func (s *Server) exchangeCode(w http.ResponseWriter, r *http.Request, clientID s
 		return
 	}
 	c.used = true
+	c.issueDone = make(chan struct{})
 	s.mu.Unlock()
+
+	// 先发布建档结果，再唤醒同一码的等待者。提前退出时也要唤醒。
+	finish := func(id string) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if c.issueDone == nil {
+			return
+		}
+		c.grantID = id
+		close(c.issueDone)
+		c.issueDone = nil
+	}
+	defer finish("")
 
 	if s.opt.Allowed != nil {
 		if err := s.opt.Allowed(r.Context(), c.personID); err != nil {
@@ -95,9 +114,7 @@ func (s *Server) exchangeCode(w http.ResponseWriter, r *http.Request, clientID s
 		tokenError(w, http.StatusInternalServerError, "server_error", "授权没存下来，再试一次")
 		return
 	}
-	s.mu.Lock()
-	c.grantID = g.ID
-	s.mu.Unlock()
+	finish(g.ID)
 	s.opt.Logf("mcpauth: %s 的 %s 拿到令牌（授权 %s）", c.personID, c.clientName, g.ID)
 	s.writeTokens(w, access, refresh)
 }
@@ -115,7 +132,9 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request, clientID string
 	}
 	if s.opt.Allowed != nil {
 		if err := s.opt.Allowed(r.Context(), g.PersonID); err != nil {
-			_ = s.store.revoke(g.ID)
+			if !s.revokeOrError(w, g.ID) {
+				return
+			}
 			tokenError(w, http.StatusBadRequest, "invalid_grant", err.Error())
 			return
 		}
@@ -143,11 +162,21 @@ func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if id, ok := s.store.grantByAnyToken(hashToken(r.PostForm.Get("token")), s.opt.Now()); ok {
-		_ = s.store.revoke(id)
+		if !s.revokeOrError(w, id) {
+			return
+		}
 		s.opt.Logf("mcpauth: 吊销授权 %s", id)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
+}
+
+func (s *Server) revokeOrError(w http.ResponseWriter, id string) bool {
+	if err := s.store.revoke(id); err != nil {
+		tokenError(w, http.StatusInternalServerError, "server_error", "Grant revocation failed.")
+		return false
+	}
+	return true
 }
 
 // ---------- 动态注册 ----------
