@@ -144,6 +144,15 @@ test('第一次打开、删到一张不剩、恢复默认，都回到规则里�
   });
 });
 
+// 先让当前异步任务排好定时器。一次跳到终点会让中途新增的定时器从终点才开始计时。
+async function advanceClock(t, ms) {
+  await setImmediate();
+  for (let elapsed = 0; elapsed < ms; elapsed++) {
+    t.mock.timers.tick(1);
+    await setImmediate();
+  }
+}
+
 test('手机上粘贴只触发输入：停一下就自动抓，抓到的马上进预览', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const asked = [];
@@ -165,14 +174,12 @@ test('手机上粘贴只触发输入：停一下就自动抓，抓到的马上�
     editor.reload();
     const key = editor.view()[0].key;
     editor.setUrl(key, 'https://mp.weixin.qq.com/s/live-preview-new');
-    t.mock.timers.tick(399);
-    await setImmediate();
+    await advanceClock(t, 399);
     assert.deepEqual(asked, [], '停顿不足 400 毫秒时不抓取');
 
     // 400 毫秒时应立即抓取，继续观察到 900 毫秒，防止重复请求或预览回退。
     for (const elapsed of [1, 500]) {
-      t.mock.timers.tick(elapsed);
-      await setImmediate();
+      await advanceClock(t, elapsed);
       assert.deepEqual(asked, ['https://mp.weixin.qq.com/s/live-preview-new']);
       assert.deepEqual(editor.view()[0].status, { text: '已抓取', tone: 'success' });
       const latest = previewCalls.at(-1)?.[0];
@@ -191,11 +198,12 @@ test('链接输入后立即关闭编辑器，未到期的保存和抓取都取�
     editor.reload();
     const before = stored();
     const count = previewCalls.length;
+    const writes = t.mock.method(globalThis.localStorage, 'setItem');
     editor.setUrl(editor.view()[0].key, 'https://mp.weixin.qq.com/s/closed-editor');
     editor.destroy();
-    t.mock.timers.tick(1000);
-    await setImmediate();
+    await advanceClock(t, 1000);
     assert.equal(fetchImpl.mock.callCount(), 0);
+    assert.equal(writes.mock.callCount(), 0);
     assert.deepEqual(stored(), before);
     assert.equal(previewCalls.length, count);
   });
