@@ -222,7 +222,8 @@ func (s *publishDeliverySettingsStore) write(settings publishDeliverySettings) e
 	return s.WriteLocked(settings)
 }
 
-func (s *publishDeliverySettingsStore) resolve() (publishDeliverySettings, []feishuNotificationApp, error) {
+// readWithApps 保留已下线的选择供管理端修复。实际投递须经 resolve 校验。
+func (s *publishDeliverySettingsStore) readWithApps() (publishDeliverySettings, []feishuNotificationApp, error) {
 	settings, err := s.Read()
 	if err != nil {
 		return publishDeliverySettings{}, nil, err
@@ -234,17 +235,24 @@ func (s *publishDeliverySettingsStore) resolve() (publishDeliverySettings, []fei
 	if settings.AppProfileID == "" && len(apps) > 0 {
 		settings.AppProfileID = apps[0].ID
 	}
-	if settings.AppProfileID != "" {
-		found := false
-		for _, app := range apps {
-			if app.ID == settings.AppProfileID {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return publishDeliverySettings{}, nil, fmt.Errorf("发布通知应用 %q 未配置凭证", settings.AppProfileID)
-		}
+	return settings, apps, nil
+}
+
+func (settings publishDeliverySettings) appUnavailable(apps []feishuNotificationApp) bool {
+	if settings.AppProfileID == "" {
+		return false
+	}
+	_, ok := notificationAppByID(apps, settings.AppProfileID)
+	return !ok
+}
+
+func (s *publishDeliverySettingsStore) resolve() (publishDeliverySettings, []feishuNotificationApp, error) {
+	settings, apps, err := s.readWithApps()
+	if err != nil {
+		return publishDeliverySettings{}, nil, err
+	}
+	if settings.appUnavailable(apps) {
+		return publishDeliverySettings{}, nil, fmt.Errorf("发布通知应用 %q 未配置凭证", settings.AppProfileID)
 	}
 	return settings, apps, nil
 }
@@ -274,7 +282,7 @@ func publishDeliverySettingsView(settings publishDeliverySettings, apps []feishu
 	for _, app := range apps {
 		views = append(views, map[string]any{"id": app.ID, "name": app.Name})
 	}
-	return map[string]any{
+	view := map[string]any{
 		"settings": map[string]any{
 			"app_profile_id": settings.AppProfileID,
 			"chat_ids":       settings.ChatIDs,
@@ -287,6 +295,10 @@ func publishDeliverySettingsView(settings publishDeliverySettings, apps []feishu
 		"edit_report_owners":  publishOwnersView(settings, publishOwnerRoleEditReport),
 		"apps":                views,
 	}
+	if settings.appUnavailable(apps) {
+		view["app_unavailable"] = true
+	}
+	return view
 }
 
 func publishDeliveryChatSet(chats []feishuChat) map[string]struct{} {
@@ -555,7 +567,7 @@ func registerPublishDeliverySettingsRoutes(mux *http.ServeMux, p *publishPipelin
 		if store == nil {
 			store = newPublishDeliverySettingsStore("")
 		}
-		settings, apps, err := store.resolve()
+		settings, apps, err := store.readWithApps()
 		if err != nil {
 			writeError(w, http.StatusServiceUnavailable, err.Error())
 			return
@@ -576,13 +588,17 @@ func registerPublishDeliverySettingsRoutes(mux *http.ServeMux, p *publishPipelin
 			writeError(w, http.StatusBadRequest, "invalid JSON")
 			return
 		}
-		current, apps, err := p.deliverySettings.resolve()
+		current, apps, err := p.deliverySettings.readWithApps()
 		if err != nil {
 			writeError(w, http.StatusServiceUnavailable, err.Error())
 			return
 		}
 		actor := requestActor(r, auth).id()
 		if samePublishDeliveryTargets(body, current) {
+			if body.AutoPublish && current.appUnavailable(apps) {
+				writeError(w, http.StatusBadRequest, "所选审核应用未配置或已下线")
+				return
+			}
 			settings := current
 			settings.AutoPublish = body.AutoPublish
 			settings.UpdatedBy = actor
