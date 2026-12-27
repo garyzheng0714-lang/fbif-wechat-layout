@@ -55,14 +55,16 @@ func (r *jobRunner) kickLocked(id int64, timer *time.Timer) {
 	go func() {
 		for {
 			r.slots <- struct{}{}
-			if r.claim(id, wake) {
+			claimed := r.claim(id, wake)
+			if claimed {
 				r.step(id)
 			}
 			<-r.slots
 			r.mu.Lock()
 			next, ok := r.again[id]
 			delete(r.again, id)
-			if ok && !r.stopped {
+			// 失效定时没执行过这一步。停机前已受理的主动唤醒仍要执行一次。
+			if ok && (!r.stopped || (!claimed && next.direct)) {
 				wake = next
 				r.mu.Unlock()
 				continue

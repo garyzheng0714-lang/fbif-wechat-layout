@@ -134,3 +134,62 @@ func TestScheduleAtReplacedWhileWaitingForSlot(t *testing.T) {
 		}
 	})
 }
+
+func TestStopPreservesAcceptedKickBehindReplacedTimer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		started, release := make(chan struct{}), make(chan struct{})
+		calls := make(chan int64, 4)
+		r := newJobRunner(1, func(id int64) {
+			if id == 1 {
+				close(started)
+				<-release
+				return
+			}
+			calls <- id
+		})
+		r.Kick(1)
+		<-started
+		r.ScheduleAt(7, time.Now().Add(time.Second))
+		time.Sleep(time.Second)
+		synctest.Wait()
+		waiting := r.Busy(7)
+		r.ScheduleAt(7, time.Now().Add(4*time.Second))
+		r.Kick(7)
+		r.Stop()
+		r.Kick(8)
+		r.ScheduleAt(9, time.Now().Add(time.Second))
+		close(release)
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+
+		if !waiting || len(calls) != 1 || <-calls != 7 {
+			t.Fatalf("停机前的主动唤醒应执行一次，停机后的请求应被拒绝，旧定时已入队=%v", waiting)
+		}
+		if r.Scheduled(7) || r.Scheduled(9) || r.Busy(7) {
+			t.Fatal("停机后仍有定时或排队任务")
+		}
+	})
+}
+
+func TestStopDoesNotRepeatStartedStep(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		started, release := make(chan struct{}), make(chan struct{})
+		calls := make(chan struct{}, 2)
+		r := newJobRunner(1, func(id int64) {
+			calls <- struct{}{}
+			if len(calls) == 1 {
+				close(started)
+				<-release
+			}
+		})
+		r.Kick(7)
+		<-started
+		r.Kick(7)
+		r.Stop()
+		close(release)
+		synctest.Wait()
+		if len(calls) != 1 || r.Busy(7) {
+			t.Fatal("停机后不应重跑已经开始的步骤")
+		}
+	})
+}
