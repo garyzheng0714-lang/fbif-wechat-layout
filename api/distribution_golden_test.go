@@ -311,6 +311,7 @@ func TestDistributionGoldenBuild(t *testing.T) {
 		distributionImageSize = previous
 		if err != nil {
 			t.Errorf("#%s 组装失败：%v", id, err)
+			continue
 		}
 
 		if err := os.WriteFile(filepath.Join(distributionGoldenDir, id+".json"), encodeDistributionGolden(t, distributionGoldenFile(sample)), 0o644); err != nil {
