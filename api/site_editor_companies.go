@@ -72,12 +72,16 @@ func companyOccurrences(lowerText, word string) int {
 	return count
 }
 
+func validCompanyWord(word string) bool {
+	return len(word) <= 200 && utf8.RuneCountInString(word) >= 2 && !strings.ContainsAny(word, "<>\n\r\t/")
+}
+
 func companyCandidates(text string, subjects, mentions []string) []companyMention {
 	var candidates []companyMention
 	seen := make(map[string]bool)
 	add := func(raw string, primary bool) {
 		word := strings.TrimSpace(raw)
-		if len(word) > 200 || utf8.RuneCountInString(word) < 2 || strings.ContainsAny(word, "<>\n\r\t/") {
+		if !validCompanyWord(word) {
 			return
 		}
 		key := strings.ToLower(word)
@@ -96,7 +100,7 @@ func companyCandidates(text string, subjects, mentions []string) []companyMentio
 	for _, word := range mentions {
 		add(word, false)
 	}
-	// 补齐模型漏掉和旧稿没记的品牌。词表只供发现候选，不能据此判定主角或归属。
+	// 补齐模型漏掉和旧稿没记的品牌。词表只供发现候选，公司归属由公司库核实。
 	editorialOnce.Do(editorialInit)
 	for _, tag := range editorialTags {
 		add(tag.TagName, false)
@@ -114,6 +118,31 @@ func companyCandidates(text string, subjects, mentions []string) []companyMentio
 		return b.count - a.count
 	})
 	return candidates
+}
+
+// 只在预填失败时使用。先看标题是否以唯一候选开头，再核对正文次数。
+// 顺序不能反过来，否则并列标题里只在正文出现一次的另一家会被提前过滤。
+func fallbackCompanySubjects(job publishJob) []string {
+	title := strings.ToLower(strings.TrimSpace(job.Title))
+	if title == "" {
+		return nil
+	}
+	editorialOnce.Do(editorialInit)
+	var subject string
+	for _, tag := range editorialTags {
+		word := strings.TrimSpace(tag.TagName)
+		if !validCompanyWord(word) || companyOccurrences(title, word) == 0 || publishSiteTagBlocked(word) || strings.EqualFold(subject, word) {
+			continue
+		}
+		if subject != "" || !strings.HasPrefix(title, strings.ToLower(word)) {
+			return nil
+		}
+		subject = word
+	}
+	if subject == "" || companyOccurrences(companyArticleText(job.ContentHTML), subject) < 2 {
+		return nil
+	}
+	return []string{subject}
 }
 
 func (p *publishPipeline) findCompanyOptions(ctx context.Context, job publishJob, subjects, mentions []string) []siteCompanyOption {

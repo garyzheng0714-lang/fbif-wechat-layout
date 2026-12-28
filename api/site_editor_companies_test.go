@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -9,6 +10,92 @@ import (
 
 	"fbif-wechat-layout/api/internal/foodtalks"
 )
+
+func TestReprintCompanyAfterPrefillTimeout(t *testing.T) {
+	env := newReprintTestEnv(t)
+	stub := &companySearchStub{byKeyword: map[string][]foodtalks.Company{
+		"娃哈哈": {{ID: 113, CnName: "杭州娃哈哈集团有限公司", ShortCnName: "娃哈哈,娃哈哈集团", URLCode: "Wahaha"}},
+	}}
+	p := env.pipeline
+	p.foodTalks = func() (foodTalksAPI, error) { return stub, nil }
+	p.enrich = func(context.Context, publishJob) (publishEnrichment, error) {
+		return publishEnrichment{}, errAIStalled
+	}
+	job, _, err := env.store.createSeeded("site:"+testPublishSourceURL, testPublishSourceURL, func(j *publishJob) {
+		j.Flow, j.Stage = publishFlowAutoReprint, publishStageEnriching
+		j.Title = "娃哈哈巢湖工厂已正式关停，绝大多数员工签了0.6N离职补偿协议"
+		j.ContentHTML = "<p>据报道，娃哈哈巢湖工厂已关停。</p>" + strings.Repeat("<p>娃哈哈</p>", 5)
+		j.SourceName = "蓝鲸新闻"
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.stageEnrich(t.Context(), job); err != nil {
+		t.Fatal(err)
+	}
+	saved := mustJob(t, env, job.ID)
+	if len(saved.CompanyOptions) != 1 || saved.CompanyOptions[0].Count != 6 || !saved.CompanyOptions[0].Primary {
+		t.Fatalf("预填超时后漏选了标题主体：%+v", saved.CompanyOptions)
+	}
+	if !strings.Contains(saved.ContentHTML, ">娃哈哈</a>巢湖工厂") || len(saved.Tags) != 0 {
+		t.Fatalf("首次提及要有链接，不应编造标签：%s %v", saved.ContentHTML, saved.Tags)
+	}
+	news, err := p.buildSiteNews(t.Context(), saved, foodtalks.PublishStatusDraft)
+	if err != nil || !slices.Equal(news.RelatedCompanyIDs, []int64{113}) ||
+		strings.Count(news.Content, "mc-company-link") != 1 || !strings.Contains(news.Content, "/company/Wahaha") {
+		t.Fatalf("预览与发布应关联同一家公司且只链一次：%v %+v %s", err, news.RelatedCompanyIDs, news.Content)
+	}
+	saved.ReprintNews = &news
+	req := siteEditorDraftPayload{Title: saved.Title, ContentHTML: news.Content, CompanyIDs: []int64{}}
+	cleared, _, err := p.assembleSiteEditorNews(t.Context(), saved, req, "", siteEditorCategoryOption{}, news.Content)
+	if err != nil || len(cleared.RelatedCompanyIDs) != 0 || strings.Contains(cleared.Content, "mc-company-link") {
+		t.Fatalf("编辑取消后不能补回公司：%v %v", cleared.RelatedCompanyIDs, err)
+	}
+}
+
+func TestCompanyPrefillFallbackNeedsUnambiguousHeadline(t *testing.T) {
+	const body = "<p>娃哈哈巢湖工厂。娃哈哈。</p>"
+	for _, tc := range []struct{ name, title, html string }{
+		{"仅凭频次", "市场观察", body},
+		{"只作例子", "业内怎么看娃哈哈", body},
+		{"标题并列", "娃哈哈与盒马", body + "<p>盒马也在文中。</p>"},
+		{"只有图注重复", "娃哈哈巢湖工厂", "<p>娃哈哈</p><figcaption>娃哈哈</figcaption>"},
+		{"英文词边界", "Sample report", "<p>Sam 与 Sam</p>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := fallbackEnrichment(publishJob{Title: tc.title, ContentHTML: tc.html}, errAIStalled)
+			if len(result.CompanySubjects) != 0 {
+				t.Fatalf("不能把不明确的候选当主体：%v", result.CompanySubjects)
+			}
+		})
+	}
+}
+
+func TestManualCompanyPrefillRespectsEmptySubjectsAndExactMatches(t *testing.T) {
+	const title, body = "娃哈哈巢湖工厂", "<p>娃哈哈巢湖工厂。娃哈哈。</p>"
+	stub := &companySearchStub{byKeyword: map[string][]foodtalks.Company{
+		"娃哈哈": {{ID: 1, ShortCnName: "娃哈哈", URLCode: "a"}},
+	}}
+	p := &publishPipeline{foodTalks: func() (foodTalksAPI, error) { return stub, nil }}
+	check := func(want int) {
+		t.Helper()
+		fields := p.enrichManualArticle(t.Context(), title, "", "", "", "", "", body, nil)
+		subjects, _ := fields["company_subjects"].([]string)
+		job := publishJob{Flow: publishFlowManualEditor, Title: title, ContentHTML: body}
+		_, got, err := p.editorCompanies(t.Context(), job, siteEditorDraftPayload{CompanySubjects: subjects})
+		if err != nil || len(got) != want {
+			t.Fatalf("预期选中 %d 家，实际 %+v, %v", want, got, err)
+		}
+	}
+	check(1)
+	stub.byKeyword["娃哈哈"] = append(stub.byKeyword["娃哈哈"], foodtalks.Company{ID: 2, ShortCnName: "娃哈哈", URLCode: "b"})
+	check(0)
+	stub.byKeyword["娃哈哈"] = stub.byKeyword["娃哈哈"][:1]
+	p.enrich = func(context.Context, publishJob) (publishEnrichment, error) {
+		return publishEnrichment{CompanySubjects: []string{}}, nil
+	}
+	check(0)
+}
 
 func TestEditorCompanyOptionsOnlySelectSubjects(t *testing.T) {
 	stub := &companySearchStub{byKeyword: map[string][]foodtalks.Company{
