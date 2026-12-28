@@ -75,8 +75,11 @@ func testMonitorWake(t *testing.T, server *wakeServer, status func(time.Time) pu
 func TestMonitorWakeOnlyWhenAlertCategoriesChange(t *testing.T) {
 	server := newWakeServer(t, http.StatusAccepted)
 	feed := make(chan []string)
+	var wakesBeforeStep atomic.Int32
 	go func() { feed <- []string{"failed_jobs_recent:1"} }() // 启动时的基线
 	w := testMonitorWake(t, server, func(time.Time) publishMonitoringStatus {
+		// 同一协程已发完上一步。接收新状态前取数，避免把本步的请求也算进去。
+		wakesBeforeStep.Store(server.count.Load())
 		return publishMonitoringStatus{AlertIssues: <-feed}
 	})
 	steps := []struct {
@@ -94,8 +97,7 @@ func TestMonitorWakeOnlyWhenAlertCategoriesChange(t *testing.T) {
 		w.notify()
 		feed <- step.issues
 		if i > 0 {
-			// 喂下这一步时上一步一定已经发完（同一个 goroutine 串行）。
-			if got := server.count.Load(); got != steps[i-1].wakes {
+			if got := wakesBeforeStep.Load(); got != steps[i-1].wakes {
 				t.Fatalf("第 %d 步后叫醒 %d 次，应为 %d", i, got, steps[i-1].wakes)
 			}
 		}
