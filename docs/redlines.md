@@ -241,6 +241,7 @@ FBIF、WowFood 的字形靠复制时读 `css/wx-theme.css` 内联进去：读不
 - 40：`tests/{foodtalks-site-docx,foodtalks-site-behavior,heading-detect,site-interview}.test.mjs`（正文没写来源用公众号名：`转载署名：正文没写来源时用公众号名`；照判定补来源：`开头署名：照后台的原创/转载判定补来源，开头已写明出处的不补`）、`tests/layout-parity.test.mjs`（`排版接口：抓取带来的原创/转载判定…`）、`api/publish_series_tag_repair_test.go`（`TestRepairNewsLinksRepostNoticeSource`）、`api/publish_site_enhance_test.go`（declared-source/provenance/render-source 用例）、`api/wechat_blocks_test.go`（meta 三值）、`api/publish_original_url.go`、`api/publish_tikhub_worklist.go`（改标题转载找原文：`TestDefaultLookupWechatFindsRetitledOriginalByBody`、`TestDefaultLookupWechatFallsBackToLeadSentence`、`TestResolveRepostOriginalSearchesWechatEvenWhenFeedHasSource`；声明用原文标题：`tests/render-service-site.test.mjs`）；转载满 3 次订阅 `api/publish_repost_sources_test.go`（重启补交从没交过的号 `TestRecoverRepostSubscribeCatchesUpSourcesAlreadyOverThreshold`，Feed 回过话的不随重启重交 `TestRecoverRepostSubscribeSkipsSourcesFeedAlreadyAnswered`）。
 
 - 41：`api/site_editor_companies_test.go`、`api/publish_company_links_test.go`、`api/company_match_smoke_test.go`（2026-08-17 生产检索快照）。
+- 41、54 的预填超时由两条流程测试覆盖。`TestReprintSlowPrefillAndRiskReachReviewTogether` 验证预填和风险检查同时慢时，待审稿仍有出处、公司编号和正文链接。`TestGroupReprintTimeoutKeepsCompanyForHumanReview` 验证群内转载遇到中台超时时，明确的标题主体仍在编辑器中选中，正文只链接首次提及，审核卡提醒核对出处，未经确认不写稿。
 
 - 42：`api/publish_mote_series_links_test.go`；40④ 存量声明修复：`TestRepairNewsLinksRepostNoticeOriginalTitle`；39/42 存量修复与 TikHub 取标题：`api/publish_series_tag_repair_test.go`。
 
