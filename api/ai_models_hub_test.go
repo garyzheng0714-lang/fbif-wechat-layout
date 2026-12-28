@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -72,15 +73,20 @@ func TestHubReviewAndNewsUseSeparateTasks(t *testing.T) {
 	}
 	for _, flow := range []string{"", publishFlowManualEditor} {
 		for _, tier := range []aiTier{aiTierPro, aiTierVision, aiTierRisk} {
-			if publishFlowFor(flow).modelTier(tier) != tier {
-				t.Fatal("ordinary article adopted reprint policy")
+			want := tier
+			if flow == publishFlowManualEditor && tier == aiTierVision {
+				want = aiTierEditorVision
+			}
+			if got := publishFlowFor(flow).modelTier(tier); got != want || aiModel(got) != aiModel(tier) {
+				t.Fatalf("flow %q tier %s routed to %s instead of %s", flow, tier, got, want)
 			}
 		}
 	}
 	t.Setenv("HUB_MODEL_URL", "")
 	t.Setenv("HUB_MODEL_KEY", "")
 	if aiModel(aiTierNews) != aiModel(aiTierPro) || aiModel(aiTierRisk) != aiModel(aiTierPro) ||
-		aiModel(aiTierReprint) != aiModel(aiTierPro) || aiModel(aiTierReprintVision) != aiModel(aiTierVision) {
+		aiModel(aiTierReprint) != aiModel(aiTierPro) || aiModel(aiTierReprintVision) != aiModel(aiTierVision) ||
+		aiModel(aiTierEditorVision) != aiModel(aiTierVision) {
 		t.Fatal("standalone Pro model changed")
 	}
 }
@@ -171,7 +177,7 @@ func TestHubReprintEnrichmentWaitsForFirstResponse(t *testing.T) {
 		case "reprint-vision":
 			calls.Add(1)
 		case "vision":
-			// 普通稿用同样的延迟验证短任务时限不变。
+			// 普通稿和手工直发共用看图用途，只有交互预填保留短时限。
 		default:
 			t.Error("预填走错了用途")
 		}
@@ -182,7 +188,7 @@ func TestHubReprintEnrichmentWaitsForFirstResponse(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		fmt.Fprintf(w, "data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":%q}]}]}}\n\n",
-			`{"source_name":"蓝鲸新闻","company_subjects":["娃哈哈"]}`)
+			`{"source_name":"蓝鲸新闻","company_subjects":["娃哈哈"],"tags":["娃哈哈"]}`)
 	}))
 	defer hub.Close()
 	t.Setenv("HUB_MODEL_URL", hub.URL+"/api/model/v1")
@@ -203,9 +209,19 @@ func TestHubReprintEnrichmentWaitsForFirstResponse(t *testing.T) {
 	if _, err := aiEnrichArticle(early, job); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("必须遵守调用方更短的截止时间，实际 %v", err)
 	}
+	job.Flow = ""
+	if got, err := aiEnrichArticle(ctx, job); err != nil || len(got.Tags) != 1 || got.Tags[0] != "娃哈哈" {
+		t.Errorf("普通稿后台预填不应提前放弃标签，实际标签 %v、错误 %v", got.Tags, err)
+	}
 	job.Flow = publishFlowManualEditor
 	if _, err := aiEnrichArticle(ctx, job); !errors.Is(err, errAIStalled) {
 		t.Errorf("手工直发仍应使用短任务时限，实际 %v", err)
+	}
+	p := publishPipeline{enrich: aiEnrichArticle}
+	fields := p.enrichManualArticle(ctx, job.Title, "", "", job.SourceCoverURL, "", "", job.ContentHTML, nil)
+	notes, _ := fields["notes"].(string)
+	if !strings.Contains(notes, errAIStalled.Error()) {
+		t.Errorf("手工直发入口应按短时限结束，实际说明 %q", notes)
 	}
 }
 

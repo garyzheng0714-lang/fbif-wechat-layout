@@ -21,6 +21,7 @@ func (p *publishPipeline) enrichManualArticle(
 	candidateImages []string,
 ) map[string]any {
 	tmp := publishJob{
+		Flow:           publishFlowManualEditor,
 		Title:          strings.TrimSpace(title),
 		SourceName:     strings.TrimSpace(sourceName),
 		SourceURL:      strings.TrimSpace(sourceURL),

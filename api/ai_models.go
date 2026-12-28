@@ -24,6 +24,7 @@ const (
 	aiTierPro                  = ai.TierPro
 	aiTierFlash                = ai.TierFlash
 	aiTierVision               = ai.TierVision
+	aiTierEditorVision  aiTier = "editor-vision"
 	aiTierRisk          aiTier = "review"
 	aiTierNews          aiTier = "news"
 	aiTierReprint       aiTier = "reprint"
@@ -32,6 +33,14 @@ const (
 
 // 转载沿用同一套取证和校对规则，只分开中台用途，普通稿与手工直发仍和网页校对一致。
 func (publishOrdinaryFlow) modelTier(tier aiTier) aiTier { return tier }
+
+// 编辑器和普通稿共用看图模型，只有编辑器预填需要尽早交还操作。
+func (publishManualEditorFlow) modelTier(tier aiTier) aiTier {
+	if tier == aiTierVision {
+		return aiTierEditorVision
+	}
+	return tier
+}
 
 func (*reprintOps) modelTier(tier aiTier) aiTier {
 	switch tier {
@@ -49,6 +58,9 @@ func modelHubEnabled() bool {
 }
 
 func aiModel(tier aiTier) string {
+	if tier == aiTierEditorVision {
+		tier = aiTierVision
+	}
 	if modelHubEnabled() {
 		switch tier {
 		case aiTierVision:
@@ -142,10 +154,12 @@ func aiResponsesCall(ctx context.Context, tier aiTier, prompt string, content []
 	model := aiModel(tier)
 	client := currentAIClient(model)
 	if client.HubTask != "" {
-		// 中台允许整次请求用 295 秒。转载预填和校对可能超过两分钟才有首个输出。
-		// 让中台先报告结果或超时，调用方的取消和更短截止时间仍然生效。
+		// 后台预填、风险检查与校对都可能静默超过两分钟才有首个输出。
+		// 中台允许整次请求用 295 秒，调用方的取消和更短截止时间仍然生效。
 		switch tier {
-		case aiTierReprintVision, aiTierReprint, aiTierRisk, aiTierPro:
+		case aiTierEditorVision, aiTierFlash, aiTierNews:
+			// 交互预填、短改写和快讯撰写保留原短时限。
+		default:
 			client.IdleTimeout = min(5*time.Minute, client.MaxDuration)
 		}
 	}

@@ -3,13 +3,89 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/riskcheck"
 )
+
+// 两个首包都晚于 120 秒。用虚拟时钟跑正常转载入口，不缩短实际超时配置。
+func TestReprintSlowPrefillAndRiskReachReviewTogether(t *testing.T) {
+	env := opsReprintEnv(t, riskcheck.LevelPass)
+	p := env.pipeline
+	p.assessRisk, p.enrich = aiAssessPublishRisk, aiEnrichArticle
+	p.coverImgKey = func(context.Context, string) (string, error) { return "img_test", nil }
+	p.render = func(context.Context, string, string, string, bool) (publishRenderResult, error) {
+		// 只提及一次，不能靠标题和词频兜底掩盖预填失败。
+		html := strings.Replace(testPublishRenderedHTML, "<p>正文</p>", "<p>据蓝鲸新闻，娃哈哈巢湖工厂已关停。</p>", 1)
+		return successfulPublishRenderResult(html, testPublishResolvedRule()), nil
+	}
+	site := &struct {
+		companySearchStub
+		reprintRevisionReader
+	}{}
+	site.byKeyword = map[string][]foodtalks.Company{
+		"娃哈哈": {{ID: 113, CnName: "杭州娃哈哈集团有限公司", ShortCnName: "娃哈哈", URLCode: "Wahaha"}},
+	}
+	p.foodTalks = func() (foodTalksAPI, error) { return site, nil }
+	t.Setenv(publishSyncServiceTokenEnv, "") // 虚拟时钟内不发起资讯订阅回查。
+	t.Setenv("HUB_MODEL_URL", "http://127.0.0.1:3199/api/model/v1")
+	t.Setenv("HUB_MODEL_KEY", "synthetic")
+	original := aiHTTPClient
+	t.Cleanup(func() { aiHTTPClient = original })
+	var risk, prefill atomic.Int32
+	aiHTTPClient = &http.Client{Transport: ftStubRoundTripper(func(r *http.Request) (*http.Response, error) {
+		defer r.Body.Close()
+		var answer string
+		var delay time.Duration
+		switch task := r.Header.Get("X-FBIF-Task"); task {
+		case "reprint":
+			risk.Add(1)
+			delay, answer = 232*time.Second, `{"level":"pass","headline":"未发现问题","items":[]}`
+		case "reprint-vision":
+			prefill.Add(1)
+			delay, answer = 294*time.Second, `{"source_name":"蓝鲸新闻","company_subjects":["娃哈哈"]}`
+		default:
+			return nil, fmt.Errorf("非预期的中台任务 %q", task)
+		}
+		select {
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		case <-time.After(delay):
+		}
+		body := fmt.Sprintf(`{"output":[{"content":[{"type":"output_text","text":%q}]}]}`, answer)
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		submitted, _, err := p.submitSiteURL(t.Context(), testPublishSourceURL, sitePublishRulePackID, "ordinary_confirmed", "test", "", publishFlowAutoReprint, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		j := mustJob(t, env, submitted.ID)
+		if j.Stage != publishStageAwaitingReview || j.RiskLevel != riskcheck.LevelPass || !j.ReprintSourceChecked || j.AISource != "蓝鲸新闻" {
+			t.Errorf("待审稿应同时有风险结论和出处，实际阶段 %s，风险 %s，出处 %q，已核对 %t", j.Stage, j.RiskLevel, j.AISource, j.ReprintSourceChecked)
+		}
+		if j.ReprintNews == nil || !slices.Equal(j.ReprintNews.RelatedCompanyIDs, []int64{113}) || strings.Count(j.ReprintNews.Content, "/company/Wahaha") != 1 {
+			t.Fatal("待审稿必须关联娃哈哈，正文只链接一次")
+		}
+		if j.ReviewCardMsgID == "" {
+			t.Error("缺少待审卡")
+		}
+		if elapsed := time.Since(start); elapsed > 295*time.Second || risk.Load() != 1 || prefill.Load() != 1 {
+			t.Fatalf("检查与预填应并行且各一次，实际耗时 %s，检查 %d 次，预填 %d 次", elapsed, risk.Load(), prefill.Load())
+		}
+		t.Logf("模拟用时 %s，风险 %s，出处 %s，已关联公司 %v，检查和预填各一次", time.Since(start), j.RiskLevel, j.AISource, j.ReprintNews.RelatedCompanyIDs)
+	})
+}
 
 func TestReprintBeginsReviewDuringImageTransfer(t *testing.T) {
 	env := opsReprintEnv(t, riskcheck.LevelPass)
