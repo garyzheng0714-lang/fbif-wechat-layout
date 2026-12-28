@@ -717,7 +717,7 @@ func TestAIResponsesRetriesRateLimit(t *testing.T) {
 	t.Setenv("MIMO_API_KEY", "k")
 	t.Setenv("MIMO_BASE_URL", srv.URL)
 	noAIRetryDelay(t)
-	text, err := aiResponsesCall(context.Background(), aiModel(aiTierFlash), "sys", []map[string]any{{"type": "input_text", "text": "hi"}})
+	text, err := aiResponsesCall(context.Background(), aiTierFlash, "sys", []map[string]any{{"type": "input_text", "text": "hi"}})
 	if err != nil || text != "好" || calls != 2 {
 		t.Fatalf("429 应重试一次后成功（且容忍保活换行）：text=%q err=%v calls=%d", text, err, calls)
 	}
