@@ -67,3 +67,19 @@ func TestCheckUntouchedRequiresRequestedNewsID(t *testing.T) {
 		t.Fatalf("读回另一篇同内容资讯，应停止写入并转人工核对，得到 %v", err)
 	}
 }
+
+func TestContribDraftRejectsWrongNewsBeforeFingerprint(t *testing.T) {
+	env := newContribTestEnv(t)
+	site := restartDraftReader{contribSiteAPI: env.site}
+	site.detail.ID = 74
+	site.detail.PublishStatus = foodtalks.PublishStatusDraft
+	env.p.site = func() (contribSiteAPI, error) { return site, nil }
+	job, _, err := env.p.submit(env.sub(t, 1, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	job = waitContribStage(t, env.p, job.ID, contribStageFailed)
+	if job.NewsID != 1 || job.StagedFingerprint != "" || job.StagedVersion != 0 || env.cards.sentCount() != 0 {
+		t.Fatalf("不得用另一篇的读回结果送审，编号 %d，版本 %d，指纹 %q，卡片 %d", job.NewsID, job.StagedVersion, job.StagedFingerprint, env.cards.sentCount())
+	}
+}

@@ -342,14 +342,19 @@ func contribNewsFingerprint(d foodtalks.NewsDetail) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func readContribNews(ctx context.Context, site contribSiteAPI, newsID int64) (foodtalks.NewsDetail, error) {
+	d, err := site.GetNews(ctx, newsID)
+	if err == nil && (newsID <= 0 || d.ID != newsID) {
+		return foodtalks.NewsDetail{}, fmt.Errorf("%w：读回的资讯编号与稿件（%d）不符，请核对后台记录", errContribNeedsPerson, newsID)
+	}
+	return d, err
+}
+
 // checkUntouched 写之前读回来：还是上次写完的样子才往下写。
 func (p *contribPipeline) checkUntouched(ctx context.Context, site contribSiteAPI, j contribJob) error {
-	d, err := site.GetNews(ctx, j.NewsID)
+	d, err := readContribNews(ctx, site, j.NewsID)
 	if err != nil {
 		return fmt.Errorf("读回%s %d：%w", p.line.label(), j.NewsID, err)
-	}
-	if d.ID != j.NewsID {
-		return fmt.Errorf("%w：读回的资讯编号与稿件（%d）不符，请核对后台记录", errContribNeedsPerson, j.NewsID)
 	}
 	if j.StagedFingerprint != "" && contribNewsFingerprint(d) != j.StagedFingerprint {
 		return fmt.Errorf("%w：%s后台这篇（%d）和上次写进去的不一样了，有人改过或发过，先去后台核对", errContribNeedsPerson, p.line.label(), j.NewsID)
@@ -412,7 +417,7 @@ func (p *contribPipeline) stepStage(job contribJob) error {
 			return fmt.Errorf("更新%s草稿：%w", p.line.label(), err)
 		}
 	}
-	d, err := site.GetNews(ctx, newsID)
+	d, err := readContribNews(ctx, site, newsID)
 	if err != nil {
 		return fmt.Errorf("读回%s草稿：%w", p.line.label(), err)
 	}
