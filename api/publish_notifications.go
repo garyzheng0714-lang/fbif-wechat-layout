@@ -52,6 +52,7 @@ func enqueuePublishNotification(job *publishJob, kind string) {
 	}
 	job.NotificationSeq++
 	job.NotificationKind = kind
+	job.NotificationExpiredCards = nil
 	job.NotificationState = publishNotificationStatePending
 	job.NotificationAttempts = 0
 	job.NotificationError = ""
@@ -61,6 +62,7 @@ func enqueuePublishNotification(job *publishJob, kind string) {
 func cancelPublishNotification(job *publishJob) {
 	job.NotificationSeq++ // 使任何在途旧发送结果无法 ack/回写当前 outbox。
 	job.NotificationKind = ""
+	job.NotificationExpiredCards = nil
 	job.NotificationState = ""
 	job.NotificationAttempts = 0
 	job.NotificationError = ""
@@ -111,7 +113,12 @@ func (p *publishPipeline) dispatchPublishNotification(jobID int64) {
 		return
 	}
 
-	sendErr := p.sendPublishNotification(context.Background(), claimed)
+	ctx := context.Background()
+	var expired *reprintCardExpiry
+	if claimed.otherGroup() {
+		ctx, expired = withReprintCardExpiry(ctx, claimed)
+	}
+	sendErr := p.sendPublishNotification(ctx, claimed)
 	state := cardDeliveryState(sendErr, claimed.NotificationAttempts)
 	recorded, changed, persistErr := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		return current.NotificationSeq == claimed.NotificationSeq &&
@@ -119,6 +126,9 @@ func (p *publishPipeline) dispatchPublishNotification(jobID int64) {
 			current.NotificationState == publishNotificationStateSending
 	}, func(j *publishJob) {
 		j.NotificationState = cardDeliveryState(sendErr, j.NotificationAttempts)
+		if expired != nil && len(expired.Targets) > 0 {
+			j.NotificationExpiredCards = expired
+		}
 		j.NotificationError = ""
 		switch j.NotificationState {
 		case "":
@@ -594,13 +604,51 @@ func (p *publishPipeline) sendConfiguredReviewCardToTargets(ctx context.Context,
 			}
 			receipt = groupReceipt("文章", state, job.Title, link, job.Group.URL, job.ReviewCoverImgKey, job.Summary, reprintReceiptReason(job))
 		}
-		id, err := p.group.bot.replyToGroup(ctx, *job.Group, job.GroupReplyID, receipt)
-		if err == nil && id != "" && job.GroupReplyID == "" {
-			_, err = p.store.Update(job.ID, func(j *publishJob) { j.GroupReplyID = id })
-		}
+		err := updateReprintCardTarget(ctx, job.NotificationSeq, "receipt", job.GroupReplyID, func() error {
+			id, err := p.group.bot.replyToGroup(ctx, *job.Group, job.GroupReplyID, receipt)
+			if err == nil && id != "" && job.GroupReplyID == "" {
+				_, err = p.store.Update(job.ID, func(j *publishJob) { j.GroupReplyID = id })
+			}
+			return err
+		})
 		return joinReprintCardErrors(opsErr, err)
 	}
 	return p.deliverReviewCards(ctx, job, card)
+}
+
+type reprintCardExpiry struct {
+	Seq     int64           `json:"seq"`
+	Targets map[string]bool `json:"targets"`
+}
+
+type reprintCardExpiryKey struct{}
+
+// 只给本次串行投递传一份私有副本。随发送结果一起按序号回写，不修改存储快照。
+func withReprintCardExpiry(ctx context.Context, job publishJob) (context.Context, *reprintCardExpiry) {
+	seen := &reprintCardExpiry{Seq: job.NotificationSeq, Targets: make(map[string]bool)}
+	if prev := job.NotificationExpiredCards; prev != nil && prev.Seq == seen.Seq {
+		for key, expired := range prev.Targets {
+			seen.Targets[key] = expired
+		}
+	}
+	return context.WithValue(ctx, reprintCardExpiryKey{}, seen), seen
+}
+
+// 运营卡按每个群实际选中的 message_id 判断。跳过时仍返回过期，让另一路正常重试或结算。
+func updateReprintCardTarget(ctx context.Context, seq int64, route, id string, update func() error) error {
+	seen, _ := ctx.Value(reprintCardExpiryKey{}).(*reprintCardExpiry)
+	if seen == nil || seen.Seq != seq || id == "" {
+		return update()
+	}
+	key := route + ":" + id
+	if seen.Targets[key] {
+		return feishu.ErrMessageExpired
+	}
+	err := update()
+	if errors.Is(err, feishu.ErrMessageExpired) {
+		seen.Targets[key] = true
+	}
+	return err
 }
 
 // 只有一路过期且另一路失败时，保留后者的错误链，避免过期标志和错误码盖掉待重试的失败。
@@ -654,7 +702,9 @@ func (p *publishPipeline) deliverReviewCards(ctx context.Context, job publishJob
 		}
 		messageID := reviewCardDeliveryMessageID(job, chatID, batch)
 		if messageID != "" {
-			if err := p.updateConfiguredReviewCard(ctx, job, chatID, messageID, card); errors.Is(err, feishu.ErrMessageExpired) {
+			if err := updateReprintCardTarget(ctx, job.NotificationSeq, "ops", messageID, func() error {
+				return p.updateConfiguredReviewCard(ctx, job, chatID, messageID, card)
+			}); errors.Is(err, feishu.ErrMessageExpired) {
 				// 这个群的卡过了飞书可更新期限：不挡其他群，最后如实返回。
 				expired = fmt.Errorf("更新审核群 %s 的卡片失败：%w", chatID, err)
 				continue
