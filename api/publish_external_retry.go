@@ -256,6 +256,10 @@ func (p *publishPipeline) retryExternalLanes() {
 		if len(due) == 0 {
 			continue
 		}
+		// 可能错过了白天的到期时刻，受理重推前再核对当前时间。
+		if current := pipelineNow(p); externalAutoRetryDaytime(current).After(current) {
+			return
+		}
 		if _, err := p.queueExternalDistribution(job.ID, publishExternalAutoRetryActor, "", externalQueueAutoRetry, due); err != nil {
 			// 各平台都没生成出推送内容的，受理那一步已经把 lane 记成这次失败了。
 			if !errors.Is(err, errExternalLanesNotQueued) {
