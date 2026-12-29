@@ -1285,14 +1285,43 @@ test('来源丨与出处／在网站排版与后台出处判据保持一致（�
     assert.equal(out[0]?.text, '本文为创新零售社原创，作者：林尚，转载请联系出处。', line);
   }
 
-  // 合行「来源丨创新零售社，作者：林尚」须截断作者后缀，不能拼出「林尚原创」。
-  const combinedSource = applyFoodTalksBehaviorWithReview([
-    p('来源丨创新零售社，作者：林尚'),
+  // 合行「来源丨创新零售社，作者：林尚」与「来源/创新零售社，作者：林尚」同时保留出处和作者，不拼出「林尚原创」，不残留裸行。
+  for (const line of ['来源丨创新零售社，作者：林尚', '来源/创新零售社，作者：林尚']) {
+    const combinedSource = applyFoodTalksBehaviorWithReview([
+      p(line),
+      p('正文第一段。'),
+    ], DEFAULT_CONFIG, { isRepost: true, sourceName: '新经销' });
+    assert.equal(combinedSource.elems[0]?.k, 'author', line);
+    assert.equal(combinedSource.elems[0]?.text, '本文为创新零售社原创，作者：林尚，转载请联系出处。', line);
+    assert.equal(combinedSource.articleMeta?.author, '林尚', line);
+    assert.ok(!combinedSource.elems.slice(1).map(textOf).some(t => /创新零售社/.test(t)), `合行来源不应残留正文: ${line}`);
+  }
+
+  // 斜线来源紧挨冒号作者（前置或后置）均不重复输出裸出处。
+  for (const pair of [
+    [p('出处／创新零售社'), p('作者：林尚'), p('正文第一段。')],
+    [p('作者：林尚'), p('出处／创新零售社'), p('正文第一段。')],
+  ]) {
+    const res = applyFoodTalksBehaviorWithReview(pair, DEFAULT_CONFIG, { isRepost: true, sourceName: '新经销' });
+    assert.equal(res.elems[0]?.k, 'author');
+    assert.equal(res.elems[0]?.text, '本文为创新零售社原创，作者：林尚，转载请联系出处。');
+    assert.equal(res.articleMeta?.author, '林尚');
+    assert.ok(!res.elems.slice(1).map(textOf).some(t => /出处／创新零售社/.test(t)), `斜线出处不应残留正文: ${JSON.stringify(res.elems)}`);
+  }
+
+  // 带书名号的数据出处（「来源：《中国食品工业年鉴》」）不得在剥除书名号后覆盖文章来源。
+  const dataBook = applyFoodTalksBehaviorWithReview([
+    p('来源：《中国食品工业年鉴》'),
     p('正文第一段。'),
-  ], DEFAULT_CONFIG, { isRepost: true, sourceName: '新经销' });
-  assert.equal(combinedSource.elems[0]?.k, 'author');
-  assert.equal(combinedSource.elems[0]?.text, '本文为创新零售社原创，转载请联系出处。');
-  assert.notEqual(combinedSource.articleMeta?.author, '林尚原创');
+  ], TIP_ENABLED_CONFIG, {
+    isRepost: true,
+    title: 'T',
+    sourceName: '新经销',
+    provenance: { original: false, source: '新经销' },
+  });
+  assert.equal(dataBook.elems[0]?.text, '本文为新经销原创，转载请联系出处。');
+  const bookTip = dataBook.elems.find(e => e.k === 'tip')?.rest_runs?.map(r => r.text).join('') || '';
+  assert.match(bookTip, /^\*本文为新经销原创《T》/, `书名号数据出处覆盖了文章来源: ${bookTip}`);
 
   // 正文中段的「出处／某品牌官网」不得覆盖服务端已判定的出处「新经销」。
   const before = Array.from({ length: 16 }, (_, i) => p(`前文第 ${i + 1} 段。`));

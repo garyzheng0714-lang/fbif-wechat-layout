@@ -360,6 +360,8 @@ func TestReprintCompanyAfterPrefillTimeoutOutsideTagVocab(t *testing.T) {
 			{"vocab_plus_external", "娃哈哈与李锦记", "<p>娃哈哈和李锦记都在调整渠道。娃哈哈与李锦记各有侧重。</p>"},
 			{"vocab_plus_external_exact_pair", "娃哈哈与李锦记", "<p>娃哈哈与李锦记都在调整渠道。娃哈哈与李锦记各有侧重。</p>"},
 			{"vocab_plus_external_single_mention", "娃哈哈与李锦记", "<p>娃哈哈巢湖工厂。娃哈哈。李锦记也在关注。</p>"},
+			{"vocab_plus_external_predicate_coop", "娃哈哈与李锦记合作", "<p>娃哈哈调整渠道。娃哈哈与李锦记达成协议。</p>"},
+			{"vocab_plus_external_predicate_unknown", "娃哈哈与李锦记抢占下沉市场", "<p>娃哈哈调整渠道。娃哈哈与李锦记展开布局。</p>"},
 			{"example", "以娃哈哈为例，看行业渠道变迁", "<p>以娃哈哈为例，娃哈哈的渠道模式代表了传统快消。</p>"},
 			{"commentary", "业内怎么看娃哈哈", "<p>娃哈哈巢湖工厂。娃哈哈。</p>"},
 		} {
@@ -451,6 +453,51 @@ func TestReprintCompanyAfterPrefillTimeoutOutsideTagVocab(t *testing.T) {
 				}
 			}
 		}
+		// 断言带谓语的并列标题（「娃哈哈与李锦记合作」「娃哈哈与李锦记抢占下沉市场」）实际向公司库查询了「李锦记」且未误选娃哈哈。
+		for _, tc := range []struct{ title, body string }{
+			{"娃哈哈与李锦记合作", "<p>娃哈哈调整渠道。娃哈哈与李锦记达成协议。</p>"},
+			{"娃哈哈与李锦记抢占下沉市场", "<p>娃哈哈调整渠道。娃哈哈与李锦记展开布局。</p>"},
+		} {
+			rec := &failingCompanyLookupStub{
+				byKeyword: map[string][]foodtalks.Company{
+					"娃哈哈": {{ID: 113, ShortCnName: "娃哈哈", URLCode: "Wahaha"}},
+					"李锦记": {{ID: 1891, CnName: "李锦记（香港）食品有限公司", ShortCnName: "李锦记", URLCode: "Lee_Kum_Kee"}},
+				},
+			}
+			env := newReprintTestEnv(t)
+			p := env.pipeline
+			p.foodTalks = func() (foodTalksAPI, error) { return rec, nil }
+			p.enrich = func(context.Context, publishJob) (publishEnrichment, error) {
+				return publishEnrichment{}, errAIStalled
+			}
+			job, _, err := env.store.createSeeded("site:"+testPublishSourceURL, testPublishSourceURL, func(j *publishJob) {
+				j.Flow, j.Stage = publishFlowAutoReprint, publishStageEnriching
+				j.Title = tc.title
+				j.ContentHTML = tc.body
+				j.SourceName = "食品内参"
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := p.stageEnrich(t.Context(), job); err != nil {
+				t.Fatal(err)
+			}
+			saved := mustJob(t, env, job.ID)
+			queriedLKK := false
+			for _, q := range rec.queries {
+				if q == "李锦记" {
+					queriedLKK = true
+				}
+			}
+			if !queriedLKK {
+				t.Fatalf("%s 未实际向公司库查询李锦记，queries=%v", tc.title, rec.queries)
+			}
+			for _, o := range saved.CompanyOptions {
+				if o.Primary {
+					t.Fatalf("%s 不应误选唯一主角：%+v", tc.title, saved.CompanyOptions)
+				}
+			}
+		}
 	})
 }
 
@@ -458,9 +505,11 @@ type failingCompanyLookupStub struct {
 	companySearchStub
 	byKeyword   map[string][]foodtalks.Company
 	failKeyword string
+	queries     []string
 }
 
 func (s *failingCompanyLookupStub) SearchCompanies(_ context.Context, keyword string) ([]foodtalks.Company, error) {
+	s.queries = append(s.queries, keyword)
 	if keyword == s.failKeyword {
 		return nil, context.DeadlineExceeded
 	}

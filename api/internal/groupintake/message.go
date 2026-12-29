@@ -126,10 +126,17 @@ func messageHasLink(m *larkim.EventMessage) bool {
 			return true
 		}
 		for _, line := range post.Content {
+			var lineText strings.Builder
 			for _, part := range line {
-				if containsLink(part.Href) || containsLink(part.Text) {
+				if containsLink(part.Href) {
 					return true
 				}
+				if part.Tag == "text" {
+					lineText.WriteString(part.Text)
+				}
+			}
+			if containsLink(lineText.String()) {
+				return true
 			}
 		}
 	}

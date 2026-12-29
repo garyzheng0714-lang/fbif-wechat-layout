@@ -35,6 +35,7 @@
     {"in":["来源｜天下网商","正文。"],"out":{"go.publishDeclaredSource":"天下网商","js.extractRepostSource":"天下网商"}},
     {"in":["来源丨创新零售社","正文。"],"out":{"go.publishDeclaredSource":"创新零售社","js.extractRepostSource":"创新零售社"}},
     {"in":["来源丨创新零售社，作者：林尚","正文。"],"out":{"go.publishDeclaredSource":"创新零售社","js.extractRepostSource":"创新零售社"}},
+    {"in":["来源/创新零售社，作者：林尚","正文。"],"out":{"go.publishDeclaredSource":"创新零售社","js.extractRepostSource":"创新零售社"}},
     {"in":["出处／创新零售社","正文。"],"out":{"go.publishDeclaredSource":"创新零售社","js.extractRepostSource":"创新零售社"}},
     {"in":["段1","段2","段3","段4","段5","段6","段7","段8","段9","段10","段11","段12","段13","段14","段15","段16","出处／某品牌官网","段17","段18","段19","段20","段21","段22","段23","段24","段25","段26","段27","段28","段29","段30","段31","段32"],"out":{"go.publishDeclaredSource":"","js.extractRepostSource":""}},
     {"in":["本文来自微信公众号：小食代","正文。"],"out":{"go.publishDeclaredSource":"小食代","js.extractRepostSource":""},"drift":"网页只认「来源：X」一种写法，Go 还认「本文来自/转自/转载自…X」。"},

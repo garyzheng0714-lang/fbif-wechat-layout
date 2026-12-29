@@ -444,7 +444,7 @@ func promoteFallbackTitleSubject(ctx context.Context, ft foodTalksAPI, rawTitle 
 		if ctx.Err() != nil {
 			return options
 		}
-		if checked >= 6 {
+		if checked >= 8 {
 			return options
 		}
 		checked++
@@ -502,7 +502,12 @@ func titlePeerCandidates(rawTitle, chosenWord string) []string {
 	}
 	cutAfterPeer := func(s string) string {
 		s = strings.TrimLeft(s, " \t“”\"'‘’《》【】（）()「」『』")
-		for _, sep := range []string{"，", "。", "！", "？", "：", "；", "、", ",", ".", "!", "?", ":", ";", "（", "(", "”", "\"", "」", "与", "和", "的", "在", "将", "被", "等", "都", "已", "正", "向", "对", "为", "从", "把", "让", "给", "推出", "发布", "宣布", "回应", "达成", "展开", "开启", "启动", "陷入", "联名", "之"} {
+		for _, sep := range []string{
+			"，", "。", "！", "？", "：", "；", "、", ",", ".", "!", "?", ":", ";", "（", "(", "”", "\"", "」",
+			"合作", "联手", "携手", "牵手", "签约", "结盟", "并购", "收购", "起诉", "对决", "对比", "竞争",
+			"共同", "一起", "相继", "分别", "官宣", "打响", "推出", "发布", "宣布", "回应", "达成", "展开", "开启", "启动", "陷入", "联名",
+			"与", "和", "的", "在", "将", "被", "等", "都", "已", "正", "向", "对", "为", "从", "把", "让", "给", "之",
+		} {
 			if idx := strings.Index(s, sep); idx > 0 {
 				s = s[:idx]
 			}
@@ -518,6 +523,16 @@ func titlePeerCandidates(rawTitle, chosenWord string) []string {
 		}
 		return strings.TrimSpace(s)
 	}
+	emitAfterPeer := func(cand string) {
+		emit(cand)
+		// 遇到未列出的标题谓语（如「李锦记抢占下沉市场」）时，额外探测 4/3/2 字纯中文品牌前缀。
+		runes := []rune(cand)
+		if len(runes) >= 5 && len(runes) <= 12 && isAllCJKUnified(runes) {
+			for _, l := range []int{4, 3, 2} {
+				emit(string(runes[:l]))
+			}
+		}
+	}
 
 	offset := 0
 	for {
@@ -532,7 +547,7 @@ func titlePeerCandidates(rawTitle, chosenWord string) []string {
 			if strings.HasPrefix(right, conn) {
 				rest := strings.TrimSpace(right[len(conn):])
 				if cand := cutAfterPeer(rest); cand != "" {
-					emit(cand)
+					emitAfterPeer(cand)
 				}
 			}
 			if strings.HasSuffix(left, conn) {
@@ -545,6 +560,15 @@ func titlePeerCandidates(rawTitle, chosenWord string) []string {
 		offset = pos + len(chosenLower)
 	}
 	return out
+}
+
+func isAllCJKUnified(runes []rune) bool {
+	for _, r := range runes {
+		if !isCJKUnified(r) {
+			return false
+		}
+	}
+	return len(runes) > 0
 }
 
 // nil 按主角预选，非 nil（包括空数组）完全以编辑选择为准。

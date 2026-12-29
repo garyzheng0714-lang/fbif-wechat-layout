@@ -466,13 +466,17 @@ func isHeadCreditLine(text string) bool {
 	return headCreditLineRE.MatchString(trimCreditLead(text))
 }
 
+func isHeadCreditGroupLine(text string) bool {
+	return isHeadCreditLine(text) || blocksCaptionAssociationAsArticleCredit(text)
+}
+
 // inHeadCreditGroup 题图行在开头署名那组里：前面的正文（署名行、图注不算）不到 5 段，紧跟第一张图（或它的图注），
-// 或前后挨着一行署名（作者、编辑、责编、出品…，冒号竖线都认）。
+// 或前后挨着一行署名（作者、编辑、责编、出品、合行斜线署名…，冒号竖线斜杠都认）。
 func inHeadCreditGroup(observed []ObservedBlock, bindings map[int]CaptionBinding, i, first int) bool {
 	texts := 0
 	for j := 0; j < i; j++ {
 		if _, isCap := bindings[j]; !isCap && observed[j].RawKind == "text" && strings.TrimSpace(observed[j].Text) != "" &&
-			!isHeadCreditLine(observed[j].Text) {
+			!isHeadCreditGroupLine(observed[j].Text) {
 			texts++
 		}
 	}
@@ -484,7 +488,7 @@ func inHeadCreditGroup(observed []ObservedBlock, bindings map[int]CaptionBinding
 		return true
 	}
 	for _, j := range []int{prev, nextMeaningfulIndex(observed, i)} {
-		if j >= 0 && observed[j].RawKind == "text" && isHeadCreditLine(observed[j].Text) {
+		if j >= 0 && observed[j].RawKind == "text" && isHeadCreditGroupLine(observed[j].Text) {
 			return true
 		}
 	}

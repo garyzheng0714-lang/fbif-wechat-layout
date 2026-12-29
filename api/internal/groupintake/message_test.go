@@ -53,6 +53,10 @@ func TestParseCommand(t *testing.T) {
 	if !ok || r.Kind != Flash || r.URL != link || r.Problem != "" {
 		t.Fatal(r)
 	}
+	splitLinkPost := `{"content":[[{"tag":"at","user_id":"@_user_1"},{"tag":"text","text":" https"},{"tag":"text","text":"://mp.weixin.qq.com/s/abc-123 快讯"}]]}`
+	if r, ok := Parse(event(t, "post", splitLinkPost, now), "cli_test", "oc_test", "ou_bot", now); !ok || r.Kind != Flash || r.URL != link || r.Problem != "" {
+		t.Fatalf("跨文本片段拼接的富文本链接不应被静默忽略：ok=%v %+v", ok, r)
+	}
 	for _, bad := range []string{strings.Replace(post, "原文", "https://example.com", 1), strings.Replace(post, "@_user_1", "ou_stranger", 1)} {
 		r, ok := Parse(event(t, "post", bad, now), "cli_test", "oc_test", "ou_bot", now)
 		if !ok || r.Problem == "" {

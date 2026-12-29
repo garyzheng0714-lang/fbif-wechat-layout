@@ -145,4 +145,22 @@ func TestWechatHTMLToFoodTalksCreditSeam(t *testing.T) {
 			t.Errorf("开头图片来源｜应归属头图 <figcaption>（红线 16），实际：\n%s", html[:min(700, len(html))])
 		}
 	})
+
+	t.Run("头图后斜线合行署名接图片来源仍归属头图figcaption", func(t *testing.T) {
+		raw := `<div id="js_content">
+			<p style="text-align:center;"><img data-src="https://mmbiz.qpic.cn/sz_mmbiz_png/hero2/640?wx_fmt=png" data-w="1080" data-ratio="0.56"></p>
+			<p>撰文/赵辉，编辑/蔡建桢</p>
+			<p>图片来源｜企业供图</p>
+			<p>2026年零售渠道的变化正在加速。</p>
+			<p>行业进入新一轮效率竞争。</p>
+		</div>`
+		html, author := renderSeam(t, "零食赛道新局", "联商网", raw)
+		wantHead := "本文为联商网原创，作者：赵辉，编辑：蔡建桢，转载请联系出处。"
+		if !strings.Contains(html, wantHead) || author != "赵辉" {
+			t.Errorf("斜线合行署名未提取，author=%q，html head:\n%s", author, html[:min(400, len(html))])
+		}
+		if !strings.Contains(html, "<figcaption>") || !strings.Contains(html, "图片来源｜企业供图</span") {
+			t.Errorf("合行署名后的图片来源｜应归属头图 <figcaption>（红线 16），实际：\n%s", html[:min(700, len(html))])
+		}
+	})
 }
