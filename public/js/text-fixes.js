@@ -4,7 +4,7 @@
 // 找的时候不看空白、引号、全半角（与服务端核对证据同一个口径 riskEvidenceNormalize），所以模型照抄时
 // 丢了个空格、换了引号方向也找得到；改的时候只动出错的那几个字，标签原样留着。
 
-const BLOCK_END = /^<\/(p|div|section|h[1-6]|li|td|th|tr|blockquote|figcaption)\b/i;
+const BLOCK_END = /^<\/(p|div|section|h[1-6]|li|td|th|tr|blockquote|figcaption)(?=[\t\n\f\r />])/i;
 const LINE_BREAK = /^<br\b/i;
 const TABLE_TAG = /^<(\/?(?:table|thead|tbody|tfoot|tr|td|th))(?=[\t\n\f\r />])/i;
 const NAMED_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ensp: ' ', emsp: ' ' };
@@ -50,7 +50,10 @@ function readHtml(html) {
       const tag = source.slice(i, end);
       const part = TABLE_TAG.exec(tag)?.[1].toLowerCase();
       if (LINE_BREAK.test(tag) || BLOCK_END.test(tag)) push('\n', end, end);
-      else if (cellOpen && part && part !== 'table') push('\n', i, i);
+      else if (part === 'table' || part === '/table') {
+        // 逐行扫描时，单元格起始标签可能在上一行。表格两端只补缺少的分隔。
+        if (text && !text.endsWith('\n')) push('\n', i, i);
+      } else if (cellOpen && part) push('\n', i, i);
       // 嵌套表格暂存外层格的状态，返回后继续识别省略的 </td>、</th>。
       if (part === 'table') {
         outerCells.push(cellOpen);

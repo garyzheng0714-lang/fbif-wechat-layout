@@ -76,3 +76,32 @@ test('嵌套表格内外分别识别省略的单元格结束标签', () => {
     { wrong: '67', correct: '99' }, { wrong: '23', correct: '98' }, { wrong: '82', correct: '92' }
   ]), { lines: [row.replace('>82<', '>92<')], applied: [false, false, true] });
 });
+
+test('内表首尾都隔开，拼出的证据不抢单格或正文命中', () => {
+  const fix = { wrong: '23', correct: '98', evidence: '8231' };
+  const row = '<table><tr><td>8<td>231<td>82<table><tr><td>31</table></table>';
+  assert.deepEqual(fixHtmlLines([row], [fix]), { lines: [row.replace('>231<', '>981<')], applied: [true] });
+  assert.deepEqual(fixHtmlLines([row, '<p>8231</p>'], [fix]), {
+    lines: [row, '<p>8981</p>'], applied: [true]
+  });
+
+  const outer = '<table><tr><td>';
+  const rest = '82<table\n title="a>b"><tr><th>&#51;1</th></tr></table>45</td></tr></table>';
+  for (const lines of [[outer + rest], [outer, rest], [outer + '82<table><tr><th>', '&#51;1</table>45</table>']]) {
+    assert.equal(articleText(lines), '82\n31\n45');
+    assert.deepEqual(fixHtmlLines(lines, [fix, { wrong: '14', correct: '99' }]), {
+      lines, applied: [false, false]
+    });
+  }
+});
+
+test('td-unit 和 th-unit 在同一格内不断行，仍改第一处完整证据', () => {
+  const fix = { wrong: '23', correct: '98', evidence: '8231' };
+  for (const name of ['td-unit', 'th-unit']) {
+    const row = '<table><tr><td>8<' + name + '>&#50;</' + name + '>31</td><td>8231</td></tr></table>';
+    assert.deepEqual(fixHtmlLines([row], [fix]), {
+      lines: [row.replace('&#50;', '98').replace('>31<', '>1<')], applied: [true]
+    });
+    assert.equal(articleText([row]), '8231\n8231');
+  }
+});
