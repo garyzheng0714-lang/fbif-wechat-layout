@@ -240,10 +240,18 @@ export interface ManualPublishedInfo {
   lifecycle_version: string
 }
 
+interface ReprintUndo {
+  wrong: string
+  parent: WeakSet<Node>
+  inserted: WeakMap<Node, Node>[]
+}
+
+type AppliedFixes = Record<number, ReprintUndo>
+
 interface UndoSnapshot {
   html: string
   kind: 'text' | 'delete' | 'proofread'
-  fixIndex?: number
+  fixesBefore?: AppliedFixes
 }
 
 const SUPERSCRIPT_MAP: Record<string, string> = {
@@ -413,7 +421,7 @@ function scrollAndFlashText(contentEl: HTMLElement | null, titleEl: HTMLElement 
   }
 }
 
-function replaceTextInContent(contentEl: HTMLElement, wrong: string, correct: string): boolean {
+function replaceTextInContent(contentEl: HTMLElement, wrong: string, correct: string): ReprintUndo | false {
   if (!wrong) return false
   const walker = document.createTreeWalker(contentEl, NodeFilter.SHOW_TEXT)
   let node: Text | null
@@ -429,13 +437,40 @@ function replaceTextInContent(contentEl: HTMLElement, wrong: string, correct: st
       if (before) frag.appendChild(document.createTextNode(before))
       const holder = document.createElement('span')
       holder.innerHTML = replacementToHtml(correct)
-      while (holder.firstChild) frag.appendChild(holder.firstChild)
+      const inserted = Array.from(holder.childNodes)
+      // 空替换也保留可定位的文本节点，不向稿件 HTML 写入定位标记。
+      if (!inserted.length) inserted.push(document.createTextNode(''))
+      for (const child of inserted) frag.appendChild(child)
       if (after) frag.appendChild(document.createTextNode(after))
       parent.replaceChild(frag, node)
-      return true
+      return {
+        wrong,
+        parent: new WeakSet<Node>([parent]),
+        inserted: inserted.map(child => new WeakMap<Node, Node>([[child, child.cloneNode(true)]])),
+      }
     }
   }
   return false
+}
+
+// 只认实际插入的节点，不能按相同文字猜位置。弱键避免历史记录保留已脱离的正文树。
+function undoTextInContent(root: HTMLElement, record: ReprintUndo): boolean {
+  const walker = document.createTreeWalker(root)
+  let node = walker.nextNode()
+  while (node && !record.inserted[0].has(node)) node = walker.nextNode()
+  const parent = node?.parentNode
+  if (!parent || !record.parent.has(parent)) return false
+  const matched: Node[] = []
+  for (const part of record.inserted) {
+    if (!node) return false
+    const expected = part.get(node)
+    if (!expected || !node.isEqualNode(expected)) return false
+    matched.push(node)
+    node = node.nextSibling
+  }
+  parent.replaceChild(document.createTextNode(record.wrong), matched[0])
+  for (const child of matched.slice(1)) parent.removeChild(child)
+  return true
 }
 
 function readPublishJobParam(): number | null {
@@ -583,7 +618,7 @@ export function useSitePublish({
   const sourceDirtyRef = useRef(false)
 
   // 自动转载校对状态
-  const [reprintFixesDone, setReprintFixesDone] = useState<Record<number, { prevHtml: string }>>({})
+  const [reprintFixesDone, setReprintFixesDone] = useState<AppliedFixes>({})
 
   // 轻编辑改动统计与撤销栈
   const [undoStack, setUndoStack] = useState<UndoSnapshot[]>([])
@@ -1139,13 +1174,7 @@ export function useSitePublish({
       setBlocksRemoved(n => Math.max(0, n - 1))
       setMediaVersion(v => v + 1)
     }
-    if (last.kind === 'proofread' && typeof last.fixIndex === 'number') {
-      setReprintFixesDone(prev => {
-        const next = { ...prev }
-        delete next[last.fixIndex!]
-        return next
-      })
-    }
+    if (last.kind === 'proofread' && last.fixesBefore) setReprintFixesDone(last.fixesBefore)
     toast('已撤销上次修改', 'success')
     return true
   }, [undoStack, contentRef, toast, ctl, publishJobId])
@@ -1237,27 +1266,28 @@ export function useSitePublish({
           toast('正文中未找到该处原文，可能已被修改', 'warning')
           return
         }
-        setUndoStack(prev => [...prev.slice(-29), { html: prevHtml, kind: 'proofread', fixIndex: index }])
-        setReprintFixesDone(prev => ({ ...prev, [index]: { prevHtml } }))
+        setUndoStack(prev => [...prev.slice(-29), { html: prevHtml, kind: 'proofread', fixesBefore: reprintFixesDone }])
+        setReprintFixesDone(prev => ({ ...prev, [index]: replaced }))
         setHasBodyEdited(true)
       },
       fixAll: () => {
         if (!contentRef.current) return
         const prevHtml = contentRef.current.innerHTML
         let changed = 0
-        const doneUpdates: Record<number, { prevHtml: string }> = {}
+        const doneUpdates: AppliedFixes = {}
         reprintCheckState.fixes.forEach((f, idx) => {
           if (f.done || !contentRef.current) return
-          if (replaceTextInContent(contentRef.current, f.wrong, f.correct)) {
+          const replaced = replaceTextInContent(contentRef.current, f.wrong, f.correct)
+          if (replaced) {
             changed++
-            doneUpdates[idx] = { prevHtml }
+            doneUpdates[idx] = replaced
           }
         })
         if (!changed) {
           toast('没有可自动替换的错字', 'warning')
           return
         }
-        setUndoStack(prev => [...prev.slice(-29), { html: prevHtml, kind: 'proofread' }])
+        setUndoStack(prev => [...prev.slice(-29), { html: prevHtml, kind: 'proofread', fixesBefore: reprintFixesDone }])
         setReprintFixesDone(prev => ({ ...prev, ...doneUpdates }))
         setHasBodyEdited(true)
         toast(`已改正 ${changed} 处`, 'success')
@@ -1265,7 +1295,12 @@ export function useSitePublish({
       undo: index => {
         const record = reprintFixesDone[index]
         if (!record || !contentRef.current) return
-        contentRef.current.innerHTML = record.prevHtml
+        const prevHtml = contentRef.current.innerHTML
+        if (!undoTextInContent(contentRef.current, record)) {
+          toast('正文已变化，无法单独撤销这处校对，请按修改顺序撤销', 'warning')
+          return
+        }
+        setUndoStack(prev => [...prev.slice(-29), { html: prevHtml, kind: 'proofread', fixesBefore: reprintFixesDone }])
         setReprintFixesDone(prev => {
           const next = { ...prev }
           delete next[index]
