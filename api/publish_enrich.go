@@ -39,6 +39,7 @@ type publishEnrichment struct {
 	Author          string
 	SourceName      string // 正文声明的原始出处（「本文来自微信公众号：XX」），没有则空
 	SourceChecked   bool   // 明确答了出处（空串表示没有声明），且没有因缺证据被清掉
+	Fallback        bool   // AI 预填未执行，走了规则兜底
 	Notes           string
 }
 
@@ -194,6 +195,7 @@ func fallbackEnrichment(job publishJob, cause error) publishEnrichment {
 	return publishEnrichment{
 		CompanySubjects: fallbackCompanySubjects(job),
 		Summary:         plaintext.TruncateRunes(plaintext.HTMLToPlain(job.ContentHTML), 40),
+		Fallback:        true,
 		Notes:           "AI 预填未执行（" + reason + "）",
 	}
 }

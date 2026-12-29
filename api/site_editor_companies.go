@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"fbif-wechat-layout/api/internal/foodtalks"
@@ -28,6 +29,7 @@ type companyMention struct {
 	word    string
 	count   int
 	primary bool
+	inTitle bool
 }
 
 var companyCaptionRE = regexp.MustCompile(`(?is)<figcaption\b[^>]*>.*?</figcaption\s*>`)
@@ -76,7 +78,8 @@ func validCompanyWord(word string) bool {
 	return len(word) <= 200 && utf8.RuneCountInString(word) >= 2 && !strings.ContainsAny(word, "<>\n\r\t/")
 }
 
-func companyCandidates(text string, subjects, mentions []string) []companyMention {
+func companyCandidates(title, text string, subjects, mentions []string) []companyMention {
+	titleLower := strings.ToLower(strings.TrimSpace(title))
 	var candidates []companyMention
 	seen := make(map[string]bool)
 	add := func(raw string, primary bool) {
@@ -91,13 +94,18 @@ func companyCandidates(text string, subjects, mentions []string) []companyMentio
 		seen[key] = true
 		count := companyOccurrences(text, word)
 		if count >= 2 || primary && count == 1 {
-			candidates = append(candidates, companyMention{word, count, primary})
+			inTitle := titleLower != "" && companyOccurrences(titleLower, word) > 0
+			candidates = append(candidates, companyMention{word, count, primary, inTitle})
 		}
 	}
 	for _, word := range subjects {
 		add(word, true)
 	}
 	for _, word := range mentions {
+		add(word, false)
+	}
+	// 从标题与正文共现短语补齐不在静态词表里的品牌（如李锦记、伊藤洋华堂），最终仍由公司库精确核实。
+	for _, word := range titleBodyCandidates(title, text) {
 		add(word, false)
 	}
 	// 补齐模型漏掉和旧稿没记的品牌。词表只供发现候选，公司归属由公司库核实。
@@ -115,12 +123,144 @@ func companyCandidates(text string, subjects, mentions []string) []companyMentio
 		if a.primary {
 			return 0
 		}
+		if a.inTitle != b.inTitle {
+			if a.inTitle {
+				return -1
+			}
+			return 1
+		}
 		return b.count - a.count
 	})
 	return candidates
 }
 
-// 只在预填失败时使用。先看标题是否以唯一候选开头，再核对正文次数。
+// titleBodyStopEdge 过滤明显不是品牌起止字的虚词/量词，减少无效检索。
+const titleBodyStopEdge = "的了是在为与和将把被给让向从对到出进入于中年月日新大小多超破万亿家店区市省第一二三四五六七八九十个位名这那谁何么呢吗吧啊都也还就又很更最但而或及等不没无非未已正要能可会想看做说称据"
+
+func isTitleBodyStopEdge(r rune) bool {
+	return strings.ContainsRune(titleBodyStopEdge, r)
+}
+
+func isCJKUnified(r rune) bool {
+	return unicode.In(r, unicode.Han)
+}
+
+func isASCIIBrandChar(r rune) bool {
+	return r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '&' || r == '\'' || r == '-' || r == '.'
+}
+
+// titleBodyCandidates 从标题切出在正文中重复出现（>=2 次）的极大短语，补齐静态词表外的新/老公司名。
+func titleBodyCandidates(title, lowerBody string) []string {
+	title = strings.TrimSpace(title)
+	if title == "" || lowerBody == "" {
+		return nil
+	}
+	type scored struct {
+		word  string
+		count int
+		runes int
+	}
+	best := map[string]scored{}
+	record := func(word string, count, nRunes int) {
+		key := strings.ToLower(word)
+		if cur, ok := best[key]; !ok || count > cur.count {
+			best[key] = scored{word: word, count: count, runes: nRunes}
+		}
+	}
+
+	runes := []rune(title)
+	for i := 0; i < len(runes); {
+		switch {
+		case isCJKUnified(runes[i]):
+			j := i + 1
+			for j < len(runes) && isCJKUnified(runes[j]) {
+				j++
+			}
+			span := runes[i:j]
+			i = j
+			local := map[string]int{}
+			for start := 0; start < len(span); start++ {
+				if isTitleBodyStopEdge(span[start]) {
+					continue
+				}
+				maxL := min(10, len(span)-start)
+				for l := 2; l <= maxL; l++ {
+					if isTitleBodyStopEdge(span[start+l-1]) {
+						continue
+					}
+					sub := string(span[start : start+l])
+					if publishSiteTagBlocked(sub) {
+						continue
+					}
+					if cnt := companyOccurrences(lowerBody, sub); cnt >= 2 {
+						local[sub] = cnt
+					}
+				}
+			}
+			for sub, cnt := range local {
+				redundant := false
+				subLen := utf8.RuneCountInString(sub)
+				for other, ocnt := range local {
+					if utf8.RuneCountInString(other) > subLen && strings.Contains(other, sub) && ocnt == cnt {
+						redundant = true
+						break
+					}
+				}
+				if !redundant {
+					record(sub, cnt, subLen)
+				}
+			}
+		case runes[i] >= 'A' && runes[i] <= 'Z' || runes[i] >= 'a' && runes[i] <= 'z':
+			j := i + 1
+			for j < len(runes) && isASCIIBrandChar(runes[j]) {
+				j++
+			}
+			word := strings.Trim(string(runes[i:j]), ".-'")
+			i = j
+			if n := utf8.RuneCountInString(word); n >= 2 && !publishSiteTagBlocked(word) {
+				if cnt := companyOccurrences(lowerBody, word); cnt >= 2 {
+					record(word, cnt, n)
+				}
+			}
+		default:
+			i++
+		}
+	}
+	list := make([]scored, 0, len(best))
+	for _, s := range best {
+		list = append(list, s)
+	}
+	slices.SortStableFunc(list, func(a, b scored) int {
+		if a.count != b.count {
+			return b.count - a.count
+		}
+		if a.runes != b.runes {
+			return b.runes - a.runes
+		}
+		return strings.Compare(a.word, b.word)
+	})
+	limit := min(8, len(list))
+	out := make([]string, limit)
+	for i := 0; i < limit; i++ {
+		out[i] = list[i].word
+	}
+	return out
+}
+
+func isTitleExampleMention(titleLower, word string) bool {
+	w := strings.ToLower(strings.TrimSpace(word))
+	if w == "" || titleLower == "" {
+		return false
+	}
+	for _, pat := range []string{"以" + w + "为例", "像" + w + "一样", "如" + w + "等", "拿" + w + "来说", "拿" + w + "举例"} {
+		if strings.Contains(titleLower, pat) {
+			return true
+		}
+	}
+	return false
+}
+
+// 只在预填失败且无公司库接口时使用（纯规则兜底）。先看标题是否以唯一候选开头，再核对正文次数。
 // 顺序不能反过来，否则并列标题里只在正文出现一次的另一家会被提前过滤。
 func fallbackCompanySubjects(job publishJob) []string {
 	title := strings.ToLower(strings.TrimSpace(job.Title))
@@ -139,13 +279,17 @@ func fallbackCompanySubjects(job publishJob) []string {
 		}
 		subject = word
 	}
-	if subject == "" || companyOccurrences(companyArticleText(job.ContentHTML), subject) < 2 {
+	if subject == "" || isTitleExampleMention(title, subject) || companyOccurrences(companyArticleText(job.ContentHTML), subject) < 2 {
 		return nil
 	}
 	return []string{subject}
 }
 
 func (p *publishPipeline) findCompanyOptions(ctx context.Context, job publishJob, subjects, mentions []string) []siteCompanyOption {
+	return p.findCompanyOptionsWithFallback(ctx, job, subjects, mentions, false)
+}
+
+func (p *publishPipeline) findCompanyOptionsWithFallback(ctx context.Context, job publishJob, subjects, mentions []string, fallback bool) []siteCompanyOption {
 	text := companyArticleText(job.ContentHTML)
 	options := make([]siteCompanyOption, 0)
 	if job.CompanyOptions != nil {
@@ -161,10 +305,10 @@ func (p *publishPipeline) findCompanyOptions(ctx context.Context, job publishJob
 		return options
 	}
 	// 旧稿只有标签。新稿明确返回空数组表示没有报道主体，不能拿高频词补选。
-	if subjects == nil {
+	if subjects == nil && !fallback {
 		subjects = job.Tags
 	}
-	words := companyCandidates(text, subjects, mentions)
+	words := companyCandidates(job.Title, text, subjects, mentions)
 	if len(words) == 0 {
 		return options
 	}
@@ -194,6 +338,75 @@ func (p *publishPipeline) findCompanyOptions(ctx context.Context, job publishJob
 		name := plaintext.FirstNonEmpty(hit.CnName, hit.EnName, m.word)
 		options = append(options, siteCompanyOption{ID: hit.ID, Name: name, Word: m.word, Count: m.count, Primary: m.primary, Code: hit.URLCode})
 	}
+	if fallback {
+		options = promoteFallbackTitleSubject(ctx, ft, job.Title, options)
+	}
+	slices.SortStableFunc(options, func(a, b siteCompanyOption) int {
+		if a.Primary != b.Primary {
+			if a.Primary {
+				return -1
+			}
+			return 1
+		}
+		if a.Primary {
+			return 0
+		}
+		return b.Count - a.Count
+	})
+	return options
+}
+
+// promoteFallbackTitleSubject AI 预填失败时，若标题经公司库核实只明确出现唯一一家公司（正文出现 >=2 次且非举例口径），
+// 则将其标为主体。标题中若另有其他经公司库核实的公司（即使正文只提一次），则视作并列报道不强选。
+func promoteFallbackTitleSubject(ctx context.Context, ft foodTalksAPI, rawTitle string, options []siteCompanyOption) []siteCompanyOption {
+	titleLower := strings.ToLower(strings.TrimSpace(rawTitle))
+	if titleLower == "" || len(options) == 0 {
+		return options
+	}
+	for _, o := range options {
+		if o.Primary {
+			return options
+		}
+	}
+	hitIdx := -1
+	for i, o := range options {
+		if o.Count >= 2 && companyOccurrences(titleLower, o.Word) > 0 {
+			if hitIdx >= 0 {
+				return options // 标题出现两家及以上已核实公司
+			}
+			hitIdx = i
+		}
+	}
+	if hitIdx < 0 || isTitleExampleMention(titleLower, options[hitIdx].Word) {
+		return options
+	}
+	chosen := options[hitIdx]
+	chosenLower := strings.ToLower(chosen.Word)
+	// 再查标题里是否还出现其他在公司库有精确归属的词（防「娃哈哈与盒马」里另一家正文只提一次被漏掉）。
+	editorialOnce.Do(editorialInit)
+	checked := 0
+	for _, tag := range editorialTags {
+		if ctx.Err() != nil || checked >= 6 {
+			break
+		}
+		word := strings.TrimSpace(tag.TagName)
+		if !validCompanyWord(word) || publishSiteTagBlocked(word) || companyOccurrences(titleLower, word) == 0 {
+			continue
+		}
+		wl := strings.ToLower(word)
+		if wl == chosenLower || strings.Contains(chosenLower, wl) || strings.Contains(wl, chosenLower) {
+			continue
+		}
+		checked++
+		records, err := ft.SearchCompanies(ctx, word)
+		if err != nil {
+			continue
+		}
+		if other := matchFoodTalksCompany(records, word); other != nil && other.ID != chosen.ID {
+			return options
+		}
+	}
+	options[hitIdx].Primary = true
 	return options
 }
 
