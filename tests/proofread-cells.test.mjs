@@ -47,3 +47,32 @@ test('显式跨行或没有单行证据时保留首处，多个单行命中按�
     lines: [table, cell.replace('>31<', '>39<'), '<p>8231</p>'], applied: [true]
   });
 });
+
+test('省略 td 或 th 结束标签仍拒绝跨格，单行和显式换行证据各改对位置', () => {
+  const cross = { wrong: '23', correct: '98', evidence: '8231' };
+  const fix = { wrong: '31', correct: '39', evidence: '8231' };
+  const tail = '<p>8231</p>';
+  for (const table of [
+    '<table><tr><td>82<td>31</tr></table>',
+    '<table><tr><th>82<TH scope="col">31</TH></tr></table>',
+    '<table><tr><Th>82<td data-x="a>b">31</table>',
+    '<table><tr><td>82<th>31</tr></table>'
+  ]) {
+    assert.deepEqual(fixHtmlLines([table], [cross]), { lines: [table], applied: [false] });
+    assert.equal(articleText([table]), '82\n31');
+    assert.deepEqual(fixHtmlLines([table, tail], [fix]), {
+      lines: [table, '<p>8239</p>'], applied: [true]
+    });
+    assert.deepEqual(fixHtmlLines([table, tail], [{ ...fix, evidence: '82\n31' }]), {
+      lines: [table.replace('>31<', '>39<'), tail], applied: [true]
+    });
+  }
+});
+
+test('嵌套表格内外分别识别省略的单元格结束标签', () => {
+  const row = '<table><tr><td><table><tr><th>56<td>78</table>82<td>31</tr></table>';
+  assert.equal(articleText([row]), '56\n78\n82\n31');
+  assert.deepEqual(fixHtmlLines([row], [
+    { wrong: '67', correct: '99' }, { wrong: '23', correct: '98' }, { wrong: '82', correct: '92' }
+  ]), { lines: [row.replace('>82<', '>92<')], applied: [false, false, true] });
+});

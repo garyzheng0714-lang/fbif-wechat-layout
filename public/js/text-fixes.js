@@ -6,6 +6,7 @@
 
 const BLOCK_END = /^<\/(p|div|section|h[1-6]|li|td|th|tr|blockquote|figcaption)\b/i;
 const LINE_BREAK = /^<br\b/i;
+const TABLE_TAG = /^<(\/?(?:table|thead|tbody|tfoot|tr|td|th))(?=[\t\n\f\r />])/i;
 const NAMED_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ensp: ' ', emsp: ' ' };
 const ENTITY = /^&(#x[0-9a-f]+|#[0-9]+|[a-z][a-z0-9]*);/i;
 
@@ -37,6 +38,8 @@ function readHtml(html) {
   const push = (chars, start, end) => {
     for (const unit of chars.split('')) { text += unit; from.push(start); to.push(end); }
   };
+  const outerCells = [];
+  let cellOpen = false;
   let i = 0;
   while (i < source.length) {
     const ch = source[i];
@@ -45,7 +48,18 @@ function readHtml(html) {
         ? (source.indexOf('-->', i + 4) < 0 ? source.length : source.indexOf('-->', i + 4) + 3)
         : tagEnd(source, i);
       const tag = source.slice(i, end);
+      const part = TABLE_TAG.exec(tag)?.[1].toLowerCase();
       if (LINE_BREAK.test(tag) || BLOCK_END.test(tag)) push('\n', end, end);
+      else if (cellOpen && part && part !== 'table') push('\n', i, i);
+      // 嵌套表格暂存外层格的状态，返回后继续识别省略的 </td>、</th>。
+      if (part === 'table') {
+        outerCells.push(cellOpen);
+        cellOpen = false;
+      } else if (part === '/table') {
+        cellOpen = outerCells.pop() ?? false;
+      } else if (part) {
+        cellOpen = part === 'td' || part === 'th';
+      }
       i = end;
       continue;
     }
