@@ -70,7 +70,7 @@
             "direction": "vertical",
             "elements": [
               {
-                "content": "**需要确认**：有几处数字和原文对不上",
+                "content": "**需要确认**：数字与口径：第 1 个数字写错",
                 "tag": "markdown"
               },
               {
