@@ -345,7 +345,6 @@ func TestReprintCompanyAfterPrefillTimeoutOutsideTagVocab(t *testing.T) {
 	})
 
 	t.Run("多公司并列与举例标题不误选唯一主体", func(t *testing.T) {
-		env := newReprintTestEnv(t)
 		stub := &companySearchStub{byKeyword: map[string][]foodtalks.Company{
 			"蒙牛":  {{ID: 10, ShortCnName: "蒙牛", URLCode: "mengniu"}},
 			"海天":  {{ID: 11, ShortCnName: "海天", URLCode: "haitian"}},
@@ -353,19 +352,19 @@ func TestReprintCompanyAfterPrefillTimeoutOutsideTagVocab(t *testing.T) {
 			"盒马":  {{ID: 13, ShortCnName: "盒马", URLCode: "hema"}},
 			"娃哈哈": {{ID: 113, ShortCnName: "娃哈哈", URLCode: "Wahaha"}},
 		}}
-		p := env.pipeline
-		p.foodTalks = func() (foodTalksAPI, error) { return stub, nil }
-		p.enrich = func(context.Context, publishJob) (publishEnrichment, error) {
-			return publishEnrichment{}, errAIStalled
-		}
 		for _, tc := range []struct {
 			key, title, body string
 		}{
 			{"multi", "连蒙牛海天都替山姆盒马低价代工了", "<p>蒙牛、海天、山姆、盒马都在变化。蒙牛与海天和山姆、盒马合作。</p>"},
 			{"example", "以娃哈哈为例，看行业渠道变迁", "<p>以娃哈哈为例，娃哈哈的渠道模式代表了传统快消。</p>"},
 		} {
-			u := testPublishSourceURL + "/" + tc.key
-			job, _, err := env.store.createSeeded("site:"+u, u, func(j *publishJob) {
+			env := newReprintTestEnv(t)
+			p := env.pipeline
+			p.foodTalks = func() (foodTalksAPI, error) { return stub, nil }
+			p.enrich = func(context.Context, publishJob) (publishEnrichment, error) {
+				return publishEnrichment{}, errAIStalled
+			}
+			job, _, err := env.store.createSeeded("site:"+testPublishSourceURL, testPublishSourceURL, func(j *publishJob) {
 				j.Flow, j.Stage = publishFlowAutoReprint, publishStageEnriching
 				j.Title = tc.title
 				j.ContentHTML = tc.body

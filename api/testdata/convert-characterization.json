@@ -1352,7 +1352,7 @@
       "blocks_sha256": "sha256:bbeb5e81b5906a1b len=45526",
       "role_decisions": [
         "0 txt MetadataPreface preface-metadata m0 s0 p0",
-        "1 txt Unknown default-text m0 s0 p0",
+        "1 txt MetadataPreface preface-metadata m0 s0 p0",
         "2 img Media media m0 s0 p0",
         "3 cap MediaGroup source-prefix-after-content-image m1 s14 p3",
         "4 txt BodyFlow body-flow m0 s0 p0",
@@ -1994,7 +1994,7 @@
       "blocks_sha256": "sha256:74839190bfa30400 len=33431",
       "role_decisions": [
         "0 txt MetadataPreface preface-metadata m0 s0 p0",
-        "1 txt Unknown default-text m0 s0 p0",
+        "1 txt MetadataPreface preface-metadata m0 s0 p0",
         "2 txt BodyFlow body-flow m0 s0 p0",
         "3 txt BodyFlow body-flow m0 s0 p0",
         "4 img Media media m0 s0 p0",

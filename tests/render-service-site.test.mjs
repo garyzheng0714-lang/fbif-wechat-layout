@@ -849,12 +849,14 @@ test('转载排版时先去掉公众号评论邀请和结束卡，保留正文�
     paragraph('#商业合集'), end, paragraph('原文作者：小林'), paragraph('推荐阅读'), image, image]);
   assert.doesNotMatch(combined.html, /您看好|欢迎在评论区|商业合集|-End-|推荐阅读|cta\.jpg/);
   assert.match(combined.html, /小林/);
-  const albumTail = href => withRepostLists([...body, paragraph('您看好品牌开店吗？欢迎在评论区交流。'),
-    { k: 'txt', runs: [{ type: 'link', text: '#商业合集', href }] }, end, paragraph('主编丨小林  统筹丨小陈'),
+  const albumTail = (href, postEnd = paragraph('主编丨小林  统筹丨小陈')) => withRepostLists([...body, paragraph('您看好品牌开店吗？欢迎在评论区交流。'),
+    { k: 'txt', runs: [{ type: 'link', text: '#商业合集', href }] }, end, postEnd,
     paragraph('推荐阅读'), image, image, image, image]);
   const album = await albumTail('https://mp.weixin.qq.com/mp/appmsgalbum?action=getalbum&album_id=123');
-  assert.doesNotMatch(album.html, /欢迎在评论区|商业合集|-End-|推荐阅读|cta\.jpg/);
-  assert.match(album.html, /主编丨小林.*统筹丨小陈/);
+  assert.doesNotMatch(album.html, /欢迎在评论区|商业合集|-End-|推荐阅读|cta\.jpg|主编丨小林/);
+  const albumWithEditor = await albumTail('https://mp.weixin.qq.com/mp/appmsgalbum?action=getalbum&album_id=123', paragraph('编辑丨小陈'));
+  assert.doesNotMatch(albumWithEditor.html, /欢迎在评论区|商业合集|-End-|推荐阅读|cta\.jpg/);
+  assert.match(albumWithEditor.html, /编辑：小陈/);
   const external = await albumTail('https://example.org/mp/appmsgalbum?action=getalbum');
   assert.match(external.html, /商业合集/);
   for (const extra of [paragraph('调查报告的最后一节。'), paragraph('参考来源：'), paragraph('图片来源：某研究院')]) {
