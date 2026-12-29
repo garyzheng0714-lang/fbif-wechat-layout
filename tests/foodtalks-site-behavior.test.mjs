@@ -1284,4 +1284,63 @@ test('来源丨与出处／在网站排版与后台出处判据保持一致（�
     assert.equal(out[0]?.k, 'author', line);
     assert.equal(out[0]?.text, '本文为创新零售社原创，作者：林尚，转载请联系出处。', line);
   }
+
+  // 合行「来源丨创新零售社，作者：林尚」须截断作者后缀，不能拼出「林尚原创」。
+  const combinedSource = applyFoodTalksBehaviorWithReview([
+    p('来源丨创新零售社，作者：林尚'),
+    p('正文第一段。'),
+  ], DEFAULT_CONFIG, { isRepost: true, sourceName: '新经销' });
+  assert.equal(combinedSource.elems[0]?.k, 'author');
+  assert.equal(combinedSource.elems[0]?.text, '本文为创新零售社原创，转载请联系出处。');
+  assert.notEqual(combinedSource.articleMeta?.author, '林尚原创');
+
+  // 正文中段的「出处／某品牌官网」不得覆盖服务端已判定的出处「新经销」。
+  const before = Array.from({ length: 16 }, (_, i) => p(`前文第 ${i + 1} 段。`));
+  const after = Array.from({ length: 16 }, (_, i) => p(`后文第 ${i + 1} 段。`));
+  const mid = applyFoodTalksBehaviorWithReview([
+    ...before,
+    p('出处／某品牌官网'),
+    ...after,
+  ], TIP_ENABLED_CONFIG, {
+    isRepost: true,
+    title: 'T',
+    sourceName: '新经销',
+    provenance: { original: false, source: '新经销' },
+  });
+  assert.equal(mid.elems[0]?.k, 'author');
+  assert.equal(mid.elems[0]?.text, '本文为新经销原创，转载请联系出处。');
+  const tipText = mid.elems.find(e => e.k === 'tip')?.rest_runs?.map(r => r.text).join('') || '';
+  assert.match(tipText, /^\*本文为新经销原创《T》/, `文末声明被中段出处覆盖: ${tipText}`);
+});
+
+test('斜线合行署名「撰文/赵辉，编辑/蔡建桢」正确提取作者和编辑', () => {
+  const elems = [
+    p('撰文/赵辉，编辑/蔡建桢'),
+    p('2026年零售渠道的变化正在加速。'),
+  ];
+  const { elems: out, articleMeta } = applyFoodTalksBehaviorWithReview(elems, DEFAULT_CONFIG, {
+    isRepost: true,
+    sourceName: '联商网',
+  });
+  assert.equal(out[0]?.k, 'author');
+  assert.equal(out[0]?.text, '本文为联商网原创，作者：赵辉，编辑：蔡建桢，转载请联系出处。');
+  assert.equal(articleMeta?.author, '赵辉');
+  assert.ok(!out.slice(1).map(textOf).some(t => /撰文\/赵辉/.test(t)), '合行署名不应残留在正文');
+});
+
+test('正文后的斜线章节标题（出品/品控流程标准化、来源/产地与品质、编辑/审核流程优化）不被误删或降级', () => {
+  for (const heading of ['出品/品控流程标准化', '来源/产地与品质', '编辑/审核流程优化']) {
+    const elems = [
+      p('作者：甲'),
+      p('前言。'),
+      h(2, heading),
+      p('正文。'),
+    ];
+    const { elems: out } = applyFoodTalksBehaviorWithReview(elems, DEFAULT_CONFIG, {
+      isRepost: true,
+      sourceName: '示例媒体',
+    });
+    const headings = out.filter(e => e.k === 'h').map(textOf);
+    assert.ok(headings.includes(heading), `章节标题 ${heading} 被误删或降级: ${JSON.stringify(out)}`);
+  }
 });

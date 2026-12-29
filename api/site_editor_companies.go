@@ -200,8 +200,13 @@ func titleBodyCandidates(title, lowerBody string) []string {
 			for sub, cnt := range local {
 				redundant := false
 				subLen := utf8.RuneCountInString(sub)
+				subHasConn := hasInternalTitleCoMentionConnector(sub)
 				for other, ocnt := range local {
 					if utf8.RuneCountInString(other) > subLen && strings.Contains(other, sub) && ocnt == cnt {
+						// 「娃哈哈与李锦记」这类跨并列连接词的长串不能吞掉拆开的单个品牌候选。
+						if !subHasConn && hasInternalTitleCoMentionConnector(other) {
+							continue
+						}
 						redundant = true
 						break
 					}
@@ -407,19 +412,35 @@ func promoteFallbackTitleSubject(ctx context.Context, ft foodTalksAPI, rawTitle 
 	}
 	chosen := options[hitIdx]
 	chosenLower := strings.ToLower(chosen.Word)
-	// 再查标题里是否还出现其他在公司库有精确归属的词（防「娃哈哈与盒马」里另一家正文只提一次被漏掉）。
+	// 再查标题里是否还出现其他在公司库有精确归属的词（既查静态词表，也查紧邻并列连接词的词表外品牌，
+	// 防止「娃哈哈与李锦记」里另一家不在词表或正文只提一次被漏掉）。
 	// 若检索出错或超时，按 fail closed 处理，不冒险强选第一家。
 	editorialOnce.Do(editorialInit)
-	checked := 0
-	for _, tag := range editorialTags {
-		word := strings.TrimSpace(tag.TagName)
-		if !validCompanyWord(word) || publishSiteTagBlocked(word) || companyOccurrences(titleLower, word) == 0 {
-			continue
+	peerQueue := make([]string, 0, 8)
+	peerSeen := map[string]bool{chosenLower: true}
+	addPeer := func(word string) {
+		word = strings.TrimSpace(word)
+		if !validCompanyWord(word) || publishSiteTagBlocked(word) {
+			return
 		}
 		wl := strings.ToLower(word)
-		if wl == chosenLower || strings.Contains(chosenLower, wl) || strings.Contains(wl, chosenLower) {
-			continue
+		if peerSeen[wl] || strings.Contains(chosenLower, wl) || strings.Contains(wl, chosenLower) {
+			return
 		}
+		peerSeen[wl] = true
+		peerQueue = append(peerQueue, word)
+	}
+	for _, peer := range titlePeerCandidates(rawTitle, chosen.Word) {
+		addPeer(peer)
+	}
+	for _, tag := range editorialTags {
+		word := strings.TrimSpace(tag.TagName)
+		if word != "" && companyOccurrences(titleLower, word) > 0 {
+			addPeer(word)
+		}
+	}
+	checked := 0
+	for _, word := range peerQueue {
 		if ctx.Err() != nil {
 			return options
 		}
@@ -437,6 +458,93 @@ func promoteFallbackTitleSubject(ctx context.Context, ft foodTalksAPI, rawTitle 
 	}
 	options[hitIdx].Primary = true
 	return options
+}
+
+var titleCoMentionConnectors = []string{"联手", "携手", "牵手", "合作", "起诉", "收购", "并购", "对决", "对比", "与", "和", "及", "跟"}
+
+func hasInternalTitleCoMentionConnector(s string) bool {
+	runes := []rune(s)
+	if len(runes) < 3 {
+		return false
+	}
+	inner := string(runes[1 : len(runes)-1])
+	for _, conn := range titleCoMentionConnectors {
+		if strings.Contains(inner, conn) {
+			return true
+		}
+	}
+	return false
+}
+
+var titlePeerConnectors = []string{
+	"联手", "携手", "牵手", "合作", "起诉", "收购", "并购", "对决", "对比",
+	"vs", "pk", "与", "和", "、", "及", "跟", "/", "／", "+", "&", "·",
+}
+
+// titlePeerCandidates 从并列标题中提取紧邻已知品牌另一侧的潜在第二家公司词，
+// 即使它不在静态词表且正文仅出现一次，也送公司库核验。
+func titlePeerCandidates(rawTitle, chosenWord string) []string {
+	titleLower := strings.ToLower(strings.TrimSpace(rawTitle))
+	chosenLower := strings.ToLower(strings.TrimSpace(chosenWord))
+	if titleLower == "" || chosenLower == "" {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	emit := func(s string) {
+		s = strings.Trim(strings.TrimSpace(s), "“”\"'‘’《》【】（）()「」『』 ")
+		n := utf8.RuneCountInString(s)
+		if n < 2 || n > 12 || seen[s] {
+			return
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	cutAfterPeer := func(s string) string {
+		s = strings.TrimLeft(s, " \t“”\"'‘’《》【】（）()「」『』")
+		for _, sep := range []string{"，", "。", "！", "？", "：", "；", "、", ",", ".", "!", "?", ":", ";", "（", "(", "”", "\"", "」", "与", "和", "的", "在", "将", "被", "等", "都", "已", "正", "向", "对", "为", "从", "把", "让", "给", "推出", "发布", "宣布", "回应", "达成", "展开", "开启", "启动", "陷入", "联名", "之"} {
+			if idx := strings.Index(s, sep); idx > 0 {
+				s = s[:idx]
+			}
+		}
+		return strings.TrimSpace(s)
+	}
+	cutBeforePeer := func(s string) string {
+		s = strings.TrimRight(s, " \t“”\"'‘’《》【】（）()「」『』")
+		for _, sep := range []string{"，", "。", "！", "？", "：", "；", "、", ",", ".", "!", "?", ":", ";", "）", ")", "“", "\"", "「", "与", "和", "的", "在", "将", "被", "让", "给", "向", "对", "连"} {
+			if idx := strings.LastIndex(s, sep); idx >= 0 {
+				s = s[idx+len(sep):]
+			}
+		}
+		return strings.TrimSpace(s)
+	}
+
+	offset := 0
+	for {
+		pos := strings.Index(titleLower[offset:], chosenLower)
+		if pos < 0 {
+			break
+		}
+		pos += offset
+		left := strings.TrimSpace(titleLower[:pos])
+		right := strings.TrimSpace(titleLower[pos+len(chosenLower):])
+		for _, conn := range titlePeerConnectors {
+			if strings.HasPrefix(right, conn) {
+				rest := strings.TrimSpace(right[len(conn):])
+				if cand := cutAfterPeer(rest); cand != "" {
+					emit(cand)
+				}
+			}
+			if strings.HasSuffix(left, conn) {
+				rest := strings.TrimSpace(left[:len(left)-len(conn)])
+				if cand := cutBeforePeer(rest); cand != "" {
+					emit(cand)
+				}
+			}
+		}
+		offset = pos + len(chosenLower)
+	}
+	return out
 }
 
 // nil 按主角预选，非 nil（包括空数组）完全以编辑选择为准。

@@ -202,6 +202,7 @@ func inferCompatibleCaptionBindings(
 			continue
 		}
 		if observed[textIndex].RawKind != "text" ||
+			isSlashSourceBeforeArticleCredit(observed, textIndex) ||
 			!isCompatibleCaptionFirstLine(media, observed[textIndex], profile, opts) {
 			continue
 		}
@@ -229,7 +230,9 @@ func inferCompatibleCaptionBindings(
 				break
 			}
 			candidate := observed[next]
-			if candidate.RawKind != "text" || !isCompatibleCaptionContinuation(candidate, profile, opts) {
+			if candidate.RawKind != "text" ||
+				isSlashSourceBeforeArticleCredit(observed, next) ||
+				!isCompatibleCaptionContinuation(candidate, profile, opts) {
 				break
 			}
 			bindings[next] = CaptionBinding{
@@ -442,12 +445,22 @@ var (
 	headCreditLineRE = regexp.MustCompile(tailCreditRegexDefault)
 	// 题图行后面一起挪的图片来源要带冒号竖线（「图片来源：品牌档案馆」），「图片来源是否合法…」这类正文不算。
 	imageSourceCreditRE = regexp.MustCompile(`^(?:图片来源|图源)\s*[：:｜|丨/／]`)
-	// 署名与声明行绝不当作图片说明：冒号/竖线认全部职务，斜杠只认明确署名词且无句末标点，避免误伤「设计/生产一体化」等正文/标题。
-	// 不含「来源/出处」以免拆掉图表来源图注。
-	articleCreditBlockCaptionRE = regexp.MustCompile(`^(?:(?:作者|撰文|撰稿|文|编辑|编审|责编|责任编辑|主编|总编辑|美编|出品|策划|监制|统筹|审校|校对|翻译|编译|采访|声明)\s*[：:｜|丨]\s*\S|(?:作者|撰文|撰稿|文|编辑|编审|责编|主编|出品)\s*[/／]\s*[^。！？!?，,；;]{1,24}$)`)
+	// 署名与声明行绝不当作图片说明：冒号/竖线认全部职务，斜杠只认明确作者/编辑词且无句末标点（兼容「撰文/赵辉，编辑/蔡建桢」合行）。
+	// 不含「来源/出处」和单独的「出品/…」，以免拆掉图表来源图注或误伤「出品/品控流程标准化」等标题。
+	articleCreditBlockCaptionRE = regexp.MustCompile(`^(?:(?:作者|撰文|撰稿|文|编辑|编审|责编|责任编辑|主编|总编辑|美编|出品|策划|监制|统筹|审校|校对|翻译|编译|采访|声明)\s*[：:｜|丨]\s*\S|(?:作者|撰文|撰稿|文|编辑|编审|责编|主编)\s*[/／]\s*[^。！？!?，,；;]{1,24}(?:[，,；;]\s*(?:作者|撰文|撰稿|文|编辑|编审|责编|主编|美编|翻译|编译|采访|统筹|审校)\s*[：:｜|丨/／]\s*[^。！？!?，,；;]{1,24})*$)`)
 	// 开头署名与出处元数据行：既不归图注，也不升章节标题。
-	prefaceMetadataLineRE = regexp.MustCompile(`^(?:(?:来源|出处|作者|撰文|撰稿|文|编辑|编审|责编|责任编辑|主编|总编辑|美编|出品|策划|监制|统筹|审校|校对|翻译|编译|采访)\s*[：:｜|丨]\s*\S|(?:来源|出处|作者|撰文|撰稿|文|编辑|编审|责编|主编|出品)\s*[/／]\s*[^。！？!?，,；;]{1,24}$)`)
+	prefaceMetadataLineRE = regexp.MustCompile(`^(?:(?:来源|出处|作者|撰文|撰稿|文|编辑|编审|责编|责任编辑|主编|总编辑|美编|出品|策划|监制|统筹|审校|校对|翻译|编译|采访)\s*[：:｜|丨]\s*\S|(?:作者|撰文|撰稿|文|编辑|编审|责编|主编)\s*[/／]\s*[^。！？!?，,；;]{1,24}(?:[，,；;]\s*(?:作者|撰文|撰稿|文|编辑|编审|责编|主编|美编|翻译|编译|采访|统筹|审校)\s*[：:｜|丨/／]\s*[^。！？!?，,；;]{1,24})*$)`)
+	// 斜线出品/来源行仅在紧邻后续明确作者/编辑署名行时（如「出品/联商专栏 → 撰文/林尚」）不当作图片说明。
+	slashSourceLineRE = regexp.MustCompile(`^(?:出品|来源|出处)\s*[/／]\s*[^。！？!?，,；;]{1,24}$`)
 )
+
+func isSlashSourceBeforeArticleCredit(observed []ObservedBlock, i int) bool {
+	if i < 0 || i >= len(observed) || !slashSourceLineRE.MatchString(trimCreditLead(observed[i].Text)) {
+		return false
+	}
+	next := nextMeaningfulIndex(observed, i)
+	return next >= 0 && observed[next].RawKind == "text" && blocksCaptionAssociationAsArticleCredit(observed[next].Text)
+}
 
 func isHeadCreditLine(text string) bool {
 	return headCreditLineRE.MatchString(trimCreditLead(text))

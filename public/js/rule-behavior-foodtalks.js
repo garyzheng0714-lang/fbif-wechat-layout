@@ -296,20 +296,31 @@ export function buildSiteFooterTipElem(title, opts = {}) {
   return { k: 'tip', synthetic: true, copyrightTip: true, title: behaviorTemplate(behavior, 'tip_title_default', SITE_TEMPLATE_DEFAULT.tip_title_default), rest_runs: runs };
 }
 
-// 从 elems 中提取转载来源机构名（用于提示声明 prefix）。扫描「来源：XX」整行段，
-// 去掉「（ID：xxx）」尾注保留纯机构名。在 stripWechatTrailer 切尾【之前】调用，
-// 因为来源行常紧邻被切掉的导流段。无匹配返回空串。
+// 从 elems 中提取转载来源机构名（用于提示声明 prefix）。与 api/publish_provenance.go 的 declaredSourceIn
+// 同口径：只扫头部前 12 个文本块与尾部 35% 区域（不扫正文中段，避免把「出处／某品牌官网」误当整篇来源），
+// 去掉「（ID：xxx）」尾注、外层引号和「，作者：…」等后续段，保留纯机构名。在 stripWechatTrailer 切尾【之前】调用。
 export function extractRepostSource(elems, behavior = {}) {
   if (!Array.isArray(elems)) return '';
   const sourceRe = behaviorRegex(behavior, 'repost_source_regex', SITE_PARAM_DEFAULT.repost_source_regex);
-  for (const e of elems) {
-    if (!e || e.k !== 'p') continue;
+  const tailFrom = Math.floor(elems.length * 0.65);
+  let textSeen = 0;
+  for (let i = 0; i < elems.length; i++) {
+    const e = elems[i];
+    if (!e || ['img', 'cap', 'video', 'table'].includes(e.k)) continue;
+    textSeen++;
+    if (textSeen > 12 && i < tailFrom) continue;
+    if (e.k !== 'p') continue;
     const text = runsToText(e.runs).trim();
-    const m = text.match(sourceRe) || barToColon(text).match(sourceRe); // 「来源｜X」同「来源：X」（红线 17）
+    if (!text || text.length > 80) continue;
+    const m = text.match(sourceRe) || barToColon(text).match(sourceRe); // 「来源｜X」「来源丨X」「出处／X」同「来源：X」（红线 17/40）
     if (!m) continue;
-    const name = m[1].replace(/[（(]\s*ID[：:].*$/i, '').trim();
+    let name = m[1].replace(/[（(]\s*ID[：:].*$/i, '').trim();
+    name = name.replace(/^[「」"“”《》]+|[「」"“”《》]+$/g, '');
+    const cut = name.search(/[，,。；;：]/);
+    if (cut >= 0) name = name.slice(0, cut);
+    name = name.trim();
     // 「来源：英敏特报告《跨界饮料 – 中国》」是数据出处，不是转载来源机构。
-    if (isDataCitationSource(name)) continue;
+    if (!name || isDataCitationSource(name)) continue;
     return name;
   }
   return '';
@@ -374,16 +385,7 @@ function isDataCitationSource(name) {
 // fallbackSource：正文里没有「来源：X」时用的来源（转载稿的公众号名）。
 export function buildAuthorLineFromSource(elems, behavior = {}, fallbackSource = '') {
   if (!Array.isArray(elems)) return '';
-  const sourceRe = behaviorRegex(behavior, 'repost_source_regex', SITE_PARAM_DEFAULT.repost_source_regex);
-  let source = '';
-  for (const e of elems) {
-    if (!e || e.k !== 'p') continue;
-    const m = cleanLineText(e).match(sourceRe) || barToColon(cleanLineText(e)).match(sourceRe);
-    if (m) {
-      source = m[1].replace(/[（(]\s*ID[：:].*$/i, '').trim();
-      break;
-    }
-  }
+  const source = extractRepostSource(elems, behavior);
   const bar = headBarAuthor(elems, creditLineTester(behavior));
   return openingAuthorLine(elems, source || String(fallbackSource || '').trim(), behavior, bar);
 }
@@ -436,12 +438,28 @@ function headBarAuthor(arr, isCredit) {
     if (!HEAD_AUTHOR_BAR_RE.test(text)) continue;
     let seg = '作者：' + text.replace(HEAD_AUTHOR_BAR_RE, '').replace(/[。\s]*$/, '');
     const used = [e];
+    // 紧挨在开头作者行前面的「出品/联商专栏」「出处／创新零售社」同属开头署名组，一并消费清理。
+    for (let j = i - 1, taken = 0; j >= 0 && taken < 2; j--) {
+      const prev = arr[j];
+      if (isEmptyP(prev)) continue;
+      if (!prev || prev.k !== 'p') break;
+      const prevLine = cleanLineText(prev);
+      if (prevLine.length <= 40 && HEAD_SOURCE_LINE_RE.test(prevLine)) {
+        used.push(prev);
+        taken++;
+        continue;
+      }
+      break;
+    }
     for (let j = i + 1; j < arr.length; j++) {
       const next = arr[j];
       if (isEmptyP(next)) continue;
       if (!next || next.k !== 'p') break;
       const line = cleanLineText(next);
-      if (line.length <= 40 && HEAD_SOURCE_LINE_RE.test(line)) continue;
+      if (line.length <= 40 && HEAD_SOURCE_LINE_RE.test(line)) {
+        used.push(next);
+        continue;
+      }
       const converted = barToColon(line);
       if (!CREDIT_LINE_RE.test(converted) || editorDialogue(converted)) break;
       const item = converted.replace(/[，,。.\s]*$/, '');
@@ -585,6 +603,7 @@ function firstNonEmptyPIndex(elems) {
 // 正文署名有时在封面图后，分隔符也可能是汉字“丨”。只处理署名区，保留编审等原职务。
 function normalizeRepostCredits(out, source, rules) {
   let seen = 0;
+  let seenBody = false;
   for (let i = 0; i < out.length; i++) {
     const e = out[i];
     if (!e || !['p', 'h'].includes(e.k) || e.tocEntry || isEmptyP(e)) continue;
@@ -600,12 +619,16 @@ function normalizeRepostCredits(out, source, rules) {
     if (hasLinkRun(e.runs)) continue;
     let text;
     if (/^(作者|撰稿|撰文|文)\s*[：:｜|丨/／]/.test(value) && rules.credit(value)) {
+      if (e.k === 'h' && seenBody && /^[^\s：:｜|丨/／]{1,6}\s*[/／]/.test(value)) continue;
       text = value.replace(/^(作者|撰稿|撰文|文)\s*[：:｜|丨/／]\s*/, (prefix, role) =>
         role === '作者' && /[：:]/.test(prefix) ? prefix : '作者｜');
       text = text.replace(/(?:\s+|[，,；;丨|｜]\s*)(编辑|编审|责编|主编|美编|翻译|编译|采访|统筹|审校)\s*([：:｜|丨/／])\s*/g,
         (_, role, mark) => '，' + role + (mark === ':' ? ':' : '：'));
     } else if (EDITOR_CREDIT_RE.test(value)) {
+      if (e.k === 'h' && seenBody && /^编辑\s*[/／]/.test(value)) continue;
       text = value.replace(/^编辑\s*[：:｜|丨/／]\s*/, '编辑：');
+    } else if (e.k === 'p' && !HEAD_SOURCE_LINE_RE.test(value)) {
+      seenBody = true;
     }
     if (text && (text !== raw || e.k === 'h')) out[i] = { k: 'p', runs: [{ type: 'txt', text }] };
   }
@@ -640,7 +663,7 @@ function tidyRepostTail(out, source, behavior, rules, consumed) {
       e.skipHeadingPromote = true;
     }
     if (i > HEAD_CREDIT_SCAN && !isNearTail(out, i)) continue;
-    const editor = EDITOR_CREDIT_RE.exec(text);
+    const editor = e.k === 'h' && /^编辑\s*[/／]/.test(text) ? null : EDITOR_CREDIT_RE.exec(text);
     if (!name && !editor) continue;
     const head = out.find(item => item.k === 'author');
     if (editor && head && !hasLinkRun(e.runs)) {
@@ -730,12 +753,25 @@ export function applyFoodTalksBehaviorWithReview(elems, config, opts) {
     : stripWechatTrailer(elems, trailerMarkers, tipSignatures, externalMarkers, refHeaderRe, rules);
 
   const isCreditLine = creditLineTester(behavior);
-  // 浅拷贝每个元素（runs 数组本身也新建），保证不原地修改输入
-  const out = trimmed.elems.map(e => ({
-    ...e,
-    ...(rules && e.k === 'h' && (rules.credit(elemText(e).trim()) || isCreditLine({ k: 'p', runs: e.runs })) ? { k: 'p' } : {}),
-    runs: Array.isArray(e.runs) ? e.runs.slice() : e.runs,
-  }));
+  // 浅拷贝每个元素（runs 数组本身也新建），保证不原地修改输入。
+  // 只有正文开始前的头部署名标题（如「文｜Nicole」「出品｜零售氪星球」）和文末非斜线署名标题才降级为 p，
+  // 防止正文中真实的斜线章节标题（如「出品/品控流程标准化」「编辑/审核流程优化」）被误降级或误删。
+  let seenBodyBeforeHeading = false;
+  const out = trimmed.elems.map((e, idx) => {
+    const text = elemText(e).trim();
+    const looksCredit = !!rules && (rules.credit(text) || isCreditLine({ k: 'p', runs: e.runs }));
+    const slashLead = /^[^\s：:｜|丨/／]{1,6}\s*[/／]/.test(text);
+    const downgradeHeading = e.k === 'h' && looksCredit &&
+      (!seenBodyBeforeHeading || (!slashLead && isNearTail(trimmed.elems, idx)));
+    if (e.k === 'p' && text && !looksCredit && !authorRe.test(text) && !HEAD_SOURCE_LINE_RE.test(text)) {
+      seenBodyBeforeHeading = true;
+    }
+    return {
+      ...e,
+      ...(downgradeHeading ? { k: 'p' } : {}),
+      runs: Array.isArray(e.runs) ? e.runs.slice() : e.runs,
+    };
+  });
 
   const headSource = openingDeclaresSource(out) ? '' : provenance.source;
   if (tidyRepost && opts.isRepost) normalizeRepostCredits(out, headSource, rules);

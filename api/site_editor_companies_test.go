@@ -358,6 +358,8 @@ func TestReprintCompanyAfterPrefillTimeoutOutsideTagVocab(t *testing.T) {
 		}{
 			{"multi", "连蒙牛海天都替山姆盒马低价代工了", "<p>蒙牛、海天、山姆、盒马都在变化。蒙牛与海天和山姆、盒马合作。</p>"},
 			{"vocab_plus_external", "娃哈哈与李锦记", "<p>娃哈哈和李锦记都在调整渠道。娃哈哈与李锦记各有侧重。</p>"},
+			{"vocab_plus_external_exact_pair", "娃哈哈与李锦记", "<p>娃哈哈与李锦记都在调整渠道。娃哈哈与李锦记各有侧重。</p>"},
+			{"vocab_plus_external_single_mention", "娃哈哈与李锦记", "<p>娃哈哈巢湖工厂。娃哈哈。李锦记也在关注。</p>"},
 			{"example", "以娃哈哈为例，看行业渠道变迁", "<p>以娃哈哈为例，娃哈哈的渠道模式代表了传统快消。</p>"},
 			{"commentary", "业内怎么看娃哈哈", "<p>娃哈哈巢湖工厂。娃哈哈。</p>"},
 		} {
@@ -385,6 +387,29 @@ func TestReprintCompanyAfterPrefillTimeoutOutsideTagVocab(t *testing.T) {
 					t.Errorf("%s 不应自动标为主体：%+v", tc.title, saved.CompanyOptions)
 				}
 			}
+		}
+		// 并列连接词另一侧不是公司库企业（「经销商」）时，唯一明确主角「娃哈哈」仍应预选。
+		env := newReprintTestEnv(t)
+		p := env.pipeline
+		p.foodTalks = func() (foodTalksAPI, error) { return stub, nil }
+		p.enrich = func(context.Context, publishJob) (publishEnrichment, error) {
+			return publishEnrichment{}, errAIStalled
+		}
+		job, _, err := env.store.createSeeded("site:"+testPublishSourceURL, testPublishSourceURL, func(j *publishJob) {
+			j.Flow, j.Stage = publishFlowAutoReprint, publishStageEnriching
+			j.Title = "娃哈哈与经销商和解"
+			j.ContentHTML = "<p>娃哈哈调整渠道。娃哈哈与经销商达成新协议。</p>"
+			j.SourceName = "食品内参"
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.stageEnrich(t.Context(), job); err != nil {
+			t.Fatal(err)
+		}
+		saved := mustJob(t, env, job.ID)
+		if len(saved.CompanyOptions) != 1 || saved.CompanyOptions[0].ID != 113 || !saved.CompanyOptions[0].Primary {
+			t.Fatalf("非企业并列词不应误拦唯一主角娃哈哈：%+v", saved.CompanyOptions)
 		}
 	})
 
