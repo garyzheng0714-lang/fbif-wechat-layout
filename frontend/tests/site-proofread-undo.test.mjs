@@ -143,7 +143,7 @@ function editor(html, fixes, blocks = [{ html }], extract = el => [{ html: el.in
     reprint: { can_edit: true, content_html: html, blocks, article_check: { status: 'done', fixes } },
     publishJobId: 17, hasArticle: true, channel: 'ft', state: {},
     useState, useRef: current => useState({ current })[0], useMemo: fn => fn(), useCallback: fn => fn, useEffect: fn => fn(),
-    ctl: { setExternalArticleSource: fn => { provider = fn }, currentArticleUrl: () => '' },
+    ctl: { fixHtmlLines, setExternalArticleSource: fn => { provider = fn }, currentArticleUrl: () => '' },
     extractBlocksFromSiteContent: extract,
     flushInlineEdit() {}, scrubTransientMarksAfterUndo() {},
     toast: (text, type) => { if (type === 'warning') warnings.push(text) },
@@ -498,4 +498,72 @@ test('撤完校对仍有未登记的续写时交接当前正文', () => {
   e.root.appendChild(document.createTextNode('续写'))
   e.draw().checkActions.undo(0)
   assertCurrentBlocks(e, '甲乙续写', 0)
+})
+
+for (const suffix of ['', '<p>产品价格过高影响销量</p>']) {
+  test('单撤后再次校对跨过保留的词尾，只修改证据段内的差异 ' + suffix, () => {
+    const html = '<p>原料价格过高拉升成本</p>' + suffix
+    const e = editor(html, [
+      { wrong: '原料价格', correct: '原材料价格', evidence: '原料价格过高' },
+      { wrong: '过', correct: '偏', evidence: '价格过高拉升成本' },
+      { wrong: '价格过高', correct: '价格较高', evidence: '价格过高拉升成本' },
+    ])
+    const { checkActions } = e.draw()
+    checkActions.fix(0)
+    checkActions.fix(1)
+    checkActions.undo(1)
+    checkActions.fix(2)
+    assert.deepEqual(e.snapshot(), ['<p>原材料价格较高拉升成本</p>' + suffix, 2, [true, false, true]])
+    checkActions.undo(0)
+    assert.deepEqual(e.snapshot(), ['<p>原料价格较高拉升成本</p>' + suffix, 1, [false, false, true]])
+    checkActions.undo(2)
+    assert.deepEqual(e.snapshot(), [html, 0, [false, false, false]])
+  })
+}
+
+test('不同段落的同词扩写按证据分别命中，不能再次扩写刚插入的文字', () => {
+  const html = '<p>甲配料</p><p>乙配料</p>'
+  for (const evidence of [['甲配料', '乙配料'], ['乙配料', '甲配料']]) {
+    const e = editor(html, evidence.map(text => ({ wrong: '配料', correct: '配料表', evidence: text })))
+    e.draw().checkActions.fixAll()
+    assertCurrentBlocks(e, '<p>甲配料表</p><p>乙配料表</p>', 2)
+    e.draw().checkActions.undo(0)
+    e.draw().checkActions.undo(1)
+    assert.deepEqual(e.snapshot(), [html, 0, [false, false]])
+  }
+})
+
+test('证据段有交叠且改动无法落在单个原文片段时，不能改到别段', () => {
+  const e = editor('<p>甲乙同段</p><p>丙乙另段</p>', [
+    { wrong: '甲', correct: '丙' },
+    { wrong: '丙乙', correct: '丁', evidence: '丙乙同段' },
+  ])
+  e.draw().checkActions.fixAll()
+  assert.deepEqual(e.snapshot(), ['<p>丙乙同段</p><p>丙乙另段</p>', 1, [true, false]])
+})
+
+for (const [html, rows, expected] of [
+  ['<p>100g</p>', [['100', '1000', '100g'], ['g', '克', '100g']], '<p>1000克</p>'],
+  ['<p>“营养”</p>', [['“营养”', '“健康”']], '<p>“健康”</p>'],
+  ['<p>北\n京</p>', [['北\n京', '北京']], '<p>北京</p>'],
+  ['<p>CAFE\u0301</p><p>Cafe</p>', [['Cafe', '咖啡']], '<p>CAFE\u0301</p><p>咖啡</p>'],
+]) {
+  test('用转稿引擎核对正文，避免相邻插入和归一化偏移 ' + JSON.stringify(html), () => {
+    const e = editor(html, rows.map(([wrong, correct, evidence]) => ({ wrong, correct, evidence })))
+    e.draw().checkActions.fixAll()
+    assert.equal(e.root.innerHTML, expected)
+    const { input } = e.provide().buildInput()
+    assert.deepEqual(fixHtmlLines([input.payload.blocks[0].html], input.textFixes).lines, [expected])
+  })
+}
+
+test('单撤时发现的续写在下一次校对与全局撤销后仍须交接', () => {
+  const e = editor('<p>甲乙</p>', pair)
+  e.draw().checkActions.fix(0)
+  e.root.appendChild(document.createTextNode('续写'))
+  e.draw().checkActions.undo(0)
+  assertCurrentBlocks(e, '<p>甲乙</p>续写', 0)
+  e.draw().checkActions.fix(1)
+  assert.ok(e.draw().undoInlineEdit())
+  assertCurrentBlocks(e, '<p>甲乙</p>续写', 0)
 })

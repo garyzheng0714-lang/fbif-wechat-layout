@@ -256,6 +256,7 @@ export interface TitleOverlay {
 
 export interface EditorKernel {
   // editor-session.js
+  fixHtmlLines(lines: string[], fixes: Pick<CheckFix, 'wrong' | 'correct' | 'evidence'>[]): { lines: string[]; applied: boolean[] }
   initApp(template: Template, host: EngineHost): EngineApi
   initialChromeState(): ChromeState
   // engine-config.js

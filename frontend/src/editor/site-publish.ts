@@ -243,6 +243,7 @@ export interface ManualPublishedInfo {
 interface ReprintUndo {
   wrong: string
   correct: string
+  restore: string
   fragments: WeakSet<Node>
   parent: WeakSet<Node>
   inserted: WeakMap<Node, Node>[]
@@ -254,6 +255,7 @@ interface UndoSnapshot {
   html: string
   kind: 'text' | 'delete' | 'proofread'
   fixesBefore?: AppliedFixes
+  inlineBefore?: boolean
 }
 
 const SUPERSCRIPT_MAP: Record<string, string> = {
@@ -428,41 +430,86 @@ function replaceTextInContent(
   wrong: string,
   correct: string,
   done: AppliedFixes = {},
+  evidence = '',
 ): ReprintUndo | false {
   if (!wrong) return false
-  const walker = document.createTreeWalker(contentEl, NodeFilter.SHOW_TEXT)
+  const hit = locateReprintEdit(contentEl, wrong, correct, evidence, done)
+  if (!hit) return false
+  const { node, index, restore, replacement } = hit
+  const parent = node.parentNode
+  if (!parent) return false
+  const val = node.nodeValue || ''
+  const before = val.slice(0, index)
+  const after = val.slice(index + restore.length)
+  const frag = document.createDocumentFragment()
+  // 同一段原文可能被连续拆分。只登记未改动的片段，校对结果与删除占位都不加入。
+  const source = node
+  const fragments = Object.values(done).find(item => item.fragments.has(source))?.fragments ?? new WeakSet<Node>()
+  if (before) fragments.add(frag.appendChild(document.createTextNode(before)))
+  const holder = document.createElement('span')
+  holder.innerHTML = replacementToHtml(replacement)
+  const inserted = Array.from(holder.childNodes)
+  // 空替换也保留可定位的文本节点，不向稿件 HTML 写入定位标记。
+  if (!inserted.length) inserted.push(document.createTextNode(''))
+  for (const child of inserted) frag.appendChild(child)
+  if (after) fragments.add(frag.appendChild(document.createTextNode(after)))
+  parent.replaceChild(frag, node)
+  return {
+    wrong,
+    correct,
+    restore,
+    fragments,
+    parent: new WeakSet<Node>([parent]),
+    inserted: inserted.map(child => new WeakMap<Node, Node>([[child, child.cloneNode(true)]])),
+  }
+}
+
+// 只连接同级的连续文本，不跨标签或另一处删除留下的空节点。
+function locateReprintEdit(root: Node, wrong: string, correct: string, evidence: string, done: AppliedFixes) {
+  const runs: { nodes: Text[]; text: string }[] = []
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   let node: Text | null
   while ((node = walker.nextNode() as Text | null)) {
-    const val = node.nodeValue || ''
-    const idx = val.indexOf(wrong)
-    if (idx >= 0) {
-      const parent = node.parentNode
-      if (!parent) continue
-      const before = val.slice(0, idx)
-      const after = val.slice(idx + wrong.length)
-      const frag = document.createDocumentFragment()
-      // 同一段原文可能被连续拆分。只登记未改动的片段，校对结果与删除占位都不加入。
-      const source = node
-      const fragments = Object.values(done).find(item => item.fragments.has(source))?.fragments ?? new WeakSet<Node>()
-      if (before) fragments.add(frag.appendChild(document.createTextNode(before)))
-      const holder = document.createElement('span')
-      holder.innerHTML = replacementToHtml(correct)
-      const inserted = Array.from(holder.childNodes)
-      // 空替换也保留可定位的文本节点，不向稿件 HTML 写入定位标记。
-      if (!inserted.length) inserted.push(document.createTextNode(''))
-      for (const child of inserted) frag.appendChild(child)
-      if (after) fragments.add(frag.appendChild(document.createTextNode(after)))
-      parent.replaceChild(frag, node)
-      return {
-        wrong,
-        correct,
-        fragments,
-        parent: new WeakSet<Node>([parent]),
-        inserted: inserted.map(child => new WeakMap<Node, Node>([[child, child.cloneNode(true)]])),
-      }
+    if (!node.nodeValue) continue
+    const last = runs.at(-1)
+    if (last && last.nodes.at(-1)?.nextSibling === node) {
+      last.nodes.push(node)
+      last.text += node.nodeValue
+    } else runs.push({ nodes: [node], text: node.nodeValue })
+  }
+
+  // 先锁定证据中的位置。原句已变化时，只能回退到唯一的候选。
+  const offset = evidence.indexOf(wrong)
+  const matches = (needle: string) => runs.flatMap(run => {
+    const start = run.text.indexOf(needle)
+    return start < 0 ? [] : [{ run, start }]
+  })
+  const contexts = offset >= 0 ? matches(evidence) : []
+  const hits = contexts.length ? contexts : matches(wrong)
+  const hit = hits[0]
+  if (!hit) return null
+  if (evidence && (hits.length !== 1 || hit.run.text.includes(contexts.length ? evidence : wrong, hit.start + 1))) return null
+
+  // 校对可能只保留前一改动的词尾。只动一个节点，不能破坏别处的撤销锚点。
+  const start = hit.start + (contexts.length ? offset : 0)
+  const end = start + wrong.length
+  let pos = 0
+  for (const part of hit.run.nodes) {
+    const base = pos
+    pos += (part.nodeValue || '').length
+    if (pos <= start || base >= end) continue
+    const from = Math.max(0, base - start)
+    const to = Math.min(wrong.length, pos - start)
+    const left = wrong.slice(0, from)
+    const right = wrong.slice(to)
+    if (left.length + right.length > correct.length || !correct.startsWith(left) || !correct.endsWith(right)) continue
+    if ((from || right) && Object.values(done).some(record => record.inserted.some(anchor => anchor.has(part)))) continue
+    return {
+      node: part, index: Math.max(0, start - base),
+      restore: wrong.slice(from, to), replacement: correct.slice(from, correct.length - right.length),
     }
   }
-  return false
+  return null
 }
 
 // 只认实际插入的节点，不能按相同文字猜位置。弱键避免历史记录保留已脱离的正文树。
@@ -480,14 +527,14 @@ function undoTextInContent(root: HTMLElement, record: ReprintUndo): boolean {
     matched.push(node)
     node = node.nextSibling
   }
-  const restored = document.createTextNode(record.wrong)
+  const restored = document.createTextNode(record.restore)
   parent.replaceChild(restored, matched[0])
   for (const child of matched.slice(1)) parent.removeChild(child)
   // 避免 normalize 整段破坏其他记录依赖的节点。后续长词仍能在原节点内命中。
   const left = restored.previousSibling
   const right = restored.nextSibling
   if (left && record.fragments.has(left)) {
-    restored.nodeValue = (left.nodeValue || '') + record.wrong
+    restored.nodeValue = (left.nodeValue || '') + record.restore
     parent.removeChild(left)
   }
   if (right && record.fragments.has(right)) {
@@ -503,6 +550,7 @@ function canReplayReprintFixes(
   original: string | null,
   current: HTMLElement | null,
   fixes: ServerArticleCheck['fixes'],
+  replay: EditorController['fixHtmlLines'],
 ): boolean {
   if (!fixes.length) return true
   if (!original || !current) return false
@@ -534,6 +582,11 @@ function canReplayReprintFixes(
     if (!replaceTextInContent(body, wrong, correct)) return false
     body.normalize()
   }
+  if (preview.innerHTML !== current.innerHTML) return false
+  // 引擎会忽略引号、裁去相同词头并按原始偏移批量替换。即使全部标记成功，正文也可能不同。
+  const result = replay?.([original], fixes)
+  if (!result || !result.applied.every(Boolean)) return false
+  preview.innerHTML = result.lines[0].replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+|[₀-₉]+/gu, replacementToHtml)
   return preview.innerHTML === current.innerHTML
 }
 
@@ -1213,7 +1266,10 @@ export function useSitePublish({
     // 首次编辑前的正文独立于 30 步历史，校对被挤出后仍可核对原稿。
     if (publishJobId !== null) reprintSourceHtmlRef.current ??= html
     const step: UndoSnapshot = { html, kind }
-    if (kind === 'proofread') step.fixesBefore = prev.reprintFixesDone
+    if (kind === 'proofread') {
+      step.fixesBefore = prev.reprintFixesDone
+      step.inlineBefore = hasInlineDomEditRef.current
+    }
     const stack = [...prev.undoStack, step]
     if (stack.length > 30) {
       const evicted = stack.shift()
@@ -1244,6 +1300,7 @@ export function useSitePublish({
     ctl?.syncFailedImageMarks?.()
     const nextStack = prev.undoStack.slice(0, -1)
     const stillEdited =
+      last.inlineBefore ||
       restoredBodyEditedRef.current ||
       evictedInlineEditRef.current ||
       nextStack.some(item => item.kind === 'text' || item.kind === 'delete')
@@ -1347,7 +1404,7 @@ export function useSitePublish({
         const done = historyRef.current.reprintFixesDone
         if (!f || done[index] || !contentRef.current) return
         const prevHtml = contentRef.current.innerHTML
-        const replaced = replaceTextInContent(contentRef.current, f.wrong, f.correct, done)
+        const replaced = replaceTextInContent(contentRef.current, f.wrong, f.correct, done, f.evidence)
         if (!replaced) {
           toast('正文中未找到该处原文，可能已被修改', 'warning')
           return
@@ -1363,7 +1420,7 @@ export function useSitePublish({
         const next = { ...done }
         reprintCheckState.fixes.forEach((f, idx) => {
           if (done[idx] || !contentRef.current) return
-          const replaced = replaceTextInContent(contentRef.current, f.wrong, f.correct, next)
+          const replaced = replaceTextInContent(contentRef.current, f.wrong, f.correct, next, f.evidence)
           if (replaced) {
             changed++
             next[idx] = replaced
@@ -1733,7 +1790,7 @@ export function useSitePublish({
             const canUseRawBlocks =
               !editedNow && Array.isArray(job.blocks) && job.blocks.length > 0 &&
               fixes.length === Object.keys(done).length &&
-              canReplayReprintFixes(job.content_html ?? reprintSourceHtmlRef.current, contentEl, fixes)
+              canReplayReprintFixes(job.content_html ?? reprintSourceHtmlRef.current, contentEl, fixes, ctl.fixHtmlLines)
             if (!canUseRawBlocks && !contentEl) return null
             const blocks = canUseRawBlocks ? job.blocks!.slice() : extractBlocksFromSiteContent(contentEl)
             if (!blocks.length) return null
