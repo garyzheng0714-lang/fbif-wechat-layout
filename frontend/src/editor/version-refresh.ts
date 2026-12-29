@@ -52,7 +52,7 @@ export function createVersionRefreshController({
   hasUnsavedWork: () => boolean
   onUpdate: (refreshNow: () => void) => void
   /** 同步保存。显式返回 false 或抛错表示失败，兼容原来无返回值的回调。 */
-  persistDraft?: () => boolean | void
+  persistDraft?: () => unknown
   onDraftError?: () => void
   reload?: () => void
   win?: Listen
