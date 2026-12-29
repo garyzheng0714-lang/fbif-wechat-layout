@@ -1115,3 +1115,47 @@ for (const action of ['fix', 'fixAll']) {
     }
   })
 }
+
+for (const action of ['fix', 'fixAll']) {
+  for (const [text, a, b, both] of [
+    ['每瓶12.5克', ['12', '32', '每瓶12.5'], ['2.', '2', '12.5克']],
+    ['每瓶1.23克', ['23', '24', '每瓶1.23'], ['.2', '2', '1.23克']],
+    ['每瓶12.5克', ['12', '32'], ['2.5', '25', '12.5克']],
+    ['每瓶1.23克', ['23', '24'], ['1.2', '12', '1.23克']],
+    ['每瓶１２．５克', ['瓶１２', '瓶３２'], ['２．', '２']],
+    ['每瓶１．２３克', ['２３克', '２４克'], ['．２', '２']],
+    ['每瓶12.5克', ['瓶', '瓶3'], ['2.', '2']],
+    ['每瓶1.23克', ['克', '4克'], ['.2', '2']],
+    ['每瓶12.5克', ['瓶1', '瓶'], ['.', '']],
+    ['每瓶1.23克', ['23克', '2克'], ['.2', '2']],
+    ['维生素B（12） 100毫克', ['维生素B（12）', '维生素B12'], ['100毫克', '120毫克'], '维生素B12 120毫克'],
+    ['型号A\u30002.5克', ['型号A', '型号A3'], ['2.5克', '3.5克'], '型号A3\u30003.5克'],
+    ['型号A\u00a0100克', ['型号A\u00a01', '型号A3\u00a01'], ['100克', '120克'], '型号A3\u00a0120克'],
+  ]) {
+    const rule = both ? '原有空白分隔的标签与重量可分别修改' : '改数字和删小数点时，同一数值只改一次'
+    test(rule + ' ' + a[0] + ' / ' + b[0] + ' ' + action, () => {
+      const html = '<p>' + text + '。</p>'
+      for (const pair of [[a, b], [b, a]]) {
+        const fixes = pair.map(([wrong, correct, evidence = wrong]) => ({ wrong, correct, evidence }))
+        const single = fixes.map(f => html.replace(f.wrong, f.correct))
+        const want = both ? ['<p>' + both + '。</p>', 2, [true, true]] : [single[0], 1, [true, false]]
+        const e = editor(html, fixes)
+        applyPair(e, action)
+        assert.deepEqual(e.snapshot(), want)
+        assert.equal(e.root.innerHTML, want[0])
+        const { input } = e.provide().buildInput()
+        assert.deepEqual(fixHtmlLines([input.payload.blocks[0].html], input.textFixes).lines, [want[0]])
+        e.draw().checkActions.fix(1)
+        assert.equal(e.draw().undoStack.length, both && action === 'fix' ? 2 : 1)
+        e.draw().checkActions.undo(0)
+        if (!both) {
+          assert.deepEqual(e.snapshot(), [html, 0, [false, false]])
+          e.draw().checkActions.fix(1)
+        }
+        assert.deepEqual(e.snapshot(), [single[1], 1, [false, true]])
+        e.draw().checkActions.undo(1)
+        assert.deepEqual(e.snapshot(), [html, 0, [false, false]])
+      }
+    })
+  }
+}

@@ -511,23 +511,29 @@ function compactReprintText(text: string) {
   return text.replace(/\s/g, '').normalize('NFKC').toLowerCase()
 }
 
-// 两处改法可能各改同一数值的一端，整词长度和补字位置都不能代表数值是否变化。
-function bothChangeReprintNumber(left: ReprintMatch, right: ReprintMatch, gap: string) {
-  if (/[^\d０-９.．\s]|[\r\n\u2028\u2029]/.test(gap)) return false
-  const edge = ({ matched, correct }: ReprintMatch, pattern: RegExp) => {
-    const part = (s: string) => s.normalize('NFKC').match(pattern)?.[1] ?? ''
-    const original = part(matched)
-    // 新补的数字可能带空格，但不能把原文里分开的两个数拼成一个。
-    const after = part(compactReprintText(matched)) === original ? compactReprintText(correct) : correct
-    return { original, changed: part(after) !== original }
+// 只折叠全角数字和小数点，保留原文偏移。去掉命中词两端未变的部分，找出实际改动区间。
+function changesReprintNumber(text: string, { start, matched, correct }: ReprintMatch) {
+  const fold = (s: string) => s.replace(/[０-９．]/g, c => c.normalize('NFKC'))
+  const before = fold(matched), after = fold(correct)
+  if (before === after) return () => false
+  let prefix = 0, beforeEnd = before.length, afterEnd = after.length
+  while (prefix < beforeEnd && before[prefix] === after[prefix]) prefix++
+  while (beforeEnd > prefix && afterEnd > prefix && before[beforeEnd - 1] === after[afterEnd - 1]) {
+    beforeEnd--
+    afterEnd--
   }
-  const tail = edge(left, /(?:^|\D)(\d+(?:\.\d*)?)$/)
-  const head = edge(right, /^(\d*(?:\.\d+)?)/)
-  if (!tail.changed || !head.changed) return false
-  const overlap = Math.max(0, left.start + left.matched.length - right.start)
-  if (overlap > tail.original.length || overlap > head.original.length) return false
-  const number = tail.original + gap.normalize('NFKC') + head.original.slice(overlap)
-  return /^\d+(?:\.\d+)?$/.test(number.trim())
+
+  const from = start + prefix, to = start + beforeEnd
+  // 补入的数字可以带空格，原有空白仍分隔数值。删掉分隔符时也要看是否接上了数字或小数。
+  const added = after.slice(prefix, afterEnd).replace(/\s/g, '')
+  const left = text.slice(Math.max(0, from - 2), from) + added
+  const right = added + text.slice(to, to + 2)
+  return (value: RegExpExecArray) => {
+    const begin = value.index, end = begin + value[0].length
+    if (to === begin) return /[\d０-９][.．]?$/.test(left)
+    if (from === end) return /^[.．]?[\d０-９]/.test(right)
+    return from < end && to > begin
+  }
 }
 
 function canShareReprintEdge(
@@ -683,6 +689,9 @@ function locateReprintEdit(
   if (matched === correct) return null
   const runIndex = runs.indexOf(run)
   const next = { start, matched, correct }
+  // 从还原后的整段原文取数值，命中片段可能只含小数点的一侧。
+  const numbers = Array.from(run.text.matchAll(/[\d０-９]+(?:[.．][\d０-９]+)?/g))
+    .filter(changesReprintNumber(run.text, next))
   for (const part of run.spans) {
     const old = part.locked
     if (!old) continue
@@ -691,7 +700,7 @@ function locateReprintEdit(
     const [left, right] = at <= start ? [prev, next] : [next, prev]
     const boundary = left.start + left.matched.length
     const gap = run.text.slice(boundary, right.start)
-    if (bothChangeReprintNumber(left, right, gap)) return null
+    if (numbers.length && numbers.some(changesReprintNumber(run.text, prev))) return null
     if (/[\S\r\n\u2028\u2029]/.test(gap)) continue
     if (at < 0 || !run.text.startsWith(old.matched, at) || !canShareReprintEdge(left, right, locate)) return null
   }
