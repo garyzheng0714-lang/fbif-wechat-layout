@@ -95,9 +95,9 @@ test('内表首尾都隔开，拼出的证据不抢单格或正文命中', () =>
   }
 });
 
-test('td-unit 和 th-unit 在同一格内不断行，仍改第一处完整证据', () => {
+test('自定义元素在同一格内不断行，仍改第一处完整证据', () => {
   const fix = { wrong: '23', correct: '98', evidence: '8231' };
-  for (const name of ['td-unit', 'th-unit']) {
+  for (const name of ['td-unit', 'th-unit', 'br-unit', 'BR-unit']) {
     const row = '<table><tr><td>8<' + name + '>&#50;</' + name + '>31</td><td>8231</td></tr></table>';
     assert.deepEqual(fixHtmlLines([row], [fix]), {
       lines: [row.replace('&#50;', '98').replace('>31<', '>1<')], applied: [true]
@@ -125,3 +125,13 @@ for (const [name, lines] of [
     assert.equal(articleText(lines), '8\n231\n82\n31');
   });
 }
+
+test('只有真正的换行标签才隔开同一格内的两行文字', () => {
+  for (const br of ['<br>', '<BR/>', '<br class="break">', '<br\n/>']) {
+    const row = '<table><tr><td>82' + br + '31</td><td>8231</td></tr></table>';
+    assert.equal(articleText([row]), '82\n31\n8231');
+    assert.deepEqual(fixHtmlLines([row], [{ wrong: '23', correct: '98', evidence: '8231' }]), {
+      lines: [row.replace('>8231<', '>8981<')], applied: [true]
+    });
+  }
+});
