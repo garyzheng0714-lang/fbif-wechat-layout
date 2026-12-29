@@ -2,11 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyFoodTalksBehavior,
+  applyFoodTalksBehaviorWithReview,
   buildSiteFooterTipElem,
   extractRepostSource,
   buildAuthorLineFromSource,
   pickSiteTipSourceUrl,
 } from '../public/js/rule-behavior-foodtalks.js';
+import { decideSiteHeadings } from '../public/js/heading-detect.js';
 import { ASSET_LIBRARY_DEFAULT, SITE_BOTTOM_BLOCKS_DEFAULT } from '../public/js/footer-segments-defaults.js';
 import { renderBottomBlocksHtml } from '../public/js/blocks/block-render.js';
 import { siteBlockRenderers } from '../public/js/templates/site-blocks.js';
@@ -1185,4 +1187,62 @@ test('来源号开头品牌动图横幅：转载稿自动过滤，静态封面/1
     const out = applyFoodTalksBehavior(elems, DEFAULT_CONFIG, opts);
     assert.equal(out.filter(e => e.k === 'img').length, 1, `${label} 不应被误删`);
   }
+});
+
+test('转载稿斜线出品/撰文/编辑提取到开头署名并清理正文（联商网/新零售）', () => {
+  const elems = [
+    img('https://mmbiz.qpic.cn/sz_mmbiz_jpg/hero/640?wx_fmt=jpeg'),
+    cap('规模的神话还在继续，但规模的红利正在退潮。'),
+    cap('全文约13000字，阅读需约20分钟'),
+    p('出品/联商专栏'),
+    p('撰文/赵辉'),
+    p('编辑/蔡建桢'),
+    p('2026年走到尾声，零食零售这一年的故事可以用一句话概括。'),
+  ];
+  const { elems: out, articleMeta } = applyFoodTalksBehaviorWithReview(elems, DEFAULT_CONFIG, {
+    isRepost: true,
+    sourceName: '联商网',
+  });
+  assert.equal(out[0]?.k, 'author');
+  assert.equal(out[0]?.text, '本文为联商网原创，作者：赵辉，编辑：蔡建桢，转载请联系出处。');
+  assert.equal(articleMeta?.author, '赵辉');
+  const bodyTexts = out.slice(1).map(textOf);
+  assert.ok(!bodyTexts.some(t => /出品\/联商专栏|撰文\/赵辉|编辑\/蔡建桢/.test(t)), `开头署名不应残留在正文: ${JSON.stringify(bodyTexts)}`);
+});
+
+test('转载稿「文｜作者 NBSP 编辑｜编辑」拆分署名且加粗「图片来源｜」不升 h2（中国企业家杂志）', () => {
+  const elems = [
+    img('https://mmbiz.qpic.cn/sz_mmbiz_png/hero/640?wx_fmt=png'),
+    { k: 'p', runs: [{ type: 'txt', text: '文｜秦胜南\u00a0编辑｜唐峥', bold: true }] },
+    { k: 'p', runs: [{ type: 'txt', text: '图片来源｜企业供图', bold: true }] },
+    p('12月26日，2027年贵州茅台酒全国渠道商会举行。'),
+  ];
+  const { elems: out, articleMeta } = applyFoodTalksBehaviorWithReview(elems, DEFAULT_CONFIG, {
+    isRepost: true,
+    sourceName: '中国企业家杂志',
+  });
+  assert.equal(out[0]?.k, 'author');
+  assert.equal(out[0]?.text, '本文为中国企业家杂志原创，作者：秦胜南，编辑：唐峥，转载请联系出处。');
+  assert.equal(articleMeta?.author, '秦胜南');
+  const headed = decideSiteHeadings(out, { arabicAsSubheading: true });
+  const hTexts = headed.filter(e => e.k === 'h').map(textOf);
+  assert.ok(!hTexts.includes('图片来源｜企业供图'), `加粗图片来源不应升为 h2: ${JSON.stringify(hTexts)}`);
+});
+
+test('转载稿横幅后被抓成标题的「出品｜」「来源｜」署名不渲染成 h2（零售氪星球/食品板）', () => {
+  const elems = [
+    img('https://mmbiz.qpic.cn/mmbiz_jpg/banner/640?wx_fmt=jpeg'),
+    h(2, '文｜Nicole'),
+    h(2, '出品｜零售氪星球'),
+    p('回到一个15年没开新店的城市，沃尔玛一出手是六店连开。'),
+  ];
+  const { elems: out, articleMeta } = applyFoodTalksBehaviorWithReview(elems, DEFAULT_CONFIG, {
+    isRepost: true,
+    sourceName: '零售氪星球',
+  });
+  assert.equal(out[0]?.k, 'author');
+  assert.equal(out[0]?.text, '本文为零售氪星球原创，作者：Nicole，转载请联系出处。');
+  assert.equal(articleMeta?.author, 'Nicole');
+  assert.ok(!out.some(e => e.k === 'h' && /出品｜零售氪星球/.test(textOf(e))), '出品行不应保留为 h2');
+  assert.ok(!out.slice(1).some(e => /出品｜零售氪星球/.test(textOf(e))), '出品行不应残留在正文');
 });

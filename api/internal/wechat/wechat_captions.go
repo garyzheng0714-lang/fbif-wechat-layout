@@ -420,7 +420,7 @@ func placeHeadImageCredit(decisions []RoleDecision, observed []ObservedBlock) []
 }
 
 // headImageCreditLabel 题图来源的开头；外发缩写图注时也靠它认出来源、原样保留（publish_external_captions.go）。
-const headImageCreditLabel = `(?:题图|头图|封面图)\s*[：:｜|/]`
+const headImageCreditLabel = `(?:题图|头图|封面图)\s*[：:｜|丨/／]`
 
 var headImageCreditRE = regexp.MustCompile(`^` + headImageCreditLabel + `\s*\S`)
 
@@ -435,7 +435,11 @@ const headCreditScanBlocks = 5
 var (
 	headCreditLineRE = regexp.MustCompile(tailCreditRegexDefault)
 	// 题图行后面一起挪的图片来源要带冒号竖线（「图片来源：品牌档案馆」），「图片来源是否合法…」这类正文不算。
-	imageSourceCreditRE = regexp.MustCompile(`^(?:图片来源|图源)\s*[：:｜|/]`)
+	imageSourceCreditRE = regexp.MustCompile(`^(?:图片来源|图源)\s*[：:｜|丨/／]`)
+	// 署名与声明行绝不当作图片说明，统一认全角/半角冒号、竖线、汉字丨和斜杠；不含「来源/出处」以免拆掉图表来源图注。
+	articleCreditBlockCaptionRE = regexp.MustCompile(`^(?:作者|撰文|撰稿|文|编辑|编审|责编|责任编辑|主编|总编辑|美编|出品|策划|监制|统筹|审校|校对|翻译|编译|采访|声明)\s*[：:｜|丨/／]\s*\S`)
+	// 开头署名与出处元数据行：既不归图注，也不升章节标题。
+	prefaceMetadataLineRE = regexp.MustCompile(`^(?:来源|出处|作者|撰文|撰稿|文|编辑|编审|责编|责任编辑|主编|总编辑|美编|出品|策划|监制|统筹|审校|校对|翻译|编译|采访)\s*[：:｜|丨/／]\s*\S`)
 )
 
 func isHeadCreditLine(text string) bool {
@@ -468,14 +472,7 @@ func inHeadCreditGroup(observed []ObservedBlock, bindings map[int]CaptionBinding
 }
 
 func blocksCaptionAssociationAsArticleCredit(text string) bool {
-	t := trimCreditLead(text)
-	for _, prefix := range []string{"作者", "撰文", "文", "编辑", "出品", "声明"} {
-		if strings.HasPrefix(t, prefix+"：") || strings.HasPrefix(t, prefix+":") ||
-			strings.HasPrefix(t, prefix+" |") || strings.HasPrefix(t, prefix+"｜") {
-			return true
-		}
-	}
-	return false
+	return articleCreditBlockCaptionRE.MatchString(trimCreditLead(text))
 }
 
 type captionGroupKey struct {
@@ -546,17 +543,7 @@ func captionTextCharLimit(obs ObservedBlock, opts articleBlockOptions) int {
 }
 
 func isPrefaceMetadataLine(text string) bool {
-	t := trimCreditLead(text)
-	if t == "" {
-		return false
-	}
-	prefixes := []string{"作者", "撰文", "文", "来源", "编辑", "出品"}
-	for _, p := range prefixes {
-		if strings.HasPrefix(t, p+"：") || strings.HasPrefix(t, p+":") || strings.HasPrefix(t, p+" |") || strings.HasPrefix(t, p+"｜") {
-			return true
-		}
-	}
-	return false
+	return prefaceMetadataLineRE.MatchString(trimCreditLead(text))
 }
 
 func isImageSourceLine(text string) bool {

@@ -265,8 +265,8 @@ func normalizeRuleStoreDocument(doc ruleStoreDocumentV2) ruleStoreDocumentV2 {
 			// 只有上一版仍在生效的内置规则才原样迁移运营定制。更旧的内置规则
 			// 早已被旧服务在内存中替换，不能让磁盘上的旧开关、图宽和识别规则复活。
 			switch {
-			case id == foodTalksSiteDefaultRulePresetID && def.BuiltinVersion == 24 && existing.BuiltinVersion >= 22,
-				id == foodTalksSeriesSiteDefaultRulePresetID && def.BuiltinVersion == 17 && existing.BuiltinVersion == 16,
+			case id == foodTalksSiteDefaultRulePresetID && def.BuiltinVersion == 25 && existing.BuiltinVersion >= 22,
+				id == foodTalksSeriesSiteDefaultRulePresetID && def.BuiltinVersion == 18 && existing.BuiltinVersion >= 16,
 				id == foodTalksMpDefaultRulePresetID && def.BuiltinVersion == 19 && existing.BuiltinVersion == 18:
 				if id == foodTalksSiteDefaultRulePresetID && existing.BuiltinVersion == 22 {
 					existing.SiteFooterMigrated = false

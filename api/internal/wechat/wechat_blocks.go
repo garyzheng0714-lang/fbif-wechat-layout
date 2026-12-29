@@ -660,7 +660,8 @@ func isSectionHeaderCandidate(obs ObservedBlock) bool {
 	if obs.RawKind != "text" || obs.TextLen == 0 || obs.TextLen > 40 {
 		return false
 	}
-	if obs.ImageSourceLine || obs.ReferenceHead || obs.ReferenceItem || obs.ReferenceContinue {
+	if obs.ImageSourceLine || obs.ReferenceHead || obs.ReferenceItem || obs.ReferenceContinue ||
+		isPrefaceMetadataLine(obs.Text) || blocksCaptionAssociationAsArticleCredit(obs.Text) {
 		return false
 	}
 	if obs.BodyLikeEnding {

@@ -410,8 +410,8 @@ function openingAuthorLine(elems, source, behavior = {}, bar = null) {
 const COLON_AUTHOR_RE = /^作者\s*([：:])\s*/;
 // 开头署名组：前 5 段文字（图、图注不算），加上从那里起连着的署名行（#418 出品、作者、编辑排在头图后面）。
 export const HEAD_CREDIT_SCAN = 5;
-// 竖线、斜线写的作者（红线 17：作者、撰文、撰稿、文都算作者，「文｜范婷婷」「作者/甲」）。
-const HEAD_AUTHOR_BAR_RE = /^(?:作者|撰文|撰稿|文)\s*[｜|/／]\s*/;
+// 竖线、斜线写的作者（红线 17：作者、撰文、撰稿、文都算作者，「文｜范婷婷」「作者/甲」「作者丨乙」）。
+const HEAD_AUTHOR_BAR_RE = /^(?:作者|撰文|撰稿|文)\s*[｜|丨/／]\s*/;
 
 // 开头署名组里竖线写的作者（「作者｜李佳琪」「作者 | koko」「文｜范婷婷」，#418/#427），写成「作者：X」，紧跟的
 // 编辑、翻译…行照细则 §40 一起并进来，夹在中间的「来源：X」跳过；连着的署名行被图隔开就不算连着。返回 { seg, used }，used 是并进去的那几行，阶段 4.5 连同它们
@@ -452,15 +452,15 @@ function headBarAuthor(arr, isCredit) {
   return null;
 }
 
-// 竖线分隔写成中文冒号（「编辑 | 陆一鸣」→「编辑：陆一鸣」）；冒号原样不动。
+// 竖线、斜线分隔写成中文冒号（「编辑 | 陆一鸣」「编辑/蔡建桢」→「编辑：…」）；冒号原样不动。
 function barToColon(text) {
-  return String(text || '').replace(/^([^\s：:｜|]{1,6})\s*[｜|]\s*/, '$1：');
+  return String(text || '').replace(/^([^\s：:｜|丨/／]{1,6})\s*[｜|丨/／]\s*/, '$1：');
 }
 
-// 署名里已经有这一项：逐项比，冒号、竖线、空格、句末标点不算（「编辑:乙」和「编辑｜乙」是同一项，不并两遍；
+// 署名里已经有这一项：逐项比，冒号、竖线、斜线、空格、句末标点不算（「编辑:乙」和「编辑｜乙」是同一项，不并两遍；
 // 「编辑：张晓」和「编辑：张晓明」是两项）。
 function hasCredit(text, credit) {
-  const key = v => String(v || '').replace(/[\s：:｜|。.]/g, '');
+  const key = v => String(v || '').replace(/[\s：:｜|丨/／。.]/g, '');
   const want = key(credit);
   return String(text || '').split(/[，,]/).some(item => key(item) === want);
 }
@@ -485,16 +485,16 @@ function editorDialogue(text) {
   return /^编辑\s*[：:｜|丨/／]/.test(text) && !EDITOR_CREDIT_RE.test(text);
 }
 
-const CREDIT_LINE_RE = /^(编辑|编审|责编|主编|美编|翻译|编译|采访|统筹|审校)\s*[：:｜|]/;
-// 开头「来源：联商网」已写进「本文为联商网原创」，夹在署名和「编译：李言」之间时跳过
+const CREDIT_LINE_RE = /^(编辑|编审|责编|主编|美编|翻译|编译|采访|统筹|审校)\s*[：:｜|丨/／]/;
+// 开头「来源：联商网」「出品/联商专栏」已写进「本文为联商网原创」，夹在署名和「编译：李言」之间时跳过
 // （#162/#187，编辑手改成「本文为联商网原创，编译：李言，转载请联系出处。」）。
 // 该行本身由阶段 4.5 删掉。
-const HEAD_SOURCE_LINE_RE = /^(?:来源|出处)\s*[：:｜|]\s*\S/;
+const HEAD_SOURCE_LINE_RE = /^(?:来源|出处|出品)\s*[：:｜|丨/／]\s*\S/;
 
 // 头尾裸署名行（Go 内置网站规则 tail_credit_regex，规则缺省时兜底）。
 // 两个角色可用「/」并列：「新视觉/创意：BOEN」（规则正则校验不允许带分支的重复组）。
 const TAIL_CREDIT_REGEX_DEFAULT = SITE_PARAM_DEFAULT.tail_credit_regex;
-const TRANSLATOR_CREDIT_RE = /^(?:翻译|编译)\s*[：:｜|]\s*\S/;
+const TRANSLATOR_CREDIT_RE = /^(?:翻译|编译)\s*[：:｜|丨/／]\s*\S/;
 
 function appendCreditToAuthorLine(text, credit, behavior = {}) {
   const suffix = behaviorTemplate(behavior, 'author_line_repost_suffix', SITE_TEMPLATE_DEFAULT.author_line_repost_suffix);
@@ -595,8 +595,8 @@ function normalizeRepostCredits(out, source, rules) {
     }
     if (hasLinkRun(e.runs)) continue;
     let text;
-    if (/^(作者|撰稿|撰文)\s*[：:｜|丨/／]/.test(value) && rules.credit(value)) {
-      text = value.replace(/^(作者|撰稿|撰文)\s*[：:｜|丨/／]\s*/, (prefix, role) =>
+    if (/^(作者|撰稿|撰文|文)\s*[：:｜|丨/／]/.test(value) && rules.credit(value)) {
+      text = value.replace(/^(作者|撰稿|撰文|文)\s*[：:｜|丨/／]\s*/, (prefix, role) =>
         role === '作者' && /[：:]/.test(prefix) ? prefix : '作者｜');
       text = text.replace(/(?:\s+|[，,；;丨|｜]\s*)(编辑|编审|责编|主编|美编|翻译|编译|采访|统筹|审校)\s*([：:｜|丨/／])\s*/g,
         (_, role, mark) => '，' + role + (mark === ':' ? ':' : '：'));
@@ -615,7 +615,7 @@ function originalRepostAuthor(head, behavior) {
   const marker = /(?:^|[，,；;]\s*)作者\s*[：:]\s*/.exec(line);
   if (!marker) return '';
   const names = line.slice(marker.index + marker[0].length);
-  return names.split(/[。\n]|[，,；;]\s*(?=[^\s，,。；;：:]{1,8}\s*[：:｜|丨])/, 1)[0].trim();
+  return names.split(/[。\n]|[，,；;]\s*(?=[^\s，,。；;：:]{1,8}\s*[：:｜|丨/／])/, 1)[0].trim();
 }
 
 function tidyRepostTail(out, source, behavior, rules, consumed) {
@@ -725,10 +725,11 @@ export function applyFoodTalksBehaviorWithReview(elems, config, opts) {
     ? { elems, cutWechatTip: false }
     : stripWechatTrailer(elems, trailerMarkers, tipSignatures, externalMarkers, refHeaderRe, rules);
 
+  const isCreditLine = creditLineTester(behavior);
   // 浅拷贝每个元素（runs 数组本身也新建），保证不原地修改输入
   const out = trimmed.elems.map(e => ({
     ...e,
-    ...(rules && e.k === 'h' && rules.credit(elemText(e).trim()) ? { k: 'p' } : {}),
+    ...(rules && e.k === 'h' && (rules.credit(elemText(e).trim()) || isCreditLine({ k: 'p', runs: e.runs })) ? { k: 'p' } : {}),
     runs: Array.isArray(e.runs) ? e.runs.slice() : e.runs,
   }));
 
@@ -758,7 +759,6 @@ export function applyFoodTalksBehaviorWithReview(elems, config, opts) {
   //     转载稿 32 篇开头只有作者行，24 篇被编辑在 FoodTalks 后台手改成这样，2026-10-14 核对）
   //   - 开头没有作者行 → 用正文里的「来源：X」「作者：Y」合成
   //   - 开头已写「本文转载自X」之类 → 不补来源
-  const isCreditLine = creditLineTester(behavior);
   const consumed = new Set(); // 并进开头署名的那几行（headBarAuthor），阶段 4.5 删
   if (opts.isRepost) {
     const headIsAuthor = firstIdx >= 0 && out[firstIdx] && out[firstIdx].k === 'author';

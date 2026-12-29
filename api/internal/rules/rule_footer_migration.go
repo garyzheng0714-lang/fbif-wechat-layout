@@ -21,7 +21,9 @@ func needsSiteFooterMigration(doc ruleStoreDocumentV2) bool {
 		if r.MigrationRequired {
 			continue
 		}
-		if r.ID == foodTalksSiteDefaultRulePresetID && r.BuiltinVersion < 24 || r.ID == foodTalksMpDefaultRulePresetID && r.BuiltinVersion < 19 {
+		if r.ID == foodTalksSiteDefaultRulePresetID && r.BuiltinVersion < 25 ||
+			r.ID == foodTalksSeriesSiteDefaultRulePresetID && r.BuiltinVersion < 18 ||
+			r.ID == foodTalksMpDefaultRulePresetID && r.BuiltinVersion < 19 {
 			return true
 		}
 		if ruleChannelForBaseline(r.BaselineID) != "ft" {
@@ -70,12 +72,30 @@ func upgradeSubmissionFooter(id string, v *rulePresetVersion) {
 		if reflect.DeepEqual(lists["repost_recommendations"], old) {
 			lists["repost_recommendations"] = append(old, "更多精彩文章")
 		}
+		upgradeSiteCreditPatterns(v)
+	case foodTalksSeriesSiteDefaultRulePresetID:
+		upgradeSiteCreditPatterns(v)
 	case foodTalksMpDefaultRulePresetID:
 		params, _ := v.Behavior["params"].(map[string]any)
 		pattern, _ := params["site_footer_start_regex"].(map[string]any)
 		if pattern["default"] == `^(提示\s*[：:]\s*$|[*＊]\s*资讯投稿与商务合作|资讯投稿\s*欢迎点击提交，商务合作请查看|加入微信群\s*$|关注公众号\s*$|点击获取更多全球食品资讯)` {
 			pattern["default"] = siteSubmissionPattern
 		}
+	}
+}
+
+const (
+	legacyTailCreditRegexV24  = `^(?:来源|出处|作者|编辑|编审|责编|主编|总编辑|新媒体编辑|中文编辑|英文来源|美编|视觉|新视觉|创意|出品|策划|监制|撰文|撰稿|排版|设计|校对|审校|审核|选题|翻译|编译|采访|文)(?:\s*[/／、]\s*(?:来源|出处|作者|编辑|编审|责编|主编|总编辑|新媒体编辑|中文编辑|英文来源|美编|视觉|新视觉|创意|出品|策划|监制|撰文|撰稿|排版|设计|校对|审校|审核|选题|翻译|编译|采访|文))?\s*[：:｜|]\s*\S`
+	legacyCaptionLeadRegexV24 = `(?i)^(图|图注|图片|上图|下图|表|资料来源|数据来源|图片来源|来源|制图|截图|拍摄|摄影|注|作者|编辑|编审|责编|主编|美编|出品|策划|撰文|撰稿|排版|设计|校对|审校|选题|Source|Photo|Image|Credit)\s*[：:]`
+)
+
+func upgradeSiteCreditPatterns(v *rulePresetVersion) {
+	params, _ := v.Behavior["params"].(map[string]any)
+	if tail, _ := params["tail_credit_regex"].(map[string]any); tail != nil && tail["default"] == legacyTailCreditRegexV24 {
+		tail["default"] = tailCreditRegexDefault
+	}
+	if capLead, _ := params["caption_lead_regex"].(map[string]any); capLead != nil && capLead["default"] == legacyCaptionLeadRegexV24 {
+		capLead["default"] = siteCaptionLeadRegexDefault
 	}
 }
 
