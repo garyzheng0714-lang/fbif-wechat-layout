@@ -241,6 +241,9 @@ func (c *Client) CreateNews(ctx context.Context, n News) (int64, error) {
 		// 契约 §2：成功时 data 就是资讯 id；拿不到 id 等于丢了幂等锚点，必须显式失败。
 		return 0, errors.New("FoodTalks 创建成功但响应 data 为空，拿不到资讯 id（幂等锚点缺失）")
 	}
+	if *newsID <= 0 {
+		return 0, errors.New("FoodTalks 创建资讯响应中的 id 不是正数，无法确认创建结果")
+	}
 	return *newsID, nil
 }
 
@@ -439,15 +442,18 @@ func (c *Client) send(ctx context.Context, method string, body newsBody) (*int64
 	}
 
 	var env struct {
-		Code int    `json:"code"`
+		Code *int   `json:"code"`
 		Msg  string `json:"msg"`
 		Data *int64 `json:"data"`
 	}
 	if err := json.Unmarshal(respBody, &env); err != nil {
 		return nil, fmt.Errorf("FoodTalks 响应不是预期 JSON（HTTP 200，响应片段：%s）: %w", c.snippet(respBody), err)
 	}
-	if env.Code != 0 {
-		return nil, &APIError{Code: env.Code, Msg: env.Msg}
+	if env.Code == nil {
+		return nil, errors.New("FoodTalks 写资讯响应缺少有效 code")
+	}
+	if *env.Code != 0 {
+		return nil, &APIError{Code: *env.Code, Msg: env.Msg}
 	}
 	return env.Data, nil
 }
