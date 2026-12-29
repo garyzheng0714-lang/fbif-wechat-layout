@@ -2,11 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyFoodTalksBehavior,
+  applyFoodTalksBehaviorWithReview,
   buildSiteFooterTipElem,
   extractRepostSource,
   buildAuthorLineFromSource,
   pickSiteTipSourceUrl,
 } from '../public/js/rule-behavior-foodtalks.js';
+import { decideSiteHeadings } from '../public/js/heading-detect.js';
 import { ASSET_LIBRARY_DEFAULT, SITE_BOTTOM_BLOCKS_DEFAULT } from '../public/js/footer-segments-defaults.js';
 import { renderBottomBlocksHtml } from '../public/js/blocks/block-render.js';
 import { siteBlockRenderers } from '../public/js/templates/site-blocks.js';
@@ -1184,5 +1186,268 @@ test('来源号开头品牌动图横幅：转载稿自动过滤，静态封面/1
   for (const [label, elems, opts] of guardKeepCases) {
     const out = applyFoodTalksBehavior(elems, DEFAULT_CONFIG, opts);
     assert.equal(out.filter(e => e.k === 'img').length, 1, `${label} 不应被误删`);
+  }
+});
+
+test('转载稿斜线出品/撰文/编辑提取到开头署名并清理正文（联商网/新零售）', () => {
+  const elems = [
+    img('https://mmbiz.qpic.cn/sz_mmbiz_jpg/hero/640?wx_fmt=jpeg'),
+    cap('规模的神话还在继续，但规模的红利正在退潮。'),
+    cap('全文约13000字，阅读需约20分钟'),
+    p('出品/联商专栏'),
+    p('撰文/赵辉'),
+    p('编辑/蔡建桢'),
+    p('2026年走到尾声，零食零售这一年的故事可以用一句话概括。'),
+  ];
+  const { elems: out, articleMeta } = applyFoodTalksBehaviorWithReview(elems, DEFAULT_CONFIG, {
+    isRepost: true,
+    sourceName: '联商网',
+  });
+  assert.equal(out[0]?.k, 'author');
+  assert.equal(out[0]?.text, '本文为联商网原创，作者：赵辉，编辑：蔡建桢，转载请联系出处。');
+  assert.equal(articleMeta?.author, '赵辉');
+  const bodyTexts = out.slice(1).map(textOf);
+  assert.ok(!bodyTexts.some(t => /出品\/联商专栏|撰文\/赵辉|编辑\/蔡建桢/.test(t)), `开头署名不应残留在正文: ${JSON.stringify(bodyTexts)}`);
+});
+
+test('转载稿「文｜作者 NBSP 编辑｜编辑」拆分署名且加粗「图片来源｜」不升 h2（中国企业家杂志）', () => {
+  const elems = [
+    img('https://mmbiz.qpic.cn/sz_mmbiz_png/hero/640?wx_fmt=png'),
+    { k: 'p', runs: [{ type: 'txt', text: '文｜秦胜南\u00a0编辑｜唐峥', bold: true }] },
+    { k: 'p', runs: [{ type: 'txt', text: '图片来源｜企业供图', bold: true }] },
+    p('12月26日，2027年贵州茅台酒全国渠道商会举行。'),
+  ];
+  const { elems: out, articleMeta } = applyFoodTalksBehaviorWithReview(elems, DEFAULT_CONFIG, {
+    isRepost: true,
+    sourceName: '中国企业家杂志',
+  });
+  assert.equal(out[0]?.k, 'author');
+  assert.equal(out[0]?.text, '本文为中国企业家杂志原创，作者：秦胜南，编辑：唐峥，转载请联系出处。');
+  assert.equal(articleMeta?.author, '秦胜南');
+  const headed = decideSiteHeadings(out, { arabicAsSubheading: true });
+  const hTexts = headed.filter(e => e.k === 'h').map(textOf);
+  assert.ok(!hTexts.includes('图片来源｜企业供图'), `加粗图片来源不应升为 h2: ${JSON.stringify(hTexts)}`);
+});
+
+test('转载稿横幅后被抓成标题的「出品｜」「来源｜」署名不渲染成 h2（零售氪星球/食品板）', () => {
+  const elems = [
+    img('https://mmbiz.qpic.cn/mmbiz_jpg/banner/640?wx_fmt=jpeg'),
+    h(2, '文｜Nicole'),
+    h(2, '出品｜零售氪星球'),
+    p('回到一个15年没开新店的城市，沃尔玛一出手是六店连开。'),
+  ];
+  const { elems: out, articleMeta } = applyFoodTalksBehaviorWithReview(elems, DEFAULT_CONFIG, {
+    isRepost: true,
+    sourceName: '零售氪星球',
+  });
+  assert.equal(out[0]?.k, 'author');
+  assert.equal(out[0]?.text, '本文为零售氪星球原创，作者：Nicole，转载请联系出处。');
+  assert.equal(articleMeta?.author, 'Nicole');
+  assert.ok(!out.some(e => e.k === 'h' && /出品｜零售氪星球/.test(textOf(e))), '出品行不应保留为 h2');
+  assert.ok(!out.slice(1).some(e => /出品｜零售氪星球/.test(textOf(e))), '出品行不应残留在正文');
+});
+
+test('斜线署名不误删真实标题和正文（设计/生产一体化、设计/研发团队…、采访/调研结果…、编辑/记者…）', () => {
+  const elems = [
+    p('作者：张三'),
+    p('编辑/记者联合采写完成。'),
+    p('采访/调研结果显示，上半年门店动销整体回暖。'),
+    p('文/理分科改革推进。'),
+    h(2, '设计/生产一体化'),
+    p('设计/研发团队与生产部门协作。'),
+  ];
+  const { elems: out } = applyFoodTalksBehaviorWithReview(elems, DEFAULT_CONFIG, {
+    isRepost: true,
+    sourceName: '示例媒体',
+  });
+  assert.equal(out[0]?.k, 'author');
+  assert.equal(out[0]?.text, '本文为示例媒体原创，作者：张三，转载请联系出处。');
+  const rest = out.slice(1).map(e => `${e.k}:${textOf(e)}`);
+  assert.ok(rest.includes('p:编辑/记者联合采写完成。'), `编辑/记者正文被误并或误删: ${JSON.stringify(rest)}`);
+  assert.ok(rest.includes('p:采访/调研结果显示，上半年门店动销整体回暖。'), `采访/调研正文被误并或误删: ${JSON.stringify(rest)}`);
+  assert.ok(rest.includes('p:文/理分科改革推进。'), `文/理正文被误改或误删: ${JSON.stringify(rest)}`);
+  assert.ok(rest.includes('h:设计/生产一体化'), `设计/生产一体化标题被误删或降级: ${JSON.stringify(rest)}`);
+  assert.ok(rest.includes('p:设计/研发团队与生产部门协作。'), `设计/研发正文被误删: ${JSON.stringify(rest)}`);
+});
+
+test('来源丨与出处／在网站排版与后台出处判据保持一致（红线 40）', () => {
+  for (const line of ['来源丨创新零售社', '出处／创新零售社']) {
+    const elems = [
+      p(line),
+      p('作者｜林尚'),
+      p('正文第一段。'),
+    ];
+    const { elems: out } = applyFoodTalksBehaviorWithReview(elems, DEFAULT_CONFIG, {
+      isRepost: true,
+      sourceName: '新经销',
+    });
+    assert.equal(out[0]?.k, 'author', line);
+    assert.equal(out[0]?.text, '本文为创新零售社原创，作者：林尚，转载请联系出处。', line);
+  }
+
+  // 合行「来源丨创新零售社，作者：林尚」「来源/创新零售社，作者：林尚」「来源/创新零售社（ID：xinlingshoushe1），作者：林尚」
+  // 同时保留出处和作者，不拼出「林尚原创」，不残留裸行。
+  for (const line of [
+    '来源丨创新零售社，作者：林尚',
+    '来源/创新零售社，作者：林尚',
+    '来源/创新零售社（ID：xinlingshoushe1），作者：林尚',
+  ]) {
+    const combinedSource = applyFoodTalksBehaviorWithReview([
+      p(line),
+      p('正文第一段。'),
+    ], TIP_ENABLED_CONFIG, {
+      isRepost: true,
+      title: 'T',
+      sourceName: '新经销',
+      provenance: { original: false, source: '创新零售社' },
+    });
+    assert.equal(combinedSource.elems[0]?.k, 'author', line);
+    assert.equal(combinedSource.elems[0]?.text, '本文为创新零售社原创，作者：林尚，转载请联系出处。', line);
+    assert.equal(combinedSource.articleMeta?.author, '林尚', line);
+    const cTip = combinedSource.elems.find(e => e.k === 'tip')?.rest_runs?.map(r => r.text).join('') || '';
+    assert.match(cTip, /^\*本文为创新零售社原创《T》/, `合行来源文末声明不一致: ${line} -> ${cTip}`);
+    assert.ok(!combinedSource.elems.slice(1).filter(e => e.k === 'p').map(textOf).some(t => /创新零售社/.test(t)), `合行来源不应残留正文: ${line}`);
+  }
+
+  // 带原稿链接的斜线来源和合行来源作者不得被误删（红线 40）。
+  const linkedSrcHref = 'https://mp.weixin.qq.com/s/origin-link-1';
+  const linkedSource = applyFoodTalksBehaviorWithReview([
+    { k: 'p', runs: [{ type: 'txt', text: '出处／' }, { type: 'link', text: '创新零售社', href: linkedSrcHref }] },
+    p('作者：林尚'),
+    p('正文第一段。'),
+  ], DEFAULT_CONFIG, { isRepost: true, sourceName: '新经销' });
+  assert.ok(linkedSource.elems.some(e => (e.runs || []).some(r => r.href === linkedSrcHref)), '带链接的出处行不得被删');
+
+  const linkedAuthorHref = 'https://mp.weixin.qq.com/s/author-link-1';
+  for (const tc of [
+    {
+      name: '普通合行',
+      runs: [{ type: 'txt', text: '来源丨创新零售社，作者：' }, { type: 'link', text: '林尚', href: linkedAuthorHref }],
+      want: '本文为创新零售社原创，作者：林尚，转载请联系出处。',
+    },
+    {
+      name: '带句号合行',
+      runs: [{ type: 'txt', text: '来源丨创新零售社，作者：' }, { type: 'link', text: '林尚', href: linkedAuthorHref }, { type: 'txt', text: '。' }],
+      want: '本文为创新零售社原创，作者：林尚，转载请联系出处。',
+    },
+    {
+      name: '带编辑后缀合行',
+      runs: [{ type: 'txt', text: '来源丨创新零售社，作者：' }, { type: 'link', text: '林尚', href: linkedAuthorHref }, { type: 'txt', text: '，编辑：唐峥' }],
+      want: '本文为创新零售社原创，作者：林尚，编辑：唐峥，转载请联系出处。',
+    },
+  ]) {
+    const linkedCombined = applyFoodTalksBehaviorWithReview([
+      { k: 'p', runs: tc.runs },
+      p('正文第一段。'),
+    ], DEFAULT_CONFIG, { isRepost: true, sourceName: '新经销' });
+    assert.equal(linkedCombined.elems.length, 2, `${tc.name} 迁移链接后原行应已删除: ${JSON.stringify(linkedCombined.elems)}`);
+    assert.equal(linkedCombined.elems[0]?.k, 'author', tc.name);
+    assert.ok((linkedCombined.elems[0]?.runs || []).some(r => r.href === linkedAuthorHref && r.text === '林尚'), `${tc.name} 作者链接应迁入文首署名`);
+    const headRendered = (linkedCombined.elems[0]?.runs || []).map(r => r.text).join('');
+    assert.equal(headRendered, tc.want, tc.name);
+    assert.equal(headRendered.split('林尚').length, 2, tc.name);
+    assert.equal(headRendered.split('创新零售社').length, 2, tc.name);
+    const restBody = linkedCombined.elems.slice(1).map(textOf).join('\n');
+    assert.ok(!restBody.includes('林尚') && !restBody.includes('创新零售社'), `${tc.name} 正文不应残留作者或来源: ${restBody}`);
+  }
+
+  // 正文中段带链接的另一机构合行署名不得误删，且前缀同名的文首作者「林尚文」不得误挂「林尚」的链接。
+  const midLinkedHref = 'https://mp.weixin.qq.com/s/other-author-1';
+  const midProtected = applyFoodTalksBehaviorWithReview([
+    p('来源：新经销'),
+    p('作者：林尚文'),
+    p('前文第一段。'),
+    { k: 'p', runs: [{ type: 'txt', text: '来源丨另一机构，作者：' }, { type: 'link', text: '林尚', href: midLinkedHref }] },
+    p('后文第二段。'),
+  ], DEFAULT_CONFIG, { isRepost: true, sourceName: '新经销' });
+  assert.equal(midProtected.elems[0]?.k, 'author');
+  assert.equal(midProtected.elems[0]?.text, '本文为新经销原创，作者：林尚文，转载请联系出处。');
+  assert.ok(!(midProtected.elems[0]?.runs || []).some(r => r.href === midLinkedHref), '文首作者「林尚文」不得误挂中段「林尚」的链接');
+  assert.ok(midProtected.elems.slice(1).some(e => (e.runs || []).some(r => r.href === midLinkedHref)), '正文中段的带链接合行不得被误删');
+
+  // 数据引用里的作者（「来源：《中国食品工业年鉴》，作者：王某」）不得被误认成整篇文章作者。
+  const dataCitationWithAuthor = applyFoodTalksBehaviorWithReview([
+    p('来源：新经销'),
+    p('前言。'),
+    p('来源：《中国食品工业年鉴》，作者：王某'),
+    p('正文。'),
+  ], DEFAULT_CONFIG, { isRepost: true, sourceName: '新经销' });
+  assert.equal(dataCitationWithAuthor.elems[0]?.text, '本文为新经销原创，转载请联系出处。');
+  assert.equal(dataCitationWithAuthor.articleMeta?.author || '', '');
+
+  // 斜线来源紧挨冒号作者（前置或后置）均不重复输出裸出处。
+  for (const pair of [
+    [p('出处／创新零售社'), p('作者：林尚'), p('正文第一段。')],
+    [p('作者：林尚'), p('出处／创新零售社'), p('正文第一段。')],
+  ]) {
+    const res = applyFoodTalksBehaviorWithReview(pair, DEFAULT_CONFIG, { isRepost: true, sourceName: '新经销' });
+    assert.equal(res.elems[0]?.k, 'author');
+    assert.equal(res.elems[0]?.text, '本文为创新零售社原创，作者：林尚，转载请联系出处。');
+    assert.equal(res.articleMeta?.author, '林尚');
+    assert.ok(!res.elems.slice(1).map(textOf).some(t => /出处／创新零售社/.test(t)), `斜线出处不应残留正文: ${JSON.stringify(res.elems)}`);
+  }
+
+  // 带书名号的数据出处（「来源：《中国食品工业年鉴》」）不得在剥除书名号后覆盖文章来源。
+  const dataBook = applyFoodTalksBehaviorWithReview([
+    p('来源：《中国食品工业年鉴》'),
+    p('正文第一段。'),
+  ], TIP_ENABLED_CONFIG, {
+    isRepost: true,
+    title: 'T',
+    sourceName: '新经销',
+    provenance: { original: false, source: '新经销' },
+  });
+  assert.equal(dataBook.elems[0]?.text, '本文为新经销原创，转载请联系出处。');
+  const bookTip = dataBook.elems.find(e => e.k === 'tip')?.rest_runs?.map(r => r.text).join('') || '';
+  assert.match(bookTip, /^\*本文为新经销原创《T》/, `书名号数据出处覆盖了文章来源: ${bookTip}`);
+
+  // 正文中段的「出处／某品牌官网」不得覆盖服务端已判定的出处「新经销」。
+  const before = Array.from({ length: 16 }, (_, i) => p(`前文第 ${i + 1} 段。`));
+  const after = Array.from({ length: 16 }, (_, i) => p(`后文第 ${i + 1} 段。`));
+  const mid = applyFoodTalksBehaviorWithReview([
+    ...before,
+    p('出处／某品牌官网'),
+    ...after,
+  ], TIP_ENABLED_CONFIG, {
+    isRepost: true,
+    title: 'T',
+    sourceName: '新经销',
+    provenance: { original: false, source: '新经销' },
+  });
+  assert.equal(mid.elems[0]?.k, 'author');
+  assert.equal(mid.elems[0]?.text, '本文为新经销原创，转载请联系出处。');
+  const tipText = mid.elems.find(e => e.k === 'tip')?.rest_runs?.map(r => r.text).join('') || '';
+  assert.match(tipText, /^\*本文为新经销原创《T》/, `文末声明被中段出处覆盖: ${tipText}`);
+});
+
+test('斜线合行署名「撰文/赵辉，编辑/蔡建桢」正确提取作者和编辑', () => {
+  const elems = [
+    p('撰文/赵辉，编辑/蔡建桢'),
+    p('2026年零售渠道的变化正在加速。'),
+  ];
+  const { elems: out, articleMeta } = applyFoodTalksBehaviorWithReview(elems, DEFAULT_CONFIG, {
+    isRepost: true,
+    sourceName: '联商网',
+  });
+  assert.equal(out[0]?.k, 'author');
+  assert.equal(out[0]?.text, '本文为联商网原创，作者：赵辉，编辑：蔡建桢，转载请联系出处。');
+  assert.equal(articleMeta?.author, '赵辉');
+  assert.ok(!out.slice(1).map(textOf).some(t => /撰文\/赵辉/.test(t)), '合行署名不应残留在正文');
+});
+
+test('正文后的斜线章节标题（出品/品控流程标准化、来源/产地与品质、编辑/审核流程优化）不被误删或降级', () => {
+  for (const heading of ['出品/品控流程标准化', '来源/产地与品质', '编辑/审核流程优化']) {
+    const elems = [
+      p('作者：甲'),
+      p('前言。'),
+      h(2, heading),
+      p('正文。'),
+    ];
+    const { elems: out } = applyFoodTalksBehaviorWithReview(elems, DEFAULT_CONFIG, {
+      isRepost: true,
+      sourceName: '示例媒体',
+    });
+    const headings = out.filter(e => e.k === 'h').map(textOf);
+    assert.ok(headings.includes(heading), `章节标题 ${heading} 被误删或降级: ${JSON.stringify(out)}`);
   }
 });

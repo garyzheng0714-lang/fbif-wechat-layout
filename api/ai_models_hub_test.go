@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -55,7 +57,7 @@ func TestHubReviewAndNewsUseSeparateTasks(t *testing.T) {
 	if got, err := mimoFlashAI(t.Context(), "test", "test"); err != nil || got != "ok" {
 		t.Fatalf("news %q %v", got, err)
 	}
-	if _, err := aiResponsesCall(t.Context(), aiModel(aiTierPro), "test", []map[string]any{{"type": "input_text", "text": "test"}}); err != nil || (local && calls.Load() != 3) {
+	if _, err := aiResponsesCall(t.Context(), aiTierPro, "test", []map[string]any{{"type": "input_text", "text": "test"}}); err != nil || (local && calls.Load() != 3) {
 		t.Fatalf("copy request count=%d error=%v", calls.Load(), err)
 	}
 	job := publishJob{Flow: publishFlowAutoReprint, Title: "测试", ContentHTML: "<p>西柚进口量持续下降。</p>",
@@ -71,15 +73,20 @@ func TestHubReviewAndNewsUseSeparateTasks(t *testing.T) {
 	}
 	for _, flow := range []string{"", publishFlowManualEditor} {
 		for _, tier := range []aiTier{aiTierPro, aiTierVision, aiTierRisk} {
-			if publishFlowFor(flow).modelTier(tier) != tier {
-				t.Fatal("ordinary article adopted reprint policy")
+			want := tier
+			if flow == publishFlowManualEditor && tier == aiTierVision {
+				want = aiTierEditorVision
+			}
+			if got := publishFlowFor(flow).modelTier(tier); got != want || aiModel(got) != aiModel(tier) {
+				t.Fatalf("flow %q tier %s routed to %s instead of %s", flow, tier, got, want)
 			}
 		}
 	}
 	t.Setenv("HUB_MODEL_URL", "")
 	t.Setenv("HUB_MODEL_KEY", "")
 	if aiModel(aiTierNews) != aiModel(aiTierPro) || aiModel(aiTierRisk) != aiModel(aiTierPro) ||
-		aiModel(aiTierReprint) != aiModel(aiTierPro) || aiModel(aiTierReprintVision) != aiModel(aiTierVision) {
+		aiModel(aiTierReprint) != aiModel(aiTierPro) || aiModel(aiTierReprintVision) != aiModel(aiTierVision) ||
+		aiModel(aiTierEditorVision) != aiModel(aiTierVision) {
 		t.Fatal("standalone Pro model changed")
 	}
 }
@@ -135,7 +142,7 @@ func TestHubModelClient(t *testing.T) {
 		if tier == aiTierVision {
 			content = append(content, map[string]any{"type": "input_image", "image_url": "data:image/jpeg;base64,AAAA"})
 		}
-		got, err := aiResponsesCall(ctx, aiModel(tier), "system", content)
+		got, err := aiResponsesCall(ctx, tier, "system", content)
 		if err != nil || got != "ok" {
 			t.Fatalf("stream %s: %v", tier, err)
 		}
@@ -157,6 +164,64 @@ func TestHubModelClient(t *testing.T) {
 		if aiConfigured() {
 			t.Fatal("redirected or partial credential")
 		}
+	}
+}
+
+// 转载预填与风险检查并行。中台在短任务时限后才发首个响应时，仍应拿到出处和公司主体。
+func TestHubReprintEnrichmentWaitsForFirstResponse(t *testing.T) {
+	const shortIdle = 25 * time.Millisecond
+	shortAIIdleTimeout(t, shortIdle)
+	var calls atomic.Int32
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("X-FBIF-Task") {
+		case "reprint-vision":
+			calls.Add(1)
+		case "vision":
+			// 普通稿和手工直发共用看图用途，只有交互预填保留短时限。
+		default:
+			t.Error("预填走错了用途")
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(4 * shortIdle):
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":%q}]}]}}\n\n",
+			`{"source_name":"蓝鲸新闻","company_subjects":["娃哈哈"],"tags":["娃哈哈"]}`)
+	}))
+	defer hub.Close()
+	t.Setenv("HUB_MODEL_URL", hub.URL+"/api/model/v1")
+	t.Setenv("HUB_MODEL_KEY", "synthetic")
+	job := publishJob{Flow: publishFlowAutoReprint, Title: "娃哈哈巢湖工厂已正式关停",
+		SourceCoverURL: "https://example.invalid/cover.jpg", ContentHTML: "<p>本文为蓝鲸新闻原创。</p><p>娃哈哈巢湖工厂已关停。</p>"}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	got, err := aiEnrichArticle(ctx, job)
+	if err != nil || !got.SourceChecked || got.SourceName != "蓝鲸新闻" || len(got.CompanySubjects) != 1 || got.CompanySubjects[0] != "娃哈哈" {
+		t.Fatalf("中台仍在处理，转载预填应等到首个响应，实际来源 %q、公司 %v、错误 %v", got.SourceName, got.CompanySubjects, err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("转载预填不应重复提交，实际请求 %d 次", calls.Load())
+	}
+	early, stop := context.WithTimeout(t.Context(), shortIdle)
+	defer stop()
+	if _, err := aiEnrichArticle(early, job); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("必须遵守调用方更短的截止时间，实际 %v", err)
+	}
+	job.Flow = ""
+	if got, err := aiEnrichArticle(ctx, job); err != nil || len(got.Tags) != 1 || got.Tags[0] != "娃哈哈" {
+		t.Errorf("普通稿后台预填不应提前放弃标签，实际标签 %v、错误 %v", got.Tags, err)
+	}
+	job.Flow = publishFlowManualEditor
+	if _, err := aiEnrichArticle(ctx, job); !errors.Is(err, errAIStalled) {
+		t.Errorf("手工直发仍应使用短任务时限，实际 %v", err)
+	}
+	p := publishPipeline{enrich: aiEnrichArticle}
+	fields := p.enrichManualArticle(ctx, job.Title, "", "", job.SourceCoverURL, "", "", job.ContentHTML, nil)
+	notes, _ := fields["notes"].(string)
+	if !strings.Contains(notes, errAIStalled.Error()) {
+		t.Errorf("手工直发入口应按短时限结束，实际说明 %q", notes)
 	}
 }
 

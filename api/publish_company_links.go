@@ -121,15 +121,29 @@ func matchFoodTalksCompany(records []foodtalks.Company, word string) *foodtalks.
 		}
 	}
 	if len(hits) == 0 {
-		// 只兼容公司库中既有的两类完整名称，不按任意前缀猜归属。
+		// 兼容公司库中既有的完整别名形态：全称含「中国/超市」，或官方简称表含「中国/超市/集团」
+		// （如沃尔玛→沃尔玛中国/沃尔玛超市、李锦记酱料→李锦记酱料集团），仍不按任意前缀猜归属。
 		for _, r := range records {
+			if r.ID <= 0 || strings.TrimSpace(r.URLCode) == "" {
+				continue
+			}
 			cn := foodtalks.NormalizeSourceName(r.CnName)
-			if r.ID > 0 && strings.TrimSpace(r.URLCode) != "" && (cn == norm+"中国" || cn == norm+"超市") {
+			if cn == norm+"中国" || cn == norm+"超市" || companyShortNameMatchesKnownSuffix(r.ShortCnName, norm) {
 				hits = append(hits, r)
 			}
 		}
 	}
 	return pickUniqueCompanyHit(hits)
+}
+
+func companyShortNameMatchesKnownSuffix(raw, norm string) bool {
+	for _, s := range splitFoodTalksShortNames(raw) {
+		short := foodtalks.NormalizeSourceName(s)
+		if short == norm+"中国" || short == norm+"超市" || short == norm+"集团" {
+			return true
+		}
+	}
+	return false
 }
 
 func companyNameEqualsWord(r foodtalks.Company, norm string) bool {

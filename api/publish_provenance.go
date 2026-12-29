@@ -33,13 +33,20 @@ var explicitSiteRepostDisclosure = regexp.MustCompile(`^本文为转载文章(?:
 // 用代码直取兜底，不再全靠模型（规范 §1：能用代码就不用模型）：
 //
 //	「来源：天下网商（ID：xxx）」「本文来自微信公众号：小食代」「本文为新零售原创，作者：…」
-var publishDeclaredSourcePatterns = []*regexp.Regexp{
-	// 分隔符兼容中英文冒号与竖线/斜杠（红线 17 公众号渠道同口径：来源｜天下网商）
-	regexp.MustCompile(`^(?:来源|出处|文章来源|本文来源)\s*[：:｜|/]\s*(.+)$`),
-	regexp.MustCompile(`本文(?:来自|转自|转载自|经授权转载自|首发于)\s*(?:微信)?(?:公众号)?\s*[：:「"“]?\s*([^\s，。、；：:（()）「」"”]{2,30})`),
-	regexp.MustCompile(`^本文(?:系|为)\s*([^\s，。、；：:（()）「」"”]{2,30}?)\s*(?:原创|首发|授权)`),
-	regexp.MustCompile(`^(?:转载自|转自)\s*[：:｜|/]\s*(.+)$`),
-	regexp.MustCompile(`^本文(?:经|获)\s*(?:微信)?(?:公众号)?\s*[「"“]?\s*([^\s，。、；：:（()）「」"”]{2,30}?)\s*[」"”]?\s*授权转载`),
+type declaredSourcePattern struct {
+	re        *regexp.Regexp
+	ambiguous bool // 仅「来源/出处」行可能是数据引用，需过滤书名号与报告/数据等关键词；明确转载声明绝不过滤。
+}
+
+var publishDeclaredSourcePatterns = []declaredSourcePattern{
+	// 仅「来源/出处」本身可能指图表/报告数据引用或章节标题（如「来源：《年鉴》」「H2 来源／产地与品质」），标记为 ambiguous。
+	// 「文章来源/本文来源/本文来自/转载自/转自/本文经…授权转载」均属于明确文章级转载声明，不因标题块、书名号或含「数据」二字被过滤。
+	{re: regexp.MustCompile(`^(?:(?:来源|出处)\s*[：:｜|丨]\s*(.+)|(?:来源|出处)\s*[/／]\s*([^。！？!?，,；;（(]{1,30}(?:\s*[（(]\s*(?i:ID)[：:][^）)。！？!?，,；;]{1,40}[）)])?)(?:[，,；;]\s*(?:作者|撰文|撰稿|文|编辑|编审|责编|主编|出品|编译|翻译)\s*[：:｜|丨/／].*)?)$`), ambiguous: true},
+	{re: regexp.MustCompile(`^(?:(?:文章来源|本文来源)\s*[：:｜|丨]\s*(.+)|(?:文章来源|本文来源)\s*[/／]\s*([^。！？!?，,；;（(]{1,30}(?:\s*[（(]\s*(?i:ID)[：:][^）)。！？!?，,；;]{1,40}[）)])?)(?:[，,；;]\s*(?:作者|撰文|撰稿|文|编辑|编审|责编|主编|出品|编译|翻译)\s*[：:｜|丨/／].*)?)$`)},
+	{re: regexp.MustCompile(`本文(?:来自|转自|转载自|经授权转载自|首发于)\s*(?:微信)?(?:公众号)?\s*[：:「"“]?\s*([^\s，。、；：:（()）「」"”]{2,30})`)},
+	{re: regexp.MustCompile(`^本文(?:系|为)\s*([^\s，。、；：:（()）「」"”]{2,30}?)\s*(?:原创|首发|授权)`)},
+	{re: regexp.MustCompile(`^(?:(?:转载自|转自)\s*[：:｜|丨]\s*(.+)|(?:转载自|转自)\s*[/／]\s*([^。！？!?，,；;（(]{1,30}(?:\s*[（(]\s*(?i:ID)[：:][^）)。！？!?，,；;]{1,40}[）)])?)(?:[，,；;]\s*(?:作者|撰文|撰稿|文|编辑|编审|责编|主编|出品|编译|翻译)\s*[：:｜|丨/／].*)?)$`)},
+	{re: regexp.MustCompile(`^本文(?:经|获)\s*(?:微信)?(?:公众号)?\s*[「"“]?\s*([^\s，。、；：:（()）「」"”]{2,30}?)\s*[」"”]?\s*授权转载`)},
 }
 
 var publishDeclaredSourceIDSuffixRe = regexp.MustCompile(`[（(]\s*(?i:ID)[：:][^）)]*[）)]?\s*$`)
@@ -113,8 +120,20 @@ func publishDeclaredSource(blocksJSON string) string {
 	return declaredSourceIn(blocks)
 }
 
+func isDataCitationSource(name string) bool {
+	if len([]rune(name)) > 30 || strings.ContainsAny(name, "《》") {
+		return true
+	}
+	for _, kw := range []string{"报告", "数据", "图表", "调研", "统计"} {
+		if strings.Contains(name, kw) {
+			return true
+		}
+	}
+	return false
+}
+
 // declaredSourceIn 只扫头部前 12 个文本块与尾部 35% 区域——转载声明的惯例位置；不扫正文中段，
-// 避免把「来源：某数据库」之类的行内说明误当出处。
+// 避免把「来源：某数据库」之类的行内说明误当出处；跳过章节标题块 h 与数据引用（《》/报告/数据/图表/调研/统计）。
 func declaredSourceIn(blocks []Block) string {
 	tailFrom := int(float64(len(blocks)) * 0.65)
 	textSeen := 0
@@ -130,18 +149,44 @@ func declaredSourceIn(blocks []Block) string {
 		if line == "" || len([]rune(line)) > 80 {
 			continue
 		}
-		for _, re := range publishDeclaredSourcePatterns {
-			m := re.FindStringSubmatch(line)
+		for _, pat := range publishDeclaredSourcePatterns {
+			// 仅含义模糊的「来源/出处」行跳过标题块 h（防「H2 来源／产地与品质」覆盖来源）；
+			// 明确转载声明（如「H2 本文转载自微信公众号：飞瓜数据」）照常生效，绝不误判为原创。
+			if pat.ambiguous && block.K == "h" {
+				continue
+			}
+			m := pat.re.FindStringSubmatch(line)
 			if m == nil {
 				continue
 			}
-			name := strings.TrimSpace(publishDeclaredSourceIDSuffixRe.ReplaceAllString(m[1], ""))
-			name = strings.Trim(name, `「」"“”《》`)
-			// 声明行里常跟着「，作者：xxx」等后缀，截到第一个分隔符为止
-			if idx := strings.IndexAny(name, "，,。；;："); idx >= 0 {
+			raw := ""
+			for _, g := range m[1:] {
+				if g != "" {
+					raw = g
+					break
+				}
+			}
+			// 与网页 parseRepostSourceName 同顺序：先截断「，作者：…」等后续段，再去（ID：…）尾注。
+			// 仅对含义模糊的「来源/出处」行过滤数据引用（书名号/报告/数据等）；明确转载声明（「转载自：《中国企业家》」「本文转载自微信公众号：飞瓜数据」）绝不误判为原创。
+			name := strings.TrimSpace(raw)
+			if idx := strings.IndexAny(name, "，,。；;"); idx >= 0 {
 				name = name[:idx]
 			}
-			name = strings.TrimSpace(name)
+			name = strings.TrimSpace(publishDeclaredSourceIDSuffixRe.ReplaceAllString(name, ""))
+			if idx := strings.Index(name, "："); idx >= 0 {
+				name = strings.TrimSpace(name[:idx])
+			}
+			if pat.ambiguous {
+				if isDataCitationSource(name) {
+					continue
+				}
+				name = strings.TrimSpace(strings.Trim(name, `「」"“”`))
+				if isDataCitationSource(name) {
+					continue
+				}
+			} else {
+				name = strings.TrimSpace(strings.Trim(name, `「」"“”《》`))
+			}
 			if n := len([]rune(name)); n >= 2 && n <= 30 {
 				return name
 			}

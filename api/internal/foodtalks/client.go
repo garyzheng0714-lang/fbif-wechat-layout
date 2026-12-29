@@ -691,7 +691,7 @@ type Company struct {
 }
 
 // SearchCompanies 按关键词检索公司库（GET /company/companies/search）。
-// 返回前 10 条即可覆盖匹配场景；调用方负责精确匹配与母/子公司选择。
+// 返回前 20 条，避免商超等高频关联巨头（如沃尔玛）被上下游提及挤出首页；调用方负责精确匹配与母/子公司选择。
 func (c *Client) SearchCompanies(ctx context.Context, keyword string) ([]Company, error) {
 	keyword = strings.TrimSpace(keyword)
 	if keyword == "" {
@@ -699,7 +699,7 @@ func (c *Client) SearchCompanies(ctx context.Context, keyword string) ([]Company
 	}
 	query := url.Values{}
 	query.Set("current", "1")
-	query.Set("size", "10")
+	query.Set("size", "20")
 	query.Set("keyword", keyword)
 	path := companySearchPath + "?" + query.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)

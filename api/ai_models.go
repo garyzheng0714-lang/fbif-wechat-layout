@@ -24,6 +24,7 @@ const (
 	aiTierPro                  = ai.TierPro
 	aiTierFlash                = ai.TierFlash
 	aiTierVision               = ai.TierVision
+	aiTierEditorVision  aiTier = "editor-vision"
 	aiTierRisk          aiTier = "review"
 	aiTierNews          aiTier = "news"
 	aiTierReprint       aiTier = "reprint"
@@ -32,6 +33,14 @@ const (
 
 // 转载沿用同一套取证和校对规则，只分开中台用途，普通稿与手工直发仍和网页校对一致。
 func (publishOrdinaryFlow) modelTier(tier aiTier) aiTier { return tier }
+
+// 编辑器和普通稿共用看图模型，只有编辑器预填需要尽早交还操作。
+func (publishManualEditorFlow) modelTier(tier aiTier) aiTier {
+	if tier == aiTierVision {
+		return aiTierEditorVision
+	}
+	return tier
+}
 
 func (*reprintOps) modelTier(tier aiTier) aiTier {
 	switch tier {
@@ -49,6 +58,9 @@ func modelHubEnabled() bool {
 }
 
 func aiModel(tier aiTier) string {
+	if tier == aiTierEditorVision {
+		tier = aiTierVision
+	}
 	if modelHubEnabled() {
 		switch tier {
 		case aiTierVision:
@@ -138,17 +150,18 @@ func aiConfigured() bool {
 
 func withAIUsage(ctx context.Context, rec *aiUsage) context.Context { return ai.WithUsage(ctx, rec) }
 
-func aiResponsesCall(ctx context.Context, model, systemPrompt string, userContent []map[string]any) (string, error) {
-	return currentAIClient(model).Responses(ctx, model, systemPrompt, userContent)
-}
-
-// 中台对长文校对有 295 秒整次上限。首个输出前可能静默超过短任务的两分钟，
-// 让中台先返回结果或明确超时，不增加重试，调用方的取消和更短截止时间始终有效。
-func aiReviewCall(ctx context.Context, tier aiTier, prompt string, content []map[string]any) (string, error) {
+func aiResponsesCall(ctx context.Context, tier aiTier, prompt string, content []map[string]any) (string, error) {
 	model := aiModel(tier)
 	client := currentAIClient(model)
 	if client.HubTask != "" {
-		client.IdleTimeout = min(5*time.Minute, client.MaxDuration)
+		// 后台预填、风险检查与校对都可能静默超过两分钟才有首个输出。
+		// 中台允许整次请求用 295 秒，调用方的取消和更短截止时间仍然生效。
+		switch tier {
+		case aiTierEditorVision, aiTierFlash, aiTierNews:
+			// 交互预填、短改写和快讯撰写保留原短时限。
+		default:
+			client.IdleTimeout = min(5*time.Minute, client.MaxDuration)
+		}
 	}
 	return client.Responses(ctx, model, prompt, content)
 }

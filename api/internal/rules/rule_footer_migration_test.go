@@ -377,7 +377,7 @@ func TestSiteFooterV22Upgrade(t *testing.T) {
 			}
 			if !tc.cloned {
 				before := got.Versions[0].Config
-				if current.Version != 8 || got.BuiltinVersion != 24 || !strings.Contains(strings.Join(ruleChangedPaths(got, 7), ","), "config.modules.bottom_blocks") {
+				if current.Version != 8 || got.BuiltinVersion != currentBuiltinRuleVersion || !strings.Contains(strings.Join(ruleChangedPaths(got, 7), ","), "config.modules.bottom_blocks") {
 					t.Error("内置升级未产生真实差异")
 				}
 				if raw, _ := json.Marshal(before); strings.Contains(string(raw), "project-article") || strings.Contains(string(raw), "ft_footer_fbif_expo_qr") {
@@ -496,7 +496,7 @@ func TestSiteSubmissionUpgradePreservesEditsAndHistory(t *testing.T) {
 	got := upgraded.Rules[site.ID]
 	now := latestRuleVersion(got)
 	line := fields(presets(now)[0])["html_lines"].([]any)
-	if got.BuiltinVersion != 24 || now.Version != v.Version+1 || !strings.Contains(line[0].(string), "*<a ") || line[1] != "<p>运营名片</p>" ||
+	if got.BuiltinVersion != currentBuiltinRuleVersion || now.Version != v.Version+1 || !strings.Contains(line[0].(string), "*<a ") || line[1] != "<p>运营名片</p>" ||
 		now.Config["unpublish_window_hours"] != "71" || fields(presets(now)[2])["html_lines"].([]any)[0] != "<p>手写资讯投稿</p>" ||
 		!reflect.DeepEqual(now.Behavior["lists"].(map[string]any)["repost_recommendations"], []any{"编辑专用"}) {
 		t.Fatal("只更新旧出厂投稿行，不重置运营文案、素材或其他设置")
@@ -509,5 +509,64 @@ func TestSiteSubmissionUpgradePreservesEditsAndHistory(t *testing.T) {
 	}
 	if needsSiteFooterMigration(upgraded) || latestRuleVersion(normalizeRuleStoreDocument(upgraded).Rules[site.ID]).Version != now.Version {
 		t.Fatal("重复迁移")
+	}
+}
+
+func TestSiteCreditPatternsV25UpgradePreservesCustomization(t *testing.T) {
+	doc := defaultRuleStoreDocumentV2()
+	site := doc.Rules[foodTalksSiteDefaultRulePresetID]
+	site.BuiltinVersion = 24
+	sv := latestRuleVersion(site)
+	sp := sv.Behavior["params"].(map[string]any)
+	sp["tail_credit_regex"].(map[string]any)["default"] = legacyTailCreditRegexV24
+	sp["caption_lead_regex"].(map[string]any)["default"] = legacyCaptionLeadRegexV24
+	sp["repost_source_regex"].(map[string]any)["default"] = legacyRepostSourceRegexV24
+	// 运营在 v24 刻意去掉了投稿行星号和“更多精彩文章”：v24→v25 升级绝不能重跑 v24 迁移把它们补回。
+	presets := sv.Config["modules"].(map[string]any)["bottom_blocks"].(map[string]any)["presets"].([]any)
+	stockLines := presets[0].(map[string]any)["blocks"].(map[string]any)["biz_coop"].(map[string]any)["fields"].(map[string]any)["html_lines"].([]any)
+	noStarLine := strings.Replace(stockLines[0].(string), "*<a ", "<a ", 1)
+	stockLines[0] = noStarLine
+	sv.Behavior["lists"].(map[string]any)["repost_recommendations"] = []any{"视频号推荐内容", "视频号推荐", "往期推荐", "更多精彩内容", "推荐阅读", "往期好文", "每日热文推荐"}
+	doc.Rules[site.ID] = site
+
+	series := doc.Rules[foodTalksSeriesSiteDefaultRulePresetID]
+	series.BuiltinVersion = 17
+	rv := latestRuleVersion(series)
+	rp := rv.Behavior["params"].(map[string]any)
+	rp["tail_credit_regex"].(map[string]any)["default"] = "^运营自定义署名："
+	rp["caption_lead_regex"].(map[string]any)["default"] = legacyCaptionLeadRegexV24
+	doc.Rules[series.ID] = series
+
+	if !needsSiteFooterMigration(doc) {
+		t.Fatal("v24/v17 需触发内置正则升级")
+	}
+	upgraded := normalizeRuleStoreDocument(doc)
+	gotSiteVer := latestRuleVersion(upgraded.Rules[site.ID])
+	gotSite := gotSiteVer.Behavior["params"].(map[string]any)
+	if gotSite["tail_credit_regex"].(map[string]any)["default"] != tailCreditRegexDefault ||
+		gotSite["caption_lead_regex"].(map[string]any)["default"] != siteCaptionLeadRegexDefault ||
+		gotSite["repost_source_regex"].(map[string]any)["default"] != siteRepostSourceRegexDefault {
+		t.Fatalf("未修改的旧出厂署名正则未升级: %+v", gotSite)
+	}
+	gotPresets := gotSiteVer.Config["modules"].(map[string]any)["bottom_blocks"].(map[string]any)["presets"].([]any)
+	gotLine0 := gotPresets[0].(map[string]any)["blocks"].(map[string]any)["biz_coop"].(map[string]any)["fields"].(map[string]any)["html_lines"].([]any)[0]
+	if gotLine0 != noStarLine {
+		t.Fatalf("v24→v25 不得重跑 v24 投稿行迁移覆盖运营删掉的星号: %v", gotLine0)
+	}
+	gotRecs := gotSiteVer.Behavior["lists"].(map[string]any)["repost_recommendations"].([]any)
+	for _, r := range gotRecs {
+		if r == "更多精彩文章" {
+			t.Fatalf("v24→v25 不得补回运营在 v24 删掉的“更多精彩文章”: %v", gotRecs)
+		}
+	}
+	gotSeries := latestRuleVersion(upgraded.Rules[series.ID]).Behavior["params"].(map[string]any)
+	if gotSeries["tail_credit_regex"].(map[string]any)["default"] != "^运营自定义署名：" {
+		t.Fatalf("运营自定义的 tail_credit_regex 不得被覆盖: %v", gotSeries["tail_credit_regex"])
+	}
+	if gotSeries["caption_lead_regex"].(map[string]any)["default"] != siteCaptionLeadRegexDefault {
+		t.Fatalf("系列默认未修改的 caption_lead_regex 应升级: %v", gotSeries["caption_lead_regex"])
+	}
+	if needsSiteFooterMigration(upgraded) {
+		t.Fatal("升级后不应重复迁移")
 	}
 }

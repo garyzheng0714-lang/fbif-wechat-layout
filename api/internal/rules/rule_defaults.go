@@ -211,10 +211,11 @@ func defaultRuleAccounts(now string) map[string]ruleAccount {
 // ft-default v23、ft-series v17（2026-12-18）：
 // 退役 FoodTalks 旧版 fbif_footer 页脚内容库，统一进 bottom_blocks 多套拖尾方案并内置「项目推文」与两张 FBIF 二维码素材。
 // ft-default v24、foodtalks-mp v19（2026-12-25）：恢复投稿行星号，识别新旧拖尾和更多精彩文章。
-const currentBuiltinRuleVersion = 24
+// ft-default v25、ft-series v18（2026-12-29）：统一署名和图片来源分隔符（补齐 ｜|丨/／），避免出品/撰文/编辑漏识别或升成 h2。
+const currentBuiltinRuleVersion = 25
 const defaultBuiltinRuleVersion = 16
 const fbifBuiltinRuleVersion = 21
-const ftSeriesSiteBuiltinRuleVersion = 17
+const ftSeriesSiteBuiltinRuleVersion = 18
 const foodTalksMpBuiltinRuleVersion = 19
 
 func builtinVersionForDefaultRule(id string) int {
@@ -448,13 +449,14 @@ func foodTalksSiteBaseBehavior() map[string]any {
 			"fbif_source_pattern":        map[string]any{"type": "string", "default": `(?i)FBIF|食品饮料创新|FoodInnovation`},
 			"image_caption_prefix_regex": map[string]any{"type": "string", "default": `(?i)^(图|图注|图片|上图|下图|表|资料来源|数据来源|图片来源|来源|注|Source|Photo|Image|Credit)\s*[：:\s\d]`},
 			"docx_preamble_author_regex": map[string]any{"type": "string", "default": `(?i)^[\s　]*(作者|Author)\s*[:：]`},
-			// 2026-08-17 运营反馈：补署名类前缀（作者/编辑…），转载稿尾部加粗署名行不再被误升 h2。
-			"caption_lead_regex": map[string]any{"type": "string", "default": `(?i)^(图|图注|图片|上图|下图|表|资料来源|数据来源|图片来源|来源|制图|截图|拍摄|摄影|注|作者|编辑|编审|责编|主编|美编|出品|策划|撰文|撰稿|排版|设计|校对|审校|选题|Source|Photo|Image|Credit)\s*[：:]`},
+			// 2026-08-17 运营反馈：补署名类前缀（作者/编辑…），转载稿尾部加粗署名行不再误升 h2；
+			// 2026-12-29：补齐竖线/斜线分隔符（图片来源｜、出品｜、来源｜、文｜、撰文/等）。
+			"caption_lead_regex": map[string]any{"type": "string", "default": siteCaptionLeadRegexDefault},
 			"footer_note_regex":  map[string]any{"type": "string", "default": `^(?:本文(?:未标注来源|作者\s*[：:]|图片来源)|图片均来自|[*＊]\s*注[：:])`},
 			// 尾部裸署名行（「来源：xxx」「作者：xxx，编辑：yyy」）：开头已有署名则删除，否则 14px 灰斜体
 			//（2026-08-17 运营反馈：此前掉进正文段呈黑色粗体）。仅文章尾部区域触发。
 			"tail_credit_regex":   map[string]any{"type": "string", "default": tailCreditRegexDefault},
-			"repost_source_regex": map[string]any{"type": "string", "default": `^来源[：:]\s*(.+)$`},
+			"repost_source_regex": map[string]any{"type": "string", "default": siteRepostSourceRegexDefault},
 			// 商务合作导联行（62139/62303 成品：14px 斜体、文本 #7f7f7f、链接保留）——2026-06-11 反馈问题九。
 			"biz_coop_line_regex": map[string]any{"type": "string", "default": `^\s*(?:商务合作对接请点击|如有合作意向)`},
 		},
@@ -677,6 +679,12 @@ func defaultRuleStoreDocumentV2() ruleStoreDocumentV2 {
 	}
 }
 
-// tailCreditRegexDefault 裸署名行（来源、作者、编辑、出品…，冒号竖线都认）。网站那份在
-// public/js/rule-behavior-foodtalks.js TAIL_CREDIT_REGEX_DEFAULT；解析认开头署名组也用它（wechat_captions.go）。
-const tailCreditRegexDefault = `^(?:来源|出处|作者|编辑|编审|责编|主编|总编辑|新媒体编辑|中文编辑|英文来源|美编|视觉|新视觉|创意|出品|策划|监制|撰文|撰稿|排版|设计|校对|审校|审核|选题|翻译|编译|采访|文)(?:\s*[/／、]\s*(?:来源|出处|作者|编辑|编审|责编|主编|总编辑|新媒体编辑|中文编辑|英文来源|美编|视觉|新视觉|创意|出品|策划|监制|撰文|撰稿|排版|设计|校对|审校|审核|选题|翻译|编译|采访|文))?\s*[：:｜|]\s*\S`
+// siteCaptionLeadRegexDefault 标题判据排除的图注、图片来源与署名行前缀；与 public/js/heading-detect.js CAPTION_LEAD_RE 一致。
+const siteCaptionLeadRegexDefault = `(?i)^(?:(?:图|图注|图片|上图|下图|表|制图|截图|拍摄|摄影|注|排版|设计|选题|Source|Photo|Image|Credit)\s*[：:]|(?:资料来源|数据来源|图片来源|图源|来源|出处|作者|编辑|编审|责编|主编|美编|出品|策划|撰文|撰稿|校对|审校|文)\s*[：:｜|丨]|(?:图片来源|图源|作者|撰文|撰稿|文|编辑|编审|责编|主编)\s*[/／]\s*[^。！？!?，,；;]{1,24}$)`
+
+// siteRepostSourceRegexDefault 网站提取转载来源行；与 publish_provenance.go 均认「来源/出处」。
+const siteRepostSourceRegexDefault = `^(?:来源|出处)[：:]\s*(.+)$`
+
+// tailCreditRegexDefault 裸署名行：冒号/竖线认全部职务，斜杠只认明确作者/编辑词且无句末标点，避免误删「设计/生产一体化」「出品/品控流程标准化」「来源/产地与品质」等正文/标题。
+// 网站那份在 public/js/rule-behavior-foodtalks.js TAIL_CREDIT_REGEX_DEFAULT；解析认开头署名组也用它（wechat_captions.go）。
+const tailCreditRegexDefault = `^(?:(?:来源|出处|作者|编辑|编审|[责主美]编|总编辑|新媒体编辑|中文编辑|英文来源|视觉|新视觉|创意|出品|策划|监制|撰[文稿]|排版|设计|校对|审[校核]|选题|[翻编]译|采访|文)(?:\s*[/／、]\s*(?:来源|出处|作者|编辑|编审|[责主美]编|总编辑|新媒体编辑|中文编辑|英文来源|视觉|新视觉|创意|出品|策划|监制|撰[文稿]|排版|设计|校对|审[校核]|选题|[翻编]译|采访|文))?\s*[：:｜|丨]\s*\S|(?:作者|撰[文稿]|文|编辑|编审|[责主]编)\s*[/／]\s*[^。！？!?，,；;]{1,24}$)`

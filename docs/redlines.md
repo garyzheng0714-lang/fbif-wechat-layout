@@ -108,6 +108,8 @@ FBIF、WowFood 的字形靠复制时读 `css/wx-theme.css` 内联进去：读不
 
 41. **公司库自动关联**（2026-12-25 用户决定）。自动转载和编辑器直发沿用预填请求，单独取得报道主体和反复提及的品牌。默认只选主体，正文至少提到两次的其他品牌供编辑替换或增删，同一公司只计一次，总数不超过 3 家。正文次数不算图注、链接地址或拖尾。提交时省略公司编号沿用当前选择，空数组表示全部取消。普通文章仍取内容标签。
 
+预填失败时，从静态词表与标题正文重复短语双向发现候选，只有标题经公司库核实指向唯一明确主体（正文至少提及两次、非举例/评论口径，且标题其余词表或并列连接词另一侧未核实出其他公司；核对出错/超时按保守不选）才预选该公司。预填成功且明确没有主体时保持空选，编辑取消的公司也不补回。
+
 用 GET /company/companies/search 检索，核对中英文全称、官方简称及归属编号一致的品牌。多条同名优先唯一的中国主体，仍有歧义就放弃。正文首次可链接位置注入 mc-company-link，标题、图注、已有链接内不注入。同步写 relatedCompanyIds。检索失败只降级，禁止部分包含匹配或自建公司。
 
 ## §42 Mote 系列链接改站内
@@ -239,6 +241,7 @@ FBIF、WowFood 的字形靠复制时读 `css/wx-theme.css` 内联进去：读不
 - 40：`tests/{foodtalks-site-docx,foodtalks-site-behavior,heading-detect,site-interview}.test.mjs`（正文没写来源用公众号名：`转载署名：正文没写来源时用公众号名`；照判定补来源：`开头署名：照后台的原创/转载判定补来源，开头已写明出处的不补`）、`tests/layout-parity.test.mjs`（`排版接口：抓取带来的原创/转载判定…`）、`api/publish_series_tag_repair_test.go`（`TestRepairNewsLinksRepostNoticeSource`）、`api/publish_site_enhance_test.go`（declared-source/provenance/render-source 用例）、`api/wechat_blocks_test.go`（meta 三值）、`api/publish_original_url.go`、`api/publish_tikhub_worklist.go`（改标题转载找原文：`TestDefaultLookupWechatFindsRetitledOriginalByBody`、`TestDefaultLookupWechatFallsBackToLeadSentence`、`TestResolveRepostOriginalSearchesWechatEvenWhenFeedHasSource`；声明用原文标题：`tests/render-service-site.test.mjs`）；转载满 3 次订阅 `api/publish_repost_sources_test.go`（重启补交从没交过的号 `TestRecoverRepostSubscribeCatchesUpSourcesAlreadyOverThreshold`，Feed 回过话的不随重启重交 `TestRecoverRepostSubscribeSkipsSourcesFeedAlreadyAnswered`）。
 
 - 41：`api/site_editor_companies_test.go`、`api/publish_company_links_test.go`、`api/company_match_smoke_test.go`（2026-08-17 生产检索快照）。
+- 41、54 的预填超时由两条流程测试覆盖。`TestReprintSlowPrefillAndRiskReachReviewTogether` 验证预填和风险检查同时慢时，待审稿仍有出处、公司编号和正文链接。`TestGroupReprintTimeoutKeepsCompanyForHumanReview` 验证群内转载遇到中台超时时，明确的标题主体仍在编辑器中选中，正文只链接首次提及，审核卡提醒核对出处，未经确认不写稿。
 
 - 42：`api/publish_mote_series_links_test.go`；40④ 存量声明修复：`TestRepairNewsLinksRepostNoticeOriginalTitle`；39/42 存量修复与 TikHub 取标题：`api/publish_series_tag_repair_test.go`。
 

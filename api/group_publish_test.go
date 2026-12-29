@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -329,6 +330,64 @@ func TestGroupReprintNoSecondConfirmation(t *testing.T) {
 	}
 }
 
+// 群里明确说“转载”通常会直接发稿。即使风险通过，公司补选也不能代替出处核对。
+func TestGroupReprintTimeoutKeepsCompanyForHumanReview(t *testing.T) {
+	env := newGroupFixture(t)
+	p := env.pipeline
+	fetch := p.fetch
+	p.fetch = func(ctx context.Context, url string) (publishFetchedArticle, error) {
+		a, err := fetch(ctx, url)
+		a.Title, a.SourceName = "娃哈哈巢湖工厂已正式关停，绝大多数员工签了0.6N离职补偿协议", "蓝鲸新闻"
+		return a, err
+	}
+	p.render = func(context.Context, string, string, string, bool) (publishRenderResult, error) {
+		const body = "<p>据报道，娃哈哈巢湖工厂已关停。</p><p>工厂一直在生产娃哈哈产品。</p>"
+		html := strings.Replace(testPublishRenderedHTML, "<p>正文</p>", body, 1)
+		return successfulPublishRenderResult(html, testPublishResolvedRule()), nil
+	}
+	var calls atomic.Int32
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if task := r.Header.Get("X-FBIF-Task"); task != "reprint-vision" {
+			t.Errorf("转载预填走错了中台用途 %q", task)
+		}
+		http.Error(w, "timeout", http.StatusGatewayTimeout)
+	}))
+	t.Cleanup(hub.Close)
+	t.Setenv("HUB_MODEL_URL", hub.URL+"/api/model/v1")
+	t.Setenv("HUB_MODEL_KEY", "synthetic")
+	p.enrich = aiEnrichArticle
+	env.ft.intercept = func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != "/company/companies/search" || r.URL.Query().Get("keyword") != "娃哈哈" {
+			return false
+		}
+		fmt.Fprint(w, `{"code":0,"data":{"records":[{"id":113,"cnName":"杭州娃哈哈集团有限公司","shortCnName":"娃哈哈,娃哈哈集团","urlCode":"Wahaha"}]}}`)
+		return true
+	}
+
+	env.receive(t, "om_cmd", "ou_reviewer", testPublishSourceURL+" 转载")
+	j := mustJob(t, env.publishTestEnv, 1)
+	if j.RiskLevel != riskcheck.LevelPass || j.Stage != publishStageAwaitingReview || j.MachineReview != reviewHold ||
+		j.GroupApproved || j.ReprintSourceChecked || !strings.Contains(env.latestCard(j.ReviewCardMsgID), "出处还没核实") {
+		t.Fatalf("预填超时应留待人工核对出处，阶段 %s，风险 %s，原因 %q", j.Stage, j.RiskLevel, j.MachineReviewReason)
+	}
+	editor := authUser{Name: "测试编辑"}
+	draft := p.buildReprintEditorResponse(j, editor)
+	req := siteEditorDraftPayload{ReviewVersion: draft.ReviewVersion, Title: draft.Title, ContentHTML: draft.ContentHTML}
+	pre, status, err := p.precheckReprintEditor(t.Context(), j.ID, req, editor)
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("待审稿预检失败 %d %v", status, err)
+	}
+	links := strings.Count(draft.ContentHTML, "mc-company-link")
+	if len(pre.CompanyIDs) != 1 || pre.CompanyIDs[0] != 113 || links != 1 || !strings.Contains(draft.ContentHTML, ">娃哈哈</a>巢湖工厂") {
+		t.Errorf("编辑打开待审稿应选中娃哈哈并只链接首次提及，实际公司编号 %v，链接 %d 处", pre.CompanyIDs, links)
+	}
+	if creates, updates := env.ft.counts(); creates+updates != 0 || calls.Load() != 1 || len(env.sent) != 1 {
+		t.Errorf("预填 %d 次，审核卡 %d 张，写稿 %d 次", calls.Load(), len(env.sent), creates+updates)
+	}
+	t.Logf("风险 %s，%s，编辑器公司编号 %v，链接 %d 处", j.RiskLevel, j.MachineReviewReason, pre.CompanyIDs, links)
+}
+
 func TestGroupChoiceUpdatesOnlyOriginalCard(t *testing.T) {
 	for _, kind := range []string{opsFlash, opsReprint} {
 		t.Run(kind, func(t *testing.T) {
@@ -637,6 +696,20 @@ func TestGroupOnlyAcceptsUnambiguousOriginalLinks(t *testing.T) {
 	card := env.sent[len(env.sent)-1]
 	if strings.Contains(card, "private") || !strings.Contains(card, "https://mp.weixin.qq.com/s/Slug_1") || !strings.Contains(card, "转载文章") {
 		t.Fatal("卡片未用干净的原文链接")
+	}
+}
+
+func TestGroupIgnoresMessagesWithoutLink(t *testing.T) {
+	env := newGroupFixture(t)
+	t.Setenv("FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS", "1")
+	// 运营群里直接回复机器人卡片反馈问题（自动带 @机器人 但没有链接），以及私聊无链接消息，均不应回复“没有提交”。
+	env.receive(t, "om_fb_1", "ou_editor", "这篇没有识别公司库")
+	env.receive(t, "om_fb_2", "ou_editor", "这篇没有识别作者和编辑加到文章前")
+	env.receive(t, "om_fb_3", "ou_editor", "快讯")
+	env.receiveIn(t, "oc_direct", "om_dm_1", "ou_editor", "这篇没有识别公司库")
+	if len(env.sent) != 0 || env.botReads != 0 || env.lookups != 0 || env.fetchCalls != 0 {
+		t.Fatalf("未带链接的消息不应回复或触发外部调用：sent=%d botReads=%d lookups=%d fetch=%d cards=%v",
+			len(env.sent), env.botReads, env.lookups, env.fetchCalls, env.sent)
 	}
 }
 

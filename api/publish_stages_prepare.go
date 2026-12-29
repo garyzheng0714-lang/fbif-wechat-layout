@@ -469,7 +469,7 @@ func (p *publishPipeline) stageEnrich(ctx context.Context, job publishJob) error
 	tagged := job
 	tagged.Tags = result.Tags
 	if reprintOpsLine.owns(job) {
-		tagged.CompanyOptions = p.findCompanyOptions(ctx, tagged, result.CompanySubjects, result.CompanyMentions)
+		tagged.CompanyOptions = p.findCompanyOptionsWithFallback(ctx, tagged, result.CompanySubjects, result.CompanyMentions, result.Fallback)
 	}
 	linkedHTML, _ := p.applySiteCompanyLinks(ctx, tagged)
 	_, swapped, uerr := p.store.UpdateIf(job.ID, func(current publishJob) bool {

@@ -202,6 +202,7 @@ func inferCompatibleCaptionBindings(
 			continue
 		}
 		if observed[textIndex].RawKind != "text" ||
+			isSlashSourceBeforeArticleCredit(observed, textIndex) ||
 			!isCompatibleCaptionFirstLine(media, observed[textIndex], profile, opts) {
 			continue
 		}
@@ -229,7 +230,9 @@ func inferCompatibleCaptionBindings(
 				break
 			}
 			candidate := observed[next]
-			if candidate.RawKind != "text" || !isCompatibleCaptionContinuation(candidate, profile, opts) {
+			if candidate.RawKind != "text" ||
+				isSlashSourceBeforeArticleCredit(observed, next) ||
+				!isCompatibleCaptionContinuation(candidate, profile, opts) {
 				break
 			}
 			bindings[next] = CaptionBinding{
@@ -321,11 +324,17 @@ func bindHeadImageCredit(observed []ObservedBlock, bindings map[int]CaptionBindi
 			}
 			first = i
 		case "text":
-			if first < 0 || !isHeadImageCreditLine(obs.Text) {
+			if first < 0 {
+				continue
+			}
+			bound, ok := bindings[i]
+			// 已被图注规则直接挂在图下的「图片来源：X」保留原 Reason；只补捞被开头署名组隔开、尚未绑定图片的「图片来源：X」。
+			isHeadImgCredit := isHeadImageCreditLine(obs.Text) ||
+				(!ok && imageSourceCreditRE.MatchString(trimCreditLead(obs.Text)) && inHeadCreditGroup(observed, bindings, i, first))
+			if !isHeadImgCredit {
 				continue
 			}
 			media := observed[first]
-			bound, ok := bindings[i]
 			switch {
 			case ok && bound.MediaID != media.MediaID:
 				return bindings // 原文挂在别的图上的不动
@@ -420,7 +429,7 @@ func placeHeadImageCredit(decisions []RoleDecision, observed []ObservedBlock) []
 }
 
 // headImageCreditLabel 题图来源的开头；外发缩写图注时也靠它认出来源、原样保留（publish_external_captions.go）。
-const headImageCreditLabel = `(?:题图|头图|封面图)\s*[：:｜|/]`
+const headImageCreditLabel = `(?:题图|头图|封面图)\s*[：:｜|丨/／]`
 
 var headImageCreditRE = regexp.MustCompile(`^` + headImageCreditLabel + `\s*\S`)
 
@@ -435,20 +444,39 @@ const headCreditScanBlocks = 5
 var (
 	headCreditLineRE = regexp.MustCompile(tailCreditRegexDefault)
 	// 题图行后面一起挪的图片来源要带冒号竖线（「图片来源：品牌档案馆」），「图片来源是否合法…」这类正文不算。
-	imageSourceCreditRE = regexp.MustCompile(`^(?:图片来源|图源)\s*[：:｜|/]`)
+	imageSourceCreditRE = regexp.MustCompile(`^(?:图片来源|图源)\s*[：:｜|丨/／]`)
+	// 署名与声明行绝不当作图片说明：冒号/竖线认全部职务，斜杠只认明确作者/编辑词且无句末标点（兼容「撰文/赵辉，编辑/蔡建桢」合行）。
+	// 不含「来源/出处」和单独的「出品/…」，以免拆掉图表来源图注或误伤「出品/品控流程标准化」等标题。
+	articleCreditBlockCaptionRE = regexp.MustCompile(`^(?:(?:作者|撰文|撰稿|文|编辑|编审|责编|责任编辑|主编|总编辑|美编|出品|策划|监制|统筹|审校|校对|翻译|编译|采访|声明)\s*[：:｜|丨]\s*\S|(?:作者|撰文|撰稿|文|编辑|编审|责编|主编)\s*[/／]\s*[^。！？!?，,；;]{1,24}(?:[，,；;]\s*(?:作者|撰文|撰稿|文|编辑|编审|责编|主编|美编|翻译|编译|采访|统筹|审校)\s*[：:｜|丨/／]\s*[^。！？!?，,；;]{1,24})*$)`)
+	// 开头署名与出处元数据行：既不归图注，也不升章节标题。
+	prefaceMetadataLineRE = regexp.MustCompile(`^(?:(?:来源|出处|作者|撰文|撰稿|文|编辑|编审|责编|责任编辑|主编|总编辑|美编|出品|策划|监制|统筹|审校|校对|翻译|编译|采访)\s*[：:｜|丨]\s*\S|(?:作者|撰文|撰稿|文|编辑|编审|责编|主编)\s*[/／]\s*[^。！？!?，,；;]{1,24}(?:[，,；;]\s*(?:作者|撰文|撰稿|文|编辑|编审|责编|主编|美编|翻译|编译|采访|统筹|审校)\s*[：:｜|丨/／]\s*[^。！？!?，,；;]{1,24})*$)`)
+	// 斜线出品/来源行仅在紧邻后续明确作者/编辑署名行时（如「出品/联商专栏 → 撰文/林尚」）不当作图片说明。
+	slashSourceLineRE = regexp.MustCompile(`^(?:出品|来源|出处)\s*[/／]\s*[^。！？!?，,；;]{1,24}$`)
 )
+
+func isSlashSourceBeforeArticleCredit(observed []ObservedBlock, i int) bool {
+	if i < 0 || i >= len(observed) || !slashSourceLineRE.MatchString(trimCreditLead(observed[i].Text)) {
+		return false
+	}
+	next := nextMeaningfulIndex(observed, i)
+	return next >= 0 && observed[next].RawKind == "text" && blocksCaptionAssociationAsArticleCredit(observed[next].Text)
+}
 
 func isHeadCreditLine(text string) bool {
 	return headCreditLineRE.MatchString(trimCreditLead(text))
 }
 
+func isHeadCreditGroupLine(text string) bool {
+	return isHeadCreditLine(text) || blocksCaptionAssociationAsArticleCredit(text)
+}
+
 // inHeadCreditGroup 题图行在开头署名那组里：前面的正文（署名行、图注不算）不到 5 段，紧跟第一张图（或它的图注），
-// 或前后挨着一行署名（作者、编辑、责编、出品…，冒号竖线都认）。
+// 或前后挨着一行署名（作者、编辑、责编、出品、合行斜线署名…，冒号竖线斜杠都认）。
 func inHeadCreditGroup(observed []ObservedBlock, bindings map[int]CaptionBinding, i, first int) bool {
 	texts := 0
 	for j := 0; j < i; j++ {
 		if _, isCap := bindings[j]; !isCap && observed[j].RawKind == "text" && strings.TrimSpace(observed[j].Text) != "" &&
-			!isHeadCreditLine(observed[j].Text) {
+			!isHeadCreditGroupLine(observed[j].Text) {
 			texts++
 		}
 	}
@@ -460,7 +488,7 @@ func inHeadCreditGroup(observed []ObservedBlock, bindings map[int]CaptionBinding
 		return true
 	}
 	for _, j := range []int{prev, nextMeaningfulIndex(observed, i)} {
-		if j >= 0 && observed[j].RawKind == "text" && isHeadCreditLine(observed[j].Text) {
+		if j >= 0 && observed[j].RawKind == "text" && isHeadCreditGroupLine(observed[j].Text) {
 			return true
 		}
 	}
@@ -468,14 +496,7 @@ func inHeadCreditGroup(observed []ObservedBlock, bindings map[int]CaptionBinding
 }
 
 func blocksCaptionAssociationAsArticleCredit(text string) bool {
-	t := trimCreditLead(text)
-	for _, prefix := range []string{"作者", "撰文", "文", "编辑", "出品", "声明"} {
-		if strings.HasPrefix(t, prefix+"：") || strings.HasPrefix(t, prefix+":") ||
-			strings.HasPrefix(t, prefix+" |") || strings.HasPrefix(t, prefix+"｜") {
-			return true
-		}
-	}
-	return false
+	return articleCreditBlockCaptionRE.MatchString(trimCreditLead(text))
 }
 
 type captionGroupKey struct {
@@ -546,17 +567,7 @@ func captionTextCharLimit(obs ObservedBlock, opts articleBlockOptions) int {
 }
 
 func isPrefaceMetadataLine(text string) bool {
-	t := trimCreditLead(text)
-	if t == "" {
-		return false
-	}
-	prefixes := []string{"作者", "撰文", "文", "来源", "编辑", "出品"}
-	for _, p := range prefixes {
-		if strings.HasPrefix(t, p+"：") || strings.HasPrefix(t, p+":") || strings.HasPrefix(t, p+" |") || strings.HasPrefix(t, p+"｜") {
-			return true
-		}
-	}
-	return false
+	return prefaceMetadataLineRE.MatchString(trimCreditLead(text))
 }
 
 func isImageSourceLine(text string) bool {

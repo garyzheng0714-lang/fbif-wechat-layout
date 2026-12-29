@@ -21,6 +21,7 @@ func (p *publishPipeline) enrichManualArticle(
 	candidateImages []string,
 ) map[string]any {
 	tmp := publishJob{
+		Flow:           publishFlowManualEditor,
 		Title:          strings.TrimSpace(title),
 		SourceName:     strings.TrimSpace(sourceName),
 		SourceURL:      strings.TrimSpace(sourceURL),
@@ -38,6 +39,21 @@ func (p *publishPipeline) enrichManualArticle(
 		}
 	} else {
 		enriched = fallbackEnrichment(tmp, errors.New("AI 预填未配置"))
+	}
+
+	if enriched.Fallback && p != nil && p.hasSiteAPI(tmp) {
+		opts := p.findCompanyOptionsWithFallback(ctx, tmp, enriched.CompanySubjects, nil, true)
+		var fallbackSubjects []string
+		for _, o := range opts {
+			if o.Primary {
+				fallbackSubjects = append(fallbackSubjects, o.Word)
+			}
+		}
+		if len(fallbackSubjects) > 0 {
+			enriched.CompanySubjects = fallbackSubjects
+		} else {
+			enriched.CompanySubjects = nil
+		}
 	}
 
 	// 封面与摘要优先保留公众号原值（红线：公众号原封面/摘要优先，AI 仅兜底）。

@@ -21,7 +21,9 @@ func needsSiteFooterMigration(doc ruleStoreDocumentV2) bool {
 		if r.MigrationRequired {
 			continue
 		}
-		if r.ID == foodTalksSiteDefaultRulePresetID && r.BuiltinVersion < 24 || r.ID == foodTalksMpDefaultRulePresetID && r.BuiltinVersion < 19 {
+		if r.ID == foodTalksSiteDefaultRulePresetID && r.BuiltinVersion < 25 ||
+			r.ID == foodTalksSeriesSiteDefaultRulePresetID && r.BuiltinVersion < 18 ||
+			r.ID == foodTalksMpDefaultRulePresetID && r.BuiltinVersion < 19 {
 			return true
 		}
 		if ruleChannelForBaseline(r.BaselineID) != "ft" {
@@ -41,41 +43,71 @@ func needsSiteFooterMigration(doc ruleStoreDocumentV2) bool {
 	return false
 }
 
-// 只改新修订中仍和出厂值相同的那一行或词表。手动删除的区块不补回，先前修订不动。
-func upgradeSubmissionFooter(id string, v *rulePresetVersion) {
+// 只改新修订中仍和出厂值相同的那一行或词表，并按升级前版本限定执行范围，避免新版本升级时回填运营在上一版已删掉的旧项。
+func upgradeSubmissionFooter(id string, prevVersion int, v *rulePresetVersion) {
 	switch id {
 	case foodTalksSiteDefaultRulePresetID:
-		mods, _ := v.Config["modules"].(map[string]any)
-		bb, _ := mods["bottom_blocks"].(map[string]any)
-		presets, _ := bb["presets"].([]any)
-		for _, p := range presets {
-			preset, _ := p.(map[string]any)
-			if preset["id"] != "fbif-original" && preset["id"] != "repost-simple" {
-				continue
+		if prevVersion < 24 {
+			mods, _ := v.Config["modules"].(map[string]any)
+			bb, _ := mods["bottom_blocks"].(map[string]any)
+			presets, _ := bb["presets"].([]any)
+			for _, p := range presets {
+				preset, _ := p.(map[string]any)
+				if preset["id"] != "fbif-original" && preset["id"] != "repost-simple" {
+					continue
+				}
+				blocks, _ := preset["blocks"].(map[string]any)
+				block, _ := blocks["biz_coop"].(map[string]any)
+				fields, _ := block["fields"].(map[string]any)
+				lines, _ := fields["html_lines"].([]any)
+				if len(lines) == 0 {
+					continue
+				}
+				line, _ := lines[0].(string)
+				if fmt.Sprintf("%x", sha256.Sum256([]byte(line))) == "21d58dd965b3ae1d3a63e4caf89ebc8a95944dcdeb3328e169059e3f0b7261f4" {
+					lines[0] = siteSubmissionHTML
+				}
 			}
-			blocks, _ := preset["blocks"].(map[string]any)
-			block, _ := blocks["biz_coop"].(map[string]any)
-			fields, _ := block["fields"].(map[string]any)
-			lines, _ := fields["html_lines"].([]any)
-			if len(lines) == 0 {
-				continue
-			}
-			line, _ := lines[0].(string)
-			if fmt.Sprintf("%x", sha256.Sum256([]byte(line))) == "21d58dd965b3ae1d3a63e4caf89ebc8a95944dcdeb3328e169059e3f0b7261f4" {
-				lines[0] = siteSubmissionHTML
+			lists, _ := v.Behavior["lists"].(map[string]any)
+			old := []any{"视频号推荐内容", "视频号推荐", "往期推荐", "更多精彩内容", "推荐阅读", "往期好文", "每日热文推荐"}
+			if reflect.DeepEqual(lists["repost_recommendations"], old) {
+				lists["repost_recommendations"] = append(old, "更多精彩文章")
 			}
 		}
-		lists, _ := v.Behavior["lists"].(map[string]any)
-		old := []any{"视频号推荐内容", "视频号推荐", "往期推荐", "更多精彩内容", "推荐阅读", "往期好文", "每日热文推荐"}
-		if reflect.DeepEqual(lists["repost_recommendations"], old) {
-			lists["repost_recommendations"] = append(old, "更多精彩文章")
+		if prevVersion < 25 {
+			upgradeSiteCreditPatterns(v)
+		}
+	case foodTalksSeriesSiteDefaultRulePresetID:
+		if prevVersion < 18 {
+			upgradeSiteCreditPatterns(v)
 		}
 	case foodTalksMpDefaultRulePresetID:
-		params, _ := v.Behavior["params"].(map[string]any)
-		pattern, _ := params["site_footer_start_regex"].(map[string]any)
-		if pattern["default"] == `^(提示\s*[：:]\s*$|[*＊]\s*资讯投稿与商务合作|资讯投稿\s*欢迎点击提交，商务合作请查看|加入微信群\s*$|关注公众号\s*$|点击获取更多全球食品资讯)` {
-			pattern["default"] = siteSubmissionPattern
+		if prevVersion < 19 {
+			params, _ := v.Behavior["params"].(map[string]any)
+			pattern, _ := params["site_footer_start_regex"].(map[string]any)
+			if pattern["default"] == `^(提示\s*[：:]\s*$|[*＊]\s*资讯投稿与商务合作|资讯投稿\s*欢迎点击提交，商务合作请查看|加入微信群\s*$|关注公众号\s*$|点击获取更多全球食品资讯)` {
+				pattern["default"] = siteSubmissionPattern
+			}
 		}
+	}
+}
+
+const (
+	legacyTailCreditRegexV24   = `^(?:来源|出处|作者|编辑|编审|责编|主编|总编辑|新媒体编辑|中文编辑|英文来源|美编|视觉|新视觉|创意|出品|策划|监制|撰文|撰稿|排版|设计|校对|审校|审核|选题|翻译|编译|采访|文)(?:\s*[/／、]\s*(?:来源|出处|作者|编辑|编审|责编|主编|总编辑|新媒体编辑|中文编辑|英文来源|美编|视觉|新视觉|创意|出品|策划|监制|撰文|撰稿|排版|设计|校对|审校|审核|选题|翻译|编译|采访|文))?\s*[：:｜|]\s*\S`
+	legacyCaptionLeadRegexV24  = `(?i)^(图|图注|图片|上图|下图|表|资料来源|数据来源|图片来源|来源|制图|截图|拍摄|摄影|注|作者|编辑|编审|责编|主编|美编|出品|策划|撰文|撰稿|排版|设计|校对|审校|选题|Source|Photo|Image|Credit)\s*[：:]`
+	legacyRepostSourceRegexV24 = `^来源[：:]\s*(.+)$`
+)
+
+func upgradeSiteCreditPatterns(v *rulePresetVersion) {
+	params, _ := v.Behavior["params"].(map[string]any)
+	if tail, _ := params["tail_credit_regex"].(map[string]any); tail != nil && tail["default"] == legacyTailCreditRegexV24 {
+		tail["default"] = tailCreditRegexDefault
+	}
+	if capLead, _ := params["caption_lead_regex"].(map[string]any); capLead != nil && capLead["default"] == legacyCaptionLeadRegexV24 {
+		capLead["default"] = siteCaptionLeadRegexDefault
+	}
+	if repostSrc, _ := params["repost_source_regex"].(map[string]any); repostSrc != nil && repostSrc["default"] == legacyRepostSourceRegexV24 {
+		repostSrc["default"] = siteRepostSourceRegexDefault
 	}
 }
 

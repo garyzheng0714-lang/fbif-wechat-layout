@@ -55,6 +55,8 @@ export function repostRules(behavior = {}) {
     const start = text.indexOf(action);
     return start >= 0 && has(text.slice(start + action.length, start + action.length + 32), targets);
   });
+  const multiRoleSplitRe = /(?:[，,；;]\s*|\s+)(?=(?:作者|撰文|撰稿|文|编辑|编审|责编|主编|美编|翻译|编译|采访|统筹|审校|出品|来源|出处)\s*[：:｜|丨/／])/;
+  const roleSegRe = /^(?:作者|撰文|撰稿|文|编辑|编审|责编|主编|美编|翻译|编译|采访|统筹|审校|出品|来源|出处)\s*(?:[：:｜|丨]\s*[^。！？!?]{1,24}|[/／]\s*[^。！？!?，,；;]{1,24})$/;
   function credit(text) {
     const line = text.replace(/[\u200b-\u200f\u2060\ufeff]/g, '').replace(/^[|｜丨]\s*/, '').trim();
     if (line.length > 68) return '';
@@ -62,7 +64,14 @@ export function repostRules(behavior = {}) {
       if (!line.startsWith(word)) continue;
       const suffix = line.slice(word.length).trim();
       if (!word.endsWith('为') && !/^[：:｜|丨/／]/.test(suffix)) continue;
-      const name = suffix.replace(/^[：:｜|丨/／]\s*/, '').replace(/[。.]$/, '');
+      if (!word.endsWith('为') && /^[/／]/.test(suffix)) {
+        const rawName = suffix.replace(/^[/／]\s*/, '');
+        const parts = rawName.split(multiRoleSplitRe);
+        if (!parts[0] || parts[0].length > 24 || /[。！？!?，,；;]/.test(parts[0])) continue;
+        if (parts.slice(1).some(seg => !roleSegRe.test(seg))) continue;
+        return rawName;
+      }
+      const name = suffix.replace(/^[：:｜|丨]\s*/, '').replace(/[。.]$/, '');
       if (name && !/[。！？]/.test(name)) return name;
     }
     return '';

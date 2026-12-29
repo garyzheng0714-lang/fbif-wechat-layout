@@ -2,7 +2,7 @@ package main
 
 // publish_enrich.go — AI 预填发布参数。enriching 阶段（图已转存，模型看到的封面候选就是最终地址）调 MiMo 看图档
 // （ai_models.go），产出封面（从候选图里选）、摘要、1-3 个标签、正文里的作者名和给人看的说明。
-// 模型只产元数据，不改正文；公司库链接是 stageEnrich 按标签另写的（applySiteCompanyLinks）。
+// 模型只产元数据，不改正文。stageEnrich 按报道主体或普通稿标签核对公司库后加链接。
 //
 // 封面要看图，模型必须真的收到图片（2026-10-07 用户裁定：看图用 Flash）。此前
 // 「豆包 A + 纯文本 DeepSeek B + 纯文本判决」已删除：看不见图的 B 与判决凭网址顺序
@@ -39,6 +39,7 @@ type publishEnrichment struct {
 	Author          string
 	SourceName      string // 正文声明的原始出处（「本文来自微信公众号：XX」），没有则空
 	SourceChecked   bool   // 明确答了出处（空串表示没有声明），且没有因缺证据被清掉
+	Fallback        bool   // AI 预填未执行，走了规则兜底
 	Notes           string
 }
 
@@ -74,7 +75,7 @@ func aiEnrichArticle(ctx context.Context, job publishJob) (publishEnrichment, er
 			map[string]any{"type": "input_text", "text": fmt.Sprintf("候选图 %d：%s", i+1, u)},
 			map[string]any{"type": "input_image", "image_url": u})
 	}
-	text, err := aiResponsesCall(ctx, aiModel(job.flow().modelTier(aiTierVision)), editorialEnrichSystemPrompt(), userContent)
+	text, err := aiResponsesCall(ctx, job.flow().modelTier(aiTierVision), editorialEnrichSystemPrompt(), userContent)
 	if err != nil {
 		return publishEnrichment{}, err
 	}
@@ -184,20 +185,18 @@ func normalizeEnrichmentEvidence(value string) string {
 	}, strings.TrimSpace(value)))
 }
 
-// fallbackEnrichment 规则兜底（施工图钉死）：封面不动（mirroring 已用正文第一图兜底
-// 且 OSS 化）、摘要=正文纯文本前 40 字（编辑部摘要 84% ≤40 字，规范文档 §3——规则
-// 兜底写不出钩子，至少长度不越线）、author 空（编辑部 132/163 篇作者为空且宁空勿造，
-// 规范 §5；来源信息由 source_name 承载不塞 author）、tags 空、notes 写明未执行原因
-// （一句话，截断防错误串刷屏卡片）。
+// fallbackEnrichment 保留原封面，摘要取正文前 40 字，作者和标签留空。
+// 转载和直发仍需用公司库核对标题主体。普通稿只用 Tags，不会因此加公司。
 func fallbackEnrichment(job publishJob, cause error) publishEnrichment {
 	reason := "未知原因"
 	if cause != nil {
 		reason = plaintext.TruncateRunes(strings.Join(strings.Fields(cause.Error()), " "), 120)
 	}
 	return publishEnrichment{
-		CoverURL: "", // 空 = 维持 job.CoverURL 现值
-		Summary:  plaintext.TruncateRunes(plaintext.HTMLToPlain(job.ContentHTML), 40),
-		Notes:    "AI 预填未执行（" + reason + "）",
+		CompanySubjects: fallbackCompanySubjects(job),
+		Summary:         plaintext.TruncateRunes(plaintext.HTMLToPlain(job.ContentHTML), 40),
+		Fallback:        true,
+		Notes:           "AI 预填未执行（" + reason + "）",
 	}
 }
 
