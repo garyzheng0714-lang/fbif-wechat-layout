@@ -127,3 +127,18 @@ test('无来源账号时维持普通导入的载荷', async () => {
   const input = await fromUrl({ source_name: '' });
   assert.equal('submitted_source_url' in input.data, false);
 });
+
+test('原文地址比较忽略页内定位、主机大小写和默认端口，保留路径和查询串', async () => {
+  for (const [url, same] of [
+    [submitted + '#read', true],
+    ['https://INPUT.example.invalid:443/article', true],
+    [submitted + '?id=2', false],
+    ['https://input.example.invalid/Article', false],
+  ]) {
+    const input = await fromUrl({
+      provenance: repost, original_source_url: url,
+      blocks: [...base.blocks, { k: 'txt', text: '来源：示例媒体' }],
+    });
+    expectTip(render(input), same ? '' : url);
+  }
+});
