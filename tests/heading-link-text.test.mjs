@@ -47,3 +47,18 @@ test('两个加粗链接之间只有分隔冒号时保留两个目标', () => {
     assert.ok(result.lines.join('').includes('href="' + run.href + '"'));
   }
 });
+
+test('链接前的空格不会把加粗标题的年份吞掉', () => {
+  const runs = [
+    { type: 'txt', text: '2026', bold: true },
+    { type: 'link', text: ' Q1', href: 'https://unit.invalid/q1', bold: true },
+    { type: 'txt', text: '财报', bold: true },
+    { type: 'link', text: '解读', href: 'https://unit.invalid/report', bold: true },
+  ];
+  const result = fbif.processDocx({
+    paragraphs: [textPara('这是正文开头。'), textPara('2026 Q1财报解读', { runs, allBold: true }), textPara('这是正文结尾。')],
+    imgCache: {},
+  });
+  assert.equal(result.headingN, 1);
+  assert.match(result.lines.join(''), /2026\s*Q1财报解读/);
+});

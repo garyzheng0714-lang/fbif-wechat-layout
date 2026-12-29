@@ -285,7 +285,10 @@ function promoteDocxBoldHeadings(elems) {
     const stripLabel = value => value.trim().replace(/[：:]$/, '').replace(/^0?\d+\s+/, '');
     if (!stripLabel(plain)) return e;
     if (detectHeadingLevel(plain) === 0 && !isBoldHeading(e.runs)) return e;
-    const text = stripLabel(blockRunsText(e.runs || []));
+    // 链接带来的空格不能把原本保留的年份变成编号。
+    const full = blockRunsText(e.runs || []).trim().replace(/[：:]$/, '');
+    const label = plain.trim().match(/^(\d+)\s+/);
+    const text = label && full.match(/^(\d+)\s+/)?.[1] === label[1] ? stripLabel(full) : full;
     if (!text) return e;
     const { k, runs, ...meta } = e;
     return { k: 'h', text, ...meta };
