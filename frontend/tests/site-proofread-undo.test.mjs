@@ -24,6 +24,7 @@ class Part {
   get textContent() { return this.nodeValue ?? this.childNodes.map(n => n.textContent).join('') }
   scrollIntoView() {}
   getAttribute(key) { return key === 'class' ? this.classes ?? null : null }
+  setAttribute(key, value) { assert.equal(key, 'class'); this.classes = value }
   removeAttribute(key) { if (key === 'class') delete this.classes }
   get classList() {
     const values = (this.classes || '').split(/\s+/).filter(Boolean)
@@ -884,3 +885,109 @@ test('定位和高亮到期不算手编，原块、图片属性及真实续写�
   assert.equal(e.provide().hasBodyEdited, true)
   assert.deepEqual(e.snapshot(), [html + '续写', 0, [false]])
 })
+
+for (const action of ['fix', 'fixAll']) {
+  for (const [text, left, right] of [
+    ['每箱装1瓶', ['装1', '装11'], ['1瓶', '10瓶']],
+    ['每箱装1瓶', ['装1', '装01'], ['1瓶', '11瓶']],
+    ['每箱装1瓶', ['装１', '装11'], ['瓶', '1瓶']],
+    ['每箱装1瓶', ['装1', '装11'], ['瓶', '1瓶']],
+    ['每箱装12瓶', ['装12', '装112'], ['12瓶', '122瓶']],
+  ]) {
+    test('同一原位置补字只采首项 ' + left.join('→') + ' / ' + right.join('→') + ' ' + action, () => {
+      const html = '<p>' + text + '。</p>'
+      for (const order of [[left, right], [right, left]]) {
+        const fixes = order.map(([wrong, correct]) => ({ wrong, correct, evidence: text }))
+        const e = editor(html, fixes)
+        applyPair(e, action)
+        const [once] = fixHtmlLines([html], [fixes[0]]).lines
+        assert.equal(e.root.innerHTML, once)
+        assert.deepEqual(e.snapshot(), [once, 1, [true, false]])
+        const { input } = e.provide().buildInput()
+        assert.deepEqual(fixHtmlLines([input.payload.blocks[0].html], input.textFixes).lines, [once])
+        e.draw().checkActions.fix(1)
+        assert.equal(e.draw().undoStack.length, 1)
+        e.draw().checkActions.undo(0)
+        assert.deepEqual(e.snapshot(), [html, 0, [false, false]])
+      }
+    })
+  }
+
+  for (const [source, other, evidence, wrong, correct] of [
+    ['甲款每粒维生素B<sub>12</sub>含量100μg', '乙款每粒维生素B12含量１００μg', '每粒维生素B12含量100μg', '100μg', '120μg'],
+    ['甲款每m<sup>2</sup>用量100g', '乙款每m2用量100G', '每m2用量100g', '100g', '120g'],
+    ['甲款净重100\nG，净重100g', '乙款净重１００Ｇ', '净重100g', '100g', '120g'],
+  ]) {
+    test('跨标签或换行后仍有候选，不能把甲款建议改到乙款 ' + evidence + ' ' + action, () => {
+      for (const rows of [[source, other], [other, source]]) {
+        const html = '<p>' + rows.join('</p><p>') + '</p>'
+        const e = editor(html, [{ wrong, correct, evidence }])
+        e.draw().checkActions[action](0)
+        assert.deepEqual(e.snapshot(), [html, 0, [false]])
+        assert.equal(e.draw().undoStack.length, 0)
+        assert.equal(e.provide().hasBodyEdited, false)
+      }
+    })
+  }
+
+  for (const [evidence, wrong, correct] of [['每箱1*10瓶', '110瓶', '120瓶'], ['甲款“100”克', '100克', '120克']]) {
+    test('非字面命中不得吞符号 ' + evidence + ' ' + action, () => {
+      const html = '<p>' + evidence + '</p>'
+      const e = editor(html, [{ wrong, correct, evidence }])
+      e.draw().checkActions[action](0)
+      assert.deepEqual(e.snapshot(), [html, 0, [false]])
+      assert.equal(e.draw().undoStack.length, 0)
+      assert.equal(e.warnings.length, 1)
+    })
+  }
+}
+
+for (const [before, after] of [['2', '3'], ['3', '2']]) {
+  test('原稿与手编稿分别检查跨下标的第二处证据 ' + before + '→' + after, () => {
+    const html = '<p>甲款B<sub>' + before + '</sub>净重100g</p><p>乙款B2净重１００g</p>'
+    const e = editor(html, [{ wrong: '100g', correct: '120g', evidence: 'B2净重100g' }])
+    const event = e.draw()
+    e.root.firstChild.childNodes[1].firstChild.nodeValue = after
+    event.onEdit(html, 'text')
+    const edited = e.root.innerHTML
+    e.draw().checkActions.fix(0)
+    assert.deepEqual(e.snapshot(), [edited, 0, [false]])
+    assert.equal(e.draw().undoStack.length, 1)
+  })
+}
+
+for (const classes of ['', 'copy  large']) {
+  const html = '<p>甲厂</p><p class="' + classes + '">乙厂</p>'
+  const fixes = [{ wrong: '甲', correct: '丙', evidence: '甲厂' }, { wrong: '乙', correct: '丁', evidence: '乙厂' }]
+  test('重复定位及到期后逐字保留原有类属性 ' + JSON.stringify(classes), () => {
+    const e = editor(html, fixes)
+    e.draw().checkActions.show('fixes', 1)
+    e.draw().checkActions.show('fixes', 1)
+    assert.match(e.root.innerHTML, /ed-site-flash/)
+    assert.equal(e.provide().hasBodyEdited, false)
+    assert.deepEqual(e.snapshot(), [html, 0, [false, false]])
+    for (const expire of e.timers) expire()
+    assert.equal(e.root.innerHTML, html)
+    assert.equal(e.provide().hasBodyEdited, false)
+    e.draw().checkActions.show('fixes', 1)
+    e.draw().checkActions.fix(1)
+    assert.ok(e.draw().undoInlineEdit())
+    assert.equal(e.root.innerHTML, html)
+    assert.equal(e.provide().hasBodyEdited, false)
+  })
+
+  test('带高亮的快照撤到历史下限仍可继续校对和单撤 ' + JSON.stringify(classes), () => {
+    const e = editor(html, fixes)
+    e.draw().checkActions.fix(0)
+    e.draw().checkActions.show('fixes', 1)
+    e.draw().checkActions.fix(1)
+    for (const expire of e.timers) expire()
+    for (let i = 0; i < 29; i++) e.edit(e.root.innerHTML + '续', 'text')
+    for (let i = 0; i < 30; i++) assert.ok(e.draw().undoInlineEdit())
+    assert.deepEqual(e.snapshot(), [html.replace('甲', '丙'), 1, [true, false]])
+    e.draw().checkActions.fix(1)
+    e.draw().checkActions.undo(0)
+    assert.deepEqual(e.snapshot(), [html.replace('乙', '丁'), 1, [false, true]])
+    assert.deepEqual(e.warnings, [])
+  })
+}
