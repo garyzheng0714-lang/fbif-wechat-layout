@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { fixHtmlLines } from '../../public/js/text-fixes.js'
 import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 
@@ -19,6 +20,10 @@ class Part {
     this.parentNode = null
   }
   get firstChild() { return this.childNodes[0] ?? null }
+  get previousSibling() {
+    const all = this.parentNode?.childNodes ?? []
+    return all[all.indexOf(this) - 1] ?? null
+  }
   get nextSibling() {
     const all = this.parentNode?.childNodes ?? []
     return all[all.indexOf(this) + 1] ?? null
@@ -292,8 +297,8 @@ test('15 对修正和逐项撤销挤出手改文字，撤完 30 步转稿也不�
 })
 
 test('手编仅挤出校对记录，撤销手编后仍用原始块与校对列表转稿', () => {
-  const html = '甲'.repeat(30)
-  const e = editor(html, Array(30).fill(pair[0]))
+  const html = Array.from({ length: 30 }, (_, i) => String.fromCharCode(0x4e30 + i)).join('')
+  const e = editor(html, [...html].map(wrong => ({ wrong, correct: 'A' })))
   for (let i = 0; i < 30; i++) e.draw().checkActions.fix(i)
   e.edit(e.root.innerHTML + '续写', 'text')
   assert.ok(e.draw().undoInlineEdit())
@@ -432,4 +437,65 @@ test('建议已换或正文已卸载时不发送错误的校对列表', () => {
   assertCurrentBlocks(e, 'A', 1)
   e.contentRef.current = null
   assert.equal(e.provide().buildInput(), null)
+})
+
+for (const suffix of ['', '<p>乙太早</p>']) {
+  test('单撤短词后再改长词，不能漏改或跳到下一段 ' + suffix, () => {
+    const e = editor('<p>甲太早</p>' + suffix, [
+      { wrong: '太', correct: '过', evidence: '甲太早' },
+      { wrong: '太早', correct: '早', evidence: '甲太早' },
+    ])
+    e.draw().checkActions.fix(0)
+    e.draw().checkActions.undo(0)
+    e.draw().checkActions.fix(1)
+    assert.deepEqual(e.snapshot(), ['<p>甲早</p>' + suffix, 1, [false, true]])
+    assert.deepEqual(e.warnings, [])
+  })
+}
+
+test('同段交错撤销不能吞掉另一处删除的定位节点', () => {
+  for (const order of [[0, 1], [1, 0]]) {
+    const e = editor('甲太早晚乙', [
+      { wrong: '太', correct: '过' }, { wrong: '晚', correct: '' },
+      { wrong: '太早晚', correct: '早' },
+    ])
+    const { checkActions } = e.draw()
+    checkActions.fix(0)
+    checkActions.fix(1)
+    for (const i of order) checkActions.undo(i)
+    assert.deepEqual(e.snapshot(), ['甲太早晚乙', 0, [false, false, false]])
+    checkActions.fix(2)
+    assert.deepEqual(e.snapshot(), ['甲早乙', 1, [false, false, true]])
+  }
+})
+
+test('原块引擎会把相同校对定位到同一处，不能把漏改的稿件转出', () => {
+  const html = '甲'.repeat(30)
+  const e = editor(html, Array(30).fill(pair[0]))
+  e.draw().checkActions.fixAll()
+  e.edit(e.root.innerHTML + '续写', 'text')
+  assert.ok(e.draw().undoInlineEdit())
+  const { input } = e.provide().buildInput()
+  assert.deepEqual(fixHtmlLines([html], Array(30).fill(pair[0])).lines, ['A' + '甲'.repeat(29)])
+  assert.deepEqual(fixHtmlLines([input.payload.blocks[0].html], input.textFixes).lines, ['A'.repeat(30)])
+  assertCurrentBlocks(e, 'A'.repeat(30), 30)
+})
+
+test('原块引擎跨标签、忽略空白和全半角时，不能把第二段校对错套到第一段', () => {
+  for (const alias of ['CO<sub>2</sub>', 'ＣＯ２', 'CO 2']) {
+    const html = '<p>' + alias + '</p><p>CO2</p>'
+    const fixes = [{ wrong: 'CO2', correct: '二氧化碳' }]
+    const e = editor(html, fixes)
+    e.draw().checkActions.fix(0)
+    assert.notEqual(fixHtmlLines([html], fixes).lines[0], e.root.innerHTML)
+    assertCurrentBlocks(e, '<p>' + alias + '</p><p>二氧化碳</p>', 1)
+  }
+})
+
+test('撤完校对仍有未登记的续写时交接当前正文', () => {
+  const e = editor('甲乙', pair)
+  e.draw().checkActions.fix(0)
+  e.root.appendChild(document.createTextNode('续写'))
+  e.draw().checkActions.undo(0)
+  assertCurrentBlocks(e, '甲乙续写', 0)
 })

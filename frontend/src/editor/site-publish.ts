@@ -243,6 +243,7 @@ export interface ManualPublishedInfo {
 interface ReprintUndo {
   wrong: string
   correct: string
+  fragments: WeakSet<Node>
   parent: WeakSet<Node>
   inserted: WeakMap<Node, Node>[]
 }
@@ -422,7 +423,12 @@ function scrollAndFlashText(contentEl: HTMLElement | null, titleEl: HTMLElement 
   }
 }
 
-function replaceTextInContent(contentEl: Node, wrong: string, correct: string): ReprintUndo | false {
+function replaceTextInContent(
+  contentEl: Node,
+  wrong: string,
+  correct: string,
+  done: AppliedFixes = {},
+): ReprintUndo | false {
   if (!wrong) return false
   const walker = document.createTreeWalker(contentEl, NodeFilter.SHOW_TEXT)
   let node: Text | null
@@ -435,18 +441,22 @@ function replaceTextInContent(contentEl: Node, wrong: string, correct: string): 
       const before = val.slice(0, idx)
       const after = val.slice(idx + wrong.length)
       const frag = document.createDocumentFragment()
-      if (before) frag.appendChild(document.createTextNode(before))
+      // 同一段原文可能被连续拆分。只登记未改动的片段，校对结果与删除占位都不加入。
+      const source = node
+      const fragments = Object.values(done).find(item => item.fragments.has(source))?.fragments ?? new WeakSet<Node>()
+      if (before) fragments.add(frag.appendChild(document.createTextNode(before)))
       const holder = document.createElement('span')
       holder.innerHTML = replacementToHtml(correct)
       const inserted = Array.from(holder.childNodes)
       // 空替换也保留可定位的文本节点，不向稿件 HTML 写入定位标记。
       if (!inserted.length) inserted.push(document.createTextNode(''))
       for (const child of inserted) frag.appendChild(child)
-      if (after) frag.appendChild(document.createTextNode(after))
+      if (after) fragments.add(frag.appendChild(document.createTextNode(after)))
       parent.replaceChild(frag, node)
       return {
         wrong,
         correct,
+        fragments,
         parent: new WeakSet<Node>([parent]),
         inserted: inserted.map(child => new WeakMap<Node, Node>([[child, child.cloneNode(true)]])),
       }
@@ -470,12 +480,25 @@ function undoTextInContent(root: HTMLElement, record: ReprintUndo): boolean {
     matched.push(node)
     node = node.nextSibling
   }
-  parent.replaceChild(document.createTextNode(record.wrong), matched[0])
+  const restored = document.createTextNode(record.wrong)
+  parent.replaceChild(restored, matched[0])
   for (const child of matched.slice(1)) parent.removeChild(child)
+  // 避免 normalize 整段破坏其他记录依赖的节点。后续长词仍能在原节点内命中。
+  const left = restored.previousSibling
+  const right = restored.nextSibling
+  if (left && record.fragments.has(left)) {
+    restored.nodeValue = (left.nodeValue || '') + record.wrong
+    parent.removeChild(left)
+  }
+  if (right && record.fragments.has(right)) {
+    restored.nodeValue += right.nodeValue || ''
+    parent.removeChild(right)
+  }
+  record.fragments.add(restored)
   return true
 }
 
-// textFixes 没有位置。只在同文同改且覆盖全部命中、按交接顺序重放也完全一致时保留原块。
+// 原块引擎按原文定位，重复命中会合并。只有位置唯一、重放一致时才能复用原块。
 function canReplayReprintFixes(
   original: string | null,
   current: HTMLElement | null,
@@ -483,38 +506,33 @@ function canReplayReprintFixes(
 ): boolean {
   if (!fixes.length) return true
   if (!original || !current) return false
-  const remaining = new Map<string, { correct: string; count: number }>()
-  for (const { wrong, correct } of fixes) {
-    if (!wrong) return false
-    const group = remaining.get(wrong)
-    if (group && group.correct !== correct) return false
-    remaining.set(wrong, { correct, count: (group?.count ?? 0) + 1 })
-  }
-
-  // 在惰性模板内检查文本节点，不把图片属性当正文，也不重新加载媒体。
   const preview = document.createElement('template')
   preview.innerHTML = original
   const body = preview.content ?? preview
-  function countHits(wrong: string): number {
+  // 同时检查跨标签、空白与全半角。原块引擎按整篇文字而非单个 DOM 节点定位。
+  const canonical = (text: string) =>
+    text.replace(/…/g, '').normalize('NFKC').toLowerCase().replace(/[\s“”‘’"'*_`]/gu, '')
+  function plainText(): string {
     const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT)
-    let count = 0
+    const parts: string[] = []
     let node: Node | null
-    while ((node = walker.nextNode())) {
-      const text = node.nodeValue || ''
-      // 从下一位置继续，包含“哈哈哈”中两个重叠的“哈哈”。
-      for (let i = text.indexOf(wrong); i >= 0; i = text.indexOf(wrong, i + 1)) count++
-    }
-    return count
+    while ((node = walker.nextNode())) parts.push(node.nodeValue || '')
+    return canonical(parts.join(''))
   }
-  for (const [wrong, group] of remaining) {
-    if (countHits(wrong) !== group.count) return false
-  }
+  const originalText = plainText()
+  const ranges: { start: number; end: number }[] = []
   for (const { wrong, correct } of fixes) {
-    const group = remaining.get(wrong)!
-    if (countHits(wrong) !== group.count || !replaceTextInContent(body, wrong, correct)) return false
-    group.count--
-    // 序列化会合并相邻文本，上一处删除可能恰好拼出下一条原词。
-    body.normalize?.()
+    const word = canonical(wrong)
+    const start = originalText.indexOf(word)
+    const end = start + word.length
+    if (!word || ranges.some(range => start < range.end && end > range.start)) return false
+    ranges.push({ start, end })
+    for (const text of [originalText, plainText()]) {
+      const i = text.indexOf(word)
+      if (i < 0 || text.indexOf(word, i + 1) !== -1) return false
+    }
+    if (!replaceTextInContent(body, wrong, correct)) return false
+    body.normalize()
   }
   return preview.innerHTML === current.innerHTML
 }
@@ -827,7 +845,7 @@ export function useSitePublish({
     const job = fetchedReprint
     lastReprintVersionKeyRef.current = `${job.job_id}:${job.review_version}`
     setReprint(job)
-    reprintSourceHtmlRef.current = job.content_html ?? null
+    reprintSourceHtmlRef.current = null
     commitHistory({ undoStack: [], reprintFixesDone: {}, blocksRemoved: 0 })
     hasInlineDomEditRef.current = false
     localBodyEditedRef.current = false
@@ -1329,7 +1347,7 @@ export function useSitePublish({
         const done = historyRef.current.reprintFixesDone
         if (!f || done[index] || !contentRef.current) return
         const prevHtml = contentRef.current.innerHTML
-        const replaced = replaceTextInContent(contentRef.current, f.wrong, f.correct)
+        const replaced = replaceTextInContent(contentRef.current, f.wrong, f.correct, done)
         if (!replaced) {
           toast('正文中未找到该处原文，可能已被修改', 'warning')
           return
@@ -1345,7 +1363,7 @@ export function useSitePublish({
         const next = { ...done }
         reprintCheckState.fixes.forEach((f, idx) => {
           if (done[idx] || !contentRef.current) return
-          const replaced = replaceTextInContent(contentRef.current, f.wrong, f.correct)
+          const replaced = replaceTextInContent(contentRef.current, f.wrong, f.correct, next)
           if (replaced) {
             changed++
             next[idx] = replaced
@@ -1371,6 +1389,9 @@ export function useSitePublish({
         const next = { ...done }
         delete next[index]
         pushUndo(prevHtml, 'proofread', next)
+        if (!Object.keys(next).length && contentRef.current.innerHTML !== reprintSourceHtmlRef.current) {
+          hasInlineDomEditRef.current = true
+        }
         setHasBodyEdited(hasInlineDomEditRef.current || Object.keys(next).length > 0)
       },
       setNotesOpen: () => {},
