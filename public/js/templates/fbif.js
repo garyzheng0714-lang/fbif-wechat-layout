@@ -281,8 +281,14 @@ function promoteDocxBoldHeadings(elems) {
   return (elems || []).map(e => {
     if (!e || e.k !== 'txt') return e;
     const plain = (e.runs || []).filter(r => r && r.type === 'txt').map(r => r.text).join('');
+    // 沿用纯文本的升级条件，不能因为补齐链接文字而把正文改成标题。
+    const stripLabel = value => value.trim().replace(/[：:]$/, '').replace(/^0?\d+\s+/, '');
+    if (!stripLabel(plain)) return e;
     if (detectHeadingLevel(plain) === 0 && !isBoldHeading(e.runs)) return e;
-    const text = plain.trim().replace(/[：:]$/, '').replace(/^0?\d+\s+/, '');
+    // 链接带来的空格不能把原本保留的年份变成编号。
+    const full = blockRunsText(e.runs || []).trim().replace(/[：:]$/, '');
+    const label = plain.trim().match(/^(\d+)\s+/);
+    const text = label && full.match(/^(\d+)\s+/)?.[1] === label[1] ? stripLabel(full) : full;
     if (!text) return e;
     const { k, runs, ...meta } = e;
     return { k: 'h', text, ...meta };
