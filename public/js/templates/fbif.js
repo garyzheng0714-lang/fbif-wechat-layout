@@ -445,8 +445,7 @@ async function classifyMd(text, rules) {
       continue;
     }
 
-    if (/^(参考(来源|文献|资料|链接)|信息来源)/.test(para)) { inRef = true; elems.push({ k: 'refH', text: para.replace(/[：:].*$/, '').trim() }); continue; }
-    if (inRef) { elems.push({ k: 'ref', runs: parseMdRuns(para) }); continue; }
+    if (RE_REF_SECTION.test(para)) { inRef = true; elems.push({ k: 'refH', text: para.replace(/[：:]$/, '') }); continue; }
 
     const mdImage = markdownImageLine(para);
     if (mdImage && mdImage.src) {
@@ -464,6 +463,7 @@ async function classifyMd(text, rules) {
       continue;
     }
 
+    if (inRef) { elems.push({ k: 'ref', runs: parseMdRuns(para) }); continue; }
     elems.push({ k: 'txt', runs: parseMdRuns(para) });
   }
 

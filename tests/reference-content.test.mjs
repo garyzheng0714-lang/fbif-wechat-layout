@@ -1,0 +1,20 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { installRenderGlobals } from './helpers/render-env.mjs';
+
+installRenderGlobals();
+const fbif = (await import('../public/js/templates/fbif.js')).default;
+
+test('带正文的参考资料行不能被当作空段头', async () => {
+  const result = await fbif.processMd('参考资料：合成报告第3页\n\n信息来源:样例资料');
+  const html = result.lines.join('');
+  assert.match(html, /合成报告第3页/);
+  assert.match(html, /样例资料/);
+});
+
+test('独立参考段头保留引用样式，遇到图片时仍生成图片', async () => {
+  const result = await fbif.processMd('参考资料：\n\n合成条目\n\n![示意](https://unit.invalid/i.png)\n\n后文');
+  assert.ok(result.lines.some(line => line.includes('合成条目') && line.includes('wx-tr')));
+  assert.equal(result.imgN, 1);
+  assert.match(result.lines.join(''), /<img\b[^>]*unit\.invalid\/i\.png/);
+});
