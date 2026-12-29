@@ -34,11 +34,11 @@ var explicitSiteRepostDisclosure = regexp.MustCompile(`^本文为转载文章(?:
 //
 //	「来源：天下网商（ID：xxx）」「本文来自微信公众号：小食代」「本文为新零售原创，作者：…」
 var publishDeclaredSourcePatterns = []*regexp.Regexp{
-	// 分隔符兼容中英文冒号与竖线/斜杠（红线 17 公众号渠道同口径：来源｜天下网商）
-	regexp.MustCompile(`^(?:来源|出处|文章来源|本文来源)\s*[：:｜|/]\s*(.+)$`),
+	// 分隔符兼容中英文冒号与竖线/斜杠（红线 17/40 与网站署名同口径：来源｜天下网商、来源丨创新零售社、出处／创新零售社；斜杠禁句末/句中标点防误伤正文）
+	regexp.MustCompile(`^(?:(?:来源|出处|文章来源|本文来源)\s*[：:｜|丨]\s*(.+)|(?:来源|出处|文章来源|本文来源)\s*[/／]\s*([^。！？!?，,；;]{1,30}))$`),
 	regexp.MustCompile(`本文(?:来自|转自|转载自|经授权转载自|首发于)\s*(?:微信)?(?:公众号)?\s*[：:「"“]?\s*([^\s，。、；：:（()）「」"”]{2,30})`),
 	regexp.MustCompile(`^本文(?:系|为)\s*([^\s，。、；：:（()）「」"”]{2,30}?)\s*(?:原创|首发|授权)`),
-	regexp.MustCompile(`^(?:转载自|转自)\s*[：:｜|/]\s*(.+)$`),
+	regexp.MustCompile(`^(?:(?:转载自|转自)\s*[：:｜|丨]\s*(.+)|(?:转载自|转自)\s*[/／]\s*([^。！？!?，,；;]{1,30}))$`),
 	regexp.MustCompile(`^本文(?:经|获)\s*(?:微信)?(?:公众号)?\s*[「"“]?\s*([^\s，。、；：:（()）「」"”]{2,30}?)\s*[」"”]?\s*授权转载`),
 }
 
@@ -135,7 +135,14 @@ func declaredSourceIn(blocks []Block) string {
 			if m == nil {
 				continue
 			}
-			name := strings.TrimSpace(publishDeclaredSourceIDSuffixRe.ReplaceAllString(m[1], ""))
+			raw := ""
+			for _, g := range m[1:] {
+				if g != "" {
+					raw = g
+					break
+				}
+			}
+			name := strings.TrimSpace(publishDeclaredSourceIDSuffixRe.ReplaceAllString(raw, ""))
 			name = strings.Trim(name, `「」"“”《》`)
 			// 声明行里常跟着「，作者：xxx」等后缀，截到第一个分隔符为止
 			if idx := strings.IndexAny(name, "，,。；;："); idx >= 0 {

@@ -240,6 +240,7 @@ func normalizeRuleStoreDocument(doc ruleStoreDocumentV2) ruleStoreDocumentV2 {
 		normalizedRules[rule.ID] = rule
 	}
 	builtinRevisionSteps := map[string]int{}
+	previousBuiltinVersions := map[string]int{}
 	for _, id := range builtinRulePresetIDs {
 		existing, ok := normalizedRules[id]
 		if !ok {
@@ -262,6 +263,7 @@ func normalizeRuleStoreDocument(doc ruleStoreDocumentV2) ruleStoreDocumentV2 {
 			// 覆盖部署后新默认。内置升级现在作为新的单调版本追加，
 			// 并保留有界历史，以便 409 返回真实字段 diff。
 			steps := 1
+			prevVersion := existing.BuiltinVersion
 			// 只有上一版仍在生效的内置规则才原样迁移运营定制。更旧的内置规则
 			// 早已被旧服务在内存中替换，不能让磁盘上的旧开关、图宽和识别规则复活。
 			switch {
@@ -289,6 +291,7 @@ func normalizeRuleStoreDocument(doc ruleStoreDocumentV2) ruleStoreDocumentV2 {
 			def.UpdatedAt = now
 			normalizedRules[id] = def
 			builtinRevisionSteps[id] = steps
+			previousBuiltinVersions[id] = prevVersion
 		}
 	}
 	// 先拆出独立的新修订，再转换旧格式。历史只换存储格式，新增方案和素材只给当前修订。
@@ -307,7 +310,7 @@ func normalizeRuleStoreDocument(doc ruleStoreDocumentV2) ruleStoreDocumentV2 {
 			}
 			v.Behavior = mergeRuleBehavior(rule.BaselineID, v.Behavior)
 			if builtinRevisionSteps[id] > 0 && i == len(rule.Versions)-1 {
-				upgradeSubmissionFooter(id, v)
+				upgradeSubmissionFooter(id, previousBuiltinVersions[id], v)
 			}
 		}
 		if rule.BaselineID == foodTalksSiteDefaultRulePresetID {

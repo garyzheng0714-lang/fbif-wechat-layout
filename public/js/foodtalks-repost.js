@@ -62,7 +62,12 @@ export function repostRules(behavior = {}) {
       if (!line.startsWith(word)) continue;
       const suffix = line.slice(word.length).trim();
       if (!word.endsWith('为') && !/^[：:｜|丨/／]/.test(suffix)) continue;
-      const name = suffix.replace(/^[：:｜|丨/／]\s*/, '').replace(/[。.]$/, '');
+      if (!word.endsWith('为') && /^[/／]/.test(suffix)) {
+        const rawName = suffix.replace(/^[/／]\s*/, '');
+        if (!rawName || rawName.length > 24 || /[。！？!?，,；;]/.test(rawName)) continue;
+        return rawName;
+      }
+      const name = suffix.replace(/^[：:｜|丨]\s*/, '').replace(/[。.]$/, '');
       if (name && !/[。！？]/.test(name)) return name;
     }
     return '';

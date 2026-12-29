@@ -252,7 +252,7 @@ func isTitleExampleMention(titleLower, word string) bool {
 	if w == "" || titleLower == "" {
 		return false
 	}
-	for _, pat := range []string{"以" + w + "为例", "像" + w + "一样", "如" + w + "等", "拿" + w + "来说", "拿" + w + "举例"} {
+	for _, pat := range []string{"以" + w + "为例", "像" + w + "一样", "如" + w + "等", "拿" + w + "来说", "拿" + w + "举例", "怎么看" + w, "如何看" + w} {
 		if strings.Contains(titleLower, pat) {
 			return true
 		}
@@ -308,7 +308,14 @@ func (p *publishPipeline) findCompanyOptionsWithFallback(ctx context.Context, jo
 	if subjects == nil && !fallback {
 		subjects = job.Tags
 	}
-	words := companyCandidates(job.Title, text, subjects, mentions)
+	// AI 预填失败兜底时，不提前将静态词表候选标为 Primary，待全部标题候选经公司库核实后再统一判断是否唯一主体。
+	searchSubjects := subjects
+	searchMentions := mentions
+	if fallback && len(subjects) > 0 {
+		searchMentions = append(append([]string{}, subjects...), mentions...)
+		searchSubjects = nil
+	}
+	words := companyCandidates(job.Title, text, searchSubjects, searchMentions)
 	if len(words) == 0 {
 		return options
 	}
@@ -320,14 +327,32 @@ func (p *publishPipeline) findCompanyOptionsWithFallback(ctx context.Context, jo
 	// 公司库不可用不能拖住发卡，限制单稿的总耗时与检索次数。
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
+	titleLower := strings.ToLower(strings.TrimSpace(job.Title))
+	titleLookupIncomplete := false
+	limit := min(20, len(words))
+	for _, m := range words[limit:] {
+		if titleLower != "" && companyOccurrences(titleLower, m.word) > 0 {
+			titleLookupIncomplete = true
+			break
+		}
+	}
 	seen := map[int64]bool{}
-	for _, m := range words[:min(20, len(words))] {
+	for i, m := range words[:limit] {
 		if ctx.Err() != nil {
+			for _, rem := range words[i:limit] {
+				if titleLower != "" && companyOccurrences(titleLower, rem.word) > 0 {
+					titleLookupIncomplete = true
+					break
+				}
+			}
 			break
 		}
 		records, err := ft.SearchCompanies(ctx, m.word)
 		if err != nil {
 			log.Printf("publish: 任务 #%d 公司库检索失败：%v", job.ID, err)
+			if titleLower != "" && companyOccurrences(titleLower, m.word) > 0 {
+				titleLookupIncomplete = true
+			}
 			continue
 		}
 		hit := matchFoodTalksCompany(records, m.word)
@@ -338,7 +363,7 @@ func (p *publishPipeline) findCompanyOptionsWithFallback(ctx context.Context, jo
 		name := plaintext.FirstNonEmpty(hit.CnName, hit.EnName, m.word)
 		options = append(options, siteCompanyOption{ID: hit.ID, Name: name, Word: m.word, Count: m.count, Primary: m.primary, Code: hit.URLCode})
 	}
-	if fallback {
+	if fallback && !titleLookupIncomplete {
 		options = promoteFallbackTitleSubject(ctx, ft, job.Title, options)
 	}
 	slices.SortStableFunc(options, func(a, b siteCompanyOption) int {
@@ -383,12 +408,10 @@ func promoteFallbackTitleSubject(ctx context.Context, ft foodTalksAPI, rawTitle 
 	chosen := options[hitIdx]
 	chosenLower := strings.ToLower(chosen.Word)
 	// 再查标题里是否还出现其他在公司库有精确归属的词（防「娃哈哈与盒马」里另一家正文只提一次被漏掉）。
+	// 若检索出错或超时，按 fail closed 处理，不冒险强选第一家。
 	editorialOnce.Do(editorialInit)
 	checked := 0
 	for _, tag := range editorialTags {
-		if ctx.Err() != nil || checked >= 6 {
-			break
-		}
 		word := strings.TrimSpace(tag.TagName)
 		if !validCompanyWord(word) || publishSiteTagBlocked(word) || companyOccurrences(titleLower, word) == 0 {
 			continue
@@ -397,10 +420,16 @@ func promoteFallbackTitleSubject(ctx context.Context, ft foodTalksAPI, rawTitle 
 		if wl == chosenLower || strings.Contains(chosenLower, wl) || strings.Contains(wl, chosenLower) {
 			continue
 		}
+		if ctx.Err() != nil {
+			return options
+		}
+		if checked >= 6 {
+			return options
+		}
 		checked++
 		records, err := ft.SearchCompanies(ctx, word)
 		if err != nil {
-			continue
+			return options
 		}
 		if other := matchFoodTalksCompany(records, word); other != nil && other.ID != chosen.ID {
 			return options

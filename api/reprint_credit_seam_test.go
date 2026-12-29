@@ -141,5 +141,8 @@ func TestWechatHTMLToFoodTalksCreditSeam(t *testing.T) {
 		if strings.Contains(html, "<h2") && strings.Contains(html, "图片来源｜企业供图") {
 			t.Errorf("加粗图片来源｜被渲染成 h2：%s", html[:min(500, len(html))])
 		}
+		if !strings.Contains(html, "<figcaption>") || !strings.Contains(html, "图片来源｜企业供图</span") {
+			t.Errorf("开头图片来源｜应归属头图 <figcaption>（红线 16），实际：\n%s", html[:min(700, len(html))])
+		}
 	})
 }

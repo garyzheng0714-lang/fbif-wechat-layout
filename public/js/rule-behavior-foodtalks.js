@@ -411,7 +411,7 @@ const COLON_AUTHOR_RE = /^作者\s*([：:])\s*/;
 // 开头署名组：前 5 段文字（图、图注不算），加上从那里起连着的署名行（#418 出品、作者、编辑排在头图后面）。
 export const HEAD_CREDIT_SCAN = 5;
 // 竖线、斜线写的作者（红线 17：作者、撰文、撰稿、文都算作者，「文｜范婷婷」「作者/甲」「作者丨乙」）。
-const HEAD_AUTHOR_BAR_RE = /^(?:作者|撰文|撰稿|文)\s*[｜|丨/／]\s*/;
+const HEAD_AUTHOR_BAR_RE = /^(?:(?:作者|撰文|撰稿|文)\s*[｜|丨]\s*|(?:作者|撰文|撰稿|文)\s*[/／]\s*(?=[^。！？!?，,；;]{1,24}$))/;
 
 // 开头署名组里竖线写的作者（「作者｜李佳琪」「作者 | koko」「文｜范婷婷」，#418/#427），写成「作者：X」，紧跟的
 // 编辑、翻译…行照细则 §40 一起并进来，夹在中间的「来源：X」跳过；连着的署名行被图隔开就不算连着。返回 { seg, used }，used 是并进去的那几行，阶段 4.5 连同它们
@@ -442,8 +442,9 @@ function headBarAuthor(arr, isCredit) {
       if (!next || next.k !== 'p') break;
       const line = cleanLineText(next);
       if (line.length <= 40 && HEAD_SOURCE_LINE_RE.test(line)) continue;
-      const item = barToColon(line).replace(/[，,。.\s]*$/, '');
-      if (!CREDIT_LINE_RE.test(item) || editorDialogue(item)) break;
+      const converted = barToColon(line);
+      if (!CREDIT_LINE_RE.test(converted) || editorDialogue(converted)) break;
+      const item = converted.replace(/[，,。.\s]*$/, '');
       if (!hasCredit(seg, item)) seg += '，' + item;
       used.push(next);
     }
@@ -452,9 +453,11 @@ function headBarAuthor(arr, isCredit) {
   return null;
 }
 
-// 竖线、斜线分隔写成中文冒号（「编辑 | 陆一鸣」「编辑/蔡建桢」→「编辑：…」）；冒号原样不动。
+// 竖线分隔写成中文冒号（「编辑 | 陆一鸣」→「编辑：陆一鸣」）；斜线只转换明确署名/出处前缀且无句末标点的短行，避免误改「设计/生产一体化」等正文。
 function barToColon(text) {
-  return String(text || '').replace(/^([^\s：:｜|丨/／]{1,6})\s*[｜|丨/／]\s*/, '$1：');
+  return String(text || '')
+    .replace(/^([^\s：:｜|丨/／]{1,6})\s*[｜|丨]\s*/, '$1：')
+    .replace(/^(作者|撰文|撰稿|文|编辑|编审|责编|主编|出品|来源|出处)\s*[/／]\s*(?=[^。！？!?，,；;]{1,24}$)/, '$1：');
 }
 
 // 署名里已经有这一项：逐项比，冒号、竖线、斜线、空格、句末标点不算（「编辑:乙」和「编辑｜乙」是同一项，不并两遍；
@@ -480,21 +483,21 @@ function repostAuthorLine(source, authorSeg, behavior = {}) {
 
 // 署名后紧跟的「编辑/翻译/编译/采访：…」并进署名（编辑手改的 #126/#127/#257/#277 口径）。
 // 已是「…，转载请联系出处。」的转载署名插在尾句前，否则接在末尾并以句号收。
-const EDITOR_CREDIT_RE = /^编辑\s*[：:｜|丨/／]\s*([^。！？!?]{1,40})。?$/;
+const EDITOR_CREDIT_RE = /^(?:编辑\s*[：:｜|丨]\s*([^。！？!?]{1,40})。?|编辑\s*[/／]\s*([^。！？!?，,；;]{1,24}))$/;
 function editorDialogue(text) {
-  return /^编辑\s*[：:｜|丨/／]/.test(text) && !EDITOR_CREDIT_RE.test(text);
+  return /^编辑\s*[：:｜|丨]/.test(text) && !EDITOR_CREDIT_RE.test(text);
 }
 
-const CREDIT_LINE_RE = /^(编辑|编审|责编|主编|美编|翻译|编译|采访|统筹|审校)\s*[：:｜|丨/／]/;
+const CREDIT_LINE_RE = /^(?:(?:编辑|编审|责编|主编|美编|翻译|编译|采访|统筹|审校)\s*[：:｜|丨]|(?:编辑|编审|责编|主编)\s*[/／]\s*[^。！？!?，,；;]{1,24}$)/;
 // 开头「来源：联商网」「出品/联商专栏」已写进「本文为联商网原创」，夹在署名和「编译：李言」之间时跳过
 // （#162/#187，编辑手改成「本文为联商网原创，编译：李言，转载请联系出处。」）。
 // 该行本身由阶段 4.5 删掉。
-const HEAD_SOURCE_LINE_RE = /^(?:来源|出处|出品)\s*[：:｜|丨/／]\s*\S/;
+const HEAD_SOURCE_LINE_RE = /^(?:(?:来源|出处|出品)\s*[：:｜|丨]\s*\S|(?:来源|出处|出品)\s*[/／]\s*[^。！？!?，,；;]{1,24}$)/;
 
 // 头尾裸署名行（Go 内置网站规则 tail_credit_regex，规则缺省时兜底）。
 // 两个角色可用「/」并列：「新视觉/创意：BOEN」（规则正则校验不允许带分支的重复组）。
 const TAIL_CREDIT_REGEX_DEFAULT = SITE_PARAM_DEFAULT.tail_credit_regex;
-const TRANSLATOR_CREDIT_RE = /^(?:翻译|编译)\s*[：:｜|丨/／]\s*\S/;
+const TRANSLATOR_CREDIT_RE = /^(?:翻译|编译)\s*[：:｜|丨]\s*\S/;
 
 function appendCreditToAuthorLine(text, credit, behavior = {}) {
   const suffix = behaviorTemplate(behavior, 'author_line_repost_suffix', SITE_TEMPLATE_DEFAULT.author_line_repost_suffix);
@@ -511,8 +514,9 @@ function absorbCreditLines(out, idx, behavior = {}) {
   for (let n = 0; n < 3; n++) {
     const next = out[at];
     if (!next || next.k !== 'p') break;
-    const credit = barToColon(runsToText(next.runs).trim()).replace(/[，,。.\s]*$/, '');
-    if (!CREDIT_LINE_RE.test(credit) || editorDialogue(credit)) break;
+    const converted = barToColon(runsToText(next.runs).trim());
+    if (!CREDIT_LINE_RE.test(converted) || editorDialogue(converted)) break;
+    const credit = converted.replace(/[，,。.\s]*$/, '');
     text = appendCreditToAuthorLine(text, credit, behavior);
     out.splice(at, 1); // 移除被并入的段（out 是新数组，不改输入）
   }
@@ -640,7 +644,7 @@ function tidyRepostTail(out, source, behavior, rules, consumed) {
     if (!name && !editor) continue;
     const head = out.find(item => item.k === 'author');
     if (editor && head && !hasLinkRun(e.runs)) {
-      head.text = appendCreditToAuthorLine(head.text, '编辑：' + editor[1].trim(), behavior);
+      head.text = appendCreditToAuthorLine(head.text, '编辑：' + (editor[1] || editor[2] || '').trim(), behavior);
       out.splice(i--, 1);
       continue;
     }

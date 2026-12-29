@@ -1246,3 +1246,42 @@ test('转载稿横幅后被抓成标题的「出品｜」「来源｜」署名�
   assert.ok(!out.some(e => e.k === 'h' && /出品｜零售氪星球/.test(textOf(e))), '出品行不应保留为 h2');
   assert.ok(!out.slice(1).some(e => /出品｜零售氪星球/.test(textOf(e))), '出品行不应残留在正文');
 });
+
+test('斜线署名不误删真实标题和正文（设计/生产一体化、设计/研发团队…、采访/调研结果…、编辑/记者…）', () => {
+  const elems = [
+    p('作者：张三'),
+    p('编辑/记者联合采写完成。'),
+    p('采访/调研结果显示，上半年门店动销整体回暖。'),
+    p('文/理分科改革推进。'),
+    h(2, '设计/生产一体化'),
+    p('设计/研发团队与生产部门协作。'),
+  ];
+  const { elems: out } = applyFoodTalksBehaviorWithReview(elems, DEFAULT_CONFIG, {
+    isRepost: true,
+    sourceName: '示例媒体',
+  });
+  assert.equal(out[0]?.k, 'author');
+  assert.equal(out[0]?.text, '本文为示例媒体原创，作者：张三，转载请联系出处。');
+  const rest = out.slice(1).map(e => `${e.k}:${textOf(e)}`);
+  assert.ok(rest.includes('p:编辑/记者联合采写完成。'), `编辑/记者正文被误并或误删: ${JSON.stringify(rest)}`);
+  assert.ok(rest.includes('p:采访/调研结果显示，上半年门店动销整体回暖。'), `采访/调研正文被误并或误删: ${JSON.stringify(rest)}`);
+  assert.ok(rest.includes('p:文/理分科改革推进。'), `文/理正文被误改或误删: ${JSON.stringify(rest)}`);
+  assert.ok(rest.includes('h:设计/生产一体化'), `设计/生产一体化标题被误删或降级: ${JSON.stringify(rest)}`);
+  assert.ok(rest.includes('p:设计/研发团队与生产部门协作。'), `设计/研发正文被误删: ${JSON.stringify(rest)}`);
+});
+
+test('来源丨与出处／在网站排版与后台出处判据保持一致（红线 40）', () => {
+  for (const line of ['来源丨创新零售社', '出处／创新零售社']) {
+    const elems = [
+      p(line),
+      p('作者｜林尚'),
+      p('正文第一段。'),
+    ];
+    const { elems: out } = applyFoodTalksBehaviorWithReview(elems, DEFAULT_CONFIG, {
+      isRepost: true,
+      sourceName: '新经销',
+    });
+    assert.equal(out[0]?.k, 'author', line);
+    assert.equal(out[0]?.text, '本文为创新零售社原创，作者：林尚，转载请联系出处。', line);
+  }
+});

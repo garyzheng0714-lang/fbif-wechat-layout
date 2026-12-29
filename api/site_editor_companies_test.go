@@ -351,12 +351,15 @@ func TestReprintCompanyAfterPrefillTimeoutOutsideTagVocab(t *testing.T) {
 			"山姆":  {{ID: 12, ShortCnName: "山姆", URLCode: "sam"}},
 			"盒马":  {{ID: 13, ShortCnName: "盒马", URLCode: "hema"}},
 			"娃哈哈": {{ID: 113, ShortCnName: "娃哈哈", URLCode: "Wahaha"}},
+			"李锦记": {{ID: 1891, CnName: "李锦记（香港）食品有限公司", ShortCnName: "李锦记", URLCode: "Lee_Kum_Kee"}},
 		}}
 		for _, tc := range []struct {
 			key, title, body string
 		}{
 			{"multi", "连蒙牛海天都替山姆盒马低价代工了", "<p>蒙牛、海天、山姆、盒马都在变化。蒙牛与海天和山姆、盒马合作。</p>"},
+			{"vocab_plus_external", "娃哈哈与李锦记", "<p>娃哈哈和李锦记都在调整渠道。娃哈哈与李锦记各有侧重。</p>"},
 			{"example", "以娃哈哈为例，看行业渠道变迁", "<p>以娃哈哈为例，娃哈哈的渠道模式代表了传统快消。</p>"},
+			{"commentary", "业内怎么看娃哈哈", "<p>娃哈哈巢湖工厂。娃哈哈。</p>"},
 		} {
 			env := newReprintTestEnv(t)
 			p := env.pipeline
@@ -384,4 +387,57 @@ func TestReprintCompanyAfterPrefillTimeoutOutsideTagVocab(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("核对并列第二家公司失败时保守不自动预选", func(t *testing.T) {
+		for _, tc := range []struct {
+			title, body, failKeyword string
+		}{
+			{"娃哈哈与盒马", "<p>娃哈哈巢湖工厂。娃哈哈。</p><p>盒马也在文中。</p>", "盒马"},
+			{"娃哈哈与李锦记", "<p>娃哈哈巢湖工厂。娃哈哈。</p><p>李锦记酱料调整。李锦记。</p>", "李锦记"},
+		} {
+			env := newReprintTestEnv(t)
+			stub := &failingCompanyLookupStub{
+				byKeyword: map[string][]foodtalks.Company{
+					"娃哈哈": {{ID: 113, ShortCnName: "娃哈哈", URLCode: "Wahaha"}},
+				},
+				failKeyword: tc.failKeyword,
+			}
+			p := env.pipeline
+			p.foodTalks = func() (foodTalksAPI, error) { return stub, nil }
+			p.enrich = func(context.Context, publishJob) (publishEnrichment, error) {
+				return publishEnrichment{}, errAIStalled
+			}
+			job, _, err := env.store.createSeeded("site:"+testPublishSourceURL, testPublishSourceURL, func(j *publishJob) {
+				j.Flow, j.Stage = publishFlowAutoReprint, publishStageEnriching
+				j.Title = tc.title
+				j.ContentHTML = tc.body
+				j.SourceName = "食品内参"
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := p.stageEnrich(t.Context(), job); err != nil {
+				t.Fatal(err)
+			}
+			saved := mustJob(t, env, job.ID)
+			for _, o := range saved.CompanyOptions {
+				if o.Primary {
+					t.Fatalf("%s 第二家公司检索失败时不得冒险强选第一家：%+v", tc.title, saved.CompanyOptions)
+				}
+			}
+		}
+	})
+}
+
+type failingCompanyLookupStub struct {
+	companySearchStub
+	byKeyword   map[string][]foodtalks.Company
+	failKeyword string
+}
+
+func (s *failingCompanyLookupStub) SearchCompanies(_ context.Context, keyword string) ([]foodtalks.Company, error) {
+	if keyword == s.failKeyword {
+		return nil, context.DeadlineExceeded
+	}
+	return s.byKeyword[keyword], nil
 }

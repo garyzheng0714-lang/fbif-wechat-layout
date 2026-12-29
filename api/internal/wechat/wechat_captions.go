@@ -321,11 +321,17 @@ func bindHeadImageCredit(observed []ObservedBlock, bindings map[int]CaptionBindi
 			}
 			first = i
 		case "text":
-			if first < 0 || !isHeadImageCreditLine(obs.Text) {
+			if first < 0 {
+				continue
+			}
+			bound, ok := bindings[i]
+			// 已被图注规则直接挂在图下的「图片来源：X」保留原 Reason；只补捞被开头署名组隔开、尚未绑定图片的「图片来源：X」。
+			isHeadImgCredit := isHeadImageCreditLine(obs.Text) ||
+				(!ok && imageSourceCreditRE.MatchString(trimCreditLead(obs.Text)) && inHeadCreditGroup(observed, bindings, i, first))
+			if !isHeadImgCredit {
 				continue
 			}
 			media := observed[first]
-			bound, ok := bindings[i]
 			switch {
 			case ok && bound.MediaID != media.MediaID:
 				return bindings // 原文挂在别的图上的不动
@@ -436,10 +442,11 @@ var (
 	headCreditLineRE = regexp.MustCompile(tailCreditRegexDefault)
 	// 题图行后面一起挪的图片来源要带冒号竖线（「图片来源：品牌档案馆」），「图片来源是否合法…」这类正文不算。
 	imageSourceCreditRE = regexp.MustCompile(`^(?:图片来源|图源)\s*[：:｜|丨/／]`)
-	// 署名与声明行绝不当作图片说明，统一认全角/半角冒号、竖线、汉字丨和斜杠；不含「来源/出处」以免拆掉图表来源图注。
-	articleCreditBlockCaptionRE = regexp.MustCompile(`^(?:作者|撰文|撰稿|文|编辑|编审|责编|责任编辑|主编|总编辑|美编|出品|策划|监制|统筹|审校|校对|翻译|编译|采访|声明)\s*[：:｜|丨/／]\s*\S`)
+	// 署名与声明行绝不当作图片说明：冒号/竖线认全部职务，斜杠只认明确署名词且无句末标点，避免误伤「设计/生产一体化」等正文/标题。
+	// 不含「来源/出处」以免拆掉图表来源图注。
+	articleCreditBlockCaptionRE = regexp.MustCompile(`^(?:(?:作者|撰文|撰稿|文|编辑|编审|责编|责任编辑|主编|总编辑|美编|出品|策划|监制|统筹|审校|校对|翻译|编译|采访|声明)\s*[：:｜|丨]\s*\S|(?:作者|撰文|撰稿|文|编辑|编审|责编|主编|出品)\s*[/／]\s*[^。！？!?，,；;]{1,24}$)`)
 	// 开头署名与出处元数据行：既不归图注，也不升章节标题。
-	prefaceMetadataLineRE = regexp.MustCompile(`^(?:来源|出处|作者|撰文|撰稿|文|编辑|编审|责编|责任编辑|主编|总编辑|美编|出品|策划|监制|统筹|审校|校对|翻译|编译|采访)\s*[：:｜|丨/／]\s*\S`)
+	prefaceMetadataLineRE = regexp.MustCompile(`^(?:(?:来源|出处|作者|撰文|撰稿|文|编辑|编审|责编|责任编辑|主编|总编辑|美编|出品|策划|监制|统筹|审校|校对|翻译|编译|采访)\s*[：:｜|丨]\s*\S|(?:来源|出处|作者|撰文|撰稿|文|编辑|编审|责编|主编|出品)\s*[/／]\s*[^。！？!?，,；;]{1,24}$)`)
 )
 
 func isHeadCreditLine(text string) bool {

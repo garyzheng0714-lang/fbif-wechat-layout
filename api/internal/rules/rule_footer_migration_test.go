@@ -520,6 +520,13 @@ func TestSiteCreditPatternsV25UpgradePreservesCustomization(t *testing.T) {
 	sp := sv.Behavior["params"].(map[string]any)
 	sp["tail_credit_regex"].(map[string]any)["default"] = legacyTailCreditRegexV24
 	sp["caption_lead_regex"].(map[string]any)["default"] = legacyCaptionLeadRegexV24
+	sp["repost_source_regex"].(map[string]any)["default"] = legacyRepostSourceRegexV24
+	// 运营在 v24 刻意去掉了投稿行星号和“更多精彩文章”：v24→v25 升级绝不能重跑 v24 迁移把它们补回。
+	presets := sv.Config["modules"].(map[string]any)["bottom_blocks"].(map[string]any)["presets"].([]any)
+	stockLines := presets[0].(map[string]any)["blocks"].(map[string]any)["biz_coop"].(map[string]any)["fields"].(map[string]any)["html_lines"].([]any)
+	noStarLine := strings.Replace(stockLines[0].(string), "*<a ", "<a ", 1)
+	stockLines[0] = noStarLine
+	sv.Behavior["lists"].(map[string]any)["repost_recommendations"] = []any{"视频号推荐内容", "视频号推荐", "往期推荐", "更多精彩内容", "推荐阅读", "往期好文", "每日热文推荐"}
 	doc.Rules[site.ID] = site
 
 	series := doc.Rules[foodTalksSeriesSiteDefaultRulePresetID]
@@ -534,10 +541,23 @@ func TestSiteCreditPatternsV25UpgradePreservesCustomization(t *testing.T) {
 		t.Fatal("v24/v17 需触发内置正则升级")
 	}
 	upgraded := normalizeRuleStoreDocument(doc)
-	gotSite := latestRuleVersion(upgraded.Rules[site.ID]).Behavior["params"].(map[string]any)
+	gotSiteVer := latestRuleVersion(upgraded.Rules[site.ID])
+	gotSite := gotSiteVer.Behavior["params"].(map[string]any)
 	if gotSite["tail_credit_regex"].(map[string]any)["default"] != tailCreditRegexDefault ||
-		gotSite["caption_lead_regex"].(map[string]any)["default"] != siteCaptionLeadRegexDefault {
+		gotSite["caption_lead_regex"].(map[string]any)["default"] != siteCaptionLeadRegexDefault ||
+		gotSite["repost_source_regex"].(map[string]any)["default"] != siteRepostSourceRegexDefault {
 		t.Fatalf("未修改的旧出厂署名正则未升级: %+v", gotSite)
+	}
+	gotPresets := gotSiteVer.Config["modules"].(map[string]any)["bottom_blocks"].(map[string]any)["presets"].([]any)
+	gotLine0 := gotPresets[0].(map[string]any)["blocks"].(map[string]any)["biz_coop"].(map[string]any)["fields"].(map[string]any)["html_lines"].([]any)[0]
+	if gotLine0 != noStarLine {
+		t.Fatalf("v24→v25 不得重跑 v24 投稿行迁移覆盖运营删掉的星号: %v", gotLine0)
+	}
+	gotRecs := gotSiteVer.Behavior["lists"].(map[string]any)["repost_recommendations"].([]any)
+	for _, r := range gotRecs {
+		if r == "更多精彩文章" {
+			t.Fatalf("v24→v25 不得补回运营在 v24 删掉的“更多精彩文章”: %v", gotRecs)
+		}
 	}
 	gotSeries := latestRuleVersion(upgraded.Rules[series.ID]).Behavior["params"].(map[string]any)
 	if gotSeries["tail_credit_regex"].(map[string]any)["default"] != "^运营自定义署名：" {
