@@ -27,6 +27,8 @@ func TestHubSecretsDenialDiscardsOnlyOwnValidator(t *testing.T) {
 		probe := &hubValidatorProbe{}
 		c.feed.http = &http.Client{Transport: probe}
 		c.feed.setETag(tag)
+		// 完成首次同步，下一轮才会使用条件请求。
+		c.feed.round(context.Background(), func(context.Context) hubOutcome { return hubAnswered })
 		c.cred = &mimoCredential{}
 		c.version = "seed"
 		c.adopted["seed"] = true
