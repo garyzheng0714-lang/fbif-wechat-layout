@@ -105,3 +105,23 @@ test('td-unit 和 th-unit 在同一格内不断行，仍改第一处完整证据
     assert.equal(articleText([row]), '8231\n8231');
   }
 });
+
+for (const [name, lines] of [
+  ['外格在上一段开始，内表后省略闭格仍隔开相邻两格', [
+    '<table><tr><td>', '8<table><tr><td>231</table>82<td>31</table>'
+  ]],
+  ['表题与首格不拼成单行证据', [
+    '8<table><tr><td>231</td></tr></table><table><caption>82</caption><tr><td>31</td></tr></table>'
+  ]]
+]) {
+  test(name, () => {
+    const fix = { wrong: '23', correct: '98', evidence: '8231' };
+    assert.deepEqual(fixHtmlLines(lines, [fix]), {
+      lines: lines.map(line => line.replace('>231<', '>981<')), applied: [true]
+    });
+    assert.deepEqual(fixHtmlLines([...lines, '<p>8231</p>'], [fix]), {
+      lines: [...lines, '<p>8981</p>'], applied: [true]
+    });
+    assert.equal(articleText(lines), '8\n231\n82\n31');
+  });
+}
