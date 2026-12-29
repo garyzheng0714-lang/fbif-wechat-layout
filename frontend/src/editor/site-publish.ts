@@ -806,6 +806,13 @@ export function useSitePublish({
       coverUploadAbortRef.current = null
       setCoverUploading(false)
       lastManualKeyRef.current = ''
+      setUndoStack(prev => prev.length ? [] : prev)
+      hasInlineDomEditRef.current = false
+      localBodyEditedRef.current = false
+      evictedInlineEditRef.current = false
+      restoredBodyEditedRef.current = false
+      setBlocksRemoved(0)
+      setHasBodyEdited(false)
       enrichAbortRef.current?.abort()
       enrichAbortRef.current = null
       setConfirmOpen(false)
@@ -1117,8 +1124,9 @@ export function useSitePublish({
     if (publishJobId === null) ctl?.site()?.setBodyEdited?.(true)
   }, [ctl, publishJobId])
 
+  const canUndo = undoStack.length > 0 && (publishJobId !== null || hasArticle)
   const undoInlineEdit = useCallback(() => {
-    if (!undoStack.length || !contentRef.current) return false
+    if (!canUndo || !contentRef.current) return false
     const last = undoStack[undoStack.length - 1]
     contentRef.current.innerHTML = last.html
     scrubTransientMarksAfterUndo(contentRef.current)
@@ -1148,11 +1156,11 @@ export function useSitePublish({
     }
     toast('已撤销上次修改', 'success')
     return true
-  }, [undoStack, contentRef, toast, ctl, publishJobId])
+  }, [canUndo, undoStack, contentRef, toast, ctl, publishJobId])
 
   // 全局 Cmd/Ctrl+Z 撤销（不在输入框或行内输入中时触发）
   useEffect(() => {
-    if (!enabled || !undoStack.length) return
+    if (!enabled || !canUndo) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.key.toLowerCase() !== 'z') return
       const target = event.target as HTMLElement | null
@@ -1162,7 +1170,7 @@ export function useSitePublish({
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [enabled, undoStack.length, undoInlineEdit])
+  }, [enabled, canUndo, undoInlineEdit])
 
   // 7. AI 校对（自动转载走后端随单下发的 article_check；手动模式复用 ctl.ftCheck）
   const reprintCheckState: CheckState | null = useMemo(() => {
@@ -1782,7 +1790,7 @@ export function useSitePublish({
     checkActions,
     recordInlineEdit,
     undoInlineEdit,
-    canUndo: undoStack.length > 0,
+    canUndo,
     proofreadAppliedCount: Object.keys(reprintFixesDone).length,
     blocksRemovedCount: blocksRemoved,
     progress,
