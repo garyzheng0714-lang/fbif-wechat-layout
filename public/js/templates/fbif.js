@@ -463,7 +463,8 @@ async function classifyMd(text, rules) {
       const maxPx = dwMatch && Number(dwMatch[1]) > 0 && Number(dwMatch[1]) < decorativeLimit
         ? Number(dwMatch[1]) : 0;
       imgN++;
-      inRef = inRef && blocks[i + 1]?.k === 'li';
+      const next = blocks[i + 1];
+      inRef = inRef && (next?.k === 'li' || !!markdownImageLine(next?.text || '')?.src);
       elems.push({ k: 'img', src: imgSrc, w: '100%', maxPx, gif: looksLikeGifSource(imgSrc) });
       continue;
     }

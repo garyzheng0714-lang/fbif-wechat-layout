@@ -28,3 +28,11 @@ test('参考段头允许冒号前有空格，插图不打断连续的编号引�
     }
   }
 });
+
+test('连续插图仍保留编号引用，插图后的普通段落回到正文', async () => {
+  const image = '![示意](https://unit.invalid/i.png)';
+  const result = await fbif.processMd(['参考资料：', '1. 甲', image, image, '2. 乙', image, '后文'].join('\n\n'));
+  assert.equal(result.imgN, 3);
+  assert.ok(result.lines.some(line => line.includes('乙') && line.includes('wx-tr')));
+  assert.ok(result.lines.some(line => line.includes('后文') && !line.includes('wx-tr')));
+});
