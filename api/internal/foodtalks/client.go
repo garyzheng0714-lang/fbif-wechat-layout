@@ -439,15 +439,18 @@ func (c *Client) send(ctx context.Context, method string, body newsBody) (*int64
 	}
 
 	var env struct {
-		Code int    `json:"code"`
+		Code *int   `json:"code"`
 		Msg  string `json:"msg"`
 		Data *int64 `json:"data"`
 	}
 	if err := json.Unmarshal(respBody, &env); err != nil {
 		return nil, fmt.Errorf("FoodTalks 响应不是预期 JSON（HTTP 200，响应片段：%s）: %w", c.snippet(respBody), err)
 	}
-	if env.Code != 0 {
-		return nil, &APIError{Code: env.Code, Msg: env.Msg}
+	if env.Code == nil {
+		return nil, errors.New("FoodTalks 写资讯响应缺少有效 code")
+	}
+	if *env.Code != 0 {
+		return nil, &APIError{Code: *env.Code, Msg: env.Msg}
 	}
 	return env.Data, nil
 }
