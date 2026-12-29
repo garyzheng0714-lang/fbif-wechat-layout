@@ -933,7 +933,8 @@ func restartContrib(j *contribJob) {
 	if stage == contribStageStaging && j.NewsID == 0 {
 		j.StagingIntentAt = "" // 管理员确认过后台没有这篇
 	}
-	if stage == contribStageStaging || stage == contribStagePublishing {
+	// 资讯发布重跑要保留草稿基准，才能继续核对改动或认回上次公开的记录。
+	if stage == contribStageStaging || (stage == contribStagePublishing && j.flash()) {
 		j.StagedFingerprint = "" // 管理员核对过后台，按现在的样子接着写
 	}
 	if stage == contribStagePublishing && j.flash() && j.FlashID == 0 {
