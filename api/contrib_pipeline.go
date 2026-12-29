@@ -348,6 +348,9 @@ func (p *contribPipeline) checkUntouched(ctx context.Context, site contribSiteAP
 	if err != nil {
 		return fmt.Errorf("读回%s %d：%w", p.line.label(), j.NewsID, err)
 	}
+	if d.ID != j.NewsID {
+		return fmt.Errorf("%w：读回的资讯编号与稿件（%d）不符，请核对后台记录", errContribNeedsPerson, j.NewsID)
+	}
 	if j.StagedFingerprint != "" && contribNewsFingerprint(d) != j.StagedFingerprint {
 		return fmt.Errorf("%w：%s后台这篇（%d）和上次写进去的不一样了，有人改过或发过，先去后台核对", errContribNeedsPerson, p.line.label(), j.NewsID)
 	}
