@@ -103,9 +103,18 @@ export function locate(text, needle, evidence = '') {
   let hit = -1;
   const sentence = normalize(evidence).norm;
   if (sentence) {
-    for (const start of allIndexes(doc.norm, sentence)) {
-      const inside = doc.norm.slice(start, start + sentence.length).indexOf(want);
-      if (inside >= 0) { hit = start + inside; break; }
+    const inside = sentence.indexOf(want);
+    const starts = allIndexes(doc.norm, sentence);
+    if (inside >= 0 && starts.length) {
+      let start = starts[0];
+      // 单行证据优先找整句在同一行的首处，避免相邻单元格拼成一句。找不到仍用第一处。
+      if (starts.length > 1 && !String(evidence).includes('\n')) {
+        start = starts.find(i => {
+          const end = doc.at[i + sentence.length - 1] + 1;
+          return !String(text).slice(doc.at[i], end).includes('\n');
+        }) ?? start;
+      }
+      hit = start + inside;
     }
     if (hit < 0) {
       const everywhere = allIndexes(doc.norm, want);
