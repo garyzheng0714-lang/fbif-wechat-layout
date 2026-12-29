@@ -33,11 +33,23 @@ func TestWechatHTMLToFoodTalksCreditSeam(t *testing.T) {
 	renderSeam := func(t *testing.T, title, sourceName, rawHTML string) (string, string) {
 		t.Helper()
 		blocks := wechat.ArticleBlocks(rawHTML, wechat.DefaultBlockOptions())
+		blocksJSON, err := json.Marshal(blocks)
+		if err != nil {
+			t.Fatal(err)
+		}
+		original, provSource, _ := publishArticleProvenance(publishJob{
+			SourceName: sourceName,
+			BlocksJSON: string(blocksJSON),
+		})
 		payload, err := json.Marshal(map[string]any{
 			"data": map[string]any{
 				"title":       title,
 				"source_name": sourceName,
 				"blocks":      blocks,
+			},
+			"provenance": map[string]any{
+				"original": original,
+				"source":   provSource,
 			},
 			"config": ftConfig,
 		})
@@ -48,7 +60,11 @@ func TestWechatHTMLToFoodTalksCreditSeam(t *testing.T) {
 			import fs from 'node:fs';
 			import foodtalksSiteTemplate from './public/js/templates/foodtalks-site.js';
 			const input = JSON.parse(fs.readFileSync(0, 'utf8'));
-			const res = foodtalksSiteTemplate.processBlocks(input.data, { isRepost: true, context: { engineConfig: input.config } });
+			const res = foodtalksSiteTemplate.processBlocks(input.data, {
+				isRepost: true,
+				provenance: input.provenance,
+				context: { engineConfig: input.config },
+			});
 			process.stdout.write(JSON.stringify({ html: (res.lines || []).join('\n'), author: res.articleMeta?.author || '' }));
 		`
 		cmd := exec.Command("node", "--input-type=module", "-e", script)
@@ -161,6 +177,30 @@ func TestWechatHTMLToFoodTalksCreditSeam(t *testing.T) {
 		}
 		if !strings.Contains(html, "<figcaption>") || !strings.Contains(html, "图片来源｜企业供图</span") {
 			t.Errorf("合行署名后的图片来源｜应归属头图 <figcaption>（红线 16），实际：\n%s", html[:min(700, len(html))])
+		}
+	})
+
+	t.Run("Go真实出处判定传入FoodTalks模板：数据出处与斜线章节标题不覆盖文章来源，竖线带ID合行对齐", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, bodyHTML, wantSource, wantNot string
+		}{
+			{"报告数据出处", `<p>来源：英敏特报告《跨界饮料 – 中国》</p><p>正文第一段。</p>`, "本文为新经销原创", "英敏特报告"},
+			{"书名号数据出处", `<p>来源：《中国食品工业年鉴》</p><p>正文第一段。</p>`, "本文为新经销原创", "本文为中国食品工业年鉴原创"},
+			{"斜线章节标题", `<p>前言第一段。</p><h2>来源／产地与品质</h2><p>正文内容。</p>`, "本文为新经销原创", "本文为产地与品质原创"},
+		} {
+			raw := `<div id="js_content">` + tc.bodyHTML + `</div>`
+			html, _ := renderSeam(t, "测试标题", "新经销", raw)
+			if !strings.Contains(html, tc.wantSource) || strings.Contains(html, tc.wantNot) {
+				t.Errorf("%s 出处被覆盖：%s", tc.name, html[:min(600, len(html))])
+			}
+			if tc.name == "斜线章节标题" && (!strings.Contains(html, "<h2") || !strings.Contains(html, "来源／产地与品质")) {
+				t.Errorf("斜线章节标题被误删或降级：%s", html[:min(600, len(html))])
+			}
+		}
+		rawID := `<div id="js_content"><p>来源丨创新零售社（ID：xinlingshoushe1），作者：林尚</p><p>正文第一段。</p></div>`
+		htmlID, authorID := renderSeam(t, "渠道观察", "新经销", rawID)
+		if !strings.Contains(htmlID, "本文为创新零售社原创，作者：林尚，转载请联系出处。") || authorID != "林尚" {
+			t.Errorf("竖线带ID合行未对齐，author=%q，html:\n%s", authorID, htmlID[:min(500, len(htmlID))])
 		}
 	})
 }

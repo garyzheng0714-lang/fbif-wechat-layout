@@ -35,6 +35,7 @@
     {"in":["来源｜天下网商","正文。"],"out":{"go.publishDeclaredSource":"天下网商","js.extractRepostSource":"天下网商"}},
     {"in":["来源丨创新零售社","正文。"],"out":{"go.publishDeclaredSource":"创新零售社","js.extractRepostSource":"创新零售社"}},
     {"in":["来源丨创新零售社，作者：林尚","正文。"],"out":{"go.publishDeclaredSource":"创新零售社","js.extractRepostSource":"创新零售社"}},
+    {"in":["来源丨创新零售社（ID：xinlingshoushe1），作者：林尚","正文。"],"out":{"go.publishDeclaredSource":"创新零售社","js.extractRepostSource":"创新零售社"}},
     {"in":["来源/创新零售社，作者：林尚","正文。"],"out":{"go.publishDeclaredSource":"创新零售社","js.extractRepostSource":"创新零售社"}},
     {"in":["来源/创新零售社（ID：xinlingshoushe1），作者：林尚","正文。"],"out":{"go.publishDeclaredSource":"创新零售社","js.extractRepostSource":"创新零售社"}},
     {"in":["出处／创新零售社","正文。"],"out":{"go.publishDeclaredSource":"创新零售社","js.extractRepostSource":"创新零售社"}},
@@ -42,7 +43,8 @@
     {"in":["本文来自微信公众号：小食代","正文。"],"out":{"go.publishDeclaredSource":"小食代","js.extractRepostSource":""},"drift":"网页只认「来源：X」一种写法，Go 还认「本文来自/转自/转载自…X」。"},
     {"in":["转载自：新周刊","正文。"],"out":{"go.publishDeclaredSource":"新周刊","js.extractRepostSource":""},"drift":"网页只认「来源：X」，Go 还认「转载自：X」。"},
     {"in":["本文经新零售授权转载","正文。"],"out":{"go.publishDeclaredSource":"新零售","js.extractRepostSource":""},"drift":"网页只认「来源：X」，Go 还认「本文经X授权转载」。"},
-    {"in":["来源：英敏特报告《跨界饮料 – 中国》","正文。"],"out":{"go.publishDeclaredSource":"英敏特报告《跨界饮料 – 中国","js.extractRepostSource":""},"drift":"网页把带书名号、报告、数据这类出处当数据引用跳过；Go 照收，还只去掉了末尾的书名号。"},
+    {"in":["来源：英敏特报告《跨界饮料 – 中国》","正文。"],"out":{"go.publishDeclaredSource":"","js.extractRepostSource":""}},
+    {"in":["来源：《中国食品工业年鉴》","正文。"],"out":{"go.publishDeclaredSource":"","js.extractRepostSource":""}},
     {"in":["正文。","来源：FBIF食品饮料创新"],"out":{"go.publishDeclaredSource":"FBIF食品饮料创新","js.extractRepostSource":"FBIF食品饮料创新"}},
     {"in":["正文没有出处。"],"out":{"go.publishDeclaredSource":"","js.extractRepostSource":""}}
   ]

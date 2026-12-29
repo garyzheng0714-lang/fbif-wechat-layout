@@ -113,8 +113,20 @@ func publishDeclaredSource(blocksJSON string) string {
 	return declaredSourceIn(blocks)
 }
 
+func isDataCitationSource(name string) bool {
+	if len([]rune(name)) > 30 || strings.ContainsAny(name, "《》") {
+		return true
+	}
+	for _, kw := range []string{"报告", "数据", "图表", "调研", "统计"} {
+		if strings.Contains(name, kw) {
+			return true
+		}
+	}
+	return false
+}
+
 // declaredSourceIn 只扫头部前 12 个文本块与尾部 35% 区域——转载声明的惯例位置；不扫正文中段，
-// 避免把「来源：某数据库」之类的行内说明误当出处。
+// 避免把「来源：某数据库」之类的行内说明误当出处；跳过章节标题块 h 与数据引用（《》/报告/数据/图表/调研/统计）。
 func declaredSourceIn(blocks []Block) string {
 	tailFrom := int(float64(len(blocks)) * 0.65)
 	textSeen := 0
@@ -124,6 +136,9 @@ func declaredSourceIn(blocks []Block) string {
 		}
 		textSeen++
 		if textSeen > 12 && i < tailFrom {
+			continue
+		}
+		if block.K == "h" {
 			continue
 		}
 		line := strings.TrimSpace(articleBlockLine(block))
@@ -142,13 +157,23 @@ func declaredSourceIn(blocks []Block) string {
 					break
 				}
 			}
-			name := strings.TrimSpace(publishDeclaredSourceIDSuffixRe.ReplaceAllString(raw, ""))
-			name = strings.Trim(name, `「」"“”《》`)
-			// 声明行里常跟着「，作者：xxx」等后缀，截到第一个分隔符为止
-			if idx := strings.IndexAny(name, "，,。；;："); idx >= 0 {
+			// 与网页 parseRepostSourceName 同顺序：先截断「，作者：…」等后续段，再去（ID：…）尾注，
+			// 再过滤数据引用（保留《》书名号判据），最后剥外层引号。
+			name := strings.TrimSpace(raw)
+			if idx := strings.IndexAny(name, "，,。；;"); idx >= 0 {
 				name = name[:idx]
 			}
-			name = strings.TrimSpace(name)
+			name = strings.TrimSpace(publishDeclaredSourceIDSuffixRe.ReplaceAllString(name, ""))
+			if idx := strings.Index(name, "："); idx >= 0 {
+				name = strings.TrimSpace(name[:idx])
+			}
+			if isDataCitationSource(name) {
+				continue
+			}
+			name = strings.TrimSpace(strings.Trim(name, `「」"“”`))
+			if isDataCitationSource(name) {
+				continue
+			}
 			if n := len([]rune(name)); n >= 2 && n <= 30 {
 				return name
 			}

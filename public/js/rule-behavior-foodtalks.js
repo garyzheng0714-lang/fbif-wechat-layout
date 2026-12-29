@@ -743,6 +743,7 @@ function tidyRepostTail(out, source, behavior, rules, consumed) {
 }
 
 // 署名归一后文字可能加了来源和后缀。按作者名对应回原署名里的链接，避免把同名来源加上作者链接。
+// 合行「来源丨X，作者：[林尚](链接)」若仅作者带链接，迁入文首署名后顺手移除已迁移的原行，避免正文重复出现。
 function restoreAuthorLinks(out, original, rules) {
   const head = out.find(e => e.k === 'author');
   if (!head) return;
@@ -751,17 +752,57 @@ function restoreAuthorLinks(out, original, rules) {
   const offset = marker.index + marker[0].length;
   for (const e of original) {
     if (!hasLinkRun(e.runs)) continue;
-    const name = rules.credit(elemText(e).trim());
+    const rawText = elemText(e).trim();
+    let name = rules.credit(rawText);
+    let fromCombined = false;
+    let searchFrom = 0;
+    if (!name) {
+      const m = rawText.match(COMBINED_SOURCE_AUTHOR_RE);
+      if (m && parseRepostSourceName(m[1])) {
+        name = normalizeCombinedAuthorSeg(m[2]).replace(/^作者[：:]\s*/, '').split(/[，,；;]/, 1)[0].trim();
+        searchFrom = rawText.indexOf(m[2]);
+        fromCombined = true;
+      }
+    }
     if (!name || !head.text.startsWith(name, offset)) continue;
-    const runs = dropLeadingChars(e.runs, runsToText(e.runs).indexOf(name));
+    const fullText = runsToText(e.runs);
+    const namePos = fullText.indexOf(name, Math.max(0, searchFrom));
+    if (namePos < 0) continue;
+    const runs = dropLeadingChars(e.runs, namePos);
     if (runsToText(runs).trim() !== name) continue;
     head.runs = [
       { type: 'txt', text: head.text.slice(0, offset) },
       ...runs,
       { type: 'txt', text: head.text.slice(offset + name.length) },
     ];
+    if (fromCombined) {
+      // 仅当原行中「作者名」之前没有任何链接时才删除原行，避免误删同时带链接的出处。
+      const prefixHasLink = hasLinkRun(sliceLeadingChars(e.runs, namePos));
+      if (!prefixHasLink) {
+        const idx = out.findIndex(item => item && item.k === 'p' && elemText(item).trim() === rawText && hasLinkRun(item.runs));
+        if (idx >= 0) out.splice(idx, 1);
+      }
+    }
     break;
   }
+}
+
+function sliceLeadingChars(runs, count) {
+  if (count <= 0) return [];
+  const kept = [];
+  let left = count;
+  for (const r of runs || []) {
+    if (left <= 0) break;
+    const text = String(r?.text || '');
+    if (text.length <= left) {
+      kept.push(r);
+      left -= text.length;
+    } else {
+      kept.push({ ...r, text: text.slice(0, left) });
+      left = 0;
+    }
+  }
+  return kept;
 }
 
 // opts.asWritten：客户投稿照作者写的排（2026-12-03 用户：测试站复刻稿文末「本文为中国企业家杂志…原创」被改成
