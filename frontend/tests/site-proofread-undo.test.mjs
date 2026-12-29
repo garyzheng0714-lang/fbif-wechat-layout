@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { fixHtmlLines } from '../../public/js/text-fixes.js'
+import { fixHtmlLines, locate } from '../../public/js/text-fixes.js'
 import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 
@@ -16,10 +16,30 @@ class Part {
   constructor(tag, text = null) {
     this.tag = tag
     this.nodeValue = text
+    this.style = { outline: '', outlineOffset: '' }
     this.childNodes = []
     this.parentNode = null
   }
   get nodeName() { return this.tag.startsWith('#') ? this.tag : this.tag.split(' ')[0].toUpperCase() }
+  get textContent() { return this.nodeValue ?? this.childNodes.map(n => n.textContent).join('') }
+  scrollIntoView() {}
+  getAttribute(key) { return key === 'class' ? this.classes ?? null : null }
+  removeAttribute(key) { if (key === 'class') delete this.classes }
+  get classList() {
+    const values = (this.classes || '').split(/\s+/).filter(Boolean)
+    return {
+      add: name => { this.classes = [...new Set([...values, name])].join(' ') },
+      remove: (...names) => { this.classes = values.filter(value => !names.includes(value)).join(' ') },
+    }
+  }
+  querySelectorAll(selector) {
+    const selectors = selector.split(/,\s*/)
+    return this.childNodes.flatMap(n => {
+      const match = selectors.includes(n.nodeName.toLowerCase()) ||
+        (n.classes || '').split(' ').some(name => selectors.includes('.' + name))
+      return [...(match ? [n] : []), ...n.querySelectorAll(selector)]
+    })
+  }
   get firstChild() { return this.childNodes[0] ?? null }
   get previousSibling() {
     const all = this.parentNode?.childNodes ?? []
@@ -55,17 +75,21 @@ class Part {
   get innerHTML() {
     return this.childNodes.map(n => {
       if (n.tag.startsWith('img ')) return '<' + n.tag + '>'
-      return n.nodeValue ?? ('<' + n.tag + '>' + n.innerHTML + '</' + n.tag + '>')
+      const cls = n.classes == null ? '' : ' class="' + n.classes + '"'
+      return n.nodeValue ?? ('<' + n.tag + cls + '>' + n.innerHTML + '</' + n.tag + '>')
     }).join('')
   }
   set innerHTML(value) {
     while (this.firstChild) this.removeChild(this.firstChild)
     let current = this
-    for (const token of value.match(/<\/?(?:p|sub|sup|video)>|<img [^>]+>|[^<]+/g) ?? []) {
+    for (const token of value.match(/<\/?(?:p(?: class="[^"]*")?|sub|sup|video)>|<img [^>]+>|[^<]+/g) ?? []) {
       if (token.startsWith('<img ')) current.appendChild(new Part(token.slice(1, -1)))
       else if (token.startsWith('</')) current = current.parentNode
-      else if (token.startsWith('<')) current = current.appendChild(new Part(token.slice(1, -1)))
-      else current.appendChild(new Part('#text', token))
+      else if (token.startsWith('<')) {
+        const [, tag, classes] = token.match(/^<(\w+)(?: class="([^"]*)")?>$/)
+        current = current.appendChild(new Part(tag))
+        current.classes = classes
+      } else current.appendChild(new Part('#text', token))
     }
     assert.equal(current, this)
   }
@@ -83,6 +107,7 @@ class Part {
   }
   cloneNode(deep) {
     const clone = new Part(this.tag, this.nodeValue)
+    clone.classes = this.classes
     if (deep) for (const child of this.childNodes) clone.appendChild(child.cloneNode(true))
     return clone
   }
@@ -116,7 +141,8 @@ const editName = inline.match(/const (\w+) = useCallback\(\(prevHtml: string, ki
 const core = between(source, 'const SUPERSCRIPT_MAP', 'const REJECT_NOTE_MAX_RUNES') +
   between(source, 'function escapeHtml(', 'const FOOTER_MARKER').replace('export function', 'function') +
   between(source, 'function stripInternalSiteFooterMarker(', 'function isTemplateFooterImageUrl(') +
-  between(source, 'function replaceTextInContent(', 'function readPublishJobParam(') +
+  between(source, 'function scrollAndFlashText(', 'function readPublishJobParam(') +
+  between(source, 'function scrubTransientMarksAfterUndo(', 'export function useSitePublish(') +
   between(source, '  // 自动转载校对状态', '  // 弹窗状态') + inline +
   between(source, '  const reprintCheckState:', '  const hasBlockRisk =') +
   between(source, '  const buildDraftPayload =', '  // 9. ') +
@@ -143,14 +169,16 @@ function editor(html, fixes, blocks = [{ html }], extract = el => [{ html: el.in
     })]
   }
   const warnings = []
+  const timers = []
   const deps = {
+    window: { setTimeout(fn, ms) { assert.equal(ms, 1800); timers.push(fn) } },
     document, NodeFilter: { SHOW_TEXT: 4 }, contentRef: { current: root }, scrollRef: { current: null },
-    reprint: { can_edit: true, content_html: html, blocks, article_check: { status: 'done', fixes } },
+    reprint: { job_id: 17, review_version: 'v1', can_edit: true, content_html: html, blocks, article_check: { status: 'done', fixes } },
     publishJobId: 17, hasArticle: true, channel: 'ft', state: {},
     useState, useRef: current => useState({ current })[0], useMemo: fn => fn(), useCallback: fn => fn, useEffect: fn => fn(),
-    ctl: { fixHtmlLines, setExternalArticleSource: fn => { provider = fn }, currentArticleUrl: () => '' },
+    ctl: { fixHtmlLines, locateTextFix: locate, setExternalArticleSource: fn => { provider = fn }, currentArticleUrl: () => '' },
     extractBlocksFromSiteContent: extract,
-    flushInlineEdit() {}, scrubTransientMarksAfterUndo() {},
+    flushInlineEdit() {},
     toast: (text, type) => { if (type === 'warning') warnings.push(text) },
     companyDirtyRef: { current: false }, coverUrl: '', sourceName: '', categoryKey: '',
     confirmTags: null, sanitizePublishTags: t => t,
@@ -177,7 +205,7 @@ function editor(html, fixes, blocks = [{ html }], extract = el => [{ html: el.in
     const { content_html, proofread_applied } = buildDraftPayload()
     return [content_html, proofread_applied, checkState.fixes.map(f => f.done)]
   }
-  return { root, warnings, snapshot, draw, edit, transfer, contentRef: deps.contentRef, provide: () => provider() }
+  return { root, warnings, timers, snapshot, draw, edit, transfer, contentRef: deps.contentRef, provide: () => provider() }
 }
 
 test('批量修正上下标后仅撤首项，保留重复内容、第二项和后来追加的正文', () => {
@@ -720,4 +748,139 @@ test('首次校对前未登记的续写也要转交，撤销不丢失它', () =>
   event.checkActions.fix(0)
   event.checkActions.undo(0)
   assert.deepEqual(e.transfer(), [true, html + '续写', 0])
+})
+
+function applyPair(e, action) {
+  const { checkActions } = e.draw()
+  if (action === 'fixAll') checkActions.fixAll()
+  else {
+    checkActions.fix(0)
+    checkActions.fix(1)
+  }
+}
+
+for (const action of ['fix', 'fixAll']) {
+  for (const [text, left, right] of [
+    ['每箱装 1瓶', ['装1', '装 11'], ['1瓶', '11瓶']],
+    ['每箱装 1 瓶', ['装 1', '装11'], ['1 瓶', '11瓶']],
+    ['每箱装1瓶', ['装1', '装 11'], ['1瓶', '11 瓶']],
+  ]) {
+    test('按原稿完整命中范围拦住重复补字 ' + text + ' ' + action, () => {
+      const html = '<p>' + text + '。</p>'
+      for (const pair of [[left, right], [right, left]]) {
+        const fixes = pair.map(([wrong, correct]) => ({ wrong, correct, evidence: text }))
+        const expected = fixHtmlLines([html], fixes)
+        assert.deepEqual(expected.applied, [true, false])
+        assert.equal(expected.lines[0].replace(/\s/g, ''), '<p>每箱装11瓶。</p>')
+        const e = editor(html, fixes)
+        applyPair(e, action)
+        const once = [expected.lines[0], 1, [true, false]]
+        assert.deepEqual(e.snapshot(), once)
+        e.draw().checkActions.fix(1)
+        assert.deepEqual(e.snapshot(), once)
+        assert.equal(e.draw().undoStack.length, 1)
+        const { input } = e.provide().buildInput()
+        assert.deepEqual(fixHtmlLines([input.payload.blocks[0].html], input.textFixes).lines, expected.lines)
+        e.draw().checkActions.undo(0)
+        assert.deepEqual(e.snapshot(), [html, 0, [false, false]])
+      }
+    })
+  }
+
+  for (const [wrong, correct] of [['100G', '100g'], ['１００g', '100g'], ['净重100G', '净含量100g']]) {
+    test('整句证据含大小写或全角差异，不能改到乙款 ' + wrong + ' ' + action, () => {
+      const evidence = '甲款' + wrong
+      const html = '<p>' + evidence + '</p><img alt="图"><p>乙款100g</p>'
+      const fixes = [{ wrong, correct, evidence }, { wrong: '100g', correct: '120g', evidence }]
+      const e = editor(html, fixes)
+      applyPair(e, action)
+      const first = html.replace(wrong, correct)
+      assert.deepEqual(e.snapshot(), [first, 1, [true, false]])
+      e.draw().checkActions.fix(1)
+      assert.deepEqual(e.snapshot(), [first, 1, [true, false]])
+      e.draw().checkActions.undo(0)
+      e.draw().checkActions.fix(1)
+      const [only] = fixHtmlLines([html], [fixes[1]]).lines
+      assert.deepEqual(e.snapshot(), [only, 1, [false, true]])
+      assertCurrentBlocks(e, only, 1)
+      e.draw().checkActions.undo(1)
+      assert.deepEqual(e.snapshot(), [html, 0, [false, false]])
+    })
+  }
+}
+
+test('借用词头后仍按含空格的完整原词检查下一处重叠', () => {
+  const evidence = '甲装 1瓶'
+  const html = '<p>' + evidence + '</p>'
+  const e = editor(html, [
+    { wrong: '甲装', correct: '乙装', evidence },
+    { wrong: '装1', correct: '装 11', evidence },
+    { wrong: '1瓶', correct: '11瓶', evidence },
+  ])
+  e.draw().checkActions.fixAll()
+  assert.deepEqual(e.snapshot(), ['<p>乙装 11瓶</p>', 2, [true, true, false]])
+  e.draw().checkActions.undo(0)
+  e.draw().checkActions.fix(2)
+  assert.deepEqual(e.snapshot(), ['<p>甲装 11瓶</p>', 1, [false, true, false]])
+  e.draw().checkActions.undo(1)
+  assert.deepEqual(e.snapshot(), [html, 0, [false, false, false]])
+})
+
+test('非字面命中仅共用未改的价格二字，两种次序都可分别撤销', () => {
+  const evidence = '原料 价格过高'
+  const html = '<p>' + evidence + '</p>'
+  const a = { wrong: '原料价格', correct: '原材料 价格', evidence }
+  const b = { wrong: '价格过高', correct: '价格较高', evidence }
+  for (const fixes of [[a, b], [b, a]]) {
+    const e = editor(html, fixes)
+    e.draw().checkActions.fixAll()
+    assert.deepEqual(e.snapshot(), ['<p>原材料 价格较高</p>', 2, [true, true]])
+    e.draw().checkActions.undo(0)
+    assert.deepEqual(e.snapshot(), [fixHtmlLines([html], [fixes[1]]).lines[0], 1, [false, true]])
+    e.draw().checkActions.undo(1)
+    assert.deepEqual(e.snapshot(), [html, 0, [false, false]])
+  }
+})
+
+test('定位中修正，撤空三十步仍可继续校对并单撤首项', () => {
+  const html = '<p>甲厂</p><p class="copy">乙厂</p><img alt="图">'
+  const e = editor(html, [{ wrong: '甲', correct: '丙', evidence: '甲厂' }, { wrong: '乙', correct: '丁', evidence: '乙厂' }])
+  e.draw().checkActions.fix(0)
+  e.draw().checkActions.show('fixes', 1)
+  assert.match(e.root.innerHTML, /class="copy ed-site-flash"/)
+  e.draw().checkActions.fix(1)
+  for (const expire of e.timers) expire()
+  for (let i = 0; i < 29; i++) e.edit(e.root.innerHTML + '续', 'text')
+  for (let i = 0; i < 30; i++) assert.ok(e.draw().undoInlineEdit())
+  assert.equal(e.draw().undoInlineEdit(), false)
+  assert.deepEqual(e.snapshot(), [html.replace('甲', '丙'), 1, [true, false]])
+  e.draw().checkActions.fix(1)
+  e.draw().checkActions.undo(0)
+  assert.deepEqual(e.snapshot(), [html.replace('乙', '丁'), 1, [false, true]])
+  assert.deepEqual(e.warnings, [])
+})
+
+test('定位和高亮到期不算手编，原块、图片属性及真实续写都保留', () => {
+  const html = '<p>甲厂</p><img alt="图">'
+  const blocks = [{ k: 'txt', runs: [{ type: 'txt', text: '甲厂' }] }, { k: 'img', dataW: '1000' }]
+  const fixes = [{ wrong: '甲', correct: '丙', evidence: '甲厂' }]
+  const e = editor(html, fixes, blocks)
+  e.draw().checkActions.show('fixes', 0)
+  assert.equal(e.provide().hasBodyEdited, false)
+  assert.deepEqual(e.snapshot(), [html, 0, [false]])
+  assert.match(e.root.innerHTML, /class="ed-site-flash"/)
+  e.draw().checkActions.fix(0)
+  const { input, rawUrlBlocks } = e.provide().buildInput()
+  assert.deepEqual(rawUrlBlocks, blocks)
+  assert.deepEqual(input.textFixes, fixes)
+  e.draw().checkActions.undo(0)
+  assert.equal(e.draw().hasBodyEdited, false)
+  assert.equal(e.provide().hasBodyEdited, false)
+  for (const expire of e.timers) expire()
+  assert.equal(e.root.innerHTML, html)
+  assert.equal(e.provide().hasBodyEdited, false)
+  e.draw().checkActions.show('fixes', 0)
+  e.root.appendChild(document.createTextNode('续写'))
+  assert.equal(e.provide().hasBodyEdited, true)
+  assert.deepEqual(e.snapshot(), [html + '续写', 0, [false]])
 })

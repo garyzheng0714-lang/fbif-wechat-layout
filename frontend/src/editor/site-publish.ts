@@ -243,6 +243,7 @@ export interface ManualPublishedInfo {
 interface ReprintUndo {
   wrong: string
   correct: string
+  matched: string
   restore: string
   from: number
   run: number
@@ -422,7 +423,10 @@ function scrollAndFlashText(contentEl: HTMLElement | null, titleEl: HTMLElement 
           el.classList.remove('ed-site-flash')
           void el.offsetWidth
           el.classList.add('ed-site-flash')
-          window.setTimeout(() => el.classList.remove('ed-site-flash'), 1800)
+          window.setTimeout(() => {
+            el.classList.remove('ed-site-flash')
+            if (!el.getAttribute('class')?.trim()) el.removeAttribute('class')
+          }, 1800)
           return
         }
       }
@@ -440,9 +444,10 @@ function replaceTextInContent(
   done: AppliedFixes = {},
   evidence = '',
   sourceBeforeEdit?: ReprintSource | null,
+  locate?: EditorController['locateTextFix'],
 ): ReprintUndo | false {
   if (!wrong) return false
-  const hit = locateReprintEdit(contentEl, wrong, correct, evidence, done, sourceBeforeEdit)
+  const hit = locateReprintEdit(contentEl, wrong, correct, evidence, done, sourceBeforeEdit, locate)
   if (!hit) return false
   return applyReprintHit(hit, wrong, correct, done, evidence)
 }
@@ -473,7 +478,7 @@ function applyReprintHit(
   return {
     wrong,
     correct,
-    restore, replacement, evidence,
+    matched: hit.matched, restore, replacement, evidence,
     from: hit.from, run: hit.run, at: hit.at,
     fragments,
     parent: new WeakSet<Node>([parent]),
@@ -481,36 +486,32 @@ function applyReprintHit(
   }
 }
 
-// 两端独立匹配，重复字的所有等价增删位置都占用。
-function reprintChange(at: number, before: string, after: string) {
-  const n = Math.min(before.length, after.length)
-  let head = 0, tail = 0
-  while (head < n && before[head] === after[head]) head++
-  while (tail < n && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++
-  const overlap = head + tail - n
-  let insert = before.length < after.length
-  if (overlap >= 0) {
-    head -= overlap
-    tail -= overlap
-  } else {
-    // 同时改单位等复合情况，只将紧贴边界的重复部分纳入范围。
-    const left = before.slice(0, head)
-    const right = before.slice(before.length - tail)
-    const removed = before.slice(head, before.length - tail)
-    const added = after.slice(head, after.length - tail)
-    const shared = (a: string, b: string) => {
-      for (let k = Math.min(a.length, b.length); k > 0; k--) {
-        if (a.endsWith(b.slice(0, k))) return k
-      }
-      return 0
-    }
-    const beforeAdded = shared(left, added)
-    const afterAdded = shared(added, right)
-    head -= Math.max(shared(left, removed), beforeAdded)
-    tail -= Math.max(shared(removed, right), afterAdded)
-    insert = beforeAdded > 0 || afterAdded > 0
+// 只认原文中唯一的一处，第二次查找从命中首字的后一个位置开始，包含交叠命中。
+function uniqueReprintMatch<T extends { text: string }>(
+  parts: T[], phrase: string, locate: EditorController['locateTextFix'],
+) {
+  let found: { part: T; start: number; end: number } | undefined
+  for (const part of parts) {
+    const spot = locate(part.text, phrase)
+    if (!spot) continue
+    if (found || locate(part.text.slice(spot.start + 1), phrase)) return null
+    found = { part, ...spot }
   }
-  return { start: at + head, end: at + before.length - tail, insert }
+  return found
+}
+
+type ReprintMatch = { start: number; matched: string; correct: string }
+
+// 只借用两项原样保留的公共词尾和词头。两边都能把重复字当成保留文字时，不能证明是同一处。
+function canShareReprintEdge(
+  left: ReprintMatch, right: ReprintMatch, locate: EditorController['locateTextFix'],
+) {
+  const overlap = left.start + left.matched.length - right.start
+  if (left.start > right.start || overlap <= 0 || overlap > right.matched.length) return false
+  const shared = right.matched.slice(0, overlap)
+  if (!left.correct.endsWith(shared) || !right.correct.startsWith(shared)) return false
+  const unique = (text: string) => uniqueReprintMatch([{ text }], shared, locate)
+  return [left, right].some(item => unique(item.matched) && unique(item.correct))
 }
 
 // 在原句中定位。已完成校对只提供上下文，刚生成的文字不能成为下一条建议的证据。
@@ -563,93 +564,99 @@ function bindReprintSource(root: Node | null, html = (root as HTMLElement | null
 
 function locateReprintEdit(
   root: Node, wrong: string, correct: string, evidence: string, done: AppliedFixes,
-  source?: ReprintSource | null,
+  source?: ReprintSource | null, locate?: EditorController['locateTextFix'],
 ) {
   const runs = collectReprintRuns(root, done)
   if (!runs) return null
-  // 有证据先核对整句。去空白后的词和句都必须唯一，含重叠命中。
-  const key = (s: string) => evidence ? s.replace(/\s/g, '') : s
-  const word = key(wrong)
-  const sentence = key(evidence)
-  if (!word || (evidence && !sentence)) return null
-  const offset = sentence.indexOf(word)
-  const needle = offset >= 0 ? sentence : word
-  if (offset >= 0 && sentence.indexOf(word, offset + 1) !== -1) return null
-  let hit: { run: (typeof runs)[number]; start: number } | undefined
-  for (const run of runs) {
-    const text = key(run.text)
-    for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + 1)) {
-      const start = i + Math.max(0, offset)
-      if (evidence && hit) return null
-      if (!evidence && run.spans.some(part => part.locked && part.start <= start && part.end >= start + wrong.length)) continue
-      hit = { run, start }
-      if (!evidence) break
+  let hit: { run: (typeof runs)[number]; start: number; end: number } | undefined
+  if (evidence) {
+    if (!source || !locate) return null
+    // 由转稿引擎把整句和错词映射回原文。分开找，避免句子缺失时降级到其他段的同词。
+    const word = locate(wrong, wrong)
+    const inside = locate(evidence, wrong)
+    if (!word || (inside && locate(evidence.slice(inside.start + 1), wrong))) return null
+    // 短证据只能是错词本身的一部分，后面还要核对唯一的字面原词。
+    if (!inside && !locate(wrong, evidence)) return null
+    const phrase = inside ? evidence : wrong
+    const origin = uniqueReprintMatch(source.origins, phrase, locate)
+    const current = uniqueReprintMatch(runs, phrase, locate)
+    if (!origin || !current) return null
+    const run = current.part
+    if (!origin.part.parent.has(run.parent) || origin.part.slot !== run.slot ||
+        origin.part.text.slice(0, origin.end) !== run.text.slice(0, current.end)) return null
+    const spot = locate(run.text.slice(current.start, current.end), wrong)
+    if (!spot) return null
+    // 引擎会略过首尾引号和空白。建议显式带这些字符时只接受完整字面命中。
+    let start = current.start + spot.start
+    let end = current.start + spot.end
+    if (word.start || word.end !== wrong.length) {
+      start -= word.start
+      if (start < 0 || !run.text.startsWith(wrong, start)) return null
+      end = start + wrong.length
     }
-    if (hit && !evidence) break
+    const actual = run.text.slice(start, end)
+    if (actual !== wrong && (!inside || /[\r\n\u2028\u2029]/.test(actual))) return null
+    hit = { run, start, end }
+  } else {
+    // 缺少证据时仍按字面找第一个未被占用的原词。
+    for (const run of runs) {
+      for (let start = run.text.indexOf(wrong); start >= 0; start = run.text.indexOf(wrong, start + 1)) {
+        const end = start + wrong.length
+        if (run.spans.some(part => part.locked && part.start <= start && part.end >= end)) continue
+        hit = { run, start, end }
+        break
+      }
+      if (hit) break
+    }
   }
   if (!hit) return null
 
-  const { run } = hit
-  // 已经改动过的段落可能让另一段成为唯一命中。核对载入时的原段及句前文字。
-  if (evidence) {
-    const sources = source?.origins.filter(part => key(part.text).includes(needle))
-    const original = sources?.[0]
-    if (!original || sources?.length !== 1 || !original.parent.has(run.parent) || original.slot !== run.slot) return null
-    const text = key(original.text)
-    const first = text.indexOf(needle)
-    if (first !== text.lastIndexOf(needle) || first + Math.max(0, offset) !== hit.start ||
-        text.slice(0, hit.start) !== key(run.text).slice(0, hit.start)) return null
-  }
+  // 冲突检查使用整段实际命中的原文，含借用的词头、词尾。撤销只还原写入节点覆盖的那一截。
+  const { run, start, end } = hit
+  const matched = run.text.slice(start, end)
+  if (matched === correct) return null
   const runIndex = runs.indexOf(run)
-  let start = hit.start
-  if (evidence && (word !== wrong || /\s/.test(run.text))) {
-    // 索引与 slice 均使用 UTF-16。错词首尾若有空白，只认完整字面范围。
-    const at = Array.from(run.text.matchAll(/\S/g), m => m.index!)
-    const end = at[start + word.length - 1] + 1
-    start = at[start] - wrong.search(/\S/)
-    if (start < 0) return null
-    if (!run.text.startsWith(wrong, start)) {
-      // 仅完整证据可授权非字面替换，且须能在单个未占用节点原样撤回。
-      if (offset < 0 || wrong !== wrong.trim()) return null
-      const restore = run.text.slice(start, end)
-      if (restore === correct || /[\r\n\u2028\u2029]/.test(restore)) return null
-      const part = run.spans.find(p => !p.locked && p.start <= start && p.end >= end)
-      return part ? { node: part.node, run: runIndex, at: start, from: 0, index: start - part.start, restore, replacement: correct } : null
-    }
-  }
-
-  // 允许借用前一次原样保留的词头或词尾，但不能重复插入相同内容。
-  const end = start + wrong.length
+  const next = { start, matched, correct }
   for (const part of run.spans) {
     const old = part.locked
-    if (!old || wrong === correct || old.wrong === old.correct) continue
-    if (old.wrong.length === old.correct.length && wrong.length === correct.length) continue
-    // 上一项也可能借用了相邻词头。按完整建议还原范围，不能只检查写入的节点。
+    if (!old) continue
     const at = part.start - old.from
-    if (at >= end || at + old.wrong.length <= start) continue
-    if (at < 0 || !run.text.startsWith(old.wrong, at)) return null
-    const next = reprintChange(start, wrong, correct)
-    const prev = reprintChange(at, old.wrong, old.correct)
-    // 插入占用边界（含等价位置），其余按原文半开区间判断。冲突不改投别处。
-    if (prev.insert && next.insert
-      ? prev.start <= next.end && next.start <= prev.end
-      : prev.start < next.end && next.start < prev.end) return null
+    if (at >= end || at + old.matched.length <= start) continue
+    if (!locate || at < 0 || !run.text.startsWith(old.matched, at)) return null
+    const prev = { start: at, matched: old.matched, correct: old.correct }
+    if (!canShareReprintEdge(prev, next, locate) && !canShareReprintEdge(next, prev, locate)) return null
   }
   for (const part of run.spans) {
     if (part.locked || part.end <= start || part.start >= end) continue
     const from = Math.max(0, part.start - start)
-    const to = Math.min(wrong.length, part.end - start)
-    const left = wrong.slice(0, from)
-    const right = wrong.slice(to)
+    const to = Math.min(matched.length, part.end - start)
+    const left = matched.slice(0, from)
+    const right = matched.slice(to)
     if (left.length + right.length > correct.length || !correct.startsWith(left) || !correct.endsWith(right)) continue
     if (left && !part.node.previousSibling?.nodeValue?.endsWith(left)) continue
     if (right && !part.node.nextSibling?.nodeValue?.startsWith(right)) continue
     return {
       node: part.node, from, run: runIndex, at: Math.max(start, part.start), index: Math.max(0, start - part.start),
-      restore: wrong.slice(from, to), replacement: correct.slice(from, correct.length - right.length),
+      matched, restore: matched.slice(from, to), replacement: correct.slice(from, correct.length - right.length),
     }
   }
   return null
+}
+
+// 定位是临时的界面状态。只在副本上移除高亮，保留原稿、图片属性和其他类。
+function withoutSiteFlash(html: string) {
+  if (!html.includes('ed-site-flash')) return html
+  const copy = document.createElement('template')
+  copy.innerHTML = html
+  for (const el of Array.from(copy.content.querySelectorAll('.ed-site-flash'))) {
+    el.classList.remove('ed-site-flash')
+    if (!el.getAttribute('class')?.trim()) el.removeAttribute('class')
+  }
+  return copy.innerHTML
+}
+
+function sameReprintHtml(a: string, b?: string | null) {
+  return a === b || (b != null && withoutSiteFlash(a) === withoutSiteFlash(b))
 }
 
 // 仅用于撤空历史时的干净快照。按原始文本节点编号和实改区间回放，不在现稿搜索同文。
@@ -678,7 +685,7 @@ function replayReprintFloor(job: ReprintJobView, html: string, done: AppliedFixe
     fresh[Number(key)] = item
     runs[run] = at ? (left ? left.nextSibling : parent.firstChild) : null
   }
-  return source && preview.innerHTML === html ? { body, fresh, source } : null
+  return source && sameReprintHtml(preview.innerHTML, html) ? { body, fresh, source } : null
 }
 
 // 只认实际插入的节点，不能按相同文字猜位置。弱键避免历史记录保留已脱离的正文树。
@@ -798,12 +805,12 @@ function canReplayReprintFixes(
     if (!replaceTextInContent(body, wrong, correct)) return false
     body.normalize()
   }
-  if (preview.innerHTML !== current.innerHTML) return false
+  if (!sameReprintHtml(preview.innerHTML, current.innerHTML)) return false
   // 引擎会忽略引号、裁去相同词头并按原始偏移批量替换。即使全部标记成功，正文也可能不同。
   const result = replay?.([original], fixes)
   if (!result || !result.applied.every(Boolean)) return false
   preview.innerHTML = result.lines[0].replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+|[₀-₉]+/gu, replacementToHtml)
-  return preview.innerHTML === current.innerHTML
+  return sameReprintHtml(preview.innerHTML, current.innerHTML)
 }
 
 function readPublishJobParam(): number | null {
@@ -1541,8 +1548,8 @@ export function useSitePublish({
     scrubTransientMarksAfterUndo(root)
     ctl?.syncFailedImageMarks?.()
     hasInlineDomEditRef.current = stillEdited
-    const nextFixes = replay && root.innerHTML === last.html ? replay.fresh : saved
-    if (!stillEdited && !Object.keys(nextFixes).length && root.innerHTML === reprintOriginsRef.current?.html) {
+    const nextFixes = replay && sameReprintHtml(root.innerHTML, last.html) ? replay.fresh : saved
+    if (!stillEdited && !Object.keys(nextFixes).length && sameReprintHtml(root.innerHTML, reprintOriginsRef.current?.html)) {
       reprintOriginsRef.current = bindReprintSource(root)
     }
     commitHistory({
@@ -1643,7 +1650,7 @@ export function useSitePublish({
         const done = historyRef.current.reprintFixesDone
         if (!f || done[index] || !contentRef.current) return
         const prevHtml = contentRef.current.innerHTML
-        const replaced = replaceTextInContent(contentRef.current, f.wrong, f.correct, done, f.evidence, reprintOriginsRef.current)
+        const replaced = replaceTextInContent(contentRef.current, f.wrong, f.correct, done, f.evidence, reprintOriginsRef.current, ctl?.locateTextFix)
         if (!replaced) {
           toast('正文中未找到该处原文，可能已被修改', 'warning')
           return
@@ -1659,7 +1666,7 @@ export function useSitePublish({
         const next = { ...done }
         reprintCheckState.fixes.forEach((f, idx) => {
           if (done[idx] || !contentRef.current) return
-          const replaced = replaceTextInContent(contentRef.current, f.wrong, f.correct, next, f.evidence, reprintOriginsRef.current)
+          const replaced = replaceTextInContent(contentRef.current, f.wrong, f.correct, next, f.evidence, reprintOriginsRef.current, ctl?.locateTextFix)
           if (replaced) {
             changed++
             next[idx] = replaced
@@ -1685,14 +1692,14 @@ export function useSitePublish({
         const next = { ...done }
         delete next[index]
         pushUndo(prevHtml, 'proofread', next)
-        if (!Object.keys(next).length && contentRef.current.innerHTML !== reprintSourceHtmlRef.current) {
+        if (!Object.keys(next).length && !sameReprintHtml(contentRef.current.innerHTML, reprintSourceHtmlRef.current)) {
           hasInlineDomEditRef.current = true
         }
         setHasBodyEdited(hasInlineDomEditRef.current || Object.keys(next).length > 0)
       },
       setNotesOpen: () => {},
     }
-  }, [reprint, reprintCheckState, pushUndo, contentRef, toast])
+  }, [reprint, reprintCheckState, pushUndo, contentRef, toast, ctl])
 
   const reprintEditable = !reprint || reprint.can_edit
   const checkState = publishJobId !== null ? (reprintEditable ? reprintCheckState : null) : state.ftCheck
@@ -1729,7 +1736,7 @@ export function useSitePublish({
         source_type: sourceType,
         source_url: reprint?.source_url || ctl?.currentArticleUrl() || '',
         category_key: categoryKey,
-        content_html: stripInternalSiteFooterMarker(contentRef.current?.innerHTML || ''),
+        content_html: stripInternalSiteFooterMarker(withoutSiteFlash(contentRef.current?.innerHTML || '')),
         proofread_applied: proofreadApplied,
         blocks_removed: history.blocksRemoved,
         confirmed,
@@ -1999,7 +2006,7 @@ export function useSitePublish({
         hasInlineDomEditRef.current ||
         (isReprintMode && reprintOriginsRef.current !== null && contentRef.current !== null &&
           !Object.keys(historyRef.current.reprintFixesDone).length &&
-          contentRef.current.innerHTML !== reprintOriginsRef.current.html) ||
+          !sameReprintHtml(contentRef.current.innerHTML, reprintOriginsRef.current.html)) ||
         historyRef.current.undoStack.some(item => item.kind === 'text' || item.kind === 'delete')
       return {
         isReprintMode,

@@ -41,6 +41,7 @@ vi.mock('../src/lib/kernel', async original => ({
   kernel: async (path: string) => {
     if (path.startsWith('templates/')) return getTemplate(path.slice('templates/'.length, -3))
     if (path === 'editor-session.js') return {
+      locateTextFix: (await kernelFromPublic<{ locate: EditorKernel['locateTextFix'] }>('text-fixes.js')).locate,
       fixHtmlLines: (await kernelFromPublic<Pick<EditorKernel, 'fixHtmlLines'>>('text-fixes.js')).fixHtmlLines,
       initialChromeState: (): ChromeState => ({
         view: 'empty', bodyOnly: false, title: '', date: '', status: '', error: '', processing: false,

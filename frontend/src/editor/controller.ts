@@ -1020,6 +1020,7 @@ export function createEditorController({
     openReprintView(title: string) {
       host.set({ view: 'article', bodyOnly: false, title, error: '', status: '' })
     },
+    locateTextFix: (...args: Parameters<EditorKernel['locateTextFix']>) => k?.locateTextFix?.(...args),
     fixHtmlLines: (...args: Parameters<EditorKernel['fixHtmlLines']>) => k?.fixHtmlLines?.(...args),
     /** 登记外部文章源（自动转载单与 FoodTalks 预览区行内编辑），供切账号时无损带走文章。 */
     setExternalArticleSource(source: (() => ExternalArticleSnapshot | null) | null) {
