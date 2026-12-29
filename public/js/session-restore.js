@@ -304,10 +304,36 @@ function removeRestoreNotice() {
   editor.onNotice(null);
 }
 
+// 确认期间可能已换号、换渠道或重新保存。只接受初检通过的原始快照。
+function currentPendingEnvelope(serialized) {
+  try {
+    const context = currentDraftContext(currentChannel());
+    const envelope = parseJSON(serialized);
+    if (!context || !envelope || envelope.channel !== context.channel ||
+        envelope.account_id !== context.accountID) return null;
+    const store = storage();
+    if (!store) return null;
+    const { channel, accountID } = context;
+    const pointer = readIndex(store, indexKey(channel, accountID));
+    if (pointer?.document_id !== envelope.document_id) return null;
+    if (store.getItem(draftKey(channel, accountID, envelope.document_id)) !== serialized) return null;
+    const expiresAt = Date.parse(envelope.expires_at);
+    return Number.isFinite(expiresAt) && expiresAt > Date.now() ? envelope : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function restorePending(useCurrentRules = false) {
   const pending = pendingRestore;
   if (!pending) return false;
-  const restored = restoreEnvelope(pending.envelope);
+  const envelope = currentPendingEnvelope(pending.serialized);
+  if (!envelope) {
+    pendingRestore = null;
+    removeRestoreNotice();
+    return false;
+  }
+  const restored = restoreEnvelope(envelope);
   if (!restored) return false;
   pendingRestore = null;
   removeRestoreNotice();
@@ -335,8 +361,9 @@ export async function restoreChannel(channel) {
   try { pointer = readIndex(store, indexKey(channel, context.accountID)); } catch { return false; }
   if (!pointer) return false;
   const key = draftKey(channel, context.accountID, pointer.document_id);
-  let envelope;
-  try { envelope = parseJSON(store.getItem(key)); } catch { return false; }
+  let serialized;
+  try { serialized = store.getItem(key); } catch { return false; }
+  const envelope = parseJSON(serialized);
   if (!envelope || envelope.schema_version !== SCHEMA_VERSION ||
       envelope.channel !== channel || envelope.account_id !== context.accountID ||
       envelope.document_id !== pointer.document_id || !envelopeIntegrityOK(envelope)) {
@@ -351,7 +378,7 @@ export async function restoreChannel(channel) {
 
   const mismatches = compatibilityMismatches(envelope, context);
   if (mismatches.length) {
-    pendingRestore = { envelope, mismatches };
+    pendingRestore = { serialized, mismatches };
     globalThis.window._sessionRestoreLastRejection = {
       document_id: envelope.document_id,
       reasons: mismatches.slice(),
