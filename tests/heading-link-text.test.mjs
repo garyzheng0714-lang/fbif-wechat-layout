@@ -18,3 +18,16 @@ test('自动识别标题时，链接和普通文字按原顺序保留', () => {
   assert.equal(result.headingN, 1);
   assert.match(result.lines.join(''), /一、示例尾词/);
 });
+
+test('单独加粗的链接仍是可点击的正文', () => {
+  const href = 'https://unit.invalid/register';
+  for (const padding of [[], [{ type: 'txt', text: '  ' }]]) {
+    const runs = [...padding, { type: 'link', text: '立即报名', href, bold: true }];
+    const result = fbif.processDocx({
+      paragraphs: [textPara('这是正文开头。'), textPara('立即报名', { runs, allBold: true }), textPara('这是正文结尾。')],
+      imgCache: {},
+    });
+    assert.equal(result.headingN, 0);
+    assert.ok(result.lines.join('').includes('href="' + href + '"'));
+  }
+});
