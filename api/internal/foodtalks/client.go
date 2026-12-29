@@ -241,6 +241,9 @@ func (c *Client) CreateNews(ctx context.Context, n News) (int64, error) {
 		// 契约 §2：成功时 data 就是资讯 id；拿不到 id 等于丢了幂等锚点，必须显式失败。
 		return 0, errors.New("FoodTalks 创建成功但响应 data 为空，拿不到资讯 id（幂等锚点缺失）")
 	}
+	if *newsID <= 0 {
+		return 0, errors.New("FoodTalks 创建资讯响应中的 id 不是正数，无法确认创建结果")
+	}
 	return *newsID, nil
 }
 

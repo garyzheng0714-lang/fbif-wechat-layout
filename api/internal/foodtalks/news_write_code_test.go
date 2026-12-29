@@ -43,6 +43,8 @@ func TestNewsWritesRequireExplicitSuccessCode(t *testing.T) {
 		{"put_zero", http.MethodPut, `{"code":0,"data":null}`, "success"},
 		{"post_zero", http.MethodPost, `{"code":0,"data":27}`, "success"},
 		{"post_no_id", http.MethodPost, `{"code":0,"data":null}`, "unknown"},
+		{"post_zero_id", http.MethodPost, `{"code":0,"data":0}`, "unknown"},
+		{"post_negative_id", http.MethodPost, `{"code":0,"data":-1}`, "unknown"},
 		{"put_rejected", http.MethodPut, `{"code":9,"msg":"拒绝"}`, "rejected"},
 		{"post_wrong_type", http.MethodPost, `{"code":"0","data":27}`, "unknown"},
 	} {
