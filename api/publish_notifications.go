@@ -598,9 +598,24 @@ func (p *publishPipeline) sendConfiguredReviewCardToTargets(ctx context.Context,
 		if err == nil && id != "" && job.GroupReplyID == "" {
 			_, err = p.store.Update(job.ID, func(j *publishJob) { j.GroupReplyID = id })
 		}
-		return errors.Join(opsErr, err)
+		return joinReprintCardErrors(opsErr, err)
 	}
 	return p.deliverReviewCards(ctx, job, card)
+}
+
+// 只有一路过期且另一路失败时，保留后者的错误链，避免过期标志和错误码盖掉待重试的失败。
+func joinReprintCardErrors(opsErr, receiptErr error) error {
+	if opsErr != nil && receiptErr != nil {
+		opsExpired := errors.Is(opsErr, feishu.ErrMessageExpired)
+		receiptExpired := errors.Is(receiptErr, feishu.ErrMessageExpired)
+		switch {
+		case opsExpired && !receiptExpired:
+			return fmt.Errorf("运营卡已过期，来源回执失败：%w", receiptErr)
+		case receiptExpired && !opsExpired:
+			return fmt.Errorf("来源回执已过期，运营卡失败：%w", opsErr)
+		}
+	}
+	return errors.Join(opsErr, receiptErr)
 }
 
 // 预检和实际投递按同一顺序选卡：本任务、选择卡、同批任务。
