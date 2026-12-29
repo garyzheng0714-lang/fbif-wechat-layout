@@ -48,6 +48,23 @@ func fetchReprintPermission(ctx context.Context, input reprintPolicyRequest) (re
 }
 
 func (p *publishPipeline) reprintEvidence(ctx context.Context, j publishJob, ft foodTalksAPI, fresh bool) reviewEvidence {
+	return p.collectReprintEvidence(ctx, j, ft, fresh, false)
+}
+
+// recordReprintPermission 记录名单结论，返回是否还需查重。
+func recordReprintPermission(ev *reviewEvidence, perm reprintPermission, forcedRelease bool) bool {
+	switch perm.Action {
+	case "block":
+		ev.prohibited = perm.Reason
+		// 强制审批可放行名单阻断，确定重复仍须拦截。
+		return forcedRelease
+	case "review":
+		ev.manual = perm.Reason
+	}
+	return true
+}
+
+func (p *publishPipeline) collectReprintEvidence(ctx context.Context, j publishJob, ft foodTalksAPI, fresh, forcedRelease bool) reviewEvidence {
 	ev := reprintReviewEvidence(j, reprintOpsLine.policy())
 	check := p.checkReprint
 	if check == nil {
@@ -60,12 +77,8 @@ func (p *publishPipeline) reprintEvidence(ctx context.Context, j publishJob, ft 
 		ev.unavailable = "转载名单或实际出处核对未完成，暂不公开"
 		return ev
 	}
-	switch perm.Action {
-	case "block":
-		ev.prohibited = perm.Reason
+	if !recordReprintPermission(&ev, perm, fresh && forcedRelease) {
 		return ev
-	case "review":
-		ev.manual = perm.Reason
 	}
 	q := newsCandidate(j)
 	q.strict = newReprintMatcher(perm.Aliases)
@@ -83,7 +96,7 @@ func (p *publishPipeline) reprintEvidence(ctx context.Context, j publishJob, ft 
 }
 
 func (p *publishPipeline) checkReprintRelease(ctx context.Context, job publishJob, ft foodTalksAPI) (bool, error) {
-	ev := p.reprintEvidence(ctx, job, ft, true)
+	ev := p.collectReprintEvidence(ctx, job, ft, true, job.ReviewForced)
 	hold := func(reason string) (bool, error) {
 		return true, p.returnReprint(job, machineReview{reviewHold, reason}, nil)
 	}
