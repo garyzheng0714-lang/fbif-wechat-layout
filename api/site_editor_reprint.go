@@ -272,6 +272,20 @@ func (p *publishPipeline) precheckReprintEditor(ctx context.Context, id int64, r
 	return resp, http.StatusOK, nil
 }
 
+// validateReprintPublishDraft 区分确认已存版本和提交完整稿，防止丢弃单字段修改。
+func validateReprintPublishDraft(req siteEditorDraftPayload, retried bool) (bool, int, error) {
+	hasTitle := strings.TrimSpace(req.Title) != ""
+	hasBody := strings.TrimSpace(req.ContentHTML) != ""
+	hasDraft := hasTitle && hasBody
+	if retried && !hasDraft {
+		return false, http.StatusConflict, errors.New("校对结果有更新，请带上当前稿件重新确认")
+	}
+	if hasTitle != hasBody {
+		return false, http.StatusBadRequest, errors.New("请同时提交标题和正文，或仅确认已保存的版本")
+	}
+	return hasDraft, http.StatusOK, nil
+}
+
 func (p *publishPipeline) publishReprintFromEditor(
 	ctx context.Context,
 	id int64,
@@ -295,10 +309,10 @@ func (p *publishPipeline) publishReprintFromEditor(
 	}
 
 	// 若请求携带了与当前定稿不同的改动，先经同一保存逻辑落盘并校验风险；未改动时保持原样，不误记 edited_by。
-	hasDraft := strings.TrimSpace(req.ContentHTML) != "" && strings.TrimSpace(req.Title) != ""
 	retried := p.hasReprintRetry(current)
-	if retried && !hasDraft {
-		return current, http.StatusConflict, errors.New("校对结果有更新，请带上当前稿件重新确认")
+	hasDraft, status, err := validateReprintPublishDraft(req, retried)
+	if err != nil {
+		return current, status, err
 	}
 	if hasDraft && (retried || reprintDraftDiffersFromJob(current, req)) {
 		editorStep(ctx, "media")
