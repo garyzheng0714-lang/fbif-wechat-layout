@@ -205,6 +205,9 @@ func TestWechatHTMLToFoodTalksCreditSeam(t *testing.T) {
 		// 必须通过 data.provenance 透传到 FoodTalks 模板并压过转发号 source_name「新经销」。
 		for _, tc := range []struct{ decl, want string }{
 			{`<p>本文转载自微信公众号：飞瓜数据</p>`, "本文为飞瓜数据原创"},
+			{`<h2>本文转载自微信公众号：飞瓜数据</h2>`, "本文为飞瓜数据原创"},
+			{`<p>本文来源：飞瓜数据</p>`, "本文为飞瓜数据原创"},
+			{`<p>文章来源：《中国企业家》</p>`, "本文为中国企业家原创"},
 			{`<p>转载自：《中国企业家》</p>`, "本文为中国企业家原创"},
 		} {
 			raw := `<div id="js_content">` + tc.decl + `<p>正文第一段。</p></div>`

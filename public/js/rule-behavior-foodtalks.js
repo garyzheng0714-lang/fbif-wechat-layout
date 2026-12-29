@@ -766,14 +766,17 @@ function restoreAuthorLinks(out, original, rules, combinedElem = null) {
       const searchFrom = rawText.indexOf(m[2]);
       const namePos = fullText.indexOf(name, Math.max(0, searchFrom));
       if (namePos >= 0 && authorNameExactAt(head.text, offset, name)) {
-        const runs = dropLeadingChars(combinedElem.runs, namePos);
-        if (runsToText(runs).trim() === name) {
+        const authorRuns = sliceLeadingChars(dropLeadingChars(combinedElem.runs, namePos), name.length);
+        if (runsToText(authorRuns) === name && hasLinkRun(authorRuns)) {
           head.runs = [
             { type: 'txt', text: head.text.slice(0, offset) },
-            ...runs,
+            ...authorRuns,
             { type: 'txt', text: head.text.slice(offset + name.length) },
           ];
-          if (!hasLinkRun(sliceLeadingChars(combinedElem.runs, namePos))) {
+          // 仅当原行中作者名前后均无其他链接（如仅含句号或已并入的纯文字编辑后缀）时删除原块，防丢链。
+          const prefixHasLink = hasLinkRun(sliceLeadingChars(combinedElem.runs, namePos));
+          const suffixHasLink = hasLinkRun(dropLeadingChars(combinedElem.runs, namePos + name.length));
+          if (!prefixHasLink && !suffixHasLink) {
             const idx = out.indexOf(combinedElem);
             if (idx >= 0) out.splice(idx, 1);
           }

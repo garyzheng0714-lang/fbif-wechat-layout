@@ -1319,19 +1319,37 @@ test('来源丨与出处／在网站排版与后台出处判据保持一致（�
   assert.ok(linkedSource.elems.some(e => (e.runs || []).some(r => r.href === linkedSrcHref)), '带链接的出处行不得被删');
 
   const linkedAuthorHref = 'https://mp.weixin.qq.com/s/author-link-1';
-  const linkedCombined = applyFoodTalksBehaviorWithReview([
-    { k: 'p', runs: [{ type: 'txt', text: '来源丨创新零售社，作者：' }, { type: 'link', text: '林尚', href: linkedAuthorHref }] },
-    p('正文第一段。'),
-  ], DEFAULT_CONFIG, { isRepost: true, sourceName: '新经销' });
-  assert.equal(linkedCombined.elems.length, 2, `合行署名迁移链接后原行应已删除: ${JSON.stringify(linkedCombined.elems)}`);
-  assert.equal(linkedCombined.elems[0]?.k, 'author');
-  assert.ok((linkedCombined.elems[0]?.runs || []).some(r => r.href === linkedAuthorHref && r.text === '林尚'), '作者链接应迁入文首署名');
-  const headRendered = (linkedCombined.elems[0]?.runs || []).map(r => r.text).join('');
-  assert.equal(headRendered, '本文为创新零售社原创，作者：林尚，转载请联系出处。');
-  assert.equal(headRendered.split('林尚').length, 2);
-  assert.equal(headRendered.split('创新零售社').length, 2);
-  const restBody = linkedCombined.elems.slice(1).map(textOf).join('\n');
-  assert.ok(!restBody.includes('林尚') && !restBody.includes('创新零售社'), `正文不应残留作者或来源: ${restBody}`);
+  for (const tc of [
+    {
+      name: '普通合行',
+      runs: [{ type: 'txt', text: '来源丨创新零售社，作者：' }, { type: 'link', text: '林尚', href: linkedAuthorHref }],
+      want: '本文为创新零售社原创，作者：林尚，转载请联系出处。',
+    },
+    {
+      name: '带句号合行',
+      runs: [{ type: 'txt', text: '来源丨创新零售社，作者：' }, { type: 'link', text: '林尚', href: linkedAuthorHref }, { type: 'txt', text: '。' }],
+      want: '本文为创新零售社原创，作者：林尚，转载请联系出处。',
+    },
+    {
+      name: '带编辑后缀合行',
+      runs: [{ type: 'txt', text: '来源丨创新零售社，作者：' }, { type: 'link', text: '林尚', href: linkedAuthorHref }, { type: 'txt', text: '，编辑：唐峥' }],
+      want: '本文为创新零售社原创，作者：林尚，编辑：唐峥，转载请联系出处。',
+    },
+  ]) {
+    const linkedCombined = applyFoodTalksBehaviorWithReview([
+      { k: 'p', runs: tc.runs },
+      p('正文第一段。'),
+    ], DEFAULT_CONFIG, { isRepost: true, sourceName: '新经销' });
+    assert.equal(linkedCombined.elems.length, 2, `${tc.name} 迁移链接后原行应已删除: ${JSON.stringify(linkedCombined.elems)}`);
+    assert.equal(linkedCombined.elems[0]?.k, 'author', tc.name);
+    assert.ok((linkedCombined.elems[0]?.runs || []).some(r => r.href === linkedAuthorHref && r.text === '林尚'), `${tc.name} 作者链接应迁入文首署名`);
+    const headRendered = (linkedCombined.elems[0]?.runs || []).map(r => r.text).join('');
+    assert.equal(headRendered, tc.want, tc.name);
+    assert.equal(headRendered.split('林尚').length, 2, tc.name);
+    assert.equal(headRendered.split('创新零售社').length, 2, tc.name);
+    const restBody = linkedCombined.elems.slice(1).map(textOf).join('\n');
+    assert.ok(!restBody.includes('林尚') && !restBody.includes('创新零售社'), `${tc.name} 正文不应残留作者或来源: ${restBody}`);
+  }
 
   // 正文中段带链接的另一机构合行署名不得误删，且前缀同名的文首作者「林尚文」不得误挂「林尚」的链接。
   const midLinkedHref = 'https://mp.weixin.qq.com/s/other-author-1';
