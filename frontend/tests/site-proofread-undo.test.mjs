@@ -75,7 +75,7 @@ class Part {
   }
   get innerHTML() {
     return this.childNodes.map(n => {
-      if (n.tag.startsWith('img ')) return '<' + n.tag + '>'
+      if (n.tag === 'br' || n.tag.startsWith('img ')) return '<' + n.tag + '>'
       const cls = n.classes == null ? '' : ' class="' + n.classes + '"'
       return n.nodeValue ?? ('<' + n.tag + cls + '>' + n.innerHTML + '</' + n.tag + '>')
     }).join('')
@@ -83,8 +83,8 @@ class Part {
   set innerHTML(value) {
     while (this.firstChild) this.removeChild(this.firstChild)
     let current = this
-    for (const token of value.match(/<\/?(?:p(?: class="[^"]*")?|sub|sup|video)>|<img [^>]+>|[^<]+/g) ?? []) {
-      if (token.startsWith('<img ')) current.appendChild(new Part(token.slice(1, -1)))
+    for (const token of value.match(/<\/?(?:p|sub|sup|video|table|tbody|tr|th|td)(?: class="[^"]*")?>|<br>|<img [^>]+>|[^<]+/g) ?? []) {
+      if (token === '<br>' || token.startsWith('<img ')) current.appendChild(new Part(token.slice(1, -1)))
       else if (token.startsWith('</')) current = current.parentNode
       else if (token.startsWith('<')) {
         const [, tag, classes] = token.match(/^<(\w+)(?: class="([^"]*)")?>$/)
@@ -225,6 +225,70 @@ test('批量修正上下标后仅撤首项，保留重复内容、第二项和�
   assert.equal(e.warnings.length, 1)
   assert.deepEqual(e.snapshot(), [both, 2, [true, true]])
 })
+
+for (const action of ['fix', 'fixAll']) {
+  const other = '<p>乙款净重100g</p>'
+  const breaks = { LF: '\n', CRLF: '\r\n', CR: '\r', LS: '\u2028', PS: '\u2029' }
+  for (const [kind, html, line = '\n'] of [
+    ['段内换行', '<p>甲款净重\n100g</p>' + other],
+    ['br', '<p>甲款净重<br>100g</p>' + other],
+    ['分段', '<p>甲款净重</p><p>100g</p>' + other],
+    ['表格', '<table><tbody><tr><th>甲款净重</th></tr><tr><td>100g</td></tr></tbody></table>' + other],
+    ...Object.entries(breaks).map(([name, sep]) => [name, '<p>甲款净重' + sep + '100g，乙款净重１００g。</p>', sep]),
+  ]) {
+    test('甲款跨行证据与乙款单行证据重复时跳过 ' + kind + ' ' + action, () => {
+      for (const evidence of ['净重' + line + '100g', '净重100g']) {
+        for (const show of [false, true]) {
+          const e = editor(html, [{ wrong: '100g', correct: '120g', evidence }])
+          if (show) {
+            e.draw().checkActions.show('fixes', 0)
+            assert.equal(e.root.querySelectorAll('.ed-site-flash').length, 1)
+          }
+          e.draw().checkActions[action](0)
+          assert.deepEqual(e.snapshot(), [html, 0, [false]])
+          assert.equal(e.warnings.length, 1)
+          assert.equal(e.draw().undoInlineEdit(), false)
+          assert.equal(e.provide().hasBodyEdited, false)
+          for (const expire of e.timers) expire()
+          assert.equal(e.root.innerHTML, html)
+        }
+      }
+    })
+  }
+
+  for (const [before, after] of [['净重', '含量'], ['含量', '净重']]) {
+    test('原稿与手编稿各自核对跨行证据 ' + before + '→' + after + ' ' + action, () => {
+      const html = '<p>甲款' + before + '</p><p>100g</p>' + other
+      const e = editor(html, [{ wrong: '100g', correct: '120g', evidence: '净重100g' }])
+      const state = e.draw()
+      e.root.firstChild.firstChild.nodeValue = '甲款' + after
+      state.onEdit(html, 'text')
+      const edited = e.root.innerHTML
+      e.draw().checkActions[action](0)
+      assert.deepEqual(e.snapshot(), [edited, 0, [false]])
+      assert.ok(e.draw().undoInlineEdit())
+      assert.deepEqual(e.snapshot(), [html, 0, [false]])
+    })
+  }
+
+  test('跳过歧义项，仍可修正和撤回有明确证据的单行项 ' + action, () => {
+    const html = '<p>甲款净重\n100g，乙款净重１００g。</p>'
+    const e = editor(html, [
+      { wrong: '100g', correct: '120g', evidence: '净重\n100g' },
+      { wrong: '100g', correct: '130g', evidence: '乙款净重100g' },
+    ])
+    applyPair(e, action)
+    const once = [html.replace('１００g', '130g'), 1, [false, true]]
+    assert.deepEqual(e.snapshot(), once)
+    assert.equal(e.draw().undoStack.length, 1)
+    e.draw().checkActions.undo(1)
+    assert.deepEqual(e.snapshot(), [html, 0, [false, false]])
+    assert.ok(e.draw().undoInlineEdit())
+    assert.deepEqual(e.snapshot(), once)
+    assert.ok(e.draw().undoInlineEdit())
+    assert.deepEqual(e.snapshot(), [html, 0, [false, false]])
+  })
+}
 
 test('全局撤销整批时只清掉本批的完成项，未命中项不计数', () => {
   const e = editor('甲乙丙', [{ wrong: '甲', correct: 'A' }, { wrong: '乙', correct: 'B' }, { wrong: '丁', correct: 'D' }])
@@ -989,5 +1053,65 @@ for (const classes of ['', 'copy  large']) {
     e.draw().checkActions.undo(0)
     assert.deepEqual(e.snapshot(), [html.replace('乙', '丁'), 1, [false, true]])
     assert.deepEqual(e.warnings, [])
+  })
+}
+
+for (const action of ['fix', 'fixAll']) {
+  for (const [text, left, right] of [
+    ['净含量1克', ['净含量1', '净重11'], ['1克', '10克']],
+    ['每箱装1瓶', ['装1', '装21'], ['1瓶', '10瓶']],
+    ['净含量1克', ['净含量1', '净重1 1'], ['1克', '10克']],
+    ['每箱装123瓶', ['装1', '装31'], ['3瓶', '30瓶']],
+    ['每箱装１２瓶', ['装', '装３'], ['瓶', '０瓶']],
+    ['每瓶1.2克', ['瓶1', '瓶3'], ['2克', '4克']],
+  ]) {
+    for (const order of [[left, right], [right, left]]) {
+      test('同一数值只改一次 ' + text + ' ' + order.map(pair => pair.join('→')).join(' / ') + ' ' + action, () => {
+        const html = '<p>' + text + '。</p>'
+        const fixes = order.map(([wrong, correct]) => ({ wrong, correct, evidence: text }))
+        const once = html.replace(...order[0])
+        const original = [html, 0, [false, false]]
+        const e = editor(html, fixes)
+        applyPair(e, action)
+        assert.equal(e.root.innerHTML, once)
+        assert.deepEqual(e.snapshot(), [once, 1, [true, false]])
+        const { input } = e.provide().buildInput()
+        assert.deepEqual(fixHtmlLines([input.payload.blocks[0].html], input.textFixes).lines, [once])
+        e.draw().checkActions.undo(1)
+        e.draw().checkActions.fix(1)
+        assert.equal(e.draw().undoStack.length, 1)
+        assert.deepEqual(e.snapshot(), [once, 1, [true, false]])
+        e.draw().checkActions.undo(0)
+        assert.deepEqual(e.snapshot(), original)
+        e.draw().checkActions.fix(1)
+        assert.deepEqual(e.snapshot(), [html.replace(...order[1]), 1, [false, true]])
+        assert.ok(e.draw().undoInlineEdit())
+        assert.deepEqual(e.snapshot(), original)
+
+        const rollback = editor(html, fixes)
+        applyPair(rollback, action)
+        assert.ok(rollback.draw().undoInlineEdit())
+        assert.deepEqual(rollback.snapshot(), original)
+      })
+    }
+  }
+
+  test('仅共用未改的数值或词尾时仍可分别更正和撤销 ' + action, () => {
+    for (const [text, left, right, expected] of [
+      ['净含量1克', ['净含量1', '净重1'], ['1克', '10克'], '净重10克'],
+      ['批次1 2袋', ['批次1 2', '批次3 2'], ['2袋', '20袋'], '批次3 20袋'],
+      ['甲1瓶装2袋', ['甲1瓶装', '甲11瓶装'], ['瓶装2袋', '瓶装20袋'], '甲11瓶装20袋'],
+    ]) {
+      const html = '<p>' + text + '。</p>'
+      for (const order of [[left, right], [right, left]]) {
+        const e = editor(html, order.map(([wrong, correct]) => ({ wrong, correct, evidence: text })))
+        applyPair(e, action)
+        assert.deepEqual(e.snapshot(), ['<p>' + expected + '。</p>', 2, [true, true]])
+        e.draw().checkActions.undo(0)
+        assert.deepEqual(e.snapshot(), [html.replace(...order[1]), 1, [false, true]])
+        e.draw().checkActions.undo(1)
+        assert.deepEqual(e.snapshot(), [html, 0, [false, false]])
+      }
+    }
   })
 }
