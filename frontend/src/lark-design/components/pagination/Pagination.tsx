@@ -25,6 +25,7 @@ export interface PaginationProps extends Omit<HTMLAttributes<HTMLUListElement>, 
 }
 
 const BUFFER = 2
+const validSize = (n: number) => Number.isSafeInteger(n) && n > 0
 const JUMP = 5
 
 type Slot = number | 'jump-prev' | 'jump-next'
@@ -74,10 +75,10 @@ const onActivate = (run: () => void) => (event: KeyboardEvent) => {
 }
 
 export function Pagination({
-  total,
+  total: rawTotal,
   pageSize: pageSizeProp,
   defaultPageSize = 10,
-  pageSizeOptions,
+  pageSizeOptions: sizeOptions,
   onPageSizeChange,
   current,
   defaultCurrent = 1,
@@ -91,12 +92,17 @@ export function Pagination({
   ref,
   ...rest
 }: PaginationProps) {
-  const [pageSize, setPageSize] = useControlled(pageSizeProp, defaultPageSize, onPageSizeChange)
-  const pages = Math.max(1, Math.ceil(total / pageSize))
+  const total = Number.isSafeInteger(rawTotal) && rawTotal > 0 ? rawTotal : 0
+  const [sizeValue, setPageSize] = useControlled(pageSizeProp, defaultPageSize, onPageSizeChange)
+  const pageSize = validSize(sizeValue) ? sizeValue : 10
+  const pageSizeOptions = sizeOptions?.filter(validSize)
+  const pageCount = (size: number) => Math.max(1, Math.ceil(total / size))
+  const pages = pageCount(pageSize)
   const [raw, setPage] = useControlled(current, defaultCurrent, onChange)
-  const page = Math.min(Math.max(1, raw), pages)
+  const page = Number.isSafeInteger(raw) ? Math.min(Math.max(1, raw), pages) : 1
   const go = (next: number) => {
-    const target = Math.min(Math.max(1, next), pages)
+    if (!Number.isFinite(next)) return
+    const target = Math.min(Math.max(1, Math.trunc(next)), pages)
     if (!disabled && target !== page) setPage(target)
   }
   const list = slots(page, pages)
@@ -124,9 +130,9 @@ export function Pagination({
 
   const changeSize = (value: string) => {
     const size = Number(value)
-    if (disabled || size === pageSize) return
+    if (disabled || !validSize(size) || size === pageSize) return
     setPageSize(size)
-    const last = Math.max(1, Math.ceil(total / size))
+    const last = pageCount(size)
     if (page > last) setPage(last)
   }
   const range: [number, number] = [total ? (page - 1) * pageSize + 1 : 0, Math.min(page * pageSize, total)]
