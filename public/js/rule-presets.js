@@ -615,7 +615,8 @@ export async function loadActiveRulePreset(accountID = DEFAULT_RULE_ACCOUNT_ID) 
   try {
     const resp = await fetchWithTimeout(BASE + 'api/rules/active?account=' + encodeURIComponent(account), { cache: 'no-store' }, { timeoutMs: 10000, timeoutMessage: '规则加载超时' });
     const data = await parseJSONResponse(resp);
-    const preset = data.preset || fallback;
+    if (!isPlainObject(data?.preset)) throw new Error('规则响应缺少有效预设');
+    const preset = data.preset;
     return {
       source: 'server',
       preset: {
