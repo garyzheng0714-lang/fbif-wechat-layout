@@ -36,3 +36,13 @@ test('连续插图仍保留编号引用，插图后的普通段落回到正文',
   assert.ok(result.lines.some(line => line.includes('乙') && line.includes('wx-tr')));
   assert.ok(result.lines.some(line => line.includes('后文') && !line.includes('wx-tr')));
 });
+
+test('插图间忽略元数据，按下一个可见段落判断引用是否结束', async () => {
+  const image = '![图](https://unit.invalid/r.png)';
+  const meta = 'Author: A | Published: 2025';
+  for (const middle of [[image, meta], [image, meta, image], [image, image, meta]]) {
+    const result = await fbif.processMd(['参考资料：', '1. 甲', ...middle, '2. 乙', image, meta, '后文'].join('\n\n'));
+    assert.ok(result.lines.some(line => line.includes('乙') && line.includes('wx-tr')));
+    assert.ok(result.lines.some(line => line.includes('后文') && !line.includes('wx-tr')));
+  }
+});
