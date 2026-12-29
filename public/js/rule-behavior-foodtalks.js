@@ -258,9 +258,9 @@ function sameArticlePage(a, b) {
 }
 
 function isTipSourceUrl(value) {
-  if (!/^https?:\/\//i.test(value)) return false;
+  if (!/^https?:\/\/[^/\\?#\s]/i.test(value)) return false;
   try {
-    return !!new URL(value).hostname;
+    return /[^.]/.test(new URL(value).hostname);
   } catch {
     return false;
   }

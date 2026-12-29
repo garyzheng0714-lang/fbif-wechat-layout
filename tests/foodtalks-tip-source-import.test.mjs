@@ -172,3 +172,18 @@ test('原文地址比较忽略页内定位、主机大小写和默认端口，�
     expectTip(render(input), same ? '' : url);
   }
 });
+
+test('原文地址必须显式包含主机，外部转载仍可回退到提交页', async () => {
+  for (const url of ['https:///story', 'https://./story', 'https://../story', 'https:///publisher.example.invalid/story']) {
+    const data = { provenance: repost, original_source_url: url };
+    expectTip(render(await fromUrl(data)), '');
+    expectTip(render(await fromUrl({ ...data, source_name: '外部周刊' })), submitted);
+    expectTip(render({ data: { ...base, source: url, provenance: repost }, opts: { isRepost: true } }), '');
+  }
+});
+
+test('有主机的地址保留尾点、端口和原始写法', async () => {
+  for (const url of ['HTTP://Publisher.example.invalid.:80/Story#read', 'https://story/']) {
+    expectTip(render(await fromUrl({ provenance: repost, original_source_url: url })), url);
+  }
+});
