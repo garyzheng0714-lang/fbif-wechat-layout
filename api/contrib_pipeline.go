@@ -749,6 +749,9 @@ func (p *contribPipeline) stepPublish(job contribJob) error {
 	if d.ID != job.NewsID || d.PublishStatus != foodtalks.PublishStatusPublished {
 		return fmt.Errorf("公开后读回还不是公开状态（%d）", d.PublishStatus)
 	}
+	if contribNewsFingerprint(d) != intent {
+		return fmt.Errorf("%w：公开后读回的标题或正文与本次写入不符，请核对本站原稿", errContribNeedsPerson)
+	}
 	return p.confirmPublication(job, d)
 }
 

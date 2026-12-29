@@ -169,3 +169,66 @@ func TestLegacyContribDraftRetryRequiresEvidence(t *testing.T) {
 		t.Fatal("上次公开结果待确认，意图和基准必须保留")
 	}
 }
+
+type restartPublishSite struct {
+	restartDraftReader
+	written foodtalks.NewsDetail
+	writes  int
+}
+
+func (s *restartPublishSite) UpdateNews(_ context.Context, n foodtalks.News) error {
+	s.writes++
+	s.written = foodtalks.NewsDetail{ID: n.ID, PublishStatus: n.PublishStatus, Title: n.Title, Content: n.Content}
+	s.detail = s.written
+	s.detail.Content += "（后台已改）"
+	return nil
+}
+
+func TestRestartContribNewsPublishChecksFirstRead(t *testing.T) {
+	env := newContribTestEnv(t)
+	site := &restartPublishSite{}
+	site.contribSiteAPI = env.site
+	env.p.site = func() (contribSiteAPI, error) { return site, nil }
+	// 直接入库，手动推进每一步，避免后台调度与测试同时发布。
+	job, _, err := env.p.store.submit(env.sub(t, 1, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	site.detail = foodtalks.NewsDetail{ID: 73, PublishStatus: foodtalks.PublishStatusDraft, Title: job.Content.Title, Content: "<p>A</p>"}
+	draft := contribNewsDraftFingerprint(site.detail)
+	restart := func(j *contribJob) {
+		j.Stage, j.FailedStage = contribStageFailed, contribStagePublishing
+		restartContrib(j)
+	}
+	job, err = env.p.store.Update(job.ID, func(j *contribJob) {
+		j.NewsID, j.StagedVersion, j.StagedFingerprint = site.detail.ID, j.Version, draft
+		j.HTML = site.detail.Content
+		restart(j)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []string{"写后首读", "按原意图回查"} {
+		if err := env.p.stepPublish(job); !errors.Is(err, errContribNeedsPerson) || site.writes != 1 {
+			t.Fatalf("%s发现同号已公开的改稿，应转人工且累计只写一次，得到 %v，写入 %d 次", step, err, site.writes)
+		}
+		job, err = env.p.store.Update(job.ID, restart)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if job.PublishIntent != contribNewsFingerprint(site.written) || job.StagedFingerprint != draft || job.ArticleURL != "" || job.PublishedAt != "" {
+			t.Fatalf("%s不能确认改稿或丢失本次公开意图和草稿基准", step)
+		}
+	}
+	site.detail = site.written
+	if err := env.p.stepPublish(job); err != nil || site.writes != 1 {
+		t.Fatalf("读回原稿应按意图认回且不重写，得到 %v，写入 %d 次", err, site.writes)
+	}
+	job, err = env.p.store.byID(job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.Stage != contribStagePublished || job.StagedFingerprint != job.PublishIntent || job.PublishIntent != contribNewsFingerprint(site.written) {
+		t.Fatal("读回原稿后，发布回执必须与原公开意图一致")
+	}
+}
