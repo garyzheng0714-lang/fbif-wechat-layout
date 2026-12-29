@@ -18,3 +18,13 @@ test('独立参考段头保留引用样式，遇到图片时仍生成图片', as
   assert.equal(result.imgN, 1);
   assert.match(result.lines.join(''), /<img\b[^>]*unit\.invalid\/i\.png/);
 });
+
+test('参考段头允许冒号前有空格，插图不打断连续的编号引用', async () => {
+  for (const label of ['参考资料：', '参考资料 ：', '信息来源 :']) {
+    const result = await fbif.processMd(label + '\n\n1. 甲\n\n![示意](https://unit.invalid/i.png)\n\n2. 乙');
+    assert.equal(result.imgN, 1);
+    for (const item of ['甲', '乙']) {
+      assert.ok(result.lines.some(line => line.includes(item) && line.includes('wx-tr')));
+    }
+  }
+});

@@ -445,7 +445,12 @@ async function classifyMd(text, rules) {
       continue;
     }
 
-    if (RE_REF_SECTION.test(para)) { inRef = true; elems.push({ k: 'refH', text: para.replace(/[：:]$/, '') }); continue; }
+    const refTitle = para.replace(/\s+([：:])$/, '$1');
+    if (RE_REF_SECTION.test(refTitle)) {
+      inRef = true;
+      elems.push({ k: 'refH', text: refTitle.replace(/[：:]$/, '') });
+      continue;
+    }
 
     const mdImage = markdownImageLine(para);
     if (mdImage && mdImage.src) {
@@ -458,7 +463,7 @@ async function classifyMd(text, rules) {
       const maxPx = dwMatch && Number(dwMatch[1]) > 0 && Number(dwMatch[1]) < decorativeLimit
         ? Number(dwMatch[1]) : 0;
       imgN++;
-      inRef = false;
+      inRef = inRef && blocks[i + 1]?.k === 'li';
       elems.push({ k: 'img', src: imgSrc, w: '100%', maxPx, gif: looksLikeGifSource(imgSrc) });
       continue;
     }
