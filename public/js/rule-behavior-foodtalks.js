@@ -247,7 +247,8 @@ export function isOwnAccountName(name) {
 // 空着，绝不把提交的自家公众号转载页当成出处。
 export function pickSiteTipSourceUrl(data = {}, elems = [], repost = false) {
   const original = String(data.original_source_url || '').trim();
-  if (/^https?:\/\//i.test(original)) return original;
+  const selfLink = repost && original === data.submitted_source_url && isOwnAccountName(String(data.source_name || '').trim());
+  if (!selfLink && /^https?:\/\//i.test(original)) return original;
   const submitted = String(data.source || '').trim();
   if (!/^https?:\/\//i.test(submitted)) return '';
   const sourceName = String(data.source_name || '').trim();

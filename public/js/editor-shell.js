@@ -147,7 +147,7 @@ export function createUrlImportHandler({
         onBusy(false);
         const article = fetchedArticlePayload({ ...payload, source: url });
         // 其他入口也会用 source 传已解析的原文，单独标明此处提交的地址。
-        article.submitted_source_url = url;
+        if (article.source_name) article.submitted_source_url = url;
         handleBlocks(article, { isRepost, source: 'url-import' });
       } else if (content) {
         const file = new FileCtor([content], (title || 'article') + '.md', { type: 'text/markdown' });

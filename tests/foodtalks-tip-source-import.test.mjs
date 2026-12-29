@@ -114,3 +114,16 @@ test('关闭提示时不生成标题或原文链接', async () => {
   assert.equal(result.siteIsRepost, true);
   assert.doesNotMatch(result.lines.join('\n'), /《来源测试》|publisher\.example\.invalid/);
 });
+
+test('自家号转载地址与原文相同时不回链', async () => {
+  const input = await fromUrl({
+    provenance: repost, original_source_url: '  ' + submitted + ' ',
+    blocks: [...base.blocks, { k: 'txt', text: '来源：示例媒体' }],
+  });
+  expectTip(render(input), '');
+});
+
+test('无来源账号时维持普通导入的载荷', async () => {
+  const input = await fromUrl({ source_name: '' });
+  assert.equal('submitted_source_url' in input.data, false);
+});
