@@ -699,6 +699,20 @@ func TestGroupOnlyAcceptsUnambiguousOriginalLinks(t *testing.T) {
 	}
 }
 
+func TestGroupIgnoresMessagesWithoutLink(t *testing.T) {
+	env := newGroupFixture(t)
+	t.Setenv("FEISHU_REVIEWER_ALLOW_CHAT_MEMBERS", "1")
+	// 运营群里直接回复机器人卡片反馈问题（自动带 @机器人 但没有链接），以及私聊无链接消息，均不应回复“没有提交”。
+	env.receive(t, "om_fb_1", "ou_editor", "这篇没有识别公司库")
+	env.receive(t, "om_fb_2", "ou_editor", "这篇没有识别作者和编辑加到文章前")
+	env.receive(t, "om_fb_3", "ou_editor", "快讯")
+	env.receiveIn(t, "oc_direct", "om_dm_1", "ou_editor", "这篇没有识别公司库")
+	if len(env.sent) != 0 || env.botReads != 0 || env.lookups != 0 || env.fetchCalls != 0 {
+		t.Fatalf("未带链接的消息不应回复或触发外部调用：sent=%d botReads=%d lookups=%d fetch=%d cards=%v",
+			len(env.sent), env.botReads, env.lookups, env.fetchCalls, env.sent)
+	}
+}
+
 func TestGroupFlashUncertainWriteNeverCreatesTwice(t *testing.T) {
 	for _, fault := range []string{"created", "lost"} {
 		t.Run(fault, func(t *testing.T) {

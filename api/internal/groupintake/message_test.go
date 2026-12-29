@@ -38,7 +38,6 @@ func TestParseCommand(t *testing.T) {
 		{"@_user_1 " + link + " 能发快讯吗", "", true},
 		{"@_user_1 " + link + " " + link, "", true},
 		{"@_user_1 " + link + " 快讯 文章", "", true},
-		{"@_user_1 快讯", "", true},
 		{"@_user_1 " + link + " @其他人", "", true},
 		{"@排版工具 " + link + " 快讯", "", true},
 	} {
@@ -54,11 +53,14 @@ func TestParseCommand(t *testing.T) {
 	if !ok || r.Kind != Flash || r.URL != link || r.Problem != "" {
 		t.Fatal(r)
 	}
-	for _, bad := range []string{strings.Replace(post, "原文", "https://example.com", 1), strings.Replace(post, "@_user_1", "ou_stranger", 1), post[:10]} {
-		r, _ := Parse(event(t, "post", bad, now), "cli_test", "oc_test", "ou_bot", now)
-		if r.Problem == "" {
-			t.Errorf("处理了非法富文本 %s", bad)
+	for _, bad := range []string{strings.Replace(post, "原文", "https://example.com", 1), strings.Replace(post, "@_user_1", "ou_stranger", 1)} {
+		r, ok := Parse(event(t, "post", bad, now), "cli_test", "oc_test", "ou_bot", now)
+		if !ok || r.Problem == "" {
+			t.Errorf("带链接的非法富文本未拒绝 %s -> ok=%v %+v", bad, ok, r)
 		}
+	}
+	if r, ok := Parse(event(t, "post", post[:10], now), "cli_test", "oc_test", "ou_bot", now); ok {
+		t.Errorf("损坏且无链接的富文本不应受理或回复：%+v", r)
 	}
 }
 
@@ -92,6 +94,36 @@ func TestOnlyTrustMentionInCurrentGroup(t *testing.T) {
 	e.Event.Message.Mentions = nil
 	if Candidate(e, "cli_test", "oc_test") || Candidate(nil, "cli_test", "oc_test") {
 		t.Fatal("未点名")
+	}
+}
+
+func TestIgnoreMessagesWithoutLink(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		name, chatType, msgType, content string
+		withMention                      bool
+	}{
+		{"group_feedback_company", "group", "text", `{"text":"@_user_1 这篇没有识别公司库"}`, true},
+		{"group_feedback_author", "group", "text", `{"text":"@_user_1 这篇没有识别作者和编辑加到文章前"}`, true},
+		{"group_kind_only", "group", "text", `{"text":"@_user_1 快讯"}`, true},
+		{"group_mention_only", "group", "text", `{"text":"@_user_1 "}`, true},
+		{"group_post_with_image_no_link", "group", "post", `{"content":[[{"tag":"at","user_id":"@_user_1"},{"tag":"text","text":" 这篇没有识别公司库"},{"tag":"img","image_key":"img_1"}]]}`, true},
+		{"p2p_feedback_no_link", "p2p", "text", `{"text":"这篇没有识别公司库"}`, false},
+		{"p2p_post_no_link", "p2p", "post", `{"content":[[{"tag":"text","text":"收到，谢谢"}]]}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := event(t, tc.msgType, tc.content, now)
+			*e.Event.Message.ChatType = tc.chatType
+			if !tc.withMention {
+				e.Event.Message.Mentions = nil
+			}
+			if Candidate(e, "cli_test", "oc_test") {
+				t.Fatalf("未带链接的消息不应进入候选：%s", tc.content)
+			}
+			if r, ok := Parse(e, "cli_test", "oc_test", "ou_bot", now); ok {
+				t.Fatalf("未带链接的消息不应被受理或生成回复：%+v", r)
+			}
+		})
 	}
 }
 

@@ -70,7 +70,8 @@ func EventChat(e *larkim.P2MessageReceiveV1) string {
 	return id
 }
 
-// Candidate 私聊只收本人直接发来的消息，群聊要求明确点名。两者都不收机器人、其他应用和转发卡。
+// Candidate 私聊只收本人直接发来的带链接消息，群聊要求明确点名且带链接。
+// 未带链接的日常回复/反馈、机器人消息、其他应用和转发卡一律静默忽略，不回复“没有提交”。
 func Candidate(e *larkim.P2MessageReceiveV1, appID, chatID string) bool {
 	if e == nil || e.EventV2Base == nil || e.EventV2Base.Header == nil || e.EventV2Base.Header.EventType != "im.message.receive_v1" ||
 		appID == "" || e.EventV2Base.Header.AppID != appID || e.Event == nil || e.Event.Sender == nil || e.Event.Sender.SenderId == nil ||
@@ -81,7 +82,7 @@ func Candidate(e *larkim.P2MessageReceiveV1, appID, chatID string) bool {
 	user := value(e.Event.Sender.SenderId.OpenId)
 	if !strings.HasPrefix(user, "ou_") || !feishu.OpenIDSafe(user) || chatID == "" || EventChat(e) != chatID ||
 		!strings.HasPrefix(value(m.MessageId), "om_") || !feishu.MessageIDSafe(value(m.MessageId)) ||
-		(value(m.MessageType) != "text" && value(m.MessageType) != "post") {
+		(value(m.MessageType) != "text" && value(m.MessageType) != "post") || !messageHasLink(m) {
 		return false
 	}
 	if value(m.ChatType) == "p2p" {
@@ -89,6 +90,50 @@ func Candidate(e *larkim.P2MessageReceiveV1, appID, chatID string) bool {
 	}
 	return (value(m.ChatType) == "group" || value(m.ChatType) == "topic_group") &&
 		len(m.Mentions) == 1 && m.Mentions[0] != nil && m.Mentions[0].Id != nil
+}
+
+func containsLink(s string) bool {
+	lower := strings.ToLower(s)
+	return strings.Contains(lower, "http://") || strings.Contains(lower, "https://")
+}
+
+func messageHasLink(m *larkim.EventMessage) bool {
+	if m == nil {
+		return false
+	}
+	switch value(m.MessageType) {
+	case "text":
+		var data struct {
+			Text string `json:"text"`
+		}
+		if json.Unmarshal([]byte(value(m.Content)), &data) != nil {
+			return false
+		}
+		return containsLink(data.Text)
+	case "post":
+		var post struct {
+			Title   string `json:"title"`
+			Content [][]struct {
+				Tag  string `json:"tag"`
+				Text string `json:"text"`
+				Href string `json:"href"`
+			} `json:"content"`
+		}
+		if json.Unmarshal([]byte(value(m.Content)), &post) != nil {
+			return false
+		}
+		if containsLink(post.Title) {
+			return true
+		}
+		for _, line := range post.Content {
+			for _, part := range line {
+				if containsLink(part.Href) || containsLink(part.Text) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // Parse 只信飞书签发的 mention 与 bot open_id，绝不按昵称或正文里的 @ 猜。
