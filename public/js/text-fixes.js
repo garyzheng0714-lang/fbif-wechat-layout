@@ -4,7 +4,7 @@
 // 找的时候不看空白、引号、全半角（与服务端核对证据同一个口径 riskEvidenceNormalize），所以模型照抄时
 // 丢了个空格、换了引号方向也找得到；改的时候只动出错的那几个字，标签原样留着。
 
-const BLOCK_END = /^<\/(p|div|section|h[1-6]|li|tr|blockquote|figcaption)\b/i;
+const BLOCK_END = /^<\/(p|div|section|h[1-6]|li|td|th|tr|blockquote|figcaption)\b/i;
 const LINE_BREAK = /^<br\b/i;
 const NAMED_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ensp: ' ', emsp: ' ' };
 const ENTITY = /^&(#x[0-9a-f]+|#[0-9]+|[a-z][a-z0-9]*);/i;
