@@ -1285,17 +1285,55 @@ test('来源丨与出处／在网站排版与后台出处判据保持一致（�
     assert.equal(out[0]?.text, '本文为创新零售社原创，作者：林尚，转载请联系出处。', line);
   }
 
-  // 合行「来源丨创新零售社，作者：林尚」与「来源/创新零售社，作者：林尚」同时保留出处和作者，不拼出「林尚原创」，不残留裸行。
-  for (const line of ['来源丨创新零售社，作者：林尚', '来源/创新零售社，作者：林尚']) {
+  // 合行「来源丨创新零售社，作者：林尚」「来源/创新零售社，作者：林尚」「来源/创新零售社（ID：xinlingshoushe1），作者：林尚」
+  // 同时保留出处和作者，不拼出「林尚原创」，不残留裸行。
+  for (const line of [
+    '来源丨创新零售社，作者：林尚',
+    '来源/创新零售社，作者：林尚',
+    '来源/创新零售社（ID：xinlingshoushe1），作者：林尚',
+  ]) {
     const combinedSource = applyFoodTalksBehaviorWithReview([
       p(line),
       p('正文第一段。'),
-    ], DEFAULT_CONFIG, { isRepost: true, sourceName: '新经销' });
+    ], TIP_ENABLED_CONFIG, {
+      isRepost: true,
+      title: 'T',
+      sourceName: '新经销',
+      provenance: { original: false, source: '创新零售社' },
+    });
     assert.equal(combinedSource.elems[0]?.k, 'author', line);
     assert.equal(combinedSource.elems[0]?.text, '本文为创新零售社原创，作者：林尚，转载请联系出处。', line);
     assert.equal(combinedSource.articleMeta?.author, '林尚', line);
-    assert.ok(!combinedSource.elems.slice(1).map(textOf).some(t => /创新零售社/.test(t)), `合行来源不应残留正文: ${line}`);
+    const cTip = combinedSource.elems.find(e => e.k === 'tip')?.rest_runs?.map(r => r.text).join('') || '';
+    assert.match(cTip, /^\*本文为创新零售社原创《T》/, `合行来源文末声明不一致: ${line} -> ${cTip}`);
+    assert.ok(!combinedSource.elems.slice(1).filter(e => e.k === 'p').map(textOf).some(t => /创新零售社/.test(t)), `合行来源不应残留正文: ${line}`);
   }
+
+  // 带原稿链接的斜线来源和合行来源作者不得被误删（红线 40）。
+  const linkedSrcHref = 'https://mp.weixin.qq.com/s/origin-link-1';
+  const linkedSource = applyFoodTalksBehaviorWithReview([
+    { k: 'p', runs: [{ type: 'txt', text: '出处／' }, { type: 'link', text: '创新零售社', href: linkedSrcHref }] },
+    p('作者：林尚'),
+    p('正文第一段。'),
+  ], DEFAULT_CONFIG, { isRepost: true, sourceName: '新经销' });
+  assert.ok(linkedSource.elems.some(e => (e.runs || []).some(r => r.href === linkedSrcHref)), '带链接的出处行不得被删');
+
+  const linkedAuthorHref = 'https://mp.weixin.qq.com/s/author-link-1';
+  const linkedCombined = applyFoodTalksBehaviorWithReview([
+    { k: 'p', runs: [{ type: 'txt', text: '来源丨创新零售社，作者：' }, { type: 'link', text: '林尚', href: linkedAuthorHref }] },
+    p('正文第一段。'),
+  ], DEFAULT_CONFIG, { isRepost: true, sourceName: '新经销' });
+  assert.ok(linkedCombined.elems.some(e => (e.runs || []).some(r => r.href === linkedAuthorHref)), '带作者链接的合行来源不得被删');
+
+  // 数据引用里的作者（「来源：《中国食品工业年鉴》，作者：王某」）不得被误认成整篇文章作者。
+  const dataCitationWithAuthor = applyFoodTalksBehaviorWithReview([
+    p('来源：新经销'),
+    p('前言。'),
+    p('来源：《中国食品工业年鉴》，作者：王某'),
+    p('正文。'),
+  ], DEFAULT_CONFIG, { isRepost: true, sourceName: '新经销' });
+  assert.equal(dataCitationWithAuthor.elems[0]?.text, '本文为新经销原创，转载请联系出处。');
+  assert.equal(dataCitationWithAuthor.articleMeta?.author || '', '');
 
   // 斜线来源紧挨冒号作者（前置或后置）均不重复输出裸出处。
   for (const pair of [

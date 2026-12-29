@@ -296,6 +296,20 @@ export function buildSiteFooterTipElem(title, opts = {}) {
   return { k: 'tip', synthetic: true, copyrightTip: true, title: behaviorTemplate(behavior, 'tip_title_default', SITE_TEMPLATE_DEFAULT.tip_title_default), rest_runs: runs };
 }
 
+function parseRepostSourceName(raw) {
+  let name = String(raw || '').trim();
+  const cut = name.search(/[，,。；;]/);
+  if (cut >= 0) name = name.slice(0, cut);
+  name = name.replace(/[（(]\s*ID[：:][^）)]*[）)]?\s*$/i, '').trim();
+  const colonCut = name.search(/：/);
+  if (colonCut >= 0) name = name.slice(0, colonCut).trim();
+  // 先检查数据出处（含《》书名号，如「来源：《中国食品工业年鉴》」），再剥外层引号，防数据出处覆盖整篇来源。
+  if (!name || isDataCitationSource(name)) return '';
+  name = name.replace(/^[「」"“”]+|[「」"“”]+$/g, '').trim();
+  if (!name || isDataCitationSource(name)) return '';
+  return name;
+}
+
 // 从 elems 中提取转载来源机构名（用于提示声明 prefix）。与 api/publish_provenance.go 的 declaredSourceIn
 // 同口径：只扫头部前 12 个文本块与尾部 35% 区域（不扫正文中段，避免把「出处／某品牌官网」误当整篇来源），
 // 去掉「（ID：xxx）」尾注、外层引号和「，作者：…」等后续段，保留纯机构名。在 stripWechatTrailer 切尾【之前】调用。
@@ -314,14 +328,8 @@ export function extractRepostSource(elems, behavior = {}) {
     if (!text || text.length > 80) continue;
     const m = text.match(sourceRe) || barToColon(text).match(sourceRe); // 「来源｜X」「来源丨X」「出处／X」同「来源：X」（红线 17/40）
     if (!m) continue;
-    let name = m[1].replace(/[（(]\s*ID[：:].*$/i, '').trim();
-    const cut = name.search(/[，,。；;：]/);
-    if (cut >= 0) name = name.slice(0, cut);
-    name = name.trim();
-    // 先检查数据出处（含《》书名号，如「来源：《中国食品工业年鉴》」），再剥外层引号，防数据出处覆盖整篇来源。
-    if (!name || isDataCitationSource(name)) continue;
-    name = name.replace(/^[「」"“”]+|[「」"“”]+$/g, '').trim();
-    if (!name || isDataCitationSource(name)) continue;
+    const name = parseRepostSourceName(m[1]);
+    if (!name) continue;
     return name;
   }
   return '';
@@ -348,15 +356,18 @@ function siteProvenance(elems, opts, behavior) {
   if (opts.manualStrategy === 'original') return { repost: false, source: '' };
   if (!opts.isRepost && opts.manualStrategy !== 'repost') return { repost: false, source: '' };
   const accountSource = String(opts.sourceName || '').trim();
-  const repostSource = extractRepostSource(elems, behavior) || accountSource;
-  const external = repostSource && !isOwnAccountName(repostSource) ? repostSource : '';
+  const declared = extractRepostSource(elems, behavior);
+  const declaredExternal = declared && !isOwnAccountName(declared) ? declared : '';
+  const accountExternal = accountSource && !isOwnAccountName(accountSource) ? accountSource : '';
   const decided = opts.provenance;
   const manualRepost = opts.manualStrategy === 'repost';
   if (manualRepost || typeof decided?.original === 'boolean') {
     if (!manualRepost && decided.original) return { repost: false, source: '' };
     const decidedSource = String(decided?.source || '').trim();
-    return { repost: true, source: external || (isOwnAccountName(decidedSource) ? '' : decidedSource) };
+    const decidedExternal = decidedSource && !isOwnAccountName(decidedSource) ? decidedSource : '';
+    return { repost: true, source: declaredExternal || decidedExternal || accountExternal };
   }
+  const external = declaredExternal || accountExternal;
   return { repost: !!external || hasRepostDisclosure(elems), source: external };
 }
 
@@ -395,7 +406,7 @@ export function buildAuthorLineFromSource(elems, behavior = {}, fallbackSource =
 // bar 是 headBarAuthor 认出的开头竖线署名；没有就照旧找第一行冒号「作者：X」（原样保留其后「编审/编辑：…」），
 // 再兜底头尾合行的「来源丨X，作者：Y」「来源/X，作者：Y」。
 // elems 用切过尾的正文（「更多文章」里下期的作者不算）。
-const COMBINED_SOURCE_AUTHOR_RE = /^(?:来源|出处)\s*[：:｜|丨/／]\s*[^，,。；;]{1,30}[，,；;]\s*((?:作者|撰文|撰稿|文)\s*[：:｜|丨/／]\s*.+)$/;
+const COMBINED_SOURCE_AUTHOR_RE = /^(?:来源|出处)\s*[：:｜|丨/／]\s*([^，,。；;]{1,64})[，,；;]\s*((?:作者|撰文|撰稿|文)\s*[：:｜|丨/／]\s*.+)$/;
 
 function normalizeCombinedAuthorSeg(rawSeg) {
   let seg = String(rawSeg || '').trim().replace(/[。\s]*$/, '');
@@ -413,7 +424,8 @@ function collectAdjacentHeadSources(arr, idx, used) {
     if (!prev || prev.k !== 'p') break;
     const prevLine = cleanLineText(prev);
     if (prevLine.length <= 40 && HEAD_SOURCE_LINE_RE.test(prevLine)) {
-      add(prev);
+      // 保留带原稿链接的来源行（红线 40），不标记为已消费删除。
+      if (!hasLinkRun(prev.runs)) add(prev);
       taken++;
       continue;
     }
@@ -444,8 +456,11 @@ function openingAuthorLine(elems, source, behavior = {}, bar = null, consumed = 
       if (seen > HEAD_CREDIT_SCAN && !isNearTail(elems, i)) continue;
       const m = text.match(COMBINED_SOURCE_AUTHOR_RE);
       if (!m) continue;
-      authorSeg = normalizeCombinedAuthorSeg(m[1]);
-      if (consumed) consumed.add(e);
+      // 只从已确认属于文章的来源行提取合行作者，过滤「来源：《中国食品工业年鉴》，作者：王某」等数据引用。
+      const srcName = parseRepostSourceName(m[1]);
+      if (!srcName || (source && srcName !== source)) continue;
+      authorSeg = normalizeCombinedAuthorSeg(m[2]);
+      if (consumed && !hasLinkRun(e.runs)) consumed.add(e);
       break;
     }
   }
@@ -491,7 +506,7 @@ function headBarAuthor(arr, isCredit) {
       if (!next || next.k !== 'p') break;
       const line = cleanLineText(next);
       if (line.length <= 40 && HEAD_SOURCE_LINE_RE.test(line)) {
-        used.push(next);
+        if (!hasLinkRun(next.runs)) used.push(next);
         continue;
       }
       const converted = barToColon(line);
@@ -505,11 +520,13 @@ function headBarAuthor(arr, isCredit) {
   return null;
 }
 
-// 竖线分隔写成中文冒号（「编辑 | 陆一鸣」→「编辑：陆一鸣」）；斜线只转换明确署名/出处前缀且无句末标点的短行（含「来源/X，作者：Y」合行），避免误改「设计/生产一体化」等正文。
+// 竖线分隔写成中文冒号（「编辑 | 陆一鸣」→「编辑：陆一鸣」）；斜线只转换明确署名/出处前缀且无句末标点的短行
+// （来源/出处同 Go publish_provenance.go，放行 30 字 + 可选「（ID：…）」与「，作者：…」合行），避免误改「设计/生产一体化」等正文。
 function barToColon(text) {
   return String(text || '')
     .replace(/^([^\s：:｜|丨/／]{1,6})\s*[｜|丨]\s*/, '$1：')
-    .replace(/^(作者|撰文|撰稿|文|编辑|编审|责编|主编|出品|来源|出处)\s*[/／]\s*(?=[^。！？!?，,；;]{1,24}(?:$|[，,；;]\s*(?:作者|撰文|撰稿|文|编辑|编审|责编|主编|出品|编译|翻译)\s*[：:｜|丨/／]))/, '$1：');
+    .replace(/^(来源|出处)\s*[/／]\s*(?=[^。！？!?，,；;（(]{1,30}(?:\s*[（(]\s*(?:ID|id|Id)[：:][^）)。！？!?，,；;]{1,40}[）)])?(?:$|[，,；;]\s*(?:作者|撰文|撰稿|文|编辑|编审|责编|主编|出品|编译|翻译)\s*[：:｜|丨/／]))/, '$1：')
+    .replace(/^(作者|撰文|撰稿|文|编辑|编审|责编|主编|出品)\s*[/／]\s*(?=[^。！？!?，,；;]{1,24}(?:$|[，,；;]\s*(?:作者|撰文|撰稿|文|编辑|编审|责编|主编|出品|编译|翻译)\s*[：:｜|丨/／]))/, '$1：');
 }
 
 // 署名里已经有这一项：逐项比，冒号、竖线、斜线、空格、句末标点不算（「编辑:乙」和「编辑｜乙」是同一项，不并两遍；
@@ -1008,7 +1025,7 @@ export function applyFoodTalksBehaviorWithReview(elems, config, opts) {
     if (!text || text.length > 60) continue;
     tailCreditRe.lastIndex = 0;
     if (!tailCreditRe.test(text) || editorDialogue(text)) continue;
-    if (rules && (rules.source(text) || rules.notice(text) || (rules.credit(text) && hasLinkRun(e.runs)))) continue;
+    if (rules && (rules.source(text) || rules.notice(text) || hasLinkRun(e.runs))) continue;
     if (authorIdx < 0 || asWritten) {
       out[i] = { k: 'footer-note', lines: [text] };
       continue;
