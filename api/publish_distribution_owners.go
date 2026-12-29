@@ -246,11 +246,12 @@ func putPublishOwners(p *publishPipeline, auth *authService, role, label string)
 			writeError(w, http.StatusConflict, "审核应用或审核群刚刚变了，请刷新后重新选择")
 			return
 		}
-		before := settings
+		// 从成员查询前的快照修改，避免把再次查询时的中间值写回。
+		current = settings
 		setPublishOwners(&current, role, owners, current.AppProfileID)
 		current.UpdatedBy = requestActor(r, auth).id()
 		current.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-		if !p.deliverySettings.saveSelection(w, before, current) {
+		if !p.deliverySettings.saveSelection(w, settings, current) {
 			return
 		}
 		written, _ := p.deliverySettings.Read()
