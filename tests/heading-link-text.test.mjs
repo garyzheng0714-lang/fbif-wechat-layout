@@ -31,3 +31,19 @@ test('单独加粗的链接仍是可点击的正文', () => {
     assert.ok(result.lines.join('').includes('href="' + href + '"'));
   }
 });
+
+test('两个加粗链接之间只有分隔冒号时保留两个目标', () => {
+  const runs = [
+    { type: 'link', text: '活动详情', href: 'https://unit.invalid/details', bold: true },
+    { type: 'txt', text: '：', bold: true },
+    { type: 'link', text: '立即报名', href: 'https://unit.invalid/register', bold: true },
+  ];
+  const result = fbif.processDocx({
+    paragraphs: [textPara('这是正文开头。'), textPara('活动详情：立即报名', { runs, allBold: true }), textPara('这是正文结尾。')],
+    imgCache: {},
+  });
+  assert.equal(result.headingN, 0);
+  for (const run of runs.filter(item => item.href)) {
+    assert.ok(result.lines.join('').includes('href="' + run.href + '"'));
+  }
+});
