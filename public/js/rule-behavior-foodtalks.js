@@ -433,7 +433,7 @@ function collectAdjacentHeadSources(arr, idx, used) {
   }
 }
 
-function openingAuthorLine(elems, source, behavior = {}, bar = null, consumed = null) {
+function openingAuthorLine(elems, source, behavior = {}, bar = null, consumed = null, combinedRef = null) {
   let authorSeg = bar ? bar.seg : '';
   for (let i = 0; !bar && i < elems.length; i++) {
     const e = elems[i];
@@ -460,6 +460,7 @@ function openingAuthorLine(elems, source, behavior = {}, bar = null, consumed = 
       const srcName = parseRepostSourceName(m[1]);
       if (!srcName || (source && srcName !== source)) continue;
       authorSeg = normalizeCombinedAuthorSeg(m[2]);
+      if (combinedRef) combinedRef.elem = e;
       if (consumed && !hasLinkRun(e.runs)) consumed.add(e);
       break;
     }
@@ -742,47 +743,56 @@ function tidyRepostTail(out, source, behavior, rules, consumed) {
   }
 }
 
-// 署名归一后文字可能加了来源和后缀。按作者名对应回原署名里的链接，避免把同名来源加上作者链接。
-// 合行「来源丨X，作者：[林尚](链接)」若仅作者带链接，迁入文首署名后顺手移除已迁移的原行，避免正文重复出现。
-function restoreAuthorLinks(out, original, rules) {
+// 署名归一后文字可能加了来源和后缀。按作者名精确边界对应回原署名里的链接，避免把同名来源或前两字同名作者误挂链接。
+// 合行「来源丨X，作者：[林尚](链接)」仅处理已被文首署名选中的那一块，若仅作者带链接则迁入文首署名并移除该块。
+function authorNameExactAt(headText, offset, name) {
+  if (!name || !headText.startsWith(name, offset)) return false;
+  const after = headText.slice(offset + name.length);
+  return after === '' || /^[，,。；;\s]/.test(after);
+}
+
+function restoreAuthorLinks(out, original, rules, combinedElem = null) {
   const head = out.find(e => e.k === 'author');
   if (!head) return;
   const marker = head.text.match(/作者\s*[：:]\s*/);
   if (!marker) return;
   const offset = marker.index + marker[0].length;
-  for (const e of original) {
-    if (!hasLinkRun(e.runs)) continue;
-    const rawText = elemText(e).trim();
-    let name = rules.credit(rawText);
-    let fromCombined = false;
-    let searchFrom = 0;
-    if (!name) {
-      const m = rawText.match(COMBINED_SOURCE_AUTHOR_RE);
-      if (m && parseRepostSourceName(m[1])) {
-        name = normalizeCombinedAuthorSeg(m[2]).replace(/^作者[：:]\s*/, '').split(/[，,；;]/, 1)[0].trim();
-        searchFrom = rawText.indexOf(m[2]);
-        fromCombined = true;
+  if (combinedElem && hasLinkRun(combinedElem.runs)) {
+    const rawText = elemText(combinedElem).trim();
+    const m = rawText.match(COMBINED_SOURCE_AUTHOR_RE);
+    if (m && parseRepostSourceName(m[1])) {
+      const name = normalizeCombinedAuthorSeg(m[2]).replace(/^作者[：:]\s*/, '').split(/[，,；;]/, 1)[0].trim();
+      const fullText = runsToText(combinedElem.runs);
+      const searchFrom = rawText.indexOf(m[2]);
+      const namePos = fullText.indexOf(name, Math.max(0, searchFrom));
+      if (namePos >= 0 && authorNameExactAt(head.text, offset, name)) {
+        const runs = dropLeadingChars(combinedElem.runs, namePos);
+        if (runsToText(runs).trim() === name) {
+          head.runs = [
+            { type: 'txt', text: head.text.slice(0, offset) },
+            ...runs,
+            { type: 'txt', text: head.text.slice(offset + name.length) },
+          ];
+          if (!hasLinkRun(sliceLeadingChars(combinedElem.runs, namePos))) {
+            const idx = out.indexOf(combinedElem);
+            if (idx >= 0) out.splice(idx, 1);
+          }
+          return;
+        }
       }
     }
-    if (!name || !head.text.startsWith(name, offset)) continue;
-    const fullText = runsToText(e.runs);
-    const namePos = fullText.indexOf(name, Math.max(0, searchFrom));
-    if (namePos < 0) continue;
-    const runs = dropLeadingChars(e.runs, namePos);
+  }
+  for (const e of original) {
+    if (!hasLinkRun(e.runs)) continue;
+    const name = rules.credit(elemText(e).trim());
+    if (!authorNameExactAt(head.text, offset, name)) continue;
+    const runs = dropLeadingChars(e.runs, runsToText(e.runs).indexOf(name));
     if (runsToText(runs).trim() !== name) continue;
     head.runs = [
       { type: 'txt', text: head.text.slice(0, offset) },
       ...runs,
       { type: 'txt', text: head.text.slice(offset + name.length) },
     ];
-    if (fromCombined) {
-      // 仅当原行中「作者名」之前没有任何链接时才删除原行，避免误删同时带链接的出处。
-      const prefixHasLink = hasLinkRun(sliceLeadingChars(e.runs, namePos));
-      if (!prefixHasLink) {
-        const idx = out.findIndex(item => item && item.k === 'p' && elemText(item).trim() === rawText && hasLinkRun(item.runs));
-        if (idx >= 0) out.splice(idx, 1);
-      }
-    }
     break;
   }
 }
@@ -876,6 +886,7 @@ export function applyFoodTalksBehaviorWithReview(elems, config, opts) {
   //     抓取出来是「作者：Pride」「编辑：Bobo」两段，网站口径合并为「作者：Pride，编辑：Bobo。」）
   //   - 「本文为X原创…作者…转载请联系出处」转载整行（基石 62245/62246 网站口径首行）
   const consumed = new Set(); // 并进开头署名的那几行（headBarAuthor / 紧邻斜线来源 / 合行来源作者），阶段 4.5 删
+  const combinedAuthorRef = { elem: null }; // 仅文首署名实际选中的合行块，供 restoreAuthorLinks 精准迁链与去重
   const firstIdx = firstNonEmptyPIndex(out);
   if (firstIdx >= 0) {
     const text = runsToText(out[firstIdx].runs);
@@ -905,7 +916,7 @@ export function applyFoodTalksBehaviorWithReview(elems, config, opts) {
       }
     } else {
       const bar = headBarAuthor(out, isCreditLine);
-      const synthesized = openingAuthorLine(out, headSource, behavior, bar, consumed);
+      const synthesized = openingAuthorLine(out, headSource, behavior, bar, consumed, combinedAuthorRef);
       if (synthesized) {
         if (bar) bar.used.forEach(e => consumed.add(e));
         out.unshift({ k: 'author', text: synthesized });
@@ -1077,7 +1088,7 @@ export function applyFoodTalksBehaviorWithReview(elems, config, opts) {
     }
     out.splice(i, 1);
   }
-  if (rules) restoreAuthorLinks(out, trimmed.elems, rules);
+  if (rules) restoreAuthorLinks(out, trimmed.elems, rules, combinedAuthorRef.elem);
   const hasOpeningAuthor = authorIdx >= 0;
   if (hasOpeningAuthor) {
     if (tidyRepost && authorIdx > 0) out.unshift(...out.splice(authorIdx, 1));

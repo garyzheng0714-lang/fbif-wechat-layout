@@ -46,10 +46,10 @@ func TestWechatHTMLToFoodTalksCreditSeam(t *testing.T) {
 				"title":       title,
 				"source_name": sourceName,
 				"blocks":      blocks,
-			},
-			"provenance": map[string]any{
-				"original": original,
-				"source":   provSource,
+				"provenance": map[string]any{
+					"original": original,
+					"source":   provSource,
+				},
 			},
 			"config": ftConfig,
 		})
@@ -62,7 +62,6 @@ func TestWechatHTMLToFoodTalksCreditSeam(t *testing.T) {
 			const input = JSON.parse(fs.readFileSync(0, 'utf8'));
 			const res = foodtalksSiteTemplate.processBlocks(input.data, {
 				isRepost: true,
-				provenance: input.provenance,
 				context: { engineConfig: input.config },
 			});
 			process.stdout.write(JSON.stringify({ html: (res.lines || []).join('\n'), author: res.articleMeta?.author || '' }));
@@ -201,6 +200,18 @@ func TestWechatHTMLToFoodTalksCreditSeam(t *testing.T) {
 		htmlID, authorID := renderSeam(t, "渠道观察", "新经销", rawID)
 		if !strings.Contains(htmlID, "本文为创新零售社原创，作者：林尚，转载请联系出处。") || authorID != "林尚" {
 			t.Errorf("竖线带ID合行未对齐，author=%q，html:\n%s", authorID, htmlID[:min(500, len(htmlID))])
+		}
+		// 明确转载声明（如「本文转载自微信公众号：飞瓜数据」「转载自：《中国企业家》」）仅 Go 判定能识别，
+		// 必须通过 data.provenance 透传到 FoodTalks 模板并压过转发号 source_name「新经销」。
+		for _, tc := range []struct{ decl, want string }{
+			{`<p>本文转载自微信公众号：飞瓜数据</p>`, "本文为飞瓜数据原创"},
+			{`<p>转载自：《中国企业家》</p>`, "本文为中国企业家原创"},
+		} {
+			raw := `<div id="js_content">` + tc.decl + `<p>正文第一段。</p></div>`
+			html, _ := renderSeam(t, "明确转载声明", "新经销", raw)
+			if !strings.Contains(html, tc.want) || strings.Contains(html, "本文为新经销原创") {
+				t.Errorf("明确转载声明 %s 未经 data.provenance 生效：\n%s", tc.decl, html[:min(600, len(html))])
+			}
 		}
 	})
 }

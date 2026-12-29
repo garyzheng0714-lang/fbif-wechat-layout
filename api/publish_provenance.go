@@ -33,13 +33,18 @@ var explicitSiteRepostDisclosure = regexp.MustCompile(`^本文为转载文章(?:
 // 用代码直取兜底，不再全靠模型（规范 §1：能用代码就不用模型）：
 //
 //	「来源：天下网商（ID：xxx）」「本文来自微信公众号：小食代」「本文为新零售原创，作者：…」
-var publishDeclaredSourcePatterns = []*regexp.Regexp{
+type declaredSourcePattern struct {
+	re        *regexp.Regexp
+	ambiguous bool // 仅「来源/出处」行可能是数据引用，需过滤书名号与报告/数据等关键词；明确转载声明绝不过滤。
+}
+
+var publishDeclaredSourcePatterns = []declaredSourcePattern{
 	// 分隔符兼容中英文冒号与竖线/斜杠（红线 17/40 与网站署名同口径：来源｜天下网商、来源丨创新零售社、出处／创新零售社；斜杠允许带（ID：…）与接「，作者：…」合行，禁普通正文句中/句末标点）
-	regexp.MustCompile(`^(?:(?:来源|出处|文章来源|本文来源)\s*[：:｜|丨]\s*(.+)|(?:来源|出处|文章来源|本文来源)\s*[/／]\s*([^。！？!?，,；;（(]{1,30}(?:\s*[（(]\s*(?i:ID)[：:][^）)。！？!?，,；;]{1,40}[）)])?)(?:[，,；;]\s*(?:作者|撰文|撰稿|文|编辑|编审|责编|主编|出品|编译|翻译)\s*[：:｜|丨/／].*)?)$`),
-	regexp.MustCompile(`本文(?:来自|转自|转载自|经授权转载自|首发于)\s*(?:微信)?(?:公众号)?\s*[：:「"“]?\s*([^\s，。、；：:（()）「」"”]{2,30})`),
-	regexp.MustCompile(`^本文(?:系|为)\s*([^\s，。、；：:（()）「」"”]{2,30}?)\s*(?:原创|首发|授权)`),
-	regexp.MustCompile(`^(?:(?:转载自|转自)\s*[：:｜|丨]\s*(.+)|(?:转载自|转自)\s*[/／]\s*([^。！？!?，,；;（(]{1,30}(?:\s*[（(]\s*(?i:ID)[：:][^）)。！？!?，,；;]{1,40}[）)])?)(?:[，,；;]\s*(?:作者|撰文|撰稿|文|编辑|编审|责编|主编|出品|编译|翻译)\s*[：:｜|丨/／].*)?)$`),
-	regexp.MustCompile(`^本文(?:经|获)\s*(?:微信)?(?:公众号)?\s*[「"“]?\s*([^\s，。、；：:（()）「」"”]{2,30}?)\s*[」"”]?\s*授权转载`),
+	{re: regexp.MustCompile(`^(?:(?:来源|出处|文章来源|本文来源)\s*[：:｜|丨]\s*(.+)|(?:来源|出处|文章来源|本文来源)\s*[/／]\s*([^。！？!?，,；;（(]{1,30}(?:\s*[（(]\s*(?i:ID)[：:][^）)。！？!?，,；;]{1,40}[）)])?)(?:[，,；;]\s*(?:作者|撰文|撰稿|文|编辑|编审|责编|主编|出品|编译|翻译)\s*[：:｜|丨/／].*)?)$`), ambiguous: true},
+	{re: regexp.MustCompile(`本文(?:来自|转自|转载自|经授权转载自|首发于)\s*(?:微信)?(?:公众号)?\s*[：:「"“]?\s*([^\s，。、；：:（()）「」"”]{2,30})`)},
+	{re: regexp.MustCompile(`^本文(?:系|为)\s*([^\s，。、；：:（()）「」"”]{2,30}?)\s*(?:原创|首发|授权)`)},
+	{re: regexp.MustCompile(`^(?:(?:转载自|转自)\s*[：:｜|丨]\s*(.+)|(?:转载自|转自)\s*[/／]\s*([^。！？!?，,；;（(]{1,30}(?:\s*[（(]\s*(?i:ID)[：:][^）)。！？!?，,；;]{1,40}[）)])?)(?:[，,；;]\s*(?:作者|撰文|撰稿|文|编辑|编审|责编|主编|出品|编译|翻译)\s*[：:｜|丨/／].*)?)$`)},
+	{re: regexp.MustCompile(`^本文(?:经|获)\s*(?:微信)?(?:公众号)?\s*[「"“]?\s*([^\s，。、；：:（()）「」"”]{2,30}?)\s*[」"”]?\s*授权转载`)},
 }
 
 var publishDeclaredSourceIDSuffixRe = regexp.MustCompile(`[（(]\s*(?i:ID)[：:][^）)]*[）)]?\s*$`)
@@ -145,8 +150,8 @@ func declaredSourceIn(blocks []Block) string {
 		if line == "" || len([]rune(line)) > 80 {
 			continue
 		}
-		for _, re := range publishDeclaredSourcePatterns {
-			m := re.FindStringSubmatch(line)
+		for _, pat := range publishDeclaredSourcePatterns {
+			m := pat.re.FindStringSubmatch(line)
 			if m == nil {
 				continue
 			}
@@ -157,8 +162,8 @@ func declaredSourceIn(blocks []Block) string {
 					break
 				}
 			}
-			// 与网页 parseRepostSourceName 同顺序：先截断「，作者：…」等后续段，再去（ID：…）尾注，
-			// 再过滤数据引用（保留《》书名号判据），最后剥外层引号。
+			// 与网页 parseRepostSourceName 同顺序：先截断「，作者：…」等后续段，再去（ID：…）尾注。
+			// 仅对含义模糊的「来源/出处」行过滤数据引用（书名号/报告/数据等）；明确转载声明（「转载自：《中国企业家》」「本文转载自微信公众号：飞瓜数据」）绝不误判为原创。
 			name := strings.TrimSpace(raw)
 			if idx := strings.IndexAny(name, "，,。；;"); idx >= 0 {
 				name = name[:idx]
@@ -167,12 +172,16 @@ func declaredSourceIn(blocks []Block) string {
 			if idx := strings.Index(name, "："); idx >= 0 {
 				name = strings.TrimSpace(name[:idx])
 			}
-			if isDataCitationSource(name) {
-				continue
-			}
-			name = strings.TrimSpace(strings.Trim(name, `「」"“”`))
-			if isDataCitationSource(name) {
-				continue
+			if pat.ambiguous {
+				if isDataCitationSource(name) {
+					continue
+				}
+				name = strings.TrimSpace(strings.Trim(name, `「」"“”`))
+				if isDataCitationSource(name) {
+					continue
+				}
+			} else {
+				name = strings.TrimSpace(strings.Trim(name, `「」"“”《》`))
 			}
 			if n := len([]rune(name)); n >= 2 && n <= 30 {
 				return name

@@ -1333,6 +1333,20 @@ test('来源丨与出处／在网站排版与后台出处判据保持一致（�
   const restBody = linkedCombined.elems.slice(1).map(textOf).join('\n');
   assert.ok(!restBody.includes('林尚') && !restBody.includes('创新零售社'), `正文不应残留作者或来源: ${restBody}`);
 
+  // 正文中段带链接的另一机构合行署名不得误删，且前缀同名的文首作者「林尚文」不得误挂「林尚」的链接。
+  const midLinkedHref = 'https://mp.weixin.qq.com/s/other-author-1';
+  const midProtected = applyFoodTalksBehaviorWithReview([
+    p('来源：新经销'),
+    p('作者：林尚文'),
+    p('前文第一段。'),
+    { k: 'p', runs: [{ type: 'txt', text: '来源丨另一机构，作者：' }, { type: 'link', text: '林尚', href: midLinkedHref }] },
+    p('后文第二段。'),
+  ], DEFAULT_CONFIG, { isRepost: true, sourceName: '新经销' });
+  assert.equal(midProtected.elems[0]?.k, 'author');
+  assert.equal(midProtected.elems[0]?.text, '本文为新经销原创，作者：林尚文，转载请联系出处。');
+  assert.ok(!(midProtected.elems[0]?.runs || []).some(r => r.href === midLinkedHref), '文首作者「林尚文」不得误挂中段「林尚」的链接');
+  assert.ok(midProtected.elems.slice(1).some(e => (e.runs || []).some(r => r.href === midLinkedHref)), '正文中段的带链接合行不得被误删');
+
   // 数据引用里的作者（「来源：《中国食品工业年鉴》，作者：王某」）不得被误认成整篇文章作者。
   const dataCitationWithAuthor = applyFoodTalksBehaviorWithReview([
     p('来源：新经销'),

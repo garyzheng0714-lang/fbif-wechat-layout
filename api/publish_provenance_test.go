@@ -76,6 +76,8 @@ func TestArticleProvenanceNeedsExplicitOriginalDeclaration(t *testing.T) {
 		{"自家号、文末简写「本文为FBIF原创」", publishJob{SourceName: own, BlocksJSON: line("正文", "* 本文为FBIF原创，欢迎转发朋友圈；")}, true, own},
 		{"自家号、什么都没声明（投稿）", publishJob{SourceName: own, BlocksJSON: line("作者：EZ", "正文")}, false, own},
 		{"自家号标了原创、正文又明写转载", publishJob{SourceName: own, SourceDeclaredOriginal: true, AISource: "联商网", BlocksJSON: line("正文", "* 本文为转载文章。")}, false, "联商网"},
+		{"自家号标了原创、正文明确转载自含数据关键词公众号", publishJob{SourceName: own, SourceDeclaredOriginal: true, BlocksJSON: line("本文转载自微信公众号：飞瓜数据", "正文")}, false, "飞瓜数据"},
+		{"自家号标了原创、正文明确转载自带书名号媒体", publishJob{SourceName: own, SourceDeclaredOriginal: true, BlocksJSON: line("转载自：《中国企业家》", "正文")}, false, "中国企业家"},
 		{"自家号、AI 抽到别家出处", publishJob{SourceName: own, AISource: "小食代", BlocksJSON: line("正文")}, false, "小食代"},
 		{"自家号、文末「本文为新零售原创」", publishJob{SourceName: own, BlocksJSON: line("正文", "本文为新零售原创，作者：张三")}, false, "新零售"},
 		{"别家公众号标了原创", publishJob{SourceName: "小食代", SourceDeclaredOriginal: true, BlocksJSON: line("正文")}, false, "小食代"},
