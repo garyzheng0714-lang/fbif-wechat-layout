@@ -257,14 +257,23 @@ function sameArticlePage(a, b) {
   }
 }
 
+function isTipSourceUrl(value) {
+  if (!/^https?:\/\//i.test(value)) return false;
+  try {
+    return !!new URL(value).hostname;
+  } catch {
+    return false;
+  }
+}
+
 // 转载声明《标题》该链到哪：有阅读原文就用阅读原文；自家号转发且没有原文时
 // 空着，绝不把提交的自家公众号转载页当成出处。
 export function pickSiteTipSourceUrl(data = {}, elems = [], repost = false) {
   const original = String(data.original_source_url || '').trim();
   const selfLink = repost && sameArticlePage(original, data.submitted_source_url) && isOwnAccountName(String(data.source_name || '').trim());
-  if (!selfLink && /^https?:\/\//i.test(original)) return original;
+  if (!selfLink && isTipSourceUrl(original)) return original;
   const submitted = String(data.source || '').trim();
-  if (!/^https?:\/\//i.test(submitted)) return '';
+  if (!isTipSourceUrl(submitted)) return '';
   const sourceName = String(data.source_name || '').trim();
   const declared = extractRepostSource(elems);
   const submittedRepost = repost && sameArticlePage(submitted, data.submitted_source_url);

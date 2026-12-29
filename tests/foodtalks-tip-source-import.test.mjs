@@ -86,6 +86,36 @@ test('非 HTTP 原文不使自家转载回退到提交链接', async () => {
   expectTip(render(input), '');
 });
 
+test('自家号转载不链到缺少主机的原文地址，切换策略后仍按有效地址回退', async () => {
+  const input = await fromUrl({ provenance: repost, original_source_url: 'https://' });
+  expectTip(render(input), '');
+  expectTip(render(input, { manualStrategy: 'original', isRepost: false }), submitted, false);
+  expectTip(render(input, { manualStrategy: 'repost' }), '');
+});
+
+test('自家号已声明外部来源时也不链接无法解析的原文地址', async () => {
+  const input = await fromUrl({
+    provenance: repost, original_source_url: 'https://publisher.example.invalid:bad/story',
+    blocks: [...base.blocks, { k: 'txt', text: '来源：示例媒体' }],
+  });
+  expectTip(render(input), '');
+});
+
+test('外部媒体原文地址无法解析时仍可使用有效的提交页', async () => {
+  const input = await fromUrl({
+    source_name: '外部周刊', provenance: repost, original_source_url: 'https://bad host.invalid/story',
+  });
+  expectTip(render(input), submitted);
+});
+
+test('直接放在 source 的原文也须可解析，有效链接保留原写法', () => {
+  const valid = 'HTTP://Publisher.example.invalid:80/Story?id=2#read';
+  for (const source of [valid, 'https://']) {
+    const data = { ...base, source, provenance: repost };
+    expectTip(render({ data, opts: { isRepost: true } }), source === valid ? valid : '');
+  }
+});
+
 test('外部媒体提交页仍可作来源', async () => {
   const input = await fromUrl({ source_name: '外部周刊', provenance: repost });
   expectTip(render(input), submitted);
