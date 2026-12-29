@@ -92,8 +92,8 @@ export function DistributePage({ search }: { search: string }) {
           const latest = current[account]
           if (now?.editable && latest) {
             const kept: Draft = {}
-            if (latest.title !== undefined && latest.title !== draft.title && latest.title !== now.title) kept.title = latest.title
-            if (latest.summary !== undefined && latest.summary !== draft.summary && latest.summary !== now.summary) kept.summary = latest.summary
+            if (latest.title !== undefined && latest.title !== body.title && latest.title !== now.title) kept.title = latest.title
+            if (latest.summary !== undefined && latest.summary !== (draft.summary ?? body.summary) && latest.summary !== now.summary) kept.summary = latest.summary
             if (latest.coverURL !== undefined && latest.coverURL !== draft.coverURL && latest.coverURL !== now.cover?.url) kept.coverURL = latest.coverURL
             if (Object.keys(kept).length) return { ...current, [account]: kept }
           }

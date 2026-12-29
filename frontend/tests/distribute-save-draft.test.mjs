@@ -18,8 +18,8 @@ const build = Function('useCallback', 'draftsRef', 'setDrafts', 'saveDraft', 'se
   'const link = {}, polls = { current: 1 }, showsSummary = () => true, openToast = () => {}, outcomeText = () => "", errorText = () => "failed", LINK_ERRORS = {};\n' +
   stripTypeScriptTypes(callbacks) + '\nreturn { patchDraft, save }')
 
-function page(initial) {
-  const platform = { account: 'a', title: '原题', summary: '原摘要', cover: { url: '原封面' }, editable: true }
+function page(initial, fields = {}) {
+  const platform = { account: 'a', title: '原题', summary: '原摘要', cover: { url: '原封面' }, editable: true, ...fields }
   const draftsRef = { current: { a: initial, b: { title: '其他账号' } } }
   const pending = Promise.withResolvers()
   const updates = []
@@ -73,4 +73,20 @@ test('只读回包清理草稿，失败保留最新输入并允许重试', async
   const failed = page({})
   failed.patchDraft('a', { title: '修改' })
   assert.deepEqual((await failed.finish(new Error('retry'))).a, { title: '修改', error: 'failed', saving: false })
+})
+
+test('保存时改回实际提交的值，接受服务端规范化的标题或摘要', async () => {
+  for (const field of ['title', 'summary']) {
+    const p = page(field === 'title' ? { summary: '新摘要' } : { title: '新题' }, { [field]: ' 原文 ' })
+    assert.equal(p.body[field], ' 原文 ')
+    p.patchDraft('a', { [field]: '中途修改' })
+    p.patchDraft('a', { [field]: ' 原文 ' })
+    assert.equal((await p.finish({ ...p.body, [field]: '原文' })).a, undefined)
+  }
+})
+
+test('已提交新标题，保存期间撤回为页面原题仍算待保存', async () => {
+  const p = page({ title: '提交题' })
+  p.patchDraft('a', { title: '原题' })
+  assert.deepEqual((await p.finish({ title: '提交题' })).a, { title: '原题' })
 })
