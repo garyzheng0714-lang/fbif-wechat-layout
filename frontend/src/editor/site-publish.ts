@@ -618,15 +618,23 @@ export function useSitePublish({
   const sourceDirtyRef = useRef(false)
 
   // 自动转载校对状态
-  const [reprintFixesDone, setReprintFixesDone] = useState<AppliedFixes>({})
+  const [editHistory, setEditHistory] = useState<{
+    undoStack: UndoSnapshot[]
+    reprintFixesDone: AppliedFixes
+    blocksRemoved: number
+  }>({ undoStack: [], reprintFixesDone: {}, blocksRemoved: 0 })
+  const { undoStack, reprintFixesDone, blocksRemoved } = editHistory
+  // DOM 会立即改变。同一轮渲染内的下一次操作也要读到配套的历史和完成表。
+  const historyRef = useRef(editHistory)
+  const commitHistory = useCallback((next: typeof editHistory) => {
+    historyRef.current = next
+    setEditHistory(next)
+  }, [])
 
-  // 轻编辑改动统计与撤销栈
-  const [undoStack, setUndoStack] = useState<UndoSnapshot[]>([])
   const hasInlineDomEditRef = useRef(false)
   const localBodyEditedRef = useRef(false)
   const evictedInlineEditRef = useRef(false)
   const restoredBodyEditedRef = useRef(false)
-  const [blocksRemoved, setBlocksRemoved] = useState(0)
   const [hasBodyEdited, setHasBodyEdited] = useState(false)
   const [mediaVersion, setMediaVersion] = useState(0)
 
@@ -772,13 +780,11 @@ export function useSitePublish({
     const job = fetchedReprint
     lastReprintVersionKeyRef.current = `${job.job_id}:${job.review_version}`
     setReprint(job)
-    setReprintFixesDone({})
-    setUndoStack([])
+    commitHistory({ undoStack: [], reprintFixesDone: {}, blocksRemoved: 0 })
     hasInlineDomEditRef.current = false
     localBodyEditedRef.current = false
     evictedInlineEditRef.current = false
     restoredBodyEditedRef.current = false
-    setBlocksRemoved(0)
     setHasBodyEdited(false)
 
     const site = ctl.site()
@@ -804,7 +810,7 @@ export function useSitePublish({
     sourceDirtyRef.current = true
     setMediaVersion(v => v + 1)
     setReprintLoading(false)
-  }, [enabled, publishJobId, fetchedReprint, ctl, state.phase, contentRef])
+  }, [enabled, publishJobId, fetchedReprint, ctl, state.phase, contentRef, commitHistory])
 
   // 2c. 自动转载单版本切换（如并发编辑返回新 review_version）时清理旧版本公司选择，严禁跨版本带入。
   const reprintVersionKey = reprint ? `${reprint.job_id}:${reprint.review_version}` : ''
@@ -897,12 +903,11 @@ export function useSitePublish({
     setSubmitOutcome(null)
     setManualPublished(null)
     const restoredEdited = state.site?.bodyEdited === true
-    setUndoStack([])
+    commitHistory({ ...historyRef.current, undoStack: [], blocksRemoved: 0 })
     hasInlineDomEditRef.current = restoredEdited
     localBodyEditedRef.current = false
     evictedInlineEditRef.current = false
     restoredBodyEditedRef.current = restoredEdited
-    setBlocksRemoved(0)
     setHasBodyEdited(restoredEdited)
     categoryDirtyRef.current = false
     coverDirtyRef.current = false
@@ -995,7 +1000,7 @@ export function useSitePublish({
         // AI 预填是加速器，失败或中止静默降级
       }
     })()
-  }, [enabled, publishJobId, ctl, hasArticle, stateArticleId, importedText, contentRef])
+  }, [enabled, publishJobId, ctl, hasArticle, stateArticleId, importedText, contentRef, commitHistory])
 
   useEffect(
     () => () => {
@@ -1137,47 +1142,58 @@ export function useSitePublish({
   }, [enabled, publishJobId, hasArticle, siteRestoredBodyEdited])
 
   // 6. 轻编辑撤销栈
+  const pushUndo = useCallback((html: string, kind: UndoSnapshot['kind'], nextFixes?: AppliedFixes) => {
+    const prev = historyRef.current
+    const step: UndoSnapshot = { html, kind }
+    if (kind === 'proofread') step.fixesBefore = prev.reprintFixesDone
+    const stack = [...prev.undoStack, step]
+    if (stack.length > 30) {
+      const evicted = stack.shift()
+      if (evicted?.kind === 'text' || evicted?.kind === 'delete') evictedInlineEditRef.current = true
+    }
+    commitHistory({
+      undoStack: stack,
+      reprintFixesDone: nextFixes ?? prev.reprintFixesDone,
+      blocksRemoved: prev.blocksRemoved + (kind === 'delete' ? 1 : 0),
+    })
+  }, [commitHistory])
+
   const recordInlineEdit = useCallback((prevHtml: string, kind: 'text' | 'delete') => {
     hasInlineDomEditRef.current = true
     localBodyEditedRef.current = true
-    setUndoStack(prev => {
-      if (prev.length >= 30) evictedInlineEditRef.current = true
-      return [...prev.slice(-29), { html: prevHtml, kind }]
-    })
-    if (kind === 'delete') {
-      setBlocksRemoved(n => n + 1)
-      setMediaVersion(v => v + 1)
-    }
+    pushUndo(prevHtml, kind)
+    if (kind === 'delete') setMediaVersion(v => v + 1)
     setHasBodyEdited(true)
     if (publishJobId === null) ctl?.site()?.setBodyEdited?.(true)
-  }, [ctl, publishJobId])
+  }, [ctl, publishJobId, pushUndo])
 
   const undoInlineEdit = useCallback(() => {
-    if (!undoStack.length || !contentRef.current) return false
-    const last = undoStack[undoStack.length - 1]
+    const prev = historyRef.current
+    const last = prev.undoStack[prev.undoStack.length - 1]
+    if (!last || !contentRef.current) return false
     contentRef.current.innerHTML = last.html
     scrubTransientMarksAfterUndo(contentRef.current)
     ctl?.syncFailedImageMarks?.()
-    const nextStack = undoStack.slice(0, -1)
+    const nextStack = prev.undoStack.slice(0, -1)
     const stillEdited =
       restoredBodyEditedRef.current ||
       evictedInlineEditRef.current ||
       nextStack.some(item => item.kind === 'text' || item.kind === 'delete')
     hasInlineDomEditRef.current = stillEdited
-    setUndoStack(nextStack)
+    commitHistory({
+      undoStack: nextStack,
+      reprintFixesDone: last.fixesBefore ?? prev.reprintFixesDone,
+      blocksRemoved: last.kind === 'delete' ? Math.max(0, prev.blocksRemoved - 1) : prev.blocksRemoved,
+    })
     if (!stillEdited && !nextStack.length) {
       localBodyEditedRef.current = false
       setHasBodyEdited(false)
       if (publishJobId === null) ctl?.site()?.setBodyEdited?.(false)
     }
-    if (last.kind === 'delete') {
-      setBlocksRemoved(n => Math.max(0, n - 1))
-      setMediaVersion(v => v + 1)
-    }
-    if (last.kind === 'proofread' && last.fixesBefore) setReprintFixesDone(last.fixesBefore)
+    if (last.kind === 'delete') setMediaVersion(v => v + 1)
     toast('已撤销上次修改', 'success')
     return true
-  }, [undoStack, contentRef, toast, ctl, publishJobId])
+  }, [commitHistory, contentRef, toast, ctl, publishJobId])
 
   // 全局 Cmd/Ctrl+Z 撤销（不在输入框或行内输入中时触发）
   useEffect(() => {
@@ -1259,57 +1275,55 @@ export function useSitePublish({
       },
       fix: index => {
         const f = reprintCheckState.fixes[index]
-        if (!f || f.done || !contentRef.current) return
+        const done = historyRef.current.reprintFixesDone
+        if (!f || done[index] || !contentRef.current) return
         const prevHtml = contentRef.current.innerHTML
         const replaced = replaceTextInContent(contentRef.current, f.wrong, f.correct)
         if (!replaced) {
           toast('正文中未找到该处原文，可能已被修改', 'warning')
           return
         }
-        setUndoStack(prev => [...prev.slice(-29), { html: prevHtml, kind: 'proofread', fixesBefore: reprintFixesDone }])
-        setReprintFixesDone(prev => ({ ...prev, [index]: replaced }))
+        pushUndo(prevHtml, 'proofread', { ...done, [index]: replaced })
         setHasBodyEdited(true)
       },
       fixAll: () => {
         if (!contentRef.current) return
         const prevHtml = contentRef.current.innerHTML
         let changed = 0
-        const doneUpdates: AppliedFixes = {}
+        const done = historyRef.current.reprintFixesDone
+        const next = { ...done }
         reprintCheckState.fixes.forEach((f, idx) => {
-          if (f.done || !contentRef.current) return
+          if (done[idx] || !contentRef.current) return
           const replaced = replaceTextInContent(contentRef.current, f.wrong, f.correct)
           if (replaced) {
             changed++
-            doneUpdates[idx] = replaced
+            next[idx] = replaced
           }
         })
         if (!changed) {
           toast('没有可自动替换的错字', 'warning')
           return
         }
-        setUndoStack(prev => [...prev.slice(-29), { html: prevHtml, kind: 'proofread', fixesBefore: reprintFixesDone }])
-        setReprintFixesDone(prev => ({ ...prev, ...doneUpdates }))
+        pushUndo(prevHtml, 'proofread', next)
         setHasBodyEdited(true)
         toast(`已改正 ${changed} 处`, 'success')
       },
       undo: index => {
-        const record = reprintFixesDone[index]
+        const done = historyRef.current.reprintFixesDone
+        const record = done[index]
         if (!record || !contentRef.current) return
         const prevHtml = contentRef.current.innerHTML
         if (!undoTextInContent(contentRef.current, record)) {
           toast('正文已变化，无法单独撤销这处校对，请按修改顺序撤销', 'warning')
           return
         }
-        setUndoStack(prev => [...prev.slice(-29), { html: prevHtml, kind: 'proofread', fixesBefore: reprintFixesDone }])
-        setReprintFixesDone(prev => {
-          const next = { ...prev }
-          delete next[index]
-          return next
-        })
+        const next = { ...done }
+        delete next[index]
+        pushUndo(prevHtml, 'proofread', next)
       },
       setNotesOpen: () => {},
     }
-  }, [reprint, reprintCheckState, reprintFixesDone, contentRef, toast])
+  }, [reprint, reprintCheckState, pushUndo, contentRef, toast])
 
   const reprintEditable = !reprint || reprint.can_edit
   const checkState = publishJobId !== null ? (reprintEditable ? reprintCheckState : null) : state.ftCheck
@@ -1327,7 +1341,8 @@ export function useSitePublish({
       flushInlineEdit(contentRef.current)
       const meta = state.site?.meta
       const sourceType = (state.site?.strategy ?? 'repost') === 'original' ? 0 : 1
-      const proofreadApplied = Object.keys(reprintFixesDone).length
+      const history = historyRef.current
+      const proofreadApplied = Object.keys(history.reprintFixesDone).length
       const manualCompanyCtx =
         !reprint && manualCompanyContextRef.current?.epoch === articleEpochRef.current
           ? manualCompanyContextRef.current
@@ -1347,14 +1362,14 @@ export function useSitePublish({
         category_key: categoryKey,
         content_html: stripInternalSiteFooterMarker(contentRef.current?.innerHTML || ''),
         proofread_applied: proofreadApplied,
-        blocks_removed: blocksRemoved,
+        blocks_removed: history.blocksRemoved,
         confirmed,
         ...(explicitCompanyIds !== undefined ? { company_ids: explicitCompanyIds } : {}),
         ...(manualCompanyCtx?.mentions !== undefined ? { company_mentions: manualCompanyCtx.mentions.slice() } : {}),
         ...(manualCompanyCtx?.subjects !== undefined ? { company_subjects: manualCompanyCtx.subjects.slice() } : {}),
       }
     },
-    [state.site, state.chrome?.title, reprint, reprintFixesDone, coverUrl, confirmTags, sourceName, categoryKey, contentRef, blocksRemoved, ctl],
+    [state.site, state.chrome?.title, reprint, coverUrl, confirmTags, sourceName, categoryKey, contentRef, ctl],
   )
 
   // 9. 发布前预检 → 二次确认弹窗
@@ -1588,8 +1603,6 @@ export function useSitePublish({
   // 12. 登记跨渠道切账号的外部文章源：自动转载定稿（?publish_job=<id>）和 FoodTalks 预览轻编辑切去公众号时不清空，直接按目标规范重排。
   const transferRef = useRef({
     reprint,
-    reprintFixesDone,
-    undoStack,
     hasBodyEdited,
     coverUrl,
     sourceName,
@@ -1599,8 +1612,6 @@ export function useSitePublish({
   })
   transferRef.current = {
     reprint,
-    reprintFixesDone,
-    undoStack,
     hasBodyEdited,
     coverUrl,
     sourceName,
@@ -1615,14 +1626,15 @@ export function useSitePublish({
       const cur = transferRef.current
       const isReprintMode = publishJobId !== null
       flushInlineEdit(contentRef.current)
-      const hasInlineDomEdit = hasInlineDomEditRef.current || cur.undoStack.some(item => item.kind === 'text' || item.kind === 'delete')
+      const hasInlineEdit = () =>
+        hasInlineDomEditRef.current || historyRef.current.undoStack.some(item => item.kind === 'text' || item.kind === 'delete')
       return {
         isReprintMode,
-        hasBodyEdited: hasInlineDomEdit,
+        hasBodyEdited: hasInlineEdit(),
         buildInput: () => {
           const contentEl = contentRef.current
           flushInlineEdit(contentEl)
-          const editedNow = hasInlineDomEditRef.current || cur.undoStack.some(item => item.kind === 'text' || item.kind === 'delete')
+          const editedNow = hasInlineEdit()
 
           if (isReprintMode) {
             const job = cur.reprint
@@ -1646,7 +1658,7 @@ export function useSitePublish({
 
             const appliedFixes = canUseRawBlocks
               ? (job.article_check?.fixes || [])
-                  .filter((_, idx) => !!cur.reprintFixesDone[idx])
+                  .filter((_, idx) => !!historyRef.current.reprintFixesDone[idx])
                   .map(f => ({ wrong: f.wrong, correct: f.correct, evidence: f.evidence }))
               : []
 
