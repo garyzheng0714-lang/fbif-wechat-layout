@@ -320,10 +320,13 @@ function parseAttribution(para, rules) {
   const reSource = behaviorRegexParam(rules, 'source_line_regex', RE_SOURCE);
   const reEditor = behaviorRegexParam(rules, 'editor_line_regex', RE_EDITOR);
   let m = para.match(reAuthor);
+  if (m && m[1] == null) m = para.match(RE_AUTHOR);
   if (m) return { role: '作者', name: m[1].replace(/\*\*/g, '').trim() };
   m = para.match(reSource);
+  if (m && m[1] == null) m = para.match(RE_SOURCE);
   if (m) return { role: '来源', name: m[1].replace(/\*\*/g, '').trim() };
   m = para.match(reEditor);
+  if (m && m[1] == null) m = para.match(RE_EDITOR);
   if (m) return { role: '编辑', name: m[1].replace(/\*\*/g, '').trim() };
   // Bottom-of-article pattern: "作者 | xxx" without bold markers
   m = clean.match(/^(?:作者|撰文|撰稿)[：:/|｜]\s*(.+)/);
