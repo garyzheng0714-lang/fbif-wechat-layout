@@ -454,8 +454,12 @@ async function classifyMd(text, rules) {
       continue;
     }
 
-    if (/^(参考(来源|文献|资料|链接)|信息来源)/.test(para)) { inRef = true; elems.push({ k: 'refH', text: para.replace(/[：:].*$/, '').trim() }); continue; }
-    if (inRef) { elems.push({ k: 'ref', runs: parseMdRuns(para) }); continue; }
+    const refTitle = para.replace(/\s+([：:])$/, '$1');
+    if (RE_REF_SECTION.test(refTitle)) {
+      inRef = true;
+      elems.push({ k: 'refH', text: refTitle.replace(/[：:]$/, '') });
+      continue;
+    }
 
     const mdImage = markdownImageLine(para);
     if (mdImage && mdImage.src) {
@@ -468,11 +472,13 @@ async function classifyMd(text, rules) {
       const maxPx = dwMatch && Number(dwMatch[1]) > 0 && Number(dwMatch[1]) < decorativeLimit
         ? Number(dwMatch[1]) : 0;
       imgN++;
-      inRef = false;
       elems.push({ k: 'img', src: imgSrc, w: '100%', maxPx, gif: looksLikeGifSource(imgSrc) });
       continue;
     }
 
+    // 列表项已在上方处理，忽略元数据后，只在插图接普通段落时退出参考区。
+    if (inRef && elems[elems.length - 1]?.k === 'img') inRef = false;
+    if (inRef) { elems.push({ k: 'ref', runs: parseMdRuns(para) }); continue; }
     elems.push({ k: 'txt', runs: parseMdRuns(para) });
   }
 
