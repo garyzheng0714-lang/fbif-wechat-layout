@@ -282,7 +282,7 @@ function promoteDocxBoldHeadings(elems) {
     if (!e || e.k !== 'txt') return e;
     const plain = (e.runs || []).filter(r => r && r.type === 'txt').map(r => r.text).join('');
     if (detectHeadingLevel(plain) === 0 && !isBoldHeading(e.runs)) return e;
-    const text = plain.trim().replace(/[：:]$/, '').replace(/^0?\d+\s+/, '');
+    const text = blockRunsText(e.runs || []).replace(/[：:]$/, '').replace(/^0?\d+\s+/, '');
     if (!text) return e;
     const { k, runs, ...meta } = e;
     return { k: 'h', text, ...meta };
