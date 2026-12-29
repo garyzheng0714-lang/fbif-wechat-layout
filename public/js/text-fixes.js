@@ -4,8 +4,9 @@
 // 找的时候不看空白、引号、全半角（与服务端核对证据同一个口径 riskEvidenceNormalize），所以模型照抄时
 // 丢了个空格、换了引号方向也找得到；改的时候只动出错的那几个字，标签原样留着。
 
-const BLOCK_END = /^<\/(p|div|section|h[1-6]|li|tr|blockquote|figcaption)\b/i;
-const LINE_BREAK = /^<br\b/i;
+const BLOCK_END = /^<\/(p|div|section|h[1-6]|li|td|th|tr|blockquote|figcaption)(?=[\t\n\f\r />])/i;
+const LINE_BREAK = /^<br(?=[\t\n\f\r />])/i;
+const TABLE_TAG = /^<\/?(?:table|thead|tbody|tfoot|tr|td|th)(?=[\t\n\f\r />])/i;
 const NAMED_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ensp: ' ', emsp: ' ' };
 const ENTITY = /^&(#x[0-9a-f]+|#[0-9]+|[a-z][a-z0-9]*);/i;
 
@@ -32,10 +33,16 @@ function tagEnd(html, from) {
 function readHtml(html) {
   const source = String(html || '');
   let text = '';
+  let lastUnit = '';
   const from = [];
   const to = [];
   const push = (chars, start, end) => {
-    for (const unit of chars.split('')) { text += unit; from.push(start); to.push(end); }
+    for (const unit of chars.split('')) {
+      lastUnit = unit;
+      text += unit;
+      from.push(start);
+      to.push(end);
+    }
   };
   let i = 0;
   while (i < source.length) {
@@ -46,6 +53,10 @@ function readHtml(html) {
         : tagEnd(source, i);
       const tag = source.slice(i, end);
       if (LINE_BREAK.test(tag) || BLOCK_END.test(tag)) push('\n', end, end);
+      else if (TABLE_TAG.test(tag) && lastUnit && lastUnit !== '\n') {
+        // 每段独立扫描，开格标签可能在上一段。遇到表格结构时只补缺少的分隔。
+        push('\n', i, i);
+      }
       i = end;
       continue;
     }
@@ -103,9 +114,18 @@ export function locate(text, needle, evidence = '') {
   let hit = -1;
   const sentence = normalize(evidence).norm;
   if (sentence) {
-    for (const start of allIndexes(doc.norm, sentence)) {
-      const inside = doc.norm.slice(start, start + sentence.length).indexOf(want);
-      if (inside >= 0) { hit = start + inside; break; }
+    const inside = sentence.indexOf(want);
+    const starts = allIndexes(doc.norm, sentence);
+    if (inside >= 0 && starts.length) {
+      let start = starts[0];
+      // 单行证据优先找整句在同一行的首处，避免相邻单元格拼成一句。找不到仍用第一处。
+      if (starts.length > 1 && !String(evidence).includes('\n')) {
+        start = starts.find(i => {
+          const end = doc.at[i + sentence.length - 1] + 1;
+          return !String(text).slice(doc.at[i], end).includes('\n');
+        }) ?? start;
+      }
+      hit = start + inside;
     }
     if (hit < 0) {
       const everywhere = allIndexes(doc.norm, want);
