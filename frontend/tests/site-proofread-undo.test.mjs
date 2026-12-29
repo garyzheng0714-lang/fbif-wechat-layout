@@ -47,17 +47,33 @@ class Part {
     return old
   }
   get innerHTML() {
-    return this.childNodes.map(n => n.nodeValue ?? ('<' + n.tag + '>' + n.innerHTML + '</' + n.tag + '>')).join('')
+    return this.childNodes.map(n => {
+      if (n.tag.startsWith('img ')) return '<' + n.tag + '>'
+      return n.nodeValue ?? ('<' + n.tag + '>' + n.innerHTML + '</' + n.tag + '>')
+    }).join('')
   }
   set innerHTML(value) {
     while (this.firstChild) this.removeChild(this.firstChild)
     let current = this
-    for (const token of value.match(/<\/?(?:p|sub|sup)>|[^<]+/g) ?? []) {
-      if (token.startsWith('</')) current = current.parentNode
+    for (const token of value.match(/<\/?(?:p|sub|sup|video)>|<img [^>]+>|[^<]+/g) ?? []) {
+      if (token.startsWith('<img ')) current.appendChild(new Part(token.slice(1, -1)))
+      else if (token.startsWith('</')) current = current.parentNode
       else if (token.startsWith('<')) current = current.appendChild(new Part(token.slice(1, -1)))
       else current.appendChild(new Part('#text', token))
     }
     assert.equal(current, this)
+  }
+  normalize() {
+    let last
+    for (const child of this.childNodes.slice()) {
+      if (child.tag === '#text' && (!child.nodeValue || last?.tag === '#text')) {
+        if (child.nodeValue) last.nodeValue += child.nodeValue
+        this.removeChild(child)
+      } else {
+        child.normalize()
+        last = child
+      }
+    }
   }
   cloneNode(deep) {
     const clone = new Part(this.tag, this.nodeValue)
@@ -70,7 +86,15 @@ class Part {
 }
 
 const document = {
-  createElement: tag => new Part(tag),
+  createElement(tag) {
+    if (tag !== 'template') return new Part(tag)
+    const content = new Part('#fragment')
+    return {
+      content,
+      get innerHTML() { return content.innerHTML },
+      set innerHTML(value) { content.innerHTML = value },
+    }
+  },
   createDocumentFragment: () => new Part('#fragment'),
   createTextNode: t => new Part('#text', t),
   createTreeWalker(root, filter) {
@@ -92,9 +116,9 @@ const core = between(source, 'const SUPERSCRIPT_MAP', 'const REJECT_NOTE_MAX_RUN
   between(source, '  const buildDraftPayload =', '  // 9. ') +
   between(source, '  const transferRef =', '  // 13. ')
 const hooks = stripTypeScriptTypes(core) +
-  '\nreturn { checkState, checkActions, undoInlineEdit, buildDraftPayload, undoStack, onEdit: ' + editName + ' }'
+  '\nreturn { checkState, checkActions, undoInlineEdit, buildDraftPayload, undoStack, hasBodyEdited, onEdit: ' + editName + ' }'
 
-function editor(html, fixes) {
+function editor(html, fixes, blocks = [{ html }], extract = el => [{ html: el.innerHTML }]) {
   const root = new Part('div')
   root.innerHTML = html
   // 状态更新等下次渲染才生效，同一轮的事件共享 ref。
@@ -111,11 +135,11 @@ function editor(html, fixes) {
   const warnings = []
   const deps = {
     document, NodeFilter: { SHOW_TEXT: 4 }, contentRef: { current: root }, scrollRef: { current: null },
-    reprint: { can_edit: true, blocks: [{ html }], article_check: { status: 'done', fixes } },
+    reprint: { can_edit: true, content_html: html, blocks, article_check: { status: 'done', fixes } },
     publishJobId: 17, hasArticle: true, channel: 'ft', state: {},
     useState, useRef: current => useState({ current })[0], useMemo: fn => fn(), useCallback: fn => fn, useEffect: fn => fn(),
     ctl: { setExternalArticleSource: fn => { provider = fn }, currentArticleUrl: () => '' },
-    extractBlocksFromSiteContent: el => [{ html: el.innerHTML }],
+    extractBlocksFromSiteContent: extract,
     flushInlineEdit() {}, scrubTransientMarksAfterUndo() {},
     toast: (text, type) => { if (type === 'warning') warnings.push(text) },
     companyDirtyRef: { current: false }, coverUrl: '', sourceName: '', categoryKey: '',
@@ -143,7 +167,7 @@ function editor(html, fixes) {
     const { content_html, proofread_applied } = buildDraftPayload()
     return [content_html, proofread_applied, checkState.fixes.map(f => f.done)]
   }
-  return { root, warnings, snapshot, draw, edit, transfer }
+  return { root, warnings, snapshot, draw, edit, transfer, contentRef: deps.contentRef, provide: () => provider() }
 }
 
 test('批量修正上下标后仅撤首项，保留重复内容、第二项和后来追加的正文', () => {
@@ -226,7 +250,7 @@ test('重绘前删段和校对，草稿与转稿同步读取完成表和撤销�
   assert.ok(undoInlineEdit())
   assert.ok(undoInlineEdit())
   checkActions.fix(1)
-  assert.deepEqual(e.transfer(), [false, html, 1])
+  assert.deepEqual(e.transfer(), [true, html, 1])
   assert.deepEqual(e.snapshot(), ['<p>旧段</p>甲B', 1, [false, true]])
 })
 
@@ -273,5 +297,139 @@ test('手编仅挤出校对记录，撤销手编后仍用原始块与校对列�
   for (let i = 0; i < 30; i++) e.draw().checkActions.fix(i)
   e.edit(e.root.innerHTML + '续写', 'text')
   assert.ok(e.draw().undoInlineEdit())
-  assert.deepEqual(e.transfer(), [false, html, 30])
+  assert.deepEqual(e.transfer(), [true, html, 30])
+})
+
+function assertCurrentBlocks(e, html, applied) {
+  const ext = e.provide()
+  // 切号控制器只优先选取标记了正文变化的外部源。
+  const handoff = ext?.hasBodyEdited && ext.buildInput()
+  assert.ok(handoff)
+  assert.deepEqual(handoff.input.payload.blocks, [{ html }])
+  assert.deepEqual(handoff.rawUrlBlocks, [{ html }])
+  assert.equal(handoff.input.textFixes, undefined)
+  const draft = e.draw().buildDraftPayload()
+  assert.deepEqual([draft.content_html, draft.proofread_applied, draft.blocks_removed], [html, applied, 0])
+}
+
+test('第 31 步手改挤出校对再撤销，两种修正顺序都要保留实际删字位置', () => {
+  const extra = Array.from({ length: 28 }, (_, i) => ({ wrong: String.fromCharCode(0x4e30 + i), correct: 'x' }))
+  const html = '<p>甲|乙</p><p>' + extra.map(f => f.wrong).join('') + '</p>'
+  for (const [order, text] of [[[0, 1], '|乙'], [[1, 0], '乙|']]) {
+    const e = editor(html, [{ wrong: '甲', correct: '乙' }, { wrong: '乙', correct: '' }, ...extra])
+    const { checkActions, undoInlineEdit } = e.draw()
+    for (const i of [...order, ...extra.map((_, j) => j + 2)]) checkActions.fix(i)
+    const expected = '<p>' + text + '</p><p>' + 'x'.repeat(28) + '</p>'
+    e.edit(expected + '续写', 'text')
+    assert.equal(e.draw().undoStack.length, 30)
+    assert.ok(undoInlineEdit())
+    assertCurrentBlocks(e, expected, 30)
+    for (let i = 0; i < 29; i++) assert.ok(undoInlineEdit())
+    assert.equal(undoInlineEdit(), false)
+    assert.equal(e.draw().buildDraftPayload().proofread_applied, 1)
+    assert.equal(e.draw().hasBodyEdited, true)
+    assert.equal(e.provide().hasBodyEdited, true)
+  }
+})
+
+for (const [text, first, wrong, left, right] of [
+  ['删甲删', { wrong: '删', correct: '' }, '删', '删甲', '甲删'],
+  ['太早|太晚', { wrong: '太早', correct: '早' }, '太', '太早|晚', '早|太晚'],
+]) {
+  test('单撤首项与只改第二项应分别交接正确的中文删除位置 ' + text, () => {
+    for (const undoFirst of [true, false]) {
+      const e = editor('<p>' + text + '</p>', [first, { wrong, correct: '' }])
+      const { checkActions } = e.draw()
+      if (undoFirst) {
+        checkActions.fixAll()
+        checkActions.undo(0)
+      } else checkActions.fix(1)
+      assertCurrentBlocks(e, '<p>' + (undoFirst ? left : right) + '</p>', 1)
+      assert.deepEqual(e.draw().checkState.fixes.map(f => f.done), [false, true])
+    }
+  })
+}
+
+test('无歧义时优先交接原块和已命中规则，保留媒体信息且不改动正文节点', () => {
+  const html = '<p>饮用水和浓度</p><img alt="饮用水"><video></video>'
+  const fixes = [
+    { wrong: '饮用水', correct: 'H₂O', evidence: '水' },
+    { wrong: '不存在', correct: '未命中', evidence: '' },
+    { wrong: '浓度', correct: '10⁷', evidence: '浓度' },
+  ]
+  const blocks = [{ type: 'paragraph', text: '饮用水和浓度' }, { type: 'image', id: 'a' }, { type: 'video', id: 'b' }]
+  const e = editor(html, fixes, blocks)
+  const { checkActions, undoInlineEdit } = e.draw()
+  assert.equal(e.provide().hasBodyEdited, false)
+  checkActions.fix(2)
+  checkActions.fixAll()
+  const paragraph = e.root.firstChild
+  const ext = e.provide()
+  assert.ok(ext.hasBodyEdited)
+  const { input, rawUrlBlocks } = ext.buildInput()
+  assert.deepEqual(input.payload.blocks, blocks)
+  assert.deepEqual(rawUrlBlocks, blocks)
+  assert.deepEqual(input.textFixes, [fixes[0], fixes[2]])
+  assert.equal(e.root.firstChild, paragraph)
+  assert.equal(e.root.innerHTML, '<p>H<sub>2</sub>O和10<sup>7</sup></p><img alt="饮用水"><video></video>')
+  assert.ok(undoInlineEdit())
+  assert.deepEqual(ext.buildInput().input.textFixes, [fixes[2]])
+  assert.ok(undoInlineEdit())
+  assert.equal(e.provide().hasBodyEdited, false)
+  assert.equal(ext.buildInput().input.textFixes, undefined)
+})
+
+test('位置有歧义时保留当前段落与媒体，提取不到块时不退回原稿', () => {
+  const html = '<p>太早</p><video></video><p>太晚</p>'
+  const fixes = [{ wrong: '太早', correct: '早' }, { wrong: '太', correct: '' }]
+  const e = editor(html, fixes)
+  const { checkActions } = e.draw()
+  checkActions.fixAll()
+  checkActions.undo(0)
+  assertCurrentBlocks(e, '<p>太早</p><video></video><p>晚</p>', 1)
+  const empty = editor(html, fixes, [{ html }], () => [])
+  empty.draw().checkActions.fix(1)
+  assert.equal(empty.provide().buildInput(), null)
+})
+
+test('中文重叠命中、原稿无法重放或当前内容另有变化时不猜位置', () => {
+  const repeated = editor('哈哈哈', [{ wrong: '哈哈', correct: '好' }])
+  repeated.draw().checkActions.fix(0)
+  assertCurrentBlocks(repeated, '好哈', 1)
+  const missing = editor('甲', pair, [])
+  missing.draw().checkActions.fix(0)
+  assertCurrentBlocks(missing, 'A', 1)
+  const changed = editor('<p>甲</p><p>乙</p>', pair)
+  changed.draw().checkActions.fix(0)
+  changed.root.appendChild(document.createTextNode('续写'))
+  assertCurrentBlocks(changed, '<p>A</p><p>乙</p>续写', 1)
+})
+
+test('删除让相邻中文拼出另一个候选时保留实际命中，不跨节点猜位置', () => {
+  const e = editor('太过早|太早', [{ wrong: '过', correct: '' }, { wrong: '太早', correct: '早' }])
+  e.draw().checkActions.fixAll()
+  assertCurrentBlocks(e, '太早|早', 2)
+})
+
+test('撤完唯一校对后取消编辑标记，全局撤销该动作后恢复完成状态', () => {
+  const e = editor('甲乙', pair)
+  const { checkActions, undoInlineEdit } = e.draw()
+  checkActions.fix(0)
+  checkActions.undo(0)
+  assert.equal(e.provide().hasBodyEdited, false)
+  assert.equal(e.draw().hasBodyEdited, false)
+  assert.ok(undoInlineEdit())
+  assert.equal(e.provide().hasBodyEdited, true)
+  assert.equal(e.draw().hasBodyEdited, true)
+  assert.deepEqual(e.transfer(), [true, '甲乙', 1])
+})
+
+test('建议已换或正文已卸载时不发送错误的校对列表', () => {
+  const fixes = [{ wrong: '甲', correct: 'A' }]
+  const e = editor('甲', fixes)
+  e.draw().checkActions.fix(0)
+  fixes[0] = { wrong: '甲', correct: 'B' }
+  assertCurrentBlocks(e, 'A', 1)
+  e.contentRef.current = null
+  assert.equal(e.provide().buildInput(), null)
 })

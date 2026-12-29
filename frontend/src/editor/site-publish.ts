@@ -242,6 +242,7 @@ export interface ManualPublishedInfo {
 
 interface ReprintUndo {
   wrong: string
+  correct: string
   parent: WeakSet<Node>
   inserted: WeakMap<Node, Node>[]
 }
@@ -421,7 +422,7 @@ function scrollAndFlashText(contentEl: HTMLElement | null, titleEl: HTMLElement 
   }
 }
 
-function replaceTextInContent(contentEl: HTMLElement, wrong: string, correct: string): ReprintUndo | false {
+function replaceTextInContent(contentEl: Node, wrong: string, correct: string): ReprintUndo | false {
   if (!wrong) return false
   const walker = document.createTreeWalker(contentEl, NodeFilter.SHOW_TEXT)
   let node: Text | null
@@ -445,6 +446,7 @@ function replaceTextInContent(contentEl: HTMLElement, wrong: string, correct: st
       parent.replaceChild(frag, node)
       return {
         wrong,
+        correct,
         parent: new WeakSet<Node>([parent]),
         inserted: inserted.map(child => new WeakMap<Node, Node>([[child, child.cloneNode(true)]])),
       }
@@ -471,6 +473,50 @@ function undoTextInContent(root: HTMLElement, record: ReprintUndo): boolean {
   parent.replaceChild(document.createTextNode(record.wrong), matched[0])
   for (const child of matched.slice(1)) parent.removeChild(child)
   return true
+}
+
+// textFixes 没有位置。只在同文同改且覆盖全部命中、按交接顺序重放也完全一致时保留原块。
+function canReplayReprintFixes(
+  original: string | null,
+  current: HTMLElement | null,
+  fixes: ServerArticleCheck['fixes'],
+): boolean {
+  if (!fixes.length) return true
+  if (!original || !current) return false
+  const remaining = new Map<string, { correct: string; count: number }>()
+  for (const { wrong, correct } of fixes) {
+    if (!wrong) return false
+    const group = remaining.get(wrong)
+    if (group && group.correct !== correct) return false
+    remaining.set(wrong, { correct, count: (group?.count ?? 0) + 1 })
+  }
+
+  // 在惰性模板内检查文本节点，不把图片属性当正文，也不重新加载媒体。
+  const preview = document.createElement('template')
+  preview.innerHTML = original
+  const body = preview.content ?? preview
+  function countHits(wrong: string): number {
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT)
+    let count = 0
+    let node: Node | null
+    while ((node = walker.nextNode())) {
+      const text = node.nodeValue || ''
+      // 从下一位置继续，包含“哈哈哈”中两个重叠的“哈哈”。
+      for (let i = text.indexOf(wrong); i >= 0; i = text.indexOf(wrong, i + 1)) count++
+    }
+    return count
+  }
+  for (const [wrong, group] of remaining) {
+    if (countHits(wrong) !== group.count) return false
+  }
+  for (const { wrong, correct } of fixes) {
+    const group = remaining.get(wrong)!
+    if (countHits(wrong) !== group.count || !replaceTextInContent(body, wrong, correct)) return false
+    group.count--
+    // 序列化会合并相邻文本，上一处删除可能恰好拼出下一条原词。
+    body.normalize?.()
+  }
+  return preview.innerHTML === current.innerHTML
 }
 
 function readPublishJobParam(): number | null {
@@ -626,6 +672,7 @@ export function useSitePublish({
   const { undoStack, reprintFixesDone, blocksRemoved } = editHistory
   // DOM 会立即改变。同一轮渲染内的下一次操作也要读到配套的历史和完成表。
   const historyRef = useRef(editHistory)
+  const reprintSourceHtmlRef = useRef<string | null>(null)
   const commitHistory = useCallback((next: typeof editHistory) => {
     historyRef.current = next
     setEditHistory(next)
@@ -780,6 +827,7 @@ export function useSitePublish({
     const job = fetchedReprint
     lastReprintVersionKeyRef.current = `${job.job_id}:${job.review_version}`
     setReprint(job)
+    reprintSourceHtmlRef.current = job.content_html ?? null
     commitHistory({ undoStack: [], reprintFixesDone: {}, blocksRemoved: 0 })
     hasInlineDomEditRef.current = false
     localBodyEditedRef.current = false
@@ -1144,6 +1192,8 @@ export function useSitePublish({
   // 6. 轻编辑撤销栈
   const pushUndo = useCallback((html: string, kind: UndoSnapshot['kind'], nextFixes?: AppliedFixes) => {
     const prev = historyRef.current
+    // 首次编辑前的正文独立于 30 步历史，校对被挤出后仍可核对原稿。
+    if (publishJobId !== null) reprintSourceHtmlRef.current ??= html
     const step: UndoSnapshot = { html, kind }
     if (kind === 'proofread') step.fixesBefore = prev.reprintFixesDone
     const stack = [...prev.undoStack, step]
@@ -1156,7 +1206,7 @@ export function useSitePublish({
       reprintFixesDone: nextFixes ?? prev.reprintFixesDone,
       blocksRemoved: prev.blocksRemoved + (kind === 'delete' ? 1 : 0),
     })
-  }, [commitHistory])
+  }, [commitHistory, publishJobId])
 
   const recordInlineEdit = useCallback((prevHtml: string, kind: 'text' | 'delete') => {
     hasInlineDomEditRef.current = true
@@ -1180,14 +1230,15 @@ export function useSitePublish({
       evictedInlineEditRef.current ||
       nextStack.some(item => item.kind === 'text' || item.kind === 'delete')
     hasInlineDomEditRef.current = stillEdited
+    const nextFixes = last.fixesBefore ?? prev.reprintFixesDone
     commitHistory({
       undoStack: nextStack,
-      reprintFixesDone: last.fixesBefore ?? prev.reprintFixesDone,
+      reprintFixesDone: nextFixes,
       blocksRemoved: last.kind === 'delete' ? Math.max(0, prev.blocksRemoved - 1) : prev.blocksRemoved,
     })
+    setHasBodyEdited(stillEdited || Object.keys(nextFixes).length > 0)
     if (!stillEdited && !nextStack.length) {
       localBodyEditedRef.current = false
-      setHasBodyEdited(false)
       if (publishJobId === null) ctl?.site()?.setBodyEdited?.(false)
     }
     if (last.kind === 'delete') setMediaVersion(v => v + 1)
@@ -1320,6 +1371,7 @@ export function useSitePublish({
         const next = { ...done }
         delete next[index]
         pushUndo(prevHtml, 'proofread', next)
+        setHasBodyEdited(hasInlineDomEditRef.current || Object.keys(next).length > 0)
       },
       setNotesOpen: () => {},
     }
@@ -1630,7 +1682,8 @@ export function useSitePublish({
         hasInlineDomEditRef.current || historyRef.current.undoStack.some(item => item.kind === 'text' || item.kind === 'delete')
       return {
         isReprintMode,
-        hasBodyEdited: hasInlineEdit(),
+        // 已完成的校对也要让控制器优先选用外部稿件，是否能复用原块另行判断。
+        hasBodyEdited: hasInlineEdit() || (isReprintMode && Object.keys(historyRef.current.reprintFixesDone).length > 0),
         buildInput: () => {
           const contentEl = contentRef.current
           flushInlineEdit(contentEl)
@@ -1652,15 +1705,18 @@ export function useSitePublish({
                 }
               : { original: !isRepost, ...(isRepost && srcName ? { source: srcName } : {}) }
 
-            const canUseRawBlocks = !editedNow && Array.isArray(job.blocks) && job.blocks.length > 0
+            const done = historyRef.current.reprintFixesDone
+            const fixes = (job.article_check?.fixes || [])
+              .filter((f, idx) => done[idx]?.wrong === f.wrong && done[idx].correct === f.correct)
+              .map(({ wrong, correct, evidence }) => ({ wrong, correct, evidence }))
+            const canUseRawBlocks =
+              !editedNow && Array.isArray(job.blocks) && job.blocks.length > 0 &&
+              fixes.length === Object.keys(done).length &&
+              canReplayReprintFixes(job.content_html ?? reprintSourceHtmlRef.current, contentEl, fixes)
+            if (!canUseRawBlocks && !contentEl) return null
             const blocks = canUseRawBlocks ? job.blocks!.slice() : extractBlocksFromSiteContent(contentEl)
             if (!blocks.length) return null
-
-            const appliedFixes = canUseRawBlocks
-              ? (job.article_check?.fixes || [])
-                  .filter((_, idx) => !!historyRef.current.reprintFixesDone[idx])
-                  .map(f => ({ wrong: f.wrong, correct: f.correct, evidence: f.evidence }))
-              : []
+            const appliedFixes = canUseRawBlocks ? fixes : []
 
             const payload: Json = {
               title,
