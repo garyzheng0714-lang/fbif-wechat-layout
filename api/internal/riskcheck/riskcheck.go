@@ -278,11 +278,23 @@ func decodePublishRiskOutput(text string) (Assessment, error) {
 func HeadlineOrFallback(a Assessment) string {
 	confirmed, deferred := SplitItems(a.Items)
 	if len(confirmed) > 0 {
-		lead := strings.Join(strings.Fields(confirmed[0].Reason), " ")
-		if lead == "" {
-			lead = strings.Join(strings.Fields(confirmed[0].Evidence), " ")
+		item := confirmed[0]
+		prefix := ""
+		if a.Level == LevelBlock && item.Level == LevelWarning {
+			// 首条警告不能盖住整体阻断。阻断只在待核层时，仍用首条已证实问题的理由。
+			prefix = "判定为阻断级。"
+			for _, candidate := range confirmed[1:] {
+				if candidate.Level == LevelBlock {
+					item = candidate
+					break
+				}
+			}
 		}
-		return plaintext.TruncateRunes(CategoryLabel(confirmed[0].Category)+"："+lead, HeadlineMaxRunes)
+		lead := strings.Join(strings.Fields(item.Reason), " ")
+		if lead == "" {
+			lead = strings.Join(strings.Fields(item.Evidence), " ")
+		}
+		return plaintext.TruncateRunes(prefix+CategoryLabel(item.Category)+"："+lead, HeadlineMaxRunes)
 	}
 	if !LevelKnown(a.Level) || HasSystemFailure(a.Items) {
 		// 检查没跑成的任务被 fallback 降级成 warning，级别看着是「已知」的，
