@@ -245,14 +245,15 @@ export function isOwnAccountName(name) {
 
 // 转载声明《标题》该链到哪：有阅读原文就用阅读原文；自家号转发且没有原文时
 // 空着，绝不把提交的自家公众号转载页当成出处。
-export function pickSiteTipSourceUrl(data = {}, elems = []) {
+export function pickSiteTipSourceUrl(data = {}, elems = [], repost = false) {
   const original = String(data.original_source_url || '').trim();
   if (/^https?:\/\//i.test(original)) return original;
   const submitted = String(data.source || '').trim();
   if (!/^https?:\/\//i.test(submitted)) return '';
   const sourceName = String(data.source_name || '').trim();
   const declared = extractRepostSource(elems);
-  if (isOwnAccountName(sourceName) && declared && !isOwnAccountName(declared)) {
+  const submittedRepost = repost && submitted === data.submitted_source_url;
+  if (isOwnAccountName(sourceName) && (submittedRepost || (declared && !isOwnAccountName(declared)))) {
     return '';
   }
   return submitted;
@@ -1106,7 +1107,9 @@ export function applyFoodTalksBehaviorWithReview(elems, config, opts) {
     // 来源从【原始 elems】提取（切尾前），因为「来源：XX」行常紧邻被切的导流段。
     out.push(buildSiteFooterTipElem(opts.tipTitle || opts.title, {
       ...provenance,
-      sourceUrl: opts.sourceUrl || '',
+      sourceUrl: typeof opts.resolveTipSourceUrl === 'function'
+        ? opts.resolveTipSourceUrl(provenance.repost)
+        : opts.sourceUrl || '',
       behavior,
     }));
   }

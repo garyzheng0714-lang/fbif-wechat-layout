@@ -71,9 +71,10 @@ export function hasExplicitRepostDisclosure(blocks) {
 // /api/fetch-article 回的块和块外字段 → 交给 handleBlocks 的载荷；排版接口（render-service/layout.mjs）用同一个。
 // source_name 保留接口的字段名：渲染模板拿它当正文没写来源时的公众号名兜底；provenance 是后台的原创/转载判定
 // （和发布流程同一个函数），网站开头署名和文末声明照它写。
-export function fetchedArticlePayload({ title, blocks, source, source_name: sourceName, byline, provenance, cover_url: coverUrl, digest }) {
+export function fetchedArticlePayload({ title, blocks, source, source_name: sourceName, original_source_url: originalSourceUrl, byline, provenance, cover_url: coverUrl, digest }) {
   const payload = { title, blocks };
   if (typeof source === 'string' && source.trim() !== '') payload.source = source;
+  if (typeof originalSourceUrl === 'string' && originalSourceUrl.trim()) payload.original_source_url = originalSourceUrl.trim();
   const name = String(sourceName || '').trim();
   if (name) payload.source_name = name;
   const by = String(byline || '').trim();
@@ -144,7 +145,10 @@ export function createUrlImportHandler({
         try { onBlocks(blocks, { title, url }); } catch { /* 摘要等附加填充失败不阻断导入 */ }
         if (stale()) return false;
         onBusy(false);
-        handleBlocks(fetchedArticlePayload({ ...payload, source: url }), { isRepost, source: 'url-import' });
+        const article = fetchedArticlePayload({ ...payload, source: url });
+        // 其他入口也会用 source 传已解析的原文，单独标明此处提交的地址。
+        article.submitted_source_url = url;
+        handleBlocks(article, { isRepost, source: 'url-import' });
       } else if (content) {
         const file = new FileCtor([content], (title || 'article') + '.md', { type: 'text/markdown' });
         if (stale()) return false;
