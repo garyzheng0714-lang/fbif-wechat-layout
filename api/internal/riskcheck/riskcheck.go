@@ -273,13 +273,9 @@ func decodePublishRiskOutput(text string) (Assessment, error) {
 	return Assessment{}, err
 }
 
-// HeadlineOrFallback 卡片首屏那句话的唯一取值口径。模型没给 headline、
-// 旧任务没有该字段时，代码自己合成一句——首屏永远有话说，且绝不在有已证实问题时
-// 显示成「未发现」。
+// HeadlineOrFallback 优先展示已证实问题、检查异常或阻断提示。
+// 其余情况使用模型摘要，旧任务没有摘要时再给默认结论。
 func HeadlineOrFallback(a Assessment) string {
-	if h := strings.TrimSpace(a.Headline); h != "" {
-		return plaintext.TruncateRunes(h, HeadlineMaxRunes)
-	}
 	confirmed, deferred := SplitItems(a.Items)
 	if len(confirmed) > 0 {
 		lead := strings.Join(strings.Fields(confirmed[0].Reason), " ")
@@ -296,6 +292,9 @@ func HeadlineOrFallback(a Assessment) string {
 	if a.Level == LevelBlock {
 		// 阻断结论没有对应的已证实条目时，首屏也必须把阻断说出来。
 		return fmt.Sprintf("判定为阻断级，%d 条提示需人工处理后再决定。", len(deferred))
+	}
+	if h := strings.TrimSpace(a.Headline); h != "" {
+		return plaintext.TruncateRunes(h, HeadlineMaxRunes)
 	}
 	// 待核条数由折叠条标题承担，这里不再说第二遍——两行紧挨着复读同一个数字
 	// 是 2026-08-08 真机截图上最刺眼的地方。
