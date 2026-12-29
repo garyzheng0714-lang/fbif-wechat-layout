@@ -344,6 +344,10 @@ func contribNewsFingerprint(d foodtalks.NewsDetail) string {
 
 // checkUntouched 写之前读回来：还是上次写完的样子才往下写。
 func (p *contribPipeline) checkUntouched(ctx context.Context, site contribSiteAPI, j contribJob) error {
+	// 建稿已取得编号，但首次读回或记录基准没完成，无法判断后台是否有人改稿。
+	if j.NewsID != 0 && j.StagingIntentAt != "" && j.StagedVersion == 0 && j.StagedFingerprint == "" {
+		return fmt.Errorf("%w：新建草稿（%d）后未取得核对基准，请先核对后台再重跑", errContribNeedsPerson, j.NewsID)
+	}
 	d, err := site.GetNews(ctx, j.NewsID)
 	if err != nil {
 		return fmt.Errorf("读回%s %d：%w", p.line.label(), j.NewsID, err)
@@ -930,8 +934,8 @@ func restartContrib(j *contribJob) {
 	if stage == "" {
 		stage = contribStageReceived
 	}
-	if stage == contribStageStaging && j.NewsID == 0 {
-		j.StagingIntentAt = "" // 管理员确认过后台没有这篇
+	if stage == contribStageStaging && (j.NewsID == 0 || j.StagedVersion == 0) {
+		j.StagingIntentAt = "" // 管理员已核对现有草稿，或确认没有建成
 	}
 	if stage == contribStageStaging || stage == contribStagePublishing {
 		j.StagedFingerprint = "" // 管理员核对过后台，按现在的样子接着写
