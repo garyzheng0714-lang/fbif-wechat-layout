@@ -137,9 +137,11 @@ type ruleStoreDocumentV2 struct {
 	SchemaVersion int                       `json:"schema_version"`
 	Accounts      map[string]ruleAccount    `json:"accounts"`
 	Rules         map[string]ruleDefinition `json:"rules"`
-	ActiveID      string                    `json:"active_id,omitempty"`
-	Presets       []rulePreset              `json:"presets,omitempty"`
-	UpdatedAt     string                    `json:"updated_at"`
+	// 仅保留已删除规则的版本上限，同 ID 重建时不能复用旧编辑的版本号。
+	DeletedRuleVersions map[string]int `json:"deleted_rule_versions,omitempty"`
+	ActiveID            string         `json:"active_id,omitempty"`
+	Presets             []rulePreset   `json:"presets,omitempty"`
+	UpdatedAt           string         `json:"updated_at"`
 }
 
 const defaultDataDir = "data"
@@ -154,6 +156,7 @@ type rulePresetStore struct {
 
 func cloneRuleStoreDocument(doc ruleStoreDocumentV2) ruleStoreDocumentV2 {
 	doc.Accounts = maps.Clone(doc.Accounts)
+	doc.DeletedRuleVersions = maps.Clone(doc.DeletedRuleVersions)
 	if doc.Rules != nil {
 		rules := make(map[string]ruleDefinition, len(doc.Rules))
 		for id, r := range doc.Rules {
@@ -541,10 +544,12 @@ func (s *rulePresetStore) upsertWithExpectedRevision(p rulePreset, expectedRevis
 	p.Config = mergeRuleDefaults(p.BaselineID, p.Config)
 	p.Behavior = mergeRuleBehavior(p.BaselineID, p.Behavior)
 	p.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	nextVersion := 1
-	if rule.ID != "" {
-		nextVersion = latestRuleVersion(rule).Version + 1
+	// 不存在的规则仍用基准 0 创建，分配的版本号则跨删除保持递增。
+	nextVersion := max(currentRevision, doc.DeletedRuleVersions[p.ID]) + 1
+	if nextVersion <= 0 {
+		return legacyDocumentFromStore(doc), fmt.Errorf("规则 %q 的版本号已达上限", p.ID)
 	}
+	delete(doc.DeletedRuleVersions, p.ID)
 	rule.ID = p.ID
 	rule.Name = p.Name
 	rule.Description = p.Description
@@ -660,6 +665,10 @@ func (s *rulePresetStore) delete(id string) (rulePresetDocument, error) {
 	if _, ok := doc.Rules[id]; !ok {
 		return legacyDocumentFromStore(doc), fmt.Errorf("rule preset not found")
 	}
+	if doc.DeletedRuleVersions == nil {
+		doc.DeletedRuleVersions = make(map[string]int)
+	}
+	doc.DeletedRuleVersions[id] = latestRuleVersion(doc.Rules[id]).Version
 	delete(doc.Rules, id)
 	for accountID, account := range doc.Accounts {
 		if account.ActiveRuleID == id {
