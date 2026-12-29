@@ -320,7 +320,7 @@ function assertCurrentBlocks(e, html, applied) {
 test('第 31 步手改挤出校对再撤销，两种修正顺序都要保留实际删字位置', () => {
   const extra = Array.from({ length: 28 }, (_, i) => ({ wrong: String.fromCharCode(0x4e30 + i), correct: 'x' }))
   const html = '<p>甲|乙</p><p>' + extra.map(f => f.wrong).join('') + '</p>'
-  for (const [order, text] of [[[0, 1], '|乙'], [[1, 0], '乙|']]) {
+  for (const [order, text] of [[[0, 1], '乙|'], [[1, 0], '乙|']]) {
     const e = editor(html, [{ wrong: '甲', correct: '乙' }, { wrong: '乙', correct: '' }, ...extra])
     const { checkActions, undoInlineEdit } = e.draw()
     for (const i of [...order, ...extra.map((_, j) => j + 2)]) checkActions.fix(i)
@@ -566,4 +566,51 @@ test('单撤时发现的续写在下一次校对与全局撤销后仍须交接',
   e.draw().checkActions.fix(1)
   assert.ok(e.draw().undoInlineEdit())
   assertCurrentBlocks(e, '<p>甲乙</p>续写', 0)
+})
+
+for (const action of ['fixAll', 'fix']) {
+  test('原句证据被前两次校对移到另一段，仍只改原段 ' + action, () => {
+    const html = '<p>2023年产量为10吨。</p><p>2022年产量为10吨。</p>'
+    const rows = [
+      { wrong: '2023', correct: '2024', evidence: '2023年产量' },
+      { wrong: '2022', correct: '2023', evidence: '2022年产量' },
+      { wrong: '10吨', correct: '12吨', evidence: '2023年产量为10吨' },
+    ]
+    const e = editor(html, rows)
+    if (action === 'fixAll') e.draw().checkActions.fixAll()
+    else rows.forEach((_, i) => e.draw().checkActions.fix(i))
+    const expected = '<p>2024年产量为12吨。</p><p>2023年产量为10吨。</p>'
+    assert.deepEqual(e.snapshot(), [expected, 3, [true, true, true]])
+    assertCurrentBlocks(e, expected, 3)
+    e.draw().checkActions.undo(1)
+    assert.equal(e.root.innerHTML, '<p>2024年产量为12吨。</p><p>2022年产量为10吨。</p>')
+  })
+}
+
+test('前项新拼成的词不抢走原文唯一的候选', () => {
+  const e = editor('<p>原料价格偏低</p><p>产品售价偏低</p>', [
+    { wrong: '原料价格', correct: '原料售价', evidence: '原料价格偏低' },
+    { wrong: '售价偏低', correct: '售价较低' },
+  ])
+  e.draw().checkActions.fixAll()
+  assert.deepEqual(e.snapshot(), ['<p>原料售价偏低</p><p>产品售价较低</p>', 2, [true, true]])
+})
+
+for (const kind of ['text', 'delete']) {
+  test('单撤保留的未登记续写在手编全撤后也转稿 ' + kind, () => {
+    const e = editor('<p>甲乙</p>', pair)
+    e.draw().checkActions.fix(0)
+    e.root.appendChild(document.createTextNode('续写'))
+    e.draw().checkActions.undo(0)
+    e.edit(kind === 'delete' ? '续写' : '<p>改乙</p>续写', kind)
+    assert.ok(e.draw().undoInlineEdit())
+    assertCurrentBlocks(e, '<p>甲乙</p>续写', 0)
+  })
+}
+
+test('原始行和预览差一个空格也不能在原始行盲目重放校对', () => {
+  const rows = [{ wrong: '100', correct: '1000' }, { wrong: 'g', correct: '克' }]
+  const e = editor('<p>100 g</p>', rows, [{ html: '<p>100g</p>' }])
+  e.draw().checkActions.fixAll()
+  assertCurrentBlocks(e, '<p>1000 克</p>', 2)
 })

@@ -464,48 +464,72 @@ function replaceTextInContent(
   }
 }
 
-// 只连接同级的连续文本，不跨标签或另一处删除留下的空节点。
+// 在原句中定位。已完成校对只提供上下文，刚生成的文字不能成为下一条建议的证据。
 function locateReprintEdit(root: Node, wrong: string, correct: string, evidence: string, done: AppliedFixes) {
-  const runs: { nodes: Text[]; text: string }[] = []
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-  let node: Text | null
-  while ((node = walker.nextNode() as Text | null)) {
-    if (!node.nodeValue) continue
-    const last = runs.at(-1)
-    if (last && last.nodes.at(-1)?.nextSibling === node) {
-      last.nodes.push(node)
-      last.text += node.nodeValue
-    } else runs.push({ nodes: [node], text: node.nodeValue })
+  type Span = { node: Node; start: number; end: number; locked: boolean }
+  type Run = { text: string; spans: Span[] }
+  const runs: Run[] = []
+  const pending = new Set(Object.values(done))
+  function visit(parent: Node): boolean {
+    let run: Run | undefined
+    for (let node = parent.firstChild; node; node = node.nextSibling) {
+      const first = node
+      const edit = Array.from(pending).find(item => item.inserted[0].has(first))
+      if (edit) {
+        if (!edit.parent.has(parent)) return false
+        pending.delete(edit)
+        for (let i = 0; i < edit.inserted.length; i++) {
+          if (i > 0) node = node.nextSibling
+          const original = node && edit.inserted[i].get(node)
+          if (!node || !original || !node.isEqualNode(original)) return false
+        }
+      } else if (node.nodeValue === null || node.nodeType === 8) {
+        run = undefined
+        if (!visit(node)) return false
+        continue
+      }
+      if (!run) {
+        run = { text: '', spans: [] }
+        runs.push(run)
+      }
+      const start = run.text.length
+      run.text += edit ? edit.restore : node.nodeValue || ''
+      run.spans.push({ node, start, end: run.text.length, locked: !!edit })
+    }
+    return true
   }
-
-  // 先锁定证据中的位置。原句已变化时，只能回退到唯一的候选。
+  // 全局撤销或手编可能重建节点。丢失定位依据时不猜测同文的位置。
+  if (!visit(root) || pending.size) return null
   const offset = evidence.indexOf(wrong)
-  const matches = (needle: string) => runs.flatMap(run => {
-    const start = run.text.indexOf(needle)
-    return start < 0 ? [] : [{ run, start }]
-  })
-  const contexts = offset >= 0 ? matches(evidence) : []
-  const hits = contexts.length ? contexts : matches(wrong)
-  const hit = hits[0]
+  const needle = offset >= 0 ? evidence : wrong
+  if (offset >= 0 && evidence.indexOf(wrong, offset + 1) !== -1) return null
+  let hit: { run: Run; start: number } | undefined
+  for (const run of runs) {
+    for (let i = run.text.indexOf(needle); i >= 0; i = run.text.indexOf(needle, i + 1)) {
+      const start = i + Math.max(0, offset)
+      if (evidence && hit) return null
+      if (!evidence && run.spans.some(part => part.locked && part.start <= start && part.end >= start + wrong.length)) continue
+      hit = { run, start }
+      if (!evidence) break
+    }
+    if (hit && !evidence) break
+  }
   if (!hit) return null
-  if (evidence && (hits.length !== 1 || hit.run.text.includes(contexts.length ? evidence : wrong, hit.start + 1))) return null
 
-  // 校对可能只保留前一改动的词尾。只动一个节点，不能破坏别处的撤销锚点。
-  const start = hit.start + (contexts.length ? offset : 0)
+  // 长词可能沿用前一改动保留的词尾。只允许改动一个未被占用的文本节点。
+  const { run, start } = hit
   const end = start + wrong.length
-  let pos = 0
-  for (const part of hit.run.nodes) {
-    const base = pos
-    pos += (part.nodeValue || '').length
-    if (pos <= start || base >= end) continue
-    const from = Math.max(0, base - start)
-    const to = Math.min(wrong.length, pos - start)
+  for (const part of run.spans) {
+    if (part.locked || part.end <= start || part.start >= end) continue
+    const from = Math.max(0, part.start - start)
+    const to = Math.min(wrong.length, part.end - start)
     const left = wrong.slice(0, from)
     const right = wrong.slice(to)
     if (left.length + right.length > correct.length || !correct.startsWith(left) || !correct.endsWith(right)) continue
-    if ((from || right) && Object.values(done).some(record => record.inserted.some(anchor => anchor.has(part)))) continue
+    if (left && !part.node.previousSibling?.nodeValue?.endsWith(left)) continue
+    if (right && !part.node.nextSibling?.nodeValue?.startsWith(right)) continue
     return {
-      node: part, index: Math.max(0, start - base),
+      node: part.node, index: Math.max(0, start - part.start),
       restore: wrong.slice(from, to), replacement: correct.slice(from, correct.length - right.length),
     }
   }
@@ -551,9 +575,13 @@ function canReplayReprintFixes(
   current: HTMLElement | null,
   fixes: ServerArticleCheck['fixes'],
   replay: EditorController['fixHtmlLines'],
+  blocks: Json[],
 ): boolean {
   if (!fixes.length) return true
   if (!original || !current) return false
+  // 原块和预览可能有不同的空白与偏移，无法逐字核对时交接当前正文。
+  if (blocks.some(block => typeof block?.html === 'string') &&
+    (blocks.length !== 1 || blocks[0].html !== original)) return false
   const preview = document.createElement('template')
   preview.innerHTML = original
   const body = preview.content ?? preview
@@ -1265,10 +1293,9 @@ export function useSitePublish({
     const prev = historyRef.current
     // 首次编辑前的正文独立于 30 步历史，校对被挤出后仍可核对原稿。
     if (publishJobId !== null) reprintSourceHtmlRef.current ??= html
-    const step: UndoSnapshot = { html, kind }
+    const step: UndoSnapshot = { html, kind, inlineBefore: hasInlineDomEditRef.current }
     if (kind === 'proofread') {
       step.fixesBefore = prev.reprintFixesDone
-      step.inlineBefore = hasInlineDomEditRef.current
     }
     const stack = [...prev.undoStack, step]
     if (stack.length > 30) {
@@ -1283,9 +1310,9 @@ export function useSitePublish({
   }, [commitHistory, publishJobId])
 
   const recordInlineEdit = useCallback((prevHtml: string, kind: 'text' | 'delete') => {
+    pushUndo(prevHtml, kind)
     hasInlineDomEditRef.current = true
     localBodyEditedRef.current = true
-    pushUndo(prevHtml, kind)
     if (kind === 'delete') setMediaVersion(v => v + 1)
     setHasBodyEdited(true)
     if (publishJobId === null) ctl?.site()?.setBodyEdited?.(true)
@@ -1790,7 +1817,7 @@ export function useSitePublish({
             const canUseRawBlocks =
               !editedNow && Array.isArray(job.blocks) && job.blocks.length > 0 &&
               fixes.length === Object.keys(done).length &&
-              canReplayReprintFixes(job.content_html ?? reprintSourceHtmlRef.current, contentEl, fixes, ctl.fixHtmlLines)
+              canReplayReprintFixes(job.content_html ?? reprintSourceHtmlRef.current, contentEl, fixes, ctl.fixHtmlLines, job.blocks)
             if (!canUseRawBlocks && !contentEl) return null
             const blocks = canUseRawBlocks ? job.blocks!.slice() : extractBlocksFromSiteContent(contentEl)
             if (!blocks.length) return null
