@@ -19,6 +19,7 @@ class Part {
     this.childNodes = []
     this.parentNode = null
   }
+  get nodeName() { return this.tag.startsWith('#') ? this.tag : this.tag.split(' ')[0].toUpperCase() }
   get firstChild() { return this.childNodes[0] ?? null }
   get previousSibling() {
     const all = this.parentNode?.childNodes ?? []
@@ -120,7 +121,11 @@ const core = between(source, 'const SUPERSCRIPT_MAP', 'const REJECT_NOTE_MAX_RUN
   between(source, '  const reprintCheckState:', '  const hasBlockRisk =') +
   between(source, '  const buildDraftPayload =', '  // 9. ') +
   between(source, '  const transferRef =', '  // 13. ')
-const hooks = stripTypeScriptTypes(core) +
+// 在宿主加载转载正文的位置建立初始绑定。旧实现没有该步骤。
+const initialize = source.includes('reprintOriginsRef.current = bindReprintSource(contentRef.current)')
+  ? '\nif (!reprintOriginsRef.current) reprintOriginsRef.current = bindReprintSource(contentRef.current)\n'
+  : ''
+const hooks = stripTypeScriptTypes(core + initialize) +
   '\nreturn { checkState, checkActions, undoInlineEdit, buildDraftPayload, undoStack, hasBodyEdited, onEdit: ' + editName + ' }'
 
 function editor(html, fixes, blocks = [{ html }], extract = el => [{ html: el.innerHTML }]) {
@@ -613,4 +618,106 @@ test('原始行和预览差一个空格也不能在原始行盲目重放校对',
   const e = editor('<p>100 g</p>', rows, [{ html: '<p>100g</p>' }])
   e.draw().checkActions.fixAll()
   assertCurrentBlocks(e, '<p>1000 克</p>', 2)
+})
+
+test('转稿前保留纯文本的空白、分段和上下标边界', () => {
+  const pair = [{ wrong: '100', correct: '1000' }, { wrong: 'g', correct: '克' }]
+  for (const [html, texts, fixes, expected] of [
+    ['<p>100 g</p>', ['100g'], pair, '<p>1000 克</p>'],
+    ['<p>100</p><p>g</p>', ['100g'], pair, '<p>1000</p><p>克</p>'],
+    ['<p>100g</p>', ['100', 'g'], [{ wrong: '100g', correct: '100克' }], '<p>100克</p>'],
+    ['<p>10<sup>2</sup>克</p>', ['10²克'], [{ wrong: '2', correct: '3' }], '<p>10<sup>3</sup>克</p>'],
+  ]) {
+    const e = editor(html, fixes, texts.map(text => ({ type: 'paragraph', text })))
+    e.draw().checkActions.fixAll()
+    assertCurrentBlocks(e, expected, fixes.length)
+  }
+})
+
+test('原始文本块同样需要逐字吻合，转载来源提示不应挤掉原图', () => {
+  const html = '<p>出处</p><p>100 g</p>'
+  const blocks = text => [{ k: 'txt', runs: [{ type: 'txt', text }] }, { k: 'img', dataW: '1000' }]
+  const fixes = [{ wrong: '100', correct: '1000' }, { wrong: 'g', correct: '克' }]
+  const bad = editor(html, fixes, blocks('100g'))
+  bad.draw().checkActions.fixAll()
+  assertCurrentBlocks(bad, '<p>出处</p><p>1000 克</p>', 2)
+  const good = editor(html, fixes, blocks('100 g'))
+  good.draw().checkActions.fixAll()
+  assert.deepEqual(good.provide().buildInput().input.payload.blocks, blocks('100 g'))
+})
+
+test('撤到历史下限后仍可改下一段，单撤原段不影响下一段', () => {
+  const html = '<p>甲厂</p><p>乙厂</p>'
+  const e = editor(html, [{ wrong: '甲', correct: '丙', evidence: '甲厂' }, { wrong: '乙', correct: '丁', evidence: '乙厂' }])
+  e.draw().checkActions.fix(0)
+  for (let i = 0; i < 30; i++) e.edit(e.root.innerHTML + '续', 'text')
+  for (let i = 0; i < 30; i++) assert.ok(e.draw().undoInlineEdit())
+  e.draw().checkActions.fix(1)
+  e.draw().checkActions.undo(0)
+  assert.deepEqual(e.snapshot(), ['<p>甲厂</p><p>丁厂</p>', 1, [false, true]])
+})
+
+for (const action of ['fix', 'fixAll']) {
+  test('两条同处加字的建议只修一次，正反顺序都保留 11 瓶 ' + action, () => {
+    const html = '<p>每箱装1瓶。</p>'
+    const evidence = '每箱装1瓶'
+    const rows = [{ wrong: '装1', correct: '装11', evidence }, { wrong: '1瓶', correct: '11瓶', evidence }]
+    for (const fixes of [rows, [...rows].reverse()]) {
+      const e = editor(html, fixes)
+      const { checkActions } = e.draw()
+      if (action === 'fix') {
+        checkActions.fix(0)
+        checkActions.fix(1)
+      } else checkActions.fixAll()
+      assert.deepEqual(e.snapshot(), ['<p>每箱装11瓶。</p>', 1, [true, false]])
+      checkActions.undo(0)
+      assert.deepEqual(e.snapshot(), [html, 0, [false, false]])
+    }
+  })
+
+  test('手改年份后，不能把甲厂的产量改给乙厂 ' + action, () => {
+    const html = '<p>甲厂2023年产量为10吨。</p><p>乙厂2022年产量为10吨。</p>'
+    const e = editor(html, [{ wrong: '10吨', correct: '12吨', evidence: '2023年产量为10吨' }])
+    const event = e.draw()
+    e.root.firstChild.firstChild.nodeValue = '甲厂2024年产量为10吨。'
+    e.root.firstChild.nextSibling.firstChild.nodeValue = '乙厂2023年产量为10吨。'
+    event.onEdit(html, 'text')
+    const changed = e.root.innerHTML
+    e.draw().checkActions[action](0)
+    assert.deepEqual(e.snapshot(), [changed, 0, [false]])
+    assert.ok(e.draw().undoInlineEdit())
+    e.draw().checkActions[action](0)
+    assert.deepEqual(e.snapshot(), [html.replace('10吨', '12吨'), 1, [true]])
+  })
+
+  test('根据整句和空白位置只修改甲款，单撤逐字还原 ' + action, () => {
+    const html = '<p>甲款100 g</p><p>乙款100g</p>'
+    const e = editor(html, [{ wrong: '100g', correct: '120g', evidence: '甲款100 g' }])
+    e.draw().checkActions[action](0)
+    assert.deepEqual(e.snapshot(), [html.replace('100 g', '120g'), 1, [true]])
+    e.draw().checkActions.undo(0)
+    assert.deepEqual(e.snapshot(), [html, 0, [false]])
+  })
+}
+
+test('最早一次校对被挤出后，全撤手编仍可逐项撤销校对', () => {
+  const html = '<p>原料每箱1瓶</p>'
+  const e = editor(html, [{ wrong: '1瓶', correct: '11瓶', evidence: '每箱1瓶' }])
+  e.draw().checkActions.fix(0)
+  for (let i = 0; i < 30; i++) e.edit(e.root.innerHTML + '续', 'text')
+  for (let i = 0; i < 30; i++) assert.ok(e.draw().undoInlineEdit())
+  assert.deepEqual(e.snapshot(), [html.replace('1瓶', '11瓶'), 1, [true]])
+  e.draw().checkActions.undo(0)
+  assert.deepEqual(e.snapshot(), [html, 0, [false]])
+})
+
+test('首次校对前未登记的续写也要转交，撤销不丢失它', () => {
+  const html = '<p>甲乙</p>'
+  const e = editor(html, [{ wrong: '甲', correct: 'A', evidence: '甲乙' }])
+  const event = e.draw()
+  e.root.appendChild(document.createTextNode('续写'))
+  assert.deepEqual(e.transfer(), [true, html + '续写', 0])
+  event.checkActions.fix(0)
+  event.checkActions.undo(0)
+  assert.deepEqual(e.transfer(), [true, html + '续写', 0])
 })
