@@ -847,10 +847,22 @@ func storeContribImage(ctx context.Context, name, mime string, data []byte) (str
 }
 
 // restartContrib 人点重跑（管理员确认过后台的情况再点）：回到没成的那一步。建草稿结果不确定的，确认后台没有才重跑。
+// 公开前查出草稿基准不能用的，退回写草稿重新送审，别让任务一直停在「发布中」。
 func restartContrib(j *contribJob) {
 	stage := j.FailedStage
 	if stage == "" {
 		stage = contribStageReceived
+	}
+	// 旧草稿的基准未记录读回的编号，不能靠它重新放行。已登记公开意图时只读回确认。
+	unverified := !strings.HasPrefix(j.StagedFingerprint, contribNewsDraftPrefix(j.NewsID))
+	if stage == contribStagePublishing && !j.flash() && j.PublishIntent == "" && (unverified || j.checkDraftBaseline() != nil) {
+		// stepPublish 开头就要这份基准，留在公开那步怎么重跑都过不去。退回写草稿，按投稿原稿重写，旧审批作废、再审一次。
+		stage = contribStageStaging
+		if j.HTML == "" {
+			stage = contribStageReceived // 排好的正文没留下，先重新排，写草稿前还要再核对一次
+		}
+		j.StagedFingerprint = ""
+		j.CardBatch++
 	}
 	if stage == contribStageStaging {
 		if j.NewsID > 0 {
@@ -863,9 +875,7 @@ func restartContrib(j *contribJob) {
 		j.PreviousDraft = nil
 		j.StagingIntentAt, j.DraftWriteID = "", ""
 	}
-	// 旧草稿的基准未记录读回的编号，不能靠它重新放行。已登记公开意图时只读回确认。
-	unverified := j.PublishIntent == "" && !strings.HasPrefix(j.StagedFingerprint, contribNewsDraftPrefix(j.NewsID))
-	if stage == contribStageStaging || (stage == contribStagePublishing && (j.flash() || unverified)) {
+	if stage == contribStageStaging || (stage == contribStagePublishing && j.flash()) {
 		j.StagedFingerprint = "" // 管理员核对过后台，按现在的样子接着写
 	}
 	if stage == contribStagePublishing && j.flash() && j.FlashID == 0 {

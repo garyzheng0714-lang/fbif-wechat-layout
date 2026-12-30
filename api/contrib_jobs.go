@@ -482,7 +482,7 @@ func (j contribJob) checkDraftBaseline() error {
 		// 换版只认收稿时留下的旧版依据，绝不拿新版正文推断上版写过什么。
 		return nil
 	}
-	return fmt.Errorf("%w：草稿（%d）的基准与原投稿不符，或缺少对应版本的原稿。已停止写入，请人工核对后台草稿", errContribNeedsPerson, j.NewsID)
+	return fmt.Errorf("%w：草稿（%d）的基准与原投稿不符，或缺少对应版本的原稿。已停止写入，请人工核对后台草稿。确认不留后台改动再重跑，会按投稿原稿重写并重新送审", errContribNeedsPerson, j.NewsID)
 }
 
 // 即使后台又改回了上一版，未确认的更新也不能自动重写。

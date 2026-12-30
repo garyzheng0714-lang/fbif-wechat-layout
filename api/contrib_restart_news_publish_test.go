@@ -16,6 +16,7 @@ func TestRestartContribNewsPublishKeepsDraftAndIntent(t *testing.T) {
 	j.Stage, j.FailedStage = contribStageFailed, contribStagePublishing
 	j.NewsID, j.Version, j.StagedVersion = 73, 2, 2
 	j.StagedFingerprint = fingerprint
+	j.Content.Title, j.HTML = draft.Title, draft.Content
 	if j.flash() {
 		t.Fatal("测试需要资讯投稿")
 	}

@@ -137,3 +137,76 @@ func TestContribHistoricalDraft(t *testing.T) {
 		}
 	}
 }
+
+// 通过以后才查出核对依据对不上的旧任务，管理员核对过后台再重跑要有出路：按原稿重写草稿、重新送审。
+// 不能一直停在「发布中」，也不能拿旧的通过直接公开。
+func TestContribHistoricalApprovalCanBeReviewedAgain(t *testing.T) {
+	for _, format := range []string{"hex", "nd1"} {
+		for _, edit := range []string{"title", "body", "missing"} {
+			for _, decision := range []string{"approve", "return"} {
+				t.Run(format+"/"+edit+"/"+decision, func(t *testing.T) {
+					env := newContribTestEnv(t)
+					p := env.p
+					p.Stop()
+					p.cards = nil
+					old := historicalDraftFile(t, env, format, "resume", edit)
+					get := func() contribJob {
+						t.Helper()
+						j, err := p.store.byID(old.ID)
+						if err != nil {
+							t.Fatal(err)
+						}
+						return j
+					}
+					p.Advance(old.ID)
+					// 连排好的正文都没留下的，第一次重跑只重新排版，还要再核对一次才写草稿。
+					reviews := 0
+					for ; get().Stage == contribStageFailed && reviews < 3; reviews++ {
+						if n := len(env.site.snapshot()); n != 1 {
+							t.Fatalf("第 %d 次核对前不该写站，已写 %d 次", reviews+1, n)
+						}
+						if _, err := p.store.Update(old.ID, p.restartJob); err != nil {
+							t.Fatal(err)
+						}
+						p.Advance(old.ID)
+					}
+					got, writes := get(), env.site.snapshot()
+					if got.Stage != contribStageAwaitingReview || len(writes) != 2 {
+						t.Fatalf("核对重跑 %d 次后应重新送审，阶段 %s，写站 %d 次，错误 %s", reviews, got.Stage, len(writes), got.Error)
+					}
+					if edit != "missing" && reviews != 1 {
+						t.Fatalf("原稿还在的核对一次就够，实际 %d 次", reviews)
+					}
+					want, err := p.buildNews(got, foodtalks.PublishStatusDraft, contribReviewURLs(got))
+					if err != nil || want.Content == "" {
+						t.Fatalf("没有排好的原稿，错误 %v", err)
+					}
+					if w := writes[1]; w.ID != old.NewsID || w.PublishStatus != foodtalks.PublishStatusDraft || w.Title != "投稿原题" || w.Content != want.Content {
+						t.Fatalf("应把同一篇草稿写回投稿原稿，编号 %d，状态 %d，标题 %q，正文 %q", w.ID, w.PublishStatus, w.Title, w.Content)
+					}
+					if _, err := p.approveWithName(old.ID, old.Version, old.CardBatch, "editor", ""); err == nil {
+						t.Fatal("旧的通过不能沿用")
+					}
+					if decision == "return" {
+						if _, err := p.returnForRevisionWithName(old.ID, got.Version, got.CardBatch, "请修改", "editor", ""); err != nil {
+							t.Fatal(err)
+						}
+						if _, changed, err := p.store.submit(env.sub(t, 2, "投稿第二版")); err != nil || !changed {
+							t.Fatalf("退回后应能交新版，错误 %v", err)
+						}
+						return
+					}
+					if _, err := p.approveWithName(old.ID, got.Version, got.CardBatch, "editor", ""); err != nil {
+						t.Fatal(err)
+					}
+					p.Advance(old.ID)
+					got, writes = get(), env.site.snapshot()
+					if got.Stage != contribStagePublished || len(writes) != 3 || writes[2].ID != old.NewsID ||
+						writes[2].PublishStatus != foodtalks.PublishStatusPublished || writes[2].Title != "投稿原题" {
+						t.Fatalf("重新通过后应只公开一次，阶段 %s，写站 %d 次，错误 %s", got.Stage, len(writes), got.Error)
+					}
+				})
+			}
+		}
+	}
+}
