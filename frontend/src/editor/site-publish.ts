@@ -1156,33 +1156,45 @@ function literalReprintMatch(source: ReprintSource, { runs, slotCounts }: Return
   return null
 }
 
-// 先前接受的建议也可能只占一笔价格的前半段。按原稿重放这些建议，
-// 不能把用户刚从 150 删成的 15 当成仍由校对项独占的数字。
+// 删除分隔符也能组成一笔金额。按原稿重放当前行所有校对，再对齐原有和新增的
+// 每一位数字。例如 15，0 校对为 150 后手删 0，剩下的 15 也已经是手填价。
 function markEditedReprintPrices(
   source: ReprintSource, accepted: { edit: ReprintUndo; start: number; value: string }[],
-  before: ReturnType<typeof reprintAmounts>, manual: Set<number>,
+  originalDigits: Map<number, number>, before: ReturnType<typeof reprintAmounts>, manual: Set<number>,
 ) {
-  if (!accepted.some(item => /[0-9０-９]/.test(item.value))) return
+  if (!accepted.length) return
   const ordered = accepted.map(({ edit, start, value }) => ({
     at: source.origins[edit.run].offset + edit.at, length: edit.restore.length, start, value,
   })).sort((a, b) => a.at - b.at)
   let cursor = source.visible.lastIndexOf('\n', ordered[0].at) + 1
   let expected = ''
   const digits: [number, number][] = []
+  function appendOriginal(end: number) {
+    const part = source.visible.slice(cursor, end)
+    for (const digit of part.matchAll(/[0-9０-９]/g)) {
+      const actual = originalDigits.get(cursor + digit.index)
+      if (actual !== undefined) digits.push([actual, expected.length + digit.index])
+    }
+    expected += part
+  }
   for (const { at, length, start, value } of ordered) {
-    expected += source.visible.slice(cursor, at)
-    for (const digit of value.matchAll(/[0-9０-９]/g)) digits.push([start + digit.index, expected.length + digit.index])
+    appendOriginal(at)
+    for (const digit of value.matchAll(/[0-9０-９]/g)) {
+      const actual = start + digit.index
+      // 整页撤销可重建相同字面，但不能抹去这条校对曾被手写替换的记录。
+      if (source.lost.has(at)) manual.add(actual)
+      else digits.push([actual, expected.length + digit.index])
+    }
     expected += value
     cursor = at + length
   }
   const end = source.visible.indexOf('\n', cursor)
-  expected += source.visible.slice(cursor, end < 0 ? undefined : end)
+  appendOriginal(end < 0 ? source.visible.length : end)
   const amounts = reprintAmounts(expected)
   for (const [actual, planned] of digits) {
     if (!sameReprintAmount(before, actual, amounts, planned)) manual.add(actual)
   }
 }
-
 
 // 建议定位用未校对的原句，金额检查则必须用屏幕上的实际文字。
 // 例如先加“2”再删“为”，或相反，最后一步都可能把手改的 15 拼成 215。
@@ -1199,6 +1211,7 @@ function keepsReprintPrices(
   const logical = reprintAmounts(runs.slice(first, last + 1).map(item => item.text).join(''))
   let text = '', start = -1
   const manual = new Set<number>()
+  const originalDigits = new Map<number, number>()
   const accepted: { edit: ReprintUndo; start: number; value: string }[] = []
   for (let i = first; i <= last; i++) {
     const line = runs[i]
@@ -1229,14 +1242,14 @@ function keepsReprintPrices(
         if (!origin || part.changed || source.lost.has(origin.offset + at) ||
             !sameReprintAmount(source.amounts, origin.offset + at, logical, pos)) {
           manual.add(text.length + digit.index)
-        }
+        } else originalDigits.set(origin.offset + at, text.length + digit.index)
       }
       text += value
     }
   }
   if (start < 0) return false
   const before = reprintAmounts(text)
-  markEditedReprintPrices(source, accepted, before, manual)
+  markEditedReprintPrices(source, accepted, originalDigits, before, manual)
   if (!manual.size) return true
   const visible = Array.from(replacement, c => SUPERSCRIPT_MAP[c] ?? SUBSCRIPT_MAP[c] ?? c).join('')
   const next = text.slice(0, start) + visible + text.slice(start + length)

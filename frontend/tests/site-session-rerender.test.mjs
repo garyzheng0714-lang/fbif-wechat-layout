@@ -58,7 +58,7 @@ async function opened(text, reprint = false) {
     },
   })
   const raw = { blocks: [text], byline: '原作者' }
-  assert.equal(await app.handleBlocks(raw, { bodyOnly: true }), true, state.error)
+  if (text !== null) assert.equal(await app.handleBlocks(raw, { bodyOnly: true }), true, state.error)
   return {
     app, window, root, raw, inputs,
     set(text, original = false) {
@@ -119,4 +119,47 @@ test('重排未提交时再次改字，迟到的结果不能覆盖最新正文',
   resume()
   assert.equal(await rendering, true)
   assert.deepEqual([x.inputs.at(-1).payload.blocks, x.root.innerHTML], [['改二'], '<p>改二</p>'])
+})
+
+const variantOptions = { origin: 'reprint-variant-switch', rulesAlreadyReady: true }
+const variantInput = text => ({ kind: 'blocks', payload: { blocks: [text] }, bodyOnly: true, isRepost: true })
+
+for (const text of ['150元', '17元', '15元']) {
+  test('转载首次换版未完成时撤销或改字，保留屏幕上的' + text, async () => {
+    const x = await opened(null, true)
+    x.set('15元')
+    const resume = x.pause()
+    const rendering = x.app.importArticleInput(variantInput('15元'), variantOptions)
+    assert.equal(x.inputs.length, 1)
+    if (text !== '15元') x.set(text)
+    resume()
+    const committed = await rendering
+    assert.equal(x.root.innerHTML, '<p>' + text + '</p>')
+    assert.equal(committed, text === '15元')
+    // 首次换版失败后，回滚规则和下一次换版均不能再取旧价格。
+    if (!committed) {
+      assert.equal(x.app.getLastRenderInput(), null)
+      assert.equal((await x.app.rerenderWithStatus()).status, 'noop')
+      assert.equal(await x.app.importArticleInput(variantInput(text), variantOptions), true)
+    }
+    assert.equal(x.root.innerHTML, '<p>' + text + '</p>')
+    assert.deepEqual(x.app.getLastRenderInput().payload.blocks, [text])
+  })
+}
+
+test('首次换版中途又切换，旧渲染不能占用新文章的输入', async () => {
+  const x = await opened(null, true)
+  x.set('15元')
+  const resume = x.pause()
+  const first = x.app.importArticleInput(variantInput('15元'), variantOptions)
+  x.set('150元')
+  x.app.invalidatePendingWork()
+  const pending = x.app.getLastRenderInput()
+  const next = x.app.importArticleInput(variantInput('150元'), variantOptions)
+  resume()
+  assert.equal(await first, false)
+  assert.equal(await next, true)
+  assert.equal(pending, null)
+  assert.equal(x.root.innerHTML, '<p>150元</p>')
+  assert.deepEqual(x.app.getLastRenderInput().payload.blocks, ['150元'])
 })

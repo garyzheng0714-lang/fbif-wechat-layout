@@ -1262,7 +1262,10 @@ export function initApp(initialTemplate, host) {
       ...(Array.isArray(rawInput.textFixes) && rawInput.textFixes.length > 0 ? { textFixes: rawInput.textFixes } : {}),
       articleId: ++_articleSeq,
     };
-    _lastRenderInput = input;
+    // 转载首次换版之前，正文由编辑器持有。等新预览提交后再缓存输入，否则
+    // 换版失败回滚或中途再切账号，会把等待期间撤销、手改的正文换回旧值。
+    const reprintPreview = opts?.origin === 'reprint-variant-switch' ? contentArea.innerHTML : null;
+    if (reprintPreview === null) _lastRenderInput = input;
 
     const payloadObj = input.payload && typeof input.payload === 'object' ? input.payload : null;
     dispatchArticleEvent(EDITOR_EVENTS.inputStarted, {
@@ -1304,6 +1307,10 @@ export function initApp(initialTemplate, host) {
       if (inputCommit.stale()) return false;
       await refreshLocalPreviewImages(preparedImages);
       if (inputCommit.stale()) return false;
+
+      if (reprintPreview !== null && contentArea.innerHTML !== reprintPreview) {
+        throw new Error('换版期间正文已变化，已保留当前内容，请重新切换版式');
+      }
 
       const elapsed = ((performance.now() - t0) / 1000).toFixed(1);
       session.stats = formatRenderStats(result, elapsed);

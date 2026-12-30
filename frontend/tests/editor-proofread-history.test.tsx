@@ -2173,3 +2173,63 @@ for (const [word, digits, tail, gap] of [
     }
   }
 }
+
+// 校对仅删标点也会合成一笔新金额。保护其中任意手改，包括整撤旁段后字面相同的重输。
+for (const [original, first, edit, protect] of [
+  ['15，0元', fix('，', ''), '删位', true],
+  ['１５，０元', fix('，', ''), '删位', true],
+  ['15，0元', fix('，', ''), '保留', false],
+  ['15，元，另有0元', fix('，元，', '元，'), '删位', false],
+  ['为一元', fix('为一', '15'), '重输', true],
+  ['为一元', fix('为一', '15'), '保留', false],
+] as const) {
+  for (const viaPage of [false, true]) {
+    for (const action of ['fix', 'fixAll', 'undo'] as const) {
+      it('转载数值重放 ' + original + edit + action + viaPage, async () => {
+        const html = '<p>原价<strong>' + original + '</strong></p><p>旁段</p>'
+        const { body } = await open(html, [first, addDigit])
+        applyRest('fix', 0)
+        expect(publish.proofreadAppliedCount).toBe(1)
+        if (action === 'undo') {
+          applyRest('fix', 1)
+          expect(publish.proofreadAppliedCount).toBe(2)
+        }
+        const p = body.firstElementChild!
+        const price = p.querySelector('strong')!
+        if (edit === '删位') {
+          const node = price.lastChild as Text
+          erasePriceDigit(p, node, node.data.search(/[0０]/))
+        } else if (edit === '重输') {
+          changePrice(p, price.firstChild as Text, 0, 2, '15')
+          fireEvent.focusOut(p)
+        }
+        const saved = price.textContent
+        if (viaPage) {
+          editParagraph(body, 1, '新字')
+          undoPage()
+          expect(body.lastElementChild!.textContent).toBe('旁段')
+        }
+        if (action === 'undo') act(() => publish.checkActions!.undo(1))
+        else applyRest(action, 1)
+        const both = action === 'undo' ? protect || viaPage : !protect
+        expect([body.firstElementChild!.textContent, publish.proofreadAppliedCount])
+          .toEqual([(both ? '原价2' : '原价') + saved, both ? 2 : 1])
+      })
+    }
+  }
+}
+
+
+for (const remove of [false, true]) {
+  it('校对删掉分隔符后，单撤前缀时核对整笔数字 ' + remove, async () => {
+    const { body } = await open('<p>商品2为<strong>15，0元</strong></p>', [fix('，', ''), dropGap])
+    applyRest('fix', 0)
+    applyRest('fix', 1)
+    const p = body.firstElementChild!
+    expect(p.textContent).toBe('商品2150元')
+    if (remove) erasePriceDigit(p, p.querySelector('strong')!.lastChild as Text, 0)
+    act(() => publish.checkActions!.undo(1))
+    expect([p.textContent, publish.proofreadAppliedCount])
+      .toEqual(remove ? ['商品215元', 2] : ['商品2为150元', 1])
+  })
+}
