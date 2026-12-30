@@ -695,6 +695,44 @@ for (const [original, edited, wrong, replacement, evidence, expected] of [
   })
 }
 
+for (const withdraw of [true, false]) {
+  it('换版回放保留同一节点手写的长数字，单撤=' + withdraw, async () => {
+    const saved = { ...issue }
+    try {
+      Object.assign(issue, { wrong: '10', correct: '12', evidence: '梨10' })
+      const body = await open('梨10', '尾段')
+      if (withdraw) await correct()
+      edit(body, 1, '后补')
+      await change()
+      const p = body.querySelector('p')!
+      const node = p.firstChild as Text
+      const amount = withdraw ? '梨12' : '梨10'
+      for (const append of [true, false]) {
+        fireEvent.click(p)
+        expect(p.firstChild).toBe(node)
+        if (append) node.appendData('0')
+        else node.deleteData(amount.length, 1)
+        fireEvent.input(p)
+        fireEvent.focusOut(p)
+        expect(p.textContent).toBe(append ? amount + '0' : amount)
+      }
+      if (withdraw) await revoke()
+      else await correct()
+      const selected = withdraw ? '梨10' : '梨12'
+      expect(texts(body)).toEqual([selected, '后补'])
+      for (const row of [[amount + '0', '后补'], [selected, '后补'], [selected, '尾段']]) {
+        undo()
+        expect(texts(body)).toEqual(row)
+        expect(await copied()).toEqual(row)
+        expect(variant(body)).toBe('ft-series')
+        expect(publish.canUndo).toBe(row[1] === '后补')
+      }
+    } finally {
+      Object.assign(issue, saved)
+    }
+  })
+}
+
 for (const [original, html, allowed] of [
   ['梨10', '梨120'],
   ['梨10', '梨12.5'],
@@ -738,6 +776,60 @@ for (const [original, html, allowed] of [
       undo()
       await revoke()
       expect(await copied()).toEqual([original, '后补'])
+    } finally {
+      Object.assign(issue, saved)
+    }
+  })
+}
+
+for (const mode of ['句首插入同文再改原数', '插入改数后再次换版', '原数后追加']) {
+  it('换版单撤只改原数，' + mode, async () => {
+    const saved = { ...issue }
+    try {
+      Object.assign(issue, { wrong: '10', correct: '12', evidence: '梨10' })
+      const body = await open('梨10', '尾段')
+      await correct()
+      edit(body, 1, '后补')
+      await change()
+      expect(variant(body)).toBe('ft-series')
+      const p = body.querySelector('p')!
+      fireEvent.click(p)
+      const node = p.firstChild as Text
+      const type = (at: number, count: number, data: string) => {
+        const selection = window.getSelection()!
+        selection.setBaseAndExtent(node, at, node, at + count)
+        const input = { bubbles: true, inputType: 'insertText', data }
+        fireEvent(p, new InputEvent('beforeinput', { ...input, cancelable: true }))
+        node.replaceData(at, count, data)
+        fireEvent(p, new InputEvent('input', input))
+      }
+      const append = mode === '原数后追加'
+      if (append) type(node.length, 0, '注，梨13')
+      else {
+        type(0, 0, '梨12注，')
+        type(node.length - 1, 1, '3')
+      }
+      fireEvent.focusOut(p)
+      if (mode === '插入改数后再次换版') await change('ft-default')
+      expect(texts(body)).toEqual(['梨12注，梨13', '后补'])
+      await act(async () => { publish.checkActions!.undo(0) })
+      const expected = [append ? '梨10注，梨13' : '梨12注，梨13', '后补']
+      expect(await copied()).toEqual(expected)
+      expect(texts(body)).toEqual(expected)
+      expect(publish.checkState?.fixes[0]?.done).toBe(!append)
+      expect(ctl.articleSession()!.input.textFixes).toEqual(append ? [] : [issue])
+      if (mode === '句首插入同文再改原数') {
+        window.dispatchEvent(new Event('beforeunload'))
+        cleanup()
+        expect(texts(await mount())).toEqual(expected)
+        expect(await copied()).toEqual(expected)
+        return
+      }
+      undo()
+      if (!append) await revoke()
+      expect(await copied()).toEqual(['梨10', '后补'])
+      undo()
+      expect(await copied()).toEqual(['梨10', '尾段'])
     } finally {
       Object.assign(issue, saved)
     }

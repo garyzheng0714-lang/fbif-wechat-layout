@@ -481,10 +481,25 @@ export function initApp(initialTemplate, host) {
     const reference = { lines: sourceLines, title: sourceTitle };
     const prior = withTextFixes(reference, { textFixes: edited.appliedTextFixes });
     const next = withTextFixes(reference, input);
+    // 换版会重新绑定预览。原处失效后，不能让后一次绑定把手写同文当作原文。
+    const lost = new Set(edited.lostProofRows);
+    const proof = siteProofs.get(_articleSession);
+    if (proof) {
+      const rows = Array.from(contentArea.children);
+      proof.anchors.forEach((anchor, j) => {
+        if (!anchor) return;
+        const node = proofNode(anchor);
+        if (node && proofTextStart(anchor, node, proof.text[j]) >= 0) return;
+        const i = rows.findIndex(row => row.contains(anchor.parent));
+        if (i >= 0) lost.add(i);
+      });
+    }
+    if ([...lost].some(i => prior.lines[i] !== next.lines[i])) return null;
     const lines = applyManualFixChanges(result.lines, prior.lines, next.lines);
     if (!lines) return null;
     return {
       ...result, lines,
+      ...(lost.size ? { lostProofRows: [...lost] } : {}),
       title: prior.title !== next.title || next.title !== sourceTitle ? next.title : result.title,
       sourceTitle, sourceLines, appliedTextFixes: next.appliedTextFixes || [],
     };
@@ -570,7 +585,18 @@ export function initApp(initialTemplate, host) {
             const first = locateTextFix(text, needle, needle);
             return first && !locateTextFix(text.slice(first.start + 1), needle, needle);
           };
-          return unique(editedText, clue) && unique(originalText, clue) && (before === after || unique(clue, fix.wrong));
+          if (!unique(editedText, clue) || !unique(originalText, clue) || (before !== after && !unique(clue, fix.wrong))) return false;
+          if (step && before !== after) {
+            // 手写数字跨出了证据范围。这一步保留原样，退回完整原数时仍沿用最新校对。
+            const start = after.indexOf(clue);
+            const range = { start, end: start + clue.length };
+            const row = { text: after, ranges: [range] };
+            if (!matchesProof({ row, range, old: clue, start })) {
+              step.kept.push(fix);
+              return false;
+            }
+          }
+          return true;
         });
       }
       const result = withTextFixes(raw, input);
@@ -639,10 +665,15 @@ export function initApp(initialTemplate, host) {
           if (node.nodeType === 8 && node.nodeValue === 'fbif-preview-footer') break;
           if (node.nodeType === 1) rows.push(node);
         }
-        const lines = rows.map(row => row.outerHTML);
-        const next = applyManualFixChanges(lines, before, after);
-        if (!next) return null;
-        rows.forEach((row, i) => { if (next[i] !== lines[i]) row.outerHTML = next[i]; });
+        // 历史里可能有手写覆盖（如梨12改成梨120）。失去定位的行原样回放，
+        // 其他行仍可撤回对应校对，不能因此卡住整条历史。
+        if (rows.length === before.length) {
+          rows.forEach((row, i) => {
+            if (before[i] === after[i]) return;
+            const next = applyManualFixChanges([row.outerHTML], [before[i]], [after[i]]);
+            if (next) row.outerHTML = next[0];
+          });
+        }
       }
       const blocks = readBlocks(body, _articleSession.bodyOnly);
       return blocks.length ? restoreManualOriginal(_articleSession, finish, { blocks, kept }) : null;
@@ -1296,18 +1327,23 @@ export function initApp(initialTemplate, host) {
     });
   }
 
+  // 首字后的端点和末端须仍夹住原字。换版后可以在原文前补字，原节点内的同文不能冒充它。
+  function proofTextStart(anchor, node, old) {
+    if (node !== anchor.node) return node.data.indexOf(old);
+    const { span } = anchor;
+    const start = span.startOffset - 1;
+    return start >= 0 && span.startContainer === node && span.endContainer === node &&
+      span.endOffset === start + old.length && node.data.startsWith(old, start) ? start : -1;
+  }
+
   function proofPositions(proof, nodes = textNodes(contentArea)) {
     const slots = proofLayout(nodes);
     const parts = proof.anchors.map((anchor, i) => {
       const node = proofNode(anchor);
       const part = slots.get(node);
       const old = proof.text[i];
-      if (!part || !old || !node.data.startsWith(old)) return null;
-      if (node === anchor.node) {
-        const { span } = anchor;
-        if (span.startContainer !== node || span.startOffset !== 1 ||
-            span.endContainer !== node || span.endOffset !== old.length) return null;
-      } else {
+      if (!part || !old || proofTextStart(anchor, node, old) !== 0) return null;
+      if (node !== anchor.node) {
         // 原来的单文本父元素由 textContent 整体重建。重新跟踪前缀，不能把后补也算进原文。
         proof.anchors[i] = proofAnchor(node, old.length);
       }

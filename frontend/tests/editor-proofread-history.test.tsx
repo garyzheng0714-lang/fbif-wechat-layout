@@ -1737,3 +1737,97 @@ for (const changed of [false, true]) {
     expect(publish.proofreadAppliedCount).toBe(changed ? 0 : 1)
   })
 }
+
+const originalPrice = '<p><strong>售价：含税</strong>梨10元</p><p>旁段</p>'
+const markedPrice = originalPrice.replace('梨10元', '梨10元<sup>1</sup>，' + priceResult)
+const handwrittenPrice = '<p><strong>售价：</strong>' + priceResult + '</p><p>旁段</p>'
+
+function deleteOriginalPrice(body: HTMLElement) {
+  const p = body.firstElementChild!
+  const text = p.lastChild as Text
+  changePrice(p, text, text.length, 0, '1，' + priceResult)
+  useFormat(body, p, '上标', text, 4, 5)
+  expect(body.innerHTML).toBe(markedPrice)
+  fireEvent.click(p)
+  const range = document.createRange()
+  range.setStart(p.firstChild!.firstChild!, 3)
+  range.setEnd(p.lastChild!, 1)
+  const selection = window.getSelection()!
+  selection.removeAllRanges()
+  selection.addRange(range)
+  const input = { inputType: 'deleteContentBackward' }
+  fireEvent(p, new window.InputEvent('beforeinput', { ...input, bubbles: true, cancelable: true }))
+  range.deleteContents()
+  fireEvent.input(p, input)
+  selection.removeAllRanges()
+  fireEvent.focusOut(p)
+  expect(p.contains(text)).toBe(false)
+  expect(body.innerHTML).toBe(handwrittenPrice)
+}
+
+for (const action of ['fix', 'fixAll'] as const) {
+  for (const restore of [false, true]) {
+    it('转载选删原价和上标后手写旧价不接替原位 ' + action + (restore ? ' 撤回旁段' : ' 直接'), async () => {
+      const { body } = await open(originalPrice, [fix('10', '12', '梨10元'), absentFix])
+      deleteOriginalPrice(body)
+      if (restore) {
+        editParagraph(body, 1, '暂改')
+        undoPage()
+        expect(body.innerHTML).toBe(handwrittenPrice)
+      }
+      applyRest(action, 0)
+      expect(body.innerHTML).toBe(handwrittenPrice)
+      expect(publish.proofreadAppliedCount).toBe(0)
+      checkFlash(body, 0, null)
+      undoPage()
+      expect(body.innerHTML).toBe(markedPrice)
+      undoPage()
+      expect(body.innerHTML).toBe(originalPrice)
+      expect(publish.canUndo).toBe(false)
+      applyRest(action, 0)
+      expect(body.innerHTML).toBe(originalPrice.replace('10', '12'))
+      act(() => publish.checkActions!.undo(0))
+      expect(body.innerHTML).toBe(originalPrice)
+    })
+  }
+}
+
+for (const mode of ['先删后填', '整段替换']) {
+  it('转载全选后' + mode + '不能把手写旧价当成原价，独立校对仍可撤', async () => {
+    const html = '<p>梨10元</p><p>错字</p>'
+    const { body } = await open(html, [fix('10', '12'), fix('错字', '正字')])
+    const p = body.firstElementChild!
+    fireEvent.click(p)
+    const original = p.firstChild!
+    const range = document.createRange()
+    range.selectNodeContents(p)
+    const selection = window.getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(range)
+    const input = { inputType: 'insertText', data: priceResult }
+    fireEvent(p, new window.InputEvent('beforeinput', { ...input, bubbles: true, cancelable: true }))
+    if (mode === '先删后填') {
+      range.deleteContents()
+      range.insertNode(document.createTextNode(priceResult))
+    } else {
+      p.textContent = priceResult
+    }
+    fireEvent.input(p, input)
+    selection.removeAllRanges()
+    fireEvent.focusOut(p)
+    expect(p.contains(original)).toBe(false)
+    const hand = '<p>' + priceResult + '</p><p>错字</p>'
+    expect(body.innerHTML).toBe(hand)
+    applyRest('fixAll')
+    expect(body.innerHTML).toBe(hand.replace('错字', '正字'))
+    expect(publish.checkState!.fixes.map(f => f.done)).toEqual([false, true])
+    act(() => publish.checkActions!.undo(1))
+    expect(body.innerHTML).toBe(hand)
+    undoPage()
+    undoPage()
+    applyRest('fix', 0)
+    expect(body.innerHTML).toBe(hand)
+    undoPage()
+    expect(body.innerHTML).toBe(html)
+  })
+}

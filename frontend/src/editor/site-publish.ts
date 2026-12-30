@@ -457,7 +457,7 @@ function replaceTextInContent(
   if (!wrong) return false
   const hit = locateReprintEdit(contentEl, wrong, correct, evidence, done, sourceBeforeEdit, locate)
   if (!hit) return false
-  return applyReprintHit(hit, wrong, correct, done, evidence)
+  return applyReprintHit(hit, wrong, correct, done, evidence, sourceBeforeEdit?.words)
 }
 
 function clearSiteFlash(el: Element) {
@@ -522,7 +522,7 @@ function insertedNumberEdges(nodes: Node[], restore: string) {
 
 function applyReprintHit(
   hit: NonNullable<ReturnType<typeof locateReprintEdit>>,
-  wrong: string, correct: string, done: AppliedFixes, evidence: string,
+  wrong: string, correct: string, done: AppliedFixes, evidence: string, words?: ReprintSource['words'],
 ): ReprintUndo | false {
   const { node, index, restore, replacement } = hit
   const parent = node.parentNode
@@ -534,14 +534,19 @@ function applyReprintHit(
   // 同一段原文可能被连续拆分。只登记未改动的片段，校对结果与删除占位都不加入。
   const source = node
   const fragments = Object.values(done).find(item => item.fragments.has(source))?.fragments ?? new WeakSet<Node>()
-  if (before) fragments.add(frag.appendChild(document.createTextNode(before)))
+  const appendFragment = (value: string) => {
+    const text = frag.appendChild(document.createTextNode(value))
+    fragments.add(text)
+    words?.set(text, null)
+  }
+  if (before) appendFragment(before)
   const holder = document.createElement('span')
   holder.innerHTML = replacementToHtml(replacement)
   const inserted = Array.from(holder.childNodes)
   // 空替换也保留可定位的文本节点，不向稿件 HTML 写入定位标记。
   if (!inserted.length) inserted.push(document.createTextNode(''))
   for (const child of inserted) frag.appendChild(child)
-  if (after) fragments.add(frag.appendChild(document.createTextNode(after)))
+  if (after) appendFragment(after)
   parent.replaceChild(frag, node)
   for (const child of inserted) trackReprintText(child)
   return {
@@ -639,6 +644,7 @@ function canShareReprintEdge(
 type ReprintOrigin = {
   text: string; offset: number; slot: number; index: number; slotCount: number
   before?: WeakSet<Node>; after?: WeakSet<Node>
+  points?: number[]
 }
 type ReprintRun = ReturnType<typeof collectReprintRuns>['runs'][number]
 interface ReprintSource {
@@ -647,7 +653,8 @@ interface ReprintSource {
   origins: ReprintOrigin[]
   points: Set<number>
   lost: Set<number>
-  words: WeakMap<Node, { point: number; index: number; span: Range | null; original: string }[]>
+  // null 是校对拆分或单撤合并产生的待绑定节点。未登记的节点不能按偏移认领原词。
+  words: WeakMap<Node, { point: number; index: number; span: Range | null; original: string }[] | null>
   parents: WeakMap<Node, ReprintOrigin[]>
   blocks: WeakMap<Node, {
     tag: string; container: WeakSet<Node>; slots: ReprintOrigin[]; size: number; order: WeakMap<Node, number>
@@ -767,15 +774,24 @@ function watchReprintWords(
       }
     }
   }
-  for (const run of collectReprintRuns(root, done).runs) syncReprintWords(source, run)
+  for (const origin of source.origins) {
+    origin.points = []
+    for (let i = 0; i < origin.text.length; i++) {
+      if (points.has(origin.offset + i)) origin.points.push(origin.offset + i)
+    }
+  }
+  for (const run of collectReprintRuns(root, done).runs) syncReprintWords(source, run, true)
 }
 
-function syncReprintWords(source: ReprintSource, run: ReprintRun) {
+function syncReprintWords(source: ReprintSource, run: ReprintRun, replay = false) {
   const origin = boundReprintOrigin(source, run)
-  if (!origin || !source.points.size) return
+  if (!origin?.points?.length) return
+  // 已删除的原节点不会再被遍历。只保留仍由原节点或校对记录覆盖的端点。
+  const missing = new Set(origin.points)
   let base = origin.offset
   for (const { node, locked } of run.spans) {
     if (locked) {
+      for (let i = 0; i < locked.restore.length; i++) missing.delete(base + i)
       base += locked.restore.length
       continue
     }
@@ -791,22 +807,23 @@ function syncReprintWords(source: ReprintSource, run: ReprintRun) {
           span.setEnd(node, index + 1)
         }
         const valid = span ? span.startContainer === node && span.startOffset === index + 1 : value === original
-        if (!valid || base + index !== point) source.lost.add(point)
+        if (valid && base + index === point) missing.delete(point)
+        else source.lost.add(point)
       }
-    } else {
-      // 校对拆分、单撤合并或整页还原后重建端点。已经失效的原位不能重新认领。
+    } else if (replay || saved === null) {
       const marks = []
-      const limit = Math.min(value.length, origin.offset + origin.text.length - base)
-      for (let index = 0; index < limit; index++) {
-        const point = base + index
-        if (!source.points.has(point) || source.lost.has(point)) continue
+      for (const point of missing) {
+        const index = point - base
+        if (index < 0 || index >= value.length || source.lost.has(point)) continue
         const span = reprintRange(node, index + 1, index + 1)
         marks.push({ point, index, span, original: value })
+        missing.delete(point)
       }
       source.words.set(node, marks)
     }
     base += value.length
   }
+  for (const point of missing) source.lost.add(point)
 }
 
 // 只保留原句和弱键，不让撤销历史持有旧正文树。
@@ -871,7 +888,11 @@ function bindReprintBlocks(root: Node, source: ReprintSource, done: AppliedFixes
       source.parents.set(parent, slots)
       // 整段移动会重置 Range。格式条捕获阶段已在原段核对过失效位置。
       const walk = document.createTreeWalker(parent, NodeFilter.SHOW_TEXT)
-      for (let text = walk.nextNode(); text; text = walk.nextNode()) source.words.delete(text)
+      for (let text = walk.nextNode(); text; text = walk.nextNode()) {
+        for (const mark of source.words.get(text) ?? []) {
+          if (mark.index < (text.nodeValue?.length ?? 0)) mark.span = reprintRange(text, mark.index + 1, mark.index + 1)
+        }
+      }
       // 校对片段仍是原句上下文，不能借换标签恢复旧单撤权限或改写历史表。
       for (const [key, edit] of Object.entries(done)) {
         if (!slots.some(origin => origin.index === edit.run) || !children.some(n => edit.inserted[0].has(n))) continue
@@ -983,7 +1004,9 @@ function rebindIntactReprintRuns(root: Node, source: ReprintSource, checkpoint: 
       if (origin && run.slot === origin.slot) bindReprintParent(parents, run, origin)
     })
   }
-  return { ...source, parents, lost: new Set(checkpoint.lost) }
+  const restored = { ...source, parents, lost: new Set(checkpoint.lost) }
+  for (const run of runs) syncReprintWords(restored, run, true)
+  return restored
 }
 
 // 增删等长条目后，开头几处同词可能仍在原偏移。逐一核对所有起点，含重叠命中。
@@ -1193,7 +1216,7 @@ function replayReprintSnapshot(job: ReprintJobView, sourceHtml: string | null, h
 }
 
 // 只认实际插入的节点，不能按相同文字猜位置。弱键避免历史记录保留已脱离的正文树。
-function undoTextInContent(root: HTMLElement, record: ReprintUndo): boolean {
+function undoTextInContent(root: HTMLElement, record: ReprintUndo, source?: ReprintSource | null): boolean {
   if (record.contextOnly) return false
   const walker = document.createTreeWalker(root)
   let node = walker.nextNode()
@@ -1224,6 +1247,7 @@ function undoTextInContent(root: HTMLElement, record: ReprintUndo): boolean {
     parent.removeChild(right)
   }
   record.fragments.add(restored)
+  source?.words.set(restored, null)
   return true
 }
 
@@ -2011,11 +2035,46 @@ export function useSitePublish({
     const root = contentRef.current
     if (!enabled || publishJobId === null || !reprint?.can_edit || !root) return
     const doc = root.ownerDocument
+    // 原生输入和粘贴以原节点的活动端点为准，删掉它后不能再认领新节点。
+    const edited = new WeakSet<Node>()
+    const beforeInput = (event: Event) => {
+      const block = event.target
+      if (block instanceof Element && block.firstChild) edited.add(block.firstChild)
+    }
+    // 整段纯文本回写可在一次变动中替换唯一的文字节点。只迁移这次回写前后
+    // 原位不变的端点，分步删除再插入、原生选区替换和混排变化都不属于回写。
+    const replayText = (records: MutationRecord[]) => {
+      const source = reprintOriginsRef.current
+      if (!source?.points.size) return
+      for (const { target, addedNodes, removedNodes, previousSibling, nextSibling } of records) {
+        if (previousSibling || nextSibling || addedNodes.length !== 1 || removedNodes.length !== 1 ||
+            !(target instanceof Element) || !target.classList.contains('ed-inline-editing')) continue
+        const old = removedNodes[0], node = addedNodes[0]
+        const origin = source.parents.get(target)?.[0]
+        if (!origin || origin.before || origin.after || edited.has(old) || origin.text !== old.nodeValue) continue
+        const before = origin.text, value = node.nodeValue
+        const marks = source.words.get(old)
+        if (!marks?.length || !value || node.nodeType !== 3 || before === value ||
+            (before.length !== value.length && !value.startsWith(before)) ||
+            !marks.every(m => m.original === before && before[m.index] === value[m.index])) continue
+        source.words.set(node, marks.map(({ point, index }) => ({
+          point, index, original: value, span: reprintRange(node, index + 1, index + 1),
+        })))
+      }
+    }
+    const Observer = doc.defaultView?.MutationObserver
+    const changes = Observer && new Observer(replayText)
+    changes?.observe(root, { childList: true, subtree: true })
+    const flush = () => { if (changes) replayText(changes.takeRecords()) }
+    root.addEventListener('beforeinput', beforeInput, true)
+    root.addEventListener('paste', beforeInput, true)
+    root.addEventListener('focusout', flush, true)
     const clear = () => { beforeFormatRef.current = null }
     const capture = (event: MouseEvent) => {
       clear()
       const toolbar = event.target instanceof Element && event.target.closest('.ed-inline-bubble')
       if (!toolbar) return
+      flush()
       const source = reprintOriginsRef.current
       const selector = '.ed-inline-editing[contenteditable="true"]'
       const block = root.querySelector(selector)
@@ -2043,6 +2102,10 @@ export function useSitePublish({
     doc.addEventListener('click', capture, true)
     doc.addEventListener('click', clear)
     return () => {
+      changes?.disconnect()
+      root.removeEventListener('beforeinput', beforeInput, true)
+      root.removeEventListener('paste', beforeInput, true)
+      root.removeEventListener('focusout', flush, true)
       doc.removeEventListener('click', capture, true)
       doc.removeEventListener('click', clear)
       clear()
@@ -2340,7 +2403,7 @@ export function useSitePublish({
         const record = done[index]
         if (!record || !contentRef.current) return
         const prevHtml = contentRef.current.innerHTML
-        if (!undoTextInContent(contentRef.current, record)) {
+        if (!undoTextInContent(contentRef.current, record, reprintOriginsRef.current)) {
           toast('正文已变化，无法单独撤销这处校对，请按修改顺序撤销', 'warning')
           return
         }
