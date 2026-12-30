@@ -1170,7 +1170,8 @@ export function initApp(initialTemplate, host) {
     if (base.some(fix => !all.some(item => sameFix(item, fix)))) return false;
     const ranges = sourceFixRanges(source, all)
       .filter(r => row === undefined ? r.row < end : r.row === row)
-      .sort((a, b) => a.row - b.row || a.start - b.start);
+      // 映射从左向右读，与原稿写入逆序。起点相同时先计入左侧补字。
+      .sort((a, b) => a.row - b.row || a.start - b.start || a.originalStart - b.originalStart);
     const raw = (undo ? newNodes : oldNodes).map(n => n.data).join('');
     const gaps = [];
     let shift = 0, cursor = 0, output = '';

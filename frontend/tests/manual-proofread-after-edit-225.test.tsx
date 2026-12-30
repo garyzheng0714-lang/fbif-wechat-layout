@@ -1334,3 +1334,57 @@ for (const mode of ['选删后撤回删除', '选删重输'] as const) {
     }
   })
 }
+
+// 相邻的两条建议可能在同一位置一边补字、一边删字。撤掉右侧建议时，
+// 刚手填的价格不能被重新出现的另一笔同价接管。
+for (const reverse of [false, true]) {
+  for (const first of ['恢复原价', '撤回补字', '未手填']) {
+    it('同位置增删时不混淆手填价与原价，' + first + '，补字在前=' + reverse, async () => {
+      const line = '梨原价10元，现价12元'
+      const drop = { wrong: '原价10元，现价', correct: '现价', evidence: line }
+      const add = { wrong: '梨', correct: '梨10元，', evidence: line }
+      const fixes = reverse ? [add, drop] : [drop, add]
+      const body = await open('<strong>' + line + '</strong>', fixes)
+      await click('全部改正')
+      const changed = '梨10元，现价12元'
+      expect(body.textContent).toBe(changed)
+      if (first !== '未手填') {
+        const p = body.firstElementChild!
+        editPrice(p, '选删重输', true)
+        fireEvent.focusOut(p)
+      }
+      const revoke = async (fix: typeof drop) => {
+        await act(async () => { ctl.ftCheckActions()!.undo(fixes.indexOf(fix)) })
+        await waitFor(() => expect(ctl.store.get().ftCheck?.busy).toBe(false))
+      }
+      if (first === '撤回补字') {
+        await revoke(add)
+        expect(body.textContent).toBe(changed)
+        expect(ctl.store.get().ftCheck!.fixes.map(f => f.done)).toEqual([true, true])
+        return
+      }
+      await revoke(drop)
+      const both = '梨10元，原价10元，现价12元'
+      expect(body.textContent).toBe(both)
+      await revoke(add)
+      expect(body.textContent).toBe(first === '未手填' ? line : both)
+      expect(ctl.store.get().ftCheck!.fixes[fixes.indexOf(add)].done).toBe(first !== '未手填')
+    })
+  }
+
+  it('同位置增删跨加粗边界时保留手填价格，补字在前=' + reverse, async () => {
+    const add = { wrong: '每', correct: '每一', evidence: '每盒梨' }
+    const replace = { wrong: '盒梨', correct: '箱梨', evidence: '每盒梨' }
+    const body = await open('每<strong>盒梨10元</strong>', reverse ? [add, replace] : [replace, add])
+    const p = body.firstElementChild!
+    editPrice(p, '选删重输', true)
+    fireEvent.focusOut(p)
+    await click('全部改正')
+    expect(body.textContent).toBe('每一箱梨10元')
+    expect(body.querySelector('strong')!.textContent).toBe('箱梨10元')
+    await click('撤销')
+    expect(body.textContent).toBe(reverse ? '每箱梨10元' : '每一盒梨10元')
+    await click('撤销')
+    expect(body.textContent).toBe('每盒梨10元')
+  })
+}
