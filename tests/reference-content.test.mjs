@@ -209,3 +209,51 @@ test('非参考段的空白后行内链接仍可点击，年份不当作标题�
   const { lines } = fbif.processDocx({ paragraphs: [textPara('开头。'), ...headingAfterTab(reportLink)] });
   assert.match(lines[1], /2026 年度<.*href="https:\/\/example\.com\/report">报告<\/a>/);
 });
+
+for (const [kind, first, inferred, explicit] of [
+  ['中文编号小标题', textPara('一、主要发现'), true, false],
+  ['全粗小标题', boldPara('主要发现'), true, false],
+  ['普通文字', textPara('主要发现'), false, false],
+  ['Word 文字标题', textPara('主要发现', { hasHeadingStyle: true }), true, true],
+]) {
+  test('参考图继承空白行样式时，保留前文的' + kind, () => {
+    for (const [label, image, heading] of [
+      ['普通参考图', [imgPara('fig.png')], inferred],
+      ['结构标题中的图', [{ ...imgPara('fig.png'), hasHeadingStyle: true }], explicit],
+      ['空白后继承样式的图', headingAfterTab(headingImage), inferred],
+    ]) {
+      const { lines, headingN, imgN } = fbif.processDocx({
+        paragraphs: [first, textPara('参考资料：'), ...image, textPara('乙', { align: 'center' })],
+        imgCache: imageCache,
+      });
+      assert.deepEqual([headingN, imgN, lines.length], [Number(heading), 1, 4], label);
+      assert.equal(lines[0].replace(/<[^>]*>/g, ''), first.text, label);
+      assert.match(lines[0], heading ? /class="wx-th"/ : /class="wx-t(?: wx-bold)?"/, label);
+      assert.match(lines[2], /<img src="blob:figure"/, label);
+      assert.match(lines[3], /class="wx-tr">乙</, label);
+    }
+  });
+}
+
+test('同篇有编号和粗体小标题时，参考图继承样式仍保留年份、链接和换行', () => {
+  const runs = [
+    { type: 'txt', text: '2026 年度', bold: true },
+    { type: 'link', text: '报告', href: 'https://example.com/report', bold: true },
+  ];
+  const { lines, headingN, imgN } = fbif.processDocx({
+    paragraphs: [
+      textPara('一、主要发现'), boldPara('市场概览'), textPara('主要发现'),
+      boldPara('2026 年度报告', { runs }), boldPara('2027 年度计划'), textPara('参考资料：'),
+      ...headingAfterTab(headingImage + '<w:r><w:br/><w:t>乙</w:t></w:r>'),
+    ],
+    imgCache: imageCache,
+  });
+  assert.deepEqual([headingN, imgN, lines.length], [2, 1, 8]);
+  assert.match(lines[0], /wx-th">一、主要发现</);
+  assert.match(lines[1], /wx-th">市场概览</);
+  assert.match(lines[2], /class="wx-t">主要发现</);
+  assert.match(lines[3], /wx-t wx-bold">2026 年度<.*wx-a wx-bold" href="https:\/\/example\.com\/report">报告<\/a>/);
+  assert.match(lines[4], /wx-t wx-bold">2027 年度计划</);
+  assert.match(lines[6], /<img src="blob:figure"/);
+  assert.match(lines[7], /wx-tr">乙</);
+});

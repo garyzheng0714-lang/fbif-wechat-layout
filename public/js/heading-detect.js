@@ -131,13 +131,21 @@ export function isBoldHeading(runs, opts) {
   return true;
 }
 
-// hasExplicitDocxHeadings: 正文是否使用了 Word 标题样式或大纲级别。
-// 参考区的纯图片段保留为 img，靠 fromDocxHeading 传递原有信号，不计入可见标题。
-// 信号优先级原则（根治「正文加粗被误判标题」，见 WORKLOG-docx-heading-signal-priority.md）：
-// 作者用了真标题样式 ⇒ 结构信号显式存在 ⇒ 整段加粗只是强调，加粗/编号启发式必须整体停用，
-// 保真基准是 Word 里实际显示的样子；只有全文零样式标题（微信作者常态）才轮到启发式补位。
+// 只有原结构标题能停用全文的加粗、编号标题识别。参考图从前导空白继承的
+// 标题样式单独记录，供公众号在逐段识别时保留原文和链接。
+export function docxHeadingSignals(elems) {
+  let structural = false, inherited = false;
+  for (const e of elems || []) {
+    if (e?.k === 'h' || (e?.k === 'img' && e.fromDocxHeading === true)) structural = true;
+    if (e?.k === 'img' && e.inheritedHeadingStyle === true) inherited = true;
+  }
+  return { structural, inherited };
+}
+
+// 保留原来的样式查询口径，包括 Word 参考图继承的标题样式和大纲级别。
 export function hasExplicitDocxHeadings(elems) {
-  return (elems || []).some(e => e && (e.k === 'h' || (e.k === 'img' && e.fromDocxHeading === true)));
+  const { structural, inherited } = docxHeadingSignals(elems);
+  return structural || inherited;
 }
 
 // promoteHeuristicHeadings: 把被启发式识别为标题的普通段（k:'p'）转换成 'h' 元素。

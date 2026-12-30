@@ -92,3 +92,18 @@ test('制表符后同段图文保持参考顺序，网站仍按原开关生成�
   assert.deepEqual(site.elems.map(e => e.k), ['txt', 'img', 'cap']);
   assert.equal(site.elems[2].text, '图前出处');
 });
+
+test('参考图保留 Word 样式，只有位于原结构标题的图才传递结构标题标志', () => {
+  for (const props of ['<w:pStyle w:val="Heading2"/>', '<w:outlineLvl w:val="1"/>']) {
+    for (const [prefix, structural] of [['', true], ['<w:br/>', true], ['<w:tab/><w:br/>', false]]) {
+      const parts = parse(`<w:pPr>${props}</w:pPr><w:r>${prefix}${drawing('a', 2743200)}<w:br/><w:t>乙</w:t></w:r>`);
+      const pic = parts.find(p => p.hasImg);
+      assert.ok(pic.hasHeadingStyle || pic.hasOutlineLevel);
+      const { elems } = classifyDocxArticle([...parse('<w:r><w:t>参考资料：</w:t></w:r>'), ...parts], { 'a.png': 'blob:a' });
+      assert.deepEqual(elems.map(e => e.k), ['refH', 'img', 'ref']);
+      assert.equal(elems[1].fromDocxHeading === true, structural, props + prefix);
+      assert.equal(elems[1].blankBefore, !!prefix);
+      assert.equal(elems[2].runs[0].text, '乙');
+    }
+  }
+});

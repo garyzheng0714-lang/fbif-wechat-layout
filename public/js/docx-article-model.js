@@ -235,8 +235,9 @@ export function classifyDocxArticle(paragraphs, imgCache, opts = {}) {
         if (r.type !== 'img') continue;
         pushReference(pd.runs.slice(start, j));
         const meta = takeDocxMeta(pd);
-        // 只有参考图需要传递标题样式（包括从前导空白继承的样式），不生成空标题。
-        if (pd.hasHeadingStyle || pd.hasOutlineLevel) meta.fromDocxHeading = true;
+        // 结构标题中的纯图仍代表原来的标题。空白行后继承的样式不改变正文结构。
+        if (pd.isHeading) meta.fromDocxHeading = true;
+        else if (pd.hasHeadingStyle || pd.hasOutlineLevel) meta.inheritedHeadingStyle = true;
         pushImage(r, meta);
         start = j + 1;
       }
