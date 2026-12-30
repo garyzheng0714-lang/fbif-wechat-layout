@@ -2098,6 +2098,21 @@ for (const [line, fixes, fixed, undone, joined] of [
   }
 }
 
+function erasePriceDigit(p: Element, node: Text, at: number) {
+  expect(at).toBeGreaterThanOrEqual(0)
+  fireEvent.click(p)
+  const selection = window.getSelection()!
+  selection.collapse(node, at + 1)
+  const input = { inputType: 'deleteContentBackward', bubbles: true }
+  fireEvent.keyDown(p, { key: 'Backspace' })
+  fireEvent(p, new InputEvent('beforeinput', { ...input, cancelable: true }))
+  node.deleteData(at, 1)
+  fireEvent.input(p, input)
+  selection.removeAllRanges()
+  fireEvent.focusOut(p)
+}
+
+
 // 手动减位时，剩余数字的字面和端点可能都没变。逐条改正、全部改正和单撤都要保护整笔数值。
 for (const [price, deleted, gap, protect] of [
   ['150', '0', '', true], ['１５０', '０', '', true], ['15.0', '0', '', true],
@@ -2116,22 +2131,44 @@ for (const [price, deleted, gap, protect] of [
         const p = body.firstElementChild!
         const node = p.querySelector('strong')!.lastChild as Text
         const at = node.data.lastIndexOf(deleted)
-        expect(at).toBeGreaterThan(0)
-        fireEvent.click(p)
-        const selection = window.getSelection()!
-        selection.collapse(node, at + 1)
-        const input = { inputType: 'deleteContentBackward', bubbles: true }
-        fireEvent.keyDown(p, { key: 'Backspace' })
-        fireEvent(p, new InputEvent('beforeinput', { ...input, cancelable: true }))
-        node.deleteData(at, 1)
-        fireEvent.input(p, input)
-        selection.removeAllRanges()
-        fireEvent.focusOut(p)
+        erasePriceDigit(p, node, at)
         if (action === 'undo') act(() => publish.checkActions!.undo(1))
         else applyRest(action, 0, 1)
         const both = action === 'undo' ? protect : !protect
         const expected = both ? '原价2' : reverse ? '原价' : '原价2为'
         expect([p.textContent, publish.proofreadAppliedCount]).toEqual([expected + price.slice(0, -1) + '元', both ? 2 : 1])
+      })
+    }
+  }
+}
+
+// 校对项本身的数字虽没变，用户删除相邻末位后，整笔金额已经是手填价。
+for (const [word, digits, tail, gap] of [
+  ['为15', '15', '0', ''], ['为一', '15', '0', ''], ['为１５', '１５', '０', ''],
+  ['为15', '15', '0', '<br>'], ['为15', '15', '0', '元，另有'],
+] as const) {
+  for (const remove of [false, true]) {
+    for (const action of ['fix', 'fixAll', 'undo'] as const) {
+      it('转载校对数字后手删末位 ' + word + gap + action + remove, async () => {
+        const html = '<p>原价<strong>' + word + gap + tail + '元</strong></p>'
+        const { body } = await open(html, [fix(word, digits), addDigit])
+        applyRest('fix', 0)
+        expect(publish.proofreadAppliedCount).toBe(1)
+        if (action === 'undo') {
+          applyRest('fix', 1)
+          expect(publish.proofreadAppliedCount).toBe(2)
+        }
+        const p = body.firstElementChild!
+        if (remove) {
+          const node = p.querySelector('strong')!.lastChild as Text
+          erasePriceDigit(p, node, node.data.lastIndexOf(tail))
+        }
+        if (action === 'undo') act(() => publish.checkActions!.undo(1))
+        else applyRest(action, 1)
+        const protect = remove && !gap
+        const both = action === 'undo' ? protect : !protect
+        const expected = (both ? '原价2' : '原价') + digits + gap.replace('<br>', '') + (remove ? '' : tail) + '元'
+        expect([p.textContent, publish.proofreadAppliedCount]).toEqual([expected, both ? 2 : 1])
       })
     }
   }
