@@ -979,8 +979,57 @@ export function initApp(initialTemplate, host) {
   }
   const setArticleRepost = setArticleStrategy;
 
-  // 只在干净预览建立原文位置。单个文本节点被 textContent 重建时，仍须在原来的元素中。
+  // 只在干净预览建立原文位置。编辑后的同文、同父节点和同序号都不能证明来源。
   const siteProofs = new WeakMap();
+  const proofEdits = new WeakSet();
+  const proofWrites = new WeakMap();
+  let proofObserver;
+
+  function recordProofChanges(records) {
+    for (const change of records) {
+      const { target, addedNodes, removedNodes, previousSibling, nextSibling } = change;
+      if (change.type === 'characterData') {
+        proofEdits.add(target);
+        continue;
+      }
+      // 兼容编辑器整段纯文本回写。必须是一次变动中唯一文字节点一换一，
+      // 且原文未在输入中改写。选区删除、拆分、行内标签里的同文都不继承。
+      if (previousSibling || nextSibling || removedNodes.length !== 1 || addedNodes.length !== 1 ||
+          !/^(P|H[1-6])$/.test(target.nodeName) || !target.classList.contains('ed-inline-editing')) continue;
+      const old = removedNodes[0], next = addedNodes[0];
+      if (old.nodeType === 3 && next.nodeType === 3 && old.data !== next.data && !proofEdits.has(old)) {
+        proofWrites.set(old, next);
+      }
+    }
+  }
+
+  function flushProofChanges() {
+    if (proofObserver) recordProofChanges(proofObserver.takeRecords());
+  }
+
+  function beforeProofInput(event) {
+    const node = event.target?.firstChild;
+    if (node?.nodeType === 3) proofEdits.add(node);
+  }
+
+  function observeSiteProof() {
+    const Observer = contentArea.ownerDocument.defaultView?.MutationObserver;
+    if (!Observer || proofObserver) return;
+    proofObserver = new Observer(recordProofChanges);
+    proofObserver.observe(contentArea, { childList: true, characterData: true, subtree: true });
+    contentArea.addEventListener('beforeinput', beforeProofInput, true);
+    contentArea.addEventListener('paste', beforeProofInput, true);
+    contentArea.addEventListener('input', flushProofChanges, true);
+    contentArea.addEventListener('focusout', flushProofChanges, true);
+  }
+
+  // 校对提交和历史回放已核对过整组差异。从这次写入后重新跟踪该节点的手改。
+  function writeProofText(node, old, nextText) {
+    node.replaceData(0, old.length, nextText);
+    flushProofChanges();
+    proofEdits.delete(node);
+  }
+
   function textNodes(root) {
     const walker = document.createTreeWalker(root, 4);
     const nodes = [];
@@ -996,14 +1045,29 @@ export function initApp(initialTemplate, host) {
     if (typeof span?.setStart !== 'function' || typeof span.setEnd !== 'function') return null;
     span.setStart(node, Math.min(1, length));
     span.setEnd(node, length);
-    return { node, parent: node.parentNode, single: node.parentNode.childNodes.length === 1, span };
+    const parent = node.parentNode;
+    const block = node.parentElement.closest('p,h1,h2,h3,h4,h5,h6,li,blockquote,figcaption');
+    return {
+      node, parent, single: parent.childNodes.length === 1, span,
+      block, container: block?.parentNode, value: node.data, length,
+    };
   }
 
   function proofNode(anchor) {
     if (!anchor || !contentArea.contains(anchor.parent)) return null;
-    const { parent } = anchor;
-    const node = anchor.single && parent.childNodes.length === 1 ? parent.firstChild : anchor.node;
-    return node?.nodeType === 3 && node.parentNode === parent ? node : null;
+    const { node, parent, span, block, container, value, length } = anchor;
+    if (node.parentNode !== parent) {
+      if (!anchor.single || parent.childNodes.length !== 1 || proofEdits.has(node)) return null;
+      const next = proofWrites.get(node);
+      return next && next.parentNode === parent && !proofEdits.has(next) ? next : null;
+    }
+    // 整段换序会把 Range 留在原容器。只恢复原段、原节点、原文均未变的端点。
+    if (block && block.parentNode === container && block.contains(node) && span.startContainer === container &&
+        span.endContainer === container && node.data === value && !proofEdits.has(node)) {
+      span.setStart(node, Math.min(1, length));
+      span.setEnd(node, length);
+    }
+    return node;
   }
 
   // 历史按 innerHTML 保存，相邻文本会合并，空节点会消失。按段拼回行内标签两侧的文字，
@@ -1081,6 +1145,7 @@ export function initApp(initialTemplate, host) {
   }
 
   function bindSiteProof(session) {
+    observeSiteProof();
     const nodes = textNodes(contentArea);
     const proof = { anchors: nodes.map(node => proofAnchor(node)), text: nodes.map(node => node.data), history: [] };
     proof.positions = proofPositions(proof, nodes);
@@ -1123,7 +1188,7 @@ export function initApp(initialTemplate, host) {
     }
     if (!patches.length) return false;
     for (const { i, node, old, nextText } of patches) {
-      node.replaceData(0, old.length, nextText);
+      writeProofText(node, old, nextText);
       proof.text[i] = nextText;
       proof.anchors[i] = proofAnchor(node, nextText.length);
     }
@@ -1143,6 +1208,7 @@ export function initApp(initialTemplate, host) {
     const proof = siteProofs.get(_articleSession);
     if (!proof) return true;
     if (action === 'edit') {
+      flushProofChanges();
       proof.history.push(proof.positions);
       if (proof.history.length > 30) proof.history.shift();
       proof.positions = proofPositions(proof);
@@ -1165,7 +1231,7 @@ export function initApp(initialTemplate, host) {
       if (!restored[i]) return false;
       patches.push({ node: restored[i], old: step[i].old, nextText: proof.text[i] });
     }
-    for (const { node, old, nextText } of patches) node.replaceData(0, old.length, nextText);
+    for (const { node, old, nextText } of patches) writeProofText(node, old, nextText);
     proof.history.pop();
     proof.anchors = restored.map((node, i) => node && proofAnchor(node, proof.text[i].length));
     proof.positions = proofPositions(proof, nodes);
@@ -3334,6 +3400,13 @@ export function initApp(initialTemplate, host) {
     restoreSnapshot,
     // 离开编辑器：作废在途工作、不再听规则就绪
     destroy() {
+      if (proofObserver) {
+        proofObserver.disconnect();
+        contentArea.removeEventListener('beforeinput', beforeProofInput, true);
+        contentArea.removeEventListener('paste', beforeProofInput, true);
+        contentArea.removeEventListener('input', flushProofChanges, true);
+        contentArea.removeEventListener('focusout', flushProofChanges, true);
+      }
       window.removeEventListener(EDITOR_EVENTS.rulesReady, onRulesReady);
       invalidatePendingArticleWork();
     },

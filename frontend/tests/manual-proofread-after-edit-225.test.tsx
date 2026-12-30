@@ -544,10 +544,9 @@ it('前段选区加上标直接转小标题，整页撤销依次还原标签和�
 })
 
 // 在同一个活动段落中输入并选择文字，点击编辑器实际的上标或下标按钮。
-function typeAndMark(p: Element, offset: number, input: string, marked: string, label = '上标') {
+function typeAndMark(p: Element, offset: number, input: string, marked: string, label = '上标', text = p.firstChild as Text) {
   fireEvent.click(p)
   expect(p.getAttribute('contenteditable')).toBe('true')
-  const text = p.firstChild as Text
   text.insertData(offset, input)
   fireEvent.input(p, { inputType: 'insertText', data: input })
   const range = document.createRange()
@@ -883,3 +882,132 @@ it('文字范围缺少端点接口时仍能打开稿件，手改后不能猜位�
   expect(body.textContent).toBe('甲稿错字后补')
   expect(toast).toHaveBeenCalledWith(expect.stringContaining('保留'), 'warning')
 })
+
+// 选区跨入加粗段。上标拆出手写尾段后，原价节点被整段选删，strong 仍只有一个子节点。
+const salePrice = '售价：含税<strong>梨10元</strong>'
+const saleFix = { ...pearAmount, evidence: '梨10元' }
+
+function removeSalePrice(p: Element, amount: string) {
+  const strong = p.querySelector('strong')!
+  const original = strong.firstChild as Text
+  const hand = amount + '是旧价，现价梨13元'
+  typeAndMark(p, original.length, '1，' + hand, '1', '上标', original)
+  expect(strong.innerHTML).toBe(amount + '<sup>1</sup>，' + hand)
+  const selection = window.getSelection()!
+  const range = document.createRange()
+  range.setStart(p.firstChild!, 3)
+  range.setEnd(strong.lastChild!, 1)
+  selection.removeAllRanges()
+  selection.addRange(range)
+  expect(range.toString()).toBe('含税' + amount + '1，')
+  const input = { inputType: 'deleteContentBackward' }
+  fireEvent(p, new window.InputEvent('beforeinput', { ...input, bubbles: true, cancelable: true }))
+  range.deleteContents()
+  fireEvent.input(p, input)
+  selection.removeAllRanges()
+  expect(p.contains(original)).toBe(false)
+  expect(strong.childNodes.length).toBe(1)
+  expect(p.innerHTML).toBe('售价：<strong>' + hand + '</strong>')
+}
+
+for (const mobile of [false, true]) {
+  for (const action of ['改正', '全部改正', '撤销']) {
+    for (const restore of [false, true]) {
+      it((mobile ? '手机' : '桌面') + '手动稿选删加粗原价后' + (restore ? '撤尾再' : '直接') + action + '不写手填价', async () => {
+        const body = await open([salePrice, '甲稿错字'], [saleFix, typo], mobile)
+        const done = action === '撤销'
+        if (done) await click('改正')
+        const before = body.innerHTML
+        removeSalePrice(body.firstElementChild!, done ? '梨12元' : '梨10元')
+        const hand = body.firstElementChild!.innerHTML
+        if (restore) {
+          fireEvent.focusOut(body.firstElementChild!)
+          const tail = body.querySelectorAll('p')[1]
+          fireEvent.click(tail)
+          const text = tail.firstChild as Text
+          text.appendData('暂记')
+          fireEvent.input(tail, { inputType: 'insertText', data: '暂记' })
+          fireEvent.focusOut(tail)
+          undoEdit()
+          expect(body.firstElementChild!.innerHTML).toBe(hand)
+        }
+        const session = ctl.articleSession()
+        toast.mockClear()
+        await click(action)
+        expect(body.firstElementChild!.innerHTML).toBe(hand)
+        expect(body.querySelectorAll('p')[1].textContent).toBe('甲稿错字')
+        expect(ctl.articleSession() === session).toBe(true)
+        expect(ctl.store.get().ftCheck!.fixes.map(f => f.done)).toEqual([done, false])
+        expect(ctl.articleSession()!.input.textFixes ?? []).toEqual(done ? [saleFix] : [])
+        expect(toast).toHaveBeenCalledWith(expect.stringContaining('保留'), 'warning')
+        undoEdit()
+        expect(body.innerHTML).toBe(before)
+        expect(ctl.store.get().site?.bodyEdited).toBe(false)
+        await click(action)
+        expect(body.querySelector('strong')!.textContent).toBe(done ? '梨10元' : '梨12元')
+        expect(body.querySelectorAll('p')[1].textContent).toBe(action === '全部改正' ? '甲稿正字' : '甲稿错字')
+      })
+    }
+  }
+}
+
+it('手动稿纯文本中选删原节点也不能由同段末尾手写文字接替', async () => {
+  const body = await open('梨10元', [saleFix])
+  const p = body.firstElementChild!
+  const original = p.firstChild
+  typeAndMark(p, 4, '1，梨10元是旧价，现价梨13元', '1')
+  const range = document.createRange()
+  range.setStart(p, 0)
+  range.setEnd(p.lastChild!, 1)
+  range.deleteContents()
+  fireEvent.input(p, { inputType: 'deleteContentBackward' })
+  expect(p.contains(original)).toBe(false)
+  expect(p.textContent).toBe('梨10元是旧价，现价梨13元')
+  await expectBlocked(p, false)
+  undoEdit()
+  expect(body.textContent).toBe('梨10元')
+})
+
+it('手动稿只拆分原价后补的上标，单撤、整页恢复和再改都保留手写尾句', async () => {
+  const body = await open([salePrice, '旁段'], [saleFix])
+  const original = body.innerHTML
+  await click('改正')
+  const p = body.firstElementChild!
+  const text = p.querySelector('strong')!.firstChild as Text
+  typeAndMark(p, text.length, '1，现价梨13元', '1', '上标', text)
+  expect(text.parentNode === p.querySelector('strong')).toBe(true)
+  fireEvent.focusOut(p)
+  edit(body.querySelectorAll('p')[1], '暂改')
+  await click('撤销')
+  expect(text.data).toBe('梨10元')
+  undoEdit()
+  expect(body.querySelector('strong')!.innerHTML).toBe('梨10元<sup>1</sup>，现价梨13元')
+  await click('改正')
+  expect(body.querySelector('strong')!.innerHTML).toBe('梨12元<sup>1</sup>，现价梨13元')
+  undoEdit()
+  expect(body.innerHTML).toBe(original.replace('梨10元', '梨12元'))
+})
+
+for (const changed of [false, true]) {
+  it('手动稿整段换序后' + (changed ? '手写旧价仍失效' : '原价仍可单撤并按历史还原'), async () => {
+    const body = await open([salePrice, '旁段'], [saleFix])
+    const original = body.innerHTML
+    await click('改正')
+    const p = body.firstElementChild!
+    const tail = body.querySelectorAll('p')[1]
+    if (changed) removeSalePrice(p, '梨12元')
+    else {
+      fireEvent.click(tail)
+      const text = tail.firstChild as Text
+      text.appendData('暂记')
+      fireEvent.input(tail, { inputType: 'insertText', data: '暂记' })
+    }
+    tail.after(p)
+    fireEvent.focusOut(changed ? p : tail)
+    await click('撤销')
+    expect(p.querySelector('strong')!.textContent).toBe(changed ? '梨12元是旧价，现价梨13元' : '梨10元')
+    expect(ctl.store.get().ftCheck!.fixes[0].done).toBe(changed)
+    undoEdit()
+    expect(body.innerHTML).toBe(changed ? original.replace('梨10元', '梨12元') : original)
+  })
+}
