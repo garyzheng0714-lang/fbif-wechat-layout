@@ -1380,10 +1380,10 @@ export function initApp(initialTemplate, host) {
     if (!proof || !prev?.lines || _articleSession.title !== next.title) return false;
     const source = prev.sourceLines || prev.lines;
     const target = result.sourceLines || result.lines;
-    if (source.length !== target.length || source.some((line, i) => line !== target[i])) return false;
+    if (source.length !== target.length || source.some((line, i) => !sameLine(line, target[i]))) return false;
     if ((result.appliedTextFixes || []).length !== next.input.textFixes.length) return false;
     const end = !next.bodyOnly && Number.isInteger(result.siteFooterLineStart) ? result.siteFooterLineStart : source.length;
-    if (prev.lines.slice(end).some((line, i) => line !== result.lines[end + i])) return false;
+    if (prev.lines.slice(end).some((line, i) => !sameLine(line, result.lines[end + i]))) return false;
     const oldNodes = textNodes(proofFragment(prev.lines.slice(0, end).join('\n')));
     const newNodes = textNodes(proofFragment(result.lines.slice(0, end).join('\n')));
     if (oldNodes.length !== newNodes.length) return false;
@@ -1415,10 +1415,30 @@ export function initApp(initialTemplate, host) {
     return true;
   }
 
-  function previewBody() {
-    const body = proofFragment(contentArea.innerHTML.split('<!--fbif-preview-footer-->')[0]);
-    stripTransientEditorArtifacts(body);
-    return body;
+  // 同一张图有两种写法：导入时预览换成了图片数据，重排出来的可能还是原地址。
+  // 认是不是同一份稿子要按图认，只差写法不算改过正文，也不算原稿变了。
+  function byImage(html) {
+    return String(html || '').replace(/\bsrc=(["'])([^"']+)\1/g, (_, q, src) => {
+      const key = uploadedImageMapKey(src);
+      return `src=${q}${_lazyImageOriginMap.get(key) || key}${q}`;
+    });
+  }
+
+  function sameLine(a, b) {
+    return a === b || byImage(a) === byImage(b);
+  }
+
+  // 预览正文还是不是排出来的这份，没有手改过。
+  function previewUnedited(articleHtml) {
+    const shown = contentArea.innerHTML.split('<!--fbif-preview-footer-->')[0];
+    return [String, byImage].some(normalize => {
+      const [clean, body] = [articleHtml, shown].map(html => {
+        const part = proofFragment(normalize(html));
+        stripTransientEditorArtifacts(part);
+        return part;
+      });
+      return clean.isEqualNode(body);
+    });
   }
 
   // 等重排时配图刚加载完、定位高亮到时消失，都只动临时标记，不算改过正文。
@@ -1475,11 +1495,7 @@ export function initApp(initialTemplate, host) {
       .map(fix => ({ wrong: String(fix.wrong || ''), correct: String(fix.correct || ''), evidence: String(fix.evidence || '') }));
     if (options && copiesToFoodTalksCms()) {
       if (_articleInputPending) return false;
-      if (!options.bodyEdited) {
-        const clean = proofFragment(_articleSession.articleHtml);
-        stripTransientEditorArtifacts(clean);
-        if (!clean.isEqualNode(previewBody())) return false;
-      }
+      if (!options.bodyEdited && !previewUnedited(_articleSession.articleHtml)) return false;
       // 到版本门提交时才换列表，等待重排期间的打字也不能被覆盖。
       const edited = options.bodyEdited || !!siteProofs.get(_articleSession)?.retyped;
       const proofread = { input: { ..._articleSession.input, textFixes }, edited, preview: previewState() };
@@ -1710,6 +1726,7 @@ export function initApp(initialTemplate, host) {
         const transferMmbiz = !!template.transferMmbiz;
         requiresWechatTransfer = transferMmbiz;
         const needsCopyTransfer = isFeishuDocument && !(window._skipUpload && input.sourceIsDocx && !transferMmbiz);
+        if (copiesToFoodTalksCms() && ready.replacements.size > 0) stagedLazyOriginMap = new Map(ready.replacements);
         if (needsCopyTransfer) {
           const copyReady = await uploadNonCdnImages(session.articleCopy, session.footerCopy, {
             transferMmbiz,
@@ -1750,19 +1767,8 @@ export function initApp(initialTemplate, host) {
             }
             if (nextMap.size > 0) stagedUploadedImageMap = nextMap;
           }
-          if (copiesToFoodTalksCms()) {
-            const originMap = new Map();
-            if (ready.replacements) {
-              for (const [origSrc, dataUrl] of ready.replacements.entries()) {
-                originMap.set(origSrc, dataUrl);
-              }
-            }
-            if (copyReady.materializedReplacements) {
-              for (const [origSrc, dataUrl] of copyReady.materializedReplacements.entries()) {
-                originMap.set(origSrc, dataUrl);
-              }
-            }
-            if (originMap.size > 0) stagedLazyOriginMap = originMap;
+          if (copiesToFoodTalksCms() && copyReady.materializedReplacements?.size > 0) {
+            stagedLazyOriginMap = new Map([...(stagedLazyOriginMap || []), ...copyReady.materializedReplacements]);
           }
           session.articleCopy = copyReady.articleCopy;
           session.footerCopy = copyReady.footerCopy;
