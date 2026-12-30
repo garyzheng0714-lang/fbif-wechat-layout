@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { Button, Icons, openToast } from 'lark-design'
+import { siteFooterBoundaryFor } from './channel-handoff'
 
 // FoodTalks 预览区轻编辑浮层（所有浮层经 Portal 挂到 document.body，绝不污染 #contentArea DOM 或复制结果）：
 //   - 静态 99% 时间零虚线框、零常驻按钮，保持官网文章页纯净外观；
@@ -14,41 +15,19 @@ export type BlockLevel = 'p' | 'h2' | 'h3'
 const TEXT_SELECTOR = 'p, h2, h3, h4, li, figcaption'
 const BLOCK_SELECTOR = 'figure.image, figure, p, h2, h3, h4, ul, ol, table, section, blockquote'
 const MEDIA_SELECTOR = 'img, video, audio, iframe, table, hr, svg'
-const FOOTER_MARKER = 'fbif-preview-footer'
-const SITE_FOOTER_START_MARKER = 'fbif-site-footer-start'
 const FLUSH_INLINE_EDIT_EVENT = 'fbif:flush-inline-edit'
 const OPENING_ATTRIBUTION_RE = /原创|转载|来源|出处|授权发布/
 const INVISIBLE_TEXT_RE = /[\s\u00a0\u200b\u200c\u200d\ufeff]+/g
 
-function hasExplicitSiteFooterMarker(root: HTMLElement): boolean {
-  for (const child of Array.from(root.childNodes)) {
-    if (child.nodeType === 8 && child.nodeValue === SITE_FOOTER_START_MARKER) return true
-  }
-  return false
-}
-
-function isInsideFooter(el: HTMLElement, root: HTMLElement): boolean {
-  if (el.closest('[data-block-id], .ft-footer')) return true
-  const hasExplicit = hasExplicitSiteFooterMarker(root)
-  for (const child of Array.from(root.childNodes)) {
-    const isBoundary =
-      (child.nodeType === 8 && (child.nodeValue === SITE_FOOTER_START_MARKER || child.nodeValue === FOOTER_MARKER)) ||
-      (!hasExplicit &&
-        child.nodeType === 1 &&
-        (child as HTMLElement).tagName === 'P' &&
-        ((child as HTMLElement).textContent || '').trim() === '提示：')
-    if (isBoundary) {
-      if (child === el) return true
-      return !!(child.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)
+function isInsideFooter(node: Node, root: HTMLElement): boolean {
+  const isBoundary = siteFooterBoundaryFor(root)
+  // 嵌套段落也要检查同层和外层的显式边界。编辑器只在顶层用提示段推断拖尾。
+  for (let block: Node | null = node; block && block !== root; block = block.parentNode) {
+    const topLevel = block.parentNode === root
+    for (let sibling: Node | null = block; sibling; sibling = sibling.previousSibling) {
+      if (isBoundary(sibling, topLevel)) return true
     }
   }
-  return false
-}
-
-function isFooterBoundaryNode(node: Node | null, root: HTMLElement): boolean {
-  if (!node) return false
-  if (node.nodeType === 8 && (node.nodeValue === SITE_FOOTER_START_MARKER || node.nodeValue === FOOTER_MARKER)) return true
-  if (node.nodeType === 1) return isInsideFooter(node as HTMLElement, root)
   return false
 }
 
@@ -123,7 +102,7 @@ function normalizeCaptionSpacerAfter(anchor: HTMLElement | null, root: HTMLEleme
 function nextSiblingBeforeFooter(el: HTMLElement, root: HTMLElement): HTMLElement | null {
   let cursor: Node | null = el.nextSibling
   while (cursor) {
-    if (isFooterBoundaryNode(cursor, root)) return null
+    if (isInsideFooter(cursor, root)) return null
     if (cursor.nodeType === 1) return cursor as HTMLElement
     cursor = cursor.nextSibling
   }
@@ -797,14 +776,18 @@ export function SiteBodyEditor({
     // 先还原编辑态属性再取撤销前快照，避免撤销栈或持久化 HTML 混入 contenteditable / ed-inline-editing。
     restoreEditAttrs(activeEl, snap)
     const beforeConvertHtml = contentEl.innerHTML
-    const hadTextChanges = !!snap && activeEl.innerHTML !== snap.elHtml
+    // 校对历史按回调当时的 DOM 记录位置。换标签会增删空行，先在原段提交未失焦的输入。
+    const inputHtml = activeEl.innerHTML
+    if (snap && inputHtml !== snap.elHtml) {
+      activeSnapshotRef.current = { ...snap, fullHtml: beforeConvertHtml, elHtml: inputHtml }
+      onRecordEdit(snap.fullHtml, 'text')
+    }
     const converted = convertBlockLevel(activeEl, target, contentEl)
     if (!converted) {
       enterEdit(activeEl)
       return
     }
     const cleanAfterHtml = contentEl.innerHTML
-    if (hadTextChanges && snap) onRecordEdit(snap.fullHtml, 'text')
     onRecordEdit(beforeConvertHtml, 'text')
 
     activeSnapshotRef.current = {

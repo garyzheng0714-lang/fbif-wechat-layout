@@ -83,8 +83,9 @@ export interface EngineApi {
   setArticleFooterProfileOverride(value: Json): unknown
   setArticleStrategy(strategy: string, opts?: Json): unknown
   setArticleRepost(isRepost: boolean): unknown
-  setTextFixes(fixes: Json): unknown
-  captureManualUndo?(): ((html: string) => string | null) | undefined
+  setTextFixes(fixes: Json, options?: { bodyEdited: boolean }): unknown
+  /** 局部撤销返回快照或 null。全撤交由引擎重新排版时，布尔值表示是否已接手。 */
+  captureManualUndo?(): ((html: string, finish?: (restore: () => void) => void) => string | null | boolean) | undefined
   updateThemePreview(config: Json): void
   getArticleSession(): Json
   getLastRenderInput(): Json
@@ -94,6 +95,7 @@ export interface EngineApi {
   getArticleImageSrcs(): string[]
   copyContent(): Promise<unknown>
   copyEditedContent?(source: string | HTMLElement, options?: { reprint?: boolean }): Promise<EditedCopyResult>
+  syncSiteProofHistory?(action: 'edit' | 'undo'): boolean
   syncFailedImageMarks?(): void
   copyHTMLSource(): Promise<unknown>
   retryUpload(): Promise<unknown>

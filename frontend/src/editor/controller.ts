@@ -18,6 +18,7 @@ import {
   loadEditorKernel,
   type ArticleCheck,
   type Channel,
+  type CheckFix,
   type CheckState,
   type ChromeState,
   type EditedCopyResult,
@@ -683,7 +684,7 @@ export function createEditorController({
       canonicalizeURL()
       currentTemplateId = pack.templateId
       if (channel === 'ft') {
-        site = createSiteEditor({
+        const editor = createSiteEditor({
           k,
           pack: () => pack,
           engine: () => engine,
@@ -695,6 +696,13 @@ export function createEditorController({
           sync: (rerender, opts) => void syncEngineConfig(rerender, opts),
           onChange: view => store.set({ site: view }),
         })
+        site = {
+          ...editor,
+          setBodyEdited(edited) {
+            if (edited && ftCheck) engine?.syncSiteProofHistory?.('edit')
+            editor.setBodyEdited(edited)
+          },
+        }
       }
       if (channel === 'mp') {
         mp = createMpEditor({
@@ -891,11 +899,42 @@ export function createEditorController({
         getTitleEl: refsTitle,
         getContentEl: () => host.contentArea,
         getSession: () => engine?.getArticleSession(),
-        setTextFixes: (fixes: Json) => engine?.setTextFixes(fixes),
-        onChange: (next: CheckState | null) => store.set({ ftCheck: next }),
+        setTextFixes: async (fixes: Json) => {
+          flushInlineEdit(host.contentArea)
+          const id = store.get().articleId
+          const ok = await engine?.setTextFixes(fixes, { bodyEdited: !!store.get().site?.bodyEdited })
+          if (!ok && !disposed && id === store.get().articleId) {
+            toast('正文已变化，无法安全应用这次校对。已保留当前内容，请核对后手动修改。', 'warning')
+          }
+          return ok
+        },
+        onChange: updateFtCheck,
       })
       cleanups.push(() => ftCheck?.destroy())
     }
+  }
+
+  // 全撤后会重新校对恢复的正文。已改正的词可能不再由服务端报错，
+  // 只为引擎本次核实过、仍在生效的修正保留单撤，不复用旧建议的下标。
+  const restoredUndo = new WeakMap<CheckFix, () => void>()
+  function updateFtCheck(next: CheckState | null) {
+    const session = engine?.getArticleSession()
+    const applied = session?.input?.retainManualFixUndo && session.result?.appliedTextFixes
+    if (next?.status === 'done' && Array.isArray(applied) && applied.length) {
+      const fixes = next.fixes.slice()
+      for (const fix of applied) {
+        if (fixes.some(row => row.wrong === fix.wrong && row.correct === fix.correct && row.evidence === fix.evidence)) continue
+        const row: CheckFix = { ...fix, spot: null, done: true, fixable: true }
+        restoredUndo.set(row, () => {
+          if (engine?.getArticleSession() === session) {
+            void engine?.setTextFixes(applied.filter(item => item !== fix))
+          }
+        })
+        fixes.push(row)
+      }
+      next = { ...next, fixes }
+    }
+    store.set({ ftCheck: next })
   }
 
   // FoodTalks：每篇新稿重置文章信息、原创/转载，清掉上一篇的拖尾换图；规则就绪了拖尾面板才能改。
@@ -1028,23 +1067,39 @@ export function createEditorController({
     // 复制
     copy: () => void engine?.copyContent(),
     retryUpload: () => void engine?.retryUpload(),
-    syncFailedImageMarks: () => engine?.syncFailedImageMarks?.(),
+    // 整页撤销刚恢复预览 DOM，同步手动稿校对和图片标记。
+    syncFailedImageMarks: () => {
+      if (ftCheck && engine?.syncSiteProofHistory?.('undo') === false) {
+        toast('已保留撤销后的正文，部分校对位置已变化，请手动核对。', 'warning')
+      }
+      engine?.syncFailedImageMarks?.()
+    },
     /** 公众号编辑器的载体、AI 校对、底部区域、更多文章；FoodTalks 编辑器是 null。 */
     mp: () => mp,
     /** FoodTalks 编辑器的文章信息、原创/转载、拖尾；公众号编辑器是 null。 */
     site: () => site,
     /** FoodTalks 编辑器的 AI 校对操作（手动贴链接且有发稿权限时可用）。 */
-    ftCheckActions: () =>
-      ftCheck
-        ? {
-            retry: () => ftCheck?.retry(),
-            fixAll: () => ftCheck?.fixAll(),
-            fix: (i: number) => ftCheck?.fix(i),
-            undo: (i: number) => ftCheck?.undo(i),
-            show: (kind: 'fixes' | 'issues' | 'notes', i: number) => ftCheck?.show(kind, i),
-            setNotesOpen: (open: boolean) => ftCheck?.setNotesOpen(open),
-          }
-        : null,
+    ftCheckActions: () => {
+      if (!ftCheck) return null
+      const id = store.get().articleId
+      // 换回原文后，同一下标可能已经对应另一条建议。只接受当前卡片的操作。
+      const shown = store.get().ftCheck
+      const current = () => !disposed && store.get().articleId === id && store.get().ftCheck === shown
+      return {
+        retry: () => { if (current()) ftCheck?.retry() },
+        fixAll: () => { if (current()) ftCheck?.fixAll() },
+        fix: (i: number) => { if (current()) ftCheck?.fix(i) },
+        undo: (i: number) => {
+          if (!current()) return
+          const row = shown?.fixes[i]
+          const restore = row && restoredUndo.get(row)
+          if (restore) restore()
+          else ftCheck?.undo(i)
+        },
+        show: (kind: 'fixes' | 'issues' | 'notes', i: number) => { if (current()) ftCheck?.show(kind, i) },
+        setNotesOpen: (open: boolean) => { if (current()) ftCheck?.setNotesOpen(open) },
+      }
+    },
     /** 读取当前导入会话（供 FoodTalks 发稿态读封面、摘要、来源等）。 */
     articleSession: () => engine?.getArticleSession() ?? null,
     captureManualUndo: () => engine?.captureManualUndo?.(),

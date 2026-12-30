@@ -114,15 +114,6 @@ function isSpacerElement(el: HTMLElement): boolean {
   return !(el.textContent || '').replace(/\u00a0/g, ' ').trim() && !el.querySelector('img, table, iframe, video')
 }
 
-function isSiteFooterBoundary(node: ChildNode, hasExplicitMarker = false): boolean {
-  if (node.nodeType === 8 && (node.nodeValue === SITE_FOOTER_START_MARKER || node.nodeValue === FOOTER_MARKER)) return true
-  if (node.nodeType !== 1) return false
-  const el = node as HTMLElement
-  if (el.matches('[data-block-id], .ft-footer')) return true
-  if (!hasExplicitMarker && el.tagName === 'P' && (el.textContent || '').trim() === '提示：') return true
-  return false
-}
-
 function isAutoOpeningAttribution(el: HTMLElement): boolean {
   if (el.classList.contains('ft-source') || el.getAttribute('data-role') === 'author') return true
   if (el.tagName !== 'P') return false
@@ -233,6 +224,28 @@ function imageBlockFromImg(img: HTMLImageElement, blankBefore: boolean): Json | 
 
 const NESTED_BLOCK_SELECTOR = 'p, h2, h3, h4, figure, table, ul, ol, blockquote'
 
+const bodyOnlyByRoot = new WeakMap<HTMLElement, () => boolean>()
+
+export function bindSiteBodyOnly(root: HTMLElement, read: () => boolean) {
+  bodyOnlyByRoot.set(root, read)
+  return () => { bodyOnlyByRoot.delete(root) }
+}
+
+// 编辑和取块使用同一条边界。只有旧混合稿才把独立的“提示：”当作拖尾。
+export function siteFooterBoundaryFor(root: HTMLElement) {
+  const hasExplicit = Array.from(root.childNodes).some(
+    node => node.nodeType === 8 && node.nodeValue === SITE_FOOTER_START_MARKER,
+  )
+  return (node: Node, allowTip = true): boolean => {
+    if (node.nodeType === 8) return node.nodeValue === SITE_FOOTER_START_MARKER || node.nodeValue === FOOTER_MARKER
+    if (node.nodeType !== 1) return false
+    const el = node as Element
+    if (el.matches('[data-block-id], .ft-footer')) return true
+    if (!allowTip || hasExplicit || el.tagName !== 'P' || el.textContent?.trim() !== '提示：') return false
+    return !bodyOnlyByRoot.get(root)?.()
+  }
+}
+
 /**
  * 从 FoodTalks 预览正文容器抽取中立 Block[]（停在页脚边界，跳过自动生成的开头斜体来源段）。
  * 用于用户在 FoodTalks 预览区做过轻编辑或自动转载任务缺少原始 blocks 时的跨渠道切换。
@@ -249,9 +262,7 @@ export function extractBlocksFromSiteContent(root: HTMLElement | null | undefine
     return value
   }
 
-  const hasExplicitSiteMarker = Array.from(root.childNodes).some(
-    node => node.nodeType === 8 && node.nodeValue === SITE_FOOTER_START_MARKER,
-  )
+  const isSiteFooterBoundary = siteFooterBoundaryFor(root)
   const visitElement = (el: HTMLElement) => {
     if (isSpacerElement(el)) {
       pendingBlank = true
@@ -330,7 +341,7 @@ export function extractBlocksFromSiteContent(root: HTMLElement | null | undefine
     }
     if ((tag === 'DIV' || tag === 'SECTION') && el.querySelector(NESTED_BLOCK_SELECTOR)) {
       for (const child of Array.from(el.childNodes)) {
-        if (isSiteFooterBoundary(child, hasExplicitSiteMarker)) return
+        if (isSiteFooterBoundary(child)) return
         if (child.nodeType === 1) visitElement(child as HTMLElement)
       }
       return
@@ -355,7 +366,7 @@ export function extractBlocksFromSiteContent(root: HTMLElement | null | undefine
   }
 
   for (const child of Array.from(root.childNodes)) {
-    if (isSiteFooterBoundary(child, hasExplicitSiteMarker)) break
+    if (isSiteFooterBoundary(child)) break
     if (child.nodeType === 1) {
       visitElement(child as HTMLElement)
     } else if (child.nodeType === 3) {

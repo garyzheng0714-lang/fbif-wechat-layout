@@ -11,6 +11,7 @@ let ctl: EditorController
 let publish: SitePublishController
 let engine: EngineApi & { getClipboardHtml(): string }
 let writes = 0
+let pauseCheck: (() => Promise<void>) | undefined
 const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
 const issue = { wrong: '错字', correct: '正字', evidence: '甲款错字' }
 
@@ -43,10 +44,11 @@ vi.mock('../src/lib/kernel', async original => ({
       const id = path.slice('templates/'.length, -3)
       return { default: {
         id, formats: ['.md'], copyTarget: 'foodtalks-cms',
-        processBlocks: ({ blocks }: { blocks: { runs: { text: string }[] }[] }) => ({
+        // 两种版式共用模板，实际选择由渲染上下文中的账号决定。
+        processBlocks: ({ blocks }: { blocks: { runs: { text: string }[] }[] }, opts: { context: { pack: { id: string } } }) => ({
           lines: blocks.map(block => {
             const p = document.createElement('p')
-            p.dataset.variant = id
+            p.dataset.variant = opts.context.pack.id
             p.textContent = block.runs.map(run => run.text).join('')
             return p.outerHTML
           }),
@@ -66,7 +68,9 @@ vi.mock('../src/lib/kernel', async original => ({
         fetchImpl: async (_url: string, options: RequestInit) => {
           if (!options.body) return Response.json({ enabled: true })
           const html = JSON.parse(String(options.body)).site_html || ''
-          return Response.json({ status: 'done', fixes: html.includes(issue.evidence) ? [issue] : [], issues: [], notes: [] })
+          if (html.includes(issue.evidence)) await pauseCheck?.()
+          const second = html.includes('另检') && html.includes('乙款错字') ? [{ ...issue, evidence: '乙款错字' }] : []
+          return Response.json({ status: 'done', fixes: html.includes(issue.evidence) ? [issue] : second, issues: [], notes: [] })
         },
       }),
     }
@@ -80,6 +84,7 @@ vi.mock('../src/lib/kernel', async original => ({
 }))
 
 afterEach(() => {
+  pauseCheck = undefined
   cleanup()
   sessionStorage.clear()
   history.replaceState(null, '', '/')
@@ -95,7 +100,7 @@ async function mount() {
     expect(ctl).not.toBe(previous)
     expect(ctl.store.get().phase).toBe('ready')
     expect(ctl.store.get().rule.state).toBe('resolved')
-  })
+  }, { timeout: 4000 })
   return view.getByTestId('article')
 }
 
@@ -110,7 +115,7 @@ async function open(...lines: string[]) {
   history.replaceState(null, '', '/ft/ft-default')
   vi.stubGlobal('isSecureContext', true)
   vi.stubGlobal('ClipboardItem', class { static supports() { return true } })
-  vi.stubGlobal('fetch', async () => new Response('p { color: inherit }'))
+  vi.stubGlobal('fetch', async () => new Response('.wx-leaf{color:inherit}.wx-t{font-size:16px}.wx-bold{font-weight:bold}.wx-a{color:blue}'))
   Object.defineProperty(navigator, 'clipboard', {
     configurable: true, value: { write: async () => { writes++ }, writeText: async () => {} },
   })
@@ -365,4 +370,181 @@ it('两段原有同样正字时只回退证据确认的那段', async () => {
   await revoke()
   expect(texts(body)).toEqual(['甲款正字', '甲款错字', '后补'])
   expect(await copied()).toEqual(texts(body))
+})
+
+function variant(root: Element) {
+  return root.querySelector('p')?.dataset.variant
+}
+
+function htmlVariant(html: string) {
+  const box = document.createElement('div')
+  box.innerHTML = html
+  return variant(box)
+}
+
+async function suggestionFromEdit() {
+  const body = await open('甲款无误', '乙款错字')
+  await waitFor(() => expect(publish.checkState?.status).toBe('done'))
+  expect(publish.checkState?.fixes.length).toBe(0)
+  edit(body, 0, '甲款错字')
+  await change()
+  await waitFor(() => expect(publish.checkState?.fixes[0]?.fixable).toBe(true))
+  return body
+}
+
+it('换版产生的校对建议在手改全撤后不能误改另一段同词', async () => {
+  const body = await suggestionFromEdit()
+  const old = publish.checkActions!
+  undo()
+  expect(texts(body)).toEqual(['甲款无误', '乙款错字'])
+  // 撤销前已取到的动作也不能在恢复后的正文上继续改字。
+  await act(async () => { old.fix(0) })
+  expect(texts(body)).toEqual(['甲款无误', '乙款错字'])
+  expect(await copied()).toEqual(texts(body))
+  await waitFor(() => expect(publish.checkState?.fixes.length).toBe(0))
+})
+
+it('只命中过手改内容的校对已执行时，全撤不能把修正移到另一段', async () => {
+  const body = await suggestionFromEdit()
+  await correct()
+  expect(texts(body)).toEqual(['甲款正字', '乙款错字'])
+  undo()
+  expect(publish.canUndo).toBe(false)
+  expect(texts(body)).toEqual(['甲款无误', '乙款错字'])
+  expect(await copied()).toEqual(texts(body))
+  await change('ft-default')
+  expect(texts(body)).toEqual(['甲款无误', '乙款错字'])
+})
+
+for (const reopen of [false, true]) {
+  it('手改全撤后预览和富文本使用当前版式，重开=' + reopen, async () => {
+    let body = await open('甲款无误', '乙款错字')
+    const first = variant(body)
+    edit(body, 0, '改动')
+    await change()
+    const selected = variant(body)
+    expect(first).toBe('ft-default')
+    expect(selected).toBe('ft-series')
+    expect(selected).not.toBe(first)
+    undo()
+    if (reopen) {
+      window.dispatchEvent(new Event('beforeunload'))
+      cleanup()
+      body = await mount()
+    }
+    expect(await copied()).toEqual(['甲款无误', '乙款错字'])
+    const saved = engine.captureSnapshot()
+    expect([variant(body), htmlVariant(engine.getClipboardHtml()), htmlVariant(saved.closure_state.article_copy)])
+      .toEqual([selected, selected, selected])
+    expect(ctl.store.get().site?.bodyEdited).toBe(false)
+  })
+}
+
+it('原稿可定位的校对在全撤手改后仍可正常单撤和再次改正', async () => {
+  const body = await open('甲款错字', '乙款错字', '尾段')
+  await correct()
+  edit(body, 2, '手写')
+  await change()
+  const selected = variant(body)
+  undo()
+  expect(texts(body)).toEqual(['甲款正字', '乙款错字', '尾段'])
+  expect(variant(body)).toBe(selected)
+  await revoke()
+  expect(texts(body)).toEqual(['甲款错字', '乙款错字', '尾段'])
+  await correct()
+  expect(await copied()).toEqual(['甲款正字', '乙款错字', '尾段'])
+})
+
+it('先在同段续写再换版校对，全撤只去掉续写，不撤原句有效修正', async () => {
+  const body = await open('甲款错字', '乙款错字')
+  edit(body, 0, '甲款错字后补')
+  await change()
+  await correct()
+  expect(texts(body)).toEqual(['甲款正字后补', '乙款错字'])
+  undo()
+  expect(texts(body)).toEqual(['甲款正字', '乙款错字'])
+  expect(await copied()).toEqual(texts(body))
+  // 重查时正文是正字，服务端可以不再报这一条。单撤仍要能恢复原字。
+  await revoke()
+  expect(texts(body)).toEqual(['甲款错字', '乙款错字'])
+  await correct()
+  expect(texts(body)).toEqual(['甲款正字', '乙款错字'])
+})
+
+for (const [original, edited] of [
+  [['甲款 错字，甲款错字'], '甲款错字'],
+  [['甲款“错字”，甲款错字'], '甲款错字'],
+  [['甲款错字，甲款　错字'], '甲款错字'],
+  [['甲款错字', '甲款错字'], ''],
+] as const) {
+  it('全撤不把校对移到归一化后重复的原句 ' + original.join(' / '), async () => {
+    const body = await open(...original)
+    edit(body, 0, edited)
+    await change()
+    await correct()
+    expect(texts(body)).toEqual(['甲款正字'])
+    undo()
+    expect(texts(body)).toEqual(original)
+    expect(ctl.articleSession()!.input.textFixes).toEqual([])
+    expect(await copied()).toEqual(original)
+  })
+}
+
+it('全撤带回已改正项后，导入同文新稿仍能重新校对', async () => {
+  const body = await open('甲款错字')
+  edit(body, 0, '甲款错字后补')
+  await change()
+  await correct()
+  undo()
+  await waitFor(() => expect(publish.checkState?.fixes[0]?.done).toBe(true))
+  const id = ctl.store.get().articleId
+  await load(['甲款错字'])
+  expect(ctl.store.get().articleId).not.toBe(id)
+  await correct()
+  expect(texts(body)).toEqual(['甲款正字'])
+})
+
+it('全撤后手改稿的迟到校对结果不应重新显示', async () => {
+  const body = await open('甲款无误', '乙款错字')
+  await waitFor(() => expect(publish.checkState?.status).toBe('done'))
+  let release!: () => void
+  const waiting = new Promise<void>(resolve => { release = resolve })
+  let started = false
+  pauseCheck = () => { started = true; return waiting }
+  edit(body, 0, '甲款错字')
+  await change()
+  await waitFor(() => expect(started).toBe(true))
+  undo()
+  await act(async () => { release() })
+  await waitFor(() => expect(publish.checkState?.status).toBe('done'))
+  expect(publish.checkState?.fixes.length).toBe(0)
+  expect(await copied()).toEqual(['甲款无误', '乙款错字'])
+})
+
+it('同一段只剩另一处错词时全撤不重新套用已失效的校对', async () => {
+  const body = await open('甲款无误，乙款错字')
+  edit(body, 0, '甲款错字，乙款错字')
+  await change()
+  await correct()
+  expect(texts(body)).toEqual(['甲款正字，乙款错字'])
+  undo()
+  expect(await copied()).toEqual(['甲款无误，乙款错字'])
+  await change('ft-default')
+  expect(texts(body)).toEqual(['甲款无误，乙款错字'])
+})
+
+it('全撤后别的有效建议占同一下标，旧动作失效，新动作仍能改正', async () => {
+  const body = await open('甲款无误', '乙款错字', '另检')
+  await waitFor(() => expect(publish.checkState?.fixes[0]?.evidence).toBe('乙款错字'))
+  edit(body, 0, '甲款错字')
+  await change()
+  await waitFor(() => expect(publish.checkState?.fixes[0]?.evidence).toBe('甲款错字'))
+  const old = publish.checkActions!
+  undo()
+  await waitFor(() => expect(publish.checkState?.fixes[0]?.evidence).toBe('乙款错字'))
+  await act(async () => { old.fix(0) })
+  await act(async () => { old.fixAll() })
+  expect(await copied()).toEqual(['甲款无误', '乙款错字', '另检'])
+  await correct()
+  expect(texts(body)).toEqual(['甲款无误', '乙款正字', '另检'])
 })

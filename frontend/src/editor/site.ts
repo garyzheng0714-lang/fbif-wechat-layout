@@ -213,6 +213,11 @@ function isImageBlock(block: Json): boolean {
   return block?.type === 'titled_image' || block?.type === 'image'
 }
 
+// 正文轻编辑重排会重建 payload。同稿拖尾按稿号识别，旧输入无稿号时沿用原判断。
+function footerArticleKey(articleId: number, payload: unknown) {
+  return articleId > 0 ? articleId : payload
+}
+
 function footerStateKey(accountId: string, presetId: string): string {
   return `ft.footer.bottom_blocks.v2::${String(accountId || 'default')}::${String(presetId || 'default')}`
 }
@@ -259,7 +264,7 @@ export function createSiteEditor(deps: SiteDeps) {
   let articleFooterStates: Record<string, Json> = {}
   let fields: Record<string, Json> = {}
   let bdCardAssetID = ''
-  let lastArticlePayload: unknown = null
+  let lastFooterArticleKey: unknown = null
   /** 空白页导入前若已手调方案或拖尾开关，首次 sessionActivated 保留这批预调，不误清空。 */
   let pendingPreImport = false
   let panel: Panel | null = null
@@ -276,7 +281,7 @@ export function createSiteEditor(deps: SiteDeps) {
     articleFooterStates: Record<string, Json>
     fields: Record<string, Json>
     bdCardAssetID: string
-    lastArticlePayload: unknown
+    lastFooterArticleKey: unknown
     pendingPreImport: boolean
   } | null = null
   const legacyCleanedAccounts = new Set<string>()
@@ -300,7 +305,7 @@ export function createSiteEditor(deps: SiteDeps) {
     return presetList().some(p => String(p?.id || '') === presetOverride) ? presetOverride : ''
   }
   const effectivePresetId = (): string => resolvedPresetOverride() || String(autoMatchedPreset()?.id || '')
-  const isReplacingArticle = () => imported !== null || lastArticlePayload !== null
+  const isReplacingArticle = () => imported !== null || lastFooterArticleKey !== null
 
   // 规则就绪后一次性清掉历史上留在 localStorage 里的跨篇旧缓存（红线 20：就绪前绝不碰 storage）。
   function cleanupLegacyStorageIfReady() {
@@ -418,6 +423,16 @@ export function createSiteEditor(deps: SiteDeps) {
     fields = fieldsFromOverride(state.override)
     panel = state
     return state
+  }
+
+  function restoreArticleFooterState(saved: NonNullable<typeof rollbackBeforeInput>) {
+    presetOverride = saved.presetOverride
+    articleFooterStates = { ...saved.articleFooterStates }
+    fields = { ...saved.fields }
+    bdCardAssetID = saved.bdCardAssetID
+    lastFooterArticleKey = saved.lastFooterArticleKey
+    pendingPreImport = saved.pendingPreImport
+    panel = null
   }
 
   function resetArticleFooterState(keepPresetOverride: boolean) {
@@ -623,7 +638,7 @@ export function createSiteEditor(deps: SiteDeps) {
           articleFooterStates: { ...articleFooterStates },
           fields: { ...fields },
           bdCardAssetID,
-          lastArticlePayload,
+          lastFooterArticleKey,
           pendingPreImport,
         }
       } else {
@@ -631,7 +646,7 @@ export function createSiteEditor(deps: SiteDeps) {
       }
       if (replacing) {
         pendingPreImport = false
-        lastArticlePayload = null
+        lastFooterArticleKey = null
         resetArticleFooterState(false)
       } else {
         pendingPreImport = true
@@ -674,15 +689,9 @@ export function createSiteEditor(deps: SiteDeps) {
       strategy = saved.strategy
       provenanceDecided = saved.provenanceDecided
       sourceName = saved.sourceName
-      presetOverride = saved.presetOverride
       imported = saved.imported ? { ...saved.imported } : null
       collapsed = saved.collapsed
-      articleFooterStates = { ...saved.articleFooterStates }
-      fields = { ...saved.fields }
-      bdCardAssetID = saved.bdCardAssetID
-      lastArticlePayload = saved.lastArticlePayload
-      pendingPreImport = saved.pendingPreImport
-      panel = null
+      restoreArticleFooterState(saved)
       deps.setChromeTitle(meta.title)
       deps.sync(false)
       publish()
@@ -692,17 +701,26 @@ export function createSiteEditor(deps: SiteDeps) {
       if (!input) return
       // 切版可取消在途导入并重新激活原稿，同号重排即使换了 payload 也要保留手改。
       const nextId = Number(session.articleId || input.articleId || 0)
+      const previous = nextId > 0 && nextId === pendingPreviewId ? rollbackBeforeInput : null
       if (pendingPreviewId !== null && (!pendingPreviewId || pendingPreviewId !== nextId)) bodyEdited = false
       pendingPreviewId = null
       rollbackBeforeInput = null
       const payload = input.payload || input.title || null
       const isNew = !!payload && payload !== metaPayload
+      const key = footerArticleKey(nextId, payload)
       let synced = false
-      if (payload && payload !== lastArticlePayload) {
-        const hadPrev = lastArticlePayload !== null
+      if (previous && previous.lastFooterArticleKey === nextId) {
+        // 切版取消导入时没有 inputFailed。只还原原稿拖尾，再按目标账号的方案和开关重排。
+        restoreArticleFooterState(previous)
+        if (hasBottomBlocks() && hasExplicitFooterState(effectivePresetId())) {
+          deps.sync(true, { preserveEditedBody: bodyEdited })
+          synced = true
+        }
+      } else if (key && key !== lastFooterArticleKey) {
+        const hadPrev = lastFooterArticleKey !== null
         const preservePreImport = !hadPrev && pendingPreImport
         pendingPreImport = false
-        lastArticlePayload = payload
+        lastFooterArticleKey = key
         // 已有文章后换新稿：清空上一篇全部本篇覆盖；空白页导入前预调的方案与开关在首次激活时保留。
         if (!preservePreImport) {
           const cleared = resetArticleFooterState(!hadPrev)
@@ -814,10 +832,9 @@ export function createSiteEditor(deps: SiteDeps) {
         panel = null
         // 同一篇按当前规则重排时不当新稿：手填的摘要、本篇换图都留着。
         const payload = input?.payload || input?.title || null
-        if (payload) {
-          lastArticlePayload = payload
-          if (saved.metaFromThisArticle) metaPayload = payload
-        }
+        const articleId = Number(closure.article_session?.articleId || input?.articleId || 0)
+        lastFooterArticleKey = footerArticleKey(articleId, payload)
+        if (payload && saved.metaFromThisArticle) metaPayload = payload
       } else {
         strategy = fallbackStrategy
         provenanceDecided = false
@@ -852,7 +869,7 @@ export function createSiteEditor(deps: SiteDeps) {
     beforeImportText() {
       const replacing = isReplacingArticle()
       if (replacing) {
-        lastArticlePayload = null
+        lastFooterArticleKey = null
         resetArticleFooterState(false)
       }
       sourceName = ''
@@ -864,7 +881,7 @@ export function createSiteEditor(deps: SiteDeps) {
       pendingPreviewId = null
       rollbackBeforeInput = null
       pendingPreImport = false
-      lastArticlePayload = null
+      lastFooterArticleKey = null
       resetArticleFooterState(false)
       sourceName = ''
       provenanceDecided = false

@@ -91,7 +91,7 @@ async function open(html = '', fixes: ServerArticleCheck['fixes'] = [], expected
     expect(ctl.store.get().phase).toBe('ready')
     expect(body.innerHTML).toBe(expectedHtml)
     if (html) expect(publish.canInlineEdit).toBe(true)
-  })
+  }, { timeout: 4000 })
   return { body, page }
 }
 
@@ -1027,5 +1027,505 @@ for (const action of ['fix', 'fixAll'] as const) {
     expect(title.textContent).toBe('手工订正，10吨、13吨')
     act(() => publish.checkActions!.undo(2))
     expect(title.textContent).toBe('手工订正，10吨、10吨')
+  })
+}
+
+// 同词保留头两处偏移也可能已经换了对象。无原句证据时不能改到后移或手填的数量。
+const lots = '10吨苹果、10吨梨子、10吨香蕉'
+const quantityFix = fix('10吨', '12吨')
+const absentFix = fix('未出现的词', '替代词')
+
+for (const action of ['show', 'fix', 'fixAll'] as const) {
+  for (const [change, initial, edited] of [
+    ['删首项', lots, '10吨梨子、10吨香蕉'],
+    ['前插同词', '10吨梨子、10吨香蕉', lots],
+    ['等长同数换位', lots + '。', '10吨梨子、10吨香蕉、另10吨苹果'],
+    ['仅第四处移位', lots + '、10吨橘子', lots + '、另10吨橘子'],
+  ]) {
+    it('无证据同词' + change + '不能误认首项或顺延到下段 ' + action, async () => {
+      const html = '<p>' + initial + '</p><p>10吨西瓜</p>'
+      const { body } = await open(html, [quantityFix, absentFix])
+      editParagraph(body, 0, edited)
+      const snapshot = body.innerHTML
+      const text = body.firstElementChild!.firstChild
+      if (action === 'show') checkFlash(body, 0, null)
+      else applyRest(action, 0)
+      expect(body.innerHTML).toBe(snapshot)
+      expect(body.firstElementChild!.firstChild === text).toBe(true)
+      expect(publish.proofreadAppliedCount).toBe(0)
+      undoPage()
+      expect(body.innerHTML).toBe(html)
+      expect(publish.canUndo).toBe(false)
+      applyRest('fix', 0)
+      expect(body.innerHTML).toBe(html.replace('10吨', '12吨'))
+    })
+  }
+}
+
+function typeBeforeFormat(body: HTMLElement, paragraph: Element, text: string, label: string) {
+  fireEvent.click(paragraph)
+  expect(paragraph.getAttribute('contenteditable')).toBe('true')
+  paragraph.textContent = text
+  fireEvent.input(paragraph, { inputType: 'insertText', data: text })
+  expect(paragraph.getAttribute('contenteditable')).toBe('true')
+  return useFormat(body, paragraph, label)
+}
+
+for (const action of ['show', 'fix', 'fixAll'] as const) {
+  for (const label of ['小标题', '大标题']) {
+    it('未失焦时直接切' + label + '，撤回样式后仍可定位未编辑的段落 ' + action, async () => {
+      const html = '<p>开头</p><p>导语</p><p>错字，10吨</p><p>10吨</p>'
+      const { body } = await open(html, [suggestions[1], quantityFix, absentFix])
+      applyRest('fix', 0)
+      const corrected = html.replace('错字', '正字')
+      const typed = corrected.replace('导语', '手填10吨')
+      const heading = typeBeforeFormat(body, body.children[1], '手填10吨', label)
+      expect(heading.tagName).toBe(label === '大标题' ? 'H2' : 'H3')
+      undoPage()
+      expect(body.innerHTML).toBe(typed)
+      const target = body.children[2]
+      if (action === 'show') checkFlash(body, 1, target)
+      else {
+        applyRest(action, 1)
+        expect(body.innerHTML).toBe(typed.replace('正字，10吨', '正字，12吨'))
+        expect(publish.proofreadAppliedCount).toBe(2)
+        undoPage()
+        expect(body.innerHTML).toBe(typed)
+      }
+      undoPage()
+      expect(body.innerHTML).toBe(corrected)
+      undoPage()
+      expect(body.innerHTML).toBe(html)
+      expect(publish.canUndo).toBe(false)
+    })
+  }
+}
+
+for (const action of ['fix', 'fixAll'] as const) {
+  it('连续重叠的同词也要核对每个起点 ' + action, async () => {
+    const { body } = await open('<p>甲甲甲甲</p><p>甲甲</p>', [fix('甲甲', '乙乙'), absentFix])
+    editParagraph(body, 0, '甲甲甲')
+    applyRest(action, 0)
+    expect(body.innerHTML).toBe('<p>甲甲甲</p><p>甲甲</p>')
+    expect(publish.proofreadAppliedCount).toBe(0)
+    checkFlash(body, 0, null)
+  })
+
+  it('同段首处已改，剩余三处删掉一项后整页恢复也不能借用后项 ' + action, async () => {
+    const html = '<p>10吨橘子、' + lots + '</p><p>旁注</p><p>10吨西瓜</p>'
+    const { body } = await open(html, [fix('10吨', '九吨'), quantityFix, absentFix])
+    applyRest('fix', 0)
+    const p = body.firstElementChild!
+    fireEvent.click(p)
+    const tail = p.lastChild as Text
+    tail.deleteData('橘子、'.length, '10吨苹果、'.length)
+    fireEvent.focusOut(p)
+    editParagraph(body, 1, '暂改')
+    undoPage()
+    expect(body.textContent).toBe('九吨橘子、10吨梨子、10吨香蕉旁注10吨西瓜')
+    const snapshot = body.innerHTML
+    applyRest(action, 1)
+    expect(body.innerHTML).toBe(snapshot)
+    expect(publish.proofreadAppliedCount).toBe(1)
+    checkFlash(body, 1, null)
+    undoPage()
+    expect(body.innerHTML).toBe(html.replace('10吨', '九吨'))
+    applyRest(action, 1)
+    expect(body.firstElementChild!.textContent).toBe('九吨橘子、12吨苹果、10吨梨子、10吨香蕉')
+  })
+
+  it('手填导致前段同词分布改变时，独立有证据的后段仍可改可撤 ' + action, async () => {
+    const { body } = await open('<p>' + lots + '</p><p>乙厂10吨</p><p>丙厂10吨</p>', [
+      quantityFix, fix('10吨', '13吨', '乙厂10吨'),
+    ])
+    editParagraph(body, 0, '10吨桃子、' + lots)
+    const before = body.innerHTML
+    applyRest(action, 0, 1)
+    expect(body.innerHTML).toBe(before.replace('乙厂10吨', '乙厂13吨'))
+    expect(publish.checkState!.fixes.map(f => f.done)).toEqual([false, true])
+    act(() => publish.checkActions!.undo(1))
+    expect(body.innerHTML).toBe(before)
+  })
+
+  for (const [label, text] of [
+    ['等长改前缀', '今日' + lots],
+    ['追加不同词', '昨日' + lots + '，另附说明'],
+    ['仅等长改一处说明', '昨日' + lots.replace('苹果', '青果')],
+    ['仅等长改其他说明', '昨日' + lots.replace('梨子', '甜梨').replace('香蕉', '葡萄')],
+  ]) {
+    it(label + '不改变任何同词偏移，仍按原位改首项 ' + action, async () => {
+      const { body } = await open('<p>昨日' + lots + '</p><p>10吨西瓜</p>', [quantityFix, absentFix])
+      editParagraph(body, 0, text)
+      const last = body.lastElementChild!.firstChild
+      checkFlash(body, 0, body.firstElementChild)
+      applyRest(action, 0)
+      expect(body.firstElementChild!.textContent).toBe(text.replace('10吨', '12吨'))
+      expect(body.lastElementChild!.firstChild === last).toBe(true)
+      act(() => publish.checkActions!.undo(0))
+      expect(body.firstElementChild!.textContent).toBe(text)
+    })
+  }
+
+  it('输入并切换标题时保留同段原位和已改节点，撤销样式后旧单撤不复活 ' + action, async () => {
+    const { body } = await open('<p>开头</p><p>错字，10吨</p><p>10吨</p>', [fix('错字', '已订正'), quantityFix, absentFix])
+    applyRest('fix', 0)
+    const p = body.children[1]
+    fireEvent.click(p)
+    const tail = p.lastChild as Text
+    tail.appendData('手填')
+    useFormat(body, p, '大标题')
+    undoPage()
+    const typed = '<p>开头</p><p>已订正，10吨手填</p><p>10吨</p>'
+    expect(body.innerHTML).toBe(typed)
+    act(() => publish.checkActions!.undo(0))
+    expect(body.innerHTML).toBe(typed)
+    applyRest(action, 1)
+    expect(body.innerHTML).toBe(typed.replace('10吨', '12吨'))
+    act(() => publish.checkActions!.undo(1))
+    expect(body.innerHTML).toBe(typed)
+    expect(publish.proofreadAppliedCount).toBe(1)
+  })
+
+  it('输入后整段换文本节点再切小标题，整页撤回样式后安全原位仍可改 ' + action, async () => {
+    const html = '<p>甲</p><p>昨天' + lots + '</p><p>10吨西瓜</p>'
+    const { body } = await open(html, [quantityFix, absentFix])
+    typeBeforeFormat(body, body.children[1], '今天' + lots, '小标题')
+    undoPage()
+    const typed = html.replace('昨天', '今天')
+    expect(body.innerHTML).toBe(typed)
+    applyRest(action, 0)
+    expect(body.innerHTML).toBe(typed.replace('10吨', '12吨'))
+    undoPage()
+    expect(body.innerHTML).toBe(typed)
+    undoPage()
+    expect(body.innerHTML).toBe(html)
+    expect(publish.canUndo).toBe(false)
+  })
+}
+
+it('连续输入后切标题、还原正文再撤回，后段上下标和删字记录仍能隔离', async () => {
+  const html = '<p>首段</p><p class="a  b">导语</p><p>H2O、废稿，10吨</p><p>10吨</p>'
+  const { body } = await open(html, [fix('H2O', 'H₂O'), fix('废稿', ''), quantityFix, absentFix])
+  applyRest('fix', 0, 1)
+  const initial = body.innerHTML
+  const heading = typeBeforeFormat(body, body.children[1], '手写一', '小标题')
+  typeBeforeFormat(body, heading, '手写二', '正文')
+  undoPage()
+  expect(body.querySelector('h3')!.textContent).toBe('手写二')
+  applyRest('fixAll')
+  expect(body.textContent).toBe('首段手写二H2O、，12吨10吨')
+  undoPage()
+  undoPage()
+  expect(body.querySelector('h3')!.textContent).toBe('手写一')
+  undoPage()
+  expect(body.innerHTML).toBe(initial.replace('导语', '手写一'))
+  applyRest('fix', 2)
+  expect(body.innerHTML).toBe(initial.replace('导语', '手写一').replace('10吨', '12吨'))
+  undoPage()
+  undoPage()
+  expect(body.innerHTML).toBe(initial)
+})
+
+it('未失焦切标题再撤，手填的同词仍无原位，也不影响确有证据的另段', async () => {
+  const html = '<p>导语</p><p>末段错字</p><p>10吨西瓜</p>'
+  const { body } = await open(html, [quantityFix, fix('错字', '正字', '末段错字')])
+  typeBeforeFormat(body, body.firstElementChild!, '10吨手写', '小标题')
+  undoPage()
+  applyRest('fixAll')
+  expect(body.innerHTML).toBe('<p>10吨手写</p><p>末段正字</p><p>12吨西瓜</p>')
+  undoPage()
+  expect(body.innerHTML).toBe(html.replace('导语', '10吨手写'))
+  undoPage()
+  expect(body.innerHTML).toBe(html)
+})
+
+for (const action of ['show', 'fix', 'fixAll'] as const) {
+  for (const [change, replacement] of [
+    ['删首补尾', '10吨梨子、10吨香蕉、10吨西瓜'],
+    ['删尾补首', '10吨西瓜、10吨苹果、10吨梨子'],
+  ]) {
+    it('所有数量偏移相同但对应条目已移位 ' + change + ' ' + action, async () => {
+      const html = '<p>' + lots + '</p><p>10吨西瓜</p>'
+      const { body } = await open(html, [quantityFix, absentFix])
+      const p = body.firstElementChild!
+      fireEvent.click(p)
+      const text = p.firstChild as Text
+      if (change === '删首补尾') {
+        text.deleteData(0, '10吨苹果、'.length)
+        text.appendData('、10吨西瓜')
+      } else {
+        text.deleteData(lots.length - '、10吨香蕉'.length, '、10吨香蕉'.length)
+        text.insertData(0, '10吨西瓜、')
+      }
+      fireEvent.focusOut(p)
+      expect(p.textContent).toBe(replacement)
+      if (action === 'show') checkFlash(body, 0, null)
+      else applyRest(action, 0)
+      expect(body.innerHTML).toBe(html.replace(lots, replacement))
+      expect(publish.proofreadAppliedCount).toBe(0)
+      undoPage()
+      expect(body.innerHTML).toBe(html)
+    })
+  }
+}
+
+it('未失焦等长改前缀并切标题，直接改和撤回样式后再改都只认原位', async () => {
+  const html = '<p>开头</p><p>昨天' + lots + '</p><p>10吨西瓜</p>'
+  const { body } = await open(html, [quantityFix, absentFix])
+  const target = typeBeforeFormat(body, body.children[1], '今天' + lots, '小标题')
+  checkFlash(body, 0, target)
+  applyRest('fixAll')
+  expect(target.textContent).toBe('今天' + lots.replace('10吨', '12吨'))
+  expect(body.lastElementChild!.textContent).toBe('10吨西瓜')
+  undoPage()
+  undoPage()
+  expect(body.innerHTML).toBe(html.replace('昨天', '今天'))
+  applyRest('fix', 0)
+  expect(body.innerHTML).toBe(html.replace('昨天', '今天').replace('10吨', '12吨'))
+})
+
+it('未失焦删首项再换标题，在新标题和撤回样式后都不能改后移的数量', async () => {
+  const html = '<p>' + lots + '</p><p>10吨西瓜</p>'
+  const { body } = await open(html, [quantityFix, absentFix])
+  const current = '10吨梨子、10吨香蕉'
+  typeBeforeFormat(body, body.firstElementChild!, current, '小标题')
+  for (const tag of ['H3', 'P']) {
+    expect(body.firstElementChild!.tagName).toBe(tag)
+    checkFlash(body, 0, null)
+    applyRest('fixAll')
+    expect(body.textContent).toBe(current + '10吨西瓜')
+    expect(publish.proofreadAppliedCount).toBe(0)
+    undoPage()
+  }
+  expect(body.innerHTML).toBe(html)
+})
+
+for (const action of ['fix', 'fixAll'] as const) {
+  it('前段原词已全部校对，新增同词不能阻断后段原位 ' + action, async () => {
+    const { body } = await open('<p>10吨苹果</p><p>10吨梨子</p>', [fix('10吨', '11吨'), quantityFix, absentFix])
+    applyRest('fix', 0)
+    const first = body.firstElementChild!
+    fireEvent.click(first)
+    const tail = first.lastChild as Text
+    tail.appendData('，另记10吨')
+    fireEvent.focusOut(first)
+    checkFlash(body, 1, body.lastElementChild)
+    applyRest(action, 1)
+    expect(body.textContent).toBe('11吨苹果，另记10吨12吨梨子')
+    act(() => publish.checkActions!.undo(1))
+    expect(body.textContent).toBe('11吨苹果，另记10吨10吨梨子')
+    act(() => publish.checkActions!.undo(0))
+    expect(body.textContent).toBe('10吨苹果，另记10吨10吨梨子')
+  })
+}
+
+it('焦点转入格式按钮后仍由编辑器提交文字和样式两步', async () => {
+  const { body } = await open('<p>开头</p><p>导语</p><p>10吨苹果</p>', [quantityFix])
+  const focusButton = (event: MouseEvent) => {
+    const button = (event.target as Element).closest('button')
+    if (!button?.closest('.ed-inline-bubble')) return
+    button.focus()
+    window.getSelection()!.removeAllRanges()
+  }
+  document.addEventListener('mousedown', focusButton, true)
+  try {
+    const heading = typeBeforeFormat(body, body.children[1], '改导语', '小标题')
+    expect(heading.tagName).toBe('H3')
+  } finally {
+    document.removeEventListener('mousedown', focusButton, true)
+  }
+  undoPage()
+  expect(body.innerHTML).toBe('<p>开头</p><p>改导语</p><p>10吨苹果</p>')
+  applyRest('fix', 0)
+  expect(body.lastElementChild!.textContent).toBe('12吨苹果')
+  undoPage()
+  undoPage()
+  expect(body.innerHTML).toBe('<p>开头</p><p>导语</p><p>10吨苹果</p>')
+  expect(publish.canUndo).toBe(false)
+})
+
+// 用编辑器的上、下标按钮重新分段。删去脚注后，后项仍能落在原来的首段和偏移。
+function replaceFootnote(body: HTMLElement, label = '上标') {
+  const p = body.firstElementChild!
+  fireEvent.click(p)
+  expect(p.getAttribute('contenteditable')).toBe('true')
+  const range = document.createRange()
+  range.setStart(p, 0)
+  range.setEnd(p, 2)
+  range.deleteContents()
+  fireEvent.input(p, { inputType: 'deleteContentBackward' })
+  const text = p.firstChild as Text
+  const at = text.data.lastIndexOf('2')
+  useFormat(body, p, label, text, at, at + 1)
+  return p
+}
+
+const footnoted = '<p>10吨苹果<sup>1</sup>10吨梨子2。</p>'
+
+for (const action of ['show', 'fix', 'fixAll'] as const) {
+  it('删苹果及脚注再给梨子加上标，不能把原建议套在梨子上 ' + action, async () => {
+    const { body } = await open(footnoted, [quantityFix, absentFix])
+    const p = replaceFootnote(body)
+    expect(p.innerHTML).toBe('10吨梨子<sup>2</sup>。')
+    const pear = p.firstChild
+    if (action === 'show') checkFlash(body, 0, null)
+    else applyRest(action, 0)
+    expect(p.innerHTML).toBe('10吨梨子<sup>2</sup>。')
+    expect(p.firstChild === pear).toBe(true)
+    expect(publish.proofreadAppliedCount).toBe(0)
+    undoPage()
+    expect(body.innerHTML).toBe(footnoted)
+    expect(publish.canUndo).toBe(false)
+    applyRest('fix', 0)
+    expect(body.innerHTML).toBe(footnoted.replace('10吨苹果', '12吨苹果'))
+  })
+}
+
+for (const action of ['show', 'fix', 'fixAll'] as const) {
+  for (const [name, first, separator, second, label, wrong, correct] of [
+    ['同文片段', '10吨', '<sup>1</sup>', '10吨', '上标', '10吨', '12吨'],
+    ['混排小数和空格', '🍐Ａ10.5 kg苹果', '<em>备注</em>', '🍐Ａ10.5 kg梨子', '下标', '10.5 kg', '12 kg'],
+    ['全角数字', '第１０吨苹果', '<br>', '第１０吨梨子', '上标', '１０吨', '１２吨'],
+    ['中英标点', '“10吨”苹果', '<strong>、</strong>', '“10吨”梨子', '下标', '10吨', '12吨'],
+    ['同词在片段末尾', '甲10吨', '<sub>1</sub>', '甲10吨', '上标', '10吨', '12吨'],
+  ]) {
+    it(name + '补回同样片段数，再撤回别段输入也不能认领后项 ' + action, async () => {
+      const html = '<p>' + first + separator + second + '2。</p><p>错字</p>'
+      const { body } = await open(html, [fix(wrong, correct), suggestions[1]])
+      const p = replaceFootnote(body, label)
+      const expected = second + (label === '上标' ? '<sup>2</sup>' : '<sub>2</sub>') + '。'
+      expect(p.innerHTML).toBe(expected)
+      editParagraph(body, 1, '另写')
+      undoPage()
+      const current = body.firstElementChild!
+      expect(current === p).toBe(false)
+      expect(current.innerHTML).toBe(expected)
+      if (action === 'show') checkFlash(body, 0, null)
+      else applyRest(action, 0)
+      expect(current.innerHTML).toBe(expected)
+      expect(publish.checkState!.fixes.map(f => f.done)).toEqual([false, action === 'fixAll'])
+      if (action === 'fixAll') {
+        expect(body.lastElementChild!.textContent).toBe('正字')
+        undoPage()
+        expect(body.innerHTML).toBe('<p>' + expected + '</p><p>错字</p>')
+        applyRest('fix', 0)
+        expect(publish.proofreadAppliedCount).toBe(0)
+      }
+      undoPage()
+      expect(body.innerHTML).toBe(html)
+      expect(publish.canUndo).toBe(false)
+    })
+  }
+
+  for (const name of ['对调两处描述', '原脚注不动但改写两侧', '重输再分段', '重输同文再分段']) {
+    it(name + '时不能仅靠首个数量的父节点和偏移 ' + action, async () => {
+      const same = name === '重输同文再分段'
+      const html = same ? '<p>10吨<sup>1</sup>10吨梨子2。</p>' : footnoted
+      const { body } = await open(html, [quantityFix, absentFix])
+      const p = body.firstElementChild!
+      fireEvent.click(p)
+      if (name.startsWith('重输')) {
+        const value = same ? '10吨2。' : '10吨梨子2。'
+        p.textContent = value
+        fireEvent.input(p)
+        useFormat(body, p, '上标', p.firstChild!, value.length - 2, value.length - 1)
+        expect(p.innerHTML).toBe(value.slice(0, -2) + '<sup>2</sup>。')
+      } else {
+        const first = p.firstChild as Text
+        const second = p.lastChild as Text
+        first.replaceData(3, 2, '梨子')
+        second.replaceData(0, second.length, name === '对调两处描述' ? '10吨苹果2。' : '。')
+        fireEvent.input(p)
+        fireEvent.focusOut(p)
+        expect(p.firstChild === first).toBe(true)
+      }
+      const before = body.innerHTML
+      if (action === 'show') checkFlash(body, 0, null)
+      else applyRest(action, 0)
+      expect(body.innerHTML).toBe(before)
+      expect(publish.proofreadAppliedCount).toBe(0)
+      undoPage()
+      expect(body.innerHTML).toBe(html)
+    })
+  }
+
+  it('先校对苹果，删梨子后把桃子移到中间片段也不能改桃子 ' + action, async () => {
+    const html = '<p>10吨苹果<sup>1</sup>10吨梨子<sup>2</sup>10吨桃子3。</p>'
+    const { body } = await open(html, [fix('10吨', '11吨'), quantityFix, absentFix])
+    applyRest('fix', 0)
+    const p = body.firstElementChild!
+    fireEvent.click(p)
+    const range = document.createRange()
+    range.setStartAfter(p.querySelector('sup')!)
+    range.setEndBefore(p.lastChild!)
+    range.deleteContents()
+    fireEvent.input(p)
+    useFormat(body, p, '上标', p.lastChild!, 5, 6)
+    const before = '11吨苹果<sup>1</sup>10吨桃子<sup>3</sup>。'
+    expect(p.innerHTML).toBe(before)
+    if (action === 'show') checkFlash(body, 1, null)
+    else applyRest(action, 1)
+    expect(p.innerHTML).toBe(before)
+    expect(publish.proofreadAppliedCount).toBe(1)
+    act(() => publish.checkActions!.undo(0))
+    expect(p.innerHTML).toBe(before.replace('11吨', '10吨'))
+  })
+
+  for (const name of ['未改', '删除前段', '标题迁移', '后段手改', '另一个片段手改', '前项已改']) {
+    it('保留混排原片段仍可操作，单撤不影响相邻数量 ' + name + ' ' + action, async () => {
+      const { body } = await open('<p>开头</p>' + footnoted + '<p>10吨西瓜</p>',
+        name === '前项已改' ? [fix('10吨', '11吨'), quantityFix, absentFix] : [quantityFix, absentFix])
+      let target = body.children[1]
+      if (name === '删除前段') editParagraph(body, 0, '')
+      if (name === '标题迁移') target = useFormat(body, target, '小标题')
+      if (name === '后段手改') editParagraph(body, 2, '10吨葡萄')
+      if (name === '另一个片段手改') {
+        fireEvent.click(target)
+        const pear = target.lastChild as Text
+        pear.replaceData(3, 2, '香蕉')
+        fireEvent.input(target)
+        fireEvent.focusOut(target)
+      }
+      const index = name === '前项已改' ? 1 : 0
+      if (index) applyRest('fix', 0)
+      const before = body.innerHTML
+      if (action === 'show') checkFlash(body, index, target)
+      else {
+        applyRest(action, index)
+        expect(body.innerHTML).toBe(before.replace('10吨', '12吨'))
+        expect(publish.proofreadAppliedCount).toBe(index + 1)
+        act(() => publish.checkActions!.undo(index))
+        expect(body.innerHTML).toBe(before)
+      }
+    })
+  }
+}
+
+for (const action of ['fix', 'fixAll'] as const) {
+  it('手改片段末尾仍有唯一原句证据时，只改指定的梨子 ' + action, async () => {
+    const { body } = await open(footnoted, [fix('10吨', '13吨', '10吨梨子'), absentFix])
+    const p = body.firstElementChild!
+    fireEvent.click(p)
+    const end = p.lastChild as Text
+    end.appendData('另附说明')
+    fireEvent.input(p)
+    fireEvent.focusOut(p)
+    checkFlash(body, 0, p)
+    applyRest(action, 0)
+    expect(p.innerHTML).toBe('10吨苹果<sup>1</sup>13吨梨子2。另附说明')
+    act(() => publish.checkActions!.undo(0))
+    expect(p.innerHTML).toBe('10吨苹果<sup>1</sup>10吨梨子2。另附说明')
+  })
+
+  it('同一混排片段中先校对另一处，再按原句改数量并依次单撤 ' + action, async () => {
+    const html = footnoted.replace('10吨苹果', '错字，10吨苹果')
+    const { body } = await open(html, [fix('错字', '已订正'), quantityFix, absentFix])
+    applyRest('fix', 0)
+    applyRest(action, 1)
+    expect(body.innerHTML).toBe(html.replace('错字，10吨苹果', '已订正，12吨苹果'))
+    act(() => publish.checkActions!.undo(1))
+    expect(body.innerHTML).toBe(html.replace('错字', '已订正'))
+    act(() => publish.checkActions!.undo(0))
+    expect(body.innerHTML).toBe(html)
   })
 }

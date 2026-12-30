@@ -249,6 +249,7 @@ test('_engineRerender latest-wins：旧规则重排后返不得覆盖新规则',
       deps._rerenderAfterInput = false;
       deps._rerenderAfterInputOptions = null;
     },
+    host: {}, // 无网站正文回读能力的宿主也要保证后一次重排优先。
     _articleSession: { input: { id: 'article' } },
     _lastRenderInput: null,
     normalizeArticleArtifactOverride: value => value,
@@ -265,10 +266,11 @@ test('_engineRerender latest-wins：旧规则重排后返不得覆盖新规则',
   const rerender = new Function('deps', `with (deps) { ${rerenderSource}; return _engineRerender; }`)(deps);
   const a = rerender();
   const b = rerender();
+  assert.equal(tasks.length, 2);
   tasks[1].resolve('B');
-  await b;
+  assert.equal(await b, true);
   tasks[0].resolve('A');
-  await a;
+  assert.equal(await a, false);
   assert.deepEqual(activated, ['B']);
 });
 
