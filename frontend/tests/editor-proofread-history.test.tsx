@@ -1529,3 +1529,106 @@ for (const action of ['fix', 'fixAll'] as const) {
     expect(body.innerHTML).toBe(html)
   })
 }
+
+it('转载稿链接外追加数字后单撤保留 120，整页撤销先退手改再退校对', async () => {
+  const html = '<p>梨<a href="#amount">10</a></p>'
+  const { body } = await open(html, [fix('10', '12')])
+  act(() => publish.checkActions!.fix(0))
+  const p = body.firstElementChild!
+  const link = p.querySelector('a')!
+  expect(link.textContent).toBe('12')
+  fireEvent.click(p)
+  p.append('0')
+  fireEvent.input(p, { inputType: 'insertText', data: '0' })
+  fireEvent.focusOut(p)
+  act(() => publish.checkActions!.undo(0))
+  expect(p.textContent).toBe('梨120')
+  expect(p.querySelector('a') === link).toBe(true)
+  expect(publish.proofreadAppliedCount).toBe(1)
+  undoPage()
+  expect(body.innerHTML).toBe(html.replace('10', '12'))
+  undoPage()
+  expect(body.innerHTML).toBe(html)
+  expect(publish.canUndo).toBe(false)
+})
+
+for (const action of ['改正', '单撤']) {
+  for (const [position, addition] of [
+    ['前', '８'], ['后', '0'], ['后', '.5'], ['后', ',000'], ['内', '0'],
+  ]) {
+    it('转载稿链接' + position + '补' + addition + '时' + action + '不得改动连写数值或多记一步历史', async () => {
+      const html = '<p>梨<a href="#amount">10</a>吨</p><p>旁段</p>'
+      const { body } = await open(html, [fix('10', '12', '10')])
+      const done = action === '单撤'
+      if (done) act(() => publish.checkActions!.fix(0))
+      const original = body.innerHTML
+      const p = body.firstElementChild!
+      const link = p.querySelector('a')!
+      expect(link.textContent).toBe(done ? '12' : '10')
+      fireEvent.click(p)
+      const target = (position === '前' ? p.firstChild : position === '内' ? link.firstChild : p.lastChild) as Text
+      target.insertData(position === '后' ? 0 : target.length, addition)
+      fireEvent.input(p, { inputType: 'insertText', data: addition })
+      fireEvent.focusOut(p)
+      const edited = body.innerHTML
+      act(() => done ? publish.checkActions!.undo(0) : publish.checkActions!.fix(0))
+      expect(body.innerHTML).toBe(edited)
+      expect(p.querySelector('a') === link).toBe(true)
+      expect(publish.proofreadAppliedCount).toBe(done ? 1 : 0)
+      undoPage()
+      expect(body.innerHTML).toBe(original)
+      if (done) undoPage()
+      expect(body.innerHTML).toBe(html)
+      expect(publish.canUndo).toBe(false)
+    })
+  }
+}
+
+it('转载稿同一校对节点前插同文并改掉原数，再分出上标不能单撤手写处', async () => {
+  const html = '<p>梨10</p>'
+  const { body } = await open(html, [fix('10', '12')])
+  act(() => publish.checkActions!.fix(0))
+  const p = body.firstElementChild!
+  fireEvent.click(p)
+  const text = p.lastChild as Text
+  expect(text.data).toBe('12')
+  text.insertData(0, '12注，梨')
+  fireEvent.input(p, { inputType: 'insertText', data: '12注，梨' })
+  text.replaceData(text.length - 1, 1, '3')
+  fireEvent.input(p, { inputType: 'insertText', data: '3' })
+  useFormat(body, p, '上标', text, 2, 3)
+  expect(p.innerHTML).toBe('梨12<sup>注</sup>，梨13')
+  act(() => publish.checkActions!.undo(0))
+  expect(p.innerHTML).toBe('梨12<sup>注</sup>，梨13')
+  expect(publish.proofreadAppliedCount).toBe(1)
+  undoPage()
+  expect(body.innerHTML).toBe('<p>梨12</p>')
+  undoPage()
+  expect(body.innerHTML).toBe(html)
+})
+
+it('转载稿原链接两侧数字未变，后补和旁段编辑不影响正常单撤', async () => {
+  const html = '<p>梨1<a href="#amount">10</a>0吨</p><p>旁段</p>'
+  const { body } = await open(html, [fix('10', '12')])
+  act(() => publish.checkActions!.fix(0))
+  const p = body.firstElementChild!
+  const link = p.querySelector('a')!
+  expect(link.textContent).toBe('12')
+  fireEvent.click(p)
+  const tail = p.lastChild as Text
+  tail.appendData('后补')
+  fireEvent.input(p)
+  fireEvent.focusOut(p)
+  editParagraph(body, 1, '梨1120吨')
+  act(() => publish.checkActions!.undo(0))
+  expect(p.innerHTML).toBe('梨1<a href="#amount">10</a>0吨后补')
+  expect(p.querySelector('a') === link).toBe(true)
+  expect(body.lastElementChild!.textContent).toBe('梨1120吨')
+  undoPage()
+  expect(body.textContent).toBe('梨1120吨后补梨1120吨')
+  undoPage()
+  undoPage()
+  expect(body.innerHTML).toBe(html.replace('10', '12'))
+  undoPage()
+  expect(body.innerHTML).toBe(html)
+})

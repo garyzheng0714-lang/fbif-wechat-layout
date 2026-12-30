@@ -988,8 +988,13 @@ export function initApp(initialTemplate, host) {
     return nodes;
   }
 
-  function proofAnchor(node) {
-    return { node, parent: node.parentNode, single: node.parentNode.childNodes.length === 1 };
+  // 在原文首字之后和末尾各记一个活边界。句首插入后又拆分节点时，即使首处恰好
+  // 与原文一模一样，边界仍会跟着原字移动。末尾正常追加则不会移动边界。
+  function proofAnchor(node, length = node.length) {
+    const span = document.createRange();
+    span.setStart(node, Math.min(1, length));
+    span.setEnd(node, length);
+    return { node, parent: node.parentNode, single: node.parentNode.childNodes.length === 1, span };
   }
 
   function proofNode(anchor) {
@@ -1038,9 +1043,18 @@ export function initApp(initialTemplate, host) {
   function proofPositions(proof, nodes = textNodes(contentArea)) {
     const slots = proofLayout(nodes);
     const parts = proof.anchors.map((anchor, i) => {
-      const part = slots.get(proofNode(anchor));
+      const node = proofNode(anchor);
+      const part = slots.get(node);
       const old = proof.text[i];
-      if (!part || !old || !part.value.startsWith(old)) return null;
+      if (!part || !old || !node.data.startsWith(old)) return null;
+      if (node === anchor.node) {
+        const { span } = anchor;
+        if (span.startContainer !== node || span.startOffset !== 1 ||
+            span.endContainer !== node || span.endOffset !== old.length) return null;
+      } else {
+        // 原来的单文本父元素由 textContent 整体重建。重新跟踪前缀，不能把后补也算进原文。
+        proof.anchors[i] = proofAnchor(node, old.length);
+      }
       part.old = old;
       part.index = i;
       return part;
@@ -1066,7 +1080,7 @@ export function initApp(initialTemplate, host) {
 
   function bindSiteProof(session) {
     const nodes = textNodes(contentArea);
-    const proof = { anchors: nodes.map(proofAnchor), text: nodes.map(node => node.data), history: [] };
+    const proof = { anchors: nodes.map(node => proofAnchor(node)), text: nodes.map(node => node.data), history: [] };
     proof.positions = proofPositions(proof, nodes);
     siteProofs.set(session, proof);
   }
@@ -1109,6 +1123,7 @@ export function initApp(initialTemplate, host) {
     for (const { i, node, old, nextText } of patches) {
       node.replaceData(0, old.length, nextText);
       proof.text[i] = nextText;
+      proof.anchors[i] = proofAnchor(node, nextText.length);
     }
     proof.positions = proofPositions(proof);
     siteProofs.set(next, proof);
@@ -1135,22 +1150,22 @@ export function initApp(initialTemplate, host) {
     if (!step) return false;
     const nodes = textNodes(contentArea);
     const slots = proofLayout(nodes);
-    const anchors = step.map(saved => {
+    const restored = step.map(saved => {
       const node = saved && nodes[saved.slot];
       const part = slots.get(node);
       return part && node.data === saved.value && part.start === saved.start && part.row.text === saved.block
-        ? proofAnchor(node) : null;
+        ? node : null;
     });
     // 只校验这一步与当前校对选择不同的位置。旁段手写不参与，也不在别处重找同词。
     const patches = [];
     for (let i = 0; i < step.length; i++) {
       if (!step[i] || step[i].old === proof.text[i]) continue;
-      if (!anchors[i]) return false;
-      patches.push({ node: anchors[i].node, old: step[i].old, nextText: proof.text[i] });
+      if (!restored[i]) return false;
+      patches.push({ node: restored[i], old: step[i].old, nextText: proof.text[i] });
     }
     for (const { node, old, nextText } of patches) node.replaceData(0, old.length, nextText);
     proof.history.pop();
-    proof.anchors = anchors;
+    proof.anchors = restored.map((node, i) => node && proofAnchor(node, proof.text[i].length));
     proof.positions = proofPositions(proof, nodes);
     return true;
   }

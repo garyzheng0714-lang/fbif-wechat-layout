@@ -254,6 +254,7 @@ interface ReprintUndo {
   fragments: WeakSet<Node>
   parent: WeakSet<Node>
   inserted: WeakMap<Node, Node>[]
+  numberEdges: string
 }
 
 type AppliedFixes = Record<number, ReprintUndo>
@@ -462,6 +463,49 @@ function clearSiteFlash(el: Element) {
   else if (classes && /(?:^|\s)ed-site-flash(?:\s|$)/.test(classes)) el.classList.remove('ed-site-flash')
 }
 
+// 核对同一数值落在目标两端之外的部分。链接、上下标等行内标签不会隔开数字。
+function reprintNumberEdges(text: string, start: number, length: number) {
+  const end = start + length
+  let left = '', right = ''
+  for (const match of text.matchAll(/[0-9０-９]+(?:[.．][0-9０-９]+|[,，][0-9０-９]{3}(?![0-9０-９]))*/g)) {
+    const from = match.index, to = from + match[0].length
+    if (from >= end) break
+    if (to <= start) continue
+    if (from < start) left = text.slice(from, start)
+    if (to > end) right = text.slice(end, to)
+  }
+  return left + '|' + right
+}
+
+// 只在当前节点上跟踪实际写入的文字，历史不持有正文。句首补字后再拆开节点，
+// 原节点即使恢复了相同的字面值，原字也可能已移至别处。
+const reprintSpans = new WeakMap<Node, Range>()
+function trackReprintText(node: Node) {
+  if (node.nodeType !== 3 || !node.nodeValue) return
+  const span = document.createRange()
+  span.setStart(node, 1)
+  span.setEnd(node, node.nodeValue.length)
+  reprintSpans.set(node, span)
+}
+
+function intactReprintText(node: Node, expected: Node) {
+  if (!node.isEqualNode(expected)) return false
+  const span = reprintSpans.get(node)
+  return !span || (span.startContainer === node && span.startOffset === 1 &&
+    span.endContainer === node && span.endOffset === node.nodeValue?.length)
+}
+
+function insertedNumberEdges(nodes: Node[]) {
+  const first = nodes[0]
+  const text = nodes.map(n => n.textContent).join('')
+  if (!/[0-9０-９]/.test(text)) return ''
+  const block = first.parentElement?.closest('p,h1,h2,h3,h4,h5,h6,li,td,th,figcaption,blockquote,section,div') ?? first.parentNode!
+  const before = document.createRange()
+  before.selectNodeContents(block)
+  before.setEndBefore(first)
+  return reprintNumberEdges(block.textContent ?? '', before.toString().length, text.length)
+}
+
 function applyReprintHit(
   hit: NonNullable<ReturnType<typeof locateReprintEdit>>,
   wrong: string, correct: string, done: AppliedFixes, evidence: string,
@@ -485,12 +529,14 @@ function applyReprintHit(
   for (const child of inserted) frag.appendChild(child)
   if (after) fragments.add(frag.appendChild(document.createTextNode(after)))
   parent.replaceChild(frag, node)
+  for (const child of inserted) trackReprintText(child)
   return {
     wrong,
     correct,
     matched: hit.matched, restore, replacement, evidence,
     from: hit.from, run: hit.run, at: hit.at,
     fragments,
+    numberEdges: insertedNumberEdges(inserted),
     parent: new WeakSet<Node>([parent]),
     inserted: inserted.map(child => new WeakMap<Node, Node>([[child, child.cloneNode(true)]])),
   }
@@ -621,7 +667,7 @@ function readReprintGroup(first: ChildNode, edit: ReprintUndo) {
     }
     const original = edit.inserted[i].get(last)
     if (!original) return null
-    if (!last.isEqualNode(original)) changed = true
+    if (edit.contextOnly ? !last.isEqualNode(original) : !intactReprintText(last, original)) changed = true
     text += last.textContent || ''
   }
   // 仍是同一组节点，但有人手改过。保留实际文字参与查重，整组不允许写入。
@@ -902,7 +948,7 @@ function literalReprintMatch(source: ReprintSource, { runs, slotCounts }: Return
       if (beforeEnd <= start) start += part.end - beforeEnd
       else if (part.start < start + wrong.length) return null
     }
-    return run.text.startsWith(wrong, start) ? { run, start, end: start + wrong.length } : null
+    return run.text.startsWith(wrong, start) ? { run, start, end: start + wrong.length, originalStart: at } : null
   }
   return null
 }
@@ -914,7 +960,7 @@ function locateReprintEdit(
   if (!wrong || !source) return null
   const collected = collectReprintRuns(root, done)
   const { runs, visible, pending } = collected
-  let hit: { run: (typeof runs)[number]; start: number; end: number } | null
+  let hit: { run: (typeof runs)[number]; start: number; end: number; originalStart: number } | null
   if (evidence) {
     if (!locate) return null
     // 由转稿引擎把整句和错词映射回原文。分开找，避免句子缺失时降级到其他段的同词。
@@ -944,7 +990,7 @@ function locateReprintEdit(
     // 引擎定位会略过引号、星号等符号，写回时不能连同错词一起吞掉它们。
     if (actual !== wrong && (!inside || /[\r\n\u2028\u2029]/.test(actual) ||
         compactReprintText(actual) !== compactReprintText(wrong))) return null
-    hit = { run, start, end }
+    hit = { run, start, end, originalStart: start }
   } else {
     hit = literalReprintMatch(source, collected, wrong)
   }
@@ -956,6 +1002,9 @@ function locateReprintEdit(
   if (matched === correct) return null
   const origin = source.parents.get(run.parent)?.[run.slot]
   if (!origin) return null
+  if (/[0-9０-９]/.test(matched) &&
+      reprintNumberEdges(source.visible, origin.offset + hit.originalStart, matched.length) !==
+      reprintNumberEdges(visible, run.offset + start, matched.length)) return null
   const runIndex = origin.index
   for (const stale of pending) {
     if (stale.run === runIndex && stale.at < end && stale.at + stale.restore.length > start) return null
@@ -1056,10 +1105,11 @@ function undoTextInContent(root: HTMLElement, record: ReprintUndo): boolean {
   for (const part of record.inserted) {
     if (!node) return false
     const expected = part.get(node)
-    if (!expected || !node.isEqualNode(expected)) return false
+    if (!expected || !intactReprintText(node, expected)) return false
     matched.push(node)
     node = node.nextSibling
   }
+  if (insertedNumberEdges(matched) !== record.numberEdges) return false
   const restored = document.createTextNode(record.restore)
   parent.replaceChild(restored, matched[0])
   for (const child of matched.slice(1)) parent.removeChild(child)
@@ -1966,6 +2016,11 @@ export function useSitePublish({
       reprintOriginsRef.current = replay.source
       while (root.firstChild) root.removeChild(root.firstChild)
       while (replay.body.firstChild) root.appendChild(replay.body.firstChild)
+      // 从临时片段移入正文会重置 Range。只为整页回放核对过的校对节点重建边界。
+      if (canUndo) {
+        const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+        for (let n = walk.nextNode(); n; n = walk.nextNode()) if (reprintSpans.has(n)) trackReprintText(n)
+      }
     } else root.innerHTML = withoutSiteFlash(last.html)
     scrubTransientMarksAfterUndo(root)
     ctl?.syncFailedImageMarks?.()

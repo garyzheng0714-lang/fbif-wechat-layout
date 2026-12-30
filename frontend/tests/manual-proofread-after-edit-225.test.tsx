@@ -780,3 +780,89 @@ it('仅追加文字和上标注释仍可单撤，整页撤销不带回已撤的�
   expect(body.textContent).toBe('梨10')
   expect(engine.captureSnapshot().closure_state.article_copy).toBe('<p>梨10</p>')
 })
+
+function changeOriginalAmount(p: Element) {
+  const tail = p.lastChild as Text
+  tail.replaceData(tail.length - 1, 1, '3')
+  fireEvent.input(p, { inputType: 'insertText', data: '3' })
+}
+
+it('手动稿同次插入上标同文再改原数，唯一剩下的手写同文不能单撤', async () => {
+  const body = await open('梨10', [pearAmount])
+  await click('改正')
+  const p = body.firstElementChild!
+  typeAndMark(p, 0, '梨12注，', '注')
+  changeOriginalAmount(p)
+  expect(p.innerHTML).toBe('梨12<sup>注</sup>，梨13')
+  await expectBlocked(p)
+  undoEdit()
+  expect(body.textContent).toBe('梨12')
+  await click('撤销')
+  expect(body.textContent).toBe('梨10')
+})
+
+for (const done of [false, true]) {
+  const operation = done ? '单撤' : '改正'
+  const amount = done ? '梨12' : '梨10'
+  for (const mode of ['单次替换', '分次输入', '中间快照', '跨次编辑']) {
+    it('手动稿' + mode + '使原数失效，' + operation + '不能认领句首唯一同文', async () => {
+      const body = await open(['梨10', '另一段'], [pearAmount])
+      if (done) await click('改正')
+      const p = body.firstElementChild!
+      if (mode === '中间快照' || mode === '跨次编辑') {
+        typeAndMark(p, 0, amount + '注，', '注')
+        if (mode === '跨次编辑') {
+          fireEvent.focusOut(p)
+          fireEvent.click(p)
+        }
+        changeOriginalAmount(p)
+        expect(p.innerHTML).toBe(amount + '<sup>注</sup>，梨13')
+      } else {
+        fireEvent.click(p)
+        const text = p.firstChild as Text
+        if (mode === '单次替换') {
+          text.replaceData(0, text.length, amount + '注，梨13')
+          fireEvent.input(p, { inputType: 'insertReplacementText', data: text.data })
+        } else {
+          text.insertData(0, amount + '注，')
+          fireEvent.input(p, { inputType: 'insertText', data: amount + '注，' })
+          changeOriginalAmount(p)
+        }
+        expect(p.textContent).toBe(amount + '注，梨13')
+      }
+      const shifted = p.innerHTML
+      if (mode === '中间快照') {
+        fireEvent.focusOut(p)
+        edit(p, amount + '后补')
+      }
+      await expectBlocked(p, done)
+      undoEdit()
+      if (mode === '中间快照' || mode === '跨次编辑') {
+        expect(body.firstElementChild!.innerHTML).toBe(mode === '中间快照' ? shifted : amount + '<sup>注</sup>，' + amount)
+        undoEdit()
+      }
+      expect(paragraphs(body)).toEqual([amount, '另一段'])
+      await click(done ? '撤销' : '改正')
+      expect(paragraphs(body)).toEqual([done ? '梨10' : '梨12', '另一段'])
+      expect(fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })).toBe(true)
+    })
+  }
+}
+
+it('手动稿从末尾追加注和另一数值，外观相同但原处未动仍可单撤', async () => {
+  const body = await open(['梨10', '旁段'], [pearAmount])
+  await click('改正')
+  const p = body.firstElementChild!
+  typeAndMark(p, 3, '注，梨13', '注')
+  expect(p.innerHTML).toBe('梨12<sup>注</sup>，梨13')
+  fireEvent.focusOut(p)
+  edit(body.children[1], '梨12')
+  await click('撤销')
+  expect(p.innerHTML).toBe('梨10<sup>注</sup>，梨13')
+  undoEdit()
+  expect(paragraphs(body)).toEqual(['梨10注，梨13', '旁段'])
+  await click('改正')
+  expect(body.firstElementChild!.innerHTML).toBe('梨12<sup>注</sup>，梨13')
+  undoEdit()
+  expect(paragraphs(body)).toEqual(['梨12', '旁段'])
+})
