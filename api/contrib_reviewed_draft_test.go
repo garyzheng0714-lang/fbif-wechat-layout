@@ -126,3 +126,155 @@ func TestContribStoredDraftRetryNeedsNewReview(t *testing.T) {
 		t.Fatalf("新实例必须重新核对，错误 %v，读 %d 次，写 %d 次，正文 %q", err, site.reads, site.writes, site.draft.Content)
 	}
 }
+
+// 只在建稿已完成、首次读回之前，改变同一篇稿的一项字段。
+type firstDraftEcho struct {
+	contribSiteAPI
+	detail         foodtalks.NewsDetail
+	change         func(*foodtalks.NewsDetail)
+	creates, reads int
+}
+
+func (s *firstDraftEcho) CreateNews(_ context.Context, n foodtalks.News) (int64, error) {
+	s.creates++
+	s.detail = foodtalks.NewsDetail{ID: 31, PublishStatus: n.PublishStatus, Title: n.Title, Content: n.Content}
+	return s.detail.ID, nil
+}
+
+func (s *firstDraftEcho) GetNews(_ context.Context, id int64) (foodtalks.NewsDetail, error) {
+	s.reads++
+	if id != s.detail.ID {
+		return foodtalks.NewsDetail{}, errors.New("读回请求编号错误")
+	}
+	if s.change != nil && s.reads == 1 {
+		s.change(&s.detail)
+	}
+	return s.detail, nil
+}
+
+func TestContribFirstDraftReadbackMatchesWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*foodtalks.NewsDetail)
+	}{
+		{"原样回读", nil},
+		{"同号改标题", func(d *foodtalks.NewsDetail) { d.Title += "（编辑修订）" }},
+		{"同号改正文", func(d *foodtalks.NewsDetail) { d.Content += "<p>编辑补充</p>" }},
+		{"同号变公开", func(d *foodtalks.NewsDetail) { d.PublishStatus = foodtalks.PublishStatusPublished }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newContribTestEnv(t)
+			p := env.p
+			site := &firstDraftEcho{change: tc.change}
+			p.site = func() (contribSiteAPI, error) { return site, nil }
+			job, _, err := p.store.submit(env.sub(t, 1, "投稿标题"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := p.stepPrepare(job); err != nil {
+				t.Fatal(err)
+			}
+			job, err = p.store.byID(job.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stageErr := p.stepStage(job)
+			got, err := p.store.byID(job.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if site.creates != 1 || site.reads != 1 || got.NewsID != 31 {
+				t.Fatalf("应只建一次并读回原编号，建 %d 读 %d 编号 %d", site.creates, site.reads, got.NewsID)
+			}
+			if tc.change == nil {
+				if stageErr != nil || got.Stage != contribStageAwaitingReview || got.StagedVersion != got.Version ||
+					got.StagedFingerprint != contribNewsDraftFingerprint(site.detail) {
+					t.Fatalf("原样回读应保存基准并送审，阶段 %s 错误 %v", got.Stage, stageErr)
+				}
+				return
+			}
+			if !errors.Is(stageErr, errContribNeedsPerson) || got.Stage == contribStageAwaitingReview ||
+				got.StagedVersion != 0 || got.StagedFingerprint != "" || got.StagingIntentAt == "" {
+				t.Fatalf("写后内容不符不得送审或采用读回稿作为基准，阶段 %s 版本 %d 已有基准 %t 错误 %v", got.Stage, got.StagedVersion, got.StagedFingerprint != "", stageErr)
+			}
+		})
+	}
+}
+
+type changedDraftSite struct {
+	*reviewedDraftSite
+	edited foodtalks.NewsDetail
+}
+
+func (s *changedDraftSite) UpdateNews(ctx context.Context, n foodtalks.News) error {
+	if err := s.reviewedDraftSite.UpdateNews(ctx, n); err != nil {
+		return err
+	}
+	if s.writes == 1 {
+		s.draft = s.edited
+	}
+	return nil
+}
+
+func TestContribUpdateReadbackNeedsFreshReview(t *testing.T) {
+	for _, manual := range []bool{false, true} {
+		name := "写后被还原为上版"
+		if manual {
+			name = "核对重试后又被改稿"
+		}
+		t.Run(name, func(t *testing.T) {
+			env := newContribTestEnv(t)
+			p := env.p
+			prior := foodtalks.NewsDetail{ID: 31, Title: "资讯", Content: "上版正文", PublishStatus: foodtalks.PublishStatusDraft}
+			site := &changedDraftSite{reviewedDraftSite: &reviewedDraftSite{draft: prior}, edited: prior}
+			p.site = func() (contribSiteAPI, error) { return site, nil }
+			job, _, err := p.store.submit(env.sub(t, 2, prior.Title))
+			if err != nil {
+				t.Fatal(err)
+			}
+			review := func(p *contribPipeline, j *contribJob) {
+				j.Stage, j.FailedStage = contribStageFailed, contribStageStaging
+				p.restartJob(j)
+			}
+			job, err = p.store.Update(job.ID, func(j *contribJob) {
+				j.Stage, j.HTML = contribStageStaging, "<p>新版正文</p>"
+				j.NewsID, j.StagedVersion, j.StagedFingerprint = prior.ID, 1, contribNewsDraftFingerprint(prior)
+				if manual {
+					site.edited.Content = "编辑修订"
+					review(p, j)
+				}
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := p.stepStage(job); !errors.Is(err, errContribNeedsPerson) || site.reads != 2 || site.writes != 1 {
+				t.Fatalf("写后回读不符应转人工，读 %d 写 %d，错误 %v", site.reads, site.writes, err)
+			}
+
+			// 失败回调尚未保存。新实例只能靠更新前落盘的状态保护改稿。
+			next := &contribPipeline{store: p.store, now: p.now, site: p.site, line: p.line}
+			got, err := next.store.byID(job.ID)
+			if err != nil || got.Stage != contribStageStaging || got.StagedVersion != 1 ||
+				got.NewsID != prior.ID || got.StagedFingerprint != job.StagedFingerprint {
+				t.Fatalf("不能将回读改稿当作新基准，阶段 %s 版本 %d，错误 %v", got.Stage, got.StagedVersion, err)
+			}
+			if err := next.stepStage(got); !errors.Is(err, errContribNeedsPerson) ||
+				site.writes != 1 || site.draft.Content != site.edited.Content {
+				t.Fatalf("重启不能覆盖改稿，累计写 %d 次，错误 %v", site.writes, err)
+			}
+			got, err = next.store.Update(job.ID, func(j *contribJob) { review(next, j) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := next.stepStage(got); err != nil {
+				t.Fatal(err)
+			}
+			got, err = next.store.byID(job.ID)
+			if err != nil || got.NewsID != prior.ID || site.writes != 2 || site.draft.Content != job.HTML ||
+				got.Stage != contribStageAwaitingReview || got.StagedVersion != job.Version || got.DraftRetry != nil ||
+				got.StagedFingerprint != contribNewsDraftFingerprint(site.draft) {
+				t.Fatalf("重新核对后应只更新原稿一次并送审，阶段 %s，写 %d 次，错误 %v", got.Stage, site.writes, err)
+			}
+		})
+	}
+}

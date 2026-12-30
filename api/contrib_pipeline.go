@@ -839,14 +839,15 @@ func restartContrib(j *contribJob) {
 	if stage == "" {
 		stage = contribStageReceived
 	}
-	if stage == contribStageStaging && (j.NewsID == 0 || j.StagedVersion == 0) {
+	if stage == contribStageStaging {
 		if j.NewsID > 0 {
 			j.DraftRetry = &contribDraftRetry{
-				NewsID: j.NewsID, Version: j.Version, IntentAt: j.StagingIntentAt,
+				NewsID: j.NewsID, Version: j.Version, StagedVersion: j.StagedVersion, IntentAt: j.StagingIntentAt,
 				ReviewedAt: time.Now().UTC().Format(time.RFC3339Nano),
 			}
 		}
-		j.StagingIntentAt = "" // 管理员已核对现有草稿，或确认没有建成
+		// 已有编号的草稿由本次核对记录接替保护。没有编号时，管理员已确认未建成。
+		j.StagingIntentAt, j.DraftWriteID = "", ""
 	}
 	// 旧草稿的基准未记录读回的编号，不能靠它重新放行。已登记公开意图时只读回确认。
 	unverified := j.PublishIntent == "" && !strings.HasPrefix(j.StagedFingerprint, contribNewsDraftPrefix(j.NewsID))

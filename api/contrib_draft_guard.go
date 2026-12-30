@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -20,7 +21,7 @@ type contribDraftGrant struct {
 
 func (p *contribPipeline) restartJob(j *contribJob) {
 	restartContrib(j)
-	if r := j.DraftRetry; r != nil && j.checkFirstDraft() == nil {
+	if r := j.DraftRetry; r != nil && j.checkDraftWrite() == nil {
 		p.draftRetries.Store(j.ID, contribDraftGrant{j.DraftID, *r})
 	}
 }
@@ -64,18 +65,21 @@ func readContribNews(ctx context.Context, site contribSiteAPI, newsID int64) (fo
 	return d, err
 }
 
-// checkFirstDraft 已有编号却没有首次读回基准时，只认本次人工核对。
-// 旧任务的建稿意图也可能已被上次重跑清空，不能据此放行。
-func (j contribJob) checkFirstDraft() error {
+// 即使后台又改回了上一版，未确认的更新也不能自动重写。
+// 旧任务可能只剩版本号，基准已被上次人工重跑清空，也须重新核对。
+func (j contribJob) checkDraftWrite() error {
+	if j.DraftWriteID != "" {
+		return fmt.Errorf("%w：草稿（%d）上次写入未核实，请核对后台再重跑", errContribNeedsPerson, j.NewsID)
+	}
 	if r := j.DraftRetry; r != nil {
 		if j.Stage == contribStageStaging && j.NewsID > 0 && r.NewsID == j.NewsID && r.Version == j.Version &&
-			r.ReviewedAt != "" && j.StagingIntentAt == "" && j.StagedVersion == 0 && j.StagedFingerprint == "" {
+			r.ReviewedAt != "" && j.StagingIntentAt == "" && r.StagedVersion == j.StagedVersion && j.StagedFingerprint == "" {
 			return nil
 		}
-	} else if j.NewsID == 0 || j.StagedVersion != 0 || j.StagedFingerprint != "" {
+	} else if j.NewsID == 0 || j.StagedFingerprint != "" {
 		return nil
 	}
-	return fmt.Errorf("%w：新建草稿（%d）后未取得核对基准，请先核对后台再重跑", errContribNeedsPerson, j.NewsID)
+	return fmt.Errorf("%w：草稿（%d）缺少核对基准，请先核对后台再重跑", errContribNeedsPerson, j.NewsID)
 }
 
 func (j *contribJob) consumeDraftRetry() {
@@ -84,9 +88,57 @@ func (j *contribJob) consumeDraftRetry() {
 	}
 }
 
+func (j contribJob) sameStagingDraft(job contribJob, newsID int64) bool {
+	return j.Stage == contribStageStaging && j.DraftID == job.DraftID && j.Version == job.Version &&
+		j.NewsID == newsID && j.StagedVersion == job.StagedVersion && j.StagedFingerprint == job.StagedFingerprint
+}
+
+func (j contribJob) ownsDraftWrite(job contribJob, newsID int64, writeID string) bool {
+	return j.sameStagingDraft(job, newsID) && j.DraftRetry == nil && j.DraftWriteID == writeID
+}
+
+// beginDraftWrite 先把保护写回任务。人工核对须在接触站点前消耗，普通更新在核对旧稿后才登记。
+func (p *contribPipeline) beginDraftWrite(job contribJob) (string, error) {
+	retry := job.DraftRetry
+	if retry != nil && !p.draftRetries.CompareAndDelete(job.ID, contribDraftGrant{job.DraftID, *retry}) {
+		return "", fmt.Errorf("%w：本次草稿核对已失效，请重新核对后台", errContribNeedsPerson)
+	}
+	// 同一稿同一版可能在相同时刻再次核对，时间戳不足以区分迟到的回执。
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return "", fmt.Errorf("生成草稿写入编号：%w", err)
+	}
+	writeID := hex.EncodeToString(id[:])
+	_, claimed, err := p.store.UpdateIf(job.ID, func(j contribJob) bool {
+		if !j.sameStagingDraft(job, job.NewsID) || j.StagingIntentAt != job.StagingIntentAt || j.DraftWriteID != "" {
+			return false
+		}
+		if retry == nil {
+			return j.DraftRetry == nil
+		}
+		return j.DraftRetry != nil && *j.DraftRetry == *retry
+	}, func(j *contribJob) {
+		if j.NewsID == 0 {
+			j.StagingIntentAt = p.now().UTC().Format(time.RFC3339)
+		}
+		j.consumeDraftRetry()
+		j.DraftWriteID = writeID
+	})
+	if err != nil {
+		if retry != nil {
+			return "", contribNeedsPerson{err}
+		}
+		return "", err
+	}
+	if !claimed {
+		return "", fmt.Errorf("%w：草稿核对记录已变，请重新核对后台", errContribNeedsPerson)
+	}
+	return writeID, nil
+}
+
 // checkUntouched 写之前读回来：还是上次写完的样子才往下写。
 func (p *contribPipeline) checkUntouched(ctx context.Context, site contribSiteAPI, j contribJob) error {
-	if err := j.checkFirstDraft(); err != nil {
+	if err := j.checkDraftWrite(); err != nil {
 		return err
 	}
 	d, err := readContribNews(ctx, site, j.NewsID)
@@ -119,79 +171,83 @@ func (p *contribPipeline) stepStage(job contribJob) error {
 			})
 		return err
 	}
-	if err := job.checkFirstDraft(); err != nil {
+	if job.NewsID == 0 && job.StagingIntentAt != "" {
+		return fmt.Errorf("%w：上次建草稿没等到结果，不知道建没建成；去%s后台按标题「%s」找，确认没有再重跑", errContribNeedsPerson, p.line.label(), job.Content.Title)
+	}
+	if err := job.checkDraftWrite(); err != nil {
 		return err
 	}
-	if retry := job.DraftRetry; retry != nil {
-		// 先消耗本实例的放行。即使撤销记录和后续记失败都没能落盘，也不能再次使用。
-		if !p.draftRetries.CompareAndDelete(job.ID, contribDraftGrant{job.DraftID, *retry}) {
-			return fmt.Errorf("%w：本次草稿核对已失效，请重新核对后台", errContribNeedsPerson)
-		}
-		// 接触站点前还要持久恢复保护。只有本次调用的局部副本可继续核号并更新。
-		_, claimed, err := p.store.UpdateIf(job.ID, func(j contribJob) bool {
-			return j.DraftID == job.DraftID && j.DraftRetry != nil && *j.DraftRetry == *retry && j.checkFirstDraft() == nil
-		}, (*contribJob).consumeDraftRetry)
+	var writeID string
+	if job.DraftRetry != nil {
+		var err error
+		writeID, err = p.beginDraftWrite(job)
 		if err != nil {
-			return contribNeedsPerson{err}
-		}
-		if !claimed {
-			return fmt.Errorf("%w：草稿核对记录已变，请重新核对后台", errContribNeedsPerson)
+			return err
 		}
 	}
 	site, err := p.site()
 	if err != nil {
 		return err
 	}
-	if job.NewsID == 0 && job.StagingIntentAt != "" {
-		return fmt.Errorf("%w：上次建草稿没等到结果，不知道建没建成；去%s后台按标题「%s」找，确认没有再重跑", errContribNeedsPerson, p.line.label(), job.Content.Title)
-	}
 	news, err := p.buildNews(job, foodtalks.PublishStatusDraft, contribReviewURLs(job))
 	if err != nil {
 		return err
 	}
 	newsID := job.NewsID
-	if newsID == 0 {
-		if _, err := p.store.Update(job.ID, func(j *contribJob) { j.StagingIntentAt = p.now().UTC().Format(time.RFC3339) }); err != nil {
+	if newsID != 0 {
+		if err := p.checkUntouched(ctx, site, job); err != nil {
 			return err
 		}
+	}
+	if job.DraftRetry == nil {
+		writeID, err = p.beginDraftWrite(job)
+		if err != nil {
+			return err
+		}
+	}
+	if newsID == 0 {
+		creating := func(j contribJob) bool { return j.ownsDraftWrite(job, 0, writeID) }
 		newsID, err = site.CreateNews(ctx, news)
 		switch classifyFoodTalksWrite(err) {
 		case foodTalksRejected: // 站上没动：撤回意图，凭证好了重来
-			_, _ = p.store.Update(job.ID, func(j *contribJob) { j.StagingIntentAt = "" })
+			_, _, _ = p.store.UpdateIf(job.ID, creating, func(j *contribJob) { j.StagingIntentAt, j.DraftWriteID = "", "" })
 			return fmt.Errorf("建%s草稿：%w", p.line.label(), err)
 		case foodTalksBusinessError: // 2026-12-15 用户选「都停下等人核对」：和文章那条线一样不自己重来
 			return contribNeedsPerson{fmt.Errorf("建%s草稿：%w", p.line.label(), err)}
 		case foodTalksUncertain:
 			return fmt.Errorf("%w：建草稿结果不确定（%v）；去%s后台按标题「%s」找", errContribNeedsPerson, err, p.line.label(), job.Content.Title)
 		}
-		if _, err := p.store.Update(job.ID, func(j *contribJob) { j.NewsID = newsID }); err != nil {
+		_, bound, err := p.store.UpdateIf(job.ID, creating, func(j *contribJob) { j.NewsID = newsID })
+		if err != nil {
 			return err
 		}
-	} else {
-		if err := p.checkUntouched(ctx, site, job); err != nil {
-			return err
+		if !bound {
+			return fmt.Errorf("%w：建稿记录已变，请核对后台新建的草稿（%d）", errContribNeedsPerson, newsID)
 		}
-		if err := site.UpdateNews(ctx, news); err != nil {
-			return fmt.Errorf("更新%s草稿：%w", p.line.label(), err)
-		}
+	} else if err := site.UpdateNews(ctx, news); err != nil {
+		return fmt.Errorf("更新%s草稿：%w", p.line.label(), err)
 	}
 	d, err := readContribNews(ctx, site, newsID)
 	if err != nil {
 		return fmt.Errorf("读回%s草稿：%w", p.line.label(), err)
 	}
-	version := job.Version
-	_, _, err = p.store.UpdateIf(job.ID, func(j contribJob) bool {
-		return j.Stage == contribStageStaging && j.Version == version && j.NewsID == newsID
+	// 媒体地址和目录都已在 buildNews 里处理。只接受本次实际提交的草稿。
+	if d.PublishStatus != foodtalks.PublishStatusDraft || d.Title != news.Title || d.Content != news.Content {
+		return fmt.Errorf("%w：草稿（%d）读回的状态、标题或正文与本次写入不符，请核对后台", errContribNeedsPerson, newsID)
+	}
+	_, saved, err := p.store.UpdateIf(job.ID, func(j contribJob) bool {
+		return j.ownsDraftWrite(job, newsID, writeID)
 	}, func(j *contribJob) {
 		j.Duplicate = nil
 		j.PublishIntent = ""
-		if job.DraftRetry != nil {
-			j.StagingIntentAt = ""
-		}
-		j.StagedVersion = version
+		j.StagingIntentAt, j.DraftWriteID = "", ""
+		j.StagedVersion = job.Version
 		j.StagedFingerprint = contribNewsDraftFingerprint(d)
 		j.Stage = contribStageAwaitingReview
 		j.clearFailure()
 	})
+	if err == nil && !saved {
+		return fmt.Errorf("%w：草稿（%d）写入记录已变，请核对后台", errContribNeedsPerson, newsID)
+	}
 	return err
 }

@@ -68,10 +68,12 @@ type contribJob struct {
 	NewsID          int64  `json:"foodtalks_news_id,omitempty"` // 一篇投稿 FoodTalks 上只建一次，以后的版本都更新它
 	StagingIntentAt string `json:"staging_intent_at,omitempty"` // 调新建之前先记；断在中间不重建，转人工
 	StagedVersion   int    `json:"staged_version,omitempty"`    // 草稿里是第几版
-	// StagedFingerprint 上次写完读回来的后台样子（contribNewsFingerprint）；再写之前比一下，不一样就是有人动过
+	// StagedFingerprint 上次核对通过的草稿基准，兼容旧任务的十六进制指纹。
 	StagedFingerprint string `json:"staged_fingerprint,omitempty"`
 
-	// 首次建稿还没有基准时，管理员核对后只允许重跑一次。
+	// 每次写草稿前先记。只有本次写入的回执能回填编号、保存新基准并清除标记。
+	DraftWriteID string `json:"draft_write_id,omitempty"`
+	// 管理员核对现有草稿后，只允许在本次重跑中更新一次。
 	DraftRetry *contribDraftRetry `json:"draft_retry,omitempty"`
 
 	// FlashID 客户快讯在 FoodTalks 上的快讯编号：点通过以后才建、建成即公开，只建一次。
@@ -102,10 +104,11 @@ type contribJob struct {
 
 // contribDraftRetry 随任务保存，区分同一篇、同一版的多次人工核对。
 type contribDraftRetry struct {
-	NewsID     int64  `json:"news_id"`
-	Version    int    `json:"version"`
-	ReviewedAt string `json:"reviewed_at"`
-	IntentAt   string `json:"intent_at,omitempty"` // 原建稿意图
+	NewsID        int64  `json:"news_id"`
+	Version       int    `json:"version"`
+	StagedVersion int    `json:"staged_version,omitempty"`
+	ReviewedAt    string `json:"reviewed_at"`
+	IntentAt      string `json:"intent_at,omitempty"` // 原建稿意图
 }
 
 // contribCardCover 卡上的封面缩略图：发卡前传到发卡的飞书应用（卡片回调要当场回新卡，不能现传图）。

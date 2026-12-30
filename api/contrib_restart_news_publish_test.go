@@ -121,17 +121,16 @@ func TestContribNewsDraftProvenance(t *testing.T) {
 
 func TestContribDraftBindsReadbackID(t *testing.T) {
 	env := newContribTestEnv(t)
-	site := restartDraftReader{contribSiteAPI: env.site}
-	site.detail.ID = 1
-	site.detail.PublishStatus = foodtalks.PublishStatusDraft
-	site.detail.Title, site.detail.Content = "资讯", "读回正文"
-	env.p.site = func() (contribSiteAPI, error) { return site, nil }
 	job, _, err := env.p.submit(env.sub(t, 1, ""))
 	if err != nil {
 		t.Fatal(err)
 	}
 	job = waitContribStage(t, env.p, job.ID, contribStageAwaitingReview)
-	if job.NewsID != site.detail.ID || job.StagedFingerprint != contribNewsDraftFingerprint(site.detail) {
+	detail, err := env.site.GetNews(context.Background(), job.NewsID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.NewsID != 1 || detail.ID != job.NewsID || job.StagedFingerprint != contribNewsDraftFingerprint(detail) {
 		t.Fatalf("核号读回后没有绑定草稿编号，编号 %d，指纹 %q", job.NewsID, job.StagedFingerprint)
 	}
 }
