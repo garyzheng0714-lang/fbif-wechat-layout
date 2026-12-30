@@ -2300,3 +2300,30 @@ for (const nested of [false, true]) {
     }
   }
 }
+
+for (const action of ['fix', 'fixAll'] as const) {
+  for (const retype of [false, true]) {
+    for (const scripted of ['²', '₂']) {
+      it('上下标分段校对后保留手填金额 ' + [action, retype, scripted].join('/'), async () => {
+        const { body } = await open('<p><strong>每平米售价15</strong>元</p><p>旁段</p>', [
+          fix('每平米售价15', '每m' + scripted + '售价15'), fix('元', '0元'),
+        ])
+        applyRest('fix', 0)
+        const p = body.firstElementChild!
+        const price = p.querySelector('strong')!
+        expect(price.childNodes.length).toBe(3)
+        if (retype) {
+          const node = price.lastChild as Text
+          changePrice(p, node, node.length - 2, 2, '15')
+          fireEvent.focusOut(p)
+        }
+        editParagraph(body, 1, '另段')
+        undoPage()
+        expect(body.lastElementChild!.textContent).toBe('旁段')
+        applyRest(action, 1)
+        expect([body.firstElementChild!.textContent, publish.proofreadAppliedCount])
+          .toEqual(retype ? ['每m2售价15元', 1] : ['每m2售价150元', 2])
+      })
+    }
+  }
+}

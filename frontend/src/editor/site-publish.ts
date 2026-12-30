@@ -1004,11 +1004,10 @@ function captureReprintRuns(
       if (!span.locked) continue
       locked.set(span.node, keys.get(span.locked)!)
       if (span.changed) {
-        // 纯续写不破坏原数字的活动端点。重输后再续写即使字面相同也须保留手改标记。
-        const expected = span.locked.inserted[0].get(span.node)
-        if (!expected || !intactReprintText(span.node, expected, span.locked.inserted.length === 1)) {
-          pending.add(span.locked)
-        }
+        // 只有单节点的纯续写可以保留单撤。上下标等多节点改动不能只看首节点。
+        const { inserted } = span.locked
+        const expected = inserted.length === 1 ? inserted[0].get(span.node) : undefined
+        if (!expected || !intactReprintText(span.node, expected, true)) pending.add(span.locked)
       }
     }
     return origin?.index ?? -1
