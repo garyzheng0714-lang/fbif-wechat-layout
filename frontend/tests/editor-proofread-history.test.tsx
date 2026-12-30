@@ -1,3 +1,4 @@
+import { editPrice, extraPrice, priceEdits } from './price-input-225'
 import type { RefObject } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
@@ -1830,4 +1831,38 @@ for (const mode of ['先删后填', '整段替换']) {
     undoPage()
     expect(body.innerHTML).toBe(html)
   })
+}
+
+// 按键删改原价后，校对只能操作仍在原位的原始金额。
+for (const whole of [false, true]) {
+  const price = whole ? fix('梨10元', '梨12元', '梨10元') : fix('10', '12', '梨10元')
+  for (const action of ['fix', 'fixAll', 'undo'] as const) {
+    for (const mode of priceEdits) {
+      it('转载原价' + (whole ? '整词' : '数字') + mode + '后' + action + '只处理原来的数字', async () => {
+        const html = '<p>售价：含税<strong>梨10元</strong></p>'
+        const { body } = await open(html, [price, absentFix])
+        const done = action === 'undo'
+        if (done) applyRest('fix', 0)
+        const before = body.innerHTML
+        editPrice(body.firstElementChild!, mode)
+        const original = done ? '梨12元' : '梨10元'
+        const corrected = done ? '梨10元' : '梨12元'
+        const valid = mode === '只追加' || mode.endsWith('撤回删除')
+        if (action === 'undo') act(() => publish.checkActions!.undo(0))
+        else applyRest(action, 0)
+        expect(body.querySelector('strong')!.textContent).toBe((valid ? corrected : original) + extraPrice)
+        expect(publish.proofreadAppliedCount).toBe((valid ? !done : done) ? 1 : 0)
+        if (valid) undoPage()
+        undoPage()
+        expect(body.innerHTML).toBe(before)
+        if (done) undoPage()
+        expect(body.innerHTML).toBe(html)
+        expect(publish.canUndo).toBe(false)
+        applyRest('fix', 0)
+        expect(body.innerHTML).toBe(html.replace('10', '12'))
+        act(() => publish.checkActions!.undo(0))
+        expect(body.innerHTML).toBe(html)
+      })
+    }
+  }
 }

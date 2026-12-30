@@ -1,3 +1,4 @@
+import { editPrice, extraPrice, priceEdits } from './price-input-225'
 import { useRef } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -1010,4 +1011,36 @@ for (const changed of [false, true]) {
     undoEdit()
     expect(body.innerHTML).toBe(changed ? original.replace('梨10元', '梨12元') : original)
   })
+}
+
+// 按键删改原价后，校对只能操作仍在原位的原始金额。
+for (const action of ['改正', '全部改正', '撤销']) {
+  for (const mode of priceEdits) {
+    it('手动原价' + mode + '后' + action + '只处理原来的数字', async () => {
+      const body = await open([salePrice, '甲稿错字'], [saleFix, typo])
+      const done = action === '撤销'
+      if (done) await click('改正')
+      const before = body.innerHTML
+      editPrice(body.firstElementChild!, mode)
+      const original = done ? '梨12元' : '梨10元'
+      const corrected = done ? '梨10元' : '梨12元'
+      const valid = mode === '只追加' || mode.endsWith('撤回删除')
+      const session = ctl.articleSession()
+      await click(action)
+      expect(body.querySelector('strong')!.textContent).toBe((valid ? corrected : original) + extraPrice)
+      expect(ctl.store.get().ftCheck!.fixes.map(f => f.done)).toEqual([valid ? !done : done, valid && action === '全部改正'])
+      if (!valid) {
+        expect(ctl.articleSession() === session).toBe(true)
+        expect(toast).toHaveBeenCalledWith(expect.stringContaining('保留'), 'warning')
+      }
+      undoEdit()
+      if (!valid) {
+        expect(body.innerHTML).toBe(before)
+        await click(action)
+      }
+      expect(body.querySelector('strong')!.textContent).toBe(corrected)
+      expect(ctl.store.get().site?.bodyEdited).toBe(false)
+      expect(engine.captureSnapshot().closure_state.article_copy.includes(corrected)).toBe(true)
+    })
+  }
 }
