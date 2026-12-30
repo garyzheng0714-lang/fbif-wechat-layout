@@ -45,11 +45,14 @@ vi.mock('../src/lib/kernel', async original => ({
       return { default: {
         id, formats: ['.md'], copyTarget: 'foodtalks-cms',
         // 两种版式共用模板，实际选择由渲染上下文中的账号决定。
-        processBlocks: ({ blocks }: { blocks: { runs: { text: string }[] }[] }, opts: { context: { pack: { id: string } }; manualStrategy?: string }) => ({
+        processBlocks: ({ blocks }: { blocks: { runs: { text: string; bold?: boolean }[] }[] }, opts: { context: { pack: { id: string } }; manualStrategy?: string }) => ({
           lines: blocks.map(block => {
             const p = document.createElement('p')
             p.dataset.variant = opts.context.pack.id
-            p.textContent = block.runs.map(run => run.text).join('')
+            for (const run of block.runs) {
+              const parent = run.bold ? p.appendChild(document.createElement('strong')) : p
+              parent.append(run.text)
+            }
             return p.outerHTML
           }).concat(opts.manualStrategy ? ['<aside class="ft-footer">' + opts.context.pack.id + '/' + opts.manualStrategy + '</aside>'] : []),
           siteFooterLineStart: blocks.length,
@@ -180,6 +183,79 @@ async function revoke() {
   await waitFor(() => expect(publish.checkState?.fixes[0]?.done).toBe(true))
   await act(async () => { publish.checkActions!.undo(0) })
   await waitFor(() => expect(publish.checkState?.fixes[0]?.done).toBe(false))
+}
+
+for (const mode of ['撤尾', '重开', '正常追加', '撤回原段']) {
+  it('首次换版单撤按历史保留失效行，' + mode, async () => {
+    const saved = { ...issue }
+    try {
+      Object.assign(issue, { wrong: '10', correct: '12', evidence: '梨10' })
+      let body = await open('梨10', '尾段')
+      await correct()
+      typePearNote(body, '梨12', mode === '正常追加')
+      if (mode === '重开') {
+        window.dispatchEvent(new Event('beforeunload'))
+        cleanup()
+        body = await mount()
+      } else if (mode === '撤回原段') {
+        undo()
+        edit(body, 1, '改尾')
+      } else {
+        edit(body, 1, '改尾')
+        undo()
+      }
+      await change()
+      await act(async () => {
+        // 重查已改正稿时不再返回旧建议，直接验证引擎单撤。
+        if (mode === '重开') await engine.setTextFixes([], { bodyEdited: true })
+        else await publish.checkActions!.undo(0)
+      })
+      const blocked = mode === '撤尾' || mode === '重开'
+      const expected = mode === '撤回原段' ? ['梨10', '改尾'] : [blocked ? '梨12注，梨13' : '梨10注，梨13', '尾段']
+      expect([texts(body), await copied()]).toEqual([expected, expected])
+      expect(ctl.articleSession()!.input.textFixes).toEqual(blocked ? [issue] : [])
+      if (mode === '重开') {
+        await load(['梨10', '新稿'])
+        edit(body, 1, '新尾')
+        await change('ft-default')
+        await correct()
+        expect(await copied()).toEqual(['梨12', '新尾'])
+      } else {
+        undo()
+        if (blocked) await revoke()
+        expect(await copied()).toEqual(['梨10', '尾段'])
+      }
+    } finally {
+      Object.assign(issue, saved)
+    }
+  })
+}
+
+for (const between of [false, true]) {
+  it('未接受校对时重填原价再换版仍保留失效行，中途换版=' + between, async () => {
+    const saved = { ...issue }
+    try {
+      Object.assign(issue, { wrong: '10', correct: '12', evidence: '梨10' })
+      const body = await open('梨10', '尾段')
+      await waitFor(() => expect(publish.checkState?.fixes[0]?.fixable).toBe(true))
+      typePearNote(body, '梨10')
+      if (between) await change()
+      edit(body, 0, '梨10')
+      await change(between ? 'ft-default' : 'ft-series')
+      await waitFor(() => expect(publish.checkState?.fixes[0]?.fixable).toBe(true))
+      await act(async () => { await publish.checkActions!.fix(0) })
+      const expected = ['梨10', '尾段']
+      expect([texts(body), await copied()]).toEqual([expected, expected])
+      expect(publish.checkState?.fixes[0]?.done).toBe(false)
+      undo()
+      expect(texts(body)).toEqual(['梨10注，梨13', '尾段'])
+      undo()
+      await correct()
+      expect(await copied()).toEqual(['梨12', '尾段'])
+    } finally {
+      Object.assign(issue, saved)
+    }
+  })
 }
 
 for (const refresh of [false, true]) {
@@ -892,6 +968,82 @@ for (const [mode, replay] of [
       expect(await copied()).toEqual(['梨10', '后补'])
       undo()
       expect(await copied()).toEqual(['梨10', '尾段'])
+    } finally {
+      Object.assign(issue, saved)
+    }
+  })
+}
+
+for (const action of ['改正', '全部改正', '撤销']) {
+  it('换版后选删加粗金额再逐字填回，' + action + '只在撤回到原稿后生效', async () => {
+    const saved = { ...issue }
+    try {
+      Object.assign(issue, { wrong: '10', correct: '12', evidence: '梨10元' })
+      const body = await open('前稿')
+      const other = action === '全部改正' ? '乙款一百。' : '旁段'
+      const blocks = ['梨10元', other, '尾段'].map((text, i) => ({ k: 'txt', runs: [{ type: 'txt', text, bold: i === 0 }] }))
+      await act(async () => { expect(await engine.handleBlocks({ blocks }, { bodyOnly: true })).toBe(true) })
+      const done = action === '撤销'
+      if (done) await correct()
+      edit(body, 2, '后补')
+      await change()
+      expect(variant(body)).toBe('ft-series')
+
+      const p = body.querySelector('p')!
+      fireEvent.click(p)
+      expect(p.getAttribute('contenteditable')).toBe('true')
+      const node = p.querySelector('strong')!.firstChild as Text
+      const selection = window.getSelection()!
+      const press = (key: string) => {
+        const data = key === 'Backspace' ? null : key
+        const input = { bubbles: true, inputType: data ? 'insertText' : 'deleteContentBackward', data }
+        expect(fireEvent.keyDown(p, { key })).toBe(true)
+        expect(fireEvent(p, new InputEvent('beforeinput', { ...input, cancelable: true }))).toBe(true)
+        const at = selection.anchorOffset
+        if (data) node.insertData(at, data)
+        else selection.getRangeAt(0).deleteContents()
+        selection.collapse(node, at + (data?.length ?? 0))
+        fireEvent(p, new InputEvent('input', input))
+        fireEvent.keyUp(p, { key })
+      }
+      const digits = done ? '12' : '10'
+      selection.setBaseAndExtent(node, 1, node, 3)
+      press('Backspace')
+      expect(node.data).toBe('梨元')
+      for (const key of digits) press(key)
+      selection.collapse(node, node.length)
+      const suffix = '是旧价，现价梨13元'
+      for (const key of suffix) press(key)
+      fireEvent.focusOut(p)
+
+      const apply = async () => {
+        await waitFor(() => expect(publish.checkState?.fixes[0]?.done).toBe(done))
+        await act(async () => {
+          if (done) await publish.checkActions!.undo(0)
+          else if (action === '全部改正') await publish.checkActions!.fixAll()
+          else await publish.checkActions!.fix(0)
+        })
+      }
+      const price = '梨' + digits + '元'
+      const hand = [price + suffix, other, '后补']
+      for (const replay of [false, true]) {
+        if (replay) {
+          edit(body, 2, '二改')
+          undo()
+        }
+        expect(texts(body)).toEqual(hand)
+        await apply()
+        expect(texts(body)).toEqual(hand)
+        expect(await copied()).toEqual(hand)
+        expect(publish.checkState?.fixes[0]?.done).toBe(done)
+      }
+      undo()
+      expect(texts(body)).toEqual([price, other, '后补'])
+      undo()
+      expect(texts(body)).toEqual([price, other, '尾段'])
+      expect(publish.canUndo).toBe(false)
+      await apply()
+      expect(await copied()).toEqual([done ? '梨10元' : '梨12元', action === '全部改正' ? '乙款一百元。' : other, '尾段'])
     } finally {
       Object.assign(issue, saved)
     }

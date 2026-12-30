@@ -485,7 +485,7 @@ function reprintNumberEdges(text: string, start: number, length: number, edit?: 
 
 // 只在当前节点上跟踪实际写入的文字，历史不持有正文。句首补字后再拆开节点，
 // 原节点即使恢复了相同的字面值，原字也可能已移至别处。
-const reprintSpans = new WeakMap<Node, Range>()
+const reprintSpans = new WeakMap<Node, { span: Range; digits: { index: number; span: Range }[] }>()
 function reprintRange(node: Node, start: number, end: number) {
   const span = node.ownerDocument?.createRange?.()
   if (typeof span?.setStart !== 'function' || typeof span.setEnd !== 'function') return null
@@ -497,19 +497,30 @@ function reprintRange(node: Node, start: number, end: number) {
 function trackReprintText(node: Node) {
   if (node.nodeType !== 3 || !node.nodeValue) return
   const span = reprintRange(node, 1, node.nodeValue.length)
-  if (span) reprintSpans.set(node, span)
+  if (!span) return
+  const digits = []
+  for (let index = 1; index < node.nodeValue.length - 1; index++) {
+    if (!/[0-9０-９]/.test(node.nodeValue[index])) continue
+    const point = reprintRange(node, index + 1, index + 1)
+    if (point) digits.push({ index, span: point })
+  }
+  reprintSpans.set(node, { span, digits })
 }
 
-function intactReprintText(node: Node, expected: Node) {
-  if (!node.isEqualNode(expected)) return false
-  const span = reprintSpans.get(node)
-  return !span || (span.startContainer === node && span.startOffset === 1 &&
-    span.endContainer === node && span.endOffset === node.nodeValue?.length)
+function intactReprintText(node: Node, expected: Node, allowSuffix = false) {
+  const tracked = reprintSpans.get(node)
+  if (!node.isEqualNode(expected) && !(allowSuffix && tracked && expected.nodeValue &&
+      /[0-9０-９]/.test(expected.nodeValue) && node.nodeValue?.startsWith(expected.nodeValue))) return false
+  if (!tracked) return true
+  const { span, digits } = tracked
+  return span.startContainer === node && span.startOffset === 1 &&
+    span.endContainer === node && span.endOffset === expected.nodeValue?.length &&
+    digits.every(m => m.span.startContainer === node && m.span.startOffset === m.index + 1)
 }
 
-function insertedNumberEdges(nodes: Node[], restore: string) {
+function insertedNumberEdges(nodes: Node[], restore: string, original = nodes) {
   const first = nodes[0]
-  const text = nodes.map(n => n.textContent).join('')
+  const text = original.map(n => n.textContent).join('')
   if (!/[0-9０-９]/.test(text)) return ''
   const block = first.parentElement?.closest('p,h1,h2,h3,h4,h5,h6,li,td,th,figcaption,blockquote,section,div') ?? first.parentNode!
   const walk = document.createTreeWalker(block)
@@ -755,6 +766,12 @@ function watchReprintWords(
 ) {
   if (!root || !source || !fixes?.length) return
   const { visible, points } = source
+  // 整词建议也要跟踪内部数字。删掉金额再重输同文时，词首、词尾仍可能原封未动。
+  const mark = (start: number, end: number) => {
+    points.add(start)
+    points.add(end - 1)
+    for (let i = start + 1; i < end - 1; i++) if (/[0-9０-９]/.test(visible[i])) points.add(i)
+  }
   for (const { wrong, evidence } of fixes) {
     if (!wrong) continue
     if (evidence) {
@@ -765,12 +782,10 @@ function watchReprintWords(
       if (!hit) continue
       const spot = locate(hit.part.text.slice(hit.start, hit.end), wrong)
       if (!spot) continue
-      points.add(hit.part.offset + hit.start + spot.start)
-      points.add(hit.part.offset + hit.start + spot.end - 1)
+      mark(hit.part.offset + hit.start + spot.start, hit.part.offset + hit.start + spot.end)
     } else {
       for (let at = visible.indexOf(wrong); at >= 0; at = visible.indexOf(wrong, at + 1)) {
-        points.add(at)
-        points.add(at + wrong.length - 1)
+        mark(at, at + wrong.length)
       }
     }
   }
@@ -1223,23 +1238,26 @@ function undoTextInContent(root: HTMLElement, record: ReprintUndo, source?: Repr
   while (node && !record.inserted[0].has(node)) node = walker.nextNode()
   const parent = node?.parentNode
   if (!parent || !record.parent.has(parent)) return false
-  const matched: Node[] = []
+  const matched: Node[] = [], originals: Node[] = []
   for (const part of record.inserted) {
     if (!node) return false
     const expected = part.get(node)
-    if (!expected || !intactReprintText(node, expected)) return false
+    if (!expected || !intactReprintText(node, expected, record.inserted.length === 1)) return false
     matched.push(node)
+    originals.push(expected)
     node = node.nextSibling
   }
-  if (insertedNumberEdges(matched, record.restore) !== record.numberEdges) return false
-  const restored = document.createTextNode(record.restore)
+  // 单个金额节点末尾的续写保留在原处。用原校对长度检查数值边界，不能把 120 中的 12 单撤。
+  if (insertedNumberEdges(matched, record.restore, originals) !== record.numberEdges) return false
+  const suffix = matched[0].nodeValue?.slice(originals[0].nodeValue?.length) ?? ''
+  const restored = document.createTextNode(record.restore + suffix)
   parent.replaceChild(restored, matched[0])
   for (const child of matched.slice(1)) parent.removeChild(child)
   // 避免 normalize 整段破坏其他记录依赖的节点。后续长词仍能在原节点内命中。
   const left = restored.previousSibling
   const right = restored.nextSibling
   if (left && record.fragments.has(left)) {
-    restored.nodeValue = (left.nodeValue || '') + record.restore
+    restored.nodeValue = (left.nodeValue || '') + restored.nodeValue
     parent.removeChild(left)
   }
   if (right && record.fragments.has(right)) {
@@ -2037,9 +2055,53 @@ export function useSitePublish({
     const doc = root.ownerDocument
     // 原生输入和粘贴以原节点的活动端点为准，删掉它后不能再认领新节点。
     const edited = new WeakSet<Node>()
+    // 选删和连续退格都可能一次撤回。只为同一编辑区内经原生撤销恢复到首删前
+    // 原文的节点复原端点。重输、粘贴或退出编辑都会结束这组删除。
+    const deletions = new WeakMap<Element, { node: Node; value: string; ends: [Range, number, number][] }[]>()
     const beforeInput = (event: Event) => {
       const block = event.target
-      if (block instanceof Element && block.firstChild) edited.add(block.firstChild)
+      if (!(block instanceof Element)) return
+      if (block.firstChild) edited.add(block.firstChild)
+      const type = (event as InputEvent).inputType
+      if (type === 'historyUndo') return
+      if (!type?.startsWith('delete')) {
+        deletions.delete(block)
+        return
+      }
+      const source = reprintOriginsRef.current
+      if (!source || deletions.has(block)) return
+      const saved = []
+      const walk = doc.createTreeWalker(block, NodeFilter.SHOW_TEXT)
+      for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+        const value = node.nodeValue
+        if (!value || !/[0-9０-９]/.test(value)) continue
+        const inserted = reprintSpans.get(node)
+        const marks = inserted ? [inserted, ...inserted.digits] : source.words.get(node) ?? []
+        const ends: [Range, number, number][] = []
+        for (const { span } of marks) {
+          if (span && span.startContainer === node && span.endContainer === node) {
+            ends.push([span, span.startOffset, span.endOffset])
+          }
+        }
+        if (ends.length) saved.push({ node, value, ends })
+      }
+      if (saved.length) deletions.set(block, saved)
+    }
+    const afterInput = (event: Event) => {
+      const block = event.target
+      const type = (event as InputEvent).inputType
+      if (!(block instanceof Element) || type?.startsWith('delete')) return
+      if (type !== 'historyUndo') {
+        deletions.delete(block)
+        return
+      }
+      for (const { node, value, ends } of deletions.get(block) ?? []) {
+        if (!block.contains(node) || node.nodeValue !== value) continue
+        for (const [range, start, end] of ends) {
+          range.setStart(node, start)
+          range.setEnd(node, end)
+        }
+      }
     }
     // 整段纯文本回写可在一次变动中替换唯一的文字节点。只迁移这次回写前后
     // 原位不变的端点，分步删除再插入、原生选区替换和混排变化都不属于回写。
@@ -2068,6 +2130,8 @@ export function useSitePublish({
     const flush = () => { if (changes) replayText(changes.takeRecords()) }
     root.addEventListener('beforeinput', beforeInput, true)
     root.addEventListener('paste', beforeInput, true)
+    root.addEventListener('input', afterInput, true)
+    root.addEventListener('focusout', afterInput, true)
     root.addEventListener('focusout', flush, true)
     const clear = () => { beforeFormatRef.current = null }
     const capture = (event: MouseEvent) => {
@@ -2105,6 +2169,8 @@ export function useSitePublish({
       changes?.disconnect()
       root.removeEventListener('beforeinput', beforeInput, true)
       root.removeEventListener('paste', beforeInput, true)
+      root.removeEventListener('input', afterInput, true)
+      root.removeEventListener('focusout', afterInput, true)
       root.removeEventListener('focusout', flush, true)
       doc.removeEventListener('click', capture, true)
       doc.removeEventListener('click', clear)
