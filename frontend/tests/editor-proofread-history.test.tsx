@@ -2271,3 +2271,32 @@ for (const action of ['fix', 'fixAll'] as const) {
     }
   }
 }
+
+for (const nested of [false, true]) {
+  for (const aside of [false, true]) {
+    for (const [price, suffix, retype, restored] of [
+      ['15', '元', false, true],
+      ['１５', '元，另收3元', false, true],
+      ['15', '0元', false, false],
+      ['15', '元', true, false],
+    ] as const) {
+      it('同一节点价格纯续写和重填的单撤 ' + [nested, aside, price, suffix, retype].join('/'), async () => {
+        const markup = nested ? '<strong>10</strong>' : '10'
+        const { body } = await open('<p>原价' + markup + '</p><p>旁段</p>', [fix('10', price)])
+        applyRest('fix', 0)
+        const p = body.firstElementChild!
+        const parent = p.querySelector('strong') ?? p
+        const digits = Array.from(parent.childNodes).find(node => node.nodeValue === price) as Text
+        expect(digits).toBeDefined()
+        if (retype) changePrice(p, digits, 0, price.length, price)
+        changePrice(p, digits, price.length, 0, suffix)
+        fireEvent.focusOut(p)
+        if (aside) editParagraph(body, 1, '新旁段')
+        act(() => publish.checkActions!.undo(0))
+        expect([p.textContent, publish.proofreadAppliedCount])
+          .toEqual(['原价' + (restored ? '10' : price) + suffix, restored ? 0 : 1])
+        expect(body.lastElementChild!.textContent).toBe(aside ? '新旁段' : '旁段')
+      })
+    }
+  }
+}
