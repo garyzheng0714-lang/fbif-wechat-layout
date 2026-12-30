@@ -474,13 +474,15 @@ export function extractParagraph(p, ridToFile, ridToUrl, styleSheet = null, list
   const parts = groups.map(g => buildParagraph(g, base));
   const firstContent = parts.find(p => !p.isEmpty);
   const firstWithRuns = parts.find(p => p.runs.length);
+  // 标题样式随内容走，正文起点等结构判断仍以原先首个含 run 的切片为准。
+  if (firstWithRuns?.isEmpty && (hasHeadingStyle || hasOutlineLevel)) {
+    firstWithRuns.structuralHeading = true;
+    if (firstContent) firstContent.structuralHeading = false;
+  }
   for (const part of parts) {
     if (part !== firstContent) {
       part.hasOutlineLevel = false;
       part.hasHeadingStyle = false;
-    } else if (part !== firstWithRuns && (hasHeadingStyle || hasOutlineLevel)) {
-      // 记录标题来自前导空白行，分类时保留原本的图片和网站段落。
-      part.headingAfterWhitespace = true;
     }
     // 列表符号沿用原来的位置，同一列表项内软换行不重复编号。
     if (part !== firstWithRuns) {

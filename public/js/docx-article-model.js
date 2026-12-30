@@ -88,9 +88,8 @@ export function classifyDocxArticle(paragraphs, imgCache, opts = {}) {
 
   const pds = (paragraphs || []).map(p => ({
     ...p,
-    // 空白行后的标题信号只让公众号的文字段升为标题。含图切片仍按图文处理，网站沿用原分类。
-    isHeading: (p.hasOutlineLevel || p.hasHeadingStyle) &&
-      (!p.headingAfterWhitespace || (classifyReferences && !p.hasImg)),
+    // 从空白切片继承的样式不改变正文起点、参考区边界或网站分类。
+    isHeading: p.structuralHeading ?? (p.hasOutlineLevel || p.hasHeadingStyle),
   }));
 
   let author = '', contentStart = 0, resolved = false;
@@ -167,12 +166,6 @@ export function classifyDocxArticle(paragraphs, imgCache, opts = {}) {
     blankBefore = false;
     return meta;
   };
-  const takeImageMeta = pd => {
-    const meta = takeDocxMeta(pd);
-    // 带标题标志的图片仍能阻止全篇加粗正文被误升为标题。
-    if (classifyReferences && (pd.hasHeadingStyle || pd.hasOutlineLevel)) meta.fromDocxHeading = true;
-    return meta;
-  };
   const pushImage = (r, meta) => {
     const src = cache[r.file] || '';
     imgN++;
@@ -241,7 +234,10 @@ export function classifyDocxArticle(paragraphs, imgCache, opts = {}) {
       for (const [j, r] of pd.runs.entries()) {
         if (r.type !== 'img') continue;
         pushReference(pd.runs.slice(start, j));
-        pushImage(r, takeImageMeta(pd));
+        const meta = takeDocxMeta(pd);
+        // 只有参考图需要传递标题样式（包括从前导空白继承的样式），不生成空标题。
+        if (pd.hasHeadingStyle || pd.hasOutlineLevel) meta.fromDocxHeading = true;
+        pushImage(r, meta);
         start = j + 1;
       }
       pushReference(pd.runs.slice(start));
@@ -278,7 +274,7 @@ export function classifyDocxArticle(paragraphs, imgCache, opts = {}) {
       continue;
     }
     if (pd.hasImg) {
-      const meta = takeImageMeta(pd);
+      const meta = takeDocxMeta(pd);
       for (const r of pd.runs) {
         if (r.type === 'img') pushImage(r, meta);
       }

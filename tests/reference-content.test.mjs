@@ -144,3 +144,68 @@ test('Word 标题样式参考图前同段有制表符和软换行，保留前文
   assert.match(lines[2], /<img src="blob:ref"[^>]*data-type="gif"/);
   assert.match(lines[3], /class="wx-tr">资料甲</);
 });
+
+const headingImage = '<w:r><w:drawing><a:blip r:embed="pic"/></w:drawing></w:r>';
+const reportLink = '<w:r><w:t>2026 年度</w:t></w:r><w:hyperlink r:id="report"><w:r><w:t>报告</w:t></w:r></w:hyperlink>';
+const imageCache = { 'fig.png': 'blob:figure' };
+
+function headingAfterTab(runs) {
+  const xml = `<w:p xmlns:w="${W}" xmlns:a="${A}" xmlns:r="${R}">
+    <w:pPr><w:pStyle w:val="Heading2"/><w:jc w:val="center"/></w:pPr>
+    <w:r><w:tab/><w:br/></w:r>${runs}</w:p>`;
+  const p = new DOMParser().parseFromString(xml, 'text/xml').documentElement;
+  return extractParagraph(p, { pic: 'fig.png' }, { report: 'https://example.com/report' });
+}
+
+test('居中参考段空白后先有文字再有图，年份、链接和下一条引用不能丢', () => {
+  const parts = headingAfterTab(reportLink + '<w:r><w:br/></w:r>' + headingImage + '<w:r><w:br/><w:t>乙</w:t></w:r>');
+  const { lines, imgN, headingN } = fbif.processDocx({
+    paragraphs: [textPara('参考资料：'), ...parts], imgCache: imageCache,
+  });
+  assert.match(lines[1], /wx-tr">2026 年度<.*href="https:\/\/example\.com\/report">报告<\/a>/);
+  assert.match(lines[2], /<img src="blob:figure"/);
+  assert.match(lines[3], /class="wx-tr">乙</);
+  assert.deepEqual([imgN, headingN, lines.length], [1, 0, 4]);
+});
+
+test('无署名稿从标题标记后的首个标题段开始，保留空白后的图片和下一节前的正文', () => {
+  const { lines, imgN, headingN } = fbif.processDocx({
+    paragraphs: [
+      textPara('标题', { hasHeadingStyle: true }), ...headingAfterTab(headingImage),
+      textPara('图后正文。'), textPara('下一节', { hasHeadingStyle: true }),
+    ],
+    imgCache: imageCache,
+  });
+  assert.match(lines[0], /<img src="blob:figure"/);
+  assert.match(lines[1], /wx-t">图后正文。</);
+  assert.match(lines[2], /wx-th">下一节</);
+  assert.deepEqual([imgN, headingN, lines.length], [1, 1, 3]);
+});
+
+test('正文图片从前导空白继承的样式不压制前文的加粗小标题', () => {
+  const { lines, imgN, headingN } = fbif.processDocx({
+    paragraphs: [boldPara('重点发现'), ...headingAfterTab(headingImage), textPara('后文。')],
+    imgCache: imageCache,
+  });
+  assert.match(lines[0], /wx-th">重点发现</);
+  assert.match(lines[1], /<img src="blob:figure"/);
+  assert.deepEqual([imgN, headingN], [1, 1]);
+});
+
+test('无署名正文的空白后小节以标题二字开头，不重新裁掉前文和图片', () => {
+  const { lines, imgN } = fbif.processDocx({
+    paragraphs: [
+      textPara('开篇文字。'), ...headingAfterTab('<w:r><w:t>标题怎样影响阅读</w:t></w:r>'),
+      imgPara('fig.png'), textPara('下一节', { hasHeadingStyle: true }),
+    ],
+    imgCache: imageCache,
+  });
+  assert.deepEqual(lines.map(line => line.replace(/<[^>]*>/g, '')), ['开篇文字。', '标题怎样影响阅读', '', '下一节']);
+  assert.equal(imgN, 1);
+  assert.match(lines[2], /<img src="blob:figure"/);
+});
+
+test('非参考段的空白后行内链接仍可点击，年份不当作标题编号', () => {
+  const { lines } = fbif.processDocx({ paragraphs: [textPara('开头。'), ...headingAfterTab(reportLink)] });
+  assert.match(lines[1], /2026 年度<.*href="https:\/\/example\.com\/report">报告<\/a>/);
+});
