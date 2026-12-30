@@ -336,19 +336,43 @@ func contribReviewURLs(j contribJob) contribMediaURLs {
 	return urls
 }
 
-// contribNewsFingerprint 后台这篇现在的样子（读回来的状态、标题、正文），用来认「有没有人在后台动过」。
+func contribNewsDigest(d foodtalks.NewsDetail) [sha256.Size]byte {
+	return sha256.Sum256([]byte(strconv.Itoa(d.PublishStatus) + "\x00" + d.Title + "\x00" + d.Content))
+}
+
+// 公开意图、公开回执和旧草稿仍按原来的状态、标题、正文核对。
 func contribNewsFingerprint(d foodtalks.NewsDetail) string {
-	sum := sha256.Sum256([]byte(strconv.Itoa(d.PublishStatus) + "\x00" + d.Title + "\x00" + d.Content))
+	sum := contribNewsDigest(d)
 	return hex.EncodeToString(sum[:])
+}
+
+func contribNewsDraftPrefix(id int64) string {
+	return fmt.Sprintf("nd1:%016x:", id)
+}
+
+// 只在 readContribNews 核过编号后记草稿基准。前缀、编号和完整摘要共 64 字节，和旧十六进制值分得开。
+func contribNewsDraftFingerprint(d foodtalks.NewsDetail) string {
+	sum := contribNewsDigest(d)
+	return contribNewsDraftPrefix(d.ID) + base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+func readContribNews(ctx context.Context, site contribSiteAPI, newsID int64) (foodtalks.NewsDetail, error) {
+	d, err := site.GetNews(ctx, newsID)
+	if err == nil && (newsID <= 0 || d.ID != newsID) {
+		return foodtalks.NewsDetail{}, fmt.Errorf("%w：读回的资讯编号与稿件（%d）不符，请核对后台记录", errContribNeedsPerson, newsID)
+	}
+	return d, err
 }
 
 // checkUntouched 写之前读回来：还是上次写完的样子才往下写。
 func (p *contribPipeline) checkUntouched(ctx context.Context, site contribSiteAPI, j contribJob) error {
-	d, err := site.GetNews(ctx, j.NewsID)
+	d, err := readContribNews(ctx, site, j.NewsID)
 	if err != nil {
 		return fmt.Errorf("读回%s %d：%w", p.line.label(), j.NewsID, err)
 	}
-	if j.StagedFingerprint != "" && contribNewsFingerprint(d) != j.StagedFingerprint {
+	// 原有在途稿仍按原规则比对旧值。新基准必须连编号一起匹配。
+	if j.StagedFingerprint != "" && j.StagedFingerprint != contribNewsDraftFingerprint(d) &&
+		j.StagedFingerprint != contribNewsFingerprint(d) {
 		return fmt.Errorf("%w：%s后台这篇（%d）和上次写进去的不一样了，有人改过或发过，先去后台核对", errContribNeedsPerson, p.line.label(), j.NewsID)
 	}
 	if d.PublishStatus == foodtalks.PublishStatusPublished {
@@ -409,20 +433,21 @@ func (p *contribPipeline) stepStage(job contribJob) error {
 			return fmt.Errorf("更新%s草稿：%w", p.line.label(), err)
 		}
 	}
-	d, err := site.GetNews(ctx, newsID)
+	d, err := readContribNews(ctx, site, newsID)
 	if err != nil {
 		return fmt.Errorf("读回%s草稿：%w", p.line.label(), err)
 	}
 	version := job.Version
-	_, _, err = p.store.UpdateIf(job.ID, func(j contribJob) bool { return j.Stage == contribStageStaging && j.Version == version },
-		func(j *contribJob) {
-			j.Duplicate = nil
-			j.PublishIntent = ""
-			j.StagedVersion = version
-			j.StagedFingerprint = contribNewsFingerprint(d)
-			j.Stage = contribStageAwaitingReview
-			j.clearFailure()
-		})
+	_, _, err = p.store.UpdateIf(job.ID, func(j contribJob) bool {
+		return j.Stage == contribStageStaging && j.Version == version && j.NewsID == newsID
+	}, func(j *contribJob) {
+		j.Duplicate = nil
+		j.PublishIntent = ""
+		j.StagedVersion = version
+		j.StagedFingerprint = contribNewsDraftFingerprint(d)
+		j.Stage = contribStageAwaitingReview
+		j.clearFailure()
+	})
 	return err
 }
 
@@ -708,7 +733,8 @@ func (p *contribPipeline) stepPublish(job contribJob) error {
 	}
 	intent := contribNewsFingerprint(foodtalks.NewsDetail{Title: news.Title, Content: news.Content, PublishStatus: foodtalks.PublishStatusPublished})
 	_, claimed, err := p.store.UpdateIf(job.ID, func(j contribJob) bool {
-		return j.Stage == contribStagePublishing && j.Version == job.Version && j.PublishIntent == ""
+		return j.Stage == contribStagePublishing && j.Version == job.Version && j.PublishIntent == "" &&
+			j.NewsID == job.NewsID && j.StagedFingerprint == job.StagedFingerprint
 	}, func(j *contribJob) { j.PublishIntent = intent })
 	if err != nil || !claimed {
 		return err
@@ -722,6 +748,9 @@ func (p *contribPipeline) stepPublish(job contribJob) error {
 	}
 	if d.ID != job.NewsID || d.PublishStatus != foodtalks.PublishStatusPublished {
 		return fmt.Errorf("公开后读回还不是公开状态（%d）", d.PublishStatus)
+	}
+	if contribNewsFingerprint(d) != intent {
+		return fmt.Errorf("%w：公开后读回的标题或正文与本次写入不符，请核对本站原稿", errContribNeedsPerson)
 	}
 	return p.confirmPublication(job, d)
 }
@@ -933,7 +962,9 @@ func restartContrib(j *contribJob) {
 	if stage == contribStageStaging && j.NewsID == 0 {
 		j.StagingIntentAt = "" // 管理员确认过后台没有这篇
 	}
-	if stage == contribStageStaging || stage == contribStagePublishing {
+	// 旧草稿的基准未记录读回的编号，不能靠它重新放行。已登记公开意图时只读回确认。
+	unverified := j.PublishIntent == "" && !strings.HasPrefix(j.StagedFingerprint, contribNewsDraftPrefix(j.NewsID))
+	if stage == contribStageStaging || (stage == contribStagePublishing && (j.flash() || unverified)) {
 		j.StagedFingerprint = "" // 管理员核对过后台，按现在的样子接着写
 	}
 	if stage == contribStagePublishing && j.flash() && j.FlashID == 0 {
