@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installRenderGlobals } from './helpers/render-env.mjs';
+import { imgPara, para, textPara } from './helpers/docx-paragraphs.mjs';
 
 installRenderGlobals();
 const fbif = (await import('../public/js/templates/fbif.js')).default;
@@ -45,4 +46,46 @@ test('插图间忽略元数据，按下一个可见段落判断引用是否结�
     assert.ok(result.lines.some(line => line.includes('乙') && line.includes('wx-tr')));
     assert.ok(result.lines.some(line => line.includes('后文') && !line.includes('wx-tr')));
   }
+});
+
+test('Word 参考区的两张图保留空行、宽度和动图标记，图后的居中条目仍是引用', () => {
+  const { lines, imgN } = fbif.processDocx({
+    paragraphs: [
+      textPara('参考文献：'), textPara('[1] 资料甲'),
+      imgPara('a.png', '50%'), textPara(''), imgPara('b.GIF', '25%'),
+      textPara('[2] 资料乙', { align: 'center' }),
+      textPara('下一节', { hasHeadingStyle: true }), textPara('后文'),
+    ],
+    imgCache: { 'a.png': 'blob:first', 'b.GIF': 'blob:second' },
+  });
+  assert.equal(imgN, 2);
+  assert.equal(lines.length, 7);
+  assert.match(lines[1], /class="wx-tr">\[1\] 资料甲</);
+  assert.match(lines[2], /class="wx-pi wx-gap".*<img src="blob:first".*width: 50%/);
+  assert.doesNotMatch(lines[2], /data-type="gif"/);
+  assert.match(lines[3], /<img src="blob:second"[^>]*data-type="gif".*width: 25%/);
+  assert.match(lines[4], /class="wx-tr">\[2\] 资料乙</);
+  assert.match(lines[6], /class="wx-t">后文</);
+});
+
+test('Word 同段参考图文按原顺序渲染，加粗和链接保留，图间空白不另起段', () => {
+  const runs = [
+    { type: 'txt', text: '图前', bold: true },
+    { type: 'img', file: 'a.png', w: '50%' },
+    { type: 'txt', text: ' ' },
+    { type: 'img', file: 'b.png', w: '75%' },
+    { type: 'link', text: '出处', href: 'https://example.com/' },
+    { type: 'txt', text: '图后' },
+  ];
+  const { lines, imgN } = fbif.processDocx({
+    paragraphs: [textPara('参考来源'), para({ text: '图前 出处图后', hasImg: true, runs })],
+    imgCache: { 'a.png': 'blob:first', 'b.png': 'blob:second' },
+  });
+  assert.deepEqual(lines.join('').match(/<img src="[^"]+"/g), ['<img src="blob:first"', '<img src="blob:second"']);
+  assert.equal(imgN, 2);
+  assert.equal(lines.length, 5);
+  assert.match(lines[1], /class="wx-tr wx-bold">图前</);
+  assert.match(lines[2], /class="wx-pi"><img src="blob:first"/);
+  assert.match(lines[3], /<img src="blob:second"/);
+  assert.match(lines[4], /href="https:\/\/example\.com\/">出处<\/a>.*class="wx-tr">图后</);
 });

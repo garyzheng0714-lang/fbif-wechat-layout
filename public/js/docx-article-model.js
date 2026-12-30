@@ -165,6 +165,11 @@ export function classifyDocxArticle(paragraphs, imgCache, opts = {}) {
     blankBefore = false;
     return meta;
   };
+  const pushImage = (r, meta) => {
+    const src = cache[r.file] || '';
+    imgN++;
+    elems.push({ k: 'img', src, w: r.w, aspect: r.aspect, gif: looksLikeGifSource(src) || /\.gif$/i.test(r.file), ...meta });
+  };
 
   for (let i = contentStart; i < pds.length; i++) {
     const pd = pds[i];
@@ -216,6 +221,25 @@ export function classifyDocxArticle(paragraphs, imgCache, opts = {}) {
       continue;
     }
 
+    // 参考文字的渲染器会略过图片。按图拆开文字，保留链接、格式和图文顺序。
+    // 纯图片段即使带标题样式也不结束参考区，有文字的标题仍走下方标题分支。
+    if (inRef && pd.hasImg && (!pd.isHeading || !trimmed)) {
+      const pushReference = runs => {
+        if (runs.some(r => (r.text || '').trim())) {
+          elems.push({ k: 'ref', runs, ...takeDocxMeta(pd) });
+        }
+      };
+      let start = 0;
+      for (const [j, r] of pd.runs.entries()) {
+        if (r.type !== 'img') continue;
+        pushReference(pd.runs.slice(start, j));
+        pushImage(r, takeDocxMeta(pd));
+        start = j + 1;
+      }
+      pushReference(pd.runs.slice(start));
+      continue; // 不向后合并图注，下一条参考文字即使居中也要保留。
+    }
+
     if (pd.isHeading) {
       const ht = trimmed.replace(/[：:]$/, '');
       if (classifyReferences) {
@@ -248,11 +272,7 @@ export function classifyDocxArticle(paragraphs, imgCache, opts = {}) {
     if (pd.hasImg) {
       const meta = takeDocxMeta(pd);
       for (const r of pd.runs) {
-        if (r.type === 'img') {
-          const src = cache[r.file] || '';
-          imgN++;
-          elems.push({ k: 'img', src, w: r.w, aspect: r.aspect, gif: looksLikeGifSource(src) || /\.gif$/i.test(r.file), ...meta });
-        }
+        if (r.type === 'img') pushImage(r, meta);
       }
       if (sameParagraphImageTextAsCaption) {
         const ct = (pd.runs || [])
