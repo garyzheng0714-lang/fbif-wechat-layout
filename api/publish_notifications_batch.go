@@ -683,4 +683,7 @@ type publishJobNotification struct {
 	NotificationAttempts int    `json:"notification_attempts,omitempty"`
 	NotificationError    string `json:"notification_error,omitempty"`
 	NotificationSentAt   string `json:"notification_sent_at,omitempty"`
+
+	// 同一条双路通知只跳过已确认过期的目标消息。
+	NotificationExpiredCards *reprintCardExpiry `json:"notification_expired_cards,omitempty"`
 }

@@ -38,9 +38,10 @@ func TestHomeBannerLiveOnFoodTalksTest(t *testing.T) {
 	ctx := context.Background()
 	store := newPublishJobStore(filepath.Join(t.TempDir(), "publish-jobs.json"))
 	now := time.Now()
+	tracked := &liveHomeBannerTracker{foodTalksBannerAPI: ft, seen: make(map[int64]bool)}
 	p := &publishPipeline{
 		store:                  store,
-		publishHomeBannerState: publishHomeBannerState{homeBanners: func() (foodTalksBannerAPI, error) { return ft, nil }},
+		publishHomeBannerState: publishHomeBannerState{homeBanners: func() (foodTalksBannerAPI, error) { return tracked, nil }},
 		spawn:                  func(f func()) { f() },
 		now:                    func() time.Time { return now },
 	}
@@ -50,9 +51,12 @@ func TestHomeBannerLiveOnFoodTalksTest(t *testing.T) {
 	}
 	t.Logf("测试环境首页原有 %d 张：%v", len(before), homeBannerIDs(before))
 
+	for _, b := range before {
+		tracked.seen[b.ID] = true
+	}
 	var made []int64
 	defer func() {
-		for _, id := range made {
+		for _, id := range tracked.created {
 			if err := ft.BanBanner(ctx, id); err != nil {
 				t.Errorf("下架测试轮播图 %d 失败：%v", id, err)
 			} else {
@@ -116,6 +120,25 @@ func TestHomeBannerLiveOnFoodTalksTest(t *testing.T) {
 		t.Fatalf("字段不对：%+v，链接应为 %s", top, want)
 	}
 	t.Logf("首页现在 %d 张，最前是 %d「%s」→ %s", len(live), top.ID, top.Title, top.URL)
+}
+
+// 断言仍看所有结果。清理只认本轮创建成功且开始时不在架的编号，每个只处理一次。
+type liveHomeBannerTracker struct {
+	foodTalksBannerAPI
+	seen    map[int64]bool
+	created []int64
+}
+
+func (t *liveHomeBannerTracker) CreateBanner(ctx context.Context, b foodtalks.NewBanner) (int64, error) {
+	return t.recordCreate(t.foodTalksBannerAPI.CreateBanner(ctx, b))
+}
+
+func (t *liveHomeBannerTracker) recordCreate(id int64, err error) (int64, error) {
+	if err == nil && id > 0 && !t.seen[id] {
+		t.seen[id] = true
+		t.created = append(t.created, id)
+	}
+	return id, err
 }
 
 func homeBannerIDs(list []foodtalks.Banner) []int64 {

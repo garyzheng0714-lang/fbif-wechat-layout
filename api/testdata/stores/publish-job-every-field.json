@@ -364,6 +364,12 @@
       "notification_attempts": 21,
       "notification_error": "notification_error",
       "notification_sent_at": "notification_sent_at",
+      "notification_expired_cards": {
+        "seq": 3,
+        "targets": {
+          "targets_key": true
+        }
+      },
       "reviewed_by": "reviewed_by",
       "reviewed_by_name": "reviewed_by_name",
       "reviewed_at": "reviewed_at",

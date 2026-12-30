@@ -71,6 +71,9 @@ type contribJob struct {
 	// StagedFingerprint 上次写完读回来的后台样子（contribNewsFingerprint）；再写之前比一下，不一样就是有人动过
 	StagedFingerprint string `json:"staged_fingerprint,omitempty"`
 
+	// 首次建稿还没有基准时，管理员核对后只允许重跑一次。
+	DraftRetry *contribDraftRetry `json:"draft_retry,omitempty"`
+
 	// FlashID 客户快讯在 FoodTalks 上的快讯编号：点通过以后才建、建成即公开，只建一次。
 	FlashID int64 `json:"foodtalks_flash_id,omitempty"`
 	// FlashIntentAt 调快讯新建之前记的时刻（PublishIntent 同时记要发的样子）；结果不明时只认这之后建出来、样子对得上的那条。
@@ -95,6 +98,14 @@ type contribJob struct {
 	PublishedAt    string            `json:"published_at,omitempty"`
 
 	StatusCallback statuscallback.Record `json:"status_callback,omitempty"`
+}
+
+// contribDraftRetry 随任务保存，区分同一篇、同一版的多次人工核对。
+type contribDraftRetry struct {
+	NewsID     int64  `json:"news_id"`
+	Version    int    `json:"version"`
+	ReviewedAt string `json:"reviewed_at"`
+	IntentAt   string `json:"intent_at,omitempty"` // 原建稿意图
 }
 
 // contribCardCover 卡上的封面缩略图：发卡前传到发卡的飞书应用（卡片回调要当场回新卡，不能现传图）。

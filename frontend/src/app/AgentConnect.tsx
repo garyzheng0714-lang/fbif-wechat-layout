@@ -34,8 +34,9 @@ async function copy(ready: Ready, text: string, done: string) {
 
 export function AgentConnect({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [state, setState] = useState<Ready | { error: string } | null>(null)
+  const ready = state && !('error' in state) ? state : null
   useEffect(() => {
-    if (!open || (state && !('error' in state))) return
+    if (!open || ready) return
     let live = true
     loadAgentConnect().then(
       value => live && setState(value),
@@ -44,8 +45,7 @@ export function AgentConnect({ open, onClose }: { open: boolean; onClose: () => 
     return () => {
       live = false
     }
-  }, [open, state])
-  const ready = state && !('error' in state) ? state : null
+  }, [open, ready])
   return (
     <Modal
       open={open}
