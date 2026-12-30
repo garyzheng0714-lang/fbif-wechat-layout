@@ -45,12 +45,13 @@ export function editPrice(p: Element, mode: typeof priceEdits[number] | '直接�
     input(text, start, start + 1, 'historyUndo', digits)
     expect(strong.textContent).toBe(word)
   } else if (mode !== '只追加') {
+    const before = text.data
     if (mode.includes('退格')) {
       for (const pos of [start + 2, start + 1]) input(text, pos, pos, 'deleteContentBackward')
     } else {
       input(text, start, start + 2, 'deleteContentBackward')
     }
-    expect(text.data.includes(digits)).toBe(false)
+    expect(text.data).toBe(before.slice(0, start) + before.slice(start + digits.length))
     if (mode.endsWith('撤回删除')) input(text, start, start, 'historyUndo', digits)
     else for (const [i, ch] of Array.from(digits).entries()) input(text, start + i, start + i, 'insertText', ch)
   }
