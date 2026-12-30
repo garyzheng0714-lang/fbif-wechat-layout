@@ -250,6 +250,7 @@ interface ReprintUndo {
   at: number
   replacement: string
   evidence: string
+  contextOnly?: boolean
   fragments: WeakSet<Node>
   parent: WeakSet<Node>
   inserted: WeakMap<Node, Node>[]
@@ -261,6 +262,7 @@ interface UndoSnapshot {
   html: string
   kind: 'text' | 'delete' | 'proofread'
   fixesBefore?: AppliedFixes
+  intactBefore?: number[]
   inlineBefore?: boolean
 }
 
@@ -570,8 +572,14 @@ function canShareReprintEdge(
   return bothGrow ? retained(left) && retained(right) : retained(left) || retained(right)
 }
 
-type ReprintOrigin = { text: string; offset: number; parent: WeakSet<Node>; slot: number }
-type ReprintSource = { html: string; visible: string; origins: ReprintOrigin[] }
+type ReprintOrigin = { text: string; offset: number; slot: number; index: number }
+type ReprintSource = { html: string; visible: string; origins: ReprintOrigin[]; parents: WeakMap<Node, ReprintOrigin[]> }
+
+function bindReprintParent(parents: ReprintSource['parents'], parent: Node, origin: ReprintOrigin) {
+  const slots = parents.get(parent) ?? []
+  slots[origin.slot] = origin
+  parents.set(parent, slots)
+}
 
 // 在原句中定位。已完成校对只提供上下文，刚生成的文字不能成为下一条建议的证据。
 function collectReprintRuns(root: Node, done: AppliedFixes) {
@@ -625,17 +633,50 @@ function bindReprintSource(root: Node | null, html = (root as HTMLElement | null
   if (!root || html === undefined) return null
   const original = collectReprintRuns(root, {})
   if (!original) return null
-  const origins = original.runs.map(({ text, offset, parent, slot }) => ({
-    text, offset, parent: new WeakSet<Node>([parent]), slot,
-  }))
-  return { html, visible: original.visible, origins }
+  const parents = new WeakMap<Node, ReprintOrigin[]>()
+  const origins = original.runs.map(({ text, offset, parent, slot }, index) => {
+    const origin = { text, offset, slot, index }
+    bindReprintParent(parents, parent, origin)
+    return origin
+  })
+  return { html, visible: original.visible, origins, parents }
+}
+
+// 有失效记录时，保留全文供查重，只开放仍在原父节点、原位置且逐字未变的原文。
+// 不按改后文字反查，校对生成的片段和手改段都不能顶替其他位置。
+function intactReprintRuns(root: Node, source: ReprintSource | null | undefined, done: AppliedFixes) {
+  if (!source) return null
+  const current = collectReprintRuns(root, {})
+  if (!current) return null
+  const edits = Object.values(done)
+  // 删段或插入上下标都会改变全文序号。借原父节点和段内位置找到对应原文。
+  const indices = current.runs.map(run => {
+    const origin = source.parents.get(run.parent)?.[run.slot]
+    if (origin && origin.text === run.text && !edits.some(edit => edit.parent.has(run.parent))) return origin.index
+    run.spans = []
+    return -1
+  })
+  return { ...current, indices }
+}
+
+// 仅在整页与记录的快照一致时调用。编号 -1 表示该位置当时就无法确认。
+function rebindIntactReprintRuns(root: Node, source: ReprintSource, indices: number[]): ReprintSource {
+  const current = collectReprintRuns(root, {})
+  const parents = new WeakMap<Node, ReprintOrigin[]>()
+  if (current?.runs.length === indices.length) {
+    current.runs.forEach((run, i) => {
+      const origin = source.origins[indices[i]]
+      if (origin && run.slot === origin.slot && run.text === origin.text) bindReprintParent(parents, run.parent, origin)
+    })
+  }
+  return { ...source, parents }
 }
 
 function locateReprintEdit(
   root: Node, wrong: string, correct: string, evidence: string, done: AppliedFixes,
   source?: ReprintSource | null, locate?: EditorController['locateTextFix'],
 ) {
-  const collected = collectReprintRuns(root, done)
+  const collected = collectReprintRuns(root, done) ?? intactReprintRuns(root, source, done)
   if (!collected) return null
   const { runs, visible } = collected
   let hit: { run: (typeof runs)[number]; start: number; end: number } | undefined
@@ -652,7 +693,7 @@ function locateReprintEdit(
     const current = uniqueReprintMatch(runs, visible, phrase, locate)
     if (!origin || !current) return null
     const run = current.part
-    if (!origin.part.parent.has(run.parent) || origin.part.slot !== run.slot ||
+    if (source.parents.get(run.parent)?.[run.slot] !== origin.part ||
         origin.part.text.slice(0, origin.end) !== run.text.slice(0, current.end)) return null
     const spot = locate(run.text.slice(current.start, current.end), wrong)
     if (!spot) return null
@@ -672,6 +713,7 @@ function locateReprintEdit(
   } else {
     // 缺少证据时仍按字面找第一个未被占用的原词。
     for (const run of runs) {
+      if (!run.spans.length) continue
       for (let start = run.text.indexOf(wrong); start >= 0; start = run.text.indexOf(wrong, start + 1)) {
         const end = start + wrong.length
         if (run.spans.some(part => part.locked && part.start <= start && part.end >= end)) continue
@@ -734,11 +776,11 @@ function sameReprintHtml(a: string, b?: string | null) {
   return a === b || (b != null && withoutSiteFlash(a) === withoutSiteFlash(b))
 }
 
-// 仅用于撤空历史时的干净快照。按原始文本节点编号和实改区间回放，不在现稿搜索同文。
-function replayReprintFloor(job: ReprintJobView, html: string, done: AppliedFixes) {
+// 对无手改的历史快照按原始节点编号和实改区间回放，整篇一致才采纳。
+function replayReprintSnapshot(job: ReprintJobView, sourceHtml: string | null, html: string, done: AppliedFixes) {
   const preview = document.createElement('template')
   preview.innerHTML = job.content_html
-  if (preview.innerHTML !== job.content_html) return null
+  if (preview.innerHTML !== sourceHtml) return null
   const body = preview.content
   const source = bindReprintSource(body, preview.innerHTML)
   const walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT)
@@ -765,6 +807,7 @@ function replayReprintFloor(job: ReprintJobView, html: string, done: AppliedFixe
 
 // 只认实际插入的节点，不能按相同文字猜位置。弱键避免历史记录保留已脱离的正文树。
 function undoTextInContent(root: HTMLElement, record: ReprintUndo): boolean {
+  if (record.contextOnly) return false
   const walker = document.createTreeWalker(root)
   let node = walker.nextNode()
   while (node && !record.inserted[0].has(node)) node = walker.nextNode()
@@ -1036,6 +1079,7 @@ export function useSitePublish({
   const [editHistory, setEditHistory] = useState<{
     undoStack: UndoSnapshot[]
     reprintFixesDone: AppliedFixes
+    intact?: { html: string; indices: number[] }
     blocksRemoved: number
   }>({ undoStack: [], reprintFixesDone: {}, blocksRemoved: 0 })
   const { undoStack, reprintFixesDone, blocksRemoved } = editHistory
@@ -1582,6 +1626,12 @@ export function useSitePublish({
     if (kind === 'proofread') {
       step.fixesBefore = prev.reprintFixesDone
     }
+    // 混有手改时无法从原稿回放全篇。只为精确对应的历史快照记下未动的原文编号。
+    if (prev.intact && sameReprintHtml(prev.intact.html, html)) step.intactBefore = prev.intact.indices
+    const applied = nextFixes ?? prev.reprintFixesDone
+    const root = contentRef.current
+    const intact = publishJobId !== null && root && (kind !== 'proofread' || step.inlineBefore)
+      ? intactReprintRuns(root, reprintOriginsRef.current, applied) : null
     const stack = [...prev.undoStack, step]
     if (stack.length > 30) {
       const evicted = stack.shift()
@@ -1590,10 +1640,11 @@ export function useSitePublish({
     }
     commitHistory({
       undoStack: stack,
-      reprintFixesDone: nextFixes ?? prev.reprintFixesDone,
+      reprintFixesDone: applied,
+      intact: intact && root ? { html: root.innerHTML, indices: intact.indices } : undefined,
       blocksRemoved: prev.blocksRemoved + (kind === 'delete' ? 1 : 0),
     })
-  }, [commitHistory, publishJobId, reprint])
+  }, [commitHistory, publishJobId, reprint, contentRef])
 
   // 换稿时让 SiteBodyEditor 解绑旧回调。解绑会提交尚未失焦的段落，不能把旧快照记到新稿。
   // 同篇重排也会换会话对象，只比较稳定编号。仅有预览的降级草稿没有会话。
@@ -1632,14 +1683,19 @@ export function useSitePublish({
     const root = contentRef.current
     const floor = floorRef.current
     const saved = last.fixesBefore ?? prev.reprintFixesDone
-    const replay = !nextStack.length && !stillEdited && floor.evicted && Object.keys(saved).length &&
-      publishJobId !== null && reprint?.can_edit && reprint.job_id === floor.job && reprint.review_version === floor.version &&
-      reprint.content_html === reprintSourceHtmlRef.current
-      ? replayReprintFloor(reprint, last.html, saved) : null
+    const sameJob = publishJobId !== null && reprint?.can_edit &&
+      reprint.job_id === floor.job && reprint.review_version === floor.version
+    const replay = sameJob && reprint && !stillEdited && Object.keys(saved).length
+      ? replayReprintSnapshot(reprint, reprintSourceHtmlRef.current, last.html, saved) : null
     if (replay) {
-      for (const item of [...Object.values(replay.fresh), ...replay.source.origins]) {
-        if (item.parent.has(replay.body)) item.parent.add(root)
+      // 普通整页恢复只修复定位上下文。仅在原有 30 步历史下限允许重新单撤。
+      const canUndo = !nextStack.length && floor.evicted && reprint?.content_html === reprintSourceHtmlRef.current
+      for (const edit of Object.values(replay.fresh)) {
+        if (!canUndo) edit.contextOnly = true
+        if (edit.parent.has(replay.body)) edit.parent.add(root)
       }
+      const slots = replay.source.parents.get(replay.body)
+      if (slots) replay.source.parents.set(root, slots)
       reprintOriginsRef.current = replay.source
       while (root.firstChild) root.removeChild(root.firstChild)
       while (replay.body.firstChild) root.appendChild(replay.body.firstChild)
@@ -1647,13 +1703,18 @@ export function useSitePublish({
     scrubTransientMarksAfterUndo(root)
     ctl?.syncFailedImageMarks?.()
     hasInlineDomEditRef.current = stillEdited
-    const nextFixes = replay && sameReprintHtml(root.innerHTML, last.html) ? replay.fresh : saved
+    const unchanged = (replay || last.intactBefore) && sameReprintHtml(root.innerHTML, last.html)
+    const nextFixes = replay && unchanged ? replay.fresh : saved
+    const intact = sameJob && unchanged && !replay ? last.intactBefore : undefined
+    const source = reprintOriginsRef.current
+    if (intact && source) reprintOriginsRef.current = rebindIntactReprintRuns(root, source, intact)
     if (!stillEdited && !Object.keys(nextFixes).length && sameReprintHtml(root.innerHTML, reprintOriginsRef.current?.html)) {
       reprintOriginsRef.current = bindReprintSource(root)
     }
     commitHistory({
       undoStack: nextStack,
       reprintFixesDone: nextFixes,
+      intact: intact ? { html: last.html, indices: intact } : undefined,
       blocksRemoved: last.kind === 'delete' ? Math.max(0, prev.blocksRemoved - 1) : prev.blocksRemoved,
     })
     setHasBodyEdited(stillEdited || Object.keys(nextFixes).length > 0)

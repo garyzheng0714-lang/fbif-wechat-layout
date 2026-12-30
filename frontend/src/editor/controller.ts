@@ -7,6 +7,7 @@ import { onRulesChanged } from '../lib/rule-events'
 import { createStore, type Store } from '../lib/store'
 import { ACCOUNT_STORAGE_KEY, WECHAT_MP_PATH, accountVariantsFor, buildAccountGroups, foreignChannelEditorPath, resolveInitialRulePackID, type AccountGroup } from './accounts'
 import {
+  extractBlocksFromSiteContent,
   setChannelHandoff,
   takeChannelHandoff,
   type ArticleChannelHandoff,
@@ -354,6 +355,30 @@ export function createEditorController({
     canonicalizeURL()
   }
 
+  // 与跨渠道交接共用正文来源。排队的重排要到真正执行时才知道哪篇稿仍在预览。
+  function readSiteBody(articleId: number) {
+    const current = store.get()
+    if (!articleId || current.articleId !== articleId || engine?.getArticleSession()?.articleId !== articleId ||
+        current.chrome?.view !== 'article' || disposed) {
+      throw new Error('当前稿件已切换，不能使用旧预览重排')
+    }
+    const ext = externalArticleSource?.()
+    if (ext?.isReprintMode) {
+      // 校对全撤后 hasBodyEdited 也会归零。重新取原块和可重放的修正，或取当前正文块。
+      const built = ext.buildInput()
+      const input = built?.input
+      const raw = built?.rawUrlBlocks ?? (input?.kind === 'blocks' ? input.payload?.blocks : null)
+      const blocks = Array.isArray(raw) ? raw.slice() : []
+      if (blocks.length) k.extractSiteSummary(blocks, { consume: true })
+      if (!blocks.length) throw new Error('当前转载正文无法重排，已保留预览')
+      return { blocks, reprint: true, textFixes: input?.textFixes ?? [] }
+    }
+    if (!ext?.hasBodyEdited && !store.get().site?.bodyEdited) return null
+    const blocks = extractBlocksFromSiteContent(host.contentArea)
+    if (!blocks.length) throw new Error('当前正文无法重排，已保留预览')
+    return { blocks, reprint: false }
+  }
+
   function captureArticleForTransfer(): Omit<ArticleChannelHandoff, 'kind' | 'targetChannel' | 'targetAccountId'> | null {
     const ext = externalArticleSource?.() ?? null
     const chrome = host?.get()
@@ -373,7 +398,12 @@ export function createEditorController({
         siteMeta,
       }
     }
-    const rawInput = engine?.getArticleSession()?.input || engine?.getLastRenderInput?.() || null
+    const session = engine?.getArticleSession()
+    // 刚全撤就直接跨渠道时，下一次同号重排尚未把输入切回原始格式。
+    const original = session?.originalInput
+    const rawInput = !ext?.hasBodyEdited && original && original.articleId === session.articleId
+      ? { ...session.input, kind: original.kind, payload: original.payload }
+      : session?.input || engine?.getLastRenderInput?.() || null
     const hasVisibleArticle = chrome?.view === 'article'
     if (!hasVisibleArticle && !rawInput) return null
     if (ext?.hasBodyEdited) {
@@ -632,6 +662,7 @@ export function createEditorController({
           store.set(s => ({ chrome: { ...s.chrome!, ...next } }))
         },
         engineConfig: () => engineConfig,
+        ...(channel === 'ft' ? { readSiteBody } : {}),
       }
       store.set({
         chrome: { ...k.initialChromeState(), date: channel === 'ft' ? siteDate() : previewDate() },
@@ -871,7 +902,12 @@ export function createEditorController({
   function wireSite(editor: SiteEditor) {
     listen(k.EDITOR_EVENTS.inputStarted, event => editor.inputStarted((event as CustomEvent).detail))
     listen(k.EDITOR_EVENTS.inputFailed, () => editor.inputFailed?.())
-    listen(k.EDITOR_EVENTS.sessionActivated, event => editor.sessionActivated((event as CustomEvent).detail?.session))
+    listen(k.EDITOR_EVENTS.sessionActivated, event => {
+      const session = (event as CustomEvent).detail?.session
+      editor.sessionActivated(session)
+      // 同稿重排后草稿仍要记录手改状态，重新打开时才能继续从当前正文排版。
+      if (session?.originalInput && session.originalInput.articleId === session.articleId) editor.setBodyEdited?.(true)
+    })
     // 草稿放回来：整篇稿走 restored，只有正文的稿（粘贴的文字）走 text-ready，两种都带快照。
     const restored = (event: Event) => {
       const snapshot = (event as CustomEvent).detail?.snapshot

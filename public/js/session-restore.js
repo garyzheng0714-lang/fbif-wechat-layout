@@ -19,12 +19,14 @@ let activeDocumentID = '';
 let activeDocumentCreatedAt = '';
 let pendingRestore = null;
 let restoreEpoch = 0;
+let unsavedInputKey = '';
 // 编辑器接进来的引擎和提示：capture() 取快照、restore(snap) 放回、rerender() 按当前规则重排；
 // onNotice({ mismatches } | null) 旧草稿规则或版本对不上时让人选「恢复原稿」还是「按当前规则重排」。
 let editor = { capture: null, restore: null, rerender: null, onNotice: () => {} };
 
 export function connectSessionRestore({ capture, restore, rerender, onNotice } = {}) {
   restoreEpoch++;
+  unsavedInputKey = '';
   editor = {
     capture: typeof capture === 'function' ? capture : null,
     restore: typeof restore === 'function' ? restore : null,
@@ -218,8 +220,10 @@ export function captureChannel(channel) {
   if (!context) return false;
   const editorSnapshot = safeGetEditorSnapshot();
   if (!editorSnapshot) return false;
+  const pointerKey = indexKey(channel, context.accountID);
   if (!editorSnapshot.dom?.preview_visible) {
-    clearChannel(channel);
+    // 启动时导入会取消旧稿恢复。新稿尚未保存就失败或离开，空预览不能替用户清稿。
+    if (pointerKey !== unsavedInputKey) clearChannel(channel);
     return false;
   }
 
@@ -238,7 +242,6 @@ export function captureChannel(channel) {
 
   const store = storage();
   if (!store) return false;
-  const pointerKey = indexKey(channel, context.accountID);
   const previous = readIndex(store, pointerKey);
   const key = draftKey(channel, context.accountID, envelope.document_id);
   try {
@@ -249,6 +252,7 @@ export function captureChannel(channel) {
       document_id: envelope.document_id,
       expires_at: envelope.expires_at,
     }));
+    if (pointerKey === unsavedInputKey) unsavedInputKey = '';
     store.removeItem(LEGACY_KEY_PREFIX + channel);
     if (previous && previous.document_id !== envelope.document_id) {
       store.removeItem(draftKey(channel, context.accountID, previous.document_id));
@@ -292,6 +296,7 @@ function restoreEnvelope(envelope) {
   try {
     const restored = editor.restore(envelope.editor_snapshot) === true;
     if (restored) {
+      unsavedInputKey = '';
       activeDocumentID = envelope.document_id;
       activeDocumentCreatedAt = envelope.created_at;
     }
@@ -405,6 +410,7 @@ export function clearChannel(channel) {
     store.removeItem(LEGACY_KEY_PREFIX + channel);
     if (accountID) {
       const pointerKey = indexKey(channel, accountID);
+      if (pointerKey === unsavedInputKey) unsavedInputKey = '';
       const pointer = readIndex(store, pointerKey);
       if (pointer) store.removeItem(draftKey(channel, accountID, pointer.document_id));
       store.removeItem(pointerKey);
@@ -433,6 +439,7 @@ export function bindChannelSwitcher() {
   });
   win.addEventListener(EDITOR_EVENTS.inputStarted, () => {
     restoreEpoch++;
+    unsavedInputKey = indexKey(currentChannel(), win._activeRulePack?.id);
     activeDocumentID = newDocumentID();
     activeDocumentCreatedAt = new Date().toISOString();
     pendingRestore = null;

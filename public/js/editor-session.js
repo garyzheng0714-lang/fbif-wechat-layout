@@ -590,7 +590,7 @@ export function initApp(initialTemplate, host) {
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
       window.dispatchEvent(new CustomEvent(EDITOR_EVENTS.sessionActivated, { detail: { session } }));
     }
-    flushRerenderAfterInput();
+    flushRerenderAfterInput(true);
   }
 
   function handleUploadFiles(files, opts) {
@@ -826,17 +826,17 @@ export function initApp(initialTemplate, host) {
     _rerenderAfterInputOptions = null;
   }
 
-  function flushRerenderAfterInput() {
+  function flushRerenderAfterInput(justActivated = false) {
     if (!_rerenderAfterInput || _articleInputPending) return false;
     const options = _rerenderAfterInputOptions || {};
     clearQueuedInputRerender();
-    Promise.resolve(_engineRerender(options)).catch(err => console.error('[engine] queued rerender failed:', err));
+    Promise.resolve(_engineRerender(options, { justActivated })).catch(err => console.error('[engine] queued rerender failed:', err));
     return true;
   }
 
   // Re-render the current article session with the latest _activeConfig without
   // re-parsing the source file. Safe to call before any file is loaded.
-  async function _engineRerender(options = {}) {
+  async function _engineRerender(options = {}, { justActivated = false, retried = false } = {}) {
     const detailedOutcome = options && options.__detailedOutcome === true;
     const outcome = (status, legacyValue, err) => detailedOutcome
       ? { status, ...(err ? { error: String(err && err.message || err) } : {}) }
@@ -858,13 +858,33 @@ export function initApp(initialTemplate, host) {
       : cached.articleFooterProfileOverride;
     const hasInputOverrides = Object.prototype.hasOwnProperty.call(options, 'articleArtifactOverride')
       || Object.prototype.hasOwnProperty.call(options, 'articleFooterProfileOverride');
-    const renderInput = hasInputOverrides
+    let renderInput = hasInputOverrides
       ? { ...cached, articleArtifactOverride, articleFooterProfileOverride }
       : cached;
     // Use a local repost flag so we don't pollute the module-level _isRepost,
     // which handleFile / handleBlocks set per upload and other code paths read.
     try {
       const t0 = performance.now();
+      // 新稿刚激活就消费队列时，界面可能还带着前稿的编辑标记，直接用刚提交的输入。
+      // 导入失败时保留的仍是前稿，重排要在此刻读取它的最新正文。
+      const siteRerender = typeof host.readSiteBody === 'function' && copiesToFoodTalksCms()
+        && !!_articleSession && _articleSession.articleId === cached.articleId;
+      const body = siteRerender && !justActivated ? host.readSiteBody(cached.articleId) : undefined;
+      const preview = siteRerender ? contentArea.innerHTML : null;
+      let originalInput = siteRerender && _articleSession.originalInput?.articleId === cached.articleId
+        ? _articleSession.originalInput : null;
+      if (body) {
+        if (!body.reprint && !originalInput) originalInput = cached;
+        const payload = cached.payload && typeof cached.payload === 'object' ? cached.payload : {};
+        renderInput = {
+          ...renderInput, kind: 'blocks', payload: { ...payload, blocks: body.blocks },
+          ...(body.reprint ? { textFixes: body.textFixes || [] } : {}),
+        };
+      } else if (body === null && originalInput) {
+        // 手动稿全撤时恢复原始格式和块，保留本篇后来选定的策略、页脚等配置。
+        renderInput = { ...renderInput, kind: originalInput.kind, payload: originalInput.payload };
+        originalInput = null;
+      }
       const result = await renderArticleInput(renderInput);
       if (renderCommit.stale()) return outcome('superseded', false);
       const session = await buildArticleSession(renderInput, result, {
@@ -878,11 +898,16 @@ export function initApp(initialTemplate, host) {
         commitGate: renderCommit,
       });
       if (!session || renderCommit.stale()) return outcome('superseded', false);
-      const reusableImages = renderInput.kind === 'docx'
+      if (originalInput) session.originalInput = originalInput;
+      const reusableImages = renderInput.kind === 'docx' || (siteRerender && renderInput.sourceIsDocx)
         ? collectReusableArticleImages(contentArea)
         : new Map();
       await refreshLocalPreviewImages(reusableImages);
       if (renderCommit.stale()) return outcome('superseded', false);
+      // 模板和图片等待期间仍能改字或撤销。用新正文再排一次，连续变化则放弃旧结果。
+      if (siteRerender && contentArea.innerHTML !== preview) {
+        return retried ? outcome('superseded', false) : _engineRerender(options, { retried: true });
+      }
       activateArticleSession(session, {
         preparedImages: reusableImages,
         rerender: true,
@@ -2906,7 +2931,9 @@ export function initApp(initialTemplate, host) {
           lazy_image_origin_map: Object.fromEntries(_lazyImageOriginMap),
         } : {}),
         upload_done: _uploadDone,
-        last_render_input: clonePlain(_lastRenderInput),
+        // 手改稿另存了原始输入。当前输入与会话共用时只写一份，避免三次序列化 Word 图片缓存。
+        last_render_input: _articleSession?.originalInput && _articleSession.input === _lastRenderInput
+          ? null : clonePlain(_lastRenderInput),
         article_session: clonePlain(_articleSession),
       },
       dom: {
@@ -2979,8 +3006,8 @@ export function initApp(initialTemplate, host) {
     _uploadDone = !!cs.upload_done;
     _uploadPromise = null;
     _moreArticlesCopyJob = null;
-    _lastRenderInput = cs.last_render_input || null;
     _articleSession = cs.article_session || null;
+    _lastRenderInput = cs.last_render_input || (_articleSession?.originalInput && _articleSession.input) || null;
     window._articleMeta = (_articleSession && _articleSession.articleMeta) || {};
     window._articleFooterProfile = (_articleSession && _articleSession.articleFooterProfile) || null;
     window._footerVisibilityOverride = normalizeFooterVisibilityOverride(_articleSession && _articleSession.footerVisibilityOverride);

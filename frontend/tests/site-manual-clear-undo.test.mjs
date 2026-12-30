@@ -29,7 +29,7 @@ function mounted({ view = 'empty', publishJobId = null, node = true } = {}) {
     edited: true,
   }
   const set = key => next => { state[key] = typeof next === 'function' ? next(state[key]) : next }
-  const contentRef = ref(node ? { innerHTML: view === 'article' ? '当前稿' : '' } : null)
+  const contentRef = ref(node ? { innerHTML: view === 'article' ? '当前稿' : '', closest: () => null } : null)
   const dirty = {
     hasInlineDomEditRef: ref(true), localBodyEditedRef: ref(true),
     restoredBodyEditedRef: ref(false), evictedInlineEditRef: ref(false),

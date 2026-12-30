@@ -53,6 +53,8 @@ export interface EngineHost {
   set(patch: Partial<ChromeState>): void
   /** 当前排版配置（engine-config.js 拼的），编辑器每次排版建 RenderContext 时取。 */
   engineConfig(): Json
+  /** 同篇重排开始时取当前正文。手动稿没有编辑时返回 null，沿用原始输入。 */
+  readSiteBody?(articleId: number): { blocks: Json[]; reprint: boolean; textFixes?: Json[] } | null
 }
 
 export interface PreviewSync {
