@@ -1007,7 +1007,13 @@ function captureReprintRuns(
     for (const span of run.spans) {
       if (!span.locked) continue
       locked.set(span.node, keys.get(span.locked)!)
-      if (span.changed) pending.add(span.locked)
+      if (span.changed) {
+        // 纯续写不破坏原数字的活动端点。重输后再续写即使字面相同也须保留手改标记。
+        const expected = span.locked.inserted[0].get(span.node)
+        if (!expected || !intactReprintText(span.node, expected, span.locked.inserted.length === 1)) {
+          pending.add(span.locked)
+        }
+      }
     }
     return origin?.index ?? -1
   })
