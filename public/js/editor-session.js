@@ -988,11 +988,44 @@ export function initApp(initialTemplate, host) {
     return nodes;
   }
 
-  function bindSiteProof(session, history = []) {
-    const anchors = textNodes(contentArea).map(node => ({
-      node, parent: node.parentNode, single: node.parentNode.childNodes.length === 1,
-    }));
-    siteProofs.set(session, { anchors, history });
+  function proofAnchor(node) {
+    return { node, parent: node.parentNode, single: node.parentNode.childNodes.length === 1 };
+  }
+
+  function proofNode(anchor) {
+    if (!anchor || !contentArea.contains(anchor.parent)) return null;
+    const { parent } = anchor;
+    const node = anchor.single && parent.childNodes.length === 1 ? parent.firstChild : anchor.node;
+    return node?.nodeType === 3 && node.parentNode === parent ? node : null;
+  }
+
+  function matchesProof(value, old) {
+    return value.startsWith(old) && value.lastIndexOf(old) === 0;
+  }
+
+  // 历史用 innerHTML 保存，相邻文本会合并，空节点会消失。只记原节点在这一步的序号和文字。
+  function proofPositions(proof, nodes = textNodes(contentArea)) {
+    const slots = new Map();
+    for (const node of nodes) {
+      if (node.previousSibling?.nodeType !== 3 && node.wholeText) slots.set(node, slots.size);
+    }
+    return proof.anchors.map((anchor, i) => {
+      const node = proofNode(anchor);
+      const slot = slots.get(node);
+      if (slot == null) return null;
+      const value = node.wholeText;
+      const old = proof.text[i];
+      const saved = proof.positions?.[i];
+      if (saved && saved.slot === slot && saved.old === old && saved.value === value) return saved;
+      return matchesProof(value, old) ? { slot, value, old } : null;
+    });
+  }
+
+  function bindSiteProof(session) {
+    const nodes = textNodes(contentArea);
+    const proof = { anchors: nodes.map(proofAnchor), text: nodes.map(node => node.data), history: [] };
+    proof.positions = proofPositions(proof, nodes);
+    siteProofs.set(session, proof);
   }
 
   function proofFragment(html) {
@@ -1022,15 +1055,18 @@ export function initApp(initialTemplate, host) {
       const old = oldNodes[i].data;
       const nextText = newNodes[i].data;
       if (old === nextText) continue;
-      const anchor = proof.anchors[i];
-      if (!anchor || !contentArea.contains(anchor.parent)) return false;
-      const { parent } = anchor;
-      const node = anchor.single && parent.childNodes.length === 1 ? parent.firstChild : anchor.node;
-      if (node?.nodeType !== 3 || node.parentNode !== parent || !node.data.startsWith(old) || node.data.lastIndexOf(old) !== 0) return false;
-      patches.push({ node, old, nextText });
+      const node = proofNode(proof.anchors[i]);
+      // 提交前确认每一步都能恢复该处，不能到 Ctrl+Z 消费历史时才发现位置有歧义。
+      if (!node || proof.text[i] !== old || !matchesProof(node.data, old)) return false;
+      if (proof.history.some(step => !step[i])) return false;
+      patches.push({ i, node, old, nextText });
     }
     if (!patches.length) return false;
-    for (const { node, old, nextText } of patches) node.replaceData(0, old.length, nextText);
+    for (const { i, node, old, nextText } of patches) {
+      node.replaceData(0, old.length, nextText);
+      proof.text[i] = nextText;
+    }
+    proof.positions = proofPositions(proof);
     siteProofs.set(next, proof);
     return true;
   }
@@ -1041,39 +1077,34 @@ export function initApp(initialTemplate, host) {
     return body;
   }
 
-  // 手改历史保存的是当时的预览 HTML。只记当时的排版版本引用，随同一篇的 30 步历史进退。
+  // 收到 edit 时 DOM 已改动，入栈的是上一次提交后的位置，与轻编辑的修改前快照对应。
   function syncSiteProofHistory(action) {
     const proof = siteProofs.get(_articleSession);
     if (!proof) return true;
     if (action === 'edit') {
-      proof.history.push(_articleSession.articleHtml);
+      proof.history.push(proof.positions);
       if (proof.history.length > 30) proof.history.shift();
+      proof.positions = proofPositions(proof);
       return true;
     }
-    const previous = proof.history.pop();
-    if (previous == null) return true;
-    const latest = _articleSession.articleHtml;
-    const expected = proofFragment(previous);
-    stripTransientEditorArtifacts(expected);
-    const restored = previewBody();
-    const oldNodes = textNodes(expected);
-    const liveNodes = textNodes(restored);
-    const newNodes = textNodes(proofFragment(latest));
-    if (oldNodes.length !== liveNodes.length || oldNodes.length !== newNodes.length) return previous === latest;
-    // 先在副本校验整棵树和文字，只允许原文末尾续写。不拿其他历史版本中的同词猜位置。
-    for (let i = 0; i < oldNodes.length; i++) {
-      const old = oldNodes[i].data;
-      const value = liveNodes[i].data;
-      if (!value.startsWith(old) || value.lastIndexOf(old) !== 0) return previous === latest;
-      liveNodes[i].data = old;
-    }
-    if (!expected.isEqualNode(restored)) return previous === latest;
+    const step = proof.history[proof.history.length - 1];
+    if (!step) return false;
     const nodes = textNodes(contentArea);
-    newNodes.forEach((node, i) => {
-      const old = oldNodes[i].data;
-      if (old !== node.data) nodes[i].replaceData(0, old.length, node.data);
+    const anchors = step.map(saved => {
+      const node = saved && nodes[saved.slot];
+      return node && node.data === saved.value ? proofAnchor(node) : null;
     });
-    bindSiteProof(_articleSession, proof.history);
+    // 只校验这一步与当前校对选择不同的位置。旁段手写不参与，也不在别处重找同词。
+    const patches = [];
+    for (let i = 0; i < step.length; i++) {
+      if (!step[i] || step[i].old === proof.text[i]) continue;
+      if (!anchors[i]) return false;
+      patches.push({ node: anchors[i].node, old: step[i].old, nextText: proof.text[i] });
+    }
+    for (const { node, old, nextText } of patches) node.replaceData(0, old.length, nextText);
+    proof.history.pop();
+    proof.anchors = anchors;
+    proof.positions = proofPositions(proof, nodes);
     return true;
   }
 
@@ -2086,15 +2117,17 @@ export function initApp(initialTemplate, host) {
     setChrome({ view: 'article', layoutNotice: _articleSession?.result?.layoutNotice || '', bodyOnly, title: bodyOnly ? '' : title });
 
     if (window._activeConfig) applyThemeVars(contentArea, window._activeConfig.config);
-    const renderedImages = opts?.keepPreview ? [] : opts?.preparedPreview
-      ? commitPreparedPreviewContent(contentArea, opts.preparedPreview)
-      : renderPreviewContent(
-        contentArea,
-        _articleHtml,
-        bodyOnly ? '' : _footerHtml,
-        { preparedImages: opts && opts.preparedImages },
-      );
-    hookPreviewImages(renderedImages);
+    if (!opts?.keepPreview) {
+      const renderedImages = opts?.preparedPreview
+        ? commitPreparedPreviewContent(contentArea, opts.preparedPreview)
+        : renderPreviewContent(
+          contentArea,
+          _articleHtml,
+          bodyOnly ? '' : _footerHtml,
+          { preparedImages: opts && opts.preparedImages },
+        );
+      hookPreviewImages(renderedImages);
+    }
     showImportSummary({
       keepProgressVisible: !!(opts && opts.keepProgressVisible),
     });

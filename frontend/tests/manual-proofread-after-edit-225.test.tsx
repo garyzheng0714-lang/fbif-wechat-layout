@@ -71,14 +71,15 @@ afterEach(() => {
   history.replaceState(null, '', '/')
 })
 
-async function load(text: string) {
+async function load(text: string | string[]) {
+  const blocks = (Array.isArray(text) ? text : [text]).map(text => ({ text }))
   await act(async () => {
-    expect(await engine.handleBlocks({ blocks: [{ text }] }, { bodyOnly: true })).toBe(true)
+    expect(await engine.handleBlocks({ blocks }, { bodyOnly: true })).toBe(true)
   })
   await waitFor(() => expect(ctl.store.get().ftCheck?.status).toBe('done'))
 }
 
-async function open(text: string, suggestions = [typo], mobile = false) {
+async function open(text: string | string[], suggestions = [typo], mobile = false) {
   history.replaceState(null, '', '/ft/ft-default')
   fixes = suggestions
   ctl = createEditorController({ channel: 'ft', user, toast })
@@ -174,6 +175,118 @@ it('单撤之后按 Ctrl+Z 逐次撤手改，不带回旧校对，最终复制�
   }
   expect(engine.captureSnapshot().closure_state.article_copy).toBe('<p>甲稿错字</p>')
   expect(ctl.store.get().site?.bodyEdited).toBe(false)
+})
+
+function undoEdit() {
+  expect(fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })).toBe(false)
+}
+
+function paragraphs(body: Element) {
+  return Array.from(body.querySelectorAll('p'), p => p.textContent)
+}
+
+for (const mobile of [false, true]) {
+  it((mobile ? '手机' : '桌面') + '旁段手写后再追加，单撤和逐步撤手改不带回旧校对', async () => {
+    const body = await open(['甲稿错字', '乙原文'], [typo], mobile)
+    await click('改正')
+    edit(body.children[1], '乙手写')
+    edit(body.children[0], '甲稿正字后补')
+    await click('撤销')
+    expect(paragraphs(body)).toEqual(['甲稿错字后补', '乙手写'])
+    undoEdit()
+    expect(paragraphs(body)).toEqual(['甲稿错字', '乙手写'])
+    expect(ctl.store.get().ftCheck!.fixes[0].done).toBe(false)
+    await click('改正')
+    expect(paragraphs(body)).toEqual(['甲稿正字', '乙手写'])
+    undoEdit()
+    expect(paragraphs(body)).toEqual(['甲稿正字', '乙原文'])
+    expect(ctl.store.get().site?.bodyEdited).toBe(false)
+    expect(toast).not.toHaveBeenCalledWith(expect.stringContaining('保留'), 'warning')
+  })
+}
+
+it('前段删掉、旁段改成同文，撤销只对齐原位置并保留链接和加粗', async () => {
+  const body = await open(['前段', '旁<strong>段</strong>', '甲稿<strong>错字</strong>', '<a href="#a">尾段</a>'])
+  await click('改正')
+  edit(body.children[0], '')
+  edit(body.children[0], '甲稿正字')
+  edit(body.children[0], '甲稿正字续写')
+  await click('撤销')
+  undoEdit()
+  expect(paragraphs(body)).toEqual(['甲稿正字', '甲稿错字', '尾段'])
+  expect(body.children[1].querySelector('strong')!.textContent).toBe('错字')
+  expect(body.querySelector('a')!.getAttribute('href')).toBe('#a')
+  undoEdit()
+  expect(paragraphs(body)).toEqual(['旁段', '甲稿错字', '尾段'])
+  undoEdit()
+  expect(paragraphs(body)).toEqual(['前段', '旁段', '甲稿错字', '尾段'])
+})
+
+it('先改旁段再全改，逐步撤手改和单撤分别对齐两处校对', async () => {
+  const body = await open(['金额一百', '乙原文', '甲稿错字'],
+    [{ wrong: '一百', correct: '一百元', evidence: '金额一百' }, typo])
+  edit(body.children[1], '乙手写')
+  edit(body.children[0], '金额一百后补')
+  edit(body.children[2], '甲稿错字续写')
+  await click('全部改正')
+  undoEdit()
+  expect(paragraphs(body)).toEqual(['金额一百元后补', '乙手写', '甲稿正字'])
+  await click('撤销')
+  undoEdit()
+  expect(paragraphs(body)).toEqual(['金额一百', '乙手写', '甲稿正字'])
+  undoEdit()
+  expect(paragraphs(body)).toEqual(['金额一百', '乙原文', '甲稿正字'])
+  expect(ctl.store.get().ftCheck!.fixes.map(f => f.done)).toEqual([false, true])
+})
+
+it('历史里同一位置有歧义时先拒绝校对，保留两步手改可撤', async () => {
+  const body = await open('甲稿错字')
+  await click('改正')
+  edit(body.firstElementChild!, '甲稿正字甲稿正字')
+  edit(body.firstElementChild!, '甲稿正字后补')
+  await click('撤销')
+  expect(body.textContent).toBe('甲稿正字后补')
+  expect(ctl.store.get().ftCheck!.fixes[0].done).toBe(true)
+  expect(toast).toHaveBeenCalledWith(expect.stringContaining('保留'), 'warning')
+  undoEdit()
+  expect(body.textContent).toBe('甲稿正字甲稿正字')
+  undoEdit()
+  expect(body.textContent).toBe('甲稿正字')
+  await click('撤销')
+  expect(body.textContent).toBe('甲稿错字')
+})
+
+it('恢复时一处不符不写另一处，保留记录给真正的撤销', async () => {
+  const body = await open(['甲稿错字', '乙旧词', '尾段'], [typo, { wrong: '旧词', correct: '新词', evidence: '乙旧词' }])
+  edit(body.children[2], '尾段手写')
+  await click('全部改正')
+  const current = body.innerHTML
+  // 模拟未能完整恢复的快照，不能提前消费这一步或只改第一处。
+  body.children[0].textContent = '甲稿错字'
+  body.children[1].textContent = '乙手写'
+  ctl.syncFailedImageMarks()
+  expect(paragraphs(body)).toEqual(['甲稿错字', '乙手写', '尾段手写'])
+  expect(toast).toHaveBeenCalledWith(expect.stringContaining('保留'), 'warning')
+  body.innerHTML = current
+  undoEdit()
+  expect(paragraphs(body)).toEqual(['甲稿正字', '乙新词', '尾段'])
+})
+
+it('三十步之外的歧义不阻塞单撤，撤到下限仍保留手改和原处', async () => {
+  const body = await open(['甲稿错字', '原文'])
+  await click('改正')
+  edit(body.children[0], '甲稿正字甲稿正字')
+  edit(body.children[0], '甲稿正字后补')
+  for (let i = 1; i <= 30; i++) edit(body.children[1], '旁段' + i)
+  await click('撤销')
+  expect(paragraphs(body)).toEqual(['甲稿错字后补', '旁段30'])
+  for (let i = 29; i >= 0; i--) {
+    undoEdit()
+    expect(paragraphs(body)).toEqual(['甲稿错字后补', i ? '旁段' + i : '原文'])
+  }
+  expect(fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })).toBe(true)
+  await click('改正')
+  expect(paragraphs(body)).toEqual(['甲稿正字后补', '原文'])
 })
 
 it('重排未提交时继续写字，保留输入且不先提交完成表', async () => {
