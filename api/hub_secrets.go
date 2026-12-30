@@ -120,6 +120,7 @@ func (c *hubSecretsClient) apply(status int, raw []byte) (string, hubOutcome) {
 	switch {
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
 		c.cred, c.version = nil, ""
+		c.feed.setETag("") // 已丢弃本地副本，下次不能用旧标签换取 304。
 		c.say(fmt.Sprintf("中台不给这把钥匙发密钥（HTTP %d），AI 预填和风险检查改走兜底；5 分钟后再问", status))
 		return "", hubDenied
 	case status == http.StatusNotFound:

@@ -30,6 +30,18 @@ type wechatMetaSyncResult struct {
 	Summary       string `json:"summary,omitempty"`
 }
 
+func wechatCoverMatchesBaseline(liveCover, storedCover string, coverTemplate bool) bool {
+	if liveCover == storedCover {
+		return true
+	}
+	if !coverTemplate {
+		return false
+	}
+	// 模板识别来自本地旧稿，不能据此覆盖站上另选的封面。
+	baseline := publishImageIdentity(storedCover)
+	return baseline != "" && publishImageIdentity(liveCover) == baseline
+}
+
 func (p *publishPipeline) syncPublishedWechatMeta(ctx context.Context, jobID int64) (wechatMetaSyncResult, error) {
 	res := wechatMetaSyncResult{JobID: jobID}
 	if publishWorkersPaused() {
@@ -82,7 +94,7 @@ func (p *publishPipeline) syncPublishedWechatMeta(ctx context.Context, jobID int
 				res.CoverKept = "公众号原文没有封面"
 			case live.CoverImg == newCover:
 				res.Cover = newCover
-			case live.CoverImg == job.CoverURL || coverTemplate:
+			case wechatCoverMatchesBaseline(live.CoverImg, job.CoverURL, coverTemplate):
 				news.CoverImg, res.Cover, res.CoverChanged = newCover, newCover, true
 			default:
 				res.CoverKept = "网站封面已被人工修改"

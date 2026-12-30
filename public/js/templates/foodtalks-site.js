@@ -1150,7 +1150,7 @@ export default {
         title,
         // 转载声明《》里的标题：服务端找到改过标题的原文时带回原文真标题，否则用本稿标题。
         tipTitle: String(data.original_title || '').trim() || title,
-        sourceUrl: pickSiteTipSourceUrl(data, elems),
+        resolveTipSourceUrl: repost => pickSiteTipSourceUrl(data, elems, repost),
         sourceName: data.source_name,
         provenance: data.provenance,
         asWritten,

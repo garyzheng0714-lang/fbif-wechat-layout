@@ -911,9 +911,8 @@ export function createEditorController({
       loadVersionInfo,
       hasUnsavedWork: () => !!engine?.hasUnsavedWork(),
       onUpdate: (refreshNow: () => void) => store.set({ update: refreshNow }),
-      persistDraft: () => {
-        if (!isPublishJobPage()) k.captureChannel(channel)
-      },
+      persistDraft: () => isPublishJobPage() || k.captureChannel(channel),
+      onDraftError: () => toast('草稿保存失败，已取消刷新。请保留本页，保存后重试更新。', 'error'),
     })
     version.start()
     cleanups.push(() => version?.stop())

@@ -1647,6 +1647,8 @@ export function useSitePublish({
     if (!enabled || !undoStack.length) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.key.toLowerCase() !== 'z') return
+      // 切到后台时编辑器仍挂载。不要拦截当前页面的撤销或消耗隐藏稿件的历史。
+      if (!contentRef.current || contentRef.current.closest('[hidden]')) return
       const target = event.target as HTMLElement | null
       if (target?.closest?.('input, textarea, select, [contenteditable="true"]')) return
       event.preventDefault()
@@ -1654,7 +1656,7 @@ export function useSitePublish({
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [enabled, undoStack.length, undoInlineEdit])
+  }, [enabled, undoStack.length, undoInlineEdit, contentRef])
 
   // 7. AI 校对（自动转载走后端随单下发的 article_check；手动模式复用 ctl.ftCheck）
   const reprintCheckState: CheckState | null = useMemo(() => {

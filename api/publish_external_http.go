@@ -24,6 +24,16 @@ func registerExternalDistributionRoutes(mux *http.ServeMux, p *publishPipeline, 
 	mux.HandleFunc("POST /api/publish/jobs/{id}/external-distribution/manual", withPublishAdmin(auth, p.handleExternalManual))
 }
 
+// 管理员预演与执行共用入口，拒绝拼错的字段和尾随内容。
+func decodeExternalAdminBody(w http.ResponseWriter, r *http.Request, dst any, allowEmpty bool) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return allowEmpty && errors.Is(err, io.EOF)
+	}
+	return dec.Decode(&struct{}{}) == io.EOF
+}
+
 func (p *publishPipeline) handleExternalUpdate(w http.ResponseWriter, r *http.Request, auth *authService) {
 	id, ok := publishJobIDFromPath(w, r)
 	if !ok {
@@ -32,7 +42,7 @@ func (p *publishPipeline) handleExternalUpdate(w http.ResponseWriter, r *http.Re
 	var body struct {
 		DryRun bool `json:"dry_run"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+	if !decodeExternalAdminBody(w, r, &body, true) {
 		writeError(w, http.StatusBadRequest, "请求体必须是 JSON：{\"dry_run\":true}，或不带请求体")
 		return
 	}
@@ -118,7 +128,7 @@ func (p *publishPipeline) handleExternalUnpublish(w http.ResponseWriter, r *http
 		Reason    string `json:"reason"`
 		DryRun    bool   `json:"dry_run"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil ||
+	if !decodeExternalAdminBody(w, r, &body, false) ||
 		strings.TrimSpace(body.AccountID) == "" || strings.TrimSpace(body.Reason) == "" {
 		writeError(w, http.StatusBadRequest, "请求体必须是 JSON：{\"account_id\":\"rec…\",\"reason\":\"为什么下线（写在卡片上）\",\"dry_run\":true}")
 		return
