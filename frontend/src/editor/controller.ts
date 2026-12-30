@@ -911,9 +911,8 @@ export function createEditorController({
       loadVersionInfo,
       hasUnsavedWork: () => !!engine?.hasUnsavedWork(),
       onUpdate: (refreshNow: () => void) => store.set({ update: refreshNow }),
-      persistDraft: () => {
-        if (!isPublishJobPage()) k.captureChannel(channel)
-      },
+      persistDraft: () => isPublishJobPage() || k.captureChannel(channel),
+      onDraftError: () => toast('草稿保存失败，已取消刷新。请保留本页，保存后重试更新。', 'error'),
     })
     version.start()
     cleanups.push(() => version?.stop())
@@ -1020,6 +1019,8 @@ export function createEditorController({
     openReprintView(title: string) {
       host.set({ view: 'article', bodyOnly: false, title, error: '', status: '' })
     },
+    locateTextFix: (...args: Parameters<EditorKernel['locateTextFix']>) => k?.locateTextFix?.(...args),
+    fixHtmlLines: (...args: Parameters<EditorKernel['fixHtmlLines']>) => k?.fixHtmlLines?.(...args),
     /** 登记外部文章源（自动转载单与 FoodTalks 预览区行内编辑），供切账号时无损带走文章。 */
     setExternalArticleSource(source: (() => ExternalArticleSnapshot | null) | null) {
       externalArticleSource = source

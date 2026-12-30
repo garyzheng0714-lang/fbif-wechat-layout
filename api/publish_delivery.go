@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 
@@ -209,7 +210,26 @@ func legacyPublishReviewChatIDs() []string {
 	return []string{chatID}
 }
 
+var errPublishDeliveryStale = errors.New("审核配置刚刚变了，请刷新后重试")
+
 func (s *publishDeliverySettingsStore) write(settings publishDeliverySettings) error {
+	return s.writeIfCurrent(nil, settings)
+}
+
+func (s *publishDeliverySettingsStore) saveSelection(w http.ResponseWriter, before, after publishDeliverySettings) bool {
+	err := s.writeIfCurrent(&before, after)
+	if errors.Is(err, errPublishDeliveryStale) {
+		writeError(w, http.StatusConflict, err.Error())
+		return false
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return false
+	}
+	return true
+}
+
+func (s *publishDeliverySettingsStore) writeIfCurrent(before *publishDeliverySettings, settings publishDeliverySettings) error {
 	settings, err := normalizePublishDeliverySettings(settings)
 	if err != nil {
 		return err
@@ -219,12 +239,25 @@ func (s *publishDeliverySettingsStore) write(settings publishDeliverySettings) e
 	if strings.TrimSpace(s.Path) == "" {
 		return errors.New("发布通知配置路径为空")
 	}
+	// 设置变更和负责人选择共用一份文档。校验旧快照后持锁写入，避免相互覆盖。
+	if before != nil {
+		disk, _, err := publishDeliveryWithApps(s.ReadLocked())
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(*before, disk) {
+			return errPublishDeliveryStale
+		}
+	}
 	return s.WriteLocked(settings)
 }
 
 // readWithApps 保留已下线的选择供管理端修复。实际投递须经 resolve 校验。
 func (s *publishDeliverySettingsStore) readWithApps() (publishDeliverySettings, []feishuNotificationApp, error) {
-	settings, err := s.Read()
+	return publishDeliveryWithApps(s.Read())
+}
+
+func publishDeliveryWithApps(settings publishDeliverySettings, err error) (publishDeliverySettings, []feishuNotificationApp, error) {
 	if err != nil {
 		return publishDeliverySettings{}, nil, err
 	}
@@ -603,8 +636,7 @@ func registerPublishDeliverySettingsRoutes(mux *http.ServeMux, p *publishPipelin
 			settings.AutoPublish = body.AutoPublish
 			settings.UpdatedBy = actor
 			settings.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-			if err := p.deliverySettings.write(settings); err != nil {
-				writeError(w, http.StatusInternalServerError, err.Error())
+			if !p.deliverySettings.saveSelection(w, current, settings) {
 				return
 			}
 			writeJSON(w, http.StatusOK, publishDeliverySettingsView(settings, apps))
@@ -632,8 +664,7 @@ func registerPublishDeliverySettingsRoutes(mux *http.ServeMux, p *publishPipelin
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if err := p.deliverySettings.write(settings); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+		if !p.deliverySettings.saveSelection(w, current, settings) {
 			return
 		}
 		writeJSON(w, http.StatusOK, publishDeliverySettingsView(settings, apps))

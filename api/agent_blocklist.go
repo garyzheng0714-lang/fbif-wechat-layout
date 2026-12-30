@@ -132,6 +132,10 @@ func newAgentBlocklistFromEnv(path string) *agentBlocklist {
 	default:
 		log.Printf("agent-blocklist: 每 %ds 拉一次停用名单（SSO_RECONCILE_SECONDS）", every/time.Second)
 	}
+	if b.hubURL == "" {
+		// 配置无效时不能再同步；保留磁盘快照供配置恢复后使用。
+		b.state.Synced = false
+	}
 	return b
 }
 

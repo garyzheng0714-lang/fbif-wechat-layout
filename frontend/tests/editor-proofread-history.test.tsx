@@ -1,0 +1,335 @@
+import type { RefObject } from 'react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { EditorPage } from '../src/editor/EditorPage'
+import type { EditorController } from '../src/editor/controller'
+import type { EditorKernel, EngineApi, EngineHost, Template } from '../src/editor/kernel'
+import type { ServerArticleCheck, SitePublishController } from '../src/editor/site-publish'
+import { kernelFromPublic } from './admin-harness'
+
+// 保留同一挂载中的行内编辑、转载校对、历史和会话。手动校对只观察委托并提供列表。
+let ctl: EditorController
+let publish: SitePublishController
+let engine: EngineApi
+let job: object
+let check: { getSiteDraft(): { site_html: string }; setTextFixes(fixes: ServerArticleCheck['fixes']): Promise<boolean> }
+const delegated: string[] = []
+
+vi.mock('../src/app/user', () => {
+  const user = { capabilities: { foodtalks_publish: true } }
+  return { useUser: () => user }
+})
+vi.mock('../src/app/App', () => ({
+  useActionSlot: () => null, useAccountMenu: () => null, AccountAvatarButton: () => null,
+}))
+vi.mock('../src/editor/Preview', () => ({
+  Preview: ({ contentRef, scrollRef }: Record<string, RefObject<HTMLDivElement | null>>) =>
+    <div ref={scrollRef}><div ref={contentRef} data-testid="body" /></div>,
+}))
+vi.mock('../src/editor/SitePanel', () => ({
+  SiteImportSummary: () => null,
+  ReprintImportSummary: () => null,
+  SitePanels: (props: { ctl: EditorController; publish: SitePublishController }) => {
+    ctl = props.ctl
+    publish = props.publish
+    return null
+  },
+}))
+vi.mock('../src/lib/auth', () => ({
+  authFetch: async (input: string) => Response.json(input.endsWith('/reprints/71') ? job : {}),
+}))
+vi.mock('../src/lib/kernel', async original => ({
+  ...(await original<object>()),
+  kernelStyle: async () => {},
+  buildInfo: async () => ({ info: {}, rawBuildId: 'dev', buildId: 'dev', isDev: true }),
+  kernel: async (path: string) => {
+    if (path.startsWith('templates/')) return { default: {
+      id: 'foodtalks-site', formats: ['.md'], copyTarget: 'foodtalks-cms',
+      processBlocks: ({ blocks }: { blocks: { text: string }[] }) => ({
+        lines: blocks.map(b => '<p>' + b.text + '</p>'), imgN: 0, headingN: 0,
+      }),
+    } }
+    if (path === 'article-check.js') return {
+      // 手动校对只观察委托，单独从真实回调送入列表，不代替校对器决定改哪一处。
+      createArticleCheck: (callbacks: typeof check) => {
+        check = callbacks
+        return {
+          fix: (i: number) => delegated.push('fix ' + i),
+          undo: (i: number) => delegated.push('undo ' + i),
+          destroy() {},
+        }
+      },
+    }
+    const mod = await kernelFromPublic<EditorKernel>(path)
+    if (path === 'editor-session.js') return {
+      ...mod,
+      initApp: (template: Template, host: EngineHost) => (engine = mod.initApp(template, host)),
+    }
+    if (path === 'rule-presets.js') return {
+      ...mod, loadActiveRulePreset: async (id: string) => ({
+        source: 'server', preset: { id, rule_account_id: id, version: 1, config: {} },
+      }),
+    }
+    return mod
+  },
+}))
+
+const fix = (wrong: string, correct: string, evidence = '') => ({ wrong, correct, evidence })
+
+async function open(html = '', fixes: ServerArticleCheck['fixes'] = []) {
+  job = {
+    job_id: 71, stage: 'awaiting_review', review_version: 'v1', can_edit: true, title: '校样',
+    summary: '', author: '', tags: [], source_type: 1, content_html: html, candidate_images: [],
+    article_check: { status: 'done', fixes, issues: [], notes: [] },
+  }
+  history.replaceState(null, '', '/ft/ft-default' + (html ? '?publish_job=71' : ''))
+  const previous = ctl
+  const page = render(<EditorPage channel="ft" active />)
+  const body = page.getByTestId('body')
+  await waitFor(() => {
+    expect(ctl).not.toBe(previous)
+    expect(ctl.store.get().phase).toBe('ready')
+    expect(body.innerHTML).toBe(html)
+    if (html) expect(publish.canInlineEdit).toBe(true)
+  })
+  return { body, page }
+}
+
+afterEach(() => {
+  cleanup()
+  sessionStorage.clear()
+  delegated.length = 0
+  history.replaceState(null, '', '/')
+})
+
+it('编辑器切到后台后，页面上的撤销不应回退校对或消耗历史', async () => {
+  const { body, page } = await open('<p>甲</p>', [fix('甲', '乙')])
+  act(() => publish.checkActions!.fix(0))
+  expect(body.innerHTML).toBe('<p>乙</p>')
+  const corrected = body.firstChild!.firstChild
+  const p = body.querySelector('p')!
+  fireEvent.click(p)
+  expect(fireEvent.keyDown(p, { key: 'z', ctrlKey: true })).toBe(true)
+  fireEvent.focusOut(p)
+  page.rerender(<EditorPage channel="ft" active={false} />)
+  expect(body.closest('[hidden]')).not.toBeNull()
+  const unhandled = fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })
+  expect(body.innerHTML).toBe('<p>乙</p>')
+  expect(unhandled).toBe(true)
+  expect(body.firstChild!.firstChild).toBe(corrected)
+  expect(publish.proofreadAppliedCount).toBe(1)
+  page.rerender(<EditorPage channel="ft" active />)
+  expect(fireEvent.keyDown(document.body, { key: 'z', metaKey: true })).toBe(false)
+  expect(body.innerHTML).toBe('<p>甲</p>')
+  expect(publish.canUndo).toBe(false)
+})
+
+it('只点入正文再失焦，不应让单撤之后的原稿留下额外修改', async () => {
+  const html = '<p class="body  wide">甲</p><p class="">附注</p>'
+  const { body } = await open(html, [fix('甲', '乙')])
+  act(() => publish.checkActions!.fix(0))
+  for (const p of body.querySelectorAll('p')) {
+    fireEvent.click(p)
+    expect(p.getAttribute('contenteditable')).toBe('true')
+    fireEvent.focusOut(p)
+  }
+  act(() => publish.checkActions!.undo(0))
+  expect(publish.hasBodyEdited).toBe(false)
+  expect(body.innerHTML).toBe(html)
+})
+
+it('同句两处改成相同文字，单撤首处保留第二处节点与后写的句尾，再按历史顺序整页撤销', async () => {
+  const html = '<p>甲、甲、乙。</p>'
+  const { body } = await open(html, [fix('甲', '乙'), fix('甲', '乙')])
+  act(() => publish.checkActions!.fixAll())
+  expect(body.innerHTML).toBe('<p>乙、乙、乙。</p>')
+  const p = body.firstElementChild!
+  const second = p.childNodes[2]
+  expect(second.nodeValue).toBe('乙')
+  fireEvent.click(p)
+  const tail = p.lastChild as Text
+  tail.appendData('后补。')
+  fireEvent.focusOut(p)
+  act(() => publish.checkActions!.undo(0))
+  expect(body.innerHTML).toBe('<p>甲、乙、乙。后补。</p>')
+  expect(p.contains(second)).toBe(true)
+  expect(publish.checkState!.fixes.map(f => f.done)).toEqual([false, true])
+  expect(publish.proofreadAppliedCount).toBe(1)
+  for (const [text, count] of [['乙、乙、乙。后补。', 2], ['乙、乙、乙。', 2], ['甲、甲、乙。', 0]] as const) {
+    expect(fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })).toBe(false)
+    expect(body.textContent).toBe(text)
+    expect(publish.proofreadAppliedCount).toBe(count)
+  }
+  expect(publish.canUndo).toBe(false)
+  expect(publish.hasBodyEdited).toBe(false)
+})
+
+it('同一句中证据指向第二个错词，手工把第一处改为同文后只撤第二处', async () => {
+  const html = '<p>甲款错字，乙款错字。</p>'
+  const { body } = await open(html, [fix('错字', '正字', '乙款错字')])
+  act(() => publish.checkActions!.fix(0))
+  expect(body.innerHTML).toBe('<p>甲款错字，乙款正字。</p>')
+  const p = body.querySelector('p')!
+  fireEvent.click(p)
+  const first = p.firstChild as Text
+  first.replaceData(2, 2, '正字')
+  fireEvent.focusOut(p)
+  expect(body.innerHTML).toBe('<p>甲款正字，乙款正字。</p>')
+  act(() => publish.checkActions!.undo(0))
+  expect(body.innerHTML).toBe('<p>甲款正字，乙款错字。</p>')
+  expect(publish.proofreadAppliedCount).toBe(0)
+  expect(publish.hasBodyEdited).toBe(true)
+})
+
+it('同一句证据里含两次相同错词，跳过歧义项且不写入撤销栈', async () => {
+  const html = '<p>甲款错字，乙款错字。</p>'
+  const { body } = await open(html, [fix('错字', '正字', '甲款错字，乙款错字。')])
+  act(() => publish.checkActions!.fixAll())
+  expect(body.innerHTML).toBe(html)
+  expect(publish.proofreadAppliedCount).toBe(0)
+  expect(publish.canUndo).toBe(false)
+})
+
+it('改过的下标和整页重建后的同文节点都不能被旧记录单撤', async () => {
+  const html = '<p>H<sub>2</sub>O 与 H2O</p>'
+  const { body } = await open(html, [fix('H2O', 'H₂O')])
+  act(() => publish.checkActions!.fix(0))
+  const sub = body.querySelectorAll('sub')[1]
+  const applied = '<p>H<sub>2</sub>O 与 H<sub>2</sub>O</p>'
+  expect(body.innerHTML).toBe(applied)
+  fireEvent.click(sub)
+  sub.firstChild!.nodeValue = '3'
+  fireEvent.focusOut(sub.closest('p')!)
+  act(() => publish.checkActions!.undo(0))
+  expect(body.innerHTML).toBe('<p>H<sub>2</sub>O 与 H<sub>3</sub>O</p>')
+  expect(publish.proofreadAppliedCount).toBe(1)
+  fireEvent.keyDown(document.body, { key: 'z', metaKey: true })
+  expect(body.innerHTML).toBe(applied)
+  expect(body.contains(sub)).toBe(false)
+  const current = body.querySelectorAll('sub')[1]
+  act(() => publish.checkActions!.undo(0))
+  expect(body.querySelectorAll('sub')[1]).toBe(current)
+  expect(body.innerHTML).toBe(applied)
+  expect(publish.proofreadAppliedCount).toBe(1)
+  fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })
+  expect(body.innerHTML).toBe(html)
+  expect(publish.canUndo).toBe(false)
+})
+
+const table = '<table><tbody><tr><th>82</th><td>31</td></tr></tbody></table>'
+it('表格两格不能拼为错词，批改和单撤只操作同句内的连续文字', async () => {
+  const { body } = await open(table + '<p>乙8231</p>', [fix('8231', '8239')])
+  const cell = body.querySelector('td')!
+  fireEvent.click(cell)
+  expect(cell.getAttribute('contenteditable')).toBeNull()
+  act(() => publish.checkActions!.fixAll())
+  expect(body.innerHTML).toBe(table + '<p>乙8239</p>')
+  act(() => publish.checkActions!.undo(0))
+  expect(body.innerHTML).toBe(table + '<p>乙8231</p>')
+  expect(body.querySelector('td')).toBe(cell)
+})
+
+it('证据横跨相邻表格单元格时，不可只改后一格或写入历史', async () => {
+  const { body } = await open(table, [fix('31', '39', '8231')])
+  act(() => publish.checkActions!.fix(0))
+  expect(body.innerHTML).toBe(table)
+  expect(publish.proofreadAppliedCount).toBe(0)
+  expect(publish.canUndo).toBe(false)
+})
+
+it('同一预览容器中，手动校对列表经内核重绘、清稿、再导入、撤回及整页撤销', async () => {
+  const { body } = await open()
+  async function importBody(text: string) {
+    await act(async () => {
+      expect(await engine.handleBlocks({ blocks: [{ text }] }, { bodyOnly: true })).toBe(true)
+    })
+    expect(body.innerHTML).toBe('<p>' + text + '</p>')
+    expect(ctl.store.get().articleId).toBe(ctl.articleSession()!.articleId)
+    expect(publish.canInlineEdit).toBe(true)
+    return ctl.store.get().articleId
+  }
+  async function correct(fixes: ServerArticleCheck['fixes']) {
+    if (fixes.length) publish.checkActions!.fix(0)
+    else publish.checkActions!.undo(0)
+    await act(async () => { expect(await check.setTextFixes(fixes)).toBe(true) })
+    expect(check.getSiteDraft().site_html).toBe(body.innerHTML)
+  }
+  const edits = [fix('错字', '正字')]
+  const first = await importBody('甲稿错字')
+  expect(first).toBeGreaterThan(0)
+  await correct(edits)
+  expect(body.textContent).toBe('甲稿正字')
+  expect(ctl.store.get().articleId).toBe(first)
+  const old = body.firstElementChild!
+  fireEvent.click(old)
+  old.textContent += '后补'
+  fireEvent.focusOut(old)
+  expect(publish.canUndo).toBe(true)
+  act(() => ctl.input(''))
+  expect(body.innerHTML).toBe('')
+  expect(ctl.articleSession()).toBeNull()
+  expect(ctl.store.get().articleId).toBe(0)
+  const second = await importBody('乙稿错字')
+  expect(second).toBeGreaterThan(first)
+  expect(ctl.articleSession()!.input.textFixes ?? []).toEqual([])
+  expect(publish.canUndo).toBe(false)
+  await correct(edits)
+  expect(body.textContent).toBe('乙稿正字')
+  await correct([])
+  expect(delegated).toEqual(['fix 0', 'fix 0', 'undo 0'])
+  expect(body.textContent).toBe('乙稿错字')
+  expect(ctl.articleSession()!.input.textFixes).toEqual([])
+  const p = body.firstElementChild!
+  fireEvent.click(p)
+  p.textContent += '续写'
+  fireEvent.focusOut(p)
+  expect(body.textContent).toBe('乙稿错字续写')
+  expect(fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })).toBe(false)
+  expect(body.textContent).toBe('乙稿错字')
+  expect(fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })).toBe(true)
+  expect(ctl.store.get().articleId).toBe(second)
+  expect(body.isConnected).toBe(true)
+  expect(body.contains(old)).toBe(false)
+  expect(publish.canUndo).toBe(false)
+})
+
+it('校对高亮在行内编辑时到期，退出后单撤不能留下空 class 和假手改标记', async () => {
+  const html = '<p>甲</p>'
+  const { body } = await open(html, [fix('甲', '乙')])
+  const p = body.querySelector('p')!
+  p.scrollIntoView = () => {}
+  act(() => publish.checkActions!.show('fixes', 0))
+  expect(p.classList.contains('ed-site-flash')).toBe(true)
+  act(() => publish.checkActions!.fix(0))
+  fireEvent.click(p)
+  await waitFor(() => expect(p.classList.contains('ed-site-flash')).toBe(false), { timeout: 3500 })
+  expect(p.getAttribute('contenteditable')).toBe('true')
+  fireEvent.focusOut(p)
+  act(() => publish.checkActions!.undo(0))
+  expect(body.innerHTML).toBe(html)
+  expect(publish.hasBodyEdited).toBe(false)
+})
+
+it('校对表格后整块删除，单撤失效项不能复活表格，按顺序撤销时同步还原计数', async () => {
+  const { body } = await open(table + '<p>保留</p>', [fix('31', '39')])
+  act(() => publish.checkActions!.fix(0))
+  const corrected = body.innerHTML
+  expect(body.querySelector('td')!.textContent).toBe('39')
+  const block = body.querySelector('table')!
+  block.getBoundingClientRect = () => new window.DOMRect(50, 100, 200, 80)
+  fireEvent.mouseMove(block.querySelector('td')!)
+  fireEvent.click(document.querySelector('[aria-label="删除此块"]')!)
+  expect(publish.blocksRemovedCount).toBe(1)
+  expect(body.innerHTML).toBe('<p>保留</p>')
+  act(() => publish.checkActions!.undo(0))
+  expect(body.innerHTML).toBe('<p>保留</p>')
+  expect(publish.proofreadAppliedCount).toBe(1)
+  fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })
+  expect(body.innerHTML).toBe(corrected)
+  expect(publish.blocksRemovedCount).toBe(0)
+  expect(publish.proofreadAppliedCount).toBe(1)
+  fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })
+  expect(body.innerHTML).toBe(table + '<p>保留</p>')
+  expect(publish.proofreadAppliedCount).toBe(0)
+  expect(publish.canUndo).toBe(false)
+})

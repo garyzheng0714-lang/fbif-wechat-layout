@@ -176,6 +176,12 @@ func (p *publishPipeline) queueRiskBackfill(jobID int64, expectedStage string) {
 	}
 }
 
+// 普通稿在途时仍可绑定已找到的稿件。只有转入人工核对后才能确认未建并清除意图。
+func canReconcileOrdinaryCreate(stage string, confirmNotCreated bool) bool {
+	return stage == publishStageReconciliationRequired ||
+		(stage == publishStageStagingCreating && !confirmNotCreated)
+}
+
 func (p *publishPipeline) markStagingReconciliation(jobID int64, reason string) {
 	_, _, err := p.store.UpdateIf(jobID, func(current publishJob) bool {
 		return (current.Stage == publishStageStagingCreating || current.Stage == publishStageStaging ||
@@ -207,7 +213,7 @@ func (p *publishPipeline) reconcileStaging(jobID, newsID int64, confirmNotCreate
 		if reprintOpsLine.owns(current) {
 			return current.Stage == publishStageReconciliationRequired && validPersistedPublishApproval(current) && current.FoodTalksNewsID == 0 && currentFoodTalksTarget() == foodTalksMain.name
 		}
-		return current.Stage == publishStageStagingCreating || current.Stage == publishStageReconciliationRequired
+		return canReconcileOrdinaryCreate(current.Stage, confirmNotCreated)
 	}, func(j *publishJob) {
 		j.Error = ""
 		j.FailedStage = ""

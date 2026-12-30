@@ -18,11 +18,13 @@ const DEGRADED_COPY_MESSAGE = '文章内容过大，仅恢复了预览。请重�
 let activeDocumentID = '';
 let activeDocumentCreatedAt = '';
 let pendingRestore = null;
+let restoreEpoch = 0;
 // 编辑器接进来的引擎和提示：capture() 取快照、restore(snap) 放回、rerender() 按当前规则重排；
 // onNotice({ mismatches } | null) 旧草稿规则或版本对不上时让人选「恢复原稿」还是「按当前规则重排」。
 let editor = { capture: null, restore: null, rerender: null, onNotice: () => {} };
 
 export function connectSessionRestore({ capture, restore, rerender, onNotice } = {}) {
+  restoreEpoch++;
   editor = {
     capture: typeof capture === 'function' ? capture : null,
     restore: typeof restore === 'function' ? restore : null,
@@ -304,10 +306,36 @@ function removeRestoreNotice() {
   editor.onNotice(null);
 }
 
+// 确认期间可能已换号、换渠道或重新保存。只接受初检通过的原始快照。
+function currentPendingEnvelope(serialized) {
+  try {
+    const context = currentDraftContext(currentChannel());
+    const envelope = parseJSON(serialized);
+    if (!context || !envelope || envelope.channel !== context.channel ||
+        envelope.account_id !== context.accountID) return null;
+    const store = storage();
+    if (!store) return null;
+    const { channel, accountID } = context;
+    const pointer = readIndex(store, indexKey(channel, accountID));
+    if (pointer?.document_id !== envelope.document_id) return null;
+    if (store.getItem(draftKey(channel, accountID, envelope.document_id)) !== serialized) return null;
+    const expiresAt = Date.parse(envelope.expires_at);
+    return Number.isFinite(expiresAt) && expiresAt > Date.now() ? envelope : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function restorePending(useCurrentRules = false) {
   const pending = pendingRestore;
   if (!pending) return false;
-  const restored = restoreEnvelope(pending.envelope);
+  const envelope = currentPendingEnvelope(pending.serialized);
+  if (!envelope) {
+    pendingRestore = null;
+    removeRestoreNotice();
+    return false;
+  }
+  const restored = restoreEnvelope(envelope);
   if (!restored) return false;
   pendingRestore = null;
   removeRestoreNotice();
@@ -324,9 +352,13 @@ async function waitForActiveRules() {
 }
 
 export async function restoreChannel(channel) {
+  // 等待规则时用户已能粘贴正文、清稿或切换账号。旧请求不能覆盖新稿或重新弹出旧提示。
+  const epoch = restoreEpoch;
+  const accountID = String(globalThis.window?._activeRulePack?.id || '').trim();
   await waitForActiveRules();
+  if (epoch !== restoreEpoch) return false;
   const context = currentDraftContext(channel);
-  if (!context || !editor.restore) return false;
+  if (!context || !editor.restore || (accountID && accountID !== context.accountID)) return false;
   const store = storage();
   if (!store) return false;
   try { store.removeItem(LEGACY_KEY_PREFIX + channel); } catch {}
@@ -335,8 +367,9 @@ export async function restoreChannel(channel) {
   try { pointer = readIndex(store, indexKey(channel, context.accountID)); } catch { return false; }
   if (!pointer) return false;
   const key = draftKey(channel, context.accountID, pointer.document_id);
-  let envelope;
-  try { envelope = parseJSON(store.getItem(key)); } catch { return false; }
+  let serialized;
+  try { serialized = store.getItem(key); } catch { return false; }
+  const envelope = parseJSON(serialized);
   if (!envelope || envelope.schema_version !== SCHEMA_VERSION ||
       envelope.channel !== channel || envelope.account_id !== context.accountID ||
       envelope.document_id !== pointer.document_id || !envelopeIntegrityOK(envelope)) {
@@ -351,7 +384,7 @@ export async function restoreChannel(channel) {
 
   const mismatches = compatibilityMismatches(envelope, context);
   if (mismatches.length) {
-    pendingRestore = { envelope, mismatches };
+    pendingRestore = { serialized, mismatches };
     globalThis.window._sessionRestoreLastRejection = {
       document_id: envelope.document_id,
       reasons: mismatches.slice(),
@@ -364,6 +397,7 @@ export async function restoreChannel(channel) {
 
 export function clearChannel(channel) {
   if (!channel) return;
+  restoreEpoch++;
   const accountID = String(globalThis.window?._activeRulePack?.id || '').trim();
   const store = storage();
   if (!store) return;
@@ -398,6 +432,7 @@ export function bindChannelSwitcher() {
     if (channel) captureChannel(channel);
   });
   win.addEventListener(EDITOR_EVENTS.inputStarted, () => {
+    restoreEpoch++;
     activeDocumentID = newDocumentID();
     activeDocumentCreatedAt = new Date().toISOString();
     pendingRestore = null;

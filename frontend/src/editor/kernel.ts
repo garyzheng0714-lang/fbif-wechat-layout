@@ -256,6 +256,8 @@ export interface TitleOverlay {
 
 export interface EditorKernel {
   // editor-session.js
+  locateTextFix(text: string, needle: string): { start: number; end: number } | null
+  fixHtmlLines(lines: string[], fixes: Pick<CheckFix, 'wrong' | 'correct' | 'evidence'>[]): { lines: string[]; applied: boolean[] }
   initApp(template: Template, host: EngineHost): EngineApi
   initialChromeState(): ChromeState
   // engine-config.js

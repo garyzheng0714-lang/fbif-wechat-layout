@@ -28,7 +28,8 @@ const { EDITOR_EVENTS } = await import('./events.js' + assetQuery);
 const { createCopySession } = await import('./copy-session.js' + assetQuery);
 const { loadThemeCSS, applyThemeVars } = await import('./css-inline.js' + assetQuery);
 const { normalizeWechatRichHtml } = await import('./wechat-normalize.js' + assetQuery);
-const { fixHtmlLines, fixPlainText } = await import('./text-fixes.js' + assetQuery);
+const { fixHtmlLines, fixPlainText, locate: locateTextFix } = await import('./text-fixes.js' + assetQuery);
+export { fixHtmlLines, locateTextFix };
 const {
   loadCards: loadMoreArticlesCards,
   saveCards: saveMoreArticlesCards,
