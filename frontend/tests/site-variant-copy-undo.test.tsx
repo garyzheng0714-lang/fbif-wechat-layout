@@ -782,8 +782,76 @@ for (const [original, html, allowed] of [
   })
 }
 
-for (const mode of ['句首插入同文再改原数', '插入改数后再次换版', '原数后追加']) {
-  it('换版单撤只改原数，' + mode, async () => {
+function typePearNote(body: Element, amount: string, append = false) {
+  const p = body.querySelector('p')!
+  fireEvent.click(p)
+  const node = p.firstChild as Text
+  const type = (at: number, count: number, data: string) => {
+    const selection = window.getSelection()!
+    selection.setBaseAndExtent(node, at, node, at + count)
+    const input = { bubbles: true, inputType: 'insertText', data }
+    fireEvent(p, new InputEvent('beforeinput', { ...input, cancelable: true }))
+    node.replaceData(at, count, data)
+    fireEvent(p, new InputEvent('input', input))
+  }
+  if (append) type(node.length, 0, '注，梨13')
+  else {
+    type(0, 0, amount + '注，')
+    type(node.length - 1, 1, '3')
+  }
+  fireEvent.focusOut(p)
+}
+
+for (const withdraw of [true, false]) {
+  it('换版重填同文后保护手写价，撤回到原段才允许校对，单撤=' + withdraw, async () => {
+    const saved = { ...issue }
+    try {
+      Object.assign(issue, { wrong: '10', correct: '12', evidence: '梨10' })
+      const body = await open('梨10', '尾段')
+      if (withdraw) await correct()
+      edit(body, 1, '后补')
+      await change()
+      const amount = withdraw ? '梨12' : '梨10'
+      typePearNote(body, amount)
+      // 覆写整段和按撤销恢复原文是不同操作。即使金额相同，手填价也不承接原校对。
+      edit(body, 0, amount)
+      await act(async () => {
+        if (withdraw) await publish.checkActions!.undo(0)
+        else await publish.checkActions!.fix(0)
+      })
+      expect(publish.checkState?.fixes[0]?.done).toBe(withdraw)
+      expect(texts(body)).toEqual([amount, '后补'])
+      expect(await copied()).toEqual([amount, '后补'])
+      for (const row of [[amount + '注，梨13', '后补'], [amount, '后补']]) {
+        undo()
+        expect(texts(body)).toEqual(row)
+        expect(await copied()).toEqual(row)
+      }
+      // 回放到真正的原段，校对与单撤才能继续，上一段的历史也要保留。
+      if (withdraw) await revoke()
+      else await correct()
+      const selected = withdraw ? '梨10' : '梨12'
+      expect(await copied()).toEqual([selected, '后补'])
+      undo()
+      expect(texts(body)).toEqual([selected, '尾段'])
+      expect(await copied()).toEqual([selected, '尾段'])
+    } finally {
+      Object.assign(issue, saved)
+    }
+  })
+}
+
+for (const [mode, replay] of [
+  ['句首插入同文再改原数'],
+  ['插入改数后再次换版'],
+  ['原数后追加'],
+  ['句首插入同文再改原数', '撤尾'],
+  ['插入改数后再次换版', '撤尾'],
+  ['句首插入同文再改原数', '撤尾后换版'],
+  ['句首插入同文再改原数', '撤尾后再输入'],
+  ['原数后追加', '撤尾'],
+] as const) {
+  it('换版单撤只改原数，' + mode + (replay ? '，' + replay : ''), async () => {
     const saved = { ...issue }
     try {
       Object.assign(issue, { wrong: '10', correct: '12', evidence: '梨10' })
@@ -792,25 +860,19 @@ for (const mode of ['句首插入同文再改原数', '插入改数后再次换�
       edit(body, 1, '后补')
       await change()
       expect(variant(body)).toBe('ft-series')
-      const p = body.querySelector('p')!
-      fireEvent.click(p)
-      const node = p.firstChild as Text
-      const type = (at: number, count: number, data: string) => {
-        const selection = window.getSelection()!
-        selection.setBaseAndExtent(node, at, node, at + count)
-        const input = { bubbles: true, inputType: 'insertText', data }
-        fireEvent(p, new InputEvent('beforeinput', { ...input, cancelable: true }))
-        node.replaceData(at, count, data)
-        fireEvent(p, new InputEvent('input', input))
-      }
       const append = mode === '原数后追加'
-      if (append) type(node.length, 0, '注，梨13')
-      else {
-        type(0, 0, '梨12注，')
-        type(node.length - 1, 1, '3')
-      }
-      fireEvent.focusOut(p)
+      typePearNote(body, '梨12', append)
       if (mode === '插入改数后再次换版') await change('ft-default')
+      if (replay) {
+        edit(body, 1, '二改')
+        undo()
+        if (replay === '撤尾后换版') await change('ft-default')
+        if (replay === '撤尾后再输入') {
+          edit(body, 0, '梨12注，梨13续')
+          undo()
+        }
+        await waitFor(() => expect(publish.checkState?.fixes[0]?.done).toBe(true))
+      }
       expect(texts(body)).toEqual(['梨12注，梨13', '后补'])
       await act(async () => { publish.checkActions!.undo(0) })
       const expected = [append ? '梨10注，梨13' : '梨12注，梨13', '后补']
@@ -818,7 +880,7 @@ for (const mode of ['句首插入同文再改原数', '插入改数后再次换�
       expect(texts(body)).toEqual(expected)
       expect(publish.checkState?.fixes[0]?.done).toBe(!append)
       expect(ctl.articleSession()!.input.textFixes).toEqual(append ? [] : [issue])
-      if (mode === '句首插入同文再改原数') {
+      if (!replay && mode === '句首插入同文再改原数') {
         window.dispatchEvent(new Event('beforeunload'))
         cleanup()
         expect(texts(await mount())).toEqual(expected)
