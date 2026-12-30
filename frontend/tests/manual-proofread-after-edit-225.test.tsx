@@ -1388,3 +1388,66 @@ for (const reverse of [false, true]) {
     expect(body.textContent).toBe('每盒梨10元')
   })
 }
+
+function expectProofPrice(body: Element, text: string, done: boolean) {
+  const preview = document.createElement('div')
+  preview.innerHTML = engine.captureSnapshot().closure_state.article_copy
+  expect([body.textContent, preview.textContent]).toEqual([text, text])
+  expect(ctl.store.get().ftCheck!.fixes.every(fix => fix.done === done)).toBe(true)
+}
+
+for (const reverse of [false, true]) {
+  for (const [label, addition, hand, allowed] of [
+    ['补在数字前', '1', true, false],
+    ['补全角数字', '２', true, false],
+    ['补小数点', '1.', true, false],
+    ['补单位和文字', '每斤', true, true],
+    ['未手动重输', '1', false, true],
+  ] as const) {
+    it('跨标签金额不与手填价拼接，' + label + '，逆序=' + reverse, async () => {
+      const add = { wrong: '原价', correct: '原价' + addition, evidence: '原价为10元' }
+      const drop = { wrong: '为10元', correct: '10元', evidence: '原价为10元' }
+      const body = await open('原价<strong>为10元</strong>', reverse ? [add, drop] : [drop, add])
+      if (hand) {
+        const p = body.firstElementChild!
+        editPrice(p, '选删重输', true)
+        fireEvent.focusOut(p)
+      }
+      await click('全部改正')
+      expectProofPrice(body, allowed ? '原价' + addition + '10元' : '原价为10元', allowed)
+    })
+  }
+}
+
+for (const [before, after] of [['原价2', '原价'], ['原价1.', '原价'], ['元2', '元'], ['2元', '元']]) {
+  it('跨标签金额相邻节点单撤不拼接，' + before, async () => {
+    const suffix = before.endsWith('元') || before.startsWith('元')
+    const html = suffix ? '<strong>梨10</strong>' + before : before + '<strong>10元</strong>'
+    const evidence = suffix ? '梨10' + before : before + '10元'
+    const body = await open(html, [{ wrong: before, correct: after, evidence }])
+    await click('改正')
+    const p = body.firstElementChild!
+    editPrice(p, '选删重输', true)
+    fireEvent.focusOut(p)
+    await click('撤销')
+    expectProofPrice(body, suffix ? (before === '元2' ? '梨10元2' : '梨10元') : '原价10元', before !== '元2')
+  })
+}
+
+it('跨标签金额先重输再改尾，撤尾前后不能单撤把原价拼回手填价', async () => {
+  const body = await open(['原价2<strong>10元</strong>', '尾段'], [
+    { wrong: '原价2', correct: '原价', evidence: '原价210元' },
+  ])
+  await click('改正')
+  const p = body.firstElementChild!
+  editPrice(p, '选删重输', true)
+  fireEvent.focusOut(p)
+  edit(body.lastElementChild!, '改尾')
+  await click('撤销')
+  expect(body.firstElementChild!.textContent).toBe('原价10元')
+  undoEdit()
+  expect(body.lastElementChild!.textContent).toBe('尾段')
+  await click('撤销')
+  expect(body.firstElementChild!.textContent).toBe('原价10元')
+  expect(ctl.store.get().ftCheck!.fixes[0].done).toBe(true)
+})
