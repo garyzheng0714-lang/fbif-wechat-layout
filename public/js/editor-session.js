@@ -472,36 +472,49 @@ export function initApp(initialTemplate, host) {
     return out;
   }
 
-  function lostManualProofRows(edited) {
-    // 换版会重新绑定预览。原处失效后，不能让后一次绑定把手写同文当作原文。
-    const proof = siteProofs.get(_articleSession);
-    const lost = new Set(proof?.lost ?? edited.lostProofRows);
-    if (proof) {
-      const rows = Array.from(contentArea.children);
-      proof.anchors.forEach((anchor, j) => {
-        if (!anchor) return;
-        const node = proofNode(anchor);
-        if (node && proofTextStart(anchor, node, proof.text[j]) >= 0) return;
-        const i = rows.findIndex(row => row.contains(anchor.parent));
-        if (i >= 0) lost.add(i);
-      });
-    }
+  // 编辑中跟随实际段落。整页撤销会重建节点，只按那一步的顺序重新绑定。
+  function bindProofRows(saved = [], lost = new Set()) {
+    return new Map(Array.from(contentArea.children, (row, i) =>
+      [row, saved[i] ?? (lost.has(i) ? { lost: true } : { text: row.textContent })]));
+  }
+
+  function proofRow(node) {
+    while (node && node.parentNode !== contentArea) node = node.parentNode;
+    return node;
+  }
+
+  function manualProofRows(proof) {
+    const rows = new Map(Array.from(contentArea.children, row =>
+      [row, proof.rows.get(row) ?? { text: row.textContent }]));
+    proof.anchors.forEach((anchor, j) => {
+      if (!anchor) return;
+      const node = proofNode(anchor);
+      if (node && proofTextStart(anchor, node, proof.text[j]) >= 0) return;
+      const row = proofRow(anchor.parent);
+      if (rows.has(row)) rows.set(row, { ...rows.get(row), lost: true });
+    });
+    return rows;
+  }
+
+  function lostManualProofRows(rows, lines) {
+    const lost = new Set();
+    Array.from(rows.values()).forEach(({ lost: invalid, text }, i) => {
+      if (!invalid) return;
+      // 已保存的失效行继续保护。新改写的行若不再含原文，由新一轮校对判断。
+      if (lines && text != null && (!lines[i] || !locateTextFix(articleText([lines[i]]), text))) return;
+      lost.add(i);
+    });
     return lost;
   }
 
   async function renderArticleInput(input, edited) {
     const result = await renderArticleInputWith(template, renderContext(), input);
     if (!edited) return withTextFixes(result, input);
-    const lost = lostManualProofRows(edited);
-    if (!edited.sourceLines && !input.textFixes?.length) {
-      // 保留之前已失效的行。新改写的行若不再含原文，由新一轮校对判断。
-      const rows = [...lost].filter(i => {
-        if (edited.lostProofRows?.includes(i)) return true;
-        if (!edited.lines?.[i] || !result.lines[i]) return false;
-        return locateTextFix(articleText([result.lines[i]]), articleText([edited.lines[i]]));
-      });
-      return rows.length ? { ...result, lostProofRows: rows } : result;
-    }
+    const fresh = !edited.sourceLines && !input.textFixes?.length;
+    const proof = siteProofs.get(_articleSession);
+    const lost = proof ? lostManualProofRows(manualProofRows(proof), fresh ? result.lines : null)
+      : new Set(edited.lostProofRows);
+    if (fresh) return lost.size ? { ...result, lostProofRows: [...lost] } : result;
     const sourceLines = edited.sourceLines || edited.lines;
     if (!Array.isArray(sourceLines)) return null;
     const sourceTitle = edited.sourceTitle ?? edited.title ?? input.title ?? '';
@@ -543,7 +556,7 @@ export function initApp(initialTemplate, host) {
 
   // 全撤手改只恢复原输入，版式和本篇设置沿用当前选择。手改后才出现的校对
   // 可能失去原文字，不能让匹配器退回正文里另一处同词。
-  function restoreManualOriginal(session, finish, step) {
+  function restoreManualOriginal(session, finish, afterDelete, step) {
     // 分步只取历史正文，沿用本篇设置，原输入留到最后一步。
     const originalInput = step
       ? { kind: 'blocks', payload: { ...session.input.payload, blocks: step.blocks } }
@@ -570,14 +583,17 @@ export function initApp(initialTemplate, host) {
             // 未命中正文才可能属于标题。命中但原样未变的修正不能再挂回去。
             return body.applied[0] ? body.lines.findIndex((line, i) => line !== lines[i]) : null;
           };
-          const i = hit(source);
-          if (i === -1 || i !== hit(raw.lines)) return false;
+          const from = hit(source), i = hit(raw.lines);
+          const expected = afterDelete && i !== null ? afterDelete[i] : i;
+          if (from === -1 || i === -1 || from !== expected) return false;
+          const before = from === null ? previous.sourceTitle : articleText([source[from]]);
+          const after = i === null ? (raw.title || input.title || '') : articleText([raw.lines[i]]);
+          // 撤销删段时，只有同一段落的原文才可沿用后来的修正，仍需通过下方唯一性检查。
+          if (from !== i && (before !== after || step?.lost.has(i))) return false;
           if (step?.lost.has(i)) {
             step.kept.push(fix);
             return false;
           }
-          const before = i === null ? previous.sourceTitle : articleText([source[i]]);
-          const after = i === null ? (raw.title || input.title || '') : articleText([raw.lines[i]]);
           if (i === null && before !== after) return false;
           // 改法可能包含原词（如一百 → 一百元），只检查这次命中处，不能用别处的正字否决它。
           const spot = locateTextFix(after, fix.wrong, fix.evidence);
@@ -593,7 +609,7 @@ export function initApp(initialTemplate, host) {
               from += match.start + 1;
             }
           }
-          if (i === null || (before === after && source.length === raw.lines.length)) return true;
+          if (i === null || (from === i && before === after && source.length === raw.lines.length)) return true;
           // 增删整段可能让同文段占用原下标。改过本段时仍要求完整原句证据。
           const clue = before === after ? before : fix.evidence;
           if (!clue || !before.includes(clue) || !after.includes(clue)) return false;
@@ -667,13 +683,18 @@ export function initApp(initialTemplate, host) {
     // 再用本篇最新的校对选择重排，不能先在旧版上按新版的段号写字。
     const { sourceLines, appliedTextFixes = [], lostProofRows } = proofResult(_articleSession);
     // 入栈时正文已经改过，快照对应的是上一次提交的位置。
-    const lost = siteProofs.get(_articleSession)?.lost ?? new Set(lostProofRows);
+    const proof = siteProofs.get(_articleSession);
+    const lost = proof ? lostManualProofRows(proof.rows) : new Set(lostProofRows);
+    // 删段时记录幸存节点的新位置，撤销闭包只保留数字。
+    const live = proof && proof.rows.size > contentArea.childElementCount
+      ? new Map(Array.from(contentArea.children, (row, i) => [row, i])) : null;
+    const afterDelete = live && Array.from(proof.rows.keys(), row => live.get(row));
     return (html, finish, readBlocks) => {
       if (_articleSession?.articleId !== id || !_articleSession.result) return null;
       // 未换版时，原始节点与历史位置仍一一对应，由 syncSiteProofHistory 统一恢复。
       if (_articleSession.originalInput?.articleId !== id) return html;
       if (!finish) return null;
-      if (!readBlocks) return restoreManualOriginal(_articleSession, finish);
+      if (!readBlocks) return restoreManualOriginal(_articleSession, finish, afterDelete);
       const body = proofFragment(html);
       const current = _articleSession.result.appliedTextFixes || [];
       const kept = current.filter(fix => appliedTextFixes.some(saved => sameFix(saved, fix)));
@@ -697,7 +718,7 @@ export function initApp(initialTemplate, host) {
         }
       }
       const blocks = readBlocks(body, _articleSession.bodyOnly);
-      return blocks.length ? restoreManualOriginal(_articleSession, finish, { blocks, kept, lost }) : null;
+      return blocks.length ? restoreManualOriginal(_articleSession, finish, afterDelete, { blocks, kept, lost }) : null;
     };
   }
 
@@ -1350,6 +1371,20 @@ export function initApp(initialTemplate, host) {
     proofDeletes.set(block, saved);
   }
 
+  function recheckInlineText(event) {
+    const proof = siteProofs.get(_articleSession);
+    if (!proof) return;
+    flushProofChanges(event);
+    const positions = proofPositions(proof);
+    // 同文手改不入栈。下一次真实编辑只能保存复核后的位置。首个操作就是重输时，
+    // 即使正文没有改动标记，也不能按干净原稿整页重排，抹掉已失效的位置。
+    if (!proof.history.length && proof.positions.some((part, i) => part && !positions[i])) {
+      proof.retyped = true;
+    }
+    proof.positions = positions;
+    proof.rows = manualProofRows(proof);
+  }
+
   function observeSiteProof() {
     const Observer = contentArea.ownerDocument.defaultView?.MutationObserver;
     if (!Observer || proofObserver) return;
@@ -1359,6 +1394,7 @@ export function initApp(initialTemplate, host) {
     contentArea.addEventListener('paste', beforeProofInput, true);
     contentArea.addEventListener('input', flushProofChanges, true);
     contentArea.addEventListener('focusout', flushProofChanges, true);
+    contentArea.addEventListener('fbif:recheck-inline-text', recheckInlineText);
   }
 
   // 校对提交和历史回放已核对过整组差异。从这次写入后重新跟踪该节点的手改。
@@ -1508,9 +1544,11 @@ export function initApp(initialTemplate, host) {
   function bindSiteProof(session) {
     observeSiteProof();
     const nodes = textNodes(contentArea);
-    const proof = { anchors: nodes.map(node => proofAnchor(node)), text: nodes.map(node => node.data), history: [] };
+    const rows = bindProofRows([], new Set(session.result?.lostProofRows));
+    // 重开时手填同文不能重新取得原文锚点。
+    const anchors = nodes.map(node => rows.get(proofRow(node))?.lost ? null : proofAnchor(node));
+    const proof = { rows, anchors, text: nodes.map(node => node.data), history: [] };
     proof.positions = proofPositions(proof, nodes);
-    proof.lost = new Set(session.result?.lostProofRows);
     siteProofs.set(session, proof);
   }
 
@@ -1577,10 +1615,10 @@ export function initApp(initialTemplate, host) {
     if (!proof) return true;
     if (action === 'edit') {
       flushProofChanges();
-      proof.history.push({ positions: proof.positions, lost: proof.lost });
+      proof.history.push({ positions: proof.positions, rows: [...proof.rows.values()] });
       if (proof.history.length > 30) proof.history.shift();
       proof.positions = proofPositions(proof);
-      proof.lost = lostManualProofRows(_articleSession.result);
+      proof.rows = manualProofRows(proof);
       return true;
     }
     if (_articleSession.originalInput?.articleId === _articleSession.articleId) {
@@ -1611,8 +1649,7 @@ export function initApp(initialTemplate, host) {
     proof.history.pop();
     proof.anchors = restored.map((node, i) => node && proofAnchor(node, proof.text[i].length));
     proof.positions = proofPositions(proof, nodes);
-    // 已失效的位置没有锚点，不能从刚恢复的节点反推。
-    proof.lost = entry.lost;
+    proof.rows = bindProofRows(entry.rows);
     return true;
   }
 
@@ -1629,7 +1666,8 @@ export function initApp(initialTemplate, host) {
         if (!clean.isEqualNode(previewBody())) return false;
       }
       // 到版本门提交时才换列表，等待重排期间的打字也不能被覆盖。
-      const proofread = { input: { ..._articleSession.input, textFixes }, edited: options.bodyEdited, html: contentArea.innerHTML };
+      const edited = options.bodyEdited || !!siteProofs.get(_articleSession)?.retyped;
+      const proofread = { input: { ..._articleSession.input, textFixes }, edited, html: contentArea.innerHTML };
       return (await _engineRerender({ proofread })) === true;
     }
     _articleSession.input = { ...(_articleSession.input || {}), textFixes };
@@ -3561,8 +3599,12 @@ export function initApp(initialTemplate, host) {
     const hasPreview = state.view !== 'empty';
     const session = clonePlain(_articleSession);
     // 卸载时活锚点可能已脱离预览，取最近一次提交的记录。
-    const lost = siteProofs.get(_articleSession)?.lost;
-    if (session?.result && lost?.size) session.result.lostProofRows = [...lost];
+    const proof = siteProofs.get(_articleSession);
+    if (session?.result && proof) {
+      const lost = lostManualProofRows(proof.rows);
+      if (lost.size) session.result.lostProofRows = [...lost];
+      else delete session.result.lostProofRows;
+    }
     return {
       schema_version: 1,
       timestamp: Date.now(),
@@ -3691,6 +3733,9 @@ export function initApp(initialTemplate, host) {
       if (dom.content_area_style) contentArea.setAttribute('style', dom.content_area_style);
       else contentArea.removeAttribute('style');
     }
+    if (_articleSession?.result && copiesToFoodTalksCms() && contentArea?.ownerDocument?.createTreeWalker) {
+      bindSiteProof(_articleSession);
+    }
     bindPreviewActions({ visible: !!dom.preview_visible, bodyOnly: _articleBodyOnly });
     resetImportEntry();
     resetRetryUploadUI();
@@ -3804,6 +3849,7 @@ export function initApp(initialTemplate, host) {
         contentArea.removeEventListener('paste', beforeProofInput, true);
         contentArea.removeEventListener('input', flushProofChanges, true);
         contentArea.removeEventListener('focusout', flushProofChanges, true);
+        contentArea.removeEventListener('fbif:recheck-inline-text', recheckInlineText);
       }
       window.removeEventListener(EDITOR_EVENTS.rulesReady, onRulesReady);
       invalidatePendingArticleWork();

@@ -5,7 +5,7 @@ import { BASE } from '../lib/kernel'
 import type { Json } from '../lib/kernel-bridge'
 import { bindSiteBodyOnly, extractBlocksFromSiteContent } from './channel-handoff'
 import { showFoodTalksCopiedToast } from './CopyActions'
-import { flushInlineEdit } from './SiteBodyEditor'
+import { flushInlineEdit, RECHECK_INLINE_TEXT_EVENT } from './SiteBodyEditor'
 import type { CheckCardActions } from './CheckCard'
 import type { EditorController, EditorState, ExternalArticleSnapshot } from './controller'
 import type { CheckFix, CheckIssue, CheckState } from './kernel'
@@ -871,6 +871,11 @@ interface ReprintCheckpoint {
   indices: number[]
   lost: number[]
   groups: { parent: number; sizes: number[]; edits: [number, number][] }[]
+}
+
+// 同文输入可能发生在第一条整页历史之前。此时即使快照等于原稿，失效点也不能重新绑定。
+function hasLostReprintOrigin(checkpoint?: ReprintCheckpoint) {
+  return checkpoint && (checkpoint.lost.length > 0 || checkpoint.indices.includes(-1))
 }
 
 function reprintParents(root: Node) {
@@ -2128,6 +2133,19 @@ export function useSitePublish({
     const changes = Observer && new Observer(replayText)
     changes?.observe(root, { childList: true, subtree: true })
     const flush = () => { if (changes) replayText(changes.takeRecords()) }
+    const recheck = (event: Event) => {
+      afterInput(event)
+      flush()
+      const source = reprintOriginsRef.current
+      if (!source?.points.size) return
+      const prev = historyRef.current
+      const done = bindReprintBlocks(root, source, prev.reprintFixesDone)
+      const checkpoint = captureReprintRuns(root, source, done, false)
+      // 只刷新下一次入栈要用的原位信息。保留已有撤销栈、完成表和手改标记。
+      if (!prev.intact && !hasLostReprintOrigin(checkpoint)) return
+      commitHistory({ ...prev, intact: { html: root.innerHTML, checkpoint } })
+    }
+    root.addEventListener(RECHECK_INLINE_TEXT_EVENT, recheck)
     root.addEventListener('beforeinput', beforeInput, true)
     root.addEventListener('paste', beforeInput, true)
     root.addEventListener('input', afterInput, true)
@@ -2167,6 +2185,7 @@ export function useSitePublish({
     doc.addEventListener('click', clear)
     return () => {
       changes?.disconnect()
+      root.removeEventListener(RECHECK_INLINE_TEXT_EVENT, recheck)
       root.removeEventListener('beforeinput', beforeInput, true)
       root.removeEventListener('paste', beforeInput, true)
       root.removeEventListener('input', afterInput, true)
@@ -2176,7 +2195,7 @@ export function useSitePublish({
       doc.removeEventListener('click', clear)
       clear()
     }
-  }, [enabled, publishJobId, reprint, contentRef])
+  }, [enabled, publishJobId, reprint, contentRef, commitHistory])
 
   // 6. 轻编辑撤销栈
   const pushUndo = useCallback((html: string, kind: UndoSnapshot['kind'], nextFixes?: AppliedFixes) => {
@@ -2201,7 +2220,8 @@ export function useSitePublish({
     }
     const current = nextFixes ?? prev.reprintFixesDone
     const applied = publishJobId !== null && root && source ? bindReprintBlocks(root, source, current) : current
-    const intact = publishJobId !== null && root && source && (kind !== 'proofread' || step.inlineBefore)
+    const intact = publishJobId !== null && root && source &&
+      (kind !== 'proofread' || step.inlineBefore || hasLostReprintOrigin(step.intactBefore))
       ? captureReprintRuns(root, source, applied, kind === 'delete') : null
     const stack = [...prev.undoStack, step]
     if (stack.length > 30) {
@@ -2256,7 +2276,8 @@ export function useSitePublish({
     const saved = last.fixesBefore ?? prev.reprintFixesDone
     const sameJob = publishJobId !== null && reprint?.can_edit &&
       reprint.job_id === floor.job && reprint.review_version === floor.version
-    const replay = sameJob && reprint && !stillEdited && Object.keys(saved).length
+    const lost = hasLostReprintOrigin(last.intactBefore)
+    const replay = sameJob && reprint && !stillEdited && !lost && Object.keys(saved).length
       ? replayReprintSnapshot(reprint, reprintSourceHtmlRef.current, last.html, saved) : null
     const finishUndo = (nextFixes: AppliedFixes, intact?: ReprintCheckpoint) => {
       hasInlineDomEditRef.current = stillEdited
@@ -2322,7 +2343,7 @@ export function useSitePublish({
     const source = reprintOriginsRef.current
     if (intact && source) reprintOriginsRef.current = rebindIntactReprintRuns(root, source, intact, nextFixes)
     if ((intact || replay) && reprintOriginsRef.current) bindReprintBlocks(root, reprintOriginsRef.current, nextFixes)
-    if (!stillEdited && !Object.keys(nextFixes).length && sameReprintHtml(root.innerHTML, reprintOriginsRef.current?.html)) {
+    if (!stillEdited && !lost && !Object.keys(nextFixes).length && sameReprintHtml(root.innerHTML, reprintOriginsRef.current?.html)) {
       reprintOriginsRef.current = bindReprintSource(root)
     }
     if (!stillEdited && reprint && (replay || !Object.keys(nextFixes).length)) {

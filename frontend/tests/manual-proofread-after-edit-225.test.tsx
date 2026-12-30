@@ -1,4 +1,4 @@
-import { editPrice, extraPrice, priceEdits } from './price-input-225'
+import { editPrice, extraPrice, priceEdits, priceVisits, revisitPrice } from './price-input-225'
 import { useRef } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -1122,6 +1122,42 @@ for (const action of ['改正', '全部改正', '撤销']) {
       expect(body.querySelector('strong')!.textContent).toBe(corrected)
       expect(ctl.store.get().site?.bodyEdited).toBe(false)
       expect(engine.captureSnapshot().closure_state.article_copy.includes(corrected)).toBe(true)
+    })
+  }
+}
+
+// 同文输入不能被下一步整页撤销重新绑定。
+for (const action of ['改正', '全部改正', '撤销']) {
+  for (const visit of priceVisits) {
+    it('手动原价' + visit + '，撤回下一步再' + action, async () => {
+      const body = await open([salePrice, '甲稿错字'], [saleFix, typo])
+      const done = action === '撤销'
+      if (done) await click('改正')
+      const before = body.innerHTML
+      const { valid, first, suffix } = revisitPrice(body, visit, () => {
+        changeLevel(body.firstElementChild!, '小标题')
+        fireEvent.focusOut(body.firstElementChild!)
+      })
+      expect(body.innerHTML).toBe(before.replace('元</strong>', '元' + suffix + '</strong>'))
+      const original = done ? '梨12元' : '梨10元'
+      const corrected = done ? '梨10元' : '梨12元'
+      const expected = (valid ? corrected : original) + suffix
+      await click(action)
+      expect(body.querySelector('strong')!.textContent).toBe(expected)
+      expect(ctl.store.get().ftCheck!.fixes.map(f => f.done)).toEqual([valid ? !done : done, valid && action === '全部改正'])
+      if (!valid) {
+        expect(body.children[1].textContent).toBe('甲稿错字')
+        expect(toast).toHaveBeenCalledWith(expect.stringContaining('保留'), 'warning')
+      }
+      if (!first) undoEdit()
+      expect(body.querySelector('strong')!.textContent).toBe(valid ? corrected : original)
+      expect(ctl.store.get().site?.bodyEdited).toBe(false)
+      expect(fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })).toBe(true)
+      if (!valid && !first) {
+        expect(body.innerHTML).toBe(before)
+        await click(action)
+      }
+      expect(engine.captureSnapshot().closure_state.article_copy.includes(first ? original : corrected)).toBe(true)
     })
   }
 }

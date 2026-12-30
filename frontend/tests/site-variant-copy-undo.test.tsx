@@ -6,6 +6,7 @@ import type { EditorController } from '../src/editor/controller'
 import type { EditorKernel, EngineApi, EngineHost, Template } from '../src/editor/kernel'
 import type { SitePublishController } from '../src/editor/site-publish'
 import { kernelFromPublic } from './admin-harness'
+import { editPrice, extraPrice } from './price-input-225'
 
 let ctl: EditorController
 let publish: SitePublishController
@@ -878,6 +879,84 @@ function typePearNote(body: Element, amount: string, append = false) {
   fireEvent.focusOut(p)
 }
 
+for (const append of [false, true]) {
+  it('全撤重开后继续手改，单撤只改原价，正常追加=' + append, async () => {
+    const saved = { ...issue }
+    try {
+      Object.assign(issue, { wrong: '10', correct: '12', evidence: '梨10' })
+      let body = await open('梨10', '尾段')
+      await correct()
+      edit(body, 1, '改尾')
+      await change()
+      undo()
+      window.dispatchEvent(new Event('beforeunload'))
+      cleanup()
+      body = await mount()
+      await waitFor(() => expect(publish.checkState?.fixes[0]?.done).toBe(true))
+      typePearNote(body, '梨12', append)
+      await act(async () => { await publish.checkActions!.undo(0) })
+      const expected = [append ? '梨10注，梨13' : '梨12注，梨13', '尾段']
+      expect([texts(body), await copied()]).toEqual([expected, expected])
+      expect(publish.checkState?.fixes[0]?.done).toBe(!append)
+      undo()
+      if (!append) await revoke()
+      expect(await copied()).toEqual(['梨10', '尾段'])
+    } finally {
+      Object.assign(issue, saved)
+    }
+  })
+}
+
+for (const deleted of [0, 1, 2]) {
+  it('删除段落后换版，失效标记只跟随手填价，删除位置=' + deleted, async () => {
+    const saved = { ...issue }
+    try {
+      Object.assign(issue, { wrong: '10', correct: '12', evidence: '梨10' })
+      const body = await open('前段', '梨10', '乙款一百。')
+      await waitFor(() => expect(publish.checkState?.fixes[0]?.fixable).toBe(true))
+      edit(body, 1, '梨13')
+      edit(body, 1, '梨10')
+      if (deleted === 1) await change()
+      edit(body, deleted, '')
+      await change(deleted === 1 ? 'ft-default' : 'ft-series')
+      const target = deleted === 1 ? '乙款一百。' : '梨10'
+      await waitFor(() => expect(publish.checkState?.fixes[0]?.evidence).toBe(target))
+      await act(async () => { await publish.checkActions!.fix(0) })
+      const restored = ['前段', '梨10', deleted === 1 ? '乙款一百元。' : '乙款一百。']
+      const expected = restored.filter((_, i) => i !== deleted)
+      expect([texts(body), await copied()]).toEqual([expected, expected])
+      expect(publish.checkState?.fixes[0]?.done).toBe(deleted === 1)
+      undo()
+      expect(texts(body)).toEqual(restored)
+      await waitFor(() => expect(publish.checkState?.fixes[0]?.evidence).toBe('梨10'))
+      await act(async () => { await publish.checkActions!.fix(0) })
+      expect(await copied()).toEqual(restored)
+      undo()
+      expect(texts(body)).toEqual(['前段', '梨13', restored[2]])
+      undo()
+      await correct()
+      expect(await copied()).toEqual(['前段', '梨12', restored[2]])
+    } finally {
+      Object.assign(issue, saved)
+    }
+  })
+}
+
+it('重开后保留手填段的失效记录，切到同文新稿即清空', async () => {
+  let body = await open('甲款错字', '尾段')
+  edit(body, 0, '另填')
+  edit(body, 0, '甲款错字')
+  window.dispatchEvent(new Event('beforeunload'))
+  cleanup()
+  body = await mount()
+  await waitFor(() => expect(publish.checkState?.fixes[0]?.fixable).toBe(true))
+  await act(async () => { await publish.checkActions!.fix(0) })
+  expect(await copied()).toEqual(['甲款错字', '尾段'])
+  await load(['甲款错字', '尾段'])
+  await correct()
+  expect(texts(body)).toEqual(['甲款正字', '尾段'])
+})
+
 for (const withdraw of [true, false]) {
   it('换版重填同文后保护手写价，撤回到原段才允许校对，单撤=' + withdraw, async () => {
     const saved = { ...issue }
@@ -974,22 +1053,32 @@ for (const [mode, replay] of [
   })
 }
 
-for (const action of ['改正', '全部改正', '撤销']) {
-  it('换版后选删加粗金额再逐字填回，' + action + '只在撤回到原稿后生效', async () => {
+for (const [action, split] of [
+  ['改正'], ['全部改正'], ['撤销'],
+  ['撤销', '首次换版'], ['撤销', '重开换版'],
+] as const) {
+  const title = split
+    ? '续写失焦后重填同价，撤尾后' + split + '不能单撤手填价'
+    : '换版后选删加粗金额再逐字填回，' + action + '只在撤回到原稿后生效'
+  it(title, async () => {
     const saved = { ...issue }
     try {
       Object.assign(issue, { wrong: '10', correct: '12', evidence: '梨10元' })
-      const body = await open('前稿')
+      let body = await open('前稿')
       const other = action === '全部改正' ? '乙款一百。' : '旁段'
       const blocks = ['梨10元', other, '尾段'].map((text, i) => ({ k: 'txt', runs: [{ type: 'txt', text, bold: i === 0 }] }))
       await act(async () => { expect(await engine.handleBlocks({ blocks }, { bodyOnly: true })).toBe(true) })
       const done = action === '撤销'
       if (done) await correct()
-      edit(body, 2, '后补')
-      await change()
-      expect(variant(body)).toBe('ft-series')
+      if (split) editPrice(body.querySelector('p')!, '只追加')
+      else {
+        edit(body, 2, '后补')
+        await change()
+        expect(variant(body)).toBe('ft-series')
+      }
 
       const p = body.querySelector('p')!
+      const before = p.innerHTML
       fireEvent.click(p)
       expect(p.getAttribute('contenteditable')).toBe('true')
       const node = p.querySelector('strong')!.firstChild as Text
@@ -1009,11 +1098,12 @@ for (const action of ['改正', '全部改正', '撤销']) {
       const digits = done ? '12' : '10'
       selection.setBaseAndExtent(node, 1, node, 3)
       press('Backspace')
-      expect(node.data).toBe('梨元')
+      expect(node.data).toBe(split ? '梨元' + extraPrice : '梨元')
       for (const key of digits) press(key)
-      selection.collapse(node, node.length)
-      const suffix = '是旧价，现价梨13元'
-      for (const key of suffix) press(key)
+      if (!split) {
+        selection.collapse(node, node.length)
+        for (const key of extraPrice) press(key)
+      }
       fireEvent.focusOut(p)
 
       const apply = async () => {
@@ -1025,7 +1115,35 @@ for (const action of ['改正', '全部改正', '撤销']) {
         })
       }
       const price = '梨' + digits + '元'
-      const hand = [price + suffix, other, '后补']
+      if (split) {
+        expect(p.innerHTML).toBe(before)
+        const expected = [price + extraPrice, other, '尾段']
+        edit(body, 2, '改尾')
+        undo()
+        const reopen = split === '重开换版'
+        if (reopen) {
+          window.dispatchEvent(new Event('beforeunload'))
+          cleanup()
+          body = await mount()
+        }
+        await change()
+        expect(variant(body)).toBe('ft-series')
+        expect(texts(body)).toEqual(expected)
+        expect(ctl.articleSession()!.input.textFixes).toEqual([issue])
+        // 重开后校对面板不再返回旧建议，直接请求引擎单撤。
+        if (reopen) await act(async () => { await engine.setTextFixes([], { bodyEdited: true }) })
+        else await apply()
+        expect([texts(body), await copied()]).toEqual([expected, expected])
+        expect(ctl.articleSession()!.input.textFixes).toEqual([issue])
+        if (reopen) return
+        undo() // 同文重填不占一条历史，本次应撤掉续写。
+        expect(texts(body)).toEqual([price, other, '尾段'])
+        expect(publish.canUndo).toBe(false)
+        await revoke()
+        expect(await copied()).toEqual(['梨10元', other, '尾段'])
+        return
+      }
+      const hand = [price + extraPrice, other, '后补']
       for (const replay of [false, true]) {
         if (replay) {
           edit(body, 2, '二改')
