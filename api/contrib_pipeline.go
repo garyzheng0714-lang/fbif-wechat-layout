@@ -304,27 +304,34 @@ func contribSummary(j contribJob) string {
 	return plaintext.TruncateRunes(strings.Join(strings.Fields(j.Content.summaryText()), " "), 100)
 }
 
-// buildNews 写进 FoodTalks 的一整份；urls 是每张图、每段视频这次用的地址（草稿用审稿地址，公开用图床地址）。
-func (p *contribPipeline) buildNews(j contribJob, status int, urls contribMediaURLs) (foodtalks.News, error) {
+// newsBody 写入和核对历史稿共用同一套标题、媒体和目录处理。
+func (j contribJob) newsBody(urls contribMediaURLs) (foodtalks.News, error) {
 	html, err := withContribMediaURLs(j.HTML, urls)
-	if err != nil {
-		return foodtalks.News{}, err
-	}
-	content, toc := publishSiteTocForContent(html, false)
-	primary, categories, err := contribCategoryIDsFor(j.Content.Subtype)
 	if err != nil {
 		return foodtalks.News{}, err
 	}
 	news := foodtalks.NewsDefaults(strings.TrimSpace(j.Content.Title))
 	news.ID = j.NewsID
+	news.Content, news.TOC = publishSiteTocForContent(html, false)
+	return news, nil
+}
+
+// buildNews 写进 FoodTalks 的一整份；urls 是每张图、每段视频这次用的地址（草稿用审稿地址，公开用图床地址）。
+func (p *contribPipeline) buildNews(j contribJob, status int, urls contribMediaURLs) (foodtalks.News, error) {
+	news, err := j.newsBody(urls)
+	if err != nil {
+		return foodtalks.News{}, err
+	}
+	primary, categories, err := contribCategoryIDsFor(j.Content.Subtype)
+	if err != nil {
+		return foodtalks.News{}, err
+	}
 	news.CoverImg = urls.images[j.Content.CoverImageID]
 	news.SourceType = contribCategorySourceType
 	news.SourceName = contribSourceName(j)
 	news.Author = strings.TrimSpace(j.Content.Author)
 	news.Summary = contribSummary(j)
 	news.PublishStatus = status
-	news.Content = content
-	news.TOC = toc
 	news.PublishTime = foodtalks.PublishTime(j.CreatedAt, p.now())
 	news.PrimaryCategoryID = primary
 	news.CategoryIDs = categories
@@ -522,6 +529,12 @@ func (p *contribPipeline) returnForRevisionWithName(id int64, version, batch int
 // stepPublish 转存图片和视频（核对 sha256，传完读回再核对）→ 读回确认后台没人动过 → 公开 → 读回确认公开了。
 // 视频一段最大 200 兆，取、传、读回各走一遍，时限按视频数放宽。
 func (p *contribPipeline) stepPublish(job contribJob) error {
+	// 旧审批不能证明当初读回的是投稿原文。已有公开意图时仍只走原来的回执认领。
+	if !job.flash() && job.PublishIntent == "" {
+		if err := job.checkDraftBaseline(); err != nil {
+			return err
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute+time.Duration(len(job.Content.videoIDs()))*contribVideoStepBudget)
 	defer cancel()
 	site, err := p.site()
@@ -847,6 +860,7 @@ func restartContrib(j *contribJob) {
 			}
 		}
 		// 已有编号的草稿由本次核对记录接替保护。没有编号时，管理员已确认未建成。
+		j.PreviousDraft = nil
 		j.StagingIntentAt, j.DraftWriteID = "", ""
 	}
 	// 旧草稿的基准未记录读回的编号，不能靠它重新放行。已登记公开意图时只读回确认。

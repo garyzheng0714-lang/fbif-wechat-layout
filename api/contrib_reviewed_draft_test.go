@@ -228,7 +228,18 @@ func TestContribUpdateReadbackNeedsFreshReview(t *testing.T) {
 			prior := foodtalks.NewsDetail{ID: 31, Title: "资讯", Content: "上版正文", PublishStatus: foodtalks.PublishStatusDraft}
 			site := &changedDraftSite{reviewedDraftSite: &reviewedDraftSite{draft: prior}, edited: prior}
 			p.site = func() (contribSiteAPI, error) { return site, nil }
-			job, _, err := p.store.submit(env.sub(t, 2, prior.Title))
+			// 先按原稿退回，再交新版。只留下第二版内容的旧任务已无法核对第一版。
+			job, _, err := p.store.submit(env.sub(t, 1, prior.Title))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := p.store.Update(job.ID, func(j *contribJob) {
+				j.Stage, j.HTML = contribStageReturned, prior.Content
+				j.NewsID, j.StagedVersion, j.StagedFingerprint = prior.ID, j.Version, contribNewsDraftFingerprint(prior)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			job, _, err = p.store.submit(env.sub(t, 2, prior.Title))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -238,7 +249,6 @@ func TestContribUpdateReadbackNeedsFreshReview(t *testing.T) {
 			}
 			job, err = p.store.Update(job.ID, func(j *contribJob) {
 				j.Stage, j.HTML = contribStageStaging, "<p>新版正文</p>"
-				j.NewsID, j.StagedVersion, j.StagedFingerprint = prior.ID, 1, contribNewsDraftFingerprint(prior)
 				if manual {
 					site.edited.Content = "编辑修订"
 					review(p, j)

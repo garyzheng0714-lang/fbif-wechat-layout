@@ -71,6 +71,9 @@ type contribJob struct {
 	// StagedFingerprint 上次核对通过的草稿基准，兼容旧任务的十六进制指纹。
 	StagedFingerprint string `json:"staged_fingerprint,omitempty"`
 
+	// 收新版时旧正文会被替换。只保留用上一版冻结稿核对过的草稿依据。
+	PreviousDraft *contribDraftBaseline `json:"previous_draft,omitempty"`
+
 	// 每次写草稿前先记。只有本次写入的回执能回填编号、保存新基准并清除标记。
 	DraftWriteID string `json:"draft_write_id,omitempty"`
 	// 管理员核对现有草稿后，只允许在本次重跑中更新一次。
@@ -100,6 +103,13 @@ type contribJob struct {
 	PublishedAt    string            `json:"published_at,omitempty"`
 
 	StatusCallback statuscallback.Record `json:"status_callback,omitempty"`
+}
+
+// contribDraftBaseline 把已核对的指纹绑定到这一版和这篇资讯，旧十六进制值本身不含编号。
+type contribDraftBaseline struct {
+	Version     int    `json:"version"`
+	NewsID      int64  `json:"news_id"`
+	Fingerprint string `json:"fingerprint"`
 }
 
 // contribDraftRetry 随任务保存，区分同一篇、同一版的多次人工核对。
@@ -320,6 +330,8 @@ func (s *contribJobStore) submit(sub contribSubmission) (contribJob, bool, error
 			return cur, false, errContribKindChanged
 		}
 		j := &doc.Jobs[idx]
+		// 必须先核对旧版。若旧稿本来就不符，仍收下新版，更新后台草稿时等人核对。
+		j.PreviousDraft = cur.frozenDraftBaseline()
 		j.Version, j.Hash, j.Member, j.Content, j.Images, j.Videos = sub.Version, sub.Hash, sub.Member, sub.Content, sub.Images, sub.Videos
 		j.Stage = contribStageReceived
 		j.Duplicate = nil

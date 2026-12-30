@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"fbif-wechat-layout/api/internal/foodtalks"
@@ -65,6 +66,45 @@ func readContribNews(ctx context.Context, site contribSiteAPI, newsID int64) (fo
 	return d, err
 }
 
+func (j contribJob) matchesDraft(d foodtalks.NewsDetail) bool {
+	return j.StagedFingerprint == contribNewsDraftFingerprint(d) || j.StagedFingerprint == contribNewsFingerprint(d)
+}
+
+// 历史任务可能把首次读回的外改稿存成了基准。必须用当时冻结的版本和审稿地址重建写入值。
+func (j contribJob) frozenDraftBaseline() *contribDraftBaseline {
+	if j.flash() || j.NewsID <= 0 || j.Version <= 0 || j.StagedVersion != j.Version || j.StagedFingerprint == "" ||
+		j.DraftWriteID != "" || j.DraftRetry != nil || j.PublishIntent != "" {
+		return nil
+	}
+	if j.FinalHash != "" && j.FinalHash != contribFinalHash(j) {
+		return nil
+	}
+	news, err := j.newsBody(contribReviewURLs(j))
+	if err != nil || news.Title == "" || strings.TrimSpace(news.Content) == "" {
+		return nil
+	}
+	expected := foodtalks.NewsDetail{
+		ID: j.NewsID, PublishStatus: foodtalks.PublishStatusDraft, Title: news.Title, Content: news.Content,
+	}
+	if !j.matchesDraft(expected) {
+		return nil
+	}
+	return &contribDraftBaseline{Version: j.Version, NewsID: j.NewsID, Fingerprint: j.StagedFingerprint}
+}
+
+func (j contribJob) checkDraftBaseline() error {
+	if j.StagedVersion == j.Version {
+		if j.frozenDraftBaseline() != nil {
+			return nil
+		}
+	} else if old := j.PreviousDraft; j.Stage == contribStageStaging && old != nil && j.StagedVersion > 0 &&
+		j.StagedVersion < j.Version && old.Version == j.StagedVersion && old.NewsID == j.NewsID && old.Fingerprint == j.StagedFingerprint {
+		// 换版只认收稿时留下的旧版依据，绝不拿新版正文推断上版写过什么。
+		return nil
+	}
+	return fmt.Errorf("%w：草稿（%d）的基准与原投稿不符，或缺少对应版本的原稿。已停止写入，请人工核对后台草稿", errContribNeedsPerson, j.NewsID)
+}
+
 // 即使后台又改回了上一版，未确认的更新也不能自动重写。
 // 旧任务可能只剩版本号，基准已被上次人工重跑清空，也须重新核对。
 func (j contribJob) checkDraftWrite() error {
@@ -89,7 +129,10 @@ func (j *contribJob) consumeDraftRetry() {
 }
 
 func (j contribJob) sameStagingDraft(job contribJob, newsID int64) bool {
-	return j.Stage == contribStageStaging && j.DraftID == job.DraftID && j.Version == job.Version &&
+	// 入队后任务文件可能再次写入。登记意图和收回执时都要确认旧版依据仍在。
+	samePrevious := j.PreviousDraft == job.PreviousDraft ||
+		(j.PreviousDraft != nil && job.PreviousDraft != nil && *j.PreviousDraft == *job.PreviousDraft)
+	return samePrevious && j.Stage == contribStageStaging && j.DraftID == job.DraftID && j.Version == job.Version &&
 		j.NewsID == newsID && j.StagedVersion == job.StagedVersion && j.StagedFingerprint == job.StagedFingerprint
 }
 
@@ -146,8 +189,7 @@ func (p *contribPipeline) checkUntouched(ctx context.Context, site contribSiteAP
 		return fmt.Errorf("读回%s %d：%w", p.line.label(), j.NewsID, err)
 	}
 	// 原有在途稿仍按原规则比对旧值。新基准必须连编号一起匹配。
-	if j.StagedFingerprint != "" && j.StagedFingerprint != contribNewsDraftFingerprint(d) &&
-		j.StagedFingerprint != contribNewsFingerprint(d) {
+	if j.StagedFingerprint != "" && !j.matchesDraft(d) {
 		return fmt.Errorf("%w：%s后台这篇（%d）和上次写进去的不一样了，有人改过或发过，先去后台核对", errContribNeedsPerson, p.line.label(), j.NewsID)
 	}
 	if d.PublishStatus == foodtalks.PublishStatusPublished {
@@ -176,6 +218,11 @@ func (p *contribPipeline) stepStage(job contribJob) error {
 	}
 	if err := job.checkDraftWrite(); err != nil {
 		return err
+	}
+	if job.NewsID != 0 && job.DraftRetry == nil {
+		if err := job.checkDraftBaseline(); err != nil {
+			return err
+		}
 	}
 	var writeID string
 	if job.DraftRetry != nil {
@@ -241,6 +288,7 @@ func (p *contribPipeline) stepStage(job contribJob) error {
 		j.Duplicate = nil
 		j.PublishIntent = ""
 		j.StagingIntentAt, j.DraftWriteID = "", ""
+		j.PreviousDraft = nil
 		j.StagedVersion = job.Version
 		j.StagedFingerprint = contribNewsDraftFingerprint(d)
 		j.Stage = contribStageAwaitingReview
