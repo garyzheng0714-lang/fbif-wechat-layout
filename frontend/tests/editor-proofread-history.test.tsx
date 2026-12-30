@@ -2233,3 +2233,41 @@ for (const remove of [false, true]) {
       .toEqual(remove ? ['商品215元', 2] : ['商品2为150元', 1])
   })
 }
+
+// 一次手改会改变整页历史的恢复路径。前后夹着无关修改时，也要保留同文重输的事实。
+for (const action of ['fix', 'fixAll'] as const) {
+  for (const history of ['手改', '手改再整撤', '连续整撤', '先校对再手改', '多次重建']) {
+    for (const mode of ['重填末位', '重输', '逐字退格重输', '原生撤销', '续写后重输', '未重输']) {
+      it('混合历史保护已校对价格 ' + history + mode + action, async () => {
+        const { body } = await open('<p>原价<strong>为一元</strong></p><p>旁段</p>', [fix('为一', '12'), addDigit])
+        if (history === '手改') editParagraph(body, 1, '甲')
+        applyRest('fix', 0)
+        if (history !== '手改') editParagraph(body, 1, '甲')
+        const undoAside = () => {
+          editParagraph(body, 1, '乙')
+          undoPage()
+          expect(body.lastElementChild!.textContent).toBe('甲')
+        }
+        if (history === '连续整撤' || history === '多次重建') undoAside()
+        const p = body.firstElementChild!
+        const append = mode === '续写后重输'
+        if (mode === '重填末位') {
+          const digits = p.querySelector('strong')!.firstChild as Text
+          changePrice(p, digits, 1, 1, '2')
+          fireEvent.focusOut(p)
+        } else if (mode !== '未重输') {
+          const input = mode === '原生撤销' ? '退格后撤回删除'
+            : mode === '逐字退格重输' ? mode : append ? '先续写再选删重输' : '选删重输'
+          editPrice(p, input, !append)
+          if (!append) fireEvent.focusOut(p)
+        }
+        if (history !== '先校对再手改') undoAside()
+        if (history === '多次重建') undoAside()
+        applyRest(action, 1)
+        const allow = mode === '未重输' || mode === '原生撤销'
+        expect([body.firstElementChild!.textContent, publish.proofreadAppliedCount])
+          .toEqual([(allow ? '原价212元' : '原价12元') + (append ? extraPrice : ''), allow ? 2 : 1])
+      })
+    }
+  }
+}
