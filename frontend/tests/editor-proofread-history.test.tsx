@@ -76,7 +76,7 @@ vi.mock('../src/lib/kernel', async original => ({
 
 const fix = (wrong: string, correct: string, evidence = '') => ({ wrong, correct, evidence })
 
-async function open(html = '', fixes: ServerArticleCheck['fixes'] = []) {
+async function open(html = '', fixes: ServerArticleCheck['fixes'] = [], expectedHtml = html) {
   job = {
     job_id: 71, stage: 'awaiting_review', review_version: 'v1', can_edit: true, title: '校样',
     summary: '', author: '', tags: [], source_type: 1, content_html: html, candidate_images: [],
@@ -89,7 +89,7 @@ async function open(html = '', fixes: ServerArticleCheck['fixes'] = []) {
   await waitFor(() => {
     expect(ctl).not.toBe(previous)
     expect(ctl.store.get().phase).toBe('ready')
-    expect(body.innerHTML).toBe(html)
+    expect(body.innerHTML).toBe(expectedHtml)
     if (html) expect(publish.canInlineEdit).toBe(true)
   })
   return { body, page }
@@ -190,6 +190,183 @@ it('同一句证据里含两次相同错词，跳过歧义项且不写入撤销�
   expect(publish.canUndo).toBe(false)
 })
 
+function editParagraph(body: HTMLElement, index: number, value: string) {
+  const p = body.querySelectorAll('p')[index]
+  fireEvent.click(p)
+  expect(p.getAttribute('contenteditable')).toBe('true')
+  p.textContent = value
+  fireEvent.focusOut(p)
+}
+
+function undoPage() {
+  expect(fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })).toBe(false)
+}
+
+for (const action of ['fix', 'fixAll'] as const) {
+  for (const evidence of ['', '丙错字']) {
+    it('撤销手改后第三段仍可校对，首段生成的同文不参与命中 ' + action + (evidence ? ' 有证据' : ' 无证据'), async () => {
+      const html = '<p>甲旧</p><p>乙原</p><p>丙错字</p>'
+      const { body } = await open(html, [fix('旧', '错字'), fix('错字', '正字', evidence)])
+      act(() => publish.checkActions!.fix(0))
+      const first = '<p>甲错字</p><p>乙原</p><p>丙错字</p>'
+      expect(body.innerHTML).toBe(first)
+      const old = body.firstChild
+      editParagraph(body, 1, '手改')
+      expect(body.innerHTML).toBe('<p>甲错字</p><p>手改</p><p>丙错字</p>')
+      undoPage()
+      expect(body.innerHTML).toBe(first)
+      expect(body.firstChild).not.toBe(old)
+      const rebuilt = body.firstChild
+      act(() => publish.checkActions!.undo(0))
+      expect(body.innerHTML).toBe(first)
+      expect(publish.proofreadAppliedCount).toBe(1)
+      act(() => {
+        if (action === 'fix') publish.checkActions!.fix(1)
+        else publish.checkActions!.fixAll()
+      })
+      const both = '<p>甲错字</p><p>乙原</p><p>丙正字</p>'
+      expect(body.innerHTML).toBe(both)
+      expect(body.firstChild).toBe(rebuilt)
+      expect(publish.checkState!.fixes.map(f => f.done)).toEqual([true, true])
+      act(() => publish.checkActions!.undo(0))
+      expect(body.innerHTML).toBe(both)
+      act(() => publish.checkActions!.undo(1))
+      expect(body.innerHTML).toBe(first)
+      expect(publish.proofreadAppliedCount).toBe(1)
+      undoPage()
+      expect(body.innerHTML).toBe(both)
+      undoPage()
+      expect(body.innerHTML).toBe(first)
+      undoPage()
+      expect(body.innerHTML).toBe(html)
+      expect(publish.proofreadAppliedCount).toBe(0)
+      expect(publish.canUndo).toBe(false)
+    })
+  }
+}
+
+it('手改后撤掉唯一校对，仍能按原句证据校对未改段落', async () => {
+  const { body } = await open('<p>甲旧</p><p>乙原</p><p>丙错字</p>', [fix('旧', '新'), fix('错字', '正字', '丙错字')])
+  editParagraph(body, 1, '乙改')
+  act(() => publish.checkActions!.fix(0))
+  expect(body.innerHTML).toBe('<p>甲新</p><p>乙改</p><p>丙错字</p>')
+  undoPage()
+  expect(body.innerHTML).toBe('<p>甲旧</p><p>乙改</p><p>丙错字</p>')
+  expect(publish.proofreadAppliedCount).toBe(0)
+  act(() => publish.checkActions!.fix(1))
+  expect(body.innerHTML).toBe('<p>甲旧</p><p>乙改</p><p>丙正字</p>')
+  expect(publish.checkState!.fixes.map(f => f.done)).toEqual([false, true])
+})
+
+it('撤销手改后，同段内新生成的错词不能抢走后面的原词', async () => {
+  const { body } = await open('<p>甲旧，丙错字。</p><p>乙原</p>', [fix('旧', '错字'), fix('错字', '正字')])
+  act(() => publish.checkActions!.fix(0))
+  editParagraph(body, 1, '手改')
+  undoPage()
+  act(() => publish.checkActions!.fixAll())
+  expect(body.innerHTML).toBe('<p>甲错字，丙正字。</p><p>乙原</p>')
+  act(() => publish.checkActions!.undo(1))
+  expect(body.innerHTML).toBe('<p>甲错字，丙错字。</p><p>乙原</p>')
+})
+
+it('旧记录失效后，手改和校对新写出的错词都不能冒充原文，也不增加历史', async () => {
+  const { body } = await open('<p>甲旧</p><p>乙原</p>', [fix('旧', '错字'), fix('错字', '正字')])
+  act(() => publish.checkActions!.fix(0))
+  editParagraph(body, 0, '手改错字')
+  editParagraph(body, 1, '另有错字')
+  act(() => publish.checkActions!.fixAll())
+  expect(body.innerHTML).toBe('<p>手改错字</p><p>另有错字</p>')
+  undoPage()
+  act(() => publish.checkActions!.fix(1))
+  expect(body.innerHTML).toBe('<p>手改错字</p><p>乙原</p>')
+  undoPage()
+  act(() => publish.checkActions!.fixAll())
+  expect(body.innerHTML).toBe('<p>甲错字</p><p>乙原</p>')
+  expect(publish.proofreadAppliedCount).toBe(1)
+  undoPage()
+  expect(body.innerHTML).toBe('<p>甲旧</p><p>乙原</p>')
+  expect(publish.canUndo).toBe(false)
+})
+
+it('撤销整批后仍保留早先手改和首段校对，下一次批改只命中第三段', async () => {
+  const { body } = await open('<p>甲旧</p><p>乙原</p><p>丙错字</p>', [fix('旧', '错字'), fix('错字', '正字')])
+  editParagraph(body, 1, '乙有手改')
+  act(() => publish.checkActions!.fix(0))
+  act(() => publish.checkActions!.fixAll())
+  const both = '<p>甲错字</p><p>乙有手改</p><p>丙正字</p>'
+  expect(body.innerHTML).toBe(both)
+  undoPage()
+  expect(body.innerHTML).toBe('<p>甲错字</p><p>乙有手改</p><p>丙错字</p>')
+  act(() => publish.checkActions!.fixAll())
+  expect(body.innerHTML).toBe(both)
+  expect(publish.proofreadAppliedCount).toBe(2)
+})
+
+it('手改已校对节点使其失效，不连带阻断未改的第三段，也不覆盖后改内容', async () => {
+  const { body } = await open('<p>甲旧</p><p>乙原</p><p>丙错字</p>', [fix('旧', '错字'), fix('错字', '正字')])
+  act(() => publish.checkActions!.fix(0))
+  editParagraph(body, 0, '手改错字')
+  act(() => publish.checkActions!.undo(0))
+  expect(body.innerHTML).toBe('<p>手改错字</p><p>乙原</p><p>丙错字</p>')
+  act(() => publish.checkActions!.fix(1))
+  expect(body.innerHTML).toBe('<p>手改错字</p><p>乙原</p><p>丙正字</p>')
+  act(() => publish.checkActions!.undo(1))
+  expect(body.innerHTML).toBe('<p>手改错字</p><p>乙原</p><p>丙错字</p>')
+  expect(publish.proofreadAppliedCount).toBe(1)
+})
+
+it('删掉已校对段落后，后段前移仍可批改，整页退回后也能再次校对', async () => {
+  const { body } = await open('<p>甲旧</p><p>乙原</p><p>丙错字</p>', [fix('旧', '错字'), fix('错字', '正字')])
+  act(() => publish.checkActions!.fix(0))
+  editParagraph(body, 0, '')
+  expect(body.innerHTML).toBe('<p>乙原</p><p>丙错字</p>')
+  expect(publish.blocksRemovedCount).toBe(1)
+  act(() => publish.checkActions!.fixAll())
+  expect(body.innerHTML).toBe('<p>乙原</p><p>丙正字</p>')
+  undoPage()
+  expect(body.innerHTML).toBe('<p>乙原</p><p>丙错字</p>')
+  act(() => publish.checkActions!.undo(0))
+  act(() => publish.checkActions!.fix(1))
+  expect(body.innerHTML).toBe('<p>乙原</p><p>丙正字</p>')
+  expect(publish.blocksRemovedCount).toBe(1)
+})
+
+it('首段上下标拆开文字节点后，带前序手改的快照仍能继续定位末段', async () => {
+  const { body } = await open('<p>H2O</p><p>乙原</p><p>丙错字</p>', [fix('H2O', 'H₂O'), fix('错字', '正字')])
+  act(() => publish.checkActions!.fix(0))
+  editParagraph(body, 1, '保留')
+  editParagraph(body, 1, '撤销')
+  undoPage()
+  act(() => publish.checkActions!.fix(1))
+  expect(body.innerHTML).toBe('<p>H<sub>2</sub>O</p><p>保留</p><p>丙正字</p>')
+  expect(publish.proofreadAppliedCount).toBe(2)
+})
+
+it('浏览器规范化属性引号后仍能回放校对，普通撤销不能复用旧单撤权限', async () => {
+  const html = '<p class="sample">甲旧</p><p>乙原</p><p>丙错字</p>'
+  const { body } = await open(html.replace('"sample"', "'sample'"), [fix('旧', '错字'), fix('错字', '正字')], html)
+  act(() => publish.checkActions!.fix(0))
+  editParagraph(body, 1, '手改')
+  undoPage()
+  act(() => publish.checkActions!.undo(0))
+  act(() => publish.checkActions!.fix(1))
+  expect(body.innerHTML).toBe('<p class="sample">甲错字</p><p>乙原</p><p>丙正字</p>')
+  expect(publish.proofreadAppliedCount).toBe(2)
+})
+
+it('校对被挤出三十步历史时，撤到下限仍允许校验通过的首项单撤', async () => {
+  const { body } = await open('<p>甲旧</p><p>乙原</p><p>丙错字</p>', [fix('旧', '错字'), fix('错字', '正字')])
+  act(() => publish.checkActions!.fix(0))
+  for (let i = 0; i < 30; i++) editParagraph(body, 1, '手改' + i)
+  for (let i = 0; i < 30; i++) undoPage()
+  expect(publish.canUndo).toBe(false)
+  expect(body.innerHTML).toBe('<p>甲错字</p><p>乙原</p><p>丙错字</p>')
+  act(() => publish.checkActions!.fix(1))
+  act(() => publish.checkActions!.undo(0))
+  expect(body.innerHTML).toBe('<p>甲旧</p><p>乙原</p><p>丙正字</p>')
+  expect(publish.proofreadAppliedCount).toBe(1)
+})
+
 it('改过的下标和整页重建后的同文节点都不能被旧记录单撤', async () => {
   const html = '<p>H<sub>2</sub>O 与 H2O</p>'
   const { body } = await open(html, [fix('H2O', 'H₂O')])
@@ -237,13 +414,33 @@ it('证据横跨相邻表格单元格时，不可只改后一格或写入历史'
   expect(publish.canUndo).toBe(false)
 })
 
+const previewFooter = '<!--fbif-preview-footer-->'
+
+function previewBodyHtml(html: string) {
+  return html.endsWith(previewFooter) ? html.slice(0, -previewFooter.length) : html
+}
+
+it('正文比对只允许一个已知的末尾标识，保留其他节点、空白与顺序', () => {
+  const html = '<p>甲</p><p>乙</p>'
+  expect(previewBodyHtml(html)).toBe(html)
+  expect(previewBodyHtml(html + previewFooter)).toBe(html)
+  for (const changed of [
+    previewFooter + html, html + previewFooter + previewFooter, html + '<!--other-->',
+    '<p>甲</p>' + previewFooter + '<p>乙</p>', '<p>乙</p><p>甲</p>' + previewFooter,
+    html + ' ' + previewFooter, html + previewFooter + ' ', html + '<p>多余</p>' + previewFooter,
+  ]) expect(previewBodyHtml(changed)).not.toBe(html)
+})
+
 it('同一预览容器中，手动校对列表经内核重绘、清稿、再导入、撤回及整页撤销', async () => {
   const { body } = await open()
+  function expectBody(text: string) {
+    expect(previewBodyHtml(body.innerHTML)).toBe('<p>' + text + '</p>')
+  }
   async function importBody(text: string) {
     await act(async () => {
       expect(await engine.handleBlocks({ blocks: [{ text }] }, { bodyOnly: true })).toBe(true)
     })
-    expect(body.innerHTML).toBe('<p>' + text + '</p>')
+    expectBody(text)
     expect(ctl.store.get().articleId).toBe(ctl.articleSession()!.articleId)
     expect(publish.canInlineEdit).toBe(true)
     return ctl.store.get().articleId
@@ -258,12 +455,13 @@ it('同一预览容器中，手动校对列表经内核重绘、清稿、再导�
   const first = await importBody('甲稿错字')
   expect(first).toBeGreaterThan(0)
   await correct(edits)
-  expect(body.textContent).toBe('甲稿正字')
+  expectBody('甲稿正字')
   expect(ctl.store.get().articleId).toBe(first)
   const old = body.firstElementChild!
   fireEvent.click(old)
   old.textContent += '后补'
   fireEvent.focusOut(old)
+  expectBody('甲稿正字后补')
   expect(publish.canUndo).toBe(true)
   act(() => ctl.input(''))
   expect(body.innerHTML).toBe('')
@@ -274,19 +472,20 @@ it('同一预览容器中，手动校对列表经内核重绘、清稿、再导�
   expect(ctl.articleSession()!.input.textFixes ?? []).toEqual([])
   expect(publish.canUndo).toBe(false)
   await correct(edits)
-  expect(body.textContent).toBe('乙稿正字')
+  expectBody('乙稿正字')
   await correct([])
   expect(delegated).toEqual(['fix 0', 'fix 0', 'undo 0'])
-  expect(body.textContent).toBe('乙稿错字')
+  expectBody('乙稿错字')
   expect(ctl.articleSession()!.input.textFixes).toEqual([])
   const p = body.firstElementChild!
   fireEvent.click(p)
   p.textContent += '续写'
   fireEvent.focusOut(p)
-  expect(body.textContent).toBe('乙稿错字续写')
+  expectBody('乙稿错字续写')
   expect(fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })).toBe(false)
-  expect(body.textContent).toBe('乙稿错字')
+  expectBody('乙稿错字')
   expect(fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })).toBe(true)
+  expectBody('乙稿错字')
   expect(ctl.store.get().articleId).toBe(second)
   expect(body.isConnected).toBe(true)
   expect(body.contains(old)).toBe(false)
