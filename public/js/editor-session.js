@@ -1044,6 +1044,19 @@ export function initApp(initialTemplate, host) {
     proofDeletes.set(block, saved);
   }
 
+  function recheckInlineText(event) {
+    const proof = siteProofs.get(_articleSession);
+    if (!proof) return;
+    flushProofChanges(event);
+    const positions = proofPositions(proof);
+    // 同文手改不入栈。下一次真实编辑只能保存复核后的位置。首个操作就是重输时，
+    // 即使正文没有改动标记，也不能按干净原稿整页重排，抹掉已失效的位置。
+    if (!proof.history.length && proof.positions.some((part, i) => part && !positions[i])) {
+      proof.retyped = true;
+    }
+    proof.positions = positions;
+  }
+
   function observeSiteProof() {
     const Observer = contentArea.ownerDocument.defaultView?.MutationObserver;
     if (!Observer || proofObserver) return;
@@ -1053,6 +1066,7 @@ export function initApp(initialTemplate, host) {
     contentArea.addEventListener('paste', beforeProofInput, true);
     contentArea.addEventListener('input', flushProofChanges, true);
     contentArea.addEventListener('focusout', flushProofChanges, true);
+    contentArea.addEventListener('fbif:recheck-inline-text', recheckInlineText);
   }
 
   // 校对提交和历史回放已核对过整组差异。从这次写入后重新跟踪该节点的手改。
@@ -1301,7 +1315,8 @@ export function initApp(initialTemplate, host) {
         if (!clean.isEqualNode(previewBody())) return false;
       }
       // 到版本门提交时才换列表，等待重排期间的打字也不能被覆盖。
-      const proofread = { input: { ..._articleSession.input, textFixes }, edited: options.bodyEdited, html: contentArea.innerHTML };
+      const edited = options.bodyEdited || !!siteProofs.get(_articleSession)?.retyped;
+      const proofread = { input: { ..._articleSession.input, textFixes }, edited, html: contentArea.innerHTML };
       return (await _engineRerender({ proofread })) === true;
     }
     _articleSession.input = { ...(_articleSession.input || {}), textFixes };
@@ -3456,6 +3471,7 @@ export function initApp(initialTemplate, host) {
         contentArea.removeEventListener('paste', beforeProofInput, true);
         contentArea.removeEventListener('input', flushProofChanges, true);
         contentArea.removeEventListener('focusout', flushProofChanges, true);
+        contentArea.removeEventListener('fbif:recheck-inline-text', recheckInlineText);
       }
       window.removeEventListener(EDITOR_EVENTS.rulesReady, onRulesReady);
       invalidatePendingArticleWork();

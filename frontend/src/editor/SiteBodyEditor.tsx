@@ -17,6 +17,7 @@ const MEDIA_SELECTOR = 'img, video, audio, iframe, table, hr, svg'
 const FOOTER_MARKER = 'fbif-preview-footer'
 const SITE_FOOTER_START_MARKER = 'fbif-site-footer-start'
 const FLUSH_INLINE_EDIT_EVENT = 'fbif:flush-inline-edit'
+export const RECHECK_INLINE_TEXT_EVENT = 'fbif:recheck-inline-text'
 const OPENING_ATTRIBUTION_RE = /原创|转载|来源|出处|授权发布/
 const INVISIBLE_TEXT_RE = /[\s\u00a0\u200b\u200c\u200d\ufeff]+/g
 
@@ -485,6 +486,12 @@ interface ActiveSnapshot {
   fullHtml: string
   elHtml: string
   prevContentEditable: string | null
+  hadInput?: boolean
+}
+
+// 选删再重输可以得到完全一样的 HTML。仅通知校对器复核原位，不产生整页撤销记录。
+function recheckInlineText(el: HTMLElement, snap: ActiveSnapshot | null) {
+  if (snap?.hadInput) el.dispatchEvent(new Event(RECHECK_INLINE_TEXT_EVENT, { bubbles: true }))
 }
 
 const INLINE_EDIT_CLASS = 'ed-inline-editing'
@@ -542,6 +549,11 @@ export function SiteBodyEditor({
       return
     }
 
+    const onInput = (event: Event) => {
+      const snap = activeSnapshotRef.current
+      if (snap && activeElRef.current?.contains(event.target as Node)) snap.hadInput = true
+    }
+
     const commitActive = () => {
       const el = activeElRef.current
       const snap = activeSnapshotRef.current
@@ -557,6 +569,8 @@ export function SiteBodyEditor({
       }
       if (snap && el.innerHTML !== snap.elHtml) {
         onRecordEdit(snap.fullHtml, 'text')
+      } else {
+        recheckInlineText(el, snap)
       }
     }
 
@@ -704,6 +718,7 @@ export function SiteBodyEditor({
 
     contentEl.addEventListener('click', onClick)
     contentEl.addEventListener('focusout', onFocusOut)
+    contentEl.addEventListener('input', onInput)
     contentEl.addEventListener('paste', onPaste)
     contentEl.addEventListener('keydown', onKeyDown)
     contentEl.addEventListener('mousemove', onMouseMove)
@@ -725,6 +740,7 @@ export function SiteBodyEditor({
       commitActive()
       contentEl.removeEventListener('click', onClick)
       contentEl.removeEventListener('focusout', onFocusOut)
+      contentEl.removeEventListener('input', onInput)
       contentEl.removeEventListener('paste', onPaste)
       contentEl.removeEventListener('keydown', onKeyDown)
       contentEl.removeEventListener('mousemove', onMouseMove)
@@ -788,6 +804,8 @@ export function SiteBodyEditor({
     if (snap && inputHtml !== snap.elHtml) {
       activeSnapshotRef.current = { ...snap, fullHtml: beforeConvertHtml, elHtml: inputHtml }
       onRecordEdit(snap.fullHtml, 'text')
+    } else {
+      recheckInlineText(activeEl, snap)
     }
     const converted = convertBlockLevel(activeEl, target, contentEl)
     if (!converted) {

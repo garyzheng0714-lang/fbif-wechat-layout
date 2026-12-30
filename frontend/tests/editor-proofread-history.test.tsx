@@ -1,4 +1,4 @@
-import { editPrice, extraPrice, priceEdits } from './price-input-225'
+import { editPrice, extraPrice, priceEdits, priceVisits, revisitPrice } from './price-input-225'
 import type { RefObject } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
@@ -1864,5 +1864,39 @@ for (const whole of [false, true]) {
         expect(body.innerHTML).toBe(html)
       })
     }
+  }
+}
+
+// 同文输入不能被下一步整页撤销重新绑定。
+for (const action of ['fix', 'fixAll'] as const) {
+  for (const visit of priceVisits) {
+    it('转载原价' + visit + '，撤回下一步再' + action, async () => {
+      const html = '<p>售价：含税<strong>梨10元</strong></p><p>旁段</p>'
+      const { body } = await open(html, [fix('10', '12', '梨10元'), absentFix])
+      const { valid, first, suffix } = revisitPrice(body, visit, () => {
+        useFormat(body, body.firstElementChild!, '小标题')
+      })
+      const price = html.replace('元</strong>', '元' + suffix + '</strong>')
+      expect(body.innerHTML).toBe(price)
+      const expected = (valid ? '梨12元' : '梨10元') + suffix
+      applyRest(action, 0)
+      expect(body.querySelector('strong')!.textContent).toBe(expected)
+      expect(publish.proofreadAppliedCount).toBe(valid ? 1 : 0)
+      if (valid) {
+        undoPage()
+        expect(body.innerHTML).toBe(price)
+      }
+      if (!first) undoPage()
+      expect(body.innerHTML).toBe(html)
+      expect(publish.canUndo).toBe(false)
+      expect(publish.hasBodyEdited).toBe(false)
+      expect(fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })).toBe(true)
+      if (!first) {
+        applyRest('fix', 0)
+        expect(body.innerHTML).toBe(html.replace('10', '12'))
+        act(() => publish.checkActions!.undo(0))
+        expect(body.innerHTML).toBe(html)
+      }
+    })
   }
 }
