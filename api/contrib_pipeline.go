@@ -482,6 +482,9 @@ func (p *contribPipeline) approveWithName(id int64, version, batch int, operator
 	}
 	now := p.now().UTC().Format(time.RFC3339)
 	updated, swapped, err := p.store.UpdateIf(id, cond, func(j *contribJob) {
+		if j.checkDraftBaseline() != nil {
+			j.dropDraftBaseline() // 旧任务的基准对不上原稿，公开那步会停下等人核对
+		}
 		j.Stage = contribStagePublishing
 		j.ReviewedBy, j.ReviewedByName, j.ReviewedAt = operator, strings.TrimSpace(operatorName), now
 		j.clearFailure()

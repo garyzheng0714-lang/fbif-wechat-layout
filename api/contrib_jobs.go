@@ -337,7 +337,9 @@ func (s *contribJobStore) submit(sub contribSubmission) (contribJob, bool, error
 		}
 		j := &doc.Jobs[idx]
 		// 必须先核对旧版。若旧稿本来就不符，仍收下新版，更新后台草稿时等人核对。
-		j.PreviousDraft = cur.frozenDraftBaseline()
+		if j.PreviousDraft = cur.frozenDraftBaseline(); j.PreviousDraft == nil {
+			j.dropDraftBaseline()
+		}
 		j.Version, j.Hash, j.Member, j.Content, j.Images, j.Videos = sub.Version, sub.Hash, sub.Member, sub.Content, sub.Images, sub.Videos
 		j.Stage = contribStageReceived
 		j.Duplicate = nil
@@ -446,8 +448,8 @@ func readContribNews(ctx context.Context, site contribSiteAPI, newsID int64) (fo
 	return d, err
 }
 
-// contribDraftUnverified 后台已有这篇草稿、但没有核对过的基准时的占位值。不能留空：回退前的旧版见到空值会直接写，
-// 盖掉编辑在后台的改稿；见到认不出的值会停下等人核对。
+// contribDraftUnverified 后台已有这篇草稿、但没有核对过的基准（对不上原稿，或正在写还没读回）时的占位值。
+// 回退前的旧版只看基准：留空就直接写，和后台一致也写，都会盖掉编辑在后台的改稿；见到认不出的值才停下等人核对。
 const contribDraftUnverified = "unverified"
 
 func (j contribJob) hasDraftBaseline() bool {
@@ -561,6 +563,7 @@ func (p *contribPipeline) beginDraftWrite(job contribJob) (string, error) {
 		}
 		j.consumeDraftRetry()
 		j.DraftWriteID = writeID
+		j.dropDraftBaseline() // 一开始写，写之前的样子就作废
 	})
 	if err != nil {
 		if retry != nil {
@@ -647,6 +650,7 @@ func (p *contribPipeline) stepStage(job contribJob) error {
 			return err
 		}
 	}
+	job.dropDraftBaseline()
 	if newsID == 0 {
 		creating := func(j contribJob) bool { return j.ownsDraftWrite(job, 0, writeID) }
 		newsID, err = site.CreateNews(ctx, news)

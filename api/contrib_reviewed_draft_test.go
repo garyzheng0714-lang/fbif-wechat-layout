@@ -265,7 +265,7 @@ func TestContribUpdateReadbackNeedsFreshReview(t *testing.T) {
 			next := &contribPipeline{store: p.store, now: p.now, site: p.site, line: p.line}
 			got, err := next.store.byID(job.ID)
 			if err != nil || got.Stage != contribStageStaging || got.StagedVersion != 1 ||
-				got.NewsID != prior.ID || got.StagedFingerprint != job.StagedFingerprint {
+				got.NewsID != prior.ID || got.hasDraftBaseline() {
 				t.Fatalf("不能将回读改稿当作新基准，阶段 %s 版本 %d，错误 %v", got.Stage, got.StagedVersion, err)
 			}
 			if err := next.stepStage(got); !errors.Is(err, errContribNeedsPerson) ||
