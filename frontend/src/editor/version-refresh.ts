@@ -41,6 +41,7 @@ export function createVersionRefreshController({
   hasUnsavedWork,
   onUpdate,
   persistDraft = () => {},
+  onDraftError = () => {},
   reload = () => window.location.reload(),
   win = window,
   doc = document,
@@ -50,7 +51,9 @@ export function createVersionRefreshController({
   loadVersionInfo: () => Promise<VersionInfo>
   hasUnsavedWork: () => boolean
   onUpdate: (refreshNow: () => void) => void
-  persistDraft?: () => void
+  /** 同步保存。显式返回 false 或抛错表示失败，兼容原来无返回值的回调。 */
+  persistDraft?: () => unknown
+  onDraftError?: () => void
   reload?: () => void
   win?: Listen
   doc?: Listen & { hidden?: boolean }
@@ -59,10 +62,18 @@ export function createVersionRefreshController({
   let announcedBuild = ''
 
   const refreshNow = () => {
+    let needsDraft = true
+    let saved = false
     try {
-      persistDraft()
+      needsDraft = hasUnsavedWork()
+      saved = persistDraft() !== false
     } catch (error) {
       console.warn('[version-refresh] draft capture failed:', error)
+    }
+    if (needsDraft && !saved) {
+      announcedBuild = ''
+      onDraftError()
+      return
     }
     reload()
   }
