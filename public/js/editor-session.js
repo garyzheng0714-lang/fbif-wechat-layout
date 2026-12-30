@@ -28,7 +28,8 @@ const { EDITOR_EVENTS } = await import('./events.js' + assetQuery);
 const { createCopySession } = await import('./copy-session.js' + assetQuery);
 const { loadThemeCSS, applyThemeVars } = await import('./css-inline.js' + assetQuery);
 const { normalizeWechatRichHtml } = await import('./wechat-normalize.js' + assetQuery);
-const { fixHtmlLines, fixPlainText } = await import('./text-fixes.js' + assetQuery);
+const { fixHtmlLines, fixPlainText, locate: locateTextFix, sameFix, sourceFixRanges } = await import('./text-fixes.js' + assetQuery);
+export { fixHtmlLines, locateTextFix };
 const {
   loadCards: loadMoreArticlesCards,
   saveCards: saveMoreArticlesCards,
@@ -161,7 +162,11 @@ function hookPreviewImages(container) {
     if (src.startsWith('blob:')) continue;
     if (img.complete && img.naturalWidth > 0) continue;
     img.classList.add('wx-img-loading');
-    const clear = () => img.classList.remove('wx-img-loading');
+    const clear = () => {
+      img.classList.remove('wx-img-loading');
+      // 原图没有 class 就不留空属性，校对会拿预览和排版稿逐项比，多一个空属性也算手改过。
+      if (!img.getAttribute('class')) img.removeAttribute('class');
+    };
     img.addEventListener('load', clear, { once: true });
     img.addEventListener('error', clear, { once: true });
   }
@@ -574,6 +579,7 @@ export function initApp(initialTemplate, host) {
       writeBottomBlocksOverride(accountId, session.bottomBlocksOverride || {});
     }
     showPreview(session.title || '', session.articleHtml, session.footerHtml, session.stats, session.displayName || session.title || '', {
+      keepPreview: options.keepPreview,
       bodyOnly: _articleBodyOnly,
       footerCopy: session.footerCopy,
       preparedImages: options.preparedImages,
@@ -586,6 +592,9 @@ export function initApp(initialTemplate, host) {
       uploadedImageMap: preservedUploadedImageMap || options.uploadedImageMap,
       lazyImageOriginMap: preservedLazyOriginMap || options.lazyImageOriginMap,
     });
+    if (copiesToFoodTalksCms() && !options.preserveEditedBody && !options.keepPreview && contentArea?.ownerDocument?.createTreeWalker) {
+      bindSiteProof(session);
+    }
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
       window.dispatchEvent(new CustomEvent(EDITOR_EVENTS.sessionActivated, { detail: { session } }));
     }
@@ -847,7 +856,8 @@ export function initApp(initialTemplate, host) {
     clearQueuedInputRerender();
     renderCommitGate.invalidate();
     const renderCommit = renderCommitGate.capture();
-    const cached = (_articleSession && _articleSession.input) || _lastRenderInput;
+    const proofread = options.proofread;
+    const cached = proofread ? proofread.input : (_articleSession && _articleSession.input) || _lastRenderInput;
     if (!cached) return outcome('noop', undefined);
     const articleArtifactOverride = Object.prototype.hasOwnProperty.call(options, 'articleArtifactOverride')
       ? normalizeArticleArtifactOverride(options.articleArtifactOverride)
@@ -882,7 +892,11 @@ export function initApp(initialTemplate, host) {
         : new Map();
       await refreshLocalPreviewImages(reusableImages);
       if (renderCommit.stale()) return outcome('superseded', false);
+      if (proofread && (!samePreview(proofread.preview, previewState()) || (proofread.edited && !patchEditedProof(session)))) {
+        return outcome('superseded', false);
+      }
       activateArticleSession(session, {
+        keepPreview: proofread?.edited,
         preparedImages: reusableImages,
         rerender: true,
         ...(options && options.preserveEditedBody === true ? { preserveEditedBody: true } : {}),
@@ -968,11 +982,525 @@ export function initApp(initialTemplate, host) {
     return true;
   }
   const setArticleRepost = setArticleStrategy;
+
+  // 只在干净预览建立原文位置。编辑后的同文、同父节点和同序号都不能证明来源。
+  const siteProofs = new WeakMap();
+  const proofEdits = new WeakSet();
+  const proofWrites = new WeakMap();
+  let proofObserver;
+
+  function recordProofChanges(records) {
+    for (const change of records) {
+      const { target, addedNodes, removedNodes, previousSibling, nextSibling } = change;
+      if (change.type === 'characterData') {
+        proofEdits.add(target);
+        continue;
+      }
+      // 兼容编辑器整段纯文本回写。必须是一次变动中唯一文字节点一换一，
+      // 且原文未在输入中改写。选区删除、拆分、行内标签里的同文都不继承。
+      if (previousSibling || nextSibling || removedNodes.length !== 1 || addedNodes.length !== 1 ||
+          !/^(P|H[1-6])$/.test(target.nodeName) || !target.classList.contains('ed-inline-editing')) continue;
+      const old = removedNodes[0], next = addedNodes[0];
+      if (old.nodeType === 3 && next.nodeType === 3 && old.data !== next.data && !proofEdits.has(old)) {
+        proofWrites.set(old, next);
+      }
+    }
+  }
+
+  // 直接键入替换选区和删除都可能令 Range 坍缩。只在原生撤销确实恢复了
+  // 同一节点的输入前原文时复原端点。连续退格按一组保存，重输另起一组。
+  const proofNumbers = new WeakMap();
+  const proofInputs = new WeakMap();
+  function flushProofChanges(event) {
+    if (proofObserver) recordProofChanges(proofObserver.takeRecords());
+    if (!event) return;
+    const block = event.target;
+    if (event.inputType !== 'historyUndo') {
+      if (event.type !== 'input') proofInputs.delete(block);
+      return;
+    }
+    for (const { node, value, ends } of proofInputs.get(block)?.saved || []) {
+      if (!block.contains(node) || node.data !== value) continue;
+      for (const [range, start, end] of ends) {
+        range.setStart(node, start);
+        range.setEnd(node, end);
+      }
+    }
+  }
+
+  function beforeProofInput(event) {
+    const block = event.target;
+    if (block?.firstChild?.nodeType === 3) proofEdits.add(block.firstChild);
+    if (event.inputType === 'historyUndo') return;
+    const deleting = event.inputType?.startsWith('delete');
+    if (!deleting && event.inputType !== 'insertText' && event.inputType !== 'insertReplacementText') {
+      proofInputs.delete(block);
+      return;
+    }
+    if (deleting && proofInputs.get(block)?.deleting) return;
+    const saved = [];
+    for (const node of textNodes(block)) {
+      const ranges = proofNumbers.get(node);
+      if (!ranges) continue;
+      const ends = ranges.filter(r => r.startContainer === node && r.endContainer === node)
+        .map(r => [r, r.startOffset, r.endOffset]);
+      saved.push({ node, value: node.data, ends });
+    }
+    proofInputs.set(block, { deleting, saved });
+  }
+
+  function recheckInlineText(event) {
+    const proof = siteProofs.get(_articleSession);
+    if (!proof) return;
+    flushProofChanges(event);
+    const positions = proofPositions(proof);
+    // 同文手改不入栈。下一次真实编辑只能保存复核后的位置。首个操作就是重输时，
+    // 即使正文没有改动标记，也不能按干净原稿整页重排，抹掉已失效的位置。
+    if (!proof.history.length && proof.positions.some((part, i) => part && (!positions[i] || positions[i].lost.length))) {
+      proof.retyped = true;
+    }
+    proof.positions = positions;
+  }
+
+  function observeSiteProof() {
+    const Observer = contentArea.ownerDocument.defaultView?.MutationObserver;
+    if (!Observer || proofObserver) return;
+    proofObserver = new Observer(recordProofChanges);
+    proofObserver.observe(contentArea, { childList: true, characterData: true, subtree: true });
+    contentArea.addEventListener('beforeinput', beforeProofInput, true);
+    contentArea.addEventListener('paste', beforeProofInput, true);
+    contentArea.addEventListener('input', flushProofChanges, true);
+    contentArea.addEventListener('focusout', flushProofChanges, true);
+    contentArea.addEventListener('fbif:recheck-inline-text', recheckInlineText);
+  }
+
+  // 校对提交和历史回放已核对过整组差异。从这次写入后重新跟踪该节点的手改。
+  function writeProofText(node, old, nextText) {
+    node.replaceData(0, old.length, nextText);
+    flushProofChanges();
+    proofEdits.delete(node);
+  }
+
+  function textNodes(root) {
+    const walker = document.createTreeWalker(root, 4);
+    const nodes = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) nodes.push(node);
+    return nodes;
+  }
+
+  // 在原文首字之后和末尾各记一个活边界。句首插入后又拆分节点时，即使首处恰好
+  // 与原文一模一样，边界仍会跟着原字移动。末尾正常追加则不会移动边界。
+  function proofAnchor(node, length = node.length, lost = []) {
+    const span = node.ownerDocument.createRange?.();
+    // 缺少可跟随编辑的范围时，仍可预览和复制。手改后的定位按失效处理。
+    if (typeof span?.setStart !== 'function' || typeof span.setEnd !== 'function') return null;
+    span.setStart(node, Math.min(1, length));
+    span.setEnd(node, length);
+    // 首尾未动时，中间的金额也可能已被删除再逐字输回。跟踪每个内部数字之后的位置。
+    const digits = [];
+    const original = node.data.slice(0, length);
+    for (const { index: i } of original.matchAll(/[0-9０-９]/g)) {
+      if (i === 0 || i === length - 1) continue;
+      const range = node.ownerDocument.createRange();
+      range.setStart(node, i + 1);
+      range.setEnd(node, i + 1);
+      digits.push({ range, offset: i + 1 });
+    }
+    if (/[0-9０-９]/.test(original)) proofNumbers.set(node, [span, ...digits.map(d => d.range)]);
+    const parent = node.parentNode;
+    const block = node.parentElement.closest('p,h1,h2,h3,h4,h5,h6,li,blockquote,figcaption');
+    return {
+      node, parent, single: parent.childNodes.length === 1, span, digits, lost,
+      block, container: block?.parentNode, value: node.data, length,
+    };
+  }
+
+  function proofNode(anchor) {
+    if (!anchor || !contentArea.contains(anchor.parent)) return null;
+    const { node, parent, span, block, container, value, length } = anchor;
+    if (node.parentNode !== parent) {
+      if (!anchor.single || parent.childNodes.length !== 1 || proofEdits.has(node)) return null;
+      const next = proofWrites.get(node);
+      return next && next.parentNode === parent && !proofEdits.has(next) ? next : null;
+    }
+    // 整段换序会把 Range 留在原容器。只恢复原段、原节点、原文均未变的端点。
+    if (block && block.parentNode === container && block.contains(node) && span.startContainer === container &&
+        span.endContainer === container && node.data === value && !proofEdits.has(node)) {
+      span.setStart(node, Math.min(1, length));
+      span.setEnd(node, length);
+      for (const { range, offset } of anchor.digits) {
+        range.setStart(node, offset);
+        range.setEnd(node, offset);
+      }
+    }
+    return node;
+  }
+
+  function proofAmounts(value) {
+    return Array.from(value.matchAll(/[0-9０-９]+(?:[.．][0-9０-９]+|[,，][0-9０-９]{3}(?![0-9０-９]))*/g));
+  }
+
+  // 本节点仍以原文开头时，数字端点塌缩只让所在金额失效。首尾也是数字时，
+  // 对应的端点是 span 本身。节点拆分、整体移位仍交给原有的保守校验。
+  function lostProofAmounts(anchor, old) {
+    const { span, digits, node, lost } = anchor;
+    if (span.startContainer !== node || span.endContainer !== node ||
+        span.startOffset > 1 || span.endOffset > old.length) return null;
+    const missing = new Set();
+    if (span.startOffset !== 1) missing.add(0);
+    if (span.endOffset !== old.length) missing.add(old.length - 1);
+    for (const { range, offset } of digits) {
+      if (range.startContainer !== node) return null;
+      if (range.startOffset !== offset) missing.add(offset - 1);
+    }
+    if (!missing.size) return lost;
+    const invalid = new Set(lost);
+    for (const amount of proofAmounts(old)) {
+      const end = amount.index + amount[0].length;
+      if (end === old.length && span.endOffset < amount.index) return null;
+      for (let p = amount.index; p < end; p++) if (missing.delete(p)) invalid.add(amount.index);
+    }
+    return missing.size ? null : [...invalid];
+  }
+
+  // 校对卡已在原稿上确定每条建议实际替换的区间。先把这些区间平移到两版
+  // 共有的校对结果上，再核对本次改动。单撤沿相反方向映射，行级回放使用行内坐标。
+  function mapProofAmounts(patches, source, end, prev, result, oldNodes, newNodes, row = undefined) {
+    const tracked = patches.filter(p => p.saved.some(part => part.lost.length));
+    if (!tracked.length) return true;
+    const before = prev.appliedTextFixes || [], after = result.appliedTextFixes || [];
+    const undo = before.length > after.length;
+    const base = undo ? after : before, all = undo ? before : after;
+    if (base.some(fix => !all.some(item => sameFix(item, fix)))) return false;
+    const ranges = sourceFixRanges(source, all)
+      .filter(r => row === undefined ? r.row < end : r.row === row)
+      // 映射从左向右读，与原稿写入逆序。起点相同时先计入左侧补字。
+      .sort((a, b) => a.row - b.row || a.start - b.start || a.originalStart - b.originalStart);
+    const raw = (undo ? newNodes : oldNodes).map(n => n.data).join('');
+    const gaps = [];
+    let shift = 0, cursor = 0, output = '';
+    for (const range of ranges) {
+      if (base.some(fix => sameFix(fix, range.fix))) {
+        shift += range.text.length - (range.end - range.start);
+        continue;
+      }
+      const offset = (row === undefined ? range.offset : 0) + shift;
+      const start = offset + range.start;
+      if (start < cursor || offset + range.end > raw.length) return false;
+      gaps.push({ from: cursor, to: output.length, length: start - cursor });
+      output += raw.slice(cursor, start) + range.text;
+      cursor = offset + range.end;
+    }
+    if (output + raw.slice(cursor) !== (undo ? oldNodes : newNodes).map(n => n.data).join('')) return false;
+    gaps.push({ from: cursor, to: output.length, length: raw.length - cursor });
+
+    // 只保留完全落在不变区间内、平移后仍在原节点且边界完整的金额。
+    let slot = 0, oldStart = 0, newStart = 0;
+    for (const patch of tracked) {
+      while (slot < patch.i) {
+        oldStart += oldNodes[slot].length;
+        newStart += newNodes[slot].length;
+        slot++;
+      }
+      const amounts = new Map(proofAmounts(patch.nextText).map(n => [n.index, n[0]]));
+      const moved = new Map();
+      for (const { index, 0: value } of proofAmounts(patch.old)) {
+        for (const { from, to, length } of gaps) {
+          const offset = oldStart + index - (undo ? to : from);
+          if (offset < 0 || offset + value.length > length) continue;
+          const at = (undo ? from : to) + offset - newStart;
+          if (amounts.get(at) === value) moved.set(index, at);
+        }
+      }
+      patch.mapped = patch.saved.map(part => part.lost.map(start => moved.get(start)));
+      if (patch.mapped.some(row => row.includes(undefined))) return false;
+    }
+    return true;
+  }
+
+  // 同一个段落内也可能有显式换行。回看上一个非空文本节点之前的标签，
+  // 避免把上一行的编号拼到下一行的手填价上。不能用 textContent 判断换行。
+  function afterProofBreak(node, block) {
+    let cursor = node;
+    while (cursor && cursor !== block) {
+      if (!cursor.previousSibling) {
+        cursor = cursor.parentNode;
+        continue;
+      }
+      cursor = cursor.previousSibling;
+      while (cursor.lastChild) cursor = cursor.lastChild;
+      if (cursor.nodeName === 'BR') return true;
+      if (cursor.nodeType === 3 && cursor.data) return false;
+    }
+    return false;
+  }
+
+  // 历史按 innerHTML 保存，相邻文本会合并，空节点会消失。按段拼回行内标签两侧的文字，
+  // 但只在原锚点写回，绝不把同文的另一处当作候选。
+  function proofLayout(nodes) {
+    const slots = new Map();
+    let block, row;
+    for (const node of nodes) {
+      if (node.previousSibling?.nodeType === 3) continue;
+      const value = node.wholeText;
+      if (!value) continue;
+      const parent = node.parentElement.closest('p,h1,h2,h3,h4,h5,h6,li,td,th,figcaption,blockquote,section,div');
+      if (!row || block !== parent || afterProofBreak(node, parent)) {
+        block = parent;
+        row = { text: '', ranges: [], first: slots.size };
+      }
+      slots.set(node, { slot: slots.size, value, row, start: row.text.length });
+      row.text += value;
+    }
+    return slots;
+  }
+
+  // 标签边界不是金额边界。相邻节点补一个数字也能把手填的 10 拼成 110。
+  // 当前稿和每一步历史各用自己的段落快照，先模拟所有改动，再比较手填处的完整数字。
+  function preservesProofPrices(frames, text, patches) {
+    const edits = new Map(patches.map(patch => [patch.i, patch]));
+    return frames.every((frame, step) => {
+      const rows = new Map();
+      for (const { saved } of patches) {
+        const { row, block } = saved[step];
+        if (!rows.has(row)) rows.set(row, { block, parts: [] });
+      }
+      frame.forEach((part, i) => {
+        if (part) rows.get(part.row)?.parts.push({ part, i });
+      });
+      for (const { block, parts } of rows.values()) {
+        let before = '', after = '', end = 0;
+        const points = [];
+        const copy = stop => {
+          const gap = block.slice(end, stop);
+          // 片段之外的数字是后补的，也不能因相邻校对拼成新数。
+          for (const n of gap.matchAll(/[0-9０-９]/g)) points.push([before.length + n.index, after.length + n.index]);
+          before += gap;
+          after += gap;
+        };
+        for (const { part, i } of parts.sort((a, b) => a.part.start - b.part.start)) {
+          if (part.start < end || !block.startsWith(part.old, part.start)) return false;
+          copy(part.start);
+          const edit = edits.get(i);
+          const mapped = edit?.mapped?.[step] || part.lost;
+          part.lost.forEach((index, j) => points.push([before.length + index, after.length + mapped[j]]));
+          before += text[i];
+          after += edit ? edit.nextText : text[i];
+          end = part.start + part.old.length;
+        }
+        copy(block.length);
+        if (!points.length) continue;
+        const left = proofAmounts(before), right = proofAmounts(after);
+        let a = 0, b = 0;
+        for (const [old, next] of points.sort((x, y) => x[0] - y[0])) {
+          while (left[a] && left[a].index + left[a][0].length <= old) a++;
+          while (right[b] && right[b].index + right[b][0].length <= next) b++;
+          if (!left[a] || !right[b] || left[a].index > old || right[b].index > next ||
+              left[a][0] !== right[b][0] || old - left[a].index !== next - right[b].index) return false;
+        }
+      }
+      return true;
+    });
+  }
+
+  function matchesProof(part) {
+    const { row, range, old, start } = part;
+    if (range.start === 0 && range.end === row.text.length) return true;
+    // 原有链接等位置本来就可能同文。只要有一次命中跨出可确认的原文，就不能判定手写处。
+    for (let at = row.text.indexOf(old); at >= 0; at = row.text.indexOf(old, at + 1)) {
+      if (!row.ranges.some(r => r.start <= at && at + old.length <= r.end)) return false;
+    }
+    // 原数和手写数字可能隔着标签，也可能通过小数点或千分位连成新数。
+    if (!/[0-9０-９]/.test(old)) return true;
+    if (!row.numbers) row.numbers = proofAmounts(row.text);
+    return !row.numbers.some(number => {
+      const end = number.index + number[0].length;
+      return number.index < start + old.length && end > start && (number.index < range.start || end > range.end);
+    });
+  }
+
+  function proofPositions(proof, nodes = textNodes(contentArea)) {
+    const slots = proofLayout(nodes);
+    const parts = proof.anchors.map((anchor, i) => {
+      const node = proofNode(anchor);
+      const part = slots.get(node);
+      const old = proof.text[i];
+      if (!part || !old || !node.data.startsWith(old)) return null;
+      if (node === anchor.node) {
+        part.lost = lostProofAmounts(anchor, old);
+        if (!part.lost) return null;
+      } else {
+        // 原来的单文本父元素由 textContent 整体重建。重新跟踪前缀，不能把后补也算进原文。
+        part.lost = anchor.lost;
+        proof.anchors[i] = proofAnchor(node, old.length, part.lost);
+      }
+      part.old = old;
+      part.index = i;
+      return part;
+    });
+    // 只有在原稿和当前段落中都相连，才算连续原文。新添的字不属于这些区间。
+    for (const { row, start, old, index } of slots.values()) {
+      if (!old) continue;
+      const last = row.ranges[row.ranges.length - 1];
+      if (last && last.end === start && last.index + 1 === index) {
+        last.end += old.length;
+        last.index = index;
+      } else {
+        row.ranges.push({ start, end: start + old.length, index });
+      }
+      parts[index].range = row.ranges[row.ranges.length - 1];
+    }
+    return parts.map(part => {
+      if (!part || !matchesProof(part)) return null;
+      const { slot, value, old, start, row } = part;
+      return { slot, value, old, start, row: row.first, block: row.text, lost: part.lost };
+    });
+  }
+
+  function bindSiteProof(session) {
+    observeSiteProof();
+    const nodes = textNodes(contentArea);
+    const proof = { anchors: nodes.map(node => proofAnchor(node)), text: nodes.map(node => node.data), history: [] };
+    proof.positions = proofPositions(proof, nodes);
+    siteProofs.set(session, proof);
+  }
+
+  function proofFragment(html) {
+    const tpl = document.createElement('template');
+    tpl.innerHTML = html;
+    return tpl.content;
+  }
+
+  // 新旧列表分别由内核在同一份原文上排好，只把差异写进仍可核对的原位置。
+  // 不在手改稿里重新搜索同词。全批校验成功后才写入，任何一处失效都不提交。
+  function patchEditedProof(next) {
+    const proof = siteProofs.get(_articleSession);
+    const prev = _articleSession.result;
+    const result = next.result;
+    if (!proof || !prev?.lines || _articleSession.title !== next.title) return false;
+    const source = prev.sourceLines || prev.lines;
+    const target = result.sourceLines || result.lines;
+    if (source.length !== target.length || source.some((line, i) => !sameLine(line, target[i]))) return false;
+    if ((result.appliedTextFixes || []).length !== next.input.textFixes.length) return false;
+    const end = !next.bodyOnly && Number.isInteger(result.siteFooterLineStart) ? result.siteFooterLineStart : source.length;
+    if (prev.lines.slice(end).some((line, i) => !sameLine(line, result.lines[end + i]))) return false;
+    const oldNodes = textNodes(proofFragment(prev.lines.slice(0, end).join('\n')));
+    const newNodes = textNodes(proofFragment(result.lines.slice(0, end).join('\n')));
+    if (oldNodes.length !== newNodes.length) return false;
+    const positions = proofPositions(proof);
+    const frames = [positions, ...proof.history];
+    const patches = [];
+    for (let i = 0; i < oldNodes.length; i++) {
+      const old = oldNodes[i].data;
+      const nextText = newNodes[i].data;
+      if (old === nextText) continue;
+      const node = proofNode(proof.anchors[i]);
+      // 提交前确认每一步都能恢复该处，不能到 Ctrl+Z 消费历史时才发现位置有歧义。
+      if (!node || proof.text[i] !== old || !positions[i] || !node.data.startsWith(old)) return false;
+      const saved = frames.map(step => step[i]);
+      if (saved.some(part => !part)) return false;
+      patches.push({ i, node, old, nextText, saved });
+    }
+    if (!patches.length || !mapProofAmounts(patches, source, end, prev, result, oldNodes, newNodes)) return false;
+    if (!preservesProofPrices(frames, proof.text, patches)) return false;
+    for (const { i, node, old, nextText, saved, mapped } of patches) {
+      writeProofText(node, old, nextText);
+      proof.text[i] = nextText;
+      // 快照保留各自失效的金额，坐标随当前校对平移。整撤时不再按字面重新配对。
+      if (mapped) saved.forEach((part, j) => { part.lost = mapped[j]; });
+      proof.anchors[i] = proofAnchor(node, nextText.length, saved[0].lost);
+    }
+    proof.positions = proofPositions(proof);
+    siteProofs.set(next, proof);
+    return true;
+  }
+
+  // 同一张图有两种写法：导入时预览换成了图片数据，重排出来的可能还是原地址。
+  // 认是不是同一份稿子要按图认，只差写法不算改过正文，也不算原稿变了。
+  function byImage(html) {
+    return String(html || '').replace(/\bsrc=(["'])([^"']+)\1/g, (_, q, src) => {
+      const key = uploadedImageMapKey(src);
+      return `src=${q}${_lazyImageOriginMap.get(key) || key}${q}`;
+    });
+  }
+
+  function sameLine(a, b) {
+    return a === b || byImage(a) === byImage(b);
+  }
+
+  // 预览正文还是不是排出来的这份，没有手改过。
+  function previewUnedited(articleHtml) {
+    const shown = contentArea.innerHTML.split('<!--fbif-preview-footer-->')[0];
+    return [String, byImage].some(normalize => {
+      const [clean, body] = [articleHtml, shown].map(html => {
+        const part = proofFragment(normalize(html));
+        stripTransientEditorArtifacts(part);
+        return part;
+      });
+      return clean.isEqualNode(body);
+    });
+  }
+
+  // 等重排时配图刚加载完、定位高亮到时消失，都只动临时标记，不算改过正文。
+  // 点进段落准备打字仍算，这时换掉整页会丢光标。
+  function previewState() {
+    const copy = proofFragment(contentArea.innerHTML);
+    stripTransientEditorArtifacts(copy);
+    return { copy, editing: contentArea.querySelector('.ed-inline-editing') };
+  }
+
+  function samePreview(before, now) {
+    return before.editing === now.editing && before.copy.isEqualNode(now.copy);
+  }
+
+  // 收到 edit 时 DOM 已改动，入栈的是上一次提交后的位置，与轻编辑的修改前快照对应。
+  function syncSiteProofHistory(action) {
+    const proof = siteProofs.get(_articleSession);
+    if (!proof) return true;
+    if (action === 'edit') {
+      flushProofChanges();
+      proof.history.push(proof.positions);
+      if (proof.history.length > 30) proof.history.shift();
+      proof.positions = proofPositions(proof);
+      return true;
+    }
+    const step = proof.history[proof.history.length - 1];
+    if (!step) return false;
+    const nodes = textNodes(contentArea);
+    const slots = proofLayout(nodes);
+    const restored = step.map(saved => {
+      const node = saved && nodes[saved.slot];
+      const part = slots.get(node);
+      return part && node.data === saved.value && part.start === saved.start && part.row.text === saved.block
+        ? node : null;
+    });
+    // 只校验这一步与当前校对选择不同的位置。旁段手写不参与，也不在别处重找同词。
+    const patches = [];
+    for (let i = 0; i < step.length; i++) {
+      if (!step[i] || step[i].old === proof.text[i]) continue;
+      if (!restored[i]) return false;
+      patches.push({ node: restored[i], old: step[i].old, nextText: proof.text[i] });
+    }
+    for (const { node, old, nextText } of patches) writeProofText(node, old, nextText);
+    proof.history.pop();
+    proof.anchors = restored.map((node, i) => node && proofAnchor(node, proof.text[i].length, step[i].lost));
+    proof.positions = proofPositions(proof, nodes);
+    return true;
+  }
+
   // 校对里改正、撤销：这篇要改的几处整份换掉，走版本门重排（红线 #25）。新导入的文章没有这份，自然清空。
-  async function setTextFixes(fixes) {
+  async function setTextFixes(fixes, options) {
     if (!_articleSession) return false;
     const textFixes = (Array.isArray(fixes) ? fixes : [])
       .map(fix => ({ wrong: String(fix.wrong || ''), correct: String(fix.correct || ''), evidence: String(fix.evidence || '') }));
+    if (options && copiesToFoodTalksCms()) {
+      if (_articleInputPending) return false;
+      if (!options.bodyEdited && !previewUnedited(_articleSession.articleHtml)) return false;
+      // 到版本门提交时才换列表，等待重排期间的打字也不能被覆盖。
+      const edited = options.bodyEdited || !!siteProofs.get(_articleSession)?.retyped;
+      const proofread = { input: { ..._articleSession.input, textFixes }, edited, preview: previewState() };
+      return (await _engineRerender({ proofread })) === true;
+    }
     _articleSession.input = { ...(_articleSession.input || {}), textFixes };
     _lastRenderInput = _articleSession.input;
     return (await _engineRerender()) === true;
@@ -1198,6 +1726,7 @@ export function initApp(initialTemplate, host) {
         const transferMmbiz = !!template.transferMmbiz;
         requiresWechatTransfer = transferMmbiz;
         const needsCopyTransfer = isFeishuDocument && !(window._skipUpload && input.sourceIsDocx && !transferMmbiz);
+        if (copiesToFoodTalksCms() && ready.replacements.size > 0) stagedLazyOriginMap = new Map(ready.replacements);
         if (needsCopyTransfer) {
           const copyReady = await uploadNonCdnImages(session.articleCopy, session.footerCopy, {
             transferMmbiz,
@@ -1238,19 +1767,8 @@ export function initApp(initialTemplate, host) {
             }
             if (nextMap.size > 0) stagedUploadedImageMap = nextMap;
           }
-          if (copiesToFoodTalksCms()) {
-            const originMap = new Map();
-            if (ready.replacements) {
-              for (const [origSrc, dataUrl] of ready.replacements.entries()) {
-                originMap.set(origSrc, dataUrl);
-              }
-            }
-            if (copyReady.materializedReplacements) {
-              for (const [origSrc, dataUrl] of copyReady.materializedReplacements.entries()) {
-                originMap.set(origSrc, dataUrl);
-              }
-            }
-            if (originMap.size > 0) stagedLazyOriginMap = originMap;
+          if (copiesToFoodTalksCms() && copyReady.materializedReplacements?.size > 0) {
+            stagedLazyOriginMap = new Map([...(stagedLazyOriginMap || []), ...copyReady.materializedReplacements]);
           }
           session.articleCopy = copyReady.articleCopy;
           session.footerCopy = copyReady.footerCopy;
@@ -1966,15 +2484,17 @@ export function initApp(initialTemplate, host) {
     setChrome({ view: 'article', layoutNotice: _articleSession?.result?.layoutNotice || '', bodyOnly, title: bodyOnly ? '' : title });
 
     if (window._activeConfig) applyThemeVars(contentArea, window._activeConfig.config);
-    const renderedImages = opts?.preparedPreview
-      ? commitPreparedPreviewContent(contentArea, opts.preparedPreview)
-      : renderPreviewContent(
-        contentArea,
-        _articleHtml,
-        bodyOnly ? '' : _footerHtml,
-        { preparedImages: opts && opts.preparedImages },
-      );
-    hookPreviewImages(renderedImages);
+    if (!opts?.keepPreview) {
+      const renderedImages = opts?.preparedPreview
+        ? commitPreparedPreviewContent(contentArea, opts.preparedPreview)
+        : renderPreviewContent(
+          contentArea,
+          _articleHtml,
+          bodyOnly ? '' : _footerHtml,
+          { preparedImages: opts && opts.preparedImages },
+        );
+      hookPreviewImages(renderedImages);
+    }
     showImportSummary({
       keepProgressVisible: !!(opts && opts.keepProgressVisible),
     });
@@ -3104,6 +3624,7 @@ export function initApp(initialTemplate, host) {
     // 复制、重试、清空
     copyContent,
     copyEditedContent,
+    syncSiteProofHistory,
     syncFailedImageMarks: () => markFailedImages(_failedSrcs),
     copyHTMLSource,
     retryUpload,
@@ -3116,6 +3637,14 @@ export function initApp(initialTemplate, host) {
     restoreSnapshot,
     // 离开编辑器：作废在途工作、不再听规则就绪
     destroy() {
+      if (proofObserver) {
+        proofObserver.disconnect();
+        contentArea.removeEventListener('beforeinput', beforeProofInput, true);
+        contentArea.removeEventListener('paste', beforeProofInput, true);
+        contentArea.removeEventListener('input', flushProofChanges, true);
+        contentArea.removeEventListener('focusout', flushProofChanges, true);
+        contentArea.removeEventListener('fbif:recheck-inline-text', recheckInlineText);
+      }
       window.removeEventListener(EDITOR_EVENTS.rulesReady, onRulesReady);
       invalidatePendingArticleWork();
     },
