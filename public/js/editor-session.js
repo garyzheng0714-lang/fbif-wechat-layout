@@ -999,25 +999,68 @@ export function initApp(initialTemplate, host) {
     return node?.nodeType === 3 && node.parentNode === parent ? node : null;
   }
 
-  function matchesProof(value, old) {
-    return value.startsWith(old) && value.lastIndexOf(old) === 0;
+  // 历史按 innerHTML 保存，相邻文本会合并，空节点会消失。按段拼回行内标签两侧的文字，
+  // 但只在原锚点写回，绝不把同文的另一处当作候选。
+  function proofLayout(nodes) {
+    const slots = new Map();
+    let block, row;
+    for (const node of nodes) {
+      if (node.previousSibling?.nodeType === 3) continue;
+      const value = node.wholeText;
+      if (!value) continue;
+      const parent = node.parentElement.closest('p,h1,h2,h3,h4,h5,h6,li,td,th,figcaption,blockquote,section,div');
+      if (!row || block !== parent) {
+        block = parent;
+        row = { text: '', ranges: [] };
+      }
+      slots.set(node, { slot: slots.size, value, row, start: row.text.length });
+      row.text += value;
+    }
+    return slots;
   }
 
-  // 历史用 innerHTML 保存，相邻文本会合并，空节点会消失。只记原节点在这一步的序号和文字。
-  function proofPositions(proof, nodes = textNodes(contentArea)) {
-    const slots = new Map();
-    for (const node of nodes) {
-      if (node.previousSibling?.nodeType !== 3 && node.wholeText) slots.set(node, slots.size);
+  function matchesProof(part) {
+    const { row, range, old, start } = part;
+    if (range.start === 0 && range.end === row.text.length) return true;
+    // 原有链接等位置本来就可能同文。只要有一次命中跨出可确认的原文，就不能判定手写处。
+    for (let at = row.text.indexOf(old); at >= 0; at = row.text.indexOf(old, at + 1)) {
+      if (!row.ranges.some(r => r.start <= at && at + old.length <= r.end)) return false;
     }
-    return proof.anchors.map((anchor, i) => {
-      const node = proofNode(anchor);
-      const slot = slots.get(node);
-      if (slot == null) return null;
-      const value = node.wholeText;
+    // 原数和手写数字可能隔着标签，也可能通过小数点或千分位连成新数。
+    if (!/[0-9０-９]/.test(old)) return true;
+    if (!row.numbers) row.numbers = Array.from(row.text.matchAll(/[0-9０-９]+(?:[.．][0-9０-９]+|[,，][0-9０-９]{3}(?![0-9０-９]))*/g));
+    return !row.numbers.some(number => {
+      const end = number.index + number[0].length;
+      return number.index < start + old.length && end > start && (number.index < range.start || end > range.end);
+    });
+  }
+
+  function proofPositions(proof, nodes = textNodes(contentArea)) {
+    const slots = proofLayout(nodes);
+    const parts = proof.anchors.map((anchor, i) => {
+      const part = slots.get(proofNode(anchor));
       const old = proof.text[i];
-      const saved = proof.positions?.[i];
-      if (saved && saved.slot === slot && saved.old === old && saved.value === value) return saved;
-      return matchesProof(value, old) ? { slot, value, old } : null;
+      if (!part || !old || !part.value.startsWith(old)) return null;
+      part.old = old;
+      part.index = i;
+      return part;
+    });
+    // 只有在原稿和当前段落中都相连，才算连续原文。新添的字不属于这些区间。
+    for (const { row, start, old, index } of slots.values()) {
+      if (!old) continue;
+      const last = row.ranges[row.ranges.length - 1];
+      if (last && last.end === start && last.index + 1 === index) {
+        last.end += old.length;
+        last.index = index;
+      } else {
+        row.ranges.push({ start, end: start + old.length, index });
+      }
+      parts[index].range = row.ranges[row.ranges.length - 1];
+    }
+    return parts.map(part => {
+      if (!part || !matchesProof(part)) return null;
+      const { slot, value, old, start, row } = part;
+      return { slot, value, old, start, block: row.text };
     });
   }
 
@@ -1050,6 +1093,7 @@ export function initApp(initialTemplate, host) {
     const oldNodes = textNodes(proofFragment(prev.lines.slice(0, end).join('\n')));
     const newNodes = textNodes(proofFragment(result.lines.slice(0, end).join('\n')));
     if (oldNodes.length !== newNodes.length) return false;
+    const positions = proofPositions(proof);
     const patches = [];
     for (let i = 0; i < oldNodes.length; i++) {
       const old = oldNodes[i].data;
@@ -1057,7 +1101,7 @@ export function initApp(initialTemplate, host) {
       if (old === nextText) continue;
       const node = proofNode(proof.anchors[i]);
       // 提交前确认每一步都能恢复该处，不能到 Ctrl+Z 消费历史时才发现位置有歧义。
-      if (!node || proof.text[i] !== old || !matchesProof(node.data, old)) return false;
+      if (!node || proof.text[i] !== old || !positions[i] || !node.data.startsWith(old)) return false;
       if (proof.history.some(step => !step[i])) return false;
       patches.push({ i, node, old, nextText });
     }
@@ -1090,9 +1134,12 @@ export function initApp(initialTemplate, host) {
     const step = proof.history[proof.history.length - 1];
     if (!step) return false;
     const nodes = textNodes(contentArea);
+    const slots = proofLayout(nodes);
     const anchors = step.map(saved => {
       const node = saved && nodes[saved.slot];
-      return node && node.data === saved.value ? proofAnchor(node) : null;
+      const part = slots.get(node);
+      return part && node.data === saved.value && part.start === saved.start && part.row.text === saved.block
+        ? proofAnchor(node) : null;
     });
     // 只校验这一步与当前校对选择不同的位置。旁段手写不参与，也不在别处重找同词。
     const patches = [];
