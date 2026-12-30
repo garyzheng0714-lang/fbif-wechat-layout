@@ -1156,6 +1156,34 @@ function literalReprintMatch(source: ReprintSource, { runs, slotCounts }: Return
   return null
 }
 
+// 先前接受的建议也可能只占一笔价格的前半段。按原稿重放这些建议，
+// 不能把用户刚从 150 删成的 15 当成仍由校对项独占的数字。
+function markEditedReprintPrices(
+  source: ReprintSource, accepted: { edit: ReprintUndo; start: number; value: string }[],
+  before: ReturnType<typeof reprintAmounts>, manual: Set<number>,
+) {
+  if (!accepted.some(item => /[0-9０-９]/.test(item.value))) return
+  const ordered = accepted.map(({ edit, start, value }) => ({
+    at: source.origins[edit.run].offset + edit.at, length: edit.restore.length, start, value,
+  })).sort((a, b) => a.at - b.at)
+  let cursor = source.visible.lastIndexOf('\n', ordered[0].at) + 1
+  let expected = ''
+  const digits: [number, number][] = []
+  for (const { at, length, start, value } of ordered) {
+    expected += source.visible.slice(cursor, at)
+    for (const digit of value.matchAll(/[0-9０-９]/g)) digits.push([start + digit.index, expected.length + digit.index])
+    expected += value
+    cursor = at + length
+  }
+  const end = source.visible.indexOf('\n', cursor)
+  expected += source.visible.slice(cursor, end < 0 ? undefined : end)
+  const amounts = reprintAmounts(expected)
+  for (const [actual, planned] of digits) {
+    if (!sameReprintAmount(before, actual, amounts, planned)) manual.add(actual)
+  }
+}
+
+
 // 建议定位用未校对的原句，金额检查则必须用屏幕上的实际文字。
 // 例如先加“2”再删“为”，或相反，最后一步都可能把手改的 15 拼成 215。
 function keepsReprintPrices(
@@ -1171,6 +1199,7 @@ function keepsReprintPrices(
   const logical = reprintAmounts(runs.slice(first, last + 1).map(item => item.text).join(''))
   let text = '', start = -1
   const manual = new Set<number>()
+  const accepted: { edit: ReprintUndo; start: number; value: string }[] = []
   for (let i = first; i <= last; i++) {
     const line = runs[i]
     const origin = boundReprintOrigin(source, line)
@@ -1183,12 +1212,14 @@ function keepsReprintPrices(
       if (part.node === target) start = text.length + index
       if (part.locked && !part.changed) {
         // 上下标等替换可由多个节点组成。读取真实显示值，不把先前校对还原。
+        const savedStart = text.length
         let node: Node | null = part.node
         for (let j = 0; j < part.locked.inserted.length; j++) {
           if (!node) return false
           text += node.textContent ?? ''
           node = node.nextSibling
         }
+        accepted.push({ edit: part.locked, start: savedStart, value: text.slice(savedStart) })
         continue
       }
       const value = line.text.slice(part.start, part.end)
@@ -1204,11 +1235,12 @@ function keepsReprintPrices(
     }
   }
   if (start < 0) return false
+  const before = reprintAmounts(text)
+  markEditedReprintPrices(source, accepted, before, manual)
   if (!manual.size) return true
   const visible = Array.from(replacement, c => SUPERSCRIPT_MAP[c] ?? SUBSCRIPT_MAP[c] ?? c).join('')
   const next = text.slice(0, start) + visible + text.slice(start + length)
   // 按同一手填数字检查整笔数值及其在数值里的位置，前方增加正常文字不影响它。
-  const before = reprintAmounts(text)
   const after = reprintAmounts(next)
   for (const at of manual) {
     // 命中内部的原文身份已由定位步骤核对，此处只比较两侧的数值。
