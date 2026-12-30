@@ -1433,3 +1433,125 @@ for (const mode of ['选删重输', '逐字退格重输', '先续写再重输', 
     }
   })
 }
+
+it('删首改尾再换版，撤尾保留原段旁词校对和手填价', async () => {
+  const saved = { ...issue }
+  try {
+    Object.assign(issue, { wrong: '10', correct: '12', evidence: '梨10' })
+    const body = await open('前稿')
+    const blocks = ['首段', '乙款一百。梨10元', '尾段'].map((text, i) =>
+      ({ k: 'txt', runs: [{ type: 'txt', text, bold: i === 1 }] }))
+    await act(async () => { expect(await engine.handleBlocks({ blocks }, { bodyOnly: true })).toBe(true) })
+    await waitFor(() => expect(publish.checkState?.fixes[1]?.fixable).toBe(true))
+    const p = body.querySelectorAll('p')[1]
+    editPrice(p, '选删重输', true)
+    fireEvent.focusOut(p)
+    edit(body, 0, '')
+    edit(body, 1, '改尾')
+    await act(async () => { publish.checkActions!.fix(1) })
+    await waitFor(() => expect(publish.checkState?.fixes[1]?.done).toBe(true))
+    await change()
+    const expected = ['乙款一百元。梨10元', '尾段']
+    undo()
+    expect([texts(body), await copied()]).toEqual([expected, expected])
+    undo()
+    await act(async () => { publish.checkActions!.fix(0) })
+    expect(await copied()).toEqual(['首段', ...expected])
+  } finally {
+    Object.assign(issue, saved)
+  }
+})
+
+function retypeNumber(p: Element, digits: string) {
+  fireEvent.click(p)
+  expect(p.getAttribute('contenteditable')).toBe('true')
+  const node = p.firstChild as Text
+  const start = node.data.indexOf(digits)
+  const selection = window.getSelection()!
+  const input = (at: number, count: number, data: string) => {
+    const range = document.createRange()
+    range.setStart(node, at)
+    range.setEnd(node, at + count)
+    selection.removeAllRanges()
+    selection.addRange(range)
+    const init = { inputType: data ? 'insertText' : 'deleteContentBackward', data: data || null }
+    expect(fireEvent.keyDown(p, { key: data || 'Backspace' })).toBe(true)
+    expect(fireEvent(p, new InputEvent('beforeinput', { ...init, bubbles: true, cancelable: true }))).toBe(true)
+    if (count) range.deleteContents()
+    else node.insertData(at, data)
+    fireEvent.input(p, init)
+    selection.removeAllRanges()
+  }
+  input(start, digits.length, '')
+  for (let i = 0; i < digits.length; i++) input(start + i, 0, digits[i])
+  fireEvent.focusOut(p)
+}
+
+for (const [line, digits, wrong, right, evidence] of [
+  ['20盒，梨10元', '20', '10', '12', '梨10'],
+  ['梨10元，甲款错字', '10', '错字', '正字', '甲款错字'],
+] as const) {
+  for (const action of ['撤尾', '撤删段后单撤', '全撤后单撤']) {
+    it('重输数字再改尾，换版校对后' + action + '保留原段旁词和单撤，' + line, async () => {
+      const saved = { ...issue }
+      try {
+        Object.assign(issue, { wrong, correct: right, evidence })
+        const body = await open('首段', line, '尾段')
+        retypeNumber(body.querySelectorAll('p')[1], digits)
+        edit(body, 2, '改尾')
+        const deleted = action !== '撤尾'
+        if (deleted) edit(body, 0, '')
+        await change()
+        await correct()
+        const check = async (fixed: boolean, tail: string) => {
+          const expected = ['首段', fixed ? line.replace(wrong, right) : line, tail]
+          expect([texts(body), await copied()]).toEqual([expected, expected])
+          expect(ctl.articleSession()!.input.textFixes).toEqual(fixed ? [issue] : [])
+        }
+        undo()
+        await check(true, deleted ? '改尾' : '尾段')
+        const early = action === '撤删段后单撤'
+        if (early) await revoke()
+        if (deleted) undo()
+        if (deleted) await check(!early, '尾段')
+        if (!early) await revoke()
+        await check(false, '尾段')
+      } finally {
+        Object.assign(issue, saved)
+      }
+    })
+  }
+}
+
+for (const accepted of [true, false]) {
+  it('重输数字再改尾和删首，恢复旁词后仍保护原价，先校对=' + accepted, async () => {
+    const saved = { ...issue }
+    try {
+      Object.assign(issue, { wrong: '10', correct: '12', evidence: '梨10' })
+      const body = await open('首段', '乙款一百。梨10元', '尾段')
+      const fixWord = async () => {
+        await waitFor(() => expect(publish.checkState?.fixes[1]?.fixable).toBe(true))
+        await act(async () => { await publish.checkActions!.fix(1) })
+        await waitFor(() => expect(publish.checkState?.fixes[1]?.done).toBe(true))
+      }
+      if (accepted) await fixWord()
+      retypeNumber(body.querySelectorAll('p')[1], '10')
+      edit(body, 2, '改尾')
+      edit(body, 0, '')
+      await change()
+      if (!accepted) await fixWord()
+      for (const tail of ['改尾', '尾段']) {
+        undo()
+        await waitFor(() => expect(publish.checkState?.fixes[1]?.done).toBe(true))
+        await act(async () => { await publish.checkActions!.fix(0) })
+        const expected = ['首段', '乙款一百元。梨10元', tail]
+        expect([texts(body), await copied()]).toEqual([expected, expected])
+        expect(publish.checkState?.fixes.map(f => f.done)).toEqual([false, true])
+      }
+      await act(async () => { await publish.checkActions!.undo(1) })
+      expect(await copied()).toEqual(['首段', '乙款一百。梨10元', '尾段'])
+    } finally {
+      Object.assign(issue, saved)
+    }
+  })
+}

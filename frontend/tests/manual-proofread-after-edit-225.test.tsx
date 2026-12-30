@@ -1334,3 +1334,84 @@ for (const withHistory of [false, true]) {
     expect(body.querySelector('strong')!.textContent).toBe(line)
   })
 }
+
+// 先改数字使原本唯一的证据重复，删重仍须认原稿末笔，不能借用手输的第三笔。
+const fourPrices = '10元，十元，10元，10元，错字'
+const normalizePrice = { wrong: '十', correct: '10', evidence: '十元' }
+const dropLastPrice = { wrong: '元，10元', correct: '元', evidence: '10元，10元' }
+const thirdPrice = { wrong: '10', correct: '12', evidence: '十元，10元' }
+
+for (const action of ['改正', '全部改正']) {
+  for (const history of [false, true]) {
+    it('合并末笔重复价，' + (history ? '整撤旁段后' : '直接') + action + '保留手填第三笔', async () => {
+      const body = await open(['售价：<strong>' + fourPrices + '</strong>', '旁段'],
+        [normalizePrice, dropLastPrice, thirdPrice, tailWord])
+      const p = body.firstElementChild!
+      editPrice(p, '选删重输', true, fourPrices.indexOf('十元，') + 3)
+      fireEvent.focusOut(p)
+      await click('改正')
+      expect(body.querySelector('strong')!.textContent).toBe('10元，10元，10元，10元，错字')
+      await click('改正')
+      const expected = '10元，10元，10元，错字'
+      expect(p.textContent!.includes(expected)).toBe(true)
+      if (history) {
+        edit(body.children[1], '后补')
+        undoEdit()
+        expect(body.children[1].textContent).toBe('旁段')
+      }
+      await click(action)
+      expect(body.querySelector('strong')!.textContent).toBe(expected)
+      expect(ctl.store.get().ftCheck!.fixes.map(f => f.done)).toEqual([true, true, false, false])
+      await click('撤销')
+      expect(body.querySelector('strong')!.textContent).toBe('10元，十元，10元，错字')
+      await click('撤销')
+      expect(body.querySelector('strong')!.textContent).toBe(fourPrices)
+      await click('全部改正')
+      expect(body.querySelector('strong')!.textContent).toBe(fourPrices)
+      expect(fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })).toBe(true)
+    })
+  }
+}
+
+for (const history of [false, true]) {
+  it('跨加粗边界的重复字，' + (history ? '整撤旁段后' : '直接') + '批改两轮并单撤', async () => {
+    const body = await open(['每<strong>盒盒梨10元，错字</strong>', '旁段'],
+      [{ wrong: '每盒盒', correct: '每盒', evidence: '每盒盒梨' }, tailWord])
+    const p = body.firstElementChild!
+    editPrice(p, '选删重输', true)
+    fireEvent.focusOut(p)
+    if (history) edit(body.children[1], '后补')
+    for (let round = 0; round < 2; round++) {
+      await click('全部改正')
+      const expected = '盒梨10元，正字'
+      expect(body.querySelector('strong')!.textContent).toBe(expected)
+      expect(ctl.store.get().ftCheck!.fixes.map(f => f.done)).toEqual([true, true])
+      if (history && !round) undoEdit()
+      expect(body.firstElementChild!.textContent).toBe('每' + expected)
+      await click('撤销')
+      expect(body.querySelector('strong')!.textContent).toBe('盒盒梨10元，正字')
+      await click('撤销')
+      expect(body.firstElementChild!.textContent).toBe('每盒盒梨10元，错字')
+    }
+  })
+}
+
+for (const mode of ['选删后撤回删除', '选删重输'] as const) {
+  it('第三笔' + mode + '，逐项删重后授权仍跟随原位', async () => {
+    const body = await open(['售价：<strong>' + fourPrices + '</strong>'],
+      [normalizePrice, dropLastPrice, thirdPrice, tailWord])
+    const p = body.firstElementChild!
+    editPrice(p, mode, true, fourPrices.indexOf('十元，') + 3)
+    fireEvent.focusOut(p)
+    const valid = mode === '选删后撤回删除'
+    for (let round = 0; round < 2; round++) {
+      await click('改正')
+      await click('改正')
+      await click('全部改正')
+      const expected = valid ? '10元，10元，12元，正字' : '10元，10元，10元，错字'
+      expect(body.querySelector('strong')!.textContent).toBe(expected)
+      for (let i = 0; i < (valid ? 4 : 2); i++) await click('撤销')
+      expect(body.querySelector('strong')!.textContent).toBe(fourPrices)
+    }
+  })
+}

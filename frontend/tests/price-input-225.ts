@@ -6,13 +6,13 @@ export const priceEdits = ['选删重输', '先续写再选删重输', '逐字�
 export const extraPrice = '是旧价，现价梨13元'
 
 // jsdom 没有键盘默认输入。只在选区对应的原 Text 上执行按键，整页撤销由编辑器接管。
-export function editPrice(p: Element, mode: typeof priceEdits[number] | '直接替换撤回', repeatOnly = false) {
+export function editPrice(p: Element, mode: typeof priceEdits[number] | '直接替换撤回', repeatOnly = false, from = 0) {
   fireEvent.click(p)
   expect(p.getAttribute('contenteditable')).toBe('true')
   const strong = p.querySelector('strong')!
   const word = strong.textContent!
   const text = Array.from(strong.childNodes).find(n => /1[02]/.test(n.nodeValue || '')) as Text
-  const start = text.data.indexOf('1')
+  const start = text.data.indexOf('1', from)
   const digits = text.data.slice(start, start + 2)
   const selection = window.getSelection()!
   const input = (node: Text, from: number, to: number, inputType: string, data = '') => {
