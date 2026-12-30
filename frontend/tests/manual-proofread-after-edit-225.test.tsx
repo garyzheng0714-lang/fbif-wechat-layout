@@ -1532,3 +1532,21 @@ it('跨标签金额先重输再改尾，撤尾前后不能单撤把原价拼回�
   expect(body.firstElementChild!.textContent).toBe('原价10元')
   expect(ctl.store.get().ftCheck!.fixes[0].done).toBe(true)
 })
+
+for (const separator of ['<br>', '<span><br></span>', '<em></em><br><em></em>', '']) {
+  for (const singleUndo of [false, true]) {
+    it('编号与价格的换行边界，' + (separator || '紧邻') + '，单撤=' + singleUndo, async () => {
+      const body = await open('商品编号1' + separator + '<strong>10元</strong>', [
+        { wrong: '商品编号1', correct: '商品编号2', evidence: '商品编号1' },
+      ])
+      if (singleUndo) await click('改正')
+      const p = body.firstElementChild!
+      editPrice(p, '选删重输', true)
+      fireEvent.focusOut(p)
+      await click(singleUndo ? '撤销' : '改正')
+      const done = separator ? !singleUndo : singleUndo
+      expectProofPrice(body, '商品编号' + (done ? '2' : '1') + '10元', done)
+      expect(p.querySelectorAll('br')).toHaveLength(separator ? 1 : 0)
+    })
+  }
+}

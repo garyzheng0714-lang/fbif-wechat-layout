@@ -50,9 +50,12 @@ vi.mock('../src/lib/kernel', async original => ({
           lines: blocks.map(block => {
             const p = document.createElement('p')
             p.dataset.variant = opts.context.pack.id
+            // 编号单独成行的模板。普通模板仍保留连续的行内文字。
+            const numbered = block.runs[0]?.text.startsWith('商品编号')
             for (const run of block.runs) {
+              if (numbered && run.bold) p.appendChild(document.createElement('br'))
               const parent = run.bold ? p.appendChild(document.createElement('strong')) : p
-              parent.append(run.text)
+              parent.append(numbered ? run.text.trimEnd() : run.text)
             }
             return p.outerHTML
           }).concat(opts.manualStrategy ? ['<aside class="ft-footer">' + opts.context.pack.id + '/' + opts.manualStrategy + '</aside>'] : []),
@@ -1463,6 +1466,57 @@ it('删首改尾再换版，撤尾保留原段旁词校对和手填价', async (
   }
 })
 
+for (const [prefix, bold, at, data, wrong, correctTo, undoPrice, edited, allowed] of [
+  ['原价', '10元', 0, '2', '原价', '原价1', false, '原价210元'],
+  ['原价', '10', 2, '2', '原价', '原价1', false, '原价102'],
+  ['原价210元', '', 2, '', '原价', '原价1', false, '原价10元'],
+  ['原价120元', '', 3, '', '原价', '原价1', false, '原价10元'],
+  ['原价1', '', 2, '2', '原价1', '原价', true, '原价2'],
+  ['原', '价1', 1, '2', '价1', '价', true, '原价2'],
+  ['现价', '10元', 0, '2', '现价', '原价', true, '原价210元', '现价210元'],
+  ['20盒，原价10元', '', 6, '2', '20', '22', false, '20盒，原价210元', '22盒，原价210元'],
+] as const) {
+  it('手改数字换版，' + prefix + (bold ? '加粗' + bold : '') + (undoPrice ? '单撤' : '校对'), async () => {
+    const saved = { ...issue }
+    try {
+      Object.assign(issue, { wrong, correct: correctTo, evidence: wrong })
+      const body = await open('前稿')
+      const runs = [prefix, bold].filter(Boolean).map((text, i) => ({ type: 'txt', text, bold: i === 1 }))
+      const blocks = [{ k: 'txt', runs }, { k: 'txt', runs: [{ type: 'txt', text: '尾段' }] }]
+      await act(async () => { expect(await engine.handleBlocks({ blocks }, { bodyOnly: true })).toBe(true) })
+      await waitFor(() => expect(publish.checkState?.fixes[0]?.fixable).toBe(true))
+      if (undoPrice) await correct()
+      const p = body.querySelector('p')!
+      fireEvent.click(p)
+      const node = (bold ? p.querySelector('strong')! : p).firstChild as Text
+      const selection = window.getSelection()!
+      selection.setBaseAndExtent(node, at, node, at + (data ? 0 : 1))
+      const init = { inputType: data ? 'insertText' : 'deleteContentBackward', data: data || null }
+      expect(fireEvent.keyDown(p, { key: data || 'Backspace' })).toBe(true)
+      expect(fireEvent(p, new InputEvent('beforeinput', { ...init, bubbles: true, cancelable: true }))).toBe(true)
+      if (data) node.insertData(at, data)
+      else selection.getRangeAt(0).deleteContents()
+      fireEvent.input(p, init)
+      selection.removeAllRanges()
+      fireEvent.focusOut(p)
+      await change()
+      expect(texts(body)).toEqual([edited, '尾段'])
+      await waitFor(() => expect(publish.checkState?.fixes[0]?.done).toBe(undoPrice))
+      await act(async () => {
+        if (undoPrice) await publish.checkActions!.undo(0)
+        else await publish.checkActions!.fix(0)
+      })
+      const rows = [allowed ?? edited, '尾段']
+      expect([texts(body), await copied()]).toEqual([rows, rows])
+      const done = allowed ? !undoPrice : undoPrice
+      expect(publish.checkState?.fixes[0]?.done).toBe(done)
+      expect(ctl.articleSession()!.input.textFixes || []).toEqual(done ? [issue] : [])
+    } finally {
+      Object.assign(issue, saved)
+    }
+  })
+}
+
 function retypeNumber(p: Element, digits: string) {
   fireEvent.click(p)
   expect(p.getAttribute('contenteditable')).toBe('true')
@@ -1633,38 +1687,42 @@ for (const [ops, prior] of [['尾句', false], ['首句尾', true], ['尾句首'
     }
   })
 }
-
-for (const undoPrice of [true, false]) {
-  for (const replay of ['直接', '换版', '撤尾换版', '换版撤尾', '换两次']) {
-    it('换版金额边界校验，' + replay + '，单撤=' + undoPrice, async () => {
-      const saved = { ...issue }
-      try {
-        const prefix = undoPrice ? '原价2' : '原价'
-        Object.assign(issue, { wrong: prefix, correct: undoPrice ? '原价' : '原价1', evidence: prefix })
-        const body = await open('换价')
-        const blocks = [
-          { k: 'txt', runs: [{ type: 'txt', text: prefix }, { type: 'txt', text: '10元', bold: true }] },
-          { k: 'txt', runs: [{ type: 'txt', text: '尾段' }] },
-        ]
-        await act(async () => { expect(await engine.handleBlocks({ blocks }, { bodyOnly: true })).toBe(true) })
-        await waitFor(() => expect(publish.checkState?.fixes[0]?.fixable).toBe(true))
-        if (undoPrice) await correct()
-        const p = body.querySelectorAll('p')[0]
-        editPrice(p, '选删重输', true)
-        fireEvent.focusOut(p)
-        edit(body, 1, '改尾')
-        if (replay === '撤尾换版') undo()
-        if (replay !== '直接') await change()
-        if (replay === '换版撤尾') undo()
-        if (replay === '换两次') await change('ft-default')
-        await waitFor(() => expect(publish.checkState?.fixes[0]?.done).toBe(undoPrice))
-        await act(async () => {
-          if (undoPrice) await publish.checkActions!.undo(0)
-          else await publish.checkActions!.fix(0)
-        })
-        expect([texts(body)[0], (await copied())[0]]).toEqual(['原价10元', '原价10元'])
-        expect(publish.checkState?.fixes[0]?.done).toBe(undoPrice)
-      } finally { Object.assign(issue, saved) }
-    })
+for (const split of [false, true]) {
+  for (const undoPrice of [true, false]) {
+    for (const replay of ['直接', '换版', '撤尾换版', '换版撤尾', '换两次']) {
+      it('换版金额边界校验，' + replay + '，分行=' + split + '，单撤=' + undoPrice, async () => {
+        const saved = { ...issue }
+        try {
+          const prefix = split ? (undoPrice ? '商品编号2' : '商品编号1') : (undoPrice ? '原价2' : '原价')
+          const replacement = split ? (undoPrice ? '商品编号1' : '商品编号2') : (undoPrice ? '原价' : '原价1')
+          Object.assign(issue, { wrong: prefix, correct: replacement, evidence: prefix })
+          const body = await open('换价')
+          const blocks = [
+            { k: 'txt', runs: [{ type: 'txt', text: prefix }, { type: 'txt', text: '10元', bold: true }] },
+            { k: 'txt', runs: [{ type: 'txt', text: '尾段' }] },
+          ]
+          await act(async () => { expect(await engine.handleBlocks({ blocks }, { bodyOnly: true })).toBe(true) })
+          await waitFor(() => expect(publish.checkState?.fixes[0]?.fixable).toBe(true))
+          if (undoPrice) await correct()
+          const p = body.querySelectorAll('p')[0]
+          editPrice(p, '选删重输', true)
+          fireEvent.focusOut(p)
+          edit(body, 1, '改尾')
+          if (replay === '撤尾换版') undo()
+          if (replay !== '直接') await change()
+          if (replay === '换版撤尾') undo()
+          if (replay === '换两次') await change('ft-default')
+          await waitFor(() => expect(publish.checkState?.fixes[0]?.done).toBe(undoPrice))
+          await act(async () => {
+            if (undoPrice) await publish.checkActions!.undo(0)
+            else await publish.checkActions!.fix(0)
+          })
+          if (split) expect(body.querySelector('br')).not.toBeNull()
+          const expected = split ? '商品编号210元' : '原价10元'
+          expect([texts(body)[0], (await copied())[0]]).toEqual([expected, expected])
+          expect(publish.checkState?.fixes[0]?.done).toBe(split ? !undoPrice : undoPrice)
+        } finally { Object.assign(issue, saved) }
+      })
+    }
   }
 }

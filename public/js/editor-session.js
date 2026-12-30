@@ -503,7 +503,33 @@ export function initApp(initialTemplate, host) {
     return node;
   }
 
+  // 换版后以新节点为底稿。只放行整笔数值和每个数字的原端点都还对应的金额。
+  function editedProofAmounts(anchor, node, old, start) {
+    if (!node || node.data === old) return [];
+    // 只在原文前后补了非数字时，仍沿用原来的整行匹配。
+    if (start >= 0 && !/[0-9０-９]/.test(node.data.slice(0, start) + node.data.slice(start + old.length))) return [];
+    const amounts = new Map(proofAmounts(node.data).map(n => [n.index, n[0]]));
+    if (amounts.size && node === anchor.node) {
+      const { span, digits, lost } = anchor;
+      const offsets = new Map();
+      if (span.startContainer === node) offsets.set(0, span.startOffset - 1);
+      if (span.endContainer === node) offsets.set(old.length - 1, span.endOffset - 1);
+      for (const { offset, range } of digits) {
+        if (range.startContainer === node) offsets.set(offset - 1, range.startOffset - 1);
+      }
+      for (const n of proofAmounts(old)) {
+        const at = offsets.get(n.index);
+        if (lost.includes(n.index) || amounts.get(at) !== n[0]) continue;
+        if (Array.from(n[0].matchAll(/[0-9０-９]/g)).every(d => offsets.get(n.index + d.index) === at + d.index)) {
+          amounts.delete(at);
+        }
+      }
+    }
+    return [...amounts.keys()];
+  }
+
   function manualProofRows(proof, previous = proof.rows) {
+    const seen = new Set();
     const valid = new Set();
     const amounts = new Map();
     const rows = new Map(Array.from(contentArea.children, row =>
@@ -511,23 +537,38 @@ export function initApp(initialTemplate, host) {
     proof.anchors.forEach((anchor, j) => {
       if (!anchor) return;
       const node = proofNode(anchor);
-      const start = node ? proofTextStart(anchor, node, proof.text[j]) : -1;
+      if (node) seen.add(node);
+      const old = proof.text[j];
+      const start = node ? proofTextStart(anchor, node, old) : -1;
       // 首尾也是金额时，首尾锚点可能失效，仍须核对原节点和完整位置记录。
       const position = proof.positions[j];
       const same = node === anchor.node && node.data === position?.value;
-      const lost = same || (start === 0 && node === anchor.node) ? lostProofAmounts(anchor, proof.text[j]) : anchor.lost;
+      const lost = same || (start === 0 && node === anchor.node) ? lostProofAmounts(anchor, old) : anchor.lost;
+      const edited = editedProofAmounts(anchor, node, old, start);
       if (start >= 0 && lost?.length === 0) {
-        if (position && node.data === proof.text[j]) valid.add(node);
-        return;
+        if (position && node.data === old) valid.add(node);
+        if (!edited.length) return;
+        // 正常续写保留可校对的原文前缀，手添的数字留给整段金额校验。
+        if (same && !locateTextFix(node.data.slice(1), old)) {
+          valid.add(node);
+          amounts.set(node, { length: old.length });
+        }
       }
       if (same && lost?.length) amounts.set(node, { length: position.old.length, lost });
+      else if (!same && edited.length) amounts.set(node, { length: node.length, lost: edited });
       const row = proofRow(anchor.parent);
       if (rows.has(row)) rows.set(row, { ...rows.get(row), lost: true });
     });
     for (const [row, saved] of rows) {
-      if (!saved.lost) continue;
-      const parts = textNodes(row).map(node => ({ value: node.data, valid: valid.has(node), ...amounts.get(node) }));
-      rows.set(row, { ...saved, parts });
+      const changed = saved.text != null && saved.text !== row.textContent;
+      if (!saved.lost && !changed) continue;
+      const nodes = textNodes(row);
+      // 相邻插入或整段重建时，新文本节点没有旧锚点。
+      const added = changed ? nodes.filter(node => !seen.has(node) && /[0-9０-９]/.test(node.data)) : [];
+      if (!saved.lost && !added.length) continue;
+      for (const node of added) amounts.set(node, { length: node.length, lost: proofAmounts(node.data).map(n => n.index) });
+      const parts = nodes.map(node => ({ value: node.data, valid: valid.has(node), ...amounts.get(node) }));
+      rows.set(row, { ...saved, lost: true, parts });
     }
     return rows;
   }
@@ -556,6 +597,8 @@ export function initApp(initialTemplate, host) {
     const prev = textNodes(proofFragment(before));
     const next = textNodes(proofFragment(after));
     if (!nodes || nodes.length !== prev.length || prev.length !== next.length) return null;
+    const layout = proofLayout(nodes);
+    if (layout.size !== parts.length) return null;
     const updated = parts.slice();
     for (let j = 0; j < nodes.length; j++) {
       if (prev[j].data === next[j].data) continue;
@@ -581,14 +624,12 @@ export function initApp(initialTemplate, host) {
       updated[j] = { ...part, value: nodes[j].data, length: value.length, lost: mapped };
     }
     // 换版恢复使用的是按段保存的节点，仍须同时核对标签两边和手写续文。
-    const block = parts.map(part => part.value).join('');
     const text = parts.map(part => part.value.slice(0, part.length));
     const patches = [];
-    let start = 0;
     const frame = parts.map((part, j) => {
-      const saved = { row: 0, start, block, old: text[j], lost: part.lost || [] };
-      start += part.value.length;
       if (!usableProofPart(part)) return null;
+      const { row, start } = layout.get(nodes[j]);
+      const saved = { row: row.first, start, block: row.text, old: text[j], lost: part.lost || [] };
       if (updated[j] !== part) {
         const { value, length, lost } = updated[j];
         patches.push({ i: j, nextText: value.slice(0, length), saved: [saved], mapped: [lost] });
@@ -1719,6 +1760,23 @@ export function initApp(initialTemplate, host) {
     return true;
   }
 
+  // 同一个段落内也可能有显式换行。回看上一个非空文本节点之前的标签，
+  // 避免把上一行的编号拼到下一行的手填价上。不能用 textContent 判断换行。
+  function afterProofBreak(node, block) {
+    let cursor = node;
+    while (cursor && cursor !== block) {
+      if (!cursor.previousSibling) {
+        cursor = cursor.parentNode;
+        continue;
+      }
+      cursor = cursor.previousSibling;
+      while (cursor.lastChild) cursor = cursor.lastChild;
+      if (cursor.nodeName === 'BR') return true;
+      if (cursor.nodeType === 3 && cursor.data) return false;
+    }
+    return false;
+  }
+
   // 历史按 innerHTML 保存，相邻文本会合并，空节点会消失。按段拼回行内标签两侧的文字，
   // 但只在原锚点写回，绝不把同文的另一处当作候选。
   function proofLayout(nodes) {
@@ -1728,8 +1786,8 @@ export function initApp(initialTemplate, host) {
       if (node.previousSibling?.nodeType === 3) continue;
       const value = node.wholeText;
       if (!value) continue;
-      const parent = node.parentElement.closest('p,h1,h2,h3,h4,h5,h6,li,td,th,figcaption,blockquote,section,div');
-      if (!row || block !== parent) {
+      const parent = node.parentElement?.closest('p,h1,h2,h3,h4,h5,h6,li,td,th,figcaption,blockquote,section,div');
+      if (!row || block !== parent || afterProofBreak(node, parent)) {
         block = parent;
         row = { text: '', ranges: [], first: slots.size };
       }
