@@ -576,8 +576,16 @@ function canShareReprintEdge(
   return bothGrow ? retained(left) && retained(right) : retained(left) || retained(right)
 }
 
-type ReprintOrigin = { text: string; offset: number; slot: number; index: number }
-type ReprintSource = { html: string; visible: string; origins: ReprintOrigin[]; parents: WeakMap<Node, ReprintOrigin[]> }
+type ReprintOrigin = { text: string; offset: number; slot: number; index: number; slotCount: number }
+interface ReprintSource {
+  html: string
+  visible: string
+  origins: ReprintOrigin[]
+  parents: WeakMap<Node, ReprintOrigin[]>
+  blocks: WeakMap<Node, {
+    tag: string; container: WeakSet<Node>; slots: ReprintOrigin[]; size: number; order: WeakMap<Node, number>
+  }>
+}
 
 function bindReprintParent(parents: ReprintSource['parents'], parent: Node, origin: ReprintOrigin) {
   const slots = parents.get(parent) ?? []
@@ -610,6 +618,7 @@ function collectReprintRuns(root: Node, done: AppliedFixes) {
   type Span = { node: Node; start: number; end: number; locked: ReprintUndo | undefined; changed: boolean }
   type Run = { text: string; offset: number; spans: Span[]; parent: Node; slot: number }
   const runs: Run[] = []
+  const slotCounts = new WeakMap<Node, number>()
   let visible = ''
   const pending = new Set(Object.values(done))
   function visit(parent: Node) {
@@ -642,9 +651,10 @@ function collectReprintRuns(root: Node, done: AppliedFixes) {
       visible += text
       run.spans.push({ node: first, start, end: run.text.length, locked: edit, changed: group?.changed ?? false })
     }
+    if (slot) slotCounts.set(parent, slot)
   }
   visit(root)
-  return { runs, visible, pending }
+  return { runs, visible, pending, slotCounts }
 }
 
 // 只保留原句和弱键，不让撤销历史持有旧正文树。
@@ -653,11 +663,13 @@ function bindReprintSource(root: Node | null, html = (root as HTMLElement | null
   const original = collectReprintRuns(root, {})
   const parents = new WeakMap<Node, ReprintOrigin[]>()
   const origins = original.runs.map(({ text, offset, parent, slot }, index) => {
-    const origin = { text, offset, slot, index }
+    const origin = { text, offset, slot, index, slotCount: original.slotCounts.get(parent)! }
     bindReprintParent(parents, parent, origin)
     return origin
   })
-  return { html, visible: original.visible, origins, parents }
+  const source: ReprintSource = { html, visible: original.visible, origins, parents, blocks: new WeakMap() }
+  bindReprintBlocks(root, source, {})
+  return source
 }
 
 // innerHTML 会合并相邻文本。只记下仍能核对的片段边界与序号，不持有旧 DOM。
@@ -671,6 +683,43 @@ function reprintParents(root: Node) {
   const walk = document.createTreeWalker(root)
   for (let n = walk.nextNode(); n; n = walk.nextNode()) if (n.nodeValue === null) parents.push(n)
   return parents
+}
+
+// 切换正文和标题会更换父标签、增删空行，但会按原顺序移动整段子节点。
+// 仅将同一容器里整组原节点的绑定迁给新标签。相同文字、克隆或局部搬移都不能证明来源。
+function bindReprintBlocks(root: Node, source: ReprintSource, done: AppliedFixes) {
+  const blocks: ReprintSource['blocks'] = new WeakMap()
+  let next = done
+  for (const parent of reprintParents(root)) {
+    const first = parent.firstChild
+    if (!first || !parent.parentNode || !/^(?:P|H[2-4])$/.test(parent.nodeName)) continue
+    const children = Array.from(parent.childNodes)
+    let slots = source.parents.get(parent)
+    const prev = source.blocks.get(first)
+    const same = prev && prev.container.has(parent.parentNode) && prev.size === children.length &&
+      children.every((node, i) => prev.order.get(node) === i)
+    if (same && prev.tag === parent.nodeName && prev.slots === slots) {
+      blocks.set(first, prev)
+      continue
+    }
+    if (!slots) {
+      if (!same || prev.tag === parent.nodeName) continue
+      slots = prev.slots
+      source.parents.set(parent, slots)
+      // 校对片段仍是原句上下文，不能借换标签恢复旧单撤权限或改写历史表。
+      for (const [key, edit] of Object.entries(done)) {
+        if (!slots.some(origin => origin.index === edit.run) || !children.some(n => edit.inserted[0].has(n))) continue
+        if (next === done) next = { ...done }
+        next[Number(key)] = { ...edit, contextOnly: true, parent: new WeakSet<Node>([parent]) }
+      }
+    }
+    blocks.set(first, {
+      tag: parent.nodeName, container: new WeakSet<Node>([parent.parentNode]), slots,
+      size: children.length, order: new WeakMap<Node, number>(children.map((node, i) => [node, i])),
+    })
+  }
+  source.blocks = blocks
+  return next
 }
 
 function captureReprintRuns(root: HTMLElement, source: ReprintSource, done: AppliedFixes, removed: boolean): ReprintCheckpoint {
@@ -768,13 +817,58 @@ function rebindIntactReprintRuns(root: Node, source: ReprintSource, checkpoint: 
   return { ...source, parents }
 }
 
+// 缺少原句证据时，按原稿顺序选定第一处尚未校对的原词。
+// 目标失联、手改或无法核对时立即停下，不能顺延到当前正文里的下一处同词。
+function literalReprintMatch(source: ReprintSource, { runs, slotCounts }: ReturnType<typeof collectReprintRuns>, wrong: string) {
+  const bound = new Map<ReprintOrigin, (typeof runs)[number] | null>()
+  for (const run of runs) {
+    const origin = source.parents.get(run.parent)?.[run.slot]
+    if (origin) bound.set(origin, bound.has(origin) ? null : run)
+  }
+  for (const origin of source.origins) {
+    let at = origin.text.indexOf(wrong)
+    if (at < 0) continue
+    const run = bound.get(origin)
+    if (!run || slotCounts.get(run.parent) !== origin.slotCount) return null
+    // 手写覆盖已改片段后长短可能变化。先按整组原字数算占用区间，不能混用现文偏移。
+    let original = ''
+    const occupied: { start: number; end: number }[] = []
+    for (const part of run.spans) {
+      const start = original.length
+      original += part.locked?.restore ?? part.node.nodeValue ?? ''
+      if (part.locked?.run === origin.index && origin.text.startsWith(part.locked.restore, start)) {
+        occupied.push({ start, end: original.length })
+      }
+    }
+    while (at >= 0 && occupied.some(part => part.start <= at && part.end >= at + wrong.length)) {
+      at = origin.text.indexOf(wrong, at + 1)
+    }
+    if (at < 0) continue
+    // 删除前一个同词可能使后一个恰好前移至原偏移。还要核对后一个同词的位置。
+    if (origin.text.indexOf(wrong, at + 1) !== original.indexOf(wrong, at + 1)) return null
+    const limit = at + wrong.length
+    if (origin.text.slice(0, limit) !== original.slice(0, limit) &&
+        (origin.text.length !== original.length || origin.text.slice(at) !== original.slice(at))) return null
+    let start = at
+    for (const part of run.spans) {
+      if (!part.changed || !part.locked) continue
+      const beforeEnd = part.start + part.locked.restore.length
+      if (beforeEnd <= start) start += part.end - beforeEnd
+      else if (part.start < start + wrong.length) return null
+    }
+    return run.text.startsWith(wrong, start) ? { run, start, end: start + wrong.length } : null
+  }
+  return null
+}
+
 function locateReprintEdit(
   root: Node, wrong: string, correct: string, evidence: string, done: AppliedFixes,
   source?: ReprintSource | null, locate?: EditorController['locateTextFix'],
 ) {
   if (!wrong || !source) return null
-  const { runs, visible, pending } = collectReprintRuns(root, done)
-  let hit: { run: (typeof runs)[number]; start: number; end: number } | undefined
+  const collected = collectReprintRuns(root, done)
+  const { runs, visible, pending } = collected
+  let hit: { run: (typeof runs)[number]; start: number; end: number } | null
   if (evidence) {
     if (!locate) return null
     // 由转稿引擎把整句和错词映射回原文。分开找，避免句子缺失时降级到其他段的同词。
@@ -806,30 +900,7 @@ function locateReprintEdit(
         compactReprintText(actual) !== compactReprintText(wrong))) return null
     hit = { run, start, end }
   } else {
-    // 缺少证据时仍按字面找第一个未被占用的原词。
-    for (const run of runs) {
-      const origin = source.parents.get(run.parent)?.[run.slot]
-      if (!origin || !origin.text.includes(wrong)) continue
-      // 同一组节点被手改后可能变长。只用它确认两侧的原文，不能覆盖手改区域。
-      const aligned = origin.text === run.text || (run.spans.some(part => part.changed) &&
-        origin.text === run.spans.map(part => part.locked?.restore ?? part.node.nodeValue).join(''))
-      let uncertain = false
-      for (let start = run.text.indexOf(wrong); start >= 0; start = run.text.indexOf(wrong, start + 1)) {
-        const end = start + wrong.length
-        if (run.spans.some(part => part.changed ? part.start < end && part.end > start :
-            part.locked && part.start <= start && part.end >= end)) continue
-        if (!aligned && origin.text.slice(0, end) !== run.text.slice(0, end) &&
-            (origin.text.length !== run.text.length || origin.text.slice(start) !== run.text.slice(start))) {
-          uncertain = true
-          continue
-        }
-        hit = { run, start, end }
-        break
-      }
-      if (hit) break
-      // 这一段原来就有候选，整段被重写后已无法复核位置。不能顺延到别段的同文。
-      if (uncertain) return null
-    }
+    hit = literalReprintMatch(source, collected, wrong)
   }
   if (!hit) return null
 
@@ -888,6 +959,14 @@ function withoutSiteFlash(html: string) {
 
 function sameReprintHtml(a: string, b?: string | null) {
   return a === b || (b != null && withoutSiteFlash(a) === withoutSiteFlash(b))
+}
+
+// 只在原稿上允许提示降级到全文查找。整段克隆出来的 HTML 也可能完全一样。
+function intactReprintSource(root: HTMLElement, source: ReprintSource | null) {
+  if (!source || !sameReprintHtml(root.innerHTML, source.html)) return false
+  const { runs } = collectReprintRuns(root, {})
+  return runs.length === source.origins.length &&
+    runs.every((run, i) => source.parents.get(run.parent)?.[run.slot] === source.origins[i])
 }
 
 // 对无手改的历史快照按原始节点编号和实改区间回放，整篇一致才采纳。
@@ -1734,9 +1813,10 @@ export function useSitePublish({
     }
     // 混有手改时无法从原稿回放全篇。只为精确对应的历史快照记下未动的原文编号。
     if (prev.intact && sameReprintHtml(prev.intact.html, html)) step.intactBefore = prev.intact.checkpoint
-    const applied = nextFixes ?? prev.reprintFixesDone
     const root = contentRef.current
     const source = reprintOriginsRef.current
+    const current = nextFixes ?? prev.reprintFixesDone
+    const applied = publishJobId !== null && root && source ? bindReprintBlocks(root, source, current) : current
     const intact = publishJobId !== null && root && source && (kind !== 'proofread' || step.inlineBefore)
       ? captureReprintRuns(root, source, applied, kind === 'delete') : null
     const stack = [...prev.undoStack, step]
@@ -1800,6 +1880,7 @@ export function useSitePublish({
     const nextFixes = replay && unchanged ? replay.fresh : intact ? { ...saved } : saved
     const source = reprintOriginsRef.current
     if (intact && source) reprintOriginsRef.current = rebindIntactReprintRuns(root, source, intact, nextFixes)
+    if ((intact || replay) && reprintOriginsRef.current) bindReprintBlocks(root, reprintOriginsRef.current, nextFixes)
     if (!stillEdited && !Object.keys(nextFixes).length && sameReprintHtml(root.innerHTML, reprintOriginsRef.current?.html)) {
       reprintOriginsRef.current = bindReprintSource(root)
     }
@@ -1906,7 +1987,7 @@ export function useSitePublish({
             }
           }
           // 未动过的原稿仍可查看跨段等无法自动修改的提示。改后不去别段反查同词。
-          if (!node && !Object.keys(done).length && sameReprintHtml(root.innerHTML, source?.html)) {
+          if (!node && !Object.keys(done).length && intactReprintSource(root, source)) {
             scrollAndFlashText(root, titleEl(), f.evidence, f.wrong)
           }
         } else if (kind === 'issues') {
