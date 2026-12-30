@@ -52,7 +52,7 @@ func TestContribReviewedFirstDraftNeedsFreshReview(t *testing.T) {
 			}
 			review := func(j *contribJob) {
 				j.Stage, j.FailedStage = contribStageFailed, contribStageStaging
-				restartContrib(j)
+				p.restartJob(j)
 			}
 			job, err = p.store.Update(job.ID, func(j *contribJob) {
 				j.NewsID, j.StagingIntentAt, j.HTML = 31, "2026-01-02T03:04:05Z", "<p>投稿</p>"
@@ -92,5 +92,37 @@ func TestContribReviewedFirstDraftNeedsFreshReview(t *testing.T) {
 				t.Fatalf("再次核对后应更新原草稿一次并保存基准，更新 %d 次，编号 %d，阶段 %s", site.writes-writes, job.NewsID, job.Stage)
 			}
 		})
+	}
+}
+
+// 撤销核对和记录失败都没能保存时，任务文件仍停在刚核对过的状态。
+func TestContribStoredDraftRetryNeedsNewReview(t *testing.T) {
+	env := newContribTestEnv(t)
+	store := env.p.store
+	job, _, err := store.submit(env.sub(t, 1, "资讯"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err = store.Update(job.ID, func(j *contribJob) {
+		j.NewsID, j.StagingIntentAt, j.HTML = 31, "2026-01-02T03:04:05Z", "<p>投稿</p>"
+		j.Stage, j.FailedStage = contribStageFailed, contribStageStaging
+		restartContrib(j)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 新实例仅能取得上次成功保存的任务，不能继承上次人工核对的放行。
+	site := &reviewedDraftSite{
+		draft: foodtalks.NewsDetail{ID: 31, PublishStatus: foodtalks.PublishStatusDraft, Content: "核对后又改过"},
+	}
+	next := &contribPipeline{store: store, now: env.p.now, site: func() (contribSiteAPI, error) { return site, nil }}
+	job, err = next.store.byID(job.ID)
+	if err != nil || job.Stage != contribStageStaging || job.DraftRetry == nil {
+		t.Fatalf("应能读到上次核对记录，阶段 %s，错误 %v", job.Stage, err)
+	}
+	if err := next.stepStage(job); !errors.Is(err, errContribNeedsPerson) ||
+		site.reads != 0 || site.writes != 0 || site.draft.Content != "核对后又改过" {
+		t.Fatalf("新实例必须重新核对，错误 %v，读 %d 次，写 %d 次，正文 %q", err, site.reads, site.writes, site.draft.Content)
 	}
 }
