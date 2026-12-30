@@ -425,7 +425,7 @@ function buildParagraph(runs, base) {
 // Returns one or more Paragraph objects. WPS-exported docx files often pack
 // multiple visual paragraphs into a single <w:p> with <w:br/> separators —
 // we split on those breaks so downstream rendering treats each line as its
-// own paragraph. Heading/outline style only applies to the first slice.
+// own paragraph. Heading/outline style applies to the first non-empty slice.
 export function extractParagraph(p, ridToFile, ridToUrl, styleSheet = null, listMarkerFor = null) {
   const pPr = findOne(p, W, 'pPr');
   let align = 'left', isList = false, hasOutlineLevel = false, hasHeadingStyle = false;
@@ -470,15 +470,27 @@ export function extractParagraph(p, ridToFile, ridToUrl, styleSheet = null, list
   }
   groups.push(cur);
 
-  // Heading style applies to the first slice that actually has content. Leading
-  // empty <w:br/>-only slices (common in WPS exports — e.g. blank line before
-  // "信息来源" heading) would otherwise consume and lose the heading flags.
-  const firstNonEmptyIdx = groups.findIndex(g => g.length > 0);
-  // listMarker 同理只留给首个非空切片：<w:br/> 是列表项【内部】的软换行，
-  // Word 里也只在项首画一个符号，每片都补一个会凭空多出符号。
-  return groups.map((g, i) => buildParagraph(g, i === firstNonEmptyIdx
-    ? base
-    : { ...base, hasOutlineLevel: false, hasHeadingStyle: false, listMarker: '', listMarkerColor: '' }));
+  // 用段落本身的空段判定，保留软换行、制表符和空白链接，但只让首个有图或文字的切片继承标题。
+  const parts = groups.map(g => buildParagraph(g, base));
+  const firstContent = parts.find(p => !p.isEmpty);
+  const firstWithRuns = parts.find(p => p.runs.length);
+  // 标题样式随内容走，正文起点等结构判断仍以原先首个含 run 的切片为准。
+  if (firstWithRuns?.isEmpty && (hasHeadingStyle || hasOutlineLevel)) {
+    firstWithRuns.structuralHeading = true;
+    if (firstContent) firstContent.structuralHeading = false;
+  }
+  for (const part of parts) {
+    if (part !== firstContent) {
+      part.hasOutlineLevel = false;
+      part.hasHeadingStyle = false;
+    }
+    // 列表符号沿用原来的位置，同一列表项内软换行不重复编号。
+    if (part !== firstWithRuns) {
+      part.listMarker = '';
+      part.listMarkerColor = '';
+    }
+  }
+  return parts;
 }
 
 // ---- DOCX Infrastructure ----
