@@ -233,7 +233,10 @@ export function classifyDocxArticle(paragraphs, imgCache, opts = {}) {
       for (const [j, r] of pd.runs.entries()) {
         if (r.type !== 'img') continue;
         pushReference(pd.runs.slice(start, j));
-        pushImage(r, takeDocxMeta(pd));
+        const meta = takeDocxMeta(pd);
+        // 纯图不生成空标题，但要保留该段对全篇加粗标题识别的影响。
+        if (pd.isHeading) meta.fromDocxHeading = true;
+        pushImage(r, meta);
         start = j + 1;
       }
       pushReference(pd.runs.slice(start));

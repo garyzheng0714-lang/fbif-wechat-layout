@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { classifyDocxArticle } from '../public/js/docx-article-model.js';
+import { hasExplicitDocxHeadings, headingLevels } from '../public/js/heading-detect.js';
 import { imgPara as img, para, textPara as txt } from './helpers/docx-paragraphs.mjs';
 
 test('参考区的两张独立图片按原序保留，居中的下一条仍是参考文字', () => {
@@ -60,5 +61,17 @@ test('参考区的纯图片段带标题样式或大纲级别也不生成空标�
     assert.equal(imgN, 1);
     assert.equal(elems[2].runs[0].text, '资料乙');
     assert.equal(elems[3].text, '下一节');
+  }
+});
+
+test('参考图是唯一使用标题样式或大纲级别的段落时，保留全篇标题信号且不增加标题层级', () => {
+  for (const style of [{ hasHeadingStyle: true }, { hasOutlineLevel: true }]) {
+    const { elems, imgN } = classifyDocxArticle([
+      txt('参考资料：'), { ...img('ref.png'), ...style }, txt('资料甲', { align: 'center' }),
+    ], { 'ref.png': 'blob:ref' });
+    assert.deepEqual(elems.map(e => e.k), ['refH', 'img', 'ref']);
+    assert.equal(imgN, 1);
+    assert.equal(hasExplicitDocxHeadings(elems), true);
+    assert.deepEqual(headingLevels(elems), [0, 0, 0]);
   }
 });

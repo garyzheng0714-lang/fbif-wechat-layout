@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installRenderGlobals } from './helpers/render-env.mjs';
-import { imgPara, para, textPara } from './helpers/docx-paragraphs.mjs';
+import { boldPara, imgPara, para, textPara } from './helpers/docx-paragraphs.mjs';
 
 installRenderGlobals();
 const fbif = (await import('../public/js/templates/fbif.js')).default;
@@ -88,4 +88,34 @@ test('Word 同段参考图文按原顺序渲染，加粗和链接保留，图间
   assert.match(lines[2], /class="wx-pi"><img src="blob:first"/);
   assert.match(lines[3], /<img src="blob:second"/);
   assert.match(lines[4], /href="https:\/\/example\.com\/">出处<\/a>.*class="wx-tr">图后</);
+});
+
+test('Word 只有参考图使用标题样式时，前文全粗的年份和链接仍按正文渲染', () => {
+  const href = 'https://example.com/report';
+  const runs = [
+    { type: 'txt', text: '2026 年度', bold: true },
+    { type: 'link', text: '报告', href, bold: true },
+  ];
+  const { lines, imgN, headingN } = fbif.processDocx({
+    paragraphs: [
+      boldPara('2026 年度报告', { runs }), textPara('参考资料：'),
+      { ...imgPara('ref.png'), hasHeadingStyle: true }, textPara('资料甲', { align: 'center' }),
+    ],
+    imgCache: { 'ref.png': 'blob:ref' },
+  });
+  assert.equal(lines[0].replace(/<[^>]*>/g, ''), '2026 年度报告');
+  assert.match(lines[0], /class="wx-t wx-bold">2026 年度</);
+  assert.ok(lines[0].includes(`<a class="wx-a wx-bold" href="${href}">报告</a>`));
+  assert.deepEqual([imgN, headingN, lines.length], [1, 0, 4]);
+  assert.match(lines[2], /<img src="blob:ref"/);
+  assert.match(lines[3], /class="wx-tr">资料甲</);
+});
+
+test('Word 普通参考图不影响无显式标题文档的加粗标题识别', () => {
+  const { lines, imgN, headingN } = fbif.processDocx({
+    paragraphs: [boldPara('重点发现'), textPara('参考资料：'), imgPara('ref.png')],
+    imgCache: { 'ref.png': 'blob:ref' },
+  });
+  assert.deepEqual([imgN, headingN], [1, 1]);
+  assert.match(lines[0], /class="wx-th">重点发现</);
 });
