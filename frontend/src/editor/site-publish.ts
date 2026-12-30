@@ -464,13 +464,15 @@ function clearSiteFlash(el: Element) {
 }
 
 // 核对同一数值落在目标两端之外的部分。链接、上下标等行内标签不会隔开数字。
-function reprintNumberEdges(text: string, start: number, length: number) {
+function reprintNumberEdges(text: string, start: number, length: number, edit?: ReprintMatch) {
   const end = start + length
   let left = '', right = ''
   for (const match of text.matchAll(/[0-9０-９]+(?:[.．][0-9０-９]+|[,，][0-9０-９]{3}(?![0-9０-９]))*/g)) {
     const from = match.index, to = from + match[0].length
     if (from >= end) break
     if (to <= start) continue
+    // 共用的数字若不在本次实际修改范围内，另一项合法校对仍应能单独撤销。
+    if (edit && !changesReprintNumber(text, edit)(match)) continue
     if (from < start) left = text.slice(from, start)
     if (to > end) right = text.slice(end, to)
   }
@@ -480,12 +482,18 @@ function reprintNumberEdges(text: string, start: number, length: number) {
 // 只在当前节点上跟踪实际写入的文字，历史不持有正文。句首补字后再拆开节点，
 // 原节点即使恢复了相同的字面值，原字也可能已移至别处。
 const reprintSpans = new WeakMap<Node, Range>()
+function reprintRange(node: Node, start: number, end: number) {
+  const span = node.ownerDocument?.createRange?.()
+  if (typeof span?.setStart !== 'function' || typeof span.setEnd !== 'function') return null
+  span.setStart(node, start)
+  span.setEnd(node, end)
+  return span
+}
+
 function trackReprintText(node: Node) {
   if (node.nodeType !== 3 || !node.nodeValue) return
-  const span = document.createRange()
-  span.setStart(node, 1)
-  span.setEnd(node, node.nodeValue.length)
-  reprintSpans.set(node, span)
+  const span = reprintRange(node, 1, node.nodeValue.length)
+  if (span) reprintSpans.set(node, span)
 }
 
 function intactReprintText(node: Node, expected: Node) {
@@ -495,15 +503,17 @@ function intactReprintText(node: Node, expected: Node) {
     span.endContainer === node && span.endOffset === node.nodeValue?.length)
 }
 
-function insertedNumberEdges(nodes: Node[]) {
+function insertedNumberEdges(nodes: Node[], restore: string) {
   const first = nodes[0]
   const text = nodes.map(n => n.textContent).join('')
   if (!/[0-9０-９]/.test(text)) return ''
   const block = first.parentElement?.closest('p,h1,h2,h3,h4,h5,h6,li,td,th,figcaption,blockquote,section,div') ?? first.parentNode!
-  const before = document.createRange()
-  before.selectNodeContents(block)
-  before.setEndBefore(first)
-  return reprintNumberEdges(block.textContent ?? '', before.toString().length, text.length)
+  const walk = document.createTreeWalker(block)
+  let start = 0
+  for (let n = walk.nextNode(); n && n !== first; n = walk.nextNode()) {
+    if (n.nodeType !== 8) start += n.nodeValue?.length ?? 0
+  }
+  return reprintNumberEdges(block.textContent ?? '', start, text.length, { start, matched: text, correct: restore })
 }
 
 function applyReprintHit(
@@ -536,7 +546,7 @@ function applyReprintHit(
     matched: hit.matched, restore, replacement, evidence,
     from: hit.from, run: hit.run, at: hit.at,
     fragments,
-    numberEdges: insertedNumberEdges(inserted),
+    numberEdges: insertedNumberEdges(inserted, restore),
     parent: new WeakSet<Node>([parent]),
     inserted: inserted.map(child => new WeakMap<Node, Node>([[child, child.cloneNode(true)]])),
   }
@@ -631,6 +641,9 @@ interface ReprintSource {
   html: string
   visible: string
   origins: ReprintOrigin[]
+  points: Set<number>
+  lost: Set<number>
+  words: WeakMap<Node, { point: number; index: number; span: Range | null; original: string }[]>
   parents: WeakMap<Node, ReprintOrigin[]>
   blocks: WeakMap<Node, {
     tag: string; container: WeakSet<Node>; slots: ReprintOrigin[]; size: number; order: WeakMap<Node, number>
@@ -723,6 +736,75 @@ function collectReprintRuns(root: Node, done: AppliedFixes) {
   return { runs, visible, pending, slotCounts }
 }
 
+// 首次载入时就跟踪候选原词。相同的最终文字可能来自末尾追加，也可能是句首
+// 插入同文后改掉了原词。原词首字后和末字后的端点可以区分这两条输入路径。
+function watchReprintWords(
+  root: Node | null, source: ReprintSource | null, done: AppliedFixes,
+  fixes?: ServerArticleCheck['fixes'], locate?: EditorController['locateTextFix'],
+) {
+  if (!root || !source || !fixes?.length) return
+  const { visible, points } = source
+  for (const { wrong, evidence } of fixes) {
+    if (!wrong) continue
+    if (evidence) {
+      // 带证据的命中还可能有全半角和空格差异，沿用内核的原文坐标。
+      if (!locate) continue
+      const phrase = locate(evidence, wrong) ? evidence : wrong
+      const hit = uniqueReprintMatch(source.origins, visible, phrase, locate)
+      if (!hit) continue
+      const spot = locate(hit.part.text.slice(hit.start, hit.end), wrong)
+      if (!spot) continue
+      points.add(hit.part.offset + hit.start + spot.start)
+      points.add(hit.part.offset + hit.start + spot.end - 1)
+    } else {
+      for (let at = visible.indexOf(wrong); at >= 0; at = visible.indexOf(wrong, at + 1)) {
+        points.add(at)
+        points.add(at + wrong.length - 1)
+      }
+    }
+  }
+  for (const run of collectReprintRuns(root, done).runs) syncReprintWords(source, run)
+}
+
+function syncReprintWords(source: ReprintSource, run: ReprintRun) {
+  const origin = boundReprintOrigin(source, run)
+  if (!origin || !source.points.size) return
+  let base = origin.offset
+  for (const { node, locked } of run.spans) {
+    if (locked) {
+      base += locked.restore.length
+      continue
+    }
+    const value = node.nodeValue ?? ''
+    const saved = source.words.get(node)
+    if (saved) {
+      for (const { point, index, span, original } of saved) {
+        // 整段调序会把 Range 留在原容器。只为原节点、原文和原偏移都没变的字恢复端点。
+        // 同一节点内发生过输入时仍要核对活动端点，不能只看最终字面。
+        if (span && span.startContainer !== run.parent && span.startContainer.contains(run.parent) &&
+            value === original && base + index === point) {
+          span.setStart(node, index + 1)
+          span.setEnd(node, index + 1)
+        }
+        const valid = span ? span.startContainer === node && span.startOffset === index + 1 : value === original
+        if (!valid || base + index !== point) source.lost.add(point)
+      }
+    } else {
+      // 校对拆分、单撤合并或整页还原后重建端点。已经失效的原位不能重新认领。
+      const marks = []
+      const limit = Math.min(value.length, origin.offset + origin.text.length - base)
+      for (let index = 0; index < limit; index++) {
+        const point = base + index
+        if (!source.points.has(point) || source.lost.has(point)) continue
+        const span = reprintRange(node, index + 1, index + 1)
+        marks.push({ point, index, span, original: value })
+      }
+      source.words.set(node, marks)
+    }
+    base += value.length
+  }
+}
+
 // 只保留原句和弱键，不让撤销历史持有旧正文树。
 function bindReprintSource(root: Node | null, html = (root as HTMLElement | null)?.innerHTML): ReprintSource | null {
   if (!root || html === undefined) return null
@@ -740,7 +822,10 @@ function bindReprintSource(root: Node | null, html = (root as HTMLElement | null
     bindReprintParent(parents, run, origin)
     return origin
   })
-  const source: ReprintSource = { html, visible: original.visible, origins, parents, blocks: new WeakMap() }
+  const source: ReprintSource = {
+    html, visible: original.visible, origins, parents, blocks: new WeakMap(),
+    points: new Set(), lost: new Set(), words: new WeakMap(),
+  }
   bindReprintBlocks(root, source, {})
   return source
 }
@@ -748,6 +833,7 @@ function bindReprintSource(root: Node | null, html = (root as HTMLElement | null
 // innerHTML 会合并相邻文本。只记下仍能核对的片段边界与序号，不持有旧 DOM。
 interface ReprintCheckpoint {
   indices: number[]
+  lost: number[]
   groups: { parent: number; sizes: number[]; edits: [number, number][] }[]
 }
 
@@ -779,6 +865,9 @@ function bindReprintBlocks(root: Node, source: ReprintSource, done: AppliedFixes
       if (!same || prev.tag === parent.nodeName) continue
       slots = prev.slots
       source.parents.set(parent, slots)
+      // 整段移动会重置 Range。格式条捕获阶段已在原段核对过失效位置。
+      const walk = document.createTreeWalker(parent, NodeFilter.SHOW_TEXT)
+      for (let text = walk.nextNode(); text; text = walk.nextNode()) source.words.delete(text)
       // 校对片段仍是原句上下文，不能借换标签恢复旧单撤权限或改写历史表。
       for (const [key, edit] of Object.entries(done)) {
         if (!slots.some(origin => origin.index === edit.run) || !children.some(n => edit.inserted[0].has(n))) continue
@@ -792,6 +881,9 @@ function bindReprintBlocks(root: Node, source: ReprintSource, done: AppliedFixes
     })
   }
   source.blocks = blocks
+  if (source.points.size) {
+    for (const run of collectReprintRuns(root, next).runs) syncReprintWords(source, run)
+  }
   return next
 }
 
@@ -825,7 +917,7 @@ function captureReprintRuns(root: HTMLElement, source: ReprintSource, done: Appl
       if (edits.length) groups.push({ parent: index, sizes, edits })
     })
   }
-  return { indices, groups }
+  return { indices, groups, lost: [...source.lost] }
 }
 
 // 恢复文本边界，不移动段落或媒体。-1 表示元素或注释，0 是删除型校对的空节点。
@@ -887,7 +979,7 @@ function rebindIntactReprintRuns(root: Node, source: ReprintSource, checkpoint: 
       if (origin && run.slot === origin.slot) bindReprintParent(parents, run, origin)
     })
   }
-  return { ...source, parents }
+  return { ...source, parents, lost: new Set(checkpoint.lost) }
 }
 
 // 增删等长条目后，开头几处同词可能仍在原偏移。逐一核对所有起点，含重叠命中。
@@ -1005,6 +1097,9 @@ function locateReprintEdit(
   if (/[0-9０-９]/.test(matched) &&
       reprintNumberEdges(source.visible, origin.offset + hit.originalStart, matched.length) !==
       reprintNumberEdges(visible, run.offset + start, matched.length)) return null
+  syncReprintWords(source, run)
+  const point = origin.offset + hit.originalStart
+  for (let i = 0; i < matched.length; i++) if (source.lost.has(point + i)) return null
   const runIndex = origin.index
   for (const stale of pending) {
     if (stale.run === runIndex && stale.at < end && stale.at + stale.restore.length > start) return null
@@ -1058,7 +1153,7 @@ function sameReprintHtml(a: string, b?: string | null) {
 
 // 只在原稿上允许提示降级到全文查找。整段克隆出来的 HTML 也可能完全一样。
 function intactReprintSource(root: HTMLElement, source: ReprintSource | null) {
-  if (!source || !sameReprintHtml(root.innerHTML, source.html)) return false
+  if (!source || source.lost.size || !sameReprintHtml(root.innerHTML, source.html)) return false
   const { runs } = collectReprintRuns(root, {})
   return runs.length === source.origins.length &&
     runs.every((run, i) => boundReprintOrigin(source, run) === source.origins[i])
@@ -1109,7 +1204,7 @@ function undoTextInContent(root: HTMLElement, record: ReprintUndo): boolean {
     matched.push(node)
     node = node.nextSibling
   }
-  if (insertedNumberEdges(matched) !== record.numberEdges) return false
+  if (insertedNumberEdges(matched, record.restore) !== record.numberEdges) return false
   const restored = document.createTextNode(record.restore)
   parent.replaceChild(restored, matched[0])
   for (const child of matched.slice(1)) parent.removeChild(child)
@@ -1554,6 +1649,7 @@ export function useSitePublish({
       contentRef.current.innerHTML = job.content_html || ''
     }
     reprintOriginsRef.current = bindReprintSource(contentRef.current)
+    watchReprintWords(contentRef.current, reprintOriginsRef.current, {}, job.article_check?.fixes, ctl.locateTextFix)
     const domImgs = new Set(collectBodyImages(contentRef.current))
     const externalExtras = (job.candidate_images || []).filter(u => !domImgs.has(u))
     setCoverUrlState(job.cover_url || '')
@@ -2033,6 +2129,9 @@ export function useSitePublish({
     if ((intact || replay) && reprintOriginsRef.current) bindReprintBlocks(root, reprintOriginsRef.current, nextFixes)
     if (!stillEdited && !Object.keys(nextFixes).length && sameReprintHtml(root.innerHTML, reprintOriginsRef.current?.html)) {
       reprintOriginsRef.current = bindReprintSource(root)
+    }
+    if (!stillEdited && reprint && (replay || !Object.keys(nextFixes).length)) {
+      watchReprintWords(root, reprintOriginsRef.current, nextFixes, reprint.article_check?.fixes, ctl?.locateTextFix)
     }
     commitHistory({
       undoStack: nextStack,

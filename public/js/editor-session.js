@@ -991,7 +991,9 @@ export function initApp(initialTemplate, host) {
   // 在原文首字之后和末尾各记一个活边界。句首插入后又拆分节点时，即使首处恰好
   // 与原文一模一样，边界仍会跟着原字移动。末尾正常追加则不会移动边界。
   function proofAnchor(node, length = node.length) {
-    const span = document.createRange();
+    const span = node.ownerDocument.createRange?.();
+    // 缺少可跟随编辑的范围时，仍可预览和复制。手改后的定位按失效处理。
+    if (typeof span?.setStart !== 'function' || typeof span.setEnd !== 'function') return null;
     span.setStart(node, Math.min(1, length));
     span.setEnd(node, length);
     return { node, parent: node.parentNode, single: node.parentNode.childNodes.length === 1, span };

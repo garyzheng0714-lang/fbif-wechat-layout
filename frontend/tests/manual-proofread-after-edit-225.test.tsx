@@ -866,3 +866,20 @@ it('手动稿从末尾追加注和另一数值，外观相同但原处未动仍�
   undoEdit()
   expect(paragraphs(body)).toEqual(['梨12', '旁段'])
 })
+
+it('文字范围缺少端点接口时仍能打开稿件，手改后不能猜位置写入', async () => {
+  const makeRange = document.createRange.bind(document)
+  const range = vi.spyOn(document, 'createRange').mockImplementation(() =>
+    Object.defineProperty(makeRange(), 'setStart', { value: undefined }))
+  let body: HTMLElement
+  try {
+    body = await open('甲稿错字')
+  } finally {
+    range.mockRestore()
+  }
+  expect(body.textContent).toBe('甲稿错字')
+  edit(body.firstElementChild!, '甲稿错字后补')
+  await click('改正')
+  expect(body.textContent).toBe('甲稿错字后补')
+  expect(toast).toHaveBeenCalledWith(expect.stringContaining('保留'), 'warning')
+})
