@@ -455,7 +455,15 @@ export function initApp(initialTemplate, host) {
       const wrong = text(before[i]), correct = text(after[i]);
       const live = text(lines[i]);
       const at = live.indexOf(wrong);
-      if (!wrong || at === -1 || live.indexOf(wrong, at + 1) !== -1) return null;
+      if (!wrong || at === -1) return null;
+      if (live !== wrong) {
+        // 按整行检查跨标签的数字边界，并排除空格、引号或全半角不同的同文。
+        const range = { start: at, end: at + wrong.length };
+        const row = { text: live, ranges: [range] };
+        if (!matchesProof({ row, range, old: wrong, start: at })) return null;
+        const first = locateTextFix(live, wrong);
+        if (!first || locateTextFix(live.slice(first.start + 1), wrong)) return null;
+      }
       const change = fixHtmlLines([lines[i]], [{ wrong, correct }]);
       const expected = live.slice(0, at) + correct + live.slice(at + wrong.length);
       if (!change.applied[0] || text(change.lines[0]) !== expected) return null;
@@ -519,17 +527,15 @@ export function initApp(initialTemplate, host) {
     const current = () => !gate.stale() && _articleSession === session && contentArea.innerHTML === preview;
     const restore = raw => {
       if (!current()) return;
-      // 选择未变时快照已有这些修正。原处可能又被手写覆盖，不能退字再猜一次。
-      if (step?.keep) {
-        const { sourceLines, sourceTitle, appliedTextFixes } = previous;
-        input.textFixes = appliedTextFixes;
-        return commit({ ...raw, appliedTextFixes, manualSource: { sourceLines, sourceTitle } });
-      }
+      // 分步快照已有两次选择共有的修正，原处可能已被手写覆盖。只定位新增项。
+      const pending = step?.kept.length
+        ? previous.appliedTextFixes.filter(fix => !step.kept.includes(fix))
+        : previous.appliedTextFixes;
       const source = previous.sourceLines;
-      if (source && previous.appliedTextFixes?.length) {
+      if (source && pending?.length) {
         const editedText = articleText(source);
         const originalText = articleText(raw.lines);
-        input.textFixes = previous.appliedTextFixes.filter(fix => {
+        input.textFixes = pending.filter(fix => {
           const hit = lines => {
             const body = fixHtmlLines(lines, [fix]);
             // 未命中正文才可能属于标题。命中但原样未变的修正不能再挂回去。
@@ -567,7 +573,15 @@ export function initApp(initialTemplate, host) {
           return unique(editedText, clue) && unique(originalText, clue) && (before === after || unique(clue, fix.wrong));
         });
       }
-      commit(withTextFixes(raw, input));
+      const result = withTextFixes(raw, input);
+      if (!step?.kept.length) return commit(result);
+      // 保留原校对底稿，后续单撤和全撤不能拿已补过字的快照当原文。
+      const { sourceLines, sourceTitle } = previous;
+      const { lines, title, clipboard } = result;
+      const appliedTextFixes = previous.appliedTextFixes.filter(fix =>
+        step.kept.includes(fix) || result.appliedTextFixes?.includes(fix));
+      input.textFixes = appliedTextFixes;
+      commit({ ...raw, lines, title, clipboard, appliedTextFixes, manualSource: { sourceLines, sourceTitle } });
     };
     const commit = result => {
       input.retainManualFixUndo = !!result.appliedTextFixes?.length;
@@ -615,22 +629,23 @@ export function initApp(initialTemplate, host) {
       if (!readBlocks) return restoreManualOriginal(_articleSession, finish);
       const body = proofFragment(html);
       const current = _articleSession.result.appliedTextFixes || [];
-      const keep = appliedTextFixes.length > 0 && appliedTextFixes.length === current.length
-        && appliedTextFixes.every((fix, i) => sameFix(fix, current[i]));
-      if (sourceLines && appliedTextFixes.length && !keep) {
+      const kept = current.filter(fix => appliedTextFixes.some(saved => sameFix(saved, fix)));
+      if (sourceLines && appliedTextFixes.length > kept.length) {
+        // 两份结果都从快照底稿生成，只有后来单撤的校对所在行需要回退。
         const before = fixHtmlLines(sourceLines, appliedTextFixes).lines;
+        const after = fixHtmlLines(sourceLines, kept).lines;
         const rows = [];
         for (const node of body.childNodes) {
           if (node.nodeType === 8 && node.nodeValue === 'fbif-preview-footer') break;
           if (node.nodeType === 1) rows.push(node);
         }
         const lines = rows.map(row => row.outerHTML);
-        const next = applyManualFixChanges(lines, before, sourceLines);
+        const next = applyManualFixChanges(lines, before, after);
         if (!next) return null;
         rows.forEach((row, i) => { if (next[i] !== lines[i]) row.outerHTML = next[i]; });
       }
       const blocks = readBlocks(body, _articleSession.bodyOnly);
-      return blocks.length ? restoreManualOriginal(_articleSession, finish, { blocks, keep }) : null;
+      return blocks.length ? restoreManualOriginal(_articleSession, finish, { blocks, kept }) : null;
     };
   }
 
@@ -1227,8 +1242,15 @@ export function initApp(initialTemplate, host) {
     return nodes;
   }
 
-  function proofAnchor(node) {
-    return { node, parent: node.parentNode, single: node.parentNode.childNodes.length === 1 };
+  // 在原文首字之后和末尾各记一个活边界。句首插入后又拆分节点时，即使首处恰好
+  // 与原文一模一样，边界仍会跟着原字移动。末尾正常追加则不会移动边界。
+  function proofAnchor(node, length = node.length) {
+    const span = node.ownerDocument.createRange?.();
+    // 缺少可跟随编辑的范围时，仍可预览和复制。手改后的定位按失效处理。
+    if (typeof span?.setStart !== 'function' || typeof span.setEnd !== 'function') return null;
+    span.setStart(node, Math.min(1, length));
+    span.setEnd(node, length);
+    return { node, parent: node.parentNode, single: node.parentNode.childNodes.length === 1, span };
   }
 
   function proofNode(anchor) {
@@ -1277,9 +1299,18 @@ export function initApp(initialTemplate, host) {
   function proofPositions(proof, nodes = textNodes(contentArea)) {
     const slots = proofLayout(nodes);
     const parts = proof.anchors.map((anchor, i) => {
-      const part = slots.get(proofNode(anchor));
+      const node = proofNode(anchor);
+      const part = slots.get(node);
       const old = proof.text[i];
-      if (!part || !old || !part.value.startsWith(old)) return null;
+      if (!part || !old || !node.data.startsWith(old)) return null;
+      if (node === anchor.node) {
+        const { span } = anchor;
+        if (span.startContainer !== node || span.startOffset !== 1 ||
+            span.endContainer !== node || span.endOffset !== old.length) return null;
+      } else {
+        // 原来的单文本父元素由 textContent 整体重建。重新跟踪前缀，不能把后补也算进原文。
+        proof.anchors[i] = proofAnchor(node, old.length);
+      }
       part.old = old;
       part.index = i;
       return part;
@@ -1305,7 +1336,7 @@ export function initApp(initialTemplate, host) {
 
   function bindSiteProof(session) {
     const nodes = textNodes(contentArea);
-    const proof = { anchors: nodes.map(proofAnchor), text: nodes.map(node => node.data), history: [] };
+    const proof = { anchors: nodes.map(node => proofAnchor(node)), text: nodes.map(node => node.data), history: [] };
     proof.positions = proofPositions(proof, nodes);
     siteProofs.set(session, proof);
   }
@@ -1348,6 +1379,7 @@ export function initApp(initialTemplate, host) {
     for (const { i, node, old, nextText } of patches) {
       node.replaceData(0, old.length, nextText);
       proof.text[i] = nextText;
+      proof.anchors[i] = proofAnchor(node, nextText.length);
     }
     proof.positions = proofPositions(proof);
     // 撤掉最后一条校对后，旧手改快照仍需要这份底稿来还原当时的校对位置。
@@ -1386,22 +1418,22 @@ export function initApp(initialTemplate, host) {
     if (!step) return false;
     const nodes = textNodes(contentArea);
     const slots = proofLayout(nodes);
-    const anchors = step.map(saved => {
+    const restored = step.map(saved => {
       const node = saved && nodes[saved.slot];
       const part = slots.get(node);
       return part && node.data === saved.value && part.start === saved.start && part.row.text === saved.block
-        ? proofAnchor(node) : null;
+        ? node : null;
     });
     // 只校验这一步与当前校对选择不同的位置。旁段手写不参与，也不在别处重找同词。
     const patches = [];
     for (let i = 0; i < step.length; i++) {
       if (!step[i] || step[i].old === proof.text[i]) continue;
-      if (!anchors[i]) return false;
-      patches.push({ node: anchors[i].node, old: step[i].old, nextText: proof.text[i] });
+      if (!restored[i]) return false;
+      patches.push({ node: restored[i], old: step[i].old, nextText: proof.text[i] });
     }
     for (const { node, old, nextText } of patches) node.replaceData(0, old.length, nextText);
     proof.history.pop();
-    proof.anchors = anchors;
+    proof.anchors = restored.map((node, i) => node && proofAnchor(node, proof.text[i].length));
     proof.positions = proofPositions(proof, nodes);
     return true;
   }

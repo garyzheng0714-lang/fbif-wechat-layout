@@ -199,7 +199,8 @@ export function createArticleCheck({
     const preview = readPreview(getTitleEl(), contentEl);
     const rangeOf = spot => {
       if (!spot) return null;
-      const range = doc.createRange();
+      const range = doc.createRange?.();
+      if (typeof range?.setStart !== 'function' || typeof range.setEnd !== 'function') return null;
       range.setStart(preview.nodes[spot.start], preview.offsets[spot.start]);
       range.setEnd(preview.nodes[spot.end - 1], preview.offsets[spot.end - 1] + 1);
       return range;

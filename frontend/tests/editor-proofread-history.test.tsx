@@ -1529,3 +1529,211 @@ for (const action of ['fix', 'fixAll'] as const) {
     expect(body.innerHTML).toBe(html)
   })
 }
+
+it('转载稿链接外追加数字后单撤保留 120，整页撤销先退手改再退校对', async () => {
+  const html = '<p>梨<a href="#amount">10</a></p>'
+  const { body } = await open(html, [fix('10', '12')])
+  act(() => publish.checkActions!.fix(0))
+  const p = body.firstElementChild!
+  const link = p.querySelector('a')!
+  expect(link.textContent).toBe('12')
+  fireEvent.click(p)
+  p.append('0')
+  fireEvent.input(p, { inputType: 'insertText', data: '0' })
+  fireEvent.focusOut(p)
+  act(() => publish.checkActions!.undo(0))
+  expect(p.textContent).toBe('梨120')
+  expect(p.querySelector('a') === link).toBe(true)
+  expect(publish.proofreadAppliedCount).toBe(1)
+  undoPage()
+  expect(body.innerHTML).toBe(html.replace('10', '12'))
+  undoPage()
+  expect(body.innerHTML).toBe(html)
+  expect(publish.canUndo).toBe(false)
+})
+
+for (const action of ['改正', '单撤']) {
+  for (const [position, addition] of [
+    ['前', '８'], ['后', '0'], ['后', '.5'], ['后', ',000'], ['内', '0'],
+  ]) {
+    it('转载稿链接' + position + '补' + addition + '时' + action + '不得改动连写数值或多记一步历史', async () => {
+      const html = '<p>梨<a href="#amount">10</a>吨</p><p>旁段</p>'
+      const { body } = await open(html, [fix('10', '12', '10')])
+      const done = action === '单撤'
+      if (done) act(() => publish.checkActions!.fix(0))
+      const original = body.innerHTML
+      const p = body.firstElementChild!
+      const link = p.querySelector('a')!
+      expect(link.textContent).toBe(done ? '12' : '10')
+      fireEvent.click(p)
+      const target = (position === '前' ? p.firstChild : position === '内' ? link.firstChild : p.lastChild) as Text
+      target.insertData(position === '后' ? 0 : target.length, addition)
+      fireEvent.input(p, { inputType: 'insertText', data: addition })
+      fireEvent.focusOut(p)
+      const edited = body.innerHTML
+      act(() => done ? publish.checkActions!.undo(0) : publish.checkActions!.fix(0))
+      expect(body.innerHTML).toBe(edited)
+      expect(p.querySelector('a') === link).toBe(true)
+      expect(publish.proofreadAppliedCount).toBe(done ? 1 : 0)
+      undoPage()
+      expect(body.innerHTML).toBe(original)
+      if (done) undoPage()
+      expect(body.innerHTML).toBe(html)
+      expect(publish.canUndo).toBe(false)
+    })
+  }
+}
+
+it('转载稿同一校对节点前插同文并改掉原数，再分出上标不能单撤手写处', async () => {
+  const html = '<p>梨10</p>'
+  const { body } = await open(html, [fix('10', '12')])
+  act(() => publish.checkActions!.fix(0))
+  const p = body.firstElementChild!
+  fireEvent.click(p)
+  const text = p.lastChild as Text
+  expect(text.data).toBe('12')
+  text.insertData(0, '12注，梨')
+  fireEvent.input(p, { inputType: 'insertText', data: '12注，梨' })
+  text.replaceData(text.length - 1, 1, '3')
+  fireEvent.input(p, { inputType: 'insertText', data: '3' })
+  useFormat(body, p, '上标', text, 2, 3)
+  expect(p.innerHTML).toBe('梨12<sup>注</sup>，梨13')
+  act(() => publish.checkActions!.undo(0))
+  expect(p.innerHTML).toBe('梨12<sup>注</sup>，梨13')
+  expect(publish.proofreadAppliedCount).toBe(1)
+  undoPage()
+  expect(body.innerHTML).toBe('<p>梨12</p>')
+  undoPage()
+  expect(body.innerHTML).toBe(html)
+})
+
+it('转载稿原链接两侧数字未变，后补和旁段编辑不影响正常单撤', async () => {
+  const html = '<p>梨1<a href="#amount">10</a>0吨</p><p>旁段</p>'
+  const { body } = await open(html, [fix('10', '12')])
+  act(() => publish.checkActions!.fix(0))
+  const p = body.firstElementChild!
+  const link = p.querySelector('a')!
+  expect(link.textContent).toBe('12')
+  fireEvent.click(p)
+  const tail = p.lastChild as Text
+  tail.appendData('后补')
+  fireEvent.input(p)
+  fireEvent.focusOut(p)
+  editParagraph(body, 1, '梨1120吨')
+  act(() => publish.checkActions!.undo(0))
+  expect(p.innerHTML).toBe('梨1<a href="#amount">10</a>0吨后补')
+  expect(p.querySelector('a') === link).toBe(true)
+  expect(body.lastElementChild!.textContent).toBe('梨1120吨')
+  undoPage()
+  expect(body.textContent).toBe('梨1120吨后补梨1120吨')
+  undoPage()
+  undoPage()
+  expect(body.innerHTML).toBe(html.replace('10', '12'))
+  undoPage()
+  expect(body.innerHTML).toBe(html)
+})
+
+// 在原文字节点中输入。两种操作可以得到逐字一致的正文，只有末尾追加保留了原价。
+const pricePrefix = '梨10元是旧价，现价'
+const priceResult = pricePrefix + '梨13元'
+function changePrice(p: Element, text: Text, offset: number, count: number, data: string) {
+  fireEvent.click(p)
+  expect(p.getAttribute('contenteditable')).toBe('true')
+  const range = document.createRange()
+  range.setStart(text, offset)
+  range.setEnd(text, offset + count)
+  const selection = window.getSelection()!
+  selection.removeAllRanges()
+  selection.addRange(range)
+  const input = { inputType: 'insertText', data }
+  fireEvent(p, new window.InputEvent('beforeinput', { ...input, bubbles: true, cancelable: true }))
+  text.replaceData(offset, count, data)
+  fireEvent.input(p, input)
+  selection.removeAllRanges()
+}
+
+function prependPrice(p: Element, text: Text, separate = false) {
+  changePrice(p, text, 0, 0, pricePrefix)
+  if (separate) fireEvent.focusOut(p)
+  changePrice(p, text, pricePrefix.length + 2, 1, '3')
+  fireEvent.focusOut(p)
+  expect(p.textContent).toBe(priceResult)
+  expect(p.firstChild === text).toBe(true)
+}
+
+for (const action of ['fix', 'fixAll'] as const) {
+  it('转载原价前插同文再改原数，不能套用手写的旧价 ' + action, async () => {
+    const html = '<p>梨10元</p>'
+    const { body } = await open(html, [fix('10', '12', '梨10元'), absentFix])
+    const p = body.firstElementChild!
+    const text = p.firstChild as Text
+    prependPrice(p, text)
+    applyRest(action, 0)
+    expect(body.innerHTML).toBe('<p>' + priceResult + '</p>')
+    expect(p.firstChild === text).toBe(true)
+    expect(publish.proofreadAppliedCount).toBe(0)
+    undoPage()
+    expect(body.innerHTML).toBe(html)
+    expect(publish.canUndo).toBe(false)
+    applyRest(action, 0)
+    expect(body.innerHTML).toBe('<p>梨12元</p>')
+    act(() => publish.checkActions!.undo(0))
+    expect(body.innerHTML).toBe(html)
+  })
+}
+
+for (const evidence of ['', '梨10元']) {
+  const label = evidence ? '有原句' : '无原句'
+  it('转载原价' + label + '从末尾追加形成完全相同的正文，原价仍可改可撤', async () => {
+    const html = '<p>梨10元</p><p>旁段</p>'
+    const { body } = await open(html, [fix('10', '12', evidence)])
+    const p = body.firstElementChild!
+    const text = p.firstChild as Text
+    changePrice(p, text, text.length, 0, '是旧价，现价梨13元')
+    fireEvent.focusOut(p)
+    expect(p.textContent).toBe(priceResult)
+    editParagraph(body, 1, '另记')
+    undoPage()
+    const before = body.innerHTML
+    checkFlash(body, 0, body.firstElementChild)
+    applyRest('fix', 0)
+    expect(body.firstElementChild!.textContent).toBe(priceResult.replace('10', '12'))
+    act(() => publish.checkActions!.undo(0))
+    expect(body.firstElementChild!.textContent).toBe(priceResult)
+    undoPage()
+    expect(body.firstElementChild!.textContent).toBe(priceResult.replace('10', '12'))
+    undoPage()
+    expect(body.innerHTML).toBe(before)
+    undoPage()
+    expect(body.innerHTML).toBe(html)
+  })
+}
+
+it('转载原价整页恢复后再次输入仍检查原位，移失的价格不影响独立批改', async () => {
+  const html = '<p>梨10元</p><p>错字</p>'
+  const { body } = await open(html, [fix('10', '12'), fix('错字', '正字')])
+  editParagraph(body, 1, '旁段')
+  undoPage()
+  const p = body.firstElementChild!
+  prependPrice(p, p.firstChild as Text)
+  applyRest('fixAll')
+  expect(body.innerHTML).toBe('<p>' + priceResult + '</p><p>正字</p>')
+  expect(publish.checkState!.fixes.map(f => f.done)).toEqual([false, true])
+  undoPage()
+  applyRest('fix', 0)
+  expect(body.innerHTML).toBe('<p>' + priceResult + '</p><p>错字</p>')
+  undoPage()
+  expect(body.innerHTML).toBe(html)
+})
+
+for (const changed of [false, true]) {
+  it('转载原稿整段换序后' + (changed ? '不能重新认领手写同文' : '仍可校对原位'), async () => {
+    const { body } = await open('<p>梨10元</p><p>旁段</p>', [fix('10', '12', '梨10元')])
+    const p = body.firstElementChild!
+    if (changed) prependPrice(p, p.firstChild as Text)
+    body.append(p)
+    applyRest('fix', 0)
+    expect(body.innerHTML).toBe('<p>旁段</p><p>' + (changed ? priceResult : '梨12元') + '</p>')
+    expect(publish.proofreadAppliedCount).toBe(changed ? 0 : 1)
+  })
+}

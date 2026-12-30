@@ -72,7 +72,9 @@ vi.mock('../src/lib/kernel', async original => ({
           const html = JSON.parse(String(options.body)).site_html || ''
           if (html.includes(issue.evidence)) await pauseCheck?.()
           const second = html.includes('另检') && html.includes('乙款错字') ? [{ ...issue, evidence: '乙款错字' }] : []
-          return Response.json({ status: 'done', fixes: html.includes(issue.evidence) ? [issue] : second, issues: [], notes: [] })
+          const fixes = html.includes(issue.evidence) ? [issue] : second
+          if (html.includes('乙款一百。')) fixes.push({ wrong: '一百', correct: '一百元', evidence: '乙款一百。' })
+          return Response.json({ status: 'done', fixes, issues: [], notes: [] })
         },
       }),
     }
@@ -318,6 +320,35 @@ it('分步撤销先保留手写覆盖，撤到原稿才恢复原校对', async (
   undo()
   expect(await copied()).toEqual(['甲款正字', '甲款正字', '尾段'])
 })
+
+for (const undoSecond of [true, false]) {
+  it('分步回放只变动第二处校对，保留首处手写覆盖，单撤=' + undoSecond, async () => {
+    const body = await open('甲款错字', '乙款一百。', '丙款一百。', '尾段')
+    await waitFor(() => expect(publish.checkState?.fixes.length).toBe(2))
+    await act(async () => {
+      if (undoSecond) publish.checkActions!.fixAll()
+      else publish.checkActions!.fix(0)
+    })
+    expect(texts(body)).toEqual(['甲款正字', undoSecond ? '乙款一百元。' : '乙款一百。', '丙款一百。', '尾段'])
+    edit(body, 0, '手写替代')
+    edit(body, 3, '后补')
+    await change()
+    await act(async () => {
+      if (undoSecond) publish.checkActions!.undo(1)
+      else publish.checkActions!.fix(1)
+    })
+    const second = undoSecond ? '乙款一百。' : '乙款一百元。'
+    expect(texts(body)).toEqual(['手写替代', second, '丙款一百。', '后补'])
+    undo()
+    expect(texts(body)).toEqual(['手写替代', second, '丙款一百。', '尾段'])
+    expect(await copied()).toEqual(texts(body))
+    expect(publish.canUndo).toBe(true)
+    undo()
+    expect(texts(body)).toEqual(['甲款正字', second, '丙款一百。', '尾段'])
+    expect(await copied()).toEqual(texts(body))
+    expect(publish.canUndo).toBe(false)
+  })
+}
 
 it('改过校对目标后不对第二段的同词或同文做推测性替换', async () => {
   const body = await open('甲款错字', '乙款错字')
@@ -658,6 +689,55 @@ for (const [original, edited, wrong, replacement, evidence, expected] of [
       expect(texts(body)).toEqual([expected])
       expect(ctl.articleSession()!.input.textFixes).toEqual(expected === original ? [] : [issue])
       expect(await copied()).toEqual([expected])
+    } finally {
+      Object.assign(issue, saved)
+    }
+  })
+}
+
+for (const [original, html, allowed] of [
+  ['梨10', '梨120'],
+  ['梨10', '梨12.5'],
+  ['梨10', '梨12,000'],
+  ['梨10', '梨12，０００'],
+  ['10梨', '０．12梨'],
+  ['梨10', '梨12<strong>0</strong>'],
+  ['梨１０', '梨１２<strong>．</strong>５'],
+  ['梨10', '梨120，梨12'],
+  ['梨10', '梨12手写，梨 １２'],
+  ['梨10', '梨12，3箱', '梨10，3箱'],
+  ['梨10', '导语梨12', '导语梨10'],
+] as const) {
+  it('换版数字单撤保留手改 ' + html, async () => {
+    const saved = { ...issue }
+    try {
+      const [wrong, replacement] = original.includes('１０') ? ['１０', '１２'] : ['10', '12']
+      Object.assign(issue, { wrong, correct: replacement, evidence: original })
+      const body = await open(original, '尾段')
+      await correct()
+      edit(body, 1, '后补')
+      await change()
+      expect(variant(body)).toBe('ft-series')
+      const p = body.querySelector('p')!
+      fireEvent.click(p)
+      p.innerHTML = html
+      fireEvent.input(p)
+      fireEvent.focusOut(p)
+      const current = [p.textContent, '后补']
+      if (allowed) {
+        await revoke()
+        expect(await copied()).toEqual([allowed, '后补'])
+        return
+      }
+      await act(async () => { publish.checkActions!.undo(0) })
+      expect(await copied()).toEqual(current)
+      expect(texts(body)).toEqual(current)
+      expect(body.querySelector('p')!.innerHTML).toBe(html)
+      expect(publish.checkState?.fixes[0]?.done).toBe(true)
+      expect(ctl.articleSession()!.input.textFixes).toEqual([issue])
+      undo()
+      await revoke()
+      expect(await copied()).toEqual([original, '后补'])
     } finally {
       Object.assign(issue, saved)
     }
