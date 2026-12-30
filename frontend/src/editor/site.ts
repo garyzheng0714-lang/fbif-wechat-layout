@@ -250,7 +250,9 @@ export function createSiteEditor(deps: SiteDeps) {
   let presetOverride = ''
   let imported: SiteView['imported'] = null
   let collapsed = false
+  // 等待导入时，正文仍可修改或撤销，编辑标记随当前预览保存，不随导入表单回滚。
   let bodyEdited = false
+  let pendingPreviewId: number | null = null // null 表示未等待导入，0 表示原预览没有稿号
   let pendingSummary = ''
 
   // 本篇拖尾覆盖：完全收进当前文章会话（随草稿保存），换篇清空，绝不跨篇串稿。
@@ -271,7 +273,6 @@ export function createSiteEditor(deps: SiteDeps) {
     presetOverride: string
     imported: SiteView['imported']
     collapsed: boolean
-    bodyEdited: boolean
     articleFooterStates: Record<string, Json>
     fields: Record<string, Json>
     bdCardAssetID: string
@@ -598,11 +599,13 @@ export function createSiteEditor(deps: SiteDeps) {
     inputStarted(detail: Json) {
       // 自动转载页切常规资讯/什么是系列版式：保留当前已填的文章信息、策略与折叠状态，只刷新拖尾配置。
       if (detail?.origin === 'reprint-variant-switch') {
+        pendingPreviewId = null
         panel = null
         deps.sync(false)
         publish()
         return
       }
+      pendingPreviewId = Number(deps.engine()?.getArticleSession?.()?.articleId || 0)
       // 空白页导入前如果已经手选了拖尾方案或开关（例如传 Word 前先选了项目推文），保留这次手选；
       // 已有文章后再换新稿，则彻底清空上一篇的方案手选和全部本篇覆盖，防止串稿。
       const replacing = isReplacingArticle()
@@ -617,7 +620,6 @@ export function createSiteEditor(deps: SiteDeps) {
           presetOverride,
           imported: imported ? { ...imported } : null,
           collapsed,
-          bodyEdited,
           articleFooterStates: { ...articleFooterStates },
           fields: { ...fields },
           bdCardAssetID,
@@ -644,7 +646,6 @@ export function createSiteEditor(deps: SiteDeps) {
           ? 'repost'
           : 'original'
       resetMeta(nextStrategy)
-      bodyEdited = false
       provenanceDecided = hasProvenance
       sourceName = String(detail?.sourceName || '').trim()
       imported = {
@@ -659,6 +660,7 @@ export function createSiteEditor(deps: SiteDeps) {
       publish()
     },
     inputFailed() {
+      pendingPreviewId = null
       if (!rollbackBeforeInput) return
       const saved = rollbackBeforeInput
       rollbackBeforeInput = null
@@ -675,7 +677,6 @@ export function createSiteEditor(deps: SiteDeps) {
       presetOverride = saved.presetOverride
       imported = saved.imported ? { ...saved.imported } : null
       collapsed = saved.collapsed
-      bodyEdited = saved.bodyEdited
       articleFooterStates = { ...saved.articleFooterStates }
       fields = { ...saved.fields }
       bdCardAssetID = saved.bdCardAssetID
@@ -689,6 +690,10 @@ export function createSiteEditor(deps: SiteDeps) {
     sessionActivated(session: Json) {
       const input = session?.input
       if (!input) return
+      // 切版可取消在途导入并重新激活原稿，同号重排即使换了 payload 也要保留手改。
+      const nextId = Number(session.articleId || input.articleId || 0)
+      if (pendingPreviewId !== null && (!pendingPreviewId || pendingPreviewId !== nextId)) bodyEdited = false
+      pendingPreviewId = null
       rollbackBeforeInput = null
       const payload = input.payload || input.title || null
       const isNew = !!payload && payload !== metaPayload
@@ -781,6 +786,7 @@ export function createSiteEditor(deps: SiteDeps) {
       }
     },
     restored(snapshot: Json) {
+      pendingPreviewId = null
       rollbackBeforeInput = null
       const closure = snapshot?.closure_state || {}
       const input = closure.article_session?.input || closure.last_render_input || null
@@ -851,11 +857,11 @@ export function createSiteEditor(deps: SiteDeps) {
       }
       sourceName = ''
       panel = null
-      bodyEdited = false
       resetMeta('original')
       publish()
     },
     importCleared() {
+      pendingPreviewId = null
       rollbackBeforeInput = null
       pendingPreImport = false
       lastArticlePayload = null

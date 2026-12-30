@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import { Button, Icons, openToast } from 'lark-design'
 
 // FoodTalks 预览区轻编辑浮层（所有浮层经 Portal 挂到 document.body，绝不污染 #contentArea DOM 或复制结果）：
@@ -546,10 +546,12 @@ export function SiteBodyEditor({
       const el = activeElRef.current
       const snap = activeSnapshotRef.current
       if (!el) return
-      restoreEditAttrs(el, snap)
       activeElRef.current = null
       activeSnapshotRef.current = null
       setBubble(null)
+      // 换稿或整页撤销可能直接替换正文，旧段没有收到 focusout。丢弃它的整篇快照。
+      if (!contentEl.contains(el)) return
+      restoreEditAttrs(el, snap)
       const removed = cleanupEmptiedBlock(el, contentEl)
       if (removed) {
         if (snap) onRecordEdit(snap.fullHtml, 'delete')
@@ -700,6 +702,16 @@ export function SiteBodyEditor({
       if (activeElRef.current) updateSelectionBubble()
     }
 
+    // 焦点经浮条离开正文时，段落可能还没提交。先让页面撤销拿到最新一步，
+    // 即使这是第一步，也要在同一次按键冒泡前装好撤销监听。
+    const beforePageUndo = (event: KeyboardEvent) => {
+      if (!activeElRef.current || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.key.toLowerCase() !== 'z') return
+      if (contentEl.closest('[hidden]')) return
+      const target = event.target
+      if (target instanceof Element && target.closest('input, textarea, select, [contenteditable="true"]')) return
+      flushSync(commitActive)
+    }
+
     const onFlush = () => commitActive()
 
     contentEl.addEventListener('click', onClick)
@@ -709,6 +721,7 @@ export function SiteBodyEditor({
     contentEl.addEventListener('mousemove', onMouseMove)
     contentEl.addEventListener('mouseleave', onMouseLeave)
     contentEl.addEventListener(FLUSH_INLINE_EDIT_EVENT, onFlush)
+    document.addEventListener('keydown', beforePageUndo, true)
     document.addEventListener('selectionchange', updateSelectionBubble)
     window.addEventListener('resize', updateSelectionBubble)
     window.visualViewport?.addEventListener('resize', updateSelectionBubble)
@@ -730,6 +743,7 @@ export function SiteBodyEditor({
       contentEl.removeEventListener('mousemove', onMouseMove)
       contentEl.removeEventListener('mouseleave', onMouseLeave)
       contentEl.removeEventListener(FLUSH_INLINE_EDIT_EVENT, onFlush)
+      document.removeEventListener('keydown', beforePageUndo, true)
       document.removeEventListener('selectionchange', updateSelectionBubble)
       window.removeEventListener('resize', updateSelectionBubble)
       window.visualViewport?.removeEventListener('resize', updateSelectionBubble)

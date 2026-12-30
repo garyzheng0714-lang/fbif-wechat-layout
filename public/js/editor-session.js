@@ -440,8 +440,74 @@ export function initApp(initialTemplate, host) {
     throw new Error('此模板不支持该文件格式');
   }
 
-  async function renderArticleInput(input) {
-    return withTextFixes(await renderArticleInputWith(template, renderContext(), input), input);
+  // 手改正文里已含校对。只在同篇校对底稿上计算两次选择的差异，
+  // 只更新当前对应行中仍能确认的文字，不能去另一段重找已消失的错词。
+  function applyManualFixChanges(lines, before, after) {
+    const text = html => {
+      const tpl = document.createElement('template');
+      tpl.innerHTML = html;
+      return tpl.content.textContent;
+    };
+    const out = lines.slice();
+    for (let i = 0; i < before.length; i++) {
+      if (before[i] === after[i]) continue;
+      if (lines.length !== before.length) return null;
+      const wrong = text(before[i]), correct = text(after[i]);
+      const live = text(lines[i]);
+      const at = live.indexOf(wrong);
+      if (!wrong || at === -1 || live.indexOf(wrong, at + 1) !== -1) return null;
+      const change = fixHtmlLines([lines[i]], [{ wrong, correct }]);
+      const expected = live.slice(0, at) + correct + live.slice(at + wrong.length);
+      if (!change.applied[0] || text(change.lines[0]) !== expected) return null;
+      out[i] = change.lines[0];
+    }
+    return out;
+  }
+
+  async function renderArticleInput(input, edited) {
+    const result = await renderArticleInputWith(template, renderContext(), input);
+    if (!edited || (!edited.sourceLines && !input.textFixes?.length)) return withTextFixes(result, input);
+    const sourceLines = edited.sourceLines || edited.lines;
+    if (!Array.isArray(sourceLines)) return null;
+    const sourceTitle = edited.sourceTitle ?? edited.title ?? input.title ?? '';
+    const reference = { lines: sourceLines, title: sourceTitle };
+    const prior = withTextFixes(reference, { textFixes: edited.appliedTextFixes });
+    const next = withTextFixes(reference, input);
+    const lines = applyManualFixChanges(result.lines, prior.lines, next.lines);
+    if (!lines) return null;
+    return {
+      ...result, lines,
+      title: prior.title !== next.title || next.title !== sourceTitle ? next.title : result.title,
+      sourceTitle, sourceLines, appliedTextFixes: next.appliedTextFixes || [],
+    };
+  }
+
+  // 整页撤销只撤手改。快照记录当时的校对选择，恢复前按同篇的最新选择对齐，
+  // 避免把后来已单撤的校对写回。若无法确认位置，不消费这条历史。
+  function captureManualUndo() {
+    const id = _articleSession?.articleId;
+    if (!id || !_articleSession.result || !copiesToFoodTalksCms()) return;
+    const fixes = _articleSession.result.appliedTextFixes || [];
+    return html => {
+      if (_articleSession?.articleId !== id || !_articleSession.result) return null;
+      const { sourceLines, appliedTextFixes = [] } = _articleSession.result;
+      if (!sourceLines || (!fixes.length && !appliedTextFixes.length)) return html;
+      const before = fixHtmlLines(sourceLines, fixes).lines;
+      const after = fixHtmlLines(sourceLines, appliedTextFixes).lines;
+      if (before.every((line, i) => line === after[i])) return html;
+      const tpl = document.createElement('template');
+      tpl.innerHTML = html;
+      const rows = [];
+      for (const node of tpl.content.childNodes) {
+        if (node.nodeType === 8 && node.nodeValue === 'fbif-preview-footer') break;
+        if (node.nodeType === 1) rows.push(node);
+      }
+      const lines = rows.map(row => row.outerHTML);
+      const next = applyManualFixChanges(lines, before, after);
+      if (!next) return null;
+      rows.forEach((row, i) => { if (next[i] !== lines[i]) row.outerHTML = next[i]; });
+      return tpl.innerHTML;
+    };
   }
 
   function formatRenderStats(result, elapsed) {
@@ -885,8 +951,19 @@ export function initApp(initialTemplate, host) {
         renderInput = { ...renderInput, kind: originalInput.kind, payload: originalInput.payload };
         originalInput = null;
       }
-      const result = await renderArticleInput(renderInput);
+      const edited = body && !body.reprint ? _articleSession.result : null;
+      const result = await renderArticleInput(renderInput, edited);
       if (renderCommit.stale()) return outcome('superseded', false);
+      if (edited && !result) {
+        // 位置无法确认时保留已提交的选择，下一次换版不能重试这次未落地的改动。
+        if (_articleSession?.input === cached) {
+          _articleSession.input = { ...cached, textFixes: edited.appliedTextFixes || [] };
+          _lastRenderInput = _articleSession.input;
+        }
+        const message = '校对处的正文已变化，无法确认原位置，已保留当前预览';
+        showError(message);
+        return outcome('failed', false, message);
+      }
       const session = await buildArticleSession(renderInput, result, {
         startedAt: t0,
         autofillAuthorCard: !!options.autofillAuthorCard,
@@ -2495,6 +2572,16 @@ export function initApp(initialTemplate, host) {
     return ok;
   }
 
+  // 手改稿重排后，整页撤销可把编辑标记清零，但复制缓存仍是换版时的正文。
+  // 只对这篇手改稿读取实时正文。底部仍用独立的复制产物，图片沿用本篇上传映射。
+  function currentCopyBody() {
+    const session = _articleSession;
+    if (!session?.articleId || session.originalInput?.articleId !== session.articleId ||
+        !copiesToFoodTalksCms() || typeof contentArea?.innerHTML !== 'string' || chrome().view !== 'article') return _articleCopy;
+    const body = contentArea.innerHTML.split('<!--fbif-preview-footer-->', 1)[0];
+    return sanitizeEditedCopyHtml(body, { applyImageMap: true }).html;
+  }
+
   async function copyContentNow() {
     copyActionGate.invalidate();
     const copyAction = copyActionGate.capture();
@@ -2522,14 +2609,15 @@ export function initApp(initialTemplate, host) {
       if (templateClipboard) return await copyTemplateClipboard(templateClipboard, copyAction);
 
       const enabled = isFooterEnabledForCurrentArticle();
-      if (!copyBodyHasMeaningfulContent(_articleCopy)) {
+      const copyBody = currentCopyBody();
+      if (!copyBodyHasMeaningfulContent(copyBody)) {
         _lastCopiedHtml = '';
         logConv('error', '复制已阻止：正文复制产物为空');
         showError('当前正文复制产物为空，请重新导入后再复制。');
         setCopyFeedback('danger', '请重新导入');
         return false;
       }
-      const sourceArtifact = _articleCopy + '\n' + (enabled ? _footerCopy : '');
+      const sourceArtifact = copyBody + '\n' + (enabled ? _footerCopy : '');
       const artifactHash = copyArtifactFingerprint(sourceArtifact);
       const preparedArtifact = (
         typeof _preparedClipboardArtifact !== 'undefined'
@@ -2587,7 +2675,7 @@ export function initApp(initialTemplate, host) {
         const config = (window._activeConfig && window._activeConfig.config) || {};
         const themeCSS = await themeCSSForCopy();
         if (!themeCSS || copyAction.stale()) return false;
-        const currentArtifact = _articleCopy + '\n' + (isFooterEnabledForCurrentArticle() ? _footerCopy : '');
+        const currentArtifact = currentCopyBody() + '\n' + (isFooterEnabledForCurrentArticle() ? _footerCopy : '');
         if (copyArtifactFingerprint(currentArtifact) !== artifactHash) {
           _lastCopiedHtml = '';
           logConv('warn', '复制已取消：排版产物在复制期间更新', { artifactHash });
@@ -2650,14 +2738,15 @@ export function initApp(initialTemplate, host) {
       }
 
       if (!_articleBodyOnly) prepareMoreArticlesForCopy('copy-html-click');
-      if (!copyBodyHasMeaningfulContent(_articleCopy)) {
+      const copyBody = currentCopyBody();
+      if (!copyBodyHasMeaningfulContent(copyBody)) {
         _lastCopiedHtml = '';
         showError('当前正文复制产物为空，请重新导入后再复制。');
         return false;
       }
 
       const enabled = isFooterEnabledForCurrentArticle();
-      const sourceArtifact = _articleCopy + '\n' + (enabled ? _footerCopy : '');
+      const sourceArtifact = copyBody + '\n' + (enabled ? _footerCopy : '');
       const artifactHash = copyArtifactFingerprint(sourceArtifact);
       const pendingWechatSrcs = _copyRequiresWechatImageTransfer ? findWechatImageSrcs(sourceArtifact) : [];
       if (pendingWechatSrcs.length > 0) {
@@ -2684,7 +2773,7 @@ export function initApp(initialTemplate, host) {
       const config = (window._activeConfig && window._activeConfig.config) || {};
       const themeCSS = await themeCSSForCopy();
       if (!themeCSS || copyAction.stale()) return false;
-      const currentArtifact = _articleCopy + '\n' + (isFooterEnabledForCurrentArticle() ? _footerCopy : '');
+      const currentArtifact = currentCopyBody() + '\n' + (isFooterEnabledForCurrentArticle() ? _footerCopy : '');
       if (copyArtifactFingerprint(currentArtifact) !== artifactHash) {
         _lastCopiedHtml = '';
         showError('排版内容刚刚更新，请再次点击复制 HTML。');
@@ -2917,7 +3006,7 @@ export function initApp(initialTemplate, host) {
       timestamp: Date.now(),
       closure_state: {
         article_html: _articleHtml,
-        article_copy: _articleCopy,
+        article_copy: currentCopyBody(),
         footer_html: _footerHtml,
         footer_copy: _footerCopy,
         copy_unavailable_reason: _copyArtifactUnavailableReason,
@@ -3121,6 +3210,7 @@ export function initApp(initialTemplate, host) {
     setArticleStrategy,
     setArticleRepost,
     setTextFixes,
+    captureManualUndo,
     updateThemePreview,
     getArticleSession: () => _articleSession,
     getLastRenderInput: () => _lastRenderInput,

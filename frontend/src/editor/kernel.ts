@@ -84,6 +84,7 @@ export interface EngineApi {
   setArticleStrategy(strategy: string, opts?: Json): unknown
   setArticleRepost(isRepost: boolean): unknown
   setTextFixes(fixes: Json): unknown
+  captureManualUndo?(): ((html: string) => string | null) | undefined
   updateThemePreview(config: Json): void
   getArticleSession(): Json
   getLastRenderInput(): Json

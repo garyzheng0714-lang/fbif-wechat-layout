@@ -15,7 +15,7 @@ const source = readFileSync(new URL('../src/editor/site-publish.ts', import.meta
 const emptyEffect = between(source, '  const hasArticle =', '    const session = ctl.articleSession()') + '\n  })\n'
 // 复用统一历史的 ref 和提交逻辑，撤销入口与快捷键一起取出。
 const history = between(source, '  const { undoStack,', '  const hasInlineDomEditRef =')
-const compare = between(source, 'function withoutSiteFlash(', 'function replayReprintFloor(')
+const compare = between(source, 'function withoutSiteFlash(', 'function replayReprintSnapshot(')
 const undo = between(source, '  // 6. 轻编辑撤销栈', '  // 7. AI')
 const transfer = between(source, '  const transferRef = useRef({', '  // 13. ')
 const api = between(source, '    undoInlineEdit,', '    proofreadAppliedCount:')

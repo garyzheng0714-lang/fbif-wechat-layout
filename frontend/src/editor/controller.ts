@@ -1047,6 +1047,7 @@ export function createEditorController({
         : null,
     /** 读取当前导入会话（供 FoodTalks 发稿态读封面、摘要、来源等）。 */
     articleSession: () => engine?.getArticleSession() ?? null,
+    captureManualUndo: () => engine?.captureManualUndo?.(),
     /** 当前导入链接（无链接为空）。 */
     currentArticleUrl: () => String(win._currentArticleUrl || ''),
     /** 最近一次手动粘贴或提交的原始文本/链接（供 Shift Left 反馈自动附带复现上下文）。 */

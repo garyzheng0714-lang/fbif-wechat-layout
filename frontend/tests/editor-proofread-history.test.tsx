@@ -532,3 +532,500 @@ it('校对表格后整块删除，单撤失效项不能复活表格，按顺序�
   expect(publish.proofreadAppliedCount).toBe(0)
   expect(publish.canUndo).toBe(false)
 })
+
+function applyRest(action: 'fix' | 'fixAll', ...indices: number[]) {
+  act(() => {
+    if (action === 'fixAll') publish.checkActions!.fixAll()
+    else for (const index of indices) publish.checkActions!.fix(index)
+  })
+}
+
+const quantities = '<p>首旧</p><p>次原</p><p>错字，10吨</p><p>10吨</p>'
+const suggestions = [fix('旧', '新'), fix('错字', '正字'), fix('10吨', '12吨')]
+
+for (const action of ['fix', 'fixAll'] as const) {
+  for (const stale of ['整页恢复', '手改失效']) {
+    it(stale + '后同段第二条仍应改第三段数量，不借第四段同词 ' + action, async () => {
+      const { body } = await open(quantities, suggestions)
+      act(() => publish.checkActions!.fix(0))
+      if (stale === '整页恢复') {
+        editParagraph(body, 1, '次留')
+        editParagraph(body, 1, '次退')
+        undoPage()
+      } else editParagraph(body, 0, '保留手改')
+      const head = stale === '整页恢复' ? '<p>首新</p><p>次留</p>' : '<p>保留手改</p><p>次原</p>'
+      const prior = head + '<p>错字，10吨</p><p>10吨</p>'
+      expect(body.innerHTML).toBe(prior)
+      const last = body.lastElementChild!.firstChild
+      applyRest(action, 1, 2)
+      const both = head + '<p>正字，12吨</p><p>10吨</p>'
+      expect(body.innerHTML).toBe(both)
+      expect(body.lastElementChild!.firstChild).toBe(last)
+      expect(publish.proofreadAppliedCount).toBe(3)
+      act(() => publish.checkActions!.undo(0))
+      expect(body.innerHTML).toBe(both)
+      act(() => publish.checkActions!.undo(1))
+      expect(body.innerHTML).toBe(head + '<p>错字，12吨</p><p>10吨</p>')
+      act(() => publish.checkActions!.undo(2))
+      expect(body.innerHTML).toBe(prior)
+      expect(publish.proofreadAppliedCount).toBe(1)
+    })
+  }
+
+  for (const status of ['此前无校对', '有有效记录', '撤回唯一校对']) {
+    it(status + '时，手填的同词不能代替后段原词 ' + action, async () => {
+      const { body } = await open('<p>首旧</p><p>次原</p><p>丙10吨</p>', [fix('旧', '新'), fix('10吨', '12吨')])
+      if (status === '有有效记录') act(() => publish.checkActions!.fix(0))
+      editParagraph(body, 1, '手填10吨')
+      if (status === '撤回唯一校对') {
+        act(() => publish.checkActions!.fix(0))
+        undoPage()
+      }
+      const second = body.children[1].firstChild
+      applyRest(action, 1)
+      const first = action === 'fixAll' || status === '有有效记录' ? '首新' : '首旧'
+      expect(body.innerHTML).toBe('<p>' + first + '</p><p>手填10吨</p><p>丙12吨</p>')
+      expect(body.children[1].firstChild).toBe(second)
+      act(() => publish.checkActions!.undo(1))
+      expect(body.children[2].textContent).toBe('丙10吨')
+    })
+  }
+
+  it('仅手填出现的候选不能写入历史 ' + action, async () => {
+    const { body } = await open('<p>甲原</p><p>乙原</p>', [fix('10吨', '12吨')])
+    editParagraph(body, 0, '手填10吨')
+    applyRest(action, 0)
+    expect(body.innerHTML).toBe('<p>手填10吨</p><p>乙原</p>')
+    expect(publish.proofreadAppliedCount).toBe(0)
+    undoPage()
+    expect(body.innerHTML).toBe('<p>甲原</p><p>乙原</p>')
+    expect(publish.canUndo).toBe(false)
+  })
+}
+
+it('保留手改并撤到第三段第一项已完成的快照后，仍在这一段改数量', async () => {
+  const { body } = await open(quantities, [suggestions[0], fix('错字', '已订正'), suggestions[2]])
+  applyRest('fix', 0, 1)
+  editParagraph(body, 1, '次留')
+  editParagraph(body, 1, '次退')
+  undoPage()
+  act(() => publish.checkActions!.undo(1))
+  expect(body.innerHTML).toBe('<p>首新</p><p>次留</p><p>已订正，10吨</p><p>10吨</p>')
+  applyRest('fixAll')
+  expect(body.innerHTML).toBe('<p>首新</p><p>次留</p><p>已订正，12吨</p><p>10吨</p>')
+  undoPage()
+  applyRest('fix', 2)
+  expect(body.innerHTML).toBe('<p>首新</p><p>次留</p><p>已订正，12吨</p><p>10吨</p>')
+})
+
+for (const origin of ['校对新生成', '手填']) {
+  it('定位高亮与实际校对同段，排除前段' + origin + '的干扰', async () => {
+    const { body } = await open('<p>首旧</p><p>次原</p><p>丙错字</p>', [fix('旧', '错字'), fix('错字', '正字')])
+    if (origin === '校对新生成') act(() => publish.checkActions!.fix(0))
+    if (origin === '手填') editParagraph(body, 1, '手填错字')
+    const target = body.lastElementChild!
+    const scrolls: Element[] = []
+    for (const el of body.querySelectorAll('p')) el.scrollIntoView = () => { scrolls.push(el) }
+    act(() => publish.checkActions!.show('fixes', 1))
+    expect(body.querySelector('.ed-site-flash')).toBe(target)
+    expect(scrolls.length).toBe(1)
+    expect(scrolls[0]).toBe(target)
+    act(() => publish.checkActions!.fix(1))
+    expect(target.textContent).toBe('丙正字')
+  })
+}
+
+it('已改片段变长失效时，后面的原文节点仍能命中，不能跳到下一段', async () => {
+  const { body } = await open('<p>错字，10吨</p><p>10吨</p>', suggestions.slice(1))
+  applyRest('fix', 0)
+  const p = body.querySelector('p')!
+  const tail = p.lastChild
+  fireEvent.click(p)
+  p.firstChild!.nodeValue = '手工订正'
+  fireEvent.focusOut(p)
+  expect(p.lastChild).toBe(tail)
+  act(() => publish.checkActions!.undo(0))
+  expect(body.innerHTML).toBe('<p>手工订正，10吨</p><p>10吨</p>')
+  applyRest('fix', 1)
+  expect(body.innerHTML).toBe('<p>手工订正，12吨</p><p>10吨</p>')
+  act(() => publish.checkActions!.undo(1))
+  expect(body.innerHTML).toBe('<p>手工订正，10吨</p><p>10吨</p>')
+})
+
+for (const change of [fix('H2O', 'H₂O'), fix('H2O', '')]) {
+  it('混合快照保留空替换与行内标签后的原始位置 ' + (change.correct || '删字'), async () => {
+    const { body } = await open('<p>H2O，10吨</p><p>次原</p><p>10吨</p>', [change, fix('10吨', '12吨')])
+    applyRest('fix', 0)
+    editParagraph(body, 1, '次留')
+    editParagraph(body, 1, '次退')
+    undoPage()
+    const before = '<p>' + (change.correct ? 'H<sub>2</sub>O' : '') + '，10吨</p><p>次留</p><p>10吨</p>'
+    expect(body.innerHTML).toBe(before)
+    act(() => publish.checkActions!.undo(0))
+    expect(body.innerHTML).toBe(before)
+    applyRest('fixAll')
+    expect(body.innerHTML).toBe(before.replace('10吨', '12吨'))
+    act(() => publish.checkActions!.undo(1))
+    expect(body.innerHTML).toBe(before)
+  })
+}
+
+it('失效片段前后已有校对时，校对产生的数量不能抢占后面的原始数量', async () => {
+  const { body } = await open(quantities, [suggestions[0], fix('错字', '10吨'), suggestions[2]])
+  applyRest('fix', 0, 1)
+  editParagraph(body, 1, '次留')
+  editParagraph(body, 1, '次退')
+  undoPage()
+  applyRest('fixAll')
+  expect(body.innerHTML).toBe('<p>首新</p><p>次留</p><p>10吨，12吨</p><p>10吨</p>')
+  act(() => publish.checkActions!.undo(2))
+  expect(body.innerHTML).toBe('<p>首新</p><p>次留</p><p>10吨，10吨</p><p>10吨</p>')
+})
+
+it('仅有手填内容时定位不应高亮，重复定位已完成项只高亮该项', async () => {
+  const { body } = await open('<p>已有正字</p><p>末错字</p>', [fix('错字', '正字'), fix('新填', '替换')])
+  for (const el of body.querySelectorAll('p')) el.scrollIntoView = () => {}
+  editParagraph(body, 0, '新填正字')
+  act(() => publish.checkActions!.show('fixes', 1))
+  expect(body.querySelector('.ed-site-flash')).toBeNull()
+  applyRest('fix', 0)
+  act(() => publish.checkActions!.show('fixes', 0))
+  expect(body.querySelector('.ed-site-flash')).toBe(body.lastElementChild)
+})
+
+it('下标组内部手改后，不跨段追同词，也不覆盖改过的下标', async () => {
+  const { body } = await open('<p>H2O，10吨</p><p>10吨</p>', [fix('H2O', 'H₂O'), fix('10吨', '12吨')])
+  applyRest('fix', 0)
+  const p = body.querySelector('p')!
+  const sub = p.querySelector('sub')!
+  fireEvent.click(p)
+  sub.textContent = '3'
+  fireEvent.focusOut(p)
+  applyRest('fixAll')
+  expect(body.innerHTML).toBe('<p>H<sub>3</sub>O，12吨</p><p>10吨</p>')
+  expect(p.querySelector('sub')).toBe(sub)
+  act(() => publish.checkActions!.undo(0))
+  expect(p.querySelector('sub')).toBe(sub)
+  act(() => publish.checkActions!.undo(1))
+  expect(body.innerHTML).toBe('<p>H<sub>3</sub>O，10吨</p><p>10吨</p>')
+})
+
+it('快速从首项切到后项，不能留下首项生成同词的旧高亮', async () => {
+  const { body } = await open('<p class="a  b">首旧</p><p>末错字</p>', [fix('旧', '错字'), fix('错字', '正字')])
+  for (const el of body.querySelectorAll('p')) el.scrollIntoView = () => {}
+  act(() => publish.checkActions!.show('fixes', 0))
+  expect(body.querySelector('.ed-site-flash')).toBe(body.firstElementChild)
+  applyRest('fix', 0)
+  act(() => publish.checkActions!.show('fixes', 1))
+  expect(body.querySelectorAll('.ed-site-flash').length).toBe(1)
+  expect(body.querySelector('.ed-site-flash')).toBe(body.lastElementChild)
+  expect(body.firstElementChild!.getAttribute('class')).toBe('a  b')
+})
+
+it('原词所在整段被重写且位置不可核对时，不把数量建议顺延到后段', async () => {
+  const { body } = await open('<p>错字，10吨</p><p>10吨</p>', suggestions.slice(1))
+  applyRest('fix', 0)
+  editParagraph(body, 0, '改成另一项10吨')
+  const snapshot = body.innerHTML
+  applyRest('fix', 1)
+  expect(body.innerHTML).toBe(snapshot)
+  expect(publish.proofreadAppliedCount).toBe(1)
+  undoPage()
+  expect(body.innerHTML).toBe('<p>正字，10吨</p><p>10吨</p>')
+})
+
+it('跨段同词按原句证据高亮和改写同一处', async () => {
+  const { body } = await open('<p>甲款错字</p><p>乙款错字</p>', [fix('错字', '正字', '乙款错字')])
+  for (const el of body.querySelectorAll('p')) el.scrollIntoView = () => {}
+  act(() => publish.checkActions!.show('fixes', 0))
+  expect(body.querySelector('.ed-site-flash')).toBe(body.lastElementChild)
+  applyRest('fix', 0)
+  expect(body.firstElementChild!.textContent).toBe('甲款错字')
+  expect(body.lastElementChild!.textContent).toBe('乙款正字')
+  act(() => publish.checkActions!.undo(0))
+  expect(body.lastElementChild!.textContent).toBe('乙款错字')
+})
+
+// jsdom 无选区几何信息。只补齐气泡依赖的尺寸，点击编辑器实际的格式按钮。
+function useFormat(body: HTMLElement, block: Element, label: string, text = block.firstChild!, from = 0, to = 1) {
+  const proto = window.Range.prototype
+  const rect = Object.getOwnPropertyDescriptor(proto, 'getBoundingClientRect')
+  if (!rect) Object.defineProperty(proto, 'getBoundingClientRect', {
+    configurable: true, value: () => new window.DOMRect(50, 80, 30, 20),
+  })
+  const selection = window.getSelection()!
+  try {
+    fireEvent.click(block)
+    expect(block.getAttribute('contenteditable')).toBe('true')
+    const range = document.createRange()
+    range.setStart(text, from)
+    range.setEnd(text, to)
+    selection.removeAllRanges()
+    selection.addRange(range)
+    fireEvent(document, new Event('selectionchange'))
+    const buttons = document.querySelectorAll('[role="toolbar"][aria-label="文本格式"] button')
+    const button = Array.from(buttons).find(b => b.textContent?.trim() === label || b.getAttribute('aria-label') === label)
+    expect(!!button).toBe(true)
+    fireEvent.mouseDown(button!)
+    fireEvent.click(button!)
+    const active = body.querySelector<HTMLElement>('[contenteditable="true"]')!
+    fireEvent.focusOut(active)
+    return active
+  } finally {
+    selection.removeAllRanges()
+    if (!rect) Reflect.deleteProperty(proto, 'getBoundingClientRect')
+  }
+}
+
+function checkFlash(body: HTMLElement, index: number, expected: Element | null) {
+  for (const el of body.querySelectorAll<HTMLElement>('p, h2, h3, h4')) el.scrollIntoView = () => {}
+  act(() => publish.checkActions!.show('fixes', index))
+  expect(body.querySelectorAll('.ed-site-flash').length).toBe(expected ? 1 : 0)
+  const actual = body.querySelector('.ed-site-flash')
+  expect(actual?.textContent).toBe(expected?.textContent)
+  expect(actual === expected).toBe(true)
+}
+
+for (const action of ['show', 'fix', 'fixAll'] as const) {
+  for (const history of ['切小标题', '切小标题后撤回别段手改']) {
+    it('第三段校对后' + history + '，第四段同词保持原样 ' + action, async () => {
+      const { body } = await open(quantities, suggestions)
+      applyRest('fix', 0, 1)
+      const third = body.children[2]
+      const tail = third.lastChild
+      const heading = useFormat(body, third, '小标题')
+      expect(heading.tagName).toBe('H3')
+      expect(heading.lastChild === tail).toBe(true)
+      if (history !== '切小标题') {
+        editParagraph(body, 1, '次改')
+        undoPage()
+      }
+      const target = body.querySelector('h3')!
+      const last = body.lastElementChild!
+      const untouched = last.firstChild
+      if (action === 'show') checkFlash(body, 2, target)
+      else {
+        applyRest(action, 2)
+        expect(last.textContent).toBe('10吨')
+        expect(target.textContent).toBe('正字，12吨')
+        expect(publish.proofreadAppliedCount).toBe(3)
+        act(() => publish.checkActions!.undo(2))
+        expect(target.textContent).toBe('正字，10吨')
+        expect(publish.proofreadAppliedCount).toBe(2)
+      }
+      expect(last.firstChild === untouched).toBe(true)
+    })
+  }
+}
+
+// 同样的原词在后段出现时，前一处丢失不能把建议让给后一处。
+for (const action of ['fix', 'fixAll'] as const) {
+  for (const change of ['删段', '删词', '替换整个段落', '行内下标拆分']) {
+    it(change + '导致候选失去原文依据，不能顺移到下段 ' + action, async () => {
+      const { body } = await open(quantities, suggestions)
+      applyRest('fix', 0, 1)
+      const target = body.children[2]
+      const last = body.lastElementChild!
+      if (change === '删段') editParagraph(body, 2, '')
+      if (change === '删词') editParagraph(body, 2, '正字，已删')
+      if (change === '替换整个段落') target.replaceWith(target.cloneNode(true))
+      if (change === '行内下标拆分') {
+        useFormat(body, target, '下标', target.lastChild!, 1, 2)
+        expect(target.querySelector('sub')!.textContent).toBe('1')
+      }
+      const before = body.innerHTML
+      applyRest(action, 2)
+      expect(body.innerHTML).toBe(before)
+      expect(publish.proofreadAppliedCount).toBe(2)
+      checkFlash(body, 2, null)
+      expect(body.lastElementChild === last).toBe(true)
+      if (change !== '替换整个段落') {
+        undoPage()
+        applyRest(action, 2)
+        expect(body.innerHTML).toBe('<p>首新</p><p>次原</p><p>正字，12吨</p><p>10吨</p>')
+      }
+    })
+  }
+
+  it('同词早于原段且标题来回切换，不能抢走后面的原词 ' + action, async () => {
+    const { body } = await open(quantities, [fix('旧', '10吨'), fix('错字', '10吨'), suggestions[2]])
+    applyRest('fix', 0, 1)
+    editParagraph(body, 1, '手填10吨')
+    let target = useFormat(body, body.children[2], '大标题')
+    expect(target.tagName).toBe('H2')
+    target = useFormat(body, target, '小标题')
+    target = useFormat(body, target, '正文')
+    expect(target.tagName).toBe('P')
+    const newBlock = document.createElement('p')
+    newBlock.textContent = '10吨'
+    target.before(newBlock)
+    applyRest(action, 2)
+    expect(body.textContent).toBe('首10吨手填10吨10吨10吨，12吨10吨')
+    expect(target.textContent).toBe('10吨，12吨')
+    expect(body.lastElementChild!.textContent).toBe('10吨')
+    act(() => publish.checkActions!.undo(2))
+    expect(target.textContent).toBe('10吨，10吨')
+  })
+
+  it('前段移除，目标先切标题再按原句证据校对 ' + action, async () => {
+    const { body } = await open(quantities, [fix('10吨', '12吨', '错字，10吨')])
+    editParagraph(body, 0, '')
+    const target = useFormat(body, body.children[1], '大标题')
+    checkFlash(body, 0, target)
+    applyRest(action, 0)
+    expect(target.textContent).toBe('错字，12吨')
+    expect(body.lastElementChild!.textContent).toBe('10吨')
+  })
+}
+
+for (const action of ['fix', 'fixAll'] as const) {
+  it('同段首个原词被手改替换时，第二个同词不是替补 ' + action, async () => {
+    const { body } = await open('<p>10吨，10吨</p><p>10吨</p>', [suggestions[2]])
+    editParagraph(body, 0, '已删去，10吨')
+    const before = body.innerHTML
+    applyRest(action, 0)
+    expect(body.innerHTML).toBe(before)
+    checkFlash(body, 0, null)
+    expect(publish.proofreadAppliedCount).toBe(0)
+  })
+
+  it('段落换序不得改变无证据原词的先后次序 ' + action, async () => {
+    const { body } = await open('<p>甲10吨</p><p>乙10吨</p>', [suggestions[2]])
+    const target = body.firstElementChild!
+    body.append(target)
+    applyRest(action, 0)
+    expect(body.innerHTML).toBe('<p>乙10吨</p><p>甲12吨</p>')
+  })
+
+  it('同句同词校对首处后切标题，下一条改第二处且保留上一处 ' + action, async () => {
+    const { body } = await open('<p>10吨、10吨</p><p>10吨</p>', [suggestions[2], fix('10吨', '13吨')])
+    applyRest('fix', 0)
+    const target = useFormat(body, body.firstElementChild!, '小标题')
+    applyRest(action, 1)
+    expect(target.textContent).toBe('12吨、13吨')
+    expect(body.lastElementChild!.textContent).toBe('10吨')
+    act(() => publish.checkActions!.undo(1))
+    expect(target.textContent).toBe('12吨、10吨')
+    undoPage()
+    expect(body.textContent).toBe('12吨、13吨10吨')
+    undoPage()
+    expect(body.textContent).toBe('12吨、10吨10吨')
+    undoPage()
+    expect(body.innerHTML).toBe('<p>12吨、10吨</p><p>10吨</p>')
+    applyRest(action, 1)
+    expect(body.innerHTML).toBe('<p>12吨、13吨</p><p>10吨</p>')
+  })
+}
+
+it('只迁移完整的原段，不把拆下来的后半截当作独立原段', async () => {
+  const { body } = await open('<p>错字，10吨</p><p>10吨</p>', suggestions.slice(1))
+  applyRest('fix', 0)
+  const first = body.firstElementChild!
+  const detached = document.createElement('h3')
+  detached.append(first.lastChild!)
+  first.after(detached)
+  const before = body.innerHTML
+  applyRest('fixAll')
+  expect(body.innerHTML).toBe(before)
+  checkFlash(body, 1, null)
+})
+
+it('切换样式后已迁移的校对仅供定位，见到新父节点不能重新授权单撤', async () => {
+  const { body } = await open(quantities, suggestions)
+  applyRest('fix', 0, 1)
+  const target = useFormat(body, body.children[2], '小标题')
+  checkFlash(body, 1, target)
+  const before = body.innerHTML
+  act(() => publish.checkActions!.undo(1))
+  expect(body.innerHTML).toBe(before)
+  expect(publish.proofreadAppliedCount).toBe(2)
+  act(() => publish.checkActions!.undo(0))
+  expect(body.firstElementChild!.textContent).toBe('首旧')
+  expect(target.textContent).toBe('正字，10吨')
+  applyRest('fix', 2)
+  expect(target.textContent).toBe('正字，12吨')
+})
+
+for (const action of ['fix', 'fixAll'] as const) {
+  for (const html of ['<p>10吨，10吨</p>', '<p>10吨<br>10吨</p>', '<p>10吨<em>旧</em>10吨</p>']) {
+    it('删掉同段前一个原词后不误改挪到原位的后一个 ' + html + ' ' + action, async () => {
+      const { body } = await open(html + '<p>10吨</p>', [suggestions[2]])
+      const p = body.firstElementChild!
+      fireEvent.click(p)
+      const range = document.createRange()
+      range.setStart(p.firstChild!, 0)
+      if (p.firstChild === p.lastChild) range.setEnd(p.firstChild!, 4)
+      else range.setEndBefore(p.lastChild!)
+      range.deleteContents()
+      p.normalize()
+      fireEvent.focusOut(p)
+      expect(body.innerHTML).toBe('<p>10吨</p><p>10吨</p>')
+      applyRest(action, 0)
+      expect(body.innerHTML).toBe('<p>10吨</p><p>10吨</p>')
+      checkFlash(body, 0, null)
+      expect(publish.proofreadAppliedCount).toBe(0)
+      undoPage()
+      applyRest(action, 0)
+      expect(body.innerHTML).toBe(html.replace('10吨', '12吨') + '<p>10吨</p>')
+    })
+  }
+
+  it('删掉原段仍允许另一条有明确原句的后段校对 ' + action, async () => {
+    const { body } = await open('<p>甲10吨</p><p>乙10吨</p>', [suggestions[2], fix('10吨', '13吨', '乙10吨')])
+    editParagraph(body, 0, '')
+    applyRest(action, 0, 1)
+    expect(body.innerHTML).toBe('<p>乙13吨</p>')
+    expect(publish.checkState!.fixes.map(f => f.done)).toEqual([false, true])
+    act(() => publish.checkActions!.undo(1))
+    expect(body.innerHTML).toBe('<p>乙10吨</p>')
+  })
+}
+
+it('同文段被克隆替换，未修改的外观不能让高亮绕过原段校验', async () => {
+  const { body } = await open('<p>甲10吨</p><p>乙10吨</p>', [suggestions[2]])
+  const original = body.firstElementChild!
+  original.replaceWith(original.cloneNode(true))
+  checkFlash(body, 0, null)
+  applyRest('fixAll')
+  expect(body.innerHTML).toBe('<p>甲10吨</p><p>乙10吨</p>')
+  expect(publish.canUndo).toBe(false)
+})
+
+it('两个同文原段均未校对，首段切标题且增添空行，单撤和整页还原都只影响首段', async () => {
+  const html = '<p>前言</p><p>10吨</p><p>10吨</p>'
+  const { body } = await open(html, [suggestions[2]])
+  const target = useFormat(body, body.children[1], '大标题')
+  expect(body.children.length).toBe(4)
+  checkFlash(body, 0, target)
+  applyRest('fix', 0)
+  expect(target.textContent).toBe('12吨')
+  expect(body.lastElementChild!.textContent).toBe('10吨')
+  act(() => publish.checkActions!.undo(0))
+  expect(target.textContent).toBe('10吨')
+  undoPage()
+  expect(body.querySelector('h2')!.textContent).toBe('12吨')
+  undoPage()
+  undoPage()
+  expect(body.innerHTML).toBe(html)
+  expect(publish.canUndo).toBe(false)
+})
+
+for (const action of ['fix', 'fixAll'] as const) {
+  it('已改项手写变长后切标题，同段两处相同数量仍各自占用原位 ' + action, async () => {
+    const { body } = await open('<p>错字，10吨、10吨</p><p>10吨</p>', [suggestions[1], suggestions[2], fix('10吨', '13吨')])
+    applyRest('fix', 0)
+    const p = body.firstElementChild!
+    fireEvent.click(p)
+    p.firstChild!.nodeValue = '手工订正'
+    fireEvent.focusOut(p)
+    const title = useFormat(body, p, '小标题')
+    applyRest(action, 1, 2)
+    expect(title.textContent).toBe('手工订正，12吨、13吨')
+    expect(body.lastElementChild!.textContent).toBe('10吨')
+    expect(publish.proofreadAppliedCount).toBe(3)
+    act(() => publish.checkActions!.undo(1))
+    expect(title.textContent).toBe('手工订正，10吨、13吨')
+    act(() => publish.checkActions!.undo(2))
+    expect(title.textContent).toBe('手工订正，10吨、10吨')
+  })
+}
