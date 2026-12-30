@@ -532,3 +532,216 @@ it('校对表格后整块删除，单撤失效项不能复活表格，按顺序�
   expect(publish.proofreadAppliedCount).toBe(0)
   expect(publish.canUndo).toBe(false)
 })
+
+function applyRest(action: 'fix' | 'fixAll', ...indices: number[]) {
+  act(() => {
+    if (action === 'fixAll') publish.checkActions!.fixAll()
+    else for (const index of indices) publish.checkActions!.fix(index)
+  })
+}
+
+const quantities = '<p>首旧</p><p>次原</p><p>错字，10吨</p><p>10吨</p>'
+const suggestions = [fix('旧', '新'), fix('错字', '正字'), fix('10吨', '12吨')]
+
+for (const action of ['fix', 'fixAll'] as const) {
+  for (const stale of ['整页恢复', '手改失效']) {
+    it(stale + '后同段第二条仍应改第三段数量，不借第四段同词 ' + action, async () => {
+      const { body } = await open(quantities, suggestions)
+      act(() => publish.checkActions!.fix(0))
+      if (stale === '整页恢复') {
+        editParagraph(body, 1, '次留')
+        editParagraph(body, 1, '次退')
+        undoPage()
+      } else editParagraph(body, 0, '保留手改')
+      const head = stale === '整页恢复' ? '<p>首新</p><p>次留</p>' : '<p>保留手改</p><p>次原</p>'
+      const prior = head + '<p>错字，10吨</p><p>10吨</p>'
+      expect(body.innerHTML).toBe(prior)
+      const last = body.lastElementChild!.firstChild
+      applyRest(action, 1, 2)
+      const both = head + '<p>正字，12吨</p><p>10吨</p>'
+      expect(body.innerHTML).toBe(both)
+      expect(body.lastElementChild!.firstChild).toBe(last)
+      expect(publish.proofreadAppliedCount).toBe(3)
+      act(() => publish.checkActions!.undo(0))
+      expect(body.innerHTML).toBe(both)
+      act(() => publish.checkActions!.undo(1))
+      expect(body.innerHTML).toBe(head + '<p>错字，12吨</p><p>10吨</p>')
+      act(() => publish.checkActions!.undo(2))
+      expect(body.innerHTML).toBe(prior)
+      expect(publish.proofreadAppliedCount).toBe(1)
+    })
+  }
+
+  for (const status of ['此前无校对', '有有效记录', '撤回唯一校对']) {
+    it(status + '时，手填的同词不能代替后段原词 ' + action, async () => {
+      const { body } = await open('<p>首旧</p><p>次原</p><p>丙10吨</p>', [fix('旧', '新'), fix('10吨', '12吨')])
+      if (status === '有有效记录') act(() => publish.checkActions!.fix(0))
+      editParagraph(body, 1, '手填10吨')
+      if (status === '撤回唯一校对') {
+        act(() => publish.checkActions!.fix(0))
+        undoPage()
+      }
+      const second = body.children[1].firstChild
+      applyRest(action, 1)
+      const first = action === 'fixAll' || status === '有有效记录' ? '首新' : '首旧'
+      expect(body.innerHTML).toBe('<p>' + first + '</p><p>手填10吨</p><p>丙12吨</p>')
+      expect(body.children[1].firstChild).toBe(second)
+      act(() => publish.checkActions!.undo(1))
+      expect(body.children[2].textContent).toBe('丙10吨')
+    })
+  }
+
+  it('仅手填出现的候选不能写入历史 ' + action, async () => {
+    const { body } = await open('<p>甲原</p><p>乙原</p>', [fix('10吨', '12吨')])
+    editParagraph(body, 0, '手填10吨')
+    applyRest(action, 0)
+    expect(body.innerHTML).toBe('<p>手填10吨</p><p>乙原</p>')
+    expect(publish.proofreadAppliedCount).toBe(0)
+    undoPage()
+    expect(body.innerHTML).toBe('<p>甲原</p><p>乙原</p>')
+    expect(publish.canUndo).toBe(false)
+  })
+}
+
+it('保留手改并撤到第三段第一项已完成的快照后，仍在这一段改数量', async () => {
+  const { body } = await open(quantities, [suggestions[0], fix('错字', '已订正'), suggestions[2]])
+  applyRest('fix', 0, 1)
+  editParagraph(body, 1, '次留')
+  editParagraph(body, 1, '次退')
+  undoPage()
+  act(() => publish.checkActions!.undo(1))
+  expect(body.innerHTML).toBe('<p>首新</p><p>次留</p><p>已订正，10吨</p><p>10吨</p>')
+  applyRest('fixAll')
+  expect(body.innerHTML).toBe('<p>首新</p><p>次留</p><p>已订正，12吨</p><p>10吨</p>')
+  undoPage()
+  applyRest('fix', 2)
+  expect(body.innerHTML).toBe('<p>首新</p><p>次留</p><p>已订正，12吨</p><p>10吨</p>')
+})
+
+for (const origin of ['校对新生成', '手填']) {
+  it('定位高亮与实际校对同段，排除前段' + origin + '的干扰', async () => {
+    const { body } = await open('<p>首旧</p><p>次原</p><p>丙错字</p>', [fix('旧', '错字'), fix('错字', '正字')])
+    if (origin === '校对新生成') act(() => publish.checkActions!.fix(0))
+    if (origin === '手填') editParagraph(body, 1, '手填错字')
+    const target = body.lastElementChild!
+    const scrolls: Element[] = []
+    for (const el of body.querySelectorAll('p')) el.scrollIntoView = () => { scrolls.push(el) }
+    act(() => publish.checkActions!.show('fixes', 1))
+    expect(body.querySelector('.ed-site-flash')).toBe(target)
+    expect(scrolls.length).toBe(1)
+    expect(scrolls[0]).toBe(target)
+    act(() => publish.checkActions!.fix(1))
+    expect(target.textContent).toBe('丙正字')
+  })
+}
+
+it('已改片段变长失效时，后面的原文节点仍能命中，不能跳到下一段', async () => {
+  const { body } = await open('<p>错字，10吨</p><p>10吨</p>', suggestions.slice(1))
+  applyRest('fix', 0)
+  const p = body.querySelector('p')!
+  const tail = p.lastChild
+  fireEvent.click(p)
+  p.firstChild!.nodeValue = '手工订正'
+  fireEvent.focusOut(p)
+  expect(p.lastChild).toBe(tail)
+  act(() => publish.checkActions!.undo(0))
+  expect(body.innerHTML).toBe('<p>手工订正，10吨</p><p>10吨</p>')
+  applyRest('fix', 1)
+  expect(body.innerHTML).toBe('<p>手工订正，12吨</p><p>10吨</p>')
+  act(() => publish.checkActions!.undo(1))
+  expect(body.innerHTML).toBe('<p>手工订正，10吨</p><p>10吨</p>')
+})
+
+for (const change of [fix('H2O', 'H₂O'), fix('H2O', '')]) {
+  it('混合快照保留空替换与行内标签后的原始位置 ' + (change.correct || '删字'), async () => {
+    const { body } = await open('<p>H2O，10吨</p><p>次原</p><p>10吨</p>', [change, fix('10吨', '12吨')])
+    applyRest('fix', 0)
+    editParagraph(body, 1, '次留')
+    editParagraph(body, 1, '次退')
+    undoPage()
+    const before = '<p>' + (change.correct ? 'H<sub>2</sub>O' : '') + '，10吨</p><p>次留</p><p>10吨</p>'
+    expect(body.innerHTML).toBe(before)
+    act(() => publish.checkActions!.undo(0))
+    expect(body.innerHTML).toBe(before)
+    applyRest('fixAll')
+    expect(body.innerHTML).toBe(before.replace('10吨', '12吨'))
+    act(() => publish.checkActions!.undo(1))
+    expect(body.innerHTML).toBe(before)
+  })
+}
+
+it('失效片段前后已有校对时，校对产生的数量不能抢占后面的原始数量', async () => {
+  const { body } = await open(quantities, [suggestions[0], fix('错字', '10吨'), suggestions[2]])
+  applyRest('fix', 0, 1)
+  editParagraph(body, 1, '次留')
+  editParagraph(body, 1, '次退')
+  undoPage()
+  applyRest('fixAll')
+  expect(body.innerHTML).toBe('<p>首新</p><p>次留</p><p>10吨，12吨</p><p>10吨</p>')
+  act(() => publish.checkActions!.undo(2))
+  expect(body.innerHTML).toBe('<p>首新</p><p>次留</p><p>10吨，10吨</p><p>10吨</p>')
+})
+
+it('仅有手填内容时定位不应高亮，重复定位已完成项只高亮该项', async () => {
+  const { body } = await open('<p>已有正字</p><p>末错字</p>', [fix('错字', '正字'), fix('新填', '替换')])
+  for (const el of body.querySelectorAll('p')) el.scrollIntoView = () => {}
+  editParagraph(body, 0, '新填正字')
+  act(() => publish.checkActions!.show('fixes', 1))
+  expect(body.querySelector('.ed-site-flash')).toBeNull()
+  applyRest('fix', 0)
+  act(() => publish.checkActions!.show('fixes', 0))
+  expect(body.querySelector('.ed-site-flash')).toBe(body.lastElementChild)
+})
+
+it('下标组内部手改后，不跨段追同词，也不覆盖改过的下标', async () => {
+  const { body } = await open('<p>H2O，10吨</p><p>10吨</p>', [fix('H2O', 'H₂O'), fix('10吨', '12吨')])
+  applyRest('fix', 0)
+  const p = body.querySelector('p')!
+  const sub = p.querySelector('sub')!
+  fireEvent.click(p)
+  sub.textContent = '3'
+  fireEvent.focusOut(p)
+  applyRest('fixAll')
+  expect(body.innerHTML).toBe('<p>H<sub>3</sub>O，12吨</p><p>10吨</p>')
+  expect(p.querySelector('sub')).toBe(sub)
+  act(() => publish.checkActions!.undo(0))
+  expect(p.querySelector('sub')).toBe(sub)
+  act(() => publish.checkActions!.undo(1))
+  expect(body.innerHTML).toBe('<p>H<sub>3</sub>O，10吨</p><p>10吨</p>')
+})
+
+it('快速从首项切到后项，不能留下首项生成同词的旧高亮', async () => {
+  const { body } = await open('<p class="a  b">首旧</p><p>末错字</p>', [fix('旧', '错字'), fix('错字', '正字')])
+  for (const el of body.querySelectorAll('p')) el.scrollIntoView = () => {}
+  act(() => publish.checkActions!.show('fixes', 0))
+  expect(body.querySelector('.ed-site-flash')).toBe(body.firstElementChild)
+  applyRest('fix', 0)
+  act(() => publish.checkActions!.show('fixes', 1))
+  expect(body.querySelectorAll('.ed-site-flash').length).toBe(1)
+  expect(body.querySelector('.ed-site-flash')).toBe(body.lastElementChild)
+  expect(body.firstElementChild!.getAttribute('class')).toBe('a  b')
+})
+
+it('原词所在整段被重写且位置不可核对时，不把数量建议顺延到后段', async () => {
+  const { body } = await open('<p>错字，10吨</p><p>10吨</p>', suggestions.slice(1))
+  applyRest('fix', 0)
+  editParagraph(body, 0, '改成另一项10吨')
+  const snapshot = body.innerHTML
+  applyRest('fix', 1)
+  expect(body.innerHTML).toBe(snapshot)
+  expect(publish.proofreadAppliedCount).toBe(1)
+  undoPage()
+  expect(body.innerHTML).toBe('<p>正字，10吨</p><p>10吨</p>')
+})
+
+it('跨段同词按原句证据高亮和改写同一处', async () => {
+  const { body } = await open('<p>甲款错字</p><p>乙款错字</p>', [fix('错字', '正字', '乙款错字')])
+  for (const el of body.querySelectorAll('p')) el.scrollIntoView = () => {}
+  act(() => publish.checkActions!.show('fixes', 0))
+  expect(body.querySelector('.ed-site-flash')).toBe(body.lastElementChild)
+  applyRest('fix', 0)
+  expect(body.firstElementChild!.textContent).toBe('甲款错字')
+  expect(body.lastElementChild!.textContent).toBe('乙款正字')
+  act(() => publish.checkActions!.undo(0))
+  expect(body.lastElementChild!.textContent).toBe('乙款错字')
+})
