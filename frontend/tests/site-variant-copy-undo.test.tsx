@@ -45,15 +45,17 @@ vi.mock('../src/lib/kernel', async original => ({
       return { default: {
         id, formats: ['.md'], copyTarget: 'foodtalks-cms',
         // 两种版式共用模板，实际选择由渲染上下文中的账号决定。
-        processBlocks: ({ blocks }: { blocks: { runs: { text: string }[] }[] }, opts: { context: { pack: { id: string } } }) => ({
+        processBlocks: ({ blocks }: { blocks: { runs: { text: string }[] }[] }, opts: { context: { pack: { id: string } }; manualStrategy?: string }) => ({
           lines: blocks.map(block => {
             const p = document.createElement('p')
             p.dataset.variant = opts.context.pack.id
             p.textContent = block.runs.map(run => run.text).join('')
             return p.outerHTML
-          }),
+          }).concat(opts.manualStrategy ? ['<aside class="ft-footer">' + opts.context.pack.id + '/' + opts.manualStrategy + '</aside>'] : []),
+          siteFooterLineStart: blocks.length,
           imgN: 0, headingN: 0,
         }),
+        renderBottomFooter: () => ({ html: '' }),
       } }
     }
     const mod = await kernelFromPublic<EditorKernel>(path)
@@ -230,6 +232,91 @@ it('连续手改换版后逐步撤销，换入新稿不取旧的复制产物', a
   expect(texts(body)).toEqual(['乙'])
   expect(await copied()).toEqual(['乙'])
   expect(publish.canUndo).toBe(false)
+})
+
+it('分步撤销沿用当前版式、拖尾和手选方案，复制与会话同步', async () => {
+  const body = await open('前稿')
+  const blocks = ['甲', '乙'].map(text => ({ k: 'txt', runs: [{ type: 'txt', text }] }))
+  await act(async () => {
+    await engine.handleBlocks({ blocks, title: '整稿' })
+    await engine.setArticleRepost(false)
+  })
+  expect(body.querySelector('aside')?.textContent).toBe('ft-default/original')
+  edit(body, 0, '甲一')
+  edit(body, 1, '乙二')
+  await change()
+  await act(async () => { await engine.setArticleRepost(true) })
+  expect(body.querySelector('aside')?.textContent).toBe('ft-series/repost')
+  await act(async () => { undo() })
+  expect(texts(body)).toEqual(['甲一', '乙'])
+  expect(publish.canUndo).toBe(true)
+  expect(await copied()).toEqual(texts(body))
+  for (const html of [body.innerHTML, engine.getClipboardHtml(), ctl.articleSession()!.articleHtml]) {
+    const box = document.createElement('div')
+    box.innerHTML = html
+    expect(variant(box)).toBe('ft-series')
+    expect(texts(box)).toEqual(['甲一', '乙'])
+    expect(Array.from(box.querySelectorAll('aside'), el => el.textContent)).toEqual(['ft-series/repost'])
+  }
+  await act(async () => { undo() })
+  expect(texts(body)).toEqual(['甲', '乙'])
+  expect(publish.canUndo).toBe(false)
+})
+
+for (const sentence of ['甲款 错字，甲款错字', '甲款错字，甲款“错字”', '甲款错字，甲款　错字']) {
+  it('分步撤销不把新校对移到重复句，继续撤尾段 ' + sentence, async () => {
+    const body = await open(sentence, '尾段')
+    edit(body, 1, '手写尾段')
+    edit(body, 0, '甲款错字')
+    await change()
+    await correct()
+    expect(texts(body)).toEqual(['甲款正字', '手写尾段'])
+    for (const tail of ['手写尾段', '尾段']) {
+      undo()
+      expect(texts(body)).toEqual([sentence, tail])
+      expect(ctl.articleSession()!.input.textFixes).toEqual([])
+      expect(await copied()).toEqual([sentence, tail])
+      expect(variant(body)).toBe('ft-series')
+      expect(publish.canUndo).toBe(tail !== '尾段')
+    }
+  })
+}
+
+for (const accepted of [false, true]) {
+  it('分步撤销沿用换版后的校对选择，先改正=' + accepted, async () => {
+    const body = await open('甲款错字', '乙款错字', '尾段')
+    if (accepted) await correct()
+    edit(body, 2, '一改')
+    edit(body, 2, '二改')
+    edit(body, 2, '三改')
+    await change()
+    if (accepted) await revoke()
+    else await correct()
+    const first = accepted ? '甲款错字' : '甲款正字'
+    for (const tail of ['二改', '一改']) {
+      undo()
+      expect(texts(body)).toEqual([first, '乙款错字', tail])
+      expect(await copied()).toEqual(texts(body))
+      expect(variant(body)).toBe('ft-series')
+    }
+    if (accepted) await correct()
+    else await revoke()
+    undo()
+    expect(await copied()).toEqual([accepted ? '甲款正字' : '甲款错字', '乙款错字', '尾段'])
+  })
+}
+
+it('分步撤销先保留手写覆盖，撤到原稿才恢复原校对', async () => {
+  const body = await open('甲款错字', '甲款正字', '尾段')
+  await correct()
+  edit(body, 0, '手写替代')
+  edit(body, 2, '后补')
+  await change()
+  undo()
+  expect(await copied()).toEqual(['手写替代', '甲款正字', '尾段'])
+  expect(variant(body)).toBe('ft-series')
+  undo()
+  expect(await copied()).toEqual(['甲款正字', '甲款正字', '尾段'])
 })
 
 it('改过校对目标后不对第二段的同词或同文做推测性替换', async () => {
@@ -548,3 +635,31 @@ it('全撤后别的有效建议占同一下标，旧动作失效，新动作仍�
   await correct()
   expect(texts(body)).toEqual(['甲款无误', '乙款正字', '另检'])
 })
+
+for (const [original, edited, wrong, replacement, evidence, expected] of [
+  ['金额一百元。', '金额一百。', '一百', '一百元', '金额一百', '金额一百元。'],
+  ['金额一百元。', '金额百元。', '百元', '一百元', '百元。', '金额一百元。'],
+  ['金额一百 “元”。', '金额一百。', '一百', '一百元', '金额一百', '金额一百 “元”。'],
+  ['另有一百元，金额一百元。', '另有一百元，金额一百。', '一百', '一百元', '金额一百', '另有一百元，金额一百元。'],
+  ['另有一百元，金额一百。', '另有一百元，金额一百。后补', '一百', '一百元', '金额一百', '另有一百元，金额一百元。'],
+  ['甲款错字和“错 字”。', '甲款错字和“错 字”。后补', '错字', '正字', '甲款错字和“错 字”', '甲款错字和“错 字”。'],
+  ['甲款错字。', '甲款错字。后补', '错字', '错字', '甲款错字', '甲款错字。'],
+] as const) {
+  it('换版校对后全撤只保留原处仍需要的修正 ' + original + ' → ' + edited, async () => {
+    const saved = { ...issue }
+    try {
+      Object.assign(issue, { wrong, correct: replacement, evidence })
+      const body = await open(original)
+      edit(body, 0, edited)
+      await change()
+      await correct()
+      expect(texts(body)).toEqual([edited.replace(evidence, evidence.replace(wrong, replacement))])
+      undo()
+      expect(texts(body)).toEqual([expected])
+      expect(ctl.articleSession()!.input.textFixes).toEqual(expected === original ? [] : [issue])
+      expect(await copied()).toEqual([expected])
+    } finally {
+      Object.assign(issue, saved)
+    }
+  })
+}

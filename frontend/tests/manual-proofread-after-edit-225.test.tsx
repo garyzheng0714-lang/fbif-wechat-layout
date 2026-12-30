@@ -623,3 +623,241 @@ it('前段选区加上标直接转小标题，整页撤销依次还原标签和�
   expect(body.innerHTML).toBe(original)
   expect(ctl.store.get().ftCheck!.fixes[0].done).toBe(false)
 })
+
+// 在同一个活动段落中输入并选择文字，点击编辑器实际的上标或下标按钮。
+function typeAndMark(p: Element, offset: number, input: string, marked: string, label = '上标') {
+  fireEvent.click(p)
+  expect(p.getAttribute('contenteditable')).toBe('true')
+  const text = p.firstChild as Text
+  text.insertData(offset, input)
+  fireEvent.input(p, { inputType: 'insertText', data: input })
+  const range = document.createRange()
+  const at = offset + input.indexOf(marked)
+  range.setStart(text, at)
+  range.setEnd(text, at + marked.length)
+  const selection = window.getSelection()!
+  const proto = window.Range.prototype
+  const rect = Object.getOwnPropertyDescriptor(proto, 'getBoundingClientRect')
+  if (!rect) Object.defineProperty(proto, 'getBoundingClientRect', {
+    configurable: true, value: () => new window.DOMRect(30, 80, 40, 20),
+  })
+  selection.removeAllRanges()
+  selection.addRange(range)
+  try {
+    fireEvent(document, new Event('selectionchange'))
+    const button = screen.getByRole('button', { name: label })
+    fireEvent.mouseDown(button)
+    fireEvent.click(button)
+  } finally {
+    selection.removeAllRanges()
+    if (!rect) Reflect.deleteProperty(proto, 'getBoundingClientRect')
+  }
+}
+
+const pearAmount = { wrong: '10', correct: '12', evidence: '梨10' }
+
+it('手动稿句首插入相同数量再给注加上标，单撤不改手写的首处', async () => {
+  const body = await open('梨10', [pearAmount])
+  await click('改正')
+  const corrected = body.innerHTML
+  const p = body.firstElementChild!
+  expect(p.textContent).toBe('梨12')
+  typeAndMark(p, 0, '梨12注，', '注')
+  expect(p.innerHTML).toBe('梨12<sup>注</sup>，梨12')
+  await click('撤销')
+  expect(p.innerHTML).toBe('梨12<sup>注</sup>，梨12')
+  expect(ctl.store.get().ftCheck!.fixes[0].done).toBe(true)
+  expect(toast).toHaveBeenCalledWith(expect.stringContaining('保留'), 'warning')
+  undoEdit()
+  expect(body.innerHTML).toBe(corrected)
+  await click('撤销')
+  expect(body.textContent).toBe('梨10')
+})
+
+it('手动稿手写延长为 120 后，单撤不能把新数量变成 100', async () => {
+  const body = await open('梨10', [pearAmount])
+  await click('改正')
+  edit(body.firstElementChild!, '梨120')
+  await click('撤销')
+  expect(body.textContent).toBe('梨120')
+  expect(ctl.articleSession()!.input.textFixes).toEqual([pearAmount])
+  expect(ctl.store.get().ftCheck!.fixes[0].done).toBe(true)
+  undoEdit()
+  expect(body.textContent).toBe('梨12')
+  await click('撤销')
+  expect(body.textContent).toBe('梨10')
+})
+
+async function expectBlocked(p: Element, done = true) {
+  const before = p.innerHTML
+  const session = ctl.articleSession()
+  toast.mockClear()
+  await click(done ? '撤销' : '改正')
+  expect(p.innerHTML).toBe(before)
+  expect(ctl.articleSession() === session).toBe(true)
+  expect(ctl.store.get().ftCheck!.fixes[0].done).toBe(done)
+  expect(toast).toHaveBeenCalledWith(expect.stringContaining('保留'), 'warning')
+}
+
+for (const mobile of [false, true]) {
+  const device = mobile ? '手机' : '桌面'
+  for (const done of [false, true]) {
+    const operation = done ? '单撤' : '改正'
+    const amount = done ? '梨12' : '梨10'
+
+    it(device + operation + '前同段重复的原句被下标拆开，不能借用首处', async () => {
+      const body = await open('梨10', [pearAmount], mobile)
+      if (done) await click('改正')
+      const p = body.firstElementChild!
+      typeAndMark(p, amount.length, '，' + amount, '1', '下标')
+      expect(p.innerHTML).toBe(amount + '，梨<sub>1</sub>' + amount.slice(-1))
+      await expectBlocked(p, done)
+      undoEdit()
+      expect(body.textContent).toBe(amount)
+      await click(done ? '撤销' : '改正')
+      expect(body.textContent).toBe(done ? '梨10' : '梨12')
+    })
+
+    it(device + operation + '前原段带链接，句首手写同文再分段不能改到手写处', async () => {
+      const body = await open('梨10<a href="#note">原注</a>', [pearAmount], mobile)
+      if (done) await click('改正')
+      const p = body.firstElementChild!
+      const link = p.querySelector('a')
+      typeAndMark(p, 0, amount + '注，', '注')
+      expect(p.innerHTML).toBe(amount + '<sup>注</sup>，' + amount + '<a href="#note">原注</a>')
+      await expectBlocked(p, done)
+      expect(p.querySelector('a') === link).toBe(true)
+      undoEdit()
+      expect(body.firstElementChild!.innerHTML).toBe(amount + '<a href="#note">原注</a>')
+    })
+
+    for (const change of ['上标重复', '数值延长']) {
+      it(device + operation + '前有' + change + '的中间快照，不能污染后续 Ctrl+Z', async () => {
+        const body = await open(['梨10', '旁段'], [pearAmount], mobile)
+        if (done) await click('改正')
+        const p = body.firstElementChild!
+        if (change === '上标重复') {
+          typeAndMark(p, 0, amount + '注，', '注')
+          fireEvent.focusOut(p)
+        } else edit(p, amount + '0')
+        const ambiguous = body.innerHTML
+        edit(p, amount + '后补')
+        await expectBlocked(p, done)
+        undoEdit()
+        expect(body.innerHTML).toBe(ambiguous)
+        undoEdit()
+        expect(paragraphs(body)).toEqual([amount, '旁段'])
+        await click(done ? '撤销' : '改正')
+        expect(paragraphs(body)).toEqual([done ? '梨10' : '梨12', '旁段'])
+        expect(fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })).toBe(true)
+      })
+    }
+  }
+
+  it(device + '保留原链接内的同文和旁段手写，单撤、再改和整页撤销仍只对准原处', async () => {
+    const linkHtml = '<a href="#note">梨12</a>'
+    const body = await open(['梨10' + linkHtml, '旁段'], [pearAmount], mobile)
+    await click('改正')
+    const corrected = body.innerHTML
+    const p = body.firstElementChild!
+    const link = p.querySelector('a')
+    fireEvent.click(p)
+    p.append('后补')
+    fireEvent.input(p)
+    fireEvent.focusOut(p)
+    edit(body.children[1], '梨12')
+    await click('撤销')
+    expect(p.innerHTML).toBe('梨10' + linkHtml + '后补')
+    expect(p.querySelector('a') === link).toBe(true)
+    expect(body.children[1].textContent).toBe('梨12')
+    undoEdit()
+    expect(body.firstElementChild!.innerHTML).toBe('梨10' + linkHtml + '后补')
+    expect(body.children[1].textContent).toBe('旁段')
+    await click('改正')
+    expect(body.firstElementChild!.innerHTML).toBe('梨12' + linkHtml + '后补')
+    undoEdit()
+    expect(body.innerHTML).toBe(corrected)
+    expect(ctl.store.get().site?.bodyEdited).toBe(false)
+  })
+
+  it(device + '一处手写同文有歧义时全改不写入其他段，独立建议仍可改', async () => {
+    const body = await open(['甲稿错字', '梨10'], [typo, pearAmount], mobile)
+    const p = body.children[1]
+    typeAndMark(p, 0, '梨10注，', '注')
+    fireEvent.focusOut(p)
+    const before = body.innerHTML
+    await click('全部改正')
+    expect(body.innerHTML).toBe(before)
+    expect(ctl.store.get().ftCheck!.fixes.map(f => f.done)).toEqual([false, false])
+    expect(ctl.articleSession()!.input.textFixes ?? []).toEqual([])
+    await click('改正')
+    expect(body.innerHTML).toBe(before.replace('错字', '正字'))
+    undoEdit()
+    expect(paragraphs(body)).toEqual(['甲稿正字', '梨10'])
+    await click('撤销')
+    expect(paragraphs(body)).toEqual(['甲稿错字', '梨10'])
+  })
+}
+
+for (const suffix of ['０', '.5', '．５', ',000']) {
+  it('手写的数量延长为 12' + suffix + ' 时单撤保留完整数值', async () => {
+    const body = await open('梨10', [pearAmount])
+    await click('改正')
+    const p = body.firstElementChild!
+    fireEvent.click(p)
+    const text = p.firstChild as Text
+    text.appendData(suffix)
+    fireEvent.input(p)
+    await expectBlocked(p)
+    expect(p.firstChild === text).toBe(true)
+    undoEdit()
+    expect(body.textContent).toBe('梨12')
+  })
+}
+
+for (const [name, start, addition] of [
+  ['链接前补数字', true, '8'],
+  ['链接后补数字', false, '0'],
+  ['链接后加小数', false, '.5'],
+] as const) {
+  it(name + '不能沿用未变的链接节点单撤，撤回手改后仍可单撤', async () => {
+    const body = await open('梨<a href="#amount">10</a>', [pearAmount])
+    await click('改正')
+    const p = body.firstElementChild!
+    const link = p.querySelector('a')!
+    expect(link.textContent).toBe('12')
+    fireEvent.click(p)
+    if (start) (p.firstChild as Text).appendData(addition)
+    else p.append(addition)
+    fireEvent.input(p)
+    await expectBlocked(p)
+    expect(p.querySelector('a') === link).toBe(true)
+    undoEdit()
+    await click('撤销')
+    expect(body.firstElementChild!.innerHTML).toBe('梨<a href="#amount">10</a>')
+  })
+}
+
+it('上标拆开手写延长的数字也不能撤成另一数值', async () => {
+  const body = await open('梨10', [pearAmount])
+  await click('改正')
+  const p = body.firstElementChild!
+  typeAndMark(p, 3, '0吨', '0')
+  expect(p.innerHTML).toBe('梨12<sup>0</sup>吨')
+  await expectBlocked(p)
+  undoEdit()
+  expect(body.textContent).toBe('梨12')
+})
+
+it('仅追加文字和上标注释仍可单撤，整页撤销不带回已撤的数字', async () => {
+  const body = await open('梨10', [pearAmount])
+  await click('改正')
+  const p = body.firstElementChild!
+  typeAndMark(p, 3, '注，另有12箱', '注')
+  await click('撤销')
+  expect(p.innerHTML).toBe('梨10<sup>注</sup>，另有12箱')
+  expect(ctl.store.get().ftCheck!.fixes[0].done).toBe(false)
+  undoEdit()
+  expect(body.textContent).toBe('梨10')
+  expect(engine.captureSnapshot().closure_state.article_copy).toBe('<p>梨10</p>')
+})

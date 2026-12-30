@@ -264,7 +264,10 @@ interface UndoSnapshot {
   fixesBefore?: AppliedFixes
   intactBefore?: ReprintCheckpoint
   inlineBefore?: boolean
-  manualUndo?: ReturnType<EditorController['captureManualUndo']>
+  manualUndo?: (
+    html: string, finish: (restore: () => void) => void,
+    readBlocks?: (snapshot: DocumentFragment, bodyOnly: boolean) => Json[],
+  ) => string | boolean | null
 }
 
 const SUPERSCRIPT_MAP: Record<string, string> = {
@@ -2009,12 +2012,21 @@ export function useSitePublish({
       while (root.firstChild) root.removeChild(root.firstChild)
       while (replay.body.firstChild) root.appendChild(replay.body.firstChild)
     } else {
-      const restoreOriginal = !stillEdited && !nextStack.length ? (restore: () => void) => {
+      const restoreSnapshot = (restore: () => void) => {
         if (historyRef.current !== prev || contentRef.current !== root || !isCurrentArticle()) return
         restore()
         finishUndo(saved)
-      } : undefined
-      const html = last.manualUndo ? last.manualUndo(last.html, restoreOriginal) : last.html
+      }
+      const readBlocks = (snapshot: DocumentFragment, bodyOnly: boolean) => {
+        const copy = snapshot.ownerDocument.createElement('div')
+        copy.append(snapshot)
+        scrubTransientMarksAfterUndo(copy)
+        const unbind = bindSiteBodyOnly(copy, () => bodyOnly)
+        try { return extractBlocksFromSiteContent(copy) } finally { unbind() }
+      }
+      const html = last.manualUndo
+        ? last.manualUndo(last.html, restoreSnapshot, stillEdited || nextStack.length ? readBlocks : undefined)
+        : last.html
       if (typeof html === 'boolean') return html
       if (html === null) {
         toast('校对位置已变化，已保留当前正文', 'error')
