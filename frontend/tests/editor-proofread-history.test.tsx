@@ -1,4 +1,4 @@
-import { editPrice, extraPrice, priceEdits, priceVisits, revisitPrice } from './price-input-225'
+import { editPrice, extraPrice, priceEdits, priceVisits, revisitPrice, inputPaths, undoReplacement } from './price-input-225'
 import type { RefObject } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
@@ -1899,4 +1899,63 @@ for (const action of ['fix', 'fixAll'] as const) {
       }
     })
   }
+}
+
+// 直接键入替换选区与撤销，只能恢复该次输入前仍有效的校对项。
+for (const action of ['fix', 'fixAll'] as const) {
+  for (const path of inputPaths) {
+    it('转载原价' + path + '，整撤旁段后' + action, async () => {
+      const html = '<p>售价：含税<strong>梨10元</strong></p><p>旁段</p>'
+      const { body } = await open(html, [fix('10', '12', '梨10元'), absentFix])
+      const { valid, suffix } = undoReplacement(body, path)
+      const expected = (valid ? '梨12元' : '梨10元') + suffix
+      applyRest(action, 0)
+      expect(body.querySelector('strong')!.textContent).toBe(expected)
+      expect(publish.proofreadAppliedCount).toBe(valid ? 1 : 0)
+      if (valid) undoPage()
+      if (suffix) undoPage()
+      expect(body.innerHTML).toBe(html)
+      expect(publish.canUndo).toBe(false)
+    })
+  }
+}
+
+for (const mode of ['未改价', '撤回替换', '重填原价', '重填已改价', '全改后重填已改价']) {
+  it('转载' + mode + '，三十次编辑再撤到下限，只能单撤仍有效的项', async () => {
+    const html = '<p><strong>梨10元</strong></p><p>甲稿错字</p><p>旁段</p>'
+    const { body } = await open(html, [fix('10', '12', '梨10元'), fix('错字', '正字')])
+    const priceDone = mode !== '重填原价'
+    const otherDone = !priceDone || mode.startsWith('全改')
+    if (!priceDone) applyRest('fix', 1)
+    else if (otherDone) applyRest('fixAll', 0)
+    else applyRest('fix', 0)
+    const price = body.firstElementChild!
+    const snapshot = body.innerHTML
+    if (mode !== '未改价') {
+      editPrice(price, mode === '撤回替换' ? '直接替换撤回' : '选删重输', true)
+      fireEvent.focusOut(price)
+      expect(body.innerHTML).toBe(snapshot)
+    }
+    for (let i = 0; i < 30; i++) editParagraph(body, 2, '手改' + i)
+    for (let i = 0; i < 30; i++) undoPage()
+    expect(body.innerHTML).toBe(snapshot)
+    expect(publish.canUndo).toBe(false)
+    if (priceDone) act(() => publish.checkActions!.undo(0))
+    else applyRest('fix', 0)
+    const stale = mode.includes('重填')
+    const expected = stale && priceDone ? '梨12元' : '梨10元'
+    expect(body.querySelector('strong')!.textContent).toBe(expected)
+    expect(publish.canUndo).toBe(!stale)
+    if (otherDone) {
+      act(() => publish.checkActions!.undo(1))
+      expect(body.children[1].textContent).toBe('甲稿错字')
+      expect(body.querySelector('strong')!.textContent).toBe(expected)
+      expect(publish.proofreadAppliedCount).toBe(priceDone ? 1 : 0)
+      if (!priceDone) applyRest('fix', 0)
+      else act(() => publish.checkActions!.undo(0))
+      expect(body.querySelector('strong')!.textContent).toBe(expected)
+      undoPage()
+      expect(body.innerHTML).toBe(snapshot)
+    }
+  })
 }

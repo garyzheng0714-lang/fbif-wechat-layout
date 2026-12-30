@@ -1003,19 +1003,19 @@ export function initApp(initialTemplate, host) {
     }
   }
 
-  // 原生撤销会补回文字，却不会把随删除坍缩的 Range 移回原位。连续退格可能
-  // 一次撤回，只记首删前的端点。重输、粘贴和退出编辑都会结束这组删除。
+  // 直接键入替换选区和删除都可能令 Range 坍缩。只在原生撤销确实恢复了
+  // 同一节点的输入前原文时复原端点。连续退格按一组保存，重输另起一组。
   const proofNumbers = new WeakMap();
-  const proofDeletes = new WeakMap();
+  const proofInputs = new WeakMap();
   function flushProofChanges(event) {
     if (proofObserver) recordProofChanges(proofObserver.takeRecords());
-    if (!event || event.inputType?.startsWith('delete')) return;
+    if (!event) return;
     const block = event.target;
     if (event.inputType !== 'historyUndo') {
-      proofDeletes.delete(block);
+      if (event.type !== 'input') proofInputs.delete(block);
       return;
     }
-    for (const { node, value, ends } of proofDeletes.get(block) || []) {
+    for (const { node, value, ends } of proofInputs.get(block)?.saved || []) {
       if (!block.contains(node) || node.data !== value) continue;
       for (const [range, start, end] of ends) {
         range.setStart(node, start);
@@ -1028,11 +1028,12 @@ export function initApp(initialTemplate, host) {
     const block = event.target;
     if (block?.firstChild?.nodeType === 3) proofEdits.add(block.firstChild);
     if (event.inputType === 'historyUndo') return;
-    if (!event.inputType?.startsWith('delete')) {
-      proofDeletes.delete(block);
+    const deleting = event.inputType?.startsWith('delete');
+    if (!deleting && event.inputType !== 'insertText' && event.inputType !== 'insertReplacementText') {
+      proofInputs.delete(block);
       return;
     }
-    if (proofDeletes.has(block)) return;
+    if (deleting && proofInputs.get(block)?.deleting) return;
     const saved = [];
     for (const node of textNodes(block)) {
       const ranges = proofNumbers.get(node);
@@ -1041,7 +1042,7 @@ export function initApp(initialTemplate, host) {
         .map(r => [r, r.startOffset, r.endOffset]);
       saved.push({ node, value: node.data, ends });
     }
-    proofDeletes.set(block, saved);
+    proofInputs.set(block, { deleting, saved });
   }
 
   function recheckInlineText(event) {
@@ -1051,7 +1052,7 @@ export function initApp(initialTemplate, host) {
     const positions = proofPositions(proof);
     // 同文手改不入栈。下一次真实编辑只能保存复核后的位置。首个操作就是重输时，
     // 即使正文没有改动标记，也不能按干净原稿整页重排，抹掉已失效的位置。
-    if (!proof.history.length && proof.positions.some((part, i) => part && !positions[i])) {
+    if (!proof.history.length && proof.positions.some((part, i) => part && (!positions[i] || positions[i].lost.length))) {
       proof.retyped = true;
     }
     proof.positions = positions;
@@ -1085,7 +1086,7 @@ export function initApp(initialTemplate, host) {
 
   // 在原文首字之后和末尾各记一个活边界。句首插入后又拆分节点时，即使首处恰好
   // 与原文一模一样，边界仍会跟着原字移动。末尾正常追加则不会移动边界。
-  function proofAnchor(node, length = node.length) {
+  function proofAnchor(node, length = node.length, lost = []) {
     const span = node.ownerDocument.createRange?.();
     // 缺少可跟随编辑的范围时，仍可预览和复制。手改后的定位按失效处理。
     if (typeof span?.setStart !== 'function' || typeof span.setEnd !== 'function') return null;
@@ -1105,7 +1106,7 @@ export function initApp(initialTemplate, host) {
     const parent = node.parentNode;
     const block = node.parentElement.closest('p,h1,h2,h3,h4,h5,h6,li,blockquote,figcaption');
     return {
-      node, parent, single: parent.childNodes.length === 1, span, digits,
+      node, parent, single: parent.childNodes.length === 1, span, digits, lost,
       block, container: block?.parentNode, value: node.data, length,
     };
   }
@@ -1128,10 +1129,57 @@ export function initApp(initialTemplate, host) {
         range.setEnd(node, offset);
       }
     }
-    const shift = span.startOffset - 1;
-    if (anchor.digits.some(({ range, offset }) =>
-      range.startContainer !== node || range.startOffset !== shift + offset)) return null;
     return node;
+  }
+
+  function proofAmounts(value) {
+    return Array.from(value.matchAll(/[0-9０-９]+(?:[.．][0-9０-９]+|[,，][0-9０-９]{3}(?![0-9０-９]))*/g));
+  }
+
+  // 本节点仍以原文开头时，数字端点塌缩只让所在金额失效。首尾也是数字时，
+  // 对应的端点是 span 本身。节点拆分、整体移位仍交给原有的保守校验。
+  function lostProofAmounts(anchor, old) {
+    const { span, digits, node, lost } = anchor;
+    if (span.startContainer !== node || span.endContainer !== node ||
+        span.startOffset > 1 || span.endOffset > old.length) return null;
+    const missing = new Set();
+    if (span.startOffset !== 1) missing.add(0);
+    if (span.endOffset !== old.length) missing.add(old.length - 1);
+    for (const { range, offset } of digits) {
+      if (range.startContainer !== node) return null;
+      if (range.startOffset !== offset) missing.add(offset - 1);
+    }
+    if (!missing.size) return lost;
+    const invalid = new Set(lost);
+    for (const [i, amount] of proofAmounts(old).entries()) {
+      const end = amount.index + amount[0].length;
+      if (end === old.length && span.endOffset < amount.index) return null;
+      for (let p = amount.index; p < end; p++) if (missing.delete(p)) invalid.add(i);
+    }
+    return missing.size ? null : [...invalid];
+  }
+
+  // 保存的是原节点内金额的序号，不是被旁词长度影响的绝对偏移。
+  // 改动还增减了数字时，只有未变的前缀或后缀能证明原金额的位置。
+  function mapProofAmounts(old, nextText, lost) {
+    if (!lost.length || old === nextText) return lost;
+    const before = proofAmounts(old), after = proofAmounts(nextText);
+    const mapped = [];
+    for (const i of lost) {
+      const amount = before[i];
+      let j = i;
+      if (before.length !== after.length) {
+        const start = amount.index, end = start + amount[0].length;
+        const left = nextText.startsWith(old.slice(0, end));
+        const right = nextText.endsWith(old.slice(start));
+        if (left === right) return null;
+        const at = left ? start : start + nextText.length - old.length;
+        j = after.findIndex(n => n.index === at);
+      }
+      if (after[j]?.[0] !== amount[0]) return null;
+      mapped.push(j);
+    }
+    return mapped;
   }
 
   // 历史按 innerHTML 保存，相邻文本会合并，空节点会消失。按段拼回行内标签两侧的文字，
@@ -1163,7 +1211,7 @@ export function initApp(initialTemplate, host) {
     }
     // 原数和手写数字可能隔着标签，也可能通过小数点或千分位连成新数。
     if (!/[0-9０-９]/.test(old)) return true;
-    if (!row.numbers) row.numbers = Array.from(row.text.matchAll(/[0-9０-９]+(?:[.．][0-9０-９]+|[,，][0-9０-９]{3}(?![0-9０-９]))*/g));
+    if (!row.numbers) row.numbers = proofAmounts(row.text);
     return !row.numbers.some(number => {
       const end = number.index + number[0].length;
       return number.index < start + old.length && end > start && (number.index < range.start || end > range.end);
@@ -1178,12 +1226,12 @@ export function initApp(initialTemplate, host) {
       const old = proof.text[i];
       if (!part || !old || !node.data.startsWith(old)) return null;
       if (node === anchor.node) {
-        const { span } = anchor;
-        if (span.startContainer !== node || span.startOffset !== 1 ||
-            span.endContainer !== node || span.endOffset !== old.length) return null;
+        part.lost = lostProofAmounts(anchor, old);
+        if (!part.lost) return null;
       } else {
         // 原来的单文本父元素由 textContent 整体重建。重新跟踪前缀，不能把后补也算进原文。
-        proof.anchors[i] = proofAnchor(node, old.length);
+        part.lost = anchor.lost;
+        proof.anchors[i] = proofAnchor(node, old.length, part.lost);
       }
       part.old = old;
       part.index = i;
@@ -1204,7 +1252,7 @@ export function initApp(initialTemplate, host) {
     return parts.map(part => {
       if (!part || !matchesProof(part)) return null;
       const { slot, value, old, start, row } = part;
-      return { slot, value, old, start, block: row.text };
+      return { slot, value, old, start, block: row.text, lost: part.lost };
     });
   }
 
@@ -1247,14 +1295,16 @@ export function initApp(initialTemplate, host) {
       const node = proofNode(proof.anchors[i]);
       // 提交前确认每一步都能恢复该处，不能到 Ctrl+Z 消费历史时才发现位置有歧义。
       if (!node || proof.text[i] !== old || !positions[i] || !node.data.startsWith(old)) return false;
-      if (proof.history.some(step => !step[i])) return false;
-      patches.push({ i, node, old, nextText });
+      const lost = mapProofAmounts(old, nextText, positions[i].lost);
+      if (!lost || proof.history.some(step =>
+        !step[i] || !mapProofAmounts(step[i].old, nextText, step[i].lost))) return false;
+      patches.push({ i, node, old, nextText, lost });
     }
     if (!patches.length) return false;
-    for (const { i, node, old, nextText } of patches) {
+    for (const { i, node, old, nextText, lost } of patches) {
       writeProofText(node, old, nextText);
       proof.text[i] = nextText;
-      proof.anchors[i] = proofAnchor(node, nextText.length);
+      proof.anchors[i] = proofAnchor(node, nextText.length, lost);
     }
     proof.positions = proofPositions(proof);
     siteProofs.set(next, proof);
@@ -1289,15 +1339,16 @@ export function initApp(initialTemplate, host) {
         ? node : null;
     });
     // 只校验这一步与当前校对选择不同的位置。旁段手写不参与，也不在别处重找同词。
+    const lost = step.map((part, i) => part && mapProofAmounts(part.old, proof.text[i], part.lost));
     const patches = [];
     for (let i = 0; i < step.length; i++) {
       if (!step[i] || step[i].old === proof.text[i]) continue;
-      if (!restored[i]) return false;
+      if (!restored[i] || !lost[i]) return false;
       patches.push({ node: restored[i], old: step[i].old, nextText: proof.text[i] });
     }
     for (const { node, old, nextText } of patches) writeProofText(node, old, nextText);
     proof.history.pop();
-    proof.anchors = restored.map((node, i) => node && proofAnchor(node, proof.text[i].length));
+    proof.anchors = restored.map((node, i) => node && proofAnchor(node, proof.text[i].length, lost[i]));
     proof.positions = proofPositions(proof, nodes);
     return true;
   }
