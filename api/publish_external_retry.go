@@ -237,12 +237,13 @@ func (p *publishPipeline) retryExternalLanes() {
 		log.Printf("publish: 外发自动重试暂停，外发账号读不到：%v", err)
 		return
 	}
-	now := pipelineNow(p)
 	for _, job := range jobs {
 		// 规则上就不外发的（创新周报）、审核记录对不上的不去推，免得每次都被拒。
 		if job.Stage != publishStagePublished || externalDistributionExcluded(job) != "" || !externalDistributionApprovalOK(job) {
 			continue
 		}
+		// 受理前一篇可能耗时，轮到这篇时再判断退避和重试期限。
+		now := pipelineNow(p)
 		due := map[string]bool{}
 		for _, target := range cfg.forJob(job) {
 			lane, ok := externalLaneFor(job, target.ID)
