@@ -946,6 +946,72 @@ for (const [when, deleted] of [
   })
 }
 
+for (const [ops, action] of [
+  ['首尾', '改正'], ['首尾', '单撤'], ['尾首', '改正'],
+  ['首中尾', '改正'], ['尾中首', '单撤'], ['中尾首', '换版后单撤'],
+] as const) {
+  it('删段和改尾逐撤保留最新校对，' + ops + action, async () => {
+    const saved = { ...issue }
+    try {
+      Object.assign(issue, { wrong: '10', correct: '12', evidence: '梨10' })
+      const original = ops.length === 2 ? ['首段', '梨10', '尾段'] : ['首段', '中段', '梨10', '尾段']
+      const body = await open(...original)
+      const fix = action === '改正'
+      if (!fix) await correct()
+      const rows = [...original]
+      const history: string[][] = []
+      for (const name of ops) {
+        history.push([...rows])
+        const i = rows.indexOf(name + '段')
+        if (name === '尾') {
+          edit(body, i, '改尾')
+          rows[i] = '改尾'
+        } else {
+          edit(body, i, '')
+          rows.splice(i, 1)
+        }
+      }
+      if (fix) await correct()
+      if (action === '单撤') await revoke()
+      await change()
+      if (action === '换版后单撤') await revoke()
+      const expected = (lines: string[]) => lines.map(line => fix && line === '梨10' ? '梨12' : line)
+      expect(texts(body)).toEqual(expected(rows))
+      for (const prior of history.reverse()) {
+        undo()
+        expect([texts(body), await copied()]).toEqual([expected(prior), expected(prior)])
+        expect(ctl.articleSession()!.input.textFixes).toEqual(fix ? [issue] : [])
+      }
+      window.dispatchEvent(new Event('beforeunload'))
+      cleanup()
+      expect(texts(await mount())).toEqual(expected(original))
+      expect(await copied()).toEqual(expected(original))
+    } finally {
+      Object.assign(issue, saved)
+    }
+  })
+}
+
+for (const deleted of ['首段', '甲款错字']) {
+  it('删段和改尾逐撤按原段保留校对，不移到恢复的同文段，删除' + deleted, async () => {
+    const keep = deleted === '首段'
+    const original = keep ? [deleted, '甲款错字', '甲款错字', '尾段'] : [deleted, '甲款错字', '尾段']
+    const body = await open(...original)
+    edit(body, 0, '')
+    edit(body, original.length - 2, '改尾')
+    if (keep) await correct()
+    await change()
+    if (!keep) await correct()
+    undo()
+    const step = ['甲款正字', ...original.slice(2)]
+    expect([texts(body), await copied()]).toEqual([step, step])
+    undo()
+    const final = keep ? [deleted, ...step] : original
+    expect([texts(body), await copied()]).toEqual([final, final])
+    expect(ctl.articleSession()!.input.textFixes).toEqual(keep ? [issue] : [])
+  })
+}
+
 for (const deleted of [0, 1, 2]) {
   it('删除段落后换版，失效标记只跟随手填价，删除位置=' + deleted, async () => {
     const saved = { ...issue }
@@ -1086,6 +1152,44 @@ for (const [mode, replay] of [
       expect(await copied()).toEqual(['梨10', '后补'])
       undo()
       expect(await copied()).toEqual(['梨10', '尾段'])
+    } finally {
+      Object.assign(issue, saved)
+    }
+  })
+}
+
+for (const undoWord of [false, true]) {
+  it('同节点重填价格后换版，旁词仍能' + (undoWord ? '单撤' : '单改'), async () => {
+    const saved = { ...issue }
+    try {
+      Object.assign(issue, { wrong: '10', correct: '12', evidence: '梨10' })
+      const body = await open('前稿')
+      const line = undoWord ? '乙款一百。梨10' : '梨10元，乙款一百。'
+      const blocks = [line, '尾段'].map((text, i) => ({ k: 'txt', runs: [{ type: 'txt', text, bold: i === 0 }] }))
+      await act(async () => { expect(await engine.handleBlocks({ blocks }, { bodyOnly: true })).toBe(true) })
+      await waitFor(() => expect(publish.checkState?.fixes[1]?.fixable).toBe(true))
+      if (undoWord) {
+        await act(async () => { publish.checkActions!.fix(1) })
+        await waitFor(() => expect(publish.checkState?.fixes[1]?.done).toBe(true))
+        revisitPrice(body, '再次失焦', () => {})
+      } else {
+        const p = body.querySelector('p')!
+        editPrice(p, '选删重输', true)
+        fireEvent.focusOut(p)
+        edit(body, 1, '改尾')
+      }
+      await change()
+      expect(variant(body)).toBe('ft-series')
+      await waitFor(() => expect(publish.checkState?.fixes[1]?.done).toBe(undoWord))
+      await act(async () => {
+        if (undoWord) publish.checkActions!.undo(1)
+        else publish.checkActions!.fix(1)
+      })
+      const expected = undoWord ? [line + extraPrice, '尾段'] : [line.replace('一百', '一百元'), '改尾']
+      expect(texts(body)).toEqual(expected)
+      await act(async () => { publish.checkActions!.fix(0) })
+      expect([texts(body), await copied()]).toEqual([expected, expected])
+      expect(publish.checkState?.fixes.map(f => f.done)).toEqual([false, !undoWord])
     } finally {
       Object.assign(issue, saved)
     }
@@ -1273,6 +1377,57 @@ for (const [mode, keep, switches = 0] of [
       const expected = [(keep ? '梨12' : '梨10') + (mode === '只追加' ? extraPrice : ''), '尾段']
       expect([texts(body), await copied()]).toEqual([expected, expected])
       expect(ctl.articleSession()!.input.textFixes).toEqual(keep ? [issue] : [])
+    } finally {
+      Object.assign(issue, saved)
+    }
+  })
+}
+
+for (const mode of ['选删重输', '逐字退格重输', '先续写再重输', '选删后撤回删除'] as const) {
+  it('重输后改尾再换版，撤尾只恢复该步之前的原价保护，' + mode, async () => {
+    const saved = { ...issue }
+    try {
+      Object.assign(issue, { wrong: '10', correct: '12', evidence: '梨10' })
+      const body = await open('前稿')
+      const blocks = ['梨10', '尾段'].map((text, i) => ({ k: 'txt', runs: [{ type: 'txt', text, bold: i === 0 }] }))
+      const importPrice = () => act(async () => { expect(await engine.handleBlocks({ blocks }, { bodyOnly: true })).toBe(true) })
+      await importPrice()
+      await correct()
+      const p = body.querySelector('p')!
+      const append = mode === '先续写再重输'
+      if (append) editPrice(p, '只追加')
+      editPrice(p, append ? '选删重输' : mode, true)
+      fireEvent.focusOut(p)
+      expect(publish.canUndo).toBe(append)
+      edit(body, 1, '改尾')
+      await change()
+      expect(variant(body)).toBe('ft-series')
+      undo()
+      expect(publish.canUndo).toBe(append)
+      const suffix = append ? extraPrice : ''
+      expect(texts(body)).toEqual(['梨12' + suffix, '尾段'])
+      await waitFor(() => expect(publish.checkState?.fixes[0]?.done).toBe(true))
+      await act(async () => { await publish.checkActions!.undo(0) })
+      const keep = mode !== '选删后撤回删除'
+      const expected = [(keep ? '梨12' : '梨10') + suffix, '尾段']
+      expect([texts(body), await copied()]).toEqual([expected, expected])
+      expect(ctl.articleSession()!.input.textFixes).toEqual(keep ? [issue] : [])
+      if (append) {
+        undo()
+        expect(publish.canUndo).toBe(false)
+        expect(texts(body)).toEqual(['梨12', '尾段'])
+        await revoke()
+        expect(await copied()).toEqual(['梨10', '尾段'])
+      }
+      if (mode === '选删重输') {
+        const id = ctl.store.get().articleId
+        await importPrice()
+        expect(ctl.store.get().articleId).not.toBe(id)
+        await correct()
+        expect(await copied()).toEqual(['梨12', '尾段'])
+        await revoke()
+        expect(await copied()).toEqual(['梨10', '尾段'])
+      }
     } finally {
       Object.assign(issue, saved)
     }

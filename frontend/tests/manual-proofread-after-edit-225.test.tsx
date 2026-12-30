@@ -1241,3 +1241,96 @@ it('同节点手填原价，金额两侧独立建议仍可全部改正', async (
   expect(body.querySelector('strong')!.textContent).toBe(expected)
   expect(ctl.store.get().ftCheck!.fixes.map(f => f.done)).toEqual([true, true])
 })
+
+// 同一节点内金额的个数和次序都可能变化。只保护实际被手工重输的那一处。
+const boxes = { wrong: '十', correct: '10', evidence: '十盒' }
+const priceInWords = { ...saleFix, correct: '十二' }
+const tailWord = { ...typo, evidence: '错字' }
+const fewer = { wrong: '20', correct: '二十', evidence: '20盒' }
+for (const [line, first, second, result] of [
+  ['十盒梨10元', boxes, priceInWords, null],
+  ['梨10元，十盒', priceInWords, boxes, null],
+  ['十盒梨10元，瓜20元', priceInWords, boxes, null],
+  ['十盒梨10元，错字', boxes, tailWord, '10盒梨10元，正字'],
+  ['20盒梨10元，错字', fewer, tailWord, '二十盒梨10元，正字'],
+  ['20盒梨10元，十盒', fewer, boxes, '二十盒梨10元，10盒'],
+  ['十盒梨10元，瓜20元', boxes, { wrong: '20', correct: '25', evidence: '瓜20元' }, '10盒梨10元，瓜25元'],
+  ['十盒梨10元，20盒', boxes, fewer, '10盒梨10元，二十盒'],
+  ['十盒梨10元，三袋', boxes, { wrong: '三', correct: '3', evidence: '三袋' }, '10盒梨10元，3袋'],
+  ['20盒梨10元，瓜30元', fewer, { wrong: '30', correct: '三十', evidence: '瓜30元' }, '二十盒梨10元，瓜三十元'],
+  ['梨10元10元，错字', { wrong: '梨10元', correct: '梨', evidence: '梨10元' }, tailWord, null],
+  ['梨10元10元，错字', { wrong: '10元，', correct: '，', evidence: '10元，' }, tailWord, '梨10元，正字'],
+  ['十盒梨10元，错字', { ...boxes, correct: '两' }, tailWord, '两盒梨10元，正字'],
+] as const) {
+  it('重输后批改' + line + '，' + (result || '不得用另一处10代替原价'), async () => {
+    const body = await open(['售价：含税<strong>' + line + '</strong>', '旁段'], [first, second])
+    const p = body.firstElementChild!
+    editPrice(p, '选删重输', true)
+    fireEvent.focusOut(p)
+    edit(body.children[1], '旁段后补')
+    await click('全部改正')
+    const expected = result ?? line
+    expect(body.querySelector('strong')!.textContent).toBe(expected)
+    expect(ctl.store.get().ftCheck!.fixes.map(f => f.done)).toEqual([!!result, !!result])
+    expect(body.children[1].textContent).toBe('旁段后补')
+    undoEdit()
+    expect(body.querySelector('strong')!.textContent).toBe(expected)
+    expect(body.children[1].textContent).toBe('旁段')
+    if (result) {
+      await click('撤销')
+      expect(body.querySelector('strong')!.textContent).toBe(line.replace(second.wrong, second.correct))
+      await click('撤销')
+      expect(body.querySelector('strong')!.textContent).toBe(line)
+    } else {
+      await click('全部改正')
+      expect(body.querySelector('strong')!.textContent).toBe(expected)
+    }
+    expect(fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })).toBe(true)
+  })
+}
+
+for (const mode of ['只追加', '选删后撤回删除', '直接替换撤回', '选删重输'] as const) {
+  it('十盒和10元同时改正，保留' + mode + '的原位状态', async () => {
+    const line = '十盒梨10元'
+    const body = await open(['售价：含税<strong>' + line + '</strong>'], [boxes, priceInWords])
+    const p = body.firstElementChild!
+    editPrice(p, '只追加')
+    if (mode !== '只追加') {
+      editPrice(p, mode, true)
+      fireEvent.focusOut(p)
+    }
+    await click('全部改正')
+    const valid = mode !== '选删重输'
+    const expected = (valid ? '10盒梨十二元' : line) + extraPrice
+    expect(body.querySelector('strong')!.textContent).toBe(expected)
+    expect(ctl.store.get().ftCheck!.fixes.map(f => f.done)).toEqual([valid, valid])
+    undoEdit()
+    expect(body.querySelector('strong')!.textContent).toBe(valid ? '10盒梨十二元' : line)
+    if (!valid) await click('全部改正')
+    expect(body.querySelector('strong')!.textContent).toBe('10盒梨十二元')
+  })
+}
+
+for (const withHistory of [false, true]) {
+  it('分改两侧后不认领手填价，' + (withHistory ? '撤掉旁段再逐项撤回' : '直接逐项撤回'), async () => {
+    const line = '十盒梨10元，错字'
+    const body = await open(['售价：含税<strong>' + line + '</strong>', '旁段'], [boxes, tailWord, priceInWords])
+    const p = body.firstElementChild!
+    editPrice(p, '选删重输', true)
+    fireEvent.focusOut(p)
+    if (withHistory) edit(body.children[1], '后补')
+    await click('改正')
+    await click('改正')
+    const expected = '10盒梨10元，正字'
+    expect(body.querySelector('strong')!.textContent).toBe(expected)
+    if (withHistory) undoEdit()
+    await click('改正')
+    expect(body.querySelector('strong')!.textContent).toBe(expected)
+    expect(ctl.store.get().ftCheck!.fixes.map(f => f.done)).toEqual([true, true, false])
+    await click('撤销')
+    await click('撤销')
+    expect(body.querySelector('strong')!.textContent).toBe(line)
+    await click('全部改正')
+    expect(body.querySelector('strong')!.textContent).toBe(line)
+  })
+}
