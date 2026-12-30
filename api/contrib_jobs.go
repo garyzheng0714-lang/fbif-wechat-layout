@@ -74,7 +74,7 @@ type contribJob struct {
 	NewsID          int64  `json:"foodtalks_news_id,omitempty"` // 一篇投稿 FoodTalks 上只建一次，以后的版本都更新它
 	StagingIntentAt string `json:"staging_intent_at,omitempty"` // 调新建之前先记；断在中间不重建，转人工
 	StagedVersion   int    `json:"staged_version,omitempty"`    // 草稿里是第几版
-	// StagedFingerprint 上次核对通过的草稿基准，兼容旧任务的十六进制指纹。
+	// StagedFingerprint 上次核对通过的草稿基准，兼容旧任务的十六进制指纹。有草稿、没核对完的存 contribDraftUnverified。
 	StagedFingerprint string `json:"staged_fingerprint,omitempty"`
 
 	// 收新版时旧正文会被替换。只保留用上一版冻结稿核对过的草稿依据。
@@ -446,6 +446,21 @@ func readContribNews(ctx context.Context, site contribSiteAPI, newsID int64) (fo
 	return d, err
 }
 
+// contribDraftUnverified 后台已有这篇草稿、但没有核对过的基准时的占位值。不能留空：回退前的旧版见到空值会直接写，
+// 盖掉编辑在后台的改稿；见到认不出的值会停下等人核对。
+const contribDraftUnverified = "unverified"
+
+func (j contribJob) hasDraftBaseline() bool {
+	return j.StagedFingerprint != "" && j.StagedFingerprint != contribDraftUnverified
+}
+
+func (j *contribJob) dropDraftBaseline() {
+	j.StagedFingerprint = ""
+	if j.NewsID > 0 {
+		j.StagedFingerprint = contribDraftUnverified
+	}
+}
+
 func (j contribJob) matchesDraft(d foodtalks.NewsDetail) bool {
 	return j.StagedFingerprint == contribNewsDraftFingerprint(d) || j.StagedFingerprint == contribNewsFingerprint(d)
 }
@@ -493,10 +508,10 @@ func (j contribJob) checkDraftWrite() error {
 	}
 	if r := j.DraftRetry; r != nil {
 		if j.Stage == contribStageStaging && j.NewsID > 0 && r.NewsID == j.NewsID && r.Version == j.Version &&
-			r.ReviewedAt != "" && j.StagingIntentAt == "" && r.StagedVersion == j.StagedVersion && j.StagedFingerprint == "" {
+			r.ReviewedAt != "" && j.StagingIntentAt == "" && r.StagedVersion == j.StagedVersion && !j.hasDraftBaseline() {
 			return nil
 		}
-	} else if j.NewsID == 0 || j.StagedFingerprint != "" {
+	} else if j.NewsID == 0 || j.hasDraftBaseline() {
 		return nil
 	}
 	return fmt.Errorf("%w：草稿（%d）缺少核对基准，请先核对后台再重跑", errContribNeedsPerson, j.NewsID)
@@ -569,7 +584,7 @@ func (p *contribPipeline) checkUntouched(ctx context.Context, site contribSiteAP
 		return fmt.Errorf("读回%s %d：%w", p.line.label(), j.NewsID, err)
 	}
 	// 原有在途稿仍按原规则比对旧值。新基准必须连编号一起匹配。
-	if j.StagedFingerprint != "" && !j.matchesDraft(d) {
+	if j.hasDraftBaseline() && !j.matchesDraft(d) {
 		return fmt.Errorf("%w：%s后台这篇（%d）和上次写进去的不一样了，有人改过或发过，先去后台核对", errContribNeedsPerson, p.line.label(), j.NewsID)
 	}
 	if d.PublishStatus == foodtalks.PublishStatusPublished {
@@ -644,13 +659,17 @@ func (p *contribPipeline) stepStage(job contribJob) error {
 		case foodTalksUncertain:
 			return fmt.Errorf("%w：建草稿结果不确定（%v）；去%s后台按标题「%s」找", errContribNeedsPerson, err, p.line.label(), job.Content.Title)
 		}
-		_, bound, err := p.store.UpdateIf(job.ID, creating, func(j *contribJob) { j.NewsID = newsID })
+		_, bound, err := p.store.UpdateIf(job.ID, creating, func(j *contribJob) {
+			j.NewsID = newsID
+			j.dropDraftBaseline()
+		})
 		if err != nil {
 			return err
 		}
 		if !bound {
 			return fmt.Errorf("%w：建稿记录已变，请核对后台新建的草稿（%d）", errContribNeedsPerson, newsID)
 		}
+		job.StagedFingerprint = contribDraftUnverified
 	} else if err := site.UpdateNews(ctx, news); err != nil {
 		return fmt.Errorf("更新%s草稿：%w", p.line.label(), err)
 	}

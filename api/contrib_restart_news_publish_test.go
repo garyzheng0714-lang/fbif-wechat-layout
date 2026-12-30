@@ -93,7 +93,7 @@ func TestContribNewsDraftProvenance(t *testing.T) {
 		retry := j
 		retry.StagedFingerprint = fp
 		restartContrib(&retry)
-		if retry.StagedFingerprint == "" {
+		if !retry.hasDraftBaseline() {
 			continue
 		}
 		if err := p.checkUntouched(context.Background(), reader, retry); !errors.Is(err, errContribNeedsPerson) {
@@ -103,7 +103,7 @@ func TestContribNewsDraftProvenance(t *testing.T) {
 	j.StagedFingerprint = legacy
 	retry := j
 	restartContrib(&retry)
-	if retry.StagedFingerprint != "" {
+	if retry.hasDraftBaseline() {
 		t.Fatal("没有公开意图时，不应凭旧记录重新开放写入")
 	}
 	j.Stage = contribStagePublishing
@@ -147,7 +147,7 @@ func TestContribDraftRejectsWrongNewsBeforeFingerprint(t *testing.T) {
 		t.Fatal(err)
 	}
 	job = waitContribStage(t, env.p, job.ID, contribStageFailed)
-	if job.NewsID != 1 || job.StagedFingerprint != "" || job.StagedVersion != 0 || env.cards.sentCount() != 0 {
+	if job.NewsID != 1 || job.hasDraftBaseline() || job.StagedVersion != 0 || env.cards.sentCount() != 0 {
 		t.Fatalf("不得用另一篇的读回结果送审，编号 %d，版本 %d，指纹 %q，卡片 %d", job.NewsID, job.StagedVersion, job.StagedFingerprint, env.cards.sentCount())
 	}
 }
@@ -159,7 +159,7 @@ func TestLegacyContribDraftRetryRequiresEvidence(t *testing.T) {
 	j.StagedFingerprint = contribNewsFingerprint(foodtalks.NewsDetail{ID: 74, Title: "资讯", Content: "草稿", PublishStatus: foodtalks.PublishStatusDraft})
 	retry := j
 	restartContrib(&retry)
-	if retry.StagedFingerprint != "" {
+	if retry.hasDraftBaseline() {
 		t.Fatal("没有记录读回稿件编号，重跑不能放行公开")
 	}
 	j.PublishIntent = "already-attempted"

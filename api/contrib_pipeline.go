@@ -586,7 +586,7 @@ func (p *contribPipeline) stepPublish(job contribJob) error {
 	if job.flash() {
 		return p.publishFlash(ctx, site, job)
 	}
-	if job.StagedFingerprint == "" || job.NewsID == 0 {
+	if !job.hasDraftBaseline() || job.NewsID == 0 {
 		return fmt.Errorf("%w：这一版还没写进%s草稿", errContribNeedsPerson, p.line.label())
 	}
 	news, err := p.buildNews(job, foodtalks.PublishStatusPublished, contribMediaURLs{images: job.Mirrored, videos: job.MirroredVideos})
@@ -861,7 +861,7 @@ func restartContrib(j *contribJob) {
 		if j.HTML == "" {
 			stage = contribStageReceived // 排好的正文没留下，先重新排，写草稿前还要再核对一次
 		}
-		j.StagedFingerprint = ""
+		j.dropDraftBaseline()
 		j.CardBatch++
 	}
 	if stage == contribStageStaging {
@@ -876,7 +876,7 @@ func restartContrib(j *contribJob) {
 		j.StagingIntentAt, j.DraftWriteID = "", ""
 	}
 	if stage == contribStageStaging || (stage == contribStagePublishing && j.flash()) {
-		j.StagedFingerprint = "" // 管理员核对过后台，按现在的样子接着写
+		j.dropDraftBaseline() // 管理员核对过后台，按现在的样子接着写
 	}
 	if stage == contribStagePublishing && j.flash() && j.FlashID == 0 {
 		j.PublishIntent, j.FlashIntentAt = "", "" // 管理员核对过后台没有这条快讯；重跑照样先查重

@@ -194,8 +194,8 @@ func TestContribFirstDraftReadbackMatchesWrite(t *testing.T) {
 				return
 			}
 			if !errors.Is(stageErr, errContribNeedsPerson) || got.Stage == contribStageAwaitingReview ||
-				got.StagedVersion != 0 || got.StagedFingerprint != "" || got.StagingIntentAt == "" {
-				t.Fatalf("写后内容不符不得送审或采用读回稿作为基准，阶段 %s 版本 %d 已有基准 %t 错误 %v", got.Stage, got.StagedVersion, got.StagedFingerprint != "", stageErr)
+				got.StagedVersion != 0 || got.hasDraftBaseline() || got.StagingIntentAt == "" {
+				t.Fatalf("写后内容不符不得送审或采用读回稿作为基准，阶段 %s 版本 %d 已有基准 %t 错误 %v", got.Stage, got.StagedVersion, got.hasDraftBaseline(), stageErr)
 			}
 		})
 	}

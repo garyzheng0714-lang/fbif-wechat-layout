@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -208,5 +209,100 @@ func TestContribHistoricalApprovalCanBeReviewedAgain(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// lostReadbackSite 每次写成功以后，紧接着的那次读回都中断。
+type lostReadbackSite struct {
+	contribSiteAPI
+	steady, lost bool
+}
+
+func (s *lostReadbackSite) CreateNews(ctx context.Context, n foodtalks.News) (int64, error) {
+	id, err := s.contribSiteAPI.CreateNews(ctx, n)
+	s.lost = err == nil && !s.steady
+	return id, err
+}
+
+func (s *lostReadbackSite) UpdateNews(ctx context.Context, n foodtalks.News) error {
+	err := s.contribSiteAPI.UpdateNews(ctx, n)
+	s.lost = err == nil && !s.steady
+	return err
+}
+
+func (s *lostReadbackSite) GetNews(ctx context.Context, id int64) (foodtalks.NewsDetail, error) {
+	if s.lost {
+		s.lost = false
+		return foodtalks.NewsDetail{}, errors.New("读回中断")
+	}
+	return s.contribSiteAPI.GetNews(ctx, id)
+}
+
+// 草稿写了没读回来、编辑又改过，这时回退到旧版，旧版启动会自己接着跑。它写之前只看任务里的基准：留空就直接写，
+// 非空要和后台一致。这里照旧版的规则判断，不调用现在的核对函数：留下的值必须让旧版停下，不能盖掉改稿。
+func TestContribUnconfirmedDraftSurvivesRollback(t *testing.T) {
+	for _, path := range []string{"first", "historical"} {
+		t.Run(path, func(t *testing.T) {
+			env := newContribTestEnv(t)
+			p, ctx, id := env.p, context.Background(), int64(1)
+			p.Stop()
+			p.cards = nil
+			site := &lostReadbackSite{contribSiteAPI: env.site}
+			p.site = func() (contribSiteAPI, error) { return site, nil }
+			get := func() contribJob {
+				t.Helper()
+				j, err := p.store.byID(id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return j
+			}
+			editThenRollback := func(when string) {
+				t.Helper()
+				j := get()
+				if err := env.site.UpdateNews(ctx, foodtalks.News{ID: j.NewsID, Title: "编辑改题", Content: when}); err != nil {
+					t.Fatal(err)
+				}
+				d, err := env.site.GetNews(ctx, j.NewsID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				fp := j.StagedFingerprint
+				if j.Stage != contribStageStaging || fp == "" || fp == historicalDraftFingerprint(d, "hex") || fp == historicalDraftFingerprint(d, "nd1") {
+					t.Fatalf("%s就回退，旧版会盖掉改稿，阶段 %s，基准 %q", when, j.Stage, fp)
+				}
+			}
+			review := func() {
+				t.Helper()
+				if j := get(); j.Stage != contribStageFailed {
+					t.Fatalf("应停下等人核对，阶段 %s，错误 %s", j.Stage, j.Error)
+				}
+				if _, err := p.store.Update(id, p.restartJob); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if path == "first" {
+				if _, _, err := p.store.submit(env.sub(t, 1, "投稿原题")); err != nil {
+					t.Fatal(err)
+				}
+				p.Advance(id)
+				editThenRollback("首次写完没读回来")
+			} else {
+				id = historicalDraftFile(t, env, "hex", "resume", "body").ID
+			}
+			p.Advance(id)
+			review()
+			editThenRollback("人工重跑还没写")
+			p.Advance(id)
+			editThenRollback("人工重跑写完没读回来")
+			p.Advance(id)
+			// 不回退的照常走：再核对一次就能重新送审，占位值不会把任务卡住。
+			review()
+			site.steady = true
+			p.Advance(id)
+			if j := get(); j.Stage != contribStageAwaitingReview || j.StagedVersion != j.Version || !j.hasDraftBaseline() {
+				t.Fatalf("核对后应重新送审，阶段 %s，基准 %q，错误 %s", j.Stage, j.StagedFingerprint, j.Error)
+			}
+		})
 	}
 }
