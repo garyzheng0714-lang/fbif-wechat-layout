@@ -160,11 +160,23 @@ export function classifyDocxArticle(paragraphs, imgCache, opts = {}) {
 
   const elems = [];
   let inRef = false, imgN = 0;
+  let afterHeadingImage = false;
   let blankBefore = false;
   const takeDocxMeta = (pd) => {
     const meta = { ...docxMeta(pd), blankBefore };
     blankBefore = false;
     return meta;
+  };
+  const pushReferenceHeading = (pd, text) => {
+    inRef = true;
+    afterHeadingImage = false;
+    elems.push({ k: 'refH', text, ...takeDocxMeta(pd) });
+  };
+  const pushReference = (pd, runs) => {
+    const meta = takeDocxMeta(pd);
+    // 结构标题中的纯图原本会结束参考区，后续列表按正文显示符号。保留这部分原有编号。
+    if (afterHeadingImage && meta.listMarker) meta.keepListMarker = true;
+    elems.push({ k: 'ref', runs, ...meta });
   };
   const pushImage = (r, meta) => {
     const src = cache[r.file] || '';
@@ -217,31 +229,35 @@ export function classifyDocxArticle(paragraphs, imgCache, opts = {}) {
     // 落为普通 txt，由网站行为层按自己的 [n] 口径识别。
     const trimmed = pd.text.trim();
     if (classifyReferences && refSectionRegex.test(trimmed)) {
-      inRef = true;
-      elems.push({ k: 'refH', text: trimmed.replace(/[：:]$/, ''), ...takeDocxMeta(pd) });
+      pushReferenceHeading(pd, trimmed.replace(/[：:]$/, ''));
       continue;
     }
 
     // 参考文字的渲染器会略过图片。按图拆开文字，保留链接、格式和图文顺序。
     // 纯图片段即使带标题样式也不结束参考区，有文字的标题仍走下方标题分支。
     if (inRef && pd.hasImg && (!pd.isHeading || !trimmed)) {
-      const pushReference = runs => {
+      if (pd.isHeading) afterHeadingImage = true;
+      // 同一个 Word 段只保留一份编号。混排时交给首个可见文字片段，纯图时留在首图。
+      const unmarked = pd.listMarker ? { ...pd, listMarker: '', listMarkerColor: '' } : pd;
+      let textSource = pd;
+      const pushText = runs => {
         if (runs.some(r => (r.text || '').trim())) {
-          elems.push({ k: 'ref', runs, ...takeDocxMeta(pd) });
+          pushReference(textSource, runs);
+          textSource = unmarked;
         }
       };
       let start = 0;
       for (const [j, r] of pd.runs.entries()) {
         if (r.type !== 'img') continue;
-        pushReference(pd.runs.slice(start, j));
-        const meta = takeDocxMeta(pd);
+        pushText(pd.runs.slice(start, j));
+        const meta = takeDocxMeta(!trimmed && start === 0 ? pd : unmarked);
         // 结构标题中的纯图仍代表原来的标题。空白行后继承的样式不改变正文结构。
         if (pd.isHeading) meta.fromDocxHeading = true;
         else if (pd.hasHeadingStyle || pd.hasOutlineLevel) meta.inheritedHeadingStyle = true;
         pushImage(r, meta);
         start = j + 1;
       }
-      pushReference(pd.runs.slice(start));
+      pushText(pd.runs.slice(start));
       continue; // 不向后合并图注，下一条参考文字即使居中也要保留。
     }
 
@@ -251,8 +267,7 @@ export function classifyDocxArticle(paragraphs, imgCache, opts = {}) {
         // 公众号语义：跳过「引言」「标题」结构标记；参考段头归 refH。
         if (ht === '引言' || ht === '标题') continue;
         if (refHeadingPrefixRegex.test(ht)) {
-          inRef = true;
-          elems.push({ k: 'refH', text: ht, ...takeDocxMeta(pd) });
+          pushReferenceHeading(pd, ht);
           continue;
         }
       } else if (refSectionRegex.test(trimmed) || refHeadingPrefixRegex.test(ht)) {
@@ -271,7 +286,7 @@ export function classifyDocxArticle(paragraphs, imgCache, opts = {}) {
     }
     if (inRef) {
       if (!trimmed) continue;
-      elems.push({ k: 'ref', runs: pd.runs, ...takeDocxMeta(pd) });
+      pushReference(pd, pd.runs);
       continue;
     }
     if (pd.hasImg) {

@@ -75,3 +75,18 @@ test('参考图是唯一使用标题样式或大纲级别的段落时，保留�
     assert.deepEqual(headingLevels(elems), [0, 0, 0]);
   }
 });
+
+test('参考列表按原段保留一份编号，纯图归首图，混排归首个可见文字片段', () => {
+  const list = { isList: true, listMarkerColor: '3370FF' };
+  const second = { type: 'img', file: 'b.gif', w: '50%' };
+  const { elems } = classifyDocxArticle([
+    txt('参考资料：'),
+    { ...img('a.png', '50%', 1, [second]), ...list, listMarker: '1.', hasHeadingStyle: true },
+    { ...img('a.png', '50%', 1, [{ type: 'txt', text: '甲' }, second, { type: 'txt', text: '乙' }]),
+      ...list, listMarker: '2.' },
+  ], { 'a.png': 'blob:a', 'b.gif': 'blob:b' });
+  assert.deepEqual(elems.slice(1).map(e => [e.k, e.listMarker, e.listMarkerColor]), [
+    ['img', '1.', '3370FF'], ['img', '', ''],
+    ['img', '', ''], ['ref', '2.', '3370FF'], ['img', '', ''], ['ref', '', ''],
+  ]);
+});

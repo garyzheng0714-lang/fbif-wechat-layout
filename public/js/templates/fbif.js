@@ -235,8 +235,10 @@ function elemExtraClass(e) {
   return isMoteAuthorCard(e) ? ' wx-mote-author' : '';
 }
 
+const NUMERIC_HEADING_MARKER_RE = /^0?\d{1,2}$/;
+
 function isNumericHeadingMarker(e) {
-  return !!e && e.k === 'h' && /^0?\d{1,2}$/.test((e.text || '').trim());
+  return !!e && e.k === 'h' && NUMERIC_HEADING_MARKER_RE.test((e.text || '').trim());
 }
 
 // 连续正文排紧（红线 18，判定在 paragraph-breaks.js）只看这两种正文块。
@@ -290,8 +292,9 @@ function promoteDocxBoldHeadings(elems, preserveInline) {
     const label = plain.trim().match(/^(\d+)\s+/);
     const text = label && full.match(/^(\d+)\s+/)?.[1] === label[1] ? stripLabel(full) : full;
     if (!text) return e;
-    // 参考图仅继承样式时，仍可识别小标题，但纯文字标题会丢掉链接、列表符号或被当成编号的年份。
-    if (preserveInline && (hasLinkRun(e.runs) || e.listMarker || text !== full)) return e;
+    // 只给已识别的小标题去掉短章号。保留年份等长数字、链接和 Word 列表符号。
+    const shortChapter = label && NUMERIC_HEADING_MARKER_RE.test(label[1]);
+    if (preserveInline && (hasLinkRun(e.runs) || e.listMarker || (text !== full && !shortChapter))) return e;
     const { k, runs, ...meta } = e;
     return { k: 'h', text, ...meta };
   });
@@ -600,7 +603,8 @@ function renderElement(elem, spaceAfter, context, behavior, rules) {
       return sec(leafWrap('<span textstyle="" class="wx-tr">' + esc(heading) + '</span>'), false);
     }
     case 'ref':
-      return sec(renderRuns(elem.runs, { textCls: 'wx-tr' }), spaceAfter);
+      return sec((elem.keepListMarker ? renderListMarker(elem) : '') +
+        renderRuns(elem.runs, { textCls: 'wx-tr' }), spaceAfter);
     case 'bq':
       return '<section class="' + sectionClass('wx-bq', spaceAfter) + '">' +
         renderRuns(elem.runs, { textCls: 'wx-tr' }) + '</section>';

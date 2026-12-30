@@ -257,3 +257,57 @@ test('同篇有编号和粗体小标题时，参考图继承样式仍保留年�
   assert.match(lines[6], /<img src="blob:figure"/);
   assert.match(lines[7], /wx-tr">乙</);
 });
+
+test('参考图仅继承样式时，全粗短章号恢复小标题，普通文字和年份不变', () => {
+  const { lines, headingN, imgN } = fbif.processDocx({
+    paragraphs: [
+      boldPara('01 主要发现'), textPara('01 普通文字'), boldPara('2026 年度报告'),
+      textPara('参考资料：'), ...headingAfterTab(headingImage),
+    ],
+    imgCache: imageCache,
+  });
+  assert.match(lines[0], /class="wx-th">主要发现</);
+  assert.match(lines[1], /class="wx-t">01 普通文字</);
+  assert.match(lines[2], /class="wx-t wx-bold">2026 年度报告</);
+  assert.match(lines[4], /<img src="blob:figure"/);
+  assert.deepEqual([headingN, imgN, lines.length], [1, 1, 5]);
+});
+
+for (const marker of ['1.', '•']) {
+  test('参考区标题样式纯图后的列表保留符号和颜色 ' + marker, () => {
+    const { lines, imgN, headingN } = fbif.processDocx({
+      paragraphs: [
+        textPara('参考资料：'), imgPara('fig.png', '50%', 2, []),
+        { ...imgPara('movie.gif'), hasHeadingStyle: true },
+        textPara('资料甲', { isList: true, listMarker: marker, listMarkerColor: '3370FF', align: 'center' }),
+      ],
+      imgCache: { ...imageCache, 'movie.gif': 'blob:movie' },
+    });
+    assert.equal(lines.at(-1).replace(/<[^>]*>/g, ''), marker + '\u00a0资料甲');
+    assert.match(lines.at(-1), /color: #3370ff;.*class="wx-tr">资料甲</);
+    assert.match(lines[1], /<img src="blob:figure".*width: 50%/);
+    assert.match(lines[2], /<img src="blob:movie" data-type="gif"/);
+    assert.deepEqual([imgN, headingN, lines.length], [2, 0, 4]);
+  });
+}
+
+test('标题图后的同一列表项含两张图和三个文字片段时只显示一次编号', () => {
+  const runs = [
+    { type: 'txt', text: '甲' }, { type: 'img', file: 'fig.png', w: '50%' },
+    { type: 'link', text: '乙', href: 'https://example.com/source' },
+    { type: 'img', file: 'movie.gif', w: '25%' }, { type: 'txt', text: '丙' },
+  ];
+  const { lines, imgN } = fbif.processDocx({
+    paragraphs: [
+      textPara('参考文献：'), { ...imgPara('fig.png'), hasOutlineLevel: true },
+      para({ text: '甲乙丙', runs, hasImg: true, isList: true, listMarker: '(7)' }),
+      textPara('丁', { isList: true, listMarker: '(8)' }),
+    ],
+    imgCache: { ...imageCache, 'movie.gif': 'blob:movie' },
+  });
+  assert.deepEqual(lines.slice(2).map(line => line.match(/<img src="([^"]*)"/)?.[1] || line.replace(/<[^>]*>/g, '')),
+    ['(7)\u00a0甲', 'blob:figure', '乙', 'blob:movie', '丙', '(8)\u00a0丁']);
+  assert.match(lines[4], /href="https:\/\/example\.com\/source">乙<\/a>/);
+  assert.match(lines[5], /data-type="gif"/);
+  assert.equal(imgN, 3);
+});
