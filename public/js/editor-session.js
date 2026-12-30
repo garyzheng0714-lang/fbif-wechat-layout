@@ -575,6 +575,7 @@ export function initApp(initialTemplate, host) {
       writeBottomBlocksOverride(accountId, session.bottomBlocksOverride || {});
     }
     showPreview(session.title || '', session.articleHtml, session.footerHtml, session.stats, session.displayName || session.title || '', {
+      keepPreview: options.keepPreview,
       bodyOnly: _articleBodyOnly,
       footerCopy: session.footerCopy,
       preparedImages: options.preparedImages,
@@ -587,6 +588,9 @@ export function initApp(initialTemplate, host) {
       uploadedImageMap: preservedUploadedImageMap || options.uploadedImageMap,
       lazyImageOriginMap: preservedLazyOriginMap || options.lazyImageOriginMap,
     });
+    if (copiesToFoodTalksCms() && !options.preserveEditedBody && !options.keepPreview && contentArea?.ownerDocument?.createTreeWalker) {
+      bindSiteProof(session);
+    }
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
       window.dispatchEvent(new CustomEvent(EDITOR_EVENTS.sessionActivated, { detail: { session } }));
     }
@@ -848,7 +852,8 @@ export function initApp(initialTemplate, host) {
     clearQueuedInputRerender();
     renderCommitGate.invalidate();
     const renderCommit = renderCommitGate.capture();
-    const cached = (_articleSession && _articleSession.input) || _lastRenderInput;
+    const proofread = options.proofread;
+    const cached = proofread ? proofread.input : (_articleSession && _articleSession.input) || _lastRenderInput;
     if (!cached) return outcome('noop', undefined);
     const articleArtifactOverride = Object.prototype.hasOwnProperty.call(options, 'articleArtifactOverride')
       ? normalizeArticleArtifactOverride(options.articleArtifactOverride)
@@ -883,7 +888,11 @@ export function initApp(initialTemplate, host) {
         : new Map();
       await refreshLocalPreviewImages(reusableImages);
       if (renderCommit.stale()) return outcome('superseded', false);
+      if (proofread && (contentArea.innerHTML !== proofread.html || (proofread.edited && !patchEditedProof(session)))) {
+        return outcome('superseded', false);
+      }
       activateArticleSession(session, {
+        keepPreview: proofread?.edited,
         preparedImages: reusableImages,
         rerender: true,
         ...(options && options.preserveEditedBody === true ? { preserveEditedBody: true } : {}),
@@ -969,11 +978,121 @@ export function initApp(initialTemplate, host) {
     return true;
   }
   const setArticleRepost = setArticleStrategy;
+
+  // 只在干净预览建立原文位置。单个文本节点被 textContent 重建时，仍须在原来的元素中。
+  const siteProofs = new WeakMap();
+  function textNodes(root) {
+    const walker = document.createTreeWalker(root, 4);
+    const nodes = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) nodes.push(node);
+    return nodes;
+  }
+
+  function bindSiteProof(session, history = []) {
+    const anchors = textNodes(contentArea).map(node => ({
+      node, parent: node.parentNode, single: node.parentNode.childNodes.length === 1,
+    }));
+    siteProofs.set(session, { anchors, history });
+  }
+
+  function proofFragment(html) {
+    const tpl = document.createElement('template');
+    tpl.innerHTML = html;
+    return tpl.content;
+  }
+
+  // 新旧列表分别由内核在同一份原文上排好，只把差异写进仍可核对的原位置。
+  // 不在手改稿里重新搜索同词。全批校验成功后才写入，任何一处失效都不提交。
+  function patchEditedProof(next) {
+    const proof = siteProofs.get(_articleSession);
+    const prev = _articleSession.result;
+    const result = next.result;
+    if (!proof || !prev?.lines || _articleSession.title !== next.title) return false;
+    const source = prev.sourceLines || prev.lines;
+    const target = result.sourceLines || result.lines;
+    if (source.length !== target.length || source.some((line, i) => line !== target[i])) return false;
+    if ((result.appliedTextFixes || []).length !== next.input.textFixes.length) return false;
+    const end = !next.bodyOnly && Number.isInteger(result.siteFooterLineStart) ? result.siteFooterLineStart : source.length;
+    if (prev.lines.slice(end).some((line, i) => line !== result.lines[end + i])) return false;
+    const oldNodes = textNodes(proofFragment(prev.lines.slice(0, end).join('\n')));
+    const newNodes = textNodes(proofFragment(result.lines.slice(0, end).join('\n')));
+    if (oldNodes.length !== newNodes.length) return false;
+    const patches = [];
+    for (let i = 0; i < oldNodes.length; i++) {
+      const old = oldNodes[i].data;
+      const nextText = newNodes[i].data;
+      if (old === nextText) continue;
+      const anchor = proof.anchors[i];
+      if (!anchor || !contentArea.contains(anchor.parent)) return false;
+      const { parent } = anchor;
+      const node = anchor.single && parent.childNodes.length === 1 ? parent.firstChild : anchor.node;
+      if (node?.nodeType !== 3 || node.parentNode !== parent || !node.data.startsWith(old) || node.data.lastIndexOf(old) !== 0) return false;
+      patches.push({ node, old, nextText });
+    }
+    if (!patches.length) return false;
+    for (const { node, old, nextText } of patches) node.replaceData(0, old.length, nextText);
+    siteProofs.set(next, proof);
+    return true;
+  }
+
+  function previewBody() {
+    const body = proofFragment(contentArea.innerHTML.split('<!--fbif-preview-footer-->')[0]);
+    stripTransientEditorArtifacts(body);
+    return body;
+  }
+
+  // 手改历史保存的是当时的预览 HTML。只记当时的排版版本引用，随同一篇的 30 步历史进退。
+  function syncSiteProofHistory(action) {
+    const proof = siteProofs.get(_articleSession);
+    if (!proof) return true;
+    if (action === 'edit') {
+      proof.history.push(_articleSession.articleHtml);
+      if (proof.history.length > 30) proof.history.shift();
+      return true;
+    }
+    const previous = proof.history.pop();
+    if (previous == null) return true;
+    const latest = _articleSession.articleHtml;
+    const expected = proofFragment(previous);
+    stripTransientEditorArtifacts(expected);
+    const restored = previewBody();
+    const oldNodes = textNodes(expected);
+    const liveNodes = textNodes(restored);
+    const newNodes = textNodes(proofFragment(latest));
+    if (oldNodes.length !== liveNodes.length || oldNodes.length !== newNodes.length) return previous === latest;
+    // 先在副本校验整棵树和文字，只允许原文末尾续写。不拿其他历史版本中的同词猜位置。
+    for (let i = 0; i < oldNodes.length; i++) {
+      const old = oldNodes[i].data;
+      const value = liveNodes[i].data;
+      if (!value.startsWith(old) || value.lastIndexOf(old) !== 0) return previous === latest;
+      liveNodes[i].data = old;
+    }
+    if (!expected.isEqualNode(restored)) return previous === latest;
+    const nodes = textNodes(contentArea);
+    newNodes.forEach((node, i) => {
+      const old = oldNodes[i].data;
+      if (old !== node.data) nodes[i].replaceData(0, old.length, node.data);
+    });
+    bindSiteProof(_articleSession, proof.history);
+    return true;
+  }
+
   // 校对里改正、撤销：这篇要改的几处整份换掉，走版本门重排（红线 #25）。新导入的文章没有这份，自然清空。
-  async function setTextFixes(fixes) {
+  async function setTextFixes(fixes, options) {
     if (!_articleSession) return false;
     const textFixes = (Array.isArray(fixes) ? fixes : [])
       .map(fix => ({ wrong: String(fix.wrong || ''), correct: String(fix.correct || ''), evidence: String(fix.evidence || '') }));
+    if (options && copiesToFoodTalksCms()) {
+      if (_articleInputPending) return false;
+      if (!options.bodyEdited) {
+        const clean = proofFragment(_articleSession.articleHtml);
+        stripTransientEditorArtifacts(clean);
+        if (!clean.isEqualNode(previewBody())) return false;
+      }
+      // 到版本门提交时才换列表，等待重排期间的打字也不能被覆盖。
+      const proofread = { input: { ..._articleSession.input, textFixes }, edited: options.bodyEdited, html: contentArea.innerHTML };
+      return (await _engineRerender({ proofread })) === true;
+    }
     _articleSession.input = { ...(_articleSession.input || {}), textFixes };
     _lastRenderInput = _articleSession.input;
     return (await _engineRerender()) === true;
@@ -1967,7 +2086,7 @@ export function initApp(initialTemplate, host) {
     setChrome({ view: 'article', layoutNotice: _articleSession?.result?.layoutNotice || '', bodyOnly, title: bodyOnly ? '' : title });
 
     if (window._activeConfig) applyThemeVars(contentArea, window._activeConfig.config);
-    const renderedImages = opts?.preparedPreview
+    const renderedImages = opts?.keepPreview ? [] : opts?.preparedPreview
       ? commitPreparedPreviewContent(contentArea, opts.preparedPreview)
       : renderPreviewContent(
         contentArea,
@@ -3105,6 +3224,7 @@ export function initApp(initialTemplate, host) {
     // 复制、重试、清空
     copyContent,
     copyEditedContent,
+    syncSiteProofHistory,
     syncFailedImageMarks: () => markFailedImages(_failedSrcs),
     copyHTMLSource,
     retryUpload,

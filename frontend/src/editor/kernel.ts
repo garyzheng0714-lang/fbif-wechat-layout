@@ -81,7 +81,7 @@ export interface EngineApi {
   setArticleFooterProfileOverride(value: Json): unknown
   setArticleStrategy(strategy: string, opts?: Json): unknown
   setArticleRepost(isRepost: boolean): unknown
-  setTextFixes(fixes: Json): unknown
+  setTextFixes(fixes: Json, options?: { bodyEdited: boolean }): unknown
   updateThemePreview(config: Json): void
   getArticleSession(): Json
   getLastRenderInput(): Json
@@ -91,6 +91,7 @@ export interface EngineApi {
   getArticleImageSrcs(): string[]
   copyContent(): Promise<unknown>
   copyEditedContent?(source: string | HTMLElement, options?: { reprint?: boolean }): Promise<EditedCopyResult>
+  syncSiteProofHistory?(action: 'edit' | 'undo'): boolean
   syncFailedImageMarks?(): void
   copyHTMLSource(): Promise<unknown>
   retryUpload(): Promise<unknown>
