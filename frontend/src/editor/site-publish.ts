@@ -732,7 +732,7 @@ function boundReprintOrigin(source: ReprintSource, run: ReprintRun) {
 }
 
 // 先核对整组插入节点，再推进遍历位置。一项失效不能吞掉后面的有效片段。
-function readReprintGroup(first: ChildNode, edit: ReprintUndo, checkRanges: boolean) {
+function readReprintGroup(first: ChildNode, edit: ReprintUndo) {
   if (!first.parentNode || !edit.parent.has(first.parentNode)) return null
   let last = first
   let changed = false
@@ -744,7 +744,7 @@ function readReprintGroup(first: ChildNode, edit: ReprintUndo, checkRanges: bool
     }
     const original = edit.inserted[i].get(last)
     if (!original) return null
-    if (checkRanges ? !intactReprintText(last, original) : !last.isEqualNode(original)) changed = true
+    if (!intactReprintText(last, original)) changed = true
     text += last.textContent || ''
   }
   // 仍是同一组节点，但有人手改过。保留实际文字参与查重，整组不允许写入。
@@ -752,7 +752,7 @@ function readReprintGroup(first: ChildNode, edit: ReprintUndo, checkRanges: bool
 }
 
 // 在原句中定位。已完成校对只提供上下文，刚生成的文字不能成为下一条建议的证据。
-function collectReprintRuns(root: Node, done: AppliedFixes, recheck = false) {
+function collectReprintRuns(root: Node, done: AppliedFixes) {
   type Span = { node: Node; start: number; end: number; locked: ReprintUndo | undefined; changed: boolean }
   type Run = {
     text: string; offset: number; spans: Span[]; parent: Node; slot: number
@@ -768,8 +768,8 @@ function collectReprintRuns(root: Node, done: AppliedFixes, recheck = false) {
     for (let node = parent.firstChild; node; node = node.nextSibling) {
       const first = node
       const candidate = Array.from(pending).find(item => item.inserted[0].has(first))
-      // 换标题后的片段只供定位。复核同文输入时才额外检查回放片段的活动端点。
-      const group = candidate && readReprintGroup(first, candidate, recheck || !candidate.contextOnly)
+      // 即使旧校对只供定位，手动重输过的数字也不能再认作原有价格。
+      const group = candidate && readReprintGroup(first, candidate)
       const edit = group ? candidate : undefined
       if (edit && group) {
         pending.delete(edit)
@@ -962,6 +962,7 @@ function bindReprintBlocks(root: Node, source: ReprintSource, done: AppliedFixes
       // 整段移动会重置 Range。格式条捕获阶段已在原段核对过失效位置。
       const walk = document.createTreeWalker(parent, NodeFilter.SHOW_TEXT)
       for (let text = walk.nextNode(); text; text = walk.nextNode()) {
+        if (reprintSpans.has(text)) trackReprintText(text)
         for (const mark of source.words.get(text) ?? []) {
           if (mark.index < (text.nodeValue?.length ?? 0)) mark.span = reprintRange(text, mark.index + 1, mark.index + 1)
         }
@@ -986,9 +987,9 @@ function bindReprintBlocks(root: Node, source: ReprintSource, done: AppliedFixes
 }
 
 function captureReprintRuns(
-  root: HTMLElement, source: ReprintSource, done: AppliedFixes, removed: boolean, recheck = false,
+  root: HTMLElement, source: ReprintSource, done: AppliedFixes, removed: boolean,
 ): ReprintCheckpoint {
-  const { runs, visible, pending } = collectReprintRuns(root, done, recheck)
+  const { runs, visible, pending } = collectReprintRuns(root, done)
   const keys = new Map(Object.entries(done).map(([key, edit]) => [edit, Number(key)]))
   const groups: ReprintCheckpoint['groups'] = []
   const locked = new Map<Node, number>()
@@ -1006,15 +1007,13 @@ function captureReprintRuns(
     for (const span of run.spans) {
       if (!span.locked) continue
       locked.set(span.node, keys.get(span.locked)!)
-      if (recheck && span.changed) pending.add(span.locked)
+      if (span.changed) pending.add(span.locked)
     }
     return origin?.index ?? -1
   })
   // 同文重输也可能发生在已改正的文字上。丢失或被改写的校对项按原文坐标
   // 登记，整页历史只保存数字，不能靠回放得到的相同字面值恢复其单撤权限。
-  if (recheck) {
-    for (const edit of pending) source.lost.add(source.origins[edit.run].offset + edit.at)
-  }
+  for (const edit of pending) source.lost.add(source.origins[edit.run].offset + edit.at)
   if (locked.size) {
     reprintParents(root).forEach((parent, index) => {
       const edits: [number, number][] = []
@@ -1075,6 +1074,8 @@ function rebindIntactReprintRuns(root: Node, source: ReprintSource, checkpoint: 
       const nodes = Array.from(parent.childNodes).slice(i, i + expected.length)
       // 这里只恢复对应关系。读取时仍逐节点核对，原本已手改的组继续隔离。
       if (nodes.length !== expected.length) continue
+      // 混有手改时整撤会重建节点，也要从此处重新跟踪后续输入。
+      for (const node of nodes) trackReprintText(node)
       done[key] = {
         ...edit, contextOnly: true, parent: new WeakSet<Node>([parent]),
         inserted: nodes.map((node, j) => new WeakMap<Node, Node>([[node, expected[j]]])),
@@ -2334,7 +2335,7 @@ export function useSitePublish({
       if (!source?.points.size) return
       const prev = historyRef.current
       const done = bindReprintBlocks(root, source, prev.reprintFixesDone)
-      const checkpoint = captureReprintRuns(root, source, done, false, !hasInlineDomEditRef.current)
+      const checkpoint = captureReprintRuns(root, source, done, false)
       // 只刷新下一次入栈要用的原位信息。保留已有撤销栈、完成表和手改标记。
       if (!prev.intact && !hasLostReprintOrigin(checkpoint)) return
       commitHistory({ ...prev, intact: { html: root.innerHTML, checkpoint } })
