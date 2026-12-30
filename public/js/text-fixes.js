@@ -169,9 +169,11 @@ function plan(text, fixes) {
     let tail = 0;
     while (tail < raw.length - head && tail < correct.length - head && raw[raw.length - 1 - tail] === correct[correct.length - 1 - tail]) tail++;
     if (tail && isLowSurrogate(raw[raw.length - tail])) tail--;
-    spots.push({ index, start: spot.start + head, end: spot.end - tail, text: correct.slice(head, correct.length - tail), afterKept: head > 0 });
+    spots.push({ index, originalStart: spot.start, start: spot.start + head, end: spot.end - tail, text: correct.slice(head, correct.length - tail), afterKept: head > 0 });
   });
-  return spots.sort((a, b) => b.start - a.start);
+  // 省去相同的前后缀后，相邻建议可能落在同一点。按原词从右往左写，
+  // 先处理右侧替换，再把左侧的补字插到它前面，与面板排列顺序无关。
+  return spots.sort((a, b) => b.start - a.start || b.originalStart - a.originalStart);
 }
 
 // 纯文字里改掉这几处。applied[i] 说第 i 处改上了没有。
@@ -231,7 +233,7 @@ export function fixHtmlLines(lines, fixes, collectRanges = false) {
     const last = spot.end - starts[row] - 1;
     if (collectRanges) {
       const { columns, offset } = parts[row];
-      ranges.push({ fix: fixes[spot.index], row, offset, start: columns[first], end: columns[last + 1], text: spot.text });
+      ranges.push({ fix: fixes[spot.index], row, offset, originalStart: spot.originalStart, start: columns[first], end: columns[last + 1], text: spot.text });
     }
     const added = escapeHtml(spot.text);
     let html = out[row];
