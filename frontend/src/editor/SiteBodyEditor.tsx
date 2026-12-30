@@ -783,14 +783,18 @@ export function SiteBodyEditor({
     // 先还原编辑态属性再取撤销前快照，避免撤销栈或持久化 HTML 混入 contenteditable / ed-inline-editing。
     restoreEditAttrs(activeEl, snap)
     const beforeConvertHtml = contentEl.innerHTML
-    const hadTextChanges = !!snap && activeEl.innerHTML !== snap.elHtml
+    // 校对历史按回调当时的 DOM 记录位置。换标签会增删空行，先在原段提交未失焦的输入。
+    const inputHtml = activeEl.innerHTML
+    if (snap && inputHtml !== snap.elHtml) {
+      activeSnapshotRef.current = { ...snap, fullHtml: beforeConvertHtml, elHtml: inputHtml }
+      onRecordEdit(snap.fullHtml, 'text')
+    }
     const converted = convertBlockLevel(activeEl, target, contentEl)
     if (!converted) {
       enterEdit(activeEl)
       return
     }
     const cleanAfterHtml = contentEl.innerHTML
-    if (hadTextChanges && snap) onRecordEdit(snap.fullHtml, 'text')
     onRecordEdit(beforeConvertHtml, 'text')
 
     activeSnapshotRef.current = {

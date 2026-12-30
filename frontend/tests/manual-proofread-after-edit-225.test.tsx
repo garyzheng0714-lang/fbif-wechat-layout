@@ -300,3 +300,245 @@ it('重排未提交时继续写字，保留输入且不先提交完成表', asyn
   expect(ctl.store.get().ftCheck!.fixes[0].done).toBe(false)
   expect(toast).toHaveBeenCalledWith(expect.stringContaining('保留'), 'warning')
 })
+
+// 用实际格式条处理还未失焦的输入，jsdom 只补齐选区的几何信息。
+function changeLevel(block: Element, label: string, text?: string) {
+  fireEvent.click(block)
+  expect(block.getAttribute('contenteditable')).toBe('true')
+  if (text !== undefined) {
+    block.textContent = text
+    fireEvent.input(block, { inputType: 'insertText', data: text })
+  }
+  const selection = window.getSelection()!
+  const range = document.createRange()
+  range.selectNodeContents(block)
+  const proto = window.Range.prototype
+  const rect = Object.getOwnPropertyDescriptor(proto, 'getBoundingClientRect')
+  if (!rect) Object.defineProperty(proto, 'getBoundingClientRect', {
+    configurable: true, value: () => new window.DOMRect(30, 80, 40, 20),
+  })
+  selection.removeAllRanges()
+  selection.addRange(range)
+  try {
+    fireEvent(document, new Event('selectionchange'))
+    const button = screen.getByRole('button', { name: label })
+    fireEvent.mouseDown(button)
+    fireEvent.click(button)
+  } finally {
+    selection.removeAllRanges()
+    if (!rect) Reflect.deleteProperty(proto, 'getBoundingClientRect')
+  }
+}
+
+const pear = { wrong: '10', correct: '12', evidence: '梨1210' }
+
+it('手动稿隔空行改梨后，前段输入直接切标题，单撤再撤样式不能改上标', async () => {
+  const body = await open(['前段', '<br>', '梨<sup>12</sup>10'], [pear])
+  const original = body.innerHTML
+  expect(body.children[1].innerHTML).toBe('<br>')
+  expect(body.lastElementChild!.innerHTML).toBe('梨<sup>12</sup>10')
+  await click('改正')
+  expect(body.lastElementChild!.innerHTML).toBe('梨<sup>12</sup>12')
+  changeLevel(body.children[0], '小标题', '手写')
+  const title = body.querySelector('h3')!
+  expect(title.textContent).toBe('手写')
+  expect(body.querySelector('br')).toBeNull()
+  fireEvent.focusOut(title)
+  await click('撤销')
+  expect(body.lastElementChild!.innerHTML).toBe('梨<sup>12</sup>10')
+  undoEdit()
+  expect(body.innerHTML).toBe(original.replace('前段', '手写'))
+  expect(ctl.store.get().ftCheck!.fixes[0].done).toBe(false)
+  undoEdit()
+  expect(body.innerHTML).toBe(original)
+  expect(ctl.store.get().site?.bodyEdited).toBe(false)
+})
+
+for (const mobile of [false, true]) {
+  const device = mobile ? '手机' : '桌面'
+  for (const [name, level, gap, line, evidence] of [
+    ['上标同值', '大标题', '<br>', '梨<sup>12</sup>10', '梨1210'],
+    ['下标同值', '小标题', '<br>', '梨<sub>12</sub>10', '梨1210'],
+    ['上标异值', '小标题', '<br>', '梨<sup>37</sup>10', '梨3710'],
+    ['不换行空格', '小标题', '&nbsp;', '<sup>12</sup><em>梨</em>10', '梨10'],
+    ['零宽空行', '大标题', '\u200b', '<sup>12</sup><strong>梨</strong>10', '梨10'],
+  ]) {
+    it(device + name + '切' + level + '后直接从面板单撤，撤样式再改仍只动原处', async () => {
+      const suggestion = { ...pear, evidence }
+      const body = await open(['导语', gap, line], [suggestion], mobile)
+      const original = body.innerHTML
+      await click('改正')
+      const corrected = body.innerHTML
+      expect(body.lastElementChild!.innerHTML).toBe(line.replace(/10$/, '12'))
+      changeLevel(body.children[0], level, '手写导语')
+      expect(body.children.length).toBe(2)
+      expect(body.firstElementChild!.tagName).toBe(level === '大标题' ? 'H2' : 'H3')
+      // 仍在标题编辑态，由面板校对动作主动收口。
+      expect(body.firstElementChild!.getAttribute('contenteditable')).toBe('true')
+      await click('撤销')
+      expect(body.querySelector('.ed-inline-editing')).toBeNull()
+      expect(body.lastElementChild!.innerHTML).toBe(line)
+      expect(ctl.articleSession()!.input.textFixes).toEqual([])
+      undoEdit()
+      expect(body.innerHTML).toBe(original.replace('导语', '手写导语'))
+      expect(ctl.store.get().ftCheck!.fixes[0].done).toBe(false)
+      expect(ctl.store.get().site?.bodyEdited).toBe(true)
+      await click('改正')
+      expect(body.innerHTML).toBe(corrected.replace('导语', '手写导语'))
+      expect(ctl.articleSession()!.result.appliedTextFixes).toEqual([suggestion])
+      undoEdit()
+      expect(body.innerHTML).toBe(corrected)
+      expect(ctl.store.get().site?.bodyEdited).toBe(false)
+      await click('撤销')
+      expect(body.innerHTML).toBe(original)
+      expect(toast).not.toHaveBeenCalledWith(expect.stringContaining('保留'), 'warning')
+      expect(fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })).toBe(true)
+    })
+  }
+
+  it(device + '前后空行一起收起后才改正，撤标题不能把原上标当成梨的数量', async () => {
+    const fix = { ...pear, evidence: '梨10' }
+    const body = await open(['开头', '<br>', '导语', '<br>', '<sup>10</sup><em>梨</em>10'], [fix], mobile)
+    const original = body.innerHTML
+    const corrected = original.replace('</em>10', '</em>12')
+    changeLevel(body.children[2], '小标题', '新导语')
+    expect(body.querySelectorAll('br').length).toBe(0)
+    await click('改正')
+    expect(body.lastElementChild!.innerHTML).toBe('<sup>10</sup><em>梨</em>12')
+    undoEdit()
+    expect(body.innerHTML).toBe(corrected.replace('导语', '新导语'))
+    expect(ctl.store.get().ftCheck!.fixes[0].done).toBe(true)
+    await click('撤销')
+    expect(body.innerHTML).toBe(original.replace('导语', '新导语'))
+    undoEdit()
+    expect(body.innerHTML).toBe(original)
+    expect(ctl.articleSession()!.input.textFixes).toEqual([])
+  })
+
+  it(device + '全改后输入并转标题，单撤数量再按 Cmd+Z 保留另一处改正及后补', async () => {
+    const body = await open(['开头', '<br>', '导语', '梨<sup>12</sup>10', '甲稿错字'], [pear, typo], mobile)
+    const original = body.innerHTML
+    await click('全部改正')
+    expect(ctl.store.get().ftCheck!.fixes.map(f => f.done)).toEqual([true, true])
+    edit(body.lastElementChild!, '甲稿正字后补')
+    changeLevel(body.children[2], '小标题', '新导语')
+    expect(body.querySelector('br')).toBeNull()
+    await click('撤销')
+    expect(ctl.store.get().ftCheck!.fixes.map(f => f.done)).toEqual([false, true])
+    expect(fireEvent.keyDown(document.body, { key: 'z', metaKey: true })).toBe(false)
+    const partial = original.replace('错字', '正字后补')
+    expect(body.innerHTML).toBe(partial.replace('导语', '新导语'))
+    undoEdit()
+    expect(body.innerHTML).toBe(partial)
+    await click('撤销')
+    expect(body.innerHTML).toBe(original.replace('错字', '错字后补'))
+    undoEdit()
+    expect(body.innerHTML).toBe(original)
+    expect(ctl.store.get().site?.bodyEdited).toBe(false)
+  })
+}
+
+for (const exit of ['失焦', '切段', 'Escape', '焦点转入格式条', '连续转正文']) {
+  it(exit + '时文字和标题各撤一步，不留重复记录或错位数量', async () => {
+    const body = await open(['导语', '<br>', '梨<sup>12</sup>10', '尾段'], [pear])
+    const original = body.innerHTML
+    await click('改正')
+    const p = body.firstElementChild!
+    const focus = (event: MouseEvent) => {
+      const button = (event.target as Element).closest('button')
+      if (!button?.closest('.ed-inline-bubble')) return
+      button.focus()
+      window.getSelection()!.removeAllRanges()
+    }
+    const pending = exit === '焦点转入格式条' || exit === '连续转正文'
+    if (!pending) {
+      fireEvent.click(p)
+      p.textContent = '新导语'
+      fireEvent.input(p)
+      if (exit === '失焦') fireEvent.focusOut(p)
+      else if (exit === '切段') fireEvent.click(body.lastElementChild!)
+      else fireEvent.keyDown(p, { key: 'Escape' })
+      expect(p.hasAttribute('contenteditable')).toBe(false)
+    }
+    if (exit === '焦点转入格式条') document.addEventListener('mousedown', focus, true)
+    try {
+      changeLevel(p, '大标题', pending ? '新导语' : undefined)
+    } finally {
+      document.removeEventListener('mousedown', focus, true)
+    }
+    expect(body.querySelector('h2')!.textContent).toBe('新导语')
+    if (exit === '连续转正文') {
+      changeLevel(body.children[0], '正文', '再写')
+      expect(body.firstElementChild!.tagName).toBe('P')
+      expect(body.firstElementChild!.textContent).toBe('再写')
+    }
+    await click('撤销')
+    const current = body.innerHTML
+    for (const keys of [{ key: 'z', shiftKey: true, ctrlKey: true }, { key: 'y', ctrlKey: true }]) {
+      expect(fireEvent.keyDown(document.body, keys)).toBe(true)
+      expect(body.innerHTML).toBe(current)
+    }
+    if (exit === '连续转正文') {
+      undoEdit()
+      expect(body.querySelector('h2')!.textContent).toBe('再写')
+      undoEdit()
+      expect(body.querySelector('h2')!.textContent).toBe('新导语')
+    }
+    undoEdit()
+    expect(body.innerHTML).toBe(original.replace('导语', '新导语'))
+    undoEdit()
+    expect(body.innerHTML).toBe(original)
+    expect(fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })).toBe(true)
+  })
+}
+
+it('正在编辑校对段本身时转标题，撤回样式后仍能安全单撤和再改', async () => {
+  const body = await open(['甲稿错字', '<br>', '另一段正字'])
+  const original = body.innerHTML
+  await click('改正')
+  changeLevel(body.firstElementChild!, '小标题', '甲稿正字后补')
+  fireEvent.focusOut(body.querySelector('h3')!)
+  undoEdit()
+  expect(body.innerHTML).toBe(original.replace('甲稿错字', '甲稿正字后补'))
+  await click('撤销')
+  expect(body.innerHTML).toBe(original.replace('甲稿错字', '甲稿错字后补'))
+  await click('改正')
+  expect(body.innerHTML).toBe(original.replace('甲稿错字', '甲稿正字后补'))
+  undoEdit()
+  expect(body.innerHTML).toBe(original.replace('甲稿错字', '甲稿正字'))
+  expect(ctl.store.get().site?.bodyEdited).toBe(false)
+})
+
+it('只换标签不多记输入，行内撤销及重做快捷键仍交给当前编辑区', async () => {
+  const body = await open(['导语', '<br>', '梨<sup>12</sup>10'], [pear])
+  const original = body.innerHTML
+  await click('改正')
+  changeLevel(body.children[0], '小标题')
+  const title = body.querySelector('h3')!
+  for (const keys of [
+    { key: 'z', ctrlKey: true }, { key: 'z', shiftKey: true, metaKey: true }, { key: 'y', ctrlKey: true },
+  ]) expect(fireEvent.keyDown(title, keys)).toBe(true)
+  expect(body.firstElementChild === title).toBe(true)
+  await click('撤销')
+  undoEdit()
+  expect(body.innerHTML).toBe(original)
+  expect(ctl.store.get().site?.bodyEdited).toBe(false)
+  expect(fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })).toBe(true)
+})
+
+it('前段选区加上标直接转小标题，整页撤销依次还原标签和行内样式，数量保持单撤结果', async () => {
+  const body = await open(['导语', '<br>', '梨<sup>12</sup>10'], [pear])
+  const original = body.innerHTML
+  await click('改正')
+  const p = body.firstElementChild!
+  changeLevel(p, '上标')
+  expect(p.innerHTML).toBe('<sup>导语</sup>')
+  changeLevel(p, '小标题')
+  expect(body.querySelector('h3')!.innerHTML).toBe('<sup>导语</sup>')
+  await click('撤销')
+  undoEdit()
+  expect(body.innerHTML).toBe(original.replace('导语', '<sup>导语</sup>'))
+  undoEdit()
+  expect(body.innerHTML).toBe(original)
+  expect(ctl.store.get().ftCheck!.fixes[0].done).toBe(false)
+})
