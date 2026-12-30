@@ -24,7 +24,7 @@ const docxModelModule = await import('../docx-article-model.js' + assetQuery);
 const { classifyDocxArticle } = docxModelModule;
 // 标题启发式纯函数（网站渲染器也用，红线#19 中性共享模块，不跨渲染器 import）。
 const headingDetectModule = await import('../heading-detect.js' + assetQuery);
-const { detectHeadingLevel, isBoldHeading, hasExplicitDocxHeadings, headingLevels } = headingDetectModule;
+const { detectHeadingLevel, isBoldHeading, hasLinkRun, docxHeadingSignals, headingLevels } = headingDetectModule;
 const tableModule = await import('./shared/table-renderer.js' + assetQuery);
 const { renderTable: renderSharedTable } = tableModule;
 // 滑动图（红线 50）：中性共享模块，系列模板也用，不跨渲染器 import。
@@ -235,8 +235,10 @@ function elemExtraClass(e) {
   return isMoteAuthorCard(e) ? ' wx-mote-author' : '';
 }
 
+const NUMERIC_HEADING_MARKER_RE = /^0?\d{1,2}$/;
+
 function isNumericHeadingMarker(e) {
-  return !!e && e.k === 'h' && /^0?\d{1,2}$/.test((e.text || '').trim());
+  return !!e && e.k === 'h' && NUMERIC_HEADING_MARKER_RE.test((e.text || '').trim());
 }
 
 // 连续正文排紧（红线 18，判定在 paragraph-breaks.js）只看这两种正文块。
@@ -277,7 +279,7 @@ const RE_DOCX_FRONT_MATTER_MARKER = /^(正文|标题|封面|推荐语|校对)[�
 // runs 的 bold 标志、detectHeadingLevel 看纯文本）把这类正文段（k:'txt'）升级为标题（k:'h'），
 // 与 MD 路径整段加粗标题识别对齐。只动顶层正文段：参考段内行已是 k:'ref'、图注 k:'cap'，不受影响。
 // 保留原 elem 的段距 meta（blankBefore 等），与 docx-article-model.js 产出的标题同款。
-function promoteDocxBoldHeadings(elems) {
+function promoteDocxBoldHeadings(elems, preserveInline) {
   return (elems || []).map(e => {
     if (!e || e.k !== 'txt') return e;
     const plain = (e.runs || []).filter(r => r && r.type === 'txt').map(r => r.text).join('');
@@ -290,6 +292,9 @@ function promoteDocxBoldHeadings(elems) {
     const label = plain.trim().match(/^(\d+)\s+/);
     const text = label && full.match(/^(\d+)\s+/)?.[1] === label[1] ? stripLabel(full) : full;
     if (!text) return e;
+    // 只给已识别的小标题去掉短章号。保留年份等长数字、链接和 Word 列表符号。
+    const shortChapter = label && NUMERIC_HEADING_MARKER_RE.test(label[1]);
+    if (preserveInline && (hasLinkRun(e.runs) || e.listMarker || (text !== full && !shortChapter))) return e;
     const { k, runs, ...meta } = e;
     return { k: 'h', text, ...meta };
   });
@@ -305,9 +310,10 @@ function classifyDocx(paragraphs, imgCache, rules) {
   });
   // 信号优先级：正文里已有真·Word 标题样式的标题（k:'h'）时，作者显然会用标题样式，
   // 整段加粗只是强调 ⇒ 启发式停用（否则加粗强调句会被误升 h2，判据加多少条都堵不完）。
-  // 零样式标题的文档（微信作者常态）才走启发式补位。见 WORKLOG-docx-heading-signal-priority.md。
-  if (hasExplicitDocxHeadings(result.elems)) return result;
-  return { ...result, elems: promoteDocxBoldHeadings(result.elems) };
+  // 参考图可以保留原结构标题，也可能只继承了空白行的样式。见 WORKLOG-docx-heading-signal-priority.md。
+  const { structural, inherited } = docxHeadingSignals(result.elems);
+  if (structural) return result;
+  return { ...result, elems: promoteDocxBoldHeadings(result.elems, inherited) };
 }
 
 // ---- Attribution Patterns ----
@@ -597,7 +603,8 @@ function renderElement(elem, spaceAfter, context, behavior, rules) {
       return sec(leafWrap('<span textstyle="" class="wx-tr">' + esc(heading) + '</span>'), false);
     }
     case 'ref':
-      return sec(renderRuns(elem.runs, { textCls: 'wx-tr' }), spaceAfter);
+      return sec((elem.keepListMarker ? renderListMarker(elem) : '') +
+        renderRuns(elem.runs, { textCls: 'wx-tr' }), spaceAfter);
     case 'bq':
       return '<section class="' + sectionClass('wx-bq', spaceAfter) + '">' +
         renderRuns(elem.runs, { textCls: 'wx-tr' }) + '</section>';
