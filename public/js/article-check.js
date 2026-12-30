@@ -253,7 +253,8 @@ export function createArticleCheck({
     const status = view ? view.status : 'checking';
     const fixes = view ? view.fixes : [];
     // 哪几处能在这篇里找到、点了能改上（与引擎套用时同一个找法）。
-    const inBody = fixHtmlLines(job.lines, fixes).applied;
+    // 原稿上的实际改动区间与可改状态一起收集。预览范围随手改变化，只用于高亮。
+    const inBody = fixHtmlLines(job.lines, fixes, true).applied;
     const inTitle = fixPlainText(job.title, fixes).applied;
     const rows = fixes.map((fix, i) => {
       const spot = fix.wrong ? locate(fix.evidence, fix.wrong) : null;

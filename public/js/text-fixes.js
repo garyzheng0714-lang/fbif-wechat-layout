@@ -185,9 +185,23 @@ export function fixPlainText(text, fixes) {
   return { text: out, applied };
 }
 
+// 按原稿行数组弱引用校对卡已核过的位置。换版或历史回放没有对应记录时，
+// 仍走同一份原稿上的 plan，绝不在改过的正文里重找同词。
+const checkedRanges = new WeakMap();
+
+export function sourceFixRanges(lines, fixes) {
+  const saved = checkedRanges.get(lines);
+  if (saved && saved.source.length === lines.length && saved.source.every((line, i) => line === lines[i])) {
+    const ranges = fixes.map(fix => saved.ranges.find(range => sameFix(range.fix, fix)));
+    if (ranges.every(Boolean)) return ranges;
+  }
+  fixHtmlLines(lines, fixes, true);
+  return checkedRanges.get(lines)?.ranges || [];
+}
+
 // 几行 HTML 里改掉这几处：改后的字放在出错的第一个字那里，其余出错的字删掉，夹在中间的标签留着；
 // 只是补字（「圣在」→「圣迪乐在」）就接在前一个没变的字后面。
-export function fixHtmlLines(lines, fixes) {
+export function fixHtmlLines(lines, fixes, collectRanges = false) {
   const source = (lines || []).map(line => String(line == null ? '' : line));
   const applied = (fixes || []).map(() => false);
   if (!applied.length) return { lines: source, applied };
@@ -197,12 +211,28 @@ export function fixHtmlLines(lines, fixes) {
   let whole = '';
   parts.forEach((part, i) => { starts.push(whole.length); whole += part.text + (i < parts.length - 1 ? '\n' : ''); });
   const out = source.slice();
+  const ranges = [];
+  if (collectRanges) {
+    // 预览文字节点间没有块末或 br 的虚拟换行，原稿各行之间保留 join 的换行。
+    let offset = 0;
+    for (const part of parts) {
+      part.offset = offset;
+      const columns = [0];
+      for (let i = 0; i < part.text.length; i++) columns.push(columns[i] + (part.from[i] === part.to[i] ? 0 : 1));
+      part.columns = columns;
+      offset += columns[part.text.length] + 1;
+    }
+  }
   for (const spot of plan(whole, fixes)) {
     let row = starts.length - 1;
     while (row > 0 && starts[row] > spot.start) row--;
     const { from, to } = parts[row];
     const first = spot.start - starts[row];
     const last = spot.end - starts[row] - 1;
+    if (collectRanges) {
+      const { columns, offset } = parts[row];
+      ranges.push({ fix: fixes[spot.index], row, offset, start: columns[first], end: columns[last + 1], text: spot.text });
+    }
     const added = escapeHtml(spot.text);
     let html = out[row];
     if (last < first) {
@@ -219,6 +249,7 @@ export function fixHtmlLines(lines, fixes) {
     out[row] = html;
     applied[spot.index] = true;
   }
+  if (collectRanges) checkedRanges.set(lines, { source, ranges });
   return { lines: out, applied };
 }
 
