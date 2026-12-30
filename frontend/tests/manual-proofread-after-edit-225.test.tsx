@@ -1,4 +1,4 @@
-import { editPrice, extraPrice, priceEdits, priceVisits, revisitPrice } from './price-input-225'
+import { editPrice, extraPrice, priceEdits, priceVisits, revisitPrice, inputPaths, undoReplacement } from './price-input-225'
 import { useRef } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -1161,3 +1161,83 @@ for (const action of ['改正', '全部改正', '撤销']) {
     })
   }
 }
+
+// 直接键入替换选区与撤销，只能恢复该次输入前仍有效的校对项。
+for (const action of ['改正', '全部改正', '撤销']) {
+  for (const path of inputPaths) {
+    it('手动原价' + path + '，整撤旁段后' + action, async () => {
+      const body = await open([salePrice, '甲稿错字'], [saleFix, typo])
+      const done = action === '撤销'
+      if (done) await click('改正')
+      const { valid, suffix } = undoReplacement(body, path)
+      const result = valid !== done ? '梨12元' : '梨10元'
+      const expected = result + suffix
+      await click(action)
+      expect(body.querySelector('strong')!.textContent).toBe(expected)
+      expect(ctl.store.get().ftCheck!.fixes.map(f => f.done)).toEqual([valid !== done, valid && action === '全部改正'])
+      if (suffix) undoEdit()
+      expect(body.querySelector('strong')!.textContent).toBe(result)
+      expect(engine.captureSnapshot().closure_state.article_copy.includes(result)).toBe(true)
+      expect(fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })).toBe(true)
+    })
+  }
+}
+
+for (const line of ['甲稿错字，梨10元', '梨10元，甲稿错字', '甲稿错字，梨10', '10元，甲稿错字']) {
+  for (const done of [false, true]) {
+    it('同一文字节点重填价格，旁词仍能单独' + (done ? '撤销' : '改正') + line, async () => {
+      const nearby = { ...typo, correct: '已订正' }
+      const body = await open(['售价：含税<strong>' + line + '</strong>', '旁段'], [nearby, saleFix])
+      if (done) await click('改正')
+      undoReplacement(body, '重输后替换撤回')
+      const changed = line.replace('错字', '已订正')
+      const expected = changed + extraPrice
+      if (done) {
+        await click('撤销')
+        expect(body.querySelector('strong')!.textContent).toBe(line + extraPrice)
+      }
+      await click('改正')
+      expect(body.querySelector('strong')!.textContent).toBe(expected)
+      await click('改正')
+      expect(body.querySelector('strong')!.textContent).toBe(expected)
+      expect(ctl.store.get().ftCheck!.fixes.map(f => f.done)).toEqual([true, false])
+      await click('撤销')
+      expect(body.querySelector('strong')!.textContent).toBe(line + extraPrice)
+      await click('全部改正')
+      expect(ctl.store.get().ftCheck!.fixes.map(f => f.done)).toEqual([false, false])
+      undoEdit()
+      expect(body.querySelector('strong')!.textContent).toBe(line)
+      await click('全部改正')
+      expect(body.querySelector('strong')!.textContent).toBe(changed.replace('10', '12'))
+    })
+  }
+}
+
+it('同节点手填原价，另外两个词可以依次改正并逐步撤销', async () => {
+  const body = await open(['售价：含税<strong>甲稿错字，梨10元，旧词</strong>', '旁段'],
+    [typo, { wrong: '旧词', correct: '新词', evidence: '，旧词' }, saleFix])
+  const p = body.firstElementChild!
+  editPrice(p, '选删重输', true)
+  fireEvent.focusOut(p)
+  await click('改正')
+  await click('改正')
+  const expected = '甲稿正字，梨10元，新词'
+  expect(body.querySelector('strong')!.textContent).toBe(expected)
+  await click('改正')
+  expect(ctl.store.get().ftCheck!.fixes.map(f => f.done)).toEqual([true, true, false])
+  await click('撤销')
+  await click('撤销')
+  expect(body.querySelector('strong')!.textContent).toBe('甲稿错字，梨10元，旧词')
+})
+
+it('同节点手填原价，金额两侧独立建议仍可全部改正', async () => {
+  const body = await open(['售价：含税<strong>甲稿错字，梨10元，旧词</strong>', '旁段'],
+    [{ ...typo, correct: '已订正' }, { wrong: '旧词', correct: '新词', evidence: '，旧词' }])
+  const p = body.firstElementChild!
+  editPrice(p, '选删重输', true)
+  fireEvent.focusOut(p)
+  await click('全部改正')
+  const expected = '甲稿已订正，梨10元，新词'
+  expect(body.querySelector('strong')!.textContent).toBe(expected)
+  expect(ctl.store.get().ftCheck!.fixes.map(f => f.done)).toEqual([true, true])
+})

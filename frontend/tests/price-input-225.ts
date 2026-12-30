@@ -6,7 +6,7 @@ export const priceEdits = ['选删重输', '先续写再选删重输', '逐字�
 export const extraPrice = '是旧价，现价梨13元'
 
 // jsdom 没有键盘默认输入。只在选区对应的原 Text 上执行按键，整页撤销由编辑器接管。
-export function editPrice(p: Element, mode: typeof priceEdits[number], repeatOnly = false) {
+export function editPrice(p: Element, mode: typeof priceEdits[number] | '直接替换撤回', repeatOnly = false) {
   fireEvent.click(p)
   expect(p.getAttribute('contenteditable')).toBe('true')
   const strong = p.querySelector('strong')!
@@ -19,6 +19,7 @@ export function editPrice(p: Element, mode: typeof priceEdits[number], repeatOnl
     const range = document.createRange()
     range.setStart(node, from)
     range.setEnd(node, to)
+    if (inputType === 'historyUndo') range.collapse(false)
     selection.removeAllRanges()
     selection.addRange(range)
     const undo = inputType === 'historyUndo'
@@ -26,7 +27,8 @@ export function editPrice(p: Element, mode: typeof priceEdits[number], repeatOnl
     expect(fireEvent.keyDown(p, { key, ctrlKey: undo })).toBe(true)
     const init = { inputType, data: undo ? null : data || null }
     expect(fireEvent(p, new window.InputEvent('beforeinput', { ...init, bubbles: true, cancelable: true }))).toBe(true)
-    if (data) node.insertData(from, data)
+    if (data && to > from) node.replaceData(from, to - from, data)
+    else if (data) node.insertData(from, data)
     else if (range.collapsed) node.deleteData(from - 1, 1)
     else range.deleteContents()
     fireEvent.input(p, init)
@@ -37,7 +39,12 @@ export function editPrice(p: Element, mode: typeof priceEdits[number], repeatOnl
     for (const ch of extraPrice) input(tail, tail.length, tail.length, 'insertText', ch)
   }
   if (mode === '先续写再选删重输') append()
-  if (mode !== '只追加') {
+  if (mode === '直接替换撤回') {
+    input(text, start, start + 2, 'insertText', '9')
+    expect(strong.textContent).toBe(word.replace(digits, '9'))
+    input(text, start, start + 1, 'historyUndo', digits)
+    expect(strong.textContent).toBe(word)
+  } else if (mode !== '只追加') {
     if (mode.includes('退格')) {
       for (const pos of [start + 2, start + 1]) input(text, pos, pos, 'deleteContentBackward')
     } else {
@@ -94,4 +101,33 @@ export function revisitPrice(body: HTMLElement, visit: typeof priceVisits[number
   expect(body.children[1].textContent!.endsWith('后补')).toBe(false)
   expect(body.querySelector('strong')!.textContent).toBe(original + suffix)
   return { valid, first, suffix }
+}
+
+export const inputPaths = ['直接替换撤回', '续写后替换撤回', '只追加', '重输后替换撤回'] as const
+
+export function undoReplacement(body: HTMLElement, path: typeof inputPaths[number]) {
+  const p = body.firstElementChild!
+  const original = p.querySelector('strong')!.textContent!
+  const append = path !== '直接替换撤回'
+  if (append) editPrice(p, '只追加')
+  if (path === '重输后替换撤回') {
+    editPrice(p, '选删重输', true)
+    fireEvent.focusOut(p)
+  }
+  if (path !== '只追加') {
+    editPrice(p, '直接替换撤回', true)
+    fireEvent.focusOut(p)
+  }
+  const suffix = append ? extraPrice : ''
+  expect(p.querySelector('strong')!.textContent).toBe(original + suffix)
+  const saved = body.innerHTML
+  const side = body.children[1]
+  fireEvent.click(side)
+  expect(side.getAttribute('contenteditable')).toBe('true')
+  side.append('后补')
+  fireEvent.input(side, { inputType: 'insertText', data: '后补' })
+  fireEvent.focusOut(side)
+  expect(fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })).toBe(false)
+  expect(body.innerHTML).toBe(saved)
+  return { valid: path !== '重输后替换撤回', suffix }
 }

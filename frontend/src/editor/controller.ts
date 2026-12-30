@@ -899,19 +899,21 @@ export function createEditorController({
         getTitleEl: refsTitle,
         getContentEl: () => host.contentArea,
         getSession: () => engine?.getArticleSession(),
-        setTextFixes: async (fixes: Json) => {
-          flushInlineEdit(host.contentArea)
-          const id = store.get().articleId
-          const ok = await engine?.setTextFixes(fixes, { bodyEdited: !!store.get().site?.bodyEdited })
-          if (!ok && !disposed && id === store.get().articleId) {
-            toast('正文已变化，无法安全应用这次校对。已保留当前内容，请核对后手动修改。', 'warning')
-          }
-          return ok
-        },
+        setTextFixes,
         onChange: updateFtCheck,
       })
       cleanups.push(() => ftCheck?.destroy())
     }
+  }
+
+  async function setTextFixes(fixes: Json, lostProof = false) {
+    flushInlineEdit(host.contentArea)
+    const id = store.get().articleId
+    const ok = await engine?.setTextFixes(fixes, { bodyEdited: lostProof || !!store.get().site?.bodyEdited })
+    if (!ok && !disposed && id === store.get().articleId) {
+      toast('正文已变化，无法安全应用这次校对。已保留当前内容，请核对后手动修改。', 'warning')
+    }
+    return ok
   }
 
   // 全撤后会重新校对恢复的正文。已改正的词可能不再由服务端报错，
@@ -927,7 +929,8 @@ export function createEditorController({
         const row: CheckFix = { ...fix, spot: null, done: true, fixable: true }
         restoredUndo.set(row, () => {
           if (engine?.getArticleSession() === session) {
-            void engine?.setTextFixes(applied.filter(item => item !== fix))
+            // 同文重输后重开，正文未标为手改，但快照仍记录着失效的原文位置。
+            void setTextFixes(applied.filter(item => item !== fix), !!session.result?.lostProofRows?.length)
           }
         })
         fixes.push(row)
