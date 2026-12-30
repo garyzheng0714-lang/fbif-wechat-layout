@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { DOMParser } from '@xmldom/xmldom';
 import { installRenderGlobals } from './helpers/render-env.mjs';
 import { boldPara, imgPara, para, textPara } from './helpers/docx-paragraphs.mjs';
 
 installRenderGlobals();
 const fbif = (await import('../public/js/templates/fbif.js')).default;
+const { A, R, W, extractParagraph } = await import('../public/js/parser.js');
 
 test('带正文的参考资料行不能被当作空段头', async () => {
   const result = await fbif.processMd('参考资料：合成报告第3页\n\n信息来源:样例资料');
@@ -118,4 +120,27 @@ test('Word 普通参考图不影响无显式标题文档的加粗标题识别', 
   });
   assert.deepEqual([imgN, headingN], [1, 1]);
   assert.match(lines[0], /class="wx-th">重点发现</);
+});
+
+test('Word 标题样式参考图前同段有制表符和软换行，保留前文年份、粗体链接和后续引用', () => {
+  const xml = `<w:p xmlns:w="${W}" xmlns:a="${A}" xmlns:r="${R}">
+    <w:pPr><w:pStyle w:val="Heading2"/><w:jc w:val="center"/></w:pPr>
+    <w:r><w:tab/><w:br/><w:drawing><a:blip r:embed="pic"/></w:drawing><w:br/><w:t>资料甲</w:t></w:r>
+  </w:p>`;
+  const p = new DOMParser().parseFromString(xml, 'text/xml').documentElement;
+  const runs = [
+    { type: 'txt', text: '2026 年度', bold: true },
+    { type: 'link', text: '报告', href: 'https://example.com/report', bold: true },
+  ];
+  const { lines, imgN, headingN } = fbif.processDocx({
+    paragraphs: [
+      boldPara('2026 年度报告', { runs }), textPara('参考资料：'),
+      ...extractParagraph(p, { pic: 'ref.gif' }, {}),
+    ],
+    imgCache: { 'ref.gif': 'blob:ref' },
+  });
+  assert.match(lines[0], /wx-t wx-bold">2026 年度<.*wx-a wx-bold" href="https:\/\/example\.com\/report">报告<\/a>/);
+  assert.deepEqual([imgN, headingN, lines.length], [1, 0, 4]);
+  assert.match(lines[2], /<img src="blob:ref"[^>]*data-type="gif"/);
+  assert.match(lines[3], /class="wx-tr">资料甲</);
 });
