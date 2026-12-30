@@ -464,6 +464,23 @@ function clearSiteFlash(el: Element) {
 }
 
 const reprintNumberPattern = /[0-9０-９]+(?:[.．][0-9０-９]+|[,，][0-9０-９]{3}(?![0-9０-９]))*/g
+// 每个位置都归属于一笔完整的数值。删去 150 的末位后，1 和 5 的位置没变，金额却已改变。
+function reprintAmounts(text: string) {
+  const amounts = new Map<number, RegExpExecArray>()
+  for (const number of text.matchAll(reprintNumberPattern)) {
+    for (let i = 0; i < number[0].length; i++) amounts.set(number.index + i, number)
+  }
+  return amounts
+}
+
+function sameReprintAmount(
+  before: ReturnType<typeof reprintAmounts>, from: number,
+  after: ReturnType<typeof reprintAmounts>, to: number,
+) {
+  const a = before.get(from), b = after.get(to)
+  return a && b && a[0] === b[0] && from - a.index === to - b.index
+}
+
 function hasReprintPoint(number: RegExpExecArray, points: Set<number>) {
   for (let i = 0; i < number[0].length; i++) if (points.has(number.index + i)) return true
   return false
@@ -682,6 +699,7 @@ interface ReprintSource {
   html: string
   visible: string
   origins: ReprintOrigin[]
+  amounts: ReturnType<typeof reprintAmounts>
   points: Set<number>
   lost: Set<number>
   // null 是校对拆分或单撤合并产生的待绑定节点。未登记的节点不能按偏移认领原词。
@@ -890,7 +908,7 @@ function bindReprintSource(root: Node | null, html = (root as HTMLElement | null
     return origin
   })
   const source: ReprintSource = {
-    html, visible: original.visible, origins, parents, blocks: new WeakMap(),
+    html, visible: original.visible, amounts: reprintAmounts(original.visible), origins, parents, blocks: new WeakMap(),
     points: new Set(), lost: new Set(), words: new WeakMap(),
   }
   bindReprintBlocks(root, source, {})
@@ -1143,11 +1161,14 @@ function keepsReprintPrices(
   // collectReprintRuns 会在显式换行和段落边界留出间隔，行内标签不分段。
   let first = runs.indexOf(run)
   while (first > 0 && runs[first - 1].offset + runs[first - 1].text.length === runs[first].offset) first--
+  let last = first
+  while (last + 1 < runs.length && runs[last].offset + runs[last].text.length === runs[last + 1].offset) last++
+  // 用还原了其他建议的当前行与原稿比较，区分手动改价和纯校对引起的金额变化。
+  const logical = reprintAmounts(runs.slice(first, last + 1).map(item => item.text).join(''))
   let text = '', start = -1
   const manual = new Set<number>()
-  for (let i = first; i < runs.length; i++) {
+  for (let i = first; i <= last; i++) {
     const line = runs[i]
-    if (i > first && runs[i - 1].offset + runs[i - 1].text.length !== line.offset) break
     const origin = boundReprintOrigin(source, line)
     syncReprintWords(source, line)
     let originalStart = 0
@@ -1169,7 +1190,9 @@ function keepsReprintPrices(
       const value = line.text.slice(part.start, part.end)
       for (const digit of value.matchAll(/[0-9０-９]/g)) {
         const at = original + digit.index
-        if (!origin || part.changed || origin.text[at] !== digit[0] || source.lost.has(origin.offset + at)) {
+        const pos = line.offset - runs[first].offset + part.start + digit.index
+        if (!origin || part.changed || source.lost.has(origin.offset + at) ||
+            !sameReprintAmount(source.amounts, origin.offset + at, logical, pos)) {
           manual.add(text.length + digit.index)
         }
       }
@@ -1181,17 +1204,13 @@ function keepsReprintPrices(
   const visible = Array.from(replacement, c => SUPERSCRIPT_MAP[c] ?? SUBSCRIPT_MAP[c] ?? c).join('')
   const next = text.slice(0, start) + visible + text.slice(start + length)
   // 按同一手填数字检查整笔数值及其在数值里的位置，前方增加正常文字不影响它。
-  const before = Array.from(text.matchAll(reprintNumberPattern))
-  const after = Array.from(next.matchAll(reprintNumberPattern))
-  let a = 0, b = 0
+  const before = reprintAmounts(text)
+  const after = reprintAmounts(next)
   for (const at of manual) {
     // 命中内部的原文身份已由定位步骤核对，此处只比较两侧的数值。
     if (at >= start && at < start + length) continue
     const moved = at < start ? at : at + visible.length - length
-    while (before[a] && before[a].index + before[a][0].length <= at) a++
-    while (after[b] && after[b].index + after[b][0].length <= moved) b++
-    if (!before[a] || !after[b] || before[a].index > at || after[b].index > moved ||
-        before[a][0] !== after[b][0] || at - before[a].index !== moved - after[b].index) return false
+    if (!sameReprintAmount(before, at, after, moved)) return false
   }
   return true
 }

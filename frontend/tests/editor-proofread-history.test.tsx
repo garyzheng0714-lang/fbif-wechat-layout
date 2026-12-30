@@ -2097,3 +2097,42 @@ for (const [line, fixes, fixed, undone, joined] of [
     })
   }
 }
+
+// 手动减位时，剩余数字的字面和端点可能都没变。逐条改正、全部改正和单撤都要保护整笔数值。
+for (const [price, deleted, gap, protect] of [
+  ['150', '0', '', true], ['１５０', '０', '', true], ['15.0', '0', '', true],
+  ['1,500', '0', '', true], ['150', '0', '<br>', false], ['15元，原有30', '0', '', false],
+] as const) {
+  for (const reverse of [false, true]) {
+    for (const action of ['fix', 'fixAll', 'undo'] as const) {
+      it('转载手删末位保留整笔价格 ' + price + gap + ' ' + action + reverse, async () => {
+        const fixes = [addDigit, dropGap]
+        const html = '<p>原价<strong>为' + gap + price + '元</strong></p>'
+        const { body } = await open(html, reverse ? fixes.reverse() : fixes)
+        if (action === 'undo') {
+          applyRest('fixAll', 0, 1)
+          expect(publish.proofreadAppliedCount).toBe(2)
+        }
+        const p = body.firstElementChild!
+        const node = p.querySelector('strong')!.lastChild as Text
+        const at = node.data.lastIndexOf(deleted)
+        expect(at).toBeGreaterThan(0)
+        fireEvent.click(p)
+        const selection = window.getSelection()!
+        selection.collapse(node, at + 1)
+        const input = { inputType: 'deleteContentBackward', bubbles: true }
+        fireEvent.keyDown(p, { key: 'Backspace' })
+        fireEvent(p, new InputEvent('beforeinput', { ...input, cancelable: true }))
+        node.deleteData(at, 1)
+        fireEvent.input(p, input)
+        selection.removeAllRanges()
+        fireEvent.focusOut(p)
+        if (action === 'undo') act(() => publish.checkActions!.undo(1))
+        else applyRest(action, 0, 1)
+        const both = action === 'undo' ? protect : !protect
+        const expected = both ? '原价2' : reverse ? '原价' : '原价2为'
+        expect([p.textContent, publish.proofreadAppliedCount]).toEqual([expected + price.slice(0, -1) + '元', both ? 2 : 1])
+      })
+    }
+  }
+}
