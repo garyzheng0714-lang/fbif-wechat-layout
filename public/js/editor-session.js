@@ -1214,6 +1214,23 @@ export function initApp(initialTemplate, host) {
     return true;
   }
 
+  // 同一个段落内也可能有显式换行。回看上一个非空文本节点之前的标签，
+  // 避免把上一行的编号拼到下一行的手填价上。不能用 textContent 判断换行。
+  function afterProofBreak(node, block) {
+    let cursor = node;
+    while (cursor && cursor !== block) {
+      if (!cursor.previousSibling) {
+        cursor = cursor.parentNode;
+        continue;
+      }
+      cursor = cursor.previousSibling;
+      while (cursor.lastChild) cursor = cursor.lastChild;
+      if (cursor.nodeName === 'BR') return true;
+      if (cursor.nodeType === 3 && cursor.data) return false;
+    }
+    return false;
+  }
+
   // 历史按 innerHTML 保存，相邻文本会合并，空节点会消失。按段拼回行内标签两侧的文字，
   // 但只在原锚点写回，绝不把同文的另一处当作候选。
   function proofLayout(nodes) {
@@ -1224,7 +1241,7 @@ export function initApp(initialTemplate, host) {
       const value = node.wholeText;
       if (!value) continue;
       const parent = node.parentElement.closest('p,h1,h2,h3,h4,h5,h6,li,td,th,figcaption,blockquote,section,div');
-      if (!row || block !== parent) {
+      if (!row || block !== parent || afterProofBreak(node, parent)) {
         block = parent;
         row = { text: '', ranges: [], first: slots.size };
       }

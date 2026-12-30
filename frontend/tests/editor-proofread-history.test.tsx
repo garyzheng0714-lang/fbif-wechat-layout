@@ -1959,3 +1959,76 @@ for (const mode of ['未改价', '撤回替换', '重填原价', '重填已改�
     }
   })
 }
+
+// 单撤补回数字时，原来的同一笔金额不能已被手改。
+for (const [line, wrong, correct, canUndo] of [
+  ['原价210元', '原价2', '原价', false],
+  ['原价210元', '2', '', false],
+  ['<strong>原价210元</strong>', '原价2', '原价', false],
+  ['<strong>原价2</strong>10元', '原价2', '原价', false],
+  ['原价2<strong>10</strong>元', '原价2', '原价', false],
+  ['原价<strong>10</strong>2元', '2元', '元', false],
+  ['原价2<br>10元', '原价2', '原价', true],
+  ['原价2</p><p>10元', '原价2', '原价', true],
+  ['原价210元', '原价2', '售价2', true],
+] as const) {
+  it('转载手改金额后单撤 ' + line + ' ' + wrong + '→' + correct, async () => {
+    const html = '<p>' + line + '</p>'
+    const { body } = await open(html, [fix(wrong, correct)])
+    applyRest('fix', 0)
+    const fixed = html.replace(wrong, correct)
+    expect(body.innerHTML).toBe(fixed)
+    const p = body.lastElementChild!
+    const walk = document.createTreeWalker(p, NodeFilter.SHOW_TEXT)
+    let text = walk.nextNode() as Text
+    while (!text.data.includes('10')) text = walk.nextNode() as Text
+    changePrice(p, text, text.data.indexOf('10'), 2, '15')
+    fireEvent.focusOut(p)
+    act(() => publish.checkActions!.undo(0))
+    expect(body.innerHTML).toBe((canUndo ? html : fixed).replace('10', '15'))
+    expect(publish.proofreadAppliedCount).toBe(canUndo ? 0 : 1)
+    if (canUndo) undoPage()
+    undoPage()
+    expect(body.innerHTML).toBe(fixed)
+    undoPage()
+    expect(body.innerHTML).toBe(html)
+    expect(publish.canUndo).toBe(false)
+  })
+}
+
+for (const mode of ['只追加', '选删重输', '选删后撤回删除', '直接替换撤回'] as const) {
+  it('转载去掉相邻数字后' + mode + '再单撤', async () => {
+    const html = '<p>原价2<strong>10元</strong></p>'
+    const { body } = await open(html, [fix('原价2', '原价')])
+    applyRest('fix', 0)
+    editPrice(body.firstElementChild!, mode)
+    act(() => publish.checkActions!.undo(0))
+    const allowed = mode !== '选删重输'
+    expect(body.innerHTML).toBe((allowed ? html : html.replace('2', '')).replace('元', '元' + extraPrice))
+    expect(publish.proofreadAppliedCount).toBe(allowed ? 0 : 1)
+  })
+}
+
+for (const action of ['fix', 'fixAll'] as const) {
+  for (const edit of ['手改', '重填', '分行', '未改', '撤回旁段']) {
+    it('转载' + edit + '再' + action + '不能让手填价多一位', async () => {
+      const br = edit === '分行' ? '<br>' : ''
+      const html = '<p>原价' + br + '<strong>10元</strong></p><p>旁段</p>'
+      const { body } = await open(html, [fix('原价', '原价1', '原价'), absentFix])
+      const p = body.querySelector('p')!
+      const price = edit === '重填' || edit === '未改' ? '10' : '15'
+      if (edit !== '未改') {
+        changePrice(p, p.querySelector('strong')!.firstChild as Text, 0, 2, price)
+        fireEvent.focusOut(p)
+      }
+      if (edit === '撤回旁段') {
+        editParagraph(body, 1, '新字')
+        undoPage()
+      }
+      applyRest(action, 0)
+      const allowed = edit === '分行' || edit === '未改'
+      expect(body.innerHTML).toBe((allowed ? html.replace('原价', '原价1') : html).replace('10元', price + '元'))
+      expect(publish.proofreadAppliedCount).toBe(allowed ? 1 : 0)
+    })
+  }
+}

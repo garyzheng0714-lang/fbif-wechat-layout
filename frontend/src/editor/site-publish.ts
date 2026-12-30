@@ -463,11 +463,17 @@ function clearSiteFlash(el: Element) {
   else if (classes && /(?:^|\s)ed-site-flash(?:\s|$)/.test(classes)) el.classList.remove('ed-site-flash')
 }
 
+const reprintNumberPattern = /[0-9０-９]+(?:[.．][0-9０-９]+|[,，][0-9０-９]{3}(?![0-9０-９]))*/g
+function hasReprintPoint(number: RegExpExecArray, points: Set<number>) {
+  for (let i = 0; i < number[0].length; i++) if (points.has(number.index + i)) return true
+  return false
+}
+
 // 核对同一数值落在目标两端之外的部分。链接、上下标等行内标签不会隔开数字。
 function reprintNumberEdges(text: string, start: number, length: number, edit?: ReprintMatch) {
   const end = start + length
   let left = '', right = ''
-  for (const match of text.matchAll(/[0-9０-９]+(?:[.．][0-9０-９]+|[,，][0-9０-９]{3}(?![0-9０-９]))*/g)) {
+  for (const match of text.matchAll(reprintNumberPattern)) {
     const from = match.index, to = from + match[0].length
     if (from >= end) break
     if (to <= start) continue
@@ -517,14 +523,32 @@ function intactReprintText(node: Node, expected: Node, allowSuffix = false) {
 function insertedNumberEdges(nodes: Node[], restore: string, original = nodes) {
   const first = nodes[0]
   const text = original.map(n => n.textContent).join('')
-  if (!/[0-9０-９]/.test(text)) return ''
+  if (!/[0-9０-９]/.test(text + restore)) return ''
   const block = first.parentElement?.closest('p,h1,h2,h3,h4,h5,h6,li,td,th,figcaption,blockquote,section,div') ?? first.parentNode!
   const walk = document.createTreeWalker(block)
-  let start = 0
-  for (let n = walk.nextNode(); n && n !== first; n = walk.nextNode()) {
-    if (n.nodeType !== 8) start += n.nodeValue?.length ?? 0
+  let value = '', start = 0
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    if (n === first) start = value.length
+    if (n.nodeName === 'BR') value += '\n'
+    else if (n.nodeType !== 8) value += n.nodeValue ?? ''
   }
-  return reprintNumberEdges(block.textContent ?? '', start, text.length, { start, matched: text, correct: restore })
+  return reprintEditEdges(value, start, text, restore)
+}
+
+// 改正或单撤都可能在邻近的价格前后补入数字。必须同时核对改动前、后的完整价格。
+function reprintEditEdges(value: string, start: number, matched: string, correct: string) {
+  const changed = value.slice(0, start) + correct + value.slice(start + matched.length)
+  return reprintNumberEdges(value, start, matched.length, { start, matched, correct }) +
+    ':' + reprintNumberEdges(changed, start, correct.length, { start, matched: correct, correct: matched })
+}
+
+function changesRetypedPrice(source: ReprintSource, edit: ReprintMatch) {
+  if (!source.lost.size) return false
+  const changes = changesReprintNumber(source.visible, edit)
+  for (const number of source.visible.matchAll(reprintNumberPattern)) {
+    if (changes(number) && hasReprintPoint(number, source.lost)) return true
+  }
+  return false
 }
 
 function applyReprintHit(
@@ -785,6 +809,12 @@ function watchReprintWords(
         mark(at, at + wrong.length)
       }
     }
+  }
+  // 也跟踪紧邻校对位置的金额。跨行内标签的数字可能在改正或撤回后连成一个数。
+  for (const number of visible.matchAll(reprintNumberPattern)) {
+    if (!points.has(number.index - 1) && !points.has(number.index + number[0].length) &&
+        !hasReprintPoint(number, points)) continue
+    for (let i = 0; i < number[0].length; i++) points.add(number.index + i)
   }
   for (const origin of source.origins) {
     origin.points = []
@@ -1149,11 +1179,19 @@ function locateReprintEdit(
   if (matched === correct) return null
   const origin = source.parents.get(run.parent)?.[run.slot]
   if (!origin) return null
-  if (/[0-9０-９]/.test(matched) &&
-      reprintNumberEdges(source.visible, origin.offset + hit.originalStart, matched.length) !==
-      reprintNumberEdges(visible, run.offset + start, matched.length)) return null
-  syncReprintWords(source, run)
   const point = origin.offset + hit.originalStart
+  if (/[0-9０-９]/.test(matched + correct)) {
+    if (reprintEditEdges(source.visible, point, matched, correct) !==
+        reprintEditEdges(visible, run.offset + start, matched, correct)) return null
+    if (/[0-9０-９]/.test(matched) &&
+        reprintNumberEdges(source.visible, point, matched.length) !==
+        reprintNumberEdges(visible, run.offset + start, matched.length)) return null
+    for (const neighbor of runs) {
+      if (neighbor.offset > run.offset + end) break
+      if (neighbor.offset + neighbor.text.length >= run.offset + start) syncReprintWords(source, neighbor)
+    }
+    if (changesRetypedPrice(source, { start: point, matched, correct })) return null
+  } else syncReprintWords(source, run)
   for (let i = 0; i < matched.length; i++) if (source.lost.has(point + i)) return null
   const runIndex = origin.index
   for (const stale of pending) {
@@ -1262,6 +1300,10 @@ function undoTextInContent(root: HTMLElement, record: ReprintUndo, source?: Repr
   }
   // 单个金额节点末尾的续写保留在原处。用原校对长度检查数值边界，不能把 120 中的 12 单撤。
   if (insertedNumberEdges(matched, record.restore, originals) !== record.numberEdges) return false
+  if (source?.lost.size && /[0-9０-９]/.test(record.restore)) {
+    const start = source.origins[record.run].offset + record.at
+    if (changesRetypedPrice(source, { start, matched: record.restore, correct: record.replacement })) return false
+  }
   const suffix = matched[0].nodeValue?.slice(originals[0].nodeValue?.length) ?? ''
   const restored = document.createTextNode(record.restore + suffix)
   parent.replaceChild(restored, matched[0])
