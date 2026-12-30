@@ -133,6 +133,63 @@ for (const mobile of [false, true]) {
   })
 }
 
+const photo = '<img src="https://img.example/photo.png">'
+
+// 按下按钮后，趁排版还没做完，再让页面上发生一件事。
+async function clickThen(name: string, during: () => void) {
+  const button = (await screen.findAllByRole('button', { name }))[0]
+  await act(async () => {
+    fireEvent.click(button)
+    during()
+  })
+  await waitFor(() => expect(ctl.store.get().ftCheck?.busy).toBe(false))
+}
+
+for (const event of ['load', 'error'] as const) {
+  it('配图' + (event === 'load' ? '加载完' : '加载失败') + '不算手改，仍能改正和撤销', async () => {
+    const body = await open('甲稿错字' + photo)
+    const img = body.querySelector('img')!
+    expect(img.className).toBe('wx-img-loading')
+    fireEvent[event](img)
+    expect(img.hasAttribute('class')).toBe(false)
+    await click('改正')
+    expect(body.textContent).toBe('甲稿正字')
+    fireEvent[event](body.querySelector('img')!)
+    await click('撤销')
+    expect(body.textContent).toBe('甲稿错字')
+    expect(toast).not.toHaveBeenCalled()
+  })
+}
+
+it('等待重排时配图才加载完、定位高亮才消失，也不算手改', async () => {
+  const body = await open(['甲稿错字' + photo, '乙原文'])
+  body.children[1].classList.add('ed-site-flash')
+  await clickThen('改正', () => {
+    fireEvent.load(body.querySelector('img')!)
+    body.children[1].removeAttribute('class')
+  })
+  expect(paragraphs(body)).toEqual(['甲稿正字', '乙原文'])
+  expect(toast).not.toHaveBeenCalled()
+})
+
+it('等待重排时点进段落或打了字，保留现场并提示', async () => {
+  for (const type of [false, true]) {
+    const body = await open(['甲稿错字', '乙原文'])
+    const p = body.children[1]
+    await clickThen('改正', () => {
+      fireEvent.click(p)
+      if (type) p.append('手写')
+    })
+    expect(body.children[1]).toBe(p)
+    expect(p.getAttribute('contenteditable')).toBe('true')
+    expect(paragraphs(body)).toEqual(['甲稿错字', type ? '乙原文手写' : '乙原文'])
+    expect(toast).toHaveBeenCalledWith(expect.stringContaining('保留'), 'warning')
+    toast.mockClear()
+    cleanup()
+    ctl.dispose()
+  }
+})
+
 it('全部改正保留手改、链接和另一处同词，只撤原句', async () => {
   const body = await open('<a href="#a">乙错字</a>甲稿<strong>错字</strong>，旧词',
     [typo, { wrong: '旧词', correct: '新词', evidence: '，旧词' }])

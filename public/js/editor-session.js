@@ -162,7 +162,11 @@ function hookPreviewImages(container) {
     if (src.startsWith('blob:')) continue;
     if (img.complete && img.naturalWidth > 0) continue;
     img.classList.add('wx-img-loading');
-    const clear = () => img.classList.remove('wx-img-loading');
+    const clear = () => {
+      img.classList.remove('wx-img-loading');
+      // 原图没有 class 就不留空属性，校对会拿预览和排版稿逐项比，多一个空属性也算手改过。
+      if (!img.getAttribute('class')) img.removeAttribute('class');
+    };
     img.addEventListener('load', clear, { once: true });
     img.addEventListener('error', clear, { once: true });
   }
@@ -888,7 +892,7 @@ export function initApp(initialTemplate, host) {
         : new Map();
       await refreshLocalPreviewImages(reusableImages);
       if (renderCommit.stale()) return outcome('superseded', false);
-      if (proofread && (contentArea.innerHTML !== proofread.html || (proofread.edited && !patchEditedProof(session)))) {
+      if (proofread && (!samePreview(proofread.preview, previewState()) || (proofread.edited && !patchEditedProof(session)))) {
         return outcome('superseded', false);
       }
       activateArticleSession(session, {
@@ -1417,6 +1421,18 @@ export function initApp(initialTemplate, host) {
     return body;
   }
 
+  // 等重排时配图刚加载完、定位高亮到时消失，都只动临时标记，不算改过正文。
+  // 点进段落准备打字仍算，这时换掉整页会丢光标。
+  function previewState() {
+    const copy = proofFragment(contentArea.innerHTML);
+    stripTransientEditorArtifacts(copy);
+    return { copy, editing: contentArea.querySelector('.ed-inline-editing') };
+  }
+
+  function samePreview(before, now) {
+    return before.editing === now.editing && before.copy.isEqualNode(now.copy);
+  }
+
   // 收到 edit 时 DOM 已改动，入栈的是上一次提交后的位置，与轻编辑的修改前快照对应。
   function syncSiteProofHistory(action) {
     const proof = siteProofs.get(_articleSession);
@@ -1466,7 +1482,7 @@ export function initApp(initialTemplate, host) {
       }
       // 到版本门提交时才换列表，等待重排期间的打字也不能被覆盖。
       const edited = options.bodyEdited || !!siteProofs.get(_articleSession)?.retyped;
-      const proofread = { input: { ..._articleSession.input, textFixes }, edited, html: contentArea.innerHTML };
+      const proofread = { input: { ..._articleSession.input, textFixes }, edited, preview: previewState() };
       return (await _engineRerender({ proofread })) === true;
     }
     _articleSession.input = { ...(_articleSession.input || {}), textFixes };
