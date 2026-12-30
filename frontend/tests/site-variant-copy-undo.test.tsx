@@ -1517,7 +1517,7 @@ for (const [prefix, bold, at, data, wrong, correctTo, undoPrice, edited, allowed
   })
 }
 
-function retypeNumber(p: Element, digits: string) {
+function retypeNumber(p: Element, digits: string, prefix = '') {
   fireEvent.click(p)
   expect(p.getAttribute('contenteditable')).toBe('true')
   const node = p.firstChild as Text
@@ -1537,8 +1537,11 @@ function retypeNumber(p: Element, digits: string) {
     fireEvent.input(p, init)
     selection.removeAllRanges()
   }
-  input(start, digits.length, '')
-  for (let i = 0; i < digits.length; i++) input(start + i, 0, digits[i])
+  if (digits) {
+    input(start, digits.length, '')
+    for (let i = 0; i < digits.length; i++) input(start + i, 0, digits[i])
+  }
+  if (prefix) input(0, 0, prefix)
   fireEvent.focusOut(p)
 }
 
@@ -1724,5 +1727,32 @@ for (const split of [false, true]) {
         } finally { Object.assign(issue, saved) }
       })
     }
+  }
+}
+
+for (const [digits, prefix, changeTo] of [
+  ['10', '新', '原价1'], ['１０', '新', '原价１'], ['10', '本周', '原价2.'],
+  ['10', '新', '新价'], ['', '新', '原价1'],
+] as const) {
+  for (const again of [false, true]) {
+    it('重输价格并在段首加字后换版，' + digits + prefix + changeTo + again, async () => {
+      const saved = { ...issue }
+      try {
+        Object.assign(issue, { wrong: '原价', correct: changeTo, evidence: '原价' })
+        const amount = (digits || '10') + '元'
+        const body = await open('原价' + amount, '尾段')
+        retypeNumber(body.querySelector('p')!, digits, prefix)
+        await change()
+        if (again) await change('ft-default')
+        await waitFor(() => expect(publish.checkState?.fixes[0]?.done).toBe(false))
+        await act(async () => { await publish.checkActions!.fix(0) })
+        const safe = !digits || changeTo === '新价'
+        const expected = prefix + (safe ? changeTo : '原价') + amount
+        expect([texts(body)[0], (await copied())[0]]).toEqual([expected, expected])
+        expect(publish.checkState?.fixes[0]?.done).toBe(safe)
+      } finally {
+        Object.assign(issue, saved)
+      }
+    })
   }
 }

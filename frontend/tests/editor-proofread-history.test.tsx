@@ -1996,6 +1996,36 @@ for (const [line, wrong, correct, canUndo] of [
   })
 }
 
+for (const [path, join, value] of [
+  ['手改', '', '15'], ['重输', '', '10'], ['前插', '', '210'], ['原价', '', '10'],
+  ['手改分行', '<br>', '15'], ['重输分行', '<br>', '10'],
+] as const) {
+  for (const action of ['fix', 'fixAll'] as const) {
+    for (const reverse of [false, true]) {
+      it('转载两条建议叠加保留手写价 ' + path + action + '，倒序=' + reverse, async () => {
+        const fixes = [fix('原价', '原价2'), fix('为', '')]
+        const html = '<p>原价<strong>为' + join + '10元</strong></p>'
+        const { body } = await open(html, reverse ? fixes.reverse() : fixes)
+        const p = body.firstElementChild!
+        if (path !== '原价') {
+          const text = p.querySelector('strong')!.lastChild as Text
+          const at = text.data.indexOf('10')
+          if (path === '前插') changePrice(p, text, at, 0, '2')
+          else changePrice(p, text, at, 2, value)
+          fireEvent.focusOut(p)
+        }
+        applyRest(action, 0, 1)
+        const both = !!join || path === '原价'
+        const label = both ? '原价2' : reverse ? '原价' : '原价2为'
+        expect([p.textContent, publish.proofreadAppliedCount]).toEqual([label + value + '元', both ? 2 : 1])
+        undoPage()
+        if (both && action === 'fix') undoPage()
+        expect(body.innerHTML).toBe(html.replace('10元', value + '元'))
+      })
+    }
+  }
+}
+
 for (const mode of ['只追加', '选删重输', '选删后撤回删除', '直接替换撤回'] as const) {
   it('转载去掉相邻数字后' + mode + '再单撤', async () => {
     const html = '<p>原价2<strong>10元</strong></p>'
@@ -2029,6 +2059,41 @@ for (const action of ['fix', 'fixAll'] as const) {
       const allowed = edit === '分行' || edit === '未改'
       expect(body.innerHTML).toBe((allowed ? html.replace('原价', '原价1') : html).replace('10元', price + '元'))
       expect(publish.proofreadAppliedCount).toBe(allowed ? 1 : 0)
+    })
+  }
+}
+
+// 按实际正文核对单撤。另一项校对可能补了数字，也可能删掉了两段数字之间的字。
+const addDigit = fix('原价', '原价2')
+const dropGap = fix('为', '')
+for (const [line, fixes, fixed, undone, joined] of [
+  ['原价<strong>10元</strong>', [addDigit], '原价210元', '原价10元', true],
+  ['原价<strong>为10元</strong>', [dropGap, addDigit], '原价210元', '原价10元', true],
+  ['原价<strong>为10元</strong>', [addDigit, dropGap], '原价210元', '原价2为10元', true],
+  ['原价2<strong>为10元</strong>', [dropGap, fix('原价2', '原价')], '原价10元', '原价210元', true],
+  ['原价<strong>.10元</strong>', [addDigit], '原价2.10元', '原价.10元', true],
+  ['原价<br><strong>10元</strong>', [addDigit], '原价210元', '原价10元', false],
+] as const) {
+  for (const mode of ['选删重输', '只追加', '选删后撤回删除', '直接替换撤回'] as const) {
+    it('转载' + line + ' ' + mode + '再单撤' + fixes[fixes.length - 1].wrong, async () => {
+      const html = '<p>' + line + '</p>'
+      const { body } = await open(html, [...fixes])
+      if (fixes.length === 1) applyRest('fix', 0)
+      else applyRest('fixAll', 0)
+      expect(body.textContent).toBe(fixed)
+      const snapshot = body.innerHTML
+      editPrice(body.firstElementChild!, mode)
+      if (fixes.length === 1) act(() => publish.checkActions!.undo(0))
+      else act(() => publish.checkActions!.undo(1))
+      const blocked = joined && mode === '选删重输'
+      expect(body.textContent).toBe((blocked ? fixed : undone) + extraPrice)
+      expect(publish.proofreadAppliedCount).toBe(fixes.length - (blocked ? 0 : 1))
+      if (!blocked) undoPage()
+      undoPage()
+      expect(body.innerHTML).toBe(snapshot)
+      undoPage()
+      expect(body.innerHTML).toBe(html)
+      expect(publish.canUndo).toBe(false)
     })
   }
 }

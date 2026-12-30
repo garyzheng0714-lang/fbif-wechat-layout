@@ -506,8 +506,11 @@ export function initApp(initialTemplate, host) {
   // 换版后以新节点为底稿。只放行整笔数值和每个数字的原端点都还对应的金额。
   function editedProofAmounts(anchor, node, old, start) {
     if (!node || node.data === old) return [];
-    // 只在原文前后补了非数字时，仍沿用原来的整行匹配。
-    if (start >= 0 && !/[0-9０-９]/.test(node.data.slice(0, start) + node.data.slice(start + old.length))) return [];
+    // 纯尾部续写由 lostProofAmounts 检查。原节点段首插字后，仍要核对每个数字的端点。
+    // proofNode 识别出的无编辑痕迹的整段写回可保留导语，不能覆盖先前的手填标记。
+    const written = node !== anchor.node && !anchor.lost.length;
+    if ((start === 0 || (start > 0 && written)) &&
+        !/[0-9０-９]/.test(node.data.slice(0, start) + node.data.slice(start + old.length))) return [];
     const amounts = new Map(proofAmounts(node.data).map(n => [n.index, n[0]]));
     if (amounts.size && node === anchor.node) {
       const { span, digits, lost } = anchor;
