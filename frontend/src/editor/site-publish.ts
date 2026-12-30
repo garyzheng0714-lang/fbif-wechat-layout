@@ -812,7 +812,11 @@ function watchReprintWords(
   }
   // 也跟踪紧邻校对位置的金额。跨行内标签的数字可能在改正或撤回后连成一个数。
   for (const number of visible.matchAll(reprintNumberPattern)) {
-    if (!points.has(number.index - 1) && !points.has(number.index + number[0].length) &&
+    const start = number.index, end = start + number[0].length
+    // 小数点和千位分隔符也能把两侧拼成一个价格。
+    if (!points.has(start - 1) && !points.has(end) &&
+        !(/[.．,，]/.test(visible[start - 1]) && points.has(start - 2)) &&
+        !(/[.．,，]/.test(visible[end]) && points.has(end + 1)) &&
         !hasReprintPoint(number, points)) continue
     for (let i = 0; i < number[0].length; i++) points.add(number.index + i)
   }
@@ -1130,6 +1134,69 @@ function literalReprintMatch(source: ReprintSource, { runs, slotCounts }: Return
   return null
 }
 
+// 建议定位用未校对的原句，金额检查则必须用屏幕上的实际文字。
+// 例如先加“2”再删“为”，或相反，最后一步都可能把手改的 15 拼成 215。
+function keepsReprintPrices(
+  source: ReprintSource, runs: ReprintRun[], run: ReprintRun, target: Node,
+  index: number, length: number, replacement: string,
+) {
+  // collectReprintRuns 会在显式换行和段落边界留出间隔，行内标签不分段。
+  let first = runs.indexOf(run)
+  while (first > 0 && runs[first - 1].offset + runs[first - 1].text.length === runs[first].offset) first--
+  let text = '', start = -1
+  const manual = new Set<number>()
+  for (let i = first; i < runs.length; i++) {
+    const line = runs[i]
+    if (i > first && runs[i - 1].offset + runs[i - 1].text.length !== line.offset) break
+    const origin = boundReprintOrigin(source, line)
+    syncReprintWords(source, line)
+    let originalStart = 0
+    for (const part of line.spans) {
+      // 较早的校对项可能又被手工改长。下一节点仍使用校对前的原文偏移。
+      const original = originalStart
+      originalStart += part.locked?.restore.length ?? (part.end - part.start)
+      if (part.node === target) start = text.length + index
+      if (part.locked && !part.changed) {
+        // 上下标等替换可由多个节点组成。读取真实显示值，不把先前校对还原。
+        let node: Node | null = part.node
+        for (let j = 0; j < part.locked.inserted.length; j++) {
+          if (!node) return false
+          text += node.textContent ?? ''
+          node = node.nextSibling
+        }
+        continue
+      }
+      const value = line.text.slice(part.start, part.end)
+      for (const digit of value.matchAll(/[0-9０-９]/g)) {
+        const at = original + digit.index
+        if (!origin || part.changed || origin.text[at] !== digit[0] || source.lost.has(origin.offset + at)) {
+          manual.add(text.length + digit.index)
+        }
+      }
+      text += value
+    }
+  }
+  if (start < 0) return false
+  if (!manual.size) return true
+  const visible = Array.from(replacement, c => SUPERSCRIPT_MAP[c] ?? SUBSCRIPT_MAP[c] ?? c).join('')
+  const next = text.slice(0, start) + visible + text.slice(start + length)
+  // 按同一手填数字检查整笔数值及其在数值里的位置，前方增加正常文字不影响它。
+  const before = Array.from(text.matchAll(reprintNumberPattern))
+  const after = Array.from(next.matchAll(reprintNumberPattern))
+  let a = 0, b = 0
+  for (const at of manual) {
+    // 命中内部的原文身份已由定位步骤核对，此处只比较两侧的数值。
+    if (at >= start && at < start + length) continue
+    const moved = at < start ? at : at + visible.length - length
+    while (before[a] && before[a].index + before[a][0].length <= at) a++
+    while (after[b] && after[b].index + after[b][0].length <= moved) b++
+    if (!before[a] || !after[b] || before[a].index > at || after[b].index > moved ||
+        before[a][0] !== after[b][0] || at - before[a].index !== moved - after[b].index) return false
+  }
+  return true
+}
+
+
 function locateReprintEdit(
   root: Node, wrong: string, correct: string, evidence: string, done: AppliedFixes,
   source?: ReprintSource | null, locate?: EditorController['locateTextFix'],
@@ -1223,10 +1290,11 @@ function locateReprintEdit(
     if (left.length + right.length > correct.length || !correct.startsWith(left) || !correct.endsWith(right)) continue
     if (left && !part.node.previousSibling?.nodeValue?.endsWith(left)) continue
     if (right && !part.node.nextSibling?.nodeValue?.startsWith(right)) continue
-    return {
-      node: part.node, from, run: runIndex, at: Math.max(start, part.start), index: Math.max(0, start - part.start),
-      matched, restore: matched.slice(from, to), replacement: correct.slice(from, correct.length - right.length),
-    }
+    const index = Math.max(0, start - part.start)
+    const restore = matched.slice(from, to)
+    const replacement = correct.slice(from, correct.length - right.length)
+    if (!keepsReprintPrices(source, runs, run, part.node, index, restore.length, replacement)) return null
+    return { node: part.node, from, run: runIndex, at: Math.max(start, part.start), index, matched, restore, replacement }
   }
   return null
 }
@@ -1282,7 +1350,7 @@ function replayReprintSnapshot(job: ReprintJobView, sourceHtml: string | null, h
 }
 
 // 只认实际插入的节点，不能按相同文字猜位置。弱键避免历史记录保留已脱离的正文树。
-function undoTextInContent(root: HTMLElement, record: ReprintUndo, source?: ReprintSource | null): boolean {
+function undoTextInContent(root: HTMLElement, record: ReprintUndo, done: AppliedFixes, source?: ReprintSource | null): boolean {
   if (record.contextOnly) return false
   const walker = document.createTreeWalker(root)
   let node = walker.nextNode()
@@ -1303,6 +1371,12 @@ function undoTextInContent(root: HTMLElement, record: ReprintUndo, source?: Repr
   if (source?.lost.size && /[0-9０-９]/.test(record.restore)) {
     const start = source.origins[record.run].offset + record.at
     if (changesRetypedPrice(source, { start, matched: record.restore, correct: record.replacement })) return false
+  }
+  if (source) {
+    const { runs } = collectReprintRuns(root, done)
+    const run = runs.find(item => item.spans.some(part => part.node === matched[0]))
+    const length = originals.reduce((total, child) => total + (child.textContent?.length ?? 0), 0)
+    if (!run || !keepsReprintPrices(source, runs, run, matched[0], 0, length, record.restore)) return false
   }
   const suffix = matched[0].nodeValue?.slice(originals[0].nodeValue?.length) ?? ''
   const restored = document.createTextNode(record.restore + suffix)
@@ -2493,7 +2567,7 @@ export function useSitePublish({
         const record = done[index]
         if (!record || !contentRef.current) return
         const prevHtml = contentRef.current.innerHTML
-        if (!undoTextInContent(contentRef.current, record, reprintOriginsRef.current)) {
+        if (!undoTextInContent(contentRef.current, record, done, reprintOriginsRef.current)) {
           toast('正文已变化，无法单独撤销这处校对，请按修改顺序撤销', 'warning')
           return
         }
