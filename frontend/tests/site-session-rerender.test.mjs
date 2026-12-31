@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { parseHTML } from 'linkedom'
 
 // 实际 initApp、输入版本门的调用、规则事件、排队和激活。模板只记录收到的块，宿主提供当前稿的合成块。
 const source = readFileSync(new URL('../../public/js/editor-session.js', import.meta.url), 'utf8')
@@ -18,14 +19,15 @@ function gate() {
 
 async function opened(text, reprint = false) {
   const window = new EventTarget()
-  const root = { innerHTML: '', querySelectorAll: () => [], getAttribute: () => '' }
+  const { document } = parseHTML('<main></main>')
+  const root = document.querySelector('main')
   const inputs = []
   let live = null
   let hold
   const inputGate = gate()
   const renderGate = gate()
   const deps = {
-    window, console: { ...console, log: noop },
+    window, document, console: { ...console, log: noop },
     EDITOR_EVENTS: Object.fromEntries('inputStarted inputFailed sessionActivated textReady cleared rulesReady moreArticlesReset'.split(' ').map(x => [x, x])),
     kernel: { copiesToFoodTalksCms: () => true },
     createCopySession: () => ({
@@ -119,6 +121,28 @@ test('重排未提交时再次改字，迟到的结果不能覆盖最新正文',
   resume()
   assert.equal(await rendering, true)
   assert.deepEqual([x.inputs.at(-1).payload.blocks, x.root.innerHTML], [['改二'], '<p>改二</p>'])
+})
+
+// 等重排时配图加载完、定位高亮到时消失，只动临时标记。当成改稿就会重排两次仍不提交，切版式没反应。
+test('重排未提交时只是配图加载完、高亮消失，照常提交，手改还在', async () => {
+  const x = await opened('甲')
+  x.set('甲改')
+  x.root.innerHTML = '<p class="ed-site-flash">甲改</p><img src="a.png" class="wx-img-loading"><img src="b.png" class="wx-img-loading">'
+  const clear = selector => {
+    const el = x.root.querySelector(selector)
+    el.removeAttribute('class')
+  }
+  for (const selector of ['.ed-site-flash', '.wx-img-loading']) {
+    const resume = x.pause()
+    const count = x.inputs.length
+    const rendering = x.app.rerenderWithStatus()
+    clear(selector)
+    resume()
+    assert.equal((await rendering).status, 'committed', selector)
+    assert.equal(x.inputs.length, count + 1, '一次就提交，不用重排第二次')
+    assert.equal(x.root.innerHTML, '<p>甲改</p>')
+    x.root.innerHTML = '<p>甲改</p><img src="b.png" class="wx-img-loading">'
+  }
 })
 
 const variantOptions = { origin: 'reprint-variant-switch', rulesAlreadyReady: true }

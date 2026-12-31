@@ -13,6 +13,9 @@ let publish: SitePublishController
 let engine: EngineApi & { getClipboardHtml(): string }
 let writes = 0
 let pauseCheck: (() => Promise<void>) | undefined
+// 等模板排版期间页面上发生的事。不设就同步排完。
+let duringRender: (() => void) | undefined
+const afterWait = <T,>(result: T) => duringRender ? Promise.resolve().then(() => { duringRender?.(); return result }) : result
 const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
 const issue = { wrong: '错字', correct: '正字', evidence: '甲款错字' }
 
@@ -46,10 +49,14 @@ vi.mock('../src/lib/kernel', async original => ({
       return { default: {
         id, formats: ['.md'], copyTarget: 'foodtalks-cms',
         // 两种版式共用模板，实际选择由渲染上下文中的账号决定。
-        processBlocks: ({ blocks }: { blocks: { runs: { text: string; bold?: boolean }[] }[] }, opts: { context: { pack: { id: string } }; manualStrategy?: string }) => ({
+        processBlocks: ({ blocks }: { blocks: { src?: string; runs: { text: string; bold?: boolean }[] }[] }, opts: { context: { pack: { id: string } }; manualStrategy?: string }) => afterWait({
           lines: blocks.map(block => {
             const p = document.createElement('p')
             p.dataset.variant = opts.context.pack.id
+            if (block.src) {
+              p.appendChild(document.createElement('img')).src = block.src
+              return p.outerHTML
+            }
             // 编号单独成行的模板。普通模板仍保留连续的行内文字。
             const numbered = block.runs[0]?.text.startsWith('商品编号')
             for (const run of block.runs) {
@@ -96,7 +103,7 @@ vi.mock('../src/lib/kernel', async original => ({
 }))
 
 afterEach(() => {
-  pauseCheck = undefined
+  pauseCheck = duringRender = undefined
   cleanup()
   sessionStorage.clear()
   history.replaceState(null, '', '/')
@@ -124,6 +131,13 @@ async function load(lines: string[]) {
 }
 
 async function open(...lines: string[]) {
+  const body = await start()
+  await load(lines)
+  expect(texts(body)).toEqual(lines)
+  return body
+}
+
+async function start() {
   history.replaceState(null, '', '/ft/ft-default')
   vi.stubGlobal('isSecureContext', true)
   vi.stubGlobal('ClipboardItem', class { static supports() { return true } })
@@ -131,10 +145,7 @@ async function open(...lines: string[]) {
   Object.defineProperty(navigator, 'clipboard', {
     configurable: true, value: { write: async () => { writes++ }, writeText: async () => {} },
   })
-  const body = await mount()
-  await load(lines)
-  expect(texts(body)).toEqual(lines)
-  return body
+  return mount()
 }
 
 function texts(root: Element) {
@@ -1756,3 +1767,55 @@ for (const [digits, prefix, changeTo] of [
     })
   }
 }
+
+// 配图加载完会去掉图上的加载标记，预览的 HTML 跟着变，但没有人改过正文。
+// 每排一次就让一张图加载完，相当于等待时配图陆续到。
+async function openWithSlowImages() {
+  const body = await start()
+  const blocks = [{ k: 'txt', runs: [{ type: 'txt', text: '甲款错字' }] },
+    ...['a', 'b', 'c'].map(name => ({ k: 'img', src: 'https://cdn.example.com/' + name + '.jpg', runs: [] })),
+    { k: 'txt', runs: [{ type: 'txt', text: '尾段' }] }]
+  await act(async () => { expect(await engine.handleBlocks({ blocks }, { bodyOnly: true })).toBe(true) })
+  expect(body.querySelectorAll('img.wx-img-loading')).toHaveLength(3)
+  const loadOne = () => { body.querySelector('img.wx-img-loading')?.dispatchEvent(new Event('load')) }
+  return { body, blocks, loadOne, words: () => texts(body).filter(Boolean) }
+}
+
+it('手改后切版式，等待时配图陆续加载完，照常换成新版式', async () => {
+  const { body, loadOne, words } = await openWithSlowImages()
+  edit(body, 4, '改尾')
+  duringRender = loadOne
+  await change()
+  expect(Array.from(body.querySelectorAll('p'), p => p.dataset.variant)).toEqual(Array(5).fill('ft-series'))
+  expect(words()).toEqual(['甲款错字', '改尾'])
+})
+
+it('转载首次切版式，等待时配图加载完不算改过正文', async () => {
+  const { body, blocks, loadOne } = await openWithSlowImages()
+  duringRender = loadOne
+  await act(async () => {
+    expect(await engine.importArticleInput({ kind: 'blocks', payload: { blocks }, bodyOnly: true, isRepost: true } as never,
+      { origin: 'reprint-variant-switch', rulesAlreadyReady: true } as never)).toBe(true)
+  })
+  expect(ctl.store.get().chrome?.error || '').toBe('')
+  expect(body.querySelectorAll('img')).toHaveLength(3)
+})
+
+it('撤销重排时配图加载完，这一次撤销仍要生效', async () => {
+  const { body, loadOne, words } = await openWithSlowImages()
+  edit(body, 4, '改尾')
+  await change()
+  duringRender = loadOne
+  undo()
+  await waitFor(() => expect(words()).toEqual(['甲款错字', '尾段']))
+})
+
+it('撤销后配图才加载完，校对仍能改正', async () => {
+  const { body, loadOne, words } = await openWithSlowImages()
+  edit(body, 4, '改尾')
+  await change()
+  undo()
+  loadOne()
+  await correct()
+  expect(words()).toEqual(['甲款正字', '尾段'])
+})

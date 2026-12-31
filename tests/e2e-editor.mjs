@@ -157,7 +157,7 @@ export const TINY_PNG = Buffer.from(
 );
 
 /**
- * 造一份「图已经剥到服务器上」的 Word：正文一行作者、一行 text，后面 imageCount 张图，
+ * 造一份「图已经剥到服务器上」的 Word：正文一行作者、一行 text（给数组就一项一段），后面 imageCount 张图，
  * 第 i 张（从 1 数）的地址是 imageUrl(i)，写进 word/_fbif_imageUrls.json（服务端镜像图片后回写的那份映射）。
  */
 export async function buildImageDocx({ text, imageCount, imageUrl }) {
@@ -194,7 +194,7 @@ export async function buildImageDocx({ text, imageCount, imageUrl }) {
       xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
       <w:body>
         <w:p><w:r><w:t>作者：E2E 编辑</w:t></w:r></w:p>
-        <w:p><w:r><w:t>${text}</w:t></w:r></w:p>
+        ${[].concat(text).map(line => `<w:p><w:r><w:t>${line}</w:t></w:r></w:p>`).join('')}
         ${ids.map(image).join('')}
         <w:sectPr/>
       </w:body>
