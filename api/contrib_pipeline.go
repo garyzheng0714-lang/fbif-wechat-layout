@@ -850,22 +850,31 @@ func storeContribImage(ctx context.Context, name, mime string, data []byte) (str
 }
 
 // restartContrib 人点重跑（管理员确认过后台的情况再点）：回到没成的那一步。建草稿结果不确定的，确认后台没有才重跑。
-// 公开前查出草稿基准不能用的，退回写草稿重新送审，别让任务一直停在「发布中」。
+// 公开前查出草稿依据不能用的，人看过说明再点，退回写草稿重新送审，别让任务一直停在「发布中」。
 func restartContrib(j *contribJob) {
 	stage := j.FailedStage
 	if stage == "" {
 		stage = contribStageReceived
 	}
-	// 旧草稿的基准未记录读回的编号，不能靠它重新放行。已登记公开意图时只读回确认。
-	unverified := !strings.HasPrefix(j.StagedFingerprint, contribNewsDraftPrefix(j.NewsID))
-	if stage == contribStagePublishing && !j.flash() && j.PublishIntent == "" && (unverified || j.checkDraftBaseline() != nil) {
-		// stepPublish 开头就要这份基准，留在公开那步怎么重跑都过不去。退回写草稿，按投稿原稿重写，旧审批作废、再审一次。
-		stage = contribStageStaging
-		if j.HTML == "" {
-			stage = contribStageReceived // 排好的正文没留下，先重新排，写草稿前还要再核对一次
+	if !j.flash() && j.checkDraftID() != nil {
+		j.Stage = stage // 记录坏了，什么都不动，回到没成的那一步再停下来说一遍
+		j.clearFailure()
+		return
+	}
+	// 已登记公开意图的只读回确认，不看依据。
+	if stage == contribStagePublishing && !j.flash() && j.PublishIntent == "" {
+		if err := j.checkDraftBaseline(); err != nil {
+			// 依据不能用，公开那步怎么重跑都过不去。人看过这句说明再点的，才退回写草稿，按投稿原稿重写，旧审批作废、再审一次。
+			// 停在别的事上（图没转存成）的，人还不知道草稿要重写：先回公开那步，停下来说清楚。
+			if j.Error == err.Error() {
+				stage = contribStageStaging
+				if j.HTML == "" {
+					stage = contribStageReceived // 排好的正文没留下，先重新排，写草稿前还要再核对一次
+				}
+				j.CardBatch++
+			}
+			j.dropDraftBaseline()
 		}
-		j.dropDraftBaseline()
-		j.CardBatch++
 	}
 	if stage == contribStageStaging {
 		if j.NewsID > 0 {

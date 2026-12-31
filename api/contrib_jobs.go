@@ -430,8 +430,10 @@ func contribNewsFingerprint(d foodtalks.NewsDetail) string {
 	return hex.EncodeToString(sum[:])
 }
 
+const contribNewsDraftMark = "nd1:"
+
 func contribNewsDraftPrefix(id int64) string {
-	return fmt.Sprintf("nd1:%016x:", id)
+	return fmt.Sprintf(contribNewsDraftMark+"%016x:", id)
 }
 
 // 只在 readContribNews 核过编号后记草稿基准。前缀、编号和完整摘要共 64 字节，和旧十六进制值分得开。
@@ -456,7 +458,20 @@ func (j contribJob) hasDraftBaseline() bool {
 	return j.StagedFingerprint != "" && j.StagedFingerprint != contribDraftUnverified
 }
 
+// checkDraftID 依据里记着写的是哪一篇，写过草稿的任务也一定有编号。对不上是任务记录坏了：再写会盖掉别的稿，或多建一篇。
+// 重跑也不放行，记录原样留着，编号修好就能接着走。
+func (j contribJob) checkDraftID() error {
+	bound := strings.HasPrefix(j.StagedFingerprint, contribNewsDraftMark)
+	if (j.NewsID > 0 || j.StagedVersion == 0) && (!bound || strings.HasPrefix(j.StagedFingerprint, contribNewsDraftPrefix(j.NewsID))) {
+		return nil
+	}
+	return fmt.Errorf("%w：任务里记的草稿编号（%d）和写草稿时的对不上，再写可能盖掉别的稿。已停止写入，重跑也不会写，请找技术核对任务记录", errContribNeedsPerson, j.NewsID)
+}
+
 func (j *contribJob) dropDraftBaseline() {
+	if j.checkDraftID() != nil {
+		return
+	}
 	j.StagedFingerprint = ""
 	if j.NewsID > 0 {
 		j.StagedFingerprint = contribDraftUnverified
@@ -488,6 +503,9 @@ func (j contribJob) frozenDraftBaseline() *contribDraftBaseline {
 }
 
 func (j contribJob) checkDraftBaseline() error {
+	if err := j.checkDraftID(); err != nil {
+		return err
+	}
 	if j.StagedVersion == j.Version {
 		if j.frozenDraftBaseline() != nil {
 			return nil
@@ -503,6 +521,9 @@ func (j contribJob) checkDraftBaseline() error {
 // 即使后台又改回了上一版，未确认的更新也不能自动重写。
 // 旧任务可能只剩版本号，基准已被上次人工重跑清空，也须重新核对。
 func (j contribJob) checkDraftWrite() error {
+	if err := j.checkDraftID(); err != nil {
+		return err
+	}
 	if j.DraftWriteID != "" {
 		return fmt.Errorf("%w：草稿（%d）上次写入未核实，请核对后台再重跑", errContribNeedsPerson, j.NewsID)
 	}
