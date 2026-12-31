@@ -12,6 +12,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -27,6 +28,7 @@ import (
 )
 
 const (
+	contribImageMaxBytes = 12 << 20  // 投稿系统正文图 10 兆、封面 2 兆以内
 	contribVideoMaxBytes = 200 << 20 // 一段视频最大 200 兆（现有最大 132 兆）
 	// contribVideoStepBudget 每段视频取、传、读回三趟留的时间，公开这一步的总时限按视频数加。
 	contribVideoStepBudget = 15 * time.Minute
@@ -190,4 +192,80 @@ func ossPresignPut(ctx context.Context, key, contentType string) (putURL, public
 		return "", "", errors.New("上传服务没回直传地址")
 	}
 	return out.Results[0].PutURL, out.Results[0].PublicURL, nil
+}
+
+// mirrorImage 从投稿系统取这张图，sha256 对上才传图床，传完读回来再对一次。
+func (p *contribPipeline) mirrorImage(ctx context.Context, draftID, id string, img contribImage) (string, error) {
+	data, err := p.fetchImage(ctx, img.URL)
+	if err != nil {
+		return "", fmt.Errorf("取图 %s：%w", id, err)
+	}
+	if got := sha256Hex(data); got != img.SHA256 {
+		return "", fmt.Errorf("%w：图 %s 取回来的和交稿时记的不一样（sha256 %s，应为 %s）", errContribNeedsPerson, id, got[:12], img.SHA256[:12])
+	}
+	mime := http.DetectContentType(data)
+	ext := map[string]string{"image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif"}[mime]
+	if ext == "" {
+		return "", fmt.Errorf("%w：图 %s 不是 jpg、png、gif（%s）", errContribNeedsPerson, id, mime)
+	}
+	stored, err := p.storeImage(ctx, "contrib-"+draftID+"-"+id+ext, mime, data)
+	if err != nil {
+		return "", fmt.Errorf("传图 %s：%w", id, err)
+	}
+	back, err := p.fetchImage(ctx, stored)
+	if err != nil {
+		return "", fmt.Errorf("读回图 %s：%w", id, err)
+	}
+	if sha256Hex(back) != img.SHA256 {
+		return "", fmt.Errorf("%w：图 %s 传上图床后读回来不是同一张（%s）", errContribNeedsPerson, id, stored)
+	}
+	return stored, nil
+}
+
+func sha256Hex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+var contribImageClient = &http.Client{
+	Timeout:       60 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+func fetchContribImage(ctx context.Context, rawURL string) ([]byte, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return nil, errors.New("图片地址不对")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "FBIF-layout-contrib/1")
+	resp, err := contribImageClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	data, err := outbound.ReadBounded(resp.Body, contribImageMaxBytes)
+	if err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+func storeContribImage(ctx context.Context, name, mime string, data []byte) (string, error) {
+	results, err := ossUploadByBase64Images(ctx, map[string]string{name: "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)})
+	if err != nil {
+		return "", err
+	}
+	stored := outbound.PublicMediaURL(strings.TrimSpace(results[name]))
+	if stored == "" {
+		return "", errors.New("图床没回地址")
+	}
+	return stored, nil
 }

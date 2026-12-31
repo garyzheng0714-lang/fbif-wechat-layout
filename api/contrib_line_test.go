@@ -206,8 +206,8 @@ func TestContribProdLineSubmitToPublish(t *testing.T) {
 	if draft.PublishStatus != foodtalks.PublishStatusDraft || draft.IsLatest != 1 || !strings.HasPrefix(draft.CoverImg, "https://mp.foodtalks.cn/files/review/") {
 		t.Fatalf("正式站隐藏草稿、进首页最新资讯、图用正式投稿站的审稿图：%+v", draft)
 	}
-	if req := contribRenderRequest(job.Content, job.Member, contribRefStored); req["withFooter"] != false {
-		t.Fatalf("开头结尾不加固定文字：%v", req["withFooter"])
+	if req := contribRenderRequest(job.Content, job.Member, contribRefStored); req["withFooter"] != true {
+		t.Fatalf("客户投稿资讯应带网站文末固定版式：%v", req["withFooter"])
 	}
 	if _, err := env.p.approve(job.ID, 1, 1, "ou_reviewer"); err != nil {
 		t.Fatal(err)
@@ -218,6 +218,46 @@ func TestContribProdLineSubmitToPublish(t *testing.T) {
 	}
 	if testJobs, _ := testEnv.p.store.List(); len(testJobs) != 0 || len(testEnv.site.snapshot()) != 0 {
 		t.Fatal("正式线的稿不该进测试线")
+	}
+}
+
+// 2026-12-31 按运营参考 news/63680：客户投稿资讯开启页脚并传出来源出处（优先表单 sourceName，空则回落公司名）与署名；
+// 客户快讯不加头尾（withFooter: false，不传 author）。
+func TestContribRenderRequestNewsAndFlash(t *testing.T) {
+	member := contribMember{ID: "foodtalks:u1", Name: "张晓荣", Company: "上海叮咚科技有限公司"}
+	blocks := []contribBlock{{K: "txt", Runs: []contribRun{{Type: "txt", Text: "正文第一段。"}}}}
+
+	newsNoAuthor := contribRenderRequest(contribContent{
+		Title: "叮咚买菜选品走红", Subtype: "hot_take", SourceName: "叮咚买菜", CoverImageID: "img_c1", Blocks: blocks,
+	}, member, contribRefStored)
+	if newsNoAuthor["withFooter"] != true || newsNoAuthor["asWritten"] != true || newsNoAuthor["isRepost"] != false {
+		t.Fatalf("客户资讯应开页脚且保留 asWritten：%#v", newsNoAuthor)
+	}
+	if prov, _ := newsNoAuthor["provenance"].(articleProvenance); prov.Original || prov.Source != "叮咚买菜" {
+		t.Fatalf("来源应优先取表单 sourceName：%#v", newsNoAuthor["provenance"])
+	}
+	if _, hasAuthor := newsNoAuthor["author"]; hasAuthor {
+		t.Fatalf("未填署名时不应传空 author：%#v", newsNoAuthor["author"])
+	}
+
+	newsWithAuthor := contribRenderRequest(contribContent{
+		Title: "叮咚买菜选品走红", Subtype: "hot_take", SourceName: "", Author: " 张晓荣 ", CoverImageID: "img_c1", Blocks: blocks,
+	}, member, contribRefStored)
+	if prov, _ := newsWithAuthor["provenance"].(articleProvenance); prov.Source != "上海叮咚科技有限公司" {
+		t.Fatalf("未填 sourceName 时应回落投稿人公司：%#v", newsWithAuthor["provenance"])
+	}
+	if newsWithAuthor["author"] != "张晓荣" {
+		t.Fatalf("应传递去除首尾空白后的署名：%#v", newsWithAuthor["author"])
+	}
+
+	flashReq := contribRenderRequest(contribContent{
+		Kind: contribKindFlash, Title: "新品快讯", Subtype: "new_product", SourceName: "叮咚买菜", Author: "张晓荣", Blocks: blocks,
+	}, member, contribRefStored)
+	if flashReq["withFooter"] != false {
+		t.Fatalf("客户快讯不能带页脚：%#v", flashReq["withFooter"])
+	}
+	if _, hasAuthor := flashReq["author"]; hasAuthor {
+		t.Fatalf("客户快讯不应传顶部署名 author：%#v", flashReq["author"])
 	}
 }
 

@@ -504,6 +504,149 @@ test('客户投稿：作者写的文末声明和后面的商务合作、加群�
   assert.doesNotMatch(article.html, /img_qr|全球食品资讯/);
 });
 
+// 2026-12-31 运营参考 news/63680：客户投稿资讯补顶部原创署名行和底部「提示：」+ 网站常规拖尾（不加免责声明句），
+// 同时保留 asWritten 语义（不切/改写作者正文、不重复叠头尾）；客户快讯（withFooter: false）不加头尾。
+test('客户投稿资讯：按 news/63680 补顶部署名与底部「提示：」+ 常规拖尾，不加免责声明且支持防重复', async () => {
+  const { config, behavior } = JSON.parse(await readFile(new URL('../api/testdata/rule-presets/ft-default-v1.json', import.meta.url), 'utf8'));
+  const makeSnapshot = (mut) => {
+    const c = structuredClone(config);
+    const b = structuredClone(behavior);
+    if (mut) mut(c, b);
+    return {
+      account_id: 'ft-default',
+      preset_id: 'ft-default-v1',
+      revision: 25,
+      config: c,
+      behavior: b,
+      config_hash: renderRuleConfigHash(c, b),
+    };
+  };
+  const snapshot = makeSnapshot();
+  const renderContrib = (blocks, opts = {}) => renderArticle({
+    title: '叮咚买菜“许愿式”选品走红',
+    source: '',
+    blocks,
+    isRepost: false,
+    withFooter: true,
+    asWritten: true,
+    packId: 'ft-default',
+    ruleMode: 'exact',
+    ruleSnapshot: snapshot,
+    provenance: { original: false, source: '叮咚买菜' },
+    ...opts,
+  });
+
+  // 1. 无作者署名（对照 news/63680 顶部与底部红框）
+  const plain = await renderContrib([
+    { k: 'txt', runs: [{ type: 'txt', text: '近日，叮咚买菜披露，2026年平台已累计收到用户愿望3000余条。' }] },
+    { k: 'txt', runs: [{ type: 'txt', text: '随着跨年临近，叮咚买菜还将发起新一轮商品许愿征集。' }] },
+  ]);
+  assert.match(
+    plain.html,
+    /^<p style="text-align: justify;"><em><span style="font-size: 14px; color: #888888;">本文为叮咚买菜原创，转载请联系出处。<\/span><\/em><\/p>\n<p style="text-align: justify;"><br><\/p>\n<p style="text-align: justify;">近日，叮咚买菜披露/,
+    '顶部应输出 14px #888888 斜体原创署名行并空一行接正文',
+  );
+  assert.match(
+    plain.html,
+    /<p style="text-align: justify;"><strong><span style="color: #01396a;"><em><span style="font-size: 14px;">提示：<\/span><\/em><\/span><\/strong><\/p>\n<p style="text-align: left;"><em><span style="color: #7f7f7f; font-size: 14px;">\*<a[^>]*>资讯投稿<\/a>欢迎点击提交/,
+    '底部应输出蓝色粗斜体「提示：」并紧接商务合作行（中间无空行、无免责声明句）',
+  );
+  assert.doesNotMatch(plain.html, /不代表FoodTalks立场/, '客户投稿底部不加「不代表FoodTalks立场」免责声明');
+  for (const want of ['bobo-card.webp', '加入微信群', 'FBIF_Lemon', '关注公众号', 'FoodTalks logo', '点击获取更多']) {
+    assert.ok(plain.html.includes(want), `底部常规拖尾缺少 ${want}`);
+  }
+
+  // 2. 带作者署名（及去重「作者：」前缀）
+  const withAuthor = await renderContrib(
+    [{ k: 'txt', runs: [{ type: 'txt', text: '正文第一段。' }] }],
+    { author: '张晓荣' },
+  );
+  assert.match(withAuthor.html, /^<p style="text-align: justify;"><em><span style="font-size: 14px; color: #888888;">本文为叮咚买菜原创，作者：张晓荣，转载请联系出处。<\/span><\/em><\/p>/);
+  const prefixedAuthor = await renderContrib(
+    [{ k: 'txt', runs: [{ type: 'txt', text: '正文第一段。' }] }],
+    { author: '作者：张晓荣。' },
+  );
+  assert.match(prefixedAuthor.html, /本文为叮咚买菜原创，作者：张晓荣，转载请联系出处。/);
+  assert.doesNotMatch(prefixedAuthor.html, /作者：作者：/);
+
+  // 3. 正文开头已自带署名/原创声明（含加粗写法）时不重复补顶部
+  const ownOpening = await renderContrib([
+    { k: 'txt', runs: [{ type: 'txt', text: '本文为叮咚买菜原创，编辑：小明，转载请联系出处。', bold: true }] },
+    { k: 'txt', runs: [{ type: 'txt', text: '正文内容。' }] },
+  ], { author: '张晓荣' });
+  assert.equal((ownOpening.html.match(/本文为叮咚买菜原创/g) || []).length, 1, '正文开头已有原创声明时不重复补顶部');
+  assert.match(ownOpening.html, /加入微信群/, '开头去重不影响底部常规拖尾');
+
+  // 4. 正文末尾已自带 FoodTalks 拖尾时不重复叠第二份拖尾与「提示：」
+  const ownFooter = await renderContrib([
+    { k: 'txt', runs: [{ type: 'txt', text: '正文第一段。' }] },
+    { k: 'txt', runs: [{ type: 'txt', text: '提示：', bold: true }] },
+    { k: 'txt', runs: [{ type: 'txt', text: '*本文为中国企业家杂志原创，不代表FoodTalks立场，转载请联系出处。' }] },
+    { k: 'txt', runs: [{ type: 'txt', text: '*资讯投稿与商务合作，请查看“FoodTalks商务合作方案”，并联系Bobo。' }] },
+    { k: 'txt', runs: [{ type: 'txt', text: '加入微信群', bold: true }] },
+    { k: 'txt', runs: [{ type: 'txt', text: '关注公众号', bold: true }] },
+  ]);
+  assert.equal((ownFooter.html.match(/提示：/g) || []).length, 1, '已有「提示：」时不重复输出');
+  assert.equal((ownFooter.html.match(/加入微信群/g) || []).length, 1, '末尾已有 FoodTalks 拖尾时不重复追加');
+
+  // 4b. 正文末尾只自带了「提示：」版权句、没有网站拖尾时，不重复「提示：」，正常追加底部常规拖尾
+  const ownTipOnly = await renderContrib([
+    { k: 'txt', runs: [{ type: 'txt', text: '正文第一段。' }] },
+    { k: 'txt', runs: [{ type: 'txt', text: '提示：', bold: true }] },
+    { k: 'txt', runs: [{ type: 'txt', text: '*本文为示例公司原创，未经授权禁止转载。' }] },
+  ]);
+  assert.equal((ownTipOnly.html.match(/提示：/g) || []).length, 1, '自带「提示：」时不重复输出');
+  assert.match(ownTipOnly.html, /未经授权禁止转载。[\s\S]*资讯投稿[\s\S]*加入微信群/, '自带「提示：」后照常接底部常规拖尾');
+
+  // 5. 正文中段提及商务合作方案但文末无拖尾时，仍正常追加底部拖尾
+  const longBody = [
+    { k: 'txt', runs: [{ type: 'txt', text: '回顾去年参与FoodTalks商务合作方案的经历，品牌获得了广泛关注。' }] },
+    ...Array.from({ length: 12 }, (_, idx) => ({ k: 'txt', runs: [{ type: 'txt', text: `第${idx + 2}段正文内容。` }] })),
+  ];
+  const mentionInMiddle = await renderContrib(longBody);
+  assert.match(mentionInMiddle.html, /提示：/);
+  assert.match(mentionInMiddle.html, /加入微信群/);
+
+  // 6. 客户快讯（withFooter: false）不加顶部署名、不加「提示：」、不加底部拖尾
+  const flash = await renderContrib(
+    [{ k: 'txt', runs: [{ type: 'txt', text: '12月31日，示例品牌推出新品。' }] }],
+    { withFooter: false, author: '张晓荣' },
+  );
+  assert.doesNotMatch(flash.html, /本文为叮咚买菜原创|提示：|加入微信群|bobo-card/);
+
+  // 7. 规则后台关闭 bottom_blocks 时，底部不输出「提示：」与拖尾，顶部署名照常保留
+  const disabledFooter = await renderContrib(
+    [{ k: 'txt', runs: [{ type: 'txt', text: '正文第一段。' }] }],
+    { ruleSnapshot: makeSnapshot((c) => { c.modules.bottom_blocks.enabled = false; }) },
+  );
+  assert.match(disabledFooter.html, /本文为叮咚买菜原创，转载请联系出处。/);
+  assert.doesNotMatch(disabledFooter.html, /提示：|加入微信群|bobo-card/);
+
+  // 8. 规则后台的提示开关只管系统补的那行：作者自己写的「提示：」声明照原样留着（asWritten 不动内容）。
+  //    开页脚以前投稿不读 bottom_blocks，怎么设都丢不了；开了以后改成仅转载、不显示或关掉整段拖尾，
+  //    作者写的两行曾跟着系统那行一起被摘掉（2026-12-31 审 #233 时实跑发现）。
+  const ownNotice = [
+    { k: 'txt', runs: [{ type: 'txt', text: '正文第一段。' }] },
+    { k: 'txt', runs: [{ type: 'txt', text: '正文第二段。' }] },
+    { k: 'txt', runs: [{ type: 'txt', text: '提示：', bold: true }] },
+    { k: 'txt', runs: [{ type: 'txt', text: '*本文为示例公司原创，未经授权禁止转载。' }] },
+  ];
+  const tipSettings = [
+    ['提示声明改成仅转载', (c) => { c.modules.bottom_blocks.presets[0].tip_mode = 'repost_only'; }, true],
+    ['提示声明改成不显示', (c) => { c.modules.bottom_blocks.presets[0].tip_mode = 'never'; }, true],
+    ['关掉整段拖尾', (c) => { c.modules.bottom_blocks.enabled = false; }, false],
+  ];
+  for (const [setting, mut, footerStays] of tipSettings) {
+    const kept = await renderContrib(ownNotice, { ruleSnapshot: makeSnapshot(mut) });
+    assert.match(kept.html, /提示：[\s\S]*未经授权禁止转载。/, `${setting}：作者自己写的「提示：」声明不能丢`);
+    assert.equal((kept.html.match(/提示：/g) || []).length, 1, `${setting}：系统不另补「提示：」`);
+    assert.equal(/加入微信群/.test(kept.html), footerStays, `${setting}：拖尾照后台设置`);
+    // 系统补的那行仍归开关管：没有自带声明的稿，关了提示就不出「提示：」。
+    const plainBody = await renderContrib(ownNotice.slice(0, 2), { ruleSnapshot: makeSnapshot(mut) });
+    assert.doesNotMatch(plainBody.html, /提示：/, `${setting}：系统补的「提示：」仍照开关不出`);
+  }
+});
+
 // 2026-12-03 投稿复刻 news/7401：「“必胜”(Kitto Katsu)谐音」只把右半边括号换成全角，成了「(Kitto Katsu）谐音」。
 test('ft-default：成对的半角括号一起换全角或都不换，跨加粗片段也配对', async () => {
   const para = runs => renderArticle({ title: 't', source: '', packId: 'ft-default', isRepost: false, withFooter: false,
