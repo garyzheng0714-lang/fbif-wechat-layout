@@ -16,7 +16,7 @@ function manualEditor(html: string) {
   const scrollRef = createRef<HTMLDivElement>()
   const user = { capabilities: { foodtalks_publish: true } } as CurrentUser
   let articleId = 1
-  let transfer!: () => { hasBodyEdited: boolean }
+  let transfer!: (now: EditorState) => { hasBodyEdited: boolean }
   let publish!: SitePublishController
   const ctl = {
     articleSession: () => (articleId ? { articleId } : null),
@@ -60,7 +60,7 @@ function manualEditor(html: string) {
     },
     state: () => ({
       html: root.innerHTML, canUndo: publish.canUndo, removed: publish.blocksRemovedCount,
-      edited: publish.hasBodyEdited, transferEdited: transfer().hasBodyEdited,
+      edited: publish.hasBodyEdited, transferEdited: transfer({} as EditorState).hasBodyEdited,
     }),
     remove: () => act(() => publish.recordInlineEdit(root.innerHTML, 'delete')),
   }

@@ -1531,6 +1531,8 @@ export function initApp(initialTemplate, host) {
     const abortFromExternalIntent = () => {
       externallyAborted = true;
       preparationController?.abort();
+      // 取消了，也没有别的新稿接手：预览里还是旧稿，和没导成一样。
+      if (!capturedInputCommit.stale()) dispatchArticleEvent(EDITOR_EVENTS.inputFailed, { source: 'file' });
     };
     externalSignal?.addEventListener?.('abort', abortFromExternalIntent, { once: true });
     if (externallyAborted) preparationController?.abort();

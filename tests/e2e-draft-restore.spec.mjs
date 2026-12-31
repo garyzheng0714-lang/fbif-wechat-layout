@@ -12,6 +12,8 @@ test.describe.configure({ mode: 'parallel' });
 const OLD = '甲稿讲今年新茶饮门店增长放缓，品牌开始重视单店盈利。';
 const NEW = '乙稿讲下沉市场的消费者更看重价格，也愿意尝试其他口味。';
 const EDITED = '编辑手工补的一句。';
+const TITLE = '编辑起的标题';
+const SUMMARY = '编辑写的摘要。';
 const MP = { name: 'FBIF食品饮料创新', path: '/mp/fbif' };
 const FT = { name: 'FoodTalks', path: '/ft/ft-default' };
 const failure = page => page.getByText(/^排版失败/);
@@ -121,26 +123,42 @@ async function grantPublish(page) {
   });
 }
 
-test('FoodTalks：手改过正文，等规则时又传了 Word，没解开就换到公众号，手改的字还在', async ({ browser }) => {
-  const article = ['第一段讲原料成本在涨，门店开始算细账。', OLD, '第三段讲供应链还在投入，冷链和基地一起建。'].join('\n\n');
-  const { context, page } = await openWithArticle(browser, FT.path, article, grantPublish);
-  const editing = previewBody(page).locator('.ed-inline-editing');
-  await previewBody(page).locator('p', { hasText: OLD }).first().click();
-  await expect(editing).toHaveCount(1);
-  await page.keyboard.press('End');
-  await page.keyboard.insertText(EDITED);
-  await page.getByRole('button', { name: '排版设置' }).click();
-  await expect(editing).toHaveCount(0);
+const info = page => page.getByRole('region', { name: '文章顶部信息' });
+const titleBox = page => info(page).getByRole('textbox').first();
+const summaryBox = page => info(page).getByPlaceholder('请输入文章摘要');
 
-  const rules = await reloadWaitingForRules(page);
-  const unzip = await holdWordUnzip(page);
-  await uploadWord(page, await newWord());
-  rules.release();
-  await unzip.seen;
-  await changeChannel(page, MP);
-  await expectArticle(page, EDITED);
-  unzip.release();
-  await page.reload({ waitUntil: 'domcontentloaded' });
-  await expectArticle(page, EDITED);
-  await context.close();
-});
+for (const [how, leave] of [
+  ['又刷新了一次', page => page.reload({ waitUntil: 'domcontentloaded' })],
+  ['换到公众号，又换回来', async (page, unzip) => {
+    await changeChannel(page, MP);
+    await expectArticle(page, EDITED);
+    unzip.release();
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expectArticle(page, EDITED);
+    await changeChannel(page, FT);
+  }],
+]) {
+  test('FoodTalks：手改过正文、填过标题和摘要，等规则时又传了 Word，没解开就' + how + '，都还在', async ({ browser }) => {
+    const article = ['第一段讲原料成本在涨，门店开始算细账。', OLD, '第三段讲供应链还在投入，冷链和基地一起建。'].join('\n\n');
+    const { context, page } = await openWithArticle(browser, FT.path, article, grantPublish);
+    const editing = previewBody(page).locator('.ed-inline-editing');
+    await previewBody(page).locator('p', { hasText: OLD }).first().click();
+    await expect(editing).toHaveCount(1);
+    await page.keyboard.press('End');
+    await page.keyboard.insertText(EDITED);
+    await titleBox(page).fill(TITLE);
+    await summaryBox(page).fill(SUMMARY);
+    await expect(editing).toHaveCount(0);
+
+    const rules = await reloadWaitingForRules(page);
+    const unzip = await holdWordUnzip(page);
+    await uploadWord(page, await newWord());
+    rules.release();
+    await unzip.seen;
+    await leave(page, unzip);
+    await expectArticle(page, EDITED);
+    await expect(titleBox(page)).toHaveValue(TITLE);
+    await expect(summaryBox(page)).toHaveValue(SUMMARY);
+    await context.close();
+  });
+}

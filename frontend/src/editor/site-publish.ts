@@ -2946,24 +2946,24 @@ export function useSitePublish({
     hasBodyEdited,
     coverUrl,
     sourceName,
-    siteMeta: state.site?.meta ?? null,
-    siteStrategy: state.site?.strategy ?? 'repost',
-    chromeTitle: state.chrome?.title || '',
   })
   transferRef.current = {
     reprint,
     hasBodyEdited,
     coverUrl,
     sourceName,
-    siteMeta: state.site?.meta ?? null,
-    siteStrategy: state.site?.strategy ?? 'repost',
-    chromeTitle: state.chrome?.title || '',
   }
 
   useEffect(() => {
     if (!ctl || channel !== 'ft') return
-    const provide = (): ExternalArticleSnapshot => {
-      const cur = transferRef.current
+    // 文章信息用控制层此刻的：没导完的新稿刚作废，旧稿的信息放回去了，页面还没重画。
+    const provide = (now: EditorState): ExternalArticleSnapshot => {
+      const cur = {
+        ...transferRef.current,
+        siteMeta: now.site?.meta ?? null,
+        siteStrategy: now.site?.strategy ?? 'repost',
+        chromeTitle: now.chrome?.title || '',
+      }
       const isReprintMode = publishJobId !== null
       flushInlineEdit(contentRef.current)
       const hasInlineEdit = () =>

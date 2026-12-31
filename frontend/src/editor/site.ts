@@ -543,6 +543,37 @@ export function createSiteEditor(deps: SiteDeps) {
     provenanceDecided = false
   }
 
+  /** 预览里那篇的信息。新稿还没排出来时，预览里是旧稿，用导之前记下的那份。 */
+  const shown = (): NonNullable<typeof rollbackBeforeInput> =>
+    rollbackBeforeInput ?? {
+      meta: { ...meta, tags: [...meta.tags] },
+      dirty: { ...dirty },
+      metaPayload,
+      strategy,
+      provenanceDecided,
+      sourceName,
+      presetOverride,
+      imported: imported ? { ...imported } : null,
+      collapsed,
+      bodyEdited,
+      articleFooterStates: { ...articleFooterStates },
+      fields: { ...fields },
+      bdCardAssetID,
+      lastArticlePayload,
+      pendingPreImport,
+    }
+
+  /** 要导新稿了：记下旧稿的信息，没导成就放回。没排出来又换一份导，记的还是预览里那篇。 */
+  function keepShown() {
+    if (isReplacingArticle() || bodyEdited || meta.title) rollbackBeforeInput = shown()
+  }
+
+  /** 重排预览里那篇，手改过正文就留着改的字。 */
+  function rerenderShown() {
+    if (shown().bodyEdited) deps.sync(true, { preserveEditedBody: true })
+    else deps.sync(true)
+  }
+
   // 拖尾改一下：记进本篇会话状态、重排预览（规则没就绪时面板是灰的，点不到这里）。
   function changePanel(mutate: (p: PanelEdit, current: Panel) => void) {
     if (!editable()) return
@@ -552,8 +583,7 @@ export function createSiteEditor(deps: SiteDeps) {
     if (!savePanel(next)) return
     fields = next.fields
     panel = null
-    if (bodyEdited) deps.sync(true, { preserveEditedBody: true })
-    else deps.sync(true)
+    rerenderShown()
   }
 
   return {
@@ -578,10 +608,7 @@ export function createSiteEditor(deps: SiteDeps) {
       cleanupLegacyStorageIfReady()
       panel = null
       const current = readPanel()
-      if (hasExplicitFooterState(current.presetId)) {
-        if (bodyEdited) deps.sync(true, { preserveEditedBody: true })
-        else deps.sync(true)
-      }
+      if (hasExplicitFooterState(current.presetId)) rerenderShown()
       publish()
     },
     /** 引擎要改标题：人手改过就留人改的。 */
@@ -606,27 +633,7 @@ export function createSiteEditor(deps: SiteDeps) {
       // 空白页导入前如果已经手选了拖尾方案或开关（例如传 Word 前先选了项目推文），保留这次手选；
       // 已有文章后再换新稿，则彻底清空上一篇的方案手选和全部本篇覆盖，防止串稿。
       const replacing = isReplacingArticle()
-      if (replacing || bodyEdited || meta.title) {
-        rollbackBeforeInput = {
-          meta: { ...meta, tags: [...meta.tags] },
-          dirty: { ...dirty },
-          metaPayload,
-          strategy,
-          provenanceDecided,
-          sourceName,
-          presetOverride,
-          imported: imported ? { ...imported } : null,
-          collapsed,
-          bodyEdited,
-          articleFooterStates: { ...articleFooterStates },
-          fields: { ...fields },
-          bdCardAssetID,
-          lastArticlePayload,
-          pendingPreImport,
-        }
-      } else {
-        rollbackBeforeInput = null
-      }
+      keepShown()
       if (replacing) {
         pendingPreImport = false
         lastArticlePayload = null
@@ -765,6 +772,7 @@ export function createSiteEditor(deps: SiteDeps) {
     },
     /** 随草稿存的这一份：文章信息、文章属性、来源号、手动方案与各方案下本篇拖尾覆盖（刷新/切版式/去后台原样在）。 */
     draftState(): Json {
+      const { meta, dirty, strategy, provenanceDecided, imported, collapsed, bodyEdited, bdCardAssetID, sourceName, presetOverride, articleFooterStates, metaPayload } = shown()
       return {
         meta: { ...meta, tags: [...meta.tags] },
         dirty: { ...dirty },
@@ -844,6 +852,7 @@ export function createSiteEditor(deps: SiteDeps) {
       pendingSummary = k.extractSiteSummary(blocks, { consume: true }) || ''
     },
     beforeImportText() {
+      keepShown()
       const replacing = isReplacingArticle()
       if (replacing) {
         lastArticlePayload = null
@@ -869,6 +878,11 @@ export function createSiteEditor(deps: SiteDeps) {
     },
     setBodyEdited(edited: boolean) {
       const next = !!edited
+      if (rollbackBeforeInput) {
+        // 新稿还没排出来，改的是预览里的旧稿。
+        rollbackBeforeInput.bodyEdited = next
+        return
+      }
       if (bodyEdited === next) return
       bodyEdited = next
       publish()
@@ -925,16 +939,18 @@ export function createSiteEditor(deps: SiteDeps) {
     applyPrefill(patch: { summary?: string; tags?: string[]; strategy?: SiteStrategy }) {
       let changed = false
       let strategyChanged = false
-      if (patch.summary && !dirty.summary && !meta.summary.trim()) {
-        meta = { ...meta, summary: patch.summary.slice(0, SITE_SUMMARY_MAX) }
+      // 预填的是预览里那篇。新稿还没排出来时，记到旧稿那份里，别填到新稿上。
+      const at = rollbackBeforeInput ?? { meta, dirty }
+      if (patch.summary && !at.dirty.summary && !at.meta.summary.trim()) {
+        at.meta.summary = patch.summary.slice(0, SITE_SUMMARY_MAX)
         changed = true
       }
-      if (Array.isArray(patch.tags) && patch.tags.length > 0 && !dirty.tags) {
-        meta = { ...meta, tags: normalizeSiteTags(patch.tags) }
+      if (Array.isArray(patch.tags) && patch.tags.length > 0 && !at.dirty.tags) {
+        at.meta.tags = normalizeSiteTags(patch.tags)
         changed = true
       }
       const isClipboardBodyOnly = !!deps.engine()?.getArticleSession?.()?.bodyOnly
-      if (patch.strategy && !dirty.strategy && !bodyEdited && !isClipboardBodyOnly && patch.strategy !== strategy) {
+      if (patch.strategy && !rollbackBeforeInput && !dirty.strategy && !bodyEdited && !isClipboardBodyOnly && patch.strategy !== strategy) {
         strategy = patch.strategy
         provenanceDecided = false
         panel = null
@@ -975,7 +991,8 @@ export function createSiteEditor(deps: SiteDeps) {
       provenanceDecided = false
       panel = null
       deps.sync(false)
-      void deps.engine()?.setArticleRepost(next === 'repost')
+      // 新稿还没排出来时，预览里是旧稿，不跟着改。
+      if (!rollbackBeforeInput) void deps.engine()?.setArticleRepost(next === 'repost')
       publish()
     },
     /** 本篇手动指定拖尾方案；空串切回自动匹配。 */
@@ -985,8 +1002,7 @@ export function createSiteEditor(deps: SiteDeps) {
       if (next === presetOverride) return
       presetOverride = next
       panel = null
-      if (bodyEdited) deps.sync(true, { preserveEditedBody: true })
-      else deps.sync(true)
+      rerenderShown()
       publish()
     },
     shareUrl: () => deps.currentUrl() || location.href,

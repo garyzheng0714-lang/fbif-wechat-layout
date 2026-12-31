@@ -197,7 +197,7 @@ function editor(html, fixes, blocks = [{ html }], extract = el => [{ html: el.in
     onEdit(prev, kind)
   }
   function transfer() {
-    const state = provider()
+    const state = provider(deps.state)
     const { input } = state.buildInput()
     return [state.hasBodyEdited, input.payload.blocks[0].html, input.textFixes?.length ?? 0]
   }
@@ -206,7 +206,7 @@ function editor(html, fixes, blocks = [{ html }], extract = el => [{ html: el.in
     const { content_html, proofread_applied } = buildDraftPayload()
     return [content_html, proofread_applied, checkState.fixes.map(f => f.done)]
   }
-  return { root, warnings, timers, snapshot, draw, edit, transfer, contentRef: deps.contentRef, provide: () => provider() }
+  return { root, warnings, timers, snapshot, draw, edit, transfer, contentRef: deps.contentRef, provide: () => provider(deps.state) }
 }
 
 test('批量修正上下标后仅撤首项，保留重复内容、第二项和后来追加的正文', () => {

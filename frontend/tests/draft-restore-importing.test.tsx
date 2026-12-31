@@ -1,11 +1,12 @@
 // 页面刚打开、规则还没回来就导新稿：真控制层接真引擎。传的文件、链接、飞书文档要等规则，排在旧草稿后面导，
 // 和加载完再导一样；贴的字马上出来，旧草稿就不放了。草稿模块自己的走法见 tests/session-restore-importing.test.mjs。
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
-import { render, waitFor } from '@testing-library/react'
+import { act, render, waitFor } from '@testing-library/react'
 import type { CurrentUser } from '../src/lib/auth'
 import { clearChannelHandoff, takeChannelHandoff } from '../src/editor/channel-handoff'
 import { createEditorController, type EditorController } from '../src/editor/controller'
 import { loadEditorKernel, type EditorKernel, type EngineApi, type EngineHost, type Template } from '../src/editor/kernel'
+import { useSitePublish, type SitePublishController } from '../src/editor/site-publish'
 import { useStore } from '../src/lib/store'
 import { kernelFromPublic } from './admin-harness'
 
@@ -15,11 +16,13 @@ const LINK = 'https://example.com/a'
 const FEISHU_LINK = 'https://demo.feishu.cn/docx/example1234'
 const FEISHU_JOB = '/api/feishu/docs/export/jobs'
 const WAITING = '正在加载排版规则...'
+const withPicture = NEW + '\n\n![](https://example.com/a.png)'
 const badWord = () => new File(['不是 Word'], '新稿.docx')
 const markdown = (text: () => Promise<string>) => Object.assign(new File([NEW], '新稿.md'), { text: vi.fn(text) })
 const newArticle = () => markdown(async () => NEW)
 const user = { auth_mode: 'feishu', capabilities: { feishu_documents: true } } as CurrentUser
 const heldRules = new Map<string, Promise<void>>()
+let ruleConfig = {}
 let ctl: EditorController
 let engine: EngineApi
 let body: HTMLElement
@@ -50,7 +53,7 @@ vi.mock('../src/lib/kernel', async original => ({
     if (path === 'rule-presets.js') return { ...mod,
       loadActiveRulePreset: async (id: string) => {
         await heldRules.get(id)
-        return { source: 'server', preset: { id, rule_account_id: id, version: 1, config: {} } }
+        return { source: 'server', preset: { id, rule_account_id: id, version: 1, config: ruleConfig } }
       },
     }
     return mod
@@ -144,6 +147,7 @@ beforeEach(() => {
 afterEach(() => {
   ctl.dispose()
   heldRules.clear()
+  ruleConfig = {}
   clearChannelHandoff()
   sessionStorage.clear()
   localStorage.clear()
@@ -155,7 +159,7 @@ for (const [name, path] of [['公众号', '/mp/fbif'], ['FoodTalks', '/ft/ft-def
   for (const [what, bring] of [
     ['传的文件', () => ctl.uploadFiles([newArticle()])],
     ['贴的链接', () => pasteText(LINK)],
-    ['贴的带图文字', () => pasteText(NEW + '\n\n![](https://example.com/a.png)')],
+    ['贴的带图文字', () => pasteText(withPicture)],
   ] as const) {
     it(name + '：等规则时' + what + '，说在等，旧草稿放好了再导，再打开是新稿', async () => {
       const rulesArrive = await reopenWaiting(path)
@@ -346,6 +350,181 @@ for (const [what, act] of [
     reading.release()
   })
 }
+
+// 新稿从开始导到排出来之前，预览里还是旧稿：手填的标题、摘要和手改过的记号都得跟着旧稿。
+const FILLED = { meta: { title: '手填标题', summary: '手填摘要' }, bodyEdited: true }
+const expectFilled = () => {
+  expect(body.textContent).toBe(OLD)
+  expect(ctl.store.get().site).toMatchObject(FILLED)
+}
+
+function fill() {
+  ctl.site()!.setTitle(FILLED.meta.title)
+  ctl.site()!.setSummary(FILLED.meta.summary)
+  ctl.site()!.setBodyEdited(true)
+}
+
+/** 开始传一份新稿，一直没读完。 */
+async function uploadUnfinished(text = () => new Promise<string>(() => {})) {
+  const file = markdown(text)
+  ctl.uploadFiles([file])
+  await waitFor(() => expect(file.text).toHaveBeenCalled())
+}
+
+/** 填过信息的旧稿，重新打开，等规则时传了新稿，规则到了还没读完。 */
+async function importOverFilled() {
+  await leaveOldDraft('/ft/ft-default')
+  fill()
+  const rulesArrive = await openWaitingForRules('/ft/ft-default')
+  const importing = uploadUnfinished()
+  await rulesArrive()
+  await importing
+}
+
+/** 选了飞书文档，Word 交给引擎了，还没解开。 */
+async function feishuUnfinished() {
+  const unzip = hold()
+  const loadAsync = vi.fn(async () => { await unzip.wait; throw new Error('不是 Word') })
+  vi.stubGlobal('JSZip', { loadAsync })
+  pasteText(FEISHU_LINK)
+  expectFilled()
+  await waitFor(() => expect(loadAsync).toHaveBeenCalled())
+  return unzip.release
+}
+
+for (const [what, doing, done] of [
+  ['就刷新', () => {}, false],
+  ['又贴了带图的文字，也没导完', () => pasteText(withPicture), false],
+  ['又贴了链接，还没抓回来', () => pasteText(LINK), true],
+  ['又传了打不开的 Word', async () => {
+    ctl.uploadFiles([badWord()])
+    await waitFor(() => expect(chrome().error).toContain('排版失败'))
+  }, true],
+  ['又选了飞书文档，Word 还没解开就取消', async () => {
+    await feishuUnfinished()
+    ctl.feishuCancel()
+  }, true],
+  ['换了版式', async () => {
+    ctl.switchAccount('ft-series')
+    await waitFor(() => expect(location.pathname).toBe('/ft/ft-series'))
+  }, true],
+  ['换版式又没换成', async () => {
+    heldRules.set('ft-series', Promise.reject(new Error('没换成')))
+    ctl.switchAccount('ft-series')
+    ctl.uploadFiles([newArticle()])
+    await waitFor(() => expect(ctl.store.get().switching).toBe(false))
+  }, true],
+] as const) {
+  it('FoodTalks：旧稿填过标题和摘要，新稿没导完，' + what + '，填的都在', async () => {
+    await importOverFilled()
+    await doing()
+    if (done) expectFilled()
+    await openLoaded(location.pathname)
+    expectFilled()
+  })
+}
+
+it('FoodTalks：旧稿填过标题和摘要，贴的带图文字没导完就换到公众号，再换回来，填的都在', async () => {
+  await leaveOldDraft('/ft/ft-default')
+  fill()
+  pasteText(withPicture)
+  for (const [account, path] of [['fbif', '/mp/fbif'], ['ft-default', '/ft/ft-default']]) {
+    ctl.switchAccount(account)
+    await openLoaded(path)
+    await waitFor(() => expect(body.textContent).toBe(OLD))
+  }
+  expect(ctl.store.get().site).toMatchObject({ meta: FILLED.meta })
+})
+
+it('FoodTalks：新稿导到一半又改了旧稿的字，新稿出来不算手改过，没导成的话旧稿算', async () => {
+  for (const fails of [false, true]) {
+    await leaveOldDraft('/ft/ft-default')
+    const reading = hold()
+    const file = markdown(async () => { await reading.wait; if (fails) throw new Error('读不了'); return NEW })
+    ctl.uploadFiles([file])
+    ctl.site()!.setBodyEdited(true)
+    reading.release()
+    await waitFor(() => fails ? expect(chrome().error).toContain('读不了') : expect(body.textContent).toBe(NEW))
+    expect(ctl.store.get().site!.bodyEdited).toBe(fails)
+    ctl.clear()
+  }
+})
+
+it('FoodTalks：新稿没导完时关了拖尾、改成转载、旧稿的预填也回来了；没导成的话，旧稿只多了预填', async () => {
+  ruleConfig = { modules: { bottom_blocks: (await loadEditorKernel()).SITE_BOTTOM_BLOCKS_DEFAULT } }
+  await openLoaded('/ft/ft-default')
+  ctl.uploadFiles([markdown(async () => OLD)])
+  await waitFor(() => expect(body.textContent).toContain(OLD))
+  body.querySelector('p')!.textContent = '手改的字'
+  // 测试用的模板只排正文；预填只给整篇稿改原创、转载。
+  ctl.articleSession().bodyOnly = false
+  const site = ctl.site()!
+  site.setBodyEdited(true)
+  const reading = hold()
+  await uploadUnfinished(async () => { await reading.wait; throw new Error('读不了') })
+  site.applyPrefill({ summary: '旧稿的预填', tags: ['饮料'], strategy: 'repost' })
+  site.setFooterEnabled(false)
+  site.setStrategy('repost')
+  expect(ctl.store.get().site).toMatchObject({ meta: { summary: '', tags: [] }, footer: { enabled: false } })
+  reading.release()
+  await waitFor(() => expect(chrome().error).toContain('读不了'))
+  await new Promise(done => setTimeout(done))
+  expect(body.textContent).toContain('手改的字')
+  expect(ctl.store.get().site).toMatchObject({ strategy: 'original', meta: { summary: '旧稿的预填', tags: ['饮料'] }, footer: { enabled: true } })
+  expect(ctl.articleSession().input.isRepost).toBe(false)
+})
+
+it('FoodTalks：取消飞书文档，旧稿的信息马上回来；这时再改摘要，Word 解完了也不会盖掉', async () => {
+  await leaveOldDraft('/ft/ft-default')
+  fill()
+  const unzipped = await feishuUnfinished()
+  ctl.feishuCancel()
+  expectFilled()
+  ctl.site()!.setSummary('又改了一句')
+  unzipped()
+  await new Promise(done => setTimeout(done))
+  expect(ctl.store.get().site!.meta.summary).toBe('又改了一句')
+})
+
+it('FoodTalks：飞书文档没解开，又在页面别处贴了新稿，新稿不带旧稿填的信息', async () => {
+  await leaveOldDraft('/ft/ft-default')
+  fill()
+  await feishuUnfinished()
+  ctl.pasteAnywhere({ getData: (type: string) => (type === 'text/plain' ? NEW : '') } as DataTransfer)
+  await waitFor(() => expect(body.textContent).toBe(NEW))
+  expect(ctl.store.get().site).toMatchObject({ meta: { title: '', summary: '' }, bodyEdited: false })
+})
+
+it('FoodTalks：手改过的转载稿，新稿没导完就换到公众号，带过去的还是转载稿和填的摘要', async () => {
+  await openLoaded('/ft/ft-default')
+  const contentRef = { current: body as HTMLDivElement }
+  const scrollRef = { current: body.parentElement as HTMLDivElement }
+  let publish!: SitePublishController
+  let drawn = ''
+  const Page = () => {
+    const state = useStore(ctl.store, s => s)
+    publish = useSitePublish({ channel: 'ft', user, ctl, state, contentRef, scrollRef, toast: vi.fn() })
+    drawn = state.site!.strategy
+    return null
+  }
+  render(<Page />)
+  pasteText(LINK)
+  await waitFor(() => expect(drawn).toBe('repost'))
+  await waitFor(() => expect(body.textContent).toContain(NEW))
+  const before = body.innerHTML
+  body.querySelector('p')!.textContent = '手改的字'
+  act(() => {
+    publish.recordInlineEdit(before, 'text')
+    ctl.site()!.setSummary(FILLED.meta.summary)
+  })
+  await uploadUnfinished()
+  await waitFor(() => expect(drawn).toBe('original'))
+  ctl.switchAccount('fbif')
+  expect(takeChannelHandoff('mp', 'fbif')).toMatchObject({
+    input: { isRepost: true, payload: { digest: FILLED.meta.summary, provenance: { original: false } } },
+    siteMeta: { summary: FILLED.meta.summary },
+  })
+})
 
 // 稿跟着换到另一个账号后清掉了：没等那边加载完就换回来，存着的旧稿不该再冒出来。
 for (const [name, dropBadWord] of [['', false], ['，中间还拖过打不开的 Word', true]] as const) {
