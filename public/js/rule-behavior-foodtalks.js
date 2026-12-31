@@ -843,6 +843,38 @@ function sliceLeadingChars(runs, count) {
   return kept;
 }
 
+// 客户投稿资讯顶部署名行（2026-12-31 运营参考 news/63680）：
+// 有来源写「本文为{来源}原创，[作者：{署名}，]转载请联系出处。」，复用网站转载署名模板；缺来源时只写署名。
+function contribOpeningAuthorLine(source, author, behavior = {}) {
+  const src = String(source || '').trim();
+  const rawAuthor = String(author || '').trim()
+    .replace(/^(?:作者|撰文|撰稿|文)\s*[：:｜|丨/／]\s*/, '')
+    .replace(/[，,。.\s]*$/, '');
+  const authorSeg = rawAuthor ? `作者：${rawAuthor}` : '';
+  if (src) return repostAuthorLine(src, authorSeg, behavior);
+  if (authorSeg) return authorSeg + '。';
+  return '';
+}
+
+// 投稿作者把 FoodTalks 网站拖尾原样粘进正文末尾时不再叠第二份（2026-12-03 复刻 news/7398、7399）。
+const FOODTALKS_TAIL_FOOTER_RE = /(?:FoodTalks商务合作方案|点击获取更多全球食品资讯|资讯投稿.*商务合作|扫码加线上助手入群|联系工作人员\s*Lemon|FBIF_Lemon)/i;
+
+function hasFoodTalksTailFooter(elems) {
+  if (!Array.isArray(elems) || !elems.length) return false;
+  const from = Math.max(1, Math.min(Math.floor(elems.length * 0.65), elems.length - 8));
+  let hasJoinGroup = false;
+  let hasFollowAccount = false;
+  for (let i = elems.length - 1; i >= from; i--) {
+    const text = elemText(elems[i]).trim();
+    if (!text) continue;
+    if (FOODTALKS_TAIL_FOOTER_RE.test(text)) return true;
+    if (/^加入微信群$/.test(text)) hasJoinGroup = true;
+    if (/^关注公众号$/.test(text)) hasFollowAccount = true;
+    if (hasJoinGroup && hasFollowAccount) return true;
+  }
+  return false;
+}
+
 // opts.asWritten：客户投稿照作者写的排（2026-12-03 用户：测试站复刻稿文末「本文为中国企业家杂志…原创」被改成
 // FBIF 原创、链接丢了，后面的商务合作、加群、二维码全被切掉，「这些毛病全部都要改」）。只换样式，不动内容：
 // 不切公众号导流尾、不并署名行、不删文末署名行（只套小字样式）、不补也不改写文末声明；有链接或加粗的开头署名行
@@ -916,16 +948,22 @@ export function applyFoodTalksBehaviorWithReview(elems, config, opts) {
   const consumed = new Set(); // 并进开头署名的那几行（headBarAuthor / 紧邻斜线来源 / 合行来源作者），阶段 4.5 删
   const combinedAuthorRef = { elem: null }; // 仅文首署名实际选中的合行块，供 restoreAuthorLinks 精准迁链与去重
   const firstIdx = firstNonEmptyPIndex(out);
+  let headIsAuthorLine = false;
   if (firstIdx >= 0) {
     const text = runsToText(out[firstIdx].runs);
     const isAuthorLine = authorRe.test(text) ||
       /^\s*本文(系|为).{0,40}(原创|首发|授权)/.test(text);
+    headIsAuthorLine = isAuthorLine;
     if (isAuthorLine && asWritten) {
       if (!(out[firstIdx].runs || []).some(r => r && (r.type === 'link' || r.bold || r.italic))) out[firstIdx] = { k: 'author', text };
     } else if (isAuthorLine) {
       out[firstIdx] = { k: 'author', text };
       absorbCreditLines(out, firstIdx, behavior, consumed);
     }
+  }
+  if (asWritten && opts.withFooter && !headIsAuthorLine && !openingDeclaresSource(out)) {
+    const opening = contribOpeningAuthorLine(opts.provenance?.source, opts.author, behavior);
+    if (opening) out.unshift({ k: 'author', text: opening });
   }
 
   // 阶段 1.5：转载稿开头署名带上来源（与文末声明同一个判定 siteProvenance，扫【原始 elems】，
@@ -1125,9 +1163,15 @@ export function applyFoodTalksBehaviorWithReview(elems, config, opts) {
 
   // 阶段 5：补网站口径提示页脚。
   // 公众号转载文切掉原提示页脚时需要补；当前拖尾方案开启「提示声明」时也生成；显式关闭提示声明或关闭整段拖尾时不生成。
+  // 客户投稿资讯（asWritten && opts.withFooter，2026-12-31 参考 news/63680）：仅在末尾无 FoodTalks 拖尾且无「提示：」时补蓝色「提示：」标题行（不加免责声明句），紧接网站常规拖尾。
   const { tipState } = footerCtx;
   const suppressTip = tipState.configured && !tipState.enabled;
-  if (!asWritten && !suppressTip && (trimmed.cutWechatTip || (tipState.configured && tipState.enabled)) && !out.some(e => e && e.k === 'tip')) {
+  const skipBottomBlocks = asWritten && hasFoodTalksTailFooter(out);
+  if (asWritten) {
+    if (opts.withFooter && !skipBottomBlocks && !suppressTip && tipState.configured && tipState.enabled && !out.some(e => e && e.k === 'tip')) {
+      out.push({ k: 'tip', synthetic: true, rest_runs: [] });
+    }
+  } else if (!suppressTip && (trimmed.cutWechatTip || (tipState.configured && tipState.enabled)) && !out.some(e => e && e.k === 'tip')) {
     // 来源从【原始 elems】提取（切尾前），因为「来源：XX」行常紧邻被切的导流段。
     out.push(buildSiteFooterTipElem(opts.tipTitle || opts.title, {
       ...provenance,
@@ -1140,7 +1184,7 @@ export function applyFoodTalksBehaviorWithReview(elems, config, opts) {
 
   return {
     elems: out,
-    footerCtx,
+    footerCtx: skipBottomBlocks ? { ...footerCtx, skipBottomBlocks: true } : footerCtx,
     ...(tidyRepost ? { articleMeta: { author: originalRepostAuthor(out[0], behavior) } } : {}),
     review: rules ? (result, lines) => reviewRepost(elems, result, lines, rules) : null,
   };
