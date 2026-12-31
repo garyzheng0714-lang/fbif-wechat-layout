@@ -621,6 +621,30 @@ test('客户投稿资讯：按 news/63680 补顶部署名与底部「提示：�
   );
   assert.match(disabledFooter.html, /本文为叮咚买菜原创，转载请联系出处。/);
   assert.doesNotMatch(disabledFooter.html, /提示：|加入微信群|bobo-card/);
+
+  // 8. 规则后台的提示开关只管系统补的那行：作者自己写的「提示：」声明照原样留着（asWritten 不动内容）。
+  //    开页脚以前投稿不读 bottom_blocks，怎么设都丢不了；开了以后改成仅转载、不显示或关掉整段拖尾，
+  //    作者写的两行曾跟着系统那行一起被摘掉（2026-12-31 审 #233 时实跑发现）。
+  const ownNotice = [
+    { k: 'txt', runs: [{ type: 'txt', text: '正文第一段。' }] },
+    { k: 'txt', runs: [{ type: 'txt', text: '正文第二段。' }] },
+    { k: 'txt', runs: [{ type: 'txt', text: '提示：', bold: true }] },
+    { k: 'txt', runs: [{ type: 'txt', text: '*本文为示例公司原创，未经授权禁止转载。' }] },
+  ];
+  const tipSettings = [
+    ['提示声明改成仅转载', (c) => { c.modules.bottom_blocks.presets[0].tip_mode = 'repost_only'; }, true],
+    ['提示声明改成不显示', (c) => { c.modules.bottom_blocks.presets[0].tip_mode = 'never'; }, true],
+    ['关掉整段拖尾', (c) => { c.modules.bottom_blocks.enabled = false; }, false],
+  ];
+  for (const [setting, mut, footerStays] of tipSettings) {
+    const kept = await renderContrib(ownNotice, { ruleSnapshot: makeSnapshot(mut) });
+    assert.match(kept.html, /提示：[\s\S]*未经授权禁止转载。/, `${setting}：作者自己写的「提示：」声明不能丢`);
+    assert.equal((kept.html.match(/提示：/g) || []).length, 1, `${setting}：系统不另补「提示：」`);
+    assert.equal(/加入微信群/.test(kept.html), footerStays, `${setting}：拖尾照后台设置`);
+    // 系统补的那行仍归开关管：没有自带声明的稿，关了提示就不出「提示：」。
+    const plainBody = await renderContrib(ownNotice.slice(0, 2), { ruleSnapshot: makeSnapshot(mut) });
+    assert.doesNotMatch(plainBody.html, /提示：/, `${setting}：系统补的「提示：」仍照开关不出`);
+  }
 });
 
 // 2026-12-03 投稿复刻 news/7401：「“必胜”(Kitto Katsu)谐音」只把右半边括号换成全角，成了「(Kitto Katsu）谐音」。

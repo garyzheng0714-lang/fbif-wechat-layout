@@ -1011,7 +1011,9 @@ export function applyFoodTalksBehaviorWithReview(elems, config, opts) {
     const after = i + (separate ? 2 : 1);
     const footerFollows = /^(?:[*＊]?资讯投稿|加入微信群|关注公众号|点击获取更多全球食品资讯)/.test(elemText(out[after]).trim());
     if (after < out.length && !isNearTail(out, i) && !footerFollows) continue;
-    out[i] = { k: 'tip', copyrightTip: true, rest_runs: body };
+    // copyrightTip 的声明归规则后台的提示开关管（关了就不排）。投稿（asWritten）作者自己写的声明是正文，
+    // 不标：后台把提示改成仅转载、不显示或关掉整段拖尾，这两行也照排，开关只管系统补的那行。
+    out[i] = { k: 'tip', ...(asWritten ? {} : { copyrightTip: true }), rest_runs: body };
     if (separate) out.splice(i + 1, 1);
   }
 
