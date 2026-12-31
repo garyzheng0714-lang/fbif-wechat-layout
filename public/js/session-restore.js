@@ -18,26 +18,22 @@ const DEGRADED_COPY_MESSAGE = '文章内容过大，仅恢复了预览。请重�
 let activeDocumentID = '';
 let activeDocumentCreatedAt = '';
 let pendingRestore = null;
-// 正要放回旧草稿、打开后又没清过稿的账号。它的预览空着只是在等规则、让着正在导入的新稿，或弹着提示等人选，离开时草稿要留着。
+// 正要放回旧草稿、打开后又没清过稿的账号。它的预览空着只是在等规则，或弹着提示等人选，离开时草稿要留着。
 // 从别的渠道带着稿过来的不放旧草稿，不标。
 let unclearedAccount = '';
-let rulesArrived = false;
-// 编辑器接进来的引擎和提示：capture() 取快照、restore(snap) 放回、rerender() 按当前规则重排、
-// importing() 正在导入新稿、showing() 预览里已有文章；
+// 编辑器接进来的引擎和提示：capture() 取快照、restore(snap) 放回、rerender() 按当前规则重排、showing() 预览里已有文章；
 // onNotice({ mismatches } | null) 旧草稿规则或版本对不上时让人选「恢复原稿」还是「按当前规则重排」。
-let editor = { capture: null, restore: null, rerender: null, importing: () => false, showing: () => false, onNotice: () => {} };
+let editor = { capture: null, restore: null, rerender: null, showing: () => false, onNotice: () => {} };
 
-export function connectSessionRestore({ capture, restore, rerender, importing, showing, onNotice } = {}) {
+export function connectSessionRestore({ capture, restore, rerender, showing, onNotice } = {}) {
   editor = {
     capture: typeof capture === 'function' ? capture : null,
     restore: typeof restore === 'function' ? restore : null,
     rerender: typeof rerender === 'function' ? rerender : null,
-    importing: typeof importing === 'function' ? importing : () => false,
     showing: typeof showing === 'function' ? showing : () => false,
     onNotice: typeof onNotice === 'function' ? onNotice : () => {},
   };
   unclearedAccount = '';
-  rulesArrived = false;
 }
 
 function activeAccountID() {
@@ -368,14 +364,9 @@ export async function restoreChannel(channel) {
   await waitForActiveRules();
   // 等的工夫换了编辑器，那边自己会恢复。
   if (opened !== editor) return false;
-  rulesArrived = true;
   unclearedAccount = activeAccountID();
-  return putBackDraft(channel);
-}
-
-// 规则回来时放一次。正在导入新稿就先让着，没导成再放；清过稿或新稿已经排好，就不放了，也不弹旧提示。
-function putBackDraft(channel) {
-  if (!rulesArrived || unclearedAccount !== activeAccountID() || editor.importing() || editor.showing()) return false;
+  // 等的工夫贴的文字已经排好了，旧草稿不盖上去，也不弹旧提示。
+  if (editor.showing()) return false;
   const context = currentDraftContext(channel);
   if (!context || !editor.restore) return false;
   const store = storage();
@@ -456,9 +447,6 @@ export function bindChannelSwitcher() {
     pendingRestore = null;
     removeRestoreNotice();
   });
-  for (const name of [EDITOR_EVENTS.inputFailed, EDITOR_EVENTS.inputCancelled]) {
-    win.addEventListener(name, () => { putBackDraft(currentChannel()); });
-  }
   win.addEventListener(EDITOR_EVENTS.cleared, () => {
     clearCurrentChannel();
   });

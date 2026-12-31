@@ -53,6 +53,8 @@ export interface EngineHost {
   set(patch: Partial<ChromeState>): void
   /** 当前排版配置（engine-config.js 拼的），编辑器每次排版建 RenderContext 时取。 */
   engineConfig(): Json
+  /** 要等规则的新稿：页面准备好（规则到了、旧草稿放好了）再开始导，没准备好时只记最后一次。 */
+  whenOpened(run: () => void): void
 }
 
 export interface PreviewSync {
@@ -86,8 +88,6 @@ export interface EngineApi {
   getArticleSession(): Json
   getLastRenderInput(): Json
   invalidatePendingWork(): void
-  /** 有一篇正在导入，还没上屏。 */
-  importing(): boolean
   updateFooter(html: string | null): unknown
   updateMoreArticles(cards?: Json): Promise<boolean>
   getArticleImageSrcs(): string[]
@@ -318,14 +318,7 @@ export interface EditorKernel {
   // events.js
   EDITOR_EVENTS: EditorEvents
   // session-restore.js
-  connectSessionRestore(args: {
-    capture: () => Json
-    restore: (snap: Json) => boolean
-    rerender: (opts: Json) => unknown
-    importing: () => boolean
-    showing: () => boolean
-    onNotice: (notice: { mismatches: string[] } | null) => void
-  }): void
+  connectSessionRestore(args: { capture: () => Json; restore: (snap: Json) => boolean; rerender: (opts: Json) => unknown; showing: () => boolean; onNotice: (notice: { mismatches: string[] } | null) => void }): void
   restoreCurrentChannel(): Promise<boolean>
   bindChannelSwitcher(): void
   clearCurrentChannel(): boolean
@@ -412,7 +405,6 @@ export interface EditorKernel {
 export interface EditorEvents {
   inputStarted: string
   inputFailed: string
-  inputCancelled: string
   sessionActivated: string
   previewed: string
   textReady: string

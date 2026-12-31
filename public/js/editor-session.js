@@ -225,6 +225,7 @@ async function buildFooterWithMoreArticles(ctx, baseFooterHtml, opts = {}) {
 //   host.contentArea   预览正文容器（引擎写 innerHTML，页面不渲染它里面）
 //   host.previewScroll 预览滚动容器
 //   host.get() / host.set(patch)  界面状态，字段见 initialChromeState()
+//   host.whenOpened(run)          可不给。要等规则的新稿交给它，页面准备好了才开始导
 export function initialChromeState() {
   return {
     view: 'empty',          // empty | article
@@ -302,6 +303,7 @@ export function initApp(initialTemplate, host) {
   const contentArea = host.contentArea;
   const setChrome = patch => host.set(patch);
   const chrome = () => host.get();
+  const whenOpened = run => (host.whenOpened ? host.whenOpened(run) : run());
   // 三个入口随当前预览切换，没有文章时是空操作。
   let updateFooter, getArticleImageSrcs, updateMoreArticles;
   bindPreviewActions({ visible: false });
@@ -610,8 +612,10 @@ export function initApp(initialTemplate, host) {
       return;
     }
     const selected = valid[0];
-    showUploadFile(selected);
-    handleFile(selected, opts);
+    whenOpened(() => {
+      showUploadFile(selected);
+      handleFile(selected, opts);
+    });
   }
 
   // 链接抓回的 Markdown、飞书文档导出的 Word 走和本地上传同一条路；转载稿不显示文件条。
@@ -631,7 +635,7 @@ export function initApp(initialTemplate, host) {
       return;
     }
     const file = new File([body], 'clipboard.md', { type: 'text/markdown' });
-    handleFile(file, { ...opts, isRepost: false, title: '', displayName: '剪贴板正文' });
+    whenOpened(() => handleFile(file, { ...opts, isRepost: false, title: '', displayName: '剪贴板正文' }));
   }
 
   // URL-import structured-blocks entry point. Used when the server responds
@@ -923,7 +927,6 @@ export function initApp(initialTemplate, host) {
   }
   window.addEventListener(EDITOR_EVENTS.rulesReady, onRulesReady);
   function invalidatePendingArticleWork() {
-    const cancelled = _articleInputPending;
     copySession.resetForNewArticle();
     if (_articlePreparationController) _articlePreparationController.abort();
     _articlePreparationController = null;
@@ -933,7 +936,6 @@ export function initApp(initialTemplate, host) {
     setChrome({ processing: false });
     setProgress({ visible: false, percent: 0, complete: false });
     resetRetryUploadUI();
-    if (cancelled) dispatchArticleEvent(EDITOR_EVENTS.inputCancelled);
   }
   async function switchTemplate(nextTemplate, options = {}) {
     if (!nextTemplate) return false;
@@ -1907,8 +1909,6 @@ export function initApp(initialTemplate, host) {
       }
       if (stillOwnsPreparation) {
         _articlePreparationController = null;
-        // 飞书导入被取消，也没有别的导入接手。
-        if (inputCommit.stale() && !capturedInputCommit.stale()) dispatchArticleEvent(EDITOR_EVENTS.inputCancelled);
       }
     }
   }
@@ -3627,7 +3627,6 @@ export function initApp(initialTemplate, host) {
     getArticleSession: () => _articleSession,
     getLastRenderInput: () => _lastRenderInput,
     invalidatePendingWork: invalidatePendingArticleWork,
-    importing: () => _articleInputPending,
     // 页脚与更多文章（预览出来以后才有）
     updateFooter: html => (typeof updateFooter === 'function' ? updateFooter(html) : undefined),
     updateMoreArticles: cards => updateMoreArticles(cards),

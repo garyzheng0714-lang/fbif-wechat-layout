@@ -5,8 +5,6 @@ export const EDITOR_EVENTS = Object.freeze({
   inputStarted: 'fbif:article-input-started',
   /** 新稿导入在覆盖当前预览前失败，页面仍留着上一篇稿件。 */
   inputFailed: 'fbif:article-input-failed',
-  /** 正在导入的这篇还没上屏就作废：换账号、换载体、改导链接或飞书文档，或取消了飞书导入。 */
-  inputCancelled: 'fbif:article-input-cancelled',
   /** 这一篇排好上屏；detail.session。 */
   sessionActivated: 'fbif:article-session-activated',
   /** 排好的是整篇文章。 */

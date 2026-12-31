@@ -27,7 +27,6 @@ const engine = {
   importArticleInput: vi.fn(async (_input: Record<string, unknown>, _opts?: Record<string, unknown>) => true),
   setArticleRepost: vi.fn(),
   captureSnapshot: () => null,
-  importing: () => false,
   getArticleSession: vi.fn<() => Record<string, unknown> | null>(() => null),
   getLastRenderInput: vi.fn<() => Record<string, unknown> | null>(() => null),
   invalidatePendingWork: vi.fn(),
