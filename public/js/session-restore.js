@@ -18,7 +18,8 @@ const DEGRADED_COPY_MESSAGE = '文章内容过大，仅恢复了预览。请重�
 let activeDocumentID = '';
 let activeDocumentCreatedAt = '';
 let pendingRestore = null;
-// 打开页面后没清过稿的账号。它的预览空着只是在等规则、让着正在导入的新稿，或弹着提示等人选，离开时草稿要留着。
+// 正要放回旧草稿、打开后又没清过稿的账号。它的预览空着只是在等规则、让着正在导入的新稿，或弹着提示等人选，离开时草稿要留着。
+// 从别的渠道带着稿过来的不放旧草稿，不标。
 let unclearedAccount = '';
 let rulesArrived = false;
 // 编辑器接进来的引擎和提示：capture() 取快照、restore(snap) 放回、rerender() 按当前规则重排、
@@ -35,7 +36,7 @@ export function connectSessionRestore({ capture, restore, rerender, importing, s
     showing: typeof showing === 'function' ? showing : () => false,
     onNotice: typeof onNotice === 'function' ? onNotice : () => {},
   };
-  unclearedAccount = activeAccountID();
+  unclearedAccount = '';
   rulesArrived = false;
 }
 
@@ -363,6 +364,7 @@ async function waitForActiveRules() {
 
 export async function restoreChannel(channel) {
   const opened = editor;
+  unclearedAccount = activeAccountID();
   await waitForActiveRules();
   // 等的工夫换了编辑器，那边自己会恢复。
   if (opened !== editor) return false;

@@ -1,11 +1,11 @@
 // 没加载完就导入新稿：真控制层接真引擎，看旧草稿该让着的时候让着，新稿没成就放回来。
 // 草稿模块自己的各种走法见 tests/session-restore-importing.test.mjs，这里管接线。
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { waitFor } from '@testing-library/react'
 import type { CurrentUser } from '../src/lib/auth'
 import { clearChannelHandoff, takeChannelHandoff } from '../src/editor/channel-handoff'
 import { createEditorController, type EditorController } from '../src/editor/controller'
-import type { EditorKernel, EngineApi, EngineHost, Template } from '../src/editor/kernel'
+import { loadEditorKernel, type EditorKernel, type EngineApi, type EngineHost, type Template } from '../src/editor/kernel'
 import { kernelFromPublic } from './admin-harness'
 
 const OLD = '旧稿'
@@ -114,6 +114,7 @@ async function openReadingNewArticle() {
   return { finishReading: reading.release, cancelFeishu: () => feishu.abort() }
 }
 
+beforeAll(async () => { await loadEditorKernel() }, 30000)
 beforeEach(() => {
   vi.stubGlobal('fetch', async () => Response.json({ error: '抓不到' }, { status: 502 }))
 })
@@ -217,3 +218,20 @@ for (const [name, dropBadWord] of [['', false], ['，中间还拖过打不开的
     expect(chrome().view).toBe('empty')
   })
 }
+
+it('清了稿，又从 FoodTalks 带着新稿换回来，没排好就刷新，清掉的旧稿不回来', async () => {
+  await leaveOldDraft('/mp/fbif')
+  await openLoaded('/mp/fbif')
+  await switchTo('wowfood')
+  ctl.clear()
+  ctl.switchAccount('ft-default')
+  await openLoaded('/ft/ft-default')
+  ctl.uploadFiles([markdown(async () => NEW)])
+  await waitFor(() => expect(body.textContent).toBe(NEW))
+  ctl.switchAccount('fbif')
+  await openWaitingForRules('/mp/fbif')
+  expect(chrome().view).toBe('empty')
+  heldRules.clear()
+  await openLoaded('/mp/fbif')
+  expect(chrome().view).toBe('empty')
+})

@@ -143,6 +143,16 @@ test('没加载完就换账号，再刷新：清掉和换掉的稿不回来，�
   }
 });
 
+test('从别的渠道带着新稿过来，没等排好就刷新：这边存着的旧稿不回来', async () => {
+  const store = await savedDraft();
+  const before = openPage(store);
+  await before.open();
+  // 带着稿过来的不放旧草稿，接上就直接排新稿。
+  const page = before.remount({});
+  page.start('新稿');
+  assert.equal(await reload(page, store), '');
+});
+
 test('发了新版、旧稿要先问：导成新稿就不问了，没导成再问，没选就刷新下次还问', async () => {
   for (const [end, expected] of [['finish', '新稿'], ['fail', ASKING], ['cancel', ASKING]]) {
     const store = await savedDraft();
