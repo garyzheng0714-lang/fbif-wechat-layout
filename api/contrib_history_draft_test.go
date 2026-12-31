@@ -429,11 +429,14 @@ func TestContribPublishRetryNeverRewritesDraft(t *testing.T) {
 	}
 }
 
-// brokenReply 正文写出去之前先做一件事，回错就是连接断了。
+// brokenReply 正文写出去之前先做一件事，回错就是连接断了。sent 是缓冲里剩下那点送出去的结果，短响应断了只有这时才知道。
 type brokenReply struct {
 	*httptest.ResponseRecorder
 	before func() error
+	sent   error
 }
+
+func (w brokenReply) FlushError() error { return w.sent }
 
 func (w brokenReply) Write(b []byte) (int, error) {
 	if err := w.before(); err != nil {
@@ -544,13 +547,16 @@ func TestContribStaleRetryNeverRewritesDraft(t *testing.T) {
 					return nil
 				}
 				_ = refuse()
-				request(brokenReply{httptest.NewRecorder(), func() error { return errors.New("连接断了") }}, http.MethodGet, in.look)
+				broken := errors.New("连接断了")
+				request(brokenReply{httptest.NewRecorder(), func() error { return broken }, nil}, http.MethodGet, in.look)
+				_ = refuse()
+				request(brokenReply{httptest.NewRecorder(), func() error { return nil }, broken}, http.MethodGet, in.look)
 				_ = refuse()
 				request(httptest.NewRecorder(), http.MethodHead, in.look)
 				_ = refuse()
-				request(brokenReply{httptest.NewRecorder(), refuse}, http.MethodGet, in.look)
-				if refused != 4 {
-					t.Fatalf("应分别在刷新前、刷新断了、只要了响应头、响应还在路上时各点一次，实际点了 %d 次", refused)
+				request(brokenReply{httptest.NewRecorder(), refuse, nil}, http.MethodGet, in.look)
+				if refused != 5 {
+					t.Fatalf("应分别在刷新前、刷新断了、断在最后一下、只要了响应头、响应还在路上时各点一次，实际点了 %d 次", refused)
 				}
 				if n := len(env.site.snapshot()) - before; n != 0 {
 					t.Fatalf("旧页面点重跑不该写站，实际写了 %d 次", n)
@@ -572,9 +578,12 @@ func TestContribStaleRetryNeverRewritesDraft(t *testing.T) {
 // 依据里记着写的是哪一篇。任务里的编号丢了，或变成了别的稿，重跑多少次都不写：既不盖别人的稿，也不另建一篇。编号修好就能接着走。
 func TestContribWrongDraftIDNeverWrites(t *testing.T) {
 	// 编号在哪一刻坏的。旧格式的依据本身不带编号，收新版时另记的那份才带。
-	const beforeApproval, beforeReturn, oldFormatRevised = "通过前", "退回前", "旧格式依据收新版后"
-	for _, when := range []string{beforeApproval, beforeReturn, oldFormatRevised} {
+	const beforeApproval, beforeReturn, oldFormatReturn, oldFormatRevised = "通过前", "退回前", "旧格式依据退回前", "旧格式依据收新版后"
+	for _, when := range []string{beforeApproval, beforeReturn, oldFormatReturn, oldFormatRevised} {
 		for name, wrong := range map[string]int64{"编号丢了": 0, "变成别的稿": 2} {
+			if when == oldFormatReturn && wrong != 0 {
+				continue // 旧格式认不出换了编号，靠读回那篇的标题正文对不上停下
+			}
 			t.Run(when+"/"+name, func(t *testing.T) {
 				env := newContribTestEnv(t)
 				p, ctx := env.p, context.Background()
@@ -630,12 +639,15 @@ func TestContribWrongDraftIDNeverWrites(t *testing.T) {
 				case beforeReturn:
 					setID(wrong)
 					revise()
-				case oldFormatRevised:
+				case oldFormatReturn, oldFormatRevised:
 					d, err := env.site.GetNews(ctx, first.NewsID)
 					if err != nil {
 						t.Fatal(err)
 					}
 					change(func(j *contribJob) { j.StagedFingerprint = historicalDraftFingerprint(d, "hex") })
+					if when == oldFormatReturn {
+						setID(wrong)
+					}
 					revise()
 					setID(wrong)
 				}

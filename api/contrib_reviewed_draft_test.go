@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -453,11 +454,14 @@ func TestContribRejectedUpdateResumesByItself(t *testing.T) {
 	}
 }
 
-// 核对、留底、登记意图、收回执都要落盘。不管编辑正好赶在哪一次落盘时又存了稿，他那份要么还在站上，要么在留底里。
-// 因此停下的，依据和意图都像没写过一样。人重新核对再点，写草稿的才写一次、留底是他最后存的那份，公开的还是不盖。
+// 核对、留底、登记意图、收回执都要落盘。不管编辑正好赶在哪一次落盘时又动了稿，他那份要么还在站上，要么在留底里。
+// 只改标题、只改正文、直接在后台点了发布，动哪一处都算。
+// 因此停下的，依据和意图都像没写过一样。人重新核对再点，写草稿的才写一次、留底是他最后存的那份，已经公开和停在公开那步的还是不盖。
 func TestContribEditWhileSavingIsKept(t *testing.T) {
-	const edited = "编辑又改题"
-	run := func(t *testing.T, path string, nth int) bool {
+	same := func(a, b foodtalks.NewsDetail) bool {
+		return a.PublishStatus == b.PublishStatus && a.Title == b.Title && a.Content == b.Content
+	}
+	run := func(t *testing.T, path string, change func(*foodtalks.News), nth int) bool {
 		// 只手动推进，避免后台调度与断言竞争。
 		env := newContribTestEnv(t)
 		p, ctx := env.p, context.Background()
@@ -476,10 +480,23 @@ func TestContribEditWhileSavingIsKept(t *testing.T) {
 			}
 			return j
 		}
-		edit := func(title string) {
-			if err := env.site.UpdateNews(ctx, foodtalks.News{ID: job.NewsID, Title: title, Content: "<p>编辑改稿</p>"}); err != nil {
-				t.Error(err)
+		onSite := func() foodtalks.NewsDetail {
+			t.Helper()
+			d, err := env.site.GetNews(ctx, job.NewsID)
+			if err != nil {
+				t.Fatal(err)
 			}
+			return d
+		}
+		edit := func(change func(*foodtalks.News)) foodtalks.NewsDetail {
+			t.Helper()
+			d := onSite()
+			n := foodtalks.News{ID: d.ID, Title: d.Title, Content: d.Content, PublishStatus: d.PublishStatus}
+			change(&n)
+			if err := env.site.UpdateNews(ctx, n); err != nil {
+				t.Fatal(err)
+			}
+			return onSite()
 		}
 		job = advance()
 		if path == "公开" {
@@ -488,7 +505,7 @@ func TestContribEditWhileSavingIsKept(t *testing.T) {
 			_, _, err = p.store.submit(env.sub(t, 2, "投稿第二版"))
 		}
 		if path == "人工重跑" {
-			edit("编辑改题")
+			edit(func(n *foodtalks.News) { n.Title, n.Content = "编辑改题", "<p>编辑改稿</p>" })
 			advance()
 			_, err = p.Retry(job.ID)
 		}
@@ -497,9 +514,10 @@ func TestContribEditWhileSavingIsKept(t *testing.T) {
 		}
 
 		left := nth
+		var edited foodtalks.NewsDetail
 		p.store.OnWrite(func() {
 			if left--; left == 0 {
-				edit(edited)
+				edited = edit(change)
 			}
 		})
 		got := advance()
@@ -509,18 +527,17 @@ func TestContribEditWhileSavingIsKept(t *testing.T) {
 		}
 		kept := func(j contribJob) bool {
 			n := len(j.Overwritten)
-			return n > 0 && j.Overwritten[n-1].Title == edited
+			return n > 0 && same(j.Overwritten[n-1], edited)
 		}
-		d, err := env.site.GetNews(ctx, job.NewsID)
-		if err != nil || (d.Title != edited && !kept(got)) {
-			t.Fatalf("编辑那份没了，站上是「%s」，留底 %d 份，阶段 %s，错误 %v", d.Title, len(got.Overwritten), got.Stage, err)
+		if d := onSite(); !same(d, edited) && !kept(got) {
+			t.Fatalf("第 %d 次落盘时编辑那份没了，站上是「%s」（状态 %d），留底 %d 份，阶段 %s", nth, d.Title, d.PublishStatus, len(got.Overwritten), got.Stage)
 		}
 		if got.Stage != contribStageFailed {
 			return true
 		}
-		if got.RetryAt != "" || got.PublishIntent != "" || !strings.Contains(got.Error, "核对") ||
+		if got.RetryAt != "" || got.PublishIntent != "" || !strings.Contains(got.Error, errContribNeedsPerson.Error()) ||
 			(path != "人工重跑" && (got.StagedFingerprint != job.StagedFingerprint || got.checkDraftWrite() != nil)) {
-			t.Fatalf("没写过站，应停下等人、依据还在，提示 %q，依据 %q，意图 %q", got.Error, got.StagedFingerprint, got.PublishIntent)
+			t.Fatalf("第 %d 次落盘没写过站，应停下等人、依据还在，提示 %q，依据 %q，意图 %q", nth, got.Error, got.StagedFingerprint, got.PublishIntent)
 		}
 
 		writes := len(env.site.snapshot())
@@ -528,26 +545,168 @@ func TestContribEditWhileSavingIsKept(t *testing.T) {
 			t.Fatal(err)
 		}
 		got = advance()
-		if d, err = env.site.GetNews(ctx, job.NewsID); err != nil {
-			t.Fatal(err)
-		}
+		d := onSite()
 		writes = len(env.site.snapshot()) - writes
-		if path == "公开" {
-			if got.Stage != contribStageFailed || writes != 0 || d.Title != edited {
-				t.Fatalf("重跑公开不能盖掉编辑那份，阶段 %s，写了 %d 次，站上是「%s」", got.Stage, writes, d.Title)
+		if path == "公开" || edited.PublishStatus == foodtalks.PublishStatusPublished {
+			if got.Stage != contribStageFailed || writes != 0 || !same(d, edited) {
+				t.Fatalf("第 %d 次落盘：重跑不能盖掉编辑那份，阶段 %s，写了 %d 次，站上是「%s」（状态 %d）", nth, got.Stage, writes, d.Title, d.PublishStatus)
 			}
 		} else if got.Stage != contribStageAwaitingReview || writes != 1 || d.Title != "投稿第二版" || !kept(got) {
-			t.Fatalf("重新核对后应写一次第二版、留底是编辑最后那份，阶段 %s，写了 %d 次，站上是「%s」，留底 %d 份", got.Stage, writes, d.Title, len(got.Overwritten))
+			t.Fatalf("第 %d 次落盘：重新核对后应写一次第二版、留底是编辑最后那份，阶段 %s，写了 %d 次，站上是「%s」，留底 %d 份", nth, got.Stage, writes, d.Title, len(got.Overwritten))
 		}
 		return true
 	}
 	for _, path := range []string{"正常换版", "人工重跑", "公开"} {
-		nth := 1
-		for ; run(t, path, nth); nth++ {
+		for name, change := range map[string]func(*foodtalks.News){
+			"改标题":  func(n *foodtalks.News) { n.Title = "编辑又改题" },
+			"改正文":  func(n *foodtalks.News) { n.Content = "<p>编辑又改稿</p>" },
+			"直接发布": func(n *foodtalks.News) { n.PublishStatus = foodtalks.PublishStatusPublished },
+		} {
+			t.Run(path+"/"+name, func(t *testing.T) {
+				nth := 1
+				for ; run(t, path, change, nth); nth++ {
+				}
+				if nth <= 3 { // 至少有写站前、写站后各一次，再加核对前或留底
+					t.Fatalf("只试到 %d 次落盘，钩子没挂上", nth-1)
+				}
+			})
 		}
-		if nth <= 3 { // 至少有写站前、写站后各一次，再加核对前或留底
-			t.Fatalf("%s只试到 %d 次落盘，钩子没挂上", path, nth-1)
+	}
+}
+
+// midwayDraftSite 建稿或写稿以后，回执还没收，先做一件事。err 不空时当场回错，站上没动。
+type midwayDraftSite struct {
+	contribSiteAPI
+	err   error
+	after func()
+}
+
+func (s *midwayDraftSite) CreateNews(ctx context.Context, n foodtalks.News) (int64, error) {
+	if s.err != nil {
+		return 0, s.err
+	}
+	defer s.after()
+	return s.contribSiteAPI.CreateNews(ctx, n)
+}
+
+func (s *midwayDraftSite) UpdateNews(ctx context.Context, n foodtalks.News) error {
+	defer s.after()
+	return s.contribSiteAPI.UpdateNews(ctx, n)
+}
+
+// 写草稿先登记，写完站再收回执，两次都只认自己那份任务。中途任务被别处改过，没写的就不写，写完的也不记成写好了，停下等人核对。
+func TestContribJobChangedMidwayStopsDraftWrite(t *testing.T) {
+	const elsewhere = "别处记的"
+	changes := map[string]func(*contribJob){
+		"退回了":     func(j *contribJob) { j.Stage = contribStageReturned },
+		"换成别的投稿":  func(j *contribJob) { j.DraftID += elsewhere },
+		"换了版":     func(j *contribJob) { j.Version++ },
+		"编号变了":    func(j *contribJob) { j.NewsID += 7 },
+		"写过的版变了":  func(j *contribJob) { j.StagedVersion += 7 },
+		"依据变了":    func(j *contribJob) { j.StagedFingerprint = elsewhere },
+		"旧版依据变了":  func(j *contribJob) { j.PreviousDraft = &contribDraftBaseline{Fingerprint: elsewhere} },
+		"旧版依据没了":  func(j *contribJob) { j.PreviousDraft = nil },
+		"别处登记了写入": func(j *contribJob) { j.DraftWriteID = elsewhere },
+		"别处登记了建稿": func(j *contribJob) { j.StagingIntentAt = elsewhere },
+		"有人点了重跑":  func(j *contribJob) { j.DraftRetry = &contribDraftRetry{ReviewedAt: elsewhere} },
+	}
+	for _, update := range []bool{false, true} {
+		for _, written := range []bool{false, true} {
+			for name, change := range changes {
+				if name == "旧版依据没了" && !update || name == "别处登记了建稿" && written {
+					continue // 建稿本来就没有旧版依据，写站以后也不看建稿意图
+				}
+				t.Run(fmt.Sprintf("更新=%v/写过站=%v/%s", update, written, name), func(t *testing.T) {
+					// 只手动推进，避免后台调度与断言竞争。
+					env := newContribTestEnv(t)
+					p := env.p
+					p.Stop()
+					p.cards = nil
+					job, _, err := p.store.submit(env.sub(t, 1, "投稿原题"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if update {
+						p.Advance(job.ID)
+						if job, err = p.store.byID(job.ID); err == nil {
+							_, err = p.returnForRevisionWithName(job.ID, 1, job.CardBatch, "请修改", "editor", "")
+						}
+						if err == nil {
+							_, _, err = p.store.submit(env.sub(t, 2, "投稿第二版"))
+						}
+						if err != nil {
+							t.Fatal(err)
+						}
+					}
+					changed := 0
+					midway := func() {
+						if j, err := p.store.byID(job.ID); err != nil || changed > 0 || j.Stage != contribStageStaging {
+							return
+						}
+						changed++
+						if _, err := p.store.Update(job.ID, change); err != nil {
+							t.Error(err)
+						}
+					}
+					site := &midwayDraftSite{contribSiteAPI: env.site, after: func() {}}
+					p.site = func() (contribSiteAPI, error) {
+						if !written {
+							midway()
+						}
+						return site, nil
+					}
+					want := 0
+					if written {
+						site.after, want = midway, 1
+					}
+					before := len(env.site.snapshot())
+					p.Advance(job.ID)
+					got, err := p.store.byID(job.ID)
+					if err != nil || changed != 1 {
+						t.Fatalf("应在中途改一次任务，实际 %d 次，错误 %v", changed, err)
+					}
+					if n := len(env.site.snapshot()) - before; n != want || got.Stage == contribStageAwaitingReview ||
+						(want > 0 && got.Stage == contribStageFailed && !strings.Contains(got.Error, errContribNeedsPerson.Error())) {
+						t.Fatalf("应写站 %d 次、不记成写好了，实际写 %d 次，阶段 %s，提示 %q", want, n, got.Stage, got.Error)
+					}
+				})
+			}
 		}
+	}
+}
+
+// 建草稿被当场拒收，站上没建成：撤回意图，凭证好了自己接着建，只建一篇。没等到结果的不知道建没建成，停下等人，不再建。
+func TestContribRejectedCreateResumesByItself(t *testing.T) {
+	for cause, resumes := range map[error]bool{foodtalks.ErrUnauthorized: true, foodtalks.ErrGatewayBlocked: true, errors.New("连接中断"): false} {
+		t.Run(cause.Error(), func(t *testing.T) {
+			env := newContribTestEnv(t)
+			p := env.p
+			p.Stop()
+			p.cards = nil
+			site := &midwayDraftSite{contribSiteAPI: env.site, err: cause, after: func() {}}
+			p.site = func() (contribSiteAPI, error) { return site, nil }
+			job, _, err := p.store.submit(env.sub(t, 1, "投稿原题"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range 2 { // 第二次是到点自己重试，凭证已经好了
+				p.Advance(job.ID)
+				if job, err = p.store.byID(job.ID); err != nil {
+					t.Fatal(err)
+				}
+				if site.err != nil && (job.NewsID != 0 || (job.RetryAt != "") != resumes || !strings.Contains(job.Error, cause.Error())) {
+					t.Fatalf("没建成应记下原因、自己重试=%v，阶段 %s，编号 %d，错误 %s", resumes, job.Stage, job.NewsID, job.Error)
+				}
+				site.err = nil
+			}
+			want, writes := contribStageFailed, 0
+			if resumes {
+				want, writes = contribStageAwaitingReview, 1
+			}
+			if n := len(env.site.snapshot()); job.Stage != want || n != writes {
+				t.Fatalf("应到 %s、建 %d 篇，实际 %s、建 %d 篇，错误 %s", want, writes, job.Stage, n, job.Error)
+			}
+		})
 	}
 }
 
