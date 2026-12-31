@@ -1,7 +1,7 @@
 // 刷新和重新打开编辑页时，上次没排完的草稿放不放得回来。规则还在取的那一小段最容易出错：
-// 这时旧草稿还没放回来，用户已经能贴新稿，也可能又点了一次刷新。
+// 这时旧草稿还没放回来，用户已经能贴新稿、传文件，也可能又点了一次刷新。
 import { test, expect } from '@playwright/test';
-import { copyButton, emptyState, holdRuleRequest, importBox, newEditorContext, openEditor, previewBody } from './e2e-editor.mjs';
+import { buildImageDocx, copyButton, DOCX_MIME, emptyState, holdRuleRequest, importBox, importPanel, newEditorContext, openEditor, previewBody, uploadFile } from './e2e-editor.mjs';
 
 test.describe.configure({ mode: 'parallel' });
 
@@ -12,6 +12,8 @@ async function importText(page, text) {
   await importBox(page).fill(text);
   await importBox(page).press('ControlOrMeta+Enter');
 }
+
+const uploadWord = (page, buffer) => uploadFile(page, { name: '新稿.docx', mimeType: DOCX_MIME, buffer });
 
 async function expectArticle(page, text) {
   await expect(previewBody(page)).toContainText(text, { timeout: 15000 });
@@ -42,13 +44,27 @@ for (const [name, path] of [['公众号', '/mp/fbif'], ['FoodTalks', '/ft/ft-def
     await context.close();
   });
 
-  test(name + '：等规则时贴了新稿，旧草稿不盖上来', async ({ browser }) => {
+  for (const [how, bring] of [
+    ['贴', page => importText(page, NEW)],
+    ['传', async page => uploadWord(page, await buildImageDocx({ text: NEW, imageCount: 0 }))],
+  ]) {
+    test(name + '：等规则时' + how + '了新稿，旧草稿不盖上来', async ({ browser }) => {
+      const { context, page, rules } = await reopenWaitingForRules(browser, path);
+      await bring(page);
+      rules.release();
+      await expectArticle(page, NEW);
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await expectArticle(page, NEW);
+      await context.close();
+    });
+  }
+
+  test(name + '：等规则时传的文件打不开，说清原因，旧草稿放回来', async ({ browser }) => {
     const { context, page, rules } = await reopenWaitingForRules(browser, path);
-    await importText(page, NEW);
+    await uploadWord(page, Buffer.from('不是 Word'));
     rules.release();
-    await expectArticle(page, NEW);
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await expectArticle(page, NEW);
+    await expectArticle(page, OLD);
+    await expect(importPanel(page).getByText(/^排版失败/)).toBeVisible();
     await context.close();
   });
 }

@@ -923,6 +923,7 @@ export function initApp(initialTemplate, host) {
   }
   window.addEventListener(EDITOR_EVENTS.rulesReady, onRulesReady);
   function invalidatePendingArticleWork() {
+    const cancelled = _articleInputPending;
     copySession.resetForNewArticle();
     if (_articlePreparationController) _articlePreparationController.abort();
     _articlePreparationController = null;
@@ -932,6 +933,7 @@ export function initApp(initialTemplate, host) {
     setChrome({ processing: false });
     setProgress({ visible: false, percent: 0, complete: false });
     resetRetryUploadUI();
+    if (cancelled) dispatchArticleEvent(EDITOR_EVENTS.inputCancelled);
   }
   async function switchTemplate(nextTemplate, options = {}) {
     if (!nextTemplate) return false;
@@ -1905,6 +1907,8 @@ export function initApp(initialTemplate, host) {
       }
       if (stillOwnsPreparation) {
         _articlePreparationController = null;
+        // 飞书导入被取消，也没有别的导入接手。
+        if (inputCommit.stale() && !capturedInputCommit.stale()) dispatchArticleEvent(EDITOR_EVENTS.inputCancelled);
       }
     }
   }
@@ -3623,6 +3627,7 @@ export function initApp(initialTemplate, host) {
     getArticleSession: () => _articleSession,
     getLastRenderInput: () => _lastRenderInput,
     invalidatePendingWork: invalidatePendingArticleWork,
+    importing: () => _articleInputPending,
     // 页脚与更多文章（预览出来以后才有）
     updateFooter: html => (typeof updateFooter === 'function' ? updateFooter(html) : undefined),
     updateMoreArticles: cards => updateMoreArticles(cards),

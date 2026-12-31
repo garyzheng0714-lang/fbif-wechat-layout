@@ -453,10 +453,11 @@ export function createEditorController({
     const rollback = committed ?? snapshotCommitted()
     if (nextPack.channel !== rollback.pack.channel) {
       // 跨渠道切换：有稿带走并清掉旧渠道残留草稿，空态显式交接为空态不复活旧稿；自动转载页绝不碰手动草稿存储。
-      const transfer = captureArticleForTransfer()
+      // 先作废没导完的再取稿：旧草稿让着那次导入的话，这时才放回来。
       fetchArticle?.invalidate()
       feishu?.invalidate()
       engine?.invalidatePendingWork()
+      const transfer = captureArticleForTransfer()
       if (!isPublishJobPage()) k.clearCurrentChannel()
       if (transfer) {
         setChannelHandoff({ kind: 'article', ...transfer, targetChannel: nextPack.channel, targetAccountId: nextPack.id })
@@ -912,8 +913,16 @@ export function createEditorController({
         const snapshot = engine!.captureSnapshot()
         return snapshot && site ? { ...snapshot, host_state: { site: site.draftState() } } : snapshot
       },
-      restore: snapshot => engine!.restoreSnapshot(snapshot),
+      // 刚没导成的原因、文件条和导入框里刚填的字留着，不换成旧草稿的。
+      restore: snapshot => {
+        const { error, file, input } = host.get()
+        if (!engine!.restoreSnapshot(snapshot)) return false
+        host.set({ file, ...(error ? { error } : {}), ...(input.text ? { input } : {}) })
+        return true
+      },
       rerender: opts => engine!.rerender(opts),
+      importing: () => !!engine?.importing(),
+      showing: () => host.get().view !== 'empty',
       onNotice: notice => store.set({ restore: notice }),
     })
     k.bindChannelSwitcher()

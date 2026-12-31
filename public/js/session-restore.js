@@ -18,22 +18,29 @@ const DEGRADED_COPY_MESSAGE = '文章内容过大，仅恢复了预览。请重�
 let activeDocumentID = '';
 let activeDocumentCreatedAt = '';
 let pendingRestore = null;
-let restoreEpoch = 0;
-// 打开以后旧草稿还没给用户看过：在等规则，或弹着提示等人选。这时预览空着不是用户清的稿，离开也不删草稿。
-let draftUnseen = false;
-// 编辑器接进来的引擎和提示：capture() 取快照、restore(snap) 放回、rerender() 按当前规则重排；
+// 打开页面后没清过稿的账号。它的预览空着只是在等规则、让着正在导入的新稿，或弹着提示等人选，离开时草稿要留着。
+let unclearedAccount = '';
+let rulesArrived = false;
+// 编辑器接进来的引擎和提示：capture() 取快照、restore(snap) 放回、rerender() 按当前规则重排、
+// importing() 正在导入新稿、showing() 预览里已有文章；
 // onNotice({ mismatches } | null) 旧草稿规则或版本对不上时让人选「恢复原稿」还是「按当前规则重排」。
-let editor = { capture: null, restore: null, rerender: null, onNotice: () => {} };
+let editor = { capture: null, restore: null, rerender: null, importing: () => false, showing: () => false, onNotice: () => {} };
 
-export function connectSessionRestore({ capture, restore, rerender, onNotice } = {}) {
-  restoreEpoch++;
-  draftUnseen = true;
+export function connectSessionRestore({ capture, restore, rerender, importing, showing, onNotice } = {}) {
   editor = {
     capture: typeof capture === 'function' ? capture : null,
     restore: typeof restore === 'function' ? restore : null,
     rerender: typeof rerender === 'function' ? rerender : null,
+    importing: typeof importing === 'function' ? importing : () => false,
+    showing: typeof showing === 'function' ? showing : () => false,
     onNotice: typeof onNotice === 'function' ? onNotice : () => {},
   };
+  unclearedAccount = activeAccountID();
+  rulesArrived = false;
+}
+
+function activeAccountID() {
+  return String(globalThis.window?._activeRulePack?.id || '').trim();
 }
 
 function storage() {
@@ -93,7 +100,7 @@ function rendererBuild() {
 
 function currentDraftContext(channel) {
   const win = globalThis.window;
-  const accountID = String(win?._activeRulePack?.id || '').trim();
+  const accountID = activeAccountID();
   if (!channel || !accountID) return null;
   const active = win?._activeConfig || {};
   const preset = active.preset || {};
@@ -222,7 +229,7 @@ export function captureChannel(channel) {
   const editorSnapshot = safeGetEditorSnapshot();
   if (!editorSnapshot) return false;
   if (!editorSnapshot.dom?.preview_visible) {
-    if (!draftUnseen) clearChannel(channel);
+    if (context.accountID !== unclearedAccount) clearChannel(channel);
     return false;
   }
 
@@ -355,11 +362,18 @@ async function waitForActiveRules() {
 }
 
 export async function restoreChannel(channel) {
-  // 等规则时用户已经能粘贴新稿或清稿，那之后旧草稿不能再盖上来，也不再弹旧提示。
-  const epoch = restoreEpoch;
+  const opened = editor;
   await waitForActiveRules();
-  if (epoch !== restoreEpoch) return false;
-  draftUnseen = false;
+  // 等的工夫换了编辑器，那边自己会恢复。
+  if (opened !== editor) return false;
+  rulesArrived = true;
+  unclearedAccount = activeAccountID();
+  return putBackDraft(channel);
+}
+
+// 规则回来时放一次。正在导入新稿就先让着，没导成再放；清过稿或新稿已经排好，就不放了，也不弹旧提示。
+function putBackDraft(channel) {
+  if (!rulesArrived || unclearedAccount !== activeAccountID() || editor.importing() || editor.showing()) return false;
   const context = currentDraftContext(channel);
   if (!context || !editor.restore) return false;
   const store = storage();
@@ -387,7 +401,6 @@ export async function restoreChannel(channel) {
 
   const mismatches = compatibilityMismatches(envelope, context);
   if (mismatches.length) {
-    draftUnseen = true;
     pendingRestore = { serialized, mismatches };
     globalThis.window._sessionRestoreLastRejection = {
       document_id: envelope.document_id,
@@ -401,9 +414,8 @@ export async function restoreChannel(channel) {
 
 export function clearChannel(channel) {
   if (!channel) return;
-  restoreEpoch++;
-  draftUnseen = false;
-  const accountID = String(globalThis.window?._activeRulePack?.id || '').trim();
+  unclearedAccount = '';
+  const accountID = activeAccountID();
   const store = storage();
   if (!store) return;
   try {
@@ -437,12 +449,14 @@ export function bindChannelSwitcher() {
     if (channel) captureChannel(channel);
   });
   win.addEventListener(EDITOR_EVENTS.inputStarted, () => {
-    restoreEpoch++;
     activeDocumentID = newDocumentID();
     activeDocumentCreatedAt = new Date().toISOString();
     pendingRestore = null;
     removeRestoreNotice();
   });
+  for (const name of [EDITOR_EVENTS.inputFailed, EDITOR_EVENTS.inputCancelled]) {
+    win.addEventListener(name, () => { putBackDraft(currentChannel()); });
+  }
   win.addEventListener(EDITOR_EVENTS.cleared, () => {
     clearCurrentChannel();
   });
