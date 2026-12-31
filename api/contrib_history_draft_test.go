@@ -139,75 +139,79 @@ func TestContribHistoricalDraft(t *testing.T) {
 	}
 }
 
-// 通过以后才查出核对依据对不上的旧任务，管理员核对过后台再重跑要有出路：按原稿重写草稿、重新送审。
-// 不能一直停在「发布中」，也不能拿旧的通过直接公开。
+// 通过以后才查出核对依据对不上的旧任务要有出路，不能一直停在「发布中」。公开那步怎么重跑都不动后台草稿：只退回待审核，
+// 旧的通过作废，再通过还是停下。不留后台改动的，退给投稿人重交一版，写草稿前停下来核对一次，点了重跑才写，写完重新送审。
 func TestContribHistoricalApprovalCanBeReviewedAgain(t *testing.T) {
 	for _, format := range []string{"hex", "nd1"} {
 		for _, edit := range []string{"title", "body", "missing"} {
-			for _, decision := range []string{"approve", "return"} {
-				t.Run(format+"/"+edit+"/"+decision, func(t *testing.T) {
-					env := newContribTestEnv(t)
-					p := env.p
-					p.Stop()
-					p.cards = nil
-					old := historicalDraftFile(t, env, format, "resume", edit)
-					get := func() contribJob {
-						t.Helper()
-						j, err := p.store.byID(old.ID)
-						if err != nil {
-							t.Fatal(err)
-						}
-						return j
-					}
-					p.Advance(old.ID)
-					// 连排好的正文都没留下的，第一次重跑只重新排版，还要再核对一次才写草稿。
-					reviews := 0
-					for ; get().Stage == contribStageFailed && reviews < 3; reviews++ {
-						if n := len(env.site.snapshot()); n != 1 {
-							t.Fatalf("第 %d 次核对前不该写站，已写 %d 次", reviews+1, n)
-						}
-						if _, err := p.store.Update(old.ID, p.restartJob); err != nil {
-							t.Fatal(err)
-						}
-						p.Advance(old.ID)
-					}
-					got, writes := get(), env.site.snapshot()
-					if got.Stage != contribStageAwaitingReview || len(writes) != 2 {
-						t.Fatalf("核对重跑 %d 次后应重新送审，阶段 %s，写站 %d 次，错误 %s", reviews, got.Stage, len(writes), got.Error)
-					}
-					if edit != "missing" && reviews != 1 {
-						t.Fatalf("原稿还在的核对一次就够，实际 %d 次", reviews)
-					}
-					want, err := p.buildNews(got, foodtalks.PublishStatusDraft, contribReviewURLs(got))
-					if err != nil || want.Content == "" {
-						t.Fatalf("没有排好的原稿，错误 %v", err)
-					}
-					if w := writes[1]; w.ID != old.NewsID || w.PublishStatus != foodtalks.PublishStatusDraft || w.Title != "投稿原题" || w.Content != want.Content {
-						t.Fatalf("应把同一篇草稿写回投稿原稿，编号 %d，状态 %d，标题 %q，正文 %q", w.ID, w.PublishStatus, w.Title, w.Content)
-					}
-					if _, err := p.approveWithName(old.ID, old.Version, old.CardBatch, "editor", ""); err == nil {
-						t.Fatal("旧的通过不能沿用")
-					}
-					if decision == "return" {
-						if _, err := p.returnForRevisionWithName(old.ID, got.Version, got.CardBatch, "请修改", "editor", ""); err != nil {
-							t.Fatal(err)
-						}
-						if _, changed, err := p.store.submit(env.sub(t, 2, "投稿第二版")); err != nil || !changed {
-							t.Fatalf("退回后应能交新版，错误 %v", err)
-						}
-						return
-					}
-					if _, err := p.approveWithName(old.ID, got.Version, got.CardBatch, "editor", ""); err != nil {
+			t.Run(format+"/"+edit, func(t *testing.T) {
+				env := newContribTestEnv(t)
+				p := env.p
+				p.Stop()
+				p.cards = nil
+				job := historicalDraftFile(t, env, format, "resume", edit)
+				newsID := job.NewsID
+				advance := func(stage, says string, writes int) {
+					t.Helper()
+					p.Advance(job.ID)
+					var err error
+					if job, err = p.store.byID(job.ID); err != nil {
 						t.Fatal(err)
 					}
-					p.Advance(old.ID)
-					got, writes = get(), env.site.snapshot()
-					if got.Stage != contribStagePublished || len(writes) != 3 || writes[2].ID != old.NewsID ||
-						writes[2].PublishStatus != foodtalks.PublishStatusPublished || writes[2].Title != "投稿原题" {
-						t.Fatalf("重新通过后应只公开一次，阶段 %s，写站 %d 次，错误 %s", got.Stage, len(writes), got.Error)
+					if n := len(env.site.snapshot()); job.Stage != stage || n != writes || !strings.Contains(job.Error, says) {
+						t.Fatalf("应到 %s、共写站 %d 次，实际 %s、%d 次，提示 %q", stage, writes, job.Stage, n, job.Error)
 					}
-				})
-			}
+				}
+				retry := func() {
+					t.Helper()
+					if _, err := p.Retry(job.ID); err != nil {
+						t.Fatal(err)
+					}
+				}
+				approve := func(batch int) error {
+					_, err := p.approveWithName(job.ID, job.Version, batch, "editor", "")
+					return err
+				}
+
+				advance(contribStageFailed, "退给投稿人", 1)
+				for range 2 {
+					voided := job.CardBatch
+					retry()
+					advance(contribStageAwaitingReview, "", 1)
+					if approve(voided) == nil {
+						t.Fatal("旧的通过不能沿用")
+					}
+					if err := approve(job.CardBatch); err != nil {
+						t.Fatal(err)
+					}
+					advance(contribStageFailed, "退给投稿人", 1)
+				}
+				retry()
+				advance(contribStageAwaitingReview, "", 1)
+				if _, err := p.returnForRevisionWithName(job.ID, job.Version, job.CardBatch, "请重新交一版", "editor", ""); err != nil {
+					t.Fatal(err)
+				}
+				if _, changed, err := p.store.submit(env.sub(t, 2, "投稿第二版")); err != nil || !changed {
+					t.Fatalf("退回后应能交新版，错误 %v", err)
+				}
+				advance(contribStageFailed, "核对", 1)
+				retry()
+				advance(contribStageAwaitingReview, "", 2)
+				want, err := p.buildNews(job, foodtalks.PublishStatusDraft, contribReviewURLs(job))
+				if err != nil || want.Content == "" {
+					t.Fatalf("没有排好的第二版，错误 %v", err)
+				}
+				if w := env.site.snapshot()[1]; w.ID != newsID || w.PublishStatus != foodtalks.PublishStatusDraft || w.Title != "投稿第二版" || w.Content != want.Content {
+					t.Fatalf("应把第二版写进同一篇草稿，编号 %d，状态 %d，标题 %q，正文 %q", w.ID, w.PublishStatus, w.Title, w.Content)
+				}
+				if err := approve(job.CardBatch); err != nil {
+					t.Fatal(err)
+				}
+				advance(contribStagePublished, "", 3)
+				if w := env.site.snapshot()[2]; w.ID != newsID || w.PublishStatus != foodtalks.PublishStatusPublished || w.Title != "投稿第二版" {
+					t.Fatalf("应公开同一篇的第二版，编号 %d，状态 %d，标题 %q", w.ID, w.PublishStatus, w.Title)
+				}
+			})
 		}
 	}
 }
@@ -289,17 +293,22 @@ func TestContribUnconfirmedDraftSurvivesRollback(t *testing.T) {
 			edit(t, r)
 		},
 		"人工重跑还没写，编辑又改": func(t *testing.T, r rollback) {
-			historicalDraftFile(t, r.env, "hex", "resume", "body")
+			historicalDraftFile(t, r.env, "hex", "swapped", "body")
 			r.env.p.Advance(id)
 			restart(t, r)
 			edit(t, r)
 		},
 		"人工重跑写完没读回来，编辑又改": func(t *testing.T, r rollback) {
-			historicalDraftFile(t, r.env, "hex", "resume", "body")
+			historicalDraftFile(t, r.env, "hex", "swapped", "body")
 			r.env.p.Advance(id)
 			restart(t, r)
 			r.env.p.Advance(id)
 			edit(t, r)
+		},
+		"旧稿早被改过，公开前停下，重跑退回待审核": func(t *testing.T, r rollback) {
+			historicalDraftFile(t, r.env, "hex", "resume", "body")
+			r.env.p.Advance(id)
+			restart(t, r)
 		},
 		"旧稿早被改过，刚点通过": func(t *testing.T, r rollback) {
 			j := historicalDraftFile(t, r.env, "nd1", "approval", "body")
@@ -343,37 +352,45 @@ func TestContribUnconfirmedDraftSurvivesRollback(t *testing.T) {
 			if fp := j.StagedFingerprint; fp == "" || fp == historicalDraftFingerprint(d, "hex") || fp == historicalDraftFingerprint(d, "nd1") {
 				t.Fatalf("这时回退，旧版会盖掉后台现在的内容，阶段 %s，基准 %q", j.Stage, fp)
 			}
-			// 不回退的照常走：核对一次就能重新送审，占位值不会把任务卡住。
+			// 不回退的照常走，占位值不会把任务卡住：停下的点重跑，退回待审核还没有依据的退给投稿人重交，总能重新送审。
 			r.site.steady = true
 			env.p.Advance(id)
-			if job(t, r).Stage != contribStageAwaitingReview {
-				restart(t, r)
+			for range 3 {
+				if j = job(t, r); j.Stage == contribStageAwaitingReview && j.hasDraftBaseline() {
+					break
+				}
+				if j.Stage == contribStageAwaitingReview {
+					giveBack(t, r)
+					submit(t, r, j.Version+1, "投稿新一版")
+				} else {
+					restart(t, r)
+				}
 				env.p.Advance(id)
 			}
 			if j = job(t, r); j.Stage != contribStageAwaitingReview || j.StagedVersion != j.Version || !j.hasDraftBaseline() {
-				t.Fatalf("核对后应重新送审，阶段 %s，基准 %q，错误 %s", j.Stage, j.StagedFingerprint, j.Error)
+				t.Fatalf("应能重新送审，阶段 %s，基准 %q，错误 %s", j.Stage, j.StagedFingerprint, j.Error)
 			}
 		})
 	}
 }
 
-// 重跑不等于同意重写草稿。停在别的事上（图没转存成）的，人还不知道草稿怎么样了：依据能用就带着它接着核对，没人改过就直接公开；
-// 依据本来就不能用的，先停下来说清楚，人看过再点一次，才按投稿原稿重写、重新送审。
-func TestContribRetryAsksBeforeRewriting(t *testing.T) {
+// 公开那步停下的，点重跑不等于同意重写草稿：点的人可能还看着没刷新的旧页面，不知道草稿出了事。依据能用就带着它接着核对，
+// 没人改过直接公开，改过就一直停；依据不能用的只退回待审核，别人拿旧页面再点几次也不写。
+func TestContribPublishRetryNeverRewritesDraft(t *testing.T) {
 	for _, tc := range []struct {
 		name, draft string // draft 旧任务的依据照哪份稿记的（historicalDraftFile）
 		edited      bool   // 停下以后编辑改过后台
-		asks        int    // 写站之前要停下来说几次
 		stage       string
+		writes      int
 	}{
-		{"没人改过", "same", false, 0, contribStagePublished},
-		{"编辑改过", "same", true, 3, contribStageFailed},
-		{"依据记的是改稿", "body", false, 1, contribStageAwaitingReview},
+		{"没人改过", "same", false, contribStagePublished, 1},
+		{"编辑改过", "same", true, contribStageFailed, 0},
+		{"依据记的是改稿", "body", false, contribStageAwaitingReview, 0},
 	} {
 		for _, format := range []string{"hex", "nd1"} {
 			t.Run(tc.name+"/"+format, func(t *testing.T) {
 				env := newContribTestEnv(t)
-				p, ctx := env.p, context.Background()
+				p := env.p
 				p.Stop()
 				p.cards = nil
 				old := historicalDraftFile(t, env, format, "resume", tc.draft)
@@ -383,36 +400,26 @@ func TestContribRetryAsksBeforeRewriting(t *testing.T) {
 					t.Fatal(err)
 				}
 				if tc.edited {
-					if err := env.site.UpdateNews(ctx, foodtalks.News{ID: old.NewsID, Title: "编辑改题", Content: "<p>编辑又改</p>"}); err != nil {
+					if err := env.site.UpdateNews(context.Background(), foodtalks.News{ID: old.NewsID, Title: "编辑改题", Content: "<p>编辑又改</p>"}); err != nil {
 						t.Fatal(err)
 					}
 				}
-				writes := len(env.site.snapshot())
-				rerun := func() (contribJob, int) {
-					t.Helper()
-					if _, err := p.store.Update(old.ID, p.restartJob); err != nil {
+				before := len(env.site.snapshot())
+				for click := 1; click <= 3; click++ {
+					if _, err := p.Retry(old.ID); err != nil && click == 1 {
 						t.Fatal(err)
 					}
 					p.Advance(old.ID)
-					j, err := p.store.byID(old.ID)
-					if err != nil {
-						t.Fatal(err)
+					if n := len(env.site.snapshot()) - before; n != tc.writes {
+						t.Fatalf("第 %d 次点重跑后应共写站 %d 次，实际 %d 次", click, tc.writes, n)
 					}
-					return j, len(env.site.snapshot()) - writes
 				}
-				got, wrote := rerun()
-				for range tc.asks {
-					if got.Stage != contribStageFailed || !strings.Contains(got.Error, "核对") || wrote != 0 {
-						t.Fatalf("应先停下来说清楚、后台一个字不动，阶段 %s，写了 %d 次，提示 %q", got.Stage, wrote, got.Error)
-					}
-					got, wrote = rerun()
+				got, err := p.store.byID(old.ID)
+				if err != nil {
+					t.Fatal(err)
 				}
-				want := 1
-				if tc.stage == contribStageFailed {
-					want = 0
-				}
-				if got.Stage != tc.stage || wrote != want {
-					t.Fatalf("应到 %s、写 %d 次，实际 %s、写了 %d 次，错误 %s", tc.stage, want, got.Stage, wrote, got.Error)
+				if got.Stage != tc.stage || (tc.stage == contribStageFailed && !strings.Contains(got.Error, "核对")) {
+					t.Fatalf("应到 %s，实际 %s，提示 %q", tc.stage, got.Stage, got.Error)
 				}
 			})
 		}
@@ -421,9 +428,11 @@ func TestContribRetryAsksBeforeRewriting(t *testing.T) {
 
 // 依据里记着写的是哪一篇。任务里的编号丢了，或变成了别的稿，重跑多少次都不写：既不盖别人的稿，也不另建一篇。编号修好就能接着走。
 func TestContribWrongDraftIDNeverWrites(t *testing.T) {
-	for _, step := range []string{contribStagePublishing, contribStageStaging} {
+	// 编号在哪一刻坏的。旧格式的依据本身不带编号，收新版时另记的那份才带。
+	const beforeApproval, beforeReturn, oldFormatRevised = "通过前", "退回前", "旧格式依据收新版后"
+	for _, when := range []string{beforeApproval, beforeReturn, oldFormatRevised} {
 		for name, wrong := range map[string]int64{"编号丢了": 0, "变成别的稿": 2} {
-			t.Run(step+"/"+name, func(t *testing.T) {
+			t.Run(when+"/"+name, func(t *testing.T) {
 				env := newContribTestEnv(t)
 				p, ctx := env.p, context.Background()
 				p.Stop()
@@ -445,44 +454,62 @@ func TestContribWrongDraftIDNeverWrites(t *testing.T) {
 				if other, err := env.site.CreateNews(ctx, foodtalks.News{Title: "别人的稿", Content: "<p>别人的正文</p>"}); err != nil || other != 2 || first.NewsID != 1 {
 					t.Fatalf("两篇草稿没建好，编号 %d、%d，错误 %v", first.NewsID, other, err)
 				}
-				setID := func(id int64) {
+				change := func(f func(*contribJob)) {
 					t.Helper()
-					if _, err := p.store.Update(job.ID, func(j *contribJob) { j.NewsID = id }); err != nil {
+					if _, err := p.store.Update(job.ID, f); err != nil {
 						t.Fatal(err)
 					}
 				}
-				setID(wrong)
-				if step == contribStagePublishing {
-					_, err = p.approveWithName(job.ID, 1, first.CardBatch, "editor", "")
-				} else if _, err = p.returnForRevisionWithName(job.ID, 1, first.CardBatch, "请修改", "editor", ""); err == nil {
-					_, _, err = p.store.submit(env.sub(t, 2, "投稿第二版"))
-				}
-				if err != nil {
-					t.Fatal(err)
-				}
-				rerun := func() contribJob {
+				setID := func(id int64) { t.Helper(); change(func(j *contribJob) { j.NewsID = id }) }
+				retry := func() {
 					t.Helper()
-					if _, err := p.store.Update(job.ID, p.restartJob); err != nil {
+					if _, err := p.Retry(job.ID); err != nil {
 						t.Fatal(err)
 					}
-					return advance()
+				}
+				revise := func() {
+					t.Helper()
+					if _, err := p.returnForRevisionWithName(job.ID, 1, first.CardBatch, "请修改", "editor", ""); err != nil {
+						t.Fatal(err)
+					}
+					if _, changed, err := p.store.submit(env.sub(t, 2, "投稿第二版")); err != nil || !changed {
+						t.Fatalf("没收下第二版，错误 %v", err)
+					}
+				}
+				want := contribStageAwaitingReview
+				switch when {
+				case beforeApproval:
+					want = contribStagePublished
+					setID(wrong)
+					if _, err := p.approveWithName(job.ID, 1, first.CardBatch, "editor", ""); err != nil {
+						t.Fatal(err)
+					}
+				case beforeReturn:
+					setID(wrong)
+					revise()
+				case oldFormatRevised:
+					d, err := env.site.GetNews(ctx, first.NewsID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					change(func(j *contribJob) { j.StagedFingerprint = historicalDraftFingerprint(d, "hex") })
+					revise()
+					setID(wrong)
 				}
 				got := advance()
 				for i := range 4 {
 					if n := len(env.site.snapshot()); got.Stage != contribStageFailed || n != 2 {
 						t.Fatalf("重跑 %d 次后，应还停着、没再写站，阶段 %s，多写 %d 次，提示 %q", i, got.Stage, n-2, got.Error)
 					}
-					got = rerun()
+					retry()
+					got = advance()
 				}
 				if !strings.Contains(got.Error, "编号") {
 					t.Fatalf("没说清楚是编号对不上，提示 %q", got.Error)
 				}
 				setID(first.NewsID)
-				want := contribStagePublished
-				if step == contribStageStaging {
-					want = contribStageAwaitingReview
-				}
-				got = rerun()
+				retry()
+				got = advance()
 				writes := env.site.snapshot()
 				if got.Stage != want || len(writes) != 3 || writes[2].ID != first.NewsID {
 					t.Fatalf("编号修好应接着走，阶段 %s，写站 %d 次，错误 %s", got.Stage, len(writes), got.Error)

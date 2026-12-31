@@ -458,11 +458,13 @@ func (j contribJob) hasDraftBaseline() bool {
 	return j.StagedFingerprint != "" && j.StagedFingerprint != contribDraftUnverified
 }
 
-// checkDraftID 依据里记着写的是哪一篇，写过草稿的任务也一定有编号。对不上是任务记录坏了：再写会盖掉别的稿，或多建一篇。
-// 重跑也不放行，记录原样留着，编号修好就能接着走。
+// checkDraftID 写过草稿的任务一定有编号，依据和收新版时留下的上一版依据里也都记着写的是哪一篇，每一处都要对得上。
+// 对不上是任务记录坏了：再写会盖掉别的稿，或多建一篇。重跑也不放行，记录原样留着，编号修好就能接着走。
 func (j contribJob) checkDraftID() error {
 	bound := strings.HasPrefix(j.StagedFingerprint, contribNewsDraftMark)
-	if (j.NewsID > 0 || j.StagedVersion == 0) && (!bound || strings.HasPrefix(j.StagedFingerprint, contribNewsDraftPrefix(j.NewsID))) {
+	if (j.NewsID > 0 || j.StagedVersion == 0) &&
+		(!bound || strings.HasPrefix(j.StagedFingerprint, contribNewsDraftPrefix(j.NewsID))) &&
+		(j.PreviousDraft == nil || j.PreviousDraft.NewsID == j.NewsID) {
 		return nil
 	}
 	return fmt.Errorf("%w：任务里记的草稿编号（%d）和写草稿时的对不上，再写可能盖掉别的稿。已停止写入，重跑也不会写，请找技术核对任务记录", errContribNeedsPerson, j.NewsID)
@@ -515,7 +517,11 @@ func (j contribJob) checkDraftBaseline() error {
 		// 换版只认收稿时留下的旧版依据，绝不拿新版正文推断上版写过什么。
 		return nil
 	}
-	return fmt.Errorf("%w：草稿（%d）的基准与原投稿不符，或缺少对应版本的原稿。已停止写入，请人工核对后台草稿。确认不留后台改动再重跑，会按投稿原稿重写并重新送审", errContribNeedsPerson, j.NewsID)
+	next := "确认不留后台改动再重跑，会按投稿原稿重写并重新送审"
+	if j.Stage == contribStagePublishing {
+		next = "重跑只退回待审核，不动后台草稿。不留后台改动的，再退给投稿人重新交一版" // 见 restartContrib
+	}
+	return fmt.Errorf("%w：草稿（%d）的基准与原投稿不符，或缺少对应版本的原稿。已停止写入，请人工核对后台草稿。%s", errContribNeedsPerson, j.NewsID, next)
 }
 
 // 即使后台又改回了上一版，未确认的更新也不能自动重写。
