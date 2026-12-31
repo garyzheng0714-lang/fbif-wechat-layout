@@ -36,7 +36,8 @@ func historicalDraftFile(t *testing.T, env *contribTestEnv, format, path, edit s
 		StagedVersion: 1, Stage: contribStagePublishing, CardBatch: 1, CardVersion: 1,
 		HTML: "<p>投稿原文</p>", Risk: &riskcheck.Assessment{},
 	}
-	j.FinalHash = contribFinalHash(j)
+	// 自动摘要的规则 2026-12-03 改过，更早的任务存的整套指纹，现在重算对不上。不能拿当前算法补一个对得上的。
+	j.FinalHash = "sha256:" + strings.Repeat("0", 64)
 	n, err := p.buildNews(j, foodtalks.PublishStatusDraft, contribReviewURLs(j))
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +73,6 @@ func historicalDraftFile(t *testing.T, env *contribTestEnv, format, path, edit s
 		// 老进程已换成第二版，恰好与后台改稿相同。它不能证明第一版写过什么。
 		j.Version, j.Stage = 2, contribStageStaging
 		j.Content.Title, j.HTML = d.Title, d.Content
-		j.FinalHash = contribFinalHash(j)
 	default:
 		t.Fatal(path)
 	}

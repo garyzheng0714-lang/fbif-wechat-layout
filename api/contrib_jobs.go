@@ -468,12 +468,10 @@ func (j contribJob) matchesDraft(d foodtalks.NewsDetail) bool {
 }
 
 // 历史任务可能把首次读回的外改稿存成了基准。必须用当时冻结的版本和审稿地址重建写入值。
+// 只比写进草稿的标题和正文，不比 FinalHash：它还含摘要、来源，规则一改旧任务就对不上，重跑也过不去。
 func (j contribJob) frozenDraftBaseline() *contribDraftBaseline {
 	if j.flash() || j.NewsID <= 0 || j.Version <= 0 || j.StagedVersion != j.Version || j.StagedFingerprint == "" ||
 		j.DraftWriteID != "" || j.DraftRetry != nil || j.PublishIntent != "" {
-		return nil
-	}
-	if j.FinalHash != "" && j.FinalHash != contribFinalHash(j) {
 		return nil
 	}
 	news, err := j.newsBody(contribReviewURLs(j))
