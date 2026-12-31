@@ -905,11 +905,13 @@ export function initApp(initialTemplate, host) {
       if (proofread && (!samePreview(proofread.preview, previewState()) || (proofread.edited && !patchEditedProof(session)))) {
         return outcome('superseded', false);
       }
+      // 给的是函数，就到换上去这一刻才问：排队、等排版的工夫都可能又改了字。
+      const preserveEditedBody = typeof options.preserveEditedBody === 'function' ? options.preserveEditedBody() : options.preserveEditedBody === true;
       activateArticleSession(session, {
         keepPreview: proofread?.edited,
         preparedImages: reusableImages,
         rerender: true,
-        ...(options && options.preserveEditedBody === true ? { preserveEditedBody: true } : {}),
+        ...(preserveEditedBody ? { preserveEditedBody: true } : {}),
       });
       return outcome('committed', true);
     } catch (err) {

@@ -126,6 +126,17 @@ async function grantPublish(page) {
 const info = page => page.getByRole('region', { name: '文章顶部信息' });
 const titleBox = page => info(page).getByRole('textbox').first();
 const summaryBox = page => info(page).getByPlaceholder('请输入文章摘要');
+const inlineEditing = page => previewBody(page).locator('.ed-inline-editing');
+
+const ARTICLE = ['第一段讲原料成本在涨，门店开始算细账。', OLD, '第三段讲供应链还在投入，冷链和基地一起建。'].join('\n\n');
+
+/** 在旧稿第二段后面接着打字，光标还停在里面。 */
+async function typeIntoArticle(page) {
+  await previewBody(page).locator('p', { hasText: OLD }).first().click();
+  await expect(inlineEditing(page)).toHaveCount(1);
+  await page.keyboard.press('End');
+  await page.keyboard.insertText(EDITED);
+}
 
 for (const [how, leave] of [
   ['又刷新了一次', page => page.reload({ waitUntil: 'domcontentloaded' })],
@@ -139,16 +150,11 @@ for (const [how, leave] of [
   }],
 ]) {
   test('FoodTalks：手改过正文、填过标题和摘要，等规则时又传了 Word，没解开就' + how + '，都还在', async ({ browser }) => {
-    const article = ['第一段讲原料成本在涨，门店开始算细账。', OLD, '第三段讲供应链还在投入，冷链和基地一起建。'].join('\n\n');
-    const { context, page } = await openWithArticle(browser, FT.path, article, grantPublish);
-    const editing = previewBody(page).locator('.ed-inline-editing');
-    await previewBody(page).locator('p', { hasText: OLD }).first().click();
-    await expect(editing).toHaveCount(1);
-    await page.keyboard.press('End');
-    await page.keyboard.insertText(EDITED);
+    const { context, page } = await openWithArticle(browser, FT.path, ARTICLE, grantPublish);
+    await typeIntoArticle(page);
     await titleBox(page).fill(TITLE);
     await summaryBox(page).fill(SUMMARY);
-    await expect(editing).toHaveCount(0);
+    await expect(inlineEditing(page)).toHaveCount(0);
 
     const rules = await reloadWaitingForRules(page);
     const unzip = await holdWordUnzip(page);
@@ -162,3 +168,24 @@ for (const [how, leave] of [
     await context.close();
   });
 }
+
+test('FoodTalks：等规则时传的 Word 还没报错，先关了拖尾，又在旧稿里打字，报错后字还在', async ({ browser }) => {
+  const { context, page } = await openWithArticle(browser, FT.path, ARTICLE, grantPublish);
+  const rules = await reloadWaitingForRules(page);
+  const unzip = await holdWordUnzip(page);
+  await uploadWord(page, badWord);
+  rules.release();
+  await unzip.seen;
+  await expectArticle(page, OLD);
+  await page.getByRole('button', { name: /文章底部拖尾/ }).first().click();
+  await page.getByRole('switch', { name: '本文显示', exact: true }).click();
+  await typeIntoArticle(page);
+  unzip.release();
+  await expect(importPanel(page).locator(failure(page))).toBeVisible({ timeout: 15000 });
+  // 关拖尾要重排，等到这时才排，正在改的那段会被换掉。
+  await expect(inlineEditing(page)).toHaveCount(0);
+  await expectArticle(page, EDITED);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expectArticle(page, EDITED);
+  await context.close();
+});

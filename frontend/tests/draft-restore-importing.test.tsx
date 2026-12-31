@@ -382,12 +382,12 @@ async function importOverFilled() {
 }
 
 /** 选了飞书文档，Word 交给引擎了，还没解开。 */
-async function feishuUnfinished() {
+async function feishuUnfinished(onPicked = expectFilled) {
   const unzip = hold()
   const loadAsync = vi.fn(async () => { await unzip.wait; throw new Error('不是 Word') })
   vi.stubGlobal('JSZip', { loadAsync })
   pasteText(FEISHU_LINK)
-  expectFilled()
+  onPicked()
   await waitFor(() => expect(loadAsync).toHaveBeenCalled())
   return unzip.release
 }
@@ -473,6 +473,36 @@ it('FoodTalks：新稿没导完时关了拖尾、改成转载、旧稿的预填�
   expect(ctl.store.get().site).toMatchObject({ strategy: 'original', meta: { summary: '旧稿的预填', tags: ['饮料'] }, footer: { enabled: true } })
   expect(ctl.articleSession().input.isRepost).toBe(false)
 })
+
+// 动拖尾要重排预览。新稿没导完时重排得等着，等的工夫又改了字，换上去的不能是改之前的。
+for (const [when, start] of [
+  ['没在导新稿', async () => () => {}],
+  ['新稿没导完，后来没导成', async () => {
+    const reading = hold()
+    await uploadUnfinished(async () => { await reading.wait; throw new Error('读不了') })
+    return reading.release
+  }],
+  ['飞书文档没解开就取消了', async () => {
+    const unzipped = await feishuUnfinished(() => {})
+    ctl.feishuCancel()
+    return unzipped
+  }],
+] as const) {
+  it('FoodTalks：关了拖尾，还没重排又改了字，' + when + '，改的字还在', async () => {
+    ruleConfig = { modules: { bottom_blocks: (await loadEditorKernel()).SITE_BOTTOM_BLOCKS_DEFAULT } }
+    await openLoaded('/ft/ft-default')
+    ctl.uploadFiles([markdown(async () => OLD)])
+    await waitFor(() => expect(body.textContent).toContain(OLD))
+    const importEnds = await start()
+    ctl.site()!.setFooterEnabled(false)
+    const edited = body.querySelector('p')!
+    edited.textContent = '手改的字'
+    ctl.site()!.setBodyEdited(true)
+    importEnds()
+    await waitFor(() => expect(edited.isConnected).toBe(false))
+    expect(body.textContent).toContain('手改的字')
+  })
+}
 
 it('FoodTalks：取消飞书文档，旧稿的信息马上回来；这时再改摘要，Word 解完了也不会盖掉', async () => {
   await leaveOldDraft('/ft/ft-default')

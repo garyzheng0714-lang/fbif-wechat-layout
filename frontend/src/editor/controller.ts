@@ -229,13 +229,19 @@ export function createEditorController({
     win._skipUpload = config.skip_upload === true
   }
 
-  function syncEngineConfig(rerender: boolean, opts?: { preserveEditedBody?: boolean }): PreviewSync | Promise<PreviewSync> {
+  function syncEngineConfig(rerender: boolean, opts?: { preserveEditedBody?: () => boolean }): PreviewSync | Promise<PreviewSync> {
     const behavior = win._activeConfig?.behavior || {}
     // FoodTalks 把页脚库、本篇拖尾手改一起拼进去（engine-config.js siteEngineConfig）。
     engineConfig = site ? site.engineConfig({ flat: loadConfig(), behavior, prev: engineConfig }) : mp!.engineConfig({ flat: loadConfig(), behavior })
     if (!engine) return { status: 'unavailable' }
-    if (rerender && opts?.preserveEditedBody && typeof engine.rerenderWithStatus === 'function') {
-      return Promise.resolve(engine.rerenderWithStatus({ preserveEditedBody: true })).catch(err => ({
+    const edited = opts?.preserveEditedBody
+    if (rerender && edited && typeof engine.rerenderWithStatus === 'function') {
+      // 正在改的那段也算，先收进来。
+      const preserveEditedBody = () => {
+        flushInlineEdit(host.contentArea)
+        return edited()
+      }
+      return Promise.resolve(engine.rerenderWithStatus({ preserveEditedBody })).catch(err => ({
         status: 'failed',
         error: String((err as Error)?.message || err),
       }))

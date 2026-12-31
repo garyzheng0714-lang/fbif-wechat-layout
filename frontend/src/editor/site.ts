@@ -231,7 +231,7 @@ export interface SiteDeps {
   /** 把标题写进引擎的页面状态（存草稿带上）。 */
   setChromeTitle: (title: string) => void
   /** 规则拼进引擎、要不要重排。 */
-  sync: (rerender: boolean, opts?: { preserveEditedBody?: boolean }) => void
+  sync: (rerender: boolean, opts?: { preserveEditedBody?: () => boolean }) => void
   onChange: (view: SiteView) => void
 }
 
@@ -568,10 +568,9 @@ export function createSiteEditor(deps: SiteDeps) {
     if (isReplacingArticle() || bodyEdited || meta.title) rollbackBeforeInput = shown()
   }
 
-  /** 重排预览里那篇，手改过正文就留着改的字。 */
+  /** 重排预览里那篇，手改过正文就留着改的字。新稿没导完时要等它，所以排好换上去那一刻才看改没改过。 */
   function rerenderShown() {
-    if (shown().bodyEdited) deps.sync(true, { preserveEditedBody: true })
-    else deps.sync(true)
+    deps.sync(true, { preserveEditedBody: () => shown().bodyEdited })
   }
 
   // 拖尾改一下：记进本篇会话状态、重排预览（规则没就绪时面板是灰的，点不到这里）。
