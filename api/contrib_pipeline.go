@@ -19,7 +19,6 @@ package main
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -27,6 +26,7 @@ import (
 	"log"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"fbif-wechat-layout/api/internal/feishucard"
@@ -78,6 +78,9 @@ type contribPipeline struct {
 	mirrorVideo func(ctx context.Context, name string, v contribVideo) (string, error)
 	now         func() time.Time
 
+	draftRetries sync.Map // 任务编号 → contribDraftGrant，仅本实例有效
+	failuresSeen sync.Map // contribViewer → contribFailure，仅本实例有效
+
 	*jobline.Runner[contribJob] // 恢复、推进、没成再试（internal/jobline）
 }
 
@@ -112,6 +115,9 @@ func newContribPipeline(line contribLine, store *contribJobStore, sites foodTalk
 		Resume: p.resumeOnStart,
 		Steps:  func() func(contribJob) (bool, error) { return p.step },
 		Failed: func(j *contribJob, f jobline.Failure) {
+			if f.Stage == contribStageStaging {
+				j.consumeDraftRetry() // 若写回保护本身失败，记失败时一并撤销本次放行
+			}
 			if j.Failures == 0 {
 				j.FailingSince = f.At.UTC().Format(time.RFC3339)
 			}
@@ -122,7 +128,7 @@ func newContribPipeline(line contribLine, store *contribJobStore, sites foodTalk
 			}
 		},
 		GaveUp:    p.refreshCard,
-		Restart:   restartContrib,
+		Restart:   p.restartJob,
 		NotFailed: func(j contribJob) string { return "只有失败的能重跑，这篇是" + contribStageLabel(j.Stage) },
 		Logf:      p.logf,
 	})
@@ -304,157 +310,38 @@ func contribSummary(j contribJob) string {
 	return plaintext.TruncateRunes(strings.Join(strings.Fields(j.Content.summaryText()), " "), 100)
 }
 
-// buildNews 写进 FoodTalks 的一整份；urls 是每张图、每段视频这次用的地址（草稿用审稿地址，公开用图床地址）。
-func (p *contribPipeline) buildNews(j contribJob, status int, urls contribMediaURLs) (foodtalks.News, error) {
+// newsBody 写入和核对历史稿共用同一套标题、媒体和目录处理。
+func (j contribJob) newsBody(urls contribMediaURLs) (foodtalks.News, error) {
 	html, err := withContribMediaURLs(j.HTML, urls)
-	if err != nil {
-		return foodtalks.News{}, err
-	}
-	content, toc := publishSiteTocForContent(html, false)
-	primary, categories, err := contribCategoryIDsFor(j.Content.Subtype)
 	if err != nil {
 		return foodtalks.News{}, err
 	}
 	news := foodtalks.NewsDefaults(strings.TrimSpace(j.Content.Title))
 	news.ID = j.NewsID
+	news.Content, news.TOC = publishSiteTocForContent(html, false)
+	return news, nil
+}
+
+// buildNews 写进 FoodTalks 的一整份；urls 是每张图、每段视频这次用的地址（草稿用审稿地址，公开用图床地址）。
+func (p *contribPipeline) buildNews(j contribJob, status int, urls contribMediaURLs) (foodtalks.News, error) {
+	news, err := j.newsBody(urls)
+	if err != nil {
+		return foodtalks.News{}, err
+	}
+	primary, categories, err := contribCategoryIDsFor(j.Content.Subtype)
+	if err != nil {
+		return foodtalks.News{}, err
+	}
 	news.CoverImg = urls.images[j.Content.CoverImageID]
 	news.SourceType = contribCategorySourceType
 	news.SourceName = contribSourceName(j)
 	news.Author = strings.TrimSpace(j.Content.Author)
 	news.Summary = contribSummary(j)
 	news.PublishStatus = status
-	news.Content = content
-	news.TOC = toc
 	news.PublishTime = foodtalks.PublishTime(j.CreatedAt, p.now())
 	news.PrimaryCategoryID = primary
 	news.CategoryIDs = categories
 	return news, nil
-}
-
-func contribReviewURLs(j contribJob) contribMediaURLs {
-	urls := contribMediaURLs{images: make(map[string]string, len(j.Images)), videos: make(map[string]string, len(j.Videos))}
-	for id, img := range j.Images {
-		urls.images[id] = img.URL
-	}
-	for id, v := range j.Videos {
-		urls.videos[id] = v.URL
-	}
-	return urls
-}
-
-func contribNewsDigest(d foodtalks.NewsDetail) [sha256.Size]byte {
-	return sha256.Sum256([]byte(strconv.Itoa(d.PublishStatus) + "\x00" + d.Title + "\x00" + d.Content))
-}
-
-// 公开意图、公开回执和旧草稿仍按原来的状态、标题、正文核对。
-func contribNewsFingerprint(d foodtalks.NewsDetail) string {
-	sum := contribNewsDigest(d)
-	return hex.EncodeToString(sum[:])
-}
-
-func contribNewsDraftPrefix(id int64) string {
-	return fmt.Sprintf("nd1:%016x:", id)
-}
-
-// 只在 readContribNews 核过编号后记草稿基准。前缀、编号和完整摘要共 64 字节，和旧十六进制值分得开。
-func contribNewsDraftFingerprint(d foodtalks.NewsDetail) string {
-	sum := contribNewsDigest(d)
-	return contribNewsDraftPrefix(d.ID) + base64.RawURLEncoding.EncodeToString(sum[:])
-}
-
-func readContribNews(ctx context.Context, site contribSiteAPI, newsID int64) (foodtalks.NewsDetail, error) {
-	d, err := site.GetNews(ctx, newsID)
-	if err == nil && (newsID <= 0 || d.ID != newsID) {
-		return foodtalks.NewsDetail{}, fmt.Errorf("%w：读回的资讯编号与稿件（%d）不符，请核对后台记录", errContribNeedsPerson, newsID)
-	}
-	return d, err
-}
-
-// checkUntouched 写之前读回来：还是上次写完的样子才往下写。
-func (p *contribPipeline) checkUntouched(ctx context.Context, site contribSiteAPI, j contribJob) error {
-	d, err := readContribNews(ctx, site, j.NewsID)
-	if err != nil {
-		return fmt.Errorf("读回%s %d：%w", p.line.label(), j.NewsID, err)
-	}
-	// 原有在途稿仍按原规则比对旧值。新基准必须连编号一起匹配。
-	if j.StagedFingerprint != "" && j.StagedFingerprint != contribNewsDraftFingerprint(d) &&
-		j.StagedFingerprint != contribNewsFingerprint(d) {
-		return fmt.Errorf("%w：%s后台这篇（%d）和上次写进去的不一样了，有人改过或发过，先去后台核对", errContribNeedsPerson, p.line.label(), j.NewsID)
-	}
-	if d.PublishStatus == foodtalks.PublishStatusPublished {
-		return fmt.Errorf("%w：%s后台这篇（%d）已经公开了", errContribNeedsPerson, p.line.label(), j.NewsID)
-	}
-	return nil
-}
-
-// stepStage 写进隐藏草稿：一篇投稿只建一次，以后的版本更新同一篇。
-func (p *contribPipeline) stepStage(job contribJob) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	if job.flash() {
-		// 客户快讯待审期间不写入 FoodTalks：快讯接口的修改没实测过，审稿图地址也不该进 FoodTalks 后台；点通过以后才建（publishFlash）。
-		version := job.Version
-		_, _, err := p.store.UpdateIf(job.ID, func(j contribJob) bool { return j.Stage == contribStageStaging && j.Version == version },
-			func(j *contribJob) {
-				j.Duplicate = nil
-				j.Stage = contribStageAwaitingReview
-				j.clearFailure()
-			})
-		return err
-	}
-	site, err := p.site()
-	if err != nil {
-		return err
-	}
-	if job.NewsID == 0 && job.StagingIntentAt != "" {
-		return fmt.Errorf("%w：上次建草稿没等到结果，不知道建没建成；去%s后台按标题「%s」找，确认没有再重跑", errContribNeedsPerson, p.line.label(), job.Content.Title)
-	}
-	news, err := p.buildNews(job, foodtalks.PublishStatusDraft, contribReviewURLs(job))
-	if err != nil {
-		return err
-	}
-	newsID := job.NewsID
-	if newsID == 0 {
-		if _, err := p.store.Update(job.ID, func(j *contribJob) { j.StagingIntentAt = p.now().UTC().Format(time.RFC3339) }); err != nil {
-			return err
-		}
-		newsID, err = site.CreateNews(ctx, news)
-		switch classifyFoodTalksWrite(err) {
-		case foodTalksRejected: // 站上没动：撤回意图，凭证好了重来
-			_, _ = p.store.Update(job.ID, func(j *contribJob) { j.StagingIntentAt = "" })
-			return fmt.Errorf("建%s草稿：%w", p.line.label(), err)
-		case foodTalksBusinessError: // 2026-12-15 用户选「都停下等人核对」：和文章那条线一样不自己重来
-			return contribNeedsPerson{fmt.Errorf("建%s草稿：%w", p.line.label(), err)}
-		case foodTalksUncertain:
-			return fmt.Errorf("%w：建草稿结果不确定（%v）；去%s后台按标题「%s」找", errContribNeedsPerson, err, p.line.label(), job.Content.Title)
-		}
-		if _, err := p.store.Update(job.ID, func(j *contribJob) { j.NewsID = newsID }); err != nil {
-			return err
-		}
-	} else {
-		if err := p.checkUntouched(ctx, site, job); err != nil {
-			return err
-		}
-		if err := site.UpdateNews(ctx, news); err != nil {
-			return fmt.Errorf("更新%s草稿：%w", p.line.label(), err)
-		}
-	}
-	d, err := readContribNews(ctx, site, newsID)
-	if err != nil {
-		return fmt.Errorf("读回%s草稿：%w", p.line.label(), err)
-	}
-	version := job.Version
-	_, _, err = p.store.UpdateIf(job.ID, func(j contribJob) bool {
-		return j.Stage == contribStageStaging && j.Version == version && j.NewsID == newsID
-	}, func(j *contribJob) {
-		j.Duplicate = nil
-		j.PublishIntent = ""
-		j.StagedVersion = version
-		j.StagedFingerprint = contribNewsDraftFingerprint(d)
-		j.Stage = contribStageAwaitingReview
-		j.clearFailure()
-	})
-	return err
 }
 
 // contribNeedsPerson 让 fail 认出要人看，写给人看的原话不变。
@@ -601,6 +488,9 @@ func (p *contribPipeline) approveWithName(id int64, version, batch int, operator
 	}
 	now := p.now().UTC().Format(time.RFC3339)
 	updated, swapped, err := p.store.UpdateIf(id, cond, func(j *contribJob) {
+		if j.checkDraftBaseline() != nil {
+			j.dropDraftBaseline() // 旧任务的基准对不上原稿，公开那步会停下等人核对
+		}
 		j.Stage = contribStagePublishing
 		j.ReviewedBy, j.ReviewedByName, j.ReviewedAt = operator, strings.TrimSpace(operatorName), now
 		j.clearFailure()
@@ -648,6 +538,12 @@ func (p *contribPipeline) returnForRevisionWithName(id int64, version, batch int
 // stepPublish 转存图片和视频（核对 sha256，传完读回再核对）→ 读回确认后台没人动过 → 公开 → 读回确认公开了。
 // 视频一段最大 200 兆，取、传、读回各走一遍，时限按视频数放宽。
 func (p *contribPipeline) stepPublish(job contribJob) error {
+	// 旧审批不能证明当初读回的是投稿原文。已有公开意图时仍只走原来的回执认领。
+	if !job.flash() && job.PublishIntent == "" {
+		if err := job.checkDraftBaseline(); err != nil {
+			return err
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute+time.Duration(len(job.Content.videoIDs()))*contribVideoStepBudget)
 	defer cancel()
 	site, err := p.site()
@@ -699,7 +595,7 @@ func (p *contribPipeline) stepPublish(job contribJob) error {
 	if job.flash() {
 		return p.publishFlash(ctx, site, job)
 	}
-	if job.StagedFingerprint == "" || job.NewsID == 0 {
+	if !job.hasDraftBaseline() || job.NewsID == 0 {
 		return fmt.Errorf("%w：这一版还没写进%s草稿", errContribNeedsPerson, p.line.label())
 	}
 	news, err := p.buildNews(job, foodtalks.PublishStatusPublished, contribMediaURLs{images: job.Mirrored, videos: job.MirroredVideos})
@@ -734,7 +630,8 @@ func (p *contribPipeline) stepPublish(job contribJob) error {
 		})
 		return err
 	}
-	if err := p.checkUntouched(ctx, site, job); err != nil {
+	seen, err := p.checkUntouched(ctx, site, job)
+	if err != nil {
 		return err
 	}
 	intent := contribNewsFingerprint(foodtalks.NewsDetail{Title: news.Title, Content: news.Content, PublishStatus: foodtalks.PublishStatusPublished})
@@ -745,7 +642,11 @@ func (p *contribPipeline) stepPublish(job contribJob) error {
 	if err != nil || !claimed {
 		return err
 	}
-	if err := site.UpdateNews(ctx, news); err != nil {
+	if untouched, err := overwriteDraft(ctx, site, seen, news); err != nil {
+		if untouched { // 站上没动：撤回意图，好了重来。没撤成就还留着，下次停下等人
+			_, _, _ = p.store.UpdateIf(job.ID, func(j contribJob) bool { return j.PublishIntent == intent },
+				func(j *contribJob) { j.PublishIntent = "" })
+		}
 		return fmt.Errorf("公开：%w", err)
 	}
 	d, err := site.GetNews(ctx, job.NewsID)
@@ -884,18 +785,38 @@ func contribFlashFingerprint(title, content string) string {
 }
 
 // restartContrib 人点重跑（管理员确认过后台的情况再点）：回到没成的那一步。建草稿结果不确定的，确认后台没有才重跑。
+// 公开那步的重跑从不重写草稿：依据不能用的只退回待审核，别让任务一直停在「发布中」。
 func restartContrib(j *contribJob) {
 	stage := j.FailedStage
 	if stage == "" {
 		stage = contribStageReceived
 	}
-	if stage == contribStageStaging && j.NewsID == 0 {
-		j.StagingIntentAt = "" // 管理员确认过后台没有这篇
+	if !j.flash() && j.checkDraftID() != nil {
+		j.Stage = stage // 记录坏了，什么都不动，回到没成的那一步再停下来说一遍
+		j.clearFailure()
+		return
 	}
-	// 旧草稿的基准未记录读回的编号，不能靠它重新放行。已登记公开意图时只读回确认。
-	unverified := j.PublishIntent == "" && !strings.HasPrefix(j.StagedFingerprint, contribNewsDraftPrefix(j.NewsID))
-	if stage == contribStageStaging || (stage == contribStagePublishing && (j.flash() || unverified)) {
-		j.StagedFingerprint = "" // 管理员核对过后台，按现在的样子接着写
+	// 已登记公开意图的只读回确认，不看依据。
+	if stage == contribStagePublishing && !j.flash() && j.PublishIntent == "" && j.checkDraftBaseline() != nil {
+		// 依据不能用，公开那步怎么重跑都过不去。点的人可能还看着没刷新的旧页面，不知道草稿出了事，不能当他同意重写，
+		// 只退回待审核、旧审批作废。不留后台改动的，退给投稿人重交一版，写草稿前还会停下来核对一次。
+		stage = contribStageAwaitingReview
+		j.CardBatch++
+		j.dropDraftBaseline()
+	}
+	if stage == contribStageStaging {
+		if j.NewsID > 0 {
+			j.DraftRetry = &contribDraftRetry{
+				NewsID: j.NewsID, Version: j.Version, StagedVersion: j.StagedVersion, IntentAt: j.StagingIntentAt,
+				ReviewedAt: time.Now().UTC().Format(time.RFC3339Nano),
+			}
+		}
+		// 已有编号的草稿由本次核对记录接替保护。没有编号时，管理员已确认未建成。
+		j.PreviousDraft = nil
+		j.StagingIntentAt, j.DraftWriteID = "", ""
+	}
+	if stage == contribStageStaging || (stage == contribStagePublishing && j.flash()) {
+		j.dropDraftBaseline() // 管理员核对过后台，按现在的样子接着写
 	}
 	if stage == contribStagePublishing && j.flash() && j.FlashID == 0 {
 		j.PublishIntent, j.FlashIntentAt = "", "" // 管理员核对过后台没有这条快讯；重跑照样先查重

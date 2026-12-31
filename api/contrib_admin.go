@@ -151,7 +151,7 @@ func (h *contribAdminRouter) handlePutAccess(w http.ResponseWriter, r *http.Requ
 	})
 }
 
-func (h *contribAdminRouter) handleListSubmissions(w http.ResponseWriter, _ *http.Request, _ contribAdminCtx) {
+func (h *contribAdminRouter) handleListSubmissions(w http.ResponseWriter, r *http.Request, ac contribAdminCtx) {
 	jobs, err := h.cp.store.all()
 	if err != nil {
 		contribError(w, http.StatusInternalServerError, "internal", "")
@@ -164,7 +164,7 @@ func (h *contribAdminRouter) handleListSubmissions(w http.ResponseWriter, _ *htt
 	sort.SliceStable(items, func(i, j int) bool {
 		return items[i].ReceivedAt > items[j].ReceivedAt
 	})
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	h.cp.replyShown(w, r, ac.staff.ID, map[string]any{"items": items}, jobs...)
 }
 
 func (h *contribAdminRouter) handleGetFinal(w http.ResponseWriter, r *http.Request, _ contribAdminCtx) {
@@ -247,7 +247,7 @@ func (h *contribAdminRouter) handleRetry(w http.ResponseWriter, r *http.Request,
 	if !ok {
 		return
 	}
-	updated, err := h.cp.Retry(job.ID)
+	updated, err := h.cp.retryAs(ac.staff.ID, job.ID)
 	if err != nil {
 		contribError(w, http.StatusConflict, "bad_state", err.Error())
 		return
