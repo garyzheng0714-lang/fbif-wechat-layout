@@ -151,7 +151,13 @@ func (h *contribAdminRouter) handlePutAccess(w http.ResponseWriter, r *http.Requ
 	})
 }
 
-func (h *contribAdminRouter) handleListSubmissions(w http.ResponseWriter, _ *http.Request, _ contribAdminCtx) {
+// item 交给页面的一篇稿，并记下这个人看到的是哪一次失败，重跑时要核对（retryAs）。
+func (h *contribAdminRouter) item(ac contribAdminCtx, j contribJob) contribAdminSubmissionDTO {
+	h.cp.showFailure(ac.staff.ID, j)
+	return toContribAdminSubmission(j)
+}
+
+func (h *contribAdminRouter) handleListSubmissions(w http.ResponseWriter, _ *http.Request, ac contribAdminCtx) {
 	jobs, err := h.cp.store.all()
 	if err != nil {
 		contribError(w, http.StatusInternalServerError, "internal", "")
@@ -159,7 +165,7 @@ func (h *contribAdminRouter) handleListSubmissions(w http.ResponseWriter, _ *htt
 	}
 	items := make([]contribAdminSubmissionDTO, 0, len(jobs))
 	for _, j := range jobs {
-		items = append(items, toContribAdminSubmission(j))
+		items = append(items, h.item(ac, j))
 	}
 	sort.SliceStable(items, func(i, j int) bool {
 		return items[i].ReceivedAt > items[j].ReceivedAt
@@ -231,7 +237,7 @@ func (h *contribAdminRouter) handleDecide(w http.ResponseWriter, r *http.Request
 		return
 	}
 	h.cp.refreshCard(updated)
-	writeJSON(w, http.StatusOK, map[string]any{"item": toContribAdminSubmission(updated)})
+	writeJSON(w, http.StatusOK, map[string]any{"item": h.item(ac, updated)})
 }
 
 func (h *contribAdminRouter) handleRetry(w http.ResponseWriter, r *http.Request, ac contribAdminCtx) {
@@ -247,12 +253,12 @@ func (h *contribAdminRouter) handleRetry(w http.ResponseWriter, r *http.Request,
 	if !ok {
 		return
 	}
-	updated, err := h.cp.Retry(job.ID)
+	updated, err := h.cp.retryAs(ac.staff.ID, job.ID)
 	if err != nil {
 		contribError(w, http.StatusConflict, "bad_state", err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"item": toContribAdminSubmission(updated)})
+	writeJSON(w, http.StatusOK, map[string]any{"item": h.item(ac, updated)})
 }
 
 func (h *contribAdminRouter) handleAddComment(w http.ResponseWriter, r *http.Request, ac contribAdminCtx) {
@@ -318,7 +324,7 @@ func (h *contribAdminRouter) handleAddComment(w http.ResponseWriter, r *http.Req
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"comment": cmt,
-		"item":    toContribAdminSubmission(updated),
+		"item":    h.item(ac, updated),
 	})
 }
 

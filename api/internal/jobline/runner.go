@@ -172,13 +172,26 @@ func (r *Runner[J]) Fail(job J, cause error) {
 
 // retry 人点重跑：只有落了失败的能重跑。
 func (r *Runner[J]) Retry(id int64) (J, error) {
-	updated, swapped, err := r.jobs.UpdateIf(id, func(j J) bool { return r.rules.View(j).Stage == lineStageFailed }, r.rules.Restart)
+	return r.RetryIf(id, func(J) error { return nil })
+}
+
+// RetryIf 同 Retry，另加一道核对，和改状态在同一把锁里做；没过就原样不动，把原因交回去。
+func (r *Runner[J]) RetryIf(id int64, check func(J) error) (J, error) {
+	var refused error
+	updated, swapped, err := r.jobs.UpdateIf(id, func(j J) bool {
+		if r.rules.View(j).Stage != lineStageFailed {
+			refused = errors.New(r.rules.NotFailed(j))
+		} else {
+			refused = check(j)
+		}
+		return refused == nil
+	}, r.rules.Restart)
 	if err != nil {
 		var zero J
 		return zero, err
 	}
 	if !swapped {
-		return updated, errors.New(r.rules.NotFailed(updated))
+		return updated, refused
 	}
 	r.Kick(id)
 	return updated, nil

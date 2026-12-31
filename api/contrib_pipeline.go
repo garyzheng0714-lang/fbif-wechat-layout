@@ -85,6 +85,7 @@ type contribPipeline struct {
 	now         func() time.Time
 
 	draftRetries sync.Map // 任务编号 → contribDraftGrant，仅本实例有效
+	failuresSeen sync.Map // contribViewer → contribFailure，仅本实例有效
 
 	*jobline.Runner[contribJob] // 恢复、推进、没成再试（internal/jobline）
 }

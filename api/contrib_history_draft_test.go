@@ -8,9 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/riskcheck"
@@ -420,6 +423,114 @@ func TestContribPublishRetryNeverRewritesDraft(t *testing.T) {
 				}
 				if got.Stage != tc.stage || (tc.stage == contribStageFailed && !strings.Contains(got.Error, "核对")) {
 					t.Fatalf("应到 %s，实际 %s，提示 %q", tc.stage, got.Stage, got.Error)
+				}
+			})
+		}
+	}
+}
+
+// 停在写草稿那步的，重跑会重写草稿，只认看过这次失败的人。乙看过一次就没再刷新，这期间甲处理过，稿件换了版或又写过一次，
+// 编辑也改了后台：乙点几次都不能写。重新看过再点才写，只写一次。
+func TestContribStaleRetryNeverRewritesDraft(t *testing.T) {
+	const tok = "contrib-stale-retry-token-0123456789"
+	const approved, revised, rewritten = "公开没成，后来换了版", "写草稿没成，后来换了版", "同一版又写过一次"
+	t.Setenv(contribLineTest.tokenEnv, tok)
+	t.Setenv(publishAdminServiceTokenEnv, testPublishAdminToken)
+	caller := encodeAdminCaller(contribAdminCaller{ID: "FJY632B9P3E:on_b", CompanyCode: contribAdminCompanyCode, Departments: []string{contribMediaDeptName}})
+	for _, in := range []struct {
+		name, look, retry string
+		handler           func(*contribPipeline) http.Handler
+	}{
+		{"审稿后台", "/api/contrib/v1/admin/submissions", "/api/contrib/v1/admin/submissions/d_test/retry", contribHandler},
+		{"技术接口", "/api/publish/contrib-jobs/test/1", "/api/publish/contrib-jobs/test/1/retry", func(p *contribPipeline) http.Handler {
+			mux := http.NewServeMux()
+			registerContribRoutes(mux, &publishPipeline{contrib: contribLines{p}}, nil)
+			return mux
+		}},
+	} {
+		for meanwhile, path := range map[string]string{approved: "resume", revised: "revision", rewritten: "swapped"} {
+			t.Run(in.name+"/"+meanwhile, func(t *testing.T) {
+				env := newContribTestEnv(t)
+				p := env.p
+				p.Stop()
+				p.cards = nil
+				p.admin = newContribAdminService(t.TempDir(), nil, p.now)
+				at := time.Now() // 几次失败记在同一秒，也要分得开
+				p.now = func() time.Time { return at }
+				site := &lostReadbackSite{contribSiteAPI: env.site, steady: true}
+				p.site = func() (contribSiteAPI, error) { return site, nil }
+				handler := in.handler(p)
+
+				job := historicalDraftFile(t, env, "hex", path, "body")
+				advance := func(stage string) {
+					t.Helper()
+					p.Advance(job.ID)
+					var err error
+					if job, err = p.store.byID(job.ID); err != nil || job.Stage != stage {
+						t.Fatalf("应到 %s，实际 %s，提示 %q，错误 %v", stage, job.Stage, job.Error, err)
+					}
+				}
+				revise := func() {
+					t.Helper()
+					if _, changed, err := p.store.submit(env.sub(t, job.Version+1, "投稿新一版")); err != nil || !changed {
+						t.Fatalf("没收下新一版，错误 %v", err)
+					}
+				}
+				send := func(method, path string, want int) {
+					t.Helper()
+					req := httptest.NewRequest(method, path, nil)
+					req.Header.Set(contribTokenHeader, tok)
+					req.Header.Set(contribAdminUserHeader, caller)
+					req.Header.Set(publishAdminServiceHeader, testPublishAdminToken)
+					w := httptest.NewRecorder()
+					handler.ServeHTTP(w, req)
+					if w.Code != want {
+						t.Fatalf("%s %s 应回 %d，实际 %d：%s", method, path, want, w.Code, w.Body)
+					}
+				}
+
+				if meanwhile == revised {
+					revise()
+				}
+				advance(contribStageFailed)
+				if meanwhile != approved {
+					send(http.MethodPost, in.retry, http.StatusConflict) // 从没看过
+				}
+				send(http.MethodGet, in.look, http.StatusOK)
+
+				// 甲核对过后台，点了重跑。
+				site.steady = meanwhile != rewritten
+				if _, err := p.Retry(job.ID); err != nil {
+					t.Fatal(err)
+				}
+				if meanwhile == rewritten {
+					advance(contribStageStaging) // 写进去了，读回中断
+				} else {
+					advance(contribStageAwaitingReview)
+					if _, err := p.returnForRevisionWithName(job.ID, job.Version, job.CardBatch, "请重新交一版", "editor", ""); err != nil {
+						t.Fatal(err)
+					}
+					revise()
+				}
+				site.steady = true
+				if err := env.site.UpdateNews(context.Background(), foodtalks.News{ID: job.NewsID, Title: "编辑改题", Content: "<p>编辑又改</p>"}); err != nil {
+					t.Fatal(err)
+				}
+				before := len(env.site.snapshot())
+				advance(contribStageFailed)
+
+				for range 3 {
+					send(http.MethodPost, in.retry, http.StatusConflict)
+					advance(contribStageFailed)
+				}
+				if n := len(env.site.snapshot()) - before; n != 0 {
+					t.Fatalf("旧页面点重跑不该写站，实际写了 %d 次", n)
+				}
+				send(http.MethodGet, in.look, http.StatusOK)
+				send(http.MethodPost, in.retry, http.StatusOK)
+				advance(contribStageAwaitingReview)
+				if n := len(env.site.snapshot()) - before; n != 1 {
+					t.Fatalf("重新看过再点，应写站 1 次，实际 %d 次", n)
 				}
 			})
 		}

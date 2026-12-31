@@ -409,6 +409,43 @@ func (p *contribPipeline) restartJob(j *contribJob) {
 	}
 }
 
+// contribFailure 认出是哪一次失败：换了版、又写过草稿，或重跑后再停下，都不是同一次。
+type contribFailure struct {
+	version               int
+	stage, writeID, since string
+}
+
+func (j contribJob) failure() contribFailure {
+	return contribFailure{j.Version, j.FailedStage, j.DraftWriteID, j.FailingSince}
+}
+
+// contribViewer 谁在看哪个任务。
+type contribViewer struct {
+	who string
+	id  int64
+}
+
+// showFailure 把任务交给 who 看时，记下他看到的是哪一次失败。
+func (p *contribPipeline) showFailure(who string, j contribJob) {
+	if j.Stage == contribStageFailed {
+		p.failuresSeen.Store(contribViewer{who, j.ID}, j.failure())
+	}
+}
+
+// retryAs 人点重跑。写草稿那步的重跑算他核对过后台，会重写草稿（restartContrib），所以他看过的得是现在这次失败：
+// 旧页面没刷新，不知道稿件换过版、编辑又改过后台，不能当他同意。
+func (p *contribPipeline) retryAs(who string, id int64) (contribJob, error) {
+	return p.RetryIf(id, func(j contribJob) error {
+		if j.flash() || j.FailedStage != contribStageStaging {
+			return nil
+		}
+		if seen, _ := p.failuresSeen.Load(contribViewer{who, id}); seen == j.failure() {
+			return nil
+		}
+		return errors.New("没有重跑：你还没看过这次失败。请刷新页面（用接口的先重新查询这篇），看清失败原因、核对后台再点")
+	})
+}
+
 func contribReviewURLs(j contribJob) contribMediaURLs {
 	urls := contribMediaURLs{images: make(map[string]string, len(j.Images)), videos: make(map[string]string, len(j.Videos))}
 	for id, img := range j.Images {

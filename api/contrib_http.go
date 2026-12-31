@@ -335,6 +335,7 @@ func registerContribRoutes(mux *http.ServeMux, p *publishPipeline, auth *authSer
 			writeError(w, http.StatusNotFound, err.Error())
 			return
 		}
+		cp.showFailure(requestActor(r, auth).user.ID, job) // CI 令牌没登录，编号是空的，算同一个人
 		writeJSON(w, http.StatusOK, map[string]any{"job": job})
 	}))
 	mux.HandleFunc("POST /api/publish/contrib-jobs/{line}/{id}/retry", withPublishAdmin(auth, func(w http.ResponseWriter, r *http.Request) {
@@ -345,7 +346,7 @@ func registerContribRoutes(mux *http.ServeMux, p *publishPipeline, auth *authSer
 		if !ok {
 			return
 		}
-		job, err := cp.Retry(id)
+		job, err := cp.retryAs(requestActor(r, auth).user.ID, id)
 		if err != nil {
 			writeError(w, http.StatusConflict, err.Error())
 			return
