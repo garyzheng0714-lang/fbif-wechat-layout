@@ -517,6 +517,21 @@ for (const [when, start] of whileImporting) {
   })
 }
 
+it('FoodTalks：旧稿改过字，新稿没导完时换了拖尾方案，新稿导好了不算改过，AI 校对照样能改正', async () => {
+  await openWithFooter()
+  body.querySelector('p')!.textContent = '手改的字'
+  ctl.site()!.setBodyEdited(true)
+  const reading = hold()
+  await uploadUnfinished(async () => { await reading.wait; return NEW })
+  const { presets, presetId } = ctl.store.get().site!.footer!
+  ctl.site()!.setPreset(presets.find(preset => preset.id !== presetId)!.id)
+  reading.release()
+  await waitFor(() => expect(body.textContent).toContain(NEW))
+  await new Promise(done => setTimeout(done, 20))
+  expect(body.textContent).not.toContain('手改的字')
+  expect(ctl.articleSession().hasEditedBody).toBeFalsy()
+})
+
 /** 改字、撤销、复制都走页面上真的那一套。 */
 function editingPage() {
   const contentRef = { current: body as HTMLDivElement }

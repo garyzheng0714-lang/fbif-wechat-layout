@@ -568,9 +568,12 @@ export function createSiteEditor(deps: SiteDeps) {
     if (isReplacingArticle() || bodyEdited || meta.title) rollbackBeforeInput = shown()
   }
 
-  /** 重排预览里那篇，手改过正文就留着改的字。新稿没导完时要等它，排好换上去时再看一眼，等的工夫改的也算。 */
+  /**
+   * 重排预览里那篇，手改过正文就留着改的字，等的工夫改的也算。
+   * 新稿没导完时要等它，换上去的可能是新稿，旧稿改没改过不能算到它头上，所以到时候才看。
+   */
   function rerenderShown() {
-    const edited = shown().bodyEdited
+    const edited = !rollbackBeforeInput && bodyEdited
     deps.sync(true, { preserveEditedBody: () => edited || shown().bodyEdited })
   }
 
