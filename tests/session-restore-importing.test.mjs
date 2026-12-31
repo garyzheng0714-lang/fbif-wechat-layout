@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { EDITOR_EVENTS } from '../public/js/events.js';
+import * as drafts from '../public/js/session-restore.js';
 import { deferred } from './helpers/async.mjs';
 import { fakeWindow, memoryStorage } from './helpers/browser.mjs';
 
@@ -9,7 +10,7 @@ const ACCOUNTS = { 甲: 'ft-default', 乙: 'ft-series' };
 const ASKING = '问要不要恢复旧草稿';
 
 // 编辑器接上草稿模块。importing 是正在导入、还没上屏的那篇，html 是预览里的。
-function mountEditor(drafts, window, { rules, html = '' }) {
+function mountEditor(window, { rules, html = '' }) {
   const fire = name => window.dispatchEvent(new Event(name));
   let importing = '';
   let asking = false;
@@ -33,27 +34,26 @@ function mountEditor(drafts, window, { rules, html = '' }) {
     clear: () => { html = importing = ''; fire(EDITOR_EVENTS.cleared); },
     // 换同渠道的账号：没导完的先作废，屏幕上的稿跟着过去。
     use: account => { page.cancel(); window._activeRulePack = { id: ACCOUNTS[account] }; },
-    remount: options => mountEditor(drafts, window, options),
+    remount: options => mountEditor(window, options),
     leave: () => fire('beforeunload'),
   };
   return page;
 }
 
-// 打开一次网站编辑页：模块状态是新的，草稿存储沿用同一份，和刷新一样。rules 没给就是规则已经取好。
-let pages = 0;
-async function openPage(store, { build = 'one', account = '甲', ...options } = {}) {
-  const drafts = await import('../public/js/session-restore.js?page=' + ++pages);
+// 打开一次网站编辑页，草稿存储沿用同一份，和刷新一样。rules 没给就是规则已经取好。
+// 草稿模块全程用同一份，接上新编辑器就该从头算。每开一页另装一份的话，几百份都会算进覆盖率。
+function openPage(store, { build = 'one', account = '甲', ...options } = {}) {
   const window = Object.assign(fakeWindow('https://layout.test/ft/' + ACCOUNTS[account]), {
     __APP_BUILD_INFO: { build }, _activeRulePack: { id: ACCOUNTS[account] },
   });
   Object.assign(globalThis, { window, location: window.location, sessionStorage: store });
-  return mountEditor(drafts, window, options);
+  return mountEditor(window, options);
 }
 
 // 刷新后等它加载完，看到什么。
 async function reload(page, store, options) {
   page.leave();
-  const next = await openPage(store, options);
+  const next = openPage(store, options);
   await next.open();
   return next.seen();
 }
@@ -61,16 +61,16 @@ async function reload(page, store, options) {
 // 甲账号有一份没排完的旧稿。
 async function savedDraft() {
   const store = memoryStorage();
-  assert.equal(await reload(await openPage(store, { html: '旧稿' }), store), '旧稿');
+  assert.equal(await reload(openPage(store, { html: '旧稿' }), store), '旧稿');
   return store;
 }
 
 // 打开 account 就照着 steps 一步步做，规则到「规则回来」那步才回。
 async function play(store, account, steps) {
   let page, rules, opening;
-  const load = async () => {
+  const load = () => {
     rules = deferred();
-    page = await openPage(store, { rules: rules.promise, account });
+    page = openPage(store, { rules: rules.promise, account });
     opening = page.open();
   };
   const arrive = () => { rules.resolve(); return opening; };
@@ -85,7 +85,7 @@ async function play(store, account, steps) {
     换到甲: () => page.use('甲'),
     换到乙: () => page.use('乙'),
   };
-  await load();
+  load();
   for (const [at, step] of steps.entries()) await actions[step](at);
   return { page, arrive };
 }
@@ -146,7 +146,7 @@ test('没加载完就换账号，再刷新：清掉和换掉的稿不回来，�
 test('发了新版、旧稿要先问：导成新稿就不问了，没导成再问，没选就刷新下次还问', async () => {
   for (const [end, expected] of [['finish', '新稿'], ['fail', ASKING], ['cancel', ASKING]]) {
     const store = await savedDraft();
-    const page = await openPage(store, { build: 'two' });
+    const page = openPage(store, { build: 'two' });
     page.start('新稿');
     await page.open();
     assert.equal(page.seen(), '');
@@ -158,7 +158,7 @@ test('发了新版、旧稿要先问：导成新稿就不问了，没导成再�
 
 test('换了编辑器要重新等规则，上一个编辑器等着的那次不算数', async () => {
   const store = await savedDraft();
-  const loaded = await openPage(store);
+  const loaded = openPage(store);
   await loaded.open();
   const [before, now] = [deferred(), deferred()];
   const left = loaded.remount({ rules: before.promise });
