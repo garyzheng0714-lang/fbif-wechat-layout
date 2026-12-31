@@ -19,7 +19,7 @@ let activeDocumentID = '';
 let activeDocumentCreatedAt = '';
 let pendingRestore = null;
 let restoreEpoch = 0;
-// 旧草稿还没给用户看过（在等规则，或弹着提示等人选），或新稿还没排出来。这时预览空着不是用户清的稿，离开也不删草稿。
+// 打开以后旧草稿还没给用户看过：在等规则，或弹着提示等人选。这时预览空着不是用户清的稿，离开也不删草稿。
 let draftUnseen = false;
 // 编辑器接进来的引擎和提示：capture() 取快照、restore(snap) 放回、rerender() 按当前规则重排；
 // onNotice({ mismatches } | null) 旧草稿规则或版本对不上时让人选「恢复原稿」还是「按当前规则重排」。
@@ -438,7 +438,6 @@ export function bindChannelSwitcher() {
   });
   win.addEventListener(EDITOR_EVENTS.inputStarted, () => {
     restoreEpoch++;
-    draftUnseen = true;
     activeDocumentID = newDocumentID();
     activeDocumentCreatedAt = new Date().toISOString();
     pendingRestore = null;

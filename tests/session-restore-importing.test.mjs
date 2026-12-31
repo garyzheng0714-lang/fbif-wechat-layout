@@ -82,13 +82,15 @@ test('旧草稿还没放回来就刷新，草稿还在：规则没取到，或�
   assert.deepEqual(await reopened(store), ['旧稿']);
 });
 
-test('换到同一渠道的另一个账号清了稿，再换回来刷新，清掉的稿不会回来', async () => {
+test('换到同一渠道的另一个账号清了稿、又没导成新的，再换回来刷新，清掉的稿不会回来', async () => {
   const store = await savedDraft();
   const page = await openPage(store);
   await page.open();
   assert.deepEqual(page.restored, ['旧稿']);
   page.window._activeRulePack = { id: 'ft-series' };
   page.clear();
+  page.fire(EDITOR_EVENTS.inputStarted);
+  page.fire(EDITOR_EVENTS.inputFailed);
   page.window._activeRulePack = { id: 'ft-default' };
   page.fire('beforeunload');
   assert.deepEqual(await reopened(store), []);
