@@ -19,15 +19,11 @@ package main
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
-	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,15 +32,13 @@ import (
 	"fbif-wechat-layout/api/internal/feishucard"
 	"fbif-wechat-layout/api/internal/foodtalks"
 	"fbif-wechat-layout/api/internal/jobline"
-	"fbif-wechat-layout/api/internal/outbound"
 	"fbif-wechat-layout/api/internal/plaintext"
 	"fbif-wechat-layout/api/internal/riskcheck"
 )
 
 const (
-	contribConcurrent    = 2
-	contribGiveUpAfter   = 24 * time.Hour
-	contribImageMaxBytes = 12 << 20 // 投稿系统正文图 10 兆、封面 2 兆以内
+	contribConcurrent  = 2
+	contribGiveUpAfter = 24 * time.Hour
 	// contribCategorySourceType 来源类型仍按转载（SourceType 不动）；栏目不借转载那组，按投稿子类型放（contrib_category.go）。
 	// 进首页最新资讯（IsLatest，2026-12-03 用户定，框架方案待确认第 2 条）。
 	contribCategorySourceType = 1
@@ -154,27 +148,34 @@ func (j contribJob) cardPost() feishucard.Post {
 	return feishucard.Post{MessageID: j.CardMessageID, ChatID: j.CardChatID, Hash: j.CardHash}
 }
 
-// renderContribHTML 投稿正文排成 FoodTalks 网站的样子：默认规则包、不出页脚（开头、结尾都不加固定文字，不加署名、
-// 不加免责声明，2026-12-03 用户定，框架方案待确认第 9 条）、不算自家原创、出处写投稿公司。作者写的照原样排（asWritten）：
-// 不按公众号的规矩切文末导流段、不补也不改写「本文为…原创」声明、不删署名行（2026-12-03 用户：测试站复刻稿文末声明被改成
-// FBIF 原创、后面的商务合作和二维码全没了，「这些毛病全部都要改」）。和投稿系统的假排版工具传的一样。
+// renderContribHTML 投稿正文排成 FoodTalks 网站的样子：默认规则包、不算自家原创、出处优先用表单来源（空则回落投稿公司）。
+// 作者写的正文照原样排（asWritten）：不按公众号规矩切文末导流段、不补也不改写「本文为…原创」免责声明、不删署名行
+// （2026-12-03 用户：测试站复刻稿文末声明被改成 FBIF 原创、后面的商务合作和二维码全没了，「这些毛病全部都要改」）。
+// 2026-12-31 运营参考 news/63680 调整：客户投稿资讯开启页脚（withFooter: true），在顶部补原创署名行、在文末补「提示：」+
+// 网站常规拖尾（不加「不代表FoodTalks立场」免责声明句）；客户快讯不加头尾（withFooter: false）。和投稿系统的假排版工具传的一样。
 func renderContribHTML(ctx context.Context, c contribContent, member contribMember, ref contribImageRef) (publishRenderResult, error) {
 	return callRenderService(ctx, contribRenderRequest(c, member, ref))
 }
 
 // contribRenderRequest 交给渲染服务的整份请求；testdata/contrib-render-request.json 存一份样例，Node 测试拿它真排一遍网站。
 func contribRenderRequest(c contribContent, member contribMember, ref contribImageRef) map[string]any {
-	return map[string]any{
+	req := map[string]any{
 		"title":      c.Title,
 		"source":     "",
 		"blocks":     c.layoutBlocks(ref),
 		"isRepost":   false,
-		"withFooter": false,
+		"withFooter": !c.flash(),
 		"asWritten":  true,
 		"packId":     "ft-default",
 		"ruleMode":   "latest",
-		"provenance": articleProvenance{Original: false, Source: member.Company},
+		"provenance": articleProvenance{Original: false, Source: contribSourceNameFor(c, member)},
 	}
+	if !c.flash() {
+		if author := strings.TrimSpace(c.Author); author != "" {
+			req["author"] = author
+		}
+	}
+	return req
 }
 
 func (p *contribPipeline) submit(sub contribSubmission) (contribJob, bool, error) {
@@ -293,8 +294,12 @@ func contribFinalHash(j contribJob) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
+func contribSourceNameFor(c contribContent, member contribMember) string {
+	return strings.TrimSpace(plaintext.FirstNonEmpty(strings.TrimSpace(c.SourceName), member.Company))
+}
+
 func contribSourceName(j contribJob) string {
-	return strings.TrimSpace(plaintext.FirstNonEmpty(strings.TrimSpace(j.Content.SourceName), j.Member.Company))
+	return contribSourceNameFor(j.Content, j.Member)
 }
 
 // contribSummary 客户写的摘要；没写取正文前 100 字（同文章的兜底），图片、视频的说明不算。
@@ -772,82 +777,6 @@ func (p *contribPipeline) reclaimFlash(ctx context.Context, site contribSiteAPI,
 func contribFlashFingerprint(title, content string) string {
 	sum := sha256.Sum256([]byte(strings.TrimSpace(title) + "\x00" + siteBody(content)))
 	return hex.EncodeToString(sum[:])
-}
-
-// mirrorImage 从投稿系统取这张图，sha256 对上才传图床，传完读回来再对一次。
-func (p *contribPipeline) mirrorImage(ctx context.Context, draftID, id string, img contribImage) (string, error) {
-	data, err := p.fetchImage(ctx, img.URL)
-	if err != nil {
-		return "", fmt.Errorf("取图 %s：%w", id, err)
-	}
-	if got := sha256Hex(data); got != img.SHA256 {
-		return "", fmt.Errorf("%w：图 %s 取回来的和交稿时记的不一样（sha256 %s，应为 %s）", errContribNeedsPerson, id, got[:12], img.SHA256[:12])
-	}
-	mime := http.DetectContentType(data)
-	ext := map[string]string{"image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif"}[mime]
-	if ext == "" {
-		return "", fmt.Errorf("%w：图 %s 不是 jpg、png、gif（%s）", errContribNeedsPerson, id, mime)
-	}
-	stored, err := p.storeImage(ctx, "contrib-"+draftID+"-"+id+ext, mime, data)
-	if err != nil {
-		return "", fmt.Errorf("传图 %s：%w", id, err)
-	}
-	back, err := p.fetchImage(ctx, stored)
-	if err != nil {
-		return "", fmt.Errorf("读回图 %s：%w", id, err)
-	}
-	if sha256Hex(back) != img.SHA256 {
-		return "", fmt.Errorf("%w：图 %s 传上图床后读回来不是同一张（%s）", errContribNeedsPerson, id, stored)
-	}
-	return stored, nil
-}
-
-func sha256Hex(b []byte) string {
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
-}
-
-var contribImageClient = &http.Client{
-	Timeout:       60 * time.Second,
-	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-}
-
-func fetchContribImage(ctx context.Context, rawURL string) ([]byte, error) {
-	u, err := url.Parse(rawURL)
-	if err != nil || u.Scheme != "https" || u.Host == "" {
-		return nil, errors.New("图片地址不对")
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", "FBIF-layout-contrib/1")
-	resp, err := contribImageClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
-	}
-	data, err := outbound.ReadBounded(resp.Body, contribImageMaxBytes)
-	if err != nil {
-		return nil, err
-	}
-	return data, nil
-}
-
-func storeContribImage(ctx context.Context, name, mime string, data []byte) (string, error) {
-	results, err := ossUploadByBase64Images(ctx, map[string]string{name: "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)})
-	if err != nil {
-		return "", err
-	}
-	stored := outbound.PublicMediaURL(strings.TrimSpace(results[name]))
-	if stored == "" {
-		return "", errors.New("图床没回地址")
-	}
-	return stored, nil
 }
 
 // restartContrib 人点重跑（管理员确认过后台的情况再点）：回到没成的那一步。建草稿结果不确定的，确认后台没有才重跑。

@@ -17,6 +17,7 @@ const MEDIA_SELECTOR = 'img, video, audio, iframe, table, hr, svg'
 const FOOTER_MARKER = 'fbif-preview-footer'
 const SITE_FOOTER_START_MARKER = 'fbif-site-footer-start'
 const FLUSH_INLINE_EDIT_EVENT = 'fbif:flush-inline-edit'
+export const RECHECK_INLINE_TEXT_EVENT = 'fbif:recheck-inline-text'
 const OPENING_ATTRIBUTION_RE = /原创|转载|来源|出处|授权发布/
 const INVISIBLE_TEXT_RE = /[\s\u00a0\u200b\u200c\u200d\ufeff]+/g
 
@@ -290,10 +291,7 @@ export function flushInlineEdit(contentEl: HTMLElement | null | undefined) {
   const residual = contentEl.querySelector<HTMLElement>('.ed-inline-editing')
   if (residual) {
     residual.blur()
-    residual.contentEditable = 'inherit'
-    residual.removeAttribute('contenteditable')
-    residual.classList.remove('ed-inline-editing')
-    if (!residual.getAttribute('class')) residual.removeAttribute('class')
+    restoreEditAttrs(residual, null)
     cleanupEmptiedBlock(residual, contentEl)
   }
 }
@@ -487,9 +485,23 @@ export function clampBubblePosition(
 interface ActiveSnapshot {
   fullHtml: string
   elHtml: string
-  hadClass: boolean
-  prevClass: string | null
   prevContentEditable: string | null
+  hadInput?: boolean
+}
+
+// 选删再重输可以得到完全一样的 HTML。仅通知校对器复核原位，不产生整页撤销记录。
+function recheckInlineText(el: HTMLElement, snap: ActiveSnapshot | null) {
+  if (snap?.hadInput) el.dispatchEvent(new Event(RECHECK_INLINE_TEXT_EVENT, { bubbles: true }))
+}
+
+const INLINE_EDIT_CLASS = 'ed-inline-editing'
+
+function enterEdit(el: HTMLElement) {
+  el.setAttribute('contenteditable', 'true')
+  el.contentEditable = 'true'
+  // 校对高亮从末尾独立移除。编辑标记放在开头，保留原有空白及空 class 与无 class 的区别。
+  const classes = el.getAttribute('class')
+  el.setAttribute('class', classes === null ? INLINE_EDIT_CLASS : INLINE_EDIT_CLASS + ' ' + classes)
 }
 
 function restoreEditAttrs(el: HTMLElement, snap: ActiveSnapshot | null) {
@@ -500,10 +512,10 @@ function restoreEditAttrs(el: HTMLElement, snap: ActiveSnapshot | null) {
     el.setAttribute('contenteditable', snap.prevContentEditable)
     el.contentEditable = snap.prevContentEditable
   }
-  el.classList.remove('ed-inline-editing')
-  if (snap && !snap.hadClass && !el.getAttribute('class')) {
-    el.removeAttribute('class')
-  }
+  const classes = el.getAttribute('class')
+  if (classes === INLINE_EDIT_CLASS) el.removeAttribute('class')
+  else if (classes?.startsWith(INLINE_EDIT_CLASS + ' ')) el.setAttribute('class', classes.slice(INLINE_EDIT_CLASS.length + 1))
+  else if (classes) el.classList.remove(INLINE_EDIT_CLASS)
 }
 
 export function SiteBodyEditor({
@@ -537,6 +549,11 @@ export function SiteBodyEditor({
       return
     }
 
+    const onInput = (event: Event) => {
+      const snap = activeSnapshotRef.current
+      if (snap && activeElRef.current?.contains(event.target as Node)) snap.hadInput = true
+    }
+
     const commitActive = () => {
       const el = activeElRef.current
       const snap = activeSnapshotRef.current
@@ -552,6 +569,8 @@ export function SiteBodyEditor({
       }
       if (snap && el.innerHTML !== snap.elHtml) {
         onRecordEdit(snap.fullHtml, 'text')
+      } else {
+        recheckInlineText(el, snap)
       }
     }
 
@@ -609,13 +628,9 @@ export function SiteBodyEditor({
       activeSnapshotRef.current = {
         fullHtml: contentEl.innerHTML,
         elHtml: editable.innerHTML,
-        hadClass: editable.hasAttribute('class'),
-        prevClass: editable.getAttribute('class'),
         prevContentEditable: editable.getAttribute('contenteditable'),
       }
-      editable.setAttribute('contenteditable', 'true')
-      editable.contentEditable = 'true'
-      editable.classList.add('ed-inline-editing')
+      enterEdit(editable)
       activeElRef.current = editable
       lastCandidateRef.current = null
       setDeletePos(null)
@@ -703,6 +718,7 @@ export function SiteBodyEditor({
 
     contentEl.addEventListener('click', onClick)
     contentEl.addEventListener('focusout', onFocusOut)
+    contentEl.addEventListener('input', onInput)
     contentEl.addEventListener('paste', onPaste)
     contentEl.addEventListener('keydown', onKeyDown)
     contentEl.addEventListener('mousemove', onMouseMove)
@@ -724,6 +740,7 @@ export function SiteBodyEditor({
       commitActive()
       contentEl.removeEventListener('click', onClick)
       contentEl.removeEventListener('focusout', onFocusOut)
+      contentEl.removeEventListener('input', onInput)
       contentEl.removeEventListener('paste', onPaste)
       contentEl.removeEventListener('keydown', onKeyDown)
       contentEl.removeEventListener('mousemove', onMouseMove)
@@ -782,28 +799,28 @@ export function SiteBodyEditor({
     // 先还原编辑态属性再取撤销前快照，避免撤销栈或持久化 HTML 混入 contenteditable / ed-inline-editing。
     restoreEditAttrs(activeEl, snap)
     const beforeConvertHtml = contentEl.innerHTML
-    const hadTextChanges = !!snap && activeEl.innerHTML !== snap.elHtml
+    // 校对历史按回调当时的 DOM 记录位置。换标签会增删空行，先在原段提交未失焦的输入。
+    const inputHtml = activeEl.innerHTML
+    if (snap && inputHtml !== snap.elHtml) {
+      activeSnapshotRef.current = { ...snap, fullHtml: beforeConvertHtml, elHtml: inputHtml }
+      onRecordEdit(snap.fullHtml, 'text')
+    } else {
+      recheckInlineText(activeEl, snap)
+    }
     const converted = convertBlockLevel(activeEl, target, contentEl)
     if (!converted) {
-      activeEl.setAttribute('contenteditable', 'true')
-      activeEl.contentEditable = 'true'
-      activeEl.classList.add('ed-inline-editing')
+      enterEdit(activeEl)
       return
     }
     const cleanAfterHtml = contentEl.innerHTML
-    if (hadTextChanges && snap) onRecordEdit(snap.fullHtml, 'text')
     onRecordEdit(beforeConvertHtml, 'text')
 
     activeSnapshotRef.current = {
       fullHtml: cleanAfterHtml,
       elHtml: converted.innerHTML,
-      hadClass: converted.hasAttribute('class'),
-      prevClass: converted.getAttribute('class'),
       prevContentEditable: converted.getAttribute('contenteditable'),
     }
-    converted.setAttribute('contenteditable', 'true')
-    converted.contentEditable = 'true'
-    converted.classList.add('ed-inline-editing')
+    enterEdit(converted)
     activeElRef.current = converted
     converted.focus({ preventScroll: true })
 

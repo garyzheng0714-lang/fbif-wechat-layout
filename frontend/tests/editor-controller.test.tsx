@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { App } from '../src/app/App'
 import { UserContext } from '../src/app/user'
 import { createEditorController, type EditorController } from '../src/editor/controller'
-import { loadEditorKernel, type ChromeState, type EngineHost, type Template } from '../src/editor/kernel'
+import { loadEditorKernel, type ChromeState, type EditorKernel, type EngineHost, type Template } from '../src/editor/kernel'
 import { emitRulesChanged } from '../src/lib/rule-events'
 import { navigate, openSection } from '../src/lib/route'
 import { chooseOption, kernelFromPublic } from './admin-harness'
@@ -41,6 +41,8 @@ vi.mock('../src/lib/kernel', async original => ({
   kernel: async (path: string) => {
     if (path.startsWith('templates/')) return getTemplate(path.slice('templates/'.length, -3))
     if (path === 'editor-session.js') return {
+      locateTextFix: (await kernelFromPublic<{ locate: EditorKernel['locateTextFix'] }>('text-fixes.js')).locate,
+      fixHtmlLines: (await kernelFromPublic<Pick<EditorKernel, 'fixHtmlLines'>>('text-fixes.js')).fixHtmlLines,
       initialChromeState: (): ChromeState => ({
         view: 'empty', bodyOnly: false, title: '', date: '', status: '', error: '', processing: false,
         progress: { visible: false, percent: 0, text: '', complete: false }, file: null,

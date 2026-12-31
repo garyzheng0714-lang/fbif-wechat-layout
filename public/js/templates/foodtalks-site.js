@@ -869,7 +869,7 @@ function render(rawElems, config = {}, review, footerCtx = {}) {
   const mods = config.modules || {};
   const bottomBlocks = mods.bottom_blocks;
   const { preset: activePreset, override } = footerCtx;
-  if (activePreset.blocks) {
+  if (!footerCtx.skipBottomBlocks && activePreset.blocks) {
     const footerHtml = renderBottomBlocksHtml(bottomBlocks, override, siteBlockRenderers(mods.asset_library, 'ft-default'), {
       presetId: activePreset.id,
     });
@@ -1152,8 +1152,10 @@ export default {
         tipTitle: String(data.original_title || '').trim() || title,
         resolveTipSourceUrl: repost => pickSiteTipSourceUrl(data, elems, repost),
         sourceName: data.source_name,
+        author: data.author,
         provenance: data.provenance,
         asWritten,
+        withFooter: opts?.withFooter !== false,
       },
       // 投稿（asWritten）的标题是作者自己标的：不把加粗段猜成标题、不删「01」这类章节号标题。
       decideHeadings: !asWritten,

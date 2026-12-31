@@ -245,7 +245,7 @@ function siteEngineConfig(flat, entry, { withFooter }) {
 // asWritten：客户投稿（api/contrib_pipeline.go）照作者写的排，不切公众号导流尾、不补不改写文末声明、不删署名、
 // 标题级别照作者选的（只对 FoodTalks 网站渲染器有意义，文章线不传）。
 export async function renderArticle({
-  packId = 'fbif', title, source, sourceName, blocks, isRepost = true, withFooter = true,
+  packId = 'fbif', title, source, sourceName, author, blocks, isRepost = true, withFooter = true,
   ruleMode = 'latest', ruleSnapshot, originalTitle, provenance, asWritten = false,
 } = {}) {
   const channel = Object.prototype.hasOwnProperty.call(CHANNELS, packId) ? CHANNELS[packId] : null;
@@ -269,8 +269,8 @@ export async function renderArticle({
     : mpEngineConfig({ flat, behavior: entry.behavior });
   const context = createRenderContext({ pack: channel.pack, rawRule, engineConfig });
   const result = template.processBlocks(
-    { title: title || '', source: source || '', source_name: sourceName || '', blocks, original_title: originalTitle || '', provenance },
-    { isRepost: isRepost !== false, asWritten: asWritten === true, context },
+    { title: title || '', source: source || '', source_name: sourceName || '', author: author || '', blocks, original_title: originalTitle || '', provenance },
+    { isRepost: isRepost !== false, asWritten: asWritten === true, withFooter: withFooter !== false, context },
   );
   // 复制层内联：网站按网站排版配置，公众号按扁平规则参数。
   const config = channel.siteEngine ? engineConfig : flat;

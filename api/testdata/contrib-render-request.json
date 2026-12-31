@@ -1,5 +1,6 @@
 {
   "asWritten": true,
+  "author": "张三",
   "blocks": [
     {
       "k": "txt",
@@ -287,5 +288,5 @@
   "ruleMode": "latest",
   "source": "",
   "title": "「新品」A\u0026B 公司发布 \u003c低糖\u003e 酸奶",
-  "withFooter": false
+  "withFooter": true
 }

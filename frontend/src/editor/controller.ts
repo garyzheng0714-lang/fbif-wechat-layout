@@ -652,7 +652,7 @@ export function createEditorController({
       canonicalizeURL()
       currentTemplateId = pack.templateId
       if (channel === 'ft') {
-        site = createSiteEditor({
+        const editor = createSiteEditor({
           k,
           pack: () => pack,
           engine: () => engine,
@@ -664,6 +664,13 @@ export function createEditorController({
           sync: (rerender, opts) => void syncEngineConfig(rerender, opts),
           onChange: view => store.set({ site: view }),
         })
+        site = {
+          ...editor,
+          setBodyEdited(edited) {
+            if (edited && ftCheck) engine?.syncSiteProofHistory?.('edit')
+            editor.setBodyEdited(edited)
+          },
+        }
       }
       if (channel === 'mp') {
         mp = createMpEditor({
@@ -860,7 +867,15 @@ export function createEditorController({
         getTitleEl: refsTitle,
         getContentEl: () => host.contentArea,
         getSession: () => engine?.getArticleSession(),
-        setTextFixes: (fixes: Json) => engine?.setTextFixes(fixes),
+        setTextFixes: async (fixes: Json) => {
+          flushInlineEdit(host.contentArea)
+          const id = store.get().articleId
+          const ok = await engine?.setTextFixes(fixes, { bodyEdited: !!store.get().site?.bodyEdited })
+          if (!ok && !disposed && id === store.get().articleId) {
+            toast('正文已变化，无法安全应用这次校对。已保留当前内容，请核对后手动修改。', 'warning')
+          }
+          return ok
+        },
         onChange: (next: CheckState | null) => store.set({ ftCheck: next }),
       })
       cleanups.push(() => ftCheck?.destroy())
@@ -992,23 +1007,31 @@ export function createEditorController({
     // 复制
     copy: () => void engine?.copyContent(),
     retryUpload: () => void engine?.retryUpload(),
-    syncFailedImageMarks: () => engine?.syncFailedImageMarks?.(),
+    // 整页撤销刚恢复预览 DOM，同步手动稿校对和图片标记。
+    syncFailedImageMarks: () => {
+      if (ftCheck && engine?.syncSiteProofHistory?.('undo') === false) {
+        toast('已保留撤销后的正文，部分校对位置已变化，请手动核对。', 'warning')
+      }
+      engine?.syncFailedImageMarks?.()
+    },
     /** 公众号编辑器的载体、AI 校对、底部区域、更多文章；FoodTalks 编辑器是 null。 */
     mp: () => mp,
     /** FoodTalks 编辑器的文章信息、原创/转载、拖尾；公众号编辑器是 null。 */
     site: () => site,
     /** FoodTalks 编辑器的 AI 校对操作（手动贴链接且有发稿权限时可用）。 */
-    ftCheckActions: () =>
-      ftCheck
-        ? {
-            retry: () => ftCheck?.retry(),
-            fixAll: () => ftCheck?.fixAll(),
-            fix: (i: number) => ftCheck?.fix(i),
-            undo: (i: number) => ftCheck?.undo(i),
-            show: (kind: 'fixes' | 'issues' | 'notes', i: number) => ftCheck?.show(kind, i),
-            setNotesOpen: (open: boolean) => ftCheck?.setNotesOpen(open),
-          }
-        : null,
+    ftCheckActions: () => {
+      if (!ftCheck) return null
+      const id = store.get().articleId
+      const current = () => !disposed && id === store.get().articleId ? ftCheck : null
+      return {
+        retry: () => current()?.retry(),
+        fixAll: () => current()?.fixAll(),
+        fix: (i: number) => current()?.fix(i),
+        undo: (i: number) => current()?.undo(i),
+        show: (kind: 'fixes' | 'issues' | 'notes', i: number) => current()?.show(kind, i),
+        setNotesOpen: (open: boolean) => current()?.setNotesOpen(open),
+      }
+    },
     /** 读取当前导入会话（供 FoodTalks 发稿态读封面、摘要、来源等）。 */
     articleSession: () => engine?.getArticleSession() ?? null,
     /** 当前导入链接（无链接为空）。 */
@@ -1019,6 +1042,8 @@ export function createEditorController({
     openReprintView(title: string) {
       host.set({ view: 'article', bodyOnly: false, title, error: '', status: '' })
     },
+    locateTextFix: (...args: Parameters<EditorKernel['locateTextFix']>) => k?.locateTextFix?.(...args),
+    fixHtmlLines: (...args: Parameters<EditorKernel['fixHtmlLines']>) => k?.fixHtmlLines?.(...args),
     /** 登记外部文章源（自动转载单与 FoodTalks 预览区行内编辑），供切账号时无损带走文章。 */
     setExternalArticleSource(source: (() => ExternalArticleSnapshot | null) | null) {
       externalArticleSource = source
