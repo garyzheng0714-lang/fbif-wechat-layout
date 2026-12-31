@@ -5,8 +5,8 @@ import (
 	"errors"
 	"reflect"
 	"strings"
-	"sync"
 	"testing"
+	"time"
 
 	"fbif-wechat-layout/api/internal/foodtalks"
 )
@@ -365,7 +365,7 @@ func (s *rejectedUpdateSite) UpdateNews(ctx context.Context, n foodtalks.News) e
 	return s.contribSiteAPI.UpdateNews(ctx, n)
 }
 
-// 第二版更新被 FoodTalks 当场拒收（红线 26），或者写入前没读回来：站上没动，好了自己接着写。
+// 写第二版草稿、点通过后公开，都一样。被 FoodTalks 当场拒收（红线 26），或者写入前没读回来：站上没动，好了自己接着写，只写一次。
 // 等的时候编辑改过草稿，或者根本不知道写没写进去，照样停下等人。
 func TestContribRejectedUpdateResumesByItself(t *testing.T) {
 	for _, tc := range []struct {
@@ -383,155 +383,208 @@ func TestContribRejectedUpdateResumesByItself(t *testing.T) {
 		{"紧贴写入没读回来", errors.New("连接中断"), 2, false, true},
 		{"紧贴写入没读回来，编辑又改过", errors.New("连接中断"), 2, true, false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			// 只手动推进，避免后台调度与断言竞争。
-			env := newContribTestEnv(t)
-			p, ctx := env.p, context.Background()
-			p.Stop()
-			p.cards = nil
-			site := &rejectedUpdateSite{contribSiteAPI: env.site}
-			p.site = func() (contribSiteAPI, error) { return site, nil }
-			job, _, err := p.store.submit(env.sub(t, 1, "投稿原题"))
-			if err != nil {
-				t.Fatal(err)
+		for _, publish := range []bool{false, true} {
+			name, title, stage, done := "写第二版，"+tc.name, "投稿第二版", contribStageStaging, contribStageAwaitingReview
+			if publish {
+				name, title, stage, done = "公开，"+tc.name, "投稿原题", contribStagePublishing, contribStagePublished
 			}
-			advance := func() contribJob {
-				t.Helper()
-				p.Advance(job.ID)
-				j, err := p.store.byID(job.ID)
+			t.Run(name, func(t *testing.T) {
+				// 只手动推进，避免后台调度与断言竞争。
+				env := newContribTestEnv(t)
+				p, ctx := env.p, context.Background()
+				p.Stop()
+				p.cards = nil
+				site := &rejectedUpdateSite{contribSiteAPI: env.site}
+				p.site = func() (contribSiteAPI, error) { return site, nil }
+				job, _, err := p.store.submit(env.sub(t, 1, "投稿原题"))
 				if err != nil {
 					t.Fatal(err)
 				}
-				return j
-			}
-			first := advance()
-			if _, err := p.returnForRevisionWithName(job.ID, 1, first.CardBatch, "请修改", "editor", ""); err != nil {
-				t.Fatal(err)
-			}
-			if _, changed, err := p.store.submit(env.sub(t, 2, "投稿第二版")); err != nil || !changed {
-				t.Fatalf("没收下第二版，错误 %v", err)
-			}
-
-			site.err, site.reads, site.readAt = tc.cause, 0, tc.readAt
-			if got := advance(); got.Stage != contribStageStaging || got.RetryAt == "" || !strings.Contains(got.Error, tc.cause.Error()) {
-				t.Fatalf("没写成应记下原因、排好重试，阶段 %s，错误 %s", got.Stage, got.Error)
-			}
-			site.err = nil
-			want := "投稿第二版"
-			if !tc.resumes {
-				want = "投稿原题"
-			}
-			if tc.edited {
-				want = "编辑改题"
-				if err := env.site.UpdateNews(ctx, foodtalks.News{ID: first.NewsID, Title: want, Content: "<p>编辑又改</p>"}); err != nil {
+				advance := func() contribJob {
+					t.Helper()
+					p.Advance(job.ID)
+					j, err := p.store.byID(job.ID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return j
+				}
+				first := advance()
+				if publish {
+					_, err = p.approveWithName(job.ID, 1, first.CardBatch, "editor", "")
+				} else if _, err = p.returnForRevisionWithName(job.ID, 1, first.CardBatch, "请修改", "editor", ""); err == nil {
+					_, _, err = p.store.submit(env.sub(t, 2, title))
+				}
+				if err != nil {
 					t.Fatal(err)
 				}
-			}
 
-			got := advance() // 到点自己重试
-			d, err := env.site.GetNews(ctx, first.NewsID)
-			if err != nil || d.Title != want || got.NewsID != first.NewsID {
-				t.Fatalf("后台这篇应是「%s」，实际「%s」，编号 %d，错误 %v", want, d.Title, got.NewsID, err)
-			}
-			if tc.resumes {
-				if got.Stage != contribStageAwaitingReview || got.StagedVersion != 2 || !got.matchesDraft(d) || got.checkDraftWrite() != nil {
-					t.Fatalf("凭证好了应自己写完并送审，阶段 %s，错误 %s", got.Stage, got.Error)
+				site.err, site.reads, site.readAt = tc.cause, 0, tc.readAt
+				if got := advance(); got.Stage != stage || got.RetryAt == "" || !strings.Contains(got.Error, tc.cause.Error()) {
+					t.Fatalf("没写成应记下原因、排好重试，阶段 %s，错误 %s", got.Stage, got.Error)
 				}
-			} else if got.Stage != contribStageFailed || got.RetryAt != "" || !strings.Contains(got.Error, "核对") {
-				t.Fatalf("应停下等人核对，阶段 %s，错误 %s", got.Stage, got.Error)
-			}
-		})
-	}
-}
+				site.err = nil
+				want, writes := title, 2
+				switch {
+				case tc.edited:
+					want = "编辑改题"
+					if err := env.site.UpdateNews(ctx, foodtalks.News{ID: first.NewsID, Title: want, Content: "<p>编辑又改</p>"}); err != nil {
+						t.Fatal(err)
+					}
+				case !tc.resumes:
+					want, writes = "投稿原题", 1
+				}
 
-// editWhileSavingSite 读回后台那篇以后，任务下一次落盘那会儿，编辑又存了一次。
-type editWhileSavingSite struct {
-	contribSiteAPI
-	store *contribJobStore
-	edit  func()
-}
-
-func (s *editWhileSavingSite) GetNews(ctx context.Context, id int64) (foodtalks.NewsDetail, error) {
-	d, err := s.contribSiteAPI.GetNews(ctx, id)
-	if s.edit != nil {
-		s.store.OnWrite(sync.OnceFunc(s.edit))
-		s.edit = nil
-	}
-	return d, err
-}
-
-// 核对过、留完底还要落盘，这会儿编辑又存了一次，不能拿刚才的核对去盖。停下等人，重新核对再点才写，留的底是最新那份。
-func TestContribEditWhileSavingIsKept(t *testing.T) {
-	for _, manual := range []bool{false, true} {
-		name := "正常换版"
-		if manual {
-			name = "人工重跑"
+				got := advance() // 到点自己重试
+				d, err := env.site.GetNews(ctx, first.NewsID)
+				if n := len(env.site.snapshot()); err != nil || d.Title != want || n != writes || got.NewsID != first.NewsID ||
+					(d.PublishStatus == foodtalks.PublishStatusPublished) != (publish && tc.resumes) {
+					t.Fatalf("后台这篇应是「%s」、共写 %d 次，实际「%s」、写 %d 次，公开状态 %d，编号 %d，错误 %v", want, writes, d.Title, n, d.PublishStatus, got.NewsID, err)
+				}
+				if tc.resumes {
+					if got.Stage != done || got.StagedVersion != got.Version || !got.matchesDraft(d) || got.checkDraftWrite() != nil {
+						t.Fatalf("好了应自己写完，阶段 %s，错误 %s", got.Stage, got.Error)
+					}
+				} else if got.Stage != contribStageFailed || got.RetryAt != "" || !strings.Contains(got.Error, "核对") {
+					t.Fatalf("应停下等人核对，阶段 %s，错误 %s", got.Stage, got.Error)
+				}
+			})
 		}
-		t.Run(name, func(t *testing.T) {
-			// 只手动推进，避免后台调度与断言竞争。
-			env := newContribTestEnv(t)
-			p, ctx := env.p, context.Background()
-			p.Stop()
-			p.cards = nil
-			site := &editWhileSavingSite{contribSiteAPI: env.site, store: p.store}
-			p.site = func() (contribSiteAPI, error) { return site, nil }
-			job, _, err := p.store.submit(env.sub(t, 1, "投稿原题"))
+	}
+}
+
+// 核对、留底、登记意图、收回执都要落盘。不管编辑正好赶在哪一次落盘时又存了稿，他那份要么还在站上，要么在留底里。
+// 因此停下的，依据和意图都像没写过一样。人重新核对再点，写草稿的才写一次、留底是他最后存的那份，公开的还是不盖。
+func TestContribEditWhileSavingIsKept(t *testing.T) {
+	const edited = "编辑又改题"
+	run := func(t *testing.T, path string, nth int) bool {
+		// 只手动推进，避免后台调度与断言竞争。
+		env := newContribTestEnv(t)
+		p, ctx := env.p, context.Background()
+		p.Stop()
+		p.cards = nil
+		job, _, err := p.store.submit(env.sub(t, 1, "投稿原题"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		advance := func() contribJob {
+			t.Helper()
+			p.Advance(job.ID)
+			j, err := p.store.byID(job.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			advance := func(stage string) contribJob {
-				t.Helper()
-				p.Advance(job.ID)
-				j, err := p.store.byID(job.ID)
-				if err != nil || j.Stage != stage {
-					t.Fatalf("应到 %s，实际 %s，提示 %q，错误 %v", stage, j.Stage, j.Error, err)
-				}
-				return j
+			return j
+		}
+		edit := func(title string) {
+			if err := env.site.UpdateNews(ctx, foodtalks.News{ID: job.NewsID, Title: title, Content: "<p>编辑改稿</p>"}); err != nil {
+				t.Error(err)
 			}
-			retry := func() {
-				t.Helper()
-				if _, err := p.Retry(job.ID); err != nil {
-					t.Fatal(err)
-				}
-			}
-			first := advance(contribStageAwaitingReview)
-			if _, err := p.returnForRevisionWithName(job.ID, 1, first.CardBatch, "请修改", "editor", ""); err != nil {
-				t.Fatal(err)
-			}
-			if _, changed, err := p.store.submit(env.sub(t, 2, "投稿第二版")); err != nil || !changed {
-				t.Fatalf("没收下第二版，错误 %v", err)
-			}
-			edit := func(title string) {
-				if err := env.site.UpdateNews(ctx, foodtalks.News{ID: first.NewsID, Title: title, Content: "<p>编辑改稿</p>"}); err != nil {
-					t.Error(err)
-				}
-			}
-			if manual {
-				edit("编辑改题")
-				advance(contribStageFailed)
-				retry()
-			}
+		}
+		job = advance()
+		if path == "公开" {
+			_, err = p.approveWithName(job.ID, 1, job.CardBatch, "editor", "")
+		} else if _, err = p.returnForRevisionWithName(job.ID, 1, job.CardBatch, "请修改", "editor", ""); err == nil {
+			_, _, err = p.store.submit(env.sub(t, 2, "投稿第二版"))
+		}
+		if path == "人工重跑" {
+			edit("编辑改题")
+			advance()
+			_, err = p.Retry(job.ID)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
 
-			before := len(env.site.snapshot())
-			site.edit = func() { edit("编辑又改题") }
-			got := advance(contribStageFailed)
-			writes := env.site.snapshot()[before:]
-			if len(writes) != 1 || writes[0].Title != "编辑又改题" || got.RetryAt != "" || !strings.Contains(got.Error, "核对") {
-				t.Fatalf("应只有编辑存的那一次，停下等人，实际写站 %+v，错误 %s", writes, got.Error)
-			}
-			if !manual && (got.StagedFingerprint != first.StagedFingerprint || got.checkDraftWrite() != nil) {
-				t.Fatalf("没写过站，上一版的依据应还在，实际 %q，写入编号 %q", got.StagedFingerprint, got.DraftWriteID)
-			}
-
-			retry()
-			got = advance(contribStageAwaitingReview)
-			writes = env.site.snapshot()[before:]
-			if len(writes) != 2 || writes[1].Title != "投稿第二版" {
-				t.Fatalf("重新核对后应写一次第二版，实际写站 %+v", writes)
-			}
-			if k := got.Overwritten; len(k) == 0 || k[len(k)-1].Title != "编辑又改题" {
-				t.Fatalf("留的底应是编辑最后存的那份，实际 %+v", k)
+		left := nth
+		p.store.OnWrite(func() {
+			if left--; left == 0 {
+				edit(edited)
 			}
 		})
+		got := advance()
+		p.store.OnWrite(nil)
+		if left > 0 { // 这一步落盘不到 nth 次，都试过了
+			return false
+		}
+		kept := func(j contribJob) bool {
+			n := len(j.Overwritten)
+			return n > 0 && j.Overwritten[n-1].Title == edited
+		}
+		d, err := env.site.GetNews(ctx, job.NewsID)
+		if err != nil || (d.Title != edited && !kept(got)) {
+			t.Fatalf("编辑那份没了，站上是「%s」，留底 %d 份，阶段 %s，错误 %v", d.Title, len(got.Overwritten), got.Stage, err)
+		}
+		if got.Stage != contribStageFailed {
+			return true
+		}
+		if got.RetryAt != "" || got.PublishIntent != "" || !strings.Contains(got.Error, "核对") ||
+			(path != "人工重跑" && (got.StagedFingerprint != job.StagedFingerprint || got.checkDraftWrite() != nil)) {
+			t.Fatalf("没写过站，应停下等人、依据还在，提示 %q，依据 %q，意图 %q", got.Error, got.StagedFingerprint, got.PublishIntent)
+		}
+
+		writes := len(env.site.snapshot())
+		if _, err := p.Retry(job.ID); err != nil {
+			t.Fatal(err)
+		}
+		got = advance()
+		if d, err = env.site.GetNews(ctx, job.NewsID); err != nil {
+			t.Fatal(err)
+		}
+		writes = len(env.site.snapshot()) - writes
+		if path == "公开" {
+			if got.Stage != contribStageFailed || writes != 0 || d.Title != edited {
+				t.Fatalf("重跑公开不能盖掉编辑那份，阶段 %s，写了 %d 次，站上是「%s」", got.Stage, writes, d.Title)
+			}
+		} else if got.Stage != contribStageAwaitingReview || writes != 1 || d.Title != "投稿第二版" || !kept(got) {
+			t.Fatalf("重新核对后应写一次第二版、留底是编辑最后那份，阶段 %s，写了 %d 次，站上是「%s」，留底 %d 份", got.Stage, writes, d.Title, len(got.Overwritten))
+		}
+		return true
+	}
+	for _, path := range []string{"正常换版", "人工重跑", "公开"} {
+		nth := 1
+		for ; run(t, path, nth); nth++ {
+		}
+		if nth <= 3 { // 至少有写站前、写站后各一次，再加核对前或留底
+			t.Fatalf("%s只试到 %d 次落盘，钩子没挂上", path, nth-1)
+		}
+	}
+}
+
+// longDraftSite 记下最后一次读回和写入各在什么时候。
+type longDraftSite struct {
+	contribSiteAPI
+	draft       foodtalks.NewsDetail
+	read, wrote time.Time
+}
+
+func (s *longDraftSite) GetNews(context.Context, int64) (foodtalks.NewsDetail, error) {
+	d := s.draft
+	d.Content = strings.Clone(d.Content) // 真站每次读回都是新的一份
+	s.read = time.Now()
+	return d, nil
+}
+
+func (s *longDraftSite) UpdateNews(context.Context, foodtalks.News) error {
+	s.wrote = time.Now()
+	return nil
+}
+
+// 长稿算一遍指纹要好几毫秒，编辑正好在这时保存就会被盖掉，所以紧贴写入那次读回以后只比原文。
+// 和同一台机器算一遍指纹比，各取十轮里最快的，机器忙也不会误报。
+func TestOverwriteDraftWritesRightAfterReading(t *testing.T) {
+	site := &longDraftSite{draft: foodtalks.NewsDetail{ID: 31, Title: "长稿", Content: strings.Repeat("<p>正文</p>", 120_000)}}
+	gap, digest := time.Hour, time.Hour
+	for range 10 {
+		if _, err := overwriteDraft(context.Background(), site, site.draft, foodtalks.News{ID: 31}); err != nil {
+			t.Fatal(err)
+		}
+		gap = min(gap, site.wrote.Sub(site.read))
+		start := time.Now()
+		contribNewsFingerprint(site.draft)
+		digest = min(digest, time.Since(start))
+	}
+	if gap >= digest {
+		t.Fatalf("读回到写入隔了 %v，够算一遍指纹了（%v）", gap, digest)
 	}
 }

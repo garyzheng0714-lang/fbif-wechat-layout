@@ -630,7 +630,8 @@ func (p *contribPipeline) stepPublish(job contribJob) error {
 		})
 		return err
 	}
-	if _, err := p.checkUntouched(ctx, site, job); err != nil {
+	seen, err := p.checkUntouched(ctx, site, job)
+	if err != nil {
 		return err
 	}
 	intent := contribNewsFingerprint(foodtalks.NewsDetail{Title: news.Title, Content: news.Content, PublishStatus: foodtalks.PublishStatusPublished})
@@ -641,7 +642,11 @@ func (p *contribPipeline) stepPublish(job contribJob) error {
 	if err != nil || !claimed {
 		return err
 	}
-	if err := site.UpdateNews(ctx, news); err != nil {
+	if untouched, err := overwriteDraft(ctx, site, seen, news); err != nil {
+		if untouched { // 站上没动：撤回意图，好了重来。没撤成就还留着，下次停下等人
+			_, _, _ = p.store.UpdateIf(job.ID, func(j contribJob) bool { return j.PublishIntent == intent },
+				func(j *contribJob) { j.PublishIntent = "" })
+		}
 		return fmt.Errorf("公开：%w", err)
 	}
 	d, err := site.GetNews(ctx, job.NewsID)

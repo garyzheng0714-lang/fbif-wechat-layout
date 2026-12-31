@@ -678,11 +678,12 @@ func (p *contribPipeline) checkUntouched(ctx context.Context, site contribSiteAP
 	return d, nil
 }
 
-// overwriteDraft 用 news 盖掉后台那篇。seen 是核对、留底时的样子，之后还要落盘，任务多时能有几百毫秒，
-// 所以紧贴写入再读一次，这会儿有人改过就不盖。出了错、站上也肯定没动时，untouched 为真。
+// overwriteDraft 用 news 盖掉后台那篇，重写草稿和公开都走这里。seen 是核对时的样子，之后还要落盘，任务多时能有几百毫秒，
+// 所以紧贴写入再读一次，这会儿有人改过就不盖。只比原文，不算指纹，长稿算一遍又是好几毫秒。
+// 出了错、站上也肯定没动时，untouched 为真。
 func overwriteDraft(ctx context.Context, site contribSiteAPI, seen foodtalks.NewsDetail, news foodtalks.News) (untouched bool, err error) {
 	now, err := readContribNews(ctx, site, seen.ID)
-	if err == nil && contribNewsFingerprint(now) != contribNewsFingerprint(seen) {
+	if err == nil && (now.PublishStatus != seen.PublishStatus || now.Title != seen.Title || now.Content != seen.Content) {
 		err = fmt.Errorf("%w：草稿（%d）刚又有人改过或发过，先去后台核对", errContribNeedsPerson, seen.ID)
 	}
 	if err != nil {
