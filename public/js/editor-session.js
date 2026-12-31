@@ -553,7 +553,7 @@ export function initApp(initialTemplate, host) {
       : null;
     if (options && options.preserveEditedBody === true && copiesToFoodTalksCms() && contentArea) {
       const mergedArticleHtml = mergePreservedEditedBody(contentArea, session.articleHtml);
-      if (mergedArticleHtml) session.articleHtml = mergedArticleHtml;
+      if (mergedArticleHtml !== null) session.articleHtml = mergedArticleHtml;
     }
     let nextArticleCopy = options.articleCopy != null ? stripPreviewMarkers(options.articleCopy) : undefined;
     if (preservedUploadedImageMap) {
@@ -2173,9 +2173,10 @@ export function initApp(initialTemplate, host) {
     return !String(node.textContent || '').replace(/[\s\u00a0\u200b\u200c\u200d\ufeff]+/g, '');
   }
 
+  // 正文删空了也是改过，照样留空；只有取不到预览才返回 null，用原稿。
   function mergePreservedEditedBody(currentContainer, nextArticleHtml) {
     if (!currentContainer || typeof document === 'undefined' || typeof document.createElement !== 'function') {
-      return '';
+      return null;
     }
     const curTpl = document.createElement('template');
     curTpl.innerHTML = String(currentContainer.innerHTML || '');
@@ -2195,8 +2196,6 @@ export function initApp(initialTemplate, host) {
       }
       return '';
     };
-    const rawBodyHtml = curBodyNodes.map(serializeNode).join('');
-    if (!copyBodyHasMeaningfulContent(rawBodyHtml)) return '';
 
     const nextTpl = document.createElement('template');
     nextTpl.innerHTML = String(nextArticleHtml || '');
@@ -3492,7 +3491,9 @@ export function initApp(initialTemplate, host) {
     copySession.resetForNewArticle();
     _articleInputPending = false;
     clearQueuedInputRerender();
-    const restoredCopyMissing = !!dom.preview_visible && !String(_articleCopy || '').trim();
+    // 正文删空的稿，预览里也没字，不算丢了复制产物。
+    const restoredCopyMissing = !!dom.preview_visible && !String(_articleCopy || '').trim()
+      && copyBodyHasMeaningfulContent(dom.content_area_html);
     _copyArtifactUnavailableReason = String(
       cs.copy_unavailable_reason
         || snap.degraded_reason

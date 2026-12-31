@@ -710,6 +710,44 @@ test('真实 foodtalks-site.js 模板：无提示段时轻编辑切换/关/开�
   assert.match(clipboard.writes.at(-1).html, /带提示拖尾Gamma/);
 });
 
+test('正文删空后再动拖尾：删掉的不冒出来，拖尾照样更新，刷新放回也不报内容过大', async () => {
+  const bottomBlocks = structuredClone(SITE_BOTTOM_BLOCKS_DEFAULT);
+  const note = (id, content) => ({ id, name: id, tip_mode: 'never', order: ['n'], blocks: { n: { type: 'text', enabled: true, fields: { content } } } });
+  bottomBlocks.presets = [note('a', '拖尾甲'), note('b', '拖尾乙')];
+  bottomBlocks.active_preset_id = 'a';
+  const activeConfig = {
+    preset: { id: 'ft-default', version: 1 },
+    config: { modules: { bottom_blocks: bottomBlocks, asset_library: {} } },
+    behavior: {},
+  };
+  const open = () => openEditor(foodtalksSite, {
+    url: '/ft/ft-default',
+    engineConfig: activeConfig.config,
+    windowProps: { _activeRulePack: { id: 'ft-default', channel: 'ft', footerUrl: '' }, _activeConfig: activeConfig },
+  });
+  const editor = open();
+  assert.equal(await editor.api.handleFile(new File(['# 单段稿\n\n唯一一段'], 'one.md', { type: 'text/markdown' })), true);
+  await waitFor(() => /唯一一段[\s\S]*拖尾甲/.test(editor.contentArea.innerHTML));
+
+  Array.from(editor.contentArea.querySelectorAll('p')).find(p => p.textContent.includes('唯一一段')).remove();
+  bottomBlocks.active_preset_id = 'b';
+  assert.equal(await editor.api.rerender({ preserveEditedBody: true }), true);
+  assert.doesNotMatch(editor.contentArea.innerHTML, /唯一一段|拖尾甲/);
+  assert.match(editor.contentArea.innerHTML, /拖尾乙/);
+
+  bottomBlocks.enabled = false;
+  assert.equal(await editor.api.rerender({ preserveEditedBody: true }), true);
+  assert.equal(editor.previewText().trim(), '');
+
+  const restored = open();
+  assert.equal(restored.api.restoreSnapshot(editor.api.captureSnapshot()), true);
+  assert.equal(restored.state().error, '');
+  bottomBlocks.enabled = true;
+  assert.equal(await restored.api.rerender({ preserveEditedBody: true }), true);
+  assert.doesNotMatch(restored.contentArea.innerHTML, /唯一一段/);
+  assert.match(restored.contentArea.innerHTML, /拖尾乙/);
+});
+
 test('失败图片红框在保留改字重排时彻底清洗：不烧进 _articleCopy 与草稿，重试成功后剪贴板 0 残留', async () => {
   let allowSuccess = false;
   network.route(isTransfer, (url, init) => {
