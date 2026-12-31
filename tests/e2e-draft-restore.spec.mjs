@@ -3,7 +3,7 @@
 import { test, expect } from '@playwright/test';
 import {
   buildImageDocx, chooseAccount, copyButton, DOCX_MIME, emptyState, holdRuleRequest, holdWordUnzip, importBox, importPanel, moreCopyButton,
-  newEditorContext, openAdminSection, openEditor, previewBody, readClipboard, uploadFile,
+  newEditorContext, openAdminSection, openEditor, previewBody, readClipboard, TINY_PNG, uploadFile,
 } from './e2e-editor.mjs';
 import { loginAsRuleAdmin } from './e2e-login.mjs';
 
@@ -196,6 +196,13 @@ test('FoodTalks：删了一段、关了提示声明再撤销，那段回来，�
   const context = await newEditorContext(browser, { clipboard: true });
   const page = await context.newPage();
   await grantPublish(page);
+  // 测试环境存不了图，拖尾里的图没存好就不让复制。
+  await page.route('https://static.foodtalks.cn/**', route => route.fulfill({ contentType: 'image/png', body: TINY_PNG }));
+  await page.route(url => url.pathname === '/api/oss-upload', route => {
+    const { urls = [], base64_images = {} } = route.request().postDataJSON();
+    const results = Object.fromEntries([...urls, ...Object.keys(base64_images)].map((key, i) => [key, `https://static.foodtalks.cn/e2e/undo${i}.png`]));
+    return route.fulfill({ json: { results } });
+  });
   await openEditor(page, FT.path);
   await uploadFile(page, { name: '稿.md', mimeType: 'text/markdown', buffer: Buffer.from(ARTICLE) });
   await expectArticle(page, OLD);
@@ -211,6 +218,7 @@ test('FoodTalks：删了一段、关了提示声明再撤销，那段回来，�
   await expect(previewBody(page)).toContainText(OLD);
   await expect(previewBody(page)).not.toContainText(NOTICE);
 
+  await expect(page.locator('.ed-status')).toHaveCount(0, { timeout: 15000 });
   await page.evaluate(() => navigator.clipboard.writeText('复制前的剪贴板'));
   await moreCopyButton(page).click();
   await page.getByText('复制正文', { exact: true }).last().click();
