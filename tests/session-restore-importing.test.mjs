@@ -22,7 +22,8 @@ async function openPage(store, { rules, build = 'one', html = '' } = {}) {
   });
   drafts.bindChannelSwitcher();
   const fire = name => window.dispatchEvent(new Event(name));
-  return { restored, notices, fire, open: () => drafts.restoreCurrentChannel(), confirm: () => drafts.restorePending() };
+  const clear = () => { html = ''; fire(EDITOR_EVENTS.cleared); };
+  return { window, restored, notices, fire, clear, open: () => drafts.restoreCurrentChannel(), confirm: () => drafts.restorePending() };
 }
 
 async function savedDraft() {
@@ -62,7 +63,33 @@ test('新稿没导成就刷新，旧草稿还在；用户自己清稿才删', as
 
   const next = await openPage(store);
   next.fire(EDITOR_EVENTS.inputStarted);
-  next.fire(EDITOR_EVENTS.cleared);
+  next.clear();
   next.fire('beforeunload');
+  assert.deepEqual(await reopened(store), []);
+});
+
+test('旧草稿还没放回来就刷新，草稿还在：规则没取到，或弹着提示没选', async () => {
+  const store = await savedDraft();
+  const waiting = await openPage(store, { rules: new Promise(() => {}) });
+  void waiting.open();
+  waiting.fire('beforeunload');
+  assert.deepEqual(await reopened(store), ['旧稿']);
+
+  const asking = await openPage(store, { build: 'two' });
+  await asking.open();
+  assert.equal(asking.notices.length, 1);
+  asking.fire('beforeunload');
+  assert.deepEqual(await reopened(store), ['旧稿']);
+});
+
+test('换到同一渠道的另一个账号清了稿，再换回来刷新，清掉的稿不会回来', async () => {
+  const store = await savedDraft();
+  const page = await openPage(store);
+  await page.open();
+  assert.deepEqual(page.restored, ['旧稿']);
+  page.window._activeRulePack = { id: 'ft-series' };
+  page.clear();
+  page.window._activeRulePack = { id: 'ft-default' };
+  page.fire('beforeunload');
   assert.deepEqual(await reopened(store), []);
 });

@@ -19,14 +19,15 @@ let activeDocumentID = '';
 let activeDocumentCreatedAt = '';
 let pendingRestore = null;
 let restoreEpoch = 0;
-let unsavedInputKey = '';
+// 旧草稿还没给用户看过（在等规则，或弹着提示等人选），或新稿还没排出来。这时预览空着不是用户清的稿，离开也不删草稿。
+let draftUnseen = false;
 // 编辑器接进来的引擎和提示：capture() 取快照、restore(snap) 放回、rerender() 按当前规则重排；
 // onNotice({ mismatches } | null) 旧草稿规则或版本对不上时让人选「恢复原稿」还是「按当前规则重排」。
 let editor = { capture: null, restore: null, rerender: null, onNotice: () => {} };
 
 export function connectSessionRestore({ capture, restore, rerender, onNotice } = {}) {
   restoreEpoch++;
-  unsavedInputKey = '';
+  draftUnseen = true;
   editor = {
     capture: typeof capture === 'function' ? capture : null,
     restore: typeof restore === 'function' ? restore : null,
@@ -220,10 +221,8 @@ export function captureChannel(channel) {
   if (!context) return false;
   const editorSnapshot = safeGetEditorSnapshot();
   if (!editorSnapshot) return false;
-  const pointerKey = indexKey(channel, context.accountID);
   if (!editorSnapshot.dom?.preview_visible) {
-    // 新稿没导成或导到一半就离开，预览还是空的。这不是用户清稿，旧草稿留着。
-    if (pointerKey !== unsavedInputKey) clearChannel(channel);
+    if (!draftUnseen) clearChannel(channel);
     return false;
   }
 
@@ -242,6 +241,7 @@ export function captureChannel(channel) {
 
   const store = storage();
   if (!store) return false;
+  const pointerKey = indexKey(channel, context.accountID);
   const previous = readIndex(store, pointerKey);
   const key = draftKey(channel, context.accountID, envelope.document_id);
   try {
@@ -252,7 +252,6 @@ export function captureChannel(channel) {
       document_id: envelope.document_id,
       expires_at: envelope.expires_at,
     }));
-    if (pointerKey === unsavedInputKey) unsavedInputKey = '';
     store.removeItem(LEGACY_KEY_PREFIX + channel);
     if (previous && previous.document_id !== envelope.document_id) {
       store.removeItem(draftKey(channel, context.accountID, previous.document_id));
@@ -296,7 +295,6 @@ function restoreEnvelope(envelope) {
   try {
     const restored = editor.restore(envelope.editor_snapshot) === true;
     if (restored) {
-      unsavedInputKey = '';
       activeDocumentID = envelope.document_id;
       activeDocumentCreatedAt = envelope.created_at;
     }
@@ -361,6 +359,7 @@ export async function restoreChannel(channel) {
   const epoch = restoreEpoch;
   await waitForActiveRules();
   if (epoch !== restoreEpoch) return false;
+  draftUnseen = false;
   const context = currentDraftContext(channel);
   if (!context || !editor.restore) return false;
   const store = storage();
@@ -388,6 +387,7 @@ export async function restoreChannel(channel) {
 
   const mismatches = compatibilityMismatches(envelope, context);
   if (mismatches.length) {
+    draftUnseen = true;
     pendingRestore = { serialized, mismatches };
     globalThis.window._sessionRestoreLastRejection = {
       document_id: envelope.document_id,
@@ -402,6 +402,7 @@ export async function restoreChannel(channel) {
 export function clearChannel(channel) {
   if (!channel) return;
   restoreEpoch++;
+  draftUnseen = false;
   const accountID = String(globalThis.window?._activeRulePack?.id || '').trim();
   const store = storage();
   if (!store) return;
@@ -409,7 +410,6 @@ export function clearChannel(channel) {
     store.removeItem(LEGACY_KEY_PREFIX + channel);
     if (accountID) {
       const pointerKey = indexKey(channel, accountID);
-      if (pointerKey === unsavedInputKey) unsavedInputKey = '';
       const pointer = readIndex(store, pointerKey);
       if (pointer) store.removeItem(draftKey(channel, accountID, pointer.document_id));
       store.removeItem(pointerKey);
@@ -438,7 +438,7 @@ export function bindChannelSwitcher() {
   });
   win.addEventListener(EDITOR_EVENTS.inputStarted, () => {
     restoreEpoch++;
-    unsavedInputKey = indexKey(currentChannel(), win._activeRulePack?.id);
+    draftUnseen = true;
     activeDocumentID = newDocumentID();
     activeDocumentCreatedAt = new Date().toISOString();
     pendingRestore = null;
