@@ -430,9 +430,9 @@ type contribViewer struct {
 	id  int64
 }
 
-// replyShown 把任务交给 who 看，送出去了才记下他看到的是哪一次失败。响应卡住或断在半路的不记，他面前还是旧页面。
-func (p *contribPipeline) replyShown(w http.ResponseWriter, who string, body any, jobs ...contribJob) {
-	if writeJSON(w, http.StatusOK, body) != nil {
+// replyShown 把任务交给 who 看，送出去了才记下他看到的是哪一次失败。响应卡住、断在半路，或只要响应头的不记，他没看到这一次。
+func (p *contribPipeline) replyShown(w http.ResponseWriter, r *http.Request, who string, body any, jobs ...contribJob) {
+	if writeJSON(w, http.StatusOK, body) != nil || r.Method != http.MethodGet {
 		return
 	}
 	if err := http.NewResponseController(w).Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
@@ -678,6 +678,20 @@ func (p *contribPipeline) checkUntouched(ctx context.Context, site contribSiteAP
 	return d, nil
 }
 
+// overwriteDraft 用 news 盖掉后台那篇。seen 是核对、留底时的样子，之后还要落盘，任务多时能有几百毫秒，
+// 所以紧贴写入再读一次，这会儿有人改过就不盖。出了错、站上也肯定没动时，untouched 为真。
+func overwriteDraft(ctx context.Context, site contribSiteAPI, seen foodtalks.NewsDetail, news foodtalks.News) (untouched bool, err error) {
+	now, err := readContribNews(ctx, site, seen.ID)
+	if err == nil && contribNewsFingerprint(now) != contribNewsFingerprint(seen) {
+		err = fmt.Errorf("%w：草稿（%d）刚又有人改过或发过，先去后台核对", errContribNeedsPerson, seen.ID)
+	}
+	if err != nil {
+		return true, err
+	}
+	err = site.UpdateNews(ctx, news)
+	return foodTalksRejectedBeforeWrite(err), err
+}
+
 // stepStage 写进隐藏草稿：一篇投稿只建一次，以后的版本更新同一篇。
 func (p *contribPipeline) stepStage(job contribJob) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -721,13 +735,13 @@ func (p *contribPipeline) stepStage(job contribJob) error {
 		return err
 	}
 	newsID := job.NewsID
+	var seen foodtalks.NewsDetail
 	if newsID != 0 {
-		d, err := p.checkUntouched(ctx, site, job)
-		if err != nil {
+		if seen, err = p.checkUntouched(ctx, site, job); err != nil {
 			return err
 		}
 		if job.DraftRetry != nil { // 人核对过的，不和旧值比。先留底再盖，留不成就不写
-			if _, err := p.store.Update(job.ID, func(j *contribJob) { j.keepOverwritten(d) }); err != nil {
+			if _, err := p.store.Update(job.ID, func(j *contribJob) { j.keepOverwritten(seen) }); err != nil {
 				return fmt.Errorf("覆盖草稿前留底：%w", err)
 			}
 		}
@@ -763,9 +777,9 @@ func (p *contribPipeline) stepStage(job contribJob) error {
 			return fmt.Errorf("%w：建稿记录已变，请核对后台新建的草稿（%d）", errContribNeedsPerson, newsID)
 		}
 		job.StagedFingerprint = contribDraftUnverified
-	} else if err := site.UpdateNews(ctx, news); err != nil {
-		// 当场拒收，站上没动：刚核对过的依据还作数，放回去，凭证好了自己重来。人工核对只放行一次，没有依据可放回。
-		if checked.hasDraftBaseline() && foodTalksRejectedBeforeWrite(err) {
+	} else if untouched, err := overwriteDraft(ctx, site, seen, news); err != nil {
+		// 站上没动：刚核对过的依据还作数，放回去，凭证、网络好了自己重来。人工核对只放行一次，没有依据可放回。
+		if untouched && checked.hasDraftBaseline() {
 			_, _, _ = p.store.UpdateIf(job.ID, func(j contribJob) bool { return j.ownsDraftWrite(job, newsID, writeID) },
 				func(j *contribJob) { j.StagedFingerprint, j.DraftWriteID = checked.StagedFingerprint, "" })
 		}

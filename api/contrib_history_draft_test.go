@@ -443,7 +443,7 @@ func (w brokenReply) Write(b []byte) (int, error) {
 }
 
 // 停在写草稿那步的，重跑会重写草稿，只认看过这次失败的人。乙看过一次就没再刷新，这期间甲处理过，稿件换了版或又写过一次，
-// 编辑也改了后台：乙点几次都不能写，刷新的响应断了或还在路上也一样。重新看过再点才写，只写一次，写之前把编辑那份留底。
+// 编辑也改了后台：乙点几次都不能写，刷新的响应断了、只要了响应头、还在路上也一样。重新看过再点才写，只写一次，写之前把编辑那份留底。
 func TestContribStaleRetryNeverRewritesDraft(t *testing.T) {
 	const tok = "contrib-stale-retry-token-0123456789"
 	const approved, revised, rewritten = "公开没成，后来换了版", "写草稿没成，后来换了版", "同一版又写过一次"
@@ -546,9 +546,11 @@ func TestContribStaleRetryNeverRewritesDraft(t *testing.T) {
 				_ = refuse()
 				request(brokenReply{httptest.NewRecorder(), func() error { return errors.New("连接断了") }}, http.MethodGet, in.look)
 				_ = refuse()
+				request(httptest.NewRecorder(), http.MethodHead, in.look)
+				_ = refuse()
 				request(brokenReply{httptest.NewRecorder(), refuse}, http.MethodGet, in.look)
-				if refused != 3 {
-					t.Fatalf("应分别在刷新前、刷新断了、响应还在路上时各点一次，实际点了 %d 次", refused)
+				if refused != 4 {
+					t.Fatalf("应分别在刷新前、刷新断了、只要了响应头、响应还在路上时各点一次，实际点了 %d 次", refused)
 				}
 				if n := len(env.site.snapshot()) - before; n != 0 {
 					t.Fatalf("旧页面点重跑不该写站，实际写了 %d 次", n)
