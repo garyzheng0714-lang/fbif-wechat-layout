@@ -3094,7 +3094,8 @@ export function useSitePublish({
     if (!ctl) return
     const contentEl = contentRef.current
     flushInlineEdit(contentEl)
-    if (reprint || hasBodyEdited || hasInlineDomEditRef.current) {
+    // 刚撤销、还没重排完时，引擎里那份还是改过的，照预览复制。
+    if (reprint || hasBodyEdited || hasInlineDomEditRef.current || ctl.articleSession?.()?.hasEditedBody) {
       const result = await ctl.copyRichHtml(contentEl ?? '')
       if (result === true || (typeof result === 'object' && result !== null && result.ok)) {
         showFoodTalksCopiedToast()

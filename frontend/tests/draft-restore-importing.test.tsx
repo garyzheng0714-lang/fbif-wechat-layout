@@ -29,7 +29,7 @@ let body: HTMLElement
 let opening: Promise<void>
 /** 每次开始导新稿时，预览里是什么。 */
 let startedOver: string[]
-let requests: string[]
+let requests: string[] = []
 let inputStarted: string
 
 vi.mock('../src/lib/kernel', async original => ({
@@ -123,7 +123,18 @@ async function reopenWaiting(path = '/mp/fbif') {
 
 const noteStart = () => startedOver.push(body.textContent!)
 
+async function serve(url: string) {
+  // 复制要用的样式表，内核一加载就开始读。
+  if (url.includes('wx-theme.css')) return new Response(['wx-leaf', 'wx-t', 'wx-bold', 'wx-a'].map(name => `.${name}{margin:0}`).join(''))
+  requests.push(url)
+  if (url.endsWith('/api/fetch-article')) return Response.json({ title: '', blocks: ['导语', NEW].map(text => ({ k: 'txt', runs: [{ type: 'txt', text }] })) })
+  if (url.endsWith(FEISHU_JOB)) return Response.json({ job_id: 'job', state: 'completed', version: 1 })
+  if (url.endsWith('/result')) return new Response('不是 Word')
+  return Response.json({ error: '没有这个接口' }, { status: 404 })
+}
+
 beforeAll(async () => {
+  vi.stubGlobal('fetch', serve)
   inputStarted = (await loadEditorKernel()).EDITOR_EVENTS.inputStarted
   window.addEventListener(inputStarted, noteStart)
 }, 30000)
@@ -136,13 +147,7 @@ beforeEach(() => {
       return new Promise<string>(done => { reader.onload = () => done(reader.result as string) })
     }
   })
-  vi.stubGlobal('fetch', async (url: string) => {
-    requests.push(url)
-    if (url.endsWith('/api/fetch-article')) return Response.json({ title: '', blocks: ['导语', NEW].map(text => ({ k: 'txt', runs: [{ type: 'txt', text }] })) })
-    if (url.endsWith(FEISHU_JOB)) return Response.json({ job_id: 'job', state: 'completed', version: 1 })
-    if (url.endsWith('/result')) return new Response('不是 Word')
-    return Response.json({ error: '没有这个接口' }, { status: 404 })
-  })
+  vi.stubGlobal('fetch', serve)
 })
 afterEach(() => {
   ctl.dispose()
@@ -474,8 +479,8 @@ it('FoodTalks：新稿没导完时关了拖尾、改成转载、旧稿的预填�
   expect(ctl.articleSession().input.isRepost).toBe(false)
 })
 
-// 动拖尾要重排预览。新稿没导完时重排得等着，等的工夫又改了字，换上去的不能是改之前的。
-for (const [when, start] of [
+// 动拖尾要重排预览。新稿没导完时重排得等着。
+const whileImporting = [
   ['没在导新稿', async () => () => {}],
   ['新稿没导完，后来没导成', async () => {
     const reading = hold()
@@ -487,22 +492,110 @@ for (const [when, start] of [
     ctl.feishuCancel()
     return unzipped
   }],
-] as const) {
+] as const
+
+async function openWithFooter() {
+  ruleConfig = { modules: { bottom_blocks: (await loadEditorKernel()).SITE_BOTTOM_BLOCKS_DEFAULT } }
+  await openLoaded('/ft/ft-default')
+  ctl.uploadFiles([markdown(async () => OLD)])
+  await waitFor(() => expect(body.textContent).toContain(OLD))
+}
+
+// 等的工夫又改了字，换上去的不能是改之前的。
+for (const [when, start] of whileImporting) {
   it('FoodTalks：关了拖尾，还没重排又改了字，' + when + '，改的字还在', async () => {
-    ruleConfig = { modules: { bottom_blocks: (await loadEditorKernel()).SITE_BOTTOM_BLOCKS_DEFAULT } }
-    await openLoaded('/ft/ft-default')
-    ctl.uploadFiles([markdown(async () => OLD)])
-    await waitFor(() => expect(body.textContent).toContain(OLD))
+    await openWithFooter()
     const importEnds = await start()
     ctl.site()!.setFooterEnabled(false)
     const edited = body.querySelector('p')!
     edited.textContent = '手改的字'
     ctl.site()!.setBodyEdited(true)
     importEnds()
-    await waitFor(() => expect(edited.isConnected).toBe(false))
+    await waitFor(() => expect(body.contains(edited)).toBe(false))
     expect(body.textContent).toContain('手改的字')
   })
 }
+
+/** 改字、撤销、复制都走页面上真的那一套。 */
+function editingPage() {
+  const contentRef = { current: body as HTMLDivElement }
+  const scrollRef = { current: body.parentElement as HTMLDivElement }
+  let publish!: SitePublishController
+  let strategy = ''
+  const Page = () => {
+    const state = useStore(ctl.store, s => s)
+    publish = useSitePublish({ channel: 'ft', user, ctl, state, contentRef, scrollRef, toast: vi.fn() })
+    strategy = state.site!.strategy
+    return null
+  }
+  render(<Page />)
+  return {
+    strategy: () => strategy,
+    edit(text: string) {
+      const before = body.innerHTML
+      body.querySelector('p')!.textContent = text
+      act(() => publish.recordInlineEdit(before, 'text'))
+    },
+    undo: () => act(() => { publish.undoInlineEdit() }),
+    async copy() {
+      let copied: Blob | undefined
+      vi.stubGlobal('ClipboardItem', class { constructor(parts: Record<string, Blob>) { copied = parts['text/html'] } })
+      vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { write: async () => {} } } }))
+      void publish.copyCurrentRich()
+      await waitFor(() => expect(copied).toBeTruthy())
+      const pasted = document.createElement('div')
+      pasted.innerHTML = await new File([copied!], '').text()
+      return pasted.textContent!.trim()
+    },
+  }
+}
+
+// 改过字再动拖尾，复制用的那份也并进了改的字。撤销只放回预览，不跟着重排，复制出来的还是改过的。
+for (const [when, start] of whileImporting) {
+  it('FoodTalks：改了两次字、关了拖尾再撤销，' + when + '，复制的和预览一样', async () => {
+    await openWithFooter()
+    const page = editingPage()
+    page.edit('手改的字')
+    page.edit('又改的字')
+    const merged = body.querySelector('p')!
+    ctl.site()!.setFooterEnabled(false)
+    await waitFor(() => expect(body.contains(merged)).toBe(false))
+    const importEnds = await start()
+    let undone!: Element
+    for (const left of ['手改的字', OLD]) {
+      page.undo()
+      undone = body.querySelector('p')!
+      expect(body.textContent!.trim()).toBe(left)
+      expect(await page.copy()).toBe(left)
+    }
+    importEnds()
+    await waitFor(() => expect(body.contains(undone)).toBe(false))
+    expect(body.textContent!.trim()).toBe(OLD)
+    expect(await page.copy()).toBe(OLD)
+  })
+}
+
+it('FoodTalks：改过字、关过拖尾，正在换版式就撤销，版式照样换过去', async () => {
+  await openWithFooter()
+  const page = editingPage()
+  page.edit('手改的字')
+  const merged = body.querySelector('p')!
+  ctl.site()!.setFooterEnabled(false)
+  await waitFor(() => expect(body.contains(merged)).toBe(false))
+  // 新版式开始重排、还没换上去时撤销。
+  const rerender = engine.rerenderWithStatus
+  engine.rerenderWithStatus = options => {
+    engine.rerenderWithStatus = rerender
+    const done = rerender(options)
+    page.undo()
+    return done
+  }
+  ctl.switchAccount('ft-series')
+  await waitFor(() => expect(ctl.store.get().switching).toBe(false))
+  expect(location.pathname).toBe('/ft/ft-series')
+  expect(body.textContent!.trim()).toBe(OLD)
+  expect(await page.copy()).toBe(OLD)
+})
 
 it('FoodTalks：取消飞书文档，旧稿的信息马上回来；这时再改摘要，Word 解完了也不会盖掉', async () => {
   await leaveOldDraft('/ft/ft-default')
@@ -527,28 +620,14 @@ it('FoodTalks：飞书文档没解开，又在页面别处贴了新稿，新稿�
 
 it('FoodTalks：手改过的转载稿，新稿没导完就换到公众号，带过去的还是转载稿和填的摘要', async () => {
   await openLoaded('/ft/ft-default')
-  const contentRef = { current: body as HTMLDivElement }
-  const scrollRef = { current: body.parentElement as HTMLDivElement }
-  let publish!: SitePublishController
-  let drawn = ''
-  const Page = () => {
-    const state = useStore(ctl.store, s => s)
-    publish = useSitePublish({ channel: 'ft', user, ctl, state, contentRef, scrollRef, toast: vi.fn() })
-    drawn = state.site!.strategy
-    return null
-  }
-  render(<Page />)
+  const page = editingPage()
   pasteText(LINK)
-  await waitFor(() => expect(drawn).toBe('repost'))
+  await waitFor(() => expect(page.strategy()).toBe('repost'))
   await waitFor(() => expect(body.textContent).toContain(NEW))
-  const before = body.innerHTML
-  body.querySelector('p')!.textContent = '手改的字'
-  act(() => {
-    publish.recordInlineEdit(before, 'text')
-    ctl.site()!.setSummary(FILLED.meta.summary)
-  })
+  page.edit('手改的字')
+  act(() => ctl.site()!.setSummary(FILLED.meta.summary))
   await uploadUnfinished()
-  await waitFor(() => expect(drawn).toBe('original'))
+  await waitFor(() => expect(page.strategy()).toBe('original'))
   ctl.switchAccount('fbif')
   expect(takeChannelHandoff('mp', 'fbif')).toMatchObject({
     input: { isRepost: true, payload: { digest: FILLED.meta.summary, provenance: { original: false } } },

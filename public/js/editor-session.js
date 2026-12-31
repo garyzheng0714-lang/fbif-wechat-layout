@@ -553,7 +553,10 @@ export function initApp(initialTemplate, host) {
       : null;
     if (options && options.preserveEditedBody === true && copiesToFoodTalksCms() && contentArea) {
       const mergedArticleHtml = mergePreservedEditedBody(contentArea, session.articleHtml);
-      if (mergedArticleHtml !== null) session.articleHtml = mergedArticleHtml;
+      if (mergedArticleHtml !== null) {
+        session.articleHtml = mergedArticleHtml;
+        session.hasEditedBody = true;
+      }
     }
     let nextArticleCopy = options.articleCopy != null ? stripPreviewMarkers(options.articleCopy) : undefined;
     if (preservedUploadedImageMap) {

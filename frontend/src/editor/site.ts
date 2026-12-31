@@ -886,6 +886,13 @@ export function createSiteEditor(deps: SiteDeps) {
       bodyEdited = next
       publish()
     },
+    /**
+     * 撤销把改字前的整页放回了预览。改字后重排过的，拖尾要照现在的，复制用的那份也还是改过的，得再重排一遍。
+     * 正在换版式的不用管：换好了本来就整篇重排，这时插一次会把换版顶掉。
+     */
+    bodyUndone() {
+      if (editable() && deps.engine()?.getArticleSession?.()?.hasEditedBody) rerenderShown()
+    },
     expandImport() {
       collapsed = false
       publish()

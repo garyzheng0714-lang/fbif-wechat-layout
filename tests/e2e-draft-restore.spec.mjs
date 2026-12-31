@@ -3,7 +3,7 @@
 import { test, expect } from '@playwright/test';
 import {
   buildImageDocx, chooseAccount, copyButton, DOCX_MIME, emptyState, holdRuleRequest, holdWordUnzip, importBox, importPanel, moreCopyButton,
-  newEditorContext, openAdminSection, openEditor, previewBody, uploadFile,
+  newEditorContext, openAdminSection, openEditor, previewBody, readClipboard, uploadFile,
 } from './e2e-editor.mjs';
 import { loginAsRuleAdmin } from './e2e-login.mjs';
 
@@ -16,6 +16,7 @@ const TITLE = '编辑起的标题';
 const SUMMARY = '编辑写的摘要。';
 const MP = { name: 'FBIF食品饮料创新', path: '/mp/fbif' };
 const FT = { name: 'FoodTalks', path: '/ft/ft-default' };
+const NOTICE = '不代表FoodTalks立场';
 const failure = page => page.getByText(/^排版失败/);
 
 async function importText(page, text) {
@@ -187,5 +188,33 @@ test('FoodTalks：等规则时传的 Word 还没报错，先关了拖尾，又�
   await expectArticle(page, EDITED);
   await page.reload({ waitUntil: 'domcontentloaded' });
   await expectArticle(page, EDITED);
+  await context.close();
+});
+
+// 动拖尾要重排，复制用的那份也没了删掉的那段。撤销只放回预览的话，复制出来还是少一段，拖尾也和开关对不上。
+test('FoodTalks：删了一段、关了提示声明再撤销，那段回来，提示声明不回来，复制的也一样', async ({ browser }) => {
+  const context = await newEditorContext(browser, { clipboard: true });
+  const page = await context.newPage();
+  await grantPublish(page);
+  await openEditor(page, FT.path);
+  await uploadFile(page, { name: '稿.md', mimeType: 'text/markdown', buffer: Buffer.from(ARTICLE) });
+  await expectArticle(page, OLD);
+  await expect(previewBody(page)).toContainText(NOTICE);
+
+  await previewBody(page).locator('p', { hasText: OLD }).hover();
+  await page.getByRole('button', { name: '删除此块' }).click();
+  await expect(previewBody(page)).not.toContainText(OLD);
+  await page.getByRole('button', { name: /文章底部拖尾/ }).first().click();
+  await page.getByRole('switch', { name: '提示声明', exact: true }).click();
+  await expect(previewBody(page)).not.toContainText(NOTICE);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(previewBody(page)).toContainText(OLD);
+  await expect(previewBody(page)).not.toContainText(NOTICE);
+
+  await page.evaluate(() => navigator.clipboard.writeText('复制前的剪贴板'));
+  await moreCopyButton(page).click();
+  await page.getByText('复制正文', { exact: true }).last().click();
+  await expect.poll(async () => (await readClipboard(page)).html).toContain(OLD);
+  expect((await readClipboard(page)).html).not.toContain(NOTICE);
   await context.close();
 });
