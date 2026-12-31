@@ -94,6 +94,7 @@ export interface EngineApi {
   copyContent(): Promise<unknown>
   copyEditedContent?(source: string | HTMLElement, options?: { reprint?: boolean }): Promise<EditedCopyResult>
   syncSiteProofHistory?(action: 'edit' | 'undo'): boolean
+  undonePage?(html: string): string
   syncFailedImageMarks?(): void
   copyHTMLSource(): Promise<unknown>
   retryUpload(): Promise<unknown>

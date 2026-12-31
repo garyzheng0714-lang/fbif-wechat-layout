@@ -710,7 +710,7 @@ test('真实 foodtalks-site.js 模板：无提示段时轻编辑切换/关/开�
   assert.match(clipboard.writes.at(-1).html, /带提示拖尾Gamma/);
 });
 
-test('正文删空后再动拖尾：删掉的不冒出来，拖尾照样更新，刷新放回也不报内容过大', async () => {
+test('正文删空后再动拖尾：删掉的不冒出来，拖尾照样更新；撤销只换回正文，刷新放回也不报内容过大', async () => {
   const bottomBlocks = structuredClone(SITE_BOTTOM_BLOCKS_DEFAULT);
   const note = (id, content) => ({ id, name: id, tip_mode: 'never', order: ['n'], blocks: { n: { type: 'text', enabled: true, fields: { content } } } });
   bottomBlocks.presets = [note('a', '拖尾甲'), note('b', '拖尾乙')];
@@ -729,15 +729,18 @@ test('正文删空后再动拖尾：删掉的不冒出来，拖尾照样更新�
   assert.equal(await editor.api.handleFile(new File(['# 单段稿\n\n唯一一段'], 'one.md', { type: 'text/markdown' })), true);
   await waitFor(() => /唯一一段[\s\S]*拖尾甲/.test(editor.contentArea.innerHTML));
 
+  const before = editor.contentArea.innerHTML;
   Array.from(editor.contentArea.querySelectorAll('p')).find(p => p.textContent.includes('唯一一段')).remove();
   bottomBlocks.active_preset_id = 'b';
   assert.equal(await editor.api.rerender({ preserveEditedBody: true }), true);
   assert.doesNotMatch(editor.contentArea.innerHTML, /唯一一段|拖尾甲/);
   assert.match(editor.contentArea.innerHTML, /拖尾乙/);
+  assert.equal(editor.api.undonePage(before), before.replace('拖尾甲', '拖尾乙'));
 
   bottomBlocks.enabled = false;
   assert.equal(await editor.api.rerender({ preserveEditedBody: true }), true);
   assert.equal(editor.previewText().trim(), '');
+  assert.match(editor.api.undonePage(before), /唯一一段(?!.*拖尾)/s);
 
   const restored = open();
   assert.equal(restored.api.restoreSnapshot(editor.api.captureSnapshot()), true);
@@ -746,6 +749,34 @@ test('正文删空后再动拖尾：删掉的不冒出来，拖尾照样更新�
   assert.equal(await restored.api.rerender({ preserveEditedBody: true }), true);
   assert.doesNotMatch(restored.contentArea.innerHTML, /唯一一段/);
   assert.match(restored.contentArea.innerHTML, /拖尾乙/);
+});
+
+test('图还没存好就删掉，动了拖尾再撤销：图接着存，存好照样能复制', async () => {
+  const stored = deferred();
+  network.route(isTransfer, () => stored.promise.then(() => jsonResponse({ results: { [MMBIZ_A]: 'https://cdn.fbif.test/oss/back.jpg' } })));
+  const bottomBlocks = structuredClone(SITE_BOTTOM_BLOCKS_DEFAULT);
+  bottomBlocks.presets = [{ id: 'a', name: 'a', tip_mode: 'never', order: ['n'], blocks: { n: { type: 'text', enabled: true, fields: { content: '拖尾' } } } }];
+  bottomBlocks.active_preset_id = 'a';
+  const activeConfig = { preset: { id: 'ft-default', version: 1 }, config: { modules: { bottom_blocks: bottomBlocks, asset_library: {} } }, behavior: {} };
+  const editor = openEditor(foodtalksSite, {
+    url: '/ft/ft-default',
+    engineConfig: activeConfig.config,
+    windowProps: { _activeRulePack: { id: 'ft-default', channel: 'ft', footerUrl: '' }, _activeConfig: activeConfig },
+  });
+  assert.equal(await editor.api.handleBlocks({ title: '', blocks: [{ k: 'txt', runs: [{ type: 'txt', text: '正文' }] }, { k: 'img', src: MMBIZ_A }] }), true);
+  const picture = () => Array.from(editor.contentArea.querySelectorAll('img')).find(img => img.getAttribute('src') === MMBIZ_A);
+  await waitFor(picture);
+
+  const before = editor.contentArea.innerHTML;
+  picture().remove();
+  assert.equal(await editor.api.rerender({ preserveEditedBody: true }), true);
+  editor.contentArea.innerHTML = editor.api.undonePage(before);
+  assert.ok(picture());
+  assert.equal((await editor.api.copyEditedContent(editor.contentArea)).reason, 'uploading');
+  stored.resolve();
+  await waitFor(() => editor.state().status === '');
+  assert.equal((await editor.api.copyEditedContent(editor.contentArea)).ok, true);
+  assert.match(clipboard.writes.at(-1).html, /cdn\.fbif\.test\/oss\/back\.jpg/);
 });
 
 test('失败图片红框在保留改字重排时彻底清洗：不烧进 _articleCopy 与草稿，重试成功后剪贴板 0 残留', async () => {

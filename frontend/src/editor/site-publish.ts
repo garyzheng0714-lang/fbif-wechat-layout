@@ -2479,7 +2479,7 @@ export function useSitePublish({
       // 移入正文会重置 Range。即使当前还不能单撤，也要跟踪此后发生的同文输入。
       const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
       for (let n = walk.nextNode(); n; n = walk.nextNode()) if (reprintSpans.has(n)) trackReprintText(n)
-    } else root.innerHTML = withoutSiteFlash(last.html)
+    } else root.innerHTML = withoutSiteFlash(publishJobId === null ? ctl?.undonePage?.(last.html) ?? last.html : last.html)
     scrubTransientMarksAfterUndo(root)
     ctl?.syncFailedImageMarks?.()
     hasInlineDomEditRef.current = stillEdited
@@ -3094,7 +3094,7 @@ export function useSitePublish({
     if (!ctl) return
     const contentEl = contentRef.current
     flushInlineEdit(contentEl)
-    // 刚撤销、还没重排完时，引擎里那份还是改过的，照预览复制。
+    // 改字后重排过的，撤销以后引擎里那份还是改过的，照预览复制。
     if (reprint || hasBodyEdited || hasInlineDomEditRef.current || ctl.articleSession?.()?.hasEditedBody) {
       const result = await ctl.copyRichHtml(contentEl ?? '')
       if (result === true || (typeof result === 'object' && result !== null && result.ok)) {

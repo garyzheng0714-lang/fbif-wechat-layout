@@ -3494,9 +3494,9 @@ export function initApp(initialTemplate, host) {
     copySession.resetForNewArticle();
     _articleInputPending = false;
     clearQueuedInputRerender();
-    // 正文删空的稿，预览里也没字，不算丢了复制产物。
+    // 正文删空的稿，预览里也没字；并过手改的稿复制照预览。都不算丢了复制产物。
     const restoredCopyMissing = !!dom.preview_visible && !String(_articleCopy || '').trim()
-      && copyBodyHasMeaningfulContent(dom.content_area_html);
+      && !cs.article_session?.hasEditedBody && copyBodyHasMeaningfulContent(dom.content_area_html);
     _copyArtifactUnavailableReason = String(
       cs.copy_unavailable_reason
         || snap.degraded_reason
@@ -3643,6 +3643,22 @@ export function initApp(initialTemplate, host) {
     copyContent,
     copyEditedContent,
     syncSiteProofHistory,
+    // 撤销要放回预览的那一页：正文用改字前的。拖尾不能手改，留预览里现在这份，改字以后可能又动过。粘贴的纯文字没有拖尾，整页放回。
+    undonePage(html) {
+      const shown = contentArea.innerHTML;
+      if (![html, shown].every(page => page.includes(`<!--${SITE_FOOTER_START_MARKER}-->`))) return html;
+      const page = mergePreservedEditedBody({ innerHTML: html }, shown);
+      const copy = replaceMappedSrcsInHtml(stripPreviewMarkers(page));
+      // 删图以后重排过，引擎那份就没有这张图了。撤回来时它要是还没存好，得接着存，不然一直不让复制。
+      if (_articleSession?.hasEditedBody
+        && [...findWechatImageSrcs(copy), ...findUnsafeCopyImageRefs(copy, true)].some(src => !_articleCopy.includes(src))) {
+        articleResultGate.invalidate();
+        _articleCopy = copy;
+        _uploadDone = false;
+        startBackgroundImagePreparation();
+      }
+      return page + '<!--fbif-preview-footer-->';
+    },
     syncFailedImageMarks: () => markFailedImages(_failedSrcs),
     copyHTMLSource,
     retryUpload,

@@ -1063,13 +1063,14 @@ export function createEditorController({
     // 复制
     copy: () => void engine?.copyContent(),
     retryUpload: () => void engine?.retryUpload(),
-    // 整页撤销刚恢复预览 DOM，同步手动稿校对、图片标记和复制用的那份。
+    /** 撤销要放回预览的那一页：只换正文，拖尾留现在的。 */
+    undonePage: (html: string): string => engine?.undonePage?.(html) ?? html,
+    // 整页撤销刚恢复预览 DOM，同步手动稿校对和图片标记。
     syncFailedImageMarks: () => {
       if (ftCheck && engine?.syncSiteProofHistory?.('undo') === false) {
         toast('已保留撤销后的正文，部分校对位置已变化，请手动核对。', 'warning')
       }
       engine?.syncFailedImageMarks?.()
-      site?.bodyUndone()
     },
     /** 公众号编辑器的载体、AI 校对、底部区域、更多文章；FoodTalks 编辑器是 null。 */
     mp: () => mp,

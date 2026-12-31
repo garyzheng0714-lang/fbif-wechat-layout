@@ -568,9 +568,10 @@ export function createSiteEditor(deps: SiteDeps) {
     if (isReplacingArticle() || bodyEdited || meta.title) rollbackBeforeInput = shown()
   }
 
-  /** 重排预览里那篇，手改过正文就留着改的字。新稿没导完时要等它，所以排好换上去那一刻才看改没改过。 */
+  /** 重排预览里那篇，手改过正文就留着改的字。新稿没导完时要等它，排好换上去时再看一眼，等的工夫改的也算。 */
   function rerenderShown() {
-    deps.sync(true, { preserveEditedBody: () => shown().bodyEdited })
+    const edited = shown().bodyEdited
+    deps.sync(true, { preserveEditedBody: () => edited || shown().bodyEdited })
   }
 
   // 拖尾改一下：记进本篇会话状态、重排预览（规则没就绪时面板是灰的，点不到这里）。
@@ -885,13 +886,6 @@ export function createSiteEditor(deps: SiteDeps) {
       if (bodyEdited === next) return
       bodyEdited = next
       publish()
-    },
-    /**
-     * 撤销把改字前的整页放回了预览。改字后重排过的，拖尾要照现在的，复制用的那份也还是改过的，得再重排一遍。
-     * 正在换版式的不用管：换好了本来就整篇重排，这时插一次会把换版顶掉。
-     */
-    bodyUndone() {
-      if (editable() && deps.engine()?.getArticleSession?.()?.hasEditedBody) rerenderShown()
     },
     expandImport() {
       collapsed = false

@@ -1,7 +1,7 @@
 // 页面刚打开、规则还没回来就导新稿：真控制层接真引擎。传的文件、链接、飞书文档要等规则，排在旧草稿后面导，
 // 和加载完再导一样；贴的字马上出来，旧草稿就不放了。草稿模块自己的走法见 tests/session-restore-importing.test.mjs。
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
-import { act, render, waitFor } from '@testing-library/react'
+import { act, cleanup, render, waitFor } from '@testing-library/react'
 import type { CurrentUser } from '../src/lib/auth'
 import { clearChannelHandoff, takeChannelHandoff } from '../src/editor/channel-handoff'
 import { createEditorController, type EditorController } from '../src/editor/controller'
@@ -70,6 +70,7 @@ function hold() {
 
 /** 打开编辑页，停在取规则那一步（没扣住就接着加载完）。前一次开着的先离开，没排完的稿存成草稿。 */
 async function open(path: string) {
+  cleanup()
   ctl?.dispose()
   history.replaceState(null, '', path)
   ctl = createEditorController({ channel: path.startsWith('/ft/') ? 'ft' : 'mp', user, toast: vi.fn() })
@@ -550,9 +551,9 @@ function editingPage() {
   }
 }
 
-// 改过字再动拖尾，复制用的那份也并进了改的字。撤销只放回预览，不跟着重排，复制出来的还是改过的。
+// 改过字再动拖尾，引擎里那份也并进了改的字。撤销只把正文放回去，拖尾留现在的，之后不再换掉预览：人可能已经接着打字了。
 for (const [when, start] of whileImporting) {
-  it('FoodTalks：改了两次字、关了拖尾再撤销，' + when + '，复制的和预览一样', async () => {
+  it('FoodTalks：改了两次字、关了拖尾再撤销，' + when + '，复制的和预览一样，刷新后也是', async () => {
     await openWithFooter()
     const page = editingPage()
     page.edit('手改的字')
@@ -561,19 +562,48 @@ for (const [when, start] of whileImporting) {
     ctl.site()!.setFooterEnabled(false)
     await waitFor(() => expect(body.contains(merged)).toBe(false))
     const importEnds = await start()
-    let undone!: Element
     for (const left of ['手改的字', OLD]) {
       page.undo()
-      undone = body.querySelector('p')!
       expect(body.textContent!.trim()).toBe(left)
       expect(await page.copy()).toBe(left)
     }
+    const undone = body.querySelector('p')!
     importEnds()
-    await waitFor(() => expect(body.contains(undone)).toBe(false))
+    await new Promise(done => setTimeout(done, 20))
+    expect(body.contains(undone)).toBe(true)
+    await openLoaded('/ft/ft-default')
     expect(body.textContent!.trim()).toBe(OLD)
-    expect(await page.copy()).toBe(OLD)
+    expect(await editingPage().copy()).toBe(OLD)
   })
 }
+
+it('FoodTalks：正文删空、关了拖尾再撤销，刷新后不说草稿不完整，照样能复制', async () => {
+  await openWithFooter()
+  const page = editingPage()
+  page.edit('')
+  ctl.site()!.setFooterEnabled(false)
+  await waitFor(() => expect(body.textContent!.trim()).toBe(''))
+  page.undo()
+  await openLoaded('/ft/ft-default')
+  expect(chrome().error).toBe('')
+  expect(await editingPage().copy()).toBe(OLD)
+})
+
+it('FoodTalks：刚关了拖尾就移除文件卡，手改的都在；再撤销一步，前一处手改还在', async () => {
+  await openWithFooter()
+  const page = editingPage()
+  page.edit('手改的字')
+  page.edit('又改的字')
+  const merged = body.querySelector('p')!
+  ctl.site()!.setFooterEnabled(false)
+  ctl.removeFile()
+  await waitFor(() => expect(body.contains(merged)).toBe(false))
+  expect(body.textContent!.trim()).toBe('又改的字')
+  page.undo()
+  await new Promise(done => setTimeout(done, 20))
+  expect(body.textContent!.trim()).toBe('手改的字')
+  expect(await page.copy()).toBe('手改的字')
+})
 
 it('FoodTalks：改过字、关过拖尾，正在换版式就撤销，版式照样换过去', async () => {
   await openWithFooter()
