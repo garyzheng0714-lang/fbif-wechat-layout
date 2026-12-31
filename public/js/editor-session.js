@@ -225,6 +225,7 @@ async function buildFooterWithMoreArticles(ctx, baseFooterHtml, opts = {}) {
 //   host.contentArea   预览正文容器（引擎写 innerHTML，页面不渲染它里面）
 //   host.previewScroll 预览滚动容器
 //   host.get() / host.set(patch)  界面状态，字段见 initialChromeState()
+//   host.whenOpened(run)          可不给。要等规则的新稿交给它，页面准备好了才开始导
 export function initialChromeState() {
   return {
     view: 'empty',          // empty | article
@@ -302,6 +303,7 @@ export function initApp(initialTemplate, host) {
   const contentArea = host.contentArea;
   const setChrome = patch => host.set(patch);
   const chrome = () => host.get();
+  const whenOpened = run => (host.whenOpened ? host.whenOpened(run) : run());
   // 三个入口随当前预览切换，没有文章时是空操作。
   let updateFooter, getArticleImageSrcs, updateMoreArticles;
   bindPreviewActions({ visible: false });
@@ -551,7 +553,10 @@ export function initApp(initialTemplate, host) {
       : null;
     if (options && options.preserveEditedBody === true && copiesToFoodTalksCms() && contentArea) {
       const mergedArticleHtml = mergePreservedEditedBody(contentArea, session.articleHtml);
-      if (mergedArticleHtml) session.articleHtml = mergedArticleHtml;
+      if (mergedArticleHtml !== null) {
+        session.articleHtml = mergedArticleHtml;
+        session.hasEditedBody = true;
+      }
     }
     let nextArticleCopy = options.articleCopy != null ? stripPreviewMarkers(options.articleCopy) : undefined;
     if (preservedUploadedImageMap) {
@@ -610,8 +615,10 @@ export function initApp(initialTemplate, host) {
       return;
     }
     const selected = valid[0];
-    showUploadFile(selected);
-    handleFile(selected, opts);
+    whenOpened(() => {
+      showUploadFile(selected);
+      handleFile(selected, opts);
+    });
   }
 
   // 链接抓回的 Markdown、飞书文档导出的 Word 走和本地上传同一条路；转载稿不显示文件条。
@@ -631,7 +638,7 @@ export function initApp(initialTemplate, host) {
       return;
     }
     const file = new File([body], 'clipboard.md', { type: 'text/markdown' });
-    handleFile(file, { ...opts, isRepost: false, title: '', displayName: '剪贴板正文' });
+    whenOpened(() => handleFile(file, { ...opts, isRepost: false, title: '', displayName: '剪贴板正文' }));
   }
 
   // URL-import structured-blocks entry point. Used when the server responds
@@ -727,6 +734,7 @@ export function initApp(initialTemplate, host) {
 
   // 跨渠道切账号 / 复用已有结构化输入直接按当前模板与规则排版（不重新解析 Word 或重抓原文）。
   // 立即记下 _lastRenderInput，避免用户在等待目标规则返回时再次切账号导致稿件丢失（红线 #25）。
+  // 转载稿首次换版例外：正文一直在预览里，再切会从预览重新取。提前记下的话，没换成时一重排就拿旧正文盖掉新改的字。
   async function importArticleInput(rawInput, opts = {}) {
     if (!rawInput || !['blocks', 'docx', 'md'].includes(rawInput.kind)) return false;
     copySession.resetForNewArticle();
@@ -757,7 +765,8 @@ export function initApp(initialTemplate, host) {
       ...(Array.isArray(rawInput.textFixes) && rawInput.textFixes.length > 0 ? { textFixes: rawInput.textFixes } : {}),
       articleId: ++_articleSeq,
     };
-    _lastRenderInput = input;
+    const reprintPreview = opts?.origin === 'reprint-variant-switch' ? previewState() : null;
+    if (reprintPreview === null) _lastRenderInput = input;
 
     const payloadObj = input.payload && typeof input.payload === 'object' ? input.payload : null;
     dispatchArticleEvent(EDITOR_EVENTS.inputStarted, {
@@ -799,6 +808,10 @@ export function initApp(initialTemplate, host) {
       if (inputCommit.stale()) return false;
       await refreshLocalPreviewImages(preparedImages);
       if (inputCommit.stale()) return false;
+      // 等排版的工夫又改了字或撤销过，这份结果是按旧正文排的，不能盖上去。
+      if (reprintPreview !== null && !samePreview(reprintPreview, previewState())) {
+        throw new Error('换版期间正文已变化，已保留当前内容，请重新切换版式');
+      }
 
       const elapsed = ((performance.now() - t0) / 1000).toFixed(1);
       session.stats = formatRenderStats(result, elapsed);
@@ -895,11 +908,13 @@ export function initApp(initialTemplate, host) {
       if (proofread && (!samePreview(proofread.preview, previewState()) || (proofread.edited && !patchEditedProof(session)))) {
         return outcome('superseded', false);
       }
+      // 给的是函数，就到换上去这一刻才问：排队、等排版的工夫都可能又改了字。
+      const preserveEditedBody = typeof options.preserveEditedBody === 'function' ? options.preserveEditedBody() : options.preserveEditedBody === true;
       activateArticleSession(session, {
         keepPreview: proofread?.edited,
         preparedImages: reusableImages,
         rerender: true,
-        ...(options && options.preserveEditedBody === true ? { preserveEditedBody: true } : {}),
+        ...(preserveEditedBody ? { preserveEditedBody: true } : {}),
       });
       return outcome('committed', true);
     } catch (err) {
@@ -1521,6 +1536,8 @@ export function initApp(initialTemplate, host) {
     const abortFromExternalIntent = () => {
       externallyAborted = true;
       preparationController?.abort();
+      // 取消了，也没有别的新稿接手：预览里还是旧稿，和没导成一样。
+      if (!capturedInputCommit.stale()) dispatchArticleEvent(EDITOR_EVENTS.inputFailed, { source: 'file' });
     };
     externalSignal?.addEventListener?.('abort', abortFromExternalIntent, { once: true });
     if (externallyAborted) preparationController?.abort();
@@ -2159,9 +2176,10 @@ export function initApp(initialTemplate, host) {
     return !String(node.textContent || '').replace(/[\s\u00a0\u200b\u200c\u200d\ufeff]+/g, '');
   }
 
+  // 正文删空了也是改过，照样留空；只有取不到预览才返回 null，用原稿。
   function mergePreservedEditedBody(currentContainer, nextArticleHtml) {
     if (!currentContainer || typeof document === 'undefined' || typeof document.createElement !== 'function') {
-      return '';
+      return null;
     }
     const curTpl = document.createElement('template');
     curTpl.innerHTML = String(currentContainer.innerHTML || '');
@@ -2181,8 +2199,6 @@ export function initApp(initialTemplate, host) {
       }
       return '';
     };
-    const rawBodyHtml = curBodyNodes.map(serializeNode).join('');
-    if (!copyBodyHasMeaningfulContent(rawBodyHtml)) return '';
 
     const nextTpl = document.createElement('template');
     nextTpl.innerHTML = String(nextArticleHtml || '');
@@ -3478,7 +3494,9 @@ export function initApp(initialTemplate, host) {
     copySession.resetForNewArticle();
     _articleInputPending = false;
     clearQueuedInputRerender();
-    const restoredCopyMissing = !!dom.preview_visible && !String(_articleCopy || '').trim();
+    // 正文删空的稿，预览里也没字；并过手改的稿复制照预览。都不算丢了复制产物。
+    const restoredCopyMissing = !!dom.preview_visible && !String(_articleCopy || '').trim()
+      && !cs.article_session?.hasEditedBody && copyBodyHasMeaningfulContent(dom.content_area_html);
     _copyArtifactUnavailableReason = String(
       cs.copy_unavailable_reason
         || snap.degraded_reason
@@ -3625,6 +3643,22 @@ export function initApp(initialTemplate, host) {
     copyContent,
     copyEditedContent,
     syncSiteProofHistory,
+    // 撤销要放回预览的那一页：正文用改字前的。拖尾不能手改，留预览里现在这份，改字以后可能又动过。粘贴的纯文字没有拖尾，整页放回。
+    undonePage(html) {
+      const shown = contentArea.innerHTML;
+      if (![html, shown].every(page => page.includes(`<!--${SITE_FOOTER_START_MARKER}-->`))) return html;
+      const page = mergePreservedEditedBody({ innerHTML: html }, shown);
+      const copy = replaceMappedSrcsInHtml(stripPreviewMarkers(page));
+      // 删图以后重排过，引擎那份就没有这张图了。撤回来时它要是还没存好，得接着存，不然一直不让复制。
+      if (_articleSession?.hasEditedBody
+        && [...findWechatImageSrcs(copy), ...findUnsafeCopyImageRefs(copy, true)].some(src => !_articleCopy.includes(src))) {
+        articleResultGate.invalidate();
+        _articleCopy = copy;
+        _uploadDone = false;
+        startBackgroundImagePreparation();
+      }
+      return page + '<!--fbif-preview-footer-->';
+    },
     syncFailedImageMarks: () => markFailedImages(_failedSrcs),
     copyHTMLSource,
     retryUpload,

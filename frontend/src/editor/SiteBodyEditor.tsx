@@ -558,10 +558,12 @@ export function SiteBodyEditor({
       const el = activeElRef.current
       const snap = activeSnapshotRef.current
       if (!el) return
-      restoreEditAttrs(el, snap)
       activeElRef.current = null
       activeSnapshotRef.current = null
       setBubble(null)
+      // 换稿和重排会直接换掉整篇正文，正在编辑的旧段落收不到失焦。它的快照是旧稿，不能记成新稿的一步。
+      if (!contentEl.contains(el)) return
+      restoreEditAttrs(el, snap)
       const removed = cleanupEmptiedBlock(el, contentEl)
       if (removed) {
         if (snap) onRecordEdit(snap.fullHtml, 'delete')

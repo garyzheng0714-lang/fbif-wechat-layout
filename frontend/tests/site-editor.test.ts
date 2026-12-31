@@ -387,7 +387,7 @@ describe('拖尾多方案自动匹配与文章级隔离（红线 20）', () => {
 
     // 手动切换拖尾方案：常规拖尾 / 简版拖尾 / 切回自动
     site.setPreset('fbif-original')
-    expect(deps.sync).toHaveBeenLastCalledWith(true)
+    expect(deps.sync).toHaveBeenLastCalledWith(true, { preserveEditedBody: expect.any(Function) })
     expect(site.view().footer).toMatchObject({ presetId: 'fbif-original', presetOverride: 'fbif-original' })
     expect(site.view().footer!.tip?.checked).toBe(true)
 
@@ -457,7 +457,7 @@ describe('拖尾多方案自动匹配与文章级隔离（红线 20）', () => {
     // hydrate .then() 把 ruleReady 翻回 true 并派发 rulesReady：有本篇定制时主动同步引擎配置
     ready = true
     site.rulesReady()
-    expect(deps.sync).toHaveBeenCalledWith(true)
+    expect(deps.sync).toHaveBeenCalledWith(true, { preserveEditedBody: expect.any(Function) })
     const afterReady = site.engineConfig({ flat: {}, behavior: {}, prev: {} })
     expect(afterReady._bottomBlocksOverride.overrides.follow_expo.fields).toEqual({ image: '{{asset#drink_group_qr}}' })
   })
@@ -512,7 +512,7 @@ describe('拖尾多方案自动匹配与文章级隔离（红线 20）', () => {
     expect(lines[2]).toBe('<p>二维码失效请联系工作人员</p>')
     const row = site.view().footer!.segments.find(s => s.key === 'join_group')!
     expect(row.image).toMatchObject({ value: '{{asset#drink_group_qr}}', overridden: true })
-    expect(deps.sync).toHaveBeenLastCalledWith(true)
+    expect(deps.sync).toHaveBeenLastCalledWith(true, { preserveEditedBody: expect.any(Function) })
 
     site.resetImage('join_group')
     expect(articleState(site).override.overrides.join_group.fields).toBeUndefined()

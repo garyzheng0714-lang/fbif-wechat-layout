@@ -81,3 +81,66 @@ test('跨渠道切换调用 importArticleInput：支持 blocks/md/docx 直接按
   assert.equal(noDeadlock, true);
   assert.match(editor.previewText(), /什么是系列重排正文/);
 });
+
+// 自动转载页的正文由页面放进预览，引擎还没有会话。首次换版按点下去那一刻的正文排，等结果的工夫用户还能改字。
+async function reprintPage(html) {
+  const { openEditor, fakeTemplate } = await import('./helpers/editor-host.mjs');
+  const template = fakeTemplate({ id: 'ft-series' });
+  const { api, contentArea, previewHtml } = openEditor(template, { url: '/ft/ft-series?publish_job=42' });
+  contentArea.innerHTML = html;
+  let round = 0;
+  return {
+    api, contentArea, previewHtml,
+    // 停在排版半路，finish() 才出结果。
+    switchLayout(text) {
+      const title = '第' + ++round + '次';
+      const held = template.hold(title);
+      const done = api.importArticleInput({ kind: 'blocks', payload: { title, lines: ['<p>' + text + '</p>'] }, bodyOnly: true, isRepost: true },
+        { origin: 'reprint-variant-switch', rulesAlreadyReady: true });
+      return { finish: () => { held.resolve(); return done; } };
+    },
+  };
+}
+
+test('转载稿首次换版等待时又改了正文，保留屏幕上的，不用旧结果盖掉，再切按新正文排', async () => {
+  const before = '<p>售价15元</p><p><img src="/a.png"></p>';
+  for (const [name, change] of [
+    ['改价格', root => { root.querySelector('p').textContent = '售价150元'; }],
+    ['加粗', root => { root.querySelector('p').innerHTML = '售价<strong>15元</strong>'; }],
+    ['改样式', root => { root.querySelector('p').setAttribute('style', 'color:red'); }],
+    ['换图', root => { root.querySelector('img').setAttribute('src', '/b.png'); }],
+    ['删段', root => { root.querySelector('p').remove(); }],
+    ['点进段落准备打字', root => { root.querySelector('p').classList.add('ed-inline-editing'); }],
+  ]) {
+    const { api, contentArea, switchLayout } = await reprintPage(before);
+    const first = switchLayout('售价15元');
+    change(contentArea);
+    const edited = contentArea.innerHTML;
+    assert.equal(await first.finish(), false, name);
+    // 没换成会退回原版式，这时的重排也不能把旧正文放回来。
+    assert.equal((await api.rerenderWithStatus()).status, 'noop', name);
+    assert.equal(contentArea.innerHTML, edited, name);
+    assert.equal(await switchLayout('售价150元').finish(), true, name);
+    assert.match(contentArea.textContent, /售价150元/, name);
+  }
+});
+
+test('转载稿首次换版等待时只是配图加载完、高亮消失，照常换', async () => {
+  const { contentArea, previewHtml, switchLayout } = await reprintPage('<p class="ed-site-flash">售价15元</p><p><img src="/a.png" class="wx-img-loading"></p>');
+  const first = switchLayout('售价15元');
+  for (const marked of contentArea.querySelectorAll('[class]')) marked.removeAttribute('class');
+  assert.equal(await first.finish(), true);
+  assert.equal(previewHtml(), '<p>售价15元</p>');
+});
+
+test('转载稿首次换版没出结果又切一次，按最新正文排，迟到的结果不算', async () => {
+  const { api, contentArea, previewHtml, switchLayout } = await reprintPage('<p>售价15元</p>');
+  const first = switchLayout('售价15元');
+  contentArea.innerHTML = '<p>售价150元</p>';
+  api.invalidatePendingWork();
+  assert.equal(api.getLastRenderInput(), null, '没有旧输入，编辑器才会从预览重新取稿');
+  const second = switchLayout('售价150元');
+  assert.equal(await second.finish(), true);
+  assert.equal(await first.finish(), false);
+  assert.equal(previewHtml(), '<p>售价150元</p>');
+});

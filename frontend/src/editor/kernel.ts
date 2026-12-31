@@ -53,6 +53,8 @@ export interface EngineHost {
   set(patch: Partial<ChromeState>): void
   /** 当前排版配置（engine-config.js 拼的），编辑器每次排版建 RenderContext 时取。 */
   engineConfig(): Json
+  /** 要等规则的新稿：页面准备好（规则到了、旧草稿放好了）再开始导，没准备好时只记最后一次。 */
+  whenOpened(run: () => void): void
 }
 
 export interface PreviewSync {
@@ -92,6 +94,7 @@ export interface EngineApi {
   copyContent(): Promise<unknown>
   copyEditedContent?(source: string | HTMLElement, options?: { reprint?: boolean }): Promise<EditedCopyResult>
   syncSiteProofHistory?(action: 'edit' | 'undo'): boolean
+  undonePage?(html: string): string
   syncFailedImageMarks?(): void
   copyHTMLSource(): Promise<unknown>
   retryUpload(): Promise<unknown>
@@ -316,7 +319,7 @@ export interface EditorKernel {
   // events.js
   EDITOR_EVENTS: EditorEvents
   // session-restore.js
-  connectSessionRestore(args: { capture: () => Json; restore: (snap: Json) => boolean; rerender: (opts: Json) => unknown; onNotice: (notice: { mismatches: string[] } | null) => void }): void
+  connectSessionRestore(args: { capture: () => Json; restore: (snap: Json) => boolean; rerender: (opts: Json) => unknown; showing: () => boolean; onNotice: (notice: { mismatches: string[] } | null) => void }): void
   restoreCurrentChannel(): Promise<boolean>
   bindChannelSwitcher(): void
   clearCurrentChannel(): boolean

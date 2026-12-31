@@ -18,17 +18,26 @@ const DEGRADED_COPY_MESSAGE = '文章内容过大，仅恢复了预览。请重�
 let activeDocumentID = '';
 let activeDocumentCreatedAt = '';
 let pendingRestore = null;
-// 编辑器接进来的引擎和提示：capture() 取快照、restore(snap) 放回、rerender() 按当前规则重排；
+// 正要放回旧草稿、打开后又没清过稿的账号。它的预览空着只是在等规则，或弹着提示等人选，离开时草稿要留着。
+// 从别的渠道带着稿过来的不放旧草稿，不标。
+let unclearedAccount = '';
+// 编辑器接进来的引擎和提示：capture() 取快照、restore(snap) 放回、rerender() 按当前规则重排、showing() 预览里已有文章；
 // onNotice({ mismatches } | null) 旧草稿规则或版本对不上时让人选「恢复原稿」还是「按当前规则重排」。
-let editor = { capture: null, restore: null, rerender: null, onNotice: () => {} };
+let editor = { capture: null, restore: null, rerender: null, showing: () => false, onNotice: () => {} };
 
-export function connectSessionRestore({ capture, restore, rerender, onNotice } = {}) {
+export function connectSessionRestore({ capture, restore, rerender, showing, onNotice } = {}) {
   editor = {
     capture: typeof capture === 'function' ? capture : null,
     restore: typeof restore === 'function' ? restore : null,
     rerender: typeof rerender === 'function' ? rerender : null,
+    showing: typeof showing === 'function' ? showing : () => false,
     onNotice: typeof onNotice === 'function' ? onNotice : () => {},
   };
+  unclearedAccount = '';
+}
+
+function activeAccountID() {
+  return String(globalThis.window?._activeRulePack?.id || '').trim();
 }
 
 function storage() {
@@ -88,7 +97,7 @@ function rendererBuild() {
 
 function currentDraftContext(channel) {
   const win = globalThis.window;
-  const accountID = String(win?._activeRulePack?.id || '').trim();
+  const accountID = activeAccountID();
   if (!channel || !accountID) return null;
   const active = win?._activeConfig || {};
   const preset = active.preset || {};
@@ -217,7 +226,7 @@ export function captureChannel(channel) {
   const editorSnapshot = safeGetEditorSnapshot();
   if (!editorSnapshot) return false;
   if (!editorSnapshot.dom?.preview_visible) {
-    clearChannel(channel);
+    if (context.accountID !== unclearedAccount) clearChannel(channel);
     return false;
   }
 
@@ -350,7 +359,14 @@ async function waitForActiveRules() {
 }
 
 export async function restoreChannel(channel) {
+  const opened = editor;
+  unclearedAccount = activeAccountID();
   await waitForActiveRules();
+  // 等的工夫换了编辑器，那边自己会恢复。
+  if (opened !== editor) return false;
+  unclearedAccount = activeAccountID();
+  // 等的工夫贴的文字已经排好了，旧草稿不盖上去，也不弹旧提示。
+  if (editor.showing()) return false;
   const context = currentDraftContext(channel);
   if (!context || !editor.restore) return false;
   const store = storage();
@@ -391,7 +407,8 @@ export async function restoreChannel(channel) {
 
 export function clearChannel(channel) {
   if (!channel) return;
-  const accountID = String(globalThis.window?._activeRulePack?.id || '').trim();
+  unclearedAccount = '';
+  const accountID = activeAccountID();
   const store = storage();
   if (!store) return;
   try {

@@ -175,7 +175,7 @@ function editor(html, fixes, blocks = [{ html }], extract = el => [{ html: el.in
     window: { setTimeout(fn, ms) { assert.equal(ms, 1800); timers.push(fn) } },
     document, NodeFilter: { SHOW_TEXT: 4 }, contentRef: { current: root }, scrollRef: { current: null },
     reprint: { job_id: 17, review_version: 'v1', can_edit: true, content_html: html, blocks, article_check: { status: 'done', fixes } },
-    publishJobId: 17, hasArticle: true, channel: 'ft', state: {},
+    publishJobId: 17, hasArticle: true, stateArticleId: 0, channel: 'ft', state: {},
     useState, useRef: current => useState({ current })[0], useMemo: fn => fn(), useCallback: fn => fn, useEffect: fn => fn(),
     ctl: { fixHtmlLines, locateTextFix: locate, setExternalArticleSource: fn => { provider = fn }, currentArticleUrl: () => '' },
     extractBlocksFromSiteContent: extract,
@@ -197,7 +197,7 @@ function editor(html, fixes, blocks = [{ html }], extract = el => [{ html: el.in
     onEdit(prev, kind)
   }
   function transfer() {
-    const state = provider()
+    const state = provider(deps.state)
     const { input } = state.buildInput()
     return [state.hasBodyEdited, input.payload.blocks[0].html, input.textFixes?.length ?? 0]
   }
@@ -206,7 +206,7 @@ function editor(html, fixes, blocks = [{ html }], extract = el => [{ html: el.in
     const { content_html, proofread_applied } = buildDraftPayload()
     return [content_html, proofread_applied, checkState.fixes.map(f => f.done)]
   }
-  return { root, warnings, timers, snapshot, draw, edit, transfer, contentRef: deps.contentRef, provide: () => provider() }
+  return { root, warnings, timers, snapshot, draw, edit, transfer, contentRef: deps.contentRef, provide: () => provider(deps.state) }
 }
 
 test('批量修正上下标后仅撤首项，保留重复内容、第二项和后来追加的正文', () => {

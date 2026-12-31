@@ -1943,6 +1943,16 @@ export function useSitePublish({
       coverUploadAbortRef.current = null
       setCoverUploading(false)
       lastManualKeyRef.current = ''
+      // 稿子清掉了，它的撤销记录、删除计数和手改标记一起作废，不然撤销会把废稿写回来。
+      const history = historyRef.current
+      if (history.undoStack.length || history.blocksRemoved) {
+        commitHistory({ ...history, undoStack: [], blocksRemoved: 0 })
+      }
+      hasInlineDomEditRef.current = false
+      localBodyEditedRef.current = false
+      evictedInlineEditRef.current = false
+      restoredBodyEditedRef.current = false
+      setHasBodyEdited(false)
       enrichAbortRef.current?.abort()
       enrichAbortRef.current = null
       setConfirmOpen(false)
@@ -2433,6 +2443,8 @@ export function useSitePublish({
   }, [ctl, publishJobId, pushUndo])
 
   const undoInlineEdit = useCallback(() => {
+    // 手动稿清掉或换掉时正文先变，页面晚一拍才跟上。这一拍里撤销记录还是旧稿的，撤了会把旧稿写回来。
+    if (publishJobId === null && (!hasArticle || Number(ctl?.articleSession()?.articleId || 0) !== stateArticleId)) return false
     const prev = historyRef.current
     const last = prev.undoStack[prev.undoStack.length - 1]
     if (!last || !contentRef.current) return false
@@ -2467,7 +2479,7 @@ export function useSitePublish({
       // 移入正文会重置 Range。即使当前还不能单撤，也要跟踪此后发生的同文输入。
       const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
       for (let n = walk.nextNode(); n; n = walk.nextNode()) if (reprintSpans.has(n)) trackReprintText(n)
-    } else root.innerHTML = withoutSiteFlash(last.html)
+    } else root.innerHTML = withoutSiteFlash(publishJobId === null ? ctl?.undonePage?.(last.html) ?? last.html : last.html)
     scrubTransientMarksAfterUndo(root)
     ctl?.syncFailedImageMarks?.()
     hasInlineDomEditRef.current = stillEdited
@@ -2497,7 +2509,7 @@ export function useSitePublish({
     if (last.kind === 'delete') setMediaVersion(v => v + 1)
     toast('已撤销上次修改', 'success')
     return true
-  }, [commitHistory, contentRef, toast, ctl, publishJobId, reprint])
+  }, [commitHistory, contentRef, toast, ctl, publishJobId, reprint, hasArticle, stateArticleId])
 
   // 全局 Cmd/Ctrl+Z 撤销（不在输入框或行内输入中时触发）
   useEffect(() => {
@@ -2934,24 +2946,24 @@ export function useSitePublish({
     hasBodyEdited,
     coverUrl,
     sourceName,
-    siteMeta: state.site?.meta ?? null,
-    siteStrategy: state.site?.strategy ?? 'repost',
-    chromeTitle: state.chrome?.title || '',
   })
   transferRef.current = {
     reprint,
     hasBodyEdited,
     coverUrl,
     sourceName,
-    siteMeta: state.site?.meta ?? null,
-    siteStrategy: state.site?.strategy ?? 'repost',
-    chromeTitle: state.chrome?.title || '',
   }
 
   useEffect(() => {
     if (!ctl || channel !== 'ft') return
-    const provide = (): ExternalArticleSnapshot => {
-      const cur = transferRef.current
+    // 文章信息用控制层此刻的：没导完的新稿刚作废，旧稿的信息放回去了，页面还没重画。
+    const provide = (now: EditorState): ExternalArticleSnapshot => {
+      const cur = {
+        ...transferRef.current,
+        siteMeta: now.site?.meta ?? null,
+        siteStrategy: now.site?.strategy ?? 'repost',
+        chromeTitle: now.chrome?.title || '',
+      }
       const isReprintMode = publishJobId !== null
       flushInlineEdit(contentRef.current)
       const hasInlineEdit = () =>
@@ -3082,7 +3094,8 @@ export function useSitePublish({
     if (!ctl) return
     const contentEl = contentRef.current
     flushInlineEdit(contentEl)
-    if (reprint || hasBodyEdited || hasInlineDomEditRef.current) {
+    // 改字后重排过的，撤销以后引擎里那份还是改过的，照预览复制。
+    if (reprint || hasBodyEdited || hasInlineDomEditRef.current || ctl.articleSession?.()?.hasEditedBody) {
       const result = await ctl.copyRichHtml(contentEl ?? '')
       if (result === true || (typeof result === 'object' && result !== null && result.ok)) {
         showFoodTalksCopiedToast()

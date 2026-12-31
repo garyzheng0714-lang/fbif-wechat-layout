@@ -191,7 +191,7 @@ export function createEditorController({
   let pendingUnconsumedBlocks: Json[] | null = null
   let unconsumedUrlBlocks: { payload: unknown; blocks: Json[] } | null = null
   let preservedSiteMeta: TransferredSiteMeta | null = null
-  let externalArticleSource: (() => ExternalArticleSnapshot | null) | null = null
+  let externalArticleSource: ((now: EditorState) => ExternalArticleSnapshot | null) | null = null
   const isPublishJobPage = () => channel === 'ft' && new URLSearchParams(location.search).has('publish_job')
   /** 当前排版配置：编辑器每次排版经 host.engineConfig() 取，建 RenderContext（render-context.js）。 */
   let engineConfig: Json = {}
@@ -199,6 +199,11 @@ export function createEditorController({
   let switchGeneration = 0
   let fatalLock = false
   let committed: Committed | null = null
+  let markOpened!: () => void
+  /** 页面还没准备好（规则没到，旧草稿也就没放回来）时有值，准备好了清掉。 */
+  let opening: Promise<void> | null = new Promise<void>(resolve => { markOpened = resolve })
+  /** 这期间传进来、要等规则才能排的新稿，只记最后一次。 */
+  let waiting: (() => void) | null = null
   const cleanups: (() => void)[] = []
 
   const listen = (name: string, fn: (event: Event) => void) => {
@@ -224,13 +229,19 @@ export function createEditorController({
     win._skipUpload = config.skip_upload === true
   }
 
-  function syncEngineConfig(rerender: boolean, opts?: { preserveEditedBody?: boolean }): PreviewSync | Promise<PreviewSync> {
+  function syncEngineConfig(rerender: boolean, opts?: { preserveEditedBody?: () => boolean }): PreviewSync | Promise<PreviewSync> {
     const behavior = win._activeConfig?.behavior || {}
     // FoodTalks 把页脚库、本篇拖尾手改一起拼进去（engine-config.js siteEngineConfig）。
     engineConfig = site ? site.engineConfig({ flat: loadConfig(), behavior, prev: engineConfig }) : mp!.engineConfig({ flat: loadConfig(), behavior })
     if (!engine) return { status: 'unavailable' }
-    if (rerender && opts?.preserveEditedBody && typeof engine.rerenderWithStatus === 'function') {
-      return Promise.resolve(engine.rerenderWithStatus({ preserveEditedBody: true })).catch(err => ({
+    const edited = opts?.preserveEditedBody
+    if (rerender && edited && typeof engine.rerenderWithStatus === 'function') {
+      // 正在改的那段也算，先收进来。
+      const preserveEditedBody = () => {
+        flushInlineEdit(host.contentArea)
+        return edited()
+      }
+      return Promise.resolve(engine.rerenderWithStatus({ preserveEditedBody })).catch(err => ({
         status: 'failed',
         error: String((err as Error)?.message || err),
       }))
@@ -355,7 +366,7 @@ export function createEditorController({
   }
 
   function captureArticleForTransfer(): Omit<ArticleChannelHandoff, 'kind' | 'targetChannel' | 'targetAccountId'> | null {
-    const ext = externalArticleSource?.() ?? null
+    const ext = externalArticleSource?.(store.get()) ?? null
     const chrome = host?.get()
     const currentUrl = String(win._currentArticleUrl || '')
     const siteMeta: TransferredSiteMeta | null = site ? site.exportTransferMeta() : preservedSiteMeta
@@ -451,12 +462,13 @@ export function createEditorController({
     if (nextPack.id === pack.id) return
     const generation = ++switchGeneration
     const rollback = committed ?? snapshotCommitted()
+    waiting = null
+    fetchArticle?.invalidate()
+    feishu?.invalidate()
+    dropImport()
     if (nextPack.channel !== rollback.pack.channel) {
       // 跨渠道切换：有稿带走并清掉旧渠道残留草稿，空态显式交接为空态不复活旧稿；自动转载页绝不碰手动草稿存储。
       const transfer = captureArticleForTransfer()
-      fetchArticle?.invalidate()
-      feishu?.invalidate()
-      engine?.invalidatePendingWork()
       if (!isPublishJobPage()) k.clearCurrentChannel()
       if (transfer) {
         setChannelHandoff({ kind: 'article', ...transfer, targetChannel: nextPack.channel, targetAccountId: nextPack.id })
@@ -475,9 +487,6 @@ export function createEditorController({
       navigate(accountPath(nextPack))
       return
     }
-    fetchArticle?.invalidate()
-    feishu?.invalidate()
-    engine?.invalidatePendingWork()
     const stale = () => generation !== switchGeneration || pack.id !== nextPack.id
     // 取规则期间先让内核读到目标账号；地址、头像、菜单只在整条链路成功后才提交，任何一步失败都回滚。
     pack = nextPack
@@ -497,7 +506,7 @@ export function createEditorController({
       // 自动转载页（?publish_job=<id>）在 FoodTalks 内部切常规资讯/什么是系列时，引擎尚无会话：按转载源块直接套新规则重排。
       // 注意此时正处于 trackHydration 周期内，规则已在上方 hydrate 完成，必须传 rulesAlreadyReady=true 防止自等死锁。
       if (isPublishJobPage() && !engine?.getArticleSession()?.input && !engine?.getLastRenderInput?.()) {
-        const ext = externalArticleSource?.() ?? null
+        const ext = externalArticleSource?.(store.get()) ?? null
         const built = ext?.isReprintMode ? ext.buildInput() : null
         if (built?.input && engine?.importArticleInput) {
           let variantInput = built.input
@@ -525,7 +534,11 @@ export function createEditorController({
       if (generation === switchGeneration) await rollbackAccount(rollback, generation, error as Error)
       throw error
     } finally {
-      if (generation === switchGeneration) store.set({ switching: false })
+      if (generation === switchGeneration) {
+        store.set({ switching: false })
+        // 换到的账号规则已经到了，不用陪着等打开时那个账号的。
+        opened()
+      }
     }
   }
 
@@ -534,7 +547,7 @@ export function createEditorController({
     win._activeRulePack = rollback.pack
     win._activeConfig = rollback.activeConfig
     win._skipUpload = rollback.skipUpload
-    engine?.invalidatePendingWork()
+    dropImport()
     if (rollback.ruleSource != null) activeRule.setSource(rollback.ruleSource)
     // 无条件重装已提交的模板：上一个过期切换可能已改了引擎，却没来得及记下 currentTemplateId。
     const rollbackStale = () => generation !== switchGeneration || pack.id !== rollback.pack.id
@@ -572,7 +585,32 @@ export function createEditorController({
     host.set({ input: { text, links } })
   }
 
+  // 导到一半的新稿不要了：停下来，预览里那篇的文章信息放回去。
+  function dropImport() {
+    engine?.invalidatePendingWork()
+    site?.inputFailed()
+  }
+
+  // 文件、链接要等规则到了才排得出来，旧草稿也是那时候才放回来。没准备好时先记着，放好旧草稿再从头导，
+  // 和页面加载完再传一样。粘贴的纯文字不用等规则，照旧马上出预览，旧草稿就不放了。
+  function whenOpened(run: () => void) {
+    if (!opening) return run()
+    feishu?.close()
+    waiting = run
+    host.set({ error: '', progress: { visible: true, percent: 0, text: '正在加载排版规则...', complete: false } })
+  }
+
+  function opened() {
+    if (disposed) return
+    opening = null
+    markOpened()
+    const run = waiting
+    waiting = null
+    run?.()
+  }
+
   function importText(text: string, { links = [] }: { links?: ImportLink[] } = {}) {
+    waiting = null
     win._currentArticleUrl = ''
     site?.beforeImportText()
     void engine?.handleText(text, { source: 'clipboard', links })
@@ -586,7 +624,7 @@ export function createEditorController({
     setInput(text, links)
     return k.submitImportValue(text, {
       tryImportValue: (v: string) => feishu?.importValue(v) === true,
-      fetchArticle: (v: string) => fetchArticle?.(v),
+      fetchArticle: (v: string) => whenOpened(() => void fetchArticle?.(v)),
       importText,
       links,
     })
@@ -597,6 +635,7 @@ export function createEditorController({
     pendingUnconsumedBlocks = null
     unconsumedUrlBlocks = null
     preservedSiteMeta = null
+    waiting = null
     fetchArticle?.invalidate()
     k.clearCurrentChannel()
     engine?.clearArticle()
@@ -632,6 +671,7 @@ export function createEditorController({
           store.set(s => ({ chrome: { ...s.chrome!, ...next } }))
         },
         engineConfig: () => engineConfig,
+        whenOpened,
       }
       store.set({
         chrome: { ...k.initialChromeState(), date: channel === 'ft' ? siteDate() : previewDate() },
@@ -772,6 +812,10 @@ export function createEditorController({
           })
         }
       }
+      // 让页面先把旧草稿画完（哪些是手改过的记在页面里），再导等着的新稿。
+      await new Promise(resolve => setTimeout(resolve))
+      // 正在换账号的话，换完再说。
+      if (!store.get().switching) opened()
     } catch (error) {
       if (disposed) return
       console.error('[editor] boot failed', error)
@@ -801,7 +845,7 @@ export function createEditorController({
       onArticleIntent: () => {
         pendingUnconsumedBlocks = null
         feishu?.invalidate()
-        engine?.invalidatePendingWork()
+        dropImport()
       },
       onArticleUrl: (url: string, info: Json) => {
         win._currentArticleUrl = url
@@ -844,11 +888,16 @@ export function createEditorController({
       user,
       fetchImpl: k.authFetch,
       getAccountID: () => pack.id,
-      handleFile: (file: File, opts: Json) => engine?.handleFile(file, opts),
+      handleFile: async (file: File, opts: Json) => {
+        await opening
+        // 等的工夫取消了，或又传了别的。
+        return opts.isStale() ? false : engine?.handleFile(file, opts)
+      },
       createProgressTracker: () => k.createFeishuImportProgressTracker({ onChange: onProgress }),
       onArticleIntent: () => {
+        waiting = null
         fetchArticle?.invalidate()
-        engine?.invalidatePendingWork()
+        dropImport()
       },
       onImported: () => setInput('', []),
       onProgressHidden: () => host.set({ progress: { ...host.get().progress, visible: false, known: true } }),
@@ -912,8 +961,15 @@ export function createEditorController({
         const snapshot = engine!.captureSnapshot()
         return snapshot && site ? { ...snapshot, host_state: { site: site.draftState() } } : snapshot
       },
-      restore: snapshot => engine!.restoreSnapshot(snapshot),
+      // 等规则时导入框里已经填了字的，留着，不换成旧草稿的。
+      restore: snapshot => {
+        const { input } = host.get()
+        const restored = engine!.restoreSnapshot(snapshot)
+        if (restored && input.text) host.set({ input })
+        return restored
+      },
       rerender: opts => engine!.rerender(opts),
+      showing: () => host.get().view !== 'empty',
       onNotice: notice => store.set({ restore: notice }),
     })
     k.bindChannelSwitcher()
@@ -924,7 +980,7 @@ export function createEditorController({
       currentBuildId,
       isDevBuild,
       loadVersionInfo,
-      hasUnsavedWork: () => !!engine?.hasUnsavedWork(),
+      hasUnsavedWork: () => !!waiting || !!engine?.hasUnsavedWork(),
       onUpdate: (refreshNow: () => void) => store.set({ update: refreshNow }),
       persistDraft: () => isPublishJobPage() || k.captureChannel(channel),
       onDraftError: () => toast('草稿保存失败，已取消刷新。请保留本页，保存后重试更新。', 'error'),
@@ -1007,6 +1063,8 @@ export function createEditorController({
     // 复制
     copy: () => void engine?.copyContent(),
     retryUpload: () => void engine?.retryUpload(),
+    /** 撤销要放回预览的那一页：只换正文，拖尾留现在的。 */
+    undonePage: (html: string): string => engine?.undonePage?.(html) ?? html,
     // 整页撤销刚恢复预览 DOM，同步手动稿校对和图片标记。
     syncFailedImageMarks: () => {
       if (ftCheck && engine?.syncSiteProofHistory?.('undo') === false) {
@@ -1045,7 +1103,7 @@ export function createEditorController({
     locateTextFix: (...args: Parameters<EditorKernel['locateTextFix']>) => k?.locateTextFix?.(...args),
     fixHtmlLines: (...args: Parameters<EditorKernel['fixHtmlLines']>) => k?.fixHtmlLines?.(...args),
     /** 登记外部文章源（自动转载单与 FoodTalks 预览区行内编辑），供切账号时无损带走文章。 */
-    setExternalArticleSource(source: (() => ExternalArticleSnapshot | null) | null) {
+    setExternalArticleSource(source: ((now: EditorState) => ExternalArticleSnapshot | null) | null) {
       externalArticleSource = source
     },
     /** 复制任意指定 HTML 或实时正文容器为富文本（含原地轻编辑改动与自动转载定稿）；优先走引擎受控门禁套用最新图片映射并拦截未转存图片。 */

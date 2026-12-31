@@ -73,12 +73,17 @@ export async function uploadFile(page, files) {
  * 拦住取规则的请求（/api/rules/active），等放行才发出去：用来造「规则还没经服务端确认」的那段时间。
  * 要在打开页面前装上；seen 在页面发出第一个取规则请求时落定。
  */
-export async function holdRuleRequest(page) {
+export const holdRuleRequest = page => holdRequest(page, url => url.pathname === '/api/rules/active');
+
+/** 拦住解 Word 要用的程序，等放行才取：用来造「Word 开始导了、还没解开」的那段时间。 */
+export const holdWordUnzip = page => holdRequest(page, url => url.pathname.includes('/ui-assets/jszip.min-'));
+
+async function holdRequest(page, matches) {
   let release;
   let markSeen;
   const held = new Promise(resolve => { release = resolve; });
   const seen = new Promise(resolve => { markSeen = resolve; });
-  await page.route(url => url.pathname === '/api/rules/active', async route => {
+  await page.route(matches, async route => {
     markSeen();
     await held;
     await route.continue();
