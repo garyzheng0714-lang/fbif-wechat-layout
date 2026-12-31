@@ -10,79 +10,104 @@ vi.mock('../src/lib/auth', () => ({ authFetch: async () => ({ ok: false }) }))
 
 afterEach(cleanup)
 
-function manualEditor() {
+// 真的正文编辑和撤销记录。引擎先换掉正文和会话（swap），页面晚一拍才重画（redraw），和线上一样分两步。
+function manualEditor(html: string) {
   const contentRef = createRef<HTMLDivElement>()
   const scrollRef = createRef<HTMLDivElement>()
   const user = { capabilities: { foodtalks_publish: true } } as CurrentUser
   let articleId = 1
-  const bodyChanges: boolean[] = []
+  let transfer!: () => { hasBodyEdited: boolean }
+  let publish!: SitePublishController
   const ctl = {
-    articleSession: () => ({ articleId }),
+    articleSession: () => (articleId ? { articleId } : null),
     currentArticleUrl: () => '',
     ftCheckActions: () => null,
-    site: () => ({ setBodyEdited: (edited: boolean) => bodyChanges.push(edited) }),
+    setExternalArticleSource: (provide: typeof transfer) => { transfer = provide },
+    site: () => ({ setBodyEdited() {} }),
   } as unknown as EditorController
-  let publish!: SitePublishController
-  function Page({ active }: { active: boolean }) {
-    const state = { articleId, chrome: { view: 'article' } } as EditorState
+  function Page() {
+    const state = { articleId, chrome: { view: articleId ? 'article' : 'empty' } } as EditorState
     publish = useSitePublish({ channel: 'ft', user, ctl, state, contentRef, scrollRef, toast: () => {} })
     return (
-      <div ref={scrollRef} hidden={!active}>
+      <div ref={scrollRef}>
         <div ref={contentRef} />
-        {active && <SiteBodyEditor enabled={publish.canInlineEdit} contentRef={contentRef} scrollRef={scrollRef} onRecordEdit={publish.recordInlineEdit} />}
+        <SiteBodyEditor enabled={publish.canInlineEdit} contentRef={contentRef} scrollRef={scrollRef} onRecordEdit={publish.recordInlineEdit} />
       </div>
     )
   }
-  const view = render(<Page active />)
+  const view = render(<Page />)
   const root = contentRef.current!
-  root.innerHTML = '<p>甲稿</p>'
+  root.innerHTML = html
+  const flush = () => act(() => flushInlineEdit(root))
+  // 点进第一段改字，光标还在里面。
+  const type = (text: string) => {
+    const p = root.querySelector('p')!
+    fireEvent.click(p)
+    assert.equal(p.getAttribute('contenteditable'), 'true')
+    p.textContent = text
+  }
   return {
     root,
-    bodyChanges,
-    get publish() { return publish },
-    edit(text: string) {
-      const p = root.querySelector('p')!
-      fireEvent.click(p)
-      assert.equal(p.getAttribute('contenteditable'), 'true')
-      p.textContent = text
+    type,
+    flush,
+    edit(text: string) { type(text); flush() },
+    swap(next: string, id: number) { root.innerHTML = next; articleId = id },
+    redraw: () => view.rerender(<Page />),
+    // 按钮和快捷键各撤一次。
+    undo() {
+      act(() => { publish.undoInlineEdit() })
+      fireEvent.keyDown(document, { key: 'z', ctrlKey: true })
     },
-    replace() {
-      // 下一篇排版完成，直接替换正文。旧编辑节点未先触发 focusout。
-      root.innerHTML = '<p>乙稿</p>'
-      articleId++
-      view.rerender(<Page active />)
-    },
-    show: (active: boolean) => view.rerender(<Page active={active} />),
-    flush: () => act(() => flushInlineEdit(root)),
-    undo: () => !fireEvent.keyDown(document, { key: 'z', ctrlKey: true }),
+    state: () => ({
+      html: root.innerHTML, canUndo: publish.canUndo, removed: publish.blocksRemovedCount,
+      edited: publish.hasBodyEdited, transferEdited: transfer().hasBodyEdited,
+    }),
+    remove: () => act(() => publish.recordInlineEdit(root.innerHTML, 'delete')),
   }
 }
 
-it('新稿替换正在编辑的段落后，保存收口不能把旧稿压回撤销栈', () => {
-  const editor = manualEditor()
+const clean = (html: string) => ({ html, canUndo: false, removed: 0, edited: false, transferEdited: false })
+
+it('清稿以后撤销不能把废稿写回来，撤销记录、删除计数和手改标记都归零', () => {
+  const editor = manualEditor('<p>甲稿</p>')
   editor.edit('甲稿改字')
-  editor.replace()
-  editor.flush()
-  const { canUndo, hasBodyEdited } = editor.publish
-  assert.deepEqual([canUndo, hasBodyEdited, editor.undo(), editor.root.innerHTML], [false, false, false, '<p>乙稿</p>'])
-  assert.deepEqual(editor.bodyChanges, [])
+  editor.remove()
+  assert.deepEqual(editor.state(), { html: '<p>甲稿改字</p>', canUndo: true, removed: 1, edited: true, transferEdited: true })
+  editor.swap('', 0)
+  editor.undo()
+  assert.equal(editor.root.innerHTML, '', '页面还没跟上时就按撤销')
+  editor.redraw()
+  assert.deepEqual(editor.state(), clean(''))
+  editor.undo()
+  assert.deepEqual(editor.state(), clean(''))
+  // 清完再导入一篇，只能撤销这一篇的改动。
+  editor.swap('<p>乙稿</p>', 2)
+  editor.redraw()
   editor.edit('乙稿改字')
-  editor.flush()
-  assert.equal(editor.undo(), true)
-  assert.equal(editor.root.innerHTML, '<p>乙稿</p>')
-  assert.deepEqual(editor.bodyChanges, [true, false])
-  assert.equal(editor.undo(), false)
+  editor.undo()
+  assert.deepEqual(editor.state(), clean('<p>乙稿</p>'))
 })
 
-it('暂离编辑页时全局撤销不改隐藏的稿件，回来仍能撤销这一步', () => {
-  const editor = manualEditor()
+it('换上新稿的那一刻按撤销，不能把旧稿写进新稿', () => {
+  const editor = manualEditor('<p>甲稿</p>')
   editor.edit('甲稿改字')
-  editor.flush()
-  assert.equal(editor.publish.canUndo, true)
-  editor.show(false)
-  assert.deepEqual([editor.undo(), editor.root.innerHTML], [false, '<p>甲稿改字</p>'])
-  editor.show(true)
-  assert.equal(editor.undo(), true)
-  assert.equal(editor.root.innerHTML, '<p>甲稿</p>')
-  assert.equal(editor.undo(), false)
+  editor.swap('<p>乙稿</p>', 2)
+  editor.undo()
+  assert.equal(editor.root.innerHTML, '<p>乙稿</p>')
+  editor.redraw()
+  assert.deepEqual(editor.state(), clean('<p>乙稿</p>'))
 })
+
+for (const [name, id] of [['换了一篇稿', 2], ['同一篇重排', 1]] as const) {
+  it('光标还在旧段落里，正文就整篇换掉（' + name + '），旧段落不能记成新正文的一步', () => {
+    const editor = manualEditor('<p>甲稿</p>')
+    editor.type('甲稿改字')
+    editor.swap('<p>新正文</p>', id)
+    editor.redraw()
+    editor.flush()
+    assert.deepEqual(editor.state(), clean('<p>新正文</p>'))
+    editor.edit('新正文改字')
+    editor.undo()
+    assert.deepEqual(editor.state(), clean('<p>新正文</p>'))
+  })
+}

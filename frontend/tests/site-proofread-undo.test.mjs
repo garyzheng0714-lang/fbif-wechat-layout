@@ -175,7 +175,7 @@ function editor(html, fixes, blocks = [{ html }], extract = el => [{ html: el.in
     window: { setTimeout(fn, ms) { assert.equal(ms, 1800); timers.push(fn) } },
     document, NodeFilter: { SHOW_TEXT: 4 }, contentRef: { current: root }, scrollRef: { current: null },
     reprint: { job_id: 17, review_version: 'v1', can_edit: true, content_html: html, blocks, article_check: { status: 'done', fixes } },
-    publishJobId: 17, hasArticle: true, channel: 'ft', state: {},
+    publishJobId: 17, hasArticle: true, stateArticleId: 0, channel: 'ft', state: {},
     useState, useRef: current => useState({ current })[0], useMemo: fn => fn(), useCallback: fn => fn, useEffect: fn => fn(),
     ctl: { fixHtmlLines, locateTextFix: locate, setExternalArticleSource: fn => { provider = fn }, currentArticleUrl: () => '' },
     extractBlocksFromSiteContent: extract,

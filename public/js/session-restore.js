@@ -222,7 +222,7 @@ export function captureChannel(channel) {
   if (!editorSnapshot) return false;
   const pointerKey = indexKey(channel, context.accountID);
   if (!editorSnapshot.dom?.preview_visible) {
-    // 启动时导入会取消旧稿恢复。新稿尚未保存就失败或离开，空预览不能替用户清稿。
+    // 新稿没导成或导到一半就离开，预览还是空的。这不是用户清稿，旧草稿留着。
     if (pointerKey !== unsavedInputKey) clearChannel(channel);
     return false;
   }
@@ -357,13 +357,12 @@ async function waitForActiveRules() {
 }
 
 export async function restoreChannel(channel) {
-  // 等待规则时用户已能粘贴正文、清稿或切换账号。旧请求不能覆盖新稿或重新弹出旧提示。
+  // 等规则时用户已经能粘贴新稿或清稿，那之后旧草稿不能再盖上来，也不再弹旧提示。
   const epoch = restoreEpoch;
-  const accountID = String(globalThis.window?._activeRulePack?.id || '').trim();
   await waitForActiveRules();
   if (epoch !== restoreEpoch) return false;
   const context = currentDraftContext(channel);
-  if (!context || !editor.restore || (accountID && accountID !== context.accountID)) return false;
+  if (!context || !editor.restore) return false;
   const store = storage();
   if (!store) return false;
   try { store.removeItem(LEGACY_KEY_PREFIX + channel); } catch {}

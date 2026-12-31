@@ -26,10 +26,9 @@ vi.mock('../src/lib/kernel', async original => ({
   buildInfo: async () => ({ info: {}, rawBuildId: 'dev', buildId: 'dev', isDev: true }),
   kernel: async (path: string) => {
     if (path.startsWith('templates/')) return { default: {
-      id: path.slice('templates/'.length, -3), formats: ['.md'], copyTarget: 'foodtalks-cms',
-      processBlocks: ({ blocks }: { blocks: { text?: string; runs?: { text: string }[] }[] }) => ({
-        lines: blocks.map(b => '<p>' + (b.text ?? b.runs?.map(r => r.text).join('')) + '</p>'),
-        imgN: 0, headingN: 0,
+      id: 'foodtalks-site', formats: ['.md'], copyTarget: 'foodtalks-cms',
+      processBlocks: ({ blocks }: { blocks: { text: string }[] }) => ({
+        lines: blocks.map(b => '<p>' + b.text + '</p>'), imgN: 0, headingN: 0,
       }),
     } }
     const mod = await kernelFromPublic<EditorKernel>(path)
@@ -105,69 +104,6 @@ function edit(p: Element, text: string) {
   fireEvent.focusOut(p)
   expect(ctl.store.get().site?.bodyEdited).toBe(true)
 }
-
-async function switchSeries() {
-  const id = ctl.store.get().articleId
-  act(() => ctl.switchAccount('ft-series'))
-  await waitFor(() => {
-    expect(ctl.store.get().account?.id).toBe('ft-series')
-    expect(ctl.store.get().switching).toBe(false)
-    expect(ctl.store.get().articleId).toBe(id)
-  })
-}
-
-it('手改后校对增加字数，Ctrl+Z 只撤手改，不重复补字', async () => {
-  const body = await open('金额一百', [{ wrong: '一百', correct: '一百元', evidence: '金额一百' }])
-  edit(body.firstElementChild!, '金额一百后补')
-  await click('改正')
-  expect(body.textContent).toBe('金额一百元后补')
-  undoEdit()
-  expect(body.textContent).toBe('金额一百元')
-  expect(engine.captureSnapshot().closure_state.article_copy).toBe('<p>金额一百元</p>')
-  await click('撤销')
-  expect(body.textContent).toBe('金额一百')
-})
-
-it('手改换版后单撤和再改都保留后补，复制正文同步', async () => {
-  const body = await open('甲稿错字')
-  await click('改正')
-  edit(body.firstElementChild!, '甲稿正字后补')
-  await switchSeries()
-  await click('撤销')
-  expect(body.textContent).toBe('甲稿错字后补')
-  expect(engine.captureSnapshot().closure_state.article_copy).toBe('<p>甲稿错字后补</p>')
-  await click('改正')
-  expect(body.textContent).toBe('甲稿正字后补')
-})
-
-it('换版后目标冲突时保留手写，Ctrl+Z 恢复目标后能单撤', async () => {
-  const body = await open('甲稿错字')
-  await click('改正')
-  edit(body.firstElementChild!, '手写替换')
-  await switchSeries()
-  await click('撤销')
-  expect(body.textContent).toBe('手写替换')
-  expect(ctl.store.get().ftCheck!.fixes[0].done).toBe(true)
-  undoEdit()
-  expect(body.textContent).toBe('甲稿正字')
-  await click('撤销')
-  expect(body.textContent).toBe('甲稿错字')
-})
-
-it('先单撤再换版，Ctrl+Z 不带回已撤校对，之后仍能改正', async () => {
-  const body = await open('甲稿错字')
-  await click('改正')
-  edit(body.firstElementChild!, '甲稿正字后补')
-  await click('撤销')
-  expect(body.textContent).toBe('甲稿错字后补')
-  await switchSeries()
-  undoEdit()
-  expect(body.textContent).toBe('甲稿错字')
-  expect(ctl.store.get().ftCheck!.fixes[0].done).toBe(false)
-  expect(engine.captureSnapshot().closure_state.article_copy).toBe('<p>甲稿错字</p>')
-  await click('改正')
-  expect(body.textContent).toBe('甲稿正字')
-})
 
 for (const mobile of [false, true]) {
   it((mobile ? '手机' : '桌面') + '单撤保留后补，再改仍保留，换稿后正常撤销', async () => {
@@ -422,23 +358,6 @@ it('重排未提交时继续写字，保留输入且不先提交完成表', asyn
   expect(ctl.store.get().ftCheck!.fixes[0].done).toBe(false)
   expect(toast).toHaveBeenCalledWith(expect.stringContaining('保留'), 'warning')
 })
-
-for (const mobile of [false, true]) {
-  it((mobile ? '手机' : '桌面') + '删除开头条目后撤掉增字校对，逐步撤销不漏字也不重复补字', async () => {
-    const body = await open(['开头', '金额一百', '尾段'], [{ wrong: '一百', correct: '一百元', evidence: '金额一百' }], mobile)
-    await click('改正')
-    edit(body.children[0], '')
-    edit(body.children[1], '尾段手写')
-    await click('撤销')
-    expect(paragraphs(body)).toEqual(['金额一百', '尾段手写'])
-    undoEdit()
-    expect(paragraphs(body)).toEqual(['金额一百', '尾段'])
-    await click('改正')
-    undoEdit()
-    expect(paragraphs(body)).toEqual(['开头', '金额一百元', '尾段'])
-    expect(ctl.store.get().ftCheck!.fixes[0].done).toBe(true)
-  })
-}
 
 // 用实际格式条处理还未失焦的输入，jsdom 只补齐选区的几何信息。
 function changeLevel(block: Element, label: string, text?: string) {

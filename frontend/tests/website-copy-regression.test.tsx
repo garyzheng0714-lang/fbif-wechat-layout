@@ -440,9 +440,9 @@ describe('FoodTalks 网站轻编辑撤销栈、迟到预填、阻断提示与跨
     expect(repost).not.toHaveBeenCalled()
     expect(site.view().meta.summary).toBe('补全摘要')
 
-    // 开始导入 B 稿，但 B 稿解析失败。A 稿一直在预览里，改字标记也一直在
+    // 开始导入 B 稿，但 B 稿解析失败
     site.inputStarted({ source: 'file', file: 'B-broken.docx' })
-    expect(site.view().bodyEdited).toBe(true)
+    expect(site.view().bodyEdited).toBe(false)
     expect(typeof site.inputFailed).toBe('function')
     site.inputFailed!()
     expect(site.view().bodyEdited).toBe(true)

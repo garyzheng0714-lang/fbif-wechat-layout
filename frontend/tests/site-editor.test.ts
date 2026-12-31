@@ -637,10 +637,7 @@ describe('拖尾多方案自动匹配与文章级隔离（红线 20）', () => {
     reopened.restored({ closure_state: {}, host_state: { site: draft } })
     expect(reopened.view().bodyEdited).toBe(true)
 
-    // 旧稿还在预览里，等新稿换上来才清掉，这时切版式才不会丢改动。
     reopened.inputStarted({ source: 'text', title: '新稿' })
-    expect(reopened.view().bodyEdited).toBe(true)
-    reopened.sessionActivated({ articleId: 2, input: { articleId: 2, kind: 'blocks', payload: { blocks: [] } } })
     expect(reopened.view().bodyEdited).toBe(false)
   })
 })

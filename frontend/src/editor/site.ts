@@ -213,11 +213,6 @@ function isImageBlock(block: Json): boolean {
   return block?.type === 'titled_image' || block?.type === 'image'
 }
 
-// 正文轻编辑重排会重建 payload。同稿拖尾按稿号识别，旧输入无稿号时沿用原判断。
-function footerArticleKey(articleId: number, payload: unknown) {
-  return articleId > 0 ? articleId : payload
-}
-
 function footerStateKey(accountId: string, presetId: string): string {
   return `ft.footer.bottom_blocks.v2::${String(accountId || 'default')}::${String(presetId || 'default')}`
 }
@@ -255,16 +250,14 @@ export function createSiteEditor(deps: SiteDeps) {
   let presetOverride = ''
   let imported: SiteView['imported'] = null
   let collapsed = false
-  // 等待导入时，正文仍可修改或撤销，编辑标记随当前预览保存，不随导入表单回滚。
   let bodyEdited = false
-  let pendingPreviewId: number | null = null // null 表示未等待导入，0 表示原预览没有稿号
   let pendingSummary = ''
 
   // 本篇拖尾覆盖：完全收进当前文章会话（随草稿保存），换篇清空，绝不跨篇串稿。
   let articleFooterStates: Record<string, Json> = {}
   let fields: Record<string, Json> = {}
   let bdCardAssetID = ''
-  let lastFooterArticleKey: unknown = null
+  let lastArticlePayload: unknown = null
   /** 空白页导入前若已手调方案或拖尾开关，首次 sessionActivated 保留这批预调，不误清空。 */
   let pendingPreImport = false
   let panel: Panel | null = null
@@ -278,10 +271,11 @@ export function createSiteEditor(deps: SiteDeps) {
     presetOverride: string
     imported: SiteView['imported']
     collapsed: boolean
+    bodyEdited: boolean
     articleFooterStates: Record<string, Json>
     fields: Record<string, Json>
     bdCardAssetID: string
-    lastFooterArticleKey: unknown
+    lastArticlePayload: unknown
     pendingPreImport: boolean
   } | null = null
   const legacyCleanedAccounts = new Set<string>()
@@ -305,7 +299,7 @@ export function createSiteEditor(deps: SiteDeps) {
     return presetList().some(p => String(p?.id || '') === presetOverride) ? presetOverride : ''
   }
   const effectivePresetId = (): string => resolvedPresetOverride() || String(autoMatchedPreset()?.id || '')
-  const isReplacingArticle = () => imported !== null || lastFooterArticleKey !== null
+  const isReplacingArticle = () => imported !== null || lastArticlePayload !== null
 
   // 规则就绪后一次性清掉历史上留在 localStorage 里的跨篇旧缓存（红线 20：就绪前绝不碰 storage）。
   function cleanupLegacyStorageIfReady() {
@@ -423,16 +417,6 @@ export function createSiteEditor(deps: SiteDeps) {
     fields = fieldsFromOverride(state.override)
     panel = state
     return state
-  }
-
-  function restoreArticleFooterState(saved: NonNullable<typeof rollbackBeforeInput>) {
-    presetOverride = saved.presetOverride
-    articleFooterStates = { ...saved.articleFooterStates }
-    fields = { ...saved.fields }
-    bdCardAssetID = saved.bdCardAssetID
-    lastFooterArticleKey = saved.lastFooterArticleKey
-    pendingPreImport = saved.pendingPreImport
-    panel = null
   }
 
   function resetArticleFooterState(keepPresetOverride: boolean) {
@@ -614,13 +598,11 @@ export function createSiteEditor(deps: SiteDeps) {
     inputStarted(detail: Json) {
       // 自动转载页切常规资讯/什么是系列版式：保留当前已填的文章信息、策略与折叠状态，只刷新拖尾配置。
       if (detail?.origin === 'reprint-variant-switch') {
-        pendingPreviewId = null
         panel = null
         deps.sync(false)
         publish()
         return
       }
-      pendingPreviewId = Number(deps.engine()?.getArticleSession?.()?.articleId || 0)
       // 空白页导入前如果已经手选了拖尾方案或开关（例如传 Word 前先选了项目推文），保留这次手选；
       // 已有文章后再换新稿，则彻底清空上一篇的方案手选和全部本篇覆盖，防止串稿。
       const replacing = isReplacingArticle()
@@ -635,10 +617,11 @@ export function createSiteEditor(deps: SiteDeps) {
           presetOverride,
           imported: imported ? { ...imported } : null,
           collapsed,
+          bodyEdited,
           articleFooterStates: { ...articleFooterStates },
           fields: { ...fields },
           bdCardAssetID,
-          lastFooterArticleKey,
+          lastArticlePayload,
           pendingPreImport,
         }
       } else {
@@ -646,7 +629,7 @@ export function createSiteEditor(deps: SiteDeps) {
       }
       if (replacing) {
         pendingPreImport = false
-        lastFooterArticleKey = null
+        lastArticlePayload = null
         resetArticleFooterState(false)
       } else {
         pendingPreImport = true
@@ -661,6 +644,7 @@ export function createSiteEditor(deps: SiteDeps) {
           ? 'repost'
           : 'original'
       resetMeta(nextStrategy)
+      bodyEdited = false
       provenanceDecided = hasProvenance
       sourceName = String(detail?.sourceName || '').trim()
       imported = {
@@ -675,7 +659,6 @@ export function createSiteEditor(deps: SiteDeps) {
       publish()
     },
     inputFailed() {
-      pendingPreviewId = null
       if (!rollbackBeforeInput) return
       const saved = rollbackBeforeInput
       rollbackBeforeInput = null
@@ -689,9 +672,16 @@ export function createSiteEditor(deps: SiteDeps) {
       strategy = saved.strategy
       provenanceDecided = saved.provenanceDecided
       sourceName = saved.sourceName
+      presetOverride = saved.presetOverride
       imported = saved.imported ? { ...saved.imported } : null
       collapsed = saved.collapsed
-      restoreArticleFooterState(saved)
+      bodyEdited = saved.bodyEdited
+      articleFooterStates = { ...saved.articleFooterStates }
+      fields = { ...saved.fields }
+      bdCardAssetID = saved.bdCardAssetID
+      lastArticlePayload = saved.lastArticlePayload
+      pendingPreImport = saved.pendingPreImport
+      panel = null
       deps.setChromeTitle(meta.title)
       deps.sync(false)
       publish()
@@ -699,28 +689,15 @@ export function createSiteEditor(deps: SiteDeps) {
     sessionActivated(session: Json) {
       const input = session?.input
       if (!input) return
-      // 切版可取消在途导入并重新激活原稿，同号重排即使换了 payload 也要保留手改。
-      const nextId = Number(session.articleId || input.articleId || 0)
-      const previous = nextId > 0 && nextId === pendingPreviewId ? rollbackBeforeInput : null
-      if (pendingPreviewId !== null && (!pendingPreviewId || pendingPreviewId !== nextId)) bodyEdited = false
-      pendingPreviewId = null
       rollbackBeforeInput = null
       const payload = input.payload || input.title || null
       const isNew = !!payload && payload !== metaPayload
-      const key = footerArticleKey(nextId, payload)
       let synced = false
-      if (previous && previous.lastFooterArticleKey === nextId) {
-        // 切版取消导入时没有 inputFailed。只还原原稿拖尾，再按目标账号的方案和开关重排。
-        restoreArticleFooterState(previous)
-        if (hasBottomBlocks() && hasExplicitFooterState(effectivePresetId())) {
-          deps.sync(true, { preserveEditedBody: bodyEdited })
-          synced = true
-        }
-      } else if (key && key !== lastFooterArticleKey) {
-        const hadPrev = lastFooterArticleKey !== null
+      if (payload && payload !== lastArticlePayload) {
+        const hadPrev = lastArticlePayload !== null
         const preservePreImport = !hadPrev && pendingPreImport
         pendingPreImport = false
-        lastFooterArticleKey = key
+        lastArticlePayload = payload
         // 已有文章后换新稿：清空上一篇全部本篇覆盖；空白页导入前预调的方案与开关在首次激活时保留。
         if (!preservePreImport) {
           const cleared = resetArticleFooterState(!hadPrev)
@@ -804,7 +781,6 @@ export function createSiteEditor(deps: SiteDeps) {
       }
     },
     restored(snapshot: Json) {
-      pendingPreviewId = null
       rollbackBeforeInput = null
       const closure = snapshot?.closure_state || {}
       const input = closure.article_session?.input || closure.last_render_input || null
@@ -832,9 +808,10 @@ export function createSiteEditor(deps: SiteDeps) {
         panel = null
         // 同一篇按当前规则重排时不当新稿：手填的摘要、本篇换图都留着。
         const payload = input?.payload || input?.title || null
-        const articleId = Number(closure.article_session?.articleId || input?.articleId || 0)
-        lastFooterArticleKey = footerArticleKey(articleId, payload)
-        if (payload && saved.metaFromThisArticle) metaPayload = payload
+        if (payload) {
+          lastArticlePayload = payload
+          if (saved.metaFromThisArticle) metaPayload = payload
+        }
       } else {
         strategy = fallbackStrategy
         provenanceDecided = false
@@ -869,19 +846,19 @@ export function createSiteEditor(deps: SiteDeps) {
     beforeImportText() {
       const replacing = isReplacingArticle()
       if (replacing) {
-        lastFooterArticleKey = null
+        lastArticlePayload = null
         resetArticleFooterState(false)
       }
       sourceName = ''
       panel = null
+      bodyEdited = false
       resetMeta('original')
       publish()
     },
     importCleared() {
-      pendingPreviewId = null
       rollbackBeforeInput = null
       pendingPreImport = false
-      lastFooterArticleKey = null
+      lastArticlePayload = null
       resetArticleFooterState(false)
       sourceName = ''
       provenanceDecided = false

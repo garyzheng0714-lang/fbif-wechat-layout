@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import { createPortal, flushSync } from 'react-dom'
+import { createPortal } from 'react-dom'
 import { Button, Icons, openToast } from 'lark-design'
-import { siteFooterBoundaryFor } from './channel-handoff'
 
 // FoodTalks 预览区轻编辑浮层（所有浮层经 Portal 挂到 document.body，绝不污染 #contentArea DOM 或复制结果）：
 //   - 静态 99% 时间零虚线框、零常驻按钮，保持官网文章页纯净外观；
@@ -15,20 +14,42 @@ export type BlockLevel = 'p' | 'h2' | 'h3'
 const TEXT_SELECTOR = 'p, h2, h3, h4, li, figcaption'
 const BLOCK_SELECTOR = 'figure.image, figure, p, h2, h3, h4, ul, ol, table, section, blockquote'
 const MEDIA_SELECTOR = 'img, video, audio, iframe, table, hr, svg'
+const FOOTER_MARKER = 'fbif-preview-footer'
+const SITE_FOOTER_START_MARKER = 'fbif-site-footer-start'
 const FLUSH_INLINE_EDIT_EVENT = 'fbif:flush-inline-edit'
 export const RECHECK_INLINE_TEXT_EVENT = 'fbif:recheck-inline-text'
 const OPENING_ATTRIBUTION_RE = /原创|转载|来源|出处|授权发布/
 const INVISIBLE_TEXT_RE = /[\s\u00a0\u200b\u200c\u200d\ufeff]+/g
 
-function isInsideFooter(node: Node, root: HTMLElement): boolean {
-  const isBoundary = siteFooterBoundaryFor(root)
-  // 嵌套段落也要检查同层和外层的显式边界。编辑器只在顶层用提示段推断拖尾。
-  for (let block: Node | null = node; block && block !== root; block = block.parentNode) {
-    const topLevel = block.parentNode === root
-    for (let sibling: Node | null = block; sibling; sibling = sibling.previousSibling) {
-      if (isBoundary(sibling, topLevel)) return true
+function hasExplicitSiteFooterMarker(root: HTMLElement): boolean {
+  for (const child of Array.from(root.childNodes)) {
+    if (child.nodeType === 8 && child.nodeValue === SITE_FOOTER_START_MARKER) return true
+  }
+  return false
+}
+
+function isInsideFooter(el: HTMLElement, root: HTMLElement): boolean {
+  if (el.closest('[data-block-id], .ft-footer')) return true
+  const hasExplicit = hasExplicitSiteFooterMarker(root)
+  for (const child of Array.from(root.childNodes)) {
+    const isBoundary =
+      (child.nodeType === 8 && (child.nodeValue === SITE_FOOTER_START_MARKER || child.nodeValue === FOOTER_MARKER)) ||
+      (!hasExplicit &&
+        child.nodeType === 1 &&
+        (child as HTMLElement).tagName === 'P' &&
+        ((child as HTMLElement).textContent || '').trim() === '提示：')
+    if (isBoundary) {
+      if (child === el) return true
+      return !!(child.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)
     }
   }
+  return false
+}
+
+function isFooterBoundaryNode(node: Node | null, root: HTMLElement): boolean {
+  if (!node) return false
+  if (node.nodeType === 8 && (node.nodeValue === SITE_FOOTER_START_MARKER || node.nodeValue === FOOTER_MARKER)) return true
+  if (node.nodeType === 1) return isInsideFooter(node as HTMLElement, root)
   return false
 }
 
@@ -103,7 +124,7 @@ function normalizeCaptionSpacerAfter(anchor: HTMLElement | null, root: HTMLEleme
 function nextSiblingBeforeFooter(el: HTMLElement, root: HTMLElement): HTMLElement | null {
   let cursor: Node | null = el.nextSibling
   while (cursor) {
-    if (isInsideFooter(cursor, root)) return null
+    if (isFooterBoundaryNode(cursor, root)) return null
     if (cursor.nodeType === 1) return cursor as HTMLElement
     cursor = cursor.nextSibling
   }
@@ -540,7 +561,7 @@ export function SiteBodyEditor({
       activeElRef.current = null
       activeSnapshotRef.current = null
       setBubble(null)
-      // 换稿或整页撤销可能直接替换正文，旧段没有收到 focusout。丢弃它的整篇快照。
+      // 换稿和重排会直接换掉整篇正文，正在编辑的旧段落收不到失焦。它的快照是旧稿，不能记成新稿的一步。
       if (!contentEl.contains(el)) return
       restoreEditAttrs(el, snap)
       const removed = cleanupEmptiedBlock(el, contentEl)
@@ -695,16 +716,6 @@ export function SiteBodyEditor({
       if (activeElRef.current) updateSelectionBubble()
     }
 
-    // 焦点经浮条离开正文时，段落可能还没提交。先让页面撤销拿到最新一步，
-    // 即使这是第一步，也要在同一次按键冒泡前装好撤销监听。
-    const beforePageUndo = (event: KeyboardEvent) => {
-      if (!activeElRef.current || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.key.toLowerCase() !== 'z') return
-      if (contentEl.closest('[hidden]')) return
-      const target = event.target
-      if (target instanceof Element && target.closest('input, textarea, select, [contenteditable="true"]')) return
-      flushSync(commitActive)
-    }
-
     const onFlush = () => commitActive()
 
     contentEl.addEventListener('click', onClick)
@@ -715,7 +726,6 @@ export function SiteBodyEditor({
     contentEl.addEventListener('mousemove', onMouseMove)
     contentEl.addEventListener('mouseleave', onMouseLeave)
     contentEl.addEventListener(FLUSH_INLINE_EDIT_EVENT, onFlush)
-    document.addEventListener('keydown', beforePageUndo, true)
     document.addEventListener('selectionchange', updateSelectionBubble)
     window.addEventListener('resize', updateSelectionBubble)
     window.visualViewport?.addEventListener('resize', updateSelectionBubble)
@@ -738,7 +748,6 @@ export function SiteBodyEditor({
       contentEl.removeEventListener('mousemove', onMouseMove)
       contentEl.removeEventListener('mouseleave', onMouseLeave)
       contentEl.removeEventListener(FLUSH_INLINE_EDIT_EVENT, onFlush)
-      document.removeEventListener('keydown', beforePageUndo, true)
       document.removeEventListener('selectionchange', updateSelectionBubble)
       window.removeEventListener('resize', updateSelectionBubble)
       window.visualViewport?.removeEventListener('resize', updateSelectionBubble)

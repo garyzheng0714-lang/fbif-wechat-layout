@@ -32,10 +32,10 @@ function pickFixes(html) {
   return fixes;
 }
 
-// 网站编辑器：账号给足发稿权限（没有就不能在预览里直接改字），图床和上传打桩。image 控制每张图什么时候返回。
-async function openSite(browser, { image = async () => {} } = {}) {
+async function openChecked(browser, importArticle = page => uploadFile(page, DOCX)) {
   const context = await newEditorContext(browser);
   const page = await context.newPage();
+  const check = { fixes: [] };
   await page.route('**/api/auth/me', async route => {
     const res = await route.fetch();
     const body = await res.json();
@@ -43,22 +43,12 @@ async function openSite(browser, { image = async () => {} } = {}) {
     Object.assign(body.user.capabilities, { foodtalks_publish: true, feishu_documents: true });
     await route.fulfill({ response: res, body: JSON.stringify(body) });
   });
-  await page.route('https://static.foodtalks.cn/**', async route => {
-    await image();
-    await route.fulfill({ status: 200, contentType: 'image/png', body: TINY_PNG });
-  });
+  await page.route('https://static.foodtalks.cn/**', route => route.fulfill({ status: 200, contentType: 'image/png', body: TINY_PNG }));
   await page.route(url => url.pathname === '/api/oss-upload', async route => {
     const { urls = [], base64_images: local = {} } = route.request().postDataJSON() || {};
     const results = Object.fromEntries([...urls, ...Object.keys(local)].map((key, i) => [key, `https://static.foodtalks.cn/e2e/${i}.png`]));
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ results }) });
   });
-  const text = () => previewBody(page).evaluate(el => el.innerText.replace(/\s+/g, ' ').trim());
-  return { context, page, text };
-}
-
-async function openChecked(browser, importArticle = page => uploadFile(page, DOCX)) {
-  const { context, page, text } = await openSite(browser);
-  const check = { fixes: [] };
   await page.route(url => url.pathname === '/api/article-check', async route => {
     if (route.request().method() === 'GET') return route.fulfill({ status: 200, contentType: 'application/json', body: '{"enabled":true}' });
     const req = route.request().postDataJSON();
@@ -73,6 +63,7 @@ async function openChecked(browser, importArticle = page => uploadFile(page, DOC
   await expect(button('改正')).toHaveCount(3, { timeout: 30000 });
   // 等到配图都加载完再点，和编辑实际操作时的状态一致。
   await expect.poll(() => previewBody(page).evaluate(el => Array.from(el.querySelectorAll('img')).filter(img => !img.complete || img.classList.contains('wx-img-loading')).length), { timeout: 30000 }).toBe(0);
+  const text = () => previewBody(page).evaluate(el => el.innerText.replace(/\s+/g, ' ').trim());
   return { context, page, card, button, text, fixes: check.fixes };
 }
 
@@ -188,62 +179,3 @@ for (const [name, imageCount, importArticle] of [
     await context.close();
   });
 }
-
-// 手改时点进一段，在段尾补字；不点别处，直接去做下一步，和编辑的习惯一样。
-async function typeAtEnd(page, paragraph, words) {
-  await previewBody(page).locator('p', { hasText: paragraph }).first().click();
-  await page.keyboard.press('End');
-  await page.keyboard.type(words);
-}
-
-// 排好版以后「排版设置」是折起来的，先展开再选。
-async function switchLayout(page, name) {
-  await page.getByRole('button', { name: /排版设置/ }).click();
-  await page.getByRole('region', { name: '排版设置' }).getByRole('radio', { name, exact: true }).locator('xpath=ancestor::label[1]').click();
-}
-
-// 重排要等配图解码。让每一轮等待里都正好有一张没加载完的图加载完（同一张图第几次解码，就是第几轮）。
-// 图加载完只去掉它身上的临时标记，当成又改了正文，就会重排两轮都不提交，版式切不过去。
-test('网站排版：配图还在加载时手改再切版式，一次切过去，手改的字还在，撤销只撤手改', async ({ browser }) => {
-  const loading = [];
-  const { context, page } = await openSite(browser, { image: () => new Promise(resolve => loading.push(resolve)) });
-  const paragraph = () => previewBody(page).locator('p', { hasText: '有很多文章写过它' }).first().innerText();
-  await page.exposeFunction('finishOneImage', () => loading.shift()?.());
-  await page.addInitScript(() => {
-    const decode = HTMLImageElement.prototype.decode;
-    const rounds = new WeakMap();
-    const finished = [];
-    const left = () => document.querySelectorAll('#contentArea .wx-img-loading').length;
-    HTMLImageElement.prototype.decode = async function () {
-      if (window.finishWhileDecoding) {
-        const round = rounds.get(this) || 0;
-        rounds.set(this, round + 1);
-        await (finished[round] ??= (async () => {
-          const before = left();
-          await window.finishOneImage();
-          for (let i = 0; i < 100 && left() === before; i++) await new Promise(resolve => setTimeout(resolve, 10));
-          window.imagesFinished = (window.imagesFinished || 0) + (left() < before ? 1 : 0);
-        })());
-      }
-      return decode.call(this);
-    };
-  });
-  await openEditor(page, '/ft/ft-default');
-  await uploadFile(page, DOCX);
-  await expect(importProgress(page)).toBeHidden({ timeout: 30000 });
-  const before = await paragraph();
-  await typeAtEnd(page, '有很多文章写过它', '手工补字');
-  await expect.poll(paragraph).toBe(`${before}手工补字`);
-  expect(await previewBody(page).locator('.wx-img-loading').count(), '切版式时还有图没加载完').toBeGreaterThan(1);
-
-  await page.evaluate(() => { window.finishWhileDecoding = true; });
-  await switchLayout(page, '什么是系列');
-  await expect(page).toHaveURL(/\/ft\/ft-series/);
-  expect(await page.evaluate(() => window.imagesFinished), '等待期间确实有图加载完').toBeGreaterThan(0);
-  expect(await paragraph()).toBe(`${before}手工补字`);
-
-  await page.keyboard.press('ControlOrMeta+z');
-  await expect.poll(paragraph).toBe(before);
-  await expect(page).toHaveURL(/\/ft\/ft-series/);
-  await context.close();
-});

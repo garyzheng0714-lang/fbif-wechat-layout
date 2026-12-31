@@ -7,7 +7,6 @@ import { onRulesChanged } from '../lib/rule-events'
 import { createStore, type Store } from '../lib/store'
 import { ACCOUNT_STORAGE_KEY, WECHAT_MP_PATH, accountVariantsFor, buildAccountGroups, foreignChannelEditorPath, resolveInitialRulePackID, type AccountGroup } from './accounts'
 import {
-  extractBlocksFromSiteContent,
   setChannelHandoff,
   takeChannelHandoff,
   type ArticleChannelHandoff,
@@ -18,7 +17,6 @@ import {
   loadEditorKernel,
   type ArticleCheck,
   type Channel,
-  type CheckFix,
   type CheckState,
   type ChromeState,
   type EditedCopyResult,
@@ -356,30 +354,6 @@ export function createEditorController({
     canonicalizeURL()
   }
 
-  // 与跨渠道交接共用正文来源。排队的重排要到真正执行时才知道哪篇稿仍在预览。
-  function readSiteBody(articleId: number) {
-    const current = store.get()
-    if (!articleId || current.articleId !== articleId || engine?.getArticleSession()?.articleId !== articleId ||
-        current.chrome?.view !== 'article' || disposed) {
-      throw new Error('当前稿件已切换，不能使用旧预览重排')
-    }
-    const ext = externalArticleSource?.()
-    if (ext?.isReprintMode) {
-      // 校对全撤后 hasBodyEdited 也会归零。重新取原块和可重放的修正，或取当前正文块。
-      const built = ext.buildInput()
-      const input = built?.input
-      const raw = built?.rawUrlBlocks ?? (input?.kind === 'blocks' ? input.payload?.blocks : null)
-      const blocks = Array.isArray(raw) ? raw.slice() : []
-      if (blocks.length) k.extractSiteSummary(blocks, { consume: true })
-      if (!blocks.length) throw new Error('当前转载正文无法重排，已保留预览')
-      return { blocks, reprint: true, textFixes: input?.textFixes ?? [] }
-    }
-    if (!ext?.hasBodyEdited && !store.get().site?.bodyEdited) return null
-    const blocks = extractBlocksFromSiteContent(host.contentArea)
-    if (!blocks.length) throw new Error('当前正文无法重排，已保留预览')
-    return { blocks, reprint: false }
-  }
-
   function captureArticleForTransfer(): Omit<ArticleChannelHandoff, 'kind' | 'targetChannel' | 'targetAccountId'> | null {
     const ext = externalArticleSource?.() ?? null
     const chrome = host?.get()
@@ -399,12 +373,7 @@ export function createEditorController({
         siteMeta,
       }
     }
-    const session = engine?.getArticleSession()
-    // 刚全撤就直接跨渠道时，下一次同号重排尚未把输入切回原始格式。
-    const original = session?.originalInput
-    const rawInput = !ext?.hasBodyEdited && original && original.articleId === session.articleId
-      ? { ...session.input, kind: original.kind, payload: original.payload }
-      : session?.input || engine?.getLastRenderInput?.() || null
+    const rawInput = engine?.getArticleSession()?.input || engine?.getLastRenderInput?.() || null
     const hasVisibleArticle = chrome?.view === 'article'
     if (!hasVisibleArticle && !rawInput) return null
     if (ext?.hasBodyEdited) {
@@ -663,7 +632,6 @@ export function createEditorController({
           store.set(s => ({ chrome: { ...s.chrome!, ...next } }))
         },
         engineConfig: () => engineConfig,
-        ...(channel === 'ft' ? { readSiteBody } : {}),
       }
       store.set({
         chrome: { ...k.initialChromeState(), date: channel === 'ft' ? siteDate() : previewDate() },
@@ -899,57 +867,26 @@ export function createEditorController({
         getTitleEl: refsTitle,
         getContentEl: () => host.contentArea,
         getSession: () => engine?.getArticleSession(),
-        setTextFixes,
-        onChange: updateFtCheck,
+        setTextFixes: async (fixes: Json) => {
+          flushInlineEdit(host.contentArea)
+          const id = store.get().articleId
+          const ok = await engine?.setTextFixes(fixes, { bodyEdited: !!store.get().site?.bodyEdited })
+          if (!ok && !disposed && id === store.get().articleId) {
+            toast('正文已变化，无法安全应用这次校对。已保留当前内容，请核对后手动修改。', 'warning')
+          }
+          return ok
+        },
+        onChange: (next: CheckState | null) => store.set({ ftCheck: next }),
       })
       cleanups.push(() => ftCheck?.destroy())
     }
-  }
-
-  async function setTextFixes(fixes: Json, lostProof = false) {
-    flushInlineEdit(host.contentArea)
-    const id = store.get().articleId
-    const ok = await engine?.setTextFixes(fixes, { bodyEdited: lostProof || !!store.get().site?.bodyEdited })
-    if (!ok && !disposed && id === store.get().articleId) {
-      toast('正文已变化，无法安全应用这次校对。已保留当前内容，请核对后手动修改。', 'warning')
-    }
-    return ok
-  }
-
-  // 全撤后会重新校对恢复的正文。已改正的词可能不再由服务端报错，
-  // 只为引擎本次核实过、仍在生效的修正保留单撤，不复用旧建议的下标。
-  const restoredUndo = new WeakMap<CheckFix, () => void>()
-  function updateFtCheck(next: CheckState | null) {
-    const session = engine?.getArticleSession()
-    const applied = session?.input?.retainManualFixUndo && session.result?.appliedTextFixes
-    if (next?.status === 'done' && Array.isArray(applied) && applied.length) {
-      const fixes = next.fixes.slice()
-      for (const fix of applied) {
-        if (fixes.some(row => row.wrong === fix.wrong && row.correct === fix.correct && row.evidence === fix.evidence)) continue
-        const row: CheckFix = { ...fix, spot: null, done: true, fixable: true }
-        restoredUndo.set(row, () => {
-          if (engine?.getArticleSession() === session) {
-            // 同文重输后重开，正文未标为手改，但快照仍记录着失效的原文位置。
-            void setTextFixes(applied.filter(item => item !== fix), !!session.result?.lostProofRows?.length)
-          }
-        })
-        fixes.push(row)
-      }
-      next = { ...next, fixes }
-    }
-    store.set({ ftCheck: next })
   }
 
   // FoodTalks：每篇新稿重置文章信息、原创/转载，清掉上一篇的拖尾换图；规则就绪了拖尾面板才能改。
   function wireSite(editor: SiteEditor) {
     listen(k.EDITOR_EVENTS.inputStarted, event => editor.inputStarted((event as CustomEvent).detail))
     listen(k.EDITOR_EVENTS.inputFailed, () => editor.inputFailed?.())
-    listen(k.EDITOR_EVENTS.sessionActivated, event => {
-      const session = (event as CustomEvent).detail?.session
-      editor.sessionActivated(session)
-      // 同稿重排后草稿仍要记录手改状态，重新打开时才能继续从当前正文排版。
-      if (session?.originalInput && session.originalInput.articleId === session.articleId) editor.setBodyEdited?.(true)
-    })
+    listen(k.EDITOR_EVENTS.sessionActivated, event => editor.sessionActivated((event as CustomEvent).detail?.session))
     // 草稿放回来：整篇稿走 restored，只有正文的稿（粘贴的文字）走 text-ready，两种都带快照。
     const restored = (event: Event) => {
       const snapshot = (event as CustomEvent).detail?.snapshot
@@ -1085,27 +1022,18 @@ export function createEditorController({
     ftCheckActions: () => {
       if (!ftCheck) return null
       const id = store.get().articleId
-      // 换回原文后，同一下标可能已经对应另一条建议。只接受当前卡片的操作。
-      const shown = store.get().ftCheck
-      const current = () => !disposed && store.get().articleId === id && store.get().ftCheck === shown
+      const current = () => !disposed && id === store.get().articleId ? ftCheck : null
       return {
-        retry: () => { if (current()) ftCheck?.retry() },
-        fixAll: () => { if (current()) ftCheck?.fixAll() },
-        fix: (i: number) => { if (current()) ftCheck?.fix(i) },
-        undo: (i: number) => {
-          if (!current()) return
-          const row = shown?.fixes[i]
-          const restore = row && restoredUndo.get(row)
-          if (restore) restore()
-          else ftCheck?.undo(i)
-        },
-        show: (kind: 'fixes' | 'issues' | 'notes', i: number) => { if (current()) ftCheck?.show(kind, i) },
-        setNotesOpen: (open: boolean) => { if (current()) ftCheck?.setNotesOpen(open) },
+        retry: () => current()?.retry(),
+        fixAll: () => current()?.fixAll(),
+        fix: (i: number) => current()?.fix(i),
+        undo: (i: number) => current()?.undo(i),
+        show: (kind: 'fixes' | 'issues' | 'notes', i: number) => current()?.show(kind, i),
+        setNotesOpen: (open: boolean) => current()?.setNotesOpen(open),
       }
     },
     /** 读取当前导入会话（供 FoodTalks 发稿态读封面、摘要、来源等）。 */
     articleSession: () => engine?.getArticleSession() ?? null,
-    captureManualUndo: () => engine?.captureManualUndo?.(),
     /** 当前导入链接（无链接为空）。 */
     currentArticleUrl: () => String(win._currentArticleUrl || ''),
     /** 最近一次手动粘贴或提交的原始文本/链接（供 Shift Left 反馈自动附带复现上下文）。 */

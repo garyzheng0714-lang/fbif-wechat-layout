@@ -53,8 +53,6 @@ export interface EngineHost {
   set(patch: Partial<ChromeState>): void
   /** 当前排版配置（engine-config.js 拼的），编辑器每次排版建 RenderContext 时取。 */
   engineConfig(): Json
-  /** 同篇重排开始时取当前正文。手动稿没有编辑时返回 null，沿用原始输入。 */
-  readSiteBody?(articleId: number): { blocks: Json[]; reprint: boolean; textFixes?: Json[] } | null
 }
 
 export interface PreviewSync {
@@ -84,8 +82,6 @@ export interface EngineApi {
   setArticleStrategy(strategy: string, opts?: Json): unknown
   setArticleRepost(isRepost: boolean): unknown
   setTextFixes(fixes: Json, options?: { bodyEdited: boolean }): unknown
-  /** 局部撤销返回快照或 null。全撤交由引擎重新排版时，布尔值表示是否已接手。 */
-  captureManualUndo?(): ((html: string, finish?: (restore: () => void) => void) => string | null | boolean) | undefined
   updateThemePreview(config: Json): void
   getArticleSession(): Json
   getLastRenderInput(): Json

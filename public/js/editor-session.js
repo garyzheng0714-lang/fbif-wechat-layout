@@ -28,7 +28,7 @@ const { EDITOR_EVENTS } = await import('./events.js' + assetQuery);
 const { createCopySession } = await import('./copy-session.js' + assetQuery);
 const { loadThemeCSS, applyThemeVars } = await import('./css-inline.js' + assetQuery);
 const { normalizeWechatRichHtml } = await import('./wechat-normalize.js' + assetQuery);
-const { articleText, fixHtmlLines, fixPlainText, locate: locateTextFix, sameFix, sourceFixRanges } = await import('./text-fixes.js' + assetQuery);
+const { fixHtmlLines, fixPlainText, locate: locateTextFix, sameFix, sourceFixRanges } = await import('./text-fixes.js' + assetQuery);
 export { fixHtmlLines, locateTextFix };
 const {
   loadCards: loadMoreArticlesCards,
@@ -444,507 +444,8 @@ export function initApp(initialTemplate, host) {
     throw new Error('此模板不支持该文件格式');
   }
 
-  // 手改正文里已含校对。只在同篇校对底稿上计算两次选择的差异，
-  // 只更新当前对应行中仍能确认的文字，不能去另一段重找已消失的错词。
-  function applyManualFixChanges(lines, before, after, lost, order, changes) {
-    if (order) {
-      // 先在完整底稿上确定变动位置。原段已删时不能退到另一处同文。
-      if (before.some((line, i) => line !== after[i] && !order.includes(i))) return null;
-      before = order.map(i => before[i]);
-      after = order.map(i => after[i]);
-    }
-    const text = html => {
-      const tpl = document.createElement('template');
-      tpl.innerHTML = html;
-      return tpl.content.textContent;
-    };
-    const out = lines.slice();
-    for (let i = 0; i < before.length; i++) {
-      if (before[i] === after[i]) continue;
-      if (lines.length !== before.length) return null;
-      if (lost?.has(i)) {
-        const line = patchProofParts(lost, i, before[i], after[i], lines[i], changes);
-        if (!line) return null;
-        out[i] = line;
-        continue;
-      }
-      const wrong = text(before[i]), correct = text(after[i]);
-      const live = text(lines[i]);
-      const at = live.indexOf(wrong);
-      if (!wrong || at === -1) return null;
-      if (live !== wrong) {
-        // 按整行检查跨标签的数字边界，并排除空格、引号或全半角不同的同文。
-        const range = { start: at, end: at + wrong.length };
-        const row = { text: live, ranges: [range] };
-        if (!matchesProof({ row, range, old: wrong, start: at })) return null;
-        const first = locateTextFix(live, wrong);
-        if (!first || locateTextFix(live.slice(first.start + 1), wrong)) return null;
-      }
-      const change = fixHtmlLines([lines[i]], [{ wrong, correct }]);
-      const expected = live.slice(0, at) + correct + live.slice(at + wrong.length);
-      if (!change.applied[0] || text(change.lines[0]) !== expected) return null;
-      out[i] = change.lines[0];
-    }
-    return out;
-  }
-
-  // 编辑中跟随实际段落。整页撤销会重建节点，只按那一步的顺序重新绑定。
-  function bindProofRows(saved = [], lost = new Set(), order) {
-    return new Map(Array.from(contentArea.children, (row, i) => [row, saved[i] ?? {
-      sourceIndex: order ? order[i] : i, ...(lost.has(i) ? { lost: true } : { text: row.textContent }),
-    }]));
-  }
-
-  // 每步保留各段在校对底稿中的行号，删段后的普通编辑也沿用这份对应关系。
-  function proofOrder(rows, lines) {
-    if (!rows || !lines) return null;
-    const order = Array.from(rows.values(), row => row.sourceIndex);
-    return order.length === lines.length && order.every((index, i) => index === i) ? null : order;
-  }
-
-  function proofRow(node) {
-    while (node && node.parentNode !== contentArea) node = node.parentNode;
-    return node;
-  }
-
-  // 换版后以新节点为底稿。只放行整笔数值和每个数字的原端点都还对应的金额。
-  function editedProofAmounts(anchor, node, old, start) {
-    if (!node || node.data === old) return [];
-    // 纯尾部续写由 lostProofAmounts 检查。原节点段首插字后，仍要核对每个数字的端点。
-    // proofNode 识别出的无编辑痕迹的整段写回可保留导语，不能覆盖先前的手填标记。
-    const written = node !== anchor.node && !anchor.lost.length;
-    if ((start === 0 || (start > 0 && written)) &&
-        !/[0-9０-９]/.test(node.data.slice(0, start) + node.data.slice(start + old.length))) return [];
-    const amounts = new Map(proofAmounts(node.data).map(n => [n.index, n[0]]));
-    if (amounts.size && node === anchor.node) {
-      const { span, digits, lost } = anchor;
-      const offsets = new Map();
-      if (span.startContainer === node) offsets.set(0, span.startOffset - 1);
-      if (span.endContainer === node) offsets.set(old.length - 1, span.endOffset - 1);
-      for (const { offset, range } of digits) {
-        if (range.startContainer === node) offsets.set(offset - 1, range.startOffset - 1);
-      }
-      for (const n of proofAmounts(old)) {
-        const at = offsets.get(n.index);
-        if (lost.includes(n.index) || amounts.get(at) !== n[0]) continue;
-        if (Array.from(n[0].matchAll(/[0-9０-９]/g)).every(d => offsets.get(n.index + d.index) === at + d.index)) {
-          amounts.delete(at);
-        }
-      }
-    }
-    return [...amounts.keys()];
-  }
-
-  function manualProofRows(proof, previous = proof.rows) {
-    const seen = new Set();
-    const valid = new Set();
-    const amounts = new Map();
-    const rows = new Map(Array.from(contentArea.children, row =>
-      [row, previous.get(row) ?? { text: row.textContent }]));
-    proof.anchors.forEach((anchor, j) => {
-      if (!anchor) return;
-      const node = proofNode(anchor);
-      if (node) seen.add(node);
-      const old = proof.text[j];
-      const start = node ? proofTextStart(anchor, node, old) : -1;
-      // 首尾也是金额时，首尾锚点可能失效，仍须核对原节点和完整位置记录。
-      const position = proof.positions[j];
-      const same = node === anchor.node && node.data === position?.value;
-      const lost = same || (start === 0 && node === anchor.node) ? lostProofAmounts(anchor, old) : anchor.lost;
-      const edited = editedProofAmounts(anchor, node, old, start);
-      if (start >= 0 && lost?.length === 0) {
-        if (position && node.data === old) valid.add(node);
-        if (!edited.length) return;
-        // 正常续写保留可校对的原文前缀，手添的数字留给整段金额校验。
-        if (same && !locateTextFix(node.data.slice(1), old)) {
-          valid.add(node);
-          amounts.set(node, { length: old.length });
-        }
-      }
-      if (same && lost?.length) amounts.set(node, { length: position.old.length, lost });
-      else if (!same && edited.length) amounts.set(node, { length: node.length, lost: edited });
-      const row = proofRow(anchor.parent);
-      if (rows.has(row)) rows.set(row, { ...rows.get(row), lost: true });
-    });
-    for (const [row, saved] of rows) {
-      const changed = saved.text != null && saved.text !== row.textContent;
-      if (!saved.lost && !changed) continue;
-      const nodes = textNodes(row);
-      // 相邻插入或整段重建时，新文本节点没有旧锚点。
-      const added = changed ? nodes.filter(node => !seen.has(node) && /[0-9０-９]/.test(node.data)) : [];
-      if (!saved.lost && !added.length) continue;
-      for (const node of added) amounts.set(node, { length: node.length, lost: proofAmounts(node.data).map(n => n.index) });
-      const parts = nodes.map(node => ({ value: node.data, valid: valid.has(node), ...amounts.get(node) }));
-      rows.set(row, { ...saved, lost: true, parts });
-    }
-    return rows;
-  }
-
-  function checkedProofNodes(row, parts) {
-    if (!row || !Array.isArray(parts)) return null;
-    const nodes = textNodes(row);
-    return nodes.length === parts.length && nodes.every((node, j) => node.data === parts[j]?.value) ? nodes : null;
-  }
-
-  function usableProofPart(part) {
-    if (part.valid === true) return true;
-    if (!Array.isArray(part.lost) || !part.lost.length || !Number.isInteger(part.length) ||
-        part.length <= 0 || part.length > part.value.length) return false;
-    const starts = new Set(proofAmounts(part.value.slice(0, part.length)).map(n => n.index));
-    return part.lost.every(i => starts.has(i));
-  }
-
-  // 同段另一个节点被手改时，只按原有顺序核对节点，不在手填内容里找同文。
-  function patchProofParts(lost, i, before, after, html, changes) {
-    const parts = lost.get(i);
-    if (!parts) return null;
-    const tpl = document.createElement('template');
-    tpl.innerHTML = html;
-    const nodes = checkedProofNodes(tpl.content, parts);
-    const prev = textNodes(proofFragment(before));
-    const next = textNodes(proofFragment(after));
-    if (!nodes || nodes.length !== prev.length || prev.length !== next.length) return null;
-    const layout = proofLayout(nodes);
-    if (layout.size !== parts.length) return null;
-    const updated = parts.slice();
-    for (let j = 0; j < nodes.length; j++) {
-      if (prev[j].data === next[j].data) continue;
-      const part = parts[j];
-      if (!usableProofPart(part)) return null;
-      // 换版后的底稿可能已含续写，校对只允许改原节点中仍可确认的前缀。
-      const old = part.value.slice(0, part.length);
-      const tail = part.value.slice(old.length);
-      let value = next[j].data;
-      if (prev[j].data !== old) {
-        if (prev[j].data !== part.value || !value.endsWith(tail)) return null;
-        value = value.slice(0, value.length - tail.length);
-      }
-      let mapped = [];
-      if (part.lost?.length) {
-        if (!changes) return null;
-        const { source, prev: prior, result } = changes;
-        const patch = { i: j, old: prev[j].data, nextText: next[j].data, saved: [part] };
-        if (!mapProofAmounts([patch], source, source.length, prior, result, prev, next, changes.order?.[i] ?? i)) return null;
-        mapped = patch.mapped[0];
-      }
-      nodes[j].data = value + tail;
-      updated[j] = { ...part, value: nodes[j].data, length: value.length, lost: mapped };
-    }
-    // 换版恢复使用的是按段保存的节点，仍须同时核对标签两边和手写续文。
-    const text = parts.map(part => part.value.slice(0, part.length));
-    const patches = [];
-    const frame = parts.map((part, j) => {
-      if (!usableProofPart(part)) return null;
-      const { row, start } = layout.get(nodes[j]);
-      const saved = { row: row.first, start, block: row.text, old: text[j], lost: part.lost || [] };
-      if (updated[j] !== part) {
-        const { value, length, lost } = updated[j];
-        patches.push({ i: j, nextText: value.slice(0, length), saved: [saved], mapped: [lost] });
-      }
-      return saved;
-    });
-    if (!preservesProofPrices([frame], text, patches)) return null;
-    lost.set(i, updated);
-    return tpl.innerHTML;
-  }
-
-  function lostManualProofRows(rows, lines) {
-    const lost = new Map();
-    Array.from(rows.values()).forEach(({ lost: invalid, text, parts }, i) => {
-      if (!invalid) return;
-      // 已保存的失效行继续保护。整段改成新文字时仍可重新校对。
-      if (parts?.some(usableProofPart)) lost.set(i, parts);
-      else if (!lines || text == null || parts?.length > 1 || (lines[i] && locateTextFix(articleText([lines[i]]), text))) lost.set(i, null);
-    });
-    return lost;
-  }
-
-  function proofRowState(lost) {
-    return { lostProofRows: [...lost.keys()], proofParts: Object.fromEntries(lost) };
-  }
-
-  async function renderArticleInput(input, edited) {
-    const result = await renderArticleInputWith(template, renderContext(), input);
-    const proof = input.articleId === _articleSession?.articleId && siteProofs.get(_articleSession);
-    if (!edited) {
-      const next = withTextFixes(result, input);
-      // 只重填同文时没有手改历史，换版仍须带上原来失效的位置。
-      return proof?.retyped ? { ...next, ...proofRowState(lostManualProofRows(proof.rows)) } : next;
-    }
-    const fresh = !edited.sourceLines && !input.textFixes?.length;
-    const rows = proof && manualProofRows(proof);
-    const lost = rows ? lostManualProofRows(rows, fresh ? result.lines : null)
-      : new Map(edited.lostProofRows?.map(i => [i, null]));
-    if (fresh) return lost.size ? { ...result, ...proofRowState(lost) } : result;
-    const sourceLines = edited.sourceLines || edited.lines;
-    if (!Array.isArray(sourceLines)) return null;
-    const sourceTitle = edited.sourceTitle ?? edited.title ?? input.title ?? '';
-    const reference = { lines: sourceLines, title: sourceTitle };
-    const prior = withTextFixes(reference, { textFixes: edited.appliedTextFixes });
-    const next = withTextFixes(reference, input);
-    const order = rows ? proofOrder(rows, sourceLines) : edited.proofOrder;
-    const lines = applyManualFixChanges(result.lines, prior.lines, next.lines, lost, order, { source: sourceLines, order, prev: prior, result: next });
-    if (!lines) return null;
-    return {
-      ...result, lines,
-      ...(order ? { proofOrder: order } : {}),
-      ...(lost.size ? proofRowState(lost) : {}),
-      title: prior.title !== next.title || next.title !== sourceTitle ? next.title : result.title,
-      sourceTitle, sourceLines, appliedTextFixes: next.appliedTextFixes || [],
-    };
-  }
-
-  // 全撤后校对服务读取的是已改正的预览，缓存也须按这份正文识别。
-  // 重排和撤销仍使用改正前的底稿，避免把修正重复套到另一处。
-  function proofResult(session) {
-    const result = session.result;
-    return result?.manualSource ? { ...result, ...result.manualSource } : result;
-  }
-
-  function prepareRestoredCheck(session, previous) {
-    if (!session.input?.retainManualFixUndo) return;
-    if (!session.result?.appliedTextFixes?.length) {
-      session.input.retainManualFixUndo = false;
-      return;
-    }
-    const { sourceLines, sourceTitle, ...result } = session.result;
-    if (!sourceLines) return;
-    // 仍在使用原稿的校对卡时，改正和换版都不触发重查。
-    const prior = previous?.result;
-    if (prior?.sourceLines && (session.bodyOnly || prior.sourceTitle === sourceTitle)
-        && articleText(prior.sourceLines) === articleText(sourceLines)) return;
-    session.result = { ...result, manualSource: { sourceLines, sourceTitle } };
-  }
-
-  // 全撤手改只恢复原输入，版式和本篇设置沿用当前选择。手改后才出现的校对
-  // 可能失去原文字，不能让匹配器退回正文里另一处同词。
-  function restoreManualOriginal(session, finish, afterDelete, snapshot) {
-    const step = snapshot.blocks ? snapshot : null;
-    // 分步只取历史正文，沿用本篇设置，原输入留到最后一步。
-    const originalInput = step
-      ? { kind: 'blocks', payload: { ...session.input.payload, blocks: step.blocks } }
-      : session.originalInput;
-    const previous = proofResult(session);
-    const order = step?.order || afterDelete;
-    const input = { ...session.input, kind: originalInput.kind, payload: originalInput.payload, textFixes: [] };
-    const error = '原稿排版失败，已保留当前正文和撤销记录';
-    const gate = renderCommitGate.capture();
-    const preview = previewState();
-    const current = () => !gate.stale() && _articleSession === session && samePreview(preview, previewState());
-    const restore = raw => {
-      if (!current()) return;
-      // 分步快照已有两次选择共有的修正，原处可能已被手写覆盖。只定位新增项。
-      const pending = step?.kept.length
-        ? previous.appliedTextFixes.filter(fix => !step.kept.includes(fix))
-        : previous.appliedTextFixes;
-      const source = previous.sourceLines;
-      if (source && pending?.length) {
-        // 快照已含本步保留的校对。原段号仍取自底稿，比较原文时先对齐这些校对。
-        const aligned = step?.kept.length ? fixHtmlLines(source, step.kept).lines : source;
-        const editedText = articleText(aligned);
-        const originalText = articleText(raw.lines);
-        input.textFixes = pending.filter(fix => {
-          const hit = lines => {
-            const body = fixHtmlLines(lines, [fix]);
-            // 未命中正文才可能属于标题。命中但原样未变的修正不能再挂回去。
-            return body.applied[0] ? body.lines.findIndex((line, i) => line !== lines[i]) : null;
-          };
-          const from = hit(source), i = hit(raw.lines);
-          const expected = order && i !== null ? order[i] : i;
-          if (from === -1 || i === -1 || from !== expected) return false;
-          const before = from === null ? previous.sourceTitle : articleText([aligned[from]]);
-          const after = i === null ? (raw.title || input.title || '') : articleText([raw.lines[i]]);
-          // 同一底稿的段号已核对时，手填价交由下方逐节点保护。底稿重建后仍需排除歧义。
-          if (from !== i && !step?.order && before !== after) return false;
-          if (step?.lost.has(i)) {
-            // 先只验证这一项。多项共用同一快照，不能让尚未采纳的改动覆盖它。
-            const parts = step.lost.get(i);
-            const changed = parts && fixHtmlLines(raw.lines, [fix]).lines[i];
-            if (!changed || !patchProofParts(new Map([[i, parts]]), i, raw.lines[i], changed, raw.lines[i], {
-              source: raw.lines, prev: raw, result: { appliedTextFixes: [fix] },
-            })) {
-              if (from === i || step.order) step.kept.push(fix);
-              return false;
-            }
-          }
-          if (i === null && before !== after) return false;
-          // 改法可能包含原词（如一百 → 一百元），只检查这次命中处，不能用别处的正字否决它。
-          const spot = locateTextFix(after, fix.wrong, fix.evidence);
-          if (!spot) return false;
-          const at = after.lastIndexOf(fix.correct, spot.start);
-          if (at >= 0 && at + fix.correct.length >= spot.end) return false;
-          if (locateTextFix(fix.correct, fix.wrong) && !locateTextFix(fix.wrong, fix.correct)) {
-            // 原词和补字间可能有空格、引号。归一化后等长的大小写或格式修正仍按原样处理。
-            for (let from = 0; from <= spot.start;) {
-              const match = locateTextFix(after.slice(from), fix.correct, fix.correct);
-              if (!match || from + match.start > spot.start) break;
-              if (from + match.end >= spot.end) return false;
-              from += match.start + 1;
-            }
-          }
-          // 同一底稿上的快照已按原段号核对。删段后才生成的底稿仍要求原句唯一。
-          if (i === null || (before === after && (step?.order || (from === i && source.length === raw.lines.length)))) return true;
-          // 增删整段可能让同文段占用原下标。改过本段时仍要求完整原句证据。
-          const clue = before === after ? before : fix.evidence;
-          if (!clue || !before.includes(clue) || !after.includes(clue)) return false;
-          if (before !== after && (!clue.includes(fix.wrong) || locateTextFix(fix.wrong, clue))) return false;
-          // 按内核的同句规则排除跨行拼接，从首字后继续查找重叠命中。
-          const unique = (text, needle) => {
-            const first = locateTextFix(text, needle, needle);
-            return first && !locateTextFix(text.slice(first.start + 1), needle, needle);
-          };
-          if (!unique(editedText, clue) || !unique(originalText, clue) || (before !== after && !unique(clue, fix.wrong))) return false;
-          if (step && before !== after) {
-            // 手写数字跨出了证据范围。这一步保留原样，退回完整原数时仍沿用最新校对。
-            const start = after.indexOf(clue);
-            const range = { start, end: start + clue.length };
-            const row = { text: after, ranges: [range] };
-            if (!matchesProof({ row, range, old: clue, start })) {
-              step.kept.push(fix);
-              return false;
-            }
-          }
-          return true;
-        });
-      }
-      const result = withTextFixes(raw, input);
-      // 分步快照已含保留项，全撤则从原稿重排。用最终采纳的校对同步节点原文和手填金额位置。
-      if (snapshot.lost.size) {
-        const prior = step ? raw : withTextFixes(raw, { textFixes: snapshot.kept });
-        for (const [i, parts] of snapshot.lost) {
-          if (!parts || !prior.lines[i] || !result.lines[i] || prior.lines[i] === result.lines[i]) continue;
-          if (!patchProofParts(snapshot.lost, i, prior.lines[i], result.lines[i], prior.lines[i], {
-            source: raw.lines, prev: prior, result,
-          })) return failed();
-        }
-      }
-      if (!step?.kept.length && !(step?.order && result.appliedTextFixes?.length)) return commit(result);
-      // 保留原校对底稿，后续单撤和全撤不能拿已补过字的快照当原文。
-      const { sourceLines, sourceTitle } = previous;
-      const { lines, title, clipboard } = result;
-      const appliedTextFixes = previous.appliedTextFixes.filter(fix =>
-        step.kept.includes(fix) || result.appliedTextFixes?.includes(fix));
-      input.textFixes = appliedTextFixes;
-      commit({ ...raw, lines, title, clipboard, appliedTextFixes, manualSource: { sourceLines, sourceTitle },
-        ...(order ? { proofOrder: order } : {}) });
-    };
-    const commit = result => {
-      // 同文重输不单独入栈，全撤也要恢复这次手改前已失效的原文位置。
-      if (snapshot.lost.size) result = { ...result, ...proofRowState(snapshot.lost) };
-      input.retainManualFixUndo = !!result.appliedTextFixes?.length;
-      const title = result.title || input.title || '';
-      const next = {
-        ...session, originalInput: step ? session.originalInput : null, input: { ...input, title }, result, title,
-        templateId: template.id, clipboard: result.clipboard || null,
-        articleHtml: articleHtmlForResult(result, session.bodyOnly),
-        stats: formatRenderStats(result), footerHtml: _footerHtml, footerCopy: _footerCopy,
-      };
-      finish(() => {
-        renderCommitGate.invalidate();
-        if (chrome().error === error) clearError();
-        activateArticleSession(next, {
-          rerender: true, manualUndo: true, requiresWechatTransfer: _copyRequiresWechatImageTransfer,
-          preparedImages: collectReusableArticleImages(contentArea), keepProgressVisible: _articleInputPending,
-        });
-      });
-    };
-    const failed = () => { if (current()) showError(error); };
-    try {
-      const raw = renderArticleInputWith(template, renderContext(), input);
-      if (raw?.then) Promise.resolve(raw).then(restore).catch(failed);
-      else restore(raw);
-      return true;
-    } catch {
-      failed();
-      return false;
-    }
-  }
-
-  // 整页撤销只撤手改。快照记录当时的校对选择，恢复前按同篇的最新选择对齐，
-  // 避免把后来已单撤的校对写回。若无法确认位置，不消费这条历史。
-  function captureManualUndo() {
-    const id = _articleSession?.articleId;
-    if (!id || !_articleSession.result || !copiesToFoodTalksCms()) return;
-    // 历史 HTML 可能已经带着当时的校对。只在该快照自己的底稿上还原，
-    // 再用本篇最新的校对选择重排，不能先在旧版上按新版的段号写字。
-    const { lines, sourceLines, appliedTextFixes = [], lostProofRows } = proofResult(_articleSession);
-    // 入栈时正文已经改过，快照对应的是上一次提交的位置。
-    const proof = siteProofs.get(_articleSession);
-    const savedRows = proof ? lostManualProofRows(proof.rows) : new Map(lostProofRows?.map(i => [i, null]));
-    // 删段时记录幸存节点的新位置，撤销闭包只保留数字。
-    const live = proof && proof.rows.size > contentArea.childElementCount
-      ? new Map(Array.from(contentArea.children, (row, i) => [row, i])) : null;
-    const positions = live && Array.from(proof.rows.keys(), row => live.get(row));
-    const savedOrder = proofOrder(proof?.rows, sourceLines || lines);
-    const beforeDelete = (live || savedOrder) && (sourceLines || lines);
-    return (html, finish, readBlocks) => {
-      if (_articleSession?.articleId !== id || !_articleSession.result) return null;
-      // 未换版时，原始节点与历史位置仍一一对应，由 syncSiteProofHistory 统一恢复。
-      if (_articleSession.originalInput?.articleId !== id) return html;
-      if (!finish) return null;
-      // 换版前校对会按原稿重新生成相同的底稿。只有底稿已按删段后的正文重建，才换算行号。
-      const source = proofResult(_articleSession).sourceLines;
-      const shifted = beforeDelete && source && source !== beforeDelete &&
-        (source.length !== beforeDelete.length || source.some((line, i) => line !== beforeDelete[i]));
-      const afterDelete = shifted ? positions : null;
-      const lost = new Map(savedRows);
-      const body = readBlocks && proofFragment(html);
-      const current = _articleSession.result.appliedTextFixes || [];
-      const kept = current.filter(fix => appliedTextFixes.some(saved => sameFix(saved, fix)));
-      if ((body || lost.size) && sourceLines && appliedTextFixes.length > kept.length) {
-        // 两份结果都从快照底稿生成，只有后来单撤的校对所在行需要回退。
-        const before = fixHtmlLines(sourceLines, appliedTextFixes).lines;
-        const after = fixHtmlLines(sourceLines, kept).lines;
-        const rows = [];
-        for (const node of (body || proofFragment(html)).childNodes) {
-          if (node.nodeType === 8 && node.nodeValue === 'fbif-preview-footer') break;
-          if (node.nodeType === 1) rows.push(node);
-        }
-        // 失效行只撤可确认的节点，手写覆盖沿用快照。
-        if (rows.length === (savedOrder || before).length) {
-          rows.forEach((row, i) => {
-            const index = savedOrder ? savedOrder[i] : i;
-            if (before[index] === after[index]) return;
-            const line = lost.has(i)
-              ? patchProofParts(lost, i, before[index], after[index], row.outerHTML, {
-                source: sourceLines, order: savedOrder, prev: { appliedTextFixes }, result: { appliedTextFixes: kept },
-              })
-              : applyManualFixChanges([row.outerHTML], [before[index]], [after[index]])?.[0];
-            if (line) row.outerHTML = line;
-          });
-        }
-      }
-      if (!readBlocks) return restoreManualOriginal(_articleSession, finish, afterDelete, { lost, kept });
-      // 快照已有保留项。只在原底稿上计算新增项的差量，不能把保留项生成的同文当作原词。
-      if (source && kept.length && kept.length < current.length) {
-        const before = fixHtmlLines(source, kept).lines;
-        const order = shifted ? positions : savedOrder;
-        const rows = Array.from(body.children);
-        const ranges = sourceFixRanges(source, current);
-        const next = current.filter(fix => {
-          if (kept.includes(fix)) return true;
-          const hit = ranges.find(range => sameFix(range.fix, fix));
-          if (!hit) return false;
-          const text = rows[order ? order.indexOf(hit.row) : hit.row]?.textContent;
-          const old = articleText([before[hit.row]]);
-          const range = { start: 0, end: old.length };
-          return old && text?.startsWith(old) && matchesProof({ row: { text, ranges: [range] }, range, old, start: 0 });
-        });
-        if (next.length > kept.length) {
-          const after = fixHtmlLines(source, next).lines;
-          const lines = applyManualFixChanges(rows.map(row => row.outerHTML), before, after, lost, order, {
-            source, order, prev: { appliedTextFixes: kept }, result: { appliedTextFixes: next },
-          });
-          if (!lines) return null;
-          rows.forEach((row, i) => { if (row.outerHTML !== lines[i]) row.outerHTML = lines[i]; });
-          kept.push(...next.filter(fix => !kept.includes(fix)));
-        }
-      }
-      const blocks = readBlocks(body, _articleSession.bodyOnly);
-      return blocks.length ? restoreManualOriginal(_articleSession, finish, afterDelete, {
-        blocks, kept, lost, order: shifted ? null : savedOrder,
-      }) : null;
-    };
+  async function renderArticleInput(input) {
+    return withTextFixes(await renderArticleInputWith(template, renderContext(), input), input);
   }
 
   function formatRenderStats(result, elapsed) {
@@ -957,19 +458,15 @@ export function initApp(initialTemplate, host) {
     return parts.join(' | ');
   }
 
-  function articleHtmlForResult(result, bodyOnly) {
-    return (copiesToFoodTalksCms() && !bodyOnly && Number.isInteger(result.siteFooterLineStart))
-      ? formatArticleHtmlWithSiteFooterMarker(result.lines, result.siteFooterLineStart)
-      : result.lines.join('\n');
-  }
-
   async function buildArticleSession(input, result, options = {}) {
     const commitGate = options.commitGate || null;
     if (commitGate && commitGate.stale()) return null;
     if (options.resetArticleArtifacts) resetMoreArticlesForNewArticle();
     // 模板声明 bodyOnly（贴图）时只排正文；input.bodyOnly 是这次输入自己的（粘贴纯文本），切回文章模板照旧。
     const bodyOnly = !!input.bodyOnly || !!template.bodyOnly;
-    const articleHtml = articleHtmlForResult(result, bodyOnly);
+    const articleHtml = (copiesToFoodTalksCms() && !bodyOnly && Number.isInteger(result.siteFooterLineStart))
+      ? formatArticleHtmlWithSiteFooterMarker(result.lines, result.siteFooterLineStart)
+      : result.lines.join('\n');
     const articleMeta = result.articleMeta || {};
     const footerVisibilityOverride = bodyOnly
       ? undefined
@@ -1066,8 +563,7 @@ export function initApp(initialTemplate, host) {
         session.footerCopy = replaceMappedSrcsInHtml(session.footerCopy, preservedUploadedImageMap);
       }
     }
-    prepareRestoredCheck(session, _articleSession);
-    if (!options.manualUndo) _articleInputPending = false;
+    _articleInputPending = false;
     _articleSession = session;
     _lastRenderInput = session.input || null;
     _isRepost = !!(_lastRenderInput && _lastRenderInput.isRepost);
@@ -1099,15 +595,10 @@ export function initApp(initialTemplate, host) {
     if (copiesToFoodTalksCms() && !options.preserveEditedBody && !options.keepPreview && contentArea?.ownerDocument?.createTreeWalker) {
       bindSiteProof(session);
     }
-    if (options.manualUndo && _articleInputPending) {
-      // 仍在等待下一篇导入，不能用旧预览的全撤结束这次等待。
-      if (!_articleBodyOnly) dispatchArticleEvent(EDITOR_EVENTS.textReady);
-      return;
-    }
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
       window.dispatchEvent(new CustomEvent(EDITOR_EVENTS.sessionActivated, { detail: { session } }));
     }
-    flushRerenderAfterInput(true);
+    flushRerenderAfterInput();
   }
 
   function handleUploadFiles(files, opts) {
@@ -1236,6 +727,7 @@ export function initApp(initialTemplate, host) {
 
   // 跨渠道切账号 / 复用已有结构化输入直接按当前模板与规则排版（不重新解析 Word 或重抓原文）。
   // 立即记下 _lastRenderInput，避免用户在等待目标规则返回时再次切账号导致稿件丢失（红线 #25）。
+  // 转载稿首次换版例外：正文一直在预览里，再切会从预览重新取。提前记下的话，没换成时一重排就拿旧正文盖掉新改的字。
   async function importArticleInput(rawInput, opts = {}) {
     if (!rawInput || !['blocks', 'docx', 'md'].includes(rawInput.kind)) return false;
     copySession.resetForNewArticle();
@@ -1266,8 +758,6 @@ export function initApp(initialTemplate, host) {
       ...(Array.isArray(rawInput.textFixes) && rawInput.textFixes.length > 0 ? { textFixes: rawInput.textFixes } : {}),
       articleId: ++_articleSeq,
     };
-    // 转载首次换版之前，正文由编辑器持有。等新预览提交后再缓存输入，否则
-    // 换版失败回滚或中途再切账号，会把等待期间撤销、手改的正文换回旧值。
     const reprintPreview = opts?.origin === 'reprint-variant-switch' ? previewState() : null;
     if (reprintPreview === null) _lastRenderInput = input;
 
@@ -1311,7 +801,7 @@ export function initApp(initialTemplate, host) {
       if (inputCommit.stale()) return false;
       await refreshLocalPreviewImages(preparedImages);
       if (inputCommit.stale()) return false;
-
+      // 等排版的工夫又改了字或撤销过，这份结果是按旧正文排的，不能盖上去。
       if (reprintPreview !== null && !samePreview(reprintPreview, previewState())) {
         throw new Error('换版期间正文已变化，已保留当前内容，请重新切换版式');
       }
@@ -1350,17 +840,17 @@ export function initApp(initialTemplate, host) {
     _rerenderAfterInputOptions = null;
   }
 
-  function flushRerenderAfterInput(justActivated = false) {
+  function flushRerenderAfterInput() {
     if (!_rerenderAfterInput || _articleInputPending) return false;
     const options = _rerenderAfterInputOptions || {};
     clearQueuedInputRerender();
-    Promise.resolve(_engineRerender(options, { justActivated })).catch(err => console.error('[engine] queued rerender failed:', err));
+    Promise.resolve(_engineRerender(options)).catch(err => console.error('[engine] queued rerender failed:', err));
     return true;
   }
 
   // Re-render the current article session with the latest _activeConfig without
   // re-parsing the source file. Safe to call before any file is loaded.
-  async function _engineRerender(options = {}, { justActivated = false, retried = false } = {}) {
+  async function _engineRerender(options = {}) {
     const detailedOutcome = options && options.__detailedOutcome === true;
     const outcome = (status, legacyValue, err) => detailedOutcome
       ? { status, ...(err ? { error: String(err && err.message || err) } : {}) }
@@ -1383,49 +873,15 @@ export function initApp(initialTemplate, host) {
       : cached.articleFooterProfileOverride;
     const hasInputOverrides = Object.prototype.hasOwnProperty.call(options, 'articleArtifactOverride')
       || Object.prototype.hasOwnProperty.call(options, 'articleFooterProfileOverride');
-    let renderInput = hasInputOverrides
+    const renderInput = hasInputOverrides
       ? { ...cached, articleArtifactOverride, articleFooterProfileOverride }
       : cached;
     // Use a local repost flag so we don't pollute the module-level _isRepost,
     // which handleFile / handleBlocks set per upload and other code paths read.
     try {
       const t0 = performance.now();
-      // 新稿刚激活就消费队列时，界面可能还带着前稿的编辑标记，直接用刚提交的输入。
-      // 导入失败时保留的仍是前稿，重排要在此刻读取它的最新正文。
-      const siteRerender = typeof host.readSiteBody === 'function' && copiesToFoodTalksCms()
-        && !!_articleSession && _articleSession.articleId === cached.articleId;
-      let originalInput = siteRerender && _articleSession.originalInput?.articleId === cached.articleId
-        ? _articleSession.originalInput : null;
-      // 手改稿换版后，缓存的块已含校对。沿用换版的正文差量处理，不能再按原稿打补丁。
-      const patchPreview = proofread?.edited && !originalInput;
-      const body = siteRerender && !justActivated && (!proofread || originalInput)
-        ? host.readSiteBody(cached.articleId) : undefined;
-      const preview = siteRerender ? previewState() : null;
-      if (body) {
-        if (!body.reprint && !originalInput) originalInput = cached;
-        const payload = cached.payload && typeof cached.payload === 'object' ? cached.payload : {};
-        renderInput = {
-          ...renderInput, kind: 'blocks', payload: { ...payload, blocks: body.blocks },
-          ...(body.reprint ? { textFixes: body.textFixes || [] } : {}),
-        };
-      } else if (body === null && originalInput) {
-        // 手动稿全撤时恢复原始格式和块，保留本篇后来选定的策略、页脚等配置。
-        renderInput = { ...renderInput, kind: originalInput.kind, payload: originalInput.payload };
-        originalInput = null;
-      }
-      const edited = body && !body.reprint ? proofResult(_articleSession) : null;
-      const result = await renderArticleInput(renderInput, edited);
+      const result = await renderArticleInput(renderInput);
       if (renderCommit.stale()) return outcome('superseded', false);
-      if (edited && !result) {
-        // 位置无法确认时保留已提交的选择，下一次换版不能重试这次未落地的改动。
-        if (_articleSession?.input === cached) {
-          _articleSession.input = { ...cached, textFixes: edited.appliedTextFixes || [] };
-          _lastRenderInput = _articleSession.input;
-        }
-        const message = '校对处的正文已变化，无法确认原位置，已保留当前预览';
-        showError(message);
-        return outcome('failed', false, message);
-      }
       const session = await buildArticleSession(renderInput, result, {
         startedAt: t0,
         autofillAuthorCard: !!options.autofillAuthorCard,
@@ -1437,21 +893,16 @@ export function initApp(initialTemplate, host) {
         commitGate: renderCommit,
       });
       if (!session || renderCommit.stale()) return outcome('superseded', false);
-      if (originalInput) session.originalInput = originalInput;
-      const reusableImages = renderInput.kind === 'docx' || (siteRerender && renderInput.sourceIsDocx)
+      const reusableImages = renderInput.kind === 'docx'
         ? collectReusableArticleImages(contentArea)
         : new Map();
       await refreshLocalPreviewImages(reusableImages);
       if (renderCommit.stale()) return outcome('superseded', false);
-      // 模板和图片等待期间仍能改字或撤销。用新正文再排一次，连续变化则放弃旧结果。
-      if (!proofread && siteRerender && !samePreview(preview, previewState())) {
-        return retried ? outcome('superseded', false) : _engineRerender(options, { retried: true });
-      }
-      if (proofread && (!samePreview(proofread.preview, previewState()) || (patchPreview && !patchEditedProof(session)))) {
+      if (proofread && (!samePreview(proofread.preview, previewState()) || (proofread.edited && !patchEditedProof(session)))) {
         return outcome('superseded', false);
       }
       activateArticleSession(session, {
-        keepPreview: patchPreview,
+        keepPreview: proofread?.edited,
         preparedImages: reusableImages,
         rerender: true,
         ...(options && options.preserveEditedBody === true ? { preserveEditedBody: true } : {}),
@@ -1615,7 +1066,6 @@ export function initApp(initialTemplate, host) {
       proof.retyped = true;
     }
     proof.positions = positions;
-    proof.rows = manualProofRows(proof);
   }
 
   function observeSiteProof() {
@@ -1800,7 +1250,7 @@ export function initApp(initialTemplate, host) {
       if (node.previousSibling?.nodeType === 3) continue;
       const value = node.wholeText;
       if (!value) continue;
-      const parent = node.parentElement?.closest('p,h1,h2,h3,h4,h5,h6,li,td,th,figcaption,blockquote,section,div');
+      const parent = node.parentElement.closest('p,h1,h2,h3,h4,h5,h6,li,td,th,figcaption,blockquote,section,div');
       if (!row || block !== parent || afterProofBreak(node, parent)) {
         block = parent;
         row = { text: '', ranges: [], first: slots.size };
@@ -1875,15 +1325,6 @@ export function initApp(initialTemplate, host) {
     });
   }
 
-  // 首字后的端点和末端须仍夹住原字。换版后可以在原文前补字，原节点内的同文不能冒充它。
-  function proofTextStart(anchor, node, old) {
-    if (node !== anchor.node) return node.data.indexOf(old);
-    const { span } = anchor;
-    const start = span.startOffset - 1;
-    return start >= 0 && span.startContainer === node && span.endContainer === node &&
-      span.endOffset === start + old.length && node.data.startsWith(old, start) ? start : -1;
-  }
-
   function proofPositions(proof, nodes = textNodes(contentArea)) {
     const slots = proofLayout(nodes);
     const parts = proof.anchors.map((anchor, i) => {
@@ -1925,22 +1366,7 @@ export function initApp(initialTemplate, host) {
   function bindSiteProof(session) {
     observeSiteProof();
     const nodes = textNodes(contentArea);
-    const lost = new Set(session.result?.lostProofRows);
-    const rows = bindProofRows([], lost, session.result?.proofOrder);
-    const valid = new Map();
-    // 旧草稿只有失效行号，不能从所见同文反推哪些节点仍有效。
-    for (const i of lost) {
-      const row = contentArea.children[i];
-      const parts = session.result.proofParts?.[i];
-      const live = checkedProofNodes(row, parts);
-      if (!live) continue;
-      rows.get(row).parts = parts;
-      live.forEach((node, j) => { if (usableProofPart(parts[j])) valid.set(node, parts[j]); });
-    }
-    const text = nodes.map(node => node.data.slice(0, valid.get(node)?.length));
-    const anchors = nodes.map((node, j) => rows.get(proofRow(node))?.lost && !valid.has(node)
-      ? null : proofAnchor(node, text[j].length, valid.get(node)?.lost));
-    const proof = { rows, anchors, text, history: [], retyped: lost.size > 0 };
+    const proof = { anchors: nodes.map(node => proofAnchor(node)), text: nodes.map(node => node.data), history: [] };
     proof.positions = proofPositions(proof, nodes);
     siteProofs.set(session, proof);
   }
@@ -1955,7 +1381,7 @@ export function initApp(initialTemplate, host) {
   // 不在手改稿里重新搜索同词。全批校验成功后才写入，任何一处失效都不提交。
   function patchEditedProof(next) {
     const proof = siteProofs.get(_articleSession);
-    const prev = proofResult(_articleSession);
+    const prev = _articleSession.result;
     const result = next.result;
     if (!proof || !prev?.lines || _articleSession.title !== next.title) return false;
     const source = prev.sourceLines || prev.lines;
@@ -1968,7 +1394,7 @@ export function initApp(initialTemplate, host) {
     const newNodes = textNodes(proofFragment(result.lines.slice(0, end).join('\n')));
     if (oldNodes.length !== newNodes.length) return false;
     const positions = proofPositions(proof);
-    const frames = [positions, ...proof.history.map(step => step.positions)];
+    const frames = [positions, ...proof.history];
     const patches = [];
     for (let i = 0; i < oldNodes.length; i++) {
       const old = oldNodes[i].data;
@@ -1991,13 +1417,6 @@ export function initApp(initialTemplate, host) {
       proof.anchors[i] = proofAnchor(node, nextText.length, saved[0].lost);
     }
     proof.positions = proofPositions(proof);
-    proof.rows = manualProofRows(proof);
-    // 撤掉最后一条校对后，旧手改快照仍需要这份底稿来还原当时的校对位置。
-    if (!result.sourceLines) {
-      result.sourceLines = source;
-      result.sourceTitle = prev.sourceTitle ?? prev.title ?? next.title;
-      result.appliedTextFixes = [];
-    }
     siteProofs.set(next, proof);
     return true;
   }
@@ -2031,18 +1450,13 @@ export function initApp(initialTemplate, host) {
   // 等重排时配图刚加载完、定位高亮到时消失，都只动临时标记，不算改过正文。
   // 点进段落准备打字仍算，这时换掉整页会丢光标。
   function previewState() {
-    return { html: contentArea.innerHTML, editing: contentArea.querySelector('.ed-inline-editing') };
+    const copy = proofFragment(contentArea.innerHTML);
+    stripTransientEditorArtifacts(copy);
+    return { copy, editing: contentArea.querySelector('.ed-inline-editing') };
   }
 
   function samePreview(before, now) {
-    if (!before || before.editing !== now.editing) return false;
-    if (before.html === now.html) return true;
-    const [a, b] = [before, now].map(({ html }) => {
-      const copy = proofFragment(html);
-      stripTransientEditorArtifacts(copy);
-      return copy;
-    });
-    return a.isEqualNode(b);
+    return before.editing === now.editing && before.copy.isEqualNode(now.copy);
   }
 
   // 收到 edit 时 DOM 已改动，入栈的是上一次提交后的位置，与轻编辑的修改前快照对应。
@@ -2051,21 +1465,13 @@ export function initApp(initialTemplate, host) {
     if (!proof) return true;
     if (action === 'edit') {
       flushProofChanges();
-      proof.history.push({ positions: proof.positions, rows: [...proof.rows.values()] });
+      proof.history.push(proof.positions);
       if (proof.history.length > 30) proof.history.shift();
       proof.positions = proofPositions(proof);
-      proof.rows = manualProofRows(proof);
       return true;
     }
-    if (_articleSession.originalInput?.articleId === _articleSession.articleId) {
-      // 换版后快照属于旧版，已由 captureManualUndo 对齐，不能再按新版下标改写。
-      proof.history.pop();
-      proof.restored = previewState();
-      return true;
-    }
-    const entry = proof.history[proof.history.length - 1];
-    if (!entry) return false;
-    const step = entry.positions;
+    const step = proof.history[proof.history.length - 1];
+    if (!step) return false;
     const nodes = textNodes(contentArea);
     const slots = proofLayout(nodes);
     const restored = step.map(saved => {
@@ -2085,7 +1491,6 @@ export function initApp(initialTemplate, host) {
     proof.history.pop();
     proof.anchors = restored.map((node, i) => node && proofAnchor(node, proof.text[i].length, step[i].lost));
     proof.positions = proofPositions(proof, nodes);
-    proof.rows = manualProofRows(proof, bindProofRows(entry.rows));
     return true;
   }
 
@@ -2096,8 +1501,7 @@ export function initApp(initialTemplate, host) {
       .map(fix => ({ wrong: String(fix.wrong || ''), correct: String(fix.correct || ''), evidence: String(fix.evidence || '') }));
     if (options && copiesToFoodTalksCms()) {
       if (_articleInputPending) return false;
-      if (!options.bodyEdited && !samePreview(siteProofs.get(_articleSession)?.restored, previewState()) &&
-          !previewUnedited(_articleSession.articleHtml)) return false;
+      if (!options.bodyEdited && !previewUnedited(_articleSession.articleHtml)) return false;
       // 到版本门提交时才换列表，等待重排期间的打字也不能被覆盖。
       const edited = options.bodyEdited || !!siteProofs.get(_articleSession)?.retyped;
       const proofread = { input: { ..._articleSession.input, textFixes }, edited, preview: previewState() };
@@ -3591,16 +2995,6 @@ export function initApp(initialTemplate, host) {
     return ok;
   }
 
-  // 手改稿重排后，整页撤销可把编辑标记清零，但复制缓存仍是换版时的正文。
-  // 只对这篇手改稿读取实时正文。底部仍用独立的复制产物，图片沿用本篇上传映射。
-  function currentCopyBody() {
-    const session = _articleSession;
-    if (!session?.articleId || session.originalInput?.articleId !== session.articleId ||
-        !copiesToFoodTalksCms() || typeof contentArea?.innerHTML !== 'string' || chrome().view !== 'article') return _articleCopy;
-    const body = contentArea.innerHTML.split('<!--fbif-preview-footer-->', 1)[0];
-    return sanitizeEditedCopyHtml(body, { applyImageMap: true }).html;
-  }
-
   async function copyContentNow() {
     copyActionGate.invalidate();
     const copyAction = copyActionGate.capture();
@@ -3628,15 +3022,14 @@ export function initApp(initialTemplate, host) {
       if (templateClipboard) return await copyTemplateClipboard(templateClipboard, copyAction);
 
       const enabled = isFooterEnabledForCurrentArticle();
-      const copyBody = currentCopyBody();
-      if (!copyBodyHasMeaningfulContent(copyBody)) {
+      if (!copyBodyHasMeaningfulContent(_articleCopy)) {
         _lastCopiedHtml = '';
         logConv('error', '复制已阻止：正文复制产物为空');
         showError('当前正文复制产物为空，请重新导入后再复制。');
         setCopyFeedback('danger', '请重新导入');
         return false;
       }
-      const sourceArtifact = copyBody + '\n' + (enabled ? _footerCopy : '');
+      const sourceArtifact = _articleCopy + '\n' + (enabled ? _footerCopy : '');
       const artifactHash = copyArtifactFingerprint(sourceArtifact);
       const preparedArtifact = (
         typeof _preparedClipboardArtifact !== 'undefined'
@@ -3694,7 +3087,7 @@ export function initApp(initialTemplate, host) {
         const config = (window._activeConfig && window._activeConfig.config) || {};
         const themeCSS = await themeCSSForCopy();
         if (!themeCSS || copyAction.stale()) return false;
-        const currentArtifact = currentCopyBody() + '\n' + (isFooterEnabledForCurrentArticle() ? _footerCopy : '');
+        const currentArtifact = _articleCopy + '\n' + (isFooterEnabledForCurrentArticle() ? _footerCopy : '');
         if (copyArtifactFingerprint(currentArtifact) !== artifactHash) {
           _lastCopiedHtml = '';
           logConv('warn', '复制已取消：排版产物在复制期间更新', { artifactHash });
@@ -3757,15 +3150,14 @@ export function initApp(initialTemplate, host) {
       }
 
       if (!_articleBodyOnly) prepareMoreArticlesForCopy('copy-html-click');
-      const copyBody = currentCopyBody();
-      if (!copyBodyHasMeaningfulContent(copyBody)) {
+      if (!copyBodyHasMeaningfulContent(_articleCopy)) {
         _lastCopiedHtml = '';
         showError('当前正文复制产物为空，请重新导入后再复制。');
         return false;
       }
 
       const enabled = isFooterEnabledForCurrentArticle();
-      const sourceArtifact = copyBody + '\n' + (enabled ? _footerCopy : '');
+      const sourceArtifact = _articleCopy + '\n' + (enabled ? _footerCopy : '');
       const artifactHash = copyArtifactFingerprint(sourceArtifact);
       const pendingWechatSrcs = _copyRequiresWechatImageTransfer ? findWechatImageSrcs(sourceArtifact) : [];
       if (pendingWechatSrcs.length > 0) {
@@ -3792,7 +3184,7 @@ export function initApp(initialTemplate, host) {
       const config = (window._activeConfig && window._activeConfig.config) || {};
       const themeCSS = await themeCSSForCopy();
       if (!themeCSS || copyAction.stale()) return false;
-      const currentArtifact = currentCopyBody() + '\n' + (isFooterEnabledForCurrentArticle() ? _footerCopy : '');
+      const currentArtifact = _articleCopy + '\n' + (isFooterEnabledForCurrentArticle() ? _footerCopy : '');
       if (copyArtifactFingerprint(currentArtifact) !== artifactHash) {
         _lastCopiedHtml = '';
         showError('排版内容刚刚更新，请再次点击复制 HTML。');
@@ -4020,23 +3412,12 @@ export function initApp(initialTemplate, host) {
   function captureSnapshot() {
     const state = chrome();
     const hasPreview = state.view !== 'empty';
-    const session = clonePlain(_articleSession);
-    // 卸载时活锚点可能已脱离预览，取最近一次提交的记录。
-    const proof = siteProofs.get(_articleSession);
-    if (session?.result && proof) {
-      const lost = lostManualProofRows(proof.rows);
-      if (lost.size) Object.assign(session.result, proofRowState(lost));
-      else {
-        delete session.result.lostProofRows;
-        delete session.result.proofParts;
-      }
-    }
     return {
       schema_version: 1,
       timestamp: Date.now(),
       closure_state: {
         article_html: _articleHtml,
-        article_copy: currentCopyBody(),
+        article_copy: _articleCopy,
         footer_html: _footerHtml,
         footer_copy: _footerCopy,
         copy_unavailable_reason: _copyArtifactUnavailableReason,
@@ -4050,10 +3431,8 @@ export function initApp(initialTemplate, host) {
           lazy_image_origin_map: Object.fromEntries(_lazyImageOriginMap),
         } : {}),
         upload_done: _uploadDone,
-        // 手改稿另存了原始输入。当前输入与会话共用时只写一份，避免三次序列化 Word 图片缓存。
-        last_render_input: _articleSession?.originalInput && _articleSession.input === _lastRenderInput
-          ? null : clonePlain(_lastRenderInput),
-        article_session: session,
+        last_render_input: clonePlain(_lastRenderInput),
+        article_session: clonePlain(_articleSession),
       },
       dom: {
         content_area_html: contentArea ? contentArea.innerHTML : '',
@@ -4125,8 +3504,8 @@ export function initApp(initialTemplate, host) {
     _uploadDone = !!cs.upload_done;
     _uploadPromise = null;
     _moreArticlesCopyJob = null;
+    _lastRenderInput = cs.last_render_input || null;
     _articleSession = cs.article_session || null;
-    _lastRenderInput = cs.last_render_input || (_articleSession?.originalInput && _articleSession.input) || null;
     window._articleMeta = (_articleSession && _articleSession.articleMeta) || {};
     window._articleFooterProfile = (_articleSession && _articleSession.articleFooterProfile) || null;
     window._footerVisibilityOverride = normalizeFooterVisibilityOverride(_articleSession && _articleSession.footerVisibilityOverride);
@@ -4146,7 +3525,6 @@ export function initApp(initialTemplate, host) {
       if (Object.prototype.hasOwnProperty.call(_articleSession, 'uploadedImageMap')) {
         delete _articleSession.uploadedImageMap;
       }
-      prepareRestoredCheck(_articleSession);
       const restoredId = Number(_articleSession.articleId || (_articleSession.input && _articleSession.input.articleId) || 0) || ++_articleSeq;
       if (restoredId > _articleSeq) _articleSeq = restoredId;
       _articleSession.articleId = restoredId;
@@ -4158,9 +3536,6 @@ export function initApp(initialTemplate, host) {
       adoptPreviewContent(contentArea, _articleBodyOnly || !isFooterEnabledForCurrentArticle() ? '' : _footerHtml);
       if (dom.content_area_style) contentArea.setAttribute('style', dom.content_area_style);
       else contentArea.removeAttribute('style');
-    }
-    if (_articleSession?.result && copiesToFoodTalksCms() && contentArea?.ownerDocument?.createTreeWalker) {
-      bindSiteProof(_articleSession);
     }
     bindPreviewActions({ visible: !!dom.preview_visible, bodyOnly: _articleBodyOnly });
     resetImportEntry();
@@ -4244,7 +3619,6 @@ export function initApp(initialTemplate, host) {
     setArticleStrategy,
     setArticleRepost,
     setTextFixes,
-    captureManualUndo,
     updateThemePreview,
     getArticleSession: () => _articleSession,
     getLastRenderInput: () => _lastRenderInput,

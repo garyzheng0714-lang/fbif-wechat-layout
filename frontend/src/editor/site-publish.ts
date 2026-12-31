@@ -3,7 +3,7 @@ import { authFetch, type CurrentUser } from '../lib/auth'
 import { postPublishRequest, type PublishProgress } from './publish-progress'
 import { BASE } from '../lib/kernel'
 import type { Json } from '../lib/kernel-bridge'
-import { bindSiteBodyOnly, extractBlocksFromSiteContent } from './channel-handoff'
+import { extractBlocksFromSiteContent } from './channel-handoff'
 import { showFoodTalksCopiedToast } from './CopyActions'
 import { flushInlineEdit, RECHECK_INLINE_TEXT_EVENT } from './SiteBodyEditor'
 import type { CheckCardActions } from './CheckCard'
@@ -265,10 +265,6 @@ interface UndoSnapshot {
   fixesBefore?: AppliedFixes
   intactBefore?: ReprintCheckpoint
   inlineBefore?: boolean
-  manualUndo?: (
-    html: string, finish: (restore: () => void) => void,
-    readBlocks?: (snapshot: DocumentFragment, bodyOnly: boolean) => Json[],
-  ) => string | boolean | null
 }
 
 const SUPERSCRIPT_MAP: Record<string, string> = {
@@ -1947,6 +1943,7 @@ export function useSitePublish({
       coverUploadAbortRef.current = null
       setCoverUploading(false)
       lastManualKeyRef.current = ''
+      // 稿子清掉了，它的撤销记录、删除计数和手改标记一起作废，不然撤销会把废稿写回来。
       const history = historyRef.current
       if (history.undoStack.length || history.blocksRemoved) {
         commitHistory({ ...history, undoStack: [], blocksRemoved: 0 })
@@ -2406,7 +2403,6 @@ export function useSitePublish({
       floorRef.current = { job: reprint?.job_id, version: reprint?.review_version, evicted: false }
     }
     const step: UndoSnapshot = { html, kind, inlineBefore: hasInlineDomEditRef.current }
-    if (publishJobId === null) step.manualUndo = ctl?.captureManualUndo?.()
     if (kind === 'proofread') {
       step.fixesBefore = prev.reprintFixesDone
     }
@@ -2435,33 +2431,20 @@ export function useSitePublish({
       intact: intact && root ? { html: root.innerHTML, checkpoint: intact } : undefined,
       blocksRemoved: prev.blocksRemoved + (kind === 'delete' ? 1 : 0),
     })
-  }, [commitHistory, publishJobId, reprint, contentRef, ctl])
-
-  // 换稿时让 SiteBodyEditor 解绑旧回调。解绑会提交尚未失焦的段落，不能把旧快照记到新稿。
-  // 同篇重排也会换会话对象，只比较稳定编号。仅有预览的降级草稿没有会话。
-  const manualArticleId = publishJobId === null ? state.articleId : null
-  const isCurrentArticle = useCallback(() => {
-    if (manualArticleId == null) return true
-    const id = ctl?.articleSession()?.articleId
-    if (id) return id === manualArticleId
-    return manualArticleId === 0 && ctl?.store.get().chrome?.view === 'article'
-  }, [ctl, manualArticleId])
+  }, [commitHistory, publishJobId, reprint, contentRef])
 
   const recordInlineEdit = useCallback((prevHtml: string, kind: 'text' | 'delete') => {
-    if (!isCurrentArticle()) return
     pushUndo(prevHtml, kind)
     hasInlineDomEditRef.current = true
     localBodyEditedRef.current = true
     if (kind === 'delete') setMediaVersion(v => v + 1)
     setHasBodyEdited(true)
     if (publishJobId === null) ctl?.site()?.setBodyEdited?.(true)
-  }, [ctl, publishJobId, pushUndo, isCurrentArticle])
+  }, [ctl, publishJobId, pushUndo])
 
-  const hasUndoTarget = publishJobId !== null || hasArticle
-  const canUndo = hasUndoTarget && undoStack.length > 0
   const undoInlineEdit = useCallback(() => {
-    // 同一轮内可能刚完成编辑，栈是否为空以最新的 historyRef 为准。
-    if (!hasUndoTarget || !isCurrentArticle()) return false
+    // 手动稿清掉或换掉时正文先变，页面晚一拍才跟上。这一拍里撤销记录还是旧稿的，撤了会把旧稿写回来。
+    if (publishJobId === null && (!hasArticle || Number(ctl?.articleSession()?.articleId || 0) !== stateArticleId)) return false
     const prev = historyRef.current
     const last = prev.undoStack[prev.undoStack.length - 1]
     if (!last || !contentRef.current) return false
@@ -2479,22 +2462,6 @@ export function useSitePublish({
     const lost = hasLostReprintOrigin(last.intactBefore)
     const replay = sameJob && reprint && !stillEdited && !last.intactBefore?.indices.includes(-1) && Object.keys(saved).length
       ? replayReprintSnapshot(reprint, reprintSourceHtmlRef.current, last.html, saved) : null
-    const finishUndo = (nextFixes: AppliedFixes, intact?: ReprintCheckpoint) => {
-      hasInlineDomEditRef.current = stillEdited
-      commitHistory({
-        undoStack: nextStack,
-        reprintFixesDone: nextFixes,
-        intact: intact ? { html: last.html, checkpoint: intact } : undefined,
-        blocksRemoved: last.kind === 'delete' ? Math.max(0, prev.blocksRemoved - 1) : prev.blocksRemoved,
-      })
-      setHasBodyEdited(stillEdited || Object.keys(nextFixes).length > 0)
-      if (!stillEdited && !nextStack.length) {
-        localBodyEditedRef.current = false
-        if (publishJobId === null) ctl?.site()?.setBodyEdited?.(false)
-      }
-      if (last.kind === 'delete') setMediaVersion(v => v + 1)
-      toast('已撤销上次修改', 'success')
-    }
     if (replay) {
       // 普通整页恢复只修复定位上下文。仅在原有 30 步历史下限允许重新单撤。
       const canUndo = !nextStack.length && floor.evicted && reprint?.content_html === reprintSourceHtmlRef.current
@@ -2512,31 +2479,10 @@ export function useSitePublish({
       // 移入正文会重置 Range。即使当前还不能单撤，也要跟踪此后发生的同文输入。
       const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
       for (let n = walk.nextNode(); n; n = walk.nextNode()) if (reprintSpans.has(n)) trackReprintText(n)
-    } else {
-      const restoreSnapshot = (restore: () => void) => {
-        if (historyRef.current !== prev || contentRef.current !== root || !isCurrentArticle()) return
-        restore()
-        finishUndo(saved)
-      }
-      const readBlocks = (snapshot: DocumentFragment, bodyOnly: boolean) => {
-        const copy = snapshot.ownerDocument.createElement('div')
-        copy.append(snapshot)
-        scrubTransientMarksAfterUndo(copy)
-        const unbind = bindSiteBodyOnly(copy, () => bodyOnly)
-        try { return extractBlocksFromSiteContent(copy) } finally { unbind() }
-      }
-      const html = last.manualUndo
-        ? last.manualUndo(last.html, restoreSnapshot, stillEdited || nextStack.length ? readBlocks : undefined)
-        : last.html
-      if (typeof html === 'boolean') return html
-      if (html === null) {
-        toast('校对位置已变化，已保留当前正文', 'error')
-        return false
-      }
-      root.innerHTML = withoutSiteFlash(html)
-    }
+    } else root.innerHTML = withoutSiteFlash(last.html)
     scrubTransientMarksAfterUndo(root)
     ctl?.syncFailedImageMarks?.()
+    hasInlineDomEditRef.current = stillEdited
     const unchanged = (replay || last.intactBefore) && sameReprintHtml(root.innerHTML, last.html)
     const intact = sameJob && unchanged && !replay ? last.intactBefore : undefined
     const nextFixes = replay && unchanged ? replay.fresh : intact ? { ...saved } : saved
@@ -2549,24 +2495,37 @@ export function useSitePublish({
     if (!stillEdited && reprint && (replay || !Object.keys(nextFixes).length)) {
       watchReprintWords(root, reprintOriginsRef.current, nextFixes, reprint.article_check?.fixes, ctl?.locateTextFix)
     }
-    finishUndo(nextFixes, intact)
+    commitHistory({
+      undoStack: nextStack,
+      reprintFixesDone: nextFixes,
+      intact: sameJob && unchanged && last.intactBefore ? { html: last.html, checkpoint: last.intactBefore } : undefined,
+      blocksRemoved: last.kind === 'delete' ? Math.max(0, prev.blocksRemoved - 1) : prev.blocksRemoved,
+    })
+    setHasBodyEdited(stillEdited || Object.keys(nextFixes).length > 0)
+    if (!stillEdited && !nextStack.length) {
+      localBodyEditedRef.current = false
+      if (publishJobId === null) ctl?.site()?.setBodyEdited?.(false)
+    }
+    if (last.kind === 'delete') setMediaVersion(v => v + 1)
+    toast('已撤销上次修改', 'success')
     return true
-  }, [hasUndoTarget, isCurrentArticle, commitHistory, contentRef, toast, ctl, publishJobId, reprint])
+  }, [commitHistory, contentRef, toast, ctl, publishJobId, reprint, hasArticle, stateArticleId])
 
   // 全局 Cmd/Ctrl+Z 撤销（不在输入框或行内输入中时触发）
   useEffect(() => {
-    if (!enabled || !canUndo) return
+    if (!enabled || !undoStack.length) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.key.toLowerCase() !== 'z') return
       // 切到后台时编辑器仍挂载。不要拦截当前页面的撤销或消耗隐藏稿件的历史。
       if (!contentRef.current || contentRef.current.closest('[hidden]')) return
       const target = event.target as HTMLElement | null
       if (target?.closest?.('input, textarea, select, [contenteditable="true"]')) return
-      if (undoInlineEdit()) event.preventDefault()
+      event.preventDefault()
+      undoInlineEdit()
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [enabled, canUndo, contentRef, undoInlineEdit])
+  }, [enabled, undoStack.length, undoInlineEdit, contentRef])
 
   // 7. AI 校对（自动转载走后端随单下发的 article_check；手动模式复用 ctl.ftCheck）
   const reprintCheckState: CheckState | null = useMemo(() => {
@@ -2981,13 +2940,6 @@ export function useSitePublish({
     [unpublishing, reprint, manualPublished, toast],
   )
 
-  // 同站换版还会由 controller 直接提取此容器。容器跨稿复用，取块时再判断当前稿是否为纯正文。
-  useEffect(() => {
-    const root = contentRef.current
-    if (!ctl || channel !== 'ft' || !root) return
-    return bindSiteBodyOnly(root, () => ctl.store.get().chrome?.bodyOnly === true)
-  }, [ctl, channel, contentRef])
-
   // 12. 登记跨渠道切账号的外部文章源：自动转载定稿（?publish_job=<id>）和 FoodTalks 预览轻编辑切去公众号时不清空，直接按目标规范重排。
   const transferRef = useRef({
     reprint,
@@ -3225,7 +3177,7 @@ export function useSitePublish({
     checkActions,
     recordInlineEdit,
     undoInlineEdit,
-    canUndo,
+    canUndo: undoStack.length > 0,
     proofreadAppliedCount: Object.keys(reprintFixesDone).length,
     blocksRemovedCount: blocksRemoved,
     progress,
