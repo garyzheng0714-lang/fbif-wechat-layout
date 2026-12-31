@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"fbif-wechat-layout/api/internal/foodtalks"
@@ -284,6 +285,94 @@ func TestContribUpdateReadbackNeedsFreshReview(t *testing.T) {
 				got.Stage != contribStageAwaitingReview || got.StagedVersion != job.Version || got.DraftRetry != nil ||
 				got.StagedFingerprint != contribNewsDraftFingerprint(site.draft) {
 				t.Fatalf("重新核对后应只更新原稿一次并送审，阶段 %s，写 %d 次，错误 %v", got.Stage, site.writes, err)
+			}
+		})
+	}
+}
+
+// rejectedUpdateSite 更新时报 err，请求没进到业务，站上一点没动。
+type rejectedUpdateSite struct {
+	contribSiteAPI
+	err error
+}
+
+func (s *rejectedUpdateSite) UpdateNews(ctx context.Context, n foodtalks.News) error {
+	if s.err != nil {
+		return s.err
+	}
+	return s.contribSiteAPI.UpdateNews(ctx, n)
+}
+
+// 第二版更新被 FoodTalks 当场拒收（红线 26）：站上没动，凭证好了自己接着写。
+// 等的时候编辑改过草稿，或者根本不知道写没写进去，照样停下等人。
+func TestContribRejectedUpdateResumesByItself(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		cause   error
+		edited  bool
+		resumes bool
+	}{
+		{"凭证失效", foodtalks.ErrUnauthorized, false, true},
+		{"网关拦下", foodtalks.ErrGatewayBlocked, false, true},
+		{"等凭证时编辑又改过", foodtalks.ErrUnauthorized, true, false},
+		{"没等到结果", errors.New("连接中断"), false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// 只手动推进，避免后台调度与断言竞争。
+			env := newContribTestEnv(t)
+			p, ctx := env.p, context.Background()
+			p.Stop()
+			p.cards = nil
+			site := &rejectedUpdateSite{contribSiteAPI: env.site}
+			p.site = func() (contribSiteAPI, error) { return site, nil }
+			job, _, err := p.store.submit(env.sub(t, 1, "投稿原题"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			advance := func() contribJob {
+				t.Helper()
+				p.Advance(job.ID)
+				j, err := p.store.byID(job.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return j
+			}
+			first := advance()
+			if _, err := p.returnForRevisionWithName(job.ID, 1, first.CardBatch, "请修改", "editor", ""); err != nil {
+				t.Fatal(err)
+			}
+			if _, changed, err := p.store.submit(env.sub(t, 2, "投稿第二版")); err != nil || !changed {
+				t.Fatalf("没收下第二版，错误 %v", err)
+			}
+
+			site.err = tc.cause
+			if got := advance(); got.Stage != contribStageStaging || got.RetryAt == "" || !strings.Contains(got.Error, tc.cause.Error()) {
+				t.Fatalf("没写成应记下原因、排好重试，阶段 %s，错误 %s", got.Stage, got.Error)
+			}
+			site.err = nil
+			want := "投稿第二版"
+			if !tc.resumes {
+				want = "投稿原题"
+			}
+			if tc.edited {
+				want = "编辑改题"
+				if err := env.site.UpdateNews(ctx, foodtalks.News{ID: first.NewsID, Title: want, Content: "<p>编辑又改</p>"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			got := advance() // 到点自己重试
+			d, err := env.site.GetNews(ctx, first.NewsID)
+			if err != nil || d.Title != want || got.NewsID != first.NewsID {
+				t.Fatalf("后台这篇应是「%s」，实际「%s」，编号 %d，错误 %v", want, d.Title, got.NewsID, err)
+			}
+			if tc.resumes {
+				if got.Stage != contribStageAwaitingReview || got.StagedVersion != 2 || !got.matchesDraft(d) || got.checkDraftWrite() != nil {
+					t.Fatalf("凭证好了应自己写完并送审，阶段 %s，错误 %s", got.Stage, got.Error)
+				}
+			} else if got.Stage != contribStageFailed || got.RetryAt != "" || !strings.Contains(got.Error, "核对") {
+				t.Fatalf("应停下等人核对，阶段 %s，错误 %s", got.Stage, got.Error)
 			}
 		})
 	}

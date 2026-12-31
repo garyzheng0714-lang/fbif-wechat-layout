@@ -648,6 +648,7 @@ func (p *contribPipeline) stepStage(job contribJob) error {
 			return err
 		}
 	}
+	checked := job
 	job.dropDraftBaseline()
 	if newsID == 0 {
 		creating := func(j contribJob) bool { return j.ownsDraftWrite(job, 0, writeID) }
@@ -673,6 +674,11 @@ func (p *contribPipeline) stepStage(job contribJob) error {
 		}
 		job.StagedFingerprint = contribDraftUnverified
 	} else if err := site.UpdateNews(ctx, news); err != nil {
+		// 当场拒收，站上没动：刚核对过的依据还作数，放回去，凭证好了自己重来。人工核对只放行一次，没有依据可放回。
+		if checked.hasDraftBaseline() && foodTalksRejectedBeforeWrite(err) {
+			_, _, _ = p.store.UpdateIf(job.ID, func(j contribJob) bool { return j.ownsDraftWrite(job, newsID, writeID) },
+				func(j *contribJob) { j.StagedFingerprint, j.DraftWriteID = checked.StagedFingerprint, "" })
+		}
 		return fmt.Errorf("更新%s草稿：%w", p.line.label(), err)
 	}
 	d, err := readContribNews(ctx, site, newsID)
