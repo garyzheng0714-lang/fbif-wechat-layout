@@ -429,8 +429,21 @@ func TestContribPublishRetryNeverRewritesDraft(t *testing.T) {
 	}
 }
 
+// brokenReply 正文写出去之前先做一件事，回错就是连接断了。
+type brokenReply struct {
+	*httptest.ResponseRecorder
+	before func() error
+}
+
+func (w brokenReply) Write(b []byte) (int, error) {
+	if err := w.before(); err != nil {
+		return 0, err
+	}
+	return w.ResponseRecorder.Write(b)
+}
+
 // 停在写草稿那步的，重跑会重写草稿，只认看过这次失败的人。乙看过一次就没再刷新，这期间甲处理过，稿件换了版或又写过一次，
-// 编辑也改了后台：乙点几次都不能写。重新看过再点才写，只写一次。
+// 编辑也改了后台：乙点几次都不能写，刷新的响应断了或还在路上也一样。重新看过再点才写，只写一次，写之前把编辑那份留底。
 func TestContribStaleRetryNeverRewritesDraft(t *testing.T) {
 	const tok = "contrib-stale-retry-token-0123456789"
 	const approved, revised, rewritten = "公开没成，后来换了版", "写草稿没成，后来换了版", "同一版又写过一次"
@@ -476,14 +489,17 @@ func TestContribStaleRetryNeverRewritesDraft(t *testing.T) {
 						t.Fatalf("没收下新一版，错误 %v", err)
 					}
 				}
-				send := func(method, path string, want int) {
-					t.Helper()
+				request := func(w http.ResponseWriter, method, path string) {
 					req := httptest.NewRequest(method, path, nil)
 					req.Header.Set(contribTokenHeader, tok)
 					req.Header.Set(contribAdminUserHeader, caller)
 					req.Header.Set(publishAdminServiceHeader, testPublishAdminToken)
-					w := httptest.NewRecorder()
 					handler.ServeHTTP(w, req)
+				}
+				send := func(method, path string, want int) {
+					t.Helper()
+					w := httptest.NewRecorder()
+					request(w, method, path)
 					if w.Code != want {
 						t.Fatalf("%s %s 应回 %d，实际 %d：%s", method, path, want, w.Code, w.Body)
 					}
@@ -519,9 +535,20 @@ func TestContribStaleRetryNeverRewritesDraft(t *testing.T) {
 				before := len(env.site.snapshot())
 				advance(contribStageFailed)
 
-				for range 3 {
+				refused := 0
+				refuse := func() error {
+					t.Helper()
 					send(http.MethodPost, in.retry, http.StatusConflict)
 					advance(contribStageFailed)
+					refused++
+					return nil
+				}
+				_ = refuse()
+				request(brokenReply{httptest.NewRecorder(), func() error { return errors.New("连接断了") }}, http.MethodGet, in.look)
+				_ = refuse()
+				request(brokenReply{httptest.NewRecorder(), refuse}, http.MethodGet, in.look)
+				if refused != 3 {
+					t.Fatalf("应分别在刷新前、刷新断了、响应还在路上时各点一次，实际点了 %d 次", refused)
 				}
 				if n := len(env.site.snapshot()) - before; n != 0 {
 					t.Fatalf("旧页面点重跑不该写站，实际写了 %d 次", n)
@@ -531,6 +558,9 @@ func TestContribStaleRetryNeverRewritesDraft(t *testing.T) {
 				advance(contribStageAwaitingReview)
 				if n := len(env.site.snapshot()) - before; n != 1 {
 					t.Fatalf("重新看过再点，应写站 1 次，实际 %d 次", n)
+				}
+				if k := job.Overwritten; len(k) == 0 || k[len(k)-1].Title != "编辑改题" || k[len(k)-1].Content != "<p>编辑又改</p>" {
+					t.Fatalf("盖掉的编辑改稿没留底：%+v", k)
 				}
 			})
 		}

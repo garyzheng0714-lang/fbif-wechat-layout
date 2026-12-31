@@ -64,11 +64,11 @@ func TestCheckUntouchedRequiresRequestedNewsID(t *testing.T) {
 	j.Stage = contribStagePublishing
 	j.StagedFingerprint = contribNewsDraftFingerprint(reader.detail)
 	var pipeline contribPipeline
-	if err := pipeline.checkUntouched(context.Background(), reader, j); err != nil {
+	if _, err := pipeline.checkUntouched(context.Background(), reader, j); err != nil {
 		t.Fatal(err)
 	}
 	reader.detail.ID = 74
-	if err := pipeline.checkUntouched(context.Background(), reader, j); !errors.Is(err, errContribNeedsPerson) {
+	if _, err := pipeline.checkUntouched(context.Background(), reader, j); !errors.Is(err, errContribNeedsPerson) {
 		t.Fatalf("读回另一篇同内容资讯，应停止写入并转人工核对，得到 %v", err)
 	}
 }
@@ -96,7 +96,7 @@ func TestContribNewsDraftProvenance(t *testing.T) {
 		if !retry.hasDraftBaseline() {
 			continue
 		}
-		if err := p.checkUntouched(context.Background(), reader, retry); !errors.Is(err, errContribNeedsPerson) {
+		if _, err := p.checkUntouched(context.Background(), reader, retry); !errors.Is(err, errContribNeedsPerson) {
 			t.Fatalf("无来源、错号或不完整的基准不得允许公开，得到 %v", err)
 		}
 	}
@@ -107,15 +107,15 @@ func TestContribNewsDraftProvenance(t *testing.T) {
 		t.Fatal("没有公开意图时，不应凭旧记录重新开放写入")
 	}
 	j.Stage = contribStagePublishing
-	if err := p.checkUntouched(context.Background(), reader, j); err != nil {
+	if _, err := p.checkUntouched(context.Background(), reader, j); err != nil {
 		t.Fatalf("未经过重跑的在途旧稿仍须按原规则比对，得到 %v", err)
 	}
 	j.Stage = contribStageStaging
-	if err := p.checkUntouched(context.Background(), reader, j); err != nil {
+	if _, err := p.checkUntouched(context.Background(), reader, j); err != nil {
 		t.Fatalf("写下一版草稿仍应核对旧值，得到 %v", err)
 	}
 	reader.detail.Content = "又改过"
-	if err := p.checkUntouched(context.Background(), reader, j); !errors.Is(err, errContribNeedsPerson) {
+	if _, err := p.checkUntouched(context.Background(), reader, j); !errors.Is(err, errContribNeedsPerson) {
 		t.Fatalf("旧稿已变也不能更新，得到 %v", err)
 	}
 }

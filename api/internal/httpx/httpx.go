@@ -17,10 +17,10 @@ const ForwardedPrefixHeader = "X-Forwarded-Prefix"
 
 var forwardedPrefixPattern = regexp.MustCompile(`^/[a-z0-9-]+$`)
 
-func WriteJSON(w http.ResponseWriter, status int, v any) {
+func WriteJSON(w http.ResponseWriter, status int, v any) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+	return json.NewEncoder(w).Encode(v)
 }
 
 func WriteError(w http.ResponseWriter, status int, msg string) {

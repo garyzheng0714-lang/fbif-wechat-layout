@@ -8,7 +8,9 @@ import (
 
 func handleUnknownAPI(w http.ResponseWriter, r *http.Request) { httpx.HandleUnknownAPI(w, r) }
 func withSecurityHeaders(next http.Handler) http.Handler      { return httpx.WithSecurityHeaders(next) }
-func writeJSON(w http.ResponseWriter, status int, v any)      { httpx.WriteJSON(w, status, v) }
+func writeJSON(w http.ResponseWriter, status int, v any) error {
+	return httpx.WriteJSON(w, status, v)
+}
 func writeError(w http.ResponseWriter, status int, msg string) {
 	httpx.WriteError(w, status, msg)
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -93,6 +94,57 @@ func TestContribReviewedFirstDraftNeedsFreshReview(t *testing.T) {
 				t.Fatalf("再次核对后应更新原草稿一次并保存基准，更新 %d 次，编号 %d，阶段 %s", site.writes-writes, job.NewsID, job.Stage)
 			}
 		})
+	}
+}
+
+// 读到后台那篇以后，任务就存不下了。
+type unsavedCopySite struct {
+	*reviewedDraftSite
+	store *contribJobStore
+	dir   string
+}
+
+func (s unsavedCopySite) GetNews(ctx context.Context, id int64) (foodtalks.NewsDetail, error) {
+	s.store.Path = s.dir
+	return s.reviewedDraftSite.GetNews(ctx, id)
+}
+
+// 人核对过的重写不和旧值比，点的人又不一定看到了最新的改稿：盖之前把后台那篇整份留进任务，留不成就不写。
+func TestContribReviewedRewriteKeepsDraftCopy(t *testing.T) {
+	old := foodtalks.NewsDetail{
+		ID: 31, PublishStatus: foodtalks.PublishStatusDraft, Title: "编辑改题", Content: "<p>编辑改稿</p>", Summary: "编辑改摘要",
+	}
+	env := newContribTestEnv(t)
+	p := env.p
+	site := &reviewedDraftSite{draft: old}
+	p.site = func() (contribSiteAPI, error) { return site, nil }
+	job, _, err := p.store.submit(env.sub(t, 1, "资讯"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	review := func(j *contribJob) {
+		j.Stage, j.FailedStage = contribStageFailed, contribStageStaging
+		p.restartJob(j)
+	}
+	if job, err = p.store.Update(job.ID, func(j *contribJob) { j.NewsID, j.HTML = 31, "<p>投稿</p>"; review(j) }); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 { // 反复重跑，同样的只留一份
+		if err := p.stepStage(job); err != nil {
+			t.Fatal(err)
+		}
+		if job, err = p.store.Update(job.ID, review); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if k := job.Overwritten; site.writes != 3 || len(k) != 2 || !reflect.DeepEqual(k[0], old) || k[1].Content != job.HTML {
+		t.Fatalf("写了 %d 次，应留下编辑那份和自己写的那份，实际 %+v", site.writes, k)
+	}
+
+	site.draft = old
+	p.site = func() (contribSiteAPI, error) { return unsavedCopySite{site, p.store, t.TempDir()}, nil }
+	if err := p.stepStage(job); err == nil || site.writes != 3 || !reflect.DeepEqual(site.draft, old) {
+		t.Fatalf("留不成底就不能写，错误 %v，共写 %d 次，正文 %q", err, site.writes, site.draft.Content)
 	}
 }
 

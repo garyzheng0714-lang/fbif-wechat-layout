@@ -30,7 +30,7 @@ func TestContribFirstReadbackMissingBaselineNeedsReview(t *testing.T) {
 	}}
 	p := &contribPipeline{}
 	ctx := context.Background()
-	if err := p.checkUntouched(ctx, site, j); !errors.Is(err, errContribNeedsPerson) {
+	if _, err := p.checkUntouched(ctx, site, j); !errors.Is(err, errContribNeedsPerson) {
 		t.Errorf("未读回过的草稿应转人工，得到 %v", err)
 	}
 
@@ -41,7 +41,7 @@ func TestContribFirstReadbackMissingBaselineNeedsReview(t *testing.T) {
 		t.Fatalf("人工重跑应沿用已核对的草稿，阶段 %s，编号 %d，意图 %q", j.Stage, j.NewsID, j.StagingIntentAt)
 	}
 	reads := site.reads
-	if err := p.checkUntouched(ctx, site, j); err != nil || site.reads != reads+1 {
+	if _, err := p.checkUntouched(ctx, site, j); err != nil || site.reads != reads+1 {
 		t.Fatalf("人工重跑未正常核对现有草稿，读回次数 %d，错误 %v", site.reads-reads, err)
 	}
 }

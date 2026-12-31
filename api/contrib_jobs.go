@@ -19,6 +19,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -84,6 +87,8 @@ type contribJob struct {
 	DraftWriteID string `json:"draft_write_id,omitempty"`
 	// 管理员核对现有草稿后，只允许在本次重跑中更新一次。
 	DraftRetry *contribDraftRetry `json:"draft_retry,omitempty"`
+	// 这样重写之前，后台那篇原来的样子。点的人不一定看到了最新的改稿，盖错了从这里找回。
+	Overwritten []foodtalks.NewsDetail `json:"overwritten_drafts,omitempty"`
 
 	// FlashID 客户快讯在 FoodTalks 上的快讯编号：点通过以后才建、建成即公开，只建一次。
 	FlashID int64 `json:"foodtalks_flash_id,omitempty"`
@@ -425,10 +430,18 @@ type contribViewer struct {
 	id  int64
 }
 
-// showFailure 把任务交给 who 看时，记下他看到的是哪一次失败。
-func (p *contribPipeline) showFailure(who string, j contribJob) {
-	if j.Stage == contribStageFailed {
-		p.failuresSeen.Store(contribViewer{who, j.ID}, j.failure())
+// replyShown 把任务交给 who 看，送出去了才记下他看到的是哪一次失败。响应卡住或断在半路的不记，他面前还是旧页面。
+func (p *contribPipeline) replyShown(w http.ResponseWriter, who string, body any, jobs ...contribJob) {
+	if writeJSON(w, http.StatusOK, body) != nil {
+		return
+	}
+	if err := http.NewResponseController(w).Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return
+	}
+	for _, j := range jobs {
+		if j.Stage == contribStageFailed {
+			p.failuresSeen.Store(contribViewer{who, j.ID}, j.failure())
+		}
 	}
 }
 
@@ -595,6 +608,13 @@ func (j contribJob) sameStagingDraft(job contribJob, newsID int64) bool {
 		j.NewsID == newsID && j.StagedVersion == job.StagedVersion && j.StagedFingerprint == job.StagedFingerprint
 }
 
+// keepOverwritten 同样的只留一份：反复重跑时，后台多半已是我们自己写的那篇。
+func (j *contribJob) keepOverwritten(d foodtalks.NewsDetail) {
+	if !slices.ContainsFunc(j.Overwritten, func(o foodtalks.NewsDetail) bool { return reflect.DeepEqual(o, d) }) {
+		j.Overwritten = append(j.Overwritten, d)
+	}
+}
+
 func (j contribJob) ownsDraftWrite(job contribJob, newsID int64, writeID string) bool {
 	return j.sameStagingDraft(job, newsID) && j.DraftRetry == nil && j.DraftWriteID == writeID
 }
@@ -639,23 +659,23 @@ func (p *contribPipeline) beginDraftWrite(job contribJob) (string, error) {
 	return writeID, nil
 }
 
-// checkUntouched 写之前读回来：还是上次写完的样子才往下写。
-func (p *contribPipeline) checkUntouched(ctx context.Context, site contribSiteAPI, j contribJob) error {
+// checkUntouched 写之前读回来：还是上次写完的样子才往下写。读到的样子一并交回。
+func (p *contribPipeline) checkUntouched(ctx context.Context, site contribSiteAPI, j contribJob) (foodtalks.NewsDetail, error) {
 	if err := j.checkDraftWrite(); err != nil {
-		return err
+		return foodtalks.NewsDetail{}, err
 	}
 	d, err := readContribNews(ctx, site, j.NewsID)
 	if err != nil {
-		return fmt.Errorf("读回%s %d：%w", p.line.label(), j.NewsID, err)
+		return d, fmt.Errorf("读回%s %d：%w", p.line.label(), j.NewsID, err)
 	}
 	// 原有在途稿仍按原规则比对旧值。新基准必须连编号一起匹配。
 	if j.hasDraftBaseline() && !j.matchesDraft(d) {
-		return fmt.Errorf("%w：%s后台这篇（%d）和上次写进去的不一样了，有人改过或发过，先去后台核对", errContribNeedsPerson, p.line.label(), j.NewsID)
+		return d, fmt.Errorf("%w：%s后台这篇（%d）和上次写进去的不一样了，有人改过或发过，先去后台核对", errContribNeedsPerson, p.line.label(), j.NewsID)
 	}
 	if d.PublishStatus == foodtalks.PublishStatusPublished {
-		return fmt.Errorf("%w：%s后台这篇（%d）已经公开了", errContribNeedsPerson, p.line.label(), j.NewsID)
+		return d, fmt.Errorf("%w：%s后台这篇（%d）已经公开了", errContribNeedsPerson, p.line.label(), j.NewsID)
 	}
-	return nil
+	return d, nil
 }
 
 // stepStage 写进隐藏草稿：一篇投稿只建一次，以后的版本更新同一篇。
@@ -702,8 +722,14 @@ func (p *contribPipeline) stepStage(job contribJob) error {
 	}
 	newsID := job.NewsID
 	if newsID != 0 {
-		if err := p.checkUntouched(ctx, site, job); err != nil {
+		d, err := p.checkUntouched(ctx, site, job)
+		if err != nil {
 			return err
+		}
+		if job.DraftRetry != nil { // 人核对过的，不和旧值比。先留底再盖，留不成就不写
+			if _, err := p.store.Update(job.ID, func(j *contribJob) { j.keepOverwritten(d) }); err != nil {
+				return fmt.Errorf("覆盖草稿前留底：%w", err)
+			}
 		}
 	}
 	if job.DraftRetry == nil {

@@ -625,7 +625,7 @@ func (p *contribPipeline) stepPublish(job contribJob) error {
 		})
 		return err
 	}
-	if err := p.checkUntouched(ctx, site, job); err != nil {
+	if _, err := p.checkUntouched(ctx, site, job); err != nil {
 		return err
 	}
 	intent := contribNewsFingerprint(foodtalks.NewsDetail{Title: news.Title, Content: news.Content, PublishStatus: foodtalks.PublishStatusPublished})
